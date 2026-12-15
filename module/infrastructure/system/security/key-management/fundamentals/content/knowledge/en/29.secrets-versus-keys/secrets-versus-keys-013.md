@@ -1,51 +1,51 @@
-# Secret access audit
+# Secret Access Auditing
 
-**Secret access audit** là hoạt động ghi nhận, bảo vệ, phân tích và rà soát các sự kiện liên quan đến việc truy cập bí mật trong hệ thống. Mỗi sự kiện cần cho biết danh tính nào đã yêu cầu thao tác gì trên secret nào, vào thời điểm nào, từ workload hoặc nguồn nào, kết quả ra sao và quyết định phân quyền dựa trên policy nào. Mục tiêu là giúp tổ chức phát hiện truy cập trái phép, điều tra sự cố, chứng minh việc tuân thủ và xác nhận quyền truy cập vẫn phù hợp với công việc.
+**Secret access auditing** is the practice of recording, protecting, analyzing, and reviewing events related to accessing secrets in a system. Every event must indicate which identity requested which operation on which secret, at what time, from which workload or source, with what outcome, and under which policy decision. The goal is to help organizations detect unauthorized access, investigate incidents, demonstrate compliance, and confirm that access rights remain aligned with job functions.
 
-Secret có thể là database password, API token, client secret, SSH private key, TLS private key, signing key, encryption key, password pepper hoặc credential dùng để gọi KMS/HSM. Vì vậy, audit cần phối hợp giữa secret manager, IAM, KMS/HSM, nền tảng workload, hệ thống logging và SIEM. Một log chỉ ghi “đã đọc secret” mà không xác định được principal, resource, operation và kết quả sẽ không đủ để điều tra.
+Secrets can include database passwords, API tokens, client secrets, SSH private keys, TLS private keys, signing keys, encryption keys, password peppers, or credentials used to call a KMS/HSM. Auditing therefore requires coordination across the secret manager, IAM, KMS/HSM, workload platform, logging system, and SIEM. A log entry that merely states "secret read" without identifying principal, resource, operation, and outcome is insufficient for investigation.
 
-Bài học thuộc phạm vi **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS**, chương **Secrets và key**. Nội dung kết nối kiểm toán truy cập secret với vòng đời khóa mật mã: tạo, cấp phát, lưu trữ, sử dụng, backup, xoay vòng, thu hồi và hủy; đồng thời xét mật mã đối xứng, bất đối xứng, KMS/HSM, kiểm soát truy cập và kiểm toán.
+This lesson belongs to **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS**, chapter **Secrets and Keys**. It connects secret access auditing with the cryptographic key lifecycle—generation, provisioning, storage, usage, backup, rotation, revocation, and destruction—while addressing symmetric cryptography, asymmetric cryptography, KMS/HSM, access control, and auditing.
 
-## 1. Vì sao phải audit truy cập secret?
+## 1. Why Audit Secret Access?
 
-Secret thường cấp quyền trực tiếp đến dữ liệu hoặc hành động quan trọng. Một service password có thể mở database; một API token có thể tạo tài nguyên cloud; một private key có thể ký giao dịch hoặc xác thực máy chủ. Nếu secret bị đọc bởi principal không được phép, hậu quả có thể lan rộng hơn phạm vi hệ thống lưu secret.
+Secrets often grant direct access to critical data or sensitive actions. A service password can open a database; an API token can provision cloud resources; a private key can sign transactions or authenticate servers. If a secret is read by an unauthorized principal, the impact can extend far beyond the secret storage system itself.
 
-Audit giúp trả lời các câu hỏi vận hành và điều tra:
+Auditing answers key operational and investigative questions:
 
-- Ai hoặc workload nào đã yêu cầu đọc secret?
-- Secret hoặc phiên bản nào đã được truy cập?
-- Yêu cầu được cho phép hay bị từ chối?
-- Principal đã xác thực bằng identity, role hoặc session nào?
-- Yêu cầu đến từ workload, môi trường, địa chỉ hoặc thiết bị nào?
-- Có approval, ticket hoặc lý do công việc gắn với thao tác nhạy cảm không?
-- Ai đã tạo, thay đổi policy, cấp quyền, rotate, disable hoặc xóa secret?
-- Có truy cập bất thường trước, trong hoặc sau một sự cố không?
-- Credential bị lộ đã được truy cập hoặc sử dụng ở đâu?
+- Who or which workload requested to read a secret?
+- Which secret or version was accessed?
+- Was the request allowed or denied?
+- Which identity, role, or session did the principal authenticate with?
+- From which workload, environment, address, or device did the request originate?
+- Was an approval, ticket, or business justification attached to sensitive operations?
+- Who created, altered policies, granted rights, rotated, disabled, or deleted a secret?
+- Was there anomalous access before, during, or after an incident?
+- Where was an exposed credential accessed or used?
 
-Nếu không có audit trail đáng tin cậy, tổ chức khó phân biệt hoạt động bình thường với hành vi đánh cắp secret, khó giới hạn phạm vi ảnh hưởng và khó chứng minh rằng quyền truy cập được kiểm soát.
+Without a trustworthy audit trail, an organization struggles to distinguish normal activity from secret theft, bound impact scope, and prove that access is controlled.
 
-## 2. Phân biệt secret access audit với log ứng dụng
+## 2. Distinguishing Secret Access Audits from Application Logs
 
-Log ứng dụng thường mô tả trạng thái xử lý nghiệp vụ. Secret access audit ghi nhận quyết định và thao tác trên tài nguyên bí mật. Hai loại log bổ sung cho nhau nhưng không thay thế nhau.
+Application logs typically describe business processing state. Secret access audits record authorization decisions and operations on confidential resources. The two log types complement each other and are not interchangeable.
 
-| Loại telemetry | Ví dụ | Mục đích |
+| Telemetry Type | Example | Purpose |
 |---|---|---|
-| Secret access audit | Workload orders-api đọc version 7 của secret database credential; quyết định allow | Biết ai đã truy cập secret và kết quả truy cập. |
-| IAM audit | Role được gán cho service account; policy được sửa | Biết ai thay đổi danh tính và quyền. |
-| KMS/HSM audit | Key orders-data-kek thực hiện decrypt hoặc unwrap | Biết thao tác mật mã nào đã diễn ra trên key. |
-| Application log | Kết nối database thất bại với mã lỗi xác thực | Hiểu tác động nghiệp vụ, không ghi credential. |
-| Workload/security telemetry | Container mới được tạo, process bất thường, token exchange | Cung cấp ngữ cảnh về workload thực hiện truy cập. |
+| Secret access audit | Workload `orders-api` reads version 7 of database credential secret; decision allow | Know who accessed a secret and the access outcome. |
+| IAM audit | Role assigned to a service account; policy modified | Know who altered identities and permissions. |
+| KMS/HSM audit | Key `orders-data-kek` executes decrypt or unwrap | Know which cryptographic operations ran on keys. |
+| Application log | Database connection failed with authentication error code | Understand business impact without logging credentials. |
+| Workload/security telemetry | New container started, anomalous process, token exchange | Provide context about the workload performing the access. |
 
-Một secret manager có thể ghi nhận ứng dụng đã lấy password, nhưng không nhất thiết biết password đó được dùng để đăng nhập database thành công. Database audit có thể ghi nhận principal đã kết nối, nhưng không biết secret manager nào đã cấp password. Cần nối các nguồn bằng request ID, workload identity, thời gian, secret reference và key ID phù hợp.
+A secret manager may record that an application fetched a password, yet not necessarily know whether that password succeeded in logging into the database. Database audits may record which principal connected, yet not know which secret manager issued the password. Correlate sources using request IDs, workload identities, timestamps, secret references, and key IDs.
 
-## 3. Phân biệt control plane và data plane
+## 3. Distinguishing Control Plane and Data Plane
 
-Nền tảng quản lý secret thường có hai nhóm hoạt động:
+Secret management platforms typically have two categories of operations:
 
-- **Control plane:** tạo secret, thay đổi metadata, cập nhật policy, cấp/revoke quyền, rotate version, disable hoặc xóa resource.
-- **Data plane:** đọc secret value, lấy phiên bản, dùng token, unwrap key hoặc thực hiện operation mật mã.
+- **Control plane:** creating secrets, altering metadata, updating policies, granting/revoking permissions, rotating versions, disabling, or deleting resources.
+- **Data plane:** reading secret values, fetching versions, using tokens, unwrapping keys, or executing cryptographic operations.
 
-Cả hai nhóm đều cần audit. Một kẻ tấn công có thể không đọc secret ngay; họ có thể sửa policy để cấp quyền cho mình rồi đọc sau. Nếu chỉ audit thao tác read, tổ chức có thể bỏ sót bước chuẩn bị quan trọng.
+Both categories must be audited. An attacker may not read a secret immediately; they may modify a policy to grant themselves access and read it later. Auditing only read operations causes organizations to miss critical preparatory steps.
 
 ~~~mermaid
 flowchart TD
@@ -62,74 +62,74 @@ flowchart TD
     J --> K["SIEM / detection / investigation"]
 ~~~
 
-Audit control plane cho biết cấu hình nào đã thay đổi; audit data plane cho biết bí mật đã được yêu cầu sử dụng. Khi điều tra, cần dựng lại chuỗi sự kiện từ thay đổi quyền đến lần đọc secret và các operation sau đó.
+Control-plane auditing reveals which configurations changed; data-plane auditing reveals when secrets were requested for use. During investigations, reconstruct the chain of events from privilege changes to secret reads and subsequent operations.
 
-## 4. Xác định phạm vi secret cần audit
+## 4. Defining the Scope of Secrets to Audit
 
-Trước khi cấu hình logging, cần có inventory để biết secret nằm ở đâu và hệ thống nào có thể truy cập. Phạm vi thường gồm:
+Before configuring logging, maintain an inventory to know where secrets reside and which systems can access them. Typical scope includes:
 
-- Secret manager hoặc vault tập trung.
-- KMS/HSM và key management service.
-- Kubernetes Secrets, CSI secret mounts và workload identity integration.
-- Database credential, password vault và credential broker.
-- CI/CD secret store, deploy token và signing credential.
-- Cloud access key, API token, OAuth client secret và refresh token.
-- SSH key, TLS certificate/private key và code-signing key.
-- Secret được lưu trong file cấu hình, hệ thống legacy hoặc thiết bị.
+- Centralized secret managers or vaults.
+- KMS/HSM and key management services.
+- Kubernetes Secrets, CSI secret mounts, and workload identity integrations.
+- Database credentials, password vaults, and credential brokers.
+- CI/CD secret stores, deploy tokens, and signing credentials.
+- Cloud access keys, API tokens, OAuth client secrets, and refresh tokens.
+- SSH keys, TLS certificates/private keys, and code-signing keys.
+- Secrets stored in configuration files, legacy systems, or devices.
 
-Mỗi secret nên có metadata tối thiểu: resource ID ổn định, owner, purpose, environment, tenant/scope, classification, version, nguồn cấp phát, hệ thống tiêu thụ và chính sách retention. Metadata này giúp audit event có thể liên kết với tài sản mà không phải ghi secret value.
+Each secret should have minimum metadata: stable resource ID, owner, purpose, environment, tenant/scope, classification, version, issuing source, consuming systems, and retention policy. This metadata allows audit events to link back to assets without logging secret values.
 
-Không phải mọi dữ liệu nhạy cảm đều là secret. Certificate công khai hoặc username có thể cần bảo vệ tính toàn vẹn và quyền riêng tư nhưng không có cùng semantics với password hoặc private key. Phân loại đúng giúp đặt mức audit phù hợp.
+Not all sensitive data is a secret. Public certificates or usernames may require integrity and privacy protection yet do not share the same semantics as passwords or private keys. Proper classification sets appropriate audit levels.
 
-## 5. Những sự kiện cần ghi nhận
+## 5. Events That Should Be Recorded
 
-Danh mục event nên bao phủ cả vòng đời và quyền truy cập:
+Event categories should cover both lifecycle and access control:
 
-| Nhóm sự kiện | Ví dụ |
+| Event Group | Examples |
 |---|---|
-| Authentication | Principal đăng nhập vault, token exchange, session mở/đóng |
-| Read/access | Đọc secret, lấy version, mount secret, resolve reference |
-| Denied access | Bị từ chối do thiếu role, sai tenant hoặc policy |
-| Enumeration | Liệt kê secret, tìm kiếm metadata, duyệt path |
-| Create/update | Tạo secret, ghi version mới, cập nhật metadata |
-| Permission change | Grant/revoke role, sửa policy, thay đổi ACL |
-| Rotation | Bắt đầu, hoàn tất hoặc thất bại rotation |
-| Disable/revoke | Disable version, revoke credential, thu hồi session |
-| Delete/destroy | Xóa secret, schedule destruction, hủy key |
-| Export/backup/restore | Export secret, tạo backup, restore version |
-| Break-glass | Dùng quyền khẩn cấp hoặc emergency access |
-| Administrative | Thay đổi audit configuration, retention hoặc logging destination |
+| Authentication | Principal vault login, token exchange, session open/close |
+| Read/access | Reading a secret, fetching a version, mounting a secret, resolving a reference |
+| Denied access | Rejected due to missing role, wrong tenant, or policy |
+| Enumeration | Listing secrets, searching metadata, browsing paths |
+| Create/update | Creating a secret, writing a new version, updating metadata |
+| Permission change | Granting/revoking roles, editing policies, changing ACLs |
+| Rotation | Starting, completing, or failing a rotation |
+| Disable/revoke | Disabling a version, revoking a credential, revoking sessions |
+| Delete/destroy | Deleting a secret, scheduling destruction, destroying keys |
+| Export/backup/restore | Exporting a secret, creating a backup, restoring a version |
+| Break-glass | Using emergency privileges or emergency access |
+| Administrative | Changing audit configuration, retention, or logging destinations |
 
-Ghi cả thao tác thành công và thất bại. Một loạt request bị deny có thể là dấu hiệu dò tìm secret hoặc credential bị cấu hình sai. Việc không ghi denied event làm mất một nguồn tín hiệu quan trọng.
+Record both successful and failed operations. A burst of denied requests can indicate secret enumeration or misconfigured credentials. Omitting denied events loses a vital detection signal.
 
-## 6. Thiết kế event schema nhất quán
+## 6. Designing a Consistent Event Schema
 
-Audit event nên có schema ổn định, dễ tìm kiếm và nối giữa các hệ thống. Một event có thể chứa:
+Audit events should follow a stable schema that is easy to search and correlate across systems. An event can include:
 
-| Field | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| eventId | ID duy nhất của event |
-| eventTime | Thời điểm UTC do nguồn ghi nhận |
-| eventType | Loại hành động như secret.read hoặc policy.update |
-| outcome | success, denied hoặc failure |
-| principalId | ID ổn định của user/service account/workload |
-| principalType | Human, service, workload, admin hoặc emergency identity |
-| authContext | Cơ chế xác thực, role/session và assurance level phù hợp |
-| resourceId | ID secret/key; không phải secret value |
-| resourceVersion | Version được yêu cầu hoặc thay đổi |
-| operation | Read, list, create, rotate, delete, unwrap... |
-| source | Workload, cluster, namespace, host hoặc client |
-| networkContext | IP/zone/device context nếu cần và được phép lưu |
-| policyDecision | Policy/rule/version đã quyết định allow/deny |
-| requestId | ID nối với request hoặc trace khác |
-| reason | Lý do nghiệp vụ hoặc mã lỗi đã được chuẩn hóa |
-| approvalRef | Ticket/approval ID cho thao tác cần phê duyệt |
+| `eventId` | Unique ID of the event |
+| `eventTime` | UTC timestamp recorded by the source |
+| `eventType` | Action type such as `secret.read` or `policy.update` |
+| `outcome` | `success`, `denied`, or `failure` |
+| `principalId` | Stable ID of user/service account/workload |
+| `principalType` | Human, service, workload, admin, or emergency identity |
+| `authContext` | Authentication mechanism, role/session, and assurance level as appropriate |
+| `resourceId` | Secret/key ID; never the secret value |
+| `resourceVersion` | Requested or modified version |
+| `operation` | Read, list, create, rotate, delete, unwrap, etc. |
+| `source` | Workload, cluster, namespace, host, or client |
+| `networkContext` | IP/zone/device context if needed and permitted for storage |
+| `policyDecision` | Policy/rule/version that decided allow/deny |
+| `requestId` | ID correlating with other requests or traces |
+| `reason` | Standardized business reason or error code |
+| `approvalRef` | Ticket/approval ID for operations requiring approval |
 
-Không phải event nào cũng có mọi field. Schema nên cho phép field không áp dụng ở dạng null/omitted, nhưng không được thiếu principal, resource, operation, timestamp hoặc outcome đối với sự kiện truy cập nhạy cảm.
+Not every event carries every field. The schema should allow inapplicable fields to be null or omitted, yet never omit principal, resource, operation, timestamp, or outcome on sensitive access events.
 
-## 7. Ví dụ audit event cho lần đọc secret
+## 7. Example Audit Event for a Secret Read
 
-Ví dụ JSON dưới đây ghi lại metadata của một lần đọc secret. Giá trị password/token không xuất hiện trong event:
+The JSON example below captures metadata for a secret read. No password/token value appears in the event:
 
 ~~~json
 {
@@ -164,17 +164,17 @@ Ví dụ JSON dưới đây ghi lại metadata của một lần đọc secret. 
 }
 ~~~
 
-Tên resource, principal và ID trong ví dụ là dữ liệu minh họa. Trong hệ thống thật, dùng identifier ổn định, có thể tra cứu trong inventory và không tiết lộ secret value.
+Resource names, principals, and IDs in the example are illustrative. In production systems, use stable identifiers resolvable in inventory without revealing secret values.
 
-## 8. Ghi nhận denied và failed access
+## 8. Recording Denied and Failed Access
 
-Event bị từ chối có giá trị điều tra tương đương event thành công. Cần phân biệt:
+Denied events carry investigative value equal to successful events. Distinguish between:
 
-- **Denied:** policy đã đánh giá và từ chối request.
-- **Failed:** request không hoàn tất vì lỗi kỹ thuật như timeout, backend unavailable hoặc invalid request.
-- **Authentication failure:** principal không xác thực được hoặc credential không hợp lệ.
+- **Denied:** policy evaluated and rejected the request.
+- **Failed:** request did not complete due to technical faults such as timeout, backend unavailability, or invalid requests.
+- **Authentication failure:** principal could not be authenticated or presented an invalid credential.
 
-Ví dụ event denied:
+Example denied event:
 
 ~~~json
 {
@@ -190,163 +190,163 @@ Ví dụ event denied:
 }
 ~~~
 
-Không ghi raw request chứa token hoặc password sai vào audit. Có thể ghi mã lỗi, loại authentication failure và nguồn request đã được làm sạch. Nếu log mọi lần thất bại, cần giới hạn tốc độ và bảo vệ pipeline khỏi bị flood.
+Never log raw requests containing invalid tokens or wrong passwords in audits. Log sanitized error codes, authentication failure categories, and caller sources. When logging every failure, enforce rate limits and protect the pipeline from flooding.
 
-## 9. Nhận diện principal: người dùng và workload
+## 9. Identifying Principals: Users and Workloads
 
-Audit chỉ hữu ích khi xác định được ai thực hiện hành động. Tránh chỉ ghi username chung như admin, app hoặc root nếu có thể dùng ID ổn định hơn.
+Audits are useful only when they identify who performed an action. Avoid logging generic usernames like `admin`, `app`, or `root` when more stable IDs are available.
 
-Đối với người dùng:
+For human users:
 
-- User ID ổn định, không chỉ display name.
-- Identity provider và tenant/organization.
-- Role, group hoặc privilege context tại thời điểm truy cập.
-- MFA/assurance context khi chính sách yêu cầu.
-- Session ID hoặc authentication event ID.
+- Stable user ID, not merely display name.
+- Identity provider and tenant/organization.
+- Role, group, or privilege context at access time.
+- MFA/assurance context when required by policy.
+- Session ID or authentication event ID.
 
-Đối với workload:
+For workloads:
 
-- Workload identity hoặc service account ID.
-- Cluster, namespace, service và environment.
-- Instance/pod/container identity nếu cần điều tra.
-- Identity issuer, token audience và thời hạn token ở mức metadata.
-- Deployment/version hoặc release ID để liên kết với thay đổi ứng dụng.
+- Workload identity or service account ID.
+- Cluster, namespace, service, and environment.
+- Instance/pod/container identity when needed for investigation.
+- Metadata-level identity issuer, token audience, and token lifetime.
+- Deployment/version or release ID to correlate with application changes.
 
-Không dùng IP address làm danh tính chính. IP có thể thay đổi, dùng chung qua NAT hoặc bị proxy che khuất. Nên kết hợp principal ID, workload identity và network context.
+Never rely on IP addresses as the primary identity. IPs change, are shared behind NAT, or are obscured by proxies. Combine principal IDs, workload identities, and network context.
 
-## 10. Ghi nhận resource và version
+## 10. Recording Resources and Versions
 
-Audit event cần chỉ ra secret nào được truy cập. Tên hiển thị có thể thay đổi; resource ID ổn định giúp truy vấn lịch sử chính xác hơn.
+Audit events must specify which secret was accessed. Display names can change; stable resource IDs make historical queries reliable.
 
-Nên ghi:
+Record:
 
-- Secret resource ID hoặc key ID.
-- Version được đọc, tạo, disable hoặc xóa.
+- Secret resource ID or key ID.
+- Version read, created, disabled, or deleted.
 - Environment/tenant scope.
-- Owner và purpose nếu metadata có sẵn.
-- Loại thao tác và kết quả.
+- Owner and purpose if metadata is available.
+- Operation type and outcome.
 
-Không ghi secret value, password, private key bytes, DEK dạng rõ hoặc token. Tránh ghi hash không có mục đích của secret value: hash của secret có entropy thấp có thể hỗ trợ đoán offline. Nếu cần fingerprint để so sánh version, dùng cơ chế riêng được đánh giá, giới hạn quyền và không thay thế secret manager version ID.
+Never log secret values, passwords, private key bytes, plaintext DEKs, or tokens. Avoid logging purposeless hashes of secret values: hashes of low-entropy secrets can aid offline guessing. If a fingerprint is needed to compare versions, use a dedicated evaluated mechanism with restricted access that does not replace secret manager version IDs.
 
-## 11. Audit việc liệt kê và tìm kiếm secret
+## 11. Auditing Secret Listing and Searching
 
-Không chỉ thao tác read mới nhạy cảm. Khả năng liệt kê tên hoặc metadata secret có thể tiết lộ kiến trúc, tên hệ thống, tenant, môi trường và loại credential.
+Read operations are not the only sensitive actions. Being able to list secret names or metadata can reveal architecture, system names, tenants, environments, and credential types.
 
-Nên audit:
+Audit:
 
-- Liệt kê toàn bộ secret hoặc một path/prefix.
-- Tìm kiếm theo tag, owner hoặc environment.
-- Liệt kê version và trạng thái.
-- Đọc metadata nhạy cảm.
-- Export danh sách inventory.
-- Truy vấn quyền hoặc policy liên quan secret.
+- Listing all secrets or a path/prefix.
+- Searching by tag, owner, or environment.
+- Listing versions and statuses.
+- Reading sensitive metadata.
+- Exporting inventory lists.
+- Querying permissions or policies associated with secrets.
 
-Một workload runtime thường chỉ cần truy cập một số resource cụ thể, không cần quyền enumerate toàn vault. Hành vi list rộng hoặc tăng đột biến có thể là tín hiệu reconnaissance.
+Runtime workloads typically only need access to specific resources, not permission to enumerate the entire vault. Broad listing or sudden spikes can signal reconnaissance.
 
-## 12. Audit thay đổi policy và quyền
+## 12. Auditing Policy and Permission Changes
 
-Thay đổi quyền có thể mở đường cho truy cập secret trong tương lai. Event control plane cần ghi:
+Permission changes can pave the way for future secret access. Control-plane events should record:
 
-- Ai tạo, sửa hoặc xóa policy.
-- Principal/role nào được cấp hoặc thu hồi quyền.
-- Resource/path/tenant scope bị ảnh hưởng.
-- Operation được cấp: read, list, write, rotate, export, delete hoặc admin.
-- Policy version trước và sau thay đổi.
-- Approval/ticket và lý do.
-- Kết quả áp dụng và thời điểm có hiệu lực.
+- Who created, edited, or deleted a policy.
+- Which principal/role was granted or revoked privileges.
+- Which resource/path/tenant scope was affected.
+- Which operations were granted: read, list, write, rotate, export, delete, or admin.
+- Policy versions before and after the change.
+- Approval/ticket and justification.
+- Enforcement outcome and effective timestamp.
 
-Không chỉ lưu policy mới. Cần có khả năng xem lại lịch sử để xác định ai đã mở rộng quyền, quyền nào đã tồn tại tại thời điểm truy cập và có thay đổi nào ngay trước sự cố.
+Do not store only the latest policy. Retain history so investigators can see who expanded privileges, which privileges existed at access time, and what changed right before an incident.
 
-Đối với thao tác nhạy cảm như cấp quyền đọc toàn bộ production secrets, yêu cầu approval hoặc dual control. Người tạo policy không nên mặc nhiên là người duy nhất phê duyệt và tự cấp quyền.
+For sensitive actions such as granting read access to all production secrets, require approval or dual control. Policy authors should not inherently be the sole approvers granting themselves access.
 
-## 13. Audit rotation, revocation và destruction
+## 13. Auditing Rotation, Revocation, and Destruction
 
-Rotation và destruction cũng là sự kiện bảo mật cần truy vết. Nên ghi:
+Rotation and destruction are also security events requiring traceability. Record:
 
-| Hoạt động | Trường thông tin cần có |
+| Activity | Fields to Include |
 |---|---|
-| Rotation start | Secret/key ID, version cũ, version dự kiến, actor, lý do |
-| Rotation success | Version mới, thời điểm active, hệ thống consumer được cập nhật |
-| Rotation failure | Bước thất bại, mã lỗi, trạng thái version, retry/reference |
-| Revoke/disable | Resource/version, actor, policy/approval, tác động |
-| Delete | Resource ID, thời điểm, retention/soft-delete state |
-| Destroy | Key ID/version, destruction request, approval, kết quả từ backend |
-| Restore | Version được phục hồi, người phê duyệt, nguồn backup, môi trường đích |
+| Rotation start | Secret/key ID, old version, target version, actor, reason |
+| Rotation success | New version, activation timestamp, updated consumer systems |
+| Rotation failure | Failing step, error code, version states, retry/reference |
+| Revoke/disable | Resource/version, actor, policy/approval, impact |
+| Delete | Resource ID, timestamp, retention/soft-delete state |
+| Destroy | Key ID/version, destruction request, approval, backend confirmation |
+| Restore | Restored version, approver, backup source, target environment |
 
-Không ghi key material khi rotate hoặc backup. Audit cần cho biết version nào được tạo/thu hồi và trạng thái thay đổi, để điều tra có thể xác định secret cũ còn được dùng ở đâu.
+Never log key material during rotation or backup. Audits should reflect which versions were created/revoked and how states changed so investigators can determine where old secrets remained in use.
 
-## 14. Liên kết secret manager với KMS/HSM audit
+## 14. Linking Secret Manager Audits with KMS/HSM Audits
 
-Secret manager thường ghi nhận lần đọc secret; KMS/HSM ghi nhận thao tác trên key. Hai nguồn cung cấp góc nhìn khác nhau:
+Secret managers typically record secret reads; KMS/HSMs record key operations. Each source offers a distinct perspective:
 
-- Secret manager audit cho biết principal lấy secret hoặc version nào.
-- KMS audit cho biết key nào thực hiện encrypt, decrypt, wrap, unwrap, sign hoặc verify.
-- HSM audit có thể ghi session, role, token, object handle và operation theo khả năng thiết bị.
+- Secret manager audits show which principal fetched which secret or version.
+- KMS audits show which key executed encrypt, decrypt, wrap, unwrap, sign, or verify.
+- HSM audits may record sessions, roles, tokens, object handles, and operations per device capabilities.
 
-Với envelope encryption, ứng dụng có thể lấy ciphertext/wrapped DEK từ secret store rồi yêu cầu KMS unwrap DEK. Cần nối event của secret store với KMS operation bằng request ID, workload identity, key ID, thời gian và trace context.
+With envelope encryption, an application may fetch a ciphertext/wrapped DEK from a secret store and ask the KMS to unwrap the DEK. Link secret store events with KMS operations using request IDs, workload identities, key IDs, timestamps, and trace context.
 
-Không giả định một lần đọc secret luôn tạo đúng một event KMS. Secret manager có thể cache plaintext hoặc DEK; một operation có thể được batch; provider có thể dùng session hoặc data key cache. Tài liệu backend và kiến trúc thực tế quyết định mức độ quan sát được.
+Never assume a single secret read always produces exactly one KMS event. Secret managers may cache plaintext or DEKs; operations may be batched; providers may use sessions or data key caches. Backend documentation and actual architecture dictate observability granularity.
 
-## 15. Không ghi secret value vào audit log
+## 15. Never Log Secret Values in Audit Logs
 
-Audit phải ghi lại **sự kiện truy cập**, không sao chép bí mật được truy cập. Nếu log chứa secret value, hệ thống logging trở thành một kho secret thứ hai, thường có nhiều người và công cụ được quyền tìm kiếm hơn vault ban đầu.
+Audits must record the **access event**, not copy the accessed secret. If logs contain secret values, the logging system becomes a secondary secret store, usually searchable by far more people and tools than the original vault.
 
-Không ghi:
+Never log:
 
-- Password, passphrase, API token hoặc Authorization header.
-- Private key, secret key, DEK hoặc plaintext sau giải mã.
-- Request/response body chứa credential.
-- PIN, recovery code, refresh token hoặc cookie session.
-- Environment dump hoặc toàn bộ config có secret.
+- Passwords, passphrases, API tokens, or `Authorization` headers.
+- Private keys, secret keys, DEKs, or decrypted plaintext.
+- Request/response bodies containing credentials.
+- PINs, recovery codes, refresh tokens, or session cookies.
+- Environment dumps or full configurations containing secrets.
 
-Có thể ghi:
+You can log:
 
-- Principal ID và role.
-- Secret resource ID và version.
-- Operation, timestamp và outcome.
-- Policy decision, request ID và approval reference.
-- Workload, environment và source context đã được làm sạch.
+- Principal ID and role.
+- Secret resource ID and version.
+- Operation, timestamp, and outcome.
+- Policy decision, request ID, and approval reference.
+- Sanitized workload, environment, and source context.
 
-Redaction phải diễn ra trước khi event rời process hoặc trước khi được gửi vào pipeline log. Chỉ che ở giao diện tìm kiếm là chưa đủ nếu raw event vẫn chứa secret trong storage.
+Redaction must happen before events leave the source process or enter the log pipeline. Masking only in search UIs is insufficient if raw events still store secrets in storage.
 
-## 16. Bảo vệ audit log khỏi sửa đổi
+## 16. Protecting Audit Logs from Tampering
 
-Audit log có giá trị chứng cứ. Nếu principal có quyền truy cập secret cũng có thể xóa hoặc sửa log, kẻ tấn công có thể che giấu hoạt động.
+Audit logs carry evidentiary value. If a principal with secret access can also delete or alter logs, an attacker can hide their tracks.
 
-Các biện pháp:
+Countermeasures:
 
-- Gửi audit event tới hệ thống logging tách biệt với workload nguồn.
-- Dùng append-only hoặc immutable/WORM storage theo retention.
-- Tách quyền ghi log, đọc log, quản trị log và xóa log.
-- Dùng account/project/security domain riêng cho audit storage.
-- Mã hóa log khi truyền và khi lưu.
-- Đồng bộ thời gian và theo dõi clock drift.
-- Bảo vệ cấu hình audit khỏi bị tắt hoặc giảm phạm vi.
-- Ghi nhận việc thay đổi logging, retention và destination như một audit event riêng.
+- Ship audit events to a logging system isolated from source workloads.
+- Use append-only or immutable/WORM storage per retention rules.
+- Separate permissions to write logs, read logs, administer logs, and delete logs.
+- Use a dedicated account/project/security domain for audit storage.
+- Encrypt logs in transit and at rest.
+- Synchronize clocks and monitor clock drift.
+- Protect audit configurations against being disabled or narrowed in scope.
+- Record changes to logging, retention, and destinations as distinct audit events.
 
-Hash chain hoặc chữ ký event có thể tăng khả năng phát hiện sửa đổi, nhưng cần quản lý khóa ký và anchor độc lập. Một hash chain không bảo vệ được log nếu kẻ tấn công kiểm soát cả log store lẫn khóa/điểm neo.
+Hash chains or event signatures can strengthen tamper detection, provided signing keys and anchors are managed independently. A hash chain cannot protect logs if an attacker controls both the log store and the signing key/anchor.
 
-## 17. Phân quyền truy cập audit log
+## 17. Controlling Access to Audit Logs
 
-Không phải ai cũng cần xem mọi audit event. Log có thể chứa thông tin về cấu trúc hạ tầng, danh tính, hoạt động của nhân viên và resource nhạy cảm.
+Not everyone needs to view every audit event. Logs can expose infrastructure topology, identities, employee activities, and sensitive resources.
 
-Nên tách các quyền:
+Separate permissions:
 
-| Quyền | Người/nhóm thường cần |
+| Permission | Typical Holders |
 |---|---|
-| Emit/write | Secret manager, KMS/HSM gateway hoặc collector được xác thực |
-| Search/read | Security analyst, incident responder theo phạm vi |
-| Configure | Security platform owner hoặc audit administrator |
-| Export | Người được phê duyệt cho điều tra/compliance |
-| Delete/retention override | Quyền đặc biệt, dual control và audit riêng |
+| Emit/write | Secret manager, KMS/HSM gateway, or authenticated collectors |
+| Search/read | Security analysts, incident responders within scope |
+| Configure | Security platform owners or audit administrators |
+| Export | Personnel approved for investigations/compliance |
+| Delete/retention override | Privileged role, dual control, and separate auditing |
 
-Workload thông thường không được xóa audit event. Quản trị viên vault không nên mặc định có quyền xóa bằng chứng audit. Nếu cần export log cho điều tra, phải bảo vệ bản export và ghi lại ai đã truy cập.
+Ordinary workloads must never delete audit events. Vault administrators should not inherently hold permissions to delete audit evidence. When exporting logs for investigations, protect exports and audit who accessed them.
 
-## 18. Tích hợp SIEM và pipeline tập trung
+## 18. Integrating with SIEM and Centralized Pipelines
 
-Audit event từ secret manager, IAM, KMS/HSM, cloud control plane và workload nên được chuyển đến pipeline tập trung để chuẩn hóa và phân tích.
+Audit events from secret managers, IAM, KMS/HSM, cloud control planes, and workloads should flow into a centralized pipeline for normalization and analysis.
 
-Một pipeline điển hình:
+A typical pipeline:
 
 ~~~mermaid
 flowchart LR
@@ -361,32 +361,32 @@ flowchart LR
     G --> J["Investigation / compliance evidence"]
 ~~~
 
-Pipeline cần xác thực nguồn gửi, kiểm tra schema, chống mất event, xử lý duplicate và bảo đảm thứ tự tương đối khi có thể. Nên lưu source event ID và ingest time để phân biệt thời điểm phát sinh với thời điểm hệ thống nhận event.
+The pipeline must authenticate senders, validate schemas, prevent event loss, handle duplicates, and preserve relative ordering where possible. Retain both source event IDs and ingest times to distinguish generation time from collector arrival time.
 
-Không phụ thuộc vào một dashboard duy nhất. Cần có quy trình kiểm tra pipeline health, event delay, dropped events và thay đổi cấu hình collector.
+Do not rely on a single dashboard. Monitor pipeline health, event latency, dropped events, and collector configuration changes.
 
-## 19. Phát hiện truy cập bất thường
+## 19. Detecting Anomalous Access
 
-Một số tín hiệu có thể dùng để tạo detection:
+Signals useful for building detections:
 
-- Workload đọc secret ngoài danh sách resource bình thường.
-- User hoặc service account truy cập secret production từ môi trường development.
-- Một principal liệt kê số lượng lớn secret trong thời gian ngắn.
-- Nhiều lần denied access tới các path hoặc tenant khác nhau.
-- Secret được đọc từ IP, region, cluster hoặc thiết bị mới.
-- Truy cập vào giờ hoặc thời điểm không phù hợp với lịch workload.
-- Một principal đọc secret ngay sau khi được cấp role mới.
-- Thao tác export, backup hoặc restore bất thường.
-- Một secret cũ hoặc version đã bị disable tiếp tục được yêu cầu.
-- Rotation thất bại nhiều lần hoặc bị dừng trước khi hoàn tất.
-- Thay đổi audit policy, log destination hoặc retention ngay trước một lần đọc nhạy cảm.
-- Human account đọc hàng loạt secret mà không có ticket hoặc approval.
+- A workload reading secrets outside its normal resource list.
+- A user or service account accessing production secrets from a development environment.
+- A principal enumerating a large number of secrets in a short window.
+- Repeated denied accesses across different paths or tenants.
+- Secrets read from unfamiliar IPs, regions, clusters, or devices.
+- Access occurring at hours or times inconsistent with workload schedules.
+- A principal reading secrets right after receiving a new role.
+- Unusual export, backup, or restore operations.
+- Requests for an old secret or disabled version.
+- Repeated rotation failures or rotations halted before completion.
+- Changes to audit policies, log destinations, or retention immediately preceding sensitive reads.
+- Human accounts bulk-reading secrets without an associated ticket or approval.
 
-Không nên tạo cảnh báo chỉ dựa trên một thuộc tính đơn lẻ như IP hoặc giờ truy cập. Cần kết hợp identity, workload, resource, policy change, baseline, request volume và ngữ cảnh thay đổi hợp lệ để giảm false positive.
+Never alert based on a single isolated attribute such as IP or time of day. Combine identity, workload, resource, policy changes, baselines, request volume, and legitimate change context to reduce false positives.
 
-## 20. Ví dụ detection rule
+## 20. Example Detection Rule
 
-Ví dụ logic phát hiện một workload đọc nhiều secret ngoài baseline:
+Example logic detecting a workload reading many secrets beyond baseline:
 
 ~~~text
 IF
@@ -400,211 +400,211 @@ THEN
   include = [principal.id, resources, source, request_ids]
 ~~~
 
-Đây là pseudocode minh họa, không phải cú pháp SIEM cụ thể. allowed_secret_count phải được xác định theo baseline của workload. Job rotation, backup hoặc deployment có thể truy cập nhiều secret hợp lệ; cần gắn change window hoặc workload identity riêng để phân biệt.
+This is illustrative pseudocode, not a specific SIEM syntax. `allowed_secret_count` must be established from the workload's baseline. Rotation, backup, or deployment jobs may legitimately touch many secrets; tag change windows or assign dedicated workload identities to differentiate them.
 
-Một rule khác có thể phát hiện quyền vừa được mở rộng rồi secret được đọc:
+Another rule can detect newly expanded privileges followed by secret reads:
 
-1. Principal được cấp role mới có quyền đọc secret production.
-2. Trong khoảng thời gian ngắn sau đó, principal đọc một hoặc nhiều secret nhạy cảm.
-3. Không có approval hoặc change request tương ứng.
-4. Tạo alert kết hợp policy event và secret access event.
+1. A principal is granted a new role with permission to read production secrets.
+2. Shortly afterward, the principal reads one or more sensitive secrets.
+3. No corresponding approval or change request exists.
+4. Generate an alert correlating the policy event and the secret access event.
 
-## 21. Baseline theo workload và người dùng
+## 21. Baselines by Workload and User
 
-Baseline mô tả hành vi truy cập thông thường của từng principal:
+Baselines describe expected access behavior per principal:
 
-- Secret/resource nào được đọc.
-- Tần suất và khung thời gian.
-- Môi trường, cluster, namespace và region.
-- Operation được phép.
-- Version nào thường được dùng.
-- Lịch rotation, deployment và backup.
+- Which secrets/resources are read.
+- Frequency and time windows.
+- Environment, cluster, namespace, and region.
+- Permitted operations.
+- Which versions are normally used.
+- Rotation, deployment, and backup schedules.
 
-Baseline không nên trở thành allowlist vĩnh viễn. Khi workload thay đổi, baseline cần được cập nhật qua change process và review. Nếu tự động học mọi hành vi mới mà không có kiểm soát, kẻ tấn công có thể dần làm độc baseline.
+Baselines must not become permanent allowlists. When workloads change, update baselines via change management and review. Automatically learning all new behavior unchecked lets attackers gradually poison baselines.
 
-Với human access, baseline nên xét role, ticket, on-call schedule, approval và mức độ nhạy cảm của secret. Một quản trị viên có thể cần quyền break-glass nhưng không nên đọc production secrets thường xuyên nếu nhiệm vụ không yêu cầu.
+For human access, baselines should factor in role, tickets, on-call schedules, approvals, and secret sensitivity. An administrator may hold break-glass access yet should not routinely read production secrets when duties do not require it.
 
-## 22. Break-glass và emergency access
+## 22. Break-Glass and Emergency Access
 
-Break-glass là cơ chế cấp quyền khẩn cấp khi quy trình thông thường không đáp ứng được sự cố. Đây là ngoại lệ có rủi ro cao và phải được audit chặt chẽ.
+Break-glass is an emergency access mechanism used when standard workflows cannot resolve an incident. It is a high-risk exception and must be tightly audited.
 
-Một quy trình tốt:
+A sound workflow:
 
-1. Người yêu cầu xác thực bằng identity riêng và MFA mạnh.
-2. Nêu incident ID, lý do, phạm vi và thời hạn cần quyền.
-3. Hệ thống cấp quyền tạm thời với scope tối thiểu.
-4. Nếu điều kiện cho phép, yêu cầu dual approval hoặc quorum.
-5. Ghi audit cả yêu cầu, phê duyệt, grant, secret read và revoke.
-6. Tự động hết hạn quyền sau thời gian ngắn.
-7. Rà soát mọi operation thực hiện trong phiên.
-8. Rotate secret nếu có khả năng bị lộ trong quá trình khẩn cấp.
+1. Requester authenticates with an individual identity and strong MFA.
+2. States incident ID, justification, scope, and required duration.
+3. System grants temporary access with minimal scope.
+4. Where conditions permit, require dual approval or quorum.
+5. Audit the request, approval, grant, secret reads, and revocation.
+6. Automatically expire privileges after a short window.
+7. Review all operations performed during the session.
+8. Rotate secrets if exposure occurred during the emergency.
 
-Không dùng tài khoản admin dùng chung cho break-glass. Nếu credential khẩn cấp phải được lưu offline, cần quản lý sealed secret, kiểm kê người giữ, kiểm tra định kỳ và ghi nhận mỗi lần mở.
+Never use shared admin accounts for break-glass. If emergency credentials must be stored offline, manage sealed secrets, inventory custodians, inspect periodically, and log every opening.
 
-## 23. Rà soát quyền truy cập định kỳ
+## 23. Periodic Access Reviews
 
-Audit không chỉ phục vụ điều tra sau sự cố. Dữ liệu truy cập thực tế giúp rà soát xem quyền hiện tại có còn cần thiết không.
+Auditing does not serve post-incident investigation alone. Actual access data helps review whether existing permissions remain necessary.
 
-Trong access review, cần xem:
+During access reviews, examine:
 
-- Principal nào đang có quyền đọc secret?
-- Principal nào thực sự đã dùng quyền trong kỳ?
-- Có role hoặc group nào quá rộng?
-- Secret có owner rõ ràng không?
-- Workload cũ hoặc service account không còn hoạt động có còn quyền?
-- Human access có approval và ticket phù hợp không?
-- Quyền export, delete, rotate và administer có bị gộp quá nhiều?
-- Có secret/version không còn consumer nhưng vẫn tồn tại?
+- Which principals currently hold permission to read secrets?
+- Which principals actually exercised those rights during the period?
+- Are any roles or groups overly broad?
+- Do secrets have clear owners?
+- Do stale workloads or inactive service accounts still hold access?
+- Does human access carry valid approvals and tickets?
+- Are export, delete, rotate, and administer rights overly bundled?
+- Do secrets/versions persist without active consumers?
 
-Không dùng “không có access event” làm bằng chứng duy nhất rằng quyền không cần thiết. Có thể log chưa đầy đủ hoặc workload dùng cache. Cần kết hợp inventory, dependency, owner và kế hoạch thay đổi trước khi revoke.
+Never treat "no access events" as sole proof that a permission is unnecessary. Logs may be incomplete or workloads may rely on caches. Combine inventory, dependencies, owners, and change plans before revoking rights.
 
-## 24. Audit truy cập secret trong môi trường nhiều tenant
+## 24. Secret Access Auditing in Multi-Tenant Environments
 
-Trong hệ thống multi-tenant, audit phải giữ được ranh giới tenant:
+In multi-tenant systems, audits must preserve tenant boundaries:
 
-- Ghi tenant ID hoặc security boundary đã được xác thực.
-- Liên kết principal với tenant/workload scope.
-- Không cho phép principal tenant A enumerate resource tenant B.
-- Ghi lại policy decision và resource scope tại thời điểm truy cập.
-- Tách quyền đọc audit theo tenant hoặc chỉ cho phép security role phù hợp xem cross-tenant.
-- Không đưa secret value hoặc dữ liệu khách hàng không cần thiết vào event.
+- Record verified tenant IDs or security boundaries.
+- Bind principals to tenant/workload scopes.
+- Prevent tenant A principals from enumerating tenant B resources.
+- Log policy decisions and resource scopes at access time.
+- Partition audit read permissions by tenant or restrict cross-tenant visibility to authorized security roles.
+- Never place secret values or unnecessary customer data into events.
 
-Nếu resource path chứa tenant ID, vẫn cần kiểm tra authorization ở backend; không dựa vào việc caller tự truyền path đúng. Cross-tenant denied events là tín hiệu quan trọng và nên được cảnh báo theo mức độ.
+Even if a resource path includes a tenant ID, enforce backend authorization; never rely on callers passing the right path. Cross-tenant denied events are high-signal indicators and should trigger severity-appropriate alerts.
 
-## 25. Đồng bộ thời gian và tương quan sự kiện
+## 25. Time Synchronization and Event Correlation
 
-Điều tra cần dựng thứ tự sự kiện từ nhiều hệ thống. Nếu clock lệch, có thể hiểu sai rằng policy được sửa sau lần đọc secret hoặc một operation xảy ra trước khi token được cấp.
+Investigations must reconstruct event ordering across multiple systems. Clock drift can make it look like a policy changed after a secret read or an operation occurred before a token was issued.
 
-Nên:
+Best practices:
 
-- Ghi timestamp theo UTC và định dạng chuẩn.
-- Giữ cả event time từ nguồn và ingest time ở collector.
-- Đồng bộ thời gian qua nguồn tin cậy và theo dõi clock drift.
-- Dùng request ID, trace ID, session ID hoặc correlation ID khi có thể.
-- Giữ principal ID, resource ID, key ID/version nhất quán giữa hệ thống.
-- Ghi source system và event schema version.
+- Record timestamps in UTC using a standard format.
+- Retain both source event time and collector ingest time.
+- Synchronize clocks via trusted sources and monitor clock drift.
+- Propagate request IDs, trace IDs, session IDs, or correlation IDs whenever possible.
+- Keep principal IDs, resource IDs, and key IDs/versions consistent across systems.
+- Record source system and event schema version.
 
-Không ghép event chỉ dựa trên timestamp gần nhau. Khi không có correlation ID, cần dùng nhiều thuộc tính và ghi rõ mức độ chắc chắn của quan hệ.
+Do not join events solely by nearby timestamps. When correlation IDs are missing, combine multiple attributes and document the confidence level of the link.
 
-## 26. Retention và bảo vệ dữ liệu audit
+## 26. Retention and Protection of Audit Data
 
-Audit log có thể chứa danh tính, địa chỉ mạng, lịch làm việc và thông tin vận hành. Cần cân bằng khả năng điều tra với quyền riêng tư và nghĩa vụ lưu trữ.
+Audit logs can contain identities, network addresses, work schedules, and operational details. Balance investigative capability against privacy and retention obligations.
 
-Retention policy nên xác định:
+Retention policies should define:
 
-- Thời hạn theo loại event và mức độ nhạy cảm.
-- Yêu cầu pháp lý, hợp đồng và compliance.
-- Cách giữ log cho incident/legal hold.
-- Cách xóa an toàn sau khi hết retention.
-- Quyền truy cập và export trong thời gian lưu.
-- Mã hóa khi truyền/lưu và quản lý khóa bảo vệ log.
-- Khả năng chứng minh log không bị sửa.
+- Duration by event type and sensitivity.
+- Legal, contractual, and compliance requirements.
+- Legal/incident hold procedures.
+- Secure deletion after retention expires.
+- Access and export permissions during retention.
+- Encryption in transit/at rest and management of log-protection keys.
+- Ability to prove logs were not altered.
 
-Không giữ mọi log vô thời hạn chỉ vì storage rẻ. Ngược lại, không đặt retention quá ngắn khiến tổ chức không thể điều tra sự cố được phát hiện muộn. Quyết định cần dựa trên threat model và yêu cầu áp dụng.
+Do not keep all logs indefinitely merely because storage is cheap. Conversely, do not set retention so short that the organization cannot investigate late-discovered incidents. Base decisions on threat models and applicable requirements.
 
-## 27. Bảo vệ audit pipeline khỏi bị vô hiệu hóa
+## 27. Protecting the Audit Pipeline Against Disabling
 
-Kẻ tấn công có thể tìm cách tắt audit, thay destination hoặc làm nghẽn event pipeline trước khi truy cập secret. Vì vậy, cần giám sát chính hệ thống audit:
+Attackers may attempt to disable auditing, redirect destinations, or flood event pipelines before accessing secrets. Monitor the audit infrastructure itself:
 
-- Alert khi audit logging bị disable hoặc cấu hình giảm event category.
-- Alert khi collector ngừng nhận event hoặc event delay vượt ngưỡng.
-- Theo dõi dropped event, queue backlog và authentication failure của collector.
-- Ghi lại thay đổi destination, retention và access policy.
-- Tách quyền quản trị audit khỏi quyền quản trị secret.
-- Có buffer/retry bền vững để tránh mất event khi mạng gián đoạn.
-- Kiểm tra định kỳ rằng event test xuất hiện đầy đủ trong immutable store và SIEM.
+- Alert when audit logging is disabled or configured to drop event categories.
+- Alert when collectors stop receiving events or event latency exceeds thresholds.
+- Track dropped events, queue backlogs, and collector authentication failures.
+- Record changes to destinations, retention, and access policies.
+- Separate audit administration permissions from secret administration permissions.
+- Maintain durable buffering/retries to prevent event loss during network disruptions.
+- Periodically verify test events appear intact in the immutable store and SIEM.
 
-Nếu không thể ghi audit trong một thời gian, policy phải quyết định thao tác secret nhạy cảm có được tiếp tục hay không. Với thao tác đặc biệt quan trọng, có thể cần fail-closed; với hệ thống availability cao, cần buffer an toàn và cảnh báo ngay.
+If auditing cannot be written for a period, policies must decide whether sensitive secret operations may continue. High-criticality operations may require failing closed; high-availability systems require safe buffering and immediate alerts.
 
-## 28. Incident response khi phát hiện truy cập secret bất thường
+## 28. Incident Response When Anomalous Secret Access Is Detected
 
-Khi có alert, đội phản ứng cần xác minh và giới hạn phạm vi:
+Upon receiving an alert, responders must verify and bound scope:
 
-1. Xác định principal, resource, version, operation và outcome.
-2. Kiểm tra identity/session có hợp lệ và có dấu hiệu bị chiếm quyền không.
-3. Dựng chuỗi policy change, grant, secret read và KMS/HSM operation.
-4. Kiểm tra workload, host, deployment, source network và request trace.
-5. Xác định secret có thể đã bị lộ hoặc chỉ có request bị từ chối.
-6. Cô lập principal/workload hoặc thu hồi session khi cần.
-7. Rotate/revoke secret và key bị ảnh hưởng theo thứ tự dependency.
-8. Kiểm tra downstream system để tìm dấu hiệu credential được sử dụng.
-9. Bảo toàn audit evidence và ngăn thay đổi/xóa log.
-10. Ghi nhận phạm vi, timeline, quyết định và bằng chứng.
+1. Identify principal, resource, version, operation, and outcome.
+2. Check whether the identity/session is valid or shows signs of compromise.
+3. Reconstruct the chain of policy changes, grants, secret reads, and KMS/HSM operations.
+4. Inspect workload, host, deployment, source network, and request traces.
+5. Determine whether the secret value may have been exposed or only requests were denied.
+6. Isolate the principal/workload or revoke sessions as needed.
+7. Rotate/revoke affected secrets and keys in dependency order.
+8. Inspect downstream systems for evidence of credential usage.
+9. Preserve audit evidence and prevent log alteration/deletion.
+10. Document scope, timeline, decisions, and evidence.
 
-Nếu private key bị truy cập trái phép, cần xem xét certificate revocation, key replacement và dữ liệu/chữ ký bị ảnh hưởng. Nếu service password bị lộ, phải rotate ở cả secret manager lẫn hệ thống đích, rồi xác minh consumer đã chuyển sang version mới.
+If a private key was accessed without authorization, consider certificate revocation, key replacement, and affected data/signatures. If a service password was exposed, rotate at both the secret manager and target system, then confirm consumers switched to the new version.
 
-## 29. Kiểm thử audit control
+## 29. Testing Audit Controls
 
-Không nên chờ sự cố mới biết audit có hoạt động. Tạo các bài kiểm tra có kiểm soát:
+Do not wait for an incident to learn whether auditing works. Build controlled test cases:
 
-| Test | Kết quả mong đợi |
+| Test | Expected Outcome |
 |---|---|
-| Workload được phép đọc secret | Có event success với principal/resource/version chính xác |
-| Workload không có quyền đọc | Có event denied và policy reason |
-| Human liệt kê nhiều secret | Có event list/search và cảnh báo theo policy |
-| Thay đổi policy | Có before/after hoặc policy version và actor |
-| Rotate secret | Có event start/success/failure và version liên quan |
-| Disable/revoke | Có event actor, resource, approval và outcome |
-| Break-glass | Có yêu cầu, approval, grant, access và revoke |
-| Audit destination bị đổi | Có event và alert độc lập |
-| Collector ngừng nhận event | Health alert hoặc event gap được phát hiện |
-| Restore backup | Có event truy cập key/secret và restore approval |
+| Authorized workload reads secret | Success event with accurate principal/resource/version |
+| Unauthorized workload attempts read | Denied event with policy reason |
+| Human enumerates many secrets | List/search events and policy-based alert |
+| Policy modification | Before/after or policy version and actor logged |
+| Secret rotation | Start/success/failure events and relevant versions logged |
+| Disable/revoke | Event with actor, resource, approval, and outcome |
+| Break-glass | Request, approval, grant, access, and revocation events |
+| Audit destination modified | Separate event and independent alert |
+| Collector stops receiving events | Health alert or event gap detected |
+| Backup restore | Key/secret access and restore approval events |
 
-Test phải dùng secret và identity thử. Không tạo truy cập trái phép vào production để thử detection nếu chưa có change/incident simulation được phê duyệt.
+Tests must use test secrets and test identities. Never simulate unauthorized production access to test detections without an approved change/incident simulation.
 
-## 30. Ví dụ triển khai: Java service đọc secret từ vault
+## 30. Implementation Example: Java Service Reading a Secret from a Vault
 
-Một Java service lấy database credential từ secret manager khi khởi động. Thiết kế nên:
+A Java service retrieves database credentials from a secret manager at startup. The design should:
 
-1. Workload xác thực bằng workload identity ngắn hạn.
-2. Secret manager policy chỉ cho phép đọc đúng secret path và version cần thiết.
-3. Secret manager phát audit event với principal, resource, version, operation và outcome.
-4. Ứng dụng không ghi secret value vào log; nếu kết nối database thất bại, chỉ ghi mã lỗi và request ID.
-5. Database audit ghi principal/database role và kết quả kết nối.
-6. Nếu service cần dùng KMS để unwrap DEK, KMS audit ghi key ID và operation.
-7. Correlation ID liên kết lần đọc secret, kết nối database và operation KMS khi kiến trúc hỗ trợ.
-8. Security monitoring cảnh báo khi workload đọc secret ngoài scope hoặc đọc nhiều version bất thường.
-9. Rotation tạo version mới, cập nhật workload và ghi nhận việc ngừng sử dụng version cũ.
+1. Authenticate the workload using a short-lived workload identity.
+2. Restrict secret manager policies to reading only the exact required secret path and version.
+3. Have the secret manager emit an audit event with principal, resource, version, operation, and outcome.
+4. Ensure the application never logs secret values; if database connection fails, log only the error code and request ID.
+5. Have database audits record the principal/database role and connection outcome.
+6. If the service calls KMS to unwrap a DEK, have KMS audits record key ID and operation.
+7. Propagate correlation IDs connecting secret read, database connection, and KMS operations where supported by architecture.
+8. Have security monitoring alert when workloads read out-of-scope secrets or abnormally many versions.
+9. During rotation, create a new version, update the workload, and audit retirement of the old version.
 
-Audit cho biết credential đã được cấp cho workload; database audit cho biết credential hoặc database identity đã được sử dụng để kết nối. Không ghi password vào application log để tạo mối liên kết này.
+Audits show which credential was issued to the workload; database audits show which credential or database identity was used to connect. Never log passwords in application logs to create that linkage.
 
-## 31. Checklist thiết kế Secret access audit
+## 31. Secret Access Auditing Design Checklist
 
-Trước khi đưa secret access audit vào production, hãy xác nhận:
+Before enabling secret access auditing in production, confirm:
 
-- [ ] Đã có inventory secret, owner, purpose, environment và classification.
-- [ ] Đã xác định nguồn audit của secret manager, IAM, KMS/HSM và workload.
-- [ ] Ghi cả control-plane và data-plane events.
-- [ ] Ghi success, denied, failed, list, export, rotate, revoke và destroy.
-- [ ] Principal ID ổn định, phân biệt human với workload.
-- [ ] Resource ID và version được ghi mà không ghi secret value.
-- [ ] Event có timestamp UTC, operation, outcome, policy decision và request ID.
-- [ ] Approval/ticket được liên kết với thao tác nhạy cảm.
-- [ ] Raw event được redaction trước khi rời nguồn; không log token/password/key bytes.
-- [ ] Audit store tách biệt, append-only/immutable và có phân quyền.
-- [ ] Thay đổi logging, retention và destination cũng được audit.
-- [ ] Pipeline có health monitoring, chống mất event và xử lý duplicate.
-- [ ] SIEM có detection cho enumeration, denied burst, role escalation và truy cập bất thường.
-- [ ] Break-glass có MFA, scope hẹp, thời hạn, approval và audit đầy đủ.
-- [ ] Có access review định kỳ và xử lý principal không còn dùng.
-- [ ] Retention phù hợp yêu cầu pháp lý, điều tra và quyền riêng tư.
-- [ ] Có test cho allow, deny, policy change, rotation, revoke, restore và audit outage.
-- [ ] Có incident response để cô lập principal, rotate secret và bảo toàn evidence.
+- [ ] Inventory exists for secrets, owners, purposes, environments, and classifications.
+- [ ] Audit sources identified across secret manager, IAM, KMS/HSM, and workloads.
+- [ ] Both control-plane and data-plane events are captured.
+- [ ] Success, denied, failed, list, export, rotate, revoke, and destroy are logged.
+- [ ] Principal IDs are stable and distinguish humans from workloads.
+- [ ] Resource IDs and versions are logged without logging secret values.
+- [ ] Events include UTC timestamp, operation, outcome, policy decision, and request ID.
+- [ ] Approvals/tickets are linked to sensitive operations.
+- [ ] Raw events are redacted before leaving the source; no tokens/passwords/key bytes logged.
+- [ ] Audit store is isolated, append-only/immutable, and access-controlled.
+- [ ] Changes to logging, retention, and destinations are also audited.
+- [ ] Pipeline has health monitoring, loss prevention, and duplicate handling.
+- [ ] SIEM includes detections for enumeration, denied bursts, role escalation, and anomalous access.
+- [ ] Break-glass enforces MFA, narrow scope, expiration, approval, and full auditing.
+- [ ] Periodic access reviews exist and remove stale principals.
+- [ ] Retention aligns with legal, investigative, and privacy requirements.
+- [ ] Tests cover allow, deny, policy change, rotation, revocation, restore, and audit outages.
+- [ ] Incident response procedures exist to isolate principals, rotate secrets, and preserve evidence.
 
-## 32. Checklist điều tra một lần truy cập bất thường
+## 32. Checklist for Investigating Anomalous Access
 
-Khi nhận alert, hãy xác nhận:
+When an alert fires, verify:
 
-- [ ] Principal và session có đúng owner không?
-- [ ] Workload/host/deployment có nằm trong change window không?
-- [ ] Secret resource và version nào đã được truy cập?
-- [ ] Request được allow, deny hay fail?
-- [ ] Policy hoặc role có vừa thay đổi không?
-- [ ] Có approval/ticket hợp lệ không?
-- [ ] Có KMS/HSM operation hoặc downstream usage tương ứng không?
-- [ ] Có truy cập list/export hoặc nhiều tenant/resource khác không?
-- [ ] Có thể đã lộ secret value hay chỉ có request metadata?
-- [ ] Đã revoke session/identity và rotate secret cần thiết chưa?
-- [ ] Audit evidence đã được bảo toàn và timeline đã được dựng chưa?
+- [ ] Do the principal and session match their legitimate owner?
+- [ ] Was the workload/host/deployment within a change window?
+- [ ] Which secret resource and version were accessed?
+- [ ] Was the request allowed, denied, or failed?
+- [ ] Did a policy or role change recently?
+- [ ] Does a valid approval/ticket exist?
+- [ ] Are there corresponding KMS/HSM operations or downstream usages?
+- [ ] Were there list/export operations or access across multiple tenants/resources?
+- [ ] Could the secret value have been exposed, or only request metadata?
+- [ ] Have sessions/identities been revoked and necessary secrets rotated?
+- [ ] Is audit evidence preserved and the timeline reconstructed?
 
-Secret access audit biến hoạt động truy cập bí mật thành bằng chứng có thể kiểm tra và phân tích. Muốn audit có giá trị, cần nhận diện chính xác principal và resource, ghi cả allow lẫn deny, bao phủ thay đổi quyền và vòng đời secret, bảo vệ log khỏi sửa đổi, đồng thời không đưa secret value vào chính hệ thống log. Kết hợp audit của secret manager, IAM, KMS/HSM và workload sẽ giúp tổ chức phát hiện truy cập bất thường, điều tra có căn cứ và duy trì quyền truy cập theo nguyên tắc tối thiểu.
+Secret access auditing turns secret access activity into inspectable, analyzable evidence. To make auditing valuable, accurately identify principals and resources, record both allows and denies, cover privilege changes and secret lifecycles, protect logs from tampering, and keep secret values out of the logging system itself. Combining audits from the secret manager, IAM, KMS/HSM, and workloads helps organizations detect anomalous access, conduct evidence-based investigations, and maintain least-privilege access.

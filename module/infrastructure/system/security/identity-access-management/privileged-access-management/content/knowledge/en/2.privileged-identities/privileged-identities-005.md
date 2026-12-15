@@ -1,137 +1,137 @@
-# Root và superuser identity
+# Root and superuser identity
 
-## 1. Root là một danh tính đặc quyền, không chỉ là tên tài khoản
+## 1. Root is a privileged identity, not merely an account name
 
-Trong các hệ thống Unix và Linux, `root` thường là tên tài khoản gắn với user ID bằng `0`, viết tắt là **UID 0**. Đây là danh tính quản trị có ảnh hưởng rất lớn đến hệ điều hành, dữ liệu và các cơ chế bảo vệ cục bộ.
+On Unix and Linux systems, `root` is typically the account name associated with user ID `0`, abbreviated as **UID 0**. This is an administrative identity carrying very large impact over the operating system, data, and local protection mechanisms.
 
-Điểm cần nhớ là tên `root` và quyền quản trị không hoàn toàn đồng nhất:
+A key point is that the name `root` and administrative privilege are not strictly synonymous:
 
-- Một tài khoản mang tên khác nhưng có UID 0 vẫn phải được xem là tài khoản có đặc quyền tương đương trong cùng ngữ cảnh hệ thống.
-- Một người dùng có UID khác 0 vẫn có thể nhận quyền root qua cơ chế ủy quyền hoặc điều khiển một thành phần đang chạy với quyền cao.
-- Một tiến trình có thể mang danh tính hiệu lực khác với danh tính ban đầu của người đăng nhập.
-- Phạm vi quyền còn phụ thuộc cơ chế bảo vệ, capabilities và namespace, không chỉ một chuỗi tên trong log.
+- An account bearing a different name yet holding UID 0 must still be treated as having equivalent privileges within the same system context.
+- A non-zero UID user can still acquire root privileges through delegation mechanisms or by controlling a component running with elevated rights.
+- A process may carry an effective identity different from the initial login user's identity.
+- Permission scope also depends on security mechanisms, capabilities, and namespaces, not solely a name string in logs.
 
-**Superuser identity** là khái niệm rộng hơn, chỉ danh tính có quyền quản trị rất cao trong một phạm vi nhất định. Root của hệ điều hành là một ví dụ; tài khoản superuser của cơ sở dữ liệu hoặc danh tính quản trị nền tảng là những ví dụ khác. Chúng không mặc nhiên có cùng quyền và cùng ranh giới tin cậy.
+**Superuser identity** is a broader concept referring to an identity holding very high administrative privileges within a given scope. OS root is one example; a database superuser account or a platform administrative identity are others. They do not inherently share the same permissions or trust boundaries.
 
-Trong PAM, cần quản lý cả tài khoản root, credential dùng để truy cập và những đường cho phép chủ thể khác đạt được quyền tương đương. Chỉ cất mật khẩu root vào vault sẽ bỏ sót nhiều đường đặc quyền quan trọng.
+In PAM, it is necessary to manage the root account, credentials used to access it, and paths allowing other subjects to achieve equivalent privilege. Simply storing the root password in a vault misses many critical privileged paths.
 
-## 2. UID, danh tính hiệu lực và quyền thực tế
+## 2. UID, effective identity, and actual permissions
 
-### 2.1. Tên người dùng và UID
+### 2.1. Username and UID
 
-Hệ thống dùng định danh số trong nhiều quyết định phân quyền. Tên tài khoản là cách biểu diễn thuận tiện để con người đọc và quản lý. Vì vậy, đổi tên tài khoản không phải là biện pháp loại bỏ đặc quyền.
+Systems use numeric identifiers in many authorization decisions. Account names serve as convenient representations for humans to read and manage. Therefore, renaming an account does not remove privilege.
 
-Ví dụ, nếu một hệ thống có hai mục tài khoản khác tên nhưng cùng UID 0, việc chỉ kiểm kê tài khoản tên `root` sẽ không phản ánh đầy đủ các danh tính có quyền mạnh. Cần xác định nguồn cấp tài khoản, mục đích và cơ chế truy cập của từng mục.
+For example, if a system has two account entries with different names sharing UID 0, inventorying only the account named `root` fails to reflect all high-privilege identities. The account provisioning source, purpose, and access mechanism of each entry must be identified.
 
-UID cũng cần được hiểu trong đúng hệ thống hoặc namespace. UID 0 trong một container không tự động có cùng phạm vi quyền với UID 0 trên host. Hai máy có tài khoản cùng tên cũng không vì thế trở thành cùng một danh tính có thể quy thuộc cho một người.
+UID must also be understood within the right system or namespace. UID 0 inside a container does not automatically share the same permission scope as UID 0 on the host. Two hosts having accounts with the same name likewise do not become a single identity attributable to one person.
 
-### 2.2. Danh tính đăng nhập và danh tính hiệu lực
+### 2.2. Login identity and effective identity
 
-Một quản trị viên có thể đăng nhập bằng tài khoản cá nhân rồi chạy một tác vụ được ủy quyền dưới danh tính khác. Trong Linux, cần phân biệt khái niệm **real UID** và **effective UID** của tiến trình:
+An administrator may log in with a personal account and then run an authorized task under another identity. In Linux, distinguish between a process's **real UID** and **effective UID**:
 
-- Real UID thường phản ánh danh tính gốc của tiến trình theo luồng tạo và thay đổi danh tính của nó.
-- Effective UID tham gia vào nhiều quyết định kiểm tra quyền truy cập của tiến trình.
-- Các định danh khác và trạng thái bảo mật của tiến trình cũng có thể ảnh hưởng đến quyền thực tế.
+- Real UID generally reflects the originating identity of the process along its creation and identity-transition flow.
+- Effective UID participates in many permission checks for the process.
+- Other identifiers and security attributes of the process can also affect actual permissions.
 
-Không nên dùng real UID như bằng chứng duy nhất về người thực hiện. Một tiến trình có quyền phù hợp có thể thay đổi các định danh của nó. Muốn quy trách nhiệm, cần nối danh tính đăng nhập với sự kiện ủy quyền, tiến trình hoặc phiên và hoạt động tại tài nguyên.
+Do not rely on real UID as sole proof of the actor. A process with sufficient privileges can alter its identifiers. To establish accountability, correlate login identity with delegation events, process or session records, and actions at the resource.
 
-Ví dụ:
+Example:
 
 ```text
-Lan đăng nhập bằng tài khoản cá nhân
-    -> cơ chế ủy quyền chấp nhận một nhiệm vụ quản trị
-    -> tiến trình thực thi dưới quyền root
-    -> hệ thống đích ghi nhận thay đổi
+Lan logs in with personal account
+    -> delegation mechanism authorizes an admin task
+    -> process executes with root privilege
+    -> target system records change
 ```
 
-Nếu bản ghi cuối chỉ có `root`, thông tin về Lan có thể bị mất. Nếu chỉ có log Lan đăng nhập, vẫn chưa biết thao tác nào đã chạy dưới quyền cao.
+If the final record shows only `root`, information about Lan can be lost. If only Lan's login log exists, it remains unknown which operations ran under elevated privilege.
 
-### 2.3. Root có quyền rất lớn nhưng không phải quyền vô hạn
+### 2.3. Root has vast privileges, yet not unlimited power
 
-Theo mô hình Unix truyền thống, superuser có thể vượt qua nhiều kiểm tra quyền truy cập tùy nghi thông thường. Trên Linux hiện đại, quyền còn chịu ảnh hưởng của capabilities, các cơ chế kiểm soát truy cập bắt buộc, namespace và những giới hạn do môi trường thực thi áp đặt.
+Under traditional Unix models, the superuser bypasses many routine discretionary access checks. On modern Linux, permissions are also shaped by capabilities, mandatory access control mechanisms, namespaces, and execution environment constraints.
 
-Ví dụ, một tiến trình UID 0 có thể bị giới hạn bởi chính sách bảo mật hoặc không sở hữu quyền cần thiết trong namespace liên quan. Ngược lại, một tiến trình không có UID 0 nhưng được cấp capability mạnh vẫn cần được kiểm kê như một đường đặc quyền.
+For instance, a UID 0 process may be constrained by security policies or lack needed rights in a relevant namespace. Conversely, a non-UID-0 process granted powerful capabilities must still be inventoried as a privileged path.
 
-Ở ranh giới khác, root trong máy ảo không mặc nhiên điều khiển hypervisor. Root trên một máy chủ cũng không tự động truy cập được kho bằng chứng nằm ở miền quản trị độc lập. Khả năng vượt qua các ranh giới đó phải được đánh giá từ quyền, cấu hình và quan hệ tin cậy thực tế.
+Across other boundaries, root inside a virtual machine does not inherently control the hypervisor. Root on one server also does not automatically access an evidence store in an independent administrative domain. The ability to cross those boundaries must be assessed from actual permissions, configuration, and trust relationships.
 
-Các giới hạn này không làm root trở thành danh tính rủi ro thấp. Trong nhiều môi trường, root vẫn có thể thay đổi cấu hình quan trọng, truy xuất bí mật cục bộ và làm suy yếu các kiểm soát cùng nằm trong phạm vi quản trị của nó.
+These limits do not make root low-risk. In many environments, root can still alter critical configurations, extract local secrets, and weaken controls within its own administrative scope.
 
-## 3. Phân biệt các loại superuser theo phạm vi
+## 3. Distinguishing superuser types by scope
 
-| Danh tính hoặc vai trò | Phạm vi quyền chủ yếu | Không nên mặc định suy ra |
+| Identity or role | Primary permission scope | What must not be assumed |
 |---|---|---|
-| Root của hệ điều hành | Quản trị trong ngữ cảnh hệ điều hành tương ứng | Tự động có quyền quản trị mọi hệ thống kết nối |
-| Root trong container | Quyền trong container và namespace được cấu hình | Luôn tương đương root trên host hoặc luôn được cách ly an toàn |
-| Superuser cơ sở dữ liệu | Quyền rất cao trong hệ quản trị cơ sở dữ liệu | Tự động là root của hệ điều hành; khả năng tác động ra ngoài tùy nền tảng và cấu hình |
-| Quản trị viên thư mục danh tính | Quản lý danh tính, nhóm hoặc chính sách trong miền được giao | Chỉ có tác động tới đăng nhập; thực tế có thể ảnh hưởng nhiều hệ thống phụ thuộc |
-| Danh tính gốc hoặc quản trị tài khoản cloud | Quyền theo mô hình danh tính và tài nguyên của nền tảng cloud | Đồng nghĩa với tài khoản Linux tên `root` trong từng máy ảo |
-| Quản trị viên hypervisor hoặc nền tảng container | Điều khiển hạ tầng và workload trong phạm vi nền tảng | Chỉ là một tài khoản vận hành thông thường trên từng máy |
+| OS root | Administration within the corresponding OS context | Automatically holds admin rights over all connected systems |
+| Container root | Permissions within the configured container and namespace | Always equivalent to host root or always safely isolated |
+| Database superuser | Very high permissions within the DBMS | Automatically OS root; external impact depends on platform and configuration |
+| Identity directory administrator | Manages identities, groups, or policies in the assigned domain | Only affects logins; actually impacts many dependent systems |
+| Cloud account root or top admin identity | Permissions per cloud platform's identity and resource model | Synonymous with the Linux `root` account inside each VM |
+| Hypervisor or container platform administrator | Controls infrastructure and workloads within platform scope | Merely an ordinary operational account on individual hosts |
 
-Tên gọi superuser không đủ để quyết định cách kiểm soát. Cần biết **tài nguyên nào nằm trong phạm vi quyền, hành động nào có thể thực hiện và chủ thể nào có thể sử dụng quyền đó**.
+The label "superuser" is insufficient to decide controls. It is necessary to know **which resources lie within scope, which actions can be performed, and which subjects can use that privilege**.
 
-Trong môi trường cloud, tài khoản hoặc danh tính gốc có thể cần quy trình bảo vệ riêng theo nền tảng. Không áp dụng máy móc cách quản lý mật khẩu Linux cho mọi danh tính cloud, vì phương thức xác thực, khôi phục và khả năng thu hồi có thể khác nhau.
+In cloud environments, root accounts or identities may require platform-specific protection workflows. Linux password-management practices should not be mechanically applied to every cloud identity, as authentication, recovery, and revocation behavior can differ.
 
-## 4. Những đường phổ biến dẫn tới quyền root
+## 4. Common paths leading to root privilege
 
-### 4.1. Đăng nhập trực tiếp
+### 4.1. Direct login
 
-Người dùng xác thực trực tiếp vào tài khoản root bằng một phương thức được hệ thống cho phép, chẳng hạn mật khẩu, khóa hoặc chứng thư SSH.
+Users authenticate directly to the root account using a system-allowed method such as a password, SSH key, or SSH certificate.
 
-Rủi ro lớn của cách này là mất liên kết tự nhiên với danh tính cá nhân, đặc biệt nếu nhiều người cùng giữ credential. Log chỉ ghi root có thể không đủ phân biệt ai thực hiện thao tác.
+A major risk is losing natural linkage to a personal identity, especially when multiple people hold credentials. Logs recording only root may be insufficient to distinguish who acted.
 
-Nếu phải giữ đường trực tiếp cho mục đích cụ thể, cần xác định người được phép, nguồn truy cập, cách quản lý credential, bằng chứng và thời điểm rà soát. Việc một đường đăng nhập tồn tại để khôi phục không có nghĩa nên dùng đường đó cho mọi công việc hằng ngày.
+If a direct path must remain for a specific purpose, define authorized users, access sources, credential management, evidence, and review schedules. A login path existing for recovery does not justify using it for routine daily tasks.
 
-### 4.2. Ủy quyền qua sudo hoặc cơ chế tương tự
+### 4.2. Delegation via sudo or similar mechanisms
 
-`sudo` cho phép chạy tác vụ dưới danh tính được chính sách cho phép, thường được dùng để thực hiện nhiệm vụ quản trị dưới quyền root. Phạm vi thực tế phụ thuộc cấu hình, danh tính đích, câu lệnh và ngữ cảnh.
+`sudo` allows running tasks under a policy-permitted identity, commonly used to execute administrative tasks with root privilege. Actual scope depends on configuration, target identity, commands, and context.
 
-Một người được phép chạy mọi lệnh dưới quyền root vẫn có khả năng quản trị rất rộng, dù họ không biết mật khẩu root. Do đó, “không chia sẻ mật khẩu root” chỉ giải quyết một phần bài toán.
+Someone permitted to run any command as root still holds broad administrative capability, even without knowing the root password. Hence, "not sharing the root password" solves only part of the problem.
 
-Cấp quyền thực hiện tác vụ cụ thể thường giúp thu hẹp quyền hơn so với mở shell quản trị toàn diện. Tuy nhiên, phải đánh giá khả năng của chính chương trình được cho phép: công cụ có thể gọi chương trình khác, sửa tập tin nhạy cảm hoặc cung cấp đường thoát sang môi trường thực thi rộng hơn.
+Granting permission to run specific tasks generally narrows privilege compared to opening a full administrative shell. However, the capabilities of the allowed program itself must be evaluated: a tool might spawn sub-programs, edit sensitive files, or offer an escape path to a broader execution environment.
 
-### 4.3. Chuyển danh tính và mở shell quản trị
+### 4.3. Identity switching and opening admin shells
 
-Các cơ chế chuyển danh tính như `su`, hoặc cách dùng công cụ ủy quyền để mở một shell quản trị, tạo ra ngữ cảnh thực thi kéo dài qua nhiều lệnh. Phương thức xác thực và điều kiện cho phép phụ thuộc chính sách của hệ thống.
+Identity-switching mechanisms such as `su`, or using delegation tools to open an administrative shell, create an execution context spanning multiple commands. Authentication methods and approval conditions depend on system policy.
 
-Một sự kiện “đã mở shell root” chưa mô tả mọi hành động trong shell. Nếu quy trình cần giải trình chi tiết, phải xác định thêm nguồn bằng chứng tại phiên và hệ thống đích. Cũng cần biết shell cùng các tiến trình con kết thúc ra sao khi quyền tạm thời hết hạn.
+An event stating "opened root shell" does not describe every action inside that shell. If procedures require detailed accountability, identify additional evidence sources at the session and target system. Understand also how the shell and child processes terminate when temporary privileges expire.
 
-### 4.4. Tài khoản dịch vụ và công cụ tự động
+### 4.4. Service accounts and automation tools
 
-Agent quản lý cấu hình, công cụ sao lưu, bộ cài đặt và tác vụ triển khai có thể chạy dưới root hoặc có quyền đủ để điều khiển root. Người sửa được cấu hình, mã chạy hoặc đầu vào có ảnh hưởng tới các thành phần này có thể nắm một đường đặc quyền gián tiếp.
+Configuration management agents, backup tools, installers, and deployment jobs may run as root or possess enough privilege to control root. Anyone able to alter configurations, executed code, or inputs influencing these components may hold an indirect privileged path.
 
-Ví dụ, pipeline được phép triển khai một script chạy dưới root cần kiểm soát cả người sửa script, người kích hoạt và danh tính của pipeline. Chỉ kiểm tra danh sách người có quyền SSH sẽ bỏ sót đường này.
+For example, a pipeline allowed to deploy a script running as root requires controlling who edits the script, who triggers it, and the pipeline's identity. Checking only the list of users with SSH access misses this path.
 
-### 4.5. Console, khôi phục và nền tảng quản trị
+### 4.5. Consoles, recovery, and management platforms
 
-Console của máy ảo, hệ thống quản lý từ xa, quy trình khôi phục hoặc quyền thao tác đĩa máy chủ có thể cung cấp đường ảnh hưởng tới hệ điều hành. Phạm vi cụ thể tùy kiến trúc và các lớp bảo vệ.
+VM consoles, remote management systems, recovery procedures, or host disk manipulation permissions can provide paths affecting the operating system. Specific scope depends on architecture and protection layers.
 
-Kiểm kê root cần xem cả những đường này. Tài khoản quản trị nền tảng có thể tác động tới nhiều máy, nên rủi ro có thể lớn hơn một tài khoản root đơn lẻ.
+Inventorying root must include these paths. A platform administrative account can impact many machines, carrying greater risk than a single local root account.
 
-## 5. Vì sao root cần một mô hình kiểm soát riêng?
+## 5. Why root requires a dedicated control model
 
-### 5.1. Phạm vi tác động lớn
+### 5.1. Large blast radius
 
-Một thao tác sai dưới quyền root có thể làm dịch vụ ngừng hoạt động, thay đổi dữ liệu hệ thống hoặc phá hỏng khả năng đăng nhập. Một tài khoản bị chiếm có thể làm lộ bí mật nằm trong phạm vi quyền truy cập của nó và mở rộng tác động sang các hệ thống sử dụng những bí mật đó.
+A mistaken operation under root can take down services, alter system data, or break login capability. A compromised account can expose secrets within its access reach and extend impact to systems relying on those secrets.
 
-Khả năng ảnh hưởng không chỉ đến từ việc sửa tập tin. Root còn có thể quản lý tiến trình, dịch vụ, cấu hình xác thực và nhiều cơ chế bảo vệ cục bộ, trong giới hạn của nền tảng và chính sách được áp dụng.
+Impact is not limited to editing files. Root can also manage processes, services, authentication setups, and many local security controls within platform and policy boundaries.
 
-### 5.2. Có thể tác động tới cơ chế bảo vệ cùng miền quản trị
+### 5.2. Potential impact on controls in the same domain
 
-Nếu agent ghi log, tập tin chính sách và kho log đều chịu sự quản trị của cùng một danh tính root, một chủ thể có đặc quyền có thể có khả năng làm suy yếu hoặc xóa dấu vết tại chỗ.
+If the logging agent, policy files, and log store are all administered by the same root identity, a privileged actor may be able to weaken or erase local traces.
 
-Vì vậy, cần cân nhắc chuyển bằng chứng tới miền lưu trữ được bảo vệ độc lập, hạn chế quyền quản trị kho bằng chứng và phát hiện khoảng trống thu thập. Điều này giúp giảm phụ thuộc vào một nguồn cục bộ, nhưng không đảm bảo nguồn đã ghi đầy đủ trước khi bị kiểm soát.
+Consider forwarding evidence to an independently protected storage domain, restricting evidence-store administrative rights, and detecting collection gaps. This reduces reliance on a single local source, though it cannot guarantee everything was recorded prior to compromise.
 
-### 5.3. Quyền thường trực làm kéo dài cửa sổ rủi ro
+### 5.3. Standing privileges extend the risk window
 
-Một quản trị viên có quyền root không giới hạn mọi lúc có thể bị lạm dụng ngay khi tài khoản hoặc phiên của họ bị chiếm. Cấp quyền theo nhiệm vụ và thời gian giúp giảm phạm vi sẵn có, nhưng phải có cơ chế thực thi tại đích.
+An administrator with unrestricted root rights at all times can be abused the moment their account or session is compromised. Granting permissions by task and time reduces standing availability, but requires target-side enforcement.
 
-Một vai trò bị gỡ khỏi cổng quản lý chưa chắc đã dừng shell đang mở. Bản sao khóa, token hoặc các phương thức xác thực khác cũng có vòng đời riêng. Thiết kế phải nêu rõ lớp nào đã thu hồi và lớp nào vẫn còn hiệu lực.
+Removing a role in a management portal does not necessarily terminate an already-open shell. Copied keys, tokens, or other authentication methods also carry separate lifecycles. Designs must clarify which layer was revoked and which layer remains valid.
 
-## 6. Nhận diện root và quyền tương đương bằng quan sát có kiểm soát
+## 6. Identifying root and equivalent privileges via controlled observation
 
-Các lệnh dưới đây là ví dụ đọc thông tin trên Linux, không được chạy tự động trong bài học. Chỉ sử dụng trên hệ thống được phép quản trị. Chúng là các điểm quan sát ban đầu, không phải công cụ kiểm kê đầy đủ mọi đường đặc quyền.
+The commands below are read-only Linux inspection examples, not meant to be executed automatically in this lesson. Use only on systems you are authorized to administer. They serve as initial observation points, not exhaustive inventories of all privileged paths.
 
-### 6.1. Xem danh tính của tiến trình hiện tại
+### 6.1. Inspecting current process identity
 
 ```bash
 id
@@ -140,214 +140,214 @@ id -un
 whoami
 ```
 
-- `id` hiển thị thông tin danh tính và nhóm trong ngữ cảnh gọi lệnh.
-- `id -u` cho biết effective UID; giá trị `0` là dấu hiệu quan trọng về danh tính hiệu lực trong ngữ cảnh đó.
-- `id -un` và `whoami` hiển thị tên tương ứng với effective UID.
+- `id` displays identity and group info in the calling context.
+- `id -u` shows the effective UID; `0` is a key indicator of effective identity in that context.
+- `id -un` and `whoami` show the name corresponding to the effective UID.
 
-Các kết quả này không tự xác định được người ban đầu đăng nhập, toàn bộ capabilities hay phạm vi quyền trên host bên ngoài một container. Cần kết hợp với ngữ cảnh phiên và cấu hình của môi trường.
+These outputs do not by themselves determine the original login user, full capabilities, or host-level permissions outside a container. Combine them with session context and environment configuration.
 
-### 6.2. Tìm tài khoản có UID 0 trong dữ liệu được liệt kê
+### 6.2. Finding UID 0 accounts in enumerated data
 
 ```bash
 getent passwd root
 getent passwd | awk -F: '$3 == 0 { print $1 ":" $3 ":" $7 }'
 ```
 
-Lệnh đầu tìm tài khoản tên `root` thông qua cơ chế tra cứu danh tính được cấu hình. Lệnh sau lọc các mục UID 0 trong kết quả liệt kê, chỉ hiển thị tên, UID và shell đăng nhập.
+The first command looks up the account named `root` through configured identity lookup mechanisms. The second filters UID 0 entries in enumerated output, showing only name, UID, and login shell.
 
-Không phải nguồn danh tính nào cũng hỗ trợ liệt kê đầy đủ. Kết quả rỗng hoặc chỉ có một dòng không chứng minh mọi đường đặc quyền đã được tìm thấy. Ngoài ra, người có quyền tương đương root qua ủy quyền hoặc công cụ tự động có thể không xuất hiện trong danh sách UID 0.
+Not every identity source supports full enumeration. An empty result or a single line does not prove all privileged paths have been found. Moreover, users with root-equivalent privilege via delegation or automation tools will not necessarily appear in a UID 0 list.
 
-### 6.3. Xem quyền sudo của người đang gọi
+### 6.3. Viewing sudo rights of the calling user
 
 ```bash
 sudo -l
 ```
 
-Lệnh có thể yêu cầu xác thực và tạo sự kiện theo chính sách. Kết quả giúp xem quyền sudo được áp dụng cho danh tính và ngữ cảnh hiện tại, nhưng không phản ánh mọi cơ chế nhận quyền quản trị trong hệ thống.
+This command may prompt for authentication and generate events per policy. Output helps inspect sudo rights applied to the current identity and context, but does not reflect every mechanism granting administrative rights in the system.
 
-Tên nhóm như `sudo` hoặc `wheel` chỉ có ý nghĩa theo cấu hình tương ứng. Không nên kết luận quyền thực tế chỉ từ tên nhóm mà chưa xem cách chính sách sử dụng nhóm đó.
+Group names like `sudo` or `wheel` only have meaning according to their configuration. Do not infer actual permissions from group names alone without inspecting how policies reference them.
 
-## 7. Mô hình quản lý root trong PAM
+## 7. Managing root in a PAM model
 
-### 7.1. Kiểm kê theo đường đặc quyền
+### 7.1. Inventorying by privilege path
 
-Mỗi hệ thống cần ghi nhận tài khoản UID 0, phương thức xác thực, người hoặc nhóm được sử dụng, đường ủy quyền, đường tự động hóa và đường khôi phục. Với tài khoản dịch vụ, phải có chủ sở hữu và ứng dụng phụ thuộc.
+Each system needs records of UID 0 accounts, authentication methods, authorized users or groups, delegation paths, automation paths, and recovery paths. Service accounts must have owners and dependent applications documented.
 
-Một bản ghi kiểm kê hữu ích có thể gồm:
+A useful inventory record can include:
 
-| Nhóm thông tin | Nội dung |
+| Information group | Content |
 |---|---|
-| Tài nguyên | Định danh máy hoặc nền tảng, môi trường, mức quan trọng |
-| Danh tính | Tên tài khoản, UID hoặc principal, nguồn danh tính, phạm vi |
-| Chủ sở hữu | Nhóm chịu trách nhiệm và mục đích sử dụng |
-| Đường truy cập | Đăng nhập trực tiếp, ủy quyền, agent, console hoặc khôi phục |
-| Credential | Loại, tham chiếu nơi quản lý, phương thức cấp và thu hồi; không ghi giá trị bí mật |
-| Kiểm soát | Least privilege, thời hạn, điều kiện xác thực, yêu cầu phê duyệt nếu có |
-| Bằng chứng | Nguồn log, khả năng liên kết danh tính, kết quả thu hồi và ngày rà soát |
+| Resource | Host or platform identifier, environment, criticality |
+| Identity | Account name, UID or principal, identity source, scope |
+| Owner | Accountable team and usage purpose |
+| Access path | Direct login, delegation, agent, console, or recovery |
+| Credential | Type, managed-location reference, issuance and revocation method; no secret values |
+| Controls | Least privilege, duration, authentication conditions, approvals if any |
+| Evidence | Log sources, identity correlation capability, revocation results, and review date |
 
-Một danh sách chỉ chứa `hostname` và mật khẩu root sẽ thiếu thông tin để xác định ai có thể nhận quyền tương đương qua các đường khác.
+A list containing only `hostname` and root passwords lacks the information needed to identify who can obtain equivalent privileges through other paths.
 
-### 7.2. Dùng danh tính cá nhân trước khi nâng quyền
+### 7.2. Starting with personal identity before elevation
 
-Với công việc tương tác, ưu tiên bắt đầu bằng danh tính cá nhân để quản lý vòng đời và quy trách nhiệm. Sau đó cấp quyền cần thiết cho tác vụ, thay vì dùng chung root cho mọi người.
+For interactive work, prioritize starting from a personal identity to govern lifecycle and accountability. Then grant permissions required for the task rather than sharing root across everyone.
 
-Tách tài khoản làm việc hằng ngày với ngữ cảnh quản trị cũng giúp giảm việc vô tình sử dụng đặc quyền. Điều này không loại bỏ nhu cầu bảo vệ thiết bị đầu cuối: một thiết bị bị chiếm có thể lạm dụng chính phiên quản trị hợp lệ.
+Separating daily work accounts from administrative contexts also helps reduce accidental privilege use. This does not eliminate endpoint protection needs: a compromised endpoint can still abuse legitimate administrative sessions.
 
-### 7.3. Áp dụng least privilege, JIT và JEA
+### 7.3. Applying least privilege, JIT, and JEA
 
-**Least privilege** yêu cầu quyền phù hợp nhiệm vụ. **JIT — Just-in-Time** giảm thời gian quyền có hiệu lực. **JEA — Just Enough Administration** hướng đến giới hạn khả năng quản trị vào tác vụ cần thiết, bằng cơ chế mà nền tảng hỗ trợ.
+**Least privilege** requires task-matched permissions. **JIT — Just-in-Time** reduces how long privileges remain active. **JEA — Just Enough Administration** aims to constrain administrative capabilities to necessary tasks using platform-supported mechanisms.
 
-Ví dụ, nhiệm vụ xem tình trạng và khởi động lại một dịch vụ không mặc nhiên cần toàn bộ shell root trên mọi máy. Có thể dùng vai trò hoặc giao diện tác vụ giới hạn vào đúng dịch vụ và môi trường.
+For example, checking status and restarting one service does not inherently require a full root shell on every machine. Task-scoped roles or constrained task interfaces bound to that service and environment can be used.
 
-Cần kiểm tra cả tài nguyên mà công cụ đặc quyền đọc hoặc thực thi. Nếu người dùng sửa được script do root chạy, việc chỉ cho phép một tên lệnh vẫn có thể tạo quyền rộng hơn dự định. Đường dẫn, chủ sở hữu, quyền sửa nội dung, tham số và các thành phần phụ thuộc đều liên quan đến phạm vi thực tế.
+Check also the resources read or executed by privileged tools. If a user can edit a script run by root, allowing just one command name can still create broader privilege than intended. Paths, ownership, write permissions, arguments, and dependencies all shape effective scope.
 
-### 7.4. Liên kết quyền được cấp với quyền tại đích
+### 7.4. Linking granted privileges to target permissions
 
 ```mermaid
 flowchart TD
-    A[Danh tính cá nhân hoặc workload] --> B[Đánh giá nhiệm vụ và chính sách]
-    B --> C[Quyết định cấp quyền có phạm vi]
-    C --> D[Thực thi tại hệ thống đích]
-    D --> E[Tác vụ giới hạn hoặc phiên quản trị cần thiết]
-    E --> F[Hoạt động và kết quả được ghi nhận]
-    F --> G[Thu hồi và xác nhận kết quả]
-    B --> H[Bằng chứng liên kết]
+    A[Personal or workload identity] --> B[Evaluate task and policy]
+    B --> C[Decision to grant scoped privilege]
+    C --> D[Execute on target system]
+    D --> E[Constrained task or needed admin session]
+    E --> F[Activity and outcome recorded]
+    F --> G[Revoke and verify outcome]
+    B --> H[Correlated evidence]
     D --> H
     F --> H
     G --> H
 ```
 
-Các khối là trách nhiệm logic, không yêu cầu mọi kết nối phải đi qua một proxy. Dù chọn kiến trúc nào, phải xác định được điểm thực thi quyền và cách ngăn đường truy cập ngoài kiểm soát trong phạm vi đã đặt ra.
+The blocks represent logical responsibilities and do not require every connection to traverse a proxy. Regardless of chosen architecture, identify enforcement points and ways to block unmonitored access paths within defined scope.
 
-## 8. Credential root: vault, luân chuyển và thu hồi
+## 8. Root credentials: vault, rotation, and revocation
 
-### 8.1. Không chỉ có mật khẩu
+### 8.1. Beyond passwords
 
-Credential hoặc cơ chế xác thực cho root có thể gồm mật khẩu, khóa SSH, chứng thư và các quan hệ tin cậy khác. Từng loại cần có chủ sở hữu, nơi quản lý và cách thu hồi phù hợp.
+Credentials or authentication mechanisms for root can include passwords, SSH keys, certificates, and other trust relationships. Each type needs an owner, management location, and appropriate revocation method.
 
-Khóa đăng nhập bằng mật khẩu không tự động chặn khóa SSH, chứng thư, cơ chế ủy quyền hay đường console. Thay mật khẩu root cũng không tự động kết thúc phiên đã mở hoặc làm mất hiệu lực một khóa riêng được cấp trước đó.
+Disabling password login does not automatically block SSH keys, certificates, delegation mechanisms, or console paths. Changing the root password also does not automatically end open sessions or invalidate previously issued private keys.
 
-Khi đánh giá trạng thái “đã khóa root”, phải nói rõ đã khóa phương thức nào, tại đâu và còn những đường nào có thể sử dụng quyền cao.
+When assessing a "root locked" state, specify which method was disabled, where, and which paths remain capable of exercising elevated rights.
 
-### 8.2. Vault hỗ trợ kiểm soát bí mật nhưng không thu hẹp quyền tại đích
+### 8.2. Vaults control secrets but do not narrow target permissions
 
-Vault có thể bảo vệ bí mật, kiểm soát người được lấy và ghi nhận lần cấp phát. Một kiến trúc khác có thể trung chuyển truy cập hoặc cấp credential ngắn hạn để giảm việc người dùng trực tiếp giữ bí mật lâu dài.
+A vault can safeguard secrets, control who retrieves them, and log issuances. Another architecture may broker access or issue short-lived credentials to reduce users directly holding long-lived secrets.
 
-Tuy nhiên, người có phiên root vẫn có quyền trong phạm vi mà đích cho phép, ngay cả khi không nhìn thấy mật khẩu. Cần phối hợp vault với giới hạn quyền, kiểm soát đường truy cập và bằng chứng về hoạt động.
+However, anyone holding a root session still holds whatever permissions the target grants, even without seeing the password. Vaults must be paired with permission limits, access-path control, and activity evidence.
 
-### 8.3. Luân chuyển phải xét phụ thuộc vận hành
+### 8.3. Rotation must consider operational dependencies
 
-Nếu script hoặc công cụ quản trị đang dùng một credential root tĩnh, thay bí mật mà không cập nhật bên sử dụng có thể làm tác vụ thất bại. Cần tìm và xử lý các phụ thuộc trước khi xác nhận quy trình luân chuyển đã hoàn tất.
+If scripts or administrative tools use a static root credential, changing the secret without updating consumers can break tasks. Locate and handle dependencies before confirming rotation completion.
 
-Một quy trình hợp lý xác định nơi dùng, cách cập nhật, cách kiểm tra khả năng kết nối và phương án xử lý khi đồng bộ thất bại. Không lưu bản sao bí mật ngoài kiểm soát để khắc phục tạm thời mà không có quy trình quản lý.
+A sound process identifies usage locations, update mechanisms, connectivity verification, and fallback handling if synchronization fails. Never store uncontrolled copies of secrets as temporary workarounds without a governed process.
 
-Khi nền tảng hỗ trợ, có thể giảm bí mật tĩnh bằng danh tính workload, credential ngắn hạn hoặc cơ chế ủy quyền khác. Thời hạn ngắn vẫn phải đi cùng phạm vi phù hợp và hiểu rõ cách hết hạn ảnh hưởng đến phiên đang hoạt động.
+Where platforms support it, reduce static secrets using workload identities, short-lived credentials, or other delegation mechanisms. Short lifetimes must still pair with proper scope and clear understanding of how expiration affects active sessions.
 
-## 9. Root trong container và hạ tầng cloud
+## 9. Root in containers and cloud infrastructure
 
-### 9.1. Container root cần đánh giá theo cấu hình cách ly
+### 9.1. Container root requires assessing isolation configuration
 
-UID 0 trong container không tự động chứng minh có quyền root trên host. Nếu có user namespace, UID trong container có thể được ánh xạ sang UID khác bên ngoài. Capabilities, mount, thiết bị, chính sách bảo mật và cấu hình runtime cũng ảnh hưởng quyền thực tế.
+UID 0 inside a container does not automatically prove host root access. With user namespaces, container UIDs can map to different UIDs outside. Capabilities, mounts, devices, security policies, and runtime configuration also shape actual permissions.
 
-Ngược lại, không nên coi container là ranh giới bảo vệ tuyệt đối. Container có quyền quá rộng, được cấp quyền truy cập tài nguyên host nhạy cảm hoặc điều khiển một daemon đặc quyền có thể tạo ra đường tác động vượt dự kiến.
+Conversely, do not treat containers as absolute security boundaries. Over-privileged containers, access to sensitive host resources, or control over a privileged daemon can create unintended impact paths.
 
-Những điểm cần kiểm kê gồm danh tính chạy workload, quyền được cấp, tài nguyên host được chia sẻ, quyền điều khiển runtime và người có thể thay đổi cấu hình triển khai. Chạy workload dưới UID khác 0 là một biện pháp hữu ích nhưng không thay thế việc kiểm tra các yếu tố còn lại.
+Items to inventory include workload execution identity, granted permissions, shared host resources, runtime control privileges, and who can alter deployment configurations. Running workloads under a non-zero UID is helpful but does not replace verifying the remaining factors.
 
-### 9.2. Quyền điều khiển nền tảng có thể mạnh hơn quyền trong workload
+### 9.2. Platform control rights can outweigh in-workload privileges
 
-Một người không có SSH vào máy chủ nhưng có quyền thay cấu hình workload, gắn tài nguyên nhạy cảm hoặc chạy tác vụ đặc quyền có thể vẫn có khả năng tác động lớn. Tùy kiến trúc, quyền điều khiển runtime hoặc API quản trị có thể tạo đường tương đương quản trị host.
+Someone without SSH access to a host who can edit workload configurations, attach sensitive resources, or run privileged jobs may still wield major impact. Depending on architecture, runtime control or management APIs can yield paths equivalent to host administration.
 
-Không nên phân loại người này là không có đặc quyền chỉ vì tài khoản cá nhân của họ không mang UID 0. PAM cần nhìn quan hệ điều khiển và khả năng thực thi thực tế.
+Do not classify such people as unprivileged merely because their personal accounts lack UID 0. PAM must examine control relationships and actual execution capability.
 
-### 9.3. Cloud root và hệ điều hành là hai lớp khác nhau
+### 9.3. Cloud root and OS root are distinct layers
 
-Danh tính quản trị tài khoản cloud quản lý tài nguyên theo mô hình của nền tảng. Root trong máy ảo quản lý ngữ cảnh hệ điều hành của máy đó. Hai lớp có thể liên quan qua console, API quản trị, danh tính gắn với workload hoặc credential mà workload sử dụng.
+Cloud account administrative identities manage resources per the cloud platform's model. OS root inside a VM manages that VM's operating system context. The two layers can intersect via consoles, management APIs, identities attached to workloads, or credentials used by workloads.
 
-Cần tách kiểm kê và quy trình khôi phục cho từng lớp, rồi đánh giá các đường liên kết. Một máy ảo bị chiếm root có thể làm lộ hoặc lạm dụng những quyền cloud mà workload có khả năng truy cập; phạm vi cụ thể phụ thuộc quyền và cấu hình đã cấp.
+Separate inventory and recovery procedures for each layer, then assess cross-layer paths. A VM suffering root compromise can expose or abuse cloud privileges accessible to workloads; exact impact depends on granted permissions and configuration.
 
-## 10. Giám sát và accountability khi nhiều hành động chạy dưới root
+## 10. Monitoring and accountability when many actions run as root
 
-Mục tiêu không chỉ là ghi dòng “root đã thực hiện”. Cần nối được chuỗi:
+The objective goes beyond logging "root did this". Connect the chain:
 
 ```text
-Danh tính gốc
-    -> yêu cầu và quyết định cấp quyền
-    -> tài khoản hoặc principal thực thi
-    -> phiên, tiến trình hoặc lần chạy
-    -> hành động trên tài nguyên
-    -> kết quả và kết thúc quyền
+Originating identity
+    -> access request and grant decision
+    -> executing account or principal
+    -> session, process, or run
+    -> action on resource
+    -> outcome and privilege termination
 ```
 
-Với một phiên quản trị tương tác, bằng chứng có thể gồm log xác thực, sự kiện sudo hoặc cơ chế ủy quyền, mã phiên, hoạt động tại đích và kết quả thu hồi. Với tự động hóa, cần bổ sung danh tính workload, mã lần chạy và phiên bản tác vụ khi có thể liên kết đáng tin cậy.
+For an interactive administrative session, evidence may include authentication logs, sudo or delegation events, session IDs, target actions, and revocation results. For automation, add workload identity, run ID, and job version where reliably correlatable.
 
-Không mặc định log sudo mô tả đầy đủ mọi hành động phía sau một shell hoặc chương trình được cho phép. Cũng không coi lịch sử shell là nguồn hoàn chỉnh: nó có thể thiếu dữ liệu, bị thay đổi hoặc không bao phủ API và tác vụ nền.
+Do not assume sudo logs capture everything occurring inside a shell or allowed program. Nor treat shell history as complete: it can be incomplete, tampered with, or miss APIs and background jobs.
 
-Bản ghi phiên và log hệ thống đích bổ sung cho nhau. Mức ghi nhận phụ thuộc giao thức, công cụ và đường truy cập; cần ghi rõ phần quan sát được và phần chưa được bao phủ.
+Session recordings and target system logs complement each other. Capture depth depends on protocol, tooling, and access path; document what is observed and what remains uncovered.
 
-Bằng chứng có thể chứa dữ liệu nhạy cảm, đầu ra lệnh hoặc bí mật. Cần hạn chế dữ liệu thu thập theo nhu cầu, bảo vệ quyền xem và xuất, quản lý thời hạn lưu và ghi nhận hoạt động quản trị kho bằng chứng. Không đưa mật khẩu, private key hoặc token vào log để tăng độ chi tiết.
+Evidence may contain sensitive data, command outputs, or secrets. Limit collected data to need, protect read and export permissions, manage retention, and audit evidence-store administration. Never log passwords, private keys, or tokens merely for verbosity.
 
-## 11. Root khẩn cấp và khôi phục hệ thống
+## 11. Emergency root and system recovery
 
-Một quy trình quản trị phụ thuộc hoàn toàn vào IdP hoặc cổng PAM có thể không dùng được khi chính thành phần đó gặp sự cố. Do đó, có thể cần đường khẩn cấp, thường gọi là **break-glass**, để phục hồi khả năng quản trị.
+An administrative workflow relying entirely on an IdP or PAM portal may fail when that component goes down. Therefore, an emergency path—commonly called **break-glass**—may be needed to restore administrative capability.
 
-Đường này cần được thiết kế trước với các yếu tố:
+Design this path beforehand with:
 
-- Tình huống được sử dụng và phạm vi hệ thống cần khôi phục.
-- Người chịu trách nhiệm và cách lấy credential khi phụ thuộc chính không hoạt động.
-- Cách ghi nhận hoặc thông báo sử dụng trong điều kiện còn khả dụng.
-- Cách đối chiếu hoạt động, thu hồi quyền và xử lý credential sau khi dùng.
-- Kiểm thử khả năng sử dụng và tác động vận hành theo kế hoạch.
+- Allowed usage scenarios and recovery scope.
+- Accountable owners and credential retrieval methods when primary dependencies fail.
+- Recording or notification mechanisms usable under degraded conditions.
+- Post-use activity reconciliation, privilege revocation, and credential handling.
+- Planned usability and operational-impact testing.
 
-Không nên mặc định xóa tài khoản root hoặc vô hiệu hóa mọi đường khôi phục là cách tăng an toàn. Tài khoản và các chức năng hệ thống có thể có phụ thuộc; cần phân biệt việc giữ danh tính hệ thống với việc cho phép người dùng đăng nhập trực tiếp.
+Do not assume deleting the root account or disabling every recovery path automatically increases safety. System accounts and functions may have dependencies; distinguish preserving a system identity from letting users log in directly.
 
-Đồng thời, credential khẩn cấp không nên trở thành bí mật dùng chung cho công việc hằng ngày. Nếu thiếu bằng chứng trong thời gian sự cố, hồ sơ sau đó phải nêu rõ khoảng trống thay vì trình bày như đã biết chắc mọi hành động.
+Equally, emergency credentials should not become shared secrets for routine daily tasks. If evidence gaps occur during an outage, subsequent records must state those gaps explicitly instead of presenting assumptions as certainty.
 
-## 12. Ví dụ áp dụng: bảo trì dịch vụ trên máy chủ sản xuất
+## 12. Applied example: maintaining services on a production server
 
-### 12.1. Hiện trạng
+### 12.1. Current state
 
-Một nhóm vận hành có năm kỹ sư. Tất cả giữ mật khẩu root để xem log, kiểm tra tình trạng và khởi động lại dịch vụ. Một agent quản lý cấu hình cũng chạy dưới root. Hệ thống có log cục bộ nhưng không liên kết rõ từng thao tác với người thực hiện.
+An operations team has five engineers. All hold the root password to check logs, inspect status, and restart services. A configuration management agent also runs as root. The system keeps local logs without clearly linking individual actions to operators.
 
-Các rủi ro chính là credential dùng chung, quyền luôn tồn tại, nhiệm vụ nhỏ dùng quyền quá rộng và đường tự động hóa chưa được quản lý cùng đường tương tác.
+Primary risks include shared credentials, standing permissions, excessive privilege for small tasks, and unmanaged automation alongside interactive access.
 
-### 12.2. Thiết kế kiểm soát phù hợp nhiệm vụ
+### 12.2. Task-matched control design
 
-| Nhu cầu | Cách quản lý đề xuất | Bằng chứng cần có |
+| Need | Proposed governance | Required evidence |
 |---|---|---|
-| Xem trạng thái dịch vụ | Vai trò đọc phù hợp, tránh dùng root nếu không cần | Danh tính, tài nguyên và sự kiện truy cập khi phù hợp |
-| Khởi động lại một dịch vụ | Tác vụ ủy quyền giới hạn tài nguyên và điều kiện | Quyết định cấp quyền, thao tác và kết quả tại đích |
-| Bảo trì cần shell root | Quyền tạm thời, danh tính cá nhân và đường truy cập được kiểm soát | Yêu cầu, phiên, hoạt động quan sát được và kết quả kết thúc |
-| Agent quản lý cấu hình | Danh tính máy và quyền theo nhu cầu, kiểm soát nguồn cấu hình | Mã lần chạy, phiên bản tác vụ và thay đổi tại máy chủ |
-| Mất đường quản trị chính | Quy trình break-glass được bảo vệ và kiểm thử | Việc lấy quyền, phạm vi sử dụng và đối chiếu sau khôi phục |
+| View service status | Appropriate read role, avoiding root where unnecessary | Identity, resource, and access events where appropriate |
+| Restart a service | Delegated task scoped to resource and conditions | Grant decision, operation, and target outcome |
+| Maintenance needing root shell | Temporary privilege, personal identity, and controlled access path | Request, session, observed activity, and termination outcome |
+| Configuration management agent | Machine identity and scoped permissions, protected config source | Run ID, job version, and changes on host |
+| Loss of primary admin path | Protected and tested break-glass procedure | Privilege retrieval, usage scope, and post-recovery reconciliation |
 
-Các biện pháp phải được triển khai theo khả năng thực thi của hệ thống. Nếu chưa thể giới hạn tác vụ đủ hẹp, cần ghi nhận rủi ro còn lại và bổ sung kiểm soát phù hợp thay vì coi tên vai trò mới là bằng chứng quyền đã giảm.
+Measures must match system enforcement capabilities. If tasks cannot yet be narrowed sufficiently, document residual risk and add compensating controls rather than treating a new role name as proof privilege was reduced.
 
-### 12.3. Kết thúc một lần bảo trì
+### 12.3. Closing a maintenance session
 
-Sau nhiệm vụ, hệ thống cần xác nhận kết quả thay đổi và xử lý quyền tạm thời. Với phiên root đã mở, phải biết cơ chế nào kết thúc phiên và tiến trình liên quan theo chính sách. Với credential đã cấp, phải biết còn hiệu lực không và có cần thay hoặc thu hồi không.
+After the task, verify change outcomes and handle temporary permissions. For open root shells, know which mechanism terminates the session and related processes per policy. For issued credentials, know whether they remain valid and whether rotation or revocation is required.
 
-Bỏ kỹ sư khỏi một nhóm không tự chứng minh mọi quyền đã kết thúc. Cũng cần xem liệu quá trình bảo trì có tạo thêm phương thức truy cập, thay đổi cấu hình quyền hoặc để lại tác vụ chạy nền ngoài kế hoạch hay không.
+Removing an engineer from a group does not by itself prove all privileges ended. Check also whether maintenance added access methods, altered permission configurations, or left unscheduled background jobs running.
 
-Việc xác nhận phải dựa trên nguồn bằng chứng phù hợp tại hệ thống đích. Một sự kiện từ cổng quản lý cho biết đã gửi yêu cầu chỉ phản ánh bước điều phối, chưa phải kết quả cuối cùng.
+Verification must rely on appropriate evidence at the target system. A portal event saying a request was sent reflects only orchestration, not the final outcome.
 
-## 13. Những nhầm lẫn cần tránh
+## 13. Misconceptions to avoid
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Accurate understanding |
 |---|---|
-| Chỉ tài khoản tên root mới là đặc quyền | Cần xét UID, quyền ủy quyền, capabilities và các đường điều khiển gián tiếp |
-| Đổi tên root là đã giảm quyền | Tên đổi nhưng quyền theo định danh và chính sách có thể vẫn giữ nguyên |
-| Không ai biết mật khẩu root nên không ai có quyền root | Người có sudo rộng, quyền điều khiển agent hoặc nền tảng vẫn có thể nhận quyền tương đương |
-| Có sudo là đã least privilege | Phạm vi lệnh, tham số, chương trình con và tài nguyên thực thi quyết định quyền thực tế |
-| Khóa mật khẩu là đã khóa mọi đường truy cập | Khóa, chứng thư, phiên, ủy quyền và console là các đường riêng cần đánh giá |
-| Root trong container luôn là root trên host | Phải xét namespace và cấu hình quyền; cũng không được mặc định container luôn cách ly đủ |
-| Có video phiên là đã quy trách nhiệm đầy đủ | Cần liên kết danh tính, quyền, hoạt động và kết quả, đồng thời hiểu giới hạn ghi nhận |
-| Quyền JIT hết hạn là shell root đã dừng | Hiệu lực phiên và tiến trình phụ thuộc cơ chế thực thi riêng |
-| Xóa root là mục tiêu cuối cùng | Mục tiêu là kiểm soát đường sử dụng quyền mạnh và vẫn duy trì khả năng vận hành, khôi phục |
+| Only accounts named root are privileged | Evaluate UID, delegation rights, capabilities, and indirect control paths |
+| Renaming root reduces privilege | The name changes, yet permissions tied to UID and policy can remain intact |
+| Nobody knows the root password so nobody has root access | Anyone with broad sudo, agent control, or platform control can achieve equivalent privilege |
+| Using sudo equals least privilege | Command scope, arguments, sub-programs, and target resources determine real privilege |
+| Locking passwords locks all access paths | Keys, certificates, sessions, delegation, and consoles are separate paths to evaluate |
+| Container root is always host root | Consider namespaces and permission config; conversely, do not assume containers always isolate enough |
+| Session video equals full accountability | Link identity, permissions, activity, and outcomes while understanding capture limits |
+| Expiring JIT access automatically kills root shells | Session and process lifetime depend on separate enforcement mechanisms |
+| Deleting root is the ultimate goal | The goal is controlling powerful access paths while preserving operations and recovery |
 
-## 14. Ghi nhớ cốt lõi
+## 14. Core takeaways
 
-Root và superuser identity phải được nhận diện bằng **phạm vi quyền và khả năng tác động**, không chỉ tên tài khoản. Trong Linux, UID 0 là dấu hiệu quan trọng nhưng chưa mô tả toàn bộ trạng thái bảo mật, phạm vi namespace và các đường đặc quyền gián tiếp.
+Root and superuser identities must be identified by **permission scope and impact capability**, not merely account names. In Linux, UID 0 is an important indicator but does not capture the full security posture, namespace scope, or indirect privileged paths.
 
-Quản lý hiệu quả cần nối kiểm kê danh tính với least privilege, JIT/JEA, quản lý credential, giám sát hoạt động, bằng chứng và khả năng thu hồi thực tế. Các đường tự động hóa, console và khôi phục phải được xem cùng với đăng nhập tương tác.
+Effective management links identity inventory with least privilege, JIT/JEA, credential management, activity monitoring, evidence, and actual revocation capability. Automation, console, and recovery paths must be reviewed alongside interactive logins.
 
-Một thiết kế PAM phù hợp cho root giúp trả lời được ai hoặc workload nào đã nhận quyền, vì nhiệm vụ gì, đã làm gì trên tài nguyên nào, kết quả ra sao và quyền đã kết thúc như thế nào. Khi chưa trả lời được một phần của chuỗi này, cần xác định rõ khoảng trống và trách nhiệm xử lý.
+A sound PAM design for root answers which human or workload received privilege, for what task, what they did on which resources, the outcome, and how access ended. Whenever part of that chain cannot be answered, identify the gap and assign ownership for remediation.

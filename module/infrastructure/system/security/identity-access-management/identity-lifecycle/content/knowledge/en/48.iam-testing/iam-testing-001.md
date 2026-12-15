@@ -1,138 +1,138 @@
-# Kiểm thử identity lifecycle trong IAM
+# Identity Lifecycle Testing in IAM
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and Scope
 
-**Identity lifecycle testing** là hoạt động xác minh một danh tính được tạo, thay đổi quyền và vô hiệu hóa đúng theo trạng thái thực tế của người hoặc hệ thống mà danh tính đại diện. Phạm vi không chỉ gồm thao tác CRUD tài khoản: một thay đổi từ nguồn nhân sự (HRIS) có thể đi qua hệ thống IAM, nhà cung cấp danh tính (IdP), SSO, SCIM, ứng dụng SaaS, hệ thống nội bộ và nhật ký kiểm toán. Mỗi điểm giao tiếp đều có thể làm phát sinh quyền truy cập tồn dư.
+**Identity lifecycle testing** is the practice of verifying that an identity is created, modified in entitlements, and disabled accurately according to the actual status of the person or system that the identity represents. The scope extends beyond account CRUD operations: a change from an HR source (HRIS) can traverse the IAM system, identity provider (IdP), SSO, SCIM, SaaS applications, internal systems, and audit logs. Every integration point can introduce residual access.
 
-Kết quả mong đợi của kiểm thử là chứng minh được rằng:
+The expected outcome of testing is to prove that:
 
-- **Joiner:** người mới chỉ nhận tài khoản và quyền phù hợp sau khi được xác minh, đúng thời điểm hiệu lực và đúng quy trình phê duyệt.
-- **Mover:** khi đổi vị trí, đơn vị hoặc nhiệm vụ, quyền mới được cấp theo chính sách và quyền cũ không còn cần thiết được thu hồi; không tích lũy đặc quyền qua các lần chuyển vai trò.
-- **Leaver:** khi nghỉ việc hoặc chấm dứt hợp đồng, khả năng xác thực và các phiên đang tồn tại bị xử lý theo mức rủi ro, quyền ứng dụng và tài khoản liên quan được thu hồi trong thời hạn quy định.
-- **Kiểm toán:** có thể truy vết yêu cầu, quyết định, người phê duyệt, hành động thực thi, kết quả và sai lệch giữa trạng thái kỳ vọng với trạng thái thực tế.
+- **Joiner:** new hires receive appropriate accounts and entitlements only after verification, at the correct effective time, and through the proper approval workflow.
+- **Mover:** when changing roles, organizational units, or responsibilities, new entitlements are granted according to policy and unneeded legacy entitlements are revoked; privileges do not accumulate across role transitions.
+- **Leaver:** upon offboarding or contract termination, authentication capabilities and existing sessions are handled according to risk level, and associated application entitlements and accounts are revoked within the defined SLA.
+- **Auditing:** requests, decisions, approvers, execution actions, outcomes, and discrepancies between expected and actual states are fully traceable.
 
-Một bài kiểm thử **không đạt** nếu IdP hiển thị tài khoản `disabled` nhưng ứng dụng đích vẫn chấp nhận phiên cũ hoặc một tài khoản cục bộ còn quyền đăng nhập. Vì vậy phải đo *effective access* (khả năng truy cập thực tế), không chỉ giá trị trong một cơ sở dữ liệu.
+A test **fails** if the IdP shows an account as `disabled` while the target application still accepts an existing session or a local account still retains login capability. Therefore, testing must measure *effective access* (actual access capability), not just a value in a single database.
 
-## 2. Xây dựng mô hình trạng thái và oracle kiểm thử
+## 2. Building the State Model and Test Oracle
 
-Trước khi tạo test case, xác định nguồn dữ liệu chuẩn và ma trận chuyển trạng thái. HRIS thường là nguồn chuẩn cho trạng thái lao động; IAM là nơi tính quyền; IdP và các ứng dụng là nơi thực thi. Không nên giả định mọi hệ thống đều cập nhật tức thì.
+Before creating test cases, identify the authoritative data source and the state transition matrix. The HRIS is typically the source of truth for employment status; IAM computes entitlements; the IdP and applications enforce them. Do not assume that all systems update instantaneously.
 
-| Trạng thái nguồn | Sự kiện | Kỳ vọng tại IAM / IdP / ứng dụng | Kiểm tra bắt buộc |
+| Source State | Event | Expected State at IAM / IdP / Application | Mandatory Checks |
 |---|---|---|---|
-| `PRE_HIRE` | Đã xác minh danh tính và đến ngày bắt đầu | Tài khoản theo chính sách, quyền tối thiểu | Không cấp sớm; nguồn phê duyệt hợp lệ |
-| `ACTIVE` | Joiner hoàn tất | Tài khoản hoạt động, quyền theo vai trò/thuộc tính | Đăng nhập hợp lệ và truy cập đúng tài nguyên |
-| `ACTIVE` | Chuyển phòng ban | Tính lại tập quyền | Quyền mới có; quyền cũ hết hiệu lực |
-| `SUSPENDED` | Tạm đình chỉ | Chặn đăng nhập hoặc hạn chế theo chính sách | Phiên, token, API key được xử lý đúng |
-| `TERMINATED` | Leaver có hiệu lực | Vô hiệu hóa và thu hồi quyền, tắt cấp phát lại | Không đăng nhập được, không còn đường truy cập độc lập |
-| `ARCHIVED` | Hết thời hạn lưu trữ | Xóa/ẩn danh dữ liệu phù hợp chính sách | Giữ lại bản ghi kiểm toán cần thiết, không có tài khoản hoạt động |
+| `PRE_HIRE` | Identity verified and start date reached | Account per policy, least-privilege permissions | No early provisioning; valid approval source |
+| `ACTIVE` | Joiner completed | Active account, role/attribute-based entitlements | Valid login and access to authorized resources |
+| `ACTIVE` | Department transfer | Recompute entitlement set | New entitlements present; old entitlements revoked |
+| `SUSPENDED` | Temporary suspension | Block login or restrict per policy | Sessions, tokens, and API keys handled properly |
+| `TERMINATED` | Leaver effective | Disable account and revoke entitlements, block re-provisioning | Login impossible, no independent access paths remaining |
+| `ARCHIVED` | Retention period expired | Delete/anonymize data per policy | Retain necessary audit records, no active accounts |
 
-Các tên trạng thái là **ví dụ**; mỗi hệ thống có thể dùng tên khác. Test oracle cần chuyển chính sách của tổ chức thành quy tắc có thể kiểm chứng, chẳng hạn `effectivePermissions(user) = approvedPermissions(user, time)` với mọi quyền ngoài ngoại lệ được phê duyệt phải bằng rỗng. Kiểm tra cả quyền trực tiếp, quyền kế thừa qua nhóm, nhóm lồng nhau, RBAC, điều kiện ABAC và quyền cục bộ trong ứng dụng.
+State names are **examples**; each system may use different names. The test oracle must translate organizational policy into verifiable rules, such as `effectivePermissions(user) = approvedPermissions(user, time)`, where any permission outside approved exceptions must be empty. Check direct grants, group-inherited permissions, nested groups, RBAC, ABAC conditions, and local application permissions.
 
-Sơ đồ luồng kiểm thử điển hình:
+Typical test flow diagram:
 
 ```mermaid
 flowchart LR
-    H[HRIS / nguồn sự kiện] --> I[IAM: tính entitlement]
-    I --> P[Phê duyệt / SoD]
+    H[HRIS / Event Source] --> I[IAM: Compute Entitlements]
+    I --> P[Approval / SoD]
     P --> D[IdP / Directory]
-    D --> S[SSO và SCIM]
-    S --> A[Ứng dụng đích]
-    A --> R[Readback quyền thực tế]
-    R --> C{Khớp chính sách?}
-    C -->|Có| L[Audit PASS]
-    C -->|Không| E[Alert, retry hoặc remediation]
+    D --> S[SSO and SCIM]
+    S --> A[Target Application]
+    A --> R[Readback Effective Permissions]
+    R --> C{Matches Policy?}
+    C -->|Yes| L[Audit PASS]
+    C -->|No| E[Alert, Retry, or Remediation]
 ```
 
-## 3. Thiết kế dữ liệu thử và môi trường
+## 3. Designing Test Data and Environments
 
-Sử dụng dữ liệu giả, tách biệt môi trường sản xuất. Tối thiểu cần các danh tính thuộc nhiều loại: nhân viên chính thức, cộng tác viên có ngày hết hạn, quản trị viên đặc quyền, nhân viên chuyển bộ phận, nhân viên quay lại, tài khoản dịch vụ và danh tính liên kết (federated). Tạo các tài nguyên có mức nhạy cảm khác nhau và các vai trò có quyền chồng lấn để kiểm thử cấp quyền cũng như thu hồi.
+Use synthetic data and isolate from production environments. At minimum, include identities across multiple categories: full-time employees, contractors with expiration dates, privileged administrators, transferring employees, rehires, service accounts, and federated identities. Create resources with varying sensitivity levels and roles with overlapping permissions to test both granting and revocation.
 
-Ví dụ chính sách giả định:
+Example hypothetical policy:
 
-| Vai trò / thuộc tính | Được phép | Không được phép |
+| Role / Attribute | Allowed | Not Allowed |
 |---|---|---|
-| `sales`, khu vực `VN` | CRM khách hàng thuộc VN | Dữ liệu lương và CRM khu vực khác |
-| `finance` | Báo cáo tài chính theo phạm vi duyệt | Chỉnh sửa quyền IAM |
-| `support`, hợp đồng còn hạn | Ticket theo nhóm phân công | Xuất toàn bộ dữ liệu khách hàng |
-| `platform-admin`, phê duyệt đặc quyền còn hiệu lực | Tác vụ quản trị được ghi log | Truy cập đặc quyền khi phê duyệt hết hạn |
+| `sales`, region `VN` | VN customer CRM | Payroll data and other regions' CRM |
+| `finance` | Financial reports within approved scope | Modifying IAM permissions |
+| `support`, active contract | Assigned team tickets | Exporting full customer datasets |
+| `platform-admin`, valid privilege approval | Logged administrative actions | Privileged access when approval expires |
 
-Khi dùng ABAC, tạo trường hợp với thuộc tính thiếu, null, sai định dạng hoặc dữ liệu cũ; **deny by default** là kỳ vọng thường dùng khi không thể xác định chính sách, trừ khi chính sách đã quy định ngoại lệ. Thiết lập đồng hồ kiểm thử có thể điều khiển để xác minh ngày bắt đầu, ngày kết thúc hợp đồng, múi giờ và thay đổi sát ranh giới thời gian.
+When using ABAC, create test cases with missing, null, malformed, or stale attributes; **deny by default** is the standard expectation when policy cannot be evaluated, unless an explicit policy exception states otherwise. Set up a controllable test clock to verify start dates, contract end dates, time zones, and changes near time boundaries.
 
-Mọi testcase nên ghi rõ `eventId`, danh tính giả, trạng thái trước, sự kiện đầu vào, trạng thái dự kiến, danh sách hệ thống cần readback, thời hạn hội tụ và bằng chứng kết quả. Các mốc thời gian/SLA dưới đây chỉ là **ví dụ thử nghiệm**; phải thay bằng yêu cầu thực tế của tổ chức.
+Every test case should specify `eventId`, synthetic identity, pre-state, input event, expected state, list of systems to read back, convergence deadline, and evidence of results. The timelines/SLAs below are **testing examples** only; they must be replaced with the organization's actual requirements.
 
-## 4. Kiểm thử Joiner
+## 4. Joiner Testing
 
-1. **Xác minh trước cấp phát:** gửi yêu cầu tạo người dùng chưa đủ thông tin, chưa được HR xác nhận hoặc chưa có phê duyệt. Xác nhận tài khoản không tự động có quyền nhạy cảm.
-2. **Cấp phát đúng hạn:** tạo sự kiện Joiner có `effectiveAt` trong tương lai. Trước thời điểm đó, kiểm tra không thể truy cập; sau thời điểm hiệu lực và hết cửa sổ đồng bộ, tài khoản được cấp phát đúng.
-3. **Gán quyền tối thiểu:** xác minh nhóm, vai trò và thuộc tính khớp chính sách. Thử gọi API tài nguyên được phép và bị cấm, không chỉ đọc danh sách nhóm.
-4. **Idempotency:** phát lại cùng `eventId` hoặc nhận webhook trùng lặp; chỉ có một danh tính logic, không sinh tài khoản, nhóm hoặc lời mời dư.
-5. **Lỗi từng phần:** giả lập IdP tạo tài khoản thành công nhưng SCIM ứng dụng trả lỗi. Hệ thống phải ghi nhận trạng thái chưa hoàn tất, retry có kiểm soát và không báo thành công sai.
-6. **Liên kết danh tính:** kiểm tra email trùng, thay đổi tên, đổi email, định danh nhân sự được tái sử dụng. Liên kết cần dựa vào immutable ID phù hợp thay vì dựa duy nhất vào email có thể đổi.
+1. **Pre-provisioning verification:** submit a user creation request with incomplete data, lacking HR verification, or missing approval. Confirm the account does not automatically receive sensitive permissions.
+2. **Timely provisioning:** create a Joiner event with `effectiveAt` in the future. Before that timestamp, verify access is denied; after the effective time and synchronization window, verify the account is provisioned properly.
+3. **Least-privilege assignment:** verify groups, roles, and attributes match policy. Attempt API calls to both allowed and prohibited resources, rather than merely reading the group list.
+4. **Idempotency:** replay the same `eventId` or deliver duplicate webhooks; only one logical identity should exist, without generating duplicate accounts, groups, or invitations.
+5. **Partial failure:** simulate IdP account creation succeeding while the application SCIM call returns an error. The system must record an incomplete state, perform controlled retries, and avoid reporting false success.
+6. **Identity correlation:** test duplicate emails, name changes, email changes, and reused HR identifiers. Correlation should rely on an appropriate immutable ID rather than relying solely on a mutable email address.
 
-Ví dụ: nhân viên `u-101` bắt đầu ngày 1/12 và thuộc nhóm `sales-VN`. Kiểm thử xác nhận trước ngày bắt đầu họ không đọc được CRM; sau sự kiện hợp lệ, chỉ truy cập bộ dữ liệu VN và không có quyền `finance`.
+Example: employee `u-101` starts on December 1 and belongs to group `sales-VN`. The test confirms they cannot read CRM before the start date; after the valid event, they can access only the VN dataset and have no `finance` permissions.
 
-## 5. Kiểm thử Mover
+## 5. Mover Testing
 
-Mover thường là nhóm có rủi ro **tích lũy quyền** cao nhất. Lưu cả tập quyền trước/sau và kiểm tra hiệu quyền:
+Movers typically carry the highest risk of **privilege accumulation**. Capture both pre- and post-transition permission sets and verify the permission delta:
 
 ```text
 before = {crm.read, crm.export, sales.dashboard}
 approved_after = {finance.report.read}
 actual_after = {finance.report.read}
-unexpected = actual_after - approved_after  # phải là tập rỗng
+unexpected = actual_after - approved_after  # must be empty
 ```
 
-Các trường hợp quan trọng:
+Key scenarios:
 
-- **Chuyển vai trò ngang:** `sales` sang `finance`; xác minh quyền CRM bị gỡ, quyền finance cấp sau phê duyệt. Nếu cần giai đoạn chuyển tiếp, quyền chồng lấn phải có ngoại lệ, người duyệt và thời hạn rõ ràng.
-- **Thăng quyền và hạ quyền:** một quyền quản trị được cấp có thời hạn; khi hết nhiệm vụ, thu hồi quyền và chặn đường truy cập qua nhóm lồng nhau.
-- **Đổi thuộc tính ABAC:** cập nhật `department`, `region`, `employmentType`; xác minh token/session chứa claim cũ không còn cho phép truy cập vượt phạm vi sau thời hạn quy định.
-- **Sự kiện ngoài thứ tự:** gửi `version=12` rồi `version=11`; đảm bảo thông tin cũ không phục hồi vai trò hoặc quyền đã thu hồi. Cần quy tắc phiên bản hoặc dấu thời gian có nguồn tin cậy.
-- **Sự kiện gần đồng thời:** đổi phòng ban và đình chỉ trong cùng khoảng thời gian; chính sách ưu tiên trạng thái đình chỉ phải được áp dụng nhất quán.
-- **Tách nhiệm vụ (SoD):** chuyển vai trò tạo tổ hợp quyền xung đột như `payment.create` cùng `payment.approve`; xác minh chính sách từ chối hoặc yêu cầu phê duyệt ngoại lệ và ghi log.
+- **Lateral role transfer:** `sales` to `finance`; verify CRM permissions are removed and finance permissions are granted after approval. If a transition period is needed, overlapping permissions must have a documented exception, approver, and clear expiration.
+- **Privilege escalation and demotion:** an administrative permission is granted temporarily; once the task ends, revoke the permission and block access paths through nested groups.
+- **ABAC attribute changes:** update `department`, `region`, `employmentType`; verify tokens/sessions containing stale claims no longer permit out-of-scope access after the defined deadline.
+- **Out-of-order events:** send `version=12` followed by `version=11`; ensure stale data does not restore revoked roles or permissions. Reliable versioning or authoritative timestamps are required.
+- **Near-concurrent events:** department transfer and suspension occurring within the same window; policy prioritizing suspension status must be applied consistently.
+- **Separation of Duties (SoD):** a role change creates conflicting permission combinations such as `payment.create` alongside `payment.approve`; verify policy rejects it or requires an exception approval with audit logging.
 
-Kiểm tra cả thay đổi theo chiều ngược: chuyển từ finance về sales không được giữ quyền finance. Readback phải thực hiện tại ứng dụng đích và qua yêu cầu truy cập thực tế.
+Also test reverse transitions: transferring from finance back to sales must not retain finance permissions. Readback must be performed at the target application and via actual access requests.
 
-## 6. Kiểm thử Leaver và thu hồi triệt để
+## 6. Leaver Testing and Thorough Revocation
 
-Leaver cần kiểm thử nhiều lớp vì tắt tài khoản directory không bảo đảm kết thúc mọi phiên hoặc khóa truy cập.
+Leaver requires multi-layered testing because disabling a directory account does not guarantee termination of all sessions or access keys.
 
-| Lớp | Phép thử | Điều kiện đạt |
+| Layer | Test | Pass Criteria |
 |---|---|---|
-| Đăng nhập mới | Đăng nhập SSO sau thời điểm nghỉ việc | Bị từ chối |
-| Phiên đã tồn tại | Dùng cookie/session mở trước khi nghỉ | Bị hủy hoặc hết hiệu lực trong SLA đã định |
-| Token | Dùng access/refresh token đã cấp | Không thể tiếp tục lấy token mới; access token hiện hữu được xử lý theo thiết kế và SLA |
-| Ứng dụng SCIM | Truy vấn `active`, nhóm, vai trò sau deprovision | Trạng thái bị khóa và quyền thực tế không còn |
-| Tài khoản cục bộ | Thử đăng nhập bằng mật khẩu ứng dụng ngoài SSO | Bị chặn theo chính sách |
-| API key / PAT / SSH key | Gọi API hoặc kết nối bằng credential đã sở hữu | Khóa bị thu hồi/luân chuyển theo quyền sở hữu và quy trình |
-| Nhóm, chia sẻ tài nguyên | Xem quyền trực tiếp, nhóm lồng nhau, workspace | Không còn quyền tồn dư |
-| Quyền sở hữu công việc | Kiểm tra job, repository, tài sản và account owner | Được bàn giao có kiểm soát, không làm gián đoạn ngoài dự kiến |
+| New login | SSO login after termination time | Denied |
+| Existing session | Use cookie/session opened prior to departure | Invalidated or expired within defined SLA |
+| Tokens | Use issued access/refresh tokens | Cannot obtain new tokens; existing access tokens handled per design and SLA |
+| SCIM application | Query `active`, groups, roles after deprovisioning | Status is locked and effective permissions are gone |
+| Local accounts | Attempt login with non-SSO application password | Blocked per policy |
+| API keys / PATs / SSH keys | Call API or connect using previously owned credentials | Keys revoked/rotated according to ownership and process |
+| Groups, resource sharing | Inspect direct permissions, nested groups, workspaces | No residual access remaining |
+| Work ownership | Check jobs, repositories, assets, and account owners | Handed over in a controlled manner without unexpected disruption |
 
-Thử cả **nghỉ việc khẩn cấp** (ưu tiên chặn truy cập sớm nhất theo chính sách), nghỉ việc có kế hoạch, hết hạn hợp đồng và trường hợp quay lại. Với người quay lại, xác minh định danh cũ được liên kết an toàn, không tự khôi phục quyền lịch sử chưa được phê duyệt. Nếu tài khoản ứng dụng không hỗ trợ SCIM, cần kiểm chứng luồng bù trừ qua API, ticket hoặc thao tác vận hành và bằng chứng hoàn tất.
+Test **emergency termination** (prioritizing blocking access as early as possible per policy), planned offboarding, contract expiration, and rehires. For rehires, verify the previous identity is linked securely without automatically restoring unapproved historical permissions. If an application does not support SCIM, validate compensating flows via API, ticket, or operational procedure with completion evidence.
 
-Tài khoản dịch vụ không có sự kiện HRIS trực tiếp. Kiểm thử vòng đời của chúng bằng **owner, mục đích, ngày rà soát, secret rotation, expiry và cơ chế chuyển giao sở hữu**. Khi owner rời tổ chức, phải tìm và xử lý tài khoản dịch vụ phụ thuộc mà không tự ý xóa tài khoản đang phục vụ hệ thống quan trọng.
+Service accounts lack direct HRIS events. Test their lifecycle using **owner, purpose, review date, secret rotation, expiry, and ownership transfer mechanisms**. When an owner leaves the organization, dependent service accounts must be identified and handled without blindly deleting accounts supporting critical systems.
 
-## 7. Kiểm thử tích hợp IdP, SSO và SCIM
+## 7. IdP, SSO, and SCIM Integration Testing
 
-**IdP và SSO:** kiểm tra tạo/vô hiệu hóa tài khoản, mapping claim, membership, quy tắc MFA và chính sách conditional access. Xác minh trường hợp token được phát hành trước khi thay đổi trạng thái; thiết kế test theo vòng đời token và cơ chế revoke thực tế của IdP. Không mặc định mọi JWT tự vô hiệu ngay khi tài khoản bị khóa vì access token có thể hợp lệ đến khi hết hạn nếu ứng dụng chỉ kiểm chữ ký offline.
+**IdP and SSO:** test account creation/deactivation, claim mapping, membership, MFA rules, and conditional access policies. Verify scenarios where tokens were issued prior to state changes; design tests based on token lifecycles and the IdP's actual revocation mechanisms. Do not assume every JWT becomes invalid immediately when an account is locked, because access tokens may remain valid until expiration if the application only performs offline signature verification.
 
-**SCIM:** kiểm tra create, update, deactivate (`active=false` khi hệ thống dùng trường này), group membership, pagination/filter và phản hồi lỗi. Trường hợp có giá trị bao gồm:
+**SCIM:** test create, update, deactivate (`active=false` when the system uses this field), group membership, pagination/filtering, and error responses. Valuable scenarios include:
 
-- Timeout sau khi ứng dụng đã xử lý thành công, rồi client retry: trạng thái cuối phải đúng và không trùng bản ghi.
-- HTTP `429` hoặc `5xx`: retry theo backoff, tránh vòng lặp vô hạn; ghi nhận lỗi nếu hết ngân sách retry.
-- `404` cho tài khoản đã bị xóa hoặc mapping sai: không lặng lẽ báo deprovision thành công nếu quyền tồn dư chưa được xác nhận.
-- Cập nhật nhiều đối tượng trong chuỗi: tài khoản vô hiệu nhưng nhóm không được gỡ; đánh dấu trạng thái thiếu đồng bộ và điều phối khắc phục.
-- Thay đổi email hoặc external ID: không tạo danh tính thứ hai hay gắn nhầm người.
+- Timeout after the application processed the request successfully, followed by client retry: final state must be accurate with no duplicate records.
+- HTTP `429` or `5xx`: retry with backoff, avoid infinite loops; record failure if retry budget is exhausted.
+- `404` for an already-deleted account or mismatched mapping: do not silently report deprovisioning success if residual permissions have not been ruled out.
+- Multi-object updates in sequence: account deactivated but groups not removed; flag desynchronized state and orchestrate remediation.
+- Email or external ID change: must not create a second identity or bind to the wrong person.
 
-**RBAC/ABAC:** đối chiếu quyết định PDP (policy decision point) với enforcement tại PEP (policy enforcement point). Kiểm thử quyền phát sinh qua vai trò kế thừa, nhóm lồng nhau, ngoại lệ tạm thời, cùng điều kiện theo thời gian, mạng, vùng dữ liệu hoặc loại thiết bị. Nếu chính sách thay đổi, hệ thống phải cập nhật quyết định truy cập trong thời hạn đã định.
+**RBAC/ABAC:** reconcile PDP (policy decision point) decisions against enforcement at the PEP (policy enforcement point). Test permissions derived from inherited roles, nested groups, temporary exceptions, and conditions based on time, network, data region, or device type. When policies change, the system must update access decisions within the defined timeframe.
 
-## 8. Kiểm thử bất đồng bộ và khả năng phục hồi
+## 8. Asynchronous Testing and Resilience
 
-Identity lifecycle thường chạy theo event và eventual consistency. Với mỗi sự kiện, phân biệt **thành công nhận sự kiện** và **thành công áp dụng ở tất cả hệ thống**. Test nên đo `observedAt - effectiveAt` cho từng đích; quy tắc timeout phải dựa trên SLA được phê duyệt.
+Identity lifecycles typically operate on events and eventual consistency. For each event, distinguish **event ingestion success** from **application convergence success across all systems**. Tests should measure `observedAt - effectiveAt` per target; timeout rules must be grounded in approved SLAs.
 
-Thử mất kết nối IdP, hàng đợi bị nghẽn, webhook giao lặp, thứ tự đảo, consumer khởi động lại và lỗi giữa chừng. Kiểm tra retry idempotent, dead-letter queue, cảnh báo lỗi, khả năng replay và reconciliation. Đặc biệt, một sự kiện Joiner cũ không được cấp quyền lại sau khi Leaver đã hoàn tất.
+Test IdP connectivity loss, queue congestion, duplicate webhook delivery, inverted event order, consumer restarts, and mid-flight failures. Verify idempotent retries, dead-letter queues, failure alerting, replay capability, and reconciliation. Specifically, an outdated Joiner event must never re-grant permissions after a Leaver has completed.
 
-Ví dụ mã giả kiểm thử tích hợp:
+Integration test pseudocode example:
 
 ```python
 def test_leaver_revokes_access(iam, app, audit, user_id):
@@ -140,7 +140,7 @@ def test_leaver_revokes_access(iam, app, audit, user_id):
              "type": "LEAVER", "version": 17}
     iam.submit(event)
 
-    # Chờ theo deadline cấu hình, không sleep cố định rồi kết luận.
+    # Wait against a configured deadline instead of sleeping a fixed duration.
     eventually(lambda: app.get_user(user_id)["active"] is False,
                timeout_seconds=policy.deprovision_sla_seconds)
     eventually(lambda: app.effective_permissions(user_id) == set(),
@@ -149,13 +149,13 @@ def test_leaver_revokes_access(iam, app, audit, user_id):
     assert audit.contains(event_id="leave-101", outcome="SUCCESS")
 ```
 
-`eventually`, `policy` và các client trong ví dụ là abstraction của test harness, không phải API chuẩn có sẵn. Với phiên đăng nhập đã tồn tại, bổ sung test dùng session/token thật để xác minh khả năng truy cập sau thu hồi.
+`eventually`, `policy`, and the clients in the example are test harness abstractions, not built-in standard APIs. For existing login sessions, add tests using real sessions/tokens to verify access capability post-revocation.
 
-## 9. Kiểm toán, phát hiện quyền tồn dư và đối soát
+## 9. Auditing, Residual Access Detection, and Reconciliation
 
-Một test case hoàn chỉnh cần bằng chứng từ ba nguồn: **intent** (đề nghị/chính sách), **execution** (sự kiện và phản hồi provisioning) và **observed state** (quyền thực tế tại đích). Mỗi hành động nên có `correlationId`, actor, subject ID, event ID, timestamp, quyết định phê duyệt, kết quả và hệ thống đích. Tránh ghi secret, access token hoặc dữ liệu cá nhân không cần thiết vào log.
+A complete test case requires evidence from three sources: **intent** (request/policy), **execution** (events and provisioning responses), and **observed state** (actual permissions at the target). Every action should include `correlationId`, actor, subject ID, event ID, timestamp, approval decision, outcome, and target system. Avoid logging secrets, access tokens, or unnecessary personal data.
 
-Đối soát định kỳ giúp tìm sai lệch không xuất hiện trong kiểm thử luồng chính:
+Periodic reconciliation helps uncover discrepancies that do not surface in happy-path tests:
 
 ```text
 expected = policy.evaluate(active_hr_records, approved_exceptions)
@@ -166,35 +166,35 @@ excess_grants   = actual.grants - expected.grants
 missing_grants  = expected.grants - actual.grants
 ```
 
-Kiểm tra cả tài khoản **mồ côi** không có owner, tài khoản dormant, quyền trực tiếp không nằm trong RBAC, quyền đặc quyền hết hạn nhưng chưa gỡ và người đã nghỉ còn session hợp lệ. Đối với sai lệch, kiểm thử rằng hệ thống có mức độ ưu tiên, chủ sở hữu xử lý, ticket/alert và vòng xác minh sau remediation. Không tự động xóa tất cả đối tượng sai lệch nếu có rủi ro gián đoạn; chính sách cần quy định hành động phù hợp.
+Check for **orphan** accounts without owners, dormant accounts, direct grants outside RBAC, expired privileged permissions not yet removed, and departed employees holding valid sessions. For discrepancies, verify the system assigns priority levels, remediation owners, tickets/alerts, and post-remediation verification loops. Do not automatically delete all mismatched objects if doing so risks disruption; policy must define appropriate actions.
 
-## 10. Ma trận test case tối thiểu
+## 10. Minimum Test Case Matrix
 
-| ID | Tình huống | Kỳ vọng quan sát | Mức ưu tiên |
+| ID | Scenario | Expected Observation | Priority |
 |---|---|---|---|
-| J01 | Joiner đúng ngày hiệu lực | Tạo một tài khoản, quyền đúng phạm vi | Cao |
-| J02 | Joiner bị replay | Không nhân đôi tài khoản hoặc entitlement | Cao |
-| J03 | SCIM lỗi giữa luồng | Trạng thái pending/failed, retry và cảnh báo | Cao |
-| M01 | Sales → Finance | Thêm quyền finance, xóa quyền sales | Rất cao |
-| M02 | Event cũ đến sau event mới | Không phục hồi quyền lỗi thời | Rất cao |
-| M03 | Vi phạm SoD | Từ chối hoặc lưu ngoại lệ đúng duyệt | Cao |
-| L01 | Leaver thường | Tắt tài khoản, thu hồi quyền đúng SLA | Rất cao |
-| L02 | Leaver với session còn mở | Không truy cập được sau thời hạn cho phép | Rất cao |
-| L03 | Leaver có local account/API key | Không còn đường truy cập thay thế | Rất cao |
-| L04 | Leaver rồi rehire | Chỉ khôi phục quyền được phê duyệt mới | Cao |
-| S01 | Owner tài khoản dịch vụ rời đi | Có xử lý ownership và credential | Cao |
-| R01 | Đối soát phát hiện quyền tồn dư | Có alert/ticket và readback sau xử lý | Cao |
+| J01 | Joiner on effective date | Single account created, scoped permissions | High |
+| J02 | Replayed Joiner | No duplicate accounts or entitlements | High |
+| J03 | Mid-flow SCIM failure | Pending/failed status, retry and alert | High |
+| M01 | Sales → Finance | Finance permissions added, sales permissions removed | Very High |
+| M02 | Stale event arrives after newer event | Obsolete permissions not restored | Very High |
+| M03 | SoD violation | Rejected or approved exception recorded | High |
+| L01 | Standard Leaver | Account disabled, permissions revoked within SLA | Very High |
+| L02 | Leaver with open session | Access blocked after allowed deadline | Very High |
+| L03 | Leaver with local account/API key | No alternative access paths remaining | Very High |
+| L04 | Leaver followed by rehire | Only newly approved permissions restored | High |
+| S01 | Service account owner departs | Ownership and credentials handled | High |
+| R01 | Reconciliation detects residual access | Alert/ticket created and readback post-remediation | High |
 
-Đối với mỗi ca, nên có ít nhất một **negative assertion**: kiểm tra quyền *không được có*. Ví dụ việc người mới đăng nhập được chỉ chứng minh một phần Joiner; vẫn phải khẳng định họ không thể mở tài nguyên vượt quyền.
+For every case, include at least one **negative assertion**: verifying permissions that *must not exist*. For example, a new hire being able to log in proves only part of Joiner; you must still assert they cannot open out-of-scope resources.
 
-## 11. Tiêu chí hoàn thành và lỗi thường gặp
+## 11. Completion Criteria and Common Pitfalls
 
-Một bộ kiểm thử được xem là đủ cơ sở triển khai khi đã bao phủ các trạng thái và chuyển trạng thái quan trọng, đường cấp/thu hồi quyền ở từng ứng dụng trọng yếu, trường hợp lỗi tích hợp, sự kiện trùng/đảo thứ tự, phiên còn hiệu lực và đối soát. Kết quả phải gắn với phiên bản chính sách và ngưỡng SLA đo được; không coi `HTTP 200`, sự kiện đã đưa vào queue hoặc giá trị `disabled` tại IdP là bằng chứng duy nhất.
+A test suite is considered sufficient for deployment when it covers critical states and transitions, grant/revocation paths across key applications, integration failures, duplicate/out-of-order events, active sessions, and reconciliation. Results must tie to a policy version and measurable SLA thresholds; do not treat `HTTP 200`, queue ingestion, or a `disabled` flag at the IdP as sole proof.
 
-Những lỗi thường bị bỏ sót gồm: kiểm thử chỉ happy path, chỉ xem group tại IdP, bỏ qua local account; không thử refresh token và phiên đã mở; quên vai trò kế thừa/ABAC cache; dùng email làm khóa định danh bất biến; không kiểm tra chuyển vai trò liên tiếp; bỏ qua tài khoản dịch vụ và không có reconciliation. Cách khắc phục là kết hợp test theo sự kiện với **readback quyền thực tế**, thử truy cập được phép và bị từ chối, đồng thời giám sát sai lệch liên tục trong vận hành.
+Commonly missed pitfalls include: testing only happy paths, inspecting only IdP groups, overlooking local accounts; skipping refresh tokens and open sessions; forgetting inherited roles/ABAC caches; using email as an immutable identifier; failing to test consecutive role changes; ignoring service accounts and lacking reconciliation. The remedy is combining event-driven tests with **effective permission readback**, testing both allowed and denied access, and continuously monitoring discrepancies in operations.
 
-## 12. Bài thực hành đề xuất
+## 12. Recommended Hands-on Exercise
 
-Giả sử tổ chức có HRIS, IdP, một CRM hỗ trợ SCIM và một ứng dụng báo cáo chỉ hỗ trợ API riêng. Nhân viên `u-202` chuyển từ Sales sang Finance ngày 10/12, sau đó nghỉ việc ngày 20/12. Hãy lập ma trận `expected/actual` cho cả hai ứng dụng, chạy sự kiện Mover hai lần, gửi sự kiện Mover cũ sau sự kiện Leaver và thử lại bằng một session CRM đã tạo trước khi nghỉ. Ghi nhận riêng thời điểm policy áp dụng, thời điểm mỗi ứng dụng hội tụ và thời điểm quyền truy cập thực tế bị từ chối. Nếu phát hiện quyền CRM còn tồn tại, tạo reconciliation finding và chứng minh remediation bằng readback.
+Assume an organization has an HRIS, an IdP, a SCIM-enabled CRM, and a reporting application supporting only a custom API. Employee `u-202` transfers from Sales to Finance on December 10, then leaves the company on December 20. Build an `expected/actual` matrix for both applications, run the Mover event twice, send an outdated Mover event after the Leaver event, and retry using a CRM session created before offboarding. Record separately when policy applied, when each application converged, and when effective access was actually denied. If residual CRM permissions are detected, generate a reconciliation finding and prove remediation via readback.
 
-Điểm cần đạt không phải số lượng lệnh gọi provisioning đã thành công, mà là khả năng **chứng minh đúng người, đúng quyền, đúng thời điểm và không còn quyền sau khi điều kiện cấp quyền kết thúc**.
+The goal is not the count of successful provisioning calls, but the ability to **prove the right person, right permissions, right time, and zero remaining permissions after entitlement conditions end**.

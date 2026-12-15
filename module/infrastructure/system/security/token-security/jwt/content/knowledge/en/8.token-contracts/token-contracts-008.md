@@ -1,55 +1,55 @@
-# Phân biệt người dùng, ứng dụng và danh tính máy trong claims
+# Distinguishing User, Application, and Machine Identities in Claims
 
 > **Module:** SECURITY_TOKEN_SECURITY_JWT — Security - JSON Web Token (JWT)  
-> **Chương:** Hợp đồng token  
-> **Phạm vi:** Phân biệt các loại danh tính trong JWT và OAuth/OIDC ở mức giao thức, không phụ thuộc Java, Spring hay framework cụ thể.
+> **Chapter:** Token Contracts  
+> **Scope:** Distinguishing identity types in JWTs and OAuth/OIDC at the protocol level, independent of Java, Spring, or any specific framework.
 
-Một access token có thể đồng thời mô tả **người dùng**, **ứng dụng đã yêu cầu token**, **dịch vụ đang hành động thay mặt người dùng** và **API được phép nhận token**. Các vai trò này có liên quan nhưng không đồng nghĩa. Nếu hệ thống coi tất cả là một danh tính, nó có thể cấp quyền cho ứng dụng như thể đó là người dùng, ghi nhận sai chủ thể trong audit hoặc cho phép một dịch vụ dùng token thay mặt một người dùng khác.
+An access token can simultaneously describe **a user**, **the application that requested the token**, **a service acting on behalf of the user**, and **the API permitted to accept the token**. These roles are related but not synonymous. If a system treats all of them as a single identity, it may grant user-level privileges to an application, record the wrong principal in audit logs, or let a service use a token on behalf of another user.
 
-Ví dụ: người dùng Lan đăng nhập vào ứng dụng Storefront. Ứng dụng gọi API đơn hàng để đọc đơn của Lan. Token có thể mang:
+Example: user Lan logs into the Storefront application. The application calls the orders API to read Lan's orders. The token may carry:
 
-- **sub:** định danh người dùng Lan — chủ thể mà quyền truy cập đang đại diện.
-- **client_id:** định danh ứng dụng Storefront — OAuth client đã yêu cầu/có token.
-- **aud:** định danh API đơn hàng — dịch vụ được phép nhận token.
-- **scope:** quyền được cấp, chẳng hạn đọc đơn hàng.
+- **sub:** Lan's user identifier — the subject whose access rights are being represented.
+- **client_id:** Storefront application identifier — the OAuth client that requested/holds the token.
+- **aud:** orders API identifier — the service permitted to receive the token.
+- **scope:** granted permissions, such as reading orders.
 
-Nếu một dịch vụ trung gian tiếp tục gọi API thay mặt Lan qua một luồng delegation/token exchange, có thể cần thêm **act** để mô tả actor. Nếu một dịch vụ gọi API bằng danh tính của chính nó theo client credentials, subject có thể là danh tính máy thay vì người dùng.
+If an intermediary service subsequently calls an API on Lan's behalf via a delegation/token exchange flow, **act** may be needed to represent the actor. If a service calls an API under its own identity using client credentials, the subject may be a machine identity rather than a human user.
 
-**Không có một claim duy nhất mang ý nghĩa “người gọi” cho mọi JWT.** Phải đọc từng claim theo token profile, grant type và mục đích sử dụng.
+**There is no single claim meaning “the caller” across all JWTs.** Claims must be read according to the token profile, grant type, and intended usage.
 
-## 1. Mô hình các vai trò danh tính
+## 1. Model of Identity Roles
 
-### 1.1. Các câu hỏi khác nhau
+### 1.1. Different Questions
 
-| Vai trò | Câu hỏi | Claim/khái niệm thường liên quan |
+| Role | Question | Typically related claim/concept |
 |---|---|---|
-| Bên phát hành | Ai tạo và ký token? | **iss** |
-| Chủ thể (subject) | Token đại diện cho ai hoặc thực thể nào? | **sub** |
-| OAuth client / ứng dụng | Ứng dụng OAuth nào đã yêu cầu hoặc được cấp token? | **client_id** trong các profile có quy định |
-| Authorized party | Client nào là bên được ủy quyền trong ngữ cảnh OpenID Connect? | **azp** trong ID token |
-| Actor | Ai đang hành động thay mặt chủ thể trong một luồng delegation? | **act** theo RFC 8693 |
-| Bên nhận | Token được phát hành cho API/client nào? | **aud** |
-| Quyền | Token cho phép thao tác nào? | **scope**, **roles**, **permissions** theo profile |
-| Bằng chứng sở hữu | Token có bị ràng buộc với khóa/chứng thư của bên gửi không? | **cnf** và cơ chế proof-of-possession tương ứng |
+| Issuer | Who created and signed the token? | **iss** |
+| Subject | Who or what entity does the token represent? | **sub** |
+| OAuth client / application | Which OAuth application requested or was issued the token? | **client_id** in profiles defining it |
+| Authorized party | Which client is the authorized party in an OpenID Connect context? | **azp** in ID tokens |
+| Actor | Who is acting on behalf of the subject in a delegation flow? | **act** per RFC 8693 |
+| Recipient | Which API/client was the token issued for? | **aud** |
+| Permissions | Which operations does the token permit? | **scope**, **roles**, **permissions** per profile |
+| Proof of possession | Is the token bound to a sender's key/certificate? | **cnf** and corresponding proof-of-possession mechanism |
 
-Các vai trò trả lời những câu hỏi khác nhau. Ví dụ, **aud** không phải danh tính ứng dụng gọi; **scope** không phải danh tính người dùng; **client_id** không chứng minh người dùng đã xác thực.
+These roles answer different questions. For instance, **aud** is not the calling application's identity; **scope** is not the user's identity; **client_id** does not prove a user authenticated.
 
-### 1.2. Phân biệt người dùng, ứng dụng và máy
+### 1.2. Distinguishing Users, Applications, and Machines
 
-- **Người dùng (human user):** một cá nhân đăng nhập hoặc được ủy quyền truy cập tài nguyên. Trong access token đại diện người dùng, **sub** thường nhận diện người dùng trong phạm vi issuer.
-- **Ứng dụng (OAuth client):** phần mềm đăng ký với authorization server, ví dụ ứng dụng web, mobile app hoặc backend client. **client_id** nhận diện client registration theo profile.
-- **Danh tính máy/workload:** một dịch vụ, daemon, job hoặc workload tự động. Nó có thể dùng OAuth client credentials; khi đó token đại diện cho client/máy, không phải một người dùng cuối.
-- **Actor:** một thực thể thực hiện hành động thay mặt subject trong một chuỗi delegation. Actor có thể là dịch vụ hoặc một chủ thể được ủy quyền khác.
+- **Human user:** an individual who logs in or authorizes resource access. In user-delegated access tokens, **sub** typically identifies the user within the issuer's scope.
+- **Application (OAuth client):** software registered with the authorization server, such as a web app, mobile app, or backend client. **client_id** identifies the client registration per profile.
+- **Machine/workload identity:** an automated service, daemon, job, or workload. It can use OAuth client credentials; in that case, the token represents the client/machine rather than an end user.
+- **Actor:** an entity performing an action on behalf of the subject in a delegation chain. An actor can be a service or another authorized principal.
 
-Một tiến trình chạy trên máy chủ không tự động là “machine identity” chỉ vì nó là phần mềm. Danh tính cần được xác lập qua cơ chế xác thực client/workload và token profile, không suy ra từ tên tiến trình, địa chỉ IP hoặc claim tùy ý.
+A process running on a server is not automatically a “machine identity” merely because it is software. Identity must be established via client/workload authentication and token profiles, never inferred from process names, IP addresses, or arbitrary claims.
 
-## 2. Các claim và ý nghĩa danh tính
+## 2. Claims and Their Identity Meanings
 
-### 2.1. sub — chủ thể mà token đại diện
+### 2.1. sub — Subject Represented by the Token
 
-Claim **sub** (Subject) xác định chủ thể của JWT. Trong một access token đại diện cho người dùng, subject thường là người dùng; trong token client credentials theo profile JWT access token RFC 9068, subject là client.
+The **sub** (Subject) claim identifies the principal that is the subject of the JWT. In an access token representing a user, the subject is normally the user; in a client credentials token under the RFC 9068 JWT access token profile, the subject is the client.
 
-Ví dụ token đại diện người dùng:
+Example token representing a user:
 
 ~~~json
 {
@@ -59,7 +59,7 @@ Ví dụ token đại diện người dùng:
 }
 ~~~
 
-Ví dụ token đại diện client/máy:
+Example token representing a client/machine:
 
 ~~~json
 {
@@ -68,13 +68,13 @@ Ví dụ token đại diện client/máy:
 }
 ~~~
 
-Không mặc định **sub** luôn là username, email hoặc ID người dùng. Nó là định danh trong không gian của issuer. Khi nhiều issuer cùng có thể phát hành token, nên định danh principal theo ngữ cảnh **iss + sub** để tránh hai subject có cùng chuỗi bị gộp nhầm.
+Never assume **sub** is always a username, email, or user ID. It is an identifier within the issuer's namespace. When multiple issuers can issue tokens, identify the principal within issuer context (usually **iss + sub**) so two subjects sharing the same string are never conflated.
 
-### 2.2. client_id — ứng dụng OAuth được cấp token
+### 2.2. client_id — OAuth Application Issued the Token
 
-**client_id** nhận diện OAuth client trong các profile quy định claim này, nổi bật là JWT access token theo RFC 9068. Nó trả lời “client OAuth nào đã yêu cầu/được cấp token?”, không tự trả lời “người dùng nào đang được đại diện?”.
+**client_id** identifies the OAuth client in profiles defining this claim, notably JWT access tokens under RFC 9068. It answers “which OAuth client requested/received the token?”, not “which user is being represented?”.
 
-Một token có thể có:
+A token may contain:
 
 ~~~json
 {
@@ -83,29 +83,29 @@ Một token có thể có:
 }
 ~~~
 
-Ở đây:
+Here:
 
-- **sub = user-42:** chủ thể là người dùng.
-- **client_id = storefront-web:** ứng dụng OAuth đang sử dụng token.
+- **sub = user-42:** the subject is the user.
+- **client_id = storefront-web:** the OAuth application using the token.
 
-Không suy ra client được phép làm mọi việc mà user có thể làm. Quyền cần được giới hạn đồng thời theo người dùng, client, audience, scope và policy của tài nguyên.
+Never infer that a client may do everything a user can do. Authorization must be constrained simultaneously by user, client, audience, scope, and resource policy.
 
-### 2.3. azp — authorized party trong OpenID Connect
+### 2.3. azp — Authorized Party in OpenID Connect
 
-Claim **azp** (Authorized Party) thuộc ngữ cảnh OpenID Connect ID token. Nó nhận diện party mà ID token được phát hành cho hoặc party được ủy quyền trong trường hợp có nhiều audience theo quy tắc OIDC.
+The **azp** (Authorized Party) claim belongs to the OpenID Connect ID token context. It identifies the party to which the ID token was issued, or the authorized party when multiple audiences exist per OIDC rules.
 
-Điểm cần nhớ:
+Key points:
 
-- **azp** là khái niệm của OIDC ID token; không phải claim tổng quát để thay thế **client_id** trong mọi access token.
-- Relying party phải kiểm tra **aud** khớp client của mình và kiểm tra **azp** theo các điều kiện của OIDC Core, đặc biệt khi ID token có nhiều audience hoặc khi claim này xuất hiện.
-- Không dùng **azp** để xác định người dùng; người dùng được nhận diện bởi **sub**.
-- Không dùng ID token làm access token chỉ vì **azp** hoặc **aud** chứa một client ID.
+- **azp** is an OIDC ID token concept; it is not a general claim replacing **client_id** in all access tokens.
+- Relying parties must check that **aud** matches their client and validate **azp** under OIDC Core conditions, particularly when the ID token has multiple audiences or when this claim is present.
+- Never use **azp** to identify the user; the user is identified by **sub**.
+- Never treat an ID token as an access token merely because **azp** or **aud** contains a client ID.
 
-### 2.4. act — actor trong luồng delegation/token exchange
+### 2.4. act — Actor in Delegation / Token Exchange Flows
 
-RFC 8693 định nghĩa claim **act** để biểu diễn actor trong token exchange. Claim này chứa một JSON object mô tả danh tính actor; trường **sub** bên trong object thường nhận diện actor.
+RFC 8693 defines the **act** claim to represent the actor in token exchange. This claim holds a JSON object describing the actor's identity; an inner **sub** field typically identifies the actor.
 
-Ví dụ minh họa một dịch vụ đang hành động thay mặt người dùng:
+Illustrative example of a service acting on behalf of a user:
 
 ~~~json
 {
@@ -118,42 +118,42 @@ Ví dụ minh họa một dịch vụ đang hành động thay mặt người d�
 }
 ~~~
 
-Diễn giải:
+Interpretation:
 
-- Subject vẫn là **user-42** — người mà quyền đang được đại diện.
-- Actor là **checkout-service** — dịch vụ hiện đang thực hiện hành động thay mặt subject.
-- Audience là Payments API — nơi được phép nhận token.
+- Subject remains **user-42** — whose permissions are being represented.
+- Actor is **checkout-service** — the service currently acting on behalf of the subject.
+- Audience is Payments API — the party permitted to accept the token.
 
-**act** không phải claim bắt buộc của mọi JWT hoặc mọi access token. Chỉ sử dụng khi giao thức/contract có mô hình delegation và định nghĩa rõ cách xác minh actor. Nếu có chuỗi actor lồng nhau, recipient phải xử lý theo RFC 8693 và profile đã chọn; không tự suy ra actor từ các claim tùy chỉnh không được tin cậy.
+**act** is not mandatory in every JWT or every access token. Use it only when the protocol/contract models delegation and clearly specifies how actors are verified. When nested actor chains exist, the recipient must handle them per RFC 8693 and the selected profile; never infer an actor from untrusted custom claims.
 
-### 2.5. aud — bên nhận, không phải bên gọi
+### 2.5. aud — Recipient, Not Caller
 
-Claim **aud** xác định bên nhận dự kiến của token. Trong ví dụ trên, **aud** là Payments API. Nó không cho biết user hay service nào đã gọi API.
+The **aud** claim identifies the intended recipient of the token. In the example above, **aud** is the Payments API. It does not tell you which user or service called the API.
 
-API phải kiểm tra audience của chính mình. Một token có **sub = user-42**, **client_id = storefront-web** nhưng **aud** dành cho Inventory API không được chấp nhận tại Payments API.
+An API must validate its own audience. A token with **sub = user-42** and **client_id = storefront-web** whose **aud** targets the Inventory API must be rejected at the Payments API.
 
-### 2.6. scope, roles và permissions — quyền, không phải danh tính
+### 2.6. scope, roles, and permissions — Privileges, Not Identities
 
-Các claim quyền mô tả những thao tác được cấp:
+Permission claims describe granted operations:
 
-- **scope:** phạm vi quyền theo giao thức, ví dụ **orders:read**.
-- **roles / permissions:** quyền theo mô hình của ứng dụng nếu profile định nghĩa.
+- **scope:** protocol-level permission scope, such as **orders:read**.
+- **roles / permissions:** application-model privileges if defined by the profile.
 
-Chúng không xác định ai đang thực hiện hành động. Hai người dùng có thể có cùng scope nhưng được phép truy cập các tài nguyên khác nhau. Một client có scope không có nghĩa mọi user đăng nhập qua client đó đều được quyền giống nhau.
+They do not identify who is performing the action. Two users may hold the same scope yet be allowed to access different resources. A client holding a scope does not mean every user logging in through that client gets identical privileges.
 
-### 2.7. cnf — ràng buộc token với khóa của bên gửi
+### 2.7. cnf — Binding a Token to a Sender's Key
 
-Claim **cnf** có thể mang thông tin xác nhận khóa/chứng thư gắn với token trong các profile sender-constrained. Nó hỗ trợ kiểm tra bên gửi có chứng minh được quyền sở hữu khóa tương ứng hay không.
+The **cnf** claim can carry key/certificate confirmation data bound to a token in sender-constrained profiles. It supports verifying whether the sender proves possession of the corresponding key.
 
-**cnf không phải user ID, client ID hoặc actor ID.** Nó là thông tin ràng buộc việc sử dụng token với một khóa/chứng thư. Resource server phải kiểm tra proof-of-possession theo đúng cơ chế, chẳng hạn mTLS hoặc DPoP; chỉ đọc claim cnf là chưa đủ.
+**cnf is not a user ID, client ID, or actor ID.** It is confirmation metadata binding token usage to a key/certificate. Resource servers must verify proof of possession per the exact mechanism, such as mTLS or DPoP; merely reading the `cnf` claim is insufficient.
 
-## 3. Phân biệt theo OAuth grant type
+## 3. Distinguishing by OAuth Grant Type
 
-Grant type ảnh hưởng đến chủ thể và cách hiểu danh tính trong access token. Không nên dùng một quy tắc **sub** cho mọi luồng.
+The grant type affects the subject and how identity is interpreted in an access token. Never apply one **sub** rule to every flow.
 
-### 3.1. Authorization Code — ứng dụng truy cập thay mặt người dùng
+### 3.1. Authorization Code — Application Accessing on Behalf of a User
 
-Trong Authorization Code flow, người dùng ủy quyền cho ứng dụng web truy cập tài nguyên. Ứng dụng nhận access token để gọi API thay mặt người dùng. Nếu cần xác thực danh tính người dùng, luồng thường kết hợp OpenID Connect; riêng OAuth Authorization Code không tự định nghĩa kết quả đăng nhập:
+In the Authorization Code flow, a user authorizes a web app to access resources. The app receives an access token to call APIs on the user's behalf. If user authentication identity is needed, the flow typically pairs with OpenID Connect; OAuth Authorization Code alone does not define a login result:
 
 ~~~json
 {
@@ -167,18 +167,18 @@ Trong Authorization Code flow, người dùng ủy quyền cho ứng dụng web 
 }
 ~~~
 
-Trong profile access token phù hợp:
+In an appropriate access token profile:
 
-- **sub** đại diện user-42.
-- **client_id** nhận diện Storefront OAuth client.
-- **aud** xác định Orders API.
-- **scope** giới hạn quyền được cấp.
+- **sub** represents user-42.
+- **client_id** identifies the Storefront OAuth client.
+- **aud** identifies the Orders API.
+- **scope** limits granted permissions.
 
-API cần kiểm tra quyền của user-42 đối với đơn hàng cụ thể và policy của client nếu có. Việc client được đăng ký không có nghĩa client có thể truy cập dữ liệu của mọi user.
+The API must verify user-42's permission on the specific order and any applicable client policies. A registered client cannot automatically access every user's data.
 
-### 3.2. Client Credentials — dịch vụ gọi API bằng danh tính của chính nó
+### 3.2. Client Credentials — Service Calling an API Under Its Own Identity
 
-Một workload tự động cần đọc dữ liệu kho vận mà không đại diện người dùng:
+An automated workload needs to read inventory data without representing an end user:
 
 ~~~json
 {
@@ -192,20 +192,20 @@ Một workload tự động cần đọc dữ liệu kho vận mà không đại
 }
 ~~~
 
-Theo JWT access token profile RFC 9068, trong grant **client_credentials**, giá trị **sub** phải là **client_id** của client. Ví dụ dùng cùng chuỗi cho hai claim để thể hiện trường hợp đó.
+Under the RFC 9068 JWT access token profile, in a **client_credentials** grant, **sub** must equal the client's **client_id**. The example uses the same string for both claims to reflect that case.
 
-Diễn giải:
+Interpretation:
 
-- Subject là workload/client, không phải người dùng cuối.
-- **client_id** nhận diện OAuth client.
-- API chỉ cấp quyền workload theo scope/policy được phê duyệt.
-- Không tạo audit record như thể một user đã thực hiện thao tác.
+- Subject is the workload/client, not an end user.
+- **client_id** identifies the OAuth client.
+- The API grants only approved workload permissions per scope/policy.
+- Never generate audit records as though a human user performed the action.
 
-Một hệ thống có thể dùng tên hiển thị “inventory-worker”, nhưng định danh thực tế phải được xác thực bởi authorization server và kiểm tra qua token đã xác minh. Không tin tên service do request tự gửi.
+A system may use a display name “inventory-worker”, but the real identity must be authenticated by the authorization server and verified via a validated token. Never trust service names self-reported in request headers.
 
-### 3.3. Delegation / Token Exchange — dịch vụ hành động thay mặt người dùng
+### 3.3. Delegation / Token Exchange — Service Acting on Behalf of a User
 
-Giả sử user-42 đăng nhập, một dịch vụ trung gian cần gọi Payments API thay mặt người dùng. Hệ thống có thể dùng token exchange để phát hành token mới với subject và actor được biểu diễn rõ:
+Suppose user-42 is logged in and an intermediary service must call the Payments API on the user's behalf. The system may use token exchange to issue a new token explicitly representing both subject and actor:
 
 ~~~json
 {
@@ -222,36 +222,36 @@ Giả sử user-42 đăng nhập, một dịch vụ trung gian cần gọi Payme
 }
 ~~~
 
-Đây là ví dụ mô tả ý tưởng; cách xác định **client_id**, **act** và token exchange phải theo cấu hình authorization server và RFC 8693. Không mặc định hai claim này luôn giống nhau trong mọi mô hình delegation.
+This is an illustrative conceptual example; how **client_id**, **act**, and token exchange are populated must follow authorization server configuration and RFC 8693. Never assume those two claims are always identical across all delegation models.
 
-API Payments nên ghi nhận:
+The Payments API should note:
 
-- **Subject:** user-42 — người được đại diện.
-- **Actor:** checkout-service — dịch vụ thực hiện hành động.
-- **Client:** OAuth client liên quan đến yêu cầu/token theo profile.
+- **Subject:** user-42 — the represented party.
+- **Actor:** checkout-service — the service performing the action.
+- **Client:** the OAuth client associated with the request/token per profile.
 - **Audience:** Payments API.
 - **Scope:** payments:create.
 
-API cần quyết định xem actor đó có được phép thực hiện hành động này thay mặt subject không. Chỉ kiểm tra user có quyền là chưa đủ nếu chính sách còn giới hạn dịch vụ trung gian.
+The API must determine whether that actor is authorized to perform this action on behalf of the subject. Checking only whether the user has permission is insufficient if policy also constrains intermediary services.
 
-### 3.4. Phân biệt client credentials với delegation
+### 3.4. Distinguishing Client Credentials from Delegation
 
-| Đặc điểm | Client credentials | Delegation / token exchange |
+| Aspect | Client credentials | Delegation / token exchange |
 |---|---|---|
-| Chủ thể **sub** | Client/workload theo profile RFC 9068 | Người dùng hoặc subject được đại diện |
-| Actor | Thường không cần claim actor riêng khi client hành động cho chính nó | Có thể được biểu diễn bằng **act** |
-| Client | OAuth client đang xin token | Client yêu cầu trao đổi/cấp token theo profile |
-| Quyền | Quyền của workload/client | Quyền của subject bị giới hạn thêm bởi actor/delegation policy |
-| Audit | Ghi nhận workload thực hiện | Ghi nhận cả subject và actor |
-| Rủi ro chính | Cấp quá quyền cho service account | Nhầm quyền của user với quyền của dịch vụ trung gian |
+| Subject **sub** | Client/workload per RFC 9068 profile | Represented user or subject |
+| Actor | Usually no separate actor claim when the client acts for itself | May be represented via **act** |
+| Client | OAuth client requesting token | Client requesting token exchange/issuance per profile |
+| Permissions | Workload/client permissions | Subject permissions further constrained by actor/delegation policy |
+| Audit | Records workload execution | Records both subject and actor |
+| Primary risk | Over-privileging service accounts | Confusing user permissions with intermediary service permissions |
 
-Không gắn một user giả vào token client credentials chỉ để có trường **sub**. Nếu thao tác cần đại diện người dùng, phải dùng grant/delegation phù hợp và bảo toàn ngữ cảnh subject.
+Never attach a fake user to a client credentials token just to populate **sub**. If an operation must represent a user, use an appropriate grant/delegation mechanism and preserve subject context.
 
-## 4. Danh tính trong OpenID Connect ID Token
+## 4. Identity in OpenID Connect ID Tokens
 
-ID token được phát hành cho OIDC client để truyền kết quả xác thực. Nó không phải access token dành cho API.
+ID tokens are issued to OIDC clients to convey authentication outcomes. They are not access tokens for APIs.
 
-Ví dụ ID token payload rút gọn:
+Abbreviated example ID token payload:
 
 ~~~json
 {
@@ -265,54 +265,54 @@ Ví dụ ID token payload rút gọn:
 }
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- **sub:** người dùng đã được xác thực.
-- **aud:** client mà ID token được phát hành cho.
-- **azp:** authorized party theo quy tắc OIDC khi áp dụng.
-- **nonce:** liên kết ID token với authentication request trong flow tương ứng.
-- **iss:** OpenID Provider phát hành token.
+- **sub:** authenticated user.
+- **aud:** client the ID token was issued for.
+- **azp:** authorized party per OIDC rules when applicable.
+- **nonce:** binds the ID token to the authentication request in the corresponding flow.
+- **iss:** OpenID Provider that issued the token.
 
-ID token không cần mang **client_id** theo cách access token profile RFC 9068 yêu cầu. Không trộn quy tắc claim giữa hai profile. Relying party phải xác minh ID token theo OpenID Connect Core, bao gồm audience, authorized party, nonce và các điều kiện flow liên quan.
+An ID token does not need to carry **client_id** in the manner required by the RFC 9068 access token profile. Never mix claim rules between the two profiles. Relying parties must validate ID tokens per OpenID Connect Core, including audience, authorized party, nonce, and related flow conditions.
 
-Nếu ID token được gửi đến Orders API, API phải từ chối vì token dành cho OIDC client, không phải API resource server. Việc **aud** chứa client ID không biến token thành quyền truy cập API.
+If an ID token is sent to the Orders API, the API must reject it because the token is intended for the OIDC client, not an API resource server. Having a client ID in **aud** does not turn the token into API authorization.
 
-## 5. Danh tính máy và workload identity
+## 5. Machine and Workload Identity
 
-### 5.1. Machine identity là principal được xác thực
+### 5.1. A Machine Identity Is an Authenticated Principal
 
-Một máy hoặc workload cần có danh tính có thể xác minh, ví dụ:
+A machine or workload needs a verifiable identity, for example:
 
-- Dịch vụ backend gọi một API nội bộ.
-- Worker xử lý hàng đợi.
-- Batch job chạy theo lịch.
-- Agent hoặc workload trong môi trường cloud/container.
+- A backend service calling an internal API.
+- A queue worker.
+- A scheduled batch job.
+- An agent or workload running in cloud/container environments.
 
-Danh tính không nên chỉ dựa trên hostname, IP, tên pod hoặc header do caller gửi. Cần một cơ chế cấp danh tính và xác thực client/workload, sau đó authorization server phát hành token với subject/client phù hợp.
+Identity must not rely solely on hostname, IP, pod name, or caller-supplied headers. Establish a client/workload identity issuance and authentication mechanism, after which the authorization server issues tokens with appropriate subject/client claims.
 
-### 5.2. OAuth client không phải lúc nào cũng là một workload duy nhất
+### 5.2. An OAuth Client Is Not Always a Single Workload Instance
 
-**client_id** thường nhận diện một OAuth client registration. Một registration có thể được sử dụng bởi nhiều instance hoặc replica. Vì vậy:
+**client_id** typically identifies an OAuth client registration. One registration may be shared across multiple instances or replicas. Therefore:
 
-- Không mặc định một **client_id** tương ứng chính xác một máy vật lý hoặc một process.
-- Nếu cần phân biệt workload instance, cần profile/claim hoặc cơ chế identity riêng có quản lý vòng đời.
-- Không dùng **sub** hoặc **client_id** thay cho kiểm tra proof-of-possession khi token cần ràng buộc với một sender cụ thể.
-- Không coi địa chỉ IP hoặc tên host là bằng chứng mật mã về danh tính workload.
+- Never assume one **client_id** maps 1:1 to a single physical host or process.
+- If distinct workload instances must be distinguished, use a separate profile/claim or identity mechanism with lifecycle management.
+- Never use **sub** or **client_id** as a substitute for proof-of-possession checks when a token must be bound to a specific sender.
+- Never treat IP addresses or hostnames as cryptographic proof of workload identity.
 
-### 5.3. Sender-constrained token
+### 5.3. Sender-Constrained Tokens
 
-Với bearer token, bất kỳ bên nào lấy được token đều có thể thử sử dụng token tại đúng audience. Có thể giảm rủi ro bằng cách ràng buộc token với khóa/chứng thư:
+With bearer tokens, any party holding the token can attempt to use it at the valid audience. Risk can be reduced by binding the token to a key/certificate:
 
-- **mTLS certificate-bound access token**: resource server xác minh chứng thư client và đối chiếu thumbprint với claim **cnf** theo RFC 8705.
-- **DPoP**: resource server xác minh proof JWT cho request và đối chiếu khóa với token theo RFC 9449.
+- **mTLS certificate-bound access tokens**: the resource server verifies the client certificate and compares its thumbprint against the **cnf** claim per RFC 8705.
+- **DPoP**: the resource server verifies the per-request proof JWT and matches the key against the token per RFC 9449.
 
-Các cơ chế này chứng minh quyền sở hữu khóa theo giao thức; chúng không tự biến **cnf** thành một danh tính người dùng. Danh tính subject/client vẫn phải được xác minh riêng.
+These mechanisms prove key possession per the protocol; they do not turn **cnf** into a user identity. Subject/client identities must still be verified separately.
 
-## 6. Kết hợp danh tính với authorization
+## 6. Combining Identity with Authorization
 
-### 6.1. Không cấp quyền chỉ dựa vào một claim
+### 6.1. Never Authorize Based on a Single Claim
 
-Một quyết định authorization có thể cần kết hợp:
+An authorization decision may need to combine:
 
 \[
 \text{Decision} =
@@ -320,79 +320,79 @@ f(\text{issuer}, \text{subject}, \text{client}, \text{actor},
 \text{audience}, \text{scope}, \text{resource}, \text{context})
 \]
 
-Đây là mô hình khái niệm, không phải công thức chuẩn. Từng ứng dụng quyết định những yếu tố nào cần thiết.
+This is a conceptual model, not a standard formula. Each application determines which factors are required.
 
-Ví dụ, Orders API có thể yêu cầu:
+For example, the Orders API might require:
 
-- **sub** là người dùng có quyền truy cập đơn hàng.
-- **client_id** thuộc nhóm ứng dụng được phép gọi API.
-- **act** nếu có phải là một dịch vụ trung gian được ủy quyền.
-- **aud** đúng Orders API.
-- **scope** có orders:read.
-- Tenant và quyền trên đơn hàng cụ thể khớp chính sách.
+- **sub** is a user authorized to access orders.
+- **client_id** belongs to the group of apps permitted to call the API.
+- **act**, if present, is an authorized intermediary service.
+- **aud** matches the Orders API.
+- **scope** includes `orders:read`.
+- Tenant and permissions on the specific order match policy.
 
-Với client credentials, subject là workload nên policy sẽ kiểm tra danh tính máy, scope và tài nguyên; không tìm user permission không tồn tại.
+For client credentials, the subject is a workload, so policy validates machine identity, scopes, and resources—never looking up nonexistent user permissions.
 
-### 6.2. Audit phải ghi đúng cả subject và actor
+### 6.2. Audit Logs Must Accurately Record Both Subject and Actor
 
-Trong luồng delegation, chỉ ghi **sub** có thể làm mất thông tin dịch vụ thực hiện thao tác. Chỉ ghi **client_id** hoặc **act** lại làm mất người dùng được đại diện.
+In delegation flows, logging only **sub** loses visibility into which service executed the action. Logging only **client_id** or **act** loses visibility into which user was represented.
 
-Audit record nên phân biệt:
+Audit records should distinguish:
 
-| Trường audit | Giá trị nguồn | Mục đích |
+| Audit field | Source value | Purpose |
 |---|---|---|
-| Issuer | **iss** đã xác minh | Biết nguồn danh tính |
-| Subject | **sub** đã xác minh | Ai được đại diện |
-| Client | **client_id** theo profile | Ứng dụng OAuth liên quan |
-| Actor | **act** nếu profile có | Dịch vụ/đối tượng thực hiện thay mặt subject |
-| Audience/service | API nhận token | Nơi thực hiện hành động |
-| Action/resource | Request đã được kiểm tra | Thao tác và đối tượng cụ thể |
-| Decision | Kết quả policy | Cho phép hay từ chối và mã lý do |
+| Issuer | Verified **iss** | Identifies identity source |
+| Subject | Verified **sub** | Who was represented |
+| Client | **client_id** per profile | OAuth application involved |
+| Actor | **act** if provided by profile | Service/entity acting on behalf of subject |
+| Audience/service | Receiving API | Where the action occurred |
+| Action/resource | Validated request | Specific operation and object |
+| Decision | Policy outcome | Allow or deny and reason code |
 
-Không ghi toàn bộ bearer token hoặc secret vào audit log. Dùng định danh đã xác minh và dữ liệu tối thiểu cần cho điều tra.
+Never write full bearer tokens or secrets into audit logs. Record verified identifiers and the minimum metadata required for investigation.
 
-### 6.3. Cẩn trọng với impersonation và delegation
+### 6.3. Caution Regarding Impersonation and Delegation
 
-**Impersonation** và **delegation** không giống nhau:
+**Impersonation** and **delegation** are not the same:
 
-- Trong impersonation, hệ thống có thể xử lý request như thể actor chính là subject; nếu dùng, cần policy và audit rõ ràng vì ngữ cảnh actor có thể bị che khuất.
-- Trong delegation, subject vẫn được giữ lại và actor được biểu diễn riêng, cho phép recipient đánh giá cả hai danh tính.
+- In impersonation, a system may process a request as if the actor were the subject directly; if used, clear policies and audits are essential because actor context may otherwise be obscured.
+- In delegation, the subject is preserved and the actor is represented separately, enabling recipients to evaluate both identities.
 
-Không tự xóa **act** hoặc thay **sub** bằng actor chỉ để đơn giản hóa kiểm tra. Việc đó có thể làm mất ngữ cảnh ai được đại diện và ai thực sự thực hiện hành động.
+Never drop **act** or overwrite **sub** with the actor merely to simplify checks. Doing so erases the distinction between who is being represented and who actually performed the action.
 
-## 7. Quy tắc thiết kế claim danh tính
+## 7. Design Rules for Identity Claims
 
-### 7.1. Chọn định danh ổn định và có phạm vi
+### 7.1. Choose Stable, Scoped Identifiers
 
-- Ưu tiên subject identifier ổn định, không tái sử dụng ngoài chính sách.
-- Tránh dùng email hoặc username có thể đổi làm định danh chính nếu profile cần định danh lâu dài.
-- Diễn giải **sub** trong ngữ cảnh issuer; không giả định hai issuer có cùng namespace.
-- Phân biệt ID người dùng, client registration, workload principal và actor.
-- Không dùng tên hiển thị để cấp quyền.
+- Prefer stable subject identifiers that are never arbitrarily reassigned outside policy.
+- Avoid mutable emails or usernames as primary identifiers when profiles require long-lived identification.
+- Interpret **sub** within issuer context; never assume two issuers share a namespace.
+- Separate user IDs, client registrations, workload principals, and actors.
+- Never use display names for authorization.
 
-### 7.2. Chỉ phát hành claim cần thiết
+### 7.2. Issue Only Necessary Claims
 
-Token chỉ nên mang dữ liệu danh tính cần cho resource server thực hiện policy. Không đưa thông tin cá nhân hoặc thuộc tính nhạy cảm vào token nếu API không cần. JWT ký không mã hóa payload; bearer token có thể bị đọc bởi bên nắm giữ.
+Tokens should carry only the identity data needed by resource servers to enforce policy. Keep personal information or sensitive attributes out of tokens when APIs do not need them. Signed JWTs do not encrypt payloads; bearer tokens can be read by whoever holds them.
 
-### 7.3. Không tự tạo semantics từ tên claim
+### 7.3. Never Infer Standard Semantics from Claim Names
 
-Các claim **user_id**, **app_id**, **service_name**, **machine_id**, **role** hoặc **actor_id** có thể là claim riêng. Chúng không tự có ý nghĩa chuẩn chỉ vì tên gọi dễ hiểu.
+Claims like **user_id**, **app_id**, **service_name**, **machine_id**, **role**, or **actor_id** may be custom claims. They do not automatically carry standard meaning simply because their names sound clear.
 
-Nếu dùng claim riêng:
+If using custom claims:
 
-- Định nghĩa kiểu dữ liệu, issuer được phép phát hành và profile sử dụng.
-- Quy định claim nào là bắt buộc và claim nào có thể bỏ qua.
-- Chỉ tin claim sau khi xác minh chữ ký và issuer.
-- Tránh để hai claim cùng biểu diễn một danh tính nhưng không có quy tắc ưu tiên.
-- Có versioning khi thay đổi semantics.
+- Define data type, authorized issuers, and applicable profiles.
+- Specify which claims are mandatory and which may be ignored.
+- Trust claims only after verifying signature and issuer.
+- Avoid having two claims represent the same identity without precedence rules.
+- Version contracts whenever semantics change.
 
-### 7.4. Phân biệt claim danh tính và bằng chứng xác thực
+### 7.4. Distinguish Identity Claims from Authentication Proofs
 
-**sub** hoặc **client_id** mô tả danh tính theo token. Chúng không tự chứng minh request hiện tại do đúng user/client đang nắm token gửi đến. Với bearer token, possession là điều kiện sử dụng; nếu cần ràng buộc người gửi, dùng cơ chế sender-constrained phù hợp. Với OIDC, kiểm tra kết quả đăng nhập theo ID token và flow; không suy diễn từ access token rằng người dùng vừa nhập lại thông tin xác thực.
+**sub** or **client_id** describes identity assertions in the token. They do not by themselves prove the current request was sent by that exact user/client. With bearer tokens, possession governs usage; if sender binding is required, use appropriate sender-constrained mechanisms. With OIDC, validate login outcomes via ID tokens and flow rules; never infer from an access token that a user just re-entered credentials.
 
-## 8. Ví dụ tổng hợp và cách đọc token
+## 8. Combined Examples and How to Read Tokens
 
-### 8.1. Người dùng gọi API qua ứng dụng
+### 8.1. User Calling an API Through an Application
 
 ~~~json
 {
@@ -406,9 +406,9 @@ Nếu dùng claim riêng:
 }
 ~~~
 
-Đọc: user-42 là subject; storefront-web là OAuth client; Orders API là audience; orders:read là quyền được cấp. API cần kiểm tra quyền user trên đơn hàng cụ thể.
+Reading: `user-42` is the subject; `storefront-web` is the OAuth client; Orders API is the audience; `orders:read` is the granted permission. The API must verify the user's permission on the specific order.
 
-### 8.2. Workload gọi API bằng danh tính của chính nó
+### 8.2. Workload Calling an API Under Its Own Identity
 
 ~~~json
 {
@@ -422,9 +422,9 @@ Nếu dùng claim riêng:
 }
 ~~~
 
-Đọc: token đại diện workload theo client credentials. Không có người dùng cuối được đại diện. API cần kiểm tra workload có quyền tạo báo cáo hay không.
+Reading: the token represents a workload via client credentials. No end user is represented. The API must verify whether the workload is authorized to generate reports.
 
-### 8.3. Dịch vụ trung gian hành động thay mặt user
+### 8.3. Intermediary Service Acting on Behalf of a User
 
 ~~~json
 {
@@ -441,9 +441,9 @@ Nếu dùng claim riêng:
 }
 ~~~
 
-Đọc: subject là user-42; actor là checkout-service; Payments API là audience. API cần policy cho phép dịch vụ đó thực hiện payments:create thay mặt user-42. Đây là ví dụ khái niệm; cách phát hành phải phù hợp token exchange/profile.
+Reading: subject is `user-42`; actor is `checkout-service`; Payments API is the audience. The API needs a policy allowing that service to execute `payments:create` on behalf of `user-42`. This is a conceptual example; issuance must conform to token exchange/profile rules.
 
-### 8.4. ID token dành cho client
+### 8.4. ID Token for a Client
 
 ~~~json
 {
@@ -457,29 +457,29 @@ Nếu dùng claim riêng:
 }
 ~~~
 
-Đọc: ID token chứng minh kết quả xác thực của user-42 dành cho OIDC client storefront-web. Nó không cấp quyền gọi Orders API.
+Reading: the ID token proves `user-42`'s authentication outcome for the OIDC client `storefront-web`. It does not grant permission to call the Orders API.
 
-Các payload trên chỉ minh họa claims; chúng không phải JWT đã ký và không thể dùng làm token thực.
+The payloads above illustrate claims only; they are not signed JWTs and cannot be used as real tokens.
 
-## 9. Quy trình xác minh theo danh tính
+## 9. Identity-Aware Verification Flow
 
 ~~~mermaid
 flowchart TD
-    A[Endpoint nhận token] --> B[Chọn profile theo mục đích]
-    B --> C[Xác minh chữ ký, issuer, audience và token type]
-    C --> D{Token profile hợp lệ?}
-    D -->|Không| X[Từ chối]
-    D -->|Có| E[Đọc subject theo grant/profile]
-    E --> F[Đọc client identity nếu profile có]
-    F --> G[Đọc actor nếu luồng delegation có]
-    G --> H[Kiểm tra scope và quyền trên tài nguyên]
-    H --> I{Danh tính và quyền phù hợp?}
-    I -->|Không| X
-    I -->|Có| J[Ghi audit subject/client/actor]
-    J --> K[Cho phép đúng thao tác]
+    A[Endpoint receives token] --> B[Select profile by purpose]
+    B --> C[Verify signature, issuer, audience, and token type]
+    C --> D{Token profile valid?}
+    D -->|No| X[Reject]
+    D -->|Yes| E[Resolve subject per grant/profile]
+    E --> F[Resolve client identity if profile includes it]
+    F --> G[Resolve actor if delegation flow includes it]
+    G --> H[Check scopes and resource permissions]
+    H --> I{Identities and permissions valid?}
+    I -->|No| X
+    I -->|Yes| J[Log audit for subject/client/actor]
+    J --> K[Permit exact operation]
 ~~~
 
-Pseudocode khái niệm:
+Conceptual pseudocode:
 
 ~~~text
 authorizeRequest(profile, verifiedClaims, request):
@@ -488,75 +488,75 @@ authorizeRequest(profile, verifiedClaims, request):
     actor = resolveActorIfDelegated(profile, verifiedClaims.act)
     audience = verifyReceiver(profile, verifiedClaims.aud)
 
-    reject nếu subject không hợp lệ theo grant/profile
-    reject nếu client không được phép tại endpoint
-    reject nếu actor có mặt nhưng không được ủy quyền
-    reject nếu audience không khớp
-    reject nếu scope/permission không đủ
-    reject nếu subject/actor không được truy cập resource
+    reject if subject is invalid for grant/profile
+    reject if client is not permitted at endpoint
+    reject if actor is present but unauthorized
+    reject if audience does not match
+    reject if scope/permission is insufficient
+    reject if subject/actor may not access resource
 
     recordAudit(subject, client, actor, audience, request, decision)
     ACCEPT
 ~~~
 
-Đây là pseudocode thiết kế. Việc xác minh chữ ký, issuer, audience, thời gian và token profile phải diễn ra trước khi claim được xem là đáng tin. Không dùng hàm resolve để tự suy ra danh tính từ dữ liệu request không được xác thực.
+This is design pseudocode. Signature, issuer, audience, timing, and token profile verification must occur before claims are treated as trustworthy. Never use a resolve function to infer identity from unauthenticated request data.
 
-## 10. Ma trận kiểm thử danh tính
+## 10. Identity Testing Matrix
 
-| ID | Token / tình huống | Điểm tiếp nhận | Kết quả mong đợi | Lý do |
+| ID | Token / scenario | Receiving endpoint | Expected outcome | Reason |
 |---|---|---|---|---|
-| I1 | Access token đại diện user, đúng client/audience/scope | Orders API | Có thể chấp nhận sau kiểm tra quyền tài nguyên | Subject và client được phân biệt |
-| I2 | Client credentials token đại diện workload | Inventory API | Có thể chấp nhận theo quyền workload | Subject là machine/client |
-| I3 | ID token có **aud** là OIDC client | Orders API | Từ chối | Sai token profile và audience |
-| I4 | Access token có **aud** là API khác | Orders API | Từ chối | Sai audience |
-| I5 | Token có **sub** user nhưng client_id không được phép | Orders API | Từ chối theo client policy | User hợp lệ không làm client tự động được tin |
-| I6 | Client credentials token thiếu danh tính client theo profile | API đích | Từ chối | Không đủ thông tin machine principal |
-| I7 | Token exchange có actor không được ủy quyền | Payments API | Từ chối | Actor policy không đạt |
-| I8 | Delegated token có subject hợp lệ nhưng actor bị thiếu khi profile yêu cầu | Payments API | Từ chối | Thiếu ngữ cảnh delegation |
-| I9 | Token có claim **azp** nhưng endpoint là resource API | Orders API | Từ chối nếu đó là ID token/sai profile | azp không biến ID token thành access token |
-| I10 | **sub** giống nhau từ hai issuer khác nhau | Resource server | Không gộp principal | Định danh theo issuer + subject |
-| I11 | Token có scope đúng nhưng subject không có quyền trên resource | Orders API | Từ chối quyền | Scope không thay thế resource authorization |
-| I12 | Bearer token bị gửi bởi bên không có proof-of-possession trong profile sender-constrained | API đích | Từ chối | Thiếu bằng chứng sở hữu khóa |
-| I13 | Audit chỉ ghi client, bỏ subject trong delegation | Hệ thống audit | Kiểm thử phát hiện thiếu trường audit | Mất người dùng được đại diện |
-| I14 | Workload token bị ghi nhận như hành động của user | Hệ thống audit | Từ chối quy tắc audit sai | Sai loại principal |
+| I1 | User access token, valid client/audience/scope | Orders API | May accept after resource permission check | Subject and client properly distinguished |
+| I2 | Client credentials token representing workload | Inventory API | May accept per workload permissions | Subject is machine/client |
+| I3 | ID token with **aud** as OIDC client | Orders API | Reject | Wrong token profile and audience |
+| I4 | Access token with **aud** for another API | Orders API | Reject | Wrong audience |
+| I5 | Token with user **sub** but disallowed client_id | Orders API | Reject per client policy | Valid user does not make client trusted automatically |
+| I6 | Client credentials token missing client identity per profile | Target API | Reject | Insufficient machine principal information |
+| I7 | Token exchange with unauthorized actor | Payments API | Reject | Actor policy failed |
+| I8 | Delegated token with valid subject but missing actor when required by profile | Payments API | Reject | Missing delegation context |
+| I9 | Token with **azp** claim sent to resource API | Orders API | Reject if ID token/wrong profile | azp does not turn an ID token into an access token |
+| I10 | Identical **sub** from two different issuers | Resource server | Do not merge principals | Identify by issuer + subject |
+| I11 | Token has valid scope but subject lacks permission on resource | Orders API | Reject authorization | Scope does not replace resource authorization |
+| I12 | Bearer token sent by party without proof-of-possession in sender-constrained profile | Target API | Reject | Missing key possession proof |
+| I13 | Audit logs only client, omitting subject in delegation | Audit system | Test catches missing audit field | Represented user lost |
+| I14 | Workload token logged as user action | Audit system | Reject wrong audit rule | Wrong principal type |
 
-## 11. Checklist thiết kế hợp đồng danh tính
+## 11. Identity Contract Design Checklist
 
-**Mô hình principal**
+**Principal Model**
 
-- [ ] Xác định rõ **sub** là người dùng, client/workload hay chủ thể khác theo từng grant/profile.
-- [ ] Định nghĩa ý nghĩa **client_id** và không coi nó là user ID.
-- [ ] Chỉ dùng **azp** trong ngữ cảnh OIDC theo đúng quy tắc.
-- [ ] Chỉ dùng **act** khi có mô hình delegation/token exchange rõ ràng.
-- [ ] Phân biệt **aud** (bên nhận) với caller/actor.
+- [ ] Clearly define whether **sub** is a user, client/workload, or other entity per grant/profile.
+- [ ] Define **client_id** semantics and never treat it as a user ID.
+- [ ] Use **azp** only within OIDC contexts per rules.
+- [ ] Use **act** only when an explicit delegation/token exchange model exists.
+- [ ] Distinguish **aud** (recipient) from caller/actor.
 
-**Xác minh và cấp quyền**
+**Verification and Authorization**
 
-- [ ] Issuer và subject được định danh trong cùng namespace tin cậy.
-- [ ] Client/workload được xác thực bằng cơ chế phù hợp trước khi phát hành token.
-- [ ] Client, subject và actor được kiểm tra riêng khi policy cần.
-- [ ] Scope/permission được kết hợp với quyền trên tài nguyên cụ thể.
-- [ ] Token client credentials không bị coi là token người dùng.
-- [ ] ID token không bị sử dụng như access token.
-- [ ] Sender-constrained token có kiểm tra proof-of-possession khi profile yêu cầu.
+- [ ] Issuer and subject are identified within the same trusted namespace.
+- [ ] Clients/workloads are authenticated via appropriate mechanisms before token issuance.
+- [ ] Client, subject, and actor are checked separately when policy requires.
+- [ ] Scopes/permissions are combined with object-level resource permissions.
+- [ ] Client credentials tokens are never treated as user tokens.
+- [ ] ID tokens are never used as access tokens.
+- [ ] Sender-constrained tokens verify proof-of-possession when required by profile.
 
-**Audit và vận hành**
+**Audit and Operations**
 
-- [ ] Audit lưu subject, client, actor và audience riêng biệt khi có.
-- [ ] Không ghi nguyên bearer token hoặc secret vào log.
-- [ ] Claim riêng có schema, semantics và versioning.
-- [ ] Có kiểm thử nhầm user/client/actor, sai issuer, sai audience và thiếu quyền.
-- [ ] Có chính sách delegation/impersonation và truy vết rõ ràng.
+- [ ] Audit records store subject, client, actor, and audience separately when present.
+- [ ] Raw bearer tokens or secrets are never written to logs.
+- [ ] Custom claims have schemas, semantics, and versioning.
+- [ ] Tests cover confusing user/client/actor, wrong issuer, wrong audience, and missing permissions.
+- [ ] Clear policies exist for delegation/impersonation and traceability.
 
-**Điều cần nhớ:** **sub** cho biết token đại diện ai; **client_id** cho biết OAuth client nào liên quan; **act** cho biết ai đang hành động thay mặt subject trong luồng delegation; **aud** cho biết ai được nhận token. Scope và permission mô tả quyền. Chỉ khi phân biệt được các vai trò này, hệ thống mới có thể xác thực, cấp quyền và ghi audit chính xác.
+**Key takeaway:** **sub** tells you who the token represents; **client_id** tells you which OAuth client is involved; **act** tells you who is acting on behalf of the subject in delegation flows; **aud** tells you who may receive the token. Scopes and permissions describe privileges. Only by keeping these roles distinct can a system authenticate, authorize, and audit accurately.
 
-## Tài liệu tham khảo
+## References
 
-- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): Claims **iss**, **sub**, **aud** và cấu trúc JWT.
-- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): **sub**, **client_id** và quy tắc theo grant type, bao gồm client credentials.
-- [RFC 8693 — OAuth 2.0 Token Exchange](https://www.rfc-editor.org/rfc/rfc8693): Subject, actor và claim **act** trong delegation/token exchange.
-- [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html): **sub**, **aud**, **azp** và ID token validation.
-- [RFC 6749 — The OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): OAuth client, client credentials và các grant.
-- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700): Bảo vệ OAuth clients và token.
-- [RFC 8705 — OAuth 2.0 Mutual-TLS Client Authentication and Certificate-Bound Access Tokens](https://www.rfc-editor.org/rfc/rfc8705): Ràng buộc access token với chứng thư client.
-- [RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP)](https://www.rfc-editor.org/rfc/rfc9449): Ràng buộc token với bằng chứng sở hữu khóa.
+- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): The **iss**, **sub**, **aud** claims and JWT structure.
+- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): **sub**, **client_id**, and grant-type rules including client credentials.
+- [RFC 8693 — OAuth 2.0 Token Exchange](https://www.rfc-editor.org/rfc/rfc8693): Subject, actor, and the **act** claim in delegation/token exchange.
+- [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html): **sub**, **aud**, **azp**, and ID token validation.
+- [RFC 6749 — The OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): OAuth clients, client credentials, and grants.
+- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700): Protecting OAuth clients and tokens.
+- [RFC 8705 — OAuth 2.0 Mutual-TLS Client Authentication and Certificate-Bound Access Tokens](https://www.rfc-editor.org/rfc/rfc8705): Binding access tokens to client certificates.
+- [RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP)](https://www.rfc-editor.org/rfc/rfc9449): Binding tokens to proof of key possession.

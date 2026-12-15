@@ -1,36 +1,36 @@
 # Cross-tenant access
 
-## 1. Truy cập xuyên tenant là gì?
+## 1. What is cross-tenant access?
 
-**Cross-tenant access** là việc một danh tính có quan hệ với tenant A được phép truy cập một tập tài nguyên thuộc tenant B. Quyền này có thể phục vụ cộng tác với đối tác, kiểm toán bên ngoài, nhà cung cấp dịch vụ vận hành hoặc tích hợp giữa hai tổ chức.
+**Cross-tenant access** is when an identity affiliated with tenant A is permitted to access a set of resources belonging to tenant B. This access may support partner collaboration, external audits, managed service providers, or integrations between two organizations.
 
-Trong hệ thống SaaS, tenant thường là một khách hàng hoặc một không gian tổ chức có ranh giới dữ liệu và quản trị riêng. Trong nền tảng danh tính, tenant có thể là một thư mục danh tính. Hai khái niệm này không nhất thiết ánh xạ một-một: một thư mục doanh nghiệp có thể phục vụ nhiều workspace SaaS, hoặc một workspace tiếp nhận người dùng từ nhiều nhà cung cấp danh tính.
+In a SaaS system, a tenant is typically a customer or organizational workspace with its own data and administrative boundaries. In an identity platform, a tenant may be an identity directory. These two concepts do not necessarily map one-to-one: one enterprise directory can serve multiple SaaS workspaces, or a single workspace can admit users from multiple identity providers.
 
-Vì vậy, ứng dụng phải định nghĩa rõ tenant nào đang được nói đến, thay vì sử dụng một trường `tenantId` cho mọi mục đích.
+Therefore, an application must explicitly define which tenant is being referenced rather than using a single `tenantId` field for every purpose.
 
-Ví dụ, công ty Minh An sử dụng hệ thống quản lý dự án và mời một kiểm toán viên của công ty Bắc Hải đọc chứng từ thuộc dự án `audit-2027`. Kiểm toán viên tiếp tục đăng nhập bằng danh tính do Bắc Hải quản lý. Minh An cấp quyền đọc một phần tài nguyên của mình trong thời gian hợp đồng. Việc đăng nhập thành công không làm kiểm toán viên trở thành quản trị viên Minh An.
+For example, Minh An Company uses a project management system and invites an auditor from Bac Hai Company to read documents belonging to project `audit-2027`. The auditor continues logging in with an identity managed by Bac Hai. Minh An grants read access to a subset of its resources for the duration of the contract. Logging in successfully does not make the auditor an administrator of Minh An.
 
-Mục tiêu thiết kế là mở một đường truy cập được phê duyệt qua ranh giới tenant, đồng thời giữ ranh giới đó có hiệu lực với mọi tài nguyên ngoài phạm vi được cấp.
+The design objective is to open an approved access path across tenant boundaries while keeping those boundaries enforced for every resource outside the granted scope.
 
-## 2. Tách danh tính nguồn, ngữ cảnh truy cập và tài nguyên đích
+## 2. Separating source identity, access context, and target resource
 
-Một quyết định truy cập xuyên tenant cần phân biệt các thông tin sau:
+A cross-tenant access decision must distinguish the following elements:
 
-| Thành phần | Ý nghĩa | Ví dụ |
+| Element | Meaning | Example |
 |---|---|---|
-| Home tenant | Tổ chức hoặc miền danh tính gốc của chủ thể theo mô hình đã định nghĩa | Bắc Hải |
-| Issuer và subject | Cặp định danh đã xác minh từ bên phát hành danh tính | Issuer Bắc Hải, subject `user-93` |
-| Resource tenant | Tenant sở hữu tài nguyên được truy cập | Minh An |
-| Local principal | Đại diện của chủ thể trong hệ thống hoặc tenant đích, nếu mô hình có dùng | Guest `guest-482` tại Minh An |
-| Grant | Bản ghi cấp quyền có phạm vi, điều kiện và thời hạn | Đọc chứng từ dự án `audit-2027` |
-| Resource owner | Tenant sở hữu đối tượng cụ thể trong kho dữ liệu | `document.tenant_id = minh-an` |
-| Actor | Danh tính thực sự thực hiện lời gọi, cần phân biệt với người được ủy quyền | Ứng dụng xuất báo cáo thay mặt kiểm toán viên |
+| Home tenant | The principal's originating organization or identity domain under the defined model | Bac Hai |
+| Issuer and subject | The verified identifier pair from the identity issuer | Issuer Bac Hai, subject `user-93` |
+| Resource tenant | The tenant owning the accessed resource | Minh An |
+| Local principal | Representation of the principal in the target system or tenant, if used by the model | Guest `guest-482` at Minh An |
+| Grant | Permission record specifying scope, conditions, and duration | Read documents in project `audit-2027` |
+| Resource owner | Tenant owning the specific object in the data store | `document.tenant_id = minh-an` |
+| Actor | The identity actually making the call, distinct from the delegated user | Reporting app exporting on behalf of the auditor |
 
-`subject` không phải mã người dùng toàn cục độc lập với issuer. Hai issuer có thể phát hành cùng một giá trị subject nhưng chỉ hai danh tính khác nhau. Không tự gộp tài khoản theo email, tên hiển thị hoặc miền email: các thuộc tính đó không thay thế bằng chứng kiểm soát danh tính và quy trình liên kết tài khoản.
+`subject` is not a global user ID independent of the issuer. Two issuers can emit the same subject value that refers to two different identities. Never auto-merge accounts by email, display name, or email domain: those attributes do not substitute for proof of identity control and account-linking workflows.
 
-Một số mô hình tạo guest trong tenant đích; một số sử dụng chủ thể liên kết trực tiếp mà không tạo tài khoản guest theo cùng cách. Token dùng khi truy cập có thể do home tenant hoặc một bên phát hành được tenant đích chấp nhận cấp, tùy giao thức và kiến trúc. Vì vậy, không suy ra home tenant chỉ từ `iss`, và không mặc định mọi claim tên `tid` đều có ý nghĩa giống nhau.
+Some models create guests in the target tenant; others use federated principals directly without creating guest accounts in the same way. Access tokens may be issued by the home tenant or by an issuer trusted by the target tenant, depending on protocol and architecture. Accordingly, never infer the home tenant solely from `iss`, and never assume every claim named `tid` carries the same meaning.
 
-Ứng dụng nên chuẩn hóa danh tính đã xác minh thành ngữ cảnh nội bộ, chẳng hạn:
+Applications should normalize the verified identity into an internal context, such as:
 
 ```text
 verifiedPrincipal = {
@@ -49,13 +49,13 @@ accessContext = {
 }
 ```
 
-`sourceOrganizationId` phải được xác lập bằng cơ chế đã cấu hình và kiểm chứng. Header, tham số URL và dữ liệu người dùng tự nhập không được tự biến thành các thuộc tính danh tính đã xác minh.
+`sourceOrganizationId` must be established through configured and verified mechanisms. Headers, URL parameters, and user-entered input must never turn into verified identity attributes on their own.
 
-## 3. Trust chỉ là một phần của quyết định cho phép
+## 3. Trust is only part of the allow decision
 
-Tenant B có thể chấp nhận kết quả xác thực từ một nhà cung cấp danh tính liên quan đến tenant A. Điều đó trả lời câu hỏi “B có chấp nhận bằng chứng danh tính này không?”. Quyết định còn lại là “chủ thể này được làm gì với tài nguyên nào của B?”.
+Tenant B may accept authentication outcomes from an identity provider associated with tenant A. That answers "does B accept this identity proof?" The remaining decision is "what is this principal allowed to do with which resources of B?"
 
-Một quy tắc khái niệm có thể biểu diễn như sau:
+A conceptual rule can be expressed as:
 
 ```text
 ALLOW = validAuthentication
@@ -66,38 +66,38 @@ ALLOW = validAuthentication
     AND satisfiedAccessConditions
 ```
 
-Các điều kiện cần được đánh giá trong đúng ngữ cảnh tenant đích. Không tìm thấy grant, không xác định được tenant tài nguyên hoặc không kiểm tra được một điều kiện bắt buộc thì từ chối.
+Conditions must be evaluated in the exact target tenant context. Missing a grant, failing to determine the resource tenant, or failing to verify a required condition must result in denial.
 
-Có ba lớp dễ bị nhầm lẫn:
+Three distinct layers are easily confused:
 
-1. **Trust xác thực:** chấp nhận issuer, loại bằng chứng, mức xác thực hoặc một số tín hiệu từ tổ chức ngoài.
-2. **Admission:** cho phép một tổ chức, tập người dùng hoặc ứng dụng ngoài tham gia quan hệ cộng tác.
-3. **Authorization:** cấp quyền cụ thể lên tài nguyên của tenant đích.
+1. **Authentication trust:** accepting an issuer, proof type, authentication strength, or certain signals from an external organization.
+2. **Admission:** allowing an external organization, user set, or application to enter a collaboration relationship.
+3. **Authorization:** granting specific permissions on the target tenant's resources.
 
-Ví dụ, Minh An chấp nhận kết quả MFA của Bắc Hải không có nghĩa mọi nhân viên Bắc Hải được đọc chứng từ Minh An. Chỉ kiểm toán viên có grant phù hợp mới được truy cập, và Minh An vẫn có thể yêu cầu điều kiện bổ sung theo chính sách của mình.
+For example, Minh An trusting Bac Hai's MFA claim does not mean every Bac Hai employee can read Minh An's documents. Only the auditor holding a matching grant gets access, and Minh An can still enforce additional requirements under its own policy.
 
-Trong Microsoft Entra, outbound kiểm soát người dùng của tổ chức truy cập tài nguyên ngoài, inbound kiểm soát người dùng ngoài vào tài nguyên của tổ chức, còn inbound trust có thể chấp nhận một số claim MFA và thiết bị. Đây là cách phân chia của sản phẩm cụ thể; cần đối chiếu loại hình cộng tác khi cấu hình, không áp đặt cơ chế này cho mọi SaaS. [Microsoft Learn: Cross-tenant access overview](https://learn.microsoft.com/en-us/entra/external-id/cross-tenant-access-overview/).
+In Microsoft Entra, outbound settings govern organizational users accessing external resources, inbound settings govern external users entering organizational resources, and inbound trust can accept certain MFA and device claims. That is a specific product's breakdown; align with the collaboration model when configuring it, rather than forcing that exact mechanism onto every SaaS application. [Microsoft Learn: Cross-tenant access overview](https://learn.microsoft.com/en-us/entra/external-id/cross-tenant-access-overview/).
 
-Quan hệ A → B có tính định hướng. Việc B tiếp nhận người dùng A không tự cho phép người dùng B truy cập A, và quan hệ A → B cùng B → C không tạo quyền A → C. Mọi quyền xuyên qua một ranh giới mới cần căn cứ riêng.
+The A → B relationship is directional. B admitting A's users does not automatically permit B's users to access A, and A → B plus B → C does not create A → C access. Every traversal across a new boundary requires its own basis.
 
-## 4. Chọn mô hình cấp quyền theo nhu cầu cộng tác
+## 4. Choosing an authorization model for collaboration needs
 
-| Mô hình | Cách biểu diễn | Điểm cần kiểm soát |
+| Model | Representation | What to control |
 |---|---|---|
-| Guest hoặc external membership | Tenant đích tạo một đại diện và gán quyền cục bộ | Sponsor, trạng thái guest, vai trò và vòng đời |
-| Chia sẻ theo tài nguyên | Grant gắn với tài liệu, dự án hoặc tập đối tượng cụ thể | Không mở rộng quyền ra toàn tenant |
-| Vai trò bên ngoài có phạm vi | Vai trò thuộc tenant đích, giới hạn trong một phạm vi | Tránh ánh xạ thẳng vai trò quản trị nguồn |
-| Workload integration | Ứng dụng hoặc service principal được cấp quyền truy cập tenant đích | Audience, credential, quyền ứng dụng và tenant binding |
+| Guest or external membership | Target tenant creates a representation and assigns local roles | Sponsor, guest status, roles, and lifecycle |
+| Resource-level sharing | Grant bound to a specific document, project, or object set | Prevent privilege expansion to the whole tenant |
+| Scoped external role | Role owned by target tenant, constrained to a specific scope | Avoid directly mapping source admin roles |
+| Workload integration | Application or service principal granted access to target tenant | Audience, credentials, app permissions, and tenant binding |
 
-Một người dùng có thể có membership ở nhiều tenant. Khi họ chọn một tenant trên giao diện, hệ thống phải tạo hoặc kiểm tra lại ngữ cảnh quyền cho tenant đó. Quyền `project-editor` tại A không được sử dụng như quyền `project-editor` tại B chỉ vì tên vai trò giống nhau.
+A user may hold memberships across multiple tenants. When they select a tenant in the UI, the system must establish or re-verify the permission context for that tenant. A `project-editor` permission at A must not operate as `project-editor` at B merely because the role names match.
 
-Nếu cho phép tài nguyên của A xuất hiện trong workspace B, cần mô hình hóa rõ quyền chia sẻ, tenant sở hữu tài nguyên và tenant tiêu thụ. Không sửa `resource.tenant_id` thành B chỉ để vượt qua bộ lọc tenant. Thay đổi quyền xem và chuyển quyền sở hữu là hai nghiệp vụ khác nhau.
+If A's resource is allowed to appear in B's workspace, explicitly model sharing permissions, the owning tenant, and the consuming tenant. Never alter `resource.tenant_id` to B just to bypass a tenant filter. Granting view access and transferring ownership are two different business operations.
 
-Đối với nhà cung cấp dịch vụ quản trị nhiều khách hàng, một tài khoản vận hành trung tâm cũng cần grant riêng cho từng khách hàng. Quyền quản trị nền tảng, nếu thực sự tồn tại, phải được thiết kế thành đường đặc quyền riêng có phê duyệt và kiểm toán; không giấu trong một nhánh “bỏ qua tenant check”.
+For multi-customer managed service providers, a central operations account also needs separate grants per customer. Platform administration, if it exists at all, must be designed as a dedicated privileged path with approval and auditing, never hidden inside a "skip tenant check" branch.
 
-## 5. Thiết kế một grant đủ thông tin
+## 5. Designing an informative grant
 
-Grant nên trả lời được ai được cấp quyền, ai phê duyệt, quyền áp dụng ở đâu và khi nào hết hiệu lực. Ví dụ dưới đây là schema minh họa của ứng dụng, không phải cấu hình của một nhà cung cấp IAM:
+A grant should answer who is authorized, who approved it, where the permissions apply, and when it expires. The example below is an illustrative application schema, not a configuration format of a specific IAM provider:
 
 ```yaml
 grantId: grant-482
@@ -121,49 +121,49 @@ approvedBy: security-approver-6
 status: ACTIVE
 ```
 
-Tên `partner-auditor-mfa` tham chiếu một chính sách do ứng dụng quản lý; nó không phải một giá trị chuẩn tự có ý nghĩa trong token. Thành phần thực thi phải biết bằng chứng nào đáp ứng chính sách, issuer nào được phép khẳng định bằng chứng đó và trường hợp nào cần xác thực bổ sung.
+The name `partner-auditor-mfa` references an application-managed policy; it is not a standard value carrying intrinsic meaning inside a token. The enforcement point must know which evidence satisfies the policy, which issuer may assert that evidence, and when step-up authentication is required.
 
-Grant nên gắn với chủ thể cụ thể hoặc một tập chủ thể được quản lý rõ ràng. Cấp cho nhóm có thể đơn giản hóa vận hành, nhưng phải xác định ai được thay đổi thành viên nhóm và cách cập nhật hiệu lực của thay đổi đó.
+Grants should be tied to a specific principal or a clearly managed set of principals. Granting to groups simplifies operations, but requires knowing who may alter group membership and how changes propagate into active access.
 
-Không cấp `tenant-admin` chỉ để một kiểm toán viên tải báo cáo. Với nhu cầu đọc, giới hạn theo dự án, hành động và thời gian. Các quyền nhạy cảm như sửa cấu hình IAM, tạo API key, mời thêm người hoặc chia sẻ tiếp cần được xét riêng.
+Do not grant `tenant-admin` just so an auditor can download reports. For read needs, restrict by project, action, and time window. Sensitive permissions such as editing IAM config, creating API keys, inviting users, or re-sharing must be evaluated separately.
 
-Nếu vai trò cục bộ và grant cùng tham gia quyết định, phải định nghĩa cách kết hợp: quyền nào cộng gộp, điều kiện nào bắt buộc và explicit deny có ưu tiên hay không. Một nhánh có grant rộng không được vô tình vô hiệu hóa chính sách cấm của tenant đích.
+If both local roles and grants participate in decisions, define how they combine: which permissions are additive, which conditions are mandatory, and whether explicit deny takes precedence. One broad grant must not inadvertently disable a target tenant's deny policy.
 
-## 6. Luồng truy cập từ đăng nhập đến tài nguyên
+## 6. Access flow from login to resource
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng Bắc Hải
-    participant I as Hệ thống danh tính được chấp nhận
-    participant A as Ứng dụng/API
-    participant P as Policy và grant của Minh An
-    participant D as Kho dữ liệu Minh An
-    U->>I: Xác thực theo luồng được cấu hình
-    I-->>U: Bằng chứng/token cho ngữ cảnh phù hợp
-    U->>A: Yêu cầu đọc tài liệu trong tenant Minh An
-    A->>A: Xác minh token và chuẩn hóa principal
-    A->>P: Kiểm tra quan hệ, grant, hành động, phạm vi, điều kiện
-    P-->>A: Permit hoặc Deny
+    participant U as Bac Hai User
+    participant I as Accepted Identity System
+    participant A as Application/API
+    participant P as Minh An Policy & Grants
+    participant D as Minh An Data Store
+    U->>I: Authenticate via configured flow
+    I-->>U: Proof/token for appropriate context
+    U->>A: Request to read document in Minh An tenant
+    A->>A: Verify token and normalize principal
+    A->>P: Check relationship, grant, action, scope, conditions
+    P-->>A: Permit or Deny
     alt Permit
-        A->>D: Truy vấn với tenant và phạm vi đã kiểm chứng
-        D-->>A: Tài liệu đúng tenant, đúng phạm vi
-        A-->>U: Kết quả được phép
+        A->>D: Query with verified tenant and scope
+        D-->>A: Document in right tenant, right scope
+        A-->>U: Permitted result
     else Deny
-        A-->>U: Từ chối theo chính sách phản hồi
+        A-->>U: Deny per response policy
     end
 ```
 
-Tại API, chữ ký hợp lệ mới chỉ là một phần của xác minh token. Phải kiểm tra issuer được chấp nhận, audience dành cho API, thời hạn, loại token và các ràng buộc của giao thức đang dùng. Không dùng ID token làm access token cho API chỉ vì cả hai đều có thể mang định dạng JWT.
+At the API, a valid signature is only one part of token verification. Check accepted issuer, audience for the API, expiration, token type, and constraints of the protocol in use. Never use an ID token as an API access token just because both can share the JWT format.
 
-RFC 8725 nêu yêu cầu kiểm tra issuer/subject và audience để tránh chấp nhận JWT trong sai ngữ cảnh. Đây là cơ sở cho bước xác minh token; quyền xuyên tenant vẫn cần chính sách ứng dụng. [RFC 8725, mục 3.8 và 3.9](https://www.rfc-editor.org/rfc/rfc8725.html#section-3.8).
+RFC 8725 specifies validating issuer/subject and audience to avoid accepting JWTs in the wrong context. That forms the baseline for token verification; cross-tenant authorization still requires application policy. [RFC 8725, Sections 3.8 and 3.9](https://www.rfc-editor.org/rfc/rfc8725.html#section-3.8).
 
-Không lấy issuer trong token chưa kiểm chứng rồi tùy ý tải metadata hoặc khóa từ địa chỉ đó. Bộ xác minh phải sử dụng registry hoặc cơ chế discovery được kiểm soát, ràng buộc issuer với khóa và cấu hình đã chấp thuận.
+Never extract an issuer from an unverified token and arbitrarily fetch metadata or keys from that address. The verifier must use a controlled registry or discovery mechanism that binds the issuer to approved keys and configuration.
 
-Đường dẫn như `/tenants/minh-an/documents/doc-41` chỉ là yêu cầu của client. API cần kiểm tra người gọi có quyền tại `minh-an`, sau đó truy xuất tài liệu trong chính tenant này. UUID khó đoán không thay thế kiểm tra quyền.
+A path like `/tenants/minh-an/documents/doc-41` is only a client request. The API must verify the caller has authority in `minh-an`, then retrieve the document within that exact tenant. An unguessable UUID does not replace authorization checks.
 
-## 7. Ví dụ thực thi tại backend
+## 7. Backend enforcement example
 
-Đoạn mã giả Java sau minh họa vị trí các kiểm tra. Các kiểu và dịch vụ là thành phần giả định của ứng dụng; đây không phải mã thư viện có thể chạy nguyên trạng.
+The following Java-style pseudocode illustrates where checks belong. Types and services represent hypothetical application components; this is not runnable library code.
 
 ```java
 DocumentView readDocument(
@@ -172,17 +172,17 @@ DocumentView readDocument(
         DocumentId documentId,
         Instant now) {
 
-    // Verifier kiểm tra token theo cấu hình tin cậy, không chỉ giải mã JWT.
+    // Verifier validates token against trusted configuration, not just decoding JWT.
     VerifiedPrincipal principal = tokenVerifier.verifyForThisApi(bearerToken);
 
-    // Tenant từ request phải được phân giải thành tenant hợp lệ trong hệ thống.
+    // Request tenant must resolve to an active tenant in the system.
     Tenant target = tenantRegistry.requireActive(requestedTenant);
 
     ExternalRelationship relationship = relationships.requireActive(
             principal.sourceOrganizationId(), target.id());
     organizationPolicy.requireAccessAllowed(principal, target, relationship);
 
-    // Chỉ truy vấn tài liệu trong tenant đích, không tìm toàn cục rồi trả nhầm.
+    // Query document solely within target tenant, never globally.
     Document document = documents.findByTenantAndId(target.id(), documentId)
             .orElseThrow(NotFound::new);
 
@@ -199,9 +199,9 @@ DocumentView readDocument(
 }
 ```
 
-Đường từ chối cũng cần ghi sự kiện qua cơ chế chung, tránh chỉ ghi những lần thành công. API có thể chọn trả `404` cho tài nguyên ngoài phạm vi để hạn chế lộ sự tồn tại của đối tượng, hoặc `403` trong ngữ cảnh phù hợp; log nội bộ vẫn cần phân biệt nguyên nhân.
+Denial paths must also emit events through a common mechanism rather than logging only successes. The API may choose to return `404` for out-of-scope resources to limit existence disclosure, or `403` in suitable contexts; internal logs must still distinguish the cause.
 
-Một mẫu truy vấn minh họa cho hệ thống mà dự án thuộc duy nhất một tenant:
+An illustrative query pattern for a system where a project belongs to a single tenant:
 
 ```sql
 SELECT id, tenant_id, project_id, title
@@ -211,62 +211,62 @@ WHERE tenant_id = :verified_target_tenant
   AND id = :document_id;
 ```
 
-`:verified_target_tenant` và `:authorized_project` phải được ràng buộc với quyết định quyền đã kiểm tra. Không lấy một danh sách project do client gửi rồi coi đó là phạm vi được cấp. Truy vấn có lọc tenant cũng chưa đủ nếu người gọi chưa được phép truy cập tenant đó.
+`:verified_target_tenant` and `:authorized_project` must be bound to the verified authorization decision. Never accept a client-submitted project list as the authorized scope. Even a tenant-filtered query is insufficient if the caller is not permitted to access that tenant.
 
-Với cập nhật dữ liệu, dùng điều kiện tenant và phạm vi quyền trong chính thao tác ghi, kiểm tra số hàng bị tác động và tránh khoảng trống giữa kiểm tra quyền với cập nhật. Nếu dữ liệu hoặc quyền có thể thay đổi đồng thời, cần cơ chế phiên bản, transaction hoặc kiểm tra điều kiện phù hợp với nghiệp vụ.
+For data updates, enforce tenant and scope constraints directly within the write operation, check affected row counts, and avoid gaps between permission check and mutation. If data or permissions can change concurrently, apply versioning, transactions, or conditional checks appropriate to business requirements.
 
-## 8. Chuyển tenant, bộ nhớ đệm và tác vụ nền
+## 8. Tenant switching, caches, and background tasks
 
-Cross-tenant access thường lỗi ở những nơi tái sử dụng ngữ cảnh cũ.
+Cross-tenant access commonly breaks where stale context is reused.
 
-**Chuyển tenant trên giao diện.** Sau khi chuyển từ A sang B, giao diện phải làm mới dữ liệu và quyền tương ứng. Backend vẫn đánh giá mỗi yêu cầu dựa trên tenant đích đã kiểm tra; không tin rằng người dùng đã chọn đúng tenant vì giao diện hiển thị tên B.
+**UI tenant switching.** After switching from A to B, the UI must refresh data and corresponding permissions. The backend still evaluates every request against the verified target tenant; never trust that the user selected the right tenant because the UI displays B's name.
 
-**Bộ nhớ đệm quyết định quyền.** Khóa chỉ gồm `userId` và `action` có thể đưa quyền của A sang B. Một khóa phù hợp cần phản ánh chủ thể đã chuẩn hóa, tenant đích, hành động, phạm vi tài nguyên và những yếu tố chính sách làm thay đổi quyết định. Có thể kết hợp phiên bản grant/chính sách với thời gian lưu ngắn và invalidation. Thời gian lưu cache không được làm grant đã hết hạn tiếp tục có hiệu lực.
+**Authorization decision caching.** A key containing only `userId` and `action` can carry A's permissions into B. A proper key must reflect the normalized principal, target tenant, action, resource scope, and policy attributes that alter decisions. Grant/policy versions can be combined with short TTLs and invalidation. Cache TTLs must never keep an expired grant effective.
 
-**Cache dữ liệu.** Khóa `document:41` dễ gây nhầm khi ID chỉ duy nhất trong tenant. Khóa cache và mọi tầng đọc phải giữ tenant context. Cả CDN hoặc URL tải tệp ký sẵn cũng cần phạm vi và thời hạn thích hợp; việc thu hồi grant không tự vô hiệu hóa mọi URL đã phát hành nếu cơ chế lưu trữ không hỗ trợ điều đó.
+**Data caching.** A key like `document:41` easily collides when IDs are unique only within a tenant. Cache keys and every read layer must preserve tenant context. Even CDNs or pre-signed download URLs require appropriate scope and expiration; revoking a grant does not automatically invalidate issued URLs if the storage layer does not support it.
 
-**Hàng đợi và tác vụ nền.** Job xuất báo cáo phải mang tenant đích, định danh chủ thể/actor, phạm vi công việc và tham chiếu grant được thiết lập từ yêu cầu đã xác minh. Consumer không nhận dữ liệu này từ một nguồn tùy ý rồi tin ngay. Với mô hình yêu cầu quyền còn hiệu lực khi chạy, worker nền phải kiểm tra lại grant lúc thực thi, không dựa vào quyền đã có khi job được tạo.
+**Queues and background tasks.** An export job must carry the target tenant, principal/actor identifiers, job scope, and grant reference established from a verified request. Consumers must not blindly trust this data from an arbitrary source. Under models requiring permissions to remain valid at execution time, background workers must re-check the grant when running rather than relying on permissions held at enqueue time.
 
-Khi một tiến trình xử lý liên tiếp nhiều tenant, phải truyền ngữ cảnh rõ ràng và dọn sạch ngữ cảnh sau mỗi đơn vị công việc. Trạng thái tenant trong biến toàn cục, thread-local hoặc connection pool có thể làm yêu cầu sau kế thừa sai tenant nếu không được quản lý đúng.
+When one process handles multiple tenants sequentially, pass context explicitly and clear context after each unit of work. Tenant state in globals, thread-locals, or connection pools can cause subsequent requests to inherit the wrong tenant if mismanaged.
 
-## 9. Phân biệt quyền người dùng và quyền workload
+## 9. Distinguishing user permissions from workload permissions
 
-Ứng dụng đối tác đọc báo cáo theo lịch có thể dùng danh tính workload riêng, thay vì tài khoản người dùng có mật khẩu lưu trong cấu hình.
+A partner application reading reports on a schedule may use a dedicated workload identity instead of a user account with stored passwords.
 
-Hai trường hợp cần phân biệt:
+Two patterns must be distinguished:
 
-- **App-only:** ứng dụng truy cập bằng quyền được cấp cho chính nó tại tenant đích. Không có người dùng hiện diện trong từng lần gọi.
-- **Delegated:** ứng dụng hành động thay mặt một người dùng. Cần giữ được quan hệ giữa actor ứng dụng, người dùng và quyền có hiệu lực.
+- **App-only:** the application accesses using permissions granted to itself at the target tenant. No user is present during individual calls.
+- **Delegated:** the application acts on behalf of a user. The relationship among the application actor, the user, and effective permissions must be preserved.
 
-Với delegated access, quyền ứng dụng không được tự cộng thêm quyền vượt quá người dùng hoặc grant đích khi mô hình ủy quyền yêu cầu giới hạn đó. Với app-only, không giả tạo user context để đi qua các kiểm tra dành cho người dùng.
+With delegated access, application permissions must not implicitly elevate beyond the user or target grant when the authorization model requires that intersection. With app-only access, never fabricate a user context to pass checks meant for human users.
 
-Grant cho workload nên ràng buộc với danh tính ứng dụng đã xác minh, tenant khách hàng, API đích và tập hành động cụ thể. Một credential dùng được với nhiều khách hàng làm tăng phạm vi tác động khi lộ; có thể giảm rủi ro bằng danh tính hoặc credential tách biệt, quyền hẹp và cơ chế thu hồi theo khách hàng.
+Workload grants should be bound to a verified application identity, customer tenant, target API, and specific action set. A single credential usable across multiple customers widens blast radius if leaked; risk can be reduced via separate identities or credentials, narrow permissions, and per-customer revocation.
 
-Không chuyển access token dành cho API A sang API B chỉ vì hai API cùng nhà cung cấp. Nếu cần token exchange hoặc luồng thay mặt người dùng, phải dùng cơ chế được cấu hình và kiểm tra audience, chủ thể, actor cùng phạm vi ở từng chặng. Quyền ủy quyền lại cũng cần được cấp rõ ràng.
+Never forward an access token meant for API A to API B simply because both APIs share a provider. If token exchange or on-behalf-of flows are required, use configured mechanisms and verify audience, subject, actor, and scope at each hop. Onward delegation rights must also be explicitly granted.
 
-## 10. Vòng đời và thu hồi quyền
+## 10. Lifecycle and permission revocation
 
-Một quy trình cấp quyền xuyên tenant có thể gồm các bước:
+A cross-tenant access provisioning workflow may include these steps:
 
-1. Xác minh đối tác và nhu cầu công việc; xác định tenant đích, chủ thể và sponsor chịu trách nhiệm.
-2. Phê duyệt quyền với phạm vi và ngày hết hạn; kiểm tra điều kiện tiếp nhận danh tính ngoài.
-3. Thiết lập guest hoặc grant theo mô hình đã chọn; kiểm thử một trường hợp được phép và một trường hợp bị từ chối.
-4. Theo dõi sử dụng, rà soát quyền định kỳ và xử lý thay đổi nhân sự, dự án hoặc hợp đồng.
-5. Khi kết thúc, thu hồi grant, dừng quyền phát sinh liên quan và kiểm chứng hiệu lực thu hồi.
+1. Verify the partner and business need; identify the target tenant, principal, and accountable sponsor.
+2. Approve permissions with explicit scope and expiration; check admission criteria for the external identity.
+3. Provision the guest or grant per chosen model; test one permitted case and one denied case.
+4. Monitor usage, conduct periodic access reviews, and handle staff, project, or contract changes.
+5. Upon completion, revoke the grant, stop derived privileges, and verify revocation took effect.
 
-Không coi xóa người dùng tại tổ chức nguồn là bằng chứng mọi quyền tại tổ chức đích đã biến mất. Tài khoản guest, membership cục bộ, phiên ứng dụng và token đã phát hành có vòng đời riêng. Ngay cả khi đồng bộ danh tính đã được triển khai, cần hiểu độ trễ và phạm vi thu hồi của cơ chế đó.
+Do not treat deleting a user in the source organization as proof that every permission in the target organization has disappeared. Guest accounts, local memberships, application sessions, and issued tokens have independent lifecycles. Even when identity synchronization is deployed, understand its propagation lag and revocation scope.
 
-Thu hồi một grant cần xét những đường truy cập còn tồn tại: phiên đăng nhập, access token, refresh token, cache quyết định, job đang chờ, API key phát sinh và liên kết chia sẻ. Không phải hệ thống nào cũng vô hiệu hóa ngay access token tự chứa; phải biết cửa sổ hiệu lực còn lại và chọn biện pháp phù hợp như kiểm tra grant trực tuyến, thời hạn token ngắn hoặc cơ chế kiểm soát phiên được hỗ trợ.
+Revoking a grant requires checking remaining access paths: login sessions, access tokens, refresh tokens, decision caches, queued jobs, derived API keys, and share links. Not every system can immediately revoke self-contained access tokens; know the remaining validity window and choose appropriate mitigations such as online grant checks, short token lifetimes, or supported session controls.
 
-Nếu tài liệu đã được tải về, thu hồi quyền truy cập tương lai không xóa được bản sao đã nằm ngoài hệ thống. Cần phân biệt kiểm soát truy cập với kiểm soát sử dụng dữ liệu và điều khoản chia sẻ thông tin.
+Once documents have been downloaded, revoking future access cannot erase copies already outside the system. Distinguish access control from data-usage governance and information-sharing agreements.
 
-Với partner-wide suspension, tenant đích cần khả năng chặn quan hệ đối tác hoặc các grant liên quan, đồng thời giữ tài khoản nội bộ cần thiết để vận hành và phục hồi. Thao tác đình chỉ nên có người chịu trách nhiệm, lý do và dấu vết kiểm toán.
+For partner-wide suspension, the target tenant needs the ability to block a partner relationship or associated grants while preserving internal accounts required for operations and recovery. Suspension operations should have an accountable actor, reason, and audit trail.
 
-## 11. Kiểm toán và những tình huống cần kiểm chứng
+## 11. Auditing and test cases to verify
 
-Một sự kiện truy cập nên giúp trả lời: ai thực hiện, xuất phát từ tổ chức nào, truy cập tenant nào, dùng grant nào và vì sao được phép hoặc bị từ chối.
+An access event should answer: who acted, originating from which organization, accessing which tenant, under which grant, and why it was permitted or denied.
 
-Ví dụ sự kiện minh họa:
+Illustrative event example:
 
 ```json
 {
@@ -285,26 +285,26 @@ Ví dụ sự kiện minh họa:
 }
 ```
 
-Không ghi raw access token, refresh token, mật khẩu hay bí mật ứng dụng vào log. Với dữ liệu định danh và tên tài nguyên, chỉ ghi thông tin cần thiết và áp dụng quyền đọc log, thời hạn lưu phù hợp.
+Never log raw access tokens, refresh tokens, passwords, or application secrets. For identifiers and resource names, log only what is necessary and apply appropriate log-reading permissions and retention periods.
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected outcome |
 |---|---|
-| Đúng chủ thể, đúng tenant đích, đúng tài nguyên, grant hiệu lực | Cho phép theo quyền đã cấp |
-| Giữ token nhưng sửa tenant đích trên URL | Đánh giá lại quyền; từ chối nếu không có grant tương ứng |
-| Giữ tenant đích nhưng thay ID tài liệu sang tenant khác | Không trả về dữ liệu tenant khác |
-| Subject giống nhau nhưng issuer khác | Không coi là cùng principal nếu chưa có liên kết được xác minh |
-| Có vai trò admin ở home tenant nhưng chỉ có grant đọc tại tenant đích | Chỉ được đọc trong phạm vi grant |
-| Token có chữ ký hợp lệ nhưng audience không dành cho API | Từ chối token |
-| Grant bị thu hồi trong khi cache vẫn còn | Chặn theo cơ chế và giới hạn trễ thu hồi đã thiết kế |
-| Job được tạo trước khi grant hết hạn, chạy sau khi hết hạn | Áp dụng quy tắc tái kiểm tra đã định nghĩa; không tự giữ quyền cũ |
-| Tổ chức nguồn gửi claim MFA nhưng chưa có trust phù hợp | Không tự coi yêu cầu MFA của tenant đích đã được đáp ứng |
-| Có quyền A → B và B → C | Không tự suy ra quyền A → C |
-| Đối tác bị đình chỉ | Các đường truy cập thuộc phạm vi đình chỉ bị chặn và có dấu vết |
+| Correct principal, target tenant, resource, and active grant | Allowed per granted permissions |
+| Keep token but modify target tenant in URL | Re-evaluate access; deny if no matching grant exists |
+| Keep target tenant but swap document ID to another tenant | Does not return another tenant's data |
+| Same subject under a different issuer | Not treated as the same principal without verified linking |
+| Admin role in home tenant but read-only grant in target tenant | Read-only within grant scope |
+| Validly signed token with audience not meant for this API | Reject token |
+| Grant revoked while cache remains populated | Blocked within designed revocation mechanism and lag limits |
+| Job created before grant expired, runs after expiration | Apply defined re-check rule; do not blindly keep stale permission |
+| Source org sends MFA claim without established inbound trust | Do not consider target tenant MFA requirement satisfied |
+| A → B and B → C permissions exist | Do not infer A → C permission |
+| Partner is suspended | Access paths within suspension scope are blocked and audited |
 
-Nên kiểm chứng cả API, tải tệp, tìm kiếm, export, cache và tác vụ nền. Việc trang danh sách đã lọc đúng tenant không chứng minh endpoint lấy chi tiết hoặc tải báo cáo cũng thực thi đúng quyền.
+Verify APIs, file downloads, search, exports, caches, and background tasks alike. Proper tenant filtering on a list page does not prove detail retrieval or report download endpoints enforce permissions properly.
 
-## 12. Điểm cần ghi nhớ
+## 12. Key takeaways
 
-Truy cập xuyên tenant cần đồng thời xác định danh tính đã được chứng minh, tenant sở hữu tài nguyên và quyền cụ thể do phía tài nguyên chấp nhận. Trust xác thực giúp sử dụng danh tính ngoài; grant và chính sách tenant đích quyết định phạm vi truy cập.
+Cross-tenant access requires simultaneously identifying a verified identity, the resource-owning tenant, and specific permissions accepted by the resource side. Authentication trust enables using external identities; target-tenant grants and policies determine access scope.
 
-Thiết kế vững chắc giữ tenant context xuyên suốt từ xác minh token, phân giải principal, kiểm tra grant đến truy vấn dữ liệu, cache và tác vụ nền. Quyền có người chịu trách nhiệm, điều kiện rõ ràng, thời hạn và đường thu hồi kiểm chứng được sẽ giúp cộng tác qua nhiều tổ chức mà vẫn duy trì nguyên tắc ít quyền nhất.
+A sound design preserves tenant context from token verification, principal resolution, and grant checks down to data queries, caches, and background jobs. Grants with accountable owners, clear conditions, expiration dates, and verifiable revocation paths enable cross-organization collaboration while upholding least privilege.

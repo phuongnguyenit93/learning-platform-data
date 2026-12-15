@@ -1,85 +1,85 @@
-# Review encoding sink: Rà soát điểm xuất dữ liệu để phòng injection theo ngữ cảnh
+# Reviewing Encoding Sinks: Auditing Output Points for Context-Aware Injection Prevention
 
-## 1. Review encoding sink là gì?
+## 1. What Is Reviewing Encoding Sinks?
 
-**Review encoding sink** là hoạt động truy vết dữ liệu từ nơi nó được nhận, lưu hoặc biến đổi đến **điểm cuối cùng mà một interpreter xử lý dữ liệu đó**, rồi kiểm tra xem ứng dụng đã dùng **API an toàn, encoding, validation hoặc sanitization đúng với ngữ cảnh thực tế** hay chưa. Trong bảo mật ứng dụng web, những sink thường gặp gồm HTML text node, HTML attribute, URL attribute, JavaScript code/string, CSS value, DOM insertion API, rich-text renderer và template engine.
+**Reviewing encoding sinks** is the practice of tracing data from where it is received, stored, or transformed all the way to **the final point where an interpreter processes that data**, and verifying whether the application used a **safe API, encoding, validation, or sanitization matching the actual context**. In web application security, common sinks include HTML text nodes, HTML attributes, URL attributes, JavaScript code/strings, CSS values, DOM insertion APIs, rich-text renderers, and template engines.
 
-Một dữ liệu lành tính về định dạng vẫn có thể trở thành injection nếu nó bị đưa vào **vị trí cú pháp** mà trình duyệt hoặc interpreter diễn giải như mã. Ví dụ một tên hiển thị có ký tự `<` không nguy hiểm khi được dùng làm text, nhưng có thể tạo markup ngoài ý muốn nếu được nối vào `innerHTML`.
+Benign-looking data can still cause injection if placed into a **syntactic slot** that a browser or interpreter evaluates as code. For example, a display name containing `<` is harmless when rendered as text, yet can generate unintended markup if concatenated into `innerHTML`.
 
-Bài thuộc chương **Output encoding** của module **SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION**. Module nghiên cứu injection khi dữ liệu chưa tin cậy bị diễn giải như lệnh, truy vấn hoặc cú pháp thực thi: SQL/NoSQL, OS command, LDAP, XPath, template, XSS và prompt injection, cùng tham số hóa, output encoding, kiểm thử và phòng vệ theo ngữ cảnh.
+This lesson belongs to the **Output encoding** chapter of the **SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION** module. The module examines injection when untrusted data is interpreted as commands, queries, or executable syntax: SQL/NoSQL, OS command, LDAP, XPath, template, XSS, and prompt injection, alongside parameterization, output encoding, testing, and context-aware defense.
 
-**Thông điệp chính:** Không hỏi đơn giản “đã escape input chưa?” mà phải hỏi **“sink thực sự là gì; parser nào tiếp nhận; escape/safe API có đúng vị trí cú pháp ấy không; và dữ liệu có đi qua một interpreter thứ hai không?”**
+**Core message:** Never ask merely "was input escaped?" Instead ask: **"What is the actual sink; which parser receives it; does the escape/safe API match that exact syntactic slot; and does the data cross a second interpreter afterward?"**
 
-### 1.1. Mục tiêu học tập
+### 1.1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Xác định **source → transforms → sink → interpreter** trong frontend, backend, templates và APIs.
-2. Phân biệt **output encoding, input validation, HTML sanitization, parameterization và authorization**.
-3. Nhận biết các ngữ cảnh **HTML text, HTML attribute, JavaScript string, URL, CSS, JSON-in-HTML** và sự khác nhau của chúng.
-4. Phân loại DOM sinks an toàn hơn như `textContent` với các sinks cần thận trọng như `innerHTML`, `outerHTML`, `insertAdjacentHTML`.
-5. Review đúng cách auto-escaping của React, Vue, Angular, Jinja2 và các template engines khác.
-6. Kiểm tra URL schemes, attribute names, rich HTML, CSP và Trusted Types như **các lớp bảo vệ khác nhau**.
-7. Phát hiện double encoding, decode sai thứ tự, template trust boundary và stored/second-order XSS.
-8. Thiết kế test matrix, code review checklist và tiêu chí nghiệm thu cho một sink.
+1. Trace **source → transforms → sink → interpreter** across frontends, backends, templates, and APIs.
+2. Distinguish **output encoding, input validation, HTML sanitization, parameterization, and authorization**.
+3. Recognize **HTML text, HTML attribute, JavaScript string, URL, CSS, and JSON-in-HTML** contexts and their differences.
+4. Separate safer DOM sinks like `textContent` from sinks needing special caution like `innerHTML`, `outerHTML`, and `insertAdjacentHTML`.
+5. Properly review auto-escaping in React, Vue, Angular, Jinja2, and other template engines.
+6. Audit URL schemes, attribute names, rich HTML, CSP, and Trusted Types as **distinct defense layers**.
+7. Spot double encoding, wrong decoding order, template trust boundaries, and stored/second-order XSS.
+8. Design a test matrix, code review checklist, and acceptance criteria for a sink.
 
-## 2. Mô hình source → transform → sink
+## 2. Source → Transform → Sink Model
 
 ~~~mermaid
 flowchart LR
     A["Untrusted source: request, DB, partner, URL, postMessage"] --> B["Transforms: parse, join, format, decode, template"]
-    B --> C{"Sink nhận dữ liệu"}
+    B --> C{"Sink receiving data"}
     C --> D["Text node: textContent / template escaped"]
     C --> E["HTML parser: innerHTML / raw template"]
     C --> F["URL parser + navigation/fetch"]
     C --> G["JS parser: inline script / event handler"]
     C --> H["CSS parser: style / stylesheet"]
-    D --> I["Dữ liệu được coi là text"]
-    E --> J["Cần sanitizer hoặc bỏ HTML parsing"]
-    F --> K["Cần scheme/origin/path policy"]
-    G --> L["Tránh code context; tách data khỏi source"]
-    H --> M["Property/value allowlist và CSSOM"]
+    D --> I["Data treated as text"]
+    E --> J["Needs sanitizer or eliminate HTML parsing"]
+    F --> K["Needs scheme/origin/path policy"]
+    G --> L["Avoid code context; separate data from source"]
+    H --> M["Property/value allowlist and CSSOM"]
 ~~~
 
-### 2.1. Source là bất kỳ dữ liệu nào chưa được chứng thực về ý nghĩa
+### 2.1. A Source Is Any Data Whose Meaning Is Unverified
 
-Không chỉ form hay query parameter:
+Not just forms or query parameters:
 
-- Dữ liệu người dùng lưu trong database (**stored XSS**).
-- Tên sản phẩm, review, comment hoặc profile do đối tác gửi.
-- API response từ một service có quyền thấp hơn.
-- Thông tin URL `location.search`, `location.hash` hoặc `document.referrer`.
-- Nội dung `postMessage` từ origin chưa được xác minh.
-- Lỗi và log line được đưa lên admin dashboard.
-- Template source hoặc HTML fragment lấy từ CMS, plugin hoặc mô hình AI.
+- User data stored in the database (**stored XSS**).
+- Product names, reviews, comments, or profiles submitted by partners.
+- API responses from lower-privilege services.
+- URL data from `location.search`, `location.hash`, or `document.referrer`.
+- `postMessage` payloads from unverified origins.
+- Errors and log lines displayed on admin dashboards.
+- Template sources or HTML fragments pulled from CMSs, plugins, or AI models.
 
-**Dữ liệu đã nằm trong database không tự trở thành trusted HTML.** Nguồn ban đầu và quyền chỉnh sửa mới quyết định mức độ tin cậy.
+**Data already residing in the database does not automatically become trusted HTML.** Original provenance and edit privileges govern trust.
 
-### 2.2. Transform không mặc định làm dữ liệu an toàn
+### 2.2. Transforms Do Not Automatically Make Data Safe
 
-Một trường có thể đi qua `JSON.parse`, `trim`, Unicode normalization, URL decoding hoặc nối chuỗi. Những thao tác này **không tự biến text thành HTML-safe, URL-safe hay JavaScript-safe**. Nếu từng bước đã encode rồi một bước khác decode, data có thể trở lại các ký tự có ý nghĩa cú pháp.
+A field may go through `JSON.parse`, `trim`, Unicode normalization, URL decoding, or string concatenation. These operations **do not turn text into HTML-safe, URL-safe, or JavaScript-safe data**. If an earlier step encoded data and a later step decoded it, syntactically active characters can reappear.
 
-### 2.3. Sink quyết định cách xử lý
+### 2.3. The Sink Determines Required Handling
 
-Ví dụ cùng một giá trị `displayName`:
+Same `displayName` value:
 
 ~~~javascript
 const displayName = profile.displayName;
 
-// Text sink: không parse thành HTML.
+// Text sink: never parsed as HTML.
 document.querySelector("#name").textContent = displayName;
 
-// HTML sink: input có thể bị diễn giải như markup.
+// HTML sink: input can be interpreted as markup.
 document.querySelector("#name").innerHTML = displayName;
 ~~~
 
-Khác biệt quan trọng không nằm ở nguồn dữ liệu mà ở **API tiếp nhận cuối cùng**.
+The critical difference lies not in the data's origin, but in the **final receiving API**.
 
-### 2.4. Sơ đồ taint-flow khi review
+### 2.4. Taint-Flow Sketch During Review
 
 ~~~text
 HTTP body.name
-    -> validation length
+    -> length validation
     -> database users.display_name
     -> GET /profile JSON
     -> frontend state.profile.displayName
@@ -87,149 +87,149 @@ HTTP body.name
     -> browser HTML/JS/URL/CSS parser
 ~~~
 
-Khi review, hãy ghi lại **một câu mô tả sink**: “Giá trị `displayName` cuối cùng được đưa vào `textContent` của một element `span`”, hoặc “Giá trị được nối vào `href` của anchor qua string template”. Hai mô tả đó dẫn tới hai loại bảo vệ khác nhau.
+During review, write a **one-sentence sink description**: "The value `displayName` ultimately goes into `textContent` of a `span` element," or "The value is interpolated into an anchor's `href` via string template." Those two descriptions lead to different defenses.
 
-## 3. Encoding, validation, sanitization, parameterization: không đồng nghĩa
+## 3. Encoding, Validation, Sanitization, Parameterization Are Not Synonyms
 
-| Biện pháp | Tác dụng chính | Không bảo đảm |
+| Measure | Primary Effect | Does Not Guarantee |
 | --- | --- | --- |
-| **Output encoding** | Biểu diễn ký tự dữ liệu để nó không phá cú pháp trong ngữ cảnh đầu ra nhất định. | Không cấp quyền, không tự hợp lệ URL scheme. |
-| **Safe DOM sink** | Đặt dữ liệu như text/value thay vì nguồn HTML/JS. | Không xác nhận URL đích hoặc business permissions. |
-| **Input validation** | Từ chối loại/độ dài/giá trị ngoài data contract. | Không thay output encoding ở một sink có markup. |
-| **HTML sanitization** | Biến HTML không tin cậy thành một tập markup được phép theo policy. | Không thể dùng như escaping cho SQL/JS/URL bất kỳ. |
-| **SQL parameterization** | Tách SQL values khỏi SQL source. | Không tạo HTML-safe text để render ra trang. |
-| **URL policy** | Giới hạn scheme/origin/path/resource được phép. | Không thay attribute encoding khi tạo HTML source bằng string. |
-| **CSP / Trusted Types** | Bổ sung lớp hạn chế thực thi/đổ dữ liệu vào sinks nguy hiểm. | Không thay việc sửa data flow hoặc authorization. |
-| **Authorization** | Quyết định actor có quyền truy cập/thao tác resource. | Không biến dữ liệu hợp lệ thành an toàn ở HTML sink. |
+| **Output encoding** | Represents data characters so they do not break syntax in one output context. | Does not grant authorization or validate URL schemes. |
+| **Safe DOM sink** | Inserts data as text/value instead of HTML/JS source. | Does not verify URL targets or business permissions. |
+| **Input validation** | Rejects types/lengths/values outside the data contract. | Does not replace output encoding at a markup sink. |
+| **HTML sanitization** | Reduces untrusted HTML to a policy-permitted markup subset. | Cannot serve as escaping for SQL/JS/URLs. |
+| **SQL parameterization** | Separates SQL values from SQL source. | Does not produce HTML-safe text for page rendering. |
+| **URL policy** | Restricts allowed schemes/origins/paths/resources. | Does not replace attribute encoding when building HTML source strings. |
+| **CSP / Trusted Types** | Adds a layer restricting script execution or dangerous sink inputs. | Does not replace fixing data flows or authorization. |
+| **Authorization** | Decides whether an actor can access/act on a resource. | Does not make valid data safe at an HTML sink. |
 
-### 3.1. “Escape đầu vào một lần” là sai hướng thiết kế
+### 3.1. "Escape Input Once" Is a Broken Design
 
-Một giá trị được lưu trong database có thể được hiển thị trong **HTML text**, **HTML attribute**, **JSON response** và **CSV export**. Nếu encode theo HTML **khi ghi vào DB**, output cho JSON hoặc search có thể bị biến đổi không mong muốn; thêm một layer escaping nữa dễ tạo double encoding.
+A value saved in the database may render in **HTML text**, an **HTML attribute**, a **JSON response**, and a **CSV export**. HTML-encoding **when writing to the DB** corrupts JSON or search outputs; adding another escaping layer later causes double encoding.
 
-**Ưu tiên lưu dữ liệu dạng có ý nghĩa nguyên bản**, validate theo domain và **encode khi biết đích cuối cùng**. Những ngoại lệ như lưu HTML đã được sanitize cần hợp đồng rõ, versioned sanitizer policy và không tự cho HTML đó vào mọi sink khác.
+**Prefer storing canonical semantic data**, validating against domain rules, and **encoding once the final target is known**. Exceptions like storing sanitized HTML require an explicit contract, versioned sanitizer policy, and never passing that HTML indiscriminately into other sinks.
 
-### 3.2. Một phép encode chỉ có nghĩa theo một grammar
+### 3.2. One Encoding Applies to Only One Grammar
 
-HTML entity `&lt;` giúp hiển thị dấu nhỏ hơn trong HTML text, nhưng không có ý nghĩa bảo vệ giá trị trước một SQL parser; URL percent encoding cũng không phải JavaScript string escaping. Không gán nhãn `isSanitized` chung cho string rồi cho phép đi mọi nơi.
+The HTML entity `&lt;` renders a less-than sign in HTML text, yet offers zero protection before a SQL parser; URL percent-encoding is not JavaScript string escaping. Never slap a generic `isSanitized` label on a string and reuse it everywhere.
 
-## 4. Bảng phân loại encoding sink
+## 4. Encoding Sink Classification Table
 
-| Vị trí cuối | Ví dụ | Lựa chọn ưu tiên | Cảnh báo |
+| Final Position | Example | Preferred Option | Warning |
 | --- | --- | --- | --- |
-| HTML text | `<p>TEXT</p>` | Framework auto-escape hoặc `textContent`. | Không nối vào `innerHTML`. |
-| HTML attribute đã trích dẫn | `title="VALUE"` | Template attribute encoding hoặc DOM property/attribute API cho tên attr cố định. | Không xây attribute name từ input; tránh event attrs. |
-| URL-bearing attribute | `href="URL"` | Parse URL + scheme/origin allowlist, rồi gán DOM property. | HTML encoding **không** chặn `javascript:`. |
-| JavaScript string/source | `<script>...VALUE...</script>` | Không nhúng source; chuyển dữ liệu qua JSON/text-safe channel. | JS string escaping một mình không xử lý HTML `</script>`. |
-| Event handler attribute | `onclick="CODE"` | `addEventListener` với handler cố định. | Không chèn dữ liệu vào mã handler. |
-| CSS value | `style="color:VALUE"` | Property allowlist + typed CSSOM/style property. | CSS value có thể chứa URL hoặc syntax khác. |
-| Raw HTML fragment | `innerHTML = VALUE` | Tránh nếu chỉ cần text; sanitizer chuyên dụng nếu cần rich HTML. | Không tin `replace("<", ...)` tự chế. |
-| JSON API response | `application/json` | JSON serializer chuẩn, correct Content-Type. | Không tự đưa JSON vào HTML/JS source. |
-| SQL query | `WHERE id = VALUE` | Bind parameter. | HTML escaping không ngăn SQL injection. |
-| Log/CSV/header | Dữ liệu ở format khác | Encoding/validation riêng theo format. | HTML escaping không chặn CRLF/CSV formula. |
+| HTML text | `<p>TEXT</p>` | Framework auto-escape or `textContent`. | Never concatenate into `innerHTML`. |
+| Quoted HTML attribute | `title="VALUE"` | Template attribute encoding or DOM property/attribute API for fixed attr names. | Never take attribute names from input; avoid event attrs. |
+| URL-bearing attribute | `href="URL"` | Parse URL + scheme/origin allowlist, then assign DOM property. | HTML encoding **does not** block `javascript:`. |
+| JavaScript string/source | `<script>...VALUE...</script>` | Avoid embedding in source; pass data via JSON/text-safe channels. | JS string escaping alone does not handle HTML `</script>`. |
+| Event-handler attribute | `onclick="CODE"` | `addEventListener` with fixed handler. | Never insert data into handler code. |
+| CSS value | `style="color:VALUE"` | Property allowlist + typed CSSOM/style property. | CSS values can hold URLs or other syntax. |
+| Raw HTML fragment | `innerHTML = VALUE` | Avoid if only text is needed; dedicated sanitizer if rich HTML is needed. | Never trust homegrown `replace("<", ...)`. |
+| JSON API response | `application/json` | Standard JSON serializer, accurate Content-Type. | Never drop JSON straight into HTML/JS source. |
+| SQL query | `WHERE id = VALUE` | Bind parameter. | HTML escaping does not prevent SQL injection. |
+| Log/CSV/header | Other formats | Format-specific encoding/validation. | HTML escaping does not block CRLF or CSV formulas. |
 
-**Lưu ý:** Dùng DOM API thường loại bỏ nhu cầu tự escape **HTML syntax**, nhưng **không bảo đảm ngữ nghĩa của giá trị** an toàn. `anchor.href = userInput` vẫn phải kiểm URL protocol/origin; `setAttribute("onclick", userInput)` vẫn tạo event-handler code ở môi trường hỗ trợ.
+**Note:** Using DOM APIs often eliminates manual **HTML syntax** escaping, yet **does not guarantee value semantics are safe**. `anchor.href = userInput` still requires URL protocol/origin checks; `setAttribute("onclick", userInput)` still injects event-handler code in supporting environments.
 
-## 5. HTML text context: text node là nơi dễ bảo vệ nhất
+## 5. HTML Text Context: Text Nodes Are the Easiest to Protect
 
-Mục tiêu ở HTML text node là **hiển thị ký tự nguyên nghĩa**, không cho ký tự do client gửi trở thành tag hoặc entity syntax ngoài ý muốn.
+The goal in an HTML text node is **displaying characters literally**, keeping client-submitted characters from becoming unintended tags or entity syntax.
 
-### 5.1. Ví dụ server-side template an toàn
+### 5.1. Safe Server-Side Template Example
 
 ~~~html
 <p>Xin chào, {{ displayName }}</p>
 ~~~
 
-Trong một template engine có **HTML auto-escaping bật** và `{{ displayName }}` thực sự là interpolation vào HTML text, giá trị chứa `<` hoặc `&` được hiển thị dưới dạng text. **Không giả định mọi template engine hoặc mọi file extension đều bật autoescape**.
+In a template engine with **HTML auto-escaping enabled** where `{{ displayName }}` interpolates into HTML text, values containing `<` or `&` render safely as text. **Never assume every template engine or file extension enables autoescaping automatically.**
 
-### 5.2. DOM textContent
+### 5.2. DOM `textContent`
 
 ~~~javascript
 const label = document.querySelector("#welcome-name");
 label.textContent = response.displayName;
 ~~~
 
-`textContent` gán text vào node thay vì yêu cầu HTML parser diễn giải source. Với input chỉ cần text, đây thường là **API đúng nhất**.
+`textContent` assigns text to the node rather than asking the HTML parser to evaluate source. When input needs to display as text, this is usually the **single best API**.
 
-### 5.3. Anti-pattern với innerHTML
+### 5.3. Anti-Pattern with `innerHTML`
 
 ~~~javascript
 const label = document.querySelector("#welcome-name");
 
-// KHÔNG NÊN: untrusted data trở thành HTML source.
+// AVOID: untrusted data becomes HTML source.
 label.innerHTML = response.displayName;
 ~~~
 
-Khi dùng `innerHTML`, trình duyệt parse một HTML fragment. Tùy nội dung, trình duyệt, các tag/attributes và policy, nó có thể tạo DOM ngoài ý định, tải resource hoặc dẫn đến XSS. Không dựa vào nhận định “`<script>` chèn qua `innerHTML` thường không chạy” để kết luận sink an toàn: còn nhiều cơ chế hành vi khác.
+With `innerHTML`, the browser parses an HTML fragment. Depending on content, browser, tags/attributes, and policy, it can create unintended DOM nodes, load resources, or lead to XSS. Never cite "scripts inserted via `innerHTML` usually don't run" as proof a sink is safe: many other execution vectors exist.
 
-### 5.4. HTML text escaping không thay URL policy
+### 5.4. HTML Text Escaping Does Not Replace URL Policy
 
-Nếu một chuỗi chứa `javascript:...` chỉ được hiển thị trong `<p>`, nó là text. Nếu cùng chuỗi được đưa vào `href`, nó trở thành URL cần validation. **Hành vi phụ thuộc sink, không phụ thuộc chuỗi trông giống payload hay không**.
+If a string containing `javascript:...` is rendered inside `<p>`, it is plain text. If that same string enters `href`, it becomes a URL needing validation. **Behavior depends on the sink, not whether the string looks like a payload.**
 
-## 6. HTML attribute context: trích dẫn và attribute names cố định
+## 6. HTML Attribute Context: Quoting and Fixed Attribute Names
 
-Attribute values trong HTML source có grammar khác HTML text: dấu nháy, whitespace, dấu bằng và cách parser nhận thuộc tính phụ thuộc **quoted/unquoted context**.
+Attribute values in HTML source have a different grammar from HTML text: quotes, whitespace, equals signs, and how the parser terminates attributes depend on **quoted vs. unquoted contexts**.
 
-### 6.1. Ưu tiên attribute có quote và template autoescape
+### 6.1. Prefer Quoted Attributes and Template Autoescape
 
 ~~~html
 <img alt="{{ productName }}" src="/assets/default.png">
 ~~~
 
-Với attribute value được quote và template engine có **attribute-safe HTML escaping**, product name sẽ không kết thúc value để thêm một attribute khác. Không bỏ quotes cho các interpolation do user kiểm soát.
+With quoted attribute values and a template engine performing **attribute-safe HTML escaping**, `productName` cannot break out to add a new attribute. Never omit quotes around user-controlled interpolations.
 
-### 6.2. Không đặt value chưa tin trong attribute không có quote
+### 6.2. Never Put Untrusted Values in Unquoted Attributes
 
 ~~~html
-<!-- KHÔNG NÊN -->
+<!-- AVOID -->
 <div data-note={{ userNote }}></div>
 ~~~
 
-Whitespace, `=`, backtick, quotes và các ký tự đặc biệt có thể làm thay đổi cú pháp khi không quote. Dùng `data-note="{{ userNote }}"` với autoescape hoặc tạo DOM element rồi gán `dataset.note`.
+Whitespace, `=`, backticks, quotes, and special characters can alter syntax when unquoted. Use `data-note="{{ userNote }}"` with autoescape, or create a DOM element and assign `dataset.note`.
 
-### 6.3. Tên attribute là cấu trúc, không phải data value
+### 6.3. Attribute Names Are Structure, Not Data Values
 
 ~~~javascript
-// KHÔNG NÊN nếu attrName do client chọn.
+// AVOID if attrName is client-chosen.
 element.setAttribute(attrName, attrValue);
 ~~~
 
-Một tên như `onclick`/`onerror` thuộc nhóm event handler và có khả năng diễn giải value như code; những tên khác như `href` hoặc `srcdoc` mang parser/capability riêng. Dùng **allowlist tên attribute do server/developer định nghĩa**.
+Names like `onclick`/`onerror` belong to event handlers capable of executing values as code; others like `href` or `srcdoc` invoke distinct parsers/capabilities. Use a **server/developer-defined allowlist of attribute names**.
 
-### 6.4. DOM APIs loại bỏ HTML quote syntax, không loại bỏ rủi ro ngữ nghĩa
+### 6.4. DOM APIs Eliminate HTML Quote Syntax, Not Semantic Risks
 
 ~~~javascript
 element.setAttribute("title", userNote);
 element.dataset.note = userNote;
 ~~~
 
-Với tên thuộc tính cố định không có khả năng chạy mã, DOM API gán value như data, nên không phải tự escape dấu nháy thành HTML entities. Nhưng:
+With fixed, non-executable attribute names, DOM APIs assign the value as data so you do not manually escape quotes as HTML entities. However:
 
 ~~~javascript
-// KHÔNG NÊN: value có thể được hiểu là handler code.
+// AVOID: value can be evaluated as handler code.
 element.setAttribute("onclick", userNote);
 ~~~
 
-Đây là **event-handler sink**, không phải một attribute text thông thường.
+That is an **event-handler sink**, not an ordinary text attribute.
 
-### 6.5. Attribute value khác URL attribute
+### 6.5. Ordinary Attributes vs. URL Attributes
 
-`title` hoặc `alt` thường là text. `href`, `src`, `action`, `formaction`, `poster` và một số SVG attributes có thể điều khiển **navigation/resource loading**. Dù `setAttribute` không cho value phá HTML source, vẫn phải kiểm **scheme, origin, asset ownership và URL policy**.
+`title` and `alt` are normally text. `href`, `src`, `action`, `formaction`, `poster`, and certain SVG attributes drive **navigation or resource loading**. Even though `setAttribute` prevents breaking HTML source, **scheme, origin, asset ownership, and URL policies** still apply.
 
-## 7. URL attribute: encoding phải đi cùng URL validation
+## 7. URL Attributes: Encoding Must Pair with URL Validation
 
-Dùng URL do user chọn làm `href` hoặc `src` có thể gây phishing, open redirects, SSRF ở server fetcher, hoặc các hành vi thực thi tùy scheme/context. **URL encoding và HTML attribute encoding không tự cấm một scheme nguy hiểm**.
+Using a user-chosen URL as `href` or `src` can cause phishing, open redirects, backend SSRF, or code execution depending on scheme and context. **URL encoding and HTML attribute encoding do not automatically forbid dangerous schemes.**
 
-### 7.1. Anti-pattern
+### 7.1. Anti-Pattern
 
 ~~~javascript
 const a = document.createElement("a");
-a.href = profile.link; // Không nên nếu link chưa được kiểm scheme/policy.
+a.href = profile.link; // Avoid if link has not passed scheme/policy checks.
 a.textContent = "Xem hồ sơ";
 ~~~
 
-Dòng gán `href` không phải raw HTML injection, nhưng `profile.link` có thể chứa scheme không được phép. Hành vi khi người dùng bấm link phụ thuộc protocol, browser và policy.
+Assigning `href` is not raw HTML injection, yet `profile.link` can hold an unauthorized scheme. What happens when a user clicks the link depends on protocol, browser, and policy.
 
-### 7.2. Ví dụ URL policy cho external profile links
+### 7.2. Example URL Policy for External Profile Links
 
 ~~~javascript
 function safeExternalProfileUrl(value) {
@@ -271,30 +271,30 @@ function renderProfileLink(anchor, userValue) {
 }
 ~~~
 
-**Giới hạn ví dụ:** Danh sách hosts chỉ minh họa. Nếu URL được **server fetch**, phải bổ sung DNS/IP range/redirect/network controls và SSRF threat model; browser-link allowlist **không thể dùng nguyên như SSRF defense**. Với links ra ngoài, thiết kế UX, referrer policy, target và phishing controls theo sản phẩm.
+**Example limits:** The host list is illustrative. If the URL is **server-fetched**, add DNS/IP-range/redirect/network controls and an SSRF threat model; a browser-link allowlist **cannot be reused as-is for SSRF defense**. For outbound links, design UX, referrer policies, targets, and phishing mitigations per product.
 
-### 7.3. Relative URL và origin
+### 7.3. Relative URLs and Origins
 
-Nếu endpoint chỉ muốn một đường dẫn nội bộ, có thể dùng `new URL(value, trustedBase)` nhưng phải **kiểm rằng kết quả vẫn thuộc origin và path prefix được phép**. Đừng giả định “bắt đầu bằng dấu `/`” là đủ: dấu `//` có ý nghĩa network-path reference trong URL parsing; percent-encoding/normalization cũng có thể làm thay đổi path.
+If an endpoint expects an internal path only, you can use `new URL(value, trustedBase)` while **verifying the resolved result remains within the permitted origin and path prefix**. Never assume "starts with `/`" suffices: `//` is a network-path reference in URL parsing, and percent-encoding/normalization can alter paths.
 
-### 7.4. Không dùng percent-encoding như sanitizer chung
+### 7.4. Never Use Percent-Encoding as a Generic Sanitizer
 
-`encodeURIComponent` hữu ích khi chèn một **data component** vào query string do code tạo:
+`encodeURIComponent` helps insert a **data component** into a code-constructed query string:
 
 ~~~javascript
 const searchUrl =
   "/search?q=" + encodeURIComponent(searchTerm);
 ~~~
 
-Điều này khác hoàn toàn với việc lấy **một URL hoàn chỉnh** từ user rồi percent-encode nó để dùng làm `href`. Đừng encode cả URL như một query component nếu contract cần URL; parse/validate URL trước.
+This differs completely from taking a **full URL** from a user and percent-encoding it for `href`. Never encode an entire URL as a query component when the contract expects a URL; parse and validate the URL first.
 
-### 7.5. Data URL, blob URL và SVG
+### 7.5. Data URLs, Blob URLs, and SVG
 
-Các schemes như `data:` và `blob:` có nhiều use cases nhưng không nên tự cho phép ở mọi URL-bearing sink. Nếu upload cho phép SVG/HTML, file content có thể trở thành **active document** tùy cách serving/rendering; cần media-type handling, Content-Disposition, sandboxing và sanitization theo threat model. Một allowlist `https:` đơn giản chỉ hợp cho đúng chức năng được thiết kế.
+Schemes like `data:` and `blob:` have legitimate uses yet should not be permitted by default at every URL-bearing sink. If uploads allow SVG/HTML, file contents can act as an **active document** depending on serving and rendering; enforce media-type handling, `Content-Disposition`, sandboxing, and sanitization per threat model. A simple `https:` allowlist only fits features specifically designed for it.
 
-## 8. JavaScript source context: tránh nhúng dữ liệu thành mã
+## 8. JavaScript Source Context: Avoid Embedding Data as Code
 
-Một HTML template có thể chứa:
+An HTML template might contain:
 
 ~~~html
 <script>
@@ -302,17 +302,17 @@ Một HTML template có thể chứa:
 </script>
 ~~~
 
-Đây là **hai interpreter lồng nhau**: HTML parser trước, JavaScript parser sau. Một giá trị được escape như HTML text không nhất thiết an toàn như **JavaScript string literal**, và một JSON string hợp lệ không tự an toàn khi chèn trực tiếp giữa `<script>...</script>`.
+This involves **two nested interpreters**: the HTML parser first, then the JavaScript parser. A value escaped for HTML text is not necessarily safe as a **JavaScript string literal**, and a valid JSON string is not automatically safe when placed directly between `<script>...</script>`.
 
-### 8.1. Không nối input vào JavaScript source
+### 8.1. Do Not Concatenate Input into JavaScript Source
 
 ~~~javascript
-// KHÔNG NÊN: dữ liệu trở thành mã JavaScript.
+// AVOID: data becomes JavaScript code.
 const code = 'showMessage("' + userInput + '")';
 eval(code);
 ~~~
 
-Kể cả bỏ `eval`, việc dựng inline handler hay `new Function` từ input vẫn trao quyền cú pháp mã cho data. Thay bằng **hàm cố định và truyền dữ liệu như argument**:
+Even without `eval`, building inline handlers or `new Function` from input grants code syntax power to data. Use a **fixed function and pass data as an argument**:
 
 ~~~javascript
 function showMessage(value) {
@@ -322,14 +322,14 @@ function showMessage(value) {
 showMessage(userInput);
 ~~~
 
-### 8.2. Inline event handlers là JavaScript sinks
+### 8.2. Inline Event Handlers Are JavaScript Sinks
 
 ~~~html
-<!-- KHÔNG NÊN khi userValue được nối vào handler source. -->
+<!-- AVOID when userValue is concatenated into handler source. -->
 <button onclick="showMessage('USER_VALUE')">Xem</button>
 ~~~
 
-Ưu tiên:
+Prefer:
 
 ~~~javascript
 const button = document.querySelector("#show-message");
@@ -338,36 +338,36 @@ button.addEventListener("click", () => {
 });
 ~~~
 
-### 8.3. Nếu buộc phải nhúng state từ server, tách khỏi source
+### 8.3. If Server State Must Be Embedded, Separate It from Code
 
-Thiết kế ưu tiên là **external JS file + JSON API**, hoặc truyền dữ liệu qua **element text/data attribute** được encode đúng ngữ cảnh. Khi nhúng JSON trực tiếp vào HTML, phải xử lý **HTML script termination** trước khi browser parse; xem mục tiếp theo.
+The preferred architecture is an **external JS file + JSON API**, or passing data via **element text/`data-*` attributes** encoded for that context. When embedding JSON directly into HTML, guard against **HTML script termination** before browser parsing; see the next section.
 
-### 8.4. JavaScript escaping không xử lý mọi ngữ cảnh HTML
+### 8.4. JavaScript Escaping Does Not Handle All HTML Contexts
 
-Một bộ mã hóa literal `"`/`'` cho JS string không tự ngăn chuỗi `</script>` kết thúc thẻ script ở **HTML parser stage**. Không dùng regex tự chế “escape quotes” rồi kết luận script embedding an toàn. Hãy giảm số parser layers và dùng serializer/encoding đã được thiết kế cho **JSON-in-HTML context**.
+Escaping literal `"`/`'` for a JS string does not prevent `</script>` from closing the script tag at the **HTML parser stage**. Never write a custom "escape quotes" regex and assume script embedding is safe. Reduce parser layers and use a serializer/encoding built for the **JSON-in-HTML context**.
 
-## 9. JSON nhúng vào HTML: bẫy đóng thẻ script
+## 9. JSON Embedded in HTML: The Script-Closing Trap
 
-Một server có thể render dữ liệu khởi tạo (*bootstrap state*) vào một thẻ:
+A server might render bootstrap state into a tag:
 
 ~~~html
 <script type="application/json" id="boot-data">JSON_DATA</script>
 ~~~
 
-`type="application/json"` khiến nội dung không được chạy như JavaScript bởi cách xử lý script data thông thường, **nhưng HTML parser vẫn nhận ra `</script>` như điểm đóng phần tử**. Vì vậy không được chèn raw JSON chứa text chưa kiểm soát mà không xử lý ký tự HTML-sensitive.
+`type="application/json"` prevents normal JavaScript execution of the script data, **yet the HTML parser still matches `</script>` as closing the element**. Never insert raw JSON containing unchecked text without handling HTML-sensitive characters.
 
-### 9.1. Ví dụ serialization dành cho vị trí script data
+### 9.1. Serialization Example for Script Data Slots
 
 ~~~javascript
 function jsonForScriptData(data) {
-  // JSON.stringify chuyển object data thành JSON source.
-  // Escape dấu < dưới dạng JSON escape để chuỗi không chứa
-  // literal "</script" tại tầng HTML parser.
+  // JSON.stringify turns object data into JSON source.
+  // Escape < as a JSON escape so the string never holds
+  // literal "</script" at the HTML parser layer.
   return JSON.stringify(data).replace(/</g, "\\u003c");
 }
 ~~~
 
-Ví dụ server template dùng **đúng raw output đã qua bộ serialize chuyên dụng cho script data**:
+Server template using **exact raw output from the dedicated script-data serializer**:
 
 ~~~text
 HTML source:
@@ -378,15 +378,15 @@ const raw = document.getElementById("boot-data").textContent;
 const bootstrap = JSON.parse(raw);
 ~~~
 
-**Quan trọng:** `SAFE_JSON_TEXT` là kết quả của bộ serialize đúng cho JSON-in-HTML, **không phải raw user JSON**. Nếu template engine tự HTML-escape toàn bộ chuỗi JSON, bạn có thể tạo dữ liệu **không parse được**; nên dùng một renderer chuyên dụng có kiểm chứng và tests cho nơi nhúng này. Không bật raw interpolation rộng cho những vị trí khác.
+**Important:** `SAFE_JSON_TEXT` is output from the proper JSON-in-HTML serializer, **not raw user JSON**. If the template engine HTML-escapes the entire JSON string, it can yield **unparseable data**; use a dedicated, verified renderer and test this embedding slot. Never enable raw interpolation broadly elsewhere.
 
-### 9.2. Khi nào cần escape các ký tự khác?
+### 9.2. When Should Other Characters Be Escaped?
 
-Một số implementations escape thêm `>`, `&`, U+2028/U+2029 hoặc các ký tự đặc biệt khác để tăng khả năng tương thích theo tình huống. Điều bắt buộc là xác định **HTML parser context + serializer + browser/runtime target**; không sao chép một hàm escape chung rồi giả định xử lý được mọi template/JS/CSS context.
+Some implementations also escape `>`, `&`, U+2028/U+2029, or other special characters for compatibility. What is mandatory is identifying **the HTML parser context + serializer + target browser/runtime**, never copying a generic escape helper expecting it to handle every template/JS/CSS context.
 
-### 9.3. Chuyển dữ liệu qua fetch dễ review hơn
+### 9.3. Passing Data via `fetch` Is Easier to Review
 
-Nếu không có ràng buộc hiệu năng buộc nhúng bootstrap state, dùng:
+When no performance constraint demands inline bootstrap state, use:
 
 ~~~javascript
 const response = await fetch("/api/bootstrap", {
@@ -396,26 +396,26 @@ const bootstrap = await response.json();
 renderDashboard(bootstrap);
 ~~~
 
-Kênh API vẫn cần **authorization, response type và validation**, nhưng không đặt JSON source ngay trong HTML/JS parser boundary.
+The API channel still needs **authorization, response type checks, and validation**, yet keeps JSON source out of the HTML/JS parser boundary.
 
-### 9.4. Content-Type application/json không tự giải quyết HTML embedding
+### 9.4. `Content-Type: application/json` Does Not Solve HTML Embedding
 
-Một JSON response riêng với `Content-Type: application/json` khác với **JSON text đặt trong HTML source**. Khi copy payload từ API vào `<script>`/`innerHTML`, ngữ cảnh đã thay đổi và phải review sink một lần nữa.
+A standalone JSON response with `Content-Type: application/json` differs from **JSON text inside HTML source**. Copying an API payload into `<script>` or `innerHTML` changes the context and requires reviewing the sink again.
 
-## 10. CSS context: thuộc tính và value có semantics riêng
+## 10. CSS Context: Properties and Values Have Their Own Semantics
 
-CSS là một ngôn ngữ có grammar và các năng lực như tải resource qua `url(...)`. Không nên cho user quyết định arbitrary stylesheet text hoặc property names chỉ vì data không thể chèn `<script>` trực tiếp.
+CSS is a language with its own grammar and capabilities such as loading resources via `url(...)`. Never let users dictate arbitrary stylesheet text or property names simply because data cannot inject `<script>` directly.
 
-### 10.1. Anti-pattern dựng style text từ input
+### 10.1. Anti-Pattern: Building Style Text from Input
 
 ~~~javascript
-// KHÔNG NÊN: userChoice trở thành CSS source không giới hạn.
+// AVOID: userChoice becomes unconstrained CSS source.
 node.setAttribute("style", "background: " + userChoice);
 ~~~
 
-Ở đây không chỉ có HTML attribute context mà còn **CSS parser**. Một value có thể chứa tokens, URLs hoặc nhiều declarations tùy vị trí và API.
+Here you face not just HTML attribute context, but also the **CSS parser**. Depending on position and API, a value can inject tokens, URLs, or multiple declarations.
 
-### 10.2. Ưu tiên enum và CSSOM property assignment
+### 10.2. Prefer Enums and CSSOM Property Assignment
 
 ~~~javascript
 const COLORS = {
@@ -432,79 +432,79 @@ function setBadgeColor(node, choice) {
 }
 ~~~
 
-Không để client gửi arbitrary CSS declaration hay URL; **mapping enum → giá trị cố định** giúp review đơn giản.
+Never let clients submit arbitrary CSS declarations or URLs; **enum → fixed value mapping** keeps reviews simple.
 
-### 10.3. CSS custom properties cũng cần validation
+### 10.3. CSS Custom Properties Also Need Validation
 
 ~~~javascript
-// CSS variable không tự là sanitizer.
+// A CSS variable is not an automatic sanitizer.
 node.style.setProperty("--user-theme", untrustedValue);
 ~~~
 
-Nếu custom property được nội suy vào `background-image: url(...)` hoặc grammar khác trong stylesheet, nó có thể đổi hành vi. Review **nơi variable được tiêu thụ**, không chỉ nơi nó được đặt.
+If a custom property is interpolated into `background-image: url(...)` or another stylesheet grammar, it can alter behavior. Review **where the variable is consumed**, not just where it is assigned.
 
-### 10.4. Framework style bindings
+### 10.4. Framework Style Bindings
 
-Các UI frameworks có thể gán một số style properties qua DOM/CSSOM thay vì nối HTML source. Điều này giảm HTML injection, nhưng **property values như URL/font/resource** vẫn cần policy riêng; không dùng khả năng auto-escape của framework làm lý do nhận arbitrary CSS từ user.
+UI frameworks often assign style properties via DOM/CSSOM rather than concatenating HTML source. This avoids HTML injection, yet **property values like URLs, fonts, and resources** still require their own policies; never treat framework auto-escaping as a reason to accept arbitrary user CSS.
 
-## 11. Bản đồ DOM sinks: safe API không giống raw HTML parsing
+## 11. DOM Sink Map: Safe APIs vs. Raw HTML Parsing
 
-Một lượt review frontend nên tìm cả **DOM sinks** lẫn các lớp wrapper do ứng dụng tự viết.
+Frontend reviews should audit both **DOM sinks** and custom application wrappers around them.
 
-| API hoặc pattern | Parser/sink chính | Review |
+| API or Pattern | Primary Parser/Sink | Review Guidance |
 | --- | --- | --- |
-| `node.textContent = value` | Text node | Ưu tiên để hiển thị text chưa tin cậy. |
-| `document.createTextNode(value)` | Text node | Phù hợp cho content dạng text. |
-| `input.value = value` | Input control value | Không parse HTML; cần kiểm data contract và các bước dùng tiếp theo. |
-| `node.dataset.note = value` | `data-*` attribute | Không tự thành HTML source; review consumer của dataset sau đó. |
-| `node.setAttribute("title", value)` | Fixed text attribute | Không cần tự HTML-quote-escape khi dùng DOM API; tên attr phải cố định. |
-| `node.href = value` | URL parser/navigation | Kiểm scheme, origin, path và policy. |
-| `node.setAttribute("onclick", value)` | Event-handler code | Không dùng input chưa tin cậy. |
-| `node.innerHTML = value` | HTML fragment parser | Tránh nếu chỉ cần text; sanitizer/trusted policy nếu cần rich HTML. |
-| `node.outerHTML = value` | HTML parser + DOM replacement | Rủi ro như raw HTML insertion. |
-| `node.insertAdjacentHTML(..., value)` | HTML fragment parser | Cần policy HTML tương ứng. |
-| `new DOMParser().parseFromString(value,"text/html")` | HTML parser | Kết quả parse cần xử lý an toàn; không tự biến untrusted markup thành trusted. |
-| `document.write(value)` | HTML document parser | Tránh untrusted input. |
-| `iframe.srcdoc = value` | Embedded HTML document | Cần chính sách document/sandbox nghiêm ngặt; không dùng user text trực tiếp. |
-| `eval(value)` / `new Function(value)` | JavaScript parser/runtime | Không thực thi dữ liệu chưa tin cậy. |
-| `setTimeout(value, ms)` với string | JavaScript execution trong môi trường hỗ trợ | Truyền callback function cố định thay vì source string. |
-| `node.style.cssText = value` | CSS parser | Không nhận stylesheet/declarations tùy ý. |
-| `node.style.color = approvedValue` | CSS property setter | Chỉ cho values đã validate; giảm bề mặt so với cssText. |
+| `node.textContent = value` | Text node | Preferred for displaying untrusted text. |
+| `document.createTextNode(value)` | Text node | Suitable for text content. |
+| `input.value = value` | Input control value | Does not parse HTML; verify data contract and downstream use. |
+| `node.dataset.note = value` | `data-*` attribute | Does not become HTML source itself; review dataset consumers later. |
+| `node.setAttribute("title", value)` | Fixed text attribute | No manual HTML quote escaping needed via DOM API; keep attr name fixed. |
+| `node.href = value` | URL parser/navigation | Check scheme, origin, path, and policy. |
+| `node.setAttribute("onclick", value)` | Event-handler code | Never pass untrusted input. |
+| `node.innerHTML = value` | HTML fragment parser | Avoid when text suffices; sanitizer/trusted policy for rich HTML. |
+| `node.outerHTML = value` | HTML parser + DOM replacement | Same risks as raw HTML insertion. |
+| `node.insertAdjacentHTML(..., value)` | HTML fragment parser | Requires matching HTML policy. |
+| `new DOMParser().parseFromString(value,"text/html")` | HTML parser | Handle parsed result safely; never auto-trust untrusted markup. |
+| `document.write(value)` | HTML document parser | Avoid untrusted input. |
+| `iframe.srcdoc = value` | Embedded HTML document | Strict document/sandbox policy; never direct user text. |
+| `eval(value)` / `new Function(value)` | JavaScript parser/runtime | Never execute untrusted data. |
+| `setTimeout(value, ms)` with string | JS execution in supporting environments | Pass a fixed callback function instead of source string. |
+| `node.style.cssText = value` | CSS parser | Reject arbitrary stylesheets/declarations. |
+| `node.style.color = approvedValue` | CSS property setter | Allow validated values only; smaller surface than `cssText`. |
 
-### 11.1. Wrapper an toàn có thể trở thành không an toàn
+### 11.1. Safe-Looking Wrappers Can Hide Unsafe Sinks
 
 ~~~javascript
 function showStatus(value) {
   document.getElementById("status").innerHTML = value;
 }
 
-// Call site trông vô hại:
+// Call site looks harmless:
 showStatus(apiResponse.message);
 ~~~
 
-Nếu reviewer chỉ tìm kiếm `innerHTML` tại controller, lỗi nằm sâu trong `showStatus`. Cần **truy vết interprocedural data flow**, kể cả helper như `renderMessage`, `renderMarkdown` hoặc `setTooltip`.
+If a reviewer only searches controllers for `innerHTML`, the bug hides inside `showStatus`. Perform **interprocedural data-flow tracing**, including helpers like `renderMessage`, `renderMarkdown`, or `setTooltip`.
 
-### 11.2. Sink an toàn khi gọi lần đầu có thể bị làm mất tác dụng sau đó
+### 11.2. A Safe First Sink Can Be Undone Downstream
 
 ~~~javascript
 const el = document.createElement("div");
-el.textContent = userText; // Đúng ở bước này.
+el.textContent = userText; // Safe at this step.
 
 const serialized = el.innerHTML;
 anotherElement.innerHTML = serialized;
 ~~~
 
-Ở ví dụ, `serialized` là HTML-escaped representation của text được trình duyệt tạo từ element, nhưng **thiết kế hai lần parse/serialize không cần thiết và dễ tạo nhầm lẫn khi thay đổi code**. Không khuyến nghị dùng cơ chế này làm **HTML sanitizer**. Truy vết toàn bộ vòng đời thay vì gắn nhãn “đã escape” cho một biến.
+Here `serialized` is the HTML-escaped text emitted by the browser from the element, yet **this double parse/serialize design is unnecessary and fragile during future edits**. Never use this pattern as an **HTML sanitizer**. Trace the full lifecycle rather than stamping a variable "escaped."
 
-### 11.3. Các API xử lý HTML khác cần review
+### 11.3. Other HTML-Parsing APIs to Audit
 
-Không bỏ qua HTML parsing trong **template compilation**, server-side hydration, markdown-to-HTML, dynamic component/render function, tooltip/popper libraries, WYSIWYG editors hoặc third-party widgets. Dù không thấy literal `innerHTML`, một wrapper vẫn có thể gọi parser dưới lớp thư viện.
+Do not overlook HTML parsing in **template compilation**, server-side hydration, markdown-to-HTML, dynamic component/render functions, tooltip/popper libraries, WYSIWYG editors, or third-party widgets. Even without literal `innerHTML`, wrappers often invoke parsers beneath library layers.
 
-## 12. React: JSX text interpolation và dangerouslySetInnerHTML
+## 12. React: JSX Text Interpolation and `dangerouslySetInnerHTML`
 
-React thường giúp giữ dữ liệu nằm trong **text/attribute values** khi sử dụng JSX interpolation đúng cách, nhưng không phải mọi props hoặc escape hatches đều an toàn trong mọi ngữ cảnh.
+React normally keeps data inside **text/attribute values** when JSX interpolation is used properly, yet not all props or escape hatches are safe in every context.
 
-### 12.1. Ví dụ hiển thị text
+### 12.1. Text Display Example
 
 ~~~jsx
 function ProfileName({ profile }) {
@@ -512,22 +512,22 @@ function ProfileName({ profile }) {
 }
 ~~~
 
-Với một string value, React tạo text thay vì xem nó như HTML source. Đây thường là cách đúng để hiển thị dữ liệu từ API.
+With a string value, React creates text rather than treating it as HTML source. This is usually the right way to render API data.
 
-### 12.2. Escape hatch cần review
+### 12.2. Escape Hatches Requiring Review
 
 ~~~jsx
 function Comment({ comment }) {
-  // KHÔNG NÊN khi comment.html đến từ user chưa được sanitize.
+  // AVOID when comment.html comes from unsanitized user data.
   return (
     <div dangerouslySetInnerHTML={{ __html: comment.html }} />
   );
 }
 ~~~
 
-Tên `dangerouslySetInnerHTML` đã thể hiện đây là **HTML insertion sink**. Nếu sản phẩm thật sự cần rich text, phải dùng sanitizer đã được duyệt theo allowlist và có policy rõ; không đơn giản tin rằng `comment.html` là HTML-safe vì đã qua JSON API.
+The name `dangerouslySetInnerHTML` signals an **HTML insertion sink**. If the product truly needs rich text, apply an approved allowlist sanitizer with a clear policy; never assume `comment.html` is HTML-safe simply because it arrived via a JSON API.
 
-### 12.3. URL props vẫn cần policy
+### 12.3. URL Props Still Require Policy
 
 ~~~jsx
 function ProfileLink({ profile }) {
@@ -536,20 +536,20 @@ function ProfileLink({ profile }) {
 }
 ~~~
 
-Framework có thể xử lý cú pháp DOM property/attribute, nhưng **URL scheme/origin** vẫn là chính sách của ứng dụng. Không đặt `href` từ arbitrary input khi chưa xác minh giá trị có được phép.
+The framework handles DOM property/attribute syntax, yet **URL scheme/origin** remains application policy. Never assign `href` from arbitrary input without verifying permission.
 
-### 12.4. JSX không phải SQL query builder
+### 12.4. JSX Is Not a SQL Query Builder
 
-React escaping chỉ áp cho render DOM/HTML theo ngữ cảnh. Nếu dữ liệu của một input được gửi đến backend và backend nối vào SQL, **React không thể sửa SQL injection ở server**. Review theo các interpreter boundaries độc lập.
+React escaping applies only to DOM/HTML rendering in context. If input data is sent to the backend and concatenated into SQL, **React cannot prevent server SQL injection**. Review each interpreter boundary independently.
 
-### 12.5. Spread props trên privileged element
+### 12.5. Spread Props on Privileged Elements
 
 ~~~jsx
-// Cần review nếu props đến từ client/config chưa tin cậy:
+// Needs review if props come from untrusted client/config:
 <button {...untrustedProps}>Xác nhận</button>
 ~~~
 
-Dù React có nhiều giới hạn với event handlers và encoding ở runtime hiện đại, không nên cho dữ liệu chưa tin tự chọn **property names, navigation targets, component behavior hoặc privileged callbacks**. Chọn từng prop được phép:
+Even with modern React's constraints on event handlers and encoding, never let untrusted data choose **property names, navigation targets, component behavior, or privileged callbacks**. Pass permitted props explicitly:
 
 ~~~jsx
 <button title={validatedTitle} disabled={isDisabledByServerPolicy}>
@@ -557,54 +557,54 @@ Dù React có nhiều giới hạn với event handlers và encoding ở runtime
 </button>
 ~~~
 
-## 13. Vue, Angular và template bindings
+## 13. Vue, Angular, and Template Bindings
 
-### 13.1. Vue: interpolation thường an toàn hơn v-html
+### 13.1. Vue: Interpolation Is Normally Safer Than `v-html`
 
 ~~~html
-<!-- Vue template: interpolation dùng text escaping -->
+<!-- Vue template: interpolation uses text escaping -->
 <p>{{ profile.displayName }}</p>
 
-<!-- KHÔNG NÊN với HTML chưa tin cậy -->
+<!-- AVOID with untrusted HTML -->
 <div v-html="comment.content"></div>
 ~~~
 
-`v-html` đưa giá trị vào HTML rendering path; việc giá trị đến từ một API hoặc database không chứng minh nó đã được sanitize. Nếu cần HTML, sử dụng sanitizer theo policy trước khi truyền vào sink này.
+`v-html` passes the value into HTML rendering; arriving from an API or database does not prove it was sanitized. If HTML is needed, run a policy-backed sanitizer before this sink.
 
-### 13.2. Vue URL/style bindings cần review ngữ nghĩa
+### 13.2. Vue URL/Style Bindings Need Semantic Review
 
 ~~~html
 <a :href="approvedProfileUrl">Xem hồ sơ</a>
 <div :style="{ color: approvedColor }">Nội dung</div>
 ~~~
 
-Bindings giúp tránh việc nối HTML source bằng tay, nhưng `approvedProfileUrl` phải được tạo từ URL policy và `approvedColor` từ allowlist/validator. Không để client gửi arbitrary style object với các keys và values chưa kiểm.
+Bindings avoid manual HTML string concatenation, yet `approvedProfileUrl` must pass URL policy and `approvedColor` must pass an allowlist/validator. Never let clients pass arbitrary style objects with unchecked keys and values.
 
-### 13.3. Angular: interpolation và bypass APIs
+### 13.3. Angular: Interpolation and Bypass APIs
 
 ~~~html
-<!-- Angular interpolation text -->
+<!-- Angular text interpolation -->
 <p>{{ profile.displayName }}</p>
 
-<!-- Kết quả của [innerHTML] thuộc HTML insertion context. -->
+<!-- [innerHTML] enters HTML insertion context. -->
 <div [innerHTML]="trustedRichHtml"></div>
 ~~~
 
-Angular có cơ chế sanitization theo các **security contexts** nhất định. Nhưng reviewer vẫn phải xác minh **context thực sự của binding, data source, framework version và các bypass APIs**. Những API kiểu `bypassSecurityTrustHtml`/`bypassSecurityTrustUrl` (nếu được sử dụng) có ý nghĩa **trao quyền tin tưởng** cho value và không được gọi trên input chưa được kiểm soát chỉ để loại bỏ warning.
+Angular applies sanitization across defined **security contexts**. Still, reviewers must verify **the binding's actual context, data source, framework version, and any bypass APIs**. Methods like `bypassSecurityTrustHtml`/`bypassSecurityTrustUrl` **grant trust** to a value and must never be called on unchecked input just to suppress warnings.
 
-### 13.4. Template compilation và dynamic expressions
+### 13.4. Template Compilation and Dynamic Expressions
 
-Nếu một ứng dụng cho user chỉnh sửa **template source** rồi compile thành Vue/Angular template có behavior, đây không còn là escaped text interpolation thông thường. Nó là một **template/code compilation trust boundary**; cần tách quyền xây template khỏi quyền nhập dữ liệu, tránh runtime compilation từ nguồn thấp tin cậy.
+If an app lets users edit **template source** and compiles it into a live Vue/Angular template, this is no longer ordinary escaped text interpolation. It is a **template/code compilation trust boundary**; separate template authoring privileges from data entry and avoid runtime compilation from low-trust sources.
 
-### 13.5. Không suy diễn từ tên framework
+### 13.5. Do Not Infer Safety from Framework Names
 
-Không phải cứ dùng React, Vue hoặc Angular là mọi sink đều an toàn; những chức năng **raw HTML, dynamic URL, SVG, style, iframe, script embedding và third-party widgets** vẫn cần review. Cần kiểm runtime/version có thật, thay vì dựa trên tên công nghệ.
+Using React, Vue, or Angular does not make every sink safe; **raw HTML, dynamic URLs, SVG, styles, iframes, script embedding, and third-party widgets** still need review. Verify actual runtimes and versions rather than trusting technology names.
 
-## 14. Server-side template engines: autoescape và raw blocks
+## 14. Server-Side Template Engines: Autoescape and Raw Blocks
 
-Server-rendered HTML có thể dùng Jinja2, Django Templates, Handlebars, EJS, Twig hoặc engine khác. Chúng không giống nhau về cú pháp, escape defaults, helper behavior và khả năng cho phép raw HTML.
+Server-rendered HTML may use Jinja2, Django Templates, Handlebars, EJS, Twig, or other engines. They differ in syntax, default escaping, helper behavior, and raw HTML opt-ins.
 
-### 14.1. Jinja2: autoescape cho HTML templates
+### 14.1. Jinja2: Autoescape for HTML Templates
 
 ~~~python
 from jinja2 import Environment, select_autoescape
@@ -616,78 +616,78 @@ template = env.from_string("<p>{{ display_name }}</p>")
 html = template.render(display_name=user_supplied_name)
 ~~~
 
-Đoạn code minh họa **HTML text interpolation** với autoescaping được cấu hình. Nếu application dùng filter hoặc marker như `safe` để bypass escaping, phải review **ai quyết định nội dung “safe” và nó đã được sanitize theo policy nào**.
+This illustrates **HTML text interpolation** with autoescaping configured. If the app uses filters or markers like `safe` to bypass escaping, review **who decides content is "safe" and which sanitizer policy verified it**.
 
-### 14.2. Jinja2 không thay sanitizer rich HTML
+### 14.2. Jinja2 Does Not Replace a Rich HTML Sanitizer
 
 ~~~html
-<!-- Cần review nếu rich_html chưa thực sự trusted. -->
+<!-- Needs review if rich_html is not genuinely trusted. -->
 <div>{{ rich_html | safe }}</div>
 ~~~
 
-`safe` không phân tích để xóa event handlers hoặc unsafe URLs; nó **đánh dấu** một giá trị được phép đưa vào HTML source mà không escape. Đừng dùng chỉ vì người dùng muốn giữ định dạng.
+`safe` does not inspect HTML to strip event handlers or unsafe URLs; it **marks** a value as allowed into HTML source unescaped. Never use it merely to preserve user formatting.
 
-### 14.3. Handlebars: triple braces
+### 14.3. Handlebars: Triple Braces
 
 ~~~handlebars
 <p>{{displayName}}</p>
 
-{{!-- Cần kiểm nguồn/sanitizer khi render raw HTML --}}
+{{!-- Audit source/sanitizer when rendering raw HTML --}}
 <div>{{{commentHtml}}}</div>
 ~~~
 
-Với Handlebars, dạng triple-stash thường là escape hatch cho raw HTML. Một hệ thống custom helpers hoặc `SafeString` có thể thay đổi behavior; cần audit cả helpers.
+In Handlebars, triple-stash syntax is the raw HTML escape hatch. Custom helpers or `SafeString` can also alter escaping behavior; audit all helpers.
 
-### 14.4. EJS và tùy chọn escape
+### 14.4. EJS and Escape Options
 
 ~~~ejs
 <p><%= displayName %></p>
 
-<!-- Raw output: không dùng với untrusted HTML -->
+<!-- Raw output: never use with untrusted HTML -->
 <div><%- commentHtml %></div>
 ~~~
 
-Trong EJS, các form output có escaping và unescaped output semantics khác nhau. Kiểm **cấu hình escape function** của engine/ứng dụng và template context; không copy cú pháp giữa các engines vì nghĩ chúng tương đương.
+In EJS, output tags have distinct escaped vs. unescaped semantics. Check the engine/app's **escape function configuration** and template context; never copy syntax across engines assuming equivalence.
 
-### 14.5. Template autoescape không xử lý mọi ngữ cảnh
+### 14.5. Template Autoescape Does Not Cover Every Context
 
-Một template engine có HTML escaping tốt ở **text node** chưa chắc biết rằng interpolation nằm trong **JavaScript string source**, **CSS source** hoặc **URL navigation**. Nếu bắt buộc nội suy vào những vùng đó, cần encoder/context API đúng; an toàn hơn là **tránh lồng ngôn ngữ**.
+A template engine with strong HTML escaping at **text nodes** may not know an interpolation sits inside **JavaScript string source**, **CSS source**, or **URL navigation**. If interpolating there is unavoidable, use the proper context encoder/API; even safer, **avoid nested languages**.
 
-## 15. Rich HTML: sanitization có chủ đích, không phải regex tự viết
+## 15. Rich HTML: Intentional Sanitization, Not Homegrown Regex
 
-Có những use cases thực sự cần giữ **một tập markup** do người dùng viết: bình luận có liên kết, mô tả bài viết, nội dung WYSIWYG. Đưa toàn bộ thành text có thể không đáp ứng yêu cầu. Khi đó cần **HTML sanitizer** chuyên dụng.
+Some use cases genuinely need to preserve a **subset of user-authored markup**: comments with links, article descriptions, WYSIWYG content. Turning everything into plain text breaks product needs. Use a dedicated **HTML sanitizer**.
 
-### 15.1. Khác biệt encoding và sanitization
+### 15.1. Difference Between Encoding and Sanitization
 
-Giả sử input có:
+Suppose input contains:
 
 ~~~html
 <b>Xin chào</b>
 ~~~
 
-- Nếu dùng **output encoding**, browser hiển thị chính những ký tự `<b>Xin chào</b>`, **không có chữ in đậm**.
-- Nếu dùng **HTML sanitizer** với policy cho phép `b`, browser có thể hiển thị chữ in đậm.
-- Nếu đưa raw HTML thẳng vào parser mà không có policy, input có thể chứa nhiều cấu trúc, attributes hoặc URL không mong muốn.
+- With **output encoding**, the browser renders the literal text `<b>Xin chào</b>`, **not bold text**.
+- With **HTML sanitization** under a policy allowing `b`, the browser renders bold text.
+- Passing raw HTML straight to the parser with no policy lets arbitrary structures, attributes, or URLs enter.
 
-### 15.2. Ví dụ policy hạn chế
+### 15.2. Example Restricted Policy
 
-Cho một ứng dụng comment:
+For a commenting feature:
 
 ~~~text
 Allowed tags: p, br, strong, em, ul, ol, li, a
-Allowed attributes: href trên a; không onclick, style, srcdoc
-URL schemes: https:, mailto: nếu nghiệp vụ thực sự cần
-Allowed link targets: theo sản phẩm; rel bảo vệ external links
+Allowed attributes: href on a; no onclick, style, srcdoc
+URL schemes: https:, mailto: only if genuinely needed
+Allowed link targets: per product; rel protects external links
 No script, iframe, form, svg, math, custom elements
-No untrusted styles hoặc CSS resources
-Max input length và sanitizer output length
+No untrusted styles or CSS resources
+Max input length and sanitizer output length
 ~~~
 
-Đây chỉ là **ví dụ policy**, không phải tập tags/attributes phù hợp mọi ứng dụng. Nếu cần ảnh, videos, embeds hoặc tables, phải mở rộng theo feature và threat model cụ thể.
+This is an **example policy**, not suitable for every application. If images, videos, embeds, or tables are needed, expand carefully per feature and threat model.
 
-### 15.3. Dùng sanitizer duy trì tốt
+### 15.3. Use a Well-Maintained Sanitizer
 
-Trong môi trường phù hợp, một thư viện như DOMPurify có thể xử lý HTML với policy cấu hình. Ví dụ minh họa:
+In matching environments, a library like DOMPurify processes HTML per configured policy. Illustrative example:
 
 ~~~javascript
 import DOMPurify from "dompurify";
@@ -700,78 +700,78 @@ function sanitizeCommentHtml(untrustedHtml) {
 }
 ~~~
 
-**Lưu ý quan trọng:** Đây là minh họa hướng thiết kế, không chứng minh cấu hình production đã chặn mọi URL scheme/edge case. Phải kiểm **library version, môi trường DOM, URI policy, sanitizer hooks và end-to-end output sink**. Với server-side DOM sanitization, chọn DOM implementation được duy trì, cập nhật thường xuyên và test trên phiên bản đang deploy.
+**Important note:** This illustrates design direction, not proof that a production config blocks every URL scheme or edge case. Verify **library version, DOM environment, URI policy, sanitizer hooks, and end-to-end output sink**. For server-side DOM sanitization, pick a maintained, regularly updated DOM implementation and test on your deployed version.
 
-### 15.4. Không tự sanitize bằng blacklist regex
+### 15.4. Never Sanitize with Blacklist Regexes
 
 ~~~javascript
-// KHÔNG AN TOÀN: không phải HTML sanitizer.
+// UNSAFE: not an HTML sanitizer.
 function removeScripts(html) {
   return html.replace(/<script.*?>.*?<\/script>/gi, "");
 }
 ~~~
 
-HTML parser có nhiều syntactic constructs, encodings, malformed markup và behavioral attributes. Chặn một tag bằng regex **không định nghĩa một policy markup an toàn**.
+HTML parsers handle numerous syntactic constructs, encodings, malformed markup, and behavioral attributes. Blocking one tag with regex **does not define a safe markup policy**.
 
-### 15.5. Sanitization trước khi chèn vào HTML, không sau
+### 15.5. Sanitize Before Inserting into HTML, Never After
 
-Nếu đã chèn raw HTML vào live DOM, các effects như resource load hoặc event-handling có thể đã xảy ra. Sanitize **trước** khi đưa vào HTML parsing sink, hoặc render thành text nếu không cần markup.
+Once raw HTML enters the live DOM, side effects like resource loads or event execution may already trigger. Sanitize **before** passing to an HTML parsing sink, or render as text if markup is unneeded.
 
-### 15.6. Sanitized HTML không phải trusted mọi nơi
+### 15.6. Sanitized HTML Is Not Trusted Everywhere
 
-Một chuỗi đã được sanitize để render như HTML fragment **không tự an toàn** khi nhúng vào JavaScript source, CSS value, SQL query hoặc HTTP header. Nếu chuyển sang sink khác, review lại từ đầu.
+A string sanitized for rendering as an HTML fragment **is not automatically safe** when embedded in JavaScript source, CSS values, SQL queries, or HTTP headers. When moving to another sink, review from scratch.
 
-### 15.7. Không sửa markup sau sanitizer theo cách mở lại nguy cơ
+### 15.7. Do Not Mutate Markup After Sanitization in Ways That Reopen Risk
 
-Nếu code sanitize HTML rồi **nối thêm raw attributes hoặc làm string replacements** sau đó, bạn có thể làm mất những bất biến sanitizer vừa bảo vệ. Xem sanitizer output là artifact có policy rõ; hạn chế post-processing và test tất cả transformations.
+If code sanitizes HTML and then **concatenates raw attributes or runs string replacements**, it can violate the invariants the sanitizer just established. Treat sanitizer output as a policy-bound artifact; minimize post-processing and test all transforms.
 
-## 16. SVG, MathML và nội dung HTML phức hợp
+## 16. SVG, MathML, and Complex HTML Content
 
-HTML parser và browser hỗ trợ các **namespaces**/ngữ cảnh như SVG, MathML, templates và foreign content. Một số elements/attributes có khả năng navigation, resource loading hoặc code execution tùy browser/runtime.
+HTML parsers and browsers support **namespaces**/contexts such as SVG, MathML, templates, and foreign content. Certain elements/attributes allow navigation, resource loading, or script execution depending on browser/runtime.
 
-### 16.1. Không coi SVG là “chỉ hình ảnh”
+### 16.1. Do Not Treat SVG as "Just an Image"
 
-Một file SVG có thể được dùng như image resource trong `<img>`, embedded document qua `iframe`/`object` hoặc inline SVG trong DOM; **behavior không giống nhau ở mọi cách embed**. Vì vậy không thể nói “SVG luôn chạy script” hay “SVG luôn vô hại”. Cần quyết định **media type, serving headers, sanitization và embedding context**.
+An SVG file can serve as an image resource in `<img>`, an embedded document via `iframe`/`object`, or inline SVG in the DOM; **behavior differs across embedding methods**. Thus you cannot say "SVG always runs scripts" or "SVG is always harmless." Define **media type, serving headers, sanitization, and embedding context**.
 
-### 16.2. Untrusted SVG markup là một HTML/XML-related sink
+### 16.2. Untrusted SVG Markup Is an HTML/XML-Related Sink
 
 ~~~javascript
-// KHÔNG NÊN nếu svgMarkup từ user chưa được kiểm.
+// AVOID if user-supplied svgMarkup has not been vetted.
 container.innerHTML = svgMarkup;
 ~~~
 
-Nếu nghiệp vụ chỉ cần icon đã phê duyệt, dùng **asset IDs hoặc static components** thay vì nhận SVG XML markup tùy ý.
+If business logic only needs approved icons, use **asset IDs or static components** rather than accepting arbitrary SVG XML markup.
 
-### 16.3. MathML/foreignObject có thể mở thêm ngữ cảnh
+### 16.3. MathML/`foreignObject` Can Open Extra Contexts
 
-Một sanitizer cho phép SVG/MathML hoặc `foreignObject` cần hiểu các quy tắc namespacing, URL attributes và HTML nesting. Nếu ứng dụng comment chỉ cần `b`/`i`/`a`, **không bật hỗ trợ SVG/MathML** để tăng linh hoạt không cần thiết.
+A sanitizer allowing SVG/MathML or `foreignObject` must handle namespacing, URL attributes, and HTML nesting rules. If a comment box only needs `b`/`i`/`a`, **do not enable SVG/MathML support** for unnecessary flexibility.
 
-## 17. iframe, srcdoc và embedded documents
+## 17. `iframe`, `srcdoc`, and Embedded Documents
 
-Một `iframe` là môi trường tải hoặc nhúng **một tài liệu khác**. Nếu client được điều khiển `src` hay `srcdoc`, vấn đề không chỉ là text encoding.
+An `iframe` loads or embeds **a separate document**. When clients control `src` or `srcdoc`, the issue goes beyond text encoding.
 
-### 17.1. srcdoc là HTML document sink
+### 17.1. `srcdoc` Is an HTML Document Sink
 
 ~~~javascript
-// KHÔNG NÊN: srcdoc sẽ được xem là HTML source.
+// AVOID: srcdoc is treated as HTML source.
 iframe.srcdoc = userContent;
 ~~~
 
-Một iframe có thể bị sandbox theo các quyền cho phép, nhưng sandbox config, origin và permissions phải đúng; **không tự lấy srcdoc do người dùng gửi như một nội dung an toàn**.
+An iframe can be sandboxed with explicit permissions, yet sandbox config, origin, and permissions must be accurate; **never treat user-submitted `srcdoc` as safe content by default**.
 
-### 17.2. External iframe src cần allowlist
+### 17.2. External `iframe.src` Needs an Allowlist
 
-`iframe.src` từ URL do user chọn có thể hiển thị nội dung không đáng tin, gây phishing/clickjacking hoặc tương tác ngoài ý định; kiểm origin và sandbox/allow attributes theo use case. Không mở `allow-scripts`, `allow-same-origin` hoặc các permissions khác mà chưa hiểu tổ hợp và hệ quả.
+An `iframe.src` pointing to a user-chosen URL can display untrusted content, enabling phishing, clickjacking, or unintended interactions; verify origin and `sandbox`/`allow` attributes per use case. Never grant `allow-scripts`, `allow-same-origin`, or other permissions without understanding their combinations and consequences.
 
-### 17.3. Tránh tự tạo template/source từ user
+### 17.3. Avoid Building Templates/Source from Users
 
-Nếu cần preview HTML do user viết, sử dụng một hệ thống **preview cô lập**, CSP/sandbox policy và quyền tối thiểu. Với trang chính có dữ liệu nhạy cảm, ưu tiên render sanitized rich HTML ở một container theo policy, hoặc tách site/origin xử lý nội dung không tin.
+If previewing user-authored HTML is required, use an **isolated preview system**, CSP/sandbox policies, and least privilege. On main pages holding sensitive data, prefer rendering sanitized rich HTML inside a policy-governed container or isolating untrusted content on a separate site/origin.
 
-## 18. Nested contexts: một giá trị có thể đi qua nhiều parser
+## 18. Nested Contexts: One Value Can Cross Multiple Parsers
 
-Một lỗi review phổ biến là áp **đúng một bước encoding nhưng sai lớp parser**.
+A common review finding is applying **one accurate encoding step for the wrong parser layer**.
 
-Ví dụ HTML source chứa JavaScript source, rồi JavaScript tạo HTML:
+Example of HTML source holding JavaScript source, where JavaScript then creates HTML:
 
 ~~~text
 HTTP text
@@ -789,110 +789,110 @@ JavaScript runtime uses innerHTML
 HTML fragment parser again
 ~~~
 
-Dù dữ liệu được encode ở lớp HTML template, nó có thể bị decode rồi dùng ở `innerHTML` sau đó. **Mỗi lần chuyển sang một parser/sink mới phải xem xét lại trust boundary.**
+Even if data was encoded at the HTML template layer, it can be decoded and later fed into `innerHTML`. **Every time data crosses into a new parser/sink, re-evaluate the trust boundary.**
 
-### 18.1. Không tìm một hàm encode phù hợp tất cả
+### 18.1. Do Not Hunt for One Universal Encoder
 
 - HTML text: text escaping.
-- Quoted HTML attribute: attribute escaping hoặc DOM API.
-- JavaScript string: literal serialization đúng và bảo vệ HTML enclosing context nếu nằm trong script.
-- URL component: URL component encoding, cộng URL scheme/origin policy.
-- CSS property: typed/allowlisted value; tránh arbitrary CSS text.
-- SQL: parameters, không phải HTML escaping.
+- Quoted HTML attribute: attribute escaping or DOM API.
+- JavaScript string: proper literal serialization plus outer HTML protection if inside `<script>`.
+- URL component: URL component encoding plus URL scheme/origin policy.
+- CSS property: typed/allowlisted value; avoid arbitrary CSS text.
+- SQL: parameters, not HTML escaping.
 
-### 18.2. Encoding thường phải ở bước tạo output cuối
+### 18.2. Encoding Normally Belongs at Final Output Generation
 
-Nếu input được encode theo HTML khi lưu DB, rồi app đưa vào `textContent`, người dùng có thể nhìn thấy các entity strings không mong muốn. Nếu sau đó code gọi HTML decode để “sửa” hiển thị, nó có thể biến dữ liệu thành ký tự có nghĩa cú pháp ở một sink khác.
+If input is HTML-encoded when saved to the DB and later passed to `textContent`, users see unwanted entity strings. If code then HTML-decodes to "fix" display, it can expose syntactically active characters at another sink.
 
-### 18.3. Không encode một value ở sai ngữ cảnh trước rồi tưởng đã xong
+### 18.3. Do Not Encode in the Wrong Context First and Assume You Are Done
 
 ~~~javascript
 const htmlEncoded = "&lt;example&gt;";
 
-// Với textContent, chuỗi entity có thể được hiển thị nguyên văn.
+// With textContent, the entity string renders literally.
 node.textContent = htmlEncoded;
 ~~~
 
-**Không nên cố “fix” bằng cách chuyển sang `innerHTML`** để entity được decode. Giải pháp là giữ **source string nguyên nghĩa** và dùng `textContent`.
+**Do not "fix" this by switching to `innerHTML`** just to decode entities. Keep the **original literal source string** and use `textContent`.
 
-### 18.4. Một chuỗi HTML-safe vẫn có thể là URL-unsafe
+### 18.4. An HTML-Safe String Can Still Be URL-Unsafe
 
-`javascript:...` không cần dấu `<` để trở thành một URL cần chặn trong `href`. **HTML escaping và URL validation là hai lớp độc lập**.
+`javascript:...` needs no `<` to be a URL that must be blocked in `href`. **HTML escaping and URL validation are two independent layers.**
 
-## 19. Double encoding, Unicode và decode order
+## 19. Double Encoding, Unicode, and Decode Order
 
-### 19.1. Double encoding làm sai hiển thị và gây nhầm trust
+### 19.1. Double Encoding Corrupts Display and Confuses Trust
 
-Nếu text `<note>` được HTML-encode thành `&lt;note&gt;`, rồi lại HTML-encode, giao diện có thể hiển thị entity strings như `&amp;lt;note&amp;gt;`. Team có thể thêm một bước decode thủ công và vô tình mở lại parser boundary.
+If `<note>` is HTML-encoded to `&lt;note&gt;` and HTML-encoded again, the UI shows entity strings like `&amp;lt;note&amp;gt;`. Teams may add manual decoding and accidentally reopen a parser boundary.
 
-### 19.2. Encoding không phải cryptography hoặc canonicalization chung
+### 19.2. Encoding Is Not Cryptography or General Canonicalization
 
-URL percent encoding, HTML entities, JSON string escapes, CSS escapes và Unicode normalization **khác nhau về grammar**. Một chuỗi chứa percent signs/encoded bytes có thể đổi nghĩa sau một hoặc nhiều bước decode nếu các tầng không cùng hợp đồng.
+URL percent-encoding, HTML entities, JSON string escapes, CSS escapes, and Unicode normalization **follow different grammars**. A string holding percent signs/encoded bytes can change meaning after one or more decode steps if layers disagree on contracts.
 
-### 19.3. Decode đúng theo protocol, không lặp đến khi “sạch”
+### 19.3. Decode Strictly per Protocol, Never Loop Until "Clean"
 
-Ví dụ data nhập qua URL có thể đã được framework percent-decode một lần. Nếu code tiếp tục `decodeURIComponent` vô điều kiện, nó tạo một bước diễn giải khác. Sau đó lại HTML parse có thể khiến giá trị đổi ngữ cảnh. Review **chính xác ai đã decode ở tầng nào**.
+Data arriving via URL may already have been percent-decoded once by the framework. If code calls `decodeURIComponent` unconditionally again, it introduces another interpretation step. Subsequent HTML parsing can then shift context. Review **exactly who decoded at which layer**.
 
-### 19.4. Unicode và normalization
+### 19.4. Unicode and Normalization
 
-Một tên người dùng có combining characters, emoji hoặc ký tự tương tự hình dạng không tự là XSS, nhưng nó có thể ảnh hưởng validation/identifier policy. **Không nhầm Unicode normalization với output encoding**: NFC không biến một string thành HTML-safe, và output encoding không kiểm được hai tên account có confusable hay không.
+A username with combining characters, emoji, or visually similar characters is not XSS by itself, yet affects validation/identifier policy. **Never confuse Unicode normalization with output encoding**: NFC does not make a string HTML-safe, and output encoding does not check whether two account names are confusable.
 
-### 19.5. Encode theo sink, không phân loại string “an toàn vĩnh viễn”
+### 19.5. Encode per Sink, Never Stamp a String "Permanently Safe"
 
-Có thể sử dụng **typed wrappers** để ngăn trộn dữ liệu chưa tin với HTML-safe fragments, ví dụ hệ thống `SafeHtml` có thể chỉ được tạo qua sanitizer. Nhưng policy phải kiểm ai có quyền tạo wrapper, không cho user-controlled flag `isSafe=true` trở thành bằng chứng tin cậy.
+You can use **typed wrappers** to prevent mixing untrusted data with HTML-safe fragments—for instance, `SafeHtml` constructed exclusively by a sanitizer. Still, policy must control who can construct wrappers, never letting a user-supplied `isSafe=true` flag act as proof of trust.
 
-## 20. Stored XSS: một giá trị, nhiều consumers
+## 20. Stored XSS: One Value, Many Consumers
 
-Một ứng dụng có thể lưu `user.displayName` rồi sử dụng ở:
+An application may save `user.displayName` and consume it in:
 
-1. Trang profile hiển thị text;
-2. Email HTML welcome;
-3. PDF report được sinh từ HTML;
-4. Mobile app WebView;
-5. Admin dashboard log viewer;
-6. CSV export;
+1. Profile page text display;
+2. Welcome HTML emails;
+3. PDF reports generated from HTML;
+4. Mobile app WebViews;
+5. Admin dashboard log viewers;
+6. CSV exports;
 7. JavaScript bootstrap state;
-8. Search index hoặc notification template.
+8. Search indexes or notification templates.
 
-**Một lần escape ở consumer A không bảo vệ consumer B**. Consumer nào dùng HTML/parser source phải encode/sanitize theo **đúng sink của consumer đó**.
+**Escaping at consumer A does not protect consumer B.** Every consumer passing data into HTML or another parser must encode/sanitize for **its own exact sink**.
 
-### 20.1. Dữ liệu từ DB không là HTML trusted
+### 20.1. Data from the DB Is Not Trusted HTML
 
-Cột `display_name` có thể chứa dữ liệu do user nhập từ lâu, hoặc được import từ hệ thống khác. Database chỉ cung cấp persistence/integrity theo chính sách DB, không chứng nhận nội dung an toàn cho HTML.
+A `display_name` column can hold old user input or data imported from another system. Databases guarantee persistence/integrity per DB policy, not HTML safety.
 
-### 20.2. HTML email có context riêng
+### 20.2. HTML Emails Have Their Own Context
 
-Nếu tạo email HTML, template phải escape names/fields ở HTML text/attribute, validate link URLs, không chèn raw markup. Email clients có thể chặn active content nhưng **không nên phụ thuộc sự khác nhau giữa clients** để bỏ encoding.
+When generating HTML emails, templates must escape names/fields in HTML text/attributes, validate link URLs, and avoid raw markup. Email clients may block active content, yet **never rely on email client quirks** to skip encoding.
 
-### 20.3. HTML-to-PDF và WebView
+### 20.3. HTML-to-PDF and WebViews
 
-Một HTML fragment đi vào renderer PDF/headless browser hoặc WebView vẫn có khả năng tải resources hoặc tương tác với environment tùy cấu hình. Cần **HTML sanitization, network/filesystem restrictions, URL policy và sandboxing** cho conversion service, không coi output là “chỉ PDF nên không thể nguy hiểm”.
+An HTML fragment fed into a PDF/headless-browser renderer or WebView can still load resources or interact with the environment depending on configuration. Enforce **HTML sanitization, network/filesystem restrictions, URL policies, and sandboxing** on conversion services; never dismiss output as "just a PDF so it can't be dangerous."
 
-### 20.4. Dữ liệu được sanitize trước đây có thể cần tái đánh giá
+### 20.4. Previously Sanitized Data May Need Re-Evaluation
 
-Nếu policy của sanitizer, browser hoặc cách hiển thị thay đổi, một fragment stored HTML cũ có thể được tiêu thụ khác trước. Cần versioning/re-sanitization strategy khi chuyển CMS nội dung hoặc nâng cấp rich text renderer.
+When sanitizer policies, browsers, or rendering paths change, an old stored HTML fragment may be interpreted differently. Maintain a versioning/re-sanitization strategy when migrating CMS content or upgrading rich-text renderers.
 
-## 21. DOM XSS từ URL, storage và postMessage
+## 21. DOM XSS from URLs, Storage, and `postMessage`
 
-Không phải mọi XSS đều đi qua HTML được server render. **DOM-based XSS** xảy ra khi frontend đọc dữ liệu chưa tin, rồi đưa vào sink có khả năng diễn giải mã/markup.
+Not all XSS goes through server-rendered HTML. **DOM-based XSS** occurs when frontend JavaScript reads untrusted data and passes it into a sink capable of interpreting code or markup.
 
-### 21.1. location.search và location.hash
+### 21.1. `location.search` and `location.hash`
 
 ~~~javascript
 const params = new URLSearchParams(window.location.search);
 const searchTerm = params.get("q") ?? "";
 
-// Đúng: hiển thị như text.
+// Right: display as text.
 document.querySelector("#query-label").textContent = searchTerm;
 ~~~
 
-Đừng dùng `innerHTML = searchTerm` hay dựng template source từ `searchTerm`. `URLSearchParams` giúp parse query components; **nó không sanitize HTML**.
+Never assign `innerHTML = searchTerm` or build template source from `searchTerm`. `URLSearchParams` parses query components; **it does not sanitize HTML**.
 
-### 21.2. Storage là nguồn chưa tin
+### 21.2. Storage Is an Untrusted Source
 
-`localStorage`/`sessionStorage` có thể chứa dữ liệu do script, browser extension hoặc client trước đó ghi. Không tự đánh dấu trusted chỉ vì “được lưu trong browser của người dùng”. Một value từ storage đưa vào `innerHTML` vẫn cần review như dữ liệu ngoài.
+`localStorage`/`sessionStorage` can hold data written by earlier scripts, browser extensions, or client states. Never mark it trusted merely because it was "saved in the user's browser." Values flowing from storage into `innerHTML` still need full external-input review.
 
-### 21.3. postMessage
+### 21.3. `postMessage`
 
 ~~~javascript
 window.addEventListener("message", (event) => {
@@ -910,50 +910,50 @@ window.addEventListener("message", (event) => {
 });
 ~~~
 
-Ví dụ thể hiện **origin check + data shape + safe sink**, nhưng production còn phải xác định **source window, expected message type, nonce/session binding** nếu threat model yêu cầu; một origin đáng tin có thể gửi data đã nhận từ user. Không dùng `event.data.html` làm raw markup chỉ vì origin hợp lệ.
+This snippet illustrates **origin check + data shape + safe sink**, though production must also check **source window, expected message type, and nonce/session binding** if required by threat model; even a trusted origin may relay user-supplied data. Never treat `event.data.html` as raw markup solely because the origin matched.
 
-### 21.4. DOM clobbering và selector targets
+### 21.4. DOM Clobbering and Selector Targets
 
-Nếu ứng dụng cho phép user chèn HTML chứa IDs/names không được kiểm, một số DOM lookup hoặc global named properties có thể trỏ đến element ngoài dự kiến. **HTML sanitization policy** nên cân nhắc ID/name attributes, và application không nên dựa vào properties toàn cục được tạo từ DOM names để quyết định quyền/handlers.
+If an app lets users insert HTML with unchecked IDs/names, DOM lookups or global named properties can resolve to unintended elements. **HTML sanitization policies** should govern `id`/`name` attributes, and apps should avoid relying on global properties auto-created from DOM names for permissions or handlers.
 
-## 22. Các ngữ cảnh không nên cố giải quyết bằng output escaping
+## 22. Contexts Not to Solve via Output Escaping
 
-Một số vị trí cho phép input kiểm soát **syntax structure** thay vì data value. Cách an toàn hơn thường là **không cho input vào vị trí đó**.
+Certain slots give input control over **syntactic structure** rather than data values. The safer choice is **keeping input out of those slots entirely**.
 
-### 22.1. Tag name hoặc attribute name
+### 22.1. Tag Names or Attribute Names
 
 ~~~html
-<!-- Không cho user chọn HTML tag/attr syntax trực tiếp. -->
+<!-- Never let users pick HTML tag/attr syntax directly. -->
 <USER_TAG USER_ATTR="value"></USER_TAG>
 ~~~
 
-Các thành phần này quyết định HTML grammar. Dùng **allowlist component/tag/attribute names** và tạo DOM bằng API với tên cố định.
+These tokens define HTML grammar. Use an **allowlist of component/tag/attribute names** and build DOM nodes via APIs with fixed names.
 
-### 22.2. JavaScript code, property access và dynamic imports
+### 22.2. JavaScript Code, Property Access, and Dynamic Imports
 
-Không coi một function name hoặc module path lấy từ user là string data vô hại nếu app sử dụng nó để **gọi function/import module**. Dùng operation enum/dispatch table do code định nghĩa, không tự build source string.
+Never treat a user-supplied function name or module path as harmless string data if the app uses it to **invoke a function or import a module**. Use a code-defined operation enum/dispatch table instead of building source strings.
 
-### 22.3. CSS selectors và stylesheet source
+### 22.3. CSS Selectors and Stylesheet Source
 
-Nếu client chọn arbitrary CSS selector, nó có thể điều khiển những elements bị style hoặc thao tác. Với `querySelector`, strings được phân tích theo CSS selector grammar và có thể gây selector syntax errors hoặc selector scope ngoài ý định. Nếu nghiệp vụ chỉ cần element ID, dùng data lookup/`getElementById` với đúng policy thay vì tạo selector source.
+If clients choose arbitrary CSS selectors, they can control which elements get styled or queried. With `querySelector`, strings are parsed under CSS selector grammar and can trigger syntax errors or unintended selector scope. When business logic only needs an element ID, use data lookup/`getElementById` with policy checks instead of generating selector source.
 
-### 22.4. HTML comments
+### 22.4. HTML Comments
 
 ~~~html
 <!-- USER_VALUE -->
 ~~~
 
-Đừng coi comment là một vùng “không thực thi nên an toàn”. Một chuỗi có thể kết thúc comment, thay đổi cấu trúc tài liệu và tạo markup sau đó. Nếu phải chứa untrusted text, dùng text node ở DOM hoặc dữ liệu ngoài HTML source; không nội suy vào comment syntax.
+Never treat comments as "non-executing so safe." Strings can terminate the comment, alter document structure, and introduce markup afterward. When holding untrusted text, use a DOM text node or data outside HTML source; never interpolate into comment syntax.
 
-### 22.5. Script templates trong HTML
+### 22.5. Script Templates in HTML
 
-`<template>` và các thẻ `<script type="text/x-template">` tùy framework vẫn có thể bị parser/renderer khác tiêu thụ sau đó. Không coi “chưa chạy ngay” là bảo đảm an toàn khi một thư viện sau đó compile/render fragment thành live DOM.
+`<template>` and `<script type="text/x-template">` tags can still be consumed later by parsers/renderers depending on the framework. Never assume "not running immediately" guarantees safety when a library later compiles/renders the fragment into the live DOM.
 
-## 23. Output encoding khác template injection và code injection
+## 23. Output Encoding vs. Template Injection and Code Injection
 
-Một ứng dụng có thể an toàn trước **HTML XSS khi hiển thị string**, nhưng vẫn nguy hiểm nếu nó cho user quyết định **template source**.
+An application can be safe against **HTML XSS when displaying strings**, yet still vulnerable if it lets users dictate **template source**.
 
-### 23.1. Data interpolation trong trusted template
+### 23.1. Data Interpolation in a Trusted Template
 
 ~~~text
 Trusted template: "Xin chào {{ name }}"
@@ -961,9 +961,9 @@ Untrusted data:  name = "An"
 Result:          text "Xin chào An"
 ~~~
 
-Với template engine có escaping phù hợp, data chỉ là một value.
+With an autoescaping template engine, data remains a value.
 
-### 23.2. Untrusted template source
+### 23.2. Untrusted Template Source
 
 ~~~text
 Untrusted input: template_source
@@ -971,60 +971,60 @@ Application:     compile_template(template_source)
 Then:            render with privileged application context
 ~~~
 
-Đây là **server-side template injection (SSTI) / code interpretation boundary** nếu engine expose expressions, objects hoặc functions có năng lực. Output encoding thành HTML **sau khi template đã chạy** không chặn side effects xảy ra trong quá trình render.
+This is a **server-side template injection (SSTI) / code interpretation boundary** if the engine exposes capable expressions, objects, or functions. HTML output encoding **after the template runs** does not stop side effects triggered during rendering.
 
-### 23.3. Defense đúng ngữ cảnh
+### 23.3. Context-Accurate Defenses
 
-- Template definitions chỉ từ developer/admin đã có quyền tạo template.
-- Nếu người dùng cần chỉnh nội dung, dùng **limited placeholder DSL** hoặc editor data-only.
-- Không expose service objects/secrets vào untrusted template context.
-- Giới hạn compute/network/file capabilities và sandbox/isolation nếu một engine cho phép user templates thật sự.
-- Sau khi render, vẫn encode/sanitize đúng output sink.
+- Template definitions come exclusively from authorized developers/admins.
+- If users must customize content, use a **limited placeholder DSL** or data-only editor.
+- Never expose service objects or secrets to untrusted template contexts.
+- Restrict compute/network/file capabilities and enforce sandboxing/isolation if an engine genuinely permits user templates.
+- After rendering, still encode/sanitize for the final output sink.
 
-**Injection prevention là chuỗi nhiều ranh giới interpreter**, không phải một lần HTML escaping ở cuối pipeline.
+**Injection prevention is a chain of interpreter boundaries**, not a single HTML escape at the end of the pipeline.
 
-## 24. Content Security Policy (CSP): giảm tác động nhưng không thay sửa sink
+## 24. Content Security Policy (CSP): Mitigating Impact, Not Fixing Sinks
 
-**CSP** là chính sách do server gửi cho browser để giới hạn các nguồn script/style/frame/resource và một số hành vi thực thi. Nó có thể giảm mức độ nghiêm trọng của nhiều kiểu XSS khi được triển khai chặt chẽ.
+**CSP** is a server-sent browser policy restricting script/style/frame/resource origins and certain execution behaviors. Strictly deployed, it reduces the severity of many XSS bugs.
 
-### 24.1. Ví dụ chính sách có nonce (minh họa)
+### 24.1. Example Nonce Policy (Illustrative)
 
 ~~~http
 Content-Security-Policy: default-src 'self'; script-src 'self' 'nonce-EXAMPLE_PER_RESPONSE_NONCE'; object-src 'none'; base-uri 'self'
 ~~~
 
-**Nonce ở đây chỉ là placeholder.** Trong ứng dụng thật nonce cần sinh ngẫu nhiên, đủ mạnh, **mới cho từng response** và được đặt đúng vào các script elements được server tin tưởng. Đừng dùng literal nonce trong production; kiểm interaction với caching, framework và inline scripts.
+**The nonce here is a placeholder only.** In real applications, nonces must be strong, randomly generated **fresh per response**, and placed only on server-trusted script elements. Never hardcode a literal nonce in production; verify interactions with caching, frameworks, and inline scripts.
 
-### 24.2. Không dùng unsafe-inline để “sửa” lỗi framework
+### 24.2. Never Add `unsafe-inline` to "Fix" Framework Errors
 
-Nếu CSP chặn một inline handler do ứng dụng tạo, đừng vội thêm `'unsafe-inline'` để hết lỗi. Nên thay bằng `addEventListener` hoặc script external/nonce phù hợp, giảm các code sinks và làm rõ quyền thực thi.
+If CSP blocks an app-created inline handler, do not rush to add `'unsafe-inline'`. Switch to `addEventListener` or external/nonced scripts, reducing code sinks and clarifying execution privileges.
 
-### 24.3. CSP không là sanitizer
+### 24.3. CSP Is Not a Sanitizer
 
-Một HTML fragment có thể chứa navigation links, forms, resource loads hoặc markup gây phishing mà CSP không nhất thiết chặn hết. CSP không xác định **actor authorization**, không sửa stored HTML và không thay context-aware output encoding.
+An HTML fragment can still contain navigation links, forms, resource loads, or phishing markup that CSP does not completely block. CSP does not enforce **actor authorization**, fix stored HTML, or replace context-aware output encoding.
 
-### 24.4. CSP cần test ở browser thật
+### 24.4. Test CSP in Real Browsers
 
-Sự tương thích của directives, nonces, hashes và các browser versions có thể khác nhau. Tổ chức nên dùng **Report-Only** khi triển khai để quan sát, sau đó enforce và theo dõi violation reports (có redaction/privacy controls). Không giả định Report-Only là đang chặn được scripts.
+Support for directives, nonces, and hashes varies across browser versions. Roll out using **Report-Only** to observe behavior, then enforce and monitor violation reports (with redaction/privacy controls). Never assume Report-Only actively blocks scripts.
 
-## 25. Trusted Types: đặt rào chắn cho HTML/script injection sinks
+## 25. Trusted Types: Guardrails for HTML/Script Injection Sinks
 
-**Trusted Types** là cơ chế có trong một số browsers giúp yêu cầu các **giá trị đã qua policy đáng tin** khi ứng dụng gán vào những DOM injection sinks được bảo vệ. Cơ chế này giúp review tập trung tại nơi tạo giá trị tin cậy.
+**Trusted Types** is a browser mechanism requiring **policy-produced typed values** when assigning to governed DOM injection sinks. It centralizes security review at policy creation sites.
 
-### 25.1. Rào chắn cho innerHTML
+### 25.1. Guardrails for `innerHTML`
 
-Trong browsers có hỗ trợ và với CSP tương ứng, `require-trusted-types-for 'script'` có thể giúp chặn việc gán plain string vào một số sinks nguy hiểm.
+In supporting browsers with matching CSP, `require-trusted-types-for 'script'` blocks plain strings from reaching selected dangerous sinks.
 
 ~~~http
 Content-Security-Policy: require-trusted-types-for 'script'; trusted-types app-html
 ~~~
 
-Đây là **minh họa chính sách**, không bảo đảm hỗ trợ trên mọi browser. Cần feature detection/fallback, kiểm toàn bộ third-party libraries và tránh đặt một default policy vô điều kiện cho phép mọi string.
+This is a **policy illustration**, not guaranteed across every browser. Check feature detection/fallbacks, audit all third-party libraries, and avoid an unconditional default policy blessing arbitrary strings.
 
-### 25.2. Policy phải kiểm nội dung thật
+### 25.2. Policies Must Genuinely Inspect Content
 
 ~~~javascript
-// Minh họa browser có Trusted Types và sanitizer đáng tin.
+// Illustrates a browser with Trusted Types and a trusted sanitizer.
 const policy = trustedTypes.createPolicy("app-html", {
   createHTML(input) {
     return DOMPurify.sanitize(input);
@@ -1035,99 +1035,99 @@ const safeHtml = policy.createHTML(userRichHtml);
 container.innerHTML = safeHtml;
 ~~~
 
-Ví dụ giả định `trustedTypes` và `DOMPurify` đã có trong runtime; phải xác minh **sanitizer policy và integration chính xác theo browser/library**. `TrustedHTML` là tín hiệu rằng value đi qua một **policy**, không chứng minh policy đã tốt nếu callback chỉ trả input nguyên vẹn.
+This assumes `trustedTypes` and `DOMPurify` exist in the runtime; verify the exact **sanitizer policy and browser/library integration**. `TrustedHTML` shows a value passed through a **policy**, not that the policy is sound if its callback simply returns input unchanged.
 
-### 25.3. Tránh policy quá rộng
+### 25.3. Avoid Overly Permissive Policies
 
 ~~~javascript
-// KHÔNG AN TOÀN: chỉ đánh dấu input là trusted.
+// UNSAFE: merely marks raw input as trusted.
 const badPolicy = trustedTypes.createPolicy("bad", {
   createHTML: (input) => input
 });
 ~~~
 
-Như vậy Trusted Types mất mục đích chính. Review **ai tạo policy, nó nhận nguồn nào, sanitizer version và những sinks nào dùng policy**.
+That defeats Trusted Types. Review **who creates policies, what sources they accept, the sanitizer version, and which sinks consume each policy**.
 
-### 25.4. Trusted Types không bao trùm mọi URL hoặc business semantics
+### 25.4. Trusted Types Does Not Cover Every URL or Business Semantic
 
-Ngay cả khi một HTML sink yêu cầu TrustedHTML, `anchor.href`, resource URLs, CSS values, server-rendered HTML và các lỗi SQL/NoSQL injection vẫn cần biện pháp đúng ngữ cảnh. Không quảng bá Trusted Types là “XSS đã được giải quyết hoàn toàn”.
+Even when HTML sinks require `TrustedHTML`, `anchor.href`, resource URLs, CSS values, server-rendered HTML, and SQL/NoSQL injection bugs still need context-specific controls. Never advertise Trusted Types as "XSS completely solved."
 
-## 26. API responses, MIME types và output encoding
+## 26. API Responses, MIME Types, and Output Encoding
 
-Một backend có thể trả cùng dữ liệu ở nhiều formats; review **response type** và cách consumer dùng nó.
+A backend can return the same data in multiple formats; review **response types** and how consumers use them.
 
-### 26.1. JSON response
+### 26.1. JSON Responses
 
 ~~~javascript
-// Node/Express minh họa:
+// Node/Express illustration:
 res.type("json").json({
   displayName: profile.displayName
 });
 ~~~
 
-JSON serialization đúng cách tách string data khỏi JSON syntax. Tuy nhiên, nếu frontend nhận response rồi chạy `element.innerHTML = data.displayName`, XSS có thể xuất hiện ở **consumer sink**, dù API trả JSON hợp lệ.
+Proper JSON serialization separates string data from JSON syntax. Yet if the frontend receives the response and executes `element.innerHTML = data.displayName`, XSS still triggers at the **consumer sink** even though the API returned valid JSON.
 
-### 26.2. HTML response
+### 26.2. HTML Responses
 
-Nếu endpoint render HTML, template engine cần context-aware escaping và CSP phù hợp. Không gửi untrusted HTML với `text/html` nếu sản phẩm chỉ muốn client tải như text/download; content type và rendering behavior là một phần threat model.
+When an endpoint renders HTML, the template engine needs context-aware escaping and an appropriate CSP. Never serve untrusted HTML as `text/html` if the product only wants clients to view/download text; content type and rendering behavior belong to the threat model.
 
-### 26.3. Content-Disposition và file preview
+### 26.3. `Content-Disposition` and File Previews
 
-Nếu người dùng upload HTML/SVG, khi download/preview cần policy về `Content-Type`, `Content-Disposition`, domain isolation, sandbox và `X-Content-Type-Options: nosniff` khi phù hợp. Không coi việc đổi extension thành `.txt` tự bảo đảm browser sẽ render như text trong mọi trường hợp.
+When users upload HTML/SVG, downloads and previews need policies for `Content-Type`, `Content-Disposition`, domain isolation, sandboxing, and `X-Content-Type-Options: nosniff` as appropriate. Never assume renaming an extension to `.txt` guarantees browsers render it as text in all cases.
 
-### 26.4. JSONP và callback names
+### 26.4. JSONP and Callback Names
 
-Một API trả JSONP đưa dữ liệu vào **JavaScript source** và có các rủi ro khác JSON thông thường. Không cho client tùy ý chọn callback name mà không có grammar/allowlist rõ; trong ứng dụng mới, ưu tiên JSON API với CORS và authorization được cấu hình đúng thay vì tạo executable script response.
+A JSONP endpoint puts data into **JavaScript source**, carrying different risks from ordinary JSON. Never let clients choose arbitrary callback names without an explicit grammar/allowlist; in new apps, prefer JSON APIs with proper CORS and authorization instead of executable script responses.
 
-## 27. Quy trình review encoding sink theo từng bước
+## 27. Step-by-Step Encoding Sink Review Process
 
-Một lượt review có thể tổ chức như một chuỗi truy vết có bằng chứng:
+Structure a review as an evidence-backed trace:
 
-### Bước 1 — Liệt kê sources
+### Step 1 — Inventory Sources
 
-Tìm mọi vị trí nhận data: HTTP params/body, database, GraphQL/API, URL fragment, postMessage, storage, admin config và third-party feeds. Ghi **ai có thể điều khiển data**, kể cả ở lần ghi trước.
+Locate every data entry point: HTTP params/bodies, databases, GraphQL/APIs, URL fragments, `postMessage`, storage, admin configs, and third-party feeds. Record **who can control the data**, including from prior writes.
 
-### Bước 2 — Tìm sink thật
+### Step 2 — Find the Real Sink
 
-Không dừng ở nơi controller gọi helper. Tìm API/language cuối cùng: `textContent`, JSX interpolation, `innerHTML`, URL navigation, CSSOM, template raw output, HTML-to-PDF, script source hoặc logs.
+Never stop at the controller calling a helper. Locate the final API or language: `textContent`, JSX interpolation, `innerHTML`, URL navigation, CSSOM, raw template output, HTML-to-PDF, script source, or logs.
 
-### Bước 3 — Ghi chính xác ngữ cảnh parser
+### Step 3 — Record the Exact Parser Context
 
-Ví dụ: “HTML quoted attribute `title`”, “HTML script data inside `<script type=application/json>`”, “CSS background-image value”, “URL in `a.href`”. **Tên ngữ cảnh càng cụ thể, cách bảo vệ càng dễ chứng minh**.
+For example: "HTML quoted attribute `title`," "HTML script data inside `<script type=application/json>`," "CSS `background-image` value," "URL in `a.href`." **The more specific the context name, the easier it is to prove the defense.**
 
-### Bước 4 — Xác định data có cần markup thật không
+### Step 4 — Determine Whether Data Really Needs Markup
 
-Nếu chỉ cần text: dùng `textContent`/framework interpolation. Nếu cần rich HTML: chọn sanitizer có allowlist policy. Nếu cần URL: parse và áp scheme/origin policy.
+If only text is needed: use `textContent`/framework interpolation. If rich HTML is needed: choose an allowlist-based sanitizer. If a URL is needed: parse and enforce scheme/origin policy.
 
-### Bước 5 — Xác minh mọi transforms
+### Step 5 — Verify All Transforms
 
-Ai decode, normalize, encode, concat hoặc serialize? Có phải sanitizer output lại được nối với raw text? Có một interpreter thứ hai sau bước encode không?
+Who decodes, normalizes, encodes, concatenates, or serializes? Is sanitizer output later concatenated with raw text? Does a second interpreter follow the encoding step?
 
-### Bước 6 — Kiểm các bypass escapes
+### Step 6 — Check All Escaping Bypasses
 
-Tìm `dangerouslySetInnerHTML`, `v-html`, `|safe`, triple braces, unescaped EJS, direct DOM HTML APIs, custom render helpers, dynamic stylesheet/template compilation và Trusted Types bypass policies.
+Search for `dangerouslySetInnerHTML`, `v-html`, `|safe`, triple braces, unescaped EJS, direct DOM HTML APIs, custom render helpers, dynamic stylesheet/template compilation, and Trusted Types bypass policies.
 
-### Bước 7 — Kiểm quyền/nguồn của template và asset
+### Step 7 — Check Permissions and Provenance of Templates and Assets
 
-Có client nào thay template source, class/function name, file path, URL origin hoặc tenant scope không? Encoding không thay trust policy hoặc authorization.
+Can clients alter template source, class/function names, file paths, URL origins, or tenant scopes? Encoding does not replace trust policies or authorization.
 
-### Bước 8 — Chọn biện pháp nhỏ nhất đúng chỗ
+### Step 8 — Pick the Minimal Control at the Right Spot
 
-Ưu tiên **API không parse mã** thay vì thêm sanitizer không cần thiết. Với URL/HTML thật sự cần parser, thêm validator/sanitizer và giới hạn theo use case.
+Prefer **APIs that do not parse code** over adding unnecessary sanitizers. For URLs/HTML genuinely needing parsers, add validators/sanitizers scoped to the use case.
 
-### Bước 9 — Kiểm thử end-to-end với browser/parser thật
+### Step 9 — Test End-to-End with Real Browsers/Parsers
 
-Test dữ liệu đặc biệt, context nesting, stored flows và framework-specific behavior. Với lỗi XSS, không cần chạy payload khai thác nguy hiểm: có thể dùng **sentinel text/markup** và assertion DOM để chứng minh nó được hiển thị thành text, không tạo element/handler ngoài ý định.
+Test special characters, nested contexts, stored flows, and framework-specific behavior. For XSS checks, you never need dangerous exploit payloads: **sentinel text/markup** plus DOM assertions suffice to prove text stays text without creating unintended elements or handlers.
 
-### Bước 10 — Khóa đường hồi quy
+### Step 10 — Lock Down Regressions
 
-Thêm lint/taint-flow rules, component wrappers và review ownership cho dangerous sinks. Khi migration framework/template engine, chạy lại tests vì output behavior có thể thay đổi.
+Add lint/taint-flow rules, component wrappers, and review ownership around dangerous sinks. When migrating frameworks or template engines, rerun tests because output behavior can shift.
 
-## 28. Case study: bình luận khách hàng xuất hiện ở ba sink
+## 28. Case Study: Customer Comments Appearing in Three Sinks
 
-Một ứng dụng nhận comment từ user. Ban đầu nó lưu raw text vào database, sau đó hiển thị ở trang sản phẩm, dashboard admin và email thông báo.
+An application accepts user comments. It stores raw text in the database, then renders it on the product page, an admin dashboard, and notification emails.
 
-### 28.1. Luồng cũ có nguy cơ
+### 28.1. Vulnerable Legacy Flow
 
 ~~~text
 POST /reviews (user-controlled text)
@@ -1138,9 +1138,9 @@ POST /reviews (user-controlled text)
   -> Email: server template unescaped insertion
 ~~~
 
-Dữ liệu được parse bằng JSON, thậm chí được giới hạn 2.000 ký tự, nhưng **ba consumers đều có raw HTML paths**. Một lần validate length không giải quyết được việc browser/email client diễn giải markup.
+Data is parsed as JSON and even capped at 2,000 characters, yet **all three consumers have raw HTML paths**. Length validation does not stop browsers or email clients from interpreting markup.
 
-### 28.2. Thiết kế khi comment chỉ cần text
+### 28.2. Design When Comments Only Need Text
 
 ~~~javascript
 function renderReview(container, review) {
@@ -1148,84 +1148,84 @@ function renderReview(container, review) {
 }
 ~~~
 
-Trong dashboard dùng JSX/templating escaped tương đương; trong email HTML dùng **autoescaped text interpolation**. Ba consumer render string như text, không cần HTML sanitizer.
+On the dashboard, use equivalent escaped JSX/templating; in HTML emails, use **autoescaped text interpolation**. All three consumers render the string as text, needing no HTML sanitizer.
 
-### 28.3. Thiết kế khi comment cho rich formatting
+### 28.3. Design When Comments Allow Rich Formatting
 
-Nếu cho phép `strong`/`em`/link, định nghĩa **rich text policy**, sanitize HTML qua thư viện có kiểm chứng, áp URL allowlist và review riêng từng consumer. Có thể lưu source Markdown/data-only structure rồi convert/sanitize khi render, nhưng **Markdown renderer output là HTML sink**, không tự đáng tin.
+If `strong`/`em`/links are allowed, define a **rich-text policy**, sanitize HTML via a verified library, enforce URL allowlists, and review each consumer individually. You may store Markdown or a data-only structure and convert/sanitize at render time, recognizing that **Markdown renderer output is an HTML sink**, not automatically trusted.
 
-### 28.4. Test sau khi sửa
+### 28.4. Post-Fix Tests
 
-- Một comment chứa ký tự `<`, `>`, `"`, `'` và `&` phải hiển thị đúng dạng text nếu contract là plain text.
-- Comment chứa một chuỗi trông như HTML tag không được tạo thêm element nếu chỉ là text.
-- Link có scheme ngoài policy phải bị từ chối hoặc hiển thị như text.
-- Email, admin dashboard và product page phải cho cùng ý nghĩa data theo sink riêng.
-- Không thêm `|safe` hoặc raw HTML helper trong một consumer “để khắc phục HTML entities”.
+- Comments with `<`, `>`, `"`, `'`, and `&` render literally as text when the contract is plain text.
+- Comments resembling HTML tags create no extra elements when plain text.
+- Links using off-policy schemes are rejected or rendered as text.
+- Email, admin dashboard, and product page preserve identical data semantics per sink.
+- No consumer adds `|safe` or a raw HTML helper "to fix HTML entities."
 
-### 28.5. Bài học
+### 28.5. Lesson
 
-**Một dữ liệu stored có thể có nhiều sink khác nhau.** Review phải bao phủ các consumer, không chỉ endpoint nhận input hoặc nơi data được encode lần đầu.
+**A single stored value can have multiple sinks.** Reviews must cover every consumer, not just the input endpoint or the first place data was encoded.
 
-## 29. Ma trận kiểm thử cho encoding sink review
+## 29. Encoding Sink Review Test Matrix
 
-Mục tiêu test không phải “payload trông nguy hiểm có bị thay đổi hay không?” mà là **đầu ra có bị trình thông dịch coi là cú pháp ngoài ý định không**, trong khi các giá trị hợp lệ vẫn được hiển thị hoặc sử dụng chính xác.
+The goal of testing is not "did a scary-looking payload get mutated?" but **whether the output is treated by the interpreter as unintended syntax**, while valid values still render or function accurately.
 
-| Sink/nguồn | Input/điều kiện | Kỳ vọng |
+| Sink/Source | Input / Condition | Expected Result |
 | --- | --- | --- |
-| HTML text | `<b>Demo</b>` từ API | Hiển thị literal text nếu chỉ là plain text. |
-| HTML text | `&`, `"`, `'`, `<`, `>` | Không tạo tag/attribute ngoài ý định; hiển thị đúng. |
-| Quoted attr | Giá trị có dấu nháy | Không tạo attribute thứ hai. |
-| Unquoted attr | Interpolation trong attr không quote | Review yêu cầu sửa sang quoted attr/DOM API. |
-| Attribute name | Client tự chọn `onerror` | Bị từ chối do không thuộc allowlist. |
-| Event handler | Value vào `onclick` | Không có đường chèn user data vào handler source. |
-| Safe DOM | Dùng `textContent` | Không xuất hiện element được tạo từ input. |
-| HTML fragment | Dùng `innerHTML` với plain text | Không được phép; thay bằng text sink. |
-| Rich HTML | `<strong>Chữ đậm</strong>` | Sanitizer giữ markup được phép. |
-| Rich HTML | Attribute `onclick` trong fragment | Sanitizer loại bỏ theo policy. |
-| Rich HTML URL | `href` dùng scheme bị cấm | URL bị từ chối/loại bỏ/đưa thành text theo policy. |
-| Script data JSON | JSON chứa literal `</script>` trong string | Script data không bị kết thúc sớm. |
-| JS event logic | Callback nhận user string như argument | Không tạo executable source từ string. |
-| URL link | HTTPS URL ở approved host | Được dùng sau validation. |
-| URL link | Scheme `javascript:` | Bị URL policy từ chối. |
-| URL link | Protocol-relative `//other.example` | Không vượt origin/path policy nội bộ. |
-| URL link | URL có userinfo/encoded delimiters | URL parser và policy xử lý đúng. |
-| CSS value | User chọn enum `forest` | Mapping sang color cố định. |
-| CSS value | User chọn arbitrary CSS declaration | Không được đưa vào cssText/style source. |
-| SVG upload | Untrusted SVG served/embedded | Media/sandbox policy áp đúng context. |
-| iframe srcdoc | Untrusted raw HTML | Không gán trực tiếp vào document sink. |
-| React | JSX text interpolation | Không render HTML tag từ string. |
-| React | `dangerouslySetInnerHTML` | Chỉ dùng với approved sanitized fragment/policy. |
-| Vue | `v-html` | Không nhận raw input trực tiếp. |
-| Angular | `bypassSecurityTrustHtml` | Không gọi trên untrusted source để né sanitizer. |
-| Jinja2 | `{{ name }}` trong HTML | Autoescape hoạt động. |
-| Jinja2 | `|safe` cho user text | Bị loại khỏi data path hoặc có chứng cứ sanitizer. |
-| Stored XSS | Cùng value trên web/admin/email | Mỗi consumer bảo vệ theo sink của nó. |
-| URL hash | `location.hash` rồi render | Dùng text sink; không parse thành HTML. |
-| postMessage | Data từ wrong origin | Bị từ chối trước sử dụng. |
-| Nested contexts | HTML template → JS → DOM | Từng parser boundary đều được review. |
-| Double encoding | Một text value qua nhiều renders | Không xuất hiện entity strings sai hoặc decode lại mất bảo vệ. |
-| CSP | Chèn inline handler không được phép | Policy enforce, không thêm `unsafe-inline` để né lỗi. |
-| Trusted Types | Plain string tới protected sink | Bị từ chối nếu policy đang enforce trên browser hỗ trợ. |
-| Downstream | String từ JSON vào SQL | SQL được parameterize, không dùng HTML escaping. |
-| Error view | Stack trace/error string từ server | Không raw HTML render hoặc lộ secrets. |
+| HTML text | `<b>Demo</b>` from API | Displays literal text when plain text only. |
+| HTML text | `&`, `"`, `'`, `<`, `>` | Creates no unintended tags/attributes; displays accurately. |
+| Quoted attr | Value with quotes | Creates no second attribute. |
+| Unquoted attr | Interpolation inside unquoted attr | Review requires switching to quoted attr/DOM API. |
+| Attribute name | Client selects `onerror` | Rejected because outside allowlist. |
+| Event handler | Value entering `onclick` | No path inserting user data into handler source. |
+| Safe DOM | Using `textContent` | No elements created from input. |
+| HTML fragment | Using `innerHTML` with plain text | Disallowed; switch to text sink. |
+| Rich HTML | `<strong>Chữ đậm</strong>` | Sanitizer keeps permitted markup. |
+| Rich HTML | `onclick` attribute in fragment | Sanitizer strips per policy. |
+| Rich HTML URL | `href` using forbidden scheme | URL rejected/stripped/demoted to text per policy. |
+| Script data JSON | JSON holding literal `</script>` in string | Script data never closes early. |
+| JS event logic | Callback receives user string as argument | Never builds executable source from string. |
+| URL link | HTTPS URL on approved host | Allowed after validation. |
+| URL link | `javascript:` scheme | Rejected by URL policy. |
+| URL link | Protocol-relative `//other.example` | Blocked by internal origin/path policy. |
+| URL link | URL with userinfo/encoded delimiters | Handled properly by URL parser and policy. |
+| CSS value | User picks `forest` enum | Maps to fixed color. |
+| CSS value | User sends arbitrary CSS declaration | Never enters `cssText`/style source. |
+| SVG upload | Untrusted SVG served/embedded | Context-accurate media/sandbox policy applied. |
+| iframe `srcdoc` | Untrusted raw HTML | Never assigned directly to document sink. |
+| React | JSX text interpolation | Does not render HTML tags from strings. |
+| React | `dangerouslySetInnerHTML` | Allowed only with approved sanitized fragment/policy. |
+| Vue | `v-html` | Never accepts raw input directly. |
+| Angular | `bypassSecurityTrustHtml` | Never called on untrusted sources to bypass sanitizer. |
+| Jinja2 | `{{ name }}` in HTML | Autoescape active. |
+| Jinja2 | `|safe` on user text | Removed from data path or backed by sanitizer proof. |
+| Stored XSS | Same value across web/admin/email | Each consumer defends its own sink. |
+| URL hash | `location.hash` rendered | Uses text sink; never parsed as HTML. |
+| `postMessage` | Data from wrong origin | Rejected before use. |
+| Nested contexts | HTML template → JS → DOM | Every parser boundary reviewed. |
+| Double encoding | One text value across multiple renders | No broken entity strings or unsafe re-decoding. |
+| CSP | Disallowed inline handler injected | Policy enforces without adding `unsafe-inline`. |
+| Trusted Types | Plain string passed to protected sink | Rejected when enforced on supporting browsers. |
+| Downstream | String from JSON entering SQL | SQL parameterized, never using HTML escaping. |
+| Error view | Server stack trace/error string | No raw HTML rendering or secret leakage. |
 
-### 29.1. Positive tests quan trọng ngang negative tests
+### 29.1. Positive Tests Matter as Much as Negative Tests
 
-Một hệ thống encode quá mức có thể khiến tên khách hàng hiển thị thành `&amp;lt;` hoặc làm links hợp lệ biến dạng. Test cần xác minh **đúng ngữ nghĩa nội dung** với trường hợp hợp lệ, không chỉ xác nhận “mọi tag đều biến mất”.
+Over-encoding can make customer names show `&amp;lt;` or mangle valid links. Tests must confirm **accurate content semantics** on valid cases, not merely "every tag disappeared."
 
-### 29.2. Test một sink mới với dữ liệu từ nhiều sources
+### 29.2. Test New Sinks Against All Data Sources
 
-Cùng một `renderComment` có thể nhận dữ liệu từ API, cache, local storage hoặc feature flags. Nếu sink chỉ an toàn với một path, refactor có thể làm lộ vulnerability. Tách source trust và sink contract vào tests.
+The same `renderComment` may accept data from APIs, caches, local storage, or feature flags. If a sink is safe along only one path, a refactor can expose a bug. Encode source trust and sink contracts directly in tests.
 
-### 29.3. Test trong browser/runtime tương ứng
+### 29.3. Test in the Matching Browser/Runtime
 
-Một test so sánh strings không chứng minh browser parser không tạo element/event handler. Dùng **DOM assertions và integration tests** trên browser/renderer phù hợp, kể cả template engine phía server khi có. Không cần thực thi payload khai thác nguy hiểm để chứng minh text không bị parse thành HTML.
+A string-comparison test cannot prove the browser parser avoids creating elements or event handlers. Use **DOM assertions and integration tests** on real browsers/renderers, including server-side template engines. Harmless sentinel strings suffice without executing dangerous exploits.
 
-## 30. Ví dụ unit tests: text sink và URL policy
+## 30. Unit Test Examples: Text Sinks and URL Policy
 
-Các ví dụ sử dụng JavaScript DOM trong môi trường test có sẵn `document`. Chúng minh họa cách test **DOM structure**, không cần chạy mã tấn công.
+Examples use JavaScript DOM in a test environment providing `document`. They demonstrate testing **DOM structure**, without running attack code.
 
-### 30.1. Test textContent không tạo HTML element
+### 30.1. Testing `textContent` Creates No HTML Elements
 
 ~~~javascript
 function renderLabel(target, value) {
@@ -1241,16 +1241,16 @@ function testTextLabel() {
 
   renderLabel(element, sample);
 
-  // Giá trị vẫn giữ ý nghĩa là text.
+  // Value keeps its meaning as text.
   console.assert(element.textContent === sample);
   console.assert(element.querySelectorAll("b").length === 0);
   console.assert(element.childElementCount === 0);
 }
 ~~~
 
-Nếu code đổi từ `textContent` sang `innerHTML`, assertion về `<b>` mới được tạo có thể phát hiện regression.
+If code later swaps `textContent` for `innerHTML`, the assertion checking for newly created `<b>` tags catches the regression.
 
-### 30.2. Test URL policy từ chối scheme không cho phép
+### 30.2. Testing URL Policy Rejects Disallowed Schemes
 
 ~~~javascript
 function testProfileUrlPolicy() {
@@ -1281,9 +1281,9 @@ function testProfileUrlPolicy() {
 }
 ~~~
 
-Những giá trị từ chối được dùng **chỉ trong phép validation**, không đưa vào DOM để click/navigate. Nếu sản phẩm cho phép relative URLs, cần test riêng chức năng và origin constraints của nó.
+Rejected values are used **purely inside validation**, never placed into the DOM for clicking or navigation. If relative URLs are supported, test their behavior and origin constraints separately.
 
-### 30.3. Test JSON-in-HTML serialization
+### 30.3. Testing JSON-in-HTML Serialization
 
 ~~~javascript
 function testScriptDataEncoding() {
@@ -1295,17 +1295,17 @@ function testScriptDataEncoding() {
 }
 ~~~
 
-Test này kiểm **đặc tính cơ bản** của serializer ở mục 9; production nên có thêm browser-level integration test với template engine thực tế để xác nhận escaping/raw insertion không bị thay đổi.
+This tests the **core property** of the serializer in section 9; production should add browser-level integration tests with the real template engine to verify escaping/raw insertion never shifts.
 
-### 30.4. Unit test không thay end-to-end sink test
+### 30.4. Unit Tests Do Not Replace End-to-End Sink Tests
 
-Nếu framework/SSR engine tự động escape thêm, hoặc CDN/browser mang một response type khác, tests hàm đơn lẻ có thể pass nhưng ứng dụng vẫn hiển thị sai. Test **rendered HTML cuối cùng**, DOM và links thực, không chỉ string utilities.
+If a framework/SSR engine auto-escapes again, or a CDN/browser alters content types, unit tests on isolated helpers can pass while the live app renders broken or unsafe output. Test **final rendered HTML**, DOM, and real links, not just string utilities.
 
-## 31. Static analysis, taint tracking và code-review conventions
+## 31. Static Analysis, Taint Tracking, and Code-Review Conventions
 
-### 31.1. Tìm sinks nguy hiểm
+### 31.1. Locating Dangerous Sinks
 
-Trong code review, có thể bắt đầu bằng các chuỗi:
+During code review, start by searching for terms such as:
 
 ~~~text
 innerHTML
@@ -1326,11 +1326,11 @@ style.cssText
 setAttribute(dynamicName, ...)
 ~~~
 
-**Danh sách chỉ mang tính gợi ý**. Thư viện UI có thể ẩn sink bên trong helper, hoặc dùng APIs/framework khác. Code search không thay data-flow analysis và review source.
+**This list is suggestive only.** UI libraries may wrap sinks inside helpers or use framework-specific APIs. Code search does not replace data-flow analysis and source review.
 
-### 31.2. Taint tracking
+### 31.2. Taint Tracking
 
-Một quy tắc taint-flow có thể mô tả:
+A taint-flow rule can be framed as:
 
 ~~~text
 Sources:
@@ -1347,11 +1347,11 @@ Sanitizers/guards:
   context-specific safe API or validated trusted policy
 ~~~
 
-Không đánh dấu mọi `escapeHtml` hoặc `sanitize` có tên giống nhau là universal sanitizer. **Guard phải phù hợp chính xác với sink và việc dữ liệu đi qua sau guard**.
+Never treat every `escapeHtml` or `sanitize` function with a similar name as a universal sanitizer. **Guards must match the exact sink and everything happening to the data afterward.**
 
-### 31.3. Component APIs giúp tránh rủi ro
+### 31.3. Component APIs That Prevent Risk
 
-Thay vì cho mọi developer sử dụng `innerHTML` trực tiếp, có thể xây:
+Instead of letting every developer call `innerHTML` directly, provide:
 
 ~~~text
 renderText(container, rawString)
@@ -1360,181 +1360,181 @@ renderRichHtml(container, sanitizedTrustedHtml)
 renderBadgeColor(element, approvedColorEnum)
 ~~~
 
-Thiết kế phải ngăn **raw string được đưa vào `renderRichHtml` mà không qua policy**. Nếu dùng branded types/Trusted Types, constructor phải được kiểm soát, không public-cast tùy ý.
+Design the wrappers to prevent **raw strings from entering `renderRichHtml` without passing policy**. If using branded types or Trusted Types, guard constructors carefully rather than allowing arbitrary public casts.
 
-### 31.4. Review framework upgrades và third-party widgets
+### 31.4. Reviewing Framework Upgrades and Third-Party Widgets
 
-Một component library upgrade có thể đổi từ text interpolation sang rich HTML để hỗ trợ highlighting, hoặc thêm tooltip sử dụng raw HTML. Đây là **sink change**, nên phải chạy lại kiểm thử với data chưa tin và xem release notes/security guidance của dependency đang dùng.
+A component library upgrade can switch from text interpolation to rich HTML for search highlighting, or add a tooltip powered by raw HTML. That is a **sink change**, requiring renewed testing with untrusted data and reviewing release notes/security advisories for the upgraded dependency.
 
-## 32. Xử lý sự cố khi phát hiện output encoding sai sink
+## 32. Incident Handling When Output Encoding Targets the Wrong Sink
 
-### 32.1. Khoanh vùng data flow
+### 32.1. Scope the Data Flow
 
-Ghi lại:
+Document:
 
-1. Source nào có thể bị client/partner chỉnh sửa?
-2. Data có được lưu trong DB/cache/queue không?
-3. Những consumer nào dùng cùng value?
-4. Browser/template/parser nào thực sự nhận value?
-5. Có quyền nhạy cảm nào bị lộ hoặc action nào có thể bị thực hiện?
-6. CSP/Trusted Types/sanitizer/version hiện tại có giảm tác động không?
+1. Which sources can be edited by clients or partners?
+2. Is data persisted in DBs, caches, or queues?
+3. Which consumers read the same value?
+4. Which browsers, templates, or parsers actually receive it?
+5. Could sensitive privileges be exposed or actions triggered?
+6. Do existing CSP, Trusted Types, sanitizers, and versions limit impact?
 
-### 32.2. Sửa ưu tiên
+### 32.2. Prioritize the Fix
 
-Nếu nội dung chỉ cần text, đổi raw HTML sink sang **textContent/escaped template interpolation**. Nếu cần rich HTML, thiết kế sanitizer policy, kiểm library version và data ownership. Với URLs, thêm parser + scheme/origin allowlist. **Không chỉ thêm một blacklist ký tự** vào input và cho là hoàn thành.
+If only text is needed, swap the raw HTML sink for **`textContent`/escaped template interpolation**. If rich HTML is required, define a sanitizer policy, check library versions, and verify data ownership. For URLs, add parsing + scheme/origin allowlists. **Never merely add a character blacklist** to input and call it fixed.
 
-### 32.3. Stored content và consumers khác
+### 32.3. Stored Content and Other Consumers
 
-Nếu payload đã lưu, cần tìm những nơi value được render—admin dashboards, emails, exports, mobile clients, headless renderers—và đánh giá có cần **sanitize lại/quarantine dữ liệu lịch sử** theo policy mới không. Không làm mất chứng cứ hoặc sửa nội dung hàng loạt khi chưa hiểu business impact.
+If payloads are already stored, identify every place that renders them—admin dashboards, emails, exports, mobile clients, headless renderers—and evaluate whether **historical data needs re-sanitizing or quarantine** under the new policy. Never destroy evidence or bulk-alter records before understanding business impact.
 
-### 32.4. Giám sát và bằng chứng
+### 32.4. Monitoring and Evidence
 
-Log **request ID, sink/component, sanitized-policy version và decision codes** phù hợp, không log raw credentials/PII. Với sự cố thật, xem xét browser telemetry/CSP reports và mức quyền của trang bị ảnh hưởng, nhưng không coi absence of CSP reports là bằng chứng không có XSS.
+Log **request IDs, sink/component names, sanitized-policy versions, and decision codes** appropriately without logging raw credentials/PII. In real incidents, check browser telemetry/CSP reports and the privilege level of affected pages, though never take an absence of CSP reports as proof that no XSS exists.
 
-### 32.5. Regression guard
+### 32.5. Regression Guards
 
-Thêm unit/integration tests với sentinel strings, static checks cho raw sinks và quy định review bắt buộc khi xuất hiện API escape hatch như `dangerouslySetInnerHTML` hay `|safe`. Chỉ đổi một dòng mà không khóa các consumers có thể tạo lại lỗi ở lần refactor sau.
+Add unit/integration tests using sentinel strings, static checks for raw sinks, and mandatory review gates for escape hatches like `dangerouslySetInnerHTML` or `|safe`. Patching one line without locking down other consumers risks reintroducing the bug in future refactors.
 
-## 33. Những ngộ nhận phổ biến
+## 33. Common Misconceptions
 
-**“Dữ liệu đã validate theo schema thì không cần output encoding.”** Sai. Tên hiển thị hợp lệ vẫn có thể chứa ký tự HTML-sensitive; ngữ cảnh render quyết định.
+**"Schema-validated data doesn't need output encoding."** False. Valid display names can still hold HTML-sensitive characters; rendering context decides.
 
-**“Escape tất cả input lúc nhận là giải pháp lâu dài.”** Không. Một value có thể đi đến HTML, JSON, CSS, URL và SQL; cần bảo vệ ở sink, giữ semantics của dữ liệu.
+**"Escaping all input on arrival is a durable solution."** No. One value can flow to HTML, JSON, CSS, URLs, and SQL; defend at each sink while keeping semantic data intact.
 
-**“HTML entity encoding là đủ cho href.”** Không. `javascript:` không cần ký tự HTML tag để trở thành URL cần chặn.
+**"HTML entity encoding is enough for `href`."** No. `javascript:` needs no HTML tag characters to be a URL that must be blocked.
 
-**“setAttribute luôn an toàn.”** Không. Tên thuộc tính như `onclick` và URL-bearing attrs có semantics riêng. Chỉ dùng tên thuộc tính đã được duyệt và áp value policy.
+**"`setAttribute` is always safe."** No. Attribute names like `onclick` and URL-bearing attributes carry distinct semantics. Use only approved attribute names and enforce value policies.
 
-**“Gán textContent và innerHTML là tương đương nếu input không chứa script.”** Không. `innerHTML` parse markup; `textContent` tạo text. Không chỉ xem xét literal `<script>`.
+**"Assigning `textContent` and `innerHTML` are equivalent if input has no `script`."** No. `innerHTML` parses markup; `textContent` creates text. Never check only for literal `<script>`.
 
-**“JSON.parse xử lý mọi rủi ro frontend.”** Không. JSON parser trả data; consumer có thể dùng data vào `innerHTML` hoặc script source.
+**"`JSON.parse` handles all frontend risks."** No. JSON parsers return data; consumers may still feed it to `innerHTML` or script source.
 
-**“Cứ JSON.stringify rồi chèn vào script tag là an toàn.”** Không mặc định. HTML parser có thể nhận literal `</script>` bên trong script data; cần JSON-in-HTML serialization đúng context.
+**"Calling `JSON.stringify` and dropping it into a `<script>` tag is safe."** Not by default. The HTML parser can spot literal `</script>` inside script data; use context-accurate JSON-in-HTML serialization.
 
-**“HTML sanitizer chỉ cần remove thẻ script.”** Không. Event handler attrs, URLs, SVG/MathML, malformed markup và nhiều chức năng khác cần allowlist policy.
+**"An HTML sanitizer just needs to strip `script` tags."** No. Event handler attributes, URLs, SVG/MathML, malformed markup, and other features require an allowlist policy.
 
-**“DOMPurify ở một consumer bảo vệ tất cả consumers.”** Không. Mỗi sink và mỗi transformation sau sanitizer phải được review.
+**"DOMPurify in one consumer protects every consumer."** No. Every sink and every post-sanitizer transform must be reviewed.
 
-**“Sanitized HTML an toàn khi đưa vào SQL/URL/JS.”** Không. HTML sanitization được thiết kế cho HTML fragment policy, không cho những interpreters khác.
+**"Sanitized HTML is safe inside SQL/URLs/JS."** No. HTML sanitization targets HTML fragment policies, not other interpreters.
 
-**“Framework X luôn escape mọi thứ.”** Không. Raw HTML escape hatches, URL/style props, template compilation và third-party components đều có phạm vi riêng.
+**"Framework X always escapes everything."** No. Raw HTML escape hatches, URL/style props, template compilation, and third-party components each have distinct scopes.
 
-**“Dùng React thì có thể nhận arbitrary href.”** Không. JSX escaping không quyết định protocol/origin hoặc target policy.
+**"Using React lets us accept arbitrary `href`."** No. JSX escaping does not govern protocol, origin, or target policies.
 
-**“Angular bypassSecurityTrustHtml chỉ làm hết cảnh báo.”** Không. Nó đánh dấu một value đáng tin theo context, có thể bỏ qua sanitizer; không được dùng tùy tiện.
+**"Angular `bypassSecurityTrustHtml` just silences warnings."** No. It marks a value trusted for a context, bypassing sanitization; never use it casually.
 
-**“Một chuỗi trong HTML comment không thể ảnh hưởng parser.”** Không. Comment syntax vẫn có thể bị kết thúc bởi input và làm đổi cấu trúc HTML nếu nội suy thẳng.
+**"A string inside an HTML comment can't affect the parser."** No. Comment syntax can still be terminated by input, altering HTML structure when interpolated raw.
 
-**“SVG luôn là ảnh tĩnh, không thể có behavior.”** Không thể khẳng định chung. Cách embed/serve SVG và các thuộc tính quyết định capabilities.
+**"SVG is always a static image with no behavior."** Cannot be generalized. How SVGs are embedded/served and their attributes govern their capabilities.
 
-**“URL percent-encoding là HTML/JS encoding.”** Không. Nó thuộc URL component grammar và không thay scheme/origin validation.
+**"URL percent-encoding is HTML/JS encoding."** No. It belongs to URL component grammar and does not replace scheme/origin validation.
 
-**“CSP là thay thế cho encoding.”** Không. CSP là defense in depth, không tự phân loại mọi markup, URL hoặc quyền.
+**"CSP replaces encoding."** No. CSP is defense in depth, never classifying every markup, URL, or permission check.
 
-**“Trusted Types tự chứng minh sanitizer hoàn hảo.”** Không. Một policy trả input nguyên vẹn có thể phá mục đích bảo vệ.
+**"Trusted Types automatically guarantees a flawless sanitizer."** No. A pass-through policy returning input verbatim defeats protection.
 
-**“Stored value trong DB mặc định đã an toàn.”** Không. Stored XSS có thể xuất hiện khi một consumer render dữ liệu do user từng gửi.
+**"Stored values in the DB are safe by default."** No. Stored XSS triggers whenever a consumer renders user-submitted data unsafely.
 
-**“Double encoding càng nhiều càng an toàn.”** Không. Có thể làm sai dữ liệu và thúc đẩy decode thủ công ở downstream.
+**"More layers of double encoding make it safer."** No. It corrupts data and pushes downstream code toward manual decoding.
 
-**“Review một vị trí innerHTML là xong.”** Không. Cần truy vết helpers, framework renderers và các consumers khác dùng cùng source.
+**"Reviewing one `innerHTML` call site finishes the job."** No. Trace helpers, framework renderers, and all other consumers sharing the source.
 
-**“HTML-to-PDF output không cần review HTML input.”** Không. HTML renderer/headless browser vẫn có thể xử lý markup và tải resources tùy cấu hình.
+**"HTML-to-PDF output doesn't need HTML input review."** No. Headless browsers/PDF renderers can still parse markup and load resources depending on configuration.
 
-**“Một test nhìn thấy entity &lt; là bằng chứng an toàn.”** Không. Cần test DOM structure, URL/attribute behavior và exact consumer context, không chỉ so strings.
+**"A test spotting `&lt;` proves safety."** No. Assert DOM structure, URL/attribute behavior, and exact consumer context rather than comparing strings alone.
 
-## 34. Checklist trước khi merge
+## 34. Pre-Merge Checklist
 
-1. **Source:** Ai có thể kiểm soát dữ liệu ở hiện tại hoặc qua storage trước đó?
-2. **Sink:** Đã xác định đúng API/parser nhận data cuối cùng?
-3. **Trust boundary:** Có interpreter thứ hai sau bước escaping hiện tại không?
-4. **Data-only:** Nếu chỉ cần text, đã dùng `textContent`/escaped interpolation?
-5. **HTML text:** Không dùng raw HTML cho plain text?
-6. **HTML attrs:** Values được quote hoặc gán qua DOM API với tên attr cố định?
-7. **Attribute names:** Client không được chọn event attributes/privileged names?
-8. **Event handlers:** Không nối dữ liệu vào inline JS/event code?
-9. **URL scheme:** URLs được parse và áp scheme allowlist?
-10. **URL origin:** External/internal links tuân origin/path/ownership policy?
-11. **Resource URL:** Server fetchers có SSRF controls riêng, không dùng browser-link validator?
-12. **JS source:** Không eval hoặc ghép input thành JavaScript/template code?
-13. **JSON-in-HTML:** Script data được serialize an toàn cho HTML parser context?
-14. **CSS:** Property names/values được giới hạn, không nhận arbitrary cssText?
-15. **DOM sinks:** Không có `innerHTML`/`outerHTML`/`insertAdjacentHTML` từ untrusted source?
-16. **Framework escaping:** Có dùng raw HTML escape hatch không, và đã chứng minh policy?
-17. **Templates:** Autoescape bật ở HTML context, không `|safe`/triple braces bừa bãi?
-18. **Rich HTML:** Có sanitizer duy trì tốt, allowlist tags/attrs/URLs?
-19. **Sanitizer order:** Không concat/decode/biến đổi sau sanitizer làm mất bất biến?
-20. **SVG/MathML:** Không mở khả năng không cần thiết hoặc nhúng user markup trực tiếp?
-21. **iframe/srcdoc:** Untrusted documents bị chặn/cô lập theo policy?
-22. **postMessage:** Có origin/source/shape checks trước khi dùng?
-23. **URL/storage:** `location` và client storage được xem là untrusted sources?
-24. **Stored content:** Web, admin, email, PDF, WebView và exports được review riêng?
-25. **Decode order:** Không double decode hoặc coi encoded string là trusted mọi sink?
-26. **CSP:** Có policy phù hợp và không bật `unsafe-inline` để né lỗi?
-27. **Trusted Types:** Nếu dùng, policy thật sự sanitize/validate; không pass-through?
-28. **Data integrity:** Output encoding không được dùng thay domain validation/authz?
-29. **Downstream SQL/NoSQL:** Values được bind/typed, không dùng HTML escaping làm DB defense?
-30. **Header/log/CSV:** Nếu cùng value đi sang format khác, có controls riêng?
-31. **Tests:** Có assertions DOM structure, attributes, URLs và positive rendering?
-32. **Dependency upgrades:** Renderer/sanitizer/template changes có regression tests?
-33. **Telemetry:** Không lộ secrets trong error/log/CSP reports?
-34. **Ownership:** Những raw HTML sinks và Trusted Types policies có người chịu trách nhiệm?
-35. **Review evidence:** Có ghi rõ source→transforms→sink và lựa chọn protection tại sink?
+1. **Source:** Who can control the data now or via prior storage?
+2. **Sink:** Have you identified the exact final API/parser receiving the data?
+3. **Trust boundary:** Is there a second interpreter after the current escaping step?
+4. **Data-only:** When only text is needed, are `textContent`/escaped interpolation used?
+5. **HTML text:** Is raw HTML avoided for plain text?
+6. **HTML attrs:** Are values quoted or set via DOM APIs with fixed attribute names?
+7. **Attribute names:** Are clients blocked from choosing event attributes or privileged names?
+8. **Event handlers:** Is data kept out of inline JS/event handler code?
+9. **URL scheme:** Are URLs parsed and enforced against a scheme allowlist?
+10. **URL origin:** Do external/internal links obey origin/path/ownership policies?
+11. **Resource URLs:** Do server fetchers enforce dedicated SSRF controls rather than browser-link validators?
+12. **JS source:** Are `eval` and input concatenation into JavaScript/template code avoided?
+13. **JSON-in-HTML:** Is script data safely serialized for the HTML parser context?
+14. **CSS:** Are property names/values constrained, rejecting arbitrary `cssText`?
+15. **DOM sinks:** Are `innerHTML`/`outerHTML`/`insertAdjacentHTML` kept free of untrusted sources?
+16. **Framework escaping:** Are raw HTML escape hatches used, and is their policy verified?
+17. **Templates:** Is autoescape enabled in HTML contexts without careless `|safe`/triple braces?
+18. **Rich HTML:** Is a maintained sanitizer used with tag/attribute/URL allowlists?
+19. **Sanitizer order:** Are post-sanitizer concatenations/decodes/mutations avoided so invariants hold?
+20. **SVG/MathML:** Are unnecessary capabilities disabled and direct user markup blocked?
+21. **iframe/`srcdoc`:** Are untrusted documents blocked or isolated per policy?
+22. **`postMessage`:** Are origin/source/shape verified before use?
+23. **URL/storage:** Are `location` and client storage treated as untrusted sources?
+24. **Stored content:** Are web, admin, email, PDF, WebView, and exports reviewed individually?
+25. **Decode order:** Are double decoding and treating encoded strings as universally trusted avoided?
+26. **CSP:** Is an appropriate policy active without enabling `unsafe-inline` to mask bugs?
+27. **Trusted Types:** If used, do policies genuinely sanitize/validate instead of passing through?
+28. **Data integrity:** Is output encoding kept separate from domain validation and authorization?
+29. **Downstream SQL/NoSQL:** Are values bound/typed rather than using HTML escaping as DB defense?
+30. **Headers/logs/CSV:** When the same value goes to other formats, are format-specific controls applied?
+31. **Tests:** Are DOM structure, attributes, URLs, and positive rendering asserted?
+32. **Dependency upgrades:** Do renderer/sanitizer/template updates trigger regression tests?
+33. **Telemetry:** Are secrets kept out of errors, logs, and CSP reports?
+34. **Ownership:** Do raw HTML sinks and Trusted Types policies have clear owners?
+35. **Review evidence:** Are `source → transforms → sink` and sink-level defenses clearly documented?
 
-## 35. Câu hỏi tự đánh giá
+## 35. Self-Assessment Questions
 
-**Câu 1.** Review encoding sink khác “escape input” thế nào?
+**Question 1.** How does reviewing encoding sinks differ from "escaping input"?
 
-**Trả lời:** Review encoding sink truy vết data đến **đúng interpreter** rồi áp biện pháp theo ngữ cảnh, thường là safe API. Escape input một lần không thể an toàn cho mọi HTML/URL/JS/CSS/SQL sinks.
+**Answer:** Reviewing encoding sinks traces data to the **exact interpreter** and applies a context-matching defense—usually a safe API. Escaping input once cannot protect HTML, URL, JS, CSS, and SQL sinks alike.
 
-**Câu 2.** Tại sao `textContent` thường an toàn hơn `innerHTML` cho tên người dùng?
+**Question 2.** Why is `textContent` normally safer than `innerHTML` for user names?
 
-**Trả lời:** `textContent` tạo text; `innerHTML` parse một HTML fragment có thể tạo DOM/attributes ngoài ý định. Plain text không cần raw HTML parsing.
+**Answer:** `textContent` creates text; `innerHTML` parses an HTML fragment capable of introducing unintended DOM nodes and attributes. Plain text needs no raw HTML parsing.
 
-**Câu 3.** Vì sao `setAttribute("href", userValue)` vẫn phải review?
+**Question 3.** Why does `setAttribute("href", userValue)` still require review?
 
-**Trả lời:** DOM API tránh một dạng phá HTML attribute syntax, nhưng URL parser/navigation vẫn nhận user value. Cần kiểm scheme, origin và resource policy.
+**Answer:** The DOM API prevents breaking HTML attribute syntax, yet the URL parser/navigation still evaluates `userValue`. Check scheme, origin, and resource policies.
 
-**Câu 4.** JSON đã được parse an toàn có bảo đảm khi render vào React `dangerouslySetInnerHTML` không?
+**Question 4.** Does safely parsed JSON guarantee safety when passed to React `dangerouslySetInnerHTML`?
 
-**Trả lời:** Không. JSON data có thể chứa HTML-like strings; `dangerouslySetInnerHTML` là HTML insertion sink cần sanitizer policy nếu thực sự có rich HTML.
+**Answer:** No. JSON data can contain HTML-like strings; `dangerouslySetInnerHTML` is an HTML insertion sink needing a sanitizer policy when rich HTML is genuinely supported.
 
-**Câu 5.** Vì sao nội dung `</script>` bên trong JSON string đáng chú ý khi nhúng vào `<script type="application/json">`?
+**Question 5.** Why does `</script>` inside a JSON string matter when embedded in `<script type="application/json">`?
 
-**Trả lời:** HTML parser vẫn nhận được kết thúc thẻ script ở mức HTML source, bất kể type có chạy JS không. Cần serialize đúng JSON-in-HTML context hoặc truyền state qua JSON API.
+**Answer:** The HTML parser still matches the script closing tag at the HTML source level, regardless of whether the type runs JS. Serialize accurately for the JSON-in-HTML context or serve state via a JSON API.
 
-**Câu 6.** HTML sanitization và HTML encoding khác nhau ở đâu?
+**Question 6.** How do HTML sanitization and HTML encoding differ?
 
-**Trả lời:** Encoding hiển thị markup như text; sanitization cho phép một tập markup đã phê duyệt được render thật, đồng thời loại bỏ cấu trúc/attributes/URLs ngoài policy.
+**Answer:** Encoding displays markup as text; sanitization permits an approved subset of markup to render as HTML while stripping disallowed structures, attributes, and URLs.
 
-**Câu 7.** CSP/Trusted Types có thay output encoding không?
+**Question 7.** Do CSP/Trusted Types replace output encoding?
 
-**Trả lời:** Không. Chúng bổ sung cơ chế giới hạn hoặc chặn một số sinks, nhưng source→sink protection và policy đúng ngữ cảnh vẫn cần được áp.
+**Answer:** No. They add a layer constraining or blocking certain sinks, yet source-to-sink defenses and context-accurate policies must still be applied.
 
-**Câu 8.** Vì sao một cột database đã được HTML-encode trước khi lưu không phải lời giải tốt cho mọi consumer?
+**Question 8.** Why is an HTML-encoded database column not a good solution for every consumer?
 
-**Trả lời:** Data có thể đến JSON, email, CSV, search hoặc URL. HTML entities có thể làm sai semantics, double encode và thúc đẩy decode lại; nên encode đúng ở sink cuối cùng.
+**Answer:** Data may flow to JSON, emails, CSV, search, or URLs. HTML entities corrupt semantics, cause double encoding, and tempt re-decoding; encode properly at the final sink instead.
 
-**Câu 9.** Một comment hiển thị an toàn trên web chính có bảo đảm an toàn trên admin dashboard không?
+**Question 9.** Does a comment displayed safely on the main website guarantee safety on the admin dashboard?
 
-**Trả lời:** Không. Dashboard có thể dùng raw HTML helper hoặc third-party widget khác. Mỗi consumer phải được review và test theo sink của mình.
+**Answer:** No. The dashboard might use a raw HTML helper or a different third-party widget. Every consumer must be reviewed and tested at its own sink.
 
-**Câu 10.** Biện pháp nào phù hợp khi user được chọn “màu xanh/rừng/biển” cho badge?
+**Question 10.** What control fits when users pick "green/forest/ocean" for a badge color?
 
-**Trả lời:** Dùng enum/allowlist map tới CSS values cố định rồi gán qua CSSOM/style property. Không nhận arbitrary style source hoặc property names.
+**Answer:** Map an enum/allowlist to fixed CSS values and assign via CSSOM/style property. Never accept arbitrary style source or property names.
 
-**Câu 11.** Vì sao một sanitizer tạo `TrustedHTML` vẫn cần kiểm?
+**Question 11.** Why must a sanitizer producing `TrustedHTML` still be audited?
 
-**Trả lời:** Trusted Types chứng minh value được đưa qua một policy, không chứng minh policy loại bỏ nội dung nguy hiểm. Một pass-through policy có thể không bảo vệ gì.
+**Answer:** Trusted Types confirms a value passed through a policy, not that the policy removed dangerous content. A pass-through policy provides no protection.
 
-**Câu 12.** Test nào giúp chứng minh không có HTML parsing ngoài ý định?
+**Question 12.** What test helps prove no unintended HTML parsing occurs?
 
-**Trả lời:** Render một chuỗi sentinel trông giống markup, rồi kiểm `textContent` giữ nguyên và DOM không có element mới; thêm integration tests với framework/template/browser cuối cùng.
+**Answer:** Render a sentinel string resembling markup, verify `textContent` stays intact and the DOM adds zero new elements; supplement with integration tests against the final framework, template, and browser.
 
-## 36. Ghi nhớ
+## 36. Key Takeaways
 
-**Review encoding sink là cách kiểm tra liệu dữ liệu chưa tin cậy đã đến điểm có thể bị diễn giải thành cú pháp hoặc hành vi hay chưa và protection có đúng parser context ở điểm đó không.** HTML text, quoted attributes, URL navigation, JavaScript source, CSS values, raw HTML fragments và những đầu ra như email/PDF/WebView là **những sink khác nhau**.
+**Reviewing encoding sinks means checking whether untrusted data reaches a point where it can be interpreted as syntax or behavior, and whether the defense matches that exact parser context.** HTML text, quoted attributes, URL navigation, JavaScript source, CSS values, raw HTML fragments, and outputs like email/PDF/WebView are **distinct sinks**.
 
-**Thứ tự ưu tiên:** nếu chỉ cần text, dùng **safe DOM API hoặc auto-escaped framework interpolation**; nếu cần URL, áp scheme/origin/resource policy; nếu cần rich HTML, dùng sanitizer allowlist có kiểm chứng; nếu đi qua nhiều languages/parsers, bảo vệ **từng ranh giới**, không tin một encoding chung. CSP, Trusted Types, validation, authorization và kiểm thử là các lớp hỗ trợ, không thay lựa chọn đúng sink.
+**Priority order:** when only text is needed, use **safe DOM APIs or auto-escaped framework interpolation**; when URLs are needed, enforce scheme/origin/resource policies; when rich HTML is needed, use a verified allowlist sanitizer; when crossing multiple languages/parsers, protect **each boundary** instead of trusting one generic encoding. CSP, Trusted Types, validation, authorization, and testing are supporting layers—not replacements for picking the right sink.
 
-Bài học này áp dụng nguyên tắc cốt lõi của **SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION**: **dữ liệu chưa được tin cậy không được tự trở thành lệnh, truy vấn, cú pháp thực thi hoặc quyền**. Một reviewer chỉ có thể kết luận an toàn khi chứng minh đầy đủ **source → transformations → final sink → interpreter behavior**, bao gồm mọi consumer và những thay đổi ngữ cảnh về sau.
+This lesson applies the core principle of **SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION**: **untrusted data must never become commands, queries, executable syntax, or privileges**. A reviewer can only conclude safety after demonstrating the complete chain **source → transformations → final sink → interpreter behavior**, across every consumer and future context shift.

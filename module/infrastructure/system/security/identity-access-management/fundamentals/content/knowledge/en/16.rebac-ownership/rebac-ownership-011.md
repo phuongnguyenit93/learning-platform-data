@@ -1,46 +1,46 @@
-# Direct object authorization
+# Direct Object Authorization
 
-## 1. Kiểm tra quyền trên một đối tượng cụ thể
+## 1. Checking Permissions on a Specific Object
 
-Direct object authorization trong bài này được hiểu là kiểm tra chủ thể có được thực hiện hành động đang yêu cầu trên đúng đối tượng cụ thể hay không. Đầu vào tối thiểu phải làm rõ ai đang gọi, muốn làm gì và đối tượng thật sự bị tác động là đối tượng nào.
+Direct object authorization in this lesson means checking whether a subject is permitted to perform the requested action on that exact specific object. Minimal inputs must clearly identify who is calling, what they want to do, and which exact object is affected.
 
-Ví dụ, Lan được dùng chức năng quản lý tài liệu. Khi Lan gọi `GET /documents/doc-701`, backend vẫn phải xác định Lan có quyền đọc `doc-701`. Việc đăng nhập thành công hoặc được truy cập endpoint `/documents` chưa chứng minh quyền đối với mọi tài liệu trong hệ thống.
+For example, Lan is allowed to use the document management feature. When Lan calls `GET /documents/doc-701`, the backend still must determine whether Lan has permission to read `doc-701`. Logging in successfully or accessing the `/documents` endpoint does not prove permission on every document in the system.
 
-Trong ReBAC, quyền có thể đến từ quan hệ owner, viewer, editor, thành viên nhóm hoặc quan hệ kế thừa đã được mô hình hóa. Dù quyền đến từ đâu, thao tác cuối cùng vẫn phải được ràng buộc với đối tượng đang được kiểm tra.
+In ReBAC, permissions can come from owner, viewer, editor, team member, or modeled inheritance relationships. Regardless of where permission originates, the final operation still must be bound to the exact object being checked.
 
 ```text
 authorize(subject, action, object, context)
-    -> quyết định cho đúng bộ đầu vào này
+    -> decision for this exact set of inputs
 ```
 
-Cần phân biệt hai cách dùng từ “direct”:
+Distinguish two senses of the word “direct”:
 
-- Kiểm tra quyền trực tiếp cho đối tượng đang được yêu cầu: đây là trách nhiệm của đường thực thi truy cập.
-- Direct grant: một quan hệ cấp quyền được lưu trực tiếp giữa chủ thể và đối tượng, chẳng hạn Lan là viewer của tài liệu.
+- Directly checking permissions for the requested object: this is the responsibility of the access enforcement path.
+- Direct grant: a permission-granting relationship stored directly between a subject and an object, such as Lan being a viewer of the document.
 
-Một lần kiểm tra quyền đối tượng có thể chấp nhận quyền kế thừa nếu policy cho phép. Không nên chỉ tìm direct grant rồi kết luận người dùng không có quyền, cũng không suy ra chỉ cần có một quan hệ bất kỳ là được làm mọi thao tác.
+An object permission check can accept inherited permissions if policy allows them. Never look solely for direct grants and conclude the user lacks permission, nor infer that having any arbitrary relationship permits every operation.
 
-Tài liệu [Direct Access của OpenFGA](https://openfga.dev/docs/modeling/direct-access) mô tả việc biểu diễn quyền truy cập bằng relationship tuple và kiểm tra quan hệ theo authorization model. Các ví dụ còn lại của bài là mô hình tự thiết kế để giải thích nguyên tắc, không phải API hay schema mặc định của một sản phẩm.
+[OpenFGA's Direct Access documentation](https://openfga.dev/docs/modeling/direct-access) describes representing access permissions with relationship tuples and checking relationships against an authorization model. The remaining examples in this lesson are custom-designed models to explain principles, not default APIs or schemas of a product.
 
-## 2. Có quyền vào chức năng chưa đủ để có quyền trên dữ liệu
+## 2. Permission to Access a Feature Is Not Enough for Permission on Data
 
-| Lớp kiểm tra | Câu hỏi | Ví dụ |
+| Check Layer | Question | Example |
 | --- | --- | --- |
-| Authentication | Danh tính nào đang gửi request? | Phiên hoặc token được xác minh thuộc Lan |
-| Function authorization | Danh tính có được dùng chức năng này không? | Được gọi chức năng chỉnh sửa tài liệu |
-| Organization hoặc tenant scope | Request có thuộc phạm vi tổ chức được phép không? | Lan còn membership hiệu lực trong `org-a` |
-| Object authorization | Danh tính có được làm hành động này trên đối tượng này không? | Lan có quyền sửa `doc-701` |
-| Property authorization | Trường dữ liệu nào được đọc hoặc thay đổi? | Lan sửa tiêu đề nhưng không tự đổi owner |
+| Authentication | Which identity is sending the request? | Session or token verified as belonging to Lan |
+| Function authorization | Can the identity use this feature? | Allowed to invoke document editing feature |
+| Organization or tenant scope | Does the request fall within an allowed org scope? | Lan retains valid membership in `org-a` |
+| Object authorization | Can the identity perform this action on this object? | Lan has permission to edit `doc-701` |
+| Property authorization | Which data fields can be read or modified? | Lan edits title but cannot change owner |
 
-Các lớp này bổ sung cho nhau. Kiểm tra membership trong organization có thể chặn người ngoài tổ chức, nhưng chưa bảo vệ tài liệu riêng giữa hai thành viên cùng tổ chức. Kiểm tra quyền sửa tài liệu cũng chưa đồng nghĩa người gọi được sửa trường owner hoặc danh sách grant.
+These layers complement one another. Checking organization membership can block outsiders, yet does not protect private documents between two members of the same organization. Checking document-editing permission also does not mean the caller can modify the owner field or the grant list.
 
-OWASP gọi việc thiếu kiểm soát trên đối tượng là Broken Object Level Authorization — BOLA. Trong [API1:2023](https://api-security.owasp.org/editions/2023/en/0xa1-broken-object-level-authorization/), OWASP nhấn mạnh rằng endpoint thực hiện thao tác trên đối tượng nhận qua ID phải kiểm tra quyền cho hành động và đối tượng được yêu cầu.
+OWASP calls missing object-level control Broken Object Level Authorization — BOLA. In [API1:2023](https://api-security.owasp.org/editions/2023/en/0xa1-broken-object-level-authorization/), OWASP emphasizes that endpoints operating on objects received via IDs must check permissions for the requested action and object.
 
-Không nên biến mọi quyết định thành `hasRole("USER")`. Role là một dữ kiện; object authorization cần chính sách diễn đạt mối liên hệ giữa role hoặc quan hệ của người dùng với đối tượng thực tế.
+Never turn every decision into `hasRole("USER")`. A role is one fact; object authorization requires policy expressing the connection between a user's roles or relationships and the actual object.
 
-## 3. Direct object reference và lỗi IDOR
+## 3. Direct Object References and IDOR Vulnerabilities
 
-Ứng dụng thường đưa định danh đối tượng vào URL, query string hoặc body:
+Applications routinely put object identifiers in URLs, query strings, or bodies:
 
 ```http
 GET /documents/doc-701
@@ -51,38 +51,38 @@ Content-Type: application/json
 { "documentIds": ["doc-701", "doc-702"] }
 ```
 
-Đây là các tham chiếu trực tiếp đến đối tượng. Bản thân việc dùng tham chiếu như vậy không phải lỗ hổng. Lỗi xuất hiện khi backend sử dụng tham chiếu mà thiếu kiểm tra quyền cần thiết.
+These are direct object references. Using such references is not a vulnerability by itself. The bug appears when the backend uses the reference without required authorization checks.
 
-Ví dụ thiết kế sai:
+Flawed design example:
 
 ```text
-1. Backend xác thực người dùng đã đăng nhập.
-2. Lấy documentId từ request.
-3. Truy vấn tài liệu theo documentId.
-4. Trả nội dung tài liệu.
+1. Backend authenticates the logged-in user.
+2. Reads documentId from the request.
+3. Queries the document by documentId.
+4. Returns document content.
 ```
 
-Nếu thiếu bước kiểm tra quan hệ giữa người gọi và tài liệu, Lan có thể gửi ID của tài liệu mà Lan không được phép đọc. ID có thể bị biết qua một đường hợp lệ khác, log, liên kết được chuyển tiếp hoặc dữ liệu hiển thị ở nơi khác; không cần giả định mọi ID đều dễ đoán.
+Without checking the relationship between caller and document, Lan can submit the ID of a document Lan is not allowed to read. IDs can become known via another valid path, logs, forwarded links, or data displayed elsewhere; there is no need to assume every ID is guessable.
 
-UUID, mã ngẫu nhiên hoặc ID được che giấu có thể giảm khả năng dò tìm. Chúng không chứng minh quyền truy cập. [OWASP IDOR Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Insecure_Direct_Object_Reference_Prevention_Cheat_Sheet.html) phân biệt việc tăng độ khó đoán của định danh với kiểm soát quyền đối tượng.
+UUIDs, random codes, or obfuscated IDs can reduce enumeration. They do not prove access permission. [OWASP IDOR Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Insecure_Direct_Object_Reference_Prevention_Cheat_Sheet.html) distinguishes increasing identifier unpredictability from object-level authorization control.
 
-Mã hóa ID cũng không tự tạo authorization. Nếu một người có được mã định danh đã mã hóa của tài nguyên khác, backend vẫn phải xác định người đó được phép làm gì với tài nguyên ấy.
+Encrypting IDs does not create authorization either. If someone obtains the encrypted identifier of another resource, the backend still must determine what that person is allowed to do with that resource.
 
-## 4. Mô hình ReBAC minh họa cho tài liệu
+## 4. Illustrative ReBAC Model for Documents
 
-### 4.1. Dữ liệu và quan hệ
+### 4.1. Data and Relationships
 
-Ví dụ có hai organization, trong bài được dùng như hai tenant dữ liệu:
+The example has two organizations, used in this lesson as two data tenants:
 
-| Đối tượng | Organization | Owner | Quan hệ bổ sung |
+| Object | Organization | Owner | Additional Relationship |
 | --- | --- | --- | --- |
-| `doc-701` | `org-a` | Bình | Lan có grant `READ` |
-| `doc-702` | `org-a` | Chi | Lan không có grant |
-| `doc-801` | `org-b` | Dũng | Lan không có grant |
+| `doc-701` | `org-a` | Bình | Lan has `READ` grant |
+| `doc-702` | `org-a` | Chi | Lan has no grant |
+| `doc-801` | `org-b` | Dũng | Lan has no grant |
 
-Lan là thành viên đang hoạt động của `org-a`. Điều đó không tự cấp quyền đọc `doc-702`, dù nó cùng organization với `doc-701`.
+Lan is an active member of `org-a`. That does not automatically grant read access to `doc-702`, even though it shares an organization with `doc-701`.
 
-Các cạnh có thể được trình bày bằng ký hiệu minh họa:
+Edges can be presented in illustrative notation:
 
 ```text
 organization:org-a#member@user:lan
@@ -94,42 +94,42 @@ document:doc-702#owner@user:chi
 ```mermaid
 flowchart LR
     L[Lan] -->|member ACTIVE| A[org-a]
-    B[Bình] -->|owner| D1[doc-701]
+    B[Binh] -->|owner| D1[doc-701]
     L -->|viewer / READ| D1
     C[Chi] -->|owner| D2[doc-702]
-    D1 -->|thuộc| A
-    D2 -->|thuộc| A
-    D3[doc-801] -->|thuộc| O[org-b]
+    D1 -->|belongs to| A
+    D2 -->|belongs to| A
+    D3[doc-801] -->|belongs to| O[org-b]
 ```
 
-Đồ thị chưa tự quyết định ý nghĩa của mọi cạnh. Policy phải nêu rõ owner được thực hiện thao tác nào, editor có được đọc hay không và member có được hưởng quyền tài liệu chung hay không.
+A graph does not determine the meaning of every edge on its own. Policy must state which operations an owner can perform, whether editors can read, and whether members enjoy shared document permissions.
 
-### 4.2. Chính sách được chọn cho bài
+### 4.2. Policy Chosen for the Lesson
 
-Ví dụ chọn bốn action riêng: `READ`, `UPDATE`, `SHARE`, `DELETE`.
+The example picks four distinct actions: `READ`, `UPDATE`, `SHARE`, `DELETE`.
 
 ```text
 CommonGate(subject, object, context):
-    tài khoản subject còn hoạt động
-    organization của context khớp organization của object
-    subject có membership hiệu lực trong organization đó
+    subject account is active
+    context organization matches object organization
+    subject has valid membership in that organization
 
-READ hoặc UPDATE:
-    CommonGate AND (subject là owner OR có grant đúng action)
+READ or UPDATE:
+    CommonGate AND (subject is owner OR has grant for exact action)
 
-SHARE hoặc DELETE:
-    CommonGate AND subject là owner
+SHARE or DELETE:
+    CommonGate AND subject is owner
 ```
 
-Trong mô hình này, grant được cấp trực tiếp chỉ dành cho READ hoặc UPDATE và có thể có thời hạn. UPDATE không tự bao hàm READ. Nếu sản phẩm muốn editor có cả hai quyền, phải cấp hai action hoặc định nghĩa quan hệ suy luận rõ ràng.
+In this model, directly granted permissions apply only to READ or UPDATE and may be time-bounded. UPDATE does not automatically imply READ. If a product wants editors to have both permissions, grant both actions or define an explicit derivation relationship.
 
-Owner cũng không vượt qua CommonGate. Nếu owner đã bị đình chỉ membership, backend cần luồng quản trị để chuyển ownership hoặc xử lý tài nguyên theo chính sách; không tự bỏ ranh giới organization.
+Even an owner does not bypass CommonGate. If the owner's membership is suspended, the backend needs an administrative workflow to transfer ownership or handle the resource per policy; never drop the organization boundary automatically.
 
-Đây là lựa chọn minh họa. Một hệ thống khác có thể hỗ trợ chia sẻ cho người ngoài hoặc cho phép nhóm quản trị xóa tài liệu. Những đường cấp quyền đó phải được bổ sung có chủ đích, không suy ra từ tên role hoặc một biểu thức `OR admin` không có phạm vi.
+This is an illustrative choice. Another system might support external sharing or let an admin group delete documents. Those permission-granting paths must be added intentionally, never inferred from a role name or an unscoped `OR admin` expression.
 
-### 4.3. Quyền hiệu lực và grant trực tiếp
+### 4.3. Effective Permissions and Direct Grants
 
-Nếu có thêm nhánh team hoặc thư mục cha, công thức quyền có thể mở rộng:
+If team or parent-folder branches are added, the permission formula can expand:
 
 ```text
 CanRead = CommonGate AND (
@@ -140,27 +140,27 @@ CanRead = CommonGate AND (
 )
 ```
 
-Backend vẫn phải kiểm tra quyền READ trên chính đối tượng được yêu cầu. Việc quyền được suy ra qua thư mục cha không cho phép backend kiểm tra một thư mục bất kỳ rồi đọc tài liệu không thuộc thư mục đó.
+The backend still must check READ permission on the exact requested object. Deriving permission via a parent folder does not allow the backend to check an arbitrary folder and then read a document not belonging to that folder.
 
-## 5. Luồng kiểm tra phía server
+## 5. Server-Side Checking Flow
 
-Một luồng thực thi rõ ràng gồm:
+A clear enforcement flow consists of:
 
 ```text
-1. Xác minh danh tính và thiết lập context từ nguồn được tin cậy.
-2. Chuẩn hóa action từ thao tác nghiệp vụ của endpoint.
-3. Lấy đúng định danh tài nguyên được yêu cầu.
-4. Nạp metadata tối thiểu và xác nhận phạm vi tài nguyên.
-5. Đánh giá quyền cho subject + action + tài nguyên thực tế.
-6. Thực hiện thao tác trên chính tài nguyên đã kiểm tra.
-7. Chỉ trả dữ liệu được phép và ghi dấu vết cần thiết.
+1. Verify identity and establish context from trusted sources.
+2. Normalize action from the endpoint's business operation.
+3. Obtain the exact requested resource identifier.
+4. Load minimal metadata and confirm resource scope.
+5. Evaluate permission for subject + action + actual resource.
+6. Perform the operation on the exact checked resource.
+7. Return only permitted data and record required audit trail.
 ```
 
-OWASP khuyến nghị kiểm tra quyền trên mỗi request và đặt kiểm soát ở nơi thực sự bảo vệ tài nguyên trong [Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html). Một nút bị ẩn trên giao diện không thay thế được kiểm tra ở backend.
+OWASP recommends checking permissions on every request and placing controls where resources are actually protected in the [Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html). A hidden button in the UI cannot replace backend checks.
 
-### 5.1. Không tin owner hoặc membership do client tự khai
+### 5.1. Do Not Trust Client-Declared Owner or Membership
 
-Payload sau không phải bằng chứng Lan là owner:
+The following payload is not proof that Lan is owner:
 
 ```json
 {
@@ -171,46 +171,46 @@ Payload sau không phải bằng chứng Lan là owner:
 }
 ```
 
-Backend phải lấy owner và organization của tài liệu từ dữ liệu tài nguyên được quản trị. Principal lấy từ danh tính đã xác thực. Membership và grant lấy từ nguồn phân quyền có thẩm quyền hoặc bản sao đáp ứng độ mới đã cam kết.
+The backend must obtain the document's owner and organization from governed resource data. Principal comes from authenticated identity. Memberships and grants come from the authoritative authorization source or a replica meeting committed freshness.
 
-Client có thể chỉ ra organization muốn làm việc. Giá trị đó là lựa chọn cần được xác minh, không phải quyền để tự đổi phạm vi truy vấn.
+The client may indicate which organization it wants to work in. That value is a choice requiring verification, not authority to alter query scope arbitrarily.
 
-### 5.2. Không làm lộ nội dung trước khi kiểm tra
+### 5.2. Do Not Leak Content Before Checking
 
-Backend có thể cần nạp owner, organization và version để đánh giá. Việc nạp metadata nội bộ không có nghĩa được trả metadata đó cho người gọi. Tên tệp, preview, số lượng bình luận và đường dẫn tải cũng có thể là dữ liệu cần bảo vệ.
+The backend may need to load owner, organization, and version for evaluation. Loading internal metadata does not mean returning that metadata to the caller. Filenames, previews, comment counts, and download URLs can also be data requiring protection.
 
-Không bắt đầu stream tệp rồi mới kiểm tra quyền. Khi đã gửi một phần nội dung, việc trả lỗi sau đó không thu hồi được phần đã lộ.
+Never start streaming a file and check permissions afterward. Once part of the content has been sent, returning an error later cannot recall what was already exposed.
 
-### 5.3. Đặt kiểm soát trên mọi đường truy cập
+### 5.3. Place Controls on Every Access Path
 
-REST, GraphQL resolver, công việc nền, WebSocket, endpoint preview và tải attachment đều có thể truy cập cùng đối tượng. Đặt kiểm tra chỉ ở một controller chưa chắc bao phủ đường gọi nội bộ hoặc một giao diện khác.
+REST, GraphQL resolvers, background jobs, WebSockets, preview endpoints, and attachment downloads can all reach the same object. Putting checks only on one controller may miss internal calls or another interface.
 
-Có thể tổ chức một service nghiệp vụ hoặc một tầng truy cập tài nguyên làm điểm kiểm tra chung, kết hợp các ràng buộc ở repository theo kiến trúc. Cần biết điểm nào không thể bị bỏ qua khi thao tác thực sự xảy ra, thay vì chỉ thêm nhiều annotation mà chưa kiểm tra hiệu lực.
+A business service or resource-access layer can serve as a shared enforcement point, combined with repository constraints per architecture. Know which point cannot be bypassed when the operation actually runs, rather than adding numerous annotations without verifying their effect.
 
-## 6. Định danh tài nguyên và đường dẫn lồng nhau
+## 6. Resource Identifiers and Nested Paths
 
-### 6.1. Đúng loại, đúng phạm vi, đúng ID
+### 6.1. Right Type, Right Scope, Right ID
 
-Một định danh quyền nên có đủ loại đối tượng và namespace phù hợp. `document:42` và `invoice:42` không phải cùng đối tượng chỉ vì cùng số 42.
+An authorization identifier should include object type and appropriate namespace. `document:42` and `invoice:42` are not the same object just because both carry number 42.
 
-Nếu ID chỉ duy nhất trong tenant, khóa logic của đối tượng phải gồm tenant cùng ID. Nếu ID duy nhất toàn cục, tenant vẫn có thể là điều kiện truy cập cần kiểm tra; tính duy nhất không làm mất ranh giới quyền.
+If IDs are unique only within a tenant, the object's logical key must include tenant plus ID. Even if IDs are globally unique, tenant may still be an access condition requiring verification; uniqueness does not erase permission boundaries.
 
 ```text
 Request:   subject=Lan, action=READ, object=document:org-a/doc-701
-Decision:  chỉ có giá trị cho đúng subject, action và object đó
+Decision:  valid solely for that exact subject, action, and object
 ```
 
-### 6.2. Không tin quan hệ cha–con từ URL
+### 6.2. Do Not Trust Parent–Child Relationships from URLs
 
-Xét đường dẫn:
+Consider the path:
 
 ```http
 GET /projects/project-a/documents/doc-701
 ```
 
-Backend phải xác nhận tài liệu thực sự thuộc `project-a`, rồi kiểm tra quyền theo policy. Không được kiểm tra Lan có quyền ở `project-a` nhưng lại lấy `doc-701` chỉ bằng ID trong kho toàn cục.
+The backend must confirm the document actually belongs to `project-a`, then check permissions under policy. Never check that Lan has permission on `project-a` and then fetch `doc-701` solely by global ID.
 
-Một truy vấn metadata minh họa:
+An illustrative metadata query:
 
 ```sql
 SELECT id, project_id, organization_id, owner_id, version
@@ -220,15 +220,15 @@ WHERE organization_id = :verified_organization_id
   AND id = :document_id;
 ```
 
-Truy vấn có phạm vi làm giảm nguy cơ ghép nhầm đối tượng. Nó chưa tự kiểm tra mọi grant trên tài liệu. Nếu policy cho phép đọc qua project, đường suy luận phải dùng chính project mà tài liệu thuộc về.
+Scoped queries reduce the risk of matching the wrong object. They do not automatically check all grants on the document. If policy permits reading via project, the derivation path must use the exact project the document belongs to.
 
-### 6.3. Không đổi đối tượng sau khi đã kiểm tra
+### 6.3. Do Not Swap the Object After Checking
 
-Một lỗi dễ bỏ sót là kiểm tra `documentId` trong route nhưng khi cập nhật lại dùng `id` từ body. Cần chọn một định danh chính thức hoặc buộc chúng khớp trước khi thực hiện. Nếu chúng không khớp, từ chối request thay vì áp dụng quyền của đối tượng này cho đối tượng khác.
+An easily overlooked bug is checking `documentId` from the route while updating using `id` from the body. Choose one canonical identifier or force them to match before proceeding. If they conflict, reject the request instead of applying one object's permission decision to another object.
 
-## 7. Java minh họa kiểm tra quyền đúng đối tượng
+## 7. Java Illustration of Object-Specific Permission Checks
 
-Ví dụ Java 17 sau cài đặt phần policy đơn giản của bài: owner có bốn action, grant trực tiếp chỉ cho READ hoặc UPDATE và luôn cần các điều kiện chung. Code này chỉ minh họa quyết định trong bộ nhớ; không triển khai xác thực, truy vấn dữ liệu hay tính nhất quán giữa các nguồn.
+The Java 17 example below implements the lesson's simple policy: owner gets four actions, direct grants give only READ or UPDATE, and general conditions are always required. This code illustrates in-memory decisions only; it does not implement authentication, data queries, or cross-source consistency.
 
 ```java
 import java.time.Instant;
@@ -323,7 +323,7 @@ public class DirectObjectAuthorizationExample {
 }
 ```
 
-Kết quả kỳ vọng:
+Expected output:
 
 ```text
 true
@@ -333,80 +333,80 @@ true
 false
 ```
 
-Lần thứ ba cố sử dụng metadata và grant của `doc-701` cho request yêu cầu `doc-702`; phép kiểm tra định danh ngăn việc dùng nhầm quyết định. Lần cuối có grant READ nhưng không qua điều kiện membership.
+The third call attempts to reuse metadata and grants of `doc-701` for a request asking for `doc-702`; the identifier check prevents applying the wrong decision. The last call has a READ grant but fails the membership condition.
 
-Trường `membershipActive` trong Actor chỉ là kết quả đã được backend kiểm chứng cho đúng cặp `(principalId, organizationId)` ở thời điểm phù hợp. Không bind trực tiếp JSON từ client vào record Actor. Bài dùng một Boolean để làm gọn ví dụ, không coi Boolean tự khai là bằng chứng membership.
+`membershipActive` in Actor is strictly a backend-verified outcome for the exact `(principalId, organizationId)` pair at an appropriate time. Never bind client JSON directly into the Actor record. The lesson uses a Boolean to keep the example concise, not to treat self-asserted Booleans as proof of membership.
 
-Đoạn code bỏ qua grant null; dữ liệu từ kho thực tế cần được kiểm tra schema và giám sát lỗi. Không được biến lỗi truy vấn grant hoặc lỗi engine thành một grant mặc định. Khi thêm một action mới, phải xét lại policy: nhánh owner trả true hiện mang ý nghĩa owner được thực hiện mọi action trong enum đã định nghĩa.
+The snippet skips null grants; real store data needs schema validation and error monitoring. Never convert a grant-query error or engine error into a default grant. When adding a new action, revisit the policy: the owner branch returning true currently means the owner can perform every action in the defined enum.
 
-Ví dụ không có đường kế thừa team hoặc folder. Nếu hệ thống có các đường ấy, kiểm tra quyền hiệu lực phải bổ sung chúng theo policy, đồng thời giữ ràng buộc chủ thể, action, đối tượng và organization.
+The example lacks team or folder inheritance paths. If a system has those paths, effective permission checks must include them per policy while keeping subject, action, object, and organization bindings intact.
 
-## 8. Quyền trên đối tượng khác quyền sửa mọi trường
+## 8. Object Permission Differs from Permission to Edit Every Field
 
-Một người có quyền UPDATE tiêu đề không nhất thiết có quyền thay owner, organization hay danh sách người được chia sẻ.
+Someone with UPDATE permission on a title does not necessarily have permission to change owner, organization, or the shared user list.
 
-Payload cập nhật cần được giới hạn theo nghiệp vụ:
+Update payloads must be constrained per business rules:
 
 ```json
 {
-  "title": "Kế hoạch quý mới",
-  "description": "Nội dung đã cập nhật"
+  "title": "New Quarterly Plan",
+  "description": "Updated content"
 }
 ```
 
-Nếu endpoint thông thường nhận toàn bộ entity rồi sao chép mọi field vào cơ sở dữ liệu, người gọi có thể đưa thêm `ownerId`, `organizationId` hoặc `grants`. Khi đó kiểm tra UPDATE trên đối tượng cũ không chứng minh được quyền tạo trạng thái đặc quyền mới.
+If an ordinary endpoint accepts the entire entity and copies every field into the database, a caller can include `ownerId`, `organizationId`, or `grants`. In that case, checking UPDATE on the old object does not prove permission to create the new privileged state.
 
-Có thể tách lệnh thay đổi nội dung, thay owner và chia sẻ tài liệu. Mỗi lệnh có action, kiểm tra và dữ liệu được phép thay đổi riêng. Không lấy việc entity có setter làm căn cứ rằng mọi người có quyền UPDATE đều được gọi setter đó.
+Separate commands that modify content, change owner, and share documents. Each command gets its own action, checks, and updatable fields. Never treat an entity having a setter as grounds for letting anyone with UPDATE invoke that setter.
 
-Tạo tài nguyên cũng cần kiểm tra phạm vi đích. Trước khi tài liệu tồn tại chưa có tài liệu để kiểm tra ownership, nhưng vẫn có organization, project hoặc folder nơi nó sẽ được tạo. Backend phải xác định người gọi có quyền tạo ở đó và chủ sở hữu ban đầu được gán theo chính sách nào.
+Creating resources also requires checking destination scope. Before a document exists there is no document to check ownership on, yet there is still the organization, project, or folder where it will be created. The backend must determine whether the caller can create there and how initial owner is assigned by policy.
 
-Nếu client được chọn owner khi tạo, phải có capability tương ứng. Nếu không, backend tự thiết lập owner từ principal đã xác thực hoặc quy tắc nghiệp vụ, không tin trường owner trong payload.
+If the client may choose owner on creation, require a corresponding capability. Otherwise, the backend sets owner from the authenticated principal or business rules, ignoring any owner field in the payload.
 
-## 9. Thao tác liên quan đến nhiều đối tượng
+## 9. Operations Involving Multiple Objects
 
-### 9.1. Di chuyển và sao chép
+### 9.1. Moving and Copying
 
-Di chuyển tài liệu từ thư mục A sang B không chỉ là UPDATE tài liệu:
+Moving a document from folder A to B is not just an UPDATE on the document:
 
 ```text
 CanMove(user, document, source, destination):
-    document thực sự thuộc source
-    AND user được chuyển document ra khỏi source
-    AND user được tạo hoặc đặt document vào destination
-    AND phạm vi organization phù hợp
-    AND quy tắc kế thừa, chia sẻ và ownership sau di chuyển hợp lệ
+    document actually belongs to source
+    AND user can move document out of source
+    AND user can create or place document in destination
+    AND organization scope matches
+    AND inheritance, sharing, and ownership rules after move are valid
 ```
 
-Nếu quyền đọc được kế thừa từ thư mục cha, thay parent có thể khiến một tập người khác nhìn thấy tài liệu. Vì vậy kiểm tra quyền đổi parent phải xét tác động chia sẻ, không chỉ giá trị khóa ngoại mới có tồn tại hay không.
+If read permission inherits from the parent folder, changing parent can expose the document to a different set of people. Thus, permission checks for changing parent must consider sharing impact, not merely whether the new foreign key exists.
 
-Với sao chép, cần quyền đọc hoặc xuất nội dung nguồn, quyền tạo ở đích và chính sách đối với metadata cùng grant được sao chép. Không tự sao chép ACL cũ sang organization mới.
+For copying, require permission to read or export source content, permission to create in destination, and policies for metadata and grants to copy. Never automatically copy old ACLs into a new organization.
 
-### 9.2. Gắn tài nguyên liên quan
+### 9.2. Attaching Related Resources
 
-Xét request tạo bình luận có `documentId` và `attachmentId`. Người gọi có quyền bình luận trên tài liệu chưa chứng minh được quyền dùng attachment đó. Backend phải kiểm tra attachment được phép liên kết, thuộc phạm vi phù hợp và không làm lộ dữ liệu của đối tượng khác.
+Consider a comment-creation request containing `documentId` and `attachmentId`. Having permission to comment on the document does not prove permission to use that attachment. The backend must verify the attachment is eligible to link, belongs to an appropriate scope, and does not leak data from another object.
 
-Nguyên tắc tương tự áp dụng cho gắn hóa đơn vào đơn hàng, đổi project của ticket hoặc chọn tài khoản nhận dữ liệu xuất. Mọi tham chiếu bảo mật có ý nghĩa trong lệnh cần được xác minh, thay vì chỉ kiểm tra đối tượng đầu tiên của request.
+The same principle applies to attaching invoices to orders, changing a ticket's project, or picking an account to receive exported data. Every security-relevant reference in a command must be verified rather than checking only the first object of the request.
 
-### 9.3. Chia sẻ và chuyển ownership
+### 9.3. Sharing and Ownership Transfer
 
-Quyền đọc không đồng nghĩa quyền cấp lại quyền đọc cho người khác. Trong policy của bài, chỉ owner qua CommonGate được SHARE. Sau đó luồng chia sẻ vẫn phải kiểm tra người nhận, loại grant, thời hạn và phạm vi có được phép hay không.
+Read permission is not synonymous with permission to re-share read access. Under this lesson's policy, only owner through CommonGate gets SHARE. Even then, the sharing flow still must check whether the recipient, grant type, duration, and scope are permitted.
 
-Chuyển ownership cần xác định người nhận có thể nhận ownership trong organization hay không, trạng thái tài nguyên sau chuyển đổi và quyền của owner cũ. Việc cập nhật một cột `owner_id` không thay thế toàn bộ quy trình cấp và thu hồi quyền liên quan.
+Ownership transfer must verify whether the recipient can receive ownership in the organization, the resource's post-transfer state, and the old owner's permissions. Updating an `owner_id` column does not replace the full related grant and revocation workflow.
 
-## 10. Kiểm tra và sử dụng phải gắn với cùng trạng thái
+## 10. Check and Use Must Bind to the Same State
 
-Giữa lúc kiểm tra quyền và lúc ghi dữ liệu, owner, parent, membership hoặc grant có thể thay đổi. Đây là rủi ro TOCTOU — time of check to time of use.
+Between checking permission and writing data, owner, parent, membership, or grants can change. This is TOCTOU risk — time of check to time of use.
 
 ```text
-T0: Lan có grant UPDATE trên doc-701.
-T1: Backend đánh giá và cho phép Lan cập nhật.
-T2: Bình thu hồi grant UPDATE.
-T3: Backend ghi thay đổi dựa trên quyết định ở T1.
+T0: Lan has an UPDATE grant on doc-701.
+T1: Backend evaluates and permits Lan to update.
+T2: Bình revokes the UPDATE grant.
+T3: Backend writes changes based on the T1 decision.
 ```
 
-Hệ thống cần xác định thao tác T3 có hợp lệ theo mô hình nhất quán đã chọn hay không. Không thể chỉ nói “đã kiểm tra ở T1” mà không công bố quyết định còn hiệu lực trong điều kiện nào.
+The system must define whether operation T3 is valid under its chosen consistency model. You cannot merely say “checked at T1” without stating under which conditions a decision remains valid.
 
-Trong một cơ sở dữ liệu, có thể tổ chức kiểm tra cùng giao dịch, khóa dữ liệu cần thiết hoặc dùng điều kiện cập nhật phù hợp. Ví dụ sau chỉ bảo vệ version và phạm vi của bản ghi tài liệu:
+Within a single database, checks can run inside the same transaction, lock required rows, or use appropriate conditional updates. The example below protects only the document record's version and scope:
 
 ```sql
 UPDATE documents
@@ -417,17 +417,17 @@ WHERE organization_id = :verified_organization_id
   AND version = :evaluated_document_version;
 ```
 
-Backend phải kiểm tra số hàng bị tác động. Nếu không cập nhật được vì version đã đổi, không tự bỏ điều kiện version rồi thử lại bằng quyết định cũ. Cần đọc lại và đánh giá phù hợp.
+The backend must inspect affected row count. If the update fails because version changed, never drop the version condition and retry using the old decision. Re-read and re-evaluate properly.
 
-Điều kiện version của tài liệu không tự phát hiện grant bị xóa ở bảng khác hoặc membership bị đình chỉ trong dịch vụ khác. Muốn bảo vệ cả các thay đổi đó, phải phối hợp version, giao dịch, ràng buộc hoặc cơ chế nhất quán trên những dữ liệu thực sự ảnh hưởng đến quyền.
+A version check on the document table does not detect grants deleted in another table or memberships suspended in another service. To guard against those changes as well, coordinate versions, transactions, constraints, or consistency mechanisms across the data that actually affects permissions.
 
-Trong kiến trúc tách PDP hoặc relationship store, quyết định có thể gắn với revision và policy version nếu engine hỗ trợ. Đường ghi phải biết cách sử dụng hoặc giới hạn hiệu lực của thông tin đó. Một decision ID chỉ phục vụ ghi dấu vết không tự trở thành cơ chế khóa hay token cấp quyền.
+In architectures with a separate PDP or relationship store, decisions can carry a revision and policy version if supported by the engine. The write path must know how to apply or bound the validity of that information. A decision ID meant solely for audit trails does not turn into a lock or permission-granting token on its own.
 
-## 11. Batch, danh sách và xuất dữ liệu
+## 11. Batch Operations, Lists, and Data Exports
 
-### 11.1. Không kiểm tra một ID rồi xử lý cả mảng
+### 11.1. Never Check One ID and Process the Whole Array
 
-Request có nhiều ID cần kiểm tra theo từng đối tượng hoặc sử dụng một truy vấn quyền tương đương đã được chứng minh giữ đúng policy:
+A request with multiple IDs must check per object or use an equivalent permission query proven to uphold policy:
 
 ```json
 {
@@ -436,95 +436,95 @@ Request có nhiều ID cần kiểm tra theo từng đối tượng hoặc sử 
 }
 ```
 
-Trong dữ liệu minh họa, Lan được đọc `doc-701`, không được đọc `doc-702` và không có phạm vi `org-b` của `doc-801`. Cho phép xuất cả ba vì phần tử đầu hợp lệ là sai.
+In the illustrative data, Lan can read `doc-701`, cannot read `doc-702`, and lacks `org-b` scope for `doc-801`. Allowing export of all three because the first element passed is wrong.
 
-API phải công bố semantics của batch. Ví dụ có thể chọn một trong hai hợp đồng:
+APIs must publish batch semantics. For example, choose one of two contracts:
 
-- Toàn bộ hoặc không thao tác nào: xác minh quyền và điều kiện cho mọi đối tượng trước khi tạo tác động, rồi thực thi theo cơ chế bảo đảm tính nguyên tử đã chọn.
-- Kết quả riêng từng đối tượng: chỉ thực hiện những thao tác được phép và trả trạng thái từng phần theo hợp đồng không tiết lộ thông tin trái quyền.
+- All-or-nothing: verify permissions and conditions for all objects before causing side effects, then execute under the chosen atomicity mechanism.
+- Per-object outcomes: execute only permitted operations and return per-item status under a contract that leaks no unauthorized information.
 
-Việc đánh giá mọi quyền trước khi ghi không tự làm một batch phân tán trở thành giao dịch nguyên tử. Nếu cần bảo đảm toàn bộ hoặc không có gì, còn phải giải quyết rollback, thay đổi đồng thời và thất bại giữa các bước thực thi.
+Evaluating all permissions before writing does not automatically turn a distributed batch into an atomic transaction. If all-or-nothing is required, also handle rollbacks, concurrent changes, and partial execution failures.
 
-### 11.2. Danh sách cũng là truy cập đối tượng
+### 11.2. Lists Are Also Object Access
 
-Endpoint chi tiết bị chặn nhưng endpoint tìm kiếm trả tiêu đề, snippet hoặc download URL của tài liệu riêng vẫn làm lộ dữ liệu. Phân quyền cần áp dụng cho kết quả danh sách và các trường liên quan.
+A detail endpoint being blocked while a search endpoint returns titles, snippets, or download URLs of private documents still leaks data. Authorization must apply to list results and associated fields.
 
-Lọc quyền sau khi phân trang có thể làm trang thiếu dữ liệu hoặc cursor khó nhất quán. Trả tổng số bản ghi trước khi lọc còn có thể lộ sự tồn tại của đối tượng. Cần thiết kế truy vấn có quyền, chỉ mục quyền hoặc quy trình lọc phù hợp với policy và mức nhất quán thực tế.
+Filtering permissions after pagination can cause sparse pages or inconsistent cursors. Returning total counts before filtering can also reveal object existence. Design permission-aware queries, permission indexes, or filtering pipelines suited to policy and actual consistency levels.
 
-Chỉ mục tìm kiếm chứa bản sao ACL cũng cần cập nhật khi quyền đổi. Nếu chỉ mục chậm hơn nguồn có thẩm quyền, có thể cần kiểm tra lại trước khi trả nội dung nhạy cảm hoặc trước thao tác tải và xuất.
+Search indexes holding ACL replicas must also update when permissions change. If an index lags behind the authoritative source, re-check before returning sensitive content or before download and export operations.
 
-### 11.3. Xuất dữ liệu là một thao tác riêng
+### 11.3. Data Export Is a Separate Operation
 
-Quyền đọc một bản ghi không luôn đồng nghĩa quyền tải toàn bộ dữ liệu hoặc xuất dữ liệu hàng loạt. Nếu nghiệp vụ phân biệt READ và EXPORT, cần action riêng với điều kiện tương ứng.
+Reading one record does not always mean permission to download all data or bulk-export. If business logic distinguishes READ and EXPORT, create a separate action with corresponding conditions.
 
-Job xuất chạy sau khi nhận request phải biết nó chạy thay người dùng hay theo danh tính dịch vụ được ủy quyền độc lập. Việc người dùng từng được phép tạo job không tự chứng minh mọi đối tượng còn được phép truy cập tại thời điểm thực thi.
+Export jobs running after request receipt must know whether they run on behalf of the user or under an independently authorized service identity. A user having been permitted to create a job does not prove every object remains accessible at execution time.
 
-## 12. Tệp đính kèm, object storage và liên kết tải
+## 12. Attachments, Object Storage, and Download Links
 
-### 12.1. Kiểm tra attachment như một tài nguyên
+### 12.1. Check Attachments as Resources
 
-Đường tải tệp cần xác định attachment thuộc tài liệu nào và policy có cho kế thừa quyền đọc từ tài liệu hay không. Không chỉ kiểm tra `documentId` rồi dùng `storageKey` bất kỳ do client gửi.
+File download paths must determine which document an attachment belongs to and whether policy inherits read access from the document. Never check `documentId` and then use an arbitrary `storageKey` supplied by the client.
 
 ```text
 attachmentId
-    -> metadata attachment phía server
-    -> tài liệu và organization thực tế
-    -> kiểm tra quyền tải
-    -> storage object hoặc version đúng
+    -> server-side attachment metadata
+    -> actual document and organization
+    -> download permission check
+    -> exact storage object or version
 ```
 
-Nếu client được tự chỉ định bucket, object key hoặc đường dẫn tệp, backend có thể dùng đặc quyền của dịch vụ để đọc nhầm đối tượng. Nên ánh xạ từ định danh nghiệp vụ đã được phân quyền sang vị trí lưu trữ được backend quản lý.
+If clients can specify bucket, object key, or file path themselves, the backend can use service privileges to read the wrong object. Map from an authorized business identifier to a backend-managed storage location.
 
-### 12.2. Cấp URL tải cũng là cấp khả năng truy cập
+### 12.2. Issuing Download URLs Also Grants Access Capability
 
-Đối với URL có chữ ký, phải kiểm tra quyền trước khi phát hành URL cho đúng object và action. Trong Amazon S3, presigned URL được mô tả là một dạng bearer token: người có URL có thể sử dụng khả năng truy cập được cấp trong điều kiện hiệu lực. Xem [tài liệu presigned URL của Amazon S3](https://docs.aws.amazon.com/AmazonS3/latest/userguide/using-presigned-url.html).
+For signed URLs, check permissions before issuing the URL for the exact object and action. In Amazon S3, presigned URLs are described as a form of bearer token: anyone holding the URL can exercise the granted capability within its validity conditions. See [Amazon S3 Presigned URL documentation](https://docs.aws.amazon.com/AmazonS3/latest/userguide/using-presigned-url.html).
 
-Từ đó, thiết kế ứng dụng phải cân nhắc ai có thể chuyển tiếp URL, thời hạn, phạm vi đọc hoặc ghi và cách bảo vệ URL khỏi log hay kênh chia sẻ ngoài ý muốn.
+Accordingly, application design must weigh who might forward the URL, duration, read or write scope, and how URLs are kept out of logs or unintended sharing channels.
 
-Thu hồi grant trong cơ sở dữ liệu ứng dụng không nhất thiết khiến một URL đã cấp ngừng hoạt động ngay. Cần kiểm tra cơ chế hết hạn hoặc thu hồi thực tế của nền tảng lưu trữ. Nếu yêu cầu mọi lượt tải đều phản ánh quyền hiện tại, có thể cần đưa lượt tải qua một điểm kiểm soát tái đánh giá thay vì chỉ phát hành capability dùng độc lập.
+Revoking a grant in the application database does not necessarily stop an already-issued URL immediately. Check the actual expiration or revocation mechanisms of the storage platform. If every download must reflect current permissions, route downloads through a re-evaluating control point instead of issuing standalone capabilities.
 
-Một lượt tải đã được cho phép cũng có thể tiếp tục trong khi quyền thay đổi, tùy cách phục vụ dữ liệu. Cần mô tả mức thu hồi mà sản phẩm bảo đảm; không hứa thu hồi nội dung đã được người dùng tải về.
+An already-authorized download may also continue while permissions change, depending on how data is served. Describe the revocation level the product guarantees; never promise recalling data the user already downloaded.
 
-## 13. Cache không được bỏ qua object authorization
+## 13. Caching Must Not Bypass Object Authorization
 
-### 13.1. Cache nội dung và cache quyết định là hai việc khác nhau
+### 13.1. Content Caches and Decision Caches Are Two Different Things
 
-Cache nội dung có thể giữ một bản tài liệu để tránh đọc kho lưu trữ nhiều lần. Điều đó không cho phép mọi người nhận bản tài liệu ấy. Backend vẫn cần kiểm tra quyền trước khi phục vụ nội dung được bảo vệ từ cache.
+A content cache may hold a copy of a document to avoid reading storage repeatedly. That does not permit everyone to receive that document copy. The backend still must check permissions before serving protected content from cache.
 
-Cache quyết định lưu kết quả authorization cho một bộ đầu vào. Khóa tối thiểu về mặt ngữ nghĩa cần phản ánh chủ thể, action, đối tượng và context có ảnh hưởng đến quyền:
+A decision cache stores authorization results for a set of inputs. Semantically, the minimal key must reflect subject, action, object, and permission-affecting context:
 
 ```text
 decisionKey = principalId + action + objectType + objectId
-              + organizationContext + phiên bản hoặc điều kiện hiệu lực
+              + organizationContext + relevant versions or validity conditions
 ```
 
-Nếu kết quả phụ thuộc membership, grant, parent, policy hoặc mức bảo đảm phiên, cache phải có cách phản ánh thay đổi của những đầu vào ấy. Chỉ gắn `objectVersion` không đủ khi grant đổi mà object không tăng version.
+If outcomes depend on memberships, grants, parents, policies, or session assurance levels, the cache must reflect changes to those inputs. Including only `objectVersion` is insufficient when grants change without bumping object version.
 
-Một quyền có thời hạn không được tiếp tục hiệu lực vượt thời điểm hết hạn chỉ vì TTL cache còn dài. Không tái dùng READ Permit cho UPDATE, hoặc quyết định của `doc-701` cho một tài liệu khác chỉ vì chúng cùng thư mục.
+A time-bounded permission must not remain valid past expiration simply because cache TTL is long. Never reuse a READ Permit for UPDATE, or a decision for `doc-701` for another document merely because they share a folder.
 
-### 13.2. Cache phản hồi ở tầng HTTP
+### 13.2. HTTP-Layer Response Caching
 
-CDN, reverse proxy hoặc cache của ứng dụng cũng có thể phục vụ nhầm nội dung nếu phân loại dữ liệu và cấu hình cache không đúng. Một URL tài liệu giống nhau cho nhiều người không có nghĩa nội dung được phép chia sẻ công khai.
+CDNs, reverse proxies, or application caches can also serve the wrong content if data classification and cache rules are misconfigured. The same document URL for multiple users does not mean content may be shared publicly.
 
-Cần xác định phản hồi nào có thể lưu, cache nào được dùng và khóa nào phân biệt các biến thể theo quyền. Không mặc định chỉ cần thêm header nào đó là mọi tầng đều an toàn; phải kiểm tra hành vi của kiến trúc đã triển khai.
+Specify which responses are cacheable, which caches may store them, and which keys separate variants by permissions. Never assume adding a single header makes all layers safe; verify the behavior of the deployed architecture.
 
-Với public resource có chủ đích, policy cần định nghĩa public nghĩa là đọc được gì và trong trạng thái nào. Khi chuyển tài liệu từ public sang private, bản cache hoặc URL cũ cũng cần được xét trong quy trình thu hồi.
+For intentionally public resources, policy must define what public means to read and in which states. When switching a document from public to private, old caches and URLs must also be handled in the revocation workflow.
 
-## 14. Từ chối an toàn và ghi dấu vết
+## 14. Safe Denials and Audit Logging
 
-### 14.1. Không tiết lộ nhiều hơn hợp đồng API
+### 14.1. Do Not Disclose More Than the API Contract
 
-API có thể chọn trả 403 khi người gọi không có quyền, hoặc dùng phản hồi không tìm thấy để giảm tiết lộ sự tồn tại của đối tượng trong một số luồng. Cách chọn cần nhất quán với hợp đồng sản phẩm và khả năng quan sát nội bộ.
+An API may choose to return 403 when the caller lacks permission, or use a not-found response to reduce object-existence disclosure in certain flows. The choice must stay consistent with product contracts and internal observability.
 
-Dù chọn phản hồi nào, thông báo cho client không nên chứa owner, tên tài liệu, đường dẫn storage hoặc danh sách grant chỉ để giải thích lý do từ chối.
+Whichever response is chosen, client messages must not disclose owner, document title, storage path, or grant lists just to explain the denial reason.
 
-Không tìm thấy đối tượng, bị từ chối bởi policy và không đánh giá được do lỗi nguồn quyền là những nguyên nhân khác nhau. Nội bộ cần phân biệt chúng để điều tra và cảnh báo; bên ngoài không nhất thiết trả mọi chi tiết.
+Object not found, denied by policy, and indeterminate due to permission-source failure are distinct causes. Internally distinguish them for investigation and alerting; externally you need not return all details.
 
-Nếu nguồn phân quyền timeout, một kết quả cache cũ chỉ được dùng khi chính sách hiệu lực cho phép rõ ràng. Không tự chuyển sang cho phép vì dịch vụ quyền đang lỗi.
+If the authorization source times out, a stale cached result may be used only when validity policy explicitly permits it. Never default to allow simply because the permission service failed.
 
-### 14.2. Log gắn với đúng bộ kiểm tra
+### 14.2. Logs Tied to the Exact Check Inputs
 
-Bản ghi minh họa:
+Illustrative record:
 
 ```json
 {
@@ -541,73 +541,73 @@ Bản ghi minh họa:
 }
 ```
 
-Không ghi access token, URL tải có chữ ký, bí mật hoặc toàn bộ tài liệu vào log. Quyền đọc audit cũng phải có phạm vi; vai trò quản trị một organization không tự cho xem dấu vết của tổ chức khác.
+Do not write access tokens, signed download URLs, secrets, or entire documents into logs. Audit read permissions must also be scoped; administering one organization does not automatically grant viewing another organization's logs.
 
-Log quyết định và log thực thi nên liên kết được với nhau. Một kết quả Permit chưa chứng minh thao tác đã thực hiện thành công; một lỗi giao dịch sau khi được cho phép có thể dẫn đến kết quả cuối cùng khác.
+Decision logs and enforcement logs should be linkable. A Permit result does not prove the operation succeeded; a transaction failure after authorization can lead to a different final outcome.
 
-## 15. Ma trận kiểm thử đề xuất
+## 15. Suggested Test Matrix
 
-Các trường hợp sau là đề xuất để kiểm thử thiết kế và triển khai, không phải báo cáo rằng code hay endpoint của bài đã được chạy.
+The following cases are suggestions for testing design and implementation, not a claim that the lesson's code or endpoints were executed.
 
-| Tình huống | Điều cần khẳng định theo policy minh họa |
+| Scenario | Assertion Under Illustrative Policy |
 | --- | --- |
-| Owner đọc hoặc xóa tài liệu đúng organization | Cho phép khi điều kiện chung hợp lệ |
-| Viewer đọc đúng tài liệu có grant READ | Cho phép |
-| Viewer UPDATE hoặc SHARE chỉ với grant READ | Từ chối |
-| Member cùng organization nhưng không có grant hoặc ownership | Từ chối tài liệu riêng |
-| Grant đúng user nhưng sai action | Không dùng grant đó để cấp quyền |
-| Grant đúng user nhưng sai object ID | Không dùng grant đó để cấp quyền |
-| Metadata object khác ID trong request | Từ chối, không thao tác nhầm đối tượng |
-| Grant hết hạn đúng tại `expiresAt` | Không còn hiệu lực theo khoảng thời gian đã chọn |
-| Owner hoặc viewer có membership bị đình chỉ | Từ chối theo CommonGate |
-| Route parent không khớp parent thật của tài liệu | Không kế thừa quyền từ parent giả |
-| Route ID và body ID mâu thuẫn | Không kiểm tra một đối tượng rồi sửa đối tượng khác |
-| Client tự gửi `ownerId` hoặc `isMember` | Không dùng làm bằng chứng quyền |
-| Di chuyển có quyền nguồn nhưng thiếu quyền đích | Không di chuyển |
-| Batch có một đối tượng không được phép | Đúng hợp đồng toàn bộ hoặc từng phần đã công bố |
-| Kết quả tìm kiếm gồm tài liệu riêng | Không lộ snippet, tên, số lượng hoặc URL ngoài quyền |
-| Quyền bị thu hồi trước lúc ghi hoặc lúc chạy job | Đáp ứng mô hình nhất quán và thu hồi đã chọn |
-| Nội dung có trong cache hoặc storage | Đường phục vụ vẫn giữ điều kiện quyền cần thiết |
-| PDP hoặc nguồn grant lỗi | Không tạo Permit mặc định |
+| Owner reads or deletes document in right organization | Allowed when general conditions hold |
+| Viewer reads exact document with READ grant | Allowed |
+| Viewer attempts UPDATE or SHARE with only READ grant | Denied |
+| Member of same organization without grant or ownership | Denied private document |
+| Grant matches user but wrong action | Grant not used to authorize |
+| Grant matches user but wrong object ID | Grant not used to authorize |
+| Metadata object differs from ID in request | Denied; never operates on wrong object |
+| Grant expires right at `expiresAt` | Invalid per chosen time interval |
+| Owner or viewer has suspended membership | Denied per CommonGate |
+| Route parent mismatches document's true parent | No permissions inherited from spoofed parent |
+| Route ID and body ID conflict | Never checks one object and modifies another |
+| Client self-sends `ownerId` or `isMember` | Never used as permission proof |
+| Move has source permission but lacks destination permission | Move blocked |
+| Batch contains one unauthorized object | Matches published all-or-nothing or per-item contract |
+| Search results include private documents | Leaks no snippets, titles, counts, or URLs outside rights |
+| Permission revoked before write or job run | Meets chosen consistency and revocation model |
+| Content present in cache or storage | Serving path preserves required permission checks |
+| PDP or grant source errors | Never defaults to Permit |
 
-Kiểm thử nên dùng ít nhất hai người cùng organization và một người ở organization khác. Nếu chỉ kiểm tra trường hợp khác tenant, có thể bỏ sót việc hai người cùng tenant đọc nhầm tài liệu riêng của nhau.
+Tests should use at least two users in the same organization and one user in another organization. Testing only cross-tenant cases can miss two same-tenant users mistakenly reading each other's private documents.
 
-Nên kiểm tra lại các đường preview, attachment, export, API quản trị và giao diện khác cùng truy cập một đối tượng. Một endpoint chi tiết đúng không chứng minh mọi đường vào đều đúng.
+Re-test previews, attachments, exports, admin APIs, and other interfaces accessing the same object. One correct detail endpoint does not prove every entry point is correct.
 
-Với code minh họa, có thể kiểm tra các bất biến:
+With the illustrative code, verify invariants:
 
 ```text
-READ grant không tự sinh UPDATE grant.
-Grant cho doc-701 không áp dụng cho doc-702.
-Context khác organization tài liệu không tạo Permit.
-Membership không hiệu lực làm CommonGate thất bại.
-Không có owner hoặc đường grant hợp lệ thì từ chối.
-Thay đổi action hoặc đối tượng đòi hỏi xét lại đúng bộ đầu vào.
+READ grant never implies UPDATE grant.
+Grant for doc-701 does not apply to doc-702.
+Context differing from document's organization never yields Permit.
+Inactive membership causes CommonGate to fail.
+Without valid owner or grant path, deny.
+Changing action or object requires re-evaluating the exact input set.
 ```
 
-## 16. Những lỗi thiết kế thường gặp
+## 16. Common Design Mistakes
 
-| Lỗi | Vì sao nguy hiểm? | Hướng thiết kế phù hợp |
+| Mistake | Why Is It Dangerous? | Proper Design Direction |
 | --- | --- | --- |
-| Chỉ kiểm tra người dùng đã đăng nhập | Không ràng buộc danh tính với đối tượng | Kiểm tra subject, action và object cụ thể |
-| Chỉ dùng role USER hoặc EDITOR toàn cục | Role không nói tài liệu nào được truy cập | Role có phạm vi và quan hệ đối tượng rõ ràng |
-| Chỉ dựa vào ID khó đoán | ID có thể bị biết qua đường khác | Luôn thực thi quyền đối tượng |
-| Chỉ kiểm tra cùng tenant | Không bảo vệ tài liệu riêng trong cùng tenant | Kiểm tra grant hoặc quan hệ hiệu lực trên đối tượng |
-| Chỉ tìm direct grant khi policy có kế thừa | Từ chối nhầm quyền hợp lệ qua team hoặc parent | Đánh giá đầy đủ policy quyền hiệu lực |
-| Cho UPDATE sửa cả owner và ACL | Biến sửa nội dung thành tự nâng quyền | Tách action và dữ liệu được phép cập nhật |
-| Kiểm tra đối tượng đầu tiên của batch | Các đối tượng còn lại không được bảo vệ | Kiểm tra từng đối tượng hoặc cơ chế tương đương |
-| Cấp URL tải trước khi kiểm tra | Capability truy cập đã được trao ra ngoài | Kiểm tra trước khi phát hành đúng URL |
-| Dùng lại Permit khi grant hoặc context đã đổi | Quyền cũ tiếp tục tác động | Giới hạn hiệu lực và thiết kế thu hồi phù hợp |
+| Checking only that user is logged in | Does not bind identity to object | Check specific subject, action, and object |
+| Using only global USER or EDITOR role | Role says nothing about which document is accessible | Scoped roles and explicit object relationships |
+| Relying solely on hard-to-guess IDs | IDs can leak via other paths | Always enforce object authorization |
+| Checking only same tenant | Fails to protect private documents inside same tenant | Check effective grants or relationships on object |
+| Looking only for direct grants when policy has inheritance | Wrongly denies valid paths via team or parent | Evaluate full effective-permission policy |
+| Allowing UPDATE to edit owner and ACLs | Turns content editing into self-escalation | Separate actions and updatable data |
+| Checking only first object in a batch | Remaining objects stay unprotected | Check each object or equivalent mechanism |
+| Issuing download URL before checking | Access capability already handed out | Check before issuing exact URL |
+| Reusing Permit when grants or context changed | Stale permissions continue taking effect | Bound validity and design proper revocation |
 
-## 17. Bài tập tự kiểm tra
+## 17. Self-Check Exercises
 
-1. Lan là member của organization A và có grant READ trên một tài liệu của A. Những điều kiện nào còn thiếu nếu Lan muốn UPDATE hoặc SHARE tài liệu đó?
-2. Vì sao thay ID tăng dần bằng UUID không đủ để sửa lỗi thiếu object authorization?
-3. Một endpoint kiểm tra quyền trên project từ route rồi đọc tài liệu chỉ theo ID toàn cục. Cần xác minh mối quan hệ nào để tránh áp dụng nhầm quyền?
-4. Một grant READ bị xóa nhưng cache quyết định và URL tải đã cấp vẫn còn hiệu lực. Hai cơ chế đó cần được xử lý khác nhau như thế nào?
-5. Tại sao version check của bảng tài liệu chưa đủ bảo vệ trước việc membership bị thu hồi trong một dịch vụ khác?
-6. Khi quyền READ có thể suy ra từ team hoặc folder cha, vì sao chỉ truy vấn danh sách direct viewer là chưa đủ?
+1. Lan is a member of organization A and has a READ grant on a document in A. Which conditions are missing if Lan wants to UPDATE or SHARE that document?
+2. Why is replacing sequential IDs with UUIDs insufficient to fix missing object authorization?
+3. An endpoint checks permissions on project from the route and then reads the document solely by global ID. Which relationship must be verified to prevent applying permissions to the wrong resource?
+4. A READ grant is deleted while a decision cache and an issued download URL remain valid. How must those two mechanisms be handled differently?
+5. Why is a version check on the document table insufficient to guard against membership being revoked in another service?
+6. When READ permission can be derived from a team or parent folder, why is querying only the direct-viewer list insufficient?
 
-Gợi ý đối chiếu: action, đối tượng và context đều là thành phần của quyết định; quyền hiệu lực phải theo đúng đường suy luận được policy cho phép. Cache, URL tải và giao dịch ghi có các điều kiện hiệu lực riêng, nên một kiểm tra đúng ở đầu request vẫn cần được gắn với cách thực thi thực tế.
+Reference hints: action, object, and context are all components of the decision; effective permissions must follow derivation paths allowed by policy. Caches, download URLs, and write transactions have distinct validity conditions, so an accurate check at request start still must be coupled to real execution.
 
-Direct object authorization bảo vệ đúng người thực hiện đúng hành động trên đúng đối tượng. Ownership, membership và các quan hệ ReBAC cung cấp bằng chứng cấp quyền; backend phải xác minh và áp dụng bằng chứng ấy ở mọi đường thực sự đọc, sửa, chia sẻ hoặc xóa tài nguyên.
+Direct object authorization ensures the right person performs the right action on the right object. Ownership, membership, and ReBAC relationships supply permission grounds; the backend must verify and enforce those grounds on every path that actually reads, edits, shares, or deletes resources.

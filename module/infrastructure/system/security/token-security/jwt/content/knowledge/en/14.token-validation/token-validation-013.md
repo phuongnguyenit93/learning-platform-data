@@ -1,85 +1,85 @@
-# Thiết kế thông báo lỗi cho bên gọi và nhật ký nội bộ
+# Designing Error Responses for Callers and Internal Logs
 
-Khi xác minh JSON Web Token (JWT), hệ thống cần thông báo cho bên gọi biết request không được chấp nhận, đồng thời giúp đội vận hành và bảo mật tìm ra nguyên nhân. Hai nhu cầu này có mức chi tiết khác nhau. Một response quá chi tiết có thể tiết lộ cấu hình issuer, trạng thái khóa, cách xác minh chữ ký hoặc thông tin nội bộ; một nhật ký thiếu ngữ cảnh lại khiến việc điều tra và khắc phục sự cố rất khó khăn.
+When verifying a JSON Web Token (JWT), the system must inform the caller that the request was not accepted while helping operations and security teams pinpoint the cause. These two audiences require different levels of detail. An overly detailed response can leak issuer config, key states, signature verification logic, or internal infrastructure; a log lacking context makes incident investigation and remediation very difficult.
 
-Bài này thuộc chương **Xác minh token** của module **Security - JSON Web Token (JWT)**. Nội dung áp dụng cho bảo mật JWT nói chung, độc lập ngôn ngữ lập trình, nền tảng và framework.
+This lesson belongs to the **Token Verification** chapter of the **Security - JSON Web Token (JWT)** module. Its content applies to JWT security generally, independent of programming language, platform, and framework.
 
-## 1. Mục tiêu và nguyên tắc thiết kế
+## 1. Goals and Design Principles
 
-Sau bài học, người đọc có thể:
+After reading this lesson, you will be able to:
 
-1. Phân biệt lỗi request, lỗi xác thực token, lỗi phân quyền và lỗi hạ tầng xác minh.
-2. Chọn HTTP status và Bearer challenge phù hợp.
-3. Thiết kế thông báo bên ngoài ngắn gọn, ổn định và không tiết lộ chi tiết nhạy cảm.
-4. Xây dựng reason code nội bộ và nhật ký có cấu trúc để điều tra.
-5. Loại bỏ token, secret, claims nhạy cảm và dữ liệu không tin cậy khỏi log.
-6. Dùng correlation ID, metrics, rate limit và cảnh báo để hỗ trợ vận hành.
-7. Kiểm thử cả response, log redaction và hành vi khi hệ thống phụ thuộc bị lỗi.
+1. Distinguish request errors, token authentication errors, authorization errors, and verification infrastructure errors.
+2. Choose appropriate HTTP status codes and Bearer challenges.
+3. Design concise, stable external messages that do not disclose sensitive details.
+4. Build internal reason codes and structured logs for investigation.
+5. Exclude tokens, secrets, sensitive claims, and untrusted raw data from logs.
+6. Use correlation IDs, metrics, rate limits, and alerts to support operations.
+7. Test both responses, log redaction, and behavior when dependencies fail.
 
-Nguyên tắc trung tâm:
+Core principles:
 
-- **Bên gọi nhận thông tin đủ để xử lý request tiếp theo.**
-- **Đội vận hành nhận thông tin đủ để chẩn đoán và ứng cứu.**
-- **Chi tiết nhạy cảm chỉ được lưu trong hệ thống nội bộ có kiểm soát truy cập.**
-- **Lỗi hạ tầng không bị trình bày như lỗi token của người dùng.**
-- **Không ghi lại chính credential mà hệ thống đang bảo vệ.**
+- **Callers receive enough information to handle the next request.**
+- **Operations receives enough information to diagnose and respond.**
+- **Sensitive details are stored only in access-controlled internal systems.**
+- **Infrastructure errors are not disguised as user token errors.**
+- **Never log the very credentials the system is protecting.**
 
-Không nên dùng cùng một chuỗi lỗi cho mọi tình huống ở mọi lớp. Hãy phân loại lỗi nội bộ trước, sau đó ánh xạ sang response công khai và sự kiện log theo policy.
+Do not use the exact same error string for every situation at every layer. Classify errors internally first, then map them to public responses and log events according to policy.
 
-## 2. Ba đối tượng cần thông tin
+## 2. Three Audiences Needing Information
 
-| Đối tượng | Cần biết | Không nên nhận |
+| Audience | Needs to know | Should not receive |
 | --- | --- | --- |
-| Client / bên gọi API | Request có được chấp nhận không; cần lấy token mới, bổ sung quyền hay thử lại sau. | Stack trace, tên KMS/HSM, URL nội bộ, chi tiết khóa, cấu hình issuer hoặc lý do xác minh mật mã quá cụ thể. |
-| Đội vận hành / SRE | Thành phần nào lỗi, thời điểm, dependency, request ID, mức độ ảnh hưởng và hướng xử lý. | Raw access token, private key, HMAC secret hoặc dữ liệu cá nhân không cần thiết. |
-| Đội bảo mật / điều tra | Reason code, issuer/profile, key ID đã chuẩn hóa, principal, nguồn request, sự kiện liên quan và bằng chứng kiểm toán. | Credential có thể replay hoặc vật liệu bí mật chỉ để tiện điều tra. |
+| Client / API caller | Whether request was accepted; whether to acquire a new token, add permissions, or retry later. | Stack traces, KMS/HSM names, internal URLs, key details, issuer config, or overly specific cryptographic check reasons. |
+| Operations / SRE | Which component failed, timestamp, dependency, request ID, impact scope, and remediation path. | Raw access tokens, private keys, HMAC secrets, or unnecessary personal data. |
+| Security / Investigation | Reason code, issuer/profile, sanitized key ID, principal, request source, correlated events, and audit evidence. | Replayable credentials or secret material logged merely for convenience. |
 
-Một response có thể được hiển thị cho người dùng cuối, SDK, API gateway hoặc một dịch vụ khác. Hãy xác định rõ người nhận thực tế. Không đưa thông tin chỉ dành cho đội vận hành vào response của một API công khai.
+A response may be displayed to end users, SDKs, API gateways, or another service. Identify the actual recipient clearly. Never place operations-only diagnostics inside a public API response.
 
-## 3. Phân loại lỗi trước khi tạo thông báo
+## 3. Classify Errors Before Generating Messages
 
-Không phải mọi lần xác minh thất bại đều có cùng nguyên nhân hoặc cùng cách xử lý.
+Not every verification failure has the same root cause or remediation.
 
-| Nhóm lỗi | Ví dụ | Ý nghĩa vận hành |
+| Error group | Examples | Operational meaning |
 | --- | --- | --- |
-| Request không hợp lệ | Authorization header sai cú pháp, gửi nhiều phương thức truyền bearer token không được phép | Client cần sửa request. |
-| Thiếu thông tin xác thực | Không có bearer token ở endpoint yêu cầu xác thực | Client cần cung cấp credential. |
-| Token không hợp lệ | JWT malformed, chữ ký sai, issuer không được tin, audience sai, token hết hạn hoặc bị thu hồi | Token không được chấp nhận. |
-| Xác thực thành công nhưng thiếu quyền | Scope/permission không đủ cho thao tác | Caller đã được nhận diện nhưng không được phép thực hiện hành động. |
-| Dependency tạm thời không khả dụng | JWKS endpoint lỗi, không có cache hợp lệ; dịch vụ xác minh khóa/KMS không phản hồi | Hệ thống không thể hoàn thành xác minh an toàn. |
-| Lỗi cấu hình hoặc triển khai | Không có issuer profile, allowlist thuật toán sai, key resolver cấu hình mâu thuẫn | Cần đội vận hành sửa cấu hình. |
-| Lỗi nội bộ không dự kiến | Parser hoặc thành phần xác minh phát sinh exception không được xử lý | Cần điều tra và sửa lỗi hệ thống. |
-| Bị giới hạn lưu lượng | Quá nhiều request hoặc vượt quota | Caller cần tuân thủ retry policy; vận hành cần kiểm tra abuse/load. |
+| Invalid request | Malformed Authorization header, sending multiple disallowed bearer token transport methods | Client must fix the request. |
+| Missing credentials | No bearer token on an endpoint requiring authentication | Client must supply credentials. |
+| Invalid token | Malformed JWT, invalid signature, untrusted issuer, wrong audience, expired or revoked token | Token is not accepted. |
+| Authenticated, insufficient permission | Insufficient scope/permission for the operation | Caller is identified yet lacks authority for the action. |
+| Dependency temporarily unavailable | JWKS endpoint failed with no valid cache; key verification/KMS service unresponsive | System cannot complete verification safely. |
+| Configuration or deployment error | Missing issuer profile, broken algorithm allowlist, conflicting key resolver config | Operations must fix configuration. |
+| Unexpected internal error | Parser or verification component threw an unhandled exception | Needs investigation and bug fix. |
+| Rate-limited | Excessive requests or quota exceeded | Caller must honor retry policy; operations should check abuse/load. |
 
-Việc phân loại này phải dựa trên trạng thái thực tế của pipeline. Ví dụ, nếu JWKS endpoint không truy cập được và không có public key còn trong thời hạn tin cậy, verifier chưa thể kết luận token sai chữ ký. Đó là lỗi dependency, dù request cuối cùng vẫn phải bị từ chối theo nguyên tắc fail closed.
+Classification must reflect the actual pipeline state. For example, if the JWKS endpoint is unreachable and no trusted cached public key remains, the verifier cannot conclude the token's signature is invalid. That is a dependency error, even though the request must ultimately be denied under fail-closed principles.
 
-## 4. Phân biệt authentication, authorization và availability
+## 4. Distinguishing Authentication, Authorization, and Availability
 
-Ba trạng thái thường bị gộp nhầm:
+Three states are frequently conflated:
 
-- **Authentication failure:** không chứng minh được token hợp lệ cho API/profile này.
-- **Authorization failure:** token đã được xác minh, nhưng subject/client không có quyền thực hiện hành động.
-- **Validation infrastructure failure:** verifier không thể hoàn tất quá trình xác minh do dependency hoặc cấu hình nội bộ.
+- **Authentication failure:** unable to prove the token is valid for this API/profile.
+- **Authorization failure:** token verified, yet subject/client lacks permission for the action.
+- **Validation infrastructure failure:** verifier cannot complete verification due to a dependency or internal configuration.
 
-Ví dụ:
+Examples:
 
-| Tình huống | Phân loại | Cách phản hồi thường dùng |
+| Scenario | Classification | Common response |
 | --- | --- | --- |
-| Không gửi access token | Thiếu authentication | 401 Unauthorized |
-| Token hết hạn hoặc chữ ký không hợp lệ | Authentication failure | 401 Unauthorized |
-| Token hợp lệ nhưng thiếu scope bắt buộc | Authorization failure | 403 Forbidden |
-| JWKS không tải được và không có cache tin cậy | Availability/dependency failure | 503 Service Unavailable theo API policy |
-| Không có cấu hình issuer cho deployment | Configuration failure | 500 Internal Server Error hoặc trạng thái vận hành tương ứng |
+| No access token sent | Missing authentication | 401 Unauthorized |
+| Token expired or signature invalid | Authentication failure | 401 Unauthorized |
+| Valid token lacking required scope | Authorization failure | 403 Forbidden |
+| JWKS unfetchable and no trusted cache | Availability/dependency failure | 503 Service Unavailable per API policy |
+| Missing issuer config for deployment | Configuration failure | 500 Internal Server Error or matching operational status |
 
-Không trả 401 invalid_token cho mọi lỗi của verifier. Nếu dependency xác minh bị hỏng, client lấy token mới có thể không giải quyết được vấn đề và còn tạo thêm tải không cần thiết.
+Do not return 401 invalid_token for every verifier error. If a verification dependency is down, having clients fetch new tokens won't solve the problem and generates unnecessary extra load.
 
-## 5. HTTP status và Bearer challenge
+## 5. HTTP Status Codes and Bearer Challenges
 
-Với API nhận OAuth 2.0 Bearer Token, RFC 6750 định nghĩa các error code phổ biến trong header WWW-Authenticate.
+For APIs accepting OAuth 2.0 Bearer Tokens, RFC 6750 defines common error codes in the WWW-Authenticate header.
 
-### 5.1. Thiếu bearer token
+### 5.1. Missing Bearer Token
 
-Nếu request không có thông tin xác thực, resource server thường trả 401 Unauthorized và challenge Bearer. Theo RFC 6750, khi không có thông tin xác thực, server không nên đưa error hoặc chi tiết lỗi khác vào challenge.
+When a request lacks credentials, the resource server typically returns 401 Unauthorized and a Bearer challenge. Per RFC 6750, when credentials are absent, the server should omit error or additional error details from the challenge.
 
 ~~~http
 HTTP/1.1 401 Unauthorized
@@ -87,7 +87,7 @@ WWW-Authenticate: Bearer realm="orders-api"
 Content-Type: application/problem+json
 ~~~
 
-Response body có thể dùng một thông báo chung:
+The response body can use a generic message:
 
 ~~~json
 {
@@ -98,9 +98,9 @@ Response body có thể dùng một thông báo chung:
 }
 ~~~
 
-### 5.2. Request dùng bearer token sai cách
+### 5.2. Request Misusing Bearer Token Transport
 
-invalid_request thường áp dụng khi request có lỗi trong cách truyền bearer token, chẳng hạn dùng nhiều phương thức truyền token cùng lúc hoặc request không tuân thủ cú pháp được hỗ trợ. Có thể trả 400 Bad Request:
+invalid_request typically applies when the request has an error in how the bearer token is transmitted—for example, using multiple token transport mechanisms simultaneously or violating supported syntax. May return 400 Bad Request:
 
 ~~~http
 HTTP/1.1 400 Bad Request
@@ -108,11 +108,11 @@ WWW-Authenticate: Bearer realm="orders-api", error="invalid_request"
 Content-Type: application/problem+json
 ~~~
 
-Không dùng invalid_request chỉ vì JWT có chữ ký sai hoặc hết hạn; đó là lỗi token.
+Do not use invalid_request merely because the JWT has an invalid signature or is expired; those are token errors.
 
-### 5.3. Token không hợp lệ
+### 5.3. Invalid Token
 
-invalid_token áp dụng khi bearer token được cung cấp nhưng không hợp lệ, hết hạn, bị thu hồi hoặc không thể được chấp nhận theo policy xác minh. Resource server thường trả 401 Unauthorized:
+invalid_token applies when a bearer token is provided but is invalid, expired, revoked, or unacceptable under validation policy. Resource servers typically return 401 Unauthorized:
 
 ~~~http
 HTTP/1.1 401 Unauthorized
@@ -120,11 +120,11 @@ WWW-Authenticate: Bearer realm="orders-api", error="invalid_token"
 Content-Type: application/problem+json
 ~~~
 
-Body nên tránh nêu cụ thể token thất bại do chữ ký, issuer, key ID, audience, trạng thái thu hồi hay thời điểm hết hạn nếu thông tin đó không cần thiết cho caller.
+The body should avoid specifying whether failure occurred due to signature, issuer, key ID, audience, revocation state, or exact expiration time unless callers strictly need that information.
 
-### 5.4. Thiếu scope hoặc quyền
+### 5.4. Insufficient Scope or Permission
 
-Nếu token đã được xác minh nhưng không đủ scope cho tài nguyên, RFC 6750 định nghĩa insufficient_scope và thường dùng 403 Forbidden:
+If the token verified yet lacks sufficient scope for the resource, RFC 6750 defines insufficient_scope and typically uses 403 Forbidden:
 
 ~~~http
 HTTP/1.1 403 Forbidden
@@ -132,11 +132,11 @@ WWW-Authenticate: Bearer realm="orders-api", error="insufficient_scope"
 Content-Type: application/problem+json
 ~~~
 
-Thuộc tính scope trong challenge có thể được dùng khi phù hợp. Chỉ công bố tên scope đã được thiết kế là public contract; không đưa tên permission nội bộ, vai trò quản trị hoặc quy tắc phân quyền nhạy cảm vào response.
+The scope attribute in the challenge may be included where appropriate. Expose only scope names designed as part of the public contract; never expose internal permission names, admin roles, or sensitive authorization rules in responses.
 
-### 5.5. Dependency xác minh không khả dụng
+### 5.5. Verification Dependency Unavailable
 
-Nếu JWKS endpoint không truy cập được, cache đã hết thời hạn tin cậy và verifier không có public key hợp lệ để kiểm tra, hệ thống không thể hoàn tất xác minh. Có thể trả 503 Service Unavailable với thông báo chung:
+If the JWKS endpoint is unreachable, the cache has exceeded its trust limit, and the verifier has no valid public key to check, the system cannot complete verification. Return 503 Service Unavailable with a generic message:
 
 ~~~http
 HTTP/1.1 503 Service Unavailable
@@ -153,61 +153,61 @@ Retry-After: 30
 }
 ~~~
 
-Chỉ gửi Retry-After nếu có cơ sở về thời gian retry. Không trả invalid_token khi chưa thể kiểm tra token. Vẫn phải fail closed: không cho request đi qua chỉ vì JWKS/KMS đang lỗi.
+Include Retry-After only if grounded in a reasonable retry interval. Do not return invalid_token when the token could not be checked. Still fail closed: never let requests through merely because JWKS/KMS is down.
 
-### 5.6. Lỗi cấu hình hoặc lỗi nội bộ
+### 5.6. Configuration or Internal Errors
 
-Nếu deployment thiếu cấu hình issuer hoặc có lỗi lập trình, có thể trả 500 Internal Server Error với nội dung chung. Không gửi stack trace, tên class, tên file, endpoint nội bộ hoặc chi tiết cấu hình cho caller.
+If a deployment lacks issuer configuration or hits a programming bug, return 500 Internal Server Error with generic content. Never send stack traces, class names, file paths, internal endpoints, or configuration details to callers.
 
-## 6. Bảng ánh xạ lỗi JWT sang response công khai
+## 6. Mapping Internal JWT Errors to Public Responses
 
-Bảng dưới đây là một policy tham khảo cho resource server dùng Bearer token. API cần công bố contract nhất quán và điều chỉnh theo giao thức thực tế.
+The table below is a reference policy for resource servers using Bearer tokens. APIs should publish a consistent contract and tailor details to their actual protocol.
 
-| Lỗi nội bộ | Response thường dùng | Thông tin bên ngoài |
+| Internal error | Common response | External info |
 | --- | --- | --- |
-| Không có Authorization header | 401 | Bearer challenge không kèm error code; thông báo cần authentication. |
-| Bearer header malformed / nhiều cách truyền token | 400 | invalid_request; hướng dẫn dùng một cách truyền credential hợp lệ. |
-| JWT malformed hoặc segment sai định dạng | 401 | invalid_token; thông báo token không được chấp nhận. |
-| Thuật toán không nằm trong allowlist | 401 | invalid_token; không nêu allowlist nội bộ. |
-| Chữ ký không hợp lệ | 401 | invalid_token; không nêu thuật toán kiểm tra hoặc chi tiết chữ ký. |
-| Issuer không được tin cậy | 401 | invalid_token; không tiết lộ registry issuer. |
-| Audience không khớp | 401 | invalid_token; không tiết lộ audience nội bộ. |
-| Token hết hạn / chưa đến nbf | 401 | invalid_token; client có thể lấy token mới theo luồng của mình. |
-| Token bị thu hồi | 401 | invalid_token; không tiết lộ trạng thái session hoặc cơ chế revoke. |
-| Token profile không phù hợp endpoint | 401 | invalid_token; không mô tả profile nội bộ. |
-| Token hợp lệ nhưng thiếu scope | 403 | insufficient_scope nếu dùng Bearer semantics. |
-| JWKS/KMS dependency tạm lỗi, không có cache tin cậy | 503 | Authentication tạm thời không khả dụng. |
-| Lỗi cấu hình issuer/key resolver | 500 | Lỗi nội bộ chung; đội vận hành nhận reason code chi tiết. |
-| Vượt rate limit | 429 | Thông báo thử lại sau; có thể kèm Retry-After. |
+| Missing Authorization header | 401 | Bearer challenge without error code; note authentication is required. |
+| Malformed Bearer header / multiple token transports | 400 | invalid_request; instruct using one valid credential transport. |
+| Malformed JWT or invalid segment format | 401 | invalid_token; note token cannot be accepted. |
+| Algorithm outside allowlist | 401 | invalid_token; do not expose internal allowlist. |
+| Invalid signature | 401 | invalid_token; do not expose verified algorithm or signature details. |
+| Untrusted issuer | 401 | invalid_token; do not disclose issuer registry. |
+| Audience mismatch | 401 | invalid_token; do not disclose internal audiences. |
+| Expired token / before nbf | 401 | invalid_token; client can acquire a fresh token via its flow. |
+| Revoked token | 401 | invalid_token; do not expose session state or revocation mechanism. |
+| Token profile mismatches endpoint | 401 | invalid_token; do not describe internal profile. |
+| Valid token lacking scope | 403 | insufficient_scope when using Bearer semantics. |
+| JWKS/KMS dependency temporarily failing, no trusted cache | 503 | Authentication temporarily unavailable. |
+| Issuer/key resolver config error | 500 | Generic internal error; operations receives detailed reason code. |
+| Rate limit exceeded | 429 | Retry-later message; optionally include Retry-After. |
 
-Không coi bảng này là quy tắc cứng cho mọi giao thức. Ví dụ, API nội bộ có thể có error envelope riêng; nhưng vẫn phải giữ đúng khác biệt giữa token invalid, permission denied và verifier unavailable.
+Do not treat this table as rigid for every protocol. For instance, internal APIs may use a custom error envelope, while still preserving the distinction between invalid token, permission denied, and verifier unavailable.
 
-## 7. Thiết kế thông báo công khai
+## 7. Designing Public Error Messages
 
-Thông báo bên ngoài nên ngắn, ổn định, không phụ thuộc implementation và không tiết lộ nguyên nhân nội bộ quá mức.
+External messages should be brief, stable, implementation-agnostic, and avoid over-exposing internal causes.
 
-### 7.1. Nội dung nên có
+### 7.1. What to Include
 
-- HTTP status phù hợp.
-- Error code chuẩn của giao thức nếu có, ví dụ invalid_token hoặc insufficient_scope.
-- Một câu mô tả ngắn giúp caller hiểu request không được chấp nhận.
-- Correlation/request ID để liên hệ đội hỗ trợ khi cần.
-- Hướng xử lý an toàn nếu có thể: lấy token mới, yêu cầu scope phù hợp hoặc thử lại sau.
+- Appropriate HTTP status.
+- Standard protocol error code if applicable, e.g., invalid_token or insufficient_scope.
+- A brief sentence letting the caller know the request was not accepted.
+- Correlation/request ID for contacting support when needed.
+- Safe guidance if possible: obtain a new token, request proper scopes, or retry later.
 
-### 7.2. Nội dung không nên có
+### 7.2. What to Exclude
 
-- “Chữ ký RSA không khớp với modulus key X” hoặc chi tiết kiểm tra mật mã.
-- Tên issuer nội bộ, jwks_uri, host KMS/HSM, key resource ID hoặc cấu hình cache.
-- Raw key ID, raw issuer, toàn bộ claims hoặc payload.
-- Stack trace, exception message, tên package, đường dẫn file hoặc phiên bản thư viện dễ khai thác.
-- Nội dung Authorization header hoặc JWT.
-- Danh sách user/tenant tồn tại hoặc không tồn tại.
+- "RSA signature did not match modulus of key X" or cryptographic check details.
+- Internal issuer names, jwks_uri, KMS/HSM hosts, key resource IDs, or cache configurations.
+- Raw key IDs, raw issuers, full claims, or payloads.
+- Stack traces, exception messages, package names, file paths, or exploitable library versions.
+- Authorization header contents or JWTs.
+- Enumeration of existing or nonexistent users/tenants.
 
-### 7.3. Dùng thông điệp ổn định
+### 7.3. Use Stable Messages
 
-Ví dụ thông báo phù hợp:
+Examples of appropriate messages:
 
-| Code công khai | Message |
+| Public code | Message |
 | --- | --- |
 | invalid_request | The authentication request is invalid. |
 | invalid_token | The access token is invalid or cannot be accepted. |
@@ -215,11 +215,11 @@ Ví dụ thông báo phù hợp:
 | Dependency unavailable | Authentication is temporarily unavailable. Please retry later. |
 | Internal error | The request could not be completed. |
 
-Thông điệp nên tránh thay đổi theo từng chi tiết như expired, unknown key, invalid signature nếu không có yêu cầu sản phẩm rõ ràng. Thông tin hướng dẫn lấy token mới có thể đặt trong tài liệu client/SDK thay vì trả nguyên nhân xác minh chi tiết.
+Avoid varying messages for every fine-grained reason such as expired, unknown key, or invalid signature unless explicitly required by product specs. Guidance on fetching fresh tokens belongs in client/SDK docs rather than detailed verification failure reasons.
 
-## 8. Dùng Problem Details hoặc error envelope nhất quán
+## 8. Using Problem Details or a Consistent Error Envelope
 
-RFC 9457 định nghĩa Problem Details cho HTTP APIs. Có thể dùng application/problem+json để chuẩn hóa body:
+RFC 9457 defines Problem Details for HTTP APIs. application/problem+json can standardize response bodies:
 
 ~~~json
 {
@@ -231,55 +231,55 @@ RFC 9457 định nghĩa Problem Details cho HTTP APIs. Có thể dùng applicati
 }
 ~~~
 
-Các trường:
+Fields:
 
-- type: loại problem; about:blank phù hợp khi không cần loại tùy chỉnh.
-- title: tiêu đề ngắn, thường gắn với status.
-- status: HTTP status tương ứng.
-- detail: thông báo an toàn cho caller.
-- instance: định danh instance của lỗi nếu có ích; không dùng URL nội bộ hoặc dữ liệu chứa bí mật.
+- type: problem type; about:blank suits cases not needing a custom URI type.
+- title: short summary, usually tied to status.
+- status: corresponding HTTP status code.
+- detail: safe message for the caller.
+- instance: identifier for this error occurrence if helpful; never use internal URLs or secret-bearing data.
 
-Có thể bổ sung code hoặc traceId theo API contract, nhưng không đưa internal reason code vào response. Nếu dùng một envelope riêng, giữ cùng nguyên tắc và không làm mất WWW-Authenticate header cần thiết.
+Additional fields like code or traceId may follow the API contract, but never expose internal reason codes in responses. If using a custom envelope, preserve the same principles and keep required WWW-Authenticate headers intact.
 
-## 9. Internal reason code: chi tiết dành cho hệ thống
+## 9. Internal Reason Codes: Details for the System
 
-Nên có mã lỗi nội bộ ổn định, không phụ thuộc câu exception của thư viện.
+Maintain stable internal reason codes independent of library exception strings.
 
-| Internal reason code | Ý nghĩa |
+| Internal reason code | Meaning |
 | --- | --- |
-| AUTH_HEADER_MISSING | Không có thông tin xác thực. |
-| AUTH_HEADER_MALFORMED | Authorization header sai cấu trúc. |
-| BEARER_TRANSPORT_INVALID | Bearer token được truyền qua nhiều cách hoặc cách không được hỗ trợ. |
-| JWT_COMPACT_FORMAT_INVALID | JWT compact serialization sai định dạng. |
-| JWT_HEADER_INVALID | Protected header không hợp lệ hoặc thiếu member cần thiết. |
-| JWT_ALGORITHM_NOT_ALLOWED | alg không nằm trong allowlist. |
-| JWT_KEY_NOT_FOUND | Không tìm thấy khóa phù hợp trong JWKS tin cậy. |
-| JWT_KEY_AMBIGUOUS | Có nhiều khóa phù hợp hoặc key ID gây mơ hồ. |
-| JWT_KEY_TYPE_MISMATCH | kty/curve không tương thích thuật toán. |
-| JWT_SIGNATURE_INVALID | Chữ ký không hợp lệ. |
-| JWT_ISSUER_UNTRUSTED | Issuer không thuộc registry tin cậy. |
-| JWT_ISSUER_MISMATCH | iss không khớp issuer được cấu hình. |
-| JWT_AUDIENCE_MISMATCH | Audience không phù hợp. |
-| JWT_EXPIRED | Token đã hết hạn. |
-| JWT_NOT_YET_VALID | Thời điểm nbf chưa đến. |
-| JWT_ISSUED_AT_INVALID | iat không hợp lệ theo policy. |
-| JWT_TOKEN_REVOKED | Token hoặc key đã bị thu hồi theo cơ chế áp dụng. |
-| JWT_PROFILE_MISMATCH | Token không đúng profile của endpoint. |
-| AUTH_SCOPE_INSUFFICIENT | Token hợp lệ nhưng thiếu scope. |
-| AUTH_PERMISSION_DENIED | Không đủ quyền theo policy nghiệp vụ. |
-| JWKS_FETCH_FAILED | Không tải được JWKS endpoint. |
-| JWKS_RESPONSE_INVALID | Response JWKS sai cấu trúc hoặc không hợp lệ. |
-| JWKS_CACHE_STALE | Cache vượt giới hạn tin cậy. |
-| ISSUER_METADATA_INVALID | Metadata issuer không hợp lệ hoặc không khớp. |
-| VALIDATION_CONFIG_ERROR | Cấu hình verifier/issuer/key resolver bị lỗi. |
-| VALIDATION_DEPENDENCY_TIMEOUT | Dependency xác minh vượt timeout. |
-| VALIDATION_INTERNAL_ERROR | Lỗi nội bộ không dự kiến. |
+| AUTH_HEADER_MISSING | No credentials supplied. |
+| AUTH_HEADER_MALFORMED | Malformed Authorization header structure. |
+| BEARER_TRANSPORT_INVALID | Bearer token sent via multiple or unsupported mechanisms. |
+| JWT_COMPACT_FORMAT_INVALID | Invalid JWT compact serialization format. |
+| JWT_HEADER_INVALID | Invalid protected header or missing required member. |
+| JWT_ALGORITHM_NOT_ALLOWED | alg not in allowlist. |
+| JWT_KEY_NOT_FOUND | No matching key found in trusted JWKS. |
+| JWT_KEY_AMBIGUOUS | Multiple matching keys or ambiguous key ID. |
+| JWT_KEY_TYPE_MISMATCH | kty/curve incompatible with algorithm. |
+| JWT_SIGNATURE_INVALID | Invalid signature. |
+| JWT_ISSUER_UNTRUSTED | Issuer not in trusted registry. |
+| JWT_ISSUER_MISMATCH | iss mismatches configured issuer. |
+| JWT_AUDIENCE_MISMATCH | Unsuitable audience. |
+| JWT_EXPIRED | Token expired. |
+| JWT_NOT_YET_VALID | nbf time not yet reached. |
+| JWT_ISSUED_AT_INVALID | iat invalid per policy. |
+| JWT_TOKEN_REVOKED | Token or key revoked per applied mechanism. |
+| JWT_PROFILE_MISMATCH | Token does not match endpoint profile. |
+| AUTH_SCOPE_INSUFFICIENT | Valid token lacking scope. |
+| AUTH_PERMISSION_DENIED | Insufficient permission per business policy. |
+| JWKS_FETCH_FAILED | Failed to fetch JWKS endpoint. |
+| JWKS_RESPONSE_INVALID | Malformed or invalid JWKS response. |
+| JWKS_CACHE_STALE | Cache exceeded trust limit. |
+| ISSUER_METADATA_INVALID | Invalid or mismatched issuer metadata. |
+| VALIDATION_CONFIG_ERROR | Broken verifier/issuer/key resolver configuration. |
+| VALIDATION_DEPENDENCY_TIMEOUT | Verification dependency timed out. |
+| VALIDATION_INTERNAL_ERROR | Unexpected internal error. |
 
-Reason code là một contract nội bộ. Có thể thêm code theo nghiệp vụ, nhưng không nên dùng trực tiếp exception message làm code vì message thường thay đổi theo phiên bản thư viện và có thể chứa dữ liệu nhạy cảm.
+Reason codes form an internal contract. Domain-specific codes may be added, but never use raw exception messages directly as codes because they vary across library versions and may expose sensitive data.
 
-## 10. Phân biệt internal reason code với error code công khai
+## 10. Distinguishing Internal Reason Codes from Public Error Codes
 
-Một số reason code nội bộ có thể ánh xạ vào cùng một lỗi công khai:
+Multiple internal reason codes can map onto the same public error:
 
 | Internal reason code | Public status | Public error |
 | --- | --- | --- |
@@ -290,29 +290,29 @@ Một số reason code nội bộ có thể ánh xạ vào cùng một lỗi cô
 | JWT_EXPIRED | 401 | invalid_token |
 | JWT_TOKEN_REVOKED | 401 | invalid_token |
 | AUTH_SCOPE_INSUFFICIENT | 403 | insufficient_scope |
-| JWKS_FETCH_FAILED không có cache tin cậy | 503 | Không dùng invalid_token |
-| VALIDATION_CONFIG_ERROR | 500 | Lỗi nội bộ chung |
+| JWKS_FETCH_FAILED with no trusted cache | 503 | Do not use invalid_token |
+| VALIDATION_CONFIG_ERROR | 500 | Generic internal error |
 
-Không ánh xạ mọi lỗi vào một code công khai duy nhất nếu điều đó làm client không thể xử lý đúng. Ngược lại, không công khai từng reason code nội bộ nếu chúng tiết lộ trạng thái hệ thống hoặc tạo oracle cho attacker.
+Do not collapse every failure into one single public code if doing so prevents clients from responding properly. Conversely, do not expose every internal reason code externally if doing so leaks system state or creates an attacker oracle.
 
-## 11. Thiết kế nhật ký xác minh token
+## 11. Designing Token Verification Logs
 
-Một event log tốt phải giúp trả lời:
+A good event log must help answer:
 
-- Request xảy ra khi nào và ở đâu?
-- Thành phần nào xử lý?
-- Token validation thành công hay thất bại?
-- Thất bại ở giai đoạn nào và theo reason code nào?
-- Issuer/profile/key set nào được sử dụng?
-- Caller hoặc workload nào gửi request?
-- Dependency có lỗi hoặc cache có vấn đề không?
-- Có correlation ID để nối với gateway, API và trace không?
+- When and where did the request occur?
+- Which component processed it?
+- Did token validation succeed or fail?
+- At which stage and with which reason code did it fail?
+- Which issuer/profile/key set was used?
+- Which caller or workload sent the request?
+- Did a dependency fail or did caching encounter issues?
+- Is there a correlation ID linking gateway, API, and trace?
 
-Nên dùng structured logging (ví dụ JSON) thay vì nối chuỗi tự do. Trường log cần có schema ổn định, kiểu dữ liệu rõ và giới hạn kích thước.
+Use structured logging (such as JSON) rather than free-form string concatenation. Log fields need a stable schema, clear data types, and bounded sizes.
 
-## 12. Schema log tham khảo
+## 12. Reference Log Schema
 
-Ví dụ một event thất bại:
+Example failure event:
 
 ~~~json
 {
@@ -337,92 +337,92 @@ Ví dụ một event thất bại:
 }
 ~~~
 
-Đây là ví dụ schema, không phải yêu cầu phải ghi mọi field trong mọi hệ thống. Chỉ thêm field khi có mục đích vận hành/bảo mật rõ ràng và dữ liệu được phép lưu.
+This is an example schema, not a mandate to log every field in every system. Add fields only when there is a clear operational/security purpose and data retention is permitted.
 
-### 12.1. Nhóm field nên cân nhắc
+### 12.1. Field Groups to Consider
 
-| Nhóm | Field ví dụ | Mục đích |
+| Group | Example fields | Purpose |
 | --- | --- | --- |
-| Thời gian và định danh | timestamp, event_id, request_id, trace_id | Tương quan sự kiện và điều tra. |
-| Thành phần | service, environment, region, instance_id | Xác định nơi xử lý. |
-| Kết quả | outcome, http_status, reason_code, validation_stage | Hiểu request được chấp nhận hay từ chối. |
-| Trust context | issuer_profile_id, token_profile, audience_profile_id | Xác định policy đã áp dụng. |
-| Thuật toán/khóa | algorithm, key_id, jwks_cache, key_version_ref | Điều tra vấn đề khóa và rotation. |
-| Caller | client_id hoặc workload identity đã xác thực, source_ip theo policy | Xác định caller và nguồn request. |
-| Hiệu năng/dependency | duration_ms, dependency, dependency_status, retry_count | Theo dõi timeout và availability. |
+| Timestamp and identifiers | timestamp, event_id, request_id, trace_id | Event correlation and investigation. |
+| Component | service, environment, region, instance_id | Identify where processing happened. |
+| Outcome | outcome, http_status, reason_code, validation_stage | Understand acceptance or rejection. |
+| Trust context | issuer_profile_id, token_profile, audience_profile_id | Identify which policy applied. |
+| Algorithm/key | algorithm, key_id, jwks_cache, key_version_ref | Investigate key and rotation issues. |
+| Caller | Authenticated client_id or workload identity, source_ip per policy | Identify caller and request origin. |
+| Performance/dependency | duration_ms, dependency, dependency_status, retry_count | Track timeouts and availability. |
 
-Không phải tất cả field đều an toàn ở mọi môi trường. Ví dụ source_ip, client_id, sub hoặc tenant identifier có thể là dữ liệu cá nhân/nhạy cảm theo chính sách tổ chức. Cần đánh giá mục đích, quyền truy cập và retention.
+Not every field is safe in every environment. For instance, source_ip, client_id, sub, or tenant identifier may constitute personal/sensitive data under organizational policy. Evaluate purpose, access controls, and retention.
 
-## 13. Tuyệt đối không ghi credential và dữ liệu nhạy cảm vào log
+## 13. Strictly Never Log Credentials or Sensitive Data
 
-Không ghi:
+Never log:
 
-- Toàn bộ JWT compact string.
-- Authorization header hoặc cookie chứa bearer token.
-- Refresh token, API key, HMAC secret hoặc private JWK.
+- Full JWT compact strings.
+- Authorization headers or cookies holding bearer tokens.
+- Refresh tokens, API keys, HMAC secrets, or private JWKs.
 - RSA private parameters (d, p, q, dp, dq, qi), EC/OKP d, symmetric k.
-- Private key export, key wrapping material hoặc KMS credentials.
-- Raw signing input hoặc payload/header đầy đủ khi có claims nhạy cảm.
-- Password, session secret, recovery code hoặc dữ liệu xác thực khác.
+- Private key exports, key wrapping material, or KMS credentials.
+- Raw signing input or full payloads/headers containing sensitive claims.
+- Passwords, session secrets, recovery codes, or other authentication material.
 
-Bearer token là credential dạng possession: ai lấy được token có thể dùng token trong thời hạn và phạm vi còn hiệu lực. Ghi token vào log có thể biến log platform, SIEM, ticket, bản sao lưu hoặc hệ thống hỗ trợ thành nơi phát tán credential.
+Bearer tokens are possession credentials: anyone obtaining the token can use it within its remaining lifetime and scope. Logging tokens turns log platforms, SIEMs, tickets, backups, or support tools into credential distribution points.
 
-### 13.1. Có cần ghi sub, jti hoặc claims không?
+### 13.1. Should sub, jti, or Claims Be Logged?
 
-Chỉ ghi khi có mục đích điều tra cụ thể, căn cứ chính sách và kiểm soát dữ liệu phù hợp. Thông thường:
+Log them only with a clear investigative need, policy justification, and appropriate data controls. Generally:
 
-- Dùng issuer_profile_id nội bộ thay cho raw iss.
-- Dùng token_profile thay cho toàn bộ header/payload.
-- Không ghi raw sub nếu không cần; có thể dùng định danh nội bộ giả danh hóa.
-- Tránh ghi jti trực tiếp nếu nó cho phép liên kết hoạt động người dùng; chỉ lưu khi cơ chế revoke/incident cần.
-- Không ghi scope đầy đủ nếu chứa permission nhạy cảm; có thể ghi nhóm policy hoặc số lượng scope.
+- Use internal issuer_profile_id instead of raw iss.
+- Use token_profile instead of full header/payload.
+- Omit raw sub unless needed; use pseudonymized internal identifiers where possible.
+- Avoid logging jti directly if it links user activity; store only when revocation/incident workflows require it.
+- Omit full scopes if they reveal sensitive permissions; log policy groups or scope counts instead.
 
-### 13.2. Token fingerprint khi cần tương quan
+### 13.2. Token Fingerprints When Correlation Is Required
 
-Trong một số cuộc điều tra, cần biết nhiều request có dùng cùng một token hay không. Có thể lưu fingerprint thay cho token:
+In certain investigations, knowing whether multiple requests presented the same token matters. Store a fingerprint instead of the token:
 
-- Tính digest hoặc keyed digest trên token compact trong bộ nhớ.
-- Chỉ ghi fingerprint đã rút gọn theo policy, không ghi token gốc.
-- Không dùng fingerprint như một credential hoặc gửi nó cho client.
-- Giới hạn quyền truy cập vì fingerprint vẫn cho phép liên kết các request với cùng một token.
+- Compute a digest or keyed digest over the compact token in memory.
+- Log only a truncated fingerprint per policy, never the original token.
+- Never use the fingerprint as a credential or send it to clients.
+- Restrict access because fingerprints still allow correlating requests using the same token.
 
-Nếu dùng HMAC để tạo fingerprint, khóa HMAC phải là khóa logging riêng, không dùng JWT signing secret. Không cần lưu fingerprint nếu request ID hoặc dữ liệu tương quan khác đã đủ.
+If using HMAC for fingerprinting, the HMAC key must be a dedicated logging key, never a JWT signing secret. Skip fingerprints altogether if request IDs or other correlation data already suffice.
 
-## 14. Làm sạch dữ liệu không tin cậy trước khi log
+## 14. Sanitizing Untrusted Data Before Logging
 
-JWT header, payload, key ID, iss, Authorization header và các giá trị từ request đều có thể do attacker kiểm soát trước khi xác minh. Nếu ghi trực tiếp vào log, có thể gặp:
+JWT headers, payloads, key IDs, iss, Authorization headers, and request values can all be attacker-controlled prior to verification. Logging them verbatim risks:
 
-- Log injection qua newline, ký tự điều khiển hoặc chuỗi giả mạo field.
-- Log forging làm sai lệch điều tra.
-- Log flooding bằng chuỗi rất dài hoặc nhiều giá trị duy nhất.
-- Tạo cardinality quá cao trong metrics/trace.
-- Lộ dữ liệu nhạy cảm qua exception message.
+- Log injection via newlines, control characters, or field-spoofing strings.
+- Log forging that misleads investigations.
+- Log flooding via oversized strings or high counts of unique values.
+- Cardinality explosion in metrics/traces.
+- Exposing sensitive data via exception messages.
 
-Biện pháp:
+Mitigations:
 
-1. Ưu tiên dùng ID đã ánh xạ từ registry tin cậy thay vì ghi raw issuer.
-2. Nếu cần ghi key ID, giới hạn độ dài, chuẩn hóa hoặc encode an toàn và đánh dấu đó là giá trị chưa tin cậy.
-3. Escape ký tự điều khiển và dùng structured logger có serializer an toàn.
-4. Không nối trực tiếp dữ liệu request vào log line.
-5. Giới hạn kích thước từng field và tổng event.
-6. Không đưa raw token/header/payload vào exception hoặc debug log.
-7. Không dùng giá trị do attacker gửi làm metric label không giới hạn.
+1. Prefer mapped IDs from a trusted registry rather than logging raw issuers.
+2. If logging key IDs, bound lengths, sanitize or safely encode, and mark them as untrusted values.
+3. Escape control characters and use a structured logger with safe serialization.
+4. Never concatenate request data directly into log lines.
+5. Bound individual field sizes and total event size.
+6. Keep raw tokens/headers/payloads out of exceptions and debug logs.
+7. Never use attacker-supplied values as unbounded metric labels.
 
-Không dựa vào việc parser đã thành công để coi header/payload là dữ liệu đáng tin. Chỉ claims sau khi chữ ký và policy xác minh hợp lệ mới có thể được dùng trong logic nghiệp vụ; việc log chúng vẫn phải tuân theo data policy.
+Do not treat parser success as proof that headers/payloads are trustworthy. Only claims surviving signature and policy verification may enter business logic; logging them must still obey data policy.
 
-## 15. Correlation ID và trace
+## 15. Correlation IDs and Tracing
 
-Correlation ID giúp kết nối response mà caller nhìn thấy với log nội bộ mà không tiết lộ nguyên nhân.
+Correlation IDs connect caller-visible responses with internal logs without leaking failure causes.
 
-Một cách làm:
+Recommended approach:
 
-1. Gateway hoặc API edge tạo request ID nếu request chưa có ID đáng tin.
-2. Nếu nhận ID từ caller, kiểm tra định dạng và giới hạn độ dài; không tin giá trị tùy ý.
-3. Gắn request ID vào context của request và truyền qua các service theo trace propagation đã quy định.
-4. Trả request ID hoặc trace ID công khai trong response header/body nếu API contract cho phép.
-5. Ghi cùng ID trong log gateway, verifier và resource server.
+1. Gateway or API edge generates a request ID if the request lacks a trusted one.
+2. If accepting a caller-supplied ID, validate format and bound length; never trust arbitrary values.
+3. Attach the request ID to request context and propagate across services via defined trace propagation.
+4. Return the request ID or trace ID publicly in response headers/bodies if permitted by the API contract.
+5. Log the same ID across gateway, verifier, and resource servers.
 
-Ví dụ:
+Example:
 
 ~~~http
 HTTP/1.1 401 Unauthorized
@@ -430,88 +430,88 @@ X-Request-ID: req-7f2a
 WWW-Authenticate: Bearer realm="orders-api", error="invalid_token"
 ~~~
 
-Caller có thể gửi req-7f2a cho đội hỗ trợ. Đội vận hành tra log theo ID để xem reason code nội bộ. Không cần gửi JWT_SIGNATURE_INVALID hoặc chi tiết key resolver ra response.
+The caller can share req-7f2a with support. Operations looks up logs by ID to view the internal reason code. There is no need to expose JWT_SIGNATURE_INVALID or key resolver internals in the response.
 
-Không dùng request ID làm authentication credential. Tránh để caller có thể cố tình tái sử dụng ID để ghi đè hoặc làm lẫn log của request khác.
+Never use request IDs as authentication credentials. Prevent callers from deliberately reusing IDs to overwrite or mix logs across different requests.
 
-## 16. Severity, sampling và rate limiting log
+## 16. Severity, Sampling, and Log Rate Limiting
 
-Không phải mọi lỗi token đều cần cùng severity:
+Not every token failure merits the same log severity:
 
-| Tình huống | Mức log tham khảo | Lý do |
+| Scenario | Reference log level | Reason |
 | --- | --- | --- |
-| Thiếu token ở endpoint bảo vệ | INFO hoặc metric | Có thể là hành vi client bình thường. |
-| Token hết hạn / audience mismatch | INFO hoặc WARN tùy tần suất | Thường do client/config; cần phát hiện pattern bất thường. |
-| Chữ ký sai lặp lại hoặc issuer lạ | WARN | Có thể là token giả hoặc cấu hình sai. |
-| JWKS endpoint timeout | ERROR cho dependency event, không nhất thiết cho từng request | Một sự cố dependency có thể ảnh hưởng nhiều request. |
-| Private key bị lộ / key policy thay đổi bất thường | CRITICAL hoặc alert security | Sự cố ảnh hưởng trust boundary. |
-| Lỗi nội bộ không dự kiến | ERROR | Cần điều tra. |
+| Missing token on protected endpoint | INFO or metric | May reflect normal client behavior. |
+| Expired token / audience mismatch | INFO or WARN depending on rate | Typically client/config issue; watch for anomalous patterns. |
+| Repeated invalid signatures or unknown issuer | WARN | Potential forged tokens or misconfiguration. |
+| JWKS endpoint timeout | ERROR for dependency event, not necessarily per request | One dependency outage can affect many requests. |
+| Private key exposure / anomalous key policy change | CRITICAL or security alert | Incident impacting trust boundary. |
+| Unexpected internal error | ERROR | Requires investigation. |
 
-Đây chỉ là mức tham khảo. Severity cần dựa trên tác động và tín hiệu, không chỉ dựa vào status code.
+These are reference levels. Severity must reflect impact and signal, not status code alone.
 
-### 16.1. Tránh log storm
+### 16.1. Preventing Log Storms
 
-Attacker có thể gửi hàng triệu token sai để tạo lượng log lớn. Cần:
+Attackers can send millions of invalid tokens to generate massive log volume. Controls:
 
-- Rate limit request và giới hạn log theo nguồn/route phù hợp.
-- Gộp sự kiện lặp lại theo reason code và cửa sổ thời gian.
-- Sampling các sự kiện phổ biến, nhưng giữ khả năng phát hiện đột biến.
-- Giữ audit event bắt buộc cho thay đổi key/config và hành động quản trị.
-- Không sampling theo cách làm mất toàn bộ bằng chứng của một incident nghiêm trọng.
+- Rate-limit requests and throttle logs per source/route appropriately.
+- Aggregate repeated events by reason code and time window.
+- Sample common events while preserving anomaly/spike detection.
+- Retain mandatory audit events for key/config changes and administrative actions.
+- Never sample in a way that drops all evidence of a serious incident.
 
-Metrics có thể đếm mọi request mà không lưu một log chi tiết cho từng request. Dùng label có cardinality giới hạn như service, environment, outcome, reason category; không dùng raw key ID, sub, token, IP tùy ý làm label.
+Metrics can count every request without storing a detailed log per request. Use low-cardinality labels such as service, environment, outcome, and reason category; never use arbitrary raw key IDs, sub, tokens, or IPs as labels.
 
-## 17. Bảo vệ hệ thống log và retention
+## 17. Protecting Log Systems and Retention
 
-Log xác minh JWT có thể chứa metadata về issuer, key ID, caller, IP và hành vi xác thực. Vì vậy, bản thân log cũng là dữ liệu cần bảo vệ.
+JWT verification logs can hold metadata on issuers, key IDs, callers, IPs, and authentication behavior. Thus, logs themselves are data requiring protection.
 
-- Phân quyền đọc log theo vai trò và nhu cầu công việc.
-- Tách quyền ghi, đọc, xóa và quản trị retention.
-- Dùng mã hóa khi truyền và khi lưu theo policy.
-- Bảo vệ audit/security log khỏi sửa/xóa trái phép; cân nhắc immutable storage.
-- Đồng bộ thời gian giữa các thành phần để timeline điều tra chính xác.
-- Thiết lập retention theo yêu cầu pháp lý, vận hành và bảo mật; không lưu vô thời hạn theo mặc định.
-- Có quy trình xóa hoặc pseudonymize dữ liệu khi hết mục đích lưu.
-- Theo dõi việc truy cập log nhạy cảm và export log ra ngoài.
+- Enforce role-based and need-to-know access controls for log reading.
+- Separate write, read, delete, and retention-admin permissions.
+- Encrypt logs in transit and at rest per policy.
+- Protect audit/security logs from unauthorized modification/deletion; consider immutable storage.
+- Synchronize clocks across components for accurate investigation timelines.
+- Set retention per legal, operational, and security requirements; do not retain indefinitely by default.
+- Maintain deletion or pseudonymization workflows once retention purposes end.
+- Audit access to sensitive logs and external log exports.
 
-Không đưa log đầy đủ vào ticket, email hoặc chat hỗ trợ nếu không cần. Khi chia sẻ, chỉ trích xuất field cần thiết và loại bỏ token, claims, IP hoặc identifier nhạy cảm theo policy.
+Do not paste full logs into tickets, emails, or support chats unnecessarily. When sharing, extract only needed fields and redact tokens, claims, IPs, or sensitive identifiers per policy.
 
-## 18. Metrics và cảnh báo vận hành
+## 18. Operational Metrics and Alerting
 
-Log giải thích từng sự kiện; metrics cho thấy xu hướng và mức độ ảnh hưởng.
+Logs explain individual events; metrics reveal trends and impact scope.
 
-Các metric tham khảo:
+Reference metrics:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| jwt_validation_requests_total | Tổng request được đưa qua bước xác minh. |
-| jwt_validation_failures_total | Số lần xác minh thất bại theo nhóm reason category. |
-| jwt_validation_duration_seconds | Độ trễ xác minh. |
-| jwks_fetch_requests_total | Số lần fetch/refresh JWKS. |
-| jwks_fetch_failures_total | Số lỗi tải JWKS. |
-| jwks_cache_age_seconds | Tuổi cache JWKS đang dùng. |
-| jwt_unknown_kid_total | Số lần key ID không tìm thấy. |
-| jwt_revoked_key_rejections_total | Số lần token bị chặn do key/credential bị thu hồi. |
+| jwt_validation_requests_total | Total requests routed through verification. |
+| jwt_validation_failures_total | Verification failures by reason category. |
+| jwt_validation_duration_seconds | Verification latency. |
+| jwks_fetch_requests_total | JWKS fetch/refresh attempts. |
+| jwks_fetch_failures_total | JWKS fetch failures. |
+| jwks_cache_age_seconds | Age of active JWKS cache. |
+| jwt_unknown_kid_total | Unfound key ID occurrences. |
+| jwt_revoked_key_rejections_total | Tokens blocked due to revoked keys/credentials. |
 
-Label nên có cardinality thấp: service, environment, issuer profile ID, token profile, outcome và reason category. Không dùng raw issuer, raw key ID, sub, jti, request ID hoặc token làm label.
+Labels should stay low-cardinality: service, environment, issuer profile ID, token profile, outcome, and reason category. Never use raw issuers, raw key IDs, sub, jti, request IDs, or tokens as labels.
 
-### 18.1. Tín hiệu cảnh báo
+### 18.1. Alert Signals
 
-- Tỷ lệ JWT_SIGNATURE_INVALID tăng đột biến.
-- Nhiều key ID không tồn tại từ một nguồn request.
-- JWKS fetch lỗi hoặc cache age vượt ngưỡng.
-- Issuer lạ xuất hiện thường xuyên.
-- Tỷ lệ 401 tăng mạnh sau một đợt rotation.
-- KMS/HSM signing hoặc verification latency tăng bất thường.
-- Có thay đổi key policy, JWKS URI hoặc issuer metadata ngoài cửa sổ triển khai.
+- Sudden spike in JWT_SIGNATURE_INVALID rate.
+- Many nonexistent key IDs from a single request source.
+- JWKS fetch failures or cache age exceeding threshold.
+- Frequent unknown issuers appearing.
+- Sharp jump in 401 rates following a rotation.
+- Unusual KMS/HSM signing or verification latency spikes.
+- Changes to key policies, JWKS URIs, or issuer metadata outside deployment windows.
 
-Alert cần kèm service, environment, issuer profile và runbook. Không tạo alert riêng cho từng key ID tùy ý vì attacker có thể làm bùng nổ số lượng alert.
+Alerts must include service, environment, issuer profile, and runbook links. Never generate per-arbitrary-key-ID alerts, as attackers can trigger an alert flood.
 
-## 19. Ví dụ end-to-end: token hết hạn
+## 19. End-to-End Example: Expired Token
 
-Giả sử một client gọi API bằng access token đã hết hạn.
+Suppose a client calls an API with an expired access token.
 
-**Phía caller nhận:**
+**Caller receives:**
 
 ~~~http
 HTTP/1.1 401 Unauthorized
@@ -529,7 +529,7 @@ Content-Type: application/problem+json
 }
 ~~~
 
-**Log nội bộ:**
+**Internal log:**
 
 ~~~json
 {
@@ -549,13 +549,13 @@ Content-Type: application/problem+json
 }
 ~~~
 
-Caller biết token không được chấp nhận và có thể lấy token mới. Đội vận hành biết lý do nội bộ là JWT_EXPIRED, biết request nào và service nào xử lý. Log không cần chứa token, subject hoặc toàn bộ claims.
+The caller knows the token was rejected and can fetch a new one. Operations knows the internal reason is JWT_EXPIRED, plus which request and service handled it. Logs do not need to store the token, subject, or full claims.
 
-## 20. Ví dụ end-to-end: JWKS dependency không khả dụng
+## 20. End-to-End Example: JWKS Dependency Unavailable
 
-Giả sử token có key ID mới. Verifier đã thử refresh từ JWKS URI tin cậy nhưng endpoint timeout; cache hiện tại không chứa key đó và đã hết thời hạn tin cậy.
+Suppose a token carries a new key ID. The verifier tried refreshing from the trusted JWKS URI, but the endpoint timed out; the current cache lacks that key and has exceeded its trust window.
 
-**Phía caller nhận:**
+**Caller receives:**
 
 ~~~http
 HTTP/1.1 503 Service Unavailable
@@ -573,7 +573,7 @@ Content-Type: application/problem+json
 }
 ~~~
 
-**Log dependency nội bộ:**
+**Internal dependency log:**
 
 ~~~json
 {
@@ -593,13 +593,13 @@ Content-Type: application/problem+json
 }
 ~~~
 
-Verifier từ chối request vì không có khóa tin cậy để xác minh. Nó không ghi nhận token là JWT_SIGNATURE_INVALID, vì phép kiểm tra chữ ký chưa thể diễn ra. Caller không cần biết endpoint hoặc hạ tầng nội bộ nào bị lỗi.
+The verifier rejects the request because it lacks a trusted key to verify with. It does not record the token as JWT_SIGNATURE_INVALID since signature verification could not occur. The caller does not need to know which internal endpoint or infrastructure failed.
 
-## 21. Ví dụ end-to-end: token hợp lệ nhưng thiếu scope
+## 21. End-to-End Example: Valid Token Lacking Scope
 
-Giả sử chữ ký và claims hợp lệ, nhưng token không có scope cần thiết cho thao tác xóa đơn hàng.
+Suppose signature and claims are valid, yet the token lacks the required scope to delete an order.
 
-**Phía caller nhận:**
+**Caller receives:**
 
 ~~~http
 HTTP/1.1 403 Forbidden
@@ -617,7 +617,7 @@ Content-Type: application/problem+json
 }
 ~~~
 
-**Log nội bộ:**
+**Internal log:**
 
 ~~~json
 {
@@ -634,95 +634,95 @@ Content-Type: application/problem+json
 }
 ~~~
 
-Sự kiện này không phải JWT validation failure. Chữ ký đã hợp lệ; quyết định từ chối nằm ở authorization policy.
+This event is not a JWT validation failure. The signature was valid; the denial occurred at the authorization policy layer.
 
-## 22. Kiểm thử response và log
+## 22. Testing Responses and Logs
 
-Kiểm thử cần xác nhận cả hành vi giao thức lẫn việc không rò rỉ dữ liệu.
+Tests must confirm both protocol behavior and non-leakage of sensitive data.
 
-| Ca kiểm thử | Response mong đợi | Kiểm tra log |
+| Test case | Expected response | Log verification |
 | --- | --- | --- |
-| Không có bearer token | 401, challenge không có error code | Không ghi Authorization header; reason AUTH_HEADER_MISSING. |
-| Authorization header malformed | 400, invalid_request khi phù hợp | Ghi reason code, không ghi raw header. |
-| JWT malformed | 401, invalid_token | Không ghi token hoặc payload. |
-| Chữ ký sai | 401, invalid_token | Reason JWT_SIGNATURE_INVALID; không ghi signature/signing input. |
-| Issuer/audience sai | 401, invalid_token | Ghi issuer profile ID/reason code, không ghi claims đầy đủ. |
-| Token hết hạn | 401, invalid_token | Reason JWT_EXPIRED, không ghi toàn bộ JWT. |
-| Thiếu scope | 403, insufficient_scope | Event authorization denied, policy ID an toàn. |
-| JWKS unavailable và cache stale | 503 theo policy | Dependency event, cache age và timeout; không phân loại chữ ký sai. |
-| Verifier config lỗi | 500 | Reason VALIDATION_CONFIG_ERROR, không trả stack trace. |
-| Request ID chứa newline/chuỗi dài | Response ID hợp lệ hoặc ID mới | Không tạo log forging; field bị giới hạn/escape. |
-| JWT chứa key ID cực dài hoặc ký tự điều khiển | 401 nếu không hợp lệ | Không log raw value; không tạo cardinality vô hạn. |
-| Nhiều token sai liên tục | Status theo rate limit/policy | Log được gộp/sampling, metrics vẫn phản ánh xu hướng. |
+| Missing bearer token | 401, challenge without error code | Do not log Authorization header; reason AUTH_HEADER_MISSING. |
+| Malformed Authorization header | 400, invalid_request where appropriate | Log reason code, not raw header. |
+| Malformed JWT | 401, invalid_token | Do not log token or payload. |
+| Invalid signature | 401, invalid_token | Reason JWT_SIGNATURE_INVALID; do not log signature/signing input. |
+| Wrong issuer/audience | 401, invalid_token | Log issuer profile ID/reason code, not full claims. |
+| Expired token | 401, invalid_token | Reason JWT_EXPIRED, do not log full JWT. |
+| Insufficient scope | 403, insufficient_scope | Authorization denied event, safe policy ID. |
+| JWKS unavailable and cache stale | 503 per policy | Dependency event, cache age, and timeout; do not classify as bad signature. |
+| Verifier config error | 500 | Reason VALIDATION_CONFIG_ERROR, no stack trace returned. |
+| Request ID with newline/long string | Valid response ID or new ID | No log forging; field bounded/escaped. |
+| JWT with huge key ID or control chars | 401 if invalid | Do not log raw value; do not cause unbounded cardinality. |
+| Continuous burst of invalid tokens | Status per rate limit/policy | Logs aggregated/sampled, metrics still reflect trend. |
 
-### 22.1. Kiểm tra redaction tự động
+### 22.1. Automated Redaction Checks
 
-Có thể tạo test dùng token giả có marker dễ nhận diện, ví dụ DO_NOT_LOG_TOKEN_123, rồi gửi request qua mọi đường lỗi. Quét log output và bảo đảm marker, Authorization header, private key placeholder và raw payload không xuất hiện.
+Create tests using mock tokens containing an easily recognizable marker, such as DO_NOT_LOG_TOKEN_123, and send requests down every error path. Scan log outputs to verify that the marker, Authorization header, private key placeholders, and raw payloads never appear.
 
-Kiểm tra cả:
+Check across:
 
-- Application log.
-- API gateway/access log.
-- Reverse proxy/load balancer log.
-- Distributed trace và span attributes.
+- Application logs.
+- API gateway/access logs.
+- Reverse proxy/load balancer logs.
+- Distributed traces and span attributes.
 - Error reporting/crash telemetry.
-- Audit export và hệ thống hỗ trợ.
+- Audit exports and support systems.
 
-Redaction chỉ ở application logger là chưa đủ nếu gateway hoặc APM đang ghi toàn bộ header.
+Redacting only in the application logger is insufficient if a gateway or APM logs full headers.
 
-## 23. Những anti-pattern cần tránh
+## 23. Anti-Patterns to Avoid
 
-| Anti-pattern | Rủi ro | Cách xử lý |
+| Anti-pattern | Risk | Mitigation |
 | --- | --- | --- |
-| Trả “signature invalid”, “unknown key ID”, “issuer not trusted” cho caller | Tiết lộ chi tiết trust/key resolver và hỗ trợ dò cấu hình. | Gom vào invalid_token; giữ reason code trong log nội bộ. |
-| Trả 401 cho lỗi JWKS/KMS timeout | Client có thể refresh token vô ích; che giấu sự cố dependency. | Phân loại availability và dùng 503 theo policy. |
-| Trả 403 cho token hết hạn | Nhầm authentication với authorization. | Dùng 401 cho token không hợp lệ. |
-| Ghi toàn bộ JWT hoặc Authorization header | Log trở thành kho bearer credential có thể replay. | Không log token; dùng request ID hoặc fingerprint khi thật sự cần. |
-| Ghi raw exception message | Có thể lộ URL, key ID, claims, stack hoặc dữ liệu đầu vào. | Map exception sang reason code nội bộ ổn định. |
-| Log raw key ID, issuer, subject không giới hạn | Log injection, PII exposure, cardinality và log flooding. | Ánh xạ ID tin cậy, sanitize, truncate và kiểm soát dữ liệu. |
-| Dùng cùng error body cho mọi lỗi | Caller không biết nên lấy token mới, bổ sung quyền hay thử lại. | Phân biệt invalid token, insufficient scope và dependency unavailable. |
-| Ghi mọi lỗi ở mức ERROR | Alert fatigue và khó nhận diện sự cố thật. | Chọn severity theo tác động và pattern. |
-| Không có correlation ID | Khó nối response với log nhiều service. | Sinh/kiểm tra request ID và truyền qua trace. |
-| Dùng raw reason code làm public API contract | Lộ nội bộ và khó thay đổi implementation. | Tách public error code khỏi internal reason code. |
+| Returning "signature invalid", "unknown key ID", "issuer not trusted" to callers | Leaks trust/key resolver internals and aids config probing. | Consolidate into invalid_token; keep reason codes in internal logs. |
+| Returning 401 for JWKS/KMS timeouts | Causes pointless client token refreshes; hides dependency outage. | Classify as availability failure and use 503 per policy. |
+| Returning 403 for expired tokens | Conflates authentication with authorization. | Use 401 for invalid tokens. |
+| Logging full JWTs or Authorization headers | Turns logs into a replayable bearer credential store. | Never log tokens; use request IDs or fingerprints only when truly needed. |
+| Logging raw exception messages | Can expose URLs, key IDs, claims, stacks, or input data. | Map exceptions to stable internal reason codes. |
+| Logging unbounded raw key IDs, issuers, subjects | Log injection, PII exposure, cardinality explosion, and log flooding. | Map to trusted IDs, sanitize, truncate, and control logged data. |
+| Using identical error bodies for all failures | Caller doesn't know whether to refresh token, add permissions, or retry. | Distinguish invalid token, insufficient scope, and dependency unavailable. |
+| Logging every failure at ERROR | Alert fatigue and obscured real incidents. | Choose severity by impact and pattern. |
+| Missing correlation IDs | Hard to join responses with multi-service logs. | Generate/validate request IDs and propagate via trace. |
+| Exposing raw reason codes as public API contract | Leaks internals and hinders refactoring. | Decouple public error codes from internal reason codes. |
 
-## 24. Checklist thiết kế
+## 24. Design Checklist
 
-**Response bên ngoài**
+**External Responses**
 
-- [ ] Thiếu token, token invalid, thiếu quyền và dependency failure được phân loại riêng.
-- [ ] HTTP status và Bearer challenge nhất quán với giao thức.
-- [ ] invalid_token không tiết lộ chi tiết chữ ký, issuer, key ID hoặc cache.
-- [ ] insufficient_scope chỉ công bố scope được phép.
-- [ ] Lỗi dependency không bị trả như token invalid.
-- [ ] Response không chứa stack trace, URL nội bộ, secret hoặc claims nhạy cảm.
-- [ ] Có request/correlation ID để hỗ trợ điều tra.
+- [ ] Missing token, invalid token, insufficient permissions, and dependency failure are classified separately.
+- [ ] HTTP statuses and Bearer challenges align with the protocol.
+- [ ] invalid_token does not leak signature, issuer, key ID, or cache details.
+- [ ] insufficient_scope exposes only permitted scope names.
+- [ ] Dependency failures are not returned as invalid tokens.
+- [ ] Responses contain no stack traces, internal URLs, secrets, or sensitive claims.
+- [ ] Request/correlation IDs exist to aid investigation.
 
-**Log nội bộ**
+**Internal Logs**
 
-- [ ] Có event name, timestamp, outcome, reason code và validation stage.
-- [ ] Có service/environment/issuer profile/token profile phù hợp.
-- [ ] Có request ID/trace ID và thông tin dependency cần thiết.
-- [ ] Không ghi JWT, Authorization header, refresh token, private key hoặc HMAC secret.
-- [ ] Dữ liệu không tin cậy được sanitize, escape và giới hạn kích thước.
-- [ ] Không dùng dữ liệu attacker kiểm soát làm metric label cardinality cao.
-- [ ] Severity, sampling và rate limit được xác định.
+- [ ] Include event name, timestamp, outcome, reason code, and validation stage.
+- [ ] Include appropriate service/environment/issuer profile/token profile.
+- [ ] Include request ID/trace ID and necessary dependency details.
+- [ ] Never log JWTs, Authorization headers, refresh tokens, private keys, or HMAC secrets.
+- [ ] Untrusted data is sanitized, escaped, and size-bounded.
+- [ ] Never use attacker-controlled data as high-cardinality metric labels.
+- [ ] Severity, sampling, and rate limits are defined.
 
-**Vận hành và kiểm thử**
+**Operations and Testing**
 
-- [ ] Log có RBAC, retention, encryption và audit truy cập.
-- [ ] Có metrics/alert cho invalid signature, unknown key ID, JWKS outage và cache stale.
-- [ ] Có test cho 400/401/403/429/500/503 theo các tình huống phù hợp.
-- [ ] Có test đảm bảo token và claims nhạy cảm không xuất hiện trong log/trace.
-- [ ] Có runbook xử lý dependency outage, key rotation và credential compromise.
+- [ ] Logs enforce RBAC, retention, encryption, and access auditing.
+- [ ] Metrics/alerts cover invalid signatures, unknown key IDs, JWKS outages, and stale caches.
+- [ ] Tests cover 400/401/403/429/500/503 across appropriate scenarios.
+- [ ] Tests confirm tokens and sensitive claims never appear in logs/traces.
+- [ ] Runbooks exist for dependency outages, key rotation, and credential compromise.
 
-## 25. Tài liệu chuẩn tham khảo
+## 25. Reference Standards
 
-- [RFC 6750 — The OAuth 2.0 Authorization Framework: Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750): Bearer challenge, invalid_request, invalid_token, insufficient_scope và status code.
-- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): ý nghĩa HTTP status như 400, 401, 403, 429, 500 và 503.
-- [RFC 9457 — Problem Details for HTTP APIs](https://www.rfc-editor.org/rfc/rfc9457): định dạng response lỗi chuẩn hóa.
-- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): cấu trúc JWT và claims.
-- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): xác minh JWT an toàn, issuer/audience và giới hạn thuật toán.
-- [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): dữ liệu cần loại khỏi log, chống log injection và bảo vệ nhật ký.
-- [OWASP REST Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/REST_Security_Cheat_Sheet.html): xử lý lỗi và thực hành bảo mật REST API.
+- [RFC 6750 — The OAuth 2.0 Authorization Framework: Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750): Bearer challenges, invalid_request, invalid_token, insufficient_scope, and status codes.
+- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): HTTP status semantics such as 400, 401, 403, 429, 500, and 503.
+- [RFC 9457 — Problem Details for HTTP APIs](https://www.rfc-editor.org/rfc/rfc9457): standardized error response format.
+- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): JWT structure and claims.
+- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): safe JWT verification, issuer/audience, and algorithm restrictions.
+- [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): data to exclude from logs, preventing log injection, and log protection.
+- [OWASP REST Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/REST_Security_Cheat_Sheet.html): error handling and REST API security practices.
 
-**Ghi nhớ:** caller cần status và thông điệp ổn định; đội vận hành cần reason code và ngữ cảnh có cấu trúc. Dùng 401 cho token không hợp lệ, 403 cho token hợp lệ nhưng thiếu quyền, và phân loại dependency outage riêng. Không bao giờ biến log thành nơi lưu bearer token hoặc private material.
+**Takeaway:** Callers need stable status codes and messages; operations needs structured reason codes and context. Use 401 for invalid tokens, 403 for valid tokens lacking permissions, and classify dependency outages separately. Never turn logs into a store of bearer tokens or private material.

@@ -1,146 +1,146 @@
-# Chuẩn hóa định danh số điện thoại trong khôi phục tài khoản
+# Phone Number Identifier Normalization in Account Recovery
 
-## 1. Mục tiêu và phạm vi
+## 1. Purpose and Scope
 
-Trong chương **Identifier Handling** của module **SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY**, chuẩn hóa số điện thoại là bước chuyển cách nhập của người dùng thành một định danh nhất quán để tra cứu và xử lý. Người dùng có thể nhập cùng một số bằng nhiều cách: dạng nội địa, dạng quốc tế, có khoảng trắng hoặc dấu phân cách. Nếu mỗi bước hiểu số theo một cách khác nhau, hệ thống có thể tìm sai tài khoản, tạo nhiều hạn mức gửi mã cho cùng một đích hoặc xác minh một số nhưng cập nhật số khác.
+In the **Identifier Handling** chapter of the **SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY** module, phone number normalization is the step that converts user input into a consistent identifier for lookup and processing. Users may enter the same number in many ways: national format, international format, with spaces, or with separators. If each step interprets the number differently, the system may locate the wrong account, create multiple rate-limit buckets for the same destination, or verify one number while updating another.
 
-Bài học này giải thích cách thiết kế một đường chuẩn hóa dùng chung cho đăng ký, cập nhật thông tin liên hệ và khôi phục tài khoản khi mất mật khẩu, MFA, passkey hoặc thiết bị xác thực. Sau bài học, bạn có thể:
+This lesson explains how to design a shared normalization path for registration, contact updates, and account recovery when a user loses their password, MFA, passkey, or authentication device. After this lesson, you will be able to:
 
-- Phân biệt đầu vào, số chuẩn hóa, cách hiển thị và bản ghi liên kết số với tài khoản.
-- Chọn ngữ cảnh quốc gia rõ ràng và xử lý đầu vào mơ hồ mà không tự đoán.
-- Đưa số chuẩn hóa vào tra cứu, chống lạm dụng và ràng buộc challenge khôi phục.
-- Nhận biết giới hạn của số điện thoại khi dùng làm bằng chứng khôi phục tài khoản.
+- Distinguish raw input, normalized number, display formatting, and the account-phone binding record.
+- Choose an explicit country context and handle ambiguous inputs without guessing.
+- Integrate normalized numbers into lookup, anti-abuse, and recovery challenge binding.
+- Recognize the limitations of phone numbers when used as proof for account recovery.
 
-**Bất biến quan trọng:** cùng một đầu vào và cùng ngữ cảnh quốc gia phải tạo ra cùng kết quả chuẩn hóa theo cùng chính sách. Tuy nhiên, hai chuỗi chuẩn hóa bằng nhau chỉ cho biết chúng biểu diễn cùng một số; điều đó không chứng minh cùng một người đang kiểm soát số ấy.
+**Critical invariant:** identical input and identical country context must produce the same normalized output under the same policy. However, two equal normalized strings only indicate they represent the same number; that does not prove the same person controls that number.
 
-## 2. Bốn khái niệm cần tách biệt
+## 2. Four Concepts to Keep Separate
 
-| Khái niệm | Ví dụ minh họa | Vai trò |
+| Concept | Illustrative Example | Role |
 |---|---|---|
-| Đầu vào gốc | `090 123 4567` | Dữ liệu chưa đáng tin cậy do người dùng nhập |
-| Ngữ cảnh phân tích | `VN` do người dùng chọn | Giải thích số nội địa theo kế hoạch đánh số tương ứng |
-| Giá trị chuẩn hóa | `+84901234567` | Khóa so sánh, tra cứu và đích gửi được kiểm soát |
-| Liên kết tài khoản với số | `binding_id`, `account_id`, phiên bản, trạng thái xác minh | Ghi nhận số đã được xác minh cho tài khoản nào và ở thời điểm nào |
+| Raw input | `090 123 4567` | Untrusted data entered by the user |
+| Parsing context | `VN` selected by the user | Interprets a national number according to the corresponding numbering plan |
+| Normalized value | `+84901234567` | Comparison key, lookup key, and controlled delivery destination |
+| Account-phone binding | `binding_id`, `account_id`, version, verification state | Records which account the number was verified for and when |
 
-Các số trong bài chỉ là chuỗi minh họa cho xử lý định dạng, không phải đích để thử gửi SMS.
+Phone numbers in this article are illustrative strings for format processing, not destinations for test SMS delivery.
 
-### 2.1. Dạng E.164 trong ứng dụng
+### 2.1. E.164 Format in Applications
 
-Một cách lưu số quốc tế thường dùng là chuỗi có dấu `+`, tiếp theo là mã gọi quốc gia và phần số quốc gia, chỉ gồm chữ số ASCII. Số E.164 có tối đa **15 chữ số**, không tính dấu `+`. Quy tắc hình dạng sơ bộ có thể viết:
+A common way to store international numbers is a string beginning with `+`, followed by the country calling code and the national significant number, using only ASCII digits. An E.164 number has at most **15 digits**, excluding `+`. A preliminary shape check can be written as:
 
 ```text
 ^\+[1-9][0-9]{1,14}$
 ```
 
-Biểu thức này chỉ kiểm tra hình dạng. Nó không xác định được độ dài hợp lệ của từng kế hoạch đánh số, số đã được cấp phát hay khả năng nhận SMS. Một chuỗi khớp biểu thức vẫn có thể không phải số hợp lệ.
+This expression checks syntax shape only. It does not determine valid lengths for specific numbering plans, whether a number is assigned, or whether it can receive SMS. A string matching this pattern may still be an invalid number.
 
-Lưu số dưới kiểu chuỗi, không dùng số nguyên: số điện thoại không phải đại lượng để tính toán; dấu `+` và các chữ số mang ý nghĩa định danh.
+Store phone numbers as strings, never integers: a phone number is not a numeric quantity for arithmetic; the `+` sign and leading/trailing digits carry identifier meaning.
 
-### 2.2. Số chuẩn hóa và số hiển thị
+### 2.2. Normalized Numbers and Display Numbers
 
-Giao diện có thể hiển thị `+84 90 123 4567` hoặc một dạng che bớt ký tự. Các dạng này phục vụ người dùng, không dùng làm khóa dữ liệu. Nếu giao diện gửi lại một chuỗi đã che như `+84•••••4567`, máy chủ không được cố khôi phục các chữ số bị che để tìm tài khoản.
+The UI may display `+84 90 123 4567` or a masked form. These forms are for human presentation, not for use as data keys. If the UI sends back a masked string like `+84•••••4567`, the server must not attempt to recover the masked digits to find an account.
 
-Tương tự, không so khớp bằng bốn số cuối, hậu tố dài tùy ý hoặc khoảng cách chuỗi gần đúng. Hai số ở hai quốc gia có thể có cùng hậu tố nhưng là hai đích hoàn toàn khác nhau.
+Similarly, do not match by the last four digits, an arbitrary suffix length, or fuzzy string distance. Two numbers in two different countries can share the same suffix while being completely different destinations.
 
-## 3. Quyết định ngữ cảnh quốc gia trước khi phân tích
+## 3. Determine Country Context Before Parsing
 
-Mã vùng giao diện như `VN` là ngữ cảnh của thư viện phân tích; mã gọi quốc gia như `+84` là một phần của số quốc tế. Hai khái niệm này không thể thay thế cho nhau. Một mã gọi quốc gia cũng có thể được dùng chung bởi nhiều vùng đánh số.
+A UI region code like `VN` is the parsing library's context; a country calling code like `+84` is part of the international number. These two concepts are not interchangeable. A single country calling code may also be shared by multiple numbering regions.
 
-### 3.1. Đầu vào đã có dấu `+`
+### 3.1. Input Already Starting with `+`
 
-Phân tích như số quốc tế, không chèn thêm mã gọi quốc gia đang chọn trên giao diện. Nếu người dùng chọn Việt Nam nhưng nhập một số có mã gọi quốc gia khác, hệ thống cần áp dụng chính sách hỗ trợ quốc gia của sản phẩm. Có thể yêu cầu người dùng xác nhận lựa chọn, nhưng không tự biến số quốc tế ấy thành số Việt Nam.
+Parse it as an international number; do not prepend the country calling code currently selected in the UI. If the user selects Vietnam yet enters a number with a different country calling code, the system must apply the product's supported-country policy. It may ask the user to confirm the selection, but must never silently turn that international number into a Vietnamese number.
 
-### 3.2. Đầu vào là số nội địa
+### 3.2. National Number Input
 
-Yêu cầu một lựa chọn quốc gia rõ ràng. Ngôn ngữ trình duyệt, địa chỉ IP, múi giờ hoặc vị trí thiết bị chỉ nên hỗ trợ điền gợi ý; chúng không đủ để quyết định số thuộc kế hoạch đánh số nào. Người dùng có thể đi du lịch, dùng VPN hoặc giữ số nước ngoài.
+Require an explicit country selection. Browser language, IP address, timezone, or device location should only populate UI suggestions; they are insufficient to decide which numbering plan the number belongs to. Users may be traveling, using a VPN, or keeping a foreign number.
 
-Không tự thử lần lượt nhiều quốc gia rồi chọn kết quả đầu tiên tìm thấy tài khoản. Cách làm này vừa có thể dẫn đến nhầm tài khoản, vừa biến dữ liệu tài khoản thành công cụ giải quyết đầu vào mơ hồ.
+Do not iterate through multiple countries and pick the first account found. Doing so both risks selecting the wrong account and turns account existence data into a mechanism for disambiguating input.
 
-### 3.3. Tiền tố `0`, `00` và số có số máy lẻ
+### 3.3. Prefixes `0`, `00`, and Numbers with Extensions
 
-Không viết quy tắc toàn cục kiểu “bỏ số `0` đầu tiên rồi thêm mã quốc gia”. Ý nghĩa của chữ số đầu phụ thuộc kế hoạch đánh số; có trường hợp chữ số `0` là thành phần cần giữ lại của số quốc tế.
+Do not write a global rule like “strip the first `0` and prepend the country code”. The meaning of leading digits depends on the numbering plan; in some cases, a leading `0` is a required part of the international number.
 
-`00` không phải tiền tố quay số quốc tế của mọi nơi. Sản phẩm có thể hỗ trợ tiền tố quay số theo ngữ cảnh xuất phát rõ ràng, hoặc chọn chính sách đơn giản hơn: yêu cầu dạng `+` cho số quốc tế. Ví dụ trong bài sử dụng chính sách thứ hai và từ chối đầu vào bắt đầu bằng `00`.
+`00` is not the international dialing prefix everywhere. A product may support dialing prefixes given an explicit origin context, or choose a simpler policy: require the `+` form for international numbers. The examples in this lesson adopt the second policy and reject inputs starting with `00`.
 
-Số máy lẻ, chuỗi `ext`, ký hiệu chờ quay số và cú pháp URI `tel:` không thuộc định danh nhận SMS ở đây. Không xóa phần máy lẻ rồi âm thầm chấp nhận phần số còn lại. Nếu sản phẩm có khôi phục qua cuộc gọi hoặc số doanh nghiệp, cần một kiểu dữ liệu và chính sách riêng.
+Extensions, `ext` strings, pause characters, and `tel:` URI syntax do not belong in an SMS-receiving identifier here. Do not strip the extension and silently accept the remaining digits. If the product supports voice-call recovery or enterprise numbers, a separate data type and policy are required.
 
-## 4. Pipeline chuẩn hóa có ranh giới rõ ràng
+## 4. A Well-Bounded Normalization Pipeline
 
 ```mermaid
 flowchart TD
-    A[Đầu vào và quốc gia do người dùng chọn] --> B[Giới hạn độ dài, kiểm tra ký tự và cú pháp]
-    B --> C{Có dấu + ở đầu?}
-    C -->|Có| D[Phân tích số quốc tế]
-    C -->|Không| E[Yêu cầu ngữ cảnh quốc gia rõ ràng]
-    E --> F[Phân tích số nội địa]
-    D --> G[Kiểm tra số và chính sách sản phẩm]
+    A[User input and selected country] --> B[Enforce length limits, validate characters and syntax]
+    B --> C{Starts with +?}
+    C -->|Yes| D[Parse international number]
+    C -->|No| E[Require explicit country context]
+    E --> F[Parse national number]
+    D --> G[Validate number and product policy]
     F --> G
-    G --> H[Định dạng thành E.164]
-    H --> I[Tra cứu bằng số chuẩn hóa trong đúng phạm vi]
-    I --> J[Áp dụng chính sách khôi phục và chống lạm dụng]
-    J --> K[Ràng buộc challenge vào tài khoản và liên kết số]
+    G --> H[Format as E.164]
+    H --> I[Lookup by normalized number within proper scope]
+    I --> J[Apply recovery and anti-abuse policy]
+    J --> K[Bind challenge to account and phone binding]
 ```
 
-### Bước 1: Kiểm tra biên đầu vào
+### Step 1: Validate Input Boundaries
 
-Giới hạn độ dài trước khi xử lý sâu. Chỉ chấp nhận tập ký tự được sản phẩm công bố, chẳng hạn chữ số ASCII, một dấu `+` ở đầu và một số dấu phân cách trình bày. Từ chối ký tự điều khiển, xuống dòng và ký tự vô hình để tránh việc log, giao diện và parser hiểu khác nhau.
+Enforce length limits before deep processing. Accept only the character set published by the product, such as ASCII digits, a single leading `+`, and specific presentational separators. Reject control characters, newlines, and invisible characters so logs, UI, and parsers cannot interpret them differently.
 
-Với chữ số Unicode, cần chọn chính sách cụ thể. Có thể từ chối và hướng dẫn nhập lại, hoặc ánh xạ một tập chữ số được xác định rõ sang ASCII trước khi phân tích. Không gom mọi ký tự trông giống chữ số bằng một bước biến đổi Unicode quá rộng mà chưa đánh giá các trường hợp nhập nhằng.
+For Unicode digits, adopt an explicit policy. You can reject them and prompt for re-entry, or map a strictly defined digit set to ASCII prior to parsing. Do not collapse all digit-like characters through an overly broad Unicode transform without evaluating ambiguous cases.
 
-Đoạn mã ở phần sau chọn chính sách chỉ nhận chữ số ASCII. Đây là lựa chọn của ví dụ, không phải thuộc tính bắt buộc của mọi giao diện đa ngôn ngữ.
+The code snippet below adopts an ASCII-digits-only policy. This is an example choice, not a mandatory property for every multilingual interface.
 
-### Bước 2: Chỉ bỏ dấu phân cách đã cho phép
+### Step 2: Strip Only Permitted Separators
 
-Không dùng một thao tác xóa toàn bộ ký tự không phải chữ số:
+Never strip all non-digit characters wholesale:
 
 ```java
-// Không dùng để chuẩn hóa định danh số điện thoại.
+// Do not use this to normalize phone number identifiers.
 String digits = raw.replaceAll("[^0-9]", "");
 ```
 
-Cách này làm mất dấu `+`, che giấu đầu vào chứa chữ hoặc máy lẻ và không giải thích được số nội địa thuộc quốc gia nào. Ví dụ một chuỗi có hậu tố `ext 123` có thể bị biến thành số dài hơn mà không còn dấu hiệu rằng đầu vào ban đầu không được hỗ trợ.
+This strips `+`, hides inputs containing letters or extensions, and loses which country a national number belongs to. For example, a string with an `ext 123` suffix can be turned into a longer digit sequence with no trace that the original input was unsupported.
 
-### Bước 3: Phân tích bằng thư viện có dữ liệu kế hoạch đánh số
+### Step 3: Parse with a Library Backed by Numbering Plan Metadata
 
-Thư viện như libphonenumber giúp phân tích tiền tố, độ dài và mẫu số theo vùng. Cần phân biệt:
+Libraries such as libphonenumber help parse prefixes, lengths, and number patterns by region. Distinguish between:
 
-- **Có thể có về cấu trúc:** thường dựa nhiều vào độ dài và cấu trúc tổng quát.
-- **Hợp lệ theo metadata:** phù hợp các quy tắc mà phiên bản thư viện đang biết.
-- **Đang được cấp phát và định tuyến:** không thể khẳng định chỉ bằng parser.
-- **Nhận được SMS và đang do người yêu cầu kiểm soát:** cần bằng chứng ở bước gửi và xác minh challenge.
+- **Structurally possible:** mostly based on length and general structure.
+- **Valid per metadata:** conforms to the rules known by that library version.
+- **Currently assigned and routable:** cannot be confirmed by a parser alone.
+- **Receives SMS and controlled by the requester:** requires proof during challenge delivery and verification.
 
-Một parser có thể linh hoạt hơn chính sách sản phẩm, chẳng hạn nhận cả ký tự hoặc cách viết mà giao diện không muốn hỗ trợ. Vì vậy, kiểm tra biên phải diễn ra trước khi gọi thư viện; kết quả thư viện cũng phải qua chính sách của ứng dụng.
+A parser may be more permissive than product policy, such as accepting characters or notations the UI does not intend to support. Therefore, boundary validation must occur before calling the library, and library outputs must still pass application policy.
 
-### Bước 4: Tạo một giá trị chuẩn duy nhất
+### Step 4: Produce a Single Canonical Value
 
-Định dạng số đã phân tích thành E.164. Từ thời điểm này, các thành phần tra cứu, giới hạn gửi và chọn đích gửi phải dùng cùng giá trị hoặc cùng bản ghi liên kết đã được chốt. Không cho từng thành phần tự chuẩn hóa lại từ chuỗi gốc bằng những quy tắc khác nhau.
+Format the parsed number to E.164. From this point onward, lookup, rate limiting, and destination selection must use that same value or the resolved binding record. Never allow downstream components to re-normalize from the raw string using different rules.
 
-Nếu không thể giải thích đầu vào chắc chắn, yêu cầu nhập lại hoặc chọn quốc gia. Không tự sửa số dựa vào tài khoản mà hệ thống muốn tìm.
+If the input cannot be interpreted unambiguously, ask the user to re-enter it or select a country. Do not auto-correct the number based on which account the system wants to find.
 
-## 5. Ví dụ hành vi đầu vào
+## 5. Input Behavior Examples
 
-Bảng dưới mô tả chính sách minh họa: số nội địa cần quốc gia; chỉ nhận chữ số ASCII; hỗ trợ khoảng trắng, dấu gạch ngang và dấu chấm; số quốc tế dùng dấu `+`.
+The table below illustrates the example policy: national numbers require a country; only ASCII digits are accepted; spaces, hyphens, and dots are supported; international numbers use `+`.
 
-| Đầu vào | Quốc gia đã chọn | Kết quả mong muốn |
+| Input | Selected Country | Expected Result |
 |---|---|---|
-| `090 123 4567` | `VN` | Chuẩn hóa thành `+84901234567` nếu vượt qua kiểm tra metadata |
-| `090-123-4567` | `VN` | Cùng giá trị chuẩn như hàng trên |
-| `+84 90 123 4567` | Không cần | Phân tích như số quốc tế, cùng giá trị chuẩn |
-| `0901234567` | Không có | Yêu cầu chọn quốc gia, không thử nhiều vùng |
-| `0084 90 123 4567` | `VN` | Yêu cầu nhập dạng `+84...` theo chính sách ví dụ |
-| `+84 090 123 4567` | Bất kỳ | Từ chối nếu parser phải bỏ thêm một chữ số để tạo số chuẩn |
-| `0901234567 ext 123` | `VN` | Từ chối vì không hỗ trợ máy lẻ |
-| `+84•••••4567` | Bất kỳ | Từ chối vì đây là số đã che |
-| Chuỗi chứa ký tự xuống dòng hoặc ký tự vô hình | Bất kỳ | Từ chối ở biên đầu vào |
-| Chuỗi chỉ có chữ số nhưng dài quá giới hạn | Bất kỳ | Từ chối trước khi tra cứu tài khoản |
+| `090 123 4567` | `VN` | Normalized to `+84901234567` if it passes metadata checks |
+| `090-123-4567` | `VN` | Same normalized value as above |
+| `+84 90 123 4567` | Not needed | Parsed as international number, same normalized value |
+| `0901234567` | None | Prompt to select country; do not probe multiple regions |
+| `0084 90 123 4567` | `VN` | Prompt to enter in `+84...` format per example policy |
+| `+84 090 123 4567` | Any | Reject if parser would have to drop an extra digit to build the canonical number |
+| `0901234567 ext 123` | `VN` | Reject because extensions are unsupported |
+| `+84•••••4567` | Any | Reject because this is a masked number |
+| String containing newline or invisible characters | Any | Reject at input boundary |
+| Digit-only string exceeding max length | Any | Reject before account lookup |
 
-Kết quả phân tích phụ thuộc metadata của thư viện. Không dùng các ví dụ này làm bằng chứng số thật đang tồn tại hoặc nhận được SMS.
+Parsing outcomes depend on library metadata. Do not use these examples as proof that a real number exists or can receive SMS.
 
-## 6. Ví dụ Java: tạo giá trị chuẩn hóa ở biên hệ thống
+## 6. Java Example: Creating a Normalized Value at the System Boundary
 
-Đoạn mã sau minh họa ranh giới chuẩn hóa với API libphonenumber. Dự án cần khai báo thư viện tương ứng; đoạn mã không bao gồm cấu hình phụ thuộc, tra cứu cơ sở dữ liệu hoặc logic phát hành OTP.
+The following snippet illustrates a normalization boundary using the libphonenumber API. A project must declare the corresponding dependency; the snippet omits dependency configuration, database lookup, and OTP issuance logic.
 
-Các giới hạn `64` ký tự đầu vào và tập vùng `VN`, `US`, `GB` là chính sách minh họa. Khi triển khai, danh sách vùng phải được cấu hình theo phạm vi sản phẩm. Ví dụ dùng `String.strip()`, có từ Java 11.
+The `64`-character input limit and the region set `VN`, `US`, `GB` reflect the illustrative policy. In production, supported regions must be configured per product scope. The example uses `String.strip()`, available since Java 11.
 
 ```java
 import com.google.i18n.phonenumbers.NumberParseException;
@@ -158,8 +158,8 @@ public final class RecoveryPhoneNormalizer {
     private static final Set<String> SUPPORTED_REGIONS =
             Set.of("VN", "US", "GB");
 
-    // Dấu + chỉ được xuất hiện một lần và ở đầu.
-    // Không nhận ngoặc, chữ, máy lẻ, tab hoặc chữ số Unicode.
+    // '+' may appear only once at the start.
+    // Reject parentheses, letters, extensions, tabs, or Unicode digits.
     private static final Pattern INPUT =
             Pattern.compile("\\+?[0-9][0-9 .-]*");
 
@@ -173,8 +173,8 @@ public final class RecoveryPhoneNormalizer {
             throw invalidInput();
         }
 
-        // Chỉ cho phép U+0020 là khoảng trắng trình bày trong raw.
-        // Kiểm tra trước strip để không che giấu tab hoặc xuống dòng.
+        // Allow only U+0020 as presentational whitespace in raw.
+        // Check before strip so tabs or newlines are not masked.
         for (int i = 0; i < raw.length(); i++) {
             char c = raw.charAt(i);
             boolean allowed = (c >= '0' && c <= '9')
@@ -189,14 +189,14 @@ public final class RecoveryPhoneNormalizer {
             throw invalidInput();
         }
 
-        // Chỉ xóa ba dấu phân cách đã cho phép, giữ nguyên dấu +.
+        // Remove only the three allowed separators, preserving '+'.
         String compact = input.replace(" ", "")
                 .replace(".", "")
                 .replace("-", "");
 
         if (compact.startsWith("00")) {
             throw new IllegalArgumentException(
-                    "Hãy nhập số quốc tế bắt đầu bằng dấu +");
+                    "Please enter international numbers starting with +");
         }
 
         boolean international = compact.startsWith("+");
@@ -214,7 +214,7 @@ public final class RecoveryPhoneNormalizer {
             String numberRegion = PHONES.getRegionCodeForNumber(number);
             if (!SUPPORTED_REGIONS.contains(numberRegion)) {
                 throw new IllegalArgumentException(
-                        "Vùng đánh số chưa được hỗ trợ");
+                        "Numbering region is not supported");
             }
 
             String e164 = PHONES.format(
@@ -223,47 +223,47 @@ public final class RecoveryPhoneNormalizer {
                 throw invalidInput();
             }
 
-            // Với đầu vào quốc tế, không cho parser âm thầm thêm/bớt
-            // chữ số. Ví dụ +84 090... không được tự sửa thành +84 90...
+            // For international input, disallow silent digit insertion/removal
+            // by the parser. E.g., +84 090... must not auto-correct to +84 90...
             if (international && !compact.equals(e164)) {
                 throw invalidInput();
             }
 
             return new NormalizedPhone(e164);
         } catch (NumberParseException exception) {
-            // Không đưa raw vào thông báo lỗi hoặc log tại đây.
+            // Do not include raw in error messages or logs here.
             throw invalidInput();
         }
     }
 
     private static String requireSupportedRegion(String selectedRegion) {
         if (selectedRegion == null) {
-            throw new IllegalArgumentException("Cần chọn quốc gia");
+            throw new IllegalArgumentException("Country selection is required");
         }
         String region = selectedRegion.strip().toUpperCase(Locale.ROOT);
         if (!SUPPORTED_REGIONS.contains(region)) {
-            throw new IllegalArgumentException("Quốc gia không được hỗ trợ");
+            throw new IllegalArgumentException("Country is not supported");
         }
         return region;
     }
 
     private static IllegalArgumentException invalidInput() {
-        return new IllegalArgumentException("Số điện thoại không hợp lệ");
+        return new IllegalArgumentException("Invalid phone number");
     }
 }
 ```
 
-`record` trong ví dụ cần Java 16 trở lên; nếu dùng Java 11, có thể thay bằng lớp bất biến thông thường. Các hàm báo lỗi chỉ mô tả vấn đề cú pháp hoặc phạm vi hỗ trợ, không chứa thông tin tài khoản có tồn tại hay không.
+Using `record` requires Java 16 or later; on Java 11, substitute a standard immutable class. Error helpers describe only syntax or support-scope issues and reveal nothing about whether an account exists.
 
-Việc kiểm tra `compact.equals(e164)` chỉ áp dụng cho đầu vào quốc tế đã có dấu `+`. Số nội địa cần chuyển đổi tiền tố theo kế hoạch đánh số, nên không thể yêu cầu chuỗi nội địa giống hệt số quốc tế.
+The `compact.equals(e164)` check applies only to international inputs already starting with `+`. National numbers require prefix conversion per their numbering plan, so they cannot be required to match the international string verbatim.
 
-Danh sách vùng được hỗ trợ không chứng minh số nhận được SMS. Phân loại số di động, cố định hoặc VoIP, nếu có sử dụng, thuộc một lớp chính sách riêng. Không suy ra độ tin cậy của người yêu cầu chỉ từ loại số hoặc kết quả phân tích.
+Being in the supported-region list does not prove a number can receive SMS. Line-type classification (mobile, landline, or VoIP), if used, belongs to a separate policy layer. Do not infer requester trustworthiness solely from line type or parsing output.
 
-## 7. Mô hình dữ liệu: số điện thoại là liên kết có vòng đời
+## 7. Data Model: A Phone Number Is a Lifecycle-Bound Link
 
-Không dùng số điện thoại làm khóa chính của người dùng. Tài khoản nên có định danh nội bộ ổn định, còn số điện thoại là phương thức liên hệ có thể thêm, xác minh, thay thế hoặc thu hồi.
+Do not use a phone number as the user's primary key. An account should have a stable internal identifier, while a phone number is a contact method that can be added, verified, replaced, or revoked.
 
-Một mô hình khái niệm cho liên kết khôi phục:
+A conceptual model for recovery bindings:
 
 ```text
 account_phone_binding
@@ -280,26 +280,26 @@ account_phone_binding
   normalization_policy_version
 ```
 
-Đây là mô hình minh họa, không phải yêu cầu mọi hệ thống phải có nguyên bộ trường này.
+This is an illustrative model, not a requirement for every system to have these exact fields.
 
-- `binding_id` định danh một lần liên kết số với tài khoản.
-- `binding_version` thay đổi khi thông tin hoặc trạng thái liên quan đến khôi phục thay đổi.
-- `verified_at` ghi nhận lần chứng minh kiểm soát số, không có nghĩa quyền kiểm soát tồn tại mãi mãi.
-- Phiên bản chính sách chuẩn hóa giúp giải thích dữ liệu được tạo theo quy tắc nào khi điều tra hoặc chuyển đổi.
+- `binding_id` identifies a single link between a phone number and an account.
+- `binding_version` changes whenever recovery-relevant information or state changes.
+- `verified_at` records when control over the number was proven, not that control lasts forever.
+- The normalization policy version helps trace which rules produced the data during investigations or migrations.
 
-### 7.1. Một số có thể gắn với bao nhiêu tài khoản?
+### 7.1. How Many Accounts Can One Number Bind To?
 
-Đây là quyết định nghiệp vụ, không phải kết quả tự động của E.164. Nếu một số chỉ được làm định danh khôi phục cho một tài khoản trong một tenant, cần ràng buộc duy nhất trong cơ sở dữ liệu cho phạm vi và trạng thái phù hợp. Không chỉ kiểm tra bằng truy vấn trước khi ghi, vì hai yêu cầu đồng thời vẫn có thể tạo trùng.
+This is a business policy decision, not an automatic consequence of E.164. If a number may serve as a recovery identifier for only one account within a tenant, enforce a database uniqueness constraint across the appropriate scope and states. Never rely solely on a pre-write select query, because two concurrent requests can still create duplicates.
 
-Nếu sản phẩm cho phép một số dùng chung cho nhiều tài khoản, số ấy không đủ để chọn duy nhất tài khoản cần khôi phục. Cần định danh bổ sung hoặc một luồng chọn tài khoản sau mức xác minh phù hợp. Không chọn bản ghi đầu tiên và không công khai danh sách tài khoản ngay khi người dùng nhập số.
+If the product allows sharing a number across multiple accounts, the number alone cannot uniquely select the recovery account. Additional identifiers or an account-selection flow after an appropriate verification level are required. Never pick the first record or expose the account list immediately when the user enters a number.
 
-Một số trùng với số đã có không cho phép tự gộp tài khoản. Số dùng chung, số tái cấp và sai sót nhập liệu đều có thể làm kết luận đó nguy hiểm.
+A phone number colliding with an existing number never authorizes automatically merging accounts. Shared numbers, recycled numbers, and entry mistakes make such assumptions dangerous.
 
-### 7.2. Dữ liệu cá nhân và khóa tra cứu
+### 7.2. Personal Data and Lookup Keys
 
-Nếu không cần giữ đầu vào gốc thì không lưu nó. Số chuẩn hóa vẫn là dữ liệu cá nhân; cần kiểm soát truy cập, thời gian lưu và việc xuất ra log. Che bớt số để hiển thị không biến bản ghi gốc thành dữ liệu vô danh.
+If there is no need to retain the raw input, do not store it. The normalized number remains personal data; access controls, retention limits, and log exclusion are required. Masking a number for display does not anonymize the underlying record.
 
-Nếu cần tra cứu mà muốn hạn chế lưu số dạng rõ trong chỉ mục, có thể dùng khóa HMAC xác định:
+If lookup is needed while minimizing plaintext phone numbers in indexes, a deterministic HMAC key can be used:
 
 ```text
 lookup_key = HMAC(
@@ -308,116 +308,116 @@ lookup_key = HMAC(
 )
 ```
 
-`encode` phải có ranh giới trường rõ ràng, chẳng hạn mã hóa theo độ dài; không nối chuỗi mơ hồ. Tenant trong công thức chỉ phù hợp khi miền duy nhất và tra cứu của sản phẩm là theo tenant.
+`encode` must enforce unambiguous field boundaries, such as length-prefixed encoding; avoid ambiguous string concatenation. Including tenant in the formula is appropriate only when product uniqueness and lookup are scoped per tenant.
 
-Không dùng hash không khóa của số như một biện pháp bảo mật đủ mạnh: không gian số điện thoại có thể bị dò theo vùng và mẫu số. HMAC cần khóa bí mật được quản lý tách khỏi dữ liệu. HMAC cũng không che được quan hệ trùng lặp trong chỉ mục.
+Do not rely on unkeyed hashes of phone numbers as a strong protection: phone number spaces can be brute-forced by region and pattern. HMAC requires a secret key managed separately from the data. HMAC also does not hide duplicate relationships within an index.
 
-Để gửi SMS, hệ thống vẫn cần số đích được phép sử dụng, ví dụ thông qua trường mã hóa. Luân chuyển khóa HMAC cần chiến lược phiên bản và chuyển đổi dữ liệu để không làm mất tra cứu hoặc tạo trùng liên kết.
+To send SMS, the system still needs an authorized destination number, such as via an encrypted field. HMAC key rotation requires a versioning and data-migration strategy so lookups are not broken and duplicate bindings are not introduced.
 
-## 8. Ràng buộc chuẩn hóa với challenge khôi phục
+## 8. Binding Normalization to Recovery Challenges
 
-Một lỗi nghiêm trọng là kiểm tra OTP cho một đích rồi lấy lại trường `phone` trong request cuối cùng để quyết định cập nhật tài khoản nào. Người dùng có thể sửa trường đó, hoặc tài khoản đã đổi số trong thời gian challenge còn hiệu lực.
+A critical flaw is verifying an OTP for one destination and then reading the `phone` field from the final request to decide which account to update. A user could tamper with that field, or the account could have changed its number while the challenge was still valid.
 
-Luồng an toàn cần chốt đối tượng ở phía máy chủ:
+A secure flow anchors the target on the server side:
 
-1. Chuẩn hóa số đầu vào một lần tại biên API bằng chính sách chung.
-2. Tra cứu trong đúng tenant và áp dụng quy tắc chọn tài khoản của sản phẩm.
-3. Chỉ chọn liên kết đủ điều kiện khôi phục; bản ghi `PENDING` không tự trở thành kênh đáng tin cậy.
-4. Tạo challenge gắn với `account_id`, `binding_id`, `binding_version`, mục đích và hạn dùng. Chốt đích gửi từ bản ghi liên kết của máy chủ.
-5. Áp dụng hạn mức trước khi gửi. Đối chiếu đích gửi thực tế với đích đã chốt; không chuyển lại qua một chuỗi chuẩn hóa riêng ở nhà cung cấp theo mặc định vùng khác.
-6. Khi nhận mã, tra challenge bằng định danh khó đoán. Không nhận số hoặc tài khoản mới từ client làm đối tượng thay thế.
-7. Kiểm tra mã, hạn dùng, số lần thử, trạng thái liên kết và phiên bản. Nếu liên kết thay đổi hoặc bị thu hồi, challenge không còn hợp lệ.
-8. Tiêu thụ challenge một lần bằng cập nhật nguyên tử, đồng thời bảo đảm thay đổi liên kết không thể chen vào giữa bước kiểm tra và bước cấp quyền khôi phục.
-9. Cấp một quyền khôi phục giới hạn, chỉ cho mục đích đã xác định. Sau các bước đánh giá rủi ro cần thiết mới thực hiện đổi mật khẩu, thay MFA hoặc khôi phục khả năng đăng nhập.
+1. Normalize the input number once at the API boundary using the shared policy.
+2. Look up within the proper tenant and apply the product's account-selection rules.
+3. Select only bindings eligible for recovery; a `PENDING` record never automatically becomes a trusted channel.
+4. Create a challenge bound to `account_id`, `binding_id`, `binding_version`, purpose, and expiration. Lock the delivery destination from the server's binding record.
+5. Enforce rate limits before sending. Compare the actual delivery target against the locked destination; do not re-pass it through a separate provider normalization using a different default region.
+6. Upon code submission, look up the challenge by an unpredictable identifier. Do not accept a replacement phone number or account from the client.
+7. Verify the code, expiration, remaining attempts, binding state, and version. If the binding changed or was revoked, the challenge is no longer valid.
+8. Consume the challenge once using an atomic update, ensuring binding changes cannot race between verification and granting recovery privileges.
+9. Issue a scoped recovery privilege strictly for the specified purpose. Perform password change, MFA replacement, or login restoration only after required risk evaluations.
 
-Ví dụ đối tượng challenge phía máy chủ:
+Example server-side challenge object:
 
 ```text
-challenge_id: giá trị ngẫu nhiên, khó đoán
-account_id: tài khoản đã chọn
-binding_id: liên kết số đã chọn
-binding_version: phiên bản khi tạo challenge
+challenge_id: unpredictable random value
+account_id: selected account
+binding_id: selected phone binding
+binding_version: version at challenge creation
 purpose: RECOVER_PASSWORD
-expires_at: thời điểm hết hạn
-attempts_remaining: số lần thử còn lại
-consumed_at: chưa sử dụng hoặc thời điểm đã dùng
+expires_at: expiration timestamp
+attempts_remaining: remaining verification attempts
+consumed_at: unused or consumption timestamp
 ```
 
-Nếu dùng OTP ngắn, ngoài hạn mức thử cần thiết kế cách lưu bộ kiểm tra mã phù hợp, chẳng hạn HMAC có khóa bí mật. Hash không khóa của một mã ngắn không bảo vệ tốt khi dữ liệu bị lộ vì có thể thử hết không gian mã. Thời hạn, số lần thử và hạn mức gửi là các tham số của chính sách rủi ro, không được thay thế bởi chuẩn hóa số.
+For short OTPs, beyond attempt limits, design proper verifier storage such as keyed HMAC. An unkeyed hash of a short code offers weak protection upon data exposure because the entire code space can be exhausted. Lifetimes, attempt limits, and send quotas are risk-policy parameters and are never replaced by phone normalization.
 
-Khôi phục xong có thể cần thu hồi session cũ, refresh token hoặc quyền khôi phục đang mở, tùy loại thay đổi và mô hình đe dọa. Mã SMS không tự động cấp quyền bỏ qua mọi bước bảo vệ cho tài khoản đã bật MFA hoặc passkey.
+After recovery completes, revoking old sessions, refresh tokens, or open recovery privileges may be necessary depending on the change type and threat model. An SMS code does not automatically grant permission to bypass all protections on an account with MFA or passkeys enabled.
 
-## 9. Chống lạm dụng và tránh tiết lộ tài khoản
+## 9. Anti-Abuse Without Disclosing Accounts
 
-### 9.1. Chuẩn hóa trước khi tính hạn mức theo đích
+### 9.1. Normalize Before Computing Destination Quotas
 
-Nếu hạn mức dùng chuỗi thô, các đầu vào `0901234567`, `090 123 4567` và `+84 90 123 4567` có thể tạo ba bộ đếm dù cùng một đích. Sau khi chuẩn hóa, chúng phải hội tụ về cùng khóa đích trong phạm vi chính sách.
+If quotas key on raw strings, inputs `0901234567`, `090 123 4567`, and `+84 90 123 4567` can create three separate counters for the exact same destination. After normalization, they must converge to the same destination key under policy scope.
 
-Cần kết hợp nhiều chiều: đích chuẩn hóa, tài khoản nếu đã xác định, nguồn yêu cầu, thiết bị hoặc session phù hợp và ngân sách gửi tổng. Chỉ giới hạn theo số có thể bị lợi dụng để ngăn người dùng thật nhận mã; chỉ giới hạn theo IP có thể gây ảnh hưởng mạng dùng chung hoặc bị vượt qua bằng nhiều nguồn.
+Combine multiple dimensions: normalized destination, resolved account if known, request source, appropriate device or session signals, and global sending budgets. Limiting solely by phone number can be abused to block real users from receiving codes; limiting solely by IP can disrupt shared networks or be bypassed via distributed sources.
 
-Đầu vào sai hoặc quá dài vẫn cần hạn mức ở biên, trước khi có một số chuẩn hóa. Không đợi parser và tra cứu thành công mới bắt đầu chống lạm dụng.
+Invalid or oversized inputs still require edge rate limiting before a normalized number exists. Do not wait for parsing and lookup to succeed before enforcing anti-abuse controls.
 
-### 9.2. Phân biệt lỗi cú pháp với thông tin tồn tại tài khoản
+### 9.2. Distinguish Syntax Errors from Account Existence
 
-Có thể thông báo “hãy chọn quốc gia” hoặc “số điện thoại sai định dạng” trước tra cứu. Những lỗi này nói về đầu vào, không nói về sự tồn tại của tài khoản.
+You may report “please select a country” or “invalid phone number format” prior to lookup. These errors concern input syntax, not account existence.
 
-Sau khi đầu vào có hình dạng được hỗ trợ, phản hồi khởi tạo khôi phục cần tránh phân biệt công khai “không có tài khoản”, “số chưa xác minh” hoặc “đã gửi mã cho tài khoản này”. Một thông điệp có thể là:
+Once input has a supported shape, the recovery initiation response should avoid publicly distinguishing “no account”, “unverified number”, or “code sent to this account”. A suitable message could be:
 
-> Nếu thông tin phù hợp với một tài khoản đủ điều kiện, hệ thống sẽ hướng dẫn bước tiếp theo.
+> If the information matches an eligible account, instructions for the next step will be sent.
 
-Cần xem cả mã HTTP, trường JSON, thời gian phản hồi, việc hiển thị số đã che và phản hồi từ nhà cung cấp SMS. Không để lỗi nội bộ hoặc chi tiết giao hàng làm lộ tài khoản qua một nhánh khác. Thiết kế này không có nghĩa phải gửi SMS cho mọi đầu vào hợp lệ.
+Review HTTP status codes, JSON fields, response timing, masked-number display, and SMS provider feedback. Never let internal errors or delivery details leak account existence via an alternate branch. This design does not mean sending SMS for every syntactically valid input.
 
-### 9.3. Log và hỗ trợ khách hàng
+### 9.3. Logging and Customer Support
 
-Ưu tiên ghi request ID, loại lỗi chuẩn hóa, phiên bản chính sách và định danh nội bộ được phép sử dụng. Tránh ghi nguyên số trong exception, URL hoặc tên metric. Nếu cần một khóa đối chiếu xác định để điều tra, có thể dùng HMAC theo mục đích và kiểm soát quyền truy cập tương ứng.
+Prefer logging request ID, normalization error category, policy version, and permitted internal identifiers. Avoid logging raw phone numbers in exceptions, URLs, or metric names. If a deterministic correlation key is needed for investigation, use a purpose-scoped HMAC with corresponding access controls.
 
-Nhân viên hỗ trợ không được bỏ qua chuẩn hóa bằng cách tìm “số gần giống” rồi đổi kênh khôi phục. Quyền truy cập công cụ hỗ trợ và việc thay liên kết phải có dấu vết kiểm toán.
+Support staff must not bypass normalization by searching for “similar numbers” and changing recovery channels. Access to support tools and binding modifications must leave an audit trail.
 
-## 10. Tình huống: thay cách viết và thay người kiểm soát số
+## 10. Scenarios: Formatting Variations and Ownership Changes
 
-### 10.1. Nhiều cách viết của cùng một số
+### 10.1. Multiple Formatting Variants of the Same Number
 
-Một tài khoản đã xác minh số `+84901234567`. Người dùng nhập `090-123-4567` và chọn `VN` khi quên mật khẩu.
+An account has verified `+84901234567`. The user enters `090-123-4567` and selects `VN` during forgot-password.
 
-Hệ thống chuẩn hóa thành `+84901234567`, tìm liên kết đủ điều kiện trong đúng tenant, tính hạn mức theo cùng số chuẩn rồi tạo challenge cho liên kết đó. Một yêu cầu khác dùng dạng `+84 90 123 4567` phải chịu cùng hạn mức đích. Khi người dùng nhập mã, tài khoản được chọn từ challenge, không được tra lại bằng trường số do client gửi.
+The system normalizes it to `+84901234567`, finds the eligible binding in the proper tenant, counts quotas against that same canonical number, and creates a challenge for that binding. Another request using `+84 90 123 4567` must share the same destination quota. When the user submits the code, the account is resolved from the challenge rather than re-looked up from a client-sent phone field.
 
-Nếu tài khoản đổi số trước khi mã được xác nhận, phiên bản liên kết không còn khớp. Challenge cũ phải bị từ chối dù mã nhập đúng. Việc so sánh phiên bản cần được bảo đảm cùng giao dịch hoặc cơ chế đồng thời tương đương với bước sử dụng challenge.
+If the account changes its phone number before the code is confirmed, the binding version no longer matches. The old challenge must be rejected even if the submitted code is correct. Version comparison must be enforced within the same transaction or equivalent concurrency control as challenge consumption.
 
-### 10.2. Số được tái cấp hoặc bị chiếm quyền kiểm soát
+### 10.2. Recycled or Hijacked Numbers
 
-Sau một thời gian, chủ cũ không còn sử dụng số. Người mới có thể nhận SMS gửi đến đúng cùng chuỗi E.164. Chuẩn hóa vẫn hoàn toàn chính xác, nhưng kết luận “người này là chủ cũ của tài khoản” có thể sai.
+After some time, the former owner stops using the number. A new subscriber can receive SMS sent to the exact same E.164 string. Normalization remains completely accurate, yet concluding “this person is the previous account owner” may be wrong.
 
-Vì vậy, khả năng nhận mã hiện tại chỉ là một bằng chứng. Với thao tác nhạy cảm như thay MFA, thay passkey hoặc lấy lại tài khoản lâu không hoạt động, hệ thống cần chính sách xét thêm yếu tố đã đăng ký, thiết bị tin cậy, tín hiệu rủi ro, thời gian chờ hoặc quy trình xác minh bổ sung. Các tín hiệu như thay SIM hoặc chuyển mạng, nếu sản phẩm có nguồn hợp lệ để dùng, hỗ trợ đánh giá rủi ro; chúng không tự tạo ra bằng chứng danh tính chắc chắn.
+Therefore, the ability to receive a code now is only one piece of evidence. For sensitive actions like replacing MFA, replacing passkeys, or recovering long-dormant accounts, the system needs policy considering additional registered factors, trusted devices, risk signals, waiting periods, or supplemental verification workflows. Signals such as SIM swap or carrier porting, when obtained from a legitimate source, assist risk evaluation; they do not by themselves establish conclusive identity proof.
 
-Một số mới nhập trong chính yêu cầu khôi phục không được thay thế kênh đã đăng ký chỉ vì người yêu cầu nhận được OTP ở số mới. Xác minh số mới và chứng minh quyền với tài khoản cũ là hai việc khác nhau.
+A new number entered during the recovery request itself must never replace a registered channel merely because the requester received an OTP on the new number. Verifying a new number and proving rights to an existing account are two separate things.
 
-## 11. Kiểm chứng hành vi và thay đổi chính sách
+## 11. Behavioral Verification and Policy Changes
 
-Những tình huống dưới đây dùng để thiết kế kiểm thử cho phần chuẩn hóa và tích hợp. Chúng không thay thế kiểm tra khả năng nhận SMS ở môi trường được phép.
+The scenarios below serve as test design criteria for normalization and integration. They do not replace testing SMS delivery in an authorized environment.
 
-| Nhóm tình huống | Điều cần chứng minh |
+| Scenario Group | What Must Be Proven |
 |---|---|
-| Nhiều dấu phân cách được hỗ trợ | Cùng số và vùng cho cùng E.164 |
-| Chuẩn hóa lại giá trị chuẩn | `normalize(e164)` vẫn trả về chính E.164 đó |
-| Số nội địa thiếu vùng | Không tự chọn quốc gia hoặc thử nhiều tài khoản |
-| Hai số có cùng hậu tố | Không coi là cùng định danh |
-| Đầu vào có chữ, máy lẻ, ký tự vô hình | Không bị biến thành một số có vẻ hợp lệ |
-| Số quốc tế có thêm tiền tố nội địa sai | Không được parser âm thầm sửa qua chính sách nghiêm ngặt |
-| Cùng số ở nhiều tenant | Tuân thủ đúng miền tra cứu và quy tắc duy nhất của sản phẩm |
-| Hai yêu cầu liên kết đồng thời | Ràng buộc dữ liệu ngăn trạng thái trùng không được phép |
-| Cùng đích nhưng nhiều cách viết | Không nhân số lượt gửi SMS được phép |
-| Đổi số sau khi phát hành mã | Challenge cũ không xác minh được liên kết mới |
-| Hai lần xác nhận đồng thời | Chỉ một lần tiêu thụ challenge thành công |
-| Số hợp lệ nhưng không có tài khoản | Phản hồi công khai không tiết lộ sự khác biệt |
+| Multiple supported separators | Same number and region yield the same E.164 |
+| Re-normalizing a canonical value | `normalize(e164)` still returns that exact E.164 |
+| National number missing region | Does not guess a country or probe multiple accounts |
+| Two numbers sharing a suffix | Not treated as the same identifier |
+| Input with letters, extensions, invisible chars | Not turned into an apparently valid number |
+| International number with extra invalid national prefix | Not silently fixed by the parser past strict policy |
+| Same number across multiple tenants | Respects product lookup domain and uniqueness rules |
+| Two concurrent binding requests | Data constraints prevent unauthorized duplicate states |
+| Same destination with multiple formatting variants | Does not multiply allowed SMS send count |
+| Number changed after code issuance | Old challenge cannot verify against the new binding |
+| Two concurrent code confirmations | Only one challenge consumption succeeds |
+| Valid number without an account | Public response reveals no observable difference |
 
-Metadata kế hoạch đánh số và chính sách sản phẩm có thể thay đổi. Khi nâng thư viện hoặc điều chỉnh chuẩn hóa, cần đánh giá tác động lên dữ liệu đã lưu; không tự chuẩn hóa lại toàn bộ rồi ghi đè các liên kết đã xác minh.
+Numbering plan metadata and product policies can evolve. When upgrading libraries or adjusting normalization, evaluate the impact on stored data; never blindly re-normalize everything and overwrite verified bindings.
 
-Một đợt chuyển đổi có kiểm soát cần xác định các giá trị đổi kết quả, phát hiện xung đột, bảo toàn định danh tài khoản và quyết định trường hợp nào cần xác minh lại. Không gộp tài khoản để giải quyết xung đột. Với challenge còn hiệu lực, cần giữ nguyên đích đã chốt hoặc chủ động hủy theo chính sách, tránh thay đích giữa chừng.
+A controlled migration must identify values whose outcomes change, detect collisions, preserve account identities, and decide which cases require re-verification. Never merge accounts to resolve collisions. For still-valid challenges, preserve locked destinations or proactively cancel them per policy, avoiding mid-flight destination swaps.
 
-Lưu phiên bản chính sách và quản lý thống nhất cách chuẩn hóa giữa các dịch vụ giúp truy vết khác biệt. Nếu API, tác vụ nền và công cụ hỗ trợ dùng các quy tắc khác nhau, giá trị chuẩn không còn là một giao ước đáng tin cậy.
+Storing policy versions and centrally managing normalization across services helps trace discrepancies. If APIs, background jobs, and support tools use different rules, canonical values cease to be a reliable contract.
 
-## 12. Ghi nhớ khi thiết kế
+## 12. Design Takeaways
 
-Chuẩn hóa số điện thoại tạo ra một định danh kỹ thuật nhất quán. Nó giúp tìm đúng liên kết, áp dụng hạn mức cho đúng đích và ràng buộc bằng chứng xác minh với đúng yêu cầu khôi phục.
+Phone number normalization produces a consistent technical identifier. It helps locate the right binding, enforce quotas against the right destination, and bind verification proof to the right recovery request.
 
-Thiết kế tốt giữ rõ ba ranh giới: **số có cấu trúc hợp lệ**, **số đã được xác minh cho tài khoản**, và **người yêu cầu hiện có đủ bằng chứng để khôi phục tài khoản**. Chỉ khi các lớp này được kiểm soát cùng với token dùng một lần, chống lạm dụng và quản lý session, số điện thoại mới đóng góp an toàn vào luồng khôi phục.
+Good design maintains three clear boundaries: **a structurally valid number**, **a number verified for the account**, and **a requester currently holding sufficient proof to recover the account**. Only when these layers are enforced alongside single-use tokens, anti-abuse, and session management does a phone number safely contribute to the recovery flow.

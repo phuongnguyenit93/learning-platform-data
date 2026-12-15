@@ -1,71 +1,71 @@
 # Router administrator
 
-## Mục tiêu bài học
+## Lesson objectives
 
-Trong chương Network PAM của module Privileged Access Management (PAM), **router administrator** là danh tính được phép thực hiện những thao tác quản trị trên router: thay đổi cấu hình, điều khiển đường quản trị, xử lý định tuyến hoặc quản lý các thành phần ảnh hưởng tới mạng.
+In the Network PAM chapter of the Privileged Access Management (PAM) module, a **router administrator** is an identity permitted to perform administrative operations on a router: modifying configurations, controlling management paths, handling routing, or managing components that affect the network.
 
-Quyền này có thể tác động tới nhiều hệ thống phía sau router. Một thay đổi nhỏ ở route, ACL hoặc cấu hình quản trị có thể làm mất kết nối, mở đường truy cập ngoài ý định hoặc cắt chính đường dùng để khôi phục thiết bị.
+This privilege can affect many systems behind the router. A small change to routes, ACLs, or management configuration can cause connectivity loss, open unintended access paths, or sever the very path used to recover the device.
 
-Bài học tập trung vào kiểm soát quyền đặc biệt, không thay thế tài liệu cấu hình của từng nền tảng. Tên role, policy và mã giả là mô hình thiết kế. Những ví dụ liên quan Cisco IOS hoặc IOS XE chỉ minh họa cho nền tảng được nêu, không phải cú pháp chung cho mọi router.
+This lesson focuses on controlling high-privilege access and does not replace platform-specific configuration documentation. Role names, policies, and pseudocode are design models. Examples involving Cisco IOS or IOS XE illustrate only the stated platform, not universal syntax for every router.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Xác định những đường quản trị cần đưa vào phạm vi PAM.
-- Phân biệt authentication, authorization và accounting.
-- Thiết kế quyền theo nhiệm vụ thay vì cấp quản trị rộng cho mọi người.
-- Áp dụng JIT, JEA, vault và kiểm soát phiên.
-- Thực hiện thay đổi có phê duyệt, phương án phục hồi và xác minh độc lập.
-- Liên kết bằng chứng người dùng, phiên, lệnh và trạng thái cấu hình thực tế.
+- Identify all management paths to bring into PAM scope.
+- Distinguish authentication, authorization, and accounting.
+- Design task-based privileges instead of granting broad administration to everyone.
+- Apply JIT, JEA, vaulting, and session controls.
+- Execute changes with approvals, recovery plans, and independent verification.
+- Link evidence across users, sessions, commands, and actual configuration state.
 
-## 1. Vì sao quyền quản trị router có phạm vi ảnh hưởng lớn?
+## 1. Why does router administration have a wide blast radius?
 
-Router không chỉ là một máy chủ để đăng nhập. Nó tham gia chuyển tiếp lưu lượng, duy trì trạng thái điều khiển và cung cấp các giao diện quản trị.
+A router is not just a server to log into. It participates in forwarding traffic, maintaining control state, and exposing administrative interfaces.
 
-Có thể phân tích ba mặt phẳng:
+Three planes can be analyzed:
 
-| Mặt phẳng | Vai trò khái niệm | Rủi ro khi bị tác động sai |
+| Plane | Conceptual role | Risk when improperly affected |
 |---|---|---|
-| Data plane | Chuyển tiếp lưu lượng theo trạng thái được thiết lập | Mất kết nối, đi sai đường hoặc bị ảnh hưởng phạm vi dịch vụ |
-| Control plane | Duy trì thông tin điều khiển như định tuyến | Thay đổi đường đi hoặc làm mất ổn định mạng |
-| Management plane | Cấu hình, giám sát và điều khiển thiết bị | Mở quyền quản trị, tắt bằng chứng hoặc tự khóa đường phục hồi |
+| Data plane | Forwards traffic per established state | Connectivity loss, misrouting, or service scope impact |
+| Control plane | Maintains control information such as routing | Path changes or network instability |
+| Management plane | Configures, monitors, and controls the device | Opening admin rights, disabling evidence, or locking out recovery paths |
 
-Một principal được sửa cấu hình router có thể tác động sang cả ba. Vì vậy, chỉ bảo vệ mật khẩu đăng nhập là chưa đủ.
+A principal allowed to modify router configuration can impact all three. Therefore, protecting only the login password is insufficient.
 
-### Một thay đổi có thể vượt phạm vi một thiết bị
+### A single change can extend beyond one device
 
-Ví dụ, một kỹ sư sửa policy định tuyến để xử lý sự cố của một dịch vụ. Nếu policy áp dụng rộng hơn dự kiến, tác động có thể lan tới nhiều mạng hoặc site.
+For example, an engineer modifies a routing policy to troubleshoot a service incident. If the policy applies more broadly than intended, impact can spread across multiple networks or sites.
 
-Thiết kế PAM cần biết:
+PAM design must know:
 
-- Người dùng được thao tác trên thiết bị nào.
-- Được sửa thành phần nào của cấu hình.
-- Nhiệm vụ ảnh hưởng những dịch vụ và phụ thuộc nào.
-- Có thể mở thêm quyền hoặc thay đổi bằng chứng hay không.
-- Khi mất đường quản trị, ai và bằng cách nào có thể phục hồi.
+- Which devices the user can operate on.
+- Which configuration components may be edited.
+- Which services and dependencies the task affects.
+- Whether it can open more privileges or alter evidence.
+- When the management path is lost, who can recover it and how.
 
-Không đánh giá mức rủi ro chỉ bằng số lệnh trong một ticket.
+Do not assess risk merely by counting commands in a ticket.
 
-## 2. Kiểm kê mọi đường quản trị
+## 2. Inventorying every management path
 
-Một router có thể có nhiều giao diện quản trị. Chỉ đưa SSH qua bastion vào PAM trong khi một API hoặc console vẫn có quyền rộng sẽ tạo đường ngoài kiểm soát.
+A router can expose multiple administrative interfaces. Bringing only SSH through a bastion into PAM while an API or console retains broad rights creates uncontrolled paths.
 
-| Đường truy cập | Điều cần xác định |
+| Access path | What must be defined |
 |---|---|
-| CLI qua SSH | Danh tính, xác minh thiết bị, quyền lệnh và phiên |
-| Giao diện web | Xác thực, role, session, certificate và khả năng ghi bằng chứng |
-| API quản trị | Token, phạm vi thao tác, thời hạn và log |
-| NETCONF hoặc giao thức cấu hình khác | Danh tính, quyền dữ liệu cấu hình và khả năng giao dịch |
-| SNMP | Mức bảo vệ, quyền đọc/ghi và phạm vi đối tượng |
-| Console trực tiếp | Người được tiếp cận, cách xác thực và bằng chứng |
-| Console server hoặc đường out-of-band | Quyền trên cả thiết bị trung gian và router |
-| Công cụ tự động hóa | Danh tính workload, nguồn artifact và phạm vi thiết bị |
-| Đường hỗ trợ của nhà cung cấp | Người dùng, thời hạn, giám sát và điều kiện kết thúc |
+| CLI via SSH | Identity, device verification, command privileges, and session |
+| Web interface | Authentication, role, session, certificate, and evidence logging |
+| Management API | Token, operation scope, duration, and logs |
+| NETCONF or other configuration protocols | Identity, configuration data permissions, and transactional capability |
+| SNMP | Protection level, read/write rights, and object scope |
+| Direct console | Who has access, authentication method, and evidence |
+| Console server or out-of-band path | Privileges on both the intermediate device and the router |
+| Automation tools | Workload identity, artifact source, and device scope |
+| Vendor support path | Users, duration, monitoring, and termination conditions |
 
-SNMPv3 có mô hình bảo mật với các mức khác nhau; việc chỉ nhìn số phiên bản không đủ kết luận một luồng quản trị đã có cả xác thực và bảo mật nội dung. [RFC 3414: SNMPv3 USM](https://www.rfc-editor.org/info/rfc3414/)
+SNMPv3 defines a security model with different levels; checking only the version number is not enough to conclude a management flow has both authentication and privacy. [RFC 3414: SNMPv3 USM](https://www.rfc-editor.org/info/rfc3414/)
 
-### Danh mục thiết bị
+### Device inventory
 
-Một bản ghi quản trị nên có:
+An administrative record should contain:
 
 ```text
 device_id
@@ -83,309 +83,309 @@ evidence_sources
 recovery_runbook
 ```
 
-Không lưu password, shared secret hoặc private key trong danh mục. Dùng tham chiếu tới kho được bảo vệ.
+Do not store passwords, shared secrets, or private keys in the inventory. Use references to a protected vault.
 
-Địa chỉ IP hoặc hostname không nên là bằng chứng danh tính duy nhất. Cần cơ chế xác minh thiết bị phù hợp với giao thức và nguồn đăng ký tin cậy.
+IP addresses or hostnames should not be the sole proof of identity. Device verification mechanisms aligned with the protocol and a trusted registry are required.
 
-### Out-of-band cũng là một hệ thống đặc quyền
+### Out-of-band is also a privileged system
 
-Một console server có thể mở quyền tới nhiều thiết bị. Nếu nó bị chiếm quyền, phạm vi ảnh hưởng có thể vượt một router.
+A console server can open access to many devices. If compromised, the blast radius can extend beyond a single router.
 
-Cần quản lý quyền đăng nhập console server, quyền chọn cổng, credential dự phòng và ghi nhận phiên. Đừng coi một đường nằm ngoài mạng dữ liệu là tự động an toàn.
+Console server login rights, port selection permissions, backup credentials, and session recording must be managed. Do not assume a path outside the data network is automatically safe.
 
-## 3. Tách vai trò theo nhiệm vụ
+## 3. Separating roles by task
 
-Không phải ai làm việc với router cũng cần quyền quản trị toàn bộ.
+Not everyone working with a router needs full administrative privileges.
 
-| Vai trò minh họa | Khả năng cần thiết | Quyền không nên mặc nhiên có |
+| Illustrative role | Required capabilities | Privileges not granted by default |
 |---|---|---|
-| Người quan sát | Xem trạng thái phù hợp để chẩn đoán | Đọc secret, thay cấu hình hoặc xóa log |
-| Người vận hành dịch vụ | Chạy một tập thao tác đã định | Sửa AAA, mở tài khoản hoặc thay toàn bộ định tuyến |
-| Người thay đổi cấu hình | Sửa đúng phần cấu hình trong kế hoạch | Sửa cơ chế kiểm soát quyền nếu nhiệm vụ không cần |
-| Người quản trị AAA | Quản lý policy truy cập theo quy trình | Tự phê duyệt mọi thay đổi mạng |
-| Kiểm toán viên | Đọc bằng chứng và đối soát | Thay quyền hoặc sửa bằng chứng |
-| Danh tính tự động hóa | Thực thi artifact theo phạm vi thiết bị | Mở shell tự do hoặc chọn mọi target |
-| Người ứng cứu khẩn cấp | Khôi phục theo tình huống được thiết kế | Trở thành tài khoản dùng chung thường trực |
+| Observer | View appropriate state for diagnostics | Read secrets, modify config, or delete logs |
+| Service operator | Run a defined set of operations | Edit AAA, open accounts, or change all routing |
+| Configuration changer | Edit exact configuration part in plan | Modify privilege controls if task does not need it |
+| AAA administrator | Manage access policies per workflow | Self-approve arbitrary network changes |
+| Auditor | Read evidence and reconcile | Modify permissions or alter evidence |
+| Automation identity | Execute artifacts within device scope | Open arbitrary shell or target any device |
+| Emergency responder | Recover per designed scenario | Become a standing shared account |
 
-Các role là yêu cầu thiết kế. Mức độ phân tách thực tế phụ thuộc khả năng thiết bị, AAA và công cụ trung gian.
+Roles are design requirements. Actual separation depends on device capabilities, AAA, and intermediate tooling.
 
-### “Chỉ đọc” vẫn cần kiểm soát nội dung
+### "Read-only" still requires content control
 
-Một lệnh xem cấu hình có thể hiển thị thông tin nhạy cảm, topology hoặc giá trị phục vụ xác thực. Không coi mọi lệnh bắt đầu bằng show là vô hại.
+A configuration-viewing command can display sensitive information, topology, or authentication-related values. Do not treat every command starting with `show` as harmless.
 
-Cần phân loại đầu ra và chỉ cung cấp những gì nhiệm vụ cần. Nếu phải lấy cấu hình đầy đủ để điều tra, bảo vệ bản chụp như dữ liệu nhạy cảm.
+Classify output and provide only what the task requires. If a full configuration capture is needed for investigation, protect the capture as sensitive data.
 
-### Cấp quyền theo hành động và ngữ cảnh
+### Granting permissions by action and context
 
-Một yêu cầu nên cụ thể hơn “admin router”:
+A request should be more specific than "router admin":
 
 ```text
-Chủ thể: người vận hành được xác thực
-Thiết bị: router được đăng ký
-Nhiệm vụ: thay policy đã được duyệt
-Phạm vi: đúng đối tượng cấu hình và giá trị được phép
-Thời hạn: cửa sổ thay đổi
-Đường truy cập: giao diện được kiểm soát
-Bằng chứng: phiên, lệnh hoặc API và trạng thái trước/sau
+Subject: authenticated operator
+Device: registered router
+Task: replace approved policy
+Scope: exact configuration object and permitted values
+Duration: change window
+Access path: controlled interface
+Evidence: session, command or API, and before/after state
 ```
 
-Nếu thiết bị chỉ cung cấp quyền rộng, phải ghi nhận giới hạn đó và đánh giá cách broker, runbook hoặc kiểm soát bổ sung giới hạn công việc. Không đặt tên role “limited” rồi suy luận nó thực sự hẹp.
+If the device only provides broad permissions, document that limitation and evaluate how brokers, runbooks, or additional controls constrain the work. Do not name a role "limited" and assume it is actually narrow.
 
-## 4. AAA: ba quyết định khác nhau
+## 4. AAA: three distinct decisions
 
-AAA gồm:
+AAA consists of:
 
-- **Authentication:** chủ thể là ai.
-- **Authorization:** chủ thể được làm gì.
-- **Accounting:** hoạt động được ghi nhận thế nào.
+- **Authentication:** who the subject is.
+- **Authorization:** what the subject is permitted to do.
+- **Accounting:** how activity is recorded.
 
-TACACS+ cung cấp các thành phần authentication, authorization và accounting tách biệt. Việc bật một phần không mặc nhiên cấu hình đầy đủ hai phần còn lại. [Cisco IOS XE: Configuring TACACS](https://www.cisco.com/c/en/us/td/docs/routers/ios/config/17-x/sec-vpn/b-security-vpn/m_sec-cfg-tacacs-0.html)
+TACACS+ provides separate authentication, authorization, and accounting components. Enabling one part does not automatically configure the other two in full. [Cisco IOS XE: Configuring TACACS](https://www.cisco.com/c/en/us/td/docs/routers/ios/config/17-x/sec-vpn/b-security-vpn/m_sec-cfg-tacacs-0.html)
 
-### Đăng nhập thành công không đủ chứng minh phân quyền đúng
+### Successful login does not prove correct authorization
 
-Một hệ thống có thể xác thực tập trung nhưng sau đó đưa mọi người vào mức quyền quá rộng. Cũng có thể CLI được kiểm soát nhưng API dùng một role khác không chịu cùng giới hạn.
+A system may authenticate centrally yet place everyone into an overly broad privilege level. Or CLI may be controlled while an API uses a different role without the same limits.
 
-Cần kiểm chứng:
+Verify:
 
-1. Ai được tạo phiên.
-2. Role hoặc mức quyền được gán.
-3. Những lệnh hoặc thao tác bị cho phép và bị từ chối.
-4. Những giao diện khác có cùng ranh giới không.
-5. Hành vi khi AAA hoặc đường bằng chứng gặp lỗi.
+1. Who can establish a session.
+2. Which role or privilege level is assigned.
+3. Which commands or operations are permitted and denied.
+4. Whether other interfaces enforce the same boundaries.
+5. Behavior when AAA or evidence paths fail.
 
 ### Command authorization
 
-Trên Cisco IOS XE, command authorization qua TACACS+ có thể đưa lệnh của người quản trị tới AAA để quyết định cho phép hoặc từ chối theo cấu hình. [Cisco IOS XE: Hardening Guide](https://sec.cloudapps.cisco.com/security/center/resources/IOS_XE_hardening)
+On Cisco IOS XE, command authorization via TACACS+ can send administrator commands to AAA to decide allow or deny per configuration. [Cisco IOS XE: Hardening Guide](https://sec.cloudapps.cisco.com/security/center/resources/IOS_XE_hardening)
 
-Đây là một cơ chế hữu ích, nhưng không nên coi nó là lời bảo đảm chung cho mọi lệnh, mode, API và phiên bản. Thiết kế cần kiểm thử đúng phạm vi hỗ trợ và cấu hình đang dùng.
+This is a useful mechanism, but should not be treated as a blanket guarantee across all commands, modes, APIs, and versions. The design must test exact supported scope and active configuration.
 
-Nếu chỉ kiểm tra đăng nhập rồi không kiểm tra các hành động nhạy cảm, việc thu hẹp cửa sổ đăng nhập không giới hạn đầy đủ công việc trong phiên.
+If only login is checked without checking sensitive actions, shortening the login window does not fully constrain work within the session.
 
-### Bảo vệ luồng AAA
+### Protecting the AAA channel
 
-TACACS+ truyền thống mô tả cơ chế obfuscation không đạt mức mã hóa hiện đại. Cần bảo vệ đường truyền và kiểm tra cơ chế transport được hai đầu hỗ trợ. [RFC 8907: TACACS+ Security](https://www.rfc-editor.org/info/rfc8907/)
+Classic TACACS+ describes an obfuscation mechanism that does not meet modern encryption standards. The transport path must be protected and supported transport mechanisms verified on both ends. [RFC 8907: TACACS+ Security](https://www.rfc-editor.org/info/rfc8907/)
 
-Không kết luận “dùng TACACS+ nên mọi dữ liệu quản trị đã được bảo vệ đầy đủ”. Cần đánh giá xác thực peer, transport, secret liên kết và ranh giới mạng thực tế.
+Do not conclude "we use TACACS+, so all administrative data is fully protected." Evaluate peer authentication, transport, shared secrets, and actual network boundaries.
 
-## 5. PAM nằm ở đâu trong đường quản trị?
+## 5. Where does PAM sit in the management path?
 
-Một kiến trúc có thể là:
+An architecture might look like:
 
 ```text
-Người dùng có danh tính riêng
+User with individual identity
        |
-       | xác thực và điều kiện truy cập
+       | authentication and access conditions
        v
-PAM: eligibility, yêu cầu, phê duyệt
+PAM: eligibility, request, approval
        |
-       | phiên hoặc thao tác trong phạm vi được duyệt
+       | scoped session or operation as approved
        v
 Broker / bastion / runner
        |
-       | giao thức quản trị được bảo vệ
+       | protected management protocol
        v
 Router
        |
-       +--> AAA: quyết định quyền
+       +--> AAA: authorization decisions
        |
-       +--> Nguồn bằng chứng độc lập
+       +--> Independent evidence source
 ```
 
-Đây là mô hình, không yêu cầu mọi triển khai có cùng thành phần.
+This is a model, not a mandate that every deployment contain identical components.
 
-### Duy trì khả năng quy trách nhiệm
+### Preserving accountability
 
-Tốt nhất, thiết bị và AAA có thể phân biệt từng danh tính. Nếu một tích hợp bắt buộc dùng danh tính kỹ thuật chung ở router, PAM phải liên kết được người dùng gốc, phiên và thao tác thực tế.
+Ideally, the device and AAA can distinguish individual identities. If an integration forces a shared technical identity at the router, PAM must link the originating user, session, and actual actions.
 
-Một username chung xuất hiện trong log router không tự cho biết ai là người yêu cầu. Cũng không nên phát credential chung cho người dùng rồi kỳ vọng mọi truy cập đều đi qua broker.
+A shared username appearing in router logs does not by itself identify who made the request. Nor should shared credentials be handed to users while hoping all access goes through the broker.
 
-### Xác minh đúng router
+### Verifying the right router
 
-Với SSH, cần quy trình tin cậy host key phù hợp. Với API bảo vệ bằng TLS, cần kiểm tra certificate và đích theo cấu hình tin cậy.
+For SSH, an appropriate host key trust workflow is required. For TLS-protected APIs, check certificates and targets against trusted configuration.
 
-Không tự động chấp nhận một thay đổi danh tính thiết bị chỉ vì hostname vẫn giống. Router có thể được thay phần cứng hoặc thay khóa hợp lệ, nhưng quá trình cập nhật trust phải được quản lý riêng.
+Do not automatically accept a change in device identity merely because the hostname stayed the same. Hardware or keys may be legitimately replaced, but trust updates must be managed separately.
 
-### Kiểm soát đường truy cập trực tiếp
+### Controlling direct access paths
 
-Nếu người dùng còn có thể kết nối thẳng bằng credential lấy từ vault, session recording của broker không bao phủ đường đó.
+If users can still connect directly using credentials retrieved from the vault, broker session recording does not cover that path.
 
-Cần xác định những đường trực tiếp được phép, chủ thể sử dụng và bằng chứng tương ứng. Mục tiêu là không có đường đặc quyền ngoài ý định, không phải chỉ thêm một công cụ vào sơ đồ.
+Define permitted direct paths, authorized principals, and corresponding evidence. The goal is zero unintended privileged paths, not merely adding another tool to the diagram.
 
-## 6. JIT và JEA cho router administrator
+## 6. JIT and JEA for router administrators
 
-### JIT giới hạn thời điểm
+### JIT restricts timing
 
-Một quyền JIT có thể gắn với:
+A JIT entitlement can bind:
 
-- Danh tính người hoặc job.
-- Device ID và giao diện quản trị.
-- Role hoặc gói thao tác.
-- Ticket và kế hoạch bất biến.
-- Thời điểm bắt đầu và deadline.
-- Điều kiện xác thực tăng cường.
-- Người phê duyệt và chủ hệ thống.
-- Cách kết thúc phiên và xác minh.
+- Human or job identity.
+- Device ID and management interface.
+- Role or operation package.
+- Ticket and immutable plan.
+- Start time and deadline.
+- Step-up authentication conditions.
+- Approver and system owner.
+- Session termination and verification method.
 
-Kiểm tra thời hạn khi bắt đầu phiên là chưa đủ nếu phiên có thể tiếp tục vô thời hạn. Cần xác định deadline áp dụng với việc tạo phiên, từng thao tác hay toàn bộ thời gian phiên tồn tại.
+Checking expiration only at session start is insufficient if sessions can continue indefinitely. Define whether the deadline applies to session creation, each operation, or total session lifetime.
 
-### JEA giới hạn công việc
+### JEA restricts work
 
-Một runbook có thể chỉ cho phép sửa đúng một đối tượng policy với giá trị đã duyệt. Người dùng không nhận một CLI tùy ý.
+A runbook might allow editing only one specific policy object with approved values. The user does not receive an arbitrary CLI.
 
-Giới hạn phải bao gồm tham số, artifact, target và danh tính thực thi. Nếu người dùng có thể chèn một đoạn cấu hình tùy ý hoặc sửa runbook, giao diện hẹp không còn tạo giới hạn thực tế.
+Restrictions must cover parameters, artifacts, targets, and execution identity. If the user can inject arbitrary configuration snippets or modify the runbook, a narrow UI no longer provides real restriction.
 
-### Không chỉ kiểm tra chuỗi đầu lệnh
+### Do not check only command prefixes
 
-Một quy tắc cho phép theo tiền tố hoặc biểu thức đơn giản có thể hiểu sai mode cấu hình, đối tượng đích hoặc các biến thể cú pháp.
+A rule matching prefixes or simple expressions can misinterpret configuration modes, target objects, or syntax variants.
 
-Cần dựa vào khả năng phân quyền của nền tảng và kiểm thử các trường hợp có ý nghĩa. Với automation, ưu tiên một mô hình dữ liệu hoặc kế hoạch thay đổi có cấu trúc khi phù hợp.
+Rely on platform authorization capabilities and test meaningful cases. For automation, prefer a structured data model or change plan where appropriate.
 
-Không suy luận rằng một ACL trên đường SSH đã thực thi quyền cho một API quản trị khác.
+Do not infer that an ACL on the SSH path enforces privileges for another management API.
 
-### Hết hạn quyền khác hoàn tác cấu hình
+### Privilege expiration differs from configuration rollback
 
-Một route hoặc policy được áp dụng hợp lệ có thể cần tiếp tục tồn tại sau cửa sổ JIT. Việc kết thúc quyền không nên tự động xóa thay đổi nghiệp vụ nếu kế hoạch không yêu cầu.
+A validly applied route or policy may need to remain after the JIT window closes. Ending privileges should not automatically delete business changes unless required by the plan.
 
-Ngược lại, tài nguyên hoặc cấu hình tạm phục vụ một sự cố cần một bước dọn riêng. Phải xác định rõ điều gì hết hạn:
+Conversely, temporary resources or configurations created for an incident require a separate cleanup step. Clearly distinguish what expires:
 
 ```text
-Khả năng tạo phiên mới
-Quyền thao tác trong phiên
-Phiên đang tồn tại
-Cấu hình tạm
-Thay đổi nghiệp vụ được giữ lại
+Ability to create new sessions
+Privilege to act within a session
+Active sessions
+Temporary configuration
+Retained business changes
 ```
 
-## 7. Credential và secret cần quản lý riêng
+## 7. Credentials and secrets require separate management
 
-Một router có thể liên quan nhiều loại secret:
+A router can involve multiple types of secrets:
 
-| Loại | Mục đích |
+| Type | Purpose |
 |---|---|
-| Credential cá nhân hoặc liên kết danh tính | Xác thực người quản trị |
-| Credential kỹ thuật cho automation | Cho phép runner hoặc broker truy cập |
-| Tài khoản local dự phòng | Phục hồi khi đường trung tâm không sử dụng được |
-| Secret tăng quyền theo cơ chế thiết bị | Mở một mức thao tác đặc biệt nếu nền tảng có |
-| Shared secret với AAA | Liên kết thiết bị với dịch vụ AAA theo cơ chế hỗ trợ |
-| Secret hoặc khóa cho SNMP/API | Xác thực hoặc bảo vệ kênh quản trị tương ứng |
-| Credential của console server | Mở đường out-of-band |
+| Individual or identity-linked credential | Authenticates human administrator |
+| Technical credential for automation | Allows runner or broker access |
+| Fallback local account | Recovers when central paths are unusable |
+| Device-specific privilege-escalation secret | Unlocks elevated operation level if platform uses it |
+| Shared secret with AAA | Links device with AAA service per supported mechanism |
+| Secrets or keys for SNMP/API | Authenticates or protects respective management channel |
+| Console server credential | Opens out-of-band path |
 
-Không gộp chúng vào một “mật khẩu router” duy nhất.
+Do not lump them into a single "router password."
 
-### Rotation cần biết bên nào sử dụng
+### Rotation requires knowing all consumers
 
-Thay credential local không tự thay shared secret của AAA. Thay secret ở server AAA mà router chưa cập nhật có thể làm hỏng đường xác thực hoặc bằng chứng.
+Changing a local credential does not rotate an AAA shared secret. Changing a secret on the AAA server before the router updates can break authentication or evidence paths.
 
-Quy trình phải có thứ tự, test kết nối mới và đường khôi phục. Không xác nhận rotation chỉ từ một phiên đã tồn tại trước khi thay đổi.
+Procedures must define ordering, new-connection tests, and recovery paths. Do not confirm rotation solely from a session that existed before the change.
 
-### Cấu hình và backup có thể chứa dữ liệu xác thực
+### Configurations and backups may hold authentication data
 
-Bản chụp cấu hình, transcript và file hỗ trợ cần quyền đọc, nơi lưu và thời hạn phù hợp. Không đính kèm cấu hình đầy đủ vào ticket công khai nội bộ chỉ để chứng minh đã làm việc.
+Configuration captures, transcripts, and support bundles require appropriate read permissions, storage, and retention. Do not attach full configurations to broadly visible internal tickets merely to prove work was done.
 
-Một giá trị được hiển thị ở dạng che giấu hoặc biến đổi không nên tự động được coi là không nhạy cảm. Phải đánh giá theo khả năng thực tế và nền tảng.
+A value displayed in masked or transformed form should not automatically be treated as non-sensitive. Evaluate against actual capabilities and platform behavior.
 
-### Tài khoản dự phòng phải có vòng đời
+### Fallback accounts must have a lifecycle
 
-Tài khoản local khẩn cấp cần chủ sở hữu, nơi giữ secret, quyền lấy, cơ chế theo dõi và diễn tập. Sau khi sử dụng, xử lý credential và phiên theo quy trình.
+Emergency local accounts need an owner, secret storage, retrieval permissions, monitoring, and drills. After use, handle credentials and sessions per procedure.
 
-Không để tài khoản dự phòng trở thành đường vận hành thường xuyên tránh phê duyệt.
+Do not let fallback accounts become a routine operational path bypassing approvals.
 
-## 8. Thực hiện thay đổi mà không tự khóa đường quản trị
+## 8. Making changes without locking out the management path
 
-Một kế hoạch thay đổi router cần có cả mục tiêu nghiệp vụ và khả năng phục hồi.
+A router change plan needs both business objectives and recovery capability.
 
-### Trước thay đổi
+### Before the change
 
-Xác định:
+Define:
 
-- Device ID, nền tảng và phiên bản.
-- Baseline cấu hình được quan sát.
-- Đối tượng cấu hình sẽ sửa và các giá trị được phép.
-- Tác động dự kiến tới quản trị, AAA, logging và lưu lượng.
-- Đường out-of-band có thực sự sử dụng được không.
-- Phương án quay lại và điều kiện kích hoạt.
-- Người có thẩm quyền xác nhận kết quả.
-- Cách xử lý nếu lệnh timeout hoặc mất phiên.
+- Device ID, platform, and version.
+- Observed configuration baseline.
+- Configuration objects to modify and permitted values.
+- Expected impact on management, AAA, logging, and traffic.
+- Whether the out-of-band path is actually usable.
+- Rollback plan and trigger conditions.
+- Person authorized to confirm results.
+- How to handle command timeouts or session loss.
 
-Một dòng “có console dự phòng” trong danh mục không chứng minh console hoạt động. Cần kiểm thử theo mức rủi ro và chính sách của tổ chức.
+A line saying "backup console available" in an inventory does not prove the console works. Test according to organizational risk and policy.
 
-### Bảo vệ baseline
+### Protecting the baseline
 
-Nếu cấu hình đã đổi sau khi kế hoạch được duyệt, một patch hoặc script dựa trên baseline cũ có thể tác động sai.
+If configuration changed after the plan was approved, a patch or script based on an old baseline may act incorrectly.
 
-Runner nên so sánh trạng thái cần thiết hoặc revision phù hợp trước khi áp dụng. Không chỉ kiểm tra hostname.
+The runner should compare required state or appropriate revision before applying. Do not check only hostname.
 
-Nếu dùng bản chụp cấu hình, giữ bản gốc tại nơi được bảo vệ. Bản diff dùng để phê duyệt cần che secret nhưng vẫn đủ thông tin đánh giá tác động. Không biến việc che dữ liệu thành lý do bỏ qua một thay đổi quyền quan trọng.
+When capturing configurations, keep original copies in a protected store. Diffs used for approval should mask secrets while preserving enough information to evaluate impact. Do not turn data masking into a reason to overlook critical privilege changes.
 
-### Trong thay đổi
+### During the change
 
-Giới hạn tác vụ theo kế hoạch. Khi phát hiện khác biệt ngoài dự kiến, dừng hoặc đi theo nhánh ngoại lệ đã được xác định, thay vì mở rộng quyền ngay trong phiên.
+Constrain tasks to the plan. When unexpected differences appear, halt or follow defined exception paths instead of widening privileges mid-session.
 
-Một lệnh trả về thành công chỉ chứng minh một phần xử lý của thiết bị. Cần đọc lại trạng thái và kiểm tra tác động thực tế theo đúng phạm vi.
+A command returning success proves only part of device processing. Read back state and verify actual impact within scope.
 
-### Sau thay đổi
+### After the change
 
-Phân biệt ít nhất:
+Distinguish at least:
 
-1. Thiết bị đã nhận cấu hình.
-2. Cấu hình hoạt động khớp ý định.
-3. Trạng thái vận hành liên quan đạt yêu cầu.
-4. Đường quản trị và bằng chứng vẫn sử dụng được.
-5. Cấu hình được lưu bền theo kế hoạch nếu nền tảng yêu cầu.
-6. Quyền và phiên được kết thúc đúng cách.
+1. Device received configuration.
+2. Active configuration matches intent.
+3. Relevant operational state meets requirements.
+4. Management paths and evidence remain usable.
+5. Configuration is persisted as planned if platform requires it.
+6. Privileges and sessions are properly terminated.
 
-Không đóng ticket chỉ vì prompt đã quay lại.
+Do not close a ticket merely because the prompt returned.
 
-## 9. Candidate, commit và rollback không giống nhau trên mọi router
+## 9. Candidate, commit, and rollback are not the same on every router
 
-Một số nền tảng cung cấp candidate configuration, commit hoặc cơ chế xác nhận thay đổi. Nền tảng khác có thể áp dụng cấu hình theo cách khác.
+Some platforms provide candidate configurations, commits, or change confirmation mechanisms. Other platforms apply changes differently.
 
-NETCONF định nghĩa các capability, trong đó có candidate và confirmed commit. Khi capability tương ứng được hỗ trợ, confirmed commit có thể quay lại cấu hình nếu không được xác nhận theo điều kiện quy định. [RFC 6241: NETCONF](https://www.rfc-editor.org/info/rfc6241/)
+NETCONF defines capabilities including candidate and confirmed commit. When the corresponding capability is supported, confirmed commit can revert configuration if not confirmed under defined conditions. [RFC 6241: NETCONF](https://www.rfc-editor.org/info/rfc6241/)
 
-Thiết kế phải kiểm tra capability và ngữ nghĩa thật của thiết bị, không suy luận từ việc có một endpoint NETCONF.
+The design must verify real device capabilities and semantics rather than inferring them from having a NETCONF endpoint.
 
-### Kế hoạch kiểm chứng
+### Verification plan
 
-Một luồng khái niệm:
+A conceptual flow:
 
 ```text
-Đọc baseline
-    --> chuẩn bị thay đổi
-    --> kiểm tra hợp lệ
-    --> áp dụng bằng cơ chế phù hợp
-    --> xác minh độc lập
-    --> xác nhận / lưu theo kế hoạch
-    --> đọc lại trạng thái cuối
+Read baseline
+    --> prepare change
+    --> validate
+    --> apply via appropriate mechanism
+    --> independent verification
+    --> confirm / save as planned
+    --> re-read final state
 ```
 
-Các bước không tự tạo một giao dịch nguyên tử cho toàn mạng.
+Steps do not automatically form an atomic transaction across the whole network.
 
-### Xác minh từ một đường độc lập
+### Verifying from an independent path
 
-Nếu chỉ kiểm tra qua chính phiên vừa sửa đường quản trị, có thể không phát hiện một số tác động hoặc không còn khả năng xác nhận sau khi mất kết nối.
+If checks run only through the very session that modified the management path, some impacts may go undetected or confirmation may become impossible after disconnect.
 
-Kế hoạch có thể sử dụng một nguồn kiểm tra độc lập cho những điều kiện cần thiết, như khả năng tiếp cận quản trị hoặc trạng thái dịch vụ được phép quan sát. Không mở rộng phép thử ra ngoài phạm vi được giao.
+The plan can use an independent probe for required conditions, such as management reachability or observable service status. Do not expand probes beyond assigned scope.
 
-### Xử lý thay đổi đồng thời
+### Handling concurrent changes
 
-Một rollback diện rộng có thể hoàn tác cả thay đổi hợp lệ của người khác. Cần biết ownership, cửa sổ thay đổi và khả năng khóa hoặc điều phối mà nền tảng hỗ trợ.
+A broad rollback can undo valid changes made by others. Know ownership, change windows, and locking or coordination supported by the platform.
 
-Việc một controller giữ lock trong cơ sở dữ liệu của nó không tự ngăn người khác cấu hình trực tiếp router.
+A controller holding a lock in its own database does not prevent someone from configuring the router directly.
 
-### Cấu hình đang chạy và cấu hình sau khởi động
+### Running configuration and startup configuration
 
-Thiết bị có thể phân biệt trạng thái hoạt động với dữ liệu được dùng khi khởi động. NETCONF cũng có capability startup riêng. [RFC 6241: Configuration Datastores](https://www.rfc-editor.org/info/rfc6241/)
+Devices may separate active state from data used at startup. NETCONF also defines a separate startup capability. [RFC 6241: Configuration Datastores](https://www.rfc-editor.org/info/rfc6241/)
 
-Do đó, kế hoạch cần nói rõ có lưu bền hay không và cách xác minh. Không cho rằng “commit thành công” trên mọi nền tảng đều có cùng ý nghĩa về khả năng tồn tại sau reboot.
+Therefore, the plan must specify whether persistence is required and how to verify it. Do not assume "commit succeeded" across all platforms carries the same meaning for surviving a reboot.
 
-Không dùng reboot thực tế trên production chỉ để chứng minh một thay đổi PAM đã lưu đúng, nếu điều đó không thuộc kế hoạch.
+Do not actually reboot production merely to prove a PAM change persisted if that is not part of the plan.
 
-## 10. Luồng automation có kiểm soát
+## 10. Controlled automation flow
 
-Một kế hoạch bất biến có thể được biểu diễn như sau:
+An immutable plan can be represented as:
 
 ```yaml
-# Mô hình giảng dạy; không phải cấu hình chạy được của router hoặc PAM.
+# Teaching model; not runnable configuration for a router or PAM.
 changeId: network-change-351
 revision: 2
 requester: engineer-18
@@ -413,9 +413,9 @@ verification:
   planRef: approved-verification-plan
 ```
 
-Những điều kiện trong mô hình chỉ có hiệu lực nếu được ánh xạ vào quyền và kiểm tra thực tế. Một trường allowAaaChanges=false không có tác dụng nếu runner vẫn nhận một script tùy ý có thể sửa AAA.
+Conditions in the model only take effect if mapped to real permissions and checks. Setting `allowAaaChanges=false` has no effect if the runner still accepts an arbitrary script capable of modifying AAA.
 
-### Mã giả thực thi
+### Execution pseudocode
 
 ```text
 function executeApprovedRouterChange(session, changeId):
@@ -458,294 +458,294 @@ function executeApprovedRouterChange(session, changeId):
     endAccessAccordingToPolicy(operation)
 ```
 
-Các hàm là trách nhiệm thiết kế. Chúng không bảo đảm mọi router cung cấp giao dịch, rollback hoặc identity check giống nhau.
+Functions represent design responsibilities. They do not guarantee every router offers identical transactions, rollbacks, or identity checks.
 
-### Timeout không đồng nghĩa chưa thay đổi
+### Timeout does not mean no change occurred
 
-Một lệnh hoặc API có thể đã tác động cấu hình nhưng phản hồi bị mất. Không gửi lại một thay đổi không idempotent chỉ vì phía client timeout.
+A command or API call may have modified configuration while the response was lost. Do not resend a non-idempotent change merely because the client timed out.
 
-Cần đọc lại trạng thái, đối soát journal và quyết định bước tiếp theo. Nếu chưa biết kết quả, ghi trạng thái chưa xác định.
+Re-read state, reconcile journals, and decide next steps. If the outcome is unknown, record an undetermined state.
 
-### Retry không được mở rộng phạm vi
+### Retries must not expand scope
 
-Giữ change ID, revision, target và artifact ổn định. Một retry không được tự chọn thiết bị thay thế, tăng quyền hoặc dùng một credential rộng hơn nếu kế hoạch chưa cho phép.
+Keep change ID, revision, target, and artifact fixed. A retry must not automatically pick an alternate device, escalate privileges, or use a broader credential unless permitted by the plan.
 
-Nếu deadline đã hết trong lúc tác vụ còn dang dở, phải có nhánh xử lý an toàn. Không tự gia hạn vô thời hạn chỉ vì job chưa kết thúc.
+If the deadline expires while work is incomplete, have a safe handling branch. Do not extend indefinitely merely because a job has not finished.
 
-## 11. AAA gặp lỗi và đường break-glass
+## 11. AAA failure and break-glass paths
 
-### Phân biệt từ chối với không thể xác thực
+### Distinguishing denial from inability to authenticate
 
-Trong cơ chế method list của Cisco IOS XE, phản hồi từ chối xác thực khác với lỗi hoặc không có phản hồi; việc chuyển sang phương thức tiếp theo phụ thuộc kết quả đó. [Cisco IOS XE: Configuring Authentication](https://www.cisco.com/c/en/us/td/docs/routers/ios-xe/security-vpn/security-vpn/m_sec-cfg-authentifcn-0.html)
+In Cisco IOS XE method lists, an authentication denial response differs from an error or no response; progression to the next method depends on that result. [Cisco IOS XE: Configuring Authentication](https://www.cisco.com/c/en/us/td/docs/routers/ios-xe/security-vpn/security-vpn/m_sec-cfg-authentifcn-0.html)
 
-Điểm cần kiểm thử:
-
-```text
-AAA hoạt động và từ chối người dùng
-    khác
-AAA không sử dụng được
-```
-
-Không thiết kế đường local như một cách tự động vượt qua mọi quyết định deny. Cũng không suy luận rằng xác thực fallback thành công sẽ bảo đảm authorization và accounting fallback đúng ý định.
-
-### Break-glass cần được chuẩn bị trước
-
-Một đường khẩn cấp nên xác định:
-
-- Trường hợp được phép sử dụng.
-- Người có quyền yêu cầu và lấy credential.
-- Cách xác thực khi hệ thống trung tâm gặp sự cố.
-- Thiết bị, giao diện và nhiệm vụ được phép.
-- Bằng chứng dự phòng khi kênh chính không sẵn sàng.
-- Cách kết thúc, rotation và đối soát sau khôi phục.
-
-Nếu tất cả đường phục hồi phụ thuộc vào chính router hoặc AAA đang lỗi, cần điều chỉnh thiết kế trước sự cố.
-
-### Không biến mất kết nối thành lý do mở mọi quyền
-
-Khi một thay đổi làm mất đường quản trị, dùng runbook phục hồi đã định. Không tự tạo một tài khoản dùng chung không thời hạn hoặc tắt toàn bộ kiểm soát ở nhiều router để xử lý một thiết bị.
-
-Quyền ứng cứu có thể rộng hơn nhiệm vụ thường ngày, nhưng vẫn cần phạm vi, trách nhiệm và bằng chứng phù hợp.
-
-### Khi logging không sẵn sàng
-
-Tổ chức cần quyết định trước loại thay đổi nào bị chặn và cơ chế khẩn cấp nào được dùng. Không lặng lẽ coi việc không có log là điều kiện bình thường.
-
-Nếu phải dùng một nguồn bằng chứng dự phòng, bảo vệ nó và đối soát khi hệ thống chính trở lại. Không ghi credential vào transcript để thay thế bằng chứng xác thực.
-
-### Phục hồi xong chưa phải kết thúc
-
-Sau sự cố cần:
-
-1. Kiểm tra tài khoản và đường local đã sử dụng.
-2. Xử lý credential và phiên liên quan.
-3. Đối soát mọi thay đổi cấu hình.
-4. Khôi phục AAA và thu thập bằng chứng.
-5. Xác minh không còn quyền khẩn cấp ngoài kế hoạch.
-6. Ghi rõ phần chưa hoàn tất và người xử lý.
-
-Một tài khoản break-glass tồn tại trong vault vẫn cần được rà soát, ngay cả khi nhiều tháng không sử dụng.
-
-## 12. Bằng chứng từ phiên tới trạng thái mạng
-
-Có ít nhất bốn lớp bằng chứng:
+Key distinction to test:
 
 ```text
-Yêu cầu và approval
-    --> đăng nhập / phiên
-    --> lệnh hoặc API
-    --> cấu hình và trạng thái được quan sát
+AAA is operational and denies the user
+    versus
+AAA is unavailable
 ```
 
-Không dùng một lớp thay thế toàn bộ các lớp khác.
+Do not design local paths as an automatic bypass for every deny decision. Nor should you assume successful fallback authentication guarantees fallback authorization and accounting behave as intended.
 
-### Accounting và recording có vai trò khác nhau
+### Break-glass must be prepared in advance
 
-Accounting có thể cung cấp sự kiện về phiên hoặc lệnh theo cấu hình. Recording có thể hỗ trợ xem lại tương tác. Cả hai đều cần được kiểm tra độ bao phủ.
+An emergency path should define:
 
-Một transcript cho thấy người dùng gõ lệnh không tự chứng minh lệnh được chấp nhận hoặc trạng thái cuối đúng. Một bản diff cấu hình cũng không tự cho biết người nào đã thực hiện nếu thiếu liên kết danh tính.
+- Conditions permitting use.
+- Who may request and retrieve credentials.
+- Authentication method when central systems fail.
+- Permitted devices, interfaces, and tasks.
+- Backup evidence when primary channels are unavailable.
+- Termination, rotation, and post-recovery reconciliation.
 
-### Thông tin nên liên kết
+If all recovery paths depend on the failing router or AAA system itself, adjust the design before an incident occurs.
 
-| Nhóm bằng chứng | Nội dung điển hình |
+### Do not turn connectivity loss into a reason to open all privileges
+
+When a change breaks management access, follow the defined recovery runbook. Do not create a standing shared account or disable all controls across multiple routers to fix one device.
+
+Responder privileges may be broader than daily tasks, but still require scope, accountability, and appropriate evidence.
+
+### When logging is unavailable
+
+The organization must decide beforehand which changes are blocked and which emergency mechanisms apply. Do not quietly treat missing logs as normal conditions.
+
+If a backup evidence source must be used, protect it and reconcile when primary systems return. Do not log credentials in transcripts as a substitute for authentication evidence.
+
+### Recovery is not the end
+
+After the incident:
+
+1. Check local accounts and paths that were used.
+2. Handle related credentials and sessions.
+3. Reconcile all configuration changes.
+4. Restore AAA and collect evidence.
+5. Verify no unintended emergency privileges remain.
+6. Record incomplete items and accountable owners.
+
+A break-glass account sitting in a vault still requires periodic review, even if unused for months.
+
+## 12. Evidence from session to network state
+
+There are at least four layers of evidence:
+
+```text
+Request and approval
+    --> login / session
+    --> command or API
+    --> observed configuration and state
+```
+
+Do not use one layer to replace all others.
+
+### Accounting and recording have different roles
+
+Accounting can supply session or command events per configuration. Recording can help review interactive work. Coverage must be checked for both.
+
+A transcript showing a user typed a command does not prove the command was accepted or that the final state is right. Nor does a configuration diff prove who performed it without identity linkage.
+
+### Information to correlate
+
+| Evidence group | Typical contents |
 |---|---|
-| Chủ thể | Danh tính gốc, danh tính tại router, executor |
-| Thẩm quyền | Change ID, revision, người duyệt và phạm vi |
-| Phiên | Session reference, giao diện, thời gian bắt đầu/kết thúc |
-| Thiết bị | Device ID, identity đã xác minh, nền tảng |
-| Thao tác | Lệnh hoặc API được phép ghi nhận, kết quả và mã lỗi |
-| Cấu hình | Baseline, thay đổi thực tế và trạng thái cuối |
-| Vận hành | Kết quả các phép kiểm tra đã được duyệt |
-| Kết thúc | Chặn phiên mới, xử lý phiên cũ, thu hồi và ngoại lệ |
+| Subject | Original identity, router identity, executor |
+| Authority | Change ID, revision, approver, and scope |
+| Session | Session reference, interface, start/end times |
+| Device | Device ID, verified identity, platform |
+| Operation | Permitted/recorded commands or APIs, results, and error codes |
+| Configuration | Baseline, actual changes, and final state |
+| Operations | Results of approved verification checks |
+| Closure | Blocking new sessions, handling old sessions, revocation, and exceptions |
 
-Cần có chiến lược liên kết giữa các nguồn, không mặc định mọi hệ thống có cùng một session ID.
+A correlation strategy across sources is required; do not assume every system shares a single session ID.
 
-### Bảo vệ nội dung nhạy cảm
+### Protecting sensitive content
 
-Output cấu hình, support bundle và recording có thể chứa secret hoặc thông tin nội bộ. Cần:
+Configuration outputs, support bundles, and recordings can contain secrets or internal data. Require:
 
-- Quyền đọc và xuất dữ liệu.
-- Phân loại và che dữ liệu phù hợp.
-- Thời hạn lưu.
-- Khả năng phát hiện xóa hoặc ngừng thu thập.
-- Cách cung cấp bằng chứng cho kiểm toán mà không phát tán credential.
+- Read and export permissions.
+- Appropriate classification and masking.
+- Retention limits.
+- Detection of deletion or collection stoppage.
+- Ways to supply audit evidence without distributing credentials.
 
-Không đặt toàn bộ khả năng xóa bằng chứng vào cùng principal đang được giám sát.
+Do not grant full evidence-deletion rights to the same principal being monitored.
 
-### Thời gian và khoảng trống bằng chứng
+### Time and evidence gaps
 
-Các thiết bị và dịch vụ cần có nguồn thời gian phù hợp để đối soát. Nếu log đến trễ hoặc mất một đoạn, báo rõ giới hạn.
+Devices and services need appropriate time sources for reconciliation. If logs arrive late or have gaps, report limitations explicitly.
 
-“Không tìm thấy sự kiện” có thể nghĩa là không có hoạt động, nhưng cũng có thể do log bị gián đoạn. Cần kiểm tra trạng thái thu thập trước khi kết luận.
+"No events found" can mean no activity occurred, or it can mean logging was interrupted. Verify collection health before concluding.
 
-## 13. Nhà cung cấp, người hỗ trợ và phiên từ xa
+## 13. Vendors, support staff, and remote sessions
 
-Một đối tác hỗ trợ có thể cần quyền chẩn đoán trong thời gian ngắn. Không nên cấp một tài khoản dùng chung lâu dài với cùng quyền của nhóm quản trị nội bộ.
+A support partner may need short-term diagnostic privileges. Do not issue a long-lived shared account with the same privileges as the internal admin team.
 
-Kế hoạch nên có:
+The plan should include:
 
-- Danh tính được xác minh.
-- Thiết bị và mục đích hỗ trợ.
-- Người nội bộ chịu trách nhiệm.
-- Role hoặc tập thao tác phù hợp.
-- Thời hạn.
-- Yêu cầu giám sát nếu cần.
-- Giới hạn tải cấu hình hoặc support bundle ra ngoài.
-- Kết thúc quyền và xử lý credential.
+- Verified identity.
+- Device and support purpose.
+- Accountable internal owner.
+- Appropriate role or operation set.
+- Time limit.
+- Monitoring requirements if needed.
+- Limits on downloading configurations or support bundles externally.
+- Privilege termination and credential handling.
 
-Không coi việc người hỗ trợ kết nối qua VPN là đã kiểm soát đầy đủ quyền router. VPN chỉ là một phần đường truy cập.
+Do not assume a support engineer connecting via VPN constitutes full control of router privileges. VPN is only part of the access path.
 
-### Phân biệt quyền xem và quyền thay đổi
+### Distinguishing view and modify privileges
 
-Một phiên hỗ trợ có thể bắt đầu với quyền quan sát. Nếu cần thay cấu hình, thực hiện thay đổi phạm vi theo quy trình; không mặc định mở sẵn mọi khả năng để tránh xin lại.
+A support session can start with observation rights. If configuration needs changing, perform scoped changes through the workflow rather than pre-opening every capability just to avoid another approval.
 
-Khi cần chia sẻ đầu ra, kiểm tra dữ liệu nhạy cảm và nơi nhận theo phạm vi đã được cho phép.
+When output must be shared, check for sensitive data and approved recipients within authorized scope.
 
-## 14. Ứng phó khi tài khoản quản trị bị chiếm quyền
+## 14. Responding when an admin account is compromised
 
-Đổi password là một bước, không phải toàn bộ xử lý.
+Changing a password is one step, not the whole response.
 
-Cần đánh giá:
+Assess:
 
-- Phiên CLI, web hoặc API còn sống.
-- Credential hoặc tài khoản mới đã được tạo.
-- Trust, AAA, đường quản trị hoặc logging bị sửa.
-- Cấu hình định tuyến và kiểm soát lưu lượng bị thay đổi.
-- Cấu hình được lưu bền hoặc artifact triển khai bị sửa.
-- Secret và bản backup có thể đã bị tiếp cận.
+- Surviving CLI, web, or API sessions.
+- Newly created credentials or accounts.
+- Modifications to trust, AAA, management paths, or logging.
+- Changes to routing and traffic-filtering configuration.
+- Modifications to persistent configuration or deployment artifacts.
+- Secrets and backups that may have been accessed.
 
-### Một trình tự xử lý theo bằng chứng
+### Evidence-based response sequence
 
-1. Bảo vệ đường ứng cứu và nguồn bằng chứng phù hợp.
-2. Chặn tạo phiên mới từ đường bị ảnh hưởng.
-3. Xử lý các phiên và credential liên quan theo khả năng thiết bị.
-4. Đọc lại cấu hình và so sánh với baseline đáng tin.
-5. Kiểm tra các đường tạo quyền bền vững.
-6. Phục hồi thay đổi theo kế hoạch được phép.
-7. Xác minh độc lập khả năng quản trị và trạng thái dịch vụ.
-8. Rà soát những thiết bị khác cùng dùng credential hoặc policy bị ảnh hưởng.
+1. Protect recovery paths and appropriate evidence sources.
+2. Block new sessions from affected paths.
+3. Handle related sessions and credentials per device capability.
+4. Re-read configuration and compare against a trusted baseline.
+5. Check persistent privilege-creation paths.
+6. Restore changes according to an authorized plan.
+7. Independently verify management capability and service health.
+8. Review other devices sharing affected credentials or policies.
 
-Trình tự cụ thể phụ thuộc mức khẩn cấp. Không chờ thu thập mọi chi tiết nếu việc chặn ảnh hưởng đang diễn ra cần được ưu tiên.
+Exact order depends on urgency. Do not wait to gather every detail if stopping ongoing impact must take priority.
 
-### Không dùng chính một nguồn đã bị ảnh hưởng làm bằng chứng duy nhất
+### Do not rely solely on a compromised source as evidence
 
-Nếu tài khoản quản trị có thể sửa logging hoặc cấu hình, cần đối chiếu với nguồn độc lập khi có. Một bản running configuration hiện tại có thể không cho biết toàn bộ thay đổi đã xảy ra và bị xóa sau đó.
+If an admin account could modify logging or configuration, cross-check against independent sources when available. A current running configuration may not reveal changes that occurred and were later deleted.
 
-Cũng không suy luận rằng lưu lượng bình thường ở thời điểm kiểm tra đã chứng minh không có thay đổi quyền tồn đọng.
+Nor does normal traffic at inspection time prove no persistent privilege changes remain.
 
-## 15. Tình huống: thay policy nhưng cắt đường về AAA
+## 15. Scenario: policy change severs path to AAA
 
-### Bối cảnh
+### Context
 
-Một kỹ sư được duyệt sửa policy cho một dịch vụ. Thay đổi vô tình ảnh hưởng đường router dùng tới AAA và nơi thu thập log.
+An engineer is approved to modify a policy for a service. The change accidentally affects the path the router uses to reach AAA and log collection.
 
-Phiên hiện tại vẫn tồn tại, nhưng một lần đăng nhập mới không đi qua đường mong muốn. Nếu chỉ kiểm tra phiên cũ, nhóm có thể tưởng mọi thứ hoạt động.
+Existing sessions remain active, but a new login does not follow the intended path. Checking only the old session could mislead the team into thinking everything works.
 
-### Điểm cần xác minh
+### Points to verify
 
-- Đúng policy và phạm vi đã được áp dụng chưa.
-- Từ router còn đi tới AAA theo đường được thiết kế không.
-- Một phiên mới xác thực và nhận đúng quyền được không.
-- Accounting hoặc log có tới đích không.
-- Out-of-band có dùng được nếu cần phục hồi không.
-- Cấu hình có được xác nhận hoặc lưu đúng kế hoạch không.
+- Were the exact policy and scope applied?
+- Can the router still reach AAA via the designed path?
+- Can a new session authenticate and receive the correct privileges?
+- Do accounting or logs reach their destination?
+- Is out-of-band usable if recovery is needed?
+- Is the configuration confirmed or saved as planned?
 
-### Cách xử lý thiết kế
+### Design handling
 
-Đưa các điều kiện trên vào verification plan trước thay đổi. Nếu không đạt, đi theo cơ chế rollback hoặc phục hồi phù hợp với nền tảng.
+Put these conditions into the verification plan before the change. If they fail, follow the platform-appropriate rollback or recovery mechanism.
 
-Không chỉ mở toàn bộ fallback để đăng nhập được rồi coi sự cố đã xong. Cần khôi phục đúng ranh giới quyền, kiểm tra các đường khẩn cấp đã dùng và đối soát bằng chứng.
+Do not simply open all fallbacks so logins work and declare the incident over. Restore proper privilege boundaries, check used emergency paths, and reconcile evidence.
 
-Tình huống cho thấy xác minh đăng nhập mới, phân quyền và bằng chứng phải nằm trong kế hoạch thay đổi mạng, không phải việc làm thêm nếu còn thời gian.
+This scenario shows that verifying new logins, authorization, and evidence must be built into the network change plan, not added afterward if time permits.
 
-## 16. Bài thực hành trong môi trường lab
+## 16. Lab exercise
 
-Dùng router hoặc mô hình lab được phép, không kết nối tới mạng production và không dùng secret thật.
+Use authorized lab routers or models without connecting to production networks or using real secrets.
 
-### Bước 1: Lập bản đồ đường quản trị
+### Step 1: Map management paths
 
-Liệt kê CLI, API, web, SNMP, console, AAA, PAM và công cụ tự động hóa đang có.
+List existing CLI, API, web, SNMP, console, AAA, PAM, and automation tools.
 
-Với mỗi đường, xác định principal, role, credential reference, cách xác minh đích và nguồn bằng chứng.
+For each path, record principals, roles, credential references, target verification method, and evidence sources.
 
-### Bước 2: Định nghĩa ba nhiệm vụ
+### Step 2: Define three tasks
 
-Ví dụ:
+For example:
 
 ```text
-Quan sát:
-  xem trạng thái cần thiết, không đọc secret hoặc sửa cấu hình
+Observe:
+  view needed status, do not read secrets or edit config
 
-Thay đổi hẹp:
-  sửa đúng một đối tượng lab theo artifact đã duyệt
+Narrow change:
+  edit one specific lab object per approved artifact
 
-Ứng cứu:
-  khôi phục đường quản trị theo runbook có kiểm soát
+Emergency response:
+  recover management path per controlled runbook
 ```
 
-Ánh xạ sang khả năng thực tế của thiết bị. Không chỉ đổi tên role trên giấy.
+Map these to real device capabilities. Do not merely rename roles on paper.
 
-Trên thiết bị Cisco IOS phù hợp, các lệnh quan sát như show version, show users hoặc show ip interface brief có thể hỗ trợ thực hành. Cần kiểm tra quyền và nội dung đầu ra trên phiên bản lab; không đưa nguyên dữ liệu nhạy cảm vào báo cáo.
+On suitable Cisco IOS devices, observation commands such as `show version`, `show users`, or `show ip interface brief` can support practice. Check privileges and output content on the lab version; do not place raw sensitive data into reports.
 
-### Bước 3: Kiểm tra các tình huống
+### Step 3: Test scenarios
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected result |
 |---|---|
-| Đúng người, đúng router và còn thời hạn | Chỉ mở quyền theo nhiệm vụ |
-| Người quan sát thử sửa cấu hình | Bị chặn |
-| Lệnh xem có thể lộ cấu hình nhạy cảm | Được giới hạn hoặc bảo vệ theo phân loại |
-| Người dùng đổi target sau phê duyệt | Kế hoạch cũ không còn hợp lệ |
-| Artifact bị sửa sau khi duyệt | Không được thực thi như artifact cũ |
-| Router có identity không khớp inventory | Dừng và điều tra, không tự chấp nhận |
-| CLI bị giới hạn nhưng API còn quyền rộng | Phát hiện là đường quyền ngoài thiết kế |
-| AAA hoạt động và từ chối người dùng | Không tự chuyển thành quyền local rộng |
-| AAA không sử dụng được | Đường dự phòng hoạt động đúng chính sách đã kiểm thử |
-| Authentication thành công nhưng authorization sai | Phát hiện trước khi báo kiểm soát hoàn tất |
-| Cấu hình thay đổi đường tới AAA hoặc logging | Verification plan phát hiện |
-| Lệnh timeout sau khi có thể đã áp dụng | Đối soát trạng thái, không retry mù |
-| Có thay đổi đồng thời ngoài baseline | Dừng hoặc xử lý theo kế hoạch, không ghi đè mù |
-| Cơ chế rollback được kích hoạt | Phục hồi đúng phạm vi và xác minh lại |
-| Hết hạn JIT trong khi phiên còn sống | Xử lý theo chính sách phiên, không chỉ đóng ticket |
-| Rotation credential | Kết nối mới được kiểm chứng, phiên cũ được xử lý riêng |
-| Sử dụng break-glass | Có bằng chứng, kết thúc quyền và đối soát |
-| Đóng phiên hỗ trợ của đối tác | Không để lại tài khoản hoặc credential ngoài kế hoạch |
-| Kiểm tra log và recording | Nối được người dùng, thao tác, target và kết quả; không phát tán secret |
-| Khởi động lại mô hình lab nếu thuộc kế hoạch | Xác minh trạng thái lưu bền theo đúng nền tảng |
+| Right person, right router, within window | Opens only task-scoped privileges |
+| Observer attempts to edit config | Blocked |
+| View command may expose sensitive config | Restricted or protected per classification |
+| User changes target after approval | Old plan no longer valid |
+| Artifact modified after approval | Not executed as the old artifact |
+| Router identity mismatches inventory | Halt and investigate, do not auto-accept |
+| CLI restricted while API retains broad rights | Identified as an out-of-design privilege path |
+| AAA active and denies user | Does not automatically fall back to broad local rights |
+| AAA unavailable | Fallback path operates per tested policy |
+| Authentication succeeds but authorization wrong | Caught before declaring control complete |
+| Config changes path to AAA or logging | Verification plan detects it |
+| Command times out after possible application | Reconcile state, do not retry blindly |
+| Concurrent change outside baseline | Halt or handle per plan, do not overwrite blindly |
+| Rollback mechanism triggered | Restores exact scope and re-verifies |
+| JIT expires while session remains alive | Handled per session policy, not just closing ticket |
+| Credential rotation | New connections verified, old sessions handled separately |
+| Break-glass usage | Evidence present, privilege ended and reconciled |
+| Partner support session closed | No unplanned accounts or credentials left behind |
+| Log and recording check | Links user, operation, target, and result; no secret leaks |
+| Lab model restart if part of plan | Verifies persistent state per platform |
 
-### Bước 4: Hoàn thiện hồ sơ
+### Step 4: Finalize records
 
-Hồ sơ nên có:
+Records should include:
 
-- Danh mục đường quản trị.
-- Ma trận nhiệm vụ và quyền.
-- Một kế hoạch JIT cùng artifact bất biến.
-- Verification plan và recovery runbook.
-- Bằng chứng của một lần cho phép và một số lần từ chối.
-- Một lỗi AAA hoặc mất đường quản trị được mô phỏng.
-- Cách xử lý credential, phiên và cấu hình tạm sau thực hành.
+- Management path inventory.
+- Task and privilege matrix.
+- A JIT plan with an immutable artifact.
+- Verification plan and recovery runbook.
+- Evidence of one allowed operation and several denied attempts.
+- A simulated AAA failure or management path loss.
+- Post-lab handling of credentials, sessions, and temporary configurations.
 
-Nếu một khả năng chỉ được mô hình hóa mà chưa kiểm chứng trên thiết bị, ghi rõ giới hạn đó. Không dùng sơ đồ để thay cho kết quả thực thi.
+If a capability is only modeled and not verified on a device, state that limitation explicitly. Do not substitute diagrams for execution results.
 
-## 17. Các lỗi thiết kế thường gặp
+## 17. Common design mistakes
 
-**Chỉ bảo vệ SSH mà bỏ các giao diện khác.** Phải kiểm kê mọi đường quản trị và khả năng ghi cấu hình.
+**Protecting only SSH while leaving other interfaces exposed.** All management paths and configuration write capabilities must be inventoried.
 
-**Xác thực tập trung nhưng cấp cùng quyền rộng cho mọi người.** Authentication không thay authorization theo nhiệm vụ.
+**Centralized authentication granting the same broad rights to everyone.** Authentication does not replace task-based authorization.
 
-**Cho rằng mọi lệnh xem đều an toàn.** Đầu ra có thể chứa secret hoặc thông tin nhạy cảm.
+**Assuming every view command is safe.** Output may contain secrets or sensitive information.
 
-**Dùng một credential quản trị chung ở nhiều thiết bị.** Phạm vi ảnh hưởng và khó khăn quy trách nhiệm tăng lên; cần thiết kế danh tính và scope phù hợp.
+**Using one shared administrative credential across multiple devices.** Blast radius and accountability difficulty increase; design appropriate identities and scopes.
 
-**Coi fallback là cách vượt mọi deny.** Phân biệt không thể sử dụng AAA với việc AAA đã từ chối.
+**Treating fallback as a way to bypass every deny.** Distinguish AAA being unavailable from AAA returning a denial.
 
-**Chỉ kiểm tra phiên hiện tại sau thay đổi.** Phải xác minh đường tạo phiên mới, quyền hiệu lực và nguồn bằng chứng liên quan.
+**Checking only the existing session after a change.** Verify new session creation paths, effective privileges, and related evidence sources.
 
-**Giả định mọi router có cùng commit và rollback.** Cần kiểm tra nền tảng, capability và cơ chế lưu cấu hình.
+**Assuming all routers share the same commit and rollback.** Check platform, capabilities, and configuration persistence mechanisms.
 
-**Đóng JIT nhưng không xử lý phiên.** Deadline của yêu cầu và khả năng thao tác thực tế phải được đối soát.
+**Closing JIT without handling sessions.** Request deadlines and actual ability to act must be reconciled.
 
-**Tự động rollback mọi cấu hình khi hết hạn quyền.** Thu hồi quyền khác hoàn tác thay đổi nghiệp vụ; chỉ làm theo kế hoạch.
+**Automatically rolling back all configurations on privilege expiration.** Privilege revocation differs from reverting business changes; follow the plan.
 
-**Giữ break-glass như đường vận hành thường xuyên.** Cần phạm vi, diễn tập, kiểm soát sử dụng và xử lý sau phục hồi.
+**Keeping break-glass as an everyday operational path.** Require scope, drills, usage controls, and post-recovery handling.
 
-Router administrator là một quyền có thể làm thay đổi cả mạng lẫn chính cơ chế quản trị mạng. PAM cần gắn danh tính với nhiệm vụ, kiểm soát mọi đường truy cập và giữ bằng chứng từ approval tới trạng thái thực tế. Sự kết hợp giữa quyền hẹp, thời hạn rõ và khả năng phục hồi đã kiểm chứng giúp quyền quản trị đáp ứng công việc mà vẫn có thể đối soát.
+Router administrator is a privilege capable of altering both the network and the network's own management controls. PAM must bind identity to task, govern all access paths, and maintain evidence from approval through actual state. Combining narrow privileges, clear time limits, and tested recovery capabilities enables administrative rights to support work while remaining reconcilable.

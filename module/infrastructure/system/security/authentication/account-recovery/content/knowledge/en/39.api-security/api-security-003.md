@@ -1,40 +1,40 @@
 # Recovery API authorization
 
-## 1. Khôi phục tài khoản vẫn cần phân quyền
+## 1. Account recovery still requires authorization
 
-Người dùng tìm đến recovery thường không còn đăng nhập được bằng cách thông thường. Vì vậy, một số API phải nhận request từ người chưa có phiên đăng nhập đầy đủ. Điều này không có nghĩa toàn bộ API recovery được phép bỏ kiểm tra quyền.
+Users turning to recovery can usually no longer sign in through ordinary means. Therefore, some APIs must accept requests from callers without a full login session. That does not mean the entire recovery API is allowed to skip authorization checks.
 
-Cần phân biệt hai câu hỏi:
+Two questions must be distinguished:
 
-- **Authentication:** request đang chứng minh điều gì, bằng credential nào?
-- **Authorization:** với bằng chứng đó, request được làm thao tác nào trên tài khoản nào, ở bước nào?
+- **Authentication:** What is the request proving, and with which credential?
+- **Authorization:** Given that proof, which operation may the request perform on which account, and at which step?
 
-Biết email của một tài khoản chỉ đủ để yêu cầu bắt đầu luồng trong một thiết kế phù hợp. Sở hữu token đặt lại mật khẩu có thể cho phép một thao tác hẹp sau khi hệ thống kiểm tra hợp lệ. Nó không mặc nhiên cấp quyền xóa MFA, đăng ký passkey mới, thay email hoặc gọi API quản trị.
+Knowing an account's email is only enough to request starting the flow in a properly designed system. Possessing a password reset token may permit a narrow operation after the system verifies its validity. It does not implicitly grant permission to delete MFA, register a new passkey, change an email address, or call an administrative API.
 
-**Recovery API authorization** là việc ràng buộc quyền tiếp tục với đúng tài khoản, tenant, mục đích, bằng chứng và trạng thái hiện hành của lần khôi phục.
+**Recovery API authorization** is the binding of authority to continue to the exact account, tenant, purpose, evidence, and current state of a recovery attempt.
 
-Các endpoint và giá trị trong bài là mô hình minh họa; tên route không phải một tiêu chuẩn bắt buộc.
+The endpoints and values in this lesson are an illustrative model; route names are not a mandatory standard.
 
-## 2. Mô hình quyền theo từng giai đoạn
+## 2. Staged authorization model
 
-Thiết kế nên dùng các ngữ cảnh có quyền khác nhau thay vì một cờ chung như `isRecovery=true`.
+The design should use contexts with distinct permissions rather than a generic flag such as `isRecovery=true`.
 
-| Ngữ cảnh request | Có thể được phép | Không tự có quyền |
+| Request context | May be permitted | Does not automatically authorize |
 | --- | --- | --- |
-| Chưa có bằng chứng recovery | Gửi yêu cầu bắt đầu theo chính sách công khai | Đọc thông tin tài khoản, đổi credential |
-| Ngữ cảnh challenge giới hạn | Nộp bằng chứng cho đúng challenge, yêu cầu gửi lại theo giới hạn | Tự đánh dấu đã xác minh, đổi đích nhận mã |
-| Quyền recovery đã đạt yêu cầu | Thực hiện đúng hành động được cấp | Gọi mọi API tài khoản |
-| Quyền đã dùng, hết hạn hoặc bị thu hồi | Nhận kết quả không còn tiếp tục được | Phát sinh thay đổi mới |
-| Phiên đăng nhập thông thường | Các hành động được chính sách phiên cho phép | Tự vượt yêu cầu xác minh cho thao tác nhạy cảm |
-| Nhân sự hỗ trợ đã được cấp quyền | Các hành động hỗ trợ được phân công rõ | Tùy ý bỏ qua bước xác minh hoặc thao tác ngoài tenant |
+| No recovery evidence yet | Submit an initiation request per public policy | Reading account information, changing credentials |
+| Restricted challenge context | Submit evidence for the specific challenge, request resend within limits | Marking self as verified, changing code destination |
+| Recovery authorization requirements met | Execute the exact granted action | Calling arbitrary account APIs |
+| Authorization consumed, expired, or revoked | Receive a result indicating it can no longer proceed | Causing new changes |
+| Normal login session | Actions permitted by session policy | Bypassing verification requirements for sensitive operations |
+| Authorized support personnel | Explicitly assigned support actions | Arbitrarily skipping verification steps or acting across tenants |
 
-Ngữ cảnh challenge trước xác minh chưa chứng minh danh tính chủ tài khoản. Nó chỉ có thể cấp những thao tác cần thiết để hoàn thành challenge. Nếu có credential bí mật để bảo vệ ngữ cảnh này, credential đó phải được xử lý như bí mật; không đánh đồng với một ID dùng để tra cứu.
+A pre-verification challenge context does not yet prove the account owner's identity. It may grant only the operations necessary to complete the challenge. If a secret credential protects this context, that credential must be handled as a secret; do not equate it with a lookup ID.
 
-Nguyên tắc chung là quyền tối thiểu, từ chối mặc định và kiểm tra quyền trên từng request, như [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html) mô tả. Giao diện ẩn nút hoặc buộc người dùng đi qua một màn hình không thay thế kiểm tra tại API.
+The general principle is least privilege, deny by default, and per-request authorization checks, as described in the [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html). Hiding buttons in the UI or forcing users through a specific screen does not replace API checks.
 
-## 3. API bắt đầu công khai không cấp quyền thay đổi tài khoản
+## 3. Public initiation API does not grant account modification authority
 
-Một request khởi tạo có thể trông như sau:
+An initiation request may look like this:
 
 ```http
 POST /api/recovery/requests HTTP/1.1
@@ -47,7 +47,7 @@ Content-Type: application/json
 }
 ```
 
-Response có thể dùng thông điệp trung tính:
+The response may use a neutral message:
 
 ```http
 HTTP/1.1 202 Accepted
@@ -55,21 +55,21 @@ Content-Type: application/json
 Cache-Control: no-store
 
 {
-  "message": "Neu thong tin phu hop, huong dan khoi phuc se duoc gui."
+  "message": "If the information matches, recovery instructions will be sent."
 }
 ```
 
-Trong mô hình này, việc nhận `202` không chứng minh tài khoản tồn tại, challenge đã được giải hay người gửi có quyền đổi mật khẩu. Server quyết định những mục đích nào được hỗ trợ và điều kiện nào áp dụng cho tài khoản thực tế.
+In this model, receiving `202` does not prove that the account exists, that a challenge has been solved, or that the sender has authority to change the password. The server determines which purposes are supported and which conditions apply to the actual account.
 
-Không trả token có khả năng đổi credential trực tiếp cho request công khai chỉ vì request đã cung cấp đúng email. Bằng chứng cần được gửi hoặc xác minh qua kênh đã được chính sách chấp nhận.
+Do not return a token capable of directly changing credentials to a public request merely because the request supplied a valid email. Evidence must be delivered or verified through a policy-approved channel.
 
-[OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html) hướng dẫn tránh khác biệt phản hồi làm lộ tài khoản và dùng token có thời hạn, dùng một lần. Các biện pháp này hỗ trợ luồng recovery; việc được phép thực hiện hành động cuối cùng vẫn cần được xác định riêng.
+The [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html) advises avoiding response differences that reveal accounts and using time-limited, single-use tokens. These measures support the recovery flow; whether the final action is permitted still needs to be evaluated separately.
 
-Kênh nhận mã phải lấy từ trạng thái tin cậy của tài khoản hoặc quy trình xác minh được phê duyệt. Tham số `sendTo` do client gửi không được tự thay kênh recovery đã đăng ký.
+The code delivery channel must be taken from trusted account state or an approved verification workflow. A client-sent `sendTo` parameter must not replace the registered recovery channel on its own.
 
-## 4. Quyết định quyền cần đủ các ràng buộc
+## 4. Authorization decisions require all bindings
 
-Có thể diễn đạt quyết định cho một thao tác thay đổi credential như sau:
+An authorization decision for a credential-changing operation can be expressed as follows:
 
 ```text
 ALLOW only if:
@@ -83,7 +83,7 @@ ALLOW only if:
     current account policy still permits the operation
 ```
 
-Một bản ghi quyền phía server có thể mang các thuộc tính:
+A server-side authorization record may carry these attributes:
 
 ```text
 RecoveryGrant
@@ -100,41 +100,41 @@ RecoveryGrant
   policyVersion
 ```
 
-Đây là mô hình dữ liệu minh họa, không phải danh sách claim chuẩn cho mọi hệ thống. Ý nghĩa quan trọng là server phải có nguồn tin cậy cho từng điều kiện.
+This is an illustrative data model, not a standard claim list for every system. The essential point is that the server must have a trusted source for each condition.
 
-`accountId` trong request không được ghi đè tài khoản gắn với grant. `tenantId` cũng không trở thành đáng tin chỉ vì client đặt nó trong header. Có thể dùng thông tin từ client để chọn một phạm vi tra cứu ban đầu, nhưng kết quả cuối phải được đối chiếu với ngữ cảnh và bản ghi đã được xác thực.
+An `accountId` in the request must not override the account bound to the grant. Nor does `tenantId` become trustworthy merely because the client placed it in a header. Client-supplied information may be used to select an initial lookup scope, but the final result must be checked against the authenticated context and record.
 
-Một grant đúng tài khoản nhưng sai mục đích vẫn phải bị từ chối. Một grant đúng mục đích nhưng đã bị hủy cũng không còn quyền, dù thời hạn ban đầu chưa kết thúc.
+A grant for the right account with the wrong purpose must still be denied. A grant for the right purpose that has been cancelled also holds no authority, even if its original deadline has not expired.
 
-## 5. Ba lớp phân quyền dễ bị bỏ sót
+## 5. Three authorization layers easily overlooked
 
-### 5.1. Quyền trên đối tượng
+### 5.1. Object-level authorization
 
-Ví dụ một API nhận `attemptId`:
+For example, an API accepting `attemptId`:
 
 ```text
 POST /api/recovery/attempts/{attemptId}/complete
 ```
 
-Nếu request có credential của lần khôi phục A nhưng thay đường dẫn sang lần B, backend phải từ chối. Việc `attemptId` là UUID khó đoán không thay thế kiểm tra ràng buộc.
+If a request carries a credential for recovery attempt A but swaps the path to attempt B, the backend must reject it. Having an unpredictable UUID for `attemptId` does not replace binding checks.
 
-[OWASP API1: Broken Object Level Authorization](https://api-security.owasp.org/editions/2023/en/0xa1-broken-object-level-authorization/) mô tả rủi ro truy cập đối tượng ngoài quyền thông qua ID do client điều khiển. Trong recovery, đối tượng cần bảo vệ gồm account, attempt, challenge, thiết bị và phương thức xác thực.
+[OWASP API1: Broken Object Level Authorization](https://api-security.owasp.org/editions/2023/en/0xa1-broken-object-level-authorization/) describes the risk of accessing unauthorized objects via client-controlled IDs. In recovery, the objects requiring protection include accounts, attempts, challenges, devices, and authentication factors.
 
-Truy vấn và kiểm tra quyền phải thống nhất phạm vi tenant. Tránh tìm một attempt theo ID toàn cục rồi vô tình dùng account hoặc policy của tenant do request chọn.
+Queries and authorization checks must consistently enforce tenant scope. Avoid looking up an attempt by a global ID and inadvertently using the account or policy of a tenant chosen by the request.
 
-### 5.2. Quyền gọi chức năng
+### 5.2. Function-level authorization
 
-Credential chỉ cho phép `password_reset` không được gọi `mfa_reset`. Thêm đường dẫn `/admin/`, đổi HTTP method hoặc gọi phiên bản API cũ cũng không được mở rộng quyền.
+A credential permitting only `password_reset` must not be able to invoke `mfa_reset`. Adding an `/admin/` path, changing the HTTP method, or calling an older API version must also not expand permissions.
 
-Đây là dạng vấn đề liên quan đến [OWASP API5: Broken Function Level Authorization](https://api-security.owasp.org/editions/2023/en/0xa5-broken-function-level-authorization/). Quyền phải gắn với hành động nghiệp vụ; tên endpoint hoặc việc endpoint không được giao diện sử dụng không tạo ra ranh giới an toàn.
+This corresponds to [OWASP API5: Broken Function Level Authorization](https://api-security.owasp.org/editions/2023/en/0xa5-broken-function-level-authorization/). Permissions must be tied to the business action; endpoint names or the fact that an endpoint is unused by the UI do not create a security boundary.
 
-API hỗ trợ nội bộ cần quyền riêng, phạm vi tenant và điều kiện phê duyệt tương ứng. Không mở một endpoint “force complete recovery” chỉ dựa vào việc request đến từ mạng nội bộ.
+Internal support APIs require dedicated permissions, tenant scoping, and corresponding approval conditions. Do not expose a “force complete recovery” endpoint relying solely on the request arriving from an internal network.
 
-### 5.3. Quyền trên thuộc tính đọc và ghi
+### 5.3. Property-level read and write authorization
 
-Không bind toàn bộ JSON của client vào entity tài khoản hoặc bản ghi recovery.
+Do not bind the entire client JSON directly onto the account entity or recovery record.
 
-Ví dụ payload cần bị từ chối theo contract chặt của endpoint đổi mật khẩu:
+Example payload that must be rejected under the strict contract of a password-change endpoint:
 
 ```json
 {
@@ -146,56 +146,56 @@ Ví dụ payload cần bị từ chối theo contract chặt của endpoint đ�
 }
 ```
 
-Client không được tự quyết định các thuộc tính `verified`, `role` hoặc trạng thái MFA thông qua một thao tác chỉ cho đổi mật khẩu. Dùng request DTO chỉ chứa trường được phép; trong thiết kế này, trường ngoài schema bị từ chối.
+The client must not determine `verified`, `role`, or MFA status through an operation intended only for changing a password. Use a request DTO containing only allowed fields; in this design, fields outside the schema are rejected.
 
-Response cũng cần chọn trường được phép đọc. Một API xem tiến độ recovery không nên serialize nguyên entity chứa hash token, dữ liệu xác minh, ghi chú hỗ trợ hoặc danh sách yếu tố xác thực.
+Responses also need to select readable fields. A recovery progress API should not serialize the raw entity containing token hashes, verification artifacts, support notes, or lists of authentication factors.
 
-Phân biệt quyền đọc và quyền sửa từng thuộc tính phù hợp với [OWASP API3: Broken Object Property Level Authorization](https://api-security.owasp.org/editions/2023/en/0xa3-broken-object-property-level-authorization/).
+Separating per-property read and write permissions aligns with [OWASP API3: Broken Object Property Level Authorization](https://api-security.owasp.org/editions/2023/en/0xa3-broken-object-property-level-authorization/).
 
-## 6. Quyền phụ thuộc trạng thái và độ mới của bằng chứng
+## 6. Authority depends on state and evidence freshness
 
-Một luồng minh họa:
+An illustrative flow:
 
 ```mermaid
 stateDiagram-v2
     [*] --> CHALLENGE_PENDING
-    CHALLENGE_PENDING --> EVIDENCE_ACCEPTED: Bằng chứng đạt yêu cầu
-    EVIDENCE_ACCEPTED --> ACTION_AUTHORIZED: Chính sách hiện tại cho phép
-    ACTION_AUTHORIZED --> COMPLETED: Thực hiện và tiêu thụ quyền
-    CHALLENGE_PENDING --> CLOSED: Hết hạn hoặc hủy
-    EVIDENCE_ACCEPTED --> CLOSED: Hết hạn hoặc thu hồi
-    ACTION_AUTHORIZED --> CLOSED: Hết hạn hoặc thu hồi
+    CHALLENGE_PENDING --> EVIDENCE_ACCEPTED: Evidence meets requirements
+    EVIDENCE_ACCEPTED --> ACTION_AUTHORIZED: Current policy permits
+    ACTION_AUTHORIZED --> COMPLETED: Execute and consume authorization
+    CHALLENGE_PENDING --> CLOSED: Expired or cancelled
+    EVIDENCE_ACCEPTED --> CLOSED: Expired or revoked
+    ACTION_AUTHORIZED --> CLOSED: Expired or revoked
     COMPLETED --> [*]
     CLOSED --> [*]
 ```
 
-API hoàn tất không được chấp nhận chỉ vì client gửi `step=complete` hoặc vì trước đó đã có một request xác minh thành công. Server cần đọc trạng thái hiện hành của đúng attempt và bằng chứng gắn với nó.
+The completion API must not accept a request merely because the client sent `step=complete` or because a prior verification request succeeded. The server must read the current state of the exact attempt and its bound evidence.
 
-Bằng chứng cũng có phạm vi. Xác minh thành công một challenge email của attempt A không cho phép xác minh attempt B. Một phê duyệt cũ có thể không đủ nếu tài khoản vừa bị đánh dấu có sự cố hoặc policy cần mức đảm bảo cao hơn.
+Evidence is also scoped. Successfully verifying an email challenge for attempt A does not verify attempt B. An old approval may no longer suffice if the account was recently flagged for an incident or policy requires a higher assurance level.
 
-Đối với MFA và passkey, quyền mở một bước recovery phải tách khỏi quyền thay phương thức xác thực. [OWASP về khôi phục MFA](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html#resetting-mfa) nhấn mạnh recovery không được tạo đường vòng chiếm đoạt tài khoản và lựa chọn phương pháp phụ thuộc bối cảnh.
+For MFA and passkeys, authority to initiate a recovery step must be separated from authority to replace an authentication method. [OWASP on MFA recovery](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html#resetting-mfa) emphasizes that recovery must not create a bypass for account takeover and that method selection depends on context.
 
-Vì vậy, không dùng một quy tắc toàn cục “xác minh email xong thì được xóa mọi yếu tố”. Chính sách phải nêu bằng chứng nào đủ cho từng hành động. Nếu người dùng mất phương thức hiện tại, hệ thống áp dụng đường recovery thay thế đã thiết kế; không âm thầm bỏ yêu cầu bảo đảm.
+Therefore, do not use a global rule such as “once email is verified, all factors may be removed.” Policy must specify which evidence is sufficient for each action. If the user has lost their current method, the system applies the designed alternative recovery path; it does not silently drop assurance requirements.
 
-## 7. Credential recovery phải có phạm vi riêng
+## 7. Recovery credentials must have a distinct scope
 
-Có thể dùng token opaque hoặc token được bảo vệ toàn vẹn như JWT. Cách đóng gói không tự tạo ra mô hình phân quyền đúng.
+Either opaque tokens or integrity-protected tokens such as JWTs can be used. Packaging format alone does not produce a sound authorization model.
 
-Với opaque token, backend tra cứu bản ghi quyền tương ứng và kiểm tra trạng thái. Với JWT, ngoài xác minh chữ ký theo cấu hình tin cậy, cần kiểm tra issuer, audience, thời hạn và profile áp dụng. Xem [OWASP REST Security về JWT](https://cheatsheetseries.owasp.org/cheatsheets/REST_Security_Cheat_Sheet.html#jwt).
+With opaque tokens, the backend looks up the corresponding grant record and checks its state. With JWTs, beyond verifying the signature against trusted configuration, it is necessary to validate issuer, audience, expiration, and applicable profile. See [OWASP REST Security on JWT](https://cheatsheetseries.owasp.org/cheatsheets/REST_Security_Cheat_Sheet.html#jwt).
 
-Các ràng buộc riêng của hệ thống như purpose, tenant và attempt vẫn phải được thực thi. Chữ ký hợp lệ không có nghĩa token dùng được cho mọi endpoint.
+System-specific bindings such as purpose, tenant, and attempt must still be enforced. A valid signature does not mean the token can be used on any endpoint.
 
-Một số nguyên tắc trong thiết kế này:
+Several principles in this design:
 
-- Credential recovery có audience và quyền được phân biệt với phiên truy cập ứng dụng.
-- Token đăng nhập không được tự chuyển thành grant recovery chỉ vì cùng mô tả một tài khoản.
-- Token của môi trường hoặc dịch vụ khác không được chấp nhận nhờ dùng chung bộ xác minh quá rộng.
-- Việc hết hạn, tiêu thụ hoặc thu hồi được kiểm tra từ nguồn trạng thái phù hợp.
-- Sau khi hoàn tất, không tiếp tục dùng credential recovery để truy cập hồ sơ.
+- Recovery credentials have an audience and permissions distinct from application access sessions.
+- Login tokens must not automatically become recovery grants merely because they describe the same account.
+- Tokens from another environment or service must not be accepted due to an overly broad shared verifier.
+- Expiration, consumption, or revocation is checked against the appropriate state source.
+- After completion, do not continue using the recovery credential to access the profile.
 
-Đặc biệt, JWT còn hạn không tự phản ánh rằng grant đã bị thu hồi hoặc đã dùng. Nếu hành động phải dùng một lần, hệ thống vẫn cần cơ chế theo dõi và tiêu thụ quyền tương ứng.
+In particular, an unexpired JWT does not itself reflect whether a grant has been revoked or already used. If an action must be single-use, the system still needs an appropriate tracking and consumption mechanism.
 
-Một request thực hiện thao tác hẹp có thể là:
+A request performing a narrow operation may look like:
 
 ```http
 POST /api/recovery/password-reset HTTP/1.1
@@ -208,11 +208,11 @@ Content-Type: application/json
 }
 ```
 
-Backend lấy tài khoản đích từ grant đã được xác thực. Payload không cần mang `accountId` để chọn tài khoản tùy ý.
+The backend retrieves the target account from the authenticated grant. The payload does not need an `accountId` to select an arbitrary account.
 
-## 8. Kiểm tra quyền và thay đổi phải tránh race condition
+## 8. Authorization checks and state changes must avoid race conditions
 
-Mẫu xử lý sau có khoảng trống nguy hiểm:
+The following processing pattern has a dangerous gap:
 
 ```text
 read grant as unused
@@ -221,9 +221,9 @@ update account
 mark grant consumed
 ```
 
-Nếu hai request cùng đọc `unused`, cả hai có thể đi tiếp trước khi quyền bị tiêu thụ. Kiểm tra quyền một lần ở middleware chưa đủ để giải quyết cạnh tranh tại thời điểm ghi.
+If two requests simultaneously read `unused`, both can proceed before the grant is consumed. Checking authorization once in middleware is insufficient to resolve contention at write time.
 
-Pseudocode cho trường hợp dữ liệu nằm trong cùng ranh giới transaction:
+Pseudocode when data resides within the same transaction boundary:
 
 ```text
 validate request schema and credential format
@@ -247,37 +247,37 @@ commit transaction
 return a minimal completion response
 ```
 
-Các kiểm tra có thể làm trước transaction để từ chối sớm, nhưng điều kiện quyết định quyền một lần cần được xác nhận lại tại điểm ghi. Có thể dùng khóa hoặc cập nhật có điều kiện với phiên bản; yêu cầu là không có hai lần thực thi thành công ngoài ý định.
+Checks can be performed before the transaction to fail fast, but the single-use authorization condition must be re-confirmed at the write point. Locking or conditional versioned updates can be used; the requirement is that no two unintended executions succeed.
 
-Nếu thay đổi trải trên nhiều dịch vụ, không giả định một transaction cơ sở dữ liệu cục bộ bao phủ mọi hệ thống. Cần thiết kế trạng thái, sự kiện và xử lý lặp sao cho lệnh bị gửi lại không tạo thêm quyền hoặc hoàn tất nhiều lần.
+If changes span multiple services, do not assume a single local database transaction covers every system. States, events, and retry handling must be designed so that re-sent commands do not create additional grants or complete multiple times.
 
-`Idempotency-Key` chỉ hỗ trợ xử lý request lặp theo contract được thiết kế. Nó không phải credential. Đọc lại kết quả cũ cũng phải có quyền phù hợp và không làm hành động đã tiêu thụ được thực thi lần hai.
+`Idempotency-Key` only supports handling repeated requests under a designed contract. It is not a credential. Reading back a previous result also requires proper authorization and must not cause an already-consumed action to execute a second time.
 
-## 9. Thực thi ở backend, kể cả khi có gateway
+## 9. Enforce at the backend, even when a gateway exists
 
-Một cấu trúc trách nhiệm có thể là:
+A responsibility structure may look like:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 | --- | --- |
-| Gateway hoặc lớp tiếp nhận | TLS, giới hạn request, loại header giả mạo, xác thực credential theo kiến trúc |
-| Lớp API | Contract request, loại credential và hành động mà endpoint chấp nhận |
-| Lớp nghiệp vụ recovery | Ràng buộc account/tenant/attempt/purpose, bằng chứng và chuyển trạng thái |
-| Lớp dữ liệu | Truy vấn đúng phạm vi, bảo đảm cạnh tranh và tiêu thụ quyền |
-| Audit và điều phối sau thao tác | Ghi quyết định, thông báo và xử lý phiên theo policy |
+| Gateway or ingress layer | TLS, request limiting, stripping forged headers, credential authentication per architecture |
+| API layer | Request contract, credential types, and actions accepted by the endpoint |
+| Recovery business layer | Account/tenant/attempt/purpose binding, evidence, and state transitions |
+| Data layer | Properly scoped queries, concurrency guarantees, and grant consumption |
+| Audit and post-operation orchestration | Recording decisions, notifications, and session handling per policy |
 
-Nếu hệ thống truyền ngữ cảnh qua header nội bộ, phải có ranh giới tin cậy rõ ràng. Header `X-Recovery-Verified: true` từ Internet không được dùng làm bằng chứng. Gateway cần loại bỏ giá trị do client tự đặt, và backend chỉ chấp nhận ngữ cảnh từ đường truyền hoặc cơ chế đã xác thực.
+If the system passes context via internal headers, a clear trust boundary is required. An `X-Recovery-Verified: true` header from the Internet must not be accepted as evidence. The gateway must strip client-supplied values, and the backend must accept context only over authenticated channels or mechanisms.
 
-Không chỉ bảo vệ controller web rồi để mobile API, GraphQL mutation, endpoint cũ hoặc background job gọi cùng nghiệp vụ mà thiếu kiểm tra. Hành động nhạy cảm phải đi qua cùng chính sách nghiệp vụ phù hợp.
+Do not protect only the web controller while leaving mobile APIs, GraphQL mutations, legacy endpoints, or background jobs invoking the same business logic without checks. Sensitive actions must pass through the same applicable business policy.
 
-Rate limit, CAPTCHA, CORS và CSRF giải quyết các vấn đề khác nhau. Chúng không thay ràng buộc quyền trên tài khoản và mục đích. Với phiên recovery dùng cookie tự gửi, cần phòng vệ CSRF phù hợp; với bearer token do client gắn, vẫn cần bảo vệ token và áp dụng đầy đủ authorization.
+Rate limits, CAPTCHA, CORS, and CSRF solve different problems. They do not replace authorization bindings on the account and purpose. For recovery sessions using browser-sent cookies, appropriate CSRF protection is required; for client-attached bearer tokens, token protection and full authorization still apply.
 
-## 10. Trả kết quả và ghi dấu vết có kiểm soát
+## 10. Returning results and recording audit trails safely
 
-Ở bước công khai, hạn chế khác biệt làm lộ sự tồn tại của tài khoản. Sau khi đã có quyền xem một attempt, API chỉ nên trả dữ liệu cần thiết cho bước hiện tại.
+At the public step, minimize differences that expose account existence. Once authorized to view an attempt, the API should return only the data needed for the current step.
 
-Không dùng response để cung cấp cho người chưa có quyền một danh sách chi tiết về email, số điện thoại, passkey hoặc lý do tài khoản bị đánh dấu rủi ro. Các mã lỗi nội bộ phục vụ vận hành không nhất thiết được trả nguyên văn cho client.
+Do not use responses to supply unauthorized callers with detailed lists of emails, phone numbers, passkeys, or reasons why an account was flagged for risk. Internal error codes meant for operations need not be returned verbatim to the client.
 
-Đồng thời, hệ thống cần hiểu vì sao một quyết định bị từ chối. Audit có thể ghi:
+At the same time, the system needs to understand why a decision was denied. Audits can record:
 
 ```json
 {
@@ -290,22 +290,22 @@ Không dùng response để cung cấp cho người chưa có quyền một danh
 }
 ```
 
-Ví dụ trên không chứa credential có giá trị. Trong triển khai thật, định danh và dữ liệu audit cũng phải được giới hạn truy cập, giữ đúng phạm vi tenant và theo chính sách lưu trữ.
+The example above contains no valuable credentials. In real deployments, identifiers and audit data must also be access-restricted, kept within tenant scope, and governed by retention policies.
 
-Không ghi mật khẩu mới, OTP, token hoặc cookie recovery vào log. Việc có audit đầy đủ không cho phép thu thập toàn bộ request body nhạy cảm.
+Do not log new passwords, OTPs, tokens, or recovery cookies. Maintaining comprehensive audits does not justify capturing entire sensitive request bodies.
 
-Khi recovery hoàn tất, đóng quyền recovery và thực hiện chính sách phiên đăng nhập, thông báo, hoặc xác minh tiếp theo tương ứng. Không tự nâng một grant hẹp thành phiên đăng nhập đầy đủ chỉ để tiện điều hướng.
+When recovery completes, close the recovery authorization and apply the corresponding login session, notification, or follow-up verification policies. Do not automatically upgrade a narrow grant into a full login session merely for navigation convenience.
 
-## 11. Các nhầm lẫn cần tránh
+## 11. Misconceptions to avoid
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Correct understanding |
 | --- | --- |
-| API recovery nhận người chưa đăng nhập nên mọi endpoint đều công khai | Chỉ một số thao tác được công khai có chủ đích; thay đổi credential cần quyền tương ứng |
-| UUID khó đoán là đủ bảo vệ attempt | Vẫn cần kiểm tra quan hệ với credential, tài khoản và tenant |
-| Token có chữ ký hợp lệ thì được làm mọi bước | Phải đúng audience, purpose, trạng thái và hành động |
-| Giao diện đã xác minh nên API hoàn tất không cần đọc lại trạng thái | Client có thể gọi trực tiếp, bỏ bước hoặc gửi lại request |
-| Có quyền đổi mật khẩu thì có quyền gỡ MFA | Mỗi hành động có yêu cầu và grant riêng |
-| Header nội bộ trông đáng tin là đủ | Nguồn của ngữ cảnh phải được xác thực và chống giả mạo |
-| Một lần authorize ở đầu request giải quyết dùng token một lần | Cần bảo đảm nguyên tử tại thời điểm thay đổi và tiêu thụ quyền |
+| Recovery APIs accept unauthenticated callers so every endpoint is public | Only specific operations are intentionally public; changing credentials requires corresponding authorization |
+| An unpredictable UUID is enough to protect an attempt | Relationship checks with the credential, account, and tenant are still required |
+| A token with a valid signature can perform every step | Audience, purpose, state, and action must match |
+| The UI already verified it, so the completion API does not need to re-read state | Clients can call directly, skip steps, or replay requests |
+| Permission to change the password grants permission to remove MFA | Each action has its own requirements and grant |
+| An internal header that looks trustworthy is enough | The source of the context must be authenticated and protected against spoofing |
+| One authorize check at the start of a request enforces single-use tokens | Atomicity is required at the moment of change and grant consumption |
 
-Một quyết định authorization tốt có thể giải thích được: credential nào cho phép hành động gì, trên tài khoản và tenant nào, bằng chứng nào hỗ trợ, trạng thái nào cho phép tiếp tục và quyền đó kết thúc khi nào. API recovery cần thực thi những ràng buộc này ở server trong suốt luồng khôi phục.
+A sound authorization decision is explainable: which credential permits which action, on which account and tenant, supported by which evidence, in which state it may continue, and when that authority ends. Recovery APIs must enforce these bindings on the server throughout the recovery flow.

@@ -1,30 +1,30 @@
-# Action attribute: thuộc tính của hành động trong ABAC
+# Action attribute: attributes of actions in ABAC
 
-Lan là chuyên viên phân tích trong tenant A. Lan được xem báo cáo doanh thu R-17 trên giao diện. Sau khi đọc, Lan gọi API để **xuất toàn bộ báo cáo ra CSV**. Nếu server chỉ kiểm tra rằng Lan “có quyền truy cập báo cáo”, thao tác xuất có thể được cho phép dù chính sách yêu cầu xác thực bổ sung và mục đích xuất dữ liệu đã được phê duyệt.
+Lan is an analyst in tenant A. Lan is allowed to view revenue report R-17 in the UI. After reading it, Lan calls an API to **export the entire report to CSV**. If the server only checks that Lan “has access to the report,” the export operation might be allowed even though policy requires additional authentication and an approved export purpose.
 
-Vấn đề nằm ở **action**: `report.read` và `report.export` là **hai hành động khác nhau**, có mức tác động và điều kiện kiểm soát khác nhau. Trong mô hình **Attribute-Based Access Control (ABAC)**, chính sách có thể xét **thuộc tính của hành động** (*action attributes*) bên cạnh thuộc tính chủ thể, tài nguyên và ngữ cảnh.
+The issue lies in the **action**: `report.read` and `report.export` are **two distinct actions** with different impact levels and control requirements. In the **Attribute-Based Access Control (ABAC)** model, policies can evaluate **action attributes** alongside subject, resource, and context attributes.
 
-Bài học trả lời bốn câu hỏi:
+This lesson answers four questions:
 
-1. **Action attribute là gì?** Khác tên action, HTTP method và các thuộc tính của resource như thế nào?
-2. **Action ảnh hưởng quyết định Permit/Deny ra sao?** Ví dụ khi đọc, sửa, duyệt, chia sẻ và xuất dữ liệu.
-3. **Ai xác định action và thuộc tính của nó?** Làm thế nào tránh để client giả mạo action ít nhạy cảm?
-4. **Thực thi ở server và kiểm thử thế nào?** Để mọi endpoint, job và truy vấn tuân thủ chính sách.
+1. **What is an action attribute?** How does it differ from an action name, HTTP method, and resource attributes?
+2. **How does the action affect Permit/Deny decisions?** For example, when reading, updating, approving, sharing, and exporting data.
+3. **Who determines the action and its attributes?** How do we prevent clients from spoofing a less sensitive action?
+4. **How are they enforced on the server and tested?** So that every endpoint, job, and query complies with policy.
 
-## 1. Action attribute trong mô hình ABAC
+## 1. Action attributes in the ABAC model
 
-Một yêu cầu phân quyền có thể biểu diễn bằng bốn nhóm dữ liệu:
+An authorization request can be represented by four groups of data:
 
 ```text
 authorize(
-  subject,  // Ai đang thực hiện?
-  action,   // Hành động nào đang được yêu cầu?
-  resource, // Trên tài nguyên cụ thể nào?
-  context   // Trong điều kiện nào?
+  subject,  // Who is performing the action?
+  action,   // Which action is being requested?
+  resource, // On which specific resource?
+  context   // Under what conditions?
 ) -> ALLOW | DENY
 ```
 
-Trong đó, **action** không nhất thiết chỉ là một chuỗi `"read"` hay `"update"`. Tổ chức có thể định nghĩa action thành một đối tượng có các thuộc tính được kiểm soát:
+In this model, **action** does not have to be just a string like `"read"` or `"update"`. An organization can model an action as an object with controlled attributes:
 
 ```json
 {
@@ -37,95 +37,95 @@ Trong đó, **action** không nhất thiết chỉ là một chuỗi `"read"` ha
 }
 ```
 
-Đây là **cấu trúc ví dụ do ứng dụng định nghĩa**, không phải một schema ABAC chuẩn dùng chung cho mọi sản phẩm. Nó diễn tả ý nghĩa nghiệp vụ của hành động để policy có thể áp dụng những điều kiện thích hợp.
+This is an **application-defined example structure**, not a universal ABAC schema shared across all products. It expresses the business semantics of the action so that policies can apply appropriate conditions.
 
-| Thành phần | Thuộc tính ví dụ | Câu hỏi chính |
+| Component | Example attributes | Key question |
 | --- | --- | --- |
-| **Subject** | `id`, `role`, `tenantId`, `teamIds`, trạng thái tài khoản | Người nào, có thẩm quyền và phạm vi gì? |
-| **Action** | `id`, `category`, `effect`, `riskTier`, yêu cầu kiểm soát bổ sung | Họ đang muốn thực hiện **thao tác gì**? |
-| **Resource** | `id`, `tenantId`, `ownerId`, `classification`, `state` | Hành động lên **đối tượng nào**? |
-| **Context** | Thời gian server, bằng chứng MFA, purpose đã duyệt, kênh thực thi | Các điều kiện đang áp dụng có hợp lệ? |
+| **Subject** | `id`, `role`, `tenantId`, `teamIds`, account status | Who is it, with what authority and scope? |
+| **Action** | `id`, `category`, `effect`, `riskTier`, additional control requirements | **What operation** are they trying to perform? |
+| **Resource** | `id`, `tenantId`, `ownerId`, `classification`, `state` | Acting on **which object**? |
+| **Context** | Server time, MFA evidence, approved purpose, execution channel | Are the applicable conditions valid? |
 
-**Điểm phân biệt:** `resource.classification = "restricted"` là **thuộc tính tài nguyên**, không phải action. `action.riskTier = "high"` là **thuộc tính hành động**. `context.mfaVerifiedAtMs` là **bằng chứng ngữ cảnh**; `action.requiresRecentMfa` là chính sách cho biết loại hành động đó cần bằng chứng này.
+**Key distinction:** `resource.classification = "restricted"` is a **resource attribute**, not an action. `action.riskTier = "high"` is an **action attribute**. `context.mfaVerifiedAtMs` is **context evidence**; `action.requiresRecentMfa` is the policy attribute indicating that this type of action requires that evidence.
 
-ABAC cho phép kết hợp tất cả các nhóm thuộc tính trong một quyết định. Không cần tạo một role riêng cho mọi biến thể như `analyst_export_confidential_with_mfa`.
+ABAC lets you combine all attribute groups in a single decision. There is no need to create a separate role for every variant such as `analyst_export_confidential_with_mfa`.
 
-### Tên action và thuộc tính action
+### Action names and action attributes
 
-Có hai cách diễn đạt thường gặp:
+There are two common ways to express actions:
 
-- **Action identifier:** `document.read`, `document.update`, `invoice.approve`. Tên duy nhất giúp gắn permission với thao tác nghiệp vụ.
-- **Action metadata/attributes:** `category=data_transfer`, `mutatesResource=false`, `requiresRecentMfa=true`. Metadata giúp policy nhận diện các nhóm hành động hoặc những nghĩa vụ phải áp dụng.
+- **Action identifier:** `document.read`, `document.update`, `invoice.approve`. A unique name binds permissions to business operations.
+- **Action metadata/attributes:** `category=data_transfer`, `mutatesResource=false`, `requiresRecentMfa=true`. Metadata helps policies recognize action groups or required obligations.
 
-Tên action thường đã đủ cho chính sách nhỏ. Metadata hữu ích khi nhiều action có **điểm chung rõ ràng**, chẳng hạn export báo cáo, xuất danh sách khách hàng và tải tập dữ liệu đều là hoạt động đưa dữ liệu ra ngoài.
+Action names alone are often sufficient for small policies. Metadata becomes useful when multiple actions share **clear commonalities**—for example, exporting reports, exporting customer lists, and downloading datasets are all operations that move data outside the system.
 
-Tuy nhiên, metadata là **một phần chính sách có thẩm quyền**, không phải thuộc tính người gọi muốn chọn tùy ý.
+However, metadata is an **authoritative part of the policy**, not an attribute callers can choose at will.
 
-## 2. Phân loại action theo hậu quả nghiệp vụ
+## 2. Classifying actions by business consequence
 
-Cùng một resource có thể hỗ trợ nhiều action. Mỗi action cần chính sách và tên rõ ràng.
+A single resource can support multiple actions. Each action needs a clear name and policy.
 
-| Action | Ý nghĩa | Hậu quả đặc trưng | Kiểm soát có thể cần |
+| Action | Meaning | Typical consequence | Controls that may be needed |
 | --- | --- | --- | --- |
-| `report.read` | Xem báo cáo trong phạm vi được cấp | Tiết lộ dữ liệu trên một màn hình | Tenant, đối tượng, phân loại, kiểm soát trường |
-| `report.list` | Liệt kê báo cáo | Có thể lộ số lượng/tên/metadata | Lọc tập dữ liệu theo quyền trước khi phân trang |
-| `report.update` | Thay đổi nội dung báo cáo | Sửa trạng thái dữ liệu | Role update, state, field allowlist, version |
-| `report.approve` | Xác nhận báo cáo theo quy trình | Chuyển trạng thái, tạo trách nhiệm | Thẩm quyền duyệt, không tự duyệt, phiên bản |
-| `report.export` | Xuất báo cáo thành tệp | Tạo bản sao dữ liệu dễ phát tán | Quyền export riêng, purpose, MFA, audit |
-| `report.bulk_export` | Xuất nhiều báo cáo | Tiết lộ lượng dữ liệu lớn | Quyền action bulk, từng resource, hạn mức |
-| `report.share` | Cấp quyền cho người nhận khác | Mở rộng tập người truy cập | Quyền share, người nhận, phạm vi và hạn dùng |
-| `report.delete` | Xóa báo cáo | Có thể gây mất dữ liệu | Quyền delete, trạng thái và bảo vệ khôi phục |
-| `member.role.assign` | Cấp role cho người khác | Mở rộng quyền cho chủ thể khác | Thẩm quyền gán role, tenant, SoD, audit |
+| `report.read` | View a report within granted scope | Discloses data on a screen | Tenant, object, classification, field controls |
+| `report.list` | List reports | May expose counts/names/metadata | Filter dataset by permissions before pagination |
+| `report.update` | Modify report content | Mutates data state | Update role, state, field allowlist, version |
+| `report.approve` | Confirm report per workflow | Transitions state, establishes accountability | Approval authority, no self-approval, version |
+| `report.export` | Export report to a file | Creates a portable copy of data | Dedicated export permission, purpose, MFA, audit |
+| `report.bulk_export` | Export multiple reports | Discloses large data volume | Bulk action permission, per-resource check, quota |
+| `report.share` | Grant access to other recipients | Expands set of accessing principals | Share permission, recipient, scope, and expiration |
+| `report.delete` | Delete a report | May cause data loss | Delete permission, state, and recovery safeguards |
+| `member.role.assign` | Grant a role to someone else | Expands privileges for another subject | Role-assignment authority, tenant, SoD, audit |
 
-Một số tên chứa động từ giống HTTP method nhưng **ý nghĩa do nghiệp vụ xác định**. `approve` có thể là cập nhật trạng thái về mặt database, nhưng **không** nên tự xem là một trường hợp của `update`.
+Some names contain verbs resembling HTTP methods, but **their meaning is defined by business logic**. `approve` may look like a state update at the database level, yet it must **not** be treated automatically as a subcase of `update`.
 
-### Action read không đồng nghĩa action export
+### Read action does not imply export action
 
-Người dùng được đọc tài liệu có thể cần xem một số trường đã được masking hoặc bị giới hạn thời gian. Export thường làm phát sinh **bản sao có thể lưu, gửi và chia sẻ ngoài hệ thống**. Chính sách có thể yêu cầu:
+A user allowed to read a document may only view certain masked fields or within a time-limited session. Exporting typically produces **a copy that can be saved, sent, and shared outside the system**. Policy may require:
 
-- Một permission riêng: `report.export`.
-- MFA vừa xác minh theo tiêu chí của tổ chức.
-- Mục đích nghiệp vụ được duyệt.
-- Hạn mức, phân loại nhạy cảm, đối tượng và trường dữ liệu phù hợp.
-- Audit và đánh dấu dữ liệu khi phát hành file, nếu là nghĩa vụ bắt buộc.
+- A separate permission: `report.export`.
+- Recent MFA verified according to organizational criteria.
+- An approved business purpose.
+- Appropriate quotas, sensitivity classification, object scope, and field scope.
+- Auditing and data marking/watermarking when releasing the file, if mandated as an obligation.
 
-**Được đọc không tự có quyền xuất.** Nếu action export bị thiếu mapping trong policy, hệ thống cần **deny by default**, không tự fallback sang quyền read.
+**Permission to read does not automatically grant permission to export.** If the export action is missing from the policy mapping, the system must **deny by default**, never fall back to read permission.
 
-### Action approve không đồng nghĩa action update
+### Approve action does not imply update action
 
-Một nhân viên được chỉnh sửa bản nháp `invoice.update` có thể bị cấm phê duyệt `invoice.approve` chính hóa đơn của mình. Dù hai action đều có thể ghi database, chúng có **ý nghĩa và kiểm soát khác nhau**:
+An employee allowed to edit a draft via `invoice.update` may be prohibited from approving `invoice.approve` on their own invoice. Although both actions may write to the database, they carry **different semantics and controls**:
 
 ```text
 invoice.update:
-  actor được sửa các trường đã cho phép
+  actor is allowed to edit permitted fields
   AND invoice.state == draft
 
 invoice.approve:
-  actor có thẩm quyền duyệt ở giai đoạn hiện tại
+  actor has approval authority at the current stage
   AND actor != invoice.submittedBy
   AND invoice.state == submitted
-  AND invoice.version khớp bản đã xét
+  AND invoice.version matches the reviewed version
 ```
 
-Nếu API cho user cập nhật `state = approved` bằng quyền `invoice.update`, hệ thống đã **bỏ qua action thật**. Vì vậy còn phải có allowlist các trường mà từng action được phép sửa.
+If an API allows a user to update `state = approved` using `invoice.update` permission, the system has **bypassed the real action**. Therefore, there must also be an allowlist of fields each action is allowed to modify.
 
-## 3. Thuộc tính bất biến của loại action và tham số của một lần gọi
+## 3. Immutable attributes of an action type vs. per-call parameters
 
-Điều quan trọng là không trộn lẫn **định nghĩa hành động** với **dữ liệu người gọi gửi trong từng request**.
+It is essential not to mix **the definition of an action** with **caller-supplied data in an individual request**.
 
-| Loại dữ liệu | Ví dụ | Nguồn đáng tin |
+| Data type | Example | Trusted source |
 | --- | --- | --- |
-| **Action ID** | `report.export` | Mapping route/mutation/job đã đăng ký tại server |
-| **Action metadata** | `riskTier=high`, `requiresRecentMfa=true` | Registry hoặc policy có quản lý phiên bản |
-| **Resource ID** | `R-17` | Client có thể chọn ID; server phải nạp resource và xác minh quyền |
-| **Requested fields** | `["id", "salary"]` | Có thể là input client, nhưng phải kiểm tra theo action và quyền field |
-| **Batch size** | 200 báo cáo | Tính từ tập request đã validate; không tin `isSmallBatch=true` |
-| **Target recipient** | `user-binh` hoặc email ngoài tổ chức | Input được xác thực, kiểm tra chính sách share và tenant |
-| **Purpose** | “Kiểm toán quý IV” | Mục đích tự khai chưa đủ; cần approval/bằng chứng nếu policy yêu cầu |
-| **MFA evidence** | Thời điểm xác thực bổ sung | Từ session/token đã được xác minh phía server |
-| **Resource state** | `submitted` hoặc `approved` | Database/nguồn dữ liệu nghiệp vụ đáng tin |
+| **Action ID** | `report.export` | Route/mutation/job mapping registered on the server |
+| **Action metadata** | `riskTier=high`, `requiresRecentMfa=true` | Version-controlled registry or policy |
+| **Resource ID** | `R-17` | Client may select the ID; server must load the resource and verify permission |
+| **Requested fields** | `["id", "salary"]` | May come from client input, but must be checked against action and field permissions |
+| **Batch size** | 200 reports | Computed from validated request items; do not trust `isSmallBatch=true` |
+| **Target recipient** | `user-binh` or external email | Validated input checked against share and tenant policies |
+| **Purpose** | “Q4 Audit” | Self-declared purpose is insufficient; requires approval/evidence if policy demands it |
+| **MFA evidence** | Timestamp of step-up authentication | From server-verified session/token |
+| **Resource state** | `submitted` or `approved` | Trusted database/business data source |
 
-Ví dụ client gửi:
+Example client payload:
 
 ```json
 {
@@ -137,15 +137,15 @@ Ví dụ client gửi:
 }
 ```
 
-Nếu handler thực tế tạo CSV, action cần kiểm tra là **`report.export`**, bất kể body nói `"report.read"`. Tương tự, `riskTier`, `mfaPassed` và `approvedPurpose` do người dùng tự khai không phải bằng chứng có quyền.
+If the handler actually generates a CSV, the action to evaluate is **`report.export`**, regardless of the body claiming `"report.read"`. Likewise, self-declared `riskTier`, `mfaPassed`, and `approvedPurpose` are not authorization evidence.
 
-**Phân biệt:** một action type có thể được gắn `supportsBulk=true` trong registry; **số lượng bản ghi đang xuất** là thuộc tính của request/context, phải được tính hoặc xác minh sau validation. Hai nguồn dữ liệu này cùng ảnh hưởng đến chính sách, nhưng không nên nhập nhằng.
+**Distinction:** an action type may be tagged `supportsBulk=true` in the registry; **the number of records being exported** is a request/context attribute that must be computed or verified after validation. Both data sources affect policy, but they should not be conflated.
 
-## 4. Thiết kế action taxonomy rõ ràng
+## 4. Designing a clear action taxonomy
 
-Một danh mục action nhất quán giúp RBAC, ABAC, audit và API nói cùng một ngôn ngữ.
+A consistent action catalog enables RBAC, ABAC, auditing, and APIs to speak the same language.
 
-Ví dụ quy ước `resource.operation`:
+Example `resource.operation` convention:
 
 ```text
 report.read
@@ -161,61 +161,61 @@ permission.revoke
 policy.update
 ```
 
-Nên đặt tên theo **hậu quả nghiệp vụ**, không chỉ dựa trên đường URL:
+Actions should be named after **business consequences**, not solely URL paths:
 
 - `GET /reports/R-17` → `report.read`.
 - `POST /reports/R-17/approve` → `report.approve`.
 - `POST /reports/R-17/export` → `report.export`.
 - `POST /reports/export-batch` → `report.bulk_export`.
 - GraphQL `approveReport(id: ...)` → `report.approve`.
-- Worker tạo tệp cho user → `report.export` hoặc một action hậu trường cụ thể, theo hợp đồng phân quyền.
+- Background worker generating a file for a user → `report.export` or a specific background action, per the authorization contract.
 
-Một hệ thống có thể định nghĩa `report.download_original` riêng nếu tải dữ liệu gốc khác đáng kể việc xuất bản đã lọc. Điều quan trọng là **không gom những action cần chính sách khác nhau vào một nhãn chung** như `manage`.
+A system may define a separate `report.download_original` if downloading raw data differs significantly from exporting a filtered view. What matters is **not lumping actions that require different policies under a single generic label** like `manage`.
 
-### Không lạm dụng các nhóm metadata quá rộng
+### Avoid overusing overly broad metadata groupings
 
-Ví dụ `riskTier=high` có thể được dùng để yêu cầu MFA, nhưng không thay thế permission riêng. Nếu chỉ cần `role=manager AND riskTier=high`, một manager có thể vô tình được phép **mọi** action mức high, gồm cả thay quyền hoặc xóa dữ liệu.
+For example, `riskTier=high` can be used to require MFA, but it does not replace a specific permission. If a policy only checks `role=manager AND riskTier=high`, a manager might unintentionally be granted **every** high-risk action, including modifying permissions or deleting data.
 
-Một chính sách chặt thường kiểm tra:
+A tight policy typically checks:
 
 ```text
-RBAC:       subject.role được quyền action.id
-Object:     subject có quyền action.id trên resource cụ thể
-ABAC:       tenant, classification, state, context hợp lệ
-Metadata:   nếu action.requiresRecentMfa thì kiểm tra MFA
-            nếu action.requiresApprovedPurpose thì kiểm tra purpose
-Obligation: thực hiện audit/masking/watermark khi policy yêu cầu
+RBAC:       subject.role is authorized for action.id
+Object:     subject has action.id permission on the specific resource
+ABAC:       tenant, classification, state, and context are valid
+Metadata:   if action.requiresRecentMfa then check MFA
+            if action.requiresApprovedPurpose then check purpose
+Obligation: execute audit/masking/watermarking when policy requires it
 ```
 
-Metadata nhóm nên **thêm ràng buộc**, không tự thay thế kiểm tra action ID và quyền theo tài nguyên.
+Group metadata should **add constraints**, never replace action ID checks and resource-level permissions.
 
-## 5. Ví dụ chính sách: cùng subject và resource, khác action
+## 5. Policy example: same subject and resource, different action
 
-Giả định ứng dụng báo cáo nhiều tenant:
+Assume a multi-tenant reporting application:
 
-- Lan là `analyst` tenant A, thuộc nhóm Finance và được phép xử lý báo cáo mức `confidential`.
-- R-17 thuộc tenant A, nhóm Finance, mức `confidential`, trạng thái `submitted`, do Bình tạo.
-- Theo RBAC, `analyst` có `report.read` và `report.export`; không có `report.approve` hoặc `report.share`.
-- `report.export` đòi hỏi purpose đã duyệt, MFA gần đây và nghĩa vụ audit.
-- `report.approve` dành cho người có thẩm quyền `approver`, không được tự duyệt, chỉ khi trạng thái phù hợp.
-- `report.share` cần role riêng và không được chia sẻ với người ngoài tenant trong luồng thông thường.
+- Lan is an `analyst` in tenant A, belongs to the Finance team, and is cleared to handle `confidential` reports.
+- R-17 belongs to tenant A, Finance team, `confidential` classification, `submitted` state, created by Bình.
+- Per RBAC, `analyst` has `report.read` and `report.export`; it does not have `report.approve` or `report.share`.
+- `report.export` requires an approved purpose, recent MFA, and an audit obligation.
+- `report.approve` is for users with `approver` authority, no self-approval, and only in the appropriate state.
+- `report.share` requires a separate role and cannot share with users outside the tenant in the standard flow.
 
-| Subject, resource | Action | Điều kiện đáng chú ý | Kết quả |
+| Subject, resource | Action | Notable conditions | Result |
 | --- | --- | --- | --- |
-| Lan, R-17 | `report.read` | Đúng tenant/team/clearance | **ALLOW** nếu mọi điều kiện khác đúng |
-| Lan, R-17 | `report.export` | Chưa có approved purpose | **DENY** |
-| Lan, R-17 | `report.export` | Purpose đã duyệt, MFA mới | **ALLOW** nếu nghĩa vụ audit được thực hiện |
-| Lan, R-17 | `report.approve` | Role analyst không có approve | **DENY** |
-| Lan, R-17 | `report.share` | Role analyst không có share | **DENY** |
-| Manager của tenant B, R-17 | `report.read` | Resource thuộc tenant A | **DENY** dù có role manager ở B |
-| Approver A duyệt báo cáo do chính mình gửi | `report.approve` | Vi phạm maker–checker | **DENY** |
-| Auditor A xuất 1000 bản ghi theo một Permit cho R-17 | `report.bulk_export` | Một Permit theo single resource không bao phủ toàn bộ lô | **Không được tự động cho phép** |
+| Lan, R-17 | `report.read` | Correct tenant/team/clearance | **ALLOW** if all other conditions hold |
+| Lan, R-17 | `report.export` | No approved purpose yet | **DENY** |
+| Lan, R-17 | `report.export` | Approved purpose, fresh MFA | **ALLOW** if audit obligation is fulfilled |
+| Lan, R-17 | `report.approve` | Analyst role lacks approve | **DENY** |
+| Lan, R-17 | `report.share` | Analyst role lacks share | **DENY** |
+| Manager of tenant B, R-17 | `report.read` | Resource belongs to tenant A | **DENY** despite manager role in B |
+| Approver A approves self-submitted report | `report.approve` | Violates maker–checker | **DENY** |
+| Auditor A exports 1000 records using a Permit for R-17 | `report.bulk_export` | Single-resource Permit does not cover entire batch | **Must not automatically allow** |
 
-Thay đổi **duy nhất action** có thể đổi quyết định từ Allow sang Deny, dù subject, resource và tenant không đổi. Đây là lý do tên action phải phản ánh chính xác hành vi sẽ diễn ra.
+Changing **only the action** can flip the decision from Allow to Deny, even when subject, resource, and tenant remain unchanged. This is why the action name must accurately reflect the behavior that will occur.
 
-### Bài toán action và trạng thái resource
+### Actions and resource state
 
-Một số action gắn với máy trạng thái:
+Some actions are bound to a state machine:
 
 ```mermaid
 stateDiagram-v2
@@ -227,59 +227,59 @@ stateDiagram-v2
     approved --> archived: report.archive
 ```
 
-Cùng `report.approve` có thể được phép trên resource `submitted` nhưng bị từ chối ở `draft` hay `approved`. Chính sách cần xét **thuộc tính resource.state**, không được coi action hợp lệ là đủ.
+The same `report.approve` may be allowed on a `submitted` resource but denied in `draft` or `approved`. Policies must evaluate the **`resource.state` attribute**, never treating a valid action alone as sufficient.
 
-## 6. PDP/PEP: action phải xuất phát từ hành vi thực tại server
+## 6. PDP/PEP: action must originate from actual server behavior
 
-**Policy Decision Point (PDP)** đánh giá yêu cầu và trả kết quả. **Policy Enforcement Point (PEP)** là lớp tại server bắt buộc phải thực hiện quyết định trước khi hành động được bảo vệ.
+The **Policy Decision Point (PDP)** evaluates the request and returns a decision. The **Policy Enforcement Point (PEP)** is the server-side layer that must enforce the decision before the protected action executes.
 
 ```mermaid
 flowchart TD
-    A["Request: POST /reports/R-17/export"] --> B["Route xác định action.id = report.export"]
-    B --> C["Xác thực người gọi"]
-    C --> D["Nạp membership, report, grant và context đáng tin"]
-    D --> E["PDP xét role + action attrs + tenant + object + ABAC"]
-    E --> F{"Hiệu lực cuối?"}
-    F -- "DENY/không đánh giá được" --> X["Không phát file / không thực thi"]
-    F -- "PERMIT" --> G["Kiểm tra obligations, thời hạn, trạng thái"]
-    G --> H{"Đủ điều kiện thực thi?"}
-    H -- "Không" --> X
-    H -- "Có" --> I["Tạo file riêng tư, ghi audit bắt buộc"]
-    I --> J["Chỉ sau đó cấp bản xuất hợp lệ"]
+    A["Request: POST /reports/R-17/export"] --> B["Route identifies action.id = report.export"]
+    B --> C["Authenticate caller"]
+    C --> D["Load membership, report, grants, and trusted context"]
+    D --> E["PDP evaluates role + action attrs + tenant + object + ABAC"]
+    E --> F{"Final effect?"}
+    F -- "DENY / unable to evaluate" --> X["Do not release file / do not execute"]
+    F -- "PERMIT" --> G["Verify obligations, expiration, state"]
+    G --> H{"Execution conditions met?"}
+    H -- "No" --> X
+    H -- "Yes" --> I["Generate private file, write mandatory audit"]
+    I --> J["Only then release valid export"]
 ```
 
-Một điều kiện tiên quyết là **PEP biết chính xác action nào đang chạy**:
+A prerequisite is that **the PEP knows exactly which action is running**:
 
-- Router `POST /reports/:id/export` gắn tường minh `report.export`.
-- GraphQL mutation có mapping tương đương.
-- Worker nhận job `exportReport` phải kiểm tra quyền export của chủ thể hoặc grant ủy quyền hợp lệ.
-- `GET /reports` phải kiểm tra action `report.list` **và** áp dụng ràng buộc mỗi bản ghi được xuất hiện trong kết quả.
-- Tải tệp đính kèm hoặc URL ký sẵn phải có kiểm soát cấp phát/tải phù hợp, không dựa vào URL khó đoán.
+- Router `POST /reports/:id/export` explicitly binds `report.export`.
+- GraphQL mutations have equivalent mappings.
+- Workers processing an `exportReport` job must verify the subject's export permission or a valid delegation grant.
+- `GET /reports` must check `report.list` **and** enforce per-record constraints for every item returned in results.
+- Attachment downloads or pre-signed URLs must have appropriate issuance/download controls rather than relying on hard-to-guess URLs.
 
-Nếu có code mới gọi `exportReport()` từ đường phụ mà không qua PEP, policy hoàn chỉnh đến đâu cũng không có tác dụng. Cần thiết kế điểm thực thi bắt buộc và kiểm thử đường bypass.
+If new code calls `exportReport()` from a side path without going through the PEP, even a complete policy has no effect. Mandatory enforcement points and bypass-path tests must be designed in.
 
-### HTTP method chỉ là tín hiệu định tuyến
+### HTTP method is only a routing signal
 
-`GET` thường dùng để đọc, `PATCH` để cập nhật, `POST` cho thao tác nghiệp vụ; tuy nhiên:
+`GET` is typically used for reading, `PATCH` for updating, and `POST` for business operations; however:
 
-- `POST /invoices/:id/approve` thực thi **`invoice.approve`**.
-- `POST /reports/:id/export` có thể chỉ tạo một job, nhưng job đó sẽ tạo bản sao dữ liệu; quyền cần xét là **export**, không phải “POST”.
-- `GET /files/:id/download` có thể làm lộ dữ liệu gốc mà người gọi không có quyền xem trên API thông thường.
-- GraphQL có thể truyền nhiều operation qua một URL HTTP duy nhất.
+- `POST /invoices/:id/approve` executes **`invoice.approve`**.
+- `POST /reports/:id/export` might only enqueue a job, yet that job creates a copy of data; the permission to evaluate is **export**, not “POST”.
+- `GET /files/:id/download` could expose raw data that the caller is not allowed to see on regular APIs.
+- GraphQL can transport multiple operations over a single HTTP URL.
 
-**Không dùng `req.method === "GET"` làm lý do mặc định cấp quyền đọc trên mọi resource.**
+**Never use `req.method === "GET"` as a default justification to grant read access across all resources.**
 
-## 7. Ví dụ TypeScript: metadata hành động và quyết định ABAC
+## 7. TypeScript example: action metadata and ABAC decision
 
-Dưới đây là ví dụ cho từng báo cáo cụ thể. Policy kết hợp:
+Below is an example for a specific report. The policy combines:
 
-- RBAC xác định role nào có quyền action.
-- Tenant isolation và phạm vi đối tượng giới hạn report có thể truy cập.
-- Clearance và trạng thái bảo vệ resource.
-- Action metadata chỉ định các kiểm soát bổ sung như MFA và purpose.
-- Từ chối mặc định khi không xác nhận được action/thuộc tính.
+- RBAC to determine which roles are permitted an action.
+- Tenant isolation and object scope to restrict accessible reports.
+- Clearance and state to protect the resource.
+- Action metadata to specify additional controls like MFA and purpose.
+- Deny-by-default when the action or attributes cannot be verified.
 
-### Định nghĩa action registry đáng tin cậy
+### Defining a trusted action registry
 
 ```ts
 type ActionId =
@@ -338,9 +338,9 @@ const ROLE_ACTIONS: Record<Role, ReadonlySet<ActionId>> = {
 };
 ```
 
-Tập `ACTIONS` là **cấu hình tin cậy trên server**, có thể lưu ở policy service hoặc phiên bản cấu hình được kiểm soát. Người dùng không được tự sửa `riskTier` hoặc `requiresRecentMfa`. Trong hệ thống thật, việc cập nhật registry và ma trận quyền cũng phải trải qua quản trị policy, kiểm thử và audit.
+The `ACTIONS` set is **server-trusted configuration**, which may live in a policy service or controlled configuration version. Users must never modify `riskTier` or `requiresRecentMfa`. In a real system, updates to the registry and permission matrix must also go through policy governance, testing, and auditing.
 
-### Thuộc tính subject, resource và context
+### Subject, resource, and context attributes
 
 ```ts
 type Subject = {
@@ -365,9 +365,9 @@ type Context = {
   nowMs: number;
   recentMfaAtMs: number | null;
   approvedExportPurpose: boolean;
-  // Quyền này đã được server tính cho đúng subject/report/tenant.
+  // These permissions are server-computed for the specific subject/report/tenant.
   verifiedObjectActions: ReadonlySet<ActionId>;
-  // Người nhận đã được xác minh cho action share.
+  // Verified recipient for the share action.
   shareRecipientTenantId: string | null;
 };
 
@@ -381,11 +381,11 @@ const LEVEL: Record<Sensitivity, number> = {
   restricted: 2,
 };
 
-const MAX_MFA_AGE_MS = 5 * 60 * 1000; // Ngưỡng minh họa.
+const MAX_MFA_AGE_MS = 5 * 60 * 1000; // Illustrative threshold.
 const deny = (reason: string): Decision => ({ effect: "DENY", reason });
 ```
 
-### Hàm quyết định: action là đối tượng chính sách, không phải body client
+### Decision function: action is a policy object, not client body input
 
 ```ts
 function authorizeReport(
@@ -398,7 +398,7 @@ function authorizeReport(
     return deny("SUBJECT_OR_RESOURCE_UNAVAILABLE");
   }
 
-  // Kiểm tra runtime, không tin client gửi một action hợp lệ.
+  // Runtime check; do not trust the client to send a valid action.
   if (!Object.prototype.hasOwnProperty.call(ACTIONS, actionId)) {
     return deny("UNKNOWN_ACTION");
   }
@@ -411,7 +411,7 @@ function authorizeReport(
     return deny("ROLE_ACTION_DENIED");
   }
 
-  // Mô hình ví dụ yêu cầu đúng team HOẶC grant action trực tiếp.
+  // Example model requires matching team OR direct action grant.
   const sameTeam = subject.teamIds.includes(report.teamId);
   const hasDirectGrant = context.verifiedObjectActions.has(action.id);
   if (!sameTeam && !hasDirectGrant) {
@@ -443,7 +443,7 @@ function authorizeReport(
     return deny("EXPORT_PURPOSE_NOT_APPROVED");
   }
 
-  // Điều kiện riêng cho từng hành động nghiệp vụ.
+  // Specific conditions per business action.
   if (action.id === "report.export" &&
       report.classification === "restricted") {
     return deny("RESTRICTED_EXPORT_FORBIDDEN");
@@ -471,30 +471,30 @@ function authorizeReport(
 }
 ```
 
-Phân tích kết quả:
+Result analysis:
 
-- Cùng `subject, resource, context` nhưng đổi `actionId` từ `report.read` sang `report.export` thì chính sách yêu cầu thêm MFA và purpose.
-- `report.approve` kiểm tra trạng thái và không tự duyệt; hành động không bị hiểu nhầm là `report.update`.
-- `report.share` xét người nhận và phân loại tài nguyên.
-- Action chưa đăng ký, role không có quyền, sai tenant hoặc thiếu thuộc tính bắt buộc đều không dẫn đến ALLOW.
-- Các thuộc tính action như `requiresRecentMfa` dùng để **thêm điều kiện**, không tự cho phép role thực hiện action.
+- With the same `subject, resource, context`, changing `actionId` from `report.read` to `report.export` causes the policy to require MFA and an approved purpose.
+- `report.approve` checks state and forbids self-approval; the action is not mistaken for `report.update`.
+- `report.share` checks the recipient and resource classification.
+- Unregistered actions, unauthorized roles, tenant mismatches, or missing required attributes never yield ALLOW.
+- Action attributes such as `requiresRecentMfa` **add conditions**; they do not by themselves authorize a role to perform the action.
 
-**Giới hạn cố ý của ví dụ:** `Context.verifiedObjectActions` và `approvedExportPurpose` chỉ là kiểu biểu diễn kết quả **server đã xác minh** từ ACL/approval thực tế. Tuyệt đối không tạo chúng trực tiếp từ `req.body`. Trong production cần kiểm tra dữ liệu action, subject, report và context ở runtime; TypeScript type không chứng minh một JSON hoặc dữ liệu từ service khác là đáng tin.
+**Intentional limitation of the example:** `Context.verifiedObjectActions` and `approvedExportPurpose` are merely type representations of **server-verified** results from actual ACLs/approvals. Never construct them directly from `req.body`. In production, action, subject, report, and context data must be validated at runtime; TypeScript types do not prove that JSON or data from another service is trustworthy.
 
-Vai trò, hạn mức MFA và quy tắc chia sẻ bên trên chỉ phục vụ học tập; tổ chức có thể áp dụng chính sách khác nhưng phải định nghĩa và kiểm thử rõ ràng.
+The roles, MFA limits, and sharing rules above are for instructional purposes only; organizations may enforce different policies, provided they are clearly defined and tested.
 
-## 8. Endpoint thực thi action được server xác định
+## 8. Endpoint enforcing server-determined actions
 
-Policy đúng vẫn vô dụng nếu route nhạy cảm gọi vào handler mà không kiểm tra authorization, hoặc nếu PEP dựa vào action mà client tự khai.
+A correct policy is still useless if a sensitive route invokes a handler without an authorization check, or if the PEP relies on a client-declared action.
 
-Ví dụ pseudocode cho API export:
+Pseudocode example for an export API:
 
 ```ts
 async function exportReportEndpoint(request: Request) {
   const actor = await authenticate(request);
   if (!actor) return unauthorized();
 
-  // Action ID là hằng số gắn với hành vi endpoint.
+  // Action ID is a constant bound to the endpoint's behavior.
   const actionId: ActionId = "report.export";
 
   try {
@@ -517,7 +517,7 @@ async function exportReportEndpoint(request: Request) {
     });
 
     const context: Context = {
-      nowMs: Date.now(), // Đồng hồ server.
+      nowMs: Date.now(), // Server clock.
       recentMfaAtMs: await loadVerifiedMfaTime(actor),
       approvedExportPurpose: await hasApprovedExportPurpose({
         actorId: actor.id,
@@ -525,7 +525,7 @@ async function exportReportEndpoint(request: Request) {
         tenantId: report.tenantId,
       }),
       verifiedObjectActions: objectActions,
-      shareRecipientTenantId: null, // Không áp dụng khi export.
+      shareRecipientTenantId: null, // Not applicable to export.
     };
 
     const decision = authorizeReport(
@@ -536,7 +536,7 @@ async function exportReportEndpoint(request: Request) {
     );
     if (decision.effect !== "ALLOW") return forbidden();
 
-    // Không tạo và phát file trực tiếp trước khi đáp ứng obligation.
+    // Do not generate and release the file directly before fulfilling obligations.
     const draft = await createPrivateExport(report, member);
     await writeMandatoryExportAudit({
       actorId: actor.id,
@@ -552,13 +552,13 @@ async function exportReportEndpoint(request: Request) {
 }
 ```
 
-Đây là **pseudocode**, không phải chương trình độc lập hoàn chỉnh. `authenticate`, `loadActiveMembership`, `loadVerifiedMfaTime`, các thao tác export và audit là hạ tầng cần tự triển khai. Với export thực tế, còn phải bảo đảm file tạo trong vùng riêng tư, không bị trả từ cache trước khi cấp phép, dữ liệu trong file được lọc theo field/resource và các nghĩa vụ khác (như watermark) được thực thi nếu policy yêu cầu.
+This is **pseudocode**, not a complete standalone program. `authenticate`, `loadActiveMembership`, `loadVerifiedMfaTime`, export operations, and auditing are infrastructure components to be implemented. In a real export flow, you must also ensure the file is generated in a private area, not served from cache prior to authorization, filtered by field/resource inside the file, and that any other obligations (such as watermarking) are enforced if required by policy.
 
-Nếu export chạy qua worker bất đồng bộ, cần xác định **ai là actor**, **ai được đại diện**, **quyền export còn hiệu lực tại lúc chạy không** và **thời điểm hoàn thành obligation**. Service account không được tự bỏ qua quyền của người yêu cầu.
+If export runs via an asynchronous worker, you must determine **who the actor is**, **who is being acted on behalf of**, **whether the export permission is still valid at execution time**, and **when obligations complete**. A service account must never automatically bypass the requester's permissions.
 
-### Đường bypass từ API khác
+### Bypass paths from other APIs
 
-Hãy tưởng tượng hệ thống có:
+Imagine a system with:
 
 ```ts
 router.get("/reports/:id", requireAuthorization("report.read"), readReport);
@@ -566,17 +566,17 @@ router.post("/reports/:id/export",
   requireAuthorization("report.export"), exportReport);
 ```
 
-Nếu một endpoint mới `POST /reports/:id/email` gọi hàm `exportReport` rồi gửi file nhưng chỉ kiểm tra `report.read`, chính sách đã bị bỏ qua qua **đường vòng**. Vì vậy điểm thực thi nằm cả ở tuyến đường lẫn **ranh giới dịch vụ tạo bản xuất có hậu quả dữ liệu**; không dựa hoàn toàn vào việc UI hiển thị nút nào.
+If a new endpoint `POST /reports/:id/email` calls `exportReport` and emails the file while checking only `report.read`, the policy has been circumvented through a **bypass path**. Therefore, enforcement points must exist both at routes and at **service boundaries that produce exports with data consequences**; never rely solely on which buttons the UI renders.
 
-## 9. Action attribute trong collection, bulk, field và các tác vụ phức hợp
+## 9. Action attributes in collections, bulk, fields, and composite operations
 
-### List/search là một action riêng
+### List/search is a separate action
 
-Một `GET /reports` không nhất thiết có một resource đơn lẻ. Policy phải quyết định người dùng có `report.list` hay không **và** lọc đúng tập báo cáo đủ điều kiện trước khi trả:
+A `GET /reports` call does not necessarily target a single resource. Policy must decide whether the user has `report.list` **and** filter the exact set of eligible reports before returning results:
 
 ```sql
--- Ví dụ đơn giản: người dùng có report.list, membership tenant A
--- và được xem các team nằm trong tập server đã xác minh.
+-- Simple example: user has report.list, tenant A membership,
+-- and may view teams in the server-verified set.
 SELECT id, title, team_id
 FROM reports
 WHERE tenant_id = :verifiedTenantId
@@ -585,116 +585,116 @@ ORDER BY id
 LIMIT :pageSize;
 ```
 
-Đây là minh họa cho ứng dụng cấp quyền theo team; nếu còn ACL/owner/classification, truy vấn hoặc bước kiểm tra phải bao phủ các điều kiện đó. Không truy vấn toàn bộ rồi chỉ ẩn trên frontend. `COUNT(*)`, pagination, autocomplete và kết quả tổng hợp cũng có thể làm lộ dữ liệu ngoài quyền.
+This illustrates an application authorizing by team; if ACLs, ownership, or classification also apply, the query or check step must cover those conditions as well. Do not query everything and hide rows on the frontend. `COUNT(*)`, pagination, autocomplete, and aggregate results can also leak out-of-scope data.
 
-### Bulk export là action có hậu quả tổng hợp
+### Bulk export is an action with aggregate consequences
 
-Một request `report.bulk_export` có thể xử lý 500 báo cáo. Chỉ việc policy cho `report.export` trên **R-17** không chứng minh được user được xuất cả 500.
+A `report.bulk_export` request might process 500 reports. The fact that policy allows `report.export` on **R-17** does not prove the user is allowed to export all 500.
 
-Chính sách có thể yêu cầu:
+Policy may require:
 
 ```text
-ALLOW report.bulk_export khi:
-  role được phép report.bulk_export
-  AND tập resource không vượt hạn mức được duyệt
-  AND TẤT CẢ resource được phép export tại tenant và phạm vi tương ứng
-  AND kiểm tra classification/field cho từng resource
-  AND purpose/MFA/approval theo đúng quy định
-  AND audit và các nghĩa vụ trước khi phát file đã hoàn thành
+ALLOW report.bulk_export when:
+  role is permitted report.bulk_export
+  AND resource set does not exceed approved quota
+  AND ALL resources are permitted to be exported in their respective tenant and scope
+  AND classification/field checks pass for each resource
+  AND purpose/MFA/approval comply with policy
+  AND audit and pre-release obligations are completed
 ```
 
-Nếu API hỗ trợ kết quả một phần, cần định nghĩa rõ contract, tránh đưa tên/ID của resource bị cấm vào kết quả. Với trường hợp all-or-nothing, chỉ một resource chưa đủ quyền phải làm thất bại cả lô.
+If the API supports partial results, the contract must be clearly defined and must avoid exposing names/IDs of forbidden resources in the output. In an all-or-nothing contract, even a single unauthorized resource must fail the entire batch.
 
-### Action share là thao tác cấp quyền, không chỉ xuất dữ liệu
+### Share action is a privilege-granting operation, not mere data export
 
-`report.share` thường thay đổi ACL/grant và mở quyền cho người nhận. Ngoài kiểm tra permission share của actor, cần kiểm tra **được chia sẻ cho ai, action nào, trên resource nào, thời hạn bao lâu**.
+`report.share` typically modifies ACLs/grants and opens access to recipients. Beyond verifying the actor's share permission, you must check **to whom it is shared, which action, on which resource, and for how long**.
 
-Một người có quyền chia sẻ để đọc không tự nhiên được cấp quyền export hoặc cấp role quản trị cho người khác. Hành động `permission.grant` có thể cần một policy riêng, maker–checker và audit của người cấp.
+Someone authorized to share for reading cannot automatically grant export permission or administrative roles to others. The `permission.grant` action may require a separate policy, maker–checker controls, and auditing of the grantor.
 
-### Action với field hoặc biến thể dữ liệu
+### Actions with fields or data variants
 
-Một API có thể hỗ trợ `report.read_summary` và `report.read_full` nếu hai thao tác có chính sách khác nhau; hoặc giữ `report.read` và cho policy quyết định projection/masking dựa trên requested fields, vai trò và classification.
+An API may support `report.read_summary` and `report.read_full` if the two operations have different policies; or keep `report.read` and let policy decide projection/masking based on requested fields, role, and classification.
 
-Hai cách đều có thể hợp lệ. Điều quan trọng là **không trả trường nhạy cảm chỉ vì tên action trông giống read**. Nếu có obligation mask, PEP phải thực hiện trước khi serialize, stream hoặc cache kết quả.
+Both approaches can be valid. What matters is **not returning sensitive fields just because the action name looks like read**. If a masking obligation applies, the PEP must execute it before serializing, streaming, or caching the response.
 
-### Hành động tổng hợp/chạy nhiều bước
+### Composite / multi-step actions
 
-Một nghiệp vụ `approveAndPublish` có thể gồm:
+A business workflow like `approveAndPublish` may consist of:
 
 1. `document.approve`.
 2. `document.publish`.
 3. `document.notify`.
 
-Nếu mỗi bước có tác động và chủ thể được phép khác nhau, không nên coi Permit cho bước đầu là Permit cho mọi bước. Cần policy cho composite action với semantics rõ ràng, hoặc kiểm tra từng sub-action tại ranh giới thực thi thích hợp. Khi thay đổi trạng thái đồng thời, phải dùng transaction hoặc cơ chế nhất quán, không dùng quyết định trên phiên bản resource cũ để cập nhật vô điều kiện.
+If each step has different impacts and authorized subjects, a Permit for the first step should not be treated as a Permit for all steps. Either define a policy for the composite action with explicit semantics, or evaluate each sub-action at the appropriate execution boundary. When state changes concurrently, use transactions or consistency mechanisms rather than unconditionally updating based on a decision evaluated against a stale resource version.
 
-## 10. Lỗi phân quyền liên quan action attribute
+## 10. Authorization bugs related to action attributes
 
-| Sai sót | Cách khai thác/hậu quả | Cách phòng ngừa |
+| Mistake | Exploit / consequence | Prevention |
 | --- | --- | --- |
-| Tin `action=report.read` trong body | Client gọi export nhưng tự khai action đọc | Server xác định action theo handler thực |
-| Dùng HTTP method thay action nghiệp vụ | `POST approve` bị xem như mọi thao tác update | Ánh xạ rõ `invoice.approve`, `invoice.update` |
-| Dùng role `editor` cho mọi action | Editor được share/export/approve ngoài nhu cầu | Ma trận permission riêng cho từng action |
-| Registry action có default rủi ro thấp | Action mới thiếu metadata bị bỏ qua MFA/audit | Không có định nghĩa đầy đủ ⇒ không thực thi |
-| Policy chỉ kiểm tra `riskTier=high` | Một role được phép quá nhiều action high khác nhau | Kiểm tra action ID và object scope trước |
-| Tin `mfaPassed=true` hoặc `purposeApproved=true` | Bỏ qua điều kiện ngữ cảnh | Bằng chứng từ session/approval đáng tin |
-| Dùng `read` để cho `export` | Xuất file có thể tiết lộ dữ liệu vượt phạm vi | Permission export và obligation riêng |
-| Dùng `update` để cho `approve` | Người sửa tự phê duyệt | Action approve riêng, SoD và state machine |
-| Chỉ xét action mà bỏ tenant/resource | Role từ tenant A thao tác ở tenant B | Tenant và object-level luôn bắt buộc |
-| Chỉ bảo vệ REST | GraphQL, worker, gRPC có thể gọi action trực tiếp | PEP ở mọi ranh giới thực thi |
-| Bulk kiểm tra một phần tử | Phần tử còn lại bị xử lý trái quyền | Kiểm tra toàn bộ tập và contract batch |
-| Xuất tệp trước khi mask/audit | Đã lộ dữ liệu dù trả lỗi sau | Hoàn thành nghĩa vụ trước khi phát |
-| Thay action metadata không có version | Policy và PEP diễn giải khác nhau | Registry/policy versioning và regression tests |
-| Dữ liệu đổi giữa Permit và commit | Approve tài liệu đã sửa hoặc đã đổi trạng thái | Kiểm tra version, transaction/đánh giá lại |
-| Cache Permit không gắn action | Permit read bị tái dùng cho export | Cache key gồm subject/action/resource/context cần thiết |
+| Trusting `action=report.read` in request body | Client triggers export while declaring a read action | Server determines action from actual handler |
+| Using HTTP method instead of business action | `POST approve` treated like any update operation | Map explicitly to `invoice.approve`, `invoice.update` |
+| Using `editor` role for all actions | Editor can share/export/approve beyond intent | Distinct permission matrix per action |
+| Action registry defaults to low risk | New action missing metadata skips MFA/audit | Incomplete definition ⇒ do not execute |
+| Policy checks only `riskTier=high` | A role gets too many distinct high-risk actions | Check action ID and object scope first |
+| Trusting `mfaPassed=true` or `purposeApproved=true` | Context conditions bypassed | Evidence from trusted session/approval stores |
+| Using `read` to allow `export` | File export may disclose data out of scope | Separate export permission and obligations |
+| Using `update` to allow `approve` | Editor self-approves | Separate approve action, SoD, and state machine |
+| Checking action while ignoring tenant/resource | Role from tenant A operates in tenant B | Tenant and object-level checks always mandatory |
+| Protecting only REST | GraphQL, workers, or gRPC invoke action directly | PEP at every execution boundary |
+| Bulk checking only a single item | Remaining items processed without authorization | Validate entire set and batch contract |
+| Releasing file before masking/auditing | Data already leaked even if error returned later | Complete obligations before release |
+| Changing action metadata without versioning | Policy and PEP interpret differently | Registry/policy versioning and regression tests |
+| Data changes between Permit and commit | Approving an edited or state-changed document | Version check, transaction/re-evaluation |
+| Caching Permit without binding action | Read Permit reused for export | Cache key includes subject/action/resource/context as needed |
 
-**Deny by default**: chỉ khi action được nhận diện, tất cả điều kiện cần thỏa và không có rule Deny bắt buộc thì mới Permit. Nếu PDP lỗi hoặc thiếu metadata action cần thiết, phải **fail closed**: không thực thi action; trả lỗi vận hành phù hợp thay vì cho qua.
+**Deny by default**: only when the action is recognized, all required conditions are satisfied, and no mandatory Deny rule applies may a Permit be granted. If the PDP errors or required action metadata is missing, the system must **fail closed**: do not execute the action; return an appropriate operational error instead of letting it through.
 
-## 11. Kiểm thử action attribute
+## 11. Testing action attributes
 
-Để kiểm thử đầy đủ, hãy giữ cố định subject và resource rồi **chỉ thay action**; sau đó giữ action và thay từng thuộc tính liên quan. Test kết quả thực tế ở server, không chỉ unit test hàm policy.
+To test thoroughly, hold subject and resource constant and **vary only the action**; then hold the action constant and vary each relevant attribute. Test actual server outcomes, not just unit tests of the policy function.
 
-Giả định:
+Assumptions:
 
 ```text
-Lan: analyst tenant A, team Finance, clearance confidential, active
-R-17: tenant A, team Finance, confidential, submitted, submittedBy=Bình
-R-18: tenant B, team Finance, internal, submitted
-R-19: tenant A, team Finance, restricted, submitted
-R-20: tenant A, team HR, internal, submitted, không có object grant
+Lan: analyst in tenant A, Finance team, confidential clearance, active
+R-17: tenant A, Finance team, confidential, submitted, submittedBy=Bình
+R-18: tenant B, Finance team, internal, submitted
+R-19: tenant A, Finance team, restricted, submitted
+R-20: tenant A, HR team, internal, submitted, no object grant
 
-MFA của Lan: 2 phút trước, nếu được khai báo "fresh"
-Purpose của Lan: có thể approved hoặc not-approved
+Lan's MFA: 2 minutes ago, when declared "fresh"
+Lan's purpose: may be approved or not-approved
 ```
 
-| Ca | Subject/resource/action/context | Kỳ vọng |
+| Case | Subject/resource/action/context | Expected |
 | --- | --- | --- |
 | 1 | Lan `report.read` R-17 | **ALLOW** |
-| 2 | Lan `report.export` R-17, purpose không được duyệt | **DENY** |
-| 3 | Lan `report.export` R-17, purpose đã duyệt, MFA mới | **ALLOW** nếu nghĩa vụ thực thi |
-| 4 | Lan `report.export` R-17, MFA cũ | **DENY** |
-| 5 | Lan `report.approve` R-17 | **DENY**, role analyst không được approve |
-| 6 | Lan `report.share` R-17 | **DENY**, role analyst không được share |
+| 2 | Lan `report.export` R-17, unapproved purpose | **DENY** |
+| 3 | Lan `report.export` R-17, approved purpose, fresh MFA | **ALLOW** if obligations execute |
+| 4 | Lan `report.export` R-17, stale MFA | **DENY** |
+| 5 | Lan `report.approve` R-17 | **DENY**, analyst role cannot approve |
+| 6 | Lan `report.share` R-17 | **DENY**, analyst role cannot share |
 | 7 | Lan `report.read` R-18 tenant B | **DENY** |
-| 8 | Lan `report.read` R-19 restricted | **DENY** vì clearance |
-| 9 | Lan `report.read` R-20 team HR không được cấp đối tượng | **DENY** |
-| 10 | Approver hợp lệ A `report.approve` R-17 do chính mình gửi | **DENY** do self-approval |
-| 11 | Approver hợp lệ A `report.approve` R-17, khác người gửi | **ALLOW** nếu MFA và điều kiện khác đúng |
-| 12 | Approver A `report.approve` R-17 đã `approved` | **DENY** do state |
-| 13 | Steward A `report.share` R-17 cho user tenant B | **DENY** theo policy ví dụ |
-| 14 | Client gửi `action="report.read"` nhưng gọi endpoint export | Server vẫn xét **`report.export`** |
-| 15 | Client gửi `riskTier="standard"` cho export | Không làm thay đổi metadata server |
-| 16 | Action lạ `report.download_all` chưa có policy | **DENY/không thực thi** |
-| 17 | PERMIT export nhưng audit bắt buộc thất bại | Không phát file |
-| 18 | Bulk export gồm R-17 và R-18 | Không xuất R-18 trái tenant |
-| 19 | Worker tạo file khi grant ủy quyền hết hạn | Không tiếp tục export |
-| 20 | Policy/registry metadata thiếu hoặc PDP timeout | **Không thực thi**; phân loại lỗi |
-| 21 | Cho đọc report qua GraphQL/REST nhưng export qua gRPC | Các đường đều áp chính sách theo action |
-| 22 | Role bị thu hồi giữa kiểm tra và thao tác ghi | Không commit trái chính sách nhất quán đã chọn |
+| 8 | Lan `report.read` R-19 restricted | **DENY** due to clearance |
+| 9 | Lan `report.read` R-20 HR team without object grant | **DENY** |
+| 10 | Valid approver A `report.approve` R-17 submitted by self | **DENY** due to self-approval |
+| 11 | Valid approver A `report.approve` R-17, different submitter | **ALLOW** if MFA and other conditions hold |
+| 12 | Approver A `report.approve` R-17 already `approved` | **DENY** due to state |
+| 13 | Steward A `report.share` R-17 to tenant B user | **DENY** under example policy |
+| 14 | Client sends `action="report.read"` on export endpoint | Server still evaluates **`report.export`** |
+| 15 | Client sends `riskTier="standard"` for export | Does not alter server metadata |
+| 16 | Unknown action `report.download_all` with no policy | **DENY / do not execute** |
+| 17 | PERMIT export but mandatory audit fails | Do not release file |
+| 18 | Bulk export containing R-17 and R-18 | Do not export R-18 across tenant |
+| 19 | Worker generates file after delegation grant expired | Do not continue export |
+| 20 | Missing policy/registry metadata or PDP timeout | **Do not execute**; classify error |
+| 21 | Report readable via GraphQL/REST but exported via gRPC | All paths enforce policy per action |
+| 22 | Role revoked between check and write operation | Do not commit against chosen consistency policy |
 
-### Ví dụ test API
+### API test examples
 
 ```ts
-test("được read không đồng nghĩa được export", async () => {
+test("permission to read does not imply permission to export", async () => {
   const response = await api.post("/reports/R-17/export")
     .asUser("lan-tenant-A")
     .withUnapprovedPurpose();
@@ -703,7 +703,7 @@ test("được read không đồng nghĩa được export", async () => {
   expect(await exports.countFor("R-17")).toBe(0);
 });
 
-test("body không thể hạ action export thành read", async () => {
+test("request body cannot downgrade export action to read", async () => {
   const response = await api.post("/reports/R-17/export")
     .asUser("lan-tenant-A")
     .withBody({ action: "report.read", riskTier: "standard" });
@@ -712,7 +712,7 @@ test("body không thể hạ action export thành read", async () => {
   expect(await exports.countFor("R-17")).toBe(0);
 });
 
-test("action chưa đăng ký không được mặc định cho phép", async () => {
+test("unregistered action is not allowed by default", async () => {
   const decision = authorizeReport(
     verifiedSubject,
     "report.unknown_action",
@@ -723,23 +723,23 @@ test("action chưa đăng ký không được mặc định cho phép", async ()
 });
 ```
 
-Đây là pseudocode kiểm thử; các helper phải được triển khai tùy test framework và fixture. Với test bị Deny, ngoài mã HTTP nên xác minh **không tạo bản xuất, không sửa database, không phát event tác động phụ và không lộ dữ liệu qua metadata/cache**.
+This is test pseudocode; helpers must be implemented according to your test framework and fixtures. For Deny cases, in addition to checking the HTTP status code, verify that **no export is created, no database mutation occurs, no side-effect events are emitted, and no data leaks through metadata/cache**.
 
-## 12. Audit và quản trị định nghĩa action
+## 12. Auditing and governing action definitions
 
-Action registry và các metadata đi kèm cũng là **một phần của chính sách bảo mật**. Việc thay đổi `report.export.requiresRecentMfa` từ `true` sang `false` có thể làm giảm mức bảo vệ trên toàn bộ hệ thống mà không cần sửa một dòng handler.
+The action registry and its associated metadata are **part of the security policy**. Changing `report.export.requiresRecentMfa` from `true` to `false` can lower protection across the entire system without touching a single line of handler code.
 
-Nên quản trị thay đổi theo quy trình:
+Changes should be governed through a formal process:
 
-1. **Định nghĩa action có chủ đích:** action ID, mô tả hậu quả nghiệp vụ, scope, các nhóm thuộc tính hỗ trợ.
-2. **Gán permission:** role, grant và quyền cấp đối tượng nào cho phép action.
-3. **Định nghĩa điều kiện ABAC:** tenant, classification, state, purpose, MFA, SoD và hành động kết hợp.
-4. **Định nghĩa nghĩa vụ:** audit, masking, watermark hoặc bước khác nếu là bắt buộc.
-5. **Review và kiểm thử âm tính:** thay một action/thuộc tính tại một thời điểm, kiểm tra bypass ở mọi kênh.
-6. **Triển khai có phiên bản:** bảo đảm PDP/PEP cùng hiểu metadata; action mới thiếu policy không được mở quyền.
-7. **Audit thay đổi:** ai sửa mapping/metadata, lúc nào, vì sao, phiên bản trước/sau và tác động dự kiến.
+1. **Intentional action definition:** action ID, description of business consequences, scope, and supported attribute groups.
+2. **Permission assignment:** which roles, grants, and object-level permissions allow the action.
+3. **ABAC condition definition:** tenant, classification, state, purpose, MFA, SoD, and composite actions.
+4. **Obligation definition:** auditing, masking, watermarking, or other steps if mandatory.
+5. **Review and negative testing:** vary one action/attribute at a time and test for bypasses across all channels.
+6. **Versioned deployment:** ensure PDP and PEP share the same understanding of metadata; new actions lacking policy must not open access.
+7. **Audit changes:** who modified the mapping/metadata, when, why, before/after versions, and expected impact.
 
-Audit event của một thao tác export có thể như sau:
+An audit event for an export operation might look like this:
 
 ```json
 {
@@ -757,40 +757,40 @@ Audit event của một thao tác export có thể như sau:
 }
 ```
 
-**Không ghi** access token, giá trị lương, file CSV, mật khẩu hoặc toàn bộ body nhạy cảm. Audit cần phân biệt **policy đã Permit** với **file đã thực sự được phát**, nhất là khi export tạo job bất đồng bộ hoặc lỗi ngay sau quyết định. Người xem audit cũng cần được phân quyền theo tenant và phạm vi nghiệp vụ.
+**Do not log** access tokens, salary values, CSV files, passwords, or full sensitive payloads. Auditing should distinguish **policy Permit** from **file actually released**, especially when export spawns an asynchronous job or fails right after the decision. Audit viewers must also be authorized by tenant and business scope.
 
-## 13. Bài tập tình huống
+## 13. Scenario exercise
 
-Một ứng dụng quản lý yêu cầu mua sắm định nghĩa:
+A procurement request management application defines:
 
-- `purchase.read`: nhân viên được đọc yêu cầu trong dự án của mình.
-- `purchase.update`: người tạo được sửa khi ở trạng thái `draft`.
-- `purchase.submit`: người tạo có thể gửi bản nháp để duyệt.
-- `purchase.approve`: manager đúng tenant và dự án được duyệt đề nghị `submitted` **không do chính mình gửi**.
-- `purchase.export`: finance có quyền export, cần purpose được duyệt và audit trước khi phát file.
-- `purchase.bulk_export`: ngoài quyền export còn cần permission bulk riêng và đánh giá mọi đề nghị trong danh sách.
+- `purchase.read`: employees can read requests within their own projects.
+- `purchase.update`: the creator can edit while in `draft` state.
+- `purchase.submit`: the creator can submit a draft for approval.
+- `purchase.approve`: a manager in the right tenant and project can approve a `submitted` request **not submitted by themselves**.
+- `purchase.export`: finance has export permission, requiring an approved purpose and auditing before releasing the file.
+- `purchase.bulk_export`: in addition to export permission, requires a dedicated bulk permission and evaluation of every request in the list.
 
-An là người tạo PR-10 tại dự án P-1, tenant A. Bình là manager P-1 của tenant A, cũng là người tạo PR-20. Hà là finance tenant A nhưng không có quyền bulk export.
+An is the creator of PR-10 in project P-1, tenant A. Bình is the P-1 manager in tenant A and is also the creator of PR-20. Hà is in finance in tenant A but does not have bulk export permission.
 
-**Hãy quyết định:**
+**Decide:**
 
-| Yêu cầu | Kết quả |
+| Request | Result |
 | --- | --- |
-| An sửa PR-10 đang `draft` | **ALLOW** nếu có update và điều kiện khác hợp lệ |
-| An tự thay `status=approved` qua endpoint update | **DENY**; update không được thay thế approve |
-| Bình duyệt PR-10 đã `submitted` | **ALLOW** nếu đúng quyền và giới hạn nghiệp vụ |
-| Bình duyệt PR-20 do chính Bình gửi | **DENY** do self-approval |
-| Hà xuất PR-10 khi purpose chưa duyệt | **DENY** dù có quyền export |
-| Hà xuất PR-10 khi purpose đã duyệt và audit thành công | **ALLOW** nếu mọi điều kiện khác hợp lệ |
-| Hà dùng `purchase.export` để xuất một lô PR-10, PR-20 | **DENY** nếu chưa có `purchase.bulk_export` |
-| Client gửi `action=purchase.read` trong request export | **Vẫn phải xét purchase.export** |
-| Manager tenant B dùng role của B duyệt PR-10 tenant A | **DENY** vì tenant isolation |
-| Worker xuất file nhưng không tải được policy | **Không phát file**, fail closed |
+| An updates PR-10 while in `draft` | **ALLOW** if update permission and other conditions hold |
+| An changes `status=approved` via the update endpoint | **DENY**; update must not substitute for approve |
+| Bình approves `submitted` PR-10 | **ALLOW** if authority and business limits hold |
+| Bình approves PR-20 submitted by Bình | **DENY** due to self-approval |
+| Hà exports PR-10 without an approved purpose | **DENY** despite having export permission |
+| Hà exports PR-10 with an approved purpose and successful audit | **ALLOW** if all other conditions hold |
+| Hà uses `purchase.export` to export a batch of PR-10, PR-20 | **DENY** without `purchase.bulk_export` |
+| Client sends `action=purchase.read` in an export request | **Must still evaluate `purchase.export`** |
+| Manager of tenant B uses B's role to approve PR-10 in tenant A | **DENY** due to tenant isolation |
+| Export worker runs but fails to load policy | **Do not release file**, fail closed |
 
-**Câu hỏi suy luận:** Vì sao không nên có một action duy nhất `purchase.manage` bao phủ đọc, sửa, duyệt, xuất và cấp quyền?
+**Discussion question:** Why shouldn't there be a single action `purchase.manage` covering read, update, approve, export, and permission granting?
 
-**Gợi ý:** Những hành động có **hậu quả và điều kiện khác nhau**: sửa phụ thuộc trạng thái draft, duyệt cần maker–checker, export cần purpose/audit, cấp quyền cần thẩm quyền riêng. Một action chung khiến chính sách dễ quá rộng, khó kiểm toán và mở đường vượt quyền. Nên đặt tên các action nghiệp vụ đủ cụ thể, kết hợp action metadata với RBAC, ABAC và kiểm soát tài nguyên.
+**Hint:** Those operations have **different consequences and conditions**: editing depends on draft state, approving requires maker–checker, exporting requires purpose/audit, and granting permissions requires separate authority. A single generic action makes policies overly broad, hard to audit, and prone to privilege escalation. Business actions should be named specifically enough, combining action metadata with RBAC, ABAC, and resource controls.
 
-## Ghi nhớ
+## Key takeaways
 
-**Action attribute** là thuộc tính mô tả **hành động đang được thực hiện** trong ABAC, ví dụ tên action, loại tác động và yêu cầu kiểm soát bổ sung. Quyết định an toàn phải xét đúng **subject–action–resource–context**: cùng người dùng và báo cáo nhưng `read`, `export`, `approve` hay `share` có thể cho kết quả khác nhau. Server phải tự xác định action theo hành vi thực, quản lý metadata từ nguồn tin cậy, không tin action hoặc risk tier do client gửi, đồng thời kết hợp RBAC, quyền đối tượng, tenant isolation, điều kiện ABAC và obligations. Chỉ khi có quyết định Permit hợp lệ và PEP thực thi đầy đủ mới được thực hiện hành động; mọi action thiếu định nghĩa hoặc dữ liệu đánh giá phải **không tự động được cho phép**.
+**Action attributes** describe **the operation being performed** in ABAC, such as the action name, impact category, and additional control requirements. A secure decision must evaluate the exact **subject–action–resource–context**: the same user and report can yield different outcomes for `read`, `export`, `approve`, or `share`. The server must determine the action from actual behavior, govern metadata from trusted sources, never trust client-supplied actions or risk tiers, and combine RBAC, object-level permissions, tenant isolation, ABAC conditions, and obligations. Only when a valid Permit decision exists and the PEP enforces everything may the action proceed; any action lacking a definition or evaluation data must **not be allowed automatically**.

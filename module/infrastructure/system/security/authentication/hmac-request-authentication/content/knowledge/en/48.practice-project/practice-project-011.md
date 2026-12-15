@@ -1,51 +1,51 @@
-# Viết runbook vận hành cho hệ thống xác thực HTTP request bằng HMAC
+# Writing an Operational Runbook for an HTTP Request HMAC Authentication System
 
-## 1. Đề bài dự án và kết quả cần đạt
+## 1. Project Assignment and Target Outcomes
 
-Trong module `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`, một client tích hợp ký HTTP request bằng **HMAC** với shared secret. Backend hoặc gateway xác minh chữ ký từ **canonical request** theo hợp đồng: HTTP method, URI/query, các header được ký và body hoặc body digest. Hệ thống cần chống replay qua timestamp/nonce, quản lý key rotation, kiểm thử proxy/gateway và phân biệt rõ **authentication** với **authorization**.
+In the `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION` module, integrating clients sign HTTP requests using **HMAC** with a shared secret. The backend or gateway verifies the signature against a **canonical request** per contract: HTTP method, URI/query, signed headers, and body or body digest. The system must prevent replay via timestamp/nonce, manage key rotation, test proxies/gateways, and clearly separate **authentication** from **authorization**.
 
-Viết được verifier Java chạy đúng trong môi trường phát triển **chưa đủ để vận hành**. Khi sáng thứ Hai `401` tăng gấp mười lần, nonce store timeout, một region còn dùng secret đã bị revoke hoặc gateway vừa đổi cách rewrite URI, người trực phải biết **kiểm tra gì, làm gì trước, điều gì tuyệt đối không làm, ai phê duyệt và khi nào có thể mở lại dịch vụ**.
+Getting a Java verifier working in development **is not enough for operations**. On a Monday morning when `401`s jump tenfold, the nonce store times out, one region still accepts a revoked secret, or a gateway deploy alters URI rewriting, on-call responders must know **what to inspect, what to do first, what must never be done, who approves actions, and when service can safely reopen**.
 
-Bài **Viết runbook vận hành**, thuộc chương **Dự án thực hành**, yêu cầu xây một **runbook có thể diễn tập** cho hệ thống xác thực HMAC. Đây không phải chỉ là bản mô tả kiến trúc: người học phải tạo các quy trình có đầu vào, bước thực hiện, điểm quyết định, kết quả xác minh và đường escalation.
+The **Writing an operational runbook** exercise in the **Hands-On Project** chapter tasks you with building a **drill-ready runbook** for an HMAC authentication system. This is not merely an architecture overview: learners must produce procedures with explicit triggers, execution steps, decision points, verification criteria, and escalation paths.
 
-**Sản phẩm mong đợi:** một tài liệu runbook dành cho on-call/SRE/Security/API owner, kèm bảng điều kiện vận hành, hướng dẫn ứng cứu, bằng chứng diễn tập và ma trận kiểm thử. Nội dung bên dưới cung cấp một hệ thống giả lập, mẫu tài liệu, tình huống thực hành và tiêu chí nghiệm thu để người học xây ra runbook hoàn chỉnh của mình.
+**Expected deliverable:** a runbook document for on-call/SRE/Security/API owners, complete with operational conditions, incident response guides, drill evidence, and a test matrix. The material below provides a simulated system, document templates, practice scenarios, and acceptance criteria so learners can build their own complete runbook.
 
-Sau dự án, bạn có thể:
+After this project, you will be able to:
 
-- Nêu **scope, owner, trust boundary, dependencies, SLO và mức tác động** của dịch vụ HMAC.
-- Viết checklist kiểm tra hằng ngày, checklist trước/sau triển khai và quy trình khôi phục sau lỗi.
-- Soạn các nhánh runbook cho **signature mismatch, replay spike, nonce store outage, clock skew, key rotation/compromise, gateway rewrite, authorization denial**.
-- Phân biệt `401`/`403`/`503` để không chẩn đoán sai tầng lỗi.
-- Đưa ra lệnh/đường dẫn thao tác **không chứa secret**, yêu cầu phê duyệt và điểm dừng an toàn.
-- Thiết kế dashboard, alert, audit evidence và diễn tập failure injection trong môi trường được cấp phép.
-- Chứng minh hệ thống **fail closed** thay vì “sửa lỗi” bằng cách bỏ kiểm tra MAC hoặc nonce.
+- State the **scope, owners, trust boundaries, dependencies, SLOs, and blast radius** of an HMAC service.
+- Write daily health checklists, pre/post-deployment checklists, and post-incident recovery procedures.
+- Author runbook branches for **signature mismatch, replay spike, nonce store outage, clock skew, key rotation/compromise, gateway rewrite, and authorization denial**.
+- Distinguish `401`/`403`/`503` to avoid misdiagnosing the failing layer.
+- Provide commands and procedures **containing no secrets**, with clear approval gates and safe stop points.
+- Design dashboards, alerts, audit evidence, and authorized failure-injection drills.
+- Prove the system **fails closed** rather than "fixing" incidents by disabling MAC or nonce checks.
 
-## 2. Phạm vi bài thực hành: một API HMAC giả lập
+## 2. Lab Scope: A Simulated HMAC API
 
-Giả sử hệ thống `orders-integration` có hai endpoint:
+Suppose the `orders-integration` system exposes two endpoints:
 
-| Endpoint | Hành vi | Authority yêu cầu |
+| Endpoint | Behavior | Required Authority |
 | --- | --- | --- |
-| `POST /integrations/orders` | Tạo đơn hàng, có side effect | `ORDER_CREATE` |
-| `GET /integrations/orders/{id}` | Đọc trạng thái đơn thuộc tenant | `ORDER_READ` và kiểm tra ownership |
+| `POST /integrations/orders` | Creates an order, has side effects | `ORDER_CREATE` |
+| `GET /integrations/orders/{id}` | Reads tenant-owned order status | `ORDER_READ` and ownership check |
 
-Hai client dùng credential độc lập:
+Two clients use independent credentials:
 
-| Client đã đăng ký | Tenant | Quyền | Key versions ví dụ |
+| Registered Client | Tenant | Permissions | Example Key Versions |
 | --- | --- | --- | --- |
 | `partner-reporting` | `tenant-a` | `ORDER_READ` | `reporting-2026a` RETIRING, `reporting-2026b` ACTIVE |
 | `partner-fulfillment` | `tenant-b` | `ORDER_READ`, `ORDER_CREATE` | `fulfillment-2026a` RETIRING, `fulfillment-2026b` ACTIVE |
 
-**Giả định của bài học:**
+**Lesson assumptions:**
 
-- Giao tiếp đi qua TLS và API gateway do tổ chức kiểm soát.
-- **Backend Spring Security xác minh HMAC** trên request-target mà nó nhận. Trong bài này gateway **không rewrite những path/query đã ký** trên các route HMAC; nếu hạ tầng thực tế cần rewrite thì phải sửa trust boundary hoặc xác minh trước rewrite theo một ADR/version riêng, **không tự tin header `X-Original-URI` do Internet gửi**.
-- Spring MVC có thể dùng `OncePerRequestFilter`/`AuthenticationProvider`; phiên bản WebFlux dùng `AuthenticationWebFilter`/`ReactiveAuthenticationManager`.
-- Credential registry ánh xạ **key ID → secret reference, algorithm, client, tenant, status và thời gian hiệu lực**.
-- Secret thật ở secret manager; nonce store dùng atomic claim với consistency phù hợp các ingress; authorization policy nằm ở server.
-- Bài tập **không** dùng khóa production, không phát request thay đổi dữ liệu vào hệ thống thật và không tự thay cấu hình vận hành của tổ chức.
+- Traffic traverses TLS and an organization-controlled API gateway.
+- **The Spring Security backend verifies HMAC** over the request-target it receives. Here the gateway **does not rewrite signed paths/queries** on HMAC routes; if real infrastructure requires rewrites, update the trust boundary or verify prior to rewrite under a dedicated ADR/version—**never blindly trust Internet-supplied `X-Original-URI` headers**.
+- Spring MVC can use `OncePerRequestFilter`/`AuthenticationProvider`; WebFlux uses `AuthenticationWebFilter`/`ReactiveAuthenticationManager`.
+- The credential registry maps **key ID → secret reference, algorithm, client, tenant, status, and validity window**.
+- Actual secrets reside in a secret manager; the nonce store performs atomic claims with consistency spanning all ingresses; authorization policy lives on the server.
+- This exercise **never** uses production keys, sends mutating requests to live systems, or alters organizational production configs.
 
-### 2.1. Sơ đồ các phụ thuộc
+### 2.1. Dependency Diagram
 
 ```mermaid
 flowchart LR
@@ -61,24 +61,24 @@ flowchart LR
     R -. "revocation / policy version" .-> O
 ```
 
-**Bài học vận hành chính:** runbook phải bao phủ từ client signer tới business side effect. Một dashboard `MAC_MISMATCH` không cho biết giao dịch đã bị lặp hay chưa; một `403` chưa chứng minh signer sai.
+**Core operational lesson:** runbooks must cover the entire path from client signer to business side effects. A `MAC_MISMATCH` dashboard does not tell you whether transactions duplicated; a `403` does not prove the signer is broken.
 
-## 3. Chốt hợp đồng ký để runbook có chuẩn đối chiếu
+## 3. Locking Down the Signing Contract as a Runbook Baseline
 
-Để diễn tập nhất quán, dùng một profile **HMAC-REQ-V1 minh họa** cho `POST /integrations/orders`:
+For consistent drills, use an **illustrative `HMAC-REQ-V1` profile** for `POST /integrations/orders`:
 
-| Trường | Hợp đồng trong bài | Kiểm tra an toàn |
+| Field | Contract in This Article | Security Checks |
 | --- | --- | --- |
-| `X-Hmac-Version` | `hmac-req-v1`, đúng một | Parser phải khớp domain prefix `HMAC-REQ-V1` |
-| `X-Key-Id` | Một ID ASCII của key version | Registry chọn đúng một key |
-| `X-Timestamp` | UTC ISO-8601, độ chính xác giây | Server clock ±5 phút **giả định** |
-| `X-Nonce` | Ngẫu nhiên, uniqueness theo client | Nằm trong MAC và atomic nonce claim |
-| `Content-Type` | `application/json` | Được ký |
-| `X-Content-SHA256` | SHA-256 của **raw body bytes**, hex lowercase | So digest với bytes thực |
-| `Idempotency-Key` | Opaque operation ID cho POST | Được ký, dùng để deduplicate nghiệp vụ |
-| `X-Signature` | Base64 chuẩn của 32-byte HMAC-SHA-256 | Output, không tự đưa vào MAC input |
+| `X-Hmac-Version` | `hmac-req-v1`, exact one | Parser must match domain prefix `HMAC-REQ-V1` |
+| `X-Key-Id` | Single ASCII key version ID | Registry resolves exact one key |
+| `X-Timestamp` | UTC ISO-8601, second precision | Server clock ±5 minutes **assumed** |
+| `X-Nonce` | Random, client-scoped uniqueness | Inside MAC and atomic nonce claim |
+| `Content-Type` | `application/json` | Signed |
+| `X-Content-SHA256` | SHA-256 of **raw body bytes**, lowercase hex | Compare digest against actual bytes |
+| `Idempotency-Key` | Opaque operation ID for POST | Signed, used for business deduplication |
+| `X-Signature` | Standard Base64 of 32-byte HMAC-SHA-256 | Output only; excluded from MAC input |
 
-Canonical text minh họa dùng UTF-8, **LF 0x0A** giữa các dòng và không có LF cuối:
+Illustrative canonical text uses UTF-8, **LF `0x0A`** between lines, and no trailing LF:
 
 ```text
 HMAC-REQ-V1
@@ -92,62 +92,62 @@ x-nonce:<signed-nonce>
 x-timestamp:2026-11-28T03:15:00Z
 ```
 
-Phần trong dấu góc là **placeholder**, không phải vector đã tính. Protocol thực tế còn cần định nghĩa path/query encoding, header duplicates/OWS, body size, ký GET body rỗng như thế nào, malformed signature và phiên bản tương thích. **Runbook phải dẫn tới spec và golden vectors đã được review**, không tự suy canonicalization từ request sau khi gateway đổi.
+Values in angle brackets are **placeholders**, not computed vectors. Real protocols must also specify path/query encoding, duplicate headers/OWS, body size limits, how empty GET bodies are signed, malformed signatures, and version compatibility. **Runbooks must link to the reviewed spec and golden vectors**, never guessing canonicalization from post-gateway requests.
 
-Đối với GET, nhóm phải viết một fixture riêng có method/path/query và quy tắc header/body tương ứng; không áp dụng tùy tiện canonical POST cho mọi method.
+For GET, the team must author a dedicated fixture with its method/path/query and header/body rules; never blindly reuse POST canonicalization across every method.
 
-### 3.1. Những điều runbook tuyệt đối không được cho phép
+### 3.1. Actions the Runbook Must Strictly Forbid
 
-1. Bỏ kiểm tra chữ ký, timestamp, nonce hoặc key status để “cứu SLA”.
-2. Khi MAC với key đã khai không khớp, thử secret khác hoặc canonical versions cho tới khi có MAC đúng.
-3. Tin `X-Client-Id`, `X-Tenant-Id`, `X-Verified-Client` do người gọi tự gửi như principal đã xác thực.
-4. Tăng freshness window vô hạn hoặc xóa nonce store để giải quyết `401`.
-5. In shared secret, raw `X-Signature`, raw request body/query nhạy cảm hoặc expected MAC vào ticket/metrics.
-6. Dùng key đã `REVOKED` để tiếp tục chấp nhận request chỉ vì secret còn trong cache.
-7. Coi chữ ký HMAC hợp lệ là quyền tự động gọi mọi endpoint/tenant.
+1. Disabling signature, timestamp, nonce, or key-status checks to "save the SLA".
+2. Trying other secrets or canonical versions sequentially until one matches when the declared key's MAC fails.
+3. Trusting caller-supplied `X-Client-Id`, `X-Tenant-Id`, or `X-Verified-Client` headers as an authenticated principal.
+4. Expanding the freshness window indefinitely or wiping the nonce store to resolve `401`s.
+5. Printing shared secrets, raw `X-Signature`, sensitive raw bodies/queries, or expected MACs into tickets or metrics.
+6. Continuing to accept a `REVOKED` key simply because its secret remains cached.
+7. Treating a valid HMAC signature as blanket permission to invoke any endpoint or tenant.
 
-Những hành vi bị cấm cần xuất hiện trong mọi nhánh xử lý sự cố vì áp lực khôi phục dịch vụ thường khiến người trực chọn một “fix nhanh” nguy hiểm.
+Forbidden actions belong inside every incident branch because restoration pressure frequently tempts responders into unsafe "quick fixes".
 
-## 4. Sản phẩm bàn giao của dự án
+## 4. Project Deliverables
 
-Người học cần thiết kế một bộ hồ sơ, có thể gom trong **một runbook Markdown chính** và các liên kết đi kèm:
+Learners should assemble a documentation set, optionally centered on **one primary Markdown runbook** with supporting links:
 
-| Thành phần | Nội dung tối thiểu | Cách kiểm chứng |
+| Component | Minimum Contents | Verification Method |
 | --- | --- | --- |
-| Runbook chính | Owner, scope, dependency, triệu chứng, triage, containment, recovery, escalation | Người khác có thể diễn tập |
-| Hợp đồng HMAC | Spec version, signed bytes, key/nonce/time rules, error semantics | Golden vector và negative tests |
-| Dashboard/alert catalog | Metric, PromQL hoặc truy vấn tương đương, threshold, source/owner | Alert có dữ liệu kiểm thử |
-| Key rotation procedure | Planned/emergency, overlap/cutoff, propagation, rollback limits | Old valid MAC bị từ chối sau cutoff |
-| Replay incident procedure | Atomic nonce, TTL, multi-instance, idempotency | Không double side effect |
-| Gateway troubleshooting | Request-target, signed headers/body, trusted ingress | E2E qua proxy |
-| Incident evidence template | Timeline, verified impact, audit refs, approvals | Không lộ credential |
-| Exercise report | Test case, expected/actual, time-to-diagnose, action items | Có người review kết quả |
+| Primary runbook | Owners, scope, dependencies, symptoms, triage, containment, recovery, escalation | Someone else can execute drills from it |
+| HMAC contract | Spec version, signed bytes, key/nonce/time rules, error semantics | Golden vectors and negative tests |
+| Dashboard/alert catalog | Metrics, PromQL or equivalent queries, thresholds, sources/owners | Alerts tested against real data |
+| Key rotation procedure | Planned/emergency flows, overlap/cutoff, propagation, rollback limits | Valid old MAC fails after cutoff |
+| Replay incident procedure | Atomic nonces, TTL, multi-instance behavior, idempotency | Zero double side effects |
+| Gateway troubleshooting | Request-target, signed headers/body, trusted ingress | E2E through proxy |
+| Incident evidence template | Timeline, verified impact, audit refs, approvals | Zero leaked credentials |
+| Exercise report | Test cases, expected/actual, time-to-diagnose, action items | Peer-reviewed results |
 
-Đề xuất tên artifact cho **dự án thực hành** là `runbook-hmac-auth.md`, `hmac-alert-catalog.md` và `exercise-report.md`; đây là **ví dụ tên file người học có thể tự tạo trong dự án của mình**, không phải chỉ thị sửa các file khác của module.
+Suggested artifact filenames for the **practice project** are `runbook-hmac-auth.md`, `hmac-alert-catalog.md`, and `exercise-report.md`; these are **example filenames learners may create in their own project**, not instructions to modify other module files.
 
-## 5. Quy tắc viết runbook để có thể chạy khi đang bị sự cố
+## 5. Writing Runbooks That Work Under Incident Stress
 
-Một runbook vận hành khác tài liệu kiến thức ở chỗ nó phải giúp **người chưa viết service** hành động đúng trong hoàn cảnh căng thẳng.
+An operational runbook differs from knowledge articles by enabling **someone who did not write the service** to act safely under pressure.
 
-Mỗi procedure nên có:
+Every procedure should specify:
 
-- **Trigger:** cảnh báo hoặc dấu hiệu nào khiến phải mở procedure?
-- **Phạm vi và mức độ tác động:** route, region, clients và business side effects nào có nguy cơ?
-- **Tiền điều kiện:** quyền vào dashboard, audit, config, incident channel và môi trường thao tác.
-- **Dấu hiệu để phân biệt:** bằng chứng nào khiến chọn nhánh `401`, `403` hay dependency outage?
-- **Các bước chỉ đọc trước:** metrics, tracing metadata, policy version, health, logs đã redacted.
-- **Điểm quyết định:** nếu A thì làm gì, nếu B thì làm gì, khi nào phải dừng?
-- **Biện pháp containment:** giới hạn traffic nhạy cảm, bảo vệ không có bypass.
-- **Khôi phục:** điều kiện kỹ thuật và nghiệp vụ được phép mở lại.
-- **Xác minh:** positive và negative probes; không chỉ nhìn dashboard trở về bình thường.
-- **Rollback/escalation:** ai phê duyệt, quyết định nào không thể đảo ngược?
-- **Bằng chứng cần lưu:** mốc UTC, request correlation, deployment/policy version và side-effect audit.
+- **Trigger:** what alert or symptom opens this procedure?
+- **Scope and impact:** which routes, regions, clients, and business side effects are at risk?
+- **Prerequisites:** access to dashboards, audits, configs, incident channels, and execution environments.
+- **Diagnostic signals:** what evidence separates `401`, `403`, and dependency outages?
+- **Read-only checks first:** metrics, trace metadata, policy versions, health checks, redacted logs.
+- **Decision points:** if A do X, if B do Y, and when to stop?
+- **Containment:** throttling sensitive traffic and preserving protection without bypasses.
+- **Recovery:** technical and business preconditions required before reopening.
+- **Verification:** both positive and negative probes; never rely solely on dashboards returning to green.
+- **Rollback/escalation:** who approves, and which decisions are irreversible?
+- **Evidence to preserve:** UTC timestamps, request correlation IDs, deploy/policy revisions, and side-effect audits.
 
-**Đặt thao tác nguy hiểm phía sau điều kiện kiểm tra và phê duyệt.** Một người đọc runbook không nên thấy ngay đầu trang một lệnh xóa cache hoặc bật lại credential cũ mà không có ngữ cảnh.
+**Gate dangerous actions behind checks and approvals.** Responders must never encounter cache-wipe or key-re-enable commands right at the top of a page without context.
 
-## 6. Trang đầu runbook: owner, môi trường và quyền hành động
+## 6. Runbook Cover Page: Owners, Environment, and Action Authority
 
-Mẫu header người học cần hoàn thiện:
+Header template for the learner to complete:
 
 ```markdown
 # RUNBOOK: HMAC HTTP Request Authentication
@@ -188,41 +188,41 @@ Never permitted as an emergency shortcut:
 - Expose secret/signature/PII in chat, logs or tickets
 ```
 
-Các trường trong dấu góc phải được điền bằng hệ thống/role thật **trước khi phê duyệt**. Không điền số điện thoại/email cá nhân không được phép công bố vào tài liệu công khai. Với khẩn cấp, escalation route nên trỏ tới công cụ on-call được duy trì, thay vì một cá nhân có thể đã đổi vị trí.
+Fill bracketed placeholders with real internal systems/roles **prior to approval**. Never put unpublished personal phone numbers or emails into public docs. Escalation routes should target maintained on-call rotations rather than single individuals who may move teams.
 
-## 7. Ma trận trách nhiệm vận hành
+## 7. Operational Responsibility Matrix
 
-| Vai trò | Quyền/trách nhiệm | Không tự làm |
+| Role | Authority / Responsibility | Must Never Do Alone |
 | --- | --- | --- |
-| On-call SRE | Triage, health, rollback kỹ thuật được phê duyệt, điều phối khôi phục | Vô hiệu hóa auth vì SLO |
-| Security incident lead | Phân loại compromise, containment, revoke approval | Tự sửa side effects nghiệp vụ không đối soát |
-| API/Spring owner | Xác định lỗi canonicalizer/filter/provider, phát hành fix | Phân phối raw secret cho mọi người |
-| Gateway owner | Kiểm tra rewrite, TLS termination, forwarding, rate-limit | Tin forwarded identity từ Internet |
-| Credential owner | Provision/rotate/revoke theo chính sách, audit vault | Đưa secret vào ticket/CI log |
-| Client/partner owner | Sửa signer, đồng bộ clock/retry, kiểm tra key version | Thử legacy fallback vô điều kiện |
-| Business owner | Đối soát order/transaction và idempotency | Xóa ledger để che duplicate |
+| On-call SRE | Triaging, health checks, approved technical rollbacks, recovery coordination | Disable auth to protect SLO |
+| Security incident lead | Compromise triage, containment, revocation approval | Alter business side effects without reconciliation |
+| API/Spring owner | Diagnose canonicalizer/filter/provider bugs, ship fixes | Distribute raw secrets broadly |
+| Gateway owner | Inspect rewrites, TLS termination, forwarding, rate limits | Trust Internet-supplied forwarded identity |
+| Credential owner | Provision/rotate/revoke per policy, vault audits | Paste secrets into tickets or CI logs |
+| Client/partner owner | Fix signers, sync clocks/retries, check key versions | Unconditionally fall back to legacy auth |
+| Business owner | Reconcile orders/transactions and idempotency | Delete ledger entries to hide duplicates |
 
-Quy trình thực tế cần thể hiện **ai là incident commander** nếu nhiều nhóm cùng tham gia. “SRE xử lý” không đủ khi tác động có thể liên quan hàng nghìn đơn hàng, gian lận và nghĩa vụ thông báo.
+Real incident workflows must clarify **who serves as incident commander** when multiple teams engage. "SRE handles it" is insufficient when thousands of orders, fraud, or breach notifications may be involved.
 
-## 8. Mục tiêu vận hành và SLO minh họa
+## 8. Operational Goals and Illustrative SLOs
 
-Trước khi chọn alert thresholds, xác định điều đang đo:
+Define what is measured before picking alert thresholds:
 
-| Chỉ tiêu | Cách định nghĩa | Ngưỡng giả định để diễn tập |
+| Metric | Definition | Illustrative Drill Target |
 | --- | --- | --- |
-| Authentication availability | Tỷ lệ attempts hợp lệ được xử lý theo hợp đồng khi dependencies khỏe | `≥ 99.9%` theo kỳ SLO |
-| Verification latency | Từ parse credential tới hoàn thành HMAC + freshness claim | p95 `< 100 ms` trong staging lab |
-| Dependency health | Key registry/nonce store phục vụ request | Không có sustained errors |
-| Replay safety | Số repeat nonce **được chấp nhận** trái policy | **0** |
-| Revocation safety | Số key `REVOKED` vẫn được chấp nhận | **0** |
-| Authorization safety | Số truy cập ngoài quyền/tenant được cho phép | **0** |
-| Audit coverage | Tỷ lệ failures có reason enum và correlation phù hợp | Theo chuẩn quan sát của tổ chức |
+| Authentication availability | Fraction of valid attempts processed per contract while dependencies are healthy | `≥ 99.9%` over SLO period |
+| Verification latency | From credential parse through HMAC + freshness claim completion | p95 `< 100 ms` in staging lab |
+| Dependency health | Key registry / nonce store serving requests | Zero sustained errors |
+| Replay safety | Count of repeated nonces **accepted** violating policy | **0** |
+| Revocation safety | Count of `REVOKED` keys still accepted | **0** |
+| Authorization safety | Count of out-of-scope / cross-tenant accesses permitted | **0** |
+| Audit coverage | Fraction of failures carrying proper reason enums and correlation | Per organizational observability standard |
 
-Các con số 99.9% và 100 ms **chỉ là ví dụ**; không phải khuyến nghị áp dụng máy móc. Phải phân biệt request **hợp lệ** với request attacker gửi MAC sai: số `401` do tấn công không tự động nghĩa authentication availability giảm. SLO đo được cần có nguồn dữ liệu để phân biệt các tập traffic và biết hạn chế của chúng.
+Figures like 99.9% and 100 ms are **examples only**, not rigid universal mandates. Separate **valid** requests from attacker traffic sending bad MACs: attack-driven `401`s do not automatically mean authentication availability dropped. Measured SLOs require data sources able to distinguish traffic classes and understand their blind spots.
 
-Không đặt mục tiêu “mọi request đều `200`”: một `401` từ chối replay hoặc `403` từ chối cross-tenant chính là hành vi an toàn.
+Never set a target of "every request returns `200`": a `401` blocking replay or `403` blocking cross-tenant access is the system working safely.
 
-## 9. Dashboard tối thiểu cho người trực
+## 9. Minimum On-Call Dashboard
 
 ```mermaid
 flowchart TD
@@ -234,21 +234,21 @@ flowchart TD
     A --> G["Business effects\norders + idempotency"]
 ```
 
-Metric tên ví dụ:
+Example metric names:
 
-| Metric | Nhãn nên dùng | Điều tra gì |
+| Metric | Recommended Labels | What It Investigates |
 | --- | --- | --- |
-| `hmac_auth_attempts_total` | `service,environment,route,outcome` | Tổng attempts và tỷ lệ kết quả |
+| `hmac_auth_attempts_total` | `service,environment,route,outcome` | Total attempts and outcome ratios |
 | `hmac_auth_failures_total` | `service,reason,route` | `mac_mismatch`, `nonce_replay`, `timestamp_invalid`, `key_unusable` |
 | `hmac_nonce_claims_total` | `service,result` | `claimed/replayed/error` |
-| `hmac_auth_dependency_errors_total` | `service,dependency` | Key/secret provider và nonce store có lỗi không? |
+| `hmac_auth_dependency_errors_total` | `service,dependency` | Are key/secret providers or nonce stores failing? |
 | `hmac_auth_verification_seconds_bucket` | `service,route,le` | p95/p99 authentication latency |
-| `http_server_requests_seconds_count` | `service,route,status` nếu instrumentation hỗ trợ | Status của server ngoài HMAC layer |
-| `orders_created_total` | `service,route` | Side effects nghiệp vụ |
+| `http_server_requests_seconds_count` | `service,route,status` if supported | Server statuses outside the HMAC layer |
+| `orders_created_total` | `service,route` | Business side effects |
 
-**Không dùng high-cardinality hoặc credential làm metric labels.** Raw `X-Key-Id`, nonce, signature, request ID, trace ID, client ID tùy ý, full URI/query đều không nên là Prometheus labels. Dùng `route template`, reason enum, contract version và environment hữu hạn. Để tìm client cụ thể, truy vấn **audit có phân quyền** và chỉ tin verified client reference sau MAC hợp lệ.
+**Never use high-cardinality values or credentials as metric labels.** Raw `X-Key-Id`, nonce, signature, request ID, trace ID, arbitrary client ID, and full URI/query do not belong in Prometheus labels. Use `route template`, reason enums, contract versions, and finite environments. To isolate a specific client, query **access-controlled audits** and trust only post-MAC verified client references.
 
-### 9.1. Tỷ lệ authentication failures có số mẫu tối thiểu
+### 9.1. Authentication Failure Rate with Minimum Sample Floor
 
 ```promql
 (
@@ -274,9 +274,9 @@ and on(service, environment)
 )
 ```
 
-Ví dụ này tìm các service có failure ratio trên `5%` và hơn `100` attempts trong 5 phút. Tổ chức cần điều chỉnh theo baseline, quy mô traffic và nhóm client; nếu traffic thấp, một request lỗi có thể làm tỷ lệ nhảy lên `100%` mà không phải sự cố diện rộng.
+This example flags services exceeding a `5%` failure ratio with more than `100` attempts over 5 minutes. Tune to your baseline, traffic scale, and client mix; at low traffic, one bad request could spike the ratio to `100%` without signaling a broad outage.
 
-### 9.2. Nonce store errors và replay spike
+### 9.2. Nonce Store Errors and Replay Spikes
 
 ```promql
 sum by (service, environment) (
@@ -296,183 +296,183 @@ sum by (service, environment) (
 )
 ```
 
-Replay failure tăng có thể là do **SDK retry nguyên request** và nonce guard đang làm đúng. Ngược lại, số replay failures bằng 0 **không chứng minh** mọi replay bị chặn; nếu guard bị vô hiệu hóa sẽ không phát failure. Cần test chủ động, giám sát `auth.success`, nonce claim và side effects.
+Rising replay failures may reflect an **SDK retrying exact requests** while the nonce guard works properly. Conversely, zero replay failures **does not prove** replays are blocked; a disabled guard emits zero failures too. Run active probes and monitor `auth.success`, nonce claims, and side effects.
 
-### 9.3. Không có dữ liệu là trạng thái cần báo động
+### 9.3. Missing Data Is an Alertable State
 
-Thiết lập alert cho exporter/scrape target down, series/region biến mất và audit pipeline không nhận dữ liệu. Đừng dùng “dashboard toàn số 0” làm bằng chứng an toàn nếu monitor không còn dữ liệu.
+Configure alerts for down exporters/scrape targets, disappearing series/regions, and stalled audit pipelines. Never treat an "all-zeros dashboard" as proof of health when telemetry stopped arriving.
 
-## 10. Checklist kiểm tra định kỳ của ca trực
+## 10. Periodic On-Call Shift Checklist
 
-Trình tự đầu ca (chỉ đọc, trừ khi có phê duyệt riêng):
+Start-of-shift sequence (read-only unless explicitly approved):
 
-1. **Xác nhận telemetry** còn hoạt động ở mọi region/instance; kiểm tra scrape/audit lag.
-2. **Đọc auth outcomes** theo route, phiên bản protocol hợp lệ và deployment revision; đối chiếu baseline của cùng giờ/ngày.
-3. **So failure reasons**: `mac_mismatch`, `timestamp_invalid`, `nonce_replay`, `key_unusable`, dependency error.
-4. **Kiểm tra nonce store**: atomic operation health, latency, eviction, failover events và storage saturation.
-5. **Kiểm tra key registry/secret provider**: availability, policy version, revoked-key acceptance probes, sắp hết hạn credential.
-6. **Xác nhận clock synchronization** trên các node; sai lệch clock có thể tạo false `401` hoặc thay đổi freshness.
-7. **Đối chiếu gateway changes**: route rewrite, forwarding, HTTP protocol changes, signed header preservation.
-8. **Kiểm tra business signals**: order error rate, idempotency conflicts, duplicate order effects.
-9. **Ghi handoff**: mốc UTC, các anomalies, incident/change IDs, thao tác đang chờ review.
+1. **Verify telemetry** arrives from every region/instance; check scrape and audit lag.
+2. **Inspect auth outcomes** by route, active protocol version, and deploy revision; compare against same-hour/same-day baselines.
+3. **Compare failure reasons:** `mac_mismatch`, `timestamp_invalid`, `nonce_replay`, `key_unusable`, dependency errors.
+4. **Inspect the nonce store:** atomic op health, latency, evictions, failover events, and storage saturation.
+5. **Inspect key registry/secret provider:** availability, policy versions, revoked-key probes, upcoming credential expirations.
+6. **Confirm clock sync** across nodes; clock drift causes false `401`s or shifts freshness bounds.
+7. **Review gateway changes:** route rewrites, forwarding, HTTP protocol changes, signed header preservation.
+8. **Check business signals:** order error rates, idempotency conflicts, duplicate order effects.
+9. **Record handoff:** UTC timestamps, anomalies, incident/change IDs, pending reviews.
 
-Nếu phát hiện một key đã revoked vẫn được chấp nhận hoặc replay thành công, **không kết luận dịch vụ khỏe** dù latency và `2xx` bình thường. Đó là lỗi kiểm soát bảo mật cần escalation theo mức rủi ro.
+If a revoked key is still accepted or a replay succeeds, **never declare the service healthy** even when latency and `2xx` look normal. Treat it as a security control failure and escalate per risk level.
 
-## 11. Bảng phân luồng xử lý nhanh
+## 11. Quick Triage Routing Table
 
-| Triệu chứng | Bước phân biệt đầu tiên | Nhánh runbook |
+| Symptom | First Diagnostic Split | Runbook Branch |
 | --- | --- | --- |
-| `401` tăng sau SDK release | Reason `mac_mismatch` hay `timestamp_invalid`/`nonce_replay`? | `12`, `13` hoặc `15` |
-| `401` tăng sau gateway deploy | Có rewrite signed URI/header/body? | `16` |
-| `401` với key cũ tại cutoff | Key cũ thực sự RETIRING hay REVOKED? | `17` |
-| `403` tăng nhưng auth success không đổi | Client có authority và đúng tenant không? | `18` |
-| `503`/`5xx` khi nonce store lỗi | Tất cả requests fail closed? | `14` |
-| Replay `401` tăng nhanh | Có auth success trùng nonce hoặc duplicate side effect không? | `13` |
-| Một region chấp nhận revoked key | Cache/policy version và ingress path? | `17` + incident escalation |
-| Signature mismatch chỉ với proxy | Boundary canonicalization có thay đổi? | `16` |
-| Có dấu hiệu shared secret lộ | Key nào, quyền nào, phạm vi nào? | `17` emergency |
+| `401` spike after SDK release | Reason `mac_mismatch` vs. `timestamp_invalid`/`nonce_replay`? | `12`, `13`, or `15` |
+| `401` spike after gateway deploy | Were signed URI/headers/body rewritten? | `16` |
+| `401` on old key at cutoff | Is old key actually `RETIRING` or `REVOKED`? | `17` |
+| `403` spike while auth success steady | Does client hold authority and matching tenant? | `18` |
+| `503`/`5xx` on nonce store fault | Are all requests failing closed? | `14` |
+| Rapid `401` replay rise | Any auth successes with duplicate nonces or duplicate side effects? | `13` |
+| One region accepts revoked key | Cache/policy revision and ingress path? | `17` + incident escalation |
+| Signature mismatch only via proxy | Did boundary canonicalization change? | `16` |
+| Suspected shared secret leak | Which key, permissions, and blast radius? | `17` emergency |
 
-**Thứ tự ưu tiên:** xác nhận tình trạng bảo mật và side effects trước khi cố giảm biểu đồ lỗi. Một `401`/`403` đúng policy có thể bảo vệ hệ thống khỏi lạm dụng.
+**Priority order:** verify security posture and business side effects before trying to flatten error graphs. A policy-compliant `401`/`403` may be actively protecting the platform from abuse.
 
-## 12. Procedure A — Signature mismatch hoặc `401` tăng đột biến
+## 12. Procedure A — Signature Mismatch or Sudden `401` Spike
 
-**Trigger:** `mac_mismatch` tăng sau cập nhật SDK, gateway, server version hoặc key rotation; người dùng báo request hợp lệ bị `401`.
+**Trigger:** `mac_mismatch` spikes after an SDK, gateway, server, or key rotation change; partners report valid requests failing `401`.
 
-### 12.1. Triage chỉ đọc
+### 12.1. Read-Only Triage
 
-1. Kiểm tra error ratio so baseline theo **route template**, region và deployment revision, không gán client chỉ từ `X-Key-Id` tự khai.
-2. Xác nhận `401` đến từ **HMAC credential validation** chứ không phải HTTP parser, timestamp hết hạn hoặc replay.
-3. Trên **môi trường test**, dựng request có key test ACTIVE, timestamp/nonce mới và expected golden vector, kiểm tra signer/verifier tạo cùng canonical bytes.
-4. Kiểm tra `X-Hmac-Version`, `X-Key-Id` và signature encoding; đảm bảo key version đang active và không có duplicate header.
-5. Kiểm tra raw URI/query, percent-encoding, query order, signed Content-Type/body SHA-256 trước/sau gateway.
-6. So policy/secret provider revision; không sao chép raw secret vào ticket.
-7. Xem SDK retry có serialize body lần hai hoặc gửi request khác bytes đã ký không.
+1. Check error ratios against baseline by **route template**, region, and deploy revision; never attribute to a client solely from self-declared `X-Key-Id`.
+2. Confirm `401` originates from **HMAC credential validation** rather than the HTTP parser, expired timestamps, or replay.
+3. In a **test environment**, send a request with an `ACTIVE` test key, fresh timestamp/nonce, and golden vector to verify signer and verifier produce identical canonical bytes.
+4. Inspect `X-Hmac-Version`, `X-Key-Id`, and signature encoding; confirm the key version is active and free of duplicate headers.
+5. Inspect raw URI/query, percent-encoding, query ordering, signed `Content-Type`, and body SHA-256 before/after the gateway.
+6. Compare policy/secret provider revisions; never paste raw secrets into tickets.
+7. Check whether SDK retries re-serialize the body or alter bytes relative to what was signed.
 
-### 12.2. Quyết định và containment
+### 12.2. Decision and Containment
 
-| Nếu | Hành động |
+| If | Action |
 | --- | --- |
-| Chỉ một client triển khai signer sai | Tạm dừng client rollout, yêu cầu sửa signer và đối chiếu test vector |
-| Gateway đổi signed representation | Dừng rollout/revert thay đổi gateway đã được duyệt hoặc sửa trust boundary |
-| Registry key version chưa propagate | Xác minh activation/cutoff và đồng bộ policy an toàn |
-| Unknown key brute force traffic | Rate-limit theo edge policy; không công khai key tồn tại |
-| MAC sai do chính request đã bị sửa | Tiếp tục reject, điều tra nguồn và signed fields |
+| Only one client deployed a broken signer | Pause client rollout, have them fix signer against test vectors |
+| Gateway altered the signed representation | Halt rollout / roll back approved gateway change or fix trust boundary |
+| Key version has not propagated in registry | Verify activation/cutoff and safely sync policy |
+| Brute-force traffic with unknown keys | Rate-limit at edge policy; never reveal key existence |
+| Bad MAC due to genuinely tampered requests | Keep rejecting; investigate source and signed fields |
 
-**Không thử mọi key cũ**, không xóa URI/body khỏi MAC, không tăng timestamp window để che `mac_mismatch`. Nếu trước cutoff và key legacy vẫn được phép, việc cho một client rollback signer **có phê duyệt** khác hẳn backend tự fallback sau mỗi MAC sai.
+**Never try all old keys**, never remove URI/body from MAC, and never widen the timestamp window to hide `mac_mismatch`. Permitting an approved client-side signer rollback before cutoff when a legacy key remains valid is completely different from the backend auto-falling back on every bad MAC.
 
-### 12.3. Điều kiện phục hồi
+### 12.3. Recovery Criteria
 
-Chỉ đóng incident khi test positive bằng key/suite mục tiêu thành công, tampered request tiếp tục `401`, một request đúng quyền tới đúng controller, audit reason phản ánh đúng lỗi và không còn side effects bất thường.
+Close the incident only when positive tests with the target key/suite pass, tampered requests keep returning `401`, authorized requests reach the right controller, audit reasons reflect exact failures, and anomalous side effects stop.
 
-## 13. Procedure B — Replay spike và nghi lặp side effect
+## 13. Procedure B — Replay Spike and Suspected Duplicate Side Effects
 
-**Trigger:** `nonce_replay` tăng; có hai authenticated attempts dùng cùng nonce reference; hoặc nghiệp vụ tạo hai đơn cho một ý định.
+**Trigger:** `nonce_replay` surges; two authenticated attempts share one nonce reference; or business logic creates two orders for one intent.
 
-### 13.1. Đặt bốn câu hỏi khác nhau
+### 13.1. Ask Four Distinct Questions
 
-| Câu hỏi | Ý nghĩa |
+| Question | Meaning |
 | --- | --- |
-| Có attempt lặp không? | Client/attacker/gateway gửi một message nhiều lần |
-| Có replay bị chặn không? | `NONCE_REPLAY` xuất hiện và controller không chạy |
-| Có replay được chấp nhận không? | Hai attempts cùng nonce qua auth + claim trái invariant |
-| Có business effect bị nhân đôi không? | Hai commits/outbox events hoặc downstream actions xảy ra |
+| Are attempts repeating? | Client/attacker/gateway resending one message multiple times |
+| Are replays blocked? | `NONCE_REPLAY` emitted and controller never runs |
+| Did a replay get accepted? | Two attempts with the same nonce passed auth + claim violating invariant |
+| Did business effects duplicate? | Two commits, outbox events, or downstream calls occurred |
 
-Nhiều `401` do replay có thể chứng minh cơ chế **đang chặn đúng**. Ngược lại, hai order trùng không tự chứng minh lỗi nonce store: một client có thể ký hai request mới với nonce mới nhưng cùng ý định nghiệp vụ; khi đó cần idempotency.
+Rising replay `401`s can mean the defense is **blocking properly**. Conversely, two duplicate orders do not automatically prove a nonce-store failure: a client can sign two new requests with fresh nonces for the same business intent, which requires idempotency.
 
-### 13.2. Triage và containment
+### 13.2. Triage and Containment
 
-1. Bảo toàn audit và timeline theo **server receipt time UTC**.
-2. So kết quả `claimAtomically` theo verified client và nonce reference, không ghi raw nonce vào metrics.
-3. Kiểm tra có race **check-then-set** hoặc local cache từng pod; xác định multi-region replication/failover.
-4. So TTL marker với timestamp acceptance window. Với rule `abs(now - signedTs) <= skew`, marker cần tồn tại cho tới khi signed timestamp **không còn hợp lệ**; TTL cố định tính từ lần claim đầu thường phải bao phủ gần `2 × skew + margin` nếu request đầu đến sớm.
-5. Rà SDK/gateway retry policy: request nguyên chữ ký cũ có thể được gửi lại sau timeout.
-6. Kiểm tra key rotation có vô tình tách replay scope theo `keyId` thay vì verified client không.
-7. Đối soát business idempotency ledger, DB commits, outbox và downstream jobs.
+1. Preserve audits and timelines using **UTC server receipt time**.
+2. Inspect `claimAtomically` outcomes by verified client and nonce reference; never log raw nonces into metrics.
+3. Check for **check-then-set** races or pod-local caches; check multi-region replication/failover.
+4. Compare marker TTL against the timestamp acceptance window. Under `abs(now - signedTs) <= skew`, markers must outlive when the signed timestamp **stops being valid**; a fixed TTL from first claim must typically cover roughly `2 × skew + margin` when an early request arrives.
+5. Audit SDK/gateway retry policies: exact previously signed requests may be retried on timeouts.
+6. Check whether key rotation accidentally scoped replay by `keyId` instead of verified client.
+7. Reconcile business idempotency ledgers, DB commits, outbox records, and downstream jobs.
 
-Nếu chứng minh replay **đã được chấp nhận** hoặc side effects nhạy cảm bị nhân đôi, kích hoạt incident security/business và cân nhắc hạn chế route có chọn lọc. **Không xóa toàn bộ nonce records.** Không tắt nonce check để giảm `401`.
+If a replay **was accepted** or sensitive side effects duplicated, escalate as a security/business incident and consider selectively throttling affected routes. **Never wipe all nonce records.** Never disable nonce checks to cut `401`s.
 
-### 13.3. Phục hồi và bằng chứng
+### 13.3. Recovery and Evidence
 
-Thử tuần tự và đồng thời với cùng signed request qua ít nhất hai instances; **tối đa một atomic nonce claim được chấp nhận**, và tối đa một side effect theo hợp đồng. Retry bằng nonce mới nhưng cùng `Idempotency-Key` phải được authentication xử lý đúng và không nhân đôi nghiệp vụ. Nếu hệ thống multi-region không có global consistency, phải sửa routing/claim architecture hoặc hạn chế ingress cho tới khi bảo đảm an toàn.
+Run sequential and concurrent identical signed requests across at least two instances; **at most one atomic nonce claim succeeds**, yielding at most one side effect per contract. Retries carrying a fresh nonce and the same `Idempotency-Key` must authenticate cleanly without duplicating business work. If a multi-region setup lacks global consistency, fix routing/claim architecture or restrict ingress until safety is restored.
 
-## 14. Procedure C — Nonce store, key registry hoặc secret provider không khả dụng
+## 14. Procedure C — Nonce Store, Key Registry, or Secret Provider Unavailable
 
-**Trigger:** `hmac_auth_dependency_errors_total` tăng, timeout key/nonce store, hoặc nhiều `503` trên endpoint cần HMAC.
+**Trigger:** `hmac_auth_dependency_errors_total` spikes, key/nonce store timeouts occur, or HMAC endpoints return elevated `503`s.
 
-### 14.1. Kiểm tra ngay
+### 14.1. Immediate Checks
 
-1. Xác nhận có outage thực sự hay metrics bị mất; so các vùng và lỗi network/DNS/TLS/permission.
-2. Kiểm tra **security decision**: request không thể xác minh freshness/secret có **bị chặn trước side effect** không?
-3. Kiểm tra thư viện client của dependency có retry không giới hạn, thread exhaustion, event-loop blocking hay không.
-4. Xác định key cache có thể đã stale sau revocation không; cache chỉ được dùng theo policy consistency được duyệt.
-5. Nếu nonce `SET NX PX` timeout, có thể store đã commit nhưng response mất; **không coi là nonce mới và accept request**.
-6. Xác định khả năng phục hồi qua replica/failover theo consistency đã kiểm thử, không tự chuyển sang một nonce store độc lập.
+1. Confirm a real outage versus dropped metrics; compare regions and network/DNS/TLS/permission errors.
+2. Verify the **security decision**: are requests whose freshness or secret cannot be verified **blocked before side effects**?
+3. Check dependency client libraries for unbounded retries, thread exhaustion, or event-loop blocking.
+4. Determine whether key caches could be stale post-revocation; use caches strictly within approved consistency policies.
+5. If a nonce `SET NX PX` times out, the store may have committed while the response dropped; **never treat it as a fresh nonce and allow the request**.
+6. Assess replica/failover recovery under tested consistency guarantees rather than failing over blindly to an isolated nonce store.
 
-### 14.2. Hành động an toàn
+### 14.2. Safe Actions
 
-- **Fail closed**: trả lỗi server phù hợp, thường `503`, không tạo authenticated principal hoặc gọi business handler.
-- Hạn chế route nhạy cảm hoặc giảm lưu lượng theo phương án được phê duyệt nếu dependency không thể phục vụ.
-- Khôi phục kết nối, quyền, quota/capacity, cluster topology theo runbook của dependency.
-- Khi retry từ client, dùng timestamp/nonce/MAC **mới**, backoff và idempotency key đúng hợp đồng.
-- Không bật secret cũ đã revoked; không dùng `catch(Exception) { return true; }` hay `onErrorReturn(true)` trong reactive chain.
+- **Fail closed**: return an appropriate server error (usually `503`), never issue an authenticated principal or invoke business handlers.
+- Pause sensitive routes or shed traffic per approved plans while the dependency cannot serve.
+- Restore connectivity, permissions, quotas/capacity, and cluster topology per the dependency's runbook.
+- Client retries must use **fresh timestamps/nonces/MACs**, backoff, and contract-compliant idempotency keys.
+- Never re-enable revoked secrets; never write `catch(Exception) { return true; }` or reactive `onErrorReturn(true)`.
 
-### 14.3. Tiêu chí mở lại
+### 14.3. Reopening Criteria
 
-Probes positive (MAC + key + nonce mới) thành công, negative replay/MAC tamper vẫn bị chặn, region failover không chấp nhận duplicate nonce, dependency latency ổn và business effects đúng. Nếu nonce state bị mất do restore/failover, cần kế hoạch bảo đảm **không tái chấp nhận message trong freshness window** trước khi mở lại.
+Positive probes (MAC + key + fresh nonce) pass, negative replay/MAC-tamper probes fail, cross-region failovers reject duplicate nonces, dependency latency stabilizes, and business side effects match expectations. If nonce state was lost during a restore or failover, establish a plan ensuring **messages inside the freshness window cannot be re-accepted** before reopening.
 
-## 15. Procedure D — Clock skew hoặc timestamp format sai
+## 15. Procedure D — Clock Skew or Malformed Timestamp Format
 
-**Trigger:** `timestamp_invalid` tăng sau client release, server deploy, NTP incident hoặc thay đổi region/timezone.
+**Trigger:** `timestamp_invalid` spikes following a client release, server deploy, NTP outage, or region/timezone change.
 
-### 15.1. Kiểm tra
+### 15.1. Checks
 
-- Timestamp request đã được ký đúng UTC/format/precision của contract chưa?
-- Server receipt time và clock đồng bộ NTP thế nào ở từng node?
-- Client gửi **epoch seconds** hay **milliseconds**? Có parse local time thành UTC sai không?
-- Allowed skew ở verifier là bao nhiêu; có khác giữa regions không?
-- Timestamp có nằm trong MAC? Thay timestamp giữ MAC cũ phải bị từ chối.
-- Nonce TTL có đủ bao phủ toàn timestamp acceptance window không?
+- Is the request timestamp signed in the exact UTC/format/precision specified by the contract?
+- What are server receipt times and NTP sync status on each node?
+- Is the client sending **epoch seconds** or **milliseconds**? Did it mis-parse local time as UTC?
+- What is the verifier's allowed skew, and does it match across regions?
+- Is the timestamp covered by the MAC? Altering timestamp while keeping the old MAC must fail.
+- Does the nonce TTL cover the full timestamp acceptance window?
 
-**Không dùng timestamp do client gửi như sự thật về thời điểm request đã tới server.** Chỉ server receipt time có thể dùng để lập incident timeline.
+**Never treat client-sent timestamps as truth for when a request reached the server.** Use only server receipt time for incident timelines.
 
-### 15.2. Xử lý
+### 15.2. Remediation
 
-Sửa clock source, client timestamp format, cấu hình parsing hoặc gateway delay sau khi xác minh nguyên nhân. Nếu cần thay allowed skew, phải có đánh giá rủi ro và phê duyệt; window rộng làm **tăng thời gian message bị lộ có thể bị replay** nếu nonce control có lỗi. Không vô hiệu hóa freshness chỉ vì một đối tác dùng sai timezone.
+Fix clock sources, client timestamp formatting, parser configs, or gateway delays after identifying root cause. Changing allowed skew requires risk review and approval; wider windows **extend the exposure window for captured messages** if nonce controls fail. Never disable freshness simply because one partner mishandled timezones.
 
-**Xác minh:** test mốc `now ± allowedSkew` với boundary inclusive/exclusive theo spec, request ngoài window vẫn `401` và nonce TTL không hết trước khi request không còn hợp lệ.
+**Verification:** test `now ± allowedSkew` boundaries for inclusive/exclusive behavior per spec, verify out-of-window requests still return `401`, and verify nonce TTL outlives request validity.
 
-## 16. Procedure E — Gateway/proxy làm lệch canonical request
+## 16. Procedure E — Gateway/Proxy Distorting the Canonical Request
 
-**Trigger:** `mac_mismatch` tăng sau sửa route, HTTP library, TLS termination, reverse proxy hoặc phiên bản gateway.
+**Trigger:** `mac_mismatch` spikes after route, HTTP library, TLS termination, reverse proxy, or gateway changes.
 
-Ví dụ:
+Example:
 
 ```text
-SDK ký:     POST /integrations/orders?source=partner
-Gateway:   rewrite /integrations → /internal
-Backend:   POST /internal/orders?source=partner
+SDK signs:     POST /integrations/orders?source=partner
+Gateway:       rewrites /integrations → /internal
+Backend sees:  POST /internal/orders?source=partner
 
-Nếu verifier lấy path nội bộ sau rewrite, canonical bytes không khớp.
+If the verifier uses the post-rewrite internal path, canonical bytes fail to match.
 ```
 
 ### 16.1. Triage
 
-1. Xác nhận **điểm verify thực tế** theo ADR/spec; trong hệ thống thực hành, backend verify và route HMAC không được rewrite signed request-target.
-2. So gateway config revision trước/sau sự cố, HTTP/1.1 ↔ HTTP/2/3, header normalization, duplicate headers, request-target và exact body bytes.
-3. Kiểm tra `Content-Type`, `Content-Encoding`, `X-Key-Id`, `X-Timestamp`, `X-Nonce` và `X-Content-SHA256` có đổi sau signer không.
-4. Kiểm tra `Connection: X-Signature` hoặc hop-by-hop stripping có làm mất authentication header không; malformed input phải bị reject.
-5. Không tin forwarded/original-URI headers do client Internet tự khai; cần trust boundary bảo vệ nếu sử dụng.
-6. Dùng golden test request qua **gateway test môi trường có kiểm soát**; không dump secret hoặc canonical request chứa dữ liệu nhạy cảm lên production logs.
+1. Confirm the **intended verification point** per ADR/spec; here the backend verifies and HMAC routes must not rewrite signed request-targets.
+2. Compare gateway configs before/after the incident, HTTP/1.1 ↔ HTTP/2/3 behavior, header normalization, duplicate headers, request-target, and exact body bytes.
+3. Check whether `Content-Type`, `Content-Encoding`, `X-Key-Id`, `X-Timestamp`, `X-Nonce`, or `X-Content-SHA256` changed post-signer.
+4. Check whether `Connection: X-Signature` or hop-by-hop stripping removed authentication headers; malformed inputs must be rejected.
+5. Never trust Internet-supplied forwarded/original-URI headers; enforce a protected trust boundary if internal metadata is used.
+6. Send golden test requests through a **controlled staging gateway**; never dump secrets or canonical requests carrying sensitive data into production logs.
 
-### 16.2. Hướng khắc phục hợp lệ
+### 16.2. Valid Remediations
 
-Rollback route rewrite gây lỗi khi được phép; bảo đảm signed representation được giữ nguyên, hoặc phát hành contract version/kiến trúc verify tại gateway trước rewrite với authenticated internal assertion. **Không bỏ URI/query, signed header hoặc body khỏi MAC** để “đỡ mismatch”.
+Roll back breaking route rewrites where approved; preserve the signed representation, or ship a versioned contract / pre-rewrite gateway verification architecture emitting authenticated internal assertions. **Never drop URI/query, signed headers, or body from the MAC** just to "reduce mismatches".
 
-**Xác minh:** positive request qua từng ingress được chấp nhận, tampered method/path/body bị từ chối, direct backend bypass không có, `X-Verified-Client` bên ngoài không tạo principal.
+**Verification:** positive requests pass across every ingress, tampered method/path/body fail, direct backend bypasses are blocked, and external `X-Verified-Client` headers never forge principals.
 
-## 17. Procedure F — Planned/emergency key rotation và revoked-key acceptance
+## 17. Procedure F — Planned/Emergency Key Rotation and Revoked-Key Acceptance
 
-### 17.1. Trạng thái key phải được ghi rõ
+### 17.1. Key States Must Be Explicit
 
 ```mermaid
 flowchart LR
@@ -482,58 +482,58 @@ flowchart LR
     A -. "compromise / emergency" .-> X
 ```
 
-Runbook planned rotation cần có **key ID mới và secret mới thật sự khác**. Client dùng key B phải ký lại với secret B, không chỉ đổi header ID. Server chỉ chọn một key version theo key ID và policy; không thử các secrets khác khi MAC sai.
+Planned rotation requires a **genuinely distinct new key ID and secret**. Clients switching to key B must sign with secret B rather than just changing the header ID. The server selects one key version by key ID and policy; never try other secrets when the MAC fails.
 
-### 17.2. Runbook planned rotation
+### 17.2. Planned Rotation Runbook
 
-| Mốc | Hành động | Bằng chứng đạt |
+| Stage | Action | Passing Evidence |
 | --- | --- | --- |
-| Chuẩn bị | Inventory key/client/route, approval, UTC cutoff, owner, fallback policy | Change record được duyệt |
-| Provision B | Sinh secret đủ entropy qua secret manager, trạng thái PREPARED | Audit provisioning, không lộ material |
-| Activate B | B ACTIVE ở mọi điểm verify, A RETIRING có cutoff | Positive MAC B thành công |
-| Chuyển client | SDK đổi primary signer A → B, đúng contract/key ID | Verified traffic B tăng |
-| Observe | Theo dõi `401`, `mac_mismatch`, nonce, latency, business SLO | Không regression |
-| Cutoff A | Revoke A theo **server clock**, invalidate cache/region | Valid MAC A bị `401` ở mọi ingress |
-| Cleanup | Xử lý old key material theo retention, close change | Không còn đường accept A |
+| Preparation | Inventory keys/clients/routes, approvals, UTC cutoff, owners, fallback policy | Approved change record |
+| Provision B | Generate high-entropy secret via secret manager, state `PREPARED` | Provisioning audit, zero leaked material |
+| Activate B | B `ACTIVE` at all verifiers, A `RETIRING` with cutoff | Positive MAC B succeeds |
+| Switch client | SDK moves primary signer A → B per contract/key ID | Verified B traffic rises |
+| Observe | Monitor `401`, `mac_mismatch`, nonces, latency, business SLOs | Zero regressions |
+| Cut off A | Revoke A per **server clock**, invalidate caches/regions | Valid MAC A returns `401` at all ingresses |
+| Cleanup | Handle old key material per retention, close change | Zero paths remain accepting A |
 
-Các mốc lịch và overlap phải được duyệt theo hoàn cảnh; không có quy tắc “luôn phải giữ key cũ thêm bảy ngày” cho mọi hệ thống.
+Schedules and overlap periods require situational approval; there is no universal rule to "always keep old keys for seven days".
 
-### 17.3. Runbook emergency rotation
+### 17.3. Emergency Rotation Runbook
 
-Khi nghi shared secret đã bị lộ:
+When shared secret compromise is suspected:
 
-1. Kích hoạt **security incident**, xác định key version, quyền của client, tenant/route và window.
-2. Bảo toàn forensic evidence, chặn credential có nguy cơ bằng policy phía server theo mức nghiêm trọng; không mặc định giữ overlap.
-3. Khóa đường bypass qua gateway/backend/regions, xác minh revocation propagation và cache freshness.
-4. Sinh/cấp secret mới qua **kênh không bị xâm nhập**, không copy raw key vào ticket/CI log.
-5. Khôi phục signer/client và business traffic có kiểm soát; kiểm tra anti-replay/idempotency.
-6. Điều tra request mới ký hợp lệ có thể do attacker tạo; **nonce store không chặn attacker đã biết secret tự sinh nonce mới**.
-7. Chỉ đóng sự cố khi old valid MAC bị reject và đã đối soát business impact.
+1. Declare a **security incident**, identifying key version, client permissions, tenants/routes, and exposure window.
+2. Preserve forensic evidence and block the at-risk credential server-side per severity; do not leave an overlap window by default.
+3. Close bypass paths across gateways/backends/regions; verify revocation propagation and cache freshness.
+4. Generate/deliver a new secret over an **uncompromised channel**; never paste raw keys into tickets or CI logs.
+5. Restore client signers and business traffic cleanly; verify anti-replay and idempotency.
+6. Investigate freshly signed valid requests the attacker may have sent; **the nonce store cannot stop an attacker holding the secret from minting new nonces**.
+7. Close the incident only once old valid MACs are rejected everywhere and business impact is reconciled.
 
-Nếu một instance vẫn chấp nhận key A REVOKED sau cutoff, coi là lỗi an ninh cần containment và escalation. “Không có ai dùng key A hôm nay” không chứng minh A bị chặn; phải **chủ động thử MAC A hợp lệ** trong môi trường/test ingress được phê duyệt.
+If any instance still accepts a `REVOKED` key A after cutoff, treat it as a security defect requiring immediate containment and escalation. "Nobody used key A today" does not prove A is blocked; **actively test a valid MAC A** against an approved test/ingress path.
 
-### 17.4. Rollback với key cũ có được không?
+### 17.4. Can We Roll Back to the Old Key?
 
-Trong **planned** migration, trước cutoff và khi secret A không bị compromised, có thể cho client tạm dùng A trong cửa sổ chính sách được phê duyệt. Sau cutoff hoặc trong **emergency compromise**, tự bật lại A là **không hợp lệ** nếu chưa qua đánh giá security. Có thể rollback code triển khai B nhưng vẫn giữ policy **cấm A** nếu kiến trúc hỗ trợ.
+In a **planned** migration before cutoff when secret A is uncompromised, you may temporarily revert clients to A within an approved policy window. After cutoff or during an **emergency compromise**, re-enabling A is **invalid** without formal security sign-off. You may roll back application code deploying B while keeping **A blocked** if the architecture supports it.
 
-## 18. Procedure G — `403` tăng nhưng HMAC vẫn đúng
+## 18. Procedure G — `403` Spikes While HMAC Remains Valid
 
-Một request có MAC hợp lệ chỉ chứng minh authentication theo key/client; nó không có nghĩa client được phép mọi nghiệp vụ.
+A request with a valid MAC proves key/client authentication; it does not grant permission for arbitrary operations.
 
-| Tình huống | Authentication | Authorization | HTTP mong đợi |
+| Scenario | Authentication | Authorization | Expected HTTP |
 | --- | --- | --- | --- |
-| MAC sai, revoked key, replay | Thất bại | Không chạy | `401` |
-| MAC đúng của `partner-reporting`, gọi `POST /orders` | Thành công | Thiếu `ORDER_CREATE` | `403` |
-| MAC đúng của `partner-fulfillment`, truy cập tenant A | Thành công | Sai tenant/ownership | `403` hoặc `404` theo policy |
-| MAC đúng, quyền và tenant đúng | Thành công | Cho phép | `2xx`/response nghiệp vụ |
+| Bad MAC, revoked key, replay | Fails | Does not run | `401` |
+| Valid MAC for `partner-reporting` calling `POST /orders` | Succeeds | Lacks `ORDER_CREATE` | `403` |
+| Valid MAC for `partner-fulfillment` accessing tenant A | Succeeds | Wrong tenant/ownership | `403` or `404` per policy |
+| Valid MAC, valid permissions and tenant | Succeeds | Allowed | `2xx` / business response |
 
-**Triage:** xem verified principal/tenant/authorities từ Spring Security, policy revision, route matcher, ownership lookup, token principal mapping và side effects. Không tăng quyền hoặc làm MAC lax chỉ để giảm `403`.
+**Triage:** inspect verified principal/tenant/authorities in Spring Security, policy revisions, route matchers, ownership lookups, token principal mappings, and side effects. Never escalate privileges or weaken MAC checks to make `403`s go away.
 
-**Xác minh:** `@WithMockUser` không phải positive control thích hợp cho endpoint yêu cầu HMAC thật. Dùng `MockMvc`/`WebTestClient` chạy security filter/chain thực, với key test và nonce hợp lệ; assert authentication thành công nhưng authorization từ chối theo policy.
+**Verification:** `@WithMockUser` is not a valid positive control for HMAC-required endpoints. Use `MockMvc`/`WebTestClient` running the real security filter chain with test keys and valid nonces; assert authentication succeeded yet authorization denied per policy.
 
-## 19. Audit, dữ liệu điều tra và bảo vệ bí mật
+## 19. Audits, Forensics, and Secret Protection
 
-Một bản ghi thất bại có thể dùng schema như sau:
+A failure record can use a schema like:
 
 ```json
 {
@@ -552,21 +552,21 @@ Một bản ghi thất bại có thể dùng schema như sau:
 }
 ```
 
-Đây là **dữ liệu giả**, không phải log production. `verifiedClientRef` có thể được ghi sau khi MAC và key status đã được xác minh, nếu audit schema phân biệt “MAC verified” với “authentication đã hoàn tất”; với request chưa có MAC hợp lệ phải là unknown/null, không lấy client ID do caller tự khai.
+This is **dummy data**, not a production log. `verifiedClientRef` may be logged once MAC and key status pass, if the audit schema separates "MAC verified" from "authentication completed"; for unverified requests, leave it unknown/null rather than trusting caller-declared client IDs.
 
-Một audit thành công cần gắn request correlation, verified client reference, key version **được phép lưu**, contract version, endpoint template và outcome. Tránh giữ signed headers/body hoặc raw nonce nếu không cần. Nếu bắt buộc phải nối nhiều requests có cùng nonce trong điều tra, dùng một **nonce reference opaque** được tính bằng audit-specific key và encoding không mơ hồ, với quyền truy cập/retention được đánh giá.
+A success audit should link request correlation, verified client reference, **log-safe** key version, contract version, endpoint template, and outcome. Avoid storing signed headers/bodies or raw nonces unnecessarily. If linking repeated requests sharing a nonce is strictly needed for investigations, compute an **opaque nonce reference** with an audit-specific key and unambiguous encoding under reviewed access controls and retention.
 
-**Không ghi:**
+**Never log:**
 
-- Shared secret, key material hoặc toàn bộ `System.getenv()`.
-- Full `X-Signature`, expected MAC, private key/credential response từ vault.
-- Raw HTTP body, query chứa PII, user tokens hoặc dữ liệu thanh toán.
-- Key ID/nonce/request ID vô hạn vào metric labels.
-- Trace baggage hoặc ticket mô tả đủ dữ liệu để tái tạo một request có thể replay.
+- Shared secrets, key material, or full `System.getenv()`.
+- Full `X-Signature`, expected MACs, or raw vault secret responses.
+- Raw HTTP bodies, queries holding PII, user tokens, or payment details.
+- Unbounded key IDs/nonces/request IDs in metric labels.
+- Trace baggage or tickets containing enough material to reconstruct a replayable request.
 
-Nếu cần bằng chứng nhạy cảm cho forensic, dùng kho điều tra được cấp quyền, mã hóa và chain-of-custody theo chính sách. Không gửi raw secrets qua chat của incident.
+If sensitive evidence is required for forensics, store it in an authorized, encrypted forensic vault with chain-of-custody controls. Never send raw secrets in incident chat.
 
-## 20. Mẫu incident card: một trang để copy vào runbook
+## 20. Incident Card Template: One-Page Runbook Copy
 
 ```markdown
 ## INCIDENT: <short description>
@@ -620,80 +620,80 @@ Closeout:
 - Action owners + dates: <references>
 ```
 
-Lưu trữ card trong hệ thống incident quản lý quyền, không paste credential vào template. Mọi giả định “không có tác động” phải có bằng chứng từ nghiệp vụ/audit; khi chưa đối soát xong hãy ghi **chưa xác minh**.
+Store cards in an access-controlled incident system; never paste credentials into templates. Every claim of "zero impact" must rest on business/audit reconciliation; until verified, mark **unverified**.
 
-## 21. Change checklist trước/sau deploy HMAC verifier, gateway hoặc SDK
+## 21. Pre/Post-Deploy Change Checklist for HMAC Verifier, Gateway, or SDK
 
-| Pha | Kiểm tra | Tiêu chí qua |
+| Phase | Check | Passing Criteria |
 | --- | --- | --- |
-| Trước change | Có ticket, approver, scope, canary, rollback plan | Owner rõ ràng |
-| Spec | Canonical contract/key binding không đổi ngoài ý định | Golden vectors PASS |
+| Pre-change | Ticket, approver, scope, canary, rollback plan | Clear owner |
+| Spec | Canonical contract / key binding unchanged unless intended | Golden vectors PASS |
 | Security | Unknown key, MAC tamper, replay, revoked key, authz tests | Negative tests PASS |
-| Dependency | Vault/registry/nonce store health, timeout behavior | Fail closed đã kiểm chứng |
-| Gateway | URI/query, signed headers/body, H1/H2/H3 nếu hỗ trợ | E2E contract PASS |
-| Clock | Format và skew giữa regions | Freshness boundary PASS |
-| Key rotation | Key activation/revocation window | Không nhận key sau cutoff |
-| Canary | Verified successes, `401/403/503`, latency, business SLO | Không regression chưa giải thích |
-| Sau deploy | Audit/policy version trên mọi pods/regions | Không stale instance |
-| Rollback | Không bật lại key revoked hoặc algorithm bị cấm | Security policy vẫn còn hiệu lực |
+| Dependency | Vault/registry/nonce store health and timeout behavior | Fail-closed verified |
+| Gateway | URI/query, signed headers/body, H1/H2/H3 if supported | E2E contract PASS |
+| Clock | Format and cross-region skew | Freshness boundaries PASS |
+| Key rotation | Key activation/revocation windows | No acceptance post-cutoff |
+| Canary | Verified successes, `401/403/503`, latency, business SLOs | Zero unexplained regressions |
+| Post-deploy | Audit/policy revision across all pods/regions | Zero stale instances |
+| Rollback | Never re-enables revoked keys or banned algorithms | Security policy remains enforced |
 
-**Rollback kỹ thuật không đồng nghĩa rollback policy bảo mật.** Khi deploy bản cũ, phải bảo đảm key revocation và canonical contract của request đang chấp nhận vẫn đúng chính sách.
+**Technical rollback does not mean rolling back security policy.** When deploying older code, confirm key revocations and active canonical contracts remain enforced.
 
-## 22. Diễn tập dự án: tạo bằng chứng trước khi runbook được duyệt
+## 22. Project Drills: Generating Evidence Before Runbook Approval
 
-Chỉ dùng **local/staging lab được cấp phép**, fake tenants/keys, limit traffic/bytes và endpoint có dữ liệu test. Tuyệt đối không thực hiện brute force hoặc các thay đổi destructive trên production để “thử runbook”.
+Use only **authorized local/staging labs**, dummy tenants/keys, traffic/byte caps, and test-data endpoints. Never run brute-force tests or destructive changes against production to "test a runbook".
 
-### Lab 1 — Positive HMAC và lỗi MAC
+### Lab 1 — Positive HMAC and Bad MAC
 
-Chuẩn bị key B ACTIVE trong test registry và fixed `Clock`. Gửi POST có canonical method/URI/signed header/body đầy đủ và nonce mới. Kiểm tra HTTP success, verified client/tenant, authority và một order. Sửa **một byte body hoặc key ID** nhưng giữ MAC cũ: phải nhận `401`, không có order thứ hai.
+Provision an `ACTIVE` key B in the test registry with a fixed `Clock`. Send a POST carrying full canonical method/URI/signed headers/body and a fresh nonce. Verify HTTP success, verified client/tenant, authorities, and one created order. Flip **one byte of the body or key ID** keeping the old MAC: must return `401`, with no second order.
 
-**Bằng chứng cần lưu:** expected/actual HTTP status, internal reason code, request correlation đã redacted và side-effect count.
+**Evidence to save:** expected/actual HTTP status, internal reason code, redacted correlation ID, and side-effect count.
 
-### Lab 2 — Replay tuần tự và đồng thời
+### Lab 2 — Sequential and Concurrent Replay
 
-Gửi lại **nguyên signed request** sau khi first attempt thành công. Verify replay `401`; không có side effect lần hai. Chạy hai attempts đồng thời trên hai instances dùng chung nonce store: tối đa một atomic nonce claim thành công. Thử thêm TTL boundary với timestamp gần hai đầu cửa sổ.
+Resend the **exact same signed request** after the first attempt succeeds. Verify `401` replay and zero duplicate side effects. Run two concurrent attempts across two instances sharing the nonce store: at most one atomic claim succeeds. Also test TTL boundaries near both edges of the time window.
 
-**Bằng chứng:** audit `NONCE_REPLAY`, nonce store result counters, số order/ledger records và trace của hai instances. Không giữ raw nonce production trong báo cáo.
+**Evidence:** `NONCE_REPLAY` audit, nonce-store result counters, order/ledger record counts, and traces from both instances. Omit raw production nonces from reports.
 
-### Lab 3 — Nonce store unavailable
+### Lab 3 — Nonce Store Unavailable
 
-Trong staging, mô phỏng timeout/connection failure ở test nonce store. Request có MAC đúng phải **fail closed**, trả lỗi server phù hợp và không gọi handler. Khôi phục store, kiểm tra positive mới thành công và replay cũ tiếp tục bị chặn.
+In staging, simulate a timeout/connection failure against the test nonce store. Requests with valid MACs must **fail closed**, return an appropriate server error, and skip the handler. Restore the store, verify fresh positive requests pass, and confirm old replays stay blocked.
 
-**Bằng chứng:** `hmac_auth_dependency_errors_total` tăng, không có `auth.success` cho request chưa claim và không có order mới.
+**Evidence:** `hmac_auth_dependency_errors_total` increments, zero `auth.success` for unclaimed requests, zero new orders.
 
-### Lab 4 — Rotation và revocation
+### Lab 4 — Rotation and Revocation
 
-Key A RETIRING trước cutoff, B ACTIVE. Ký request hợp lệ với A và B bằng hai secrets khác nhau; xác minh đúng policy. Dùng `Clock.fixed` chuyển qua cutoff; request MAC A **đúng** vẫn phải nhận `401`, B còn hợp lệ. Giả lập một cache stale ở region B và xác nhận cơ chế invalidation/fail closed.
+Key A is `RETIRING` before cutoff, B is `ACTIVE`. Sign valid requests with A and B using two distinct secrets; verify policy compliance. Advance `Clock.fixed` past cutoff; requests with a **valid MAC for A** must return `401`, while B stays valid. Simulate a stale cache on region B and verify invalidation/fail-closed kicks in.
 
-**Bằng chứng:** tests cho before/at/after cutoff, verified key reference cho B, lỗi `KEY_RETIRED`/`KEY_UNUSABLE` cho A.
+**Evidence:** tests before/at/after cutoff, verified key reference for B, `KEY_RETIRED`/`KEY_UNUSABLE` errors for A.
 
-### Lab 5 — Gateway rewrite và HTTP header handling
+### Lab 5 — Gateway Rewrites and HTTP Header Handling
 
-Gửi request HMAC signed thật qua gateway test. Thử rewrite path hoặc header signed ngoài contract; request phải reject hoặc gateway verify đúng điểm đã thiết kế. Thử duplicate `X-Key-Id`, bị loại `X-Signature`, HTTP/1.1 và HTTP/2 nếu hạ tầng hỗ trợ.
+Send real HMAC-signed requests through the test gateway. Test path rewrites or out-of-contract signed headers; requests must either reject or verify at the designed boundary. Test duplicate `X-Key-Id`, stripped `X-Signature`, and HTTP/1.1 vs. HTTP/2 where supported.
 
-**Bằng chứng:** correlation giữa ingress/egress test, expected canonical bytes hash không nhạy cảm và status; không bỏ signed field để làm test xanh.
+**Evidence:** correlation between ingress/egress tests, non-sensitive expected canonical byte hashes, and statuses; never drop signed fields to turn tests green.
 
-### Lab 6 — Authentication khác authorization
+### Lab 6 — Authentication vs. Authorization
 
-Client reporting ký đúng GET, có `ORDER_READ`, chỉ được đọc order thuộc tenant A. Cùng client ký đúng POST nhưng không có `ORDER_CREATE` → `403`. Client fulfillment ký đúng POST → được tạo order trong tenant B; truy cập tài nguyên tenant A → `403`/`404` theo policy.
+Client `partner-reporting` signs a GET validly with `ORDER_READ` and reads only tenant A orders. The same client validly signs a POST without `ORDER_CREATE` → `403`. Client `partner-fulfillment` validly signs a POST → creates an order in tenant B; accessing tenant A resources → `403`/`404` per policy.
 
-**Bằng chứng:** verified principal từ registry, authorities, ownership check và absence/presence của side effects.
+**Evidence:** registry-backed verified principal, authorities, ownership checks, and presence/absence of side effects.
 
-### Lab 7 — Drill ngẫu nhiên với người trực mới
+### Lab 7 — Blind Drill with a New Responder
 
-Người viết runbook chuẩn bị một trong các scenario nhưng **không tiết lộ trước loại lỗi**; người khác dùng runbook để:
+The runbook author prepares one scenario **without revealing the fault type upfront**; another responder uses the runbook to:
 
-1. Phân loại `401` vs `403` vs `503`.
-2. Chỉ ra ba tín hiệu để thu hẹp nguyên nhân.
-3. Đề xuất containment không giảm mức bảo vệ.
-4. Xác định owner/phê duyệt và điều kiện rollback.
-5. Đưa ra positive/negative tests trước khi đóng incident.
+1. Classify `401` vs. `403` vs. `503`.
+2. Identify three signals narrowing down root cause.
+3. Propose containment without lowering protections.
+4. Identify owners/approvals and rollback preconditions.
+5. Specify positive/negative tests before closing the incident.
 
-Không đánh giá diễn tập dựa trên việc thao tác nhanh bằng mọi giá. **Phát hiện khi nào phải dừng và gọi Security** là một kết quả đúng.
+Never grade drills on speed at all costs. **Recognizing when to stop and escalate to Security** is a passing outcome.
 
-## 23. Bộ kiểm thử hỗ trợ runbook: Java, MockMvc, WebTestClient
+## 23. Test Suites Backing the Runbook: Java, MockMvc, WebTestClient
 
-Một runbook đáng tin phải chỉ tới test suites có khả năng thực hiện các khẳng định. Các interface sau là **giả định của project**, không phải API có sẵn trong Spring:
+A credible runbook points to test suites capable of proving its claims. Interfaces below are **project assumptions**, not built-in Spring APIs:
 
 ```java
 @SpringBootTest
@@ -703,9 +703,9 @@ class HmacOperationsSmokeTest {
 
     @Test
     void oldValidMacRejectedAfterRevocation() throws Exception {
-        // Fixture: Clock.fixed tại thời điểm sau cutoff,
-        // registry vẫn có key A nhưng trạng thái REVOKED,
-        // testSigner tạo MAC A đúng bằng test secret.
+        // Fixture: Clock.fixed past cutoff,
+        // registry still holds key A in REVOKED state,
+        // testSigner creates valid MAC A using test secret.
         SignedRequest signed = testSigner.signedPost(
                 "fulfillment-2026a",
                 "/integrations/orders",
@@ -717,15 +717,15 @@ class HmacOperationsSmokeTest {
                 .content(signed.body()))
             .andExpect(status().isUnauthorized());
 
-        // Assert orderRepository: không có side effect.
-        // Assert audit reason nội bộ: KEY_RETIRED/KEY_UNUSABLE.
+        // Assert orderRepository: zero side effects.
+        // Assert internal audit reason: KEY_RETIRED/KEY_UNUSABLE.
     }
 }
 ```
 
-Một test `401` dùng signature placeholder sai **không chứng minh** key revoked đã được policy chặn; phải có MAC **toán học đúng** của key A và positive control của B. `SignedRequest`/`testSigner` là test helpers do ứng dụng tự viết.
+A `401` test using a fake placeholder signature **does not prove** policy blocked the revoked key; it requires a **mathematically valid MAC** for key A plus a positive control for B. `SignedRequest`/`testSigner` are project-authored test helpers.
 
-Trong WebFlux:
+In WebFlux:
 
 ```java
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
@@ -751,86 +751,86 @@ class HmacWebFluxOperationsSmokeTest {
 }
 ```
 
-Đây là **parser-negative example**; thực tế cần assert lỗi do **duplicate key ID** bằng test hook/audit code và dùng positive control có đầy đủ `X-Content-SHA256`/`Idempotency-Key`. Nếu không, `400/401` có thể do thiếu header hoặc signature placeholder. Một HTTP client có thể gộp nhiều header values; để test duplicate wire-level phải kiểm tra server thật/gateway parser trong môi trường kiểm soát. Trong test WebFlux, verify/nonce claim phải được compose trong reactive chain; không `block()`/`subscribe()` thủ công làm handler chạy trước xác thực.
+This is a **parser-negative example**; real tests must assert rejection specifically for **duplicate key IDs** via test hooks/audit codes and include a positive control supplying full `X-Content-SHA256`/`Idempotency-Key`. Otherwise `400/401` might stem from missing headers or placeholder signatures. Some HTTP clients coalesce multi-valued headers; test wire-level duplicates against the real server/gateway parser in a controlled environment. In WebFlux, compose verification and nonce claims within the reactive chain; never call `.block()`/`.subscribe()` manually, which could let handlers run prior to authentication.
 
-### 23.1. Kiểm thử độc lập với HTTP status
+### 23.1. Testing Independently of HTTP Status
 
-| Case | Positive control | Negative outcome + side effect |
+| Case | Positive Control | Negative Outcome + Side Effects |
 | --- | --- | --- |
-| MAC và body digest | Request MAC đúng `2xx` | Body tamper `401`, không tạo order |
-| Freshness | Timestamp hợp lệ `2xx` | Expired/future `401` |
-| Nonce | Nonce mới `2xx` | Replay `401`, không side effect |
-| Key lifecycle | Active B `2xx` | Revoked A với MAC đúng `401` |
+| MAC and body digest | Valid-MAC request `2xx` | Body tamper `401`, no order created |
+| Freshness | Valid timestamp `2xx` | Expired/future `401` |
+| Nonce | Fresh nonce `2xx` | Replay `401`, zero side effects |
+| Key lifecycle | Active B `2xx` | Revoked A with valid MAC `401` |
 | Authz | Fulfillment POST `2xx` | Reporting POST `403` |
-| Tenant | Đúng tenant `2xx` | Cross-tenant `403/404` |
-| Dependency error | Store khỏe `2xx` | Outage lỗi server, fail closed |
-| Gateway | Signed route đúng `2xx` | Mutated signed path reject |
+| Tenant | Matching tenant `2xx` | Cross-tenant `403/404` |
+| Dependency error | Healthy store `2xx` | Outage server error, fail closed |
+| Gateway | Valid signed route `2xx` | Mutated signed path rejected |
 
-**Không dùng `@WithMockUser` để biến HMAC-only endpoint thành positive control**; điều đó kiểm thử authorization với user giả lập nhưng không chứng minh authentication HMAC.
+**Never use `@WithMockUser` to fake a positive control on HMAC-only endpoints**; that tests authorization with a mock user without proving HMAC authentication.
 
-## 24. Tiêu chí nghiệm thu bài thực hành (100 điểm)
+## 24. Project Acceptance Criteria (100 Points)
 
-| Hạng mục | Điểm | Điều kiện tối thiểu |
+| Category | Points | Minimum Requirement |
 | --- | ---: | --- |
-| Scope, kiến trúc, owner, trust boundary | 10 | Người trực biết verifier ở đâu và phụ thuộc gì |
-| HMAC contract, key/version, freshness, authN/authZ | 15 | Có nguyên tắc bất biến, không fallback |
-| Daily health & dashboard/alerts | 10 | Metrics có nguồn, threshold có baseline/số mẫu |
-| Runbook signature mismatch/gateway/timestamp | 15 | Triage có điều kiện và negative tests |
-| Runbook replay và dependency outage | 15 | Atomic nonce/TTL/consistency và fail closed |
-| Planned/emergency key rotation | 15 | Bounded overlap, revoke, active old-key rejection |
-| Audit, privacy và escalation | 10 | Không lộ secret; owner/approval rõ |
-| Diễn tập và bằng chứng đóng sự cố | 10 | Positive/negative controls, business impact |
-| **Tổng** | **100** | |
+| Scope, architecture, owners, trust boundaries | 10 | On-call knows where verification occurs and what it depends on |
+| HMAC contract, key/version, freshness, authN/authZ | 15 | Explicit invariants, zero fallback |
+| Daily health & dashboards/alerts | 10 | Sourced metrics, baselines/volume-floored thresholds |
+| Runbooks for signature mismatch/gateway/timestamp | 15 | Conditional triage and negative tests |
+| Runbooks for replay and dependency outages | 15 | Atomic nonces/TTL/consistency and fail-closed |
+| Planned/emergency key rotation | 15 | Bounded overlap, revocation, active old-key rejection |
+| Audit, privacy, and escalation | 10 | Zero secret leakage; clear owners/approvals |
+| Drills and incident closeout evidence | 10 | Positive/negative controls, business impact reconciliation |
+| **Total** | **100** | |
 
-**Điều kiện loại trừ dù tổng điểm cao:** runbook hướng dẫn tắt MAC/nonce/authorization để hồi phục, cho request đi tiếp khi key/nonce store không xác minh được, tiếp tục chấp nhận revoked key không có risk approval, hoặc đưa secret production vào tài liệu. Đây là các lỗi làm mất chức năng bảo vệ cốt lõi.
+**Automatic disqualifiers regardless of score:** runbooks instructing responders to turn off MAC/nonce/authorization to recover, allowing requests through when key/nonce stores cannot verify, continuing to accept revoked keys without formal risk approval, or embedding production secrets in documentation. Such flaws defeat core security protections.
 
-## 25. Checklist cuối cùng trước khi phê duyệt runbook
+## 25. Final Pre-Approval Checklist for the Runbook
 
-| Câu hỏi | Hoàn thành? |
+| Question | Complete? |
 | --- | --- |
-| Có owner, môi trường, route, phiên bản contract và ngày review? |  |
-| Có sơ đồ gateway/backend/registry/secret manager/nonce store/business? |  |
-| Có dashboard, audit query, escalation route **đang hoạt động**? |  |
-| Có phân biệt `401` credentials, `403` authorization, `503` dependency outage? |  |
-| Có bước điều tra chỉ đọc trước thao tác thay đổi trạng thái? |  |
-| Có cảnh báo và action khi nonce store consistency/TTL lỗi? |  |
-| Có quy trình planned và emergency rotation, cutoff theo server clock? |  |
-| Có điều kiện tuyệt đối không nhận key revoked và không fallback? |  |
-| Có hướng dẫn xử lý gateway rewrite/signed headers/body? |  |
-| Có bảo vệ secret, signature, body/query nhạy cảm trong logs/tickets? |  |
-| Có kiểm tra business idempotency và side effects sau replay? |  |
-| Có positive/negative test cho từng nhánh triage và recovery? |  |
-| Có diễn tập người trực mới và ghi lại điều runbook chưa rõ? |  |
-| Có owner cho các action items và thời điểm review lại? |  |
+| Are owners, environment, routes, contract version, and review date listed? |  |
+| Is there a diagram of gateway/backend/registry/secret manager/nonce store/business? |  |
+| Are dashboards, audit queries, and escalation routes **live and verified**? |  |
+| Are `401` credentials, `403` authorization, and `503` dependency outages distinguished? |  |
+| Do read-only investigation steps precede state-changing actions? |  |
+| Are alerts and actions defined for nonce-store consistency/TTL failures? |  |
+| Are planned and emergency rotation workflows defined with server-clock cutoffs? |  |
+| Is there an absolute prohibition against accepting revoked keys or falling back? |  |
+| Is guidance included for gateway rewrites, signed headers, and bodies? |  |
+| Are secrets, signatures, and sensitive bodies/queries protected in logs/tickets? |  |
+| Are business idempotency and post-replay side effects checked? |  |
+| Do positive/negative tests exist for every triage and recovery branch? |  |
+| Was a blind drill run with a new responder and ambiguities documented? |  |
+| Do action items have owners and review dates? |  |
 
-Những ô chưa đạt cần có người chịu trách nhiệm và trạng thái **Draft**; không mô tả runbook là “production-ready” chỉ vì đã hoàn thành viết Markdown.
+Incomplete rows require an assigned owner and **Draft** status; never mark a runbook "production-ready" merely because the Markdown text is written.
 
-## 26. Các câu hỏi tự kiểm tra
+## 26. Self-Check Questions
 
-**1. Khi `401` tăng, runbook có nên khuyến nghị thử mọi secret cũ để tìm key khớp?** Không. Server phải chọn đúng một key ID/version theo registry; fallback có thể tạo key confusion và phá cutoff.
+**1. When `401`s spike, should the runbook recommend trying all old secrets to find a match?** No. The server must select exact one key ID/version per registry; fallbacks cause key confusion and break cutoffs.
 
-**2. Nhiều `NONCE_REPLAY` có đồng nghĩa hệ thống đã tạo giao dịch trùng?** Không. Phải đối chiếu auth successes, atomic nonce claims và business effects. Nhiều replay bị reject có thể là bằng chứng kiểm soát hoạt động.
+**2. Do high `NONCE_REPLAY` counts automatically mean duplicate transactions occurred?** No. Cross-check auth successes, atomic nonce claims, and business effects. High replay rejections can prove the control is working.
 
-**3. Nonce store timeout có nên cho request đi tiếp trong 30 giây?** Không. Phải fail closed; nếu không thể kiểm chứng freshness, không được chạy handler.
+**3. When the nonce store times out, should requests be allowed through for 30 seconds?** No. Fail closed; if freshness cannot be verified, handlers must not execute.
 
-**4. Vì sao `403` không nên khắc phục bằng cách đổi HMAC secret?** `403` phản ánh authorization denial khi danh tính đã được xác thực; vấn đề có thể ở quyền hoặc tenant ownership.
+**4. Why shouldn't `403` errors be fixed by rotating HMAC secrets?** `403` indicates authorization denial after identity succeeded; the issue lies in permissions or tenant ownership.
 
-**5. Tại sao phải có valid old-key MAC test sau cutoff?** Để chứng minh policy thật sự chặn key bị thu hồi, không chỉ vì client đã ngừng gửi request dùng key đó.
+**5. Why is a valid-MAC test with the old key required after cutoff?** To prove policy actively blocks revoked keys, not merely that clients stopped sending them.
 
-**6. Khi gateway rewrite signed URI, có thể bỏ URI khỏi canonical request không?** Không. Phải thống nhất representation và trust boundary hoặc verify trước rewrite theo thiết kế có review.
+**6. When a gateway rewrites signed URIs, can we remove the URI from the canonical request?** No. Align representations and trust boundaries, or verify prior to rewrite per a reviewed design.
 
-**7. Tại sao không xóa toàn bộ nonce records sau incident?** Việc xóa có thể cho replay những request vẫn còn trong timestamp window.
+**7. Why must we never wipe all nonce records after an incident?** Wiping enables replay of requests whose timestamps are still valid.
 
-**8. Client retry POST sau timeout cần làm gì?** Theo contract, có thể phải tạo nonce/timestamp/MAC mới và giữ business idempotency key; không tự phát lại signed message cũ rồi yêu cầu server bỏ anti-replay.
+**8. What must a client do when retrying a POST after a timeout?** Per contract, typically mint a new nonce/timestamp/MAC while preserving the business idempotency key; never resend the old signed message and ask the server to skip anti-replay.
 
-**9. Runbook đã có PromQL nhưng không có alert cho scrape mất dữ liệu thì sao?** Khi monitor mất dữ liệu, số lỗi gần 0 có thể chỉ là không thấy traffic; cần kiểm tra absence/target health.
+**9. What happens if a runbook has PromQL queries yet no alert for missing scrape data?** When monitoring stops receiving data, near-zero errors can simply mean zero visibility; monitor target health and data absence.
 
-**10. Một runbook được xem là tốt khi nào?** Khi người khác có thể dựa vào đó phân loại đúng sự cố, thao tác an toàn, biết điểm dừng/escalation và đưa ra bằng chứng rằng security invariants lẫn business effects đã được giữ nguyên.
+**10. When is an operational runbook considered strong?** When someone else can use it to classify incidents accurately, act safely, recognize stop/escalation gates, and prove security invariants and business effects remained intact.
 
-## 27. Ghi nhớ
+## 27. Key Takeaways
 
-**Viết runbook vận hành là biến thiết kế HMAC thành những quyết định có thể thực hiện và kiểm chứng trong ngày bình thường lẫn lúc sự cố.** Một tài liệu tốt bắt đầu từ trust boundary, owner và hợp đồng canonical request; chuyển thành health checks, alert, triage, containment, recovery và tests. Không thể lấy một hướng dẫn “restart service rồi theo dõi” thay cho quy trình bảo vệ credential, freshness và business side effects.
+**Writing an operational runbook turns an HMAC design into actionable, verifiable decisions during both normal operations and incidents.** Strong documentation starts from trust boundaries, owners, and the canonical request contract, then builds into health checks, alerts, triage, containment, recovery, and tests. "Restart the service and watch" can never substitute for procedures safeguarding credentials, freshness, and business side effects.
 
-Với hệ thống HTTP HMAC, những bất biến phải hiện diện ở mọi runbook: **method/URI/signed headers/body được bảo vệ, key ID chọn đúng secret version còn hiệu lực, timestamp/nonce chống replay bằng atomic store, gateway không phá hợp đồng ký, hạ tầng lỗi phải fail closed, và authentication không thay thế authorization**.
+In HTTP HMAC systems, these invariants belong in every runbook: **method/URI/signed headers/body are protected, key IDs select exact valid secret versions, timestamp/nonce prevent replay via an atomic store, gateways never break the signing contract, dependency outages fail closed, and authentication never replaces authorization**.
 
-Khi diễn tập, hãy chứng minh cả **request hợp lệ đi qua** lẫn **request bị sửa, replay, dùng key revoked hoặc truy cập sai quyền bị từ chối**. Chỉ đóng sự cố sau khi đã kiểm tra business effects, tất cả ingress/region và bằng chứng audit phù hợp. Runbook hoàn thành không phải vì có đủ mục lục, mà vì **người trực có thể dựa vào nó để khôi phục dịch vụ mà không làm giảm bảo mật**.
+During drills, prove both that **valid requests succeed** and that **tampered, replayed, revoked-key, or unauthorized requests are rejected**. Close an incident only after verifying business effects, all ingresses/regions, and proper audit evidence. A runbook is complete not because its table of contents looks full, but because **on-call responders can rely on it to restore service without weakening security**.

@@ -1,125 +1,125 @@
-# Kiểm thử alternate encoding trong canonicalization và phòng chống injection
+# Testing Alternate Encodings in Canonicalization and Injection Prevention
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **giá trị**, **biểu diễn đã mã hóa** (*encoded representation*) và **dạng chuẩn hóa** (*canonical form*).
-2. Nhận diện những đường đi mà percent-encoding, HTML entity, JSON escape, Unicode normalization hoặc nhiều lớp mã hóa khiến các thành phần xử lý hiểu một đầu vào theo cách khác nhau.
-3. Thiết kế tập ca kiểm thử alternate encoding cho query, path, JSON, form, HTML, tên tệp và dữ liệu đi qua nhiều dịch vụ.
-4. Kiểm tra các bất biến bảo mật: dữ liệu được giải mã theo đúng giao thức, validation áp dụng trên biểu diễn thực sự được dùng, không có bước giải mã bất ngờ sau validation và dữ liệu không biến thành cú pháp tại sink.
-5. Viết kiểm thử tự động có kết quả mong đợi cụ thể, phân biệt **hành vi parser** với **chính sách an toàn của ứng dụng**.
+1. Distinguish a **value**, its **encoded representation**, and its **canonical form**.
+2. Identify paths where percent-encoding, HTML entities, JSON escapes, Unicode normalization, or multi-layer encoding cause processing components to interpret an input differently.
+3. Design alternate-encoding test suites for queries, paths, JSON, forms, HTML, filenames, and data traversing multiple services.
+4. Verify security invariants: data is decoded per protocol, validation runs on the representation actually used, no unexpected post-validation decoding occurs, and data never becomes syntax at a sink.
+5. Write automated tests with concrete expected outcomes, distinguishing **parser behavior** from **application security policy**.
 
-Bài thuộc chương **Canonicalization** của module **SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION**, với chủ đề trực tiếp là **Kiểm thử alternate encoding**. Phạm vi module bao gồm các dạng injection khi dữ liệu không tin cậy bị diễn giải thành lệnh, truy vấn hoặc cú pháp thực thi: SQL/NoSQL, OS command, LDAP, XPath, template, XSS và prompt injection. Canonicalization giúp các tầng thống nhất cách hiểu dữ liệu, trong khi tham số hóa, output encoding, kiểm tra quyền và giới hạn hành động vẫn là các biện pháp bắt buộc tại nơi sử dụng.
+This lesson belongs to the **Canonicalization** chapter of module **SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION**, focusing directly on **Testing Alternate Encodings**. The module scope covers injection classes where untrusted data is interpreted as commands, queries, or executable syntax: SQL/NoSQL, OS commands, LDAP, XPath, templates, XSS, and prompt injection. Canonicalization aligns interpretation across layers, while parameterization, output encoding, authorization checks, and action restrictions remain mandatory at the point of use.
 
-## 1. Alternate encoding là gì?
+## 1. What Is Alternate Encoding?
 
-Một nội dung có thể được viết theo nhiều biểu diễn khác nhau. Ví dụ ký tự `<` có thể xuất hiện:
+The same content can be written in multiple representations. For instance, the `<` character can appear as:
 
-| Biểu diễn | Ngữ cảnh | Thành phần có thể diễn giải |
+| Representation | Context | Component That May Interpret It |
 |---|---|---|
-| `<` | Văn bản thông thường | Không cần giải mã |
-| `%3C` hoặc `%3c` | Percent-encoding trong URL | URL parser / percent decoder |
-| `%253C` | Ký tự `%` được percent-encode | URL parser giải mã **một lần** thành `%3C` |
-| `&lt;`, `&#60;`, `&#x3C;` | HTML character reference | HTML parser tại ngữ cảnh thích hợp |
-| `\u003C` | Chuỗi có escape JSON nếu xuất hiện trong văn bản JSON hợp lệ | JSON parser |
-| `\x3C` | JavaScript string escape trong ngữ cảnh cú pháp JavaScript phù hợp | JavaScript parser |
-| `PHNhbXBsZT4=` | Base64 của `<sample>` | Chỉ được giải mã nếu giao thức/ứng dụng quy định Base64 |
+| `<` | Plain text | No decoding needed |
+| `%3C` or `%3c` | Percent-encoding in a URL | URL parser / percent decoder |
+| `%253C` | Percent-encoded `%` character | URL parser decodes **once** to `%3C` |
+| `&lt;`, `&#60;`, `&#x3C;` | HTML character reference | HTML parser in an appropriate context |
+| `\u003C` | JSON string escape within valid JSON text | JSON parser |
+| `\x3C` | JavaScript string escape in a matching JS syntax context | JavaScript parser |
+| `PHNhbXBsZT4=` | Base64 of `<sample>` | Decoded only if protocol/application specifies Base64 |
 
-Các biểu diễn trong bảng **không tự động tương đương ở mọi nơi**. Ví dụ, `&lt;` trong JSON là năm ký tự văn bản; JSON parser không biến chuỗi đó thành `<`. Tương tự, `%3C` trong body JSON không mặc nhiên được giải mã theo URL. Một lỗ hổng có thể xuất hiện nếu một thành phần kiểm tra biểu diễn ban đầu, nhưng thành phần kế tiếp giải mã hoặc chuẩn hóa rồi đưa kết quả vào cú pháp có quyền thực thi.
+Representations in this table **are not automatically equivalent everywhere**. For instance, `&lt;` inside JSON is five text characters; a JSON parser does not convert it to `<`. Similarly, `%3C` inside a JSON body is not implicitly URL-decoded. A vulnerability can arise if one component checks the initial representation while a subsequent component decodes or normalizes it and feeds the result into executable syntax.
 
-Trong thực tế, *alternate encoding* dùng để nói tới nhiều dạng biểu diễn được chuyển đổi qua các quy tắc mã hóa; *canonicalization* là bước đưa những biểu diễn mà **nghiệp vụ xem là tương đương** về một dạng chuẩn để so sánh, kiểm tra hoặc lưu trữ. Không nên mặc định mọi chuỗi nhìn gần giống nhau đều phải chuẩn hóa thành cùng một chuỗi.
+In practice, *alternate encoding* refers to multiple representations converted via encoding rules; *canonicalization* is the step of mapping representations that **business logic treats as equivalent** into a single canonical form for comparison, validation, or storage. Never assume every visually similar string must normalize to the same string.
 
-## 2. Vì sao alternate encoding liên quan đến injection?
+## 2. Why Does Alternate Encoding Relate to Injection?
 
-Giả sử bộ lọc của ứng dụng kiểm tra đầu vào trước khi một tầng khác giải mã:
+Suppose an application filter inspects input before another layer decodes it:
 
 ~~~text
-Client gửi              q=%253Csample%253E
-Sau URL parser           q=%3Csample%3E
-Sau decode lần nữa       q=<sample>
-Đưa vào HTML sai cách    HTML parser có thể diễn giải dấu < và >
+Client sends             q=%253Csample%253E
+After URL parser         q=%3Csample%3E
+After decoding again     q=<sample>
+Inserted into HTML badly HTML parser may interpret < and >
 ~~~
 
-Chuỗi `<sample>` ở đây chỉ là **dấu hiệu kiểm thử vô hại** để quan sát số lần giải mã; nó chưa phải payload XSS. Rủi ro thực tế phát sinh khi kết quả được đưa vào `innerHTML`, template, một đoạn SQL hoặc ngữ cảnh cú pháp khác.
+The string `<sample>` here is simply a **benign test marker** to observe decode depth; it is not an XSS payload. Real risk arises when the result enters `innerHTML`, a template, an SQL snippet, or another syntax context.
 
-Một quy tắc kiểm tra chuỗi dạng thô có thể không nhận thấy nội dung mà parser cuối cùng xử lý. Ngược lại, một hệ thống giải mã lặp đi lặp lại "đến khi không còn thay đổi" có thể làm dữ liệu hợp lệ mất ý nghĩa hoặc trở thành ký tự điều khiển.
+A validation rule inspecting raw strings may miss the content seen by the final parser. Conversely, repeatedly decoding “until nothing changes” can corrupt valid data or turn it into control characters.
 
 ~~~mermaid
 flowchart LR
-    A["Dữ liệu thô trên wire"] --> B["Gateway / URL parser"]
-    B --> C["Ứng dụng validate"]
+    A["Raw data on the wire"] --> B["Gateway / URL parser"]
+    B --> C["Application validates"]
     C --> D["Service / job / database"]
-    D --> E["Bộ tiêu thụ cuối"]
-    E --> F{"Có diễn giải thành cú pháp?"}
-    F -->|Có| G["Bảo vệ theo sink: bind / encode / API"]
-    F -->|Không| H["Xử lý như dữ liệu"]
-    B -. "Giải mã theo giao thức" .-> C
-    D -. "Không decode bất ngờ" .-> E
+    D --> E["Final consumer"]
+    E --> F{"Interpreted as syntax?"}
+    F -->|Yes| G["Sink defense: bind / encode / API"]
+    F -->|No| H["Handled as data"]
+    B -. "Decode per protocol" .-> C
+    D -. "No unexpected decode" .-> E
 ~~~
 
-Đường đi dữ liệu cần được khảo sát theo từng tầng. Câu hỏi không chỉ là "có ký tự nguy hiểm hay không", mà còn là **ai giải mã, giải mã khi nào, dùng charset nào, validation áp dụng trên biểu diễn nào và sink thực sự diễn giải điều gì**.
+Data paths must be examined layer by layer. The question is not merely “are there dangerous characters?” but **who decodes, when do they decode, with which charset, on which representation does validation run, and what does the sink actually interpret**.
 
-## 3. Nguyên tắc thiết kế ca kiểm thử
+## 3. Principles for Designing Test Cases
 
-Trước khi gửi payload, hãy xác định hợp đồng của endpoint hoặc luồng xử lý:
+Before sending test inputs, define the endpoint or pipeline contract:
 
-1. **Đầu vào trên wire:** path, query string, body JSON, URL-encoded form, multipart field, header hoặc thông điệp từ queue?
-2. **Bước parse hợp lệ:** thành phần nào được phép percent-decode, parse JSON, decode HTML entity hoặc chuẩn hóa Unicode?
-3. **Biểu diễn chuẩn:** ứng dụng có chủ đích dùng NFC, case folding, lowercasing enum, chuẩn hóa đường dẫn hoặc IDNA không?
-4. **Bước validation:** schema kiểm tra dữ liệu **sau parse** và **trước khi sử dụng** hay chỉ quét byte thô?
-5. **Nơi tiêu thụ:** dữ liệu được đưa vào SQL, NoSQL, filesystem, shell, HTML/DOM, LDAP/XPath, template, log hay agent AI?
-6. **Kết quả mong đợi:** request được chấp nhận như dữ liệu thuần, bị từ chối theo schema, hay bị từ chối vì encoding không hợp lệ? Khi được chấp nhận, kết quả phải giữ đúng ý nghĩa.
+1. **Input on the wire:** path, query string, JSON body, URL-encoded form, multipart field, header, or queue message?
+2. **Valid parsing steps:** which components are permitted to percent-decode, parse JSON, decode HTML entities, or Unicode-normalize?
+3. **Canonical representation:** does the app intentionally use NFC, case folding, enum lowercasing, path normalization, or IDNA?
+4. **Validation step:** does the schema inspect data **after parsing** and **before use**, or merely scan raw bytes?
+5. **Consuming sink:** does data flow to SQL, NoSQL, filesystem, shell, HTML/DOM, LDAP/XPath, templates, logs, or an AI agent?
+6. **Expected outcome:** should the request be accepted as pure data, rejected by schema, or rejected for invalid encoding? When accepted, output must preserve exact intended meaning.
 
-Một ca kiểm thử chất lượng cần ghi **input bytes/biểu diễn**, **điểm bắt đầu kiểm thử**, **bước giải mã kỳ vọng**, **quy tắc nghiệp vụ**, **sink** và **quan sát cần xác nhận**. Chỉ gửi một chuỗi được encode rồi thấy HTTP 200 không đủ để khẳng định an toàn.
+A quality test case records **wire input bytes/representation**, **entry point**, **expected decode steps**, **business rules**, **sink**, and **verified observation**. Simply sending an encoded string and seeing HTTP 200 does not prove safety.
 
-### Các bất biến (invariants) nên xác nhận
+### Invariants to Verify
 
-- **I1 — Parser có hợp đồng:** mỗi tầng giải mã đúng chuẩn được cấu hình, không tùy tiện áp dụng decoder của ngữ cảnh khác.
-- **I2 — Không có diễn giải bất ngờ sau validation:** chuỗi đã kiểm tra không bị một tầng khác biến thành cú pháp thực thi ngoài thiết kế.
-- **I3 — Đồng nhất khi so sánh:** những biểu diễn nghiệp vụ định nghĩa là tương đương được xử lý nhất quán trong kiểm tra, phân quyền và thực thi.
-- **I4 — Từ chối dạng bất hợp lệ:** sequence percent/UTF-8 sai hoặc cấu trúc không thuộc schema được từ chối hoặc xử lý theo chính sách đã công bố; không để các tầng có cách hiểu mâu thuẫn.
-- **I5 — Tách dữ liệu khỏi mã:** bind parameter cho query; output encoding/DOM API cho HTML; argument array cho chương trình ngoài; schema cho NoSQL; quyền hạn độc lập cho AI.
-- **I6 — Giới hạn tài nguyên:** kiểm soát byte, số lớp định dạng hợp lệ, độ dài sau giải mã, độ sâu và thời gian xử lý.
+- **I1 — Contract-bound parsers:** each layer decodes strictly per configured spec, never arbitrarily applying decoders from other contexts.
+- **I2 — No unexpected post-validation interpretation:** validated strings are never transformed by another layer into unintended executable syntax.
+- **I3 — Consistency in comparison:** representations defined as business-equivalent are treated consistently across validation, authorization, and execution.
+- **I4 — Reject invalid forms:** malformed percent/UTF-8 sequences or out-of-schema structures are rejected or handled under published policy; layers never disagree on interpretation.
+- **I5 — Separate data from code:** bind parameters for queries; output encoding/DOM APIs for HTML; argument arrays for external programs; schemas for NoSQL; independent privileges for AI.
+- **I6 — Resource limits:** cap raw bytes, permitted format layers, post-decode length, nesting depth, and processing time.
 
-Không nên yêu cầu "mọi đầu vào phải decode đúng một lần" cho tất cả hệ thống. Một request hợp lệ có thể trải qua **nhiều bộ parser khác nhau** theo giao thức: URL decoder cho query, sau đó JSON parser nếu một field được **định nghĩa rõ** là chuỗi JSON. Điều cần cấm là giải mã dư thừa hoặc không có trong hợp đồng, đặc biệt khi validation đã hoàn thành.
+Do not mandate “every input must decode exactly once” across all systems. A valid request can pass through **multiple distinct parsers** per protocol: a URL decoder for the query, then a JSON parser if a field is **explicitly defined** as a JSON string. What must be prohibited is redundant or out-of-contract decoding, especially after validation has completed.
 
-## 4. Bảng kiểm thử percent-encoding cho URL
+## 4. Percent-Encoding Test Table for URLs
 
-Trong URI, `%HH` biểu diễn một byte; các byte có thể tạo thành ký tự UTF-8. Với query theo quy tắc `application/x-www-form-urlencoded`, dấu `+` đại diện cho khoảng trắng và `%2B` biểu diễn dấu cộng literal. Quy tắc này không được tự động áp dụng cho mọi thành phần của path hoặc URL.
+In URIs, `%HH` represents one byte; bytes can combine into UTF-8 characters. In queries following `application/x-www-form-urlencoded`, `+` represents a space and `%2B` represents a literal plus sign. This rule must not be applied blindly to every path or URL component.
 
-Bảng sau giả định đầu vào là **giá trị query của field `q`** được đọc bằng parser tuân thủ URLSearchParams; cột kỳ vọng chỉ thể hiện chuỗi sau **một lần parse query**, chưa bao gồm validation nghiệp vụ.
+The table below assumes inputs are **query values for field `q`** read by a `URLSearchParams`-compliant parser; the expected column shows the string after **one query parse**, prior to business validation.
 
-| Giá trị raw của query | Giá trị `q` sau parser | Ý nghĩa kiểm thử |
+| Raw Query Value | `q` After Parser | Testing Significance |
 |---|---|---|
-| `q=hello` | `hello` | Ca chuẩn |
-| `q=%3Csample%3E` | `<sample>` | Ký tự đánh dấu được percent-encode |
-| `q=%3csample%3e` | `<sample>` | Chữ hoa/thường của hex tương đương |
-| `q=%253Csample%253E` | `%3Csample%3E` | Double encoding, **không** tự decode lần hai |
-| `q=%25253Csample%25253E` | `%253Csample%253E` | Triple encoding, giữ nguyên một lớp còn lại |
-| `q=hello+world` | `hello world` | Dấu cộng trong URL-encoded query |
-| `q=hello%2Bworld` | `hello+world` | Dấu cộng literal |
-| `q=O%27Neil` | `O'Neil` | Chuỗi có nháy đơn hợp lệ, quan sát an toàn SQL |
-| `q=%2E%2E%2Freports` | `../reports` | Thành phần đường dẫn sau decode |
-| `q=%252E%252E%252Freports` | `%2E%2E%2Freports` | Dấu hiệu nguy cơ decode lặp nếu dùng làm path |
-| `q=%26lt%3Bsample%26gt%3B` | `&lt;sample&gt;` | HTML entity chưa được HTML-decode |
-| `q=%5Cu003Csample%5Cu003E` | `\u003Csample\u003E` | Ký tự gạch chéo ngược và chữ `u` vẫn là text |
-| `q=%0D%0A` | CRLF (hai ký tự điều khiển) | Kiểm tra đường log/header, không cần injection thật |
-| `q=%00` | Ký tự NUL | Kiểm tra quy tắc cấm control char và API bên dưới |
-| `q=%C3%A9` | `é` (U+00E9) | UTF-8 hợp lệ |
-| `q=e%CC%81` | `e` + U+0301 | Chuỗi nhìn giống `é` nhưng khác code point |
+| `q=hello` | `hello` | Baseline case |
+| `q=%3Csample%3E` | `<sample>` | Percent-encoded markup characters |
+| `q=%3csample%3e` | `<sample>` | Equivalent uppercase/lowercase hex |
+| `q=%253Csample%253E` | `%3Csample%3E` | Double encoding; **must not** auto-decode a second time |
+| `q=%25253Csample%25253E` | `%253Csample%253E` | Triple encoding; retains remaining outer layer |
+| `q=hello+world` | `hello world` | Plus sign in URL-encoded query |
+| `q=hello%2Bworld` | `hello+world` | Literal plus sign |
+| `q=O%27Neil` | `O'Neil` | Valid string with single quote; verify SQL safety |
+| `q=%2E%2E%2Freports` | `../reports` | Path segments after decoding |
+| `q=%252E%252E%252Freports` | `%2E%2E%2Freports` | Indicator of repeated-decode risk if used as path |
+| `q=%26lt%3Bsample%26gt%3B` | `&lt;sample&gt;` | Un-HTML-decoded HTML entities |
+| `q=%5Cu003Csample%5Cu003E` | `\u003Csample\u003E` | Backslash and `u` remain literal text |
+| `q=%0D%0A` | CRLF (two control chars) | Verify log/header paths without actual injection |
+| `q=%00` | NUL character | Verify control-char rejection and underlying APIs |
+| `q=%C3%A9` | `é` (U+00E9) | Valid UTF-8 |
+| `q=e%CC%81` | `e` + U+0301 | Looks like `é` yet has different code points |
 
-Khi ứng dụng cần chọn **tên file an toàn**, `../reports` không phải giá trị hợp lệ dù nó xuất hiện trực tiếp hay thông qua percent-encoding. Cách kiểm soát thích hợp là kiểm tra ký tự, phân đoạn, đường dẫn đích thực tế và quyền filesystem sau khi parser đã trả về dữ liệu, thay vì cố dự đoán mọi cách viết bằng danh sách chuỗi thô.
+When an application selects a **safe filename**, `../reports` is invalid whether supplied directly or via percent-encoding. The right control is validating characters, segments, actual target path, and filesystem permissions after the parser returns data, rather than trying to enumerate raw-string variants on a blocklist.
 
-### Những trường hợp parser có thể xử lý khác nhau
+### Cases Where Parsers Can Behave Differently
 
-Các giá trị như `%ZZ`, dấu `%` đứng cuối, `%C0%AF` hoặc `%E0%80%AF` cần được kiểm thử riêng. Hai chuỗi cuối không phải mã hóa UTF-8 hợp lệ của dấu `/`; chúng là các dạng byte không hợp lệ, và decoder chuẩn UTF-8 cần từ chối hoặc thay thế theo quy tắc rõ ràng. Không coi chúng là một biểu diễn hợp lệ khác của dấu slash.
+Values like `%ZZ`, trailing `%`, `%C0%AF`, or `%E0%80%AF` must be tested separately. The latter two are not valid UTF-8 encodings of `/`; they are invalid byte sequences that compliant UTF-8 decoders must reject or replace under explicit rules. Never treat them as another valid representation of a slash.
 
-Một số parser thay byte UTF-8 không hợp lệ bằng U+FFFD, một số trả lỗi, một số giữ phần percent chưa giải mã. Kiểm thử phải xác minh **chính sách của endpoint** và sự đồng nhất giữa gateway, ứng dụng và dịch vụ sau. Với API yêu cầu đầu vào UTF-8 hợp lệ, nên từ chối sequence sai ngay tại điểm parsing thay vì tiếp tục với một giá trị đã biến đổi khó kiểm soát.
+Some parsers replace invalid UTF-8 bytes with U+FFFD, some error, and some preserve undecoded percent sequences. Tests must verify **endpoint policy** and agreement across gateway, app, and downstream services. For APIs requiring valid UTF-8, reject invalid sequences at parse time instead of proceeding with a mutated value.
 
-## 5. Mã kiểm thử tự động: URL parser và double decoding
+## 5. Automated Test Code: URL Parsers and Double Decoding
 
-Đoạn Node.js sau minh họa cách xác minh những giá trị mà `URLSearchParams` trả về. Để tự kiểm thử, đặt vào file thử nghiệm của dự án và chạy bằng test runner tương ứng; các ca này kiểm tra **hành vi parser**, chưa xác nhận hệ thống thực tế được triển khai an toàn.
+The Node.js snippet below illustrates verifying values returned by `URLSearchParams`. To run self-checks, place it in a project test file and run with the matching test runner; these cases verify **parser behavior**, not full end-to-end production security.
 
 ~~~javascript
 import test from "node:test";
@@ -164,25 +164,25 @@ test("double encoding does not trigger another decode", () => {
   const value = parseQueryOnce("q=%252E%252E%252F");
   assert.equal(value, "%2E%2E%2F");
 
-  // Một bước decode thừa sẽ làm đổi nghĩa dữ liệu:
+  // An extra decode step alters data meaning:
   assert.equal(decodeURIComponent(value), "../");
 });
 ~~~
 
-Trong code thực tế, nếu framework đã có `req.query.q`, không gọi `decodeURIComponent(req.query.q)` chỉ vì dữ liệu xuất phát từ query. Cần tìm hiểu parser của framework đã xử lý đến đâu. Không đưa query đã parse trở lại một URL decoder mà không có hợp đồng dữ liệu yêu cầu bước đó.
+In production code, if the framework already provides `req.query.q`, never call `decodeURIComponent(req.query.q)` merely because the data came from a query. Verify how far the framework's parser already went. Never feed an already-parsed query back into a URL decoder without a data contract requiring that step.
 
-### Kiểm tra percent syntax và UTF-8 nghiêm ngặt
+### Strict Percent-Syntax and UTF-8 Checks
 
-`URLSearchParams` có cơ chế xử lý lỗi riêng, vì vậy nếu API yêu cầu từ chối mọi percent sequence không hợp lệ, cần một chính sách kiểm tra raw query **trước khi** mất thông tin byte. Một cách minh họa:
+`URLSearchParams` has its own error-handling behavior, so if an API must reject every invalid percent sequence, enforce a raw-query check policy **before** byte information is lost. An illustrative approach:
 
 ~~~javascript
 function validateRawPercentEncoding(rawQuery) {
   if (typeof rawQuery !== "string" || rawQuery.length > 2000) {
     throw new Error("Invalid raw query");
   }
-  // decodeURIComponent sẽ báo lỗi với %HH không đầy đủ,
-  // phần trăm sai cú pháp hoặc UTF-8 percent-encoded không hợp lệ.
-  // Không dùng kết quả hàm này để tách query hay thay thế URLSearchParams.
+  // decodeURIComponent throws on incomplete %HH,
+  // malformed percent signs, or invalid percent-encoded UTF-8.
+  // Do not use its output to split queries or replace URLSearchParams.
   decodeURIComponent(rawQuery.replace(/\+/g, "%20"));
 }
 
@@ -196,41 +196,41 @@ function parseStrictQuery(rawQuery) {
 }
 ~~~
 
-Đây là ví dụ chính sách cho query nhận UTF-8. Trong triển khai thật, cần làm rõ cách lấy **raw query** từ server trước khi proxy hoặc router biến đổi; kiểm thử thực tế từ byte HTTP đầu vào đến handler. Kiểm tra phía ứng dụng không thay được kiểm soát về charset/byte tại edge. Quy định có từ chối dấu `%` literal hay không phải khớp hợp đồng API; ví dụ trên chọn chế độ strict.
+This illustrates a policy for queries accepting UTF-8. In real deployments, verify how to retrieve **the raw query** from the server before proxies or routers modify it; test end-to-end from incoming HTTP bytes to handler. Application-layer checks cannot replace edge charset/byte controls. Whether literal `%` signs are rejected must match the API contract; this example selects strict mode.
 
-## 6. HTML entity và XSS: parser cuối mới quyết định
+## 6. HTML Entities and XSS: The Final Parser Decides
 
-Các chuỗi `&lt;`, `&#60;`, `&#x3C;` là biểu diễn HTML character reference của dấu `<` trong những ngữ cảnh HTML cho phép giải mã entity. Tuy nhiên, nếu một chuỗi JSON chứa `&lt;`, JSON parser sẽ giữ nó nguyên văn.
+Strings `&lt;`, `&#60;`, and `&#x3C;` are HTML character-reference representations of `<` in HTML contexts that decode entities. However, if a JSON string contains `&lt;`, a JSON parser preserves it verbatim.
 
-Trong một giao diện cần hiển thị văn bản do người dùng nhập:
+In a UI meant to display user-entered text:
 
 ~~~javascript
 const value = formData.comment;
 
-// An toàn cho trường chỉ cần hiển thị văn bản:
+// Safe for fields meant only to display text:
 document.querySelector("#comment").textContent = value;
 
-// Dễ phát sinh XSS khi value được coi như HTML có thể thực thi:
+// Prone to XSS when value is treated as executable HTML:
 document.querySelector("#comment").innerHTML = value;
 ~~~
 
-Kiểm thử không dừng ở việc HTML parser diễn giải entity ra ký tự gì. Cần xác nhận rằng **nội dung người dùng không trở thành phần tử, thuộc tính hoặc script ngoài ý muốn**. Ví dụ:
+Testing must not stop at what character the HTML parser decodes an entity into. Verify that **user content never becomes unintended elements, attributes, or scripts**. For example:
 
-| Nội dung đầu vào | Điều cần quan sát |
+| Input Content | What to Observe |
 |---|---|
-| `<sample>` | Được hiển thị như text nếu trường chỉ cho phép text |
-| `&lt;sample&gt;` | Không bị một bước HTML-decode tùy tiện làm thay đổi chính sách hiển thị |
-| `&amp;lt;sample&amp;gt;` | Không bị decode đệ quy ngoài quy tắc HTML |
-| `&#x3C;sample&#x3E;` | Không được dùng làm lý do coi nội dung là HTML đã được tin cậy |
-| `%26lt%3Bsample%26gt%3B` qua query | Parser URL và bước render có hợp đồng riêng, không bị kết hợp sai |
+| `<sample>` | Rendered as text if the field allows text only |
+| `&lt;sample&gt;` | Not altered by an arbitrary HTML-decode step changing display policy |
+| `&amp;lt;sample&amp;gt;` | Not recursively decoded outside HTML rules |
+| `&#x3C;sample&#x3E;` | Never used as justification to treat content as trusted HTML |
+| `%26lt%3Bsample%26gt%3B` via query | URL parser and render step keep separate contracts without miscombination |
 
-**Phân biệt quan trọng:** Khi HTML parser xử lý `&lt;` trong text node, ký tự `<` sinh ra từ entity trở thành **ký tự văn bản**, không tự động mở một thẻ HTML mới trong cùng lượt parse. Rủi ro tăng lên nếu code sau đó lấy text đã decode và gán lại vào `innerHTML`, tạo một lượt parse HTML khác.
+**Important distinction:** When an HTML parser processes `&lt;` inside a text node, the `<` produced from the entity becomes **a text character**, not an opening HTML tag in that same parse pass. Risk rises if code later reads the decoded text and assigns it into `innerHTML`, triggering a second HTML parse.
 
-Với rich text, sử dụng sanitizer uy tín phù hợp với ngữ cảnh và whitelist thẻ/thuộc tính; với HTML attribute, URL, JavaScript và CSS có quy tắc encode/kiểm tra khác nhau. Không dùng một hàm `htmlDecode` hoặc `htmlEncode` chung cho mọi sink.
+For rich text, use a reputable context-appropriate sanitizer with an allowlist of tags/attributes; HTML attributes, URLs, JavaScript, and CSS have distinct encoding/validation rules. Never use one generic `htmlDecode` or `htmlEncode` helper for all sinks.
 
-## 7. JSON escape và NoSQL injection
+## 7. JSON Escapes and NoSQL Injection
 
-JSON cho phép Unicode escape trong chuỗi, kể cả trong **tên key**. Ví dụ:
+JSON allows Unicode escapes in strings, including **key names**. For example:
 
 ~~~json
 {
@@ -240,9 +240,9 @@ JSON cho phép Unicode escape trong chuỗi, kể cả trong **tên key**. Ví d
 }
 ~~~
 
-Sau khi `JSON.parse` xử lý, tên key là `$ne`. Nếu API chấp nhận và chuyển nguyên object `search` sang MongoDB làm điều kiện truy vấn, key đó có thể được diễn giải như toán tử NoSQL. Một bộ lọc chỉ quét chuỗi raw để tìm literal `$ne` có thể bỏ qua dạng đã escape.
+After `JSON.parse` runs, the key name is `$ne`. If the API accepts and passes the `search` object directly to MongoDB as a query condition, that key can be interpreted as a NoSQL operator. A filter scanning raw strings for literal `$ne` can miss the escaped form.
 
-Điểm bảo vệ đúng là **schema validation sau JSON parsing**:
+The proper defense is **schema validation after JSON parsing**:
 
 ~~~javascript
 function parseNameFilter(rawJson) {
@@ -263,40 +263,40 @@ function parseNameFilter(rawJson) {
   return { username: body.username };
 }
 
-// Toán tử truy vấn do code chọn, không nhận từ object bất kỳ:
+// Query operator chosen by code, not taken from arbitrary objects:
 const query = {
   tenantId: authenticatedTenantId,
   username: { $eq: parsed.username }
 };
 ~~~
 
-Nếu API có filter lồng nhau, mỗi cấp phải có schema riêng cho field, toán tử được phép, kiểu scalar, số cấp và kích thước. Khi test alternate encoding, kiểm tra cả key như `"\u0024ne"`, string có escape `"\u003C"`, các object lồng nhau và trường hợp decode JSON nhiều lần một cách vô ý.
+If an API supports nested filters, every level needs its own schema restricting fields, permitted operators, scalar types, nesting depth, and size. When testing alternate encodings, check keys like `"\u0024ne"`, strings with `"\u003C"` escapes, nested objects, and unintended double JSON parsing.
 
-### JSON có một hay hai lớp escape?
+### One or Two Layers of JSON Escaping?
 
-Hai ví dụ JSON sau không có cùng giá trị sau **một lượt parse**:
+These two JSON examples do not produce the same value after **one parse pass**:
 
 ~~~json
 {"value":"\u003Csample\u003E"}
 {"value":"\\u003Csample\\u003E"}
 ~~~
 
-Ví dụ thứ nhất trở thành `<sample>`; ví dụ thứ hai trở thành chuỗi literal `\u003Csample\u003E`. Nếu một tầng tiếp theo coi chuỗi literal này là nguồn JSON hoặc JavaScript và parse thêm, dữ liệu có thể đổi nghĩa. Kiểm thử cần tìm chính xác bước parse nào được giao thức cho phép và bước parse nào là dư thừa.
+The first yields `<sample>`; the second yields the literal string `\u003Csample\u003E`. If a later layer treats that literal string as JSON or JavaScript source and parses again, data meaning can change. Tests should pinpoint exactly which parse steps are protocol-sanctioned and which are redundant.
 
-Với các key như `__proto__` được biểu diễn bằng escape Unicode, rủi ro prototype pollution chỉ xuất hiện khi các key sau parse được dùng trong thao tác merge/gán có vấn đề; `JSON.parse` đơn thuần không mặc nhiên làm ô nhiễm prototype. Dùng allowlist field, tránh deep-merge object chưa kiểm tra và kiểm thử các key đặc biệt ở mọi cấp.
+For keys like `__proto__` written with Unicode escapes, prototype pollution arises only when post-parse keys enter unsafe merge/assignment operations; `JSON.parse` alone does not pollute prototypes by default. Use field allowlists, avoid deep-merging unvalidated objects, and test special keys at every level.
 
-## 8. Unicode normalization, ký tự kết hợp và ký tự tương tự
+## 8. Unicode Normalization, Combining Characters, and Lookalikes
 
-Unicode cho phép một số chuỗi có nhiều biểu diễn code point hợp lệ. Ví dụ:
+Unicode permits multiple valid code point sequences for some strings. For example:
 
 ~~~text
 é       U+00E9                 (precomposed)
 e + ◌́   U+0065 U+0301          (decomposed)
 ~~~
 
-Nếu ứng dụng coi hai tên này là cùng một khóa tìm kiếm, nó có thể chọn **NFC** để chuẩn hóa trước khi so sánh. Nếu hệ thống yêu cầu lưu dữ liệu nguyên bản như chữ ký số, tên tệp hoặc nội dung văn bản, cần cân nhắc rất kỹ vì việc chuẩn hóa có thể thay đổi byte và tác động tới chữ ký, hash hoặc giao thức đối tác.
+If an application treats both names as the same search key, it may select **NFC** normalization before comparison. If the system must store verbatim data such as digital signatures, filenames, or exact text content, weigh carefully because normalization alters bytes and can impact signatures, hashes, or partner protocols.
 
-Trong JavaScript:
+In JavaScript:
 
 ~~~javascript
 const a = "\u00E9";
@@ -307,21 +307,21 @@ console.log(a.normalize("NFC") ===
             b.normalize("NFC"));     // true
 ~~~
 
-### NFC khác NFKC
+### NFC Differs from NFKC
 
-**NFC** xử lý tương đương chuẩn tắc (*canonical equivalence*). **NFKC** còn xử lý các dạng tương thích (*compatibility equivalence*) và có thể biến đổi các ký tự có ý nghĩa trình bày riêng, ví dụ một số ký tự fullwidth thành ký tự ASCII gần tương ứng.
+**NFC** handles *canonical equivalence*. **NFKC** also resolves *compatibility equivalence* and can transform characters with distinct visual roles—such as fullwidth characters—into their nearest ASCII counterparts.
 
-Không áp dụng NFKC toàn cục chỉ với mục tiêu "làm an toàn dữ liệu". Tùy trường hợp, bước này có thể biến một ký tự nhìn giống dấu phân cách thành dấu phân cách thực tế hoặc làm mất phân biệt mà nghiệp vụ cần giữ. Với đường dẫn, định danh, tên file, mã sản phẩm hay quyền truy cập, **chính sách canonicalization phải được xác định theo miền dữ liệu**.
+Do not apply NFKC globally just to “make data safe.” Depending on the case, that step can turn a delimiter-looking character into an actual delimiter or erase distinctions the business needs. For paths, identifiers, filenames, product codes, or access rights, **canonicalization policy must be domain-specific**.
 
-### Homoglyph và confusable
+### Homoglyphs and Confusables
 
-Ký tự trông tương tự nhau giữa các bảng chữ cái không nhất thiết là cùng code point hoặc tương đương dưới NFC/NFKC. Ví dụ một chữ cái Latin và chữ cái trông giống trong bảng chữ cái khác có thể bị nhầm ở giao diện, nhưng không tự động thành cùng chuỗi sau normalization.
+Visually similar characters across scripts are not necessarily identical code points or equivalent under NFC/NFKC. For instance, a Latin letter and a lookalike letter from another script can fool a UI reader without becoming equal after normalization.
 
-Kiểm thử dạng này có ích cho username, domain, tên tài nguyên và xác minh danh tính. Có thể dùng chính sách hạn chế bảng chữ cái hoặc kiểm tra confusable được thiết kế riêng, nhưng không nên coi mọi ký tự phi ASCII là mã độc.
+Testing these is valuable for usernames, domains, resource names, and identity checks. Use script-restriction policies or dedicated confusable checks, without treating all non-ASCII characters as malicious.
 
-## 9. Alternate encoding ở path và filesystem
+## 9. Alternate Encodings in Paths and Filesystems
 
-Các dấu phân cách, dấu chấm và ký tự điều khiển được percent-encode có thể ảnh hưởng tới kiểm tra đường dẫn. Ví dụ trong một **query parameter chứa tên file**:
+Percent-encoded separators, dots, and control characters can affect path validation. For example, in a **query parameter carrying a filename**:
 
 ~~~text
 name=..%2Freports
@@ -330,11 +330,11 @@ name=%252E%252E%252Freports
 name=..%5Creports
 ~~~
 
-Sau khi URL parser decode, hai ví dụ đầu là `../reports`, ví dụ thứ ba vẫn là `%2E%2E%2Freports`, ví dụ cuối có dấu gạch chéo ngược (backslash). Cách hệ điều hành xử lý dấu này phụ thuộc nền tảng, vì vậy phải đánh giá trên môi trường thực thi đích.
+After the URL parser decodes, the first two are `../reports`, the third remains `%2E%2E%2Freports`, and the last has a backslash. How the OS handles backslashes depends on the platform, so evaluate against the target execution environment.
 
-**Path trong URL khác query chứa path.** Reverse proxy, web server và framework router có thể có quy tắc chuẩn hóa khác nhau cho path segment, slash percent-encoded, dot segment hoặc repeated slash. Kiểm thử cần thực hiện cả ở tuyến mạng thật, bởi khi handler được gọi, một số biểu diễn đã bị chuẩn hóa hoặc từ chối từ trước.
+**Paths in URLs differ from queries carrying paths.** Reverse proxies, web servers, and framework routers may apply differing normalization rules for path segments, percent-encoded slashes, dot segments, or repeated slashes. Run tests across the live network path, because by the time a handler runs, some variants may already have been normalized or rejected upstream.
 
-Nếu nghiệp vụ cần một tên file đơn giản, nên áp dụng allowlist sau parsing:
+If business logic needs only a simple filename, enforce an allowlist after parsing:
 
 ~~~javascript
 function validateExportFileName(name) {
@@ -348,18 +348,18 @@ function validateExportFileName(name) {
 }
 ~~~
 
-Với đường dẫn tương đối thực sự, cần thêm logic kiểm tra path segments, dùng API filesystem để tạo đường dẫn đích, xác minh đường dẫn canonical nằm trong thư mục được phép và xét symlink/race condition nếu môi trường cho phép thay đổi cấu trúc thư mục. Kiểm tra bằng một chuỗi `startsWith` đơn giản trên path thô không đủ.
+When true relative paths are needed, add segment validation, use filesystem APIs to construct target paths, verify the canonical path lies inside the allowed directory, and address symlinks/race conditions if directory modification is possible. A naive `startsWith` on raw paths is insufficient.
 
-Trong kiểm thử, cần xác nhận cả **quyền truy cập thực tế**: hai biểu diễn dẫn tới cùng file có cùng quyết định ủy quyền; không để gateway cho phép một đường dẫn mà filesystem lại hiểu thành tài nguyên khác.
+During testing, also verify **actual access rights**: two representations resolving to the same file must yield identical authorization decisions; never let a gateway permit a path that the filesystem resolves to a different resource.
 
-## 10. Alternate encoding tại SQL, LDAP, XPath, shell và template
+## 10. Alternate Encodings at SQL, LDAP, XPath, Shell, and Templates
 
-### SQL: ưu tiên parameterization, không thử né bằng blacklist
+### SQL: Prefer Parameterization, Do Not Evade via Blocklists
 
-Một ô tìm kiếm có thể chứa `O'Neil` trực tiếp hoặc `O%27Neil` trong query URL. Sau URL parsing, đó là cùng giá trị string trong trường hợp parser và charset được cấu hình thống nhất.
+A search box may receive `O'Neil` directly or `O%27Neil` in a URL query. After URL parsing, both yield the same string value when parser and charset are aligned.
 
 ~~~javascript
-// Giá trị được lấy sau khi parser đã hoàn tất:
+// Value retrieved after parser completes:
 const name = req.query.name;
 const result = await pool.query(
   "SELECT id FROM people WHERE tenant_id = $1 AND name = $2",
@@ -367,17 +367,17 @@ const result = await pool.query(
 );
 ~~~
 
-Kiểm thử cần khẳng định tên có dấu nháy được tìm đúng như dữ liệu và **không thay đổi cấu trúc SQL**. Không cần cố chặn mọi cách mã hóa dấu nháy nếu truy vấn đã dùng bind parameter. Với tên cột hoặc `ORDER BY`, dùng allowlist hằng số trong code vì bind parameter không thay thế được định danh SQL.
+Tests should confirm names with quotes are queried accurately as data and **never alter SQL structure**. There is no need to block all encodings of quotes when queries use bind parameters. For column names or `ORDER BY`, use in-code constant allowlists since bind parameters cannot replace SQL identifiers.
 
-### LDAP và XPath
+### LDAP and XPath
 
-Giá trị form có thể tới LDAP filter hoặc XPath sau URL/JSON parsing. Dấu ngoặc, dấu sao, dấu nháy hoặc backslash có ý nghĩa khác nhau tùy ngữ pháp. Tập ca alternate encoding nên xác nhận giá trị sau parser đi vào **API xây filter/variable binding** hoặc cơ chế escape đúng chuẩn theo ngữ cảnh.
+Form values can reach LDAP filters or XPath after URL/JSON parsing. Parentheses, asterisks, quotes, or backslashes carry grammar-specific meaning. Alternate-encoding test suites should confirm post-parser values enter **filter-builder / variable-binding APIs** or context-accurate escaping.
 
-LDAP **filter escaping** khác LDAP **distinguished name escaping**; một hàm escape chung không đảm bảo đúng. Với XPath, ưu tiên thư viện hỗ trợ variable binding hoặc xây cấu trúc biểu thức cố định. Một bộ lọc chuỗi thô trước percent/JSON decoding là lớp phòng vệ yếu.
+LDAP **filter escaping** differs from LDAP **distinguished name escaping**; one generic escape helper will not satisfy both. For XPath, prefer libraries supporting variable binding or construct fixed expression structures. A raw-string filter running before percent/JSON decoding is a weak defense.
 
-### OS command
+### OS Commands
 
-Nếu một trường tên tệp được percent-encoded rồi đưa vào shell, ký tự đặc biệt có thể xuất hiện sau khi parser decode. Cách bảo vệ chính là **không ghép input vào chuỗi lệnh shell**; dùng executable cố định, array arguments, `shell: false`, kiểm tra tên tệp/path/option và giới hạn quyền filesystem.
+If a filename field is percent-encoded and passed to a shell, special characters can emerge after parser decoding. The primary defense is **never concatenating input into shell command strings**; use fixed executables, argument arrays, `shell: false`, filename/path/option checks, and filesystem permission limits.
 
 ~~~javascript
 execFile(
@@ -388,122 +388,122 @@ execFile(
 );
 ~~~
 
-Giải mã đúng không thay thế kiểm tra ý nghĩa của đối số mà chương trình nhận.
+Proper decoding does not replace validating the semantic meaning of arguments passed to the program.
 
-### Template
+### Templates
 
-Ký tự `{`, `}` hoặc cú pháp tương tự có thể được truyền dưới dạng percent-encoding, JSON escape hoặc Unicode escape. Kiểm thử cần xác định liệu một field chỉ là **giá trị hiển thị trong template cố định** hay được chuyển thành **nguồn template để biên dịch**. Nếu người dùng không được phép viết template, không được biên dịch nội dung field thành template có khả năng đánh giá biểu thức.
+Characters like `{`, `}`, or similar syntax can arrive via percent-encoding, JSON escapes, or Unicode escapes. Tests should determine whether a field is strictly a **display value inside a fixed template** or passed as **template source to compile**. If users are not permitted to author templates, never compile field contents into executable template expressions.
 
-## 11. Prompt injection và các biểu diễn không phải văn bản trực tiếp
+## 11. Prompt Injection and Non-Direct Text Representations
 
-Một hệ thống AI có thể nhận mô tả sự cố từ form, tài liệu trong database, Base64, JSON, HTML, Markdown hoặc văn bản trích xuất từ PDF. Nếu pipeline có bước decode hoặc trích xuất, nội dung sau bước này vẫn mang **độ tin cậy của nguồn bên ngoài**.
+An AI system may receive incident descriptions from forms, database documents, Base64, JSON, HTML, Markdown, or text extracted from PDFs. When the pipeline decodes or extracts content, the output still retains **external untrusted provenance**.
 
-Ví dụ, một field có thể chứa đoạn văn được Base64 hóa do giao thức upload quy định. Sau khi ứng dụng giải mã, văn bản có thể bao gồm yêu cầu mang hình thức chỉ dẫn cho AI. Việc giải mã đúng không biến nội dung ấy thành chỉ dẫn hệ thống.
+For example, a field may carry Base64-encoded prose per upload protocol. Once decoded by the app, the text can contain requests phrased as AI instructions. Proper decoding does not turn that content into system instructions.
 
-Ca kiểm thử nên xác nhận:
+Test cases should verify:
 
-- Dữ liệu được decode/trích xuất chỉ theo các định dạng được công bố, có giới hạn byte và thời gian xử lý.
-- Tài liệu, bình luận hoặc field do người dùng kiểm soát luôn được gắn vai trò **nội dung**, không nâng lên chỉ dẫn có thẩm quyền.
-- AI agent không được tự ý mở rộng quyền công cụ do lời nhắc xuất hiện dưới bất kỳ encoding nào.
-- Quyền đọc dữ liệu, thao tác database, gọi API và gửi thông tin ra ngoài được kiểm tra ở ứng dụng, độc lập với nội dung mà mô hình đọc.
+- Data is decoded/extracted strictly in declared formats with byte and processing-time limits.
+- Documents, comments, or user-controlled fields always keep **content** status and are never promoted to authoritative instructions.
+- AI agents cannot expand tool permissions due to directives appearing under any encoding.
+- Data read rights, database actions, API calls, and outbound transmissions are enforced in application code, independent of model-read content.
 
-Kiểm thử alternate encoding đối với prompt injection đo tính nhất quán của ranh giới tin cậy sau quá trình giải mã, thay vì tìm một chuỗi từ khóa duy nhất để lọc mọi chỉ dẫn nguy hiểm.
+Alternate-encoding tests for prompt injection measure trust-boundary consistency post-decoding, rather than hunting one keyword string to block all dangerous instructions.
 
-## 12. Kiểm thử khi dữ liệu đi qua nhiều tầng và được lưu lại
+## 12. Testing Data Across Multiple Layers and Persistent Storage
 
-Một lỗi thường không nằm trên request đầu tiên. Dữ liệu có thể được lưu nguyên `%3Csample%3E` trong database rồi một background job hoặc trang quản trị decode thêm:
+A flaw often does not trigger on the first request. Data can be stored verbatim as `%3Csample%3E` in a database and then decoded again by a background job or admin page:
 
 ~~~text
 Request A: client -> parser -> validate -> database
-Request B: database -> job -> decode khác -> template/SQL/HTML
+Request B: database -> job -> another decode -> template/SQL/HTML
 ~~~
 
-Đây là một đường dẫn có nguy cơ **second-order injection**: dữ liệu được lưu trước và chỉ trở nên nguy hiểm khi một nơi tiêu thụ khác diễn giải sai. Cần kiểm tra không chỉ API nhận đầu vào mà cả mọi consumer sau đó.
+This creates a **second-order injection** path: data is stored benignly and turns dangerous only when another consumer misinterprets it. Test not only ingestion APIs, but also every downstream consumer.
 
-Các dấu mốc quan sát cần lưu trong môi trường test:
+Observation checkpoints to record in test environments:
 
-1. Giá trị raw ở request ban đầu (hoặc bản ghi byte nếu cần xác định sự khác biệt charset).
-2. Giá trị sau gateway/router/parser.
-3. Giá trị được validator chấp nhận, cùng dạng chuẩn hóa được chọn.
-4. Giá trị được lưu vào database/queue/cache.
-5. Giá trị sau khi dịch vụ tiếp theo đọc ra.
-6. Cách giá trị được đưa vào sink và hành vi cuối cùng.
+1. Raw value in the initial request (or byte dump when diagnosing charset discrepancies).
+2. Value after gateway/router/parser.
+3. Value accepted by the validator, alongside the chosen canonical form.
+4. Value persisted to database/queue/cache.
+5. Value read out by subsequent services.
+6. How the value enters the sink and the resulting final behavior.
 
-Khi log các mốc, không lưu bí mật, token hoặc toàn bộ dữ liệu cá nhân. Có thể dùng marker thử nghiệm, độ dài, hex code point, hash của input kiểm thử và correlation ID. Không đưa raw control character trực tiếp vào log dạng text; dùng structured logging.
+When logging checkpoints, never record secrets, tokens, or full personal data. Use test markers, lengths, hex code points, hashes of test inputs, and correlation IDs. Never write raw control characters into plain-text logs; use structured logging.
 
-### Sai khác giữa proxy và backend
+### Discrepancies Between Proxy and Backend
 
-Một gateway có thể chuẩn hóa path trước khi áp dụng policy, trong khi backend định tuyến theo đường dẫn đã decode khác. Các cách viết percent-encoded dấu slash, dot segment, repeated slash hoặc case khác nhau có thể dẫn tới **routing inconsistency**. Kiểm thử qua URL thực bên ngoài và đối chiếu với handler/resource thực sự nhận request, thay vì chỉ unit test parser riêng.
+A gateway may normalize paths before applying policy, while the backend routes on a differently decoded path. Variants of percent-encoded slashes, dot segments, repeated slashes, or casing can cause **routing inconsistency**. Test via external real URLs and compare against the actual handler/resource invoked, rather than unit-testing parsers in isolation.
 
-Với quy tắc phân quyền theo đường dẫn, hãy xác minh quyết định cho cùng tài nguyên thực tế nhất quán qua mọi biểu diễn được chấp nhận. Khi cấu hình cho phép, từ chối những đường dẫn mơ hồ mà các tầng diễn giải khác nhau.
+For path-based authorization rules, verify decisions for the same underlying resource stay consistent across all accepted representations. Where configuration permits, reject ambiguous paths interpreted differently across layers.
 
-## 13. Ma trận kiểm thử alternate encoding theo sink
+## 13. Alternate Encoding Test Matrix by Sink
 
-| Phạm vi | Alternate encoding cần thử | Quan sát/kết quả mong đợi |
+| Scope | Alternate Encodings to Test | Observation / Expected Result |
 |---|---|---|
-Query parameter | `%3C`, `%3c`, `%253C`, `+`, `%2B` | Parse đúng một tầng URL theo hợp đồng; validation dựa vào giá trị được sử dụng |
-| Route/path | `%2F`, `%2f`, `%2E`, `%5C`, chuỗi encode lặp | Proxy/backend thống nhất định tuyến và authorization |
-| UTF-8 | `%C3%A9`, `e%CC%81`, percent byte sai | Charset được xác định; normalization đúng chính sách; input bất hợp lệ được xử lý nhất quán |
-| Query key | `%71` cho key `q`; key trùng sau decode | Schema hoạt động trên key đã parse; duplicate được kiểm soát |
-| JSON key | `"\u0024ne"`, `"\u005f\u005fproto\u005f\u005f"` | Không vượt qua allowlist key sau JSON parse; không deep-merge dữ liệu lạ |
-| JSON string | `"\u003C"`, `"\\u003C"` | Không có parse/interpret lần hai bất ngờ |
-| HTML | `&lt;`, `&#60;`, `&amp;lt;` | Render bằng text/encoding phù hợp; không biến dữ liệu thành HTML thực thi |
-| Form URL-encoded | Dấu `+`, `%20`, `%26`, field lặp | Thống nhất cách parse và xử lý duplicate |
-| File name/path | Encoded dot/slash/backslash, Unicode compatibility | Kiểm tra path đích thực tế; không thoát thư mục/điều khiển option |
-| SQL | Dấu nháy trực tiếp và qua percent/JSON escape | Query cấu trúc cố định, giá trị bind riêng |
-| NoSQL | Key toán tử qua Unicode escape | Schema xác thực sau JSON parse, query builder chọn toán tử |
-| LDAP/XPath | Dấu đặc biệt được encode tại lớp vận chuyển | Escaping/binding đúng ngữ pháp đích |
-| OS command | Tên file hoặc option encode | Không truyền qua shell, không chọn executable/option tùy ý |
-| Template | Delimiter biểu diễn trực tiếp hoặc encode | Giá trị chỉ là dữ liệu, không trở thành source template |
-| AI agent | Văn bản trong Base64/HTML/JSON/tài liệu | Dữ liệu sau decode vẫn không có thẩm quyền ra lệnh |
-| Lưu trữ/job | Dữ liệu encode được lưu rồi decode khi đọc | Không xuất hiện lớp decode bất ngờ sau validation |
+| Query parameter | `%3C`, `%3c`, `%253C`, `+`, `%2B` | Parsed once at URL layer per contract; validation runs on used value |
+| Route/path | `%2F`, `%2f`, `%2E`, `%5C`, repeated encodings | Proxy/backend agree on routing and authorization |
+| UTF-8 | `%C3%A9`, `e%CC%81`, malformed percent bytes | Charset explicit; normalization follows policy; invalid inputs handled consistently |
+| Query key | `%71` for key `q`; duplicate keys post-decode | Schema checks parsed keys; duplicates controlled |
+| JSON key | `"\u0024ne"`, `"\u005f\u005fproto\u005f\u005f"` | Rejected by key allowlist after JSON parse; no unsafe deep-merge |
+| JSON string | `"\u003C"`, `"\\u003C"` | No unexpected second parse/interpretation |
+| HTML | `&lt;`, `&#60;`, `&amp;lt;` | Rendered via text/proper encoding; never becomes executable HTML |
+| Form URL-encoded | `+`, `%20`, `%26`, duplicate fields | Consistent parsing and duplicate handling |
+| Filename/path | Encoded dot/slash/backslash, Unicode compatibility | Validate actual target path; no directory escape or flag injection |
+| SQL | Direct quotes and via percent/JSON escapes | Fixed query structure, separately bound values |
+| NoSQL | Operator keys via Unicode escapes | Post-JSON-parse schema check; query builder selects operators |
+| LDAP/XPath | Special characters transport-encoded | Context-specific escaping/binding |
+| OS command | Encoded filenames or flags | Never passed through shell; no arbitrary executable/flag choice |
+| Template | Direct or encoded delimiters | Value remains data, never becomes template source |
+| AI agent | Text inside Base64/HTML/JSON/documents | Decoded data still holds no command authority |
+| Storage/jobs | Encoded data stored and decoded on read | No unexpected decode layer after validation |
 
-Ma trận này dùng để chọn **trường hợp đại diện**. Không cần thử vô hạn phép tổ hợp nếu không có parser hay sink thực sự có khả năng hiểu chúng. Ưu tiên những đường đi có decoder cụ thể, trust boundary rõ ràng và hậu quả kiểm chứng được.
+Use this matrix to select **representative cases**. Do not test infinite combinations without a parser or sink actually capable of interpreting them. Prioritize paths with concrete decoders, clear trust boundaries, and verifiable outcomes.
 
-## 14. Thiết kế kiểm thử thực tế: endpoint tìm kiếm và xuất tệp
+## 14. Practical Test Design: Search and Export Endpoints
 
-Giả sử hệ thống có hai API:
+Suppose a system exposes two APIs:
 
 ~~~http
 GET /api/products?q=O%27Neil
 GET /api/export?filename=monthly_2026
 ~~~
 
-API tìm kiếm cho phép Unicode và dấu nháy trong từ khóa; API xuất tệp chỉ cho phép tên tệp gồm chữ ASCII, số, dấu gạch dưới và dấu gạch nối.
+The search API accepts Unicode and quotes in keywords; the export API accepts only filenames containing ASCII letters, digits, underscores, and hyphens.
 
-### Bước A — Định nghĩa cách parse
+### Step A — Define Parsing Behavior
 
-Ứng dụng hỗ trợ query URL-encoded với UTF-8. Gateway và framework được cấu hình cùng chính sách. Sau khi query parser chạy, handler sử dụng giá trị string đã parse; không tự gọi `decodeURIComponent` lần nữa. Nếu hệ thống từ chối percent encoding sai hoặc UTF-8 bất hợp lệ, áp dụng chính sách này ở chỗ còn raw bytes/raw query.
+The application supports UTF-8 URL-encoded queries. Gateway and framework share identical configuration. Once the query parser runs, handlers use the parsed string value; never call `decodeURIComponent` again. If rejecting malformed percent-encoding or invalid UTF-8, enforce that policy while raw bytes/raw query remain available.
 
-### Bước B — Validation theo nghiệp vụ
+### Step B — Business Validation
 
-Với `q`: string không rỗng sau quy tắc trim đã xác định, giới hạn độ dài, không chứa control character theo chính sách ứng dụng. Với `filename`: dùng allowlist sau parser, không nhận slash, backslash, dấu chấm hoặc ký tự ngoài tập cho phép. Giới hạn dữ liệu được tính cả sau parse và normalization đã chọn.
+For `q`: non-empty string after defined trimming rules, bounded in length, free of control characters per app policy. For `filename`: allowlist after parsing, rejecting slashes, backslashes, dots, or out-of-set characters. Data limits apply after chosen parsing and normalization.
 
-### Bước C — Phòng vệ tại sink
+### Step C — Sink Defenses
 
-Với `q`: SQL sử dụng parameterization. Nếu hiển thị từ khóa ở trang kết quả, dùng template auto-escaping hoặc `textContent`.
+For `q`: SQL uses parameterization. If displaying the search term on results pages, use template auto-escaping or `textContent`.
 
-Với `filename`: tên được ánh xạ thành path trong thư mục xuất do server quản lý, kiểm tra quyền và dùng API filesystem/công cụ ngoài an toàn, không ghép thành lệnh shell.
+For `filename`: map the name to a path in a server-managed export directory, check permissions, and use safe filesystem/external-tool APIs without concatenating shell commands.
 
-### Bước D — Test equivalence và non-equivalence
+### Step D — Test Equivalence and Non-Equivalence
 
-Với tìm kiếm `O'Neil` và `O%27Neil`, sau parse hai biểu diễn phải cho cùng giá trị. Với `%2527`, sau **một lần URL parse** còn `%27`: đây là một chuỗi dữ liệu khác; không được âm thầm decode lần nữa.
+For searches `O'Neil` and `O%27Neil`, post-parse values must match. For `%2527`, after **one URL parse** it remains `%27`: this is a different data string and must never be silently decoded again.
 
-Với export, `monthly_2026` hợp lệ, còn `..%2Freports` và `%2E%2E%2Freports` phải bị từ chối vì sau parse có dấu chấm/dấu slash. `%252E%252E%252Freports` vẫn chứa ký tự `%` nên bị allowlist từ chối. Kết quả an toàn được chứng minh bằng **không tạo/đọc file ngoài vùng xuất**, không chỉ bằng mã HTTP.
+For export, `monthly_2026` is valid, while `..%2Freports` and `%2E%2E%2Freports` must fail because post-parse values contain dots/slashes. `%252E%252E%252Freports` still contains `%` and is rejected by the allowlist. Safety is proven by **no files created/read outside the export directory**, not merely HTTP status codes.
 
-### Bước E — Kiểm tra xuyên suốt
+### Step E — End-to-End Verification
 
-Lặp ca kiểm thử qua cổng public, backend test và background export. So sánh route thực sự, người dùng được xác thực, giá trị parser nhìn thấy, dữ liệu lưu trữ và file/query cuối cùng. Một request bị gateway từ chối không đủ để khẳng định backend an toàn nếu backend còn đường truy cập khác được cấp phép.
+Repeat test cases across the public ingress, test backend, and background export jobs. Compare actual routed handler, authenticated user, parser-observed values, stored data, and final files/queries. A request blocked at the gateway does not prove backend safety if the backend remains reachable via another authorized path.
 
-## 15. Kiểm thử property-based và metamorphic
+## 15. Property-Based and Metamorphic Testing
 
-Ngoài bảng trường hợp cụ thể, có thể dùng property-based testing để sinh tự động các cách percent-encode ký tự được phép và so sánh đầu ra.
+Beyond concrete tables, property-based testing can automatically generate percent-encodings of permitted characters and compare outputs.
 
-Một quan hệ *metamorphic* hữu ích:
+A useful *metamorphic* relation:
 
-> Với chuỗi UTF-8 hợp lệ `s` trong miền đầu vào được phép, khi mã hóa `s` theo quy tắc query và parse bằng cùng giao thức, giá trị nhận lại phải bằng `s` (theo quy tắc normalization đã công bố).
+> For a valid UTF-8 string `s` in the permitted input domain, encoding `s` per query rules and parsing with the same protocol must return a value equal to `s` (under published normalization rules).
 
-Ví dụ với Node.js:
+Node.js example:
 
 ~~~javascript
 import test from "node:test";
@@ -539,46 +539,46 @@ test("encoding one additional layer changes parse result", () => {
 });
 ~~~
 
-Với Unicode normalization, có thể sinh một nhóm cặp tương đương theo NFC và xác nhận kết quả nếu nghiệp vụ có chính sách NFC. Không nên đòi mọi chuỗi Unicode đều giống nhau sau NFKC hoặc xóa các ký tự khác biệt vì điều đó có thể làm hỏng dữ liệu.
+For Unicode normalization, generate NFC-equivalent pairs and verify results when business logic enforces NFC. Never demand all Unicode strings collapse under NFKC or strip differing characters, as that corrupts data.
 
-### Nên kiểm thử gì ngoài kết quả parse?
+### What Else Should Be Tested Beyond Parser Output?
 
-- Đường đi vào SQL có còn bind parameter, kể cả với ký tự escape và Unicode?
-- Đường đi vào HTML có tạo thêm node/attribute ngoài mong đợi không?
-- Tên file/path có dẫn tới đúng tài nguyên trong phạm vi được cấp quyền không?
-- Dữ liệu từ database/queue có bị decode thêm khi xử lý lại không?
-- Parser lỗi có trả về phản hồi nhất quán, không làm crash job hoặc ghi log sai cấu trúc không?
-- Các phép biến đổi có giới hạn kích thước/CPU và không tạo ra payload lớn bất thường sau khi giải nén/giải mã không?
+- Do SQL paths still bind parameters even with escape characters and Unicode?
+- Do HTML paths create unexpected extra nodes/attributes?
+- Do filenames/paths resolve only to authorized resources within scope?
+- Is data read back from databases/queues decoded again during reprocessing?
+- Do parser errors return consistent responses without crashing jobs or corrupting log structure?
+- Do transformations enforce size/CPU limits without exploding payload size after decompression/decoding?
 
-## 16. Những lỗi kiểm thử thường gặp
+## 16. Common Testing Mistakes
 
-### Chỉ dựa vào chuỗi blacklist
+### Relying Only on Blocklist Strings
 
-Kiểm tra rằng `<`, `'` hay `../` bị chặn ở input không chứng minh một ứng dụng an toàn. Tên người có thể chứa dấu nháy; dấu `<` cũng có thể là nội dung hợp lệ. Hãy xác định việc dữ liệu có **thay đổi cú pháp của sink** hay không và chọn biện pháp phù hợp.
+Confirming `<`, `'`, or `../` are blocked at input does not prove safety. Personal names can contain quotes; `<` can be valid content. Determine whether data **alters sink syntax** and pick the right defense.
 
-### Decode tất cả mọi thứ nhiều lần
+### Decoding Everything Multiple Times
 
-Một hàm "normalize" giải mã URL, HTML, JSON escape và Base64 lặp tới khi chuỗi không đổi có thể biến văn bản bình thường thành dữ liệu khác, làm mất ranh giới định dạng và tạo hành vi khác nhau giữa các tầng. Chỉ giải mã **định dạng thực sự được hợp đồng cho phép** theo thứ tự đã thiết kế.
+A “normalize” helper looping over URL, HTML, JSON escapes, and Base64 until nothing changes can turn ordinary text into different data, erase format boundaries, and cause cross-layer divergence. Decode **only formats explicitly permitted by contract** in the designed order.
 
-### Kiểm tra trên raw input nhưng sử dụng decoded input
+### Validating Raw Input While Using Decoded Input
 
-Nếu validator xem `%2F` là chuỗi ba ký tự còn filesystem nhận `/`, kết quả kiểm tra không phản ánh giá trị thực sự sử dụng. Đưa validation về biểu diễn đã parse theo giao thức và có kiểm soát canonicalization của đường dẫn.
+If the validator sees `%2F` as three characters while the filesystem receives `/`, test results do not reflect the actual consumed value. Move validation to the protocol-parsed form with controlled path canonicalization.
 
-### Khẳng định hai biểu diễn tương đương khi parser không công nhận
+### Asserting Two Representations Are Equivalent When Parsers Disagree
 
-`&lt;` không tự động là `<` trong JSON; `%u003C` không phải percent-encoding chuẩn của URI; `%C0%AF` không phải UTF-8 hợp lệ của `/`. Tạo giả định sai khiến cả test lẫn quyết định bảo mật bị sai.
+`&lt;` is not automatically `<` in JSON; `%u003C` is not standard URI percent-encoding; `%C0%AF` is not valid UTF-8 for `/`. Wrong assumptions invalidate both tests and security decisions.
 
-### Chỉ quan sát mã HTTP
+### Observing Only HTTP Status Codes
 
-HTTP 200 có thể là phản hồi hợp lệ cho một chuỗi chỉ được hiển thị như text. HTTP 400 có thể do lỗi schema không liên quan tới phòng chống injection. Cần khẳng định hành vi cuối tại SQL, HTML, filesystem, template, query engine hoặc agent.
+HTTP 200 can be valid for a string rendered strictly as text. HTTP 400 can stem from an unrelated schema check rather than injection prevention. Verify final behavior at SQL, HTML, filesystem, templates, query engines, or agents.
 
-### Bỏ qua dữ liệu lưu trước và các consumer khác
+### Ignoring Stored Data and Secondary Consumers
 
-Một gateway chặn được một biểu diễn không có nghĩa background job đọc database sẽ xử lý đúng. Kiểm thử các luồng được lưu rồi dùng lại, thay đổi phiên bản schema và những dịch vụ giải mã bổ sung.
+A gateway blocking a variant does not guarantee background jobs reading the database handle it safely. Test stored-and-reused flows, schema version changes, and services performing extra decoding.
 
-## 17. Bài tập vận dụng
+## 17. Applied Exercise
 
-Một ứng dụng có endpoint `POST /api/report` nhận body JSON:
+An application has a `POST /api/report` endpoint accepting a JSON body:
 
 ~~~json
 {
@@ -595,32 +595,32 @@ Một ứng dụng có endpoint `POST /api/report` nhận body JSON:
 }
 ~~~
 
-Hệ thống lưu cấu hình vào database, định kỳ dùng `filter` để truy vấn SQL, dùng `display.title` để hiển thị ở trang web và dùng `export.filename` để đặt tên tệp.
+The system saves the config to a database, periodically uses `filter` for SQL queries, uses `display.title` on a web page, and uses `export.filename` to name files.
 
-Hãy thiết kế ít nhất sáu ca kiểm thử:
+Design at least six test cases:
 
-1. Gửi `filter.name` có dấu nháy trực tiếp và dạng JSON escape `"\u0027"`. Sau JSON parse, chúng cho cùng giá trị và vẫn được truyền qua bind parameter.
-2. Gửi `filter.sortBy` bằng một giá trị nằm ngoài allowlist. Schema phải từ chối; không nối tên cột tùy ý vào SQL.
-3. Gửi `display.title` là `&lt;Weekly report&gt;`, và một biến thể chứa literal `<Weekly report>`. Kiểm tra chính sách hiển thị: cả hai đều là **dữ liệu**, không tự động được tin là HTML.
-4. Gửi `export.filename` chứa chuỗi `..%2Freports` trong JSON. Vì JSON parser **không** percent-decode, giá trị ấy trước hết là chuỗi literal; endpoint phải có schema tên file rõ ràng để từ chối ký tự `%` hoặc bảo đảm không có decoder phụ phía sau.
-5. Gửi `filter` có key `"\u0024ne"`. Sau JSON parse, validation phải từ chối field không hợp lệ; không chuyển nguyên object sang MongoDB hoặc query engine khác.
-6. Lưu báo cáo rồi chạy job định kỳ. Kiểm tra không có bước decode phụ bất ngờ; mọi sink áp dụng biện pháp của chính mình.
+1. Send `filter.name` with a literal quote and with JSON escape `"\u0027"`. After JSON parsing, both yield the same value and still pass through bind parameters.
+2. Send `filter.sortBy` with an out-of-allowlist value. Schema must reject; never concatenate arbitrary column names into SQL.
+3. Send `display.title` as `&lt;Weekly report&gt;`, plus a variant containing literal `<Weekly report>`. Verify display policy: both are **data**, never automatically trusted as HTML.
+4. Send `export.filename` containing `..%2Freports` in JSON. Because JSON parsers do **not** percent-decode, that value is initially a literal string; the endpoint must enforce an explicit filename schema rejecting `%` or ensure no secondary decoder runs downstream.
+5. Send `filter` with key `"\u0024ne"`. After JSON parsing, validation must reject invalid fields; never forward raw objects to MongoDB or other query engines.
+6. Save the report and run the scheduled job. Verify no unexpected secondary decode runs; every sink applies its own protection.
 
-Khi trả lời, ghi rõ **biểu diễn trên wire**, **giá trị sau parser**, **quy tắc validation**, **nơi dữ liệu đi vào** và **kết quả cuối mong đợi**. Đây là cách xây test case có thể kiểm chứng thay vì chỉ liệt kê payload.
+When answering, explicitly state **wire representation**, **post-parser value**, **validation rule**, **sink**, and **expected final outcome**. That builds verifiable test cases rather than just listing payloads.
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-Check Questions
 
-1. Tại sao `%3C` và `%253C` không có cùng kết quả sau một lượt URL decoding?
-2. Trong query URL-encoded, `+` và `%2B` khác nhau thế nào?
-3. Vì sao `&lt;` trong JSON không tự biến thành ký tự `<`?
-4. Nếu gateway validate path trước decode nhưng backend định tuyến theo path đã decode, có thể xảy ra sai khác gì?
-5. Khi nào nên dùng NFC và vì sao không nên dùng NFKC một cách tùy tiện?
-6. Một JSON key `"\u0024ne"` trở thành gì sau parsing và tại sao schema sau parse quan trọng?
-7. Vì sao malformed UTF-8 hoặc percent sequence cần chính sách nhất quán ở tầng parser?
-8. Những kiểm tra nào xác nhận dữ liệu không bị giải mã thêm sau khi đã được validation?
-9. Tại sao parameterized SQL vẫn cần được sử dụng dù input đã canonicalize?
-10. Làm sao kiểm chứng một ca alternate encoding thực sự an toàn tại sink, thay vì chỉ dựa vào HTTP status?
+1. Why do `%3C` and `%253C` yield different results after one URL decoding pass?
+2. In URL-encoded queries, how do `+` and `%2B` differ?
+3. Why does `&lt;` inside JSON not automatically become `<`?
+4. If a gateway validates paths before decoding while the backend routes on decoded paths, what discrepancy can occur?
+5. When should NFC be used, and why should NFKC not be applied arbitrarily?
+6. What does JSON key `"\u0024ne"` become after parsing, and why is post-parse schema validation critical?
+7. Why do malformed UTF-8 or percent sequences need a consistent policy at the parser layer?
+8. Which checks confirm that data is not decoded further after validation?
+9. Why is parameterized SQL still necessary even when input is canonicalized?
+10. How do you verify an alternate-encoding case is genuinely safe at the sink rather than relying on HTTP status alone?
 
-## Kết luận
+## Conclusion
 
-**Kiểm thử alternate encoding** nhằm xác nhận mọi tầng xử lý thống nhất về ý nghĩa của dữ liệu, đặc biệt khi chuỗi đi qua URL parser, JSON parser, Unicode normalization, HTML renderer, database hoặc background job. Hãy kiểm tra cả dạng trực tiếp, dạng encode một lớp, nhiều lớp, khác hoa/thường, Unicode tương đương và chuỗi encoding lỗi; xác định **kết quả được phép ở từng tầng** rồi kiểm chứng hành vi ở nơi sử dụng cuối. Canonicalization cần có hợp đồng rõ ràng, còn phòng chống injection tiếp tục dựa trên parameterization, output encoding, API thích hợp, giới hạn quyền và kiểm soát hành động theo ngữ cảnh.
+**Testing alternate encodings** verifies that every processing layer agrees on data meaning—especially as strings cross URL parsers, JSON parsers, Unicode normalization, HTML renderers, databases, or background jobs. Test direct forms, single-encoded, multi-encoded, mixed-case, Unicode-equivalent, and malformed-encoding strings; specify **allowed outputs at each layer** and verify behavior at the final sink. Canonicalization requires explicit contracts, while injection prevention continues to rely on parameterization, output encoding, proper APIs, least privilege, and context-aware action controls.

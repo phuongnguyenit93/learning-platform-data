@@ -1,76 +1,76 @@
-# Phát hiện lệnh nguy hiểm trong phiên đặc quyền — Dangerous command detection
+# Dangerous command detection in privileged sessions
 
-## 1. Mục đích và giới hạn của việc phát hiện
+## 1. Purpose and limits of detection
 
-Trong PAM, dangerous command detection là quá trình nhận diện những thao tác có khả năng gây thiệt hại lớn khi được thực hiện bằng quyền đặc biệt: xóa dữ liệu, làm gián đoạn dịch vụ, thay đổi kiểm soát truy cập, tiết lộ bí mật hoặc làm mất bằng chứng giám sát. Đối tượng phân tích có thể là lệnh trong phiên quản trị, tiến trình được tạo trên máy đích, script, truy vấn quản trị cơ sở dữ liệu hoặc yêu cầu gửi tới control plane.
+In PAM, dangerous command detection is the process of identifying operations capable of causing major harm when executed with elevated privileges: deleting data, disrupting services, altering access controls, disclosing secrets, or destroying monitoring evidence. Analysis targets may include commands in administrative sessions, processes created on target hosts, scripts, database administration queries, or requests sent to a control plane.
 
-Một thao tác nguy hiểm chưa chắc là hành vi ác ý. Xóa dữ liệu tạm trong một đợt bảo trì có thể hợp lệ; cùng loại thao tác trên thư mục dữ liệu chính ngoài phạm vi được duyệt có thể là sự cố nghiêm trọng. Ngược lại, một lệnh nhìn có vẻ bình thường vẫn có thể nguy hiểm khi chạy bằng tài khoản quản trị trên tài nguyên nhạy cảm.
+A dangerous operation is not necessarily malicious. Deleting temporary data during a maintenance window may be legitimate; the same type of operation on a primary data directory outside approved scope can be a severe incident. Conversely, a seemingly ordinary command can still be dangerous when run by an administrative account on sensitive resources.
 
-Vì vậy, bộ phát hiện phải trả lời ít nhất năm câu hỏi:
+Therefore, the detector must answer at least five questions:
 
-1. Ai yêu cầu và danh tính nào thực sự thực thi?
-2. Thao tác nào được yêu cầu, thông qua chương trình hoặc giao thức nào?
-3. Tài nguyên nào bị tác động, với phạm vi và quyền hạn ra sao?
-4. Thao tác có phù hợp với mục đích, phạm vi và thời gian của phiên được cấp quyền không?
-5. Bằng chứng cho thấy mới có ý định, đã thử thực thi, đã bị chặn hay đã tạo ra thay đổi?
+1. Who requested it and which identity actually executed it?
+2. Which operation was requested, and via which program or protocol?
+3. Which resource was affected, and with what scope and permissions?
+4. Does the operation align with the purpose, scope, and timeframe of the granted session?
+5. Does evidence show mere intent, an execution attempt, a block, or an actual change?
 
-Mục tiêu của bài học là thiết kế một cơ chế phát hiện có thể giải thích và kiểm thử, kết nối kết quả với JIT/JEA, vault, giám sát phiên và quy trình ứng phó sự cố. Danh sách từ khóa chỉ là một lớp tín hiệu, không phải mô hình đầy đủ của hoạt động đặc quyền.
+The goal of this lesson is to design an explainable and testable detection mechanism that connects results to JIT/JEA, vaults, session monitoring, and incident response processes. Keyword lists are only one signal layer, not a complete model of privileged activity.
 
-## 2. Phân biệt nguy cơ, sai phạm và kết quả thực thi
+## 2. Distinguishing hazard, policy violation, and execution outcome
 
-Ba nhận định sau phải được lưu riêng:
+The following three determinations must be stored separately:
 
-| Nhận định | Câu hỏi | Ví dụ |
+| Determination | Question | Example |
 | --- | --- | --- |
-| Mức nguy hiểm của thao tác | Nếu thành công, thao tác có thể gây hậu quả gì? | Xóa đệ quy một vùng dữ liệu sản xuất |
-| Mức phù hợp với quyền được cấp | Thao tác có nằm trong phạm vi được duyệt không? | Ticket chỉ cho phép xóa cache nhưng lệnh nhắm tới dữ liệu nghiệp vụ |
-| Kết quả quan sát | Hệ thống biết điều gì đã xảy ra? | Chỉ thấy dòng lệnh, thấy tiến trình khởi chạy hoặc có audit xác nhận thay đổi |
+| Hazard level of operation | If successful, what consequences could the operation cause? | Recursively deleting a production data area |
+| Alignment with granted privilege | Is the operation within the approved scope? | Ticket allows only cache clearing, yet command targets business data |
+| Observed outcome | What does the system know happened? | Only command line seen, process launch seen, or audit confirms change |
 
-Một cảnh báo “phát hiện ý định xóa dữ liệu” không được diễn giải thành “dữ liệu đã bị xóa”. Tương tự, PAM ghi nhận đã từ chối một yêu cầu không đủ để khẳng định không tồn tại đường truy cập trực tiếp ngoài PAM.
+An alert for "data deletion intent detected" must not be interpreted as "data has been deleted." Similarly, PAM recording that it denied a request is insufficient to assert no direct access path exists outside PAM.
 
-Có thể dùng các trạng thái quan sát nội bộ sau; đây là schema minh họa, không phải enum bắt buộc của một sản phẩm:
+The following internal observation states can be used; this is an illustrative schema, not a mandatory product enum:
 
-- `OBSERVED_INPUT`: thấy nội dung nhập hoặc nội dung script.
-- `EXECUTION_ATTEMPT`: nguồn sự kiện cho thấy có yêu cầu hoặc lần thử thực thi.
-- `PROCESS_STARTED`: có telemetry xác nhận tiến trình được tạo.
-- `DENIED`: một điểm kiểm soát ghi nhận đã từ chối yêu cầu cụ thể.
-- `RESULT_REPORTED`: nhận được kết quả từ công cụ hoặc giao thức.
-- `EFFECT_CONFIRMED`: nguồn bằng chứng phù hợp xác nhận thay đổi trên tài nguyên.
-- `UNKNOWN`: không đủ dữ liệu để kết luận.
+- `OBSERVED_INPUT`: typed input or script content seen.
+- `EXECUTION_ATTEMPT`: event source indicates a request or execution attempt.
+- `PROCESS_STARTED`: telemetry confirms process creation.
+- `DENIED`: a control point recorded denying the specific request.
+- `RESULT_REPORTED`: outcome received from a tool or protocol.
+- `EFFECT_CONFIRMED`: appropriate evidence source confirms change on the resource.
+- `UNKNOWN`: insufficient data to conclude.
 
-Một exit code bằng không chỉ phản ánh quy ước báo kết quả của chương trình được quan sát. Nó không chứng minh mọi tác động mong muốn đều đã xảy ra, cũng không thay thế audit của hệ thống đích. Một exit code khác không cũng không bảo đảm không có thay đổi từng phần.
+A zero exit code only reflects the result-reporting convention of the observed program. It does not prove every intended effect occurred, nor does it replace target system auditing. A non-zero exit code also does not guarantee no partial changes occurred.
 
-## 3. Xây dựng dữ liệu đầu vào đáng tin cậy
+## 3. Building reliable input data
 
-### 3.1. Kết hợp nhiều nguồn quan sát
+### 3.1. Combining multiple observation sources
 
-| Nguồn | Giá trị cho phát hiện | Giới hạn cần ghi rõ |
+| Source | Value for detection | Limitations to state explicitly |
 | --- | --- | --- |
-| PAM gateway hoặc session proxy | Liên kết phiên với người yêu cầu, phê duyệt và tài khoản đích | Khả năng nhìn thấy lệnh phụ thuộc giao thức và cách tích hợp |
-| Dữ liệu terminal | Giúp dựng lại những gì người vận hành nhìn thấy hoặc nhập | Phím sửa dòng, giao diện toàn màn hình và output có thể gây nhầm lẫn |
-| Audit tiến trình trên host | Thấy executable, đối số, cây tiến trình và danh tính thực thi | Shell builtin, thao tác trong tiến trình và dữ liệu bị cắt có thể thiếu |
-| Telemetry của trình thông dịch | Bổ sung nội dung script hoặc cấu trúc lệnh | Phụ thuộc cấu hình, phiên bản và khả năng thu thập |
-| Audit cơ sở dữ liệu hoặc control plane | Thấy thao tác ở lớp tài nguyên và kết quả được hệ thống ghi nhận | Cần ánh xạ danh tính, phiên và đối tượng đích |
-| Giám sát thay đổi file, quyền, cấu hình | Bổ sung bằng chứng về tác động | Không phải lúc nào cũng chỉ ra người yêu cầu ban đầu |
+| PAM gateway or session proxy | Links session to requester, approvals, and target account | Command visibility depends on protocol and integration method |
+| Terminal data | Helps reconstruct what the operator saw or typed | Line-editing keys, full-screen interfaces, and output can mislead |
+| Host process audit | Sees executable, arguments, process tree, and execution identity | Shell builtins, in-process actions, and truncated data may be missing |
+| Interpreter telemetry | Supplements script content or command structure | Depends on configuration, version, and collection capability |
+| Database or control-plane audit | Sees operations at the resource layer and system-recorded outcomes | Needs mapping of identity, session, and target object |
+| File, permission, configuration change monitoring | Adds evidence of impact | Does not always identify the original requester |
 
-Không dùng shell history làm nguồn duy nhất. Nó có thể thiếu phiên không tương tác, không phản ánh đầy đủ tiến trình con hoặc không được ghi nhận theo cách đáp ứng yêu cầu bằng chứng của hệ thống.
+Do not use shell history as the sole source. It may miss non-interactive sessions, fail to fully reflect child processes, or not be recorded in a manner meeting system evidence requirements.
 
-Với PowerShell, Script Block Logging có thể bổ sung nội dung script được xử lý khi tính năng được bật. Cần phân biệt kênh log của Windows PowerShell và PowerShell hiện đại, kiểm tra đúng phiên bản triển khai và bảo vệ dữ liệu nhạy cảm trong log. Xem [tài liệu logging trên Windows của Microsoft](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_logging_windows) và [chính sách Windows PowerShell](https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-windowspowershell).
+For PowerShell, Script Block Logging can supplement processed script content when enabled. Distinguish logging channels between Windows PowerShell and modern PowerShell, check the exact deployed version, and protect sensitive data in logs. See [Microsoft's Windows logging documentation](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_logging_windows) and [Windows PowerShell policies](https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-windowspowershell).
 
-### 3.2. Liên kết người yêu cầu với quyền thực thi
+### 3.2. Linking requester to execution privilege
 
-Trong một phiên PAM có thể tồn tại nhiều danh tính:
+Multiple identities can exist within one PAM session:
 
-- Người dùng cá nhân đăng nhập vào PAM.
-- Tài khoản đích được lấy credential từ vault.
-- Danh tính hiệu lực sau khi nâng quyền.
-- Danh tính workload hoặc service account thực hiện thao tác tiếp theo.
+- The individual user logging into PAM.
+- The target account whose credentials were retrieved from the vault.
+- The effective identity after privilege escalation.
+- The workload or service account identity performing subsequent operations.
 
-Không gộp tất cả thành một trường `user`. Một phiên do người dùng cá nhân mở nhưng chạy bằng tài khoản dùng chung vẫn phải giữ được liên kết giữa người yêu cầu, phiên cấp quyền và danh tính hiệu lực. Nếu tiến trình con tách khỏi phiên hoặc một job tiếp tục chạy sau khi phiên đóng, cần nêu rõ phần liên kết nào chắc chắn và phần nào chỉ là suy luận.
+Do not collapse everything into a single `user` field. A session opened by an individual user but running under a shared account must still preserve the link between requester, authorization session, and effective identity. If a child process detaches from the session or a job continues running after the session closes, state clearly which links are certain and which are merely inferred.
 
-### 3.3. Một sự kiện phân tích tối thiểu
+### 3.3. A minimal analysis event
 
-Ví dụ dưới đây là dữ liệu tổng hợp để minh họa thiết kế; các trường không đại diện cho một sản phẩm PAM cụ thể.
+The example below is synthetic data to illustrate design; fields do not represent a specific PAM product.
 
 ~~~json
 {
@@ -102,155 +102,155 @@ Ví dụ dưới đây là dữ liệu tổng hợp để minh họa thiết k�
 }
 ~~~
 
-Dòng đối số trên là mẫu log, không phải hướng dẫn thực thi. Bộ phân tích không được chạy lại lệnh để tìm hiểu tác động của nó.
+The argument line above is a log sample, not an execution instruction. The analyzer must not rerun commands to discover their impact.
 
-Nên giữ cả biểu diễn gốc được bảo vệ và biểu diễn phục vụ tìm kiếm theo chính sách dữ liệu. Một schema như ECS phân biệt `process.args` với `process.command_line`, đồng thời có `process.entity_id` để hỗ trợ liên kết tiến trình. Khi ánh xạ sang schema chung, cần giữ thông tin nguồn và những phần đã bị che hoặc cắt. Xem [ECS Process fields](https://www.elastic.co/docs/reference/ecs/ecs-process).
+Keep both a protected raw representation and a search-ready representation according to data policy. A schema like ECS distinguishes `process.args` from `process.command_line`, and includes `process.entity_id` to support process linking. When mapping to a common schema, retain source metadata and redacted or truncated segments. See [ECS Process fields](https://www.elastic.co/docs/reference/ecs/ecs-process).
 
-### 3.4. Chất lượng và bảo mật telemetry
+### 3.4. Telemetry quality and security
 
-Cần theo dõi riêng độ đầy đủ của dữ liệu: đối số bị cắt, thiếu working directory, mất event, lệch đồng hồ, chậm ingest hoặc không xác định được tài khoản hiệu lực. Giá trị thiếu không được tự chuyển thành một giá trị an toàn.
+Track data completeness separately: truncated arguments, missing working directory, lost events, clock skew, ingestion lag, or unresolved effective account. Missing values must never be automatically converted into safe values.
 
-Credential, token hoặc mật khẩu xuất hiện trong command line phải được xử lý như dữ liệu nhạy cảm. Có thể phát hiện “tham số chứa loại bí mật nhạy cảm” mà không đưa giá trị bí mật vào cảnh báo. Nếu cần bảo toàn bản gốc để điều tra, phải giới hạn người đọc, ghi audit truy cập và đặt thời hạn lưu phù hợp. Chỉ tạo hash của log không đủ để bảo đảm tính toàn vẹn nếu kẻ có quyền sửa log cũng có quyền sửa hash.
+Credentials, tokens, or passwords appearing in command lines must be treated as sensitive data. You can detect "parameter contains sensitive secret type" without placing the secret value into the alert. If raw originals must be preserved for investigation, restrict readers, log access, and set appropriate retention periods. Hashing logs alone does not guarantee integrity if someone authorized to modify logs can also modify the hash.
 
-## 4. Phân tích lệnh trước khi áp rule
+## 4. Analyzing commands before applying rules
 
-### 4.1. Không xem command line là một chuỗi từ khóa đơn giản
+### 4.1. Do not treat a command line as a simple keyword string
 
-Cùng một đoạn văn bản có thể là lệnh được thực thi, đối số dữ liệu, nội dung được in ra hoặc một phần của tài liệu. Ví dụ:
+The same piece of text can be an executed command, a data argument, printed output, or part of documentation. For example:
 
 ~~~text
 printf '%s\n' 'rm -rf /srv/pam-lab/cache'
 ~~~
 
-Trong ví dụ này, chuỗi có hình dạng lệnh xóa chỉ là dữ liệu được in ra. Một rule tìm từ khóa xóa trên toàn bộ chuỗi có thể tạo cảnh báo sai nếu không phân biệt cấu trúc lệnh.
+In this example, the string shaped like a delete command is merely data being printed. A rule searching for deletion keywords across the entire string could generate false alerts if it does not distinguish command structure.
 
-Theo [Bash Reference Manual về quoting](https://www.gnu.org/software/bash/manual/html_node/Quoting.html), dấu quote làm thay đổi cách shell xử lý ký tự đặc biệt. [Quy trình mở rộng simple command](https://www.gnu.org/software/bash/manual/html_node/Simple-Command-Expansion.html) cũng cho thấy phần văn bản ban đầu không luôn tương đương đối số cuối cùng của chương trình. Vì vậy, bộ phân tích cần hiểu đúng ngôn ngữ nguồn hoặc ghi nhận giới hạn khi không thể phân tích đầy đủ.
+According to the [Bash Reference Manual on quoting](https://www.gnu.org/software/bash/manual/html_node/Quoting.html), quotes alter how the shell processes special characters. [Simple Command Expansion](https://www.gnu.org/software/bash/manual/html_node/Simple-Command-Expansion.html) also shows that the initial text does not always match the program's final arguments. Therefore, the analyzer must understand the source language properly or record limitations when full analysis is not possible.
 
-### 4.2. Giữ ba lớp biểu diễn
+### 4.2. Keep three representation layers
 
-Một thiết kế thực dụng nên có:
+A practical design should have:
 
-1. **Raw observation:** nội dung và metadata mà nguồn đã ghi nhận, có kiểm soát truy cập.
-2. **Parsed representation:** executable, đối số, toán tử điều khiển, redirection và cấu trúc script nếu có.
-3. **Semantic features:** loại thao tác, phạm vi đích, quyền hiệu lực, độ nhạy cảm và độ chắc chắn.
+1. **Raw observation:** content and metadata recorded by the source, with access control.
+2. **Parsed representation:** executable, arguments, control operators, redirection, and script structure if present.
+3. **Semantic features:** operation class, target scope, effective privilege, sensitivity, and certainty.
 
-Không thay thế raw bằng bản đã chuẩn hóa. Khi điều tra, cần giải thích được vì sao parser đã biến dữ liệu nguồn thành một kết luận cụ thể.
+Do not replace raw data with the normalized version. During investigation, you must be able to explain why the parser turned source data into a specific conclusion.
 
-Các quy tắc chuẩn hóa phải phụ thuộc nền tảng:
+Normalization rules must be platform-dependent:
 
-- Không viết thường mọi đường dẫn Unix; chữ hoa và chữ thường có thể phân biệt tài nguyên.
-- Không xóa quote và khoảng trắng một cách mù quáng; việc đó có thể đổi ranh giới đối số.
-- Không dùng một parser chung cho Bash, PowerShell, SQL và CLI của thiết bị mạng.
-- Không suy danh tính executable chỉ từ tên hiển thị; ưu tiên đường dẫn hoặc định danh file do nguồn đáng tin ghi nhận.
-- Không giải mã và thực thi script để “xem nó làm gì”. Nếu có bước giải mã phục vụ phân tích tĩnh, phải giới hạn định dạng, kích thước, độ sâu và lưu dấu vết.
-- Không coi lỗi parser hoặc timeout là kết luận lệnh an toàn.
+- Do not lowercase all Unix paths; case can distinguish resources.
+- Do not blindly strip quotes and whitespace; doing so can change argument boundaries.
+- Do not use one shared parser for Bash, PowerShell, SQL, and network device CLIs.
+- Do not infer executable identity solely from display name; prefer path or file identifier recorded by an authoritative source.
+- Do not decode and execute scripts to "see what they do." If decoding is done for static analysis, bound format, size, depth, and maintain an audit trail.
+- Do not treat parser errors or timeouts as concluding the command is safe.
 
-### 4.3. Phân biệt giá trị quan sát với giá trị suy ra
+### 4.3. Distinguish observed values from inferred values
 
-Đường dẫn tương đối cần working directory. Biến môi trường cần giá trị trong ngữ cảnh phiên. Wildcard cần trạng thái filesystem ở thời điểm liên quan. Symlink, mount và container namespace có thể làm thay đổi tài nguyên thực tế.
+Relative paths require a working directory. Environment variables require values in session context. Wildcards require filesystem state at the relevant time. Symlinks, mounts, and container namespaces can alter the actual resource.
 
-Nếu chỉ thấy một script chứa biến chưa giải được, kết quả hợp lệ là “đích chưa xác định”, không phải tự thay biến bằng giá trị mặc định. Nếu có đối số cuối cùng từ process telemetry thì dùng bằng chứng đó, nhưng vẫn cần thận trọng với symlink, namespace và thời điểm quan sát.
+If you see only a script containing an unresolved variable, the valid result is "target unresolved," not substituting a default value. If final arguments are available from process telemetry, use that evidence, while remaining cautious about symlinks, namespaces, and observation timing.
 
-Không truy vấn rồi kết luận trạng thái hiện tại chắc chắn giống trạng thái khi lệnh chạy. Đường dẫn đã được giải tại thời điểm đánh giá vẫn có thể thay đổi trước khi chương trình sử dụng nó. Những rủi ro này làm rõ vì sao việc chặn cần nằm ở điểm kiểm soát có hiểu biết về tài nguyên, không chỉ ở một bộ so khớp chuỗi đứng ngoài.
+Do not query and assume current state necessarily matches state when the command ran. A path resolved at evaluation time can still change before the program uses it. These risks clarify why blocking must sit at a resource-aware control point, not merely an external string matcher.
 
-### 4.4. Wrapper và tiến trình con
+### 4.4. Wrappers and child processes
 
-Các lớp như nâng quyền, shell lồng nhau, remote execution hoặc script runner có thể che thao tác thực sự trong đối số hoặc tiến trình con. Bộ phát hiện cần liên kết các sự kiện theo cây tiến trình và phiên, thay vì xem lệnh wrapper là toàn bộ hành vi.
+Layers such as privilege escalation, nested shells, remote execution, or script runners can hide actual operations inside arguments or child processes. The detector must link events by process tree and session, rather than treating the wrapper command as the entire behavior.
 
-Chỉ mở các lớp wrapper mà parser hiểu rõ. Đặt giới hạn độ sâu và độ dài để tránh làm quá tải dịch vụ phân tích. Với lớp không hỗ trợ, lưu `parse_status=PARTIAL` hoặc `UNSUPPORTED`, nêu phần chưa hiểu và tiếp tục thu thập telemetry bổ sung.
+Unwrap only wrapper layers that the parser clearly understands. Set depth and length limits to avoid overloading the analysis service. For unsupported layers, store `parse_status=PARTIAL` or `UNSUPPORTED`, note the unparsed portion, and continue collecting supplemental telemetry.
 
-## 5. Các nhóm thao tác nguy hiểm cần nhận diện
+## 5. Dangerous operation categories to identify
 
-Phân loại theo tác động giúp xây dựng rule ít phụ thuộc vào tên một công cụ.
+Classifying by impact helps build rules less dependent on a single tool name.
 
-| Nhóm hành vi | Đặc điểm cần trích xuất | Ngữ cảnh làm tăng mức ưu tiên |
+| Behavior group | Features to extract | Context increasing priority |
 | --- | --- | --- |
-| Hủy hoặc ghi đè dữ liệu | Xóa, truncate, ghi thẳng vào thiết bị, thao tác diện rộng | Dữ liệu sản xuất, backup, nhiều mục tiêu, quyền cao |
-| Thay đổi quyền truy cập | ACL, owner, role, group hoặc policy mới | Mở rộng quyền quản trị, thay đổi ngoài phạm vi JEA |
-| Làm suy yếu giám sát | Thay cấu hình audit, dừng collector, tác động kho log | Không có bảo trì hợp lệ, trùng thời điểm hành vi khác |
-| Làm gián đoạn dịch vụ | Dừng, restart, reboot hoặc đổi cấu hình trọng yếu | Dịch vụ quan trọng, chưa có failover, ngoài cửa sổ duyệt |
-| Tiếp cận bí mật | Đọc hoặc xuất credential, key, secret | Đích không thuộc nhiệm vụ, số lượng lớn, đường ra bất thường |
-| Mở rộng ảnh hưởng | Thao tác trên nhiều host, cluster hoặc tài khoản | Phạm vi lớn hơn request, quyền liên môi trường |
-| Thực thi nội dung chưa kiểm soát | Script hoặc chương trình không thuộc baseline tin cậy | Quyền đặc biệt, nguồn không được xác nhận, thiếu provenance |
+| Data destruction or overwrite | Delete, truncate, raw device writes, broad-scope operations | Production data, backups, multiple targets, high privilege |
+| Access control changes | New ACL, owner, role, group, or policy | Privilege expansion, changes outside JEA scope |
+| Monitoring degradation | Altering audit config, stopping collectors, affecting log stores | No valid maintenance, coinciding with other behaviors |
+| Service disruption | Stop, restart, reboot, or critical config changes | Critical services, no failover, outside approved window |
+| Secret access | Reading or exporting credentials, keys, secrets | Targets outside task, high volume, unusual egress |
+| Blast-radius expansion | Operations across multiple hosts, clusters, or accounts | Scope larger than request, cross-environment privileges |
+| Uncontrolled content execution | Scripts or programs outside trusted baseline | Special privileges, unverified source, missing provenance |
 
-Một công cụ có thể xuất hiện trong nhiều nhóm. Một CLI quản trị có thể đọc trạng thái, thay quyền hoặc xóa tài nguyên tùy subcommand, tham số, cấu hình và endpoint đang dùng. Cùng một tên lệnh không đủ để suy ra tác động.
+One tool can appear in multiple groups. An administrative CLI can read status, change permissions, or delete resources depending on subcommand, parameters, configuration, and endpoint used. The same command name is insufficient to infer impact.
 
-Một số thao tác “chỉ đọc” vẫn nhạy cảm, chẳng hạn xuất nhiều secret hoặc đọc thông tin xác thực. Ngược lại, một thao tác ghi nhỏ trong môi trường thử nghiệm có thể có mức tác động thấp. Bộ phát hiện cần phân biệt tính toàn vẹn, tính sẵn sàng và tính bí mật của tài nguyên.
+Some "read-only" operations are still sensitive, such as exporting large numbers of secrets or reading authentication data. Conversely, a small write operation in a test environment may have low impact. The detector must distinguish integrity, availability, and confidentiality of resources.
 
-## 6. Thiết kế rule theo nhiều lớp
+## 6. Designing multi-layered rules
 
-### 6.1. Lớp nhận diện thao tác
+### 6.1. Operation recognition layer
 
-Lớp đầu xác định hành vi và các tham số quan trọng:
+The first layer identifies the behavior and key parameters:
 
-- Họ công cụ hoặc executable.
-- Subcommand hoặc loại câu lệnh.
-- Cờ làm thay đổi phạm vi, như đệ quy hoặc chọn tất cả.
-- Đối tượng đích và các đối tượng phụ.
-- Các toán tử nối lệnh, chuyển output hoặc redirection.
-- Nội dung script được quan sát, nếu có.
+- Tool family or executable.
+- Subcommand or statement type.
+- Flags that alter scope, such as recursive or select-all.
+- Target objects and secondary objects.
+- Chaining operators, output piping, or redirection.
+- Observed script content, if any.
 
-Regex hữu ích để tìm ứng viên hoặc nhận diện mẫu đơn giản trong một nguồn đã xác định. Nó không thay thế parser khi rule cần hiểu ranh giới đối số, quoting hoặc thứ tự thực thi. Nếu dùng regex, cần giới hạn kích thước đầu vào và tránh biểu thức có chi phí xử lý khó kiểm soát.
+Regex is useful for finding candidates or recognizing simple patterns in an identified source. It does not replace a parser when a rule needs to understand argument boundaries, quoting, or execution order. When using regex, limit input size and avoid expressions with hard-to-control processing cost.
 
-### 6.2. Lớp rủi ro của tài nguyên
+### 6.2. Resource risk layer
 
-Đối chiếu đích với inventory và nhãn tài sản:
+Cross-check the target against inventory and asset labels:
 
-- Môi trường sản xuất hay thử nghiệm.
-- Loại dữ liệu và mức quan trọng.
-- Host, database, namespace hoặc tenant thực sự.
-- Phạm vi tác động, từ một đối tượng tới toàn cụm.
-- Khả năng phục hồi và trạng thái bảo vệ liên quan.
+- Production or test environment.
+- Data type and criticality level.
+- Actual host, database, namespace, or tenant.
+- Impact scope, from a single object to an entire cluster.
+- Recoverability and related protection state.
 
-Một nhãn thiếu hoặc quá cũ làm giảm độ chắc chắn. Không được tự kết luận “không phải production” chỉ vì không tìm được nhãn production.
+A missing or stale label lowers certainty. Never conclude "not production" simply because a production label was not found.
 
-Với CLI có context mặc định, đích phải bao gồm cả context được sử dụng khi thực thi. Tên namespace giống nhau ở hai cluster không đại diện cho cùng tài nguyên. Một rule chỉ nhìn đối số namespace mà bỏ qua cluster có thể cho phép nhầm phạm vi.
+For CLIs with default contexts, the target must include the context used at execution. Identical namespace names on two clusters do not represent the same resource. A rule inspecting only the namespace argument while ignoring cluster can misjudge scope.
 
-### 6.3. Lớp quyền được cấp
+### 6.3. Granted privilege layer
 
-Không chỉ kiểm tra có ticket hay không. Phải kiểm tra ticket hoặc request có ràng buộc đúng:
+Do not merely check whether a ticket exists. Verify that the ticket or request binds accurately to:
 
-- Người yêu cầu và tài khoản thực thi.
-- Tài sản, môi trường và đối tượng đích.
-- Loại thao tác được cho phép.
-- Khoảng thời gian hiệu lực.
-- Điều kiện phê duyệt bổ sung.
-- Phiên hoặc workload nhận quyền.
+- Requester and execution account.
+- Asset, environment, and target object.
+- Permitted operation types.
+- Validity time window.
+- Additional approval conditions.
+- Receiving session or workload.
 
-Ví dụ: request cho phép dọn cache trong `/srv/pam-lab/cache` không cho phép xóa dữ liệu nghiệp vụ ở thư mục khác. Khi so khớp đường dẫn, dùng quan hệ thành phần đường dẫn sau khi chuẩn hóa phù hợp; kiểm tra prefix chuỗi có thể nhận nhầm một đường dẫn như `/srv/pam-lab/cache-archive`.
+For example: a request permitting cache cleanup in `/srv/pam-lab/cache` does not permit deleting business data in another directory. When matching paths, use path-component relationships after proper normalization; string prefix checks can mistakenly accept a path like `/srv/pam-lab/cache-archive`.
 
-Thông tin phê duyệt phải đến từ hệ thống có thẩm quyền. Một dòng comment do người thực thi nhập có chứa mã ticket không đủ để chứng minh lệnh nằm trong phạm vi được duyệt.
+Approval information must come from an authoritative system. A comment entered by the actor containing a ticket ID is insufficient to prove the command falls within approved scope.
 
-### 6.4. Lớp tương quan
+### 6.4. Correlation layer
 
-Một sự kiện đơn lẻ có thể chưa đủ. Ví dụ chuỗi quan sát giả lập:
+A single event may not suffice. Consider an illustrative sequence of observations:
 
 ~~~text
-T0: phiên JIT được mở để đọc trạng thái dịch vụ
-T1: xuất hiện yêu cầu thay đổi cấu hình audit
-T2: xuất hiện thao tác thay đổi quyền trên dữ liệu nhạy cảm
-T3: xuất hiện thao tác xóa ngoài phạm vi request
+T0: JIT session opened to read service status
+T1: request observed to modify audit configuration
+T2: permission change operation observed on sensitive data
+T3: deletion operation observed outside request scope
 ~~~
 
-Tương quan chuỗi này có thể nâng ưu tiên điều tra. Tuy nhiên, cần dùng thời gian sự kiện, giới hạn trễ ingest và độ tin cậy của liên kết phiên. Hai sự kiện gần nhau theo thời gian không tự chứng minh có quan hệ nhân quả.
+Correlating this sequence can raise investigation priority. However, use event time, ingestion-lag bounds, and session-link reliability. Two events close in time do not by themselves prove causality.
 
-Tương quan cần ràng buộc theo định danh phù hợp: cùng phiên, cùng tiến trình hoặc quan hệ cha con, cùng danh tính và tài sản. Với job chạy từ xa, có thể cần correlation ID hoặc audit từ hệ thống đích; không chỉ dựa vào tên người dùng phổ biến.
+Correlation must bind by appropriate identifiers: same session, same process or parent-child relationship, same identity, and asset. For remote jobs, a correlation ID or target-system audit may be needed; do not rely solely on common usernames.
 
-### 6.5. Lớp bất thường
+### 6.5. Anomaly layer
 
-Baseline hỗ trợ phát hiện hoạt động hiếm gặp: công cụ mới, đích mới, số lượng tài sản tăng mạnh hoặc thao tác không phù hợp vai trò. Đây là tín hiệu bổ sung. Tính hiếm gặp không đồng nghĩa nguy hiểm, và một hành vi xuất hiện thường xuyên không tự trở thành hợp lệ.
+Baselines help detect rare activity: new tools, new targets, sharp increases in asset counts, or operations mismatched with roles. This is a supplemental signal. Rarity does not equate to danger, and frequent behavior does not automatically become legitimate.
 
-Không dùng mô hình bất thường để bỏ qua các rule bảo vệ tài nguyên trọng yếu. Dữ liệu huấn luyện cần tránh coi hành vi sai đã tồn tại lâu là hoạt động chuẩn.
+Do not use anomaly models to bypass rules protecting critical resources. Training data must avoid treating long-standing improper behavior as standard activity.
 
-## 7. Một rule minh họa có thể giải thích
+## 7. An illustrative explainable rule
 
-Schema dưới đây là thiết kế giả lập để diễn đạt ý tưởng. Nó không phải cấu hình có thể nhập trực tiếp vào SIEM hay PAM.
+The schema below is a synthetic design to express concepts. It is not a configuration importable directly into a SIEM or PAM.
 
 ~~~yaml
 rule:
   id: PAM-DANGER-DELETE-OUTSIDE-SCOPE
   version: 1
-  purpose: Phát hiện xóa có phạm vi rộng ngoài quyền được cấp
+  purpose: Detect broad-scope deletion outside granted privileges
   required_evidence:
     - operation_class
     - effective_identity
@@ -275,173 +275,173 @@ rule:
     exceptions_require_expiry: true
 ~~~
 
-Rule phải kèm test cho cả điều kiện match và điều kiện không đủ dữ liệu. Có thể diễn đạt luồng quyết định như sau:
+Rules must include tests for both match conditions and insufficient-data conditions. Decision flow can be expressed as:
 
 ~~~text
-Nếu không xác định được loại thao tác:
-    trả về NEEDS_CONTEXT và các trường còn thiếu
+If operation class cannot be determined:
+    return NEEDS_CONTEXT and missing fields
 
-Nếu thao tác không thuộc nhóm cần rule này bảo vệ:
-    trả về NO_MATCH_FOR_THIS_RULE
+If operation is not in the group this rule protects:
+    return NO_MATCH_FOR_THIS_RULE
 
-Nếu đích, quyền hiệu lực hoặc quyền được cấp chưa rõ:
-    trả về NEEDS_CONTEXT; không tự gán là được phép
+If target, effective privilege, or granted privilege is unclear:
+    return NEEDS_CONTEXT; do not automatically mark as allowed
 
-Nếu thao tác nguy hiểm trên tài nguyên quan trọng, ngoài phạm vi:
-    tạo finding kèm bằng chứng và phiên bản rule
+If dangerous operation on critical resource is out of scope:
+    create finding with evidence and rule version
 
-Nếu thao tác nằm trong ngoại lệ hợp lệ, đúng phạm vi và còn hạn:
-    ghi nhận EXCEPTION_APPLIED cùng ngoại lệ được sử dụng
+If operation falls under a valid, scoped, unexpired exception:
+    record EXCEPTION_APPLIED with the exception used
 
-Nếu không thỏa điều kiện còn lại:
-    trả về NO_MATCH_FOR_THIS_RULE
+If remaining conditions are not met:
+    return NO_MATCH_FOR_THIS_RULE
 ~~~
 
-`NO_MATCH_FOR_THIS_RULE` chỉ có nghĩa rule này không khớp. Nó không phải kết luận toàn bộ hoạt động an toàn. Các rule khác vẫn có thể phát hiện vi phạm khác trên cùng sự kiện.
+`NO_MATCH_FOR_THIS_RULE` means only that this rule did not match. It is not a conclusion that the entire activity is safe. Other rules may still detect other violations on the same event.
 
-Trong hệ thống thực tế, nên tách hai quyết định: kết quả phân tích và hành động kiểm soát. Một trường `NEEDS_CONTEXT` có thể tạo cảnh báo hoặc yêu cầu phê duyệt; việc từ chối thực thi khi thiếu context phụ thuộc chính sách đã được xác định trước và khả năng của điểm kiểm soát.
+In real systems, separate two decisions: analytical outcome and control action. A `NEEDS_CONTEXT` field may trigger an alert or approval request; whether to deny execution when context is missing depends on predefined policy and control-point capability.
 
-## 8. Severity, confidence và bằng chứng giải thích
+## 8. Severity, confidence, and explainable evidence
 
-Severity mô tả mức tác động tiềm tàng; confidence mô tả mức chắc chắn của kết luận. Không gộp chúng thành một con số không giải thích được.
+Severity describes potential impact; confidence describes the certainty of the conclusion. Do not merge them into an unexplainable single number.
 
-| Tình huống | Severity dự kiến | Confidence dự kiến | Cách xử lý hợp lý |
+| Scenario | Expected severity | Expected confidence | Reasonable handling |
 | --- | --- | --- | --- |
-| Xóa dữ liệu trọng yếu, đủ đối số và audit đích | Cao | Cao | Ưu tiên điều tra, kiểm tra tác động và áp dụng playbook |
-| Có mẫu xóa nhưng đối số bị cắt | Có thể cao | Thấp hoặc trung bình | Thu thập bổ sung, ghi rõ phần chưa biết |
-| Xóa cache đúng phạm vi đã duyệt | Tùy tài nguyên | Cao về nhận định phạm vi | Ghi nhận hoạt động và ngoại lệ nếu có |
-| Chỉ thấy chuỗi nguy hiểm trong output tài liệu | Thấp đối với rule thực thi | Cao nếu parser phân biệt được | Không gán nhầm là lệnh đã chạy |
-| Không hiểu script chạy bằng quyền quản trị | Chưa xác định đầy đủ | Thấp | Đánh dấu thiếu khả năng quan sát, áp chính sách phù hợp |
+| Deleting critical data, full arguments and target audit | High | High | Prioritize investigation, verify impact, and apply playbook |
+| Delete pattern seen but arguments truncated | Potentially high | Low or medium | Collect additional data, state unknowns explicitly |
+| Clearing cache within approved scope | Resource-dependent | High on scope determination | Record activity and exception if applicable |
+| Dangerous string seen only in documentation output | Low for execution rule | High if parser distinguishes it | Do not misclassify as an executed command |
+| Script run with admin privileges not understood | Not fully determined | Low | Flag visibility gap, apply appropriate policy |
 
-Nếu dùng điểm số để xếp hàng cảnh báo, hãy gọi đó là điểm ưu tiên nội bộ. Không diễn giải điểm 80 thành xác suất 80% có tấn công nếu chưa có mô hình xác suất được hiệu chỉnh và đánh giá tương ứng.
+If scores are used to queue alerts, call them internal priority scores. Do not interpret a score of 80 as an 80% probability of attack without a calibrated and validated probability model.
 
-Một finding tốt cần cho người xử lý thấy:
+A good finding needs to show responders:
 
-- Rule và phiên bản đã khớp.
-- Phiên, người yêu cầu và danh tính hiệu lực.
-- Tài sản và đối tượng được suy ra, kèm độ chắc chắn.
-- Nhóm thao tác và tham số gây rủi ro.
-- Phạm vi quyền được cấp và điểm không khớp.
-- Các event nguồn liên quan.
-- Trạng thái thực thi quan sát được.
-- Dữ liệu còn thiếu và hành động được đề xuất.
+- Matched rule and version.
+- Session, requester, and effective identity.
+- Inferred asset and target object, with certainty level.
+- Operation class and risk-bearing parameters.
+- Granted privilege scope and mismatch points.
+- Related source events.
+- Observed execution state.
+- Missing data and recommended actions.
 
-Ví dụ giải thích: “Phát hiện thao tác xóa đệ quy do tài khoản hiệu lực root thực hiện trên tài sản được gắn nhãn quan trọng. Đích quan sát không nằm trong phạm vi dọn cache của request. Nguồn hiện tại xác nhận tiến trình đã khởi chạy; chưa có bằng chứng xác nhận kết quả xóa.”
+Example explanation: "Detected recursive deletion operation executed by effective account `root` on an asset labeled critical. Observed target is outside the request's cache-clearing scope. Current sources confirm the process started; no evidence confirms deletion outcome yet."
 
-Cách mô tả này cụ thể hơn “lệnh độc hại” và giúp người trực phân biệt điều đã biết với điều còn phải xác minh.
+This description is more concrete than "malicious command" and helps responders separate what is known from what still needs verification.
 
-## 9. Đặt phát hiện vào đúng vị trí của PAM
+## 9. Placing detection in the right PAM role
 
-### 9.1. Phát hiện sau sự kiện và kiểm soát trước thực thi
+### 9.1. Post-event detection vs. pre-execution control
 
-Phân tích log thường diễn ra sau khi lệnh được yêu cầu hoặc chạy. Nó hỗ trợ cảnh báo, điều tra và đánh giá tác động. Không gọi cơ chế này là ngăn chặn trước thực thi nếu không có điểm kiểm soát thực sự nằm trước thao tác.
+Log analysis typically occurs after a command is requested or executed. It supports alerting, investigation, and impact assessment. Do not call this mechanism pre-execution prevention unless a genuine control point sits ahead of the operation.
 
-Chặn trước thực thi chỉ đáng tin khi hệ thống có khả năng can thiệp ở lớp phù hợp: cơ chế cấp quyền giới hạn thao tác, endpoint quản trị được ràng buộc, gateway hiểu giao thức hoặc API kiểm soát tài nguyên. Chặn một chuỗi trong terminal không tự bao phủ script, chương trình nhị phân, GUI và mọi đường truy cập khác.
+Pre-execution blocking is reliable only when the system can intervene at the right layer: privilege mechanisms limiting operations, constrained management endpoints, protocol-aware gateways, or resource-control APIs. Blocking a string in a terminal does not automatically cover scripts, binaries, GUIs, and all other access paths.
 
-JEA và least privilege giảm tập thao tác mà tài khoản có thể thực hiện. JIT giới hạn thời gian quyền có hiệu lực. Dangerous command detection bổ sung khả năng nhìn thấy và phản ứng; nó không thay thế việc thiết kế quyền tối thiểu.
+JEA and least privilege reduce the set of operations an account can perform. JIT limits how long privileges remain valid. Dangerous command detection adds visibility and response; it does not replace least-privilege design.
 
-### 9.2. Chọn phản ứng theo tác động và độ chắc chắn
+### 9.2. Choosing responses by impact and certainty
 
-Có thể phân cấp phản ứng:
+Responses can be tiered:
 
-1. Ghi nhận có cấu trúc để phục vụ điều tra.
-2. Gửi cảnh báo có ưu tiên và liên kết bằng chứng.
-3. Yêu cầu xác nhận hoặc phê duyệt bổ sung tại điểm kiểm soát hỗ trợ.
-4. Từ chối thao tác cụ thể theo chính sách đã được kiểm thử.
-5. Thu hồi quyền cấp mới, đóng phiên hoặc cô lập theo playbook được phép.
+1. Structured logging for investigation.
+2. Prioritized alerting with linked evidence.
+3. Requiring confirmation or additional approval at a supporting control point.
+4. Denying a specific operation under tested policy.
+5. Revoking new grants, closing sessions, or isolating per authorized playbook.
 
-Không mặc định đóng mọi phiên ngay khi thấy từ khóa rủi ro. Ngắt một thao tác bảo trì đang chạy có thể tạo trạng thái dở dang. Ngược lại, với một thao tác phá hủy rõ ràng trên tài nguyên trọng yếu, chờ xử lý thủ công có thể không đáp ứng mục tiêu bảo vệ. Quyết định phải được thiết kế trước cho từng lớp tài nguyên và năng lực kiểm soát.
+Do not default to closing every session immediately upon seeing a risk keyword. Interrupting an active maintenance operation can leave partial state. Conversely, for clear destructive operations on critical resources, waiting for manual handling may fail protection goals. Decisions must be pre-designed per resource class and control capability.
 
-Đóng phiên không bảo đảm tiến trình con đã dừng. Thu hồi checkout từ vault không bảo đảm credential đã được thay đổi hoặc token đã bị vô hiệu hóa trên hệ thống đích. Playbook phải xác minh riêng trạng thái phiên, credential, quyền JIT và hoạt động đang tiếp tục.
+Closing a session does not guarantee child processes have stopped. Revoking a vault checkout does not guarantee credentials have been rotated or tokens invalidated on target systems. Playbooks must separately verify session state, credentials, JIT grants, and ongoing activity.
 
-### 9.3. Quy trình điều tra một finding
+### 9.3. Investigating a finding
 
-Người xử lý trước tiên xác minh dữ liệu nguồn và phạm vi cảnh báo, sau đó đối chiếu request với chủ sở hữu tài sản hoặc người phê duyệt qua kênh có thẩm quyền. Tiếp theo, kiểm tra audit đích để xác định thay đổi, ảnh hưởng và đường truy cập liên quan.
+Responders first verify source data and alert scope, then reconcile the request with the asset owner or approver via an authoritative channel. Next, inspect target audits to determine changes, impact, and related access paths.
 
-Các kết luận có thể là hoạt động hợp lệ, vi phạm quy trình, lỗi thao tác, hành vi đáng ngờ hoặc chưa đủ bằng chứng. Không ép mọi cảnh báo vào hai nhãn “tấn công” và “an toàn”. Lưu lý do kết luận, event tham chiếu và những hành động đã thực hiện để phục vụ kiểm toán và điều chỉnh rule.
+Conclusions may include legitimate activity, process violation, operator error, suspicious behavior, or insufficient evidence. Do not force every alert into two labels: "attack" and "safe." Record conclusion rationale, referenced events, and actions taken for auditing and rule tuning.
 
-## 10. Quản lý ngoại lệ và giảm cảnh báo sai
+## 10. Managing exceptions and reducing false alerts
 
-Ngoại lệ cần hẹp và có thời hạn. Một ngoại lệ cho bảo trì nên ràng buộc theo tài khoản hoặc workload, tài sản, đường dẫn hoặc loại tài nguyên, thao tác, thời gian và request có thẩm quyền.
+Exceptions must be narrow and time-bounded. A maintenance exception should bind by account or workload, asset, path or resource type, operation, timeframe, and authoritative request.
 
-Không dùng các ngoại lệ quá rộng như “bỏ qua mọi lệnh của nhóm quản trị” hoặc “bỏ qua mọi lệnh trong giờ bảo trì”. Tài khoản hợp lệ có thể bị chiếm dụng; hoạt động hợp lệ trên một tài sản không cho phép mở rộng sang toàn bộ hạ tầng.
+Do not use overly broad exceptions such as "ignore all commands from the admin group" or "ignore all commands during maintenance hours." Legitimate accounts can be compromised; valid activity on one asset does not justify extending across the entire infrastructure.
 
-Khi ngoại lệ khớp, hệ thống vẫn nên lưu hoạt động và mã ngoại lệ đã dùng. Có thể giảm thông báo cho người trực theo chính sách, nhưng không xóa bằng chứng chỉ vì hoạt động được duyệt.
+When an exception matches, the system should still record the activity and exception ID used. Notifications to on-call responders may be reduced per policy, but do not delete evidence simply because the activity was approved.
 
-Nếu phát sinh nhiều false positive, cần tìm nguyên nhân trước khi nới rule:
+If many false positives arise, identify the root cause before loosening rules:
 
-- Parser đang nhận nhầm dữ liệu được in ra thành lệnh.
-- Không có context đích hoặc inventory chưa cập nhật.
-- Mô hình phê duyệt không biểu đạt được thao tác thực tế.
-- Workflow tự động hợp lệ chưa có danh tính và provenance rõ ràng.
-- Rule nhận diện đúng nguy cơ nhưng phản ứng đang quá mạnh.
+- The parser is mistaking printed output for commands.
+- Target context is missing or inventory is stale.
+- The approval model cannot express actual operations.
+- Legitimate automated workflows lack clear identity and provenance.
+- The rule identifies risk accurately but the response is overly aggressive.
 
-Điều chỉnh parser, context hoặc workflow thường chính xác hơn việc thêm tên công cụ vào allowlist toàn cục.
+Tuning the parser, context, or workflow is usually more accurate than adding tool names to a global allowlist.
 
-## 11. Kiểm thử bằng dữ liệu tổng hợp và replay
+## 11. Testing with synthetic data and replay
 
-Bộ test nên chứa positive, negative, trường hợp thiếu dữ liệu và những biến thể cấu trúc. Không cần thực thi lệnh phá hủy để chứng minh rule nhận diện được một mẫu log.
+Test suites should include positives, negatives, missing-data cases, and structural variants. You do not need to run destructive commands to prove a rule recognizes a log pattern.
 
-| Mã | Dữ liệu hoặc tình huống tổng hợp | Kết quả mong đợi |
+| ID | Synthetic data or scenario | Expected outcome |
 | --- | --- | --- |
-| T01 | Thao tác xóa đệ quy ngoài phạm vi request trên tài nguyên quan trọng | Rule khớp, nêu rõ điểm không khớp |
-| T02 | Dọn cache đúng tài sản, đúng phạm vi và thời gian | Ghi nhận hoạt động hợp lệ theo chính sách |
-| T03 | Chuỗi có hình dạng lệnh xóa nằm trong dữ liệu của lệnh in | Không coi là thực thi thao tác xóa |
-| T04 | Tên công cụ có đường dẫn đầy đủ, cờ thay đổi thứ tự nhưng cùng nghĩa | Nhận diện nhất quán nếu parser hỗ trợ |
-| T05 | Thao tác đi qua wrapper nâng quyền và tiến trình con | Giữ liên kết phiên, nhận diện lớp được hỗ trợ |
-| T06 | Đích chứa biến chưa giải được, thiếu đối số sau mở rộng | NEEDS_CONTEXT, không tự cho phép |
-| T07 | Đối số bị cắt hoặc event thiếu working directory cần thiết | Giảm confidence, nêu dữ liệu thiếu |
-| T08 | Ngoại lệ đúng thao tác nhưng đã hết hạn | Không áp dụng ngoại lệ |
-| T09 | Cùng namespace nhưng khác cluster được duyệt | Không kết luận cùng phạm vi |
-| T10 | Event trùng được gửi lại | Không tạo nhiều incident giống nhau, vẫn giữ dấu ingest cần thiết |
-| T11 | Telemetry báo DENIED tại một điểm kiểm soát | Không khẳng định đã thực thi hoặc đã có tác động |
-| T12 | Có bằng chứng tiến trình khởi chạy nhưng chưa có audit đích | Giữ trạng thái PROCESS_STARTED |
-| T13 | Script không phân tích được vì lỗi cú pháp hoặc giới hạn parser | Trả về trạng thái chưa phân tích đầy đủ |
-| T14 | Đường dẫn gần giống prefix được phép nhưng thuộc thư mục khác | Không áp dụng ngoại lệ theo prefix chuỗi |
-| T15 | Request hợp lệ nhưng tài khoản hiệu lực khác ràng buộc | Báo sai phạm vi danh tính |
-| T16 | Mất heartbeat collector khi vẫn có phiên đặc quyền | Phát sinh tín hiệu thiếu quan sát riêng |
+| T01 | Recursive delete outside request scope on critical resource | Rule matches, states exact mismatch point |
+| T02 | Cache cleanup on right asset, scope, and time | Recorded as policy-compliant activity |
+| T03 | Delete-shaped string inside data of a print command | Not treated as delete operation execution |
+| T04 | Tool name with full path, reordered flags with same meaning | Recognized consistently if parser supports it |
+| T05 | Operation via elevation wrapper and child process | Preserves session link, recognizes supported layers |
+| T06 | Target contains unresolved variable, missing expanded argument | `NEEDS_CONTEXT`, not auto-allowed |
+| T07 | Truncated arguments or event missing required working directory | Lower confidence, list missing data |
+| T08 | Exception matches operation but is expired | Exception not applied |
+| T09 | Same namespace but different cluster than approved | Do not conclude same scope |
+| T10 | Duplicate event resent | Does not create duplicate incidents, preserves needed ingest trail |
+| T11 | Telemetry reports `DENIED` at a control point | Do not assert execution or impact occurred |
+| T12 | Evidence of process launch without target audit yet | Keep `PROCESS_STARTED` state |
+| T13 | Script unparseable due to syntax error or parser limit | Return partially parsed/incomplete state |
+| T14 | Path resembles allowed prefix but belongs to another directory | Do not apply exception via string prefix |
+| T15 | Valid request but effective account differs from constraint | Report identity scope mismatch |
+| T16 | Collector heartbeat lost while privileged session remains active | Emit separate visibility-gap signal |
 
-Mỗi test lưu input, context, phiên bản parser, rule và expected result. Kiểm thử cả explanation, không chỉ nhãn match: một rule khớp vì lý do sai vẫn có thể tạo kết quả trông đúng trong bộ dữ liệu nhỏ.
+Each test saves input, context, parser version, rule, and expected result. Test explanations as well, not just match labels: a rule matching for the wrong reason can still produce seemingly right results on a small dataset.
 
-Replay lịch sử giúp đánh giá khối lượng cảnh báo dự kiến, nhưng dữ liệu không có nhãn đầy đủ chỉ cho biết hành vi rule trên tập đã quan sát. Nó không tự chứng minh recall đối với toàn bộ hành vi nguy hiểm có thể xảy ra.
+Historical replay helps estimate expected alert volume, but incompletely labeled data shows only rule behavior on observed sets. It does not by itself prove recall across all possible dangerous behaviors.
 
-Để thử cơ chế chặn, dùng môi trường lab riêng, tài nguyên giả lập và thao tác vô hại được thiết kế để đi qua đúng luồng kiểm soát. Kiểm tra cả việc chỉ chặn thao tác dự định và việc không làm gián đoạn các thao tác khác trong phiên.
+To test blocking mechanisms, use a dedicated lab environment, synthetic resources, and harmless operations designed to pass through the exact control flow. Verify both that only the intended operation is blocked and that other operations in the session are not disrupted.
 
-## 12. Chỉ số vận hành và triển khai dần
+## 12. Operational metrics and gradual rollout
 
-Các chỉ số nên giúp phân biệt hiệu quả phát hiện với chất lượng dữ liệu:
+Metrics should help separate detection effectiveness from data quality:
 
-| Chỉ số | Ý nghĩa | Điểm dễ hiểu nhầm |
+| Metric | Meaning | Common misconception |
 | --- | --- | --- |
-| Coverage telemetry | Phần phiên hoặc tài sản trong phạm vi có dữ liệu yêu cầu | Có log đăng nhập không đồng nghĩa có đủ log lệnh |
-| Parse success và partial rate | Mức dữ liệu được phân tích đủ cấu trúc | Tăng success bằng cách bỏ qua lỗi có thể che điểm mù |
-| Context resolution rate | Phần sự kiện ánh xạ được đích, quyền và request | Context được gán nhưng sai không phải thành công |
-| Precision trên tập đã đánh giá | Tỷ lệ finding đúng theo tiêu chí đã định trong tập đó | Không đại diện tự động cho mọi tài sản và thời kỳ |
-| Độ bao phủ test hành vi | Những nhóm rủi ro đã có test và kết quả mong đợi | Không gọi đây là recall toàn hệ thống |
-| Độ trễ phát hiện | Thời gian từ sự kiện đến finding theo định nghĩa đã chọn | Cần tách trễ nguồn, ingest và xử lý |
-| Tỷ lệ ngoại lệ và ngoại lệ hết hạn | Mức phụ thuộc vào ngoại lệ, khả năng quản trị | Ngoại lệ nhiều có thể che thiết kế rule chưa phù hợp |
-| Chất lượng phản ứng | Thời gian xử lý, quyết định đúng và tác động phụ | Giảm số cảnh báo chưa chắc giảm rủi ro |
+| Telemetry coverage | Share of in-scope sessions or assets having required data | Having login logs does not mean having sufficient command logs |
+| Parse success and partial rate | Share of data parsed with sufficient structure | Raising success by ignoring errors hides blind spots |
+| Context resolution rate | Share of events mapped to target, privilege, and request | Assigned but wrong context is not success |
+| Precision on evaluated set | Share of findings accurate per defined criteria in that set | Does not automatically represent all assets and time periods |
+| Behavioral test coverage | Risk groups with tests and expected results | Do not call this system-wide recall |
+| Detection latency | Time from event to finding per chosen definition | Separate source, ingest, and processing latency |
+| Exception and expired-exception rate | Dependence on exceptions and governance effectiveness | Many exceptions can mask poor rule design |
+| Response quality | Handling time, accurate decisions, and side effects | Fewer alerts does not necessarily mean lower risk |
 
-Triển khai thường bắt đầu bằng chế độ chỉ quan sát trên một tập tài sản có owner rõ ràng. Sau khi kiểm tra dữ liệu, test và tải vận hành, có thể bật cảnh báo có ưu tiên. Việc bật phản ứng tự động cần được thử riêng với đường rollback, điểm dừng và trách nhiệm xử lý cụ thể.
+Rollouts typically begin in observe-only mode on an asset set with clear owners. After verifying data, tests, and operational load, prioritized alerts can be enabled. Enabling automated response must be tested separately with rollback paths, stop points, and specific handling responsibilities.
 
-Mỗi thay đổi rule nên có version, người sở hữu, lý do và bằng chứng test. Có thể triển khai giới hạn trên một nhóm trước khi mở rộng. Nếu parser mới làm tăng mạnh trạng thái thiếu dữ liệu hoặc phát sinh chặn sai, cần quay lại phiên bản đã kiểm thử và bảo toàn sự kiện để phân tích.
+Each rule change should have a version, owner, rationale, and test evidence. Limited rollout on one group can precede expansion. If a new parser sharply increases missing-data states or causes false blocks, roll back to the tested version and preserve events for analysis.
 
-Khi collector hoặc hệ thống context không hoạt động, quyết định tiếp tục hay từ chối cấp quyền phải theo chính sách sẵn có cho từng loại tài nguyên. Tạo cảnh báo sức khỏe riêng; không để lỗi hạ tầng biến thành việc mọi lệnh đều được kết luận an toàn.
+When collectors or context systems fail, decisions to continue or deny privilege grants must follow pre-established policy per resource class. Generate separate health alerts; never let infrastructure failures turn into concluding every command is safe.
 
-## 13. Bài tập áp dụng
+## 13. Applied exercise
 
-Một nhóm vận hành được cấp phiên JIT để dọn cache trên một host thử nghiệm. Request ràng buộc một tài khoản đích, một thư mục và thời gian hiệu lực cụ thể. Bộ phát hiện nhận được ba sự kiện:
+An operations team receives a JIT session to clear cache on a test host. The request binds a specific target account, directory, and validity window. The detector receives three events:
 
-1. Một tiến trình thực hiện xóa trong thư mục cache được duyệt.
-2. Một tiến trình thực hiện xóa ở thư mục khác; đối số đầy đủ nhưng chưa có kết quả audit đích.
-3. Một dòng output chứa ví dụ về lệnh xóa, không có event thực thi tương ứng.
+1. A process performs deletion inside the approved cache directory.
+2. A process performs deletion in another directory; arguments are complete, but no target audit result exists yet.
+3. An output line contains an example of a delete command, with no corresponding execution event.
 
-Hãy thiết kế kết quả riêng cho từng sự kiện, gồm trạng thái quan sát, phạm vi quyền, severity, confidence, explanation và hành động. Sau đó thêm biến thể: request đã hết hạn, thiếu working directory hoặc tài khoản hiệu lực không trùng tài khoản được duyệt.
+Design separate outputs for each event, including observation state, privilege scope, severity, confidence, explanation, and action. Then add variants: expired request, missing working directory, or effective account not matching the approved account.
 
-Kết quả hợp lý cần thể hiện được rằng sự kiện thứ nhất có thể phù hợp phạm vi; sự kiện thứ hai cần cảnh báo về thao tác ngoài phạm vi nhưng chưa được kết luận dữ liệu đã mất; sự kiện thứ ba không đủ cơ sở để gán thành thao tác xóa đã thực thi. Các biến thể thiếu dữ liệu phải nêu rõ điều chưa biết thay vì ngầm chuyển thành cho phép.
+Reasonable outputs should show that the first event may fit scope; the second needs alerting for out-of-scope operation without concluding data loss; the third lacks basis to classify as an executed deletion. Missing-data variants must explicitly state unknowns rather than silently converting into allow.
 
-## 14. Những nguyên tắc cần giữ
+## 14. Principles to maintain
 
-Dangerous command detection có giá trị khi kết nối được cấu trúc thao tác, tài nguyên, quyền được cấp và bằng chứng thực thi. Thiết kế tốt giữ nguyên dữ liệu nguồn có bảo vệ, không đánh đồng từ khóa với hành vi, không đánh đồng quyền quản trị với quyền làm mọi việc và không đánh đồng cảnh báo với kết quả đã được xác nhận.
+Dangerous command detection is valuable when it connects operation structure, resources, granted privileges, and execution evidence. Good design preserves protected source data, does not equate keywords with behavior, does not equate administrative privilege with permission to do anything, and does not equate alerts with confirmed outcomes.
 
-Trong PAM, cơ chế này hoạt động cùng inventory quyền, least privilege, JIT/JEA, vault và audit. Phát hiện giúp nhìn thấy sai lệch; kiểm soát quyền làm giảm khả năng gây tác động; bằng chứng từ hệ thống đích giúp xác minh điều thực sự đã xảy ra.
+In PAM, this mechanism works alongside privilege inventory, least privilege, JIT/JEA, vaults, and auditing. Detection provides visibility into deviations; privilege control reduces impact capability; target-system evidence verifies what actually happened.

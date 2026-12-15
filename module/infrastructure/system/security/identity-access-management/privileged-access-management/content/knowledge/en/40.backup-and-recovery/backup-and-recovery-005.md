@@ -1,472 +1,472 @@
 # Offline recovery credential
 
-## 1. Mục tiêu và tình huống cần giải quyết
+## 1. Objectives and problem to solve
 
-Một nền tảng Privileged Access Management (PAM) có thể bảo vệ rất tốt tài khoản quản trị trong vận hành bình thường nhưng vẫn gây bế tắc khi chính nó không hoạt động. Mật khẩu quản trị hypervisor nằm trong vault; vault chạy trên máy ảo cần hypervisor để khởi động; tài khoản mở vault lại đăng nhập qua Identity Provider (IdP) đang lỗi. Bản sao lưu vẫn còn nhưng không ai có đường truy cập hợp lệ để bắt đầu khôi phục.
+A Privileged Access Management (PAM) platform may protect administrative accounts very well during normal operations yet still cause a deadlock when PAM itself goes down. The hypervisor admin password sits in the vault; the vault runs on a VM needing the hypervisor to boot; the account to unlock the vault logs in through a failing Identity Provider (IdP). Backups still exist, yet nobody has a valid access path to begin recovery.
 
-**Offline recovery credential** là thông tin hoặc phương tiện xác thực được chuẩn bị và bảo quản ngoại tuyến để hỗ trợ một đường khôi phục đã được phê duyệt khi cơ chế truy cập thông thường không sử dụng được. Đó có thể là mật khẩu tài khoản khôi phục cục bộ, khóa xác thực phần cứng, private key được bảo vệ hoặc một thành phần của cơ chế khôi phục khóa. Hình thức cụ thể phải phù hợp với hệ thống đích.
+An **offline recovery credential** is authentication information or a physical authentication token prepared and stored offline to support an approved recovery path when normal access mechanisms are unavailable. It may be a local recovery account password, a hardware authentication key, a protected private key, or a component of a key-recovery mechanism. The specific form must fit the target system.
 
-Trong chương Backup và khôi phục, bài này tập trung vào câu hỏi: **Làm thế nào lấy lại quyền truy cập cần thiết để phục hồi PAM mà vẫn kiểm soát được ai sử dụng quyền, sử dụng vào việc gì và khi nào kết thúc?**
+In the Backup and Recovery chapter, this lesson focuses on the question: **How do we regain the access needed to recover PAM while still controlling who uses that privilege, for what purpose, and when it ends?**
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt bản sao lưu dữ liệu, credential đăng nhập và vật liệu khôi phục khóa.
-- Nhận diện vòng phụ thuộc khiến credential “dự phòng” không dùng được khi xảy ra sự cố.
-- Thiết kế bộ recovery có phân quyền, người giữ, phiên bản và dấu vết bàn giao.
-- Thực hiện quy trình kích hoạt, sử dụng, thay thế và tái niêm phong.
-- Xác định tiêu chí kiểm thử chứng minh đường khôi phục thực sự hoạt động.
+- Distinguish data backups, login credentials, and key recovery material.
+- Identify circular dependencies that render "backup" credentials unusable during an incident.
+- Design a recovery kit with authorization, custodians, versioning, and handover trails.
+- Execute activation, usage, replacement, and resealing workflows.
+- Define test criteria proving the recovery path actually works.
 
-Một bộ credential đặt trong két nhưng chưa từng được kiểm thử chưa đủ để chứng minh khả năng phục hồi.
+A credential kit locked in a safe that has never been tested is insufficient to prove recoverability.
 
-## 2. Hiểu đúng từ “offline”
+## 2. Understanding "offline" accurately
 
-### 2.1. Ngoại tuyến khi bảo quản khác với xác thực không cần mạng
+### 2.1. Stored offline differs from authenticating without a network
 
-Một mật khẩu được niêm phong trên giấy có thể được bảo quản hoàn toàn ngoại tuyến. Khi sử dụng, tài khoản tương ứng vẫn có thể cần kết nối tới dịch vụ đích.
+A password sealed on paper can be stored completely offline. When used, the corresponding account may still require network connectivity to the target service.
 
-Tương tự, một khóa bảo mật phần cứng được giữ trong két không biến dịch vụ cloud thành dịch vụ hoạt động khi nhà cung cấp ngừng phục vụ. Nó có thể loại bỏ phụ thuộc vào điện thoại hoặc ứng dụng xác thực thông thường, nhưng dịch vụ đích vẫn phải nhận và xử lý được yêu cầu đăng nhập.
+Similarly, a hardware security key kept in a safe does not keep a cloud service working during a provider outage. It can eliminate reliance on a phone or normal authenticator app, yet the target service must still receive and process the login request.
 
-Cần trả lời riêng hai câu:
+Answer two questions separately:
 
-1. Credential được lưu ở đâu và có thể lấy ra khi các dịch vụ thông thường hỏng không?
-2. Hệ thống nào phải hoạt động để credential đó được chấp nhận?
+1. Where is the credential stored, and can it be retrieved when normal services fail?
+2. Which systems must be operating for that credential to be accepted?
 
-Nếu câu thứ hai vẫn bao gồm đúng thành phần đang gặp sự cố thì thiết kế chưa đáp ứng kịch bản.
+If the second answer still includes the very component suffering the outage, the design does not cover that scenario.
 
-### 2.2. Những khái niệm dễ nhầm
+### 2.2. Easily confused concepts
 
-| Thành phần | Vai trò | Điều không được suy diễn |
-| --- | --- | --- |
-| Bản sao lưu PAM | Phục hồi dữ liệu và cấu hình theo phạm vi sản phẩm | Có backup không có nghĩa đã có quyền truy cập kho backup hoặc có khóa giải mã |
-| Recovery account | Danh tính được phép thực hiện tác vụ khôi phục | Tài khoản tồn tại không chứng minh credential hiện còn đúng hoặc quyền còn hiệu lực |
-| Offline recovery credential | Phương tiện chứng minh quyền truy cập qua đường khôi phục | Được giữ ngoại tuyến không có nghĩa luôn xác thực được khi mất mạng |
-| Khóa giải mã backup | Giải mã một bản sao lưu hoặc tập dữ liệu tương ứng | Khóa này không mặc nhiên là mật khẩu đăng nhập PAM |
-| Vật liệu mở khóa hoặc khôi phục hệ thống quản lý khóa | Thực hiện chức năng theo cơ chế của sản phẩm | Mở khóa dữ liệu không tự động cấp một phiên quản trị |
-| Runbook và manifest | Chỉ dẫn thao tác, nhận diện bộ recovery, kiểm soát phiên bản | Tài liệu chỉ dẫn không nên chứa secret trong bản được lưu hành rộng |
+| Component | Role | What must not be inferred |
+|---|---|---|
+| PAM backup | Restores data and configuration within product scope | Having a backup does not mean having backup-store access or decryption keys |
+| Recovery account | Identity authorized to perform recovery tasks | Account existence does not prove the credential is current or privileges remain active |
+| Offline recovery credential | Means to prove access authorization along a recovery path | Being stored offline does not guarantee authentication works without network |
+| Backup decryption key | Decrypts a backup or corresponding dataset | This key is not inherently a PAM login password |
+| KMS unseal or recovery material | Performs functions per product mechanism | Unlocking data does not automatically grant an administrative session |
+| Runbook and manifest | Operational instructions, kit identification, version control | Guidance documents should not contain secrets in widely circulated copies |
 
-Một hệ thống có thể cần nhiều thành phần trong bảng. Không gom tất cả thành một “master password” tưởng tượng rồi coi đó là giải pháp chung.
+A system may require several components from the table. Do not collapse everything into an imaginary "master password" and treat it as a universal solution.
 
-### 2.3. Quan hệ với break-glass, JIT và JEA
+### 2.3. Relationship to break-glass, JIT, and JEA
 
-Break-glass là quy trình sử dụng quyền khẩn cấp có điều kiện. Offline recovery credential là một thành phần có thể được quy trình đó sử dụng.
+Break-glass is a conditional emergency-privilege workflow. An offline recovery credential is one component that workflow may use.
 
-Trong vận hành bình thường, Just-in-Time (JIT) và Just Enough Administration (JEA) giúp giới hạn thời gian và phạm vi quyền. Tuy nhiên, đường cấp quyền JIT có thể phụ thuộc vào PAM hoặc IdP đang hỏng. Thiết kế recovery cần xác định trước cơ chế nào vẫn hoạt động trong tình huống đó.
+In normal operations, Just-in-Time (JIT) and Just Enough Administration (JEA) bound privilege duration and scope. However, the JIT granting path may depend on the failing PAM or IdP. Recovery design must predetermine which mechanisms still work in that situation.
 
-Ngoại lệ khôi phục phải có mục đích, chủ sở hữu và kiểm soát bù đắp. Không tự động biến mọi tài khoản recovery thành tài khoản toàn quyền trên mọi hệ thống.
+Recovery exceptions must have purpose, owners, and compensating controls. Never automatically turn every recovery account into an unrestricted superuser across all systems.
 
-## 3. Thiết kế theo kịch bản hỏng và vòng phụ thuộc
+## 3. Designing around failure scenarios and circular dependencies
 
-### 3.1. Bắt đầu từ điều kiện mất dịch vụ
+### 3.1. Start from outage conditions
 
-Trước khi chọn giấy niêm phong, thiết bị mã hóa hoặc khóa phần cứng, hãy mô tả sự cố cần chịu được.
+Before choosing tamper-evident paper, encrypted media, or hardware tokens, describe the incidents that must be survived.
 
-| Kịch bản | Khả năng bị mất | Câu hỏi cần chứng minh |
-| --- | --- | --- |
-| PAM hoặc vault không hoạt động | Lấy secret, cấp quyền, proxy phiên | Có đường quản trị đích được phê duyệt mà không cần vault không? |
-| IdP hoặc federation lỗi | SSO, một số phương thức xác thực | Tài khoản khôi phục có độc lập với IdP bị lỗi không? |
-| Mạng quản trị gián đoạn | VPN, bastion, DNS, định tuyến | Người trực có đường console hoặc đường quản trị dự phòng thực sự dùng được không? |
-| Mất trung tâm dữ liệu chính | Máy chủ, két tại chỗ, người trực tại cơ sở | Bản dự phòng, công cụ và người được phép có ở địa điểm khác không? |
-| Sự cố xâm nhập | Độ tin cậy của tài khoản, máy trạm và log | Làm sao tránh nhập credential recovery vào thiết bị có thể bị kiểm soát? |
-| KMS/HSM hoặc dịch vụ khóa lỗi | Giải mã backup hoặc mở dữ liệu | Có cơ chế recovery được sản phẩm hỗ trợ và đã kiểm thử không? |
-| Dịch vụ cloud đích ngừng phục vụ | API, control plane, đăng nhập | Phần nào phải chờ nhà cung cấp và phần nào tổ chức còn có thể phục hồi? |
+| Scenario | Lost capability | Question to prove |
+|---|---|---|
+| PAM or vault unavailable | Secret retrieval, privilege grants, session proxy | Is there an approved target admin path that does not require the vault? |
+| IdP or federation outage | SSO, certain authentication methods | Is the recovery account independent of the failing IdP? |
+| Management network disrupted | VPN, bastion, DNS, routing | Do responders have an actually usable console or out-of-band management path? |
+| Primary datacenter loss | Servers, on-site safes, on-site responders | Are backup copies, tools, and authorized staff at another site? |
+| Intrusion incident | Trustworthiness of accounts, workstations, and logs | How to avoid typing recovery credentials onto a potentially compromised device? |
+| KMS/HSM or key service fault | Backup decryption or data opening | Is there a product-supported and tested recovery mechanism? |
+| Target cloud service outage | APIs, control plane, login | Which parts must wait for the provider and which parts can the organization recover? |
 
-Credential chỉ giải quyết một phần của đường khôi phục. Nó không sửa được đứt cáp, mất nguồn hoặc dịch vụ xác thực đích hoàn toàn không hoạt động.
+Credentials address only part of the recovery path. They cannot fix severed fiber, lost power, or a completely down target authentication service.
 
-### 3.2. Minh họa một vòng phụ thuộc
+### 3.2. Illustrating a circular dependency
 
 ~~~mermaid
 flowchart LR
-    A[Cần khởi động máy ảo PAM] --> B[Cần quản trị hypervisor]
-    B --> C[Credential chỉ nằm trong PAM]
+    A[Need to boot PAM VM] --> B[Need hypervisor admin]
+    B --> C[Credential lives only in PAM]
     C --> A
-    D[Bộ recovery ngoại tuyến đã phê duyệt] --> E[Đường console và danh tính độc lập]
+    D[Approved offline recovery kit] --> E[Console path and independent identity]
     E --> B
 ~~~
 
-Mục tiêu của bộ recovery là tạo một điểm bắt đầu khả dụng để phá vòng này. Điểm bắt đầu vẫn phải có kiểm soát vật lý, kiểm soát danh tính và giới hạn sử dụng.
+The goal of the recovery kit is to provide a usable starting point to break this loop. That starting point must still enforce physical controls, identity controls, and usage bounds.
 
-Khi phân tích, vẽ cả các phụ thuộc “nhỏ”:
+When analyzing, map the "minor" dependencies too:
 
-- Số điện thoại người phê duyệt chỉ tra được trong danh bạ doanh nghiệp đang lỗi.
-- Mã mở két được lưu trong cùng vault.
-- Thiết bị đọc backup nằm tại địa điểm bị mất.
-- Công cụ giải mã phải tải từ Internet trong khi cơ sở đang bị cô lập.
-- Tài khoản cục bộ vẫn bị chính sách chặn đăng nhập qua đường console dự kiến.
-- Máy trạm recovery không có chứng thư, driver hoặc cấu hình cần thiết.
+- Approvers' phone numbers are only lookupable in a failing corporate directory.
+- Safe combinations are stored inside the same vault.
+- Backup-reading hardware is inside the lost facility.
+- Decryption tools must be downloaded from the Internet while the site is isolated.
+- Local accounts are blocked by policy from logging in via the planned console path.
+- The recovery workstation lacks required certificates, drivers, or configuration.
 
-Một bản runbook đọc được ngoại tuyến và danh sách liên hệ dự phòng có thể quan trọng không kém credential.
+An offline-readable runbook and backup contact list can be just as critical as the credential itself.
 
-## 4. Lập danh mục recovery theo mục đích và ranh giới quyền
+## 4. Inventorying recovery kits by purpose and privilege boundary
 
-### 4.1. Chọn tập quyền tối thiểu để bắt đầu phục hồi
+### 4.1. Select the minimum privilege set to start recovery
 
-Không xuất toàn bộ vault thành một kho secret ngoại tuyến chỉ vì muốn “đủ mọi trường hợp”. Cách làm đó mở rộng đáng kể phạm vi lộ lọt và làm việc cập nhật rất khó kiểm soát.
+Do not export the entire vault into an offline secret store just to "cover every case". Doing so drastically widens exposure and makes updates very hard to control.
 
-Thay vào đó, xác định tập tài nguyên cần thiết cho đường khởi động phục hồi:
+Instead, identify the resource set required for the recovery bootstrap path:
 
-1. Đường truy cập quản trị độc lập hoặc console.
-2. Hạ tầng chạy thành phần PAM cần phục hồi.
-3. Kho backup và công cụ đọc bản sao lưu.
-4. Khóa hoặc cơ chế giải mã cần thiết.
-5. Danh tính quản trị phục hồi của chính sản phẩm PAM.
-6. Các dịch vụ nền bắt buộc theo kiến trúc thực tế.
+1. Independent administrative access or console path.
+2. Infrastructure hosting the PAM components requiring recovery.
+3. Backup repository and backup reading tools.
+4. Required decryption keys or mechanisms.
+5. Administrative recovery identity of the PAM product itself.
+6. Mandatory foundational services per actual architecture.
 
-Thứ tự này là danh sách phân tích, không phải thứ tự khôi phục áp dụng cho mọi hệ thống. Quan hệ giữa database, dịch vụ khóa và ứng dụng phải theo tài liệu và kiểm thử của triển khai cụ thể.
+This order is an analysis checklist, not a recovery sequence applicable to every system. Relationships among databases, key services, and applications must follow the specific deployment's documentation and tests.
 
-### 4.2. Một bản ghi quản lý credential nên thể hiện gì?
+### 4.2. What should a credential management record show?
 
-| Thuộc tính | Ý nghĩa |
-| --- | --- |
-| Recovery ID | Mã quản lý ổn định, không chứa secret |
-| Hệ thống và môi trường | Đích chính xác; phân biệt production, dự phòng và lab |
-| Mục đích | Tác vụ được phép, chẳng hạn khởi động hạ tầng hoặc khôi phục cấu hình |
-| Danh tính liên quan | Tài khoản hoặc đối tượng xác thực tương ứng |
-| Quyền được cấp | Phạm vi quyền và lý do cần thiết |
-| Phụ thuộc còn lại | Mạng, console, IdP độc lập, thiết bị, dịch vụ khóa |
-| Người chịu trách nhiệm | Chủ hệ thống và người quản lý vòng đời |
-| Người giữ vật liệu | Những vai trò có trách nhiệm bảo quản, có người thay thế |
-| Phiên bản bộ recovery | Dùng để phát hiện bộ cũ hoặc bản phân phối thiếu cập nhật |
-| Bằng chứng kiểm thử | Lần kiểm thử, kịch bản, kết quả và vấn đề còn mở |
-| Điều kiện thay thế | Sau sử dụng, nghi lộ, thay người giữ hoặc thay cấu hình có liên quan |
+| Attribute | Meaning |
+|---|---|
+| Recovery ID | Stable management ID containing no secrets |
+| System and environment | Exact target; distinguishes production, standby, and lab |
+| Purpose | Permitted tasks, such as infrastructure bootstrap or configuration recovery |
+| Associated identity | Corresponding account or authentication object |
+| Granted permissions | Scope of privileges and rationale |
+| Remaining dependencies | Network, console, independent IdP, devices, key services |
+| Owner | System owner and lifecycle manager |
+| Material custodians | Roles responsible for safekeeping, with alternates |
+| Kit version | Used to spot outdated kits or un-updated distributions |
+| Test evidence | Test date, scenario, results, and open issues |
+| Replacement triggers | After use, suspected compromise, custodian change, or related config change |
 
-Danh mục vận hành có thể ghi mã két hoặc mã địa điểm theo phân loại nội bộ, nhưng không nên công khai toàn bộ thông tin giúp một người tìm và mở mọi bộ recovery.
+Operational catalogs may record safe IDs or site codes per internal classification, but should not publicly expose full details enabling one person to locate and open every recovery kit.
 
-Tài khoản dịch vụ thông thường không nên được tái sử dụng làm tài khoản recovery chỉ vì nó có sẵn quyền. Trộn hai mục đích sẽ làm phạm vi sử dụng, phụ thuộc ứng dụng và trách nhiệm truy vết trở nên khó xác định.
+Routine service accounts should not be reused as recovery accounts simply because they already hold permissions. Mixing purposes blurs usage scope, application dependencies, and accountability trails.
 
-## 5. Bảo quản: bảo mật, khả dụng và khả năng quy trách nhiệm
+## 5. Safekeeping: confidentiality, availability, and accountability
 
-### 5.1. Chọn hình thức theo loại credential
+### 5.1. Choosing formats by credential type
 
-**Giấy niêm phong** có thể phù hợp với một mật khẩu hoặc mã khôi phục có thể nhập thủ công. Cần kiểm soát in ấn, bản nháp, máy in, người chứng kiến, phong bì và dấu hiệu mở. Giấy không phù hợp để chứa mọi loại dữ liệu nhị phân hoặc thay thế quy trình khôi phục khóa phức tạp.
+**Sealed paper** can suit a manually enterable password or recovery code. Control printing, drafts, printers, witnesses, envelopes, and tamper indicators. Paper is unsuitable for arbitrary binary data or replacing complex key-recovery workflows.
 
-**Vật mang tin được mã hóa** có thể chứa bundle cần công cụ đọc. Phải kiểm thử khả năng giải mã trên thiết bị recovery; kiểm soát phần mềm cần dùng, cổng kết nối, pin và tình trạng vật mang tin. Khóa mở vật mang tin không được phụ thuộc duy nhất vào hệ thống đang cần khôi phục.
+**Encrypted media** can hold bundles requiring reading tools. Test decryption on the recovery device; control required software, interfaces, batteries, and media health. The key to open the media must not depend solely on the system being recovered.
 
-**Thiết bị xác thực phần cứng** có thể bảo vệ khóa không cần xuất ra dạng plaintext. Cần chuẩn bị thiết bị dự phòng hoặc đường thay thế theo cơ chế hệ thống đích hỗ trợ. Một số khóa không thể sao chép; “backup thiết bị” không luôn đồng nghĩa sao chép cùng private key.
+**Hardware authenticators** can protect keys without plaintext export. Prepare backup devices or alternate paths per target-system support. Some keys are non-exportable; "device backup" does not always mean cloning the same private key.
 
-**Vật liệu khôi phục khóa theo ngưỡng** chỉ áp dụng khi cơ chế sản phẩm hoặc công cụ đã được phê duyệt hỗ trợ. Phải hiểu rõ vật liệu đó khôi phục chức năng nào và không nhầm với credential đăng nhập.
+**Threshold key-recovery material** applies only when supported by the approved product or tool. Clearly understand which functions that material recovers and do not confuse it with login credentials.
 
-### 5.2. Dual control và split knowledge không giống nhau
+### 5.2. Dual control and split knowledge are not identical
 
-Dual control yêu cầu nhiều người tham gia một hành động nhạy cảm, ví dụ hai người cùng xác nhận và mở bộ recovery.
+Dual control requires multiple people to participate in a sensitive action, such as two people jointly verifying and opening a recovery kit.
 
-Split knowledge phân chia kiến thức hoặc vật liệu bí mật để một người riêng lẻ không có đủ thông tin cần thiết. Nếu hệ thống hỗ trợ cơ chế theo ngưỡng, có thể thiết kế yêu cầu một số lượng tối thiểu trong tập người giữ.
+Split knowledge divides knowledge or secret material so no single individual holds enough information. If a system supports threshold mechanisms, it can require a minimum subset from the custodian group.
 
-Không cắt một mật khẩu thành hai nửa rồi mặc nhiên coi đó là cơ chế chia sẻ bí mật mật mã. Cách làm thủ công dễ gây lỗi ghép, giảm khả năng khôi phục khi mất người giữ và không có các thuộc tính bảo vệ như một cơ chế theo ngưỡng được thiết kế đúng.
+Do not cut a password in half and treat it as a cryptographic secret-sharing scheme. Ad-hoc splitting invites reassembly errors, reduces availability if one holder is lost, and lacks the security properties of properly designed threshold mechanisms.
 
-Mô hình minh họa “cần hai trong ba người giữ” chỉ có ý nghĩa khi:
+An illustrative "two of three custodians required" model is meaningful only when:
 
-- Cơ chế thực tế hỗ trợ ngưỡng tương ứng hoặc quy trình dual control được xác định rõ.
-- Mỗi người giữ thuộc phạm vi trách nhiệm phù hợp.
-- Không có một người hoặc một dịch vụ nắm tất cả thành phần.
-- Đã kiểm thử cả trường hợp một người không liên lạc được.
-- Tổ chức có quy trình thay người giữ và thay vật liệu liên quan.
+- The actual mechanism supports the threshold or dual-control rules are clearly defined.
+- Each custodian holds an appropriate scope of responsibility.
+- No single person or service holds all components.
+- Cases where one custodian is unreachable have been tested.
+- The organization has procedures to replace custodians and rotate associated material.
 
-Đây là lựa chọn thiết kế của tổ chức, không phải ngưỡng bắt buộc chung cho mọi PAM.
+This is an organizational design choice, not a universal mandatory threshold for every PAM system.
 
-### 5.3. Bản dự phòng phải chịu được sự cố chung
+### 5.3. Backups must survive common failures
 
-Hai phong bì đặt trong cùng một ngăn kéo không cung cấp khả năng chịu mất địa điểm. Hai bộ ở hai cơ sở cũng chưa độc lập nếu chỉ một người có quyền lấy cả hai hoặc mọi liên hệ đều phụ thuộc vào cùng hệ thống email.
+Two envelopes in the same drawer provide no site-loss resilience. Two kits at two facilities are still not independent if one person can retrieve both or all contacts depend on the same email system.
 
-Cần xem xét độc lập về địa điểm, người giữ, đường liên lạc, nguồn điện và đường tiếp cận. Đồng thời giới hạn số bản sao: mỗi bản thêm vào đều tạo thêm trách nhiệm kiểm kê, cập nhật và thu hồi.
+Evaluate independence across location, custodians, communication channels, power, and physical access paths. Also limit copy counts: every additional copy creates extra inventory, update, and revocation burden.
 
-Niêm phong chống mở giúp phát hiện một số dấu hiệu can thiệp; nó không chứng minh tuyệt đối rằng secret chưa bị sao chép. Nếu niêm phong bất thường hoặc vật liệu thất lạc, xử lý theo quy trình nghi lộ credential.
+Tamper-evident seals help detect some signs of interference; they do not guarantee secrets were not copied. If a seal looks abnormal or material is missing, follow suspected-compromise procedures.
 
-### 5.4. Không biến tài liệu bằng chứng thành nơi chứa secret
+### 5.4. Do not turn evidence records into secret stores
 
-Biên bản bàn giao chỉ ghi mã bộ, người giao nhận, thời gian, trạng thái niêm phong và kết quả kiểm tra cần thiết. Không chụp ảnh nội dung credential để chứng minh đã giao.
+Handover logs should record only kit ID, sender/receiver, timestamp, seal status, and necessary check results. Do not photograph credential contents to prove handover.
 
-Tránh ghi secret vào ticket, ứng dụng chat, command line, lịch sử shell, ảnh màn hình hoặc bản ghi phiên. Nếu công cụ ghi hình có thể ghi lại credential trong quá trình nhập, phải thiết kế cách bảo vệ phần nhập nhạy cảm được phê duyệt mà vẫn lưu được dấu vết hành động.
+Avoid recording secrets in tickets, chat apps, command lines, shell history, screenshots, or session recordings. If a recording tool might capture credentials during entry, design an approved way to protect sensitive input while preserving action trails.
 
-Không lưu hash trực tiếp của mật khẩu trong manifest như một cách “không lộ mật khẩu”. Hash của secret có thể hỗ trợ đoán ngoại tuyến, đặc biệt khi secret có entropy thấp. Theo dõi phiên bản và bằng chứng kiểm thử xác thực thay cho việc công bố fingerprint của mật khẩu.
+Do not store direct password hashes in manifests as a "non-disclosing" check. Secret hashes can aid offline guessing, especially for lower-entropy secrets. Track versions and authentication test evidence instead of publishing password fingerprints.
 
-## 6. Đóng gói bộ recovery và quản lý phiên bản
+## 6. Packaging recovery kits and version management
 
-### 6.1. Tách chỉ dẫn vận hành khỏi vật liệu bí mật
+### 6.1. Separating operational instructions from secret material
 
-Một bộ recovery có thể gồm ba lớp quản lý:
+A recovery kit can have three management layers:
 
-1. **Tài liệu điều phối:** điều kiện kích hoạt, người có thẩm quyền, liên hệ và tiêu chí kết thúc.
-2. **Manifest kỹ thuật:** đích, mã bộ, phiên bản cấu hình liên quan, công cụ cần thiết và bằng chứng kiểm thử.
-3. **Vật liệu bí mật:** credential, khóa hoặc thiết bị được bảo vệ theo cơ chế riêng.
+1. **Coordination documentation:** activation criteria, authorized approvers, contacts, and termination criteria.
+2. **Technical manifest:** target, kit ID, related config versions, required tools, and test evidence.
+3. **Secret material:** credentials, keys, or devices protected under dedicated mechanisms.
 
-Không nhất thiết ba lớp phải là ba file. Điều cần bảo đảm là người đọc runbook không tự động đọc được secret, còn người được phép sử dụng secret có đủ chỉ dẫn để không dùng sai đích.
+These three layers need not be three separate files. What must be ensured is that someone reading a runbook does not automatically read secrets, while someone authorized to use secrets has sufficient guidance not to target the wrong system.
 
-Ví dụ manifest minh họa dưới đây chỉ chứa metadata, không phải schema bắt buộc của sản phẩm:
+The illustrative manifest below contains metadata only, not a mandatory product schema:
 
 ~~~yaml
 recovery_id: PAM-REC-BOOTSTRAP-A
 bundle_version: 7
 environment: production
-purpose: "Khởi động đường quản trị phục hồi hạ tầng PAM"
+purpose: "Bootstrap PAM infrastructure recovery management path"
 target: "hypervisor-management-console"
 identity_reference: "local-recovery-account-A"
 secret_location_reference: "SEALED-PACKAGE-A7"
 approval_policy_reference: "RECOVERY-POLICY-01"
 required_custodians: 2
 dependencies:
-  - "Console quản trị độc lập đã kiểm thử"
-  - "Máy trạm recovery được kiểm soát"
+  - "Tested independent management console"
+  - "Controlled recovery workstation"
 permitted_actions:
-  - "Kiểm tra tình trạng hạ tầng"
-  - "Khởi động thành phần thuộc runbook phục hồi PAM"
+  - "Check infrastructure health"
+  - "Start components per PAM recovery runbook"
 last_test_reference: "DRILL-REC-042"
 reissue_required_after:
-  - "Sử dụng hoặc nghi lộ credential"
-  - "Thay credential trên hệ thống đích"
-  - "Thay đổi người giữ cần tái cấp vật liệu"
+  - "Credential use or suspected compromise"
+  - "Credential change on target system"
+  - "Custodian change requiring material reissue"
 ~~~
 
-Các tên và mã trong ví dụ là dữ liệu giả. Không chèn secret thật vào mẫu này khi đưa vào kho tài liệu chung.
+Names and IDs in the example are synthetic. Never insert real secrets into this template when placing it in shared documentation repositories.
 
-### 6.2. Có bản sao lưu chưa đủ nếu thiếu khả năng giải mã
+### 6.2. Having backups is not enough without decryption capability
 
-Phải quản lý mối liên hệ giữa bản sao lưu, khóa tương ứng, phiên bản sản phẩm và công cụ phục hồi. Không phải mọi vật liệu khóa đều có thể export hoặc được phép sao lưu theo cùng cách.
+Manage relationships among backups, corresponding keys, product versions, and recovery tools. Not all key material can be exported or backed up identically.
 
-Khi phục hồi dữ liệu đã mã hóa từ thời điểm cũ, khóa đang dùng hôm nay có thể không phải vật liệu cần thiết để giải mã dữ liệu đó. Ngược lại, không giữ mọi khóa lịch sử vô thời hạn mà không có chính sách: thời gian lưu phải gắn với dữ liệu còn cần phục hồi và giới hạn truy cập.
+When recovering encrypted data from an older timestamp, today's active key may not be the material needed to decrypt that data. Conversely, do not retain all historical keys indefinitely without policy: retention duration must align with data still needing recovery and access restrictions.
 
-Với HSM/KMS hoặc cơ chế gắn khóa vào phần cứng, xác minh quy trình di chuyển, thay thiết bị, khôi phục backup và điều kiện của nhà cung cấp. Một file ghi “đã backup khóa” không chứng minh rằng môi trường đích có thể sử dụng được khóa đó.
+For HSM/KMS or hardware-bound keys, verify migration procedures, device replacement, backup restoration, and vendor conditions. A file labeled "key backed up" does not prove the target environment can use that key.
 
-### 6.3. Cập nhật phải là một quy trình có đối soát
+### 6.3. Updates must be a reconciled process
 
-Vòng đời một bộ recovery có thể mô tả như sau:
+A recovery kit lifecycle can be depicted as:
 
 ~~~mermaid
 flowchart LR
-    A[Chuẩn bị] --> B[Kiểm thử]
-    B --> C[Niêm phong và lưu giữ]
-    C --> D[Được phép kích hoạt]
-    D --> E[Sử dụng có ghi nhận]
-    E --> F[Thay thế và kiểm thử]
+    A[Prepare] --> B[Test]
+    B --> C[Seal and store]
+    C --> D[Authorized activation]
+    D --> E[Logged usage]
+    E --> F[Replace and test]
     F --> C
-    C --> G[Thu hồi khi thay đổi]
+    C --> G[Revoke on change]
     G --> A
 ~~~
 
-Khi thay credential trên hệ thống đích, không chỉ cập nhật một bản trong kho lưu trữ. Phải kiểm kê mọi bản recovery được quản lý và mọi vị trí được phép lưu credential đó.
+When changing credentials on a target system, do not update just one copy in a repository. Inventory every managed recovery copy and every authorized storage location for that credential.
 
-Đặc biệt chú ý giai đoạn chuyển đổi:
+Pay special attention to transition phases:
 
-- Nếu thay trên đích trước nhưng đóng gói thất bại, bộ trong két có thể đã hết hiệu lực.
-- Nếu đóng gói bản mới trước khi hệ thống đích chấp nhận, bộ mới chưa sử dụng được.
-- Nếu loại bỏ bản cũ quá sớm trong khi bản mới chưa kiểm thử, có thể mất đường recovery duy nhất.
+- If changed on the target first and packaging fails, copies in the safe may already be invalid.
+- If new copies are packaged before the target accepts them, new kits are not yet usable.
+- If old copies are retired too early before new ones are tested, the sole recovery path can be lost.
 
-Runbook thay đổi cần có cửa sổ thực hiện, bằng chứng đích chấp nhận credential mới, đối soát bản phân phối và phương án phục hồi khi cập nhật dở dang. Cách chuyển đổi cụ thể phải tuân theo khả năng sản phẩm; không tự tạo nhiều credential hoạt động song song nếu hệ thống không hỗ trợ an toàn.
+Change runbooks need execution windows, proof that the target accepts the new credential, distribution reconciliation, and fallback plans for mid-update interruptions. Exact transition mechanics must follow product capabilities; never create multiple parallel active credentials unless the system safely supports it.
 
-## 7. Quy trình kích hoạt và sử dụng trong sự cố
+## 7. Activation and usage workflow during an incident
 
-### 7.1. Bước 1 — Xác nhận nhu cầu và phạm vi
+### 7.1. Step 1 — Confirm need and scope
 
-Người điều phối sự cố ghi nhận dịch vụ bị ảnh hưởng, đường truy cập thông thường đã thất bại và mục tiêu cần đạt bằng recovery.
+The incident coordinator documents affected services, failed normal access paths, and the objective required from recovery.
 
-Phân biệt hai tình huống:
+Distinguish two scenarios:
 
-- **Sự cố khả dụng:** hệ thống ngừng hoạt động nhưng chưa có bằng chứng bị xâm nhập.
-- **Sự cố có nghi vấn xâm nhập:** danh tính, thiết bị hoặc cấu hình có thể không đáng tin.
+- **Availability incident:** the system is down with no evidence of intrusion.
+- **Suspected intrusion:** identities, devices, or configurations may be untrustworthy.
 
-Với tình huống thứ hai, sử dụng credential trên máy hoặc mạng nghi bị kiểm soát có thể làm lộ luôn đường phục hồi. Cần phối hợp quy trình ứng phó sự cố để chọn môi trường thao tác đáng tin và bảo toàn bằng chứng phù hợp.
+In the second scenario, using credentials on a potentially compromised machine or network can expose the recovery path itself. Coordinate with incident response to select a trusted operating environment and preserve relevant evidence.
 
-### 7.2. Bước 2 — Phê duyệt bằng cơ chế còn hoạt động
+### 7.2. Step 2 — Approve via surviving mechanisms
 
-Xác minh danh tính người yêu cầu và người phê duyệt qua kênh đã chuẩn bị. Không dựa duy nhất vào một tin nhắn “rất khẩn cấp” từ tài khoản email có thể bị chiếm.
+Verify requester and approver identities over pre-established channels. Do not rely solely on a "very urgent" message from a potentially compromised email account.
 
-Nếu hệ thống ticket ngừng hoạt động, sử dụng biểu mẫu hoặc sổ sự cố dự phòng với mã tạm duy nhất. Sau đó đồng bộ bằng chứng về hệ thống chính khi hoạt động trở lại.
+If the ticketing system is down, use backup forms or incident logs with unique temporary IDs. Synchronize evidence back to the primary system once service returns.
 
-Nếu không liên lạc được một người phê duyệt, áp dụng người thay thế hoặc nhánh xử lý đã được chính sách phê duyệt trước. Không tự bỏ yêu cầu nhiều người chỉ vì đang chịu áp lực thời gian.
+If a primary approver is unreachable, invoke pre-approved alternates or escalation branches in policy. Do not bypass multi-person requirements simply under time pressure.
 
-### 7.3. Bước 3 — Nhận và kiểm tra bộ recovery
+### 7.3. Step 3 — Retrieve and inspect the recovery kit
 
-Người giữ và người chứng kiến kiểm tra:
+Custodians and witnesses inspect:
 
-- Recovery ID, phiên bản và đích khớp sự cố.
-- Tình trạng niêm phong hoặc vật mang tin.
-- Công cụ, thiết bị và runbook có thể sử dụng.
-- Không có dấu hiệu bộ đã bị thu hồi hoặc thay thế.
-- Đường thao tác đáp ứng điều kiện tin cậy đã xác định.
+- Recovery ID, version, and target match the incident.
+- Seal or physical media integrity.
+- Usability of tools, devices, and runbooks.
+- No indication the kit has been revoked or superseded.
+- Operating path meets defined trust conditions.
 
-Chỉ mở vật liệu cần cho bước hiện tại; hạn chế việc lấy mọi credential ra cùng lúc.
+Open only the material needed for the current step; avoid pulling out every credential simultaneously.
 
-### 7.4. Bước 4 — Xác thực và thực hiện tác vụ giới hạn
+### 7.4. Step 4 — Authenticate and execute scoped actions
 
-Trước khi nhập credential, xác minh mình đang kết nối đúng đích bằng cơ chế phù hợp: danh tính hệ thống, chứng thư, dấu vân tay khóa máy chủ đã được quản lý hoặc đường console vật lý đúng thiết bị.
+Before entering credentials, verify you are connecting to the right target using appropriate checks: system identity, certificates, managed host key fingerprints, or physical console to the exact device.
 
-Thực hiện các tác vụ đã được phép, ghi lại người thao tác, thời gian, đích, thay đổi và kết quả. Nếu hệ thống hỗ trợ tài khoản định danh riêng cho người vận hành, sử dụng để tăng khả năng quy trách nhiệm. Nếu buộc dùng tài khoản recovery dùng chung, ghép log kỹ thuật với hồ sơ phê duyệt và chứng kiến để xác định người thực hiện.
+Execute authorized tasks and log operator, time, target, changes, and outcome. If the system supports individual operator accounts, use them to strengthen accountability. If forced to use a shared recovery account, correlate technical logs with approval and witness records to attribute actions.
 
-Không dùng cùng credential đó để truy cập thêm hệ thống ngoài phạm vi chỉ vì nó cũng đăng nhập được.
+Never reuse that credential to access additional out-of-scope systems just because it also logs in there.
 
-### 7.5. Bước 5 — Khôi phục đường quản trị thông thường
+### 7.5. Step 5 — Restore normal administrative paths
 
-Khi PAM hoạt động trở lại, phải kiểm tra chức năng thật sự cần thiết, không chỉ thấy tiến trình chạy:
+Once PAM returns, verify actual required functions, not just running processes:
 
-- Có thể xác thực quản trị qua đường thông thường.
-- Policy và phạm vi quyền đúng.
-- Secret cần thiết có thể được cung cấp cho đúng người hoặc workload.
-- Phiên truy cập và log được xử lý theo thiết kế.
-- Công việc luân chuyển credential và kết nối tới hệ thống đích có trạng thái rõ ràng.
+- Administrative authentication works via normal paths.
+- Policies and permission scopes are accurate.
+- Needed secrets can be delivered to authorized people or workloads.
+- Access sessions and logs are handled as designed.
+- Credential rotation jobs and target connections have clear status.
 
-Một giao diện đăng nhập hoạt động chưa chứng minh toàn bộ dịch vụ PAM đã phục hồi.
+A working login portal does not prove full PAM service recovery.
 
-### 7.6. Bước 6 — Kết thúc quyền khẩn cấp và tái cấp bộ recovery
+### 7.6. Step 6 — Close emergency rights and reissue the kit
 
-Kết thúc phiên, thu hồi quyền tạm và xử lý token hoặc phiên còn hiệu lực theo khả năng hệ thống. Với password/private key đã được lộ cho người vận hành, thay thế hoặc thu hồi theo quy trình. Với thiết bị không xuất khóa, quyết định có phải tái đăng ký hoặc thay thế dựa trên việc thiết bị có bị mất kiểm soát hay nghi lộ hay không.
+Terminate sessions, revoke temporary rights, and handle active tokens or sessions per system capabilities. For passwords or private keys exposed to operators, replace or revoke per procedure. For non-exportable hardware tokens, decide whether re-registration or replacement is needed based on whether device control was lost or compromise is suspected.
 
-Sau đó kiểm thử bộ thay thế, phân phối lại các bản được quản lý, thu hồi bản cũ và tái niêm phong. Không ghi “đã đóng sự cố” trong khi bộ recovery duy nhất vẫn chứa credential đã bị thay trên đích.
+Next, test the replacement kit, redistribute managed copies, retire old copies, and reseal. Do not mark an incident closed while the sole recovery kit still holds credentials already changed on targets.
 
-## 8. Bằng chứng khi hệ thống giám sát cũng đang hỏng
+## 8. Evidence when monitoring systems are also down
 
-Thiết kế bằng chứng có thể gồm:
+Evidence design may include:
 
-| Bằng chứng | Nội dung cần có | Nội dung cần tránh |
-| --- | --- | --- |
-| Hồ sơ kích hoạt | Lý do, người yêu cầu, phê duyệt, phạm vi, mã sự cố | Secret hoặc mã phục hồi |
-| Biên bản mở bộ | Mã bộ, phiên bản, người giữ, chứng kiến, tình trạng niêm phong | Ảnh chụp nội dung phong bì |
-| Nhật ký thao tác | Người thực hiện, đích, hành động, kết quả, thời gian | Password trong lệnh, token trong URL |
-| Log kỹ thuật | Đăng nhập, thay đổi đặc quyền, cấu hình hoặc credential | Xuất log toàn bộ mà không xem nguy cơ lộ dữ liệu nhạy cảm |
-| Hồ sơ kết thúc | Kết thúc phiên, thu hồi/thay thế, kiểm thử, tái niêm phong | Chỉ ghi “xong” mà không đối soát |
+| Evidence | Required content | Content to avoid |
+|---|---|---|
+| Activation record | Reason, requester, approvers, scope, incident ID | Secrets or recovery codes |
+| Kit-opening record | Kit ID, version, custodians, witnesses, seal condition | Photos of envelope contents |
+| Action log | Operator, target, action, outcome, timestamp | Passwords in commands, tokens in URLs |
+| Technical logs | Logins, privilege, config, or credential changes | Dumping full logs without assessing sensitive data exposure |
+| Closure record | Session end, revocation/replacement, testing, resealing | Simply writing "done" without reconciliation |
 
-Nếu SIEM không hoạt động, ghi nhận cục bộ trên phương tiện được kiểm soát và bảo toàn log của hệ thống đích khi khả thi. Khi dịch vụ trở lại, đối soát và nhập bằng chứng, ghi rõ dữ liệu nào chưa thể thu được.
+If SIEM is down, record locally on controlled media and preserve target system logs where feasible. When services return, reconcile and ingest evidence, explicitly noting any data that could not be collected.
 
-Chênh lệch đồng hồ giữa thiết bị cần được ghi nhận để giải thích thứ tự sự kiện. Không sửa lịch sử để làm các mốc thời gian trông khớp nhau.
+Record clock skew across devices to explain event ordering. Never alter history to make timestamps appear aligned.
 
-Checksum của một gói bằng chứng có thể giúp kiểm tra thay đổi nếu giá trị đối chiếu được bảo vệ riêng. Nó không tự chứng minh ai đã tạo bằng chứng hoặc ngăn người sửa cả dữ liệu lẫn checksum. Cơ chế chữ ký, lưu trữ và phân quyền cần phù hợp với mức bảo đảm tổ chức yêu cầu.
+Checksums of an evidence bundle help detect tampering if reference values are separately protected. They do not by themselves prove who created the evidence or prevent altering both data and checksum. Signing, storage, and access controls must match organizational assurance needs.
 
-## 9. Tình huống thực hành: PAM và SSO cùng mất khả dụng
+## 9. Practice scenario: PAM and SSO both unavailable
 
-### 9.1. Bối cảnh giả định
+### 9.1. Hypothetical context
 
-Một tổ chức dùng PAM để cung cấp credential quản trị hạ tầng và ghi nhận phiên đặc quyền. PAM chạy trên hạ tầng ảo hóa. Đăng nhập vận hành thông thường dùng SSO.
+An organization uses PAM to deliver infrastructure admin credentials and record privileged sessions. PAM runs on virtualization infrastructure. Routine operational logins use SSO.
 
-Sau lỗi hạ tầng, PAM và đường SSO quản trị không sử dụng được. Tổ chức có bản sao lưu tại kho riêng, nhưng cần quyền quản trị hạ tầng để dựng môi trường phục hồi.
+After an infrastructure failure, both PAM and administrative SSO are unusable. Backups exist in a separate store, yet infrastructure admin privileges are needed to stand up the recovery environment.
 
-Trước sự cố, tổ chức đã chuẩn bị:
+Prior to the incident, the organization prepared:
 
-- Một danh tính recovery cục bộ cho đường quản trị hạ tầng được xác định.
-- Bộ vật liệu xác thực được niêm phong, có bản quản lý tại địa điểm dự phòng.
-- Đường console và máy trạm recovery đã kiểm thử.
-- Quyền truy cập kho backup và vật liệu giải mã được quản lý riêng.
-- Runbook có người phê duyệt thay thế và biểu mẫu sự cố ngoại tuyến.
+- A designated local recovery identity for infrastructure management.
+- Sealed authentication material with managed copies at a backup site.
+- Tested console paths and recovery workstations.
+- Separately managed backup-store access and decryption material.
+- Runbooks with alternate approvers and offline incident forms.
 
-### 9.2. Thực hiện
+### 9.2. Execution
 
-1. Điều phối viên xác nhận đường quản trị bình thường không hoạt động và khai báo phạm vi khôi phục.
-2. Hai người theo chính sách nội bộ xác minh yêu cầu và bàn giao bộ recovery đúng phiên bản.
-3. Người vận hành xác minh console đích, đăng nhập bằng danh tính recovery và khôi phục phần hạ tầng được phép.
-4. Đội phục hồi sử dụng đúng bản sao lưu cùng vật liệu khóa tương thích, theo trình tự của sản phẩm.
-5. Đội kiểm tra PAM hoạt động, xác thực, quyền truy cập, log và kết nối với các đích quản trị.
-6. Đội đối soát credential có thể lệch giữa backup và hệ thống đang chạy.
-7. Kết thúc phiên khẩn cấp, xử lý credential đã sử dụng, kiểm thử bộ mới và tái niêm phong.
-8. Hoàn tất đối soát bằng chứng và ghi nhận cải tiến.
+1. Coordinator confirms normal admin paths are down and declares recovery scope.
+2. Two people per internal policy verify the request and hand over the exact version of the recovery kit.
+3. Operator verifies the target console, logs in with the recovery identity, and restores permitted infrastructure components.
+4. Recovery team uses the exact compatible backup and key material following product sequence.
+5. Team verifies PAM operations, authentication, permissions, logs, and target connections.
+6. Team reconciles credentials that may have drifted between the backup and running systems.
+7. Close emergency sessions, handle used credentials, test new kits, and reseal.
+8. Complete evidence reconciliation and capture lessons learned.
 
-### 9.3. Điểm khó: credential trong backup có thể đã cũ
+### 9.3. Hard problem: credentials in backups may be stale
 
-Giả sử bản sao lưu PAM được tạo trước một lần luân chuyển password trên máy chủ đích. Sau khi restore, PAM có thể giữ password cũ trong khi máy chủ đích đang chấp nhận password mới.
+Suppose the PAM backup was taken before a password rotation on a target server. After restore, PAM may hold the old password while the target server accepts the new password.
 
-Khôi phục thành công database PAM không tự giải quyết sai lệch này. Cần quy trình đối soát và tái thiết lập trạng thái credential theo sản phẩm, bằng một danh tính hoặc đường quản trị được phép còn hoạt động.
+Successfully restoring the PAM database does not solve this discrepancy. A reconciliation and state-re-establishment workflow per product is required using an active authorized identity or management path.
 
-Không thử hàng loạt password để “đoán bản đúng”, và không rollback password của toàn bộ đích chỉ để khớp backup mà chưa đánh giá ảnh hưởng tới workload.
+Do not try passwords in bulk to "guess the right one", and do not roll back passwords across all targets just to match the backup without assessing workload impact.
 
-Vì vậy, kiểm thử phục hồi phải bao gồm trường hợp có rotation sau thời điểm backup. Đây là vấn đề đồng bộ trạng thái, khác với việc file backup có đọc được hay không.
+Therefore, recovery testing must include post-backup rotation cases. This is a state synchronization issue, distinct from whether the backup file is readable.
 
-### 9.4. Đo khả năng phục hồi
+### 9.4. Measuring recoverability
 
-Ví dụ một bài diễn tập có mục tiêu nội bộ hoàn tất trong 90 phút:
+Example drill with an internal 90-minute completion goal:
 
-| Công đoạn | Thời gian minh họa |
-| --- | --- |
-| Xác nhận sự cố và phê duyệt | 10 phút |
-| Lấy bộ recovery và chuẩn bị console | 15 phút |
-| Khôi phục hạ tầng, dữ liệu và thành phần phụ thuộc | 40 phút |
-| Kiểm tra đường quản trị và chức năng PAM | 15 phút |
-| Tổng tới mốc khôi phục đã định nghĩa | 80 phút |
+| Stage | Illustrative duration |
+|---|---|
+| Incident confirmation and approval | 10 min |
+| Retrieving recovery kit and preparing console | 15 min |
+| Restoring infrastructure, data, and dependencies | 40 min |
+| Verifying admin path and PAM functions | 15 min |
+| Total to defined recovery milestone | 80 min |
 
-Các số trên chỉ là ví dụ, không phải chuẩn thời gian của PAM. Tổ chức phải định nghĩa rõ mốc đạt RTO: có thể là phục hồi một chức năng trọng yếu hoặc toàn bộ dịch vụ theo kế hoạch.
+These numbers are illustrative only, not PAM standard benchmarks. Organizations must clearly define the RTO milestone: it may be restoring a critical function or the entire planned service.
 
-Việc thay thế credential, đối soát bằng chứng và tái niêm phong vẫn là điều kiện đóng quy trình dù có thể diễn ra sau mốc khôi phục dịch vụ. Không bỏ thời gian lấy credential ra khỏi phép đo chỉ vì đó là thao tác vật lý.
+Credential replacement, evidence reconciliation, and resealing remain workflow closure conditions even if performed after service restoration. Do not omit credential-retrieval time from measurements simply because it is a physical step.
 
-RPO phản ánh mức mất dữ liệu chấp nhận được theo thời điểm phục hồi. Độ mới của bộ recovery liên quan đến credential và cấu hình hiện hành; hai chỉ tiêu có liên hệ nhưng không thay thế nhau.
+RPO reflects acceptable data loss by recovery point. Freshness of the recovery kit relates to current credentials and configurations; both metrics are related yet non-interchangeable.
 
-## 10. Kiểm thử đường recovery một cách có kiểm soát
+## 10. Controlled testing of recovery paths
 
-### 10.1. Kiểm tra tài liệu và diễn tập kỹ thuật khác nhau
+### 10.1. Document walkthroughs vs. technical drills
 
-Tabletop giúp đội vận hành nhận biết ai làm gì và thiếu phê duyệt nào. Diễn tập kỹ thuật mới giúp xác nhận credential còn được chấp nhận, công cụ đọc được dữ liệu và đường console thực sự hoạt động.
+Tabletops help operations learn who does what and which approvals are missing. Technical drills confirm credentials are still accepted, tools read data, and console paths actually work.
 
-Một bài kiểm thử nên có phạm vi được phê duyệt, điều kiện dừng, người phụ trách và biện pháp tránh ảnh hưởng production. Có thể kiểm thử từng phần trong môi trường phù hợp, sau đó đánh giá rõ phần nào chưa được chứng minh trên hệ thống thật.
+A test requires approved scope, stop conditions, an owner, and safeguards against production impact. Parts can be tested in suitable environments, followed by clearly noting what was not proven against live systems.
 
-Không chủ động làm gián đoạn IdP production chỉ để kiểm tra một tài khoản recovery. Có thể mô phỏng hoặc giới hạn phụ thuộc trong môi trường thử nghiệm đã được phép.
+Do not deliberately disrupt the production IdP merely to test a recovery account. Dependencies can be simulated or scoped in an authorized test environment.
 
-### 10.2. Ma trận thử lỗi
+### 10.2. Fault-testing matrix
 
-| Điều kiện thử | Kết quả mong đợi | Dấu hiệu thất bại cần ghi nhận |
-| --- | --- | --- |
-| Không lấy secret từ PAM | Lấy được bộ recovery qua quy trình dự phòng | Runbook hoặc mã mở két chỉ nằm trong PAM |
-| Đường SSO thông thường không dùng được | Danh tính recovery vẫn đi qua cơ chế xác thực đã thiết kế | Đăng nhập chuyển về đúng IdP đang lỗi |
-| Một người giữ không có mặt | Nhánh thay thế hợp lệ vẫn đạt yêu cầu kiểm soát | Phải bỏ dual control hoặc không ai thay được |
-| Địa điểm chính không tiếp cận được | Lấy được bộ và công cụ tại địa điểm dự phòng | Bản dự phòng chỉ có secret, thiếu thiết bị đọc |
-| Bộ cũ bị đưa nhầm | Phiên bản được phát hiện trước khi sử dụng | Không có mã bộ hoặc danh sách thu hồi |
-| Có rotation sau backup | Phát hiện và xử lý sai lệch theo runbook | Chỉ kiểm tra giao diện PAM, bỏ qua kết nối đích |
-| SIEM tạm mất khả dụng | Có bằng chứng dự phòng và đối soát sau đó | Không biết ai đã dùng tài khoản chung |
-| Nghi credential bị lộ | Có đường thu hồi và tái cấp bộ mới | Credential dùng chung quá nhiều đích, không thể thay có kiểm soát |
+| Test condition | Expected outcome | Failure indicator to record |
+|---|---|---|
+| Do not fetch secrets from PAM | Recovery kit obtained via backup process | Runbook or safe code stored only inside PAM |
+| Normal SSO path unavailable | Recovery identity still passes designed authentication | Login redirects to the failing IdP |
+| One custodian absent | Valid alternate branch still meets control requirements | Dual control dropped or no alternate available |
+| Primary site inaccessible | Kit and tools retrieved at backup site | Backup copy has secrets but lacks reading hardware |
+| Outdated kit mistakenly presented | Version mismatch caught before use | Missing kit ID or revocation list |
+| Rotation occurred after backup | Drift detected and handled per runbook | Only checked PAM UI, skipped target connectivity |
+| SIEM temporarily unavailable | Backup evidence collected and reconciled later | Unknown who used shared account |
+| Credential suspected compromised | Revocation and reissue path works | Credential shared across too many targets for controlled change |
 
-Tần suất thử nghiệm do mức rủi ro, yêu cầu vận hành và chính sách quyết định. Ngoài lịch định kỳ, xem xét thử lại khi thay cơ chế xác thực, cấu hình truy cập, người giữ, địa điểm lưu hoặc kiến trúc phục hồi.
+Testing frequency is driven by risk, operational requirements, and policy. Beyond periodic schedules, consider re-testing after changing auth mechanisms, access configs, custodians, storage sites, or recovery architecture.
 
-### 10.3. Tiêu chí PASS có ý nghĩa
+### 10.3. Meaningful PASS criteria
 
-Một kết quả PASS cần chỉ ra được:
+A PASS result must show:
 
-- Bộ recovery được lấy bởi đúng người trong thời gian phù hợp.
-- Danh tính và đích được xác minh.
-- Credential hoạt động trong kịch bản mất phụ thuộc đã chọn.
-- Quyền đủ để thực hiện tác vụ cần thiết và phạm vi được kiểm soát.
-- Có bằng chứng phê duyệt, sử dụng và kết quả.
-- Các credential hoặc vật liệu cần thay sau kiểm thử đã được xử lý.
-- Bộ recovery trở về trạng thái sẵn sàng, đúng phiên bản.
+- The recovery kit was retrieved by authorized personnel within target time.
+- Identities and targets were verified.
+- Credentials worked under the chosen dependency-loss scenario.
+- Privileges were sufficient for required tasks and properly scoped.
+- Evidence of approval, usage, and outcomes exists.
+- Credentials or materials requiring post-test replacement were handled.
+- The recovery kit returned to ready state at the right version.
 
-Nếu credential đã bị mở trong bài diễn tập, cần xử lý trạng thái phơi lộ theo chính sách. Chỉ đặt lại vào phong bì cũ không chứng minh vòng đời đã hoàn tất.
+If a credential was unsealed during a drill, handle its exposure status per policy. Simply placing it back into the old envelope does not prove the lifecycle was completed.
 
-## 11. Lỗi thiết kế thường gặp và cách sửa
+## 11. Common design mistakes and fixes
 
-| Lỗi | Hệ quả | Hướng xử lý |
-| --- | --- | --- |
-| Chỉ lưu credential khôi phục trong chính vault | Không có điểm bắt đầu khi vault hỏng | Chuẩn bị đường bootstrap độc lập, được bảo vệ và kiểm thử |
-| Đặt khóa giải mã cùng bản backup không có phân tách phù hợp | Người lấy backup có thể lấy luôn khả năng giải mã | Phân tách truy cập, bảo vệ khóa theo cơ chế phù hợp |
-| In toàn bộ secret của doanh nghiệp | Phạm vi lộ lớn, cập nhật khó và nhiều bản cũ | Chọn tập quyền phục hồi tối thiểu, quản lý từng bản |
-| Mặc định recovery nghĩa là tắt MFA | Tạo đường truy cập yếu hoặc không phù hợp nền tảng | Thiết kế phương thức xác thực độc lập và kiểm thử; ngoại lệ phải có chính sách |
-| Đổi password đích nhưng quên bộ ngoại tuyến | Bộ recovery không đăng nhập được lúc cần | Gắn cập nhật bộ vào quy trình thay đổi và đối soát |
-| Chỉ có một người biết mọi thứ | Mất khả dụng hoặc thiếu phân tách trách nhiệm | Có người thay thế và cơ chế phối hợp phù hợp |
-| Dùng credential recovery hằng ngày | Mất mục đích khẩn cấp, tăng nguy cơ lộ | Tách đường vận hành thường ngày và giám sát mọi lần sử dụng recovery |
-| Coi thiết bị offline là chống malware tuyệt đối | Credential có thể bị lấy khi cắm hoặc sử dụng | Kiểm soát môi trường nhập, vật mang tin và máy trạm |
-| Chỉ kiểm tra còn phong bì trong két | Không chứng minh credential, quyền và đường truy cập hoạt động | Diễn tập cả xác thực và tác vụ phục hồi có kiểm soát |
-| Khôi phục xong nhưng không tái cấp bộ | Secret đã dùng còn tồn tại hoặc bộ mới thiếu | Hoàn tất thu hồi, thay thế, kiểm thử và niêm phong trước khi đóng quy trình |
+| Mistake | Consequence | Fix |
+|---|---|---|
+| Storing recovery credentials only inside the vault | No starting point when vault fails | Prepare a protected, tested independent bootstrap path |
+| Putting backup decryption keys with backups without separation | Backup reader can gain decryption capability | Separate access and protect keys appropriately |
+| Printing all enterprise secrets | Massive exposure, hard updates, stale copies | Select minimal recovery privilege set, version each kit |
+| Assuming recovery means disabling MFA | Creates weak or non-compliant access paths | Design and test independent auth; exceptions need policy |
+| Changing target passwords while forgetting offline kits | Recovery kit fails login when needed | Tie kit updates into change and reconciliation workflows |
+| Only one person knows everything | Availability loss or lack of separation of duties | Maintain alternates and coordination mechanisms |
+| Using recovery credentials daily | Defeats emergency purpose, increases exposure | Separate daily ops and monitor every recovery use |
+| Treating offline devices as malware-proof | Credentials can be stolen when plugged in or used | Control entry environment, media, and workstations |
+| Checking only that envelopes remain in the safe | Does not prove credentials, privileges, and paths work | Drill both authentication and controlled recovery tasks |
+| Restoring without reissuing kits | Used secrets persist or new kits are missing | Complete revocation, replacement, testing, and resealing before closing |
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-check questions
 
-### Câu 1: Password nằm trên giấy và không kết nối mạng. Có đủ để nói hệ thống phục hồi được khi IdP hỏng không?
+### Question 1: A password sits on paper offline. Is that enough to say the system can recover when the IdP fails?
 
-Chưa đủ. Phải kiểm tra tài khoản đó được xác thực ở đâu, có bị chuyển về IdP hay không, quyền có còn hiệu lực và đường truy cập tới đích có sử dụng được không.
+Not enough. Check where that account authenticates, whether it redirects to the IdP, whether privileges remain active, and whether the access path to the target works.
 
-### Câu 2: Vì sao không gom khóa giải mã backup và toàn bộ credential vào cùng một USB?
+### Question 2: Why not put backup decryption keys and all credentials onto one USB drive?
 
-Việc gom có thể tạo một điểm mất dữ liệu và lộ quyền rất lớn. Ngoài bảo vệ vật mang tin, cần phân tích ai được lấy từng thành phần, ai có thể giải mã, khả năng thay thế và ảnh hưởng khi USB bị mất. Thiết kế cụ thể phải cân bằng khả dụng với phân tách trách nhiệm.
+Consolidating creates a huge single point of data loss and privilege compromise. Beyond media protection, analyze who can retrieve each component, who can decrypt, replaceability, and impact if the USB is lost. Specific designs must balance availability with separation of duties.
 
-### Câu 3: Có thể dùng hash password làm bằng chứng bản trong két còn đúng không?
+### Question 3: Can a password hash prove the copy in the safe is still valid?
 
-Hash không chứng minh hệ thống đích hiện chấp nhận credential và có thể tạo thêm nguy cơ đoán ngoại tuyến. Quản lý phiên bản và kiểm thử xác thực có kiểm soát phù hợp hơn cho mục tiêu này.
+Hashes do not prove the target system currently accepts the credential and can create offline-guessing risk. Version management and controlled authentication tests are more appropriate for this goal.
 
-### Câu 4: PAM đã restore thành công nhưng kết nối tới máy chủ báo sai password. Vì sao?
+### Question 4: PAM restored cleanly, yet connecting to a server returns bad password. Why?
 
-Backup có thể chứa credential trước lần rotation gần nhất trên máy chủ. Cần đối soát trạng thái và phục hồi quan hệ quản lý credential theo quy trình, không chỉ kiểm tra tính toàn vẹn file backup.
+The backup may contain credentials prior to the latest rotation on the server. Reconcile state and restore credential management relationships per procedure rather than checking backup file integrity alone.
 
-### Câu 5: Người phê duyệt chính không liên lạc được thì bỏ yêu cầu hai người có hợp lý không?
+### Question 5: If the primary approver is unreachable, is it reasonable to drop the two-person requirement?
 
-Chỉ thực hiện nhánh thay thế đã được phê duyệt trong chính sách. Kế hoạch phải chuẩn bị vai trò dự phòng và phương thức xác minh danh tính; áp lực thời gian không tự tạo quyền bỏ kiểm soát.
+Only follow alternate branches pre-approved in policy. Plans must prepare backup roles and identity verification methods; time pressure does not confer authority to bypass controls.
 
-### Câu 6: Khi nào một lần sử dụng recovery được coi là kết thúc?
+### Question 6: When is a recovery usage considered finished?
 
-Khi mục tiêu phục hồi đã được kiểm tra, phiên và quyền khẩn cấp đã được xử lý, credential cần thay đã thay, bộ recovery sẵn sàng trở lại và bằng chứng đã được đối soát. Mốc này cần được theo dõi riêng với thời điểm dịch vụ bắt đầu hoạt động lại.
+When recovery objectives are verified, emergency sessions and privileges are closed, credentials needing replacement are replaced, the recovery kit is ready again, and evidence is reconciled. Track this milestone separately from initial service restoration.
 
-## 13. Tài liệu tham khảo
+## 13. References
 
-Các quy trình, bảng kiểm và ví dụ trong bài là thiết kế minh họa; phải ánh xạ vào khả năng của sản phẩm và chính sách tổ chức.
+Procedures, checklists, and examples in this lesson are illustrative designs; map them to actual product capabilities and organizational policies.
 
-- [Microsoft Learn — Manage emergency access accounts in Microsoft Entra ID](https://learn.microsoft.com/en-us/entra/identity/role-based-access-control/security-emergency-access): ví dụ theo nền tảng về tài khoản khẩn cấp, đa dạng phương thức xác thực, bảo quản và kiểm thử. Không áp nguyên cấu hình Entra cho mọi sản phẩm PAM.
-- [NIST SP 800-57 Part 1 Revision 5 — Recommendation for Key Management: General](https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-57pt1r5.pdf): nền tảng tham khảo về quản lý khóa và kế hoạch phục hồi khả năng sử dụng khóa. Bài này không quy định mọi credential là khóa mật mã.
+- [Microsoft Learn — Manage emergency access accounts in Microsoft Entra ID](https://learn.microsoft.com/en-us/entra/identity/role-based-access-control/security-emergency-access): platform-specific example on emergency accounts, diverse auth methods, safekeeping, and testing. Do not apply Entra settings verbatim to every PAM product.
+- [NIST SP 800-57 Part 1 Revision 5 — Recommendation for Key Management: General](https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-57pt1r5.pdf): foundational reference on key management and key-usability recovery planning. This lesson does not classify all credentials as cryptographic keys.

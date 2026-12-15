@@ -1,87 +1,87 @@
-# Triển khai blue-green cho luồng khôi phục tài khoản
+# Blue-Green Deployment for Account Recovery Flows
 
-Trong chương **Deployment Operations**, “Blue green recovery deployment” là cách phát hành một phiên bản mới của luồng khôi phục tài khoản bằng hai môi trường ứng dụng song song: **blue** đang phục vụ và **green** chuẩn bị thay thế. Traffic được chuyển sang green sau khi các điều kiện triển khai đạt yêu cầu, đồng thời blue được giữ trong một khoảng thời gian để hỗ trợ xử lý sự cố.
+In the **Deployment Operations** chapter, “Blue green recovery deployment” is the practice of releasing a new version of the account recovery flow using two parallel application environments: **blue** actively serving traffic and **green** staged to replace it. Traffic shifts to green once deployment gates pass, while blue is retained for a period to support incident response.
 
-Đối với `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, mục tiêu không chỉ là giữ endpoint hoạt động trong lúc triển khai. Hệ thống phải tiếp tục khôi phục tài khoản an toàn khi người dùng mất mật khẩu, MFA, passkey hoặc thiết bị xác thực. Một challenge phát trước thời điểm chuyển traffic vẫn cần được xử lý đúng sau đó; token đã dùng không được sống lại; bằng chứng khôi phục không được cấp quyền rộng hơn; session bị thu hồi không được hoạt động trở lại khi rollback.
+For `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, the goal goes beyond keeping endpoints alive during deployment. The system must continue recovering accounts safely when users lose their password, MFA, passkey, or authentication device. A challenge issued before traffic cutover must still be handled accurately afterward; consumed tokens must never revive; recovery evidence must never grant broader authority; revoked sessions must never become valid again on rollback.
 
-Blue-green giúp tách bước chuẩn bị phiên bản khỏi bước chuyển traffic. Nó không tự giải quyết tính tương thích dữ liệu, đồng bộ policy, sử dụng token một lần hay cạnh tranh giữa các request. Những đặc tính đó phải được thiết kế riêng và trở thành điều kiện cho phép cutover.
+Blue-green separates staging a release from shifting traffic. It does not automatically solve data compatibility, policy synchronization, single-use token guarantees, or request races. Those properties must be explicitly engineered and enforced as prerequisites for cutover.
 
-## 1. Hai màu ứng dụng, một trạng thái bảo mật có thẩm quyền
+## 1. Two application colors, one authoritative security state
 
-Một cách tổ chức thường dùng là hai nhóm ứng dụng cùng làm việc với trạng thái recovery có thẩm quyền:
+A common topology has two application pools sharing authoritative recovery state:
 
 ```text
-                   Tên miền recovery ổn định
+                   Stable recovery domain
                               |
-                      Bộ định tuyến traffic
-                       /               \
-                  Blue                  Green
-              phiên bản N           phiên bản N+1
-                       \               /
-                    Các dịch vụ có thẩm quyền
-                  /          |             \
-          Challenge store  Credential    Session/revocation
-                  \          |             /
-                 Policy, khóa, quota và hàng đợi
+                       Traffic router
+                       /             \
+                  Blue                 Green
+               version N            version N+1
+                       \             /
+                    Authoritative services
+                  /           |            \
+          Challenge store  Credential   Session/revocation
+                  \           |            /
+                 Policy, keys, quotas, and queues
 ```
 
-Sơ đồ thể hiện quan hệ logic, không bắt buộc mọi thành phần phải nằm trong một cơ sở dữ liệu. Điểm quan trọng là blue và green không được có hai cách nhìn độc lập về việc một challenge đã dùng hay một session đã bị thu hồi.
+The diagram illustrates logical relationships; not every component must live in a single database. The critical requirement is that blue and green must never hold two independent views of whether a challenge was used or a session was revoked.
 
-Nếu sao chép database production cho green rồi cho cả hai màu xử lý recovery thật trên hai bản sao, cùng một token có thể được chấp nhận một lần ở mỗi nơi. Tương tự, rollback bằng cách khôi phục database cũ có thể phục hồi token đã dùng và trạng thái credential trước khi người dùng đổi mật khẩu.
+If you clone the production database for green and let both colors process live recoveries on separate copies, the exact same token could be accepted once in each environment. Likewise, rolling back by restoring an old database snapshot can resurrect consumed tokens and credential states predating a user's password change.
 
-Nếu kiến trúc buộc phải chuyển cả tầng dữ liệu, cần một kế hoạch chuyển quyền ghi và nhất quán riêng: xác định writer có thẩm quyền, ngăn writer cũ tiếp tục ghi, chuyển trạng thái đầy đủ và kiểm chứng trước khi mở phục vụ. Đổi màu ứng dụng đơn thuần không phải kế hoạch di chuyển dữ liệu.
+If the architecture requires migrating the data layer as well, establish a separate write-ownership transfer and consistency plan: designate the authoritative writer, fence old writers from mutating state, migrate complete state, and verify before opening service. Switching application colors alone is not a data-migration plan.
 
-### 1.1. Phân biệt chuyển ứng dụng và thay đổi policy
+### 1.1. Distinguishing application swaps from policy changes
 
-Nên tách ba hoạt động khi có thể:
+Separate three activities whenever possible:
 
-- Phát hành mã ứng dụng mới.
-- Thay đổi policy khôi phục và yêu cầu bằng chứng.
-- Đổi khóa, định dạng token hoặc quyền ghi dữ liệu.
+- Deploying new application code.
+- Changing recovery policies and evidence requirements.
+- Rotating keys, token formats, or data write permissions.
 
-Thay đồng thời cả ba làm khó xác định nguyên nhân lỗi và thu hẹp khả năng rollback. Nếu phải kết hợp, release manifest cần ghi rõ quan hệ phụ thuộc, phiên bản tối thiểu được phép xử lý và những thay đổi không thể đảo ngược bằng cách chuyển traffic.
+Changing all three simultaneously obscures root causes and narrows rollback options. When they must be combined, the release manifest must document dependencies, minimum permitted processing versions, and changes irreversible via traffic shifting.
 
-### 1.2. Blue-green khác với bảo đảm chỉ một tiến trình chạy
+### 1.2. Blue-green is not single-process exclusivity
 
-Trong thời gian chuyển traffic, request cũ có thể còn đang chạy ở blue trong khi request mới đã đến green. Scheduler, consumer và job nền cũng có thể tiếp tục hoạt động ở cả hai màu. Thiết kế phải chịu được sự chồng lấn đó, không dựa vào giả định “chỉ có một màu nhìn thấy token”.
+During traffic cutover, older requests may still be executing in blue while new requests already arrive at green. Schedulers, consumers, and background jobs may also continue running in both colors. The design must tolerate that overlap rather than assuming “only one color ever sees a token”.
 
-## 2. Vì sao recovery khó triển khai hơn một API đọc dữ liệu?
+## 2. Why is recovery harder to deploy than a read-only API?
 
-Recovery có các giao dịch kéo dài qua nhiều phút hoặc nhiều ngày. Người dùng nhận email trước cutover nhưng mở link sau cutover; một yêu cầu gỡ MFA đang chờ review có thể đi qua nhiều bản phát hành.
+Recovery involves long-running transactions spanning minutes or days. A user receives an email before cutover and opens the link after cutover; an MFA-removal request awaiting review may traverse multiple releases.
 
-Các đường đi cần xét gồm:
+Paths to account for include:
 
-| Thời điểm bắt đầu | Thời điểm tiếp tục | Tình huống phải hỗ trợ hoặc từ chối có kiểm soát |
+| Where it started | Where it continues | Condition that must be supported or controlled-rejected |
 |---|---|---|
-| Blue phát challenge | Green xác minh | Green hiểu và áp dụng đầy đủ ràng buộc của challenge cũ |
-| Green phát challenge | Blue nhận request sau rollback | Blue xử lý được định dạng và ngữ nghĩa mới, hoặc bị ngăn nhận loại request đó |
-| Blue bắt đầu review | Green phê duyệt | Quyết định vẫn gắn đúng chủ thể, hành động và policy |
-| Green đã thay mật khẩu | Chuyển traffic lại blue | Credential mới vẫn có hiệu lực; trạng thái cũ không được phục hồi |
-| Một màu đã dùng token | Màu còn lại nhận retry | Không thực hiện lần thứ hai; phản hồi theo contract idempotency |
-| Một màu yêu cầu thu hồi session | Màu còn lại phục vụ đăng nhập | Cùng tôn trọng trạng thái thu hồi có thẩm quyền |
+| Blue issues challenge | Green verifies | Green understands and enforces all old challenge constraints |
+| Green issues challenge | Blue handles post-rollback | Blue supports new format/semantics, or is prevented from taking such requests |
+| Blue starts review | Green approves | Decision remains bound to the right subject, action, and policy |
+| Green changes password | Traffic shifts back to blue | New credential remains active; old state is never restored |
+| One color consumes token | Other color receives retry | Must not execute twice; respond per idempotency contract |
+| One color requests session revocation | Other color serves sign-in | Both respect the authoritative revocation state |
 
-Với passkey, việc triển khai không được làm mất challenge đăng ký, ngữ cảnh tài khoản hoặc quyền được đăng ký credential mới. Với MFA, một bản cũ không được vô tình xem bằng chứng reset mật khẩu là quyền gỡ MFA. Sự tương thích phải bao gồm **ý nghĩa cấp quyền**, không chỉ khả năng parse JSON.
+For passkeys, deployments must not lose registration challenges, account context, or permission to enroll a new credential. For MFA, an older version must never mistake password-reset evidence for permission to remove MFA. Compatibility must cover **authorization semantics**, not merely JSON parsing.
 
-## 3. Đặt các bất biến bảo mật trước khi chọn công cụ triển khai
+## 3. Establishing security invariants before choosing deployment tooling
 
-Một kế hoạch blue-green cho recovery nên nêu rõ những điều không được vi phạm ở bất kỳ màu nào:
+A recovery blue-green plan should state explicitly what neither color may violate:
 
-1. Mỗi challenge chỉ cấp quyền cho đúng chủ thể, tenant và hành động đã ràng buộc.
-2. Một challenge không được hoàn tất thành công nhiều lần vì đổi màu, retry hoặc mất phản hồi.
-3. Thời hạn đã lưu không tự kéo dài và ngân sách thử không tự reset khi chuyển phiên bản.
-4. Policy và quyết định thu hồi hiện hành vẫn có hiệu lực tại ranh giới hoàn tất.
-5. Trạng thái credential mới, factor mới và session bị thu hồi không bị đảo ngược bằng rollback traffic.
-6. Các giới hạn chống lạm dụng không được nhân đôi chỉ vì có hai pool ứng dụng.
-7. Link recovery luôn đưa người dùng đến origin tin cậy và không lộ token vào log vận hành.
-8. Lỗi phụ thuộc không trở thành quyền bỏ qua xác minh.
+1. Each challenge grants authority only for its bound subject, tenant, and action.
+2. No challenge completes successfully more than once due to color switching, retries, or lost responses.
+3. Persisted expiration never extends automatically and attempt budgets never reset on version transitions.
+4. Current policies and revocation decisions remain enforced at the completion boundary.
+5. New credential states, new factors, and revoked sessions are never undone by traffic rollback.
+6. Anti-abuse limits must never double merely because two application pools exist.
+7. Recovery links always route users to trusted origins and never leak tokens into operational logs.
+8. Dependency failures never become permission to skip verification.
 
-Mỗi bất biến cần gắn với cơ chế thực thi. Ví dụ, “token một lần” cần thao tác chuyển trạng thái có tính nguyên tử ở backend có thẩm quyền; một câu kiểm tra `if (!used)` trong bộ nhớ của từng node không đủ.
+Each invariant must tie to an enforcement mechanism. For example, “single-use token” requires an atomic state transition in the authoritative backend; an in-memory `if (!used)` check per node is insufficient.
 
-## 4. Lập release manifest và ma trận tương thích
+## 4. Building a release manifest and compatibility matrix
 
-Trước khi mở green, cần biết chính xác nó sẽ gặp dữ liệu nào và blue có thể gặp dữ liệu nào sau rollback.
+Before opening green, know precisely what data it will encounter and what data blue might encounter after a rollback.
 
-Một release manifest có thể chứa:
+A release manifest might include:
 
 ```yaml
 release:
@@ -111,62 +111,62 @@ release:
     databaseRestoreAllowed: false
 ```
 
-Đây là schema minh họa do hệ thống triển khai tự định nghĩa. Các trường không tự tạo ra bảo đảm; controller triển khai và người vận hành phải kiểm chứng điều kiện tương ứng. `databaseRestoreAllowed: false` nhắc rằng rollback của release này không được khôi phục một snapshot cũ lên trạng thái recovery đang hoạt động.
+This is an illustrative schema defined by the deployment system. The fields do not create guarantees by themselves; deployment controllers and operators must verify each condition. `databaseRestoreAllowed: false` reinforces that rolling back this release must never restore an old snapshot over live recovery state.
 
-Ma trận tối thiểu nên xem xét:
+Minimum matrix to review:
 
-| Thành phần | Green đọc trạng thái blue tạo | Blue đọc trạng thái green tạo | Điều kiện cho rollback trực tiếp |
+| Component | Green reads blue-created state | Blue reads green-created state | Condition for direct rollback |
 |---|---|---|---|
-| Challenge | Hiểu định dạng, purpose, expiry và trạng thái | Không bỏ qua ràng buộc mới | Hai chiều tương thích về ngữ nghĩa |
-| Credential | Đọc được kiểu và tham số cần thiết | Xác minh được credential mới | Không tạo credential mà blue xử lý sai |
-| Policy | Hiểu điều kiện bắt buộc | Không bỏ qua điều kiện mới | Blue còn đáp ứng policy tối thiểu |
-| Event | Consumer hiểu event cũ | Consumer cũ xử lý event mới đúng | Có contract rõ cho retry và phiên bản |
-| Session | Tôn trọng revocation cũ | Tôn trọng revocation mới | Dùng cùng nguồn thu hồi có thẩm quyền |
-| Review | Đọc được bằng chứng và quyết định | Không làm giảm yêu cầu phê duyệt | Mô hình trạng thái tương thích |
+| Challenge | Understands format, purpose, expiry, and state | Does not drop new constraints | Bidirectional semantic compatibility |
+| Credential | Reads required types and parameters | Verifies new credentials | Never creates credentials blue mishandles |
+| Policy | Enforces mandatory conditions | Does not skip new conditions | Blue still meets minimum policy |
+| Event | Consumers understand old events | Old consumers handle new events safely | Clear contract for retries and versioning |
+| Session | Honors old revocations | Honors new revocations | Shares the same authoritative revocation source |
+| Review | Reads evidence and decisions | Does not lower approval requirements | Compatible state model |
 
-Nếu một ô không đạt, không nên ghi chung “rollback được”. Có thể giữ định dạng ghi cũ trong giai đoạn đầu, tách rollout capability hoặc loại blue khỏi đường hoàn tất nhạy cảm. Khi không thể quay lại blue an toàn, kế hoạch cần xác định phương án tiến lên bằng bản sửa và khả năng tạm hạn chế thao tác chịu ảnh hưởng.
+If any cell fails, never label the release broadly “rollback-safe”. Keep the old write format initially, split capability rollouts, or exclude blue from sensitive completions. When reverting to blue is unsafe, plans must specify rolling forward with a fix and temporarily restricting affected operations.
 
-## 5. Tiến hóa database theo expand–migrate–contract
+## 5. Evolving databases via expand–migrate–contract
 
-Blue-green thường cần một khoảng thời gian cả phiên bản cũ và mới cùng hoạt động. Những thay đổi schema phá vỡ phiên bản cũ không phù hợp với khoảng chồng lấn này.
+Blue-green typically requires an overlap window where both old and new versions operate concurrently. Breaking schema changes are incompatible with this overlap.
 
-Một trình tự có thể áp dụng:
+An applicable sequence:
 
 ```text
-EXPAND: thêm cấu trúc tương thích
-    → triển khai ứng dụng đọc được cả trạng thái cũ và mới
-    → MIGRATE: chuyển dữ liệu có kiểm soát
-    → xác nhận không còn writer/reader cũ cần hỗ trợ
-    → CONTRACT: bỏ cấu trúc cũ trong đợt riêng
+EXPAND: add compatible structures
+    → deploy application capable of reading both old and new state
+    → MIGRATE: backfill data under control
+    → confirm no old writers/readers remain needing support
+    → CONTRACT: drop old structures in a separate release
 ```
 
-Ví dụ, hệ thống muốn thêm `authorization_scope` cho recovery. Chỉ thêm một cột nullable không đủ để bảo đảm an toàn. Cần trả lời: challenge cũ không có trường này được hiểu là quyền gì? Blue có thể ghi thêm challenge thiếu scope không? Green có đang diễn giải giá trị thiếu thành quyền rộng hơn không?
+For instance, suppose the system adds `authorization_scope` to recovery. Adding a nullable column alone does not guarantee safety. Answer: what authority do old challenges lacking this field represent? Can blue still insert challenges without a scope? Does green interpret a missing value as broader authority?
 
-Một cách chuyển tiếp là định nghĩa rõ định dạng cũ chỉ tương ứng một hành động hẹp đã biết, từ chối trường hợp không suy ra an toàn và giữ định dạng ghi có tương thích trong cửa sổ rollback. Nếu không thể diễn giải dữ liệu cũ mà không đoán quyền, cần yêu cầu bắt đầu lại cho nhóm challenge đó theo chính sách được phê duyệt.
+One transition pattern defines explicitly that the legacy format maps only to one narrow known action, rejects cases that cannot be safely inferred, and preserves compatible write formats during the rollback window. If old data cannot be interpreted without guessing privileges, require restarts for that challenge group under approved policy.
 
-### 5.1. Migration không được tạo lại quyền đã mất
+### 5.1. Migrations must not recreate lost authority
 
-Backfill phải giữ nguyên `consumedAt`, `revokedAt`, số lần thử và thời hạn. Không biến giá trị không đọc được thành trạng thái `PENDING` rồi cho phép xác minh lại. Mọi phép chuyển trạng thái cần có quy tắc và khả năng kiểm tra số lượng bản ghi bị ảnh hưởng.
+Backfills must preserve `consumedAt`, `revokedAt`, attempt counts, and expirations. Never turn unreadable values into `PENDING` and allow re-verification. Every state transition needs clear rules and verification of affected row counts.
 
-Backfill cũng có thể cạnh tranh với request thật. Dùng điều kiện cập nhật phù hợp để không ghi đè trạng thái mới hơn; kiểm soát tải, lock và độ trễ trên backend recovery. Một migration đúng về kết quả cuối nhưng làm backend giới hạn thử quá tải vẫn có thể gây sự cố luồng xác thực.
+Backfills can also contend with live requests. Use conditional updates to avoid overwriting newer state; throttle load, locks, and latency on the recovery backend. A migration that finishes cleanly yet overloads the rate-limiting backend can still trigger an authentication outage.
 
-### 5.2. Contract phải chờ tất cả bên tiêu thụ
+### 5.2. Contracting must wait for all consumers
 
-Không chỉ API server mới cần schema. Consumer chậm, job hỗ trợ, công cụ review hoặc bản blue còn giữ để rollback cũng có thể phụ thuộc trường cũ. Chỉ loại bỏ cấu trúc sau khi đã xác nhận không còn bên cần nó và chính thức đóng cửa sổ tương thích tương ứng.
+API servers are not the only schema users. Slow consumers, support jobs, review tools, or blue instances kept warm for rollback may still depend on old fields. Drop structures only after confirming zero remaining consumers and formally closing the compatibility window.
 
-## 6. Giữ vòng đời token và challenge xuyên qua cutover
+## 6. Preserving token and challenge lifecycles across cutover
 
-Link recovery nên dùng tên miền ổn định, chẳng hạn:
+Recovery links should use a stable domain, such as:
 
 ```text
 https://accounts.example.invalid/recovery/continue?token=<opaque-token>
 ```
 
-Không nhúng tên host của blue hoặc green vào link gửi cho người dùng. Nếu link cũ trỏ trực tiếp đến một màu, việc tắt màu đó sẽ làm recovery phụ thuộc vòng đời triển khai. Với nhiều origin hoặc domain theo tenant, ánh xạ phải được xác minh và kiểm soát ở tầng tin cậy.
+Never embed blue or green hostnames into links sent to users. If an old link points directly to one color, retiring that color ties recovery to deployment lifecycles. With multiple origins or tenant domains, mappings must be verified and controlled at a trusted layer.
 
-### 6.1. Trạng thái cần nằm ngoài bộ nhớ của từng màu
+### 6.1. State must live outside each color's memory
 
-Một challenge có thể cần lưu các thuộc tính như:
+A challenge may need to store attributes such as:
 
 ```text
 challengeId, tokenDigest
@@ -177,23 +177,23 @@ evidenceState, reviewState
 consumedAt, revokedAt, stateVersion
 ```
 
-Lưu `expiresAt` do server quyết định, thay vì tính lại từ TTL của phiên bản đang xử lý. Việc thay bản ứng dụng không được cấp thêm thời gian hoặc lượt thử.
+Persist server-determined `expiresAt` rather than recomputing it from the handling version's TTL. Swapping application builds must never grant extra time or extra attempts.
 
-Nếu một bước tạm thời cần cookie hoặc session trước đăng nhập, hai màu phải hiểu được định dạng, cơ chế bảo vệ và chính sách của trạng thái đó trong cửa sổ tương thích. Sticky routing có thể cải thiện trải nghiệm nhưng không thay thế thiết kế trạng thái dùng chung hoặc khả năng đọc liên phiên bản.
+If an intermediate step requires cookies or pre-login sessions, both colors must understand the format, protection mechanisms, and policies of that state during the compatibility window. Sticky routing improves UX but never replaces shared state design or cross-version readability.
 
-### 6.2. Đường kiểm tra token không được tạo thêm khóa tin cậy tùy ý
+### 6.2. Token verification paths must not trust arbitrary keys
 
-Nếu token dựa vào chữ ký hoặc MAC, green cần kiểm tra được artifact còn hợp lệ theo tập khóa được phép. Thông tin chọn khóa trong token chỉ được ánh xạ vào keyring server tin cậy; không cho token chỉ định một URL hoặc đường dẫn secret tùy ý.
+For signed or MACed tokens, green must verify still-valid artifacts against the permitted key set. Key selectors inside tokens must map only into a trusted server keyring; never let tokens specify an arbitrary URL or secret path.
 
-Không đổi khóa bắt buộc chỉ vì đổi màu. Tách vòng đời khóa khỏi vòng đời process giúp kiểm soát artifact đang tồn tại. Nếu đồng thời thu hồi khóa do sự cố, quyền chấp nhận artifact cũ phải tuân theo quyết định thu hồi, kể cả khi bản blue từng chấp nhận nó.
+Do not force key rotation merely because colors changed. Decoupling key lifecycles from process lifecycles keeps control over outstanding artifacts. If a key is simultaneously revoked due to an incident, acceptance of old artifacts must obey the revocation decision—even if blue previously accepted them.
 
-Với token opaque lưu trạng thái server, không cần giả định có khóa ký. Green phải dùng được cơ chế tra cứu và kiểm tra digest theo thiết kế. Dù dùng dạng nào, việc parse được token không thay thế kiểm tra trạng thái một lần, purpose, tenant và quyền hoàn tất.
+For opaque tokens backed by server state, do not assume signing keys exist. Green must share the designed lookup and digest-verification mechanism. Either way, parsing a token never replaces verifying single-use state, purpose, tenant, and completion authorization.
 
-### 6.3. Điểm hoàn tất phải có tính quyết định chung
+### 6.3. The completion point must share a single arbiter
 
-Hai màu có thể cùng nhận một token gần như đồng thời. Cả hai đều có thể đọc thấy trạng thái chưa dùng nếu chỉ kiểm tra trước rồi cập nhật sau.
+Both colors can receive the same token nearly simultaneously. Both could read unused state if they perform check-then-update separately.
 
-Thao tác nghiệp vụ cần một ranh giới có tính nguyên tử hoặc một state machine bền vững bảo đảm chỉ một bên giành được quyền hoàn tất. Ví dụ SQL giả mã sau chỉ minh họa việc giành quyền chuyển trạng thái; nó không phải toàn bộ giao dịch đổi credential:
+The business operation needs an atomic boundary or durable state machine ensuring only one caller wins completion authority. The pseudocode SQL below illustrates claiming a state transition only; it is not the entire credential-change transaction:
 
 ```sql
 UPDATE recovery_challenge
@@ -207,67 +207,67 @@ WHERE challenge_id = :challenge_id
   AND revoked_at IS NULL;
 ```
 
-Nếu không cập nhật được đúng một bản ghi, request không được tự thực hiện thay credential như thể đã thắng. Điều kiện xác minh bằng chứng, quyền hiện hành và thu hồi phải được kiểm tra trong thiết kế ranh giới cấp quyền tương ứng; câu SQL trên không bao gồm tất cả điều kiện đó.
+Unless exactly one row is updated, the request must not proceed with credential changes as if it won. Evidence verification, current authorization, and revocation must still be checked at the appropriate authorization boundary; this SQL snippet does not include all of those conditions.
 
-Nếu challenge và credential cùng nằm trong một transaction phù hợp, có thể gắn chuyển trạng thái với thay đổi credential. Nếu phải gọi dịch vụ ngoài, cần trạng thái trung gian, operation ID bền vững, cơ chế tiếp tục hoặc đối soát và tính idempotent ở bên thực thi. Đánh dấu token đã dùng rồi gọi dịch vụ không có khả năng tiếp tục có thể khiến người dùng bị kẹt; gọi dịch vụ trước rồi mới đánh dấu có thể cho phép tác động lặp.
+If challenges and credentials live in a suitable single transaction, tie the state transition directly to the credential change. If calling an external service is required, use an intermediate state, a durable operation ID, continuation or reconciliation mechanisms, and idempotency at the executor. Marking a token consumed before calling a non-resumable external service can strand users; calling the service first and marking afterward can allow duplicate effects.
 
-Một lỗi timeout không chứng minh giao dịch thất bại. Request retry phải kiểm tra operation cũ hoặc trạng thái có thẩm quyền, không cấp lại quyền vì chưa nhận được phản hồi.
+A timeout does not prove the transaction failed. Retried requests must inspect the prior operation or authoritative state rather than re-granting authority simply because no response arrived.
 
-## 7. Credential, MFA, passkey và session phải giữ cùng ngữ nghĩa
+## 7. Credentials, MFA, passkeys, and sessions must preserve semantics
 
-Thay đổi mật khẩu, gỡ MFA và cho phép đăng ký passkey mới là các hành động khác nhau. Blue và green phải thống nhất quyền nào đã được cấp và hậu điều kiện nào bắt buộc trước khi tuyên bố hoàn tất.
+Changing a password, removing MFA, and allowing new passkey enrollment are distinct actions. Blue and green must agree on which authority was granted and which postconditions are mandatory before declaring completion.
 
-### 7.1. Không đổi ngầm mô hình quyền trong cửa sổ rollback
+### 7.1. Never silently shift privilege models during a rollback window
 
-Giả sử green tạo một grant “chỉ được đăng ký lại passkey”, nhưng blue diễn giải cùng trường là “đã xác minh toàn bộ tài khoản”. Dù hai bản cùng đọc được dữ liệu, rollback sẽ mở rộng quyền. Đây là lỗi tương thích bảo mật.
+Suppose green mints a grant meaning “allowed only to re-enroll a passkey”, while blue interprets that same field as “fully verified account”. Even though both versions parse the data cleanly, a rollback escalates privileges. That is a security compatibility failure.
 
-Với định dạng grant mới, cần kiểm tra phiên bản cũ hiểu đúng hoặc bảo đảm nó không được xử lý loại grant đó. Trạng thái không hiểu phải bị từ chối có kiểm soát; không lấy giá trị mặc định để cấp quyền rộng hơn.
+With new grant formats, verify old versions interpret them accurately or ensure old versions never process that grant type. Unrecognized states must be rejected under control; never fall back to defaults that widen authority.
 
-### 7.2. Trạng thái thu hồi không được chỉ nằm trong cache của một màu
+### 7.2. Revocation state must not live solely in one color's cache
 
-Một kiến trúc có thể dùng `authVersion` hoặc mốc thu hồi theo tài khoản. Sau recovery, mốc có thẩm quyền tăng và đường xác thực phải áp dụng quy tắc tương ứng. Blue và green phải đọc hoặc kiểm tra trạng thái này theo contract về độ trễ và nhất quán đã được chọn.
+An architecture may track an `authVersion` or per-account revocation watermark. Post-recovery, the authoritative watermark advances and authentication paths enforce matching rules. Blue and green must read or validate this state under the chosen latency and consistency contract.
 
-Việc tăng một số trong database không tự làm access token tự chứa bị vô hiệu ngay lập tức. Nếu gateway hoặc dịch vụ xác thực không kiểm tra mốc đó, token có thể tiếp tục được chấp nhận theo thiết kế hiện tại. Kế hoạch release phải xác định nơi thực thi thu hồi, cửa sổ chậm trễ được phép và hành vi khi backend thu hồi không khả dụng.
+Incrementing a number in the database does not instantly invalidate self-contained access tokens. If gateways or auth services do not check that watermark, tokens can remain accepted under the current design. Release plans must specify where revocation is enforced, tolerated lag windows, and behavior when the revocation backend is unavailable.
 
-Không đánh dấu recovery hoàn tất với lời hứa “session cũ đã bị thu hồi” nếu hệ thống mới chỉ enqueue một event. Nếu kiến trúc cần xử lý bất đồng bộ, dùng trạng thái và quyền truy cập phản ánh đúng hậu điều kiện chưa hoàn tất; quy định khi nào người dùng có thể đăng nhập hoặc thay đổi yếu tố tiếp theo.
+Never mark recovery complete with a promise that “old sessions were revoked” if the system only enqueued an event. If asynchronous processing is unavoidable, reflect unfulfilled postconditions accurately in state and access control; govern when users may sign in or alter subsequent factors.
 
-### 7.3. Không mang quyền khôi phục sang session thông thường ngoài ý muốn
+### 7.3. Never carry recovery authority into normal sessions accidentally
 
-Nếu hệ thống dùng session giới hạn cho recovery, cookie và dữ liệu session cần biểu diễn đúng purpose, thời hạn và bước đã đạt. Khi green nhận cookie của blue hoặc ngược lại, không được diễn giải một phiên recovery thành phiên đăng nhập đầy đủ.
+If the system uses scoped recovery sessions, cookies and session records must explicitly represent purpose, lifetime, and completed steps. When green receives blue's cookie or vice versa, a recovery session must never be interpreted as a full authenticated session.
 
-Nếu luồng yêu cầu đăng nhập lại sau recovery, cả hai màu phải tuân thủ. Một bản cũ tự đăng nhập sau reset mật khẩu có thể phá chính sách mới dù bước thay credential đã đúng.
+If the flow requires re-authentication after recovery, both colors must enforce it. An older build that auto-logs users in after password reset can break the new policy even when the credential change itself succeeded.
 
-## 8. Giới hạn chống lạm dụng phải hoạt động trên toàn bộ hai màu
+## 8. Anti-abuse limits must operate across both colors
 
-Tăng gấp đôi số instance không được làm tăng gấp đôi ngân sách đoán mã hoặc phát link. Các giới hạn theo tài khoản, challenge và phạm vi liên quan cần dùng trạng thái hoặc dịch vụ thực thi chung có tính nhất quán phù hợp.
+Doubling instance counts must never double code-guessing or link-issuance budgets. Account, challenge, and related limits must rely on shared state or an enforcement service with suitable consistency.
 
-Ví dụ, nếu mỗi màu cho năm lần thử cùng một challenge bằng bộ đếm cục bộ, người tấn công có thể nhận thêm lượt khi đổi tuyến. Một cấu hình threshold giống nhau ở hai màu không đồng nghĩa có một ngân sách chung.
+For example, if each color allows five attempts per challenge via local counters, an attacker gains extra attempts by shifting routes. Identical threshold configs in two colors do not equal one shared budget.
 
-Cần kiểm tra:
+Verify:
 
-- Cách chuẩn hóa chủ thể và xây khóa giới hạn có tương thích giữa hai bản không?
-- Tenant và purpose có được đưa vào phạm vi đúng không?
-- Counter có bị tạo lại dưới namespace mới sau release không?
-- Blue có tự đặt lại số lần thử mà green đã ghi không?
-- Khi backend giới hạn lỗi, cả hai màu có cùng hành vi hạn chế phù hợp không?
+- Are subject normalization and limiter key construction compatible across versions?
+- Are tenant and purpose properly scoped into keys?
+- Are counters recreated under a new namespace after release?
+- Does blue accidentally reset attempt counts written by green?
+- When the limiter backend fails, do both colors apply matching appropriate restrictions?
 
-Giới hạn ở từng instance có thể bảo vệ tải cục bộ, nhưng không nên là cơ chế duy nhất bảo vệ ngân sách thử toàn tài khoản. Cũng cần tránh việc một yêu cầu độc hại gây khóa toàn bộ khả năng recovery của nạn nhân quá dễ dàng; lựa chọn phản ứng cần xét cả rủi ro chiếm đoạt và từ chối dịch vụ.
+Per-instance limits can protect local load, but should never be the sole safeguard for account-wide attempt budgets. Also guard against malicious requests easily locking out a victim's entire recovery capability; mitigations must weigh both takeover and denial-of-service risks.
 
-Nếu phải đổi thuật toán hoặc namespace limiter, cần kế hoạch chuyển trạng thái hoặc ràng buộc kết hợp trong giai đoạn chuyển tiếp. Không mặc định rằng bộ đếm mới rỗng là một thay đổi vô hại.
+If changing limiter algorithms or namespaces, plan state migration or dual enforcement during transition. Never assume fresh empty counters are harmless.
 
-## 9. Consumer, scheduler và thông báo cũng có màu triển khai
+## 9. Consumers, schedulers, and notifications also have deployment colors
 
-Cutover ở load balancer thường chỉ thay đường HTTP. Nó không dừng scheduler trong blue hoặc đổi consumer đang đọc hàng đợi. Nếu khởi động green với toàn bộ job tự chạy, cả hai màu có thể cùng xử lý các tác vụ định kỳ hoặc cùng nhận một event sau redelivery.
+Load-balancer cutover typically shifts only HTTP paths. It does not stop schedulers in blue or swap queue-reading consumers. Starting green with all jobs enabled can leave both colors running periodic tasks or handling redelivered events concurrently.
 
-### 9.1. Phân biệt có quyền chạy job và xử lý job không trùng tác động
+### 9.1. Distinguishing job-run authority from deduplicated side effects
 
-Leader election hoặc lease giúp xác định bên được lên lịch, nhưng không bảo đảm một consumer cũ đã mất lease lập tức ngừng mọi tác động. Khi cần ngăn writer cũ, có thể dùng cơ chế fencing: cấp một thế hệ quyền tăng dần và yêu cầu nơi nhận ghi từ chối thế hệ cũ. Cơ chế này chỉ có tác dụng nếu backend thực sự kiểm tra token hoặc thế hệ tương ứng.
+Leader election or leases determine who schedules work, yet do not guarantee a displaced consumer instantly halts in-flight side effects. When stale writers must be blocked, use fencing: issue monotonically increasing generation tokens and require storage targets to reject stale tokens. Fencing works only if the backend actually validates that token or generation.
 
-Dù đã phân quyền scheduler, từng tác động quan trọng vẫn cần idempotency bền vững. Queue có thể giao lại message sau timeout; process có thể chết sau khi đã gọi provider nhưng trước khi ack.
+Even with scheduler coordination, critical side effects still need durable idempotency. Queues can redeliver messages after timeouts; processes can crash after calling a provider but before acking.
 
-### 9.2. Dùng operation ID cho tác động nghiệp vụ
+### 9.2. Using operation IDs for business side effects
 
-Một thông báo hoặc tác vụ thu hồi có thể mang định danh như:
+A notification or revocation task can carry identifiers like:
 
 ```json
 {
@@ -280,212 +280,212 @@ Một thông báo hoặc tác vụ thu hồi có thể mang định danh như:
 }
 ```
 
-Đây là ví dụ về metadata, không chứa token hay bằng chứng danh tính. Payload thật cần quyền truy cập và chính sách dữ liệu phù hợp. `operationId` phải gắn với tác động đã được cấp quyền, không chỉ là một request ID mới sinh mỗi lần retry.
+This is a metadata example containing no tokens or identity evidence. Real payloads require appropriate access control and data governance. `operationId` must bind to the authorized side effect rather than generating a fresh request ID on every retry.
 
-Consumer nên tra cứu trạng thái cần thiết, kiểm tra tác vụ còn được phép và xử lý việc nhận trùng. Nếu provider hỗ trợ idempotency, ánh xạ định danh ổn định theo contract của provider. Nếu provider không hỗ trợ, cần thiết kế để giảm và xử lý gửi trùng; không tuyên bố bảo đảm gửi đúng một lần chỉ vì đã lưu một cờ ở phía ứng dụng.
+Consumers should inspect required state, confirm the action remains permitted, and handle duplicate deliveries. If the provider supports idempotency, map stable identifiers per provider contract. If not, design to minimize and handle duplicates rather than claiming exactly-once delivery merely because an application flag was set.
 
-### 9.3. Outbox không thay thế idempotency của bên nhận
+### 9.3. Outboxes do not replace consumer idempotency
 
-Transactional outbox có thể giúp ghi thay đổi nghiệp vụ và ý định phát event trong cùng transaction ở nơi phù hợp. Relay vẫn có thể phát lại. Consumer và dịch vụ nhận cần chịu được lặp, đặc biệt với thu hồi session, thay credential hoặc cấp grant đăng ký factor.
+Transactional outboxes can record business changes and event intents atomically where supported. Relays can still redeliver messages. Consumers and downstream services must remain idempotent, especially for session revocation, credential replacement, and factor-enrollment grants.
 
-Retry gửi email không được phát lại challenge mới ở mỗi lần chạy. Với event cũ sau cutover, consumer cũng không được bỏ qua lệnh thu hồi hiện hành chỉ vì event được tạo ở revision trước.
+Email delivery retries must never re-issue a new challenge per attempt. For pre-cutover events arriving afterward, consumers must never ignore active revocation orders simply because the event was emitted under an earlier revision.
 
-## 10. Readiness của green phải phản ánh khả năng phục vụ recovery
+## 10. Green readiness must reflect recovery serving capability
 
-Một tiến trình trả HTTP 200 ở `/health` chưa chứng minh có thể tham gia recovery. Nên phân biệt:
+A process returning HTTP 200 on `/health` does not prove it can serve recovery. Distinguish:
 
-| Loại kiểm tra | Mục đích | Ví dụ |
+| Check type | Purpose | Example |
 |---|---|---|
-| Liveness | Tiến trình còn có khả năng hoạt động cơ bản | Event loop hoặc thành phần cốt lõi không bị kẹt |
-| Readiness | Có được nhận một nhóm traffic cụ thể không? | Đúng policy, schema và quyền truy cập bắt buộc |
-| Kiểm tra chức năng | Luồng thực tế có đúng contract không? | Token do blue phát được green xử lý đúng |
-| Gate cutover | Toàn hệ thống đủ điều kiện đổi màu không? | API, worker, routing và rollback cùng đạt yêu cầu |
+| Liveness | Process retains basic execution health | Event loop or core components are not wedged |
+| Readiness | Should it receive a specific traffic class? | Correct policy, schema, and required permissions |
+| Functional check | Do live flows honor contracts? | Tokens issued by blue are handled accurately by green |
+| Cutover gate | Is the entire system ready to flip colors? | APIs, workers, routing, and rollback readiness all pass |
 
-Tránh biến mọi lỗi provider tạm thời thành liveness failure khiến toàn bộ process liên tục restart. Cần quy định dependency nào ảnh hưởng readiness của thao tác nào, thao tác nào có thể hoãn và thao tác nào phải bị chặn.
+Avoid turning transient provider errors into liveness failures that cause endless process restarts. Define which dependencies affect readiness for which operations, which operations may defer, and which must be blocked.
 
-### 10.1. Green cần được chuẩn bị mà chưa có quyền ghi ngoài ý muốn
+### 10.1. Green must be staged without unintended write authority
 
-Trong giai đoạn kiểm tra, giới hạn quyền chạy scheduler hoặc consumer theo kế hoạch. Làm rõ probe nào chỉ đọc và probe nào tạo dữ liệu. Một probe readiness không nên gửi link recovery thật hoặc thay mật khẩu mỗi lần được gọi.
+During pre-cutover checks, constrain scheduler and consumer authority per plan. Clarify which probes are read-only and which mutate data. A readiness probe must never send real recovery links or rotate passwords on every poll.
 
-Nếu dùng tài khoản kiểm thử trong production, tài khoản đó phải thuộc phạm vi kiểm soát và có cách làm sạch trạng thái đúng quy trình. Dữ liệu thử không được là tài khoản người dùng thật. Không cần sao chép secret hoặc bằng chứng cá nhân production sang môi trường phụ chỉ để có bài kiểm tra giống thật.
+If test accounts run in production, scope them tightly with proper state cleanup. Test data must never target real user accounts. Never copy production secrets or personal verification evidence to secondary environments merely for realistic tests.
 
-### 10.2. Health endpoint không phải nơi xuất secret
+### 10.2. Health endpoints are not places to expose secrets
 
-Có thể trả trạng thái policy revision, artifact ID và khả năng phục vụ, nhưng không trả token, keyring đầy đủ, credential provider hoặc cấu hình nhạy cảm. Trang vận hành chi tiết cần quyền riêng; endpoint dùng cho routing chỉ nên có thông tin tối thiểu cần thiết.
+You may expose policy revision status, artifact IDs, and service readiness, but never tokens, full keyrings, provider credentials, or sensitive configs. Detailed operational views belong behind separate authorization; routing probes need only minimal status.
 
-## 11. Quy trình cutover theo từng cổng quyết định
+## 11. Gate-by-gate cutover procedure
 
-Một runbook có thể gồm các bước sau. Những bước thay đổi trạng thái cần có người hoặc hệ thống chịu trách nhiệm rõ ràng, cùng điều kiện dừng đã định trước.
+A runbook may follow the steps below. State-changing steps require explicit human or automated ownership alongside pre-defined stop criteria.
 
-### Bước 1 — Xác định phạm vi và cửa sổ tương thích
+### Step 1 — Define scope and compatibility window
 
-Chốt artifact, policy yêu cầu, định dạng challenge/event, schema và phụ thuộc. Xác định blue có được xử lý dữ liệu green tạo trong cửa sổ rollback không. Liệt kê thay đổi không thể đảo ngược bằng traffic.
+Lock artifacts, required policies, challenge/event formats, schemas, and dependencies. Determine whether blue may process green-created data during the rollback window. List changes irreversible via traffic shifting.
 
-### Bước 2 — Chuẩn bị hạ tầng và schema tương thích
+### Step 2 — Prepare infrastructure and compatible schemas
 
-Thực hiện phần expand cần thiết và xác minh blue vẫn hoạt động. Chuẩn bị green với quyền tối thiểu, config đúng môi trường và các tham chiếu secret hợp lệ. Không mở toàn bộ job nền một cách mặc định.
+Run required expand migrations and verify blue keeps operating cleanly. Stage green with least-privilege permissions, environment-accurate configs, and valid secret references. Do not enable all background jobs by default.
 
-### Bước 3 — Kiểm tra liên phiên bản
+### Step 3 — Cross-version verification
 
-Kiểm tra challenge từ blue sang green, retry liên màu, policy thu hồi, quota và các trạng thái review. Kiểm tra chiều green sang blue nếu tuyên bố hỗ trợ rollback trực tiếp. Bằng chứng phải bao gồm ngữ nghĩa quyền, không chỉ response thành công.
+Verify blue-to-green challenge handoffs, cross-color retries, revocation policies, quotas, and review states. Verify green-to-blue if direct rollback is claimed. Evidence must verify authorization semantics, not merely HTTP success codes.
 
-### Bước 4 — Chuẩn bị routing và tác vụ nền
+### Step 4 — Prepare routing and background ownership
 
-Xác định toàn bộ lối vào: API phát challenge, trang tiếp tục, endpoint hoàn tất, callback provider, công cụ review và đường gọi nội bộ. Chuyển một route nhưng bỏ sót route hoàn tất có thể khiến request đi qua hai phiên bản không tương thích.
+Map all entry points: challenge-issuance APIs, continuation pages, completion endpoints, provider callbacks, review tools, and internal call paths. Shifting one route while missing completion endpoints can split a request across incompatible versions.
 
-Quyền chạy consumer hoặc scheduler cần được chuyển hoặc cho chồng lấn theo cơ chế đã kiểm chứng. Không giả định cấu hình load balancer sẽ làm thay phần này.
+Transfer or overlap consumer/scheduler authority through verified mechanisms. Never assume load-balancer rules handle this layer.
 
-### Bước 5 — Chuyển traffic
+### Step 5 — Shift traffic
 
-Kích hoạt route theo cơ chế triển khai đã chọn và quan sát màu thực tế đang xử lý request. Blue-green có thể có một bước kiểm tra giới hạn trước khi chuyển toàn bộ, nhưng nếu chia tỷ lệ traffic thì phải chịu được cùng lúc hai phiên bản ở đường nghiệp vụ.
+Activate routes using the chosen deployment mechanism and verify which color actually serves requests. Blue-green may include a bounded validation step before full cutover, yet any split traffic requires both versions to interoperate safely on live business paths.
 
-Không dựa duy nhất vào việc sửa DNS để suy ra traffic đã chuyển hoàn toàn. Cache, resolver, kết nối tồn tại và đường gọi nội bộ có thể giữ đường cũ. Định nghĩa điểm kiểm soát traffic thực tế và cách chứng minh các backend nào còn nhận request.
+Never infer complete traffic cutover from DNS edits alone. Caches, resolvers, long-lived connections, and internal calls can hold old paths. Define real traffic checkpoints and prove which backends still receive requests.
 
-### Bước 6 — Drain blue
+### Step 6 — Drain blue
 
-Ngừng nhận request mới theo kế hoạch, cho request đang chạy kết thúc hoặc được xử lý lại theo contract. Theo dõi transaction, consumer, lease, callback và kết nối lâu. Bảo đảm retry sang green không lặp tác động đã commit ở blue.
+Stop sending new traffic per plan while allowing in-flight requests to finish or safely resume under contract. Monitor transactions, consumers, leases, callbacks, and long-lived connections. Ensure retries landing on green never duplicate effects committed on blue.
 
-### Bước 7 — Xác minh sau chuyển đổi
+### Step 7 — Post-cutover verification
 
-Kiểm tra outcome nghiệp vụ, lỗi theo phiên bản, thời gian xác minh, tác vụ thu hồi và độ trễ thông báo. Xác nhận không có node cũ tiếp tục cấp quyền trái policy hoặc ghi theo schema không còn được phép.
+Inspect business outcomes, per-version errors, verification latency, revocation execution, and notification lag. Confirm no old node continues issuing authority against policy or writing disallowed schemas.
 
-### Bước 8 — Đóng cửa sổ rollback và dọn phiên bản cũ
+### Step 8 — Close rollback window and decommission old version
 
-Chỉ tắt hẳn blue khi đã đạt điều kiện quan sát, xử lý request đang chạy và quyết định tương thích. Các bước contract schema hoặc bật định dạng ghi mới có thể được thực hiện ở đợt sau, khi không còn kỳ vọng quay lại blue.
+Shut down blue only after meeting observability criteria, clearing in-flight requests, and finalizing compatibility decisions. Schema contractions or enabling new write formats can follow in a later step once returning to blue is no longer expected.
 
-## 12. Drain không đồng nghĩa chờ mọi link hết hạn
+## 12. Draining does not mean waiting for every link to expire
 
-Cần phân biệt **request đang xử lý ở process** với **recovery đang chờ người dùng**.
+Distinguish **in-flight process requests** from **user-pending recoveries**.
 
-Request đang chạy cần thời gian để kết thúc transaction hoặc đi vào trạng thái bền vững có thể tiếp tục. Một link đang nằm trong hộp thư không nên buộc process blue tồn tại suốt TTL nếu green đã hỗ trợ đúng trạng thái và định dạng đó.
+In-flight requests need time to finish transactions or reach durable resumable state. An unread link sitting in an inbox should not force blue processes to stay alive for the entire TTL when green supports that state and format.
 
-Ngược lại, chỉ đợi một timeout HTTP rồi tắt blue cũng không đủ nếu job nền giữ trạng thái trong RAM hoặc callback của provider trỏ trực tiếp vào host blue.
+Conversely, waiting a single HTTP timeout and killing blue is unsafe if background jobs hold RAM state or provider callbacks target blue's hostname directly.
 
-Điều kiện drain hoàn tất nên xét:
+Drain completion criteria should check:
 
-- Blue không còn nhận request mới ngoài những đường được giữ có chủ đích.
-- Không còn transaction quan trọng ở trạng thái chưa biết kết quả mà chưa có cách đối soát.
-- Công việc nền đã xong, đã được giao lại an toàn hoặc còn quyền chạy theo kế hoạch rõ ràng.
-- Quyền writer hoặc scheduler cũ đã bị thu hồi và backend thực thi được việc đó nếu có fencing.
-- Callback và link công khai không phụ thuộc vào host blue sắp tắt.
-- Trạng thái tạm cần tiếp tục đã được lưu ở nơi phiên bản còn hoạt động hiểu được.
+- Blue receives no new requests outside intentionally retained paths.
+- Zero critical transactions remain in an unknown state without reconciliation.
+- Background jobs finished, handed off cleanly, or run under explicit planned authority.
+- Old writer or scheduler authority is revoked and enforced by the backend where fencing exists.
+- Callbacks and public links do not depend on blue hosts about to terminate.
+- Temporary continuation state lives where active versions can read it.
 
-Thời gian giữ blue để quan sát rollback là một quyết định vận hành khác thời gian drain. Đặt cửa sổ theo rủi ro, dạng lưu lượng và bằng chứng tương thích; không dùng một con số chung như thể mọi hệ thống recovery đều có cùng vòng đời.
+How long to keep blue warm for rollback observation is an operational decision separate from draining. Size the window based on risk, traffic shape, and compatibility proof; never apply one magic number as if all recovery flows share the same lifecycle.
 
-## 13. Rollback sau khi có tác động bảo mật
+## 13. Rollback after security-relevant state changes
 
-Rollback traffic là đưa request tương lai về một phiên bản khác. Nó không hoàn tác những hành động hợp lệ đã xảy ra.
+Traffic rollback redirects future requests to another version. It does not undo valid actions that already occurred.
 
-Xét chuỗi sự kiện:
+Consider this timeline:
 
 ```text
-10:00  Blue phát challenge C theo policy hợp lệ.
-10:05  Traffic chuyển sang green.
-10:06  Green dùng C để hoàn tất reset mật khẩu qua operation O.
-10:06  Credential mới được ghi; các hậu điều kiện được xử lý theo thiết kế.
-10:07  Phát hiện lỗi giao diện ở green và chuyển traffic về blue.
-10:08  Người dùng hoặc kẻ tấn công gửi lại C.
+10:00  Blue issues challenge C under a valid policy.
+10:05  Traffic shifts to green.
+10:06  Green uses C to complete a password reset via operation O.
+10:06  New credential is written; postconditions execute as designed.
+10:07  UI bug discovered in green; traffic shifts back to blue.
+10:08  User or attacker replays C.
 ```
 
-Blue phải thấy C đã được sử dụng hoặc đang thuộc operation O và không cấp một lần reset mới. Nó cũng phải dùng credential mới và tôn trọng trạng thái session đã thu hồi. Khôi phục database tại 10:00 để “đồng bộ với blue” sẽ phá các bảo đảm này.
+Blue must observe C is consumed or owned by operation O and refuse a second reset. It must also authenticate against the new credential and honor revoked session states. Restoring the 10:00 database to “match blue” would shatter these guarantees.
 
-### 13.1. Điều kiện cho rollback trực tiếp
+### 13.1. Conditions for direct rollback
 
-Chỉ chọn quay traffic về blue khi có bằng chứng rằng:
+Shift traffic back to blue only with evidence that:
 
-1. Blue còn đáp ứng policy và mốc bảo mật tối thiểu đang có hiệu lực.
-2. Blue đọc và xử lý đúng mọi trạng thái green đã ghi mà nó sẽ gặp.
-3. Không có thay đổi schema hoặc định dạng credential khiến blue diễn giải sai.
-4. Session, quota và trạng thái sử dụng token vẫn dùng nguồn có thẩm quyền.
-5. Worker, callback và routing có kế hoạch chuyển tương ứng.
+1. Blue still satisfies active minimum policies and security watermarks.
+2. Blue reads and accurately handles every state green wrote that it may encounter.
+3. No schema or credential-format changes exist that blue misinterprets.
+4. Sessions, quotas, and token usage states still consult the authoritative source.
+5. Workers, callbacks, and routing have matching shift plans.
 
-Nếu một điều kiện không đạt, giữ đường an toàn cho các thao tác còn khả dụng, hạn chế thao tác chịu ảnh hưởng và triển khai bản sửa phù hợp. Quay về một bản không hiểu yêu cầu bảo mật mới không phải rollback an toàn chỉ vì bản đó từng hoạt động ổn định.
+If any condition fails, keep safe paths open for available operations, restrict impacted operations, and ship an appropriate forward fix. Returning to a build ignorant of new security requirements is never a safe rollback merely because that build once ran stably.
 
-### 13.2. Không nhầm rollback lỗi vận hành với thu hồi do xâm phạm
+### 13.2. Do not confuse operational rollback with compromise containment
 
-Nếu green bị nghi xâm phạm, cách xử lý có thể cần thu hồi secret, artifact, epoch hoặc challenge bị ảnh hưởng, đồng thời điều tra tác động. Chuyển traffic về blue không xóa quyền truy cập mà kẻ tấn công đã có.
+If green is suspected compromised, remediation may require revoking affected secrets, artifacts, epochs, or challenges alongside impact investigation. Shifting traffic back to blue does not erase access an attacker already obtained.
 
-Nếu một khóa hoặc kênh đã bị thu hồi, blue phải tuân theo quyết định mới. Không khôi phục config cũ để làm nó hoạt động lại. Policy rollback cần revision mới với những ràng buộc bắt buộc còn được giữ.
+If a key or channel was revoked, blue must obey the new decision. Never restore old configs to make it work again. Policy rollback requires a new revision keeping mandatory constraints intact.
 
-## 14. Kiểm tra những cuộc đua mà cutover tạo ra
+## 14. Testing races introduced by cutover
 
-Bộ kiểm tra nên tập trung vào hành vi đi qua ranh giới phiên bản và trạng thái, thay vì chỉ chạy happy path riêng ở green.
+Test suites should target cross-version and cross-state boundaries rather than running happy paths solely against green.
 
-| Kịch bản | Điều cần chứng minh |
+| Scenario | What must be proven |
 |---|---|
-| Blue phát, green xác minh | Giữ đúng expiry, purpose, tenant và bằng chứng |
-| Green phát, rollback về blue | Xử lý đúng hoặc định tuyến/từ chối theo contract đã công bố |
-| Hai màu dùng cùng token đồng thời | Chỉ một operation được quyền hoàn tất |
-| Commit thành công nhưng mất phản hồi | Retry không tạo thêm thay đổi credential |
-| Token hết hạn đúng lúc chuyển màu | Không được sống lại do TTL hoặc clock khác nhau |
-| Đổi revision khi đã thử gần hết ngân sách | Không cấp lại lượt thử ngoài policy migration |
-| Thu hồi epoch trong lúc request đang chạy | Không hoàn tất bằng quyền vừa bị thu hồi |
-| Redelivery event sau khi đổi consumer | Không tạo lại challenge hoặc cấp grant trùng |
-| Session vừa bị thu hồi rồi rollback | Phiên cũ không được chấp nhận trái contract thu hồi |
-| Blue giữ kết nối hoặc route cũ | Không tiếp tục thực thi policy đã bị cấm |
-| Green không truy cập được limiter | Không biến lỗi dependency thành quyền thử không giới hạn |
-| Review đang chờ qua nhiều phiên bản | Không mất bằng chứng và không bỏ điều kiện phê duyệt |
+| Blue issues, green verifies | Preserves expiry, purpose, tenant, and evidence |
+| Green issues, rollback to blue | Handled cleanly or routed/rejected per published contract |
+| Both colors receive same token concurrently | Only one operation wins completion authority |
+| Commit succeeds, response lost | Retry performs no duplicate credential changes |
+| Token expires right at color switch | Never revived by differing TTLs or clocks |
+| Revision changes with budget nearly spent | No extra attempts granted outside migration policy |
+| Epoch revoked mid-request | Cannot complete under newly revoked authority |
+| Event redelivered after consumer switch | Does not re-issue challenges or duplicate grants |
+| Session revoked right before rollback | Old session remains rejected per revocation contract |
+| Blue retains stale connection or route | Cannot keep enforcing banned policies |
+| Green loses limiter connectivity | Dependency failure never becomes unlimited attempts |
+| Review spans multiple versions | Evidence is preserved and approval checks are not dropped |
 
-Kiểm tra thời gian bằng một nguồn thời gian có thể điều khiển ở môi trường thử nghiệm giúp tái hiện biên hết hạn. Trong production, cần contract về nguồn thời gian và xử lý lệch đồng hồ; không lấy thời gian client làm căn cứ cho quyền sử dụng token.
+Testing timestamps with controllable clocks in test environments reproduces boundary expirations. In production, define time-source contracts and clock-skew bounds; never trust client clocks to govern token validity.
 
-### 14.1. Shadow traffic phải tránh phát lại tác động
+### 14.1. Shadow traffic must never replay side effects
 
-Không sao chép nguyên request hoàn tất recovery sang green đang kết nối trạng thái thật chỉ để so response. Bản shadow có thể tiêu thụ token, đổi credential hoặc gửi thông báo.
+Never mirror live recovery completion requests to a green environment wired to real state solely to compare responses. Shadow requests could consume tokens, alter credentials, or send notifications.
 
-Nếu cần so quyết định, dùng dữ liệu tổng hợp hoặc chế độ đánh giá chỉ đọc đã được thiết kế rõ và giới hạn quyền ghi ở tầng phù hợp. Không đưa token thật hoặc bằng chứng danh tính vào hệ thống lưu traffic chỉ để tiện debug. Một flag `dryRun` ở ứng dụng chưa đủ nếu một nhánh vẫn gọi provider hoặc ghi qua thư viện ngoài.
+To compare decisions, use synthetic data or an explicitly designed read-only evaluation mode with write permissions restricted at the right layer. Never capture real tokens or identity evidence into traffic-replay stores just for debugging convenience. An application-level `dryRun` flag is insufficient if a branch still calls external providers or writes via third-party libraries.
 
-## 15. Quan sát cutover mà không tiết lộ bí mật
+## 15. Observing cutover without leaking secrets
 
-Quan sát theo màu, artifact và giai đoạn nghiệp vụ giúp phân biệt lỗi rollout với thay đổi lưu lượng. Những chỉ số có ích gồm:
+Observability sliced by color, artifact, and business stage separates rollout bugs from traffic shifts. Useful metrics include:
 
-- Tỷ lệ phát challenge và lỗi provider.
-- Tỷ lệ xác minh thành công, hết hạn, vượt ngân sách hoặc bị thu hồi.
-- Thời gian hoàn tất và số operation ở trạng thái trung gian quá lâu.
-- Xung đột khi giành quyền hoàn tất và số retry đã nhận diện là cùng operation.
-- Độ trễ event, tác vụ thu hồi session và số lỗi chưa được đối soát.
-- Revision đang áp dụng, node chưa đạt policy tối thiểu và tác vụ còn chạy ở blue.
+- Challenge issuance rates and provider errors.
+- Verification success, expiration, budget-exhaustion, and revocation rates.
+- Completion latency and operations stuck in intermediate states too long.
+- Completion-claim conflicts and retries recognized as the same operation.
+- Event lag, session revocation execution, and unreconciled failures.
+- Active policy revisions, nodes below minimum policy, and remaining tasks in blue.
 
-Một mã lỗi tổng hợp như `RECOVERY_CHALLENGE_REJECTED` nên được phân loại nội bộ đủ để điều tra, nhưng phản hồi người dùng cần phù hợp với mục tiêu chống dò tài khoản và không lộ chi tiết factor.
+An aggregate error code like `RECOVERY_CHALLENGE_REJECTED` should be classified internally enough to investigate, while external user responses align with anti-enumeration goals and hide factor details.
 
-Log có thể ghi challenge ID nội bộ hoặc operation ID đã được kiểm soát truy cập cùng phiên bản triển khai. Không ghi token, OTP, recovery code, URL đầy đủ chứa token, credential hoặc nội dung bằng chứng danh tính. Reverse proxy và hệ thống tracing cũng cần cấu hình giảm hoặc loại bỏ query nhạy cảm.
+Logs may record access-controlled internal challenge IDs or operation IDs alongside deployment version. Never log tokens, OTPs, recovery codes, full URLs containing tokens, credentials, or identity-evidence payloads. Reverse proxies and tracing pipelines must also strip or redact sensitive query parameters.
 
-Ngưỡng tạm dừng rollout cần xuất phát từ baseline và mức rủi ro của hệ thống. Một tỷ lệ lỗi tổng thấp vẫn có thể che lỗi nghiêm trọng ở luồng gỡ MFA ít dùng. Quan sát theo hành động quan trọng, đồng thời tránh label chứa user ID hoặc tenant ID không giới hạn làm metric tăng kích thước không kiểm soát.
+Rollout pause thresholds must derive from system baselines and risk. A low overall error rate can still hide a severe bug in a rarely used MFA-removal flow. Observe by critical action while avoiding unbounded user ID or tenant ID labels that cause metric cardinality explosions.
 
-## 16. Các sai lầm làm blue-green trở thành đường hạ cấp bảo mật
+## 16. Mistakes that turn blue-green into a security downgrade path
 
-### Chỉ đổi load balancer rồi coi như đã triển khai xong
+### Swapping only the load balancer and calling deployment done
 
-API có thể đã ở green nhưng consumer, scheduler, công cụ review và callback vẫn đi theo blue. Cần bản đồ lối vào và quyền thực thi cho từng loại tác động.
+APIs may run green while consumers, schedulers, review tools, and callbacks still hit blue. Map every entry point and execution authority per side effect.
 
-### Dùng database riêng rồi đồng bộ sau
+### Using separate databases and syncing later
 
-Với trạng thái token một lần và credential, việc “đồng bộ sau” có thể để cả hai bên cấp quyền từ cùng bằng chứng. Cần một authority và giao thức chuyển writer hoặc nhất quán phù hợp, không chỉ sao chép dữ liệu nền.
+For single-use token and credential state, “syncing later” allows both sides to grant authority from the same evidence. Enforce a single authority and proper writer handoff or consistency protocol rather than background replication.
 
-### Giữ blue nhưng cho nó bỏ qua yêu cầu mới
+### Keeping blue alive while letting it skip new requirements
 
-Một bản còn chạy để rollback vẫn cần đáp ứng policy hiện hành. Khả năng parse dữ liệu không cho phép bỏ qua purpose, review hoặc epoch chưa hiểu.
+A build kept warm for rollback must still satisfy current policy. Being able to parse data does not permit ignoring unrecognized purposes, reviews, or epochs.
 
-### Đổi TTL, token format và schema cùng một lần mà không có ma trận
+### Changing TTL, token formats, and schemas together without a matrix
 
-Khi phát sinh lỗi, không biết artifact nào còn đọc được và bản nào được phép xử lý. Tách thay đổi hoặc ghi rõ quan hệ tương thích hai chiều trước cutover.
+When failures occur, nobody knows which artifacts remain readable or which builds may process them. Split changes or document bidirectional compatibility before cutover.
 
-### Reset counter và cache cho sạch khi chuyển màu
+### Resetting counters and caches for a clean slate on color switch
 
-Làm mới bộ đếm có thể tăng ngân sách tấn công; xóa cache thu hồi sai cách có thể làm session cũ được chấp nhận. Phân biệt cache có thể tái tạo an toàn với trạng thái bảo mật có thẩm quyền.
+Fresh counters expand attack budgets; improperly cleared revocation caches can let old sessions back in. Distinguish safely rebuildable caches from authoritative security state.
 
-### Rollback bằng snapshot database
+### Rolling back via database snapshots
 
-Snapshot cũ không chứa các token đã dùng, credential mới hoặc quyết định thu hồi phát sinh sau snapshot. Khôi phục dữ liệu là quy trình phục hồi sự cố riêng với kiểm soát nghiệp vụ và bảo mật, không phải thao tác thường quy để quay màu ứng dụng.
+Old snapshots omit recently consumed tokens, new credentials, and post-snapshot revocations. Data restoration is an incident recovery procedure with strict business and security controls, not a routine tool for switching application colors.
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-check questions
 
-1. Nếu một link được blue phát trước cutover và được mở sau khi blue đã tắt, thành phần nào tiếp tục xử lý và lấy trạng thái ở đâu?
-2. Bằng chứng nào cho thấy blue có thể xử lý đúng dữ liệu green đã ghi sau rollback?
-3. Hai request ở hai màu cùng dùng một token bị phân xử bởi cơ chế nào?
-4. Nếu người dùng đã đổi mật khẩu thành công ở green nhưng mất phản hồi, retry ở blue sẽ thấy trạng thái gì?
-5. Counter giới hạn thử, quyết định thu hồi session và epoch có được duy trì xuyên phiên bản không?
-6. Ai đang chạy scheduler và consumer trong từng giai đoạn; điều gì ngăn một worker cũ tiếp tục tác động sau khi mất quyền?
-7. Có route, cookie, callback hoặc trạng thái trong RAM nào đang buộc recovery phụ thuộc vào một màu không?
-8. Khi blue không còn đáp ứng policy tối thiểu, runbook sẽ xử lý sự cố green theo cách nào?
+1. If a link was issued by blue before cutover and opened after blue shut down, which component continues handling it and where does it fetch state?
+2. What evidence proves blue can accurately handle data written by green after a rollback?
+3. Which mechanism arbitrates when two requests in different colors submit the same token concurrently?
+4. If a user successfully changed their password in green but lost the response, what state will a retry hitting blue observe?
+5. Are attempt-limit counters, session revocations, and epochs preserved across versions?
+6. Who runs schedulers and consumers in each phase; what stops an old worker from acting after losing authority?
+7. Do any routes, cookies, callbacks, or in-memory states bind recovery to a single color?
+8. When blue no longer meets minimum policy, how will the runbook handle an incident in green?
 
-Triển khai blue-green cho recovery đạt mục tiêu khi traffic có thể chuyển giữa các phiên bản mà quyền đã cấp, quyền đã thu hồi và trạng thái của từng lần khôi phục vẫn được giữ đúng. Khả năng quay màu chỉ có giá trị khi phiên bản được quay về tiếp tục thực thi đầy đủ những điều kiện bảo mật đang có hiệu lực.
+Blue-green deployment for recovery succeeds when traffic can move between versions while granted privileges, revoked privileges, and per-recovery states stay intact. Rollback capability has value only when the target version continues enforcing every active security requirement.

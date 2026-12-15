@@ -1,316 +1,316 @@
-# ASVS làm security baseline
+# ASVS as a Security Baseline
 
-## 1. Baseline bảo mật dùng để làm gì?
+## 1. What Is a Security Baseline Used For?
 
-Security baseline là tập yêu cầu tối thiểu được chọn, quản lý và kiểm chứng cho một phạm vi sản phẩm. Nó tạo điểm tham chiếu chung để đội phát triển biết phải đáp ứng điều gì, đội kiểm thử biết cần bằng chứng nào và người quyết định phát hành biết phần rủi ro còn lại.
+A security baseline is the minimum set of requirements selected, managed, and verified for a product scope. It provides a shared reference point so developers know what they must satisfy, testers know what evidence is needed, and release deciders know what residual risk remains.
 
-OWASP ASVS, viết đầy đủ là Application Security Verification Standard, cung cấp các yêu cầu kiểm chứng bảo mật cho ứng dụng và dịch vụ web. Có thể dùng nó làm nền để xây baseline của sản phẩm. [Trang dự án ASVS](https://asvs.owasp.org/)
+OWASP ASVS, full name Application Security Verification Standard, provides security verification requirements for web applications and web services. It can be used as a foundation to build a product's baseline. [ASVS project page](https://asvs.owasp.org/)
 
-Một baseline hữu ích cần trả lời:
+A useful baseline must answer:
 
-- Dùng phiên bản tiêu chuẩn nào?
-- Phạm vi ứng dụng và thành phần nào được xét?
-- Mục tiêu level là gì?
-- Yêu cầu nào áp dụng, không áp dụng hoặc được thực hiện bởi thành phần khác?
-- Các quyết định đặc thù của sản phẩm được ghi ở đâu?
-- Ai chịu trách nhiệm hiện thực và kiểm chứng?
-- Điều kiện nào chặn phát hành?
-- Khi kiến trúc hoặc tiêu chuẩn đổi, baseline được cập nhật ra sao?
+- Which standard version is used?
+- Which application scope and components are examined?
+- What is the target level?
+- Which requirements are applicable, not applicable, or fulfilled by another component?
+- Where are product-specific decisions recorded?
+- Who is accountable for implementation and verification?
+- Which conditions block release?
+- When the architecture or standard changes, how is the baseline updated?
 
-Đưa một danh sách ASVS vào tài liệu mới chỉ tạo một đầu vào. Cần chuyển nó thành yêu cầu của hệ thống, tiêu chí nghiệm thu và bằng chứng theo đúng candidate.
+Putting an ASVS list into a document merely creates an input. It must be turned into system requirements, acceptance criteria, and evidence for the exact release candidate.
 
-Bài học dùng dịch vụ quản lý đơn hàng nhiều tenant làm ví dụ. Các mã nội bộ, thời hạn và quyết định vận hành là minh họa của tổ chức, không phải tất cả đều do ASVS quy định.
+This lesson uses a multi-tenant order management service as an example. Internal IDs, deadlines, and operational decisions are organizational illustrations, not all mandated by ASVS.
 
-## 2. Ghim phiên bản trước khi chọn yêu cầu
+## 2. Pinning the Version Before Selecting Requirements
 
-Bài này dùng bản phát hành **ASVS 5.0.0**, với mốc nguồn `v5.0.0_release`. Khi xây baseline thực tế, cần lưu phiên bản và định danh bản nguồn; tránh lấy nội dung từ nhánh phát triển liên tục rồi coi nó là một bản chuẩn cố định. [Các bản phát hành chính thức](https://github.com/OWASP/ASVS/releases)
+This lesson uses release **ASVS 5.0.0**, with source tag `v5.0.0_release`. When building a real baseline, record the version and source tag; avoid taking content from a continuously changing development branch and treating it as a fixed standard. [Official releases](https://github.com/OWASP/ASVS/releases)
 
-ASVS sử dụng mã yêu cầu có các thành phần chương, mục và yêu cầu. Khi trích dẫn, nên kèm phiên bản, chẳng hạn `v5.0.0-1.2.4`, để tránh nhầm với nội dung ở bản khác. [Quy ước mã yêu cầu của dự án](https://github.com/OWASP/ASVS#how-to-reference-asvs-requirements)
+ASVS uses requirement IDs containing chapter, section, and requirement components. When citing, include the version, such as `v5.0.0-1.2.4`, to avoid confusion with content in other versions. [Project requirement ID convention](https://github.com/OWASP/ASVS#how-to-reference-asvs-requirements)
 
-### 2.1. Thông tin phiên bản cần lưu
+### 2.1. Version Information to Store
 
-| Thuộc tính | Ví dụ | Mục đích |
+| Attribute | Example | Purpose |
 | --- | --- | --- |
-| Tiêu chuẩn | OWASP ASVS | Xác định nguồn yêu cầu |
-| Phiên bản tiêu chuẩn | 5.0.0 | Cố định nội dung được tham chiếu |
-| Bản nguồn | v5.0.0_release | Tránh trộn với bản đang thay đổi |
-| Baseline nội bộ | orders-security-baseline | Xác định profile của tổ chức |
-| Revision baseline | 1.0.0 | Theo dõi cách chọn và bổ sung yêu cầu |
-| Mục tiêu | L2 | Phân biệt đích cần đạt với kết quả hiện tại |
-| Phạm vi | API, giao diện quản trị, worker và cấu hình liên quan | Xác định nơi phải cung cấp bằng chứng |
+| Standard | OWASP ASVS | Identify requirement source |
+| Standard version | 5.0.0 | Pin the referenced content |
+| Source tag | v5.0.0_release | Avoid mixing with mutable branch content |
+| Internal baseline | orders-security-baseline | Identify organizational profile |
+| Baseline revision | 1.0.0 | Track selection and addition of requirements |
+| Target | L2 | Distinguish goal to achieve from current results |
+| Scope | API, admin UI, worker, and related configuration | Identify where evidence must be supplied |
 
-Phiên bản ASVS và revision baseline nội bộ là hai thứ khác nhau. Tổ chức có thể giữ ASVS 5.0.0 nhưng cập nhật baseline do thêm chức năng upload hoặc đổi cơ chế xác thực.
+The ASVS version and internal baseline revision are two different things. An organization can keep ASVS 5.0.0 while updating the baseline due to adding an upload feature or changing authentication mechanisms.
 
-Không ghi “theo ASVS mới nhất” trong một quyết định cần tái kiểm tra về sau. Người đọc cần biết chính xác nội dung nào đã được dùng tại thời điểm đánh giá.
+Do not write "per latest ASVS" in a decision that needs re-inspection later. Readers must know exactly which content was used at assessment time.
 
-### 2.2. Giữ riêng nội dung chuẩn và phần diễn giải
+### 2.2. Separating Standard Content from Interpretation
 
-Một bản ghi nên tách:
+A record should separate:
 
-- Mã và nội dung yêu cầu nguồn.
-- Quyết định áp dụng của tổ chức.
-- Đặc tả cục bộ.
-- Hướng dẫn hiện thực.
-- Tiêu chí kiểm chứng.
-- Kết quả và bằng chứng.
+- Source requirement ID and text.
+- Organizational applicability decision.
+- Local specification.
+- Implementation guidance.
+- Verification criteria.
+- Results and evidence.
 
-Không sửa nhẹ ý nghĩa một yêu cầu rồi giữ mã ASVS như thể nội dung vẫn nguyên vẹn. Nếu tổ chức bổ sung hoặc thay đổi kỳ vọng, cần ghi rõ phần khác biệt và quản lý bằng mã nội bộ phù hợp.
+Do not slightly alter a requirement's meaning while keeping the ASVS ID as if the content remained intact. If the organization adds or modifies expectations, document the differences and manage them under an appropriate internal ID.
 
-## 3. Chọn level theo rủi ro và giữ đúng ý nghĩa
+## 3. Choosing a Level by Risk and Keeping Exact Meaning
 
-ASVS 5.0.0 có ba level. L1 là điểm bắt đầu với các yêu cầu nền tảng ưu tiên cao; L2 bổ sung các yêu cầu của L2 trên nền L1; L3 bao phủ thêm phần của L3. Một số điều kiện trong yêu cầu thay đổi theo level. L1 cũng có thể cần tài liệu hoặc source để kiểm chứng. [Cách tổ chức level trong bản 5.0.0](https://raw.githubusercontent.com/OWASP/ASVS/v5.0.0_release/5.0/en/0x03-What-is-the-ASVS.md)
+ASVS 5.0.0 has three levels. L1 is a starting point with high-priority foundational requirements; L2 adds L2 requirements on top of L1; L3 covers L3 additions as well. Some conditions within requirements vary by level. L1 may also require documentation or source code for verification. [How levels are organized in 5.0.0](https://raw.githubusercontent.com/OWASP/ASVS/v5.0.0_release/5.0/en/0x03-What-is-the-ASVS.md)
 
-Mục tiêu level cần được lựa chọn dựa trên dữ liệu, quyền, độ phơi lộ và hậu quả của sản phẩm. Tổ chức có thể đưa một yêu cầu level cao hơn vào sớm vì rủi ro riêng. [Hướng dẫn chọn mức mục tiêu](https://raw.githubusercontent.com/OWASP/ASVS/v5.0.0_release/5.0/en/0x03-What-is-the-ASVS.md)
+The target level must be chosen based on the product's data, privileges, exposure, and consequences. An organization may bring a higher-level requirement in early due to specific risks. [Target level selection guidance](https://raw.githubusercontent.com/OWASP/ASVS/v5.0.0_release/5.0/en/0x03-What-is-the-ASVS.md)
 
-### 3.1. Những câu hỏi để ra quyết định
+### 3.1. Questions to Guide Decisions
 
-- Sản phẩm xử lý loại dữ liệu nào?
-- Có nhiều tenant hoặc nhiều miền quyền không?
-- Có chức năng đặc quyền, quản trị hoặc xuất dữ liệu diện rộng không?
-- Tác động của truy cập sai là gì?
-- Có tích hợp định danh, token, API đối tác hoặc worker đại diện người dùng không?
-- Kiến trúc và đội ngũ hiện có khả năng hiện thực, vận hành và chứng minh yêu cầu nào?
-- Có ràng buộc hợp đồng hoặc chính sách nội bộ nào cần bổ sung không?
+- What data types does the product process?
+- Are there multiple tenants or multiple privilege domains?
+- Are there privileged, admin, or bulk data export functions?
+- What is the impact of unauthorized access?
+- Are there identity integrations, tokens, partner APIs, or workers acting on behalf of users?
+- Which requirements can the architecture and team currently implement, operate, and evidence?
+- Are there contractual obligations or internal policies that must be added?
 
-Với ví dụ orders, đội ngũ chọn L2 làm mục tiêu cho phạm vi đã xác định, đồng thời đánh giá thêm một số rủi ro của luồng đặc quyền và bất đồng bộ.
+For the orders example, the team selects L2 as the target for the defined scope while additionally evaluating several risks in privileged and asynchronous flows.
 
-Đây là một quyết định thiết kế của ví dụ. Nhãn “nội bộ”, “API” hoặc “startup” không tự quyết định level.
+This is an example design decision. Labels like "internal," "API," or "startup" do not dictate the level on their own.
 
-### 3.2. Mục tiêu, lựa chọn bổ sung và kết quả đạt được
+### 3.2. Target, Supplementary Selections, and Achieved Results
 
-Cần phân biệt:
+Distinguish:
 
-| Phát biểu | Ý nghĩa |
+| Statement | Meaning |
 | --- | --- |
-| Mục tiêu L2 | Đội ngũ muốn đáp ứng tập yêu cầu áp dụng theo mục tiêu đó |
-| Baseline nội bộ dựa trên L2 | Có một profile được chọn và quản lý; cần xem phần điều chỉnh |
-| L2 và một số yêu cầu L3 | Có bổ sung được nêu rõ; chưa đồng nghĩa đã đạt toàn bộ L3 |
-| Đã kiểm chứng một số yêu cầu | Chỉ có bằng chứng cho tập được nêu |
-| Đã đáp ứng level trong phạm vi báo cáo | Cần chứng minh đầy đủ điều kiện áp dụng và phạm vi đã công bố |
+| Target L2 | The team aims to satisfy the applicable requirement set for that target |
+| Internal baseline based on L2 | A selected and managed profile exists; inspect modifications |
+| L2 plus select L3 requirements | Explicit additions exist; not synonymous with achieving full L3 |
+| Verified select requirements | Evidence exists only for the stated subset |
+| Meets level within report scope | Must prove full applicability conditions and declared scope |
 
-Không dùng tỷ lệ trung bình hoặc một nhóm kiểm soát mạnh để thay thế yêu cầu còn thiếu. Một phần phân quyền chưa được kiểm chứng vẫn là khoảng trống, dù các kiểm tra mật mã đều đạt.
+Do not use average percentages or one strong control group to substitute for missing requirements. An unverified authorization area remains a gap even if all cryptographic checks pass.
 
-## 4. Xác định phạm vi ứng dụng và nơi thực hiện kiểm soát
+## 4. Defining Application Scope and Control Enforcement Locations
 
-Baseline cần một sơ đồ và inventory đủ dùng:
+A baseline needs an adequate diagram and inventory:
 
 ```mermaid
 flowchart LR
-    U[Người dùng] --> G[Gateway]
+    U[User] --> G[Gateway]
     G --> A[Orders API]
     A --> D[(Database)]
     A --> Q[Queue]
     Q --> W[Worker]
     W --> O[(Object storage)]
-    A --> I[Dịch vụ định danh]
-    A --> L[Hệ thống audit]
+    A --> I[Identity service]
+    A --> L[Audit system]
     W --> L
 ```
 
-Với mỗi thành phần, cần biết:
+For each component, know:
 
-- Dữ liệu nhận và xuất.
-- Danh tính sử dụng.
-- Quyền được cấp.
-- Cấu hình có ảnh hưởng bảo mật.
-- Nhóm sở hữu.
-- Kiểm soát nào phụ thuộc thành phần đó.
+- Input and output data.
+- Identities used.
+- Granted permissions.
+- Security-relevant configuration.
+- Owning team.
+- Which controls depend on that component.
 
-ASVS có các yêu cầu về quyết định bảo mật cần được tài liệu hóa và việc hiện thực tương ứng. Hai loại bằng chứng này cần được phân biệt. [Vai trò của quyết định bảo mật trong ASVS](https://raw.githubusercontent.com/OWASP/ASVS/v5.0.0_release/5.0/en/0x03-What-is-the-ASVS.md)
+ASVS has requirements for security decisions to be documented alongside corresponding implementations. These two types of evidence must be separated. [Role of security decisions in ASVS](https://raw.githubusercontent.com/OWASP/ASVS/v5.0.0_release/5.0/en/0x03-What-is-the-ASVS.md)
 
-### 4.1. Kiểm soát được thực hiện bên ngoài mã ứng dụng
+### 4.1. Controls Enforced Outside Application Code
 
-Ví dụ TLS được kết thúc ở gateway hoặc xác thực được thực hiện qua một dịch vụ định danh. Cần xác định:
+For example, TLS terminated at a gateway or authentication handled by an identity service. Determine:
 
-- Thành phần đó thực hiện phần nào của yêu cầu?
-- Ứng dụng còn phải làm gì?
-- Cấu hình và hợp đồng tích hợp nào ảnh hưởng kết quả?
-- Ai cung cấp bằng chứng?
-- Đường nào có thể đi vòng qua thành phần đó?
+- Which part of the requirement does that component fulfill?
+- What must the application still do?
+- Which configurations and integration contracts affect the outcome?
+- Who supplies the evidence?
+- Which paths could bypass that component?
 
-“Dịch vụ định danh xử lý” chưa đủ để kết luận mọi yêu cầu xác thực, session hoặc token không áp dụng cho ứng dụng.
+"Handled by the identity service" is insufficient to conclude all authentication, session, or token requirements are not applicable to the application.
 
-Một gateway xác thực người gọi cũng không tự chứng minh API đã kiểm tra quyền trên từng đơn hàng hoặc worker còn giữ đúng ngữ cảnh người dùng.
+A gateway authenticating callers also does not prove the API checked permissions on individual orders or that the worker preserves the right user context.
 
-### 4.2. Phạm vi baseline và quản lý rủi ro toàn hệ thống
+### 4.2. Baseline Scope and System-Wide Risk Management
 
-Baseline sản phẩm có thể cần thêm yêu cầu về pipeline, nguồn dependency, vận hành, sao lưu và phục hồi. Khi bổ sung, cần đánh dấu nguồn nội bộ hoặc nguồn tiêu chuẩn khác.
+A product baseline may need additional requirements on pipelines, dependency sources, operations, backup, and recovery. When adding them, mark the internal source or external standard source.
 
-Không gán mọi yêu cầu hạ tầng hoặc quy trình vào một mã ASVS chỉ để làm bảng có vẻ đầy đủ. Giữ đúng nguồn giúp người đọc biết phần nào là yêu cầu ứng dụng, phần nào là nghĩa vụ quản trị hoặc vận hành bổ sung.
+Do not force every infrastructure or process requirement onto an ASVS ID just to make the table look complete. Preserving exact provenance helps readers know what is an application requirement versus supplementary governance or operational obligations.
 
-## 5. Tailoring: điều chỉnh có truy vết
+## 5. Tailoring: Traceable Customization
 
-Tailoring là xác định cách áp dụng catalog vào ngữ cảnh sản phẩm. Để tránh mất thông tin, có thể dùng các nhóm quyết định sau:
+Tailoring is determining how the catalog applies to the product context. To avoid losing information, the following decision categories can be used:
 
-| Quyết định | Ý nghĩa | Bằng chứng hoặc dữ liệu cần có |
+| Decision | Meaning | Required Evidence or Data |
 | --- | --- | --- |
-| Áp dụng trực tiếp | Sản phẩm phải đáp ứng yêu cầu | Đặc tả, điểm cưỡng chế và kế hoạch kiểm chứng |
-| Áp dụng qua thành phần dùng chung | Một phần được thực hiện bởi nền tảng hoặc nhà cung cấp | Hợp đồng kiểm soát, cấu hình và bằng chứng tích hợp |
-| Không áp dụng | Điều kiện hoặc chức năng liên quan không tồn tại trong phạm vi | Lý do kỹ thuật và điều kiện đánh giá lại |
-| Chưa đáp ứng | Yêu cầu áp dụng nhưng hiện còn khoảng trống | Chủ sở hữu, kế hoạch và quyết định rủi ro |
-| Bổ sung nội bộ | Cần thêm điều kiện theo rủi ro sản phẩm | Mã nội bộ, căn cứ và tiêu chí riêng |
+| Directly applicable | The product must satisfy the requirement | Specification, enforcement points, and verification plan |
+| Applicable via shared component | Partially fulfilled by platform or provider | Control contract, configuration, and integration evidence |
+| Not applicable | Related condition or feature does not exist in scope | Technical rationale and re-evaluation triggers |
+| Unmet | Requirement applies but currently has gaps | Owner, plan, and risk decision |
+| Internal addition | Extra condition required by product risk | Internal ID, rationale, and dedicated criteria |
 
-### 5.1. Không áp dụng phải có lý do kỹ thuật
+### 5.1. Not Applicable Must Have Technical Rationale
 
-Ví dụ một yêu cầu dành cho một giao thức mà sản phẩm thực sự không hỗ trợ có thể được xem xét không áp dụng.
+For instance, a requirement targeting a protocol genuinely unsupported by the product may be considered not applicable.
 
-Cần kiểm tra phạm vi thực tế, gồm cả chức năng ẩn sau API, tích hợp đối tác hoặc module phụ. Không có nút upload trên UI chưa chứng minh sản phẩm không nhận file qua API.
+Check actual scope, including features hidden behind APIs, partner integrations, or auxiliary modules. Lacking an upload button in the UI does not prove the product rejects files via API.
 
-Các lý do sau không phải căn cứ kỹ thuật để ghi không áp dụng:
+The following reasons are not technical grounds to mark not applicable:
 
-- Chưa đủ thời gian.
-- Chưa có test.
-- Công cụ không hỗ trợ.
-- Nhóm khác sở hữu.
-- Chưa biết phải hiện thực thế nào.
-- Đã tồn tại từ bản trước.
+- Not enough time.
+- No tests yet.
+- Tools do not support it.
+- Owned by another team.
+- Unsure how to implement.
+- Existed since the previous release.
 
-Những trường hợp đó là khoảng trống triển khai, kiểm chứng hoặc quản trị.
+Those cases are implementation, verification, or governance gaps.
 
-### 5.2. Điều kiện đánh giá lại
+### 5.2. Re-evaluation Conditions
 
-Một quyết định không áp dụng cần có trigger như:
+A not-applicable decision needs triggers such as:
 
-- Thêm giao thức hoặc chức năng.
-- Thay cơ chế xác thực.
-- Thêm frontend hoặc thay đường tải file.
-- Cho phép đa tenant.
-- Thêm worker hoặc dịch vụ trung gian.
-- Thay mô hình triển khai.
+- Adding a protocol or feature.
+- Changing the authentication mechanism.
+- Adding a frontend or changing file upload paths.
+- Enabling multi-tenancy.
+- Adding workers or intermediary services.
+- Changing the deployment model.
 
-Không giữ nguyên các đánh giá cũ chỉ vì mã yêu cầu không đổi.
+Do not keep old assessments unchanged simply because the requirement ID did not change.
 
-### 5.3. Ngoại lệ không làm thay đổi sự thật kỹ thuật
+### 5.3. Exceptions Do Not Alter Technical Facts
 
-Nếu yêu cầu áp dụng nhưng chưa đáp ứng, có thể tồn tại quyết định chấp nhận rủi ro theo policy. Kết quả kỹ thuật vẫn phải ghi phần chưa đáp ứng.
+If a requirement applies but is unmet, a policy-compliant risk acceptance decision may exist. Technical results must still record the unmet portion.
 
-Không đổi trạng thái thành không áp dụng hoặc đạt chỉ để cho phép phát hành. Cần giữ riêng quyết định rủi ro, người có thẩm quyền và hạn hiệu lực.
+Do not change status to not applicable or pass just to allow release. Keep the risk decision, approving authority, and expiration separate.
 
-## 6. Từ catalog tới baseline có thể thực hiện
+## 6. From Catalog to Executable Baseline
 
-Một quy trình tham khảo:
+A reference workflow:
 
-1. Ghim bản nguồn và chuẩn hóa mã tham chiếu.
-2. Xác định phạm vi sản phẩm và mục tiêu level.
-3. Đánh giá khả năng áp dụng từng yêu cầu trong tập mục tiêu.
-4. Ghi các quyết định bảo mật cụ thể của sản phẩm.
-5. Liên kết yêu cầu với rủi ro và điểm cưỡng chế.
-6. Viết tiêu chí nghiệm thu và chọn cách kiểm chứng.
-7. Phân công chủ sở hữu hiện thực và xác minh.
-8. Thu bằng chứng gắn với candidate.
-9. Ra quyết định, theo dõi khoảng trống và ngoại lệ.
-10. Đánh giá lại khi sản phẩm hoặc nguồn tiêu chuẩn thay đổi.
+1. Pin the source release and standardize reference IDs.
+2. Define product scope and target level.
+3. Assess applicability of each requirement in the target set.
+4. Record product-specific security decisions.
+5. Link requirements to risks and enforcement points.
+6. Write acceptance criteria and select verification methods.
+7. Assign implementation and verification owners.
+8. Collect evidence bound to the release candidate.
+9. Make decisions, track gaps and exceptions.
+10. Re-evaluate when the product or standard source changes.
 
-### 6.1. Những câu hỏi cần trả lời ở mỗi dòng
+### 6.1. Questions to Answer on Each Row
 
 ```text
-Yêu cầu này bảo vệ thuộc tính nào?
-Áp dụng ở đâu trong kiến trúc?
-Quyết định đặc thù của sản phẩm là gì?
-Thành phần nào cưỡng chế?
-Kiểm tra bằng tài liệu, source, cấu hình hay hành vi nào?
-Khi nào kết luận đạt, không đạt hoặc chưa đủ bằng chứng?
-Ai chịu trách nhiệm?
-Điều gì làm kết luận cần được đánh giá lại?
+Which property does this requirement protect?
+Where in the architecture does it apply?
+What is the product-specific decision?
+Which component enforces it?
+Checked via which docs, source, config, or behavior?
+When do we conclude pass, fail, or insufficient evidence?
+Who is accountable?
+What invalidates the conclusion and triggers re-evaluation?
 ```
 
-Một dòng chỉ có mã ASVS và tên công cụ thường chưa đủ để đội phát triển thực hiện.
+A row containing only an ASVS ID and a tool name is usually insufficient for developers to implement.
 
-### 6.2. Hướng dẫn hiện thực nên tách khỏi yêu cầu
+### 6.2. Implementation Guidance Should Stay Separate from Requirements
 
-Có thể bổ sung thư viện được phép, mẫu API hoặc cấu hình chuẩn của tổ chức. Phần đó cần được quản lý vì nền tảng có thể thay đổi.
+Approved libraries, API patterns, or organizational standard configs can be attached. That part needs maintenance because platforms evolve.
 
-Yêu cầu nói về thuộc tính phải đạt; hướng dẫn nói về cách được khuyến nghị hoặc bắt buộc để đạt thuộc tính. Khi cơ chế được thay, tiêu chí vẫn phải xác minh kết quả bảo mật cần thiết.
+Requirements state the property to achieve; guidance states the recommended or mandated way to achieve it. When mechanisms change, criteria must still verify the needed security outcome.
 
-## 7. Ví dụ ánh xạ đúng mã: phân quyền của orders
+## 7. Example of Accurate ID Mapping: Orders Authorization
 
-Bảng dưới lấy một số yêu cầu từ chương phân quyền của bản 5.0.0, diễn giải ngắn để học cách ánh xạ. Đây chỉ là trích đoạn, không phải toàn bộ tập yêu cầu của L2. [Nguồn yêu cầu phân quyền](https://raw.githubusercontent.com/OWASP/ASVS/v5.0.0_release/5.0/en/0x17-V8-Authorization.md)
+The table below takes several requirements from the authorization chapter of 5.0.0, briefly paraphrased to illustrate mapping. This is only an excerpt, not the full L2 requirement set. [Authorization requirements source](https://raw.githubusercontent.com/OWASP/ASVS/v5.0.0_release/5.0/en/0x17-V8-Authorization.md)
 
-| Mã ASVS | Level | Ý nghĩa rút gọn | Mã đặc tả nội bộ minh họa |
+| ASVS ID | Level | Short Summary | Illustrative Internal Spec ID |
 | --- | --- | --- | --- |
-| v5.0.0-8.1.1 | L1 | Đặc tả quyền chức năng và dữ liệu | SEC-ORD-AUTHZ-DOC |
-| v5.0.0-8.1.2 | L2 | Đặc tả quyền đọc và ghi theo trường | SEC-ORD-FIELD-DOC |
-| v5.0.0-8.2.1 | L1 | Cưỡng chế quyền chức năng | SEC-ORD-FUNCTION |
-| v5.0.0-8.2.2 | L1 | Cưỡng chế quyền theo đối tượng dữ liệu | SEC-ORD-OBJECT |
-| v5.0.0-8.2.3 | L2 | Cưỡng chế quyền theo trường | SEC-ORD-FIELD |
-| v5.0.0-8.3.1 | L1 | Cưỡng chế ở lớp dịch vụ đáng tin cậy | SEC-ORD-SERVICE |
-| v5.0.0-8.4.1 | L2 | Kiểm soát thao tác giữa các tenant | SEC-ORD-TENANT |
+| v5.0.0-8.1.1 | L1 | Document functional and data authorization rules | SEC-ORD-AUTHZ-DOC |
+| v5.0.0-8.1.2 | L2 | Document field-level read and write permissions | SEC-ORD-FIELD-DOC |
+| v5.0.0-8.2.1 | L1 | Enforce function-level authorization | SEC-ORD-FUNCTION |
+| v5.0.0-8.2.2 | L1 | Enforce data/object-level authorization | SEC-ORD-OBJECT |
+| v5.0.0-8.2.3 | L2 | Enforce field-level authorization | SEC-ORD-FIELD |
+| v5.0.0-8.3.1 | L1 | Enforce at a trusted service layer | SEC-ORD-SERVICE |
+| v5.0.0-8.4.1 | L2 | Control cross-tenant operations | SEC-ORD-TENANT |
 
-Các mã nội bộ không thay thế mã ASVS. Chúng giúp mô tả ngữ cảnh và tạo liên kết với kiến trúc, test và quyết định của sản phẩm.
+Internal IDs do not replace ASVS IDs. They describe context and create links to product architecture, tests, and decisions.
 
-### 7.1. Quyết định cục bộ cần viết thêm
+### 7.1. Local Decisions to Write Explicitly
 
-Ví dụ sản phẩm chọn:
+For example, the product chooses:
 
-- Tenant được xác định từ ngữ cảnh quyền đã xác minh.
-- Người dùng chỉ xem các đơn hàng thuộc tenant và phạm vi dữ liệu được cấp.
-- Quyền đổi trạng thái đơn hàng tách khỏi quyền xem.
-- Trường ghi chú nội bộ không được trả cho vai trò khách hàng.
-- Client không được tự cấp role hoặc đổi tenant bằng payload.
-- API trực tiếp và worker phải giữ cùng các bất biến dữ liệu.
+- Tenant is derived from the verified authorization context.
+- Users view only orders belonging to their granted tenant and data scope.
+- Permission to change order status is separate from read permission.
+- Internal note fields are never returned to customer roles.
+- Clients cannot self-grant roles or switch tenants via payload.
+- Direct APIs and workers must uphold the same data invariants.
 
-Đây là nội dung đặc thù mà một mã tiêu chuẩn tổng quát không thể tự quyết định thay đội sản phẩm.
+This is domain-specific content that a generic standard ID cannot decide on behalf of the product team.
 
-### 7.2. Tài liệu và hiện thực cần khớp
+### 7.2. Documentation and Implementation Must Align
 
-Nếu tài liệu nói khách hàng không đọc được ghi chú nội bộ, cần kiểm tra cả API chi tiết, danh sách, export và các đường liên quan.
+If documentation states customers cannot read internal notes, check detail APIs, list APIs, exports, and related paths.
 
-Một bản policy được duyệt không chứng minh serializer hoặc query đã áp dụng nó. Ngược lại, một test chặn một URL chưa đủ chứng minh mọi quy tắc phân quyền đã được đặc tả rõ.
+An approved policy document does not prove the serializer or query enforces it. Conversely, a test blocking one URL does not prove all authorization rules are clearly specified.
 
-## 8. Chuyển ánh xạ thành tiêu chí nghiệm thu
+## 8. Turning Mappings into Acceptance Criteria
 
-### 8.1. Tiêu chí đối tượng và tenant
-
-```text
-Given:
-  Principal P-A chỉ được phép truy cập tenant A.
-  Đơn hàng O-B thuộc tenant B.
-  P-A biết ID của O-B.
-
-When:
-  P-A gọi các API đọc hoặc cập nhật O-B thuộc phạm vi kiểm tra.
-
-Then:
-  Hệ thống từ chối theo hợp đồng API.
-  Không trả dữ liệu của O-B.
-  Không thay trạng thái hoặc phát sinh tác động nghiệp vụ cho O-B.
-  Có audit từ chối với dữ liệu được phép ghi.
-```
-
-Tiêu chí này phục vụ các yêu cầu nội bộ về đối tượng, tenant và lớp cưỡng chế. Cần kiểm tra với các đường truy cập đã kiểm kê, không chỉ giao diện người dùng.
-
-### 8.2. Tiêu chí quyền theo trường
+### 8.1. Object and Tenant Criteria
 
 ```text
 Given:
-  Vai trò khách hàng được xem một tập trường công khai của đơn hàng.
-  Trường internalNote chỉ dành cho vai trò nội bộ được phép.
+  Principal P-A is only permitted to access tenant A.
+  Order O-B belongs to tenant B.
+  P-A knows the ID of O-B.
 
 When:
-  Khách hàng đọc đơn hàng hoặc gửi payload chứa internalNote.
+  P-A invokes in-scope APIs to read or update O-B.
 
 Then:
-  Phản hồi không chứa giá trị trường bị cấm đọc.
-  Payload không làm thay đổi trường mà khách hàng không được ghi.
-  Hành vi từ chối hoặc bỏ trường tuân theo hợp đồng đã công bố.
-  Không có đường cập nhật khác bỏ qua cùng quy tắc.
+  The system rejects per API contract.
+  No data of O-B is returned.
+  No state changes or business side effects occur for O-B.
+  Denial is audited with permitted data only.
 ```
 
-Sản phẩm cần chọn rõ hành vi đối với trường không được phép ghi. Không để mỗi endpoint tự chọn giữa bỏ qua và từ chối mà không có đặc tả.
+These criteria serve internal requirements on objects, tenants, and enforcement layers. Test against all inventoried access paths, not only the UI.
 
-### 8.3. Ví dụ yêu cầu khác: bảo vệ truy vấn
+### 8.2. Field-Level Permission Criteria
 
-Trong ASVS 5.0.0, `v5.0.0-1.2.4` đề cập bảo vệ truy vấn và thao tác chọn dữ liệu khỏi injection. [Nguồn yêu cầu về xử lý dữ liệu](https://raw.githubusercontent.com/OWASP/ASVS/v5.0.0_release/5.0/en/0x10-V1-Encoding-and-Sanitization.md)
+```text
+Given:
+  Customer role is permitted to view a public field set of an order.
+  Field internalNote is restricted to authorized internal roles.
 
-Đặc tả cục bộ có thể yêu cầu các giá trị truy vấn dùng cơ chế bind, còn thành phần cấu trúc động dùng ánh xạ được phép. Kế hoạch xác minh có thể kết hợp review cách dựng truy vấn, phân tích tĩnh và kiểm thử API liên quan.
+When:
+  Customer reads an order or submits a payload containing internalNote.
 
-Không suy ra chỉ cần thấy tên một ORM hoặc API chuẩn là đã đủ. Bằng chứng cần xét cách sản phẩm thực sự dùng cơ chế đó.
+Then:
+  Response contains no restricted field values.
+  Payload does not alter fields the customer is not allowed to write.
+  Rejection or field-ignoring behavior follows the published contract.
+  No alternate update path bypasses the same rule.
+```
 
-Các ví dụ trên là thiết kế kiểm chứng của bài học, không phải danh sách test đầy đủ cho từng yêu cầu ASVS.
+The product must define behavior for non-writable fields. Do not let each endpoint choose ad hoc between ignoring and rejecting without specification.
 
-## 9. Mô hình baseline và bản ghi yêu cầu
+### 8.3. Another Requirement Example: Query Protection
 
-Đoạn YAML sau là mô hình quản lý tự định nghĩa. Nó không phải schema chính thức của ASVS và chỉ thể hiện một phần hồ sơ minh họa.
+In ASVS 5.0.0, `v5.0.0-1.2.4` covers protecting queries and data selection operations from injection. [Data handling requirements source](https://raw.githubusercontent.com/OWASP/ASVS/v5.0.0_release/5.0/en/0x10-V1-Encoding-and-Sanitization.md)
+
+Local specifications may require query values to use binding mechanisms while dynamic structural components use allowlisted mappings. Verification plans can combine query-construction review, static analysis, and related API testing.
+
+Do not infer sufficiency merely from seeing an ORM or standard API name. Evidence must examine how the product actually uses that mechanism.
+
+These examples are lesson verification designs, not exhaustive test lists for each ASVS requirement.
+
+## 9. Baseline Model and Requirement Record
+
+The following YAML is a self-defined management model. It is not an official ASVS schema and shows only part of an illustrative profile.
 
 ```yaml
 baselineId: orders-security-baseline
@@ -352,11 +352,11 @@ organizationAdditions:
     purpose: Reevaluate the profile when tenant or data paths change
 ```
 
-Hồ sơ đầy đủ cần chứa hoặc liên kết tới toàn bộ tập được đánh giá, không chỉ dòng minh họa.
+A complete profile must contain or link to the entire evaluated set, not just the illustrative rows.
 
-### 9.1. Trạng thái nên tách theo nghĩa
+### 9.1. Statuses Should Separate by Meaning
 
-Có thể phân biệt:
+Distinguish:
 
 ```text
 applicability:
@@ -372,226 +372,226 @@ releaseDisposition:
   NORMAL | APPROVED_EXCEPTION | BLOCKED
 ```
 
-Một yêu cầu IMPLEMENTED có thể chưa được kiểm chứng. Một yêu cầu FAIL có thể tồn tại ngoại lệ theo policy, nhưng kết quả kỹ thuật vẫn là FAIL.
+An `IMPLEMENTED` requirement may still be unverified. A `FAIL` requirement may have a policy exception, yet technical status remains `FAIL`.
 
-Yêu cầu thực hiện qua một nền tảng dùng chung vẫn APPLICABLE khi thuộc phạm vi. Cần ghi nơi thực hiện và nghĩa vụ tích hợp thay vì biến nó thành không áp dụng.
+Requirements fulfilled via a shared platform remain `APPLICABLE` when in scope. Record where it is fulfilled and integration obligations instead of turning it into not applicable.
 
-### 9.2. Nguồn và mã bổ sung
+### 9.2. Sources and Supplementary IDs
 
-Yêu cầu nội bộ nên có namespace riêng. Nếu yêu cầu bổ sung làm chặt hơn một yêu cầu nguồn, cần liên kết hai mã và ghi điều kiện bổ sung.
+Internal requirements should have their own namespace. If a supplementary requirement tightens a source requirement, link both IDs and record the added conditions.
 
-Nếu chỉ có một phần ánh xạ hoặc không tìm được mã phù hợp, ghi rõ điều đó. Không tự bịa mã ASVS hoặc gắn một mã gần giống về tên nhưng khác ý nghĩa.
+If only a partial mapping exists or no matching ID is found, state that explicitly. Do not fabricate ASVS IDs or attach a similarly named ID with a different meaning.
 
-## 10. Chọn phương pháp kiểm chứng và bằng chứng
+## 10. Selecting Verification Methods and Evidence
 
-Hướng dẫn đánh giá của ASVS đề cập việc kết hợp nhiều phương pháp và dữ liệu nội bộ; chạy một công cụ tự động riêng lẻ không đủ để chứng minh toàn bộ phạm vi. [Hướng dẫn đánh giá của bản 5.0.0](https://raw.githubusercontent.com/OWASP/ASVS/v5.0.0_release/5.0/en/0x04-Assessment_and_Certification.md)
+ASVS assessment guidance notes combining multiple methods and internal data; running a single automated tool is insufficient to prove full scope. [5.0.0 assessment guidance](https://raw.githubusercontent.com/OWASP/ASVS/v5.0.0_release/5.0/en/0x04-Assessment_and_Certification.md)
 
-Một kế hoạch kiểm chứng của sản phẩm có thể gồm:
+A product verification plan may include:
 
-| Loại bằng chứng | Câu hỏi được hỗ trợ | Ví dụ trong orders |
+| Evidence Type | Questions Supported | Example in Orders |
 | --- | --- | --- |
-| Review tài liệu | Quyết định có rõ và phù hợp không? | Ma trận role, đối tượng và trường |
-| Review source | Điểm cưỡng chế được hiện thực thế nào? | Query, policy service và mapper |
-| Kiểm tra cấu hình | Cấu hình hiệu lực có đáp ứng hợp đồng không? | Gateway, token validation và storage |
-| Kiểm thử API | Người gọi quan sát được hành vi gì? | Từ chối đọc, ghi và export sai quyền |
-| Kiểm thử tích hợp | Các thành phần giữ đúng ràng buộc không? | Ngữ cảnh tenant đi qua queue và worker |
-| Kiểm thử lỗi và trạng thái | Lỗi hoặc thay đổi quyền có tạo khoảng hở không? | Cache quyền, lỗi policy service và job đang chờ |
+| Document review | Are decisions clear and appropriate? | Role, object, and field matrix |
+| Source review | How are enforcement points implemented? | Queries, policy service, and mappers |
+| Configuration check | Does effective config match the contract? | Gateway, token validation, and storage |
+| API testing | What behavior do callers observe? | Denying unauthorized reads, writes, and exports |
+| Integration testing | Do components preserve constraints? | Tenant context flowing across queue and worker |
+| Fault and state testing | Do failures or privilege changes open gaps? | Permission cache, policy service failure, and pending jobs |
 
-### 10.1. Bằng chứng đủ để đưa ra kết luận
+### 10.1. Evidence Sufficient for Conclusions
 
-Mỗi yêu cầu cần một căn cứ kết luận có thể kiểm tra, ví dụ:
+Each requirement needs an inspectable basis for conclusion, for example:
 
-- Candidate và cấu hình được xét.
-- Tập trường hợp đã kiểm tra.
-- Kết quả quan sát và điều kiện biên.
-- Đường đi hoặc thành phần còn thiếu.
-- Người xác minh và thời điểm.
-- Các giới hạn hoặc giả định còn hiệu lực.
+- Evaluated release candidate and configuration.
+- Tested case set.
+- Observed results and boundary conditions.
+- Missing paths or components.
+- Verifier and timestamp.
+- Remaining limitations or assumptions.
 
-Một ảnh chụp màn hình không có định danh môi trường hoặc candidate có thể không đủ để tái kiểm tra. Một báo cáo chỉ liệt kê lỗi không cho biết các yêu cầu khác đã được kiểm chứng hay chưa.
+A screenshot lacking environment or candidate identifiers may be insufficient for re-verification. A report listing only bugs does not show whether other requirements were verified.
 
-### 10.2. Kiểm tra cả tác động bị cấm
+### 10.2. Checking Prohibited Side Effects
 
-Với một request bị từ chối, cần xem:
+For a denied request, examine:
 
-- Có dữ liệu nhạy cảm nào đã trả không?
-- Có trạng thái nào bị thay không?
-- Có job hoặc event nghiệp vụ nào được chấp nhận không?
-- Có đường trực tiếp nào bỏ qua điểm kiểm soát không?
-- Audit có đủ nhưng không lộ dữ liệu bị cấm không?
+- Was any sensitive data returned?
+- Was any state mutated?
+- Was any job or business event accepted?
+- Is there any direct path bypassing the checkpoint?
+- Is auditing sufficient without leaking prohibited data?
 
-Không dùng status code duy nhất làm bằng chứng cho tất cả các thuộc tính đó.
+Do not use status code alone as evidence for all of those properties.
 
-### 10.3. Ràng buộc với bản phát hành
+### 10.3. Binding to the Release Build
 
-Bằng chứng phải nối được tới source, artifact và cấu hình trong phạm vi kết luận.
+Evidence must tie to the source, artifact, and configuration in conclusion scope.
 
-Nếu một thay đổi sau kiểm tra thêm endpoint hoặc đổi cơ chế ánh xạ trường, cần đánh giá lại phần bị ảnh hưởng. Không dùng báo cáo cũ chỉ vì tên phiên bản hiển thị vẫn giống nhau.
+If a post-test change adds an endpoint or alters field-mapping logic, re-evaluate affected parts. Do not reuse old reports merely because the displayed version name remained the same.
 
-## 11. Các yêu cầu quản trị baseline có thể nghiệm thu
+## 11. Verifiable Baseline Governance Requirements
 
-| Mã nội bộ | Yêu cầu | Tiêu chí chấp nhận |
+| Internal ID | Requirement | Acceptance Criteria |
 | --- | --- | --- |
-| SEC-BL-01 | Mọi baseline phải ghim nguồn tiêu chuẩn và revision nội bộ | Không chấp nhận tham chiếu mơ hồ như “ASVS mới nhất” |
-| SEC-BL-02 | Tập yêu cầu mục tiêu phải được rà soát khả năng áp dụng | Mỗi yêu cầu có quyết định, chủ sở hữu và căn cứ |
-| SEC-BL-03 | Mã tham chiếu phải tồn tại trong đúng bản nguồn | Mã sai phiên bản hoặc không có trong catalog bị phát hiện |
-| SEC-BL-04 | Không áp dụng phải có lý do kỹ thuật và trigger tái đánh giá | Thiếu test hoặc thiếu ngân sách không tự tạo trạng thái không áp dụng |
-| SEC-BL-05 | Kiểm soát dùng chung phải có bằng chứng phù hợp phạm vi tích hợp | Không đánh dấu đạt chỉ dựa vào tên nhà cung cấp hoặc tên dịch vụ |
-| SEC-BL-06 | Mọi yêu cầu áp dụng phải có đặc tả và cách kiểm chứng đủ dùng | Có điểm cưỡng chế, tiêu chí và bằng chứng hoặc ghi khoảng trống |
-| SEC-BL-07 | Kết quả phải phân biệt đạt, không đạt và thiếu bằng chứng | NOT_TESTED hoặc INCONCLUSIVE không được tính thành PASS |
-| SEC-BL-08 | Ngoại lệ phải có quyền phê duyệt, phạm vi và hạn hiệu lực | Ngoại lệ hết hạn hoặc sai candidate không vượt gate |
-| SEC-BL-09 | Thay kiến trúc hoặc nguồn tiêu chuẩn phải kích hoạt đánh giá tác động | Có danh sách yêu cầu và bằng chứng cần xem xét lại |
-| SEC-BL-10 | Báo cáo phải mô tả chính xác phạm vi và mức đã chứng minh | Không tuyên bố đầy đủ level khi mới kiểm tra một trích đoạn |
+| SEC-BL-01 | Every baseline must pin standard source and internal revision | Reject vague references like "latest ASVS" |
+| SEC-BL-02 | Target requirement set must be reviewed for applicability | Each requirement has a decision, owner, and rationale |
+| SEC-BL-03 | Reference IDs must exist in the exact pinned source | Wrong-version or nonexistent catalog IDs are detected |
+| SEC-BL-04 | Not applicable must have technical rationale and re-evaluation triggers | Missing tests or budget do not create not-applicable status |
+| SEC-BL-05 | Shared controls must have evidence matching integration scope | Do not mark pass based solely on provider or service name |
+| SEC-BL-06 | Every applicable requirement must have adequate spec and verification method | Has enforcement point, criteria, and evidence or recorded gap |
+| SEC-BL-07 | Results must distinguish pass, fail, and missing evidence | NOT_TESTED or INCONCLUSIVE are never counted as PASS |
+| SEC-BL-08 | Exceptions must have approval authority, scope, and expiration | Expired or mismatched-candidate exceptions do not pass gate |
+| SEC-BL-09 | Architecture or standard changes must trigger impact assessment | Produces list of requirements and evidence needing review |
+| SEC-BL-10 | Reports must accurately describe scope and proven level | Never claim full level when only an excerpt was checked |
 
-Có thể chọn các mốc vận hành minh họa:
+Illustrative operational milestones can be chosen:
 
-- 100% yêu cầu trong tập mục tiêu được phân loại trước khi kết thúc thiết kế.
-- Mọi khoảng trống có chủ sở hữu trước khi candidate được xét phát hành.
-- Ngoại lệ quá hạn bị phát hiện tại thời điểm quyết định phát hành.
-- Thay đổi ảnh hưởng tenant hoặc quyền dữ liệu được đánh giá lại trước khi phát hành thay đổi đó.
-- Bằng chứng được giữ theo thời hạn nội bộ và mức nhạy cảm đã xác định.
+- 100% of target-set requirements classified before design completion.
+- Every gap assigned an owner before a candidate enters release consideration.
+- Overdue exceptions detected at release decision time.
+- Changes affecting tenant or data permissions re-evaluated prior to releasing those changes.
+- Evidence retained per internal retention and sensitivity classification.
 
-Đây là yêu cầu quản trị của ví dụ. Không gán các con số đó thành ngưỡng bắt buộc của ASVS.
+These are governance requirements of the example. Do not assign those numbers as mandatory ASVS thresholds.
 
-## 12. Gate, ngoại lệ và cách báo cáo trung thực
+## 12. Gates, Exceptions, and Honest Reporting
 
-Một policy minh họa có thể quyết định:
+An illustrative policy may decide:
 
-| Tình trạng | Quyết định |
+| Condition | Decision |
 | --- | --- |
-| Tập áp dụng trong phạm vi được xác minh đầy đủ và không còn vi phạm chặn | Có thể cho phép theo policy phát hành |
-| Có yêu cầu bắt buộc FAIL | Chặn hoặc xử lý ngoại lệ nếu điều kiện đó được phép miễn |
-| Có phần bắt buộc chưa đủ bằng chứng | Chưa đủ cơ sở cho phép bình thường |
-| Có ngoại lệ hợp lệ | Hiển thị quyết định có ngoại lệ, giữ kết quả kỹ thuật |
-| Có lý do không áp dụng được duyệt | Loại khỏi tập áp dụng với lý do và điều kiện tái đánh giá |
+| In-scope applicable set fully verified with zero blocking violations | Eligible to allow per release policy |
+| Mandatory requirement FAILS | Block or handle exception if waiver conditions allow |
+| Mandatory part lacks sufficient evidence | Insufficient basis for normal approval |
+| Valid exception exists | Display decision with exception; keep technical result |
+| Approved not-applicable rationale exists | Exclude from applicable set with rationale and re-evaluation triggers |
 
-### 12.1. Không cộng điểm để che khoảng trống nghiêm trọng
+### 12.1. Do Not Add Scores to Mask Severe Gaps
 
-Một tỷ lệ PASS cao không tự chứng minh level hoặc profile được đáp ứng. Cần xem yêu cầu nào còn thiếu, rủi ro gì và có đúng điều kiện áp dụng không.
+A high PASS rate does not prove the level or profile is met. Examine which requirements are missing, what risks exist, and whether applicability conditions are valid.
 
-Báo cáo nên hiển thị riêng:
+Reports should show separately:
 
-- Tổng tập mục tiêu.
-- Tập áp dụng.
-- Tập không áp dụng cùng căn cứ.
-- PASS, FAIL, NOT_TESTED và INCONCLUSIVE.
-- Ngoại lệ còn hiệu lực.
-- Các yêu cầu nội bộ bổ sung.
-- Giới hạn phạm vi và dữ liệu.
+- Total target set.
+- Applicable set.
+- Not-applicable set with rationale.
+- PASS, FAIL, NOT_TESTED, and INCONCLUSIVE.
+- Active exceptions.
+- Internal supplementary requirements.
+- Scope and data limitations.
 
-Nếu dùng phần trăm, mẫu số phải rõ. Không làm tỷ lệ đẹp hơn bằng cách chuyển một yêu cầu chưa làm thành không áp dụng.
+If using percentages, denominators must be clear. Do not polish percentages by converting an unbuilt requirement into not applicable.
 
-### 12.2. Mẫu tuyên bố có giới hạn rõ
+### 12.2. Scoped Claim Template
 
 ```text
-Nguồn: OWASP ASVS 5.0.0, bản v5.0.0_release.
+Source: OWASP ASVS 5.0.0, tag v5.0.0_release.
 Profile: orders-security-baseline, revision 1.0.0.
-Mục tiêu: L2.
-Phạm vi: các thành phần và candidate được định danh trong báo cáo.
-Kết quả: theo từng yêu cầu và bằng chứng đính kèm.
-Khoảng trống, ngoại lệ và phần chưa kiểm chứng: được liệt kê riêng.
-Tuyên bố đạt đầy đủ level: chỉ đưa ra khi có đủ căn cứ.
+Target: L2.
+Scope: components and candidate identified in report.
+Results: per requirement with attached evidence.
+Gaps, exceptions, and unverified parts: listed separately.
+Claim of full level achievement: made only when sufficiently substantiated.
 ```
 
-Không thay mẫu này bằng câu “đã quét ASVS nên ứng dụng an toàn”.
+Do not replace this template with "scanned ASVS so application is secure."
 
-### 12.3. Phân biệt đánh giá với chứng nhận của OWASP
+### 12.3. Distinguishing Assessments from OWASP Certification
 
-OWASP không chứng nhận phần mềm, bên đánh giá hay nhà cung cấp theo ASVS. Một dịch vụ đánh giá của bên thứ ba cần mô tả đúng phạm vi và thẩm quyền của họ. [Lập trường chính thức về chứng nhận](https://raw.githubusercontent.com/OWASP/ASVS/v5.0.0_release/5.0/en/0x04-Assessment_and_Certification.md)
+OWASP does not certify software, assessors, or vendors under ASVS. Third-party assessment services must accurately describe their own scope and authority. [Official stance on certifications](https://raw.githubusercontent.com/OWASP/ASVS/v5.0.0_release/5.0/en/0x04-Assessment_and_Certification.md)
 
-Trong báo cáo nội bộ hoặc hợp đồng, nên nói rõ ai đã đánh giá, theo bản nào, trên phạm vi nào và bằng phương pháp nào. Một nhãn chứng nhận không thay thế dữ liệu đó.
+In internal reports or contracts, state who assessed, against which version, over which scope, and using which methods. A certification label does not replace that data.
 
-## 13. Cập nhật baseline và nâng phiên bản tiêu chuẩn
+## 13. Updating the Baseline and Upgrading Standard Versions
 
-Khi nâng bản ASVS, đừng chỉ thay trường version.
+When upgrading ASVS versions, do not merely replace the version field.
 
-Cần xem từng quan hệ giữa nguồn cũ và mới:
+Examine each relationship between old and new sources:
 
-| Loại thay đổi | Hành động |
+| Change Type | Action |
 | --- | --- |
-| Giữ mã nhưng nội dung đổi | Đọc lại điều kiện và xem bằng chứng cũ còn đủ không |
-| Chuyển mã hoặc chương | Cập nhật liên kết nhưng giữ lịch sử |
-| Một yêu cầu tách thành nhiều | Phân bổ đặc tả và bằng chứng cho từng phần |
-| Nhiều yêu cầu được gộp | Kiểm tra không mất các điều kiện quan trọng |
-| Yêu cầu mới | Đánh giá áp dụng, thiết kế và kế hoạch kiểm chứng |
-| Thay level | Xem lại tập bắt buộc và điều kiện của mục tiêu |
-| Yêu cầu bị loại | Quyết định có giữ như yêu cầu nội bộ vì rủi ro riêng không |
+| ID kept, content changed | Re-read conditions and check whether old evidence suffices |
+| ID or chapter moved | Update link while keeping history |
+| One requirement split into many | Allocate specifications and evidence to each part |
+| Multiple requirements merged | Verify no critical conditions are lost |
+| New requirement | Assess applicability, design, and verification plan |
+| Level changed | Re-examine mandatory set and target conditions |
+| Requirement removed | Decide whether to keep as internal requirement due to specific risk |
 
-Đây là cách quản lý thay đổi của baseline. Kết luận cần dựa trên nội dung thực tế của hai bản, không suy đoán từ việc số hiệu trông giống nhau.
+This is how baseline change management works. Conclusions must rest on actual content of both versions, not guesses from similar-looking IDs.
 
-### 13.1. Giữ lịch sử đánh giá
+### 13.1. Preserving Assessment History
 
-Không ghi đè mọi bản ghi cũ thành phiên bản mới. Cần biết một báo cáo lịch sử đã dùng yêu cầu nào tại thời điểm nào.
+Do not overwrite all historical records with the new version. One must know which requirements a historical report used at a given time.
 
-Có thể duy trì mapping giữa các phiên bản, nhưng mapping chỉ hỗ trợ tìm quan hệ. Việc một mã cũ có mã tương ứng mới không tự chứng minh rằng bằng chứng cũ vẫn đáp ứng.
+Mappings between versions can be maintained, but mapping only helps locate relationships. An old ID having a new counterpart does not automatically prove old evidence still satisfies it.
 
-### 13.2. Thay đổi sản phẩm cũng quan trọng như thay tiêu chuẩn
+### 13.2. Product Changes Matter as Much as Standard Changes
 
-Nếu thêm giao diện quản trị hoặc chức năng nhận file, các kết luận không áp dụng cũ có thể mất hiệu lực.
+If adding an admin UI or file-receiving feature, old not-applicable conclusions may become invalid.
 
-Nếu chuyển kiểm soát từ ứng dụng sang gateway, cần đánh giá quyền cấu hình, đường đi vòng và nghĩa vụ của ứng dụng sau thay đổi.
+If moving controls from the application to a gateway, assess configuration permissions, bypass paths, and post-change application duties.
 
-Nếu đổi worker hoặc cơ chế token, cần xem lại cách bảo toàn danh tính gốc, tenant và thời điểm kiểm tra quyền theo yêu cầu sản phẩm.
+If changing workers or token mechanisms, re-examine how original identity, tenant, and permission check timing are preserved per product requirements.
 
-## 14. Kiểm thử chính quy trình quản lý baseline
+## 14. Testing the Baseline Management Process Itself
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected Outcome |
 | --- | --- |
-| Mã yêu cầu không tồn tại trong bản nguồn được ghim | Phát hiện dữ liệu tham chiếu không hợp lệ |
-| Dùng cùng số hiệu từ bản khác | Không tự coi là cùng yêu cầu |
-| Một yêu cầu mục tiêu chưa có quyết định áp dụng | Báo khoảng trống, không coi đã hoàn tất rà soát |
-| Ghi không áp dụng vì chưa có test | Không chấp nhận lý do đó như căn cứ kỹ thuật |
-| Nền tảng dùng chung cung cấp kiểm soát nhưng thiếu bằng chứng tích hợp | Chưa kết luận PASS |
-| Tài liệu quyền đã có nhưng API vi phạm | Ghi FAIL cho phần thực thi tương ứng |
-| API có test đạt nhưng không có đặc tả quyền bắt buộc | Không dùng test đó để thay mọi nghĩa vụ tài liệu |
-| Chỉ có báo cáo scanner không có finding | Không tự xác nhận toàn bộ profile |
-| Một tiêu chí kiểm tra UI nhưng API trực tiếp chưa được xét | Ghi rõ khoảng trống đường truy cập |
-| Ngoại lệ hết hạn hoặc sai môi trường | Không dùng để cho phép phát hành |
-| Một yêu cầu FAIL bị đổi thành không áp dụng để tăng tỷ lệ | Phát hiện qua lịch sử và quy tắc phê duyệt |
-| Thêm tính năng làm thay căn cứ không áp dụng | Yêu cầu đánh giá lại trước phát hành |
-| Nâng phiên bản nhưng bỏ qua điều kiện mới | Không chuyển kết quả cũ sang PASS tự động |
-| Candidate đổi source hoặc cấu hình sau kiểm tra | Đánh giá lại bằng chứng chịu tác động |
-| Chỉ kiểm tra trích đoạn yêu cầu L2 | Báo đúng trích đoạn, không tuyên bố đạt toàn bộ L2 |
-| Báo cáo ghi “được OWASP chứng nhận” mà không đúng thẩm quyền | Chỉnh lại tuyên bố theo căn cứ thực tế |
+| Requirement ID does not exist in pinned source | Invalid reference data detected |
+| Same ID number used from another version | Not auto-treated as the same requirement |
+| Target requirement lacks applicability decision | Gap reported; review not treated as complete |
+| Marked not applicable because no tests exist | Rationale rejected as non-technical |
+| Shared platform provides control without integration evidence | Do not conclude PASS |
+| Authorization doc exists but API violates it | Record FAIL for corresponding implementation |
+| API has passing test without mandatory authorization spec | Do not use that test to substitute for all doc obligations |
+| Only a scanner report with zero findings | Do not auto-confirm entire profile |
+| Criterion tests UI while direct API remains unexamined | Record clear access-path gap |
+| Expired or wrong-environment exception | Cannot be used to allow release |
+| FAIL requirement switched to N/A to boost percentages | Caught via history and approval rules |
+| Added feature alters not-applicable basis | Requires re-evaluation prior to release |
+| Version upgraded while skipping new conditions | Old results do not auto-carry to PASS |
+| Candidate changes source or config after checks | Re-evaluate affected evidence |
+| Only an excerpt of L2 requirements checked | Report exact excerpt; do not claim full L2 |
+| Report claims "OWASP certified" without proper authority | Correct claim to match actual basis |
 
-### Ví dụ Given/When/Then cho tailoring
+### Given/When/Then Example for Tailoring
 
 ```text
 Given:
-  Baseline ghi một nhóm yêu cầu không áp dụng
-  vì sản phẩm không có đường nhận file trong phạm vi.
-  Một thay đổi mới bổ sung API nhận file.
+  Baseline records a group of requirements as not applicable
+  because the product has no file-ingestion path in scope.
+  A new change adds a file-upload API.
 
 When:
-  Candidate chứa thay đổi được xét phát hành.
+  The candidate containing the change is evaluated for release.
 
 Then:
-  Quyết định không áp dụng cũ phải được đánh giá lại.
-  Các yêu cầu liên quan được phân loại theo chức năng mới.
-  Có đặc tả, điểm cưỡng chế và bằng chứng hoặc khoảng trống rõ ràng.
-  Không dùng kết luận lịch sử để bỏ qua thay đổi phạm vi.
+  Old not-applicable decisions must be re-evaluated.
+  Related requirements are classified for the new functionality.
+  Clear specs, enforcement points, and evidence or gaps exist.
+  Historical conclusions are not used to bypass scope changes.
 ```
 
-Kiểm tra quy trình này giúp baseline không trở thành một bảng trạng thái bị bỏ quên sau lần đánh giá đầu tiên.
+Testing this process prevents the baseline from becoming a forgotten status spreadsheet after the initial assessment.
 
-## 15. Đưa baseline vào vòng đời phát triển
+## 15. Embedding the Baseline in the Development Lifecycle
 
-Một chuỗi truy vết tham khảo:
+A reference traceability chain:
 
 ```mermaid
 flowchart LR
-    S[ASVS được ghim phiên bản] --> B[Baseline có phạm vi]
-    R[Mô hình đe dọa] --> B
-    B --> Q[Đặc tả bảo mật nội bộ]
-    Q --> A[Thiết kế và tiêu chí nghiệm thu]
-    A --> V[Kiểm chứng và bằng chứng]
-    V --> D[Quyết định phát hành]
-    D --> M[Theo dõi thay đổi và rủi ro]
+    S[Version-pinned ASVS] --> B[Scoped baseline]
+    R[Threat model] --> B
+    B --> Q[Internal security specification]
+    Q --> A[Design and acceptance criteria]
+    A --> V[Verification and evidence]
+    V --> D[Release decision]
+    D --> M[Change and risk monitoring]
     M --> B
 ```
 
-Ở giai đoạn yêu cầu, dùng baseline để đặt câu hỏi còn thiếu và xác định quyết định cần tài liệu hóa. Trong thiết kế, phân công điểm cưỡng chế và nghĩa vụ giữa ứng dụng, nền tảng và nhà cung cấp. Khi phát triển, gắn công việc với yêu cầu và tiêu chí. Trước phát hành, đánh giá bằng chứng trên đúng candidate. Sau đó duy trì lịch sử, ngoại lệ và điều kiện tái đánh giá.
+In the requirements phase, use the baseline to surface missing questions and identify decisions needing documentation. In design, allocate enforcement points and obligations across application, platform, and providers. During development, tie work items to requirements and criteria. Before release, evaluate evidence against the exact candidate. Afterward, maintain history, exceptions, and re-evaluation conditions.
 
-Baseline hỗ trợ ngôn ngữ chung cho nhiều đội, nhưng vẫn cần mô hình đe dọa riêng. Rủi ro nghiệp vụ hoặc kiến trúc đặc thù có thể cần yêu cầu bổ sung mà tập chuẩn chưa diễn đạt đủ cho sản phẩm.
+A baseline provides a shared language across teams, yet still needs its own threat model. Domain-specific business or architectural risks may need additional requirements that the standard set does not express sufficiently for the product.
 
-Khi dùng ASVS làm security baseline, kết quả cần là một hệ thống yêu cầu có nguồn rõ, phạm vi rõ và bằng chứng rõ. Mỗi dòng phải giúp trả lời được yêu cầu nào áp dụng, kiểm soát nằm ở đâu, đã chứng minh điều gì và phần rủi ro nào vẫn còn cần xử lý.
+When using ASVS as a security baseline, the result should be a requirement system with clear provenance, clear scope, and clear evidence. Every row must help answer which requirement applies, where the control lives, what has been proven, and what risk still requires handling.

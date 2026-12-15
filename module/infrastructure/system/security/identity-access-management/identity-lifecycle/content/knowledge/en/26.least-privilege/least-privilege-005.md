@@ -1,40 +1,40 @@
-# Quyền theo ngữ cảnh trong Least privilege: cấp đúng phạm vi, đúng lúc và đúng điều kiện
+# Context-Aware Access in Least Privilege: Right Scope, Right Time, Right Conditions
 
-**Quyền theo ngữ cảnh** (*context-aware access* hoặc *context-dependent privileges*) là cách áp dụng nguyên tắc **Least Privilege** để một danh tính chỉ có thể sử dụng **những quyền cần thiết cho hành động, tài nguyên và tình huống cụ thể**, trong thời gian và điều kiện được cho phép. Thay vì cấp vĩnh viễn mọi quyền có thể cần, hệ thống xem xét **chủ thể là ai, đang làm nhiệm vụ gì, muốn thao tác trên tài nguyên nào, vào thời điểm nào, với phiên xác thực/thiết bị/tín hiệu rủi ro như thế nào** trước khi cho phép.
+**Context-aware access** (*context-dependent privileges*) is a way of applying the **Least Privilege** principle so that an identity can only use **permissions required for a specific action, resource, and situation**, within permitted times and conditions. Instead of permanently granting every permission someone might need, the system checks **who the principal is, what task they are doing, which resource they want to touch, at what time, and with what authentication session, device, and risk signals** before permitting access.
 
-Ví dụ, nhân viên tài chính có role `PaymentApprover` nhưng **không tự động được duyệt mọi khoản thanh toán**. Quyền duyệt có thể chỉ có hiệu lực đối với giao dịch thuộc đơn vị được giao, trong hạn mức được phê duyệt, khi người duyệt **khác người tạo**, phiên đăng nhập đã hoàn tất MFA thích hợp và hồ sơ công việc vẫn còn hiệu lực. Với quyền quản trị production, hệ thống có thể yêu cầu **Just-in-Time (JIT)** activation theo một ticket và tự hết hạn khi khung bảo trì kết thúc.
+For example, a finance employee holds role `PaymentApprover` yet **is not automatically allowed to approve every payment**. Approval may apply only to transactions in an assigned unit, within approved limits, when the approver **differs from the creator**, the login session completed appropriate MFA, and the work record remains active. For production admin rights, the system can require **Just-in-Time (JIT)** activation tied to a ticket that automatically expires when the maintenance window ends.
 
-Bài nằm trong chương **Least privilege** của module **quản lý vòng đời danh tính IAM (Identity and Access Management)** theo mô hình **Joiner–Mover–Leaver (JML)**. Nội dung kết nối **HRIS, IdP, SSO, SCIM, RBAC/ABAC, tài khoản dịch vụ, kiểm toán và giảm quyền truy cập tồn dư**. Mục tiêu là biết chuyển nhu cầu nghiệp vụ thành **quyền tối thiểu có điều kiện**, hiểu nguồn ngữ cảnh đáng tin và xác minh rằng điều kiện được thực thi ở hệ thống đích, không chỉ xuất hiện trong cấu hình hoặc giao diện.
+This lesson sits in the **Least privilege** chapter of the **IAM (Identity and Access Management) identity lifecycle** module under **Joiner–Mover–Leaver (JML)**. It connects **HRIS, IdP, SSO, SCIM, RBAC/ABAC, service accounts, auditing, and reducing residual access**. The goal is turning business needs into **conditional least privilege**, knowing trusted context sources, and verifying that conditions are enforced at target systems—not merely shown in configuration or UI.
 
-> **Nguyên tắc chính:** Quyền được gán cho một identity **không nhất thiết** là quyền được sử dụng **mọi lúc, mọi nơi và trên mọi tài nguyên**. Nhưng một điều kiện ngữ cảnh cũng **không thay thế việc thu hồi quyền khi không còn căn cứ**: quyền cũ phải được rà soát và deprovision theo JML.
+> **Core principle:** A permission assigned to an identity **does not necessarily** mean a permission usable **at all times, everywhere, and on every resource**. Yet a contextual condition also **does not replace revoking permissions when justification ends**: stale privileges must be reviewed and deprovisioned per JML.
 
-## 1. Phân biệt quyền được cấp, quyền được kích hoạt và quyền thực thi
+## 1. Distinguishing assigned, activated, and enforced permissions
 
-“Người dùng có quyền” là một cách nói thiếu chính xác nếu chưa nêu phạm vi. Trong một hệ thống IAM hiện đại nên tách ít nhất bốn lớp:
+"The user has permission" is an imprecise statement without scope. Modern IAM systems should separate at least four layers:
 
-| Lớp | Câu hỏi | Ví dụ |
+| Layer | Question | Example |
 | --- | --- | --- |
-| **Eligibility / entitlement** | Người dùng có căn cứ và phê duyệt để **có thể được cấp** quyền này không? | Lan đủ điều kiện nhận `FinanceReportReader` vì có assignment Finance hợp lệ. |
-| **Assignment / provisioning** | Role, group, scope hoặc policy đã được **ghi vào ứng dụng đích** chưa? | SCIM đã gán Lan vào group báo cáo tại Finance Portal. |
-| **Activation / session context** | Quyền này có đang được **kích hoạt** trong phiên hoặc khoảng thời gian được phép không? | Role admin chỉ được kích hoạt sau phê duyệt JIT trong 30 phút. |
-| **Request-time authorization** | Với tài nguyên và hành động **cụ thể**, hệ thống có cho thực thi không? | `GET /reports/123` chỉ thành công nếu cùng tenant/department và còn quyền. |
+| **Eligibility / entitlement** | Does the user have justification and approval to **potentially hold** this permission? | Lan qualifies for `FinanceReportReader` due to a valid Finance assignment. |
+| **Assignment / provisioning** | Have the role, group, scope, or policy been **written to the target app**? | SCIM added Lan to the reporting group in the Finance Portal. |
+| **Activation / session context** | Is this permission currently **activated** in the allowed session or time window? | Admin role is activated only after JIT approval for 30 minutes. |
+| **Request-time authorization** | For a **specific** resource and action, does the system allow execution? | `GET /reports/123` succeeds only if tenant/department match and permission remains valid. |
 
-Một identity có thể đủ điều kiện nhưng chưa provision; có role đã provision nhưng chưa activate; có session hợp lệ nhưng bị từ chối một tài nguyên; hoặc đã gỡ role nhưng **session/token cũ vẫn còn hiệu lực** nếu ứng dụng chưa chặn.
+An identity may be eligible without being provisioned; have a provisioned role not yet activated; hold a valid session yet be denied a specific resource; or have a role removed while **old sessions/tokens remain valid** if the app fails to block them.
 
-### 1.1. Least privilege không chỉ là “ít role”
+### 1.1. Least privilege is not just "fewer roles"
 
-Một số hệ thống giảm số role trên giấy tờ nhưng gộp tất cả chức năng vào `SuperUser`. Khi đó người dùng “chỉ có một role” nhưng vẫn có quá nhiều quyền. Least privilege cần xét đồng thời:
+Some systems reduce role count on paper by collapsing all features into `SuperUser`. The user "has only one role" yet holds far too many permissions. Least privilege must evaluate simultaneously:
 
-1. **Hành động tối thiểu:** chỉ `read` khi không cần `update/delete`.
-2. **Phạm vi tài nguyên tối thiểu:** chỉ đúng project, department, tenant hoặc dataset.
-3. **Thời gian tối thiểu:** chỉ trong ca trực, ticket JIT hoặc khoảng assignment còn hiệu lực.
-4. **Điều kiện an toàn cần thiết:** trạng thái identity, mức AuthN, device/risk context theo chính sách.
-5. **Số lượng chủ thể tối thiểu:** chỉ người/workload thật sự cần quyền.
-6. **Đường truy cập tối thiểu:** không giữ local account, token, direct grant hoặc đặc quyền dự phòng không kiểm soát.
+1. **Minimal actions:** `read` only when `update/delete` is unneeded.
+2. **Minimal resource scope:** only the right project, department, tenant, or dataset.
+3. **Minimal time:** only during a shift, JIT ticket, or valid assignment period.
+4. **Necessary safety conditions:** identity status, AuthN assurance, device/risk context per policy.
+5. **Minimal principals:** only people/workloads that genuinely need access.
+6. **Minimal access paths:** no uncontrolled local accounts, tokens, direct grants, or fallback privileges.
 
-**Tối thiểu** không đồng nghĩa luôn từ chối càng nhiều càng tốt. Quyền phải **đủ để hoàn thành nhiệm vụ hợp lệ**, trong khi giảm bề mặt và thời gian lạm dụng.
+**Least** does not mean always denying as much as possible. Access must remain **sufficient to complete legitimate duties**, while shrinking the attack surface and abuse window.
 
-### 1.2. Ví dụ quyền đúng tên nhưng sai phạm vi
+### 1.2. Example: right role name, wrong scope
 
 ~~~text
 Role:             ReportReader
@@ -50,11 +50,11 @@ Tenant condition: FAIL
 Final decision:   DENY
 ~~~
 
-Nếu hệ thống chỉ kiểm tra role mà không kiểm tra tenant và dữ liệu đích, quyền `report:read` có thể thành quyền **đọc mọi báo cáo** — vượt nhu cầu thật sự.
+If the system checks only the role without checking tenant and target metadata, `report:read` becomes permission to **read every report**—exceeding true need.
 
-## 2. Bốn chiều ngữ cảnh của một quyết định truy cập
+## 2. Four context dimensions of an access decision
 
-Một biểu thức truy cập theo ngữ cảnh có thể xem xét **subject, action, resource và environment**:
+A context-aware access expression can evaluate **subject, action, resource, and environment**:
 
 ~~~mermaid
 flowchart TD
@@ -62,19 +62,19 @@ flowchart TD
     A["Action: read, approve, deploy, export"] --> P
     R["Resource: tenant, owner, classification, project"] --> P
     E["Environment: time, device, assurance, risk"] --> P
-    P --> D{"Permit có đủ điều kiện?"}
-    D -->|Có| ALLOW["PEP cho thao tác đúng scope"]
-    D -->|Không / thiếu dữ liệu đáng tin| DENY["PEP từ chối hoặc yêu cầu bước bổ sung"]
+    P --> D{"Permit conditions satisfied?"}
+    D -->|Yes| ALLOW["PEP allows scoped operation"]
+    D -->|No / missing trusted data| DENY["PEP denies or requires additional step"]
 ~~~
 
-| Chiều | Thuộc tính minh họa | Tác dụng thu hẹp quyền |
+| Dimension | Illustrative attributes | Narrowing effect |
 | --- | --- | --- |
-| **Subject** | `identityId`, `employmentStatus`, `department`, `activeAssignments`, `effectiveRoles`. | Chỉ những người/quan hệ còn căn cứ mới có quyền. |
-| **Action** | `invoice:approve`, `report:read`, `cluster:restart`, `secret:rotate`. | Tránh gộp thao tác đọc và thao tác thay đổi nhạy cảm. |
-| **Resource** | `tenantId`, `department`, `projectId`, `ownerId`, `classification`. | Quyền chỉ áp lên đúng đối tượng. |
-| **Environment** | Giờ, mức MFA, posture thiết bị, phiên, mức rủi ro, môi trường production. | Quyền không phải lúc nào cũng khả dụng. |
+| **Subject** | `identityId`, `employmentStatus`, `department`, `activeAssignments`, `effectiveRoles`. | Only active, justified people/relationships gain access. |
+| **Action** | `invoice:approve`, `report:read`, `cluster:restart`, `secret:rotate`. | Avoids bundling read operations with sensitive changes. |
+| **Resource** | `tenantId`, `department`, `projectId`, `ownerId`, `classification`. | Permissions apply strictly to the right objects. |
+| **Environment** | Time, MFA level, device posture, session, risk score, production environment. | Permissions are not available unconditionally. |
 
-Một chính sách khái niệm:
+A conceptual policy:
 
 ~~~text
 PERMIT IF
@@ -89,44 +89,44 @@ PERMIT IF
 OTHERWISE DENY / UNRESOLVED according to policy model
 ~~~
 
-Đây là **pseudocode**, không phải DSL chuẩn của SCIM, XACML, Cedar hay Rego. `clearanceRank` phải được xây từ **taxonomy phân loại hợp lệ**, không so sánh chuỗi `SECRET` với `CONFIDENTIAL` theo thứ tự chữ cái. Mức MFA/assurance phải có nguồn đáng tin và ngữ nghĩa được thống nhất.
+This is **pseudocode**, not a standard DSL of SCIM, XACML, Cedar, or Rego. `clearanceRank` must derive from a **valid classification taxonomy**, not alphabetical string comparisons between `SECRET` and `CONFIDENTIAL`. MFA/assurance levels must come from trusted sources with agreed semantics.
 
-### 2.1. “Ngữ cảnh” không nhất thiết là vị trí địa lý
+### 2.1. "Context" is not necessarily geographic location
 
-Ngữ cảnh có thể là **quan hệ nghiệp vụ** (“người duyệt không phải người tạo”), **thuộc tính tài nguyên** (“báo cáo thuộc dự án đang tham gia”), **trạng thái JML** (“assignment còn hiệu lực”) hoặc **thời điểm yêu cầu**. Vị trí chỉ là một tín hiệu tùy chọn và có thể không đủ tin cậy.
+Context can be a **business relationship** ("approver is not creator"), **resource attribute** ("report belongs to an active project"), **JML status** ("assignment is active"), or **request time**. Location is merely an optional signal and may be insufficiently reliable.
 
-**Đừng coi IP hoặc địa chỉ địa lý là một bằng chứng danh tính mạnh.** VPN, proxy, remote work, NAT và thay đổi mạng khiến vị trí không ổn định; một attacker trong “mạng nội bộ” vẫn có thể tấn công. Khi dùng network/geo context, cần hiểu giới hạn, dữ liệu cá nhân, nguồn tín hiệu và mức rủi ro.
+**Never treat IP address or geolocation as strong identity proof.** VPNs, proxies, remote work, NAT, and network shifts make location unstable; an attacker inside the "corporate network" can still strike. When using network/geo context, understand its limits, privacy impact, signal provenance, and risk level.
 
-### 2.2. Context trong policy và context trong request có thể khác nhau
+### 2.2. Policy context vs. request-time context can differ
 
-- **Định nghĩa chính sách:** ai được phép làm gì, trên loại tài nguyên nào, trong những điều kiện nào.
-- **Dữ liệu ở thời điểm yêu cầu:** account hiện có active không, action có thật sự là `approve` không, tài nguyên có thuộc tenant đã duyệt không, MFA có đủ gần thời điểm hiện tại không.
+- **Policy definition:** who may do what, on what resource types, under what conditions.
+- **Request-time data:** is the account currently active, is the action truly `approve`, does the resource belong to an approved tenant, and is MFA sufficiently fresh?
 
-Không cho client tự khai một thuộc tính rồi coi như nguồn có thẩm quyền. Ví dụ, `request.department=Finance` không được dùng thay `resource.department` từ database tin cậy hay `subject.department` từ nguồn HR đã xác minh.
+Never let a client self-assert an attribute as authoritative. For example, `request.department=Finance` must never replace `resource.department` from a trusted database or `subject.department` from verified HR records.
 
-## 3. Những mô hình quyền theo ngữ cảnh thường dùng
+## 3. Common context-aware access patterns
 
-| Mẫu kiểm soát | Ý tưởng | Ví dụ trong IAM | Hạn chế cần hiểu |
+| Control pattern | Idea | Example in IAM | Limitation to understand |
 | --- | --- | --- | --- |
-| **Resource-scoped role** | Role chỉ hiệu lực trên đúng phạm vi tài nguyên. | `ProjectMaintainer` cho `project-alpha`. | Role name giống nhau nhưng scope khác nhau. |
-| **Time-bound grant** | Quyền có `validFrom` và `expiresAt`. | Truy cập dữ liệu dự án trong 14 ngày. | Hết hạn bản ghi không tự hủy session/token ở mọi target. |
-| **Just-in-Time (JIT) elevation** | Quyền cao chỉ activate/cấp sau lý do/phê duyệt. | Admin production trong ticket bảo trì. | Cần deactivation, revoke và verification. |
-| **Just-Enough Administration (JEA)** | Thao tác quản trị được giới hạn theo command/action. | Chỉ restart một service, không quản lý IAM toàn hệ thống. | Phải enforce kỹ thuật, không chỉ dặn người dùng. |
-| **Risk-adaptive access** | Điều chỉnh yêu cầu theo mức rủi ro đáng tin. | Step-up MFA trước tải tập dữ liệu nhạy cảm. | Risk score có thể thiếu/đổi, phải xử lý an toàn. |
-| **Device-conditioned access** | Yêu cầu thiết bị đáp ứng posture policy. | Thiết bị đã quản lý khi vào môi trường production. | “Compliant” phải đến từ nguồn đã kiểm chứng. |
-| **Relationship-based condition** | Xem mối quan hệ giữa chủ thể và resource. | Người phụ trách ticket được sửa ticket của nhóm mình. | Quan hệ cần owner, thời hạn, SoD và cập nhật kịp. |
-| **Transaction-level SoD** | Kiểm tra ngữ cảnh từng giao dịch. | Không tự duyệt khoản thanh toán mình tạo. | Tách role đơn thuần có thể chưa đủ. |
-| **Emergency access** | Ngoại lệ khẩn cấp có giới hạn, giám sát và audit. | Break-glass khi IdP/PAM gặp sự cố. | Không phải đường bypass mặc định. |
+| **Resource-scoped role** | Role valid only over exact resource scope. | `ProjectMaintainer` for `project-alpha`. | Same role name has different scopes. |
+| **Time-bound grant** | Permission carries `validFrom` and `expiresAt`. | Access project data for 14 days. | Record expiry does not auto-kill sessions/tokens everywhere. |
+| **Just-in-Time (JIT) elevation** | High privilege activates only with reason/approval. | Production admin during maintenance ticket. | Requires deactivation, revocation, and verification. |
+| **Just-Enough Administration (JEA)** | Admin operations bounded by command/action. | Restart one service only, not org-wide IAM. | Must be technically enforced, not merely advised. |
+| **Risk-adaptive access** | Adjusts requirements based on trusted risk level. | Step-up MFA before downloading sensitive datasets. | Risk scores can be missing/changing; handle safely. |
+| **Device-conditioned access** | Requires device to meet posture policy. | Managed device required for production. | "Compliant" must come from a verified source. |
+| **Relationship-based condition** | Checks link between subject and resource. | Ticket assignee can edit tickets in their team. | Relationships need owners, expiry, SoD, and timely updates. |
+| **Transaction-level SoD** | Checks per-transaction context. | Cannot self-approve a payment you created. | Separating roles alone may be insufficient. |
+| **Emergency access** | Bounded, monitored, audited emergency exception. | Break-glass during IdP/PAM outage. | Must not become a default bypass path. |
 
-Các mẫu này có thể kết hợp. Chẳng hạn một nhân viên **có role** `ProductionOperator`, **activate JIT** trong 60 phút, **chỉ thao tác** trên một cluster được phê duyệt, từ phiên đáp ứng **phishing-resistant MFA**, với ticket change còn hiệu lực.
+These patterns compose. For example, an employee **holds role** `ProductionOperator`, **activates JIT** for 60 minutes, **acts only** on an approved cluster, from a session satisfying **phishing-resistant MFA**, with an open change ticket.
 
-## 4. RBAC làm nền, ABAC giới hạn quyền hiệu lực
+## 4. RBAC as foundation, ABAC constraining effective access
 
-**RBAC (Role-Based Access Control)** gom permission theo role; **ABAC (Attribute-Based Access Control)** đánh giá thêm thuộc tính subject/resource/action/environment. Least privilege theo ngữ cảnh thường kết hợp hai cách thay vì chỉ chọn một.
+**RBAC (Role-Based Access Control)** groups permissions into roles; **ABAC (Attribute-Based Access Control)** additionally checks subject/resource/action/environment attributes. Context-aware least privilege usually combines both rather than choosing only one.
 
-### 4.1. Một role, nhiều phạm vi hiệu lực
+### 4.1. One role, many effective scopes
 
-Giả sử `FinanceReportEditor` cho phép `report:read` và `report:update`. Không cần tạo một role riêng cho **mọi báo cáo** nếu policy có thể giới hạn phạm vi:
+Suppose `FinanceReportEditor` permits `report:read` and `report:update`. You do not need a separate role for **every report** if policy narrows the scope:
 
 ~~~text
 user has FinanceReportEditor
@@ -137,93 +137,93 @@ AND action in {"report:read", "report:update"}
 AND resource.state != "ARCHIVED"
 ~~~
 
-Phải xác định rõ `authorizedDepartments` có nguồn nào, được tính từ assignment hợp lệ nào và có thể bị thay đổi khi **Mover** hay không.
+Explicitly define where `authorizedDepartments` originates, which valid assignments compute it, and whether it changes during **Mover**.
 
-### 4.2. Role hierarchy có thể mở rộng quyền ngoài dự kiến
+### 4.2. Role hierarchy can expand permissions unexpectedly
 
-Nếu `Admin >= Editor >= Viewer`, một user được gán `Admin` thường kế thừa các permission của role junior. Không nên suy ra “có role admin” là được phép **mọi tenant, mọi resource**. Ngay cả permission kế thừa cũng cần **scope ABAC** và kiểm tra đối tượng.
+If `Admin >= Editor >= Viewer`, a user assigned `Admin` usually inherits permissions of junior roles. Never deduce that "holding an admin role" permits **every tenant and every resource**. Even inherited permissions need **ABAC scoping** and object-level checks.
 
-Một thay đổi cạnh hierarchy có thể mở rộng quyền cho hàng trăm account dù không ai được gán thêm role trực tiếp. Bởi vậy cần:
-- Impact analysis trên **effective permissions** và mọi đường kế thừa.
-- Kiểm tra SoD, least privilege và chủ thể hưởng lợi.
-- Xác minh mapping giữa IAM role, IdP group, SCIM Group và role ứng dụng.
-- Thu hồi/grant theo quy trình thay đổi có phê duyệt và audit.
+Changing a single hierarchy edge can widen access for hundreds of accounts without assigning anyone a new direct role. Thus you need:
+- Impact analysis across **effective permissions** and all inheritance paths.
+- Checks on SoD, least privilege, and affected principals.
+- Verification of mappings across IAM roles, IdP groups, SCIM Groups, and app roles.
+- Rollouts/revocations via approved, audited change processes.
 
-### 4.3. Provisioning-time condition và request-time condition
+### 4.3. Provisioning-time vs. request-time conditions
 
-| Thời điểm | Câu hỏi | Điểm mạnh | Nguy cơ |
+| Timing | Question | Strength | Risk |
 | --- | --- | --- | --- |
-| **Provisioning-time** | User có đủ điều kiện để được cấp role/group/entitlement không? | Giảm số quyền thường trực, dễ audit access inventory. | Khi HR chuyển vai trò, connector chậm có thể giữ quyền cũ. |
-| **Activation-time** | Có cho phép kích hoạt quyền cao tại thời điểm này không? | Giảm thời gian đặc quyền khả dụng. | Ticket hết hạn nhưng phiên/tokens chưa thu hồi. |
-| **Request-time** | Hành động cụ thể trên resource này có đáp ứng context hiện tại không? | Phạm vi chi tiết, có thể chặn quyền theo resource. | Nếu PIP/PEP cache cũ hoặc không enforce, quyền vẫn còn. |
+| **Provisioning-time** | Does the user qualify to receive the role/group/entitlement? | Reduces standing rights; easier inventory audits. | During HR transfers, slow connectors may keep old rights. |
+| **Activation-time** | May the high privilege be activated right now? | Shrinks privileged availability window. | Ticket expires yet sessions/tokens stay unrevoked. |
+| **Request-time** | Does this specific action on this resource satisfy current context? | Fine-grained scope; can block per resource. | If PIP/PEP caches stale data or fails to enforce, access persists. |
 
-**Thiết kế mạnh dùng nhiều lớp**: chỉ cấp entitlement có căn cứ, chỉ activate khi cần và **kiểm tra điều kiện tại hành động/tài nguyên thực tế**.
+**Strong designs layer controls**: provision only justified entitlements, activate only when needed, and **verify conditions at the actual action/resource**.
 
-## 5. Kiến trúc PAP, PDP, PIP, PEP và vai trò IAM/IGA
+## 5. PAP, PDP, PIP, PEP architecture and IAM/IGA roles
 
-Quyền theo ngữ cảnh chỉ hiệu quả nếu một bộ phận có trách nhiệm **ra quyết định** và một bộ phận có trách nhiệm **thực thi quyết định**.
+Context-aware access works only if one component **makes decisions** and another **enforces decisions**.
 
-| Thành phần | Tên | Vai trò |
+| Component | Name | Role |
 | --- | --- | --- |
-| **PAP** | Policy Administration Point | Soạn, xem xét, phê duyệt, version chính sách. |
-| **PIP** | Policy Information Point | Lấy thuộc tính có nguồn, thời hạn và ngữ nghĩa rõ. |
-| **PDP** | Policy Decision Point | Tính kết quả dựa trên role/permission và các condition. |
-| **PEP** | Policy Enforcement Point | Cho hoặc chặn thao tác ở API, dịch vụ hoặc resource layer. |
-| **IAM/IGA** | Identity and access governance | Identity lifecycle, desired access, phê duyệt, provisioning, access review. |
-| **IdP** | Identity Provider | Xác thực, MFA, session và phát bằng chứng/claim cho ứng dụng SSO. |
-| **Target app** | Service provider/resource server | Account, resource state, entitlement và enforcement thực tế. |
+| **PAP** | Policy Administration Point | Authors, reviews, approves, and versions policies. |
+| **PIP** | Policy Information Point | Fetches attributes with clear source, freshness, and semantics. |
+| **PDP** | Policy Decision Point | Evaluates outcome from roles/permissions and conditions. |
+| **PEP** | Policy Enforcement Point | Allows or blocks operations at API, service, or resource layer. |
+| **IAM/IGA** | Identity and access governance | Identity lifecycle, desired access, approvals, provisioning, access reviews. |
+| **IdP** | Identity Provider | Authentication, MFA, sessions, and issuing assertions/claims for SSO apps. |
+| **Target app** | Service provider/resource server | Accounts, resource state, entitlements, and actual enforcement. |
 
 ~~~mermaid
 sequenceDiagram
     autonumber
-    actor U as Người dùng / client
-    participant E as PEP: API ứng dụng
+    actor U as User / client
+    participant E as PEP: App API
     participant D as PDP: Policy engine
     participant I as PIP: HR/IAM/resource/IdP signals
     participant R as Resource store
-    U->>E: Thao tác trên tài nguyên X
-    E->>E: Xác minh token/session và account binding
-    E->>R: Lấy metadata tin cậy của X
+    U->>E: Operation on resource X
+    E->>E: Verify token/session and account binding
+    E->>R: Fetch trusted metadata of X
     R-->>E: owner, tenant, classification, state
     E->>D: Subject + action + X + environment
-    D->>I: Lấy attributes, lifecycle state, policy version
-    I-->>D: Nguồn và freshness của dữ liệu
-    D->>D: Đánh giá role, scope, SoD và context
+    D->>I: Fetch attributes, lifecycle state, policy version
+    I-->>D: Data provenance and freshness
+    D->>D: Evaluate role, scope, SoD, and context
     D-->>E: PERMIT / DENY / other policy result
-    alt Permitted và điều kiện enforcement đạt
-        E->>R: Thực thi thao tác được phép đúng phạm vi
-        E-->>U: Kết quả
-    else Not permitted / không thể quyết định an toàn
-        E-->>U: Từ chối hoặc yêu cầu bước tiếp theo phù hợp
+    alt Permitted and obligations enforced
+        E->>R: Execute allowed operation within scope
+        E-->>U: Result
+    else Not permitted / cannot decide safely
+        E-->>U: Deny or require appropriate next step
     end
 ~~~
 
-**PDP trả Permit không chứng minh PEP đã enforce đúng**. Một API có thể trả dữ liệu của tenant khác do truy vấn database sai, dù policy đã kiểm tra role của người dùng. Cần kiểm thử **object-level authorization**, query scope, bulk/export, cache và các endpoint phụ.
+**PDP returning Permit does not prove PEP enforced properly.** An API can leak another tenant's data via a flawed DB query even after policy checked the user's role. Test **object-level authorization**, query scopes, bulk/exports, caches, and secondary endpoints.
 
-### 5.1. Không phải mọi hệ thống có một PDP tập trung
+### 5.1. Not every system has one centralized PDP
 
-Có hệ thống dùng thư viện policy trong từng ứng dụng; có hệ thống áp authorization tại gateway, service mesh hoặc database. Điều cần biết là **policy nào có thẩm quyền**, **PEP nào phải tuân theo**, **nguồn ngữ cảnh nào hợp lệ** và **cách chứng minh quyết định đang thực sự áp dụng**.
+Some systems embed policy libraries inside each app; others enforce authorization at a gateway, service mesh, or database. What matters is knowing **which policy is authoritative**, **which PEP must obey it**, **which context sources are valid**, and **how to prove decisions are actually applied**.
 
-### 5.2. Kết quả thiếu thông tin không được tự động trở thành Permit
+### 5.2. Missing information must never auto-become Permit
 
-Một số mô hình như XACML phân biệt `Permit`, `Deny`, `NotApplicable` và `Indeterminate`. Engine khác có thể chỉ trả boolean/lỗi. Dù hình thức nào, phải định nghĩa **combining algorithm và default behavior** cho mọi kết quả.
+Models like XACML distinguish `Permit`, `Deny`, `NotApplicable`, and `Indeterminate`. Other engines may return booleans or errors. Either way, define **combining algorithms and default behavior** for every outcome.
 
-Không viết logic “chỉ chặn khi trả Deny; timeout thì cho qua”. Với quyền nhạy cảm, nếu thiếu nguồn thuộc tính bắt buộc hoặc policy engine không hoạt động, cần **xử lý fail-safe** theo rủi ro, không tự mở quyền.
+Never write logic like "block only on Deny; allow through on timeout." For sensitive privileges, if mandatory attribute sources are missing or the policy engine is down, **fail safe** based on risk—never auto-open access.
 
-## 6. Giới hạn theo tài nguyên: một permission không có nghĩa mọi đối tượng
+## 6. Resource-level constraints: one permission does not mean all objects
 
 ### 6.1. Object-level authorization
 
-Một API:
+An API:
 
 ~~~http
 GET /api/reports/123 HTTP/1.1
 Authorization: Bearer <access-token>
 ~~~
 
-phải kiểm tra báo cáo **123 thật** thuộc tenant, department hoặc project nào. Nếu người dùng sửa URL sang `/reports/124`, ứng dụng phải đánh giá lại điều kiện cho **124**, không dùng kết quả đã tính cho 123.
+must check which tenant, department, or project **report 123 actually** belongs to. If the user changes the URL to `/reports/124`, the app must re-evaluate conditions for **124** rather than reusing 123's decision.
 
-Một chính sách minh họa:
+An illustrative policy:
 
 ~~~text
 allowed =
@@ -234,44 +234,44 @@ allowed =
   AND subject.clearanceRank >= report.classificationRank
 ~~~
 
-Giới hạn theo **resource ID và thuộc tính server-side** giúp phòng lỗi **Broken Object-Level Authorization (BOLA/IDOR)**. Không tin `report.department` do client gửi để quyết định.
+Constraining by **resource ID and server-side attributes** prevents **Broken Object-Level Authorization (BOLA/IDOR)**. Never trust a client-supplied `report.department` for decisions.
 
-### 6.2. Scope khi liệt kê và export
+### 6.2. Scope in listings and exports
 
-Giả sử người dùng xem danh sách `GET /api/reports`. Nếu policy chỉ kiểm tra có `ReportReader` rồi trả mọi record, quyền không còn tối thiểu. Cần áp scope vào **query/database hoặc lọc server-side có kiểm chứng** trước khi trả kết quả, bao gồm:
-- Listing và tìm kiếm.
-- Export toàn bộ hoặc download.
-- Thống kê, count và aggregate có nguy cơ lộ thông tin.
-- Batch API và background job chạy thay người dùng.
-- Cache chung nhiều tenant/người dùng.
+Suppose a user calls `GET /api/reports`. If policy only checks `ReportReader` and returns all records, access is no longer least privilege. Apply scope at the **query/database level or verified server-side filtering** before returning results, including:
+- Listings and search.
+- Full exports or downloads.
+- Statistics, counts, and aggregates that could leak information.
+- Batch APIs and background jobs acting on a user's behalf.
+- Caches shared across multiple tenants/users.
 
-**Một endpoint được bảo vệ tốt không đủ nếu endpoint export khác bỏ kiểm tra.**
+**One well-protected endpoint is not enough if a separate export endpoint skips checks.**
 
-### 6.3. Scope dưới dạng token hoặc capability
+### 6.3. Scope as tokens or capabilities
 
-Một số hệ thống dùng token chứa scope như `reports.read` hoặc role claim. Scope cho biết loại quyền/đối tượng mà token có thể mang theo **theo thiết kế của issuer/resource server**, nhưng không tự biến token thành quyền xem mọi báo cáo. Resource server vẫn cần kiểm tra **audience, issuer, resource tenant, ownership và policy hiện tại** theo mô hình triển khai.
+Some systems issue tokens carrying scopes like `reports.read` or role claims. Scope indicates what permissions/objects the token may carry **per issuer/resource server design**, yet does not turn the token into permission to read every report. The resource server still checks **audience, issuer, resource tenant, ownership, and current policy** per deployment model.
 
-Không dùng OIDC **ID token** thay **OAuth access token** để gọi API; mỗi loại token có mục đích và audience khác nhau.
+Never use an OIDC **ID token** instead of an **OAuth access token** to call APIs; each token type has a distinct purpose and audience.
 
-## 7. Giới hạn theo thời gian và nhiệm vụ
+## 7. Time and task bounds
 
-### 7.1. Temporary entitlement khác JIT elevation
+### 7.1. Temporary entitlement vs. JIT elevation
 
-**Temporary entitlement** là role/quyền có hạn sử dụng, có thể được provision sẵn và chỉ còn hiệu lực trong khung thời gian xác định. **JIT elevation** yêu cầu một hành động kích hoạt/cấp quyền khi có nhu cầu, thường gắn ticket, approval và thời lượng ngắn.
+A **temporary entitlement** is a role/permission with an expiration date, potentially pre-provisioned and active only within a defined timeframe. **JIT elevation** requires an explicit activation/grant action when needed, typically tied to a ticket, approval, and short duration.
 
-| Thuộc tính | Temporary grant | JIT elevation |
+| Attribute | Temporary grant | JIT elevation |
 | --- | --- | --- |
-| Cấp lúc nào | Trước thời gian làm việc hoặc lúc phê duyệt. | Khi cần thực hiện nhiệm vụ cụ thể. |
-| Thời lượng | Theo hợp đồng/dự án/ngoại lệ. | Thường ngắn và chỉ đủ cho thao tác. |
-| Trạng thái mặc định | Có thể đã provision nhưng đang chờ hiệu lực. | Quyền cao **không active** nếu chưa kích hoạt. |
-| Bằng chứng | Effective dates, approval, owner, readback. | Thêm request/ticket, actor, approval, activation và deactivation. |
-| Rủi ro còn lại | Session/role cache sau expiration. | Quyền đã activate không bị gỡ đúng hạn hoặc scope quá rộng. |
+| When granted | Before work window or at approval. | When a specific task needs execution. |
+| Duration | Tied to contract/project/exception. | Typically short and just enough for the operation. |
+| Default state | May be provisioned while awaiting start time. | High privilege **inactive** until triggered. |
+| Evidence | Effective dates, approval, owner, readback. | Plus request/ticket, actor, approval, activation, deactivation. |
+| Residual risk | Session/role caches past expiration. | Activated privilege not removed on time or overly broad scope. |
 
-Với cả hai, cần phân biệt **đến thời hạn** và **quyền đã thực sự bị chặn tại target**.
+For both, distinguish **reaching expiration** from **access actually blocked at target**.
 
-### 7.2. Khoảng thời gian nửa mở
+### 7.2. Half-open time intervals
 
-Một mô hình thời gian thông dụng:
+A standard temporal model:
 
 ~~~text
 eligibleAt(now) =
@@ -279,42 +279,42 @@ eligibleAt(now) =
     AND (validUntil is absent OR now < validUntil)
 ~~~
 
-Cách viết này khiến quyền **hết hiệu lực ngay tại `validUntil`**. Phải chuẩn hóa instant, múi giờ và định nghĩa “cuối ngày” rõ ràng. Không dùng so sánh chuỗi thời gian tùy ý khi các hệ thống có time zone khác nhau.
+This makes access **expire right at `validUntil`**. Normalize instants, timezones, and "end-of-day" semantics. Never compare arbitrary time strings when systems span different timezones.
 
-### 7.3. JIT cho một lần xử lý sự cố production
+### 7.3. JIT for a production incident
 
-Ví dụ:
-- Engineer có quyền `ProductionViewer` thường trực.
-- Incident cần `service:restart` trên `cluster-vn-2`.
-- Người trực tạo ticket có incident ID, reason và thời hạn.
-- Owner/phê duyệt tự động theo policy hoặc reviewer có thẩm quyền.
-- PAM/JIT kích hoạt `RestartOperator` đúng cluster trong 45 phút.
-- Engineer phải dùng MFA/step-up thích hợp.
-- Sau thao tác, quyền bị deactive/revoke và ghi session/command audit.
-- Readback xác minh không còn permission `service:restart` qua role cũ hay token.
+Example:
+- Engineer holds standing `ProductionViewer`.
+- Incident requires `service:restart` on `cluster-vn-2`.
+- On-call files a ticket with incident ID, reason, and duration.
+- Owner/policy auto-approves or authorized reviewer approves.
+- PAM/JIT activates `RestartOperator` on that exact cluster for 45 minutes.
+- Engineer completes appropriate MFA/step-up.
+- Afterward, access is deactivated/revoked with session/command audit.
+- Readback verifies no `service:restart` remains via old roles or tokens.
 
 ~~~mermaid
 flowchart TD
-    A["Nhu cầu thao tác đặc quyền"] --> B["Ticket + scope + thời hạn"]
-    B --> C{"Identity active, role đủ, SoD/approval đạt?"}
-    C -->|Không| X["DENY + xử lý yêu cầu"]
-    C -->|Có| D["Step-up AuthN nếu policy yêu cầu"]
-    D --> E["JIT activate quyền tối thiểu"]
-    E --> F["PEP chỉ cho action/resource được duyệt"]
-    F --> G["Hết hạn / kết thúc ticket / rút yêu cầu"]
-    G --> H["Deactivation + revoke session/token khi cần"]
-    H --> I["Readback effective access và audit"]
+    A["Privileged task need"] --> B["Ticket + scope + duration"]
+    B --> C{"Identity active, role sufficient, SoD/approval met?"}
+    C -->|No| X["DENY + handle request"]
+    C -->|Yes| D["Step-up AuthN if required by policy"]
+    D --> E["JIT activates least privilege"]
+    E --> F["PEP permits only approved action/resource"]
+    F --> G["Expired / ticket closed / withdrawn"]
+    G --> H["Deactivation + revoke session/token if needed"]
+    H --> I["Readback effective access and audit"]
 ~~~
 
-**Chỉ cấp role `ClusterAdmin` toàn cục để restart một service** là ví dụ điển hình của overprivilege. Một quyền hẹp theo cluster/service và thao tác giảm thiểu hậu quả khi credential bị lộ hoặc người dùng thao tác nhầm.
+**Granting global `ClusterAdmin` just to restart one service** is a textbook overprivilege case. Scoping to cluster, service, and operation minimizes damage if credentials leak or an operator errs.
 
-## 8. Thiết bị, mạng, rủi ro và mức xác thực
+## 8. Device, network, risk, and authentication assurance
 
-### 8.1. MFA và step-up là điều kiện bổ sung, không phải quyền
+### 8.1. MFA and step-up are extra conditions, not permissions
 
-Một người có role hợp lệ nhưng đăng nhập bằng phương thức chưa đủ mạnh có thể bị yêu cầu **step-up** trước khi thực hiện thao tác như phê duyệt thanh toán hoặc thay đổi quyền admin.
+Someone holding a valid role who logged in with a weaker method may face **step-up** before approving a payment or changing admin rights.
 
-Ví dụ:
+Example:
 
 ~~~text
 mayApproveHighValuePayment =
@@ -325,68 +325,68 @@ mayApproveHighValuePayment =
     AND authentication.freshWithin(requiredWindow)
 ~~~
 
-**MFA thành công không tự cấp role `PaymentApprover`**. Ngược lại, việc có role không tự chứng minh phiên hiện tại đã đáp ứng yêu cầu AuthN. Với OIDC, claim `amr/acr` có thể là dữ liệu tham khảo nếu IdP/RP thống nhất ngữ nghĩa và RP kiểm chứng token; không tin một chuỗi client tự gửi `mfa=true`.
+**Successful MFA does not grant `PaymentApprover`.** Conversely, holding the role does not prove the current session meets AuthN rules. In OIDC, `amr/acr` claims can serve as reference signals if IdP/RP agree on semantics and RP validates the token; never trust a client-supplied `mfa=true`.
 
-### 8.2. Device posture và managed device
+### 8.2. Device posture and managed devices
 
-Điều kiện kiểu `device.compliant == true` chỉ hữu ích khi:
-- Có danh tính thiết bị gắn đúng phiên hoặc workload.
-- Kết quả posture được cung cấp bởi hệ thống quản trị thiết bị đáng tin.
-- Posture có giới hạn thời gian/freshness rõ ràng.
-- Ứng dụng/IdP không chấp nhận cờ “compliant” do client tự khai.
-- Có hướng xử lý thiết bị lỗi hoặc đang chờ cập nhật.
+Conditions like `device.compliant == true` are useful only when:
+- A device identity is bound to the exact session or workload.
+- Posture results come from a trusted device management system.
+- Posture carries clear freshness bounds.
+- Apps/IdP reject self-declared client "compliant" flags.
+- Exception handling exists for broken or pending-update devices.
 
-Không mặc định mọi thiết bị cá nhân phải bị loại bỏ: chính sách tùy dữ liệu và nhu cầu. Nhưng tài nguyên nhạy cảm không nên hạ yêu cầu chỉ để vượt lỗi posture.
+Not every personal device must be banned automatically: policy depends on data and need. Yet sensitive resources should not lower posture requirements merely to bypass errors.
 
-### 8.3. Rủi ro động và khả năng sai lệch
+### 8.3. Dynamic risk and false positives
 
-Risk scoring có thể xét bất thường phiên, thiết bị, mạng, hành vi và sự kiện bảo mật. Tuy nhiên:
-- **Risk score không phải sự thật tuyệt đối**.
-- Tín hiệu có thể sai, thiếu hoặc không ổn định.
-- Người dùng hợp lệ có thể đăng nhập từ mạng/vị trí khác dự kiến.
-- Kẻ tấn công có thể ở môi trường trông hợp lệ.
+Risk scoring evaluates session, device, network, behavioral, and security anomalies. However:
+- **A risk score is not absolute truth.**
+- Signals can be wrong, missing, or unstable.
+- Legitimate users can log in from unexpected networks/locations.
+- Attackers can operate from legitimate-looking environments.
 
-Cần định nghĩa **hành động tương ứng** với rủi ro: deny, yêu cầu step-up, hạn chế scope, đánh giá thủ công hoặc giám sát, tùy độ nhạy. Không để rủi ro “unknown” tự động trở thành “low” rồi mở quyền.
+Define **proportional responses** to risk: deny, require step-up, narrow scope, manual review, or monitor, depending on sensitivity. Never let "unknown" risk silently default to "low" and open access.
 
-## 9. Phân biệt quyền theo ngữ cảnh với quản lý access theo vòng đời
+## 9. Distinguishing context-aware denial from lifecycle deprovisioning
 
-Một quyền có thể **tạm thời không sử dụng được** do thiếu condition, nhưng role/group/credential vẫn còn trên ứng dụng. Đó chưa phải thu hồi.
+A permission may be **temporarily unusable** due to a missing condition while the role/group/credential still sits on the application. That is not revocation.
 
-| Trạng thái | Ví dụ | Hàm ý kiểm soát |
+| State | Example | Control implication |
 | --- | --- | --- |
-| **Được cấp và được phép dùng** | User có role, trong scope, MFA đủ. | Hợp lệ nếu đúng nhiệm vụ và JML. |
-| **Được cấp nhưng condition đang từ chối** | User có role Finance nhưng yêu cầu báo cáo tenant khác. | Điều kiện đang bảo vệ, nhưng role có cần tiếp tục giữ không? |
-| **Quyền đã hết căn cứ nhưng vẫn được provision** | Mover rời Operations, group Operations chưa được gỡ. | **Residual entitlement**, phải deprovision dù PEP hiện từ chối một số request. |
-| **Không còn entitlement nhưng session cũ vẫn dùng được** | Group đã gỡ, access token cũ còn quyền. | **Residual effective access**, cần kiểm soát session/token. |
-| **Đã thu hồi và kiểm chứng** | Role, credential và đường truy cập bắt buộc đã chặn. | Kết quả cần có trong workflow JML. |
+| **Granted and permitted** | User holds role, within scope, MFA met. | Valid if aligned with task and JML. |
+| **Granted but currently denied by condition** | User holds Finance role, requests another tenant's report. | Condition protects now, yet should the role stay? |
+| **Unjustified but still provisioned** | Mover left Operations, Operations group still assigned. | **Residual entitlement**; must deprovision even if PEP blocks some calls. |
+| **Entitlement gone but old session usable** | Group removed, old access token keeps privilege. | **Residual effective access**; needs session/token control. |
+| **Revoked and verified** | Role, credentials, and required access paths blocked. | Desired outcome in JML workflows. |
 
-### 9.1. Bốn nguồn quyền độc lập có thể tồn tại song song
+### 9.1. Four independent permission sources can coexist
 
-- **Role/group từ IAM/IdP**.
-- **Direct grant tại ứng dụng** mà provisioning connector không biết.
-- **Permission qua role hierarchy/nested group**.
-- **Token, local login, session, API key** độc lập hoặc có thời gian tồn tại riêng.
+- **Roles/groups from IAM/IdP**.
+- **Direct grants at the application** unknown to provisioning connectors.
+- **Permissions via role hierarchy/nested groups**.
+- **Independent tokens, local logins, sessions, API keys** with separate lifetimes.
 
-Một condition chỉ kiểm tra nhóm IdP có thể bỏ qua local role trong ứng dụng. Ngược lại, xóa group IdP không đủ nếu ứng dụng không re-evaluate authorization. Thiết kế least privilege phải **inventory mọi nguồn quyền và đường thực thi**.
+A condition checking only IdP groups misses local app roles. Conversely, deleting an IdP group fails if the app does not re-evaluate authorization. Least privilege design must **inventory every permission source and enforcement path**.
 
-## 10. Joiner: cấp quyền theo nhiệm vụ và mốc bắt đầu
+## 10. Joiner: granting by task and start milestone
 
-Trong **Joiner**, HRIS hoặc nguồn contractor có thẩm quyền tạo/báo hồ sơ nhân sự; IAM xác minh identity, xác định mốc hiệu lực và cấp những quyền chuẩn bị đủ dùng. Không nên dùng role tổng quát “AllStaffAdmin” chỉ để người mới làm onboarding.
+In **Joiner**, HRIS or an authoritative contractor source creates/reports the workforce record; IAM verifies identity, sets effective dates, and provisions just-enough baseline permissions. Never use a broad "AllStaffAdmin" role just to let new hires complete onboarding.
 
-### 10.1. Quy trình tham khảo
+### 10.1. Reference workflow
 
-1. Xác nhận identity và quan hệ làm việc/sponsor đúng người, đúng tenant.
-2. Xác định vị trí và **assignment có hiệu lực**, không chỉ dựa vào job title.
-3. Tính **baseline entitlement** tối thiểu theo chức năng.
-4. Đặt **effectiveFrom/effectiveUntil** cho quyền tạm và ngoại lệ.
-5. Provision account/role/group tại IdP/target qua SCIM/API/manual theo năng lực.
-6. Đăng ký và xác minh phương thức AuthN/MFA cần thiết.
-7. Kiểm tra resource scope và conditional authorization tại PEP.
-8. Readback target account, permission và log, giữ ticket/owner.
+1. Confirm identity and engagement/sponsor for the exact person and tenant.
+2. Determine position and **active assignments**, not merely job title.
+3. Compute minimal functional **baseline entitlements**.
+4. Set **`effectiveFrom`/`effectiveUntil`** on temporary rights and exceptions.
+5. Provision accounts/roles/groups at IdP/targets via SCIM/API/manual steps as supported.
+6. Enroll and verify required AuthN/MFA methods.
+7. Verify resource scope and conditional authorization at PEP.
+8. Read back target accounts, permissions, and logs, retaining ticket/owner.
 
-### 10.2. Truy cập trước ngày bắt đầu
+### 10.2. Access before start date
 
-Một nhân viên có thể cần điền giấy tờ nhân sự trước ngày chính thức. Thay vì kích hoạt quyền production, định nghĩa **pre-start access** chỉ cho tài nguyên onboarding:
+A hire may need to submit HR paperwork before their official start date. Instead of enabling production privileges, define **pre-start access** strictly for onboarding resources:
 
 ~~~text
 if identity.inVerifiedPreStartState
@@ -396,29 +396,29 @@ if identity.inVerifiedPreStartState
 then MAY_ALLOW_ONBOARDING_ONLY
 ~~~
 
-**Không dùng pre-start làm lý do kích hoạt quyền nhạy cảm trước mốc có hiệu lực.** Khi nhân viên bắt đầu, IAM chuyển sang baseline có phê duyệt; các ngoại lệ onboarding phải được gỡ nếu không còn cần.
+**Never use pre-start as an excuse to enable sensitive permissions ahead of the effective date.** Once the employee starts, IAM transitions to the approved baseline; onboarding exceptions must be removed if no longer needed.
 
-### 10.3. “Có account” khác “được vào mọi ứng dụng”
+### 10.3. "Having an account" vs. "entering every app"
 
-SCIM provisioning có thể tạo `User` và `Group`; SSO có thể xác thực thành công. Nhưng target vẫn phải kiểm tra **role/permission, resource scope và context**. Một Joiner có account IdP chưa hoàn tất MFA có thể bị chặn login/step-up đúng chính sách; một người có SSO nhưng ứng dụng chưa provision account thì lỗi ở lớp khác.
+SCIM provisioning can create `User` and `Group`; SSO can authenticate successfully. Still, targets must enforce **roles/permissions, resource scope, and context**. A Joiner with an IdP account who has not completed MFA may be blocked at login/step-up per policy; someone with SSO whose app account is not yet provisioned fails at a different layer.
 
-## 11. Mover: đổi ngữ cảnh phải làm thay đổi quyền hiệu lực
+## 11. Mover: context change must alter effective permissions
 
-**Mover** là thay đổi vai trò, phòng ban, dự án, đơn vị hoặc mức trách nhiệm. Identity và account IdP có thể giữ nguyên, nhưng quyền cần được tính lại. Đây là tình huống dễ phát sinh **quyền tồn dư do dữ liệu đồng bộ hoặc session cũ**.
+**Mover** is a change in role, department, project, unit, or responsibility level. Identity and IdP account may stay the same, yet permissions must be recomputed. This is a prime spot for **residual permissions from stale synced data or old sessions**.
 
-### 11.1. Ví dụ Operations → Finance
+### 11.1. Example: Operations → Finance
 
-Lan chuyển từ Operations sang Finance. Trước khi chuyển:
-- `OperationsReportReader` và `ProductionViewer` có căn cứ.
+Lan transfers from Operations to Finance. Before transfer:
+- `OperationsReportReader` and `ProductionViewer` were justified.
 - `subject.department = Operations`.
-- Một số application claims/session phản ánh department cũ.
+- Some app claims/sessions reflected the old department.
 
-Sau mốc Mover:
-- `FinanceReportReader` có thể được cấp khi đủ approval.
-- `OperationsReportReader` và `ProductionViewer` phải được gỡ nếu không còn assignment hợp lệ.
-- `subject.department` chuyển thành Finance trong nguồn có thẩm quyền.
-- PEP phải chặn yêu cầu đọc báo cáo Operations nếu không còn quyền ủy nhiệm hợp lệ.
-- Session/token chứa department hoặc role cũ cần bị đánh giá về thời điểm thu hồi.
+After Mover takes effect:
+- `FinanceReportReader` may be granted once approved.
+- `OperationsReportReader` and `ProductionViewer` must be removed if no valid assignment remains.
+- `subject.department` updates to Finance in the authoritative source.
+- PEP must block Operations report requests without a valid delegation.
+- Sessions/tokens carrying the old department or roles must be evaluated for revocation timing.
 
 ~~~mermaid
 sequenceDiagram
@@ -428,29 +428,29 @@ sequenceDiagram
     participant IDP as IdP / SSO
     participant APP as Target / PEP
     HR->>IAM: Mover effectiveAt, Operations -> Finance
-    IAM->>IAM: Tính KEEP / REMOVE / GRANT và SoD
-    IAM->>IDP: Cập nhật attributes, roles/groups
+    IAM->>IAM: Compute KEEP / REMOVE / GRANT and SoD
+    IAM->>IDP: Update attributes, roles/groups
     IAM->>APP: SCIM/API deprovision old + provision approved new
-    Note over IDP,APP: Token/claim cũ hoặc app cache có thể còn chứa Operations
-    IAM->>APP: Kích hoạt invalidation/revocation nếu hỗ trợ
-    APP->>APP: Kiểm tra authorization với thuộc tính hiện hành
+    Note over IDP,APP: Old token/claim or app cache may still contain Operations
+    IAM->>APP: Trigger invalidation/revocation if supported
+    APP->>APP: Evaluate authorization with current attributes
     APP-->>IAM: Actual access + reconciliation evidence
 ~~~
 
-### 11.2. Ngữ cảnh mới không tự xóa entitlement cũ
+### 11.2. New context does not auto-delete old entitlements
 
-Một ứng dụng có thể sử dụng ABAC theo department và từ chối báo cáo Operations ngay sau cập nhật HR. Nhưng application group `ops-prod-deployers` vẫn tồn tại. Ứng dụng **khác** có thể cấp quyền dựa trên nhóm đó mà không áp cùng condition.
+An app using department-based ABAC may immediately deny Operations reports once HR updates. Yet app group `ops-prod-deployers` remains. **Another** app may grant permissions from that group without applying the same ABAC condition.
 
-Vì vậy Mover phải:
-1. Tính desired access từ mọi assignment hợp lệ.
-2. Gỡ những role/group/direct grant không còn căn cứ.
-3. Cấp quyền mới theo phê duyệt và SoD.
-4. Kiểm tra token/session/cached authorization.
-5. Chứng minh actual access ở những target quan trọng đã phản ánh thay đổi.
+Therefore Mover must:
+1. Compute desired access across all valid assignments.
+2. Remove roles/groups/direct grants lacking justification.
+3. Provision new rights per approval and SoD.
+4. Handle stale tokens/sessions/cached authorization.
+5. Prove actual access across critical targets reflects the change.
 
-### 11.3. Multi-assignment và handover có thời hạn
+### 11.3. Multi-assignment and time-bound handover
 
-Một người có thể tiếp tục hỗ trợ Operations trong 7 ngày để bàn giao. Thay vì giữ vĩnh viễn role cũ hoặc sửa lại department chính, mô hình hóa **delegated assignment**:
+Someone might support Operations for 7 days during handover. Rather than keeping the old role forever or altering primary department, model a **delegated assignment**:
 
 ~~~text
 delegation:
@@ -463,66 +463,66 @@ delegation:
   reason: approved-handover
 ~~~
 
-Đây là **cấu trúc dữ liệu minh họa**, không phải schema SCIM. PEP cần kiểm tra thời gian và scope, đồng thời workflow phải gỡ delegation tại thời hạn. Không mở quyền deploy production chỉ vì “hỗ trợ bàn giao” nếu thao tác đó không cần.
+This is an **illustrative data structure**, not a SCIM schema. PEP must check time and scope, and workflows must remove the delegation at expiry. Never leave production deploy access open for "handover support" if unneeded.
 
-## 12. Leaver: từ chối đăng nhập và đóng mọi access path
+## 12. Leaver: denying login and closing every access path
 
-Khi HRIS xác nhận **Leaver** tới mốc có hiệu lực, least privilege không còn là “giảm quyền” mà là **không còn quyền làm việc thông thường** trên các tài nguyên thuộc quan hệ đó, trừ những ngoại lệ hậu nghỉ việc được thiết kế và phê duyệt riêng.
+Once HRIS confirms **Leaver** at effective time, least privilege no longer means "reducing rights"—it means **no ordinary work access remains** on resources tied to that relationship, except explicitly designed and separately approved post-separation exceptions.
 
-### 12.1. Chặn theo nhiều lớp
+### 12.1. Multi-layer blocking
 
-| Lớp | Hành động thường cần | Cần xác minh |
+| Layer | Commonly needed action | What to verify |
 | --- | --- | --- |
-| **HRIS/IAM** | Employment/contract status kết thúc đúng effective time. | Sự kiện nguồn có thẩm quyền và mapping đúng identity. |
-| **IdP/SSO** | Disable account/chặn AuthN mới, thu hồi phương thức khi cần. | Login mới bị từ chối theo policy. |
-| **SCIM/API target** | Disable User, gỡ Group/role/entitlement. | Readback `active`, memberships và quyền thực tế. |
-| **App sessions** | Revoke/expire session hoặc chặn khi request tiếp theo. | Không dùng được phiên cũ. |
-| **Tokens/keys** | Đánh giá access/refresh tokens, PAT, API key, certificate. | Không còn đường truy cập bắt buộc. |
-| **Local/privileged accounts** | Tìm và disable cả account phụ/đặc quyền. | Inventory và thử kiểm tra trạng thái hợp lệ. |
-| **Delegated/JIT access** | Hủy delegation/activation đang mở. | Không còn ticket/role tạm có hiệu lực. |
+| **HRIS/IAM** | End employment/contract status at effective time. | Authoritative source event and accurate identity mapping. |
+| **IdP/SSO** | Disable account/block new AuthN; revoke methods as needed. | New logins denied per policy. |
+| **SCIM/API target** | Disable User, remove Groups/roles/entitlements. | Read back `active`, memberships, and effective rights. |
+| **App sessions** | Revoke/expire sessions or block on next request. | Old sessions cannot be used. |
+| **Tokens/keys** | Evaluate access/refresh tokens, PATs, API keys, certificates. | No required access path remains. |
+| **Local/privileged accounts** | Find and disable secondary/privileged accounts too. | Inventory and test valid status. |
+| **Delegated/JIT access** | Cancel open delegations/activations. | No temporary tickets/roles remain active. |
 
-**Một policy condition** `employmentStatus == ACTIVE` có thể từ chối request nếu PEP thực sự kiểm tra nguồn mới. Nhưng nó **không tự vô hiệu hóa** local session hoặc API token tại mọi target. Đóng Leaver chỉ khi quyền bắt buộc đã bị chặn và được xác minh, hoặc sai lệch có owner/kiểm soát theo quy trình.
+**A policy condition** `employmentStatus == ACTIVE` can deny requests if PEP truly queries fresh state. Yet it **does not automatically invalidate** local sessions or API tokens across every target. Close Leaver only when required access is blocked and verified, or drift has an assigned owner/control per process.
 
-### 12.2. Rehire không tự nối lại đặc quyền cũ
+### 12.2. Rehire does not reconnect old privileges
 
-Người tái tuyển có thể cùng email hay employee ID theo chính sách HRIS. Không tự mở account cũ rồi giữ role JIT/privileged hoặc delegation chưa dọn. Cần proofing/identity correlation, tính lại desired access theo assignment hiện tại và cấp theo thẩm quyền mới.
+A rehire may share the same email or employee ID under HRIS rules. Never simply re-open an old account while keeping uncleaned JIT/privileged roles or delegations. Perform proofing/identity correlation, recompute desired access from current assignments, and grant under fresh authority.
 
-## 13. Session, token, claim và độ trễ thực thi
+## 13. Sessions, tokens, claims, and enforcement lag
 
-### 13.1. Token chứa claim là ảnh chụp tại thời điểm phát hành
+### 13.1. Claims inside tokens are issuance-time snapshots
 
-Một OIDC ID token hoặc OAuth access token có thể chứa claim như role/department. Những claim đó có thể **đúng và được ký hợp lệ lúc phát hành**, nhưng không chắc phản ánh Mover/Leaver vừa xảy ra.
+An OIDC ID token or OAuth access token may hold claims like role or department. Those claims may be **accurate and validly signed at issuance**, yet fail to reflect a subsequent Mover/Leaver.
 
-Ví dụ:
-- 08:00: user nhận access token có `department=Operations`, hiệu lực 60 phút.
-- 08:10: HRIS xác nhận Mover sang Finance.
-- 08:11: IAM gỡ Group Operations.
-- 08:12: API chỉ kiểm tra chữ ký và claim trong access token cũ.
+Example:
+- 08:00: user gets an access token with `department=Operations`, valid 60 minutes.
+- 08:10: HRIS confirms Mover to Finance.
+- 08:11: IAM removes Operations Group.
+- 08:12: API verifies only signature and claims in the old access token.
 
-Nếu không có runtime check/revocation phù hợp, user có thể tiếp tục đọc dữ liệu Operations đến khi token hết hạn hoặc có sự kiện chặn khác. **Đó là cửa sổ quyền tồn dư**, không phải một lỗi syntax token.
+Without proper runtime checks/revocation, the user can keep reading Operations data until token expiry or another blocking event. **This is a residual access window**, not a token syntax bug.
 
-### 13.2. Kiểm soát độ mới của context
+### 13.2. Controlling context freshness
 
-Có thể cân nhắc:
-- Short-lived access tokens cho hành động nhạy cảm.
-- Introspection/revocation hoặc session invalidation nếu kiến trúc hỗ trợ.
-- PDP/PIP truy vấn thuộc tính hiện hành cho quyền nhạy cảm.
-- Cache TTL và policy-version binding.
-- Back-channel/notification theo khả năng IdP/target.
-- Forced re-auth/step-up khi thay đổi đặc quyền.
-- Token exchange hoặc scoped tokens khi cần áp ranh giới tài nguyên.
+Consider:
+- Short-lived access tokens for sensitive operations.
+- Introspection/revocation or session invalidation where supported by architecture.
+- PDP/PIP querying live attributes for sensitive privileges.
+- Cache TTLs and policy-version binding.
+- Back-channel/notifications per IdP/target capabilities.
+- Forced re-auth/step-up upon privilege changes.
+- Token exchange or scoped tokens to enforce resource boundaries.
 
-**Không có một cơ chế đảm bảo thu hồi tức thì trên mọi ứng dụng.** Nên công bố **revocation SLA** theo mức rủi ro, kiểm thử trong target thật và dùng biện pháp containment nếu không đạt.
+**No single mechanism guarantees instant revocation across every application.** Publish risk-tiered **revocation SLAs**, test on real targets, and apply containment if SLAs cannot be met.
 
-### 13.3. Đăng xuất không phải deprovisioning
+### 13.3. Logout is not deprovisioning
 
-Logout có thể đóng một session ứng dụng hoặc IdP, nhưng không tự gỡ SCIM Group, local role, personal access token hay API key. Ngược lại, gỡ role tại IAM không bảo đảm session đang tồn tại tự kết thúc. Kiến trúc cần rõ ai xử lý từng đường.
+Logout may close an app or IdP session, yet does not remove SCIM Groups, local roles, personal access tokens, or API keys. Conversely, removing a role in IAM does not guarantee existing sessions terminate. Architecture must clearly assign ownership for each path.
 
-## 14. Quyền theo ngữ cảnh cho tài khoản dịch vụ và workload
+## 14. Context-aware access for service accounts and workloads
 
-**Non-human identities** như service account, job và workload có thể dùng quyền có điều kiện tương tự con người, nhưng không nên ép chúng vào HR JML hay MFA của người dùng.
+**Non-human identities** like service accounts, jobs, and workloads can use conditional permissions similarly to humans, without forcing them into HR JML or human MFA.
 
-Ví dụ một job `billing-etl` được phép đọc dataset chỉ khi:
+For example, job `billing-etl` may read a dataset only when:
 
 ~~~text
 subject.kind == WORKLOAD
@@ -536,73 +536,73 @@ AND environment.runtimeIdentityVerified
 AND environment.executionEnvironment == "production"
 ~~~
 
-Ở đây `runtimeIdentityVerified` cần dựa vào **workload identity federation, mTLS, managed identity hoặc cơ chế tin cậy khác** do hệ thống thực sự kiểm chứng; một header `X-Workload-Verified: true` do client gửi là không đủ.
+Here `runtimeIdentityVerified` must come from **workload identity federation, mTLS, managed identity, or another trusted mechanism** genuinely verified by the platform; a client-supplied `X-Workload-Verified: true` header is insufficient.
 
-### 14.1. Service account không cần “global admin để chạy cho chắc”
+### 14.1. Service accounts do not need "global admin just to work"
 
-Một job chỉ đồng bộ báo cáo không nên có quyền:
-- Xóa User của tenant.
-- Thay đổi policy IAM toàn hệ thống.
-- Đọc mọi secret trong vault.
-- Triển khai workload không liên quan.
-- Truy cập dữ liệu của dự án khác.
+A report-sync job should not have permission to:
+- Delete tenant Users.
+- Modify org-wide IAM policies.
+- Read every secret in the vault.
+- Deploy unrelated workloads.
+- Access another project's data.
 
-Thay bằng **resource-scoped permission**, thời lượng credential phù hợp, rotation/revocation, workload identity binding và owner rõ ràng. Nếu có thể tránh long-lived static secret bằng cơ chế workload identity phù hợp, giảm rủi ro lộ secret.
+Replace with **resource-scoped permissions**, appropriate credential lifetimes, rotation/revocation, workload identity binding, and clear ownership. Avoid long-lived static secrets via workload identity mechanisms where possible to shrink secret exposure.
 
-### 14.2. Owner nghỉ việc không đồng nghĩa workload phải dừng
+### 14.2. Owner departure does not mean the workload must stop
 
-Khi một engineer sở hữu service account rời công ty:
-1. Chuyển owner và sponsor của workload.
-2. Thu hồi quyền quản trị cá nhân người cũ.
-3. Đánh giá và rotation credential mà người đó từng có khả năng xem.
-4. Rà soát permissions của workload có còn cần cho dịch vụ không.
-5. Deprovision workload identity khi **dịch vụ** kết thúc, không chỉ khi một nhân sự rời đi.
+When an engineer owning a service account leaves:
+1. Transfer workload owner and sponsor.
+2. Revoke the departed person's individual admin permissions.
+3. Assess and rotate credentials they could have viewed.
+4. Review whether the workload's permissions are still needed for the service.
+5. Deprovision the workload identity when **the service** retires, not merely when one person leaves.
 
-Đó là cách tránh cả **residual privilege** lẫn **gián đoạn hợp pháp**.
+This avoids both **residual privilege** and **disruption to legitimate operations**.
 
-## 15. Nguồn ngữ cảnh và độ tin cậy của thuộc tính
+## 15. Context sources and attribute trustworthiness
 
-Một permission có thể đúng về logic nhưng sai vì **dữ liệu đầu vào không có thẩm quyền hoặc quá hạn**.
+A permission can be logically sound yet wrong because **input data lacks authority or is stale**.
 
-| Thuộc tính | Nguồn đáng tin thường gặp | Cần tránh |
+| Attribute | Common trusted sources | Avoid |
 | --- | --- | --- |
-| `employmentStatus` / effective dates | HRIS/contractor source được IAM xác minh. | Người dùng tự khai “active”. |
-| `identityId` / tenant binding | IAM registry, IdP account binding đã xác minh. | Chỉ đối chiếu email hiển thị. |
-| `department` / assignment | Nguồn HR tổ chức và approval workflow. | Chấp nhận claim cũ vô hạn. |
-| `role/entitlement` | IAM/IGA, target app permission store. | Trust role do frontend gửi. |
-| `resource.owner/tenant` | Resource database/catalog được bảo vệ. | Trust resource owner trong request body. |
-| `device posture` | Device management/risk service với ràng buộc phiên. | Tin boolean `compliant` tự khai. |
-| `authentication assurance` | IdP/SSO đã kiểm chứng, policy và thời điểm. | Tin `mfa=true` từ client. |
-| `risk indicator` | Risk engine có owner, version, freshness. | Coi unknown là low risk. |
-| `ticket/approval` | Hệ thống ticket/approval có actor và thời hạn. | Chuỗi lý do người dùng tự nhập. |
-| `time` | Đồng hồ đáng tin của server/authorization service. | Đồng hồ trình duyệt. |
+| `employmentStatus` / effective dates | HRIS/contractor source verified by IAM. | Self-asserted "active" from user. |
+| `identityId` / tenant binding | IAM registry, verified IdP account binding. | Matching display email alone. |
+| `department` / assignment | HR org source and approval workflows. | Accepting old claims indefinitely. |
+| `role/entitlement` | IAM/IGA, target app permission store. | Trusting frontend-supplied roles. |
+| `resource.owner/tenant` | Protected resource database/catalog. | Trusting resource owner in request body. |
+| `device posture` | Device management/risk service bound to session. | Trusting self-declared `compliant` boolean. |
+| `authentication assurance` | Verified IdP/SSO, policy, and timestamps. | Trusting `mfa=true` from client. |
+| `risk indicator` | Risk engine with owner, version, freshness. | Treating unknown as low risk. |
+| `ticket/approval` | Ticketing/approval system with actor and expiry. | Free-text user-entered justification. |
+| `time` | Trusted server/authorization service clock. | Browser clock. |
 
-### 15.1. Attribute freshness là một điều kiện của quyền
+### 15.1. Attribute freshness is a permission condition
 
-Một trường như `department=Finance` có thể đến qua:
+A field like `department=Finance` may traverse:
 
 ~~~text
 HRIS authoritative event
     -> IAM identity attribute
     -> IdP/directory update
-    -> OIDC/SAML claim hoặc PIP API
+    -> OIDC/SAML claim or PIP API
     -> PDP policy evaluation
-    -> PEP thực thi
+    -> PEP enforcement
 ~~~
 
-Mỗi điểm có **độ trễ và cache**. Cần quy định thuộc tính nào phải gần thời gian thực; thuộc tính nào được dùng bản cache trong thời hạn ngắn; nếu không cập nhật thì từ chối hay giới hạn thao tác.
+Each hop introduces **latency and caching**. Specify which attributes must be near real-time, which allow short-lived caches, and whether stale/unavailable data should deny or restrict operations.
 
-Không tự coi `signature valid` là `attribute fresh`. Chữ ký xác minh ai phát hành token, không chứng minh HRIS không thay đổi kể từ lúc token được phát hành.
+Never equate `signature valid` with `attribute fresh`. A signature proves who issued the token, not that HRIS stayed unchanged since issuance.
 
-### 15.2. Thiếu/nghi ngờ thuộc tính và fail-safe
+### 15.2. Missing/suspect attributes and fail-safe handling
 
-Ví dụ:
+Example:
 
 ~~~text
 NOT subject.suspended
 ~~~
 
-nếu `suspended` bị thiếu và engine ngầm chuyển thành `false` có thể làm condition thành `true`. Một chính sách an toàn hơn yêu cầu **trạng thái được xác minh rõ**:
+If `suspended` is missing and the engine silently coerces missing to `false`, the condition evaluates to `true`. A safer policy requires **explicitly verified status**:
 
 ~~~text
 subject.accountState == "ACTIVE"
@@ -610,11 +610,11 @@ AND subject.accountStateSource == "TRUSTED_IDENTITY_REGISTRY"
 AND subject.accountStateFreshEnough
 ~~~
 
-Cú pháp là minh họa. Cần hiểu semantics null/missing/unknown của engine cụ thể để không tạo **fail-open**.
+Syntax is illustrative. Understand null/missing/unknown semantics in your specific engine so you never create **fail-open** behavior.
 
-## 16. SoD và chính sách giao dịch: giới hạn quyền ngay cả khi có role
+## 16. SoD and transaction policies: limiting privileges even when holding a role
 
-**Segregation of Duties (SoD)** ngăn một chủ thể dùng các quyền xung đột theo chính sách. Cấp role tối thiểu vẫn có thể chưa đủ nếu hai role được kích hoạt trên cùng giao dịch.
+**Segregation of Duties (SoD)** stops one principal from exercising conflicting rights per policy. Even assigning minimal roles may be insufficient if two roles activate on the same transaction.
 
 ### 16.1. Maker–checker
 
@@ -629,40 +629,40 @@ mayApprovePayment =
     AND authentication.recentAndStrong
 ~~~
 
-Các thuộc tính `createdByIdentityId`, `approvalLimit` và `tenantId` phải đến từ hệ thống giao dịch/authorization có kiểm soát. Không cho client tự thay `createdBy` để được phê duyệt.
+`createdByIdentityId`, `approvalLimit`, and `tenantId` must come from controlled transaction/authorization systems. Never let clients overwrite `createdBy` to gain approval rights.
 
-Nếu user nhận cả `payment:create` và `payment:approve` qua **role hierarchy**, một điều kiện maker–checker tại transaction giúp chặn tự duyệt, nhưng cũng cần kiểm tra static/dynamic SoD và governance của role theo chính sách.
+If a user acquires both `payment:create` and `payment:approve` through **role hierarchy**, a transaction-level maker–checker condition blocks self-approval, though static/dynamic SoD and role governance must also be checked per policy.
 
 ### 16.2. Risk of context explosion
 
-Nếu tổ chức tạo role mới cho mọi kết hợp [department × project × action × shift × device], số role có thể bùng nổ (**role explosion**). Ngược lại, một policy ABAC quá động nhưng không có account governance sẽ khó audit.
+Creating a separate role for every combination of `[department × project × action × shift × device]` causes **role explosion**. Conversely, an overly dynamic ABAC policy without account governance becomes hard to audit.
 
-Hướng cân bằng:
-- Dùng **role ổn định** cho khả năng chức năng.
-- Dùng **resource scope/attribute** cho dữ liệu và nhiệm vụ thay đổi.
-- Dùng **JIT và expiration** cho đặc quyền hiếm dùng.
-- Dùng **SoD** cho xung đột quyền.
-- Giữ **IAM/IGA** là nguồn quản trị assignment và accountability.
-- Đảm bảo **PEP thực thi** và audit mọi thay đổi.
+Balanced approach:
+- Use **stable roles** for functional capabilities.
+- Use **resource scopes/attributes** for changing data and tasks.
+- Use **JIT and expiration** for rarely used high privileges.
+- Use **SoD** for conflicting permissions.
+- Keep **IAM/IGA** as the authoritative source for assignments and accountability.
+- Ensure **PEP enforces** and audits every change.
 
-## 17. Break-glass: ngoại lệ theo ngữ cảnh nhưng không trở thành cửa hậu
+## 17. Break-glass: contextual exception without becoming a backdoor
 
-Có những tình huống IdP/PAM không khả dụng hoặc sự cố nghiêm trọng cần khôi phục dịch vụ. **Break-glass access** là một cơ chế dự phòng có kiểm soát, không phải quyền admin thường trực cho toàn bộ nhân viên.
+Sometimes IdP/PAM is down or a critical outage requires restoring service. **Break-glass access** is a controlled fallback mechanism—not standing admin rights for all staff.
 
-Một thiết kế nên có:
-- **Điều kiện kích hoạt được định nghĩa trước**: sự cố nghiêm trọng hoặc dependency outage theo quy trình.
-- **Danh tính/account đặc biệt** được bảo vệ và tách biệt phù hợp.
-- **Phạm vi/tài nguyên/hành động tối thiểu** đủ khắc phục.
-- **Người chịu trách nhiệm** và giới hạn thời gian sử dụng.
-- **Lưu log, giám sát và cảnh báo** khi được dùng.
-- **Review sau sự cố** và xử lý credential/session/permission.
-- **Kiểm thử định kỳ** tính khả dụng của phương án nhưng không làm mất kiểm soát.
+A design should define:
+- **Pre-defined activation triggers**: major incidents or dependency outages per runbook.
+- **Dedicated identities/accounts**, appropriately protected and isolated.
+- **Minimal scope/resources/actions** sufficient for recovery.
+- **Accountable owners** and usage time limits.
+- **Logging, monitoring, and alerts** whenever used.
+- **Post-incident review** and cleanup of credentials/sessions/permissions.
+- **Periodic drills** testing availability without losing control.
 
-Không “fail open toàn bộ API” khi PDP hoặc IdP lỗi. Nếu cần đường khẩn cấp, hãy chuẩn bị **từ trước**, giới hạn scope và kiểm toán để không biến thành một cách né MFA, SoD hay JML.
+Never "fail open the entire API" when PDP or IdP fails. Prepare emergency paths **in advance**, bound their scope, and audit them so they never turn into a shortcut around MFA, SoD, or JML.
 
-## 18. Mẫu chính sách và thao tác thực thi
+## 18. Policy patterns and enforcement operations
 
-### 18.1. YAML policy minh họa
+### 18.1. Illustrative YAML policy
 
 ~~~yaml
 policyId: prod-service-restart-jit
@@ -691,9 +691,9 @@ conditions:
 defaultBehavior: DENY
 ~~~
 
-**Đây là cấu trúc YAML minh họa nội bộ**, không phải cú pháp chuẩn của một policy engine. Trường `durationMinutesMax` phải thực sự được hệ thống activation/enforcement triển khai, không tự có hiệu lực nhờ nằm trong YAML.
+**This is an illustrative internal YAML structure**, not standard syntax of a specific policy engine. `durationMinutesMax` must actually be enforced by the activation/enforcement systems—it does not take effect merely by sitting in YAML.
 
-### 18.2. Pseudocode kiểm soát tại request
+### 18.2. Request-time enforcement pseudocode
 
 ~~~text
 function authorizeRestart(request):
@@ -729,9 +729,9 @@ function authorizeRestart(request):
     return PERMIT_ONLY_FOR(resource, "service:restart")
 ~~~
 
-Lưu ý đây là **pseudocode, không phải production implementation**. Phần thực tế còn cần kiểm chứng request/session/token, safe handling của `STEP_UP_OR_DENY`, chống race condition và kiểm tra lại trạng thái ngay trước thao tác nếu cần.
+Note this is **pseudocode, not a production implementation**. Production systems also require request/session/token verification, safe handling of `STEP_UP_OR_DENY`, race-condition protection, and pre-commit state re-checks where needed.
 
-### 18.3. Ví dụ policy dạng Rego minh họa
+### 18.3. Illustrative Rego-style policy example
 
 ~~~rego
 package example.context_privilege
@@ -749,28 +749,28 @@ allow if {
 }
 ~~~
 
-Đây là **minh họa ý tưởng với Rego**, chưa gồm freshness, JML effective date, scopes nhiều assignment, token revocation hay PEP integration. Input phải được xây dựng từ nguồn tin cậy; không coi dữ liệu HTTP body tự gửi là authoritative.
+This illustrates **the concept in Rego**; it omits freshness, JML effective dates, multi-assignment scopes, token revocation, and PEP integration. Inputs must be built from trusted sources; never treat self-submitted HTTP body fields as authoritative.
 
-### 18.4. Chú ý TOCTOU
+### 18.4. Watch for TOCTOU
 
-Có thể xảy ra **Time-of-Check to Time-of-Use (TOCTOU)**: hệ thống đã cho phép lúc 10:00:00, nhưng trước khi thao tác hoàn tất, ticket JIT bị thu hồi hoặc tài nguyên chuyển trạng thái.
+**Time-of-Check to Time-of-Use (TOCTOU)** can arise: the system permitted at 10:00:00, yet before completion, the JIT ticket was revoked or the resource changed state.
 
-Với thao tác nhạy cảm, cần xác định:
-- Quyết định được ràng buộc với action/resource/transaction nào.
-- Trạng thái nào phải kiểm tra lại trước khi commit.
-- Có thể sử dụng transaction/version check hoặc capability ngắn hạn không.
-- Cách xử lý quyết định cũ khi resource hoặc quyền đã thay đổi.
-- Audit quyết định và kết quả cuối cùng.
+For sensitive operations, define:
+- Which action/resource/transaction the decision binds to.
+- Which state must be re-checked before commit.
+- Whether transaction/version checks or short-lived capabilities can be used.
+- How stale decisions are handled when resources or permissions change.
+- Auditing of both the decision and final outcome.
 
-**Không coi một quyết định Permit được cache vô thời hạn là quyền sử dụng tiếp bất kể hoàn cảnh.**
+**Never treat a cached Permit decision as permanent license to proceed regardless of changing circumstances.**
 
-## 19. Đo lường effective privilege và đối soát
+## 19. Measuring effective privilege and reconciliation
 
-### 19.1. Desired access và actual access
+### 19.1. Desired access vs. actual access
 
-**Desired access**: tập role, scope, thời hạn và điều kiện mà tổ chức **phê duyệt** cho một identity/workload. **Actual access**: những hành động mà các hệ thống đích **thực sự chấp nhận** qua tất cả đường truy cập, session, token và grant.
+**Desired access**: roles, scopes, durations, and conditions **approved** for an identity/workload. **Actual access**: operations target systems **actually accept** across all access paths, sessions, tokens, and grants.
 
-Một mô hình khái niệm:
+A conceptual model:
 
 ~~~text
 DesiredPrivilege(identity, t) =
@@ -786,167 +786,166 @@ EffectivePrivilege(identity, resource, action, t) =
   ∩ enforcedResourceScope
 ~~~
 
-Ký hiệu giao tập ở đây chỉ **ẩn dụ về việc đồng thời thỏa các điều kiện**, không phải phép toán thực thi trực tiếp trên những kiểu dữ liệu không tương đồng. Trong thực tế, quyền có thể đến qua nhiều đường hợp nhau rồi bị giới hạn bởi các điều kiện. Cần **phân tích graph cấp quyền và đánh giá thực tế**, không chỉ so sánh tên role.
+The intersection symbol here is **a metaphor for simultaneously satisfying conditions**, not a literal set operation across mismatched types. In practice, permissions arrive through multiple unioned paths and are then constrained by conditions. **Analyze the grant graph and actual enforcement**, not merely role names.
 
-### 19.2. Bằng chứng cần để chứng minh đã giảm quyền
+### 19.2. Evidence needed to prove privilege reduction
 
-| Kiểm tra | Câu hỏi | Bằng chứng |
+| Check | Question | Evidence |
 | --- | --- | --- |
-| **Identity/relationship** | Người có còn assignment hợp lệ? | HRIS event, effectiveAt, IAM identity ID. |
-| **Entitlement inventory** | Role/group/direct grant nào vẫn tồn tại? | Readback IdP/SCIM/app permission store. |
-| **Contextual policy** | Điều kiện tenant/project/time/device nào đang áp dụng? | Policy ID/version, owner, PIP source. |
-| **Activation** | Có JIT grant/ticket đang active không? | PAM/JIT state, approval, expiration. |
-| **Session/token** | Credential/phiên nào vẫn có thể sử dụng? | Session/token inventory và revocation evidence theo khả năng. |
-| **PEP enforcement** | API/tài nguyên có thực sự chặn quyền sai không? | Test/decision log, API response, scoped query result. |
-| **Remediation** | Sai lệch được giao ai, xử lý trước khi nào? | Ticket/incident ID, owner, verification timestamp. |
+| **Identity/relationship** | Does the person still hold a valid assignment? | HRIS event, `effectiveAt`, IAM identity ID. |
+| **Entitlement inventory** | Which roles/groups/direct grants still exist? | IdP/SCIM/app permission store readback. |
+| **Contextual policy** | Which tenant/project/time/device rules apply? | Policy ID/version, owner, PIP source. |
+| **Activation** | Is any JIT grant/ticket currently active? | PAM/JIT state, approval, expiration. |
+| **Session/token** | Which credentials/sessions remain usable? | Session/token inventory and revocation evidence per capability. |
+| **PEP enforcement** | Does the API/resource actually block invalid access? | Test/decision logs, API responses, scoped query outputs. |
+| **Remediation** | Who owns drift, and by when is it fixed? | Ticket/incident ID, owner, verification timestamp. |
 
-**Không ghi trạng thái `COMPLETED` chỉ vì API provisioning trả HTTP 200**. Sự kiện đó chứng minh request được chấp nhận hoặc xử lý theo contract, không chứng minh toàn bộ effective access đã cập nhật.
+**Do not record `COMPLETED` merely because a provisioning API returned HTTP 200.** That proves the request was accepted or processed per contract, not that all effective access updated.
 
-### 19.3. Chỉ số tham khảo
+### 19.3. Reference metrics
 
-| Chỉ số | Cách đo | Lưu ý |
+| Metric | Measurement | Note |
 | --- | --- | --- |
-| **Standing privileged access** | Số user/workload giữ quyền admin thường trực trong phạm vi. | Ưu tiên giảm đặc quyền không cần thiết, không tạo JIT bypass rộng. |
-| **Time in elevated state** | Thời lượng role đặc quyền thực sự active. | Ghi theo activation/deactivation đã xác minh, không chỉ ticket. |
-| **Over-scoped grants** | Quyền tài nguyên rộng hơn scope được duyệt. | Xét tenant, project, action và data classification. |
-| **JIT expiration success** | Tỷ lệ grant hết hạn được xác minh mất quyền đúng thời hạn. | Không chỉ kiểm tra `expiresAt` trong database IAM. |
-| **Mover residual-access latency** | Thời gian từ mốc phải thu hồi đến khi actual access bị chặn. | Phân biệt HR update, SCIM success và app enforcement. |
-| **Leaver closure coverage** | Tỷ lệ đường truy cập bắt buộc đã kiểm chứng bị chặn. | Bao gồm local account/token và role phụ. |
-| **Policy enforcement coverage** | Tỷ lệ endpoint/resource nhạy cảm dùng PEP được kiểm thử. | Không bỏ export, batch, service-to-service API. |
-| **Unknown-context handling** | Tỷ lệ trường hợp thiếu thuộc tính bắt buộc không tạo Permit. | Kiểm tra timeouts, cache và partial failures. |
-| **SoD exceptions** | Quyền xung đột có exception hợp lệ, owner và deadline. | Không để ngoại lệ vô hạn hoặc không giám sát. |
-| **Service identity owner coverage** | Workload có owner, purpose, credential lifecycle và scope rõ. | Owner nhân sự đổi không được tạo orphan account. |
+| **Standing privileged access** | Users/workloads holding standing admin rights in scope. | Prioritize reducing unnecessary standing privileges without creating broad JIT bypasses. |
+| **Time in elevated state** | Duration privileged roles are actually active. | Measure via verified activation/deactivation, not just tickets. |
+| **Over-scoped grants** | Resource permissions broader than approved scope. | Consider tenant, project, action, and data classification. |
+| **JIT expiration success** | Rate of expired grants verified blocked on time. | Check beyond `expiresAt` in the IAM database. |
+| **Mover residual-access latency** | Time from required revocation to actual access blocked. | Distinguish HR update, SCIM success, and app enforcement. |
+| **Leaver closure coverage** | Share of required access paths verified blocked. | Include local accounts/tokens and secondary roles. |
+| **Policy enforcement coverage** | Share of sensitive endpoints/resources with tested PEPs. | Do not skip exports, batch, or service-to-service APIs. |
+| **Unknown-context handling** | Rate at which missing required attributes do not yield Permit. | Test timeouts, caches, and partial failures. |
+| **SoD exceptions** | Conflicting permissions with valid exception, owner, and deadline. | Prevent unbounded or unmonitored exceptions. |
+| **Service identity owner coverage** | Workloads with clear owner, purpose, credential lifecycle, and scope. | Human owner changes must not create orphaned accounts. |
 
-Không có một ngưỡng tuyệt đối phù hợp mọi hệ thống. Chỉ số phải phân tầng theo **độ nhạy tài nguyên, hành động, khả năng khai thác và thời gian thu hồi được chấp nhận**.
+No single threshold fits every system. Stratify metrics by **resource sensitivity, action, exploitability, and acceptable revocation window**.
 
-## 20. Tình huống xuyên suốt: kỹ sư vận hành và nhân viên tài chính
+## 20. End-to-end scenario: operations engineer and finance staff
 
-**Bối cảnh:** Công ty dùng HRIS, IAM/IGA, IdP hỗ trợ SSO/MFA, SCIM để đồng bộ User/Group ở một số ứng dụng, PAM/JIT cho production và ứng dụng tài chính có RBAC/ABAC.
+**Context:** A company runs HRIS, IAM/IGA, IdP with SSO/MFA, SCIM syncing Users/Groups to several apps, PAM/JIT for production, and a finance app with RBAC/ABAC.
 
-### 20.1. An — Joiner ở bộ phận vận hành
+### 20.1. An — Joiner in Operations
 
-An được xác minh danh tính và tạo account IdP. IAM cấp quyền cơ bản:
-- `RunbookReader` cho runbook thuộc nhóm được giao.
-- `IncidentViewer` cho ticket thuộc service ownership của An.
-- Không có `ProductionAdmin` đứng thường trực.
+An's identity is verified and an IdP account is created. IAM grants baseline access:
+- `RunbookReader` for assigned team runbooks.
+- `IncidentViewer` for tickets on An's owned services.
+- No standing `ProductionAdmin`.
 
-Ngày đầu, An đăng nhập SSO thành công và có thể đọc runbook phù hợp. **Không có quyền deploy hoặc restart production** nếu chưa có assignment, ticket và phê duyệt.
+On day one, An signs in via SSO and reads appropriate runbooks. **No permission to deploy or restart production** without assignment, ticket, and approval.
 
-### 20.2. An — JIT trong sự cố
+### 20.2. An — JIT during an incident
 
-Một dịch vụ do nhóm An phụ trách gặp sự cố. An yêu cầu quyền restart trên `cluster-vn-2` trong 45 phút, gắn ticket được duyệt. PAM kích hoạt capability hẹp `service:restart`, IdP yêu cầu MFA phù hợp. API PEP xác nhận đúng cluster và thời hạn trước khi thực thi.
+A service owned by An's team suffers an outage. An requests restart rights on `cluster-vn-2` for 45 minutes linked to an approved ticket. PAM activates the narrow `service:restart` capability, and IdP enforces appropriate MFA. The API PEP verifies the right cluster and time window before executing.
 
-Nếu An đổi URL sang `cluster-sg-9`, hệ thống phải **Deny** dù role JIT đang active vì **resource scope không khớp**.
+If An changes the URL to `cluster-sg-9`, the system must **Deny** even though the JIT role is active because **resource scope mismatches**.
 
-### 20.3. An — Mover sang đội dữ liệu
+### 20.3. An — Mover to the Data team
 
-HRIS gửi Mover với effectiveAt. IAM tính lại `KEEP / REMOVE / GRANT`, thu hồi role/nhóm Operations không còn căn cứ và mọi JIT grant đang mở theo policy; cấp quyền đọc dataset thuộc nhiệm vụ mới.
+HRIS sends Mover with `effectiveAt`. IAM computes `KEEP / REMOVE / GRANT`, revokes unjustified Operations roles/groups and active JIT grants per policy, and grants dataset read rights for the new role.
 
-IdP session cũ của An có thể chứa claim Operations, nên cần đánh giá cách ứng dụng sử dụng claims/caches và xác minh các endpoint production **không còn cho thao tác** sau thời hạn quy định.
+An's old IdP session may contain Operations claims, so assess how apps consume claims/caches and verify production endpoints **no longer permit operations** past the cutoff.
 
-### 20.4. Bình — Finance Approver trong giao dịch
+### 20.4. Binh — Finance Approver per transaction
 
-Bình được gán role `PaymentApprover` nhưng chỉ được duyệt:
-- Giao dịch của tenant Finance-VN.
-- Số tiền không vượt approval limit.
-- Trạng thái `PENDING_APPROVAL`.
-- Giao dịch do người khác tạo.
-- Phiên đáp ứng step-up MFA nếu policy yêu cầu.
+Binh holds role `PaymentApprover` yet can approve only:
+- Transactions in tenant Finance-VN.
+- Amounts within approval limit.
+- Status `PENDING_APPROVAL`.
+- Transactions created by someone else.
+- Sessions satisfying step-up MFA if required by policy.
 
-Role và MFA đều đúng **không đủ** nếu Bình là người đã tạo khoản thanh toán. Condition maker–checker phải Deny dựa trên `createdByIdentityId` đáng tin.
+Valid role and MFA **are insufficient** if Binh created the payment. The maker–checker condition must Deny based on trusted `createdByIdentityId`.
 
-### 20.5. An — Leaver và quyền còn tồn dư
+### 20.5. An — Leaver and residual access
 
-Khi An nghỉ việc, IdP chặn login mới và IAM deprovision account/roles. Tuy nhiên, một API token cũ vẫn được dịch vụ monitoring chấp nhận. **Đây là residual access**, dù dashboard JIT đã không hiện role. Workflow phải xác định owner của token, revoke/chặn đường truy cập và kiểm chứng thực tế trước khi đóng offboarding.
+When An leaves, IdP blocks new sign-ins and IAM deprovisions accounts/roles. However, an old API token is still accepted by the monitoring service. **This is residual access**, even though the JIT dashboard no longer shows the role. The workflow must identify the token owner, revoke/block the access path, and verify at the target before closing offboarding.
 
-### 20.6. Bài học từ trường hợp
+### 20.6. Lessons from the scenario
 
-- **Đúng role** không bằng **đúng resource**.
-- **Đúng resource** không bằng **đúng thời điểm**.
-- **Đúng thời điểm** không bằng **đúng người/phương thức xác thực**.
-- **MFA thành công** không bằng **authorization success**.
-- **Group đã gỡ** không bằng **session/token đã hết quyền**.
-- **Condition Deny** không bằng **mọi đường truy cập đã được deprovision**.
+- **Right role** does not equal **right resource**.
+- **Right resource** does not equal **right time**.
+- **Right time** does not equal **right person/authentication method**.
+- **Successful MFA** does not equal **authorization success**.
+- **Group removed** does not equal **session/token expired**.
+- **Condition Deny** does not equal **every access path deprovisioned**.
 
-Một thiết kế least privilege thực sự phải kết hợp **grant governance, contextual conditions, runtime enforcement và lifecycle verification**.
+True least privilege must unite **grant governance, contextual conditions, runtime enforcement, and lifecycle verification**.
 
-## 21. Lỗi thiết kế và vận hành thường gặp
+## 21. Common design and operational mistakes
 
-| Sai lầm | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Cấp role `Admin` toàn cục cho nhiệm vụ chỉ cần xem log. | Privilege escalation và thiệt hại lớn nếu credential lộ. | Tách `logs:read` đúng scope, hạn sử dụng. |
-| Chỉ giảm số role mà không giảm permission. | Người dùng vẫn quá quyền. | Đo effective permissions/resource/action. |
-| Chỉ ẩn nút UI theo ngữ cảnh. | API trực tiếp vẫn hoạt động. | Server-side PEP và object authorization. |
-| Dùng địa chỉ IP hoặc vị trí làm bằng chứng danh tính duy nhất. | Có thể bị né/giả mạo hoặc cản người hợp lệ. | Kết hợp AuthN, device, risk với nguồn tin cậy. |
-| Tin department/role do frontend gửi. | User tự mở rộng scope. | PIP/IdP/HRIS/target attributes đã kiểm chứng. |
-| JIT grant hết hạn nhưng session/token vẫn còn. | Đặc quyền tồn dư sau ticket. | Deactivation, revoke và readback. |
-| Tạo ngoại lệ vĩnh viễn cho truy cập khẩn cấp. | Break-glass trở thành cửa hậu. | Thời hạn, owner, audit, review. |
-| Chỉ dựa vào IAM role, bỏ direct grants tại app. | Bỏ sót quyền phụ. | Reconciliation actual target access. |
-| Chỉ kiểm tra danh sách group SCIM. | Bỏ nested/dynamic group, role nội bộ, token. | Inventory mọi đường và effective access. |
-| Dùng JWT claim cũ sau Mover. | Tiếp tục được phép do department cũ. | Freshness, session/token policy, re-evaluate. |
-| PDP/PIP timeout thì Permit. | Fail-open. | Fail-safe handling và break-glass được quản trị. |
-| Không phân biệt unknown/false. | `NOT suspended` tạo quyền khi thiếu dữ liệu. | Explicit state và validation. |
-| Role Approver không kiểm tra creator. | Tự tạo–tự duyệt giao dịch. | Transaction-level SoD. |
-| Đồng nhất IdP logout với offboarding. | Local sessions/tokens vẫn có thể hoạt động. | Deprovision/verify tất cả target. |
-| Chỉ áp policy cho single resource, bỏ bulk/export. | Rò rỉ hàng loạt dữ liệu ngoài scope. | PEP cho mọi endpoint và query-level constraints. |
-| Owner dịch vụ nghỉ việc thì xóa credential workload ngay. | Gián đoạn dịch vụ hợp lệ. | Handover owner, rotation và least privilege riêng. |
-| Đánh dấu ticket hoàn tất khi SCIM trả 200. | Actual access chưa chắc đã chặn. | Readback, test enforcement, remediation owner. |
+| Granting global `Admin` just to read logs. | Privilege escalation and huge impact if credentials leak. | Separate scoped, time-bound `logs:read`. |
+| Reducing role count without reducing permissions. | Users stay over-privileged. | Measure effective permissions/resources/actions. |
+| Hiding UI buttons only by context. | Direct API calls still succeed. | Server-side PEP and object authorization. |
+| Using IP or location as sole identity proof. | Can be bypassed/spoofed or block valid users. | Combine AuthN, device, and risk from trusted sources. |
+| Trusting frontend-supplied department/role. | Users self-expand scope. | Verified PIP/IdP/HRIS/target attributes. |
+| JIT grant expires yet sessions/tokens persist. | Residual privileges after ticket closure. | Deactivation, revocation, and readback. |
+| Creating permanent emergency exceptions. | Break-glass becomes a backdoor. | Time limits, owner, audit, review. |
+| Relying only on IAM roles, ignoring direct app grants. | Missed secondary permissions. | Reconcile actual target access. |
+| Checking only SCIM group lists. | Misses nested/dynamic groups, local roles, tokens. | Inventory all paths and effective access. |
+| Using stale JWT claims post-Mover. | Continued access from old department. | Freshness, session/token policy, re-evaluation. |
+| Permitting on PDP/PIP timeout. | Fail-open. | Fail-safe handling and governed break-glass. |
+| Not distinguishing unknown from false. | `NOT suspended` grants access on missing data. | Explicit states and validation. |
+| Approver role without checking creator. | Self-created, self-approved transactions. | Transaction-level SoD. |
+| Equating IdP logout with offboarding. | Local sessions/tokens keep working. | Deprovision/verify all targets. |
+| Enforcing policy on single resource only, skipping bulk/export. | Mass out-of-scope data leak. | PEP on every endpoint and query-level constraints. |
+| Deleting workload credentials immediately when owner leaves. | Outage for legitimate services. | Transfer owner, rotate, and apply separate least privilege. |
+| Marking ticket done on SCIM 200. | Actual access may remain unblocked. | Readback, enforcement tests, remediation owner. |
 
-## 22. Checklist và bài tập tự kiểm tra
+## 22. Checklist and self-check exercises
 
-### 22.1. Checklist áp dụng quyền theo ngữ cảnh
+### 22.1. Context-aware privilege checklist
 
-- [ ] Mọi entitlement có **business purpose, owner, scope, approval và effective dates** phù hợp.
-- [ ] Phân biệt quyền **eligible**, đã **provision**, đang **active** và đã được **PEP cho thực thi**.
-- [ ] Định nghĩa các chiều **subject/action/resource/environment** và thuộc tính cần thiết.
-- [ ] Role/permission chỉ đủ cho nhiệm vụ; phân tích role hierarchy/multiple grants và quyền effective.
-- [ ] Tài nguyên có tenant/owner/classification đáng tin và PEP kiểm tra từng resource.
-- [ ] JIT/PAM cấp quyền đặc quyền hẹp, có approval/ticket, thời hạn và revoke/readback.
-- [ ] MFA/step-up dùng signal đã kiểm chứng; không xem AuthN như giấy phép truy cập mọi tài nguyên.
-- [ ] Device/network/risk signals có owner, freshness và hành vi khi thiếu dữ liệu.
-- [ ] Điều kiện logic xử lý đúng `AND/OR/NOT`, missing/null/unknown và ranh giới thời gian.
-- [ ] Static/dynamic/transaction SoD được xét, nhất là quyền phê duyệt.
-- [ ] PAP/PDP/PIP/PEP và bộ phận IAM/target có trách nhiệm rõ ràng.
-- [ ] Tất cả API, export, batch và background jobs có enforcement phù hợp.
-- [ ] Session/token/claims được quản lý khi role/department/account thay đổi.
-- [ ] Joiner chỉ nhận quyền đúng thời điểm; Mover gỡ quyền cũ; Leaver đóng mọi access path bắt buộc.
-- [ ] Tài khoản dịch vụ có owner, phạm vi resource và credential lifecycle riêng.
-- [ ] Định nghĩa revocation SLA, xử lý eventual consistency và bước containment khi quá hạn.
-- [ ] Reconciliation kiểm tra **desired access và actual effective access**.
-- [ ] Policy/ticket/access decisions có version, correlation ID, audit và verification outcome.
-- [ ] Không ghi password, OTP, token đầy đủ hoặc dữ liệu riêng tư không cần thiết vào log.
+- [ ] Every entitlement has a **business purpose, owner, scope, approval, and effective dates**.
+- [ ] Distinguish **eligible**, **provisioned**, **active**, and **PEP-enforced** permissions.
+- [ ] Define **subject/action/resource/environment** dimensions and needed attributes.
+- [ ] Roles/permissions are only sufficient for duties; analyze role hierarchy/multiple grants and effective access.
+- [ ] Resources carry trusted tenant/owner/classification, and PEP checks every resource.
+- [ ] JIT/PAM grants narrow privileges with approval/ticket, deadline, and revocation/readback.
+- [ ] MFA/step-up uses verified signals; never treat AuthN as universal resource access.
+- [ ] Device/network/risk signals have owners, freshness, and defined missing-data behavior.
+- [ ] Boolean logic handles `AND/OR/NOT`, missing/null/unknown, and time boundaries cleanly.
+- [ ] Static/dynamic/transaction SoD evaluated, especially for approval rights.
+- [ ] Clear ownership across PAP/PDP/PIP/PEP and IAM/target teams.
+- [ ] All APIs, exports, batches, and background jobs have appropriate enforcement.
+- [ ] Sessions/tokens/claims handled upon role/department/account changes.
+- [ ] Joiner activates on schedule; Mover strips old access; Leaver closes all required access paths.
+- [ ] Service accounts have dedicated owners, resource scopes, and credential lifecycles.
+- [ ] Revocation SLAs defined, eventual consistency handled, and containment triggered past SLA.
+- [ ] Reconciliation checks **desired access vs. actual effective access**.
+- [ ] Policies/tickets/access decisions log version, correlation ID, audit, and verification outcome.
+- [ ] Passwords, OTPs, full tokens, and unnecessary PII never appear in logs.
 
-### 22.2. Tình huống A — Role rộng hơn scope
+### 22.2. Scenario A — Role broader than scope
 
-Người dùng có `ReportReader`, nhưng cố truy cập báo cáo tenant khác bằng cách đổi ID trong URL. Hãy xác định những thuộc tính resource mà PEP phải đọc từ server, lý do role check đơn thuần không đủ và cách kiểm thử API chống BOLA/IDOR.
+A user holds `ReportReader` yet tries to access another tenant's report by changing the URL ID. Identify which resource attributes the PEP must read from the server, why a pure role check is insufficient, and how to test the API against BOLA/IDOR.
 
-### 22.3. Tình huống B — JIT hết hạn
+### 22.3. Scenario B — Expired JIT
 
-Engineer được JIT `service:restart` trong 30 phút. Ticket đã hết hạn nhưng một access token còn claim `ProductionOperator`. Hãy xác định các bước **deactivation, token/session handling, policy re-evaluation, readback** cần làm trước khi đánh dấu verified.
+An engineer received JIT `service:restart` for 30 minutes. The ticket expired, yet an access token still carries `ProductionOperator`. Identify the **deactivation, token/session handling, policy re-evaluation, and readback** steps needed before marking verified.
 
-### 22.4. Tình huống C — Mover và claim cũ
+### 22.4. Scenario C — Mover and stale claims
 
-Lan chuyển bộ phận từ Operations sang Finance. HRIS cập nhật đúng nhưng IdP token cũ vẫn mang `department=Operations`. Vì sao chữ ký token hợp lệ không bảo đảm quyền cũ đã chặn? Đề xuất TTL/revocation/PIP freshness và bước kiểm chứng tại application PEP.
+Lan moves from Operations to Finance. HRIS updates properly, yet an old IdP token still carries `department=Operations`. Why doesn't a valid token signature guarantee old permissions are blocked? Propose TTL/revocation/PIP freshness and verification steps at the app PEP.
 
-### 22.5. Tình huống D — Maker–checker
+### 22.5. Scenario D — Maker–checker
 
-Bình vừa tạo vừa có role phê duyệt giao dịch. Hãy thiết kế condition dùng `createdByIdentityId`, `approvalLimit`, tenant và trạng thái giao dịch; chỉ ra lý do Static SoD hoặc một role name không tự giải quyết toàn bộ yêu cầu.
+Binh holds roles allowing both creating and approving transactions. Design a condition using `createdByIdentityId`, `approvalLimit`, tenant, and transaction state; explain why Static SoD or a single role name does not solve the full requirement alone.
 
-### 22.6. Tình huống E — Break-glass khi IdP lỗi
+### 22.6. Scenario E — Break-glass during IdP outage
 
-IdP không khả dụng trong lúc cần khắc phục production. Một đề xuất là tắt MFA và mở admin API cho tất cả nhân viên trong 2 giờ. Hãy giải thích rủi ro fail-open và mô tả break-glass có scope/owner/audit/review được quản trị trước.
+The IdP is unavailable during a production incident. Someone proposes turning off MFA and opening admin APIs to all staff for 2 hours. Explain the fail-open risk and describe a pre-governed break-glass mechanism with scope/owner/audit/review.
 
-### 22.7. Tình huống F — Service identity owner nghỉ việc
+### 22.7. Scenario F — Service identity owner departs
 
-Job `billing-etl` chạy hàng ngày, owner rời công ty. Có nên xóa workload account ngay lập tức không? Trình bày kế hoạch **bàn giao owner, thu hồi quyền cá nhân, đánh giá/rotation secret, rà soát resource scope và deprovision khi dịch vụ kết thúc**.
+Daily job `billing-etl` runs and its owner leaves the company. Should the workload account be deleted immediately? Outline a plan for **owner handover, personal access revocation, secret assessment/rotation, resource scope review, and deprovisioning upon service retirement**.
 
-### 22.8. Tình huống G — Phân biệt Deny với deprovision
+### 22.8. Scenario G — Distinguishing Deny from deprovisioning
 
-Một policy ABAC từ chối user đã đổi phòng ban, nhưng target vẫn có local role `OpsAdmin` và API key không ràng buộc cùng policy. Hãy chỉ ra **lớp đang bảo vệ**, **đường quyền còn tồn dư**, và những kiểm tra reconciliation phải chạy trước khi đóng Mover.
+An ABAC policy denies a transferred user, yet the target still holds local role `OpsAdmin` and an API key unbound by that policy. Identify **which layer is protecting**, **which residual paths remain**, and which reconciliation checks must run before closing Mover.
 
-### 22.9. Tình huống H — Quyền dự án có hạn
+### 22.9. Scenario H — Time-bound project access
 
-Một chuyên gia được quyền đọc báo cáo dự án trong đúng 14 ngày với phạm vi `project-alpha`. Hãy xác định `effectiveFrom`, `effectiveUntil`, scope/action, approval, attribute source và cách ngăn session/token tiếp tục truy cập sau thời hạn.
+A specialist is granted read access to project reports for exactly 14 days scoped to `project-alpha`. Define `effectiveFrom`, `effectiveUntil`, scope/action, approval, attribute sources, and how to prevent sessions/tokens from continuing access past expiry.
 
-**Điểm cần ghi nhớ:** **Least privilege theo ngữ cảnh** không chỉ giảm số role mà còn **giới hạn hành động, tài nguyên, thời gian, điều kiện xác thực và nguồn quyền có thể thực thi**. RBAC cung cấp quyền nền tảng; ABAC, JIT/PAM, SoD và chính sách phiên giúp quyền **chỉ hiệu lực khi đúng nhiệm vụ**. Trong IAM **Joiner–Mover–Leaver**, cần đồng bộ IdP/SSO, SCIM provisioning và các ứng dụng đích, kiểm soát token/session, rồi **readback/reconciliation actual access** để chứng minh quyền không còn căn cứ đã bị chặn.
-
+**Key takeaway:** **Context-aware least privilege** does more than reduce role counts—it **constrains actions, resources, time, authentication conditions, and enforceable privilege sources**. RBAC provides baseline permissions; ABAC, JIT/PAM, SoD, and session policies keep access **active only for the right task**. In IAM **Joiner–Mover–Leaver**, synchronize IdP/SSO, SCIM provisioning, and target apps, govern tokens/sessions, and **read back/reconcile actual access** to prove unjustified privileges are blocked.

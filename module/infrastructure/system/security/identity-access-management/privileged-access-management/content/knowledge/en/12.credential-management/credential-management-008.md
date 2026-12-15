@@ -1,260 +1,260 @@
-# Credential validation
+# Credential Validation
 
-**Credential validation** trong Privileged Access Management (PAM) là quá trình kiểm tra một credential có đáp ứng những điều kiện xác thực đã xác định hay không, với đúng tài khoản, tài nguyên đích và ngữ cảnh sử dụng. Kết quả phải chỉ rõ điều gì đã được kiểm tra, tại thời điểm nào và còn những giới hạn nào.
+**Credential validation** in Privileged Access Management (PAM) is the process of checking whether a credential satisfies defined authentication conditions for the right account, target resource, and usage context. Results must state clearly what was checked, at what time, and what limitations remain.
 
-Bài học thuộc chương **Credential management**, trong phạm vi kiểm soát tài khoản quản trị, tài khoản dịch vụ và hạ tầng nhạy cảm. Validation hỗ trợ kiểm kê quyền, least privilege, JIT/JEA, vault, luân chuyển credential, giám sát phiên và lưu bằng chứng phục vụ kiểm toán, ứng phó sự cố.
+This lesson belongs to the **Credential management** chapter, within the scope of controlling administrative accounts, service accounts, and sensitive infrastructure. Validation supports entitlement inventory, least privilege, JIT/JEA, vaults, credential rotation, session monitoring, and storing evidence for audit and incident response.
 
-Một secret có trong vault chưa chứng minh rằng hệ thống đích vẫn chấp nhận nó. Ngược lại, một lần kết nối thất bại chưa đủ để kết luận secret sai: nguyên nhân có thể là mạng, trust, tài khoản bị khóa, điều kiện truy cập hoặc lỗi tạm thời. Thiết kế validation cần phân biệt được các trường hợp này trước khi tự động thu hồi, thay đổi hoặc cấp lại credential.
+A secret existing in the vault does not prove the target system still accepts it. Conversely, a single connection failure is not enough to conclude the secret is wrong: the cause may be network, trust, a locked account, access conditions, or a transient error. Validation designs must distinguish these cases before automatically revoking, changing, or re-issuing credentials.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt kiểm tra cấu trúc, xác thực, kiểm tra quyền và kiểm tra sức khỏe kết nối.
-- Thiết kế luồng validation có giới hạn tác động và không làm lộ secret.
-- Phân loại kết quả thành được xác nhận, bị từ chối hoặc chưa đủ căn cứ.
-- Phối hợp validation với luân chuyển, đồng bộ credential và vòng đời quyền.
-- Xác định dữ liệu audit, cách xử lý lỗi và các tình huống thực hành cần kiểm chứng.
+- Distinguish structural checks, authentication, permission checks, and connection health checks.
+- Design validation flows with bounded impact and no secret disclosure.
+- Classify outcomes into confirmed, rejected, or inconclusive.
+- Coordinate validation with rotation, credential synchronization, and privilege lifecycles.
+- Define audit data, error handling, and practical scenarios requiring verification.
 
-## 1. Validation cần trả lời câu hỏi nào?
+## 1. What Questions Must Validation Answer?
 
-Một yêu cầu kiểm tra phải có phạm vi rõ ràng:
+A validation request must have a clear scope:
 
 ```text
-Credential hoặc phiên bản nào?
-  → Dùng cho danh tính nào?
-  → Xác thực với tài nguyên nào?
-  → Bằng phương thức và ngữ cảnh nào?
-  → Cần chứng minh xác thực hay cả một tập quyền cụ thể?
+Which credential or version?
+  → Used for which identity?
+  → Authenticating to which resource?
+  → By which method and context?
+  → Must it prove authentication or also a specific set of permissions?
 ```
 
-Ví dụ, mật khẩu được chấp nhận trên một máy Linux không chứng minh tài khoản có quyền vận hành dịch vụ cần thiết. Một token hợp lệ về chữ ký cũng không chứng minh dịch vụ đích sẽ chấp nhận token đó. Một cổng TCP đang mở không chứng minh credential đúng.
+For example, a password accepted on a Linux machine does not prove the account has privileges to operate the required service. A token with a valid signature also does not prove the target service will accept that token. An open TCP port does not prove the credential is right.
 
-### Các lớp kiểm tra
+### Validation Layers
 
-| Lớp | Câu hỏi | Giới hạn |
+| Layer | Question | Limitations |
 |---|---|---|
-| Cấu trúc và metadata | Dữ liệu có đúng loại, đủ trường và phù hợp chính sách cơ bản không? | Password đúng định dạng vẫn có thể không khớp ở đích |
-| Trust của đích | Có đang trao đổi với đúng máy hoặc dịch vụ không? | Chưa chứng minh credential được chấp nhận |
-| Xác thực | Đích hoặc cơ quan có thẩm quyền có chấp nhận credential trong ngữ cảnh này không? | Chưa chứng minh tài khoản có đúng quyền nghiệp vụ |
-| Phân quyền | Danh tính có thực hiện được tập thao tác đã xác định không? | Một phép thử không chứng minh mọi quyền hiệu lực |
-| Sức khỏe luồng sử dụng | Bên sử dụng thực tế có hoàn thành được bước cần thiết không? | Kết quả phụ thuộc đường mạng, client và thời điểm kiểm tra |
+| Structure and metadata | Is the data the right type, with required fields and compliant with basic policy? | A properly formatted password may still mismatch at the target |
+| Target trust | Are we communicating with the right machine or service? | Does not yet prove the credential is accepted |
+| Authentication | Does the target or authoritative body accept the credential in this context? | Does not yet prove the account has the right business permissions |
+| Authorization | Can the identity perform the defined set of operations? | One probe does not prove all effective permissions |
+| Usage flow health | Can the real consumer complete the necessary step? | Results depend on network path, client, and check timing |
 
-Khi báo cáo, nên giữ các lớp này tách biệt. Một nhãn xanh chung cho tất cả có thể che việc xác thực thành công nhưng quyền quá rộng, hoặc secret chưa được kiểm tra vì mạng đang lỗi.
+When reporting, keep these layers separate. A single green badge for everything can hide that authentication succeeded yet permissions are overly broad, or that the secret was never checked because the network was down.
 
-## 2. Định nghĩa đầu vào trước khi lấy secret
+## 2. Defining Inputs Before Fetching the Secret
 
-Một công việc validation cần các tham chiếu và điều kiện sau:
+A validation job needs the following references and conditions:
 
-- ID tài nguyên, endpoint được phép và danh tính máy đích cần xác minh.
-- ID tài khoản hoặc danh tính, loại credential và phương thức xác thực.
-- Tham chiếu đối tượng vault cùng phiên bản cần kiểm tra.
-- Mục tiêu kiểm tra: cấu trúc, xác thực hay một tập quyền cụ thể.
-- Danh tính worker, đường kết nối và ngữ cảnh được sử dụng.
-- Timeout, ngân sách thử, điều kiện dừng và chủ sở hữu xử lý lỗi.
-- Các sự kiện cần ghi và quy tắc bảo vệ secret trong runtime.
+- Resource ID, allowed endpoint, and target host identity to verify.
+- Account or identity ID, credential type, and authentication method.
+- Vault object reference alongside the version to check.
+- Validation objective: structure, authentication, or a specific permission set.
+- Worker identity, connection path, and context to use.
+- Timeouts, attempt budget, halt conditions, and error-handling owner.
+- Events to log and runtime secret-protection rules.
 
-Không để client tùy ý truyền một địa chỉ đích rồi yêu cầu validator gửi credential quản trị tới đó. Ánh xạ giữa tài nguyên, tài khoản và credential phải đến từ dữ liệu được bảo vệ.
+Do not let clients arbitrarily pass a target address and ask the validator to send administrative credentials there. Mappings between resources, accounts, and credentials must come from protected data.
 
-### Xác định đúng phiên bản
+### Identifying the Exact Version
 
-Nếu chỉ ghi “đã kiểm tra secret X”, kết quả có thể bị gán nhầm sau khi secret đổi. Cần liên kết với phiên bản hoặc một định danh công việc đủ rõ theo khả năng hệ thống.
+If you only record `"checked secret X"`, the result may be misattributed after the secret changes. Link to the version or a sufficiently clear job identifier per system capabilities.
 
-Không dùng việc ghi plaintext, một phần password hoặc hash password vào log để phân biệt phiên bản. Tham chiếu phiên bản được hệ thống quản lý thường phù hợp hơn và tránh tạo dữ liệu có thể hỗ trợ dò giá trị hoặc liên kết secret ngoài mục đích.
+Do not log plaintext, partial passwords, or password hashes to distinguish versions. System-managed version references are generally preferable and avoid creating data that aids guessing values or correlating secrets out of purpose.
 
-### Xác định đúng ngữ cảnh
+### Identifying the Exact Context
 
-Một credential có thể được phép từ connector nhưng bị từ chối từ ứng dụng vì điều kiện mạng, thiết bị, tenant hoặc phương thức xác thực khác nhau. Kiểm tra qua connector chỉ chứng minh kết quả trong ngữ cảnh connector đó.
+A credential may succeed from a connector yet be rejected from an application because network, device, tenant, or authentication method conditions differ. Checking via a connector only proves the outcome in that connector's context.
 
-Nếu mục tiêu là bảo đảm workload thực sự hoạt động, cần kiểm tra hoặc quan sát luồng workload phù hợp, thay vì suy ra hoàn toàn từ một phép đăng nhập của worker PAM.
+If the goal is ensuring workloads actually operate, inspect or observe the appropriate workload flow rather than inferring entirely from a PAM worker login.
 
-## 3. Validation theo từng loại credential
+## 3. Validation by Credential Type
 
-### 3.1 Password
+### 3.1 Passwords
 
-Có thể kiểm tra sự tồn tại của tài khoản, trạng thái chính sách liên quan và thực hiện xác thực theo giao thức đích hỗ trợ. Các thao tác và mức thông tin trả về khác nhau giữa hệ thống.
+Checks may include account existence, relevant policy status, and authenticating via a target-supported protocol. Operations and returned detail levels vary across systems.
 
-Không nên giả định mọi lỗi xác thực đều chỉ ra password sai. Nhiều hệ thống cố ý trả lỗi chung để không tiết lộ tài khoản có tồn tại hay đang bị khóa.
+Do not assume every authentication failure indicates a wrong password. Many systems intentionally return generic errors to avoid disclosing whether an account exists or is locked.
 
-Việc thử đăng nhập có thể tăng bộ đếm lỗi, cập nhật thời điểm sử dụng hoặc tạo phiên. Cần giới hạn số lần thử, đóng tài nguyên đã mở và bảo đảm không gây khóa tài khoản dịch vụ.
+Login attempts can increment failure counters, update last-used timestamps, or create sessions. Limit attempts, close opened resources, and ensure service accounts are not locked out.
 
-### 3.2 Khóa SSH
+### 3.2 SSH Keys
 
-Kiểm tra có thể bao gồm định dạng khóa, khả năng sử dụng khóa riêng hoặc dịch vụ ký, quan hệ với khóa công khai và việc đích chấp nhận xác thực.
+Checks may cover key format, usability of the private key or signing service, relation to the public key, and target acceptance of authentication.
 
-Khóa hợp lệ về cấu trúc không chứng minh khóa công khai còn được cho phép trên máy đích. Một lần SSH thành công cũng chưa chứng minh quyền `sudo`, khả năng truyền tệp hoặc những kênh khác đáp ứng chính sách.
+A structurally valid key does not prove the public key is still authorized on the target host. One successful SSH login also does not prove `sudo` rights, file transfer capabilities, or other channels comply with policy.
 
-Xác minh host key hoặc chứng thư của máy đích trước khi thực hiện xác thực theo thiết kế. Không tự tắt kiểm tra danh tính đích khi validation báo lỗi trust.
+Verify the target machine's host key or certificate prior to authenticating per design. Never disable target identity checks when validation reports a trust error.
 
-### 3.3 Chứng thư và khóa riêng
+### 3.3 Certificates and Private Keys
 
-Tùy mục đích, có thể cần kiểm tra thời hạn, chuỗi tin cậy, mục đích sử dụng, định danh, trạng thái thu hồi và bằng chứng sở hữu khóa riêng. Chứng thư có chữ ký hợp lệ chưa đủ nếu không đúng bên nhận hoặc không phù hợp mục đích.
+Depending on purpose, checks may need lifetime, trust chain, key usage, subject/SAN identifiers, revocation status, and proof of private-key possession. A validly signed certificate is insufficient if issued for the wrong audience or purpose.
 
-Việc không liên lạc được với nguồn kiểm tra thu hồi không tự chứng minh chứng thư bị thu hồi. Cần phân loại theo chính sách và cơ chế xác minh thực tế, bao gồm độ mới của dữ liệu được dùng.
+Unreachability of a revocation-checking source does not itself prove the certificate is revoked. Classify per policy and actual verification mechanisms, including data freshness used.
 
-Một khóa không xuất được từ dịch vụ khóa vẫn có thể bị lạm dụng qua quyền sử dụng. Validation cần kiểm soát danh tính được yêu cầu ký hoặc xác thực, không chỉ kiểm tra rằng không thể tải khóa riêng về.
+A non-exportable key in a key service can still be abused via usage rights. Validation must control which identities may request signing or authentication, not merely verify that the private key cannot be downloaded.
 
-### 3.4 Token và credential cloud/API
+### 3.4 Tokens and Cloud/API Credentials
 
-Cách kiểm tra phụ thuộc loại token và hợp đồng xác thực của dịch vụ:
+Verification depends on token type and the service's authentication contract:
 
-- Token có chữ ký cần được kiểm chứng theo thuật toán, khóa, issuer, đối tượng nhận và điều kiện thời gian mà cơ chế yêu cầu.
-- Token opaque có thể cần kiểm tra qua một cơ quan có thẩm quyền hoặc dịch vụ đích; không thể suy nội dung bằng cách giải mã như token tự chứa.
-- Token hợp lệ cho một dịch vụ không mặc nhiên dùng được ở dịch vụ khác.
-- Thành công ở một API nhận diện danh tính chưa chứng minh mọi thao tác nghiệp vụ đều được phép.
+- Signed tokens must be verified for algorithm, key, issuer, intended audience, and time conditions required by the mechanism.
+- Opaque tokens may require checking via an authority or target service; contents cannot be inferred by decoding them like self-contained tokens.
+- A token valid for one service is not by default usable on another service.
+- Success at an identity-introspection API does not prove all business operations are permitted.
 
-Không nhúng một token thật vào ví dụ, log hoặc công cụ chẩn đoán không được quản lý. Metadata thời hạn do một nguồn không được xác minh cung cấp cũng chưa phải căn cứ để kết luận token hợp lệ.
+Never embed real tokens in examples, logs, or unmanaged diagnostic tools. Expiry metadata provided by an unverified source is also insufficient grounds to conclude a token is valid.
 
-### 3.5 Credential dùng một lần hoặc có thời hạn rất ngắn
+### 3.5 One-Time or Very Short-Lived Credentials
 
-Một phép kiểm tra có thể tiêu thụ mã dùng một lần hoặc làm giảm đáng kể thời gian sử dụng còn lại. Không nên áp dụng một bước đăng nhập thử chung cho mọi loại credential.
+A check can consume a one-time code or drastically reduce remaining usable lifetime. Do not apply a generic test-login step to every credential type.
 
-Có thể cần xác minh điều kiện cấp phát trước, rồi dùng kết quả xác thực của chính giao dịch được phép làm bằng chứng. Cách này phải được thiết kế theo phương thức xác thực thực tế, không tạo một lần sử dụng ngoài dự kiến chỉ để cập nhật trạng thái trong PAM.
+You may need to verify issuance preconditions first, then use the authentication outcome of the authorized transaction itself as evidence. This must align with actual authentication mechanisms rather than creating an unintended use solely to update PAM state.
 
-## 4. Luồng validation tham chiếu
+## 4. Reference Validation Flow
 
 ```mermaid
 flowchart TD
-    A[Nhận công việc và phiên bản cần kiểm tra] --> B[Kiểm tra phạm vi, quyền worker và ngân sách thử]
-    B --> C[Xác minh tài nguyên và trust của đích]
-    C --> D[Nhận credential qua kênh được bảo vệ]
-    D --> E[Thực hiện phép kiểm tra có giới hạn]
-    E --> F[Phân loại xác thực, quyền và kết nối]
-    F --> G[Đóng tài nguyên và dọn dữ liệu tạm]
-    G --> H[Ghi kết quả không chứa secret]
-    H --> I[Tiếp tục workflow hoặc chuyển xử lý]
+    A[Receive job and version to check] --> B[Check scope, worker permissions, and attempt budget]
+    B --> C[Verify resource and target trust]
+    C --> D[Fetch credential over protected channel]
+    D --> E[Execute bounded check]
+    E --> F[Classify auth, permissions, and connectivity]
+    F --> G[Close resources and clean temporary data]
+    G --> H[Log secret-free result]
+    H --> I[Continue workflow or route for handling]
 ```
 
-### Bước 1: Xác minh thẩm quyền công việc
+### Step 1: Verify Job Authority
 
-Worker chỉ nhận các tài nguyên, loại credential và phép thử nằm trong phạm vi được cấp. Một kết quả validation thành công không được dùng để mở rộng sang các tài khoản chưa được onboarding.
+The worker receives only resources, credential types, and probes within granted scope. A successful validation result must not be used to expand to non-onboarded accounts.
 
-Công việc cần có mã định danh và phiên bản để tránh xử lý kết quả cũ như kết quả hiện tại. Nếu credential thay trong lúc công việc đang chạy, hệ thống phải nhận diện thay đổi trước khi cập nhật trạng thái.
+Jobs need an identifier and version to avoid treating stale results as current. If the credential changes while the job is running, the system must detect the change before updating state.
 
-### Bước 2: Kiểm tra điều kiện trước xác thực
+### Step 2: Check Pre-Authentication Conditions
 
-Kiểm tra cấu hình, trạng thái công việc luân chuyển, thời gian và ngân sách thử. Nếu tài khoản đang bị khóa hoặc đích chưa được xác minh, có thể cần dừng trước khi gửi credential.
+Check configuration, rotation job status, time, and attempt budget. If the account is locked or the target is unverified, you may need to stop before sending credentials.
 
-Worker phải phân biệt lỗi điều kiện chuẩn bị với kết quả đích từ chối credential. Không để một lỗi cấu hình bị ghi thành password không hợp lệ.
+The worker must distinguish preparation-condition errors from target credential rejections. Never let a configuration error be recorded as an invalid password.
 
-### Bước 3: Thực hiện phép thử tối thiểu
+### Step 3: Execute Minimal Probe
 
-Chọn một thao tác đủ chứng minh mục tiêu, có phạm vi và timeout rõ ràng. Nếu chỉ cần kiểm tra xác thực, không tự chạy lệnh quản trị hoặc đọc dữ liệu nghiệp vụ.
+Choose an operation sufficient to prove the objective, with explicit scope and timeout. If only authentication needs checking, do not run administrative commands or read business data.
 
-Nếu cần xác nhận quyền, dùng tập quyền và đối tượng kiểm tra đã xác định. Một truy vấn nhỏ vẫn có thể đọc dữ liệu nhạy cảm hoặc giữ lock tùy hệ thống, vì vậy phải hiểu tác động thay vì gọi mọi thao tác đọc là vô hại.
+If permissions must be confirmed, use defined privilege sets and test objects. A small query can still read sensitive data or hold locks depending on the system, so understand the impact rather than calling every read operation harmless.
 
-### Bước 4: Phân loại và đóng tài nguyên
+### Step 4: Classify and Close Resources
 
-Ghi nhận kết quả ở từng lớp, đóng session hoặc connection đã tạo, giải phóng tài nguyên và xử lý dữ liệu tạm theo khả năng runtime. Nếu timeout xảy ra sau khi đích đã xác thực, có thể vẫn tồn tại phiên cần dọn.
+Record per-layer outcomes, close created sessions or connections, release resources, and handle temporary data per runtime capabilities. If a timeout occurs after the target authenticated, a session may still exist requiring cleanup.
 
-### Bước 5: Cập nhật workflow đúng phiên bản
+### Step 5: Update Workflow for the Exact Version
 
-Kết quả phải gắn với credential đã thử và thời điểm quan sát. Nếu công việc phát hiện trạng thái chưa chắc chắn hoặc sai lệch, chuyển tới quy trình xử lý thay vì tự ghi đè secret hoặc reset tài khoản.
+Results must bind to the tested credential and observation timestamp. If the job detects uncertain states or discrepancies, route to remediation workflows rather than overwriting secrets or resetting accounts automatically.
 
-## 5. Phân loại kết quả để tránh tự động hóa sai
+## 5. Classifying Outcomes to Prevent Wrong Automation
 
-Một mô hình hữu ích là giữ ít nhất ba khả năng cho xác thực:
+A useful model keeps at least three possibilities for authentication:
 
-- **Được xác nhận:** có bằng chứng phù hợp rằng phép xác thực đã được chấp nhận trong ngữ cảnh đã kiểm tra.
-- **Bị từ chối:** có phản hồi từ bên có thẩm quyền cho thấy phép xác thực không được chấp nhận; nguyên nhân cụ thể có thể vẫn chưa biết.
-- **Chưa đủ căn cứ:** không hoàn tất được phép kiểm tra hoặc không tin cậy được kết quả.
+- **Confirmed:** adequate evidence shows authentication was accepted in the tested context.
+- **Rejected:** response from an authoritative party indicates authentication was not accepted; exact cause may remain unknown.
+- **Inconclusive:** check could not complete or outcome cannot be trusted.
 
-Không gộp “chưa đủ căn cứ” thành “credential sai”.
+Do not collapse "inconclusive" into "wrong credential."
 
-| Quan sát | Cách hiểu phù hợp | Hành động tham chiếu |
+| Observation | Appropriate interpretation | Reference action |
 |---|---|---|
-| Không phân giải được tên hoặc không kết nối được | Chưa chứng minh gì về credential | Điều tra đường kết nối và cấu hình |
-| Danh tính máy đích không khớp | Không có trust hợp lệ để tiếp tục | Dừng trước khi gửi secret, kiểm tra ánh xạ và trust |
-| Đích trả lỗi xác thực chung | Phép xác thực bị từ chối, nguyên nhân có thể chưa rõ | Giới hạn thử lại, đối chiếu trạng thái tài khoản và log được phép |
-| Có thông tin đáng tin cậy về tài khoản bị khóa hoặc vô hiệu | Trạng thái tài khoản cản trở xác thực | Chuyển chủ sở hữu xử lý; không tự reset password chỉ để thử |
-| Xác thực thành công nhưng thao tác nghiệp vụ bị từ chối | Credential được chấp nhận, quyền hoặc điều kiện chưa đáp ứng | Kiểm tra quyền hiệu lực và mục tiêu sử dụng |
-| Xác thực thành công nhưng quyền vượt thiết kế | Có sai lệch quyền cần xử lý | Hạn chế cấp phát theo chính sách và rà soát quyền |
-| Bị rate limit hoặc timeout | Kết quả chưa chắc chắn hoặc bị giới hạn dịch vụ | Tôn trọng giới hạn, kiểm tra tài nguyên có thể còn tồn tại |
-| Credential hết thời hạn theo kiểm chứng hợp lệ | Không phù hợp để cấp sử dụng mới theo cơ chế đó | Cấp lại hoặc xử lý vòng đời qua workflow được phép |
+| Cannot resolve name or cannot connect | Proves nothing about credential | Investigate connection path and config |
+| Target host identity mismatch | No valid trust to proceed | Halt before sending secret; check mapping and trust |
+| Target returns generic auth error | Authentication rejected; cause may be unclear | Limit retries; check account state and permitted logs |
+| Reliable info indicates locked or disabled account | Account state blocks authentication | Route to owner; do not auto-reset password just to test |
+| Auth succeeds, business operation denied | Credential accepted; permissions or conditions unmet | Check effective privileges and usage goal |
+| Auth succeeds, permissions exceed design | Privilege drift needs handling | Restrict issuance per policy and review privileges |
+| Rate limited or timed out | Outcome uncertain or service-throttled | Respect limits; check for surviving resources |
+| Credential expired per valid verification | Unsuitable for new usage grants under that mechanism | Re-issue or handle lifecycle via authorized workflow |
 
-Sản phẩm có thể dùng những trạng thái khác. Điều cần giữ là ngữ nghĩa đủ rõ để một lỗi mạng không kích hoạt hành động thay đổi credential không cần thiết.
+Products may use different status names. Keep semantics clear enough that a network failure does not trigger unnecessary credential changes.
 
-## 6. Tránh khóa tài khoản và tác động ngoài dự kiến
+## 6. Avoiding Account Lockouts and Unintended Impact
 
-### 6.1 Ngân sách thử ở mức tài khoản
+### 6.1 Account-Level Attempt Budgets
 
-Nhiều validator, proxy và ứng dụng có thể cùng dùng một tài khoản. Giới hạn ba lần thử trên mỗi worker không ngăn được tổng số lần thử lớn nếu nhiều worker chạy đồng thời.
+Multiple validators, proxies, and applications may share one account. A three-attempt limit per worker does not prevent a high total attempt count if multiple workers run concurrently.
 
-Cần phối hợp số lần thử theo tài khoản hoặc phạm vi phù hợp, xét cả hoạt động ngoài PAM và chính sách khóa thực tế. Không suy ra một số lần thử luôn an toàn khi chưa biết bộ đếm, cửa sổ thời gian và các nguồn xác thực khác.
+Coordinate attempt counts per account or appropriate scope, factoring in non-PAM activity and actual lockout policies. Do not assume a retry count is safe without knowing counters, time windows, and other authentication sources.
 
-### 6.2 Phối hợp với luân chuyển
+### 6.2 Coordinating with Rotation
 
-Không chạy các phép thử dùng bản cũ trong khi workflow đang thay credential mà không có cơ chế phối hợp. Điều đó vừa tạo kết quả sai lệch vừa có thể làm khóa tài khoản.
+Do not run checks using the old version while a workflow is changing the credential without coordination. Doing so both produces misleading results and risks locking the account.
 
-Có thể cần khóa công việc, phiên bản, hàng đợi hoặc cơ chế điều phối được hệ thống hỗ trợ. Một khóa hết hạn không tự bảo đảm worker cũ đã dừng; cần xét những công việc tiếp tục chạy sau khi mất thẩm quyền.
+Job locks, versioning, queues, or system-supported coordination may be needed. An expired lock does not guarantee the old worker stopped; consider jobs continuing to run after losing authority.
 
-### 6.3 Thử lại có giới hạn
+### 6.3 Bounded Retries
 
-Lỗi kết nối tạm thời có thể phù hợp với thử lại có backoff và jitter, nhưng vẫn phải giới hạn tổng thời gian và số lần. Lỗi xác thực bị từ chối không nên bị thử lại nhanh liên tục với cùng dữ liệu.
+Transient network errors may suit retries with backoff and jitter, while still capping total duration and count. Rejected authentication errors should not be rapidly retried with the same data.
 
-Nếu nền tảng có độ trễ áp dụng thay đổi, có thể cần cửa sổ chờ và lịch kiểm tra được thiết kế trước. Độ trễ đó không phải lý do bỏ kiểm tra trust, tăng quyền hoặc dùng credential cũ vô hạn.
+If the platform has change-propagation latency, pre-designed wait windows and check schedules may be needed. That latency is not an excuse to skip trust checks, elevate privileges, or use old credentials indefinitely.
 
-### 6.4 Phép kiểm tra vẫn có dấu vết
+### 6.4 Checks Still Leave Traces
 
-Một lần đăng nhập có thể tạo audit, cập nhật last-used, chiếm slot kết nối hoặc tạo phiên tại đích. Điều này có thể chấp nhận được nhưng cần được biết và gắn mã công việc để phân biệt với hoạt động quản trị khác.
+A login creates audit entries, updates last-used timestamps, occupies connection slots, or opens target sessions. This may be acceptable, yet must be known and tagged with job IDs to distinguish from other administrative activity.
 
-Không xóa log của đích để làm validation trông như không có tác động. Dữ liệu hoạt động của validator là một phần bằng chứng vận hành.
+Do not delete target logs to make validation look impact-free. Validator activity data is part of operational evidence.
 
-## 7. Validation trong vòng đời credential
+## 7. Validation Across the Credential Lifecycle
 
-| Thời điểm | Mục tiêu | Điều cần tránh |
+| Timing | Goal | What to avoid |
 |---|---|---|
-| Onboarding | Xác minh ánh xạ tài nguyên, tài khoản và credential được tiếp nhận | Kết luận toàn bộ quyền đã an toàn chỉ vì đăng nhập được |
-| Trước cấp sử dụng theo chính sách | Giảm nguy cơ giao một credential đã biết không phù hợp | Tạo quá nhiều lần đăng nhập thử hoặc kéo dài độ trễ không cần thiết |
-| Sau luân chuyển | Xác nhận phiên bản mới khớp ở đích trong ngữ cảnh đã chọn | Thử bản cũ liên tục hoặc phát hành bản chưa được xác nhận như thể đã đạt |
-| Theo lịch | Phát hiện drift, credential bị đổi ngoài PAM hoặc trạng thái tài khoản thay đổi | Quét đồng loạt gây quá tải hay khóa nhiều tài khoản |
-| Khi có sự cố | Xác định lớp lỗi và phạm vi ảnh hưởng | Dùng validation như một phép thử đăng nhập không giới hạn |
-| Sau khôi phục | Đối soát dữ liệu vault với trạng thái hiện tại ở đích | Tin rằng bản backup luôn chứa credential còn hiệu lực |
+| Onboarding | Verify resource, account, and credential mappings are accepted | Concluding all privileges are safe simply because login works |
+| Before usage release per policy | Reduce risk of handing out a credential already known unsuitable | Creating excessive test logins or unnecessary latency |
+| Post-rotation | Confirm new version matches at target in selected context | Retrying old version continuously or publishing unverified version as passed |
+| Scheduled | Detect drift, out-of-band credential changes, or account state shifts | Mass scanning causing overload or locking many accounts |
+| During incidents | Identify failure layer and impact scope | Using validation as an unlimited login-guessing probe |
+| Post-recovery | Reconcile vault data with current state at target | Assuming backups always hold currently valid credentials |
 
-### Độ mới của kết quả
+### Freshness of Results
 
-Một lần thành công chỉ là quan sát tại một thời điểm. Password có thể bị thay ở đích ngay sau đó; quyền có thể bị thu hồi hoặc token có thể hết hạn.
+One success is only a point-in-time observation. The password could change at the target immediately afterward; permissions could be revoked or tokens expire.
 
-Chính sách có thể quy định kết quả gần nhất được dùng trong bao lâu để hỗ trợ một quyết định, nhưng khoảng thời gian đó không biến kết quả thành bảo đảm tuyệt đối. Cần ghi thời điểm kiểm tra và các điều kiện quan trọng để người vận hành hiểu giới hạn.
+Policy may define how long a recent result can support a decision, yet that window does not turn the result into an absolute guarantee. Record check timestamps and key conditions so operators understand limits.
 
-### Không bỏ qua quyền và JEA
+### Do Not Bypass Privileges and JEA
 
-Validation có thể xác nhận một tài khoản đăng nhập được, nhưng least privilege và JEA hoặc cơ chế hạn chế hành động cần được đánh giá riêng. Chạy một lệnh vận hành thành công chưa chứng minh người dùng không thể chạy nhiều lệnh khác có quyền cao hơn.
+Validation can confirm an account logs in, yet least privilege and JEA or action-limiting mechanisms must be evaluated separately. Running one operational command successfully does not prove the user cannot run higher-privilege commands.
 
-Cần phối hợp dữ liệu cấu hình quyền, audit và các phép thử từ chối có phạm vi. Không dùng một cờ “credential valid” để thay thế toàn bộ kiểm tra quyền đặc biệt.
+Coordinate privilege config data, audits, and scoped deny probes. Never use a `"credential valid"` flag to replace all privileged-access checks.
 
-## 8. Ví dụ: kiểm tra sau luân chuyển tài khoản dịch vụ
+## 8. Example: Post-Rotation Check for a Service Account
 
-Giả sử một ứng dụng sử dụng tài khoản cơ sở dữ liệu do PAM quản lý. Vault và máy đích đang dùng phiên bản `v11`; workflow chuẩn bị chuyển sang `v12`.
+Suppose an application uses a PAM-managed database account. Vault and target currently hold version `v11`; workflow prepares to switch to `v12`.
 
-### 8.1 Luồng thông thường
+### 8.1 Normal Flow
 
 ```text
-Ghi nhận công việc và phiên bản cần thay
-  → Thực hiện thay đổi theo cơ chế của đích
-  → Giữ phiên bản mới trong trạng thái được kiểm soát
-  → Validation đúng tài khoản, đích và ngữ cảnh
-  → Cập nhật bên sử dụng theo kế hoạch
-  → Xác nhận sức khỏe và xử lý bản cũ
+Record job and version to change
+  → Execute change per target mechanism
+  → Hold new version in controlled state
+  → Validate exact account, target, and context
+  → Update consumers per plan
+  → Confirm health and handle old version
 ```
 
-Thứ tự chi tiết phụ thuộc khả năng đích: một số hệ thống chỉ có một password hiệu lực, số khác hỗ trợ nhiều key hoặc danh tính song song. Không mặc định có thể giữ cả hai phiên bản cùng hoạt động.
+Detailed ordering depends on target capabilities: some systems allow only one active password, while others support multiple keys or identities in parallel. Do not assume both versions can stay active together.
 
-### 8.2 Lỗi sau khi đích đã thay đổi
+### 8.2 Error After Target Changed
 
-Tại thời điểm máy đích đã chấp nhận `v12`, kết nối từ worker bị mất trước khi nhận đủ kết quả hoặc lưu hoàn tất. Trạng thái công việc trở nên chưa chắc chắn.
+Once the target accepted `v12`, the worker connection drops before receiving full output or saving completion. Job state becomes uncertain.
 
-Không nên lập tức kết luận `v12` sai, xóa giá trị mới hoặc khôi phục `v11` trong vault như thể đích chưa thay đổi. Cần bảo vệ dữ liệu cần cho reconciliation, kiểm tra trạng thái quan sát được theo quy trình và xác nhận lại quyền thực thi công việc.
+Do not immediately conclude `v12` failed, delete the new value, or restore `v11` in the vault as if the target never changed. Protect data needed for reconciliation, inspect observed state per procedure, and re-confirm job execution authority.
 
-Nếu thử xác thực `v12` thành công, kết quả giúp chứng minh phiên bản mới được đích chấp nhận. Nó vẫn chưa chứng minh mọi instance ứng dụng đã nhận bản mới hoặc pool kết nối không còn dùng trạng thái cũ.
+If testing `v12` authentication succeeds, that helps prove the new version is accepted by the target. It still does not prove every application instance received the new version or connection pools cleared stale state.
 
-### 8.3 Kết quả cho ứng dụng
+### 8.3 Outcome for the Application
 
-Ứng dụng có thể cần reload, restart hoặc làm mới pool. Một phép thử của connector trên đường mạng riêng chưa chứng minh ứng dụng truy cập được bằng cấu hình thực tế.
+The application may need reloads, restarts, or pool refreshes. A connector probe over a private network path does not prove the application can connect using its actual configuration.
 
-Cần kết hợp kết quả validation của PAM với tín hiệu sức khỏe phù hợp từ ứng dụng. Nếu một bên thất bại, giữ thông tin phân loại để biết đang lỗi credential, quyền, đường mạng hay cập nhật bên sử dụng.
+Combine PAM validation outcomes with appropriate health signals from the application. If one side fails, preserve classification to know whether the fault lies in credentials, permissions, network, or consumer updates.
 
-## 9. Hồ sơ kết quả không chứa secret
+## 9. Secret-Free Result Records
 
-Ví dụ dưới đây là dữ liệu giả minh họa mô hình báo cáo, không phải kết quả một phép validation đã chạy:
+The example below is fake data illustrating a reporting model, not the result of an executed validation:
 
 ```yaml
 validation_observation:
@@ -276,90 +276,90 @@ validation_observation:
   secret_value_recorded: false
 ```
 
-Trong hệ thống thực, bổ sung thời điểm, thời lượng, phiên bản policy hoặc profile, người hoặc dịch vụ kích hoạt và trạng thái cleanup khi có. Những trường như `passed` phải đến từ bước kiểm tra thật, không chỉ vì connector trả một phản hồi chung.
+In real systems, add timestamps, duration, policy or profile version, triggering user or service, and cleanup status where applicable. Fields like `passed` must come from real check steps, not merely a generic connector response.
 
-Cần bảo vệ quyền ghi kết quả. Một bên không đáng tin cậy không nên có thể tự đánh dấu credential đã được xác nhận để bỏ qua điều kiện cấp phát.
+Protect result-writing permissions. An untrusted party must not be able to mark a credential validated to bypass release conditions.
 
-### Metadata cũng cần phân quyền
+### Metadata Also Requires Access Control
 
-Tên tài khoản, endpoint, namespace và các lỗi chi tiết có thể tiết lộ cấu trúc hạ tầng. Người xem dashboard không nhất thiết cần mọi dữ liệu mà worker có.
+Account names, endpoints, namespaces, and detailed errors can reveal infrastructure layout. Dashboard viewers do not necessarily need every detail the worker sees.
 
-Có thể dùng mã tham chiếu và phân quyền xem chi tiết theo trách nhiệm. Không vì muốn che secret mà xóa hết ngữ cảnh cần thiết để điều tra; cần chọn dữ liệu đủ dùng và được bảo vệ.
+Use reference IDs and authorize detail viewing by responsibility. Do not strip all context needed for investigation just to hide secrets; choose sufficient, protected data.
 
-## 10. Policy và danh tính cho validator
+## 10. Policy and Identity for Validators
 
-Validator cần danh tính dịch vụ riêng với quyền phù hợp từng nhiệm vụ:
+Validators need a distinct service identity with task-appropriate permissions:
 
-- Đọc hoặc sử dụng những credential được giao, theo khả năng tách quyền của giải pháp.
-- Đọc metadata cần thiết để xác minh tài nguyên, tài khoản và phiên bản.
-- Thực hiện phép kiểm tra đã định trước tại đích.
-- Ghi kết quả và audit theo cơ chế được kiểm soát.
-- Dọn các tài nguyên mà chính phép kiểm tra tạo ra trong phạm vi được phép.
+- Read or use assigned credentials, according to the solution's privilege-separation capabilities.
+- Read metadata needed to verify resources, accounts, and versions.
+- Perform predefined probes at the target.
+- Write results and audits via controlled mechanisms.
+- Clean up resources created by the probe itself within permitted scope.
 
-Không tự cấp cho validator quyền reset mọi mật khẩu, quản lý mọi policy hoặc sửa toàn bộ tài khoản chỉ vì validation có thể thất bại. Quyền kiểm tra và quyền sửa chữa có thể cần hai danh tính hoặc workflow khác nhau.
+Do not grant validators permission to reset any password, manage all policies, or edit all accounts simply because validation can fail. Checking privileges and remediation privileges may require two distinct identities or workflows.
 
-Nếu một credential dùng để validation có quyền quản trị cao ở đích, worker xử lý nó là tài sản nhạy cảm. Cần hardening, bảo vệ bộ nhớ và dump, hạn chế log, giảm đường mạng và kiểm soát người có quyền quản trị worker.
+If a credential used for validation holds high administrative privileges at the target, the worker handling it is a sensitive asset. Apply hardening, memory and dump protection, log limits, network reduction, and access control over worker administrators.
 
-Không nên đưa secret vào tham số dòng lệnh hoặc các đầu ra chẩn đoán có thể thu thập rộng. Sau sử dụng, hạn chế thời gian giữ secret và xử lý dữ liệu tạm theo khả năng nền tảng; không hứa loại bỏ mọi bản sao trong bộ nhớ chỉ bằng xóa một biến.
+Do not put secrets into command-line arguments or broadly collected diagnostic outputs. After use, limit secret retention time and handle temporary data per platform capabilities; do not promise erasing all memory copies by deleting one variable.
 
-## 11. Audit và giám sát vận hành
+## 11. Auditing and Operational Monitoring
 
-Một chuỗi bằng chứng cần liên kết được:
+An evidence chain should link:
 
 ```text
-Sự kiện kích hoạt
-  → Công việc validation
-  → Tài nguyên, tài khoản và phiên bản credential
-  → Danh tính cùng ngữ cảnh worker
-  → Phép kiểm tra và kết quả từng lớp
-  → Hành động tiếp theo cùng kết quả cleanup
+Triggering event
+  → Validation job
+  → Resource, account, and credential version
+  → Worker identity and context
+  → Probes and per-layer outcomes
+  → Subsequent action and cleanup result
 ```
 
-Các dữ liệu hữu ích gồm kết quả bị từ chối, lỗi trust, giới hạn thử, công việc chưa chắc chắn, độ trễ hoàn tất và tỷ lệ credential chưa được xác nhận trong cửa sổ quy định.
+Useful data includes rejected outcomes, trust errors, attempt limits, uncertain jobs, completion latency, and percentage of credentials unverified within defined windows.
 
-### Tín hiệu nên theo dõi
+### Signals to Monitor
 
-- Nhiều tài khoản cùng lỗi kết nối trên một connector: có thể là lỗi mạng hoặc thành phần dùng chung.
-- Một tài khoản bị từ chối sau thay đổi ngoài PAM: có thể có drift hoặc sự cố cần đối soát.
-- Số lần thử tăng nhanh từ nhiều worker: có nguy cơ khóa tài khoản hoặc lỗi điều phối.
-- Validation thành công nhưng cấp sử dụng hoặc ứng dụng thất bại: cần so sánh ngữ cảnh và phiên bản.
-- Quyền tài khoản vượt profile: cần xử lý kiểm soát đặc quyền dù credential vẫn xác thực được.
-- Kết quả quá cũ hoặc thiếu dữ liệu: cần phản ánh chất lượng quan sát, không chỉ hiển thị lần thành công cuối cùng.
+- Multiple accounts failing connectivity on one connector: likely network or shared-component fault.
+- One account rejected after out-of-PAM change: likely drift or incident needing reconciliation.
+- Rapidly rising attempt counts across workers: lockout risk or coordination bug.
+- Validation succeeds while usage release or app fails: compare contexts and versions.
+- Account privileges exceed profile: address privilege control even if the credential authenticates.
+- Stale results or missing data: reflect observation quality rather than displaying only the last success.
 
-Audit ở vault, worker và đích có thể cung cấp những phần khác nhau của bằng chứng. Giữ mã liên kết và đồng bộ thời gian giúp đối chiếu; không giả định một bản ghi phiên hoặc một log đăng nhập tự mô tả đầy đủ toàn bộ công việc.
+Vault, worker, and target audits can provide different pieces of evidence. Preserving correlation IDs and clock synchronization aids comparison; do not assume one session recording or login log describes the entire job.
 
-## 12. Thực hành kiểm chứng quy trình
+## 12. Practice Verifying the Workflow
 
-Trong môi trường lab được phép, dùng tài khoản và dữ liệu giả, xác định trước chính sách khóa và giới hạn ảnh hưởng. Các tình huống sau là gợi ý học tập, không phải báo cáo rằng một hệ thống cụ thể đã được kiểm thử.
+In an authorized lab environment using fake accounts and data, predefine lockout policies and blast-radius limits. The following scenarios are learning suggestions, not reports that a specific system has been tested.
 
-| Tình huống | Điều cần quan sát |
+| Scenario | What to observe |
 |---|---|
-| Credential đúng, đúng đích | Kết quả xác thực được xác nhận và có tham chiếu phiên bản |
-| Credential bị đích từ chối | Không thử vô hạn, không tự reset ngoài quy trình |
-| Mất mạng hoặc dịch vụ không đáp ứng | Được phân loại chưa đủ căn cứ, không tự gắn nhãn password sai |
-| Danh tính máy đích không khớp | Dừng trước khi gửi credential và có sự kiện trust phù hợp |
-| Tài khoản bị khóa hoặc vô hiệu trong lab | Quy trình xử lý không làm tăng tác động hoặc tự mở khóa ngoài quyền |
-| Xác thực được nhưng thiếu quyền nghiệp vụ | Tách kết quả xác thực khỏi kết quả quyền |
-| Quyền vượt mức dự kiến | Phát hiện sai lệch theo khả năng đánh giá, không coi chỉ đăng nhập được là đạt |
-| Credential đổi trong lúc kiểm tra | Kết quả không bị gán cho phiên bản mới chưa được thử |
-| Worker lỗi sau khi đã kết nối | Phiên hoặc tài nguyên thử được đối soát và cleanup |
-| Luân chuyển gặp kết quả chưa chắc chắn | Reconciliation diễn ra trước hành động thử lại có tác động |
-| Token hết hạn hoặc sai đối tượng nhận | Bị xử lý theo cơ chế kiểm chứng token phù hợp |
-| Kiểm tra secret dùng một lần | Không tiêu thụ credential ngoài luồng đã thiết kế |
+| Correct credential, right target | Authentication outcome confirmed with version reference |
+| Credential rejected by target | No infinite retries; no unapproved auto-reset |
+| Network loss or unresponsive service | Classified inconclusive; not auto-labeled wrong password |
+| Target host identity mismatch | Halts before sending credential with appropriate trust event |
+| Account locked or disabled in lab | Handling workflow does not amplify impact or unlock without authority |
+| Authenticates but lacks business privileges | Separates authentication outcome from permission outcome |
+| Privileges exceed expected level | Detects drift per assessment capability; does not equate login with compliance |
+| Credential changes during check | Result not attributed to untested new version |
+| Worker fails after connecting | Probe sessions or resources reconciled and cleaned up |
+| Rotation encounters uncertain outcome | Reconciliation occurs before impactful retry actions |
+| Expired token or wrong audience | Handled by appropriate token-verification mechanisms |
+| Checking one-time secret | Does not consume credential outside designed flow |
 
-Kiểm chứng nên bao gồm cả việc log không chứa secret và người không có quyền không thể tự sửa trạng thái kết quả. Các phép thử cần có điều kiện dừng, cách khôi phục và bằng chứng phù hợp với mục tiêu học tập.
+Verification should cover ensuring logs contain no secrets and unauthorized users cannot edit result statuses. Tests need halt conditions, recovery methods, and evidence aligned with learning objectives.
 
-## 13. Điều kiện bàn giao vận hành
+## 13. Operational Handover Criteria
 
-Một quy trình credential validation sẵn sàng bàn giao khi đã xác định:
+A credential validation workflow is ready for handover when the following are defined:
 
-- Mỗi loại credential có phép kiểm tra và phạm vi kết luận rõ ràng.
-- Tài nguyên, tài khoản, phương thức và phiên bản được liên kết chính xác.
-- Danh tính worker, quyền lấy secret và quyền thực thi ở đích được giới hạn.
-- Ngân sách thử, điều phối, timeout, cleanup và xử lý khóa tài khoản có người chịu trách nhiệm.
-- Kết quả được phân biệt giữa xác thực, quyền, trust và khả năng kết nối.
-- Luân chuyển, cấp sử dụng và reconciliation không dựa vào một nhãn hợp lệ thiếu ngữ cảnh.
-- Audit đủ để điều tra nhưng không chứa giá trị credential.
-- Quy trình xử lý lỗi, quyền sửa chữa và khả năng phục hồi đã được kiểm chứng trong phạm vi phù hợp.
+- Each credential type has clear checks and conclusion boundaries.
+- Resources, accounts, methods, and versions are accurately linked.
+- Worker identities, secret-fetching rights, and target execution rights are bounded.
+- Attempt budgets, coordination, timeouts, cleanup, and lockout handling have accountable owners.
+- Outcomes distinguish authentication, permissions, trust, and connectivity.
+- Rotation, usage release, and reconciliation do not rely on a contextless valid label.
+- Audits suffice for investigation without containing credential values.
+- Error handling, remediation privileges, and recovery capability are verified within appropriate scope.
 
-Validation tạo ra bằng chứng có giới hạn về khả năng sử dụng credential tại một thời điểm. Giá trị của nó nằm ở việc giúp PAM quyết định và xử lý đúng từng lớp lỗi, đồng thời duy trì quyền tối thiểu, vòng đời credential và khả năng truy vết từ vault tới hệ thống đích.
+Validation yields bounded evidence of credential usability at a point in time. Its value lies in helping PAM decide and handle each fault layer accurately while preserving least privilege, credential lifecycle, and traceability from vault to target system.

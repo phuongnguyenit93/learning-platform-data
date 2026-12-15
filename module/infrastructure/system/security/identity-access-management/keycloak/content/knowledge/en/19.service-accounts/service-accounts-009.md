@@ -1,114 +1,114 @@
-# Truy vết hoạt động service account
+# Auditing and Tracing Service Account Activity
 
-Service account cho phép một workload xác thực mà không cần người dùng đăng nhập tương tác. Khi một tiến trình nhập dữ liệu, hệ thống CI/CD hoặc dịch vụ nền dùng danh tính này, người vận hành cần trả lời được: danh tính nào đã xin token, từ đâu, đã thực hiện thao tác gì và ai đã thay đổi quyền của nó trước đó.
+A service account allows a workload to authenticate without an interactive user login. When a data import process, CI/CD system, or background service uses this identity, operators need to answer: which identity requested a token, from where, what operations it performed, and who modified its permissions beforehand.
 
-Trong bài này, ta xây dựng dấu vết cho client `batch-importer` trong realm `platform-prod`. Client đại diện cho tiến trình nhập dữ liệu vào `catalog-api`. Các nguyên tắc áp dụng cho nhiều ngôn ngữ, hệ điều hành và nền tảng triển khai; không phụ thuộc framework ứng dụng.
+In this lesson, we build an audit trail for the `batch-importer` client in the `platform-prod` realm. The client represents a data import process calling `catalog-api`. The principles apply across languages, operating systems, and deployment platforms, independent of application frameworks.
 
-Sau bài học, người học có thể phân biệt các lớp bằng chứng, chọn trường định danh, liên kết sự kiện Keycloak với nhật ký API, phát hiện hành vi bất thường và xác định giới hạn của kết luận điều tra.
+After completing this lesson, you will be able to distinguish evidence layers, choose identifier fields, correlate Keycloak events with API logs, detect anomalous behavior, and define the limits of investigative conclusions.
 
-## 1. Ba câu hỏi cần ba lớp bằng chứng
+## 1. Three Questions Require Three Layers of Evidence
 
-Một access token được cấp thành công chưa chứng minh một thao tác nghiệp vụ đã xảy ra. Ngược lại, API nhận được token hợp lệ không có nghĩa Keycloak vừa nhận một yêu cầu mới: workload có thể tái sử dụng token trong nhiều phút.
+A successfully issued access token does not prove a business operation happened. Conversely, an API receiving a valid token does not mean Keycloak just received a new request: the workload can reuse a token for several minutes.
 
-| Câu hỏi | Nguồn bằng chứng chính | Ví dụ |
+| Question | Primary Evidence Source | Example |
 |---|---|---|
-| Client có xin token thành công hay thất bại không? | Sự kiện xác thực tại Keycloak | Cấp token theo `client_credentials`; từ chối thông tin xác thực client |
-| Ai thay đổi cấu hình, credential hoặc quyền? | Admin events của Keycloak và lịch sử triển khai | Đổi credential, sửa role mapping, thay đổi client scope |
-| Danh tính đã gọi tài nguyên nào, kết quả ra sao? | Nhật ký gateway, resource server và audit nghiệp vụ | Gọi `POST /imports`, bị từ chối quyền xóa, hoàn tất một lô nhập |
+| Did the client succeed or fail in requesting a token? | Authentication events in Keycloak | Token issued via `client_credentials`; client credentials rejected |
+| Who changed configuration, credentials, or permissions? | Keycloak admin events and deployment history | Credential rotated, role mapping edited, client scope modified |
+| Which resources did the identity call and with what outcome? | Gateway, resource server, and business audit logs | Called `POST /imports`, denied delete permission, completed an import batch |
 
-Cần thêm nhật ký workload và nền tảng để biết instance, phiên bản triển khai, lịch chạy, pod hoặc máy chủ nào thực hiện lời gọi. Keycloak thường chỉ biết danh tính đã xác thực và thông tin kết nối mà nó nhận được.
+Workload and platform logs are also needed to know which instance, deployment version, schedule run, pod, or host executed the call. Keycloak typically knows only the authenticated identity and connection metadata it receives.
 
 ```mermaid
 sequenceDiagram
-    participant W as Workload batch-importer
+    participant W as batch-importer workload
     participant K as Keycloak
     participant A as catalog-api
-    participant L as Kho nhật ký tập trung
-    W->>K: Xin access token bằng client_credentials
+    participant L as Central log store
+    W->>K: Request access token via client_credentials
     K-->>W: Access token
-    K->>L: Sự kiện cấp token / lỗi xác thực
-    W->>A: Gọi API kèm token và ngữ cảnh truy vết
-    A->>A: Kiểm tra token và phân quyền
-    A-->>W: Kết quả xử lý
-    A->>L: Nhật ký truy cập và audit nghiệp vụ
-    W->>L: Job, instance, trace và kết quả công việc
+    K->>L: Token issuance / auth error event
+    W->>A: Call API with token and trace context
+    A->>A: Verify token and authorization
+    A-->>W: Processing outcome
+    A->>L: Access log and business audit
+    W->>L: Job, instance, trace, and task result
 ```
 
-Nếu `catalog-api` tự xác minh chữ ký JWT, Keycloak không tham gia vào từng lời gọi API. Vì vậy không thể dùng riêng danh sách sự kiện Keycloak để tái dựng mọi lần đọc hoặc sửa dữ liệu.
+If `catalog-api` verifies JWT signatures locally, Keycloak is not involved in each API call. Therefore, Keycloak's event list alone cannot reconstruct every data read or modification.
 
-## 2. Hiểu đúng sự kiện service account
+## 2. Understanding Service Account Events Properly
 
-### 2.1. Đừng chỉ tìm sự kiện đăng nhập của người dùng
+### 2.1. Do Not Search Only for User Login Events
 
-Trong luồng `client_credentials` của Keycloak 26.2.5, loại sự kiện thành công là `CLIENT_LOGIN`. Khi luồng này ghi nhận lỗi, loại tương ứng là `CLIENT_LOGIN_ERROR`. Cần đối chiếu bản Keycloak đang vận hành và thực hiện một yêu cầu kiểm chứng để xác nhận cấu trúc thực tế; không lọc duy nhất `LOGIN` rồi kết luận service account chưa hoạt động. Căn cứ cho tên sự kiện này là [luồng client credentials của Keycloak 26.2.5](https://github.com/keycloak/keycloak/blob/26.2.5/services/src/main/java/org/keycloak/protocol/oidc/grants/ClientCredentialsGrantType.java).
+In Keycloak 26.2.5's `client_credentials` flow, the success event type is `CLIENT_LOGIN`. When this flow records an error, the corresponding type is `CLIENT_LOGIN_ERROR`. Cross-check your running Keycloak version and run a verification request to confirm exact structure; do not filter solely on `LOGIN` and conclude a service account has been inactive. The basis for these event names is [Keycloak 26.2.5's client credentials flow](https://github.com/keycloak/keycloak/blob/26.2.5/services/src/main/java/org/keycloak/protocol/oidc/grants/ClientCredentialsGrantType.java).
 
-`CLIENT_LOGIN` là dấu vết tại máy chủ định danh. Nó không tự biểu diễn một phiên đăng nhập trình duyệt hay hành động nghiệp vụ của người dùng.
+`CLIENT_LOGIN` is an identity server trail. It does not by itself represent a browser login session or a user business action.
 
-Với yêu cầu thất bại sớm, Keycloak có thể chưa xác định được service-account user. Khi đó `userId` có thể thiếu. Đừng yêu cầu tất cả bản ghi lỗi phải có cả `clientId` và `userId` mới đưa vào điều tra: lỗi từ client chưa biết hoặc tên client sai cũng là tín hiệu cần giữ lại.
+For early-failing requests, Keycloak may not yet have resolved the service-account user. In that case `userId` may be missing. Do not require all error records to carry both `clientId` and `userId` to be included in investigations: failures from unknown clients or misspelled client names are signals worth retaining.
 
-### 2.2. Danh sách session không phải nhật ký hoạt động
+### 2.2. Session Lists Are Not Activity Logs
 
-Mặc định, cách dùng service account không giữ phiên người dùng như một lần đăng nhập tương tác. Tùy cấu hình, phiên và refresh token có thể có hành vi khác. Không dùng trang Sessions hoặc một trường `sessionId` làm điều kiện bắt buộc để nhận diện hoạt động service account. [Hướng dẫn service account](https://www.keycloak.org/docs/26.2.5/server_admin/index.html#_service_accounts) mô tả hành vi mặc định của luồng này.
+By default, service account usage does not maintain a user session like an interactive login. Depending on configuration, sessions and refresh tokens may behave differently. Do not use the Sessions page or a `sessionId` field as a mandatory condition for identifying service account activity. The [service accounts guide](https://www.keycloak.org/docs/26.2.5/server_admin/index.html#_service_accounts) describes the default behavior of this flow.
 
-Một bảng Sessions trống không chứng minh client không xin token. Một chuỗi gọi API dùng chung token cũng không cần sinh thêm sự kiện cấp token cho mỗi request.
+An empty Sessions table does not prove a client is not requesting tokens. A series of API calls sharing one token also does not generate additional token issuance events for every request.
 
-## 3. Chọn định danh để tránh ghép nhầm
+## 3. Choosing Identifiers to Avoid Misattribution
 
-Tên hiển thị giúp con người đọc nhanh, nhưng điều tra cần cả định danh ổn định và bối cảnh môi trường.
+Display names help humans read quickly, yet investigations need both stable identifiers and environment context.
 
-| Trường | Ý nghĩa và cách sử dụng |
+| Field | Meaning and Usage |
 |---|---|
-| Môi trường, cụm, nguồn phát log | Phân biệt production, staging và từng cụm Keycloak hoặc API |
-| Issuer, realm | Xác định không gian danh tính; cùng tên client ở hai realm là hai danh tính khác nhau |
-| `clientId` của Keycloak | Tên OAuth client, ví dụ `batch-importer`; dùng để tìm sự kiện cấp token |
-| ID nội bộ của client | Định danh đối tượng cấu hình client; thường xuất hiện trong đường dẫn quản trị |
-| Service-account user ID | Định danh user gắn với client; có thể xuất hiện ở `userId` của sự kiện và trong `sub` của token theo cấu hình thông thường |
-| `sub` trong token đã xác minh | Chủ thể mà resource server đã xác thực; lưu cùng issuer và chính sách ánh xạ danh tính |
-| `azp` hoặc claim client theo hợp đồng token | Bổ sung danh tính ứng dụng gọi; không mặc định mọi loại token đều có cùng claim |
-| `jti`, nếu có | Định danh token, hữu ích khi theo dõi một token được dùng ở nhiều request |
-| Trace ID, request ID, job ID | Theo dõi một luồng gọi, một lần xử lý HTTP hoặc một lần chạy công việc |
+| Environment, cluster, log source | Distinguishes production, staging, and individual Keycloak or API clusters |
+| Issuer, realm | Defines identity namespace; identical client names in two realms are two distinct identities |
+| Keycloak `clientId` | OAuth client name, e.g. `batch-importer`; used to search token issuance events |
+| Client internal ID | Configuration object identifier; often appears in admin resource paths |
+| Service-account user ID | User identifier bound to client; may appear in event `userId` and token `sub` under common configs |
+| `sub` in verified token | Subject authenticated by resource server; store alongside issuer and identity mapping policy |
+| `azp` or client claim per token contract | Supplements calling application identity; do not assume all token types share the same claims |
+| `jti`, if present | Token identifier; useful when tracking one token used across multiple requests |
+| Trace ID, request ID, job ID | Tracks one distributed call chain, one HTTP handling pass, or one job run |
 
-Một số lỗi dễ gặp:
+Common pitfalls:
 
-- Dùng ID nội bộ của client để lọc trường sự kiện vốn chứa tên `clientId`.
-- Dùng `preferred_username`, chẳng hạn `service-account-batch-importer`, làm khóa duy nhất trong mọi hệ thống.
-- Đồng nhất `aud` với client gọi. Audience chỉ nơi token được phát hành để sử dụng; nó không thay thế danh tính bên gọi.
-- Mặc định `sub` luôn bằng ID user nội bộ dù đã dùng mapper hoặc cơ chế đổi subject.
-- Nhìn thấy cùng địa chỉ IP và kết luận cùng một workload. Nhiều instance có thể đi qua chung NAT hoặc proxy.
+- Using the client's internal ID to filter event fields that contain the `clientId` name.
+- Using `preferred_username`, such as `service-account-batch-importer`, as a unique key across all systems.
+- Equating `aud` with the calling client. Audience indicates where the token was issued to be used; it does not replace caller identity.
+- Assuming `sub` always equals the internal user ID even when mappers or subject-overriding mechanisms are used.
+- Seeing the same IP address and concluding it is the same workload. Multiple instances may traverse shared NAT or proxies.
 
-Nên giữ bản đồ có lịch sử giữa môi trường, issuer, realm, `clientId`, ID client nội bộ, service-account user ID và chủ sở hữu vận hành. Nếu xóa rồi tạo lại client cùng tên, ID cũ và ID mới phải được phân biệt trong dòng thời gian.
+Maintain a historical mapping across environment, issuer, realm, `clientId`, internal client ID, service-account user ID, and operational owner. If a client is deleted and recreated with the same name, old and new IDs must be distinguished on the timeline.
 
-Các claim chỉ trở thành bằng chứng danh tính sau khi resource server đã kiểm tra token: chữ ký hoặc cơ chế xác minh phù hợp, issuer, audience dự kiến và thời hạn. Đọc payload JWT bằng base64 không thực hiện các bước đó.
+Claims become identity evidence only after the resource server validates the token: signature or appropriate verification mechanism, issuer, expected audience, and validity window. Base64-decoding a JWT payload performs none of those steps.
 
-## 4. Bật thu thập trước khi cần điều tra
+## 4. Enabling Collection Before an Investigation Is Needed
 
-### 4.1. Lưu sự kiện trong realm
+### 4.1. Storing Events in the Realm
 
-Trong cấu hình Events của realm, bật lưu user events và chọn những loại phục vụ service account, bao gồm thành công và thất bại của client login. Đặt thời gian lưu phù hợp với nhu cầu tìm kiếm ngắn hạn và tải cơ sở dữ liệu. Tên tab và vị trí thao tác có thể thay đổi theo phiên bản.
+In the realm's Events configuration, enable saving user events and select types relevant to service accounts, including client login successes and failures. Set retention appropriate for short-term lookup and database load. Tab names and UI locations may vary by version.
 
-Bật thêm lưu admin events nếu cần điều tra thay đổi cấu hình. Đánh giá riêng tùy chọn lưu representation: bản biểu diễn thao tác có thể chứa dữ liệu nhạy cảm hoặc thông tin cấu hình rộng hơn nhu cầu theo dõi.
+Also enable saving admin events if configuration changes need auditing. Separately assess the option to include representations: action representations may contain sensitive data or broader config details than monitoring needs.
 
-Lưu sự kiện vào kho của Keycloak và chuyển sự kiện qua event listener là hai đường thu thập khác nhau. Bật một đường không bảo đảm đường kia đã hoạt động. Các khả năng cấu hình được mô tả trong [hướng dẫn auditing của Keycloak](https://www.keycloak.org/docs/26.2.5/server_admin/index.html#configuring-auditing-to-track-events).
+Saving events in Keycloak's store and forwarding events via an event listener are two separate collection paths. Enabling one does not guarantee the other is active. Available capabilities are described in [Keycloak's auditing guide](https://www.keycloak.org/docs/26.2.5/server_admin/index.html#configuring-auditing-to-track-events).
 
-### 4.2. Đưa sự kiện ra hệ thống log
+### 4.2. Shipping Events to the Log System
 
-Có thể dùng listener `jboss-logging` để ghi sự kiện ra log máy chủ rồi chuyển đến kho tập trung. Với cấu hình mặc định được mô tả trong tài liệu Keycloak, sự kiện thành công dùng mức `DEBUG`, còn lỗi dùng `WARN`. Nếu chỉ thu log từ `INFO`, có thể thấy lỗi nhưng bỏ lỡ toàn bộ lần cấp token thành công. Cần kiểm tra cả mức của category `org.keycloak.events`, mức của listener và bộ lọc tại từng log handler hoặc agent. [Tài liệu Logging Event Listener](https://github.com/keycloak/keycloak/blob/main/docs/documentation/server_admin/topics/events/login.adoc) giải thích các mức này.
+The `jboss-logging` listener can write events to server logs for forwarding to a central store. Under the default settings described in Keycloak documentation, success events use level `DEBUG`, while errors use `WARN`. If logs are collected only from `INFO` upward, you may see failures while missing all successful token issuances. Check the level of the `org.keycloak.events` category, the listener level, and filters on every log handler or agent. The [Logging Event Listener documentation](https://github.com/keycloak/keycloak/blob/main/docs/documentation/server_admin/topics/events/login.adoc) explains these levels.
 
-Chỉ mở mức chi tiết cho category và khoảng thời gian cần thiết. Ghi toàn bộ request body hoặc bật log chi tiết rộng khắp có thể đưa thông tin xác thực vào log và làm tăng chi phí vận hành.
+Enable verbose levels only for the necessary category and time window. Logging full request bodies or enabling broad debug logging can leak credentials into logs and increase operational cost.
 
-HTTP access log là nguồn bổ sung để biết request đến endpoint token và mã HTTP; nó không thay thế sự kiện xác thực có ngữ nghĩa. Tương tự, log của Keycloak chỉ bao phủ HTTP đến Keycloak, không phải traffic của mọi API được bảo vệ. Xem [cấu hình logging và HTTP access logging](https://www.keycloak.org/server/logging).
+HTTP access logs are a supplementary source showing requests reaching the token endpoint and HTTP status codes; they do not replace semantic authentication events. Similarly, Keycloak logs cover HTTP traffic to Keycloak only, not traffic to every protected API. See [logging and HTTP access logging configuration](https://www.keycloak.org/server/logging).
 
-### 4.3. Kiểm chứng đường đi của từng loại log
+### 4.3. Verifying Each Log Pipeline Path
 
-Trên môi trường thử nghiệm, dùng client dành riêng để tạo một lần xin token thành công, một lần lỗi credential và một thay đổi role không nhạy cảm có thể hoàn tác. Xác nhận mỗi bản ghi xuất hiện ở nơi dự kiến với đúng realm, client và thời gian.
+In a test environment, use a dedicated client to generate one successful token request, one credential failure, and one reversible non-sensitive role change. Confirm each record appears at its expected destination with the right realm, client, and timestamp.
 
-Việc cấu hình được lưu thành công chỉ xác nhận thao tác quản trị. Nó chưa xác nhận pipeline thu thập đã nhận, phân tích và lập chỉ mục bản ghi. Không dùng credential production để cố tình tạo lỗi kiểm chứng.
+Successfully saving configuration only confirms the admin action. It does not confirm the collection pipeline received, parsed, and indexed records. Never use production credentials to intentionally trigger test errors.
 
-## 5. Chuẩn hóa bản ghi mà không làm mất bằng chứng
+## 5. Normalizing Records Without Losing Evidence
 
-Các ví dụ sau là schema chuẩn hóa do hệ thống quan sát thiết kế, không phải cam kết về JSON nguyên gốc Keycloak. Tên trường và giá trị đã được minh họa để người học thấy mối liên hệ.
+The following examples are normalized schemas designed by an observability system, not guarantees of raw Keycloak JSON. Field names and values are illustrated so learners see the relationships.
 
-### 5.1. Bản ghi cấp token
+### 5.1. Token Issuance Record
 
 ```json
 {
@@ -125,11 +125,11 @@ Các ví dụ sau là schema chuẩn hóa do hệ thống quan sát thiết kế
 }
 ```
 
-Nên lưu riêng thời điểm sự kiện và thời điểm tiếp nhận. Chênh lệch giữa hai thời điểm giúp phân biệt một đợt tấn công mới với một lô log cũ vừa được gửi lại sau khi collector mất kết nối.
+Store event time and ingestion time separately. Differences between the two help distinguish a fresh attack spike from a backlog of old logs replayed after a collector disconnect.
 
-Với lỗi, giữ mã lỗi có cấu trúc nếu nguồn cung cấp. Không suy diễn rằng chuỗi lỗi đã chắc chắn chỉ ra credential bị đánh cắp: cấu hình sai, lỗi triển khai và tấn công có thể tạo tín hiệu tương tự.
+For errors, retain structured error codes if provided by the source. Do not jump to conclusions that an error string proves stolen credentials: misconfigurations, deployment glitches, and attacks can emit similar signals.
 
-### 5.2. Bản ghi tại resource server
+### 5.2. Record at the Resource Server
 
 ```json
 {
@@ -154,48 +154,48 @@ Với lỗi, giữ mã lỗi có cấu trúc nếu nguồn cung cấp. Không su
 }
 ```
 
-Một phản hồi `202` chỉ cho thấy yêu cầu được tiếp nhận để xử lý. Nếu nhập dữ liệu chạy bất đồng bộ, cần audit tiếp theo như `import.completed` hoặc `import.failed`, cùng job ID và số bản ghi xử lý. Access log không đủ để khẳng định giao dịch nghiệp vụ đã hoàn tất.
+A `202` response only shows the request was accepted for processing. If imports run asynchronously, follow-up audits such as `import.completed` or `import.failed`, with job ID and processed record count, are needed. Access logs alone cannot prove a business transaction completed.
 
-Lưu tên route như `/imports/{id}` khi có thể, tránh lưu toàn bộ URL chứa dữ liệu nhạy cảm. Nhật ký từ chối quyền nên ghi permission hoặc policy liên quan, nhưng không cần sao chép toàn bộ token và mọi role.
+Log route templates like `/imports/{id}` where possible, avoiding full URLs containing sensitive data. Authorization denial logs should record the relevant permission or policy, without copying full tokens or every role.
 
-### 5.3. Không ghi credential hoặc token đầy đủ
+### 5.3. Never Log Credentials or Full Tokens
 
-Loại khỏi log các trường như `Authorization`, `client_secret`, client assertion và access token/refresh token nguyên vẹn. Áp dụng che dữ liệu tại cả ứng dụng, proxy, agent thu thập và màn hình hỗ trợ kỹ thuật.
+Exclude fields such as `Authorization`, `client_secret`, client assertions, and raw access/refresh tokens from logs. Apply masking across applications, proxies, collection agents, and support consoles.
 
-Nếu cần liên kết token mà không có `jti` phù hợp, có thể thiết kế fingerprint bằng HMAC có khóa do hệ thống quan sát quản lý. Lưu định danh phiên bản khóa để phục vụ luân chuyển. Fingerprint chỉ giúp đối chiếu các bản ghi được tính theo cùng quy ước; nó không xác minh token, cũng không chứng minh ai đang cầm token. Bản thân fingerprint vẫn nên được giới hạn truy cập và thời gian lưu.
+If tokens must be linked without a suitable `jti`, an HMAC fingerprint keyed by the observability system can be designed. Store the key version ID for rotation. Fingerprints only correlate records computed under the same convention; they neither verify tokens nor prove who holds them. Fingerprints themselves should still have restricted access and retention.
 
-Không tin trường `client_id` do caller tự gửi trong header tùy ý. API phải tạo danh tính audit từ ngữ cảnh xác thực đã kiểm chứng. Header request ID hoặc trace context từ bên ngoài cũng cần được kiểm tra định dạng, giới hạn kích thước và xử lý theo chính sách ở ranh giới tin cậy.
+Do not trust a `client_id` field self-reported by callers in arbitrary headers. The API must derive audit identity from the verified authentication context. External request ID or trace context headers must also be format-validated, size-bounded, and handled per trust-boundary policy.
 
-## 6. Liên kết sự kiện theo mức độ chắc chắn
+## 6. Correlating Events with Stated Confidence
 
-### 6.1. Chuỗi thời gian minh họa
+### 6.1. Illustrative Timeline
 
-| Thời gian UTC | Bằng chứng | Điều có thể kết luận |
+| Time UTC | Evidence | What Can Be Concluded |
 |---|---|---|
-| 01:58:00 | Admin event thay đổi role mapping của service-account user | Có thao tác quản trị tác động đến danh tính; cần xem actor và nội dung thay đổi |
-| 02:00:01 | `CLIENT_LOGIN` của `batch-importer` | Keycloak ghi nhận cấp token thành công |
-| 02:00:02 | API chấp nhận token có subject đã xác minh, tạo import `481` | Yêu cầu tạo import đã vượt qua xác thực và phân quyền tại API |
-| 02:00:04 | Audit `import.completed`, job ID tương ứng | Công việc nhập đã hoàn tất theo bằng chứng của hệ thống nghiệp vụ |
+| 01:58:00 | Admin event modifying role mapping of service-account user | An admin operation affected the identity; inspect actor and change details |
+| 02:00:01 | `CLIENT_LOGIN` for `batch-importer` | Keycloak recorded successful token issuance |
+| 02:00:02 | API accepted token with verified subject, creating import `481` | Import creation request passed authentication and authorization at API |
+| 02:00:04 | Audit `import.completed`, matching job ID | Import job completed per business system evidence |
 
-Thứ tự này gợi ý một chuỗi liên quan, nhưng chỉ gần nhau về thời gian chưa đủ chứng minh sự thay đổi role là nguyên nhân cho quyền được cho phép. Cần đối chiếu mapping thực sự thay đổi, các quyền có trong token tại thời điểm đó và policy API đã áp dụng.
+This sequence suggests a connected chain, yet proximity in time alone does not prove the role change caused the permission to be granted. Compare the exact mapping changed, permissions present in the token at that time, and applied API policy.
 
-### 6.2. Phân biệt ba loại mã tương quan
+### 6.2. Distinguishing Three Correlation Identifiers
 
-- **Event ID** nhận diện một bản ghi sự kiện tại nguồn. Nó không mặc nhiên là token ID.
-- **Token ID hoặc fingerprint** có thể nối nhiều lời gọi dùng cùng token. Nó không tự nối chính xác với sự kiện cấp token nếu nguồn sự kiện không có trường tương ứng đã được kiểm chứng.
-- **Trace ID** nối các span của một lần xử lý phân tán. Workload có thể xin token ở một trace riêng, rồi dùng token đó trong hàng trăm trace khác.
+- **Event ID** identifies one event record at the source. It is not automatically a token ID.
+- **Token ID or fingerprint** can link multiple calls using the same token. It does not automatically tie precisely to the issuance event unless the issuance source carries a verified matching field.
+- **Trace ID** connects spans of one distributed handling pass. A workload may fetch a token in one trace and then use that token across hundreds of other traces.
 
-Không giả định Keycloak tự sao chép một header request ID tùy ý vào tất cả event records. Việc truyền, ghi và giữ trace context cần được thiết kế và kiểm chứng ở từng thành phần.
+Do not assume Keycloak automatically copies an arbitrary request ID header into all event records. Propagating, recording, and retaining trace context must be designed and tested in each component.
 
-Khi có khóa token chung đã xác nhận ở hai nguồn, có thể liên kết chính xác hơn. Khi chỉ có client, realm, thời gian và địa chỉ nguồn, nên gọi kết quả là đối chiếu theo bối cảnh, kèm mức độ tin cậy. Một client có nhiều instance dùng chung secret vẫn không cho biết instance nào đã lấy token chỉ từ danh tính client.
+When a confirmed shared token key exists across two sources, correlation can be precise. When only client, realm, time, and source address are available, label the result contextual correlation with an explicit confidence level. One client with multiple instances sharing a secret still cannot reveal which instance fetched a token from client identity alone.
 
-Trong trường hợp cần quy trách nhiệm theo workload, nên kết hợp danh tính tách biệt, định danh instance từ nền tảng, dữ liệu của secret manager hoặc cơ chế xác thực client có thể phân biệt tốt hơn. Không kỳ vọng một tên service account dùng chung sẽ cung cấp mức chi tiết mà mô hình danh tính không tạo ra.
+Where per-workload attribution is required, combine separated identities, platform-supplied instance IDs, secret manager logs, or client authentication mechanisms offering stronger differentiation. Do not expect a shared service account name to provide granularity the identity model does not create.
 
-## 7. Tìm kiếm sự kiện bằng Admin REST API
+## 7. Searching Events via the Admin REST API
 
-Admin REST API hỗ trợ đọc sự kiện và bộ lọc như client, loại sự kiện, người dùng, thời gian, địa chỉ IP cùng phân trang. Đường dẫn realm dùng tên realm. Các tham số và hành vi cần đối chiếu đúng phiên bản đang chạy trong [Keycloak Admin REST API](https://www.keycloak.org/docs-api/latest/rest-api/#_realms_admin).
+The Admin REST API supports reading events and filtering by client, event type, user, time, IP address, and pagination. Realm paths use the realm name. Cross-check parameters and behavior against your running version in the [Keycloak Admin REST API](https://www.keycloak.org/docs-api/latest/rest-api/#_realms_admin).
 
-Ví dụ dưới đây dùng Bash và `curl`. `AUDIT_READER_TOKEN` được cấp trước bằng quy trình quản trị phù hợp, có quyền đọc sự kiện trong realm và không được in ra terminal. Không cấp thêm quyền quản trị cho chính `batch-importer` chỉ để phục vụ điều tra.
+The example below uses Bash and `curl`. `AUDIT_READER_TOKEN` is provisioned beforehand through a proper administrative workflow with realm event-read permission and is never printed to the terminal. Do not grant extra admin rights to `batch-importer` itself just for investigations.
 
 ```bash
 curl --fail-with-body --silent --show-error --get \
@@ -208,9 +208,9 @@ curl --fail-with-body --silent --show-error --get \
   --data-urlencode 'max=100'
 ```
 
-Tăng offset để đọc các trang tiếp theo; giới hạn tìm kiếm theo cửa sổ thời gian của cuộc điều tra. Nếu thu thập định kỳ bằng API, cần xử lý bản ghi trùng, dữ liệu đến trễ và thay đổi tập kết quả trong lúc phân trang. Không coi `first=100` như checkpoint bền vững của một luồng sự kiện liên tục.
+Increment the offset to read subsequent pages; bound queries to the investigation time window. When polling periodically via the API, handle duplicate records, late-arriving data, and shifting result sets during pagination. Do not treat `first=100` as a durable checkpoint for a continuous event stream.
 
-Khi tìm thay đổi quyền hoặc credential, cần đọc admin events trong cùng khoảng thời gian:
+When searching for permission or credential changes, read admin events over the same timeframe:
 
 ```bash
 curl --fail-with-body --silent --show-error --get \
@@ -220,68 +220,68 @@ curl --fail-with-body --silent --show-error --get \
   --data-urlencode 'max=100'
 ```
 
-Trong admin event, hãy tách **actor thực hiện thao tác** khỏi **tài nguyên bị tác động**. Nếu một quản trị viên sửa quyền của service account, actor là quản trị viên; tài nguyên đích có thể là service-account user hoặc client. Lọc chỉ theo actor là service account sẽ bỏ lỡ thay đổi đó.
+In admin events, separate the **actor performing the operation** from the **affected resource**. If an administrator edits a service account's permissions, the actor is the administrator; the target resource may be the service-account user or client. Filtering only where the actor is the service account will miss that change.
 
-Ngược lại, nếu service account được phép gọi Admin REST API và đã thay đổi một tài nguyên, chính danh tính máy có thể là actor của admin event. Một tài khoản chạy automation quản trị vì vậy cần được truy vết ở cả hai vai trò: xin token và thực hiện thao tác quản trị.
+Conversely, if a service account is permitted to call the Admin REST API and modified a resource, the machine identity itself can be the actor of an admin event. An administrative automation account must therefore be traced in both roles: fetching tokens and performing admin operations.
 
-Đường dẫn tài nguyên có thể chứa ID nội bộ. Hãy tra bản đồ danh tính và xem operation, resource path, actor, thời gian cùng lỗi; đừng ghép chỉ bằng tên client hiển thị.
+Resource paths may contain internal IDs. Consult the identity mapping and examine operation, resource path, actor, timestamp, and errors; do not join solely on client display names.
 
-## 8. Thiết kế phát hiện bất thường có ngữ cảnh
+## 8. Designing Context-Aware Anomaly Detection
 
-| Tín hiệu | Giả thuyết cần kiểm tra | Dữ liệu bổ sung |
+| Signal | Hypothesis to Check | Additional Data |
 |---|---|---|
-| Tăng đột biến `CLIENT_LOGIN_ERROR` | Credential cũ sau rotation, cấu hình nhầm hoặc thử credential | Lịch triển khai, nguồn kết nối, mã lỗi, thay đổi secret |
-| Tần suất xin token tăng mạnh | Mất cache, vòng lặp retry, tăng replica hoặc lạm dụng credential | Số instance, token lifetime, lỗi API, thay đổi workload |
-| Cấp token từ nguồn chưa thấy trước đó | Dịch chuyển hạ tầng hoặc credential bị dùng ngoài vùng dự kiến | NAT, proxy, egress inventory, lịch di chuyển |
-| API từ chối quyền tăng trong khi cấp token vẫn thành công | Token thiếu quyền, sai audience hoặc cố gọi chức năng ngoài phạm vi | Kết quả xác thực, policy API, quyền trong token đã xác minh |
-| Role thay đổi rồi xuất hiện thao tác nhạy cảm | Thay đổi có kế hoạch hoặc leo thang đặc quyền | Actor quản trị, ticket thay đổi, audit nghiệp vụ |
-| Không còn sự kiện của client dự kiến hoạt động | Job dừng, pipeline log lỗi hoặc thay đổi cấu hình thu thập | Heartbeat workload, collector, độ trễ tiếp nhận, endpoint token |
+| Spike in `CLIENT_LOGIN_ERROR` | Stale credential post-rotation, misconfiguration, or credential probing | Deployment schedule, connection source, error codes, secret changes |
+| Sharp rise in token request rate | Cache loss, retry loop, replica scale-out, or credential abuse | Instance count, token lifetime, API errors, workload changes |
+| Token issued from previously unseen source | Infrastructure migration or credential used outside expected region | NAT, proxies, egress inventory, migration schedule |
+| API permission denials rise while token issuance succeeds | Token missing permissions, wrong audience, or out-of-scope calls | Auth outcomes, API policies, permissions in verified tokens |
+| Role changed followed by sensitive operations | Planned change or privilege escalation | Admin actor, change ticket, business audit |
+| Expected active client stops emitting events | Job halted, log pipeline broken, or collection config altered | Workload heartbeats, collectors, ingestion lag, token endpoint |
 
-Ngưỡng phải dựa trên hành vi bình thường của workload. Ví dụ, số lần cấp token phụ thuộc cách cache và số instance, không chỉ số lượng API request. Một đợt scale từ 2 lên 20 replica có thể làm tăng số yêu cầu token hợp lệ mà không có sự cố bảo mật.
+Thresholds must reflect normal workload behavior. For instance, token issuance counts depend on caching and instance count, not merely API call volume. Scaling from 2 to 20 replicas can increase legitimate token requests without a security incident.
 
-Không xây cảnh báo chỉ từ số lỗi tuyệt đối. Nên kết hợp số lần lỗi, tỷ lệ lỗi, số lần thành công, nguồn mới, hành vi API và mức nhạy cảm của quyền. Với client ít hoạt động, một nguồn hoàn toàn mới có thể đáng xem xét hơn hàng trăm lỗi đã biết trong lúc triển khai thử nghiệm.
+Do not build alerts from absolute error counts alone. Combine error counts, error rates, success counts, new sources, API behavior, and permission sensitivity. For a low-activity client, one completely new source IP may deserve more scrutiny than hundreds of known errors during a test rollout.
 
-Metrics giúp nhận ra xu hướng; log và audit giúp điều tra từng sự kiện. Tránh đưa `jti`, trace ID hoặc user ID có số lượng lớn vào nhãn metrics vì chúng tạo cardinality cao. Những giá trị này thích hợp hơn cho log hoặc trace có cơ chế tìm kiếm tương ứng.
+Metrics expose trends; logs and audits support investigating individual events. Avoid placing high-cardinality values like `jti`, trace IDs, or user IDs into metric labels. Those values belong in searchable logs or traces.
 
-## 9. Vận hành dấu vết đáng tin cậy
+## 9. Operating Reliable Audit Trails
 
-### 9.1. Thời gian, proxy và nhiều node
+### 9.1. Time, Proxies, and Multiple Nodes
 
-Đồng bộ thời gian trên Keycloak, workload, gateway và API. Chuẩn hóa timestamp về UTC để liên kết, đồng thời giữ timezone hoặc timestamp gốc khi cần bảo toàn bằng chứng.
+Synchronize clocks across Keycloak, workloads, gateways, and APIs. Normalize timestamps to UTC for correlation while preserving original timezones or timestamps when evidentiary fidelity requires it.
 
-Với Keycloak nhiều node, thu từ tất cả node và gắn nguồn phát. Chuyển request sang node khác không được làm biến mất sự kiện khỏi kho tìm kiếm. Pipeline có thể gửi lại bản ghi sau lỗi mạng; cần cơ chế nhận diện trùng phù hợp với dữ liệu nguồn.
+With multi-node Keycloak, collect from all nodes and tag the emitting source. Routing requests to another node must not cause events to vanish from searchable storage. Pipelines may replay records after network failures; implement deduplication appropriate for the source data.
 
-Địa chỉ IP chịu ảnh hưởng của reverse proxy và cấu hình forwarded headers. Chỉ tin các header này từ proxy được phép. Nếu cấu hình sai ranh giới tin cậy, caller có thể tác động vào thông tin nguồn; nếu không nhận cấu hình proxy phù hợp, mọi sự kiện có thể chỉ mang IP của proxy.
+IP addresses are affected by reverse proxies and forwarded header settings. Trust these headers only from authorized proxies. Misconfigured trust boundaries allow callers to spoof source metadata; missing proxy configuration causes every event to show only the proxy's IP.
 
-### 9.2. Lưu giữ và quyền truy cập
+### 9.2. Retention and Access Control
 
-Kho sự kiện của Keycloak phục vụ tra cứu theo cấu hình lưu giữ; không nên mặc định đó là kho bằng chứng dài hạn chống sửa xóa. Chuyển dữ liệu cần lưu lâu sang hệ thống tập trung, phân quyền đọc/ghi riêng và áp dụng cơ chế bảo toàn phù hợp với yêu cầu tổ chức.
+Keycloak's internal event store serves lookup per retention settings; do not assume it is a tamper-evident long-term evidence archive. Forward long-retention records to a centralized system with separated read/write permissions and integrity protections matching organizational requirements.
 
-Thời gian lưu của Keycloak, log tập trung, trace và audit nghiệp vụ phải được thiết kế cùng nhau. Giữ 90 ngày sự kiện cấp token nhưng chỉ giữ 2 ngày audit nghiệp vụ có thể khiến cuộc điều tra sau một tháng không xác định được dữ liệu đã bị tác động.
+Retention periods across Keycloak, central logs, traces, and business audits must be designed together. Keeping 90 days of token issuance events but only 2 days of business audits can leave an investigation a month later unable to tell which data was affected.
 
-Theo dõi lỗi parse, lượng log bị loại, độ trễ tiếp nhận và tình trạng collector. Một dashboard không có cảnh báo chỉ có ý nghĩa khi đường thu thập vẫn hoạt động. Hạn chế sampling đối với sự kiện bảo mật hoặc audit bắt buộc; nếu có sampling, phải ghi rõ phạm vi và giới hạn suy luận.
+Monitor parse errors, dropped log volume, ingestion lag, and collector health. A quiet dashboard is meaningful only while the collection pipeline is healthy. Avoid sampling security or mandatory audit events; if sampling exists, document its scope and inferential limits.
 
-### 9.3. Rotation không thay thế việc điều tra token đã cấp
+### 9.3. Rotation Does Not Replace Investigating Issued Tokens
 
-Khi phát hiện credential có thể bị lộ, thay credential giúp chặn việc tiếp tục xác thực bằng credential cũ theo cấu hình áp dụng. Không mặc định thao tác này khiến mọi access token đã cấp mất hiệu lực ngay tại các API đang xác minh JWT cục bộ.
+When potential credential exposure is discovered, rotating credentials helps block continued authentication with the old credential per active configuration. Do not assume this action immediately invalidates all already-issued access tokens at APIs verifying JWTs locally.
 
-Cần xác định thời điểm nghi ngờ lộ credential, các lần cấp token, thời hạn token và hành vi tại API trong cửa sổ ảnh hưởng. Biện pháp ngăn chặn tiếp theo phụ thuộc kiến trúc kiểm tra token và chính sách của resource server. Kết luận điều tra phải phân biệt rõ việc đã chặn xin token mới với việc đã chặn sử dụng token cũ.
+Determine the suspected exposure window, token issuances, token lifetimes, and API activity during that window. Further containment depends on token verification architecture and resource server policies. Investigation conclusions must clearly distinguish blocking new token issuance from blocking existing token usage.
 
-## 10. Quy trình điều tra một hoạt động đáng ngờ
+## 10. Procedure for Investigating Suspicious Activity
 
-Giả sử `batch-importer` vốn chỉ nhập dữ liệu vào đầu ngày, nhưng lúc 11:30 UTC API ghi nhận yêu cầu xóa catalog.
+Suppose `batch-importer` normally imports data only at the start of the day, yet at 11:30 UTC the API logs a catalog deletion request.
 
-1. **Bắt đầu từ audit API.** Xác định route, thời điểm, kết quả xác thực, kết quả phân quyền, subject, issuer, token ID nếu có, trace và tài nguyên bị tác động. Phân biệt yêu cầu bị từ chối với hành động xóa đã hoàn tất.
-2. **Xác định danh tính.** Đối chiếu issuer, subject và claim client đã xác minh với bản đồ service account, bao gồm lịch sử xóa hoặc tạo lại client.
-3. **Tìm sự kiện cấp token.** Mở cửa sổ trước thao tác theo thời hạn token và độ lệch đồng hồ có thể có. Không tìm duy nhất vài giây ngay trước request vì token có thể được cache.
-4. **Xem thay đổi quản trị.** Tìm thao tác sửa credential, role, scope hoặc policy liên quan trước sự kiện. Xác định actor và cơ sở của thay đổi.
-5. **Đối chiếu workload.** Tìm trace, job, instance, lịch chạy, lịch triển khai và dữ liệu nền tảng. Xác minh nguồn IP có thuộc egress dự kiến hay không.
-6. **Đánh giá phạm vi và bảo toàn bằng chứng.** Giữ các bản ghi liên quan theo quy trình tổ chức, ghi rõ khoảng trống dữ liệu và độ tin cậy của mối liên hệ. Nếu thiếu khóa token chung, không tuyên bố đã ghép chính xác lần cấp token với request chỉ dựa trên thời gian gần nhau.
+1. **Start from the API audit.** Identify route, timestamp, authentication outcome, authorization outcome, subject, issuer, token ID if available, trace, and affected resource. Distinguish a rejected attempt from a completed deletion.
+2. **Identify the principal.** Cross-reference verified issuer, subject, and client claims against the service account map, including client deletion or recreation history.
+3. **Locate token issuance events.** Open a window prior to the action covering token lifetime and potential clock skew. Do not search only a few seconds right before the request, as tokens can be cached.
+4. **Review admin changes.** Look for modifications to credentials, roles, scopes, or related policies prior to the event. Identify the actor and justification for changes.
+5. **Cross-reference workload telemetry.** Inspect traces, jobs, instances, schedules, deployment history, and platform data. Verify whether the source IP belongs to expected egress.
+6. **Assess scope and preserve evidence.** Retain relevant records per organizational procedure, explicitly documenting data gaps and correlation confidence. Without a shared token key, do not claim an exact 1:1 link between an issuance event and a request solely from temporal proximity.
 
-Một báo cáo tốt có thể kết luận: “API đã từ chối thao tác xóa của subject này; có token được cấp cho client trong cửa sổ phù hợp; chưa xác định được instance đã sử dụng token.” Đây là kết luận có phạm vi rõ ràng, hữu ích hơn việc suy diễn một lần cấp token thành bằng chứng xóa dữ liệu thành công.
+A sound report might conclude: "The API rejected this subject's deletion attempt; a token was issued to the client within the applicable window; which specific instance used the token could not be determined." That is a clearly bounded conclusion, far more useful than extrapolating a token issuance into proof of successful data deletion.
 
-## 11. Kết quả cần đạt
+## 11. Expected Outcomes
 
-Một thiết kế truy vết service account đầy đủ cần cho phép đi từ danh tính trong token đã xác minh đến request API, kết quả nghiệp vụ, sự kiện xác thực và các thay đổi quản trị liên quan. Các khóa liên kết phải có ý nghĩa rõ ràng, nguồn log phải được kiểm chứng và dữ liệu nhạy cảm phải được loại bỏ trước khi lưu.
+A complete service account audit design must enable tracing from the identity in a verified token to API requests, business outcomes, authentication events, and related administrative changes. Correlation keys must have clear semantics, log pipelines must be tested, and sensitive data must be stripped prior to storage.
 
-Giới hạn quan trọng nhất là khả năng quy trách nhiệm: dấu vết chứng minh danh tính máy nào đã được sử dụng, nhưng không tự xác định con người hoặc instance đứng sau một credential dùng chung. Muốn điều tra đến mức chi tiết đó, mô hình danh tính và dữ liệu nền tảng phải được thiết kế tương ứng ngay từ đầu.
+The most important limitation is attribution granularity: trails prove which machine identity was used, not which human or specific instance stood behind a shared credential. To investigate down to that level, the identity model and platform telemetry must be designed accordingly from the start.

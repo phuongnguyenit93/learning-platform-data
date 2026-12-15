@@ -1,50 +1,50 @@
-# Database cloud policy: chính sách phân quyền cơ sở dữ liệu trên cloud
+# Database Cloud Policy: Authorization Policies for Cloud Databases
 
-Một ứng dụng SaaS có thể kiểm tra RBAC/ABAC đúng ở REST API nhưng vẫn để lộ dữ liệu nếu tài khoản chạy ứng dụng được quyền truy vấn mọi bảng trong database, một worker truy cập nhầm tenant, hoặc một tài khoản quản trị cloud có thể tạo snapshot rồi xuất dữ liệu ra bên ngoài. **Database cloud policy** là tập quy tắc và cơ chế kiểm soát **ai được quản trị dịch vụ database, ai được kết nối, được thực hiện thao tác SQL nào và được truy cập những bản ghi thuộc phạm vi nào**.
+A SaaS application may enforce RBAC/ABAC properly at the REST API yet still leak data if the application runtime account can query every table in the database, a worker accesses the wrong tenant, or a cloud administrator account can create a snapshot and export data externally. A **database cloud policy** is the set of rules and mechanisms controlling **who can administer the database service, who can connect, which SQL operations can be executed, and which records within what scope can be accessed**.
 
-Bài học thuộc chương **Cloud và infrastructure** của module `SECURITY_AUTHORIZATION_FUNDAMENTALS`. Nội dung nối mô hình **subject – action – resource – context** với các lớp IAM, database role, quyền đối tượng/tenant, điều kiện ABAC, chính sách vận hành, kiểm toán và kiểm thử truy cập trái phép. Mục tiêu không phải chỉ cấu hình một rule cloud mà là tạo một **chuỗi thực thi quyền hoàn chỉnh, có thể giải thích và kiểm chứng**.
+This lesson belongs to the **Cloud and Infrastructure** chapter of the `SECURITY_AUTHORIZATION_FUNDAMENTALS` module. It connects the **subject – action – resource – context** model across IAM layers, database roles, object/tenant permissions, ABAC conditions, operational policies, auditing, and unauthorized-access testing. The goal is not merely configuring one cloud rule, but building a **complete, explainable, and verifiable permission enforcement chain**.
 
-Ví dụ xuyên suốt: dịch vụ quản lý tài liệu chạy trên một nền tảng cloud, dùng PostgreSQL được quản lý. Tenant A và B dùng chung database nhưng dữ liệu có `tenant_id`. API chạy dưới một workload identity, kết nối database bằng một database principal hạn chế quyền. Người dùng `editor` của tenant A chỉ được sửa tài liệu mà mình sở hữu và chưa bị khóa; không được sửa tài liệu tenant B dù biết chính xác ID.
+Running example: a document management service runs on a cloud platform using managed PostgreSQL. Tenants A and B share a database, with data carrying `tenant_id`. The API runs under a workload identity and connects to the database using a least-privileged database principal. An `editor` user in tenant A may only modify documents they own that are unlocked, and may not modify tenant B documents even when knowing the exact ID.
 
-## 1. Các lớp chính sách cần phân biệt
+## 1. Policy Layers to Distinguish
 
-Nói “đã có cloud IAM nên database an toàn” là một nhầm lẫn. Một kiến trúc thường có nhiều lớp kiểm soát:
+Saying "we already have Cloud IAM, so the database is safe" is a misconception. An architecture typically has multiple control layers:
 
-| Lớp | Câu hỏi chính | Ví dụ |
+| Layer | Core Question | Example |
 | --- | --- | --- |
-| **Cloud control plane** | Ai được tạo, xóa, đổi cấu hình, sao lưu, export database? | Workload A không được tạo snapshot hay sửa firewall |
-| **Network boundary** | Kết nối nào có thể đến database? | Private network, firewall, security group, mTLS/TLS |
-| **Database authentication** | Kết nối nào được nhận là database principal? | Tài khoản/role database hoặc liên kết với identity cloud |
-| **Database authorization** | Database principal được dùng lệnh nào trên schema/table/view/function? | `GRANT SELECT`, `UPDATE(title)`, không `DROP TABLE` |
-| **Row-/column-level control** | Trên bản ghi/cột nào được phép đọc hoặc sửa? | PostgreSQL RLS theo tenant; chỉ cho sửa cột `title` |
-| **Application authorization** | Người dùng nghiệp vụ được hành động nào trên đối tượng thật? | `editor` và owner được `document:update` khi chưa khóa |
-| **Audit và giám sát** | Ai đã cấp quyền, đọc/sửa dữ liệu, đổi policy hoặc tạo backup? | Cloud audit + database audit + application decision log |
+| **Cloud control plane** | Who can create, delete, reconfigure, back up, or export the database? | Workload A cannot create snapshots or edit firewalls |
+| **Network boundary** | Which connections can reach the database? | Private network, firewall, security group, mTLS/TLS |
+| **Database authentication** | Which connections are recognized as a database principal? | Database account/role or cloud-identity-federated login |
+| **Database authorization** | Which commands may the database principal run on schemas/tables/views/functions? | `GRANT SELECT`, `UPDATE(title)`, no `DROP TABLE` |
+| **Row-/column-level control** | On which rows/columns are reads or writes permitted? | PostgreSQL RLS by tenant; only `title` column updatable |
+| **Application authorization** | Which actions may the business user perform on the real object? | `editor` and owner permitted `document:update` while unlocked |
+| **Auditing and monitoring** | Who granted permissions, read/modified data, changed policies, or created backups? | Cloud audit + database audit + application decision log |
 
-**Authentication khác authorization:** đăng nhập database thành công chỉ chứng minh danh tính kết nối đã được chấp nhận; không đồng nghĩa kết nối được phép `SELECT` mọi bảng. Một JWT của người dùng hợp lệ cũng không chứng minh user đó được xem document cụ thể.
+**Authentication differs from authorization:** successfully logging in to a database only proves the connection identity was accepted; it does not mean the connection can `SELECT` every table. A valid user JWT likewise does not prove that user may view a specific document.
 
-**Network policy không thay thế data policy:** chỉ cho phép kết nối từ mạng nội bộ giảm bề mặt truy cập, nhưng nếu workload nội bộ bị chiếm quyền, database vẫn cần giới hạn thao tác và phạm vi dữ liệu.
+**Network policy does not replace data policy:** restricting connections to an internal network reduces attack surface, yet if an internal workload is compromised, the database still needs operation and data-scope limits.
 
-## 2. Tài sản, chủ thể, hành động và ngữ cảnh trong cloud database
+## 2. Assets, Subjects, Actions, and Context in Cloud Databases
 
-Sử dụng cùng cấu trúc `subject – action – resource – context` ở nhiều lớp, nhưng cần tránh nhầm danh tính giữa chúng.
+The same `subject – action – resource – context` structure applies across layers, while avoiding mixing up identities across them.
 
-| Thành phần | Cloud control plane | Database/data plane | Application |
+| Component | Cloud Control Plane | Database/Data Plane | Application |
 | --- | --- | --- | --- |
-| Subject | Cloud identity của admin/pipeline/workload | Database role/principal của connection | User, service actor, tenant membership |
+| Subject | Cloud identity of admin/pipeline/workload | Database role/principal of the connection | User, service actor, tenant membership |
 | Action | Create instance, change config, snapshot, export | Connect, SELECT, INSERT, UPDATE, DELETE, EXECUTE | `document:read`, `document:update`, `report:export` |
-| Resource | DB instance/cluster, snapshot, key, backup | Database, schema, table, row, column, function | Tài liệu, báo cáo, dự án, quan hệ chia sẻ |
+| Resource | DB instance/cluster, snapshot, key, backup | Database, schema, table, row, column, function | Document, report, project, sharing relationship |
 | Context | Environment, project/account, tags, workload trust | Session role, transaction, tenant scope, row state | Owner, membership, classification, MFA, time |
 | Policy source | Cloud IAM/resource policy | GRANT/REVOKE, RLS, view, role | PDP, RBAC/ABAC, object grants |
 
-Một workload identity của `document-service` có thể được cấp quyền kết nối DB nhưng **không** có quyền tạo snapshot, đổi security settings hay đọc secrets của service khác. Khi đã kết nối, database role `app_runtime` chỉ có những quyền trên schema/bảng cần thiết. Sau đó ứng dụng còn phải kiểm tra subject cuối, action và resource thật để bảo vệ dữ liệu khách hàng.
+A workload identity for `document-service` may be granted permission to connect to the DB while having **no** permission to create snapshots, alter security settings, or read secrets of other services. Once connected, database role `app_runtime` holds only permissions on necessary schemas/tables. Thereafter, the application still must verify the end subject, action, and real resource to protect customer data.
 
-Các lớp này tạo **defense in depth**: một lỗi ở một lớp không nên biến thành quyền rộng vô hạn ở tất cả lớp còn lại. Tuy nhiên, không được dùng lớp bổ sung làm lý do bỏ qua authorization ở service.
+These layers provide **defense in depth**: a failure in one layer should not become unlimited access across all remaining layers. However, extra layers must never be used as an excuse to skip service-level authorization.
 
-## 3. Sơ đồ luồng dữ liệu và các trust boundary
+## 3. Data Flow Diagram and Trust Boundaries
 
 ```mermaid
 flowchart TD
-    U[Người dùng / Client] -->|Session hoặc access token| API[API PEP]
+    U[User / Client] -->|Session or access token| API[API PEP]
     API --> AUTH[Authentication + tenant membership]
     AUTH --> PDP[PDP: RBAC / ABAC / object policy]
     API -->|Workload identity| IAM[Cloud IAM / credential broker]
@@ -60,74 +60,74 @@ flowchart TD
     CP --> CAUDIT[Cloud management audit]
 ```
 
-Các ranh giới cần được kiểm chứng:
+Boundaries that must be verified:
 
-1. **Client → API:** `tenantId`, `ownerId`, `roles` trong body/query/header không phải nguồn quyền; phải xác minh danh tính và membership tại server.
-2. **API → cloud identity:** workload cần dùng identity được cấp cho service, không dùng credential toàn quyền của nhà phát triển hoặc root/admin.
-3. **Application → DB pool:** database connection dùng database role riêng có quyền tối thiểu; context tenant/user phải được thiết lập tin cậy và cách ly giữa các request.
-4. **DB role → table/row:** role có `SELECT` trên bảng chưa chắc được xem mọi row nếu RLS được cấu hình; ngược lại RLS có thể bị bỏ qua nếu role có đặc quyền cao.
-5. **Cloud management → snapshot/export:** tài khoản có thể sao lưu hoặc export dữ liệu qua control plane phải được kiểm soát độc lập với `GRANT` trong database.
-6. **Database → backup, replica, analytics:** mỗi bản sao, read replica, export và pipeline ETL tạo thêm đường truy cập dữ liệu phải được cấp quyền, mã hóa và audit riêng.
+1. **Client → API:** `tenantId`, `ownerId`, and `roles` in body/query/headers are not permission authorities; verify identity and membership on the server.
+2. **API → cloud identity:** workloads must use service-assigned identities, not developer admin credentials or root/admin accounts.
+3. **Application → DB pool:** database connections use a dedicated least-privilege database role; tenant/user context must be set trustworthily and isolated across requests.
+4. **DB role → table/row:** a role with `SELECT` on a table cannot necessarily see every row if RLS is configured; conversely, RLS can be bypassed if the role holds elevated privileges.
+5. **Cloud management → snapshot/export:** accounts able to back up or export data via the control plane must be controlled independently from in-database `GRANT`s.
+6. **Database → backups, replicas, analytics:** every copy, read replica, export, and ETL pipeline creates another data-access path requiring separate authorization, encryption, and auditing.
 
-## 4. Cloud IAM: quản trị dịch vụ khác với truy cập dữ liệu
+## 4. Cloud IAM: Service Administration vs. Data Access
 
-**IAM cho control plane** thường giới hạn các API quản trị tài nguyên: tạo/xóa instance, sửa networking, thay cấu hình, quản lý backup/snapshot, restore, export, đọc cấu hình hoặc thay khóa mã hóa. Các thao tác này có thể tác động trực tiếp đến bảo mật dữ liệu.
+**Control-plane IAM** generally restricts infrastructure administration APIs: creating/deleting instances, modifying networking, changing configs, managing backups/snapshots, restores, exports, reading configs, or changing encryption keys. These operations can directly impact data security.
 
-Ví dụ ma trận phân quyền minh họa, không phải policy có cú pháp dùng chung cho mọi cloud:
+Illustrative authorization matrix, not syntax portable across every cloud:
 
-| Principal | Connect/use database | Configure instance | Create/export snapshot | Change network | Manage IAM |
+| Principal | Connect/Use Database | Configure Instance | Create/Export Snapshot | Change Network | Manage IAM |
 | --- | --- | --- | --- | --- | --- |
-| `document-service` | Chỉ DB ứng dụng cần thiết | Deny | Deny | Deny | Deny |
-| `report-worker` | Chỉ dữ liệu báo cáo được cấp | Deny | Deny | Deny | Deny |
-| `migration-pipeline` | Theo cửa sổ migration có phê duyệt | Theo nhu cầu rất hẹp | Deny mặc định | Deny | Deny |
-| `db-operator` | Theo nhiệm vụ và quy trình | Được duyệt trong phạm vi | Quyền đặc biệt, audit | Theo phân quyền | Không tự tăng đặc quyền |
-| `security-auditor` | Quyền đọc log/metadata phù hợp | Deny | Deny | Deny | Deny |
+| `document-service` | Only needed app DB | Deny | Deny | Deny | Deny |
+| `report-worker` | Only granted report data | Deny | Deny | Deny | Deny |
+| `migration-pipeline` | Within approved migration window | Very narrow per need | Deny by default | Deny | Deny |
+| `db-operator` | Per task and procedure | Approved within scope | Special permission, audited | Per authorization | Cannot self-escalate |
+| `security-auditor` | Appropriate log/metadata read access | Deny | Deny | Deny | Deny |
 
-Các nguyên tắc:
+Principles:
 
-- **Least privilege:** chỉ cấp action, resource, environment và thời gian cần thiết.
-- **Separation of duties:** người deploy code không mặc nhiên được quản trị IAM, KMS hoặc xuất toàn bộ snapshot.
-- **Identity của workload:** ưu tiên danh tính gắn với workload và credential ngắn hạn/cơ chế federation được hỗ trợ, giảm phụ thuộc secret tĩnh.
-- **Kiểm soát thực thể nhạy cảm:** backup, snapshot, restore, export, tài khoản quản trị, khóa mã hóa và network changes cần phê duyệt/giám sát.
-- **Chặn leo thang quyền gián tiếp:** quyền gán role cho workload, sửa policy hoặc đọc secret có thể dẫn tới quyền dữ liệu dù principal không được `SELECT` trực tiếp.
-- **Phạm vi môi trường:** principal staging không được tự dùng quyền production; quyền CI/CD tách quyền chạy ứng dụng.
+- **Least privilege:** grant only needed actions, resources, environments, and duration.
+- **Separation of duties:** code deployers do not implicitly administer IAM, KMS, or export full snapshots.
+- **Workload identity:** prefer workload-bound identities and short-lived credentials/supported federation mechanisms, reducing reliance on static secrets.
+- **Control sensitive operations:** backups, snapshots, restores, exports, admin accounts, encryption keys, and network changes require approval/monitoring.
+- **Block indirect privilege escalation:** permissions to assign roles to workloads, modify policies, or read secrets can lead to data access even if the principal cannot `SELECT` directly.
+- **Environment scoping:** staging principals must never automatically exercise production permissions; CI/CD permissions stay separate from runtime permissions.
 
-Cloud IAM **không tự động chuyển một role `editor` nghiệp vụ của user thành database role có đúng quyền trên tài liệu**. Phần lớn ứng dụng dùng một hoặc vài principal của service để kết nối database rồi kiểm soát user tại application/PDP và/hoặc RLS.
+Cloud IAM **does not automatically translate a user's business `editor` role into a database role with exact document permissions**. Most applications use one or a few service principals to connect to the database and then enforce per-user checks in the application/PDP and/or RLS.
 
-## 5. Database authentication và quyền kết nối
+## 5. Database Authentication and Connection Permissions
 
-Có nhiều cách xác thực vào database được quản lý: password/secret, certificate, cơ chế login liên kết danh tính cloud hoặc token kết nối ngắn hạn. Tên và chi tiết hỗ trợ tùy nhà cung cấp, loại engine và cấu hình cụ thể.
+Managed databases support multiple authentication methods: passwords/secrets, certificates, cloud-identity-linked logins, or short-lived connection tokens. Names and support details depend on provider, engine, and specific configuration.
 
-Bất kể chọn cách nào, cần kiểm tra:
+Regardless of method chosen, verify:
 
-- Database chỉ nhận principal đúng môi trường, instance, DB name và mục đích sử dụng.
-- Ứng dụng không giữ credential admin hoặc tài khoản sở hữu tất cả schema.
-- Credential và token có giới hạn thời hạn, được xoay vòng/thu hồi; pool xử lý refresh mà không gây lỗi diện rộng.
-- Kết nối dùng kênh mã hóa phù hợp, kiểm tra danh tính server/certificate theo cấu hình bảo mật đã chọn.
-- Kết nối bị từ chối không tự chuyển sang user quyền cao hoặc chuỗi kết nối khác.
-- Số kết nối, thời gian chờ và quota có giới hạn để giảm cạn pool khi DB lỗi.
+- The database accepts principals only from the right environment, instance, DB name, and intended purpose.
+- The application never holds admin credentials or an account owning all schemas.
+- Credentials and tokens are time-bounded and rotated/revoked; connection pools handle refresh without widespread outages.
+- Connections use appropriate encrypted channels, verifying server identity/certificates per selected security configuration.
+- Rejected connections never fall back to a higher-privilege user or alternate connection string.
+- Connection counts, timeouts, and quotas are bounded to mitigate pool exhaustion during DB failures.
 
-**Kết nối thành công không chứng minh row-level authorization**: service có thể được `CONNECT` vào database nhưng không được quyền đọc bảng nhạy cảm, hoặc chỉ được đọc row theo tenant đã xác minh.
+**A successful connection does not prove row-level authorization:** a service may hold `CONNECT` to the database yet lack permission to read sensitive tables, or only be permitted to read rows matching a verified tenant.
 
-## 6. Thiết kế role và GRANT trong database
+## 6. Designing Database Roles and `GRANT`s
 
-Ở PostgreSQL, có thể dùng database role phục vụ từng nhu cầu:
+In PostgreSQL, dedicated database roles can serve specific needs:
 
-| Role (minh họa) | Mục đích | Quyền nên có |
+| Role (Illustrative) | Purpose | Intended Permissions |
 | --- | --- | --- |
-| `app_runtime` | API đọc/cập nhật tài liệu | Chỉ bảng/cột và operation cần thiết |
-| `report_readonly` | Worker/report | Đọc view/dataset đã lọc theo chính sách |
-| `migration_owner` | Migration schema/RLS có kiểm soát | DDL theo quy trình, không dùng trong runtime |
-| `audit_writer` | Ghi sự kiện audit | Chỉ append bảng/outbox phù hợp |
-| `ops_break_glass` | Xử lý sự cố đặc biệt | Quyền tạm thời, approval, logging và thu hồi |
+| `app_runtime` | API reading/updating documents | Only required tables/columns and operations |
+| `report_readonly` | Worker/reporting | Read policy-filtered views/datasets |
+| `migration_owner` | Controlled schema/RLS migrations | Procedural DDL, never used at runtime |
+| `audit_writer` | Recording audit events | Append-only on appropriate tables/outboxes |
+| `ops_break_glass` | Special incident handling | Temporary permissions, approval, logging, and revocation |
 
-Một câu lệnh `GRANT SELECT ON app.documents TO app_runtime` có thể cần cho việc đọc, nhưng chỉ có GRANT table **chưa đủ** hạn chế row. Hãy phối hợp column privileges, view/procedure được review, RLS và logic nghiệp vụ.
+A statement like `GRANT SELECT ON app.documents TO app_runtime` may be needed for reads, yet table-level GRANT alone is **not enough** to restrict rows. Combine column privileges, reviewed views/procedures, RLS, and business logic.
 
-Ví dụ role runtime chỉ cần xem các cột cơ bản và sửa tiêu đề:
+Example runtime role needing only to view basic columns and edit titles:
 
 ```sql
--- Giả định role app_runtime đã được tạo bởi provisioning và không
--- có SUPERUSER, BYPASSRLS, CREATE ROLE hoặc quyền chủ sở hữu bảng.
+-- Assumes role app_runtime was created by provisioning and does NOT
+-- hold SUPERUSER, BYPASSRLS, CREATE ROLE, or table ownership.
 GRANT USAGE ON SCHEMA app TO app_runtime;
 
 GRANT SELECT (id, tenant_id, owner_id, title, locked)
@@ -136,26 +136,26 @@ GRANT SELECT (id, tenant_id, owner_id, title, locked)
 GRANT UPDATE (title)
   ON app.documents TO app_runtime;
 
--- Không cấp UPDATE(tenant_id), UPDATE(owner_id),
--- UPDATE(locked), DELETE hay TRUNCATE chỉ vì API có quyền đổi tiêu đề.
+-- Do not grant UPDATE(tenant_id), UPDATE(owner_id),
+-- UPDATE(locked), DELETE, or TRUNCATE just because the API can rename titles.
 ```
 
-Với dịch vụ có nhiều chức năng, không nhất thiết một role có thể bao phủ toàn bộ. Có thể chia role runtime theo loại workload, resource và rủi ro. Tuy vậy, tăng quá nhiều role cần quản lý vòng đời và mapping đúng; số lượng role nhiều không tự bảo đảm chính sách đúng.
+For services with diverse functionality, a single role may not fit everything. Runtime roles can be split by workload type, resource, and risk. However, adding many roles requires lifecycle management and accurate mapping; having more roles alone does not guarantee sound policies.
 
-**Lưu ý:** các quyền `TRUNCATE`, DDL, gọi function có `SECURITY DEFINER`, export file/snapshot hoặc quyền đọc qua view khác có thể vượt các kiểm tra dự kiến. Cần audit toàn bộ đường truy cập, không chỉ `SELECT` và `UPDATE`.
+**Note:** `TRUNCATE`, DDL, calling `SECURITY DEFINER` functions, file/snapshot exports, or reading through other views can bypass expected checks. Audit all access paths, not only `SELECT` and `UPDATE`.
 
-## 7. Row-Level Security (RLS) trong PostgreSQL
+## 7. Row-Level Security (RLS) in PostgreSQL
 
-RLS giúp database áp dụng điều kiện xem/sửa theo **từng hàng**. Ví dụ đơn giản trên bảng tài liệu có các cột `id`, `tenant_id`, `owner_id`, `title` và `locked`:
+RLS enables the database to enforce read/write conditions **per row**. Simple example on a documents table with columns `id`, `tenant_id`, `owner_id`, `title`, and `locked`:
 
 ```sql
--- Giả định schema/bảng và role app_runtime đã tồn tại,
--- bảng do migration_owner sở hữu.
+-- Assumes schema/table and role app_runtime already exist,
+-- and table is owned by migration_owner.
 ALTER TABLE app.documents ENABLE ROW LEVEL SECURITY;
 ALTER TABLE app.documents FORCE ROW LEVEL SECURITY;
 
--- Tenant context phải được ứng dụng xác minh trước khi set.
--- Thiếu setting => NULL => không khớp row; setting UUID sai => lỗi.
+-- Tenant context must be verified by the application before setting.
+-- Missing setting => NULL => matches no rows; invalid UUID => error.
 CREATE POLICY documents_read_tenant
 ON app.documents
 FOR SELECT TO app_runtime
@@ -163,7 +163,7 @@ USING (
   tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid
 );
 
--- Đổi title chỉ nếu subject là owner, cùng tenant và chưa khóa.
+-- Rename title only if subject is owner, same tenant, and unlocked.
 CREATE POLICY documents_update_owner_unlocked
 ON app.documents
 FOR UPDATE TO app_runtime
@@ -179,42 +179,42 @@ WITH CHECK (
 );
 ```
 
-**Hiểu đúng `USING` và `WITH CHECK`:**
+**Understanding `USING` and `WITH CHECK`:**
 
-- Với `SELECT`, `USING` giới hạn hàng có thể nhìn thấy.
-- Với `UPDATE`, `USING` kiểm tra hàng cũ mà operation được phép tác động; `WITH CHECK` kiểm tra hàng sau cập nhật có còn thỏa ràng buộc hay không.
-- Nếu không có chính sách áp dụng, PostgreSQL RLS sử dụng mặc định từ chối đối với role bị RLS chi phối.
-- Các policy thường được kết hợp theo ngữ nghĩa permissive/restrictive của PostgreSQL. Thêm một permissive `UPDATE` policy khác có thể tạo nhánh **OR** ngoài dự kiến; cần review cách kết hợp tất cả policy, không chỉ từng policy riêng.
-- `GRANT UPDATE(title)` hạn chế cột được sửa; `WITH CHECK` bảo vệ điều kiện trên row. Cả hai cần thiết, và ứng dụng vẫn phải xác định action thật để chặn nghiệp vụ sai.
+- For `SELECT`, `USING` restricts which rows are visible.
+- For `UPDATE`, `USING` checks existing rows the operation may touch; `WITH CHECK` validates that the updated row still satisfies constraints.
+- If no policy applies, PostgreSQL RLS defaults to deny for roles subject to RLS.
+- Policies combine under PostgreSQL's permissive/restrictive semantics. Adding another permissive `UPDATE` policy can create an unintended **OR** branch; review the combination of all policies, not just each policy in isolation.
+- `GRANT UPDATE(title)` restricts modifiable columns; `WITH CHECK` protects row conditions. Both are needed, and the application still must determine the real action to block invalid business operations.
 
-**Giới hạn đặc biệt quan trọng:**
+**Critical limitations:**
 
-1. Role có đặc quyền `BYPASSRLS` hoặc superuser có thể vượt RLS. Table owner thường được miễn RLS nếu không dùng `FORCE ROW LEVEL SECURITY`; `FORCE` không biến superuser/BYPASSRLS thành role thông thường.
-2. `current_setting('app.tenant_id', true)` chỉ lấy giá trị session/transaction. **Giá trị này không phải bằng chứng độc lập về tenant.** Nếu client có thể thực thi SQL tùy ý dưới cùng DB role, client có thể tìm cách sửa setting và phá ranh giới.
-3. Chỉ trusted backend được thiết lập context từ session/membership đã xác minh; ngăn SQL injection, không cho khách hàng kết nối trực tiếp bằng runtime credential và giới hạn execute/function có thể thay đổi ngữ cảnh.
-4. RLS không tự bảo vệ mọi tài sản: thao tác quản trị cloud, backup, một số function/view có quyền khác, logging, file export và truy vấn qua service khác đều cần kiểm soát riêng.
-5. Ví dụ là **một phần cấu hình minh họa**; production phải xem xét RLS với `INSERT`/`DELETE`, các role khác, view, function, migration và policy phiên bản thực tế.
+1. Roles with `BYPASSRLS` or superuser privileges bypass RLS. Table owners are typically exempt from RLS without `FORCE ROW LEVEL SECURITY`; `FORCE` does not turn superuser/`BYPASSRLS` into an ordinary role.
+2. `current_setting('app.tenant_id', true)` merely reads session/transaction settings. **This value is not an independent proof of tenant.** If a client can execute arbitrary SQL under the same DB role, it can attempt to alter settings and break isolation.
+3. Only a trusted backend may set context from verified sessions/memberships; prevent SQL injection, disallow direct customer connections with runtime credentials, and restrict `EXECUTE` on functions capable of altering context.
+4. RLS alone does not protect every asset: cloud admin actions, backups, functions/views running with other privileges, logging, file exports, and queries via other services all require separate controls.
+5. The example is an **illustrative partial config**; production must account for RLS on `INSERT`/`DELETE`, other roles, views, functions, migrations, and live policy versions.
 
-Không dùng RLS như một lớp “thần kỳ” tự sửa mọi lỗi authorization ở API. Nếu ứng dụng sai nguồn subject hoặc tenant thì RLS dùng đúng cú pháp vẫn có thể áp dụng **sai ngữ cảnh**.
+Never treat RLS as a "magic layer" that automatically fixes authorization bugs in the API. If the application supplies the wrong subject or tenant, syntactically valid RLS will enforce the **wrong context**.
 
-## 8. Connection pooling: tránh rò tenant context giữa các request
+## 8. Connection Pooling: Preventing Tenant Context Leaks Across Requests
 
-Cloud database thường được truy cập qua connection pool để giảm overhead tạo kết nối. Một kết nối vật lý có thể được tái sử dụng cho nhiều user và tenant.
+Cloud databases are typically accessed through connection pools to reduce connection setup overhead. One physical connection may be reused across multiple users and tenants.
 
 Anti-pattern:
 
 ```text
-Request tenant A:
-  SET app.tenant_id = 'tenant-A';    -- setting tồn tại ở session
+Tenant A request:
+  SET app.tenant_id = 'tenant-A';    -- setting persists on session
   SELECT ...;
-  trả connection về pool
+  return connection to pool
 
-Request tenant B:
-  quên đặt lại tenant context
-  SELECT ...;                       -- vô tình kế thừa tenant-A
+Tenant B request:
+  forgets to reset tenant context
+  SELECT ...;                       -- accidentally inherits tenant-A
 ```
 
-Cách an toàn hơn là thiết lập context **trong cùng transaction** bằng `SET LOCAL` hoặc `set_config(name, value, true)`, bảo đảm transaction kết thúc sẽ loại bỏ giá trị cục bộ:
+A safer approach sets context **within the same transaction** using `SET LOCAL` or `set_config(name, value, true)`, ensuring the local value is cleared when the transaction ends:
 
 ```sql
 BEGIN;
@@ -222,7 +222,7 @@ BEGIN;
 SELECT set_config('app.tenant_id', :verified_tenant_uuid, true);
 SELECT set_config('app.subject_id', :verified_subject_uuid, true);
 
--- Dùng cùng connection trong transaction và query parameterized.
+-- Use the same connection in the transaction and parameterized queries.
 SELECT id, title
 FROM app.documents
 WHERE id = :document_id;
@@ -230,27 +230,27 @@ WHERE id = :document_id;
 COMMIT;
 ```
 
-Với transaction rollback cũng phải bảo đảm connection được trả về pool đúng cách. Trong ứng dụng thật, kiểm tra driver và pooler có hỗ trợ transaction-local settings theo chế độ pooling đang sử dụng hay không; không giả định session affinity của transaction pooling hoặc statement pooling.
+Even on transaction rollback, ensure connections are properly returned to the pool. In real applications, verify whether your driver and pooler support transaction-local settings under the active pooling mode; never assume session affinity under transaction pooling or statement pooling.
 
-**Không dựa chỉ vào tenant GUC để bảo vệ một hệ thống cho phép người dùng gửi raw SQL.** Ở trust model như vậy, cần cơ chế mạnh hơn như vai trò/credential được tách, policy tại gateway/proxy đáng tin cậy hoặc mô hình database isolation khác. Nếu có SQL injection trong backend, kẻ tấn công có thể phá nhiều giả định về nguồn context dù RLS đang bật.
+**Do not rely solely on a tenant GUC to protect a system allowing users to submit raw SQL.** In that trust model, stronger mechanisms are required—such as separate roles/credentials, policies at a trusted gateway/proxy, or a different database isolation model. If SQL injection exists in the backend, an attacker can break many context assumptions even with RLS enabled.
 
-## 9. Ví dụ TypeScript: cập nhật tài liệu qua transaction và RLS
+## 9. TypeScript Example: Updating a Document via Transaction and RLS
 
-Ví dụ minh họa Node.js dùng thư viện `pg`. `VerifiedContext` phải được middleware và membership service ở server tạo ra; không nhận trực tiếp subject/tenant từ JSON body. `authorizeDocumentUpdate` là PDP/application authorization đã xác minh đúng role, grant và action trước khi truy vấn cập nhật.
+Illustrative Node.js example using the `pg` library. `VerifiedContext` must be produced by server middleware and membership services; never accept subject/tenant directly from a JSON body. `authorizeDocumentUpdate` is the PDP/application authorization verifying proper role, grants, and action before running the update query.
 
 ```ts
 import type { Pool, PoolClient } from "pg";
 
 type VerifiedContext = Readonly<{
-  subjectId: string;        // UUID từ danh tính đã xác thực
-  tenantId: string;         // UUID đã đối chiếu membership
+  subjectId: string;        // UUID from authenticated identity
+  tenantId: string;         // UUID verified against membership
   requestId: string;
 }>;
 
 type Ports = {
   pool: Pool;
-  // Bên trong port phải tải document thật theo tenant tin cậy, kiểm owner,
-  // locked, role/grants và policy; không quyết định chỉ từ documentId.
+  // Inside port, load real document in trusted tenant, check owner,
+  // locked, role/grants, and policy; never decide solely from documentId.
   authorizeDocumentUpdate(input: {
     subjectId: string;
     tenantId: string;
@@ -295,8 +295,8 @@ export async function renameDocument(
   try {
     await client.query("BEGIN");
 
-    // Chỉ trusted backend mới được gọi với context đã kiểm chứng.
-    // true: setting chỉ có hiệu lực trong transaction hiện tại.
+    // Only trusted backend may invoke with verified context.
+    // true: setting applies only within the current transaction.
     await client.query(
       "SELECT set_config('app.tenant_id', $1, true), " +
       "set_config('app.subject_id', $2, true)",
@@ -313,8 +313,8 @@ export async function renameDocument(
     );
 
     if (result.rowCount !== 1) {
-      // Chỉ có 0 hoặc 1 row cho ID khóa chính; 0 có thể do
-      // không tồn tại, sai tenant, sai owner, locked hoặc RLS.
+      // Primary key ID yields 0 or 1 row; 0 may result from
+      // non-existence, wrong tenant, wrong owner, locked, or RLS.
       throw new NotFoundOrForbidden();
     }
 
@@ -329,83 +329,83 @@ export async function renameDocument(
 }
 ```
 
-Mẫu này có ba ranh giới:
+This pattern establishes three boundaries:
 
-1. **PDP tại application** xác định `Permit` cho action `document:update` theo role, grants và policy; một token hợp lệ không tự đủ.
-2. **Điều kiện WHERE** nêu rõ tenant, owner, lock và ID, hạn chế rủi ro khi lớp policy/RLS cấu hình sai.
-3. **RLS + column GRANT** giới hạn thứ database role được phép thay đổi, ngay cả khi một route khác vô ý dùng query rộng hơn.
+1. **Application PDP** determines `Permit` for action `document:update` based on roles, grants, and policy; a valid token alone is insufficient.
+2. **WHERE clause** explicitly specifies tenant, owner, lock state, and ID, limiting risk if policy/RLS layers are misconfigured.
+3. **RLS + column GRANT** constrain what the database role may alter, even if another route accidentally runs a broader query.
 
-**Những việc còn phải triển khai trong production:**
+**Additional requirements for production:**
 
-- Ràng buộc tenant/subject đã xác minh với session và membership, kiểm soát revocation/grant freshness; không cho client sửa `VerifiedContext`.
-- Xác định chiến lược nhất quán khi quyền/owner/lock thay đổi giữa `authorizeDocumentUpdate` và `COMMIT`. Điều kiện trong `WHERE` chống thay đổi owner/lock/tenant của row, nhưng **không tự phát hiện role/membership bị thu hồi độc lập**. Có thể cần grant version/epoch, transaction phù hợp hoặc tái kiểm tra theo yêu cầu an ninh.
-- Quản lý lỗi `COMMIT`/network mà kết quả ghi chưa biết; sử dụng operation ID/idempotency với thao tác cần retry.
-- Ghi application audit và audit nghiệp vụ đúng kết quả commit, có thể dùng transactional outbox với các hành động nhạy cảm. Ví dụ trên chưa có audit bền vững.
-- Đảm bảo `app_runtime` không sở hữu bảng và không có `BYPASSRLS`/superuser, không thể chạy migration/DDL hoặc gọi các function tăng đặc quyền ngoài dự kiến.
-- Xem xét trường hợp pooler thay đổi kết nối, transaction timeout, context reset, SQL injection và lỗi DB; không chỉ dựa vào ví dụ để kết luận đã an toàn.
+- Bind verified tenant/subject to session and membership, controlling revocation/grant freshness; prevent clients from modifying `VerifiedContext`.
+- Define a consistency strategy when permissions/owner/lock change between `authorizeDocumentUpdate` and `COMMIT`. The `WHERE` clause guards against changes to row owner/lock/tenant, yet **does not independently detect revoked roles/memberships**. Grant version/epoch, appropriate transactions, or re-checks may be needed per security requirements.
+- Handle `COMMIT`/network errors where write outcome is unknown; use operation IDs/idempotency for retryable operations.
+- Record application and business audits accurately reflecting commit outcomes, potentially using a transactional outbox for sensitive actions. The example above omits durable auditing.
+- Ensure `app_runtime` does not own tables, holds no `BYPASSRLS`/superuser privileges, cannot run migrations/DDL, and cannot invoke privilege-escalating functions unexpectedly.
+- Account for poolers switching connections, transaction timeouts, context resets, SQL injection, and DB errors; never conclude safety solely from this snippet.
 
-## 10. Multi-tenant database: ba mô hình cô lập
+## 10. Multi-Tenant Databases: Three Isolation Models
 
-Có nhiều cách lưu trữ dữ liệu nhiều tenant trên cloud:
+Multi-tenant data in the cloud can be stored in several ways:
 
-| Mô hình | Ưu điểm | Rủi ro và yêu cầu |
+| Model | Advantages | Risks and Requirements |
 | --- | --- | --- |
-| **Shared DB, shared schema, `tenant_id`** | Hiệu quả chi phí, dễ vận hành nhiều tenant | Mọi truy vấn cần tenant-scope; RLS/PEP/test rất quan trọng |
-| **Shared DB, schema riêng mỗi tenant** | Phân vùng object theo schema | Phải kiểm soát `search_path`, database roles, migrations, cross-schema access |
-| **Database hoặc instance riêng mỗi tenant** | Cô lập mạnh về dữ liệu/cấu hình/failure domain hơn | Chi phí, provisioning, credential và vận hành tăng; control-plane access vẫn phải hạn chế |
+| **Shared DB, shared schema, `tenant_id`** | Cost-effective, simple to operate across many tenants | Every query needs tenant-scope; RLS/PEP/testing are critical |
+| **Shared DB, separate schema per tenant** | Partitions objects by schema | Must control `search_path`, database roles, migrations, cross-schema access |
+| **Dedicated database or instance per tenant** | Stronger isolation of data/config/failure domains | Higher cost, provisioning, credential, and ops overhead; control-plane access still must be restricted |
 
-Không có mô hình nào miễn trừ application authorization. Dù tenant A/B ở hai database riêng, người dùng A vẫn có thể cố truy cập tài liệu người khác trong A hoặc một dịch vụ chọn nhầm database connection.
+No model exempts application authorization. Even with tenants A/B in separate databases, a user in A can still attempt to access another user's documents in A, or a service might select the wrong database connection.
 
-Với shared schema, cần **không bỏ tenant filter** trong query list/search/bulk/export; RLS giúp phòng vệ nhưng phải kiểm thử với role runtime thật. Với schema riêng, tenant schema resolution phải đến từ context đáng tin và identifier được allowlist/quote đúng, tránh SQL injection và nhầm `search_path`. Với instance riêng, phải quản lý identity/credential, routing, snapshot và backup theo tenant.
+With shared schemas, **never omit tenant filters** in list/search/bulk/export queries; RLS helps defend but must be tested using the real runtime role. With separate schemas, tenant schema resolution must derive from trusted context with properly allowlisted/quoted identifiers, preventing SQL injection and wrong `search_path`. With dedicated instances, manage per-tenant identities/credentials, routing, snapshots, and backups.
 
-Nếu có yêu cầu residency hoặc separation theo region, bản sao lưu/replica/export cũng phải giữ đúng ranh giới đã cam kết; đặt primary database đúng region không tự chứng minh mọi bản sao đều ở đó.
+If residency or regional separation requirements exist, backups/replicas/exports must also uphold committed boundaries; placing the primary DB in the right region does not prove every copy stays there.
 
-## 11. Policy cho thao tác nhạy cảm vượt SQL thông thường
+## 11. Policies for Sensitive Operations Beyond Ordinary SQL
 
-Quyền kiểm soát cloud database phải bao gồm **đường ngoài SQL**:
+Cloud database controls must cover **non-SQL paths**:
 
-| Thao tác | Rủi ro | Cần bảo vệ |
+| Operation | Risk | Required Protections |
 | --- | --- | --- |
-| Tạo snapshot/backup | Sao chép dữ liệu của mọi tenant | IAM admin tách biệt, encryption, audit, retention |
-| Restore snapshot | Khôi phục vào môi trường hoặc network không phù hợp | Approval, scope, credential, network, kiểm tra data handling |
-| Export ra object storage | Lộ nhiều row bỏ qua RLS/API | IAM cả DB và storage, bucket policy, mã hóa, lifecycle |
-| Tạo read replica | Bản sao có thể có policy/role khác | IAM provisioning, network, database authorization nhất quán |
-| Đổi security setting/firewall | Mở rộng đường truy cập DB | Change control, review và drift detection |
-| Thay parameter group/extension | Thay đổi bề mặt quyền thực thi | Approval, test quyền function/extension |
-| Chạy migration | DDL có thể xóa/sửa RLS hoặc GRANT | Pipeline role riêng, review SQL migration, rollback |
-| Quản lý encryption key | Có thể ảnh hưởng truy cập hoặc giải mã backup | KMS policy tách quyền, audit key usage |
-| Đổi secrets/credential | Workload có thể mất kết nối hoặc nhận quyền sai | Rotation an toàn, phân vùng secret, phục hồi |
+| Create snapshot/backup | Copies all tenants' data | Separate IAM admin, encryption, audit, retention |
+| Restore snapshot | Restores into inappropriate environment or network | Approval, scope, credentials, network, data-handling checks |
+| Export to object storage | Leaks many rows bypassing RLS/API | IAM on both DB and storage, bucket policy, encryption, lifecycle |
+| Create read replica | Copy may have different policies/roles | Consistent IAM provisioning, networking, database authorization |
+| Change security settings/firewall | Widens DB access paths | Change control, review, and drift detection |
+| Change parameter groups/extensions | Alters execution privilege surface | Approval, function/extension permission testing |
+| Run migrations | DDL can drop/alter RLS or GRANTs | Dedicated pipeline role, SQL migration review, rollback |
+| Manage encryption keys | Can impact access or decrypt backups | Separate KMS policies, key usage auditing |
+| Rotate secrets/credentials | Workloads may lose connectivity or receive wrong permissions | Safe rotation, secret partitioning, recovery |
 
-**Encryption at rest và in transit là cần thiết nhưng không quyết định ai được đọc row.** Đối tượng có quyền xuất snapshot hoặc tạo credential toàn quyền có thể tiếp cận dữ liệu theo con đường không qua application PEP. Vì vậy kiểm soát IAM, secret store, backup/restore và data-plane policy đều phải được threat model cùng nhau.
+**Encryption at rest and in transit are necessary, yet do not decide who may read rows.** An entity allowed to export snapshots or create full-privilege credentials can access data via paths bypassing the application PEP. Hence IAM, secret stores, backup/restore, and data-plane policies must all be threat-modeled together.
 
-## 12. Quyền của workload, secret và kết nối an toàn
+## 12. Workload Permissions, Secrets, and Secure Connections
 
-Một kiến trúc cloud thường có nhiều principal: API, background worker, job xuất báo cáo, migration pipeline, DBA và security auditor. Dùng chung một database credential toàn quyền cho tất cả các thành phần sẽ làm tăng tác động nếu một workload bị chiếm.
+A cloud architecture typically involves multiple principals: API, background workers, report export jobs, migration pipelines, DBAs, and security auditors. Sharing one all-powerful database credential across all components amplifies impact if one workload is compromised.
 
-Hướng thiết kế:
+Design guidelines:
 
-1. **Identity theo workload:** phân biệt `document-api`, `report-worker` và `migration-job`; không hardcode secret trong mã nguồn hoặc container image.
-2. **DB principal/role theo nhiệm vụ:** API runtime không có quyền DDL; report worker không được cập nhật bảng; migration có quyền schema theo quy trình riêng.
-3. **Secret manager/credential broker:** cấp credential đúng phạm vi, có rotation và audit; phân quyền đọc secret không rộng hơn cần thiết.
-4. **Network hạn chế:** private endpoint hoặc firewall thích hợp, TLS, hạn chế egress; không coi IP nội bộ là chứng cứ quyền SQL.
-5. **Kết nối theo môi trường:** staging không dùng secret/DB principal production; không reuse connection string của admin trong ứng dụng.
-6. **Giới hạn pool/quota:** giảm khả năng cạn connection hoặc gây gián đoạn giữa tenant/worker.
-7. **Thu hồi và incident response:** có khả năng vô hiệu hóa workload credential, đóng session và rà lại quyền đã cấp.
+1. **Per-workload identity:** separate `document-api`, `report-worker`, and `migration-job`; never hardcode secrets in source code or container images.
+2. **Task-based DB principals/roles:** API runtime has no DDL; report worker cannot update tables; migrations hold schema privileges via a separate workflow.
+3. **Secret manager/credential broker:** issue scoped credentials with rotation and auditing; restrict secret-read access no broader than required.
+4. **Restricted networking:** private endpoints or appropriate firewalls, TLS, restricted egress; never treat internal IP as SQL authorization proof.
+5. **Per-environment connections:** staging must not use production secrets/DB principals; never reuse admin connection strings in applications.
+6. **Pool/quota limits:** reduce connection exhaustion and cross-tenant/worker disruption.
+7. **Revocation and incident response:** maintain capability to disable workload credentials, terminate sessions, and audit granted permissions.
 
-Khi sử dụng cơ chế liên kết cloud IAM để đăng nhập database, cần biết **role nào trong database** được liên kết và các quyền `GRANT/RLS` của role đó. Chỉ thay password bằng token IAM không tự làm database role có quyền ít hơn.
+When using Cloud IAM federation for database login, know **which database role** is mapped and its `GRANT/RLS` permissions. Merely replacing passwords with IAM tokens does not automatically give the database role fewer permissions.
 
-## 13. Policy management, thay đổi schema và drift
+## 13. Policy Management, Schema Changes, and Drift
 
-Một hệ thống có thể được cấu hình an toàn ban đầu rồi mất bảo vệ sau migration:
+A system configured securely at launch can lose protection after migrations:
 
-- Tạo bảng `documents_archive` nhưng quên bật RLS.
-- Thêm permissive policy mới làm phạm vi `SELECT`/`UPDATE` rộng hơn dự kiến.
-- Cấp `GRANT SELECT` trên schema/table mới cho role `PUBLIC` hoặc role runtime ngoài chủ đích.
-- Đưa credential của migration owner vào deployment secret của app.
-- Thêm view/function chạy với quyền cao rồi expose nó qua API.
-- Khôi phục snapshot có policy version, role hoặc dữ liệu không phù hợp với môi trường đích.
+- Creating a `documents_archive` table while forgetting to enable RLS.
+- Adding a new permissive policy that widens `SELECT`/`UPDATE` scope unintentionally.
+- Granting `GRANT SELECT` on a new schema/table to `PUBLIC` or runtime roles unintentionally.
+- Putting migration-owner credentials into the app's deployment secrets.
+- Adding a high-privilege view/function and exposing it through an API.
+- Restoring a snapshot carrying a policy version, roles, or data mismatched with the target environment.
 
-Quy trình quản lý thay đổi nên có:
+A change management workflow should include:
 
 ```mermaid
 flowchart TD
@@ -419,43 +419,43 @@ flowchart TD
     H -->|Unexpected change| I[Investigate / remediate / rollback]
 ```
 
-**Drift detection** so sánh trạng thái thực với cấu hình được phê duyệt: cloud IAM bindings, security groups/firewall, database roles/grants, RLS-enabled tables, policy definitions, privileged functions và secret access. Không xem Git/IaC là bằng chứng duy nhất: trạng thái runtime có thể bị sửa bằng console hoặc emergency operation.
+**Drift detection** compares live state against approved configuration: Cloud IAM bindings, security groups/firewalls, database roles/grants, RLS-enabled tables, policy definitions, privileged functions, and secret access. Never treat Git/IaC as sole proof: runtime state can be modified via console or emergency operations.
 
-Khi rollback database migration, cần xác định có thể phục hồi **dữ liệu và policy** về trạng thái nhất quán hay không. Không tự bỏ RLS để “khôi phục nhanh” nếu việc đó mở quyền. Với tài nguyên đã có thay đổi dữ liệu, rollback schema có thể phức tạp hơn rollback một file policy.
+When rolling back a database migration, verify whether **both data and policies** can return to a consistent state. Never drop RLS for a "quick recovery" if doing so opens permissions. Once data changes occur, rolling back schemas can be more complex than rolling back a policy file.
 
-## 14. Fail closed, sự cố và độ tươi quyết định
+## 14. Fail Closed, Incidents, and Decision Freshness
 
-Availability phải đi cùng tính đúng đắn quyền:
+Availability must coexist with authorization correctness:
 
-| Sự cố | Hành vi không an toàn | Hành vi đề xuất |
+| Incident | Unsafe Behavior | Recommended Behavior |
 | --- | --- | --- |
-| Membership service timeout | Coi user có role mặc định cao | Không cho thao tác nếu không xác minh được quyền |
-| PDP lỗi | Bỏ qua check để giữ HTTP 200 | Fail closed, báo lỗi dependency phù hợp |
-| Cloud identity token hết hạn | Dùng credential admin dự phòng | Refresh bằng cơ chế đúng, hoặc từ chối kết nối |
-| Pool trả connection còn context tenant A | Query tenant B lấy nhầm row A | Transaction-local context, test isolation |
-| Database không có setting tenant | Xem tất cả row | RLS mặc định không match, reject request |
-| RLS policy lỗi sau migration | Dùng role `BYPASSRLS` tạm thời | Dừng rollout, rollback/repair có kiểm soát |
-| Read replica chậm membership | Dùng grant đã thu hồi để cho update | Bảo đảm freshness hoặc đọc nguồn quyền phù hợp |
-| Audit bắt buộc không lưu được | Commit thay role mà không có dấu vết | Transactional outbox/rollback khi bắt buộc |
-| Backup/export không đúng scope | Gửi dữ liệu sang storage rộng quyền | Kiểm tra IAM, location, encryption trước thao tác |
+| Membership service timeout | Assume user has high default role | Disallow operation if permissions cannot be verified |
+| PDP error | Skip checks to keep HTTP 200 | Fail closed, return appropriate dependency error |
+| Cloud identity token expires | Fall back to backup admin credentials | Refresh via proper mechanism or reject connection |
+| Pool returns connection holding tenant A context | Tenant B query reads tenant A rows | Transaction-local context, isolation tests |
+| Database lacks tenant setting | View all rows | RLS defaults to matching nothing, reject request |
+| Broken RLS policy after migration | Temporarily use `BYPASSRLS` role | Halt rollout, controlled rollback/repair |
+| Read replica lags membership updates | Use revoked grant to allow updates | Guarantee freshness or read authoritative permission source |
+| Mandatory audit fails to save | Commit role change without trace | Transactional outbox/rollback when mandatory |
+| Backup/export mis-scoped | Send data to overly broad storage | Verify IAM, location, encryption prior to operation |
 
-Nếu ứng dụng cache role hoặc policy, quy định rõ **max staleness**, `grantsVersion` và `policyRevision`. Một cache vẫn còn dữ liệu không đồng nghĩa quyền còn hiệu lực. Với thao tác nhạy cảm như đổi role, xuất dữ liệu khách hàng hoặc thay cấu hình DB, có thể yêu cầu kiểm tra quyền gần thời điểm commit hơn.
+If the application caches roles or policies, specify **max staleness**, `grantsVersion`, and `policyRevision`. Cache hit does not equate to active permission. For sensitive operations like changing roles, exporting customer data, or altering DB configs, require authorization freshness closer to commit time.
 
-Cần phân biệt `Deny` hợp lệ (403/404 theo chính sách) với `Indeterminate` hoặc lỗi hạ tầng (5xx/503). Cả hai không cho thực thi side effect trái quyền nhưng cần audit và xử lý vận hành khác nhau.
+Distinguish legitimate `Deny` (403/404 per policy) from `Indeterminate` or infrastructure errors (5xx/503). Neither permits unauthorized side effects, yet they require distinct auditing and operational handling.
 
-## 15. Audit từ cloud tới row
+## 15. Auditing from Cloud to Row
 
-Không một nguồn log nào bao phủ toàn bộ chuỗi quyền:
+No single log source covers the entire authorization chain:
 
-| Nguồn audit | Cho biết | Không thể tự kết luận |
+| Audit Source | Reveals | Cannot Alone Conclude |
 | --- | --- | --- |
-| Cloud management audit | Ai đổi IAM, firewall, instance, snapshot, export | User nghiệp vụ nào đã được phép xem một row |
-| Database activity audit | DB principal gọi statement/table/function nào | Principal cuối/ngữ cảnh user nếu app không truyền tin cậy |
-| Application authorization audit | Subject/action/resource/tenant, decision và policy revision | Commit dữ liệu đã thành công nếu chưa có action outcome |
-| Business/outbox audit | Thao tác nghiệp vụ nào đã commit | Toàn bộ quyết định bị từ chối ở API |
-| Secret/KMS audit | Principal đọc secret hoặc dùng key theo log hỗ trợ | Nội dung row đã được kiểm quyền đúng |
+| Cloud management audit | Who changed IAM, firewall, instance, snapshot, export | Which business user was authorized to view a row |
+| Database activity audit | Which DB principal ran which statement/table/function | End principal/user context if app did not pass it trustworthily |
+| Application authorization audit | Subject/action/resource/tenant, decision, and policy revision | Whether data commit succeeded without action outcome |
+| Business/outbox audit | Which business operations committed | All decisions denied at API |
+| Secret/KMS audit | Principal reading secret or using key per supported logs | Whether row content was properly authorized |
 
-Event ứng dụng minh họa:
+Illustrative application event:
 
 ```json
 {
@@ -472,70 +472,70 @@ Event ứng dụng minh họa:
 }
 ```
 
-Audit phải có truy cập theo nguyên tắc tối thiểu, retention và bảo vệ khỏi sửa/xóa trái phép. Tránh log password, token kết nối DB, access token, cookie, khóa mã hóa hoặc bản ghi khách hàng đầy đủ. Nếu có yêu cầu audit bền vững khi thay đổi quyền hoặc dữ liệu nhạy cảm, cần thiết kế transaction/outbox phù hợp.
+Audits require least-privilege access, retention, and protection against unauthorized modification/deletion. Avoid logging passwords, DB connection tokens, access tokens, cookies, encryption keys, or full customer records. If durable auditing is mandatory for permission or sensitive data changes, design appropriate transaction/outbox mechanisms.
 
-Metric nên theo dõi tỷ lệ lỗi kết nối, truy vấn RLS trả 0 row, timeout, policy decision, drift, thao tác snapshot/export và credential rotation. Không đặt `userId`, `resourceId`, token hoặc request ID làm metric labels có cardinality quá lớn.
+Metrics should track connection error rates, RLS queries returning 0 rows, timeouts, policy decisions, drift, snapshot/export operations, and credential rotations. Never put `userId`, `resourceId`, tokens, or request IDs into high-cardinality metric labels.
 
-## 16. Threat model: các đường vượt quyền cần nghĩ tới
+## 16. Threat Model: Privilege-Bypass Paths to Consider
 
-| Mối đe dọa | Điều kiện có thể dẫn tới lỗi | Kiểm soát quan trọng |
+| Threat | Condition Leading to Bug | Key Controls |
 | --- | --- | --- |
-| BOLA/IDOR | API tải document theo ID mà không kiểm owner/tenant | Tenant-scoped query, PDP và RLS |
-| Cross-tenant read | Pool reuse giữ tenant context cũ | `SET LOCAL` trong transaction, reset/verify |
-| Mass assignment | Body được gán vào `ownerId`, `tenantId` | Field allowlist, quyền action riêng, column GRANT |
-| Excessive DB privilege | Runtime dùng migration owner | Principal không có DDL/BYPASSRLS |
-| RLS bypass | Role superuser/BYPASSRLS, function quyền cao | Role audit, function/view review, runtime không đặc quyền |
-| SQL injection | Caller có khả năng thực thi SQL ngoài dự kiến | Parameterized query, hạn chế role, kiểm soát input và quyền DB |
-| Backup exfiltration | IAM cho phép snapshot/export quá rộng | IAM resource/operation constraints, audit và review |
-| Unauthorized schema change | Migration thêm bảng hoặc policy permissive | IaC/migration review, drift tests |
-| Unscoped analytics | Worker xuất dataset bỏ qua object policy | Quyền export riêng, filtered dataset, job revalidation |
-| Credential theft | Secret/tokens bị lộ từ log hoặc image | Secret manager, rotation, short-lived credentials |
-| Stale grant | Replica/cache chưa thấy role revoked | Revocation SLO, version/epoch, fail closed |
-| Function privilege escalation | `SECURITY DEFINER` chạy với quyền owner và search path không an toàn | Review và giới hạn EXECUTE, định nghĩa search_path an toàn |
+| BOLA/IDOR | API loads document by ID without checking owner/tenant | Tenant-scoped query, PDP, and RLS |
+| Cross-tenant read | Pool reuse retains previous tenant context | `SET LOCAL` in transaction, reset/verify |
+| Mass assignment | Request body maps into `ownerId`, `tenantId` | Field allowlists, separate action permissions, column GRANT |
+| Excessive DB privilege | Runtime uses migration owner | Principal without DDL/BYPASSRLS |
+| RLS bypass | Superuser/BYPASSRLS role, high-privilege functions | Role audits, function/view review, unprivileged runtime |
+| SQL injection | Caller can execute unexpected SQL | Parameterized queries, restricted roles, input and DB permission controls |
+| Backup exfiltration | IAM allows overly broad snapshot/export | IAM resource/operation constraints, audits, and reviews |
+| Unauthorized schema change | Migration adds table or permissive policy | IaC/migration review, drift tests |
+| Unscoped analytics | Worker exports dataset skipping object policy | Dedicated export permissions, filtered datasets, job revalidation |
+| Credential theft | Secrets/tokens leaked from logs or images | Secret manager, rotation, short-lived credentials |
+| Stale grant | Replica/cache misses revoked role | Revocation SLO, version/epoch, fail closed |
+| Function privilege escalation | `SECURITY DEFINER` runs as owner with unsafe search path | Review and restrict EXECUTE, define safe `search_path` |
 
-Ví dụ kiểm tra một số giả thuyết trên môi trường staging được cho phép: token editor A + ID tài liệu B, role không có quyền DDL, pool dùng luân phiên A/B, RLS trên role runtime thực, grant bị thu hồi trong khi token còn hạn, và migration vô tình tạo bảng không có RLS.
+Examples of hypotheses to test in an authorized staging environment: tenant A editor token + tenant B document ID, role lacking DDL, alternating A/B pool usage, RLS under the real runtime role, grant revoked while token remains valid, and a migration accidentally adding a table without RLS.
 
-Đừng chỉ kiểm tra status HTTP; cần kiểm chứng DB snapshot, file export, audit và trạng thái sau thao tác. Một API trả 403 nhưng database đã sửa tài liệu trước đó vẫn có lỗ hổng phân quyền.
+Do not check only HTTP status codes; verify DB state, export files, audits, and post-operation state. An API returning 403 after modifying the document in the database still has an authorization vulnerability.
 
-## 17. Ma trận kiểm thử chính sách database cloud
+## 17. Cloud Database Policy Testing Matrix
 
-| Ca kiểm thử | Thiết lập | Kỳ vọng |
+| Test Case | Setup | Expectation |
 | --- | --- | --- |
-| Runtime role thử `DROP TABLE` | Kết nối như `app_runtime` | Bị từ chối |
-| Runtime role thử sửa `tenant_id` | `UPDATE(tenant_id)` | Bị từ chối bởi column privilege |
-| Editor A đọc document A được phép | Principal và tenant được xác minh | Chỉ trả field được phép |
-| Editor A sửa document A do mình sở hữu, unlocked | RBAC/ABAC hợp lệ | Chỉ đúng row/field được cập nhật |
-| Editor A sửa document A không sở hữu | Không có object grant | Bị từ chối; DB không đổi |
-| Admin tenant A cố sửa document B | Role hợp lệ trong A, resource thuộc B | Bị chặn/che giấu; DB B không đổi |
-| Tài liệu bị khóa | Owner/editor hợp lệ nhưng `locked=true` | Không cập nhật |
-| Pool reuse A rồi B | Cùng DB connection vật lý, transaction mới | Không tái sử dụng tenant A |
-| Context tenant không được set | Transaction thiếu `app.tenant_id` | Không nhìn thấy row hoặc nhận lỗi an toàn |
-| GUC tenant có giá trị UUID sai | Input không hợp lệ | Lỗi, không trả dữ liệu |
-| RLS policy mới bị nới rộng | Migration test | Phát hiện thay đổi phạm vi Permit |
-| Bảng mới chưa bật RLS | CI schema security check | Build/deploy bị chặn theo guardrail |
-| Runtime có `BYPASSRLS` | Inspect effective role attributes | Phát hiện sai cấu hình, không pass |
-| Readonly worker thử update | Principal báo cáo | Bị từ chối |
-| Quyền editor vừa bị thu hồi | Dùng token/session còn hạn | Bị chặn theo mục tiêu thu hồi |
-| PDP/membership timeout | Inject lỗi phụ thuộc | Fail closed, không có side effect |
-| Cloud workload thử tạo snapshot | Service principal runtime | IAM từ chối và có log thích hợp |
-| Pipeline tạo snapshot đúng quyền | Principal vận hành được cấp | Approval/scope/encryption/audit phù hợp |
-| Restore/backup vùng không được phép | Tài nguyên đích khác region/scope | Bị policy/ràng buộc quản trị chặn |
-| SQL function quyền cao | Runtime gọi function được cấp nhầm | Kiểm thử phát hiện đường tăng quyền |
-| Export tạo file nhiều tenant | Worker có dataset request | Chỉ đúng dữ liệu đã được cấp quyền |
-| Audit/outbox bắt buộc lỗi | Transaction thay quyền | Không commit thay đổi nhạy cảm |
+| Runtime role tries `DROP TABLE` | Connect as `app_runtime` | Denied |
+| Runtime role tries editing `tenant_id` | `UPDATE(tenant_id)` | Denied by column privileges |
+| Editor A reads authorized document A | Verified principal and tenant | Returns only allowed fields |
+| Editor A edits owned, unlocked document A | Valid RBAC/ABAC | Updates only exact row/fields |
+| Editor A edits unowned document A | No object grant | Denied; DB unchanged |
+| Tenant A admin tries editing document B | Valid role in A, resource in B | Blocked/hidden; DB B unchanged |
+| Locked document | Valid owner/editor but `locked=true` | Not updated |
+| Pool reuse A then B | Same physical DB connection, new transaction | Does not reuse tenant A context |
+| Tenant context unset | Transaction lacks `app.tenant_id` | Sees no rows or returns safe error |
+| Tenant GUC holds invalid UUID | Malformed input | Errors, returns no data |
+| RLS policy widened | Migration test | Detects Permit scope expansion |
+| New table lacks RLS | CI schema security check | Build/deploy blocked by guardrail |
+| Runtime has `BYPASSRLS` | Inspect effective role attributes | Misconfiguration detected, fails check |
+| Readonly worker tries update | Reporting principal | Denied |
+| Editor permission just revoked | Using valid token/session | Blocked within revocation target |
+| PDP/membership timeout | Inject dependency failure | Fail closed, no side effects |
+| Cloud workload tries snapshot | Runtime service principal | IAM denies and logs appropriately |
+| Pipeline creates authorized snapshot | Granted ops principal | Proper approval/scope/encryption/audit |
+| Restore/backup to unauthorized region | Target in disallowed region/scope | Blocked by policy/governance constraint |
+| Privileged SQL function | Runtime calls mis-granted function | Tests catch escalation path |
+| Multi-tenant export file | Worker given dataset request | Only exact authorized data included |
+| Mandatory audit/outbox fails | Role-change transaction | Sensitive change does not commit |
 
-### 17.1. Kiểm tra phép thử với database role thật
+### 17.1. Testing with the Real Database Role
 
-Một unit test gọi `canEditDocument()` chỉ chứng minh logic ở tầng app. Với RLS và GRANT cần **integration test kết nối database bằng đúng role runtime**. Nếu chạy test bằng superuser hoặc table owner, kết quả không phản ánh quyền ứng dụng thực tế.
+A unit test calling `canEditDocument()` proves only app-layer logic. For RLS and GRANTs, run **integration tests connecting to the database using the actual runtime role**. Running tests as superuser or table owner does not reflect real application permissions.
 
-Với PostgreSQL, có thể dùng test harness riêng tạo tenant A/B và kết nối qua pool giống production, set context trong transaction. Kiểm tra truy vấn trực tiếp và qua API, gồm SELECT, UPDATE, function, view, bulk và sự cố giữa commit. Nếu role có `BYPASSRLS` hoặc test setup vô tình dùng migration owner, test phải thất bại chứ không âm thầm bỏ qua.
+For PostgreSQL, use a dedicated test harness creating tenants A/B and connecting through a production-like pool, setting context in transactions. Test direct queries and API flows—including SELECT, UPDATE, functions, views, bulk operations, and mid-commit failures. If the role holds `BYPASSRLS` or test setup accidentally uses the migration owner, the test must fail rather than silently pass.
 
-### 17.2. Đối chiếu policy theo người dùng với quyền database
+### 17.2. Reconciling User Policies with Database Permissions
 
-Một `Permit` của PDP cho `document:update` không tự cấp quyền SQL để sửa mọi cột/bảng. Ngược lại, database `GRANT UPDATE` cũng không tự cho phép user nghiệp vụ thao tác mọi đối tượng. Cần test **cả hai lớp** để bảo đảm kết quả cuối là giao của các điều kiện:
+A PDP `Permit` for `document:update` does not grant SQL permission to modify every column/table. Conversely, a database `GRANT UPDATE` does not permit a business user to operate on arbitrary objects. Test **both layers** to ensure the final result is the intersection of conditions:
 
 ```text
-Có thể thực thi =
+Executable =
   authenticated principal
   AND authorized application action for this resource
   AND valid tenant / object / ABAC context
@@ -544,49 +544,49 @@ Có thể thực thi =
   AND transaction state and required obligations remain valid
 ```
 
-Nếu thiếu một điều kiện bắt buộc, không được phát sinh tác dụng phụ trái quyền.
+If any mandatory condition is missing, no unauthorized side effect may occur.
 
-## 18. Bài tập thực hành: SaaS tài liệu trên cloud
+## 18. Practice Exercise: Cloud Document SaaS
 
-Ứng dụng `DocsCloud` có hai tenant A và B trên một database PostgreSQL được quản lý. Các principal:
+The `DocsCloud` application has two tenants A and B on a managed PostgreSQL database. Principals:
 
-- `api-runtime`: service API, kết nối bằng role `app_runtime`.
-- `report-worker`: tạo báo cáo theo tenant.
-- `migration-job`: quản lý schema và RLS thông qua pipeline được phê duyệt.
-- `cloud-operator`: quản trị tài nguyên database.
-- User `u1`: `editor` trong tenant A, `viewer` trong tenant B.
+- `api-runtime`: API service, connects as role `app_runtime`.
+- `report-worker`: generates per-tenant reports.
+- `migration-job`: manages schema and RLS via an approved pipeline.
+- `cloud-operator`: administers database infrastructure resources.
+- User `u1`: `editor` in tenant A, `viewer` in tenant B.
 
-Có bốn tài liệu thử: `doc-A-1` do u1 sở hữu/chưa khóa, `doc-A-2` của người khác/chưa khóa, `doc-A-3` do u1 sở hữu/đã khóa và `doc-B-1` thuộc tenant B.
+Four test documents exist: `doc-A-1` owned by u1/unlocked, `doc-A-2` owned by someone else/unlocked, `doc-A-3` owned by u1/locked, and `doc-B-1` in tenant B.
 
-Hãy thiết kế một database cloud policy đáp ứng các yêu cầu:
+Design a database cloud policy satisfying:
 
-1. Viết ma trận IAM control plane cho 4 principal, đặc biệt quyền snapshot/export, firewall, migration, secret và audit.
-2. Đề xuất database role và GRANT tối thiểu cho API, report worker và migration; giải thích tại sao runtime không nên có `BYPASSRLS` hoặc DDL.
-3. Thiết kế RLS cho `SELECT` theo tenant và `UPDATE(title)` theo tenant + owner + unlocked; phân biệt `USING` và `WITH CHECK`.
-4. Viết pseudocode request → xác thực user → membership → PDP → transaction `SET LOCAL` tenant/user → SQL parameterized → commit.
-5. Kiểm tra ba negative cases: u1 sửa doc-A-2, doc-A-3 và doc-B-1; xác minh DB không đổi. Thêm test pool dùng lần lượt tenant A rồi B.
-6. Tạo tình huống role `editor` của u1 tại A bị thu hồi giữa PDP và commit; nêu cách xác minh độ tươi quyền theo hợp đồng ứng dụng.
-7. Mô phỏng migration tạo bảng mới hoặc policy permissive ngoài dự kiến; nêu cách phát hiện drift và chặn deploy.
-8. Nêu audit cần thu thập khi admin cloud tạo backup, khi PDP từ chối request và khi một cập nhật được commit.
+1. Write a Cloud IAM control-plane matrix for the 4 principals, covering snapshot/export, firewall, migration, secrets, and audits.
+2. Propose least-privilege database roles and GRANTs for API, report worker, and migrations; explain why runtime must not hold `BYPASSRLS` or DDL.
+3. Design RLS for `SELECT` by tenant and `UPDATE(title)` by tenant + owner + unlocked; distinguish `USING` and `WITH CHECK`.
+4. Write pseudocode for request → authenticate user → membership → PDP → transaction `SET LOCAL` tenant/user → parameterized SQL → commit.
+5. Test three negative cases: u1 edits `doc-A-2`, `doc-A-3`, and `doc-B-1`; verify DB stays unchanged. Add a pool test alternating tenant A then B.
+6. Simulate u1's `editor` role in A being revoked between PDP and commit; describe how to verify permission freshness per application contract.
+7. Simulate a migration creating a new table or overly permissive policy; explain how to detect drift and block deployment.
+8. Identify audits collected when a cloud admin creates a backup, when PDP denies a request, and when an update commits.
 
-**Gợi ý đánh giá:** Một thiết kế đúng phải nối **cloud IAM → database role/GRANT → RLS/column policy → application authorization** nhưng không lẫn các principal. Trong shared schema, tenant context phải được xác minh tại server, thiết lập an toàn trong connection pool và không được coi một GUC do caller tự thay đổi là bằng chứng phân quyền.
+**Evaluation hint:** a proper design connects **Cloud IAM → database role/GRANT → RLS/column policy → application authorization** without conflating principals. In a shared schema, tenant context must be server-verified, safely scoped in connection pools, and never treat a caller-modifiable GUC as authorization proof.
 
-## 19. Checklist triển khai database cloud policy
+## 19. Cloud Database Policy Deployment Checklist
 
-Trước khi đưa hệ thống vào production, xác nhận:
+Before deploying to production, confirm:
 
-1. Đã phân biệt và kiểm soát riêng **cloud control plane, DB login, database GRANT/RLS và application authorization**.
-2. Workload identities, secret access, database users/roles có quyền tối thiểu và tách môi trường.
-3. Runtime không sở hữu bảng, không có superuser/BYPASSRLS/DDL ngoài nhu cầu; tài khoản migration tách biệt.
-4. RLS được bật/kiểm thử trên đúng bảng, role và thao tác; policy kết hợp không vô tình mở rộng quyền.
-5. Session/transaction context tenant/user được xác minh từ server và không rò qua connection pool.
-6. SQL parameterized, truy vấn theo tenant, DTO/column allowlist và kiểm tra quyền trên đối tượng thật.
-7. Không dùng role/tenant do client khai làm nguồn tin cậy, không dùng UUID khó đoán thay cho kiểm quyền.
-8. Backup, snapshot, replica, export, object storage và KMS đều có IAM, scope, encryption/audit phù hợp.
-9. Policy/GRANT/IAM thay đổi qua review, migration CI, kiểm thử negative và drift detection.
-10. Timeout, grant revocation, cache/policy freshness, TOCTOU và lỗi audit có cơ chế fail closed đúng nghiệp vụ.
-11. Có audit control-plane, database activity, authorization decision và kết quả commit, bảo vệ dữ liệu log.
-12. Có integration tests dùng **chính database role runtime**, gồm cross-tenant, owner, lock, pool reuse, bypass và quyền sửa field.
-13. Có quy trình incident response thu hồi principal, rotation credential, kiểm tra backup/export và tái xác minh quyền sau sự cố.
+1. **Cloud control plane, DB login, database GRANT/RLS, and application authorization** are clearly separated and individually controlled.
+2. Workload identities, secret access, and database users/roles follow least privilege and separate environments.
+3. Runtime owns no tables, has no superuser/BYPASSRLS/DDL beyond need; migration accounts are separate.
+4. RLS is enabled/tested on target tables, roles, and operations; combined policies do not accidentally widen access.
+5. Session/transaction tenant/user context is server-verified and cannot leak across connection pools.
+6. Parameterized SQL, tenant-scoped queries, DTO/column allowlists, and real-object permission checks are enforced.
+7. Never trust client-asserted roles/tenants, and never substitute hard-to-guess UUIDs for authorization checks.
+8. Backups, snapshots, replicas, exports, object storage, and KMS all have proper IAM, scoping, encryption, and audits.
+9. Policy/GRANT/IAM changes go through review, migration CI, negative testing, and drift detection.
+10. Timeouts, grant revocation, cache/policy freshness, TOCTOU, and audit failures follow business fail-closed rules.
+11. Control-plane, database activity, authorization decision, and commit outcome audits exist with protected log data.
+12. Integration tests run under the **actual runtime database role**, covering cross-tenant, owner, lock, pool reuse, bypass, and field-edit permissions.
+13. Incident response runbooks cover revoking principals, rotating credentials, checking backups/exports, and re-verifying permissions post-incident.
 
-**Điểm cốt lõi:** Database cloud policy không phải một lệnh GRANT hoặc một IAM role riêng lẻ. Nó là một chuỗi chính sách có ranh giới rõ từ quản trị hạ tầng đến dữ liệu từng hàng. Hệ thống an toàn khi **mỗi lớp chỉ cấp những khả năng cần thiết, tenant và tài nguyên được xác minh tại server, các đường phụ được bảo vệ, và mọi thiếu sót dữ kiện quyền đều không biến thành Permit**.
+**Core takeaway:** A database cloud policy is not a single `GRANT` statement or standalone IAM role. It is a clearly bounded policy chain from infrastructure administration down to individual rows. A system is secure when **every layer grants only necessary capabilities, tenants and resources are server-verified, secondary paths are guarded, and any missing authorization facts never turn into Permit**.

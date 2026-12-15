@@ -1,232 +1,232 @@
-# Argon2i và Argon2d
+# Argon2i and Argon2d
 
-**Chương:** Argon2  
-**Chủ đề:** Argon2i và Argon2d  
-**Phạm vi module:** `SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING` — lưu và xác minh mật khẩu an toàn trước nguy cơ dò đoán ngoại tuyến; phân biệt password hashing với mã hóa thông thường; so sánh Argon2id, bcrypt, scrypt, PBKDF2; sử dụng salt, điều chỉnh chi phí và nâng cấp hash trong luồng đăng nhập.
+**Chapter:** Argon2  
+**Topic:** Argon2i and Argon2d  
+**Module Scope:** `SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING` — storing and verifying passwords securely against offline guessing risks; distinguishing password hashing from general-purpose encryption; comparing Argon2id, bcrypt, scrypt, and PBKDF2; using salts, tuning costs, and upgrading hashes in the login flow.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích khác biệt giữa **Argon2i** và **Argon2d** ở cơ chế chọn vị trí truy cập bộ nhớ (*memory addressing*).
-2. Phân tích đánh đổi giữa khả năng hạn chế **rò rỉ kênh kề** (*side-channel leakage*) và khả năng chống **đánh đổi thời gian–bộ nhớ** (*time–memory trade-off*).
-3. Mô tả vì sao **Argon2id kết hợp hai cơ chế** và thường là lựa chọn phù hợp cho password hashing của ứng dụng.
-4. Đọc cấu trúc hash Argon2 và diễn giải các tham số `m`, `t`, `p`, salt, phiên bản thuật toán.
-5. Thử tạo hash của từng biến thể trong môi trường học tập, đồng thời triển khai verify và chuyển đổi hash cũ sang Argon2id một cách có kiểm soát.
+1. Explain the difference between **Argon2i** and **Argon2d** in how memory locations are selected (*memory addressing*).
+2. Analyze the trade-off between limiting **side-channel leakage** and resisting **time–memory trade-offs**.
+3. Describe why **Argon2id combines both mechanisms** and is typically the right choice for application password hashing.
+4. Read Argon2 hash structures and interpret the parameters `m`, `t`, `p`, salt, and algorithm version.
+5. Experiment with hashing each variant in a learning environment, while implementing verification and controlled migration of legacy hashes to Argon2id.
 
-## 1. Bối cảnh: vì sao Argon2 có nhiều biến thể?
+## 1. Context: Why Does Argon2 Have Multiple Variants?
 
-Khi lưu mật khẩu, máy chủ không nên giữ mật khẩu gốc hoặc mã hóa mật khẩu bằng một khóa để sau này giải mã. Thay vào đó, ứng dụng dùng **password KDF** tạo một bộ xác minh một chiều, sau đó kiểm tra mật khẩu người dùng nhập bằng API xác minh.
+When storing passwords, a server should neither keep the original password nor encrypt it with a key for later decryption. Instead, the application uses a **password KDF** to generate a one-way verifier, then checks user-submitted passwords using a verification API.
 
-Hàm hash tổng quát như SHA-256 được thiết kế để tính nhanh. Nếu kẻ tấn công lấy được cơ sở dữ liệu chứa các SHA-256 hash mật khẩu, họ có thể thử một lượng lớn ứng viên offline. **Argon2** được thiết kế để mỗi lần thử cần một khối lượng công việc và **bộ nhớ đáng kể**; điều này làm cho các đợt đoán hàng loạt trên phần cứng song song đắt hơn.
+General-purpose hash functions like SHA-256 are designed to compute quickly. If an attacker obtains a database of SHA-256 password hashes, they can test massive numbers of candidates offline. **Argon2** is designed so that each attempt requires substantial work and **significant memory**; this makes bulk guessing on parallel hardware more expensive.
 
-Tuy nhiên, cách một chương trình dùng bộ nhớ cũng tạo các rủi ro khác. Nếu vị trí truy cập bộ nhớ phụ thuộc vào bí mật, một tác nhân có thể quan sát thời gian thực thi hoặc dấu vết cache trong một số môi trường. Nếu vị trí truy cập được định trước và không phụ thuộc bí mật, việc đánh đổi bộ nhớ lấy phép tính lại có thể có đặc tính khác. Vì vậy họ thuật toán Argon2 có các biến thể:
+However, how a program uses memory also introduces other risks. If memory access locations depend on a secret, an actor may observe execution timing or cache traces in certain environments. If access locations are predetermined and independent of the secret, trading memory for computation can exhibit different properties. Therefore, the Argon2 algorithm family defines these variants:
 
-| Biến thể | Cách chọn vị trí truy cập bộ nhớ | Trọng tâm đánh đổi |
+| Variant | Memory addressing strategy | Trade-off focus |
 | --- | --- | --- |
-| **Argon2i** | *Data-independent addressing*: mẫu truy cập không phụ thuộc mật khẩu/dữ liệu bí mật đang xử lý | Hạn chế rò rỉ qua mẫu truy cập bộ nhớ, thích hợp khi cần quan tâm đến loại kênh kề này |
-| **Argon2d** | *Data-dependent addressing*: mẫu truy cập chịu ảnh hưởng của dữ liệu nội bộ đã được tính | Tăng mức khó khăn đối với một số kiểu đánh đổi thời gian–bộ nhớ; cần thận trọng với kênh kề |
-| **Argon2id** | Kết hợp giai đoạn truy cập độc lập và phụ thuộc dữ liệu | Cân bằng hai mục tiêu; lựa chọn mặc định thực tiễn cho nhiều hệ thống lưu mật khẩu |
+| **Argon2i** | *Data-independent addressing*: access patterns do not depend on the password/secret data being processed | Limits leakage through memory access patterns; suitable when this class of side channels is a concern |
+| **Argon2d** | *Data-dependent addressing*: access patterns are influenced by internally computed data | Increases difficulty against certain time–memory trade-offs; requires caution regarding side channels |
+| **Argon2id** | Combines data-independent and data-dependent access phases | Balances both goals; practical default choice for many password storage systems |
 
-Tên thuật toán phải được hiểu chính xác. `Argon2i`, `Argon2d` và `Argon2id` là **ba chế độ vận hành của họ Argon2**, không phải tên của ba hãng phần mềm hay ba cách mã hóa hai chiều.
+The algorithm names must be understood accurately. `Argon2i`, `Argon2d`, and `Argon2id` are **three operating modes of the Argon2 family**, not names of three software vendors or three two-way encryption methods.
 
-## 2. Argon2 xử lý mật khẩu và bộ nhớ như thế nào?
+## 2. How Does Argon2 Process Passwords and Memory?
 
-Ở mức khái niệm, Argon2 nhận mật khẩu và salt, cùng tham số chi phí; sau đó điền và cập nhật một vùng bộ nhớ làm việc trước khi tạo kết quả dẫn xuất.
+Conceptually, Argon2 takes a password and salt along with cost parameters; it then fills and updates a working memory region before producing a derived output.
 
-Các đầu vào/cấu hình đáng chú ý:
+Notable inputs/configurations:
 
-- **Password**: chuỗi bí mật do người dùng nhập, phải xử lý Unicode/byte nhất quán và không ghi log.
-- **Salt**: giá trị ngẫu nhiên riêng từng lần tạo hash; **không cần giữ bí mật** và thường được lưu ngay trong chuỗi hash.
-- **`m` — memory cost**: quy định mức bộ nhớ làm việc; ở nhiều API thông dụng đơn vị là KiB.
-- **`t` — time cost**: số lượt xử lý qua vùng bộ nhớ (*passes*).
-- **`p` — parallelism**: số lane xử lý song song trong một phép dẫn xuất.
-- **Variant/version**: cho biết dùng Argon2i/d/id và phiên bản kỹ thuật của thuật toán.
-- **Hash length**: độ dài kết quả dẫn xuất, khác với giới hạn độ dài mật khẩu đầu vào.
+- **Password**: user-entered secret string; must handle Unicode/bytes consistently and never be logged.
+- **Salt**: random value unique to each hash creation; **does not need to be kept secret** and is typically stored right inside the hash string.
+- **`m` — memory cost**: specifies the working memory size; in many common APIs the unit is KiB.
+- **`t` — time cost**: number of passes over the memory region (*passes*).
+- **`p` — parallelism**: number of parallel processing lanes in one derivation.
+- **Variant/version**: indicates Argon2i/d/id and the technical version of the algorithm.
+- **Hash length**: length of the derived output, distinct from any password input length limit.
 
-Một phép Argon2 sử dụng nhiều khối bộ nhớ, mỗi khối cơ bản 1 KiB. Thuật toán xử lý các khối thông qua nhiều lượt, trong đó **quy tắc chọn khối tham chiếu** là điểm phân biệt Argon2i và Argon2d.
+An Argon2 invocation uses multiple memory blocks, each fundamentally 1 KiB. The algorithm processes blocks across multiple passes, where **the rule for selecting reference blocks** is what distinguishes Argon2i from Argon2d.
 
 ```mermaid
 flowchart TD
-    A["Password + salt + tham số m/t/p"] --> B["Khởi tạo trạng thái và vùng bộ nhớ"]
-    B --> C{"Chế độ truy cập bộ nhớ"}
-    C -->|Argon2i| D["Chọn vị trí tham chiếu độc lập với nội dung bí mật"]
-    C -->|Argon2d| E["Chọn vị trí tham chiếu phụ thuộc dữ liệu đã tính"]
-    C -->|Argon2id| F["Kết hợp hai chiến lược theo giai đoạn"]
-    D --> G["Điền/cập nhật các khối qua t lượt"]
+    A["Password + salt + m/t/p parameters"] --> B["Initialize state and memory region"]
+    B --> C{"Memory access mode"}
+    C -->|Argon2i| D["Select reference positions independently of secret content"]
+    C -->|Argon2d| E["Select reference positions dependent on computed data"]
+    C -->|Argon2id| F["Combine both strategies by phase"]
+    D --> G["Fill/update blocks across t passes"]
     E --> G
     F --> G
-    G --> H["Xuất kết quả password KDF"]
+    G --> H["Output password KDF result"]
 ```
 
-Sơ đồ mô tả tư tưởng chính, **không phải đặc tả thuật toán từng vòng**. Để triển khai, chỉ nên dùng thư viện Argon2 được duy trì và kiểm thử; không tự lập trình thao tác khối, hàm nén hoặc chỉ số bộ nhớ bằng sơ đồ trên.
+This diagram illustrates the core idea, **not the round-by-round algorithm specification**. For implementation, use only a maintained and tested Argon2 library; do not manually implement block operations, compression functions, or memory indices from this diagram.
 
-## 3. Argon2i: truy cập bộ nhớ độc lập dữ liệu
+## 3. Argon2i: Data-Independent Memory Addressing
 
-### 3.1. Data-independent memory addressing là gì?
+### 3.1. What Is Data-Independent Memory Addressing?
 
-Với Argon2i, các địa chỉ khối được truy cập được sinh theo quy tắc **không phụ thuộc vào nội dung bí mật của các khối đã tính**. Điều này khiến dấu vết về **vị trí** truy cập bộ nhớ ít tiết lộ thông tin mật khẩu hơn so với chế độ truy cập phụ thuộc dữ liệu.
+With Argon2i, the block addresses accessed are generated by a rule **that does not depend on the secret contents of previously computed blocks**. This makes traces of memory access **locations** reveal less password information compared to data-dependent addressing.
 
-Một ví dụ để hình dung:
+An example to visualize this:
 
 ```text
-Argon2i — minh họa ý tưởng, không phải địa chỉ thực:
-  Đầu vào P1 -> lịch truy cập: [khối 3, khối 7, khối 1, ...]
-  Đầu vào P2 -> lịch truy cập: [khối 3, khối 7, khối 1, ...]
+Argon2i — conceptual illustration, not actual addresses:
+  Input P1 -> access schedule: [block 3, block 7, block 1, ...]
+  Input P2 -> access schedule: [block 3, block 7, block 1, ...]
 
-Khi các tham số và điều kiện công khai liên quan như nhau,
-quy tắc tạo chỉ số không lấy nội dung bí mật của P1/P2 làm đầu vào.
+When relevant parameters and public conditions are identical,
+the index generation rule does not take the secret contents of P1/P2 as input.
 ```
 
-**Lưu ý:** ví dụ cố tình đơn giản hóa. Không có nghĩa toàn bộ việc tính Argon2i diễn ra giống hệt giữa hai mật khẩu, và cũng **không có nghĩa Argon2i miễn nhiễm mọi side channel**. Thời gian chương trình, hệ điều hành, phần cứng, lỗi triển khai hoặc các thao tác bên ngoài thuật toán vẫn cần được bảo vệ.
+**Note:** this example is intentionally simplified. It does not mean all Argon2i computation proceeds identically across two passwords, nor does it **mean Argon2i is immune to all side channels**. Program timing, OS, hardware, implementation bugs, or operations outside the algorithm still require protection.
 
-### 3.2. Khi nào ưu điểm này quan trọng?
+### 3.2. When Does This Advantage Matter?
 
-Khi kẻ tấn công có khả năng quan sát dấu vết cache/bộ nhớ của tiến trình đang xác minh mật khẩu, **mẫu truy cập phụ thuộc dữ liệu** là một nguồn thông tin có thể bị khai thác, tùy môi trường và giả định tấn công. Ví dụ hệ thống đa tenant, máy chủ dùng chung tài nguyên, môi trường có đối tượng không đáng tin cùng chạy hoặc bối cảnh cần đánh giá kỹ kênh kề.
+When an attacker can observe cache/memory traces of a process verifying passwords, **data-dependent access patterns** can be an exploitable source of information depending on the environment and attack assumptions. Examples include multi-tenant systems, servers sharing hardware resources, environments where untrusted workloads coexist, or contexts requiring careful side-channel evaluation.
 
-Argon2i giảm bề mặt rò rỉ cụ thể đó. Đây là cơ sở để hiểu vì sao một biến thể được thiết kế theo hướng tránh địa chỉ phụ thuộc dữ liệu vẫn hữu ích dù nó có những đánh đổi khác.
+Argon2i reduces that specific leakage surface. This explains why a variant designed to avoid data-dependent addressing remains useful despite having other trade-offs.
 
-### 3.3. Đánh đổi về time–memory trade-off
+### 3.3. Time–Memory Trade-Off Considerations
 
-Một kẻ tấn công không nhất thiết phải giữ đủ bộ nhớ mà thuật toán dự tính; họ có thể thử **giữ ít bộ nhớ hơn và tính lại các giá trị trung gian**. Đây gọi là *time–memory trade-off* (TMTO). Tùy cấu trúc truy cập, số lượt và tham số, cách tiết kiệm RAM có thể khả thi với chi phí tính toán bổ sung.
+An attacker does not necessarily have to hold all the memory the algorithm intends; they can attempt to **keep less memory and recompute intermediate values**. This is called a *time–memory trade-off* (TMTO). Depending on the access structure, pass count, and parameters, saving RAM may be feasible at the cost of extra computation.
 
-Các phân tích về Argon2i đã cho thấy cần chú ý đến TMTO và cấu hình đủ số lượt/chi phí. **Không kết luận đơn giản rằng Argon2i luôn mạnh hơn Argon2d**, hoặc cứ `t=1` là phù hợp cho mọi mục đích. Tham số phải theo các khuyến nghị chuyên môn hiện hành và phần cứng triển khai.
+Analyses of Argon2i have shown the importance of considering TMTO and configuring sufficient passes/cost. **Do not naively conclude that Argon2i is always stronger than Argon2d**, or that `t=1` suits every purpose. Parameters must follow current professional recommendations and deployment hardware.
 
-## 4. Argon2d: truy cập bộ nhớ phụ thuộc dữ liệu
+## 4. Argon2d: Data-Dependent Memory Addressing
 
-### 4.1. Data-dependent memory addressing là gì?
+### 4.1. What Is Data-Dependent Memory Addressing?
 
-Với Argon2d, lựa chọn khối bộ nhớ tiếp theo phụ thuộc vào các giá trị nội bộ đã được tính. Những giá trị đó có liên hệ mật mã với mật khẩu và dữ liệu xử lý. Vì vậy hai mật khẩu khác nhau có thể dẫn đến **mẫu truy cập bộ nhớ khác nhau**.
+With Argon2d, choosing the next memory block depends on previously computed internal values. Those values are cryptographically tied to the password and processed data. Thus, two different passwords can lead to **different memory access patterns**.
 
 ```text
-Argon2d — minh họa ý tưởng, không phải địa chỉ thực:
-  Đầu vào P1 -> dữ liệu trung gian A -> [khối 2, khối 8, khối 6, ...]
-  Đầu vào P2 -> dữ liệu trung gian B -> [khối 5, khối 1, khối 9, ...]
+Argon2d — conceptual illustration, not actual addresses:
+  Input P1 -> intermediate data A -> [block 2, block 8, block 6, ...]
+  Input P2 -> intermediate data B -> [block 5, block 1, block 9, ...]
 ```
 
-Mẫu truy cập phụ thuộc nội dung tạo thêm trở ngại cho một số cách cắt giảm bộ nhớ bằng việc tính lại trạng thái. Đây là lý do Argon2d được xem xét trong các bối cảnh mà **kháng đánh đổi thời gian–bộ nhớ** là ưu tiên và nguy cơ quan sát truy cập bộ nhớ được kiểm soát chặt.
+Content-dependent access patterns create extra obstacles for certain strategies that cut memory by recomputing state. This is why Argon2d is considered in contexts where **resisting time–memory trade-offs** is prioritized and the risk of observing memory accesses is tightly controlled.
 
-### 4.2. Rủi ro side-channel
+### 4.2. Side-Channel Risks
 
-Điểm đánh đổi là dấu vết cache hoặc vị trí truy cập có thể phụ thuộc dữ liệu bí mật. Trong môi trường có kẻ tấn công cùng chia sẻ phần cứng hoặc quan sát thực thi, cần thận trọng với nguy cơ rò rỉ.
+The trade-off is that cache traces or access locations can depend on secret data. In environments where an attacker shares hardware or observes execution, leakage risks must be treated cautiously.
 
-Không khẳng định một cách máy móc rằng “chỉ cần chạy Argon2d thì mật khẩu sẽ bị lộ”. Kênh kề phải có **điều kiện quan sát và khai thác cụ thể**. Nhưng với ứng dụng xác thực thông thường, tránh được loại rủi ro này ngay từ lựa chọn biến thể thường là quyết định hợp lý hơn.
+Do not mechanically claim that "simply running Argon2d will leak the password." Side channels require **specific observation and exploitation conditions**. Still, for ordinary authentication applications, avoiding this risk class right at variant selection is usually the wiser decision.
 
-### 4.3. Có nên chọn Argon2d để lưu mật khẩu người dùng?
+### 4.3. Should Argon2d Be Chosen to Store User Passwords?
 
-**Thông thường không.** Với các ứng dụng web, mobile, API hoặc môi trường đa tenant, **Argon2id** là lựa chọn cân bằng và được khuyến nghị rộng rãi cho password hashing. Argon2d có thể được cân nhắc trong bối cảnh chuyên biệt mà người thiết kế có mô hình đe dọa rõ ràng và bảo đảm kênh kề không phải yếu tố đáng lo, nhưng không nên chọn chỉ vì cho rằng chữ “d” đồng nghĩa với “độ mạnh cao hơn”.
+**Usually not.** For web, mobile, API, or multi-tenant environments, **Argon2id** is the balanced and widely recommended choice for password hashing. Argon2d may be considered in specialized contexts where designers have a clear threat model and ensure side channels are not a concern, but it should not be picked simply because "d" is mistaken for "higher strength."
 
-## 5. Argon2id kết hợp hai biến thể ra sao?
+## 5. How Does Argon2id Combine Both Variants?
 
-Argon2id sử dụng **data-independent addressing** ở **nửa đầu của lượt đầu tiên** qua bộ nhớ, rồi sử dụng **data-dependent addressing** cho phần còn lại. Cách kết hợp này nhằm hạn chế một số kiểu rò rỉ kênh kề ở giai đoạn đầu, đồng thời đạt các đặc tính chống TMTO tốt hơn so với việc chỉ dùng một chiến lược trong nhiều mô hình.
+Argon2id uses **data-independent addressing** for the **first half of the first pass** over memory, and **data-dependent addressing** for the rest. This combination is designed to limit certain side-channel leaks in the early phase while achieving stronger TMTO-resistance characteristics than relying on a single strategy in many models.
 
 ```text
 Argon2i:
-  [ độc lập dữ liệu ] [ độc lập dữ liệu ] ... qua các lượt
+  [ data-independent ] [ data-independent ] ... across passes
 
 Argon2d:
-  [ phụ thuộc dữ liệu ] [ phụ thuộc dữ liệu ] ... qua các lượt
+  [ data-dependent ] [ data-dependent ] ... across passes
 
 Argon2id:
-  Lượt đầu: [ độc lập dữ liệu: nửa đầu ] [ phụ thuộc dữ liệu: nửa sau ]
-  Các lượt sau: [ phụ thuộc dữ liệu ] [ phụ thuộc dữ liệu ] ...
+  First pass:  [ data-independent: 1st half ] [ data-dependent: 2nd half ]
+  Later passes: [ data-dependent ] [ data-dependent ] ...
 ```
 
-Đây là diễn giải khái niệm dựa trên mô tả của Argon2id; không biểu diễn toàn bộ logic lane/slice hoặc phép nén trong đặc tả. **Argon2id không phải là “hash Argon2i xong rồi hash Argon2d”** và cũng không phải cách tự ghép hai chuỗi hash ở cấp ứng dụng. Nó là biến thể có cơ chế trộn được định nghĩa ở cấp thuật toán.
+This is a conceptual illustration based on Argon2id's description; it does not depict the full lane/slice logic or compression functions in the specification. **Argon2id is not "hash with Argon2i then hash with Argon2d,"** nor is it manually concatenating two hash strings at the application layer. It is a variant with a mixing mechanism defined at the algorithm level.
 
-| Câu hỏi | Argon2i | Argon2d | Argon2id |
+| Question | Argon2i | Argon2d | Argon2id |
 | --- | --- | --- | --- |
-| Vị trí đọc bộ nhớ phụ thuộc dữ liệu bí mật? | Không theo cơ chế đánh địa chỉ của Argon2i | Có | Một phần, theo giai đoạn |
-| Giảm nguy cơ lộ qua mẫu truy cập bộ nhớ? | Được thiết kế hướng tới mục tiêu đó | Ít phù hợp hơn khi side channel là mối lo | Kết hợp yếu tố truy cập độc lập để cân bằng |
-| Có tính memory-hard? | Có | Có | Có |
-| Cần salt riêng và cấu hình m/t/p? | Có | Có | Có |
-| Thích hợp làm mặc định lưu mật khẩu ứng dụng mới? | Chỉ khi có lý do/mô hình phù hợp | Thường không | **Thường có** |
-| Tự loại bỏ mọi rủi ro brute force? | Không | Không | Không |
+| Do memory read positions depend on secret data? | No, under Argon2i's addressing mechanism | Yes | Partially, by phase |
+| Reduces leakage risk via memory access patterns? | Designed toward that goal | Less suitable when side channels are a concern | Incorporates data-independent addressing to balance |
+| Is it memory-hard? | Yes | Yes | Yes |
+| Needs a unique salt and m/t/p configuration? | Yes | Yes | Yes |
+| Suitable as default for new application password storage? | Only with specific justification/model | Usually no | **Usually yes** |
+| Automatically eliminates all brute-force risks? | No | No | No |
 
-Hãy diễn đạt chính xác: **Argon2id giảm bớt những đánh đổi đã biết giữa hai cách truy cập bộ nhớ, chứ không chứng minh hệ thống miễn nhiễm kênh kề hay brute force**.
+State it accurately: **Argon2id mitigates known trade-offs between the two memory addressing approaches, rather than proving a system immune to side channels or brute force**.
 
-## 6. Mô hình đe dọa: offline guessing khác side channel
+## 6. Threat Model: Offline Guessing vs. Side Channels
 
-Hai nhóm tấn công có điểm xuất phát khác nhau:
+Two attack categories have different starting points:
 
-### 6.1. Kẻ tấn công có bản sao hash và salt (offline)
+### 6.1. Attacker Has a Copy of the Hash and Salt (Offline)
 
-Đối phương có thể thử nhiều mật khẩu trên hạ tầng của họ. Họ không cần quan sát tiến trình xác thực của máy chủ. Lúc này điều quan trọng là:
+The adversary can test many passwords on their own infrastructure. They do not need to observe the server's verification process. Here, what matters is:
 
-- Mật khẩu người dùng có khó đoán và khác với mật khẩu dịch vụ khác không?
-- Mỗi bản ghi có salt ngẫu nhiên riêng không?
-- Password KDF có thông số `m/t/p` đủ phù hợp để tăng chi phí từng phép thử không?
-- Có hash yếu cũ như MD5/SHA-256 trực tiếp hoặc bcrypt cost thấp còn nằm trong DB không?
-- Có pepper giữ riêng ngoài database không, nếu kiến trúc sử dụng cơ chế đó?
+- Are user passwords hard to guess and distinct from passwords on other services?
+- Does each record have its own random salt?
+- Does the password KDF have suitable `m/t/p` parameters to raise the cost of each attempt?
+- Do weak legacy hashes like raw MD5/SHA-256 or low-cost bcrypt still remain in the DB?
+- Is a pepper kept separately outside the database, if the architecture uses that mechanism?
 
-Rate limit của trang đăng nhập **không chặn được** kẻ tấn công chạy Argon2 trên máy riêng khi hash bị lộ.
+Login page rate limiting **cannot stop** an attacker running Argon2 on their own machines once hashes are leaked.
 
-### 6.2. Kẻ tấn công quan sát thực thi (side channel)
+### 6.2. Attacker Observes Execution (Side Channel)
 
-Đối phương cố suy ra thông tin từ thời gian, dấu vết cache, tranh chấp bộ nhớ hoặc hành vi phần cứng trong quá trình máy chủ xử lý mật khẩu. Đây là mối đe dọa khác với việc chỉ sở hữu bản sao DB.
+The adversary tries to infer information from timing, cache traces, memory contention, or hardware behavior while the server processes passwords. This is a different threat from merely possessing a DB copy.
 
-Đối với loại rủi ro này, cách tạo địa chỉ truy cập bộ nhớ có ý nghĩa:
+For this class of risk, memory access address generation matters:
 
-- Argon2i dùng lịch đánh địa chỉ độc lập dữ liệu.
-- Argon2d sử dụng dữ liệu trung gian để chọn địa chỉ và cần đánh giá thêm rủi ro.
-- Argon2id cung cấp sự cân bằng được thiết kế dành cho nhiều mục đích, trong đó có password hashing.
+- Argon2i uses a data-independent addressing schedule.
+- Argon2d uses intermediate data to choose addresses and requires additional risk evaluation.
+- Argon2id provides a balance designed for broad use cases, including password hashing.
 
-Các khía cạnh khác vẫn quan trọng: thư viện an toàn, cô lập workload, không log mật khẩu, quản lý bộ nhớ/secret, TLS, quyền truy cập hệ thống và cập nhật bản vá.
+Other aspects remain crucial: secure libraries, workload isolation, no password logging, memory/secret management, TLS, system access controls, and timely patching.
 
 ```mermaid
 flowchart TD
-    A["Đánh giá ứng dụng lưu mật khẩu"] --> B{"Rủi ro chính đang xem xét?"}
-    B -->|Lộ DB và dò đoán offline| C["Salt riêng + memory-hard KDF + m/t/p thích hợp"]
-    B -->|Quan sát mẫu truy cập bộ nhớ| D["Chọn biến thể có mô hình side channel phù hợp"]
-    C --> E["Argon2id thường là lựa chọn thực tiễn"]
+    A["Evaluating password storage application"] --> B{"Primary risk under review?"}
+    B -->|DB leak and offline guessing| C["Unique salt + memory-hard KDF + proper m/t/p"]
+    B -->|Memory access pattern observation| D["Select variant with matching side-channel model"]
+    C --> E["Argon2id is usually the practical choice"]
     D --> E
-    E --> F["Benchmark và giới hạn tài nguyên server"]
-    F --> G["Rate limit/MFA và kế hoạch nâng cấp hash"]
+    E --> F["Benchmark and limit server resources"]
+    F --> G["Rate limits/MFA and hash upgrade plan"]
 ```
 
-## 7. Tham số m, t, p ảnh hưởng các biến thể thế nào?
+## 7. How Do m, t, and p Affect the Variants?
 
-Ba biến thể dùng cùng nhóm tham số cơ bản, nhưng hiệu quả và đánh đổi không thể được đánh giá chỉ bằng tên biến thể.
+All three variants share the same core parameter set, yet effectiveness and trade-offs cannot be judged by variant name alone.
 
-| Tham số | Ý nghĩa | Sai lầm hay gặp |
+| Parameter | Meaning | Common mistake |
 | --- | --- | --- |
-| `m` | Mức bộ nhớ làm việc của **một phép KDF**; trong nhiều thư viện tính theo KiB | Nhầm KiB thành byte hoặc nhân `m` với `p` dù `m` là tổng bộ nhớ |
-| `t` | Số pass đi qua vùng nhớ | Cho rằng `t=3` của Argon2 tương đương ba vòng PBKDF2 hoặc bcrypt cost 3 |
-| `p` | Số lane/mức song song trong một phép tính | Nhầm với số request đăng nhập có thể chạy cùng lúc |
-| `salt_len` | Độ dài salt ngẫu nhiên | Cho rằng salt là bí mật hoặc cần dùng lại salt cũ khi rehash |
-| `hash_len` | Độ dài kết quả dẫn xuất | Nghĩ tăng độ dài hash thay thế được tăng memory cost/time cost |
+| `m` | Working memory level for **one KDF execution**; measured in KiB in many libraries | Confusing KiB with bytes or multiplying `m` by `p` even though `m` is total memory |
+| `t` | Number of passes over the memory region | Assuming Argon2 `t=3` equals three PBKDF2 rounds or bcrypt cost 3 |
+| `p` | Number of lanes/parallelism within a single computation | Confusing with the number of concurrent login requests |
+| `salt_len` | Random salt length | Thinking salt is secret or must reuse old salt during rehash |
+| `hash_len` | Derived output length | Thinking increasing hash length substitutes for increasing memory/time cost |
 
-Ví dụ **tham số minh họa** khi dùng `argon2-cffi`:
+Example **illustrative parameters** using `argon2-cffi`:
 
 ```text
 memory_cost = 65536  # KiB = 64 MiB
 time_cost   = 3      # 3 passes
 parallelism = 1      # 1 lane
-salt_len    = 16     # 16 byte ngẫu nhiên cho salt
-hash_len    = 32     # 32 byte kết quả
+salt_len    = 16     # 16 random bytes for salt
+hash_len    = 32     # 32-byte result
 ```
 
-Đây không phải mức tối ưu áp dụng cho mọi hệ thống. RFC 9106 cung cấp các cấu hình tham chiếu cho Argon2id, trong đó có trường hợp dùng nhiều bộ nhớ với ít pass và trường hợp hạn chế bộ nhớ; yêu cầu thực tế phải đối chiếu với môi trường và hướng dẫn hiện hành. Nếu có yêu cầu triển khai riêng như FIPS, cần đánh giá thuật toán được phép dùng trong bối cảnh đó.
+This is not an optimal level applicable to every system. RFC 9106 provides reference configurations for Argon2id, including memory-rich with fewer passes and memory-constrained cases; real requirements must be checked against the environment and current guidance. If specific deployment mandates like FIPS apply, evaluate which algorithms are permitted in that context.
 
-### 7.1. Hiểu đúng bộ nhớ khi chạy đồng thời
+### 7.1. Understanding Memory Properly Under Concurrency
 
-Nếu một lần Argon2id cần xấp xỉ **64 MiB**, thì **50 lần hash/verify đồng thời** có thể yêu cầu khoảng **3.200 MiB (3,125 GiB)** cho các vùng nhớ chính của KDF, chưa tính overhead, runtime và dịch vụ khác.
+If one Argon2id run takes roughly **64 MiB**, then **50 concurrent hash/verify operations** can require about **3,200 MiB (3.125 GiB)** for the primary KDF memory regions, excluding overhead, runtime, and other services.
 
 ```text
-Bộ nhớ KDF gần đúng = số phép thực thi đồng thời × memory_cost mỗi phép
-                    = 50 × 64 MiB
-                    = 3.200 MiB
+Approximate KDF memory = concurrent executions × memory_cost per execution
+                       = 50 × 64 MiB
+                       = 3,200 MiB
 ```
 
-**Tăng `p` không nhất thiết nhân `m` lên p lần**; `m` biểu diễn tổng bộ nhớ theo cấu hình Argon2. Nhưng **nhiều yêu cầu song song độc lập** vẫn nhân mức bộ nhớ và có thể gây cạn RAM.
+**Increasing `p` does not necessarily multiply `m` by `p`**; `m` represents total memory per Argon2 configuration. However, **multiple independent parallel requests** do multiply memory usage and can trigger RAM exhaustion.
 
-### 7.2. Tối ưu theo phần cứng không đồng nghĩa giảm work factor
+### 7.2. Hardware Optimization Does Not Mean Lowering the Work Factor
 
-Một máy chủ CPU mạnh có thể chạy phép KDF nhanh hơn. Một đối phương sử dụng GPU hoặc nhiều máy có hệ số tăng tốc khác. Chọn tham số cần kết hợp benchmark server với mô hình đe dọa; không suy từ một con số độ trễ rằng kẻ tấn công sẽ cần chính xác bao nhiêu giờ để phá mật khẩu.
+A server with a fast CPU can run the KDF quicker. An adversary using GPUs or clusters has a different speedup factor. Parameter selection must combine server benchmarking with the threat model; do not deduce from a latency figure exactly how many hours an attacker would need to crack a password.
 
-## 8. Nhận diện các biến thể từ chuỗi hash
+## 8. Identifying Variants from Hash Strings
 
-Nhiều thư viện Argon2 xuất chuỗi mã hóa theo dạng PHC có tên biến thể, phiên bản, tham số, salt và kết quả:
+Many Argon2 libraries output PHC-formatted strings containing the variant name, version, parameters, salt, and result:
 
 ```text
 $argon2i$v=19$m=65536,t=3,p=1$<salt-base64>$<hash-base64>
@@ -234,30 +234,30 @@ $argon2d$v=19$m=65536,t=3,p=1$<salt-base64>$<hash-base64>
 $argon2id$v=19$m=65536,t=3,p=1$<salt-base64>$<hash-base64>
 ```
 
-Đây là **mẫu cấu trúc**, không phải hash thực tế. Dấu phân cách, cách mã hóa salt/hash và tham số được thư viện xử lý. `v=19` là giá trị phiên bản Argon2 tương ứng version 0x13, không phải phiên bản ứng dụng.
+These are **structural templates**, not real hashes. Delimiters, salt/hash encoding, and parameters are handled by the library. `v=19` is the Argon2 version corresponding to version `0x13`, not the application version.
 
-Ba prefix khác nhau **phản ánh chế độ thuật toán khác nhau**. Khi xác minh bản ghi cũ, cần đúng biến thể, salt và tham số đã dùng lúc tạo. Không thể đổi prefix từ `$argon2d$` thành `$argon2id$` rồi coi hash đã được nâng cấp — kết quả dẫn xuất khác nhau.
+The three different prefixes **reflect different algorithm modes**. When verifying a legacy record, you need the exact variant, salt, and parameters used at creation time. You cannot change the prefix from `$argon2d$` to `$argon2id$` and consider the hash upgraded—the derived outputs are different.
 
-**Không tự xử lý hash bằng cách tách chuỗi rồi so sánh `SHA256(candidate)` với phần cuối.** Dùng hàm `verify` của thư viện được duy trì, và hạn chế những định dạng/phương thức mà hệ thống có chủ đích hỗ trợ.
+**Do not process hashes manually by splitting the string and comparing `SHA256(candidate)` with the trailing segment.** Use the `verify` function of a maintained library, and restrict formats/methods to those the system intentionally supports.
 
-## 9. Ví dụ Python: quan sát khác biệt Argon2i và Argon2d
+## 9. Python Example: Observing the Difference Between Argon2i and Argon2d
 
-Ví dụ sử dụng `argon2-cffi`. Đoạn đầu **chỉ dành cho học tập hoặc kiểm thử tương thích**, không phải hướng dẫn triển khai Argon2d làm mặc định trong ứng dụng web.
+The example uses `argon2-cffi`. The first snippet is **for learning or compatibility testing only**, not guidance to deploy Argon2d as a web application default.
 
 ```python
-# Cài trong môi trường dự án: python -m pip install argon2-cffi
+# Install in project environment: python -m pip install argon2-cffi
 from argon2 import PasswordHasher, Type
 
 def create_example_hash(password: str, variant: Type) -> str:
     ph = PasswordHasher(
         type=variant,
-        memory_cost=65536,  # KiB = 64 MiB; tham số ví dụ
+        memory_cost=65536,  # KiB = 64 MiB; example parameter
         time_cost=3,
         parallelism=1,
         salt_len=16,
         hash_len=32,
     )
-    return ph.hash(password)  # Salt được thư viện tạo riêng mỗi lần.
+    return ph.hash(password)  # Salt is uniquely generated by the library each time.
 
 synthetic_password = "chi-la-mat-khau-gia-lap-trong-test"
 
@@ -266,11 +266,11 @@ for variant in (Type.I, Type.D, Type.ID):
     print(encoded.split("$")[1])  # argon2i, argon2d, argon2id
 ```
 
-Khi chạy đoạn ví dụ trong môi trường phù hợp, ba giá trị prefix cho biết chế độ được chọn. **Không so sánh hai chuỗi hash** để quyết định biến thể nào “mạnh nhất”: do salt mới được tạo ở mỗi lần hash và các thuật toán khác nhau, hash sẽ khác nhau theo thiết kế, không phải thước đo bảo mật.
+When run in an appropriate environment, the three prefix values show the selected mode. **Do not compare two hash strings** to decide which variant is "strongest": because a fresh salt is generated per hash and the algorithms differ, hashes differ by design, not as a measure of security.
 
-### 9.1. Lưu mật khẩu mới bằng Argon2id
+### 9.1. Storing New Passwords with Argon2id
 
-Đối với ứng dụng password hashing thông thường, chọn Argon2id khi thư viện và môi trường cho phép:
+For ordinary password hashing applications, choose Argon2id when the library and environment allow:
 
 ```python
 from argon2 import PasswordHasher, Type
@@ -278,7 +278,7 @@ from argon2.exceptions import InvalidHashError, VerificationError
 
 current_hasher = PasswordHasher(
     type=Type.ID,
-    memory_cost=65536,   # KiB = 64 MiB, cần benchmark
+    memory_cost=65536,   # KiB = 64 MiB, needs benchmarking
     time_cost=3,
     parallelism=1,
     salt_len=16,
@@ -286,15 +286,15 @@ current_hasher = PasswordHasher(
 )
 
 def hash_password_new(plaintext: str) -> str:
-    # Kiểm tra kích thước, chuẩn hóa và chính sách mật khẩu ở tầng ứng dụng.
-    # Không log plaintext.
+    # Enforce size, normalization, and password policy at the application layer.
+    # Never log plaintext.
     return current_hasher.hash(plaintext)
 
 def verify_and_maybe_upgrade(
     candidate: str, stored_hash: str
 ) -> tuple[bool, str | None]:
     try:
-        # Thư viện đọc thông tin biến thể và tham số từ encoded hash.
+        # The library reads variant and parameter info from the encoded hash.
         current_hasher.verify(stored_hash, candidate)
     except (InvalidHashError, VerificationError):
         return False, None
@@ -305,154 +305,154 @@ def verify_and_maybe_upgrade(
     return True, None
 ```
 
-**Chú ý về tương thích:** kiểm thử phiên bản `argon2-cffi` thực tế với các hash `argon2i`/`argon2d` hiện có. Nếu ứng dụng đã dùng các định dạng khác ngoài Argon2 hoặc quy tắc tiền xử lý/pepper riêng, phải có tầng dispatch theo định dạng đã cho phép; không mặc định một ví dụ ngắn xử lý mọi cơ chế legacy.
+**Compatibility note:** test your actual `argon2-cffi` version against existing `argon2i`/`argon2d` hashes. If the application uses formats other than Argon2 or custom preprocessing/pepper rules, you must have a dispatch layer over approved formats; do not assume one short snippet handles every legacy mechanism.
 
-Các đường **đăng ký, đổi mật khẩu, reset mật khẩu và rehash sau đăng nhập** nên dùng cùng cấu hình Argon2id hiện hành. Khi nâng cấp, chỉ tạo hash mới từ **mật khẩu gốc đã xác minh thành công**, sử dụng salt mới.
+**Registration, password change, password reset, and post-login rehash** paths should use the same active Argon2id configuration. When upgrading, generate the new hash only from the **successfully verified original password**, using a new salt.
 
-### 9.2. Những việc ví dụ không tự bảo vệ
+### 9.2. What the Example Does Not Protect Automatically
 
-- Không bao gồm rate limit, MFA/passkey, CSRF protection hoặc phát hành phiên.
-- Không kiểm tra mật khẩu bị lộ, giới hạn kích thước body và xử lý Unicode nhất quán.
-- Không xử lý tình trạng DB bị ghi đồng thời. Khi có hash mới, cần **compare-and-swap** để tránh ghi đè một lần đổi mật khẩu vừa xảy ra.
-- Không mô tả cách thêm pepper. Nếu có pepper, phải quản lý bí mật ngoài DB và xác minh đúng scheme/version cũ trước khi chuyển đổi.
-- Không giới hạn concurrency của KDF; production cần ngân sách bộ nhớ và giới hạn lưu lượng.
+- Does not include rate limiting, MFA/passkeys, CSRF protection, or session issuance.
+- Does not check breached passwords, enforce body size limits, or ensure consistent Unicode handling.
+- Does not handle concurrent DB writes. When a new hash is produced, **compare-and-swap** is needed to avoid overwriting a recent password change.
+- Does not show how to add a pepper. If a pepper is used, secrets must be managed outside the DB and the old scheme/version verified prior to conversion.
+- Does not cap KDF concurrency; production requires memory budgeting and traffic limiting.
 
-## 10. Khi hệ thống đang dùng Argon2i hoặc Argon2d
+## 10. When a System Already Uses Argon2i or Argon2d
 
-Một ứng dụng cũ có thể đã sử dụng Argon2i hoặc Argon2d với salt và tham số hợp lệ. Khi chuyển sang Argon2id, **không cần xóa tài khoản** và không nên tự ý thay đổi prefix trong DB.
+A legacy application might have used Argon2i or Argon2d with valid salts and parameters. When transitioning to Argon2id, **you do not need to delete accounts** and should not manually alter prefixes in the DB.
 
-Một chiến lược chuyển đổi:
+A transition strategy:
 
-1. Ghi nhận định dạng hash cũ được hỗ trợ, xác định chính xác biến thể, version, tham số và quy tắc xử lý mật khẩu cũ.
-2. Khi đăng nhập, xác minh mật khẩu theo **đúng bộ xác minh đã lưu**.
-3. Nếu đúng và cần nâng cấp, dùng mật khẩu vừa xác minh để tạo **Argon2id hash mới** với salt mới và tham số hiện hành.
-4. Cập nhật DB **có điều kiện** để không ghi đè kết quả của giao dịch đổi mật khẩu/reset chạy song song.
-5. Theo dõi tỷ lệ hash theo biến thể và cấu hình; cân nhắc quy trình đặt lại mật khẩu an toàn cho tài khoản lâu không hoạt động.
-6. Kiểm thử các hash legacy thực tế bằng dữ liệu giả lập/fixture kiểm thử, bao gồm thay đổi thư viện và chính sách Unicode.
+1. Inventory supported legacy hash formats, identifying exact variants, versions, parameters, and legacy password-handling rules.
+2. During login, verify the password using **the exact stored verifier**.
+3. If valid and an upgrade is needed, use the newly verified password to create a **new Argon2id hash** with a new salt and current parameters.
+4. Update the DB **conditionally** so it does not overwrite a parallel password change/reset transaction.
+5. Track hash distribution by variant and configuration; consider a secure password reset process for long-inactive accounts.
+6. Test real legacy hashes using simulated/test fixtures, including library changes and Unicode policies.
 
 ```mermaid
 flowchart TD
-    A["Người dùng đăng nhập"] --> B["Đọc encoded hash cũ"]
-    B --> C["Verify bằng biến thể/phiên bản/tham số trong hash"]
-    C --> D{"Mật khẩu hợp lệ?"}
-    D -->|Không| E["Từ chối đăng nhập; kiểm soát thử sai"]
-    D -->|Có| F{"Hash cần nâng cấp?"}
-    F -->|Không| G["Tiếp tục MFA/chính sách phiên"]
-    F -->|Có| H["Hash lại mật khẩu vừa verify bằng Argon2id + salt mới"]
-    H --> I["Cập nhật có điều kiện; tránh ghi đè"]
+    A["User logs in"] --> B["Read legacy encoded hash"]
+    B --> C["Verify using variant/version/params in hash"]
+    C --> D{"Password valid?"}
+    D -->|No| E["Reject login; enforce guess controls"]
+    D -->|Yes| F{"Hash needs upgrade?"}
+    F -->|No| G["Continue MFA/session policy"]
+    F -->|Yes| H["Rehash verified password with Argon2id + new salt"]
+    H --> I["Conditional update; prevent overwrites"]
     I --> G
 ```
 
-**Lưu ý bảo mật:** việc thay đổi từ Argon2d sang Argon2id không có nghĩa tất cả rủi ro cũ đã biến mất. Nếu từng có sự cố lộ hash, xử lý sự cố và đánh giá mật khẩu yếu vẫn cần thực hiện; rehash thành công không tự thu hồi dữ liệu cũ đã bị sao chép.
+**Security note:** switching from Argon2d to Argon2id does not mean all prior risks vanish. If a hash leak previously occurred, incident response and weak-password evaluation are still necessary; a successful rehash does not revoke copies already exfiltrated.
 
-## 11. Argon2i, Argon2d và hai lựa chọn khác trong module
+## 11. Argon2i, Argon2d, and Other Choices in the Module
 
-Để đặt các biến thể vào đúng bức tranh tổng thể:
+To place the variants in the broader picture:
 
-| Giải pháp | Đặc điểm bảo vệ password hash | Khi nào cân nhắc |
+| Solution | Password hash protection characteristics | When to consider |
 | --- | --- | --- |
-| **Argon2id** | Memory-hard, kết hợp cách truy cập độc lập và phụ thuộc dữ liệu | Lựa chọn thường dùng cho ứng dụng mới nếu được hỗ trợ |
-| **Argon2i** | Memory-hard, dữ liệu không quyết định địa chỉ truy cập | Khi mô hình kênh kề và yêu cầu tương thích có lý do cụ thể |
-| **Argon2d** | Memory-hard, địa chỉ truy cập phụ thuộc dữ liệu | Chỉ trường hợp chuyên biệt đã đánh giá side channel |
-| **scrypt** | Memory-hard với tham số chi phí riêng | Phương án thay thế khi không thể dùng Argon2id |
-| **bcrypt** | Có cost điều chỉnh, không memory-hard tương đương Argon2id/scrypt; nhiều thư viện giới hạn 72 byte | Tiếp tục hỗ trợ/migration của hệ thống hiện có |
-| **PBKDF2-HMAC** | Cost theo số vòng HMAC; không memory-hard | Khi có yêu cầu tương thích, nền tảng hoặc tiêu chuẩn riêng |
-| **SHA-256 trực tiếp** | Tính rất nhanh, không phải password KDF chuyên dụng | **Không dùng riêng để lưu mật khẩu** |
+| **Argon2id** | Memory-hard, combines data-independent and data-dependent access | Common choice for new applications when supported |
+| **Argon2i** | Memory-hard, data does not determine access addresses | When side-channel models and compatibility requirements provide specific justification |
+| **Argon2d** | Memory-hard, access addresses depend on data | Only specialized cases where side channels have been evaluated |
+| **scrypt** | Memory-hard with its own cost parameters | Alternative when Argon2id cannot be used |
+| **bcrypt** | Tunable cost, not memory-hard like Argon2id/scrypt; many libraries cap at 72 bytes | Continued support/migration of existing systems |
+| **PBKDF2-HMAC** | Cost via HMAC rounds; not memory-hard | When specific compatibility, platform, or standard requirements apply |
+| **Direct SHA-256** | Very fast, not a dedicated password KDF | **Never use alone to store passwords** |
 
-Tất cả password KDF phù hợp đều cần **salt riêng**, tham số được lựa chọn đúng, thư viện được duy trì và quy trình tăng chi phí khi phần cứng thay đổi. Không so sánh các con số `t`, `cost`, `N`, `iterations` giữa thuật toán bằng phép so sánh số học đơn giản.
+All suitable password KDFs require a **unique salt**, properly selected parameters, a maintained library, and a process to raise costs as hardware evolves. Do not compare `t`, `cost`, `N`, and `iterations` across algorithms by simple arithmetic comparison.
 
-## 12. Kiểm soát tài nguyên và chống lạm dụng đăng nhập
+## 12. Resource Control and Login Abuse Prevention
 
-Argon2id có thể dùng bộ nhớ đáng kể cho **mỗi** lần verify. Điều này làm offline guessing đắt hơn, nhưng cũng tạo rủi ro nếu kẻ tấn công gửi nhiều request đăng nhập hợp lệ về cú pháp.
+Argon2id can consume significant memory for **each** verification. This makes offline guessing more expensive, yet creates a risk if an attacker sends many syntactically valid login requests.
 
-Các điểm cần thiết kế:
+Items to design:
 
-- **Rate limit nhiều chiều** theo tài khoản, nguồn truy cập và dấu hiệu rủi ro; tránh chỉ dựa vào IP hoặc khóa tài khoản vô thời hạn sau vài lần sai.
-- **Giới hạn kích thước đầu vào** và HTTP body trước khi đưa dữ liệu vào KDF. Mật khẩu/passphrase phải được phép đủ dài, nhưng không cho phép payload khổng lồ.
-- **Giới hạn số KDF đồng thời** theo ngân sách CPU/RAM của cả dịch vụ, không chỉ của endpoint đăng nhập. Đăng ký, đăng nhập, reset và đổi mật khẩu có thể chia sẻ tài nguyên.
-- **Thử tải thực tế** bằng độ trễ p50/p95/p99, CPU, memory peak, hàng đợi và timeout; tránh chọn `m/t/p` bằng cảm giác.
-- **MFA/passkey** và quản lý phiên giúp giảm tác động của mật khẩu bị đoán/đã lộ, nhưng không thay thế password hashing.
-- **Thông báo lỗi chung** để tránh tiết lộ sự tồn tại tài khoản; cân nhắc chênh lệch thời gian với ngân sách tài nguyên để không biến yêu cầu tới tài khoản không tồn tại thành đường gây DoS.
-- **Không ghi mật khẩu, prehash, pepper hoặc token vào log**; hash cũng là dữ liệu nhạy cảm cần kiểm soát truy cập.
+- **Multi-dimensional rate limiting** by account, traffic source, and risk signals; avoid relying solely on IP or locking accounts indefinitely after a few failures.
+- **Limit input size** and HTTP body size before passing data to the KDF. Passwords/passphrases should be allowed sufficient length, without permitting massive payloads.
+- **Limit concurrent KDFs** according to the CPU/RAM budget of the entire service, not just the login endpoint. Registration, login, reset, and password change may share resources.
+- **Realistic load testing** measuring p50/p95/p99 latency, CPU, peak memory, queue depth, and timeouts; avoid picking `m/t/p` by guesswork.
+- **MFA/passkeys** and session management reduce the impact of guessed/leaked passwords, though they do not replace password hashing.
+- **Generic error messages** to avoid disclosing account existence; weigh timing differences against resource budgets so requests to non-existent accounts do not become a DoS path.
+- **Never log passwords, prehashes, peppers, or tokens**; hashes are also sensitive data requiring access control.
 
-Không nên chọn Argon2d rồi kỳ vọng tăng tốc hoặc giảm bộ nhớ hơn Argon2id. Biến thể nào cũng phải được benchmark theo môi trường cụ thể và mô hình rủi ro đã xác định.
+Do not pick Argon2d expecting higher speed or lower memory than Argon2id. Any variant must be benchmarked in the specific environment and defined risk model.
 
-## 13. Những nhận định sai thường gặp
+## 13. Common Misconceptions
 
-| Nhận định | Vì sao chưa đúng | Cách hiểu phù hợp |
+| Claim | Why it is inaccurate | Proper understanding |
 | --- | --- | --- |
-| “Argon2d mạnh hơn vì truy cập phụ thuộc dữ liệu” | Bỏ qua nguy cơ side channel, so sánh thiếu mô hình tấn công | Argon2d có đánh đổi bảo mật riêng; Argon2id thường phù hợp hơn cho password hashing |
-| “Argon2i luôn an toàn vì không có data-dependent access” | Không loại bỏ mọi kênh kề hoặc tấn công trên ứng dụng/thư viện | Chỉ giảm một nhóm rủi ro liên quan mẫu truy cập |
-| “Argon2id là hai hàm hash lồng nhau” | Hiểu sai đặc tả chế độ kết hợp | Argon2id là biến thể được định nghĩa ở cấp thuật toán |
-| “Chỉ cần chọn Argon2id, không cần salt” | Thiếu salt làm tăng khả năng tái sử dụng kết quả tính trước và lộ trùng mật khẩu | Sinh salt ngẫu nhiên riêng mỗi lần hash |
-| “Tăng `p` từ 1 lên 4 làm RAM gấp bốn” | `m` là ngân sách tổng bộ nhớ cho một phép tính, không phải nhân trực tiếp với p | Đọc đúng đơn vị API và benchmark |
-| “`t=3` của Argon2 mạnh bằng bcrypt cost=3” | Khác thuật toán và thang đo | Chọn tham số độc lập theo tài liệu và benchmark |
-| “Đổi tiền tố hash là xong migration” | Xác minh sẽ sai và không tạo được hash của biến thể mới | Verify hash cũ; rehash từ mật khẩu đúng sau đó |
-| “Argon2 chặn hoàn toàn brute force” | Kẻ tấn công vẫn có thể thử mật khẩu yếu; KDF tăng chi phí, không tạo entropy | Kết hợp passphrase mạnh, salt, KDF, rate limit và MFA |
-| “Tăng memory_cost vô hạn sẽ an toàn hơn” | Có thể gây OOM, nghẽn đăng nhập và DoS | Đặt ngân sách tài nguyên, benchmark dưới tải |
-| “Hash Argon2 có thể giải mã để di chuyển sang Argon2id” | Password hash là bộ xác minh một chiều | Chuyển đổi khi có mật khẩu gốc đúng hoặc qua reset có kiểm soát |
+| "Argon2d is stronger because access is data-dependent" | Ignores side-channel risks and compares without an attack model | Argon2d has its own security trade-offs; Argon2id is usually better suited for password hashing |
+| "Argon2i is always safe because it has no data-dependent access" | Does not eliminate all side channels or app/library vulnerabilities | Only reduces one class of risks tied to access patterns |
+| "Argon2id is two nested hash functions" | Misunderstands the hybrid mode specification | Argon2id is a variant defined at the algorithm level |
+| "Just pick Argon2id, no salt needed" | Missing salt increases precomputation reuse and exposes duplicate passwords | Generate a unique random salt for every hash |
+| "Raising `p` from 1 to 4 quadruples RAM" | `m` is the total memory budget per computation, not directly multiplied by `p` | Read API units accurately and benchmark |
+| "Argon2 `t=3` is as strong as bcrypt cost=3" | Different algorithms and scales | Choose parameters independently from documentation and benchmarks |
+| "Changing the hash prefix completes migration" | Verification will fail and no hash of the new variant is produced | Verify old hash; rehash from the verified password afterward |
+| "Argon2 completely blocks brute force" | Attackers can still guess weak passwords; KDF raises cost, not entropy | Combine strong passphrases, salt, KDF, rate limits, and MFA |
+| "Increasing memory_cost endlessly is always safer" | Can cause OOM, login bottlenecks, and DoS | Set resource budgets and benchmark under load |
+| "Argon2 hashes can be decrypted to migrate to Argon2id" | Password hashes are one-way verifiers | Migrate when the valid original password is provided or via controlled reset |
 
-## 14. Bài tập tình huống
+## 14. Case-Study Exercises
 
-Một doanh nghiệp có ba dịch vụ dùng chung hệ xác thực. Hệ thống cũ lưu Argon2i, một dịch vụ thử nghiệm từng dùng Argon2d; bản triển khai mới dự kiến Argon2id. Các bản ghi có encoded hash kèm salt và tham số.
+An enterprise has three services sharing one authentication system. The legacy system stores Argon2i, an experimental service once used Argon2d, and the new deployment plans Argon2id. Records contain encoded hashes with salt and parameters.
 
-**Câu hỏi 1.** Vì sao không nên chỉ đổi tên `argon2i` trong DB thành `argon2id`?
+**Question 1.** Why shouldn't you simply rename `argon2i` to `argon2id` in the DB?
 
-**Gợi ý:** Vì thuật toán dùng cách truy cập bộ nhớ khác nhau và kết quả dẫn xuất không tương đương. Phải verify mật khẩu bằng hash cũ rồi tạo hash Argon2id mới từ mật khẩu vừa xác minh.
+**Hint:** Because the algorithms use different memory access patterns and the derived outputs are not equivalent. You must verify the password against the old hash and generate a new Argon2id hash from the verified password.
 
-**Câu hỏi 2.** Dịch vụ mới chạy ở môi trường có nhiều workload cùng chia sẻ CPU/cache. Có nên chọn Argon2d làm mặc định vì cho rằng chống tấn công GPU tốt nhất?
+**Question 2.** The new service runs in an environment where multiple workloads share CPU/cache. Should Argon2d be chosen as the default on the assumption that it best resists GPU attacks?
 
-**Gợi ý:** Không nên chọn theo một tiêu chí duy nhất. Data-dependent memory addressing tạo nguy cơ side channel cần xem xét trong môi trường dùng chung. Argon2id là lựa chọn mặc định cân bằng hơn cho password hashing.
+**Hint:** Do not choose based on a single criterion. Data-dependent memory addressing introduces side-channel risks that must be considered in shared environments. Argon2id is a more balanced default choice for password hashing.
 
-**Câu hỏi 3.** Nếu mỗi Argon2id verify dùng 64 MiB và có 40 phép chạy đồng thời, chỉ tính bộ nhớ chính của KDF cần khoảng bao nhiêu?
+**Question 3.** If each Argon2id verify uses 64 MiB and 40 execute concurrently, roughly how much memory is needed just for the primary KDF memory?
 
-**Gợi ý:** `40 × 64 MiB = 2.560 MiB = 2,5 GiB`, chưa gồm bộ nhớ hệ điều hành, runtime và các dịch vụ khác.
+**Hint:** `40 × 64 MiB = 2,560 MiB = 2.5 GiB`, excluding OS, runtime, and other services' memory.
 
-**Câu hỏi 4.** Hai tài khoản cùng mật khẩu có bắt buộc cùng hash khi dùng cùng Argon2id m/t/p không?
+**Question 4.** Must two accounts with the same password yield the same hash when using the same Argon2id m/t/p?
 
-**Gợi ý:** Không. Mỗi lần tạo hash phải dùng salt ngẫu nhiên riêng, khiến kết quả lưu khác nhau.
+**Hint:** No. Each hash creation must use its own random salt, making the stored outputs different.
 
-**Câu hỏi 5.** Khi DB hash và salt bị lấy cắp, giới hạn API 5 lần đăng nhập sai/phút có ngăn việc thử ứng viên trên GPU của kẻ tấn công không?
+**Question 5.** When a DB of hashes and salts is stolen, does an API limit of 5 failed logins/minute stop an attacker from testing candidates on their GPUs?
 
-**Gợi ý:** Không. Đó là offline guessing. Password KDF memory-hard, salt và chất lượng mật khẩu mới là lớp phòng vệ chính cho bản sao DB; rate limit áp dụng ở đường đăng nhập trực tuyến.
+**Hint:** No. That is offline guessing. Memory-hard password KDFs, salts, and password quality are the primary defenses for the DB copy; rate limiting applies to the online login path.
 
-**Câu hỏi 6.** Một ứng dụng đã chọn Argon2id nhưng có rất nhiều login request lỗi gây nghẽn RAM. Có nên chuyển ngay sang SHA-256 để tăng thông lượng không?
+**Question 6.** An application chose Argon2id, but numerous failed login requests are causing RAM exhaustion. Should it immediately switch to SHA-256 to increase throughput?
 
-**Gợi ý:** Không. Phải điều tiết request và số KDF đồng thời, benchmark lại tham số và năng lực máy chủ. SHA-256 trực tiếp tạo rủi ro lớn nếu DB bị lộ.
+**Hint:** No. Throttle requests and concurrent KDFs, and re-benchmark parameters and server capacity. Direct SHA-256 creates severe risk if the DB is breached.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-**1. Điểm khác biệt quan trọng nhất giữa Argon2i và Argon2d là gì?**  
-Argon2i đánh địa chỉ bộ nhớ độc lập với dữ liệu bí mật; Argon2d dùng cách truy cập phụ thuộc dữ liệu nội bộ, tạo đánh đổi khác về TMTO và side channel.
+**1. What is the most important difference between Argon2i and Argon2d?**  
+Argon2i addresses memory independently of secret data; Argon2d uses accesses dependent on internal data, creating different trade-offs regarding TMTO and side channels.
 
-**2. Argon2i có bảo đảm mọi thao tác của ứng dụng chạy constant-time không?**  
-Không. Nó giảm phụ thuộc bí mật ở **mẫu truy cập bộ nhớ của thuật toán**, nhưng không bảo đảm mọi thao tác, thư viện hoặc nền tảng không rò rỉ.
+**2. Does Argon2i guarantee that all application operations run in constant time?**  
+No. It reduces secret dependency in the **algorithm's memory access pattern**, but does not guarantee that all operations, libraries, or platforms are free of leaks.
 
-**3. Vì sao Argon2id thường được chọn khi lưu password hash?**  
-Vì đây là chế độ kết hợp của Argon2, cân bằng các đặc tính chống đoán offline và giảm rủi ro kênh kề, có hỗ trợ rộng rãi trong thư viện password hashing hiện đại.
+**3. Why is Argon2id usually chosen for storing password hashes?**  
+Because it is Argon2's hybrid mode, balancing offline-guessing resistance and reduced side-channel risk, with broad support across modern password hashing libraries.
 
-**4. Trong Argon2id, giai đoạn nào dùng cơ chế đánh địa chỉ độc lập dữ liệu?**  
-Nửa đầu lượt đầu tiên qua bộ nhớ; phần còn lại sử dụng cơ chế phụ thuộc dữ liệu.
+**4. In Argon2id, which phase uses data-independent addressing?**  
+The first half of the first pass over memory; the remainder uses data-dependent addressing.
 
-**5. Salt và memory_cost có thể thay thế nhau không?**  
-Không. Salt làm các lần dẫn xuất độc lập hơn và giảm lợi ích tính trước; memory cost làm mỗi phép tính dùng nhiều bộ nhớ hơn.
+**5. Can salt and memory_cost replace each other?**  
+No. Salt makes derivations independent and reduces precomputation value; memory cost makes each computation use more memory.
 
-**6. Tăng parallelism từ 1 lên 4 có nghĩa luôn dùng gấp bốn lần RAM cho một phép Argon2 không?**  
-Không. Trong Argon2, `m` là tham số tổng bộ nhớ làm việc. Phải phân biệt song song **trong một phép KDF** với nhiều phép verify **đồng thời**.
+**6. Does increasing parallelism from 1 to 4 always use four times as much RAM for one Argon2 execution?**  
+No. In Argon2, `m` is the total working memory parameter. You must distinguish parallelism **within one KDF** from multiple **concurrent** verify operations.
 
-**7. Làm sao nâng cấp Argon2d hash sang Argon2id mà không biết mật khẩu gốc từ DB?**  
-Không thể trực tiếp chuyển hash thành kết quả của thuật toán khác. Có thể dùng mật khẩu người dùng vừa nhập và đã xác minh thành công để tạo hash mới, hoặc quy trình đặt lại mật khẩu được xác thực an toàn.
+**7. How can an Argon2d hash be upgraded to Argon2id without knowing the original password from the DB?**  
+You cannot directly convert a hash into the output of another algorithm. You can use the password just entered and successfully verified by the user to create a new hash, or use a securely authenticated password reset flow.
 
-**8. Nếu KDF đủ mạnh, cần gì rate limit hoặc MFA?**  
-KDF tăng chi phí đoán mật khẩu, đặc biệt offline; rate limit/MFA bảo vệ các đường tấn công online hoặc trường hợp mật khẩu đúng đã bị lộ.
+**8. If the KDF is strong enough, why are rate limits or MFA still needed?**  
+The KDF increases password-guessing cost, especially offline; rate limits/MFA protect online attack vectors or cases where the valid password has already been exposed.
 
-## Ghi nhớ cốt lõi
+## Core Takeaways
 
-**Argon2i** và **Argon2d** khác nhau chủ yếu ở chiến lược truy cập bộ nhớ: Argon2i tránh sự phụ thuộc dữ liệu bí mật trong mẫu đánh địa chỉ để giảm một nhóm nguy cơ kênh kề, còn Argon2d dùng truy cập phụ thuộc dữ liệu và có đánh đổi khác trước các cuộc tấn công tiết kiệm bộ nhớ. **Argon2id** kết hợp hai cơ chế nên thường là mặc định thực tiễn để lưu mật khẩu. Dù chọn biến thể nào, hệ thống vẫn cần salt riêng, tham số m/t/p đo theo phần cứng thực, bảo vệ luồng đăng nhập, tránh lộ password và kế hoạch nâng cấp hash có kiểm soát.
+**Argon2i** and **Argon2d** differ primarily in memory access strategy: Argon2i avoids secret-data dependency in its addressing pattern to reduce one class of side-channel risks, whereas Argon2d uses data-dependent access and offers different trade-offs against memory-saving attacks. **Argon2id** combines both mechanisms and is thus usually the practical default for storing passwords. Regardless of the variant chosen, a system still needs unique salts, m/t/p parameters measured on real hardware, login-flow protection, prevention of password leaks, and a controlled hash upgrade plan.
 
-## Tài liệu tham khảo
+## References
 
-- [RFC 9106 — Argon2 Memory-Hard Function](https://www.rfc-editor.org/rfc/rfc9106) — đặc tả Argon2i/Argon2d/Argon2id, cách đánh địa chỉ bộ nhớ, tham số và chế độ kết hợp.
-- [OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html) — lựa chọn Argon2id, salt, pepper, cấu hình và nâng cấp hash.
-- [NIST SP 800-63B — Authentication and Authenticator Management](https://pages.nist.gov/800-63-4/sp800-63b.html) — nguyên tắc quản lý bộ xác minh mật khẩu và bảo vệ xác thực.
-- [argon2-cffi documentation](https://argon2-cffi.readthedocs.io/en/stable/) — API `PasswordHasher`, biến thể `Type.I`/`Type.D`/`Type.ID` và xác minh hash.
+- [RFC 9106 — Argon2 Memory-Hard Function](https://www.rfc-editor.org/rfc/rfc9106) — specification of Argon2i/Argon2d/Argon2id, memory addressing, parameters, and hybrid mode.
+- [OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html) — Argon2id selection, salt, pepper, configuration, and hash upgrading.
+- [NIST SP 800-63B — Authentication and Authenticator Management](https://pages.nist.gov/800-63-4/sp800-63b.html) — principles for managing password verifiers and protecting authentication.
+- [argon2-cffi documentation](https://argon2-cffi.readthedocs.io/en/stable/) — `PasswordHasher` API, `Type.I`/`Type.D`/`Type.ID` variants, and hash verification.

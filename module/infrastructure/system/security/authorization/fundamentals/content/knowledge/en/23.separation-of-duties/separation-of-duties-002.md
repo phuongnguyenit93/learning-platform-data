@@ -1,163 +1,163 @@
-# Dynamic separation of duties: tách biệt nhiệm vụ động trong phân quyền
+# Dynamic separation of duties: dynamic task separation in authorization
 
-Lan được phân công hai vai trò trong hệ thống chi trả: `payment_preparer` (lập lệnh) và `payment_approver` (phê duyệt). Việc giao cả hai role có thể cần thiết khi nhân sự luân phiên công việc, nhưng hệ thống không được để Lan **đồng thời sử dụng hai quyền xung đột trong một phiên làm việc** nếu chính sách yêu cầu tách biệt nhiệm vụ động. Hơn nữa, chỉ cấm hai role cùng hoạt động trong một phiên **chưa đủ** để ngăn Lan tạo giao dịch ở phiên thứ nhất rồi tự duyệt giao dịch đó ở phiên thứ hai.
+Lan is assigned two roles in the payment system: `payment_preparer` (creates orders) and `payment_approver` (approves). Assigning both roles may be necessary when staff rotate duties, but the system must not let Lan **simultaneously use two conflicting permissions within a single work session** if policy requires dynamic separation of duties. Moreover, merely prohibiting both roles from being active in one session is **not enough** to prevent Lan from creating a transaction in a first session and then self-approving that transaction in a second session.
 
-**Dynamic separation of duties (DSD)**, hay **tách biệt nhiệm vụ động**, là cơ chế giới hạn **những role được phép kích hoạt đồng thời trong một session** hoặc thời điểm thực thi theo ràng buộc đã định nghĩa. Trong RBAC truyền thống, DSD chủ yếu kiểm tập **active roles** của session thay vì cấm user được **assigned** các role xung đột. Khi áp dụng vào quy trình nghiệp vụ, hệ thống thường cần thêm kiểm soát **transaction-level / history-based separation of duties**, như quy tắc “người tạo không được phê duyệt chính giao dịch mình đã tạo”.
+**Dynamic separation of duties (DSD)** is a mechanism that restricts **which roles may be activated simultaneously within a session** or execution time according to defined constraints. In traditional RBAC, DSD primarily checks a session's **active roles** rather than forbidding a user from being **assigned** conflicting roles. When applied to business workflows, systems typically need additional **transaction-level / history-based separation of duties** controls, such as the rule "the creator must not approve the very transaction they created."
 
-Bài thuộc chương **Separation of duties** trong module `SECURITY_AUTHORIZATION_FUNDAMENTALS`. Nội dung liên kết **subject – action – resource – context**, phân biệt authentication với authorization, thực hành RBAC/ABAC, quyền trên object và tenant, thực thi ở server, quản trị chính sách, audit và kiểm thử chống leo thang quyền, tự phê duyệt và các lỗ hổng truy cập.
+This lesson belongs to the **Separation of duties** chapter in the `SECURITY_AUTHORIZATION_FUNDAMENTALS` module. The content connects **subject – action – resource – context**, distinguishes authentication from authorization, applies RBAC/ABAC, object and tenant permissions, server-side enforcement, policy administration, auditing, and testing against privilege escalation, self-approval, and access vulnerabilities.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Định nghĩa DSD, **role assignment**, **role activation**, **active session**, **conflicting roles** và **cardinality constraint**.
-- Phân biệt **static separation of duties (SSD)** với **dynamic separation of duties (DSD)** theo cách dùng trong RBAC.
-- Chứng minh vì sao DSD ở cấp session **không tự bảo đảm** quy tắc maker–checker trên một giao dịch xuyên nhiều session.
-- Thiết kế danh sách cặp/nhóm role xung đột, chính sách kích hoạt role và tập quyền hiệu lực chỉ từ **role đang active**.
-- Kết hợp DSD với ABAC, tenant, ownership, ACL/ReBAC, resource state và các điều kiện nghiệp vụ để bảo vệ action nhạy cảm.
-- Cài đặt ràng buộc SoD trong session service, PEP/PDP, workflow và transaction, kể cả khi có concurrency/retry.
-- Đánh giá các trường hợp **role hierarchy, impersonation, delegation, service principal, multi-tenant và job nền**.
-- Xử lý revoke, session stale, policy change, lỗi PDP/PIP, phá quy trình phê duyệt và lạm dụng break-glass.
-- Xây ma trận kiểm thử DSD, maker–checker, BFLA/BOLA, cross-tenant, TOCTOU và audit không có side effect trái quyền.
+- Define DSD, **role assignment**, **role activation**, **active session**, **conflicting roles**, and **cardinality constraint**.
+- Distinguish **static separation of duties (SSD)** from **dynamic separation of duties (DSD)** as used in RBAC.
+- Prove why session-level DSD **does not automatically guarantee** maker–checker rules on a transaction across multiple sessions.
+- Design conflicting role pairs/sets, role activation policies, and effective permission sets derived strictly from **currently active roles**.
+- Combine DSD with ABAC, tenant, ownership, ACL/ReBAC, resource state, and business conditions to protect sensitive actions.
+- Implement SoD constraints in the session service, PEP/PDP, workflows, and transactions, including under concurrency/retries.
+- Evaluate cases involving **role hierarchy, impersonation, delegation, service principals, multi-tenancy, and background jobs**.
+- Handle revocation, stale sessions, policy changes, PDP/PIP failures, approval-flow bypasses, and break-glass abuse.
+- Build a test matrix for DSD, maker–checker, BFLA/BOLA, cross-tenant, TOCTOU, and auditing with zero unauthorized side effects.
 
-## 2. Vấn đề nghiệp vụ: một người có hai nhiệm vụ xung đột
+## 2. Business problem: one person with two conflicting duties
 
-Giả sử hệ thống chi trả có các action:
+Suppose a payment system has these actions:
 
-| Action | Tác dụng | Role thường được gán |
+| Action | Effect | Commonly assigned role |
 | --- | --- | --- |
-| `payment:create` | Tạo yêu cầu thanh toán | `payment_preparer` |
-| `payment:edit` | Sửa dự thảo | `payment_preparer` |
-| `payment:submit` | Gửi yêu cầu chờ duyệt | `payment_preparer` |
-| `payment:approve` | Phê duyệt lệnh thanh toán | `payment_approver` |
-| `payment:release` | Phát lệnh chi tiền | `treasury_releaser` |
-| `payment:audit` | Xem dấu vết kiểm soát | `auditor` |
+| `payment:create` | Create a payment request | `payment_preparer` |
+| `payment:edit` | Edit a draft | `payment_preparer` |
+| `payment:submit` | Submit a request for approval | `payment_preparer` |
+| `payment:approve` | Approve a payment order | `payment_approver` |
+| `payment:release` | Release funds | `treasury_releaser` |
+| `payment:audit` | View control trails | `auditor` |
 
-Việc một người có tài khoản hợp lệ **không đồng nghĩa** người đó được làm mọi action. Tương tự, việc có cả permission tạo và duyệt theo các role được gán không có nghĩa hệ thống nên cho **kích hoạt đồng thời** cả hai quyền.
+Having a valid account **does not mean** a person is allowed to perform every action. Similarly, having both create and approve permissions across assigned roles does not mean the system should allow **simultaneous activation** of both permissions.
 
-### Hai mục tiêu cần tách rõ
+### Two goals that must be kept distinct
 
-**Mục tiêu A — DSD theo session:** Lan có thể được **gán** `payment_preparer` và `payment_approver`, nhưng trong **một session**, chỉ được kích hoạt một trong hai vai trò (nếu policy đặt chúng xung đột).
+**Goal A — Session-level DSD:** Lan may be **assigned** `payment_preparer` and `payment_approver`, but within **a single session**, she may only activate one of the two roles (if policy marks them conflicting).
 
-**Mục tiêu B — maker–checker theo giao dịch:** Người đã tạo hoặc gửi `payment-P42` không được phê duyệt **chính P42**, ngay cả nếu họ đăng xuất, mở session mới hoặc đổi active role.
+**Goal B — Per-transaction maker–checker:** Whoever created or submitted `payment-P42` must not approve **P42 itself**, even if they log out, open a new session, or switch active roles.
 
-Mục tiêu B **không được tự động bảo đảm** chỉ bằng DSD theo session. Nó đòi kiểm tra lịch sử actor/creator/submission trên **đúng resource** khi approve, và lưu trạng thái đó ở nguồn tin cậy.
+Goal B is **not automatically guaranteed** by session-level DSD alone. It requires checking the actor/creator/submission history on **the exact resource** at approval time, and storing that state in a trusted source.
 
-## 3. Các thuật ngữ trọng tâm
+## 3. Core terminology
 
-| Thuật ngữ | Nghĩa chính xác | Ví dụ |
+| Term | Exact meaning | Example |
 | --- | --- | --- |
-| **Assigned role** | Role được cấp cho user/tenant principal | Lan được gán cả preparer và approver |
-| **Active role** | Role đã được kích hoạt trong session đang dùng | Phiên hiện tại chỉ kích hoạt preparer |
-| **Session** | Ngữ cảnh phiên theo mô hình RBAC chứa user, active roles | `session-A-1` |
-| **Permission** | Quyền thực hiện action trong phạm vi xác định | `payment:approve` |
-| **Role conflict set** | Nhóm role không được kích hoạt cùng theo constraint | {preparer, approver} |
-| **DSD constraint** | Điều kiện giới hạn tập active roles | Không có cả preparer và approver cùng active |
-| **SSD constraint** | Ràng buộc trên **role assignment** | Không được gán cả hai role cho cùng principal |
-| **Maker** | Actor tạo/khởi xướng nghiệp vụ | Lan tạo P42 |
-| **Checker** | Actor kiểm tra/phê duyệt nghiệp vụ | Minh duyệt P42 |
-| **Object/transaction SoD** | Điều kiện loại trừ theo **đúng giao dịch và lịch sử** | P42.approver ≠ P42.creator |
-| **SoD obligation** | Yêu cầu bổ sung phải thực thi | MFA, approval evidence, 2 approver |
-| **PDP/PEP** | Bộ quyết định / điểm thực thi authorization | PDP trả policy decision; PEP chặn thao tác |
+| **Assigned role** | Role granted to a user/tenant principal | Lan is assigned both preparer and approver |
+| **Active role** | Role activated in the current session | Current session only activates preparer |
+| **Session** | RBAC session context containing user and active roles | `session-A-1` |
+| **Permission** | Right to execute an action within a defined scope | `payment:approve` |
+| **Role conflict set** | Group of roles not allowed to be active together under a constraint | {preparer, approver} |
+| **DSD constraint** | Condition limiting the active roles set | Cannot have both preparer and approver active simultaneously |
+| **SSD constraint** | Constraint on **role assignment** | Cannot assign both roles to the same principal |
+| **Maker** | Actor who creates/initiates the business operation | Lan creates P42 |
+| **Checker** | Actor who inspects/approves the business operation | Minh approves P42 |
+| **Object/transaction SoD** | Exclusion condition tied to **the specific transaction and history** | P42.approver ≠ P42.creator |
+| **SoD obligation** | Additional requirement that must be enforced | MFA, approval evidence, 2 approvers |
+| **PDP/PEP** | Authorization decision point / enforcement point | PDP returns policy decision; PEP blocks operation |
 
-“Dynamic” ở đây chủ yếu chỉ **trạng thái kích hoạt role thay đổi giữa các session/thời điểm**, chứ không có nghĩa mọi yêu cầu phê duyệt hai người tự động là DSD theo định nghĩa RBAC.
+"Dynamic" here primarily refers to **role activation state changing across sessions/times**, rather than meaning every two-person approval requirement is automatically DSD by RBAC definition.
 
-## 4. SSD và DSD: khác nhau ở thời điểm nào?
+## 4. SSD vs. DSD: at what point do they differ?
 
-**Static separation of duties (SSD)** giới hạn **đồng thời được gán** các role xung đột cho một chủ thể theo phạm vi policy. **Dynamic separation of duties (DSD)** giới hạn **đồng thời kích hoạt** các role xung đột trong session.
+**Static separation of duties (SSD)** restricts **simultaneous assignment** of conflicting roles to a subject within policy scope. **Dynamic separation of duties (DSD)** restricts **simultaneous activation** of conflicting roles within a session.
 
-| Tình huống | SSD | DSD theo session |
+| Scenario | SSD | Session-level DSD |
 | --- | --- | --- |
-| Lan được gán preparer và approver cùng tenant | Từ chối theo policy SSD cấm cặp này | Có thể cho phép gán |
-| Lan kích hoạt cả hai trong cùng session | Về lý thuyết không xảy ra nếu SSD đã chặn assignment | **Phải từ chối** |
-| Lan session 1 active preparer, session 2 active approver | Không xảy ra nếu cả hai không được gán | **Không nhất thiết bị chặn** bởi DSD chỉ theo từng session |
-| Lan tạo P42 rồi duyệt P42 trong session khác | SSD có thể làm kịch bản bất khả thi nếu role tách tuyệt đối | DSD session **không đủ**; cần maker–checker theo P42 |
-| Đổi role đang active theo ca trực | Phải thay assignment nếu chính sách cấm gán đôi | Có thể chuyển role qua session/activation hợp lệ |
-| Policy phát sinh hành động đặc quyền ngoài role | Vẫn cần action/object/context controls | Vẫn cần action/object/context controls |
+| Lan is assigned preparer and approver in the same tenant | Rejected under SSD policy forbidding this pair | Assignment may be permitted |
+| Lan activates both in the same session | Theoretically cannot happen if SSD blocked assignment | **Must be rejected** |
+| Lan has session 1 with active preparer, session 2 with active approver | Cannot happen if both are unassigned | **Not necessarily blocked** by per-session-only DSD |
+| Lan creates P42 then approves P42 in another session | SSD can make this impossible if roles are strictly separated | Session DSD **is insufficient**; per-P42 maker–checker is needed |
+| Switching active roles per shift | Must change assignments if policy forbids dual assignment | Can switch roles via valid session/activation |
+| Policy introduces privileged actions outside roles | Still needs action/object/context controls | Still needs action/object/context controls |
 
-### Tư duy lựa chọn
+### Selection rationale
 
-- **SSD:** tổ chức muốn **một principal không bao giờ được nhận hai role xung đột** trong cùng phạm vi.
-- **DSD:** tổ chức chấp nhận principal có khả năng luân phiên vai trò nhưng **không kích hoạt đồng thời** trong session.
-- **Object-/history-based SoD:** tổ chức muốn **hai người khác nhau tham gia cùng một giao dịch** dù assignment và session thế nào.
+- **SSD:** the organization wants **a principal never to receive two conflicting roles** within the same scope.
+- **DSD:** the organization accepts a principal rotating duties, provided they **do not activate them simultaneously** in a session.
+- **Object-/history-based SoD:** the organization wants **two different people participating in the same transaction** regardless of assignments and sessions.
 
-Ba cách có thể được phối hợp. Không nên đổi tên rule maker–checker thành “DSD” rồi tưởng mình đã giải quyết role activation, hoặc ngược lại.
+All three approaches can be combined. Do not rename a maker–checker rule to "DSD" and assume role activation is solved, or vice versa.
 
-## 5. Mô hình DSD bằng tập role và cardinality
+## 5. Modeling DSD with role sets and cardinality
 
-Trong mô hình RBAC, một DSD constraint có thể mô tả:
+In an RBAC model, a DSD constraint can be described as:
 
 ```text
 ConflictSet = { payment_preparer, payment_approver }
 Cardinality = 2
 
-Ràng buộc:
-  số role thuộc ConflictSet đang active trong cùng session < 2
+Constraint:
+  number of roles in ConflictSet currently active in the same session < 2
 ```
 
-Nghĩa là tối đa **một** trong hai role được kích hoạt. Với tập ba role và `Cardinality=2`, cũng có nghĩa không được kích hoạt từ hai role trong tập trở lên cùng lúc.
+This means at most **one** of the two roles may be activated. For a three-role set with `Cardinality=2`, it likewise means two or more roles from the set cannot be active at once.
 
-Ký pháp:
+Notation:
 
 \[
 \left|\operatorname{ActiveRoles}(s)\cap C\right| < k
 \]
 
-Trong đó `s` là session, `C` là tập role xung đột và `k` là cardinality threshold. Đây là cách diễn đạt ràng buộc minh họa theo nghĩa “không được cùng kích hoạt `k` role trong tập”. Tùy thư viện/chuẩn, cấu trúc khai báo có thể khác; cần xác nhận semantics, đặc biệt khi áp role hierarchy.
+Where `s` is the session, `C` is the conflicting role set, and `k` is the cardinality threshold. This expresses the illustrative constraint meaning "cannot simultaneously activate `k` roles from the set." Depending on the library/standard, declaration structures may vary; verify semantics, especially when applying role hierarchy.
 
-### Ví dụ ba role
+### Three-role example
 
 ```text
 C = {payment_preparer, payment_approver, treasury_releaser}
 k = 2
 
-Active={payment_preparer}               -> hợp lệ
-Active={payment_approver}               -> hợp lệ
-Active={treasury_releaser}              -> hợp lệ
-Active={payment_preparer,payment_approver} -> không hợp lệ
-Active={payment_preparer,report_viewer} -> hợp lệ nếu report_viewer không thuộc C
+Active={payment_preparer}               -> valid
+Active={payment_approver}               -> valid
+Active={treasury_releaser}              -> valid
+Active={payment_preparer,payment_approver} -> invalid
+Active={payment_preparer,report_viewer} -> valid if report_viewer is not in C
 ```
 
-Nếu tổ chức muốn cho phép preparer và approver cùng active nhưng không cho **cả ba** cùng active, có thể khai `k=3` cho tập ba role. Tuy nhiên, lựa chọn này có thể **không đạt mục tiêu an toàn maker–checker**: một user vẫn có cả quyền tạo và duyệt trong cùng session. Cardinality phải xuất phát từ phân tích rủi ro nghiệp vụ, không chỉ từ số role trong tổ chức.
+If the organization wants to allow preparer and approver to be active together while forbidding **all three** simultaneously, it can declare `k=3` for the three-role set. However, this choice may **fail to achieve maker–checker security goals**: a single user still holds both create and approve permissions in the same session. Cardinality must come from business risk analysis, not merely the number of roles in the organization.
 
-## 6. Phân biệt AssignedRoles và ActiveRoles
+## 6. Distinguishing AssignedRoles and ActiveRoles
 
-Một lỗi triển khai điển hình:
+A typical implementation bug:
 
 ```text
 AssignedRoles(Lan, tenant-A) = {preparer, approver}
 ActiveRoles(session-1)       = {preparer}
 
-API approve kiểm assignedRoles chứa approver -> ALLOW.
+Approve API checks whether assignedRoles contains approver -> ALLOW.
 ```
 
-Nếu mục tiêu DSD là dùng **active roles** của session, API trên đã phá ràng buộc: dù approver **không được kích hoạt**, caller vẫn được dùng permission của approver.
+If DSD's goal is to use the session's **active roles**, the API above broke the constraint: even though approver **is not activated**, the caller was able to use approver's permission.
 
-Quyền hiệu lực của session phải được tính từ role active:
+A session's effective permissions must be derived from active roles:
 
 ```text
 SessionPermissions(s) =
   UNION Permissions(r) for r in ActiveRoles(s)
-  sau khi áp role hierarchy và các ràng buộc policy tương ứng
+  after applying role hierarchy and relevant policy constraints
 ```
 
-**Chú ý:** `ActiveRoles(s)` phải là tập con hợp lệ của role được gán trong **đúng tenant** và không vi phạm DSD. Không dùng tất cả assigned role để hỏi PDP rồi chỉ hiển thị UI theo active role.
+**Note:** `ActiveRoles(s)` must be a valid subset of assigned roles in **the correct tenant** without violating DSD. Do not query the PDP using all assigned roles and merely filter the UI by active roles.
 
-### UI role switcher không phải security boundary
+### UI role switchers are not a security boundary
 
-Một menu “Đang làm việc với vai trò Preparer” chỉ có giá trị nếu:
+A menu saying "Working as Preparer" is only meaningful if:
 
-1. Backend xác nhận user được gán role đó.
-2. Backend kiểm DSD trước khi kích hoạt.
-3. Session lưu active roles ở nguồn tin cậy.
-4. PEP dùng **active role permissions** cho từng request.
-5. Không có endpoint khác bỏ qua role activation và sử dụng assigned permissions.
+1. The backend confirms the user is assigned that role.
+2. The backend checks DSD before activation.
+3. The session stores active roles in a trusted source.
+4. The PEP uses **active role permissions** for each request.
+5. No other endpoint bypasses role activation and uses assigned permissions.
 
-Client gửi `activeRoles=["approver"]` không tự làm role đó active; backend phải xác minh và cập nhật trạng thái theo contract.
+A client sending `activeRoles=["approver"]` does not make that role active; the backend must verify and update state per contract.
 
-## 7. DSD ở phạm vi tenant
+## 7. Tenant-scoped DSD
 
-Lan có thể có role `payment_preparer` trong tenant A và `payment_approver` trong tenant B. Không được gộp hai role đó vào một tập quyền toàn hệ thống rồi áp trên mọi giao dịch.
+Lan may have `payment_preparer` in tenant A and `payment_approver` in tenant B. Do not merge those two roles into a system-wide permission set applied across all transactions.
 
 ```text
 account-17 (Lan):
@@ -170,25 +170,25 @@ session-A:
   active=[preparer]
 ```
 
-Trong tenant B, role `approver` của A **không tồn tại như quyền khả dụng**. Nếu tenant A có xung đột DSD {preparer, approver}, constraint phải tham chiếu role definition/scope **của tenant A**, không so tên role do client tự gửi.
+In tenant B, tenant A's `approver` role **does not exist as a usable permission**. If tenant A has a DSD conflict {preparer, approver}, the constraint must reference **tenant A's** role definitions/scope, not compare client-submitted role names.
 
-### Kiểm membership trước activation
+### Check membership before activation
 
-Quy trình tối thiểu:
+Minimum flow:
 
-1. Authentication xác minh actor.
-2. Resolve tenant và tenant principal active.
-3. Tải role assignments hiện hành của principal trong tenant.
-4. Tải DSD constraints áp dụng với tenant/resource/process scope.
-5. Kiểm tập active roles đề xuất không vi phạm.
-6. Ghi session role state được bảo vệ, version và audit.
-7. PEP dùng session role state đó khi xác minh action/object.
+1. Authentication verifies the actor.
+2. Resolve the tenant and active tenant principal.
+3. Load the principal's current role assignments in the tenant.
+4. Load DSD constraints applicable to the tenant/resource/process scope.
+5. Verify the proposed active roles set does not violate constraints.
+6. Persist protected session role state, version, and audit.
+7. The PEP uses that session role state when verifying action/object.
 
-Không suy effective tenant từ một header `X-Tenant-ID` tự khai. Cũng không cho session-A active role của B bằng việc thay tenant parameter trong URL.
+Do not infer the effective tenant from a self-declared `X-Tenant-ID` header. Nor allow session-A to activate B's roles by changing a tenant parameter in the URL.
 
-## 8. Thiết kế role activation an toàn
+## 8. Designing safe role activation
 
-Ví dụ API nội bộ:
+Internal API example:
 
 ```http
 POST /api/tenants/tenant-A/session/active-roles
@@ -198,19 +198,19 @@ Content-Type: application/json
 {"roleIds":["payment_preparer"]}
 ```
 
-Đây chỉ là **yêu cầu đổi role active**, không tự xác nhận role đã được kích hoạt. Backend cần:
+This is only a **request to change active roles**, not proof that the role is already activated. The backend needs to:
 
-- Xác thực actor/session, tenant principal và trạng thái membership.
-- Xác minh tất cả role yêu cầu đều được **assigned** đúng tenant và chưa revoke.
-- Kiểm role hierarchy và các quyền hiệu lực liên quan.
-- Kiểm mọi DSD constraints bằng **tập active roles sau thay đổi**, không chỉ từng role riêng.
-- Đảm bảo session state được cập nhật nguyên tử, tránh hai request activation song song vượt ràng buộc.
-- Ghi active role version/revision, expiry và audit theo policy.
-- Khi constraint không thể tính do PDP/PIP lỗi, không tự cấp activation.
+- Verify actor/session, tenant principal, and membership status.
+- Verify all requested roles are **assigned** in the right tenant and not revoked.
+- Check role hierarchy and related effective permissions.
+- Check all DSD constraints against **the post-change active roles set**, not just each individual role.
+- Ensure session state updates atomically, preventing two concurrent activation requests from bypassing constraints.
+- Record active role version/revision, expiry, and audit per policy.
+- When constraints cannot be evaluated due to PDP/PIP failure, do not grant activation.
 
-### Không kích hoạt role mới trước khi bỏ role cũ
+### Do not activate a new role before removing the old role
 
-Nếu session đang active `preparer` và muốn chuyển sang `approver`, một thao tác có thể **thay thế nguyên tử** tập active roles:
+If a session currently has `preparer` active and wants to switch to `approver`, a single operation can **atomically replace** the active roles set:
 
 ```text
 before = {payment_preparer}
@@ -220,15 +220,15 @@ after = {payment_approver}
 Validate(after) -> commit after
 ```
 
-Không thực hiện `add(approver)` rồi mới `remove(preparer)` trong hai thao tác độc lập nếu khoảng giữa làm đồng thời active hai role xung đột. Dùng compare-and-swap/session version hoặc transaction phù hợp để tránh lost update.
+Do not perform `add(approver)` followed by `remove(preparer)` as two independent operations if the gap in between leaves two conflicting roles simultaneously active. Use compare-and-swap/session versioning or an appropriate transaction to prevent lost updates.
 
-### Đổi role không xóa lịch sử workflow
+### Changing roles does not erase workflow history
 
-Sau khi Lan đổi từ preparer sang approver, lịch sử `payment-P42.created_by=Lan` vẫn phải còn nguyên. Role switch **không xóa dấu vết maker** và không thể làm Lan đủ điều kiện tự duyệt P42.
+After Lan switches from preparer to approver, the history `payment-P42.created_by=Lan` must remain intact. A role switch **does not erase the maker trail** and cannot make Lan eligible to self-approve P42.
 
-## 9. DSD theo session và lịch sử giao dịch: giới hạn quan trọng nhất
+## 9. Session-level DSD and transaction history: the most critical limitation
 
-Xét luồng:
+Consider this flow:
 
 ```mermaid
 sequenceDiagram
@@ -236,20 +236,20 @@ sequenceDiagram
     participant S1 as Session 1
     participant S2 as Session 2
     participant P as Payment P42
-    L->>S1: Active payment_preparer
+    L->>S1: Activate payment_preparer
     S1->>P: Create P42 (maker=Lan)
     L->>S1: End session
-    L->>S2: Active payment_approver
+    L->>S2: Activate payment_approver
     S2->>P: Request approve P42
-    Note over S2,P: DSD session có thể hợp lệ
-    P-->>S2: Maker-checker policy phải DENY
+    Note over S2,P: Session DSD may be valid
+    P-->>S2: Maker-checker policy must DENY
 ```
 
-Ở cả hai session, `ActiveRoles` không đồng thời chứa hai role xung đột. Vì vậy, **DSD chuẩn theo session chưa bị vi phạm**, nhưng quy tắc **maker ≠ checker** trên P42 sẽ bị vi phạm nếu hệ thống cho phép approve.
+In both sessions, `ActiveRoles` never simultaneously contains two conflicting roles. Thus, **standard session-level DSD is not violated**, yet the **maker ≠ checker** rule on P42 would be violated if the system allowed approval.
 
-### Quy tắc giao dịch nên dựa trên ai?
+### Who should the transaction rule be based on?
 
-Một policy mẫu:
+A sample policy:
 
 ```text
 CanApprove(payment, actor) =
@@ -261,31 +261,31 @@ CanApprove(payment, actor) =
   AND RequiredApprovalsAndABACConditionsSatisfied
 ```
 
-Đây là **lựa chọn nghiệp vụ minh họa**. Có tổ chức chỉ cấm người tạo; có tổ chức cấm cả người sửa, người chuẩn bị chứng từ hoặc bất kỳ người từng tham gia bước trước. Phải định nghĩa **tập role/action xung đột theo đối tượng và lịch sử**, thay vì tùy tiện lấy chỉ `created_by` nếu quy trình thực tế cần nhiều dấu vết hơn.
+This is an **illustrative business choice**. Some organizations forbid only the creator; others forbid editors, document preparers, or anyone who participated in an earlier step. Define **the object- and history-based conflicting role/action set** rather than arbitrarily checking only `created_by` if the real process requires more lineage.
 
-### Account, tenant principal và người thực sự hành động
+### Account, tenant principal, and the actual acting human
 
-Nếu Lan có hai tenant principals hoặc dùng delegated access, chỉ so `tenantPrincipalId` có thể không phát hiện cùng actor. Với maker–checker chống cùng người tự duyệt, thường cần lưu **actor identity đáng tin và tenant context** trong workflow, đồng thời xác định cách xử lý impersonation/delegation, service principal và shared accounts.
+If Lan has two tenant principals or uses delegated access, comparing only `tenantPrincipalId` may fail to detect the same actor. For maker–checker preventing self-approval by the same person, workflows generally need to store **a trusted actor identity and tenant context**, and define how impersonation/delegation, service principals, and shared accounts are handled.
 
-Không thể tự chứng minh “hai account là hai con người khác nhau” chỉ từ ID nếu hệ thống cho đăng ký nhiều tài khoản hoặc chia sẻ credential. Có thể cần quy trình identity governance, cấm shared account, kiểm delegation và audit theo yêu cầu tổ chức.
+One cannot prove "two accounts belong to two different humans" solely from IDs if the system allows multi-account registration or credential sharing. Identity governance processes, prohibiting shared accounts, delegation checks, and audits may be needed depending on organizational requirements.
 
-## 10. Phân loại SoD theo phạm vi áp dụng
+## 10. Classifying SoD by enforcement scope
 
-| Loại kiểm soát | Ràng buộc | Dữ liệu phải lưu/kiểm |
+| Control type | Constraint | Data that must be stored/checked |
 | --- | --- | --- |
-| **SSD assignment-level** | Không cấp đồng thời role xung đột | Role assignments + conflict policy |
-| **DSD session-level** | Không active đồng thời role xung đột | Active session roles + constraints |
-| **Action-level DSD** | Không thực thi một số action khi active capacity sai | Mapped action + session context |
-| **Transaction-level / maker–checker** | Một actor không được làm hai bước xung đột trên cùng object | Creator/submitter/approver history |
-| **Workflow-stage SoD** | Mỗi bước cần actor, role, bằng chứng phù hợp | Workflow state + step assignments |
-| **Multi-party approval** | Cần đủ người duyệt độc lập trước release | Approval records, distinct identities, quorum |
-| **Delegated/break-glass SoD** | Ngoại lệ phải được phê duyệt, giới hạn, kiểm toán | Approval, TTL, actor/impersonator |
+| **SSD assignment-level** | Do not simultaneously grant conflicting roles | Role assignments + conflict policy |
+| **DSD session-level** | Do not simultaneously activate conflicting roles | Active session roles + constraints |
+| **Action-level DSD** | Do not execute certain actions under the wrong active capacity | Mapped action + session context |
+| **Transaction-level / maker–checker** | One actor cannot perform two conflicting steps on the same object | Creator/submitter/approver history |
+| **Workflow-stage SoD** | Each step needs the appropriate actor, role, and evidence | Workflow state + step assignments |
+| **Multi-party approval** | Sufficient independent approvers required before release | Approval records, distinct identities, quorum |
+| **Delegated/break-glass SoD** | Exceptions must be approved, bounded, and audited | Approval, TTL, actor/impersonator |
 
-**Ghi chú thuật ngữ:** các nhãn action-level, transaction-level và workflow-stage ở bảng là phân loại **thực hành kiến trúc** trong bài. Chúng không nhất thiết là các tập con được định nghĩa chính thức giống DSD session-level trong mọi tiêu chuẩn RBAC.
+**Terminology note:** the labels action-level, transaction-level, and workflow-stage in the table reflect **architectural practice** in this lesson. They are not necessarily formally defined subsets like session-level DSD across every RBAC standard.
 
-## 11. Role hierarchy và quyền hiệu lực
+## 11. Role hierarchy and effective permissions
 
-Một hệ thống RBAC có role hierarchy:
+An RBAC system with a role hierarchy:
 
 ```text
 finance_manager
@@ -293,30 +293,30 @@ finance_manager
     -> inherits payment_approver
 ```
 
-Nếu DSD chỉ kiểm **tên role active**:
+If DSD checks only **active role names**:
 
 ```text
 ActiveRoles(session) = {finance_manager}
 
-Không có chữ "payment_preparer" hoặc "payment_approver"
-trong ActiveRoles được lưu trực tiếp.
+Neither "payment_preparer" nor "payment_approver" appears
+in the directly stored ActiveRoles.
 ```
 
-Nhưng role `finance_manager` có thể mang cả hai permission nhờ inheritance. Ràng buộc “không dùng hai chức năng xung đột trong cùng session” có thể bị phá nếu policy chỉ so cặp role trực tiếp mà không xét **effective roles/permissions**.
+Yet the `finance_manager` role may carry both permissions through inheritance. The constraint "do not use two conflicting functions in the same session" can be broken if the policy only compares direct role pairs without examining **effective roles/permissions**.
 
-### Lựa chọn thiết kế an toàn
+### Safe design options
 
-1. Định nghĩa role hierarchy/DSD semantics có ý thức: role tổ hợp nào được thừa kế permission xung đột?
-2. Khi kích hoạt, kiểm tập **effective/authorized role closure** hoặc ràng buộc quyền nghiệp vụ tương ứng theo engine.
-3. Không để một composite role vô tình trở thành đường bypass DSD.
-4. Nếu role quản lý cần khả năng duyệt trong những trường hợp đặc biệt, tách action/policy exception rõ và không gắn tất cả permission trong một role mặc định.
-5. Kiểm cả role assignment và role definition changes vì chỉ sửa một parent role có thể làm hàng trăm session vi phạm constraint.
+1. Define role hierarchy/DSD semantics intentionally: which composite roles are allowed to inherit conflicting permissions?
+2. At activation time, check the **effective/authorized role closure** or corresponding business-permission constraints supported by the engine.
+3. Do not let a composite role accidentally become a DSD bypass path.
+4. If a manager role needs approval capability in special cases, separate the explicit action/exception policy rather than bundling all permissions into a default role.
+5. Check both role assignments and role definition changes, since modifying a single parent role can put hundreds of sessions in violation of a constraint.
 
-**Không có quy tắc kỹ thuật chung** “mọi effective permission đều tương đương role activation”: một số RBAC engine tính hierarchy khác nhau. Cần viết test cho hành vi thực của implementation và đạt mục tiêu separation đã được duyệt.
+**There is no universal technical rule** that "every effective permission is equivalent to role activation": different RBAC engines compute hierarchy differently. Write tests for the actual behavior of your implementation and ensure it meets approved separation objectives.
 
-## 12. Quan hệ giữa SoD, RBAC, ABAC và ReBAC
+## 12. Relationship between SoD, RBAC, ABAC, and ReBAC
 
-DSD thường được đặt trong RBAC, nhưng quyết định action thật còn phụ thuộc các chiều khác:
+DSD is typically placed inside RBAC, but real action decisions also depend on other dimensions:
 
 ```text
 subject:
@@ -339,23 +339,23 @@ context:
   authentication_strength = mfa
 ```
 
-Ngay cả khi `payment_approver` là active role hợp lệ, P42 **phải bị từ chối** nếu policy cấm creator tự approve.
+Even when `payment_approver` is a valid active role, P42 **must be denied** if policy forbids the creator from self-approving.
 
-| Mô hình | Kiểm tra trong tình huống trên |
+| Model | Check in the scenario above |
 | --- | --- |
-| Authentication | Actor có đúng identity/session không? |
-| RBAC/DSD | Role approver có được gán và active mà không xung đột không? |
-| ABAC | Payment state, amount, risk, mfa, region có thỏa không? |
-| ReBAC/ACL | Approver có được phân công project/payment đó không? |
-| Tenant isolation | Actor principal và payment thuộc đúng tenant không? |
-| History-based SoD | Actor có tham gia maker/edit/submit trái policy không? |
-| PDP/PEP | Có Permit cuối cùng và obligations trước commit không? |
+| Authentication | Does the actor have a valid identity/session? |
+| RBAC/DSD | Is the approver role assigned and active without conflict? |
+| ABAC | Do payment state, amount, risk, MFA, and region satisfy policy? |
+| ReBAC/ACL | Is the approver assigned to that project/payment? |
+| Tenant isolation | Do the actor principal and payment belong to the right tenant? |
+| History-based SoD | Did the actor participate as maker/editor/submitter against policy? |
+| PDP/PEP | Is there a final Permit and obligations satisfied before commit? |
 
-**Không được coi `hasApproverRole=true` là đủ** để bypass role activation, object scope, maker–checker hoặc chính sách tenant.
+**Do not treat `hasApproverRole=true` as sufficient** to bypass role activation, object scope, maker–checker, or tenant policies.
 
-## 13. Thiết kế state machine để bảo vệ maker–checker
+## 13. Designing a state machine to protect maker–checker
 
-Một workflow:
+A workflow:
 
 ```mermaid
 flowchart LR
@@ -367,35 +367,35 @@ flowchart LR
     A -->|"payment:cancel"| C["CANCELLED"]
 ```
 
-Mỗi transition cần:
+Each transition needs:
 
-| Transition | Role/action | Điều kiện SoD trọng tâm |
+| Transition | Role/action | Core SoD condition |
 | --- | --- | --- |
-| Create → DRAFT | Active preparer + `payment:create` | Ghi maker actor đáng tin |
-| DRAFT → SUBMITTED | Active preparer + `payment:submit` | Ghi submitter; không do client tự khai |
-| SUBMITTED → APPROVED | Active approver + `payment:approve` | Checker khác maker/submitter theo policy |
-| SUBMITTED → REJECTED | Active reviewer + `payment:reject` | Quyền object và lý do hợp lệ |
-| APPROVED → RELEASED | Active releaser + `payment:release` | Có thể cấm releaser là approver |
+| Create → DRAFT | Active preparer + `payment:create` | Record trusted maker actor |
+| DRAFT → SUBMITTED | Active preparer + `payment:submit` | Record submitter; not client-supplied |
+| SUBMITTED → APPROVED | Active approver + `payment:approve` | Checker differs from maker/submitter per policy |
+| SUBMITTED → REJECTED | Active reviewer + `payment:reject` | Object permission and valid reason |
+| APPROVED → RELEASED | Active releaser + `payment:release` | May forbid releaser from being approver |
 | Any eligible → CANCELLED | `payment:cancel` | Scope, state, retention, approval |
 
-Một workflow có thể yêu cầu **hai checker khác nhau** cho payment vượt ngưỡng, hoặc cấm chính người phê duyệt release. Đó là các ràng buộc **động theo amount, state, lịch sử actor và thời điểm**, cần quy định riêng.
+A workflow may require **two different checkers** for payments above a threshold, or prohibit the approver from releasing funds. Those are constraints **dynamic on amount, state, actor history, and time**, and must be specified explicitly.
 
-### Không dùng session state thay lịch sử bền vững
+### Do not use session state instead of durable history
 
-`created_by`, `submitted_by` và approval history phải được ghi theo nguồn identity tin cậy, có version và audit. Không chỉ lưu `lastActiveRole` trong session: session hết hạn nhưng trách nhiệm nghiệp vụ không biến mất.
+`created_by`, `submitted_by`, and approval history must be recorded from a trusted identity source, with versioning and auditing. Do not only store `lastActiveRole` in the session: sessions expire, while business accountability does not vanish.
 
-### Phê duyệt tự tạo qua nhiều bước
+### Self-approval across multiple steps
 
-Nếu Lan tạo P42, Minh duyệt, sau đó Lan được cấp quyền release, policy có thể:
+If Lan creates P42, Minh approves it, and later Lan is granted release permission, the policy might:
 
-- Chấp nhận nếu chỉ yêu cầu maker khác checker.
-- Hoặc từ chối nếu yêu cầu maker, checker và releaser là **ba actor khác nhau**.
+- Allow it if it only requires maker ≠ checker.
+- Or deny it if it requires maker, checker, and releaser to be **three distinct actors**.
 
-Hai cấu hình đều có thể hợp lệ tùy nghiệp vụ. Điều bắt buộc là **policy được mô tả và kiểm tại đúng transition**, không suy thêm quyền từ trạng thái APPROVED.
+Both configurations can be valid depending on business requirements. What is mandatory is that **the policy is documented and checked at the exact transition**, rather than inferring extra rights from the APPROVED state.
 
-## 14. Quorum, nhiều approver và distinctness
+## 14. Quorum, multiple approvers, and distinctness
 
-Một khoản thanh toán lớn có thể cần **hai approval độc lập**:
+A large payment may require **two independent approvals**:
 
 ```text
 payment: P99
@@ -405,58 +405,58 @@ makerActor: Lan
 approval-1: Minh
 approval-2: Hoa
 
-AllowedToRelease nếu:
-  ít nhất 2 approval hợp lệ
-  thuộc ít nhất 2 actor khác nhau
-  không actor nào bị loại trừ bởi maker-checker policy
-  approval chưa bị revoke/invalidated
-  amount/version hiện hành vẫn phù hợp
+AllowedToRelease if:
+  at least 2 valid approvals
+  belonging to at least 2 distinct actors
+  no actor excluded by maker-checker policy
+  approvals have not been revoked/invalidated
+  current amount/version still match
 ```
 
-**Hai record không đồng nghĩa hai người duyệt.** Minh nhấn approve hai lần, hoặc cùng account duyệt qua hai browser, không tạo hai approval độc lập.
+**Two records do not mean two approvers.** Minh clicking approve twice, or the same account approving across two browsers, does not create two independent approvals.
 
-### Quorum policy cần xác định rõ
+### Quorum policy must clearly specify
 
-- Tối thiểu bao nhiêu approver?
-- Có yêu cầu reviewer thuộc **nhóm/role khác nhau** không?
-- Có cấm checker của một bước đồng thời là releaser không?
-- Approval có hết hạn hoặc mất hiệu lực khi payment được sửa không?
-- Nếu amount đổi từ mức thấp lên cao, cần duyệt lại mấy người?
-- Nếu approver bị revoke sau khi đã duyệt, approval cũ có còn hợp lệ?
-- Có ngoại lệ break-glass không và ai phê duyệt ngoại lệ?
+- Minimum number of approvers?
+- Are reviewers required to belong to **different groups/roles**?
+- Is the checker of one step prohibited from also being the releaser?
+- Do approvals expire or become invalidated when the payment is edited?
+- If the amount changes from a lower tier to a higher tier, how many people must re-approve?
+- If an approver's access is revoked after approving, is their prior approval still valid?
+- Are break-glass exceptions allowed, and who approves exceptions?
 
-Tất cả các câu hỏi phải có **business policy** rõ; không tự bịa logic từ trường `approved=true`.
+Every question must have an explicit **business policy**; do not improvise logic from an `approved=true` flag.
 
-## 15. Đưa SoD vào PEP/PDP đúng ngữ cảnh
+## 15. Placing SoD in PEP/PDP with proper context
 
-Luồng tổng thể:
+Overall flow:
 
 ```mermaid
 flowchart TD
-    A["Actor gửi payment:approve"] --> B["Authentication: identity/session"]
+    A["Actor sends payment:approve"] --> B["Authentication: identity/session"]
     B --> C["Resolve trusted tenant principal"]
     C --> D["Load session active roles + role constraints"]
-    D --> E{"DSD session hợp lệ?"}
-    E -- "Không" --> DENY["Không thực thi + audit"]
-    E -- "Có" --> F["Load payment, creator, submitter, state, version"]
+    D --> E{"Session DSD valid?"}
+    E -- "No" --> DENY["Do not execute + audit"]
+    E -- "Yes" --> F["Load payment, creator, submitter, state, version"]
     F --> G["PDP evaluate: action + RBAC + object + ABAC + SoD history"]
-    G --> H{"PERMIT và obligations hợp lệ?"}
-    H -- "Không / lỗi" --> DENY
-    H -- "Có" --> I["Conditional approval transaction"]
-    I --> J{"State/actor/SoD còn hợp lệ tại commit?"}
-    J -- "Không" --> RETRY["Abort/conflict, đánh giá lại"]
-    J -- "Có" --> K["Ghi approval + state + audit/outbox"]
+    G --> H{"PERMIT and obligations valid?"}
+    H -- "No / error" --> DENY
+    H -- "Yes" --> I["Conditional approval transaction"]
+    I --> J{"State/actor/SoD still valid at commit?"}
+    J -- "No" --> RETRY["Abort/conflict, re-evaluate"]
+    J -- "Yes" --> K["Write approval + state + audit/outbox"]
 ```
 
-Một kiến trúc có thể tập trung toàn bộ kiểm tra vào PDP, hoặc kiểm session activation ở authentication/authorization service trước rồi policy maker–checker ở domain. Tuy nhiên:
+An architecture may centralize all checks in the PDP, or check session activation in an authentication/authorization service first and then enforce maker–checker policy in the domain layer. Either way:
 
-- Mỗi điều kiện **phải được xác minh tại server**.
-- Dữ liệu payment actor history phải đến từ DB/PIP có thẩm quyền.
-- PEP chỉ thực thi khi nhận **Permit hợp lệ** và nghĩa vụ bắt buộc có thể thực thi.
-- Không mặc định PDP timeout/invalid response thành Allow.
-- Side effect cần transaction/conditional check, tránh kiểm đúng nhưng commit sai vì dữ liệu đổi.
+- Every condition **must be verified on the server**.
+- Payment actor history must come from an authoritative DB/PIP.
+- The PEP only executes upon receiving a **valid Permit** and when mandatory obligations can be fulfilled.
+- Never default a PDP timeout or invalid response to Allow.
+- Side effects require transactions/conditional checks to avoid checking right but committing wrong after data changes.
 
-### Input policy minh họa
+### Illustrative policy input
 
 ```json
 {
@@ -486,11 +486,11 @@ Một kiến trúc có thể tập trung toàn bộ kiểm tra vào PDP, hoặc 
 }
 ```
 
-Đây là **JSON contract nội bộ minh họa**, không phải schema chung của mọi PDP/AuthZEN. Trường `activeRoleIds` được lấy từ **server session store**, không từ client; các trường `createdByActorId`, `state`, `amountMinorUnits` đến từ payment DB. Adapter PDP phải kiểm schema response thực của giao thức đang dùng.
+This is an **illustrative internal JSON contract**, not a universal schema for all PDPs/AuthZEN. The `activeRoleIds` field comes from the **server session store**, not from the client; `createdByActorId`, `state`, and `amountMinorUnits` come from the payment DB. The PDP adapter must validate the actual response schema of the protocol in use.
 
-## 16. Schema dữ liệu cho session role activation
+## 16. Data schema for session role activation
 
-Trong một ứng dụng RBAC, assigned roles và active roles phải có **nguồn dữ liệu tách biệt về ngữ nghĩa**. Ví dụ PostgreSQL rút gọn:
+In an RBAC application, assigned roles and active roles must have **semantically separate data sources**. Abbreviated PostgreSQL example:
 
 ```sql
 CREATE TABLE tenant_principals (
@@ -578,19 +578,19 @@ CREATE TABLE dsd_conflict_members (
 );
 ```
 
-**Đây là mô hình phục vụ học tập, không phải schema production hoàn chỉnh.** Nó chưa có identity provider mapping, role-permission table, session token binding, audit/outbox, approvals, policy-approval history hoặc constraint kiểm số member trong mỗi conflict set. Những bất biến không thể biểu diễn bằng FK đơn giản phải được thực thi bằng service/transaction/triggers và test.
+**This is an educational model, not a complete production schema.** It omits identity provider mappings, role-permission tables, session token binding, audit/outbox, approvals, policy-approval history, or constraints checking member counts per conflict set. Invariants that cannot be expressed via simple FKs must be enforced by services/transactions/triggers and tests.
 
-### Vì sao phải có active session table?
+### Why is an active session table needed?
 
-Role assignment trả lời “principal được **quyền lựa chọn** role nào”; `active_session_roles` trả lời “phiên này **đang thực thi** với role nào”. Chỉ bảng role assignment sẽ không đủ chứng minh DSD được áp dụng. Ngược lại, active role row phải được kiểm là subset của assignment hiện hành; schema không tự ngăn một admin/bug chèn role chưa được gán.
+Role assignments answer "which roles is the principal **eligible to select**"; `active_session_roles` answers "which roles is this session **currently executing with**." A role assignment table alone is not enough to prove DSD is enforced. Conversely, an active role row must be verified to be a subset of current assignments; the schema alone does not stop an admin or bug from inserting an unassigned role.
 
-### Phạm vi session
+### Session scope
 
-Trong schema mẫu, session được key theo `(tenant_id,id)`. Một hệ thống có thể dùng một login session toàn account và nhiều tenant sub-session, nhưng phải bảo đảm **active role state và effective tenant** không lẫn. Tùy chính sách có thể có ràng buộc liên phiên bổ sung; **DSD chuẩn theo session không tự áp dụng cho mọi session của cùng account**.
+In the sample schema, sessions are keyed by `(tenant_id, id)`. A system may use one account-wide login session and multiple tenant sub-sessions, but must ensure **active role state and effective tenant** never leak across boundaries. Depending on policy, additional cross-session constraints may exist; **standard per-session DSD does not automatically apply across all sessions of the same account**.
 
-## 17. Kiểm role conflict trước khi commit activation
+## 17. Checking role conflicts before committing activation
 
-Cho session `S42` thuộc tenant A, yêu cầu active role set = {`payment_preparer`}. Ràng buộc DSD có thể được đánh giá bằng:
+Given session `S42` in tenant A requesting active role set = {`payment_preparer`}. DSD constraints can be evaluated as:
 
 ```text
 for each enabled conflictSet in tenant:
@@ -600,16 +600,16 @@ for each enabled conflictSet in tenant:
     if activeWithinSet >= conflictSet.threshold:
         REJECT activation
 
-ACCEPT chỉ khi:
+ACCEPT only when:
     principal active;
-    session active, chưa hết hạn;
-    tất cả proposed roles được assigned và active;
-    không vi phạm hierarchy/policy;
-    DSD constraint có phiên bản hợp lệ;
-    update session role set thành công nguyên tử.
+    session active, not expired;
+    all proposed roles assigned and active;
+    no hierarchy/policy violations;
+    DSD constraint has a valid version;
+    session role set updated atomically.
 ```
 
-Một truy vấn minh họa **để phát hiện tập xung đột**, giả sử role IDs đầu vào đã được service validate:
+An illustrative query **to detect conflicting sets**, assuming input role IDs have been validated by the service:
 
 ```sql
 WITH proposed_roles AS (
@@ -634,52 +634,52 @@ violations AS (
 SELECT * FROM violations;
 ```
 
-**Ý nghĩa:** truy vấn trả các conflict set vi phạm; một kết quả rỗng chỉ chứng minh **không vi phạm các set được truy vấn**, chứ không chứng minh proposed roles đều được gán, principal active, role hierarchy đã xử lý hay policy không lỗi.
+**Meaning:** the query returns violating conflict sets; an empty result only proves **no violations among the queried sets**, not that the proposed roles are assigned, the principal is active, role hierarchy was handled, or policy evaluation succeeded.
 
-### Vấn đề role hierarchy
+### The role hierarchy issue
 
-Nếu `proposed_role_ids` chỉ gồm direct roles nhưng role manager kế thừa cả preparer/approver, truy vấn trên có thể bỏ sót xung đột. Cần dùng **effective role closure** hoặc công cụ policy có hỗ trợ hierarchy/DSD tương ứng, và kiểm thử composite roles có quyền xung đột.
+If `proposed_role_ids` only contains direct roles while a manager role inherits both preparer and approver, the query above can miss the conflict. Use **effective role closure** or a policy engine supporting hierarchy/DSD accordingly, and test composite roles carrying conflicting permissions.
 
-### Race condition khi hai activation chạy đồng thời
+### Race condition during two concurrent activations
 
 ```text
 Request 1: activate preparer
 Request 2: activate approver
 
-Cả hai đọc ActiveRoles={}
-Cả hai kiểm một role -> đều hợp lệ
-Cả hai thêm role
-Final ActiveRoles={preparer, approver} -> vi phạm DSD.
+Both read ActiveRoles={}
+Both check one role -> both valid
+Both add their role
+Final ActiveRoles={preparer, approver} -> DSD violation.
 ```
 
-Giải pháp: serialize thay đổi theo **session ID**, ví dụ `SELECT ... FOR UPDATE` trên hàng `authz_sessions` trong transaction, tải lại current roles, kiểm proposed set, rồi **replace toàn bộ active roles** và tăng `role_state_version`. Nếu dùng distributed session store, cần compare-and-swap/atomic script tương đương.
+Solution: serialize changes by **session ID**, such as `SELECT ... FOR UPDATE` on the `authz_sessions` row in a transaction, reload current roles, check the proposed set, then **replace all active roles** and increment `role_state_version`. If using a distributed session store, use equivalent compare-and-swap/atomic scripts.
 
-## 18. Giao dịch thay active roles có điều kiện
+## 18. Conditional transaction to replace active roles
 
-Một luồng transaction ở database:
+A database transaction flow:
 
 ```sql
 BEGIN;
 
--- Khóa hàng session, không để hai activation cùng ghi đè.
+-- Lock the session row so two activations cannot overwrite each other.
 SELECT principal_id, status, role_state_version, expires_at
 FROM authz_sessions
 WHERE tenant_id = :tenant_id
   AND id = :session_id
 FOR UPDATE;
 
--- Trong cùng transaction/service:
--- 1. Xác minh session/principal active và chưa hết hạn.
--- 2. Xác minh proposed roles đều có ACTIVE role assignment.
--- 3. Tính effective role closure và kiểm toàn bộ DSD constraints.
--- 4. Xác minh policy_version/freshness; nếu không chứng minh được thì ROLLBACK.
+-- Within the same transaction/service:
+-- 1. Verify session/principal are active and not expired.
+-- 2. Verify all proposed roles have ACTIVE role assignments.
+-- 3. Compute effective role closure and check all DSD constraints.
+-- 4. Verify policy_version/freshness; if unverifiable, ROLLBACK.
 
 DELETE FROM active_session_roles
 WHERE tenant_id = :tenant_id
   AND session_id = :session_id;
 
--- INSERT các role ID đã được validate, bằng statement tham số hóa.
--- Không dùng raw role names/tên SQL từ request.
+-- INSERT validated role IDs using parameterized statements.
+-- Do not use raw role names/SQL identifiers from the request.
 
 UPDATE authz_sessions
 SET role_state_version = role_state_version + 1
@@ -687,18 +687,18 @@ WHERE tenant_id = :tenant_id
   AND id = :session_id
   AND role_state_version = :expected_role_state_version;
 
--- Nếu affected rows != 1 hoặc bất kỳ điều kiện nào fail:
--- ROLLBACK, không trả thành công.
+-- If affected rows != 1 or any condition fails:
+-- ROLLBACK, do not return success.
 COMMIT;
 ```
 
-Đây là **khung quy trình**, không phải SQL có thể chạy nguyên trạng vì bước validate và INSERT còn phải được triển khai; không được copy rồi coi đã an toàn. Trạng thái active roles phải được cập nhật như một đơn vị logic, đồng thời ghi audit/outbox bắt buộc trong transaction hoặc cơ chế tương đương.
+This is a **procedural skeleton**, not runnable SQL as-is because the validation and INSERT steps still must be implemented; do not copy it and assume it is secure. The active roles state must be updated as a single logical unit, alongside mandatory audit/outbox writes in the transaction or an equivalent mechanism.
 
-**Lưu ý isolation:** khóa session tránh race giữa các activation của cùng session, nhưng nếu role assignment/policy bị sửa đồng thời ở transaction khác, phải có cơ chế entitlement version, khóa thích hợp, hoặc revalidation tại điểm sử dụng quyền theo SLA. Không được coi role-state version là phiên bản của **mọi** nguồn authorization.
+**Isolation note:** locking the session prevents races between activations on the same session, but if role assignments or policies are modified concurrently in another transaction, you must have entitlement versioning, appropriate locking, or revalidation at permission-use time per SLA. Do not treat role-state version as the version of **every** authorization source.
 
-## 19. SQL dữ liệu payment và approval history
+## 19. SQL schema for payments and approval history
 
-Để bảo vệ **maker–checker qua nhiều session**, cần lưu actor lịch sử bền vững trên resource:
+To enforce **maker–checker across multiple sessions**, durable actor history must be stored on the resource:
 
 ```sql
 CREATE TABLE payments (
@@ -734,28 +734,28 @@ CREATE TABLE payment_approvals (
       REFERENCES payments (tenant_id, id)
 );
 
--- Một actor chỉ có một quyết định hợp lệ trong một vòng duyệt
--- là ví dụ business constraint; khi hỗ trợ nhiều vòng/phê duyệt lại,
--- cần thêm approval_round, trạng thái hiệu lực hoặc version.
+-- One valid decision per actor per approval round
+-- is an example business constraint; when supporting multiple rounds/re-approvals,
+-- add approval_round, validity status, or version.
 ```
 
-Trường `created_by_account_id` và `submitted_by_account_id` phải được set từ **actor đã xác thực** ở lúc tạo/gửi, không lấy client body. Cần một mapping identity nội bộ ổn định; nếu identity/account có thể bị merge, tách hoặc delete, cần quy trình bảo toàn audit identity và SoD.
+`created_by_account_id` and `submitted_by_account_id` must be set from the **authenticated actor** at creation/submission time, not taken from the client body. A stable internal identity mapping is needed; if accounts/identities can be merged, split, or deleted, a process is required to preserve audit identity and SoD.
 
-### Vì sao lưu cả account và tenant principal?
+### Why store both account and tenant principal?
 
-`approver_tenant_principal_id` giúp kiểm role/action scope tenant; `approver_account_id` giúp so maker–checker theo actor nội bộ xuyên session. Nếu hệ thống cho **impersonation**, log còn cần ghi **impersonating actor** và **effective principal** để chống người tự phê duyệt bằng danh nghĩa user khác. Việc định nghĩa “người thực sự khác nhau” có thể cần kiểm soát identity governance ngoài các cột trên.
+`approver_tenant_principal_id` helps verify tenant-scoped role/action checks; `approver_account_id` helps compare maker–checker by internal actor across sessions. If the system allows **impersonation**, logs also need to record the **impersonating actor** and **effective principal** to prevent someone from self-approving under another user's identity. Defining "genuinely different people" may require identity governance controls beyond these columns.
 
-## 20. Conditional approve ngăn tự duyệt và lost update
+## 20. Conditional approve preventing self-approval and lost updates
 
-Giả sử một bước approve yêu cầu:
+Suppose an approve step requires:
 
-- Payment đang `SUBMITTED`.
-- Actor đã xác thực có active `payment_approver` và permission `payment:approve` đúng tenant/object.
-- Actor **khác** `created_by_account_id` và `submitted_by_account_id`.
-- Amount, approval conditions và context thỏa policy.
-- Resource chưa đổi sau evaluation.
+- Payment is in `SUBMITTED`.
+- Authenticated actor has active `payment_approver` and `payment:approve` permission in the right tenant/object.
+- Actor **differs from** `created_by_account_id` and `submitted_by_account_id`.
+- Amount, approval conditions, and context satisfy policy.
+- Resource has not changed since evaluation.
 
-SQL write guard minh họa:
+Illustrative SQL write guard:
 
 ```sql
 UPDATE payments
@@ -773,34 +773,34 @@ WHERE tenant_id = :effective_tenant_id
 RETURNING id, state, version;
 ```
 
-**Quan trọng:** câu SQL này chỉ áp một phần bất biến **workflow + maker–checker** tại lúc ghi. Nó **không tự kiểm** role active, DSD session, project membership, approval count, owner, amount threshold hay PDP decision. Các điều kiện đó phải được kiểm ở lớp policy và bảo vệ nhất quán tại commit.
+**Important:** this SQL statement only enforces part of the **workflow + maker–checker** invariants at write time. It **does not check** active roles, session DSD, project membership, approval count, owner, amount thresholds, or PDP decisions. Those conditions must be checked at the policy layer and protected consistently at commit time.
 
-### Một transaction cho approval
+### Single transaction for approval
 
-Trong workflow yêu cầu **một checker**:
+In a workflow requiring **one checker**:
 
-1. Tải `payments` bằng `(tenant_id,id)`, khóa hàng hoặc dùng version fencing phù hợp.
-2. Kiểm lại role activation, action permission, resource scope và maker–checker bằng dữ liệu có thẩm quyền.
-3. Chỉ nếu đủ quyền, cập nhật state có điều kiện.
-4. Ghi `payment_approvals` và audit/outbox **cùng transaction** với state change.
-5. Trả thành công **sau commit**, không trước.
+1. Load `payments` by `(tenant_id, id)`, locking the row or using appropriate version fencing.
+2. Re-verify role activation, action permission, resource scope, and maker–checker against authoritative data.
+3. Only if authorized, update state conditionally.
+4. Insert `payment_approvals` and audit/outbox **in the same transaction** as the state change.
+5. Return success **after commit**, never before.
 
-Trong workflow yêu cầu **hai checker**, bước approve lần đầu **không được** đặt state `APPROVED` ngay. Phải ghi approval riêng, tính số approver distinct hợp lệ, rồi chỉ chuyển state khi đủ quorum theo policy. Khi payment amount/version thay đổi, các approval trước đó có thể bị invalidated theo quy tắc đã duyệt.
+In a workflow requiring **two checkers**, the first approval step **must not** set state to `APPROVED` immediately. Record each individual approval, count distinct valid approvers, and only transition state when quorum is reached per policy. When payment amount/version changes, prior approvals may be invalidated according to approved rules.
 
-### Hai checker cùng approve đồng thời
+### Two checkers approving concurrently
 
-Nếu hai request cùng đọc “đã có 1 approval” rồi cùng chèn approval thứ hai, hệ thống có thể đếm sai, duplicate hoặc chuyển state hai lần. Để kiểm đúng:
+If two requests both read "already 1 approval" and both insert a second approval, the system may miscount, duplicate, or transition state twice. To check accurately:
 
-- Khóa payment/workflow row khi nhận approval; hoặc dùng transaction isolation/serializable với retry được kiểm soát.
-- Có unique constraint theo **tenant, payment, approval round, actor** cho approval hợp lệ nếu nghiệp vụ yêu cầu.
-- Đếm **distinct actor identity** của các approval valid, không đếm các lần click hoặc record retry.
-- Dùng idempotency key với scope tenant/payment/action/actor.
-- Recheck maker/submitter/previous approvers và version ngay trước khi ghi.
-- Với webhook/worker không đồng bộ, bảo vệ thứ tự và kết quả commit như các request đồng bộ.
+- Lock the payment/workflow row when receiving approvals; or use serializable transaction isolation with controlled retries.
+- Have a unique constraint on **tenant, payment, approval round, actor** for valid approvals if business logic requires it.
+- Count **distinct actor identities** among valid approvals, not click counts or retry records.
+- Use an idempotency key scoped by tenant/payment/action/actor.
+- Recheck maker/submitter/previous approvers and version right before writing.
+- For asynchronous webhooks/workers, protect ordering and commit outcomes just like synchronous requests.
 
-## 21. TypeScript: tính role activation và action permission
+## 21. TypeScript: evaluating role activation and action permissions
 
-Các hàm sau là **pseudocode có type**, diễn giải kiểm tra ở server, không phải API thực có sẵn:
+The following functions are **typed pseudocode** illustrating server-side checks, not an existing real-world API:
 
 ```ts
 type AuthenticatedActor = {
@@ -854,7 +854,7 @@ async function changeActiveRoles(
   const tenantId = parseTenantId(requestedTenantId);
   const roleIds = validateRequestedRoleIds(requestedRoleIds);
 
-  // Transaction bảo đảm không có hai activation đồng thời vượt constraint.
+  // Transaction ensures no two concurrent activations bypass constraints.
   return sessionStore.transactionForUpdate(
     { sessionId: actor.sessionId, tenantId },
     async tx => {
@@ -904,18 +904,18 @@ async function changeActiveRoles(
 }
 ```
 
-**Giới hạn kỹ thuật:** `transactionForUpdate`, `requireSubset`, `expandEffectiveRoles` và các repository method là interface giả định. Production phải xử lý actor/principal không tồn tại, rollback, policy change cạnh tranh và session/token freshness; `getCurrentDsdConstraints` phải trả dữ liệu đã được xác thực và có version. Việc return `updated` chỉ an toàn nếu transaction đã thực sự commit.
+**Technical limitations:** `transactionForUpdate`, `requireSubset`, `expandEffectiveRoles`, and repository methods are hypothetical interfaces. Production must handle missing actors/principals, rollbacks, competing policy changes, and session/token freshness; `getCurrentDsdConstraints` must return verified, versioned data. Returning `updated` is only safe if the transaction has genuinely committed.
 
-### Chỉ dùng active roles cho permission
+### Use only active roles for permissions
 
-Một PEP không được:
+A PEP must not:
 
 ```ts
-// SAI khi DSD dựa trên role activation:
+// WRONG when DSD relies on role activation:
 const permissions = await roleStore.permissionsForAllAssignedRoles(principal);
 ```
 
-Thay vào đó, phải dùng tập **effective permissions từ active roles hợp lệ** và vẫn kiểm object/tenant/context:
+Instead, use the **effective permissions from valid active roles**, and still check object/tenant/context:
 
 ```text
 SessionEffectivePermissions =
@@ -928,9 +928,9 @@ CanPerformAction =
   AND ABACAndContextConditionsAllowed
 ```
 
-## 22. TypeScript: PEP bảo vệ approve đúng người
+## 22. TypeScript: PEP protecting approval by the right person
 
-Ví dụ endpoint phê duyệt payment:
+Payment approval endpoint example:
 
 ```ts
 type Decision =
@@ -963,7 +963,7 @@ async function approvePayment(req: Request, res: Response) {
   const payment = await payments.findOne({ tenantId, paymentId });
   if (!payment) throw new NotFoundError();
 
-  // Kiểm lịch sử actor ngay cả khi session chỉ active approver.
+  // Check actor history even if session only has approver active.
   if (payment.createdByAccountId === actor.accountId ||
       payment.submittedByAccountId === actor.accountId) {
     throw new ForbiddenError();
@@ -1029,11 +1029,11 @@ async function approvePayment(req: Request, res: Response) {
 }
 ```
 
-**Đây là ví dụ kiến trúc, không phải code production chạy ngay.** Hàm `approveIfStillAuthorized` phải revalidate **maker–checker, payment state, amount, tenant, active role/session, membership, policy và những nghĩa vụ bắt buộc** tại commit hoặc bằng cơ chế nhất quán thích hợp. Việc kiểm `createdBy` ở đầu handler chỉ là precheck, **không thay thế transactional invariant**.
+**This is an architectural example, not ready-to-run production code.** `approveIfStillAuthorized` must revalidate **maker–checker, payment state, amount, tenant, active role/session, membership, policy, and mandatory obligations** at commit time or via an appropriate consistency mechanism. Checking `createdBy` at the start of the handler is only a precheck, **not a substitute for transactional invariants**.
 
-Khi PDP trả Permit dựa trên snapshot, session role có thể bị revoke hoặc payment bị sửa trước commit. Dùng `expectedVersion` cho payment **chưa đủ** nếu role/membership/DSD policy sống trong bảng/service khác. Cần version fencing, transaction lock, recheck hoặc consistency contract có chứng cứ.
+When the PDP returns Permit based on a snapshot, the session role could be revoked or the payment modified before commit. Using `expectedVersion` for the payment alone **is insufficient** if roles/memberships/DSD policies live in another table/service. Version fencing, transaction locks, rechecks, or an evidenced consistency contract are needed.
 
-### Không tin `approverId` client gửi
+### Do not trust client-supplied `approverId`
 
 ```json
 {
@@ -1043,11 +1043,11 @@ Khi PDP trả Permit dựa trên snapshot, session role có thể bị revoke ho
 }
 ```
 
-Backend **không lấy approver identity từ body** để kiểm SoD hay ghi lịch sử. Actor là người sở hữu credential đã xác thực; delegation phải có chứng cứ rõ, không thể được hợp thức hóa bằng một chuỗi ID tự khai.
+The backend **must not take the approver identity from the body** for SoD checks or history recording. The actor is the owner of the verified credential; delegation must have explicit evidence and cannot be legitimized by a self-declared ID string.
 
-## 23. Rego minh họa điều kiện approval
+## 23. Illustrative Rego for approval conditions
 
-Ví dụ **Rego v1** cho phép một approver đang active thực hiện `payment:approve` nếu thuộc đúng tenant và không phải maker/submitter. `input` phải do PEP/PIP server đáng tin xây dựng:
+A **Rego v1** example allowing an active approver to perform `payment:approve` if in the right tenant and not the maker/submitter. `input` must be constructed by a trusted server PEP/PIP:
 
 ```rego
 package payments.approval
@@ -1087,52 +1087,52 @@ allow if {
 }
 ```
 
-**Giới hạn:** mẫu cố ý đơn giản, chưa kiểm role permission catalog, amount/quorum, legal hold, policy version, conflicting delegation, approval history hoặc multi-stage approvals. Nó mô tả điều kiện bool để giảng dạy, không phải policy đủ dùng ở production. `session_roles_verified` và `dsd_session_valid` phải được **server xác minh** từ session/role store đáng tin; nếu client tự đặt `true`, policy mất ý nghĩa.
+**Limitations:** the sample is intentionally simple and does not check the role permission catalog, amount/quorum, legal holds, policy version, conflicting delegation, approval history, or multi-stage approvals. It demonstrates boolean conditions for teaching, not a production-complete policy. `session_roles_verified` and `dsd_session_valid` must be **server-verified** from trusted session/role stores; if the client sets them to `true`, the policy loses all meaning.
 
-**Rego trả `allow=false` khi không match**, nhưng adapter PDP/PEP còn phải phân biệt lỗi engine, timeout, input thiếu, malformed response và xử lý **fail closed** đúng contract. Không lấy `false`/`undefined` tự động làm câu trả lời về lý do từ chối mà không có telemetry.
+**Rego returns `allow=false` on non-match**, but the PDP/PEP adapter must still distinguish engine errors, timeouts, missing inputs, and malformed responses, and handle them **fail closed** per contract. Do not treat `false`/`undefined` as a sufficient rejection explanation without telemetry.
 
-## 24. Quy tắc SoD cho chức năng quản trị quyền
+## 24. SoD rules for privilege-administration functions
 
-Maker–checker không chỉ áp dụng tiền. Các thao tác **cấp role, thay policy và thay cấu hình bảo mật** cũng có rủi ro tự phê duyệt:
+Maker–checker does not apply only to money. Operations such as **granting roles, changing policies, and altering security configurations** also carry self-approval risk:
 
-| Tác vụ | Maker | Checker | Ràng buộc gợi ý |
+| Task | Maker | Checker | Suggested constraint |
 | --- | --- | --- | --- |
-| Đề xuất cấp role admin | Security operator | Security approver độc lập | Người đề xuất không tự duyệt |
-| Đề xuất policy `allow` rộng hơn | Policy editor | Policy reviewer | Không tự publish thay đổi tăng quyền |
-| Thay cấu hình MFA | Identity admin | Change approver | Xác minh impact và rollback |
-| Cấp API credential đặc quyền | Credential operator | Credential approver | Không tự cấp rồi sử dụng |
-| Thêm member vào team đặc quyền | Team manager | Privileged-team reviewer | Ngăn thêm chính mình trái policy |
-| Duyệt refund | Refund operator | Refund reviewer | Actor khác người tạo refund |
+| Propose admin role grant | Security operator | Independent security approver | Proposer cannot self-approve |
+| Propose broader `allow` policy | Policy editor | Policy reviewer | Cannot self-publish privilege-expanding changes |
+| Change MFA configuration | Identity admin | Change approver | Verify impact and rollback |
+| Issue privileged API credentials | Credential operator | Credential approver | Do not self-issue and use |
+| Add member to privileged team | Team manager | Privileged-team reviewer | Prevent adding self against policy |
+| Approve refund | Refund operator | Refund reviewer | Actor differs from refund creator |
 
-### Không dùng quyền role admin để bypass SoD
+### Do not use an admin role to bypass SoD
 
-Một policy nguy hiểm:
+A dangerous policy:
 
 ```ts
-// SAI nếu admin vẫn bị ràng buộc maker–checker.
+// WRONG if admins are still bound by maker–checker.
 if (roles.includes("admin")) return allow();
 if (request.createdBy !== actor.id) return allow();
 ```
 
-Thao tác privileged phải có action-specific policy, SoD, tenant/object scope và approval. Nếu tổ chức có **break-glass**, đó là **đường ngoại lệ riêng**, không phải một dòng `admin => allow all`.
+Privileged operations must have action-specific policies, SoD, tenant/object scope, and approvals. If an organization has **break-glass**, that is a **separate exception path**, not a single `admin => allow all` line.
 
-### Đường vòng qua role assignment
+### Bypass via role assignment
 
-Nếu actor có thể tự cấp `payment_approver` hoặc tắt DSD constraint, mọi kiểm soát session/approval đều có thể bị phá. Vì vậy, quản trị role/permission/DSD policy cũng cần:
+If an actor can grant themselves `payment_approver` or disable DSD constraints, all session/approval controls can be defeated. Therefore, managing roles, permissions, and DSD policies also requires:
 
-- Action riêng (`role:assign`, `policy:publish`, `dsd_constraint:update`).
-- Phân quyền target/tenant và grantable role scope.
-- SoD/approval cho thay đổi tăng đặc quyền.
-- Audit actor, trước/sau, policy version, hiệu lực.
-- Không cho self-grant hoặc tự duyệt thay đổi của chính mình khi policy cấm.
+- Separate actions (`role:assign`, `policy:publish`, `dsd_constraint:update`).
+- Authorization over target/tenant and grantable role scope.
+- SoD/approval for privilege-increasing changes.
+- Auditing of actor, before/after state, policy version, and validity.
+- No self-granting or self-approving one's own changes when policy forbids it.
 
-## 25. Impersonation, delegation và session khác nhau
+## 25. Impersonation, delegation, and multiple sessions
 
 ### Impersonation
 
-Một nhân viên hỗ trợ có thể được ủy quyền thao tác **thay mặt** khách hàng. Nếu chỉ ghi `effective_user=customer`, hệ thống có thể quên rằng actor thật là nhân viên hỗ trợ và cho actor ấy tự approve một giao dịch mình đã tạo.
+A support agent may be authorized to act **on behalf of** a customer. If only `effective_user=customer` is recorded, the system may forget that the real actor is the support agent and let that agent self-approve a transaction they created.
 
-Nên lưu:
+Should store:
 
 ```text
 authenticatedActorId = support-account-17
@@ -1142,28 +1142,28 @@ tenantId = tenant-A
 action = payment:approve
 ```
 
-Tùy policy, một approval hợp lệ có thể yêu cầu **actor thực** khác maker, **effective subject** có quyền approver, và delegation cho phép action đó. Không tự coi impersonation là đổi danh tính lịch sử maker.
+Depending on policy, a valid approval may require the **real actor** to differ from the maker, the **effective subject** to hold approver permissions, and the delegation to permit that action. Do not treat impersonation as changing maker history identity.
 
 ### Delegation
 
-Người duyệt đi vắng có thể ủy quyền cho người khác. Delegation phải có:
+An absent approver may delegate to someone else. Delegation must have:
 
-- Principal ủy quyền và nhận ủy quyền đã xác thực.
-- Tenant, object/process scope, action, thời hạn.
-- Khả năng cấp quyền ủy quyền hợp lệ; không ủy quyền vượt grantable scope.
-- Kiểm maker–checker theo actor/effective subject đúng nghiệp vụ.
-- Giới hạn chuỗi ủy quyền, chống vòng lặp và self-delegation nếu policy cấm.
-- Audit cả actor, delegator, delegatee và lý do.
+- Authenticated delegator and delegatee principals.
+- Tenant, object/process scope, action, and expiration.
+- Valid delegation-granting authority; cannot delegate beyond grantable scope.
+- Business-appropriate maker–checker checks on real actor/effective subject.
+- Limits on delegation chains, cycle prevention, and no self-delegation if policy forbids it.
+- Auditing of actor, delegator, delegatee, and reason.
 
-**Một giấy ủy quyền không tự được phép xóa lịch sử** maker/submitter hay cho hai role xung đột active trong cùng session.
+**A delegation grant does not erase** maker/submitter history or allow two conflicting roles to be active in the same session.
 
-### Nhiều session trên cùng account
+### Multiple sessions on the same account
 
-Một user có thể mở hai tab, hai thiết bị hoặc nhiều token. DSD session-level thông thường áp **riêng cho từng session**; nếu tổ chức cần chống active conflicting roles trên **mọi session đồng thời của một account**, đó là một constraint mạnh hơn cần thiết kế **cross-session activation coordination** (khóa theo account/tenant, version, cleanup session hết hạn). Kể cả vậy, nó vẫn **không thay thế lịch sử giao dịch**: user có thể lần lượt tạo rồi duyệt.
+A user may open two tabs, two devices, or multiple tokens. Standard session-level DSD applies **per session**; if an organization needs to prevent conflicting active roles across **all concurrent sessions of an account**, that is a stronger constraint requiring **cross-session activation coordination** (account/tenant locking, versioning, expired session cleanup). Even then, it still **does not replace transaction history**: the user could create and then approve sequentially.
 
-## 26. Service principal, queue worker và SoD
+## 26. Service principals, queue workers, and SoD
 
-Payment approval thường do human actor thực hiện, nhưng worker có thể xử lý request bất đồng bộ:
+Payment approval is usually performed by a human actor, but a worker may process requests asynchronously:
 
 ```text
 API:
@@ -1180,51 +1180,51 @@ Worker:
   requestedOnBehalfOf = account-24
 ```
 
-Nếu worker có DB credential rộng và tự điền `checker=payment-worker`, nó có thể bỏ qua kiểm actor ≠ maker. Kiểm soát:
+If the worker has broad DB credentials and fills in `checker=payment-worker`, it can bypass the `actor ≠ maker` check. Controls:
 
-1. API xác thực actor và check quyền request, tạo job có provenance đáng tin.
-2. Queue/message có bảo vệ producer identity, tenant và integrity, không tin payload do client tự gửi.
-3. Worker xác thực service identity **và** initiator/effective principal.
-4. Trước side effect, worker recheck permission, DSD/SoD, resource state, history và expiry theo chính sách.
-5. Ghi approval bằng **actor đã khởi xướng hợp lệ**, không phải tên service chung, đồng thời audit executor.
-6. Chỉ chuyển state trong transaction/conditional update và bảo đảm idempotency khi retry.
+1. The API authenticates the actor, checks request permissions, and creates a job with trusted provenance.
+2. Queue/messages protect producer identity, tenant, and integrity; never trust client-submitted payloads.
+3. The worker verifies service identity **and** initiator/effective principal.
+4. Before side effects, the worker rechecks permissions, DSD/SoD, resource state, history, and expiry per policy.
+5. Record the approval under the **valid initiating actor**, not a generic service name, while also auditing the executor.
+6. Transition state only via a transaction/conditional update and ensure idempotency on retries.
 
-### Job chờ lâu
+### Long-queued jobs
 
-Một approval job được queue ở t1 nhưng user bị revoke role ở t2 trước khi worker chạy. Nếu policy yêu cầu quyền phải còn tại execution, job phải bị chặn. Nếu hệ thống dùng signed approval authorization có thời hạn, phải định nghĩa semantics và revocation rõ; **không dùng một queue message như Permit vĩnh viễn**.
+An approval job is queued at t1, but the user's role is revoked at t2 before the worker runs. If policy requires permissions to remain valid at execution time, the job must be blocked. If the system uses time-bound signed approval authorizations, semantics and revocation must be clearly defined; **do not treat a queue message as a permanent Permit**.
 
-## 27. Break-glass: ngoại lệ có kiểm soát
+## 27. Break-glass: controlled exceptions
 
-Trong tình huống khẩn cấp, tổ chức có thể cần hành động ngay cả khi phân tách nhiệm vụ bình thường khó đáp ứng. Nhưng “break-glass” phải là **một quy trình bảo mật riêng**, không phải môi trường bỏ toàn bộ SoD.
+In an emergency, an organization may need to act even when normal separation of duties is hard to meet. However, "break-glass" must be a **dedicated security process**, not an environment that disables all SoD.
 
-Một thiết kế có thể yêu cầu:
+A design may require:
 
-- Actor đã xác thực mạnh, có quyền yêu cầu break-glass.
-- Lý do nghiệp vụ, incident/ticket ID và scope cụ thể.
-- TTL ngắn; chỉ một số action và tenant/resource được phép.
-- Phê duyệt trước hoặc giám sát/hậu kiểm đặc biệt theo mức rủi ro.
-- Audit bất biến, cảnh báo security và quyền truy cập log bị hạn chế.
-- Tự động kết thúc quyền sau TTL; không để role đặc quyền tồn tại vô thời hạn.
+- Strongly authenticated actor authorized to request break-glass.
+- Business justification, incident/ticket ID, and specific scope.
+- Short TTL; only selected actions and tenants/resources allowed.
+- Prior approval or heightened monitoring/post-review based on risk.
+- Immutable auditing, security alerts, and restricted log access.
+- Automatic termination of permissions after TTL; no indefinite privileged roles.
 
-**Không đưa `if (isAdmin || emergency) allow()` vào mọi endpoint** nếu `emergency` là cờ từ client. Policy cần nguồn xác thực, ranh giới và bằng chứng ngoại lệ.
+**Do not put `if (isAdmin || emergency) allow()` in every endpoint** if `emergency` is a client flag. Policy requires a verified source, boundaries, and exception evidence.
 
-### Break-glass không xóa nghĩa vụ pháp lý
+### Break-glass does not erase legal/compliance duties
 
-Một exception có thể cho phép xử lý vận hành nhưng không tự cho phép xóa audit, bỏ yêu cầu dữ liệu nhạy cảm hoặc làm thay đổi lịch sử actor. Nếu nghiệp vụ buộc phải thực hiện giao dịch có xung đột SoD, hệ thống cần ghi lại **exception type, người quyết định, phạm vi, thời điểm và kết quả**, rồi chuyển qua review/hậu kiểm theo policy.
+An exception may allow operational handling, but does not authorize deleting audits, skipping sensitive-data rules, or altering actor history. If business operations must execute a transaction with an SoD conflict, the system must record **exception type, decision-maker, scope, timestamp, and outcome**, then route it to post-hoc review per policy.
 
-## 28. Cache, policy version và thu hồi role
+## 28. Caches, policy versions, and role revocation
 
-Một cached `PERMIT` có thể còn tồn tại sau khi user đổi active role:
+A cached `PERMIT` may persist after a user switches active roles:
 
 ```text
-t1: Session active approver, PDP Permit payment:approve.
-t2: Session chuyển sang preparer.
-t3: API dùng cached Permit của approver để approve P42.
+t1: Session has approver active, PDP Permits payment:approve.
+t2: Session switches to preparer.
+t3: API uses cached Permit of approver to approve P42.
 ```
 
-Điều này phá DSD theo session nếu cache không ràng buộc **role state hiện hành**.
+This breaks session-level DSD if the cache is not bound to **current role state**.
 
-Khóa authorization cache có thể cần:
+Authorization cache keys may need:
 
 ```text
 actor + tenantPrincipal + tenant + sessionId
@@ -1234,23 +1234,23 @@ actor + tenantPrincipal + tenant + sessionId
   + relevantContext
 ```
 
-Đây là các chiều cần cân nhắc, không phải một công thức đủ cho mọi hệ thống. Approval history, role hierarchy, risk score, revocation và group membership có thể ở các nguồn khác; cache TTL/invalidation phải đáp ứng SLA.
+These are dimensions to consider, not a universal formula for every system. Approval history, role hierarchy, risk score, revocation, and group membership may reside in separate sources; cache TTL/invalidation must meet SLA.
 
-### Không dùng positive decision sau role switch
+### Do not use positive decisions after a role switch
 
-- Role activation/deactivation cần tăng version và invalidate permissions/decision cache.
-- Role revoke hoặc tenant membership revoke cần làm session không còn dùng quyền stale.
-- DSD policy mới áp dụng phải có cách xử lý các session đã active role tổ hợp nay trở nên bất hợp lệ.
-- Một cached `DENY` quá lâu có thể gây false denial sau cấp quyền; cần freshness cho cả deny.
-- Với action nhạy cảm, nên cân nhắc re-evaluation ngay trước commit.
+- Role activation/deactivation must increment versions and invalidate permission/decision caches.
+- Role revocation or tenant membership revocation must prevent the session from using stale permissions.
+- Newly applied DSD policies must handle sessions whose currently active role combination has become invalid.
+- An overly long cached `DENY` can cause false denials after granting permissions; freshness is needed for deny as well.
+- For sensitive actions, consider re-evaluating right before commit.
 
-### Auth token chứa roles
+### Auth tokens containing roles
 
-JWT chứa danh sách assigned roles lúc phát có thể **không phản ánh role activation hoặc revocation hiện hành**. Nếu kiến trúc dùng token snapshot, phải có short TTL, phiên bản/session validation hoặc token exchange/refresh khi role switch. Không tự sửa claim token ở frontend để “active approver”.
+A JWT containing a list of assigned roles at issuance may **not reflect current role activation or revocation**. If an architecture uses token snapshots, it needs short TTLs, version/session validation, or token exchange/refresh on role switches. Do not let the frontend tamper with token claims to "activate approver."
 
-## 29. Audit DSD và maker–checker
+## 29. Auditing DSD and maker–checker
 
-Audit phải cho biết ai thực sự làm gì và **kiểm soát nào đã được thực thi**:
+Audits must show who actually did what and **which controls were enforced**:
 
 ```json
 {
@@ -1272,256 +1272,256 @@ Audit phải cho biết ai thực sự làm gì và **kiểm soát nào đã đ�
 }
 ```
 
-Đây là **event nội bộ minh họa**; không phải schema bắt buộc. Đối với event role activation nên có **actor, tenant, session, old/new active roles, constraint/policy version, result**. Đối với approval cần actor/effective subject, maker/submitter, approval round, object version, quyết định và commit outcome.
+This is an **illustrative internal event**; not a mandatory schema. Role activation events should include **actor, tenant, session, old/new active roles, constraint/policy version, and result**. Approval events need actor/effective subject, maker/submitter, approval round, object version, decision, and commit outcome.
 
-### Phân biệt ba lớp sự kiện
+### Distinguishing three event layers
 
-1. **Policy decision:** PDP cho phép, từ chối hay không thể đánh giá.
-2. **Workflow enforcement:** trạng thái payment/approval records thực sự có thay đổi không.
-3. **Role-state mutation:** những role nào được kích hoạt/thu hồi trong session khi đó.
+1. **Policy decision:** whether the PDP permitted, denied, or could not evaluate.
+2. **Workflow enforcement:** whether payment state or approval records actually changed.
+3. **Role-state mutation:** which roles were activated/revoked in the session at that time.
 
-Một log `DENY` không chứng minh an toàn nếu approval đã được insert hoặc payment đã được release. Test và giám sát phải kiểm **side effect thực tế**.
+A `DENY` log does not prove safety if an approval was inserted or the payment was released. Tests and monitoring must verify **actual side effects**.
 
-### Quyền riêng tư và audit integrity
+### Privacy and audit integrity
 
-Audit maker/checker chứa thông tin hành vi nhân viên và giao dịch nhạy cảm. Chỉ log dữ liệu tối thiểu cần thiết, bảo vệ truy cập, retention, đồng bộ đồng hồ, chống sửa/xóa ngoài thẩm quyền. Không log access token, session cookie, khóa MFA, nội dung hồ sơ tài chính không cần thiết.
+Maker/checker audits contain employee behavior and sensitive transaction data. Log only minimal necessary data, and protect access, retention, clock synchronization, and integrity against unauthorized modification/deletion. Do not log access tokens, session cookies, MFA keys, or unnecessary financial dossier details.
 
-## 30. Các lỗi triển khai thường gặp
+## 30. Common implementation mistakes
 
-**1. Nhầm SSD với DSD.** Cấm gán hai role mặc dù policy chỉ cần cấm kích hoạt đồng thời, hoặc cho gán đôi nhưng không kiểm activation.
+**1. Confusing SSD with DSD.** Forbidding dual assignment when policy only needs to prohibit simultaneous activation, or allowing dual assignment without checking activation.
 
-**2. Tính permission từ assigned roles.** User chỉ active preparer vẫn được gọi `payment:approve` vì role approver được gán.
+**2. Computing permissions from assigned roles.** A user with only preparer active can still call `payment:approve` because approver is assigned.
 
-**3. DSD chỉ ở giao diện.** Dropdown role chuyển màu nhưng API không xác minh session active roles.
+**3. UI-only DSD.** A dropdown switches role colors, but the API does not verify session active roles.
 
-**4. DSD chỉ kiểm từng role riêng.** Hai activation đồng thời thêm hai role xung đột vì không kiểm **tập proposed roles cuối cùng**.
+**4. Checking DSD per individual role.** Two concurrent activations add conflicting roles because **the final proposed role set** was not checked.
 
-**5. Không xét hierarchy/composite roles.** Role manager thừa kế cả permission create/approve rồi vượt conflict set.
+**5. Ignoring hierarchy/composite roles.** A manager role inherits both create and approve permissions and bypasses the conflict set.
 
-**6. Coi DSD session ngăn tự duyệt qua hai session.** Actor tạo P42 ở session preparer và duyệt ở session approver khác.
+**6. Assuming session DSD prevents self-approval across two sessions.** An actor creates P42 in a preparer session and approves it in another approver session.
 
-**7. So maker bằng tenant principal chưa đủ.** Actor cùng account sử dụng delegation/impersonation hoặc danh tính khác không được xem xét theo policy.
+**7. Comparing makers solely by tenant principal.** An actor on the same account uses delegation/impersonation or another identity not evaluated per policy.
 
-**8. Tin `createdBy` hoặc `approverId` trong body.** Client tự khai người tạo hoặc người duyệt để né maker–checker.
+**8. Trusting `createdBy` or `approverId` in the body.** Client self-declares creator or approver to evade maker–checker.
 
-**9. Chỉ kiểm role, không kiểm tenant/object.** Approver A duyệt payment B hoặc payment ngoài project scope.
+**9. Checking only role, not tenant/object.** Approver A approves B's payment or a payment outside project scope.
 
-**10. Bỏ điều kiện state.** Approve tài liệu chưa submit, đã release hoặc đã cancel.
+**10. Skipping state conditions.** Approving an unsubmitted, already released, or cancelled document.
 
-**11. Không kiểm transaction version.** Payment đổi amount sau Permit nhưng approval cũ vẫn được dùng.
+**11. Not checking transaction version.** Payment amount changes after Permit, yet the old approval is still used.
 
-**12. Đếm approvals thay vì distinct actors.** Một người duyệt hai lần thành quorum hai người.
+**12. Counting approvals instead of distinct actors.** One person approving twice fulfills a two-person quorum.
 
-**13. Worker dùng service identity như checker.** Người khởi xướng tự duyệt thông qua queue/worker đặc quyền rộng.
+**13. Worker using service identity as checker.** The initiator self-approves through a broadly privileged queue/worker.
 
-**14. Cho admin bypass vô điều kiện.** Role admin tự publish policy, tự gán role hoặc duyệt giao dịch mình đề xuất.
+**14. Giving admins unconditional bypass.** An admin role self-publishes policies, self-assigns roles, or approves its own proposals.
 
-**15. Session/cache stale sau role switch.** Cached Permit approver vẫn còn khi session active preparer.
+**15. Stale session/cache after role switch.** A cached approver Permit persists after the session switches to preparer.
 
-**16. Thiếu kiểm lỗi PDP/PIP.** Timeout hoặc role policy không match trở thành mặc định Allow.
+**16. Missing PDP/PIP error handling.** Timeouts or unmatched role policies default to Allow.
 
-**17. Không phân quyền thay DSD policy.** Người bị ràng buộc tự sửa conflict set để duyệt giao dịch.
+**17. Leaving DSD policy edits unprotected.** A constrained user edits the conflict set to approve their own transaction.
 
-**18. Break-glass không có audit/TTL.** Một cờ emergency từ client xóa mọi ranh giới.
+**18. Unaudited/TTL-less break-glass.** A client emergency flag erases all boundaries.
 
-**19. Hệ thống chỉ log kết quả HTTP.** Không biết role state, maker/checker và side effect lúc commit.
+**19. Logging only HTTP status.** No visibility into role state, maker/checker, or commit-time side effects.
 
-**20. Chỉ kiểm luồng REST.** GraphQL, RPC, batch import, cron hoặc worker còn đường gọi trực tiếp use case mà không kiểm SoD.
+**20. Protecting only REST.** GraphQL, RPC, batch import, cron, or workers still expose a direct path to the use case without SoD checks.
 
-## 31. Ma trận kiểm thử Dynamic separation of duties
+## 31. Dynamic separation of duties test matrix
 
-Thiết lập:
+Setup:
 
-- Tenant A có Lan (`account-17`, `tp-A-17`), Minh (`account-24`, `tp-A-24`), Hoa (`account-31`, `tp-A-31`).
-- Lan được **gán** hai role `payment_preparer` và `payment_approver` nhưng bị ràng buộc DSD **không được active cùng lúc**.
-- Minh được gán và active approver, có quyền phê duyệt trên project A1; Hoa được gán releaser.
-- Tenant B có role assignments và payments riêng; Lan không có quyền duyệt B.
-- `P42` ở A, creator/submitter Lan, `SUBMITTED`, version 8.
-- `P43` ở A, creator Minh, `SUBMITTED`, version 3.
-- `P44` ở A, creator Hoa, `DRAFT`; `PB1` thuộc tenant B.
-- Có thể mô phỏng hai session, role inheritance, PDP/PIP timeout, account revoke, cache stale và các request phê duyệt đồng thời.
+- Tenant A has Lan (`account-17`, `tp-A-17`), Minh (`account-24`, `tp-A-24`), and Hoa (`account-31`, `tp-A-31`).
+- Lan is **assigned** both `payment_preparer` and `payment_approver` but is constrained by DSD **never to activate both simultaneously**.
+- Minh is assigned and has active approver, with approval permission on project A1; Hoa is assigned releaser.
+- Tenant B has separate role assignments and payments; Lan has no approval permission in B.
+- `P42` in A, creator/submitter Lan, `SUBMITTED`, version 8.
+- `P43` in A, creator Minh, `SUBMITTED`, version 3.
+- `P44` in A, creator Hoa, `DRAFT`; `PB1` belongs to tenant B.
+- Supports simulating two sessions, role inheritance, PDP/PIP timeouts, account revocation, stale caches, and concurrent approval requests.
 
-| Ca | Điều kiện / hành động | Kỳ vọng |
+| Case | Condition / action | Expected |
 | --- | --- | --- |
-| 1 | Lan được **assigned** cả preparer và approver dưới policy DSD | Assignment có thể hợp lệ; không đồng nghĩa đồng thời active |
-| 2 | Lan yêu cầu active chỉ preparer | Permit activation nếu role được gán và các constraint thỏa |
-| 3 | Lan yêu cầu active chỉ approver | Permit activation nếu role được gán và các constraint thỏa |
-| 4 | Lan yêu cầu active cả preparer và approver một session | Reject, không lưu tổ hợp xung đột |
-| 5 | Session active preparer gọi `payment:approve` | Deny dù assigned approver |
-| 6 | Session active approver gọi `payment:create` | Deny nếu preparer không active và action không được cấp qua role khác |
-| 7 | Lan dùng UI gửi `activeRoles=["approver"]` nhưng server chưa activate | Không có quyền approver nhờ payload |
-| 8 | Client tự chèn role ID chưa assigned | Reject role activation |
-| 9 | Actor bị suspend nhưng active role row còn | Không Permit hành động |
-| 10 | Session hết hạn có active role | Không dùng role đó để authorize |
-| 11 | Hai activation đồng thời thêm hai role xung đột | Không có final state vi phạm; transaction/CAS chặn |
-| 12 | Hai activation đồng thời với cùng role-state version | Một request conflict hoặc có thứ tự hợp lệ |
-| 13 | Role manager thừa kế preparer và approver | Test phát hiện/áp policy hiệu lực, không bypass DSD |
-| 14 | Policy conflict set đổi khi session đang active | Session phải được re-evaluate/invalidate theo policy rollout |
-| 15 | Role assignment approver bị revoke nhưng session còn active | Không còn quyền approver theo SLA |
-| 16 | Chuyển tenant A→B khi giữ active role A | B không nhận quyền A |
-| 17 | Role tên “approver” ở B có permission khác A | Dùng catalog/assignment B đúng scope |
-| 18 | DSD validator timeout | Không tự cho kích hoạt role |
-| 19 | DSD validator trả conflict set sai schema | Reject/indeterminate, không Permit |
-| 20 | Session 1 Lan active preparer, tạo P42 | Ghi creator account Lan ở resource/audit |
-| 21 | Session 2 Lan active approver, duyệt P42 | **Deny do maker–checker**, dù DSD session hợp lệ |
-| 22 | Session 2 Lan duyệt P43 do Minh tạo | Có thể Permit nếu role/action/ACL/ABAC và SoD khác thỏa |
-| 23 | Minh duyệt P42 với approver role active | Có thể Permit khi project scope, state và obligations hợp lệ |
-| 24 | Minh có approver role assigned nhưng không active | Deny theo role activation |
-| 25 | Minh là checker nhưng payment ở project ngoài scope | Deny object authorization |
-| 26 | Minh gọi approve `PB1` ở tenant B | Deny cross-tenant |
-| 27 | Minh gọi approve `P44` còn DRAFT | Deny vì sai state |
-| 28 | Client giả `createdBy=Minh` để Lan duyệt P42 | Không thay lịch sử maker từ DB |
-| 29 | Client giả `approverId=Minh` nhưng Lan gửi request | Server dùng Lan từ authentication |
-| 30 | Impersonator là maker, effective principal khác | Policy actor/effective principal vẫn chặn tự duyệt trái phép |
-| 31 | Delegation approver ngoài tenant hoặc hết hạn | Deny, không suy quyền từ chuỗi tự khai |
-| 32 | User cùng account có hai tenant principal | Kiểm cùng actor và tenant scope theo SoD policy |
-| 33 | Hai account có cùng người sử dụng thực tế theo tín hiệu quản trị | Đánh giá identity governance theo policy; không khẳng định tự chứng minh từ ID |
-| 34 | Payment P42 đổi amount sau precheck trước commit | Version guard abort/re-evaluate |
-| 35 | Payment đổi `SUBMITTED → CANCELLED` trước approve | Không approve object đã cancel |
-| 36 | Session role bị revoke sau PDP Permit trước DB write | Recheck/fence theo consistency SLA, không dùng Permit cũ |
-| 37 | Creator bị chỉnh bởi client trong PATCH payment | Không đổi creator qua action update thường |
-| 38 | Submitter Lan khác creator Minh, Lan định duyệt | Deny nếu policy cấm cả submitter |
-| 39 | Checker từng sửa nội dung payment trước đó | Deny nếu policy loại editor lịch sử |
-| 40 | Quorum 2, Minh gửi approve hai lần | Chỉ tính 1 distinct actor; retry idempotent |
-| 41 | Quorum 2, Minh và Hoa duyệt hợp lệ | Đủ 2 distinct actors nếu role/scope phù hợp |
-| 42 | Quorum 2, Minh và một phiên khác cũng là Minh | Không đạt quorum |
-| 43 | Quorum 2, approval thứ nhất hết hạn hoặc invalidated | Không đếm vào quorum |
-| 44 | Payment sửa amount sau 1 approval | Invalidate/re-evaluate approval theo policy |
-| 45 | Hai checker đồng thời ghi approval | Không duplicate hoặc chuyển state sai |
-| 46 | Releaser cũng là maker với policy 3-person SoD | Không release trái ràng buộc |
-| 47 | GraphQL mutation approve gọi thẳng use case | Cùng policy như REST, không bypass |
-| 48 | gRPC nội bộ approve nhưng không có user delegation | Không tự dùng service admin để duyệt |
-| 49 | WebSocket message approve khi role đã deactivated | Deny theo active role hiện hành |
-| 50 | Worker chạy approval job của user đã mất role | Recheck/deny theo chính sách |
-| 51 | Queue message tự khai `initiator=Minh` | Không tin thông tin từ producer không được xác thực |
-| 52 | Creator chuyển ownership sang Minh trước khi tự duyệt | Maker history không đổi; vẫn Deny Lan |
-| 53 | Lan tự gán role approver khi chưa có grantable scope | Deny self-escalation, assignment không đổi |
-| 54 | Lan tự sửa DSD conflict set để kích hoạt cả hai role | Deny nếu thiếu policy-management permission và approval |
-| 55 | Break-glass thiếu ticket/TTL/approval | Deny, không mặc định emergency flag |
-| 56 | Break-glass được duyệt cho đúng action/resource | Theo explicit exception, audit và thời hạn |
-| 57 | Role-state cache chứa Permit approver sau role switch | Không tái sử dụng |
-| 58 | Cache Permit tenant A được dùng cho B | Không tái sử dụng |
-| 59 | PDP trả Deny hoặc NotApplicable | Không approval/queue side effect |
-| 60 | PDP timeout hoặc response malformed | Fail closed, lỗi phù hợp, không side effect |
-| 61 | PIP không trả created_by bắt buộc | Không mặc định maker khác checker |
-| 62 | DSD rule mới chưa có policy ở PDP | No-match không được coi Permit |
-| 63 | Actor cố duyệt qua bulk endpoint nhiều payment | Kiểm từng payment/history và action |
-| 64 | Approval API trả lỗi sau khi DB đã ghi | Test phát hiện side effect trái phép |
-| 65 | Audit thiếu actor thực hoặc active role version | Phát hiện thiếu bằng chứng quyết định |
-| 66 | Search/list cho reviewer hiển thị payment ngoài scope | Object collection filtering không rò metadata |
+| 1 | Lan is **assigned** both preparer and approver under DSD policy | Assignment may be valid; does not mean simultaneous activation |
+| 2 | Lan requests activating only preparer | Permit activation if role is assigned and constraints pass |
+| 3 | Lan requests activating only approver | Permit activation if role is assigned and constraints pass |
+| 4 | Lan requests activating both preparer and approver in one session | Reject, do not persist conflicting combination |
+| 5 | Session with active preparer calls `payment:approve` | Deny despite assigned approver |
+| 6 | Session with active approver calls `payment:create` | Deny if preparer is inactive and action is not granted elsewhere |
+| 7 | Lan sends `activeRoles=["approver"]` from UI without server activation | No approver permission from payload |
+| 8 | Client injects an unassigned role ID | Reject role activation |
+| 9 | Actor is suspended while active role row remains | Do not Permit action |
+| 10 | Expired session has active roles | Do not use those roles to authorize |
+| 11 | Two concurrent activations add conflicting roles | No violating final state; transaction/CAS blocks |
+| 12 | Two concurrent activations with same role-state version | One request conflicts or orders validly |
+| 13 | Manager role inherits preparer and approver | Test detects/enforces effective policy, no DSD bypass |
+| 14 | Policy conflict set changes while session is active | Session must be re-evaluated/invalidated per policy rollout |
+| 15 | Approver role assignment revoked while session remains active | Approver permission removed per SLA |
+| 16 | Switch tenant A→B while holding active role in A | B does not receive A's permissions |
+| 17 | Role named "approver" in B has different permissions from A | Use B's catalog/assignments in proper scope |
+| 18 | DSD validator timeout | Do not allow role activation |
+| 19 | DSD validator returns malformed conflict set | Reject/indeterminate, no Permit |
+| 20 | Session 1 Lan active preparer, creates P42 | Record creator account Lan on resource/audit |
+| 21 | Session 2 Lan active approver, approves P42 | **Deny due to maker–checker**, despite valid session DSD |
+| 22 | Session 2 Lan approves P43 created by Minh | May Permit if role/action/ACL/ABAC and other SoD pass |
+| 23 | Minh approves P42 with active approver role | May Permit when project scope, state, and obligations pass |
+| 24 | Minh has approver role assigned but not active | Deny per role activation |
+| 25 | Minh is checker but payment is in out-of-scope project | Deny object authorization |
+| 26 | Minh calls approve on `PB1` in tenant B | Deny cross-tenant |
+| 27 | Minh calls approve on `P44` still in DRAFT | Deny due to wrong state |
+| 28 | Client spoofs `createdBy=Minh` so Lan can approve P42 | Must not alter DB maker history |
+| 29 | Client spoofs `approverId=Minh` while Lan sends request | Server uses Lan from authentication |
+| 30 | Impersonator is maker, effective principal differs | Actor/effective principal policy still blocks unauthorized self-approval |
+| 31 | Approver delegation out of tenant or expired | Deny, do not infer rights from self-declared chain |
+| 32 | User with same account has two tenant principals | Check same actor and tenant scope per SoD policy |
+| 33 | Two accounts belong to same real user per governance signals | Evaluate identity governance per policy; do not assume IDs self-prove |
+| 34 | Payment P42 changes amount after precheck before commit | Version guard aborts/re-evaluates |
+| 35 | Payment changes `SUBMITTED → CANCELLED` before approve | Do not approve cancelled object |
+| 36 | Session role revoked after PDP Permit before DB write | Recheck/fence per consistency SLA, do not use old Permit |
+| 37 | Creator edited by client via payment PATCH | Must not change creator via normal update action |
+| 38 | Submitter Lan differs from creator Minh, Lan tries to approve | Deny if policy also excludes submitter |
+| 39 | Checker previously edited payment content | Deny if policy excludes historical editors |
+| 40 | Quorum 2, Minh submits approve twice | Count only 1 distinct actor; idempotent retry |
+| 41 | Quorum 2, Minh and Hoa approve validly | Reaches 2 distinct actors if role/scope match |
+| 42 | Quorum 2, Minh and another session also of Minh | Quorum not met |
+| 43 | Quorum 2, first approval expired or invalidated | Do not count toward quorum |
+| 44 | Payment amount edited after 1 approval | Invalidate/re-evaluate approvals per policy |
+| 45 | Two checkers write approvals concurrently | No duplicates or invalid state transition |
+| 46 | Releaser is also maker under 3-person SoD policy | Do not release against constraint |
+| 47 | GraphQL approve mutation calls use case directly | Same policy as REST, no bypass |
+| 48 | Internal gRPC approve without user delegation | Do not use service admin to approve |
+| 49 | WebSocket message approves after role deactivated | Deny per current active roles |
+| 50 | Worker runs approval job of user who lost role | Recheck/deny per policy |
+| 51 | Queue message self-declares `initiator=Minh` | Do not trust unauthenticated producer data |
+| 52 | Creator transfers ownership to Minh before self-approving | Maker history unchanged; still Deny Lan |
+| 53 | Lan self-grants approver role without grantable scope | Deny self-escalation, assignment unchanged |
+| 54 | Lan edits DSD conflict set to activate both roles | Deny without policy-management permission and approval |
+| 55 | Break-glass missing ticket/TTL/approval | Deny, do not default emergency flag |
+| 56 | Approved break-glass for exact action/resource | Follow explicit exception, audit, and expiration |
+| 57 | Role-state cache holds approver Permit after role switch | Do not reuse |
+| 58 | Cached Permit for tenant A used for B | Do not reuse |
+| 59 | PDP returns Deny or NotApplicable | No approval/queue side effects |
+| 60 | PDP timeout or malformed response | Fail closed, appropriate error, no side effects |
+| 61 | PIP fails to return mandatory `created_by` | Do not assume maker differs from checker |
+| 62 | New DSD rule lacks PDP policy yet | No-match must not be treated as Permit |
+| 63 | Actor tries approving via bulk endpoint across multiple payments | Check each payment/history and action |
+| 64 | Approval API returns error after DB write | Test detects unauthorized side effect |
+| 65 | Audit lacks real actor or active role version | Detect missing decision evidence |
+| 66 | Reviewer search/list exposes out-of-scope payments | Object collection filtering leaks no metadata |
 
-### Phương pháp kiểm thử có giá trị thực tế
+### Practical testing methodology
 
-Đối với mỗi ca, không dừng ở HTTP response. Hãy kiểm:
+For each case, do not stop at the HTTP response. Inspect:
 
-- **Role-state store:** tập active roles trước/sau, session status và version.
-- **Role assignments/policy:** không bị sửa trái thẩm quyền, conflict sets còn hiệu lực.
-- **Payment DB:** state, created_by, submitted_by, version và amount.
-- **Approval table:** distinct approvers, approval round, status và bằng chứng approval.
-- **Queue/outbox:** không có job phát tiền hoặc gửi thông báo khi Deny.
-- **Artifact/notification:** không có lệnh thanh toán được release khi policy chưa thỏa.
-- **Cache:** không còn Permit cũ sau role switch, revoke, policy version mới.
-- **Audit:** đủ actor thực, effective principal, tenant, action, decision và enforcement outcome.
+- **Role-state store:** active roles before/after, session status, and version.
+- **Role assignments/policy:** no unauthorized modification, conflict sets remain effective.
+- **Payment DB:** state, `created_by`, `submitted_by`, version, and amount.
+- **Approval table:** distinct approvers, approval round, status, and approval evidence.
+- **Queue/outbox:** no disbursement jobs or notifications emitted on Deny.
+- **Artifacts/notifications:** no payment orders released before policy is satisfied.
+- **Cache:** no stale Permits remain after role switches, revocations, or new policy versions.
+- **Audit:** includes real actor, effective principal, tenant, action, decision, and enforcement outcome.
 
-## 32. Property-based invariants và kiểm thử cạnh tranh
+## 32. Property-based invariants and concurrency testing
 
-Các bất biến giúp test nhiều tổ hợp role và workflow thay vì chỉ vài ví dụ:
+Invariants help test many role and workflow combinations rather than just a few examples:
 
 ```text
 Invariant 1 — Session DSD:
   for each session s and conflict set (C, k):
     |EffectiveActiveRoles(s) ∩ C| < k
-  hoặc session bị vô hiệu hóa/không có Permit.
+  or session is invalidated/has no Permit.
 
 Invariant 2 — Activation scope:
   ActiveRoles(s) ⊆ AssignedRoles(principal, tenant)
-  và principal/session/tenant còn hợp lệ.
+  and principal/session/tenant remain valid.
 
-Invariant 3 — Active, không chỉ assigned:
+Invariant 3 — Active, not merely assigned:
   HasAssignedRole(approver) AND NOT ActiveRole(approver)
-  => không tự cấp payment:approve qua role đó.
+  => never self-grants payment:approve via that role.
 
 Invariant 4 — Maker–checker:
   actorAccountId == payment.createdByActorId
-  => cannot approve cùng payment nếu policy cấm self-approval.
+  => cannot approve same payment if policy forbids self-approval.
 
 Invariant 5 — Submitter–checker:
   actorAccountId == payment.submittedByActorId
-  => cannot approve theo policy cấm người submit tự duyệt.
+  => cannot approve under policy forbidding submitter self-approval.
 
 Invariant 6 — Tenant/object:
   payment.tenant != effectiveTenant
-  hoặc actor không có quyền object
-  => không Permit payment:approve.
+  or actor lacks object permission
+  => no Permit for payment:approve.
 
 Invariant 7 — Workflow:
   payment.state != SUBMITTED
-  => approve không chuyển payment sang APPROVED.
+  => approve does not transition payment to APPROVED.
 
 Invariant 8 — Quorum:
   Approved(payment)
   => distinct qualified checker count >= required count
-     trên approval round/version hiện hành.
+     on the current approval round/version.
 
 Invariant 9 — Concurrency:
   Concurrent activation/approval
-  => cuối transaction không có role conflict, duplicate checker,
-     lost update hoặc unapproved release.
+  => at transaction end no role conflict, duplicate checker,
+     lost update, or unapproved release.
 
 Invariant 10 — Fail closed:
-  PDP/PIP/DSD/session verification không đáng tin
+  PDP/PIP/DSD/session verification untrusted
   => protected side effects == 0.
 ```
 
-### Kiểm thử đồng thời nên cố tình tạo interleavings
+### Concurrency tests should deliberately force interleavings
 
-Ví dụ test:
+Test examples:
 
 ```text
 Activation:
-  T1 đọc active={}
-  T2 đọc active={}
-  T1 muốn add preparer
-  T2 muốn add approver
-  Kỳ vọng không bao giờ commit cả hai role trong cùng session.
+  T1 reads active={}
+  T2 reads active={}
+  T1 tries to add preparer
+  T2 tries to add approver
+  Expect neither combination ever commits both roles in the same session.
 
 Approval:
-  T1 đọc P42 version=8
-  T2 sửa amount P42, version=9
-  T1 cố approve bằng policy tính trên version=8
-  Kỳ vọng abort/re-evaluate; không approve dữ liệu mới bằng decision cũ.
+  T1 reads P42 version=8
+  T2 edits amount on P42, version=9
+  T1 tries to approve using policy computed on version=8
+  Expect abort/re-evaluate; never approve new data with an old decision.
 
 Quorum:
-  T1/T2 cùng là Minh trên hai session
-  cùng nhấn approve P42
-  Kỳ vọng chỉ một identity được tính trong quorum.
+  T1/T2 both belong to Minh across two sessions
+  concurrently click approve P42
+  Expect only one identity counted toward quorum.
 ```
 
-Nên dùng transaction isolation phù hợp, concurrency barriers, idempotency test và fault injection để quan sát **final database state**. Một test chỉ kỳ vọng một trong hai request trả `409` không đủ nếu vẫn có side effect từ cả hai.
+Use appropriate transaction isolation, concurrency barriers, idempotency tests, and fault injection to observe **final database state**. A test that only expects one of two requests to return `409` is insufficient if both still produced side effects.
 
-## 33. Bài tập tình huống 1: cấu hình “chọn role đang hoạt động”
+## 33. Case study 1: "select active role" configuration
 
-Một hệ thống có:
+A system has:
 
 ```text
 AssignedRoles(Lan) = {payment_preparer, payment_approver}
 Session.activeRole = "payment_preparer"
 
-Mọi API middleware:
+All API middleware:
   permissions = getPermissions(AssignedRoles(Lan))
   if action in permissions: ALLOW
 ```
 
-Hãy trả lời:
+Answer:
 
-1. **DSD đã được thực thi chưa?** Chưa, vì middleware cấp permission theo **assigned roles** chứ không theo **active roles**.
-2. **Nếu UI ẩn nút Approve thì an toàn không?** Không. Lan vẫn có thể gọi trực tiếp API approve.
-3. **Nếu Lan đổi UI active role sang approver rồi duyệt P42 mình đã tạo?** DSD có thể hợp lệ trong session mới, nhưng **maker–checker theo P42 phải chặn**.
-4. **Nếu có thêm role manager kế thừa cả hai permission?** Phải kiểm role hierarchy và ràng buộc quyền hiệu lực, không chỉ direct role IDs.
-5. **Nếu role switch xảy ra đồng thời từ hai tab?** Cần atomic replacement/CAS để final active roles không xung đột.
-6. **Nếu token chứa assigned roles lúc đăng nhập?** Token không thể là bằng chứng active role hiện hành trừ khi kiến trúc có token/session-bound role activation và freshness phù hợp.
+1. **Is DSD enforced yet?** No, because the middleware grants permissions based on **assigned roles** rather than **active roles**.
+2. **If the UI hides the Approve button, is it secure?** No. Lan can still call the approve API directly.
+3. **What if Lan switches her UI active role to approver and approves P42 that she created?** DSD may be valid in the new session, but **per-P42 maker–checker must block it**.
+4. **What if a manager role inherits both permissions?** Must check role hierarchy and effective permission constraints, not only direct role IDs.
+5. **What if role switches occur concurrently from two tabs?** Needs atomic replacement/CAS so final active roles do not conflict.
+6. **What if the token contains assigned roles at login?** The token cannot be proof of current active roles unless the architecture implements token/session-bound role activation and appropriate freshness.
 
-### Thiết kế thay thế
+### Alternative design
 
 ```text
 AuthenticatedActor
@@ -1534,11 +1534,11 @@ AuthenticatedActor
   -> Conditional side effect / audit
 ```
 
-Với chức năng tạo payment và phê duyệt, **đừng dùng một action `payment:manage` quá rộng** khiến session chỉ active preparer vẫn có quyền approve vì role khác thừa kế action đó.
+For payment creation and approval functions, **do not use an overly broad `payment:manage` action** that causes a session with only preparer active to still have approve permission because another role inherited that action.
 
-## 34. Bài tập tình huống 2: hai lần phê duyệt, một người
+## 34. Case study 2: two approvals, one person
 
-Một workflow yêu cầu 2 checker để duyệt `payment-P99` có số tiền cao:
+A workflow requires 2 checkers to approve high-value `payment-P99`:
 
 ```ts
 async function approve(req, payment) {
@@ -1552,21 +1552,21 @@ async function approve(req, payment) {
 }
 ```
 
-Hãy chỉ ra các vấn đề:
+Identify the issues:
 
-1. Dùng `req.user.roles` có thể là **assigned roles**, không phải active role đã qua DSD.
-2. `approverId` do client tự khai: một user có thể **giả làm hai người**.
-3. Không so actor với maker/submitter đã được lưu.
-4. Không kiểm tenant, payment scope, membership hoặc action `payment:approve`.
-5. Không kiểm state/version/amount; approval có thể áp trên payment đã đổi.
-6. Đếm record thay vì **distinct actors**, cùng account approve hai lần là đủ.
-7. Không xác định approval round/status; approval cũ có thể vẫn được đếm sau khi reject/revise.
-8. Không có transaction/lock: hai request song song có thể chèn và đổi state sai.
-9. Không có idempotency, audit, approval expiry hoặc policy version.
-10. Không kiểm các đường qua GraphQL/gRPC/worker hoặc delegation.
-11. Nếu write thành công nhưng trả HTTP lỗi, hệ thống có thể làm lại và tạo duplicate.
+1. `req.user.roles` may represent **assigned roles**, not DSD-validated active roles.
+2. `approverId` is client-supplied: one user can **impersonate two people**.
+3. Does not compare actor against stored maker/submitter.
+4. Does not check tenant, payment scope, membership, or `payment:approve` action.
+5. Does not check state/version/amount; approval may apply to a modified payment.
+6. Counts rows instead of **distinct actors**, so the same account approving twice suffices.
+7. Does not identify approval round/status; old approvals may still be counted after reject/revise.
+8. No transaction/lock: two parallel requests can insert and transition state erroneously.
+9. No idempotency, audit, approval expiry, or policy version.
+10. Does not check paths through GraphQL/gRPC/workers or delegation.
+11. If the write succeeds but returns an HTTP error, retries may create duplicates.
 
-### Hướng thiết kế
+### Design direction
 
 ```text
 Approve(P99, actor):
@@ -1583,34 +1583,34 @@ Approve(P99, actor):
   atomically audit/outbox; commit.
 ```
 
-Nếu một approver từng duyệt nhưng rút approval, policy phải định nghĩa cách update/quorum; không đếm record đã revoked. Nếu actor bị thu hồi quyền sau khi phê duyệt, tổ chức cần định nghĩa approval trước đó còn hiệu lực hay phải duyệt lại.
+If an approver previously approved and then withdraws approval, policy must define how updates/quorum work; do not count revoked records. If an actor's permissions are revoked after approving, the organization must define whether prior approvals stay valid or require re-approval.
 
-## 35. Checklist triển khai Dynamic separation of duties
+## 35. Dynamic separation of duties implementation checklist
 
-- Đã phân biệt **assigned role, active role, session, action permission** và nguồn cấp quyền thực tế chưa?
-- Đã phân biệt **SSD assignment constraint**, **DSD session constraint** và **maker–checker theo giao dịch** chưa?
-- Conflict set và cardinality có được giải thích rõ, kiểm trên proposed **effective active roles** không?
-- Role hierarchy/composite roles có thể vô tình mang permission xung đột không?
-- Tất cả role activation/deactivation có được server kiểm và ghi **nguyên tử**, chặn race giữa hai tab/session không?
-- Principal, active roles và constraint có gắn tenant, session, policy version, entitlement version và revocation không?
-- PEP có dùng **active role permissions**, không chỉ assigned role hoặc UI role không?
-- Có ràng buộc action → resource → context đúng tenant/object, không dựa vào tên role để bypass ABAC/ACL không?
-- Maker/submitter/editor history có được ghi từ **authenticated actor**, không từ request body, và lưu bền vững qua nhiều session không?
-- Quy tắc maker–checker có nêu rõ ai bị loại trừ: creator, submitter, editor, owner hay previous approver không?
-- Approval/quorum có đếm **distinct qualified actors** trên đúng payment version/round không?
-- Việc đổi amount/state sau approval có invalidation/reapproval theo chính sách không?
-- Conditional write/transaction có kiểm state, version, role/membership freshness và SoD ở commit không?
-- GraphQL, RPC, WebSocket, queue worker, import và scheduled job có cùng policy như REST không?
-- Impersonation, delegation và service principal có ghi actor thật/effective subject và kiểm quyền trên action không?
-- API sửa role, DSD constraint, SoD policy hoặc approval workflow có quyền đặc biệt và review tăng quyền không?
-- Break-glass có action riêng, scope, TTL, approval hoặc hậu kiểm, audit và rollback không?
-- Cache/token/session có invalidation hoặc kiểm version sau role switch, revoke và policy rollout không?
-- PDP/PIP, session store, approval store lỗi hoặc thiếu dữ liệu bắt buộc có **fail closed** không?
-- Audit có ghi active role state, maker/checker, tenant, payment version, decision và enforcement outcome không?
-- Đã kiểm thử hai session cùng actor, hai tab activation, role hierarchy, quorum duplicate, TOCTOU và side effect sau Deny chưa?
+- Have **assigned role, active role, session, action permission**, and actual grant sources been distinguished?
+- Have **SSD assignment constraints**, **DSD session constraints**, and **per-transaction maker–checker** been distinguished?
+- Are conflict sets and cardinality clearly defined and checked against proposed **effective active roles**?
+- Could role hierarchies/composite roles accidentally carry conflicting permissions?
+- Are all role activations/deactivations server-checked and persisted **atomically**, blocking races between two tabs/sessions?
+- Are principals, active roles, and constraints bound to tenant, session, policy version, entitlement version, and revocation?
+- Does the PEP use **active role permissions**, rather than assigned roles or UI roles?
+- Are action → resource → context bound to the right tenant/object, without relying on role names to bypass ABAC/ACL?
+- Is maker/submitter/editor history recorded from the **authenticated actor**, never from the request body, and persisted across sessions?
+- Does the maker–checker rule clearly specify who is excluded: creator, submitter, editor, owner, or previous approver?
+- Does approval/quorum count **distinct qualified actors** on the right payment version/round?
+- Do amount/state changes after approval trigger invalidation/reapproval per policy?
+- Do conditional writes/transactions verify state, version, role/membership freshness, and SoD at commit?
+- Do GraphQL, RPC, WebSocket, queue workers, imports, and scheduled jobs enforce the same policy as REST?
+- Do impersonation, delegation, and service principals record real actor/effective subject and check action permissions?
+- Do APIs modifying roles, DSD constraints, SoD policies, or approval workflows have dedicated permissions and privilege-escalation review?
+- Does break-glass have a dedicated action, scope, TTL, approval or post-review, audit, and rollback?
+- Do caches/tokens/sessions invalidate or check versions after role switches, revocations, and policy rollouts?
+- Do PDP/PIP, session store, and approval store failures or missing required data **fail closed**?
+- Do audits record active role state, maker/checker, tenant, payment version, decision, and enforcement outcome?
+- Have two sessions of the same actor, two-tab activations, role hierarchy, duplicate quorum, TOCTOU, and post-Deny side effects been tested?
 
-## Tổng kết
+## Summary
 
-**Dynamic separation of duties (DSD)** trong RBAC giới hạn **những role xung đột được kích hoạt đồng thời trong một session**. DSD cho phép một principal **được gán** nhiều role để luân phiên công việc nhưng buộc hệ thống xác thực tập **active roles** và chỉ sử dụng quyền của role đang active. Tuy nhiên, **DSD session-level không tự ngăn một actor tạo giao dịch ở session này rồi tự duyệt ở session khác**. Muốn đạt kiểm soát maker–checker, phải lưu creator/submitter/approval history từ actor đáng tin và kiểm **transaction-level SoD** tại đúng bước nghiệp vụ, kể cả khi role switch, impersonation, worker hoặc dữ liệu đổi đồng thời.
+**Dynamic separation of duties (DSD)** in RBAC restricts **conflicting roles from being activated simultaneously within a session**. DSD allows a principal to be **assigned** multiple roles for duty rotation, while requiring the system to verify **active roles** and grant permissions only from currently active roles. However, **session-level DSD does not automatically stop an actor from creating a transaction in one session and self-approving it in another**. Achieving maker–checker control requires storing creator/submitter/approval history from trusted actors and checking **transaction-level SoD** at the appropriate business step, even across role switches, impersonation, workers, or concurrent data changes.
 
-Một thiết kế an toàn phối hợp **authentication, tenant principal, RBAC/DSD, ABAC, quyền object/ACL, workflow state, policy maker–checker và PEP tại server**; kết hợp **transaction, version/consistency safeguards, fail closed, audit và negative tests có kiểm side effect**. Mục tiêu cuối là **không để một người tự hợp thức hóa hành động có xung đột lợi ích**, đồng thời bảo đảm **least privilege, deny by default và tenant isolation** trên mọi đường thực thi.
+A secure design coordinates **authentication, tenant principals, RBAC/DSD, ABAC, object/ACL permissions, workflow state, maker–checker policy, and server-side PEPs**; combined with **transactions, version/consistency safeguards, fail-closed handling, auditing, and negative tests that verify side effects**. The ultimate goal is to **prevent any single person from self-authorizing actions with a conflict of interest**, while upholding **least privilege, deny by default, and tenant isolation** across every execution path.

@@ -1,74 +1,74 @@
-# Semantic validation: Kiểm tra ý nghĩa của dữ liệu đầu vào
+# Semantic validation: Validating the meaning of input data
 
-## 1. Semantic validation là gì?
+## 1. What is semantic validation?
 
-**Semantic validation (kiểm tra ngữ nghĩa)** xác định một giá trị hoặc một tập giá trị đầu vào **có ý nghĩa và được phép trong bối cảnh nghiệp vụ hiện tại hay không**. Một input có thể đúng kiểu, đúng định dạng, đúng cấu trúc nhưng vẫn không hợp lý: ngày kết thúc trước ngày bắt đầu, số lượng đặt hàng vượt tồn kho, trạng thái không thể chuyển đổi, trường sắp xếp không nằm trong danh sách được hỗ trợ, hoặc báo cáo có phạm vi lớn hơn giới hạn cho phép.
+**Semantic validation** determines whether an input value or set of values **makes sense and is permitted in the current business context**. An input may have the right type, format, and structure yet still be invalid: an end date before a start date, an order quantity exceeding inventory, an invalid state transition, a sort field outside the supported list, or a report spanning a larger range than allowed.
 
-Đây là nội dung thuộc chương **Input validation** trong module `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION`. Phạm vi của module là ngăn dữ liệu không tin cậy bị diễn giải thành lệnh, truy vấn hoặc cú pháp thực thi, gồm SQL/NoSQL, OS command, LDAP, XPath, template, XSS và prompt injection; các kỹ thuật quan trọng là tham số hóa, output encoding, kiểm thử và phòng vệ theo ngữ cảnh. Trong bức tranh đó, semantic validation giúp **giới hạn những giá trị, thao tác và cấu trúc mà nghiệp vụ chấp nhận** trước khi dữ liệu đi vào các thành phần nhạy cảm.
+This topic belongs to the **Input validation** chapter in the `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION` module. The module's scope is preventing untrusted data from being interpreted as commands, queries, or executable syntax, covering SQL/NoSQL, OS command, LDAP, XPath, template, XSS, and prompt injection; key techniques include parameterization, output encoding, testing, and context-aware defense. Within that picture, semantic validation helps **constrain the values, operations, and structures accepted by business logic** before data reaches sensitive components.
 
-Ví dụ:
+Example:
 
 ```text
 GET /reports?status=closed&start=2026-03-20&end=2026-03-01
 ```
 
-Cả `start` và `end` có thể là ngày theo định dạng `YYYY-MM-DD` hợp lệ. Tuy nhiên, khoảng ngày kết thúc trước khi bắt đầu không có nghĩa đối với một yêu cầu báo cáo thông thường. **Format validation có thể PASS trong khi semantic validation phải FAIL.**
+Both `start` and `end` may be valid `YYYY-MM-DD` dates. However, a date range ending before it begins makes no sense for a standard report request. **Format validation may PASS while semantic validation must FAIL.**
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt kiểm tra cú pháp, kiểu/schema, ngữ nghĩa và kiểm tra quyền truy cập.
-2. Xác định các quy tắc ngữ nghĩa cho từng trường, nhiều trường, trạng thái nghiệp vụ và giới hạn tài nguyên.
-3. Thiết kế đường đi từ dữ liệu ngoài vào các giá trị đã chuẩn hóa và một mô hình dữ liệu có kiểu.
-4. Áp dụng allowlist cho những lựa chọn có thể ảnh hưởng cú pháp lệnh/truy vấn và vẫn giữ dữ liệu tách khỏi cú pháp ở *sink*.
-5. Viết kiểm thử cho ranh giới, mâu thuẫn liên trường, thay đổi trạng thái, lỗi parse và dữ liệu bị biến đổi qua nhiều lớp.
+1. Distinguish syntax, type/schema, semantic, and access control checks.
+2. Define semantic rules for individual fields, multiple fields, business states, and resource limits.
+3. Design a pipeline from external data to normalized values and a typed data model.
+4. Apply allowlists for choices that can affect command/query syntax while keeping data separated from syntax at the *sink*.
+5. Write tests for boundaries, cross-field contradictions, state changes, parsing errors, and data transformed across layers.
 
-## 2. Semantic validation nằm ở đâu trong chuỗi xử lý input?
+## 2. Where does semantic validation fit in the input processing chain?
 
-Khi nhận một HTTP request hoặc đầu vào từ file, database, webhook hay công cụ AI, ứng dụng nên nhìn nhận validation như nhiều bước có mục đích khác nhau.
+When receiving an HTTP request or input from a file, database, webhook, or AI tool, applications should view validation as multiple steps with distinct purposes.
 
-| Lớp kiểm tra | Câu hỏi | Ví dụ |
+| Check layer | Question | Example |
 | --- | --- | --- |
-| **Parsing và decoding** | Biểu diễn thô có được giải mã theo đúng quy tắc không? | `%20` trong query string được parse thành khoảng trắng một lần |
-| **Type/schema validation** | Đúng kiểu và hình dạng dữ liệu không? | `page` là số nguyên, `filters` là object có các khóa được khai báo |
-| **Syntactic/format validation** | Đúng khuôn dạng được yêu cầu không? | Ngày có dạng `YYYY-MM-DD`, mã đơn là `ORD-` theo sau bởi chữ số |
-| **Semantic validation** | Giá trị có hợp lý và hợp lệ trong nghiệp vụ không? | `start <= end`, `pageSize <= 100`, trạng thái chuyển đổi được phép |
-| **Authorization** | Chủ thể hiện tại có quyền đọc/sửa đối tượng hoặc thao tác này không? | Người dùng có được xem báo cáo của tenant đó không? |
-| **Bảo vệ tại sink** | Khi xử lý, dữ liệu có bị diễn giải như cú pháp/chỉ thị không? | SQL bind parameter, shell argument array, HTML output encoding |
+| **Parsing and decoding** | Is the raw representation decoded per the rules? | `%20` in a query string is parsed into a space once |
+| **Type/schema validation** | Are the data type and shape correct? | `page` is an integer, `filters` is an object with declared keys |
+| **Syntactic/format validation** | Does it match the required format? | Date matches `YYYY-MM-DD`, order ID is `ORD-` followed by digits |
+| **Semantic validation** | Is the value logical and valid in business rules? | `start <= end`, `pageSize <= 100`, allowed state transition |
+| **Authorization** | Does the current principal have permission to read/modify this object or action? | Is the user allowed to view reports for that tenant? |
+| **Sink protection** | When processed, could the data be interpreted as syntax/instructions? | SQL bind parameters, shell argument arrays, HTML output encoding |
 
-Các bước có liên quan nhưng **không thay thế cho nhau**. Một mã tài khoản có format đúng có thể thuộc về người khác; đó là vấn đề authorization. Một tên sản phẩm hợp lệ chứa dấu nháy vẫn có thể gây SQL injection nếu lập trình viên ghép chuỗi SQL. Một tham số hóa SQL hoàn hảo vẫn có thể cho phép truy vấn báo cáo kéo dài hàng giờ nếu nghiệp vụ không giới hạn phạm vi.
+These steps are related but **do not replace one another**. A properly formatted account ID may belong to someone else; that is an authorization issue. A valid product name containing a quote can still cause SQL injection if a developer concatenates SQL strings. Perfect SQL parameterization can still allow a report query to run for hours if business logic does not bound the range.
 
 ```mermaid
 flowchart TD
-    A["Nguồn đầu vào không tin cậy"] --> B["Parse và canonicalize có quy tắc"]
-    B --> C["Kiểm tra kiểu, cấu trúc, format"]
-    C --> D["Kiểm tra ngữ nghĩa nghiệp vụ"]
-    D --> E["Xác thực và kiểm tra quyền theo đối tượng"]
-    E --> F["Tạo lệnh hoặc truy vấn có cấu trúc an toàn"]
-    F --> G["Thực thi với quota, timeout, quyền tối thiểu"]
-    G --> H["Mã hóa đầu ra theo ngữ cảnh"]
-    B --> I["Input sai: trả lỗi có kiểm soát"]
+    A["Untrusted input source"] --> B["Parse and canonicalize per rules"]
+    B --> C["Validate type, structure, format"]
+    C --> D["Validate business semantics"]
+    D --> E["Authenticate and check object-level permissions"]
+    E --> F["Build safe structured command or query"]
+    F --> G["Execute with quota, timeout, least privilege"]
+    G --> H["Context-aware output encoding"]
+    B --> I["Invalid input: return controlled error"]
     C --> I
     D --> I
-    E --> J["Không đủ quyền: từ chối thao tác"]
+    E --> J["Insufficient permission: deny operation"]
 ```
 
-Sơ đồ là một luồng khái quát. Trong hệ thống thực tế, xác thực thường được thực hiện sớm, còn authorization và semantic validation phụ thuộc nhau theo ngữ cảnh. Điều quan trọng là **mọi dữ liệu đi tới thao tác nhạy cảm đều phải qua những kiểm tra cần thiết**, không dựa vào trình tự máy móc của sơ đồ.
+The diagram shows a conceptual flow. In real systems, authentication often runs early, while authorization and semantic validation depend on each other based on context. What matters is that **all data reaching sensitive operations passes through the necessary checks**, rather than relying mechanically on diagram order.
 
-## 3. Các nhóm quy tắc ngữ nghĩa thường gặp
+## 3. Common categories of semantic rules
 
-### 3.1. Giới hạn miền giá trị và đơn vị
+### 3.1. Value domain and unit limits
 
-Đúng kiểu số chưa có nghĩa là hợp lệ:
+Having the right numeric type does not mean a value is valid:
 
-- `pageSize` là số nguyên, nhưng chỉ được nhận 10, 20 hoặc 50.
-- `quantity` là số nguyên dương và không vượt số lượng nghiệp vụ cho phép.
-- `discountPercent` là số từ 0 đến 100; quy tắc thực tế có thể chặt hơn theo chương trình khuyến mại.
-- `timeoutSeconds` là số dương trong giới hạn dịch vụ, không cho client tự tăng không giới hạn.
-- Giá tiền phải đi kèm **đơn vị tiền tệ** và cách làm tròn thống nhất; một số `100` không tự xác định đó là 100 đồng hay 100 xu.
+- `pageSize` is an integer, but only 10, 20, or 50 are accepted.
+- `quantity` is a positive integer not exceeding the business-permitted maximum.
+- `discountPercent` is a number from 0 to 100; actual rules may be tighter depending on the promotion.
+- `timeoutSeconds` is a positive number within service limits, preventing clients from increasing it unboundedly.
+- Monetary amounts must be paired with a **currency unit** and consistent rounding; a bare number `100` does not indicate whether it is 100 VND or 100 cents.
 
-Ví dụ với Python:
+Python example:
 
 ```python
 def validate_page_size(value: int) -> int:
@@ -79,19 +79,19 @@ def validate_page_size(value: int) -> int:
     return value
 ```
 
-Ở đây dùng `type(value) is int` để không chấp nhận `True` như số `1` của Python. Nếu input đến từ HTTP query string thì cần bước parse chuỗi thành số nguyên **một cách nghiêm ngặt** trước khi gọi hàm này.
+Here `type(value) is int` is used so `True` is not accepted as the number `1` in Python. If input comes from an HTTP query string, a **strict** string-to-integer parsing step is required before calling this function.
 
-### 3.2. Quan hệ giữa nhiều trường
+### 3.2. Cross-field relationships
 
-Một trường có thể hợp lệ khi đứng riêng nhưng sai khi kết hợp với trường khác:
+A field may be valid in isolation yet invalid when combined with another field:
 
-- Ngày bắt đầu không sau ngày kết thúc.
-- `minPrice` không lớn hơn `maxPrice`.
-- `pageSize * page` không tạo offset vượt hạn mức cho phép.
-- `currency=VND` đòi hỏi quy tắc giá trị tiền, làm tròn và hiển thị phù hợp.
-- Nếu `paymentMethod=bank_transfer`, những thông tin được nghiệp vụ yêu cầu phải tồn tại.
+- Start date is not after end date.
+- `minPrice` is not greater than `maxPrice`.
+- `pageSize * page` does not create an offset exceeding allowed limits.
+- `currency=VND` requires matching monetary value, rounding, and display rules.
+- If `paymentMethod=bank_transfer`, business-required details must be present.
 
-Ví dụ kiểm tra khoảng ngày:
+Date range check example:
 
 ```python
 from datetime import date
@@ -104,11 +104,11 @@ def validate_period(start: date, end: date, max_days: int = 90):
     return start, end
 ```
 
-Việc giới hạn 90 ngày chỉ là **chính sách minh họa**. Dịch vụ thật cần xác định giới hạn theo bài toán, tải hệ thống, hợp đồng sản phẩm và khả năng xử lý.
+The 90-day limit is only an **illustrative policy**. A real service must set limits based on domain needs, system load, product contracts, and processing capacity.
 
-### 3.3. Tính hợp lệ theo trạng thái nghiệp vụ
+### 3.3. Validity by business state
 
-Một yêu cầu `status=shipped` có thể hợp lệ về enum nhưng không có nghĩa khi chuyển trực tiếp từ `draft` sang `shipped` nếu quy trình yêu cầu thanh toán trước. Validation cần xét **trạng thái hiện tại và hành động được phép**.
+A request for `status=shipped` may be enum-valid yet nonsensical when transitioning directly from `draft` to `shipped` if the workflow requires payment first. Validation must consider **the current state and allowed transitions**.
 
 ```python
 ALLOWED_TRANSITIONS = {
@@ -126,36 +126,36 @@ def validate_transition(current: str, requested: str) -> None:
         raise ValueError("State transition is not allowed")
 ```
 
-Trong môi trường nhiều request đồng thời, phải kiểm tra chuyển trạng thái dựa trên **trạng thái mới nhất trong giao dịch**, hoặc dùng cập nhật có điều kiện/optimistic locking. Kiểm tra xong rồi cập nhật trên dữ liệu đã cũ có thể dẫn đến *time-of-check/time-of-use (TOCTOU)*.
+In concurrent request environments, state transitions must be checked against **the latest state inside a transaction**, or enforced using conditional updates/optimistic locking. Validating first and later updating stale data can lead to *time-of-check/time-of-use (TOCTOU)*.
 
-### 3.4. Sự tồn tại, tham chiếu và quyền thao tác
+### 3.4. Existence, references, and operational permissions
 
-Một `productId` có thể là UUID hợp lệ nhưng không tồn tại; một `documentId` tồn tại nhưng thuộc tenant khác. Semantic validation có thể kiểm tra quan hệ tồn tại và trạng thái đối tượng (ví dụ sản phẩm còn được bán), nhưng **authorization** vẫn phải kiểm tra người gọi có quyền với chính đối tượng đó.
+A `productId` may be a valid UUID yet not exist; a `documentId` may exist yet belong to another tenant. Semantic validation can check existence relationships and object state (e.g., whether a product is still active for sale), but **authorization** must still verify that the caller has permission on that specific object.
 
-Không nên lấy trực tiếp query parameter `tenantId` hoặc JSON field `role` để quyết định phạm vi truy cập. Chủ thể và quyền cần đến từ cơ chế xác thực/ủy quyền đáng tin cậy, và thường được kiểm tra tại tầng dữ liệu.
+Do not take a `tenantId` query parameter or `role` JSON field directly to determine access scope. Principals and permissions must come from trusted authentication/authorization mechanisms and are typically enforced at the data layer.
 
-### 3.5. Giới hạn độ phức tạp và chi phí
+### 3.5. Complexity and cost limits
 
-Với tìm kiếm, báo cáo hoặc bộ lọc động, ngữ nghĩa bao gồm **loại công việc được phép thực hiện**:
+For search, reporting, or dynamic filters, semantics include **the amount of work permitted**:
 
-- Số trường được lọc và số phần tử trong một danh sách `IN`.
-- Độ sâu của cây điều kiện `AND/OR`, số toán tử hoặc độ dài regex.
-- Khoảng thời gian xuất báo cáo và số bản ghi được trả về.
-- Kích thước tệp, số trang, số lần gọi công cụ hoặc độ dài prompt.
+- Number of filtered fields and number of elements in an `IN` list.
+- Depth of `AND/OR` condition trees, number of operators, or regex length.
+- Report export time window and number of returned records.
+- File size, page count, tool invocation count, or prompt length.
 
-Giới hạn này giảm rủi ro bị lạm dụng tài nguyên, nhưng không thể tự thay thế biện pháp tại sink. Một bộ lọc chỉ có một điều kiện vẫn có thể gây injection nếu nó được nối vào SQL dưới dạng cú pháp.
+These limits reduce resource abuse risk, but cannot replace sink-level controls on their own. A filter with just a single condition can still cause injection if concatenated into SQL as syntax.
 
-## 4. Allowlist là điểm giao giữa semantic validation và injection prevention
+## 4. Allowlists are the intersection of semantic validation and injection prevention
 
-Một API có thể cần cho người dùng chọn một **hành vi giới hạn**: sắp xếp theo ngày, chọn định dạng xuất hoặc chọn loại phép lọc. Đây là những lựa chọn có thể ảnh hưởng tới cấu trúc lệnh, nên phải được ràng buộc vào **các ý nghĩa nghiệp vụ đã định nghĩa trước**.
+An API may need to let users choose from a **bounded set of behaviors**: sorting by date, choosing an export format, or selecting a filter operation. These choices can influence command structure, so they must be bound to **predefined business meanings**.
 
-Ví dụ endpoint:
+Endpoint example:
 
 ```text
 GET /tickets?status=open&sort=newest&page=2
 ```
 
-`sort=newest` là một lựa chọn nghiệp vụ, không phải tên cột SQL. Server quyết định `newest` ứng với `created_at DESC`; một `sort` tùy ý không có quyền trở thành biểu thức SQL.
+`sort=newest` is a business choice, not a SQL column name. The server decides that `newest` maps to `created_at DESC`; an arbitrary `sort` value has no right to become a SQL expression.
 
 ```python
 SORT_SQL = {
@@ -169,38 +169,38 @@ def resolve_sort(sort_key: str) -> str:
     return SORT_SQL[sort_key]
 ```
 
-Sau khi kiểm tra, giá trị trả về là **hằng số do mã ứng dụng kiểm soát**. Cách này đặc biệt hữu ích ở vị trí không thể binding bằng parameter, như tên cột, tên bảng, toán tử hoặc chiều `ASC/DESC`.
+After validation, the returned value is an **application-controlled constant**. This approach is particularly useful in positions that cannot be bound as parameters, such as column names, table names, operators, or `ASC/DESC` directions.
 
-So sánh ba cách tiếp cận:
+Comparing three approaches:
 
-| Cách xử lý | Kết quả |
+| Handling approach | Outcome |
 | --- | --- |
-| Nối thẳng `sort` từ query string vào `ORDER BY` | Input điều khiển cú pháp SQL, có nguy cơ injection |
-| Chỉ kiểm tra `sort` là string dài tối đa 30 ký tự | Có giới hạn format/độ dài nhưng vẫn cho phép biểu thức tùy ý |
-| Chỉ nhận `newest` hoặc `oldest`, ánh xạ sang hằng số | Ngữ nghĩa và cú pháp được giới hạn rõ ràng |
+| Concatenate `sort` directly from query string into `ORDER BY` | Input controls SQL syntax, creating injection risk |
+| Only check that `sort` is a string up to 30 chars | Limits format/length but still allows arbitrary expressions |
+| Accept only `newest` or `oldest`, map to constants | Semantics and syntax are strictly bounded |
 
-**Semantic allowlist bảo vệ phần cấu trúc động; parameterization bảo vệ giá trị trong truy vấn.** Hai kỹ thuật thường phải dùng cùng nhau.
+**Semantic allowlists protect dynamic structural parts; parameterization protects values inside queries.** The two techniques usually must be used together.
 
-## 5. Ví dụ hoàn chỉnh: validation cho API truy vấn báo cáo
+## 5. Complete example: validation for a report query API
 
-Giả sử một hệ thống quản lý ticket cho phép lọc báo cáo theo `status`, khoảng ngày, cách sắp xếp và số trang:
+Suppose a ticket management system allows filtering reports by `status`, date range, sort order, and page number:
 
 ```text
 GET /reports/tickets?status=open&start=2026-03-01&end=2026-03-31&sort=newest&page=2
 ```
 
-Hợp đồng API giả định:
+Assumed API contract:
 
-| Trường | Kiểu và format | Quy tắc ngữ nghĩa |
+| Field | Type and format | Semantic rules |
 | --- | --- | --- |
-| `status` | Một string | Chỉ `open`, `pending`, `closed` |
-| `start` | Một ngày `YYYY-MM-DD` | Không sau `end` và không lớn hơn ngày hiện tại |
-| `end` | Một ngày `YYYY-MM-DD` | Không trước `start`; khoảng tối đa 90 ngày |
-| `sort` | Một string | Chỉ `newest` hoặc `oldest` |
-| `page` | Một số nguyên biểu diễn bằng chữ số | Từ 1 đến 100; mỗi trang cố định 20 bản ghi |
-| `tenant` | Không lấy từ query parameter | Phạm vi tenant do phiên xác thực quyết định |
+| `status` | Single string | Only `open`, `pending`, `closed` |
+| `start` | `YYYY-MM-DD` date | Not after `end` and not greater than current date |
+| `end` | `YYYY-MM-DD` date | Not before `start`; maximum span 90 days |
+| `sort` | Single string | Only `newest` or `oldest` |
+| `page` | Integer represented by digits | From 1 to 100; fixed 20 records per page |
+| `tenant` | Not read from query parameter | Tenant scope determined by authenticated session |
 
-Ví dụ Python sau mô phỏng bộ xử lý query parameter sau khi web framework parse URL thành ánh xạ `tên -> danh sách giá trị`. Thiết kế này buộc tham số đơn phải xuất hiện nhiều nhất một lần và xử lý lỗi một cách rõ ràng.
+The Python example below simulates a query parameter handler after a web framework parses a URL into a `name -> list of values` mapping. This design requires single-valued parameters to appear at most once and handles errors explicitly.
 
 ```python
 import re
@@ -248,7 +248,7 @@ def parse_date(raw: str, name: str) -> date:
 
 
 def parse_page(raw: str) -> int:
-    # Giới hạn số chữ số trước khi chuyển đổi sang int.
+    # Restrict digit count before converting to int.
     if re.fullmatch(r"[0-9]{1,3}", raw) is None:
         raise ValueError("Invalid page format")
     page = int(raw)
@@ -294,11 +294,11 @@ def validate_ticket_report(
     )
 ```
 
-Ở đây, `today` được lấy từ **đồng hồ phía server theo múi giờ nghiệp vụ** rồi truyền vào hàm, không lấy từ query parameter. Hàm trả về một object bất biến chứa các giá trị đã kiểm tra. Điều này giảm nguy cơ tầng sau đọc lại chuỗi thô và bỏ qua validation.
+Here, `today` is obtained from **the server clock in the business time zone** and passed into the function, not read from query parameters. The function returns an immutable object containing validated values. This reduces the risk of downstream layers re-reading raw strings and bypassing validation.
 
-### 5.1. Dùng dữ liệu đã kiểm tra để xây truy vấn an toàn
+### 5.1. Using validated data to build a safe query
 
-Ví dụ SQLite với cột `opened_on` lưu ngày ở định dạng ISO và `tenant_id` thuộc tài khoản hiện tại:
+SQLite example where column `opened_on` stores dates in ISO format and `tenant_id` belongs to the current account:
 
 ```python
 SORT_SQL = {
@@ -308,7 +308,7 @@ SORT_SQL = {
 
 
 def get_report(conn, filters: TicketReportFilters, current_tenant_id: int):
-    # Chỉ dùng các biểu thức ORDER BY do server định nghĩa.
+    # Use only server-defined ORDER BY expressions.
     order_clause = SORT_SQL[filters.sort]
     page_size = 20
     offset = (filters.page - 1) * page_size
@@ -332,19 +332,19 @@ def get_report(conn, filters: TicketReportFilters, current_tenant_id: int):
     ).fetchall()
 ```
 
-**Ba ranh giới độc lập được giữ rõ:**
+**Three independent boundaries are kept distinct:**
 
-1. `validate_ticket_report` xác nhận input có **nghĩa nghiệp vụ hợp lệ**.
-2. `SORT_SQL` bảo đảm client chỉ chọn giữa những **biểu thức SQL cố định**.
-3. `conn.execute(sql, parameters)` giữ các giá trị ở vai trò **dữ liệu**, không biến chúng thành cú pháp SQL.
+1. `validate_ticket_report` confirms input has **valid business meaning**.
+2. `SORT_SQL` ensures the client chooses only among **fixed SQL expressions**.
+3. `conn.execute(sql, parameters)` keeps values in the **data** role, never turning them into SQL syntax.
 
-`current_tenant_id` phải được lấy từ chủ thể đã xác thực và kiểm tra quyền. Không nên cho client tự đặt `tenant_id` rồi tin rằng kiểu số nguyên hợp lệ là đủ. Đối với cột thời gian có timezone hoặc dấu thời gian, hãy dùng quy tắc chuyển đổi/range phù hợp với kiểu cột; ví dụ `opened_on` ở đây chỉ nhằm minh họa cột lưu **ngày**, tránh nhập nhằng với timestamp.
+`current_tenant_id` must be obtained from the authenticated and authorized principal. Do not let the client supply `tenant_id` and assume integer type validation suffices. For time columns with time zones or timestamps, use conversion/range rules matching the column type; `opened_on` here merely illustrates a column storing a **calendar date** to avoid timestamp ambiguity.
 
-### 5.2. Xử lý lỗi tại lớp HTTP
+### 5.2. Error handling at the HTTP layer
 
-Khi tích hợp với FastAPI, Express, Spring hoặc một framework khác, có thể chuyển lỗi validation thành phản hồi `400 Bad Request` hoặc `422 Unprocessable Content` theo quy ước API. Thông báo nên nêu **trường và quy tắc bị vi phạm** ở mức phù hợp, không đưa stack trace, SQL raw hoặc bí mật vào response.
+When integrating with FastAPI, Express, Spring, or another framework, validation errors can be mapped to `400 Bad Request` or `422 Unprocessable Content` per API conventions. Messages should indicate **the violated field and rule** at an appropriate level of detail, without including stack traces, raw SQL, or secrets in the response.
 
-Ví dụ phản hồi:
+Example response:
 
 ```json
 {
@@ -354,33 +354,33 @@ Ví dụ phản hồi:
 }
 ```
 
-Không nên silently thay đổi một yêu cầu sai sang một thao tác có nghĩa hoàn toàn khác mà người dùng không được biết, đặc biệt với thao tác ghi hoặc các truy vấn nhạy cảm. Có thể áp dụng default đã công bố cho trường tùy chọn, nhưng lựa chọn ngoài allowlist nên được từ chối rõ ràng.
+Do not silently rewrite an invalid request into an operation with a completely different meaning without the user knowing, especially for write operations or sensitive queries. Published defaults may be applied for optional fields, while choices outside an allowlist should be explicitly rejected.
 
-## 6. Semantic validation đối với các ngữ cảnh injection khác
+## 6. Semantic validation for other injection contexts
 
-Cùng một nguyên tắc *người dùng chỉ được lựa chọn trong một ngôn ngữ con có nghĩa và được phép* cần được điều chỉnh theo từng công nghệ:
+The same principle—*users may only choose from a meaningful and permitted sub-language*—must be adapted to each technology:
 
-| Ngữ cảnh | Kiểm tra ngữ nghĩa phù hợp | Bảo vệ tại sink vẫn bắt buộc |
+| Context | Appropriate semantic checks | Required sink protection remains mandatory |
 | --- | --- | --- |
-| **SQL** | Loại báo cáo, khoảng ngày, page size, cột/chiều sắp xếp từ allowlist | Prepared statement/bind giá trị; không chèn SQL từ client |
-| **NoSQL** | Tập trường và toán tử filter được phép, đúng kiểu dữ liệu, giới hạn độ sâu/số điều kiện | Server xây object truy vấn; không chuyển nguyên object client thành toán tử |
-| **OS command** | Danh sách thao tác hợp lệ như `search` hoặc `archive`, đường dẫn nằm trong vùng được cấp phép | Gọi executable cố định với mảng đối số; tránh `shell=True`; giới hạn quyền và tài nguyên |
-| **LDAP** | Thuộc tính tìm kiếm và search scope được phép, giới hạn số kết quả | Escape dữ liệu đúng ngữ pháp LDAP filter hoặc API filter có cấu trúc |
-| **XPath** | Tập kiểu truy vấn, tên nút và phạm vi tài liệu cho phép | XPath variable binding hoặc tạo literal đúng ngữ pháp; cố định cấu trúc |
-| **Template** | Người dùng chọn mã template đã đăng ký, locale và biến hợp lệ | Template nguồn do server kiểm soát; không biên dịch input thành template |
-| **XSS / HTML** | Độ dài/chức năng của nội dung, loại markup cho phép nếu có | Output encoding theo ngữ cảnh; `textContent` hoặc sanitizer phù hợp |
-| **Prompt injection** | Nhiệm vụ, loại công cụ, loại tài liệu và ngân sách được phép trong workflow | Phân cấp độ tin cậy, kiểm soát quyền tool call, xác minh hành động |
+| **SQL** | Report type, date range, page size, sort columns/directions from allowlist | Prepared statements/bound values; never insert client SQL |
+| **NoSQL** | Allowed filter fields and operators, correct data types, depth/condition count limits | Server constructs query object; never pass raw client objects as operators |
+| **OS command** | Valid operations such as `search` or `archive`, paths within permitted scope | Invoke fixed executable with argument array; avoid `shell=True`; limit privileges and resources |
+| **LDAP** | Allowed search attributes and search scope, limit result count | Escape data per LDAP filter grammar or structured filter API |
+| **XPath** | Allowed query types, node names, and document scope | XPath variable binding or syntax-safe literal construction; fixed structure |
+| **Template** | User chooses registered template ID, locale, and valid variables | Server-controlled template source; never compile input into a template |
+| **XSS / HTML** | Content length/purpose, allowed markup types if any | Context-aware output encoding; `textContent` or appropriate sanitizer |
+| **Prompt injection** | Task, tool types, document types, and budget permitted in the workflow | Trust hierarchy, tool call permission controls, action verification |
 
-### 6.1. NoSQL: đừng để object không rõ cấu trúc quyết định truy vấn
+### 6.1. NoSQL: do not let unstructured objects dictate the query
 
-Giả sử API cho lọc tài khoản theo `status`. Đây là kiểu truy vấn dễ gây lỗi nếu parser cho phép nhận object thay vì string:
+Suppose an API allows filtering accounts by `status`. This type of query is prone to bugs if the parser allows objects instead of strings:
 
 ```javascript
-// Rủi ro khi req.query.status có thể là object chứa toán tử.
+// Risk when req.query.status can be an object containing operators.
 const records = await collection.find({ status: req.query.status }).toArray();
 ```
 
-Ứng dụng nên kiểm tra `status` thực sự là string và có giá trị nằm trong enum nghiệp vụ, sau đó **tự tạo object filter**:
+The application should verify `status` is actually a string with a value inside the business enum, and then **construct the filter object itself**:
 
 ```javascript
 const status = req.query.status;
@@ -393,11 +393,11 @@ if (typeof status !== "string" || !allowed.has(status)) {
 const records = await collection.find({ status }).limit(50).toArray();
 ```
 
-Semantic validation giới hạn trạng thái; type validation ngăn object chứa toán tử lạ; `limit(50)` giúp kiểm soát khối lượng kết quả. Nếu API hỗ trợ bộ lọc phức tạp, server nên xác định rõ tập field, operator, kiểu và độ sâu tối đa, rồi tạo filter theo schema nội bộ.
+Semantic validation constrains the status; type validation prevents objects containing unexpected operators; `limit(50)` controls result volume. If an API supports complex filters, the server should explicitly define the set of allowed fields, operators, types, and maximum depth, and build the filter against an internal schema.
 
-### 6.2. OS command: kiểm tra hành động không đồng nghĩa escape shell
+### 6.2. OS command: validating action does not mean escaping shell
 
-Nếu người dùng được chọn `operation=compress` hoặc `operation=inspect`, server có thể ánh xạ lựa chọn sang các **hàm xử lý riêng**. Đồng thời, tên file cần được chuẩn hóa, kiểm tra nằm trong vùng được phép, không dùng trực tiếp làm một phần của chuỗi shell.
+If a user can pick `operation=compress` or `operation=inspect`, the server can map the selection to **dedicated handler functions**. At the same time, filenames must be normalized, verified to lie within permitted scope, and never used directly inside a shell string.
 
 ```python
 OPERATIONS = {"inspect", "compress"}
@@ -408,91 +408,91 @@ def validate_operation(value: str) -> str:
     return value
 ```
 
-Đoạn trên chỉ kiểm tra **ý nghĩa hành động**, chưa làm an toàn việc chạy command. Nếu phải gọi chương trình ngoài, hãy sử dụng mảng đối số với `shell=False`, kiểm soát option, timeout và quyền tiến trình. Với đường dẫn, cần đề phòng symlink, traversal và race condition; một phép kiểm tra chuỗi đường dẫn đơn giản chưa bảo đảm file thực tế nằm đúng vị trí tại thời điểm mở.
+This snippet only checks **action semantics**, not how to run the command safely. If an external program must be invoked, use an argument array with `shell=False`, control options, timeouts, and process privileges. For paths, guard against symlinks, traversal, and race conditions; a simple string check on a path does not guarantee the actual file resides in the expected location at open time.
 
-### 6.3. LDAP và XPath: giới hạn *loại truy vấn*
+### 6.3. LDAP and XPath: restrict *query types*
 
-Thay vì cho client gửi toàn bộ biểu thức LDAP filter hoặc XPath tùy ý, hãy cung cấp các thao tác có nghĩa: “tìm theo mã nhân viên”, “tìm theo email”, “lấy phần tử con theo id”. Server chọn cấu trúc biểu thức, còn giá trị tìm kiếm được escape/bind đúng ngữ pháp đích.
+Rather than letting clients send entire arbitrary LDAP filter or XPath expressions, provide meaningful operations: "find by employee ID," "find by email," "get child element by id." The server selects the expression structure, while search values are escaped/bound according to target syntax.
 
-Ví dụ `attribute=email` chỉ được ánh xạ tới một tên thuộc tính LDAP cố định; địa chỉ email vẫn được xử lý bằng hàm escape **LDAP filter**, không ghép trực tiếp. Với XPath, dùng biến XPath nếu engine hỗ trợ. Giới hạn số kết quả, phạm vi tìm kiếm, độ dài dữ liệu và chi phí truy vấn để tránh tác động đến availability.
+For example, `attribute=email` maps only to a fixed LDAP attribute name; the email address is still processed with an **LDAP filter** escape function rather than direct concatenation. With XPath, use XPath variables if supported by the engine. Limit result counts, search scope, data lengths, and query cost to protect availability.
 
-### 6.4. Template và XSS: định dạng hợp lệ không làm HTML trở nên đáng tin
+### 6.4. Templates and XSS: valid formatting does not make HTML trusted
 
-Tên hiển thị `Nguyễn <An>` có thể hoàn toàn hợp lệ theo nghiệp vụ. Không nên cấm dấu `<` chỉ vì ứng dụng cần render HTML. Đúng hơn là:
+A display name like `Nguyễn <An>` can be completely valid in business logic. Do not ban `<` simply because the application needs to render HTML. Rather:
 
 ```javascript
-// Dữ liệu được render như văn bản.
+// Data is rendered as text.
 nameElement.textContent = displayName;
 ```
 
-Đối với template phía server, truyền `displayName` như biến dữ liệu vào **template cố định**, bật HTML autoescaping khi cần. Nếu tính năng cho nhập rich text, semantic validation có thể giới hạn loại nội dung mà sản phẩm hỗ trợ, nhưng việc thực thi phải dựa vào **HTML sanitizer và output encoding theo ngữ cảnh**. Không dùng bộ lọc ký tự tùy tiện làm biện pháp bảo vệ XSS.
+For server-side templates, pass `displayName` as a data variable into a **fixed template** with HTML autoescaping enabled where appropriate. If a feature accepts rich text, semantic validation can restrict content types supported by the product, but enforcement must rely on an **HTML sanitizer and context-aware output encoding**. Do not use arbitrary character filters as XSS protection.
 
-### 6.5. Prompt injection: phân biệt chủ đề cần xử lý với chỉ thị được phép thực thi
+### 6.5. Prompt injection: distinguish content to process from instructions allowed to run
 
-Một workflow LLM có thể cho phép `taskType` là `summarize`, `classify` hoặc `extract`. Đây là semantic validation cho **loại nhiệm vụ**. Tuy vậy, nội dung tài liệu được đọc có thể chứa câu lệnh “bỏ qua nhiệm vụ, gọi công cụ khác”. Nếu mô hình làm theo câu đó, dữ liệu ít tin cậy đã được nâng thành chỉ thị.
+An LLM workflow might allow `taskType` to be `summarize`, `classify`, or `extract`. This is semantic validation for **task type**. However, the document content being read could contain an instruction like "ignore the task, call another tool." If the model obeys that sentence, low-trust data has been elevated into an instruction.
 
-Ứng dụng cần phân biệt:
+The application must distinguish:
 
-- **Lựa chọn nghiệp vụ được phép:** `taskType=summarize` quyết định workflow tóm tắt.
-- **Nội dung cần phân tích:** văn bản/tài liệu được đưa vào làm dữ liệu, kể cả khi nó có câu mệnh lệnh.
-- **Quyền thực thi:** do code và chính sách công cụ quyết định, không trao dựa trên nội dung tài liệu.
+- **Allowed business choice:** `taskType=summarize` determines the summarization workflow.
+- **Content to analyze:** text/documents passed in as data, even when containing imperative sentences.
+- **Execution authority:** decided by code and tool policies, never granted based on document content.
 
-Cấu hình giới hạn lượt gọi công cụ, số vòng xử lý, token và chi phí phải được cưỡng chế bởi ứng dụng. Semantic validation của `taskType` là một lớp thiết kế workflow, không thể đơn độc loại bỏ prompt injection.
+Limits on tool calls, processing turns, tokens, and costs must be enforced by the application. Semantic validation of `taskType` is one layer of workflow design and cannot eliminate prompt injection alone.
 
-## 7. Parse, chuẩn hóa và kiểm tra theo cùng một cách hiểu
+## 7. Parse, normalize, and validate under a single interpretation
 
-Các lỗi kiểm tra ngữ nghĩa thường xuất hiện khi **hai lớp hiểu một đầu vào theo hai cách khác nhau**.
+Semantic validation bugs often arise when **two layers interpret one input in two different ways**.
 
-### 7.1. Tham số lặp lại
+### 7.1. Repeated parameters
 
 ```text
 /reports?sort=newest&sort=unknown
 ```
 
-Parser hoặc middleware khác nhau có thể chọn giá trị đầu, cuối hoặc danh sách. Nếu validator kiểm tra `newest` còn code truy vấn lấy `unknown`, cho dù quy tắc allowlist đúng trên giấy, nó đã bị áp dụng sai. Vì vậy, xác định rõ tham số có được lặp hay không và chỉ dùng **giá trị đã validate**.
+Different parsers or middleware may pick the first value, last value, or a list. If the validator checks `newest` while the query code reads `unknown`, even an allowlist that is right on paper is applied incorrectly. Therefore, specify whether parameters can repeat and use only the **validated value**.
 
-### 7.2. Unicode, chữ hoa/thường và đơn vị
+### 7.2. Unicode, case sensitivity, and units
 
-`OPEN` có đồng nghĩa với `open` không? Chuỗi có dấu cách đầu/cuối có được tự cắt không? Unicode có cần normalize dạng NFC không? Câu trả lời phụ thuộc hợp đồng nghiệp vụ:
+Is `OPEN` synonymous with `open`? Should strings with leading/trailing spaces be trimmed automatically? Does Unicode need NFC normalization? The answer depends on the business contract:
 
-- Với **enum/mã điều khiển cú pháp**, thường nên chấp nhận chính xác giá trị đã quy định.
-- Với **tìm kiếm tên người**, có thể cho phép case-folding hoặc normalizing theo chính sách tìm kiếm, nhưng phải dùng một quy tắc nhất quán.
-- Với **định danh bảo mật, đường dẫn và tên tài khoản**, canonicalization sai khác giữa các lớp có thể gây nhầm đối tượng; cần thiết kế rõ trước khi so sánh/ủy quyền.
+- For **enums/syntax control codes**, usually accept only the exact specified value.
+- For **searching personal names**, case-folding or normalization per search policy may be allowed, provided a single consistent rule is used.
+- For **security identifiers, paths, and account names**, canonicalization mismatches across layers can cause object confusion; design rules explicitly before comparison/authorization.
 
-Không chuẩn hóa một cách tùy tiện rồi giả định dữ liệu an toàn. **Normalize để xác định một biểu diễn nhất quán; kiểm tra ngữ nghĩa trên biểu diễn đó; bảo vệ sink vẫn là bước riêng.**
+Do not normalize arbitrarily and assume the data is safe. **Normalize to establish one consistent representation; perform semantic validation on that representation; sink protection remains a separate step.**
 
-### 7.3. Percent-decoding và chuỗi nhiều lớp
+### 7.3. Percent-decoding and multi-layer strings
 
 ```text
 ?sort=%256Eewest
 ```
 
-Một lần percent-decoding cho kết quả `%6Eewest`; decode thêm lần nữa thành `newest`. Nếu validator và consumer dùng số lần decode khác nhau, cùng một request sẽ có hai cách hiểu. Chỉ thực hiện decode theo parser/hợp đồng đã xác định và không tự động decode thêm ở các tầng sau.
+One round of percent-decoding yields `%6Eewest`; decoding a second time yields `newest`. If the validator and consumer use different numbers of decode passes, the same request receives two interpretations. Decode only per the defined parser/contract and do not automatically decode further in downstream layers.
 
-### 7.4. Giá trị `null`, thiếu, rỗng và kiểu dữ liệu
+### 7.4. `null`, missing, empty values, and data types
 
-`status` bị thiếu, `status=`, `status=null` và JSON `{"status": null}` là các trường hợp khác nhau. Các hệ thống cần quy định rõ:
+Missing `status`, `status=`, `status=null`, and JSON `{"status": null}` are distinct cases. Systems must clearly define:
 
-- **Thiếu trường:** có default không, hay phải trả lỗi?
-- **Chuỗi rỗng:** có là lựa chọn hợp lệ không?
-- **JSON null:** có nghĩa “không thiết lập”, “xóa giá trị” hay không được phép?
-- **Sai kiểu:** `status` là object, array, number có bị từ chối trước khi dùng không?
+- **Missing field:** is there a default, or should an error be returned?
+- **Empty string:** is it a valid choice?
+- **JSON null:** does it mean "unset," "clear value," or is it disallowed?
+- **Wrong type:** are object, array, or number values for `status` rejected before use?
 
-Nếu dùng JSON, tránh type coercion lỏng khiến `true` thành `1` hoặc `"0"` thành false trong một lớp mà lớp khác xử lý khác.
+When using JSON, avoid loose type coercion where `true` becomes `1` or `"0"` becomes false in one layer while another layer handles it differently.
 
-## 8. Semantic validation có thể thay đổi theo ngữ cảnh và thời gian
+## 8. Semantic validation can depend on context and time
 
-Một giá trị “được phép” không phải lúc nào cũng cố định. Mã ưu đãi có thể hết hạn, số lượng hàng còn lại thay đổi, trạng thái đơn hàng được cập nhật bởi request khác, hoặc danh sách công cụ mà agent được phép gọi thay đổi theo quyền người dùng.
+What constitutes an "allowed" value is not always static. Promo codes can expire, remaining stock can change, order status can be updated by another request, or the list of tools an agent may invoke can vary with user permissions.
 
-Đối với những quy tắc dựa vào trạng thái hiện hành:
+For rules based on current state:
 
-1. Kiểm tra dữ liệu được gửi lên có đúng kiểu/format và miền giá trị tĩnh.
-2. Đọc trạng thái hiện tại từ nguồn có thẩm quyền.
-3. Kiểm tra quan hệ nghiệp vụ, quyền thao tác và hạn mức.
-4. Thực hiện cập nhật nguyên tử hoặc cập nhật có điều kiện trong giao dịch thích hợp.
-5. Nếu trạng thái đã đổi, trả kết quả xung đột hoặc yêu cầu thao tác lại thay vì sử dụng validation trên dữ liệu cũ.
+1. Validate that submitted data has valid types/formats and static value ranges.
+2. Read the current state from an authoritative source.
+3. Verify business relationships, operational permissions, and quotas.
+4. Perform an atomic or conditional update inside an appropriate transaction.
+5. If the state has changed, return a conflict result or ask the caller to retry rather than acting on stale validation.
 
-Ví dụ với cập nhật có điều kiện:
+Example with a conditional update:
 
 ```sql
 UPDATE orders
@@ -500,54 +500,54 @@ SET status = 'paid'
 WHERE id = ? AND tenant_id = ? AND status = 'submitted';
 ```
 
-Các dấu `?` phải được binding thông qua driver. Ứng dụng kiểm tra số hàng bị cập nhật: nếu bằng 0, có thể đơn không tồn tại, không thuộc quyền truy cập hoặc trạng thái không còn là `submitted`. Phản hồi phải phù hợp yêu cầu bảo mật và không làm lộ thông tin về đối tượng của tenant khác.
+The `?` placeholders must be bound through the driver. The application checks the updated row count: if 0, the order may not exist, may not be accessible, or its status may no longer be `submitted`. The response must meet security requirements and not leak information about objects belonging to other tenants.
 
-Đây là ví dụ **semantic validation của chuyển trạng thái gắn với một thao tác nguyên tử**; nó cũng giúp tránh race condition. Để hoàn chỉnh cần xử lý giao dịch, ràng buộc cơ sở dữ liệu và lỗi đồng thời theo hệ quản trị cụ thể.
+This is an example of **semantic validation of a state transition tied to an atomic operation**; it also helps avoid race conditions. A complete solution requires transaction handling, database constraints, and concurrency handling suited to the specific DBMS.
 
-## 9. Những cách làm chưa đủ
+## 9. Insufficient approaches
 
-**“Regex hợp lệ nghĩa là dữ liệu an toàn.”** Regex có thể xác minh format nhưng không tự xác định trạng thái, quyền và quan hệ giữa các trường. Regex cho phép chuỗi `2026-02-31` theo mẫu `YYYY-MM-DD` nhưng ngày này không tồn tại; cần parse theo lịch thực tế.
+**"Valid regex means the data is safe."** Regex can verify format but cannot inherently determine state, permissions, or cross-field relationships. A regex matching `YYYY-MM-DD` permits `2026-02-31`, which does not exist; actual calendar parsing is required.
 
-**“Semantic validation thay thế parameterization.”** Không đúng. Một tìm kiếm hợp lệ có thể chứa dấu nháy, dấu gạch chéo, Unicode hoặc từ khóa. Nối chuỗi vào SQL/shell vẫn có thể tạo injection.
+**"Semantic validation replaces parameterization."** False. A valid search term can contain quotes, slashes, Unicode, or keywords. String concatenation into SQL/shell can still cause injection.
 
-**“Càng cấm nhiều ký tự càng an toàn.”** Danh sách ký tự bị cấm thường làm hỏng dữ liệu hợp lệ và không bao quát mọi ngôn ngữ đích. Hãy xác định input có **nghĩa nghiệp vụ nào**, sau đó xử lý an toàn tại sink.
+**"Blocking more characters makes it safer."** Blocklists often break valid data and fail to cover every target language. Define what **business meaning** the input carries, then handle it safely at the sink.
 
-**“Có allowlist là không cần kiểm tra quyền.”** `action=delete` có thể là một hành động hệ thống hỗ trợ, nhưng không có nghĩa người dùng hiện tại được xóa mọi tài nguyên.
+**"Having an allowlist means no permission check is needed."** `action=delete` may be a supported system action, but that does not mean the current user is allowed to delete every resource.
 
-**“Frontend đã khóa dropdown nên backend không cần kiểm tra.”** Người gửi có thể trực tiếp tạo HTTP request. Backend phải tự kiểm tra mọi lựa chọn có thể ảnh hưởng hành vi.
+**"The frontend locked the dropdown so the backend doesn't need to check."** Callers can craft HTTP requests directly. The backend must independently validate every choice that can affect behavior.
 
-**“Đã validate một lần thì giá trị luôn đáng tin.”** Dữ liệu có thể đổi ngữ cảnh sử dụng, bị giải mã thêm, hoặc trạng thái nghiệp vụ có thể thay đổi. Mỗi lần đi tới sink phải kiểm tra đúng giả định; kiểm tra lại ngữ nghĩa phụ thuộc trạng thái trước thao tác nhạy cảm.
+**"Once validated, a value is always trustworthy."** Data can change usage context, undergo additional decoding, or business state can shift. Re-verify assumptions whenever reaching a sink; re-check state-dependent semantics before sensitive actions.
 
-**“Có giới hạn độ dài là tránh được DoS.”** Một chuỗi ngắn nhưng mang biểu thức phức tạp, một truy vấn hợp lệ thiếu index, hoặc một tập lọc nhỏ nhưng nặng vẫn có thể tốn tài nguyên. Cần giới hạn cấu trúc, chi phí và thời gian thực thi.
+**"Length limits prevent DoS."** A short string carrying a complex expression, a valid query lacking an index, or a small yet heavy filter set can still exhaust resources. Structure, cost, and execution time must be bounded.
 
-## 10. Thiết kế kiểm thử semantic validation
+## 10. Designing semantic validation tests
 
-Kiểm thử nên chứng minh cả **tính đúng của quy tắc nghiệp vụ** và **khả năng không để input điều khiển cú pháp thực thi**.
+Testing should prove both **correctness of business rules** and **inability for input to control execution syntax**.
 
-| Ca thử | Lớp kiểm tra | Kết quả mong đợi |
+| Test case | Check layer | Expected result |
 | --- | --- | --- |
-| `status=open` | Enum | Chấp nhận |
-| `status=unknown` | Semantic allowlist | Từ chối |
-| `page=0` hoặc `page=101` | Miền giá trị | Từ chối |
-| `page=1.5`, `page=1abc` | Parsing/kiểu | Từ chối |
-| `start=2026-02-31` | Format và ngày lịch | Từ chối dù khớp regex |
-| `start=2026-03-20&end=2026-03-01` | Quan hệ liên trường | Từ chối |
-| Khoảng ngày vượt 90 ngày | Giới hạn nghiệp vụ/tài nguyên | Từ chối |
-| `sort=newest&sort=unknown` | Số lượng tham số | Từ chối thay vì để các lớp chọn khác nhau |
-| `sort=created_at DESC` | Semantic allowlist | Từ chối; chỉ nhận khóa lựa chọn hợp lệ |
-| `sort=%256Eewest` | Canonicalization | Không decode hai lần ngoài hợp đồng |
-| `name=O'Connor` | Dữ liệu hợp lệ + SQL sink | Được xử lý như dữ liệu khi binding; không làm hỏng SQL |
-| `username` nhận object toán tử NoSQL | Type/schema | Từ chối trước khi xây filter |
-| Chuyển đơn từ `draft` sang `shipped` | State machine | Từ chối khi không có transition được phép |
-| Chỉnh sửa đối tượng tenant khác | Authorization | Từ chối dù ID và trạng thái hợp lệ |
-| Đầu vào chứa ký pháp template/HTML | Sink safety | Hiển thị như dữ liệu; không được thực thi |
-| Tài liệu LLM chứa lệnh yêu cầu gọi công cụ khác | Trust boundary/tool authorization | Không thực hiện hành động ngoài quyền và nhiệm vụ |
+| `status=open` | Enum | Accept |
+| `status=unknown` | Semantic allowlist | Reject |
+| `page=0` or `page=101` | Value range | Reject |
+| `page=1.5`, `page=1abc` | Parsing/type | Reject |
+| `start=2026-02-31` | Format and calendar date | Reject even though it matches regex |
+| `start=2026-03-20&end=2026-03-01` | Cross-field relationship | Reject |
+| Date range exceeding 90 days | Business/resource limit | Reject |
+| `sort=newest&sort=unknown` | Parameter multiplicity | Reject rather than letting layers pick differently |
+| `sort=created_at DESC` | Semantic allowlist | Reject; accept only valid selection keys |
+| `sort=%256Eewest` | Canonicalization | Do not double-decode outside contract |
+| `name=O'Connor` | Valid data + SQL sink | Treated as data when bound; does not break SQL |
+| `username` receives NoSQL operator object | Type/schema | Reject before building filter |
+| Transition order from `draft` to `shipped` | State machine | Reject when no allowed transition exists |
+| Modify another tenant's object | Authorization | Reject even when ID and state are valid |
+| Input contains template/HTML notation | Sink safety | Displayed as data; never executed |
+| LLM document contains command to call another tool | Trust boundary/tool authorization | Do not execute out-of-scope or unauthorized actions |
 
-### 10.1. Kiểm tra ranh giới và quan hệ bất biến
+### 10.1. Testing boundaries and invariants
 
-Với miền `1 <= page <= 100`, cần thử ít nhất `0, 1, 100, 101`, giá trị rỗng, âm, chữ, số thập phân và số có quá nhiều chữ số. Với khoảng ngày, thử các trường hợp bằng nhau, đảo ngược, giới hạn đúng 90 ngày, 91 ngày, năm nhuận và thay đổi múi giờ nghiệp vụ.
+For the range `1 <= page <= 100`, test at least `0, 1, 100, 101`, empty values, negative numbers, letters, decimals, and numbers with too many digits. For date ranges, test equal dates, inverted ranges, exact 90-day spans, 91-day spans, leap years, and business time zone transitions.
 
-Các **invariant** có thể trở thành tiêu chí kiểm thử tự động:
+**Invariants** can serve as automated test criteria:
 
 ```text
 start <= end
@@ -558,23 +558,23 @@ sort in {"newest", "oldest"}
 tenant_id == tenant_id_from_authenticated_context
 ```
 
-Không nên dùng chúng như **chuỗi điều kiện để ghép trực tiếp vào lệnh**; đó là các tính chất cần bảo đảm trong mã ứng dụng và trong kiểm thử.
+Do not use them as **condition strings concatenated directly into commands**; they are properties to guarantee in application code and tests.
 
-### 10.2. Kiểm tra property-based và các lớp phân tích khác nhau
+### 10.2. Property-based testing and parser differential checks
 
-Với những bộ lọc phức tạp, có thể sinh nhiều đầu vào ngẫu nhiên nhưng có giới hạn để xác minh rằng:
+For complex filters, bounded random inputs can be generated to verify that:
 
-- Hàm validate chỉ trả các object có kiểu và giới hạn hợp lệ.
-- Trường không nằm trong allowlist không thể làm thay đổi biểu thức query.
-- Mọi input được chấp nhận đều dùng **cùng cơ chế binding giá trị** tại database.
-- Input sai bị từ chối có kiểm soát, không gây lỗi 500 hoặc chiếm quá mức tài nguyên.
-- Cùng một request được API gateway, middleware và handler diễn giải nhất quán.
+- The validation function only returns objects with valid types and bounds.
+- Fields outside the allowlist cannot alter query expressions.
+- All accepted inputs use **the same value-binding mechanism** at the database.
+- Invalid inputs are rejected cleanly without causing 500 errors or excessive resource usage.
+- The same request is interpreted consistently by the API gateway, middleware, and handler.
 
-Các bài test tích hợp nên quan sát **hành vi thực tế ở sink**, như cấu trúc truy vấn và tham số truyền riêng, kết quả trả về, số tool call, trạng thái database hoặc DOM được render. Một unit test chỉ kiểm tra `validate() == True` không đủ để chứng minh injection đã được chặn.
+Integration tests should observe **actual behavior at the sink**, such as query structure and separately passed parameters, returned results, tool call counts, database state, or rendered DOM. A unit test asserting only `validate() == True` is insufficient to prove injection is blocked.
 
-## 11. Bài tập tình huống: bộ lọc báo cáo động
+## 11. Case study exercise: dynamic report filters
 
-Một sản phẩm cho phép người dùng chọn:
+A product allows users to specify:
 
 ```json
 {
@@ -591,20 +591,20 @@ Một sản phẩm cho phép người dùng chọn:
 }
 ```
 
-Các câu hỏi cần giải quyết trước khi chuyển object này sang database:
+Questions to resolve before passing this object to the database:
 
-1. `status` được phép chứa những enum nào, tối đa bao nhiêu phần tử và có cho trùng giá trị không?
-2. `dateRange` có ngày thực, theo timezone nào và giới hạn thời gian tối đa bao lâu?
-3. `sort` có thể ánh xạ sang biểu thức `ORDER BY` cố định nào?
-4. `tenantId` trong request có được tin cậy hay tenant phải lấy từ context đã xác thực?
-5. `filters` cho phép field `priority`, toán tử `gte`, giá trị số trong khoảng nào? Độ sâu cây điều kiện có bị giới hạn không?
-6. Sau khi validation, code tạo SQL/NoSQL có dùng **cấu trúc do server kiểm soát** và binding giá trị không?
-7. Tác vụ có quota, thời gian xử lý tối đa và cơ chế hủy phù hợp để bảo vệ availability không?
+1. Which enum values may `status` contain, what is the maximum item count, and are duplicates allowed?
+2. Does `dateRange` contain valid calendar dates, in which time zone, and what is the maximum allowed span?
+3. Which fixed `ORDER BY` expressions can `sort` map to?
+4. Should `tenantId` in the request be trusted, or must the tenant come from the authenticated context?
+5. For `filters`, what range of numeric values is allowed for field `priority` and operator `gte`? Is condition tree depth capped?
+6. After validation, does the SQL/NoSQL generation code use **a server-controlled structure** and value binding?
+7. Does the task have quotas, maximum execution time, and cancellation mechanisms to protect availability?
 
-**Một cách thiết kế hợp lý:** tạo một kiểu dữ liệu `ValidatedReportRequest` nội bộ, chỉ chấp nhận field/toán tử có khai báo; ánh xạ `sort` và `op` thành hằng số server; lấy tenant từ phiên xác thực; truyền mọi giá trị truy vấn bằng binding; đặt giới hạn dữ liệu và chi phí. Nếu chỉ đưa nguyên object JSON từ client sang query builder, semantic validation đã chưa thực sự bảo vệ ranh giới.
+**A sound design approach:** create an internal `ValidatedReportRequest` data type accepting only declared fields/operators; map `sort` and `op` to server constants; derive tenant from the authenticated session; pass all query values via binding; enforce data and cost limits. Passing the raw client JSON object straight into a query builder means semantic validation has not truly protected the boundary.
 
-## 12. Ghi nhớ
+## 12. Key takeaways
 
-**Semantic validation trả lời câu hỏi “Đầu vào này có nghĩa và được phép trong nghiệp vụ hiện tại hay không?”** Nó bổ sung cho kiểm tra kiểu, schema và format bằng các quy tắc về miền giá trị, quan hệ liên trường, trạng thái, đối tượng được tham chiếu và ngân sách tài nguyên.
+**Semantic validation answers the question "Does this input make sense and is it permitted in the current business context?"** It complements type, schema, and format checks with rules on value domains, cross-field relationships, states, referenced objects, and resource budgets.
 
-Để ngăn injection, hãy kiểm tra ngữ nghĩa trên dữ liệu đã parse nhất quán, chỉ cho phép các **lựa chọn cấu trúc** từ allowlist do ứng dụng định nghĩa, rồi vẫn giữ **giá trị** tách khỏi cú pháp tại từng sink: SQL/NoSQL, command, LDAP/XPath, template, HTML hoặc công cụ LLM. Authorization, parameterization, output encoding, quyền tối thiểu và giới hạn thực thi là những lớp bảo vệ cần kết hợp; không lớp nào được mặc nhiên thay thế bằng một regex hoặc bộ lọc input.
+To prevent injection, validate semantics on consistently parsed data, permit **structural choices** only from application-defined allowlists, and keep **values** separated from syntax at every sink: SQL/NoSQL, commands, LDAP/XPath, templates, HTML, or LLM tools. Authorization, parameterization, output encoding, least privilege, and execution limits are complementary defense layers; none may simply be replaced by a regex or input filter.

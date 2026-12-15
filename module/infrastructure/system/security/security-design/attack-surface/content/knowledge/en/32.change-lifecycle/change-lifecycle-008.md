@@ -1,76 +1,76 @@
 # Decommission service
 
-Trong module **SECURITY_SECURITY_DESIGN_ATTACK_SURFACE**, bài học này thuộc chương **Change và lifecycle**. Bài học hướng dẫn cách ngừng và loại bỏ một dịch vụ không còn cần thiết mà không để sót điểm truy cập, danh tính, dữ liệu, tài nguyên cloud hoặc phụ thuộc vận hành. Decommission là một thay đổi có rủi ro: nếu chỉ tắt tiến trình mà không thu hồi các thành phần liên quan, dịch vụ cũ có thể tiếp tục tạo bề mặt tấn công thông qua DNS, tài khoản, API key, bucket, endpoint, pipeline hoặc tài nguyên không còn chủ sở hữu.
+In the **SECURITY_SECURITY_DESIGN_ATTACK_SURFACE** module, this lesson belongs to the **Change and lifecycle** chapter. It guides how to retire and remove an unneeded service without leaving behind access points, identities, data, cloud resources, or operational dependencies. Decommissioning is a risky change: merely stopping a process without revoking related components leaves the old service able to generate attack surface through DNS, accounts, API keys, buckets, endpoints, pipelines, or unowned resources.
 
-## 1. Decommission service là gì?
+## 1. What is service decommissioning?
 
-**Decommission service** là quy trình đưa một dịch vụ ra khỏi hoạt động một cách có kiểm soát, xử lý các phụ thuộc và tài sản liên quan, thu hồi quyền truy cập, bảo toàn dữ liệu cần thiết và xác minh rằng dịch vụ không còn tạo ra rủi ro hoặc gián đoạn cho hệ thống khác.
+**Decommission service** is the controlled process of taking a service out of operation, handling related dependencies and assets, revoking access permissions, preserving required data, and verifying that the service no longer creates risk or disruption for other systems.
 
-Cần phân biệt một số trạng thái:
+Several states should be distinguished:
 
-- **Stop:** dừng một tiến trình hoặc instance tạm thời; cấu hình, dữ liệu và khả năng khởi động lại vẫn còn.
-- **Disable:** ngăn dịch vụ nhận request hoặc tự khởi động, nhưng tài nguyên và cấu hình có thể vẫn được giữ.
-- **Retire:** ngừng cung cấp chức năng hoặc sản phẩm; có thể vẫn còn thời gian chuyển tiếp, hỗ trợ và lưu trữ dữ liệu.
-- **Decommission:** hoàn tất việc loại bỏ có kiểm soát các thành phần vận hành, kết nối, danh tính và tài nguyên không còn cần thiết.
+- **Stop:** temporarily halting a process or instance; configurations, data, and the ability to restart remain.
+- **Disable:** preventing a service from receiving requests or auto-starting, though resources and configs may still be retained.
+- **Retire:** ceasing to offer a function or product; a transition, support, and data retention period may still apply.
+- **Decommission:** completing controlled removal of operational components, connections, identities, and resources no longer needed.
 
-Một service có thể được thay thế, hợp nhất, hết vòng đời, không còn người dùng hoặc không còn phù hợp với kiến trúc. Lý do ngừng cần được ghi nhận để xác định dữ liệu nào phải giữ, dịch vụ nào thay thế và ai chịu trách nhiệm.
+A service may be replaced, consolidated, end-of-life, unused, or no longer aligned with the architecture. The reason for retirement must be recorded to determine which data must be retained, which service replaces it, and who is accountable.
 
-Decommission không đồng nghĩa xóa mọi dữ liệu ngay lập tức. Log, audit trail, backup, hồ sơ giao dịch hoặc dữ liệu phải lưu theo hợp đồng và pháp luật có thể cần được bảo toàn trong thời hạn quy định. Việc giữ lại phải có mục đích, quyền truy cập, thời hạn và biện pháp bảo vệ rõ ràng.
+Decommissioning does not mean deleting all data immediately. Logs, audit trails, backups, transaction records, or data retained under contract or law may need preservation for a defined period. Retention must have a clear purpose, access controls, timeframe, and protective measures.
 
-## 2. Vì sao dịch vụ không dùng vẫn là rủi ro?
+## 2. Why are unused services still a risk?
 
-Một dịch vụ không còn được sử dụng thường ít được cập nhật và giám sát, nhưng vẫn có thể tồn tại listener, public IP, DNS record, credential hoặc quyền truy cập. Kẻ tấn công có thể tìm các tài sản bị bỏ quên vì chúng thường có owner không rõ ràng và cấu hình lỗi thời.
+An unused service is often poorly patched and lightly monitored, yet listeners, public IPs, DNS records, credentials, or access permissions may still exist. Attackers look for forgotten assets because they frequently lack clear owners and run outdated configurations.
 
-| Thành phần còn sót | Rủi ro |
+| Leftover component | Risk |
 |---|---|
-| Public endpoint hoặc load balancer | Dịch vụ cũ vẫn có thể bị dò quét hoặc khai thác |
-| DNS record trỏ đến tài nguyên đã xóa | Dangling DNS hoặc subdomain takeover nếu đích có thể được đăng ký lại |
-| Service account, API key, token hoặc certificate | Credential cũ vẫn có thể được dùng để truy cập hệ thống |
-| Firewall rule, security group hoặc route | Mở đường kết nối không còn mục đích và tạo pivot point |
-| Bucket, database, snapshot hoặc volume | Dữ liệu nhạy cảm tồn tại ngoài quy trình owner và retention |
-| Webhook, queue subscription hoặc scheduled job | Tác vụ cũ tiếp tục nhận hoặc gửi dữ liệu, tạo side effect |
-| CI/CD pipeline, deployment manifest hoặc image | Dịch vụ có thể bị triển khai lại ngoài dự kiến hoặc artifact cũ tiếp tục tồn tại |
-| Monitoring agent và integration | Alert sai, lộ telemetry hoặc tạo tài khoản tích hợp không cần thiết |
-| Tài khoản vendor hoặc OAuth application | Bên thứ ba vẫn giữ quyền truy cập sau khi dịch vụ chấm dứt |
+| Public endpoint or load balancer | Legacy service can still be scanned or exploited |
+| DNS record pointing to deleted resource | Dangling DNS or subdomain takeover if target can be re-registered |
+| Service account, API key, token, or certificate | Old credentials can still access systems |
+| Firewall rule, security group, or route | Leaves purposeless connection paths and creates a pivot point |
+| Bucket, database, snapshot, or volume | Sensitive data persists outside owner and retention processes |
+| Webhook, queue subscription, or scheduled job | Legacy tasks continue sending or receiving data, causing side effects |
+| CI/CD pipeline, deployment manifest, or image | Service can be unexpectedly redeployed or old artifacts persist |
+| Monitoring agent and integrations | False alerts, telemetry exposure, or unneeded integration accounts |
+| Vendor account or OAuth application | Third party retains access after service termination |
 
-Tài sản không có lưu lượng trong một khoảng thời gian chưa chắc là không còn cần thiết. Một dịch vụ có thể chạy theo tháng, theo quý, phục vụ quy trình khẩn cấp hoặc chỉ được gọi trong tình huống đặc biệt. Cần xác minh với owner và phụ thuộc trước khi ngừng.
+An asset with no traffic over a short period is not necessarily unneeded. A service might run monthly, quarterly, serve emergency workflows, or be invoked only in special situations. Confirm with owners and dependencies before shutting down.
 
-## 3. Xác định phạm vi và quyền sở hữu
+## 3. Defining scope and ownership
 
-Trước khi thay đổi, xác định chính xác service, môi trường, phiên bản, tài khoản cloud, cluster, region, domain và owner. Không dựa riêng vào tên hiển thị hoặc một máy chủ; một dịch vụ logic có thể gồm nhiều thành phần phân tán.
+Before making changes, identify the exact service, environment, version, cloud account, cluster, region, domain, and owner. Do not rely solely on display names or a single server; a logical service may span many distributed components.
 
-Kiểm kê tối thiểu cần có:
+Minimum inventory required:
 
-| Nhóm | Những gì cần xác định |
+| Group | Items to identify |
 |---|---|
-| Service identity | Service ID, tên, môi trường, version, business owner và technical owner |
-| Compute | VM, container, pod, serverless function, process, autoscaling group và runner |
-| Network | Listener, public/private IP, load balancer, firewall, security group, route và peering |
-| Naming | DNS A/AAAA/CNAME, hostname, certificate, service discovery và domain phụ |
-| Identity | User, service account, IAM role, OAuth client, API key, token, certificate và trust relationship |
-| Data | Database, schema, bucket, volume, cache, queue, backup, snapshot và log |
-| Integration | API client, webhook, event subscription, message topic, partner endpoint và SaaS connector |
-| Delivery | Repository, pipeline, deployment manifest, IaC module, container image và package |
-| Operations | Monitoring, alert, dashboard, runbook, on-call, backup job và scheduled task |
-| Compliance | Retention, legal hold, audit, hợp đồng, quyền riêng tư và nghĩa vụ với khách hàng |
+| Service identity | Service ID, name, environment, version, business owner, and technical owner |
+| Compute | VMs, containers, pods, serverless functions, processes, autoscaling groups, and runners |
+| Network | Listeners, public/private IPs, load balancers, firewalls, security groups, routes, and peering |
+| Naming | DNS A/AAAA/CNAME, hostnames, certificates, service discovery, and secondary domains |
+| Identity | Users, service accounts, IAM roles, OAuth clients, API keys, tokens, certificates, and trust relationships |
+| Data | Databases, schemas, buckets, volumes, caches, queues, backups, snapshots, and logs |
+| Integration | API clients, webhooks, event subscriptions, message topics, partner endpoints, and SaaS connectors |
+| Delivery | Repositories, pipelines, deployment manifests, IaC modules, container images, and packages |
+| Operations | Monitoring, alerts, dashboards, runbooks, on-call, backup jobs, and scheduled tasks |
+| Compliance | Retention, legal hold, audits, contracts, privacy, and customer obligations |
 
-Mỗi tài sản phải có owner hoặc người xác nhận. Nếu chưa xác định được owner, không tự động xóa tài nguyên; cần chuyển sang quy trình điều tra tài sản mồ côi và xin quyết định có thẩm quyền.
+Every asset must have an owner or confirmer. If an owner cannot be identified, do not automatically delete resources; escalate to an orphan-asset investigation workflow and obtain authorized decisions.
 
-## 4. Lập bản đồ phụ thuộc trước khi ngừng
+## 4. Mapping dependencies before retirement
 
-Một dịch vụ có thể được gọi bởi nhiều thành phần mà không xuất hiện trong sơ đồ kiến trúc ban đầu. Hãy xác định phụ thuộc theo cả chiều vào và chiều ra:
+A service may be called by many components absent from initial architecture diagrams. Identify dependencies in both inbound and outbound directions:
 
-- Client, ứng dụng di động, frontend, API gateway và đối tác nào đang gọi service?
-- Service nào gọi API hoặc đọc dữ liệu từ service sắp ngừng?
-- Có batch job, cron, queue consumer, webhook hoặc quy trình đối soát nào phụ thuộc không?
-- DNS, service discovery, certificate pinning hoặc cấu hình client có tham chiếu endpoint không?
-- Pipeline có triển khai lại service hoặc tạo tài nguyên liên quan không?
-- Có shared database, shared storage, shared account hoặc shared network rule không?
-- Có quy trình nghiệp vụ, báo cáo, backup, audit hoặc điều tra sự cố cần dữ liệu của service không?
+- Which clients, mobile apps, frontends, API gateways, and partners call the service?
+- Which services call APIs or read data from the service being retired?
+- Do any batch jobs, crons, queue consumers, webhooks, or reconciliation jobs depend on it?
+- Do DNS, service discovery, certificate pinning, or client configs reference the endpoint?
+- Do pipelines redeploy the service or recreate related resources?
+- Are there shared databases, shared storage, shared accounts, or shared network rules?
+- Do business processes, reports, backups, audits, or incident investigations need the service's data?
 
-Kết hợp inventory, flow log, API gateway log, DNS query, tracing, message broker metrics, repository search và trao đổi với owner. Dữ liệu quan sát cần bao phủ chu kỳ nghiệp vụ đủ dài; không thấy traffic trong một ngày không chứng minh không còn phụ thuộc.
+Combine inventories, flow logs, API gateway logs, DNS queries, tracing, message broker metrics, repository searches, and owner interviews. Observation data must span a sufficiently long business cycle; seeing no traffic for one day does not prove zero dependencies.
 
-Ví dụ sơ đồ phụ thuộc:
+Example dependency diagram:
 
 ```mermaid
 flowchart LR
@@ -83,146 +83,146 @@ flowchart LR
     N[Replacement service] -. migration target .-> D
 ```
 
-Trước khi ngừng, cần chuyển client và job sang replacement service hoặc xác nhận chức năng đã kết thúc. Database và queue có thể dùng chung; không được xóa chúng chỉ vì một service ngừng hoạt động.
+Before shutting down, migrate clients and jobs to the replacement service or confirm functionality has ended. Databases and queues may be shared; never delete them solely because one service retires.
 
-## 5. Phê duyệt và kế hoạch decommission
+## 5. Approvals and decommission plan
 
-Decommission cần có change record với phạm vi, lý do, rủi ro, kế hoạch chuyển đổi, thời điểm, người phê duyệt và cách rollback. Các bên liên quan có thể gồm service owner, application owner, platform/SRE, security, data owner, compliance/privacy, finance và nhà cung cấp.
+Decommissioning requires a change record containing scope, rationale, risks, migration plan, timing, approvers, and rollback method. Stakeholders may include service owner, application owner, platform/SRE, security, data owner, compliance/privacy, finance, and vendors.
 
-Kế hoạch cần nêu:
+The plan must specify:
 
-1. Service và toàn bộ tài sản thuộc phạm vi.
-2. Lý do ngừng và dịch vụ thay thế hoặc xác nhận không còn nhu cầu.
-3. Danh sách client, integration, data flow và phụ thuộc cần chuyển hoặc chấm dứt.
-4. Kế hoạch thông báo người dùng, đối tác và nhóm vận hành.
-5. Cách xử lý dữ liệu, backup, legal hold và retention.
-6. Thứ tự disable, drain, revoke, remove và verify.
-7. Thời điểm thay đổi, cửa sổ bảo trì và tiêu chí dừng.
-8. Rủi ro còn lại, biện pháp bù và người chấp nhận nếu cần.
-9. Điều kiện rollback và thời hạn giữ khả năng khôi phục.
-10. Bằng chứng cần thu thập để xác nhận hoàn tất.
+1. The service and all in-scope assets.
+2. Reason for retirement and replacement service or confirmation of no ongoing need.
+3. List of clients, integrations, data flows, and dependencies to migrate or terminate.
+4. Communication plan for users, partners, and operations teams.
+5. Handling of data, backups, legal holds, and retention.
+6. Sequence of disable, drain, revoke, remove, and verify.
+7. Change timing, maintenance window, and stop criteria.
+8. Residual risks, compensating controls, and risk acceptor if needed.
+9. Rollback conditions and duration for retaining recovery capability.
+10. Evidence to collect to confirm completion.
 
-Không tiến hành xóa tài nguyên không thể khôi phục trước khi owner dữ liệu xác nhận việc lưu giữ, xuất dữ liệu và legal hold. Nếu phụ thuộc chưa rõ, hoãn bước phá hủy và tiếp tục điều tra.
+Do not perform irreversible resource deletion before the data owner confirms retention, data export, and legal holds. If dependencies remain unclear, pause destructive steps and continue investigating.
 
-## 6. Trình tự decommission an toàn
+## 6. Safe decommission sequence
 
-Một quy trình tham khảo gồm các giai đoạn sau.
+A reference workflow includes the following phases.
 
-### Giai đoạn 1: Chuẩn bị và chuyển đổi
+### Phase 1: Preparation and migration
 
-- Xác nhận replacement service hoặc kế hoạch kết thúc nghiệp vụ.
-- Di chuyển client, API route, DNS consumer, scheduled job và webhook sang đích mới.
-- Chuyển dữ liệu cần thiết, kiểm tra tính toàn vẹn và đối soát kết quả.
-- Cập nhật tài liệu, runbook, monitoring và quy trình hỗ trợ.
-- Thông báo cho người dùng, đối tác và nhóm vận hành theo kế hoạch.
+- Confirm replacement service or business end-of-life plan.
+- Migrate clients, API routes, DNS consumers, scheduled jobs, and webhooks to the new target.
+- Migrate required data, verify integrity, and reconcile results.
+- Update documentation, runbooks, monitoring, and support processes.
+- Notify users, partners, and operations teams per plan.
 
-### Giai đoạn 2: Disable có kiểm soát
+### Phase 2: Controlled disablement
 
-- Ngừng nhận traffic mới bằng gateway, routing hoặc service discovery.
-- Dừng tạo giao dịch hoặc job mới nếu phù hợp.
-- Drain request, queue và worker đang xử lý; xử lý message chưa hoàn tất.
-- Theo dõi lỗi, retry, dead-letter queue và traffic còn tiếp tục đến endpoint cũ.
-- Giữ khả năng rollback trong khoảng thời gian đã phê duyệt.
+- Stop accepting new traffic via gateway, routing, or service discovery.
+- Stop creating new transactions or jobs where appropriate.
+- Drain active requests, queues, and workers; handle unfinished messages.
+- Monitor errors, retries, dead-letter queues, and remaining traffic to the old endpoint.
+- Retain rollback capability for the approved window.
 
-### Giai đoạn 3: Thu hồi truy cập và kết nối
+### Phase 3: Revoking access and connections
 
-- Thu hồi service account, IAM role, API key, OAuth grant, token, certificate và trust relationship không còn cần.
-- Xóa webhook subscription, partner integration, queue binding và scheduled task cũ.
-- Gỡ firewall rule, security group, route, NAT mapping và listener liên quan.
-- Cập nhật hoặc xóa DNS record theo thứ tự an toàn, tránh dangling record.
-- Thu hồi quyền quản trị và tài khoản vendor liên quan.
+- Revoke unnecessary service accounts, IAM roles, API keys, OAuth grants, tokens, certificates, and trust relationships.
+- Remove old webhook subscriptions, partner integrations, queue bindings, and scheduled tasks.
+- Remove related firewall rules, security groups, routes, NAT mappings, and listeners.
+- Update or delete DNS records in a safe order to avoid dangling records.
+- Revoke related administrative rights and vendor accounts.
 
-### Giai đoạn 4: Xử lý dữ liệu và tài nguyên
+### Phase 4: Data and resource handling
 
-- Xuất hoặc chuyển dữ liệu cần giữ đến nơi có owner và kiểm soát phù hợp.
-- Áp dụng retention, legal hold và quy trình xóa đã được phê duyệt.
-- Xóa hoặc archive database, bucket, volume, snapshot và backup khi đủ điều kiện.
-- Gỡ compute, container, serverless function, load balancer, public IP và tài nguyên cloud không còn dùng.
-- Gỡ artifact, image, deployment manifest hoặc pipeline trigger không còn cần; giữ bằng chứng phát hành theo chính sách.
+- Export or move data needing retention to a location with an owner and proper controls.
+- Apply approved retention, legal hold, and deletion workflows.
+- Delete or archive eligible databases, buckets, volumes, snapshots, and backups.
+- Remove unused compute, containers, serverless functions, load balancers, public IPs, and cloud resources.
+- Remove unneeded artifacts, images, deployment manifests, or pipeline triggers; retain release evidence per policy.
 
-### Giai đoạn 5: Xác minh và đóng thay đổi
+### Phase 5: Verification and change closure
 
-- Kiểm tra service không còn listener hoặc endpoint hoạt động ngoài dự kiến.
-- Xác minh credential đã bị thu hồi và không còn principal cũ có quyền.
-- Xác nhận DNS, route, firewall và public exposure không còn đường truy cập.
-- Kiểm tra dữ liệu đã được chuyển, lưu giữ hoặc xóa đúng chính sách.
-- Kiểm tra client, job và integration đã chuyển sang replacement hoặc được chấm dứt.
-- Cập nhật inventory, ownership, CMDB, sơ đồ kiến trúc, runbook và risk register.
-- Lưu bằng chứng, kết quả retest, người xác nhận và thời điểm hoàn tất.
+- Verify the service has no unexpected active listeners or endpoints.
+- Verify credentials are revoked and old principals retain no permissions.
+- Confirm DNS, routes, firewalls, and public exposure leave no access paths.
+- Verify data was migrated, retained, or deleted per policy.
+- Verify clients, jobs, and integrations migrated to the replacement or terminated.
+- Update inventory, ownership, CMDB, architecture diagrams, runbooks, and risk register.
+- Store evidence, retest results, confirmer, and completion timestamp.
 
-## 7. Quản lý dữ liệu, backup và nghĩa vụ lưu giữ
+## 7. Managing data, backups, and retention obligations
 
-Trước khi xóa database hoặc storage, phân loại dữ liệu và xác định chủ sở hữu. Cần kiểm tra:
+Before deleting databases or storage, classify data and identify owners. Check:
 
-- Dữ liệu nào phải chuyển sang dịch vụ thay thế?
-- Dữ liệu nào phải giữ vì hợp đồng, thuế, kiểm toán, điều tra hoặc legal hold?
-- Dữ liệu nào có thể xóa ngay và dữ liệu nào phải chờ hết retention?
-- Backup, snapshot, replica, export, cache và bản sao ở bên thứ ba nằm ở đâu?
-- Ai được truy cập bản lưu và thời hạn lưu trữ là bao lâu?
-- Việc xóa có cần bằng chứng hoặc xác nhận của nhà cung cấp không?
+- Which data must move to the replacement service?
+- Which data must be kept for contracts, tax, audit, investigation, or legal hold?
+- Which data can be deleted immediately and which must wait for retention expiry?
+- Where do backups, snapshots, replicas, exports, caches, and third-party copies reside?
+- Who can access retained copies and for how long?
+- Does deletion require provider confirmation or certificates of destruction?
 
-Mã hóa dữ liệu lưu trữ và quản lý khóa trong suốt thời gian retention. Nếu cần xóa bằng crypto-erasure, phải xác nhận phạm vi khóa, bản sao và khả năng khôi phục. Không xóa khóa mã hóa hoặc backup trước khi xác nhận không còn nghĩa vụ khôi phục hoặc lưu trữ.
+Encrypt stored data and manage keys throughout the retention period. If deleting via crypto-erasure, verify key scope, replicas, and recovery impact. Do not delete encryption keys or backups before confirming no recovery or retention obligations remain.
 
-Log và audit trail có thể cần được giữ lại để điều tra sau khi service ngừng. Tách dữ liệu audit khỏi quyền vận hành của service đã ngừng, giới hạn truy cập và bảo đảm retention theo chính sách. Không giữ dữ liệu vô thời hạn chỉ vì chi phí lưu trữ thấp.
+Logs and audit trails may need retention for post-retirement investigations. Separate audit data from the retired service's operational permissions, restrict access, and enforce policy retention. Do not retain data indefinitely simply because storage is cheap.
 
-## 8. Thu hồi danh tính, secret và chứng thư
+## 8. Revoking identities, secrets, and certificates
 
-Credential của service cũ có thể vẫn được dùng sau khi compute đã tắt. Lập danh sách tất cả principal và bí mật có liên quan:
+Credentials of an old service can remain usable after compute is shut down. List all related principals and secrets:
 
-- Service account, IAM role, workload identity và trust policy.
-- API key, client secret, OAuth refresh token và delegated consent.
-- SSH key, certificate, mTLS identity và signing key riêng của service.
-- Database user, message broker credential, storage access key.
-- Webhook signing secret và credential của đối tác.
-- Tài khoản quản trị, automation user và vendor account.
+- Service accounts, IAM roles, workload identities, and trust policies.
+- API keys, client secrets, OAuth refresh tokens, and delegated consents.
+- SSH keys, certificates, mTLS identities, and service-specific signing keys.
+- Database users, message broker credentials, and storage access keys.
+- Webhook signing secrets and partner credentials.
+- Admin accounts, automation users, and vendor accounts.
 
-Thu hồi hoặc vô hiệu hóa credential sau khi đã chuyển workload và xác nhận không còn phụ thuộc hợp lệ. Nếu secret được dùng chung, không xóa mù quáng; phải xác định consumer khác, xoay secret và cập nhật các hệ thống còn sử dụng. Kiểm tra audit log để xác nhận credential cũ không còn được chấp nhận.
+Revoke or disable credentials after migrating workloads and confirming no valid dependencies remain. If a secret is shared, do not delete it blindly; identify other consumers, rotate the secret, and update remaining systems. Check audit logs to confirm old credentials are no longer accepted.
 
-Xóa secret khỏi secret manager hoặc repository theo quy trình phù hợp, nhưng lưu metadata audit cần thiết như secret ID, owner, thời điểm thu hồi và trạng thái rotation. Không đưa giá trị secret vào change record.
+Remove secrets from secret managers or repositories per process, while retaining necessary audit metadata such as secret ID, owner, revocation timestamp, and rotation status. Never place secret values in change records.
 
-## 9. DNS, endpoint và nguy cơ dangling resource
+## 9. DNS, endpoints, and dangling resource risks
 
-DNS và endpoint cần được xử lý cẩn thận vì một record cũ có thể trỏ đến dịch vụ cloud đã bị xóa hoặc tài nguyên bên ngoài có thể được đăng ký lại. Điều này tạo nguy cơ subdomain takeover hoặc định tuyến traffic đến một đích không còn thuộc quyền kiểm soát.
+DNS and endpoints require careful handling because a stale record may point to a deleted cloud service or external resource that can be re-registered. This creates subdomain takeover risk or routes traffic to an uncontrolled destination.
 
-Trước khi gỡ endpoint:
+Before removing endpoints:
 
-1. Xác định tất cả A, AAAA, CNAME, SRV, TXT và wildcard record liên quan.
-2. Kiểm tra record được dùng bởi client, certificate validation, email, service discovery hoặc đối tác.
-3. Chuyển consumer sang endpoint mới và xác nhận không còn traffic hợp lệ.
-4. Gỡ mapping ở load balancer, CDN, API gateway hoặc platform provider theo đúng thứ tự.
-5. Xóa DNS record không còn cần và xác minh authoritative DNS cùng resolver cache theo TTL.
-6. Kiểm tra hostname cũ không còn trỏ đến tài nguyên có thể bị bên khác claim.
+1. Identify all related A, AAAA, CNAME, SRV, TXT, and wildcard records.
+2. Check whether records are used by clients, certificate validation, email, service discovery, or partners.
+3. Migrate consumers to the new endpoint and confirm no valid traffic remains.
+4. Remove mappings at the load balancer, CDN, API gateway, or platform provider in the right sequence.
+5. Delete unneeded DNS records and verify authoritative DNS and resolver caches per TTL.
+6. Verify old hostnames no longer point to resources claimable by third parties.
 
-Không để CNAME dangling tới một SaaS hoặc cloud resource đã bị giải phóng. Nếu cần giữ hostname để ngăn tái sử dụng, dùng một đích được kiểm soát hoặc quy trình reservation phù hợp; không duy trì một endpoint mở không có owner.
+Never leave a CNAME dangling to a released SaaS or cloud resource. If a hostname must be held to prevent reuse, point it to a controlled destination or use an approved reservation process; do not maintain an unowned open endpoint.
 
-## 10. Thay đổi firewall, cloud và orchestration
+## 10. Firewall, cloud, and orchestration changes
 
-Decommission có thể để lại tài nguyên và rule ngoài dự kiến nếu chỉ xóa VM hoặc container. Rà soát toàn bộ control plane:
+Decommissioning can leave behind unexpected resources and rules if only VMs or containers are deleted. Review the entire control plane:
 
-- Security group, firewall policy, network ACL, route table, peering và private endpoint.
-- Public IP, NAT gateway, load balancer, target group, ingress và service exposure.
-- Kubernetes Deployment, StatefulSet, Service, Ingress, CronJob, Secret, ConfigMap, ServiceAccount và NetworkPolicy.
-- Serverless function, event trigger, queue subscription, API gateway route và scheduled event.
-- Container registry, image tag, artifact, autoscaling configuration và deployment controller.
-- Monitoring agent, alert, dashboard, log pipeline và backup schedule.
+- Security groups, firewall policies, network ACLs, route tables, peering, and private endpoints.
+- Public IPs, NAT gateways, load balancers, target groups, ingresses, and service exposures.
+- Kubernetes Deployments, StatefulSets, Services, Ingresses, CronJobs, Secrets, ConfigMaps, ServiceAccounts, and NetworkPolicies.
+- Serverless functions, event triggers, queue subscriptions, API gateway routes, and scheduled events.
+- Container registries, image tags, artifacts, autoscaling configurations, and deployment controllers.
+- Monitoring agents, alerts, dashboards, log pipelines, and backup schedules.
 
-Thực hiện thay đổi ở nguồn quản lý như IaC, Helm chart hoặc configuration management để tránh tài nguyên bị tạo lại. Sau khi xóa, kiểm tra drift và chạy inventory để phát hiện resource orphan. Đối với tài nguyên dùng chung, chỉ gỡ rule hoặc thành phần thuộc service đã ngừng.
+Apply changes in the source of management—such as IaC, Helm charts, or configuration management—to prevent resources from being recreated. After deletion, check for drift and run inventory scans to detect orphaned resources. For shared resources, remove only the rules or components belonging to the retired service.
 
-## 11. Ví dụ: decommission một API nội bộ
+## 11. Example: decommissioning an internal API
 
-Một API cũ được thay thế bằng service mới. API cũ chạy trên container trong cluster, có hostname nội bộ, OAuth client, service account, queue subscription và database schema riêng. Một batch job vẫn gọi API vào cuối tháng.
+An old API is replaced by a new service. The old API runs in containers within a cluster, with an internal hostname, OAuth client, service account, queue subscription, and dedicated database schema. A batch job still calls the API at month-end.
 
-**Khảo sát:** kiểm tra access log và tracing qua chu kỳ tháng, xác nhận batch job là consumer cuối cùng. Owner chuyển job sang API mới, chạy thử và đối soát kết quả. Dữ liệu trong schema cũ được xác định retention và kế hoạch archive.
+**Survey:** inspect access logs and tracing across a monthly cycle, confirming the batch job is the final consumer. The owner migrates the job to the new API, runs tests, and reconciles results. Data in the old schema has retention defined and an archival plan.
 
-**Disable:** cập nhật gateway để ngừng route mới đến API cũ sau khi consumer chuyển đổi. Dừng queue subscription, drain message và quan sát request đến hostname cũ. Giữ deployment ở trạng thái scale-to-zero trong cửa sổ rollback đã duyệt.
+**Disable:** update the gateway to stop routing new requests to the old API after consumer migration. Stop the queue subscription, drain messages, and observe requests to the old hostname. Keep the deployment scaled to zero during the approved rollback window.
 
-**Thu hồi:** thu hồi OAuth client và service account riêng của API cũ, xóa certificate và secret liên quan, gỡ NetworkPolicy rule chỉ phục vụ service cũ. Kiểm tra batch job và các client không còn dùng credential cũ.
+**Revoke:** revoke the old API's dedicated OAuth client and service account, delete related certificates and secrets, and remove NetworkPolicy rules serving only the old service. Verify the batch job and clients no longer use old credentials.
 
-**Cleanup:** archive schema theo retention, xóa deployment và service, gỡ DNS record sau khi xác nhận không còn consumer, xóa image và pipeline trigger theo chính sách. Không xóa database cluster dùng chung.
+**Cleanup:** archive the schema per retention, delete the deployment and service, remove the DNS record after confirming no consumers remain, and delete images and pipeline triggers per policy. Do not delete the shared database cluster.
 
-**Verification:** quét inventory và cluster để xác nhận không còn pod, service, ingress, account hoặc endpoint cũ. Kiểm tra audit log cho thấy credential bị từ chối, DNS không còn record và API gateway không còn route. Lưu kết quả, owner xác nhận và đóng change record.
+**Verification:** scan inventory and cluster to confirm no old pods, services, ingresses, accounts, or endpoints remain. Check audit logs showing rejected credentials, removed DNS records, and removed API gateway routes. Save results, obtain owner sign-off, and close the change record.
 
-Ví dụ checklist thao tác:
+Example execution checklist:
 
 ```text
 service: legacy-internal-api
@@ -258,59 +258,59 @@ verification:
   - owner_signoff: recorded
 ```
 
-Đây là ví dụ minh họa. Thứ tự và trạng thái thực tế phải được xác nhận trong môi trường triển khai; không dùng checklist như bằng chứng tự động nếu chưa có kết quả kiểm tra.
+This is an illustrative example. Actual sequence and status must be confirmed in the deployment environment; never treat a checklist as automated evidence without test results.
 
-## 12. Rollback và xử lý sự cố trong quá trình ngừng
+## 12. Rollback and handling incidents during retirement
 
-Rollback chỉ khả thi khi đã xác định điều kiện khôi phục và giữ lại các thành phần cần thiết trong thời gian được phê duyệt. Trước khi xóa dữ liệu hoặc thu hồi không thể đảo ngược credential, xác định điểm không thể quay lại và yêu cầu owner xác nhận.
+Rollback is viable only when recovery conditions are defined and necessary components are retained for the approved window. Before deleting data or irreversibly revoking credentials, define the point of no return and require owner confirmation.
 
-Điều kiện dừng hoặc rollback có thể gồm:
+Stop or rollback conditions may include:
 
-- Consumer quan trọng vẫn gọi endpoint cũ.
-- Dữ liệu chuyển đổi không đầy đủ hoặc đối soát sai.
-- Replacement service không đạt tiêu chí availability hoặc correctness.
-- Queue còn message chưa xử lý hoặc giao dịch chưa hoàn tất.
-- Tác động ngoài phạm vi change được phát hiện.
-- Hệ thống audit hoặc monitoring không đủ để xác minh trạng thái.
+- Critical consumers still call the old endpoint.
+- Migrated data is incomplete or fails reconciliation.
+- Replacement service fails availability or correctness criteria.
+- Queues still hold unprocessed messages or incomplete transactions.
+- Out-of-scope change impacts are detected.
+- Audit or monitoring systems are insufficient to verify state.
 
-Nếu phát hiện credential cũ bị sử dụng trái phép hoặc tài nguyên mồ côi bị truy cập, chuyển sang quy trình incident response. Bảo toàn log, xác định phạm vi dữ liệu, thu hồi credential, cô lập endpoint và đánh giá khả năng compromise. Không xóa bằng chứng trong lúc cleanup.
+If unauthorized use of old credentials or access to orphaned resources is detected, switch to the incident response process. Preserve logs, determine data scope, revoke credentials, isolate endpoints, and assess potential compromise. Do not destroy evidence during cleanup.
 
-## 13. Kiểm thử và xác minh sau decommission
+## 13. Testing and verification after decommissioning
 
-Chỉ đóng change khi có bằng chứng kiểm tra trên môi trường thực tế. Các kiểm tra nên gồm:
+Close the change only with verification evidence from the live environment. Checks should include:
 
-1. Quét inventory để xác nhận compute, listener, endpoint và public IP thuộc service đã được loại bỏ hoặc chuyển owner.
-2. Thử truy cập endpoint cũ từ các vùng được phép; endpoint phải không còn phục vụ chức năng ngoài kế hoạch.
-3. Kiểm tra DNS và certificate để xác nhận hostname cũ không còn trỏ đến tài nguyên có thể bị claim.
-4. Xác minh service account, API key, OAuth client, token và certificate cũ đã bị thu hồi.
-5. Kiểm tra firewall, security group, route, ingress và egress rule không còn quyền mở rộng không cần thiết.
-6. Xác nhận queue, webhook, scheduled job, event trigger và partner integration đã được chuyển hoặc tắt.
-7. Đối soát dữ liệu đã chuyển, archive hoặc xóa; kiểm tra retention và legal hold.
-8. Xác nhận backup, snapshot, replica và log được xử lý theo chính sách.
-9. Kiểm tra IaC, pipeline và deployment controller không thể tự tạo lại service ngoài dự kiến.
-10. Kiểm tra service thay thế, monitoring và runbook hoạt động bình thường.
-11. Rà soát tài nguyên cloud, registry và tài khoản vendor để phát hiện orphaned asset.
-12. Thu thập owner sign-off, change evidence và kết quả retest.
+1. Scan inventory to confirm compute, listeners, endpoints, and public IPs belonging to the service are removed or transferred to a new owner.
+2. Attempt to access the old endpoint from permitted zones; the endpoint must no longer serve unplanned functionality.
+3. Inspect DNS and certificates to confirm old hostnames no longer point to claimable resources.
+4. Verify old service accounts, API keys, OAuth clients, tokens, and certificates are revoked.
+5. Check firewalls, security groups, routes, ingress, and egress rules retain no unnecessary broad permissions.
+6. Confirm queues, webhooks, scheduled jobs, event triggers, and partner integrations are migrated or disabled.
+7. Reconcile migrated, archived, or deleted data; verify retention and legal holds.
+8. Confirm backups, snapshots, replicas, and logs are handled per policy.
+9. Verify IaC, pipelines, and deployment controllers cannot unexpectedly recreate the service.
+10. Verify replacement service, monitoring, and runbooks operate normally.
+11. Review cloud resources, registries, and vendor accounts for orphaned assets.
+12. Collect owner sign-off, change evidence, and retest results.
 
-## 14. Checklist decommission service
+## 14. Decommission service checklist
 
-- [ ] Có lý do ngừng, service owner, technical owner và change approval.
-- [ ] Đã kiểm kê compute, network, DNS, identity, data, integration và delivery pipeline.
-- [ ] Đã lập bản đồ consumer, dependency và chu kỳ nghiệp vụ.
-- [ ] Replacement hoặc kết thúc nghiệp vụ được xác nhận và kiểm thử.
-- [ ] Dữ liệu, backup, retention và legal hold có quyết định của data owner.
-- [ ] Có kế hoạch disable, drain, revoke, cleanup và verification.
-- [ ] Consumer và job đã được chuyển; không còn traffic hợp lệ đến endpoint cũ.
-- [ ] Credential, certificate, role, OAuth grant và vendor access đã được thu hồi.
-- [ ] DNS, public endpoint, firewall, route và cloud resource đã được xử lý an toàn.
-- [ ] Queue, webhook, event trigger và scheduled task đã được chuyển hoặc tắt.
-- [ ] IaC, pipeline, image và deployment controller không tạo lại service ngoài ý muốn.
-- [ ] Log và bằng chứng cần giữ được bảo toàn theo chính sách.
-- [ ] Rollback window và điều kiện dừng đã được xác định trước khi thay đổi.
-- [ ] Inventory, CMDB, sơ đồ, runbook và monitoring đã được cập nhật.
-- [ ] Retest xác nhận không còn điểm truy cập hoặc tài nguyên mồ côi.
-- [ ] Owner sign-off và bằng chứng hoàn tất được lưu trong change record.
+- [ ] Retirement reason, service owner, technical owner, and change approval exist.
+- [ ] Compute, network, DNS, identity, data, integrations, and delivery pipelines are inventoried.
+- [ ] Consumers, dependencies, and business cycles are mapped.
+- [ ] Replacement or business termination is confirmed and tested.
+- [ ] Data, backups, retention, and legal holds have data owner decisions.
+- [ ] Disable, drain, revoke, cleanup, and verification plan exists.
+- [ ] Consumers and jobs are migrated; no valid traffic reaches the old endpoint.
+- [ ] Credentials, certificates, roles, OAuth grants, and vendor access are revoked.
+- [ ] DNS, public endpoints, firewalls, routes, and cloud resources are safely handled.
+- [ ] Queues, webhooks, event triggers, and scheduled tasks are migrated or disabled.
+- [ ] IaC, pipelines, images, and deployment controllers will not unintentionally recreate the service.
+- [ ] Logs and evidence required for retention are preserved per policy.
+- [ ] Rollback window and stop conditions are defined prior to the change.
+- [ ] Inventory, CMDB, diagrams, runbooks, and monitoring are updated.
+- [ ] Retesting confirms no remaining access points or orphaned resources.
+- [ ] Owner sign-off and completion evidence are stored in the change record.
 
-## Kết luận
+## Conclusion
 
-Decommission service là quá trình loại bỏ cả chức năng lẫn các dấu vết vận hành và quyền truy cập liên quan. Cần kiểm kê và lập bản đồ phụ thuộc trước khi ngừng, chuyển đổi consumer, xử lý dữ liệu theo retention, thu hồi credential, dọn endpoint và hạ tầng, sau đó xác minh không còn tài nguyên mồ côi hoặc đường truy cập ngoài dự kiến. Thực hiện theo change plan có rollback và bằng chứng giúp giảm bề mặt tấn công mà không làm gián đoạn dịch vụ khác.
+Decommissioning a service removes both functionality and its associated operational traces and access permissions. Inventory and map dependencies before shutting down, migrate consumers, handle data per retention, revoke credentials, clean up endpoints and infrastructure, and verify no orphaned resources or unexpected access paths remain. Following a change plan with rollback and evidence reduces the attack surface without disrupting other services.

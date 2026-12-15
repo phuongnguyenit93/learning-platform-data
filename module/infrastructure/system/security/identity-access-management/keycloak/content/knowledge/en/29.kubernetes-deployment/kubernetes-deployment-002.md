@@ -1,99 +1,99 @@
-# Triển khai bằng manifest hoặc Keycloak Operator
+# Deploying with Manifests or the Keycloak Operator
 
-Kubernetes có thể giữ các Pod Keycloak hoạt động, tạo Service và thực hiện rollout. Để biến những Pod đó thành một nền tảng danh tính có thể vận hành, vẫn cần quyết định về database, hostname, TLS, secret, cluster, health và cập nhật phiên bản. Có hai cách tổ chức phổ biến: tự quản tài nguyên Kubernetes bằng manifest, hoặc giao một phần vòng đời triển khai cho Keycloak Operator.
+Kubernetes can keep Keycloak Pods running, create Services, and perform rollouts. Turning those Pods into an operable identity platform still requires decisions on database, hostname, TLS, secrets, clustering, health, and version upgrades. Two common approaches exist: managing Kubernetes resources directly via manifests, or delegating part of the deployment lifecycle to the Keycloak Operator.
 
-Trong chương **Triển khai Kubernetes**, bài này giải thích cách chọn, chuẩn bị và kiểm chứng hai phương án. Phạm vi là triển khai Keycloak như hệ thống quản lý danh tính tập trung nói chung, không phụ thuộc vào Java hay Spring.
+Within the **Kubernetes Deployment** chapter, this lesson explains how to choose, prepare, and validate both approaches. The scope covers deploying Keycloak as a centralized identity management system in general, independent of Java or Spring.
 
-## 1. Mục tiêu và phạm vi ví dụ
+## 1. Objectives and Example Scope
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt manifest quản lý trực tiếp workload với Custom Resource do Operator reconcile.
-- Xác định những phụ thuộc mà cả hai phương án đều cần.
-- Tổ chức Secret, TLS, database và probe mà không đưa credential vào YAML chia sẻ.
-- Đọc một mẫu Deployment/Service và một mẫu Keycloak CR.
-- Kiểm tra readiness, cluster, endpoint và luồng đăng nhập sau triển khai.
-- Tránh để nhiều bộ điều khiển cùng sở hữu một deployment.
+- Distinguish directly managed workload manifests from Custom Resources reconciled by an Operator.
+- Identify dependencies required by both approaches.
+- Structure Secrets, TLS, database, and probes without embedding credentials in shared YAML.
+- Read a sample Deployment/Service and a sample Keycloak CR.
+- Verify readiness, clustering, endpoints, and login flows after deployment.
+- Avoid having multiple controllers simultaneously own the same deployment.
 
-Các mẫu là khung triển khai có điều kiện đầu vào, chưa thay cho thiết kế production đầy đủ. Phải thay image reference, hostname và endpoint bằng giá trị đã được duyệt; đối chiếu schema của đúng Kubernetes, Keycloak và Operator đang dùng.
+The templates are deployment skeletons with prerequisites, not replacements for a full production design. Image references, hostnames, and endpoints must be replaced with approved values; verify schemas against the exact Kubernetes, Keycloak, and Operator versions in use.
 
-Hai phương án dưới đây là lựa chọn thay thế cho cùng một deployment. Không áp dụng đồng thời để tạo hai nhóm server dùng chung dữ liệu ngoài một kiến trúc đã được thiết kế và kiểm chứng.
+The two approaches below are mutually exclusive alternatives for a single deployment. Do not apply both concurrently to create two server groups sharing data outside a designed and verified architecture.
 
-## 2. Ai chịu trách nhiệm cho những phần nào?
+## 2. Who Is Responsible for Which Parts?
 
-| Hạng mục | Manifest trực tiếp | Keycloak Operator |
+| Item | Direct Manifests | Keycloak Operator |
 |---|---|---|
-| Workload, Service, probe | Đội triển khai khai báo và duy trì | Operator sinh và quản lý theo CR/phiên bản |
-| Cấu hình máy chủ | Env, ConfigMap, file, Secret và command | Các field của CR, additional options và Secret reference |
-| Reconcile tài nguyên | Deployment/StatefulSet controller và GitOps nếu dùng | Thêm vòng reconcile của Operator |
-| Database | Đội triển khai cung cấp | Vẫn do đội triển khai hoặc dịch vụ khác cung cấp |
-| Image tùy chỉnh | Đội triển khai build và kiểm thử | Vẫn cần build/kiểm thử theo hợp đồng custom image của Operator |
-| Ingress/TLS | Tự tổ chức theo controller | Có hỗ trợ khai báo, nhưng vẫn phụ thuộc ingress controller và TLS mode |
-| Update strategy | Tự đánh giá tương thích và điều phối | Có cơ chế hỗ trợ, nhưng không bỏ qua yêu cầu tương thích |
-| Realm/client/user | Công cụ quản trị danh tính đã chọn | Chỉ theo CR/tính năng được phiên bản hỗ trợ, không suy ra quản lý mọi tài nguyên |
-| Backup/restore, SLO | Trách nhiệm vận hành | Trách nhiệm vận hành vẫn còn |
+| Workload, Service, probes | Deployment team declares and maintains | Operator generates and manages per CR/version |
+| Server configuration | Env, ConfigMap, files, Secrets, and command | CR fields, additional options, and Secret references |
+| Resource reconciliation | Deployment/StatefulSet controller and GitOps if used | Adds the Operator's reconciliation loop |
+| Database | Provided by deployment team | Still provided by deployment team or external service |
+| Custom image | Deployment team builds and tests | Still must be built/tested per Operator custom image contract |
+| Ingress/TLS | Structured per controller | Declarative support available, still depends on ingress controller and TLS mode |
+| Update strategy | Team evaluates compatibility and orchestrates | Built-in support mechanisms, but does not bypass compatibility requirements |
+| Realm/client/user | Chosen identity administration tooling | Only per CR/features supported by version; do not assume full resource management |
+| Backup/restore, SLOs | Operational responsibility | Operational responsibility remains |
 
-Operator không tự cấp một database production. Tài liệu Keycloak yêu cầu chuẩn bị database, hostname và certificate trước khi tạo deployment. [Keycloak Operator — Basic deployment](https://www.keycloak.org/operator/basic-deployment).
+The Operator does not automatically provision a production database. Keycloak documentation requires preparing the database, hostname, and certificates prior to creating the deployment. [Keycloak Operator — Basic deployment](https://www.keycloak.org/operator/basic-deployment).
 
-### Khi nào chọn manifest?
+### When to Choose Manifests?
 
-Manifest phù hợp khi đội đã có nền tảng triển khai, kiểm soát được probe, cấu hình, cập nhật và quan sát; hoặc có yêu cầu workload chưa phù hợp phạm vi Operator. Đổi lại, đội phải duy trì nhiều chi tiết và theo dõi thay đổi qua các bản Keycloak.
+Manifests fit when the team already has a deployment platform and controls probes, configuration, updates, and observability, or has workload requirements outside the Operator's scope. In return, the team must maintain more details and track changes across Keycloak releases.
 
-### Khi nào chọn Operator?
+### When to Choose the Operator?
 
-Operator phù hợp khi muốn một API khai báo theo mô hình Keycloak và vòng reconcile chuyên biệt. Đội cần chấp nhận phạm vi cấu hình được hỗ trợ, quản lý CRD/RBAC và hiểu tác động khi Operator thay đổi hoặc tự cập nhật.
+The Operator fits when wanting a declarative Keycloak-oriented API and a specialized reconciliation loop. The team must accept the supported configuration scope, manage CRDs/RBAC, and understand the impact when the Operator changes or updates itself.
 
-Helm, Kustomize hoặc GitOps có thể dùng để đóng gói cả manifest trực tiếp lẫn CR. Chúng không phải một mô hình session hoặc một bản phân phối Keycloak mới; cần phân biệt công cụ đóng gói với bộ điều khiển thực sự sở hữu workload.
+Helm, Kustomize, or GitOps can package either direct manifests or CRs. They are not a session model or a new Keycloak distribution; distinguish packaging tools from the controller that actually owns the workload.
 
-## 3. Chuẩn bị các phụ thuộc chung
+## 3. Preparing Common Dependencies
 
-| Phụ thuộc | Điều kiện cần xác nhận |
+| Dependency | Conditions to Verify |
 |---|---|
-| Namespace và RBAC | Đúng môi trường, đúng nhóm có quyền tạo workload/CR và đọc Secret |
-| Database | Engine/version được hỗ trợ, lưu bền, backup, tài khoản và kết nối phù hợp |
-| Hostname | URL public ổn định, DNS và issuer theo thiết kế |
-| TLS | Certificate/key, CA trust và kế hoạch gia hạn |
-| Image | Phiên bản/digest được duyệt, feature và provider đúng |
-| Network | DNS, database, cluster transport, ingress và management có đường truy cập đúng |
-| Resource | CPU/RAM, số replica và ngân sách connection toàn cụm |
-| Quan sát | Probe, log, metrics và nguồn thu thập được bảo vệ |
-| Quyền quản trị ban đầu | Bootstrap/recovery có vòng đời và quy trình bảo mật |
+| Namespace and RBAC | Correct environment, proper groups authorized to create workloads/CRs and read Secrets |
+| Database | Supported engine/version, durable storage, backups, accounts, and appropriate connectivity |
+| Hostname | Stable public URL, DNS, and issuer matching design |
+| TLS | Certificate/key, CA trust, and renewal plan |
+| Image | Approved version/digest, correct features and providers |
+| Network | Valid paths for DNS, database, cluster transport, ingress, and management |
+| Resources | CPU/RAM, replica count, and cluster-wide connection budget |
+| Observability | Protected probes, logs, metrics, and scrape sources |
+| Initial admin privileges | Bootstrap/recovery lifecycle and security procedure |
 
-Database không được coi là bền vững chỉ vì nằm trong một Pod. Nếu tự chạy database trên Kubernetes, cần thiết kế storage, replication, backup và phục hồi theo engine. Một database dùng `emptyDir` chỉ thích hợp cho dữ liệu có thể bỏ trong môi trường thử.
+A database is not durable merely because it runs in a Pod. If self-hosting a database on Kubernetes, design storage, replication, backups, and recovery according to the engine. A database on `emptyDir` is suitable only for disposable test data.
 
-Không dùng `start-dev` làm cấu hình production. Chọn production startup và các tùy chọn bảo vệ phù hợp; số replica lớn không bù cho database tạm hoặc hostname/TLS sai.
+Do not use `start-dev` as a production configuration. Choose production startup and appropriate hardening options; adding more replicas does not compensate for an ephemeral database or incorrect hostname/TLS.
 
-## 4. Chuẩn bị image tối ưu hóa và cấu hình môi trường
+## 4. Preparing an Optimized Image and Environment Configuration
 
-Ví dụ trong bài giả định có một custom image đã được build cho PostgreSQL, bật health và metrics, với provider/theme cần thiết. Sau build, runtime chạy `start --optimized`.
+The examples in this lesson assume a custom image pre-built for PostgreSQL, with health and metrics enabled, plus required providers/themes. After building, runtime executes `start --optimized`.
 
-Keycloak hướng dẫn thực hiện bước build tối ưu hóa trong quá trình tạo image. Build options phải khớp với artifact và không chứa credential môi trường. [Keycloak — Running in a container](https://www.keycloak.org/server/containers).
+Keycloak recommends performing the optimized build step during image creation. Build options must match the artifact and must not contain environment credentials. [Keycloak — Running in a container](https://www.keycloak.org/server/containers).
 
-Định danh image minh họa:
+Illustrative image identifier:
 
 ```text
 registry.example.net/identity/keycloak:<approved-build>@sha256:<verified-digest>
 ```
 
-Các phần trong dấu `<...>` phải được thay trước khi áp dụng. Không dùng chuỗi này như một image reference hợp lệ nguyên văn. Artifact được kiểm thử nên được đưa qua các môi trường bằng cùng digest, còn runtime config/secret được cấp riêng.
+Placeholders inside `<...>` must be replaced before applying. Do not use this string verbatim as a valid image reference. Tested artifacts should be promoted across environments by the same digest, with runtime config/secrets supplied separately.
 
-### Secret đầu vào cho mẫu manifest
+### Input Secrets for the Manifest Sample
 
-Giả định namespace `identity` đã có:
+Assume namespace `identity` already has:
 
-| Secret | Key | Công dụng |
+| Secret | Keys | Purpose |
 |---|---|---|
-| `keycloak-database` | `username`, `password` | Credential database |
-| `keycloak-server-tls` | `tls.crt`, `tls.key` | TLS phía Keycloak |
-| `keycloak-bootstrap` | `username`, `password` | Credential admin tạm cho bootstrap khi cần |
+| `keycloak-database` | `username`, `password` | Database credentials |
+| `keycloak-server-tls` | `tls.crt`, `tls.key` | Keycloak-side TLS |
+| `keycloak-bootstrap` | `username`, `password` | Temporary admin credentials for bootstrap when needed |
 
-Các Secret được tạo bằng quy trình cấp bí mật của tổ chức. Bài không đặt giá trị thật hoặc Base64 của chúng vào YAML. Secret reference không thay thế RBAC và quyền truy cập Pod; người có quyền chạy mã với Secret vẫn có thể đọc giá trị.
+Secrets are created via the organization's secret provisioning workflow. This lesson does not include real values or their Base64 encodings in YAML. Secret references do not replace RBAC or Pod access controls; anyone authorized to run code with the Secret can read its values.
 
-## 5. Phương án A: Deployment và Service tự quản
+## 5. Option A: Self-Managed Deployment and Service
 
-Mẫu dưới đây tạo hai replica, dùng database bên ngoài và HTTPS tại Keycloak. Service chỉ công bố cổng dịch vụ trong cluster; management port chỉ dùng cho probe và đường giám sát được thiết kế riêng.
+The template below creates two replicas using an external database and HTTPS at Keycloak. The Service exposes only the service port inside the cluster; the management port is reserved for probes and a dedicated monitoring path.
 
-Mẫu chọn `Recreate` để không mặc định chạy xen kẽ các phiên bản khi đổi image. Điều này có downtime khi thay workload; nếu muốn rolling, phải xác nhận thay đổi được Keycloak hỗ trợ và thiết kế drain/readiness tương ứng.
+The template chooses `Recreate` to avoid running mixed versions concurrently by default during image updates. This incurs downtime during workload replacement; if rolling updates are desired, confirm Keycloak supports the version transition and design drain/readiness accordingly.
 
 ```yaml
 apiVersion: apps/v1
@@ -214,55 +214,55 @@ spec:
       targetPort: https
 ```
 
-### Điều kiện của mẫu
+### Conditions for the Sample
 
-- Image đã build với database vendor và health/metrics như giả định; không chỉ đổi tên image rồi chạy `--optimized` trên một artifact khác.
-- Database và Secret đã tồn tại, DNS/routing hoạt động.
-- Certificate và key đọc được với user của image; certificate phù hợp các tên mà client cần xác minh.
-- Management kế thừa HTTPS trong cấu hình ví dụ, không yêu cầu client certificate từ native probe.
-- Các giá trị CPU/RAM, probe và thời gian shutdown chỉ minh họa, cần kiểm thử theo tải/startup thực tế.
+- The image is already built with the assumed database vendor and health/metrics enabled; do not merely re-tag and run `--optimized` on a different artifact.
+- Database and Secrets already exist, and DNS/routing work.
+- Certificate and key are readable by the image user; the certificate matches names clients must verify.
+- Management inherits HTTPS in this sample configuration without requiring client certificates from native probes.
+- CPU/RAM values, probes, and shutdown timing are illustrative and must be tested against real load and startup times.
 
-Các biến bootstrap chỉ phục vụ khởi tạo admin tạm theo cơ chế Keycloak; không đổi lại mật khẩu admin hiện có mỗi lần restart. Sau khi có quyền quản trị an toàn hơn, xử lý tài khoản tạm và bỏ nguồn cấp không còn cần theo runbook. [Keycloak — Bootstrap and recovery](https://www.keycloak.org/server/bootstrap-admin-recovery).
+Bootstrap variables only initialize a temporary admin per Keycloak's mechanism; they do not reset an existing admin's password on every restart. Once safer administrative access is established, handle the temporary account and remove unneeded provisioning sources per runbook. [Keycloak — Bootstrap and recovery](https://www.keycloak.org/server/bootstrap-admin-recovery).
 
-Mẫu chưa tạo ingress public, policy mạng, topology spread hoặc quy trình backup. Nó cung cấp khung workload để tiếp tục thiết kế các phần đó, không phải dấu xác nhận production-ready.
+The template does not yet create public ingress, network policies, topology spread, or backup procedures. It provides a workload skeleton to build upon, not a sign-off for production readiness.
 
-## 6. Hiểu probe và trạng thái dữ liệu của mẫu
+## 6. Understanding Probes and Data State in the Sample
 
-Startup, readiness và liveness có mục đích khác nhau. Readiness quyết định instance có nhận request mới; liveness phục vụ quyết định thay tiến trình; startup bảo vệ giai đoạn khởi động theo hành vi của phiên bản.
+Startup, readiness, and liveness serve distinct purposes. Readiness decides whether an instance receives new requests; liveness informs process replacement decisions; startup protects the initialization phase according to version behavior.
 
-Không trỏ mọi probe vào `/health` hoặc dùng việc cổng TCP đã mở làm bằng chứng toàn bộ khởi tạo đã hoàn tất. Health/metrics cần được bật trong artifact và dùng đúng scheme, port, path.
+Do not point all probes at `/health` or treat an open TCP port as proof that initialization has completed. Health/metrics must be built into the artifact and use the correct scheme, port, and path.
 
-Kubelet HTTP probe với `scheme: HTTPS` bỏ qua xác minh certificate server. Probe thành công không chứng minh CA/hostname đã đúng cho trình duyệt, ingress hoặc collector khác; cần kiểm tra TLS riêng. [Kubernetes — HTTP probes](https://kubernetes.io/docs/concepts/workloads/pods/probes/#http-probes).
+Kubelet HTTP probes with `scheme: HTTPS` skip server certificate verification. A passing probe does not prove CA/hostname validity for browsers, ingress, or other collectors; TLS must be tested separately. [Kubernetes — HTTP probes](https://kubernetes.io/docs/concepts/workloads/pods/probes/#http-probes).
 
-### Không cần PVC chỉ để giữ Pod Keycloak sống qua restart
+### A PVC Is Not Needed Just to Keep Keycloak Pods Alive Across Restarts
 
-Dữ liệu bền vững chính được lưu theo kiến trúc database/session đã chọn, không nên giữ một database phát triển trong filesystem của Pod rồi kỳ vọng Deployment làm nó an toàn. Cache/trạng thái tạm vẫn có đặc tính riêng khi node dừng.
+Primary durable data is stored according to the chosen database/session architecture; do not keep a development database on a Pod filesystem and expect a Deployment to make it safe. Caches and transient state still have specific behavior when nodes stop.
 
-Nếu provider hoặc chức năng tùy chỉnh cần ghi file, xác định rõ thư mục, vòng đời và cơ chế lưu. Không dùng PVC như cách thay thế backup database hoặc replication của hệ thống danh tính.
+If providers or custom features must write files, define exact directories, lifecycles, and storage mechanisms. Do not use a PVC as a substitute for database backups or identity system replication.
 
-## 7. Phương án B: cài Operator và tạo Keycloak CR
+## 7. Option B: Installing the Operator and Creating a Keycloak CR
 
-Operator thêm một controller cùng các CRD để nhận khai báo theo mô hình Keycloak. Cần cài CRD và controller phiên bản được duyệt trước khi tạo CR; API server không hiểu `kind: Keycloak` chỉ vì có YAML.
+The Operator adds a controller and CRDs to accept declarative Keycloak specifications. Install the approved CRD and controller version before creating CRs; the API server does not understand `kind: Keycloak` just from YAML.
 
-Tài liệu cài đặt hiện hành có các phạm vi single-namespace và cluster-wide tùy phiên bản. Chọn phạm vi watch và RBAC cần thiết, pin release của tài nguyên cài đặt và kiểm tra quyền trước khi triển khai. [Keycloak Operator — Installation](https://www.keycloak.org/operator/installation).
+Current installation docs cover single-namespace and cluster-wide scopes depending on release. Choose the needed watch scope and RBAC, pin the installation resource release, and review permissions prior to deployment. [Keycloak Operator — Installation](https://www.keycloak.org/operator/installation).
 
-Một luồng cài đặt nên có:
+An installation flow should look like:
 
 ```text
-Chọn release tương thích
-    → kiểm tra CRD/RBAC và namespace watch
-    → cài Operator theo hướng dẫn release đó
-    → chờ controller sẵn sàng
-    → chuẩn bị Secret/database/TLS
-    → tạo Keycloak CR
-    → theo dõi status và tài nguyên sinh ra
+Select compatible release
+    → verify CRD/RBAC and watch namespace
+    → install Operator per release instructions
+    → wait for controller readiness
+    → prepare Secrets/database/TLS
+    → create Keycloak CR
+    → monitor status and generated resources
 ```
 
-Không tải manifest nhánh phát triển không cố định vào production chỉ vì nó là ví dụ mới. CRD và Operator phải phù hợp với nhau và với các CR đã lưu.
+Do not pull unpinned development-branch manifests into production just because they are newer examples. CRDs and the Operator must match each other and stored CRs.
 
-### Mẫu Keycloak CR
+### Sample Keycloak CR
 
-Mẫu dùng cùng loại phụ thuộc như phương án A, tắt ingress tự sinh để đội triển khai quản lý đường vào riêng. Nó giả định custom image tối ưu hóa tương thích với Operator đã chọn.
+This sample uses the same dependencies as Option A, disabling auto-generated ingress so the deployment team manages entry points separately. It assumes an optimized custom image compatible with the selected Operator.
 
 ```yaml
 apiVersion: k8s.keycloak.org/v2beta1
@@ -298,79 +298,79 @@ spec:
       memory: "2Gi"
 ```
 
-`v2beta1` và các field cần được xác nhận với CRD đang cài. Mẫu không dùng cơ chế tự sinh ingress nên chưa công khai endpoint cho người dùng ngoài cluster. Service và workload do Operator sinh phải được tra cứu theo tên/status của phiên bản đang dùng, thay vì suy đoán mọi label hoặc cấu trúc là cố định.
+`v2beta1` and the fields must be verified against the installed CRDs. Because this sample disables ingress auto-generation, it does not expose an endpoint to users outside the cluster yet. Services and workloads generated by the Operator must be looked up from names/status of the active release rather than assuming every label or structure is fixed.
 
-## 8. Reconcile và ranh giới quyền của Operator
+## 8. Reconciliation and Operator Permission Boundaries
 
-Khi có CR, Operator đọc desired state rồi tạo/cập nhật các tài nguyên cần thiết. Nếu sửa trực tiếp workload con, reconcile có thể đưa nó trở lại theo CR.
+Once a CR exists, the Operator reads desired state and creates/updates required resources. Modifying child workloads directly may cause reconciliation to revert them back to the CR specification.
 
 ```text
-Nguồn cấu hình được duyệt
+Approved config source
     → Keycloak CR
         → Operator reconcile
-            → workload / Service / cấu hình liên quan
+            → workload / Service / related config
 ```
 
-Vì vậy, với phương án Operator, chỉnh CR hoặc cấu hình đầu vào được hỗ trợ. Không để GitOps đồng thời quản lý toàn bộ StatefulSet do Operator sở hữu bằng một bản khác.
+Therefore, with the Operator approach, edit the CR or supported input configurations. Do not have GitOps simultaneously manage the entire Operator-owned StatefulSet with a separate definition.
 
-Các field chính thức và `additionalOptions` là đường cấu hình được thiết kế. `spec.env` hoặc `unsupported.podTemplate` không tương đương một API ổn định cho mọi thay đổi; logic của Operator có thể không nhìn thấy hoặc không hỗ trợ đầy đủ chúng. [Keycloak Operator — Advanced configuration](https://www.keycloak.org/operator/advanced-configuration).
+Official CR fields and `additionalOptions` are the designed configuration paths. `spec.env` or `unsupported.podTemplate` are not equivalent to a stable API for every change; Operator logic may not observe or fully support them. [Keycloak Operator — Advanced configuration](https://www.keycloak.org/operator/advanced-configuration).
 
-### Ai được sửa CR cần được xem là có quyền cao
+### Anyone Allowed to Edit CRs Must Be Treated as High-Privilege
 
-Người sửa image, Pod template hoặc Secret reference có thể khiến workload đọc credential hoặc chạy mã khác. Quyền tạo/sửa CR không chỉ là quyền thay một dòng cấu hình vô hại.
+Someone who can change the image, Pod template, or Secret references can cause the workload to read different credentials or run different code. Permission to create/modify CRs is not merely changing a harmless configuration line.
 
-Giới hạn người sửa CR, người đọc Secret và danh tính controller. Khi dùng cluster-wide Operator, đánh giá phạm vi RBAC rộng hơn và sự cách ly giữa các namespace/tenant.
+Restrict who can edit CRs, read Secrets, and control controller identities. When using a cluster-wide Operator, assess broader RBAC scope and isolation across namespaces/tenants.
 
-Không xóa CRD như một thao tác “gỡ rồi cài lại Operator” thông thường. Xóa CRD có thể xóa các custom resource thuộc loại đó và gây hệ quả vòng đời tài nguyên; quản lý nâng cấp/gỡ cài đặt theo runbook của release.
+Do not delete CRDs as a routine "uninstall and reinstall Operator" step. Deleting a CRD can delete all custom resources of that kind and trigger resource lifecycle consequences; manage upgrades/uninstalls per the release runbook.
 
-## 9. Public hostname, Ingress và TLS mode
+## 9. Public Hostname, Ingress, and TLS Mode
 
-Cả hai phương án đều cần một đường public phù hợp nếu người dùng ở ngoài cluster. Không có một Ingress YAML dùng đúng cho mọi controller và TLS mode.
+Both options require an appropriate public path if users are outside the cluster. No single Ingress YAML works identically across all controllers and TLS modes.
 
-| TLS mode | Điều cần cấu hình |
+| TLS Mode | Configuration Considerations |
 |---|---|
-| Passthrough | TLS kết thúc ở Keycloak; proxy TCP không chèn HTTP header bên trong |
-| Re-encrypt | Ingress kết thúc TLS rồi tạo HTTPS đến Keycloak, xác minh backend phù hợp |
-| Edge termination | Ingress dùng HTTP đến backend; Keycloak bật HTTP và đoạn mạng được bảo vệ có chủ đích |
+| Passthrough | TLS terminates at Keycloak; TCP proxy does not inject inner HTTP headers |
+| Re-encrypt | Ingress terminates TLS and opens HTTPS to Keycloak, verifying backend identity properly |
+| Edge termination | Ingress speaks HTTP to backend; Keycloak enables HTTP and the network segment is intentionally protected |
 
-Với proxy HTTP kết thúc TLS, cấu hình `Forwarded` hoặc `X-Forwarded-*` đúng họ header, proxy ghi đè giá trị client gửi và giới hạn nguồn proxy được tin cậy. Không bật đọc proxy headers cho TLS passthrough chỉ để lấy IP client.
+With an HTTP proxy terminating TLS, configure `Forwarded` or `X-Forwarded-*` with the exact header family, have the proxy overwrite client-supplied values, and restrict trusted proxy sources. Do not enable proxy header parsing for TLS passthrough just to obtain client IPs.
 
-Trong Operator, field proxy và ingress cần phù hợp CRD, controller và topology. Operator không thay thế việc kiểm tra ingress có thực sự thực hiện rewrite, TLS hoặc giới hạn đường admin theo thiết kế. [Keycloak — Reverse proxy](https://www.keycloak.org/server/reverseproxy).
+In the Operator, proxy and ingress fields must align with the CRD, controller, and topology. The Operator does not replace checking whether ingress actually performs rewrites, TLS, or admin path restrictions as designed. [Keycloak — Reverse proxy](https://www.keycloak.org/server/reverseproxy).
 
-Hostname public phải khớp certificate và các URL Keycloak tạo ra. Khi thay hostname/prefix, kiểm tra discovery, issuer, callback và tài nguyên tĩnh; không chỉ thử trang chủ.
+The public hostname must match certificates and URLs generated by Keycloak. When changing hostname/prefix, verify discovery, issuer, callbacks, and static assets—not just the landing page.
 
-### Management không phải đường public
+### Management Is Not a Public Path
 
-Giữ health/metrics trong mạng được bảo vệ. Không thêm cổng `9000` vào Ingress public hoặc Service kiểu LoadBalancer chỉ để dễ kiểm tra. Probe và collector cần đường riêng có quyền phù hợp. [Keycloak — Management Interface](https://www.keycloak.org/server/management-interface).
+Keep health/metrics within protected networks. Do not add port `9000` to a public Ingress or LoadBalancer Service simply for convenience. Probes and collectors require dedicated authorized paths. [Keycloak — Management Interface](https://www.keycloak.org/server/management-interface).
 
-## 10. HA cần thêm cluster và hạ tầng đúng
+## 10. High Availability Also Requires Proper Clustering and Infrastructure
 
-Hai replica giúp giảm phụ thuộc một tiến trình nhưng chưa đủ để kết luận HA. Cần xác nhận:
+Two replicas reduce single-process dependency, but are not enough to declare HA. Verify:
 
-- Các node cùng deployment phát hiện và kết nối cluster đúng theo mode đã chọn.
-- Dữ liệu bền vững nằm trên database có kiến trúc HA/backup phù hợp.
-- Pod được phân bố theo failure domain; không cùng mất chỉ vì một node vật lý dừng.
-- Còn đủ CPU/RAM và ngân sách database connection khi mất node hoặc rollout.
-- Load balancer tuân theo readiness và có fallback đúng.
-- Cache/session mode có hành vi phục hồi đã được kiểm thử.
+- Nodes in the same deployment discover and form a cluster properly under the chosen mode.
+- Durable data resides on a database with proper HA and backup architecture.
+- Pods are distributed across failure domains; not lost together when one physical node stops.
+- Sufficient CPU/RAM and database connection budget remain during node loss or rollout.
+- Load balancers respect readiness and have proper fallback behavior.
+- Cache/session modes have tested recovery behavior.
 
-Trong mô hình embedded hiện hành, discovery có thể dùng database theo stack được hỗ trợ. Nó vẫn cần transport giữa các node; chỉ mở đường database chưa chứng minh cluster giao tiếp được. Đối chiếu cổng, bind/advertise address, TLS và policy mạng theo tài liệu cache của phiên bản. [Keycloak — Distributed caches](https://www.keycloak.org/server/caching).
+In the current embedded model, discovery can use the database per supported stacks. Inter-node transport is still required; opening only database access does not prove cluster nodes can communicate. Verify ports, bind/advertise addresses, TLS, and network policies against your version's caching docs. [Keycloak — Distributed caches](https://www.keycloak.org/server/caching).
 
-Không suy ra Deployment hoặc StatefulSet tự quyết định trạng thái session. Loại workload cung cấp những đặc tính Kubernetes khác nhau; persistence và tính nhất quán còn thuộc Keycloak/database/cache.
+Do not assume Deployment or StatefulSet alone determines session state guarantees. Workload kinds offer different Kubernetes properties; persistence and consistency still depend on Keycloak, database, and cache configuration.
 
-## 11. Realm import và quản lý cấu hình sau bootstrap
+## 11. Realm Import and Post-Bootstrap Configuration Management
 
-Triển khai máy chủ xong chưa có nghĩa đã cấu hình client, role, group hoặc authentication flow cho ứng dụng. Cần một đường quản trị realm riêng có nguồn có thẩm quyền.
+Deploying the server does not configure clients, roles, groups, or authentication flows for applications. A separate realm administration pipeline with an authoritative source is needed.
 
-Với startup import, realm đã tồn tại thường được bỏ qua. Với `KeycloakRealmImport`, tài liệu Operator nêu đây là cơ chế tạo realm mới, không cập nhật/xóa realm hiện có và không đồng bộ ngược những thay đổi trực tiếp trên Keycloak về CR. [Keycloak Operator — Realm import](https://www.keycloak.org/operator/realm-import).
+With startup import, existing realms are typically skipped. For `KeycloakRealmImport`, Operator documentation notes it is a mechanism to create new realms—it does not update/delete existing realms and does not sync direct changes made in Keycloak back to the CR. [Keycloak Operator — Realm import](https://www.keycloak.org/operator/realm-import).
 
-Vì vậy không thay file import rồi restart với kỳ vọng mọi client đang chạy được reconcile. Chọn Admin API, công cụ cấu hình hoặc các loại CR được phiên bản thực sự hỗ trợ cho nhu cầu cập nhật tương ứng.
+Do not modify an import file and restart expecting every running client to be reconciled. Choose Admin API, configuration-as-code tools, or CR kinds actually supported by your version for ongoing updates.
 
-Không đưa realm export thô có credential hoặc dữ liệu cá nhân vào repository. Khi dùng placeholder/Secret cho import, quản trị quyền tạo/sửa job/CR và nơi giá trị được phân giải; artifact không có secret ban đầu vẫn có thể sinh ra plaintext ở bước sau.
+Do not commit raw realm exports containing credentials or personal data into repositories. When using placeholders/Secrets for imports, govern permissions to create/edit jobs/CRs and where values resolve; an artifact without initial secrets may still produce plaintext later.
 
-## 12. Áp dụng và kiểm tra theo từng lớp
+## 12. Applying and Verifying Layer by Layer
 
-Trước khi áp dụng trong môi trường đã chọn, kiểm tra context, namespace và prerequisite. Có thể dùng server-side dry run và diff với manifest/CR không chứa giá trị nhạy cảm:
+Before applying in the chosen environment, verify context, namespace, and prerequisites. Server-side dry run and diff can be run on manifests/CRs containing no sensitive values:
 
 ```bash
 kubectl config current-context
@@ -379,74 +379,74 @@ kubectl apply --server-side --dry-run=server -f keycloak.yaml
 kubectl diff -f keycloak.yaml
 ```
 
-Các lệnh minh họa giả định file đã được chuẩn bị. Với CR, CRD và controller phù hợp phải có trước. Dry run kiểm tra API/schema và một số admission rule; nó không chứng minh database, TLS, probe hoặc luồng đăng nhập hoạt động.
+These illustrative commands assume the file is prepared. For CRs, compatible CRDs and controller must exist first. Dry run validates API/schema and certain admission rules; it does not prove database, TLS, probes, or login flows work.
 
-Sau khi áp dụng phương án đã chọn, kiểm tra bằng lệnh phù hợp:
+After applying the chosen option, inspect with the appropriate commands:
 
 ```bash
-# Phương án manifest trực tiếp
+# Direct manifest approach
 kubectl rollout status deployment/keycloak -n identity
 kubectl get pods -n identity -l app=keycloak
 kubectl get service keycloak -n identity
 
-# Phương án Operator
+# Operator approach
 kubectl get keycloak keycloak -n identity
 kubectl describe keycloak keycloak -n identity
 ```
 
-Không chạy cả hai nhóm như thể luôn tồn tại cùng các tài nguyên. Với Operator, dùng conditions/status/events để biết controller đang chờ gì, rồi mới xem workload con thực tế.
+Do not run both command sets as if the same resources always exist. With the Operator, check conditions/status/events to see what the controller is waiting on, then inspect actual child workloads.
 
-### Kiểm tra chức năng sau readiness
+### Functional Checks After Readiness
 
-1. Discovery trả issuer, authorization/token endpoint và JWKS URL public đúng.
-2. TLS được trình duyệt/ứng dụng xác minh đúng, không cần bỏ verify.
-3. Đăng nhập, đổi code, refresh và logout hoạt động theo client thử.
-4. MFA/broker/SAML/LDAP cần dùng được kiểm tra theo cấu hình thực tế.
-5. Token chứa claim/quyền mong đợi và API đích chấp nhận đúng audience.
-6. Health/metrics chỉ đến được từ nguồn được phép.
-7. Rút một Pod trong môi trường thử, quan sát routing và session/failover.
+1. Discovery returns the correct public issuer, authorization/token endpoints, and JWKS URL.
+2. TLS is validated properly by browsers/apps without skipping verification.
+3. Login, code exchange, refresh, and logout work on a test client.
+4. Required MFA/broker/SAML/LDAP integrations are tested against actual configuration.
+5. Tokens contain expected claims/permissions and target APIs accept the expected audience.
+6. Health/metrics are reachable only from authorized sources.
+7. Remove one Pod in a test environment and observe routing and session/failover behavior.
 
-Pod `Running` chỉ nói container đang chạy; Pod `Ready` cũng chưa thay toàn bộ các kiểm tra end-to-end này.
+A `Running` Pod only indicates the container is running; a `Ready` Pod also does not replace these end-to-end checks.
 
-## 13. Cập nhật và phục hồi phải được thiết kế từ đầu
+## 13. Updates and Recovery Must Be Designed from the Start
 
-Manifest trực tiếp cho đội triển khai toàn quyền chọn update strategy, nhưng cũng giao trách nhiệm xác định tương thích phiên bản và database migration. RollingUpdate của Kubernetes không tự chứng minh hai phiên bản Keycloak được phép dùng chung dữ liệu trong giai đoạn chuyển tiếp.
+Direct manifests give the deployment team full control over update strategy, but also assign responsibility for assessing version compatibility and database migrations. Kubernetes `RollingUpdate` does not guarantee two Keycloak versions may share the same data during transition.
 
-Operator có chiến lược như `Auto` trong các phiên bản hỗ trợ để đánh giá rolling/recreate. Cần hiểu điều kiện, trạng thái controller, graceful shutdown và readiness thay vì ép rolling cho mọi thay đổi. [Keycloak Operator — Rolling updates](https://www.keycloak.org/operator/rolling-updates).
+The Operator provides strategies such as `Auto` in supported versions to evaluate rolling vs. recreate updates. Understand conditions, controller status, graceful shutdown, and readiness rather than forcing rolling updates for every change. [Keycloak Operator — Rolling updates](https://www.keycloak.org/operator/rolling-updates).
 
-Trước thay đổi có thể ảnh hưởng schema, có database backup, artifact/config cũ và kế hoạch phục hồi đã thử. Đổi image về bản cũ không tự đảo ngược schema đã migrate.
+Before changes that may affect schema, have a database backup, prior artifacts/configs, and a tested recovery plan. Reverting the image to an older tag does not automatically roll back migrated schemas.
 
-Theo dõi cả Secret/certificate update: env của tiến trình không tự đổi chỉ vì nguồn Secret được sửa, còn file mount và cơ chế đọc lại có quy tắc riêng. Operator có thể thực hiện rollout theo những tham chiếu mà nó quản lý; kiểm tra đúng phiên bản và không suy ra mọi nguồn tùy chỉnh đều được theo dõi.
+Also track Secret/certificate updates: process environment variables do not change automatically when a Secret is updated, while mounted files and reload mechanisms follow their own rules. The Operator may trigger rollouts for references it manages; verify against your exact version and do not assume every custom source is watched.
 
-## 14. Chẩn đoán nhanh
+## 14. Quick Troubleshooting
 
-| Triệu chứng | Điều cần kiểm tra |
+| Symptom | What to Check |
 |---|---|
-| `ImagePullBackOff` | Image/digest, registry DNS, quyền và image pull credential |
-| `CreateContainerConfigError` | Secret/ConfigMap/key có tồn tại trong đúng namespace không |
-| Crash lúc `--optimized` | Artifact build options, provider và runtime config có khớp không |
-| Database không kết nối | DNS, route, TLS, credential, engine và pool budget |
-| Probe `404` hoặc sai scheme | Health đã build chưa, management port/path/TLS có đúng không |
-| Probe tốt nhưng trình duyệt lỗi TLS | Native HTTPS probe không xác minh certificate như trình duyệt |
-| Trang login có nhưng redirect/issuer sai | Hostname, TLS mode, prefix và forwarded headers |
-| Hai Pod nhưng không cùng cluster | Discovery, transport, bind address, certificate và network policy |
-| Sửa workload rồi bị đổi lại | Có Operator/GitOps đang sở hữu tài nguyên đó |
-| CR không được xử lý | CRD, Operator health, watch namespace, RBAC và conditions |
-| Đã sửa realm import nhưng realm không đổi | Nhầm bootstrap/import với reconcile cập nhật |
+| `ImagePullBackOff` | Image/digest, registry DNS, permissions, and image pull credentials |
+| `CreateContainerConfigError` | Whether Secret/ConfigMap/key exists in the correct namespace |
+| Crash with `--optimized` | Whether artifact build options, providers, and runtime config align |
+| Database connection failure | DNS, routing, TLS, credentials, engine, and pool budget |
+| Probe `404` or wrong scheme | Whether health was built in, and management port/path/TLS settings |
+| Probe passes but browser fails TLS | Native HTTPS probes do not verify certificates like browsers |
+| Login page loads but redirect/issuer wrong | Hostname, TLS mode, prefix, and forwarded headers |
+| Two Pods not forming a cluster | Discovery, transport, bind address, certificates, and network policy |
+| Manual workload edits keep reverting | Operator or GitOps owns that resource |
+| CR not processed | CRD, Operator health, watch namespace, RBAC, and conditions |
+| Edited realm import but realm unchanged | Confusing bootstrap/import with ongoing reconciliation |
 
-Log cần phục vụ chẩn đoán nhưng không chứa token, cookie, password hoặc toàn Secret. Ưu tiên mã lỗi, tên tài nguyên, condition và kết nối cần thiết theo mức dữ liệu được phép.
+Logs must aid diagnosis without containing tokens, cookies, passwords, or full Secrets. Prefer error codes, resource names, conditions, and necessary connection details within approved data classification.
 
-## 15. Tiêu chí chọn và hoàn tất triển khai
+## 15. Selection and Deployment Completion Criteria
 
-Trước khi coi deployment đã sẵn sàng vận hành, đội cần biết:
+Before considering a deployment operationally ready, the team must know:
 
-- Manifest hay Operator là nguồn điều khiển chính, ai có quyền thay đổi.
-- Phiên bản/digest của image, CRD và Operator nếu có.
-- Database, Secret, TLS, DNS và network dependency đã được kiểm chứng.
-- Probe, resource và cluster phù hợp workload cùng mục tiêu chịu lỗi.
-- Endpoint public/admin/management được mở đúng phạm vi.
-- Quy trình bootstrap và quản trị realm không làm lộ credential.
-- Cách cập nhật, backup và phục hồi có bằng chứng thử nghiệm.
-- Kết quả đăng nhập/token/phân quyền đã được kiểm tra qua đường ứng dụng thực tế.
+- Whether manifests or Operator is the primary control source, and who has change permissions.
+- Versions/digests of the image, CRDs, and Operator if applicable.
+- Verified database, Secrets, TLS, DNS, and network dependencies.
+- Probes, resources, and clustering suited to the workload and fault-tolerance goals.
+- Public/admin/management endpoints exposed within their proper scopes.
+- Bootstrap and realm administration workflows that do not leak credentials.
+- Tested procedures for updates, backups, and recovery.
+- Login/token/authorization outcomes verified via real application paths.
 
-Manifest trực tiếp đem lại quyền kiểm soát chi tiết; Operator cung cấp API và vòng reconcile chuyên biệt. Cả hai đều cần cùng một thiết kế dữ liệu, mạng và bảo mật đúng. Lựa chọn phù hợp là cách đội có thể duy trì nhất quán, kiểm chứng khi thay đổi và phục hồi khi có sự cố.
+Direct manifests provide granular control; the Operator provides a specialized API and reconciliation loop. Both require the same sound data, network, and security design. The right choice is the one the team can maintain consistently, validate upon change, and recover during incidents.

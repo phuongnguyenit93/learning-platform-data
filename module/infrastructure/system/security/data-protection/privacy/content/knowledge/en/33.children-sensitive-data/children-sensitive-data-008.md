@@ -1,230 +1,230 @@
-# Giảm thu thập dữ liệu nhạy cảm
+# Minimizing Collection of Sensitive Data
 
-Ứng dụng học tập, chăm sóc sức khỏe, giải trí và dịch vụ dành cho gia đình có thể xử lý dữ liệu của trẻ em: tên, độ tuổi, kết quả học tập, vị trí, hình ảnh, giọng nói, thông tin sức khỏe hoặc hành vi sử dụng. Một khi dữ liệu đã được thu thập, nó có thể được sao chép sang hệ thống phân tích, thiết bị của nhân viên, bản sao lưu hoặc đối tác công nghệ. Bảo vệ dữ liệu khi đó trở nên khó khăn và tốn kém hơn nhiều so với việc **không thu thập dữ liệu không cần thiết ngay từ đầu**.
+Learning apps, healthcare tools, entertainment platforms, and family services may process children's data: names, ages, academic performance, location, photos, voice, health info, or usage behavior. Once collected, data can be copied into analytics platforms, staff devices, backups, or technology partners. Protecting data afterwards becomes far harder and costlier than **not collecting unnecessary data in the first place**.
 
-Bài học này thuộc chương **Trẻ em và dữ liệu nhạy cảm** trong module **SECURITY_DATA_PROTECTION_PRIVACY**. Nội dung vận dụng **Privacy by Design** trên toàn bộ vòng đời dữ liệu cá nhân: xác định mục đích, giảm thu thập, thông báo minh bạch, thiết kế quyền của chủ thể dữ liệu, kiểm soát chia sẻ, lưu giữ và xóa dữ liệu, đồng thời đánh giá tác động quyền riêng tư khi hoạt động xử lý có rủi ro cao.
+This lesson belongs to the **Children and Sensitive Data** chapter of the **SECURITY_DATA_PROTECTION_PRIVACY** module. Its content applies **Privacy by Design** across the personal data lifecycle: purpose specification, collection minimization, transparent notice, designing data subject rights, sharing controls, retention and deletion, and privacy impact assessments when processing carries high risk.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Giải thích vì sao dữ liệu trẻ em cần được xem xét thận trọng hơn khi xác định nhu cầu thu thập.
-- Phân biệt **không thu thập**, **thu thập với độ chi tiết thấp hơn**, **thu thập có điều kiện** và **thu thập thực sự cần thiết**.
-- Áp dụng nguyên tắc tối thiểu hóa cho biểu mẫu, camera, vị trí, SDK, log, analytics, mô hình AI và dữ liệu suy luận.
-- Thiết kế một quy trình chứng minh sự cần thiết của từng trường dữ liệu, đánh giá lựa chọn ít xâm phạm và giới hạn vòng đời của thông tin.
-- Kiểm thử luồng thu thập, lưu giữ, chia sẻ và xóa, kể cả những đường dữ liệu không xuất hiện trên giao diện người dùng.
+- Explain why children's data requires heightened caution when assessing collection necessity.
+- Distinguish **do not collect**, **collect at lower granularity**, **collect conditionally**, and **collect when genuinely necessary**.
+- Apply minimization principles across forms, cameras, location, SDKs, logs, analytics, AI models, and inferred data.
+- Design a workflow justifying necessity for every field, evaluating less intrusive alternatives, and bounding information lifecycles.
+- Test collection, retention, sharing, and deletion flows, including data paths invisible in the user interface.
 
-## 1. Vì sao “thu thập ít hơn” đặc biệt quan trọng với trẻ em?
+## 1. Why Does "Collecting Less" Matter Especially for Children?
 
-Trẻ em có thể chưa hiểu hết hậu quả lâu dài của việc chia sẻ thông tin, dễ chịu ảnh hưởng của thiết kế giao diện và có ít khả năng tự kiểm soát dữ liệu ở một số giai đoạn phát triển. Thông tin được thu thập khi còn nhỏ cũng có thể tồn tại hoặc được suy luận về một người nhiều năm sau đó.
+Children may not grasp the long-term consequences of sharing information, are more susceptible to interface nudges, and have less capacity to control data during certain developmental stages. Data collected in childhood can also persist or generate inferences about a person many years later.
 
-Rủi ro không chỉ đến từ việc một hồ sơ có đầy đủ họ tên. Ví dụ:
+Risks do not stem solely from profiles containing full names. For instance:
 
-- Vị trí chính xác và thời gian đi học có thể tiết lộ đường di chuyển hoặc địa điểm thường xuyên xuất hiện.
-- Hồ sơ hỗ trợ học tập hoặc chăm sóc sức khỏe có thể tiết lộ tình trạng sức khỏe, khuyết tật hoặc hoàn cảnh gia đình.
-- Bản ghi âm giọng nói, ảnh khuôn mặt và đặc điểm thiết bị có thể tạo cơ hội nhận dạng hoặc theo dõi.
-- Lịch sử tương tác với một ứng dụng có thể được dùng để suy ra sự quan tâm, cảm xúc hoặc đặc điểm dễ bị tổn thương.
-- Mã định danh ổn định dù không chứa tên vẫn có thể liên kết các hoạt động trong thời gian dài.
+- Precise location and school commute times can expose travel routes or frequently visited places.
+- Learning-support or healthcare records can reveal medical conditions, disabilities, or family situations.
+- Voice recordings, face photos, and device fingerprints can create opportunities for identification or tracking.
+- Interaction histories in an app can be used to infer interests, emotions, or vulnerabilities.
+- Stable identifiers without names can still link activities over long periods.
 
-**Tối thiểu hóa dữ liệu (data minimization)** nghĩa là chỉ xử lý dữ liệu **phù hợp, liên quan và giới hạn ở mức cần thiết** cho một mục đích cụ thể, có thể giải thích và được phép thực hiện. Không nên chọn mức thu thập theo khả năng kỹ thuật tối đa, mong muốn “để dành cho tương lai” hoặc sự tiện lợi của nhà phân tích.
+**Data minimization** means processing only data that is **adequate, relevant, and limited to what is necessary** for a specific, explainable, and authorized purpose. Never base collection on maximum technical capability, wanting to "save it for later," or analyst convenience.
 
-Lưu ý: thuật ngữ **“trẻ em”**, danh mục dữ liệu được xem là **nhạy cảm**, điều kiện xử lý và cơ chế đại diện/đồng ý của cha mẹ hoặc người giám hộ có thể khác nhau giữa các quốc gia, loại dịch vụ và độ tuổi. Khi triển khai thực tế, cần xác định đúng phạm vi quy định áp dụng; các ví dụ trong bài là hướng dẫn thiết kế, không phải kết luận pháp lý cho mọi nơi.
+Note: the term **"child,"** categories considered **sensitive**, processing conditions, and parental/guardian representation or consent mechanisms vary across countries, service types, and age groups. In real deployments, verify exact applicable regulations; examples here serve as design guidance, not universal legal conclusions.
 
-## 2. Dữ liệu nhạy cảm có thể là dữ liệu trực tiếp, gián tiếp hoặc suy ra
+## 2. Sensitive Data Can Be Direct, Indirect, or Inferred
 
-Một đội sản phẩm thường chỉ đánh dấu một số trường như số giấy tờ hoặc chẩn đoán y tế là nhạy cảm. Với trẻ em, cách nhìn đó chưa đủ: thông tin không trực tiếp định danh cũng có thể gây ảnh hưởng lớn khi kết hợp hoặc sử dụng ngoài mục đích.
+Product teams often flag only fields like ID numbers or medical diagnoses as sensitive. For children, that view is too narrow: non-directly-identifying info can still cause major impact when combined or used off-purpose.
 
-| Nhóm dữ liệu | Ví dụ | Vì sao phải xem xét kỹ? |
+| Data Category | Examples | Why Careful Review Is Needed |
 | --- | --- | --- |
-| Định danh trực tiếp | Họ tên đầy đủ, địa chỉ nhà, số liên hệ, giấy tờ định danh, ảnh có thể nhận diện | Có thể xác định, liên hệ hoặc tìm vị trí của trẻ |
-| Độ tuổi, ngày sinh | Ngày/tháng/năm sinh, tuổi chính xác, lớp học | Có thể hỗ trợ nhận dạng khi kết hợp với trường, khu vực hoặc dữ liệu khác |
-| Vị trí và lịch trình | GPS liên tục, vị trí nhà/trường, lịch đưa đón | Tiết lộ di chuyển, thói quen và nơi trẻ có mặt |
-| Sức khỏe và nhu cầu hỗ trợ | Chẩn đoán, thuốc, tình trạng khuyết tật, kế hoạch hỗ trợ cá nhân | Có thể dẫn đến kỳ thị, phân biệt đối xử hoặc ảnh hưởng sự an toàn |
-| Sinh trắc học và dữ liệu đa phương tiện | Khuôn mặt, giọng nói, ảnh, video, dữ liệu dùng nhận dạng sinh trắc | Có thể chứa thông tin nhận dạng khó thay đổi; bản ghi có thể tiết lộ người xung quanh |
-| Hoàn cảnh gia đình và xã hội | Danh sách người giám hộ, thu nhập, vấn đề gia đình, phản ánh về bạo lực | Có thể ảnh hưởng sự an toàn, nhân phẩm và quan hệ gia đình |
-| Hành vi, tương tác và suy luận | Lịch sử xem, tìm kiếm, phản ứng, đánh giá cảm xúc, điểm “nguy cơ” | Tạo hồ sơ lâu dài hoặc đưa ra kết luận sai về trẻ |
-| Dữ liệu kỹ thuật có thể liên kết | IP, device ID, ad ID, cookie, token ổn định, log hành vi | Hỗ trợ theo dõi và nối dữ liệu giữa nhiều nguồn |
+| Direct identifiers | Full name, home address, contact number, ID documents, identifiable photos | Can identify, contact, or physically locate the child |
+| Age, date of birth | Day/month/year of birth, exact age, grade | Aids identification when combined with school, area, or other data |
+| Location and schedules | Continuous GPS, home/school coordinates, shuttle schedule | Reveals movements, habits, and where the child is present |
+| Health and support needs | Diagnoses, medications, disability status, individual support plans | Can lead to stigma, discrimination, or safety risks |
+| Biometrics and multimedia | Face, voice, photos, videos, biometric recognition data | Contains hard-to-change identifiers; recordings may capture bystanders |
+| Family and social circumstances | Guardian lists, income, family issues, reports of abuse | Can affect safety, dignity, and family relationships |
+| Behavior, interactions, and inference | View history, searches, reactions, mood ratings, "risk" scores | Builds long-term profiles or draws flawed conclusions about the child |
+| Linkable technical data | IP, device ID, ad ID, cookies, stable tokens, behavioral logs | Enables tracking and joining records across multiple sources |
 
-Phân loại phải dựa trên **ngữ cảnh và hậu quả của việc lộ/sử dụng sai**, không chỉ dựa vào tên trường trong cơ sở dữ liệu. Một tệp ghi âm để luyện phát âm vẫn chứa giọng nói của trẻ, dù chưa dùng để nhận dạng sinh trắc; mức độ bảo vệ phải xét mục đích, bên nhận, khả năng lưu và tái sử dụng.
+Classification must evaluate **context and consequences of exposure/misuse**, not just database column names. A voice clip recorded for pronunciation practice still captures a child's voice even before any biometric recognition is applied; protection must weigh purpose, recipients, storage, and reuse potential.
 
-### Một thông tin nhỏ có thể trở nên nhạy cảm khi ghép nối
+### Small Details Can Become Sensitive When Joined
 
-Ví dụ một báo cáo có “học sinh lớp 6, trường X, khu vực Y, tham gia chương trình hỗ trợ sức khỏe Z”. Nếu nhóm này chỉ có một học sinh, người có kiến thức bên ngoài có thể nhận ra trẻ dù bảng không chứa tên. Vì vậy, **xóa tên không đồng nghĩa dữ liệu đã được ẩn danh**. Việc dùng mã giả danh, mã băm hoặc một ID ngẫu nhiên ổn định cũng không tự loại bỏ khả năng liên kết.
+Consider a report listing "6th grader, School X, District Y, enrolled in Health Support Program Z." If that cohort has only one student, someone with outside knowledge can identify the child even without names in the table. Therefore, **removing names does not equal anonymizing data**. Using pseudonymous IDs, hashes, or stable random IDs does not eliminate linkability either.
 
-## 3. Bốn cấp quyết định trước mỗi trường dữ liệu
+## 3. Four Decision Tiers Before Every Data Field
 
-Thay vì hỏi “dữ liệu này có thu thập được không?”, hãy phân tích theo thứ tự ưu tiên:
+Instead of asking "can we collect this data?", analyze in priority order:
 
-| Quyết định | Khi nào áp dụng | Ví dụ |
+| Decision | When to Apply | Example |
 | --- | --- | --- |
-| **Không thu thập** | Không có mục đích rõ ràng hoặc chức năng hoạt động tốt khi không có trường đó | Không hỏi thu nhập gia đình để tạo tài khoản học toán cơ bản |
-| **Thu thập ít chi tiết hơn** | Chỉ cần một đặc điểm tổng quát, không cần giá trị chính xác | Nhóm tuổi phù hợp thay vì ngày sinh đầy đủ, khi đủ để đáp ứng yêu cầu |
-| **Chỉ thu thập khi cần** | Trường chỉ phục vụ một thao tác do người dùng yêu cầu | Chỉ yêu cầu camera khi trẻ chọn bài học chụp ảnh, thay vì mở quyền khi cài ứng dụng |
-| **Thu thập tối thiểu nhưng có bảo vệ mạnh** | Trường thực sự cần cho nghĩa vụ hoặc chức năng hợp lệ | Thông tin liên hệ của người giám hộ phục vụ một quy trình an toàn đã được xác định |
+| **Do not collect** | No clear purpose, or feature works fine without the field | Do not ask family income to create a basic math-learning account |
+| **Collect less detail** | Only a general trait is needed, not an exact value | Appropriate age bracket instead of full DOB when sufficient for requirements |
+| **Collect only when needed** | Field serves only an action explicitly requested by user | Request camera only when the child picks a photo assignment, not upon app install |
+| **Collect minimally with strong safeguards** | Field is genuinely necessary for a valid obligation or feature | Guardian contact details serving a defined safety workflow |
 
-**Không thu thập** là biện pháp mạnh nhất vì dữ liệu chưa tồn tại trong hệ thống để bị rò rỉ, chia sẻ ngoài ý muốn hoặc phải xóa ở nhiều bản sao. Các cấp còn lại cần kèm giới hạn về truy cập, thời gian lưu, bên nhận và mục đích sử dụng.
+**Not collecting** is the strongest control because non-existent data cannot leak, be inadvertently shared, or require purging across replicas. The remaining tiers require strict bounds on access, retention, recipients, and usage purpose.
 
-Không nên vì khẩu hiệu “càng ít càng tốt” mà bỏ dữ liệu **thực sự cần thiết để bảo vệ sự an toàn hoặc thực hiện nghĩa vụ hợp pháp**. Ví dụ, dịch vụ có trách nhiệm hỗ trợ trẻ có nhu cầu đặc biệt có thể cần một số thông tin được cung cấp theo quy trình riêng. Khi đó, hãy thu thập **đúng phần cần thiết**, tách quyền truy cập và đặt thời hạn thích hợp thay vì yêu cầu hồ sơ y tế toàn diện cho mọi người.
+Do not let the slogan "less is always better" strip data **genuinely needed to protect safety or fulfill lawful duties**. For example, a service assisting special-needs children may require certain details via a dedicated workflow. Collect **strictly the necessary subset**, isolate access rights, and set proper retention rather than demanding comprehensive medical records from everyone.
 
-## 4. Bắt đầu từ mục đích và chứng minh sự cần thiết
+## 4. Start from Purpose and Prove Necessity
 
-Trước khi thêm một trường vào biểu mẫu hoặc một sự kiện analytics, chủ sở hữu chức năng nên mô tả chính xác **quyết định cần đưa ra**, đối tượng được phép dùng và lý do không thể đáp ứng với ít thông tin hơn.
+Before adding a form field or analytics event, the feature owner should specify **the exact decision to be made**, authorized consumers, and why less information cannot suffice.
 
-Ví dụ, ứng dụng luyện toán cho trẻ có các nhu cầu sau:
+For instance, a children's math app has these needs:
 
-| Câu hỏi của sản phẩm | Thông tin tối thiểu có thể đủ | Thông tin nên tránh nếu không chứng minh được nhu cầu |
+| Product Question | Minimal Data That May Suffice | Data to Avoid Unless Necessity Is Proven |
 | --- | --- | --- |
-| Gợi ý bài theo trình độ | Mức kỹ năng hiện tại, chủ đề đã học | Hồ sơ sức khỏe, địa chỉ nhà, lịch sử duyệt web |
-| Hiển thị nội dung phù hợp lứa tuổi | Nhóm tuổi/phân loại độ tuổi phù hợp được xác minh theo cơ chế áp dụng | Ngày sinh đầy đủ lưu vĩnh viễn |
-| Lưu tiến độ học | Mã tài khoản được kiểm soát, mã bài, trạng thái hoàn thành | Tên thật, vị trí GPS, danh sách liên hệ |
-| Nhắc người giám hộ về hoạt động đã yêu cầu | Kênh liên hệ được cung cấp theo mục đích đó | Danh bạ của cả thiết bị, thông tin liên hệ của bạn bè |
-| Phân tích tỷ lệ hoàn thành bài học | Số lượt hoàn thành theo chủ đề và khoảng thời gian đủ rộng | Log từng thao tác gắn với danh tính trẻ nếu không thật sự cần |
-| Hỗ trợ trẻ gặp khó khăn học tập | Thông tin về loại hỗ trợ cần cung cấp, theo quy trình riêng và có kiểm soát | Toàn bộ bệnh án hoặc suy luận chẩn đoán khi không cần thiết |
+| Suggest exercises by skill | Current skill level, studied topics | Health records, home address, browsing history |
+| Show age-appropriate content | Verified age bracket/tier per applicable mechanism | Permanently stored full date of birth |
+| Save learning progress | Access-controlled account code, lesson ID, completion status | Real name, GPS location, contact list |
+| Remind guardian about requested activity | Contact channel supplied for that purpose | Entire device contact book, friends' contact info |
+| Analyze lesson completion rates | Completion counts by topic and broad time windows | Per-action logs linked to child identity unless strictly needed |
+| Assist children facing learning difficulties | Type of accommodation needed, via dedicated controlled process | Full medical records or diagnostic inferences unnecessarily |
 
-Một mẫu quyết định ngắn cho từng trường:
+A brief decision template per field:
 
-1. **Mục đích duy nhất hay nhiều mục đích?** Nếu nhiều, tách riêng quyết định và cơ sở xử lý cho từng mục đích.
-2. **Ai yêu cầu chức năng?** Trẻ, người giám hộ, trường học hay cơ quan có trách nhiệm? Quyền hạn của người yêu cầu đã được xác định chưa?
-3. **Có thể vận hành nếu không có trường này không?** Thử thiết kế khác trước khi thêm câu hỏi thu thập.
-4. **Có thể thay bằng dữ liệu ít chi tiết không?** Nhóm tuổi, trạng thái có/không, mã tham chiếu, số tổng hợp.
-5. **Có cần lưu hay chỉ cần kiểm tra một lần?** Một phép xác minh có thể chỉ cần giữ **kết quả** hoặc bằng chứng tối thiểu thay vì toàn bộ giấy tờ đầu vào, tùy yêu cầu kiểm toán/pháp luật.
-6. **Ai sẽ thấy dữ liệu?** Nhân viên hỗ trợ, giáo viên, nhà phân tích, người giám hộ, nhà cung cấp xử lý hay đối tác quảng cáo?
-7. **Cần lưu đến bao giờ?** Một phiên, một khóa học, thời hạn nghĩa vụ hay một sự kiện xử lý cụ thể?
-8. **Nếu dữ liệu lộ hoặc bị suy luận sai, trẻ có thể chịu tác động gì?** Đánh giá cả tổn hại tâm lý, an toàn và quyền lợi lâu dài.
+1. **Single purpose or multiple?** If multiple, split decisions and processing bases per purpose.
+2. **Who requested the feature?** Child, guardian, school, or competent authority? Is the requester's authority verified?
+3. **Can the feature run without this field?** Try alternative designs before adding collection prompts.
+4. **Can lower-granularity data substitute?** Age brackets, boolean states, reference codes, aggregated counts.
+5. **Must it be stored or only checked once?** A check might retain only the **outcome** or minimal proof instead of full input documents, depending on audit/legal rules.
+6. **Who will view the data?** Support staff, teachers, analysts, guardians, processing vendors, or ad partners?
+7. **How long must it be kept?** One session, one course, statutory term, or specific processing event?
+8. **If leaked or misinferred, what harm could the child face?** Assess psychological, safety, and long-term opportunity impacts.
 
-Nếu không giải thích được một trường đóng góp gì cho mục đích được phép, nên **bỏ trường đó khỏi thiết kế** hoặc tạm dừng triển khai cho tới khi làm rõ.
+If a field's contribution to an authorized purpose cannot be explained, **remove it from the design** or pause rollout until clarified.
 
-## 5. Tuổi và xác minh độ tuổi: chỉ lấy thông tin đủ cho quyết định
+## 5. Age and Age Verification: Capture Only Enough for the Decision
 
-Nhiều dịch vụ cần biết người dùng thuộc nhóm tuổi nào để áp dụng chế độ nội dung, quyền truy cập, cơ chế đồng ý hoặc quy trình liên hệ người đại diện. Tuy nhiên, **việc cần xác định nhóm tuổi không mặc nhiên đồng nghĩa phải lưu ngày sinh đầy đủ**.
+Many services need to know a user's age group to apply content modes, access controls, consent mechanisms, or representative workflows. However, **needing an age tier does not automatically mean storing exact date of birth**.
 
-Các cách thiết kế cần cân nhắc:
+Design options to consider:
 
-- **Nhóm tuổi phù hợp:** chỉ lưu nhãn nhóm đủ phục vụ nội dung hoặc trải nghiệm, nếu điều này thỏa mãn yêu cầu xác định tuổi thực tế.
-- **Kết quả đủ điều kiện:** lưu trạng thái đã đáp ứng ngưỡng tuổi và dấu vết xác minh tối thiểu khi quy định cho phép, thay vì lưu bản chụp giấy tờ.
-- **Phân tách quy trình xác minh:** dữ liệu đầu vào nhạy cảm chỉ được xử lý bởi thành phần có quyền và xóa/giới hạn sau khi hoàn tất, theo nghĩa vụ áp dụng.
-- **Kiểm soát trường hợp ranh giới:** nếu quyết định pháp lý phụ thuộc tuổi chính xác tại ngày xác định, nhóm tuổi rộng có thể không đủ; phải chọn biện pháp bảo đảm phù hợp mà không thu thập thừa.
-- **Không khuyến khích khai tuổi giả:** thiết kế một luồng bảo vệ phù hợp với trẻ; không để người dùng phải tự khai sai ngày sinh để truy cập chức năng cơ bản.
+- **Appropriate age band:** store only the group label needed for content or experience if that satisfies real age requirements.
+- **Eligibility outcome:** retain threshold-met status and minimal verification trace where rules permit, rather than keeping document scans.
+- **Isolate verification workflows:** sensitive inputs are processed only by authorized components and purged/restricted post-completion per obligations.
+- **Handle boundary cases:** if a legal rule hinges on exact age on a specific date, broad brackets may not suffice; choose suitable assurance without over-collecting.
+- **Do not incentivize lying:** build a child-protective flow; never push users to fake birthdates to reach basic functions.
 
-**Cần phân biệt tuổi được tự khai, độ tuổi được ước lượng và tuổi được xác minh.** Mỗi loại có độ tin cậy và rủi ro riêng. Một mô hình ước lượng tuổi từ ảnh khuôn mặt hoặc giọng nói có thể phát sinh rủi ro lớn hơn yêu cầu ban đầu và không nên được xem là giải pháp tối thiểu mặc định.
+**Distinguish self-declared age, estimated age, and verified age.** Each carries distinct reliability and risks. An age-estimation model running on face photos or voice can introduce greater risk than the original requirement and should not be treated as a default minimal solution.
 
-Độ tuổi xác định ai là trẻ em, ai có thể đưa ra sự đồng ý hợp lệ và khi nào cần người đại diện **phụ thuộc luật và ngữ cảnh**. Không tự dùng một ngưỡng số tuổi chung cho mọi thị trường.
+Age thresholds defining who is a child, who can validly consent, and when a representative is required **depend on law and context**. Never hardcode one global numeric age threshold across all markets.
 
-## 6. Quyền truy cập thiết bị: camera, microphone, vị trí và danh bạ
+## 6. Device Permissions: Camera, Microphone, Location, and Contacts
 
-Quyền hệ điều hành là một điểm kiểm soát hữu ích nhưng **người dùng cấp quyền không có nghĩa mọi hoạt động thu thập sau đó đều phù hợp**. Ứng dụng vẫn cần giới hạn mục đích, phạm vi dữ liệu và thời gian.
+OS permissions are useful checkpoints, yet **a user granting permission does not make every subsequent collection proper**. Apps must still limit purpose, data scope, and duration.
 
-| Quyền/nguồn | Nhu cầu hợp lý trong một chức năng | Cách ít xâm phạm hơn |
+| Permission / Source | Valid Need in a Feature | Less Intrusive Design |
 | --- | --- | --- |
-| Camera | Chụp bài tập khi trẻ chủ động chọn chức năng nộp ảnh | Chỉ mở camera khi thao tác; cho phép chọn ảnh có sẵn; không quay liên tục |
-| Microphone | Ghi âm một đoạn luyện phát âm theo yêu cầu | Chỉ ghi đoạn ngắn; xử lý tại máy nếu phù hợp; xóa theo thời hạn rõ ràng |
-| Vị trí | Hiển thị dịch vụ ở khu vực gần đó khi thực sự cần | Cho chọn khu vực thủ công; dùng vị trí gần đúng; không theo dõi nền |
-| Danh bạ | Mời người được chọn vào một nhóm được phép | Nhập thủ công hoặc chọn một liên hệ thay vì tải cả danh bạ |
-| Thư viện ảnh | Nộp một tệp minh họa vào bài học | Dùng bộ chọn tệp/ảnh giới hạn, tránh xin quyền đọc toàn bộ thư viện |
-| Cảm biến/định danh thiết bị | Bảo đảm vận hành, chống lạm dụng với mục đích được xác định | Giới hạn dữ liệu kỹ thuật và thời hạn; không tự tạo định danh bền vững để profiling |
+| Camera | Photograph homework when child chooses photo submission | Open camera only during action; allow picking existing photo; no continuous recording |
+| Microphone | Record short pronunciation practice on request | Record short clips only; process on-device if viable; delete on clear schedule |
+| Location | Show nearby services when genuinely needed | Allow manual area selection; use approximate location; no background tracking |
+| Contacts | Invite selected person to an approved group | Manual entry or single-contact picker instead of uploading whole address book |
+| Photo library | Submit one illustrative file for a lesson | Use limited photo/file picker; avoid requesting full library read permission |
+| Sensors / device IDs | Ensure operations, prevent abuse for defined purpose | Limit technical fields and lifespan; do not mint persistent profiling IDs |
 
-Một lời nhắc cấp quyền nên xuất hiện **đúng lúc chức năng cần dùng** và diễn giải bằng ngôn ngữ dễ hiểu. Nếu người dùng từ chối, ứng dụng nên cung cấp đường thay thế khi có thể. Không biến một chức năng phụ thành điều kiện bắt buộc để tiếp tục sử dụng toàn bộ dịch vụ.
+Permission prompts should appear **just-in-time when the feature needs them** using clear language. If declined, offer alternatives whenever possible. Never make an optional permission a gate to keep using the entire service.
 
-### Đừng coi toàn bộ bản ghi đa phương tiện là một trường vô hại
+### Do Not Treat Whole Multimedia Files as Harmless Single Fields
 
-Ảnh nộp bài có thể chứa tên trường, mặt người khác, đồng phục hoặc thông tin vị trí. File có thể kèm metadata về thời gian và địa điểm. Dữ liệu âm thanh có thể chứa tiếng người xung quanh. Trước khi lưu hoặc chuyển cho bên thứ ba, cần cân nhắc cắt vùng cần thiết, loại metadata không cần, xử lý tại thiết bị hoặc chỉ giữ kết quả phục vụ mục đích.
+Submitted homework photos can contain school names, bystanders' faces, uniforms, or location details. Files may carry time and GPS metadata. Audio clips may pick up background voices. Before storing or forwarding to third parties, consider cropping needed regions, stripping unneeded metadata, processing on-device, or keeping only purpose-fit outcomes.
 
-## 7. Analytics, quảng cáo và dữ liệu suy luận
+## 7. Analytics, Advertising, and Inferred Data
 
-Một thiết bị hoặc tài khoản trẻ em có thể phát sinh nhiều sự kiện: mở bài học, nhấn nút, trả lời sai, thời lượng xem, thời điểm online, thử tính năng mới. Nếu mọi sự kiện gắn với một định danh ổn định và gửi cho nhiều SDK, sản phẩm có thể xây dựng **lịch sử hành vi rất chi tiết** dù không hỏi một câu nào về đời tư.
+A child's device or account emits many events: opening lessons, tapping buttons, wrong answers, watch time, online hours, feature trials. Attaching a stable ID to every event and broadcasting to multiple SDKs lets a product build a **highly detailed behavioral history** without ever asking a single private question.
 
-### 7.1. Đặt câu hỏi theo quyết định cần đưa ra
+### 7.1. Frame Questions Around Decisions Needed
 
-Nếu đội sản phẩm chỉ cần biết bài nào quá khó, có thể tổng hợp **số lượt hoàn thành hoặc tỷ lệ gặp lỗi** theo bài và khoảng thời gian, đánh giá nhóm nhỏ trước khi chia sẻ. Không nhất thiết giữ lịch sử từng cú nhấp liên kết lâu dài với một trẻ.
+If the product team only needs to spot overly hard lessons, aggregate **completion counts or error rates** by lesson and time window, checking small groups before sharing. Retaining multi-year clickstreams tied to an individual child is rarely needed.
 
-| Mục tiêu | Thu thập nhiều hơn cần thiết | Phương án giảm dữ liệu |
+| Goal | Over-Collection | Data-Minimizing Option |
 | --- | --- | --- |
-| Đo bài học nào bị bỏ dở nhiều | Mỗi click, IP, vị trí, mã thiết bị, tên trẻ, thời gian đến mili giây | Chỉ số hoàn thành/bỏ dở theo bài và giai đoạn, ở độ hạt phù hợp |
-| Phân tích hiệu quả giao diện | Session replay ghi toàn bộ màn hình và nội dung trẻ nhập | Thử nghiệm có giới hạn, chỉ số tương tác tổng hợp, loại/che dữ liệu nhập |
-| Gợi ý bài học | Theo dõi xuyên ứng dụng và lịch sử dài hạn | Tiến độ/kỹ năng cần cho gợi ý; không tái sử dụng cho mục đích khác |
-| Đánh giá chất lượng phát âm | Lưu tất cả bản ghi âm vô thời hạn | Xử lý tại máy hoặc lưu ngắn khi cần; giữ kết quả cần cho phản hồi |
-| Đo chuyển đổi quảng cáo | Chuyển hồ sơ trẻ hoặc mã nhận dạng sang mạng quảng cáo | Xem xét loại bỏ luồng chia sẻ này; chỉ dùng giải pháp được phép và giảm dữ liệu tối đa |
+| Spot lessons with high drop-off | Every click, IP, location, device ID, child name, millisecond timestamp | Completion/drop-off metrics by lesson and stage at suitable granularity |
+| Analyze UI effectiveness | Session replay recording whole screen and child inputs | Bounded usability testing, aggregated interaction metrics, mask/strip inputs |
+| Recommend lessons | Cross-app tracking and long-term history | Progress/skills needed for recommendations; no secondary reuse |
+| Evaluate pronunciation | Store all audio recordings forever | Process on-device or retain briefly if needed; keep feedback metrics only |
+| Measure ad conversion | Send child profile or identifiers to ad networks | Evaluate removing sharing entirely; use only permitted, maximally minimized methods |
 
-### 7.2. Dữ liệu suy luận cũng cần quản trị
+### 7.2. Inferred Data Also Requires Governance
 
-Một mô hình có thể tạo ra nhãn như “dễ mất tập trung”, “có nguy cơ bỏ học” hoặc “cần hỗ trợ cảm xúc” từ hành vi. Nhãn được tạo ra từ dữ liệu không trực tiếp nhạy cảm vẫn có thể **gây tác động nhạy cảm** đến trẻ. Không tự suy luận, lưu hoặc chia sẻ các nhãn đó chỉ vì mô hình có khả năng dự đoán.
+Models can generate labels like "easily distracted," "dropout risk," or "needs emotional support" from behavior. Labels derived from non-sensitive inputs can still **create sensitive impacts** on a child. Never infer, save, or share such labels merely because a model can predict them.
 
-Trước khi tạo suy luận, cần làm rõ tính cần thiết, cơ sở xử lý, độ tin cậy, hậu quả khi dự đoán sai, người được quyền xem và cơ chế xem xét/chỉnh sửa khi phù hợp. Tránh đưa kết luận tự động vào quyết định quan trọng về trẻ nếu không có quản trị và đánh giá rủi ro phù hợp.
+Before generating inferences, clarify necessity, processing basis, reliability, consequences of misprediction, authorized viewers, and review/correction mechanisms where suitable. Avoid feeding automated conclusions into consequential decisions about children without proper governance and risk assessment.
 
-### 7.3. Tối thiểu hóa ngay tại điểm thu thập
+### 7.3. Minimize Right at the Collection Point
 
 ~~~mermaid
 flowchart LR
-    A[Trẻ thực hiện hoạt động học] --> B[Thành phần ứng dụng]
-    B --> C{Thông tin nào thật sự cần?}
-    C -->|Lưu tiến độ| D[Hồ sơ học tập có quyền giới hạn]
-    C -->|Đo chất lượng| E[Tổng hợp chỉ số với độ hạt phù hợp]
-    C -->|Không cần| F[Không tạo sự kiện / loại bỏ tại nguồn]
-    D --> G[Quản lý thời hạn và xóa]
-    E --> H[Kiểm tra nhóm nhỏ và phạm vi chia sẻ]
+    A[Child performs learning activity] --> B[App component]
+    B --> C{Which info is genuinely needed?}
+    C -->|Save progress| D[Access-controlled learning record]
+    C -->|Measure quality| E[Aggregate metrics at suitable granularity]
+    C -->|Not needed| F[Do not emit event / strip at source]
+    D --> G[Manage retention and deletion]
+    E --> H[Check small groups and sharing scope]
 ~~~
 
-Một báo cáo “chỉ có số đếm” vẫn có thể tiết lộ thông tin nếu nhóm quá nhỏ, bảng chồng lấn hoặc nhiều phiên truy vấn cho phép suy ra kết quả của một trẻ. Việc giảm chi tiết, hạn chế truy vấn và đánh giá rủi ro trước khi phát hành là quan trọng. Dữ liệu giả danh **không mặc nhiên là dữ liệu đã ẩn danh**, và việc chỉ cộng nhiễu ngẫu nhiên không tự tạo bảo đảm Differential Privacy.
+A "counts-only" report can still expose individuals if cohorts are tiny, tables overlap, or repeated queries isolate one child. Reducing granularity, restricting queries, and assessing risks prior to release remain essential. Pseudonymized data **is not inherently anonymous**, and merely adding random noise does not automatically provide Differential Privacy guarantees.
 
-## 8. Biểu mẫu và mặc định: đừng thu thập vì “sau này có thể cần”
+## 8. Forms and Defaults: Do Not Collect "Just in Case Later"
 
-Biểu mẫu đăng ký thường tăng dần số trường theo mỗi lần bổ sung tính năng. Cách thiết kế tốt hơn là **đánh giá riêng từng trường** và chủ động loại bỏ trường không cần.
+Signup forms tend to accumulate fields with each new feature. Better design **evaluates every field individually** and proactively drops unnecessary ones.
 
-Ví dụ, một luồng đăng ký ứng dụng luyện đọc có thể cần một mã tài khoản và nhóm trình độ. Nhưng nếu hỏi thêm tên thật, trường đang học, ảnh khuôn mặt, địa chỉ nhà, thông tin sức khỏe hoặc nghề nghiệp của người giám hộ, mỗi trường đó phải có một mục đích cụ thể và phương án bảo vệ riêng.
+For instance, a reading-app signup might need an account ID and reading tier. Asking additionally for legal name, school, face photo, home address, health info, or guardian occupation requires a dedicated purpose and protection plan for each field.
 
-### Các nguyên tắc giao diện
+### Interface Principles
 
-1. **Ưu tiên trường tùy chọn khi thực sự phù hợp:** nếu không cung cấp một thông tin phụ, người dùng vẫn dùng được chức năng chính.
-2. **Không dùng lựa chọn mặc định quá rộng:** không tự đánh dấu chia sẻ cho đối tác hoặc bật profiling nếu điều đó yêu cầu lựa chọn riêng.
-3. **Giải thích đúng lúc:** diễn giải vì sao một trường cần thiết, ai nhận, lưu bao lâu và có cách khác không.
-4. **Ngôn ngữ phù hợp với trẻ:** câu ngắn, rõ ràng, tránh thuật ngữ gây nhầm; thông báo cho người giám hộ khi cần theo quy định áp dụng.
-5. **Không đánh lừa bằng giao diện:** không dùng nút từ chối khó thấy, câu hỏi ép hoặc thông điệp gây áp lực để lấy dữ liệu thừa.
-6. **Không dùng trường ẩn để lách mục đích:** một thông tin bị ẩn khỏi form nhưng vẫn được SDK tự thu thập cũng cần được đánh giá như dữ liệu được hỏi trực tiếp.
+1. **Prefer optional fields when truly appropriate:** core features remain usable if optional fields are left blank.
+2. **Avoid overly broad defaults:** never pre-check partner sharing or profiling when separate choice is required.
+3. **Explain just-in-time:** explain why a field is needed, who receives it, retention duration, and whether alternatives exist.
+4. **Child-appropriate language:** short, clear sentences avoiding confusing jargon; notify guardians when required by applicable rules.
+5. **No deceptive UI:** avoid tiny decline buttons, forced questions, or pressuring messages to extract extra data.
+6. **No hidden bypasses:** data hidden from a form yet silently harvested by an SDK must be evaluated just like directly asked fields.
 
-Việc có được **sự đồng ý** của một bên có thẩm quyền, khi cần, không tự chứng minh dữ liệu thu thập là tối thiểu. Phải kiểm tra sự cần thiết và giới hạn mục đích **trước** khi xem xét cơ chế cho phép xử lý.
+Obtaining **consent** from an authorized party, where needed, does not prove the collected data is minimal. Verify necessity and purpose limits **before** designing permission prompts.
 
-## 9. Phân tách vai trò, mục đích và dữ liệu thật sự cần chia sẻ
+## 9. Separating Roles, Purposes, and Data Genuinely Needed for Sharing
 
-Trong sản phẩm phục vụ trẻ em, nhiều chủ thể có thể tham gia: trẻ, người giám hộ, giáo viên, chuyên viên hỗ trợ, nhân viên vận hành, nhà cung cấp lưu trữ hoặc nền tảng phân tích. Không phải họ đều cần cùng một bản ghi.
+In products serving children, multiple actors participate: children, guardians, teachers, support specialists, operations staff, storage vendors, or analytics platforms. They do not all need the same record.
 
-| Vai trò | Thông tin có thể cần | Thông tin nên hạn chế |
+| Role | Info Potentially Needed | Info to Restrict |
 | --- | --- | --- |
-| Trẻ đang học | Bài học, điểm tiến độ, tùy chọn phục vụ phiên học | Hồ sơ người dùng khác, dữ liệu nội bộ và suy luận nhạy cảm |
-| Người giám hộ đủ thẩm quyền | Thông tin cần để quản lý hỗ trợ và quyền theo bối cảnh | Dữ liệu không liên quan hoặc thông tin cần giữ bí mật để bảo vệ trẻ theo quy định |
-| Giáo viên/nhân viên hỗ trợ được phân công | Tiến độ hoặc nhu cầu hỗ trợ cần để thực hiện nhiệm vụ | Bệnh án đầy đủ, dữ liệu gia đình hoặc vị trí không liên quan |
-| Nhà phân tích | Chỉ số tổng hợp theo mục tiêu nghiên cứu/sản phẩm | Dữ liệu cấp cá nhân, định danh ổn định hoặc suy luận không cần thiết |
-| Đối tác công nghệ | Chỉ dữ liệu tối thiểu để cung cấp dịch vụ được giao | Quyền truy cập toàn bộ hồ sơ, dữ liệu cho mục đích quảng cáo độc lập |
-| Nhân viên vận hành | Chỉ thông số kỹ thuật và tình trạng sự cố cần thiết | Nội dung học tập, thông điệp riêng tư hoặc thông tin sức khỏe của trẻ |
+| Learning child | Lessons, progress scores, session preferences | Other users' profiles, internal notes, and sensitive inferences |
+| Authorized guardian | Info needed to manage support and contextual rights | Unrelated data or details kept confidential to protect the child per rules |
+| Assigned teacher / support specialist | Progress or accommodation needs required for duties | Full medical history, family details, or unrelated location |
+| Analyst | Aggregated metrics aligned with product/research goals | Record-level data, stable identifiers, or unneeded inferences |
+| Tech partner | Strictly minimal data to deliver contracted service | Access to full profiles, data for independent advertising |
+| Operations staff | Strictly technical parameters and incident status needed | Study contents, private messages, or child health info |
 
-**Quyền người giám hộ và quyền riêng tư của trẻ không phải lúc nào cũng có cùng phạm vi tuyệt đối.** Tùy tuổi, quy định, loại dịch vụ và an toàn thực tế, cần có quy trình xác định ai được truy cập thông tin nào. Không mặc nhiên cấp tất cả ghi chú nhạy cảm cho bất kỳ người nào tự nhận là phụ huynh; cũng không tự ngăn một người đại diện hợp lệ thực hiện quyền theo pháp luật.
+**Guardian rights and child privacy do not always span the exact same absolute scope.** Depending on age, rules, service type, and real safety, establish workflows deciding who accesses what. Never blindly grant sensitive notes to anyone claiming parent status; nor arbitrarily block valid representatives from exercising statutory rights.
 
-Các biện pháp kỹ thuật có thể gồm **phân quyền theo vai trò và mục đích**, tách vùng dữ liệu nhạy cảm, ghi nhận truy cập cần thiết và sử dụng API chỉ trả những trường phù hợp với người nhận. Mã hóa khi truyền/lưu hỗ trợ bảo vệ nhưng không thay thế kiểm soát quyền giải mã và quyền truy cập.
+Technical controls include **role- and purpose-based authorization**, isolating sensitive domains, auditing necessary access, and APIs returning only recipient-appropriate fields. Encryption in transit/at rest supports protection yet never replaces decryption controls and access governance.
 
-## 10. Ví dụ xuyên suốt: ứng dụng học tập có chức năng hỗ trợ cá nhân
+## 10. End-to-End Example: Learning App with Personal Support
 
-Giả sử một ứng dụng học đọc cho học sinh có ba yêu cầu:
+Suppose a student reading app has three requirements:
 
-- Giữ tiến độ để học sinh tiếp tục bài hôm trước.
-- Đưa ra bài luyện tập phù hợp mức kỹ năng.
-- Cho người được phân công cung cấp hỗ trợ đặc biệt khi một gia đình hoặc cơ sở giáo dục yêu cầu đúng quy trình.
+- Save progress so students resume yesterday's lesson.
+- Recommend practice matching skill levels.
+- Enable assigned staff to provide special accommodations when a family or school properly requests it.
 
-### Thiết kế quá mức
+### Over-Collecting Design
 
-Một phiên bản ban đầu định thu thập đầy đủ họ tên, ngày sinh, tên trường, địa chỉ nhà, lịch sử vị trí, ảnh khuôn mặt, giọng nói mọi phiên, chẩn đoán y tế và tất cả tương tác màn hình, rồi chuyển toàn bộ cho dịch vụ analytics.
+An early draft planned to collect full name, date of birth, school name, home address, location history, face photo, every session's voice audio, medical diagnoses, and all screen taps, forwarding everything to analytics.
 
-Thiết kế này có nhiều vấn đề: dữ liệu quá rộng so với mục tiêu lưu tiến độ; trường nhạy cảm được thu từ tất cả trẻ dù chỉ một số trường hợp cần hỗ trợ; định danh và hành vi bị lan sang analytics; chi phí kiểm soát xóa và quyền truy cập tăng mạnh.
+This design has multiple flaws: far broader data than saving progress requires; sensitive fields collected from every child even though few need accommodations; identity and behavior leaking into analytics; surging costs for deletion and access control.
 
-### Thiết kế theo từng chức năng
+### Per-Function Design
 
-| Chức năng | Dữ liệu tối thiểu đề xuất | Quyền truy cập và thời hạn |
+| Function | Recommended Minimal Data | Access and Retention |
 | --- | --- | --- |
-| Lưu tiến độ | Mã hồ sơ được kiểm soát, mã bài, trạng thái hoàn thành, mức kỹ năng | Chỉ chủ tài khoản và người được phân quyền; giữ trong thời gian cung cấp chức năng |
-| Phân nhóm nội dung | Nhóm cấp độ phù hợp thay vì ngày sinh đầy đủ, nếu đủ yêu cầu | Giới hạn người đọc và xem lại khi chuyển giai đoạn |
-| Luyện phát âm | Âm thanh của đoạn luyện tập khi trẻ chủ động bật | Ưu tiên xử lý tại máy nếu khả thi; nếu phải gửi server, chỉ lưu đủ cho phản hồi |
-| Hỗ trợ đặc biệt | Loại điều chỉnh học tập cần thực hiện, qua quy trình riêng | Chỉ chuyên viên/người có nhiệm vụ; không mặc định chia sẻ cho analytics |
-| Thống kê chất lượng | Số lượt hoàn thành và chỉ số lỗi được tổng hợp | Rà soát nhóm nhỏ, không cần tên hoặc nhật ký mọi thao tác |
+| Save progress | Access-controlled profile ID, lesson ID, completion state, skill level | Account holder and authorized parties only; kept while delivering feature |
+| Content grouping | Skill/age tier instead of full DOB if sufficient | Restricted readers and review on stage transitions |
+| Pronunciation practice | Audio clip of practice phrase when child actively triggers | Prefer on-device processing if viable; if sent to server, store only long enough for feedback |
+| Special accommodations | Type of learning adjustment needed, via dedicated workflow | Assigned specialist/staff only; never shared with analytics by default |
+| Quality statistics | Aggregated completions and error metrics | Small-group checks; no names or per-action logs |
 
-### Bản ghi tiến độ tối giản
+### Minimal Progress Record
 
-Ví dụ JSON sau chỉ mô tả dữ liệu **minh họa**, không phải thiết kế nhận dạng hoàn chỉnh cho hệ thống thật:
+The JSON below shows **illustrative** data, not a complete production identity design:
 
 ~~~json
 {
@@ -235,15 +235,15 @@ Ví dụ JSON sau chỉ mô tả dữ liệu **minh họa**, không phải thi�
 }
 ~~~
 
-Trường progress_ref vẫn có thể liên kết tới một trẻ trong hệ thống, vì vậy cần bảo vệ như dữ liệu có khả năng nhận dạng. Đừng đưa email, địa chỉ, thông tin sức khỏe hay bản ghi âm vào một đối tượng tiến độ chỉ để “dễ dùng về sau”.
+The `progress_ref` field can still link to a child in the system, so protect it as identifiable data. Avoid stuffing email, address, health info, or audio clips into a progress object "just to be handy later."
 
-Với hoạt động hỗ trợ đặc biệt, có thể lưu một yêu cầu điều chỉnh như “cần giao diện chữ lớn” thay vì hồ sơ chẩn đoán chi tiết, **nếu** thông tin đó đủ để thực hiện dịch vụ an toàn và đúng yêu cầu. Nếu bắt buộc xử lý dữ liệu sức khỏe cụ thể, phải có mục đích riêng, giới hạn người đọc, thời hạn và đánh giá tác động phù hợp; không giả định tất cả trường hợp có thể thay bằng một nhãn chung.
+For accommodations, storing a preference like "needs large-text UI" instead of detailed medical diagnoses may suffice **if** that meets safe service delivery. Where specific health data is strictly required, enforce a dedicated purpose, restricted readers, retention limit, and privacy impact assessment; never assume all cases reduce to a generic tag.
 
-## 11. Thực thi tối thiểu hóa trong API, dữ liệu lưu và log
+## 11. Enforcing Minimization in APIs, Storage, and Logs
 
-Chính sách trên giấy không đủ nếu server vẫn trả toàn bộ thông tin cho ứng dụng khách hoặc thư viện ghi log nguyên request. Nên thiết kế **danh sách trường được phép (allowlist)** từ phía máy chủ và kiểm tra hợp đồng dữ liệu.
+Paper policies fail if servers still return full records to clients or logging middleware dumps entire requests. Design **server-side field allowlists** and validate data contracts.
 
-### 11.1. Ví dụ Python: xây dựng bản ghi tiến độ theo allowlist
+### 11.1. Python Example: Building Progress Records with an Allowlist
 
 ~~~python
 def build_progress_record(
@@ -252,7 +252,7 @@ def build_progress_record(
     skill_level: str,
     completion_state: str,
 ) -> dict:
-    """Ví dụ: chỉ tạo các trường cần cho lưu tiến độ."""
+    """Example: construct strictly the fields needed to save progress."""
     allowed_states = {"started", "in_progress", "completed"}
     if completion_state not in allowed_states:
         raise ValueError("Invalid completion state")
@@ -266,7 +266,7 @@ def build_progress_record(
 
 
 def test_progress_record_excludes_sensitive_extras():
-    # Những trường ngoài mục đích không được đưa vào record.
+    # Fields outside the purpose must never enter the record.
     source = {
         "lesson_id": "reading-lesson-03",
         "skill_level": "level-b",
@@ -294,146 +294,146 @@ def test_progress_record_excludes_sensitive_extras():
     assert "precise_location" not in result
 ~~~
 
-**Giới hạn:** đây là minh họa cho phép ánh xạ trường, chưa phải toàn bộ API bảo mật. Trong hệ thống thật, authenticated_progress_ref **phải được xác định và kiểm tra quyền ở server**, không tin một mã do ứng dụng khách tùy ý gửi. Cần kiểm tra lesson_id thuộc phạm vi hợp lệ, chuẩn hóa và giới hạn kích thước input, xác thực schema, bảo vệ kho lưu và tránh ghi dữ liệu nguồn thừa vào log. Một trường có tên hợp lệ vẫn có thể bị lạm dụng để chứa thông tin nhạy cảm.
+**Limitations:** this illustrates field allowlisting, not a full secure API. In real systems, `authenticated_progress_ref` **must be resolved and authorized server-side**, never trusting an arbitrary client-supplied ID. Validate `lesson_id` scope, normalize and bound input sizes, validate schemas, secure storage, and avoid logging excess source inputs. Even an allowlisted field name can be abused to hold sensitive text.
 
-### 11.2. Kiểm tra cả dữ liệu “ẩn” khỏi giao diện
+### 11.2. Inspect Data "Hidden" from the UI Too
 
-Hãy rà soát request/response API, header, query string, message queue, event payload, crash report, telemetry, cache, database và bản xuất CSV. Việc ẩn một trường trên giao diện không loại bỏ giá trị đó khỏi phản hồi mạng. Việc hash tên hoặc email cũng không tự làm dữ liệu trở thành ẩn danh.
+Audit API requests/responses, headers, query strings, message queues, event payloads, crash reports, telemetry, caches, databases, and CSV exports. Hiding a field in the UI does not strip it from network payloads. Hashing names or emails does not automatically anonymize data either.
 
-Với SDK analytics, quảng cáo hoặc dịch vụ AI bên ngoài, cần kiểm tra dữ liệu được gửi thực tế, các mục đích độc lập của nhà cung cấp, phạm vi bên nhận và nghĩa vụ chia sẻ theo quy định áp dụng. Không mặc định một công cụ trở nên “cần thiết” chỉ vì SDK được nhúng sẵn trong ứng dụng.
+For analytics SDKs, advertising, or external AI services, verify live outbound payloads, independent vendor purposes, recipient scope, and sharing obligations under applicable rules. Never treat a tool as "necessary" simply because its SDK came bundled in the app.
 
-## 12. Lưu giữ, xóa và hạn chế sử dụng tiếp
+## 12. Retention, Deletion, and Limiting Secondary Use
 
-Giảm thu thập phải đi cùng **giảm lưu giữ** và **giảm phát tán**. Nếu dữ liệu chỉ cần để xử lý một yêu cầu, không nên giữ vô thời hạn hoặc nhân bản sang báo cáo không có mục đích rõ ràng.
+Minimizing collection must pair with **minimizing retention** and **minimizing sprawl**. If data is needed only to process one request, do not keep it indefinitely or replicate it into purposeless reports.
 
-| Dữ liệu | Nguyên tắc thời hạn | Kiểm soát cần có |
+| Data | Retention Principle | Required Controls |
 | --- | --- | --- |
-| Dữ liệu nhập tạm trong một bài học | Chỉ giữ đến khi hoàn tất xử lý, trừ khi người dùng yêu cầu lưu theo chức năng | Dọn cache và bản tạm; tránh log raw input |
-| Tiến độ học | Trong thời gian thực sự phục vụ tài khoản/chương trình và nghĩa vụ liên quan | Quyền truy cập theo tài khoản, xóa hoặc xuất theo yêu cầu hợp lệ |
-| Ảnh/âm thanh nộp bài | Chỉ giữ đủ để đánh giá/phản hồi, theo phạm vi đã thông báo | Chặn sử dụng lại cho huấn luyện mô hình nếu không có mục đích/căn cứ phù hợp |
-| Dữ liệu hỗ trợ cá nhân đặc biệt | Thời hạn và điều kiện riêng theo nhu cầu hỗ trợ hoặc nghĩa vụ | Phân quyền chặt, rà soát khi nhu cầu hỗ trợ kết thúc |
-| Log kỹ thuật | Mức tối thiểu cần vận hành và phát hiện sự cố | Không chứa dữ liệu nhạy cảm nếu không cần; giới hạn quyền và thời hạn |
-| Backup và bản sao | Thời hạn và quy trình phục hồi đã xác định | Kiểm soát dữ liệu quay lại sau khôi phục, lịch hết hạn và quyền truy cập |
-| Chỉ số tổng hợp | Độ hạt phù hợp để dùng lâu dài nếu rủi ro đã được đánh giá | Kiểm tra suy luận nhóm nhỏ và khả năng nối với nguồn khác |
+| Temporary input during a lesson | Keep only until processing finishes unless user requests feature storage | Purge caches and temp files; avoid logging raw inputs |
+| Learning progress | While genuinely serving account/curriculum and related obligations | Account-scoped access; delete or export upon valid request |
+| Submitted photos / audio | Keep only long enough for grading/feedback within noticed scope | Block reuse for model training absent valid purpose/basis |
+| Special accommodation data | Dedicated retention and conditions per support need or obligation | Strict access control; review when support need ends |
+| Technical logs | Minimum needed for operations and incident detection | Omit sensitive data unless needed; limit viewers and duration |
+| Backups and copies | Defined expiration and recovery workflows | Control data resurrection post-restore, expiry schedules, and access |
+| Aggregated metrics | Suitable granularity for long-term use once risks are assessed | Test small-group inference and cross-source joinability |
 
-### Khi có yêu cầu về quyền dữ liệu
+### Upon Data Rights Requests
 
-Tùy quy định, trẻ và/hoặc người đại diện hợp lệ có thể có quyền yêu cầu truy cập, chỉnh sửa, xóa, hạn chế xử lý hoặc các quyền khác. Hệ thống nên biết dữ liệu nằm ở đâu: hồ sơ chính, thiết bị người dùng, cache, job nền, đối tác, bản sao phân tích và backup. Một yêu cầu xóa không hoàn tất chỉ vì đã xóa một hàng trong cơ sở dữ liệu chính.
+Depending on rules, children and/or valid representatives may request access, correction, deletion, processing restriction, or other rights. Systems must know where data resides: primary records, user devices, caches, background jobs, partners, analytics copies, and backups. A deletion request is incomplete if only one row in the primary database is deleted.
 
-Trường hợp cần lưu giữ theo một nghĩa vụ pháp lý hoặc vì sự an toàn, phải giải thích và quản lý phạm vi ngoại lệ phù hợp. Tránh hứa xóa tức thì trên mọi bản sao nếu hệ thống có backup bất đồng bộ hoặc dữ liệu đã được cung cấp cho bên khác.
+Where legal or safety obligations mandate retention, explain and bound the exception scope appropriately. Avoid promising instant deletion across all copies if asynchronous backups or external recipients exist.
 
-## 13. Mở rộng đánh giá rủi ro: khi “ít dữ liệu” vẫn chưa đủ
+## 13. Expanding Risk Assessment: When "Less Data" Still Isn't Enough
 
-Không phải cứ thu thập ít trường là chắc chắn không có tác động lớn. Một giá trị có độ nhạy cao hoặc một kết quả suy luận sai vẫn có thể gây hại. Hãy đánh giá:
+Collecting fewer fields does not guarantee low impact. One high-sensitivity value or wrong inference can still cause harm. Assess:
 
-- **Bản chất dữ liệu:** sức khỏe, thông tin gia đình, vị trí, sinh trắc học hay hồ sơ hành vi.
-- **Nhóm đối tượng:** độ tuổi, khả năng tự hiểu và kiểm soát, hoàn cảnh dễ bị tổn thương, bối cảnh trường học hoặc y tế.
-- **Mục đích và tính cần thiết:** dịch vụ cơ bản, hỗ trợ an toàn, đánh giá kết quả hay profiling thương mại.
-- **Phạm vi truy cập/chia sẻ:** nội bộ, người giám hộ đủ thẩm quyền, giáo viên, chuyên viên, đối tác hoặc công chúng.
-- **Hậu quả:** mất an toàn, kỳ thị, đánh giá sai khả năng, tổn hại danh dự hoặc ảnh hưởng cơ hội lâu dài.
-- **Tính kết hợp:** dữ liệu bên ngoài, bản ghi lịch sử, định danh ổn định, nhóm nhỏ hoặc các mô hình suy luận có thể nâng khả năng nhận dạng.
-- **Thời hạn và quy mô:** số trẻ liên quan, số nguồn dữ liệu, thời gian lưu, số consumer hoặc đối tác nhận.
+- **Data nature:** health, family circumstances, location, biometrics, or behavioral profiles.
+- **Subject group:** age, comprehension and control, vulnerable status, school or clinical setting.
+- **Purpose and necessity:** core service, safety support, performance grading, or commercial profiling.
+- **Access / sharing scope:** internal staff, authorized guardians, teachers, specialists, partners, or public.
+- **Consequences:** safety loss, stigma, misjudged ability, reputational damage, or long-term opportunity harm.
+- **Combinability:** external data, historical records, stable IDs, small groups, or inference models raising identifiability.
+- **Duration and scale:** number of children, data sources, retention length, number of consumers or partners.
 
-Nếu hoạt động xử lý có mức rủi ro cao, cần thực hiện **đánh giá tác động quyền riêng tư (DPIA hoặc cơ chế tương đương)** theo quy định và quy trình áp dụng. Kết quả đánh giá nên dẫn tới quyết định cụ thể: bỏ trường, giới hạn đối tượng, đổi cách triển khai, bổ sung biện pháp bảo vệ hoặc ngừng xử lý một mục đích.
+If processing presents high risk, conduct a **privacy impact assessment (DPIA or equivalent mechanism)** under applicable rules and processes. Assessments should drive concrete actions: dropping fields, narrowing audiences, changing architecture, adding safeguards, or halting a processing purpose.
 
-### Lưu ý về sử dụng AI
+### Note on Using AI
 
-Không đưa bản ghi âm, hình ảnh, nội dung học tập hoặc hồ sơ trẻ vào dịch vụ AI/ML chỉ vì có thể nâng chất lượng mô hình. Phải xác định mục đích, quyền xử lý, điều kiện chia sẻ, cơ chế lưu và khả năng nhà cung cấp sử dụng dữ liệu cho mục đích riêng. Khi có thể, cân nhắc xử lý tại máy, loại định danh không cần, giảm độ hạt, sử dụng dữ liệu giả lập cho thử nghiệm và kiểm tra nguy cơ mô hình ghi nhớ dữ liệu huấn luyện.
+Never feed voice clips, photos, study writings, or child profiles into AI/ML services merely to boost model quality. Define purpose, processing rights, sharing conditions, storage behavior, and whether vendors reuse data for their own purposes. Where possible, consider on-device processing, stripping unneeded IDs, lowering granularity, synthetic test data, and guarding against training-data memorization.
 
-## 14. Quy trình phối hợp sản phẩm, kỹ thuật và quyền riêng tư
+## 14. Product, Engineering, and Privacy Collaboration Workflow
 
-Một luồng thay đổi tính năng liên quan đến trẻ em nên có các điểm kiểm soát sau:
+Feature changes involving children should pass these checkpoints:
 
 ~~~mermaid
 flowchart TD
-    A[Đề xuất chức năng] --> B[Định nghĩa mục đích và người dùng]
-    B --> C[Liệt kê trường và luồng dữ liệu dự kiến]
-    C --> D{Có trường nào có thể bỏ hoặc giảm?}
-    D -- Có --> E[Thiết kế lại biểu mẫu, API, sự kiện và SDK]
+    A[Feature proposal] --> B[Define purpose and users]
+    B --> C[List planned fields and data flows]
+    C --> D{Can any fields be dropped or reduced?}
+    D -- Yes --> E[Redesign forms, APIs, events, and SDKs]
     E --> C
-    D -- Không --> F[Đánh giá căn cứ, quyền, rủi ro và thời hạn]
-    F --> G[Thiết kế quyền truy cập, chia sẻ và xóa]
-    G --> H[Kiểm thử end-to-end với dữ liệu giả]
-    H --> I{Có thu thập vượt mục đích?}
-    I -- Có --> E
-    I -- Không --> J[Phê duyệt, triển khai và giám sát thay đổi]
+    D -- No --> F[Assess basis, rights, risks, and retention]
+    F --> G[Design access control, sharing, and deletion]
+    G --> H[End-to-end test with synthetic data]
+    H --> I{Any off-purpose collection?}
+    I -- Yes --> E
+    I -- No --> J[Approve, deploy, and monitor changes]
 ~~~
 
-Nên phân công:
+Assign clear responsibilities:
 
-| Vai trò | Trách nhiệm thực tế |
+| Role | Practical Accountability |
 | --- | --- |
-| Product owner | Chứng minh mục đích và giá trị chức năng, lựa chọn mức dữ liệu tối thiểu |
-| UX/content | Thiết kế form, thông báo và lựa chọn dễ hiểu, phù hợp nhóm tuổi/người đại diện |
-| Kỹ thuật ứng dụng | Áp dụng field allowlist, giảm quyền thiết bị, hạn chế cache, bảo vệ API và log |
-| Data/analytics | Chỉ xin dữ liệu đủ cho chỉ số, hạn chế định danh và đánh giá suy luận nhóm nhỏ |
-| Bảo mật và quyền riêng tư | Phân loại rủi ro, đánh giá tác động, quyền truy cập, chia sẻ, yêu cầu và nghĩa vụ xử lý |
-| Vận hành/hỗ trợ | Thực hiện thời hạn lưu/xóa, tiếp nhận yêu cầu và phát hiện các luồng dữ liệu thừa |
+| Product owner | Justify purpose and feature value; select minimal data tier |
+| UX / content | Design understandable forms, notices, and choices suited to age/representatives |
+| Application engineering | Implement field allowlists, minimize device permissions, limit caches, secure APIs and logs |
+| Data / analytics | Request only metrics needed for goals; limit IDs and test small-group inference |
+| Security and privacy | Risk classification, impact assessments, access controls, sharing, requests, and compliance duties |
+| Operations / support | Enforce retention/deletion schedules, handle subject requests, spot excess data flows |
 
-Quyết định cần ghi lại: **trường dữ liệu, mục đích, lý do không thể giảm thêm, bên nhận, thời hạn, chủ sở hữu, kiểm thử và điều kiện đánh giá lại**. Khi mục đích đổi, thêm SDK, mở thị trường mới hoặc chia sẻ cho đối tác mới, phải rà soát quyết định trước đây.
+Document decisions: **data fields, purpose, rationale against further reduction, recipients, retention, owner, tests, and re-assessment triggers**. Whenever purposes shift, SDKs are added, new markets open, or new partners receive data, re-review prior decisions.
 
-## 15. Ma trận kiểm thử giảm thu thập dữ liệu nhạy cảm
+## 15. Sensitive Data Minimization Test Matrix
 
-Các phép thử nên dùng **dữ liệu giả lập có dấu nhận diện (canary)** trong môi trường được phép. Không dùng dữ liệu thật của trẻ chỉ để chứng minh ứng dụng có thể làm lộ thông tin.
+Tests should use **synthetic canary data** in authorized environments. Never use real children's data merely to prove an app can leak it.
 
-| Mã | Kịch bản | Kết quả mong đợi |
+| ID | Scenario | Expected Outcome |
 | --- | --- | --- |
-| MIN-01 | Tạo tài khoản cơ bản không khai ngày sinh chính xác nếu không cần | Đăng ký hoạt động theo quy trình tuổi phù hợp, không tự bắt buộc dữ liệu thừa |
-| MIN-02 | Bỏ qua một trường tùy chọn | Vẫn sử dụng được chức năng không phụ thuộc trường đó |
-| MIN-03 | Mở bài học không dùng camera/microphone | Không yêu cầu quyền hoặc thu dữ liệu camera/microphone |
-| MIN-04 | Từ chối quyền vị trí khi chức năng không thực sự cần | Có lựa chọn không cần GPS, không gửi tọa độ ngầm |
-| MIN-05 | Nộp ảnh bài tập | Chỉ tệp được chọn đi qua luồng xử lý; metadata thừa được xử lý theo thiết kế |
-| MIN-06 | Gửi sự kiện hoàn thành bài | Payload theo allowlist, không chứa ngày sinh, địa chỉ, ghi chú sức khỏe hay canary |
-| MIN-07 | Bật/tắt các SDK analytics hoặc quảng cáo | Chỉ hoạt động trong phạm vi được phép; không thu thập thêm thông tin trẻ ngoài mục đích |
-| MIN-08 | Nhân viên không được phân quyền đọc hồ sơ hỗ trợ | API từ chối, phản hồi lỗi và log không làm lộ thông tin |
-| MIN-09 | Trẻ/người đại diện hợp lệ yêu cầu xóa | Dữ liệu liên quan được xác định và xử lý ở nguồn, cache, bản sao, đối tác theo phạm vi áp dụng |
-| MIN-10 | Tạo báo cáo theo lớp/trường | Có biện pháp với nhóm nhỏ và lát cắt có thể nhận dạng |
-| MIN-11 | Thêm một trường mới vào model người dùng | Event, API và export cũ không tự đưa trường mới ra ngoài |
-| MIN-12 | Gặp lỗi mạng, retry hoặc crash | Log, crash report và queue không chứa thông tin nhạy cảm hoặc payload thô |
-| MIN-13 | Mở tính năng hỗ trợ đặc biệt | Chỉ thu thông tin đúng nhiệm vụ, tách quyền và thời hạn khỏi hồ sơ chung |
-| MIN-14 | Thay đổi SDK, mục đích phân tích hoặc nhà cung cấp | Có rà soát trường, bên nhận và quyền trước khi phát hành |
-| MIN-15 | Xử lý nội dung bằng mô hình AI | Không chuyển dữ liệu trẻ cho bên xử lý không được đánh giá hoặc vượt phạm vi cho phép |
+| MIN-01 | Basic signup without exact DOB when unneeded | Registration follows appropriate age flow without forcing excess fields |
+| MIN-02 | Skip an optional field | Features independent of that field still function |
+| MIN-03 | Open lesson not needing camera/microphone | No camera/mic permissions requested or data captured |
+| MIN-04 | Deny location permission when feature doesn't truly need it | GPS-free alternative works; no covert coordinate transmission |
+| MIN-05 | Submit homework photo | Only selected file enters pipeline; excess metadata handled per design |
+| MIN-06 | Emit lesson completion event | Payload matches allowlist; no DOB, address, health notes, or canary strings |
+| MIN-07 | Toggle analytics or ad SDKs | Operates strictly within allowed scope; collects no off-purpose child data |
+| MIN-08 | Unauthorized staff tries reading accommodation record | API denies; error responses and logs leak no info |
+| MIN-09 | Child/valid representative requests deletion | Related data located and processed across source, caches, copies, and partners per scope |
+| MIN-10 | Generate class/school report | Protections against small-group and identifying slices applied |
+| MIN-11 | Add new field to user model | Existing events, APIs, and exports do not automatically emit the new field |
+| MIN-12 | Network error, retry, or crash occurs | Logs, crash reports, and queues omit sensitive info or raw payloads |
+| MIN-13 | Enable special accommodation feature | Collects only task-specific info; isolates permissions and retention from general profile |
+| MIN-14 | Change SDK, analytics purpose, or vendor | Fields, recipients, and permissions reviewed prior to release |
+| MIN-15 | Process content with AI model | No child data sent to unassessed processors or outside permitted scope |
 
-### Mẫu ca kiểm thử
+### Sample Test Case
 
-**Given:** tài khoản kiểm thử có hồ sơ giả và một trường health_note chứa chuỗi "PRIVATE_CHILD_CANARY_042".  
-**When:** người dùng chỉ thực hiện bài đọc và hệ thống gửi sự kiện hoàn thành bài.  
-**Then:** API và event phân tích chỉ chứa dữ liệu theo hợp đồng tiến độ; **không** có trường health_note, chuỗi canary hoặc dữ liệu suy ra từ trường đó. Log, trace, queue, bản xuất và telemetry cũng phải được kiểm tra trong phạm vi luồng.
+**Given:** a test account with a synthetic profile and a `health_note` field containing `"PRIVATE_CHILD_CANARY_042"`.  
+**When:** the user only completes a reading lesson and the system emits a completion event.  
+**Then:** the API and analytics event contain strictly fields from the progress contract; **no** `health_note`, canary string, or inferred attribute appears. Logs, traces, queues, exports, and telemetry must also be inspected within the flow scope.
 
-Kết quả “không thấy canary” chỉ chứng minh **không phát hiện dấu đó tại các điểm đã kiểm tra**. Cần kết hợp đánh giá schema, mục đích, định danh gián tiếp, nguồn bên thứ ba và hành vi khi có lỗi; không được tuyên bố toàn bộ hệ thống đã ẩn danh hoặc loại bỏ mọi khả năng rò rỉ.
+A "canary not found" result proves only that **the marker was not detected at the inspected points**. Combine with schema reviews, purpose checks, indirect-identifier analysis, third-party audits, and error-path inspection; never claim the entire system is anonymous or free of leakage vectors.
 
-## 16. Bài tập áp dụng
+## 16. Applied Exercises
 
-**Tình huống A – ứng dụng học tập:** đội sản phẩm muốn biết chủ đề đọc hiểu nào khó nhất đối với học sinh tiểu học. Họ đề xuất lưu mỗi lần nhấn, ảnh khuôn mặt, trường học, ngày sinh, tên thật, thời gian đến mili giây và định danh quảng cáo.
+**Scenario A – Learning App:** a product team wants to learn which reading comprehension topics are hardest for elementary students. They propose logging every tap, face photo, school, date of birth, legal name, millisecond timestamps, and ad identifiers.
 
-Hãy đề xuất một bộ dữ liệu tối thiểu, giải thích trường nào cần bỏ và cách tránh suy luận về cá nhân từ kết quả phân tích.
+Propose a minimal dataset, explain which fields to drop, and describe how to prevent individual inference from analytics outputs.
 
-*Gợi ý:* có thể đo chỉ số hoàn thành hoặc lỗi theo chủ đề, ở độ hạt và nhóm đủ lớn; không cần ảnh, GPS, định danh quảng cáo hoặc hồ sơ sức khỏe. Nếu phải dùng dữ liệu cấp cá nhân để tính tiến độ, giới hạn trong môi trường có quyền và chỉ xuất báo cáo đã được đánh giá rủi ro.
+*Hint:* measure completion or error metrics by topic at sufficiently large group and granularity levels; no photos, GPS, ad IDs, or health records needed. If individual data is required to compute progress, keep it inside authorized environments and release only risk-assessed reports.
 
-**Tình huống B – hỗ trợ học sinh:** một trường muốn học sinh cần hỗ trợ thị giác được hiển thị chữ lớn, nhưng đề xuất yêu cầu mọi học sinh tải lên giấy xác nhận y tế. Có giải pháp nào ít xâm phạm hơn mà vẫn đáp ứng nhu cầu?
+**Scenario B – Student Accommodations:** a school wants visually impaired students to get large-text displays, yet proposes requiring every student to upload a medical certificate. What less intrusive solution meets the need?
 
-*Gợi ý:* tính năng chọn kích thước chữ thường có thể cung cấp mà không cần chẩn đoán hay giấy tờ. Khi một loại hỗ trợ thực sự đòi hỏi thông tin chuyên môn theo quy trình, chỉ thu trường phù hợp từ nhóm cần hỗ trợ và phân quyền riêng.
+*Hint:* font-size selection can usually be offered directly without diagnoses or documents. When a specialized accommodation genuinely requires professional info via a formal process, collect only appropriate fields from the relevant students under separate permissions.
 
-**Tình huống C – chia sẻ cho bên thứ ba:** ứng dụng ghi âm luyện phát âm đã tạo kết quả chấm điểm. Nhà cung cấp AI đề nghị giữ toàn bộ âm thanh vô hạn để cải thiện mô hình chung. Những câu hỏi nào cần được trả lời trước khi cho phép?
+**Scenario C – Third-Party Sharing:** a pronunciation recording app produces grading scores. The AI vendor asks to keep all audio clips indefinitely to improve its general model. What questions must be answered before permitting this?
 
-*Gợi ý:* đánh giá lại mục đích và sự cần thiết, căn cứ xử lý, độ nhạy âm thanh, vai trò nhà cung cấp, điều kiện huấn luyện lại, thời hạn, quyền của trẻ/người đại diện và lựa chọn xử lý tại máy hoặc giữ chỉ số kết quả. Không tự mở rộng từ mục đích “chấm bài” sang “huấn luyện mô hình” nếu chưa có cơ sở phù hợp.
+*Hint:* re-evaluate purpose and necessity, processing basis, voice sensitivity, vendor role, retraining conditions, retention, child/representative rights, and options for on-device processing or keeping only score metrics. Never expand automatically from "grading" to "model training" without proper basis.
 
-## 17. Danh sách kiểm tra trước khi phát hành
+## 17. Pre-Release Checklist
 
-- [ ] Có bảng liệt kê từng trường dữ liệu, mục đích cụ thể, chủ sở hữu và đối tượng nhận.
-- [ ] Đã bỏ các trường không cần; thử phương án độ hạt thấp hơn hoặc chỉ thu khi người dùng yêu cầu.
-- [ ] Độ tuổi và cơ chế đại diện/đồng ý đã được xác định theo quy định áp dụng, không dùng ngưỡng tuổi tự suy đoán.
-- [ ] Dữ liệu sức khỏe, vị trí, khuôn mặt, giọng nói, hoàn cảnh gia đình và dữ liệu suy luận được đánh giá riêng.
-- [ ] Các quyền camera, microphone, vị trí, ảnh và danh bạ chỉ được hỏi đúng chức năng cần dùng và giới hạn phạm vi.
-- [ ] API, event, SDK, telemetry, log và export sử dụng allowlist hoặc kiểm soát tương đương; không vô tình gửi nguyên hồ sơ.
-- [ ] Analytics được thiết kế theo chỉ số cần thiết, hạn chế lịch sử cấp cá nhân, định danh ổn định và nguy cơ suy luận nhóm nhỏ.
-- [ ] Công cụ AI, quảng cáo và đối tác không nhận dữ liệu trẻ ngoài mục đích/căn cứ xử lý được phê duyệt.
-- [ ] Quyền xem của trẻ, người đại diện, giáo viên, nhân viên hỗ trợ và các bên khác được xác định đúng bối cảnh.
-- [ ] Biểu mẫu và thông báo minh bạch, dễ hiểu, tránh mặc định ép người dùng chia sẻ dữ liệu phụ.
-- [ ] Có thời hạn lưu, quyền truy cập và quy trình xóa cho dữ liệu nguồn, cache, bản xuất, log, backup và bên nhận.
-- [ ] Cơ chế thực hiện quyền của chủ thể dữ liệu, sửa sai và xử lý ngoại lệ được xem xét từ khâu thiết kế.
-- [ ] Đã đánh giá tác động quyền riêng tư khi rủi ro yêu cầu và ghi lại quyết định giảm dữ liệu cụ thể.
-- [ ] Có test tự động và end-to-end với dữ liệu giả lập, bao gồm các nhánh lỗi và những thay đổi schema/SDK.
-- [ ] Khi mục đích, khu vực pháp lý, mô hình AI hoặc đối tác thay đổi, quy trình rà soát dữ liệu được kích hoạt lại.
+- [ ] Inventory lists every data field, specific purpose, owner, and recipients.
+- [ ] Unnecessary fields dropped; lower granularity or on-demand collection explored.
+- [ ] Age thresholds and representation/consent mechanisms defined per applicable rules, not guessed.
+- [ ] Health, location, face, voice, family circumstances, and inferred data separately evaluated.
+- [ ] Camera, microphone, location, photo, and contact permissions prompted strictly when needed and narrowly scoped.
+- [ ] APIs, events, SDKs, telemetry, logs, and exports enforce allowlists or equivalent controls; no accidental full-profile dumps.
+- [ ] Analytics designed around needed metrics, limiting individual histories, stable IDs, and small-group inference risks.
+- [ ] AI tools, ads, and partners receive no child data outside approved purposes/bases.
+- [ ] Viewing rights for children, representatives, teachers, support staff, and others defined contextually.
+- [ ] Forms and notices transparent, plain, and avoid pre-checked defaults forcing extra data sharing.
+- [ ] Retention periods, access rights, and deletion workflows cover source data, caches, exports, logs, backups, and recipients.
+- [ ] Data subject rights, error correction, and exception handling built in from design.
+- [ ] Privacy impact assessment conducted where risk demands, documenting concrete minimization decisions.
+- [ ] Automated and end-to-end tests run with synthetic data, including error branches and schema/SDK changes.
+- [ ] Data review workflow re-triggers whenever purposes, jurisdictions, AI models, or partners change.
 
-**Ghi nhớ:** bảo vệ quyền riêng tư của trẻ em bắt đầu từ câu hỏi **“chúng ta thực sự cần biết điều gì để cung cấp chức năng này?”**. Thu thập ít hơn, đúng lúc hơn và ít chi tiết hơn giúp giảm nguy cơ bị lộ, bị theo dõi và bị dùng sai mục đích. Những dữ liệu vẫn cần xử lý phải đi kèm minh bạch, phân quyền, lưu giữ có giới hạn, khả năng thực hiện quyền của chủ thể và đánh giá rủi ro tương xứng.
+**Key takeaway:** protecting children's privacy starts by asking **"what do we genuinely need to know to deliver this feature?"** Collecting less, more timely, and at lower granularity reduces exposure, tracking, and misuse risks. Data that still must be processed requires transparency, authorization controls, bounded retention, data subject rights support, and commensurate risk assessments.

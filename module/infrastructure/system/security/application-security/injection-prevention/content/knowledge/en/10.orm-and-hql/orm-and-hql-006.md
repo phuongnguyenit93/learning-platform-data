@@ -1,23 +1,23 @@
-# Specification an toàn
+# Safe Specifications
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Hiểu **Specification** trong hệ sinh thái Spring Data JPA: mô tả điều kiện truy vấn dưới dạng thành phần có cấu trúc thay vì ghép chuỗi HQL/JPQL/SQL từ đầu vào.
-- Giải thích chính xác ranh giới giữa **field**, **operator**, **value**, **logic kết hợp** và **điều kiện quyền** khi thiết kế bộ lọc động.
-- Dùng `Specification<T>`, JPA Criteria API và `JpaSpecificationExecutor` để xây truy vấn từ các lựa chọn **được server kiểm soát**.
-- Thiết kế allowlist trường/toán tử, kiểm tra kiểu dữ liệu, giới hạn số điều kiện, sắp xếp, phân trang và thao tác với `LIKE`, `IN`, `NULL`, range.
-- Nhận ra vì sao dùng ORM/Specification **không tự động ngăn** mọi injection, lỗi phân quyền hoặc truy vấn quá tốn tài nguyên.
-- Viết kiểm thử xác minh bộ lọc không nhận cú pháp tùy ý, chính sách tenant luôn có hiệu lực và dữ liệu từ nguồn ngoài không bị nâng thành câu lệnh.
+- Understand **Specification** in the Spring Data JPA ecosystem: describing query conditions as structured components instead of concatenating HQL/JPQL/SQL strings from input.
+- Explain the exact boundary between **field**, **operator**, **value**, **combining logic**, and **authorization conditions** when designing dynamic filters.
+- Use `Specification<T>`, the JPA Criteria API, and `JpaSpecificationExecutor` to build queries from **server-controlled** choices.
+- Design field/operator allowlists, validate data types, limit condition counts, sorting, pagination, and handle `LIKE`, `IN`, `NULL`, and ranges.
+- Recognize why using ORM/Specification **does not automatically prevent** all injection, authorization flaws, or overly expensive queries.
+- Write tests verifying that filters reject arbitrary syntax, tenant policies always remain active, and externally sourced data is never elevated into commands.
 
-Bài thuộc chương **ORM và HQL** trong module **SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION**. Phạm vi trực tiếp là phòng tránh injection ở truy vấn ORM/HQL/JPQL/SQL; ví dụ chủ yếu dùng **Java, Spring Data JPA và Jakarta Persistence Criteria API**. Các nguyên tắc về dữ liệu không tin cậy còn liên quan tới NoSQL, OS command, LDAP, XPath, template, XSS và prompt injection, nhưng mỗi bộ diễn giải đòi hỏi phòng vệ riêng.
+This lesson belongs to the **ORM and HQL** chapter in the **SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION** module. Its direct scope is preventing injection in ORM/HQL/JPQL/SQL queries; examples primarily use **Java, Spring Data JPA, and the Jakarta Persistence Criteria API**. Principles regarding untrusted data also relate to NoSQL, OS command, LDAP, XPath, template, XSS, and prompt injection, though each interpreter requires its own defenses.
 
-## 1. Specification là gì và tại sao cần thiết?
+## 1. What is a Specification and why is it needed?
 
-**Specification** là cách đóng gói một điều kiện truy vấn thành một thành phần có thể tái sử dụng, kết hợp bằng logic `AND`/`OR` và đưa vào cơ chế truy vấn của JPA.
+A **Specification** is a way to encapsulate a query condition into a reusable component that can be combined with `AND`/`OR` logic and passed into JPA's query execution mechanism.
 
-Trong Spring Data JPA, giao diện thường gặp có dạng khái niệm:
+In Spring Data JPA, the interface typically has the conceptual shape:
 
 ~~~java
 @FunctionalInterface
@@ -30,15 +30,15 @@ public interface Specification<T> {
 }
 ~~~
 
-Đoạn trên trình bày **hình thức cốt lõi** để giải thích; chữ ký/API bổ trợ có thể thay đổi theo phiên bản Spring Data. Với một `Specification<OrderEntity>`, ứng dụng diễn đạt các điều kiện qua các node của Criteria API như `cb.equal(...)`, `cb.greaterThanOrEqualTo(...)` thay vì tạo một chuỗi:
+This snippet shows the **core shape** for explanation; helper signatures/APIs may vary across Spring Data versions. With a `Specification<OrderEntity>`, the application expresses conditions via Criteria API nodes such as `cb.equal(...)` and `cb.greaterThanOrEqualTo(...)` instead of building a string:
 
 ~~~java
-// KHÔNG AN TOÀN nếu email do client cung cấp.
+// UNSAFE if email is supplied by the client.
 String hql =
     "from OrderEntity o where o.customerEmail = '" + email + "'";
 ~~~
 
-Một Specification đơn giản:
+A simple Specification:
 
 ~~~java
 static Specification<OrderEntity> emailEquals(String email) {
@@ -47,13 +47,13 @@ static Specification<OrderEntity> emailEquals(String email) {
 }
 ~~~
 
-Ở cách thứ hai, ứng dụng **diễn đạt cấu trúc so sánh** bằng API JPA. Giá trị `email` không được ghép trực tiếp thành mã HQL.
+In the second approach, the application **expresses the comparison structure** using the JPA API. The `email` value is not concatenated directly into HQL code.
 
-Điểm cần thận trọng: Specification không phải chứng nhận “mọi phần đều an toàn”. Bên trong Specification, lập trình viên vẫn có thể chọn nhầm trường nhạy cảm, cho phép toán tử không mong muốn, bỏ phạm vi tenant hoặc sử dụng đường truy vấn raw ở chỗ khác. Mức độ an toàn phụ thuộc cả **cấu trúc do ai kiểm soát, cách JPA provider chuyển đổi truy vấn và chính sách quyền thực tế**.
+A word of caution: Specification is not a certificate that "everything is safe." Inside a Specification, a developer can still select sensitive fields by mistake, permit unintended operators, omit tenant scoping, or use raw query paths elsewhere. Actual safety depends on **who controls the structure, how the JPA provider translates the query, and the enforced authorization policy**.
 
-## 2. Ranh giới tin cậy trong một bộ lọc ORM động
+## 2. Trust boundaries in a dynamic ORM filter
 
-Giả sử người dùng tìm đơn hàng theo trạng thái, giá trị và ngày tạo. Client gửi:
+Suppose a user searches for orders by status, value, and creation date. The client sends:
 
 ~~~json
 {
@@ -65,40 +65,40 @@ Giả sử người dùng tìm đơn hàng theo trạng thái, giá trị và ng
 }
 ~~~
 
-Ta tách các trách nhiệm:
+Separate the responsibilities:
 
-| Thành phần | Nguồn hoặc vai trò | Biện pháp bảo vệ |
+| Component | Source or role | Protection measure |
 | --- | --- | --- |
-| `status` | Giá trị enum client lựa chọn | Validate enum, truyền giá trị dưới dạng dữ liệu |
-| `minTotalCents` | Giá trị số trong điều kiện | Kiểm tra kiểu, range, độ chính xác |
-| `createdBefore` | Giá trị thời gian | Parse định dạng rõ ràng, timezone, range |
-| `sort` | Chọn cấu trúc `ORDER BY` | Allowlist khóa sort → property server xác định |
-| `pageSize` | Ngân sách kết quả | Chặn max tại server, không tin giới hạn UI |
-| `tenantId` | Phạm vi người dùng được xem | Lấy từ ngữ cảnh đã xác thực/ủy quyền |
-| `field/operator` (nếu client gửi bộ lọc tùy chọn) | Có khả năng điều khiển cấu trúc query | Allowlist theo cặp field/operator, không nhận cú pháp raw |
+| `status` | Client-selected enum value | Validate enum, pass value as data |
+| `minTotalCents` | Numeric condition value | Check type, range, precision |
+| `createdBefore` | Temporal value | Parse explicit format, timezone, range |
+| `sort` | `ORDER BY` structure selection | Allowlist sort keys → server-defined property |
+| `pageSize` | Result budget | Cap max server-side, never trust UI limits |
+| `tenantId` | Scope the user may view | Derived from authenticated/authorized context |
+| `field/operator` (if client submits custom filters) | Can control query structure | Allowlist field/operator pairs, reject raw syntax |
 
 ~~~mermaid
 flowchart TD
-    C["Client: JSON, query, form"] --> V["Parse + validate hợp đồng"]
-    V --> M["Map lựa chọn sang field/operator server quản lý"]
+    C["Client: JSON, query, form"] --> V["Parse + validate contract"]
+    V --> M["Map choices to server-managed fields/operators"]
     M --> S["Spring Data Specification + Criteria API"]
-    A["Authentication / authorization"] --> T["Specification scope theo tenant / đối tượng"]
-    T --> Q["Kết hợp AND với bộ lọc nghiệp vụ"]
+    A["Authentication / authorization"] --> T["Scope Specification by tenant / object"]
+    T --> Q["Combine with AND onto business filters"]
     S --> Q
     Q --> R["JpaSpecificationExecutor + Sort/Pageable"]
     R --> D["JPA provider → SQL / database"]
 ~~~
 
-Ranh giới quan trọng là **dữ liệu client không trở thành HQL/SQL source**, và **bộ lọc do client chọn không được tự loại bỏ điều kiện quyền**.
+The critical boundary is that **client data never becomes HQL/SQL source**, and **client-chosen filters can never disable authorization conditions**.
 
-## 3. ORM/HQL injection vẫn có thể xảy ra
+## 3. ORM/HQL injection can still happen
 
-HQL (Hibernate Query Language) và JPQL (Jakarta Persistence Query Language) đều là **ngôn ngữ truy vấn**. ORM chuyển đổi chúng thành SQL, nhưng nếu ứng dụng ghép input không tin cậy vào nguồn HQL/JPQL, dữ liệu vẫn có thể bị trình phân tích hiểu như cú pháp.
+HQL (Hibernate Query Language) and JPQL (Jakarta Persistence Query Language) are both **query languages**. ORMs translate them into SQL, yet if the application concatenates untrusted input into HQL/JPQL source, the data can still be interpreted as syntax by the parser.
 
-### Ví dụ HQL ghép chuỗi nguy hiểm
+### Dangerous string-concatenated HQL example
 
 ~~~java
-// KHÔNG AN TOÀN: email có thể được diễn giải thành HQL syntax.
+// UNSAFE: email could be interpreted as HQL syntax.
 String hql = "select o from OrderEntity o " +
              "where o.customerEmail = '" + email + "'";
 
@@ -107,9 +107,9 @@ List<OrderEntity> orders = entityManager
     .getResultList();
 ~~~
 
-Dữ liệu có dấu nháy hoặc biểu thức HQL bất thường có thể thay đổi ý nghĩa điều kiện. Việc `createQuery` nhận một chuỗi không tự sửa chuỗi đó.
+Data containing quotes or unusual HQL expressions can alter the condition's meaning. Passing a string to `createQuery` does not fix that string automatically.
 
-### Cùng chức năng, dùng named parameter
+### Same functionality using a named parameter
 
 ~~~java
 List<OrderEntity> orders = entityManager
@@ -122,16 +122,16 @@ List<OrderEntity> orders = entityManager
     .getResultList();
 ~~~
 
-Cấu trúc truy vấn được xác định trong mã; `email` là **giá trị được bind**.
+The query structure is defined in code; `email` is a **bound value**.
 
-Đối với native SQL, quy tắc tương tự: dùng các API bind của provider/driver. Hãy phân biệt **named parameter của JPQL/HQL** với cơ chế tham số hóa native SQL, vì hỗ trợ cú pháp placeholder có thể khác nhau theo provider và driver.
+For native SQL, the same rule applies: use the provider/driver binding APIs. Distinguish **JPQL/HQL named parameters** from native SQL parameterization mechanisms, as placeholder syntax support can differ across providers and drivers.
 
-## 4. Thiết kế một hợp đồng tìm kiếm hẹp trước khi viết Specification
+## 4. Design a narrow search contract before writing a Specification
 
-Thay vì cho client gửi nguyên một cây Criteria hoặc đoạn `where`, trước hết hãy định nghĩa một **DTO nghiệp vụ**:
+Instead of letting the client send a raw Criteria tree or a `where` clause, first define a **business DTO**:
 
 ~~~java
-// Java record, minh họa với Java hỗ trợ record.
+// Java record, illustrated with Java supporting records.
 public record OrderSearchRequest(
     String status,
     Long minTotalCents,
@@ -141,15 +141,15 @@ public record OrderSearchRequest(
 ) {}
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- `status`: chỉ cho phép `NEW`, `PAID`, `CANCELLED`; có thể bỏ trống để không lọc theo status.
-- `minTotalCents`: số nguyên không âm, tối đa một ngưỡng nghiệp vụ; có thể bỏ trống.
-- `createdBefore`: chuỗi thời gian ISO-8601 chuẩn UTC; có thể bỏ trống.
-- `sort`: `newest`, `oldest` hoặc `total_high`, không nhận tên property tùy ý.
-- `pageSize`: số nguyên trong khoảng 1–100, có giới hạn ở server.
+- `status`: only `NEW`, `PAID`, `CANCELLED` allowed; may be omitted to skip filtering by status.
+- `minTotalCents`: non-negative integer up to a business threshold; optional.
+- `createdBefore`: strict UTC ISO-8601 timestamp string; optional.
+- `sort`: `newest`, `oldest`, or `total_high`, never accepting arbitrary property names.
+- `pageSize`: integer in range 1–100, capped server-side.
 
-Ví dụ JSON hợp lệ:
+Valid JSON example:
 
 ~~~json
 {
@@ -161,7 +161,7 @@ Ví dụ JSON hợp lệ:
 }
 ~~~
 
-Ví dụ cần từ chối:
+Examples to reject:
 
 ~~~json
 {
@@ -173,16 +173,16 @@ Ví dụ cần từ chối:
 }
 ~~~
 
-JSON hợp lệ về cú pháp không có nghĩa hợp đồng hợp lệ. Để thực thi hợp đồng, cần validation ở **server** (bean validation, schema hoặc logic tương đương), cùng giới hạn bytes request tại gateway/parser.
+Syntactically valid JSON does not mean a valid contract. Enforce the contract via **server-side** validation (Bean Validation, schemas, or equivalent logic), alongside request byte-size limits at the gateway/parser.
 
-Lợi ích của DTO hẹp là ứng dụng không phải tự xây một ngôn ngữ query tổng quát chỉ để phục vụ vài bộ lọc cụ thể.
+The advantage of a narrow DTO is that the application avoids building a general-purpose query language merely to serve a few concrete filters.
 
-## 5. Specification cơ bản: cấu trúc truy vấn do server tạo
+## 5. Basic Specifications: server-built query structure
 
-Giả sử entity `OrderEntity` có các property:
+Suppose `OrderEntity` has these properties:
 
 ~~~java
-// Trích ý tưởng entity; annotation ánh xạ bảng được lược bỏ.
+// Entity sketch; table-mapping annotations omitted.
 class OrderEntity {
     Long id;
     Long tenantId;
@@ -197,7 +197,7 @@ enum OrderStatus {
 }
 ~~~
 
-Dùng các hàm Specification nhỏ, cố định trường và toán tử:
+Use small Specification helpers with fixed fields and operators:
 
 ~~~java
 import java.time.Instant;
@@ -230,29 +230,29 @@ public final class OrderSpecifications {
 }
 ~~~
 
-Điểm đáng chú ý:
+Notable points:
 
-1. `root.get("status")`, `root.get("totalCents")` và `root.get("createdAt")` là tên property **do lập trình viên chọn**.
-2. `cb.equal`, `cb.greaterThanOrEqualTo` và `cb.lessThan` là **toán tử do server định nghĩa**.
-3. `status`, `minCents` và `limit` là giá trị sau khi đã qua validation.
-4. `tenantId` phải đến từ nguồn quyền đã được server xác minh; không lấy từ một trường request mà client có thể tự khai.
+1. `root.get("status")`, `root.get("totalCents")`, and `root.get("createdAt")` are property names **chosen by the developer**.
+2. `cb.equal`, `cb.greaterThanOrEqualTo`, and `cb.lessThan` are **server-defined operators**.
+3. `status`, `minCents`, and `limit` are validated values.
+4. `tenantId` must come from a server-verified authorization source; never take it from a client-editable request field.
 
-Criteria API là cách **biểu diễn truy vấn có cấu trúc**, tránh nối thủ công HQL text. JPA provider thường biểu diễn giá trị bằng bind parameters khi sinh SQL, nhưng chi tiết literal/binding có thể phụ thuộc provider và cấu hình. **Hãy kiểm tra SQL và bind values thực tế** nếu muốn chứng minh một đường truy vấn cụ thể đáp ứng yêu cầu bảo mật; không chỉ dựa vào tên API.
+The Criteria API is a way to **express structured queries**, avoiding manual HQL string concatenation. JPA providers typically represent values using bind parameters when generating SQL, though exact literal/binding details can vary by provider and configuration. **Inspect the actual generated SQL and bound values** if you need to prove a specific query path meets security requirements; do not rely solely on the API name.
 
-### Có nên dùng JPA static metamodel?
+### Should you use the JPA static metamodel?
 
-Nếu dự án có sinh metamodel, có thể dùng các property kiểu `OrderEntity_.status` thay cho chuỗi `"status"` ở những API hỗ trợ:
+If the project generates a metamodel, use properties like `OrderEntity_.status` instead of the string `"status"` where supported:
 
 ~~~java
 return (root, query, cb) ->
     cb.equal(root.get(OrderEntity_.status), status);
 ~~~
 
-Metamodel giảm lỗi gõ tên property và hỗ trợ refactor, nhưng **không thay** việc kiểm tra quyền hay hạn chế những field được phép lọc.
+The metamodel reduces property-name typos and helps refactoring, yet **does not replace** authorization checks or restricting which fields may be filtered.
 
-## 6. Kết hợp Specification và giữ chính sách tenant
+## 6. Combining Specifications and preserving tenant policy
 
-Repository hỗ trợ Specification thường khai báo:
+A Specification-enabled repository is typically declared as:
 
 ~~~java
 public interface OrderRepository
@@ -261,7 +261,7 @@ public interface OrderRepository
 }
 ~~~
 
-Trong service, ta tạo scope bắt buộc từ danh tính đã xác minh, rồi kết hợp với các điều kiện nghiệp vụ bằng `AND`:
+In the service layer, create the mandatory scope from the verified identity, then combine business conditions with `AND`:
 
 ~~~java
 Specification<OrderEntity> spec =
@@ -283,13 +283,13 @@ Page<OrderEntity> page =
     orderRepository.findAll(spec, pageable);
 ~~~
 
-Điều quan trọng là phạm vi tenant **luôn được thêm**, kể cả khi người dùng không gửi điều kiện nào. Với sản phẩm nhiều vai trò, policy có thể phức tạp hơn (tenant, chủ sở hữu, ACL, chia sẻ giữa nhóm, loại đơn hàng); khi đó cần thiết kế scope đúng nghiệp vụ.
+Crucially, the tenant scope **is always applied**, even when the user supplies no filters. In multi-role products, policies may be richer (tenant, owner, ACLs, team sharing, order type); design scoping to match business rules.
 
-### Sai lầm với OR làm yếu điều kiện quyền
+### OR mistakes that weaken authorization conditions
 
-Giả sử mục tiêu là tìm đơn hàng trạng thái `PAID` hoặc `NEW` **trong tenant hiện tại**.
+Suppose the goal is finding orders with status `PAID` or `NEW` **within the current tenant**.
 
-Cách kết hợp đúng về logic:
+Logically sound composition:
 
 ~~~java
 Specification<OrderEntity> statusEither =
@@ -301,33 +301,33 @@ Specification<OrderEntity> scoped =
         .and(statusEither);
 ~~~
 
-Truy vấn tương đương về logic:
+Logically equivalent query:
 
 ~~~sql
 WHERE tenant_id = :tenantId
   AND (status = :paid OR status = :new)
 ~~~
 
-Một cấu trúc không đúng:
+An incorrect structure:
 
 ~~~sql
 WHERE tenant_id = :tenantId AND status = :paid
    OR status = :new
 ~~~
 
-Do ưu tiên toán tử SQL, nhánh `OR status = :new` có thể chọn bản ghi **ngoài tenant**. Specification không ngăn một lập trình viên kết hợp điều kiện quyền sai thứ tự; phải có test cross-tenant.
+Due to SQL operator precedence, the `OR status = :new` branch can select records **outside the tenant**. Specifications do not prevent developers from combining authorization conditions in the wrong order; cross-tenant tests are mandatory.
 
-**Không để bộ lọc do client cung cấp quyết định xem scope quyền có được thêm hay không.** Kể cả một filter được lưu trong database, tái sử dụng ở job nền hoặc do mô hình AI gợi ý, scope quyền phải được xác định tại thời điểm thực thi thích hợp.
+**Never let client-supplied filters decide whether the authorization scope is added.** Even if a filter is saved in the database, reused in a background job, or suggested by an AI model, the authorization scope must be established at execution time.
 
-## 7. Validation dữ liệu trước khi tạo Specification
+## 7. Data validation before building Specifications
 
-Định dạng đúng chưa phải chứng nhận quyền hoặc chứng nhận truy vấn an toàn. Validation định nghĩa **giá trị nào là hợp lệ cho tính năng**, còn Specification đảm bảo ý định truy vấn được biểu diễn bằng cấu trúc có kiểm soát.
+Correct formatting is neither proof of authorization nor proof of query safety. Validation defines **which values are valid for the feature**, while Specifications ensure query intent is expressed through controlled structure.
 
 ~~~java
 private static OrderStatus parseStatus(String raw) {
     if (raw == null) return null;
 
-    // Không tự chuyển một chuỗi lạ sang property/toán tử khác.
+    // Never turn an unfamiliar string into another property/operator.
     return switch (raw) {
         case "NEW" -> OrderStatus.NEW;
         case "PAID" -> OrderStatus.PAID;
@@ -354,22 +354,22 @@ private static Instant parseCreatedBefore(String raw) {
 }
 ~~~
 
-Trong API thật, cần trả thông báo lỗi request phù hợp, không để lỗi conversion biến thành `500`. Việc giới hạn format thời gian có thể nghiêm ngặt hơn (ví dụ UTC bắt buộc) tùy hợp đồng; `Instant.parse` chấp nhận những biểu diễn phù hợp API Java, không tự quyết định quy tắc nghiệp vụ.
+In a real API, return appropriate request-error responses so conversion errors do not turn into `500`s. Timestamp format restrictions can be stricter (e.g., mandatory UTC) per contract; `Instant.parse` accepts formats supported by the Java API rather than deciding business rules on its own.
 
-**Đừng tự chuyển tất cả input bằng `toString()`**. Object hoặc mảng ở vị trí cần scalar có thể mang ý nghĩa bất ngờ khi được chuyển kiểu.
+**Do not blindly convert all inputs via `toString()`.** Objects or arrays where scalars are expected can carry surprising values when coerced.
 
-## 8. Sorting và pagination: cũng là cấu trúc động
+## 8. Sorting and pagination: also dynamic structure
 
-Một lỗi phổ biến trong API ORM là để client chọn property sắp xếp tùy ý:
+A frequent flaw in ORM APIs is letting the client pick arbitrary sort properties:
 
 ~~~java
-// Dễ sai chính sách nếu client được chọn mọi property.
+// Prone to policy violations if clients can pick any property.
 Sort sort = Sort.by(request.sort());
 ~~~
 
-Tùy framework và API cụ thể, `Sort.by` thường xử lý property path theo cơ chế ORM chứ không nhất thiết tạo SQL injection trực tiếp. Tuy nhiên, cho client chọn mọi property có thể tạo nguy cơ **truy vấn field nhạy cảm, traversal qua quan hệ, lỗi runtime hoặc truy vấn tốn tài nguyên**. Và nếu dùng escape hatch như biểu thức raw/unsafe sort, cú pháp được kiểm soát càng quan trọng.
+Depending on the framework and API, `Sort.by` typically resolves property paths via ORM mechanisms rather than necessarily causing direct SQL injection. However, letting clients choose arbitrary properties creates risks of **querying sensitive fields, traversing associations, runtime errors, or expensive queries**. And if escape hatches like raw/unsafe sort expressions are used, controlled syntax becomes even more critical.
 
-### Ánh xạ khóa lựa chọn sang property do server chấp thuận
+### Mapping selection keys to server-approved properties
 
 ~~~java
 private static Sort parseSort(String key) {
@@ -397,17 +397,17 @@ private static Pageable parsePageable(OrderSearchRequest req) {
 }
 ~~~
 
-Ký hiệu `newest`/`oldest`/`total_high` là API contract công khai; property như `createdAt` nằm trong mã server. Thêm khóa phụ `id` giúp sắp xếp ổn định nếu nhiều bản ghi cùng thời gian/tổng tiền.
+Keys `newest`/`oldest`/`total_high` belong to the public API contract; properties like `createdAt` stay in server code. Adding secondary key `id` gives stable ordering when multiple rows share the same timestamp or total.
 
-Đừng coi phân trang là miễn phí: truy vấn count, offset lớn hoặc sắp xếp trên quan hệ phức tạp có thể tốn kém. Áp dụng giới hạn page index, max result, timeout và xem xét cursor pagination khi khối lượng dữ liệu lớn.
+Do not assume pagination is free: count queries, large offsets, or sorting across complex associations can be costly. Bound page indices, max results, timeouts, and consider cursor pagination for large data volumes.
 
-### Cảnh giác với raw/unsafe sort
+### Watch out for raw/unsafe sort
 
-Một số ORM hoặc query API cho phép truyền biểu thức sắp xếp thô (chẳng hạn `JpaSort.unsafe` trong những phiên bản hỗ trợ). Chỉ sử dụng các đường này với **biểu thức do mã nguồn kiểm soát**, không chuyển nguyên chuỗi từ client.
+Some ORMs or query APIs allow passing raw sort expressions (such as `JpaSort.unsafe` in versions that support it). Only use these paths with **source-controlled expressions**, never forwarding raw client strings.
 
-## 9. Bộ lọc nâng cao: tránh một AST truy vấn tùy ý
+## 9. Advanced filters: avoid an arbitrary query AST
 
-Có ứng dụng muốn client gửi cấu trúc:
+Some applications want clients to send structures like:
 
 ~~~json
 {
@@ -418,20 +418,20 @@ Có ứng dụng muốn client gửi cấu trúc:
 }
 ~~~
 
-Cấu trúc JSON không tự làm giá trị đáng tin. Phải xây **ma trận allowlist field/operator/value**:
+Structured JSON does not automatically make values trustworthy. Build a **field/operator/value allowlist matrix**:
 
-| Field công khai | Property JPA | Kiểu | Operator cho phép |
+| Public field | JPA property | Type | Permitted operators |
 | --- | --- | --- | --- |
 | `status` | `status` | Enum `OrderStatus` | `eq`, `in` |
-| `totalCents` | `totalCents` | Long không âm | `gte`, `lte` |
+| `totalCents` | `totalCents` | Non-negative Long | `gte`, `lte` |
 | `createdAt` | `createdAt` | Instant | `before`, `after` |
 | `customerEmail` | `customerEmail` | String | `eq`, `contains` |
-| `tenantId` | Không mở quyền chọn tùy ý | Lấy từ xác thực | **Không operator từ client** |
-| `internalNote` | Không công khai | Không áp dụng | **Không operator nào** |
+| `tenantId` | Not freely selectable | Derived from authentication | **No client operators** |
+| `internalNote` | Not public | N/A | **No operators** |
 
-Từ đó ánh xạ **cặp field/operator** sang Specification cụ thể, thay vì truyền nguyên chuỗi field/operator vào `root.get(rawField)` hoặc dùng raw query.
+Then map **(field, operator) pairs** to concrete Specifications rather than passing raw field/operator strings into `root.get(rawField)` or raw queries.
 
-Ví dụ pseudocode:
+Pseudocode example:
 
 ~~~java
 return switch (term.field() + ":" + term.operator()) {
@@ -446,11 +446,11 @@ return switch (term.field() + ":" + term.operator()) {
 };
 ~~~
 
-`parseStatusValue`, `parseLongValue` và `parseInstantValue` là các hàm kiểm tra dữ liệu JSON tương ứng, phải phân biệt giá trị scalar/mảng/object và giới hạn kiểu, độ dài, miền giá trị. Đây là **pseudocode theo hợp đồng**, không phải toàn bộ endpoint chạy được nếu chưa định nghĩa các hàm/exception.
+`parseStatusValue`, `parseLongValue`, and `parseInstantValue` are JSON-validation helpers that must distinguish scalars/arrays/objects and bound types, lengths, and domains. This is **contract pseudocode**, not a complete runnable endpoint without defining those helpers and exceptions.
 
-**Không nên xây một ngôn ngữ truy vấn tùy ý** nếu sản phẩm chỉ cần ba hoặc bốn bộ lọc. Mỗi toán tử mới làm tăng mặt phẳng truy vấn, chi phí kiểm thử và nguy cơ cấu hình quyền sai.
+**Do not build an arbitrary query language** if the product only needs three or four filters. Each new operator expands the query surface, testing burden, and risk of misconfigured permissions.
 
-## 10. Các toán tử thường gặp trong Specification
+## 10. Common operators in Specifications
 
 ### 10.1. Equality: `eq`
 
@@ -461,9 +461,9 @@ static Specification<OrderEntity> hasStatus(OrderStatus status) {
 }
 ~~~
 
-Hãy dùng enum hoặc kiểu có giá trị hữu hạn cho `status`. Nếu client gửi chuỗi tên field hoặc đoạn HQL để biểu diễn điều kiện, phải từ chối trừ khi nó thuộc contract được phép.
+Use an enum or finite-value type for `status`. If a client sends a field name or HQL snippet to express a condition, reject it unless permitted by contract.
 
-### 10.2. Range: `gte`, `lte`, `before`, `after`
+### 10.2. Ranges: `gte`, `lte`, `before`, `after`
 
 ~~~java
 static Specification<OrderEntity> maxTotalCents(Long maxCents) {
@@ -479,7 +479,7 @@ static Specification<OrderEntity> createdAfter(Instant since) {
 }
 ~~~
 
-Với khoảng thời gian, xác định rõ có **bao gồm biên** hay không. Với số tiền, cân nhắc dùng số nguyên theo đơn vị nhỏ nhất hoặc kiểu decimal thích hợp, không tùy tiện dùng floating point để so sánh giá trị tài chính.
+For time ranges, define clearly whether bounds are **inclusive**. For monetary amounts, prefer integers in minor units or appropriate decimal types rather than floating-point comparisons for financial values.
 
 ### 10.3. Membership: `IN`
 
@@ -489,21 +489,21 @@ static Specification<OrderEntity> statusIn(Set<OrderStatus> statuses) {
 }
 ~~~
 
-Trước khi tạo Specification, kiểm tra:
+Before building the Specification, verify:
 
-- Tập có từ 1 đến một số phần tử tối đa được công bố, chẳng hạn 3.
-- Từng phần tử thuộc enum được hỗ trợ.
-- Không nhận object nested ở vị trí chỉ cho phép scalar.
-- Mảng rỗng có ngữ nghĩa **rõ ràng**: ở ví dụ này là input không hợp lệ, không tự biến thành truy vấn không giới hạn.
-- Truy vấn luôn giữ scope quyền bất kể có bộ lọc `IN` hay không.
+- The set contains between 1 and a documented maximum number of items, such as 3.
+- Every item belongs to the supported enum.
+- No nested objects are accepted where scalars are expected.
+- Empty arrays have **explicit** semantics: in this example invalid input, never silently turning into an unbounded query.
+- The query always preserves authorization scope regardless of the `IN` filter.
 
-JPA provider xây biểu thức membership, nhưng cần xác minh cách binding đối với collection của provider thực tế và giới hạn số tham số, số phần tử của database.
+The JPA provider builds the membership expression, yet you must verify how the real provider binds collections and respect database parameter/item limits.
 
-### 10.4. Tìm chuỗi nguyên văn với LIKE
+### 10.4. Literal substring matching with LIKE
 
-`LIKE` mang ngữ nghĩa wildcard: `%` khớp một chuỗi bất kỳ, `_` khớp một ký tự. Dữ liệu đã được bind vẫn có thể làm **phạm vi tìm kiếm rộng hơn** nếu người dùng nhập wildcard. Đây khác với việc dữ liệu thay đổi **cú pháp** SQL.
+`LIKE` carries wildcard semantics: `%` matches any sequence, `_` matches a single character. Even bound data can **widen the search scope** if users supply wildcards. This differs from data altering SQL **syntax**.
 
-Ví dụ dùng `!` làm escape character:
+Example using `!` as the escape character:
 
 ~~~java
 private static String escapeLikeLiteral(String value) {
@@ -527,11 +527,11 @@ static Specification<OrderEntity> emailContainsLiteral(String keyword) {
 }
 ~~~
 
-Ví dụ dựa trên API `CriteriaBuilder.like` có hỗ trợ escape character; hành vi cụ thể cần được kiểm tra với JPA provider và database đang dùng. Hợp đồng nên giới hạn độ dài `keyword` và xác định có so sánh phân biệt hoa/thường, accent hay không. Với tìm kiếm phức tạp, có thể cần full-text search chuyên dụng.
+This example relies on the `CriteriaBuilder.like` overload supporting an escape character; verify exact behavior against your JPA provider and database. The contract should bound `keyword` length and specify case and accent sensitivity. For complex search, consider dedicated full-text search.
 
-### 10.5. NULL và `IS NULL`
+### 10.5. NULL and `IS NULL`
 
-SQL có ngữ nghĩa ba giá trị; `field = NULL` không giống `field IS NULL`. Nếu nghiệp vụ cho phép lọc trường chưa có giá trị:
+SQL uses three-valued logic; `field = NULL` is not the same as `field IS NULL`. If business logic allows filtering unset fields:
 
 ~~~java
 static Specification<OrderEntity> emailIsNull() {
@@ -540,11 +540,11 @@ static Specification<OrderEntity> emailIsNull() {
 }
 ~~~
 
-Cấp phép `isNull` theo **field** cụ thể. Đừng để client gửi chuỗi `"IS NULL"` như operator raw, và phải phân biệt JSON `null` với chuỗi `"null"` hoặc việc bỏ field.
+Permit `isNull` on specific **fields**. Never let clients pass raw `"IS NULL"` strings as operators, and distinguish JSON `null` from the string `"null"` or an omitted field.
 
-## 11. Joins, collections và quyền truy cập
+## 11. Joins, collections, and access control
 
-Một Specification có thể lọc theo quan hệ:
+A Specification can filter across associations:
 
 ~~~java
 static Specification<OrderEntity> customerNameEquals(String name) {
@@ -556,19 +556,19 @@ static Specification<OrderEntity> customerNameEquals(String name) {
 }
 ~~~
 
-Join cũng có rủi ro riêng:
+Joins carry their own risks:
 
-- **Không cho client tùy ý nhập relation path** như `customer.account.organization.secret`. Một path có thể làm lộ trường không được phép hoặc tạo truy vấn rất tốn tài nguyên.
-- Cho phép join qua quan hệ nào phải được quyết định từ **hợp đồng API** và chính sách quyền.
-- Với quan hệ một-nhiều, join có thể nhân bản hàng gốc; có thể cần `distinct` hoặc thiết kế query khác. Điều này ảnh hưởng phân trang/count.
-- Fetch join và pagination có tương tác khó; không tự thêm fetch join trong mọi Specification nếu chưa đánh giá.
-- Scope tenant vẫn phải ràng buộc đúng cả entity gốc và các dữ liệu liên quan theo chính sách.
+- **Never let clients pass arbitrary relation paths** such as `customer.account.organization.secret`. A path can expose unauthorized fields or trigger very expensive queries.
+- Which associations may be joined must be decided by the **API contract** and authorization policy.
+- For one-to-many associations, joins can duplicate root rows; `distinct` or a different query design may be required. This affects pagination and counts.
+- Fetch joins and pagination interact subtly; do not add fetch joins inside every Specification without evaluating them.
+- Tenant scope must properly constrain both the root entity and joined data per policy.
 
-Cần kiểm tra truy vấn thật sinh ra, SQL plan và tính đúng của dữ liệu trả về. Một Specification có vẻ hợp lệ về cấu trúc nhưng join nhầm bảng hoặc bỏ giới hạn tenant vẫn là lỗi quan trọng.
+Inspect the actual generated queries, SQL plans, and returned data accuracy. A Specification that looks structurally valid yet joins the wrong table or drops tenant bounds remains a serious defect.
 
-## 12. Phân biệt injection với authorization failure trong ORM
+## 12. Distinguishing injection from authorization failures in ORMs
 
-Xét truy vấn Criteria:
+Consider this Criteria query:
 
 ~~~java
 static Specification<OrderEntity> byId(Long id) {
@@ -576,9 +576,9 @@ static Specification<OrderEntity> byId(Long id) {
 }
 ~~~
 
-Điều kiện này có thể không chứa SQL injection, nhưng nếu user A được phép tự chọn `id` của đơn hàng thuộc user B, API có thể bị **broken object-level authorization (BOLA/IDOR)**.
+This condition may contain no SQL injection, yet if user A can choose user B's order `id`, the API suffers from **broken object-level authorization (BOLA/IDOR)**.
 
-Một điều kiện quyền tương ứng:
+A corresponding authorization condition:
 
 ~~~java
 static Specification<OrderEntity> ownedBy(Long userId) {
@@ -587,7 +587,7 @@ static Specification<OrderEntity> ownedBy(Long userId) {
 }
 ~~~
 
-Sau đó kết hợp điều kiện **cùng lúc**:
+Then combine both conditions **together**:
 
 ~~~java
 Specification<OrderEntity> spec =
@@ -595,75 +595,75 @@ Specification<OrderEntity> spec =
       .and(ownedBy(authenticatedUserId));
 ~~~
 
-Trong hệ thống nhiều tenant, có thể cần thêm `inTenant(authenticatedTenantId)`. Chính sách này khác tùy sản phẩm; không coi một điều kiện `tenantId` là đủ trong mọi mô hình quyền.
+In multi-tenant systems, `inTenant(authenticatedTenantId)` may also be needed. Policies vary by product; never treat a single `tenantId` predicate as sufficient for all permission models.
 
-**Cần tách ba câu hỏi:**
+**Separate three questions:**
 
-| Câu hỏi | Loại kiểm soát |
+| Question | Control category |
 | --- | --- |
-| Input có đúng kiểu và thuộc miền nghiệp vụ không? | Input validation |
-| Input có trở thành cú pháp HQL/SQL do client điều khiển không? | Structured query + parameter binding |
-| Người gọi có quyền xem/chỉnh bản ghi đó không? | Authorization theo hành động và đối tượng |
+| Does the input have the right type and business domain? | Input validation |
+| Can the input become client-controlled HQL/SQL syntax? | Structured query + parameter binding |
+| Is the caller authorized to read/modify that record? | Action- and object-level authorization |
 
-Cả ba đều cần nhưng giải quyết ba vấn đề khác nhau.
+All three are necessary and address three different problems.
 
-## 13. Specification không tự bảo vệ thao tác ghi
+## 13. Specifications do not automatically protect write operations
 
-Nhiều ví dụ Specification dùng với `findAll`, nhưng hệ thống cũng có chức năng sửa/xóa hàng loạt. Không được suy rằng “API tìm kiếm đã có scope an toàn” thì các thao tác `update`/`delete` khác cũng được bảo vệ.
+Many Specification examples use `findAll`, yet systems also perform bulk updates and deletes. Never assume "the search API is properly scoped, so `update`/`delete` paths are safe too."
 
-Ví dụ một chức năng xóa các đơn hàng đã hủy cần:
+For example, deleting cancelled orders requires:
 
-1. Xác định chủ thể có **quyền xóa** ở cấp phù hợp (khác quyền đọc).
-2. Giới hạn **tenant, trạng thái và tập đối tượng** trong điều kiện hiệu lực của lệnh xóa.
-3. Xác định tác dụng khi có bản ghi ngoài quyền: từ chối toàn bộ hay xử lý một phần.
-4. Sử dụng parameterized HQL/JPQL hoặc API Criteria tương ứng cho giá trị, không ghép ID/status vào query text.
-5. Kiểm soát giới hạn số bản ghi, transaction, optimistic locking/audit và side effect.
+1. Verifying the principal has **delete permission** at the appropriate level (distinct from read permission).
+2. Constraining **tenant, status, and target set** in the effective delete condition.
+3. Defining behavior when out-of-scope records appear: reject entirely or process partially.
+4. Using parameterized HQL/JPQL or the matching Criteria API for values, never concatenating IDs/statuses into query text.
+5. Enforcing row limits, transactions, optimistic locking/auditing, and side-effect checks.
 
-Nếu dùng bulk update/delete, cần hiểu hành vi riêng của JPA đối với persistence context, entity callbacks, cascade và kiểm tra version, thay vì mặc nhiên giả định hành vi giống `save(entity)`. Specification chỉ là một cơ chế biểu diễn predicate; **không tự quyết định chính sách thay đổi dữ liệu**.
+If using bulk updates/deletes, understand JPA's distinct behavior regarding the persistence context, entity callbacks, cascades, and version checks instead of assuming `save(entity)` semantics. Specifications merely express predicates; **they do not enforce data-modification policies automatically**.
 
-## 14. Vấn đề nguồn gốc dữ liệu: admin, database, queue và AI
+## 14. Data origin issues: admins, databases, queues, and AI
 
-Đừng chỉ xem form của user thường là nguồn không tin cậy:
+Do not treat only standard user forms as untrusted sources:
 
-- **Admin** có quyền vận hành nhưng giá trị họ nhập, import hoặc sao chép vẫn cần được xử lý như dữ liệu khi đưa vào HQL/SQL.
-- **Bản ghi trong database** có thể được nhập từ lâu; khi đọc ra để tạo truy vấn mới, nó không tự an toàn cho việc ghép chuỗi.
-- **Queue và worker** có thể chuyển tiếp một filter từ client; worker cần bảo vệ tại lần thực thi.
-- **AI-generated filters** là các đề xuất có thể sai hoặc chịu prompt injection; không tự động cấp quyền dùng field/operator tùy ý chỉ vì JSON do mô hình tạo trông đúng cấu trúc.
+- **Admins** hold operational authority, yet values they enter, import, or copy must still be treated as data when passed into HQL/SQL.
+- **Database records** may have been entered long ago; when read back to build a new query, they are not automatically safe for string concatenation.
+- **Queues and workers** may forward client filters; workers must enforce protection at execution time.
+- **AI-generated filters** are proposals that may be wrong or subject to prompt injection; never grant arbitrary field/operator access just because model-generated JSON looks well-formed.
 
-Ví dụ dữ liệu đã lưu:
+Stored data example:
 
 ~~~text
-Request client
-  → lưu tên bộ lọc bằng ORM an toàn
-  → scheduler đọc lại cấu hình bộ lọc
-  → ghép text bộ lọc vào HQL
-  → lỗi second-order injection có thể xuất hiện
+Client request
+  → save filter name using safe ORM
+  → scheduler reads filter configuration
+  → concatenates filter text into HQL
+  → second-order injection vulnerability may appear
 ~~~
 
-Cách phòng vệ là **lưu một DTO/AST có allowlist**, kiểm tra lại khi thực thi và xây Specification từ các node được phép. Nếu cấu hình có thể đã cũ, cần chính sách version/schema migration phù hợp. Tất cả các lần thực thi phải kiểm tra quyền trong ngữ cảnh tác vụ, không tin rằng request tạo cấu hình trước đây đã phân quyền mãi mãi.
+The defense is **storing an allowlisted DTO/AST**, revalidating it at execution time, and building Specifications from permitted nodes. If legacy configurations exist, apply an appropriate versioning/schema migration policy. Every execution must check permissions in the task's context rather than assuming the request that created the configuration holds eternal authority.
 
-## 15. Những cách dùng ORM/Specification dễ sai
+## 15. Common mistakes with ORM/Specifications
 
-| Anti-pattern | Vấn đề | Hướng sửa |
+| Anti-pattern | Issue | Remediation |
 | --- | --- | --- |
-| `"where o.email = '" + email + "'"` | HQL string concatenation nguy hiểm | `:email` + `setParameter` hoặc Criteria/Specification |
-| Native SQL ghép input sau khi dùng repository | ORM không sửa chuỗi SQL đã bị ghép | Bind tham số của native query/driver |
-| Client chọn raw `field`/`operator` | Có thể điều khiển cấu trúc, truy cập trường ngoài hợp đồng | Allowlist cặp field/operator |
-| `root.get(request.field())` cho mọi property | Có thể vượt chính sách field hoặc tạo traversal/performance issue | Map khóa công khai sang property server chỉ định |
-| `Sort.by(request.sort())` không giới hạn | Có thể chạm property không được công khai hoặc query nặng | Allowlist sort và page size |
-| Raw/unsafe sort từ client | Biểu thức động có thể bị diễn giải như cú pháp | Chỉ mảnh expression do server sở hữu |
-| `scope.or(userFilter)` | Bộ lọc có thể mở rộng qua ngoài phạm vi quyền | `scope.and(userFilter)` với ngoặc đúng |
-| Thực thi toàn bộ object filter JSON | Object có thể chứa ngữ nghĩa query không mong muốn | DTO hẹp, translate sang Spec đã được phép |
-| Tự động join mọi relation do client nêu | Có thể lộ dữ liệu và làm query rất tốn | Cố định quan hệ được lọc/đọc |
-| Tin rằng Specification luôn bind mọi literal | Provider/config có thể có khác biệt | Kiểm tra SQL được sinh, giữ giá trị qua API thích hợp |
-| Không giới hạn count/offset/page | Truy vấn hợp lệ vẫn có thể gây quá tải | Page size, timeout, quota, index |
-| Truy vấn đọc đã an toàn nên thao tác xóa cũng an toàn | Quyền và side effect khác nhau | Kiểm tra quyền theo hành động tại query thực thi |
+| `"where o.email = '" + email + "'"` | Dangerous HQL string concatenation | `:email` + `setParameter` or Criteria/Specification |
+| Native SQL concatenating input after repository calls | ORM cannot fix an already concatenated SQL string | Bind native query/driver parameters |
+| Client picks raw `field`/`operator` | Can control structure, access out-of-contract fields | Allowlist field/operator pairs |
+| `root.get(request.field())` for any property | Can bypass field policies or cause traversal/performance issues | Map public keys to server-specified properties |
+| Unbounded `Sort.by(request.sort())` | Can hit unexposed properties or heavy queries | Allowlist sort options and page sizes |
+| Raw/unsafe sort from client | Dynamic expression may be interpreted as syntax | Use only server-owned expression fragments |
+| `scope.or(userFilter)` | Filter can widen beyond authorization scope | `scope.and(userFilter)` with proper parentheses |
+| Executing raw JSON filter object directly | Object may carry unintended query semantics | Narrow DTO, translate to permitted Specs |
+| Auto-joining every client-named relation | Can leak data and make queries very expensive | Fix filterable/readable associations |
+| Assuming Specifications always bind every literal | Provider/config differences can exist | Inspect generated SQL, pass values via proper APIs |
+| No limit on count/offset/page | Valid queries can still cause overload | Page size, timeouts, quotas, indexes |
+| Assuming delete is safe because read query is safe | Permissions and side effects differ | Check action permissions on executing queries |
 
-Cần đọc code tại **đích thực thi**, không chỉ nhìn tên API hoặc annotation. Nếu cuối cùng vẫn có một đoạn `createQuery(untrustedString)`, nguy cơ injection chưa được loại bỏ.
+Read code at **the actual execution target**, not merely API names or annotations. If `createQuery(untrustedString)` still sits at the end, the injection risk remains.
 
-## 16. Một dịch vụ tìm kiếm hoàn chỉnh theo hướng có cấu trúc
+## 16. A complete structured search service
 
-Đoạn code dưới đây minh họa đường đi tổng thể; các lớp entity, repository, exception và thành phần xác thực phải được định nghĩa theo dự án.
+The code below illustrates the end-to-end path; entity classes, repositories, exceptions, and authentication components must be defined per project.
 
 ~~~java
 public Page<OrderEntity> searchOrders(
@@ -679,7 +679,7 @@ public Page<OrderEntity> searchOrders(
     Instant before = parseCreatedBefore(request.createdBefore());
     Pageable pageable = parsePageable(request);
 
-    // tenantId lấy từ ngữ cảnh quyền, không từ request.
+    // tenantId comes from the authorization context, not the request.
     Long tenantId = principal.getTenantId();
 
     Specification<OrderEntity> spec =
@@ -699,46 +699,46 @@ public Page<OrderEntity> searchOrders(
 }
 ~~~
 
-### Điều gì đã được cố định?
+### What has been fixed?
 
-| Vị trí | Ai quyết định? | Lý do |
+| Position | Who decides? | Reason |
 | --- | --- | --- |
-| Entity và các property được lọc | Server | Không nhận raw entity/table/property path tùy ý |
-| Toán tử `equal/gte/lessThan` | Server | Không nhận raw HQL/SQL operator |
-| Giá trị status/số tiền/ngày | Client, sau validation | Được truyền vào Criteria API như dữ liệu |
-| Tenant scope | Principal đã xác thực + chính sách | Bắt buộc, client không thể vô hiệu hóa |
-| Sort và page size | Client chọn khóa hợp lệ; server ánh xạ | Giới hạn query và tập property |
-| Thực thi | JPA provider/repository | Kiểm soát kết quả, quota, timeout theo hệ thống |
+| Entity and filterable properties | Server | Never accepts arbitrary raw entity/table/property paths |
+| `equal/gte/lessThan` operators | Server | Never accepts raw HQL/SQL operators |
+| Status/amount/date values | Client, post-validation | Passed to Criteria API strictly as data |
+| Tenant scope | Authenticated principal + policy | Mandatory, client cannot disable it |
+| Sort and page size | Client picks valid keys; server maps | Bounds queries and property set |
+| Execution | JPA provider/repository | Enforces result caps, quotas, timeouts per system |
 
-Trong hệ thống thực, phần trả về nên là DTO hoặc projection phù hợp với quyền, không mặc nhiên serialize toàn bộ entity có quan hệ nhạy cảm. Serialization quan hệ lazy và vòng tham chiếu có thể tạo thêm vấn đề về hiệu năng hoặc lộ dữ liệu, dù query đã có predicate đúng.
+In real systems, return DTOs or authorization-appropriate projections rather than blindly serializing full entities with sensitive associations. Lazy-relation serialization and reference cycles can cause additional performance or data-exposure issues even when query predicates are correct.
 
-## 17. Kiểm thử Specification an toàn
+## 17. Testing safe Specifications
 
-Kiểm thử nên tách hai hướng: **khả năng input thay đổi truy vấn** và **quyền trên dữ liệu**. Môi trường kiểm thử cần dữ liệu mẫu ở ít nhất hai tenant, người dùng có các quyền khác nhau và nhiều trạng thái đơn hàng.
+Tests should split into two tracks: **whether input can alter the query** and **data access permissions**. Test environments need fixtures across at least two tenants, users with different roles, and multiple order statuses.
 
-### 17.1. Bảng trường hợp
+### 17.1. Case matrix
 
-| Nhóm | Đầu vào | Kỳ vọng |
+| Group | Input | Expectation |
 | --- | --- | --- |
-| Status hợp lệ | `PAID` | Chỉ các đơn hàng PAID trong scope |
-| Status sai | Chuỗi lạ, object thay string | Từ chối request |
-| Số tiền biên | -1, 0, max, max+1 | Hành vi theo hợp đồng |
-| Timestamp sai | Ngày không tồn tại, timezone sai quy tắc | Từ chối |
-| Sort sai | Property không có trong allowlist | Từ chối trước query |
-| Page size quá lớn | 1000 khi max=100 | Từ chối hoặc ép về trần theo contract rõ |
-| HQL-like input | Chuỗi chứa dấu nháy, toán tử hoặc chú thích trong trường text | Không trở thành cú pháp truy vấn |
-| Bộ lọc nâng cao | `field=internalNote`, `op=raw` | Không được cấp phép |
-| Logic kết hợp | Status OR nhưng tenant vẫn bắt buộc | Không trả bản ghi tenant khác |
-| Join | Lọc quan hệ được phép và không được phép | Không mở đường truy cập field ngoài hợp đồng |
-| Dữ liệu đã lưu | Filter từ DB/queue được tái thực thi | Được validate lại |
-| Authorization | User tenant A yêu cầu order tenant B | Không đọc/sửa dữ liệu ngoài quyền |
-| Tài nguyên | Nhiều filter, keyword dài, phân trang xa | Giới hạn chi phí, timeout/quota phù hợp |
+| Valid status | `PAID` | Only PAID orders in scope |
+| Invalid status | Unknown string, object instead of string | Request rejected |
+| Boundary amount | -1, 0, max, max+1 | Behavior matches contract |
+| Invalid timestamp | Non-existent date, wrong timezone rules | Rejected |
+| Invalid sort | Property absent from allowlist | Rejected before querying |
+| Oversized page size | 1000 when max=100 | Rejected or clamped per explicit contract |
+| HQL-like input | String with quotes, operators, or comments in text fields | Never becomes query syntax |
+| Advanced filter | `field=internalNote`, `op=raw` | Not permitted |
+| Combining logic | Status OR while tenant remains mandatory | Never returns other tenant's records |
+| Joins | Filter permitted and unpermitted associations | Opens no path to out-of-contract fields |
+| Stored data | Filter from DB/queue re-executed | Revalidated |
+| Authorization | Tenant A user requests tenant B order | Cannot read/modify unauthorized data |
+| Resources | Many filters, long keyword, deep pagination | Cost bounded, timeouts/quotas applied |
 
-### 17.2. Unit test cho hàm Specification
+### 17.2. Unit testing Specification helpers
 
 ~~~java
-// Ví dụ JUnit 5 kết hợp dữ liệu mẫu trong một test repository.
-// Có thể dùng @DataJpaTest và một DB test phù hợp với production dialect.
+// JUnit 5 example using fixture data in a repository test.
+// Can use @DataJpaTest and a test DB matching production dialect.
 @Test
 void scopedSpecificationDoesNotReturnOtherTenant() {
     Long tenantA = 10L;
@@ -756,9 +756,9 @@ void scopedSpecificationDoesNotReturnOtherTenant() {
 }
 ~~~
 
-Kiểm thử này cần fixtures có dữ liệu của tenant khác, không chỉ database rỗng. Dùng database hoặc dialect tương thích giúp phát hiện khác biệt về `LIKE`, `NULL`, kiểu thời gian và cách SQL được sinh.
+This test needs fixtures containing another tenant's data, not an empty database. Using a compatible database or dialect catches differences in `LIKE`, `NULL`, temporal types, and generated SQL.
 
-### 17.3. Kiểm thử HQL binding
+### 17.3. Testing HQL binding
 
 ~~~java
 @Test
@@ -772,74 +772,74 @@ void hqlValueRemainsData() {
         .setParameter("email", unusualEmail)
         .getResultList();
 
-    // Với fixtures không chứa email bằng đúng chuỗi trên,
-    // truy vấn không được mở rộng thành "tất cả bản ghi".
+    // With fixtures lacking an email equal to that exact string,
+    // the query must not expand to "all records".
     assertThat(result).isEmpty();
 }
 ~~~
 
-Cùng payload, thêm kiểm thử đường Criteria/Specification tạo từ trường text được phép nếu API thực hỗ trợ tìm email. Không nên chỉ kiểm tra số lượng kết quả; hãy quan sát cách driver/provider tạo SQL và bind values nếu có điều kiện.
+With the same payload, also test the Criteria/Specification path on allowed text fields if the real API supports email search. Do not check only result counts; observe how the driver/provider builds SQL and binds values where possible.
 
-### 17.4. Test quyền độc lập
+### 17.4. Independent authorization tests
 
-Giữ input đúng kiểu và cùng query logic, nhưng thay principal:
+Keep valid typed inputs and identical query logic, varying only the principal:
 
-1. Người không có quyền `orders:read` phải bị từ chối.
-2. Tenant A không thể xem đơn hàng tenant B.
-3. Người có quyền xem nhưng không có quyền xóa không thể gọi tác vụ xóa.
-4. Nếu input có `OR` hoặc danh sách ID, điều kiện quyền vẫn áp dụng cho **mọi nhánh**.
-5. Không có side effect nếu request bị từ chối.
+1. Users without `orders:read` must be denied.
+2. Tenant A cannot view tenant B's orders.
+3. Users with read permission but without delete permission cannot invoke delete actions.
+4. When input includes `OR` or ID lists, authorization conditions still apply to **every branch**.
+5. No side effects occur when a request is denied.
 
-Test SQL injection và test authorization phải có ca riêng, đồng thời có ca kết hợp để phát hiện khi lỗi cấu trúc query làm suy yếu phạm vi quyền.
+SQL injection tests and authorization tests must have dedicated cases, plus combined cases to detect when query-structure bugs weaken authorization scope.
 
-## 18. Checklist code review
+## 18. Code review checklist
 
-- [ ] Client gửi DTO/bộ lọc có hợp đồng rõ ràng, không gửi raw HQL/JPQL/native SQL.
-- [ ] Các Specification dùng property và operator **do server quản lý**, không truyền nguyên raw field/operator tới query.
-- [ ] Giá trị được validate và đưa qua Criteria/binding theo API provider; không ghép vào nguồn query.
-- [ ] Kiểm tra các chỗ `createQuery`, `createNativeQuery`, raw SQL, string interpolation và unsafe sort.
-- [ ] `AND/OR` có dấu ngoặc logic đúng; tenant/owner scope không thể bị một nhánh user filter phủ qua.
-- [ ] Tên field sort, hướng sort, page size, page index và số filter được giới hạn.
-- [ ] `IN`, range, `LIKE`, `NULL` có ngữ nghĩa được định nghĩa và test các giá trị biên.
-- [ ] Joins và traversal quan hệ chỉ theo tập được phép; pagination/count không bị nhân bản hàng ngoài ý muốn.
-- [ ] Được kiểm tra quyền theo **principal, hành động, đối tượng, tenant**, không tin request tự khai role/tenant.
-- [ ] Query đọc và thao tác ghi/xóa đều có kiểm tra quyền riêng.
-- [ ] Truy vấn có giới hạn tài nguyên, quyền DB tối thiểu và cơ chế ghi log/audit không lộ dữ liệu nhạy cảm.
-- [ ] Test tích hợp có dữ liệu ít nhất hai tenant và kiểm tra SQL/provider thực tế khi cần.
-- [ ] Dữ liệu từ DB, queue, file hay AI vẫn được validate trước lần tạo query mới.
-- [ ] Bất kỳ đầu ra nào được render thành HTML hoặc dùng ở template/AI đều có **phòng vệ theo ngữ cảnh riêng**, không dựa vào Specification.
+- [ ] Clients submit DTOs/filters with explicit contracts, never raw HQL/JPQL/native SQL.
+- [ ] Specifications use **server-managed** properties and operators, never passing raw fields/operators to queries.
+- [ ] Values are validated and passed via Criteria/binding per provider API; never concatenated into query source.
+- [ ] Call sites for `createQuery`, `createNativeQuery`, raw SQL, string interpolation, and unsafe sorts are audited.
+- [ ] `AND/OR` logic uses proper parentheses; tenant/owner scope cannot be overridden by a user-filter branch.
+- [ ] Sort field names, sort directions, page size, page index, and filter count are bounded.
+- [ ] `IN`, range, `LIKE`, and `NULL` have defined semantics and boundary tests.
+- [ ] Joins and association traversals follow only allowed sets; pagination/counts suffer no unintended row multiplication.
+- [ ] Permissions are checked by **principal, action, object, tenant**, never trusting self-declared roles/tenants in requests.
+- [ ] Both read queries and write/delete operations have dedicated permission checks.
+- [ ] Queries enforce resource limits, least-privilege DB roles, and logging/auditing without sensitive data leaks.
+- [ ] Integration tests include at least two tenants' data and inspect real SQL/provider behavior as needed.
+- [ ] Data from DB, queues, files, or AI is revalidated before building new queries.
+- [ ] Any output rendered to HTML or used in templates/AI has **context-specific defenses**, not relying on Specifications.
 
-## 19. Tình huống tự luyện
+## 19. Practice scenarios
 
-**Tình huống A — Dùng Specification nhưng cho client chọn property.** API gọi `root.get(request.field())` mà không kiểm tra field. Có chắc là SQL injection không?
+**Scenario A — Using Specifications while letting the client pick properties.** An API calls `root.get(request.field())` without validating the field. Is this definitely SQL injection?
 
-**Phân tích:** Không nhất thiết tạo SQL injection giống nối raw HQL, vì Criteria provider thường xử lý property path theo metadata entity. Nhưng thiết kế vẫn có thể cho lọc field không được công khai, gây lỗi runtime hoặc tăng chi phí. Cần allowlist field và các quan hệ được phép.
+**Analysis:** Not necessarily SQL injection like concatenating raw HQL, because the Criteria provider typically resolves property paths against entity metadata. Still, the design can allow filtering on unexposed fields, cause runtime errors, or inflate query costs. Allowlist permitted fields and associations.
 
-**Tình huống B — HQL vẫn ghép chuỗi.** Service dùng Spring Data JPA cho hầu hết chức năng, nhưng báo cáo đặc biệt gọi `createQuery("from OrderEntity where status = '" + status + "'")`. Có còn rủi ro injection?
+**Scenario B — Concatenated HQL still exists.** A service uses Spring Data JPA for most features, yet a special report calls `createQuery("from OrderEntity where status = '" + status + "'")`. Does injection risk remain?
 
-**Phân tích:** Có. ORM không tự bảo vệ một chuỗi HQL đã được ghép từ dữ liệu client. Dùng named parameter/Criteria API và validate status enum.
+**Analysis:** Yes. An ORM does not protect an HQL string already concatenated from client data. Use named parameters/Criteria API and validate the status enum.
 
-**Tình huống C — Điều kiện scope bị OR.** Specification kết hợp `inTenant(A).or(hasStatus(PAID))`. Vì sao nguy hiểm?
+**Scenario C — Scope condition combined with OR.** A Specification combines `inTenant(A).or(hasStatus(PAID))`. Why is this dangerous?
 
-**Phân tích:** Truy vấn có thể chọn mọi đơn PAID, kể cả ngoài tenant A, do `OR` mở rộng phạm vi. Scope quyền nên kết hợp `AND` với nhóm điều kiện nghiệp vụ đã được giới hạn.
+**Analysis:** The query can match all PAID orders, including those outside tenant A, because `OR` widens the scope. Authorization scope must combine via `AND` with the bounded business condition group.
 
-**Tình huống D — Sort string lạ.** Client gửi tên property thuộc quan hệ nội bộ cho endpoint tìm kiếm. ORM từ chối bằng exception. Đã đủ phòng vệ chưa?
+**Scenario D — Unrecognized sort string.** A client passes an internal relation property name to the search endpoint. The ORM rejects it with an exception. Is that sufficient defense?
 
-**Phân tích:** Chưa. API phải định nghĩa allowlist sort, trả lỗi request có kiểm soát và giới hạn độ phức tạp; không coi lỗi runtime là chính sách kiểm soát hợp lệ.
+**Analysis:** No. The API must define a sort allowlist, return controlled request errors, and cap complexity; never treat runtime exceptions as a valid access-control policy.
 
-**Tình huống E — Truy vấn đã bind nhưng trả cả entity.** Controller serialize nguyên `OrderEntity` có liên kết sang dữ liệu khách hàng nhạy cảm. Có thể kết luận an toàn vì Specification có tenant scope?
+**Scenario E — Bound query returns the entire entity.** A controller serializes the raw `OrderEntity`, which links to sensitive customer data. Can it be considered safe because the Specification has tenant scope?
 
-**Phân tích:** Không. Cần kiểm soát trường trả về, relation serialization và quyền theo đối tượng. Injection prevention không thay cho data exposure prevention.
+**Analysis:** No. Control returned fields, relation serialization, and object-level permissions. Injection prevention does not replace data-exposure prevention.
 
-**Tình huống F — AI tạo bộ lọc.** Một chatbot tạo JSON `{"field":"internalNote","operator":"contains","value":"secret"}`. Có được đưa thẳng sang Specification không?
+**Scenario F — AI generates a filter.** A chatbot outputs JSON `{"field":"internalNote","operator":"contains","value":"secret"}`. Can it go straight into a Specification?
 
-**Phân tích:** Không. Dữ liệu mô hình sinh là nguồn không đáng tin cậy cho chính sách quyền và cấu trúc query. Cần validate theo hợp đồng field/operator/value của server, giới hạn quyền tool và phạm vi dữ liệu.
+**Analysis:** No. Model-generated output is an untrusted source for authorization policies and query structure. Validate against the server's field/operator/value contract, limit tool privileges, and restrict data scope.
 
-## 20. Ghi nhớ
+## 20. Key takeaways
 
-- **Specification an toàn** nghĩa là xây điều kiện truy vấn bằng **các thành phần có cấu trúc do ứng dụng kiểm soát**, không ghép dữ liệu không tin cậy vào HQL/SQL source.
-- **Field/operator** cần allowlist theo nghiệp vụ; **value** cần validation và truyền qua Criteria/binding. Dùng ORM không miễn trừ việc đánh giá SQL thực tế.
-- Luôn kết hợp **scope tenant/chủ sở hữu bằng AND** với điều kiện lọc của người dùng; `OR` và joins sai có thể làm rò rỉ dữ liệu mà không cần SQL injection.
-- `LIKE`, `IN`, `NULL`, khoảng thời gian, sort và pagination đều cần hợp đồng riêng; giới hạn chi phí truy vấn là một phần của phòng vệ theo lớp.
-- **Authentication, authorization, quyền tối thiểu và kiểm thử tích hợp** là các cơ chế khác với chống injection, nhưng bắt buộc phối hợp.
-- Dữ liệu từ admin, DB, queue hoặc AI vẫn phải giữ vai trò **dữ liệu** ở lần thực thi truy vấn kế tiếp, không tự trở thành cú pháp.
+- **Safe Specifications** mean building query conditions from **application-controlled structured components**, never concatenating untrusted data into HQL/SQL source.
+- **Fields/operators** require business allowlists; **values** require validation and passing via Criteria/binding. Using an ORM does not exempt you from evaluating the actual SQL.
+- Always combine **tenant/owner scope with AND** onto user filter conditions; faulty `OR`s and joins can leak data without SQL injection.
+- `LIKE`, `IN`, `NULL`, date ranges, sorting, and pagination each need explicit contracts; bounding query cost is part of layered defense.
+- **Authentication, authorization, least privilege, and integration testing** are distinct from injection prevention, yet must work together.
+- Data from admins, DBs, queues, or AI must remain strictly **data** at subsequent query executions, never turning into syntax.

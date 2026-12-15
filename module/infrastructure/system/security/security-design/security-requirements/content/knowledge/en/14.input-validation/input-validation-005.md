@@ -1,88 +1,88 @@
-# Length validation — Đặc tả giới hạn độ dài đầu vào
+# Length validation — Input length limit specification
 
-## 1. Vì sao “tối đa 100 ký tự” chưa phải một yêu cầu đầy đủ?
+## 1. Why is "maximum 100 characters" not a complete requirement?
 
-Một API ghi rằng tên hiển thị được dài tối đa 100 ký tự. Giao diện đếm ký tự nhìn thấy, dịch vụ Java dùng `String.length()`, còn hệ thống lưu trữ giới hạn số byte. Cùng một chuỗi có thể được giao diện chấp nhận, bị API từ chối hoặc chỉ thất bại khi ghi xuống đích lưu.
+An API states that display names may be at most 100 characters long. The UI counts visible characters, the Java service uses `String.length()`, and the storage system limits byte count. The same string can be accepted by the UI, rejected by the API, or fail only when written to storage.
 
-Sự khác biệt này không chỉ gây lỗi trải nghiệm. Đầu vào rất dài có thể làm tốn bộ nhớ, kéo dài thời gian phân tích cú pháp, tăng chi phí biểu thức chính quy, phình hàng đợi hoặc làm phát sinh dữ liệu bị cắt ngầm. Nếu giá trị được dùng làm định danh, việc cắt ngầm còn có thể khiến hai đầu vào khác nhau trở thành cùng một giá trị.
+This mismatch does more than cause UX bugs. Oversized inputs can consume memory, prolong parsing time, spike regular expression costs, bloat queues, or trigger silent truncation. If a value serves as an identifier, silent truncation can even collapse two distinct inputs into the same value.
 
-Trong chương Input validation, **length validation** là việc kiểm tra kích thước đầu vào theo một đơn vị và một giai đoạn xử lý đã xác định. Mục tiêu là chuyển rủi ro thành yêu cầu có thể đo và kiểm chứng: chấp nhận đúng dữ liệu nghiệp vụ, giới hạn chi phí xử lý, từ chối đầu vào vượt ngưỡng trước khi gây tác động không mong muốn.
+In the Input Validation chapter, **length validation** checks input size according to a specified unit and processing stage. The goal is to translate risk into measurable and verifiable requirements: accepting valid business data, capping processing costs, and rejecting over-threshold input before unintended effects occur.
 
-Một đặc tả độ dài cần có:
+A length specification should state:
 
-- Đối tượng được đo: toàn request, một field, từng phần tử hay tổng một danh sách.
-- Đơn vị đo: byte, UTF-16 code unit, Unicode code point hoặc grapheme cluster.
-- Thời điểm đo: trước giải mã, sau giải mã, sau chuẩn hóa hay trước khi ghi vào đích.
-- Biên dưới và biên trên, có bao gồm giá trị bằng biên hay không.
-- Quy tắc cho field thiếu, `null`, chuỗi rỗng và khoảng trắng.
-- Hành vi khi vượt giới hạn và bằng chứng cho thấy không có tác động nghiệp vụ.
+- Target measured: whole request, single field, each element, or total of a list.
+- Measurement unit: byte, UTF-16 code unit, Unicode code point, or grapheme cluster.
+- Measurement timing: before decoding, after decoding, after normalization, or before writing to destination.
+- Lower and upper bounds, and whether boundary values are inclusive.
+- Rules for missing fields, `null`, empty strings, and whitespace.
+- Behavior on overflow and evidence showing no business effects occurred.
 
-Các ngưỡng trong bài là ví dụ thiết kế, không phải giá trị chuẩn bắt buộc cho mọi ứng dụng.
+Thresholds in this lesson are design examples, not mandatory standard values for every application.
 
-## 2. Độ dài phải gắn với một đơn vị cụ thể
+## 2. Length must be tied to a concrete unit
 
 ### 2.1. Byte
 
-Byte phù hợp khi giới hạn dữ liệu trên đường truyền, kích thước buffer, file, message hoặc một đích lưu có ràng buộc theo byte. Với văn bản, phải chỉ rõ encoding.
+Bytes suit limits on wire data, buffer sizes, files, messages, or storage targets with byte constraints. For text, specify the encoding.
 
-Ví dụ, độ dài UTF-8 của chuỗi không thể suy ra bằng cách lấy số ký tự nhân với một hằng số rồi coi đó là số byte thực tế. Hệ thống phải đo hoặc tính đúng theo encoding đã thống nhất.
+For instance, a string's UTF-8 byte length cannot be inferred by multiplying character count by a constant and treating that as actual bytes. The system must measure or compute according to the agreed encoding.
 
-Cũng cần phân biệt:
+Also distinguish:
 
-- Byte của HTTP body còn nén.
-- Byte sau giải nén.
-- Byte của JSON, gồm dấu ngoặc, dấu nháy và escape.
-- Byte của giá trị chuỗi sau parse và encode lại thành UTF-8.
+- Bytes of the still-compressed HTTP body.
+- Bytes after decompression.
+- Bytes of JSON, including braces, quotes, and escapes.
+- Bytes of the string value after parsing and re-encoding as UTF-8.
 
-Bốn đại lượng này không giống nhau. Một giới hạn ở đại lượng thứ nhất không thay thế giới hạn ở ba đại lượng còn lại.
+These four quantities are not the same. A limit on the first does not replace limits on the other three.
 
 ### 2.2. UTF-16 code unit
 
-Java `String.length()` trả về số UTF-16 code unit. Một ký tự bổ sung ngoài Basic Multilingual Plane được biểu diễn bằng một cặp surrogate nên chiếm hai code unit. Đây không nhất thiết là số ký tự mà người dùng nhìn thấy. Hành vi này được mô tả trong [Java String API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/String.html).
+Java's `String.length()` returns the number of UTF-16 code units. A supplementary character outside the Basic Multilingual Plane is represented as a surrogate pair, taking two code units. This is not necessarily the number of user-perceived characters. This behavior is documented in the [Java String API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/String.html).
 
-Giới hạn theo code unit vẫn hợp lệ nếu được chọn có chủ ý, chẳng hạn để chặn sớm công việc trên một chuỗi Java. Vấn đề là gọi nó là “ký tự” rồi để các bên thực hiện theo những cách đếm khác nhau.
+Limiting by code units is still valid when chosen intentionally, such as bounding work early on a Java string. The problem is calling it "characters" and letting parties implement different counting methods.
 
 ### 2.3. Unicode code point
 
-Code point là một đơn vị của biểu diễn Unicode. Một ký tự có dấu có thể được biểu diễn bằng một code point dựng sẵn hoặc bằng chữ cái kết hợp với dấu. Vì vậy, số code point cũng không luôn bằng số ký tự mà người dùng cảm nhận.
+A code point is a unit of Unicode representation. An accented character can be represented as a precomposed code point or as a base letter plus combining mark. Therefore, code point count also does not always equal user-perceived character count.
 
-Một chuỗi chứa surrogate không ghép cặp cần được xử lý theo hợp đồng đầu vào. Đếm code point không tự chứng minh chuỗi là Unicode hợp lệ: Java vẫn có thể đếm surrogate không ghép cặp như một code point. Nếu yêu cầu chỉ chấp nhận Unicode hợp lệ, phải xác minh điều đó riêng.
+A string containing unpaired surrogates must be handled per the input contract. Counting code points does not prove a string is well-formed Unicode: Java can still count an unpaired surrogate as a code point. If the requirement accepts valid Unicode only, verify that separately.
 
 ### 2.4. Grapheme cluster
 
-Extended grapheme cluster là một cách phân đoạn gần với ký tự mà người dùng cảm nhận. Một chữ cái đi cùng dấu hoặc một chuỗi emoji có thể gồm nhiều code point nhưng nằm trong cùng một cluster.
+An extended grapheme cluster is a segmentation unit close to user-perceived characters. A letter with accents or an emoji sequence may span multiple code points yet fall within a single cluster.
 
-Nếu chọn đơn vị này, đặc tả cần chỉ ra thuật toán hoặc thư viện, phiên bản Unicode và các tùy biến nếu có. “Đếm ký tự nhìn thấy” là cách diễn đạt quá mơ hồ để hai hệ thống triển khai độc lập. Tham khảo định nghĩa trong [Unicode UAX #29](https://www.unicode.org/reports/tr29/).
+If choosing this unit, the specification must state the algorithm or library, Unicode version, and any customizations. "Count visible characters" is too vague for two systems to implement independently. Refer to the definition in [Unicode UAX #29](https://www.unicode.org/reports/tr29/).
 
-Một cluster có thể chứa nhiều code point. Vì thế giới hạn cluster phục vụ trải nghiệm cần đi kèm giới hạn kích thước dữ liệu để bảo vệ tài nguyên; không nên dùng riêng số cluster làm trần bộ nhớ.
+A cluster can contain many code points. Thus, cluster limits for UX must be paired with data-size limits to protect resources; cluster count alone should not serve as a memory cap.
 
-### 2.5. Ví dụ đối chiếu
+### 2.5. Comparison examples
 
-Bảng sau đo các chuỗi đúng như biểu diễn, trước khi áp dụng một chính sách chuẩn hóa riêng:
+The table below measures strings exactly as represented, prior to any separate normalization policy:
 
-| Chuỗi | Biểu diễn code point | UTF-16 code unit | Code point | UTF-8 byte | Grapheme cluster theo phân đoạn mặc định |
+| String | Code point representation | UTF-16 code units | Code points | UTF-8 bytes | Grapheme clusters under default segmentation |
 |---|---|---:|---:|---:|---:|
 | `A` | U+0041 | 1 | 1 | 1 | 1 |
-| `é` dựng sẵn | U+00E9 | 1 | 1 | 2 | 1 |
-| `e` + dấu sắc kết hợp | U+0065 U+0301 | 2 | 2 | 3 | 1 |
+| Precomposed `é` | U+00E9 | 1 | 1 | 2 | 1 |
+| `e` + combining acute accent | U+0065 U+0301 | 2 | 2 | 3 | 1 |
 | `😀` | U+1F600 | 2 | 1 | 4 | 1 |
 | `🇻🇳` | U+1F1FB U+1F1F3 | 4 | 2 | 8 | 1 |
 
-Khi đặc tả nói “độ dài tối đa 1”, cả đơn vị đo lẫn bước chuẩn hóa quyết định kết quả chấp nhận. Đây là lý do bộ kiểm thử chỉ có ASCII thường không phát hiện được bất nhất.
+When a specification says "maximum length 1," both the unit and normalization step determine acceptance. This is why ASCII-only test suites often miss inconsistencies.
 
-## 3. Tách giới hạn nghiệp vụ khỏi giới hạn tài nguyên
+## 3. Separating business limits from resource limits
 
-Hai loại giới hạn giải quyết hai vấn đề khác nhau.
+These two limit types solve different problems.
 
-**Giới hạn nghiệp vụ** xác định dữ liệu nào có ý nghĩa đối với sản phẩm. Ví dụ một mô tả công khai có tối đa 2.000 code point sau chuẩn hóa, hoặc tên hiển thị có tối đa 40 grapheme cluster.
+**Business limits** define what data makes sense for the product. For example, a public description has at most 2,000 code points after normalization, or a display name has at most 40 grapheme clusters.
 
-**Giới hạn tài nguyên** xác định mức công việc mà hệ thống cho phép thực hiện. Ví dụ request body sau giải nén không quá 16 KiB, mỗi danh sách không quá 50 phần tử, và mỗi chuỗi phải có trần kích thước trước khi chạy xử lý phức tạp.
+**Resource limits** define how much work the system permits itself to do. For example, a decompressed request body is at most 16 KiB, each list has at most 50 elements, and each string has a size cap before running complex processing.
 
-Một đầu vào có thể hợp lệ về trải nghiệm nhưng vượt ngân sách tài nguyên. Trường hợp nhiều dấu kết hợp trên một chữ là ví dụ: số cluster nhỏ nhưng số code point và byte có thể lớn.
+An input can be valid for UX yet exceed resource budgets. A letter stacked with many combining marks is an example: cluster count is small while code points and bytes can be large.
 
-Ngược lại, một request nhỏ vẫn có thể vi phạm nghiệp vụ. Một mô tả rỗng chỉ chiếm rất ít byte nhưng không đáp ứng yêu cầu tối thiểu một code point.
+Conversely, a small request can still violate business rules. An empty description takes very few bytes yet fails a minimum-one-code-point requirement.
 
-Có thể mô tả chính sách của một field văn bản bằng các điều kiện đồng thời:
+A text field's policy can be expressed as simultaneous conditions:
 
 ```text
 required(value)
@@ -92,150 +92,150 @@ AND utf8_bytes(canonical_value) <= max_field_bytes
 AND request_budgets_are_satisfied
 ```
 
-Các điều kiện này không thay thế kiểm tra nội dung, phân quyền, truy vấn có tham số hay encoding đầu ra. Chuỗi tấn công ngắn vẫn có thể nằm hoàn toàn trong giới hạn độ dài.
+These conditions do not replace content checks, authorization, parameterized queries, or output encoding. Short attack strings can still fit completely within length limits.
 
-## 4. Đặt kiểm tra đúng giai đoạn xử lý
+## 4. Placing checks at the right processing stage
 
-Một pipeline minh họa:
+An illustrative pipeline:
 
 ```text
-Đọc dữ liệu với trần byte thực tế
+Read data with actual byte cap
           |
           v
-Giải nén có giới hạn, nếu giao thức hỗ trợ
+Bounded decompression, if protocol supports it
           |
           v
-Giải mã và parse với ngân sách kích thước / độ sâu
+Decode and parse with size / depth budgets
           |
           v
-Kiểm tra kiểu, field bắt buộc và Unicode hợp lệ
+Validate types, required fields, and well-formed Unicode
           |
           v
-Chuẩn hóa đã được hợp đồng cho phép
+Contract-permitted normalization
           |
           v
-Kiểm tra min / max theo đơn vị nghiệp vụ và byte đích
+Check min / max in business units and target bytes
           |
           v
-Dùng chính giá trị đã kiểm tra để thực hiện nghiệp vụ
+Use the exact validated value for business logic
 ```
 
-### 4.1. Chặn trước khi cấp phát lớn
+### 4.1. Block before large allocations
 
-Nếu ứng dụng đọc toàn bộ body vào bộ nhớ rồi mới kiểm tra độ dài, giới hạn đó không bảo vệ giai đoạn đọc. Cần giới hạn ngay tại lớp nhận dữ liệu hoặc bằng cơ chế đọc có ngân sách thực tế.
+If the application reads the entire body into memory before checking length, that limit does not protect the read phase. Enforce limits right at the receiving layer or via bounded reading with an actual budget.
 
-Không chỉ tin `Content-Length`. Giới hạn phải áp dụng cho số byte thực sự nhận hoặc xử lý, kể cả trường hợp cơ chế truyền không cung cấp sẵn một độ dài đáng tin cậy. Khi hỗ trợ dữ liệu nén, cần một trần riêng cho dữ liệu giải nén, cùng các giới hạn thời gian và tài nguyên phù hợp.
+Do not trust `Content-Length` alone. Limits must apply to actual bytes received or processed, including when the transport does not provide a reliable upfront length. When compressed data is supported, apply a separate cap to decompressed data along with appropriate time and resource bounds.
 
-Trần request, số field, độ sâu cấu trúc và số phần tử bổ sung cho nhau. Một đối tượng chứa rất nhiều field ngắn vẫn có thể tạo ra chi phí lớn dù mỗi field riêng lẻ đều hợp lệ.
+Request caps, field counts, structural depth, and element counts complement one another. An object containing many short fields can still create high overhead even if each individual field is valid.
 
-### 4.2. Kiểm tra ngữ nghĩa trên biểu diễn sẽ sử dụng
+### 4.2. Check semantics on the representation that will be used
 
-Giả sử hệ thống quy định lưu mô tả ở dạng NFC. Kiểm tra giới hạn nghiệp vụ phải áp dụng trên giá trị NFC sẽ được lưu, không kiểm tra một biến rồi ghi một biến khác.
+Suppose the system specifies storing descriptions in NFC form. Business limit checks must apply to the NFC value that will be stored, not check one variable and write another.
 
-Chuẩn hóa có thể thay đổi biểu diễn và số đơn vị cần đo. Không được giả định mọi phép chuẩn hóa luôn làm chuỗi ngắn đi. Đồng thời, đầu vào trước chuẩn hóa vẫn cần một trần kỹ thuật để không phải xử lý một chuỗi cực lớn chỉ nhằm biết kết quả cuối có đủ ngắn hay không.
+Normalization can change representation and unit counts. Do not assume normalization always shortens strings. At the same time, pre-normalization input still needs a technical cap so the system does not process an enormous string only to learn the final result is short enough.
 
-Java cung cấp các dạng chuẩn hóa qua [Normalizer API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/text/Normalizer.html). Việc chọn NFC, NFKC hoặc giữ nguyên là quyết định của hợp đồng dữ liệu, không phải một thao tác vệ sinh áp dụng cho mọi field.
+Java provides normalization forms via the [Normalizer API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/text/Normalizer.html). Choosing NFC, NFKC, or raw preservation is a data contract decision, not a hygiene step applied blindly to every field.
 
-### 4.3. Không chuẩn hóa tùy tiện credential và định danh opaque
+### 4.3. Do not arbitrarily normalize credentials and opaque identifiers
 
-Password, token, chữ ký, mã định danh opaque và dữ liệu đã ký cần tuân theo giao thức của chúng. Tự trim, đổi hoa thường hoặc chuẩn hóa trước kiểm tra có thể thay đổi giá trị mà bên gửi muốn xác thực.
+Passwords, tokens, signatures, opaque identifiers, and signed data must follow their protocols. Auto-trimming, case folding, or normalizing before checking can alter the value the sender intended to verify.
 
-Nếu một giao thức quy định credential có độ dài theo byte hoặc định dạng ASCII cụ thể, phải dùng đúng quy tắc đó. Không tái sử dụng validator cho mô tả tự do để xử lý credential.
+If a protocol specifies credential length in bytes or a concrete ASCII format, use that exact rule. Do not reuse a free-text description validator to handle credentials.
 
-### 4.4. Kiểm tra tương thích với đích sau biến đổi
+### 4.4. Check destination compatibility after transformations
 
-Dữ liệu có thể được serialize sang message, encode cho một giao thức khác hoặc đưa vào một đích lưu có giới hạn khác. Những bước này có thể thêm overhead hoặc thay đổi kích thước.
+Data may be serialized to a message, encoded for another protocol, or placed in storage with different limits. Those steps can add overhead or change size.
 
-Một field đạt giới hạn UTF-8 trong API chưa đủ chứng minh toàn message sau serialize đạt giới hạn của broker. Hợp đồng cần có ngân sách cho toàn bộ biểu diễn đích, hoặc chứng minh giới hạn đầu vào bảo đảm điều đó.
+A field meeting UTF-8 limits in the API does not prove the full serialized message meets the broker's limits. The contract needs a budget for the full target representation, or proof that input limits guarantee it.
 
-Không giải mã lặp cho tới khi chuỗi “không còn thay đổi”. Mỗi lớp giải mã phải có trách nhiệm theo giao thức, tránh để validator và thành phần sử dụng dữ liệu nhìn thấy hai giá trị khác nhau.
+Do not decode repeatedly until a string "stops changing." Each decoding layer must carry protocol-defined responsibilities, avoiding situations where the validator and downstream consumer see two different values.
 
-## 5. Đặc tả field dưới dạng hợp đồng
+## 5. Specifying fields as contracts
 
-Một bảng hợp đồng hữu ích hơn một câu “text tối đa 2.000 ký tự”:
+A contract table is more useful than "text max 2,000 characters":
 
-| Thuộc tính | Chính sách minh họa cho `description` |
+| Attribute | Illustrative policy for `description` |
 |---|---|
-| Kiểu | JSON string |
-| Field thiếu | Từ chối khi tạo mới; quy tắc PATCH được định nghĩa riêng |
-| `null` | Từ chối |
-| Chuỗi rỗng | Từ chối |
-| Khoảng trắng | Không tự trim; điều kiện “không toàn khoảng trắng” nếu cần là quy tắc riêng |
-| Unicode lỗi | Từ chối; không âm thầm thay dữ liệu lỗi rồi tiếp tục |
-| Chuẩn hóa nghiệp vụ | NFC |
-| Đơn vị độ dài nghiệp vụ | Unicode code point sau NFC |
-| Biên nghiệp vụ | 1 đến 2.000, bao gồm hai biên |
-| Trần kích thước field | 6.000 byte UTF-8 sau NFC |
-| Trần kỹ thuật trước chuẩn hóa | 8.192 UTF-16 code unit đối với đầu vào Java đã parse |
-| Trần request minh họa | 16 KiB sau giải nén; các trần trước parse khác do endpoint quy định |
-| Khi vi phạm | Trả mã lỗi ổn định, không cắt ngầm và không ghi thay đổi nghiệp vụ |
-| Giá trị đưa vào nghiệp vụ | Chính giá trị NFC đã vượt qua các kiểm tra |
+| Type | JSON string |
+| Missing field | Reject on create; PATCH rules defined separately |
+| `null` | Reject |
+| Empty string | Reject |
+| Whitespace | Do not auto-trim; "not whitespace-only" is a separate rule if needed |
+| Malformed Unicode | Reject; do not silently substitute bad data and continue |
+| Business normalization | NFC |
+| Business length unit | Unicode code points after NFC |
+| Business bounds | 1 to 2,000, inclusive |
+| Field size cap | 6,000 UTF-8 bytes after NFC |
+| Pre-normalization technical cap | 8,192 UTF-16 code units for parsed Java input |
+| Illustrative request cap | 16 KiB after decompression; other pre-parse caps defined by endpoint |
+| On violation | Return stable error code, no silent truncation, no business state writes |
+| Value passed to business logic | The exact NFC value that passed checks |
 
-Trần 8.192 code unit là giới hạn kỹ thuật bổ sung, không phải một cách diễn đạt khác của giới hạn 2.000 code point. Một request có thể bị từ chối vì vượt trần kỹ thuật ngay cả khi một phép biến đổi sau đó có thể tạo ra giá trị ngắn hơn. Hành vi này phải được nêu rõ cho client.
+The 8,192 code-unit cap is an additional technical limit, not another phrasing of the 2,000 code-point limit. A request can be rejected for exceeding the technical cap even if a subsequent transformation could produce a shorter value. This behavior must be documented clearly for clients.
 
-Với trường hợp PATCH, cần phân biệt “không gửi field” với “gửi chuỗi rỗng” và “gửi null để xóa”. Không để validator tự quyết định ngữ nghĩa cập nhật bằng cách biến cả ba thành cùng một giá trị.
+For PATCH cases, distinguish "field omitted" from "empty string sent" and "`null` sent to clear." Do not let the validator decide update semantics by collapsing all three into the same value.
 
-Đối với tên hiển thị dùng grapheme cluster, một hợp đồng khác có thể quy định tối đa 40 cluster, đồng thời có trần code point và byte riêng. Không áp dụng mặc định bảng `description` cho mọi field.
+For display names using grapheme clusters, another contract might specify at most 40 clusters alongside separate code-point and byte caps. Do not apply the `description` table by default to every field.
 
-## 6. Bộ yêu cầu bảo mật có thể kiểm chứng
+## 6. Verifiable security requirement set
 
-Các mã dưới đây minh họa cách chuyển chính sách thành yêu cầu và bằng chứng. Chúng cần được gắn với endpoint, field và chủ sở hữu cụ thể.
+The codes below illustrate how to turn policy into requirements and evidence. They must be tied to specific endpoints, fields, and owners.
 
-### LEN-01 — Công bố đơn vị và biểu diễn đo
+### LEN-01 — Publish measurement units and representation
 
-Mọi field có giới hạn độ dài phải có đơn vị đo, giai đoạn xử lý, biên bao gồm hay loại trừ và quy tắc cho missing/null/empty. Nếu dùng grapheme cluster, phải xác định cách phân đoạn.
+Every length-limited field must specify measurement unit, processing stage, inclusive or exclusive bounds, and rules for missing/null/empty. If using grapheme clusters, specify the segmentation method.
 
-**Bằng chứng:** hợp đồng API, đặc tả field và test vector dùng chung giữa client với server.
+**Evidence:** API contract, field specification, and shared test vectors between client and server.
 
-### LEN-02 — Server thực thi độc lập với giao diện
+### LEN-02 — Server enforces independently of UI
 
-Server phải kiểm tra các giới hạn ở mọi đường nhận dữ liệu không tin cậy. Client-side validation chỉ hỗ trợ phản hồi sớm; yêu cầu vẫn có hiệu lực khi gọi API trực tiếp hoặc sửa request.
+The server must enforce limits across all untrusted data entry paths. Client-side validation assists early feedback only; requirements remain active when calling APIs directly or tampering with requests.
 
-**Bằng chứng:** thử nghiệm bỏ qua giao diện, cùng kịch bản qua API, import và consumer liên quan.
+**Evidence:** UI-bypass tests, plus the same scenarios through relevant APIs, imports, and consumers.
 
-### LEN-03 — Giới hạn trước xử lý tốn tài nguyên
+### LEN-03 — Limit before resource-intensive processing
 
-Hệ thống phải áp dụng giới hạn kích thước thực tế trước khi đọc hoặc parse không giới hạn, và trước các phép xử lý tốn tài nguyên. Các parser, giải nén, cấu trúc lồng nhau và danh sách phải có ngân sách phù hợp.
+The system must enforce actual size limits before unbounded reads or parsing, and before resource-heavy operations. Parsers, decompression, nested structures, and lists must have appropriate budgets.
 
-**Bằng chứng:** cấu hình ingress/parser và kiểm thử quá giới hạn chứng minh yêu cầu bị chặn tại lớp dự kiến.
+**Evidence:** Ingress/parser configurations and over-limit tests proving requests are blocked at the intended layer.
 
-### LEN-04 — Dùng cùng giá trị chuẩn hóa để kiểm tra và thực thi
+### LEN-04 — Validate and act on the same normalized value
 
-Nếu hợp đồng cho phép chuẩn hóa, hệ thống phải thực hiện đúng phép biến đổi đã định nghĩa, kiểm tra giá trị sau biến đổi và dùng chính giá trị đó cho nghiệp vụ hoặc lưu trữ.
+If the contract permits normalization, the system must perform the defined transformation, validate the transformed value, and use that exact value for business logic or storage.
 
-**Bằng chứng:** test vector tương đương Unicode; kiểm tra giá trị thực sự được ghi và giá trị được chuyển sang thành phần tiếp theo.
+**Evidence:** Unicode equivalence test vectors; inspect the value actually persisted and passed downstream.
 
-### LEN-05 — Từ chối vượt giới hạn, không cắt ngầm
+### LEN-05 — Reject over-limit input, no silent truncation
 
-Đầu vào vượt giới hạn phải bị từ chối theo hợp đồng. Không dùng substring, cắt byte, cấu hình database hoặc serializer để âm thầm biến nó thành giá trị được chấp nhận.
+Inputs exceeding limits must be rejected per contract. Never use substring, byte slicing, database column behavior, or serializers to silently turn them into accepted values.
 
-**Bằng chứng:** kiểm thử vượt biên; không có dữ liệu bị cắt, va chạm định danh hoặc ghi nghiệp vụ một phần.
+**Evidence:** Over-boundary tests; no truncated data, identifier collisions, or partial business writes.
 
-Nếu nghiệp vụ có tính năng rút gọn nội dung, đó phải là một phép biến đổi công khai với quy tắc riêng, không phải cách sửa lỗi validation mà caller không biết.
+If the product has a preview truncation feature, treat that as a separate function: define truncation unit, truncation indicator, where original data stays, and which outputs allow truncation. Never use previews as identifiers or credentials.
 
-### LEN-06 — Bao phủ tổng kích thước và phần tử
+### LEN-06 — Cover total size and element count
 
-Với collection hoặc batch, phải có giới hạn số phần tử, giới hạn từng phần tử và ngân sách tổng phù hợp. Phải tính cả cấu trúc lồng nhau thuộc phạm vi đầu vào.
+For collections or batches, enforce element count limits, per-element limits, and an appropriate total budget. Account for nested structures within the input scope.
 
-**Bằng chứng:** thử nhiều field ngắn, nhiều phần tử gần biên và nested object; không chỉ một chuỗi dài đơn lẻ.
+**Evidence:** Test many short fields, many near-boundary elements, and nested objects; not just a single long string.
 
-### LEN-07 — Lỗi ổn định, không phản chiếu payload
+### LEN-07 — Stable errors, no payload echo
 
-Lỗi validation phải chỉ ra field, loại giới hạn và đơn vị khi phù hợp, nhưng không phản chiếu toàn bộ dữ liệu người dùng vào response hoặc log. Các lớp hạ tầng có thể trả lỗi riêng, nhưng phải giữ nguyên tính chất từ chối và không tạo tác động nghiệp vụ.
+Validation errors should indicate field, limit type, and unit when appropriate, without echoing full user data into responses or logs. Infrastructure layers may return their own errors while preserving rejection semantics and zero business effects.
 
-**Bằng chứng:** response và sự kiện quan sát với input dài hoặc nhạy cảm; kích thước lỗi được giới hạn.
+**Evidence:** Responses and observability events for long or sensitive inputs; bounded error sizes.
 
-### LEN-08 — Đích lưu không nới hoặc thay đổi hợp đồng âm thầm
+### LEN-08 — Storage targets do not silently loosen or alter the contract
 
-Ràng buộc database, message broker và hệ thống nhận phải tương thích với biểu diễn đã kiểm tra. Thay đổi cấu hình, encoding hoặc phiên bản thư viện có ảnh hưởng đến việc đếm phải có đánh giá và test tương thích.
+Database, message broker, and downstream constraints must be compatible with the validated representation. Configuration, encoding, or library updates affecting counting must undergo review and compatibility tests.
 
-**Bằng chứng:** kiểm thử tích hợp biên với cấu hình thật; kiểm tra không có truncation hoặc chuyển mã không mong muốn.
+**Evidence:** Boundary integration tests with real configurations; verify no unintended truncation or transcoding.
 
-OWASP khuyến nghị đặt giới hạn theo field và giới hạn request trước buffering hoặc parsing. Bộ mã yêu cầu trong bài là một cách triển khai đặc tả cho hệ thống giả định, không phải tên yêu cầu do OWASP định nghĩa. Xem [OWASP Input Validation Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Input_Validation_Cheat_Sheet.html).
+OWASP recommends per-field limits and request limits prior to buffering or parsing. The requirement IDs in this lesson illustrate a specification for a hypothetical system, not requirement names defined by OWASP. See [OWASP Input Validation Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Input_Validation_Cheat_Sheet.html).
 
-## 7. Ví dụ Java: kiểm tra code point và byte sau NFC
+## 7. Java example: checking code points and bytes after NFC
 
-Ví dụ dưới đây thực hiện phần kiểm tra field `description` sau khi request đã được parse với giới hạn phù hợp. Nó không thay thế giới hạn body, giới hạn giải nén hoặc cấu hình parser ở phía trước.
+The example below validates the `description` field after the request has been parsed under appropriate bounds. It does not replace upstream body limits, decompression limits, or parser configuration.
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -278,7 +278,7 @@ public final class DescriptionLengthValidator {
             throw failure("DESCRIPTION_REQUIRED");
         }
 
-        // Trần công việc trên String đã parse, không phải trần request.
+        // Work cap on already-parsed String, not request cap.
         if (raw.length() > RAW_MAX_UTF16_UNITS) {
             throw failure("DESCRIPTION_RAW_TOO_LARGE");
         }
@@ -332,130 +332,130 @@ public final class DescriptionLengthValidator {
 }
 ```
 
-Một caller sử dụng kết quả như sau:
+A caller uses the result as follows:
 
 ```java
 DescriptionLengthValidator.ValidatedDescription checked =
         DescriptionLengthValidator.validate(requestDescription);
 
-// Chỉ chuyển tiếp giá trị đã kiểm tra, không dùng lại requestDescription.
+// Forward only the validated value; do not reuse requestDescription.
 profileService.updateDescription(profileId, checked.value());
 ```
 
-Các điểm thiết kế cần hiểu:
+Design points to understand:
 
-- `raw.length()` là trần công việc theo code unit, không bị gọi nhầm là số ký tự nghiệp vụ.
-- Surrogate không hợp lệ được từ chối trước khi chuẩn hóa và encode.
-- Độ dài nghiệp vụ được đo bằng code point trên giá trị NFC.
-- Byte UTF-8 được kiểm tra riêng vì 2.000 code point có thể vượt 6.000 byte.
-- Exception chỉ chứa mã lỗi cố định, không chứa dữ liệu đầu vào.
-- Kết quả trả về là chính giá trị đã kiểm tra; caller không cần tự lặp phép biến đổi.
+- `raw.length()` is a work cap in code units, not mislabeled as business character count.
+- Invalid surrogates are rejected before normalization and encoding.
+- Business length is measured in code points on the NFC value.
+- UTF-8 bytes are checked separately because 2,000 code points can exceed 6,000 bytes.
+- Exceptions carry only fixed error codes, without input data.
+- The returned result is the exact validated value; callers do not repeat the transformation.
 
-Đo byte bằng `getBytes` tạo thêm một mảng byte. Trong ví dụ, công việc đã được chặn bởi các trần trước đó. Với dữ liệu lớn hoặc luồng nhị phân, nên dùng cách xử lý có ngân sách và không cấp phát nguyên dữ liệu chỉ để kiểm tra độ dài.
+Measuring bytes via `getBytes` allocates an additional byte array. In the example, work is already bounded by prior caps. For large data or binary streams, use bounded processing that does not allocate the entire payload just to check length.
 
-Đây không phải bộ kiểm tra mọi nội dung của mô tả. Một chuỗi toàn khoảng trắng hoặc một chuỗi ngắn có nội dung nguy hiểm có thể vượt qua phần length validation. Các quy tắc nội dung và bảo vệ tại nơi sử dụng vẫn phải được thiết kế riêng.
+This is not a checker for all description content. A whitespace-only string or a short string with dangerous content can pass length validation. Content rules and point-of-use protections still require separate design.
 
-## 8. Không dùng cắt ngầm thay cho kiểm tra
+## 8. Do not use silent truncation instead of validation
 
-Cách xử lý sau làm thay đổi dữ liệu thay vì từ chối:
+The following approach mutates data rather than rejecting it:
 
 ```java
-// Anti-pattern: caller không biết giá trị đã bị thay đổi.
+// Anti-pattern: caller does not know the value was altered.
 String shortened = input.substring(0, Math.min(input.length(), 100));
 repository.save(shortened);
 ```
 
-Ngoài việc không thực hiện đúng hợp đồng từ chối, cắt theo code unit còn có thể tách một cặp surrogate. Cắt mảng byte UTF-8 ở vị trí tùy ý có thể làm hỏng biểu diễn ký tự. Ngay cả cắt đúng ranh giới code point vẫn có thể tách một grapheme cluster.
+Besides failing the rejection contract, slicing by code units can split a surrogate pair. Slicing a UTF-8 byte array at an arbitrary offset can corrupt character encoding. Even slicing at code-point boundaries can split a grapheme cluster.
 
-Với định danh, truncation đặc biệt nguy hiểm. Hai tên dài có cùng tiền tố có thể bị lưu thành cùng một tên. Nếu một thành phần kiểm tra uniqueness trên dữ liệu gốc còn đích lưu cắt dữ liệu, kết quả kiểm tra và kết quả lưu không còn cùng nghĩa.
+For identifiers, truncation is especially dangerous. Two long names sharing a prefix may be stored as the same name. If one component checks uniqueness on the original input while storage truncates data, the check result and stored result no longer mean the same thing.
 
-Khi sản phẩm thực sự muốn tạo bản xem trước, cần coi đó là chức năng khác: xác định đơn vị rút gọn, dấu báo bị rút gọn, dữ liệu gốc giữ ở đâu và đầu ra nào được phép rút gọn. Không dùng bản xem trước làm giá trị định danh hay credential.
+When a product genuinely wants previews, treat that as a separate feature: specify truncation unit, truncation marker, where original data is preserved, and which outputs allow truncation. Never use previews as identifiers or credentials.
 
-Tương tự, không bắt lỗi “dữ liệu quá dài” từ database rồi tự cắt và retry. Làm vậy biến một ràng buộc an toàn ở đích thành cơ chế sửa dữ liệu âm thầm.
+Likewise, do not catch a "data too long" database error, truncate, and retry. Doing so turns a destination safety constraint into silent data corruption.
 
-## 9. Thiết kế ma trận biên và Unicode
+## 9. Designing boundary and Unicode test matrices
 
-Với biên dưới `m` và biên trên `M`, kiểm tra các giá trị quanh biên:
+Given lower bound `m` and upper bound `M`, test values around the boundaries:
 
 ```text
 m - 1, m, m + 1, M - 1, M, M + 1
 ```
 
-Mỗi trường hợp phải dùng đúng đơn vị hợp đồng. Nếu `M` là code point, tạo chuỗi gồm `M` code point; không tạo `M` code unit rồi giả định hai cách đếm tương đương.
+Each case must use the exact contract unit. If `M` is in code points, construct a string of `M` code points; do not construct `M` code units and assume the two counts match.
 
-Đối với hợp đồng `description` trong bài:
+For the `description` contract in this lesson:
 
-| Dữ liệu | Điều cần chứng minh |
+| Data | What must be proven |
 |---|---|
-| Field thiếu hoặc null | Bị từ chối theo quy tắc required |
-| Chuỗi rỗng | Không đạt tối thiểu một code point |
-| ASCII dài 1, 2.000 và 2.001 | Bao gồm biên; từ chối vượt biên code point |
-| 1.500 emoji `😀` | 1.500 code point, 6.000 byte: đạt hai biên liên quan |
-| 1.501 emoji `😀` | Chưa vượt 2.000 code point nhưng vượt 6.000 byte |
-| 2.000 emoji `😀` | Minh họa giới hạn code point không thay thế giới hạn byte |
-| `e` kết hợp U+0301 và `é` dựng sẵn | Cùng giá trị NFC được kiểm tra và chuyển tiếp |
-| Chuỗi nhiều dấu kết hợp | Không nhầm số cluster với kích thước dữ liệu |
-| Surrogate đứng riêng | Bị từ chối theo chính sách Unicode hợp lệ |
-| Input vượt 8.192 code unit trước chuẩn hóa | Bị chặn tại trần kỹ thuật |
-| Payload JSON quá giới hạn toàn request | Bị chặn trước giai đoạn xử lý field |
+| Missing field or null | Rejected per required rule |
+| Empty string | Fails minimum of one code point |
+| ASCII of length 1, 2,000, and 2,001 | Bounds inclusive; rejects over code-point bound |
+| 1,500 emoji `😀` | 1,500 code points, 6,000 bytes: meets both relevant bounds |
+| 1,501 emoji `😀` | Under 2,000 code points yet exceeds 6,000 bytes |
+| 2,000 emoji `😀` | Demonstrates code-point limit does not replace byte limit |
+| `e` + combining U+0301 and precomposed `é` | Same NFC value is validated and forwarded |
+| String with many combining marks | Cluster count not confused with data size |
+| Lone surrogate | Rejected per well-formed Unicode policy |
+| Input exceeding 8,192 code units before normalization | Blocked at technical cap |
+| JSON payload exceeding whole-request limit | Blocked before field-processing stage |
 
-Các trường hợp trên kiểm tra những ràng buộc khác nhau. Một test vượt code point nhưng cũng vượt byte không đủ để chứng minh nhánh giới hạn byte đã hoạt động độc lập.
+These cases test distinct constraints. A test exceeding code points that also exceeds bytes is insufficient to prove the byte-limit branch works independently.
 
-Khi kiểm tra riêng trần byte 6.000, cần có mẫu 5.999, 6.000 và 6.001 byte mà vẫn đạt giới hạn code point. Có thể kết hợp ký tự ASCII với emoji để tạo đúng số byte, thay vì chỉ lặp một loại ký tự có bước nhảy bốn byte.
+When testing the 6,000-byte cap specifically, build samples of 5,999, 6,000, and 6,001 bytes that still fit within the code-point limit. Combine ASCII characters with emoji to hit exact byte counts rather than repeating only one 4-byte character type.
 
-Với chính sách theo grapheme cluster, bổ sung test gồm dấu kết hợp, cờ, emoji nối bằng zero-width joiner và các chuỗi liên quan tới ngôn ngữ được hỗ trợ. Ghi lại phiên bản bộ phân đoạn để việc nâng cấp không âm thầm thay đổi kết quả ở biên.
+For policies based on grapheme clusters, include tests with combining marks, flags, zero-width-joiner emoji sequences, and strings relevant to supported languages. Record the segmentation library version so upgrades do not silently shift boundary outcomes.
 
-## 10. Kiểm thử đường xử lý, không chỉ hàm đếm
+## 10. Test the processing path, not just the counting function
 
-Một hàm validator đúng chưa chứng minh endpoint được bảo vệ. Cần kiểm tra nó thực sự nằm trên mọi đường tạo hoặc thay đổi dữ liệu.
+A correct validator function does not prove the endpoint is protected. Verify it actually sits on every path that creates or modifies data.
 
-### 10.1. Bỏ qua client
+### 10.1. Bypassing the client
 
-Gửi request trực tiếp với field vượt giới hạn, thay vì chỉ nhập qua ô giao diện. Xác minh server từ chối dù client không chạy bất kỳ kiểm tra nào.
+Send requests directly with over-limit fields instead of entering them only through UI inputs. Verify the server rejects them even when the client runs no checks.
 
-Nếu giao diện có bộ đếm khác đơn vị với server, cần sửa hợp đồng hoặc thông báo rõ giới hạn tương ứng. Không dùng frontend làm nguồn chuẩn của quyết định bảo mật.
+If the UI uses a counter with a different unit than the server, fix the contract or display the corresponding limit clearly. Do not use the frontend as the source of truth for security decisions.
 
-### 10.2. Đường import, batch và message
+### 10.2. Import, batch, and message paths
 
-CSV import, công cụ quản trị, job đồng bộ và consumer hàng đợi cũng có thể đưa dữ liệu vào cùng nghiệp vụ. Chúng cần giới hạn phù hợp tại ranh giới của chúng và kiểm tra ngữ nghĩa trước khi ghi.
+CSV imports, admin tools, sync jobs, and queue consumers can also feed data into the same business logic. They need appropriate limits at their boundaries and semantic checks before writing.
 
-Một queue nội bộ không tự biến nội dung message thành dữ liệu đáng tin. Nguồn có thể là dịch vụ khác, bản phát lại hoặc dữ liệu được tạo từ đầu vào bên ngoài.
+An internal queue does not automatically make message content trustworthy. The source might be another service, a replay, or data built from external input.
 
-### 10.3. Đích lưu và downstream
+### 10.3. Storage targets and downstream
 
-Với giá trị ở đúng biên, xác minh dữ liệu lưu và dữ liệu đọc lại không bị cắt hoặc thay đổi ngoài phép chuẩn hóa đã quy định. Gửi sang downstream trong biểu diễn thực tế để kiểm tra overhead và ràng buộc encoding.
+For values right on the boundary, verify stored and read-back data is not truncated or altered outside prescribed normalization. Forward to downstream systems in actual representations to verify overhead and encoding constraints.
 
-Không suy từ tên kiểu cột rằng giới hạn luôn được tính theo cùng đơn vị. Ngữ nghĩa của kiểu dữ liệu, charset, collation và cấu hình lỗi phải được đối chiếu với hệ quản trị thực tế.
+Do not infer from a column type name that limits are always measured in the same unit. Data type semantics, charsets, collations, and error modes must be verified against the actual database system.
 
-### 10.4. Tác động nghiệp vụ
+### 10.4. Business effects
 
-Khi đầu vào không hợp lệ, không tạo một phần bản ghi, không gửi email nghiệp vụ và không phát message thành công trước khi phát hiện lỗi. Với batch, cần định nghĩa rõ từ chối toàn bộ hay trả kết quả từng phần tử.
+When input is invalid, create no partial records, send no business emails, and emit no success messages before detecting the error. For batches, define clearly whether to reject the whole batch or return per-item results.
 
-Một response báo lỗi không đủ làm bằng chứng nếu hệ thống đã thực hiện tác động trước đó. Kiểm thử phải quan sát trạng thái sau request và các tác động được phát ra.
+An error response is insufficient evidence if the system performed side effects beforehand. Tests must observe post-request state and emitted effects.
 
-## 11. Giới hạn danh sách và tổng dữ liệu
+## 11. List limits and total data limits
 
-Giả sử endpoint cho phép tối đa 50 nhãn, mỗi nhãn tối đa 40 code point. Chỉ kiểm tra từng nhãn không ngăn caller gửi một triệu nhãn. Chỉ kiểm tra số nhãn cũng không ngăn một nhãn dài hàng triệu code point.
+Suppose an endpoint allows at most 50 labels, each at most 40 code points. Checking only each label does not stop a caller from sending one million labels. Checking only the label count also does not stop one label from being millions of code points long.
 
-Cần mô tả đồng thời:
+Specify simultaneously:
 
 ```text
-số phần tử <= 50
-độ dài từng nhãn <= 40 code point
-byte UTF-8 của từng nhãn <= ngưỡng field
-tổng dữ liệu đã giải mã <= ngân sách request
-độ sâu và số node của cấu trúc <= ngân sách parser
+item count <= 50
+length of each label <= 40 code points
+UTF-8 bytes of each label <= field threshold
+total decoded data <= request budget
+structure depth and node count <= parser budget
 ```
 
-Nếu cộng kích thước nhiều phần tử trong một kiểu số hữu hạn, phép cộng không được tràn rồi tạo ra tổng nhỏ giả. Có thể kiểm tra bằng cách trừ ngân sách còn lại trước khi cộng, hoặc dùng phép cộng có phát hiện tràn.
+When summing sizes of multiple elements in a finite integer type, addition must not overflow and produce a falsely small sum. Check by subtracting from remaining budget before adding, or use overflow-checking addition.
 
-Không chờ thu thập toàn bộ collection mới kiểm tra số phần tử nếu parser hoặc giao thức cho phép chặn sớm. Với luồng dữ liệu, giới hạn phải được thực thi trong quá trình đọc.
+Do not wait to collect an entire collection before checking item count if the parser or protocol permits early cutoff. For streams, enforce limits while reading.
 
-Các trần cần nhất quán với nhu cầu sản phẩm. Nếu mỗi phần tử được phép ở biên tối đa nhưng toàn batch không được chứa mọi phần tử ở biên đó, hợp đồng phải nói rõ ngân sách tổng; client không nên phải đoán từ các lỗi ngẫu nhiên.
+Caps must align with product needs. If each element is allowed at the max boundary yet a whole batch cannot hold every element at that boundary, the contract must state the total budget clearly; clients should not have to guess from random failures.
 
-## 12. Phản hồi lỗi và quan sát vận hành
+## 12. Error responses and operational observability
 
-Một lỗi minh họa:
+An illustrative error:
 
 ```json
 {
@@ -467,53 +467,53 @@ Một lỗi minh họa:
 }
 ```
 
-Response không cần chép lại field bị từ chối. Với dữ liệu bí mật, ngay cả việc phản chiếu một đoạn đầu hoặc độ dài chi tiết cũng cần được đánh giá theo mục đích; thông tin trả cho client nên là mức cần thiết.
+The response need not copy back the rejected field. For secret data, even echoing a prefix or exact length must be evaluated by purpose; information returned to the client should be only what is necessary.
 
-Endpoint cần xác định mã HTTP hoặc cơ chế lỗi tương ứng của giao thức. Lỗi toàn body ở gateway có thể khác lỗi độ dài một field sau parse. Không bắt buộc mọi lớp tạo cùng payload, nhưng caller cần phân biệt được đầu vào sai với lỗi nội bộ.
+The endpoint must define HTTP codes or equivalent protocol error mechanisms. A whole-body error at the gateway may differ from a post-parse field-length error. Different layers do not have to emit identical payloads, yet callers must be able to distinguish invalid input from internal errors.
 
-Log hoặc metric nên dùng mã quy tắc, endpoint chuẩn hóa và kết quả. Không dùng giá trị đầu vào làm metric label; điều đó vừa có thể rò dữ liệu vừa làm tăng số lượng chuỗi thời gian.
+Logs or metrics should use rule codes, normalized endpoints, and outcomes. Never use input values as metric labels; doing so both leaks data and inflates time-series cardinality.
 
-Cũng cần giới hạn số lỗi trả về trong một request. Một đối tượng có hàng nghìn field lỗi không nên tạo response lỗi lớn hơn chính ngân sách đã đặt cho request.
+Also limit the number of errors returned per request. An object with thousands of invalid fields should not produce an error response larger than the budget set for the request itself.
 
-Nếu cần theo dõi thời gian xử lý, độ dùng bộ nhớ hoặc số byte đọc trước khi từ chối, hãy định nghĩa ngưỡng dựa trên ngân sách thực tế. Không đặt một con số mili giây phổ quát rồi coi nó là tiêu chuẩn bảo mật cho mọi hệ thống.
+If monitoring processing time, memory usage, or bytes read before rejection, define thresholds from real budgets. Do not pick a universal millisecond number and treat it as a security standard for every system.
 
-## 13. Những nhầm lẫn cần tránh
+## 13. Confusions to avoid
 
-| Nhầm lẫn | Hệ quả | Cách đặc tả rõ hơn |
+| Confusion | Consequence | Clearer specification |
 |---|---|---|
-| “Ký tự” không có định nghĩa | Client và server từ chối khác nhau | Ghi đơn vị, encoding và biểu diễn |
-| Chỉ giới hạn trên giao diện | API trực tiếp bỏ qua hoàn toàn | Server kiểm tra mọi đường vào |
-| Kiểm tra sau khi đọc toàn body | Bộ nhớ đã bị tiêu thụ trước khi từ chối | Giới hạn trong quá trình nhận và parse |
-| Đo trước chuẩn hóa, lưu sau chuẩn hóa | Giá trị kiểm tra khác giá trị sử dụng | Kiểm tra và dùng cùng canonical value |
-| Giới hạn cluster thay cho mọi trần | Chuỗi ít cluster vẫn có thể rất lớn | Bổ sung trần byte/code point và request |
-| Cắt ngầm cho vừa cột | Mất dữ liệu hoặc va chạm định danh | Từ chối rõ ràng và kiểm tra tích hợp |
-| Chỉ kiểm tra từng phần tử | Tổng collection vẫn không bị chặn | Giới hạn item count và ngân sách tổng |
-| Độ dài hợp lệ nghĩa là nội dung an toàn | Chuỗi ngắn vẫn có thể gây injection | Giữ các kiểm soát theo ngữ cảnh sử dụng |
-| Log nguyên input khi validation fail | Biến đường lỗi thành đường rò rỉ | Log mã lỗi và metadata tối thiểu |
-| Dùng validator văn bản cho token | Làm thay đổi credential opaque | Áp dụng hợp đồng riêng của giao thức |
+| Undefined "characters" | Client and server reject differently | Specify unit, encoding, and representation |
+| Limiting only in the UI | Direct API calls bypass completely | Server validates every entry path |
+| Checking after reading full body | Memory already consumed before rejection | Enforce bounds during reading and parsing |
+| Measuring pre-normalization, storing post-normalization | Validated value differs from used value | Validate and use the same canonical value |
+| Cluster limit replacing all caps | Low-cluster strings can still be huge | Add byte/code-point and request caps |
+| Silent truncation to fit column | Data loss or identifier collisions | Reject explicitly and run integration tests |
+| Checking only individual elements | Total collection remains unbounded | Limit item count and total budget |
+| Valid length means safe content | Short strings can still cause injection | Keep context-appropriate usage controls |
+| Logging raw input on validation failure | Turns error path into data leak | Log error codes and minimal metadata |
+| Using prose validator for tokens | Alters opaque credentials | Apply protocol-specific contracts |
 
-## 14. Bài tập xây dựng yêu cầu
+## 14. Requirement-authoring exercise
 
-Một dịch vụ hồ sơ nhận `displayName`, `description` và danh sách `tags`. Giao diện đang dùng một bộ đếm ký tự, backend Java dùng `String.length()`, còn hệ thống search có giới hạn message theo byte.
+A profile service receives `displayName`, `description`, and a `tags` list. The UI currently uses a character counter, the Java backend uses `String.length()`, and the search system has a per-message byte limit.
 
-Hãy tạo một đặc tả có thể nghiệm thu:
+Create a verifiable specification:
 
-1. Chọn đơn vị nghiệp vụ cho từng field và giải thích theo nhu cầu người dùng.
-2. Xác định các trần kỹ thuật trước parse, trước chuẩn hóa và tại đích message.
-3. Quy định missing, null, empty và whitespace cho tạo mới và cập nhật.
-4. Nêu phép chuẩn hóa nào được phép và cách bảo đảm dùng chính giá trị đã kiểm tra.
-5. Viết test tại biên bằng ASCII, tiếng Việt có dấu, emoji và dấu kết hợp.
-6. Kiểm tra số lượng tag, độ dài từng tag và tổng request bằng các ca riêng.
-7. Chỉ ra bằng chứng rằng request bị từ chối không tạo tác động nghiệp vụ.
-8. Thiết kế lỗi đủ rõ để client sửa dữ liệu mà không phản chiếu payload nhạy cảm.
+1. Choose the business unit for each field and justify it based on user needs.
+2. Define technical caps before parsing, before normalization, and at the message destination.
+3. Specify missing, null, empty, and whitespace rules for create and update operations.
+4. State which normalizations are permitted and how to ensure the exact validated value is used.
+5. Write boundary tests using ASCII, accented Vietnamese, emoji, and combining marks.
+6. Test tag count, individual tag length, and total request size with separate cases.
+7. Specify evidence proving rejected requests cause no business side effects.
+8. Design errors clear enough for clients to fix data without echoing sensitive payloads.
 
-Đầu ra cần là hợp đồng có đơn vị, giai đoạn, ngưỡng và bằng chứng. Việc chọn một annotation có chữ “Size” hoặc một thuộc tính giao diện có chữ “max” chỉ là bước triển khai sau khi hợp đồng đó đã rõ.
+The deliverable should be a contract with units, stages, thresholds, and evidence. Picking an annotation named "Size" or a UI attribute named "max" is merely an implementation step after that contract is clear.
 
-## 15. Tài liệu tham khảo
+## 15. References
 
-- [OWASP Input Validation Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Input_Validation_Cheat_Sheet.html): giới hạn theo field và kiểm soát đầu vào trước xử lý.
-- [Java String API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/String.html): ý nghĩa UTF-16 code unit và các API code point.
-- [Java Normalizer API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/text/Normalizer.html): các dạng chuẩn hóa Unicode.
-- [Unicode UAX #29 — Text Segmentation](https://www.unicode.org/reports/tr29/): grapheme cluster và quy tắc phân đoạn.
+- [OWASP Input Validation Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Input_Validation_Cheat_Sheet.html): per-field limits and pre-processing input controls.
+- [Java String API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/String.html): semantics of UTF-16 code units and code point APIs.
+- [Java Normalizer API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/text/Normalizer.html): Unicode normalization forms.
+- [Unicode UAX #29 — Text Segmentation](https://www.unicode.org/reports/tr29/): grapheme clusters and segmentation rules.
 
-Khi đưa length validation vào yêu cầu bảo mật, điều quan trọng là xác định hệ thống đo cái gì, đo ở đâu và làm gì khi vượt giới hạn. Một hợp đồng rõ ràng cho phép đội phát triển, kiểm thử và vận hành kiểm chứng cùng một hành vi trên toàn bộ đường đi của dữ liệu.
+When incorporating length validation into security requirements, what matters is specifying what the system measures, where it measures it, and what it does when limits are exceeded. A clear contract allows development, testing, and operations teams to verify the same behavior across the entire data path.

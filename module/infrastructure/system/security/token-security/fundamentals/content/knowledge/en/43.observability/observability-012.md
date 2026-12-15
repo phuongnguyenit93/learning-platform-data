@@ -1,31 +1,31 @@
-# Dashboard scope usage trong hệ thống token security
+# Scope Usage Dashboards in Token Security Systems
 
-## 1. Dashboard scope usage dùng để trả lời điều gì?
+## 1. What Does a Scope Usage Dashboard Answer?
 
-Trong OAuth 2.0, **scope** biểu diễn phạm vi quyền mà access token được cấp để client gọi resource server. Ví dụ token có `orders:read` có thể được phép đọc đơn hàng theo API policy; token có `orders:write` có thể được phép tạo hoặc cập nhật đơn hàng. Tuy nhiên, scope xuất hiện trong token **không chứng minh rằng quyền đó thực sự được sử dụng**, và cũng không có nghĩa mọi endpoint đều cho phép hành động chỉ vì scope có mặt.
+In OAuth 2.0, **scope** represents the permission boundaries granted in an access token for a client to call resource servers. For example, a token with `orders:read` may be permitted to read orders under API policy; a token with `orders:write` may create or update orders. However, a scope appearing inside a token **does not prove that permission is actually used**, nor does it mean every endpoint permits an action simply because the scope is present.
 
-**Dashboard scope usage** là tập dashboard và chỉ số quan sát giúp đội vận hành, security và product hiểu:
+A **Scope usage dashboard** is a set of dashboards and observability metrics that help operations, security, and product teams understand:
 
-- Scope nào đang được cấp cho client/workload.
-- Scope nào được request tới API sử dụng và được policy chấp nhận.
-- Scope nào thường xuyên bị từ chối hoặc không còn cần thiết.
-- Client, API, tenant hoặc workload nào có xu hướng dùng quyền rộng hơn nhu cầu.
-- Thay đổi policy, token issuance hoặc rollout có làm tăng lỗi 401/403 không.
-- Có dấu hiệu bất thường như tăng đột biến scope nhạy cảm, cross-tenant denial hoặc token dùng sai audience hay không.
+- Which scopes are being granted to clients/workloads.
+- Which scopes are actually used by API requests and accepted by policy.
+- Which scopes are frequently denied or no longer needed.
+- Which clients, APIs, tenants, or workloads tend to hold broader permissions than required.
+- Whether policy changes, token issuance changes, or rollouts increase 401/403 errors.
+- Whether anomalies exist, such as spikes in sensitive scopes, cross-tenant denials, or tokens used with the wrong audience.
 
-Trong module **SECURITY_TOKEN_SECURITY_FUNDAMENTALS**, dashboard này nối vòng đời access token với thực tế sử dụng quyền: issuer cấp scope, Gateway/resource server xác minh token, authorization policy quyết định request, và telemetry ghi lại kết quả đã được làm sạch.
+In the **SECURITY_TOKEN_SECURITY_FUNDAMENTALS** module, this dashboard connects the access token lifecycle with actual permission usage: the issuer grants scopes, the Gateway/resource server verifies tokens, the authorization policy decides each request, and telemetry records sanitized outcomes.
 
-**Phân biệt ba khái niệm trước khi đo:**
+**Distinguish three concepts before measuring:**
 
-1. **Granted scope:** scope được Authorization Server cấp trong token.
-2. **Requested scope:** scope hoặc quyền mà client yêu cầu khi gọi API, nếu API contract có thể xác định rõ.
-3. **Used/evaluated scope:** scope/permission được kiểm tra cho một hành động cụ thể và kết quả policy.
+1. **Granted scope:** scopes issued by the Authorization Server inside a token.
+2. **Requested scope:** scopes or permissions requested by the client when calling an API, if explicitly identifiable by the API contract.
+3. **Used/evaluated scope:** scopes/permissions checked for a specific action and the resulting policy decision.
 
-Không nên coi ba tập này là giống nhau. Một token có 10 scope nhưng client chỉ gọi 2 API; dashboard cần giúp nhận ra quyền dư thừa mà không suy luận rằng các scope còn lại chắc chắn vô dụng nếu chưa quan sát đủ thời gian và luồng nghiệp vụ.
+Do not treat these three sets as identical. A token may carry 10 scopes while a client calls only 2 APIs; the dashboard should help spot excess permissions without jumping to the conclusion that remaining scopes are unused until sufficient time and business workflows have been observed.
 
-## 2. Mô hình dữ liệu quan sát scope
+## 2. Scope Observability Data Model
 
-Một request API đi qua các bước:
+An API request traverses these steps:
 
 ```mermaid
 flowchart LR
@@ -38,56 +38,56 @@ flowchart LR
     M --> B["Scope usage dashboard"]
 ```
 
-Dashboard nên lấy dữ liệu từ **quyết định authorization thực tế**, kết hợp dữ liệu issuance đã được tổng hợp từ Authorization Server. Không cần đưa raw JWT vào hệ thống quan sát.
+The dashboard should draw data from **actual authorization decisions**, combined with aggregated issuance data from the Authorization Server. Raw JWTs never need to enter observability platforms.
 
-Một event nội bộ có thể chứa:
+An internal event may contain:
 
-| Trường | Ví dụ | Dùng để làm gì? |
+| Field | Example | Purpose |
 |---|---|---|
-| `service.name` | `orders-api` | API/service nhận request |
-| `route.id` | `orders-read` | Route hoặc operation đã chuẩn hóa |
-| `client.type` | `web-app`, `workload` | Nhóm OAuth client/workload |
-| `client.id` | Mã client đã phân loại hoặc pseudonymous | Phân tích client khi có kiểm soát |
-| `scope.required` | `orders:read` | Scope policy yêu cầu |
-| `scope.decision` | `granted`, `missing` | Kết quả scope check |
-| `authz.outcome` | `allow`, `deny` | Quyết định cuối |
-| `authz.reason` | `missing_scope`, `tenant_mismatch` | Phân loại lý do |
-| `token.format` | `jwt`, `opaque` | Nhóm token, không phải token value |
-| `token.issuer_id` | `corp-auth` | Issuer đã chuẩn hóa |
-| `token.audience_class` | `orders-api` | Nhóm resource được nhắm tới |
-| `tenant.tier` | `standard`, `enterprise` | Phân nhóm không định danh |
-| `request.id` / trace ID | Correlation ID | Điều tra theo request |
+| `service.name` | `orders-api` | API/service receiving the request |
+| `route.id` | `orders-read` | Normalized route or operation |
+| `client.type` | `web-app`, `workload` | OAuth client/workload category |
+| `client.id` | Classified or pseudonymous client ID | Controlled client analysis |
+| `scope.required` | `orders:read` | Scope required by policy |
+| `scope.decision` | `granted`, `missing` | Scope check result |
+| `authz.outcome` | `allow`, `deny` | Final decision |
+| `authz.reason` | `missing_scope`, `tenant_mismatch` | Reason classification |
+| `token.format` | `jwt`, `opaque` | Token category, never token value |
+| `token.issuer_id` | `corp-auth` | Normalized issuer |
+| `token.audience_class` | `orders-api` | Target resource group |
+| `tenant.tier` | `standard`, `enterprise` | Non-identifying grouping |
+| `request.id` / trace ID | Correlation ID | Per-request investigation |
 
-Các tên trường trên là **schema gợi ý**, không phải chuẩn OpenTelemetry bắt buộc. Nên chuẩn hóa tên attribute trong tổ chức và giới hạn tập giá trị cho dashboard.
+These field names are a **suggested schema**, not mandatory OpenTelemetry conventions. Standardize attribute names across your organization and bound value sets for dashboards.
 
-### 2.1. Đừng chỉ đếm scope trong token
+### 2.1. Do Not Count Every Scope Inside the Token
 
-Nếu request có token chứa `orders:read orders:write inventory:read admin:users`, nhưng route là `GET /orders/{id}`, việc ghi nhận cả bốn scope như “đã sử dụng” là sai. Hệ thống nên ghi scope/permission **được đánh giá cho route cụ thể** (ví dụ `orders:read`) và kết quả allow/deny.
+If a request carries a token with `orders:read orders:write inventory:read admin:users`, and the route is `GET /orders/{id}`, recording all four scopes as “used” is inaccurate. The system should record the scope/permission **evaluated for that specific route** (e.g., `orders:read`) alongside the allow/deny outcome.
 
-Ngược lại, một số policy dùng role, ACL, ABAC, tenant membership hoặc resource ownership chứ không ánh xạ một-một sang OAuth scope. Dashboard có thể có dimension `policy.type` hoặc `authorization.mode` để tránh gán nhầm mọi quyết định thành scope check.
+Conversely, some policies use roles, ACLs, ABAC, tenant membership, or resource ownership rather than mapping one-to-one to OAuth scopes. Dashboards can include a `policy.type` or `authorization.mode` dimension so every decision is not mislabeled as a scope check.
 
-## 3. Các chỉ số cốt lõi
+## 3. Core Indicators
 
-Một bộ chỉ số hữu ích nên phân biệt issuance, evaluation và outcome:
+A useful indicator set distinguishes issuance, evaluation, and outcome:
 
-| Chỉ số | Ý nghĩa | Đơn vị/kiểu |
+| Indicator | Meaning | Unit/Type |
 |---|---|---|
-| `oauth_scope_grants_total` | Số scope được cấp khi phát hành access token, theo scope class/client type | Counter |
-| `authz_scope_checks_total` | Số lần policy đánh giá scope cho API operation | Counter |
-| `authz_scope_decisions_total` | Số quyết định allow/deny theo scope và route | Counter |
-| `authz_denials_total` | Số request bị từ chối theo nhóm lý do | Counter |
-| `authn_failures_total` | Lỗi xác thực token như invalid signature/issuer/audience/expiry | Counter |
-| `access_token_lifetime_seconds` | Thời hạn token được phát hành hoặc thời gian còn lại ở lúc sử dụng | Histogram |
-| `token_introspection_duration_seconds` | Độ trễ introspection opaque token | Histogram |
-| `authorization_decision_duration_seconds` | Thời gian đánh giá policy | Histogram |
-| `jwks_refresh_total` | Số lần refresh JWKS, phân loại success/error | Counter |
-| `scope_grant_count` | Số scope trong token hoặc grant theo nhóm client | Histogram/Gauge tổng hợp |
+| `oauth_scope_grants_total` | Scopes granted when issuing access tokens, by scope class/client type | Counter |
+| `authz_scope_checks_total` | Policy scope evaluations for API operations | Counter |
+| `authz_scope_decisions_total` | Allow/deny decisions by scope and route | Counter |
+| `authz_denials_total` | Denied requests by reason group | Counter |
+| `authn_failures_total` | Token authentication failures such as invalid signature/issuer/audience/expiry | Counter |
+| `access_token_lifetime_seconds` | Lifetime of issued tokens or remaining lifetime at use | Histogram |
+| `token_introspection_duration_seconds` | Opaque token introspection latency | Histogram |
+| `authorization_decision_duration_seconds` | Time spent evaluating policy | Histogram |
+| `jwks_refresh_total` | JWKS refreshes classified by success/error | Counter |
+| `scope_grant_count` | Number of scopes per token or grant by client group | Aggregated Histogram/Gauge |
 
-Tên metric phải được điều chỉnh theo conventions của hệ thống metrics đang dùng. Không tạo một metric riêng cho từng user hoặc từng token.
+Metric names must follow your metrics system's conventions. Never create separate metrics per user or per token.
 
-### 3.1. Granted scope coverage
+### 3.1. Granted Scope Coverage
 
-Đo scope được cấp theo nhóm client hoặc loại workload:
+Measure granted scopes by client group or workload type:
 
 ```text
 granted_scope_count(client_type, scope_class)
@@ -95,11 +95,11 @@ granted_scope_share(scope_class) =
     grants_with_scope_class / all_grants
 ```
 
-Dashboard có thể hiển thị tỷ lệ token có scope nhạy cảm như `admin:*`, `payments:refund`, `users:write` hoặc `secrets:read`. Dùng **scope class** đã được phân loại và quản trị, không dùng wildcard do client tự đặt.
+Dashboards can show the share of tokens carrying sensitive scopes such as `admin:*`, `payments:refund`, `users:write`, or `secrets:read`. Use a governed, classified **scope class**, never arbitrary client-supplied wildcards.
 
-### 3.2. Scope usage rate
+### 3.2. Scope Usage Rate
 
-Để đo usage, cần định nghĩa mẫu số rõ ràng. Ví dụ:
+To measure usage, define the denominator clearly. For example:
 
 ```text
 scope_allow_rate =
@@ -107,76 +107,76 @@ scope_allow_rate =
     / (allowed_scope_checks + denied_scope_checks)
 ```
 
-Tỷ lệ này chỉ nói về **các lần kiểm tra scope được ghi nhận**, không phải tỷ lệ token có quyền hay tỷ lệ user thành công. Nếu chỉ ghi event khi scope thiếu, mẫu số sẽ sai. Instrumentation phải phát metric cho cả allow và deny.
+This ratio describes **recorded scope checks**, not the share of authorized tokens or user success rates. If events are emitted only when scopes are missing, the denominator will be skewed. Instrumentation must emit metrics for both `allow` and `deny`.
 
-Một cách đo khác:
+Another measure:
 
 ```text
 scope_request_rate(scope, route) =
     scope checks for (scope, route) / total requests for route
 ```
 
-Tỷ lệ này cho biết route thường yêu cầu scope nào. Không dùng nó làm bằng chứng scope đã được cấp đúng hoặc người dùng có quyền trên resource.
+This ratio shows which scopes a route typically requires. Do not treat it as proof that scopes were granted properly or that callers hold resource permissions.
 
-### 3.3. Unused granted scope
+### 3.3. Unused Granted Scopes
 
-Có thể ước lượng scope được cấp nhưng không thấy đánh giá trong một cửa sổ quan sát:
+You can estimate scopes granted yet never seen evaluated within an observation window:
 
 ```text
 candidate_unused_scopes =
     granted scopes - scopes evaluated during observation window
 ```
 
-Đây chỉ là **candidate** để review, không tự động thu hồi. Một scope có thể chỉ được dùng trong báo cáo cuối tháng, luồng sự cố hoặc một tenant ít hoạt động. Trước khi giảm scope, cần bao phủ chu kỳ nghiệp vụ đủ dài, kiểm tra batch/background jobs, API versions và luồng hiếm.
+These are only **candidates** for review, never grounds for automatic revocation. A scope might be used only in month-end reporting, incident workflows, or an infrequently active tenant. Before narrowing scopes, cover a full business cycle and check batch/background jobs, API versions, and rare flows.
 
-## 4. Dashboard layout: các panel nên có
+## 4. Dashboard Layout: Recommended Panels
 
-Một dashboard vận hành có thể chia thành các hàng:
+An operational dashboard can be organized into rows:
 
-### 4.1. Tổng quan authorization
+### 4.1. Authorization Overview
 
-- Tổng số scope checks theo thời gian.
+- Total scope checks over time.
 - Allow/deny rate.
-- 401 và 403 theo API/route.
+- 401 and 403 counts by API/route.
 - Top reason codes: `missing_scope`, `wrong_audience`, `tenant_mismatch`, `resource_denied`.
-- Latency p50/p95/p99 của authorization decision.
+- p50/p95/p99 authorization decision latency.
 
-Mục tiêu là phát hiện policy rollout lỗi, API client thiếu quyền hoặc downstream thay đổi bất thường.
+The goal is spotting broken policy rollouts, under-privileged API clients, or unexpected downstream shifts.
 
-### 4.2. Scope được cấp
+### 4.2. Granted Scopes
 
-- Top scope class được cấp theo client type.
-- Tỷ lệ token có scope nhạy cảm.
-- Số lượng grant chứa nhiều scope hơn baseline.
-- Scope grants theo issuer và token type.
-- Trend scope grants sau khi thay đổi OAuth client configuration.
+- Top granted scope classes by client type.
+- Share of tokens carrying sensitive scopes.
+- Grants containing more scopes than baseline.
+- Scope grants by issuer and token type.
+- Scope grant trends following OAuth client configuration changes.
 
-Đây là góc nhìn từ Authorization Server/token issuance; cần tránh đếm refresh response như một người dùng mới nếu metric đang đo số phiên hoặc số token.
+This reflects the Authorization Server/token issuance perspective; avoid counting refresh responses as new users if metrics track sessions or distinct tokens.
 
-### 4.3. Scope được đánh giá và sử dụng
+### 4.3. Evaluated and Used Scopes
 
-- Top route/scope combinations theo số lần check.
-- Allow vs deny cho từng scope class.
-- Scope check theo service, client type và tenant tier.
-- Scope được cấp nhưng không xuất hiện trong evaluation window.
-- Các route có policy yêu cầu scope mới hoặc thay đổi.
+- Top route/scope combinations by check count.
+- Allow vs. deny per scope class.
+- Scope checks by service, client type, and tenant tier.
+- Scopes granted yet absent from the evaluation window.
+- Routes whose policies require new or modified scopes.
 
-Panel này phải dựa trên policy evaluation, không suy từ việc token chứa claim.
+This panel must rely on policy evaluation rather than inferring usage from claims inside tokens.
 
-### 4.4. Bảo mật và bất thường
+### 4.4. Security and Anomalies
 
-- Tăng đột biến request yêu cầu scope nhạy cảm.
-- Token sai audience hoặc issuer.
-- Nhiều 403 do tenant mismatch.
-- Client gọi API ngoài baseline scope/route.
+- Spikes in requests requiring sensitive scopes.
+- Tokens with wrong audience or issuer.
+- High volume of 403s from tenant mismatches.
+- Clients calling APIs outside baseline scopes/routes.
 - Introspection/JWKS errors.
-- Sự kiện policy deny từ workload hoặc client chưa được phê duyệt.
+- Policy denials from unapproved workloads or clients.
 
-Không nên hiển thị raw subject, JWT, refresh token, session cookie hoặc claim nhạy cảm trong dashboard.
+Never display raw subjects, JWTs, refresh tokens, session cookies, or sensitive claims on dashboards.
 
-## 5. Thiết kế metric với Prometheus
+## 5. Designing Metrics with Prometheus
 
-Ví dụ một bộ metric có label giới hạn:
+Example bounded-label metric set:
 
 ```text
 authz_scope_checks_total{
@@ -208,24 +208,24 @@ authn_failures_total{
 }
 ```
 
-Metric labels phải là tập giá trị **nhỏ, có kiểm soát và không chứa bí mật**. Scope và route nên lấy từ registry/policy chuẩn hóa. Nếu hệ thống cho phép client tạo scope tùy ý, cần map chúng sang nhóm `scope_class` hoặc ghi chi tiết vào log có kiểm soát thay vì tạo hàng nghìn label.
+Metric labels must form a **small, controlled value set containing no secrets**. Scopes and routes should come from a standardized registry/policy. If the system allows clients to send arbitrary scope strings, map them to `scope_class` groups or record details in access-controlled logs instead of generating thousands of labels.
 
-### 5.1. Cardinality và dữ liệu định danh
+### 5.1. Cardinality and Identifying Data
 
-Không dùng các giá trị sau làm Prometheus label:
+Do not use the following values as Prometheus labels:
 
-- Raw JWT, access token, refresh token, `jti`, session ID.
-- User ID, email, subject duy nhất của từng người.
-- Request ID, trace ID hoặc correlation ID.
-- Tenant ID không giới hạn nếu số tenant lớn và thay đổi liên tục.
-- URL đầy đủ chứa path parameter, query string hoặc dữ liệu người dùng.
-- Scope string do client tự gửi nếu có thể tạo vô hạn giá trị.
+- Raw JWTs, access tokens, refresh tokens, `jti`, or session IDs.
+- User IDs, emails, or individual subjects.
+- Request IDs, trace IDs, or correlation IDs.
+- Unbounded tenant IDs when tenant count is large and constantly changing.
+- Full URLs containing path parameters, query strings, or user data.
+- Client-supplied scope strings if they can produce unbounded values.
 
-Các label cardinality cao làm tăng RAM, index, storage và query latency. Đồng thời chúng có thể tiết lộ danh tính hoặc hoạt động nhạy cảm. Nếu cần phân tích một tenant cụ thể, dùng log/event store được kiểm soát quyền truy cập, hoặc dashboard riêng có filter theo tenant ID sau khi đã pseudonymize và giới hạn truy vấn.
+High-cardinality labels increase RAM, indexing, storage, and query latency, while potentially exposing sensitive identities or activities. To analyze a specific tenant, use an access-controlled log/event store or a dedicated dashboard filtering by pseudonymized tenant ID with query restrictions.
 
-### 5.2. PromQL mẫu
+### 5.2. Sample PromQL Queries
 
-Tỷ lệ allow/deny theo service:
+Allow/deny rate by service:
 
 ```promql
 sum by (service, outcome) (
@@ -233,7 +233,7 @@ sum by (service, outcome) (
 )
 ```
 
-Tỷ lệ deny trên tổng scope checks:
+Denial ratio over total scope checks:
 
 ```promql
 sum by (service) (
@@ -246,7 +246,7 @@ clamp_min(
 )
 ```
 
-Top route có scope denial:
+Top routes with scope denials:
 
 ```promql
 topk(10,
@@ -256,7 +256,7 @@ topk(10,
 )
 ```
 
-Tỷ lệ authentication failures theo reason:
+Authentication failure rate by reason:
 
 ```promql
 sum by (service, reason) (
@@ -264,13 +264,13 @@ sum by (service, reason) (
 )
 ```
 
-Các query giả định metric và label đã được instrument như ví dụ. Với production, cần kiểm tra metric naming, unit, scrape interval, counter reset và cách xử lý mẫu số bằng 0. Không coi một tỷ lệ deny tăng cao là sự cố bảo mật nếu chưa đối chiếu release, traffic mix và thay đổi policy.
+These queries assume metrics and labels are instrumented as shown. In production, verify metric naming, units, scrape intervals, counter resets, and zero-denominator handling. Do not treat an elevated denial rate as a security incident without cross-checking releases, traffic mix, and policy changes.
 
-## 6. Instrumentation ở Resource Server
+## 6. Instrumentation at the Resource Server
 
-Điểm đo tốt nhất cho scope usage là **nơi policy thực sự được đánh giá**. Nếu chỉ đo ở Gateway, có thể bỏ sót authorization trong downstream service hoặc policy dựa trên ownership.
+The best place to measure scope usage is **where policy is actually evaluated**. Measuring only at the Gateway can miss authorization inside downstream services or ownership-based policies.
 
-Pseudocode minh họa:
+Illustrative pseudocode:
 
 ```java
 AuthorizationDecision authorize(
@@ -301,103 +301,103 @@ AuthorizationDecision authorize(
 }
 ```
 
-Đây là pseudocode để giải thích vị trí instrumentation. Code thực tế cần:
+This is pseudocode to explain instrumentation placement. Production code must:
 
-- Dùng API metrics của hệ thống (Micrometer/OpenTelemetry/Prometheus exporter).
-- Không ghi principal raw hoặc tenant ID không giới hạn vào label.
-- Phân biệt scope failure với tenant/object policy failure.
-- Ghi metric cho cả allow và deny.
-- Không gọi metric builder với label động tùy ý từ request.
-- Không làm authorization chậm đáng kể hoặc thất bại chỉ vì telemetry exporter tạm lỗi.
-- Tránh tăng counter nhiều lần nếu một request đi qua nhiều filter cùng đánh giá cùng policy; đặt một điểm đo có semantics rõ.
+- Use the system's metrics API (Micrometer/OpenTelemetry/Prometheus exporter).
+- Never write raw principals or unbounded tenant IDs into labels.
+- Distinguish scope failures from tenant/object policy failures.
+- Record metrics for both `allow` and `deny`.
+- Never invoke metric builders with arbitrary dynamic labels from requests.
+- Never significantly slow down or break authorization solely because a telemetry exporter temporarily fails.
+- Avoid incrementing the counter multiple times if a request traverses multiple filters evaluating the same policy; establish a single measurement point with clear semantics.
 
-Telemetry là phụ trợ; nếu metrics backend hỏng, authorization vẫn phải thực hiện đúng policy. Không được cho phép request vì không ghi được metric.
+Telemetry is auxiliary; if the metrics backend fails, authorization must continue enforcing policy accurately. Never allow a request simply because recording a metric failed.
 
-## 7. Phân biệt authentication failure với scope denial
+## 7. Distinguishing Authentication Failures from Scope Denials
 
-Dashboard scope usage dễ gây nhầm nếu gộp mọi lỗi thành “scope denied”.
+Scope usage dashboards become misleading if every error is grouped as “scope denied.”
 
-| Kết quả | Phân loại | Dashboard |
+| Outcome | Classification | Dashboard |
 |---|---|---|
-| Không có token | Authentication failure | 401 / missing credential |
-| JWT signature sai | Authentication failure | invalid signature |
-| Issuer hoặc audience sai | Authentication failure | invalid issuer/audience |
-| Token hết hạn hoặc inactive | Authentication failure | expired/inactive token |
-| Token hợp lệ, thiếu scope | Authorization denial | 403 / missing scope |
-| Token hợp lệ, sai tenant | Authorization denial | tenant mismatch |
-| Scope đủ nhưng không sở hữu resource | Authorization denial | object policy denial |
+| Missing token | Authentication failure | 401 / missing credential |
+| Invalid JWT signature | Authentication failure | invalid signature |
+| Wrong issuer or audience | Authentication failure | invalid issuer/audience |
+| Expired or inactive token | Authentication failure | expired/inactive token |
+| Valid token lacking scope | Authorization denial | 403 / missing scope |
+| Valid token with wrong tenant | Authorization denial | tenant mismatch |
+| Sufficient scope but does not own resource | Authorization denial | object policy denial |
 | STS/introspection/JWKS timeout | Dependency/verification failure | auth infrastructure error |
-| Endpoint không có policy | Configuration/security defect | policy missing / deny-by-default |
+| Endpoint lacks a policy | Configuration/security defect | policy missing / deny-by-default |
 
-401 và 403 có ý nghĩa HTTP khác nhau. Không nên tính lỗi chữ ký JWT hoặc audience mismatch vào mẫu số scope usage; đó là lỗi authentication. Tương tự, một 403 do object ownership không nhất thiết là thiếu OAuth scope.
+`401` and `403` have distinct HTTP meanings. Do not include JWT signature errors or audience mismatches in the scope-usage denominator; those are authentication failures. Likewise, a `403` caused by object ownership does not necessarily mean a missing OAuth scope.
 
-## 8. Quan sát token issuance mà không lưu token
+## 8. Observing Token Issuance Without Storing Tokens
 
-Authorization Server có thể ghi metric khi phát hành token:
+The Authorization Server can emit metrics when issuing tokens:
 
-- Số lần cấp token theo client type, issuer và scope class.
-- Số lần refresh access token.
-- Số lần token exchange theo target audience và scope class.
-- Tỷ lệ cấp token bị từ chối theo reason code.
-- Thời hạn token theo nhóm client/resource.
-- Số token chứa scope nhạy cảm theo policy.
+- Token issuances by client type, issuer, and scope class.
+- Access token refreshes.
+- Token exchanges by target audience and scope class.
+- Issuance denial rates by reason code.
+- Token lifetimes by client/resource group.
+- Tokens issued containing sensitive scopes per policy.
 
-**Không ghi access token, refresh token, subject token hoặc actor token vào metric/log.** Không lưu raw JWT chỉ để sau này decode và xây dashboard. Nếu cần liên kết issuance với request usage, dùng correlation ID hoặc grant/session pseudonymous ID được thiết kế riêng, có kiểm soát truy cập và retention.
+**Never record access tokens, refresh tokens, subject tokens, or actor tokens in metrics/logs.** Never store raw JWTs merely to decode them later and populate dashboards. If issuance must be linked to request usage, use correlation IDs or purpose-built pseudonymous grant/session IDs with access controls and retention limits.
 
-Với JWT tự chứa, Authorization Server không tự biết token đã được dùng bao nhiêu lần sau khi phát hành. Usage cần đo ở Resource Server/Gateway. Với opaque token, introspection có thể cho biết trạng thái token tại thời điểm kiểm tra, nhưng không thay thế metric của API request thực tế.
+With self-contained JWTs, the Authorization Server does not automatically know how many times a token was used after issuance. Usage must be measured at Resource Servers/Gateways. With opaque tokens, introspection shows token status at check time, but does not replace actual API request metrics.
 
-Token exchange cũng cần dimension riêng: target resource/audience, actor type và scope class. Không dùng audience hoặc scope tùy ý từ request làm label.
+Token exchange also needs dedicated dimensions: target resource/audience, actor type, and scope class. Never use raw request-supplied audiences or scopes as labels.
 
-## 9. Phân tích scope over-provisioning và quyền dư thừa
+## 9. Analyzing Scope Over-Provisioning and Excess Permissions
 
-Dashboard có thể giúp tìm quyền được cấp rộng hơn nhu cầu thực tế:
+Dashboards help uncover permissions granted more broadly than actual need:
 
-1. Liệt kê scope class được cấp cho từng loại client/workload.
-2. Đo scope check trên route trong một khoảng quan sát bao phủ chu kỳ nghiệp vụ.
-3. So sánh granted scope với scope thực sự được đánh giá.
-4. Đánh dấu scope không quan sát thấy là **candidate unused**, không tự động kết luận.
-5. Review với owner của service, OAuth client và business flow.
-6. Tạo thay đổi policy ở môi trường thử nghiệm, chạy integration test và theo dõi 401/403.
-7. Thu hẹp scope theo từng nhóm client; có rollback và audit.
+1. List scope classes granted to each client/workload type.
+2. Measure per-route scope checks across an observation window covering business cycles.
+3. Compare granted scopes against actually evaluated scopes.
+4. Flag unobserved scopes as **candidate unused**, never concluding automatically.
+5. Review with service owners, OAuth client owners, and business workflow owners.
+6. Test policy narrowing in staging, run integration tests, and monitor 401/403s.
+7. Narrow scopes incrementally by client group, with rollback and auditing in place.
 
-Ví dụ:
+Example:
 
-| Client type | Granted scope | Scope observed | Hành động review |
+| Client Type | Granted Scopes | Observed Scopes | Review Action |
 |---|---|---|---|
-| `orders-read-worker` | `orders:read`, `orders:write`, `users:read` | `orders:read` | Xác minh batch/admin flow rồi cân nhắc loại scope dư |
-| `billing-service` | `payments:read`, `payments:refund` | Cả hai | Giữ nếu nghiệp vụ refund hợp lệ và có approval |
-| `reporting-app` | `orders:read`, `inventory:read` | `orders:read` | Kiểm tra chu kỳ báo cáo inventory trước khi giảm quyền |
+| `orders-read-worker` | `orders:read`, `orders:write`, `users:read` | `orders:read` | Verify batch/admin flows, then consider removing excess scopes |
+| `billing-service` | `payments:read`, `payments:refund` | Both | Retain if refund workflow is legitimate and approved |
+| `reporting-app` | `orders:read`, `inventory:read` | `orders:read` | Check inventory reporting cycle before reducing permissions |
 
-Đừng tự động thu hồi scope chỉ vì dashboard không thấy usage trong 7 ngày. Có thể có tác vụ theo tháng/quý, DR workflow, feature flag hoặc tenant ít hoạt động. Chọn cửa sổ quan sát theo chu kỳ nghiệp vụ và có xác nhận của owner.
+Never revoke scopes automatically merely because a dashboard showed zero usage over 7 days. Monthly/quarterly jobs, DR workflows, feature flags, or low-activity tenants may rely on them. Choose observation windows matching business cycles and obtain owner confirmation.
 
-## 10. Alerting: phát hiện bất thường nhưng tránh cảnh báo nhiễu
+## 10. Alerting: Catching Anomalies Without Noisy Pages
 
-Một số alert có thể hữu ích:
+Useful alerts include:
 
-| Alert | Điều kiện gợi ý | Phản ứng |
+| Alert | Suggested Condition | Response |
 |---|---|---|
-| Scope denial spike | Tỷ lệ deny vượt baseline theo service/route trong nhiều cửa sổ | Kiểm tra policy rollout, client config và traffic change |
-| Sensitive scope grant spike | Số grant có scope class nhạy cảm tăng bất thường | Kiểm tra OAuth client registration và approval |
-| Wrong audience spike | Tăng token gửi nhầm resource | Kiểm tra route mapping, token exchange và client |
-| Tenant mismatch spike | Nhiều 403 do tenant mismatch | Kiểm tra tenant resolution, spoofed headers và cross-tenant probing |
-| Unknown scope | Scope ngoài registry xuất hiện | Kiểm tra client request hoặc policy drift |
-| Introspection latency/error | p95 hoặc error rate vượt SLO | Kiểm tra Authorization Server, network và cache |
-| JWKS refresh failure | Không lấy được key mới trong rotation | Kiểm tra issuer metadata, JWKS endpoint và cache |
-| Scope usage drop | Route quan trọng đột ngột không còn request | Kiểm tra telemetry, routing hoặc outage; không vội thu hồi scope |
+| Scope denial spike | Denial rate exceeds baseline per service/route across multiple windows | Check policy rollouts, client configs, and traffic shifts |
+| Sensitive scope grant spike | Grants carrying sensitive scope classes rise abnormally | Audit OAuth client registrations and approvals |
+| Wrong audience spike | Rise in tokens sent to the wrong resource | Check route mappings, token exchange, and clients |
+| Tenant mismatch spike | Surge in 403s from tenant mismatch | Check tenant resolution, spoofed headers, and cross-tenant probing |
+| Unknown scope | Scopes outside the registry appear | Check client requests or policy drift |
+| Introspection latency/errors | p95 or error rate breaches SLO | Inspect Authorization Server, network, and caches |
+| JWKS refresh failure | Unable to fetch new keys during rotation | Check issuer metadata, JWKS endpoint, and caches |
+| Scope usage drop | Critical route suddenly receives zero requests | Check telemetry, routing, or outages; do not rush to revoke scopes |
 
-Alert nên có **threshold theo baseline, thời gian duy trì, severity và owner**. Một 403 đơn lẻ không nhất thiết là tấn công; nhiều 403 cùng tenant/route/client hoặc một thay đổi đột ngột mới đáng điều tra.
+Alerts should specify **baseline thresholds, sustained duration, severity, and owner**. A single `403` is not necessarily an attack; clusters of `403`s across the same tenant/route/client or sudden shifts warrant investigation.
 
-Không tạo alert dựa trên raw user ID hoặc token. Nếu cần điều tra một request, dùng trace ID/correlation ID đã được kiểm soát trong log/tracing backend.
+Never build alerts on raw user IDs or tokens. When investigating a specific request, use controlled trace IDs/correlation IDs in the log/tracing backend.
 
-## 11. OpenTelemetry: metrics, logs và traces phối hợp
+## 11. OpenTelemetry: Coordinating Metrics, Logs, and Traces
 
-Ba tín hiệu có vai trò khác nhau:
+The three signals play distinct roles:
 
-- **Metrics:** xu hướng và tỷ lệ tổng hợp, phù hợp dashboard và alert.
-- **Logs/events:** chi tiết có cấu trúc để điều tra một quyết định cụ thể; phải redaction và giới hạn retention.
-- **Traces:** nối request qua Gateway và downstream service, giúp xác định lớp nào tạo 401/403 và độ trễ authorization.
+- **Metrics:** aggregated trends and ratios suited for dashboards and alerts.
+- **Logs/events:** structured details for investigating a specific decision; must be redacted and retention-bounded.
+- **Traces:** connect requests across Gateways and downstream services, identifying which layer produced a `401`/`403` and authorization latency.
 
-Span có thể có các attribute an toàn như:
+Spans may include safe attributes such as:
 
 ```text
 service.name = "orders-api"
@@ -409,113 +409,113 @@ token.format = "jwt"
 token.audience_class = "orders-api"
 ```
 
-Không thêm raw Authorization header, JWT payload, refresh token, `jti`, email hoặc full subject vào span. Nếu cần trace principal qua nhiều service, dùng một pseudonymous identifier có rotation/retention policy, và chỉ trong backend tracing có kiểm soát.
+Never add raw `Authorization` headers, JWT payloads, refresh tokens, `jti`, emails, or full subjects to spans. If a principal must be traced across services, use a pseudonymous identifier with a rotation/retention policy, strictly inside access-controlled tracing backends.
 
-Sampling cần được cân nhắc: trace sampling có thể bỏ request hiếm nhưng quan trọng. Metrics counter vẫn nên ghi mọi authorization decision; logs/audit cho event bảo mật quan trọng có thể có sampling policy riêng hoặc không sampling tùy yêu cầu.
+Consider sampling carefully: trace sampling can drop rare yet important requests. Metric counters should still record every authorization decision; logs/audits for critical security events may have dedicated sampling policies or no sampling depending on requirements.
 
-## 12. Dashboard cho JWT và opaque token
+## 12. Dashboards for JWTs and Opaque Tokens
 
-Một dashboard chung nên phân biệt cách xác minh:
+A shared dashboard should distinguish verification mechanisms:
 
 | Dimension | JWT | Opaque |
 |---|---|---|
-| Signature validation | Có thể xác minh local bằng public key/JWKS | Không áp dụng theo dạng token opaque |
-| Issuer/audience | Đọc từ claims sau khi xác minh | Lấy từ introspection hoặc metadata theo contract |
-| Expiry | Claim `exp` sau khi verify | Metadata `exp`/TTL từ introspection |
-| Revocation | Có thể cần denylist/status hoặc chờ hết hạn | Thường có thể introspect active status |
-| Key rotation | JWKS refresh, unknown `kid`, overlap | Có thể không liên quan trực tiếp đến token opaque; phụ thuộc cơ chế xác thực STS |
-| Latency | Thường local sau khi cache key | Có thể phụ thuộc network/introspection |
-| Metric cần theo dõi | Signature failure, wrong issuer/aud, unknown kid | Introspection latency, inactive token, dependency error |
+| Signature validation | Can be verified locally with public keys/JWKS | Not applicable as an opaque token |
+| Issuer/audience | Read from claims after verification | Retrieved from introspection or metadata per contract |
+| Expiry | `exp` claim after verification | `exp`/TTL metadata from introspection |
+| Revocation | May require denylist/status or waiting for expiry | Usually introspectable via `active` status |
+| Key rotation | JWKS refreshes, unknown `kid`, overlap | Not directly tied to opaque tokens; depends on STS authentication |
+| Latency | Mostly local once keys are cached | Depends on network/introspection |
+| Metrics to watch | Signature failures, wrong `iss`/`aud`, unknown `kid` | Introspection latency, inactive tokens, dependency errors |
 
-Không gộp mọi lỗi vào một metric `token_invalid_total` nếu không có reason dimension chuẩn hóa. Cũng không ghi chi tiết token vào metrics. Dashboard nên giúp nhận ra sự khác biệt giữa **credential không hợp lệ** và **policy không cho phép hành động**.
+Do not collapse all failures into a single `token_invalid_total` metric without a standardized `reason` dimension. Nor should token internals be placed in metrics. Dashboards should make clear the difference between **invalid credentials** and **policy denying an action**.
 
-## 13. Quyền riêng tư, bảo mật và retention
+## 13. Privacy, Security, and Retention
 
-Scope usage có thể tiết lộ hành vi người dùng hoặc cấu trúc hệ thống. Ví dụ scope `medical:record:read`, `payroll:write` hoặc `secrets:read` có thể nhạy cảm ngay cả khi không có token value.
+Scope usage can reveal user behavior or system architecture. Even without token values, scopes such as `medical:record:read`, `payroll:write`, or `secrets:read` can be sensitive.
 
-Nguyên tắc xử lý:
+Handling principles:
 
-- Dùng scope class/namespace đã chuẩn hóa; hạn chế tên scope chứa dữ liệu cá nhân hoặc tenant.
-- Không thu thập raw JWT, opaque token, refresh token, cookie hoặc client secret.
-- Giới hạn ai được xem dashboard theo vai trò; dashboard per-tenant cần tenant isolation.
-- Không hiển thị chi tiết request hoặc subject nhạy cảm trên dashboard chung.
-- Đặt retention riêng cho metrics, logs, traces và audit events.
-- Dùng pseudonymization/aggregation cho client/tenant nếu cần phân tích chi tiết.
-- Bảo vệ dashboard, data source credentials và export; dashboard cũng là bề mặt dữ liệu nhạy cảm.
-- Không đưa scope/tenant/user động vào label không giới hạn.
-- Định nghĩa quy trình xóa/ẩn dữ liệu khi tenant offboard theo retention policy.
+- Use normalized scope classes/namespaces; avoid embedding personal or tenant data inside scope names.
+- Never collect raw JWTs, opaque tokens, refresh tokens, cookies, or client secrets.
+- Restrict dashboard visibility by role; per-tenant dashboards require strict tenant isolation.
+- Never expose sensitive request details or subjects on shared dashboards.
+- Set separate retention periods for metrics, logs, traces, and audit events.
+- Use pseudonymization/aggregation for clients/tenants when detailed analysis is needed.
+- Protect dashboards, data source credentials, and exports; dashboards themselves are sensitive data surfaces.
+- Never put dynamic scopes/tenants/users into unbounded labels.
+- Define data deletion/anonymization procedures upon tenant offboarding per retention policy.
 
-Metric thường được giữ lâu hơn trace/log ở dạng tổng hợp. Tuy nhiên, việc aggregation không tự động làm dữ liệu vô danh; tổ hợp service, route, tenant tier và timestamp vẫn có thể nhận diện hoạt động đặc thù.
+Metrics are typically retained longer than traces/logs in aggregated form. However, aggregation does not automatically anonymize data; combinations of service, route, tenant tier, and timestamp can still identify specific activities.
 
-## 14. Kiểm thử dashboard scope usage
+## 14. Testing Scope Usage Dashboards
 
-Dashboard cần được kiểm thử bằng các request có kết quả đã biết:
+Dashboards must be tested using requests with known outcomes:
 
-| Scenario | Request | Metric/event mong đợi |
+| Scenario | Request | Expected Metric/Event |
 |---|---|---|
-| Token đủ scope | `orders:read` gọi GET | Scope check allow tăng 1 |
-| Token thiếu scope | Không có `orders:write` gọi POST | Scope check deny, reason `missing_scope` |
-| Token sai audience | Token dành cho inventory gọi orders | Authentication failure `wrong_audience`; không tính scope check allow |
-| JWT hết hạn | `exp` đã qua | Authentication failure `expired_token` |
-| Opaque token inactive | Introspection `active=false` | Authentication failure `inactive_token` |
-| Tenant mismatch | `tid` không khớp request tenant | Authorization denial `tenant_mismatch` |
-| Object ownership mismatch | Alice đọc order của Bob | Authorization denial `resource_denied` |
-| Scope không thuộc registry | Client gửi scope không được cấp/khai báo | Policy/configuration event theo contract |
-| KMS/JWKS/introspection lỗi | Dependency timeout | Infrastructure failure riêng, không gộp vào missing scope |
-| Telemetry backend lỗi | Metrics exporter unavailable | Authorization vẫn hoạt động, request được xử lý theo policy |
-| Token canary trong request | Gửi token test đặc biệt | Không xuất hiện raw value trong logs/traces/metrics |
-| Tenant ID rất lớn | Nhiều tenant giả lập | Cardinality không tăng theo từng tenant nếu dimension không được cho phép |
+| Token with sufficient scope | `orders:read` calls GET | Scope check `allow` increments by 1 |
+| Token lacking scope | Lacks `orders:write` calls POST | Scope check `deny`, reason `missing_scope` |
+| Token with wrong audience | Inventory token calls orders | Authentication failure `wrong_audience`; do not count scope check `allow` |
+| Expired JWT | `exp` in the past | Authentication failure `expired_token` |
+| Inactive opaque token | Introspection `active=false` | Authentication failure `inactive_token` |
+| Tenant mismatch | `tid` mismatches request tenant | Authorization denial `tenant_mismatch` |
+| Object ownership mismatch | Alice reads Bob's order | Authorization denial `resource_denied` |
+| Unregistered scope | Client sends undeclared/ungranted scope | Policy/configuration event per contract |
+| KMS/JWKS/introspection error | Dependency timeout | Dedicated infrastructure failure; do not fold into missing scope |
+| Telemetry backend failure | Metrics exporter unavailable | Authorization continues working; requests handled per policy |
+| Canary token in request | Send special test token | Raw value never appears in logs/traces/metrics |
+| Very large tenant count | Many simulated tenants | Cardinality does not grow per tenant if dimension is disallowed |
 
-Kiểm tra dashboard query với traffic thấp, không có request, counter reset, deploy/restart và dữ liệu thiếu. Tỷ lệ phải xử lý mẫu số bằng 0; không hiển thị NaN/Inf gây hiểu nhầm. Test label cardinality bằng cách gửi nhiều client/tenant giả lập và đo số time series tăng.
+Test dashboard queries against low traffic, zero requests, counter resets, deployments/restarts, and missing data. Ratios must handle zero denominators cleanly without displaying misleading `NaN`/`Inf`. Test label cardinality by simulating many clients/tenants and measuring time-series growth.
 
-## 15. Ví dụ đọc dashboard và ra quyết định
+## 15. Example: Reading the Dashboard and Taking Action
 
-Giả sử dashboard cho thấy:
+Suppose the dashboard shows:
 
-- `orders:write` grants tăng 40% sau khi đăng ký một OAuth client mới.
-- `orders:write` allow checks không tăng tương ứng.
-- `users:read` vẫn xuất hiện trong nhiều token của workload chỉ gọi Orders API.
-- `wrong_audience` tăng ở `inventory-api` sau một lần rollout Gateway.
-- 403 `tenant_mismatch` tăng đột biến trong một tenant tier.
+- `orders:write` grants increased 40% after registering a new OAuth client.
+- `orders:write` `allow` checks did not rise proportionally.
+- `users:read` continues appearing in tokens for workloads calling only Orders API.
+- `wrong_audience` spiked on `inventory-api` after a Gateway rollout.
+- 403 `tenant_mismatch` surged within a single tenant tier.
 
-Các bước điều tra:
+Investigation steps:
 
-1. Đối chiếu thời điểm thay đổi OAuth client registration và release Gateway.
-2. Kiểm tra grant policy có vô tình cấp scope rộng cho client mới không.
-3. Kiểm tra route → audience mapping và token exchange response; token cho Inventory phải có audience đúng.
-4. Kiểm tra tenant resolution ở Gateway và downstream, đặc biệt các header do client tự gửi.
-5. Xác minh các scope ít sử dụng có thuộc batch job/feature chưa chạy trong cửa sổ quan sát không.
-6. Làm thử policy thu hẹp ở staging, chạy integration/security tests rồi rollout từng nhóm client.
-7. Theo dõi 401/403, business error, latency và rollback threshold.
+1. Correlate timestamps of OAuth client registration changes and the Gateway release.
+2. Check whether grant policy accidentally issued overly broad scopes to the new client.
+3. Inspect route → audience mappings and token exchange responses; tokens for Inventory must carry the right audience.
+4. Check tenant resolution at the Gateway and downstream services, especially client-supplied headers.
+5. Confirm whether infrequently used scopes belong to batch jobs/features that have not run during the observation window.
+6. Test narrower policies in staging, run integration/security tests, and roll out per client group.
+7. Monitor 401/403s, business errors, latency, and rollback thresholds.
 
-Dashboard không tự động quyết định scope nào phải bị thu hồi. Nó cung cấp bằng chứng để **service owner, security owner và OAuth client owner** review theo least privilege.
+Dashboards do not automatically decide which scopes to revoke. They provide evidence for **service owners, security owners, and OAuth client owners** to review under least privilege.
 
-## 16. Checklist triển khai production
+## 16. Production Implementation Checklist
 
-1. **Định nghĩa semantics:** phân biệt granted scope, requested scope, evaluated scope và authorization outcome.
-2. **Đo tại đúng điểm:** instrumentation ở issuer cho grant; ở resource server/policy engine cho usage và allow/deny.
-3. **Chuẩn hóa reason:** `missing_scope`, `wrong_audience`, `expired_token`, `tenant_mismatch`, `resource_denied`, `dependency_error`.
-4. **Thiết kế metric cardinality thấp:** service, route, scope class, client type, outcome; tránh user/token/request ID và tenant động không giới hạn.
-5. **Bảo vệ dữ liệu:** không log token, refresh token, Authorization header, raw claims hoặc secret.
-6. **Phân biệt JWT/opaque:** đo JWKS/signature và introspection/inactive status theo đúng cơ chế.
-7. **Dashboard có ngữ cảnh:** grants, usage, denials, latency, sensitive scope và trend theo release.
-8. **Alert theo baseline:** scope denial spike, sensitive grant spike, audience mismatch, tenant mismatch và dependency errors.
-9. **Review unused scopes:** quan sát đủ chu kỳ nghiệp vụ, xác nhận owner, thử ở staging và có rollback.
-10. **Kiểm thử observability:** event allow/deny, exporter outage, cardinality, redaction, query zero denominator và retention.
-11. **Phân quyền dashboard:** tenant isolation, RBAC, audit truy cập và retention phù hợp.
-12. **Không fail open:** telemetry hỏng không được thay đổi authorization decision.
+1. **Define semantics:** separate granted scope, requested scope, evaluated scope, and authorization outcome.
+2. **Measure at the right point:** instrument at the issuer for grants; at the resource server/policy engine for usage and allow/deny.
+3. **Standardize reasons:** `missing_scope`, `wrong_audience`, `expired_token`, `tenant_mismatch`, `resource_denied`, `dependency_error`.
+4. **Design low-cardinality metrics:** service, route, scope class, client type, outcome; avoid user/token/request IDs and unbounded dynamic tenants.
+5. **Protect data:** never log tokens, refresh tokens, `Authorization` headers, raw claims, or secrets.
+6. **Separate JWT/opaque:** measure JWKS/signature and introspection/inactive status via their respective mechanisms.
+7. **Contextual dashboards:** grants, usage, denials, latency, sensitive scopes, and release trends.
+8. **Baseline-driven alerts:** scope denial spikes, sensitive grant spikes, audience mismatches, tenant mismatches, and dependency errors.
+9. **Review unused scopes:** observe full business cycles, confirm with owners, test in staging, and maintain rollback plans.
+10. **Test observability:** allow/deny events, exporter outages, cardinality, redaction, zero-denominator queries, and retention.
+11. **Dashboard access control:** tenant isolation, RBAC, access auditing, and appropriate retention.
+12. **Never fail open:** telemetry failures must never alter authorization decisions.
 
-**Nguyên tắc cốt lõi:** Dashboard scope usage chỉ có ý nghĩa khi đo đúng sự khác nhau giữa **quyền được cấp** và **quyền thực sự được đánh giá khi gọi API**. Dữ liệu phải đủ để phát hiện quyền dư thừa và hành vi bất thường, nhưng không chứa token hoặc định danh nhạy cảm và không làm suy giảm cardinality hay quyền riêng tư.
+**Core principle:** A scope usage dashboard is meaningful only when it accurately measures the gap between **granted permissions** and **permissions actually evaluated on API calls**. Data must suffice to surface excess privileges and anomalies without containing tokens or sensitive identifiers and without compromising cardinality or privacy.
 
-### Tài liệu tiêu chuẩn tham khảo
+### Reference Standards
 
-- [RFC 6749 — The OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): scope, access token và authorization grant.
-- [RFC 6750 — OAuth 2.0 Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750): cách truyền Bearer token và lỗi xác thực/phân quyền.
-- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): trạng thái active và metadata token.
-- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): JWT claims và thời hạn.
-- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): profile access token dạng JWT.
-- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700): khuyến nghị bảo mật OAuth 2.0.
-- [OpenTelemetry Metrics](https://opentelemetry.io/docs/concepts/signals/metrics/): metric instruments và aggregation.
-- [OpenTelemetry Semantic Conventions](https://opentelemetry.io/docs/specs/semconv/): conventions cho traces, metrics và attributes.
-- [Prometheus — Naming](https://prometheus.io/docs/practices/naming/): quy ước tên metric và label.
-- [Prometheus — Instrumentation](https://prometheus.io/docs/practices/instrumentation/): cách instrument ứng dụng và tránh metric cardinality cao.
+- [RFC 6749 — The OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): scopes, access tokens, and authorization grants.
+- [RFC 6750 — OAuth 2.0 Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750): Bearer token transport and authentication/authorization errors.
+- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): `active` status and token metadata.
+- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): JWT claims and expiration.
+- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): JWT access token profile.
+- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700): OAuth 2.0 security recommendations.
+- [OpenTelemetry Metrics](https://opentelemetry.io/docs/concepts/signals/metrics/): metric instruments and aggregation.
+- [OpenTelemetry Semantic Conventions](https://opentelemetry.io/docs/specs/semconv/): conventions for traces, metrics, and attributes.
+- [Prometheus — Naming](https://prometheus.io/docs/practices/naming/): metric and label naming conventions.
+- [Prometheus — Instrumentation](https://prometheus.io/docs/practices/instrumentation/): instrumenting applications and avoiding high metric cardinality.

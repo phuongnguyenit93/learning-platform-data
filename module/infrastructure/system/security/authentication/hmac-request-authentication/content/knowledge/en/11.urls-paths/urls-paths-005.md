@@ -1,140 +1,140 @@
-# Trailing slash
+# Trailing Slash
 
-**Trailing slash** là dấu gạch chéo `/` xuất hiện **ở cuối phần path** của URL, ví dụ `/v1/orders/`. Dấu này có vẻ nhỏ, nhưng trong xác thực HTTP request bằng HMAC nó có thể quyết định **dãy byte nào được ký**, request được router ánh xạ đến handler nào, và gateway có cần redirect hoặc rewrite request hay không.
+A **trailing slash** is a forward slash `/` appearing **at the very end of the path portion** of a URL, such as `/v1/orders/`. It may look minor, but in HMAC HTTP request authentication it can determine **which byte sequence is signed**, which handler the router maps the request to, and whether a gateway redirects or rewrites the request.
 
-Hai URL sau có thể được ứng dụng phục vụ giống nhau, cũng có thể biểu thị hai tài nguyên khác nhau:
+The following two URLs may be served identically by an application, or they may represent two different resources:
 
 ~~~text
 https://api.example.test/v1/orders
 https://api.example.test/v1/orders/
 ~~~
 
-Không nên mặc định chúng tương đương. Trong mô-đun `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`, client và server dùng shared secret tạo và xác minh chữ ký từ **canonical request**, thường bao gồm method, URI/path, query, signed headers và/hoặc body digest. Vì thế, cách xử lý trailing slash là một quyết định cụ thể của **hợp đồng ký**, có liên quan trực tiếp đến proxy/gateway, timestamp/nonce chống replay, key rotation và kiểm tra phân quyền.
+Never assume they are equivalent by default. In the `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION` module, the client and server use a shared secret to generate and verify signatures over a **canonical request**, typically including method, URI/path, query, signed headers, and/or body digest. Therefore, how trailing slashes are handled is an explicit decision in the **signing contract**, directly tied to proxies/gateways, timestamps/nonces for replay protection, key rotation, and authorization checks.
 
-> **Nguyên tắc:** Chỉ coi `/orders` và `/orders/` tương đương khi toàn bộ hệ thống, từ điểm ký/xác minh đến router và authorization, **thực sự định nghĩa chúng là cùng một tài nguyên và cùng một thao tác**. Nếu không thể bảo đảm điều đó, hãy giữ nguyên dấu slash trong chữ ký hoặc từ chối một dạng.
+> **Principle:** Treat `/orders` and `/orders/` as equivalent only when the entire system—from the signing/verification point to the router and authorizer—**genuinely defines them as the exact same resource and operation**. If you cannot guarantee that, preserve the slash in the signature or reject one form.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau khi học, bạn có thể:
+After studying this lesson, you will be able to:
 
-1. Xác định trailing slash trong **path**, phân biệt nó với query, scheme, authority và root path.
-2. Giải thích vì sao `/v1/orders` và `/v1/orders/` có thể tạo chữ ký HMAC khác nhau.
-3. So sánh ba chính sách: **giữ nguyên**, **chỉ cho một dạng**, và **chuẩn hóa thành một dạng**.
-4. Thiết kế quy tắc canonical path có version và bảng đầu vào chấp nhận/từ chối.
-5. Phân tích cách redirect, HTTP method, API gateway và framework routing ảnh hưởng tới signed request.
-6. Viết Java 17 kiểm tra path và kết hợp kết quả vào canonical request HMAC.
-7. Lập kiểm thử từ client tới gateway/verifier/router và phân biệt lỗi chữ ký, lỗi replay với lỗi phân quyền.
+1. Identify a trailing slash in the **path**, distinguishing it from query strings, scheme, authority, and the root path.
+2. Explain why `/v1/orders` and `/v1/orders/` can produce different HMAC signatures.
+3. Compare three policies: **preserve exact**, **allow only one form**, and **normalize to one form**.
+4. Design a versioned canonical path rule along with an acceptance/rejection table.
+5. Analyze how redirects, HTTP methods, API gateways, and framework routing affect signed requests.
+6. Write Java 17 code to validate paths and feed the result into an HMAC canonical request.
+7. Design tests from client through gateway/verifier/router and distinguish signature failures, replay errors, and authorization failures.
 
-## 2. Trailing slash thuộc phần nào của URL?
+## 2. Which Part of a URL Contains a Trailing Slash?
 
-Xét:
+Consider:
 
 ~~~http
 GET /v1/orders/?status=open HTTP/1.1
 Host: api.example.test
 ~~~
 
-Các phần tương ứng:
+Corresponding components:
 
-| Thành phần | Giá trị | Có chứa trailing slash không? |
+| Component | Value | Contains a trailing slash? |
 | --- | --- | --- |
-| Method | `GET` | Không |
-| Authority | `api.example.test` | Không |
-| Path | `/v1/orders/` | **Có**, ký tự cuối path là `/` |
-| Query | `status=open` | Không, tách riêng sau dấu `?` |
-| Fragment | Không có trong request-target | Không |
+| Method | `GET` | No |
+| Authority | `api.example.test` | No |
+| Path | `/v1/orders/` | **Yes**, the last character of the path is `/` |
+| Query | `status=open` | No, separated after `?` |
+| Fragment | Not present in request-target | No |
 
-Với URL `https://api.example.test/v1/orders/?status=open`, dấu `/` **đứng trước dấu `?`** là trailing slash. Nếu query có nội dung như `next=/checkout/`, dấu slash cuối của *giá trị query* không phải trailing slash của path.
+In `https://api.example.test/v1/orders/?status=open`, the `/` **preceding `?`** is the trailing slash. If the query contains a value like `next=/checkout/`, the final slash of that *query value* is not a trailing slash of the path.
 
-### 2.1. Root path là trường hợp đặc biệt
+### 2.1. The Root Path Is a Special Case
 
-Path gốc `/` chỉ gồm một dấu slash:
+The root path `/` consists of a single slash:
 
 ~~~text
-/               -> root path hợp lệ
-/v1/orders      -> không có trailing slash
-/v1/orders/     -> có trailing slash
-/v1/orders//    -> có slash lặp ở cuối
+/               -> valid root path
+/v1/orders      -> no trailing slash
+/v1/orders/     -> has trailing slash
+/v1/orders//    -> has repeated trailing slashes
 ~~~
 
-Không áp dụng máy móc thao tác “xóa slash cuối” lên `/`, vì kết quả sẽ là chuỗi rỗng. Một path rỗng và root path không nên bị hoán đổi tùy ý mà không có quy tắc ở ranh giới HTTP đã xác định.
+Do not mechanically apply "strip trailing slash" to `/`, as that yields an empty string. An empty path and the root path must not be swapped arbitrarily without explicit rules at the HTTP boundary.
 
-Trong HTTP, request-target thường là **origin-form** gồm absolute path cộng query, chẳng hạn `GET /v1/orders/?x=1 HTTP/1.1`. Một proxy có thể nhận absolute-form chứa cả scheme và authority. HTTP/2 cũng có biểu diễn `:path`. Tất cả các dạng này cần được ánh xạ nhất quán về **path và query riêng biệt** trước bước HMAC.
+In HTTP, the request-target is commonly **origin-form** containing an absolute path plus query, e.g., `GET /v1/orders/?x=1 HTTP/1.1`. A proxy may receive absolute-form containing scheme and authority. HTTP/2 uses `:path`. All of these must map consistently to **separate path and query** components prior to HMAC.
 
-### 2.2. Một slash thay đổi byte được ký
+### 2.2. One Slash Changes the Signed Bytes
 
-Nếu canonical request ký trực tiếp path, hai thông điệp chứa:
+If a canonical request signs the path directly, two messages containing:
 
 ~~~text
 GET
 /v1/orders
 ~~~
 
-và:
+and:
 
 ~~~text
 GET
 /v1/orders/
 ~~~
 
-khác nhau **một byte ASCII 0x2F** ở cuối dòng path. Với cùng khóa, cùng dữ liệu còn lại và thuật toán HMAC-SHA256, tag được kỳ vọng khác nhau hoàn toàn. Nếu client ký request có slash cuối mà server tự bỏ slash trước khi xác minh, chữ ký thường thất bại.
+differ by **one ASCII byte `0x2F`** at the end of the path line. With the same key, identical remaining data, and HMAC-SHA256, the expected tags differ completely. If a client signs a request with a trailing slash while the server strips it before verification, the signature usually fails.
 
-Mục tiêu của canonicalization không phải là làm hai tag giống nhau bằng mọi giá, mà là **xác định rõ byte nào có ý nghĩa** với giao thức và router.
+The goal of canonicalization is not to force two tags to match at all costs, but to **specify unambiguously which bytes matter** to the protocol and router.
 
-## 3. Vì sao hai path có thể khác tài nguyên?
+## 3. Why Can Two Paths Represent Different Resources?
 
-Cấu trúc URI và quy tắc routing là hai lớp liên quan nhưng khác nhau. Chuẩn URI không bắt mọi ứng dụng coi `/orders` và `/orders/` tương đương. Tùy framework/cấu hình:
+URI syntax and routing rules are related yet distinct layers. URI standards do not compel every application to treat `/orders` and `/orders/` identically. Depending on the framework/configuration:
 
-| Request path | Cách ứng dụng có thể xử lý |
+| Request path | How an application might handle it |
 | --- | --- |
-| `/v1/orders` | Handler danh sách đơn hàng |
-| `/v1/orders/` | Cùng handler, handler khác, redirect hoặc 404 |
-| `/v1/orders/42` | Handler đơn hàng ID 42 |
-| `/v1/orders/42/` | Cùng resource, 404 hoặc route khác |
-| `/v1/orders//` | Bị từ chối, collapse slash hoặc match đường dẫn khác |
+| `/v1/orders` | Orders collection handler |
+| `/v1/orders/` | Same handler, a different handler, a redirect, or 404 |
+| `/v1/orders/42` | Handler for order ID 42 |
+| `/v1/orders/42/` | Same resource, 404, or a different route |
+| `/v1/orders//` | Rejected, slashes collapsed, or matches a different path |
 
-Ví dụ một framework thiết kế route `/v1/orders` là collection và `/v1/orders/` là một endpoint khác (hoặc 404). Nếu verifier tự bỏ slash cuối nhưng router giữ phân biệt hai path, chữ ký cho `/v1/orders` có thể được dùng lại trên request tới `/v1/orders/` khi những thành phần khác trùng nhau.
+For example, a framework might route `/v1/orders` to the collection and `/v1/orders/` to another endpoint (or 404). If a verifier strips trailing slashes while the router distinguishes the two paths, a signature for `/v1/orders` could be accepted on a request targeting `/v1/orders/` when other fields match.
 
-Một rủi ro quan trọng là **parser differential**: verifier và router sử dụng hai biểu diễn path khác nhau. Bước xác minh HMAC có thể thành công trên biểu diễn đã chuẩn hóa, nhưng handler thực thi theo path gốc và tạo hành vi không dự kiến.
+A critical risk is a **parser differential**: verifier and router operate on two different path representations. HMAC verification can succeed on the normalized representation while the handler executes against the raw path, causing unexpected behavior.
 
-### 3.1. Không nên dựa vào “trình duyệt thường tự sửa”
+### 3.1. Do Not Rely on "Browsers Usually Auto-Fix It"
 
-HTTP client, framework hoặc reverse proxy đôi khi tự thêm/bỏ slash, trả redirect hoặc follow redirect. Hành vi đó **không phải** một hợp đồng mật mã thống nhất. Khi ký HTTP request, những phép biến đổi tự động có thể làm HMAC sai hoặc phát sinh request mới với method/body khác.
+HTTP clients, frameworks, or reverse proxies sometimes add or strip slashes, issue redirects, or follow redirects automatically. That behavior is **not** a uniform cryptographic contract. When signing HTTP requests, automatic transformations can break HMAC or generate a new request with a different method or body.
 
-Hãy kiểm chứng hành vi thực tế ở **đúng phiên bản gateway, HTTP client và framework** mà hệ thống sử dụng.
+Verify actual behavior on the **exact versions of gateway, HTTP client, and framework** your system uses.
 
-## 4. Ba chính sách xử lý trailing slash
+## 4. Three Policies for Handling Trailing Slashes
 
-### 4.1. Chính sách A: giữ nguyên và phân biệt
+### 4.1. Policy A: Preserve Exact and Distinguish
 
-Contract quy định:
+The contract states:
 
 ~~~text
 canonicalPath("/v1/orders")  = "/v1/orders"
 canonicalPath("/v1/orders/") = "/v1/orders/"
 ~~~
 
-Dấu slash cuối **thuộc byte được ký**. Hai request cần được ký riêng. Chính sách này phù hợp khi API có chủ đích hỗ trợ cả hai dạng, nhưng phải đảm bảo router và authorization cũng hiểu chúng phù hợp với contract.
+The trailing slash **is part of the signed bytes**. The two requests must be signed separately. This policy fits APIs that intentionally support both forms, provided the router and authorizer interpret them consistently with the contract.
 
-Ưu điểm là không biến đổi path trước khi ký; hạn chế nhập nhằng giữa dữ liệu gửi và dữ liệu xác minh. Đổi lại, client phải ký đúng URL được gửi; gateway không thể tùy tiện thêm/bỏ slash.
+Its strength is preserving paths unmodified prior to signing, minimizing divergence between sent and verified data. On the other hand, clients must sign the exact URL sent, and gateways cannot arbitrarily add or drop slashes.
 
-### 4.2. Chính sách B: chỉ cho một dạng
+### 4.2. Policy B: Allow Only One Form
 
-Contract quy định **root `/` được phép**, còn path khác **không được kết thúc bằng `/`**:
+The contract allows **root `/`**, while all other paths **must not end with `/`**:
 
 ~~~text
-/v1/orders   -> chấp nhận
-/v1/orders/  -> từ chối
-/            -> chấp nhận
+/v1/orders   -> accepted
+/v1/orders/  -> rejected
+/            -> accepted
 ~~~
 
-Client cần sử dụng URL chính thức. Verifier **từ chối** đầu vào sai thay vì tự sửa nó. Đây là cách đơn giản, dễ audit cho API server-to-server kiểm soát được client và tài liệu endpoint.
+Clients must call the canonical URL. The verifier **rejects** malformed input instead of fixing it. This is straightforward and easy to audit for server-to-server APIs where clients and endpoint documentation are well controlled.
 
-Có thể chọn dạng ngược lại, tức yêu cầu slash cuối với một tập route, nhưng phải giải quyết root và tên tài nguyên/endpoint nhất quán.
+You can pick the inverse convention—requiring a trailing slash on a set of routes—as long as root and resource/endpoint naming remain consistent.
 
-### 4.3. Chính sách C: chuẩn hóa tương đương có kiểm soát
+### 4.3. Policy C: Controlled Equivalence Normalization
 
-Một hợp đồng khác có thể tuyên bố:
+Another contract might declare:
 
 ~~~text
 canonicalPath("/v1/orders")  = "/v1/orders"
@@ -142,67 +142,67 @@ canonicalPath("/v1/orders/") = "/v1/orders"
 canonicalPath("/")           = "/"
 ~~~
 
-Đây là lựa chọn có điều kiện: **verifier, router, gateway và authorization phải xem hai request là cùng thao tác trên cùng resource**. Không được tồn tại endpoint riêng hoặc khác scope theo slash cuối.
+This choice comes with a strict condition: **verifier, router, gateway, and authorizer must treat both requests as the same operation on the same resource**. No distinct endpoint or differing scope may exist based on the trailing slash.
 
-Quan trọng: nếu cả hai path cùng được chuẩn hóa thành một chuỗi HMAC, **chữ ký có thể được tái sử dụng giữa hai biểu diễn path**. Điều đó chỉ an toàn nếu việc coi chúng cùng ý nghĩa là một quyết định của protocol và tất cả các tầng tuân theo quyết định đó.
+Importantly, if both paths normalize to the same HMAC string, **a signature can be reused across both path representations**. This is safe only if treating them as equivalent is an intentional protocol decision honored by every layer.
 
-### 4.4. Bảng so sánh
+### 4.4. Comparison Table
 
-| Chính sách | `/orders` | `/orders/` | Rủi ro phải quản lý |
+| Policy | `/orders` | `/orders/` | Risks to manage |
 | --- | --- | --- | --- |
-| A. Preserve exact | Ký nguyên văn | Ký nguyên văn, tag khác | Client/gateway phải giữ đúng byte |
-| B. Reject trailing slash | Chấp nhận | Từ chối | Client phải gọi đúng URL chính thức |
-| C. Normalize equivalent | Ký thành `/orders` | Ký thành `/orders` | Phải chứng minh router/handler/permissions thực sự tương đương |
+| A. Preserve exact | Signed verbatim | Signed verbatim, different tag | Client/gateway must preserve exact bytes |
+| B. Reject trailing slash | Accepted | Rejected | Clients must call the exact canonical URL |
+| C. Normalize equivalent | Signed as `/orders` | Signed as `/orders` | Must prove router/handler/permissions are genuinely equivalent |
 
-**Khuyến nghị thực hành cho bài học:** Chọn chính sách **B**, từ chối trailing slash trừ root, vì nó thể hiện rõ việc validator không tự thay đổi request. Nếu dự án có yêu cầu tương thích buộc phải giữ cả hai dạng, dùng A hoặc C với bộ test xác nhận hành vi cuối cùng.
+**Practical recommendation for this lesson:** Choose policy **B**, rejecting trailing slashes except root, because it clearly demonstrates a validator that never mutates requests on the fly. If compatibility forces a project to support both forms, use A or C backed by tests confirming end-to-end behavior.
 
-## 5. Một hợp đồng canonical path cụ thể: NoTrailingSlashV1
+## 5. A Concrete Canonical Path Contract: NoTrailingSlashV1
 
-Để viết ví dụ Java và kiểm thử rõ ràng, giả định API chỉ dùng ID kỹ thuật với ký tự ASCII **unreserved**. Định nghĩa:
+To keep the Java example and tests clear, assume the API uses only technical IDs made of **unreserved** ASCII characters. Definition:
 
-1. Path phải bắt đầu bằng `/`; root `/` được chấp nhận.
-2. Segment không được rỗng; từ chối `//`.
-3. Segment nguyên vẹn `.` hoặc `..` bị từ chối.
-4. Segment chỉ chứa `A-Z`, `a-z`, `0-9`, `-`, `.`, `_`, `~`.
-5. Với path **khác root**, nếu ký tự cuối là `/` thì **từ chối**.
-6. **Từ chối mọi percent escape (`%HH`)** trong V1. API này không cần encoded slash, Unicode path hoặc escaped dot; những nhu cầu đó đòi hỏi một contract khác.
-7. Từ chối backslash, dấu `;`, khoảng trắng, control characters, query marker `?`, fragment marker `#` và ký tự ngoài ASCII.
-8. Giữ nguyên chữ hoa/chữ thường.
-9. Độ dài path tối đa ví dụ **2.048 byte**, được kiểm tra trước khi ký.
-10. Canonical path = **chính path đã được validate**, không chạy `stripTrailingSlash` rồi mặc nhiên chấp nhận.
+1. Path must begin with `/`; root `/` is accepted.
+2. Segments must not be empty; reject `//`.
+3. Whole segments `.` or `..` are rejected.
+4. Segments contain only `A-Z`, `a-z`, `0-9`, `-`, `.`, `_`, `~`.
+5. For **non-root** paths, if the final character is `/`, **reject**.
+6. **Reject all percent escapes (`%HH`)** in V1. This API does not need encoded slashes, Unicode paths, or escaped dots; those requirements demand a separate contract.
+7. Reject backslashes, `;`, spaces, control characters, query marker `?`, fragment marker `#`, and non-ASCII characters.
+8. Preserve letter casing.
+9. Example maximum path length is **2,048 bytes**, checked before signing.
+10. Canonical path = **the exact validated path**, never running `stripTrailingSlash` and silently accepting.
 
-### 5.1. Bảng quyết định đầu vào
+### 5.1. Input Decision Table
 
-| Raw path | V1 | Giải thích |
+| Raw path | V1 | Explanation |
 | --- | --- | --- |
-| `/` | Chấp nhận | Root là ngoại lệ |
-| `/v1/orders` | Chấp nhận | Có một slash phân tách segment |
-| `/v1/orders/42` | Chấp nhận | Đúng cấu trúc |
-| `/v1/files/report.v2` | Chấp nhận | Dấu chấm nằm trong segment |
-| `/v1/orders/` | **Từ chối** | Có trailing slash |
-| `/v1/orders/42/` | **Từ chối** | Có trailing slash |
-| `/v1/orders//` | **Từ chối** | Slash lặp |
-| `//` | **Từ chối** | Không phải root hợp lệ |
-| `/v1//orders` | Từ chối | Segment rỗng |
-| `/v1/./orders` | Từ chối | Dot segment |
-| `/v1/../admin` | Từ chối | Parent segment |
-| `/v1/%2Forders` | Từ chối | Không hỗ trợ percent-encoding |
-| `/v1/%2E%2E/admin` | Từ chối | Encoded dot |
-| `/v1/orders?x=1` | Từ chối nếu đưa cả chuỗi vào validator | Query phải được tách riêng |
-| `/V1/Orders` | Chấp nhận về cú pháp | Không đổi chữ hoa/thường |
-| `/v1/đơn-hàng` | Từ chối | Unicode path ngoài phạm vi V1 |
+| `/` | Accepted | Root is the exception |
+| `/v1/orders` | Accepted | Single slash separating segments |
+| `/v1/orders/42` | Accepted | Valid structure |
+| `/v1/files/report.v2` | Accepted | Dots inside a segment |
+| `/v1/orders/` | **Rejected** | Contains trailing slash |
+| `/v1/orders/42/` | **Rejected** | Contains trailing slash |
+| `/v1/orders//` | **Rejected** | Repeated slashes |
+| `//` | **Rejected** | Not a valid root |
+| `/v1//orders` | Rejected | Empty segment |
+| `/v1/./orders` | Rejected | Dot segment |
+| `/v1/../admin` | Rejected | Parent segment |
+| `/v1/%2Forders` | Rejected | Percent-encoding unsupported |
+| `/v1/%2E%2E/admin` | Rejected | Encoded dot |
+| `/v1/orders?x=1` | Rejected if entire string is passed to validator | Query must be split off separately |
+| `/V1/Orders` | Syntactically accepted | Casing preserved untouched |
+| `/v1/đơn-hàng` | Rejected | Unicode path outside V1 scope |
 
-V1 là **hợp đồng ví dụ**, không phải chuẩn URL chung của Internet. Một ứng dụng cần Unicode, percent-encoding hoặc path có dấu slash cuối có thể chọn protocol version khác với bộ kiểm thử tương ứng.
+V1 is an **illustrative contract**, not a general Internet URL standard. An application needing Unicode, percent-encoding, or trailing-slash paths can adopt a different protocol version with matching tests.
 
-## 6. Java 17: validator không tự xóa trailing slash
+## 6. Java 17: Validator That Never Auto-Strips Trailing Slashes
 
-Ví dụ Java sử dụng regex để nhận một dạng canonical path duy nhất. Regex chỉ dùng ký tự ASCII; kiểm tra segment loại bỏ `.` và `..`.
+The Java example uses a regex to admit only one canonical path form. The regex allows only ASCII characters; segment checking rules out `.` and `..`.
 
 ~~~java
 import java.util.regex.Pattern;
 
 public final class NoTrailingSlashPathV1 {
-    // "/" hoặc nhiều segment ASCII unreserved phân cách bởi đúng một "/".
+    // "/" or unreserved ASCII segments separated by a single "/".
     private static final Pattern CANONICAL =
             Pattern.compile("/|/[A-Za-z0-9._~-]+(?:/[A-Za-z0-9._~-]+)*");
 
@@ -211,8 +211,8 @@ public final class NoTrailingSlashPathV1 {
     private NoTrailingSlashPathV1() {}
 
     /**
-     * Input là raw path đã tách khỏi query ở HTTP adapter tin cậy.
-     * Không dùng route variable đã decode/normalize.
+     * Input is raw path already split from query at a trusted HTTP adapter.
+     * Never pass decoded/normalized route variables.
      */
     public static String validate(String rawPath) {
         if (rawPath == null
@@ -230,20 +230,20 @@ public final class NoTrailingSlashPathV1 {
             }
         }
 
-        // Vì chỉ nhận ASCII, số ký tự bằng số UTF-8 byte.
+        // Because only ASCII is allowed, char count equals UTF-8 byte count.
         return rawPath;
     }
 }
 ~~~
 
-Những lời gọi sau minh họa behavior:
+The following calls illustrate its behavior:
 
 ~~~java
 NoTrailingSlashPathV1.validate("/");               // "/"
 NoTrailingSlashPathV1.validate("/v1/orders");      // "/v1/orders"
-NoTrailingSlashPathV1.validate("/files/report.v2"); // hợp lệ
+NoTrailingSlashPathV1.validate("/files/report.v2"); // valid
 
-// Đều ném IllegalArgumentException:
+// All throw IllegalArgumentException:
 NoTrailingSlashPathV1.validate("/v1/orders/");
 NoTrailingSlashPathV1.validate("/v1//orders");
 NoTrailingSlashPathV1.validate("/v1/../admin");
@@ -251,35 +251,35 @@ NoTrailingSlashPathV1.validate("/v1/%2Forders");
 NoTrailingSlashPathV1.validate("/v1/đơn-hàng");
 ~~~
 
-Không nên thay validation bằng:
+Never replace validation with:
 
 ~~~java
-// VÍ DỤ KHÔNG NÊN DÙNG CHO CONTRACT NÀY:
+// EXAMPLE TO AVOID FOR THIS CONTRACT:
 String canonical = rawPath.endsWith("/")
         ? rawPath.substring(0, rawPath.length() - 1)
         : rawPath;
 ~~~
 
-Phép cắt đó có thể biến root `/` thành chuỗi rỗng, che giấu việc client gửi path ngoài contract và làm sai khác với router. Với chính sách B, cách đúng là **từ chối request chứa trailing slash ngoài root**.
+That truncation can turn root `/` into an empty string, mask out-of-contract client paths, and diverge from the router. Under Policy B, the right behavior is to **reject requests containing a trailing slash outside root**.
 
-### 6.1. Java URI và Servlet cần kiểm chứng tại ranh giới
+### 6.1. Java URI and Servlet Must Be Verified at the Boundary
 
-Đối với một đối tượng URI, `getRawPath()` khác `getPath()`: cái thứ nhất giữ percent-encoding, cái thứ hai trả biểu diễn đã decode. Với Servlet:
+On a URI object, `getRawPath()` differs from `getPath()`: the former preserves percent-encoding, while the latter returns the decoded form. With Servlets:
 
 ~~~java
-// Minh họa, khi gateway đã được cấu hình theo contract.
+// Illustrative, once the gateway is configured per contract.
 String rawPath = request.getRequestURI();
 String canonicalPath = NoTrailingSlashPathV1.validate(rawPath);
-String rawQuery = request.getQueryString(); // canonicalize riêng
+String rawQuery = request.getQueryString(); // canonicalize separately
 ~~~
 
-`getRequestURI()` không gồm query, nhưng nó vẫn có thể phản ánh path **đã được proxy rewrite** hoặc có context path. Trước khi chọn API làm nguồn cho chữ ký, cần test actual gateway/container configuration.
+`getRequestURI()` excludes the query, yet it may still reflect a **proxy-rewritten** path or include a context path. Before picking an API as the signature input source, test your actual gateway/container configuration.
 
-Nếu HTTP adapter đã tự loại slash cuối trước khi validator chạy, không có cách nào để validator phát hiện rằng client ban đầu gửi `/orders/`. Cần di chuyển kiểm tra lên gateway, hoặc thay đổi cách truyền path sao cho dữ liệu tại ranh giới xác minh được định nghĩa tường minh.
+If an HTTP adapter already stripped the trailing slash before the validator runs, the validator has no way to tell that the client originally sent `/orders/`. Move validation up to the gateway, or change how paths are forwarded so data at the verification boundary is explicitly defined.
 
-## 7. Đưa trailing slash vào canonical HMAC request
+## 7. Incorporating Trailing Slashes into the Canonical HMAC Request
 
-Giả sử hợp đồng ký `HMAC-REQUEST-V1` dùng HMAC-SHA256 với shared secret và các dòng sau:
+Suppose the `HMAC-REQUEST-V1` signing contract uses HMAC-SHA256 with a shared secret and these lines:
 
 ~~~text
 HMAC-REQUEST-V1
@@ -294,9 +294,9 @@ x-nonce:<NONCE>
 body-sha256:<LOWERCASE_SHA256_HEX>
 ~~~
 
-Dòng được nối bằng **LF** (`\n`), không có LF ở cuối; toàn bộ encode UTF-8. Dữ liệu đầu vào phải được validate không chứa CR/LF phá cấu trúc. Chữ ký `X-Signature` là kết quả HMAC nên không đưa chính nó vào canonical bytes.
+Lines are joined with **LF** (`\n`), no trailing LF; everything is UTF-8 encoded. Inputs must be validated to contain no CR/LF breaking the structure. The `X-Signature` header is the HMAC output and is excluded from the canonical bytes.
 
-### 7.1. Request mẫu
+### 7.1. Sample Request
 
 ~~~http
 POST /v1/orders?source=partner HTTP/1.1
@@ -310,17 +310,17 @@ X-Signature: <base64url-hmac-sha256>
 {"orderId":"order-42","status":"paid"}
 ~~~
 
-Các thành phần:
+Components:
 
 ~~~text
-method:         POST
-canonical path: /v1/orders
+method:          POST
+canonical path:  /v1/orders
 canonical query: source=partner
-audience:       orders-api
-body digest:    SHA-256(raw JSON bytes)
+audience:        orders-api
+body digest:     SHA-256(raw JSON bytes)
 ~~~
 
-Canonical request, sau khi thay hash thực tế:
+Canonical request, after substituting the actual hash:
 
 ~~~text
 HMAC-REQUEST-V1
@@ -335,7 +335,7 @@ x-nonce:6bfb21974a08417199273b09ca49a3ec
 body-sha256:<64-hex-characters>
 ~~~
 
-`<64-hex-characters>` là placeholder, phải được thay bằng digest thật của **chính byte body gửi qua HTTP**. Client tính:
+`<64-hex-characters>` is a placeholder and must be replaced by the real digest of the **exact body bytes transmitted over HTTP**. The client computes:
 
 ~~~text
 canonicalBytes = UTF8(canonicalRequest)
@@ -343,11 +343,11 @@ tag = HMAC-SHA256(K_mac_for_partner_a_k3, canonicalBytes)
 X-Signature = Base64URLWithoutPadding(tag)
 ~~~
 
-Trong hợp đồng **NoTrailingSlashV1**, request `POST /v1/orders/` bị từ chối trước khi xác minh chữ ký. Không được âm thầm biến nó thành `/v1/orders`.
+Under the **NoTrailingSlashV1** contract, `POST /v1/orders/` is rejected prior to signature verification. Do not silently rewrite it to `/v1/orders`.
 
-### 7.2. Nếu chọn chính sách Preserve Exact
+### 7.2. If Choosing the Preserve Exact Policy
 
-Một hợp đồng khác có thể cho phép cả hai path, nhưng phải giữ nguyên và ký chính xác:
+Another contract can permit both paths, preserving and signing them verbatim:
 
 ~~~text
 POST
@@ -357,23 +357,23 @@ POST
 /v1/orders/
 ~~~
 
-Hai canonical requests khác nhau về path nên không sử dụng cùng tag. Nếu client sửa URL từ một dạng sang dạng kia, cần **tạo chữ ký mới** với đúng path cuối cùng.
+The two canonical requests differ in path and therefore cannot share a tag. If a client switches URLs from one form to the other, it must **generate a fresh signature** for the exact final path.
 
-### 7.3. Nếu chọn chính sách Normalize Equivalent
+### 7.3. If Choosing the Normalize Equivalent Policy
 
-Nếu hệ thống đã xác minh rằng hai path **hoàn toàn tương đương về router và quyền**, contract có thể cho phép chúng được canonicalize thành cùng một path. Khi đó phải:
+If the system has verified that two paths are **completely equivalent in routing and permissions**, the contract may allow canonicalizing both to the same path. In that case, you must:
 
-1. Tài liệu hóa chính xác phạm vi được coi tương đương.
-2. Bảo đảm verifier và router cùng quyết định equivalence.
-3. Không dùng quy tắc này để che các dạng `//`, `..` hoặc encoded slash nếu ngoài contract.
-4. Kiểm thử rằng việc thay slash không khiến request tới route, tenant hoặc handler khác.
-5. Gắn phiên bản canonicalization vào protocol để tránh thay đổi behavior mà client không biết.
+1. Document the exact scope considered equivalent.
+2. Ensure verifier and router make identical equivalence decisions.
+3. Never use this rule to mask `//`, `..`, or encoded slashes outside the contract.
+4. Test that toggling the slash never directs requests to a different route, tenant, or handler.
+5. Version the canonicalization in the protocol to avoid breaking changes unbeknownst to clients.
 
-Không nên lựa chọn normalize chỉ vì muốn “giảm lỗi signature” khi chưa kiểm tra route semantics.
+Never adopt normalization merely to "reduce signature errors" without verifying route semantics.
 
-## 8. Ví dụ Java: tạo và xác minh chữ ký có path V1
+## 8. Java Example: Signing and Verifying with V1 Paths
 
-Mã sau minh họa cách dùng path đã được validate để tạo canonical bytes và tính tag. Đây là một **primitive helper**, chưa phải HTTP security filter hoàn chỉnh:
+The code below shows how to use a validated path to build canonical bytes and compute a tag. This is a **primitive helper**, not a complete HTTP security filter:
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -401,7 +401,7 @@ public final class SignedOrderRequest {
         String bodyHash = HexFormat.of().formatHex(
                 MessageDigest.getInstance("SHA-256").digest(rawBody));
 
-        // Các tham số ngoài path phải được validate/encode ở lớp riêng.
+        // Parameters outside path must be validated/encoded in a separate layer.
         String canonical = String.join("\n",
                 "HMAC-REQUEST-V1",
                 method,
@@ -457,17 +457,17 @@ public final class SignedOrderRequest {
 }
 ~~~
 
-**Giới hạn cố ý của ví dụ:**
+**Intentional limitations of the example:**
 
-- `canonicalQuery`, `method`, `contentType`, `keyId` và `nonce` phải đã được validate/chuẩn hóa, không chứa CR/LF hay byte mơ hồ trước khi nối chuỗi.
-- Chưa có key registry: secret phải được server tra theo **đúng key ID đang hiệu lực**, không nhận từ HTTP request.
-- Chưa có kiểm tra timestamp, nonce store, quyền truy cập, body limit, HTTP parser hoặc proxy behavior.
-- `verify` chỉ kiểm tra MAC; không cho business handler chạy nếu chưa hoàn thành **freshness, replay và authorization**.
-- Hash body phải dùng raw bytes được gửi/nhận tại ranh giới ký đã định nghĩa; không parse rồi serialize JSON tùy tiện.
+- `canonicalQuery`, `method`, `contentType`, `keyId`, and `nonce` must already be validated/canonicalized without CR/LF or ambiguous bytes before concatenation.
+- No key registry: the server must look up the secret by **the active key ID**, never accepting it from the HTTP request.
+- No timestamp checks, nonce store, access control, body size limits, HTTP parser, or proxy handling yet.
+- `verify` checks only the MAC; never allow business handlers to run until **freshness, replay, and authorization** complete.
+- Body hashing must use the exact raw bytes sent/received at the defined signing boundary; never parse and re-serialize JSON arbitrarily.
 
-## 9. Redirect và trailing slash: điểm dễ gây lỗi
+## 9. Redirects and Trailing Slashes: A Common Failure Point
 
-Nhiều web framework và server có thể trả redirect từ `/orders` sang `/orders/` hoặc ngược lại để thống nhất URL. Điều này có thể tiện cho trình duyệt, nhưng có ảnh hưởng lớn tới signed HTTP requests.
+Many web frameworks and servers return redirects from `/orders` to `/orders/` or vice versa to standardize URLs. While convenient for browsers, this heavily impacts signed HTTP requests.
 
 ~~~mermaid
 sequenceDiagram
@@ -475,36 +475,36 @@ sequenceDiagram
     participant G as Gateway / Router
     participant V as HMAC Verifier
 
-    C->>G: POST /v1/orders/ + signature của path có slash
-    G-->>C: Redirect sang /v1/orders
-    C->>V: Request mới sang /v1/orders
-    Note over C,V: Phải ký lại đúng method/path/body/metadata mới
+    C->>G: POST /v1/orders/ + signature over path with slash
+    G-->>C: Redirect to /v1/orders
+    C->>V: New request to /v1/orders
+    Note over C,V: Must re-sign with new method/path/body/metadata
     V->>V: HMAC + timestamp/nonce + authorization
 ~~~
 
-### 9.1. Redirect tạo ra request mới
+### 9.1. A Redirect Creates a New Request
 
-Một client có thể tự động follow redirect và gửi **một HTTP request khác**. Nếu request cũ ký path `/v1/orders/` nhưng request mới gửi `/v1/orders`, chữ ký cũ không còn đúng theo chính sách preserve exact.
+A client may automatically follow a redirect and send **a different HTTP request**. If the original request signed `/v1/orders/` while the new request targets `/v1/orders`, the old signature is no longer valid under preserve-exact policies.
 
-Nếu ứng dụng chọn redirect như một phần protocol, client nên **xác định URL đích cuối cùng, tạo timestamp/nonce phù hợp và ký lại request mới**. Không đơn giản chuyển tiếp chữ ký cũ, đặc biệt khi request có body hoặc được gửi tới một authority khác.
+If an application relies on redirects as part of its protocol, the client should **determine the final destination URL, generate fresh timestamp/nonce values, and re-sign the new request**. Never simply forward the old signature, especially when the request has a body or points to another authority.
 
-### 9.2. HTTP status code có thể ảnh hưởng method/body
+### 9.2. HTTP Status Codes Can Affect Method/Body
 
-| Redirect | Ngữ nghĩa quan trọng với signed requests |
+| Redirect | Critical semantics for signed requests |
 | --- | --- |
-| `301` / `302` | Một số client có hành vi chuyển `POST` sang `GET` khi follow; cần kiểm tra client cụ thể |
-| `303` | Thường dẫn sang `GET` cho request tiếp theo |
-| `307` / `308` | Được định nghĩa để giữ HTTP method khi redirect; việc tái gửi body phụ thuộc khả năng client và policy |
+| `301` / `302` | Some clients change `POST` to `GET` when following; verify exact client behavior |
+| `303` | Typically transitions to `GET` for the subsequent request |
+| `307` / `308` | Defined to preserve the HTTP method on redirect; resending the body depends on client capability and policy |
 
-Dù method được giữ, **URL path đã thay đổi** vẫn cần chữ ký hợp lệ cho request đích. Với `POST` thanh toán, việc tự động retry sau redirect còn có thể dẫn đến **lặp nghiệp vụ** nếu request trước đã được xử lý.
+Even when the method is preserved, the **changed URL path** still requires a valid signature for the destination request. For payment `POST` requests, automatically retrying after a redirect can even cause **duplicate business operations** if the initial request was already processed.
 
-### 9.3. Không chuyển credential tùy tiện sang đích khác
+### 9.3. Never Forward Credentials Arbitrarily to Another Destination
 
-Nếu redirect sang host/scheme khác, client phải kiểm soát việc gửi `Authorization`, `X-Key-Id` và `X-Signature` đến đích mới. Không follow redirect đến một origin không được tin cậy kèm credential hoặc thông điệp nhạy cảm. HMAC không mã hóa body; HTTPS/TLS vẫn cần bảo vệ kết nối.
+If redirected to a different host/scheme, the client must control whether `Authorization`, `X-Key-Id`, and `X-Signature` are sent to the new target. Never follow redirects to an untrusted origin with credentials or sensitive payloads. HMAC does not encrypt the body; HTTPS/TLS is still required to protect the connection.
 
-Với API server-to-server, một thực hành đơn giản là **không dựa vào redirect để sửa trailing slash**. Client gọi URL chính thức và ký đúng request đó. Với request sai contract, verifier có thể từ chối rõ ràng thay vì redirect trước/sau bước xác thực theo hành vi khó kiểm soát.
+For server-to-server APIs, a clean practice is to **never rely on redirects to fix trailing slashes**. Clients call the canonical URL and sign that exact request. For out-of-contract requests, the verifier can reject explicitly instead of redirecting before/after authentication in hard-to-control ways.
 
-## 10. Proxy/gateway: request được ký và request được xử lý có giống nhau không?
+## 10. Proxies/Gateways: Are the Signed and Processed Requests Identical?
 
 ~~~mermaid
 flowchart LR
@@ -514,78 +514,78 @@ flowchart LR
     R --> H[Business handler]
 ~~~
 
-Những phép biến đổi thường gặp:
+Common transformations:
 
-- Proxy tự thêm hoặc bỏ trailing slash.
-- Proxy bỏ prefix `/public` hoặc `/api`.
-- Framework redirect tới route có slash theo mặc định.
-- Proxy gộp `//` hoặc xử lý dot segments.
-- Load balancer chuyển sang instance khác với cấu hình router khác.
-- Client tự follow redirect rồi gửi method/body khác request ban đầu.
+- Proxy automatically adds or strips a trailing slash.
+- Proxy strips a `/public` or `/api` prefix.
+- Framework redirects to a slashed route by default.
+- Proxy collapses `//` or resolves dot segments.
+- Load balancer routes to another instance with a different router configuration.
+- Client auto-follows a redirect and sends a different method/body from the original request.
 
-### 10.1. Xác minh ở gateway
+### 10.1. Verifying at the Gateway
 
-Gateway có thể xác minh path **nguyên bản ở biên**, rồi rewrite có kiểm soát để chuyển đến backend. Khi đó cần:
+The gateway can verify the **original path at the edge**, then perform a controlled rewrite before forwarding to the backend. This requires:
 
-1. Xác minh HMAC trên canonical path được hợp đồng xác định.
-2. Đảm bảo mapping path ngoài → route nội bộ là duy nhất và không bị người dùng thao túng.
-3. Truyền principal đã xác thực qua kết nối nội bộ đáng tin; xóa header principal do client tự khai.
-4. Không cho backend bị truy cập trực tiếp để bỏ qua kiểm tra tại gateway.
-5. Kiểm thử method, body, query, path và authorization với các biến thể slash.
+1. Verifying HMAC on the canonical path specified by the contract.
+2. Ensuring the external path → internal route mapping is unique and cannot be manipulated by callers.
+3. Passing the authenticated principal over a trusted internal connection; stripping caller-claimed principal headers.
+4. Preventing direct access to the backend that bypasses gateway checks.
+5. Testing method, body, query, path, and authorization with slash variants.
 
-### 10.2. Xác minh ở backend
+### 10.2. Verifying at the Backend
 
-Nếu verifier đặt trong backend, proxy phải giữ nguyên representation theo hợp đồng hoặc cung cấp một mapping rõ ràng. Ví dụ:
-
-~~~text
-Client gọi:        /public/v1/orders/
-Gateway chuyển:    /v1/orders
-Verifier nhận:     /v1/orders
-~~~
-
-Nếu contract yêu cầu ký path ngoài, backend không thể tự suy ra path gốc chỉ từ path đã rewrite. Không tin `X-Original-URI` hoặc `X-Forwarded-Prefix` từ Internet; chỉ có thể sử dụng metadata do một proxy được tin cậy thiết lập, sau khi đã xóa giá trị tự khai và bảo vệ kênh nội bộ.
-
-### 10.3. Nguy cơ khác nhau giữa verifier và router
-
-Giả sử verifier dùng hàm `removeTrailingSlash` trước khi ký, nhưng router có các endpoint:
+If the verifier lives in the backend, the proxy must preserve the contract representation or provide an unambiguous mapping. For example:
 
 ~~~text
-POST /v1/orders   -> tạo đơn hàng
-POST /v1/orders/  -> endpoint quản trị cũ
+Client calls:      /public/v1/orders/
+Gateway forwards:  /v1/orders
+Verifier receives: /v1/orders
 ~~~
 
-Khi đó **cùng một canonical path có thể dẫn đến hai hành động khác nhau**. Nếu handler thứ hai có quyền khác, đây là ranh giới xác thực bị thiết kế sai. Cần sửa policy path, loại route nhập nhằng hoặc xác minh theo đúng dạng mà router thực thi. Không chọn normalization C khi hai route thực sự khác ý nghĩa.
+If the contract requires signing the external path, the backend cannot deduce the original path from the rewritten path alone. Never trust `X-Original-URI` or `X-Forwarded-Prefix` from the Internet; use only metadata set by a trusted proxy after stripping caller-supplied values and securing the internal channel.
 
-## 11. Trailing slash, timestamp/nonce và key rotation
+### 10.3. Risk of Divergence Between Verifier and Router
 
-### 11.1. Chữ ký đúng không ngăn replay
+Suppose the verifier calls `removeTrailingSlash` before signing, while the router exposes:
 
-Dù canonical path hoàn hảo, attacker vẫn có thể phát lại **nguyên vẹn request đã ký**. Vì vậy contract HMAC nên ký `X-Timestamp` và `X-Nonce`. Verifier:
+~~~text
+POST /v1/orders   -> create order
+POST /v1/orders/  -> legacy admin endpoint
+~~~
 
-1. Kiểm tra timestamp trong cửa sổ được phép.
-2. Tái tạo canonical request và so sánh HMAC đúng key.
-3. **Chỉ sau khi MAC hợp lệ**, ghi nonce bằng atomic put-if-absent trong kho dùng chung giữa các instance.
-4. Từ chối nonce đã xuất hiện; TTL của nonce phải bao phủ toàn bộ thời gian timestamp còn được chấp nhận.
-5. Áp dụng policy fail closed cho API nhạy cảm nếu nonce store mất kết nối.
+Then **the same canonical path can lead to two different actions**. If the second handler holds different privileges, this represents a broken authentication boundary. Fix the path policy, eliminate ambiguous routes, or verify against the exact form the router executes. Never choose normalization Policy C when two routes genuinely differ in semantics.
 
-Một client bị redirect rồi ký lại request mới cần cân nhắc **nonce mới**; nếu lần trước đã vượt replay gate, dùng lại nonce sẽ bị từ chối. Với thanh toán, idempotency nghiệp vụ vẫn cần thiết ngay cả khi request mới có nonce mới.
+## 11. Trailing Slashes, Timestamp/Nonce, and Key Rotation
 
-### 11.2. Key rotation và protocol version
+### 11.1. A Valid Signature Does Not Prevent Replay
 
-Một client có thể sở hữu:
+Even with a spotless canonical path, an attacker can replay **the exact signed request**. Therefore, the HMAC contract should sign `X-Timestamp` and `X-Nonce`. The verifier:
+
+1. Checks the timestamp against the permitted window.
+2. Reconstructs the canonical request and compares HMAC with the right key.
+3. **Only after the MAC is valid**, records the nonce via atomic put-if-absent in a store shared across instances.
+4. Rejects previously seen nonces; the nonce TTL must span the entire period during which the timestamp remains acceptable.
+5. Applies a fail-closed policy for sensitive APIs if the nonce store loses connectivity.
+
+A client that hits a redirect and re-signs a new request must use a **fresh nonce**; if the earlier attempt already passed the replay gate, reusing the nonce will fail. For payments, business idempotency remains necessary even when the new request carries a fresh nonce.
+
+### 11.2. Key Rotation and Protocol Version
+
+A client might own:
 
 ~~~text
 keyId: partner-a-k2 -> secret v2, RETIRING
 keyId: partner-a-k3 -> secret v3, ACTIVE
 ~~~
 
-Mỗi request công bố `keyId`, được HMAC ký cùng các thành phần theo contract. Server tra key record, kiểm tra trạng thái/thuật toán/audience rồi lấy đúng secret. Việc đổi secret **không tự quyết định cách xử lý trailing slash**.
+Each request declares `keyId`, which is HMAC-signed alongside the other contract fields. The server looks up the key record, verifies status/algorithm/audience, and retrieves the right secret. Rotating secrets **does not alter how trailing slashes are handled**.
 
-Nếu hệ thống thay đổi canonicalization từ chính sách A sang B hoặc C, nên **version hóa hợp đồng ký** và xác định những key/protocol version nào còn được chấp nhận. Không thử nhiều cách thêm/bỏ slash và nhiều khóa một cách opportunistic đến khi tìm thấy tag đúng.
+If the system changes canonicalization from Policy A to B or C, **version the signing contract** and track which key/protocol versions remain accepted. Never opportunistically try adding/removing slashes across multiple keys until a tag happens to match.
 
-### 11.3. Authentication không thay authorization
+### 11.3. Authentication Does Not Replace Authorization
 
-Ví dụ client A ký hợp lệ:
+For example, client A validly signs:
 
 ~~~http
 DELETE /v1/tenants/tenant-B/orders/42 HTTP/1.1
@@ -595,51 +595,51 @@ X-Nonce: 6bfb21974a08417199273b09ca49a3ec
 X-Signature: <valid-hmac-tag>
 ~~~
 
-Path không có trailing slash và HMAC có thể đúng. Nhưng principal được gắn với tenant A không tự động có quyền xóa order thuộc tenant B. **Authorization phải kiểm tra principal, action, tenant và resource thực sự được router chọn.**
+The path lacks a trailing slash and the HMAC can verify cleanly. Yet a principal bound to tenant A does not automatically gain permission to delete an order owned by tenant B. **Authorization must check the principal, action, tenant, and actual resource selected by the router.**
 
-Ngay cả khi path `/v1/tenants/tenant-B/orders/42/` được normalize thành dạng không slash, việc đó không làm thay đổi quyền của client A.
+Even if `/v1/tenants/tenant-B/orders/42/` is normalized to the slash-less form, that normalization does not change client A's permissions.
 
-## 12. Ma trận kiểm thử trailing slash
+## 12. Trailing Slash Test Matrix
 
-Bộ kiểm thử cần kiểm tra **cùng một bộ path ở ba điểm**: signer/client, verifier và router/handler sau gateway.
+The test suite must inspect **the same set of paths at three points**: signer/client, verifier, and post-gateway router/handler.
 
-| Ca kiểm thử | Request hoặc tình huống | Kết quả kỳ vọng với NoTrailingSlashV1 |
+| Test case | Request or scenario | Expected result under NoTrailingSlashV1 |
 | --- | --- | --- |
-| Root | `GET /` | Path hợp lệ về cú pháp |
-| Collection chuẩn | `GET /v1/orders` | Hợp lệ về cú pháp |
-| Item chuẩn | `GET /v1/orders/42` | Hợp lệ về cú pháp |
-| Slash cuối collection | `GET /v1/orders/` | Từ chối |
-| Slash cuối item | `GET /v1/orders/42/` | Từ chối |
-| Slash lặp cuối | `GET /v1/orders//` | Từ chối |
-| Slash lặp giữa | `GET /v1//orders` | Từ chối |
-| Hai slash làm root | `GET //` | Từ chối |
-| Path trống | Không có path theo format ứng dụng | Adapter xử lý/từ chối theo contract trước HMAC |
-| Dot segment | `/v1/./orders` | Từ chối |
-| Parent segment | `/v1/../admin` | Từ chối |
-| Encoded slash | `/v1/files/a%2Fb` | Từ chối trong V1 |
-| Unicode | `/v1/đơn-hàng` | Từ chối trong V1 |
-| Case khác | `/V1/Orders` | Giữ nguyên case; router quyết định route |
-| Path dài | Hơn 2.048 byte ASCII | Từ chối trước HMAC |
-| Query riêng | `/v1/orders?status=open` | Canonical path hợp lệ là `/v1/orders`; query ký riêng |
-| Query có slash cuối | `/v1/orders?next=/done/` | Path không có trailing slash; dấu slash thuộc query value |
-| Thay slash sau ký | Ký `/v1/orders`, gửi `/v1/orders/` | Từ chối theo V1; preserve-exact sẽ sai HMAC |
-| Thay method | Ký `POST`, gửi `GET` | HMAC sai nếu method được ký |
-| Sửa body | Giữ tag, thay raw JSON body | HMAC sai nếu digest body được ký |
-| Header signature sai | Dùng tag rỗng hoặc sai Base64URL | Từ chối |
-| Timestamp quá cũ | Chữ ký đúng nhưng quá hạn | Từ chối freshness |
-| Replay | Hai request cùng nonce | Lần sau bị từ chối |
-| Replay đồng thời | Hai node nhận cùng nonce | Tối đa một request qua atomic replay gate |
-| Key revoked | Chữ ký đúng với secret cũ đã thu hồi | Từ chối |
-| Gateway strip slash | Client gửi `/orders/` nhưng backend nhận `/orders` | Test xác nhận biên đã từ chối dạng không hợp lệ hoặc contract mới có mapping rõ |
-| Redirect 301/302 | `POST /orders/` được tự follow | Kiểm tra method/body có bị thay và yêu cầu ký lại request |
-| Redirect 307/308 | Redirect giữ method | Dù giữ method, path đích mới vẫn phải được ký đúng |
-| Redirect cross-origin | Client tới host khác | Không tự chuyển credential sang origin chưa tin cậy |
-| Verifier/router khác nhau | Verifier bỏ slash nhưng router phân biệt | Phải phát hiện và sửa; không chấp nhận hai ý nghĩa dưới một MAC |
-| Đúng MAC, sai tenant | Client A gọi tài nguyên tenant B | Authorization từ chối |
+| Root | `GET /` | Syntactically valid path |
+| Standard collection | `GET /v1/orders` | Syntactically valid |
+| Standard item | `GET /v1/orders/42` | Syntactically valid |
+| Collection trailing slash | `GET /v1/orders/` | Rejected |
+| Item trailing slash | `GET /v1/orders/42/` | Rejected |
+| Repeated trailing slash | `GET /v1/orders//` | Rejected |
+| Repeated middle slash | `GET /v1//orders` | Rejected |
+| Double slash as root | `GET //` | Rejected |
+| Empty path | Missing path per app format | Adapter handles/rejects per contract before HMAC |
+| Dot segment | `/v1/./orders` | Rejected |
+| Parent segment | `/v1/../admin` | Rejected |
+| Encoded slash | `/v1/files/a%2Fb` | Rejected in V1 |
+| Unicode | `/v1/đơn-hàng` | Rejected in V1 |
+| Different casing | `/V1/Orders` | Preserved verbatim; router resolves route |
+| Long path | Over 2,048 ASCII bytes | Rejected before HMAC |
+| Separate query | `/v1/orders?status=open` | Valid canonical path is `/v1/orders`; query signed separately |
+| Query with trailing slash | `/v1/orders?next=/done/` | Path has no trailing slash; slash belongs to query value |
+| Alter slash after signing | Sign `/v1/orders`, send `/v1/orders/` | Rejected under V1; preserve-exact yields wrong HMAC |
+| Alter method | Sign `POST`, send `GET` | Wrong HMAC if method is signed |
+| Alter body | Keep tag, change raw JSON body | Wrong HMAC if body digest is signed |
+| Bad signature header | Empty tag or invalid Base64URL | Rejected |
+| Stale timestamp | Valid signature but expired | Rejected on freshness |
+| Replay | Two requests with same nonce | Subsequent request rejected |
+| Concurrent replay | Two nodes receive same nonce | At most one request passes atomic replay gate |
+| Revoked key | Valid signature under revoked old secret | Rejected |
+| Gateway strips slash | Client sends `/orders/`, backend gets `/orders` | Test verifies boundary rejected invalid form or new contract maps clearly |
+| Redirect 301/302 | `POST /orders/` auto-followed | Check whether method/body changed and require re-signing |
+| Redirect 307/308 | Redirect preserves method | Even if method stays, new target path must be properly signed |
+| Cross-origin redirect | Client sent to another host | Do not forward credentials to untrusted origin |
+| Verifier/router divergence | Verifier strips slash while router distinguishes | Must detect and fix; never allow two meanings under one MAC |
+| Valid MAC, wrong tenant | Client A accesses tenant B resource | Rejected by authorization |
 
-### 12.1. Differential tests theo cặp
+### 12.1. Pairwise Differential Tests
 
-Nên chạy các cặp:
+Run these pairs:
 
 ~~~text
 /a/b   vs /a/b/
@@ -651,21 +651,21 @@ Nên chạy các cặp:
 /a/b   vs /A/b
 ~~~
 
-Với V1, những biến thể có slash cuối ngoài root, slash lặp hoặc dấu `%` phải bị từ chối. Với preserve-exact hoặc normalize-equivalent, mỗi cặp cần quy tắc riêng và kiểm chứng **đường đi tới handler cuối cùng**.
+For V1, variants with non-root trailing slashes, repeated slashes, or `%` must be rejected. For preserve-exact or normalize-equivalent, each pair needs explicit rules and verification of **the path reaching the final handler**.
 
-### 12.2. Không chỉ unit test canonicalizer
+### 12.2. Do Not Rely Only on Canonicalizer Unit Tests
 
-Một test đơn vị Java chỉ thấy chuỗi `rawPath` đã truyền vào. Integration test cần gửi HTTP request qua:
+A Java unit test sees only the `rawPath` string passed into it. Integration tests must send HTTP requests through:
 
 ~~~text
 Client -> WAF -> Gateway -> HTTP parser -> Verifier -> Router -> Handler
 ~~~
 
-Tại môi trường kiểm thử có kiểm soát, so sánh **raw request-target**, path sau gateway, canonical bytes tại verifier, handler được chọn và resource ID thực tế. Không log shared secret hoặc dữ liệu nhạy cảm để debug HMAC.
+In a controlled test environment, compare the **raw request-target**, post-gateway path, canonical bytes at the verifier, selected handler, and actual resource ID. Never log shared secrets or sensitive data to debug HMAC.
 
-## 13. Tình huống thực tế: tạo đơn hàng và tự động redirect
+## 13. Real-World Scenario: Order Creation and Automatic Redirect
 
-Một đối tác gọi:
+A partner calls:
 
 ~~~http
 POST /partner/orders/ HTTP/1.1
@@ -679,83 +679,83 @@ Content-Type: application/json
 {"orderId":"order-42"}
 ~~~
 
-Gateway có rule tự redirect sang `/partner/orders`. HTTP client tự follow redirect và **giữ lại chữ ký cũ**.
+The gateway has a rule that redirects to `/partner/orders`. The HTTP client automatically follows the redirect and **reuses the old signature**.
 
-Khi backend xác minh, chuỗi canonical path là `/partner/orders` trong khi chữ ký đã tính trên `/partner/orders/`: tag không khớp. Nếu client còn thay method theo redirect, canonical method cũng khác.
+When the backend verifies, the canonical path string is `/partner/orders` whereas the signature was computed over `/partner/orders/`: the tags do not match. If the client also changes the method due to the redirect, the canonical method differs too.
 
-Cách sửa có hệ thống:
+Systematic fix:
 
-1. Công bố URL chính thức `/partner/orders` trong tài liệu client.
-2. Áp dụng NoTrailingSlashV1 tại ranh giới trước khi request bị tự normalize.
-3. Client ký **URL sẽ thực sự được gửi**, đồng thời tắt redirect tự động không được kiểm soát đối với signed requests.
-4. Nếu hệ thống buộc phải hỗ trợ redirect, client xử lý nó như **request mới**, kiểm tra origin/method/body, tạo timestamp/nonce và ký lại.
-5. Backend kiểm tra chống replay, principal, quyền tạo đơn và idempotency của `orderId`.
+1. Publish `/partner/orders` as the official URL in client documentation.
+2. Enforce NoTrailingSlashV1 at the boundary before requests are auto-normalized.
+3. Clients sign the **URL that will actually be transmitted**, disabling uncontrolled automatic redirects on signed requests.
+4. If redirects must be supported, clients handle the redirect as a **new request**, verify origin/method/body, generate a fresh timestamp/nonce, and re-sign.
+5. Backend enforces replay protection, principal checks, order-creation authorization, and idempotency on `orderId`.
 
-Không phải lúc nào lỗi signature cũng do secret hoặc thuật toán HMAC sai. Ở tình huống này, lỗi nằm ở **giao thức URL/path giữa client và gateway**.
+Not all signature errors stem from wrong secrets or HMAC algorithms. In this case, the root cause lies in the **URL/path protocol between client and gateway**.
 
-## 14. Những sai lầm thường gặp
+## 14. Common Mistakes
 
-### 14.1. “Slash cuối chỉ là chuyện giao diện URL”
+### 14.1. "Trailing slashes are just a URL cosmetic detail"
 
-Trong HTTP request signing, slash là một byte của path; nếu nó được ký, thay slash có thể khiến tag thay đổi. **Cần hợp đồng byte rõ ràng.**
+In HTTP request signing, a slash is a path byte; if signed, altering it changes the tag. **An explicit byte contract is required.**
 
-### 14.2. “Cứ cắt slash rồi tính HMAC là ổn”
+### 14.2. "Just trim slashes before computing HMAC"
 
-Điều này chỉ đúng nếu server **chủ đích định nghĩa hai path tương đương** và router/authorization cũng xử lý như nhau. Nếu hai path dẫn tới handler khác, chuẩn hóa sẽ tạo nhập nhằng bảo mật.
+This works only if the server **intentionally defines the two paths as equivalent** and the router/authorizer treats them identically. If the two paths map to different handlers, normalization introduces security ambiguity.
 
-### 14.3. “Redirect tự động giúp giải quyết canonicalization”
+### 14.3. "Automatic redirects solve canonicalization"
 
-Redirect phát sinh request mới; method, body, authority và URL có thể đổi. Với signed requests, phải kiểm soát re-sign, nonce, idempotency và credential forwarding.
+Redirects spawn new requests; method, body, authority, and URL can all change. For signed requests, re-signing, nonces, idempotency, and credential forwarding must all be controlled.
 
-### 14.4. “Gateway đã sửa path nên backend không cần biết”
+### 14.4. "The gateway fixed the path so the backend doesn't need to know"
 
-Nếu backend xác minh HMAC trên path khác client đã ký, chữ ký sai. Nếu gateway xác minh trước rewrite, backend phải tin principal từ một kênh nội bộ bảo vệ và mapping route phải được kiểm thử.
+If the backend verifies HMAC over a different path than the client signed, the signature fails. If the gateway verifies before rewriting, the backend must trust the principal over a protected internal channel and route mappings must be tested.
 
-### 14.5. “Đã ký path thì query/body không cần ký”
+### 14.5. "Once the path is signed, query/body don't need signing"
 
-Nếu query quyết định lọc dữ liệu, tenant hoặc hành động, nó cũng cần nằm trong canonical request. Body digest và các header quan trọng phải được ràng buộc theo hợp đồng.
+If a query determines filtering, tenant, or action, it also belongs in the canonical request. Body digests and critical headers must be bound per contract.
 
-### 14.6. “HMAC hợp lệ là có quyền thao tác”
+### 14.6. "A valid HMAC grants permission to act"
 
-HMAC có thể chứng minh bên gọi sở hữu secret, không chứng minh người đó được phép sửa tài nguyên cụ thể. Authorization theo principal/action/resource/tenant là lớp bắt buộc khác.
+HMAC proves the caller holds the secret, not that they are permitted to modify a specific resource. Authorization by principal/action/resource/tenant is a separate mandatory layer.
 
-## 15. Bài tập tự thực hành
+## 15. Self-Practice Exercises
 
-1. **Phân loại input.** Với NoTrailingSlashV1, giải thích việc chấp nhận/từ chối `/`, `/a`, `/a/`, `/a//`, `/a/b`, `/a/b/` và `/a?next=/b/`.
-2. **Unit test Java.** Viết test cho `NoTrailingSlashPathV1.validate()` bao gồm root, slash lặp, encoded slash, dot segments, Unicode và path quá dài.
-3. **Golden canonical request.** Từ request ở mục 7, tính body SHA-256, tạo canonical bytes UTF-8 và HMAC-SHA256. Đổi chỉ một byte path và chứng minh tag cũ không khớp.
-4. **Redirect test.** Dùng HTTP client có chế độ tự động follow 301/302/307/308 để so sánh method/body/path cuối cùng và xem khi nào phải ký lại.
-5. **Gateway test.** Gửi `/orders` và `/orders/` qua proxy thật, ghi lại raw path, canonical path, route và permission check. Chứng minh verifier/router không hiểu khác nhau.
-6. **Authorization.** Với một request có path đúng V1 và HMAC của tenant A hợp lệ nhưng target thuộc tenant B, chỉ rõ vì sao kết quả vẫn phải bị từ chối.
+1. **Input classification.** Under NoTrailingSlashV1, explain the acceptance/rejection of `/`, `/a`, `/a/`, `/a//`, `/a/b`, `/a/b/`, and `/a?next=/b/`.
+2. **Java unit tests.** Write tests for `NoTrailingSlashPathV1.validate()` covering root, repeated slashes, encoded slashes, dot segments, Unicode, and oversized paths.
+3. **Golden canonical request.** From the request in Section 7, compute the body SHA-256, build the UTF-8 canonical bytes, and compute HMAC-SHA256. Change a single byte of the path and prove the old tag fails.
+4. **Redirect test.** Using an HTTP client configured to auto-follow 301/302/307/308, compare final method/body/path and identify when re-signing is required.
+5. **Gateway test.** Send `/orders` and `/orders/` through a real proxy, recording raw path, canonical path, matched route, and permission check. Prove verifier and router do not diverge.
+6. **Authorization.** Given a V1-valid path and a valid tenant-A HMAC targeting a resource owned by tenant B, explain why the request must still be denied.
 
-## 16. Checklist triển khai trailing slash
+## 16. Trailing Slash Implementation Checklist
 
-- [ ] Có quyết định rõ: preserve exact, reject trailing slash hay normalize equivalent.
-- [ ] Root path `/` được xử lý đúng, không cắt thành path rỗng ngoài ý muốn.
-- [ ] Hợp đồng path có version, cách xử lý case/slash lặp/dot segments/percent-encoding được quy định.
-- [ ] Canonical path được lấy tại ranh giới HTTP đáng tin, trước rewrite không kiểm soát.
-- [ ] HMAC ký path cùng method, query, audience, key ID, timestamp/nonce và header/body quan trọng.
-- [ ] Redirect không tự động chuyển chữ ký cũ sang URL khác; xử lý method/body, re-sign và credential forwarding rõ.
-- [ ] Gateway và backend có contract rewrite/mapping xác định; không tin `X-Original-URI` từ caller.
-- [ ] Verifier và router đồng ý về tài nguyên, handler và quyền khi path có/không slash.
-- [ ] Key ID trỏ tới secret đang hiệu lực; key rotation và policy thuật toán do server kiểm soát.
-- [ ] Timestamp và nonce được ký; nonce store dùng chung với thao tác nguyên tử và TTL hợp lý.
-- [ ] Retry và idempotency xử lý độc lập để không tạo tác động nghiệp vụ lặp.
-- [ ] TLS bảo vệ kết nối; không log shared secret hay full signed request nhạy cảm.
-- [ ] Authorization xác minh principal, action, resource và tenant sau xác thực.
-- [ ] Có differential/integration tests qua proxy và framework thực tế, không chỉ unit test.
+- [ ] Explicit decision made: preserve exact, reject trailing slash, or normalize equivalent.
+- [ ] Root path `/` handled properly without accidentally trimming to an empty path.
+- [ ] Versioned path contract specifying casing, repeated slashes, dot segments, and percent-encoding.
+- [ ] Canonical path captured at a trusted HTTP boundary prior to uncontrolled rewrites.
+- [ ] HMAC signs path alongside method, query, audience, key ID, timestamp/nonce, and key headers/body.
+- [ ] Redirects never blindly reuse old signatures on another URL; method/body, re-signing, and credential forwarding handled explicitly.
+- [ ] Gateway and backend share a deterministic rewrite/mapping contract; never trust caller-sent `X-Original-URI`.
+- [ ] Verifier and router agree on resource, handler, and permissions with or without a trailing slash.
+- [ ] Key ID maps to an active secret; key rotation and algorithm policy controlled by the server.
+- [ ] Timestamp and nonce are signed; shared nonce store uses atomic operations and appropriate TTL.
+- [ ] Retries and idempotency handled independently to prevent duplicate business effects.
+- [ ] TLS protects the transport; never log shared secrets or full sensitive signed requests.
+- [ ] Authorization verifies principal, action, resource, and tenant after authentication.
+- [ ] Differential/integration tests run through real proxies and frameworks, not just unit tests.
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-1. **`/v1/orders` và `/v1/orders/` có mặc nhiên là cùng tài nguyên không?** Không; điều đó do contract và router quyết định.
-2. **Slash cuối có thay đổi tag HMAC không?** Có thể, nếu canonical request giữ nguyên path và có ký path.
-3. **Vì sao root `/` phải là ngoại lệ khi bỏ slash cuối?** Vì bỏ ký tự duy nhất sẽ tạo path rỗng.
-4. **Vì sao không tự chuẩn hóa mọi path thành dạng không slash?** Vì có thể gộp hai route/permission khác nhau thành cùng chữ ký.
-5. **Khi client follow redirect, chữ ký cũ có dùng lại được không?** Nếu method/path/body/metadata đã ký thay đổi, phải tạo chữ ký mới phù hợp request mới.
-6. **Redirect 307/308 có giải quyết vấn đề chữ ký không?** Không. Chúng giữ method, nhưng path hoặc authority đích vẫn có thể thay đổi.
-7. **Vì sao verifier ở backend cần quan tâm rewrite của gateway?** Vì canonical path nhận được có thể khác path client đã ký.
-8. **Trailing slash có phải là query không?** Không, trừ khi dấu slash nằm trong giá trị query; path và query là hai thành phần riêng.
-9. **HMAC đúng có chống replay không?** Không; cần timestamp, nonce và replay store.
-10. **Path đúng contract và HMAC hợp lệ có đủ để xóa dữ liệu tenant khác không?** Không; cần authorization theo principal và resource.
+1. **Are `/v1/orders` and `/v1/orders/` inherently the same resource?** No; that is decided by the contract and router.
+2. **Does a trailing slash change the HMAC tag?** It can, if the canonical request preserves the path verbatim and signs it.
+3. **Why must root `/` be an exception when stripping trailing slashes?** Because removing its sole character leaves an empty path.
+4. **Why not normalize every path to a slash-less form?** Because doing so can collapse two routes/permissions with distinct meanings under one signature.
+5. **When a client follows a redirect, can the old signature be reused?** If signed method/path/body/metadata change, a new signature must be generated for the new request.
+6. **Do 307/308 redirects solve the signing issue?** No. They preserve the method, but the destination path or authority can still change.
+7. **Why must a backend verifier care about gateway rewrites?** Because the canonical path it receives may differ from the path signed by the client.
+8. **Is a trailing slash part of the query?** No, unless the slash lies inside a query value; path and query are separate components.
+9. **Does a valid HMAC prevent replay?** No; timestamp, nonce, and a replay store are required.
+10. **Are a contract-valid path and valid HMAC enough to delete another tenant's data?** No; authorization by principal and resource is required.
 
-**Kết luận:** Trailing slash là một byte nhỏ nhưng có thể quyết định **nghĩa của HTTP path và dữ liệu được HMAC ký**. Hãy chọn một chính sách rõ ràng, version hóa canonicalization, giữ cho client–gateway–verifier–router thống nhất và kiểm thử redirect/rewrite bằng request thực. Xác thực request còn cần quản lý khóa, chống replay và phân quyền trước khi thực thi nghiệp vụ.
+**Conclusion:** A trailing slash is a single small byte that can determine **the meaning of an HTTP path and the data signed by HMAC**. Pick a clear policy, version canonicalization, keep client–gateway–verifier–router aligned, and test redirects/rewrites using real requests. Request authentication also requires key management, replay protection, and authorization before executing business logic.

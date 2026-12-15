@@ -1,120 +1,120 @@
 # Kubernetes RBAC
 
-## 1. RBAC trong bài toán quản lý truy cập đặc quyền
+## 1. RBAC in privileged access management
 
-Kubernetes RBAC là cơ chế phân quyền theo vai trò cho các yêu cầu tới Kubernetes API. Nó mô tả danh tính nào được thực hiện những hành động nào trên loại tài nguyên nào, trong phạm vi phù hợp.
+Kubernetes RBAC is a role-based authorization mechanism for requests to the Kubernetes API. It describes which identities are allowed to perform which actions on which resource types, within the appropriate scope.
 
-Trong PAM, RBAC là một phần quan trọng để chuyển yêu cầu nghiệp vụ thành quyền thực thi cụ thể. Ví dụ, kỹ sư trực ca cần xem trạng thái ứng dụng trong một namespace; kỹ sư đó không nhất thiết cần quyền mở shell trong container, đọc Secret hoặc quản trị toàn cluster.
+In PAM, RBAC is an important part of translating business requests into concrete executable permissions. For example, an on-call engineer needs to view application status in a namespace; that engineer does not necessarily need permission to open a shell in a container, read Secrets, or administer the entire cluster.
 
-Một bản cấp quyền tốt phải trả lời được:
+A good permission grant must answer:
 
-- Principal nào được cấp quyền?
-- Đang thao tác trên cluster nào?
-- Quyền có hiệu lực trong namespace nào hoặc trên toàn cluster?
-- Những resource, subresource và verb nào được phép?
-- Có đường khác làm principal nhận thêm quyền không?
-- Quyền tồn tại trong bao lâu và ai chịu trách nhiệm thu hồi?
-- Làm thế nào liên kết hoạt động với người yêu cầu và phê duyệt?
+- Which principal is granted permissions?
+- Which cluster is being operated on?
+- In which namespace or across the entire cluster do the permissions take effect?
+- Which resources, subresources, and verbs are allowed?
+- Are there other paths that give the principal additional permissions?
+- How long do the permissions exist and who is accountable for revoking them?
+- How is activity linked to the requester and approval?
 
-RBAC không thay thế toàn bộ PAM. Còn cần xác thực danh tính, quản lý credential, phê duyệt, giới hạn thời gian, audit và kiểm chứng việc kết thúc quyền.
+RBAC does not replace all of PAM. Identity authentication, credential management, approvals, time limits, auditing, and verification of permission termination are still required.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt Role, ClusterRole, RoleBinding và ClusterRoleBinding.
-2. Đọc một rule theo API group, resource, subresource, verb và tên đối tượng.
-3. Thiết kế quyền hẹp cho người vận hành và service account.
-4. Nhận diện những đường tới đặc quyền qua workload và quản trị RBAC.
-5. Triển khai quy trình JIT có readback, audit và thu hồi phù hợp.
+1. Distinguish Role, ClusterRole, RoleBinding, and ClusterRoleBinding.
+2. Read a rule by API group, resource, subresource, verb, and object name.
+3. Design narrow permissions for operators and service accounts.
+4. Identify paths to privilege via workloads and RBAC administration.
+5. Implement a JIT workflow with appropriate readback, auditing, and revocation.
 
-## 2. RBAC nằm ở đâu trong luồng xử lý yêu cầu?
+## 2. Where does RBAC sit in the request-processing flow?
 
-Một luồng đơn giản hóa:
+A simplified flow:
 
 ```mermaid
 flowchart LR
-    C["Client gửi yêu cầu"] --> A["Xác thực danh tính"]
-    A --> Z["Đánh giá authorization"]
-    Z --> M["Admission khi áp dụng"]
-    M --> R["Xử lý tài nguyên"]
+    C["Client sends request"] --> A["Authenticate identity"]
+    A --> Z["Evaluate authorization"]
+    Z --> M["Admission when applicable"]
+    M --> R["Process resource"]
 ```
 
-Xác thực cho biết yêu cầu thuộc danh tính nào. Authorization đánh giá danh tính đó có được thực hiện hành động yêu cầu hay không. Admission có thể kiểm tra hoặc xử lý những điều kiện liên quan nội dung đối tượng trong các yêu cầu phù hợp.
+Authentication tells which identity the request belongs to. Authorization evaluates whether that identity is allowed to perform the requested action. Admission can check or process conditions related to object contents in applicable requests.
 
-Ví dụ, được phép tạo Pod không có nghĩa Pod với mọi cấu hình đều được chấp nhận. Một kiểm soát admission có thể từ chối cấu hình đặc quyền.
+For example, being allowed to create a Pod does not mean a Pod with any configuration will be accepted. An admission control may reject a privileged configuration.
 
-Ngược lại, admission cho phép một cấu hình Pod không tự cấp quyền tạo Pod cho người gọi. Hai lớp giải quyết những câu hỏi khác nhau. [Kubernetes — Authorization](https://kubernetes.io/docs/reference/access-authn-authz/authorization/).
+Conversely, admission allowing a Pod configuration does not itself grant Pod-creation permission to the caller. The two layers solve different questions. [Kubernetes — Authorization](https://kubernetes.io/docs/reference/access-authn-authz/authorization/).
 
-### 2.1. RBAC không phải nơi lưu danh tính người dùng
+### 2.1. RBAC is not where user identities are stored
 
-Trong cấu hình thông thường, username và groups đến từ cơ chế xác thực được cluster sử dụng. Khai báo subject loại User trong binding không tạo một tài khoản đăng nhập mới.
+In typical configurations, usernames and groups come from the authentication mechanism used by the cluster. Declaring a User subject in a binding does not create a new login account.
 
-Tên subject phải khớp danh tính mà API server thực sự nhận diện. Tên trong màn hình SSO hoặc tên profile kubeconfig không bảo đảm là username trong Kubernetes.
+Subject names must match the identity the API server actually recognizes. A name on an SSO screen or a kubeconfig profile name is not guaranteed to be the username in Kubernetes.
 
-Đối với cụm được quản lý, còn có thể có lớp ánh xạ hoặc phân quyền của nhà cung cấp. Cần kiểm kê mô hình thực tế của cụm trước khi kết luận toàn bộ quyền đều đến từ RBAC. [Kubernetes — Authentication](https://kubernetes.io/docs/reference/access-authn-authz/authentication/).
+For managed clusters, there may also be provider mapping or authorization layers. Inventory the cluster's actual model before concluding all permissions come from RBAC. [Kubernetes — Authentication](https://kubernetes.io/docs/reference/access-authn-authz/authentication/).
 
-### 2.2. Không suy ra quyền từ namespace đang chọn
+### 2.2. Do not infer permissions from the currently selected namespace
 
-Namespace trong context chỉ giúp công cụ xác định đích mặc định cho một số thao tác. Người gọi có thể yêu cầu namespace khác nếu biết tên.
+The namespace in a context only helps tools determine a default target for certain operations. Callers can request another namespace if they know its name.
 
-Ranh giới phải được thực thi bằng quyền và các kiểm soát liên quan tại server, không phải bằng việc đặt namespace mặc định trong kubeconfig.
+Boundaries must be enforced by permissions and relevant controls on the server, not by setting a default namespace in kubeconfig.
 
-## 3. Bốn đối tượng nền tảng
+## 3. Four foundational objects
 
-| Đối tượng | Phạm vi tồn tại | Chức năng |
+| Object | Existence scope | Function |
 |---|---|---|
-| Role | Một namespace | Gom các rule cho tài nguyên namespaced |
-| ClusterRole | Cấp cluster | Định nghĩa rule dùng lại hoặc quyền phù hợp phạm vi cluster |
-| RoleBinding | Một namespace | Gắn Role cùng namespace hoặc ClusterRole cho subjects trong phạm vi namespace |
-| ClusterRoleBinding | Cấp cluster | Gắn ClusterRole cho subjects ở phạm vi cluster |
+| Role | One namespace | Groups rules for namespaced resources |
+| ClusterRole | Cluster-level | Defines reusable rules or cluster-scoped permissions |
+| RoleBinding | One namespace | Binds a same-namespace Role or ClusterRole to subjects within namespace scope |
+| ClusterRoleBinding | Cluster-level | Binds a ClusterRole to subjects at cluster scope |
 
-Một role định nghĩa quyền; binding xác định ai nhận quyền đó. Tạo một role không tự cấp quyền cho một người dùng.
+A role defines permissions; a binding determines who receives those permissions. Creating a role does not automatically grant permissions to a user.
 
 ### 3.1. Role
 
-Role là đối tượng namespaced. Nếu Role nằm trong namespace `checkout`, nó không phải cách cấp quyền quản trị một namespace khác hoặc cấp quyền trên Node.
+A Role is a namespaced object. If a Role resides in the `checkout` namespace, it is not a way to grant administrative permissions in another namespace or on Nodes.
 
-Có thể có nhiều Role cùng tên ở các namespace khác nhau. Vì vậy, tên Role phải được đọc cùng namespace và cluster. [Kubernetes API — Role](https://kubernetes.io/docs/reference/kubernetes-api/rbac/role-v1/).
+Multiple Roles with the same name can exist in different namespaces. Therefore, a Role name must be read together with its namespace and cluster. [Kubernetes API — Role](https://kubernetes.io/docs/reference/kubernetes-api/rbac/role-v1/).
 
 ### 3.2. ClusterRole
 
-ClusterRole không có namespace. Nó có thể định nghĩa quyền cho tài nguyên cluster-scoped, hoặc làm bộ quyền namespaced có thể dùng lại.
+A ClusterRole has no namespace. It can define permissions for cluster-scoped resources, or serve as a reusable namespaced permission set.
 
-Tên ClusterRole không cho biết quyền thực tế. Một ClusterRole tên `observer` vẫn phải được đọc phần rules; không được tin tên để phân loại rủi ro. [Kubernetes API — ClusterRole](https://kubernetes.io/docs/reference/kubernetes-api/rbac/cluster-role-v1/).
+The ClusterRole name does not reveal actual permissions. A ClusterRole named `observer` must still have its rules section read; do not trust names to classify risk. [Kubernetes API — ClusterRole](https://kubernetes.io/docs/reference/kubernetes-api/rbac/cluster-role-v1/).
 
 ### 3.3. RoleBinding
 
-RoleBinding tham chiếu Role trong cùng namespace hoặc một ClusterRole. Khi tham chiếu ClusterRole, binding chỉ cấp phần quyền thích hợp trong namespace của RoleBinding; nó không biến mọi rule cluster-scoped thành quyền namespaced.
+A RoleBinding references a Role in the same namespace or a ClusterRole. When referencing a ClusterRole, the binding only grants the applicable permissions within the RoleBinding's namespace; it does not turn cluster-scoped rules into namespaced permissions.
 
-Ví dụ, dùng RoleBinding trong `checkout` để tham chiếu một ClusterRole đọc Pod không làm subject được đọc Pod ở mọi namespace.
+For example, using a RoleBinding in `checkout` to reference a Pod-reading ClusterRole does not let the subject read Pods in every namespace.
 
-Trường `roleRef` là bất biến. Nếu cần đổi role được tham chiếu, phải có quy trình thay binding thích hợp; không sửa trực tiếp trường này như một cấu hình thông thường. [Kubernetes API — RoleBinding](https://kubernetes.io/docs/reference/kubernetes-api/rbac/role-binding-v1/).
+The `roleRef` field is immutable. When changing the referenced role, an appropriate binding-replacement workflow is required; do not edit this field directly like an ordinary configuration. [Kubernetes API — RoleBinding](https://kubernetes.io/docs/reference/kubernetes-api/rbac/role-binding-v1/).
 
 ### 3.4. ClusterRoleBinding
 
-ClusterRoleBinding tham chiếu ClusterRole. Với các rule namespaced trong ClusterRole, việc cấp quyền có phạm vi toàn cluster, không chỉ namespace của một service account được nhắc trong subjects.
+A ClusterRoleBinding references a ClusterRole. For namespaced rules inside a ClusterRole, the grant has cluster-wide scope, not just the namespace of a service account mentioned in subjects.
 
-Namespace của subject ServiceAccount xác định danh tính service account, không giới hạn phạm vi của ClusterRoleBinding.
+The namespace of a ServiceAccount subject identifies the service account, not a scope limit on the ClusterRoleBinding.
 
-Không có nghĩa mọi ClusterRoleBinding đều là cluster-admin; tập quyền vẫn phụ thuộc ClusterRole được tham chiếu. [Kubernetes API — ClusterRoleBinding](https://kubernetes.io/docs/reference/kubernetes-api/rbac/cluster-role-binding-v1/).
+This does not mean every ClusterRoleBinding is cluster-admin; the permission set still depends on the referenced ClusterRole. [Kubernetes API — ClusterRoleBinding](https://kubernetes.io/docs/reference/kubernetes-api/rbac/cluster-role-binding-v1/).
 
-### 3.5. Quan hệ giữa subject, binding và role
+### 3.5. Relationship between subject, binding, and role
 
 ```mermaid
 flowchart LR
-    U["User, Group hoặc ServiceAccount"] --> B["Binding"]
-    B --> R["Role hoặc ClusterRole"]
-    R --> V["Resource và subresource"]
-    R --> A["Verb"]
-    B --> S["Phạm vi được cấp"]
+    U["User, Group, or ServiceAccount"] --> B["Binding"]
+    B --> R["Role or ClusterRole"]
+    R --> V["Resources and subresources"]
+    R --> A["Verbs"]
+    B --> S["Granted scope"]
 ```
 
-Khi rà soát, phải đọc cả hai đầu binding và role. Chỉ đọc role bỏ sót ai được cấp; chỉ đọc binding bỏ sót nội dung quyền.
+When reviewing, read both ends: the binding and the role. Reading only the role misses who is granted access; reading only the binding misses the permission contents.
 
-## 4. Cách đọc một rule RBAC
+## 4. How to read an RBAC rule
 
-Một rule namespaced minh họa:
+An illustrative namespaced rule:
 
 ```yaml
 apiGroups: ["apps"]
@@ -122,100 +122,100 @@ resources: ["deployments"]
 verbs: ["get", "list", "watch"]
 ```
 
-Cần đọc theo ba chiều:
+Read along three dimensions:
 
-- API group: nhóm API của tài nguyên.
-- Resource: tên tài nguyên theo API.
-- Verb: thao tác logic được kiểm tra.
+- API group: the API group of the resource.
+- Resource: the API name of the resource.
+- Verb: the logical operation checked.
 
 ### 4.1. API group
 
-Core API group được biểu diễn bằng chuỗi rỗng `""`, không phải chữ `core`.
+The core API group is represented by the empty string `""`, not the word `core`.
 
-Ví dụ thường gặp:
+Common examples:
 
-| Loại tài nguyên | API group |
+| Resource type | API group |
 |---|---|
 | Pod, Service, Secret, ConfigMap | `""` |
 | Deployment, ReplicaSet, StatefulSet | `apps` |
 | Job, CronJob | `batch` |
 | Role, RoleBinding, ClusterRole, ClusterRoleBinding | `rbac.authorization.k8s.io` |
 
-API version trong manifest của tài nguyên và giá trị apiGroups trong rule là hai thông tin khác nhau. Rule dùng group, không viết `apps/v1` vào trường apiGroups.
+The API version in a resource manifest and the apiGroups value in a rule are two different pieces of information. Rules use the group, so do not write `apps/v1` into the apiGroups field.
 
-### 4.2. Resource và subresource
+### 4.2. Resource and subresource
 
-Tên resource thường là dạng số nhiều theo API, chẳng hạn `pods` hoặc `deployments`.
+Resource names are usually plural according to the API, such as `pods` or `deployments`.
 
-Một subresource được biểu diễn bằng dấu gạch chéo:
+A subresource is represented with a slash:
 
-- `pods/log`: truy cập log Pod.
-- `pods/exec`: thực hiện kết nối exec.
-- `deployments/scale`: thao tác qua scale subresource.
+- `pods/log`: accessing Pod logs.
+- `pods/exec`: establishing an exec connection.
+- `deployments/scale`: operating through the scale subresource.
 
-Quyền trên resource gốc không nên được hiểu là tự cho mọi subresource. Cần khai báo đúng các yêu cầu mà client thực sự gửi.
+Permissions on the parent resource should not be assumed to automatically grant every subresource. Declare the exact requests that clients actually send.
 
 ### 4.3. Verb
 
-Các verb như `get`, `list`, `watch`, `create`, `update`, `patch`, `delete` và `deletecollection` là những quyền khác nhau.
+Verbs such as `get`, `list`, `watch`, `create`, `update`, `patch`, `delete`, and `deletecollection` are distinct permissions.
 
-Đặc biệt:
+Specifically:
 
-- `get` một đối tượng khác với `list` tập đối tượng.
-- `watch` có thể theo dõi thay đổi theo thời gian.
-- `update` không tự đồng nghĩa `patch`.
-- Một thao tác giao diện hoặc lệnh kubectl có thể gọi nhiều API.
-- Cách client mở một subresource kết nối có thể ảnh hưởng verb được kiểm tra.
+- `get` on an object differs from `list` on a collection of objects.
+- `watch` can observe changes over time.
+- `update` is not automatically synonymous with `patch`.
+- A UI operation or kubectl command may call multiple APIs.
+- How a client opens a connection subresource can affect which verb is checked.
 
-Không cấp toàn bộ verb chỉ để tránh phân tích những API phụ trợ.
+Do not grant all verbs just to avoid analyzing auxiliary APIs.
 
-### 4.4. resourceNames và giới hạn theo tên
+### 4.4. resourceNames and name-based limits
 
-Có thể giới hạn một số yêu cầu tới các tên đối tượng cụ thể bằng `resourceNames`.
+Certain requests can be restricted to specific object names using `resourceNames`.
 
-Ví dụ: người vận hành chỉ cần đọc một ConfigMap đã xác định, không cần liệt kê mọi ConfigMap.
+For example: an operator only needs to read one specified ConfigMap, not list all ConfigMaps.
 
-RBAC không cung cấp label selector tổng quát để nói “được phép trên mọi Pod có nhãn team=A”. Giới hạn theo nội dung hoặc trường đối tượng cần cơ chế khác phù hợp.
+RBAC does not provide a general label selector to say "allowed on any Pod with label team=A." Restricting by object content or fields requires another appropriate mechanism.
 
-Đối với `list` hoặc `watch` bị giới hạn theo tên, client cần gửi field selector tên tương ứng. Không dùng resourceNames như cách giới hạn tên cho top-level `create` hoặc `deletecollection`; cần phân biệt với create trên subresource. [Kubernetes — Using RBAC Authorization](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
+For `list` or `watch` restricted by name, clients need to send a corresponding name field selector. Do not use resourceNames as a way to restrict names for top-level `create` or `deletecollection`; distinguish that from create on a subresource. [Kubernetes — Using RBAC Authorization](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
 
-## 5. Quyền cộng dồn và những giới hạn của Role hẹp
+## 5. Additive permissions and limits of narrow Roles
 
-### 5.1. Không có rule deny trong RBAC
+### 5.1. There are no deny rules in RBAC
 
-Các rule RBAC là rule cho phép. Một Role không chứa quyền đọc Secret không thu hồi quyền đọc Secret đã được cấp qua binding khác.
+RBAC rules are allow rules. A Role that lacks Secret-reading permission does not revoke Secret-reading permission already granted via another binding.
 
-Trong phạm vi RBAC, có thể hình dung một yêu cầu được phép khi có đường cấp quyền phù hợp từ subject hoặc groups tới rule cho phép. Không có ưu tiên “Role cục bộ thắng ClusterRole rộng”.
+Within RBAC, a request is allowed when there is a matching grant path from the subject or groups to an allow rule. There is no precedence where "a local Role beats a broad ClusterRole."
 
-Nếu cluster còn dùng các authorizer khác, kết quả cuối phải được đánh giá theo cấu hình authorization thực tế. Không coi một kết quả rà soát RBAC đơn lẻ là toàn bộ quyết định truy cập. [Kubernetes — Authorization](https://kubernetes.io/docs/reference/access-authn-authz/authorization/).
+If the cluster also uses other authorizers, the final result must be evaluated according to the actual authorization configuration. Do not treat a single RBAC review as the entire access decision. [Kubernetes — Authorization](https://kubernetes.io/docs/reference/access-authn-authz/authorization/).
 
-### 5.2. Ví dụ về quyền ngoài dự kiến
+### 5.2. Example of unexpected permissions
 
-Lan nhận RoleBinding vào `checkout-observer`, chỉ cho xem trạng thái. Nhưng Lan cũng thuộc một group đang được gắn quyền quản trị rộng.
+Lan receives a RoleBinding to `checkout-observer`, which only allows viewing status. However, Lan also belongs to a group bound to broad administrative permissions.
 
-Việc thêm RoleBinding quan sát không làm quyền của group biến mất. Nếu thử và thấy Lan vẫn mở được exec, cần kiểm tra các đường cấp quyền khác trước khi kết luận Role quan sát đã tự cho exec.
+Adding the observation RoleBinding does not make the group's permissions disappear. If testing shows Lan can still open exec, inspect other grant paths before concluding the observation Role itself granted exec.
 
-Khi nghiệm thu least privilege, phải kiểm tra quyền thực tế của principal cùng các group hiện hành.
+When verifying least privilege, test the principal's actual permissions together with active groups.
 
-### 5.3. Quyền có thể thay đổi khi role được sửa
+### 5.3. Permissions can change when a role is modified
 
-Binding không chứa một bản sao cố định của rules. Nếu Role hoặc ClusterRole được tham chiếu thay đổi, quyền của các subject đang được bind có thể thay đổi theo.
+A binding does not contain a fixed copy of rules. If the referenced Role or ClusterRole changes, the permissions of bound subjects can change accordingly.
 
-Vì vậy, người sửa role dùng chung là một phần của đường quản trị đặc quyền. Một RoleBinding không thay đổi vẫn có thể dẫn tới quyền rộng hơn sau khi role được sửa.
+Therefore, whoever can edit shared roles is part of the privileged administration path. An unchanged RoleBinding can still lead to broader permissions after the role is modified.
 
 ### 5.4. Aggregated ClusterRole
 
-ClusterRole có thể dùng aggregation để tập hợp rules từ những ClusterRole được chọn theo label. Với loại role này, cần kiểm tra cả selector và những role đóng góp.
+A ClusterRole can use aggregation to collect rules from ClusterRoles selected by labels. For this role type, check both the selector and the contributing roles.
 
-Không chỉ xem nội dung rules ở một thời điểm. Thay đổi role hoặc label đóng góp có thể làm tập quyền thay đổi. Phần rules được aggregation controller quản lý cũng không nên được sửa thủ công như một nguồn cấu hình độc lập. [Kubernetes API — ClusterRole aggregation](https://kubernetes.io/docs/reference/kubernetes-api/rbac/cluster-role-v1/).
+Do not only look at the rules contents at one point in time. Changing contributing roles or labels can alter the permission set. Rules managed by the aggregation controller should also not be manually edited as an independent configuration source. [Kubernetes API — ClusterRole aggregation](https://kubernetes.io/docs/reference/kubernetes-api/rbac/cluster-role-v1/).
 
-## 6. Ví dụ: quyền quan sát ứng dụng theo namespace
+## 6. Example: application observation permissions by namespace
 
-Giả sử một cluster thử nghiệm đã có namespace `checkout`. Nhóm cần quan sát Pod và Deployment khi xử lý sự cố.
+Suppose a test cluster already has the `checkout` namespace. The team needs to observe Pods and Deployments when troubleshooting incidents.
 
-Các manifest trong bài là nội dung học tập cho môi trường được phép. Không có lệnh nào được chạy vào cluster trong quá trình soạn bài.
+The manifests in this lesson are learning materials for an authorized environment. No commands were run against a cluster while authoring this lesson.
 
-### 6.1. Role quan sát
+### 6.1. Observation Role
 
 ```yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -233,13 +233,13 @@ rules:
     verbs: ["get", "list", "watch"]
 ```
 
-Role này không khai báo quyền đọc Secret, đọc log, exec hoặc sửa workload.
+This Role does not declare permissions to read Secrets, read logs, exec, or modify workloads.
 
-Tuy nhiên, quyền đọc đối tượng Pod hoặc Deployment vẫn có thể làm lộ những thông tin mà người tạo đã đưa vào cấu hình, chẳng hạn giá trị môi trường ghi trực tiếp. Vì vậy, “không đọc Secret object” không có nghĩa mọi dữ liệu đọc được đều không nhạy cảm.
+However, permission to read Pod or Deployment objects can still expose information that the creator placed into configuration, such as inline environment values. Therefore, "cannot read Secret objects" does not mean all readable data is non-sensitive.
 
-Cần đánh giá nội dung tài nguyên mà công việc được phép xem.
+Evaluate the contents of the resources the job is permitted to view.
 
-### 6.2. RoleBinding tới group được xác thực
+### 6.2. RoleBinding to an authenticated group
 
 ```yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -257,13 +257,13 @@ roleRef:
   apiGroup: rbac.authorization.k8s.io
 ```
 
-Group trong ví dụ phải tồn tại trong ngữ cảnh danh tính mà cluster nhận được. Manifest không tạo group trong IdP.
+The group in the example must exist in the identity context the cluster receives. The manifest does not create the group in the IdP.
 
-Nếu quyền được quản lý qua membership của group, cần biết ai có thể thêm thành viên và việc cập nhật membership được phản ánh vào credential hiện hành như thế nào.
+If permissions are managed via group membership, you need to know who can add members and how membership updates are reflected in active credentials.
 
-### 6.3. Đọc log là một nhu cầu cấp riêng
+### 6.3. Reading logs is a separately granted need
 
-Nếu công việc cần log, có thể đánh giá và cấp thêm một Role hẹp:
+If the job requires logs, a narrow Role can be evaluated and granted separately:
 
 ```yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -277,15 +277,15 @@ rules:
     verbs: ["get"]
 ```
 
-Role này cũng cần binding phù hợp mới có tác dụng.
+This Role also needs an appropriate binding to take effect.
 
-Log có thể chứa token, dữ liệu người dùng hoặc thông tin nội bộ. Không tự xem quyền đọc log là an toàn chỉ vì không cho sửa Pod.
+Logs can contain tokens, user data, or internal information. Do not automatically view log-reading permission as safe merely because it does not allow modifying Pods.
 
-Không thêm `pods/exec` vào role này để tiện xử lý lỗi. Exec là khả năng thực thi trong môi trường workload và cần được đánh giá riêng.
+Do not add `pods/exec` to this role for troubleshooting convenience. Exec is an execution capability in the workload environment and must be evaluated separately.
 
-## 7. Ví dụ: service account với quyền đọc một ConfigMap
+## 7. Example: service account with permission to read one ConfigMap
 
-Workload `config-checker` trong namespace `ops-tools` cần đọc một ConfigMap tên `runtime-public-config` thuộc namespace `checkout`.
+Workload `config-checker` in namespace `ops-tools` needs to read one ConfigMap named `runtime-public-config` belonging to namespace `checkout`.
 
 ### 7.1. ServiceAccount
 
@@ -298,11 +298,11 @@ metadata:
 automountServiceAccountToken: false
 ```
 
-ServiceAccount là danh tính namespaced. Cùng tên ở namespace khác là một danh tính khác.
+A ServiceAccount is a namespaced identity. The same name in another namespace is a different identity.
 
-Trong ví dụ, tắt tự động mount token là lựa chọn rõ ràng; workload cần một cơ chế cấp và trình bày credential phù hợp để gọi API. Việc tạo ServiceAccount không tự cung cấp đầy đủ cấu hình workload hoặc token cho ứng dụng. [Kubernetes — Service Accounts](https://kubernetes.io/docs/concepts/security/service-accounts/).
+In the example, disabling automatic token mounting is an explicit choice; the workload needs an appropriate mechanism to issue and present credentials to call the API. Creating a ServiceAccount does not automatically provide full workload configuration or tokens to the application. [Kubernetes — Service Accounts](https://kubernetes.io/docs/concepts/security/service-accounts/).
 
-### 7.2. Role trong namespace chứa tài nguyên
+### 7.2. Role in the namespace containing the resource
 
 ```yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -317,9 +317,9 @@ rules:
     verbs: ["get"]
 ```
 
-Ở đây không cấp `list`, vì workload đã biết tên cần đọc.
+Here `list` is not granted because the workload already knows the name to read.
 
-### 7.3. Binding tới service account ở namespace khác
+### 7.3. Binding to a service account in another namespace
 
 ```yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -337,66 +337,66 @@ roleRef:
   apiGroup: rbac.authorization.k8s.io
 ```
 
-Cần phân biệt hai namespace:
+Distinguish the two namespaces:
 
-- `metadata.namespace: checkout` là nơi quyền được cấp và nơi Role tồn tại.
-- `subjects[].namespace: ops-tools` xác định service account nhận quyền.
+- `metadata.namespace: checkout` is where the permissions are granted and where the Role resides.
+- `subjects[].namespace: ops-tools` identifies the service account receiving the permissions.
 
-Không cần ClusterRoleBinding chỉ vì subject ở namespace khác. Chọn scope theo tài nguyên được phép truy cập, không theo vị trí của client.
+Do not require a ClusterRoleBinding merely because the subject is in another namespace. Choose scope based on the accessible resources, not the client's location.
 
-### 7.4. Danh tính Kubernetes và danh tính cloud
+### 7.4. Kubernetes identity and cloud identity
 
-Nếu workload còn nhận quyền trên API cloud, đó là một miền phân quyền cần kiểm kê riêng.
+If the workload also receives permissions on cloud APIs, that is an authorization domain requiring separate inventory.
 
-Role đọc ConfigMap không tự cấp quyền đọc object storage hoặc vault của cloud. Ngược lại, một identity binding trên cloud có thể tạo khả năng ngoài Kubernetes mà chỉ đọc RBAC không thấy.
+A ConfigMap-reading Role does not automatically grant permission to read cloud object storage or vaults. Conversely, a cloud identity binding can create capabilities outside Kubernetes that reading RBAC alone will miss.
 
-Cần giữ rõ các quan hệ giữa workload, Kubernetes ServiceAccount và principal ở hệ thống bên ngoài.
+Keep clear the relationships among the workload, the Kubernetes ServiceAccount, and principals in external systems.
 
-## 8. Những quyền cần đánh giá như đặc quyền
+## 8. Permissions to evaluate as privileged
 
-### 8.1. Secret không chỉ nhạy cảm ở verb get
+### 8.1. Secrets are not only sensitive under the get verb
 
-Quyền list hoặc watch Secret cũng có thể làm lộ nội dung. Không phân loại chúng thành quyền đọc metadata thuần túy.
+`list` or `watch` permissions on Secrets can also expose contents. Do not classify them as pure metadata-reading permissions.
 
-Tương tự, không giải quyết quyền quá rộng bằng việc dặn người dùng đừng thêm tùy chọn xuất YAML. Quyền API đã cho phép trả về dữ liệu thì cách hiển thị CLI không tạo ranh giới.
+Similarly, do not resolve overly broad permissions by telling users not to pass YAML output flags. If API permissions allow returning the data, CLI formatting creates no boundary.
 
-### 8.2. Tạo hoặc sửa workload
+### 8.2. Creating or modifying workloads
 
-Khả năng tạo Pod hoặc sửa workload có thể tạo đường tới dữ liệu và danh tính có sẵn trong namespace, tùy các kiểm soát thực thi.
+The ability to create Pods or modify workloads can create paths to data and identities available in the namespace, depending on enforced controls.
 
-Ví dụ, khi thiết kế cho phép chọn service account mạnh hơn hoặc mount dữ liệu nhạy cảm, một principal không có quyền đọc trực tiếp vẫn có thể tiếp cận thông qua workload.
+For example, when the design allows choosing a stronger service account or mounting sensitive data, a principal without direct read permissions can still access them through a workload.
 
-Cần kiểm soát cả nội dung workload và danh tính được phép sử dụng, không chỉ danh sách resource trong role.
+Control both workload contents and permitted identities, not just the resource list in a role.
 
-### 8.3. Exec, attach, port-forward và đường quản trị phụ trợ
+### 8.3. Exec, attach, port-forward, and auxiliary admin paths
 
-Những subresource hoặc API kết nối có thể cho phép tương tác với workload hay mạng nội bộ.
+Connection subresources or APIs can allow interacting with workloads or internal networks.
 
-Quyền này cần được đánh giá theo tác động thực tế, bao gồm danh tính tiến trình, dữ liệu mount và những dịch vụ có thể truy cập. Không chỉ nhìn tên verb để kết luận “đây là quyền đọc”.
+These permissions must be evaluated by real impact, including process identity, mounted data, and reachable services. Do not look solely at verb names to conclude "this is a read permission."
 
-### 8.4. Quản lý role và binding
+### 8.4. Managing roles and bindings
 
-Kubernetes có kiểm tra chống tạo hoặc gắn quyền vượt tập quyền hiện có trong những thao tác quản lý RBAC. Các verb đặc biệt như `escalate` và `bind` có thể mở khả năng vượt các kiểm tra tương ứng.
+Kubernetes has checks preventing creating or binding permissions exceeding existing privileges during RBAC management operations. Special verbs such as `escalate` and `bind` can open the ability to bypass corresponding checks.
 
-Vì vậy, có quyền tạo RoleBinding không tự đồng nghĩa có thể gắn bất kỳ role nào. Đồng thời, cấp quyền quản trị RBAC cùng những verb đặc biệt cần được xem xét như một đường đặc quyền.
+Therefore, having permission to create RoleBindings does not automatically mean being able to bind any role. At the same time, granting RBAC administration permissions together with those special verbs must be treated as a privilege path.
 
-### 8.5. Impersonation và tạo credential
+### 8.5. Impersonation and token creation
 
-Quyền impersonation hoặc quyền tạo token cho service account có thể dẫn tới sử dụng quyền của danh tính khác.
+Impersonation permissions or permissions to create tokens for service accounts can lead to using another identity's privileges.
 
-Những quyền này cần gắn với đích cụ thể và công việc rõ ràng. Không cấp rộng chỉ để hỗ trợ kiểm tra quyền thuận tiện.
+These permissions must be tied to specific targets and clear tasks. Do not grant them broadly just to make permission testing convenient.
 
-Tài liệu chính thức liệt kê các nhóm rủi ro như Secret, workload, `bind`, `escalate`, impersonation và TokenRequest. Phân tích thực tế cần xét cả tổ hợp quyền và các kiểm soát bổ sung trong cluster. [Kubernetes — RBAC Good Practices](https://kubernetes.io/docs/concepts/security/rbac-good-practices/).
+Official documentation lists risk areas such as Secrets, workloads, `bind`, `escalate`, impersonation, and TokenRequest. Practical analysis must examine permission combinations and additional controls in the cluster. [Kubernetes — RBAC Good Practices](https://kubernetes.io/docs/concepts/security/rbac-good-practices/).
 
-## 9. RBAC không thể tự giới hạn mọi nội dung thay đổi
+## 9. RBAC cannot restrict all change contents by itself
 
-### 9.1. Quyền patch Deployment có phạm vi rộng hơn đổi một trường
+### 9.1. Patching a Deployment is broader than changing one field
 
-Một nhiệm vụ chỉ cần đổi số replica không nên tự động được ánh xạ thành quyền patch toàn bộ Deployment.
+A task needing only to change replica counts should not automatically map to patching the entire Deployment.
 
-Nếu cấp patch resource gốc, cần xét những trường khác mà principal có thể thay đổi. Để chỉ cho thao tác qua scale subresource, có thể thiết kế rule cho đúng subresource và tên mục tiêu.
+If granting patch on the parent resource, examine other fields the principal can change. To allow operating only via the scale subresource, you can design a rule for that exact subresource and target name.
 
-Ví dụ:
+Example:
 
 ```yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -411,29 +411,29 @@ rules:
     verbs: ["get", "patch", "update"]
 ```
 
-Ví dụ này không đặt giới hạn số replica. Nếu chính sách chỉ cho phép một khoảng giá trị, cần một lớp kiểm tra nội dung hoặc workflow bắt buộc thực thi giới hạn đó.
+This example sets no limit on replica counts. If policy only permits a range of values, a content-checking layer or workflow must enforce that limit.
 
-Client cụ thể có thể cần thêm API đọc phụ trợ. Cần xác minh thay vì tự mở quyền sửa toàn bộ Deployment.
+Specific clients may need additional auxiliary read APIs. Verify instead of opening edit permissions on the entire Deployment.
 
-### 9.2. Không dùng resourceNames để giới hạn trường
+### 9.2. Do not use resourceNames to restrict fields
 
-Giới hạn tên `checkout-api` chỉ chọn đối tượng, không giới hạn được image, service account hoặc trường cấu hình khác nếu đã cấp quyền sửa resource gốc.
+Restricting the name `checkout-api` only selects the object; it cannot restrict image, service account, or other configuration fields if edit permissions on the parent resource were granted.
 
-Tên tài nguyên, nội dung tài nguyên và loại thao tác là các chiều khác nhau.
+Resource name, resource content, and operation type are different dimensions.
 
-### 9.3. Namespace là một phần của phân tách
+### 9.3. Namespaces are one part of separation
 
-Namespace giúp đặt scope cho nhiều tài nguyên và quyền. Nó không tự cung cấp toàn bộ cách ly mạng, node, dữ liệu hoặc danh tính.
+Namespaces help scope many resources and permissions. They do not by themselves provide full network, node, data, or identity isolation.
 
-Khi một namespace chứa nhiều workload có mức tin cậy khác nhau, quyền sửa workload trong namespace cần được đánh giá cẩn thận.
+When a namespace holds multiple workloads with different trust levels, workload-editing permissions in the namespace must be evaluated carefully.
 
-Thiết kế tenancy cần phối hợp nhiều kiểm soát phù hợp, không coi RoleBinding theo namespace là bằng chứng đã có cách ly hoàn chỉnh.
+Tenancy design must coordinate multiple appropriate controls rather than treating a namespaced RoleBinding as proof of complete isolation.
 
-## 10. Kiểm tra quyền bằng kubectl auth can-i
+## 10. Verifying permissions with kubectl auth can-i
 
-Các lệnh dưới đây là ví dụ kiểm chứng trong lab. Context `pam-lab`, namespace và danh tính cần được chuẩn bị đúng bởi người quản trị môi trường.
+The commands below are lab verification examples. The `pam-lab` context, namespace, and identities must be properly prepared by the environment administrator.
 
-### 10.1. Kiểm tra bằng credential của người đang được cấp
+### 10.1. Checking with the granted user's credential
 
 ```bash
 kubectl --context=pam-lab auth can-i get pods --namespace=checkout
@@ -447,41 +447,41 @@ kubectl --context=pam-lab auth can-i patch deployments.apps --namespace=checkout
 kubectl --context=pam-lab auth can-i get secrets --namespace=checkout
 ```
 
-Với principal chỉ nhận Role quan sát ở phần 6 và không có đường cấp quyền khác, kỳ vọng là được đọc Pod, còn các thao tác log, exec, patch Deployment và đọc Secret chưa được cấp.
+For a principal receiving only the observation Role in section 6 and having no other grant paths, the expectation is reading Pods is allowed, while log, exec, Deployment patch, and reading Secrets are not granted.
 
-Nếu kết quả khác, cần kiểm tra principal, groups và các binding khác.
+If results differ, inspect the principal, groups, and other bindings.
 
-### 10.2. Kiểm tra đúng resource và namespace
+### 10.2. Checking the right resource and namespace
 
-Kiểm tra được `get pods` trong `checkout` không chứng minh quyền đó tồn tại trong namespace khác.
+Verifying `get pods` in `checkout` does not prove that permission exists in another namespace.
 
-Kiểm tra `patch deployments` cũng không thay thế kiểm tra `deployments/scale`. Cần mô tả đúng API operation mà công cụ thực hiện.
+Checking `patch deployments` also does not replace checking `deployments/scale`. Describe the exact API operation the tool performs.
 
-### 10.3. Impersonation khi kiểm tra
+### 10.3. Impersonation during checks
 
-Tùy chọn `--as` hoặc `--as-group` cần quyền impersonation thích hợp. Nếu kiểm tra dưới danh tính mô phỏng, phải dùng username và groups phản ánh đúng ngữ cảnh cần đánh giá.
+`--as` or `--as-group` options require appropriate impersonation permissions. When checking under a simulated identity, supply the username and groups reflecting the exact context being evaluated.
 
-Một lần kiểm tra chỉ với username nhưng bỏ sót group không phải mô phỏng đầy đủ người dùng thực tế. Không cấp impersonation rộng chỉ để một người kiểm tra quyền của chính mình. [Kubernetes — kubectl auth can-i](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_auth/kubectl_auth_can-i/).
+A check with only username while omitting groups does not fully simulate the real user. Do not grant broad impersonation just so someone can check their own permissions. [Kubernetes — kubectl auth can-i](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_auth/kubectl_auth_can-i/).
 
-### 10.4. can-i không phải kiểm thử toàn bộ workflow
+### 10.4. can-i is not an entire workflow test
 
-Kết quả yes nói về kiểm tra authorization tương ứng. Nó không chứng minh:
+A `yes` result speaks to the corresponding authorization check. It does not prove:
 
-- Admission sẽ chấp nhận nội dung đối tượng.
-- Đối tượng tồn tại hoặc đang ở trạng thái cho phép thao tác.
-- Công cụ không gọi thêm API khác.
-- Cấu hình runtime không có lỗi.
-- Người gọi không có quyền thừa qua đường khác.
+- Admission will accept the object contents.
+- The object exists or is in a state allowing the operation.
+- The tool does not call additional APIs.
+- The runtime configuration has no errors.
+- The caller lacks excess permissions via another path.
 
-Cần kết hợp kiểm tra quyền với thao tác đại diện có tác động thấp và đọc lại trạng thái khi phù hợp.
+Combine permission checks with a low-impact representative operation and state readback when appropriate.
 
-## 11. Thiết kế JIT cho quyền Kubernetes
+## 11. Designing JIT for Kubernetes permissions
 
-RBAC mô tả quyền, nhưng các RoleBinding tiêu chuẩn không tự có thời hạn phiên PAM chỉ vì thêm một annotation.
+RBAC describes permissions, yet standard RoleBindings do not automatically acquire a PAM session expiration simply by adding an annotation.
 
-Cần một thành phần thực sự quản lý kích hoạt và thu hồi, chẳng hạn controller hoặc broker được thiết kế cho nhiệm vụ đó.
+A component that actually manages activation and revocation is needed, such as a controller or broker designed for that task.
 
-### 11.1. Yêu cầu JIT phải có phạm vi cụ thể
+### 11.1. JIT requests must have concrete scope
 
 ```yaml
 request_reference: PAM-K8S-DEMO-203
@@ -507,11 +507,11 @@ ownership:
   grant_reference: GRANT-DEMO-341
 ```
 
-Schema này là dữ liệu quản trị minh họa, không phải Kubernetes RBAC object.
+This schema is illustrative governance data, not a Kubernetes RBAC object.
 
-### 11.2. Binding do controller quản lý
+### 11.2. Controller-managed bindings
 
-Controller có thể tạo một RoleBinding riêng cho grant:
+The controller can create a dedicated RoleBinding for the grant:
 
 ```yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -534,90 +534,90 @@ roleRef:
   apiGroup: rbac.authorization.k8s.io
 ```
 
-Các annotation trong ví dụ chỉ là metadata. API server không tự xóa hoặc vô hiệu hóa binding theo thời điểm đó. Controller phải thực thi vòng đời và phát hiện lỗi thu hồi.
+Annotations in the example are only metadata. The API server does not automatically delete or disable the binding at that timestamp. The controller must enforce the lifecycle and detect revocation failures.
 
-Tên miền annotation là ví dụ, không chỉ một sản phẩm PAM có thật.
+The annotation domain is an example, not referring to a real PAM product.
 
-### 11.3. Controller cũng là principal đặc quyền
+### 11.3. The controller is also a privileged principal
 
-Cần giới hạn controller theo phạm vi có thể quản lý, loại role được phép gắn và những subject được phép nhận.
+Restrict the controller by manageable scope, allowed role kinds, and permitted recipient subjects.
 
-Nếu controller có quyền tạo mọi ClusterRoleBinding hoặc sửa role tùy ý, đó là một đường quản trị cần được bảo vệ riêng.
+If the controller has permission to create any ClusterRoleBinding or edit arbitrary roles, that is an administrative path requiring separate protection.
 
-Phê duyệt phải ràng buộc requester, cluster, namespace, role và thời hạn. Thay một trường làm mở rộng quyền cần được đánh giá lại.
+Approval must bind requester, cluster, namespace, role, and duration. Changing a field in a way that expands permissions must be re-evaluated.
 
-### 11.4. Quản lý ownership và thay đổi đồng thời
+### 11.4. Managing ownership and concurrent changes
 
-Binding tạm nên có định danh rõ ràng và liên kết tới grant. Khi thu hồi, controller cần xác minh đúng đối tượng mình quản lý, bao gồm UID hoặc cơ chế điều kiện thích hợp nếu thiết kế sử dụng.
+Temporary bindings should have clear identifiers and link to the grant. When revoking, the controller must verify the exact object it manages, including UID or appropriate conditional mechanisms if used by the design.
 
-Không xóa một binding dùng chung chỉ vì trong đó có người hết hạn quyền. Việc sửa subjects dùng chung cũng cần tránh ghi đè thay đổi của tác vụ khác.
+Do not delete a shared binding merely because one person inside it expired. Editing shared subjects must also avoid overwriting another task's changes.
 
-Một thiết kế an toàn về vận hành cần có hành vi khi controller restart, mất kết nối hoặc xử lý lại cùng grant.
+An operationally safe design needs defined behavior when the controller restarts, loses connectivity, or reprocesses the same grant.
 
-## 12. Hết hạn quyền, credential và phiên kết nối
+## 12. Permission expiration, credentials, and active connections
 
-### 12.1. Xóa binding khác với vô hiệu hóa danh tính
+### 12.1. Deleting a binding differs from disabling an identity
 
-Xóa RoleBinding gỡ một đường cấp quyền. Principal có thể vẫn xác thực thành công và còn quyền từ những binding hoặc group khác.
+Deleting a RoleBinding removes one grant path. The principal may still authenticate successfully and retain permissions from other bindings or groups.
 
-Do đó, kiểm chứng thu hồi phải xem khả năng thực hiện thao tác mục tiêu, không chỉ kiểm tra binding đã biến mất.
+Therefore, revocation verification must check the ability to perform target operations, not just check that the binding disappeared.
 
-### 12.2. Các đường quyền khác vẫn cần rà soát
+### 12.2. Other permission paths still need review
 
-Một người có thể còn:
+A person may still hold:
 
-- RoleBinding khác trong cùng namespace.
-- ClusterRoleBinding cấp quyền rộng.
-- Group cấp quyền qua nguồn xác thực.
-- Quyền từ cơ chế authorization khác của cluster.
-- Credential hoặc danh tính khác có cùng khả năng.
+- Other RoleBindings in the same namespace.
+- ClusterRoleBindings granting broad permissions.
+- Groups granting permissions through the authentication source.
+- Permissions from another cluster authorization mechanism.
+- Other credentials or identities with the same capability.
 
-Không kết luận “đã thu hồi hoàn toàn” khi chỉ xóa một object.
+Do not conclude "fully revoked" after deleting a single object.
 
-### 12.3. Kết nối đã mở cần được xét riêng
+### 12.3. Open connections must be handled separately
 
-Một watch, exec hoặc kết nối đang hoạt động không nên được giả định sẽ tự đóng ngay khi xóa binding.
+An active watch, exec, or open connection should not be assumed to close immediately when a binding is deleted.
 
-Quy trình PAM cần xác định cách quản lý các kết nối đó và kiểm chứng hành vi của phiên bản, client và đường truy cập đang dùng.
+The PAM workflow must define how those connections are managed and verify behavior for the version, client, and access path in use.
 
-Tương tự, workload hoặc job đã được tạo trước thu hồi có thể tiếp tục hoạt động. Kết thúc quyền gọi API không tự hoàn tác mọi đối tượng và tác động đã tạo.
+Similarly, workloads or jobs created prior to revocation may continue running. Ending API calling privileges does not automatically revert all created objects and impacts.
 
-### 12.4. Danh tính thuộc system:masters là trường hợp đặc biệt
+### 12.4. Identities belonging to system:masters are a special case
 
-Không thiết kế JIT thông thường bằng cách thêm người vào `system:masters`. Đây là nhóm có quyền đặc biệt vượt cơ chế kiểm tra authorization thông thường; chỉ xóa binding không phải cách thu hồi tương đương.
+Do not design routine JIT by adding people to `system:masters`. This is a special-privilege group that bypasses ordinary authorization checks; merely deleting bindings is not an equivalent revocation.
 
-Thiết kế phải hiểu rõ nguồn credential và cơ chế xác thực khi xử lý nhóm này. [Kubernetes — Authorization and system:masters](https://kubernetes.io/docs/reference/access-authn-authz/authorization/).
+Designs must clearly understand credential sources and authentication mechanisms when dealing with this group. [Kubernetes — Authorization and system:masters](https://kubernetes.io/docs/reference/access-authn-authz/authorization/).
 
-### 12.5. GitOps có thể tạo lại quyền
+### 12.5. GitOps can recreate permissions
 
-Nếu một binding đã bị xóa khỏi cluster nhưng vẫn còn trong desired state, một controller khác có thể tạo lại nó.
+If a binding was deleted from the cluster while remaining in desired state, another controller can recreate it.
 
-Thu hồi cần phối hợp với đúng nguồn cấu hình. Không xem việc object tạm thời không tồn tại là bằng chứng vòng đời quyền đã được xử lý bền vững.
+Revocation must coordinate with the proper configuration source. Do not treat temporary non-existence of the object as proof the permission lifecycle was durably handled.
 
-## 13. Audit và bằng chứng cho quyền RBAC
+## 13. Auditing and evidence for RBAC permissions
 
-### 13.1. Những thay đổi cần quan sát
+### 13.1. Changes to observe
 
-Có thể cần theo dõi:
+You may need to monitor:
 
-- Tạo, sửa hoặc xóa Role và ClusterRole.
-- Tạo, sửa hoặc xóa binding.
-- Thay subjects hoặc nội dung rules.
-- Thay role hoặc label ảnh hưởng aggregation.
-- Yêu cầu tới subresource nhạy cảm.
-- Sử dụng impersonation hoặc tạo token theo phạm vi cần quản trị.
+- Creating, modifying, or deleting Roles and ClusterRoles.
+- Creating, modifying, or deleting bindings.
+- Changing subjects or rule contents.
+- Changing roles or labels affecting aggregation.
+- Requests to sensitive subresources.
+- Using impersonation or creating tokens within governable scope.
 
-Những sự kiện này cần liên kết tới yêu cầu và người thực hiện phù hợp.
+These events must link to the appropriate request and actor.
 
-### 13.2. Không chỉ ghi lại lệnh terminal
+### 13.2. Do not record only terminal commands
 
-Người dùng có thể gọi API bằng SDK hoặc công cụ khác. Ghi hình terminal không thay thế audit tại API server.
+Users can call APIs via SDKs or other tools. Terminal recording does not replace API server auditing.
 
-Audit policy quyết định mức và loại sự kiện được lưu. Nội dung request hoặc response có thể chứa dữ liệu nhạy cảm, đặc biệt với Secret và credential, nên không ghi toàn bộ mọi payload chỉ để tăng bằng chứng.
+Audit policy decides the level and kinds of events stored. Request or response contents can contain sensitive data, especially for Secrets and credentials, so do not log every payload merely to increase evidence.
 
-Audit cho exec cũng không nên được coi là bản ghi đầy đủ mọi lệnh và dữ liệu trong luồng tương tác. Nếu cần khả năng đó, phải có cơ chế ghi phiên phù hợp và kiểm chứng riêng. [Kubernetes — Auditing](https://kubernetes.io/docs/tasks/debug/debug-cluster/audit/).
+Exec audits should also not be treated as a full log of every command and data item in an interactive stream. If that capability is needed, an appropriate session-recording mechanism must exist and be verified separately. [Kubernetes — Auditing](https://kubernetes.io/docs/tasks/debug/debug-cluster/audit/).
 
-### 13.3. Sự kiện chuẩn hóa minh họa
+### 13.3. Illustrative normalized event
 
 ```yaml
 evidence_reference: K8S-EVIDENCE-DEMO-108
@@ -645,151 +645,151 @@ correlation:
   grant_link_method: trusted-identity-and-time-correlation
 ```
 
-Đây là bản chuẩn hóa minh họa, không phải cam kết sự kiện audit gốc tự có trường PAM grant.
+This is an illustrative normalized schema, not a promise that native audit events automatically carry a PAM grant field.
 
-Nếu phép nối chỉ dựa trên danh tính và khoảng thời gian, cần ghi rõ giới hạn. Hai phiên cùng danh tính trong cùng khoảng có thể làm việc quy nguồn kém chắc chắn hơn.
+If linking relies solely on identity and time window, explicitly record the limitation. Two sessions with the same identity in the same interval can make attribution less certain.
 
-### 13.4. Giữ trạng thái trước và sau thay đổi
+### 13.4. Retain pre-change and post-change state
 
-Đối với một thay đổi RBAC, cần biết:
+For an RBAC change, you need to know:
 
-- Object nào đã đổi.
-- Trước đó có subjects và rules nào.
-- Nội dung mới có đúng bản được phê duyệt không.
-- Ai thực hiện và bằng danh tính nào.
-- Những principal nào chịu ảnh hưởng.
-- Kết quả đọc lại và thử quyền sau thay đổi.
+- Which object changed.
+- What subjects and rules it previously had.
+- Whether the new contents match the approved version.
+- Who performed it and under which identity.
+- Which principals are affected.
+- Readback and permission-test results after the change.
 
-Không đưa credential hoặc dữ liệu Secret vào báo cáo chỉ để chứng minh thao tác đọc đã thành công.
+Do not place credentials or Secret data into reports just to prove a read operation succeeded.
 
-## 14. Quy trình vận hành một thay đổi RBAC
+## 14. Operational workflow for an RBAC change
 
-### Bước 1: Xác định đúng đích
+### Step 1: Identify the exact target
 
-Ghi nhận cluster, namespace, principal và công việc. Không chỉ dùng tên context quen thuộc mà không xác định cluster thực tế.
+Record the cluster, namespace, principal, and task. Do not just rely on a familiar context name without identifying the real cluster.
 
-### Bước 2: Đọc baseline quyền
+### Step 2: Read the permission baseline
 
-Đọc role, binding và những đường group hoặc quyền rộng liên quan. Xác định ai quản lý những đối tượng đó.
+Read roles, bindings, and related group or broad-permission paths. Identify who manages those objects.
 
-Không sửa role mặc định hoặc cấu hình hệ thống chỉ vì tên gần giống role cần dùng.
+Do not edit default roles or system configurations just because their names resemble the needed role.
 
-### Bước 3: Soạn bản cấp quyền hẹp
+### Step 3: Draft the narrow permission grant
 
-Chọn resource, subresource và verb theo công việc. Đánh giá quyền dữ liệu và đường gián tiếp qua workload.
+Select resources, subresources, and verbs by task. Evaluate data permissions and indirect paths via workloads.
 
-Tránh wildcard vì API có thể mở rộng thêm resource hoặc khả năng mới. Với role dùng chung, phân tích mọi subject đang được bind trước khi sửa.
+Avoid wildcards because APIs may add new resources or capabilities. For shared roles, analyze all bound subjects before editing.
 
-### Bước 4: Phê duyệt đúng nội dung
+### Step 4: Approve the exact contents
 
-Ràng buộc bản thay đổi với role, scope, subjects và thời hạn. Người duyệt cần nhìn được tác động, không chỉ một mô tả “cấp quyền xử lý sự cố”.
+Bind the change to role, scope, subjects, and duration. Approvers must see the impact, not just a description like "grant incident-response access."
 
-### Bước 5: Áp dụng qua đường được quản lý
+### Step 5: Apply via a managed path
 
-Dùng danh tính được phép quản lý RBAC và giữ bằng chứng. Nếu có thay đổi đồng thời, không ghi đè baseline cũ một cách mù quáng.
+Use an identity authorized to manage RBAC and retain evidence. If concurrent changes exist, do not blindly overwrite an old baseline.
 
-### Bước 6: Đọc lại và thử cả chiều cho phép lẫn từ chối
+### Step 6: Read back and test both allow and deny directions
 
-Kiểm tra những thao tác cần làm thành công và những thao tác ngoài phạm vi bị chặn.
+Verify needed operations succeed and out-of-scope operations are blocked.
 
-Việc tạo manifest hợp lệ chưa chứng minh quyền hiệu lực đúng ý định.
+Writing a syntactically valid manifest does not prove effective permissions match intent.
 
-### Bước 7: Thu hồi và đối soát
+### Step 7: Revoke and reconcile
 
-Kết thúc grant, xử lý đúng binding do grant quản lý, kiểm tra đường cấp khác và kết nối liên quan.
+End the grant, handle the exact binding managed by the grant, and check other grant paths and related connections.
 
-Nếu đã tạo workload, credential hoặc quyền mới, đối soát chúng với nội dung phê duyệt.
+If new workloads, credentials, or permissions were created, reconcile them against approved contents.
 
-## 15. Ma trận kiểm chứng cho một phiên quan sát
+## 15. Verification matrix for an observation session
 
-Giả sử Lan chỉ được cấp Role quan sát trong `checkout`, chưa nhận role đọc log và không có đường quyền khác.
+Suppose Lan is only granted the observation Role in `checkout`, has not received the log-reading role, and has no other permission paths.
 
-| Thử nghiệm | Kỳ vọng | Điều cần kiểm chứng |
+| Test | Expectation | What to verify |
 |---|---|---|
-| Get Pod trong checkout | Cho phép | Đúng principal và namespace |
-| List Deployment trong checkout | Cho phép | Rule API group apps có hiệu lực |
-| Get Pod ở namespace khác | Không được cấp từ grant này | Không có đường binding rộng khác |
-| Get Secret trong checkout | Không được cấp | Không dùng credential đặc quyền để thử thay |
-| Get pods/log | Không được cấp | Quyền log được quản lý riêng |
-| Create kết nối pods/exec | Không được cấp | Kiểm tra đúng subresource và client |
-| Patch Deployment gốc | Không được cấp | Không nhầm với quyền đọc hoặc scale |
-| Tạo RoleBinding mới | Không được cấp | Người quan sát không quản lý việc cấp quyền |
-| Sau khi grant bị thu hồi | Không còn quyền từ binding tạm | Kiểm tra khả năng thực thi thực tế |
-| Kết nối mở trước thu hồi | Theo hành vi đã kiểm chứng và kiểm soát phiên | Không mặc định bị đóng ngay |
+| Get Pod in checkout | Allowed | Correct principal and namespace |
+| List Deployment in checkout | Allowed | API group apps rule is effective |
+| Get Pod in another namespace | Not granted by this grant | No other broad binding paths exist |
+| Get Secret in checkout | Not granted | Do not use a privileged credential to test instead |
+| Get pods/log | Not granted | Log permissions managed separately |
+| Create pods/exec connection | Not granted | Check correct subresource and client |
+| Patch parent Deployment | Not granted | Do not confuse with read or scale permissions |
+| Create new RoleBinding | Not granted | Observer does not manage privilege granting |
+| After grant is revoked | No remaining permissions from temporary binding | Check actual execution capability |
+| Connections opened before revocation | Follows verified behavior and session controls | Do not assume immediate closure |
 
-Kỳ vọng “không được cấp” ở đây nói về grant minh họa. Nếu principal có thêm quyền khác, cần đánh giá và xử lý chúng để đạt mục tiêu least privilege.
+"Not granted" here refers to the illustrative grant. If the principal has other permissions, evaluate and handle them to meet least-privilege goals.
 
-Kiểm thử trong môi trường được phép với dữ liệu phù hợp. Không đọc Secret thật hoặc mở shell production chỉ để chứng minh một permission đang tồn tại.
+Test in an authorized environment with appropriate data. Do not read real Secrets or open production shells just to prove a permission exists.
 
-## 16. Những lỗi thiết kế thường gặp
+## 16. Common design mistakes
 
-### 16.1. Gắn cluster-admin để tránh lỗi
+### 16.1. Binding cluster-admin to avoid errors
 
-Cách này che đi nhu cầu quyền thật và làm mọi lỗi ứng dụng có thể đi kèm phạm vi tác động lớn hơn.
+This hides true permission needs and makes any application error carry a larger blast radius.
 
-Cần phân tích yêu cầu API bị thiếu thay vì biến một nhiệm vụ namespaced thành quản trị cluster.
+Analyze the missing API request instead of turning a namespaced task into cluster administration.
 
-### 16.2. Tin tên view, edit hoặc tên role nội bộ
+### 16.2. Trusting view, edit, or internal role names
 
-Tên role không thay thế nội dung rules, aggregation và binding. Một role có thể được thay đổi hoặc mở rộng theo cơ chế quản lý hiện hành.
+Role names do not substitute for rule contents, aggregation, and bindings. A role can be altered or expanded by current management mechanisms.
 
-### 16.3. Xem quyền sửa workload như quyền triển khai vô hại
+### 16.3. Treating workload-editing permissions as harmless deployment access
 
-Thay image, service account, volume hoặc cấu hình có thể tạo đường tới đặc quyền và dữ liệu.
+Changing images, service accounts, volumes, or configuration can create paths to privileges and data.
 
-Cần phối hợp giới hạn quyền với kiểm soát nội dung và ranh giới tin cậy của namespace.
+Coordinate permission limits with content controls and namespace trust boundaries.
 
-### 16.4. Tạo annotation expires-at rồi coi như đã có TTL
+### 16.4. Adding an expires-at annotation and treating it as a TTL
 
-Nếu không có controller thực thi, binding vẫn là binding thông thường.
+Without an enforcing controller, the binding remains an ordinary binding.
 
-Cần phát hiện trường hợp controller lỗi, grant quá hạn nhưng binding còn và binding bị tái tạo bởi một nguồn khác.
+Detect controller failures, overdue grants where bindings remain, and bindings recreated by another source.
 
-### 16.5. Chỉ kiểm tra manifest thay vì quyền người dùng
+### 16.5. Checking only manifests instead of user permissions
 
-Một manifest đúng cú pháp vẫn có thể chọn sai subject, sai namespace hoặc cộng thêm quyền trên nền một binding rộng đang tồn tại.
+A syntactically valid manifest can still pick the wrong subject, wrong namespace, or add permissions on top of an existing broad binding.
 
-### 16.6. Thu hồi xong nhưng không đối soát tác động
+### 16.6. Revoking without reconciling impact
 
-Xóa binding không hoàn tác workload đã tạo, dữ liệu đã đọc hoặc quyền khác đã được thiết lập.
+Deleting a binding does not revert created workloads, read data, or other established permissions.
 
-Kết thúc quyền cần bao phủ đúng những thay đổi phát sinh trong phiên.
+Ending permissions must cover changes spawned during the session.
 
-## 17. Bài tập phân tích
+## 17. Analysis exercise
 
-Một nhóm được cấp RoleBinding trong namespace `checkout` tới role mang tên `deployment-helper`.
+A group receives a RoleBinding in namespace `checkout` to a role named `deployment-helper`.
 
-Role cho phép tạo Pod và sửa Deployment. Nhóm không có quyền get Secret. Trong cùng namespace có một service account phục vụ controller với quyền rộng hơn. Hệ thống chỉ dùng annotation hết hạn trên binding, chưa có controller thu hồi.
+The role allows creating Pods and editing Deployments. The group does not have get Secret permissions. In the same namespace, there is a service account for a controller with broader permissions. The system only uses an expiration annotation on the binding, without a revocation controller.
 
-Một quản trị viên kết luận nhóm đã an toàn vì quyền chỉ trong namespace, không đọc Secret và có thời hạn.
+An administrator concludes the group is safe because permissions are only in the namespace, do not read Secrets, and have an expiration.
 
-Hãy phân tích:
+Analyze:
 
-1. Những kết luận nào chưa được chứng minh?
-2. Quyền tạo hoặc sửa workload có thể mở đường nào?
-3. Có thể dựa vào việc không có get Secret để kết luận không tiếp cận được dữ liệu bí mật không?
-4. Annotation hết hạn có làm binding ngừng hiệu lực không?
-5. Cần kiểm tra gì trước khi đổi role thành chỉ quan sát?
-6. Nếu thu hồi binding, những thành phần nào vẫn cần được đối soát?
+1. Which conclusions are unproven?
+2. Which paths can Pod-creation or workload-editing permissions open?
+3. Can the absence of get Secret be relied upon to conclude secret data is inaccessible?
+4. Does an expiration annotation make the binding stop taking effect?
+5. What must be checked before switching the role to observation-only?
+6. If the binding is revoked, which components still require reconciliation?
 
-### Hướng phân tích
+### Analysis guidance
 
-Phạm vi namespace không tự giới hạn mọi tác động của nội dung workload. Cần xét khả năng chọn service account, mount dữ liệu và những kiểm soát admission đang thực thi.
+Namespace scope does not automatically limit all impacts of workload contents. Examine the ability to select service accounts, mount data, and which admission controls are enforced.
 
-Không có get Secret không đủ để loại trừ đường tiếp cận qua workload. Cần đánh giá tổ hợp quyền và những đối tượng thực tế trong namespace.
+Lacking get Secret is insufficient to rule out access paths through workloads. Evaluate permission combinations and real objects in the namespace.
 
-Annotation chỉ là metadata nếu không có thành phần thực thi vòng đời. Cần một cơ chế quản lý grant và bằng chứng thu hồi ở API server.
+Annotations are only metadata without a lifecycle-enforcing component. A grant-management mechanism and API-server revocation evidence are needed.
 
-Đổi sang role quan sát cần kiểm tra các subject đang dùng role, các binding khác của nhóm và quyền thực tế sau thay đổi. Nếu role dùng chung, không sửa mà bỏ qua những nhiệm vụ hợp lệ khác.
+Switching to an observation role requires checking bound subjects using the role, other bindings on the group, and actual permissions after the change. If the role is shared, do not edit it while ignoring other legitimate tasks.
 
-Sau thu hồi cần rà soát workload, credential, kết nối và quyền phát sinh. Cũng cần xác minh nguồn cấu hình không tái tạo binding.
+After revocation, review spawned workloads, credentials, connections, and permissions. Also verify configuration sources do not recreate the binding.
 
-## 18. Những điểm cần nhớ
+## 18. Key points to remember
 
-Kubernetes RBAC nối subject với rules thông qua binding. Muốn hiểu quyền thực tế phải đọc đúng principal, group, cluster, namespace, role và những đường cấp quyền khác.
+Kubernetes RBAC connects subjects to rules through bindings. To understand effective permissions, read the exact principal, group, cluster, namespace, role, and other grant paths.
 
-RoleBinding có thể dùng ClusterRole mà vẫn giữ phạm vi namespaced. ClusterRoleBinding có phạm vi rộng hơn nhưng quyền cụ thể vẫn do ClusterRole định nghĩa.
+A RoleBinding can use a ClusterRole while maintaining namespaced scope. A ClusterRoleBinding has broader scope, yet specific permissions are still defined by the ClusterRole.
 
-RBAC cộng dồn quyền và không có rule deny. Quyền hẹp mới không tự thu hồi quyền rộng cũ.
+RBAC is additive and has no deny rules. New narrow permissions do not automatically revoke old broad permissions.
 
-Trong PAM, RBAC cần đi cùng xác thực, credential phù hợp, phê duyệt, JIT, audit và readback. Một annotation, tên role hoặc kết quả can-i riêng lẻ không thay thế được bằng chứng quyền đã được cấp và kết thúc đúng phạm vi.
+In PAM, RBAC must accompany authentication, appropriate credentials, approvals, JIT, auditing, and readback. An isolated annotation, role name, or `can-i` result does not replace evidence that permissions were granted and terminated within exact scope.

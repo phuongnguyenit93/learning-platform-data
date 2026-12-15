@@ -1,14 +1,14 @@
 # Test offline cracking resistance
 
-**Test offline cracking resistance** là quá trình đánh giá mức độ một bộ password hash có thể chống lại việc đoán mật khẩu **ngoại tuyến** khi attacker đã lấy được password hash cùng salt và tham số KDF. Trong tình huống này, attacker không cần gửi request đến login API: họ có thể chạy thử ứng viên trên máy riêng, GPU hoặc cụm máy của mình. Vì vậy, rate limiting, CAPTCHA và lockout của ứng dụng **không giới hạn trực tiếp** số phép đoán từ một bản dump đã bị lộ.
+**Test offline cracking resistance** is the process of evaluating how well a set of password hashes resists **offline** password guessing when an attacker has already obtained the password hashes along with their salts and KDF parameters. In this scenario, the attacker does not need to send requests to the login API: they can test candidates on their own machine, GPU, or cluster. Therefore, the application's rate limiting, CAPTCHA, and lockout controls **do not directly limit** the number of guesses against an exposed dump.
 
-Bài thuộc chương **Kiểm thử bảo mật** của module `SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING`. Module tập trung vào lưu và xác minh mật khẩu an toàn trước nguy cơ dò đoán ngoại tuyến, phân biệt password hashing một chiều với mã hóa có thể giải mã, so sánh **Argon2id, bcrypt, scrypt, PBKDF2**, dùng salt riêng, điều chỉnh chi phí tính toán, nâng cấp hash và bảo vệ luồng đăng nhập. Mục tiêu của bài là xây dựng **một phép đánh giá có kiểm soát, có thể lặp lại và có thể chuyển thành hành động khắc phục**, không phải chỉ chạy một công cụ crack rồi nhìn số password tìm được.
+This lesson belongs to the **Security Testing** chapter of the `SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING` module. The module focuses on storing and verifying passwords securely against offline guessing risks, distinguishing one-way password hashing from reversible encryption, comparing **Argon2id, bcrypt, scrypt, and PBKDF2**, using unique salts, tuning computational cost, upgrading hashes, and protecting the login flow. The goal of this lesson is to build **a controlled, repeatable evaluation that translates into actionable remediation**, rather than merely running a cracking tool and looking at the number of recovered passwords.
 
-> **Nguyên tắc:** chỉ thử nghiệm trên hash được tạo từ tài khoản/password giả lập hoặc dữ liệu mà tổ chức đã cho phép rõ ràng. Không lấy credential dump của bên thứ ba, dữ liệu rò rỉ công khai hay mật khẩu thật của người dùng để thử. Giữ corpus và kết quả thử nghiệm trong môi trường cách ly; không ghi plaintext password, hash đầy đủ, token hoặc pepper vào log/report thông thường.
+> **Principle:** Only test against hashes generated from synthetic accounts/passwords or data explicitly authorized by the organization. Do not use third-party credential dumps, public data breaches, or real user passwords for testing. Keep the corpus and test results in an isolated environment; never record plaintext passwords, full hashes, tokens, or peppers in standard logs or reports.
 
-## 1. Offline cracking là gì?
+## 1. What is offline cracking?
 
-Khi database bị lộ, attacker có thể nhận được các record như:
+When a database is exposed, an attacker may obtain records such as:
 
 ```text
 account_id | password_hash | scheme | salt/cost metadata
@@ -19,311 +19,311 @@ account_id | password_hash | scheme | salt/cost metadata
 1004      | ...           | pbkdf2   | PRF/iterations + salt + digest
 ```
 
-Attacker chọn một candidate password, chạy cùng thuật toán và tham số với salt tương ứng, rồi so kết quả hoặc gọi verifier. Nếu match, họ đã tìm được password candidate. Quá trình này diễn ra **không cần kết nối đến ứng dụng**.
+The attacker picks a candidate password, runs the same algorithm and parameters with the corresponding salt, and compares the result or invokes a verifier. If it matches, they have found the password candidate. This process takes place **without connecting to the application**.
 
 ```mermaid
 flowchart TD
-    A["Lộ password hash database"] --> B["Attacker có hash + salt + KDF metadata"]
-    B --> C["Tạo candidate password"]
-    C --> D["Chạy KDF với salt/cost của record"]
-    D --> E{"Candidate khớp?"}
-    E -->|Có| F["Tìm được password"]
-    E -->|Không| G["Thử candidate tiếp theo"]
+    A["Password hash database exposed"] --> B["Attacker has hash + salt + KDF metadata"]
+    B --> C["Generate candidate password"]
+    C --> D["Run KDF with record's salt/cost"]
+    D --> E{"Candidate matches?"}
+    E -->|Yes| F["Password recovered"]
+    E -->|No| G["Try next candidate"]
     G --> C
-    F --> H["Có thể thử credential stuffing / truy cập tài khoản"]
+    F --> H["Potential credential stuffing / account access"]
 ```
 
-**Salt không phải bí mật**: attacker thường có nó cùng hash. Salt riêng giúp mỗi password có output riêng, làm precomputed rainbow table kém hữu ích và ngăn nhận diện trực tiếp các password giống nhau qua hash giống nhau. Salt không làm candidate khó đoán hơn theo nghĩa entropy.
+**Salt is not a secret**: an attacker usually obtains it alongside the hash. A unique salt gives each password a distinct output, rendering precomputed rainbow tables far less useful and preventing identical passwords from being directly identified via identical hashes. Salt does not make a candidate harder to guess in terms of entropy.
 
-**KDF cost** là yếu tố khiến mỗi candidate tốn tài nguyên. Argon2id và scrypt còn chủ động dùng bộ nhớ, làm tăng chi phí cho phần cứng chuyên dụng. bcrypt và PBKDF2 chủ yếu tăng công việc CPU.
+**KDF cost** is the factor that makes each candidate resource-intensive. Argon2id and scrypt also actively consume memory, increasing costs for specialized hardware. bcrypt and PBKDF2 primarily increase CPU work.
 
-### Online guessing và offline cracking khác nhau
+### Online guessing vs. offline cracking
 
-| Thuộc tính | Online guessing | Offline cracking |
+| Property | Online guessing | Offline cracking |
 | --- | --- | --- |
-| Nơi thử candidate | Login/reset API | Máy riêng sau khi lấy hash |
-| Rate limiting của app | Có thể giới hạn | Không tác động trực tiếp |
-| CAPTCHA/lockout | Có thể tăng chi phí attacker | Không áp dụng |
-| Tốc độ thử | Bị ảnh hưởng network/server policy | Phụ thuộc attacker hardware và KDF |
-| Dữ liệu cần có | Endpoint và account | Hash, salt, metadata; có thể cần pepper |
-| Biện pháp chính | Rate limit, MFA, bot defense, risk control | Password đủ mạnh, KDF phù hợp/cost cao, salt, pepper tách biệt và bảo vệ database |
+| Where candidates are tried | Login/reset API | Attacker's own machine after obtaining hashes |
+| App rate limiting | Can restrict attempts | Has no direct effect |
+| CAPTCHA/lockout | Can increase attacker cost | Does not apply |
+| Attempt speed | Affected by network/server policy | Depends on attacker hardware and KDF |
+| Required data | Endpoint and account | Hash, salt, metadata; may also need pepper |
+| Primary controls | Rate limiting, MFA, bot defense, risk controls | Strong passwords, suitable KDF/high cost, salt, isolated pepper, and database protection |
 
-Một hệ thống có thể chống online brute force tốt nhưng vẫn có password hash yếu để crack offline. Ngược lại, KDF mạnh không ngăn attacker đoán mật khẩu qua login API nếu không có rate limiting.
+A system can defend well against online brute force yet still have weak password hashes vulnerable to offline cracking. Conversely, a strong KDF does not stop an attacker from guessing passwords via the login API if rate limiting is absent.
 
-## 2. Mục tiêu và phạm vi kiểm thử
+## 2. Testing objectives and scope
 
-Một test plan tốt trả lời được:
+A good test plan answers:
 
-1. **KDF hiện tại có được cấu hình đúng không?** Scheme, version, cost, salt length, tag length, text profile.
-2. **Password population có dễ đoán không?** Từ mật khẩu giả lập đại diện cho các kiểu lựa chọn của người dùng.
-3. **Legacy record còn tồn tại bao nhiêu?** bcrypt cost thấp, PBKDF2 iterations cũ, SHA-1/SHA-256 thuần hoặc scheme đã deprecated.
-4. **Attacker budget giả định là gì?** CPU/GPU, thời gian, số thiết bị, nguồn candidate và khả năng có pepper.
-5. **Kết quả có lặp lại được không?** Phiên bản tool, hardware, dataset, command/config và seed đã được ghi nhận.
-6. **Khắc phục nào có tác động lớn nhất?** Nâng KDF cost, reset nhóm rủi ro, tăng chất lượng password, thêm MFA/passkey, sửa encoding hoặc loại bỏ hash cũ.
+1. **Is the current KDF configured properly?** Scheme, version, cost, salt length, tag length, text profile.
+2. **Is the password population easy to guess?** Based on synthetic passwords representative of user selection patterns.
+3. **How many legacy records remain?** Low-cost bcrypt, outdated PBKDF2 iterations, plain SHA-1/SHA-256, or deprecated schemes.
+4. **What is the assumed attacker budget?** CPU/GPU, duration, number of devices, candidate sources, and whether a pepper is available.
+5. **Are the results repeatable?** Tool versions, hardware, dataset, commands/configuration, and seeds are all recorded.
+6. **Which remediation has the highest impact?** Raising KDF cost, resetting high-risk cohorts, improving password quality, adding MFA/passkeys, fixing encoding, or retiring old hashes.
 
-### Những gì bài kiểm thử không thể chứng minh
+### What the test cannot prove
 
-- Không thể chứng minh “không password nào crack được” chỉ vì một wordlist không tìm thấy candidate.
-- Không thể suy ra mọi mật khẩu thật đều có entropy như test corpus tổng hợp.
-- Không thể lấy số giây trên một GPU rồi áp thẳng cho attacker có phần cứng khác.
-- Không thể xem rate limit là biện pháp chống offline cracking.
-- Không thể kết luận KDF an toàn chỉ bằng việc chọn tên Argon2id; tham số, implementation và password population đều quan trọng.
-- Không thể chứng minh pepper an toàn nếu không kiểm tra cả đường truy cập secret manager/KMS.
+- It cannot prove that "no password can be cracked" simply because a wordlist found no candidates.
+- It cannot imply that all real passwords have the same entropy as a synthetic test corpus.
+- It cannot take the number of seconds on one GPU and extrapolate directly to an attacker with different hardware.
+- It cannot treat rate limiting as an offline cracking control.
+- It cannot conclude a KDF is secure merely by picking the name Argon2id; parameters, implementation, and password population all matter.
+- It cannot prove a pepper is secure without also inspecting access paths to the secret manager/KMS.
 
-## 3. Threat model và attacker budget
+## 3. Threat model and attacker budget
 
-Trước khi chạy benchmark, mô tả attacker mà tổ chức muốn đánh giá. Nếu không có budget rõ, con số “crack rate” không có ý nghĩa so sánh.
+Before running benchmarks, describe the attacker the organization wants to evaluate. Without a clear budget, a "crack rate" number has no comparative meaning.
 
-| Yếu tố | Câu hỏi cần chốt |
+| Factor | Questions to settle |
 | --- | --- |
-| Dữ liệu attacker lấy được | Chỉ password hash? Cả salt/cost? Account metadata? Pepper? |
-| Phần cứng | CPU phổ thông, GPU, nhiều GPU, cloud instance hay cluster? |
-| Thời gian | 1 giờ, 24 giờ, 7 ngày hay dài hơn? |
-| Candidate source | Từ điển phổ biến, biến thể, mask, password giả lập theo policy? |
-| Kiến thức mục tiêu | Ngôn ngữ, quy tắc password, tên tổ chức? Chỉ dùng thông tin giả lập được phê duyệt |
-| Mục tiêu | Một tài khoản giá trị cao hay tỷ lệ crack trên toàn bộ population? |
-| Pepper | Attacker không có pepper, hay giả định cả secret đã bị compromise? |
-| KDF metadata | Có đầy đủ PHC/encoded hash hay chỉ record custom? |
+| Data obtained by attacker | Password hashes only? Salts/costs too? Account metadata? Pepper? |
+| Hardware | Commodity CPU, GPU, multi-GPU, cloud instance, or cluster? |
+| Time | 1 hour, 24 hours, 7 days, or longer? |
+| Candidate source | Common dictionaries, rule mutations, masks, synthetic passwords following policy? |
+| Target knowledge | Language, password rules, organization name? Use only approved synthetic info |
+| Objective | A single high-value account or crack percentage across the entire population? |
+| Pepper | Attacker lacks pepper, or assume the secret itself is compromised? |
+| KDF metadata | Full PHC/encoded hashes available or only custom records? |
 
-### Xây dựng nhiều kịch bản
+### Building multiple scenarios
 
-**Scenario A — Database-only exposure:** attacker có password hash, salt và KDF metadata; pepper vẫn được giữ trong KMS/HSM và không bị lộ.
+**Scenario A — Database-only exposure:** the attacker has password hashes, salts, and KDF metadata; the pepper remains in KMS/HSM and is not exposed.
 
-**Scenario B — Hash + metadata exposure:** attacker có cả account identifiers, password policy hints và các trường có thể hỗ trợ đoán. Không đưa dữ liệu cá nhân thật vào test; mô phỏng bằng dữ liệu tổng hợp.
+**Scenario B — Hash + metadata exposure:** the attacker also has account identifiers, password policy hints, and fields that may aid guessing. Do not put real personal data into the test; simulate it with synthetic data.
 
-**Scenario C — Pepper compromise:** giả định attacker có thể dùng pepper/key tương ứng. Đánh giá mức độ giảm bảo vệ khi secret độc lập bị lộ và quy trình rotation/reset.
+**Scenario C — Pepper compromise:** assume the attacker can use the corresponding pepper/key. Evaluate how much protection drops when the independent secret is exposed, along with rotation/reset procedures.
 
-**Scenario D — Legacy migration:** một phần tài khoản vẫn dùng bcrypt/PBKDF2/scrypt profile cũ hoặc thuật toán deprecated. Đo riêng từng cohort để xác định nhóm rủi ro.
+**Scenario D — Legacy migration:** a portion of accounts still uses old bcrypt/PBKDF2/scrypt profiles or deprecated algorithms. Measure each cohort separately to identify high-risk groups.
 
-### Định nghĩa budget
+### Defining the budget
 
-Ví dụ một profile lab:
+Example of a lab profile:
 
-| Thuộc tính | Giá trị giả định |
+| Property | Assumed value |
 | --- | --- |
-| Hardware | 1 CPU server test + 1 GPU lab được cấp phép |
-| Thời lượng | 2 giờ cho mỗi profile |
-| Corpus | 500 account giả lập |
-| Candidate sources | Dictionary nhỏ nội bộ tổng hợp, rule set giới hạn, mask theo policy giả lập |
-| KDF profiles | Argon2id, bcrypt, scrypt, PBKDF2 với tham số đã ghi |
-| Pepper | Scenario riêng; mặc định không xuất pepper vào lab |
+| Hardware | 1 test CPU server + 1 authorized lab GPU |
+| Duration | 2 hours per profile |
+| Corpus | 500 synthetic accounts |
+| Candidate sources | Small internal synthetic dictionary, limited rule set, masks matching synthetic policy |
+| KDF profiles | Argon2id, bcrypt, scrypt, PBKDF2 with documented parameters |
+| Pepper | Separate scenario; by default do not export pepper into the lab |
 | Output | Candidate count, crack coverage, elapsed time, resource usage, tool version |
 
-Các con số này chỉ là **ví dụ lập kế hoạch**, không phải chuẩn bảo mật hoặc lời hứa về năng lực attacker.
+These numbers are only **planning examples**, not a security standard or a guarantee about attacker capabilities.
 
-## 4. Dùng dữ liệu tổng hợp và môi trường cách ly
+## 4. Using synthetic data and an isolated environment
 
-Test offline cracking cần một corpus có thể đo lường nhưng không được tạo ra một bản sao mới của credential thật.
+Offline cracking tests require a measurable corpus without creating a new copy of real credentials.
 
-### Corpus phù hợp
+### Suitable corpus
 
-- Password giả lập do test harness sinh ra;
-- Password mẫu đã được viết riêng cho lab, không trùng với credential production;
-- Các lớp mật khẩu có chủ đích: dễ đoán, phrase dài, random-generated, Unicode, reused-pattern giả lập;
-- Hash do chính test harness tạo với salt ngẫu nhiên riêng;
-- Metadata KDF được ghi lại để đối chiếu.
+- Synthetic passwords generated by the test harness;
+- Sample passwords written specifically for the lab that do not overlap with production credentials;
+- Intentional password classes: easily guessable, long passphrases, randomly generated, Unicode, synthetic reused patterns;
+- Hashes generated by the test harness itself with unique random salts;
+- KDF metadata recorded for cross-checking.
 
-### Không dùng
+### Do not use
 
-- Dump database khách hàng hoặc nhân viên;
-- File credential bị rò rỉ tải từ internet;
-- Password manager export của cá nhân;
-- Log production có password hoặc reset token;
-- Pepper/key production;
-- Wordlist chứa dữ liệu cá nhân chưa được phép sử dụng.
+- Customer or employee database dumps;
+- Leaked credential files downloaded from the internet;
+- Personal password manager exports;
+- Production logs containing passwords or reset tokens;
+- Production peppers/keys;
+- Wordlists containing unauthorized personal data.
 
-### Cách cô lập
+### Isolation practices
 
-1. Dùng tài khoản, database và KMS test riêng;
-2. Tắt kết nối outbound không cần thiết;
-3. Không mount production secret hoặc backup production;
-4. Đặt quota CPU/RAM và thời hạn test;
-5. Mã hóa corpus, hash file và kết quả;
-6. Hạn chế người được đọc plaintext test password;
-7. Xóa hoặc lưu giữ artifact theo thời hạn được duyệt.
+1. Use dedicated test accounts, databases, and KMS;
+2. Disable unnecessary outbound network connections;
+3. Do not mount production secrets or production backups;
+4. Set CPU/RAM quotas and test expiration limits;
+5. Encrypt the corpus, hash files, and results;
+6. Restrict who can read plaintext test passwords;
+7. Delete or retain artifacts according to the approved retention schedule.
 
-**Một test corpus tổng hợp vẫn có thể nhạy cảm** nếu nó mô phỏng chính sách nội bộ hoặc chứa password pattern mà tổ chức không muốn công khai. Phân quyền và retention vẫn cần thiết.
+**A synthetic test corpus can still be sensitive** if it models internal policies or contains password patterns the organization does not want disclosed. Access control and retention remain necessary.
 
-## 5. Thiết kế password corpus để đánh giá
+## 5. Designing a password corpus for evaluation
 
-Không nên chỉ tạo 500 chuỗi ngẫu nhiên dài rồi kết luận password policy tốt. Cần có các nhóm đại diện cho nhiều cách người dùng chọn mật khẩu.
+Do not just generate 500 long random strings and conclude the password policy is strong. You need cohorts representing the many ways users choose passwords.
 
-| Nhóm test | Ví dụ mô tả | Mục tiêu |
+| Test group | Description example | Objective |
 | --- | --- | --- |
-| Common/simple | Từ đơn, chuỗi bàn phím, mẫu số đơn giản | Kiểm tra candidate dictionary cơ bản |
-| Organization-pattern synthetic | Tên công ty giả + năm giả + ký tự | Kiểm tra pattern dễ dự đoán theo policy giả lập |
-| Seasonal/date pattern | Từ giả + tháng/năm | Đo độ dễ đoán theo quy tắc phổ biến |
-| Reused-pattern synthetic | Cùng mẫu với suffix thay đổi | Đánh giá rule-based mutation |
-| Passphrase | Nhiều từ độc lập, đủ dài | Đo lợi ích độ dài/entropy |
-| Random-generated | Chuỗi ngẫu nhiên từ CSPRNG | Làm baseline cho mật khẩu có entropy cao |
-| Unicode | Tiếng Việt có dấu, composed/decomposed, emoji | Kiểm tra encoding/normalization consistency |
-| Long input | Vượt giới hạn lịch sử bcrypt 72 byte | Kiểm tra truncation/profile migration |
-| Legacy fixture | Hash tạo bằng cost cũ | Đánh giá cohort cần nâng cấp |
+| Common/simple | Single words, keyboard walks, simple number patterns | Test baseline dictionary candidates |
+| Organization-pattern synthetic | Fake company name + fake year + symbol | Test predictable patterns under synthetic policy |
+| Seasonal/date pattern | Fake word + month/year | Measure predictability under common habits |
+| Reused-pattern synthetic | Same base pattern with changing suffixes | Evaluate rule-based mutations |
+| Passphrase | Multiple independent words of sufficient length | Measure length/entropy benefits |
+| Random-generated | Random strings from a CSPRNG | Baseline for high-entropy passwords |
+| Unicode | Vietnamese with diacritics, composed/decomposed, emoji | Test encoding/normalization consistency |
+| Long input | Exceeding the historical 72-byte bcrypt limit | Test truncation/profile migration |
+| Legacy fixture | Hashes created with old costs | Evaluate cohorts needing upgrade |
 
-### Phân bố quan trọng hơn số lượng đơn thuần
+### Distribution matters more than raw count
 
-Corpus cần ghi rõ số lượng mỗi nhóm, cách sinh và seed (nếu seed không chứa secret). Không để nhóm random-generated chiếm gần toàn bộ corpus nếu muốn đánh giá rủi ro của lựa chọn người dùng thực tế. Ngược lại, không chỉ tạo password yếu vì như vậy sẽ đánh giá quá bi quan.
+The corpus must document the count per group, generation method, and seed (provided the seed contains no secrets). Do not let random-generated strings dominate the corpus if you want to assess real-world user selection risk. Conversely, do not generate only weak passwords, as that produces an overly pessimistic assessment.
 
-### Không đưa password thật vào report
+### Do not include real passwords in reports
 
-Report nên dùng:
+Reports should use:
 
-- Tổng số mẫu;
-- Số lượng theo nhóm;
-- Tỷ lệ match theo nhóm;
-- Thời gian và số candidate trước match;
+- Total sample count;
+- Count per group;
+- Match rate per group;
+- Time and candidate count before match;
 - Hash profile/KDF policy;
-- Mã fixture không định danh.
+- Non-identifying fixture IDs.
 
-Không đưa plaintext candidate, email, username hoặc encoded hash đầy đủ vào dashboard/report thông thường. Nếu cần debug một fixture, dùng ID giả và kho test được kiểm soát.
+Do not place plaintext candidates, emails, usernames, or full encoded hashes in standard dashboards/reports. If a specific fixture needs debugging, use a synthetic ID and a controlled test store.
 
-## 6. Password entropy và giới hạn của phép đo
+## 6. Password entropy and measurement limitations
 
-Entropy là cách mô tả mức độ khó đoán trong một mô hình phân bố. Nếu một chuỗi được sinh đồng đều từ alphabet có `N` ký tự và có độ dài `L`, entropy lý thuyết là:
+Entropy describes unpredictability within a distribution model. If a string is generated uniformly from an alphabet of `N` characters with length `L`, the theoretical entropy is:
 
 \[
 H = L \log_2(N)\ \text{bits}.
 \]
 
-Ví dụ một chuỗi 16 ký tự được chọn đồng đều từ 62 ký tự:
+For example, a 16-character string chosen uniformly from 62 characters:
 
 \[
 H = 16 \log_2(62) \approx 95.3\ \text{bits}.
 \]
 
-Đây là entropy **của quá trình sinh giả định**, không phải kết luận rằng mọi password 16 ký tự do con người tự chọn có 95.3 bits. Người dùng thường chọn mẫu có cấu trúc; attacker ưu tiên các candidate có xác suất cao thay vì thử mọi chuỗi.
+This is the entropy **of the assumed generation process**, not a conclusion that every human-chosen 16-character password has 95.3 bits. Users often choose structured patterns; attackers prioritize high-probability candidates rather than testing every string.
 
-### Vì sao composition rules không chứng minh entropy?
+### Why composition rules do not prove entropy
 
-Một password có chữ hoa, chữ thường, số và ký tự đặc biệt vẫn có thể là mẫu phổ biến như từ đơn + năm + dấu chấm than. Kẻ tấn công dùng rule/mask để ưu tiên những pattern đó. Độ dài, tính độc lập của passphrase và cách sinh quan trọng hơn việc chỉ đếm loại ký tự.
+A password with uppercase, lowercase, digits, and special characters can still follow a common pattern such as a single word + year + exclamation mark. Attackers use rules and masks to prioritize those patterns. Length, passphrase independence, and generation method matter more than merely counting character classes.
 
-### Đánh giá password corpus
+### Evaluating the password corpus
 
-Nên phân tích:
+You should analyze:
 
-- Tỷ lệ candidate tìm thấy theo thứ tự thử;
-- Nhóm password nào bị tìm thấy sớm;
-- Phân bố độ dài và byte length;
-- Pattern lặp lại giữa các fixture;
-- Tỷ lệ password được sinh ngẫu nhiên so với do người chọn;
-- Ảnh hưởng của Unicode normalization;
-- Password reuse trong corpus giả lập.
+- Candidate discovery rate by attempt order;
+- Which password groups are found early;
+- Character length and byte length distributions;
+- Repeated patterns across fixtures;
+- Ratio of randomly generated vs. human-style passwords;
+- Impact of Unicode normalization;
+- Password reuse within the synthetic corpus.
 
-**Không tính entropy bằng cách chỉ đếm số lớp ký tự xuất hiện** rồi lấy số bit đó làm bằng chứng chắc chắn. Cần mô tả mô hình sinh password và giả định attacker.
+**Do not calculate entropy merely by counting character classes present** and treating that bit count as conclusive proof. Document the password generation model and attacker assumptions.
 
-## 7. So sánh KDF dưới góc nhìn offline cracking
+## 7. Comparing KDFs from an offline cracking perspective
 
-Các KDF không làm password yếu trở nên mạnh tuyệt đối. Chúng làm mỗi candidate tốn chi phí hơn.
+KDFs do not make weak passwords uncrackable. They make each candidate more expensive to test.
 
-| Thuật toán | Đặc tính | Tham số cần ghi nhận | Điểm cần kiểm thử |
+| Algorithm | Characteristics | Parameters to record | Areas to test |
 | --- | --- | --- | --- |
-| **Argon2id** | Memory-hard; biến thể hybrid kết hợp cách truy cập bộ nhớ kiểu Argon2i và Argon2d | Version, memory cost, time cost, parallelism, salt/tag length | RAM/throughput, profile PHC, verifier bounds |
-| **bcrypt** | CPU-hard, cost lũy thừa | Prefix/variant, cost, salt, output | 72-byte input behavior, cost cũ, thư viện |
+| **Argon2id** | Memory-hard; hybrid variant combining Argon2i and Argon2d memory access patterns | Version, memory cost, time cost, parallelism, salt/tag length | RAM/throughput, PHC profile, verifier bounds |
+| **bcrypt** | CPU-hard, exponential cost | Prefix/variant, cost, salt, output | 72-byte input behavior, legacy costs, library behavior |
 | **scrypt** | Memory-hard | N, r, p, dkLen, salt | Memory bound, maxmem, format/version |
-| **PBKDF2-HMAC** | CPU-hard, lặp PRF | PRF/hash, iterations, dkLen, salt | Iteration count, runtime/GPU throughput, policy compliance |
+| **PBKDF2-HMAC** | CPU-hard, iterated PRF | PRF/hash, iterations, dkLen, salt | Iteration count, runtime/GPU throughput, policy compliance |
 
 ### Argon2id
 
-Argon2id thường là lựa chọn mặc định tốt cho hệ thống mới khi thư viện và môi trường hỗ trợ. Memory cost làm attacker phải cấp phát nhiều RAM cho mỗi candidate; time cost tăng lượng công việc; parallelism điều chỉnh lane xử lý. Benchmark phải xem đồng thời memory bandwidth, RAM/VRAM và số phép thử đồng thời.
+Argon2id is typically a good default for new systems when supported by libraries and environments. Memory cost forces an attacker to allocate significant RAM per candidate; time cost increases computational work; parallelism tunes processing lanes. Benchmarks must examine memory bandwidth, RAM/VRAM, and concurrent attempts together.
 
 ### bcrypt
 
-bcrypt có hệ sinh thái lâu đời và encoded format phổ biến. Cost tăng làm thời gian CPU tăng mạnh. Cần đặc biệt kiểm tra **giới hạn input 72 byte** trong nhiều implementation/lịch sử bcrypt. Đừng cắt mật khẩu mới âm thầm hoặc rehash một candidate dài khi verifier cũ đã bỏ qua phần đuôi.
+bcrypt has a mature ecosystem and a widely used encoded format. Increasing cost raises CPU time sharply. Pay special attention to testing the **72-byte input limit** in many bcrypt implementations and historical builds. Do not silently truncate new passwords or blindly rehash a long candidate when a legacy verifier ignored the tail.
 
 ### scrypt
 
-scrypt là KDF memory-hard. `N` và `r` ảnh hưởng đáng kể tới memory/work; `p` ảnh hưởng parallelization/workload. Cần validate tham số trước KDF và đảm bảo implementation có memory limit rõ.
+scrypt is a memory-hard KDF. `N` and `r` significantly impact memory and work; `p` affects parallelization and workload. Validate parameters before running the KDF and ensure the implementation enforces a clear memory limit.
 
 ### PBKDF2
 
-PBKDF2 là KDF lặp HMAC, thường được hỗ trợ rộng và có thể phù hợp trong môi trường có yêu cầu tương thích/tiêu chuẩn cụ thể. Nó không memory-hard như Argon2id/scrypt. Cần ghi PRF và iterations, không chỉ nói “PBKDF2” chung chung.
+PBKDF2 is an iterated HMAC KDF, widely supported and suitable in environments with specific compatibility or compliance requirements. It is not memory-hard like Argon2id/scrypt. Always record both the PRF and iteration count, rather than saying "PBKDF2" generically.
 
-### Không so số cost trực tiếp giữa thuật toán
+### Do not compare cost numbers directly across algorithms
 
-Argon2id `m=65536,t=3`, bcrypt `cost=12`, scrypt `N=32768,r=8,p=1` và PBKDF2 `600000 iterations` không nằm trên một thang đo chung. So sánh bằng **benchmark trên cùng hardware, cùng môi trường, cùng budget** và phân tích khả năng attacker tối ưu phần cứng.
+Argon2id `m=65536,t=3`, bcrypt `cost=12`, scrypt `N=32768,r=8,p=1`, and PBKDF2 `600000 iterations` are not on a single shared scale. Compare them via **benchmarks on the same hardware, environment, and budget**, along with an analysis of the attacker's hardware optimization potential.
 
-## 8. Salt, pepper và tính toàn vẹn của test fixture
+## 8. Salt, pepper, and test fixture integrity
 
-### Salt riêng cho từng hash
+### Unique salt per hash
 
-Mỗi password hash mới cần salt ngẫu nhiên riêng bằng **CSPRNG**. Salt thường lưu cùng encoded hash/metadata và được dùng lại khi verify. Không dùng:
+Every new password hash needs a unique random salt generated by a **CSPRNG**. The salt is typically stored alongside the encoded hash/metadata and reused during verification. Do not use:
 
-- Một salt chung toàn hệ thống;
-- Username/account ID làm salt;
-- Timestamp, pod ID hoặc worker ID;
-- Salt cố định trong production.
+- A single system-wide salt;
+- Username or account ID as salt;
+- Timestamp, pod ID, or worker ID;
+- A fixed salt in production.
 
-Trong test vector có thể dùng salt cố định để tái lập output, nhưng fixture đó chỉ dùng trong lab; production luôn sinh salt mới.
+In test vectors, a fixed salt may be used to reproduce outputs, but such fixtures belong only in the lab; production must always generate fresh salts.
 
-### Kiểm tra salt uniqueness
+### Testing salt uniqueness
 
-Test harness nên kiểm tra:
+The test harness should verify:
 
-- Mỗi record mới có salt;
-- Salt không rỗng và có độ dài theo policy;
-- Salt được lưu đúng format;
-- Hai lần hash cùng password thường tạo output khác nhau vì salt khác;
-- Verifier vẫn chấp nhận password đúng từ từng encoded hash.
+- Every new record has a salt;
+- The salt is non-empty and meets policy length;
+- The salt is stored in the expected format;
+- Hashing the same password twice produces different outputs due to different salts;
+- The verifier still accepts the correct password for each encoded hash.
 
-Không kỳ vọng hai worker tạo cùng password phải tạo ra cùng chuỗi hash. Ngược lại, nếu production record có salt giống nhau hàng loạt, cần điều tra CSPRNG, code path và serialization.
+Do not expect two workers hashing the same password to produce the same hash string. Conversely, if production records share identical salts in bulk, investigate the CSPRNG, code path, and serialization.
 
 ### Pepper
 
-Pepper là secret bổ sung nếu hệ thống dùng; nó cần nằm ngoài database/backup cùng hash, thường trong KMS/HSM/secret manager. Test nên có ít nhất hai kịch bản:
+A pepper is an optional additional secret; it must reside outside the database and backups containing the hashes, typically in a KMS, HSM, or secret manager. Testing should include at least two scenarios:
 
-1. Attacker có hash/salt/cost nhưng **không có pepper**;
-2. Giả định pepper/key bị compromise để hiểu blast radius và quy trình rotation/reset.
+1. The attacker has hashes/salts/costs but **does not have the pepper**;
+2. Assume the pepper/key is compromised to understand the blast radius and rotation/reset workflow.
 
-Không đưa pepper thật vào lab cracking tool hoặc report. Dùng key giả lập riêng và kiểm tra access control/key ID. Nếu pepper bị mất, verifier có thể không còn kiểm tra được record cũ; phải có kế hoạch recovery/reset.
+Never feed the real production pepper into lab cracking tools or reports. Use a dedicated synthetic key and test access controls and key IDs. If the pepper is lost, the verifier may no longer validate legacy records; a recovery/reset plan must exist.
 
-### Hash format và metadata integrity
+### Hash format and metadata integrity
 
-Encoded hash là đầu vào có cấu trúc. Test cần phát hiện:
+An encoded hash is structured input. Tests should detect:
 
-- Scheme/prefix không khớp cột metadata;
-- PHC version hoặc tham số không hỗ trợ;
-- Cost vượt giới hạn;
-- Salt/tag bị cắt;
-- Base64/encoding lỗi;
-- Record quá dài;
-- Unknown scheme;
-- Pepper key ID không tồn tại/không được cấp quyền.
+- Scheme/prefix mismatch against metadata columns;
+- Unsupported PHC version or parameters;
+- Cost exceeding bounds;
+- Truncated salt or tag;
+- Malformed Base64/encoding;
+- Oversized records;
+- Unknown schemes;
+- Missing or unauthorized pepper key ID.
 
-Không fallback sang SHA-256 hoặc thử nhiều thuật toán tùy tiện nếu parse/verify thất bại.
+Do not fall back to SHA-256 or arbitrarily try multiple algorithms if parsing or verification fails.
 
-## 9. Xây dựng kế hoạch tấn công giả lập
+## 9. Building a simulated attack plan
 
-Một test offline cracking có thể gồm nhiều loại candidate strategy. Mỗi strategy đại diện một giả định attacker; không có một wordlist duy nhất bao phủ tất cả.
+An offline cracking test can combine multiple candidate strategies. Each strategy represents an attacker assumption; no single wordlist covers everything.
 
-| Strategy | Ý tưởng | Điều cần đo |
+| Strategy | Idea | What to measure |
 | --- | --- | --- |
-| Dictionary | Thử các từ/cụm từ phổ biến trong corpus lab | Candidate count và match coverage |
-| Rule-based mutation | Biến thể hoa/thường, suffix số, ký tự thay thế | Nhóm pattern bị đoán |
-| Mask | Thử theo cấu trúc/độ dài giả định | Candidate space và throughput |
-| Hybrid | Ghép từ với suffix/prefix | Tác động của pattern lặp |
-| Passphrase candidates | Thử các cụm từ có cấu trúc trong fixture | Độ độc lập và độ dài |
-| Random search | Candidate sinh theo alphabet/budget | Chi phí tăng theo entropy giả định |
-| Legacy cohort | Chạy riêng các profile KDF cũ | Tài khoản/hash policy cần nâng |
+| Dictionary | Try common words/phrases in the lab corpus | Candidate count and match coverage |
+| Rule-based mutation | Case variations, numeric suffixes, character substitutions | Pattern classes guessed |
+| Mask | Test according to assumed structure/length | Candidate space and throughput |
+| Hybrid | Combine words with suffixes/prefixes | Impact of repeated patterns |
+| Passphrase candidates | Test structured multi-word phrases in fixtures | Independence and length |
+| Random search | Candidates generated over an alphabet/budget | Cost scaling under assumed entropy |
+| Legacy cohort | Run separately against older KDF profiles | Accounts/hash policies needing upgrade |
 
-### Thứ tự thử có ý nghĩa
+### Attempt order matters
 
-Attacker thường ưu tiên candidate có xác suất cao. Vì vậy, không chỉ ghi “đã thử 10 triệu candidate”; cần ghi **strategy, thứ tự, phân bố và budget**. Hai chiến dịch có cùng số candidate có thể cho crack coverage rất khác nhau.
+Attackers prioritize high-probability candidates. Therefore, do not just record "tried 10 million candidates"; record the **strategy, ordering, distribution, and budget**. Two campaigns with the same candidate count can yield very different crack coverage.
 
-### Kiểm soát test budget
+### Controlling the test budget
 
-- Đặt thời gian và số candidate tối đa;
-- Đặt CPU/GPU/RAM quota;
-- Dừng tự động khi hết budget;
-- Không chạy đồng thời nhiều chiến dịch làm sai kết quả benchmark;
-- Không dùng cloud GPU ngoài phạm vi phê duyệt;
-- Lưu tool version và cấu hình;
-- Không để candidate/password ra terminal history hoặc shell trace.
+- Set maximum time and candidate limits;
+- Set CPU/GPU/RAM quotas;
+- Stop automatically when the budget is exhausted;
+- Avoid running concurrent campaigns that skew benchmark results;
+- Do not use cloud GPUs outside the approved scope;
+- Record tool versions and configurations;
+- Keep candidates/passwords out of terminal history and shell traces.
 
-## 10. Chuẩn bị hash fixture cho lab
+## 10. Preparing hash fixtures for the lab
 
-Một fixture tốt gồm **password giả**, **encoded hash được tạo bởi thư viện thật**, **policy metadata** và **nhãn nhóm test**. Không tự chế encoded hash bằng cách ghép chuỗi để mô phỏng format.
+A good fixture consists of a **synthetic password**, an **encoded hash generated by the real library**, **policy metadata**, and a **test group label**. Do not hand-craft encoded hashes by concatenating strings to mimic the format.
 
-### Ví dụ cấu trúc fixture
+### Example fixture structure
 
 ```json
 {
@@ -338,119 +338,119 @@ Một fixture tốt gồm **password giả**, **encoded hash được tạo bở
 }
 ```
 
-Đây là schema minh họa. Nếu file fixture cần lưu plaintext test password để đối chiếu, hãy để nó trong **kho test riêng được mã hóa và phân quyền**, tách khỏi file hash input cho công cụ cracking. File hash dùng trong chiến dịch chỉ cần encoded hash/metadata và ID giả.
+This is an illustrative schema. If a fixture file must store plaintext test passwords for cross-checking, keep it in a **separate encrypted, access-controlled test store**, isolated from the hash input file passed to cracking tools. The hash file used in a campaign only needs the encoded hashes/metadata and synthetic IDs.
 
-### Cần giữ nguyên metadata
+### Preserving metadata
 
-Đối với mỗi fixture, lưu:
+For each fixture, store:
 
-- Scheme và version;
-- Cost parameters thực tế;
-- Salt length và tag/digest length;
+- Scheme and version;
+- Actual cost parameters;
+- Salt length and tag/digest length;
 - Text profile/normalization;
-- Thư viện và version tạo hash;
-- Loại password giả lập;
+- Library and version that generated the hash;
+- Synthetic password class;
 - KDF creation policy ID;
-- Hardware/runtime profile dùng để benchmark.
+- Hardware/runtime profile used for benchmarking.
 
-Nếu thay đổi một tham số, tạo profile mới hoặc version mới; không sửa đè kết quả cũ khiến không thể so sánh.
+If a parameter changes, create a new profile or version; do not overwrite older results in a way that breaks comparability.
 
-## 11. Benchmark KDF riêng với crack campaign
+## 11. Separating KDF benchmarks from crack campaigns
 
-Có hai câu hỏi khác nhau:
+There are two distinct questions:
 
-**Benchmark KDF:** server hoặc attacker hardware thực hiện được bao nhiêu phép dẫn xuất/xác minh mỗi giây, với CPU/RAM/VRAM và concurrency nào?
+**KDF benchmark:** how many derivations/verifications per second can the server or attacker hardware execute, and under what CPU/RAM/VRAM and concurrency?
 
-**Crack campaign:** trong một tập candidate và một budget cụ thể, có bao nhiêu password fixture được tìm thấy và cần bao nhiêu candidate/thời gian?
+**Crack campaign:** given a specific candidate set and budget, how many password fixtures are recovered and how many candidates/how much time were required?
 
-Không trộn hai kết quả. KDF benchmark đo chi phí phép tính; crack campaign đo khả năng tìm candidate trong **mô hình password distribution và candidate strategy đã chọn**.
+Do not conflate the two results. A KDF benchmark measures computational cost; a crack campaign measures candidate discovery under **a chosen password distribution model and candidate strategy**.
 
-### Benchmark nên ghi
+### What a benchmark should record
 
-| Trường | Ví dụ |
+| Field | Example |
 | --- | --- |
 | Tool/library version | argon2-cffi version, hashcat version |
 | KDF profile | Argon2id m/t/p; bcrypt cost; scrypt N/r/p; PBKDF2 PRF/iterations |
 | Hardware | CPU model, core quota, RAM, GPU model/VRAM |
 | Runtime | OS, driver, container/cgroup limits |
-| Concurrency | 1, 2, 4, 8 phép |
-| Warm-up | Số lần chạy bỏ qua trước khi đo |
-| Samples | Số phép verify/hash được đo |
+| Concurrency | 1, 2, 4, 8 operations |
+| Warm-up | Iterations discarded before measurement |
+| Samples | Number of verify/hash operations measured |
 | Statistics | p50, p95, p99, min/max |
 | Resource | CPU utilization, RSS/peak memory, throttling |
-| Result | ops/sec, latency, error/timeout |
+| Result | ops/sec, latency, errors/timeouts |
 
-### Không so benchmark trên môi trường khác nhau
+### Do not compare benchmarks across different environments
 
-Nếu Argon2id chạy trong container giới hạn 2 CPU/1 GiB RAM còn bcrypt chạy trực tiếp trên host 32 core, kết quả không phản ánh công bằng. Cần chạy cùng hardware/limits hoặc ghi rõ khác biệt và không kết luận hơn kém chỉ từ throughput thô.
+If Argon2id runs inside a container capped at 2 CPUs / 1 GiB RAM while bcrypt runs directly on a 32-core host, the results are not a fair comparison. Run on identical hardware/limits or explicitly document the differences and avoid claiming superiority from raw throughput alone.
 
-### Benchmark server và attacker có mục tiêu khác nhau
+### Server and attacker benchmarks have different goals
 
-Server thường tối ưu để xác minh an toàn mà vẫn đáp ứng SLO. Attacker tối ưu số candidate trên phần cứng của họ. GPU có thể cải thiện mạnh với một số KDF, nhưng memory-hard KDF làm bài toán bị giới hạn bởi memory capacity/bandwidth. **Không dùng throughput của server CPU để suy ra trực tiếp tốc độ attacker GPU**.
+Servers optimize for secure verification while meeting SLOs. Attackers optimize candidate throughput on their own hardware. GPUs can dramatically accelerate certain KDFs, whereas memory-hard KDFs bottleneck on memory capacity and bandwidth. **Do not use server CPU throughput to extrapolate attacker GPU speed directly.**
 
-## 12. Dùng công cụ kiểm thử trong lab được phê duyệt
+## 12. Using testing tools in an approved lab
 
-Các công cụ phổ biến như **Hashcat** hoặc **John the Ripper** có thể giúp kiểm tra định dạng, benchmark và chạy candidate campaign trên fixture tổng hợp. Chỉ dùng chúng trong môi trường được phê duyệt với hash giả do chính test harness tạo.
+Common tools such as **Hashcat** or **John the Ripper** can help verify format parsing, run benchmarks, and execute candidate campaigns on synthetic fixtures. Use them only in an approved environment with synthetic hashes generated by your test harness.
 
 ### Hashcat
 
-Hashcat hỗ trợ nhiều hash mode và hardware backend. Mã mode và hỗ trợ định dạng phụ thuộc phiên bản/cấu hình cài đặt; **không đoán mode ID từ tên thuật toán**. Tra tài liệu của đúng bản cài, xác nhận fixture parse đúng và dùng một fixture lab trước khi chạy toàn bộ corpus.
+Hashcat supports many hash modes and hardware backends. Mode IDs and format support depend on the installed version and build configuration; **never guess a mode ID from the algorithm name**. Consult the documentation for your exact installed version, confirm fixture parsing, and test a single lab fixture before running the full corpus.
 
-Ví dụ lệnh benchmark theo mode đã xác minh:
+Example benchmark command using a verified mode:
 
 ```bash
-# Chỉ benchmark mode được hỗ trợ trên máy lab.
+# Benchmark only supported modes on the lab machine.
 hashcat --benchmark --hash-type MODE_ID
 ```
 
-Thay `MODE_ID` bằng mode ID đã xác minh trong tài liệu của phiên bản đang cài.
+Replace `MODE_ID` with the verified mode ID from the documentation of the installed version.
 
-Ví dụ mẫu lệnh dictionary campaign trên **file hash tổng hợp của lab**:
+Example dictionary campaign command on a **synthetic lab hash file**:
 
 ```bash
-# lab-hashes.txt chỉ chứa fixture do nhóm test tạo.
-# lab-candidates.txt là corpus candidate tổng hợp đã được phê duyệt.
+# lab-hashes.txt contains only fixtures generated by the test team.
+# lab-candidates.txt is the approved synthetic candidate corpus.
 hashcat --hash-type MODE_ID \
   --attack-mode 0 \
   lab-hashes.txt \
   lab-candidates.txt
 ```
 
-Thay `MODE_ID` bằng mode ID đã xác minh; tên file là ví dụ trong thư mục lab.
+Replace `MODE_ID` with the verified mode ID; the filenames are examples within the lab directory.
 
-Không đặt password/hash production vào command line hoặc shell history. Không gửi kết quả có plaintext candidate vào ticket/dashboard rộng quyền. Với dữ liệu lab, chỉ giữ số lượng match và fixture ID; nếu cần xem plaintext đã tìm thấy để xác minh test, dùng kho riêng có quyền truy cập hẹp.
+Never put production passwords or hashes on the command line or in shell history. Do not post results containing plaintext candidates to broad-access tickets or dashboards. For lab data, retain only match counts and fixture IDs; if inspecting matched plaintexts is needed to verify a test, use a tightly restricted store.
 
 ### John the Ripper
 
-John the Ripper có thể benchmark định dạng được hỗ trợ và chạy wordlist trên fixture. Cần kiểm tra build/format support (ví dụ bản Jumbo) và format đúng; không tự chuyển đổi chuỗi hash bằng cách cắt bỏ metadata để ép công cụ nhận.
+John the Ripper can benchmark supported formats and run wordlists against fixtures. Verify build/format support (e.g., Jumbo builds) and the exact format name; do not manually alter hash strings by stripping metadata just to force tool recognition.
 
 ```bash
-# Kiểm tra benchmark của format đã được xác minh trên fixture.
+# Run a benchmark for a verified format on fixtures.
 john --test --format=FORMAT_NAME
 
-# Campaign chỉ trên file fixture tổng hợp và wordlist lab.
+# Campaign strictly on synthetic fixture files and lab wordlist.
 john --format=FORMAT_NAME \
   --wordlist=lab-candidates.txt \
   lab-hashes.txt
 ```
 
-Thay `FORMAT_NAME` bằng format name đã xác minh trong build đang dùng.
+Replace `FORMAT_NAME` with the verified format name for your build.
 
-### Kiểm tra parser trước khi chạy campaign
+### Checking the parser before running a campaign
 
-1. Tạo một fixture với password giả đã biết;
-2. Verify fixture bằng thư viện ứng dụng;
-3. Kiểm tra tool nhận đúng scheme/format;
-4. Chạy một candidate đúng và một candidate sai trong lab;
-5. Xác nhận kết quả khớp với verifier của ứng dụng;
-6. Chạy chiến dịch có budget;
-7. Lưu tool version, mode/format, hardware và candidate strategy.
+1. Create a single fixture with a known synthetic password;
+2. Verify the fixture using the application's library;
+3. Confirm the tool recognizes the exact scheme/format;
+4. Run one matching candidate and one non-matching candidate in the lab;
+5. Confirm the results match the application's verifier;
+6. Run the budgeted campaign;
+7. Record the tool version, mode/format, hardware, and candidate strategy.
 
-**Nếu tool không hỗ trợ một format**, không được kết luận hash đó không thể crack. Chỉ ghi `unsupported_by_tool` và dùng một verifier/benchmark phù hợp khác.
+**If a tool does not support a format**, do not conclude the hash is uncrackable. Record `unsupported_by_tool` and use another appropriate verifier or benchmark.
 
-## 13. Ví dụ Python: tạo và kiểm tra fixture Argon2id
+## 13. Python example: creating and testing Argon2id fixtures
 
-Ví dụ dưới đây dùng `argon2-cffi` để tạo hash cho một password **giả lập**, rồi thử một danh sách candidate nhỏ do nhóm test kiểm soát. Mục đích là chứng minh cách xây dựng fixture và ghi nhận coverage, không phải công cụ kiểm tra credential production.
+The example below uses `argon2-cffi` to hash **synthetic** passwords and test a small candidate list controlled by the test team. Its purpose is to demonstrate fixture construction and coverage tracking, not to act as a production credential-checking tool.
 
 ```python
 from time import perf_counter
@@ -467,19 +467,19 @@ hasher = PasswordHasher(
     type=Type.ID,
 )
 
-# Chỉ là dữ liệu giả được tạo riêng cho lab.
+# Synthetic data generated exclusively for the lab.
 synthetic_passwords = {
     "lab-001": "LabOnly-Blue-River-2031!",
     "lab-002": "Synthetic-Passphrase-Cedar-Window",
 }
 
-# Mỗi lần hash tự sinh salt mới.
+# Each hash call automatically generates a fresh salt.
 records = {
     fixture_id: hasher.hash(password)
     for fixture_id, password in synthetic_passwords.items()
 }
 
-# Candidate set giả lập; không lấy từ tài khoản hoặc dump thật.
+# Synthetic candidate set; never sourced from real accounts or dumps.
 candidates = [
     "Welcome123!",
     "LabOnly-Blue-River-2031!",
@@ -499,7 +499,7 @@ for fixture_id, encoded_hash in records.items():
         except VerifyMismatchError:
             matched = False
         if matched:
-            # Chỉ ghi fixture ID, không in candidate hoặc encoded hash.
+            # Record only the fixture ID; never print candidates or encoded hashes.
             matches.append(fixture_id)
             break
 
@@ -514,15 +514,15 @@ print({
 })
 ```
 
-**Lưu ý:** code cố ý dùng password giả viết trong file lab. Không chép đoạn này rồi thay bằng danh sách password thật. Trong một harness thực tế, candidate/fixture secret nên được cấp từ test secret store và không được in ra log. Với campaign lớn, cần giới hạn thời gian, số candidate và concurrency.
+**Note:** the code intentionally embeds synthetic passwords inside a lab script. Do not copy this snippet and swap in a real password list. In a real harness, candidate/fixture secrets should come from a test secret store and never be printed to logs. For larger campaigns, enforce time, candidate count, and concurrency limits.
 
-### Vì sao dùng verify() thay vì hash rồi so chuỗi?
+### Why use verify() instead of hashing and comparing strings?
 
-`hasher.hash(candidate)` thường tạo salt mới, nên encoded output khác với stored hash ngay cả khi password đúng. `hasher.verify(stored_hash, candidate)` sử dụng salt và tham số trong record để xác minh. Cùng nguyên tắc đó áp dụng cho bcrypt/scrypt/PBKDF2: dùng verifier đúng format, không so raw hash được tạo mới bằng salt khác.
+`hasher.hash(candidate)` typically generates a new salt, so the encoded output differs from the stored hash even when the password is correct. `hasher.verify(stored_hash, candidate)` uses the salt and parameters embedded in the record for verification. The same principle applies to bcrypt, scrypt, and PBKDF2: use the format-aware verifier rather than comparing newly salted raw hashes.
 
-## 14. Đo latency và throughput có ý nghĩa
+## 14. Measuring meaningful latency and throughput
 
-Một campaign cần ghi **thời gian trên mỗi profile và concurrency**. Ví dụ đo lặp lại một số lần verify fixture:
+A campaign should record **timing per profile and concurrency**. Example of measuring repeated fixture verifications:
 
 ```python
 from time import perf_counter
@@ -541,7 +541,7 @@ hasher = PasswordHasher(
 fixture_password = "LabOnly-Generated-Password-For-Benchmark"
 stored = hasher.hash(fixture_password)
 
-# Warm-up để tránh đo lần khởi tạo đầu tiên.
+# Warm-up to avoid measuring initial setup overhead.
 for _ in range(3):
     hasher.verify(stored, fixture_password)
 
@@ -564,30 +564,30 @@ print({
 })
 ```
 
-Đây là phép đo đơn giản, chưa đo concurrency, CPU/RAM, cgroup throttling hoặc attacker GPU. Với 30 mẫu, p95/p99 chỉ có ý nghĩa hạn chế; benchmark chính thức cần nhiều mẫu hơn và môi trường ổn định. Không so kết quả từ máy khác nhau nếu không ghi rõ hardware/runtime.
+This is a minimal measurement; it does not capture concurrency, CPU/RAM, cgroup throttling, or attacker GPU speed. With 30 samples, p95/p99 have limited statistical value; formal benchmarks require larger sample sizes and a stable environment. Do not compare results from different machines without documenting hardware and runtime details.
 
-## 15. Chỉ số cần báo cáo
+## 15. Metrics to report
 
-Một báo cáo có thể chia thành bốn nhóm:
+A report can be divided into four categories:
 
 ### KDF profile
 
-- Scheme, version và policy ID;
+- Scheme, version, and policy ID;
 - Cost parameters;
 - Salt/tag length;
-- Số record theo profile;
-- Tỷ lệ record legacy/deprecated;
-- Tỷ lệ metadata không hợp lệ hoặc không được hỗ trợ.
+- Record count per profile;
+- Percentage of legacy/deprecated records;
+- Percentage of invalid or unsupported metadata.
 
 ### Crack campaign
 
-- Số fixture tổng;
-- Candidate strategy và candidate count;
-- Số fixture được tìm thấy;
-- Crack coverage tổng và theo nhóm;
-- Candidate rank/attempt count khi tìm thấy;
-- Elapsed time và budget đã dùng;
-- Số fixture chưa tìm thấy (không có nghĩa là không thể crack).
+- Total fixture count;
+- Candidate strategy and candidate count;
+- Matched fixture count;
+- Overall crack coverage and coverage by group;
+- Candidate rank/attempt count at match;
+- Elapsed time and budget consumed;
+- Unmatched fixture count (which does not mean uncrackable).
 
 ### Resource benchmark
 
@@ -595,8 +595,8 @@ Một báo cáo có thể chia thành bốn nhóm:
 - Candidate verification throughput;
 - CPU utilization/throttling;
 - RSS/peak RAM;
-- GPU/VRAM utilization nếu được dùng;
-- Concurrency, queue wait và error rate.
+- GPU/VRAM utilization if used;
+- Concurrency, queue wait, and error rate.
 
 ### Control effectiveness
 
@@ -605,173 +605,173 @@ Một báo cáo có thể chia thành bốn nhóm:
 - Cost guard rejection;
 - Unsupported/deprecated scheme handling;
 - Unicode/text profile consistency;
-- Rate limit/MFA/session controls (đánh giá riêng với offline cracking);
-- Remediation owner, due date và retest status.
+- Rate limit/MFA/session controls (evaluated separately from offline cracking);
+- Remediation owner, due date, and retest status.
 
-### Tính crack coverage
+### Calculating crack coverage
 
-Nếu có `N` fixture và `C` fixture được tìm thấy trong budget:
+If there are `N` fixtures and `C` fixtures are matched within the budget:
 
 \[
 \text{Crack coverage} = \frac{C}{N}\times 100\%.
 \]
 
-Ví dụ 18/500 fixture được tìm thấy:
+For example, 18 out of 500 fixtures matched:
 
 \[
 \frac{18}{500}\times 100\%=3.6\%.
 \]
 
-Con số 3.6% chỉ mô tả corpus và candidate budget đã thử. Nó **không** có nghĩa 96.4% tài khoản thật an toàn hoặc không thể crack. Cần tách coverage theo nhóm password, KDF profile và candidate strategy.
+The 3.6% figure describes only the tested corpus and candidate budget. It does **not** mean 96.4% of real accounts are safe or uncrackable. Break coverage down by password group, KDF profile, and candidate strategy.
 
 ### Candidate rank
 
-Nếu một fixture được tìm thấy ở candidate thứ 12, nó có thể dễ đoán hơn fixture được tìm thấy ở candidate thứ 900. Candidate rank giúp hiểu **mức ưu tiên của mẫu đoán**, nhưng phụ thuộc thứ tự wordlist/rule/mask. Ghi rõ strategy và thứ tự để người khác diễn giải được.
+If a fixture is found at the 12th candidate, it is likely easier to guess than one found at the 900th candidate. Candidate rank helps reveal **how high-priority the guessed pattern is**, though it depends on wordlist/rule/mask ordering. Document the strategy and order so others can interpret it accurately.
 
-## 16. So sánh profile KDF trên cùng một budget
+## 16. Comparing KDF profiles under the same budget
 
-Để so Argon2id, bcrypt, scrypt và PBKDF2:
+To compare Argon2id, bcrypt, scrypt, and PBKDF2:
 
-1. Tạo password fixture giống nhau về population nhưng mỗi scheme có salt riêng;
-2. Chọn tham số theo policy/benchmark được phê duyệt cho từng KDF;
-3. Chạy cùng candidate strategy và cùng thời gian/budget trên hardware tương đương;
-4. Đo candidate throughput, resource usage và crack coverage;
-5. Chạy concurrency test để xác định tác động của memory/CPU;
-6. Ghi giới hạn của tool support cho từng scheme;
-7. Không diễn giải cost number giữa thuật toán như cùng một đơn vị.
+1. Create password fixtures with identical populations, each hashed with a unique salt per scheme;
+2. Select parameters from approved policies/benchmarks for each KDF;
+3. Run the same candidate strategies and time/budget on comparable hardware;
+4. Measure candidate throughput, resource usage, and crack coverage;
+5. Run concurrency tests to determine memory and CPU contention effects;
+6. Document tool support limitations for each scheme;
+7. Do not treat cost numbers across algorithms as equivalent units.
 
-### Bảng kết quả minh họa
+### Illustrative results table
 
-| Profile | Verify latency p50 | Candidate throughput lab | RAM/worker ước lượng | Crack coverage trong budget |
+| Profile | Verify latency p50 | Lab candidate throughput | Estimated RAM/worker | Crack coverage in budget |
 | --- | ---: | ---: | ---: | ---: |
 | Argon2id lab profile A | 180 ms | 5.5/s | 64 MiB + overhead | 3.6% |
-| bcrypt lab profile B | 95 ms | 10.5/s | Thấp hơn memory-hard KDF | 3.6% |
+| bcrypt lab profile B | 95 ms | 10.5/s | Lower than memory-hard KDF | 3.6% |
 | scrypt lab profile C | 150 ms | 6.7/s | 32 MiB + overhead | 3.6% |
-| PBKDF2 lab profile D | 70 ms | 14.2/s | Thấp hơn memory-hard KDF | 3.6% |
+| PBKDF2 lab profile D | 70 ms | 14.2/s | Lower than memory-hard KDF | 3.6% |
 
-**Tất cả số liệu trên là giả định minh họa**, không phải kết quả benchmark thật hoặc khuyến nghị cost. Nếu candidate strategy không tìm được khác biệt trong corpus nhỏ, điều đó không chứng minh các KDF tương đương. Khả năng chống offline cracking còn phụ thuộc phần cứng attacker, memory bandwidth, GPU optimization, password distribution và tham số cụ thể.
+**All figures above are illustrative placeholders**, not real benchmark results or cost recommendations. If a candidate strategy finds no difference in a small corpus, that does not prove the KDFs are equivalent. Offline cracking resistance also depends on attacker hardware, memory bandwidth, GPU optimization, password distribution, and specific parameters.
 
-### So sánh công bằng
+### Fair comparison
 
-Không hạ cost một thuật toán chỉ để latency bằng thuật toán khác. Hãy chọn current policy phù hợp threat model và khả năng server, rồi benchmark **chi phí của attacker** và **chi phí của verifier**. Một KDF có latency server thấp hơn không tự động có khả năng chống crack tốt hơn.
+Do not lower an algorithm's cost just to match another algorithm's latency. Choose a current policy suited to your threat model and server capacity, then benchmark both **attacker cost** and **verifier cost**. A KDF with lower server latency does not automatically provide better cracking resistance.
 
-## 17. Kiểm tra Unicode, byte length và normalization
+## 17. Testing Unicode, byte length, and normalization
 
-Một candidate password là chuỗi ký tự; KDF xử lý byte. Nếu hai node chuẩn hóa Unicode khác nhau, cùng nội dung người dùng nhìn thấy có thể thành byte sequence khác nhau.
+A candidate password is a character string; a KDF processes bytes. If two nodes normalize Unicode differently, the same user-visible text can become different byte sequences.
 
-Các fixture nên có:
+Fixtures should include:
 
-- Tiếng Việt có dấu;
-- Ký tự composed và decomposed (ví dụ chữ có dấu được biểu diễn bằng một code point hoặc tổ hợp);
-- Emoji và ký tự ngoài BMP;
-- Khoảng trắng đầu/cuối;
-- Password dài tính theo ký tự và theo byte;
-- Input có ký tự null/control nếu policy có xử lý;
-- Password vượt giới hạn bcrypt 72 byte trong profile legacy.
+- Vietnamese text with diacritics;
+- Composed and decomposed characters (e.g., accented letters represented as a single code point vs. a combining sequence);
+- Emoji and non-BMP characters;
+- Leading/trailing whitespace;
+- Passwords that are long by character count and by byte count;
+- Inputs containing null/control characters if policy handles them;
+- Passwords exceeding the 72-byte bcrypt limit in legacy profiles.
 
-### Text profile phải được version hóa
+### Text profiles must be versioned
 
-Record có thể ghi `raw-utf8-v1` hoặc `nfc-utf8-v1` theo policy. Khi verify, dùng đúng quy tắc của record. Không tự thêm trim, lowercase hoặc normalization mới vào một hệ thống cũ mà không có migration plan.
+Records can specify `raw-utf8-v1` or `nfc-utf8-v1` per policy. During verification, apply the exact rule recorded for that record. Never silently introduce new trimming, lowercasing, or normalization to a legacy system without a migration plan.
 
-### Bcrypt 72 byte
+### Bcrypt 72 bytes
 
-Nhiều implementation bcrypt xử lý tối đa 72 byte; behavior với input dài có thể là truncate hoặc reject tùy thư viện/version. Test cần xác định behavior lịch sử của hệ thống. Nếu hai password khác nhau sau byte thứ 72 nhưng verifier cũ coi như nhau, không rehash mù một candidate dài sang KDF mới vì điều đó có thể biến một trong nhiều chuỗi tương đương thành credential mới. Có thể yêu cầu người dùng đặt mật khẩu mới theo flow đã xác minh.
+Many bcrypt implementations process at most 72 bytes; behavior for longer inputs may be truncation or rejection depending on the library and version. Tests must identify the system's historical behavior. If two passwords differ only after byte 72 and the legacy verifier treated them as identical, do not blindly rehash a long candidate into a new KDF, as that could turn one of several equivalent strings into the new credential. Instead, require users to set a new password through a verified flow.
 
-## 18. Test legacy hash và thuật toán deprecated
+## 18. Testing legacy hashes and deprecated algorithms
 
-Offline cracking resistance không chỉ là current policy. Một database có thể còn nhiều profile lịch sử.
+Offline cracking resistance is not limited to the current policy. A database may still hold multiple historical profiles.
 
-| Legacy profile | Rủi ro cần đánh giá | Hành động |
+| Legacy profile | Risk to evaluate | Action |
 | --- | --- | --- |
-| Plain SHA-256/SHA-1(password) | Rất nhanh, dễ thử candidate | Ưu tiên migration/reset, không tiếp tục tạo mới |
-| MD5 hoặc hash nhanh khác | Rất nhanh, không phù hợp password storage | Loại bỏ theo migration plan |
-| bcrypt cost thấp | CPU work thấp hơn current policy | Rehash sau verify thành công hoặc reset theo rủi ro |
-| PBKDF2 iterations thấp | Ít vòng HMAC hơn policy hiện hành | Nâng iterations sau verify, giữ PRF/metadata đúng |
-| scrypt profile cũ | Memory/work thấp hoặc parameters không được kiểm soát | Validate, benchmark và migration |
-| Argon2i/Argon2d legacy | Cần xem mục tiêu/implementation/version | Chuyển sang Argon2id theo policy |
-| Record format custom không rõ | Có thể sai encoding/cost hoặc mất metadata | Xác minh adapter, yêu cầu reset nếu không thể verify an toàn |
+| Plain SHA-256/SHA-1(password) | Extremely fast, trivial candidate testing | Prioritize migration/reset; block new creation |
+| MD5 or other fast hashes | Extremely fast, unsuitable for password storage | Retire according to migration plan |
+| Low-cost bcrypt | Lower CPU work than current policy | Rehash after successful verification or reset by risk |
+| Low-iteration PBKDF2 | Fewer HMAC rounds than current policy | Upgrade iterations after verification while preserving PRF/metadata |
+| Old scrypt profile | Low memory/work or unvalidated parameters | Validate, benchmark, and migrate |
+| Legacy Argon2i/Argon2d | Review threat model/implementation/version | Transition to Argon2id per policy |
+| Unknown custom record format | Possible encoding/cost bugs or lost metadata | Verify adapter; require reset if safe verification is impossible |
 
-### Không crack được không có nghĩa là legacy an toàn
+### Uncracked does not mean legacy is safe
 
-Một campaign budget ngắn không tìm ra candidate không biến SHA-256 thuần thành password KDF an toàn. **Thuật toán nhanh vẫn cho attacker thử rất nhiều candidate** ngoài budget lab. Dựa vào đặc tính thuật toán và threat model để phân loại, không chỉ dựa trên số password tìm được trong một lần chạy.
+A short budgeted campaign failing to find candidates does not turn plain SHA-256 into a safe password KDF. **Fast algorithms still allow attackers to try vastly more candidates** outside the lab budget. Classify risk based on algorithm properties and the threat model, not solely on the number of matches in a single run.
 
-### Migration không thể hash lại hash cũ
+### Migration cannot re-hash old hashes
 
-Muốn nâng password hash, cần password candidate đã được verify đúng để tạo hash mới theo current policy. Không thể lấy chuỗi encoded hash cũ rồi hash nó bằng Argon2id và gọi đó là nâng cấp password. Nếu người dùng không đăng nhập trong thời gian dài, có thể áp dụng reset/recovery theo risk policy.
+Upgrading a password hash requires a properly verified candidate password to generate a new hash under the current policy. You cannot take an old encoded hash string, hash it with Argon2id, and call that a password upgrade. If users do not log in for long periods, apply reset/recovery flows based on risk policy.
 
-## 19. Test pepper và key separation
+## 19. Testing pepper and key separation
 
-Nếu hệ thống dùng pepper, cần kiểm tra cả hiệu quả thiết kế lẫn quyền truy cập:
+If the system uses a pepper, verify both design effectiveness and access controls:
 
-1. Password hash database không chứa raw pepper;
-2. Record tham chiếu key ID/version cần thiết, nếu format thiết kế yêu cầu;
-3. Auth service có quyền dùng key theo purpose, không cần quyền quản trị key;
-4. Backup/analytics/CI test không có production pepper;
-5. Rotation có đường verify record cũ trong thời gian chuyển tiếp;
-6. Mất KMS hoặc thiếu key phải fail closed, không bỏ pepper;
-7. Key compromise có playbook reset/rehash phù hợp.
+1. The password hash database does not contain the raw pepper;
+2. Records reference the required key ID/version if the design format calls for it;
+3. The auth service only has permission to use the key for its intended purpose, not key administration permissions;
+4. Backups, analytics, and CI tests do not contain the production pepper;
+5. Rotation supports verifying legacy records during the transition window;
+6. KMS outage or missing key fails closed rather than omitting the pepper;
+7. Key compromise has an appropriate reset/rehash playbook.
 
-### Hai kịch bản phải báo riêng
+### Two scenarios must be reported separately
 
-**DB-only compromise:** attacker có encoded hash/salt/cost nhưng không có pepper. Kết quả test cần mô tả giả định này.
+**DB-only compromise:** the attacker has encoded hashes/salts/costs without the pepper. Test results must explicitly state this assumption.
 
-**DB + pepper compromise:** attacker có cả hai. Không cộng thêm lợi ích pepper trong kết luận nếu kịch bản attacker đã lấy được secret.
+**DB + pepper compromise:** the attacker has both. Do not credit the pepper's protection in conclusions when assuming the secret itself was obtained.
 
-Không cố tình export pepper để “mô phỏng” trong công cụ cracking. Dùng key test riêng trong lab và chỉ báo trạng thái giả định.
+Do not deliberately export the production pepper to "simulate" it in cracking tools. Use a dedicated synthetic key in the lab and state the scenario assumptions clearly.
 
-## 20. Khắc phục theo kết quả
+## 20. Remediating based on results
 
-Một test report tốt phải chỉ rõ hành động, không dừng ở số crack coverage.
+A good test report specifies concrete actions rather than stopping at crack coverage numbers.
 
-| Finding | Mức ưu tiên thường cân nhắc | Khắc phục |
+| Finding | Typical priority | Remediation |
 | --- | --- | --- |
-| Hash nhanh như SHA-256/MD5 | Khẩn cấp | Migration/reset, chặn tạo mới, xử lý exposure |
-| Cost KDF thấp hơn policy | Cao | Rehash sau verify hoặc reset; update creation policy |
-| Password corpus dễ đoán | Cao | Cải thiện password guidance, blocklist mật khẩu phổ biến, passphrase/password manager, MFA |
-| Salt dùng chung/không ngẫu nhiên | Cao | Sửa CSPRNG/serialization, migration record |
-| Pepper lưu chung database | Cao | Tách secret, rotation/recovery plan |
-| bcrypt input truncation không rõ | Cao | Xác định legacy semantics, không rehash mù, reset khi cần |
-| Unicode mismatch giữa node | Cao | Text profile rõ, cross-runtime test vectors |
-| KDF metadata không có guard | Cao | Validate trước KDF, giới hạn memory/iterations |
-| Legacy records không thể verify | Tùy cohort | Recovery/reset có xác minh, không fallback hash nhanh |
-| Benchmark chưa tái lập | Trung bình | Chuẩn hóa hardware/tool/dataset/budget và rerun |
+| Fast hashes like SHA-256/MD5 | Critical | Migrate/reset, block new creation, handle potential exposure |
+| KDF cost below policy | High | Rehash after verification or reset; update creation policy |
+| Predictable password corpus | High | Improve password guidance, blocklist common passwords, encourage passphrases/password managers, MFA |
+| Shared/non-random salts | High | Fix CSPRNG/serialization, migrate affected records |
+| Pepper stored with database | High | Separate secret, establish rotation/recovery plan |
+| Unclear bcrypt input truncation | High | Establish legacy semantics, avoid blind rehash, reset as needed |
+| Cross-node Unicode mismatch | High | Define explicit text profile, add cross-runtime test vectors |
+| Unguarded KDF metadata | High | Validate before KDF, bound memory/iterations |
+| Unverifiable legacy records | Cohort-dependent | Verified recovery/reset; never fall back to fast hashes |
+| Non-reproducible benchmark | Medium | Standardize hardware/tools/dataset/budget and rerun |
 
-### Ưu tiên theo mức phơi lộ
+### Prioritize by exposure level
 
-Nếu hash dump thực tế đã bị lấy, xử lý không chỉ là nâng cost cho hash mới. Cần đánh giá **password cũ đã bị lộ**, password reuse, session đang hoạt động, refresh token, MFA và dữ liệu khác trong dump. Có thể cần revoke session, reset nhóm tài khoản rủi ro cao và theo dõi credential stuffing.
+If an actual hash dump was stolen, remediation goes beyond raising the cost for new hashes. Assess **exposed historical passwords**, password reuse, active sessions, refresh tokens, MFA, and other data in the dump. You may need to revoke sessions, force resets for high-risk accounts, and monitor for credential stuffing.
 
-## 21. Báo cáo kết quả và retest
+## 21. Reporting results and retesting
 
-Một báo cáo kiểm thử nên có cấu trúc:
+A test report should follow a clear structure:
 
 ### Executive summary
 
-- Mục tiêu và phạm vi;
-- Kết luận ngắn theo threat model;
-- Các finding quan trọng;
-- Tác động lên người dùng/hệ thống;
-- Khuyến nghị ưu tiên.
+- Objectives and scope;
+- Brief conclusions under the threat model;
+- Key findings;
+- Impact on users and systems;
+- Prioritized recommendations.
 
 ### Methodology
 
-- Corpus tổng hợp và nhóm password;
+- Synthetic corpus and password groups;
 - KDF profile/version/cost;
-- Tool/library version;
+- Tool/library versions;
 - Hardware/runtime;
 - Candidate strategies;
 - Budget/timebox;
 - Pepper assumptions;
-- Cách tính coverage và latency.
+- Coverage and latency calculation methods.
 
 ### Results
 
-- Số fixture và số match;
-- Coverage theo cohort;
-- Candidate rank/attempt count theo nhóm;
-- Throughput và resource usage;
-- Legacy profile;
+- Fixture count and match count;
+- Coverage by cohort;
+- Candidate rank/attempt count by group;
+- Throughput and resource usage;
+- Legacy profiles;
 - Metadata/encoding/salt validation;
-- Limitations và unsupported tool format.
+- Limitations and unsupported tool formats.
 
 ### Remediation
 
@@ -783,120 +783,120 @@ Một báo cáo kiểm thử nên có cấu trúc:
 - Rollback/compatibility plan;
 - Retest evidence.
 
-### Không công bố plaintext trong báo cáo
+### Do not disclose plaintexts in reports
 
-Không ghi candidate/password tìm được trong executive summary, ticket phổ thông hoặc dashboard. Nếu cần người quản trị xử lý một fixture cụ thể, dùng fixture ID và quy trình secret handling riêng. Không đưa raw hash hoặc pepper vào ảnh chụp màn hình.
+Never record discovered candidates or passwords in executive summaries, general tickets, or dashboards. If administrators need to act on a specific fixture, use the fixture ID and a dedicated secret-handling process. Never include raw hashes or peppers in screenshots.
 
-### Retest sau thay đổi
+### Retesting after changes
 
-Sau khi nâng KDF cost hoặc password policy:
+After raising KDF cost or tightening password policy:
 
-1. Tạo corpus mới theo cùng cách sinh;
-2. Giữ một subset fixture bất biến để so sánh regression;
-3. Tạo hash mới theo policy mới với salt mới;
-4. Chạy cùng attacker budget/candidate strategies;
-5. Benchmark server verification latency và resource capacity;
-6. Kiểm tra legacy migration và cross-version verify;
-7. So sánh crack coverage, candidate rank, throughput và p95/p99;
-8. Ghi rõ phần nào cải thiện do KDF, phần nào do password population.
+1. Generate a new corpus using the same generation method;
+2. Keep an invariant fixture subset for regression comparison;
+3. Generate new hashes under the new policy with fresh salts;
+4. Run the same attacker budget and candidate strategies;
+5. Benchmark server verification latency and resource capacity;
+6. Verify legacy migration and cross-version verification;
+7. Compare crack coverage, candidate rank, throughput, and p95/p99;
+8. Clearly distinguish improvements from KDF changes vs. password population changes.
 
-Không so hash output trực tiếp giữa các lần tạo vì salt mới làm output khác nhau; so **metadata policy và khả năng verify**.
+Do not compare hash outputs directly across runs because new salts change outputs; compare **policy metadata and verification behavior**.
 
-## 22. Tình huống thực hành: hash audit tìm thấy nhóm legacy dễ đoán
+## 22. Practical scenario: hash audit finds easily guessable legacy cohort
 
-**Bối cảnh giả định:** nhóm security tạo 500 tài khoản lab. 300 fixture dùng Argon2id current profile, 100 dùng bcrypt cost cũ, 70 dùng PBKDF2 iterations thấp và 30 dùng SHA-256 thuần từ một ứng dụng legacy. Password được tạo từ bốn nhóm: common-pattern synthetic, passphrase, random-generated và Unicode.
+**Hypothetical scenario:** the security team creates 500 lab accounts. 300 fixtures use the current Argon2id profile, 100 use an old bcrypt cost, 70 use low PBKDF2 iterations, and 30 use plain SHA-256 from a legacy application. Passwords come from four cohorts: common-pattern synthetic, passphrase, random-generated, and Unicode.
 
-Sau chiến dịch hai giờ trên hardware lab được cấp:
+After a two-hour campaign on authorized lab hardware:
 
-| Cohort | Fixtures | Match trong budget | Nhận xét |
+| Cohort | Fixtures | Matched in budget | Notes |
 | --- | ---: | ---: | --- |
-| Argon2id current | 300 | 4 | Các match chủ yếu ở common-pattern synthetic |
-| bcrypt legacy | 100 | 17 | Tốc độ candidate cao hơn profile hiện tại trong lab |
-| PBKDF2 legacy | 70 | 14 | Iterations thấp làm candidate throughput tăng |
-| SHA-256 thuần | 30 | 26 | Hash nhanh, rủi ro nghiêm trọng |
+| Argon2id current | 300 | 4 | Matches concentrated in common-pattern synthetic |
+| bcrypt legacy | 100 | 17 | Higher candidate speed than current profile in lab |
+| PBKDF2 legacy | 70 | 14 | Low iterations increased candidate throughput |
+| Plain SHA-256 | 30 | 26 | Fast hash, critical risk |
 
-**Các con số hoàn toàn giả định**, chỉ để minh họa cách phân tích. Không thể suy ra một tỷ lệ crack thực tế cho mọi tổ chức từ bảng này.
+**All figures are completely synthetic**, intended solely to illustrate analysis. You cannot extrapolate a real-world crack rate for any organization from this table.
 
-### Phân tích kết quả
+### Analyzing the results
 
-1. SHA-256 thuần cần ưu tiên migration/reset vì đây không phải password KDF phù hợp, kể cả nếu một vài fixture không match.
-2. bcrypt/PBKDF2 legacy cần được phân loại theo cost, không chỉ theo tên thuật toán; ưu tiên nâng sau khi verify hoặc reset khi risk cao.
-3. Argon2id current vẫn có 4 fixture bị tìm thấy: KDF không thể bù cho password quá dễ đoán.
-4. Passphrase và random-generated cần phân tích riêng; không gộp tất cả thành một tỷ lệ.
-5. Unicode fixture cần verify cross-runtime để chắc chắn cùng byte profile.
-6. Nếu pepper không bị lộ trong scenario DB-only, ghi rõ giả định này trong report; chạy scenario pepper compromise riêng bằng key giả.
+1. Plain SHA-256 requires immediate migration/reset priority because it is not an appropriate password KDF, even if a few fixtures did not match.
+2. Legacy bcrypt/PBKDF2 must be categorized by cost, not algorithm name alone; prioritize upgrading after verification or resetting high-risk accounts.
+3. Argon2id current still had 4 matched fixtures: a KDF cannot compensate for overly predictable passwords.
+4. Passphrases and random-generated cohorts should be analyzed separately; do not collapse everything into one overall percentage.
+5. Unicode fixtures must be verified cross-runtime to ensure identical byte profiles.
+6. If the pepper was unexposed in the DB-only scenario, state this assumption explicitly in the report; run a separate pepper-compromise scenario using a synthetic key.
 
-### Kế hoạch khắc phục
+### Remediation plan
 
-**Bước 1:** chặn mọi đường tạo SHA-256 password hash mới và triển khai verifier/migration có kiểm soát.
+**Step 1:** block all code paths creating new plain SHA-256 password hashes and deploy a controlled verifier/migration path.
 
-**Bước 2:** đặt Argon2id làm current creation policy theo benchmark server và capacity; giữ verifier legacy có allowlist trong thời gian migration.
+**Step 2:** set Argon2id as the current creation policy based on server benchmarks and capacity; retain a legacy verifier allowlist during the migration window.
 
-**Bước 3:** rehash bcrypt/PBKDF2 sau password verify thành công bằng salt mới và CAS; không hash chuỗi hash cũ.
+**Step 3:** rehash bcrypt/PBKDF2 after successful password verification using fresh salts and CAS; never hash old hash strings.
 
-**Bước 4:** reset các tài khoản không thể verify an toàn, có input truncation mơ hồ hoặc thuộc nhóm exposure cao.
+**Step 4:** reset accounts that cannot be safely verified, have ambiguous input truncation, or belong to high-exposure groups.
 
-**Bước 5:** cải thiện password guidance, blocklist password phổ biến và khuyến khích password manager/passphrase; triển khai MFA/passkey.
+**Step 5:** improve password guidance, blocklist common passwords, and encourage password managers/passphrases; deploy MFA/passkeys.
 
-**Bước 6:** bảo vệ backup/pepper, audit quyền đọc hash và session revocation nếu có khả năng dump đã bị lộ.
+**Step 6:** protect backups/peppers, audit hash read permissions, and revoke sessions if dump exposure is suspected.
 
-**Bước 7:** retest cùng budget và candidate strategies, đồng thời kiểm tra login latency/RAM/worker capacity.
+**Step 7:** retest with the same budget and candidate strategies while verifying login latency, RAM, and worker capacity.
 
-### Câu hỏi thảo luận
+### Discussion questions
 
-1. Vì sao 4 fixture bị crack trong Argon2id cohort không tự chứng minh Argon2id cost sai?
-2. Vì sao SHA-256 thuần cần migration ngay cả khi test budget không crack hết?
-3. Làm sao phân biệt cải thiện do KDF với cải thiện do password population?
-4. Khi nào nên rehash sau login và khi nào nên yêu cầu reset?
-5. Nếu pepper không bị lộ trong scenario DB-only, cần ghi giả định gì trong report?
-6. Vì sao cần retest cả offline cracking và server-side latency/resource sau khi tăng cost?
+1. Why do 4 cracked fixtures in the Argon2id cohort not automatically prove the Argon2id cost is wrong?
+2. Why does plain SHA-256 require migration even if the test budget did not crack all of them?
+3. How do you separate improvements due to the KDF from improvements due to the password population?
+4. When should you rehash on login vs. require a password reset?
+5. If the pepper was not exposed in a DB-only scenario, what assumptions must be documented in the report?
+6. Why must you retest both offline cracking resistance and server-side latency/resources after increasing cost?
 
-## 23. Checklist kiểm thử và câu hỏi tự đánh giá
+## 23. Testing checklist and self-assessment questions
 
-### Checklist test plan
+### Test plan checklist
 
-- [ ] Có threat model xác định dữ liệu attacker có thể lấy, hardware, thời gian, candidate source và pepper assumptions?
-- [ ] Chỉ dùng password/hash tổng hợp hoặc dữ liệu có ủy quyền rõ ràng?
-- [ ] Corpus có nhóm common-pattern, passphrase, random, Unicode, long input và legacy fixture?
-- [ ] Có ghi rõ phân bố, cách sinh, seed không bí mật và fixture ID?
-- [ ] Hash được tạo bằng thư viện thật, salt CSPRNG riêng và metadata đúng?
-- [ ] Đã phân biệt online guessing với offline cracking và không tính rate limit vào offline budget?
-- [ ] Đã test Argon2id, bcrypt, scrypt, PBKDF2 với profile/parameters đầy đủ?
-- [ ] Không so cost number trực tiếp giữa các thuật toán?
-- [ ] Có benchmark CPU/GPU/RAM/VRAM và p50/p95/p99 trên hardware/runtime được ghi nhận?
-- [ ] Có candidate strategy và budget giới hạn, tái lập được?
-- [ ] Tool support/format/mode được xác minh; unsupported format không bị hiểu nhầm là uncrackable?
-- [ ] Có kiểm tra salt uniqueness, text profile, Unicode, bcrypt 72-byte behavior?
-- [ ] Pepper được giả định tách biệt và không đưa production secret vào lab?
-- [ ] Có guard record cost/size trước KDF và xử lý unknown/deprecated scheme fail closed?
-- [ ] Có tách kết quả crack campaign khỏi KDF benchmark?
-- [ ] Report chỉ có aggregate/fixture ID, không có plaintext, raw hash, token hoặc pepper?
-- [ ] Có severity, owner, due date, remediation và retest plan?
-- [ ] Sau migration có test cross-version verify, CAS, session/revocation và worker capacity?
-- [ ] Nếu hash dump thực tế bị lộ, có playbook reset/revoke session/notify theo risk?
-- [ ] Corpus, output, temporary files và tool artifacts có retention/xóa phù hợp?
+- [ ] Is there a threat model specifying attacker-accessible data, hardware, time, candidate sources, and pepper assumptions?
+- [ ] Are only synthetic passwords/hashes or explicitly authorized data used?
+- [ ] Does the corpus include common-pattern, passphrase, random, Unicode, long input, and legacy fixtures?
+- [ ] Are distribution, generation method, non-secret seeds, and fixture IDs documented?
+- [ ] Were hashes generated using the real library, unique CSPRNG salts, and accurate metadata?
+- [ ] Are online guessing and offline cracking kept separate, without counting rate limits into the offline budget?
+- [ ] Were Argon2id, bcrypt, scrypt, and PBKDF2 tested with full profiles/parameters?
+- [ ] Are raw cost numbers avoided when comparing directly across algorithms?
+- [ ] Are CPU/GPU/RAM/VRAM and p50/p95/p99 benchmarked on documented hardware/runtime?
+- [ ] Are candidate strategies and bounded budgets reproducible?
+- [ ] Were tool support/formats/modes verified so unsupported formats are not mistaken for uncrackable?
+- [ ] Were salt uniqueness, text profiles, Unicode, and bcrypt 72-byte behavior tested?
+- [ ] Is pepper separation assumed and are production secrets kept out of the lab?
+- [ ] Are record cost/size guards enforced before KDF, and do unknown/deprecated schemes fail closed?
+- [ ] Are crack campaign results separated from KDF benchmarks?
+- [ ] Do reports contain only aggregate data and fixture IDs, with no plaintexts, raw hashes, tokens, or peppers?
+- [ ] Are severity, owner, due date, remediation, and retest plans included?
+- [ ] After migration, were cross-version verification, CAS, session/revocation, and worker capacity tested?
+- [ ] If a real hash dump is exposed, is there a risk-based playbook for resets, session revocation, and notification?
+- [ ] Do the corpus, outputs, temporary files, and tool artifacts have proper retention and deletion controls?
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-1. Offline cracking khác online guessing ở điểm nào?
-2. Vì sao rate limiting không ngăn attacker thử hash từ database dump?
-3. Salt giúp chống điều gì và không giúp điều gì?
-4. Vì sao một wordlist không tìm được password không chứng minh password không thể crack?
-5. Entropy lý thuyết của chuỗi random khác password do con người tự chọn ra sao?
-6. Vì sao Argon2id/scrypt được gọi là memory-hard?
-7. bcrypt cost và PBKDF2 iterations tác động tới tài nguyên chính nào?
-8. Tại sao không so trực tiếp Argon2id m/t/p với bcrypt cost hoặc PBKDF2 iterations?
-9. Pepper khác salt thế nào và cần được quản lý ở đâu?
-10. Tại sao password corpus cần nhiều nhóm thay vì chỉ random strings?
-11. Crack coverage 3.6% trong lab có ý nghĩa gì và không chứng minh điều gì?
-12. Vì sao cần ghi hardware, tool version, candidate strategy và budget?
-13. Một tool báo unsupported format có nghĩa hash đó an toàn không?
-14. Tại sao bcrypt input 72 byte cần test theo lịch sử thư viện?
-15. Vì sao Unicode normalization phải là một phần của fixture?
-16. Khi nào rehash sau login là phù hợp và vì sao không hash encoded hash cũ?
-17. Nếu pepper bị lộ cùng backup, giả định threat model thay đổi thế nào?
-18. Vì sao tăng KDF cost phải benchmark cả attacker resistance và server capacity?
-19. Những chỉ số nào cần đưa vào report để nhóm khác có thể tái lập?
-20. Sau khi tìm thấy password yếu trong fixture, remediation nào cần xem xét ngoài nâng KDF?
+1. How does offline cracking differ from online guessing?
+2. Why does rate limiting fail to stop an attacker from testing hashes from a database dump?
+3. What does a salt protect against, and what does it not protect against?
+4. Why does a wordlist finding zero passwords not prove a password cannot be cracked?
+5. How does the theoretical entropy of a random string differ from a human-chosen password?
+6. Why are Argon2id and scrypt called memory-hard?
+7. Which primary resource do bcrypt cost and PBKDF2 iterations impact?
+8. Why should you not directly compare Argon2id m/t/p against bcrypt cost or PBKDF2 iterations?
+9. How does a pepper differ from a salt, and where should it be managed?
+10. Why does a password corpus need multiple groups instead of only random strings?
+11. What does a 3.6% crack coverage in a lab test mean, and what does it fail to prove?
+12. Why must hardware, tool versions, candidate strategies, and budgets be recorded?
+13. Does a tool reporting an unsupported format mean the hash is secure?
+14. Why must bcrypt 72-byte input behavior be tested against the library's history?
+15. Why must Unicode normalization be included in fixtures?
+16. When is rehash-on-login appropriate, and why should you never hash an old encoded hash?
+17. If a pepper is exposed alongside a backup, how does the threat model assumption change?
+18. Why must raising KDF cost involve benchmarking both attacker resistance and server capacity?
+19. Which metrics must be included in a report so another team can reproduce the test?
+20. After finding weak passwords in fixtures, what remediations beyond raising KDF cost should be considered?
 
-**Ghi nhớ:** kiểm thử offline cracking resistance phải đánh giá cả **password population, KDF profile và attacker budget**. Argon2id/scrypt tăng chi phí bằng memory-hardness; bcrypt/PBKDF2 tăng công việc CPU; salt CSPRNG riêng bảo đảm mỗi record có salt riêng; pepper chỉ có giá trị khi được bảo vệ độc lập. Hãy dùng corpus tổng hợp, campaign có giới hạn, benchmark tái lập, report aggregate và remediation cụ thể. Không để một lần chạy wordlist hoặc một tỷ lệ crack nhỏ tạo cảm giác an toàn giả. Kết hợp KDF phù hợp, mật khẩu khó đoán/passphrase, MFA/passkey, bảo vệ database/backup và quy trình migration để giảm rủi ro từ bản hash bị đánh cắp.
+**Key takeaway:** Testing offline cracking resistance must evaluate the **password population, KDF profile, and attacker budget** together. Argon2id/scrypt raise costs via memory-hardness; bcrypt/PBKDF2 increase CPU work; unique CSPRNG salts ensure every record has its own salt; a pepper adds value only when protected independently. Use a synthetic corpus, bounded campaigns, reproducible benchmarks, aggregate reporting, and concrete remediation. Never let a single wordlist run or a low crack percentage create a false sense of security. Combine an appropriate KDF, strong passwords/passphrases, MFA/passkeys, database/backup protection, and a migration process to reduce the risk of stolen password hashes.

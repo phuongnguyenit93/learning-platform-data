@@ -1,449 +1,449 @@
-# Phishing-resistant authenticator — Bộ xác thực chống phishing
- 
-> **Chương:** Chống phishing  
-> **Chủ đề:** Phishing-resistant authenticator
+# Phishing-resistant authenticator
 
-**Phishing-resistant authenticator** là phương thức xác thực được thiết kế để ngăn kẻ tấn công lấy được bằng chứng đăng nhập có thể dùng lại khi lừa người dùng truy cập một trang giả mạo hoặc chuyển tiếp phiên đăng nhập qua máy chủ trung gian. Điểm cốt lõi là bằng chứng xác thực được ràng buộc với đúng relying party (RP), origin hoặc kênh xác thực dự kiến, thay vì chỉ dựa vào một bí mật mà người dùng có thể nhập vào bất kỳ trang web nào.
+> **Chapter:** Phishing defense  
+> **Topic:** Phishing-resistant authenticator
 
-Passkey và security key dựa trên FIDO2/WebAuthn là những ví dụ phổ biến. Khi người dùng xác thực tại đúng website, authenticator ký một challenge gắn với RP ID; trình duyệt cung cấp origin của trang; server kiểm tra chữ ký, challenge, RP ID hash và các điều kiện giao thức. Một trang phishing ở domain khác không thể yêu cầu authenticator tạo assertion hợp lệ cho RP thật. Certificate-based authentication cũng có thể chống phishing khi private key được dùng trong mutual TLS hoặc giao thức có channel binding được cấu hình đúng.
+A **phishing-resistant authenticator** is an authentication method designed to prevent attackers from capturing reusable login proof when tricking users into visiting a spoofed site or relaying a login session through an intermediary server. The core principle is that authentication proof is bound to the intended relying party (RP), origin, or authentication channel, rather than relying solely on a secret a user could type into any website.
 
-Không phải mọi phương thức có hai yếu tố, sinh mã dùng một lần hoặc có thông báo push đều chống phishing. SMS OTP, email OTP, TOTP và push approval thông thường có thể bị phishing hoặc relay theo thời gian thực. Mức bảo vệ thực tế còn phụ thuộc vào enrollment, recovery, verifier, domain/origin, quản lý khóa, thiết bị và cách ứng dụng sử dụng kết quả xác thực.
+Passkeys and security keys based on FIDO2/WebAuthn are common examples. When a user authenticates at the genuine website, the authenticator signs a challenge bound to the RP ID; the browser supplies the page's origin; the server verifies the signature, challenge, RP ID hash, and protocol conditions. A phishing site on another domain cannot ask the authenticator to create a valid assertion for the real RP. Certificate-based authentication can also be phishing-resistant when the private key is used in properly configured mutual TLS or channel-bound protocols.
 
-Bài học thuộc module **SECURITY_AUTHENTICATION_FUNDAMENTALS**, kết nối password, MFA, passkey, certificate, token, session, SSO và recovery. Trọng tâm là hiểu cơ chế ràng buộc RP, lựa chọn authenticator phù hợp, xác minh đúng giao thức và giữ toàn bộ vòng đời danh tính ở mức bảo đảm tương ứng.
+Not every method involving two factors, one-time codes, or push notifications is phishing-resistant. SMS OTP, email OTP, TOTP, and standard push approvals can be phished or relayed in real time. Effective protection also depends on enrollment, recovery, the verifier, domain/origin hygiene, key management, devices, and how the application consumes authentication results.
 
-## 1. Kết quả học tập
+This lesson belongs to the **SECURITY_AUTHENTICATION_FUNDAMENTALS** module, connecting passwords, MFA, passkeys, certificates, tokens, sessions, SSO, and recovery. The focus is understanding RP-binding mechanisms, selecting appropriate authenticators, performing proper protocol validation, and maintaining commensurate assurance across the entire identity lifecycle.
 
-Sau bài học, người học có thể:
+## 1. Learning Outcomes
 
-1. Giải thích phishing-resistant authentication và phân biệt nó với MFA thông thường.
-2. Mô tả cách FIDO2/WebAuthn ràng buộc assertion với RP ID, origin và challenge.
-3. Phân biệt passkey đồng bộ, passkey gắn thiết bị và security key vật lý.
-4. Giải thích user presence, user verification, authenticator data và chữ ký assertion.
-5. Xác định vì sao SMS OTP, email OTP, TOTP và push thông thường có thể bị relay/phishing.
-6. Đánh giá certificate-based authentication và điều kiện để private key được ràng buộc với đúng dịch vụ.
-7. Thiết kế enrollment, authentication, step-up, recovery và revocation cho authenticator chống phishing.
-8. Kiểm tra token/assertion và authentication context trước khi tạo session hoặc cấp quyền.
-9. Xây dựng threat model và test plan chống lookalike domain, reverse proxy phishing và credential relay.
+After this lesson, learners can:
 
-## 2. Phishing-resistant authentication giải quyết điều gì?
+1. Explain phishing-resistant authentication and distinguish it from standard MFA.
+2. Describe how FIDO2/WebAuthn binds assertions to RP ID, origin, and challenge.
+3. Distinguish synced passkeys, device-bound passkeys, and physical security keys.
+4. Explain user presence, user verification, authenticator data, and assertion signatures.
+5. Identify why SMS OTP, email OTP, TOTP, and standard push can be relayed/phished.
+6. Evaluate certificate-based authentication and conditions required to bind private keys to the right service.
+7. Design enrollment, authentication, step-up, recovery, and revocation for phishing-resistant authenticators.
+8. Validate tokens/assertions and authentication context before creating sessions or granting access.
+9. Build threat models and test plans against lookalike domains, reverse proxy phishing, and credential relay.
 
-Phishing thường dụ người dùng nhập password, OTP hoặc thông tin đăng nhập vào một website do attacker kiểm soát. Một số cuộc tấn công dùng reverse proxy để chuyển tiếp request tới website thật, lấy cookie hoặc token sau khi người dùng hoàn tất MFA. Vì người dùng đang tương tác với một trang trông giống dịch vụ thật, các phương thức dựa trên bí mật có thể bị lừa cung cấp bằng chứng hợp lệ.
+## 2. What Does Phishing-Resistant Authentication Solve?
 
-Một authenticator chống phishing tạo bằng chứng phụ thuộc vào danh tính của RP hoặc kênh xác thực. Người dùng không phải tự nhận biết domain giả bằng mắt trong từng lần đăng nhập; trình duyệt và authenticator tham gia kiểm tra ràng buộc kỹ thuật.
+Phishing often tricks users into entering passwords, OTPs, or credentials on an attacker-controlled website. Some attacks use a reverse proxy to forward requests to the real website, capturing cookies or tokens after the user completes MFA. Because the user interacts with a site resembling the real service, secret-based methods can be tricked into supplying valid proof.
 
-### 2.1. Mục tiêu bảo vệ
+A phishing-resistant authenticator produces proof dependent on the identity of the RP or authentication channel. Users do not have to visually spot fake domains on every single login; the browser and authenticator participate in enforcing technical bindings.
 
-- Ngăn credential hoặc assertion của RP thật được tạo cho domain giả;
-- Giảm khả năng attacker relay challenge/response qua proxy trung gian;
-- Ngăn password hoặc OTP bị thu thập rồi tái sử dụng ở dịch vụ thật;
-- Hỗ trợ xác thực mạnh cho quản trị viên và thao tác nhạy cảm;
-- Giảm phụ thuộc vào khả năng người dùng nhận diện giao diện giả.
+### 2.1. Protection Goals
 
-### 2.2. Những gì phương thức này không tự giải quyết
+- Prevent credentials or assertions for the real RP from being generated for a fake domain;
+- Reduce the attacker's ability to relay challenges/responses via an intermediary proxy;
+- Prevent passwords or OTPs from being harvested and replayed on the real service;
+- Support strong authentication for administrators and sensitive actions;
+- Reduce reliance on users' ability to spot counterfeit UIs.
 
-Phishing resistance không tự ngăn:
+### 2.2. What This Method Does Not Solve on Its Own
 
-- Malware hoặc attacker kiểm soát thiết bị người dùng;
-- Session cookie bị đánh cắp sau khi đăng nhập;
-- Lỗ hổng XSS hoặc lỗi authorization trong ứng dụng thật;
-- Người dùng bị lừa tự phê duyệt một hành động trong ứng dụng thật;
-- Account recovery yếu hoặc helpdesk bị social engineering;
-- Enrollment passkey trái phép khi attacker đã chiếm session;
-- Endpoint hoặc RP server bị compromise.
+Phishing resistance does not independently prevent:
 
-Do đó, cần kết hợp với session protection, endpoint security, authorization, recovery controls và giám sát hành vi.
+- Malware or attackers controlling the user's device;
+- Session cookies stolen after sign-in;
+- XSS vulnerabilities or authorization flaws in the real application;
+- Users being tricked into approving an action on the real application;
+- Weak account recovery or social engineering of the helpdesk;
+- Unauthorized passkey enrollment when an attacker already holds a session;
+- Compromise of the endpoint or RP server.
 
-## 3. Phân biệt phishing-resistant với MFA
+Therefore, it must be combined with session protection, endpoint security, authorization, recovery controls, and behavioral monitoring.
 
-MFA mô tả việc kết hợp nhiều yếu tố hoặc phương thức xác thực. Phishing resistance mô tả khả năng chống việc attacker lừa người dùng cung cấp bằng chứng cho một RP giả. Hai khái niệm liên quan nhưng không đồng nghĩa.
+## 3. Distinguishing Phishing-Resistant from MFA
 
-| Phương thức | Có thể dùng MFA? | Phishing resistance |
+MFA describes combining multiple authentication factors or methods. Phishing resistance describes the ability to resist an attacker tricking the user into supplying proof for a fake RP. The two concepts are related but not synonymous.
+
+| Method | Can be used as MFA? | Phishing resistance |
 | --- | --- | --- |
-| Password đơn lẻ | Không | Không |
-| Password + SMS OTP | Có | Không; OTP có thể bị relay hoặc SIM swap |
-| Password + email OTP | Có | Không; mailbox và mã có thể bị phishing |
-| Password + TOTP | Có | Không; mã TOTP có thể bị proxy phishing theo thời gian thực |
-| Push approval thông thường | Có thể | Không mặc định; có thể bị push fatigue hoặc social engineering |
-| Push với number matching/context | Có thể | Giảm một số rủi ro nhưng không mặc định tương đương FIDO/WebAuthn |
-| Passkey/WebAuthn | Có thể là passwordless hoặc kết hợp với yếu tố kích hoạt local | Có khả năng chống phishing nhờ ràng buộc RP/origin |
-| FIDO2 security key | Có thể | Có khả năng chống phishing nhờ ràng buộc RP |
-| Client certificate qua mutual TLS | Có thể | Có thể chống phishing khi private key, TLS endpoint và mapping được ràng buộc đúng |
+| Password alone | No | No |
+| Password + SMS OTP | Yes | No; OTP can be relayed or SIM-swapped |
+| Password + email OTP | Yes | No; mailbox and code can be phished |
+| Password + TOTP | Yes | No; TOTP codes can be proxy-phished in real time |
+| Standard push approval | Yes | Not by default; vulnerable to push fatigue or social engineering |
+| Push with number matching/context | Yes | Reduces some risks, not equivalent to FIDO/WebAuthn by default |
+| Passkey/WebAuthn | Can be passwordless or combined with a local activation factor | Phishing-resistant via RP/origin binding |
+| FIDO2 security key | Yes | Phishing-resistant via RP binding |
+| Client certificate over mutual TLS | Yes | Can be phishing-resistant when private key, TLS endpoint, and mapping are properly bound |
 
-### 3.1. OTP dùng một lần vẫn có thể bị phishing
+### 3.1. One-Time Codes Can Still Be Phished
 
-One-time chỉ có nghĩa mã được thiết kế để không dùng lại theo quy tắc hoặc cửa sổ thời gian. Nó không có nghĩa mã được ràng buộc với domain thật. Attacker có thể mở phiên đăng nhập thật ở phía server, yêu cầu nạn nhân nhập TOTP vào trang giả và chuyển tiếp mã ngay lập tức.
+"One-time" only means the code is designed not to be reused under rules or time windows. It does not mean the code is bound to the real domain. An attacker can open a real login session server-side, prompt the victim to enter TOTP on a fake site, and immediately forward the code.
 
-### 3.2. Push không tự động chống phishing
+### 3.2. Push Does Not Automatically Resist Phishing
 
-Thông báo “Approve sign-in?” có thể bị spam cho tới khi người dùng bấm đồng ý. Number matching và hiển thị ngữ cảnh giúp giảm push fatigue, nhưng vẫn cần đánh giá cách thiết bị xác minh giao dịch và liệu response có ràng buộc với đúng RP/session hay không.
+"Approve sign-in?" prompts can be spammed until the user taps approve. Number matching and contextual display mitigate push fatigue, yet one must still evaluate how the device verifies the transaction and whether the response is bound to the right RP/session.
 
-## 4. Mô hình trust: RP, browser và authenticator
+## 4. Trust Model: RP, Browser, and Authenticator
 
-Trong WebAuthn, ba thành phần phối hợp:
+In WebAuthn, three components cooperate:
 
-- **Relying Party (RP):** website/dịch vụ đăng ký credential và xác minh assertion;
-- **Browser/User Agent:** kiểm soát origin của trang và giao tiếp với authenticator;
-- **Authenticator:** giữ private key và tạo chữ ký cho challenge theo RP.
+- **Relying Party (RP):** the website/service registering credentials and verifying assertions;
+- **Browser/User Agent:** enforces the page's origin and communicates with the authenticator;
+- **Authenticator:** holds the private key and generates signatures for challenges scoped to the RP.
 
 ~~~mermaid
 sequenceDiagram
-    participant U as Người dùng
+    participant U as User
     participant B as Browser
     participant R as RP server
     participant A as Authenticator
-    U->>B: Mở website thật
-    B->>R: Bắt đầu đăng nhập
-    R-->>B: Challenge và RP configuration
-    B->>A: Yêu cầu xác thực cho RP ID
-    A->>A: Xác minh user presence/verification
-    A-->>B: Assertion có chữ ký
-    B->>R: Gửi assertion và client data
-    R->>R: Kiểm tra challenge, origin, RP ID hash và signature
-    R-->>B: Authentication thành công
+    U->>B: Open real website
+    B->>R: Start sign-in
+    R-->>B: Challenge and RP configuration
+    B->>A: Request authentication for RP ID
+    A->>A: Verify user presence/verification
+    A-->>B: Signed assertion
+    B->>R: Submit assertion and client data
+    R->>R: Verify challenge, origin, RP ID hash, and signature
+    R-->>B: Authentication successful
 ~~~
 
-Private key không được gửi tới website. Server lưu public key và thông tin credential cần thiết. Trình duyệt lấy origin từ ngữ cảnh trang và authenticator tạo assertion cho RP ID hợp lệ.
+The private key is never sent to the website. The server stores the public key and necessary credential metadata. The browser derives the origin from the page context and the authenticator signs assertions for the valid RP ID.
 
-### 4.1. Vì sao domain giả không dùng được passkey của domain thật?
+### 4.1. Why Can a Fake Domain Not Use the Real Domain's Passkey?
 
-Một passkey được đăng ký với RP ID cụ thể, ví dụ domain của dịch vụ. Khi trang giả ở domain khác yêu cầu WebAuthn, browser không cho trang đó sử dụng credential của RP thật. Authenticator cũng đưa RP ID hash vào authenticator data; RP server xác minh giá trị này.
+A passkey is registered to a specific RP ID, such as the service's domain. When a fake page on another domain invokes WebAuthn, the browser prevents that page from using credentials belonging to the real RP. The authenticator also embeds the RP ID hash in authenticator data; the RP server verifies this value.
 
-Attacker có thể tạo trang có giao diện giống hệt, nhưng không thể chỉ bằng giao diện khiến authenticator ký assertion cho RP ID thật từ origin giả.
+An attacker can build an identical-looking page, yet cannot via UI alone compel the authenticator to sign an assertion for the real RP ID from a fake origin.
 
-### 4.2. Origin và RP ID
+### 4.2. Origin and RP ID
 
-Origin gồm scheme, host và port theo mô hình bảo mật của browser. RP ID thường là domain hiện tại hoặc một domain cha được phép theo quy tắc WebAuthn; không phải URL tùy ý. Server phải cấu hình RP ID và origin allowlist chính xác, tránh chấp nhận origin rộng hơn phạm vi cần thiết.
+Origin consists of scheme, host, and port per the browser security model. RP ID is typically the current domain or an allowed parent domain per WebAuthn rules; it is not an arbitrary URL. The server must configure an exact RP ID and origin allowlist, avoiding accepting origins broader than necessary.
 
-Không dùng wildcard domain tùy tiện. Nếu nhiều subdomain cùng chia sẻ RP ID, cần hiểu ranh giới trust: compromise một subdomain có thể làm tăng rủi ro cho các ứng dụng cùng phạm vi RP ID.
+Never use arbitrary domain wildcards. If multiple subdomains share an RP ID, understand the trust boundary: compromising one subdomain can increase risk for other applications sharing the RP ID scope.
 
-## 5. FIDO2, WebAuthn và CTAP
+## 5. FIDO2, WebAuthn, and CTAP
 
-**FIDO2** là tập công nghệ xác thực dựa trên public-key. Hai thành phần chính:
+**FIDO2** is a suite of public-key authentication technologies. Two primary components:
 
-- **WebAuthn:** API và giao thức giữa website/browser với authenticator;
-- **CTAP (Client to Authenticator Protocol):** giao tiếp giữa client/platform và roaming authenticator như security key.
+- **WebAuthn:** the API and protocol between websites/browsers and authenticators;
+- **CTAP (Client to Authenticator Protocol):** communication between client/platform and roaming authenticators such as security keys.
 
-Authenticator có thể tích hợp trong thiết bị (platform authenticator) hoặc là thiết bị rời (roaming authenticator).
+Authenticators can be integrated into the device (platform authenticator) or external hardware (roaming authenticator).
 
-### 5.1. Platform authenticator
+### 5.1. Platform Authenticator
 
-Platform authenticator nằm trong hoặc được quản lý bởi thiết bị, ví dụ cơ chế bảo vệ khóa của hệ điều hành. Người dùng có thể kích hoạt bằng biometric hoặc PIN local. Private key được bảo vệ bởi phần cứng/secure environment theo khả năng nền tảng.
+A platform authenticator resides in or is managed by the device, such as OS key protection mechanisms. Users can activate it with biometrics or a local PIN. The private key is protected by hardware/secure environments according to platform capabilities.
 
-### 5.2. Roaming authenticator
+### 5.2. Roaming Authenticator
 
-Security key vật lý có thể kết nối USB, NFC hoặc BLE tùy thiết bị. Người dùng mang key giữa nhiều máy. Đây là lựa chọn hữu ích cho quản trị viên hoặc môi trường cần key dự phòng tách biệt.
+Physical security keys can connect via USB, NFC, or BLE depending on the device. Users carry the key across multiple machines. This is useful for administrators or environments requiring separate backup keys.
 
-### 5.3. Vai trò của PIN và biometric
+### 5.3. Role of PIN and Biometrics
 
-PIN/biometric thường dùng để mở khóa hoặc kích hoạt authenticator local. Dữ liệu biometric không được gửi tới RP như một mật khẩu; authenticator báo trạng thái user verification qua flag. Chất lượng bảo vệ phụ thuộc vào implementation của thiết bị, secure hardware và policy nền tảng.
+PINs/biometrics are typically used to unlock or activate the local authenticator. Biometric data is not sent to the RP like a password; the authenticator signals user verification status via a flag. Protection quality depends on device implementation, secure hardware, and platform policy.
 
-## 6. Passkey: đồng bộ và gắn thiết bị
+## 6. Passkeys: Synced and Device-Bound
 
-Passkey là credential dựa trên public-key, được quản lý để người dùng đăng nhập không cần nhập password. Passkey có thể đồng bộ giữa thiết bị qua hệ sinh thái hoặc chỉ gắn với một authenticator/thiết bị.
+A passkey is a public-key credential managed so users can sign in without typing a password. Passkeys can sync across devices through a platform ecosystem or remain bound to a single authenticator/device.
 
-### 6.1. Synced passkey
+### 6.1. Synced Passkeys
 
-Synced passkey có thể được đồng bộ an toàn qua tài khoản của nhà cung cấp nền tảng. Ưu điểm là người dùng đổi hoặc mất một thiết bị vẫn có thể dùng thiết bị khác đã đồng bộ. Bảo đảm phụ thuộc vào bảo mật tài khoản đồng bộ, cơ chế mã hóa, recovery và thiết bị được tin cậy.
+Synced passkeys can be securely synchronized through a platform provider's account. The benefit is that if a user replaces or loses a device, they can still use another synced device. Assurance depends on sync account security, encryption mechanisms, recovery, and trusted devices.
 
-Không giả định synced passkey luôn có mức bảo vệ phần cứng hoặc device binding giống nhau giữa các nền tảng. Cần đánh giá threat model và policy của hệ sinh thái.
+Do not assume all synced passkeys offer identical hardware protection or device binding across platforms. Evaluate the ecosystem's threat model and policy.
 
-### 6.2. Device-bound credential
+### 6.2. Device-Bound Credentials
 
-Credential gắn thiết bị có private key không được đồng bộ theo cách người dùng có thể tự khôi phục trên thiết bị khác. Nó có thể phù hợp cho môi trường quản lý chặt, nhưng tăng rủi ro lockout nếu thiết bị hỏng hoặc mất. Cần phương án dự phòng và quy trình recovery.
+Device-bound credentials store private keys without user-recoverable syncing to other devices. They suit strictly managed environments, yet increase lockout risk if a device is damaged or lost. Backup options and recovery procedures are necessary.
 
-### 6.3. Security key dự phòng
+### 6.3. Backup Security Keys
 
-Với tài khoản nhạy cảm, có thể đăng ký ít nhất hai security key hoặc một passkey chính cùng một key dự phòng. Key dự phòng nên được cất tách biệt và kiểm tra định kỳ. Gỡ key bị mất ở RP ngay cả khi chưa thể xóa private key trên thiết bị.
+For sensitive accounts, register at least two security keys or one primary passkey plus a backup key. Backup keys should be stored separately and tested periodically. Remove lost keys at the RP even when the private key cannot be wiped remotely from the device.
 
-## 7. User presence và user verification
+## 7. User Presence and User Verification
 
-WebAuthn phân biệt hai khái niệm:
+WebAuthn distinguishes two concepts:
 
-- **User presence (UP):** có thao tác chứng minh người dùng hiện diện, ví dụ chạm security key;
-- **User verification (UV):** authenticator xác minh người dùng cục bộ bằng PIN, biometric hoặc phương thức được thiết bị hỗ trợ.
+- **User presence (UP):** an action proving a user is present, such as touching a security key;
+- **User verification (UV):** the authenticator locally verifies the user via PIN, biometrics, or device-supported methods.
 
-UP không tự chứng minh người đang chạm key là chủ tài khoản. UV tăng bảo đảm rằng người dùng đã qua bước xác minh local. RP có thể yêu cầu UV theo mức nhạy cảm.
+UP alone does not prove the person touching the key is the account owner. UV increases assurance that the user passed local verification. The RP can require UV based on sensitivity level.
 
-### 7.1. UV không phải identity proofing
+### 7.1. UV Is Not Identity Proofing
 
-UV cho biết authenticator đã xác minh người sử dụng thiết bị theo cơ chế local. Nó không chứng minh danh tính pháp lý, chức danh hoặc tenant membership. Những điều đó cần enrollment/identity proofing và authorization riêng.
+UV indicates the authenticator verified the device user locally. It does not prove legal identity, job title, or tenant membership. Those require separate enrollment/identity proofing and authorization.
 
-### 7.2. Không tự diễn giải biometric
+### 7.2. Do Not Over-Interpret Biometrics
 
-RP thường chỉ nhận flag UV, không nhận mẫu vân tay/khuôn mặt. Không kết luận thiết bị sử dụng loại biometric cụ thể nếu giao thức không cung cấp bằng chứng đó.
+The RP typically receives only a UV flag, not fingerprint/facial templates. Never infer that the device used a specific biometric modality if the protocol does not supply that proof.
 
-## 8. WebAuthn registration: enrollment an toàn
+## 8. WebAuthn Registration: Secure Enrollment
 
-Registration gắn một public key credential với account và RP. Đây là thao tác nhạy cảm vì attacker có thể thêm credential của họ nếu đã chiếm session.
+Registration binds a public key credential to an account and RP. This is a sensitive operation because an attacker could add their own credential if they already hijacked a session.
 
-### 8.1. Quy trình registration
+### 8.1. Registration Flow
 
-1. Người dùng đăng nhập bằng phương thức hiện có đủ tin cậy.
-2. RP kiểm tra account state và yêu cầu reauthentication/step-up nếu policy cần.
-3. RP sinh challenge ngẫu nhiên, lưu transaction có TTL và gắn với account/session.
-4. Browser gọi WebAuthn API với RP ID và user context.
-5. Authenticator tạo key pair; private key ở authenticator.
-6. Browser gửi attestation/registration response tới RP.
-7. RP xác minh challenge, origin, RP ID hash, flags và cấu trúc dữ liệu.
-8. RP kiểm tra credential ID chưa gắn với principal khác theo policy.
-9. RP lưu credential ID, public key và metadata cần thiết.
-10. RP thông báo người dùng và ghi audit.
+1. User signs in with an existing, sufficiently trusted method.
+2. RP checks account state and requires re-authentication/step-up if policy dictates.
+3. RP generates a random challenge, stores a transaction with a TTL, and binds it to the account/session.
+4. Browser calls the WebAuthn API with the RP ID and user context.
+5. Authenticator creates a key pair; the private key stays on the authenticator.
+6. Browser sends the attestation/registration response to the RP.
+7. RP validates challenge, origin, RP ID hash, flags, and data structure.
+8. RP verifies the credential ID is not bound to another principal per policy.
+9. RP stores the credential ID, public key, and necessary metadata.
+10. RP notifies the user and writes an audit record.
 
 ### 8.2. Attestation
 
-Attestation có thể cung cấp thông tin về authenticator model/provenance theo format và policy. Không phải ứng dụng nào cũng cần attestation; nhiều passkey consumer dùng attestation none hoặc anonymized để giảm theo dõi thiết bị.
+Attestation can provide authenticator model/provenance information per format and policy. Not every application needs attestation; many consumer passkeys use `none` or anonymized attestation to reduce device tracking.
 
-Attestation không tự chứng minh danh tính người dùng. Nếu yêu cầu authenticator được quản lý, cần xác định attestation trust anchors, metadata, privacy impact và quy trình xử lý thiết bị không được nhận diện.
+Attestation does not by itself prove user identity. If requiring managed authenticators, define attestation trust anchors, metadata, privacy impact, and handling for unrecognized devices.
 
-### 8.3. Chống enrollment hijacking
+### 8.3. Preventing Enrollment Hijacking
 
-- Yêu cầu xác thực lại bằng factor đã tồn tại;
-- Không cho passkey mới tự xác minh thao tác thêm chính nó;
-- Challenge gắn account, session, origin và purpose;
-- Gửi thông báo tới kênh đã đăng ký;
-- Có audit và cách thu hồi credential mới;
-- Với account đặc quyền, cân nhắc approval hoặc cooldown.
+- Require re-authentication with an existing factor;
+- Do not allow a new passkey to self-verify adding itself;
+- Bind challenges to account, session, origin, and purpose;
+- Send notifications to pre-registered channels;
+- Maintain auditing and a way to revoke newly added credentials;
+- For privileged accounts, consider approvals or cooldowns.
 
-## 9. WebAuthn authentication: assertion và validation
+## 9. WebAuthn Authentication: Assertion and Validation
 
-Khi đăng nhập, RP sinh challenge mới. Authenticator ký dữ liệu gắn với RP và challenge; server xác minh chữ ký bằng public key đã lưu.
+During sign-in, the RP generates a fresh challenge. The authenticator signs data bound to the RP and challenge; the server verifies the signature using the stored public key.
 
-### 9.1. Các thành phần quan trọng
+### 9.1. Key Components
 
-- **challenge:** giá trị ngẫu nhiên, một lần, có TTL;
-- **clientDataJSON:** chứa type, challenge, origin và dữ liệu client;
-- **authenticatorData:** chứa RP ID hash, flags và sign counter/extension data;
-- **signature:** chữ ký bằng private key của credential;
-- **credential ID:** xác định credential public key tương ứng;
-- **userHandle:** có thể giúp xác định account trong discoverable credential flow.
+- **challenge:** random, single-use value with TTL;
+- **clientDataJSON:** contains `type`, `challenge`, `origin`, and client data;
+- **authenticatorData:** contains RP ID hash, flags, and sign counter/extension data;
+- **signature:** signature produced by the credential's private key;
+- **credential ID:** identifies the corresponding credential public key;
+- **userHandle:** can help identify the account in discoverable credential flows.
 
-### 9.2. Các bước server phải xác minh
+### 9.2. Checks the Server Must Enforce
 
-1. Challenge khớp transaction đang chờ và chưa được dùng;
-2. Type đúng là webauthn.get cho assertion;
-3. Origin nằm trong allowlist chính xác;
-4. RP ID hash khớp RP ID đã cấu hình;
-5. Chữ ký hợp lệ với public key đã đăng ký;
-6. User presence và user verification đáp ứng policy;
-7. Credential ID thuộc account/principal phù hợp;
-8. Transaction còn hạn, chưa consumed và gắn với đúng session/client;
-9. Sign counter hoặc metadata được xử lý theo đặc tính authenticator.
+1. Challenge matches a pending transaction and has not been used;
+2. `type` is `webauthn.get` for an assertion;
+3. Origin is in an exact allowlist;
+4. RP ID hash matches the configured RP ID;
+5. Signature is valid under the registered public key;
+6. User presence and user verification satisfy policy;
+7. Credential ID belongs to the appropriate account/principal;
+8. Transaction is unexpired, unconsumed, and bound to the right session/client;
+9. Sign counter or metadata is handled according to authenticator characteristics.
 
-Sign counter có thể không tăng như mong đợi ở một số synced passkey hoặc authenticator phân tán. Không dùng counter như biện pháp duy nhất để kết luận clone; hiểu profile thiết bị và áp dụng các kiểm tra khác.
+Sign counters may not increment as expected on certain synced passkeys or distributed authenticators. Do not use the counter as the sole indicator to conclude cloning; understand device profiles and apply other checks.
 
-### 9.3. Không chỉ kiểm tra chữ ký
+### 9.3. Do Not Check Signatures Alone
 
-Chữ ký hợp lệ nhưng challenge sai, origin không đúng hoặc RP ID hash không khớp vẫn phải bị từ chối. Chữ ký chỉ là một phần của xác minh giao thức.
+A valid signature with the wrong challenge, wrong origin, or mismatched RP ID hash must still be rejected. Signature validation is only one part of protocol verification.
 
-## 10. Certificate-based authentication
+## 10. Certificate-Based Authentication
 
-Certificate-based authentication có thể chống phishing khi client chứng minh quyền kiểm soát private key trong một kênh được ràng buộc với đúng server/service.
+Certificate-based authentication can resist phishing when the client proves possession of a private key over a channel bound to the right server/service.
 
 ### 10.1. Mutual TLS
 
-Trong mutual TLS (mTLS), server yêu cầu client certificate trong TLS handshake. Client ký dữ liệu handshake bằng private key tương ứng. Bằng chứng này gắn với kết nối TLS tới server có certificate/hostname cụ thể; một website phishing ở hostname khác không thể đơn giản nhận certificate assertion cho hostname thật nếu trust và hostname verification được cấu hình đúng.
+In mutual TLS (mTLS), the server requests a client certificate during the TLS handshake. The client signs handshake data using the corresponding private key. This proof is bound to the TLS connection to a server with a specific certificate/hostname; a phishing website on another hostname cannot simply receive a certificate assertion meant for the real hostname if trust and hostname verification are configured properly.
 
-### 10.2. Điều kiện bảo vệ
+### 10.2. Protection Conditions
 
-- Client private key được bảo vệ trong smart card, TPM, HSM hoặc keystore phù hợp;
-- Server xác minh certificate chain tới trust anchor được cấu hình;
-- Kiểm tra hostname/server identity và TLS handshake;
-- Kiểm tra EKU, key usage, subject/SAN và mapping tới principal;
-- Có quy trình certificate expiry, CRL/OCSP hoặc revocation policy;
-- Không cho certificate từ CA không được tin cậy;
-- Bảo vệ private key khỏi export hoặc sao chép nếu policy yêu cầu.
+- Client private key is protected in a smart card, TPM, HSM, or appropriate keystore;
+- Server verifies certificate chain up to configured trust anchors;
+- Verify hostname/server identity and TLS handshake;
+- Validate EKU, key usage, subject/SAN, and mapping to principal;
+- Maintain certificate expiry, CRL/OCSP, or revocation policy processes;
+- Disallow certificates from untrusted CAs;
+- Protect private keys from export or duplication when policy requires.
 
-### 10.3. Smart card/PIV
+### 10.3. Smart Card/PIV
 
-Smart card có thể giữ private key và yêu cầu PIN local để thực hiện thao tác ký. Nó hữu ích trong môi trường enterprise hoặc quản trị. Tuy nhiên, certificate enrollment, PIN reset, card issuance và revocation cần quy trình PKI đáng tin cậy.
+Smart cards can hold private keys and require a local PIN for signing operations. They are useful in enterprise or administrative environments. However, certificate enrollment, PIN resets, card issuance, and revocation require trustworthy PKI workflows.
 
-### 10.4. Giới hạn
+### 10.4. Limitations
 
-Certificate-based authentication không tự đảm bảo mọi trang đăng nhập đều chống phishing. Nếu ứng dụng xuất private key thành file, dùng một challenge không gắn kênh, chấp nhận CA tùy ý hoặc bỏ qua hostname validation, bảo vệ có thể bị suy yếu. Cần đánh giá đúng giao thức tích hợp và browser/client behavior.
+Certificate-based authentication does not automatically guarantee every login page resists phishing. If an app exports private keys as files, uses an unbound challenge, accepts arbitrary CAs, or skips hostname validation, protection weakens. Evaluate protocol integration and browser/client behavior carefully.
 
-## 11. So sánh authenticator chống phishing
+## 11. Comparing Phishing-Resistant Authenticators
 
-| Đặc tính | Passkey/WebAuthn | Security key | Certificate/mTLS |
+| Characteristic | Passkey/WebAuthn | Security key | Certificate/mTLS |
 | --- | --- | --- | --- |
-| Ràng buộc RP/service | RP ID và origin | RP ID và origin | TLS server identity/channel |
-| Private key | Authenticator/platform | Thiết bị vật lý | Smart card, TPM, HSM hoặc keystore |
-| User verification | Có thể yêu cầu UV | Tùy key và cấu hình | Có thể dùng PIN/smart card policy |
-| Phishing resistance | Có khi triển khai đúng | Có khi triển khai đúng | Có khi mTLS/channel binding đúng |
-| Recovery | Synced passkey hoặc factor dự phòng | Key dự phòng và quy trình thay | Cấp lại certificate/key qua PKI |
-| Vận hành | Browser/platform support | Phân phối và quản lý key | PKI, CA, revocation, client configuration |
+| RP/service binding | RP ID and origin | RP ID and origin | TLS server identity/channel |
+| Private key | Authenticator/platform | Physical device | Smart card, TPM, HSM, or keystore |
+| User verification | UV can be required | Depends on key and config | PIN/smart card policy can be used |
+| Phishing resistance | Yes when implemented properly | Yes when implemented properly | Yes when mTLS/channel binding is right |
+| Recovery | Synced passkeys or backup factors | Backup keys and replacement flow | Re-issue certificate/key via PKI |
+| Operations | Browser/platform support | Key distribution and management | PKI, CA, revocation, client config |
 
-Chọn phương thức dựa trên người dùng, thiết bị, mức assurance, khả năng vận hành và recovery. Không có một authenticator phù hợp mọi môi trường.
+Select methods based on users, devices, assurance levels, operational capability, and recovery. No single authenticator fits every environment.
 
-## 12. Tấn công AiTM và credential relay
+## 12. AiTM Attacks and Credential Relay
 
-Adversary-in-the-middle (AiTM) phishing đặt một proxy giữa người dùng và website thật. Người dùng tương tác với domain attacker; proxy chuyển request tới dịch vụ thật và chuyển response về. Với password và OTP, attacker có thể lấy thông tin hoặc relay mã trong thời gian hợp lệ, sau đó lấy session cookie.
+Adversary-in-the-middle (AiTM) phishing places a proxy between the user and the real website. The user interacts with the attacker's domain; the proxy forwards requests to the real service and returns responses. With passwords and OTPs, the attacker can capture details or relay codes within their validity window, then grab session cookies.
 
-### 12.1. Vì sao TOTP có thể bị relay?
+### 12.1. Why Can TOTP Be Relayed?
 
-TOTP được tính từ secret và thời gian. Mã không gắn với domain thật hoặc transaction cụ thể. Nếu nạn nhân nhập mã vào proxy trong thời gian còn hiệu lực, attacker có thể chuyển tiếp mã tới website thật.
+TOTP is computed from a secret and time. The code is not bound to the real domain or a specific transaction. If the victim enters the code into the proxy while still valid, the attacker can forward it to the real website.
 
-### 12.2. Vì sao WebAuthn chống relay tốt hơn?
+### 12.2. Why Does WebAuthn Resist Relay Better?
 
-Browser chỉ cho phép trang hợp lệ gọi WebAuthn cho RP ID được phép. Authenticator tạo assertion chứa dữ liệu ràng buộc RP; RP kiểm tra origin và challenge. Proxy ở domain khác không thể yêu cầu passkey thật tạo assertion hợp lệ cho origin attacker.
+The browser only permits legitimate pages to invoke WebAuthn for allowed RP IDs. The authenticator generates an assertion containing RP-bound data; the RP checks origin and challenge. A proxy on another domain cannot compel a genuine passkey to generate a valid assertion for the attacker's origin.
 
-### 12.3. Những rủi ro vẫn còn
+### 12.3. Remaining Risks
 
-- Attacker kiểm soát browser/endpoint có thể thao túng phiên sau xác thực;
-- XSS trên origin thật có thể thực hiện hành động trong phiên;
-- Người dùng có thể bị lừa phê duyệt giao dịch trong ứng dụng thật;
-- Session token bị đánh cắp sau khi được phát hành;
-- Enrollment hoặc recovery yếu có thể thêm credential của attacker.
+- An attacker controlling the browser/endpoint can manipulate the session post-authentication;
+- XSS on the real origin can execute actions within the session;
+- Users can be tricked into approving transactions inside the real application;
+- Session tokens stolen after issuance;
+- Weak enrollment or recovery allowing an attacker's credential to be added.
 
-Do đó, phishing-resistant login cần đi cùng bảo vệ session, CSP/XSS controls, authorization và transaction confirmation.
+Therefore, phishing-resistant login must accompany session protection, CSP/XSS controls, authorization, and transaction confirmation.
 
-## 13. Triển khai RP và domain an toàn
+## 13. Secure RP and Domain Deployment
 
-Phishing resistance phụ thuộc vào cấu hình domain/origin và verifier:
+Phishing resistance relies on domain/origin configuration and the verifier:
 
-- Chỉ phục vụ authentication trên HTTPS;
-- Cấu hình RP ID hẹp nhất đáp ứng kiến trúc;
-- Duy trì origin allowlist chính xác theo scheme/host/port;
-- Không chấp nhận origin từ client tùy ý;
-- Kiểm tra RP ID hash và challenge ở server;
-- Bảo vệ subdomain có cùng RP ID khỏi takeover;
-- Không đưa WebAuthn callback qua domain trung gian không được thiết kế;
-- Quản lý môi trường staging/test tách khỏi production RP ID khi cần.
+- Serve authentication exclusively over HTTPS;
+- Configure the narrowest RP ID matching the architecture;
+- Maintain exact origin allowlists by scheme/host/port;
+- Never accept arbitrary client-supplied origins;
+- Verify RP ID hash and challenge server-side;
+- Protect subdomains sharing an RP ID against takeover;
+- Do not route WebAuthn callbacks through undesigned intermediary domains;
+- Keep staging/test environments separate from production RP IDs as needed.
 
-### 13.1. Subdomain và shared RP ID
+### 13.1. Subdomains and Shared RP IDs
 
-Nếu RP ID là domain cha, các subdomain đủ điều kiện có thể dùng credential cùng phạm vi. Điều này tiện cho nhiều ứng dụng nhưng mở rộng trust boundary. Một subdomain bị takeover có thể làm tăng rủi ro cho các ứng dụng khác cùng RP ID.
+If the RP ID is a parent domain, eligible subdomains can share credentials within that scope. This is convenient across multiple applications, yet widens the trust boundary. One compromised subdomain increases risk for other applications sharing the RP ID.
 
-Chỉ chia sẻ RP ID khi có lý do kiến trúc, kiểm soát subdomain và kiểm tra origin nghiêm ngặt. Không coi cùng registrable domain là lý do đủ để mọi subdomain cùng tin nhau.
+Share an RP ID only with clear architectural justification, subdomain governance, and strict origin checks. Never treat sharing a registrable domain as reason enough for all subdomains to trust each other.
 
-### 13.2. Domain migration
+### 13.2. Domain Migration
 
-Khi đổi domain, passkey cũ không tự động chuyển sang RP ID mới. Cần kế hoạch migration: duy trì domain cũ an toàn trong thời gian chuyển, xác thực người dùng, đăng ký credential mới cho RP ID mới và thu hồi credential cũ khi phù hợp. Không redirect domain cũ sang domain mới rồi giả định RP binding tự thay đổi.
+When changing domains, existing passkeys do not automatically migrate to the new RP ID. Plan migration carefully: keep the old domain secure during transition, authenticate users, enroll new credentials for the new RP ID, and revoke old credentials when appropriate. Do not redirect the old domain to the new domain and assume RP binding shifts automatically.
 
-## 14. Authentication context và OIDC/SAML
+## 14. Authentication Context and OIDC/SAML
 
-Trong hệ thống liên kết danh tính, RP cần biết IdP đã sử dụng phương thức và mức bảo đảm nào. Token/assertion phải được xác minh theo giao thức và claim chỉ được diễn giải theo hợp đồng đã cấu hình.
+In federated identity systems, the RP needs to know which method and assurance level the IdP used. Tokens/assertions must be protocol-validated, and claims interpreted strictly per configured contracts.
 
 ### 14.1. OIDC
 
-OIDC có thể cung cấp:
+OIDC can provide:
 
 - **acr:** authentication context class;
-- **amr:** phương thức xác thực được báo cáo;
-- **auth_time:** thời điểm xác thực;
-- Các yêu cầu như max_age hoặc acr_values tùy khả năng OP.
+- **amr:** reported authentication methods;
+- **auth_time:** time of authentication;
+- Parameters like `max_age` or `acr_values` depending on OP capabilities.
 
-RP không nên tự suy luận mọi giá trị amr có chứa “mfa” đồng nghĩa với phishing resistance. Cần mapping rõ giữa OP, acr/amr và policy nội bộ; xác minh issuer, audience, signature, nonce và thời gian trước khi tin claim.
+RPs should not blindly infer that any `amr` containing "mfa" means phishing-resistant. Establish explicit mappings between the OP, `acr`/`amr`, and internal policy; validate issuer, audience, signature, `nonce`, and timestamps before trusting claims.
 
 ### 14.2. SAML
 
-SAML assertion có thể mang AuthnContextClassRef và AuthnInstant. SP cần biết context URI nào biểu thị phương thức chống phishing theo thỏa thuận với IdP. Không chấp nhận một chuỗi context chỉ vì tên có vẻ mạnh.
+SAML assertions can carry `AuthnContextClassRef` and `AuthnInstant`. The SP must know which context URIs signify phishing-resistant methods per agreement with the IdP. Do not accept a context string merely because its name sounds strong.
 
-### 14.3. RP vẫn chịu trách nhiệm authorization
+### 14.3. RP Remains Responsible for Authorization
 
-IdP xác thực người dùng, nhưng RP vẫn kiểm tra account state, tenant membership, resource ownership và quyền hiện tại. Phishing-resistant authentication không tự cấp quyền quản trị.
+The IdP authenticates the user, yet the RP still checks account state, tenant membership, resource ownership, and current permissions. Phishing-resistant authentication does not automatically grant administrative privileges.
 
-## 15. Enrollment, recovery và lifecycle
+## 15. Enrollment, Recovery, and Lifecycle
 
-Một hệ thống chỉ chống phishing ở bước đăng nhập nhưng cho phép attacker thêm credential qua flow yếu thì vẫn có thể bị chiếm.
+A system that resists phishing at login yet permits attackers to add credentials through a weak flow can still be compromised.
 
 ### 15.1. Enrollment
 
-- Yêu cầu reauthentication bằng credential hiện có;
-- Với hành động nhạy cảm, yêu cầu step-up;
-- Challenge gắn account, session, origin và purpose;
-- Thông báo khi có authenticator mới;
-- Hiển thị credential/device label để người dùng nhận diện;
-- Cung cấp thu hồi từng credential;
-- Không cho support tự thêm passkey chỉ bằng email.
+- Require re-authentication with an existing credential;
+- Require step-up for sensitive actions;
+- Bind challenges to account, session, origin, and purpose;
+- Notify when a new authenticator is added;
+- Display credential/device labels so users can recognize them;
+- Provide individual credential revocation;
+- Never let support add passkeys based solely on an email.
 
 ### 15.2. Recovery
 
-Recovery phải có assurance tương xứng với login. Nếu passkey chống phishing là phương thức chính, recovery chỉ bằng email/SMS có thể trở thành điểm yếu. Cân nhắc security key dự phòng, recovery code, identity proofing hoặc helpdesk có dual control.
+Recovery must carry assurance commensurate with login. If phishing-resistant passkeys are primary, email/SMS-only recovery becomes a weak link. Consider backup security keys, recovery codes, identity proofing, or dual-control helpdesk procedures.
 
 ### 15.3. Revocation
 
-Khi thiết bị mất hoặc nghi compromise, RP phải revoke credential ID ngay ở server và xử lý session/token liên quan. RP không thể xóa private key khỏi thiết bị từ xa; người dùng có thể cần xóa credential khỏi authenticator hoặc hệ sinh thái đồng bộ.
+When a device is lost or suspected compromised, the RP must immediately revoke the credential ID server-side and handle related sessions/tokens. The RP cannot remotely wipe private keys from the device; users may need to delete the credential from their authenticator or sync ecosystem.
 
-### 15.4. Account lifecycle
+### 15.4. Account Lifecycle
 
-Khi nhân viên rời tổ chức, cần thu hồi passkey registration, certificate, session, token, API key và membership theo policy. Không chỉ tắt password nếu các phương thức khác vẫn còn active.
+When an employee leaves the organization, revoke passkey registrations, certificates, sessions, tokens, API keys, and memberships per policy. Do not merely disable the password if other authentication methods remain active.
 
-## 16. Step-up cho hành động nhạy cảm
+## 16. Step-Up for Sensitive Operations
 
-Phishing-resistant authenticator đặc biệt hữu ích cho:
+Phishing-resistant authenticators are particularly valuable for:
 
-- Thêm/gỡ authenticator hoặc recovery factor;
-- Đổi email, số điện thoại hoặc password;
-- Cấp role quản trị;
-- Tạo API key hoặc certificate;
-- Xuất dữ liệu nhạy cảm;
-- Phê duyệt thanh toán hoặc thao tác không thể đảo ngược;
-- Liên kết/gỡ liên kết IdP.
+- Adding/removing authenticators or recovery factors;
+- Changing email, phone number, or password;
+- Granting administrative roles;
+- Creating API keys or certificates;
+- Exporting sensitive data;
+- Approving payments or irreversible actions;
+- Linking/unlinking IdPs.
 
-RP có thể yêu cầu xác thực gần đây hoặc mức assurance cụ thể. Sau khi nhận kết quả, server phải kiểm tra auth_time, acr/amr hoặc trạng thái WebAuthn đã xác minh; không chỉ tin client báo “đã MFA”.
+The RP can require recent authentication or a specific assurance level. Upon receiving the result, the server must check `auth_time`, `acr`/`amr`, or verified WebAuthn status; never simply trust a client reporting "MFA complete".
 
-Kết quả step-up nên gắn với subject, session, purpose, resource/transaction và TTL. Một lần xác thực để thêm passkey không tự động cho phép cấp role admin hoặc xuất dữ liệu.
+Step-up results should bind to subject, session, purpose, resource/transaction, and TTL. One authentication to add a passkey must not automatically authorize granting admin roles or exporting data.
 
-## 17. Session protection sau phishing-resistant login
+## 17. Session Protection After Phishing-Resistant Login
 
-Phishing-resistant authentication giảm nguy cơ credential bị lấy qua domain giả, nhưng session sau đăng nhập vẫn có thể bị đánh cắp.
+Phishing-resistant authentication reduces credential harvesting via fake domains, yet post-login sessions can still be stolen.
 
-### 17.1. Cookie và token
+### 17.1. Cookies and Tokens
 
-- Cookie session dùng Secure, HttpOnly và SameSite phù hợp;
-- Không đưa access/refresh token vào URL;
-- Bảo vệ token trong client storage;
-- Dùng CSRF protection cho request thay đổi trạng thái;
-- Có TTL, rotation và revocation;
-- Thu hồi session khi phát hiện compromise;
-- Hạn chế quyền của session mới sau recovery.
+- Session cookies must use Secure, HttpOnly, and appropriate SameSite;
+- Never place access/refresh tokens in URLs;
+- Protect tokens in client storage;
+- Enforce CSRF protection on state-changing requests;
+- Implement TTLs, rotation, and revocation;
+- Revoke sessions upon detecting compromise;
+- Restrict permissions of newly created post-recovery sessions.
 
-### 17.2. XSS và endpoint compromise
+### 17.2. XSS and Endpoint Compromise
 
-WebAuthn không thay thế CSP, output encoding, dependency security hoặc endpoint protection. XSS trên origin thật có thể thực hiện request bằng session người dùng. Malware có thể thao túng browser hoặc đánh cắp dữ liệu sau khi đã đăng nhập.
+WebAuthn does not replace CSP, output encoding, dependency security, or endpoint protection. XSS on the real origin can execute requests using the user's session. Malware can manipulate browsers or steal data after sign-in.
 
-### 17.3. Transaction confirmation
+### 17.3. Transaction Confirmation
 
-Với giao dịch nhạy cảm, hiển thị nội dung cần xác nhận và ràng buộc challenge với transaction. Nếu người nhận, số tiền hoặc resource thay đổi sau khi xác nhận, cần challenge mới. Việc chỉ yêu cầu passkey mà không gắn nội dung giao dịch không tự bảo vệ khỏi mọi kiểu transaction manipulation.
+For sensitive transactions, display the details to confirm and bind the challenge to the transaction. If recipient, amount, or resource changes after confirmation, issue a new challenge. Requiring a passkey without binding transaction details does not protect against all transaction manipulation.
 
-## 18. Ví dụ kiến trúc: portal quản trị trường học
+## 18. Architecture Example: School Admin Portal
 
-Một portal quản trị có dữ liệu học viên và bảng điểm. Tổ chức yêu cầu nhân viên dùng passkey hoặc security key; tài khoản quản trị cần user verification.
+An administrative portal holds student records and grades. The organization requires staff to use passkeys or security keys; admin accounts require user verification.
 
 ~~~mermaid
 flowchart TD
-    U["Nhân viên"] --> B["Browser trên thiết bị"]
+    U["Staff member"] --> B["Browser on device"]
     B --> W["WebAuthn API"]
     W --> A["Platform authenticator / Security key"]
-    A -->|"Assertion ký challenge"| B
+    A -->|"Challenge-signed assertion"| B
     B --> R["RP authentication service"]
     R --> V["Verify origin, RP ID hash, challenge, signature, UV"]
-    V --> S["Tạo session"]
+    V --> S["Create session"]
     S --> P["Authorization policy"]
     P --> D["Tenant, role, resource checks"]
     D --> X["Portal / API"]
-    X --> L["Audit và monitoring"]
+    X --> L["Audit and monitoring"]
 ~~~
 
-### 18.1. Đăng nhập
+### 18.1. Sign-In
 
-1. Browser mở domain chính thức của portal qua HTTPS.
-2. RP tạo challenge ngẫu nhiên và transaction có TTL.
-3. Authenticator yêu cầu user verification theo policy.
-4. Browser gửi assertion tới server.
-5. Server xác minh challenge, origin, RP ID hash, signature, credential và UV.
-6. Server ánh xạ credential vào principal, kiểm tra account active và tạo session.
-7. Authorization service kiểm tra tenant membership và role hiện tại.
+1. Browser opens the portal's official domain over HTTPS.
+2. RP generates a random challenge and transaction with TTL.
+3. Authenticator enforces user verification per policy.
+4. Browser sends assertion to server.
+5. Server validates challenge, origin, RP ID hash, signature, credential, and UV.
+6. Server maps credential to principal, verifies active account, and creates session.
+7. Authorization service verifies tenant membership and current role.
 
-### 18.2. Cấp quyền quản trị
+### 18.2. Granting Admin Roles
 
-Khi nhân viên yêu cầu role admin, hệ thống yêu cầu step-up bằng passkey/security key với UV, approval độc lập và thời hạn JIT. Role assignment được audit và các API kiểm tra quyền hiện tại.
+When staff request an admin role, the system requires step-up via passkey/security key with UV, independent approval, and JIT expiration. Role assignments are audited and APIs verify current permissions.
 
-### 18.3. Mất security key
+### 18.3. Lost Security Key
 
-Người dùng dùng passkey dự phòng hoặc recovery flow có assurance phù hợp. Admin revoke credential ID bị mất, thu hồi session liên quan nếu cần, thông báo và đăng ký key mới. Email đơn lẻ không được dùng để bỏ qua policy.
+The user uses a backup passkey or an appropriately assured recovery flow. Admin revokes the lost credential ID, revokes related sessions if necessary, notifies, and enrolls a new key. Email alone must never bypass policy.
 
-## 19. Pseudocode xác minh WebAuthn assertion
+## 19. WebAuthn Assertion Verification Pseudocode
 
 ~~~text
 verify_webauthn_assertion(response, transaction, credential):
@@ -473,108 +473,108 @@ verify_webauthn_assertion(response, transaction, credential):
     return verified_principal(credential.account)
 ~~~
 
-Đây là pseudocode khái niệm, không phải triển khai thư viện hoàn chỉnh. Thư viện WebAuthn đã được kiểm chứng cần xử lý đầy đủ CBOR/COSE, extension, attestation/assertion format, algorithm, backup flags, counter semantics và lỗi parser.
+This is conceptual pseudocode, not a complete library implementation. A vetted WebAuthn library must properly handle full CBOR/COSE parsing, extensions, attestation/assertion formats, algorithms, backup flags, counter semantics, and parser errors.
 
-## 20. Kiểm thử phishing-resistant authenticator
+## 20. Testing Phishing-Resistant Authenticators
 
-Kiểm thử trong staging với RP ID, origin, authenticator và account thử nghiệm. Không dùng credential production.
+Test in staging with test RP IDs, origins, authenticators, and accounts. Never use production credentials.
 
-| Nhóm | Tình huống | Kết quả mong đợi |
+| Category | Scenario | Expected result |
 | --- | --- | --- |
-| Valid origin | Assertion từ origin chính xác | Được xác minh nếu mọi điều kiện khác hợp lệ |
-| Lookalike domain | Trang giả ở domain khác yêu cầu passkey của RP thật | Browser không cung cấp credential của RP thật |
-| Wrong origin | clientData origin không nằm allowlist | Server từ chối |
-| Wrong RP ID | RP ID hash không khớp | Server từ chối |
-| Challenge mismatch | Assertion dùng challenge cũ/sai | Server từ chối |
-| Replay | Dùng lại assertion/transaction đã consumed | Server từ chối |
-| Signature tampering | Thay đổi authenticator data hoặc signature | Server từ chối |
-| Missing UP | Assertion không có user presence khi policy yêu cầu | Server từ chối |
-| Missing UV | Action yêu cầu UV nhưng flag không có | Server từ chối |
-| Wrong credential | Credential ID thuộc account khác | Server từ chối |
-| Enrollment hijack | Session thường cố thêm passkey mới cho account | Yêu cầu reauthentication/step-up |
-| Subdomain trust | Origin subdomain không được phép | Server từ chối |
-| Domain migration | Passkey cũ được dùng cho RP ID mới | Không tự chấp nhận; chạy migration flow |
-| Synced passkey | Credential đồng bộ giữa thiết bị theo policy | Xác minh đúng RP và account |
-| Certificate | Client cert từ CA không tin cậy | TLS/client auth từ chối |
-| Certificate revoked | Cert bị revoke | Relying party từ chối theo revocation policy |
-| AiTM proxy | Password/TOTP bị relay trong test mô phỏng | Phương thức yếu bị nhận diện; WebAuthn assertion không hợp lệ ở origin giả |
-| Session theft | Cookie bị sao chép sau login | Session controls/revocation giảm thiểu; không giả định passkey ngăn được |
-| Recovery bypass | Email đơn lẻ cố thay passkey | Không vượt policy recovery |
-| Step-up purpose | Proof cho add-passkey dùng để export data | Từ chối do purpose mismatch |
-| Authorization | Passkey hợp lệ nhưng user không có role | Authentication thành công; authorization DENY |
-| Logging | Bật debug/trace | Không log private key, token hoặc dữ liệu nhạy cảm |
+| Valid origin | Assertion from exact origin | Verified if all other checks pass |
+| Lookalike domain | Fake page on different domain requests real RP passkey | Browser does not provide real RP credentials |
+| Wrong origin | `clientData` origin not in allowlist | Server rejects |
+| Wrong RP ID | RP ID hash mismatch | Server rejects |
+| Challenge mismatch | Assertion uses old/wrong challenge | Server rejects |
+| Replay | Resubmit consumed assertion/transaction | Server rejects |
+| Signature tampering | Modified authenticator data or signature | Server rejects |
+| Missing UP | Assertion lacks user presence when required by policy | Server rejects |
+| Missing UV | Action requires UV but flag is absent | Server rejects |
+| Wrong credential | Credential ID belongs to another account | Server rejects |
+| Enrollment hijack | Regular session attempts to add new passkey | Requires re-authentication/step-up |
+| Subdomain trust | Unpermitted subdomain origin | Server rejects |
+| Domain migration | Old passkey used for new RP ID | Not automatically accepted; runs migration flow |
+| Synced passkey | Credential synced across devices per policy | Verifies right RP and account |
+| Certificate | Client cert from untrusted CA | TLS/client auth rejects |
+| Certificate revoked | Cert is revoked | Relying party rejects per revocation policy |
+| AiTM proxy | Password/TOTP relayed in simulation test | Weak method detected; WebAuthn assertion invalid on fake origin |
+| Session theft | Cookie copied after login | Session controls/revocation mitigate; do not assume passkeys stop this |
+| Recovery bypass | Email alone tries to replace passkey | Cannot bypass recovery policy |
+| Step-up purpose | Proof for add-passkey used to export data | Rejected due to purpose mismatch |
+| Authorization | Valid passkey but user lacks role | Authentication succeeds; authorization DENY |
+| Logging | Debug/trace enabled | Never logs private keys, tokens, or sensitive data |
 
-### 20.1. Bất biến bảo mật
+### 20.1. Security Invariants
 
-- Assertion chỉ hợp lệ cho đúng RP ID, origin, challenge và credential;
-- Server xác minh signature và flags theo policy, không chỉ decode response;
-- Challenge được tiêu thụ một lần;
-- User verification được yêu cầu cho action cần mức bảo đảm đó;
-- Enrollment/recovery không yếu hơn policy đăng nhập;
-- Certificate trust và revocation được kiểm tra đúng;
-- Phishing-resistant authentication không tự cấp role hoặc quyền resource;
-- Session vẫn có TTL, revocation và bảo vệ riêng.
+- Assertions are valid only for the exact RP ID, origin, challenge, and credential;
+- Server verifies signatures and flags per policy, not merely decoding responses;
+- Challenges are consumed once;
+- User verification is enforced for actions requiring that assurance level;
+- Enrollment/recovery are never weaker than login policy;
+- Certificate trust and revocation are verified accurately;
+- Phishing-resistant authentication does not automatically grant roles or resource access;
+- Sessions still require independent TTLs, revocation, and protection.
 
-## 21. Những lỗi triển khai thường gặp
+## 21. Common Implementation Mistakes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Gọi SMS/TOTP là phishing-resistant | Attacker relay mã theo thời gian thực | Dùng FIDO/WebAuthn hoặc cơ chế channel-bound phù hợp |
-| Chỉ kiểm tra chữ ký WebAuthn | Assertion sai origin/challenge có thể lọt nếu thiếu kiểm tra | Xác minh toàn bộ RP ID, origin, challenge và flags |
-| RP ID quá rộng | Mở rộng trust sang nhiều subdomain | Chọn RP ID hẹp và quản lý subdomain |
-| Không yêu cầu UV cho action nhạy cảm | Chỉ có user presence nhưng policy cần xác minh local | Đặt userVerification required |
-| Tin attestation là identity proofing | Nhầm thiết bị với danh tính người dùng | Tách authenticator attestation và identity proofing |
-| Không step-up khi thêm passkey | Session bị chiếm có thể cài credential attacker | Reauthentication, purpose binding và notification |
-| Recovery chỉ bằng email | Mailbox takeover bypass passkey | Recovery factor độc lập và assurance phù hợp |
-| Không revoke credential bị mất | RP vẫn chấp nhận assertion từ key cũ | Revoke credential ID phía server |
-| Bỏ qua session protection | Cookie bị đánh cắp sau login vẫn dùng được | Cookie hardening, TTL, rotation và revocation |
-| Tin acr/amr không có mapping | RP đánh giá sai assurance từ IdP | Hợp đồng context rõ và xác minh token/assertion |
-| Certificate không kiểm tra hostname/CA | Client cert được chấp nhận sai trust boundary | mTLS và PKI validation đúng |
+| Calling SMS/TOTP phishing-resistant | Attackers relay codes in real time | Use FIDO/WebAuthn or proper channel-bound mechanisms |
+| Checking only WebAuthn signature | Assertions with wrong origin/challenge slip through if checks are missing | Verify full RP ID, origin, challenge, and flags |
+| Overly broad RP ID | Expands trust across many subdomains | Choose narrow RP ID and manage subdomains |
+| Not requiring UV for sensitive actions | User presence only when policy demands local verification | Set `userVerification` required |
+| Treating attestation as identity proofing | Confuses device provenance with user identity | Separate authenticator attestation from identity proofing |
+| Skipping step-up when adding passkeys | Hijacked session can install attacker credential | Re-authentication, purpose binding, and notifications |
+| Email-only recovery | Mailbox takeover bypasses passkeys | Independent recovery factors and commensurate assurance |
+| Not revoking lost credentials | RP still accepts assertions from old keys | Revoke credential ID server-side |
+| Ignoring session protection | Stolen post-login cookies remain usable | Cookie hardening, TTL, rotation, and revocation |
+| Trusting `acr`/`amr` without mapping | RP misjudges IdP assurance | Explicit context contract and token/assertion validation |
+| Skipping hostname/CA checks on certs | Client certs accepted across wrong trust boundaries | Proper mTLS and PKI validation |
 
-## 22. Checklist production
+## 22. Production Checklist
 
-1. **Threat model:** Phương thức có chống phishing/relay ở đúng RP hay chỉ thêm một mã OTP?
-2. **RP identity:** RP ID, origin và HTTPS được cấu hình hẹp, chính xác?
-3. **Subdomain:** Có đánh giá shared RP ID và nguy cơ subdomain takeover?
-4. **Authenticator:** Platform, synced passkey hay security key phù hợp user/device policy?
-5. **User verification:** Action nhạy cảm có yêu cầu UV?
-6. **Registration:** Enrollment có reauthentication, challenge binding và notification?
-7. **Assertion:** Server xác minh type, challenge, origin, RP ID hash, signature, credential và flags?
-8. **Key lifecycle:** Public key/credential ID được lưu và revoke riêng; private key được bảo vệ ở authenticator?
-9. **Certificate:** CA, chain, hostname, EKU, revocation và private key protection có đầy đủ?
-10. **Federation:** acr/amr/AuthnContext được mapping theo hợp đồng với IdP?
-11. **Step-up:** Proof gắn subject, session, purpose, resource và TTL?
-12. **Session:** Cookie/token có hardening, expiry, rotation và revocation?
-13. **Recovery:** Có backup authenticator/recovery flow đủ mạnh, không tạo bypass?
-14. **Account lifecycle:** Offboarding và device loss revoke credential/session/token liên quan?
-15. **Authorization:** Authentication không tự cấp tenant membership hoặc role?
-16. **Operations:** Có audit, monitoring, key rotation, domain migration và support procedure?
-17. **Testing:** Đã test lookalike origin, replay, wrong RP ID, missing UV, enrollment hijack và recovery bypass?
+1. **Threat model:** Does the method resist phishing/relay at the intended RP, or merely add an OTP?
+2. **RP identity:** Are RP ID, origins, and HTTPS narrowly and accurately configured?
+3. **Subdomains:** Have shared RP IDs and subdomain takeover risks been assessed?
+4. **Authenticator:** Are platform, synced passkeys, or security keys aligned with user/device policy?
+5. **User verification:** Do sensitive actions require UV?
+6. **Registration:** Does enrollment enforce re-authentication, challenge binding, and notifications?
+7. **Assertion:** Does the server verify type, challenge, origin, RP ID hash, signature, credential, and flags?
+8. **Key lifecycle:** Are public keys/credential IDs stored and revoked individually, and private keys protected on authenticators?
+9. **Certificates:** Are CA, chain, hostname, EKU, revocation, and private key protection complete?
+10. **Federation:** Are `acr`/`amr`/`AuthnContext` mapped per contract with the IdP?
+11. **Step-up:** Are proofs bound to subject, session, purpose, resource, and TTL?
+12. **Session:** Do cookies/tokens enforce hardening, expiry, rotation, and revocation?
+13. **Recovery:** Are backup authenticators/recovery flows strong enough without creating bypasses?
+14. **Account lifecycle:** Do offboarding and device loss revoke related credentials/sessions/tokens?
+15. **Authorization:** Does authentication avoid automatically granting tenant memberships or roles?
+16. **Operations:** Are auditing, monitoring, key rotation, domain migration, and support procedures in place?
+17. **Testing:** Have lookalike origin, replay, wrong RP ID, missing UV, enrollment hijack, and recovery bypass been tested?
 
-## 23. Bài tập tình huống
+## 23. Scenario Exercise
 
-Một công ty triển khai MFA bằng password + TOTP cho mọi nhân viên. Một nhóm admin thường xuyên bị reverse proxy phishing; attacker lấy được password, TOTP trong thời gian hiệu lực và session cookie. Công ty muốn chuyển sang passkey nhưng dự định dùng chung RP ID cho mọi subdomain, cho phép helpdesk thêm passkey mới chỉ qua email công ty và giữ session cũ sau khi thay authenticator.
+A company deploys password + TOTP MFA for all staff. An admin group is repeatedly hit by reverse proxy phishing; attackers capture passwords, TOTP within the validity window, and session cookies. The company plans to migrate to passkeys, intending to share an RP ID across all subdomains, allow the helpdesk to add new passkeys via corporate email alone, and keep existing sessions alive after changing authenticators.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Xác định ít nhất **tám rủi ro** trong MFA hiện tại, domain design, enrollment, recovery và session lifecycle.
-2. Thiết kế triển khai WebAuthn cho portal admin với RP ID/origin phù hợp.
-3. Quy định khi nào cần user verification và phương thức dự phòng.
-4. Thiết kế enrollment passkey có reauthentication, audit và notification.
-5. Đề xuất recovery/helpdesk flow không biến email thành đường bypass.
-6. Xác định cách xử lý session/token sau khi thay authenticator hoặc nghi compromise.
-7. Viết test cho lookalike domain, wrong origin, RP ID mismatch, replay, enrollment hijack và recovery bypass.
+1. Identify at least **eight risks** across the current MFA, domain design, enrollment, recovery, and session lifecycle.
+2. Design WebAuthn deployment for the admin portal with appropriate RP ID/origins.
+3. Specify when user verification is required and define backup methods.
+4. Design passkey enrollment with re-authentication, auditing, and notifications.
+5. Propose a recovery/helpdesk flow that does not turn email into a bypass path.
+6. Define how sessions/tokens are handled after changing authenticators or suspected compromise.
+7. Write tests for lookalike domains, wrong origin, RP ID mismatch, replay, enrollment hijack, and recovery bypass.
 
-**Gợi ý đối chiếu:** TOTP không chống relay; RP ID không nên rộng hơn trust boundary cần thiết; helpdesk cần proofing/dual control; thêm passkey phải step-up; revoke credential và session cũ theo policy; server xác minh đầy đủ assertion và authorization riêng.
+**Reference guidance:** TOTP does not resist relay; RP ID should not exceed the necessary trust boundary; helpdesk requires proofing/dual control; adding passkeys requires step-up; revoke old credentials and sessions per policy; server performs full assertion verification and separate authorization.
 
-## 24. Ghi nhớ
+## 24. Key Takeaways
 
-- **Phishing-resistant authenticator** ràng buộc bằng chứng xác thực với đúng RP/origin hoặc kênh được bảo vệ, làm cho việc relay từ domain giả khó hoặc không thể tạo assertion hợp lệ.
-- Passkey và security key dựa trên FIDO2/WebAuthn là ví dụ phổ biến; certificate/mTLS có thể chống phishing khi private key và TLS server identity được ràng buộc đúng.
-- MFA không tự động đồng nghĩa phishing resistance. SMS OTP, email OTP, TOTP và push thông thường có thể bị phishing hoặc relay.
-- WebAuthn cần kiểm tra challenge, origin, RP ID hash, signature, credential ID và user presence/verification theo policy.
-- User verification là xác minh local của authenticator; nó không phải identity proofing và không tự cấp quyền.
-- Enrollment, recovery và helpdesk phải có mức bảo đảm tương xứng; nếu yếu hơn login, chúng trở thành đường bypass.
-- Phishing-resistant login không ngăn mọi session theft, XSS, malware hoặc authorization flaw; session và application vẫn cần bảo vệ riêng.
+- **Phishing-resistant authenticators** bind authentication proof to the right RP/origin or protected channel, making relay from fake domains difficult or impossible to forge into valid assertions.
+- FIDO2/WebAuthn passkeys and security keys are common examples; certificates/mTLS can resist phishing when private keys and TLS server identities are properly bound.
+- MFA does not automatically imply phishing resistance. SMS OTP, email OTP, TOTP, and standard push can be phished or relayed.
+- WebAuthn requires checking challenge, origin, RP ID hash, signature, credential ID, and user presence/verification per policy.
+- User verification is local verification by the authenticator; it is not identity proofing and does not grant permissions.
+- Enrollment, recovery, and helpdesk must carry commensurate assurance; if weaker than login, they become bypass paths.
+- Phishing-resistant login does not prevent all session theft, XSS, malware, or authorization flaws; sessions and applications still require separate protections.
 
-Một hệ thống chống phishing tốt không chỉ chọn authenticator mạnh. Nó còn bảo đảm **đúng RP được xác thực, đúng credential được đăng ký, đúng assertion được kiểm tra và mọi đường enrollment, recovery, session cùng authorization đều giữ nguyên ranh giới trust**.
+A strong phishing-resistant system does not merely pick a strong authenticator. It also ensures **the right RP is authenticated, the right credential is registered, the right assertion is verified, and every enrollment, recovery, session, and authorization path preserves trust boundaries**.

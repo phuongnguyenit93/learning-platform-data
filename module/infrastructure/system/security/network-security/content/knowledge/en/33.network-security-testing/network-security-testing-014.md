@@ -1,86 +1,86 @@
-# Đánh giá kết quả và loại bỏ false positive trong kiểm thử bảo mật mạng
+# Evaluating Results and Eliminating False Positives in Network Security Testing
 
-Trong chương **Kiểm thử và xác minh bảo mật mạng** của module **SECURITY_NETWORK_SECURITY**, việc chạy một công cụ kiểm thử chỉ mới tạo ra **quan sát và giả thuyết**. Giá trị của một đợt kiểm thử đến từ khả năng trả lời: **cơ chế bảo vệ có hoạt động như kỳ vọng không, kết quả nào đã được xác minh, kết quả nào là false positive, trường hợp nào bị bỏ sót và thay đổi nào cải thiện an toàn mà không gây gián đoạn?**
+In the **Network Security Testing and Verification** chapter of `SECURITY_NETWORK_SECURITY`, running a testing tool produces only **observations and hypotheses**. Real value comes from answering: **did defensive controls behave as expected, which results are verified, which are false positives, which cases were missed, and what changes improve security without breaking availability?**
 
-Một IDS có thể cảnh báo khi nhân viên quản trị chạy một công cụ kiểm thử được duyệt. Một scanner có thể báo lỗ hổng dựa trên banner phiên bản nhưng bản vá đã được backport. Một kết nối thử tới subnet bị timeout có thể bị firewall chặn, nhưng cũng có thể do máy đích ngừng hoạt động. Một rule WAF tưởng như gây false positive có thể thực sự ngăn một request nguy hiểm được ngụy trang trong traffic hợp lệ.
+An IDS may alert when staff run an authorized testing tool. A scanner may report a CVE from a version banner even though the fix was backported. A subnet probe timing out may mean a firewall dropped it—or the target host was shut down. A WAF rule suspected of false positives might actually be blocking malicious requests disguised inside normal traffic.
 
-Vì vậy, **loại bỏ false positive không có nghĩa xóa cảnh báo khỏi dashboard, tắt rule hoặc hợp thức hóa mọi hoạt động lành tính**. Đó là quy trình **xác minh ground truth, phân loại bằng chứng, tìm nguyên nhân, điều chỉnh chính xác phạm vi và kiểm thử lại cả trường hợp hợp lệ lẫn không hợp lệ**, có quyền phê duyệt và khả năng rollback.
+Therefore, **eliminating false positives does not mean deleting dashboard alerts, turning off rules, or rubber-stamping benign activity**. It is a disciplined workflow: **verifying ground truth, classifying evidence, isolating root causes, scoping precise tuning, and retesting both valid and invalid cases**, backed by formal approval and rollback readiness.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt **true positive (TP), false positive (FP), false negative (FN), true negative (TN)** và trạng thái **chưa xác minh** theo đúng câu hỏi kiểm thử.
-- Tính, diễn giải và không lạm dụng **precision, recall, false positive rate, false discovery rate, specificity, F1 và coverage**.
-- Thiết kế **test oracle/ground truth** và bộ **positive–negative controls** cho firewall, segmentation, IDS/IPS, WAF, VPN/ZTNA, DNS, cloud networking và scanner.
-- Thu thập bằng chứng tại các lớp **packet, flow, policy decision, identity, application response và business outcome**.
-- Phân biệt **tool false positive** với **môi trường không đúng, sensor thiếu coverage, dữ liệu đã cũ, cấu hình kiểm thử sai hoặc thay đổi chặn traffic thật**.
-- Xây quy trình **triage → reproduce → corroborate → adjudicate → scoped tuning → regression → rollout → monitor → close**.
-- Ghi nhận **exceptions có chủ sở hữu, căn cứ, TTL, phạm vi, kiểm thử lại và audit trail**, tránh làm giảm detection recall.
-- Thực hành với dữ liệu **giả trên localhost/offline lab**, không tấn công hạ tầng hoặc bên thứ ba.
+- Distinguish **true positive (TP), false positive (FP), false negative (FN), true negative (TN)**, and **unverified** states per exact test question.
+- Compute, interpret, and avoid misusing **precision, recall, false positive rate, false discovery rate, specificity, F1, and coverage**.
+- Design **test oracles/ground truth** and **positive–negative controls** for firewalls, segmentation, IDS/IPS, WAFs, VPN/ZTNA, DNS, cloud networking, and scanners.
+- Collect evidence across **packet, flow, policy decision, identity, application response, and business outcome** layers.
+- Separate **tool false positives** from **wrong test setups, sensor coverage gaps, stale data, misconfigured tests, or real traffic blocks**.
+- Execute **triage → reproduce → corroborate → adjudicate → scoped tuning → regression → rollout → monitor → close**.
+- Document **exceptions with owners, rationale, TTLs, narrow scope, retests, and audit trails** without degrading detection recall.
+- Practice safely using **synthetic data on localhost/offline labs**, never attacking live infrastructure or third parties.
 
-Các tên miền có hậu tố **.example**, địa chỉ IP trong dải dành cho tài liệu và kết quả thống kê ở bài đều là dữ liệu **minh họa**, không phải kết quả của hệ thống đang vận hành. Mọi hoạt động thử packet, kết nối, xác thực hoặc chính sách phải nằm trong **phạm vi được ủy quyền**.
+`.example` domains, documentation IP blocks, and statistical figures in this lesson are **illustrative data**, not outputs from live production systems. Any packet, connection, authentication, or policy testing must remain strictly within **authorized scope**.
 
-## 1. Phạm vi kiểm thử và điều kiện an toàn
+## 1. Testing Scope and Safety Prerequisites
 
-### 1.1. “Kiểm thử được phép” là một yêu cầu kỹ thuật
+### 1.1. “Authorized Testing” Is a Technical Requirement
 
-Trước khi đánh giá một false positive, phải xác minh phép thử đó đúng **resource, thời gian, identity và phương pháp** đã được phê duyệt.
+Before adjudicating a suspected false positive, confirm the test used approved **resources, timing, identity, and methods**.
 
-| Thành phần scope | Câu hỏi cần trả lời |
+| Scope Component | Question to Answer |
 | --- | --- |
-| **Resource owner** | Ai quản lý hệ thống, ai có quyền chấp thuận? |
-| **Assets / IP / FQDN** | Cụ thể những subnet, host, service, tenant nào được phép thử? |
-| **Source test identity** | Tài khoản, endpoint, VPN tunnel hoặc workload thử là gì? |
-| **Methods** | Chỉ đọc log, health check, synthetic request, scan có giới hạn hay phép thử khác? |
-| **Traffic budget** | Tần suất, timeout, connection count, body size, bandwidth và load trần? |
-| **Time window** | Thời điểm bắt đầu, kết thúc, timezone và change freeze? |
-| **Guardrails** | Có cấm brute force, stress, fuzzing, exploit thật, truy cập dữ liệu production? |
-| **Rollback / stop criteria** | Khi có lỗi dịch vụ, ai dừng thử và khôi phục? |
-| **Evidence handling** | Ai được đọc PCAP, logs, WAF request fragments, user metadata? |
-| **Escalation** | Khi phát hiện vấn đề thật hoặc tác động ngoài dự kiến, báo ai? |
+| **Resource owner** | Who owns the system and holds approval authority? |
+| **Assets / IP / FQDN** | Which exact subnets, hosts, services, or tenants are authorized? |
+| **Source test identity** | Which test account, endpoint, VPN tunnel, or workload was used? |
+| **Methods** | Read-only logs, health checks, synthetic requests, bounded scans, or other? |
+| **Traffic budget** | Rate, timeout, connection count, body size, bandwidth, and load caps? |
+| **Time window** | Start/end timestamps, timezone, and change freezes? |
+| **Guardrails** | Are brute force, stress testing, fuzzing, live exploits, and prod data access banned? |
+| **Rollback / stop criteria** | On service impact, who halts testing and restores state? |
+| **Evidence handling** | Who may access PCAPs, logs, WAF request fragments, or user metadata? |
+| **Escalation** | Who is notified upon real findings or unintended impacts? |
 
-Phép thử cho phép **GET /health trên lab** không tự cho phép thử credential stuffing, quét toàn bộ LAN hay thay firewall policy thật. Nếu scope mơ hồ, **không mở rộng phép thử** chỉ vì công cụ có thể chạy.
+Authorization for **GET `/health` in a lab** does not authorize credential stuffing, scanning the entire LAN, or modifying live firewall policies. When scope is unclear, **never expand testing** merely because a tool allows it.
 
-### 1.2. Nguyên tắc an toàn
+### 1.2. Safety Principles
 
-- Ưu tiên **offline analysis, synthetic traffic, localhost, staging và test identities**.
-- Với production, ưu tiên **read-only evidence**, replay ở lab và thay đổi có phê duyệt.
-- Bảo vệ **credential, Cookie, Authorization, TLS session secrets, PCAP và dữ liệu người dùng**.
-- Không “chứng minh false positive” bằng cách tắt IDS/IPS/WAF trên toàn hệ thống.
-- Không thử khai thác lỗ hổng trên hệ thống ngoài scope; sử dụng **authenticated configuration/version evidence** khi đủ để xác minh.
-- Có **positive control** để tránh nhầm “đường không truy cập được vì app chết” thành “firewall chặn đúng”.
-- Ghi **tác động ngoài dự kiến** là một finding của test, không giấu để số liệu đẹp.
+- Prefer **offline analysis, synthetic traffic, localhost, staging, and dedicated test identities**.
+- In production, prefer **read-only evidence**, lab replays, and change-approved edits.
+- Protect **credentials, Cookies, Authorization headers, TLS session secrets, PCAPs, and user data**.
+- Never “prove a false positive” by disabling IDS/IPS/WAF system-wide.
+- Never exploit out-of-scope systems; use **authenticated configuration/version evidence** when sufficient to verify.
+- Include **positive controls** to avoid mistaking “unreachable because the app died” for “firewall blocked properly.”
+- Record **unintended impacts** as test findings rather than hiding them to beautify metrics.
 
-## 2. Phải đặt đúng câu hỏi trước khi gắn nhãn TP/FP/FN/TN
+## 2. Ask the Right Question Before Labeling TP/FP/FN/TN
 
-Trong kiểm thử bảo mật mạng, một kết quả “positive” có thể mang **ngữ nghĩa khác nhau**:
+In network security testing, “positive” carries **different meanings** depending on context:
 
-1. **Detector:** “Có hoạt động đáng nghi/lỗ hổng/vi phạm policy”.
-2. **Preventive control:** “Một kết nối thuộc loại phải chặn đã bị chặn”.
-3. **Availability test:** “Một kết nối hợp lệ được phép đi qua và dịch vụ trả phản hồi”.
-4. **Compliance test:** “Cấu hình triển khai đúng yêu cầu”.
+1. **Detector:** “Suspicious activity, vulnerability, or policy violation detected.”
+2. **Preventive control:** “A connection that should be blocked was blocked.”
+3. **Availability test:** “A legitimate connection passed and received a service response.”
+4. **Compliance test:** “Deployed configuration matches policy requirements.”
 
-Ví dụ một firewall **deny** có thể là **thành công của security control** đối với đường trái quyền nhưng là **lỗi tính khả dụng** đối với đường hợp lệ. Không gọi deny là “true positive” hay “false positive” trước khi xác định **test objective**.
+For instance, a firewall **deny** can be a **security control success** on an unauthorized path yet an **availability regression** on a permitted path. Never label a deny “true positive” or “false positive” before stating the **test objective**.
 
-### 2.1. Chuẩn hóa bài toán phân loại
+### 2.1. Normalizing the Classification Problem
 
-Trong bài, khi tính confusion matrix của **detector/cảnh báo**:
+When computing a confusion matrix for a **detector/alerting engine**:
 
-- **Positive prediction:** detector phát cảnh báo hoặc đánh dấu rủi ro.
-- **Actual positive:** một trường hợp thuộc **loại sự kiện mục tiêu** đã được ground truth xác nhận.
-- **Actual negative:** trường hợp không thuộc loại mục tiêu theo oracle/bộ test có đủ bằng chứng.
+- **Positive prediction:** detector raised an alert or flagged a risk.
+- **Actual positive:** an event belonging to the **target event class** confirmed by ground truth.
+- **Actual negative:** an event outside the target class per an evidenced oracle/test suite.
 
-Đối với firewall hoặc ZTNA **enforcement**, dùng thêm ma trận **expected access decision vs observed enforcement outcome**; không lẫn hai loại bảng.
+For firewall or ZTNA **enforcement**, maintain a separate **expected access decision vs. observed enforcement outcome** matrix—never mix the two tables.
 
-### 2.2. Sơ đồ hai cấp xác minh
+### 2.2. Two-Tier Verification Diagram
 
 ~~~mermaid
 flowchart TD
     A["Test scenario + expected behavior"] --> B["Observed alert / allow / deny / response"]
-    B --> C{"Evidence đủ để phân loại?"}
-    C -->|Không| D["UNVERIFIED / telemetry gap / needs retest"]
-    C -->|Có| E["Compare against ground truth / oracle"]
+    B --> C{"Enough evidence to classify?"}
+    C -->|No| D["UNVERIFIED / telemetry gap / needs retest"]
+    C -->|Yes| E["Compare against ground truth / oracle"]
     E --> F["Classify TP / FP / FN / TN (for detector)"]
     E --> G["Classify allowed / blocked correct or incorrect (for policy)"]
     F --> H["Root-cause + safe tuning"]
@@ -89,85 +89,85 @@ flowchart TD
     I --> J["Approval, rollout, monitoring and review"]
 ~~~
 
-## 3. Định nghĩa TP, FP, FN, TN và trạng thái không xác định
+## 3. Defining TP, FP, FN, TN, and Indeterminate States
 
-| Ground truth | Detector cảnh báo | Detector không cảnh báo |
+| Ground Truth | Detector Alerts | Detector Silent |
 | --- | --- | --- |
-| **Có sự kiện mục tiêu** | **TP** — phát hiện đúng | **FN** — bỏ sót |
-| **Không có sự kiện mục tiêu** | **FP** — cảnh báo sai | **TN** — bỏ qua đúng |
+| **Target event present** | **TP** — correct detection | **FN** — missed detection |
+| **Target event absent** | **FP** — false alarm | **TN** — correct ignore |
 
 ### 3.1. True Positive (TP)
 
-Một phép thử giả lập đã được gắn nhãn là lưu lượng cần phát hiện, sensor nằm đúng capture path, rule hoạt động và phát alert đúng với tín hiệu được định nghĩa. **TP không tự chứng minh đã có tấn công thành công**: có thể chỉ là request bị phát hiện/chặn.
+A simulated test labeled as target traffic traverses the sensor path, the rule executes, and it emits an alert matching defined criteria. **TP does not prove an attack succeeded**: the request may simply have been detected or blocked.
 
 ### 3.2. False Positive (FP)
 
-Detector cảnh báo cho hành vi **không thuộc sự kiện mục tiêu đã định nghĩa**, trong bối cảnh đã được kiểm chứng. Ví dụ một synthetic request hợp lệ trên staging kích hoạt chữ ký WAF vì pattern tương tự cú pháp tấn công nhưng payload được ứng dụng xử lý như dữ liệu thông thường và không vượt trust boundary. Cần đủ evidence để kết luận; **“người dùng nói hợp lệ” chỉ là thông tin ban đầu**, không phải ground truth cuối.
+The detector alerts on behavior **outside the defined target event class** under verified conditions. For example, a valid staging synthetic request trips a WAF signature because text resembles attack syntax, even though the app treats it safely as inert data without crossing trust boundaries. Require hard evidence; **“the user says it's normal” is an initial clue**, not final ground truth.
 
 ### 3.3. False Negative (FN)
 
-Một trường hợp thuộc **positive ground truth** đã thực sự đi qua sensor/enforcement point có kỳ vọng phát hiện, nhưng detector không báo hoặc control không chặn theo test objective. Nếu traffic **không đi qua sensor**, đó có thể là **coverage failure** thay vì rule-level FN; phải ghi rõ nguyên nhân và tiêu chí đo.
+A **positive ground-truth** case actually crosses the expected sensor/enforcement point, yet the detector stays silent or the control fails to block per objective. If traffic **never crossed the sensor**, that is a **coverage failure** rather than a rule-level FN; record both cause and scope explicitly.
 
 ### 3.4. True Negative (TN)
 
-Một benign/allowed trường hợp đã được test và không bị detector cảnh báo. Không lấy toàn bộ lưu lượng không có alert trong production làm TN nếu không có **nhãn ground truth**; phần lớn benign cases chưa hề được xác minh.
+A tested benign/allowed case passes without triggering an alert. Never count all un-alerted production traffic as TN without **ground-truth labels**; most production traffic is simply unverified.
 
-### 3.5. Unverified và inconclusive không phải TN
+### 3.5. Unverified and Inconclusive Are Not TN
 
-Một sample có IDS alert nhưng:
+An IDS alert where:
 
-- PCAP thiếu đầu connection.
-- TLS/QUIC không có app content.
-- Endpoint owner chưa xác minh.
-- Rule phiên bản khác với test.
-- Time/NAT mapping không rõ.
+- PCAP lacks the connection start.
+- TLS/QUIC hides application payloads.
+- Endpoint ownership is unverified.
+- Rule version differs from the test baseline.
+- Time/NAT mappings are ambiguous.
 
-Nên đánh nhãn **UNVERIFIED/INCONCLUSIVE** hoặc **NEEDS_MORE_EVIDENCE**, không tự đổi thành FP/TN chỉ vì chưa tìm thấy tác động.
+Must be labeled **UNVERIFIED/INCONCLUSIVE** or **NEEDS_MORE_EVIDENCE**—never flip it to FP/TN merely because impact wasn't immediately found.
 
-### 3.6. Khái niệm “false positive” có thể phụ thuộc policy
+### 3.6. “False Positive” Can Be Policy-Dependent
 
-Một scanner báo “TCP 22 exposed” là đúng về **reachability** nếu SSH đang nghe và reachable từ test zone; nhưng SSH có thể được cho phép bởi policy. Đây là **observed fact đúng, policy risk có thể accepted**, không nhất thiết là false positive của scanner. Nếu scanner tuyên bố “SSH có thể khai thác CVE X” chỉ do banner sai, đây là hypothesis khác cần xác minh.
+A scanner reporting “TCP 22 exposed” is accurate on **reachability** if SSH listens and responds from the test zone, even if policy authorizes SSH. That is an **accurate observed fact with potentially accepted policy risk**, not a scanner false positive. Conversely, claiming “SSH is exploitable for CVE X” based purely on a misread banner is a separate hypothesis requiring verification.
 
-## 4. Ground truth và test oracle: không có nhãn chuẩn thì không có FP chắc chắn
+## 4. Ground Truth and Test Oracles: No Reference Label, No Confirmed FP
 
-**Ground truth** là bằng chứng đủ mạnh để xác định trạng thái thực của test case; **test oracle** là quy tắc quyết định PASS/FAIL hoặc target label trước/độc lập với kết quả công cụ đang kiểm tra.
+**Ground truth** is strong evidence establishing a test case's actual state; a **test oracle** is the independent rule determining PASS/FAIL or true labels prior to/separate from the evaluated tool.
 
-### 4.1. Các nguồn oracle có thể dùng
+### 4.1. Appropriate Oracle Sources
 
-| Test objective | Ground truth/expected result phù hợp |
+| Test Objective | Appropriate Ground Truth / Expected Result |
 | --- | --- |
-| **Firewall segmentation** | Approved connectivity matrix, policy intention, actual dataplane test |
-| **IDS rule detection** | Lab packet fixture/test event được dựng có nhãn, sensor path/alert expected |
+| **Firewall segmentation** | Approved connectivity matrix, policy intent, live dataplane test |
+| **IDS rule detection** | Labeled lab packet fixture/test event, verified sensor path/expected alert |
 | **WAF false positive** | App route contract, sanitized request/response, WAF rule decision, server behavior |
-| **VPN/ZTNA access** | IAM entitlement, posture/device state, authenticated PEP decision, session logs |
-| **Vulnerability finding** | Authenticated version/config, patch/backport evidence, vendor advisory, safe validation |
-| **DNS protective policy** | Approved domain category/policy, resolver answer/log, direct bypass checks |
-| **Cloud/Kubernetes policy** | Deployed security group/NACL/NetworkPolicy attachment và live reachability test |
-| **NAC/802.1X** | Device identity, expected VLAN/ACL, RADIUS result, effective port/session state |
+| **VPN/ZTNA access** | IAM entitlements, device posture state, authenticated PEP decision, session logs |
+| **Vulnerability finding** | Authenticated version/config, patch/backport proof, vendor advisory, safe validation |
+| **DNS protective policy** | Approved domain category/policy, resolver answers/logs, direct bypass checks |
+| **Cloud/Kubernetes policy** | Deployed security group/NACL/NetworkPolicy bindings and live reachability checks |
+| **NAC/802.1X** | Device identity, expected VLAN/ACL, RADIUS decision, live port/session state |
 
-### 4.2. Oracle không được lấy nguyên từ tool cần đánh giá
+### 4.2. Never Derive the Oracle Solely from the Evaluated Tool
 
-Nếu dùng “scanner báo vulnerable” làm nhãn actual positive, rồi tính scanner precision từ chính các alert đó, phép đo **circular** và không cho biết FP. Cần ít nhất một **nguồn xác minh độc lập** hoặc lab condition có thể kiểm soát được.
+Using “scanner reported vulnerable” as actual positive and computing scanner precision from those same alerts is **circular** and hides FPs. Require at least one **independent verification source** or controlled lab condition.
 
-Ví dụ: banner scanner báo version A, nhưng OS package manager và bản tin bảo mật của nhà cung cấp cho biết **bản vá được backport**. Ground truth về tính dễ bị khai thác phải dựa trên **điều kiện cụ thể của lỗ hổng**, không chỉ banner.
+Example: a banner scanner flags version A, while the OS package manager and vendor security advisory prove **the fix was backported**. Ground truth for vulnerability status rests on **actual vulnerable conditions**, not banners alone.
 
-### 4.3. Hai nguồn đồng ý vẫn có thể cùng sai
+### 4.3. Two Agreeing Tools Can Still Share the Same Error
 
-Một IDS và dashboard SIEM có thể đều dùng cùng rule output; đó là **hai giao diện của cùng nguồn**, không phải corroboration độc lập. Tìm nguồn khác lớp như **app log, endpoint/process, firewall dataplane, authorized lab replay**.
+An IDS console and a SIEM dashboard showing the same alert are **two views of one rule engine**, not independent corroboration. Cross-check across distinct layers such as **app logs, endpoint/process telemetry, firewall dataplane, or authorized lab replays**.
 
-### 4.4. Ground truth có phạm vi
+### 4.4. Ground Truth Is Scoped
 
-Một TCP test chứng minh cổng reachable từ **Zone A** không chứng minh mọi Zone đều reachable. Một negative test từ một identity không chứng minh **mọi account** bị deny. Gắn oracle với **source zone, identity, resource, service, time, policy version và network path**.
+A TCP test showing reachability from **Zone A** does not apply to all zones. A negative test from one account does not prove **all accounts** are blocked. Bind oracles to **source zone, identity, resource, service, time, policy version, and network path**.
 
-### 4.5. Dữ liệu giả lập và production khác nhau
+### 4.5. Simulated Data Differs from Production
 
-Lab fixtures có nhãn rõ giúp đo recall nhưng không tái hiện hết **CDN, proxy, IPv6, encrypted traffic, packet loss, user behavior, burstiness hoặc phiên bản client**. Báo hiệu quả trên **test population**; không chuyển kết quả đó thành production detection rate nếu chưa có phương pháp đo tương ứng.
+Labeled lab fixtures measure recall cleanly yet cannot replicate every aspect of **CDNs, proxies, IPv6, encrypted payloads, packet loss, user quirks, burstiness, or client diversity**. Report effectiveness on the **tested population**; never claim production detection rates without corresponding production measurement methodology.
 
-## 5. Confusion matrix và các chỉ số định lượng
+## 5. Confusion Matrix and Quantitative Metrics
 
-### 5.1. Các công thức
+### 5.1. Formulas
 
-Với TP, FP, FN, TN:
+Given TP, FP, FN, TN:
 
 \[
 \mathrm{Precision}=\frac{TP}{TP+FP}
@@ -197,71 +197,71 @@ Với TP, FP, FN, TN:
 F_1=\frac{2TP}{2TP+FP+FN}
 \]
 
-Các công thức trên chỉ có nghĩa khi **ground truth/denominator** xác định được. Nếu denominator bằng 0, metric không xác định; không tự báo 100%.
+These formulas hold only when **ground truth and denominators** are well-defined. If a denominator is 0, the metric is undefined—never default to 100%.
 
-### 5.2. Ví dụ test set mất cân bằng
+### 5.2. Imbalanced Test Set Example
 
-Giả định có **1.000 tình huống kiểm thử có nhãn**: 40 tình huống positive cần phát hiện, 960 benign.
+Assume **1,000 labeled test scenarios**: 40 target positive cases and 960 benign cases.
 
-| Kết quả | Số lượng |
+| Outcome | Count |
 | --- | ---: |
 | TP | 32 |
 | FN | 8 |
 | FP | 48 |
 | TN | 912 |
-| **Tổng** | **1.000** |
+| **Total** | **1,000** |
 
-Suy ra:
+Calculations:
 
-- **Precision = 32/(32+48) = 40%**: chỉ 40% alerts của bộ test là positive thực.
-- **Recall = 32/(32+8) = 80%**: 20% positive cases bị bỏ sót.
+- **Precision = 32/(32+48) = 40%**: only 40% of alerts in this test set are true positives.
+- **Recall = 32/(32+8) = 80%**: 20% of positive cases were missed.
 - **Specificity = 912/(912+48) = 95%**.
 - **FPR = 48/(48+912) = 5%**.
 - **FDR = 48/(32+48) = 60%**.
-- **F1 = 64/(64+48+8) ≈ 53,3%**.
-- **Accuracy = (32+912)/1000 = 94,4%**, dù precision chỉ 40%.
+- **F1 = 64/(64+48+8) ≈ 53.3%**.
+- **Accuracy = (32+912)/1000 = 94.4%**, despite precision being only 40%.
 
-Đây là minh họa cho **base-rate effect**: nếu benign traffic áp đảo, ngay một FPR tưởng thấp cũng có thể sinh nhiều alerts sai hơn alerts đúng.
+This demonstrates the **base-rate effect**: when benign traffic dominates, even a seemingly low FPR can generate more false alerts than true alerts.
 
-### 5.3. Accuracy có thể gây hiểu lầm
+### 5.3. Accuracy Can Mislead
 
-Một detector không cảnh báo gì trong tập 1.000 mẫu với 990 benign và 10 positive sẽ đạt **99% accuracy**, nhưng **recall=0%**. Vì vậy không chọn rule chỉ dựa trên accuracy; cần precision, recall, coverage, severity và chi phí sai sót.
+A silent detector emitting zero alerts on 990 benign and 10 positive samples achieves **99% accuracy** with **0% recall**. Never pick rules on accuracy alone; weigh precision, recall, coverage, severity, and error costs.
 
-### 5.4. Phân biệt FPR và “% alerts sai”
+### 5.4. Distinguishing FPR from “% of Alerts That Are False”
 
-- **FPR** có denominator là **all actual negatives**.
-- **FDR** hoặc **1 - precision** có denominator là **all predicted positives (alerts)**.
+- **FPR** divides by **all actual negatives**.
+- **FDR** (or `1 - precision`) divides by **all predicted positives (alerts)**.
 
-Nếu SOC nói “60% cảnh báo là sai”, đó là một tỷ lệ tương tự **FDR** trên các alerts đã được gắn nhãn đầy đủ, **không phải FPR=60%**.
+When the SOC says “60% of our alerts are false,” that corresponds to **FDR** over fully labeled alerts, **not FPR = 60%**.
 
-### 5.5. Nhiều cấp độ TP/FP
+### 5.5. Multiple Granularities of TP/FP
 
-Cần nêu metric đo ở cấp:
+State the exact unit being measured:
 
-- **Packet/flow**: một flow có thể kích hoạt nhiều signatures.
-- **Alert**: một incident có thể sinh hàng trăm alerts.
-- **Detection rule invocation**: dùng khi đánh giá phiên bản rule.
-- **Incident/case**: alerts được correlation thành một vụ điều tra.
-- **Business operation**: request/transaction sau proxy và application.
+- **Packet/flow:** one flow can fire multiple signatures.
+- **Alert:** one incident can emit hundreds of alerts.
+- **Detection rule invocation:** useful when evaluating rule revisions.
+- **Incident/case:** correlated alerts forming one investigation.
+- **Business operation:** requests/transactions behind proxies and apps.
 
-Không lấy **số alerts FP** chia cho **số incidents**; numerator/denominator phải cùng đơn vị.
+Never divide **FP alerts** by **total incidents**; numerators and denominators must share identical units.
 
-## 6. Độ bao phủ và chất lượng dữ liệu là điều kiện của mọi kết luận
+## 6. Coverage and Data Quality Precede Every Conclusion
 
-Một kết quả không thấy alert có thể do **rule không match**, **sensor không thấy traffic**, hoặc **pipeline không ghi nhận alert**.
+An absent alert may mean **rule didn't match**, **sensor missed traffic**, or **pipeline dropped the alert**.
 
-### 6.1. Những câu hỏi cần trả lời
+### 6.1. Diagnostic Questions
 
-1. **Test traffic đã đi qua đúng sensor hoặc PEP chưa?**
-2. Sensor có đầy đủ **cả hai chiều** khi detector cần request/response không?
-3. Có **packet drop, span oversubscription, sampling, capture truncation, NAT/overlay** làm mất dữ liệu không?
-4. App có dùng **TLS/QUIC/ECH**, parser có thể đọc trường detector yêu cầu không?
-5. Alert được tạo nhưng **SIEM ingestion/dedup/suppression** làm biến mất?
-6. Rule đang **enabled/monitor-only/block**, deployed version và priority nào?
-7. Có **clock skew, log ingestion delay hoặc time-window mismatch**?
-8. Test request có tới **đúng host/path, service port, subnet và workload revision**?
+1. **Did test traffic actually cross the target sensor or PEP?**
+2. Did the sensor see **both directions** when the detector needs request/response pairing?
+3. Did **packet drops, SPAN oversubscription, sampling, capture truncation, or NAT/overlays** strip data?
+4. Does the app use **TLS/QUIC/ECH** hiding fields the parser expects?
+5. Was the alert created yet dropped by **SIEM ingestion/dedup/suppression**?
+6. Is the rule **enabled/monitor-only/blocking**, and at what version and priority?
+7. Is there **clock skew, ingestion lag, or time-window mismatch**?
+8. Did test requests hit the **right host/path, service port, subnet, and workload revision**?
 
-### 6.2. Các trạng thái quan sát
+### 6.2. Observation States
 
 ~~~text
 TEST_EXECUTED_AND_OBSERVED
@@ -275,25 +275,25 @@ ENCRYPTED_CONTENT_NOT_OBSERVABLE
 UNKNOWN
 ~~~
 
-Đừng gộp mọi trạng thái thành “false negative” hoặc “no vulnerability”. Cần tách **coverage quality** với **detection accuracy**.
+Never lump all of these into “false negative” or “no vulnerability.” Separate **coverage quality** from **detection accuracy**.
 
-### 6.3. Positive control chống nhầm lẫn availability
+### 6.3. Positive Controls Prevent Availability Confusion
 
-Ví dụ kiểm thử segmentation kỳ vọng **Source A không được SSH tới DB**. Test timeout không đủ chứng minh firewall deny. Hãy xác minh:
+Suppose segmentation requires **Source A cannot SSH to DB**. A timeout alone does not prove firewall deny. Verify:
 
-- Destination **đang hoạt động** và có listener phù hợp.
-- Từ **allowed source** có authorized positive test kết nối được.
-- Tại PEP có **deny event/connection decision** phù hợp.
-- Route/DNS/source IP/IPv4 vs IPv6 khớp scope.
-- Không có **host-local firewall hoặc service crash** tạo kết quả giống deny.
+- Destination is **running** with an active listener.
+- An **authorized source** passes a positive connectivity test.
+- The PEP emits a matching **deny event/connection decision**.
+- Routes/DNS/source IP/IPv4 vs. IPv6 match scope.
+- No **host-local firewall or service crash** mimicked a deny.
 
-Đối với trường hợp kỳ vọng **allow**, cũng cần app response có ý nghĩa, không chỉ TCP SYN-ACK nếu mối quan tâm là API có thể phục vụ.
+For expected **allow** paths, check meaningful app responses too—not just TCP SYN-ACK when verifying API availability.
 
-## 7. Thu thập bằng chứng với provenance và mức tin cậy
+## 7. Evidence Collection with Provenance and Confidence Levels
 
-Một finding được đánh dấu false positive cần có **evidence truy nguyên được**, không chỉ comment “known benign”.
+Marking a finding as a false positive requires **traceable evidence**, not a comment saying “known benign.”
 
-### 7.1. Evidence schema mẫu
+### 7.1. Sample Evidence Schema
 
 ~~~json
 {
@@ -324,68 +324,68 @@ Một finding được đánh dấu false positive cần có **evidence truy ngu
 }
 ~~~
 
-Đây là **schema giả định**. Không điền field **sensor_health=verified** hoặc **app_result=not_received** nếu thiếu logs/test chứng minh.
+This is a **hypothetical schema**. Never populate `sensor_health=verified` or `app_result=not_received` without logs/checks backing them up.
 
-### 7.2. Bằng chứng theo lớp
+### 7.2. Evidence by Layer
 
-| Lớp | Nguồn | Có thể chứng minh | Không tự chứng minh |
+| Layer | Source | Can Prove | Cannot Prove Alone |
 | --- | --- | --- | --- |
-| **Client/test driver** | curl, synthetic client, command output | Request/connection attempt và client error | PEP nào chặn; server đã xử lý |
-| **Network path** | PCAP, NetFlow, router/firewall flow | Packet/flow observable, TCP state nếu đủ | User intent, app authorization |
-| **Policy decision** | NGFW, WAF, PEP, cloud audit | Rule/action tại một enforcement point | Toàn bộ policy paths khác được bảo vệ |
-| **Identity** | IdP/VPN/ZTNA/IAM | Authn/posture/role/session state | Tất cả app operations đã diễn ra |
-| **Endpoint** | EDR/process audit | Process/network association theo agent | Ground truth hoàn toàn khi agent bị mất |
-| **Application** | Access/transaction logs | Route, status, app actor/outcome trong scope | Mọi network packets |
-| **Scanner** | Scan report | Tool quan sát/banner/test response | Lỗ hổng exploitability chắc chắn |
+| **Client/test driver** | curl, synthetic client, command output | Connection/request attempt and client errors | Which PEP blocked; whether server processed |
+| **Network path** | PCAP, NetFlow, router/firewall flows | Observable packets/flows and TCP state if complete | User intent, app authorization |
+| **Policy decision** | NGFW, WAF, PEP, cloud audits | Rule/action at one enforcement point | Whether other paths are equally protected |
+| **Identity** | IdP/VPN/ZTNA/IAM | Authn/posture/role/session state | All downstream app operations |
+| **Endpoint** | EDR/process audits | Process/network link per agent | Total ground truth if agent was offline |
+| **Application** | Access/transaction logs | Route, status, app actor/outcome in scope | Every network packet |
+| **Scanner** | Scan report | Tool observations/banners/probe replies | Definitive exploitability |
 
-### 7.3. Mức khẳng định
+### 7.3. Confidence and Adjudication Labels
 
-| Nhãn | Ý nghĩa |
+| Label | Meaning |
 | --- | --- |
-| **OBSERVED** | Nguồn quan sát trực tiếp một event/field đã mô tả |
-| **CORROBORATED** | Có nhiều nguồn độc lập hỗ trợ cùng claim |
-| **INFERRED** | Giả thuyết có căn cứ nhưng không xác nhận trực tiếp |
-| **UNVERIFIED** | Thiếu dữ liệu/điều kiện test để kết luận |
-| **CONFIRMED_FP** | Có oracle và evidence xác nhận detector cảnh báo sai cho mục tiêu đã định |
-| **CONFIRMED_TP** | Có oracle và evidence xác nhận detector cảnh báo đúng |
-| **SCOPE_EXCEPTION** | Finding hợp lệ nhưng được chấp nhận có điều kiện theo policy |
-| **DISPUTED** | Bằng chứng mâu thuẫn cần giải quyết |
+| **OBSERVED** | Source directly observed the stated event/field |
+| **CORROBORATED** | Multiple independent sources support the same claim |
+| **INFERRED** | Well-founded hypothesis lacking direct confirmation |
+| **UNVERIFIED** | Insufficient data/test conditions to conclude |
+| **CONFIRMED_FP** | Oracle and evidence confirm detector alerted wrongly for target objective |
+| **CONFIRMED_TP** | Oracle and evidence confirm detector alerted accurately |
+| **SCOPE_EXCEPTION** | Valid finding conditionally accepted under policy |
+| **DISPUTED** | Conflicting evidence requiring resolution |
 
-**SCOPE_EXCEPTION không đồng nghĩa CONFIRMED_FP**: một nguy cơ thật có thể được business chấp nhận trong phạm vi và thời hạn nhất định.
+**SCOPE_EXCEPTION is not CONFIRMED_FP**: a real risk may be business-accepted within explicit bounds and timelines.
 
-## 8. Kiểm tra dữ liệu gốc, đồng hồ và trạng thái công cụ
+## 8. Auditing Raw Data, Clocks, and Tool Health
 
-### 8.1. Những nguyên nhân tạo FP mà không cần rule sai
+### 8.1. Non-Rule Causes of False Positives
 
-| Tình huống | Biểu hiện | Cần kiểm tra |
+| Cause | Symptom | What to Check |
 | --- | --- | --- |
-| **Log delay / out-of-order** | Alert dường như tới trước request | Event time, ingest time, NTP offset |
-| **Duplicate ingestion** | Một test bị đếm thành nhiều alerts | Source event ID, collector retries |
-| **Sampling/truncation** | Một phần payload bị parser diễn giải sai | Captured/original length, packet drops |
-| **Asymmetric routing** | Chỉ nhìn một chiều TCP | Sensor placement và return path |
-| **NAT / proxy rewriting** | Source IP/Host/path khác kỳ vọng | Original vs translated tuple, trusted proxy logs |
-| **Clock skew** | Correlation nhầm phiên/user | Original timestamp, corrected UTC, uncertainty |
-| **Schema version drift** | Trường action biến từ blocked sang detected | Parser/schema release, raw record |
-| **IP/workload reuse** | Finding gắn sai asset | DHCP lease, Pod UID, VM lifecycle |
-| **Cache/CDN** | Scanner thấy banner/response của edge | Target authority, upstream origin, test method |
-| **Stale asset inventory** | Scanner báo trên host đã decommission | Asset lifecycle, discovery timestamp |
-| **Rule deployment mismatch** | Lab pass, production false alarm | Applied config/version, zone/PEP |
+| **Log lag / out-of-order** | Alert appears earlier than request | Event time, ingest time, NTP offset |
+| **Duplicate ingestion** | One test spawns multiple alerts | Source event ID, collector retries |
+| **Sampling/truncation** | Partial payload misparsed | Captured vs. original length, packet drops |
+| **Asymmetric routing** | Sensor sees only one TCP direction | Sensor placement and return path |
+| **NAT / proxy rewriting** | Source IP/Host/path differs from expectation | Pre- vs. post-NAT tuples, trusted proxy logs |
+| **Clock skew** | Events mis-correlated across sessions/users | Raw timestamp, corrected UTC, uncertainty bounds |
+| **Schema version drift** | `action` field flips between blocked and detected | Parser/schema release, raw record |
+| **IP/workload reuse** | Finding attributed to wrong asset | DHCP leases, Pod UIDs, VM lifecycles |
+| **Cache/CDN** | Scanner reads edge banners/responses | Target authority, origin vs. edge, test method |
+| **Stale asset inventory** | Scanner flags decommissioned hosts | Asset lifecycle, discovery timestamp |
+| **Rule deployment mismatch** | Staging passes, production false-alarms | Live deployed config/version, zone/PEP |
 
-### 8.2. Event time và ingestion time
+### 8.2. Event Time vs. Ingestion Time
 
-Một alert SIEM được index lúc 09:08 có thể bắt nguồn từ firewall flow 09:01. Nếu ghép theo ingest time, dễ gán nhầm nó cho một deployment 09:07. Cần giữ **raw timestamp, timezone, UTC normalized event time, clock quality và ingestion delay**; khi uncertainty intervals giao nhau, không khẳng định thứ tự chính xác.
+A SIEM alert indexed at 09:08 may stem from a 09:01 firewall flow. Correlating by ingest time risks blaming a 09:07 deployment. Preserve **raw timestamp, timezone, UTC-normalized event time, clock quality, and ingestion delay**; when uncertainty intervals overlap, avoid claiming strict causal ordering.
 
-### 8.3. Không sửa raw evidence cho vừa giả thuyết
+### 8.3. Never Alter Raw Evidence to Fit a Hypothesis
 
-Nếu parser sai, tạo **derived normalized event** với version và correction note; giữ raw packet/log và checksum/record reference. Một finding có thể được reclassified từ suspected TP sang FP sau khi sửa mapping, nhưng phải giữ **adjudication history** và người review.
+If a parser misfired, emit a **derived normalized event** with version and correction notes while retaining the raw packet/log and checksum/record reference. A finding may transition from suspected TP to FP after fixing mappings, preserving **adjudication history** and reviewer identity.
 
-### 8.4. Kiểm tra tool trước khi chê rule
+### 8.4. Audit Tool Health Before Blaming Rules
 
-Khi scanner báo lỗi không ổn định, xác minh **DNS resolution, proxy mode, TLS verification, timeout, retries, authenticated scan credentials, plugin/database version, rate limits và target redirect**. Nếu scanner không đăng nhập được, nó có thể cho **unsupported/inconclusive finding** chứ không phải FP chắc chắn.
+When scanners give erratic output, check **DNS resolution, proxy mode, TLS verification, timeouts, retries, authenticated scan credentials, plugin/DB versions, rate limits, and redirects**. Failed scanner authentication yields an **unsupported/inconclusive finding**, not a confirmed FP.
 
-## 9. Correlation qua network paths và nhận dạng đối tượng
+## 9. Correlating Across Network Paths and Identities
 
-Trong mạng có NAT, proxy, VPN, service mesh hoặc cloud load balancer, **5-tuple tại cảm biến A có thể không giống 5-tuple tại B**. Một cảnh báo không thuộc đúng workload sẽ bị đánh nhầm FP dù pattern phát hiện là đúng ở nơi khác.
+Across NAT, proxies, VPNs, service meshes, or cloud load balancers, **the 5-tuple at sensor A may differ from sensor B**. Alerts unlinked to the right workload get mislabeled FP even when detection logic worked properly elsewhere.
 
 ~~~mermaid
 flowchart LR
@@ -400,534 +400,534 @@ flowchart LR
     A -. "App actor/outcome" .-> X
 ~~~
 
-### 9.1. Quy tắc ghép evidence
+### 9.1. Evidence Correlation Rules
 
-1. Xác định **capture point/hop** của từng nguồn.
-2. So sánh **time intervals**, không chỉ timestamp cùng phút.
-3. Dùng **NAT translation mapping** với source/dest ports và protocol.
-4. Dùng **authenticated VPN/IdP session mapping** để xác định client/workload.
-5. Trên HTTP/2/HTTP/3, xác định **request/stream IDs** thay vì đếm connections.
-6. Xem **retry, redirect, health check** trước khi gộp events.
-7. Khi không khớp, đánh dấu **INFERRED/UNKNOWN**, không tự chọn một user.
+1. Identify each source's exact **capture point/hop**.
+2. Compare **time intervals**, not merely matching minutes.
+3. Join via **NAT translation tables** across source/dest ports and protocols.
+4. Join via **authenticated VPN/IdP sessions** to identify clients/workloads.
+5. On HTTP/2/HTTP/3, track **request/stream IDs** rather than counting TCP connections.
+6. Account for **retries, redirects, and health checks** before merging events.
+7. When links fail to match, mark **INFERRED/UNKNOWN** rather than guessing a user.
 
-### 9.2. X-Forwarded-For không phải bằng chứng user
+### 9.2. `X-Forwarded-For` Is Not Proof of User Identity
 
-Header **X-Forwarded-For/Forwarded** có thể do client tự khai. Chỉ tin chain khi trusted proxy **validate/overwrite** theo chính sách. Kết luận “request từ nhân viên A” phải dựa trên **peer connection, NAT/VPN mapping, authenticated application identity**; không chỉ IP in trong header.
+Clients can forge **`X-Forwarded-For`/`Forwarded`** headers unless trusted proxies **validate and overwrite** them per policy. Attributing “request came from Employee A” requires **peer connections, NAT/VPN mappings, and authenticated app identities**—never unverified header IPs alone.
 
-### 9.3. DNS và SNI không chứng minh URL hoặc payload
+### 9.3. DNS and SNI Do Not Prove URLs or Payloads
 
-DNS query có thể đến từ cache/prefetch, SNI có thể vắng do ECH, và CDN IP có nhiều tenants. Nếu scanner/WAF/IDS gắn “malicious download” từ DNS + TCP 443, cần **app/DLP/endpoint evidence** trước khi xác nhận. Không thấy HTTP path trong HTTPS là **not observable by design**, không phải một FP hay FN được phân loại tùy ý.
+DNS queries can reflect caches/prefetches, SNI may be hidden under ECH, and CDN IPs host many tenants. If a scanner/WAF/IDS flags “malicious download” from DNS + TCP/443 alone, require **app/DLP/endpoint evidence** first. Invisible HTTP paths inside HTTPS are **not observable by design**, not arbitrary FP/FN labels.
 
-## 10. Kiểm thử enforcement khác kiểm thử detection
+## 10. Enforcement Testing Differs from Detection Testing
 
-### 10.1. Enforcement matrix riêng
+### 10.1. Separate Enforcement Matrix
 
-| Policy expectation | Observed access allowed | Observed access denied |
+| Policy Expectation | Observed Access Allowed | Observed Access Denied |
 | --- | --- | --- |
-| **ALLOW** | Đúng mong đợi | **False block / availability regression** |
-| **DENY** | **Policy bypass / false allow** | Đúng mong đợi |
+| **ALLOW** | Works as expected | **False block / availability regression** |
+| **DENY** | **Policy bypass / false allow** | Works as expected |
 
-“False block” ở bảng này đôi khi được gọi không chính thức là false positive của firewall policy (chặn traffic hợp lệ). Nhưng đừng đưa trực tiếp vào confusion matrix IDS nếu định nghĩa **positive** của IDS là phát hiện tấn công.
+“False block” here is informally called a firewall false positive (blocking valid traffic), yet keep it out of an IDS confusion matrix if IDS **positives** are defined as attack detections.
 
-### 10.2. Application response khác network allow
+### 10.2. App Responses Differ from Network Allows
 
-TCP connect thành công có thể vẫn nhận **HTTP 401/403** do application auth. Một firewall **allow** cũng không chứng minh server nhận toàn bộ data. Khi kiểm thử segmentation, chọn **network reachability oracle**; khi kiểm thử API authorization, chọn **application authorization oracle**.
+A successful TCP connect can still return **HTTP 401/403** from app auth. A firewall **allow** also does not guarantee the server received valid data. For segmentation tests, pick a **network reachability oracle**; for API authorization tests, pick an **application authorization oracle**.
 
-### 10.3. Ba mốc khi thay đổi control
+### 10.3. Three Milestones When Changing Controls
 
-- **Requested:** đã gửi lệnh/chấp thuận thay đổi.
-- **Applied:** control-plane/config xác nhận thay đổi được triển khai.
-- **Effective:** test/dataplane evidence chứng minh control làm việc theo kỳ vọng.
+- **Requested:** change submitted/approved.
+- **Applied:** control plane/config confirms rollout.
+- **Effective:** live test/dataplane evidence proves the control enforces as intended.
 
-Không đo hiệu quả rule chỉ từ status “deployment succeeded”. Trong distributed/cloud network, propagation delay hoặc config mismatch có thể khiến mỗi path có kết quả khác.
+Never measure rule effectiveness purely from “deployment succeeded” status. In distributed/cloud networks, propagation lag or config mismatches create path-specific divergence.
 
-### 10.4. Cần cả hai loại test
+### 10.4. Require Both Test Types
 
-Nếu chỉ thử **allowed path**, có thể không biết firewall đang **fail-open** với forbidden path. Nếu chỉ thử **denied path**, firewall có thể “bảo mật” bằng cách chặn mọi thứ. **Positive legitimate-traffic control + negative forbidden-traffic control** phải cùng có trong acceptance criteria.
+Testing only **allowed paths** misses firewalls failing **fail-open** on forbidden paths. Testing only **denied paths** lets a firewall “pass” by dropping everything. Both **positive legitimate-traffic controls and negative forbidden-traffic controls** belong in acceptance criteria.
 
-## 11. Firewall/NGFW: xác định rule false block hay false allow
+## 11. Firewalls/NGFWs: Isolating False Blocks vs. False Allows
 
-### 11.1. Thiết kế connectivity policy matrix
+### 11.1. Designing a Connectivity Policy Matrix
 
-Ví dụ mô hình giả:
+Hypothetical model:
 
-| Nguồn | Đích | Service | Kỳ vọng | Bằng chứng |
+| Source | Target | Service | Expectation | Evidence |
 | --- | --- | --- | --- | --- |
 | Web tier | App tier | TCP/8443 | ALLOW | TCP/TLS success + app health |
 | Web tier | DB tier | TCP/5432 | DENY | Firewall deny + listener positive control |
-| Admin VPN role | Jump host | TCP/22 | ALLOW có điều kiện | Entitlement + session + SSH handshake test |
+| Admin VPN role | Jump host | TCP/22 | Conditional ALLOW | Entitlement + session + SSH handshake test |
 | Guest Wi-Fi | Internal admin | TCP/443 | DENY | Source zone + PEP deny |
 | Backup workload | Approved storage | TCP/443 | ALLOW | Authenticated backup/synthetic path |
-| Untrusted source | Backup control API | TCP/443 | DENY | Role/path based policy evidence |
+| Untrusted source | Backup control API | TCP/443 | DENY | Role/path policy evidence |
 
-### 11.2. Khi TCP timeout gây false confidence
+### 11.2. When TCP Timeouts Breed False Confidence
 
-Một test cổng 5432 timeout có thể do:
+A port 5432 timeout can arise from:
 
-- Firewall deny theo policy.
-- Không có route hoặc route sai.
-- DB server stopped, không listen.
-- Host firewall chặn.
-- DNS dẫn sai IP.
-- Security group/NACL chặn ở layer khác.
-- TCP SYN đi được nhưng return path bị mất.
+- Policy-driven firewall deny.
+- Missing or wrong route.
+- Stopped DB server with no listener.
+- Host firewall block.
+- Stale/wrong DNS IP.
+- Security group/NACL drop at another layer.
+- Forward TCP SYN arriving while return path drops.
 
-Do đó kết luận “segmentation PASS” cần **rule/PEP event** kết hợp **allowed-source positive control**. Nếu không có logs, ghi **INCONCLUSIVE** và chỉ rõ evidence cần bổ sung.
+Thus “segmentation PASS” demands **rule/PEP events** paired with an **allowed-source positive control**. Missing logs mean **INCONCLUSIVE**, stating which evidence must be gathered.
 
-### 11.3. Rule shadowing, priority và NAT
+### 11.3. Rule Shadowing, Precedence, and NAT
 
-NGFW có thể áp **rule ordering, implicit deny, pre-NAT/post-NAT addresses, zones, object groups, identity matching**. Một cảnh báo “wrong rule hit” có thể do dashboard hiển thị địa chỉ sau NAT nhưng policy được đánh giá trước NAT hoặc ngược lại tùy sản phẩm. Xác minh **vendor semantics và effective policy**, không chỉ text config.
+NGFWs combine **rule ordering, implicit deny, pre-NAT/post-NAT matching, zones, object groups, and identity rules**. An apparent “wrong rule hit” may simply reflect dashboards displaying post-NAT IPs while policies evaluate pre-NAT (or vice versa per vendor). Verify **vendor semantics and effective policy**, not raw config text alone.
 
-### 11.4. Stateful inspection và chiều traffic
+### 11.4. Stateful Inspection and Traffic Direction
 
-Return traffic có thể được chấp nhận bởi **stateful established-flow handling** dù không có inbound allow rule riêng. Một tester thấy response đi qua chưa chứng minh firewall cho phép **new inbound sessions** từ untrusted zone. Dùng test case **new connection đúng chiều**, ghi session state và source zone.
+Return packets pass via **stateful established-flow tracking** without needing a reverse inbound allow rule. Seeing replies pass does not prove the firewall allows **new inbound sessions** from untrusted zones. Test with **correctly initiated new connections**, logging session state and source zones.
 
-### 11.5. Một false block không đồng nghĩa nên mở cổng rộng
+### 11.5. A False Block Never Justifies Opening Broad Ports
 
-Nếu legitimate job bị chặn, fix có thể là **service identity mapping, đúng destination FQDN/IP, source group, schedule hoặc service port**, không phải mở **ANY/ANY**. Kiểm thử lại đường **đáng lẽ phải deny** sau mỗi thay đổi.
+When a legitimate job is blocked, the fix lies in **service identity mapping, exact destination FQDN/IP, source groups, schedules, or exact ports**—never **ANY/ANY**. Always retest **paths meant to stay denied** after any change.
 
-## 12. Kiểm thử segmentation và microsegmentation
+## 12. Segmentation and Microsegmentation Testing
 
-### 12.1. Phạm vi phân đoạn
+### 12.1. Segmentation Scope
 
-Một thiết kế phân đoạn có thể ở nhiều lớp:
+Segmentation spans multiple layers:
 
-- **VLAN/VRF, route table và ACL**.
-- **Perimeter/internal firewall**.
-- **Cloud security group, NACL, subnet routing**.
+- **VLAN/VRF, routing tables, and ACLs**.
+- **Perimeter/internal firewalls**.
+- **Cloud security groups, NACLs, subnet routing**.
 - **Kubernetes NetworkPolicy + CNI enforcement**.
 - **Service mesh authorization/mTLS**.
-- **Identity-aware ZTNA/PEP**.
-- **Host firewall và workload identity**.
+- **Identity-aware ZTNA/PEPs**.
+- **Host firewalls and workload identities**.
 
-**Sơ đồ kiến trúc không chứng minh policy đã được thực thi**. Cần kiểm tra từng đường đi thực tế với source/destination identities thuộc scope.
+**Architecture diagrams do not prove enforcement.** Test real traffic paths using in-scope source and destination identities.
 
-### 12.2. False positive thường gặp
+### 12.2. Common False Positives
 
-Scanner nói “workload A truy cập DB bị chặn” nhưng test pod không có label đúng, sidecar chưa được inject, hoặc traffic đi qua **egress gateway** khác. Đây là **test setup mismatch**, chưa chắc control false positive.
+A scanner claims “workload A cannot reach DB,” when in fact the test pod lacked matching labels, sidecar injection failed, or traffic routed via another **egress gateway**. That is a **test setup mismatch**, not a control false positive.
 
-### 12.3. Positive test và bypass test
+### 12.3. Positive and Bypass Tests
 
-Trên lab:
+In the lab:
 
-1. Allowed workload với đúng **namespace, labels, service account** có thể gọi API.
-2. Denied workload không thể tạo connection/application request như policy.
-3. Các **alternate paths** (IPv6, node IP, public LB, sidecar bypass, secondary NIC) được liệt kê và chỉ thử nếu scope cho phép.
-4. Có **PEP/dataplane evidence** đúng nguồn và giờ.
-5. Thử lại sau rollout, policy propagation hoặc failover.
+1. Allowed workloads with exact **namespace, labels, service account** reach the API.
+2. Denied workloads cannot establish policy-prohibited connections/requests.
+3. **Alternate paths** (IPv6, node IPs, public LBs, sidecar bypasses, secondary NICs) are inventoried and tested only if authorized in scope.
+4. **PEP/dataplane evidence** confirms source and timestamp.
+5. Retest after rollouts, policy propagation, and failover.
 
-Không mở thêm đường bypass chỉ để “tạo FN”; test cần giới hạn ở **mạng thử nghiệm hoặc đường đã được chủ hệ thống cho phép**.
+Never open new bypasses just to “generate an FN”; constrain tests to **authorized test networks and approved paths**.
 
-### 12.4. Gắn policy objective vào outcome
+### 12.4. Tie Policy Objectives to Outcomes
 
-Nếu NetworkPolicy của Kubernetes chỉ được thiết kế bảo vệ traffic **pod-to-pod**, kết quả từ **hostNetwork**, traffic node-local hoặc external LB có thể nằm ngoài phạm vi kiểm soát thực tế tùy CNI/kiến trúc. Đó có thể là **coverage/design gap**, không nên chỉ “suppress false positive” mà bỏ qua đường truy cập không được bảo vệ.
+If Kubernetes NetworkPolicy governs only **pod-to-pod** flows, traffic from **`hostNetwork`**, node-local processes, or external LBs may sit outside its actual enforcement boundary depending on the CNI. That is a **coverage/design gap**—never suppress it as a “false positive” and ignore unprotected paths.
 
-## 13. IDS/IPS và NDR: false positive trong signature/anomaly detection
+## 13. IDS/IPS and NDR: False Positives in Signature/Anomaly Detection
 
-### 13.1. Vì sao benign traffic kích hoạt IDS?
+### 13.1. Why Benign Traffic Triggers IDS Alerts
 
-- Rule dùng **generic byte pattern** trùng payload hợp lệ.
-- Protocol parser hiểu nhầm **fragmentation/reassembly/encoding**.
-- Network scan được **ủy quyền** nhìn giống discovery không hợp lệ.
-- App library/SDK update tạo **TLS fingerprint** mới.
-- Backup/monitoring jobs tạo **periodic flow/large transfer**.
-- Signature không đủ ràng buộc với **source zone, destination service, protocol state**.
-- SIEM **duplicate/correlation** khiến một event thành nhiều alerts.
-- Một IOC/domain/IP được **chia sẻ qua CDN hoặc cloud multi-tenancy**.
+- Rules use **generic byte patterns** colliding with valid payloads.
+- Protocol parsers misinterpret **fragmentation/reassembly/encoding**.
+- **Authorized** network scans resemble unauthorized reconnaissance.
+- App library/SDK updates alter **TLS fingerprints**.
+- Backup/monitoring jobs generate **periodic flows/large transfers**.
+- Signatures lack tight binding to **source zone, destination service, or protocol state**.
+- SIEM **duplication/correlation** multiplies one event into many alerts.
+- IOCs/domains/IPs are **shared across CDNs or multi-tenant clouds**.
 
-### 13.2. Chữ ký khớp không chứng minh tấn công thành công
+### 13.2. A Signature Match Does Not Prove Successful Exploitation
 
-Một Suricata/IDS signature match có thể phản ánh **attempt**, **benign packet bytes**, **test fixture**, hoặc lưu lượng đã bị IPS block. Muốn biết server có bị khai thác, cần **endpoint/app/business outcome** khi phép thử yêu cầu.
+A Suricata/IDS hit may reflect an **attempt**, **benign bytes**, a **test fixture**, or traffic already **dropped by IPS**. Proving exploitation requires **endpoint/app/business outcome evidence** where scoped.
 
-### 13.3. Phân tích theo rule và cohort
+### 13.3. Analyze by Rule and Cohort
 
-Thay vì tắt mọi alert cùng signature:
+Instead of silencing every alert for a signature:
 
-| Thuộc tính | Cách phân nhóm |
+| Attribute | Grouping Dimension |
 | --- | --- |
-| Rule ID/version | Quy tắc nào thật sự tạo alert? |
+| Rule ID/version | Which exact rule fired? |
 | Transport/protocol state | TCP handshake/HTTP/TLS/QUIC |
-| Source cohort | Scanner lab, workstation, service account |
+| Source cohort | Lab scanner, workstation, service account |
 | Destination service | Admin portal, API, DNS, backup |
 | Environment | Lab, staging, production, partner |
-| App/client version | Trước/sau SDK/browser release |
-| Time pattern | Scheduled job, burst, unexplained deviation |
+| App/client version | Pre- vs. post-SDK/browser release |
+| Time pattern | Scheduled job, burst, unexplained spike |
 | Outcome | Blocked, allowed, unknown, app action |
 
-Một FP chỉ có thể được chứng minh trong **cohort/test condition** cụ thể. Không suy rằng tất cả alerts tương tự trên mạng đều FP.
+An FP holds only for a **specific cohort and test condition**—never assume every alert matching that rule network-wide is an FP.
 
-### 13.4. Đo packet loss và blind spots
+### 13.4. Measure Packet Loss and Blind Spots
 
-Nếu detector không thấy bài test đã gắn nhãn positive, cần kiểm tra **SPAN/TAP mirror, packet drops, decoder version, TLS content visibility, capture direction, filter, rule enabled state và EVE/SIEM delivery**. Khi sensor không instrumented path, báo **coverage gap**, không báo rule precision/recall từ một bộ test không hợp lệ.
+If a labeled positive test goes undetected, inspect **SPAN/TAP mirrors, packet drops, decoder versions, TLS visibility, capture direction, filters, rule enabled state, and EVE/SIEM delivery**. If sensors miss the path, report a **coverage gap** rather than bogus rule precision/recall numbers.
 
-### 13.5. IPS block là một hành động có rủi ro
+### 13.5. IPS Blocking Carries Availability Risk
 
-Tuning IPS không chỉ giảm alerts mà còn ảnh hưởng kết nối thật. Có thể dùng **detect-only/canary mode** theo phê duyệt, test permitted/forbidden fixtures rồi mới promote. Cần theo dõi **latency, packet drops, session resets, error rates và security detections** sau rollout.
+IPS tuning affects live connectivity as well as alert volume. Stage changes in **detect-only/canary mode** under approval, validate permitted and forbidden fixtures, then promote while monitoring **latency, packet drops, session resets, error rates, and security detections**.
 
-### 13.6. Tín hiệu nào thường cần điều tra tiếp?
+### 13.6. Signals That Still Warrant Investigation
 
-Ví dụ một source benign được cấp phép quét có thể kích hoạt signature port scan; nhưng nếu cùng source còn có **privilege escalation, account abuse hoặc unauthorized data access**, không được whitelisting toàn bộ source. Đánh giá **mỗi phát hiện theo rule/behavior và time window**.
+An authorized scanner may legitimately trigger port-scan signatures, yet if that same host shows **privilege escalation, account abuse, or unauthorized data access**, never whitelist the entire source IP. Evaluate **each detection by rule/behavior and time window**.
 
-## 14. WAF và API gateway: lỗi phát hiện so với lỗi ứng dụng
+## 14. WAF and API Gateways: Detection Errors vs. Application Errors
 
-### 14.1. Vì sao WAF dễ tạo false block?
+### 14.1. Why WAFs Frequently False-Block
 
-Một ứng dụng nhận JSON, Markdown, SQL examples hoặc source code do user hợp lệ tải lên. Các chuỗi này có thể trùng **rule pattern** cho SQL injection, XSS hoặc path traversal dù ứng dụng xử lý chúng như dữ liệu không thể thực thi. Tuy nhiên, một input “trông như ví dụ” cũng có thể khai thác nếu app **đưa nó vào câu lệnh/cấu trúc không an toàn**. Kết luận phải dựa trên **route contract, parse behavior, context và output encoding**, không chỉ content nhìn có vẻ vô hại.
+Apps accepting JSON, Markdown, SQL snippets, or user-submitted source code trigger SQLi, XSS, or path-traversal **regex patterns** even when stored safely as inert text. Yet “example-looking” input can still be exploitable if the app **interpolates it unsafely**. Adjudicate using **route contracts, parsing behavior, execution context, and output encoding**, never superficial harmlessness.
 
-### 14.2. Trường cần có trong triage WAF
+### 14.2. Essential Fields in WAF Triage
 
-| Trường | Ý nghĩa |
+| Field | Purpose |
 | --- | --- |
-| **WAF transaction/request ID** | Ghép đúng một quyết định |
-| **Rule ID/version/message** | Quy tắc kích hoạt, không chỉ score |
+| **WAF transaction/request ID** | Pinpoints one exact decision |
+| **Rule ID/version/message** | Exact triggered rule, not just aggregate anomaly score |
 | **Engine/action mode** | Detect, block, challenge, rate limit |
-| **Normalized route/method/content type** | Hiểu ngữ cảnh application |
-| **Matched variable/location** | Header/query/body; không cần lưu secret |
-| **Source identity/zone** | Authenticated principal thay IP alone |
-| **App/gateway outcome** | Request có bị chặn trước app không? |
-| **Deployment/feature revision** | Có release làm traffic thay đổi không? |
-| **Test fixture version** | Khả năng tái hiện không dùng dữ liệu thật |
+| **Normalized route/method/content type** | Establishes application context |
+| **Matched variable/location** | Header/query/body; omit secrets |
+| **Source identity/zone** | Authenticated principal rather than IP alone |
+| **App/gateway outcome** | Was the request stopped before reaching the app? |
+| **Deployment/feature revision** | Did a recent release alter payload shapes? |
+| **Test fixture version** | Reproducibility without real customer data |
 
-### 14.3. Không dùng 403 đơn độc làm bằng chứng
+### 14.3. Never Rely on HTTP 403 Alone
 
-Một **403** có thể từ WAF, reverse proxy, authorization layer hoặc application; **429** có thể từ rate limiting; **502** có thể upstream error. Xác định **response source** và điểm xử lý thật trước khi gọi WAF false positive.
+A **403** can originate from WAF, reverse proxy, authorization middleware, or app logic; **429** from rate limiters; **502** from upstreams. Confirm the **response origin** before declaring a WAF false positive.
 
-### 14.4. Kiến trúc sửa đúng phạm vi
+### 14.4. Scoped Remediation Hierarchy
 
-Ưu tiên theo thứ tự, tùy bằng chứng:
+Prioritize in order based on evidence:
 
-1. Xác minh **application contract và expected request**; nếu client gửi sai, sửa client.
-2. Sửa **canonicalization/decoder/parser** nếu hiểu sai HTTP framing.
-3. Nâng/cập nhật **rule set** có correction đã thử.
-4. Điều chỉnh **chính xác rule ID, parameter/route, content type, caller identity** khi phù hợp.
-5. Giới hạn exception theo **owner, TTL, environment** và lưu lý do.
-6. Kiểm thử **benign fixture** cùng **known malicious synthetic fixture**, bảo đảm không làm bypass rule khác.
+1. Verify **application contract and expected request**; if clients send malformed data, fix clients.
+2. Fix **canonicalization/decoders/parsers** if HTTP framing was misread.
+3. Upgrade/update **rule sets** containing upstream fixes.
+4. Tune **exact rule IDs, parameters/routes, content types, and caller identities** where appropriate.
+5. Scope exceptions by **owner, TTL, and environment** with documented rationale.
+6. Test **benign fixtures** alongside **known malicious synthetic fixtures** to ensure sibling rules aren't bypassed.
 
-Tránh **disable toàn bộ SQLi/XSS detection trên một domain** chỉ vì một endpoint có body chứa source code.
+Never **disable all SQLi/XSS rules domain-wide** because one documentation endpoint submits code snippets.
 
-### 14.5. An toàn khi xem request evidence
+### 14.5. Handling Request Evidence Safely
 
-WAF logs có thể chứa **Authorization, Cookie, query token hoặc một đoạn body riêng tư**. Dùng **masked matched location, rule ID, route template, test payload giả**, phân quyền nghiêm ngặt; không gửi raw request của khách hàng vào chat hay công cụ thử nghiệm không được phép.
+WAF logs often hold **Authorization headers, Cookies, query tokens, or private body fragments**. Use **masked match locations, rule IDs, route templates, and synthetic test payloads** under strict access control—never paste live customer requests into chats or unauthorized tools.
 
-## 15. Vulnerability scanning: finding sai, không đủ bằng chứng và rủi ro đã được xử lý
+## 15. Vulnerability Scanning: False Findings, Weak Evidence, and Mitigated Risks
 
-### 15.1. Scanner đưa ra giả thuyết theo nhiều cơ chế
+### 15.1. How Scanners Form Hypotheses
 
-- **Banner/version inference**: software tự khai phiên bản.
-- **Authenticated inventory**: đọc package/version/config trên host với quyền.
-- **Remote behavior checks**: quan sát response theo một test có giới hạn.
-- **Configuration assessment**: so baseline/policy.
-- **Authenticated dependency inventory/SBOM**: xác định component và metadata.
+- **Banner/version inference:** self-reported software strings.
+- **Authenticated inventory:** privileged reading of host packages/versions/configs.
+- **Remote behavioral checks:** observing replies to bounded probes.
+- **Configuration assessment:** comparing against baselines/policies.
+- **Authenticated dependency/SBOM inventory:** inspecting components and metadata.
 
-Độ tin cậy khác nhau. Scanner đưa ra kết quả **potential vulnerability** không phải lúc nào cũng xác nhận **điều kiện khai thác**.
+Reliability varies widely. A scanner flagging a **potential vulnerability** rarely proves **exploitability** directly.
 
-### 15.2. Backport và thông tin phiên bản
+### 15.2. Backports and Version Strings
 
-Một Linux distribution có thể **backport security fix** mà giữ upstream version string. Scanner dựa trên banner sẽ báo CVE, trong khi gói đã được vá theo **vendor advisory và installed package release**. Cách xác minh:
+Linux distributions frequently **backport security fixes** while keeping upstream version strings unchanged. Banner-based scanners flag the CVE even though the **vendor advisory and installed package release** confirm remediation. Verification steps:
 
-1. Xác nhận **asset chính xác** và scanner plugin ID.
-2. Thu **package metadata, distribution release, vendor security advisory** có hiệu lực.
-3. So sánh **CVE affected configuration/feature, patch status và runtime binary**.
-4. Nếu cần kiểm thử kỹ thuật, dùng **staging và phương pháp không phá hoại có quyền**.
-5. Lưu evidence và phân loại: **confirmed FP**, **patched/mitigated**, **affected** hoặc **inconclusive**.
+1. Confirm **exact asset** and scanner plugin ID.
+2. Pull **installed package metadata, distro release, and authoritative vendor security advisories**.
+3. Compare **CVE-affected config/features, patch status, and running binaries**.
+4. Where technical testing is needed, use **staging and authorized non-destructive checks**.
+5. Archive evidence and classify: **confirmed FP**, **patched/mitigated**, **affected**, or **inconclusive**.
 
-Không gọi “false positive” chỉ vì admin nói “đã patch” nếu không có bằng chứng package/deployment đang chạy.
+Never label a finding “false positive” on an admin's word “we patched it” without package and runtime deployment proof.
 
-### 15.3. Service fingerprint nhầm đích
+### 15.3. Misattributed Service Fingerprints
 
-Load balancer, WAF, CDN hoặc transparent proxy có thể trả banner **khác origin**. Một scanner thấy TLS certificate hết hạn của test host nhưng thực ra kết nối vào **stale IP từ asset inventory**. Xác minh:
+Load balancers, WAFs, CDNs, or transparent proxies may emit banners **unlike the origin**. A scanner flagging an expired test-host TLS cert might actually be hitting a **stale IP from an outdated inventory**. Check:
 
-- **DNS A/AAAA/CNAME** tại thời điểm test.
-- **SNI/Host** thực scanner gửi.
-- Proxy/LB routing rules, listener/target groups.
-- **Certificate chain** ở điểm test và app server.
-- Actual **asset owner** theo cloud/resource inventory.
+- **DNS A/AAAA/CNAME** at scan time.
+- Exact **SNI/Host** sent by the scanner.
+- Proxy/LB routing rules, listeners, and target groups.
+- **Certificate chains** at both edge and app server.
+- Current **asset owner** in cloud/resource inventories.
 
-### 15.4. Risk acceptance không phải FP
+### 15.4. Risk Acceptance Is Not FP
 
-Nếu lỗ hổng còn thực nhưng đã có **compensating controls và exception được phê duyệt**, phân loại **confirmed vulnerability — risk accepted/mitigated**, không đổi sang FP. Điều này giữ tính trung thực của vulnerability posture và giúp rà soát khi exception hết hạn.
+When a genuine vulnerability has **compensating controls and an approved exception**, classify it as **confirmed vulnerability — risk accepted/mitigated**, never FP. That keeps vulnerability posture honest and ensures re-evaluation when exceptions expire.
 
-### 15.5. “Không scan được” không phải “không có lỗ hổng”
+### 15.5. “Unable to Scan” Does Not Mean “Zero Vulnerabilities”
 
-Scanner credential thất bại, target down hoặc firewall block scanner có thể làm coverage giảm. Kết quả nên là **scan failed/partial coverage**, không phải TN. Kiểm thử scanner reachability và credentials bằng **đường được phép**; không tìm đường bypass tự phát.
+Failed scanner credentials, down targets, or firewall blocks shrink coverage. Mark **scan failed/partial coverage**, never TN. Verify scanner reachability and credentials over **authorized paths** without inventing ad-hoc bypasses.
 
-### 15.6. Lưu bằng chứng tính không thể khai thác theo scope
+### 15.6. Documenting Non-Exploitability Within Scope
 
-Một component có CVE nhưng **feature bị tắt** hoặc **code path không reachable** có thể giảm exploitability; song code vẫn có thể tồn tại. Kết luận nên phân biệt:
+A vulnerable component with a **disabled feature** or **unreachable code path** may have lower exploitability while vulnerable code still resides on disk. Reports should distinguish:
 
-- **Component/version affected**.
-- **Feature/configuration affected**.
+- **Affected component/version**.
+- **Affected feature/configuration**.
 - **Reachable attack surface**.
-- **Exploitability evidence trong scope**.
-- **Compensating control và residual risk**.
+- **In-scope exploitability evidence**.
+- **Compensating controls and residual risk**.
 
-Không gắn “scanner false positive” khi thực ra **risk reduced by policy**.
+Never mark “scanner false positive” when risk is actually **mitigated by policy**.
 
-## 16. VPN, ZTNA và identity-aware access
+## 16. VPN, ZTNA, and Identity-Aware Access
 
-### 16.1. Các nhầm lẫn phổ biến
+### 16.1. Common Misunderstandings
 
-- Một tài khoản vừa **MFA success** nhưng bị ZTNA policy từ chối vì **device posture** không đạt.
-- VPN gateway cho phép tunnel nhưng firewall/app vẫn deny resource.
-- **Account disabled** nhưng existing VPN/application session chưa bị terminate.
-- App test qua **proxy hoặc secondary interface** khác path đã thiết kế.
-- RADIUS/IdP logs đến SIEM muộn, khiến access decision bị ghép nhầm.
+- An account passes **MFA** yet ZTNA denies access for non-compliant **device posture**.
+- VPN gateway allows the tunnel while downstream firewalls/apps deny the resource.
+- **Account disabled**, yet active VPN/app sessions were not terminated.
+- App accessed via **proxy or secondary interface** outside intended paths.
+- Delayed RADIUS/IdP logs in SIEM misalign access decisions.
 
-Một kết quả “user không truy cập được” có thể là **control hoạt động đúng** chứ không phải false block, nếu user đang **không đạt điều kiện**.
+“User blocked from app” can be **intended control enforcement**, not a false block, when posture or context fails policy.
 
-### 16.2. Bảng test theo identity, device và resource
+### 16.2. Identity, Device, and Resource Test Matrix
 
 | Identity | Posture | Resource | Expected | Verification |
 | --- | --- | --- | --- | --- |
-| Employee test role | Compliant | App nhân sự test | ALLOW | IdP + PEP + app success |
-| Employee test role | Non-compliant | App nhân sự test | DENY | Posture reason + PEP deny |
+| Employee test role | Compliant | HR test app | ALLOW | IdP + PEP + app success |
+| Employee test role | Non-compliant | HR test app | DENY | Posture reason + PEP deny |
 | Contractor test role | Compliant | Admin-only app | DENY | Role/entitlement + PEP |
-| Admin test role | Compliant | Authorized jump host | ALLOW có điều kiện | MFA/session + service health |
-| Revoked test principal | Bất kỳ | Privileged resource | DENY | Token/session invalidation evidence |
+| Admin test role | Compliant | Authorized jump host | Conditional ALLOW | MFA/session + service health |
+| Revoked test principal | Any | Privileged resource | DENY | Token/session invalidation proof |
 
-### 16.3. Verify effective revoke
+### 16.3. Verifying Effective Revocation
 
-Disable account tại IdP có thể chặn **new login** nhưng không tự xóa **existing VPN tunnel, long-lived application cookie, OAuth token hoặc mTLS session**. Khi một bài test được báo FP vì “disabled mà vẫn có flow”:
+Disabling an account at the IdP blocks **new logins** without automatically killing **open VPN tunnels, long-lived app cookies, OAuth tokens, or mTLS sessions**. When a test flags an FP claiming “disabled user still has flows”:
 
-1. Xác định **policy mục tiêu** là revoke new auth, current tunnels hay toàn bộ sessions.
-2. Thu IdP change event, PEP session IDs, token/app logs.
-3. Dùng **test identity có quyền** và negative/positive controls.
-4. Đánh dấu **genuine control gap** nếu policy yêu cầu immediate full revocation nhưng còn đường hợp lệ cũ.
-5. Không suppress alert chỉ vì IdP đã báo success.
+1. Clarify whether **target policy** revokes new auth only, active tunnels, or all sessions.
+2. Pull IdP change events, PEP session IDs, and token/app logs.
+3. Test with **authorized test identities** and positive/negative controls.
+4. Flag a **genuine control gap** if policy mandates immediate full revocation yet old paths persist.
+5. Never suppress alerts merely because the IdP reported account disablement.
 
-### 16.4. Time-bound access exceptions
+### 16.4. Time-Bound Access Exceptions
 
-Một vendor được phép truy cập tạm thời có thể sinh alerts “unusual remote access”. Nếu có **approved identity, timeframe, resource scope và source posture**, có thể tuning theo **session/identity/role/time** thay vì whitelist toàn bộ VPN IP range. Thời điểm hết hạn và review owner phải được theo dõi.
+Temporary vendor access can trigger “unusual remote access” alerts. With **approved identity, window, resource scope, and source posture**, tune narrowly by **session/identity/role/time** instead of whitelisting whole VPN IP ranges, tracking expiration and review owners.
 
-## 17. DNS security: malicious domain, shared infrastructure và resolver scope
+## 17. DNS Security: Malicious Domains, Shared Infrastructure, and Resolver Scope
 
-### 17.1. Những false positives thường gặp
+### 17.1. Common False Positives
 
-- **Domain reputation** cũ hoặc sai khi IP/CDN được tái sử dụng.
-- Domain dùng **shared hosting** với nhiều khách hàng độc lập.
-- **Sinkhole/test domain** thuộc exercise được duyệt.
-- Resolver trả **NXDOMAIN** do cấu hình/typo thay vì block malicious domain.
-- DNS query là **prefetch/cache warmup**, không dẫn tới connection.
-- **DoH/DoT/DoQ** khiến passive sensor không thấy query, dẫn tới attribution sai.
-- TLS SNI/outer ECH hostname không cho biết **request hostname thật**.
+- Stale or inaccurate **domain reputation** after IP/CDN reassignment.
+- **Shared hosting** domains serving unrelated tenants.
+- Approved exercise **sinkhole/test domains**.
+- Resolvers returning **NXDOMAIN** from typos/configs rather than malicious blocks.
+- **Prefetch/cache-warmup** DNS queries with no subsequent connection.
+- **DoH/DoT/DoQ** blinding passive sensors and causing misattribution.
+- TLS SNI/outer ECH hostnames obscuring **real app hostnames**.
 
-### 17.2. Bằng chứng cần ghép
+### 17.2. Evidence to Correlate
 
-| Câu hỏi | Evidence |
+| Question | Evidence |
 | --- | --- |
-| Query có thật từ client nào? | Authorized resolver log + NAT/endpoint mapping |
-| Resolver áp policy gì? | Policy ID/category/decision, source scope |
-| Domain lúc đó resolve IP nào? | Time-bounded DNS answer/TTL |
-| Client có kết nối tiếp không? | Firewall/flow logs cùng time window |
-| Hành động ứng dụng là gì? | Proxy/app/endpoint logs nếu cần |
-| Reputation có đáng tin không? | Nguồn, timestamp, threat intel confidence |
+| Which client actually queried? | Authorized resolver logs + NAT/endpoint mapping |
+| Which policy did the resolver apply? | Policy ID/category/decision, source scope |
+| What IP did the domain resolve to then? | Time-bounded DNS answer/TTL |
+| Did the client connect afterward? | Firewall/flow logs in same time window |
+| What was the application action? | Proxy/app/endpoint logs if needed |
+| How credible is the reputation? | Source, timestamp, threat-intel confidence |
 
-### 17.3. Domain exception cần đúng độ chi tiết
+### 17.3. Granular Domain Exceptions
 
-Nếu một FQDN bị gắn nhãn sai, không mở cả **registrable parent domain/wildcard** nếu không có reason. Giới hạn **exact FQDN, destination/service, resolver policy, identity cohort và TTL**, kiểm thử lại threat-domain controls khác.
+If one FQDN is misclassified, avoid allowlisting the entire **registrable parent domain or wildcard** without justification. Restrict by **exact FQDN, target/service, resolver policy, identity cohort, and TTL**, then retest threat-domain blocking.
 
-### 17.4. Không khẳng định “no DNS events” nghĩa sạch
+### 17.4. Never Claim “Zero DNS Events Means Clean”
 
-Client có thể dùng local cache, alternate resolvers hoặc encrypted DNS được cấp phép. Một detector không thấy request có thể là **coverage issue**. Kiểm thử **resolver enforcement path và direct egress policy** trong lab.
+Clients may use local caches, alternate resolvers, or approved encrypted DNS. Missing detector visibility may be a **coverage gap**. Test **resolver enforcement paths and direct egress rules** in a lab.
 
-## 18. Wireless, NAC và 802.1X: xác minh đúng trạng thái kết nối
+## 18. Wireless, NAC, and 802.1X: Verifying Connection State
 
-### 18.1. Một kết nối Wi-Fi hợp lệ có thể bị chặn đúng
+### 18.1. Valid Wi-Fi Connections Can Be Legitimately Blocked
 
-Thiết bị có SSID đúng nhưng chưa hoàn tất 802.1X/EAP, RADIUS trả deny do certificate không tin cậy, posture không đạt hoặc device identity chưa registered. Alert “unauthorized device” không chắc là FP chỉ vì người dùng thuộc công ty.
+A device on the right SSID might still lack completed 802.1X/EAP, face RADIUS denial for untrusted certs, fail posture, or lack device registration. An “unauthorized device” alert is not automatically an FP simply because the user is an employee.
 
-### 18.2. Nguồn cần kiểm tra
+### 18.2. Sources to Inspect
 
-- **Association/authentication events** từ AP/controller.
-- **RADIUS/AAA authentication & authorization results**, session/accounting IDs.
-- **EAP-TLS certificate identity**, validity, issuer/trust chain phù hợp.
-- **Assigned VLAN/dynamic ACL/role** và switch enforcement.
-- **DHCP lease, MAC randomization và endpoint identity**.
-- Packet capture/test client tại **điểm được phép**.
+- **Association/auth events** from APs/controllers.
+- **RADIUS/AAA auth & authz decisions** and session/accounting IDs.
+- **EAP-TLS certificate identity**, validity, and issuer/trust chain.
+- **Assigned VLAN/dynamic ACL/role** and switch enforcement.
+- **DHCP leases, MAC randomization, and endpoint identity**.
+- Packet captures/test clients at **authorized vantages**.
 
-### 18.3. MAC address không tự chứng minh user/device
+### 18.3. MAC Addresses Do Not Prove User or Device Identity
 
-Modern clients có thể dùng **randomized MAC**, và MAC có thể bị thay đổi. Attribution cần **authenticated device/user identity và session IDs**, không whitelist MAC hàng loạt để bỏ cảnh báo.
+Modern clients use **randomized MACs**, and MACs are trivially spoofed. Base attribution on **authenticated device/user identities and session IDs**—never bulk-whitelist MAC addresses to silence alerts.
 
-### 18.4. Kiểm thử positive/negative
+### 18.4. Positive/Negative Tests
 
-Trong lab được cấp phép:
+In an authorized lab:
 
-1. Test device certificate hợp lệ, đúng role → expected VLAN/ACL.
-2. Test identity không được cấp → deny rõ ở RADIUS/PEP.
-3. Test expired/revoked certificate → kết quả theo policy.
-4. Sau reauthentication/roaming → assigned policy vẫn đúng.
-5. Guest network → không truy cập internal admin zone.
+1. Valid test device cert and right role → expected VLAN/ACL.
+2. Unentitled identity → explicit RADIUS/PEP deny.
+3. Expired/revoked cert → policy-compliant rejection.
+4. Post-reauthentication/roaming → assigned policy holds.
+5. Guest network → cannot reach internal admin zones.
 
-Nếu một thiết bị chỉ gặp lỗi DHCP sau authentication thành công, không tự gọi đó là **802.1X false block**; vấn đề có thể ở VLAN/DHCP/gateway routing.
+If a device fails DHCP *after* successful authentication, never label it an **802.1X false block**—investigate VLAN, DHCP, or gateway routing.
 
-## 19. Cloud network, Kubernetes và service mesh: validation đa lớp
+## 19. Cloud Networks, Kubernetes, and Service Meshes: Multi-Layer Validation
 
-### 19.1. Cloud security group/NACL
+### 19.1. Cloud Security Groups and NACLs
 
-Một scanner thấy kết nối bị chặn nhưng cloud firewall đã “allow”. Có thể do **NACL stateless, route table, subnet association, host firewall, LB listener, security group attachment hoặc ephemeral return ports**. Cần phân biệt **control-plane declared state** và **dataplane effective decision**.
+Traffic blocked despite an “allow” cloud firewall can hit **stateless NACLs, route tables, subnet bindings, host firewalls, LB listeners, SG attachments, or ephemeral return ports**. Separate **control-plane declared state** from **dataplane effective decisions**.
 
-### 19.2. Kubernetes NetworkPolicy
+### 19.2. Kubernetes NetworkPolicies
 
-Các policy có tính phụ thuộc vào **CNI thực thi, namespace/pod selectors, NetworkPolicy ingress/egress direction, multi-homed pods, hostNetwork và DNS egress**. Một test pod gắn label sai có thể tạo false conclusion về policy.
+Enforcement hinges on **active CNI, namespace/pod selectors, ingress/egress policy directions, multi-homed pods, `hostNetwork`, and DNS egress**. A mislabeled test pod produces false conclusions about policy behavior.
 
-Kiểm thử nên ghi **cluster/namespace/Pod UID/service account/pod labels, node, NetworkPolicy version, ingress/egress path và CNI implementation**. Đừng chỉ dùng Pod IP vì nó có thể tái sử dụng.
+Tests should record **cluster/namespace/Pod UID/service account/pod labels, node, NetworkPolicy version, ingress/egress path, and CNI implementation**—never rely solely on ephemeral Pod IPs.
 
-### 19.3. Service mesh mTLS
+### 19.3. Service Mesh mTLS
 
-Một flow bị từ chối có thể do **peer authentication mode, certificate identity, authorization policy, trust domain, sidecar/ambient dataplane hoặc routing**, không phải firewall. Xác định **control owner và reject reason**; tránh sửa network ACL để giải quyết lỗi identity gây mất kiểm soát.
+Flows may fail due to **peer authentication mode, certificate identity, authorization policy, trust domain, sidecar/ambient dataplane, or routing** rather than firewalls. Identify the **control owner and exact reject reason**; never loosen network ACLs to work around identity failures.
 
-### 19.4. False positive trong cloud asset mapping
+### 19.4. Cloud Asset Mapping False Positives
 
-Một public IP từng thuộc VM A nhưng được reassigned cho VM B. Scanner report chưa cập nhật có thể gắn lỗ hổng cho tài sản sai. Correlate bằng **cloud resource ID, instance lifecycle, interface ID, IP assignment time, load balancer target**.
+A public IP formerly attached to VM A gets reassigned to VM B. Unrefreshed scanner reports blame the wrong asset. Correlate using **cloud resource IDs, instance lifecycles, interface IDs, IP assignment timestamps, and LB targets**.
 
-### 19.5. Các phép thử chéo bắt buộc
+### 19.5. Mandatory Cross-Tests
 
-| Đường | Allowed test | Denied test |
+| Path | Allowed Test | Denied Test |
 | --- | --- | --- |
-| Same namespace | Service-to-service theo policy | Workload không có label/identity phù hợp |
-| Cross namespace | Approved API call | Default-deny hoặc isolation policy |
-| Pod → DNS | Resolver được phép | Bypass resolver ngoài policy |
-| Internet → LB | Public endpoint hợp lệ | Admin/internal-only endpoint |
-| Egress gateway | Approved destination | Unapproved destination/port |
-| Mesh identities | Caller principal hợp lệ | Principal không được authorize |
+| Same namespace | Policy-permitted service-to-service | Workload lacking matching labels/identity |
+| Cross namespace | Approved API call | Default-deny or isolation policy |
+| Pod → DNS | Approved resolver | Out-of-policy resolver bypass |
+| Internet → LB | Valid public endpoint | Admin/internal-only endpoints |
+| Egress gateway | Approved target | Unapproved target/port |
+| Mesh identities | Valid caller principal | Unauthorized principal |
 
-Thử **chỉ những paths có scope**, không tạo traffic bypass tới production destinations để chứng minh coverage.
+Test **only in-scope paths**; never send bypass traffic to live production targets solely to prove coverage.
 
-## 20. TLS, QUIC và các nguyên nhân nhầm lẫn do giới hạn quan sát
+## 20. TLS, QUIC, and Observation-Limit Pitfalls
 
-### 20.1. Vì sao detector “không thấy” không đồng nghĩa false negative?
+### 20.1. Why “Detector Didn't See It” Is Not Automatically a False Negative
 
-Passive network sensor thường thấy **IP/ports, timing, packet lengths, một số handshake metadata**, không đọc được **HTTP request body/path** qua TLS/HTTP2/HTTP3 được mã hóa đúng. Nếu rule yêu cầu HTTP content nhưng sensor nằm **trước TLS termination**, đó là **visibility/design limitation**. Không tính vào recall trên cùng population với plaintext nếu detector không có khả năng quan sát đã được khai báo.
+Passive sensors see **IPs/ports, timing, packet sizes, and handshake metadata**, not **HTTP bodies/paths** inside properly encrypted TLS/HTTP2/HTTP3. When a rule requires HTTP content yet sits **upstream of TLS termination**, that is a **visibility/design limit**. Do not pool unobservable encrypted traffic with plaintext recall denominators.
 
-### 20.2. Các trường TLS dễ bị diễn giải sai
+### 20.2. Commonly Misread TLS Fields
 
-- **SNI** do client cung cấp, không phải hostname đã được cert validation xác nhận.
-- **ECH** có thể che hostname nội bộ, outer SNI không nhất thiết là app hostname.
-- **TLS 1.3 Certificate** thường được mã hóa sau ServerHello, không như TLS 1.2 full handshake.
-- **ALPN offered** khác **ALPN selected**; trong TLS 1.3 selected ALPN được bảo vệ.
-- **JA3/JA4-style fingerprints** là đặc trưng client/network stack, không xác nhận duy nhất malware.
-- **QUIC Initial** có thể chứa metadata TLS parser quan sát được trong QUIC v1 nhưng không đọc HTTP/3 application data.
+- **SNI** is client-supplied, not a certificate-verified hostname.
+- **ECH** obscures inner hostnames; outer SNI may not be the app hostname.
+- **TLS 1.3 Certificates** are encrypted post-ServerHello, unlike TLS 1.2 full handshakes.
+- **Offered ALPN** differs from **selected ALPN** (encrypted in TLS 1.3).
+- **JA3/JA4-style fingerprints** reflect client/network stacks, never uniquely proving malware.
+- **QUIC Initial** packets expose TLS handshake metadata in QUIC v1 yet hide HTTP/3 application payloads.
 
-### 20.3. Tuning TLS fingerprint
+### 20.3. Tuning TLS Fingerprints
 
-Khi SDK/browser cập nhật làm fingerprint đổi:
+When SDK/browser updates change fingerprints:
 
-1. So release/change record và **endpoint/process identity**.
-2. Correlate destination/service, protocol version, TLS success/failure.
-3. Xem liệu watchlist feature có còn khả năng phân biệt benign/malicious.
-4. Đánh giá lại **cohort baseline** và false discovery rate.
-5. Không whitelist một JA3 fingerprint trên toàn môi trường chỉ vì vài clients benign.
-6. Giữ ability phát hiện independent indicators như **unauthorized process, destination, volume hoặc behavior**.
+1. Cross-check release/change records and **endpoint/process identities**.
+2. Correlate targets/services, protocol versions, and TLS success/failure.
+3. Re-assess whether watchlist features still separate benign from malicious traffic.
+4. Re-measure **cohort baselines** and false discovery rates.
+5. Never globally whitelist a JA3 fingerprint across the environment for a few benign clients.
+6. Retain detection for independent signals like **unauthorized processes, destinations, volumes, or behaviors**.
 
-### 20.4. TLS interception không phải giải pháp phổ quát
+### 20.4. TLS Interception Is Not a Universal Fix
 
-Giải mã qua proxy có thể làm thay đổi trust boundary, phá **mTLS/certificate pinning**, tăng latency và tạo risk đối với data. Nếu mục tiêu là xác minh method/path/status cho ứng dụng do tổ chức sở hữu, thường nên dùng **authorized app/proxy logs** với redaction, không bật TLS inspection rộng để giảm “visibility false positive”.
+Proxy decryption shifts trust boundaries, breaks **mTLS/certificate pinning**, adds latency, and introduces data-exposure risks. When verifying methods/paths/statuses on org-owned apps, prefer **authorized app/proxy logs** with redaction over broad TLS interception merely to reduce “visibility false positives.”
 
-## 21. Phương pháp đánh giá kết quả kiểm thử từng bước
+## 21. Step-by-Step Test Result Evaluation Methodology
 
-### Bước 1 — Xác nhận finding và test objective
+### Step 1 — Confirm Finding and Test Objective
 
-Tạo record gồm **test ID, expected behavior, actual observation, scope, source identity, target asset, policy/rule version, time window và người phụ trách**. Phân loại sơ bộ: possible TP, possible FP, possible FN, policy bypass, inconclusive.
+Create a record capturing **test ID, expected behavior, actual observation, scope, source identity, target asset, policy/rule version, time window, and owner**. Preliminary triage: possible TP, possible FP, possible FN, policy bypass, or inconclusive.
 
-### Bước 2 — Kiểm tra test setup
+### Step 2 — Audit Test Setup
 
-Đảm bảo **asset tồn tại, đúng DNS/IP/port, identity, protocol, TLS mode, proxy settings, routing, test driver version, scanner plugin và time sync**. Nếu setup sai, sửa fixture và chạy lại; không tuning security control theo kết quả nhiễu.
+Verify **asset existence, DNS/IP/port, identity, protocol, TLS mode, proxy config, routing, test-driver version, scanner plugins, and clock sync**. If setup failed, fix fixtures and rerun—never tune security controls against noisy tests.
 
-### Bước 3 — Đối chiếu với oracle độc lập
+### Step 3 — Cross-Check Against Independent Oracle
 
-Tìm **approved access matrix/entitlement, source code/test contract, authenticated package/patch inventory, known test fixtures hoặc application audit**. Nếu oracle chỉ là công cụ đang xét, finding chưa đủ điều kiện kết luận FP.
+Locate **approved access matrices/entitlements, source code/test contracts, authenticated package/patch inventories, labeled fixtures, or app audits**. If the only oracle is the evaluated tool itself, the finding is not ready for FP closure.
 
-### Bước 4 — Thu network + control + app evidence
+### Step 4 — Gather Network + Control + App Evidence
 
-Nối **flow/PCAP → firewall/NAT/PEP decision → identity/session → app result** đúng source/target/time. Đánh dấu chứng cứ thiếu và độ tin cậy, không suy user từ IP chia sẻ.
+Link **flow/PCAP → firewall/NAT/PEP decision → identity/session → app outcome** matching source, target, and time. Flag missing evidence and confidence levels—never guess users from shared IPs.
 
-### Bước 5 — Tái hiện bằng thử nghiệm an toàn
+### Step 5 — Reproduce Safely
 
-Ưu tiên **localhost/staging/synthetic transaction**, giống protocol/route/config đang nghi. Có **benign control** và **positive malicious-labeled test fixture** đủ an toàn. Không đưa payload khai thác thật lên production nếu không có scope/approval đặc thù.
+Prefer **localhost/staging/synthetic transactions** matching the suspected protocol/route/config. Pair **benign controls** with safe **positive malicious-labeled fixtures**. Never send live exploit payloads into production without specialized scope/approval.
 
-### Bước 6 — Quyết định trạng thái
+### Step 6 — Decide Verdict Status
 
-Có thể là:
+Options include:
 
-- **CONFIRMED_FP** khi ground truth benign và alert sai theo objective.
-- **CONFIRMED_TP** khi target condition có thật và detector báo đúng.
-- **CONFIRMED_FN** khi positive fixture thuộc coverage nhưng detector bỏ sót.
-- **POLICY_FALSE_BLOCK / POLICY_FALSE_ALLOW** cho enforcement.
-- **COVERAGE_GAP / TEST_SETUP_ERROR / INCONCLUSIVE** khi chưa đủ điều kiện.
-- **RISK_ACCEPTED / COMPENSATING_CONTROL** khi finding thật nhưng risk được xử lý.
+- **CONFIRMED_FP:** ground truth is benign and the alert violated the objective.
+- **CONFIRMED_TP:** target condition exists and detector alerted accurately.
+- **CONFIRMED_FN:** positive fixture within coverage was missed by the detector.
+- **POLICY_FALSE_BLOCK / POLICY_FALSE_ALLOW:** for enforcement controls.
+- **COVERAGE_GAP / TEST_SETUP_ERROR / INCONCLUSIVE:** prerequisites unmet.
+- **RISK_ACCEPTED / COMPENSATING_CONTROL:** real finding governed by risk treatment.
 
-### Bước 7 — Root cause và đề xuất remediation nhỏ nhất
+### Step 7 — Root Cause and Minimal Remediation
 
-Tìm lỗi ở **test fixture, data mapping, asset inventory, parser, normalization, rule logic, threshold, identity grouping, policy scope hoặc app behavior**. Ưu tiên sửa **nguồn gốc** trước khi suppression.
+Pinpoint defects in **test fixtures, data mappings, asset inventories, parsers, normalization, rule logic, thresholds, identity groups, policy scopes, or app behavior**. Fix **root causes** before adding suppressions.
 
-### Bước 8 — Regression và phê duyệt
+### Step 8 — Regression and Approval
 
-Kiểm thử lại **original benign reproducer, known-positive security fixture, adjacent rules, alternate paths và impact metrics**. Có rollback plan và owner.
+Retest **original benign reproducers, known-positive security fixtures, adjacent rules, alternate paths, and impact metrics**, backed by a rollback plan and owner.
 
-### Bước 9 — Rollout theo canary nếu phù hợp
+### Step 9 — Canary Rollout Where Appropriate
 
-Áp dụng vào một **scope hẹp**, quan sát **FP giảm nhưng FN/recall không tăng xấu**, đồng thời theo dõi latency/availability. Đối với WAF/IPS, cần cân nhắc **detect-only/shadow** khi đổi rule nhạy cảm.
+Deploy to a **narrow scope**, verify **FPs drop without degrading FN/recall**, and monitor latency/availability. On WAF/IPS, consider **detect-only/shadow mode** for sensitive rule edits.
 
-### Bước 10 — Đóng finding có bằng chứng
+### Step 10 — Close Finding with Evidence
 
-Ghi **classification, independent oracle, evidence refs, change ID, rule/policy before–after, test outcomes, reviewer, exception expiry và residual risks**. Không để finding biến mất khỏi ticket chỉ vì rule bị disable.
+Record **classification, independent oracle, evidence refs, change ID, before/after rule/policy state, test outcomes, reviewer, exception expiry, and residual risks**. Never let findings vanish simply because a rule was disabled.
 
-## 22. Root-cause taxonomy: vì sao một finding bị đánh sai?
+## 22. Root-Cause Taxonomy: Why Are Findings Misclassified?
 
-### 22.1. Phân loại nguyên nhân gốc
+### 22.1. Root-Cause Categories
 
-| Nhóm | Root cause | Sửa ở đâu? |
+| Category | Root Cause | Where to Fix |
 | --- | --- | --- |
-| **Test design** | Test wrong identity/path/version hoặc không có oracle | Test plan/fixture |
-| **Environment** | Service down, DNS cache, route khác, proxy auto-config | Lab/staging/environment setup |
-| **Sensor placement** | Missed path, asymmetric routing, SPAN packet drop | Network telemetry architecture |
-| **Protocol parsing** | Unsupported HTTP2/QUIC, TLS opacity, fragmented TCP | Parser/capture configuration |
-| **Log pipeline** | Duplicate, ingest lag, action field mis-map | Collector/SIEM schema |
+| **Test design** | Wrong identity/path/version tested or missing oracle | Test plan/fixtures |
+| **Environment** | Service down, DNS cache, alternate route, proxy PAC | Lab/staging/environment config |
+| **Sensor placement** | Off-path traffic, asymmetric routing, SPAN packet drops | Network telemetry architecture |
+| **Protocol parsing** | Unsupported HTTP/2/QUIC, TLS opacity, fragmented TCP | Parser/capture config |
+| **Log pipeline** | Duplicates, ingest lag, mis-mapped action fields | Collector/SIEM schema |
 | **Asset attribution** | NAT/Pod IP reuse, stale CMDB, shared CDN | Inventory/correlation |
-| **Rule scope** | Thiếu source zone, role, method, resource class | Detection/enforcement condition |
-| **Threshold/baseline** | Static threshold không xét seasonal/scheduled patterns | Rule/analytics calibration |
-| **Threat intelligence** | Stale IOC, shared IP, reputation không còn đúng | IOC source/TTL/validation |
-| **Application contract** | Client gửi sai content type, response normalization mismatch | Client/server API |
-| **Documentation** | Policy matrix/exception chưa cập nhật | Governance/intent |
-| **Actual vulnerability** | Risk thực nhưng business cho phép tạm | Risk treatment, không phải FP |
+| **Rule scope** | Missing source zone, role, method, or resource class | Detection/enforcement conditions |
+| **Threshold/baseline** | Static limits ignoring seasonal/scheduled patterns | Rule/analytics calibration |
+| **Threat intelligence** | Stale IOCs, shared IPs, outdated reputation | IOC sources/TTL/validation |
+| **Application contract** | Client sends wrong content type, normalization mismatch | Client/server APIs |
+| **Documentation** | Unupdated policy matrix/exceptions | Governance/intent |
+| **Actual vulnerability** | Real risk temporarily accepted by business | Risk treatment, not FP |
 
-### 22.2. “Không tìm thấy hành vi độc hại” không đủ để xác nhận FP
+### 22.2. “No Malicious Behavior Found” Does Not Confirm FP
 
-Một IDS alert có thể xuất hiện khi endpoint logs bị xóa hoặc EDR mất kết nối. **Absence of evidence** không phải **evidence of absence**, nhất là với sensor coverage không đầy đủ. Đánh dấu **UNVERIFIED** và tạo backlog thu thập thông tin nếu chưa có oracle.
+An IDS alert may fire right as endpoint logs are cleared or EDR disconnects. **Absence of evidence** is not **evidence of absence**, especially with partial sensor coverage. Mark **UNVERIFIED** and queue collection tasks until an oracle exists.
 
-### 22.3. Nguyên nhân nhiều lớp
+### 22.3. Multi-Layer Causes
 
-Một false block có thể xuất phát từ hai yếu tố kết hợp: WAF signature overly broad và ứng dụng release mới khiến field JSON chứa câu lệnh SQL mẫu. Sửa rule chỉ giải quyết một phía; cần cân nhắc **application contract, data format và WAF parsing scope** để tránh lỗi tái diễn.
+A false block can stem from two factors combined: an overly broad WAF signature plus a new app release embedding SQL examples inside JSON fields. Tuning the rule alone addresses half the issue; align **application contracts, data formats, and WAF parsing scopes** to prevent recurrence.
 
-### 22.4. Khi finding đã được mitigating control xử lý
+### 22.4. When Mitigating Controls Already Apply
 
-Nếu scanner báo port SSH mở, nhưng truy cập chỉ qua **approved jump host + MFA + network ACL**, đây có thể là **true exposure with controls**, chứ không phải false positive. Ghi **residual risk/compensating controls** và tính hiệu lực của chúng bằng test.
+If a scanner flags open SSH yet access requires an **approved jump host + MFA + network ACL**, that is **true exposure with controls**, not a false positive. Record **residual risk/compensating controls** and test their effectiveness.
 
-## 23. Chiến lược giảm false positive nhưng không tăng false negative
+## 23. Strategies to Cut False Positives Without Raising False Negatives
 
-### 23.1. Thứ tự ưu tiên tuning
+### 23.1. Tuning Priority Order
 
-1. **Sửa dữ liệu/fixture:** timezone, log duplication, parser và test identities.
-2. **Sửa asset inventory:** decommissioned IP, owner, installed patch/version.
-3. **Sửa correlation:** NAT mappings, proxy hops, session IDs, cloud resource IDs.
-4. **Dùng context:** source zone, workload identity, application route, change window.
-5. **Tăng specificity rule:** ràng buộc protocol state, destination resource, event sequence.
-6. **Điều chỉnh threshold** dựa trên labeled baseline theo cohort và risk.
-7. **Time-bound exception/suppression** cho trường hợp benign đã xác minh.
-8. **Disable rule toàn bộ** chỉ khi có quyết định rủi ro chính thức và control thay thế đủ bằng chứng.
+1. **Fix data/fixtures:** timezones, log duplicates, parsers, and test identities.
+2. **Fix asset inventory:** decommissioned IPs, owners, installed patches/versions.
+3. **Fix correlation:** NAT mappings, proxy hops, session IDs, cloud resource IDs.
+4. **Add context:** source zones, workload identities, app routes, maintenance windows.
+5. **Increase rule specificity:** constrain protocol state, destination resource, event sequences.
+6. **Adjust thresholds** using labeled cohort and risk baselines.
+7. **Apply time-bound exceptions/suppressions** for verified benign cases.
+8. **Disable rules globally** only with formal risk sign-off and proven compensating controls.
 
-### 23.2. Tuning không đồng nghĩa im lặng
+### 23.2. Tuning Is Not Silencing
 
-Ba cách xử lý khác nhau:
+Distinguish three distinct actions:
 
-- **Detector rule correction:** rule không còn match benign nhưng vẫn match positive fixture.
-- **Alert correlation/deduplication:** giảm duplicate notifications nhưng raw detections còn được lưu/truy xuất theo chính sách.
-- **Scoped suppression:** một subset có bằng chứng benign được giảm mức ưu tiên hoặc không gửi paging, thường vẫn giữ telemetry/audit.
+- **Detector rule correction:** rule stops matching benign cases while still catching positive fixtures.
+- **Alert correlation/deduplication:** trims duplicate notifications while retaining searchable raw detections per policy.
+- **Scoped suppression:** lowers priority or suppresses paging for a proven benign subset while preserving telemetry/audit trails.
 
-Không đánh đồng **giảm paged alerts** với **giảm số false positives thực**; đôi khi chỉ có thay đổi presentation.
+Never equate **fewer paged alerts** with **fewer true false positives**—sometimes only presentation changed.
 
-### 23.3. Scoped exception có nhiều chiều
+### 23.3. Multi-Dimensional Scoped Exceptions
 
 ~~~yaml
 exception_id: "EXC-LAB-014"
@@ -948,31 +948,31 @@ review_at: "2026-11-28T10:15:00Z"
 rollback: "remove_scoped_exception"
 ~~~
 
-Đây là **cấu trúc giả**, không phải policy engine syntax và không thay thế phê duyệt thực. Ngoại lệ cần **scope nhỏ nhất và thời hạn**, đồng thời kiểm tra có làm mù rule quan trọng cho các source/destination khác không.
+This is **illustrative pseudocode**, not policy-engine syntax or real approval. Exceptions need the **tightest scope and expiration**, verified not to blind critical rules for other sources/targets.
 
-### 23.4. Suppression phải còn khả năng phát hiện ngữ cảnh thay đổi
+### 23.4. Suppressions Must Still Detect Context Shifts
 
-Nếu một scanner được duyệt chạy trong 10 phút, chỉ nên giảm paging cho **scan signature phù hợp với test ID/time/source**. Không whitelist mọi hoạt động security alerts từ scanner host, vì chính host đó vẫn có thể bị compromise.
+If an authorized scanner runs for 10 minutes, suppress paging only for **scan signatures matching that test ID/window/source**. Never whitelist all security alerts from the scanner host, as that host itself could be compromised.
 
-### 23.5. Threshold tuning dựa trên dữ liệu có nhãn
+### 23.5. Data-Driven Threshold Tuning
 
-Một hệ thống cảnh báo khi >100 requests/phút. Job backup/lab hợp lệ tạo 120/phút; tấn công giả lập có thể tạo 200/phút. Tăng threshold lên 250 sẽ triệt FP nhưng tạo FN. Thay vào đó cân nhắc:
+Suppose alerts fire above 100 failed requests/minute. A valid backup/lab job triggers 120/min while a simulated attack sends 200/min. Raising the threshold to 250 eliminates the FP yet creates an FN. Instead, use:
 
-- **Identity/service specific baselines**.
-- **Rate per authenticated principal/resource**.
-- **Known maintenance window with validation**.
-- **Multiple independent signals** (error rate, privilege changes, unusual destinations).
-- **Multi-window thresholds** và hysteresis khi phù hợp.
+- **Identity/service-specific baselines**.
+- **Rates per authenticated principal/resource**.
+- **Validated maintenance windows**.
+- **Multi-signal correlation** (error rates, privilege changes, unusual targets).
+- **Multi-window thresholds** and hysteresis where appropriate.
 
-Chọn threshold dựa trên **precision–recall tradeoff** và khả năng ứng phó, không chỉ mục tiêu giảm alert count.
+Set thresholds around **precision–recall tradeoffs** and response capacity rather than chasing lower alert counts blindly.
 
-### 23.6. Dữ liệu train/tuning không được rò vào test set
+### 23.6. Never Leak Tuning Data into Evaluation Sets
 
-Nếu chỉnh rule trên 50 examples rồi dùng lại đúng 50 examples để tuyên bố precision cải thiện trong production, đó chỉ là **fit trên known fixtures**. Dùng **separate validation/holdout cases**, cohorts/periods khác nhau và regression cho những positive attack-like fixtures mà trước đây detector thấy.
+Tuning rules on 50 examples and re-scoring on those exact 50 examples to claim improved production precision merely **overfits known fixtures**. Hold out **separate validation/holdout sets** across distinct cohorts and time periods, plus regression suites for prior attack-like fixtures.
 
-## 24. Quản lý thay đổi rule, approval, canary và rollback
+## 24. Rule Change Management, Approvals, Canaries, and Rollbacks
 
-### 24.1. Hồ sơ thay đổi tối thiểu
+### 24.1. Minimum Change Record
 
 ~~~text
 Change ID / finding reference:
@@ -991,7 +991,7 @@ Rollback plan and threshold:
 After-release monitoring and expiry review:
 ~~~
 
-### 24.2. Change phases
+### 24.2. Change Phases
 
 ~~~mermaid
 flowchart LR
@@ -999,83 +999,83 @@ flowchart LR
     B --> C["Scoped candidate change"]
     C --> D["Offline/staging regression"]
     D --> E{"Tests + approvals PASS?"}
-    E -->|Không| F["Reject/revise; keep existing protection"]
-    E -->|Có| G["Canary/shadow or staged deploy"]
+    E -->|No| F["Reject/revise; keep existing protection"]
+    E -->|Yes| G["Canary/shadow or staged deploy"]
     G --> H{"Recall/availability/coverage acceptable?"}
-    H -->|Không| I["Rollback + investigate"]
-    H -->|Có| J["Promote + observe + document"]
+    H -->|No| I["Rollback + investigate"]
+    H -->|Yes| J["Promote + observe + document"]
 ~~~
 
-### 24.3. Test cases trước và sau rule change
+### 24.3. Before/After Test Cases for Rule Changes
 
-| Nhóm | Trước | Sau kỳ vọng |
-| --- | --- | --- |
-| **Benign reproducer** | Gây alert false block | Không bị chặn/cảnh báo sai |
-| **Known positive fixture** | Đúng rule phát hiện | **Vẫn phát hiện/chặn** |
-| **Adjacent attack-like fixtures** | Không thuộc exception | Không vô tình bypass |
-| **Legitimate control flow** | App healthy | Không tăng 4xx/5xx/reset/latency |
-| **Alternate zone/identity** | Theo policy gốc | Không vô tình allow rộng |
-| **Parser/telemetry pipeline** | Events đủ source/fields | Còn provenance/detection visibility |
-| **Rollback** | Old config khôi phục được | Có procedure/test proof |
+| Group | Before | Expected After |
+|---|---|---|
+| **Benign reproducer** | Fires false block/alert | No longer falsely blocked/alerted |
+| **Known positive fixture** | Caught by rule | **Still detected/blocked** |
+| **Adjacent attack-like fixtures** | Outside exception | Not inadvertently bypassed |
+| **Legitimate control flow** | App healthy | No rise in 4xx/5xx/resets/latency |
+| **Alternate zones/identities** | Per baseline policy | No unintended broad allowance |
+| **Parser/telemetry pipeline** | Full source/fields | Provenance and detection intact |
+| **Rollback** | Old config restorable | Verified procedure/test proof |
 
-### 24.4. Canary metrics
+### 24.4. Canary Metrics
 
-Theo dõi:
+Monitor:
 
-- **FP rate/FDR** trong tập alerts có nhãn, không chỉ số cảnh báo.
-- **Recall** trên positive fixtures/known indicators.
-- **Block/allow decision correctness** theo access matrix.
+- **FP rate/FDR** across labeled alerts, not raw alert counts alone.
+- **Recall** on positive fixtures/known indicators.
+- **Allow/deny accuracy** against the access matrix.
 - **Response codes, TLS failures, connection resets, p95 latency, packet drops**.
-- **Sensor/parser coverage** và delivery lag.
-- **Unexpected flows** hoặc policy bypass do change.
+- **Sensor/parser coverage** and delivery lag.
+- **Unexpected flows** or policy bypasses introduced by the change.
 
-### 24.5. Đóng exception và review date
+### 24.5. Exception Closure and Review Dates
 
-Một exception tạm thời cần có **time-to-live, owner, ticket, reason, scope, compensating control và review trigger**. Khi hết hạn, tự động thông báo/review theo workflow; **không tự kéo dài ngoại lệ vô hạn**. Nếu hệ thống dùng tự động hóa rollback, phải đảm bảo rollback không làm outage do thay đổi app contract; phê duyệt theo môi trường.
+Temporary exceptions require **TTL, owner, ticket, rationale, scope, compensating controls, and review triggers**. Automate expiry notifications/reviews—**never renew exceptions indefinitely without review**. Where automated rollbacks exist, ensure rolling back will not cause outages due to changed app contracts, with environment-appropriate approvals.
 
-## 25. Lab localhost: đối chiếu quan sát của client với log server
+## 25. Localhost Lab: Reconciling Client Observations with Server Logs
 
-Mục đích lab là **trình diễn kỹ thuật đo và giảm ngộ nhận**, không khai thác lỗ hổng. Chỉ chạy trên máy hoặc VM thuộc quyền người học, không sử dụng token thật, không đụng endpoint ngoài scope.
+This lab **demonstrates measurement techniques and eliminating misreads**—never exploit vulnerabilities. Run only on learner-owned hosts/VMs, using no real tokens and touching no external endpoints.
 
-### 25.1. Thiết lập server thử nghiệm
+### 25.1. Setting Up the Test Server
 
-Một HTTP server đơn giản có thể dùng để xác nhận **đường được phép, status 200/404 và log time**. Ví dụ dưới đây là bài tập Linux/macOS có Python đã cài trong **môi trường học của người dùng**, không phải lệnh worker chạy trong repository:
+A simple HTTP server verifies **allowed paths, 200/404 status, and log timestamps**. Commands below are for the **learner's local Linux/macOS environment with Python installed**, not repository execution commands:
 
 ~~~bash
-# Chỉ chạy trong thư mục lab riêng và máy thuộc quyền quản trị.
-# Python demo server bind localhost để không mở dịch vụ ra LAN.
+# Run only in a dedicated lab directory on an admin-owned host.
+# Bind localhost so the demo server is not exposed on the LAN.
 python3 -m http.server 18080 --bind 127.0.0.1
 ~~~
 
-**Không dùng server demo này cho production.** Tùy Python/runtime, server có thể hỗ trợ HTTP/1.0 hoặc cách xử lý requests khác app thật; lab chỉ kiểm tra basic reachability.
+**Never use this demo server in production.** Depending on Python/runtime, it serves HTTP/1.0 or handles requests differently from production apps; use it strictly for basic reachability checks.
 
-### 25.2. Synthetic client và oracle
+### 25.2. Synthetic Client and Oracle
 
 ~~~bash
-# Positive allowed request: chỉ localhost, không proxy.
+# Positive allowed request: localhost only, bypass proxies.
 curl --noproxy '*' --max-time 5 -sS -o /dev/null -w \
   'http_status=%{http_code} remote_ip=%{remote_ip}\n' \
   'http://127.0.0.1:18080/'
 
-# Negative app-level resource case: đường dẫn không tồn tại.
+# Negative app-level resource case: nonexistent path.
 curl --noproxy '*' --max-time 5 -sS -o /dev/null -w \
   'http_status=%{http_code} remote_ip=%{remote_ip}\n' \
   'http://127.0.0.1:18080/does-not-exist-lab'
 ~~~
 
-Kỳ vọng: root thông thường trả **200** nếu directory phục vụ đúng; đường không tồn tại trả **404**. **404 là response ứng dụng**, không phải firewall deny. Nếu server chưa chạy, cả hai có thể fail; điều đó không chứng minh segmentation.
+Expectation: root normally returns **200** when serving the directory; missing paths return **404**. **404 is an application response**, not a firewall deny. If the server is stopped, both fail—proving nothing about segmentation.
 
-### 25.3. Capture tối thiểu nếu có quyền
+### 25.3. Minimal Capture Where Permitted
 
 ~~~bash
-# Linux loopback lab only; dừng bằng Ctrl+C khi đủ dữ liệu.
+# Linux loopback lab only; stop with Ctrl+C once captured.
 sudo tcpdump -i lo -nn -s 0 -w lab-security-test.pcap \
   'tcp port 18080 and host 127.0.0.1'
 ~~~
 
-PCAP có thể chứa full URL/content; trong lab dùng dữ liệu giả. Không thu traffic của users khác. macOS dùng **lo0**; Windows cần adapter capture tương ứng. Nếu không có quyền capture, dùng **curl output và server logs** là đủ cho phần đánh giá này.
+PCAPs may hold full URLs/content; use synthetic data only and never capture other users' traffic. macOS uses `lo0`; Windows requires the appropriate capture adapter. Without capture privileges, **curl outputs and server logs** suffice for this exercise.
 
-### 25.4. Đọc bằng TShark (nếu đã có PCAP)
+### 25.4. Inspecting with TShark (When PCAP Exists)
 
 ~~~bash
 tshark -r lab-security-test.pcap -Y 'http.request' -T fields \
@@ -1085,254 +1085,254 @@ tshark -r lab-security-test.pcap -Y 'http.request' -T fields \
   -e http.request.uri
 ~~~
 
-Nếu HTTP dissector không tự nhận port 18080, cần **Decode As** phù hợp trong Wireshark/TShark. Không nhìn thấy \`http.request\` **chưa chứng minh request không tồn tại**; có thể cần TCP reassembly hoặc parser configuration. Lab không được dùng để đo recall của một IDS production khác sensor/capture point.
+If the HTTP dissector does not auto-decode port 18080, set **Decode As** in Wireshark/TShark. Not seeing `http.request` **does not prove no request occurred**; TCP reassembly or parser settings may be required. Never use lab captures to estimate recall for a production IDS sitting on different sensors.
 
-### 25.5. Chấm kết quả đúng
+### 25.5. Accurate Verdict Scoring
 
-| Observation | Kết luận được phép |
+| Observation | Valid Conclusion |
 | --- | --- |
-| Curl root 200, server log có GET | Application endpoint có trả response cho test trong scope |
-| Curl missing path 404 | HTTP request tới app, resource không tồn tại theo server |
-| Curl connection refused, server stopped | Không có listener; **không chứng minh FW deny** |
-| Curl timeout, không có sensor data | **Inconclusive**, cần route/PEP/app status |
-| PCAP có TCP retransmission | Không tự là hai application attempts |
-| Server log 200 nhưng SIEM không thấy | Kiểm tra parser/log collection/coverage, không kết luận alert FP |
+| Curl root 200, server log shows GET | App endpoint responded to in-scope test |
+| Curl missing path 404 | HTTP request reached app; resource absent per server |
+| Curl connection refused, server stopped | No listener; **does not prove FW deny** |
+| Curl timeout, no sensor data | **Inconclusive**; check routing/PEP/app health |
+| PCAP shows TCP retransmissions | Do not count retransmits as duplicate app attempts |
+| Server log 200, missing in SIEM | Check parser/log collection/coverage; do not mark alert FP |
 
-### 25.6. Dọn môi trường
+### 25.6. Environment Cleanup
 
-Dừng server và capture. Xử lý PCAP/test logs theo chính sách lab; không để capture chạy rộng, không đăng payload chứa cookie/token lên ticket. **Bài không chạy mã trong workspace của dự án**.
+Stop the server and capture. Handle PCAPs/test logs per lab policy; avoid wide captures and never post cookies/tokens in tickets. **This lesson executes no code inside project workspaces.**
 
-## 26. Case study 1 — Firewall timeout bị coi nhầm là segmentation PASS
+## 26. Case Study 1 — Firewall Timeout Mistaken for Segmentation PASS
 
-### 26.1. Bối cảnh giả định
+### 26.1. Hypothetical Context
 
-Đội QA cần chứng minh **Guest Wi-Fi không được truy cập DB subnet**. Một test client gửi TCP connection tới DB port 5432 và nhận timeout. Bảng test được đánh dấu **PASS: firewall blocked** mà không có evidence bổ sung.
+QA needs to verify **Guest Wi-Fi cannot reach the DB subnet**. A test client tries TCP port 5432 to the DB and times out. The spreadsheet is marked **PASS: firewall blocked** with no extra evidence.
 
-### 26.2. Điều tra
+### 26.2. Investigation
 
-| Câu hỏi | Bằng chứng cần |
+| Question | Required Evidence |
 | --- | --- |
-| DB server có chạy không? | Service health từ allowed zone |
-| Route có tồn tại không? | Authorized routing/PEP observation |
-| DNS có trỏ đúng DB không? | Time-bounded resolver answer |
-| Guest source có nằm đúng VLAN/SSID không? | NAC/WLC/endpoint address evidence |
-| Firewall có thực sự deny? | Rule hit/flow deny trong đúng time/5-tuple |
-| Host firewall có chặn không? | OS audit/config trên host được phép |
-| Có IPv6 hoặc đường public LB khác không? | Network path inventory/scope test |
+| Is the DB server running? | Service health from an allowed zone |
+| Does a route exist? | Authorized routing/PEP observations |
+| Does DNS point to the right DB? | Time-bounded resolver answer |
+| Is the guest source in the right VLAN/SSID? | NAC/WLC/endpoint address proof |
+| Did the firewall actually deny? | Matching rule hit/flow deny for time/5-tuple |
+| Did a host firewall block it? | Authorized host OS audit/config |
+| Are IPv6 or public LB paths present? | Network path inventory/scoped tests |
 
-### 26.3. Ground truth
+### 26.3. Ground Truth
 
-Trong bài lab, team nhận ra DB service **đang dừng**, nên mọi source đều timeout. Kết quả ban đầu **không đủ điều kiện để kết luận segmentation PASS**. Sau khi DB lab được khởi động, source thuộc app tier kết nối thành công; guest source bị PEP deny có log.
+In the lab, the team discovers the DB service **was stopped**, causing all sources to time out. The initial run **cannot prove segmentation PASS**. Once the lab DB starts, the app tier connects cleanly while the guest source receives a logged PEP deny.
 
-### 26.4. Phân loại
+### 26.4. Classification
 
-- Bản thử thứ nhất: **INCONCLUSIVE / TEST_SETUP_ERROR**.
-- Bản thử thứ hai: **EXPECTED_DENY_CONFIRMED_IN_SCOPE**.
-- Không ghi bản thử đầu là **TP** vì detector ground truth chưa được xác định.
+- Run 1: **INCONCLUSIVE / TEST_SETUP_ERROR**.
+- Run 2: **EXPECTED_DENY_CONFIRMED_IN_SCOPE**.
+- Do not score Run 1 as **TP**, as detector/enforcement ground truth was unestablished.
 
-**Bài học:** đối với firewall/segmentation, positive control về service health là bắt buộc để không nhầm một sự cố availability thành security enforcement.
+**Lesson:** for firewall/segmentation verification, a service-health positive control is mandatory to separate availability outages from security enforcement.
 
-## 27. Case study 2 — IDS cảnh báo job backup được phép
+## 27. Case Study 2 — IDS Alerts on an Approved Backup Job
 
-### 27.1. Tình huống
+### 27.1. Scenario
 
-IDS phát cảnh báo nghi exfiltration do **large outbound bytes + periodic pattern** từ một host trong lab. App owner xác nhận cùng khoảng thời gian có backup job mới được duyệt, truyền dữ liệu test tới approved archive.
+The IDS fires a suspected exfiltration alert on **large outbound bytes + periodic pattern** from a lab host. The app owner confirms a newly approved backup job ran during that window transferring test data to an approved archive.
 
-### 27.2. Không kết luận FP chỉ từ lời giải thích
+### 27.2. Never Mark FP from Verbal Explanations Alone
 
-Thu:
+Collect:
 
-1. **Approved change/job record** cùng time window.
-2. Authenticated **service account** và process identity.
-3. Destination IP/FQDN/port đúng service backup.
-4. Flow byte counts với packet drop/sampling caveat.
-5. Job log chứng minh content là **synthetic/test data**.
-6. IDS rule ID/version và matched features.
-7. Egress policy/credential access không có anomalies khác.
+1. **Approved change/job record** covering the exact time window.
+2. Authenticated **service account** and process identity.
+3. Destination IP/FQDN/port matching the backup service.
+4. Flow byte counts with any packet-drop/sampling caveats.
+5. Job logs proving payloads were **synthetic/test data**.
+6. IDS rule ID/version and matched features.
+7. Egress policies/credential access showing zero other anomalies.
 
-### 27.3. Kết quả
+### 27.3. Outcome
 
-Nếu evidence xác nhận benign condition của test, alert có thể là **CONFIRMED_FP** theo mục tiêu rule “unauthorized transfer”. Nhưng quy tắc phát hiện **unexpected outbound volume** có thể vẫn đúng về việc có traffic lớn; chỉ phần **risk classification** bị sai. Phải ghi đúng objective.
+Once evidence confirms benign test conditions, the alert may be classified **CONFIRMED_FP** relative to “unauthorized transfer.” Yet the detector rule for **unexpected outbound volume** may still have observed large traffic accurately—only its **risk classification** missed context. Record the exact objective.
 
-### 27.4. Tuning an toàn
+### 27.4. Safe Tuning
 
-- Giữ **flow telemetry** và detect volume bất thường bên ngoài backup job.
-- Scoped exception theo **service identity, destination, schedule, task ID**.
-- Rule vẫn kích hoạt đối với **unknown process/destination/source zone**.
-- Negative regression với synthetic unauthorized-transfer pattern trong lab.
-- Có **TTL và owner** cho exception khi backup architecture thay đổi.
+- Retain **flow telemetry** and anomalous-volume detection outside backup windows.
+- Scope exceptions by **service identity, destination, schedule, and task ID**.
+- Keep the rule active for **unknown processes, destinations, and source zones**.
+- Run negative regressions using synthetic unauthorized-transfer patterns in lab.
+- Attach **TTL and owner** to the exception in case backup architecture changes.
 
-### 27.5. Không nên làm
+### 27.5. What Not to Do
 
-Không whitelist toàn bộ host hoặc tắt rule exfiltration ở mạng production vì host chạy backup hợp lệ. Nếu chính backup host bị xâm nhập, suppression rộng sẽ tạo blind spot.
+Never whitelist the entire host or disable production exfiltration rules simply because a host runs valid backups. If that backup host is ever compromised, broad suppression creates a dangerous blind spot.
 
-**Bài học:** một alert FP theo use case cụ thể không khiến tất cả tín hiệu volume/network behavior trở nên vô nghĩa.
+**Lesson:** an alert being FP for one specific use case does not invalidate the underlying volume/network behavior signal.
 
-## 28. Case study 3 — Scanner báo CVE từ banner phiên bản đã backport
+## 28. Case Study 3 — Scanner Flags a CVE from a Backported Version Banner
 
-### 28.1. Bối cảnh
+### 28.1. Context
 
-Scanner phát **HIGH severity** cho web service với phiên bản upstream có CVE. System administrator nói phiên bản không đổi vì distribution đã backport patch.
+A scanner reports a **HIGH severity** CVE on a web service based on its upstream version string. The sysadmin replies the version stayed unchanged because the Linux distro backported the patch.
 
-### 28.2. Evidence review
+### 28.2. Evidence Review
 
-| Nguồn | Điều cần xác minh |
+| Source | What to Verify |
 | --- | --- |
 | Scan plugin | CVE ID, detection method, banner/version assumptions |
 | Authenticated package inventory | Exact package release/build + architecture |
-| Vendor security advisory | Bản vá đã được backport trong release nào |
-| Deployed runtime/service | Binary thật đang phục vụ, không chỉ package installed |
-| Configuration | Feature/affected code path bật hay tắt |
-| Reverse proxy/CDN | Banner thuộc origin hay edge |
-| Safe staging verification | Kết quả không phá hoại nếu cần |
+| Vendor security advisory | Which package release backported the patch |
+| Deployed runtime/service | Running binary actually serving traffic, not just installed packages |
+| Configuration | Whether affected features/code paths are enabled |
+| Reverse proxy/CDN | Whether banner comes from origin or edge |
+| Safe staging verification | Non-destructive test results if needed |
 
-### 28.3. Ba kết luận khác nhau
+### 28.3. Three Distinct Outcomes
 
-- **CONFIRMED_FP:** plugin đưa ra claim affected nhưng installed/deployed package theo vendor chính xác không thuộc affected build/condition.
-- **CONFIRMED_VULNERABILITY_MITIGATED:** thành phần còn affected nhưng firewall/application control làm giảm khả năng khai thác.
-- **INCONCLUSIVE:** không xác minh được binary/patch/runtime hoặc scanner unauthenticated thiếu quyền.
+- **CONFIRMED_FP:** plugin claimed affected, whereas verified installed/deployed packages per vendor advisory are non-vulnerable builds/conditions.
+- **CONFIRMED_VULNERABILITY_MITIGATED:** component remains affected, yet firewall/app controls reduce exploitability.
+- **INCONCLUSIVE:** binary/patch/runtime unverified or unauthenticated scan lacked privileges.
 
-### 28.4. Khắc phục
+### 28.4. Remediation
 
-Gửi **vendor package/build evidence và plugin reference** để scanner sửa mapping nếu hợp lệ; cập nhật **exception chính xác theo asset + CVE + expiry** trong khi chờ plugin update nếu policy cho phép. Không suppress mọi findings cho cùng host, và không tắt authenticated scan chỉ để giảm báo cáo.
+Submit **vendor package/build evidence and plugin refs** to correct scanner mappings if valid; log an **exact exception per asset + CVE + expiry** awaiting plugin updates if policy permits. Never suppress all findings for the host or disable authenticated scans just to shrink reports.
 
-**Bài học:** phân biệt **độ chính xác detection** và **risk treatment**; banner không phải ground truth duy nhất.
+**Lesson:** distinguish **detection accuracy** from **risk treatment**; banners are never sole ground truth.
 
-## 29. Case study 4 — WAF chặn nội dung hỗ trợ lập trình
+## 29. Case Study 4 — WAF Blocks Programming Tutorial Content
 
-### 29.1. Bối cảnh
+### 29.1. Context
 
-Một ứng dụng knowledge-base cho phép người dùng được xác thực gửi ví dụ SQL như **“SELECT …”** trong bài học. WAF phát một signature SQLi và trả 403. Người dùng gọi đây là FP.
+A knowledge-base app lets authenticated users post SQL examples like **“SELECT …”** inside lessons. The WAF trips an SQLi signature and returns 403. Users call it an FP.
 
-### 29.2. Các câu hỏi trước khi kết luận
+### 29.2. Questions Before Adjudicating
 
-- Request có nằm trong **endpoint/content-type/role** được cho phép nhập nội dung mã không?
-- WAF parser có chọn **matched parameter** đúng không?
-- Ứng dụng lưu/render nội dung đó như dữ liệu hay có nguy cơ nội suy vào câu lệnh SQL?
-- Có **backend authorization** trước khi tạo content không?
-- Có thể tạo **benign synthetic fixture** có cùng cấu trúc nhưng không chứa dữ liệu thật không?
-- Rule cũng bảo vệ **API endpoints khác** không?
+- Does the request target an **endpoint, content-type, and role** permitted to submit code?
+- Did the WAF parser identify the right **matched parameter**?
+- Does the app store/render content safely as data, or risk interpolating it into SQL queries?
+- Does **backend authorization** gate content creation?
+- Can we build a **benign synthetic fixture** mirroring the structure without real user data?
+- Does the rule also protect **other API endpoints**?
 
-### 29.3. Thực hành đúng
+### 29.3. Correct Practice
 
-1. Dùng ticket/test identity có quyền.
-2. Tái hiện trong **staging** với synthetic SQL text không thực thi.
-3. Ghép **WAF transaction ID, app route, response và rule metadata**.
-4. Xác nhận request là benign theo ứng dụng và WAF block ngoài kỳ vọng.
-5. Tạo điều chỉnh **chỉ đối với matched variable/route và rule ID** theo policy.
-6. Kiểm thử lại **benign fixture** phải pass và **malicious-labeled synthetic fixture** vẫn bị phát hiện trong môi trường thử.
-7. Monitor sau rollout, không log full body của người dùng.
+1. Use an authorized ticket/test identity.
+2. Reproduce in **staging** with non-executable synthetic SQL text.
+3. Correlate **WAF transaction ID, app route, response, and rule metadata**.
+4. Confirm the request is benign app input and the WAF block was unintended.
+5. Apply tuning scoped **strictly to matched variable/route and rule ID** per policy.
+6. Retest: **benign fixture** passes and **malicious-labeled synthetic fixtures** remain blocked in test.
+7. Monitor post-rollout without logging full user request bodies.
 
-### 29.4. Anti-pattern
+### 29.4. Anti-Pattern
 
-Tắt mọi nhóm SQL injection rules cho **api.example** hoặc bypass WAF toàn bộ **/api/**. Một exception quá rộng có thể biến **FP fix** thành **FN risk** trên các endpoints khác.
+Disabling all SQL injection rule groups for **`api.example`** or bypassing WAF across **`/api/`**. Overly broad exclusions turn an **FP fix** into **FN risk** across sibling endpoints.
 
-**Bài học:** chính xác hóa rule theo **ngữ cảnh ứng dụng**, không loại bỏ lớp kiểm soát chung.
+**Lesson:** tailor rules to **application context** rather than stripping away protective layers.
 
-## 30. Case study 5 — ZTNA false block hay posture deny đúng?
+## 30. Case Study 5 — ZTNA False Block or Valid Posture Denial?
 
-### 30.1. Bối cảnh
+### 30.1. Context
 
-Một nhân viên test role có entitlement truy cập app nhưng bị ZTNA deny. Helpdesk đánh dấu false positive vì user “đúng phòng ban”.
+An employee test role holds app entitlements yet gets denied by ZTNA. Helpdesk flags a false positive because the user is in the “right department.”
 
 ### 30.2. Evidence
 
-ZTA policy đòi **role + device posture + MFA + application resource tag**. Kiểm tra:
+ZTA policy requires **role + device posture + MFA + application resource tag**. Check:
 
-- Authenticated user/role tại IdP.
-- Actual **device certificate, compliance, EDR state**.
+- Authenticated user/role at the IdP.
+- Actual **device certificate, compliance, and EDR state**.
 - ZTNA session/PEP policy decision.
 - Current app entitlement/resource owner.
-- Thời điểm **certificate expiry, posture refresh hoặc SSO token**.
-- App response nếu PEP cho request đi qua.
+- Timestamps for **cert expiry, posture refresh, or SSO token**.
+- App response if PEP passed the request.
 
-### 30.3. Phân loại
+### 30.3. Classification
 
-Nếu device **không đạt posture**, deny là **expected control**, không phải FP. Nếu posture đã đạt nhưng PEP cache stale khiến deny sai, đó có thể là **policy false block** hoặc **sync error** cần fix.
+If the device **failed posture**, the deny is an **expected control**, not an FP. If posture actually passed while stale PEP cache caused a wrongful deny, that is a **policy false block** or **sync defect** to fix.
 
-### 30.4. Tuning an toàn
+### 30.4. Safe Tuning
 
-Không bỏ toàn bộ posture requirement cho cả nhóm người dùng. Sửa **device enrollment, posture synchronization, cache/refresh logic** hoặc cấp exception hẹp được phê duyệt với TTL và compensating controls nếu cần phục vụ kinh doanh.
+Never drop posture requirements for the entire user group. Fix **device enrollment, posture sync, cache/refresh logic**, or issue a narrow approved exception with TTL and compensating controls if business-critical.
 
 ### 30.5. Regression
 
 - Compliant test device + authorized role → ALLOW.
 - Non-compliant test device + same role → DENY.
 - Wrong role + compliant device → DENY.
-- Revoked account/token → DENY theo chính sách.
-- Alternate path không đi qua PEP → bị kiểm soát hoặc được báo coverage gap.
+- Revoked account/token → DENY per policy.
+- Alternate path bypassing PEP → controlled or logged as coverage gap.
 
-**Bài học:** phải kiểm thử **toàn bộ điều kiện của policy**, không chỉ tên user.
+**Lesson:** verify **every policy condition**, not just username or department.
 
-## 31. Case study 6 — Giảm FP bằng ngưỡng cao tạo false negative
+## 31. Case Study 6 — Raising Thresholds to Silence FPs Creates False Negatives
 
-### 31.1. Bối cảnh
+### 31.1. Context
 
-NDR có rule phát cảnh báo khi một test workload tạo hơn **100 kết nối thất bại mỗi phút**. Một monitoring job hợp lệ gây 120 kết nối thất bại/phút do API thử health endpoint, dẫn tới alerts sai. Team tăng threshold lên 300 để “hết noise”.
+An NDR rule alerts when a workload generates over **100 failed connections/minute**. A legitimate monitoring job produces 120 failed checks/min probing health endpoints, causing false alerts. The team raises the threshold to 300 to “stop the noise.”
 
-### 31.2. Kết quả thử nghiệm giả định
+### 31.2. Hypothetical Test Results
 
-| Scenario | Connections thất bại/phút | Trước (ngưỡng 100) | Sau (ngưỡng 300) |
+| Scenario | Failed Connections/Min | Before (Threshold 100) | After (Threshold 300) |
 | --- | ---: | --- | --- |
-| Scheduled health check benign | 120 | FP alert | Không alert |
+| Benign scheduled health check | 120 | FP alert | No alert |
 | Lab suspicious scan fixture | 180 | TP alert | **FN** |
 | Other aggressive fixture | 350 | TP alert | TP alert |
 
-**Lưu ý:** các con số là tình huống giả, không đại diện cho ngưỡng an toàn chung. Ngưỡng chỉ minh họa tradeoff.
+**Note:** figures are simulated scenarios, not universal safe thresholds. They illustrate the tradeoff only.
 
-### 31.3. Phân tích
+### 31.3. Analysis
 
-Thay đổi rule giảm FP cho monitoring job nhưng mất một positive detection case, do đó **không đạt acceptance** nếu scanner fixture 180/phút là threat scenario bắt buộc phát hiện.
+The edit silenced the monitoring FP yet dropped a mandatory positive detection case—**failing acceptance** if the 180/min scan fixture is a required threat scenario.
 
-### 31.4. Cách cải thiện
+### 31.4. Better Approaches
 
-1. Phân nhóm theo **authenticated workload/process, destination và maintenance window**.
-2. Phân biệt **known monitored endpoint** với nhiều unauthenticated destinations.
-3. Dùng **multi-signal detector**: số destinations, error ratio, process lineage, identity changes.
-4. Tạo **exception hẹp/short TTL**, không globally increase threshold vô căn cứ.
-5. Chạy lại **labeled regression set và production shadow monitoring**.
-6. Theo dõi **FN risk** cùng với noise reduction trước khi release.
+1. Segment by **authenticated workload/process, destination, and maintenance window**.
+2. Distinguish **known monitored endpoints** from broad unauthenticated destination sweeps.
+3. Build **multi-signal detectors**: unique destination count, error ratio, process lineage, identity shifts.
+4. Apply **narrow/short-TTL exceptions** rather than arbitrary global threshold hikes.
+5. Rerun **labeled regression sets and production shadow monitoring**.
+6. Track **FN risk** alongside noise reduction before promotion.
 
-### 31.5. Bài học
+### 31.5. Lesson
 
-Một biện pháp “giảm số alert FP” chỉ thành công nếu **mức phát hiện thật và khả năng kiểm soát rủi ro vẫn nằm trong ngưỡng chấp nhận**.
+Reducing FP alerts succeeds only when **true detection levels and risk controls remain within acceptable bounds**.
 
-## 32. Bài thực hành offline: đánh giá một tập kết quả có nhãn
+## 32. Offline Exercise: Evaluating a Labeled Result Set
 
-Bài thực hành không kết nối mạng, không quét và không đổi firewall/WAF/IDS. Người học dùng bảng **synthetic labeled fixtures** để xác định confusion matrix, đề xuất tuning và xem tuning có làm tăng FN hay không.
+This exercise performs zero network connections, zero scans, and zero firewall/WAF/IDS edits. Use the table of **synthetic labeled fixtures** to compute the confusion matrix, assess tuning, and check for FN increases.
 
-### 32.1. Định nghĩa test objective
+### 32.1. Defining the Test Objective
 
-Giả định detector D có nhiệm vụ phát hiện **một nhóm hành vi mạng không được cho phép** trên các **test flows có nhãn rõ**. “Actual positive” nghĩa mẫu nằm trong bộ **approved positive security fixtures** do lab tạo; “actual negative” nghĩa mẫu thuộc **benign fixtures** do lab kiểm soát. Không suy diễn các nhãn này sang traffic người dùng thực.
+Suppose detector D must flag **one class of unauthorized network behavior** across **clearly labeled test flows**. “Actual positive” means samples from **approved positive security fixtures** built in the lab; “actual negative” means lab-controlled **benign fixtures**. Never extrapolate these labels directly to live user traffic.
 
-### 32.2. Dữ liệu giả lập
+### 32.2. Simulated Data
 
-| Test ID | Nhãn ground truth | Detector có alert? | Kết quả |
+| Test ID | Ground Truth Label | Detector Alerted? | Outcome |
 | --- | --- | --- | --- |
-| LAB-01 | Positive | Có | TP |
-| LAB-02 | Positive | Có | TP |
-| LAB-03 | Positive | Có | TP |
-| LAB-04 | Positive | Có | TP |
-| LAB-05 | Positive | Có | TP |
-| LAB-06 | Positive | Có | TP |
-| LAB-07 | Positive | Không | FN |
-| LAB-08 | Positive | Không | FN |
-| LAB-09 | Negative | Có | FP |
-| LAB-10 | Negative | Có | FP |
-| LAB-11 | Negative | Có | FP |
-| LAB-12 | Negative | Không | TN |
-| LAB-13 | Negative | Không | TN |
-| LAB-14 | Negative | Không | TN |
-| LAB-15 | Negative | Không | TN |
-| LAB-16 | Negative | Không | TN |
-| LAB-17 | Negative | Không | TN |
-| LAB-18 | Negative | Không | TN |
-| LAB-19 | Negative | Không | TN |
-| LAB-20 | Negative | Không | TN |
+| LAB-01 | Positive | Yes | TP |
+| LAB-02 | Positive | Yes | TP |
+| LAB-03 | Positive | Yes | TP |
+| LAB-04 | Positive | Yes | TP |
+| LAB-05 | Positive | Yes | TP |
+| LAB-06 | Positive | Yes | TP |
+| LAB-07 | Positive | No | FN |
+| LAB-08 | Positive | No | FN |
+| LAB-09 | Negative | Yes | FP |
+| LAB-10 | Negative | Yes | FP |
+| LAB-11 | Negative | Yes | FP |
+| LAB-12 | Negative | No | TN |
+| LAB-13 | Negative | No | TN |
+| LAB-14 | Negative | No | TN |
+| LAB-15 | Negative | No | TN |
+| LAB-16 | Negative | No | TN |
+| LAB-17 | Negative | No | TN |
+| LAB-18 | Negative | No | TN |
+| LAB-19 | Negative | No | TN |
+| LAB-20 | Negative | No | TN |
 
-Giả sử **20 mẫu đều đã thực sự đi qua sensor, có parser hỗ trợ và event delivery được kiểm tra**. Nếu thiếu điều kiện này, phải phân loại coverage/inconclusive trước khi tính metric.
+Assume **all 20 samples actually crossed the sensor, matched supported parsers, and had verified event delivery**. Without those checks, mark coverage/inconclusive prior to calculating metrics.
 
-### 32.3. Tính toán
+### 32.3. Calculations
 
 ~~~text
 TP = 6
@@ -1349,14 +1349,14 @@ F1          = 12 / (12+3+2) = 70.6%
 Accuracy    = (6 + 9) / 20  = 75.0%
 ~~~
 
-### 32.4. Đánh giá một đề xuất tuning
+### 32.4. Evaluating a Proposed Tuning Change
 
-Một kỹ sư đề xuất thay đổi threshold:
+An engineer proposes raising the threshold:
 
-- LAB-09, LAB-10, LAB-11 hết alert (giảm 3 FP).
-- Nhưng LAB-04, LAB-05 cũng hết alert (tạo thêm 2 FN).
+- LAB-09, LAB-10, LAB-11 stop alerting (3 FPs eliminated).
+- However, LAB-04, LAB-05 also stop alerting (2 new FNs added).
 
-Kết quả sau tuning:
+Post-tuning results:
 
 ~~~text
 TP = 4
@@ -1370,21 +1370,21 @@ FPR       = 0/(0+12) = 0%
 F1        = 8/(8+0+4) = 66.7%
 ~~~
 
-**Precision tăng nhưng recall giảm từ 75% xuống 50%.** Nếu mục tiêu detection yêu cầu duy trì phát hiện các positive fixtures LAB-04/LAB-05, change **không đạt**. Số FP bằng 0 không tự chứng minh cải thiện an toàn.
+**Precision rose, yet recall plummeted from 75% to 50%.** If policy requires catching positive fixtures LAB-04/LAB-05, the change **fails**. Zero FPs alone never proves a security improvement.
 
-### 32.5. Tuning an toàn hơn
+### 32.5. Safer Tuning
 
-Giả định LAB-09–11 cùng một **approved test service account** chạy vào cửa sổ bảo trì. Có thể tạo **rule context** cho test account/destination/time đã được xác minh, thay vì tăng threshold toàn bộ. Sau đó:
+Suppose LAB-09–11 come from an **approved test service account** running during maintenance windows. Build a **contextual rule** for that verified test account/destination/window instead of raising global thresholds. Then:
 
-1. Chạy lại cả 20 fixtures.
-2. Thêm **holdout fixtures** với benign clients khác và positive scenarios tương tự.
-3. Kiểm tra **rule vẫn match positive clients** ngoài exception.
-4. Kiểm tra bản ghi vẫn giữ **raw telemetry** cho audit.
-5. Đặt **exception expiry và review owner**.
+1. Rerun all 20 fixtures.
+2. Add **holdout fixtures** covering other benign clients and similar positive scenarios.
+3. Confirm the **rule still fires on positive clients** outside the exception.
+4. Confirm **raw telemetry remains stored** for audits.
+5. Set **exception expiry and review owner**.
 
-### 32.6. Thêm các samples chưa xác minh
+### 32.6. Adding Unverified Samples
 
-Giả sử có 5 production alerts không có ground truth vì EDR offline. Chúng **không được thêm vào FP**. Ghi:
+Suppose 5 production alerts lack ground truth because EDR was offline. Never **add them to FP**. Record:
 
 ~~~json
 {
@@ -1401,61 +1401,61 @@ Giả sử có 5 production alerts không có ground truth vì EDR offline. Chú
 }
 ~~~
 
-Nếu cần báo số liệu ngoài lab, phải nêu rõ **population, sampling strategy, time window, labeling coverage và confidence interval** nếu thích hợp, không trộn test fixtures với unverified production alerts.
+When reporting beyond labs, document **population, sampling strategy, time window, labeling coverage, and confidence intervals** where appropriate—never blend test fixtures with unverified production alerts.
 
-## 33. Ma trận kiểm thử positive, negative và kiểm tra false positive
+## 33. Positive, Negative, and False-Positive Verification Test Matrix
 
-Các test dưới đây được thiết kế cho **staging/lab hoặc production window đã có ủy quyền**, không tự tạo traffic trái scope.
+These tests target **authorized staging/labs or approved production windows**—never send out-of-scope traffic.
 
-| Test | Setup có kiểm soát | Expected outcome |
+| Test | Controlled Setup | Expected Outcome |
 | --- | --- | --- |
-| **T01 – Firewall allow path** | Approved source → app service | ALLOW + app health |
-| **T02 – Firewall deny path** | Guest lab → internal DB | PEP DENY, app listener positive control |
-| **T03 – Server down** | Stop local lab server | INCONCLUSIVE cho segmentation, không ghi FW deny |
-| **T04 – Wrong DNS target** | Synthetic stale DNS mapping | Test setup error phát hiện |
-| **T05 – Pre-NAT/post-NAT** | Known translation và 5-tuple | Không gán nhầm source |
-| **T06 – IPv4/IPv6 paths** | Approved dual-stack lab | Policy đúng từng address family |
-| **T07 – Stateful return traffic** | Allowed established flow | Không suy inbound new session allowed |
-| **T08 – IDS positive fixture** | Labeled benign-safe signature test | TP/detection expected |
-| **T09 – IDS benign fixture** | Allowed backup/monitoring traffic | Không tạo FP theo objective |
-| **T10 – IDS packet loss** | Controlled sensor gap | Đánh dấu coverage, không gán TN |
-| **T11 – SIEM duplicate events** | Collector replay cùng source ID | Dedup analytics, raw refs retained |
-| **T12 – Time skew** | Source clock offset giả | UTC normalize và correlation đúng |
-| **T13 – TLS opacity** | HTTPS lab no decryption | Không tuyên bố passive sensor thấy HTTP body |
-| **T14 – TLS fingerprint drift** | SDK/browser release fixture | FP review theo cohort/version |
-| **T15 – ECH hostname visibility** | Lab ECH-capable | Outer/inner provenance đúng |
-| **T16 – WAF benign code example** | Approved content endpoint fixture | Benign request không bị block sai |
-| **T17 – WAF positive fixture** | Safe labeled malicious-like fixture | Rule vẫn phát hiện sau tuning |
-| **T18 – WAF scope change** | Adjacent endpoint | Không vô tình bypass toàn domain |
-| **T19 – Rate limit by identity** | Synthetic accounts ở threshold khác | Per-principal policy đúng |
-| **T20 – Vulnerability backport** | Authenticated package + advisory | Không gắn CVE sai từ banner |
-| **T21 – Scanner auth failure** | Test credentials không hợp lệ | Coverage/inconclusive, không gán TN |
-| **T22 – CDN shared IP** | Two lab hostnames same IP | Không suy IOC chỉ từ IP |
-| **T23 – Asset decommission** | Old IP assigned new asset | Report owner và target đúng |
-| **T24 – VPN new login deny** | Revoked test user | IdP/PEP deny đúng |
-| **T25 – VPN existing session** | Authorized lab active session | Revoke semantics kiểm chứng |
+| **T01 – Firewall allow path** | Approved source → app service | ALLOW + healthy app |
+| **T02 – Firewall deny path** | Lab guest → internal DB | PEP DENY + app listener positive control |
+| **T03 – Server down** | Stop local lab server | INCONCLUSIVE for segmentation, never FW deny |
+| **T04 – Wrong DNS target** | Synthetic stale DNS mapping | Test setup error caught |
+| **T05 – Pre-NAT/post-NAT** | Known translation and 5-tuple | Source not misattributed |
+| **T06 – IPv4/IPv6 paths** | Approved dual-stack lab | Policy parity per address family |
+| **T07 – Stateful return traffic** | Allowed established flow | Do not infer inbound new sessions allowed |
+| **T08 – IDS positive fixture** | Benign-safe labeled signature test | TP/detection expected |
+| **T09 – IDS benign fixture** | Allowed backup/monitoring traffic | No FP per objective |
+| **T10 – IDS packet loss** | Controlled sensor gap | Flag coverage gap, never score TN |
+| **T11 – SIEM duplicate events** | Collector replay of same source ID | Dedup analytics, raw refs kept |
+| **T12 – Time skew** | Simulated source clock offset | Normalized UTC and accurate correlation |
+| **T13 – TLS opacity** | HTTPS lab without decryption | Never claim passive sensor reads HTTP body |
+| **T14 – TLS fingerprint drift** | SDK/browser release fixture | Cohort/version FP review |
+| **T15 – ECH hostname visibility** | ECH-capable lab | Outer/inner provenance tracked accurately |
+| **T16 – WAF benign code example** | Approved content-endpoint fixture | Benign request not falsely blocked |
+| **T17 – WAF positive fixture** | Safe labeled malicious-like fixture | Rule still detects post-tuning |
+| **T18 – WAF scope change** | Adjacent endpoint | No accidental domain-wide bypass |
+| **T19 – Rate limit by identity** | Synthetic accounts at distinct thresholds | Per-principal policy works |
+| **T20 – Vulnerability backport** | Authenticated package + advisory | No false CVE from banner alone |
+| **T21 – Scanner auth failure** | Invalid test credentials | Coverage/inconclusive, never TN |
+| **T22 – CDN shared IP** | Two lab hostnames on same IP | Never treat IP alone as IOC |
+| **T23 – Asset decommission** | Old IP reassigned to new asset | Reports right owner and target |
+| **T24 – VPN new login deny** | Revoked test user | IdP/PEP denies cleanly |
+| **T25 – VPN existing session** | Authorized active lab session | Revocation semantics verified |
 | **T26 – ZTNA compliant role** | Approved identity/posture | ALLOW test application |
 | **T27 – ZTNA non-compliant** | Same role, failing posture | DENY |
-| **T28 – ZTNA wrong role** | Compliant device but denied entitlement | DENY |
-| **T29 – DNS protective block** | Synthetic test-domain policy | Resolver policy outcome đúng |
-| **T30 – DNS cache behavior** | Cache hit/no new query | Không kết luận “no traffic” |
-| **T31 – NAC/802.1X compliant** | Test cert và device identity | Correct VLAN/ACL |
-| **T32 – NAC failed cert** | Expired lab test cert | Reject có reason đúng |
-| **T33 – Kubernetes labels** | Correct vs wrong pod labels | NetworkPolicy đúng workload |
-| **T34 – Kubernetes egress** | Approved vs nonapproved lab target | Correct allow/deny ở CNI |
-| **T35 – Service mesh principal** | Known workload identity | AuthZ policy đúng, không nhầm IP |
-| **T36 – Cloud SG effective policy** | SG/NACL/route attachment | Dataplane outcome phù hợp |
-| **T37 – Suppression scope** | Exception chỉ test service | Other cohorts vẫn được phát hiện |
-| **T38 – Suppression expiry** | Simulation sau TTL | Rule/alert behavior được khôi phục |
-| **T39 – Canary regression** | Before/after labeled fixtures | FP giảm, FN không vượt acceptance |
-| **T40 – Rollback** | Simulated policy rollback | Original protections và app health trở lại |
-| **T41 – Pipeline outage** | Controlled collector stop | Coverage alert, không báo 0 risk |
-| **T42 – Disputed evidence** | App/proxy logs không khớp | UNVERIFIED, mở review |
-| **T43 – Risk accepted ≠ FP** | True exposure có exception | Risk accepted với owner/expiry |
-| **T44 – Privacy** | Synthetic token trong WAF log | Redaction, limited access, retention |
-| **T45 – Negative and positive controls** | PEP deny test + allowed service test | Cả security và availability đều PASS |
+| **T28 – ZTNA wrong role** | Compliant device, unentitled role | DENY |
+| **T29 – DNS protective block** | Synthetic test-domain policy | Resolver policy acts as expected |
+| **T30 – DNS cache behavior** | Cache hit/no upstream query | Never conclude “no traffic” |
+| **T31 – NAC/802.1X compliant** | Valid test cert and device ID | Right VLAN/ACL assigned |
+| **T32 – NAC failed cert** | Expired lab test cert | Rejected with right reason |
+| **T33 – Kubernetes labels** | Matching vs. mismatched pod labels | NetworkPolicy selects right workloads |
+| **T34 – Kubernetes egress** | Approved vs. unlisted lab targets | CNI enforces allow/deny cleanly |
+| **T35 – Service mesh principal** | Known workload identity | AuthZ uses identity, not IP |
+| **T36 – Cloud SG effective policy** | SG/NACL/route attachment | Dataplane matches intent |
+| **T37 – Suppression scope** | Exception scoped to test service | Other cohorts still detected |
+| **T38 – Suppression expiry** | Post-TTL simulation | Original rule/alert behavior restored |
+| **T39 – Canary regression** | Before/after labeled fixtures | FPs fall, FNs stay within bounds |
+| **T40 – Rollback** | Simulated policy rollback | Prior protections and app health restored |
+| **T41 – Pipeline outage** | Controlled collector stop | Coverage alert fires, never “0 risk” |
+| **T42 – Disputed evidence** | Mismatched app/proxy logs | Marked UNVERIFIED, opened for review |
+| **T43 – Risk accepted ≠ FP** | True exposure with exception | Risk accepted with owner/expiry |
+| **T44 – Privacy** | Synthetic token in WAF log | Redacted, access-controlled, bounded retention |
+| **T45 – Negative and positive controls** | PEP deny test + allowed service test | Both security and availability PASS |
 
-### 33.1. Mẫu chấm test
+### 33.1. Test Scoring Template
 
 ~~~text
 Test ID / objective / expected decision:
@@ -1475,324 +1475,324 @@ Reviewer/approval:
 Rollback/exception and next revalidation:
 ~~~
 
-### 33.2. Mỗi regression cần giữ cả trường hợp đúng và sai
+### 33.2. Every Regression Must Retain Both Positive and Negative Cases
 
-Nếu thay đổi để giảm 10 FP, phải có **tập positive fixtures mà trước đây detector phát hiện**, và ít nhất một số trường hợp gần ranh giới của exception. Chỉ test lại benign cases sẽ **không nhìn thấy FN mới**.
+When tuning away 10 FPs, retain **positive fixtures previously caught by the detector** plus boundary cases near the exception. Testing only benign cases misses **newly introduced FNs**.
 
-### 33.3. “Không có alert” chỉ có nghĩa sau khi xác minh đường dữ liệu
+### 33.3. “No Alert” Counts Only After Data-Path Verification
 
-Khi detector không báo, phải xác nhận **test traffic đã đi qua PEP/sensor, parser hiểu protocol, rule enabled và alert pipeline hoạt động**. Nếu sensor outage, test nên **FAIL/INCONCLUSIVE về coverage**, không chấm TN.
+When a detector stays silent, verify **traffic reached the PEP/sensor, parsers decoded the protocol, rules were enabled, and the alert pipeline worked**. During sensor outages, score tests **FAIL/INCONCLUSIVE on coverage**, never TN.
 
-## 34. Runbook triage và adjudication false positive
+## 34. False-Positive Triage and Adjudication Runbook
 
-### Giai đoạn 1 — Tiếp nhận và bảo toàn finding
+### Phase 1 — Intake and Preservation
 
-1. Ghi **finding ID, tool/rule/plugin version, asset, affected source zone, risk label và thời gian UTC**.
-2. Xác nhận **test authorization và scope**.
-3. Lưu **raw event reference**, parser version, sensor/vantage, evidence retention.
-4. Thu **description của user/app owner** như hypothesis, không coi là oracle cuối.
-5. Phân loại sơ bộ **TP candidate, FP candidate, FN candidate, policy outcome mismatch hoặc inconclusive**.
+1. Log **finding ID, tool/rule/plugin version, asset, source zone, risk label, and UTC time**.
+2. Confirm **testing authorization and scope**.
+3. Preserve **raw event references**, parser versions, sensor/vantage, and retention bounds.
+4. Capture **user/app owner description** as a hypothesis, not a final oracle.
+5. Triage initially as **TP candidate, FP candidate, FN candidate, policy mismatch, or inconclusive**.
 
-### Giai đoạn 2 — Điều tra nguồn và đường đi
+### Phase 2 — Source and Path Investigation
 
-1. Kiểm tra **identity, target hostname/IP, protocol, service port, time window**.
-2. Xem **NAT/proxy/VPN/mesh/LB** có đổi 5-tuple hoặc actor attribution không.
-3. Kiểm tra **sensor capture health, TLS visibility, packet loss, sample rate, parser mapping và ingest latency**.
-4. Tìm **applied policy/rule decision** ở đúng enforcement point.
-5. Đối chiếu **app/business outcome** nếu finding claim successful operation.
+1. Inspect **identity, target hostname/IP, protocol, service port, and time window**.
+2. Check whether **NAT/proxy/VPN/mesh/LB** altered 5-tuples or actor attribution.
+3. Check **sensor capture health, TLS visibility, packet loss, sampling rate, parser mappings, and ingest lag**.
+4. Locate **applied policy/rule decisions** at the actual enforcement point.
+5. Check **app/business outcomes** if the finding claims a completed operation.
 
-### Giai đoạn 3 — Ground truth và tái hiện
+### Phase 3 — Ground Truth and Reproduction
 
-1. Xác định **test oracle độc lập**.
-2. Tạo/reuse **synthetic fixture** tương đương tại lab/staging.
-3. Có positive/negative controls, không dùng traffic production nhạy cảm.
-4. Nếu phép thử không thể tái hiện, ghi **inconclusive hoặc environment-dependent**, không ép FP.
-5. Gắn nhãn có **reviewer**, evidence refs, confidence và severity.
+1. Establish an **independent test oracle**.
+2. Build/reuse equivalent **synthetic fixtures** in lab/staging.
+3. Run positive/negative controls without touching sensitive production traffic.
+4. If non-reproducible, mark **inconclusive or environment-dependent** rather than forcing FP.
+5. Assign final label with **reviewer**, evidence refs, confidence, and severity.
 
-### Giai đoạn 4 — Quyết định remediation
+### Phase 4 — Remediation Decision
 
-1. Sửa **test configuration, asset mapping, parser hoặc rule root cause**, nếu có.
-2. Nếu cần exception, giới hạn **identity, zone, resource, rule, time, data type**.
-3. Đánh giá **FP giảm thế nào, FN tăng không, control bypass risk ra sao**.
-4. Lập **change ID, approval, canary và rollback**.
-5. Không dùng “suppress all” hoặc global allow để chốt ticket nhanh.
+1. Fix root causes in **test config, asset mapping, parser, or rule logic** where found.
+2. When an exception is needed, bind **identity, zone, resource, rule, time, and data type**.
+3. Assess **FP reduction, FN increase, and control-bypass risk**.
+4. Prepare **change ID, approvals, canary, and rollback**.
+5. Never use “suppress all” or global allows merely to close tickets fast.
 
-### Giai đoạn 5 — Kiểm thử lại và triển khai
+### Phase 5 — Retesting and Rollout
 
 1. Replay **original benign fixture**.
-2. Replay **positive security fixtures/adjacent scenarios**.
-3. Test **allowed legitimate flows và denied forbidden paths**.
-4. Kiểm tra **availability/latency/resets** của ứng dụng.
-5. Kiểm tra **telemetry, parser và audit trail** vẫn còn.
-6. Rollback khi **unexpected allow/FN/critical outage** hoặc không đạt acceptance.
-
-### Giai đoạn 6 — Kết luận và theo dõi
-
-1. Cập nhật finding trạng thái **confirmed FP/TP/FN/policy failure/risk accepted/inconclusive**.
-2. Ghi **before/after metrics** có population/labeling rõ.
-3. Liên kết **rule change, approval, regression test IDs, rollback plan và exception TTL**.
-4. Đưa detector/watchlist vào **revalidation cadence**.
-5. Nếu phát hiện FN hoặc coverage gap, mở **finding riêng** thay vì giấu trong FP closure.
-6. Bảo vệ raw PCAP, credentials và user data theo data-handling policy.
-
-## 35. Những nhầm lẫn thường gặp khi loại bỏ false positive
-
-1. **“Có alert là có tấn công thành công.”** Alert có thể chỉ là rule match, attempt hoặc benign fixture.
-2. **“Không có alert nghĩa an toàn.”** Có thể là FN, coverage gap hoặc pipeline loss.
-3. **“User nói hợp lệ nên chắc là FP.”** Cần oracle và evidence độc lập.
-4. **“Scanner báo CVE là chắc chắn exploit được.”** Detection method và affected conditions cần xác minh.
-5. **“Admin nói đã patch nên scanner sai.”** Phải kiểm tra deployed binary/vendor backport/config.
-6. **“Risk accepted nghĩa false positive.”** Finding thật với exception không phải FP.
-7. **“Firewall deny luôn tốt.”** Có thể false block traffic hợp lệ.
-8. **“Firewall allow luôn xấu.”** Allowed path có thể đúng access matrix.
-9. **“TCP timeout chứng minh firewall deny.”** Service down, DNS, route/return path cũng gây timeout.
-10. **“Được TCP SYN-ACK nghĩa app authorization thành công.”** Network reachability khác app auth.
-11. **“Một positive control đủ chứng minh segmentation.”** Cần kiểm tra forbidden paths.
-12. **“Một negative control đủ chứng minh an toàn.”** Có thể app ngừng hoạt động toàn bộ.
-13. **“Cùng IP nghĩa cùng user.”** NAT, VPN, proxy và Pod IP reuse có thể gây nhầm.
-14. **“X-Forwarded-For là bằng chứng identity.”** Header client-controlled khi không có trusted chain.
-15. **“DNS query chứng minh người dùng tải file.”** Query không chứng minh app request/content.
-16. **“TLS SNI chứng minh URL/path.”** SNI không phải HTTP request target.
-17. **“SNI vắng nghĩa client cố ý ẩn tấn công.”** Có ECH, no-SNI, missing packets, midstream.
-18. **“JA3/JA4 fingerprint là tên malware.”** Nhiều software chia sẻ và thay đổi fingerprints.
-19. **“Tất cả UDP/443 là HTTP/3.”** Có thể là giao thức khác, cần protocol evidence.
-20. **“HTTP/3/QUIC request path đọc được từ passive PCAP.”** Encrypted content không quan sát được thông thường.
-21. **“Không thấy TLS 1.3 certificate nghĩa cert sai.”** TLS 1.3 mã hóa Certificate message.
-22. **“Bật TLS interception luôn giải quyết false positive.”** Thêm trust/privacy/compatibility risk.
-23. **“Rule match hai lần nghĩa hai tấn công.”** Duplicate, retransmission và retries phải phân biệt.
-24. **“SIEM alert time là event time.”** Ingest delay và time skew có thể đảo thứ tự.
-25. **“Một scanner report luôn đúng asset owner.”** IP/CDN/VM/container ownership có thể đổi.
-26. **“Scanner không scan được nghĩa không có CVE.”** Đây là coverage gap/inconclusive.
-27. **“Rule bị false positive một lần thì mọi alert cùng rule sai.”** Phải đánh giá cohort/context.
-28. **“Giảm 90% alerts chứng minh precision tăng.”** Có thể chỉ suppress, không đổi ground truth.
-29. **“FPR là tỷ lệ alerts sai.”** Tỷ lệ alerts sai là FDR khi đã có nhãn đầy đủ.
-30. **“Accuracy cao đồng nghĩa detector tốt.”** Base-rate imbalance có thể che recall thấp.
-31. **“Precision 100% nên detector tối ưu.”** Detector có thể bỏ sót phần lớn actual positives.
-32. **“Không đo được TN thì cứ coi mọi no-alert flow là TN.”** Cần labeled negative population.
-33. **“UNKNOWN có thể tính là FP để đóng ticket.”** Không đủ evidence thì phải để inconclusive.
-34. **“Coverage gap chính là FN của rule.”** Phải tách sensor path với rule-level detection.
-35. **“Mọi false block chỉ cần mở firewall.”** Cần tìm đúng control: app/IdP/PEP/route/posture.
-36. **“Mở ANY/ANY giải quyết false block an toàn.”** Có thể tạo policy bypass nghiêm trọng.
-37. **“Có thể whitelist toàn bộ IP scanner sau một test hợp lệ.”** Scanner host có thể bị dùng sai mục đích.
-38. **“Ngưỡng càng cao càng ít false positives mà không hại detection.”** Có thể tăng FN.
-39. **“Tuning trên tập test rồi báo cùng tập đó là hiệu năng production.”** Overfitting/selection bias.
-40. **“Rule update áp trên control plane nghĩa dataplane đổi ngay.”** Cần effectiveness test.
-41. **“Không cần canary hoặc rollback cho IPS/WAF.”** False block có thể gây outage.
-42. **“Một WAF 403 nghĩa backend bị lỗi quyền.”** WAF/proxy có thể chặn trước app.
-43. **“Code SQL trong nội dung là SQL injection chắc chắn.”** Context và xử lý ứng dụng quyết định.
-44. **“CORS success nghĩa backend auth đúng.”** CORS không thay server-side authorization.
-45. **“Đổi tên rule thành benign là đủ.”** Phải có evidence và root-cause record.
-46. **“Chỉ giữ alert count, không cần raw event IDs.”** Không truy nguyên được khi audit.
-47. **“Rule suppression làm event không còn quan trọng.”** Raw telemetry vẫn hữu ích khi có incident mới.
-48. **“Thiết bị có Wi-Fi SSID đúng là được phép vào LAN.”** 802.1X, posture và VLAN enforcement khác nhau.
-49. **“Một Pod IP đủ xác định workload.”** Pod UID/service account và lifecycle mới đáng tin.
-50. **“Cloud security group allow đủ chứng minh kết nối success.”** Route/NACL/host firewall/LB có thể block.
-51. **“Test fail do app down là policy deny PASS.”** Cần service positive control.
-52. **“Phát hiện sai một lần có thể đóng mọi duplicate findings về sau.”** Cần xem thời gian, asset và rule version.
-53. **“Bỏ FP là xóa lịch sử alert.”** Cần audit trail/adjudication history.
-54. **“Một exception không cần ngày hết hạn.”** Long-lived suppression tạo blind spot.
-55. **“Số lượng false positive càng thấp càng tốt với bất kỳ giá nào.”** Phải cân đối FN, risk, availability.
-56. **“Chỉ cần test đường IPv4.”** IPv6/alternate route có thể nằm ngoài coverage.
-57. **“Một proxy log tự chứng minh toàn traffic đều đi qua proxy.”** Direct bypass phải được kiểm tra.
-58. **“Có port scan authorized nghĩa scanner alerts vô hại toàn bộ.”** Phân loại đúng test window/identity.
-59. **“Một log source đủ cho ground truth mọi tầng.”** Network, identity và application có mục tiêu khác nhau.
-60. **“Có thể đưa full PCAP hoặc token thật vào báo cáo FP.”** Cần data minimization/redaction.
+2. Replay **positive security fixtures and adjacent scenarios**.
+3. Test **permitted legitimate flows and denied forbidden paths**.
+4. Monitor application **availability, latency, and resets**.
+5. Confirm **telemetry, parsers, and audit trails** remain active.
+6. Roll back on **unexpected allows, FNs, critical outages**, or failed acceptance.
+
+### Phase 6 — Closure and Monitoring
+
+1. Update finding status: **confirmed FP/TP/FN/policy failure/risk accepted/inconclusive**.
+2. Record **before/after metrics** with explicit population/labeling scope.
+3. Link **rule changes, approvals, regression test IDs, rollback plans, and exception TTLs**.
+4. Schedule detectors/watchlists on a **revalidation cadence**.
+5. If FNs or coverage gaps emerge, open **separate findings** rather than burying them inside FP closures.
+6. Secure raw PCAPs, credentials, and user data per data-handling policy.
+
+## 35. Common Misconceptions When Eliminating False Positives
+
+1. **“An alert means an attack succeeded.”** It may be a rule hit, blocked attempt, or benign fixture.
+2. **“No alerts means safe.”** Could be an FN, coverage gap, or pipeline loss.
+3. **“User says it's valid, so it must be FP.”** Require an independent oracle and evidence.
+4. **“Scanner flagged a CVE, so it's definitely exploitable.”** Detection method and prerequisites need checking.
+5. **“Admin says patched, so the scanner is wrong.”** Verify deployed binaries, vendor backports, and configs.
+6. **“Risk accepted means false positive.”** A real finding with an exception is not FP.
+7. **“Firewall deny is always good.”** It could false-block legitimate traffic.
+8. **“Firewall allow is always bad.”** Permitted paths may conform to the access matrix.
+9. **“TCP timeout proves firewall deny.”** Crashed services, DNS, or broken routing/return paths also time out.
+10. **“TCP SYN-ACK means app authorization passed.”** Network reachability differs from app auth.
+11. **“One positive control proves segmentation.”** Prohibited paths must also be tested.
+12. **“One negative control proves security.”** The target app might simply be completely down.
+13. **“Same IP means same user.”** NAT, VPN, proxies, and Pod IP reuse confound IP attribution.
+14. **“`X-Forwarded-For` proves identity.”** Client-spoofable without a verified trusted proxy chain.
+15. **“DNS query proves the user downloaded a file.”** Queries do not prove HTTP requests or content.
+16. **“TLS SNI proves the URL/path.”** SNI does not reveal HTTP paths.
+17. **“Missing SNI means intentional evasion.”** Could be ECH, non-SNI client, dropped packets, or midstream capture.
+18. **“JA3/JA4 fingerprint names the malware.”** Benign and malicious software share and mutate fingerprints.
+19. **“All UDP/443 is HTTP/3.”** Could be another protocol; verify at protocol layer.
+20. **“HTTP/3/QUIC request paths are readable in passive PCAP.”** Encrypted payloads are normally unobservable.
+21. **“No TLS 1.3 certificate seen means broken cert.”** TLS 1.3 encrypts Certificate handshake messages.
+22. **“Enabling TLS interception always fixes false positives.”** Introduces trust, privacy, and compatibility risks.
+23. **“Two rule hits mean two attacks.”** Distinguish duplicates, retransmissions, and retries.
+24. **“SIEM alert time equals event time.”** Ingest lag and clock skew can invert order.
+25. **“Scanner reports always name the right asset owner.”** IP/CDN/VM/container ownership shifts.
+26. **“Unscanned means no CVEs.”** That is a coverage gap/inconclusive state.
+27. **“One FP means every alert from that rule is wrong.”** Evaluate per cohort and context.
+28. **“Cutting alerts by 90% proves precision rose.”** May reflect blind suppression rather than better ground truth.
+29. **“FPR is the percentage of wrong alerts.”** Wrong-alert share is FDR when fully labeled.
+30. **“High accuracy means a great detector.”** Class imbalance masks terrible recall.
+31. **“100% precision means optimal detector.”** Detector may be missing most actual positives.
+32. **“When TN is unmeasurable, treat all un-alerted flows as TN.”** Requires a labeled negative population.
+33. **“Close UNKNOWN as FP to clear the queue.”** Insufficient evidence must stay inconclusive.
+34. **“Coverage gaps are rule FNs.”** Separate missing sensor paths from rule-level detection.
+35. **“Every false block just needs a firewall rule opened.”** Isolate the true blocking control: app/IdP/PEP/route/posture.
+36. **“ANY/ANY safely fixes false blocks.”** Creates severe policy bypasses.
+37. **“Whitelist scanner IPs permanently after one valid test.”** Scanner hosts can still be compromised or abused.
+38. **“Higher thresholds always cut FPs safely.”** Often drives up FNs.
+39. **“Tuning and testing on the same set proves production performance.”** Overfitting and selection bias.
+40. **“Control-plane rule updates instantly update the dataplane.”** Always verify live effectiveness.
+41. **“IPS/WAF changes don't need canaries or rollbacks.”** False blocks can cause production outages.
+42. **“WAF 403 means backend authorization failed.”** WAF/proxy may have blocked upstream of the app.
+43. **“SQL code in payload proves SQL injection.”** App context and parameterization decide.
+44. **“CORS success means backend auth works.”** CORS never replaces server-side authorization.
+45. **“Renaming a rule to benign suffices.”** Require evidence and root-cause records.
+46. **“Save only alert counts, drop raw event IDs.”** Destroys audit traceability.
+47. **“Suppressed rules carry useless telemetry.”** Raw telemetry remains vital during future incidents.
+48. **“Right Wi-Fi SSID means full LAN access.”** 802.1X, posture, and VLAN enforcement vary.
+49. **“A Pod IP uniquely identifies a workload.”** Track Pod UIDs, service accounts, and lifecycles.
+50. **“Cloud SG allow proves connectivity works.”** Routes, NACLs, host firewalls, or LBs may drop.
+51. **“Failing test from app outage proves deny PASS.”** Always pair with service positive controls.
+52. **“One FP closes all future duplicate alerts.”** Re-evaluate as time, assets, and rule versions change.
+53. **“Eliminating FPs means deleting alert history.”** Preserve audit trails and adjudication logs.
+54. **“Exceptions don't need expiration dates.”** Permanent suppressions breed blind spots.
+55. **“Minimize FPs at any cost.”** Balance against FN risk and availability.
+56. **“Test IPv4 paths only.”** IPv6 and alternate paths may remain uncovered.
+57. **“Proxy logs alone prove all traffic uses the proxy.”** Test direct bypass paths explicitly.
+58. **“Authorized port scan means all alerts from the scanner are harmless.”** Verify exact test window and identity.
+59. **“One log source provides ground truth for every layer.”** Network, identity, and app layers answer distinct questions.
+60. **“Include full PCAPs or real tokens in FP reports.”** Enforce data minimization and redaction.
 
-## 36. Bài tập vận dụng và gợi ý đáp án
+## 36. Applied Exercises and Suggested Answers
 
-### Bài 1 — Phân loại FP/TP/FN/TN
+### Exercise 1 — Classifying FP/TP/FN/TN
 
-Detector phát alert cho 4 positive lab fixtures và 2 benign fixtures; bỏ sót 1 positive và im lặng với 7 benign. Tính confusion matrix.
+A detector alerts on 4 positive lab fixtures and 2 benign fixtures; it misses 1 positive and stays silent on 7 benign. Compute the confusion matrix.
 
-**Gợi ý:** TP=4, FP=2, FN=1, TN=7. Precision=4/6≈66,7%; recall=4/5=80%; FPR=2/9≈22,2%.
+**Hint:** TP=4, FP=2, FN=1, TN=7. Precision = 4/6 ≈ 66.7%; recall = 4/5 = 80%; FPR = 2/9 ≈ 22.2%.
 
-### Bài 2 — FPR hay tỷ lệ alerts sai?
+### Exercise 2 — FPR vs. False Alert Share
 
-Trong tập có nhãn, 100 benign test flows, 5 được alert. Tổng alerts có 20, trong đó 5 benign. FPR và FDR là bao nhiêu?
+In a labeled set of 100 benign test flows, 5 alert. Total alerts equal 20, of which 5 are benign. Find FPR and FDR.
 
-**Gợi ý:** FPR=5/100=5%; FDR=5/20=25%; precision=75% nếu 15 còn lại đúng là actual positives.
+**Hint:** FPR = 5/100 = 5%; FDR = 5/20 = 25%; precision = 75% if the remaining 15 are true positives.
 
-### Bài 3 — Điều gì chưa đủ để gọi false positive?
+### Exercise 3 — Insufficient Grounds for False Positive
 
-Một IDS alert trùng với giờ backup; analyst không có job log hoặc authenticated process evidence. Có nên đóng FP ngay?
+An IDS alert coincides with backup hours; the analyst lacks job logs or authenticated process proof. Close as FP now?
 
-**Gợi ý:** không. Backup là giả thuyết; cần **job approval, process identity, destination, time và rule outcome**. Nếu thiếu, ghi UNVERIFIED.
+**Hint:** no. Backup is only a hypothesis; require **job approval, process identity, destination, timing, and rule outcome**. Until verified, mark UNVERIFIED.
 
-### Bài 4 — Firewall DENY nhưng ứng dụng chết
+### Exercise 4 — Firewall DENY While App Is Dead
 
-Guest network test không connect DB; allowed app tier cũng không connect. Cần ghi kết quả nào?
+Guest network tests fail to reach the DB; the allowed app tier fails too. What verdict should be recorded?
 
-**Gợi ý:** **INCONCLUSIVE**, kiểm tra DB listener/app health và PEP event trước khi nói segmentation pass.
+**Hint:** **INCONCLUSIVE**; check DB listener/app health and PEP logs before declaring segmentation PASS.
 
-### Bài 5 — Authenticated scan và banner
+### Exercise 5 — Authenticated Scans and Banners
 
-Scanner báo CVE do phiên bản header, OS vendor advisory nói bản vá đã backport. Cần thêm gì?
+A scanner flags a CVE from a version header; the OS vendor advisory states the patch was backported. What else is needed?
 
-**Gợi ý:** installed/deployed package release + binary/config + affected conditions + plugin method. Không dựa vào lời khẳng định chung.
+**Hint:** installed/deployed package release + running binary/config + affected conditions + plugin method—never rely on generic assurances.
 
-### Bài 6 — False positive hay risk accepted?
+### Exercise 6 — False Positive or Risk Accepted?
 
-SSH mở với jump host được phép, scanner xác nhận port reachable. Chủ hệ thống đã phê duyệt access và MFA.
+SSH is open from an authorized jump host, and the scanner confirms port reachability. The system owner approved access with MFA.
 
-**Gợi ý:** kết quả **reachability là đúng**. Risk có thể accepted/mitigated theo policy; không tự gọi scanner FP.
+**Hint:** the **reachability finding is accurate**. Risk may be accepted/mitigated per policy—do not call the scanner output an FP.
 
-### Bài 7 — Tuning threshold
+### Exercise 7 — Threshold Tuning
 
-Một rule phát hiện 10/10 lab attack fixtures và báo sai 4 benign jobs. Sau khi tăng threshold, chỉ còn 1 FP nhưng mất 3 TP. Có đủ gọi thành công?
+A rule catches 10/10 lab attack fixtures and falsely alerts on 4 benign jobs. Raising the threshold cuts FPs to 1 while dropping 3 TPs. Is this a clear win?
 
-**Gợi ý:** chưa. Recall giảm 100% xuống 70%; cần risk/acceptance review và context-based tuning để tránh FN.
+**Hint:** no. Recall dropped from 100% to 70%; perform risk/acceptance review and context-aware tuning to prevent FNs.
 
-### Bài 8 — WAF 403
+### Exercise 8 — WAF 403
 
-Một POST hợp lệ bị trả 403. App không ghi request. Cần tìm nguồn response nào?
+A valid POST receives 403, yet the app logs show no incoming request. Where should you inspect the response?
 
-**Gợi ý:** WAF/reverse proxy/gateway transaction ID và policy action. Không tự đổ lỗi app authorization.
+**Hint:** WAF/reverse proxy/gateway transaction ID and policy actions—do not blame app authorization prematurely.
 
-### Bài 9 — VPN user với device không compliant
+### Exercise 9 — VPN User with Non-Compliant Device
 
-Tài khoản đúng role nhưng EDR posture không đạt, ZTNA deny. Helpdesk gọi FP.
+A user holds the right role yet fails EDR posture, so ZTNA denies access. Helpdesk calls it an FP.
 
-**Gợi ý:** deny có thể là **expected**. Kiểm tra entitlement **và** posture policy; so với compliant-device test.
+**Hint:** the deny may be **expected**. Check both entitlements **and** posture policies; compare against a compliant-device test.
 
-### Bài 10 — NAT attribution
+### Exercise 10 — NAT Attribution
 
-Một public IP trùng với egress của công ty; threat alert nói nhân viên A đã gửi dữ liệu ra ngoài.
+A threat alert matches the company's public egress IP and accuses Employee A of data exfiltration.
 
-**Gợi ý:** cần NAT 5-tuple/time, VPN/device identity, app/EDR evidence; public IP không chứng minh user hoặc file content.
+**Hint:** require NAT 5-tuple/time, VPN/device identity, and app/EDR evidence; public IP alone proves neither user nor file content.
 
-### Bài 11 — TLS fingerprint mới
+### Exercise 11 — New TLS Fingerprints
 
-80% microservices xuất hiện JA3 mới sau rollout SDK. Cách phân loại?
+80% of microservices emit a new JA3 after an SDK rollout. How should you adjudicate?
 
-**Gợi ý:** xem release/process IDs, destinations, trust, change record, independent threat signals; **cohort baseline và rule validation**, không global whitelist.
+**Hint:** inspect release/process IDs, destinations, trust, change tickets, and independent threat signals; apply **cohort baselining and rule validation**, never a global whitelist.
 
-### Bài 12 — Kubernetes policy mismatch
+### Exercise 12 — Kubernetes Policy Mismatch
 
-NetworkPolicy lab deny không hoạt động như kỳ vọng, nhưng test pod không có labels thuộc selector.
+A lab deny NetworkPolicy seems to fail, yet the test pod lacks labels matching the selector.
 
-**Gợi ý:** test setup/policy selection sai; xác minh **namespace, Pod UID, labels, CNI policy enforcement và traffic path** trước khi gọi FP/FN.
+**Hint:** test setup/policy selection error; verify **namespace, Pod UID, labels, CNI enforcement, and traffic path** before claiming FP or FN.
 
-### Bài 13 — App 404 và firewall
+### Exercise 13 — App 404 and Firewalls
 
-Client curl tới localhost trả HTTP 404. Có thể nói firewall chặn không?
+`curl` to localhost returns HTTP 404. Can you claim the firewall blocked it?
 
-**Gợi ý:** không; 404 là application response, chứng minh HTTP request đã tới một server trả response trong scope.
+**Hint:** no; 404 is an application response proving the HTTP request reached a server within scope.
 
-### Bài 14 — SIEM không thấy rule match
+### Exercise 14 — SIEM Missing Rule Hits
 
-IDS sensor có raw alert, nhưng SIEM không hiển thị. Đây là detector FN?
+The IDS sensor logs a raw alert, yet the SIEM shows nothing. Is this a detector FN?
 
-**Gợi ý:** detector có phát alert, nên đây là **pipeline/ingestion/visibility issue**, không phải rule-level FN. Ghi cả hai metrics.
+**Hint:** the detector fired, so this is a **pipeline/ingestion/visibility issue**, not a rule-level FN. Track both metrics separately.
 
-### Bài 15 — Chứng minh exception an toàn
+### Exercise 15 — Proving Safe Exceptions
 
-Một rule gây FP trên backup service account. Thiết kế ít nhất bốn acceptance tests.
+A rule falsely alerts on a backup service account. Design at least four acceptance tests.
 
-**Gợi ý:** benign backup fixture không page; suspicious fixture từ **other process/identity** vẫn alert; destination ngoài approved scope vẫn alert; TTL expiry khôi phục behavior; logs vẫn được giữ.
+**Hint:** benign backup fixture stops paging; suspicious fixture from **another process/identity** still alerts; out-of-scope destinations still alert; TTL expiration restores original behavior; raw logs stay retained.
 
-### Bài 16 — Kết quả không có ground truth
+### Exercise 16 — Partial Ground Truth
 
-Có 12 alerts đã review, 4 confirmed FP, 3 confirmed TP, 5 unverified. Có thể báo precision=3/12 không?
+Out of 12 reviewed alerts, 4 are confirmed FP, 3 confirmed TP, and 5 unverified. Can you report precision = 3/12?
 
-**Gợi ý:** không nên coi 5 unverified là FP. Trong **7 đã được adjudicate**, observed precision=3/(3+4)≈42,9%, nhưng cần nêu **label coverage=7/12**, selection bias và không suy production precision đầy đủ.
+**Hint:** do not count 5 unverified alerts as FPs. Across the **7 adjudicated alerts**, observed precision is 3/(3+4) ≈ 42.9%, explicitly reporting **label coverage = 7/12**, selection bias, and avoiding production-wide extrapolation.
 
-### Bài 17 — False positive trong DNS
+### Exercise 17 — DNS False Positives
 
-Một endpoint hỏi DNS cho domain có reputation xấu nhưng không mở kết nối. Có chắc C2 traffic xảy ra?
+An endpoint queries DNS for a bad-reputation domain without opening a connection. Did C2 traffic definitely happen?
 
-**Gợi ý:** không. Query có thể là cache/prefetch/block check; cần endpoint/process/flow/app evidence và nguồn reputation/timestamp.
+**Hint:** no. The lookup could be cache/prefetch/block-check; verify with endpoint/process/flow/app evidence plus reputation source and timestamp.
 
-### Bài 18 — Wi-Fi/802.1X
+### Exercise 18 — Wi-Fi/802.1X
 
-Một laptop bị deny VLAN nội bộ sau khi nhập đúng mật khẩu corporate, nhưng RADIUS trả certificate expired.
+A laptop is denied the corporate VLAN despite entering valid corporate passwords; RADIUS logs an expired certificate.
 
-**Gợi ý:** authentication/authorization policy có thể deny đúng; đánh giá EAP-TLS certificate, enrollment và time sync, không whitelist MAC.
+**Hint:** auth/authz policy may be denying rightly; inspect EAP-TLS cert, enrollment, and clock sync rather than whitelisting the MAC.
 
-### Bài 19 — Đo detector sau tuning
+### Exercise 19 — Measuring Detector Tuning
 
-Trước tuning TP=32, FP=48, FN=8, TN=912. Sau tuning TP=28, FP=12, FN=12, TN=948. Kết quả thế nào?
+Before tuning: TP=32, FP=48, FN=8, TN=912. After tuning: TP=28, FP=12, FN=12, TN=948. Evaluate the result.
 
-**Gợi ý:** trước precision=40%, recall=80%. Sau precision=28/40=70%, recall=28/40=70%. Precision tăng nhưng recall giảm 10 điểm phần trăm; cần business/risk acceptance và labeled scenario coverage.
+**Hint:** before: precision=40%, recall=80%. After: precision=28/40=70%, recall=28/40=70%. Precision rose while recall fell 10 percentage points; assess business/risk tolerance and labeled scenario coverage.
 
-### Bài 20 — Xây chương trình validation nhiều vùng
+### Exercise 20 — Multi-Zone Validation Program
 
-Một tổ chức có on-prem firewall, cloud SG/NACL, WAF, VPN, IDS/IPS, guest Wi-Fi, Kubernetes và ZTNA. Thiết kế chương trình:
+An organization operates on-prem firewalls, cloud SG/NACLs, WAFs, VPNs, IDS/IPS, guest Wi-Fi, Kubernetes, and ZTNA. Design the program:
 
-1. Lập **in-scope access matrix** và threat/detection objectives.
-2. Dùng **test identities + authorized windows**.
-3. Xây **independent ground truth/oracles** cho từng control.
-4. Tách **detection alert** khỏi **policy allow/deny**.
-5. Thu **sensor/PEP/app/identity evidence** có provenance.
-6. Đo **TP/FP/FN/TN** trên labeled population và **coverage** riêng.
-7. Có **benign + positive fixtures**, multi-zone/IPv6/alternate path cases.
-8. Tuning **narrowest scope** với change approval/TTL/rollback.
-9. Theo dõi **security recall và availability** sau canary.
-10. Ghi **adjudication history, residual risk và revalidation cadence**.
+1. Build **in-scope access matrices** and threat/detection objectives.
+2. Use **test identities + authorized windows**.
+3. Establish **independent ground truth/oracles** per control.
+4. Separate **detection alerts** from **policy allow/deny**.
+5. Collect **sensor/PEP/app/identity evidence** with provenance.
+6. Measure **TP/FP/FN/TN** on labeled sets and **coverage** separately.
+7. Maintain **benign + positive fixtures**, multi-zone/IPv6/alternate-path cases.
+8. Tune with **narrowest scope**, change approvals, TTLs, and rollbacks.
+9. Monitor **security recall and availability** post-canary.
+10. Preserve **adjudication histories, residual risks, and revalidation cadences**.
 
-**Gợi ý:** định nghĩa câu hỏi trước, chọn công cụ sau. Không dùng alert count làm chỉ số thành công duy nhất.
+**Hint:** define the exact question before picking tools. Never make raw alert count the sole success metric.
 
-## 37. Checklist đánh giá kết quả và loại false positive
+## 37. Result Evaluation and False-Positive Elimination Checklist
 
-| Kiểm tra | Bằng chứng hoặc điều kiện đạt |
+| Check | Evidence or Passing Condition |
 | --- | --- |
-| Đã có **test authorization và scope** rõ? | Owner, assets, methods, time window |
-| Có expected policy behavior/test objective? | Access matrix hoặc detector specification |
-| Có phân biệt detection và enforcement outcomes? | Hai loại result labels riêng |
-| Có **ground truth độc lập** với scanner/detector? | Authenticated inventory, test fixture, app/PEP evidence |
-| Có lưu test case ID và fixture version? | Test manifest |
-| Timezone/UTC/clock skew có rõ? | Original/event/ingest time |
-| Network source zone/identity đúng? | Session/NAT/role mapping |
-| Target asset hiện tồn tại và đúng owner? | Asset/cloud/Pod UID inventory |
-| DNS/SNI/proxy routing được xác minh? | Resolver/PEP/trace evidence |
-| Sensor/PEP nằm trên đúng traffic path? | Route/capture point evidence |
-| Packet loss/sampling/asymmetry đã kiểm tra? | Sensor health/counters |
-| TLS/QUIC visibility limitations đã tính? | Protocol/termination context |
-| Rule/plugin/version/config có đúng bản đang áp? | Deployment state và audit |
-| Tool có scan/auth permission và parser support? | Tool execution/coverage logs |
-| Có endpoint/app/business evidence khi claim outcome? | Request/transaction/EDR audit |
-| Raw evidence và normalized events có provenance? | Evidence refs/hash nếu phù hợp |
-| Có giữ FP/TP/FN/TN và UNVERIFIED tách biệt? | Adjudication status |
-| Metrics có population/denominator thống nhất? | Labeling/test sample definition |
-| Precision/FPR/FDR có bị nhầm? | Metric formulas, review |
-| Accuracy có bị base-rate bias che FN? | Recall/FNR và class distribution |
-| Có positive legitimate path control? | Allowed traffic app health |
-| Có negative forbidden path control? | PEP deny + attempted flow evidence |
-| Test không thành công do app down có bị loại kết luận? | Availability check |
-| Có xác định root cause ở data/parser/asset/rule? | Finding RCA |
-| Cảnh báo đã được confirm benign thật hay chỉ “known owner”? | Independent oracle |
-| Rule tuning scoped theo identity/route/service/time? | Before/after conditions |
-| Có tránh global whitelist/ANY allow/tắt IDS nhóm lớn? | Risk/control review |
-| Còn giữ raw telemetry khi chỉ suppress paging? | Log/pipeline configuration |
-| Có threat-positive regression fixtures sau tuning? | Recall/coverage test |
-| Có kiểm tra adjacent rules/alternate paths? | Regression matrix |
-| Có kiểm tra availability/latency/reject metrics? | Canary/SLO evidence |
-| Có change ID/approval/rollback plan? | Change record |
-| Exception có owner, TTL, reason và review date? | Exception registry |
-| Risk acceptance có phân biệt với FP? | Residual risk sign-off |
-| Có đánh giá false negatives do tuning gây ra? | Before/after FN set |
-| Có theo dõi rule/asset changes cần revalidate? | Maintenance process |
-| Evidence/report có redaction, access và retention? | Data-handling controls |
-| Incident/test status có reviewer, hạn chế rõ? | Final report |
+| **Test authorization and scope** clearly defined? | Owner, assets, methods, time window |
+| Expected policy behavior / test objective defined? | Access matrix or detector spec |
+| Detection outcomes separated from enforcement outcomes? | Two distinct result label sets |
+| **Independent ground truth** separate from scanner/detector? | Authenticated inventory, test fixtures, app/PEP proof |
+| Test case ID and fixture version recorded? | Test manifest |
+| Timezone/UTC/clock skew accounted for? | Raw/event/ingest timestamps |
+| Network source zone/identity accurate? | Session/NAT/role mappings |
+| Target asset exists with verified owner? | Asset/cloud/Pod UID inventory |
+| DNS/SNI/proxy routing verified? | Resolver/PEP/trace evidence |
+| Sensor/PEP confirmed on live traffic path? | Route/capture point evidence |
+| Packet loss/sampling/asymmetry checked? | Sensor health/counters |
+| TLS/QUIC visibility limits accounted for? | Protocol/termination context |
+| Rule/plugin/version/config confirmed active? | Deployment state and audit |
+| Tool scan/auth privileges and parser support verified? | Tool execution/coverage logs |
+| Endpoint/app/business evidence collected for claimed outcomes? | Request/transaction/EDR audits |
+| Raw evidence and normalized events retain provenance? | Evidence refs/hashes where fitting |
+| FP/TP/FN/TN separated from UNVERIFIED? | Adjudication status |
+| Metrics use consistent populations/denominators? | Labeling/test sample definition |
+| Precision/FPR/FDR calculated without mix-ups? | Formula audit and review |
+| Accuracy protected against base-rate bias hiding FNs? | Recall/FNR and class distribution |
+| Positive legitimate-path control included? | Allowed traffic app health |
+| Negative forbidden-path control included? | PEP deny + attempted flow proof |
+| App-down failures excluded from policy-deny passes? | Availability check |
+| Root cause isolated across data/parser/asset/rule? | Finding RCA |
+| Benign status verified beyond “known owner”? | Independent oracle |
+| Rule tuning scoped by identity/route/service/time? | Before/after conditions |
+| Global whitelists/ANY allows/broad IDS disables avoided? | Risk/control review |
+| Raw telemetry preserved when suppressing paging? | Log/pipeline configuration |
+| Threat-positive regression fixtures run post-tuning? | Recall/coverage test |
+| Adjacent rules/alternate paths rechecked? | Regression matrix |
+| Availability/latency/reject metrics checked? | Canary/SLO evidence |
+| Change ID/approval/rollback plan documented? | Change record |
+| Exceptions carry owner, TTL, rationale, and review date? | Exception registry |
+| Risk acceptance separated from FP? | Residual risk sign-off |
+| Tuning-induced false negatives evaluated? | Before/after FN set |
+| Rule/asset changes tracked for revalidation? | Maintenance workflow |
+| Evidence/reports apply redaction, access control, retention? | Data-handling controls |
+| Final status carries reviewer and explicit limits? | Final report |
 
-### 37.1. Điều kiện được phép đóng một FP finding
+### 37.1. Conditions Permitted to Close an FP Finding
 
-Một finding chỉ nên ghi **CONFIRMED_FP / RESOLVED** nếu:
+Close a finding as **CONFIRMED_FP / RESOLVED** only when:
 
-1. **Target condition và test objective** được xác định.
-2. Có **benign ground truth đáng tin** cho đúng sample/cohort.
-3. Nguyên nhân được ghi hoặc phạm vi uncertainty đã nêu.
-4. Có **remediation/tuning** phù hợp hoặc exception được phê duyệt.
-5. **Original benign reproducer** được kiểm thử lại.
-6. **Positive/security regression fixtures** vẫn đạt yêu cầu.
-7. Control coverage và khả dụng không bị giảm ngoài ngưỡng.
-8. Có **owner, reviewer, evidence refs, change/expiry**.
+1. **Target condition and test objective** are explicitly defined.
+2. **Credible benign ground truth** exists for that exact sample/cohort.
+3. Root cause is documented or uncertainty bounds are stated.
+4. Appropriate **remediation/tuning** or approved exception is in place.
+5. **Original benign reproducer** is retested.
+6. **Positive/security regression fixtures** still pass.
+7. Control coverage and availability remain within thresholds.
+8. **Owner, reviewer, evidence refs, and change/expiry** are recorded.
 
-Nếu chưa đủ, dùng **UNVERIFIED, RISK_ACCEPTED, POLICY_MISMATCH hoặc OPEN** thích hợp, không ép nhãn FP để đóng số liệu.
+Otherwise use **UNVERIFIED, RISK_ACCEPTED, POLICY_MISMATCH, or OPEN**—never force FP labels to polish metrics.
 
-## 38. Tổng kết
+## 38. Summary
 
-**Đánh giá kết quả và loại bỏ false positive** là kỹ năng cốt lõi của **kiểm thử và xác minh bảo mật mạng**. Nó yêu cầu phân biệt **tín hiệu phát hiện, trạng thái policy, hành vi thực của mạng và kết quả ứng dụng**. Với detector, cần nhãn đúng **TP/FP/FN/TN**, ground truth độc lập và các metric **precision, recall, FPR, FDR, F1** có denominator rõ. Với firewall, segmentation, ZTNA và các preventive controls, phải so **expected allow/deny** với **effective network/application behavior**, có cả positive và negative controls.
+**Evaluating results and eliminating false positives** is a core discipline of **network security testing and verification**. It requires distinguishing **detection signals, policy state, live network behavior, and application outcomes**. For detectors, enforce accurate **TP/FP/FN/TN** labels, independent ground truth, and **precision, recall, FPR, FDR, and F1** with unambiguous denominators. For firewalls, segmentation, ZTNA, and preventive controls, compare **expected allow/deny** against **effective network/application behavior** using both positive and negative controls.
 
-Một false positive không được xác nhận chỉ vì user khẳng định hợp lệ hoặc scanner/IDS báo lặp; cũng không được loại bỏ bằng cách **tắt rule, mở cổng toàn mạng, whitelist cả host/subnet hoặc nâng ngưỡng không kiểm tra recall**. Các nguyên nhân thường nằm ở **test fixture, asset mapping, NAT/identity correlation, clock/data quality, protocol parsing, TLS visibility, rule specificity, threat intelligence hoặc policy intent**. Để tránh nhầm lẫn, phải xác minh từ **network flows, PEP decisions, endpoint/IdP, application logs và authorized test oracle** theo đúng trust boundary.
+A false positive is never confirmed merely because a user calls it valid or a scanner/IDS fires repeatedly; nor should it be eliminated by **disabling rules, opening network-wide ports, whitelisting entire hosts/subnets, or raising thresholds without checking recall**. Root causes frequently lie in **test fixtures, asset mappings, NAT/identity correlation, clock/data quality, protocol parsing, TLS visibility, rule specificity, threat intelligence, or policy intent**. Verify against **network flows, PEP decisions, endpoint/IdP telemetry, application logs, and authorized test oracles** within exact trust boundaries.
 
-Trong module **SECURITY_NETWORK_SECURITY**, cách tiếp cận bền vững là **scope rõ → ground truth → evidence có provenance → adjudication → root-cause → scoped tuning → positive/negative regression → canary/rollback → monitoring và revalidation**. Một kết quả được xem là tốt khi **giảm cảnh báo sai mà vẫn giữ năng lực phát hiện đúng, không tạo false negatives nghiêm trọng, không phá availability hoặc chính sách phân đoạn, và không làm lộ dữ liệu nhạy cảm**. Mọi kết luận phải có **người review, thời gian, control version, giới hạn đo và evidence có thể kiểm tra lại**.
+Within the **SECURITY_NETWORK_SECURITY** module, the sustainable workflow is **clear scope → ground truth → provenance-backed evidence → adjudication → root cause → scoped tuning → positive/negative regression → canary/rollback → monitoring and revalidation**. Success means **cutting false alarms while preserving true detection, preventing critical false negatives, protecting availability and segmentation policies, and safeguarding sensitive data**—with every conclusion backed by **reviewer sign-off, timestamps, control versions, measurement limits, and auditable evidence**.

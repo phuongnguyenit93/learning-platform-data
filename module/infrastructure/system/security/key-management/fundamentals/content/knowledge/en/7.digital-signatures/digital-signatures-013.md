@@ -1,25 +1,25 @@
-# Kiểm tra algorithm parameters trong chữ ký số
+# Validating algorithm parameters in digital signatures
 
-> **Chương:** Chữ ký số  
-> **Module:** SECURITY_KEY_MANAGEMENT_FUNDAMENTALS — quản lý vòng đời khóa mật mã từ tạo, cấp phát, lưu trữ, sử dụng, xoay vòng đến thu hồi và hủy; liên hệ mật mã đối xứng, bất đối xứng, KMS/HSM, envelope encryption, phân quyền và kiểm toán để bảo vệ khóa an toàn.
+> **Chapter:** Digital signatures  
+> **Module:** SECURITY_KEY_MANAGEMENT_FUNDAMENTALS — managing the cryptographic key lifecycle from generation, provisioning, storage, usage, and rotation to revocation and destruction; connecting symmetric cryptography, asymmetric cryptography, KMS/HSM, envelope encryption, authorization, and auditing to protect keys securely.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích **algorithm parameters** trong chữ ký số là gì và tại sao việc `Signature.verify(...)` trả `true` **chưa đủ** để kết luận giao dịch hoặc tài liệu đáng tin.
-2. Kiểm tra sự nhất quán giữa **signature scheme, hash, padding, MGF, salt length, curve, key type, signature encoding** và chính sách an ninh.
-3. Phân biệt các tham số của **RSA-PSS**, **RSA PKCS#1 v1.5**, **ECDSA** và **Ed25519/EdDSA**.
-4. Nhận diện lỗi **algorithm confusion**, **downgrade**, bỏ qua tham số trong metadata, xử lý ASN.1 sai và tin khóa công khai chưa được xác thực.
-5. Áp dụng cách cấu hình **RSA-PSS rõ ràng bằng Java JCA/JCE**; hiểu yêu cầu validate metadata và khóa trước khi xác minh.
-6. Thiết kế quy trình xác minh chữ ký trong **JWS/JWT, chứng thư X.509 và file ký số**, tránh dựa vào dữ liệu do kẻ tấn công tự khai báo.
-7. Kết nối việc kiểm tra tham số với **vòng đời khóa ký**, quản lý khóa KMS/HSM, kiểm toán và phản ứng sự cố.
+1. Explain what **algorithm parameters** are in digital signatures and why `Signature.verify(...)` returning `true` **is insufficient** to conclude a transaction or document is trustworthy.
+2. Verify consistency across **signature scheme, hash, padding, MGF, salt length, curve, key type, signature encoding**, and security policy.
+3. Distinguish parameters of **RSA-PSS**, **RSA PKCS#1 v1.5**, **ECDSA**, and **Ed25519/EdDSA**.
+4. Identify bugs from **algorithm confusion**, **downgrade**, ignoring metadata parameters, mishandling ASN.1, and trusting unauthenticated public keys.
+5. Apply explicit **RSA-PSS configuration in Java JCA/JCE**; understand requirements to validate metadata and keys before verifying.
+6. Design signature verification flows in **JWS/JWT, X.509 certificates, and signed files**, avoiding reliance on attacker-declared data.
+7. Connect parameter validation to the **signing key lifecycle**, KMS/HSM key management, auditing, and incident response.
 
-## 2. Algorithm parameters là gì?
+## 2. What are algorithm parameters?
 
-Chữ ký số thường gồm **khóa riêng để ký** và **khóa công khai để xác minh**. Tuy nhiên, câu lệnh “kiểm tra chữ ký bằng khóa công khai” còn thiếu thông tin: chương trình phải biết **đúng cơ chế chữ ký, cách xử lý thông điệp và định dạng chữ ký**.
+Digital signatures generally involve a **private key to sign** and a **public key to verify**. Yet the instruction "verify the signature with the public key" omits crucial details: the program must know the **exact signature mechanism, message processing rules, and signature format**.
 
-Ví dụ một gói dữ liệu có thể cung cấp:
+For example, a data package may supply:
 
 ```text
 message
@@ -27,162 +27,162 @@ signature bytes
 key reference / certificate
 signature algorithm identifier
 algorithm parameters / profile
-metadata về phiên bản và định dạng thông điệp
+version and message-format metadata
 ```
 
-**Algorithm parameters** là các giá trị hoặc cấu hình giúp xác định chính xác cách thực hiện thuật toán, chẳng hạn:
+**Algorithm parameters** are the values or settings that specify precisely how an algorithm executes, such as:
 
-- RSA-PSS: hàm băm của thông điệp, **mask generation function (MGF)** và hash của MGF, độ dài salt, trailer field.
-- ECDSA: nhóm/đường cong elliptic của khóa, hash được dùng cho thông điệp, định dạng cặp số `(r, s)`.
-- EdDSA: biến thể **Ed25519, Ed448** và quy tắc dùng thông điệp theo chế độ cụ thể; không tự thêm tham số hash tùy ý.
-- Giao thức chứa chữ ký: ánh xạ định danh như `PS256`, `ES256` hay `EdDSA` thành một cấu hình chính xác; phiên bản, các trường được bảo vệ và cách serialize dữ liệu.
+- RSA-PSS: message hash function, **mask generation function (MGF)** and MGF hash, salt length, trailer field.
+- ECDSA: elliptic curve/group of the key, hash used for the message, encoding of the `(r, s)` pair.
+- EdDSA: **Ed25519, Ed448** variants and message-handling rules per specific mode; do not add arbitrary hash parameters yourself.
+- Signature-carrying protocols: mapping identifiers such as `PS256`, `ES256`, or `EdDSA` to an exact configuration; version, protected fields, and data serialization rules.
 
-**Không phải mọi tham số đều là trường độc lập được truyền trong chữ ký.** Một số được xác định bởi chuẩn/profile hoặc được ràng buộc vào kiểu khóa. Nhiệm vụ của verifier là **xác minh tổ hợp thực tế được dùng** có đúng chính sách và định dạng giao thức hay không.
+**Not every parameter travels as an independent field inside the signature.** Some are fixed by standards/profiles or bound to the key type. The verifier's job is to **verify the actual combination used** complies with policy and protocol format.
 
-### 2.1. Một chữ ký có nhiều tầng cần kiểm tra
+### 2.1. A signature has multiple layers to inspect
 
 ```mermaid
 flowchart TD
-    A["Thông điệp + chữ ký + metadata"] --> B["Phân tích định dạng một cách nghiêm ngặt"]
-    B --> C["Xác định thuật toán/profile được phép theo chính sách"]
-    C --> D["Chọn khóa công khai đáng tin, kiểm tra key type và mục đích"]
-    D --> E["Kiểm tra hash, MGF, salt, curve, encoding và tham số khác"]
-    E --> F["Xác định chính xác byte của thông điệp đã ký"]
-    F --> G["Thực hiện phép xác minh chữ ký"]
-    G --> H{"Xác minh thành công?"}
-    H -->|"Không"| I["Từ chối và ghi nhận lỗi an toàn"]
-    H -->|"Có"| J["Kiểm tra identity, quyền, thời hạn, trạng thái và nghiệp vụ"]
-    J --> K["Chỉ chấp nhận khi tất cả kiểm tra đều đạt"]
+    A["Message + signature + metadata"] --> B["Parse format strictly"]
+    B --> C["Identify permitted algorithm/profile per policy"]
+    C --> D["Pick trusted public key, check key type and purpose"]
+    D --> E["Validate hash, MGF, salt, curve, encoding, and other parameters"]
+    E --> F["Determine exact signed message bytes"]
+    F --> G["Execute signature verification operation"]
+    G --> H{"Verification succeeded?"}
+    H -->|"No"| I["Reject and log security error"]
+    H -->|"Yes"| J["Check identity, permissions, expiration, status, and business logic"]
+    J --> K["Accept only when all checks pass"]
 ```
 
-Giá trị `true` của phép xác minh mật mã chỉ xác nhận rằng **chữ ký phù hợp với một khóa và thuật toán trên một chuỗi byte nhất định**. Nó **không tự** chứng minh khóa thuộc đúng người, chứng thư chưa bị thu hồi, người ký có quyền thực hiện thao tác hoặc thông điệp chưa bị phát lại.
+A `true` return from cryptographic verification confirms only that **the signature matches a key and algorithm over a given byte sequence**. It **does not automatically** prove the key belongs to the right person, the certificate is unrevoked, the signer has authority to act, or the message was not replayed.
 
-### 2.2. Ví dụ lỗi khi “để thư viện tự đoán”
+### 2.2. Example bug when "letting the library guess"
 
-Giả sử chính sách yêu cầu đối tác ký bằng **RSA-PSS với SHA-256, MGF1-SHA-256 và salt 32 byte**. Nếu ứng dụng chỉ đọc chuỗi `"RSA"` rồi khởi tạo verifier mặc định, kết quả có thể:
+Suppose policy requires a partner to sign using **RSA-PSS with SHA-256, MGF1-SHA-256, and a 32-byte salt**. If the app simply reads `"RSA"` and initializes a default verifier, it might:
 
-- Dùng sai scheme (RSA PKCS#1 v1.5 thay vì RSA-PSS).
-- Không kiểm tra hash hoặc MGF được yêu cầu.
-- Dùng default salt length không khớp policy.
-- Chấp nhận key type hoặc độ dài khóa ngoài phạm vi cho phép.
-- Ghi log “RSA signature valid” nhưng không biết verifier đã thực sự kiểm tra scheme nào.
+- Use the wrong scheme (RSA PKCS#1 v1.5 instead of RSA-PSS).
+- Fail to check the required hash or MGF.
+- Use a default salt length mismatched with policy.
+- Accept an out-of-policy key type or key length.
+- Log `"RSA signature valid"` without knowing which scheme the verifier actually ran.
 
-Việc **làm rõ và xác nhận tham số** là một bước an ninh, không chỉ là cấu hình lập trình.
+**Specifying and validating parameters explicitly** is a security step, not just programming boilerplate.
 
-## 3. Phân biệt algorithm, scheme, parameters, key và encoding
+## 3. Distinguishing algorithm, scheme, parameters, key, and encoding
 
-| Khái niệm | Ví dụ | Câu hỏi cần trả lời |
+| Concept | Example | Question to answer |
 | --- | --- | --- |
-| **Thuật toán nền** | RSA, đường cong elliptic | Phép toán/loại khóa nào đang được sử dụng? |
-| **Signature scheme** | RSASSA-PSS, RSASSA-PKCS1-v1_5, ECDSA, Ed25519 | Cơ chế ký và xác minh chính xác là gì? |
-| **Hash/message processing** | SHA-256, SHA-384, quy tắc nội bộ Ed25519 | Byte của thông điệp được xử lý như thế nào? |
-| **Scheme parameters** | RSA-PSS MGF1/hash/saltLen; ECDSA curve theo khóa | Những giá trị nào ảnh hưởng tới việc ký và xác minh? |
-| **Public key** | RSA 3072-bit, EC P-256, Ed25519 | Khóa có đúng loại, độ mạnh và được gắn với đúng identity? |
-| **Signature encoding** | ASN.1 DER `SEQUENCE(r,s)`; raw `r || s` | Byte chữ ký cần parse theo định dạng nào? |
-| **Protocol identifier** | JWS `PS256`/`ES256`, X.509 AlgorithmIdentifier | Chuẩn nào ánh xạ metadata thành bộ tham số hợp lệ? |
-| **Trust policy** | Chỉ cho `PS256` với key của issuer được phê duyệt | Tổ hợp nào **được phép** trong bối cảnh này? |
+| **Underlying algorithm** | RSA, elliptic curve | Which mathematical operation/key family is used? |
+| **Signature scheme** | RSASSA-PSS, RSASSA-PKCS1-v1_5, ECDSA, Ed25519 | What is the exact signing and verification mechanism? |
+| **Hash/message processing** | SHA-256, SHA-384, Ed25519 internal rules | How are message bytes processed? |
+| **Scheme parameters** | RSA-PSS MGF1/hash/saltLen; ECDSA curve from key | Which values govern signing and verification? |
+| **Public key** | RSA 3072-bit, EC P-256, Ed25519 | Does the key have the right type, strength, and identity binding? |
+| **Signature encoding** | ASN.1 DER `SEQUENCE(r,s)`; raw `r \|\| s` | Which format must signature bytes be parsed as? |
+| **Protocol identifier** | JWS `PS256`/`ES256`, X.509 AlgorithmIdentifier | Which standard maps metadata to a valid parameter set? |
+| **Trust policy** | Allow only `PS256` with approved issuer's key | Which combination is **permitted** in this context? |
 
-Một lỗi thường gặp là thấy **RSA-2048** hoặc **P-256** rồi cho rằng đã biết toàn bộ chữ ký. Thực tế, cùng khóa RSA có thể gắn với nhiều signature scheme; cùng EC key có thể được sử dụng với hash khác nhau tùy chuẩn, nhưng ứng dụng vẫn phải giới hạn chính sách và định dạng.
+A frequent mistake is seeing **RSA-2048** or **P-256** and assuming you know the full signature configuration. In reality, the same RSA key can pair with different signature schemes; the same EC key can be used with different hashes across standards, yet the app must still constrain policy and format.
 
-### 3.1. Hash của chữ ký không phải password hash
+### 3.1. Signature hashes are not password hashes
 
-**SHA-256** là thành phần phù hợp trong nhiều scheme chữ ký số. Lời khuyên “không dùng SHA-256 một lần để lưu password” không đồng nghĩa cấm SHA-256 trong chữ ký.
+**SHA-256** is an appropriate building block in many digital signature schemes. The rule "do not use single-pass SHA-256 to store passwords" does not forbid SHA-256 in signatures.
 
-- Khi lưu password, cần **password hashing/KDF tốn chi phí** như Argon2id do password entropy thấp.
-- Trong chữ ký, hash được sử dụng theo **đặc tả signature scheme**, thường cần tính nhanh và chống các kiểu tấn công mật mã thích hợp.
-- Không tự thay SHA-256 bằng Argon2id bên trong RSA-PSS, ECDSA hoặc EdDSA.
+- Storing passwords requires **expensive password hashing/KDFs** like Argon2id due to low password entropy.
+- In signatures, hashes are used per **signature scheme specification**, typically needing fast computation and appropriate cryptographic collision resistance.
+- Never replace SHA-256 with Argon2id inside RSA-PSS, ECDSA, or EdDSA.
 
-## 4. RSA-PSS: nhóm tham số phải khớp chính xác
+## 4. RSA-PSS: parameter group that must match exactly
 
-**RSA-PSS (RSASSA-PSS)** là scheme chữ ký RSA có cấu trúc encoding xác suất, dùng hàm băm và cơ chế sinh mặt nạ (MGF) theo tham số cụ thể. Các tham số **phải được hiểu và áp dụng đồng nhất giữa bên ký, metadata và bên xác minh**.
+**RSA-PSS (RSASSA-PSS)** is an RSA signature scheme with probabilistic encoding using a hash function and mask generation function (MGF) under explicit parameters. Parameters **must be interpreted and applied identically across signer, metadata, and verifier**.
 
-| Tham số | Ví dụ trong một profile `PS256` | Mục đích |
+| Parameter | Example in a `PS256` profile | Purpose |
 | --- | --- | --- |
-| Signature scheme | RSASSA-PSS | Chọn cơ chế ký/xác minh |
-| Message hash | SHA-256 | Hash thông điệp theo scheme |
-| MGF | MGF1 | Sinh mask cho cấu trúc PSS |
-| MGF1 digest | SHA-256 | Hash nội bộ MGF1 |
-| Salt length | 32 byte | Độ dài salt của PSS trong profile này |
-| Trailer field | `0xBC`, thường biểu diễn là `1` trong API | Quy tắc kết thúc encoding PSS |
-| RSA key | Public/private key đủ độ mạnh | Khóa phải khớp scheme và chính sách |
+| Signature scheme | RSASSA-PSS | Selects signing/verification mechanism |
+| Message hash | SHA-256 | Hashes message per scheme |
+| MGF | MGF1 | Generates mask for PSS encoding |
+| MGF1 digest | SHA-256 | Internal hash of MGF1 |
+| Salt length | 32 bytes | PSS salt length in this profile |
+| Trailer field | `0xBC`, commonly represented as `1` in APIs | PSS encoding termination rule |
+| RSA key | Sufficiently strong public/private key | Key must match scheme and policy |
 
-**`PS256` trong JWS** quy định RSASSA-PSS với SHA-256, MGF1 dùng SHA-256 và salt length bằng độ dài digest SHA-256, tức **32 byte**. Những con số này gắn với profile `PS256`; không có nghĩa mọi trường hợp RSA-PSS độc lập đều bị buộc dùng cùng salt length.
+**`PS256` in JWS** specifies RSASSA-PSS with SHA-256, MGF1 using SHA-256, and a salt length equal to the SHA-256 digest length, i.e., **32 bytes**. These numbers belong to the `PS256` profile; not every standalone RSA-PSS case is forced to use the same salt length.
 
-### 4.1. Hash của message và hash của MGF1 có thể bị nhầm
+### 4.1. Message hash and MGF1 hash can be mismatched
 
-Một cách cấu hình sai thường gặp là:
+A common misconfiguration is:
 
 ```text
 message digest = SHA-256
 MGF = MGF1
-MGF1 digest = SHA-1       <-- khác chính sách PS256
+MGF1 digest = SHA-1       <-- violates PS256 policy
 salt length = 32
 ```
 
-Nếu mã triển khai chỉ kiểm tra `message digest`, nó có thể **bỏ sót MGF1 digest**. Hai tham số là những giá trị khác nhau và phải được xác minh theo profile. Cách an toàn là chọn **đủ tổ hợp** theo chuẩn đã phê duyệt, thay vì để thư viện tự đặt MGF1 mặc định.
+If code checks only `message digest`, it can **miss MGF1 digest**. The two parameters are distinct values and must both be verified per profile. The safe practice is selecting the **complete combination** per approved standard rather than letting a library pick a default MGF1.
 
-### 4.2. Salt của RSA-PSS khác salt trong password hashing
+### 4.2. RSA-PSS salt differs from password-hashing salt
 
-Đây là hai khái niệm riêng:
+These are two separate concepts:
 
-- **RSA-PSS salt:** thành phần của **encoding chữ ký**; có độ dài do scheme/profile quy định. Verifier có thể cần biết salt length khi kiểm tra chữ ký.
-- **Password hashing salt:** giá trị riêng cho mỗi password verifier để chống bảng hash tính sẵn và hash trùng nhau; liên quan Argon2id/PBKDF2.
+- **RSA-PSS salt:** part of **signature encoding**; its length is fixed by scheme/profile. The verifier may need to know the salt length when checking the signature.
+- **Password hashing salt:** per-password value defending against precomputed hash tables and identical hashes; associated with Argon2id/PBKDF2.
 
-Không áp dụng chính sách “salt phải 16 byte cho password” sang `PSSParameterSpec`. Với JWS `PS256`, salt length 32 byte được quy định bởi profile, không phải do lựa chọn ngẫu nhiên trong ứng dụng.
+Do not apply a "16-byte password salt" policy to `PSSParameterSpec`. For JWS `PS256`, the 32-byte salt length is mandated by the profile, not chosen randomly by the application.
 
-### 4.3. Default ASN.1 không đồng nghĩa policy hiện đại
+### 4.3. ASN.1 defaults do not mean modern policy compliance
 
-Trong cấu trúc `RSASSA-PSS-params` của PKCS #1 / RFC 8017, các giá trị mặc định ASN.1 về mặt đặc tả liên quan tới **SHA-1, MGF1 với SHA-1, saltLength 20 và trailerField 1**. Nếu một parser áp dụng default do trường bị lược bỏ, những giá trị đó **không tự động đáp ứng** chính sách yêu cầu SHA-256/MGF1-SHA-256/salt 32.
+In PKCS #1 / RFC 8017's `RSASSA-PSS-params` structure, the ASN.1 specification defaults correspond to **SHA-1, MGF1 with SHA-1, saltLength 20, and trailerField 1**. If a parser applies defaults for omitted fields, those values **do not automatically satisfy** policies requiring SHA-256/MGF1-SHA-256/salt 32.
 
-Với chứng thư X.509 và `AlgorithmIdentifier`, phải theo **RFC 4055 và profile tương ứng** về sự hiện diện/cách encoding tham số của `id-RSASSA-PSS`. Không suy luận rằng mọi trường vắng mặt đều có thể tự thay bằng cấu hình do hệ thống muốn dùng.
+With X.509 certificates and `AlgorithmIdentifier`, follow **RFC 4055 and the corresponding profile** regarding parameter presence/encoding in `id-RSASSA-PSS`. Never assume omitted fields can automatically be replaced by whatever configuration the system prefers.
 
-**Quy tắc thực hành:** parser phải trích xuất đúng tham số, verifier phải kiểm tra với allowlist/profile, và bên ký phải xuất metadata phù hợp. Việc **parse thành công** không chứng minh tham số được phép.
+**Practical rule:** parsers must extract exact parameters, verifiers must check against allowlists/profiles, and signers must emit matching metadata. **Successful parsing** does not prove the parameters are permitted.
 
-### 4.4. PSS signature không thể xác minh bằng “SHA256withRSA” tùy tiện
+### 4.4. PSS signatures cannot be verified arbitrarily with `"SHA256withRSA"`
 
-Trong nhiều JCA provider, `SHA256withRSA` chỉ **RSASSA-PKCS1-v1_5** với SHA-256, không phải PSS. Đối với RSA-PSS, hãy dùng `RSASSA-PSS` cùng `PSSParameterSpec` rõ ràng hoặc một provider API có cấu hình tương đương, sau khi kiểm tra khả năng hỗ trợ.
+In many JCA providers, `SHA256withRSA` denotes **RSASSA-PKCS1-v1_5** with SHA-256, not PSS. For RSA-PSS, use `RSASSA-PSS` with an explicit `PSSParameterSpec` or an equivalent provider API configuration after confirming support.
 
-Không thử nhiều scheme liên tiếp đến khi một scheme cho `verify = true`. Hành vi fallback kiểu “thử PKCS#1 v1.5 trước, không được thì thử PSS” làm mất ý nghĩa chính sách thuật toán và tạo rủi ro confusion/downgrade.
+Never try multiple schemes sequentially until one returns `verify = true`. Fallback behavior like "try PKCS#1 v1.5 first, otherwise try PSS" defeats algorithm policy and creates confusion/downgrade risks.
 
-## 5. RSA PKCS#1 v1.5: không nhầm padding và hash
+## 5. RSA PKCS#1 v1.5: do not confuse padding and hash
 
-**RSASSA-PKCS1-v1_5** là một signature scheme khác với RSA-PSS. Nó xác định cách mã hóa hash message thành cấu trúc `DigestInfo` trước phép toán RSA.
+**RSASSA-PKCS1-v1_5** is a different signature scheme from RSA-PSS. It specifies how a message hash encodes into a `DigestInfo` structure prior to the RSA operation.
 
-Ví dụ **`SHA256withRSA`** trong Java thường trỏ tới ký/xác minh PKCS#1 v1.5 dùng SHA-256.
+For example, **`SHA256withRSA`** in Java usually points to PKCS#1 v1.5 signing/verifying using SHA-256.
 
-Cần kiểm tra:
+Verify:
 
-1. **Scheme** là PKCS#1 v1.5 nếu đó là profile cho phép; không nhầm với RSA-PSS hay RSA encryption `RSA/ECB/OAEP...`.
-2. **Digest** là giá trị đúng theo policy, không cho SHA-1/MD5 nếu bị cấm trong trường hợp đó.
-3. **Key type và modulus length** đáp ứng yêu cầu.
-4. **Định dạng và parser** đúng RFC, không tự chấp nhận các cấu trúc `DigestInfo` bị cắt, có byte thừa hoặc kiểm tra padding lỏng lẻo.
-5. Chuỗi byte của thông điệp được xác minh **đúng** với thông điệp đã ký.
+1. **Scheme** is PKCS#1 v1.5 if that is an allowed profile; never confuse with RSA-PSS or RSA encryption `RSA/ECB/OAEP...`.
+2. **Digest** matches policy; disallow SHA-1/MD5 if prohibited in that context.
+3. **Key type and modulus length** satisfy requirements.
+4. **Format and parser** follow the RFC; reject truncated `DigestInfo` structures, trailing bytes, or loose padding checks.
+5. Verified message byte sequence **matches** the signed message.
 
-**Không tự viết “RSA decrypt signature rồi so sánh hash”** để thay `Signature.verify`. Cấu trúc padding và encoding của chữ ký phải được kiểm tra bởi thư viện mật mã được thẩm định.
+**Never write "RSA-decrypt the signature and compare the hash"** in place of `Signature.verify`. Padding structure and signature encoding must be checked by a vetted cryptographic library.
 
-### 5.1. Có được dùng RSA PKCS#1 v1.5 không?
+### 5.1. Can RSA PKCS#1 v1.5 be used?
 
-Một số hệ thống/chứng thư hiện có vẫn sử dụng nó. Việc chấp nhận hay không phải dựa trên **giao thức, chuẩn áp dụng, chính sách rủi ro và yêu cầu tương thích**. Đối với hệ thống mới, có thể ưu tiên profile RSA-PSS được hỗ trợ và chuẩn hóa; tuy nhiên không được “đổi tên” chữ ký cũ thành PSS hoặc tự fallback để duy trì tương thích.
+Some existing systems/certificates still use it. Whether to accept it depends on **protocol, applicable standards, risk policy, and compatibility requirements**. For new systems, standardized and supported RSA-PSS profiles may be preferred; however, never "rename" legacy signatures to PSS or silently fall back just to preserve compatibility.
 
-## 6. ECDSA: kiểm tra curve, digest và cách encode chữ ký
+## 6. ECDSA: validating curve, digest, and signature encoding
 
-**ECDSA** sử dụng cặp khóa trên đường cong elliptic và tạo chữ ký gồm hai số nguyên `r` và `s`. Bên xác minh cần biết đường cong/nhóm của khóa, cách xử lý thông điệp và định dạng chữ ký.
+**ECDSA** uses an elliptic-curve key pair and produces a signature consisting of two integers `r` and `s`. The verifier must know the key's curve/group, message processing rules, and signature format.
 
-### 6.1. Một số profile thường gặp
+### 6.1. Common profiles
 
-| Profile | Key/curve mong đợi | Digest | Encoding theo JWS |
+| Profile | Expected key/curve | Digest | JWS encoding |
 | --- | --- | --- | --- |
-| `ES256` | EC P-256 / `secp256r1` | SHA-256 | Raw `r || s`, 64 byte |
-| `ES384` | EC P-384 / `secp384r1` | SHA-384 | Raw `r || s`, 96 byte |
-| `ES512` | EC P-521 / `secp521r1` | SHA-512 | Raw `r || s`, 132 byte |
+| `ES256` | EC P-256 / `secp256r1` | SHA-256 | Raw `r \|\| s`, 64 bytes |
+| `ES384` | EC P-384 / `secp384r1` | SHA-384 | Raw `r \|\| s`, 96 bytes |
+| `ES512` | EC P-521 / `secp521r1` | SHA-512 | Raw `r \|\| s`, 132 bytes |
 
-Độ dài JWS `ES512` là **132 byte**, vì mỗi thành phần `r` và `s` có độ dài **66 byte** ở curve P-521. Không suy ra “512” trong `ES512` là kích thước khóa hoặc chữ ký 512 bit.
+JWS `ES512` signature length is **132 bytes**, because each `r` and `s` component is **66 bytes** on the P-521 curve. Do not assume `"512"` in `ES512` means a 512-bit key or 512-bit signature.
 
-Trong X.509, CMS và API mật mã khác, mapping/encoding có thể khác. Verifier phải **theo định dạng của giao thức**, không áp đặt encoding JWS cho mọi chữ ký ECDSA.
+In X.509, CMS, and other cryptographic APIs, mappings/encodings may differ. Verifiers must **follow the protocol's format** rather than forcing JWS encoding onto every ECDSA signature.
 
-### 6.2. ASN.1 DER khác raw `r || s`
+### 6.2. ASN.1 DER vs. raw `r || s`
 
-Nhiều API ECDSA trong Java JCA, ví dụ `Signature.getInstance("SHA256withECDSA")`, làm việc với encoding ASN.1 DER:
+Many ECDSA APIs in Java JCA, such as `Signature.getInstance("SHA256withECDSA")`, work with ASN.1 DER encoding:
 
 ```text
 ECDSA-Sig-Value ::= SEQUENCE {
@@ -191,186 +191,186 @@ ECDSA-Sig-Value ::= SEQUENCE {
 }
 ```
 
-Trong JWS `ES256`, byte chữ ký lại là **32 byte r + 32 byte s**, không phải DER. Nếu đưa raw `r||s` trực tiếp vào API Java chờ DER, phép xác minh có thể thất bại, dù chữ ký hợp lệ theo JWS.
+In JWS `ES256`, signature bytes are **32 bytes `r` + 32 bytes `s`**, not DER. Passing raw `r||s` directly to a Java API expecting DER will fail verification, even when the signature is valid under JWS.
 
-Cần chuyển đổi **đúng, chặt chẽ và không mơ hồ** giữa hai định dạng. Khi parse DER:
+Convert **accurately, strictly, and unambiguously** between the two formats. When parsing DER:
 
-- Từ chối INTEGER âm, `r`/`s` không hợp lệ hoặc encoding không canonical khi chuẩn yêu cầu.
-- Kiểm tra đúng cấu trúc và **không chấp nhận byte thừa** phía sau.
-- Kiểm tra `1 <= r < n` và `1 <= s < n` theo quy tắc của scheme; để thư viện đã kiểm thử làm phần toán học này.
-- Chỉ chuyển đổi từ JWS raw có **độ dài chính xác** của từng profile.
+- Reject negative `INTEGER`s, invalid `r`/`s`, or non-canonical encodings when required by standard.
+- Validate exact structure and **reject trailing bytes**.
+- Validate `1 <= r < n` and `1 <= s < n` per scheme rules; let a vetted library perform that math.
+- Convert from JWS raw only when matching the **exact length** of each profile.
 
-Không viết parser ASN.1 bằng cách lấy vài byte cố định từ chuỗi DER mà không hiểu length encoding và biểu diễn INTEGER có thể cần byte `0x00` ở đầu để giữ số không âm.
+Never write an ASN.1 parser by slicing fixed byte offsets from a DER buffer without understanding length encoding and leading `0x00` padding bytes required for non-negative `INTEGER`s.
 
-### 6.3. Xác minh curve không chỉ bằng độ dài bit
+### 6.3. Validating curve goes beyond bit length
 
-Kiểm tra “khóa EC 256 bit” **không đủ** để chứng minh nó là **P-256** theo profile `ES256`. Curve phải được nhận diện bằng **tham số/định danh đáng tin cậy**, không chỉ bằng độ dài trường tọa độ.
+Checking `"256-bit EC key"` is **insufficient** to prove it is **P-256** under the `ES256` profile. The curve must be identified via **trusted parameters/identifiers**, not merely coordinate field length.
 
-Đối với khóa EC nhập từ nguồn ngoài, phải sử dụng thư viện/thiết bị kiểm tra **định dạng, điểm public key và membership trên đường cong** theo quy tắc được hỗ trợ. Không tự chấp nhận public key bất kỳ chỉ vì tọa độ có đủ byte.
+For externally imported EC keys, use a library/device that validates **format, public-key point, and curve membership** per supported rules. Never accept an arbitrary public key simply because its coordinates have enough bytes.
 
-Key store, chứng thư và chính sách xác minh cần thống nhất một danh mục curve được phép. Không tự fallback từ `P-256` sang một curve khác có số bit tương tự.
+Key stores, certificates, and verification policies must agree on an allowlist of curves. Never fall back from `P-256` to another curve of similar bit size.
 
-### 6.4. ECDSA nonce là trách nhiệm cực kỳ quan trọng của bên ký
+### 6.4. ECDSA nonces are a critical signer responsibility
 
-ECDSA dùng giá trị bí mật tạm thời **`k` (nonce per-signature)**. Nếu bên ký tái sử dụng `k` hoặc tạo `k` có thể đoán được trong những điều kiện nguy hiểm, **khóa riêng ECDSA có thể bị suy ra** từ các chữ ký.
+ECDSA uses an ephemeral secret **`k` (per-signature nonce)**. If the signer reuses `k` or generates predictable `k` under dangerous conditions, the **ECDSA private key can be derived** from signatures.
 
-Đây không phải `nonce` dạng công khai của AES-GCM, cũng không phải `salt` của RSA-PSS.
+This is neither the public `nonce` of AES-GCM nor the `salt` of RSA-PSS.
 
-- Ưu tiên thư viện ký có CSPRNG thích hợp hoặc cơ chế deterministic ECDSA được chuẩn hóa, ví dụ RFC 6979 theo profile phù hợp.
-- Không tự tạo `k` từ timestamp, counter dễ đoán, `Math.random()` hoặc nguồn entropy yếu.
-- Kiểm thử và giám sát implementation/HSM, không tự suy luận an toàn chỉ vì chữ ký xác minh được.
+- Prefer signing libraries with proper CSPRNGs or standardized deterministic ECDSA, such as RFC 6979 per appropriate profile.
+- Never generate `k` from timestamps, predictable counters, `Math.random()`, or weak entropy.
+- Test and monitor implementations/HSMs; never assume safety merely because signatures verify.
 
-Verifier thường **không thể chứng minh** từ một chữ ký hợp lệ rằng nonce đã được tạo đúng. Do đó việc kiểm tra algorithm parameters phải đi kèm kiểm soát triển khai **ở phía ký**.
+Verifiers usually **cannot prove** from a valid signature that the nonce was generated properly. Validating algorithm parameters must therefore pair with implementation controls **on the signing side**.
 
-### 6.5. “Low-S” và canonical signature
+### 6.5. "Low-S" and canonical signatures
 
-Với ECDSA, trong một số hệ thống có thể tồn tại nhiều biểu diễn chữ ký toán học hợp lệ liên quan đến `s` và `n - s`. Một số giao thức yêu cầu quy tắc **low-S** để có biểu diễn canonical; quy định này **không tự áp dụng cho tất cả** ECDSA.
+In ECDSA, some systems admit multiple mathematically valid signature representations involving `s` and `n - s`. Certain protocols mandate a **low-S** rule for canonical representation; this rule **does not automatically apply to all** ECDSA usage.
 
-Nếu giao thức yêu cầu low-S, verifier cần kiểm tra theo đúng profile. Nếu không có yêu cầu, không tùy tiện từ chối chữ ký hợp lệ của giao thức chỉ vì thư viện trả biểu diễn khác.
+If the protocol requires low-S, the verifier must enforce it per profile. If not required, do not arbitrarily reject valid protocol signatures merely because a library produced the other representation.
 
-## 7. Ed25519 và EdDSA: không tự gắn SHA-256 hay tham số sai
+## 7. Ed25519 and EdDSA: do not attach SHA-256 or wrong parameters yourself
 
-**EdDSA** là họ cơ chế chữ ký trên các đường cong Edwards; **Ed25519** và **Ed448** là các thuật toán cụ thể. Chúng có quy tắc xử lý thông điệp/khóa và encoding riêng.
+**EdDSA** is a family of signature mechanisms over Edwards curves; **Ed25519** and **Ed448** are specific algorithms. They have distinct message/key processing rules and encodings.
 
-### 7.1. Ed25519 khác RSA-PSS và ECDSA
+### 7.1. Ed25519 differs from RSA-PSS and ECDSA
 
-Ed25519 không yêu cầu ứng dụng khai báo một bộ `hash + MGF1 + saltLen` như RSA-PSS. Một lời gọi như:
+Ed25519 does not require the application to supply a `hash + MGF1 + saltLen` tuple like RSA-PSS. A call such as:
 
 ```java
 Signature verifier = Signature.getInstance("Ed25519");
 ```
 
-chọn **thuật toán Ed25519** theo khả năng của provider, không phải “ECDSA + SHA-512”. Không giả định API có tên `SHA256withEd25519` hợp lệ và không tự hash nội dung trước rồi gọi Ed25519 nếu protocol dùng Ed25519 thông thường (*pure Ed25519*).
+selects the **Ed25519 algorithm** per provider capability, not `"ECDSA + SHA-512"`. Do not assume an API named `SHA256withEd25519` is valid, and never pre-hash content before calling Ed25519 when the protocol uses standard (*pure*) Ed25519.
 
-### 7.2. Ed25519, Ed25519ph và context không thể tráo đổi
+### 7.2. Ed25519, Ed25519ph, and context are not interchangeable
 
-RFC 8032 phân biệt các biến thể như:
+RFC 8032 distinguishes variants such as:
 
-- **Ed25519** thông thường.
-- **Ed25519ph**: biến thể có xử lý prehash được đặc tả, **không tương đương** với việc ứng dụng tự tính `SHA512(message)` rồi ký bằng Ed25519 thông thường.
-- **Ed25519ctx**: cơ chế context theo đặc tả.
+- Standard **Ed25519**.
+- **Ed25519ph**: variant with specified prehash processing, **not equivalent** to an application computing `SHA512(message)` and signing with standard Ed25519.
+- **Ed25519ctx**: context mechanism per spec.
 
-Nếu giao thức yêu cầu Ed25519 thông thường, chỉ chấp nhận đúng biến thể ấy. Việc phần mềm nào đó tự thêm prehash hoặc context có thể gây **sai chữ ký, lẫn giao thức hoặc không tương thích**.
+If the protocol requires standard Ed25519, accept only that exact variant. Software arbitrarily adding prehash or context causes **broken signatures, protocol confusion, or incompatibility**.
 
-### 7.3. AlgorithmIdentifier trong X.509/PKIX
+### 7.3. `AlgorithmIdentifier` in X.509/PKIX
 
-Theo RFC 8410, khi dùng định danh thuật toán **Ed25519 hoặc Ed448** trong cấu trúc AlgorithmIdentifier thuộc profile tương ứng, **parameters phải vắng mặt (absent)**; biểu diễn `NULL` không phải giá trị thay thế tương đương.
+Under RFC 8410, when using **Ed25519 or Ed448** algorithm identifiers in `AlgorithmIdentifier` within the corresponding profile, **parameters must be absent**; encoding `NULL` is not an equivalent substitute.
 
-Đây là một ví dụ quan trọng: “không có tham số” đôi khi chính là **quy tắc bắt buộc**, khác hoàn toàn với RSA-PSS vốn cần hiểu các tham số cấu thành scheme.
+This is a key example: `"no parameters"` is itself a **mandatory rule**, completely unlike RSA-PSS where scheme-defining parameters must be understood.
 
-### 7.4. Xác minh public key và encoding
+### 7.4. Validating public key and encoding
 
-Ed25519 có encoding public key và signature đặc trưng. Thư viện/provider phải kiểm tra đúng điều kiện hợp lệ, canonical encoding và các quy tắc xác minh theo chuẩn/profile. Không tùy tiện chấp nhận key có độ dài đúng nhưng định dạng sai, hoặc trộn dữ liệu của curve/algorithm khác.
+Ed25519 has distinct public key and signature encodings. Libraries/providers must check validity conditions, canonical encoding, and verification rules per standard/profile. Never blindly accept keys merely matching byte length yet malformed, or mix data from other curves/algorithms.
 
-Trong JWS, tên thuật toán lịch sử `EdDSA` có thể dùng với khóa `OKP` có `crv` như `Ed25519` theo profile tương ứng. Phải kiểm tra **`alg` và `crv` cùng lúc**, không chỉ thấy “EdDSA” rồi chấp nhận bất kỳ public key nào.
+In JWS, the historical algorithm name `EdDSA` can pair with an `OKP` key having `crv` such as `Ed25519` per profile. Validate **`alg` and `crv` together**, rather than seeing `"EdDSA"` and accepting any public key.
 
-## 8. So sánh những tham số cần kiểm tra theo scheme
+## 8. Comparing parameters to check per scheme
 
-| Scheme | Tham số/thuộc tính quan trọng | Lỗi dễ gặp |
+| Scheme | Critical parameters/attributes | Common pitfalls |
 | --- | --- | --- |
-| **RSA-PSS** | Digest, MGF, MGF digest, salt length, trailer, RSA key | MGF1 dùng SHA-1 khi message hash SHA-256; salt length sai |
-| **RSA PKCS#1 v1.5** | Digest, chuẩn `DigestInfo`/padding, RSA key | Dùng parser padding lỏng; lẫn với PSS |
-| **ECDSA** | Named curve, digest/profile, encoding `r,s`, key validation | Nhầm DER với `r||s`; chọn curve theo số bit |
-| **Ed25519** | Đúng Ed25519 mode, định dạng key/signature, tham số X.509 absent | Thêm `NULL`, tự prehash, dùng sai biến thể |
-| **Ed448** | Đúng Ed448 mode và encoding theo profile | Nhầm kích thước với Ed25519 |
-| **JWS/JWT layer** | `alg`, `kid`, key type, `crv`, protected header, profile | Tin `alg` do attacker khai báo; chấp nhận `none` hoặc HS/RS confusion |
-| **X.509 layer** | AlgorithmIdentifier, public key info, CA chain, KU/EKU, trust | Parse được chữ ký nhưng không kiểm tra chain/usage |
+| **RSA-PSS** | Digest, MGF, MGF digest, salt length, trailer, RSA key | MGF1 using SHA-1 when message hash is SHA-256; wrong salt length |
+| **RSA PKCS#1 v1.5** | Digest, `DigestInfo`/padding standard, RSA key | Loose padding parsers; mixing up with PSS |
+| **ECDSA** | Named curve, digest/profile, `r,s` encoding, key validation | Confusing DER with `r\|\|s`; checking curve by bit count |
+| **Ed25519** | Right Ed25519 mode, key/signature format, X.509 absent params | Adding `NULL`, manual prehash, using wrong variant |
+| **Ed448** | Right Ed448 mode and encoding per profile | Confusing sizes with Ed25519 |
+| **JWS/JWT layer** | `alg`, `kid`, key type, `crv`, protected header, profile | Trusting attacker-claimed `alg`; accepting `none` or HS/RS confusion |
+| **X.509 layer** | `AlgorithmIdentifier`, public key info, CA chain, KU/EKU, trust | Parsing signature without checking chain/usage |
 
-**Không có một “tham số hash” áp dụng chung cho mọi scheme.** Verifier cần ánh xạ **tổ hợp cụ thể** vào chính sách được phê duyệt.
+**There is no single universal "hash parameter" across all schemes.** The verifier must map a **concrete combination** against an approved policy.
 
-## 9. Algorithm confusion và downgrade
+## 9. Algorithm confusion and downgrade
 
-**Algorithm confusion** xảy ra khi hệ thống sử dụng hoặc diễn giải sai thuật toán, key type hay encoding do metadata hoặc API không được kiểm soát. **Downgrade** là việc một bên bị dẫn tới dùng cấu hình yếu hơn hoặc ngoài chính sách dự định.
+**Algorithm confusion** occurs when a system misuses or misinterprets an algorithm, key type, or encoding due to uncontrolled metadata or APIs. **Downgrade** occurs when a party is steered into using a weaker configuration or one outside intended policy.
 
-### 9.1. Lỗi `alg: none` hoặc HS256/RS256 trong JWT
+### 9.1. `alg: none` or HS256/RS256 bugs in JWT
 
-Một ví dụ kinh điển của verifier JWT thiếu kiểm tra chính sách:
+A classic example of a JWT verifier lacking policy checks:
 
-1. Ứng dụng kỳ vọng token được ký bằng RSA với public key đáng tin.
-2. Attacker sửa header `alg` thành `none` hoặc `HS256`.
-3. Một thư viện/cấu hình sai có thể bỏ qua kiểm tra chữ ký hoặc dùng **public key RSA làm secret HMAC**.
-4. Token bị chấp nhận dù không có chữ ký RSA hợp lệ từ issuer.
+1. Application expects tokens signed with RSA using a trusted public key.
+2. Attacker alters header `alg` to `none` or `HS256`.
+3. A misconfigured library/setup skips signature checks or uses the **RSA public key as an HMAC secret**.
+4. The token is accepted despite lacking a valid RSA signature from the issuer.
 
-Đây là nhóm lỗi **triển khai và chọn thuật toán**, không phải điểm yếu toán học của RSA hoặc HMAC.
+This is a class of **implementation and algorithm-selection bugs**, not a mathematical weakness in RSA or HMAC.
 
-Phòng tránh:
+Mitigations:
 
-- Ấn định **allowlist thuật toán** cho từng issuer, tenant, khóa và loại token.
-- Không lấy `alg` từ token rồi dùng nó làm quyết định tin cậy duy nhất.
-- Không dùng cùng key material cho kiểu thao tác không tương thích (RSA public key **không phải HMAC secret**).
-- Không chấp nhận `none` cho token nghiệp vụ cần chữ ký.
-- Kiểm tra `alg`, `kty`, `crv`/key size và key usage nhất quán; không tự thử hết khóa/scheme.
+- Pin an **algorithm allowlist** per issuer, tenant, key, and token type.
+- Never take `alg` from a token and treat it as the sole trust decision.
+- Never reuse the same key material for incompatible operations (an RSA public key is **not an HMAC secret**).
+- Reject `none` for business tokens requiring signatures.
+- Enforce consistency across `alg`, `kty`, `crv`/key size, and key usage; never brute-force keys/schemes.
 
-### 9.2. `kid` không phải bằng chứng đáng tin
+### 9.2. `kid` is not proof of trust
 
-`kid` (*key ID*) có thể giúp tìm khóa công khai trong danh bạ khóa của issuer, nhưng **chỉ là tham chiếu**, không phải chữ ký hoặc quyền truy cập.
+`kid` (*key ID*) helps locate a public key in an issuer's key directory, yet it is **only a reference**, not a signature or access right.
 
-Nếu ứng dụng tin `kid` do attacker cung cấp rồi đọc tùy tiện URL/file hoặc nạp một public key do token tự nhúng mà không có chính sách, attacker có thể điều khiển lựa chọn khóa.
+If an application trusts an attacker-supplied `kid` to read arbitrary URLs/files or load a token-embedded public key without policy, the attacker controls key selection.
 
-**Cách xử lý đúng:** dùng `kid` để **tra cứu trong bộ khóa đã được ràng buộc với issuer/trust domain**, sau đó kiểm tra key usage, key type, thuật toán và phép verify. Không dùng `kid` làm đường dẫn file/URL tùy ý hoặc cho phép token tự quyết định root of trust.
+**Proper approach:** use `kid` to **look up within a key set already bound to the issuer/trust domain**, then validate key usage, key type, algorithm, and `Verify`. Never treat `kid` as an arbitrary file path/URL or let a token dictate its own root of trust.
 
-### 9.3. PS256 và RS256 không được thay thế lẫn nhau
+### 9.3. `PS256` and `RS256` are not interchangeable
 
-| JWS `alg` | Scheme | Hash | Ghi chú |
+| JWS `alg` | Scheme | Hash | Notes |
 | --- | --- | --- | --- |
-| `RS256` | RSASSA-PKCS1-v1_5 | SHA-256 | Không phải RSA-PSS |
+| `RS256` | RSASSA-PKCS1-v1_5 | SHA-256 | Not RSA-PSS |
 | `PS256` | RSASSA-PSS | SHA-256 | MGF1-SHA-256; salt length 32 |
-| `ES256` | ECDSA P-256 | SHA-256 | JWS raw 64-byte `r||s` |
-| `EdDSA` | EdDSA theo khóa/profile | Quy tắc riêng | Phải kiểm tra key `crv` và profile |
+| `ES256` | ECDSA P-256 | SHA-256 | JWS raw 64-byte `r\|\|s` |
+| `EdDSA` | EdDSA per key/profile | Separate rules | Must check key `crv` and profile |
 
-Một token tuyên bố `PS256` nhưng verifier khởi tạo `SHA256withRSA` là **lỗi cấu hình scheme**. Verifier phải từ chối hoặc cấu hình đúng `RSASSA-PSS` với các tham số đã được phê duyệt, không thay thuật toán để “làm cho token chạy được”.
+A token claiming `PS256` while the verifier initializes `SHA256withRSA` is a **scheme configuration bug**. The verifier must reject or properly configure `RSASSA-PSS` with approved parameters—never swap algorithms just to "make the token work."
 
-## 10. AlgorithmIdentifier trong chứng thư X.509
+## 10. `AlgorithmIdentifier` in X.509 certificates
 
-Một chứng thư X.509 chứa những trường có ý nghĩa liên quan tới thuật toán, ví dụ:
+An X.509 certificate contains algorithm-relevant fields, such as:
 
-- `subjectPublicKeyInfo.algorithm`: định danh **loại khóa công khai và tham số của khóa**.
-- `tbsCertificate.signature`: định danh thuật toán chữ ký dùng cho phần `tbsCertificate`.
-- `certificate.signatureAlgorithm`: định danh thuật toán chữ ký ở phần ngoài chứng thư.
-- `signatureValue`: byte của chữ ký thực tế.
+- `subjectPublicKeyInfo.algorithm`: identifies **public key type and key parameters**.
+- `tbsCertificate.signature`: identifies the signature algorithm over `tbsCertificate`.
+- `certificate.signatureAlgorithm`: identifies the outer signature algorithm of the certificate.
+- `signatureValue`: actual signature bytes.
 
-Cần phân biệt **algorithm của public key** với **signatureAlgorithm** của chữ ký chứng thư. Một khóa public RSA không có nghĩa chữ ký của chứng thư nhất định dùng RSASSA-PSS; có thể là scheme khác được profile cho phép.
+Distinguish the **public key's algorithm** from the certificate signature's **`signatureAlgorithm`**. An RSA public key does not dictate that the certificate signature itself uses RSASSA-PSS; it could be another profile-permitted scheme.
 
-### 10.1. Kiểm tra nhất quán và parse nghiêm ngặt
+### 10.1. Consistency checks and strict parsing
 
-Verifier/parser X.509 cần:
+X.509 verifiers/parsers must:
 
-1. Parse **ASN.1 DER** chặt chẽ, không chấp nhận encoding mơ hồ, byte thừa hoặc length sai.
-2. Kiểm tra `tbsCertificate.signature` và `certificate.signatureAlgorithm` **phù hợp theo quy định của RFC 5280 và profile**.
-3. Ánh xạ thuật toán/parameters theo chuẩn liên quan, chẳng hạn RSA-PSS theo RFC 4055 hoặc Ed25519 theo RFC 8410.
-4. Kiểm tra key type, key size, curve, quyền sử dụng và những hạn chế được chứng thư thể hiện.
-5. Xác minh chữ ký của từng bước trong **certificate path** theo trust anchor được cấu hình.
-6. Kiểm tra thời hạn, tên danh tính, policy, **KeyUsage/ExtendedKeyUsage** theo mục đích và trạng thái thu hồi khi hệ thống yêu cầu.
-7. Chỉ chấp nhận chứng thư sau khi các điều kiện mật mã **và** chính sách tin cậy đều đạt.
+1. Parse **ASN.1 DER** strictly, rejecting ambiguous encodings, trailing bytes, or bad lengths.
+2. Check that `tbsCertificate.signature` and `certificate.signatureAlgorithm` **match per RFC 5280 and profile rules**.
+3. Map algorithms/parameters per relevant standard, e.g., RSA-PSS per RFC 4055 or Ed25519 per RFC 8410.
+4. Check key type, key size, curve, usage rights, and certificate-expressed constraints.
+5. Verify signatures at each step of the **certificate path** against configured trust anchors.
+6. Check validity periods, subject names, policies, **`KeyUsage`/`ExtendedKeyUsage`** for the purpose, and revocation status when required.
+7. Accept a certificate only after both cryptographic **and** trust policy checks pass.
 
-**Certificate signature valid** không có nghĩa người dùng được phép ký tài liệu nghiệp vụ bất kỳ. Cần kiểm tra chứng thư được cấp cho mục đích gì, subject nào và ứng dụng có tin issuer đó không.
+**A valid certificate signature** does not authorize a user to sign arbitrary business documents. Check what purpose the certificate was issued for, the subject, and whether the app trusts that issuer.
 
-### 10.2. RSA-PSS AlgorithmIdentifier cần cách hiểu theo chuẩn
+### 10.2. RSA-PSS `AlgorithmIdentifier` requires standard interpretation
 
-Khi X.509 sử dụng `id-RSASSA-PSS`, các tham số phải được diễn giải theo cấu trúc được tiêu chuẩn hóa. Có thể có trường được mã hóa tường minh hoặc chịu quy tắc default/hiện diện theo profile.
+When X.509 uses `id-RSASSA-PSS`, parameters must be interpreted per the standardized structure. Fields may be explicitly encoded or subject to profile default/presence rules.
 
-Không nên:
+Do not:
 
-- Tự hiểu giá trị không có như “SHA-256 mặc định”.
-- Chỉ đọc OID RSA-PSS rồi bỏ qua hash/MGF/salt.
-- Chấp nhận tham số không hợp lệ chỉ vì provider `Signature.verify` vẫn cho kết quả.
-- Cho phép một signatureAlgorithm ở ngoài khác với thuật toán của `tbsCertificate` mà không kiểm tra profile.
+- Assume absent values mean `"default SHA-256"`.
+- Read only the RSA-PSS OID while ignoring hash/MGF/salt.
+- Accept invalid parameters merely because the provider's `Signature.verify` returns a result.
+- Permit an outer `signatureAlgorithm` differing from `tbsCertificate`'s algorithm without profile validation.
 
-### 10.3. Mismatch giữa dấu hiệu thuật toán và trust policy
+### 10.3. Mismatch between algorithm indicators and trust policy
 
-Giả sử cơ quan phát hành yêu cầu mọi chứng thư trung gian dùng chữ ký với hash SHA-256 trở lên, nhưng một certificate chain có chữ ký SHA-1 được parser vẫn giải mã thành công. **Chữ ký đúng về mặt toán học không tự cho phép ngoại lệ chính sách.** Đường kiểm tra phải từ chối theo policy áp dụng, đồng thời xử lý tương thích với lịch sử, trust anchor và trường hợp ngoại lệ được phê duyệt.
+Suppose an issuing policy requires all intermediate certificates to be signed with SHA-256 or stronger, yet a parser still decodes a chain containing a SHA-1 signature. **A mathematically valid signature does not grant a policy exception.** The validation path must reject per applicable policy, while handling history, trust anchors, and approved exceptions explicitly.
 
-## 11. JWS/JWT: ràng buộc `alg` với khóa và signed bytes
+## 11. JWS/JWT: binding `alg` to keys and signed bytes
 
-Trong JWS Compact Serialization, một chữ ký thông thường bảo vệ dữ liệu dạng:
+In JWS Compact Serialization, a signature normally protects data of the form:
 
 ```text
 BASE64URL(protectedHeader) + "." + BASE64URL(payload)
 ```
 
-Cần xác minh chữ ký trên **chính xác chuỗi byte được chuẩn định nghĩa**, không trên một JSON được parse rồi serialize lại theo thứ tự trường khác. Những extension như unencoded payload có quy tắc riêng; không tự suy đoán.
+Verify the signature over the **exact byte string defined by the standard**, not over parsed JSON re-serialized in a different field order. Extensions like unencoded payloads have their own rules; never guess.
 
-Ví dụ header minh họa:
+Illustrative header:
 
 ```json
 {
@@ -380,31 +380,31 @@ Ví dụ header minh họa:
 }
 ```
 
-**Header là đầu vào chưa đáng tin cho đến khi kiểm tra**, dù nó nằm trong phần được ký. `alg` và `kid` là tín hiệu để **chọn ứng viên trong một chính sách đã tin cậy**, không phải quyền quyết định thuật toán/khóa bất kỳ.
+**The header is untrusted input until verified**, even though it lies inside the signed portion. `alg` and `kid` are signals to **pick a candidate within an already-trusted policy**, not authority to choose arbitrary algorithms/keys.
 
-### 11.1. Quy trình xác minh JWT đúng thứ tự
+### 11.1. Properly ordered JWT verification workflow
 
-1. Chọn **issuer/trust domain** từ cấu hình và ngữ cảnh nghiệp vụ đã được kiểm soát; không tự tin `iss` trước khi verify.
-2. Parse token với giới hạn kích thước/định dạng; từ chối header không hợp lệ, thuật toán hoặc extension ngoài allowlist.
-3. Tra cứu `kid` trong key set **được tin cậy của issuer**; không fetch URL tùy ý từ header.
-4. Kiểm tra `alg` được issuer chấp thuận, key `kty`/`crv`/size/usage tương thích và không bị disable.
-5. Xác minh chữ ký bằng **profile chính xác** trên byte JWS signing input.
-6. Sau khi signature valid, kiểm tra `iss`, `aud`, `exp`, `nbf`, `iat`, `typ` và các claim/authorization khác theo ứng dụng.
-7. Chỉ tạo session hoặc cấp quyền khi cả xác minh mật mã **và** kiểm tra nghiệp vụ thành công.
+1. Determine **issuer/trust domain** from controlled config and business context; do not trust `iss` before verifying.
+2. Parse token with size/format limits; reject invalid headers, disallowed algorithms, or unpermitted extensions.
+3. Look up `kid` in the **issuer's trusted key set**; never fetch arbitrary URLs from headers.
+4. Check `alg` is approved by the issuer, and key `kty`/`crv`/size/usage are compatible and enabled.
+5. Verify signature with the **exact profile** over JWS signing input bytes.
+6. After signature validation, check `iss`, `aud`, `exp`, `nbf`, `iat`, `typ`, and application claims/authorization.
+7. Create sessions or grant access only when both cryptographic verification **and** business checks succeed.
 
-**Chú ý:** JWT/JWS không tự mã hóa payload. Bên nhìn thấy token có thể đọc các claim nếu token không được bảo vệ thêm. Chữ ký giúp xác minh nguồn gốc/tính toàn vẹn theo khóa và chính sách, không phải bảo mật nội dung.
+**Note:** JWT/JWS does not encrypt payloads automatically. Anyone viewing the token can read claims unless the token is protected further. Signatures verify origin/integrity per key and policy, not content confidentiality.
 
-### 11.2. Phần header được bảo vệ và phần không được bảo vệ
+### 11.2. Protected header vs. unprotected header
 
-Trong các định dạng có `protected header` và `unprotected header`, phải theo đúng quy tắc chuẩn. Những thuộc tính quyết định cách xác minh thuật toán **không được diễn giải một cách mơ hồ** hoặc ghi đè bằng metadata không được ký.
+In formats having `protected header` and `unprotected header`, follow exact standard rules. Attributes governing signature algorithm verification **must never be interpreted ambiguously** or overridden by unsigned metadata.
 
-Ngoài ra cần xử lý `crit`/critical extensions theo quy định: nếu token yêu cầu extension mà verifier không hiểu hoặc không cho phép, không được lờ đi rồi coi chữ ký đã đủ.
+Also handle `crit`/critical extensions per spec: if a token requires an extension the verifier does not understand or permit, never ignore it and treat the signature as sufficient.
 
-## 12. Java JCA: cấu hình RSA-PSS cụ thể và kiểm tra policy
+## 12. Java JCA: explicit RSA-PSS configuration and policy checks
 
-Ví dụ sau minh họa **xác minh chữ ký RSA-PSS với SHA-256, MGF1-SHA-256, salt 32 byte và trailer field 1**. Những tham số này là **profile ví dụ phù hợp `PS256`**, không tự chứng minh mọi bên gửi đều phải dùng PS256.
+The example below illustrates **verifying an RSA-PSS signature with SHA-256, MGF1-SHA-256, 32-byte salt, and trailer field 1**. These parameters are an **example profile matching `PS256`**, not proof that every sender must use PS256.
 
-Mã **không parse JWS/X.509** và giả định tầng phía trên đã chọn khóa công khai **đúng issuer/identity**, xác thực chứng thư nếu cần, xác định chính xác message bytes và kiểm tra metadata theo allowlist. Không nhận một chuỗi `algorithm` bất kỳ từ request rồi truyền thẳng vào `Signature.getInstance(...)`.
+The code **does not parse JWS/X.509** and assumes upper layers already selected a public key **for the right issuer/identity**, validated certificates if needed, determined exact message bytes, and checked metadata against an allowlist. Never take an arbitrary `algorithm` string from a request and pass it straight into `Signature.getInstance(...)`.
 
 ```java
 import java.security.GeneralSecurityException;
@@ -417,8 +417,8 @@ import java.security.spec.PSSParameterSpec;
 import java.util.Objects;
 
 public final class RsaPssVerifier {
-    private static final int POLICY_MIN_RSA_BITS = 2048; // Mốc minh họa,
-                                                           // phải theo policy thực tế.
+    private static final int POLICY_MIN_RSA_BITS = 2048; // Illustrative threshold;
+                                                           // must follow real policy.
     private static final PSSParameterSpec PS256_SPEC = new PSSParameterSpec(
         "SHA-256",
         "MGF1",
@@ -451,13 +451,13 @@ public final class RsaPssVerifier {
         verifier.setParameter(PS256_SPEC); // Digest, MGF, saltLen, trailer.
         verifier.update(exactSignedBytes);
 
-        // false = chữ ký không hợp lệ; các lỗi định dạng/cấu hình có thể throw.
+        // false = invalid signature; format/config errors may throw.
         return verifier.verify(signatureBytes);
     }
 }
 ```
 
-### 12.1. Cách dùng đúng bên ngoài hàm
+### 12.1. Proper usage outside the function
 
 ```text
 metadata = parseStrictly(receivedEnvelope)
@@ -484,19 +484,19 @@ checkBusinessAuthorizationAndReplayProtection(...)
 accept(...)
 ```
 
-Pseudocode này nhấn mạnh rằng **`verifyPs256(...)` không tự hoàn thành tất cả kiểm tra**. Cụ thể:
+This pseudocode emphasizes that **`verifyPs256(...)` does not complete all checks on its own**. Specifically:
 
-- `metadata.algorithm` và `keyId` là đầu vào do bên gửi khai báo; phải đối chiếu chính sách/trust directory.
-- `signedBytes` là **byte nguyên gốc đúng quy định giao thức**; không parse JSON tùy ý rồi đổi thứ tự khi tạo lại.
-- `trustedKey` đã qua kiểm tra identity, mục đích, thời hạn, revocation khi áp dụng.
-- Mức `POLICY_MIN_RSA_BITS` là **minh họa**, không phải khuyến nghị duy nhất; chính sách thực tế có thể yêu cầu độ mạnh khác hoặc loại RSA khỏi một số use case.
-- Mọi ngoại lệ từ provider, key không hỗ trợ, sai tham số hoặc chữ ký hỏng đều phải dẫn tới **từ chối an toàn**, không có fallback sang scheme yếu.
+- `metadata.algorithm` and `keyId` are sender-declared inputs; cross-check against policy/trust directory.
+- `signedBytes` are the **original protocol-mandated bytes**; never parse JSON arbitrarily and reorder fields upon reconstruction.
+- `trustedKey` has passed identity, purpose, validity, and revocation checks where applicable.
+- `POLICY_MIN_RSA_BITS` is **illustrative**, not a universal sole recommendation; real policy may mandate different strengths or retire RSA for certain use cases.
+- Any provider exception, unsupported key, parameter mismatch, or malformed signature must result in **fail-closed rejection**, with no fallback to weaker schemes.
 
-### 12.2. Kiểm tra đúng tham số được parse từ bên ngoài
+### 12.2. Validating externally parsed parameters properly
 
-Nếu đầu vào là một chữ ký ASN.1 có **AlgorithmIdentifier** và `RSASSA-PSS-params`, tầng parser cần đọc **từng tham số** rồi so với profile `PS256`. Chỉ việc cấu hình verifier local đúng PSS không có nghĩa metadata của gói được kiểm tra.
+If input is an ASN.1 signature with **`AlgorithmIdentifier`** and `RSASSA-PSS-params`, the parser layer must read **every parameter** and compare against the `PS256` profile. Configuring a local verifier with PSS does not mean the package's metadata was validated.
 
-Ví dụ kiểm tra ở tầng policy:
+Example policy-layer checks:
 
 ```text
 require scheme         == RSASSA-PSS
@@ -510,11 +510,11 @@ require rsaModulusBits >= policyMinimum
 require keyId          belongsTo trustedIssuerAndPurpose
 ```
 
-Khi các trường mã hóa ASN.1 có default hoặc optional, parser phải **giải nghĩa theo chuẩn/profile**, sau đó so **giá trị đã chuẩn hóa**, thay vì so chuỗi text chưa parse hoặc tự lấp giá trị mong muốn.
+When ASN.1-encoded fields have defaults or are optional, the parser must **resolve them per standard/profile**, then compare **normalized values**, rather than comparing unparsed text strings or silently filling in desired defaults.
 
-### 12.3. Ví dụ Ed25519 ngắn trong Java
+### 12.3. Brief Ed25519 example in Java
 
-Khi ứng dụng đã có **public key Ed25519 được xác thực** và thông điệp byte chính xác:
+Once the application holds an **authenticated Ed25519 public key** and exact message bytes:
 
 ```java
 import java.security.GeneralSecurityException;
@@ -527,8 +527,8 @@ public final class Ed25519Verifier {
             byte[] signedBytes,
             byte[] signatureBytes)
             throws GeneralSecurityException {
-        // Tầng bên ngoài PHẢI xác định key này là Ed25519 tin cậy
-        // và profile chỉ cho phép Ed25519 thông thường (không phải ph/ctx).
+        // Outer layer MUST verify this key is a trusted Ed25519 key
+        // and the profile allows only standard Ed25519 (not ph/ctx).
         Signature verifier = Signature.getInstance("Ed25519");
         verifier.initVerify(trustedEd25519Key);
         verifier.update(signedBytes);
@@ -537,167 +537,167 @@ public final class Ed25519Verifier {
 }
 ```
 
-**Không tự tính `SHA256(signedBytes)` rồi chuyển kết quả vào hàm trên**, trừ khi đó là nội dung thực sự được giao thức xác định cần ký. Với Ed25519 thông thường, thư viện xử lý thông điệp theo đặc tả Ed25519.
+**Do not compute `SHA256(signedBytes)` yourself and pass the result to that function**, unless that is literally the content specified by the protocol to be signed. For standard Ed25519, the library processes the message per the Ed25519 spec.
 
-Đoạn mã không thay thế xác minh `AlgorithmIdentifier`, certificate path, identity, curve/profile và authorization ở lớp ứng dụng.
+This snippet does not replace `AlgorithmIdentifier`, certificate path, identity, curve/profile, and authorization checks at the application layer.
 
-### 12.4. Không dùng API ký thô để “khôi phục hash”
+### 12.4. Do not use raw signing APIs to "recover hashes"
 
-Một số HSM/KMS phân biệt API ký **thông điệp đầy đủ** và API ký **digest đã tính trước (prehashed)**. Nếu thư viện tự hash một lần và ứng dụng hash trước một lần nữa, kết quả có thể là **double-hashing** không tương thích hoặc sai profile.
+Some HSMs/KMSs distinguish APIs signing the **full message** from APIs signing a **precomputed digest (prehashed)**. If a library hashes once and the application hashes once beforehand, the result can be incompatible **double-hashing** or a profile violation.
 
-Trước khi tích hợp, cần trả lời:
+Before integrating, answer:
 
-- API nhận **message** hay **digest**?
-- Digest algorithm nào và ai thực hiện bước hash?
-- RSA-PSS salt/MGF được cấu hình ở đâu?
-- ECDSA output là **DER** hay raw `r||s`?
-- Private key có bị export ra ứng dụng hay thao tác ký diễn ra trong HSM?
-- Chính sách key usage, IAM, audit của API là gì?
+- Does the API take a **message** or a **digest**?
+- Which digest algorithm is used and who performs the hashing step?
+- Where are RSA-PSS salt/MGF configured?
+- Is ECDSA output **DER** or raw `r||s`?
+- Is the private key exported to the app or does signing occur inside the HSM?
+- What are the API's key usage, IAM, and audit policies?
 
-## 13. Algorithm parameter validation khi ký
+## 13. Algorithm parameter validation during signing
 
-Bên **ký (signer)** cũng phải kiểm soát tham số, không chỉ bên verify.
+The **signer** must also enforce parameter controls, not just the verifier.
 
 ```mermaid
 flowchart TD
-    A["Yêu cầu ký dữ liệu"] --> B["Xác thực caller và quyền ký"]
-    B --> C["Chọn profile cố định từ policy, không nhận tùy ý từ client"]
-    C --> D["Chọn key handle đúng mục đích và trạng thái"]
-    D --> E["Xác định byte thông điệp cần ký"]
-    E --> F["Ký trong JCA/KMS/HSM với tham số profile chính xác"]
-    F --> G["Xuất chữ ký + metadata hợp lệ"]
-    G --> H["Ghi audit key ID, scheme, profile, caller và kết quả"]
+    A["Request to sign data"] --> B["Authenticate caller and signing rights"]
+    B --> C["Select fixed profile from policy, never blindly from client"]
+    C --> D["Select key handle matching purpose and state"]
+    D --> E["Determine message bytes to sign"]
+    E --> F["Sign in JCA/KMS/HSM with exact profile parameters"]
+    F --> G["Emit signature + valid metadata"]
+    G --> H["Audit key ID, scheme, profile, caller, and result"]
 ```
 
-Không để caller có thể yêu cầu dùng một khóa production quan trọng với bất kỳ hash, MGF, curve hoặc scheme nào do caller tự chọn. Key policy cần giới hạn **allowed algorithms** và key purposes.
+Never allow callers to request using an important production key with whatever hash, MGF, curve, or scheme the caller picks. Key policies must restrict **allowed algorithms** and key purposes.
 
-### 13.1. ECDSA và nguồn ngẫu nhiên ở bên ký
+### 13.1. ECDSA and randomness on the signing side
 
-Chất lượng ECDSA nonce nằm trong vùng tin cậy của signer/HSM. Dù verifier nhận chữ ký toán học hợp lệ, hệ thống ký vẫn có thể nguy hiểm nếu reuse nonce.
+ECDSA nonce quality lies inside the signer/HSM trust boundary. Even if verifiers see mathematically valid signatures, the signing system remains endangered if nonces repeat.
 
-Kiểm soát gồm thư viện/provider được kiểm thử, source of randomness phù hợp, cấu hình HSM, rà soát firmware và tiêu chuẩn triển khai. Khi có sự cố nghi lộ khóa ECDSA do nonce, phải xử lý như **nghi lộ private key**, không chỉ thay cấu hình hash.
+Controls include vetted libraries/providers, proper randomness sources, HSM configuration, firmware reviews, and implementation standards. When an ECDSA key compromise via nonce is suspected, treat it as **private key compromise**, not merely a hash config swap.
 
-### 13.2. EdDSA và ký đúng thông điệp
+### 13.2. EdDSA and signing the exact message
 
-Không tự thêm bước prehash hoặc thay context để “tăng an toàn”. Chỉ chọn Ed25519, Ed25519ph/ctx hoặc Ed448 nếu **giao thức và API** yêu cầu đúng biến thể. Chữ ký được tạo trên một byte sequence cụ thể; nếu đầu nhận chuẩn hóa Unicode/JSON khác, chữ ký có thể không khớp.
+Never add prehash steps or alter context to "boost security." Pick Ed25519, Ed25519ph/ctx, or Ed448 only if the **protocol and API** mandate that exact variant. Signatures are generated over a concrete byte sequence; if the receiver normalizes Unicode/JSON differently, the signature may fail to match.
 
-## 14. Kiểm tra thuật toán không thay quản lý danh tính và khóa
+## 14. Algorithm checks do not replace identity and key management
 
-Một hệ thống có thể kiểm tra đúng `PS256` nhưng vẫn bị lừa nếu **khóa công khai do attacker đưa vào** hoặc **khóa bị dùng sai mục đích**.
+A system can validate `PS256` flawlessly and still be fooled if **an attacker supplied the public key** or **the key was used outside its purpose**.
 
-### 14.1. Kiểm soát quyền sử dụng khóa
+### 14.1. Controlling key usage rights
 
-| Đối tượng | Kiểm soát cần có | Nếu bỏ qua |
+| Object | Controls needed | If omitted |
 | --- | --- | --- |
-| **Public key** | Nguồn tin cậy, identity/issuer, loại khóa, độ mạnh, trạng thái | Verify thành công với khóa của attacker |
-| **Private signing key** | KMS/HSM khi phù hợp, non-exportable, workload identity, phân tách nhiệm vụ | Key bị sao chép hoặc API ký bị lạm dụng |
-| **Signature policy** | Allowlist algorithm, profile, key usage, version, exception | Downgrade/confusion |
-| **KMS/HSM API** | Signature algorithm được phép, input type, audit, limits | Ký sai scheme hoặc ký ngoài mục đích |
-| **Certificate** | Chain, validity, KU/EKU, revocation, name/policy | Tin chứng thư sai đối tượng hoặc hết hiệu lực |
-| **Signed content** | Byte canonical/profile, chống replay, semantic validation | Xác minh đúng byte nhưng hành động nghiệp vụ sai |
-| **Audit trail** | Ai ký, lúc nào, key ID, algorithm, kết quả và correlation ID | Khó điều tra khi khóa hoặc chính sách bị lạm dụng |
+| **Public key** | Trusted source, identity/issuer, key type, strength, status | `Verify` succeeds with attacker's key |
+| **Private signing key** | KMS/HSM when fitting, non-exportable, workload identity, separation of duties | Key copied or signing API abused |
+| **Signature policy** | Allowlist of algorithms, profiles, key usage, versions, exceptions | Downgrade/confusion |
+| **KMS/HSM API** | Allowed signature algorithms, input types, audits, limits | Signing with wrong scheme or out-of-purpose |
+| **Certificate** | Chain, validity, KU/EKU, revocation, name/policy | Trusts wrong-subject or expired certificates |
+| **Signed content** | Canonical/profile bytes, anti-replay, semantic validation | Right bytes verified yet wrong business action |
+| **Audit trail** | Who signed, when, key ID, algorithm, outcome, correlation ID | Hard to investigate key or policy abuse |
 
-### 14.2. Non-exportable không có nghĩa không thể bị lạm dụng
+### 14.2. Non-exportable does not mean unabusable
 
-Một khóa ký trong HSM có thể không xuất được, nhưng nếu workload bị chiếm quyền có thể gọi `Sign` tùy ý, attacker vẫn tạo được chữ ký hợp lệ mà không cần biết byte khóa riêng.
+A signing key inside an HSM may be non-exportable, yet if a compromised workload can call `Sign` freely, attackers still produce valid signatures without knowing the private key bytes.
 
-Vì vậy phải giới hạn:
+Therefore restrict:
 
-- Workload nào được gọi `Sign`, cho loại message/tài liệu nào.
-- Các thuật toán/profile và key handles được phép.
-- Tần suất, khối lượng ký và cơ chế phê duyệt nghiệp vụ.
-- Sự phân tách giữa quyền **ký** và quyền **thay policy/hủy khóa**.
-- Nhật ký API và cảnh báo khi có hành vi bất thường.
+- Which workloads can call `Sign`, for which message/document types.
+- Allowed algorithms/profiles and key handles.
+- Rate, signing volume, and business approval mechanisms.
+- Separation between **signing** permissions and **policy-editing/key-destruction** permissions.
+- API logging and alerts on anomalous activity.
 
-## 15. Vòng đời khóa chữ ký và thay đổi thuật toán
+## 15. Signing key lifecycle and algorithm transitions
 
-Chủ đề algorithm parameters liên hệ trực tiếp với vòng đời khóa trong module key management.
+Algorithm parameters directly intersect the key lifecycle in the key management module.
 
-### 15.1. Tạo khóa và cấp phát
+### 15.1. Key generation and provisioning
 
-Khi tạo cặp khóa ký, cần ghi rõ:
+When generating a signing key pair, explicitly record:
 
-1. **Key type và strength**: RSA modulus size, EC named curve hoặc Ed25519/Ed448.
-2. **Allowed signature schemes/profiles**: ví dụ chỉ RSA-PSS/SHA-256/MGF1-SHA-256/salt32 cho một ứng dụng cụ thể.
-3. **Owner, issuer, tenant, environment và purpose**.
-4. **Key usage và policy**: ký tài liệu, ký phần mềm, ký token, ký chứng thư hoặc giao dịch; không dùng chéo nếu không có thiết kế.
-5. **KMS/HSM hoặc phần mềm giữ khóa**, khả năng export/import và DR.
-6. **Public key distribution**: chứng thư, pinned keys, directory/JWKS đã xác thực và version.
-7. **Audit và kế hoạch rotation/revocation**.
+1. **Key type and strength**: RSA modulus size, EC named curve, or Ed25519/Ed448.
+2. **Allowed signature schemes/profiles**: e.g., strictly RSA-PSS/SHA-256/MGF1-SHA-256/salt32 for a specific application.
+3. **Owner, issuer, tenant, environment, and purpose**.
+4. **Key usage and policy**: document signing, software signing, token signing, certificate signing, or transactions; never cross-use without design.
+5. **KMS/HSM or key-holding software**, export/import rules, and DR.
+6. **Public key distribution**: certificates, pinned keys, authenticated directory/JWKS, and versioning.
+7. **Audits and rotation/revocation plans**.
 
-### 15.2. Rotation và tương thích chữ ký cũ
+### 15.2. Rotation and compatibility with old signatures
 
-Khi chuyển từ `RSA-PKCS1-v1_5` sang `RSA-PSS` hoặc từ RSA sang Ed25519, không thể chỉ sửa tên thuật toán trên các chữ ký đã tồn tại. Mỗi chữ ký lịch sử được tạo bằng **key/scheme/parameters xác định**.
+When transitioning from `RSA-PKCS1-v1_5` to `RSA-PSS` or from RSA to Ed25519, you cannot simply edit the algorithm name on existing signatures. Each historical signature was produced with a **specific key/scheme/parameters**.
 
-Một kế hoạch hợp lý:
+A sensible plan:
 
-- Với **chữ ký mới**, chỉ cho phép profile mới theo ngày cutover.
-- Với **chữ ký lịch sử**, giữ metadata đầy đủ để xác minh đúng scheme, nếu policy lịch sử còn cho phép.
-- Giữ public key, certificate chain và bằng chứng tin cậy liên quan.
-- Phân biệt **xác minh chữ ký lịch sử** với **chấp nhận chữ ký mới** bằng thuật toán cũ.
-- Nếu khóa riêng bị lộ, đánh giá thời điểm xảy ra và giá trị của bằng chứng thời gian tin cậy; không tự kết luận mọi chữ ký trước đó đều hợp lệ hoặc đều vô hiệu.
-- Thu hồi/disable key ký mới đúng quyền; quản lý thời gian lưu giữ bằng chứng theo nghiệp vụ và quy định.
+- For **new signatures**, permit only the new profile as of cutover date.
+- For **historical signatures**, retain full metadata to verify with the exact scheme if historical policy still permits it.
+- Retain public keys, certificate chains, and related trust evidence.
+- Distinguish **verifying historical signatures** from **accepting new signatures** under old algorithms.
+- If a private key leaks, evaluate timing and the value of trusted time evidence; never blindly conclude all prior signatures are valid or all are invalid.
+- Revoke/disable new-signing keys under proper authorization; govern evidence retention per business and regulations.
 
-**Chữ ký số không giống envelope encryption.** Rotation KEK/rewrap DEK trong hệ thống mã hóa **không** đồng nghĩa “rewrap một chữ ký” để đổi từ RSA-PSS sang Ed25519. Với chữ ký, thay scheme thường cần **ký lại nội dung** theo quy trình được phép và có thể cần duy trì chữ ký/bằng chứng cũ.
+**Digital signatures are not like envelope encryption.** Rotating a KEK/rewrapping DEKs in encryption systems **does not** mean "rewrapping a signature" to switch from RSA-PSS to Ed25519. With signatures, changing schemes typically requires **re-signing content** under an approved workflow and potentially preserving old signatures/evidence.
 
-### 15.3. Khóa ký và khóa mã hóa có vòng đời khác nhau
+### 15.3. Signing keys and encryption keys have different lifecycles
 
-- **DEK**: mã hóa/giải mã dữ liệu; có thể được bọc dưới KEK bằng envelope encryption.
-- **KEK/master key**: bảo vệ DEK và có quyền quản trị vòng đời riêng.
-- **Private signing key**: tạo chữ ký; ngừng sử dụng cho ký mới hoặc lộ khóa ảnh hưởng đến **niềm tin vào chữ ký**.
-- **Public verification key**: dùng xác minh; có thể cần lưu lâu hơn private key để kiểm tra tài liệu lịch sử.
+- **DEK**: encrypts/decrypts data; can be wrapped under a KEK via envelope encryption.
+- **KEK/master key**: protects DEKs and has its own lifecycle governance permissions.
+- **Private signing key**: creates signatures; retiring from new signing or key compromise impacts **signature trust**.
+- **Public verification key**: used for verification; may require longer retention than private keys to inspect historical documents.
 
-Không dùng cùng một khóa cho cả ký và giải mã dữ liệu chỉ vì thuộc nhóm “bất đối xứng”. Phải tuân **key usage**, mục đích mật mã và chính sách riêng.
+Never use the same key for both signing and decrypting data merely because both fall under "asymmetric." Follow **key usage**, cryptographic purpose, and dedicated policies.
 
-## 16. Kiểm toán và phản ứng khi phát hiện algorithm mismatch
+## 16. Auditing and responding when an algorithm mismatch is detected
 
-### 16.1. Ghi log gì?
+### 16.1. What to log?
 
-Log nên tập trung vào **metadata không bí mật**:
+Logs should focus on **non-secret metadata**:
 
-- Key reference/fingerprint đã được quản lý, issuer, workload identity, hành động và timestamp.
-- Scheme/profile mong đợi và scheme nhận được (nếu có) theo cách an toàn.
-- Mã lỗi: `DISALLOWED_ALG`, `PSS_PARAMS_MISMATCH`, `UNTRUSTED_KEY`, `INVALID_SIGNATURE`, `ENCODING_ERROR`, `CERT_PATH_INVALID`.
-- Version của policy, provider và cấu hình được dùng.
-- Correlation ID, nguồn request, số lượng lỗi hoặc mức tăng bất thường.
-- Các thay đổi quyền ký, enable/disable, rotation và tình trạng khóa.
+- Managed key reference/fingerprint, issuer, workload identity, action, and timestamp.
+- Expected scheme/profile and received scheme (if any) in a safe manner.
+- Error codes: `DISALLOWED_ALG`, `PSS_PARAMS_MISMATCH`, `UNTRUSTED_KEY`, `INVALID_SIGNATURE`, `ENCODING_ERROR`, `CERT_PATH_INVALID`.
+- Versions of policy, provider, and configuration used.
+- Correlation ID, request origin, error counts, or anomalous spikes.
+- Signing permission edits, enable/disable ops, rotation, and key status changes.
 
-**Không log private key, seed, plaintext bí mật, HSM credential, DEK hay dữ liệu nhạy cảm của tài liệu**. Chữ ký và digest cũng cần được xử lý theo chính sách dữ liệu, không mặc định có thể công khai bất kỳ thông điệp đã ký.
+**Never log private keys, seeds, secret plaintexts, HSM credentials, DEKs, or sensitive document data.** Signatures and digests must also follow data policies rather than assuming any signed message can be made public.
 
-### 16.2. Phân biệt lỗi để điều tra, nhưng phản hồi phải an toàn
+### 16.2. Distinguish errors for investigation while keeping responses safe
 
-Tầng vận hành cần phân biệt “không hỗ trợ thuật toán”, “PSS salt length sai”, “khóa của issuer khác” và “chữ ký sai” để tìm lỗi cấu hình hoặc hành vi bất thường. Tuy nhiên API công khai không nhất thiết phải trả từng chi tiết cho attacker; một phản hồi từ chối chung có thể phù hợp, còn log nội bộ chứa mã lỗi có kiểm soát.
+Operations must tell `"unsupported algorithm"`, `"wrong PSS salt length"`, `"another issuer's key"`, and `"invalid signature"` apart to spot misconfigurations or anomalies. Yet public APIs need not leak fine-grained details to attackers; a generic rejection response can suit callers while internal logs record controlled error codes.
 
-### 16.3. Khi phát hiện downgrade/algorithm confusion
+### 16.3. When downgrade/algorithm confusion is detected
 
 ```mermaid
 flowchart TD
-    A["Phát hiện chữ ký/metadata không khớp policy"] --> B["Từ chối xác minh theo nguyên tắc fail closed"]
-    B --> C["Bảo toàn metadata, log và version cấu hình"]
-    C --> D{"Lỗi tích hợp hay có dấu hiệu tấn công?"}
-    D -->|"Lỗi tích hợp"| E["Sửa cấu hình signer/verifier, regression tests"]
-    D -->|"Nghi lạm dụng"| F["Khóa đường truy cập/rà soát IAM và token đã chấp nhận"]
-    E --> G["Kiểm thử interoperability và policy"]
-    F --> H["Điều tra phạm vi, kiểm tra key/cert và thu hồi khi cần"]
-    G --> I["Cập nhật allowlist, runbook, audit"]
+    A["Detect signature/metadata policy mismatch"] --> B["Reject verification per fail-closed principle"]
+    B --> C["Preserve metadata, logs, and config versions"]
+    C --> D{"Integration bug or signs of attack?"}
+    D -->|"Integration bug"| E["Fix signer/verifier configs, regression tests"]
+    D -->|"Suspected abuse"| F["Lock access paths / review IAM and accepted tokens"]
+    E --> G["Test interoperability and policy"]
+    F --> H["Investigate scope, inspect keys/certs, revoke if needed"]
+    G --> I["Update allowlists, runbooks, audits"]
     H --> I
 ```
 
-Không “chữa nóng” bằng cách bật tất cả algorithm để hệ thống hết lỗi. Nếu phải có ngoại lệ tương thích, cần **phê duyệt, giới hạn issuer/khóa/thời gian**, giám sát và kế hoạch loại bỏ.
+Never "hotfix" by enabling every algorithm to silence errors. If a compatibility exception is unavoidable, require **approval, issuer/key/time limits**, monitoring, and a deprecation plan.
 
-## 17. Ví dụ thiết kế: ký bản phát hành phần mềm
+## 17. Design example: signing a software release
 
-Giả sử **ReleaseService** tạo manifest gồm checksum và metadata bản phát hành. **DeploymentService** phải xác minh chữ ký trước khi triển khai.
+Suppose **ReleaseService** creates a manifest holding release checksums and metadata. **DeploymentService** must verify the signature before deploying.
 
-### 17.1. Yêu cầu
+### 17.1. Requirements
 
-- Chỉ chữ ký từ ReleaseService có quyền mới được phép phát hành.
-- Không chấp nhận hash/signature scheme ngoài profile hiện hành.
-- Có thể thay khóa ký mà deployment vẫn xác minh bản phát hành cũ theo policy lưu giữ.
-- Chống tráo file manifest và thay thuật toán trong metadata.
-- Có audit để điều tra khi xuất hiện chữ ký không hợp lệ hoặc key bị lộ.
+- Only signatures from an authorized ReleaseService may release.
+- Reject hash/signature schemes outside the active profile.
+- Allow rotating signing keys while DeploymentService still verifies old releases per retention policy.
+- Prevent manifest file substitution and metadata algorithm tampering.
+- Maintain audits to investigate invalid signatures or compromised keys.
 
-### 17.2. Chính sách minh họa
+### 17.2. Illustrative policy
 
 ```yaml
 name: release-manifest-signature-policy
@@ -726,125 +726,125 @@ audit:
   privateKeyExport: forbidden
 ```
 
-Đây là **mẫu policy học tập**, không phải YAML cấu hình áp dụng trực tiếp cho KMS hay Java. Giá trị `minimumRsaBits: 3072` minh họa một quyết định quản trị; cần chọn theo tiêu chuẩn và thời hạn bảo vệ áp dụng.
+This is an **educational policy sample**, not YAML applied directly to KMS or Java. `minimumRsaBits: 3072` illustrates a governance decision; select according to applicable standards and protection lifetimes.
 
-### 17.3. Luồng ký và xác minh
+### 17.3. Signing and verification flow
 
-**Ký manifest:**
+**Signing the manifest:**
 
-1. ReleaseService được xác thực và có quyền tạo phát hành.
-2. Hệ thống serialize manifest theo định dạng byte được chuẩn hóa và **chống chỉnh sửa**.
-3. KMS/HSM ký bằng khóa riêng được phép, profile `PS256` đầy đủ tham số.
-4. Hệ thống phát hành manifest cùng chữ ký, key reference và protected metadata theo định dạng.
-5. Ghi audit về identity, key ID, profile, version, thời gian và kết quả.
+1. ReleaseService is authenticated and authorized to create releases.
+2. System serializes the manifest in a canonical, **tamper-resistant** byte format.
+3. KMS/HSM signs with the permitted private key using full `PS256` profile parameters.
+4. System publishes manifest alongside signature, key reference, and protected metadata per format.
+5. Audits identity, key ID, profile, version, timestamp, and outcome.
 
-**Xác minh:**
+**Verifying:**
 
-1. DeploymentService parse envelope nghiêm ngặt, chọn policy đã cấu hình.
-2. Chỉ chấp nhận `PS256` cho bản phát hành mới.
-3. Lấy public key của ReleaseService từ trust directory; xác minh trạng thái/key usage.
-4. Kiểm tra scheme/hash/MGF/salt/encoding/key type và modulus.
-5. Tạo lại **đúng byte đã ký** và gọi verifier đã cấu hình profile.
-6. Kiểm tra manifest thực sự chỉ định những artifact được triển khai và checksum khớp các artifact đó.
-7. Chống phát lại **phiên bản phát hành cũ** hoặc rollback không được phép bằng policy nghiệp vụ.
-8. Chỉ triển khai sau khi mọi kiểm tra đạt.
+1. DeploymentService parses the envelope strictly and picks the configured policy.
+2. Accepts only `PS256` for new releases.
+3. Fetches ReleaseService's public key from the trust directory; validates status/key usage.
+4. Checks scheme/hash/MGF/salt/encoding/key type and modulus.
+5. Reconstructs the **exact signed bytes** and invokes the profile-configured verifier.
+6. Confirms the manifest truly specifies the deployed artifacts and checksums match those artifacts.
+7. Blocks replaying **old release versions** or unapproved rollbacks via business policy.
+8. Deploys only after all checks pass.
 
-### 17.4. Hai sự cố khác nhau
+### 17.4. Two distinct incidents
 
-**Sự cố A — Bên gửi dùng salt length 20 khi policy yêu cầu 32.** Đây là **mismatch profile RSA-PSS**. Dù nhà cung cấp có thể hỗ trợ một cấu hình RSA-PSS khác, DeploymentService phải từ chối bản phát hành theo policy; nhóm tích hợp sửa signer, không hạ điều kiện verifier.
+**Incident A — Sender uses salt length 20 when policy requires 32.** This is an **RSA-PSS profile mismatch**. Even though the provider may support another RSA-PSS setting, DeploymentService must reject the release per policy; integration teams fix the signer rather than weakening verifier conditions.
 
-**Sự cố B — Attacker lấy được quyền gọi API KMS Sign bằng khóa ReleaseService.** Các tham số có thể **hoàn toàn hợp lệ** và chữ ký xác minh thành công, nhưng attacker vẫn có thể phát hành manifest trái phép. Cần điều tra IAM, quyền nghiệp vụ, log ký, thay/thu hồi khóa và các bản phát hành đã tạo. **Algorithm parameter validation là điều kiện cần, không phải toàn bộ hệ thống tin cậy.**
+**Incident B — Attacker gains permission to call KMS `Sign` API with ReleaseService's key.** Parameters can be **completely valid** and the signature verifies successfully, yet the attacker can still publish an unauthorized manifest. Investigate IAM, business permissions, signing logs, rotate/revoke keys, and audit created releases. **Algorithm parameter validation is a necessary condition, not the entire trust system.**
 
-## 18. Checklist kiểm tra algorithm parameters
+## 18. Algorithm parameter verification checklist
 
-| Mục kiểm tra | Câu hỏi bắt buộc | Bằng chứng phù hợp |
+| Check item | Mandatory question | Suitable evidence |
 | --- | --- | --- |
-| **Profile** | Ứng dụng cho phép những signature scheme nào? | Allowlist theo issuer/purpose/version |
-| **Metadata** | Thuật toán đã parse từ định dạng có hợp lệ và được bảo vệ không? | Parser tests, ký đúng protected fields |
-| **RSA-PSS** | Digest, MGF, MGF digest, saltLen, trailer có đúng profile? | Parsed parameters + test vector |
-| **RSA v1.5** | Scheme và digest đúng, provider kiểm tra `DigestInfo`/padding đầy đủ? | Library/provider validation |
-| **ECDSA** | Named curve, hash, key validation và `r,s` encoding đúng? | Key/cert metadata + DER/JWS tests |
-| **EdDSA** | Đúng Ed25519/Ed448 biến thể và quy tắc AlgorithmIdentifier? | RFC/profile compliance tests |
-| **Public key** | Có nguồn tin cậy, độ mạnh, key usage, owner, trạng thái? | Trust directory, certificate path |
-| **Signed bytes** | Byte được verify có khớp chính xác với format? | Canonicalization/framing tests |
-| **Protocol** | `alg`/`kid` có bị client điều khiển ngoài allowlist không? | JWT/JWS threat tests |
-| **Business auth** | Chữ ký đúng có thuộc đúng actor và hành động được phép? | Authorization tests |
-| **Lifetime** | Có kiểm tra key/cert version, revocation và historical policy? | Key inventory, policy archive |
-| **Operations** | KMS/HSM có kiểm soát mode, tham số, quyền ký và audit? | IAM/policy review, audit evidence |
-| **Errors** | Mismatch có fail closed và không fallback? | Negative tests, log review |
+| **Profile** | Which signature schemes does the app allow? | Allowlist by issuer/purpose/version |
+| **Metadata** | Are parsed algorithms valid and protected? | Parser tests, signing exact protected fields |
+| **RSA-PSS** | Do digest, MGF, MGF digest, saltLen, and trailer match profile? | Parsed parameters + test vectors |
+| **RSA v1.5** | Are scheme and digest right, and does provider fully check `DigestInfo`/padding? | Library/provider validation |
+| **ECDSA** | Are named curve, hash, key validation, and `r,s` encoding right? | Key/cert metadata + DER/JWS tests |
+| **EdDSA** | Are Ed25519/Ed448 variant and `AlgorithmIdentifier` rules right? | RFC/profile compliance tests |
+| **Public key** | Does it have trusted source, strength, key usage, owner, and status? | Trust directory, certificate path |
+| **Signed bytes** | Do verified bytes match format precisely? | Canonicalization/framing tests |
+| **Protocol** | Can clients steer `alg`/`kid` outside allowlist? | JWT/JWS threat tests |
+| **Business auth** | Does a valid signature belong to the right actor and allowed action? | Authorization tests |
+| **Lifetime** | Are key/cert versions, revocation, and historical policy checked? | Key inventory, policy archive |
+| **Operations** | Does KMS/HSM constrain modes, parameters, signing rights, and audit? | IAM/policy review, audit evidence |
+| **Errors** | Do mismatches fail closed with no fallback? | Negative tests, log reviews |
 
-## 19. Bài tập tự kiểm tra
+## 19. Self-check exercises
 
-**Câu 1.** Một JWT header ghi `alg: PS256` nhưng ứng dụng gọi `Signature.getInstance("SHA256withRSA")`. Có vấn đề gì?
+**Q1.** A JWT header states `alg: PS256` yet the application calls `Signature.getInstance("SHA256withRSA")`. What is wrong?
 
-**Gợi ý:** Hai scheme khác nhau: `PS256` là RSASSA-PSS với MGF1 và salt length được quy định; `SHA256withRSA` thường là PKCS#1 v1.5. Verifier phải dùng đúng profile, không thử scheme khác để làm chữ ký “pass”.
+**Hint:** They are two different schemes: `PS256` is RSASSA-PSS with specified MGF1 and salt length; `SHA256withRSA` is typically PKCS#1 v1.5. The verifier must run the exact profile rather than trying another scheme to make the signature "pass."
 
-**Câu 2.** Một signature RSA-PSS có message hash SHA-256, salt length 32, nhưng MGF1 dùng SHA-1. Có đáp ứng `PS256` không?
+**Q2.** An RSA-PSS signature has message hash SHA-256 and salt length 32, yet MGF1 uses SHA-1. Does it satisfy `PS256`?
 
-**Gợi ý:** Không. `PS256` yêu cầu MGF1 dùng SHA-256. Phải kiểm tra tất cả tham số, không chỉ hash thông điệp.
+**Hint:** No. `PS256` requires MGF1 using SHA-256. Validate all parameters, not just the message hash.
 
-**Câu 3.** Vì sao không nên lấy tham số default từ ASN.1 rồi mặc nhiên coi đó là cấu hình RSA-PSS an toàn hiện đại?
+**Q3.** Why should you not take ASN.1 default parameters and assume they form a modern secure RSA-PSS config?
 
-**Gợi ý:** Các default lịch sử trong cấu trúc RSA-PSS có thể liên quan SHA-1/salt length 20. Phải diễn giải đúng profile và so với chính sách, không lấy default làm tiêu chuẩn an toàn tự động.
+**Hint:** Historical defaults in RSA-PSS structures can correspond to SHA-1/salt length 20. Interpret properly per profile and compare against policy rather than treating defaults as automatically secure.
 
-**Câu 4.** Một thư viện nhận `ES256`, nhưng key object là EC curve khác P-256 có cùng kích thước bit. Được chấp nhận không?
+**Q4.** A library receives `ES256`, yet the key object is a different EC curve of the same bit size as P-256. Should it be accepted?
 
-**Gợi ý:** Không. `ES256` yêu cầu P-256. Cần kiểm tra curve/nhóm bằng nguồn metadata và key validation đáng tin cậy, không chỉ field size.
+**Hint:** No. `ES256` requires P-256. Validate curve/group via trusted metadata and key validation, not merely field size.
 
-**Câu 5.** Tại sao đưa chữ ký `ES256` raw 64 byte trực tiếp vào Java JCA `SHA256withECDSA` có thể thất bại?
+**Q5.** Why can passing a raw 64-byte `ES256` signature directly into Java JCA `SHA256withECDSA` fail?
 
-**Gợi ý:** JWS ES256 dùng raw `r||s`; JCA provider thường mong định dạng ASN.1 DER. Phải chuyển đổi đúng, chặt chẽ, kiểm tra kích thước và tính canonical.
+**Hint:** JWS `ES256` uses raw `r||s`; JCA providers typically expect ASN.1 DER encoding. Convert properly and strictly, checking lengths and canonical form.
 
-**Câu 6.** Một chứng thư Ed25519 có AlgorithmIdentifier kèm trường `parameters = NULL`. Điều gì cần kiểm tra?
+**Q6.** An Ed25519 certificate has `AlgorithmIdentifier` with `parameters = NULL`. What must be checked?
 
-**Gợi ý:** Trong profile RFC 8410, tham số cho Ed25519 phải **vắng mặt**, không phải `NULL`. Parser/validator cần áp dụng quy tắc của đúng chuẩn thay vì chấp nhận mọi biểu diễn ASN.1 có thể parse.
+**Hint:** In the RFC 8410 profile, parameters for Ed25519 must be **absent**, not `NULL`. Parsers/validators must enforce exact standard rules rather than accepting any parseable ASN.1 representation.
 
-**Câu 7.** Một service dùng `Ed25519` nhưng trước khi gọi `Signature.update` luôn tính SHA-512 của thông điệp. Có đúng là tự động tương đương `Ed25519ph`?
+**Q7.** A service uses `Ed25519` yet always computes SHA-512 of the message before calling `Signature.update`. Is that automatically equivalent to `Ed25519ph`?
 
-**Gợi ý:** Không. Ed25519ph là một biến thể được định nghĩa cụ thể, không tương đương “prehash tùy ý rồi gọi Ed25519 thường”.
+**Hint:** No. Ed25519ph is a specifically defined variant, not equivalent to "arbitrary prehash then standard Ed25519."
 
-**Câu 8.** Token JWT có chữ ký hợp lệ với public key attacker gửi trong một trường `jwk` của header. Có nên cho phép đăng nhập?
+**Q8.** A JWT token has a valid signature under an attacker-sent public key inside a header `jwk` field. Should login be allowed?
 
-**Gợi ý:** Không. Verify với khóa do attacker chọn không chứng minh token đến từ issuer đáng tin. Phải lấy khóa từ trust domain/issuer đã định cấu hình, kiểm tra identity và claims.
+**Hint:** No. Verifying with an attacker-chosen key does not prove the token came from a trusted issuer. Fetch keys from the configured issuer/trust domain, and verify identity and claims.
 
-**Câu 9.** Một bản ký số đúng algorithm parameters nhưng certificate đã bị thu hồi theo chính sách, hoặc người ký không có quyền phê duyệt thanh toán. Chấp nhận giao dịch không?
+**Q9.** A signed record has exact algorithm parameters, yet the certificate was revoked per policy or the signer lacks payment-approval rights. Accept the transaction?
 
-**Gợi ý:** Không. Signature verification chỉ là một bước; cần xác thực chain, trạng thái khóa/chứng thư và authorization nghiệp vụ.
+**Hint:** No. Signature verification is only one step; validate chain, key/certificate status, and business authorization.
 
-**Câu 10.** Một hệ thống thay khóa RSA cũ bằng Ed25519 mới rồi xóa public key cũ, trong khi phải kiểm tra chữ ký tài liệu từ năm trước. Rủi ro gì?
+**Q10.** A system replaces an old RSA key with a new Ed25519 key and deletes the old public key while still needing to check document signatures from last year. What is the risk?
 
-**Gợi ý:** Không còn đủ vật liệu và metadata tin cậy để xác minh chữ ký lịch sử. Phải lưu public key/chứng thư, profile và bằng chứng liên quan theo retention trước khi hủy.
+**Hint:** Insufficient trusted material and metadata remain to verify historical signatures. Retain public keys/certificates, profiles, and related evidence per retention before destroying.
 
-**Câu 11.** KMS bảo vệ private signing key trong HSM, nhưng mọi workload có quyền `Sign` cho bất kỳ digest. Algorithm parameters đã kiểm tra đúng. Hệ thống an toàn chưa?
+**Q11.** KMS protects the private signing key in an HSM, yet every workload can call `Sign` on any digest. Algorithm parameters were checked properly. Is the system secure?
 
-**Gợi ý:** Chưa. Attacker chiếm workload có thể lạm dụng API ký. Cần giới hạn mục đích ký, quyền, workload identity, rate limit, kiểm toán và phê duyệt nghiệp vụ.
+**Hint:** Not yet. An attacker compromising a workload can abuse the signing API. Restrict signing purpose, permissions, workload identity, rate limits, auditing, and business approvals.
 
-**Câu 12.** Tại sao cùng `verify = true` có thể chưa đủ để tin một file cập nhật phần mềm?
+**Q12.** Why can `verify = true` still be insufficient to trust a software update file?
 
-**Gợi ý:** Cần khóa của đúng publisher, scheme được phép, đúng byte manifest/artifact, kiểm tra version/rollback, nguồn chứng thư và chính sách phát hành. Một chữ ký đúng với khóa sai hoặc nội dung sai mục đích không đủ.
+**Hint:** You need the right publisher's key, permitted scheme, exact manifest/artifact bytes, version/rollback checks, certificate origin, and release policies. A valid signature with the wrong key or out-of-purpose content is insufficient.
 
-## 20. Ghi nhớ
+## 20. Key takeaways
 
-1. **Algorithm parameters quyết định chính xác phép xác minh chữ ký.** Không chỉ kiểm tra tên thuật toán; phải ràng buộc đúng scheme, digest, padding, MGF/salt, curve, encoding và key type theo profile.
-2. **RSA-PSS có nhiều tham số dễ bị bỏ sót**. Với `PS256`: SHA-256, MGF1-SHA-256, salt length 32 và trailer field phù hợp. Tránh dựa vào default không rõ hoặc fallback sang PKCS#1 v1.5.
-3. **ECDSA cần đúng curve, digest và định dạng `r,s`**. JWS raw `r||s` khác ASN.1 DER; bên ký phải bảo vệ nonce `k` để tránh lộ private key.
-4. **Ed25519/Ed448 có quy tắc riêng.** Không thêm hash tùy ý; Ed25519ph không đồng nghĩa hash trước rồi dùng Ed25519 thường. Trong RFC 8410, AlgorithmIdentifier của Ed25519 phải vắng tham số.
-5. **Metadata và public key từ đầu vào đều phải được kiểm soát.** `alg`/`kid` không phải quyền quyết định trust; verifier dùng allowlist và key directory đã xác thực, chống confusion/downgrade.
-6. **`verify = true` không chứng minh đủ identity hay authorization.** Kiểm tra chuỗi chứng thư, KeyUsage/EKU, trạng thái khóa, phạm vi dữ liệu, chống replay và nghiệp vụ trước khi chấp nhận.
-7. **KMS/HSM bảo vệ khóa nhưng không sửa được sai sót policy hoặc bị lạm dụng API Sign.** Least privilege, separation of duties, kiểm toán, rotation và diễn tập sự cố là thiết yếu.
-8. **Vòng đời chữ ký khác vòng đời mã hóa dữ liệu.** Rotation khóa ký không biến chữ ký cũ thành chữ ký bằng algorithm mới; phải lưu khóa công khai, tham số và bằng chứng phù hợp cho xác minh lịch sử.
+1. **Algorithm parameters precisely govern signature verification.** Check more than algorithm names; enforce exact scheme, digest, padding, MGF/salt, curve, encoding, and key type per profile.
+2. **RSA-PSS has multiple easily overlooked parameters.** For `PS256`: SHA-256, MGF1-SHA-256, 32-byte salt length, and matching trailer field. Avoid relying on unclear defaults or falling back to PKCS#1 v1.5.
+3. **ECDSA needs exact curve, digest, and `r,s` format.** JWS raw `r||s` differs from ASN.1 DER; signers must protect nonce `k` to avoid private key leakage.
+4. **Ed25519/Ed448 have their own rules.** Never add arbitrary hashes; Ed25519ph does not mean pre-hashing and calling standard Ed25519. Under RFC 8410, Ed25519 `AlgorithmIdentifier` parameters must be absent.
+5. **Input metadata and public keys both require control.** `alg`/`kid` do not confer trust authority; verifiers use allowlists and authenticated key directories to defeat confusion/downgrade.
+6. **`verify = true` proves neither sufficient identity nor authorization.** Check certificate chains, KeyUsage/EKU, key status, data scope, anti-replay, and business logic before accepting.
+7. **KMS/HSM protect keys yet cannot fix policy flaws or `Sign` API abuse.** Least privilege, separation of duties, auditing, rotation, and incident drills are essential.
+8. **Signature lifecycles differ from data encryption lifecycles.** Rotating signing keys does not convert old signatures into new-algorithm signatures; retain public keys, parameters, and suitable evidence for historical verification.
 
-### Tài liệu tham khảo
+### References
 
-- **RFC 8017 — PKCS #1: RSA Cryptography Specifications:** RSASSA-PSS, RSASSA-PKCS1-v1_5 và cấu trúc tham số.
-- **RFC 4055 — Additional Algorithms and Identifiers for RSA Cryptography for use in PKIX:** quy tắc AlgorithmIdentifier RSA-PSS trong chứng thư/PKIX.
-- **FIPS 186-5 — Digital Signature Standard:** yêu cầu/chú ý triển khai các scheme chữ ký số được chuẩn hóa.
-- **RFC 6979 — Deterministic Usage of DSA and ECDSA:** cơ chế deterministic ECDSA nonce.
-- **RFC 8032 — Edwards-Curve Digital Signature Algorithm (EdDSA):** Ed25519, Ed448 và các biến thể liên quan.
-- **RFC 8410 — Algorithm Identifiers for Ed25519, Ed448, X25519, and X448 for use in PKIX:** biểu diễn tham số/khóa theo PKIX.
-- **RFC 5280 — Internet X.509 PKI Certificate and CRL Profile:** chuỗi chứng thư, thuật toán và kiểm tra chứng thư.
-- **RFC 7515 — JSON Web Signature (JWS)** và **RFC 7518 — JSON Web Algorithms (JWA):** định dạng chữ ký, định danh `RS256`, `PS256`, `ES256` và các profile.
-- **RFC 8725 — JSON Web Token Best Current Practices:** các nguy cơ và thực hành phòng chống algorithm confusion và lỗi xác minh token.
-- **NIST SP 800-57 Part 1:** key usage, cryptoperiod, vòng đời khóa và kiểm soát quản lý khóa.
+- **RFC 8017 — PKCS #1: RSA Cryptography Specifications:** RSASSA-PSS, RSASSA-PKCS1-v1_5, and parameter structures.
+- **RFC 4055 — Additional Algorithms and Identifiers for RSA Cryptography for use in PKIX:** `AlgorithmIdentifier` rules for RSA-PSS in certificates/PKIX.
+- **FIPS 186-5 — Digital Signature Standard:** implementation requirements/notes for standardized digital signature schemes.
+- **RFC 6979 — Deterministic Usage of DSA and ECDSA:** deterministic ECDSA nonce mechanism.
+- **RFC 8032 — Edwards-Curve Digital Signature Algorithm (EdDSA):** Ed25519, Ed448, and related variants.
+- **RFC 8410 — Algorithm Identifiers for Ed25519, Ed448, X25519, and X448 for use in PKIX:** PKIX parameter/key representations.
+- **RFC 5280 — Internet X.509 PKI Certificate and CRL Profile:** certificate chains, algorithms, and certificate validation.
+- **RFC 7515 — JSON Web Signature (JWS)** and **RFC 7518 — JSON Web Algorithms (JWA):** signature formats, `RS256`, `PS256`, `ES256` identifiers, and profiles.
+- **RFC 8725 — JSON Web Token Best Current Practices:** risks and practices to prevent algorithm confusion and token validation bugs.
+- **NIST SP 800-57 Part 1:** key usage, cryptoperiod, key lifecycle, and key management controls.
 
-Tài liệu này là hướng dẫn kỹ thuật mang tính khái niệm và triển khai mẫu. Khi xây dựng sản phẩm thực tế, phải áp dụng đúng profile giao thức, chính sách hiện hành, khả năng của thư viện/provider và tiêu chuẩn/tuân thủ của tổ chức; bước QA chuyên môn có thể tiếp tục rà soát các trường hợp biên theo hệ thống mục tiêu.
+This document is a conceptual and illustrative implementation guide. When building real products, apply exact protocol profiles, active policies, library/provider capabilities, and organizational compliance standards; specialized QA can further review edge cases for the target system.

@@ -1,71 +1,71 @@
-# Triển khai một vùng, nhiều vùng sẵn sàng và nhiều cụm
+# Single-Zone, Multi-Zone, and Multi-Cluster Deployments
 
-Một topology Keycloak có thể chịu được mất một process nhưng vẫn dừng hoàn toàn khi mất một availability zone hoặc một tầng điều phối. Để chọn kiến trúc phù hợp, cần nói rõ miền lỗi muốn chịu được, trạng thái nào phải giữ và thời gian khôi phục chấp nhận được.
+A Keycloak topology can survive losing a single process yet still go completely down when losing an availability zone or an orchestration layer. To choose the right architecture, you need to state clearly which failure domains you want to tolerate, which state must be preserved, and what recovery time is acceptable.
 
-Nhiều instance, nhiều vùng sẵn sàng và nhiều cụm là các lựa chọn khác nhau. Chúng không tự tạo cùng mức bảo vệ, cũng không thay thế chiến lược database, cache, DNS, khóa và khôi phục sau sự cố.
+Multiple instances, multiple availability zones, and multiple clusters are distinct choices. They do not automatically deliver the same level of protection, nor do they replace strategies for databases, caches, DNS, keys, and incident recovery.
 
-Bài học thuộc chương **HA và hiệu năng**, giúp so sánh các mô hình triển khai Keycloak theo phạm vi lỗi và yêu cầu vận hành. Nội dung áp dụng cho nền tảng danh tính chung phục vụ OIDC/SAML, không phụ thuộc ngôn ngữ hay framework của các ứng dụng tích hợp.
+This lesson is part of the **HA and Performance** chapter, helping compare Keycloak deployment models by failure scope and operational requirements. The content applies to shared identity platforms serving OIDC/SAML, independent of the language or framework of integrated applications.
 
-## 1. Thống nhất thuật ngữ trước khi thiết kế
+## 1. Align on Terminology Before Designing
 
-Từ “vùng” có thể được dùng để chỉ region hoặc availability zone. Trong bài này:
+The word "region" or "zone" can sometimes be used loosely. In this lesson:
 
-| Thuật ngữ | Ý nghĩa |
+| Term | Meaning |
 |---|---|
-| Region, vùng địa lý | Một khu vực hạ tầng địa lý theo mô hình nhà cung cấp |
-| Availability zone, AZ, vùng sẵn sàng | Một miền hạ tầng được thiết kế để có mức độc lập lỗi nhất định trong một region |
-| Instance/node | Một process/máy/container chạy Keycloak |
-| Cụm Keycloak/cache | Nhóm thành viên phối hợp trạng thái theo topology sản phẩm hỗ trợ |
-| Cụm điều phối | Ví dụ một cluster nền tảng container, có control plane và tài nguyên riêng |
-| Deployment/site | Một đơn vị triển khai/vận hành, có thể bao gồm nhiều thành phần |
+| Region (geographic region) | A geographic infrastructure area per the provider's model |
+| Availability zone (AZ) | An infrastructure domain designed to have a degree of fault independence within a region |
+| Instance/node | A process/machine/container running Keycloak |
+| Keycloak/cache cluster | Group of members coordinating state per a product-supported topology |
+| Orchestration cluster | For example, a container platform cluster with its own control plane and resources |
+| Deployment/site | A deployment/operational unit, which may encompass multiple components |
 
-Một cụm điều phối có thể chứa nhiều Keycloak instance. Hai cụm điều phối không tự trở thành một cụm Keycloak, và hai cụm Keycloak không tự có dữ liệu nhất quán chỉ vì cùng một hostname.
+One orchestration cluster can host multiple Keycloak instances. Two orchestration clusters do not automatically become one Keycloak cluster, and two Keycloak clusters do not automatically have consistent data just because they share a hostname.
 
-Mức độc lập của AZ cũng phải đối chiếu hạ tầng thực tế. Chia node vào hai nhãn có tên khác nhau không chứng minh chúng nằm ở hai miền lỗi vật lý độc lập.
+AZ independence must also be checked against actual infrastructure. Splitting nodes onto two differently named labels does not prove they sit in two physically independent failure domains.
 
-## 2. Chọn theo miền lỗi và mục tiêu dịch vụ
+## 2. Choose Based on Failure Domains and Service Targets
 
-Trước khi chọn số cụm, xác định:
+Before picking a cluster count, determine:
 
-- Có cần chịu mất một node, một host, một AZ hay cả region không?
-- Login mới, refresh, client credentials và quản trị có mục tiêu giống nhau không?
-- Chấp nhận mất dữ liệu bao lâu và mất loại dữ liệu nào?
-- Phiên đang hoạt động có cần tiếp tục hay được yêu cầu đăng nhập lại?
-- Nhân lực có đủ vận hành topology phức tạp trong lúc sự cố không?
-- Các dependency ngoài Keycloak có đạt cùng mục tiêu không?
+- Do you need to tolerate losing one node, one host, one AZ, or an entire region?
+- Do new logins, refreshes, client credentials, and administration share the same targets?
+- How much data loss in time is acceptable, and for which data types?
+- Must active sessions continue seamlessly, or is requiring re-login acceptable?
+- Is staffing sufficient to operate a complex topology during an incident?
+- Do dependencies outside Keycloak meet the same targets?
 
-**RTO** là thời gian mục tiêu để khôi phục dịch vụ theo phạm vi đã định. **RPO** là mức mất dữ liệu theo thời gian có thể chấp nhận.
+**RTO** is the target time to recover service within the defined scope. **RPO** is the acceptable level of data loss measured in time.
 
-Đối với hệ thống danh tính, RPO không chỉ là mất một số người dùng mới. Nó còn có thể bao gồm:
+For an identity system, RPO is not just losing a few newly created users. It can also include:
 
-- Mất thay đổi thu hồi quyền hoặc khóa tài khoản.
-- Khôi phục lại client secret hoặc khóa đã bị loại bỏ.
-- Mất cập nhật credential/MFA.
-- Mất trạng thái phiên hoặc audit liên quan.
+- Losing permission revocations or account lockouts.
+- Restoring client secrets or keys that had been retired.
+- Losing credential/MFA updates.
+- Losing session state or related audit records.
 
-Cần ghi rõ ý nghĩa an ninh của mất dữ liệu, không chỉ ghi “RPO 15 phút” trong sơ đồ.
+Specify the security meaning of data loss rather than just writing "15-minute RPO" on a diagram.
 
-## 3. Các topology chính
+## 3. Main Topologies
 
-| Mô hình | Có thể bảo vệ trước | Giới hạn nổi bật |
+| Model | Can Protect Against | Notable Limitations |
 |---|---|---|
-| Một instance trong một AZ | Một số lỗi được xử lý bằng restart/restore | Không có dự phòng process/node tại thời điểm lỗi |
-| Nhiều instance trong một AZ | Mất process/host nếu placement và dung lượng phù hợp | Mất AZ hoặc dependency chung vẫn có thể dừng hệ thống |
-| Một cụm trải nhiều AZ trong một region | Mất một miền AZ theo topology và dependency đã thiết kế | Phụ thuộc control plane, database/cache và mạng liên AZ |
-| Nhiều cụm trong cùng region | Tách một số lỗi cụm điều phối/triển khai | Cần điều phối dữ liệu, cache, routing và vận hành giữa cụm |
-| Nhiều region active/passive | Khôi phục khi region chính không dùng được | RPO/RTO, độ trễ replication và quy trình chuyển quyền phục vụ |
-| Nhiều region active/active | Có thể phục vụ tại nhiều vị trí nếu toàn bộ topology được hỗ trợ | Yêu cầu nhất quán, độ trễ, partition và vận hành rất cao |
+| Single instance in one AZ | Some faults handled via restart/restore | No process/node redundancy at the time of failure |
+| Multiple instances in one AZ | Process/host loss if placement and capacity are right | Loss of the AZ or shared dependencies can still stop the system |
+| Single cluster across multiple AZs in one region | Loss of one AZ domain per designed topology and dependencies | Depends on control plane, database/cache, and inter-AZ networking |
+| Multiple clusters in the same region | Isolates some orchestration/deployment cluster faults | Requires cross-cluster data, cache, routing, and operational coordination |
+| Multi-region active/passive | Recovery when primary region is unavailable | RPO/RTO, replication lag, and authority transition procedures |
+| Multi-region active/active | Can serve from multiple locations if full topology is supported | Very high consistency, latency, partition, and operational demands |
 
-Từ “có thể” có ý nghĩa quan trọng: nhiều bản sao chỉ có giá trị khi không cùng thất bại và phần còn lại đủ điều kiện phục vụ.
+The word "can" matters: multiple copies only have value when they do not fail together and the remainder is eligible to serve.
 
-## 4. Nhiều instance trong một AZ
+## 4. Multiple Instances in One AZ
 
-Mô hình này thường là bước cải thiện đầu tiên so với một instance:
+This model is usually the first improvement over a single instance:
 
 ```mermaid
 flowchart TB
     U[Client] --> LB[Load balancer]
-    subgraph AZ1[Một AZ]
+    subgraph AZ1[Single AZ]
         LB --> A[Keycloak A]
         LB --> B[Keycloak B]
         A --> DB[(Database)]
@@ -73,307 +73,307 @@ flowchart TB
     end
 ```
 
-Nó có thể giúp khi một process hoặc host dừng, nhưng chỉ nếu:
+It can help when a process or host stops, but only if:
 
-- Các instance không cùng nằm trên một host lỗi duy nhất.
-- Load balancer nhận biết backend không sẵn sàng.
-- Cluster/state được phối hợp đúng.
-- Instance còn lại đủ dung lượng tại tải mục tiêu.
-- Database và đường mạng vẫn hoạt động.
+- Instances do not sit on the same single failing host.
+- The load balancer detects unhealthy backends.
+- Cluster/state are coordinated properly.
+- Remaining instances have enough capacity at target load.
+- Database and network paths stay operational.
 
-Mô hình này không nên được mô tả là chịu mất AZ nếu mọi thành phần nằm trong AZ đó. Backup ở nơi khác giúp phục hồi nhưng không biến đường phục vụ hiện tại thành dự phòng tức thời.
+This model should not be described as AZ-fault-tolerant if all components reside in that AZ. Off-site backups help recovery, not turn the current serving path into instant standby.
 
-## 5. Một cụm trải nhiều AZ trong cùng region
+## 5. Single Cluster Across Multiple AZs in the Same Region
 
-Một cụm có thể phân bố instance qua nhiều AZ theo mô hình được hỗ trợ và điều kiện mạng phù hợp.
+A cluster can distribute instances across multiple AZs according to a supported model and suitable network conditions.
 
 ```mermaid
 flowchart TB
-    CLIENT[Client] --> EDGE[Điểm truy cập có dự phòng]
-    EDGE --> A[Keycloak tại AZ A]
-    EDGE --> B[Keycloak tại AZ B]
-    EDGE --> C[Keycloak tại AZ C]
-    A <--> STATE[Cluster/cache theo topology hỗ trợ]
+    CLIENT[Client] --> EDGE[Redundant entry point]
+    EDGE --> A[Keycloak in AZ A]
+    EDGE --> B[Keycloak in AZ B]
+    EDGE --> C[Keycloak in AZ C]
+    A <--> STATE[Cluster/cache per supported topology]
     B <--> STATE
     C <--> STATE
-    A --> DATA[(Tầng dữ liệu có kế hoạch nhiều AZ)]
+    A --> DATA[(Data layer with multi-AZ plan)]
     B --> DATA
     C --> DATA
 ```
 
-### Placement phải bao phủ cả dữ liệu
+### Placement Must Cover Data as Well
 
-Phân bố pod không đủ nếu primary database, volume, cache hoặc proxy quan trọng vẫn phụ thuộc vào một AZ. Rà soát từng thành phần và đường kết nối.
+Spreading pods is insufficient if the primary database, volumes, caches, or critical proxies still depend on a single AZ. Audit every component and connection path.
 
-Với dữ liệu có bản sao/owner trong cache, cần hiểu cơ chế đặt bản sao theo miền lỗi. Có hai bản sao trên hai node không tự bảo đảm chúng thuộc hai AZ khác nhau.
+For data with copies/owners in cache, understand how replicas are placed across failure domains. Having two copies on two nodes does not guarantee they sit in two different AZs.
 
-Các nhãn topology, anti-affinity và cấu hình cache/database chỉ có tác dụng khi được thành phần tương ứng thực sự sử dụng. Kiểm tra placement thực tế và diễn tập mất AZ.
+Topology labels, anti-affinity, and cache/database settings take effect only when the corresponding components actually use them. Verify actual placement and rehearse AZ loss.
 
-### Độ trễ liên AZ
+### Inter-AZ Latency
 
-Trao đổi trạng thái và giao dịch database có thể đi qua đường liên AZ. Cần đo latency, băng thông, chi phí truyền và tác động tới p95/p99 của flow quan trọng.
+State exchanges and database transactions can traverse inter-AZ links. Measure latency, bandwidth, transfer costs, and impact on p95/p99 of critical flows.
 
-Không kết luận chỉ từ ping rằng topology phù hợp. Một lần login có thể tạo nhiều tương tác liên tiếp và khuếch đại tác động độ trễ.
+Do not conclude from ping alone that a topology is suitable. A single login can generate multiple sequential interactions and amplify latency impact.
 
-### Control plane vẫn có thể là dependency chung
+### Control Plane Can Still Be a Shared Dependency
 
-Một cluster nền tảng trải nhiều AZ có thể cung cấp khả năng chịu lỗi tốt, nhưng cấu hình sai hoặc sự cố ở control plane/chính sách triển khai vẫn có thể tác động toàn bộ workload. Cần hiểu ranh giới mà việc dùng một cluster điều phối duy nhất tạo ra.
+A platform cluster spanning multiple AZs can provide good fault tolerance, yet a misconfiguration or outage in the control plane/deployment policy can still impact the entire workload. Understand the boundaries created by using a single orchestration cluster.
 
-## 6. Nhiều cụm trong cùng region
+## 6. Multiple Clusters in the Same Region
 
-Nhiều cụm điều phối có thể giúp tách lỗi như một lần nâng cấp nền tảng, policy sai hoặc control plane của một cluster. Tuy nhiên, Keycloak cần một kiến trúc dữ liệu/cache được hỗ trợ để các cụm cùng phục vụ một authority.
+Multiple orchestration clusters can help isolate faults such as a platform upgrade, bad policy, or one cluster's control plane. However, Keycloak requires a supported data/cache architecture for clusters to serve the same authority together.
 
-Cần phân biệt hai mục tiêu:
+Distinguish two goals:
 
-1. **Nhiều deployment phục vụ cùng authority:** dữ liệu, khóa, trạng thái và issuer phải được phối hợp theo topology phù hợp.
-2. **Nhiều authority độc lập:** mỗi deployment có dữ liệu và ranh giới tin cậy riêng; quan hệ giữa chúng là federation/brokering hoặc tích hợp được thiết kế riêng.
+1. **Multiple deployments serving the same authority:** data, keys, state, and issuer must be coordinated under an appropriate topology.
+2. **Multiple independent authorities:** each deployment has its own data and trust boundaries; relationships between them are federation/brokering or purpose-built integrations.
 
-Không lấy hai database độc lập, đặt cùng tên realm rồi đưa sau một load balancer chung để thực hiện mục tiêu thứ nhất.
+Do not take two independent databases, give them the same realm name, and place them behind a shared load balancer to achieve the first goal.
 
-### Những điều có thể phải thiết kế riêng
+### Things That May Require Dedicated Design
 
-Tùy phiên bản và mô hình multi-cluster được hỗ trợ, kiến trúc có thể yêu cầu thành phần cache ngoài, cơ chế replication, điều kiện độ trễ và mô hình database cụ thể. Không suy rằng mọi cấu hình embedded cache một cụm đều mở rộng được thành multi-cluster bằng cách thêm địa chỉ peer.
+Depending on version and supported multi-cluster model, the architecture may require external cache components, replication mechanisms, latency bounds, and specific database models. Do not assume any single-cluster embedded cache config scales to multi-cluster simply by adding peer addresses.
 
-Phải đối chiếu hướng dẫn của đúng phiên bản và kiểm chứng toàn bộ topology. Một khả năng được hỗ trợ trong cùng region với mạng độ trễ thấp không tự được hỗ trợ giữa hai region xa.
+Check guidance for the exact version and verify the entire topology. A capability supported within the same region over a low-latency network is not automatically supported between two distant regions.
 
-### Dependency chung còn lại
+### Remaining Shared Dependencies
 
-Dù hai cụm điều phối độc lập, chúng có thể vẫn dùng chung:
+Even with two independent orchestration clusters, they may still share:
 
-- Database và endpoint kết nối.
-- Global/regional load balancer.
-- DNS và chứng thư.
-- Secret manager hoặc kho khóa.
-- Tài khoản cloud, hệ thống policy hoặc pipeline triển khai.
+- Database and connection endpoints.
+- Global/regional load balancers.
+- DNS and certificates.
+- Secret manager or key store.
+- Cloud accounts, policy systems, or deployment pipelines.
 
-Một topology có hai cụm nhưng mọi dependency chung đều có một đường lỗi vẫn cần được đánh giá như vậy.
+A topology with two clusters where every shared dependency shares a single failure path must be evaluated accordingly.
 
-## 7. Nhiều region active/passive
+## 7. Multi-Region Active/Passive
 
-Trong active/passive, một site phục vụ chính, site còn lại được chuẩn bị để nhận vai trò khi đủ điều kiện. Passive có thể ở mức lạnh, ấm hoặc sẵn sàng hơn tùy RTO và chi phí.
+In active/passive, one site serves primarily while the other is prepared to take over when conditions are met. Passive can be cold, warm, or hotter depending on RTO and cost.
 
 ```mermaid
 flowchart LR
-    USER[Client] --> ROUTE[Routing theo site phục vụ]
-    ROUTE --> PRIMARY[Site chính]
-    ROUTE -. Khi chuyển đổi .-> DR[Site dự phòng]
-    PRIMARY --> DB1[(Dữ liệu chính)]
-    DB1 -. Replication/backup theo thiết kế .-> DB2[(Dữ liệu phục hồi)]
+    USER[Client] --> ROUTE[Site-based routing]
+    ROUTE --> PRIMARY[Primary site]
+    ROUTE -. On failover .-> DR[Standby site]
+    PRIMARY --> DB1[(Primary data)]
+    DB1 -. Replication/backup per design .-> DB2[(Recovery data)]
     DR --> DB2
 ```
 
-Cần định nghĩa rõ điều kiện để site dự phòng được mở:
+Clearly define conditions for opening the standby site:
 
-- Đã xác định site cũ không còn được phép ghi/phục vụ ngoài thiết kế.
-- Dữ liệu đã được phục hồi/promote tới mốc được chấp nhận.
-- Image, provider, cấu hình và key/secret provider phù hợp.
-- Issuer/hostname và TLS đúng.
-- Những thay đổi thu hồi bảo mật cần thiết đã được áp dụng.
-- Site dự phòng đủ dung lượng và đường mạng tới dependency cần thiết.
+- Confirmed that the old site is no longer permitted to write/serve outside design.
+- Data has been restored/promoted to an acceptable point.
+- Image, providers, configuration, and key/secret providers match.
+- Issuer/hostname and TLS are accurate.
+- Necessary security revocation changes have been applied.
+- Standby site has enough capacity and network paths to required dependencies.
 
 ### Fencing
 
-Fencing là cơ chế ngăn bên cũ tiếp tục thực hiện quyền ghi/phục vụ trái với quyết định chuyển đổi. Cách thực hiện phụ thuộc hạ tầng và topology: quyền truy cập dữ liệu, routing, nguồn cấp credential hoặc cơ chế phối hợp được hỗ trợ.
+Fencing is the mechanism that prevents the old side from continuing writes/serving contrary to the failover decision. Implementation depends on infrastructure and topology: data access permissions, routing, credential sources, or supported coordination mechanisms.
 
-Một quyết định DNS không tự bảo đảm mọi client đã ngừng gọi site cũ. Cache DNS, kết nối tồn tại và đường nội bộ có thể tiếp tục đưa lưu lượng tới đó.
+A DNS change does not automatically ensure every client has stopped calling the old site. DNS caches, existing connections, and internal paths can keep sending traffic there.
 
-Không để hai site cùng nghĩ mình là bên duy nhất có quyền ghi khi topology không hỗ trợ điều đó.
+Do not let two sites simultaneously think they are the sole authority allowed to write when the topology does not support that.
 
-## 8. Active/active cần nhiều hơn routing toàn cầu
+## 8. Active/Active Requires More Than Global Routing
 
-Active/active cho cùng authority có thể yêu cầu cả hai site cùng tiếp nhận những thao tác liên quan đến người dùng, client, credential và phiên. Khó khăn không nằm riêng ở việc đưa request tới site gần nhất.
+Active/active for the same authority can require both sites to simultaneously accept operations involving users, clients, credentials, and sessions. The difficulty does not lie solely in routing requests to the nearest site.
 
-Những tình huống phải có câu trả lời:
+Scenarios that must have answers:
 
-- Người dùng đổi mật khẩu ở site A rồi đăng nhập tại B ngay sau đó.
-- Tài khoản hoặc client bị vô hiệu tại A nhưng B chưa nhận thay đổi.
-- Role đặc quyền được thu hồi trong lúc network partition.
-- Refresh token được sử dụng từ hai site theo chính sách rotation.
-- Một flow đăng nhập nhiều bước đi qua các site khác nhau.
-- Khóa ký hoặc cấu hình identity provider được thay đổi.
+- A user changes their password at site A and logs in at B immediately afterward.
+- An account or client is disabled at A, while B has not yet received the change.
+- A privileged role is revoked during a network partition.
+- Refresh tokens are used from two sites under rotation policies.
+- A multi-step login flow traverses different sites.
+- Signing keys or identity provider configurations are changed.
 
-Replication bất đồng bộ có thể tạo cửa sổ dữ liệu cũ. Replication đồng bộ có thể tăng latency và buộc lựa chọn rõ khi đường mạng bị chia cắt. Không có một mẫu “active/active” duy nhất tự giải quyết mọi trade-off.
+Asynchronous replication can create a window of stale data. Synchronous replication can raise latency and force explicit choices during network splits. There is no single "active/active" pattern that automatically solves all trade-offs.
 
-Chỉ triển khai theo topology được phiên bản Keycloak và các tầng dữ liệu/cache hỗ trợ, với giới hạn mạng cụ thể. Nếu không chứng minh được yêu cầu, active/passive có thể là lựa chọn dễ vận hành và kiểm chứng hơn.
+Deploy only under topologies supported by the Keycloak version and data/cache layers, with explicit network bounds. If requirements cannot be justified, active/passive may be easier to operate and verify.
 
-## 9. Issuer và khóa tạo thành một phần của authority
+## 9. Issuer and Keys Form Part of the Authority
 
-Nếu các site cùng đại diện một authority, public issuer phải nhất quán theo thiết kế. Chuyển traffic từ site chính sang dự phòng không nên vô tình đổi:
+If sites represent the same authority, the public issuer must remain consistent by design. Shifting traffic from primary to standby should not accidentally change:
 
 ```text
 https://sso.example.com/realms/learning
 ```
 
-thành một issuer riêng của site ngoài kế hoạch.
+into an unplanned site-specific issuer.
 
-Cần quản lý:
+Manage:
 
-- Hostname, scheme, port, path prefix và realm.
-- Discovery/JWKS và các endpoint được công bố.
-- Khóa ký đang dùng và tập public key mà các bên nhận tin.
-- Khả năng sử dụng key provider ngoài tại site phục vụ.
-- Những khóa đã bị loại bỏ vì lộ hoặc vì chính sách.
+- Hostname, scheme, port, path prefix, and realm.
+- Discovery/JWKS and published endpoints.
+- Active signing keys and the set of public keys trusted by relying parties.
+- Usability of external key providers at the serving site.
+- Keys retired due to compromise or policy.
 
-Một bản sao database/realm cũ có thể khôi phục lại khóa hoặc secret đã bị thu hồi. Site dự phòng phải áp dụng các thay đổi bắt buộc trước khi nhận tải.
+An older database/realm copy can restore revoked keys or secrets. The standby site must apply mandatory changes before taking traffic.
 
-Nếu mục tiêu là hai authority độc lập, dùng issuer và quan hệ tin cậy rõ ràng. Không chia sẻ cùng private key/issuer chỉ để làm cho API không nhận ra sự khác biệt dữ liệu.
+If the goal is two independent authorities, use distinct issuers and explicit trust relationships. Do not share the same private key/issuer merely to keep APIs from noticing data differences.
 
-## 10. Phiên và token có mức liên tục khác nhau
+## 10. Sessions and Tokens Have Different Continuity Levels
 
-Không gộp các mục tiêu sau thành một câu “không mất session”:
+Do not lump these targets into a single phrase "zero session loss":
 
-| Trạng thái/hành vi | Câu hỏi cần kiểm chứng |
+| State/Behavior | Question to Verify |
 |---|---|
-| Access token đang được API xác thực cục bộ | Token còn được chấp nhận theo chữ ký/claim/chính sách không? |
-| Refresh token | Site mới có đủ trạng thái và chính sách để xử lý đúng không? |
-| Phiên SSO | Có được lưu/replicate trong mô hình đã chọn không? |
-| Authentication flow đang dở | Có tiếp tục được hay cần thực hiện lại một số bước? |
-| Offline session/token | Dữ liệu và thu hồi được phục hồi tới mốc nào? |
-| Session riêng của ứng dụng | Ứng dụng xử lý site chuyển đổi và logout ra sao? |
+| Access tokens validated locally by APIs | Are tokens still accepted per signature/claims/policy? |
+| Refresh tokens | Does the new site have enough state and policy to process them properly? |
+| SSO sessions | Are they persisted/replicated in the chosen model? |
+| In-flight authentication flows | Can they continue, or must some steps be redone? |
+| Offline sessions/tokens | Up to which point are data and revocations recovered? |
+| Application-owned sessions | How do applications handle site failover and logout? |
 
-Token JWT cũ còn dùng được tại API không chứng minh Keycloak đã phục hồi khả năng cấp mới. Ngược lại, người dùng đăng nhập lại thành công không chứng minh mọi offline session đã được phục hồi đúng.
+Old JWT tokens still accepted by APIs do not prove Keycloak has recovered new issuance capability. Conversely, users logging in again successfully does not prove all offline sessions recovered properly.
 
-Không kéo dài access token hoặc cấp offline access vô điều kiện để che một kiến trúc chưa đạt HA. Điều đó thay đổi cửa sổ truy cập và rủi ro thu hồi.
+Do not extend access tokens or grant offline access unconditionally to mask an architecture that has not achieved HA. Doing so alters access windows and revocation risk.
 
-## 11. Tính RTO theo toàn bộ chuỗi phục hồi
+## 11. Calculate RTO Across the Entire Recovery Chain
 
-RTO thực tế có thể gồm nhiều phần:
+Realistic RTO can consist of many parts:
 
 ```text
-T_phát_hiện
-+ T_ra_quyết_định_và_fencing
-+ T_phục_hồi_dữ_liệu
-+ T_khởi_động_và_kiểm_chứng
-+ T_chuyển_routing
-+ T_client_hội_tụ
+T_detection
++ T_decision_and_fencing
++ T_data_recovery
++ T_startup_and_verification
++ T_routing_shift
++ T_client_convergence
 ```
 
-Một số phần có thể chồng lấp, nhưng không được bỏ qua chúng khi lập kế hoạch.
+Some parts may overlap, but none should be omitted when planning.
 
-DNS TTL ngắn không bảo đảm mọi client chuyển ngay. Resolver, connection pool và các tầng proxy có thể giữ trạng thái theo cách riêng. Cần đo từ phía client trong tình huống thật, không chỉ đo lúc thao tác đổi bản ghi hoàn tất.
+Short DNS TTLs do not guarantee all clients switch immediately. Resolvers, connection pools, and proxy layers can retain state in their own ways. Measure from the client side under realistic conditions, not just when the record update finishes.
 
-RPO phải dựa trên dữ liệu đã tới đích hoặc mốc backup/log có thể phục hồi, không chỉ lịch cấu hình “replicate mỗi phút”. Theo dõi lag và khả năng phục hồi thực tế.
+RPO must be based on data that actually reached the destination or recoverable backup/log points, not just a configured "replicate every minute" schedule. Monitor actual lag and recoverability.
 
-Ngay cả khi thiết kế hướng tới không mất dữ liệu theo cơ chế đồng bộ, vẫn có thể có request đang dở bị lỗi hoặc response bị mất. RPO và trải nghiệm không gián đoạn là hai thước đo khác nhau.
+Even when design aims for zero data loss via synchronous mechanisms, in-flight requests can still fail or responses be lost. RPO and uninterrupted experience are two different metrics.
 
-## 12. Dung lượng sau khi mất một AZ hoặc một site
+## 12. Capacity After Losing an AZ or a Site
 
-Topology dự phòng chỉ hữu ích nếu phần còn lại đủ dung lượng. Cần tính tải đỉnh sau sự cố, không chỉ chia đều ở trạng thái bình thường.
+A redundant topology only helps if the remainder has enough capacity. Size for peak load during an incident, not just even distribution in normal state.
 
-Ví dụ, ba AZ chia đều tải. Khi mất một AZ, hai AZ còn lại phải nhận phần tăng thêm, cùng chi phí cache/data recovery và những lần client retry.
+For example, three AZs share load evenly. When one AZ is lost, the remaining two AZs must absorb the extra share plus cache/data recovery overhead and client retries.
 
-Đánh giá:
+Evaluate:
 
-- Năng lực Keycloak còn lại theo profile login/token thật.
-- Tổng connection pool tới database khi node scale-up.
-- Quota database, cache, kho khóa và provider ngoài.
-- Băng thông/latency liên AZ hoặc liên site.
-- Thời gian tạo node mới và khả năng lấy image/secret khi control plane lỗi.
-- Các thành phần vận hành cần thiết trong chính sự cố đó.
+- Remaining Keycloak capacity under real login/token profiles.
+- Total connection pools to the database when nodes scale up.
+- Database, cache, key store, and external provider quotas.
+- Inter-AZ or inter-site bandwidth/latency.
+- Time to provision new nodes and ability to pull images/secrets when the control plane is degraded.
+- Operational components needed during that exact incident.
 
-Không đặt mọi site ở mức sử dụng gần tối đa rồi kỳ vọng một site còn lại nhận toàn bộ tải mà không giảm chất lượng.
+Do not run every site near maximum utilization and expect a single surviving site to absorb the entire load without degradation.
 
-## 13. Quy trình failover và failback
+## 13. Failover and Failback Procedures
 
 ### Failover
 
-Một runbook cần ghi rõ:
+A runbook must specify:
 
-1. Tín hiệu nào đủ để quyết định chuyển site và ai/cơ chế nào ra quyết định.
-2. Làm sao ngăn site cũ tiếp tục hoạt động ngoài topology cho phép.
-3. Mốc dữ liệu và mức mất dữ liệu nào được chấp nhận.
-4. Cách chuẩn bị cấu hình, khóa, secret và thay đổi thu hồi tại site mới.
-5. Phép thử nào phải qua trước khi mở traffic.
-6. Cách chuyển routing và theo dõi client hội tụ.
-7. Điều kiện dừng hoặc khôi phục nếu kiểm chứng không đạt.
+1. Which signals suffice to trigger site switchover and who/what mechanism decides.
+2. How to prevent the old site from continuing outside allowed topology.
+3. Which data point and level of data loss are acceptable.
+4. How to prepare configuration, keys, secrets, and revocation changes at the new site.
+5. Which tests must pass before opening traffic.
+6. How to shift routing and monitor client convergence.
+7. Stop conditions or rollback steps if verification fails.
 
-Tự động hóa có thể giảm thời gian nhưng chỉ có giá trị khi điều kiện quyết định đúng. Một health check yếu gây failover qua lại có thể làm sự cố nặng hơn.
+Automation can reduce time, but only when decision criteria are sound. A weak health check causing ping-pong failover can worsen an outage.
 
 ### Failback
 
-Quay lại site cũ không nên chỉ đảo DNS. Site đó có thể thiếu dữ liệu phát sinh trong thời gian dự phòng phục vụ hoặc còn chứa credential/quyền cũ.
+Returning to the old site should not be just flipping DNS back. That site may lack data generated while standby served, or still hold old credentials/permissions.
 
-Cần xác định lại nguồn dữ liệu đúng, đồng bộ/khôi phục theo topology hỗ trợ, kiểm chứng fencing và thực hiện chuyển đổi có kiểm soát. Nếu có xung đột dữ liệu, không tự ghép bảng Keycloak bằng script tùy ý.
+Identify the authoritative data source again, synchronize/restore per supported topology, verify fencing, and perform a controlled cutover. If data conflicts exist, do not manually merge Keycloak tables with ad-hoc scripts.
 
-Sau khi hoàn tất, xác nhận không còn route tạm, credential khẩn cấp hoặc quyền mở rộng được để lại.
+Upon completion, verify no temporary routes, emergency credentials, or broadened permissions remain behind.
 
-## 14. Ma trận kiểm thử theo miền lỗi
+## 14. Testing Matrix by Failure Domain
 
-| Sự cố | Điều cần chứng minh |
+| Incident | What Must Be Proven |
 |---|---|
-| Mất một process | Routing loại node và flow còn lại đạt mục tiêu |
-| Mất một host | Placement không làm mất mọi replica cùng lúc |
-| Mất một AZ | Database/cache/edge và dung lượng còn lại đáp ứng topology |
-| Mất control plane một cluster | Workload và khả năng vận hành có hành vi đúng thiết kế |
-| Mất database primary | Failover, pool và dữ liệu đúng RPO/RTO |
-| Mất liên lạc giữa site | Không có quyền ghi/phục vụ trái với chính sách nhất quán |
-| Mất region chính | Site dự phòng khôi phục đủ phụ thuộc và authority |
-| Mất secret/key service | Chức năng liên quan có hành vi rõ, không bỏ qua kiểm tra bảo mật |
-| Chuyển site rồi quay lại | Không mất dữ liệu mới, không khôi phục credential đã thu hồi |
-| Sự cố trong rollout | Không trộn phiên bản/topology ngoài đường hỗ trợ |
+| Loss of one process | Routing removes node and remaining flows meet targets |
+| Loss of one host | Placement prevents losing all replicas at once |
+| Loss of one AZ | Database/cache/edge and remaining capacity meet topology |
+| Loss of one cluster's control plane | Workloads and operability behave as designed |
+| Loss of database primary | Failover, pools, and data meet RPO/RTO |
+| Loss of inter-site connectivity | No writes/serving violating consistency policy |
+| Loss of primary region | Standby site recovers full dependencies and authority |
+| Loss of secret/key service | Related functions behave clearly without bypassing security checks |
+| Site failover then failback | No new data lost, no revoked credentials restored |
+| Incident during rollout | No mixing of versions/topologies outside supported paths |
 
-Trong mỗi tình huống, kiểm tra login mới, token request mới, refresh và các flow quan trọng. Đánh giá riêng những request đã bắt đầu trước lỗi và những request bắt đầu sau chuyển đổi.
+In each scenario, test new logins, new token requests, refreshes, and critical flows. Evaluate requests started before the fault separately from requests started after the transition.
 
-Diễn tập cần phạm vi, dữ liệu và quyền phù hợp. Không coi một lần restart thành công là bằng chứng đã chịu được mất AZ hoặc region.
+Exercises require appropriate scope, data, and permissions. Do not treat a single successful restart as proof of surviving AZ or region loss.
 
-## 15. Những lỗi thiết kế thường gặp
+## 15. Common Design Mistakes
 
-### Đếm replica thay vì đếm miền lỗi
+### Counting Replicas Instead of Failure Domains
 
-Ba pod cùng host hoặc cùng AZ có thể cùng mất. Dự phòng phải gắn với placement thực tế của cả dữ liệu và đường mạng.
+Three pods on the same host or same AZ can fail together. Redundancy must tie to actual placement of both data and network paths.
 
-### Chỉ nhân đôi tầng Keycloak
+### Duplicating Only the Keycloak Layer
 
-Database, cache ngoài, DNS, edge hoặc kho khóa có thể vẫn là dependency chung duy nhất. Cần nhìn toàn bộ đường danh tính.
+Database, external cache, DNS, edge, or key store may still be a single shared dependency. Look at the entire identity path.
 
-### Hai cụm dùng hai database độc lập sau cùng issuer
+### Two Clusters Using Two Independent Databases Under the Same Issuer
 
-Không có cơ chế nhất quán được hỗ trợ thì đây không phải một authority hoạt động đúng. Người dùng, quyền và khóa có thể khác nhau theo request.
+Without a supported consistency mechanism, this is not a properly functioning single authority. Users, permissions, and keys can differ per request.
 
-### Coi WAN như mạng nội vùng
+### Treating WAN Like an Intra-Region Network
 
-Một topology thiết kế cho độ trễ thấp không tự phù hợp qua khoảng cách địa lý lớn. Kiểm tra giới hạn hỗ trợ và tải thực.
+A topology designed for low latency does not automatically fit across large geographic distances. Verify support limits and real load.
 
-### Dùng DNS làm fencing duy nhất
+### Using DNS as the Only Fencing Mechanism
 
-Client có thể tiếp tục gọi site cũ. Cần cơ chế ngăn quyền phục vụ/ghi không phù hợp với quyết định failover.
+Clients can continue calling the old site. Mechanisms are needed to block serving/write authority inconsistent with the failover decision.
 
-### Phục hồi dữ liệu cũ mà quên thay đổi bảo mật
+### Restoring Old Data While Forgetting Security Changes
 
-Thu hồi secret, khóa tài khoản và thay đổi quyền có thể bị mất theo RPO. Cần nguồn đối chiếu và bước áp dụng lại trước khi mở site.
+Secret revocations, account locks, and permission changes can be lost within the RPO window. Maintain an authoritative reference source and re-apply steps before opening the site.
 
-### Tuyên bố “không gián đoạn” chỉ từ token cache
+### Claiming "Zero Disruption" From Token Caches Alone
 
-API còn nhận token cũ không chứng minh login và cấp token mới hoạt động. Phải đo những đường thực sự phụ thuộc Keycloak.
+APIs still accepting old tokens do not prove logins and new token issuance work. Measure the paths that actually depend on Keycloak.
 
-## 16. Ví dụ lựa chọn theo nhu cầu nền tảng học tập
+## 16. Selection Example Based on Learning Platform Needs
 
-Một nền tảng học tập cần chịu mất một AZ trong giờ học nhưng có thể chấp nhận quy trình khôi phục có kiểm soát nếu cả region gặp sự cố.
+A learning platform needs to survive losing an AZ during class hours, yet can accept a controlled recovery procedure if an entire region fails.
 
-Thiết kế được lựa chọn sau thử nghiệm:
+Design selected after testing:
 
-- Triển khai phục vụ chính được phân bố qua các AZ theo topology được phiên bản hỗ trợ.
-- Database, cache/cluster và edge có kế hoạch chịu lỗi tương ứng.
-- Dung lượng phần còn lại được thử với tải đỉnh khi mất một AZ.
-- Region dự phòng có artifact/configuration và phương án dữ liệu theo RPO/RTO đã chốt.
-- Issuer công khai ổn định; việc chuyển site đi kèm fencing và kiểm chứng khóa/thu hồi.
-- Runbook failback được diễn tập thay vì chỉ có bước đổi DNS.
+- Primary serving deployment is distributed across AZs per a version-supported topology.
+- Database, cache/cluster, and edge have matching fault-tolerance plans.
+- Remaining capacity is tested under peak load with one AZ lost.
+- Standby region has artifacts/configuration and a data strategy matching finalized RPO/RTO.
+- Public issuer stays stable; site switchover includes fencing and key/revocation verification.
+- Failback runbook is rehearsed rather than just having a DNS switch step.
 
-Mô hình này không được mô tả là active/active toàn cầu nếu region dự phòng chưa nhận ghi/phục vụ thường xuyên theo topology đó. Cách mô tả chính xác giúp đội vận hành và người dùng hiểu điều gì có thể bảo đảm.
+This model must not be described as global active/active if the standby region does not regularly accept writes/traffic under that topology. Accurate terminology helps operations teams and users understand what can be guaranteed.
 
-Nếu sau này yêu cầu thay đổi sang phục vụ đồng thời ở nhiều region, đó là một quyết định kiến trúc mới về dữ liệu, cache và nhất quán, không chỉ là thêm backend vào global load balancer.
+If requirements later shift to serving simultaneously across regions, that is a new architectural decision around data, caching, and consistency, not merely adding a backend to a global load balancer.
 
-## 17. Tiêu chí hoàn thành quyết định topology
+## 17. Topology Decision Completion Criteria
 
-Một topology được chọn có đủ cơ sở khi:
+A chosen topology has solid grounding when:
 
-- Region, AZ, cụm điều phối và cụm Keycloak được phân biệt rõ.
-- Miền lỗi, RPO/RTO và các loại flow cần duy trì đã được chốt.
-- Database/cache/key provider phù hợp topology được phiên bản hỗ trợ.
-- Issuer, khóa và chính sách thu hồi giữ đúng trong chuyển đổi.
-- Phần còn lại đủ dung lượng khi mất miền lỗi mục tiêu.
-- Failover có fencing và failback có kế hoạch dữ liệu rõ ràng.
-- Dependency chung đã được nhận diện, không bị che bởi số cụm.
-- Có bằng chứng diễn tập và giới hạn được ghi nhận theo từng loại sự cố.
+- Region, AZ, orchestration cluster, and Keycloak cluster are clearly distinguished.
+- Failure domains, RPO/RTO, and flows to sustain are finalized.
+- Database/cache/key providers match a version-supported topology.
+- Issuer, keys, and revocation policies hold true during transitions.
+- The remainder has enough capacity when losing the target failure domain.
+- Failover has fencing and failback has an explicit data plan.
+- Shared dependencies are identified, not masked by cluster count.
+- Rehearsal evidence and limits are documented per incident type.
 
-Kiến trúc phù hợp là kiến trúc chịu được đúng những lỗi đã cam kết với một quy trình mà đội vận hành có thể thực hiện. Nhiều AZ hoặc nhiều cụm chỉ có giá trị khi trạng thái, lòng tin và quyền phục vụ vẫn được kiểm soát khi hạ tầng thay đổi.
+The right architecture is one that survives the exact faults committed to, with a procedure the operations team can actually execute. Multiple AZs or multiple clusters only carry value when state, trust, and serving authority remain under control when infrastructure changes.

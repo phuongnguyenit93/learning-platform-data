@@ -1,16 +1,16 @@
-# Token thiếu phần, Base64url sai và JSON không hợp lệ
+# Missing Segments, Invalid Base64url, and Malformed JSON Tokens
 
-JWT là dữ liệu có cấu trúc theo một định dạng serialization cụ thể. Một token bị thiếu segment, chứa ký tự Base64url sai, giải mã thành UTF-8 không hợp lệ hoặc có payload JSON sai cú pháp phải bị từ chối trước khi được dùng để xác thực hay phân quyền. Parser quá dễ dãi có thể khiến API gateway, thư viện JWT và resource server diễn giải cùng một chuỗi theo các cách khác nhau, tạo ra parser differential và đường bypass kiểm soát bảo mật.
+A JWT is structured data following a specific serialization format. A token missing a segment, containing invalid Base64url characters, decoding into invalid UTF-8, or having syntactically invalid JSON payloads must be rejected before being used for authentication or authorization. Overly permissive parsers can cause the API gateway, JWT library, and resource server to interpret the same string differently, creating parser differentials and security control bypass paths.
 
-Bài học thuộc chương **Kiểm thử bảo mật** của module **Security – JSON Web Token (JWT)**. Nội dung hướng dẫn nhận diện cấu trúc JWS/JWE Compact Serialization, kiểm tra segment, giải mã Base64url nghiêm ngặt, phân tích UTF-8/JSON an toàn, giới hạn tài nguyên và xây dựng bộ kiểm thử malformed token. Các nguyên tắc áp dụng cho mọi ngôn ngữ, runtime, thư viện và nền tảng.
+This lesson belongs to the **Security Testing** chapter of the **Security – JSON Web Token (JWT)** module. It covers identifying JWS/JWE Compact Serialization structure, segment validation, strict Base64url decoding, safe UTF-8/JSON parsing, resource limits, and building malformed-token test suites. These principles apply across all languages, runtimes, libraries, and platforms.
 
-## 1. JWT có cấu trúc serialization cụ thể
+## 1. JWTs Have Specific Serialization Structures
 
-Trước khi kiểm tra token malformed, cần biết token đang dùng dạng serialization nào. JWT có thể được bảo vệ bằng JWS (ký hoặc MAC) hoặc JWE (mã hóa). Dạng compact của hai loại có số segment khác nhau.
+Before testing malformed tokens, identify which serialization format the token uses. A JWT may be protected with JWS (signed or MACed) or JWE (encrypted). Their compact forms have different segment counts.
 
-### 1.1. JWS Compact Serialization có ba segment
+### 1.1. JWS Compact Serialization Has Three Segments
 
-JWS Compact Serialization có dạng:
+JWS Compact Serialization has the form:
 
 ~~~text
 BASE64URL(Protected Header)
@@ -20,31 +20,31 @@ BASE64URL(Payload)
 BASE64URL(Signature)
 ~~~
 
-Viết trên một dòng:
+Written on one line:
 
 ~~~text
 header.payload.signature
 ~~~
 
-Ba segment được phân cách bằng đúng hai dấu chấm:
+The three segments are separated by exactly two dots:
 
-| Segment | Nội dung | Vai trò |
+| Segment | Content | Role |
 | --- | --- | --- |
-| Segment 1 | JOSE Protected Header đã Base64url | Cho biết thuật toán và tham số bảo vệ |
-| Segment 2 | Payload đã Base64url | Với JWT claims set, chứa JSON claims |
-| Segment 3 | Chữ ký hoặc MAC đã Base64url | Bảo vệ tính toàn vẹn và nguồn phát hành theo thuật toán |
+| Segment 1 | Base64url-encoded JOSE Protected Header | Indicates algorithm and protection parameters |
+| Segment 2 | Base64url-encoded Payload | For JWT Claims Set, contains JSON claims |
+| Segment 3 | Base64url-encoded Signature or MAC | Protects integrity and origin per algorithm |
 
-Ví dụ minh họa cấu trúc:
+Structural illustration example:
 
 ~~~text
 eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJkZW1vLXVzZXItMDEiLCJhdWQiOiJodHRwczovL2FwaS5leGFtcGxlIn0.SYNTHETIC_SIGNATURE
 ~~~
 
-Đây chỉ là chuỗi minh họa, không phải token đã ký hợp lệ.
+This is an illustrative string only, not a validly signed token.
 
-### 1.2. JWE Compact Serialization có năm segment
+### 1.2. JWE Compact Serialization Has Five Segments
 
-JWE Compact Serialization có dạng:
+JWE Compact Serialization has the form:
 
 ~~~text
 BASE64URL(Protected Header)
@@ -58,106 +58,106 @@ BASE64URL(Ciphertext)
 BASE64URL(Authentication Tag)
 ~~~
 
-Viết trên một dòng:
+Written on one line:
 
 ~~~text
 protected-header.encrypted-key.iv.ciphertext.authentication-tag
 ~~~
 
-| Segment | Nội dung |
+| Segment | Content |
 | --- | --- |
 | Segment 1 | Protected JOSE Header |
-| Segment 2 | Encrypted Key; có thể rỗng với một số key management mode |
-| Segment 3 | Initialization Vector; quy tắc phụ thuộc thuật toán |
+| Segment 2 | Encrypted Key; may be empty in certain key management modes |
+| Segment 3 | Initialization Vector; rules depend on algorithm |
 | Segment 4 | Ciphertext |
 | Segment 5 | Authentication Tag |
 
-Không được áp dụng quy tắc “mọi JWT đều có đúng ba phần”. Parser phải biết profile/token format mà endpoint hỗ trợ. Nếu endpoint chỉ nhận signed JWT theo JWS, JWE năm phần phải bị từ chối; nếu endpoint nhận JWE, phải xác minh đúng cấu trúc năm phần và giải mã theo thuật toán được cho phép.
+Never apply a rule that "every JWT has exactly three parts." The parser must know the profile/token format supported by the endpoint. If an endpoint accepts only JWS-signed JWTs, five-part JWEs must be rejected; if an endpoint accepts JWEs, it must verify the five-part structure and decrypt using allowed algorithms.
 
 ### 1.3. Nested JWT
 
-Một JWT có thể được lồng bên trong một JWE hoặc JWS khác. Khi đó, định dạng compact bên ngoài quyết định số segment ở lớp ngoài; payload sau khi giải mã hoặc xác minh có thể là một JWT khác.
+A JWT may be nested inside another JWE or JWS. In that case, the outer compact format determines the outer segment count; the payload after decryption or verification can be another JWT.
 
-Không đoán nested JWT bằng cách đếm dấu chấm trong một chuỗi bất kỳ. Profile cần quy định rõ loại token được chấp nhận, lớp bảo vệ bên ngoài và có cho phép nested JWT hay không.
+Do not guess nested JWTs by counting dots in an arbitrary string. The profile must explicitly specify the accepted token types, outer protection layer, and whether nested JWTs are allowed.
 
-### 1.4. Không nhầm JWT với mọi chuỗi có ba phần
+### 1.4. Do Not Confuse Any Three-Part String with a JWT
 
-Một chuỗi có hai dấu chấm không tự động là JWT hợp lệ. Tương tự, một chuỗi có năm phần cũng không tự động là JWE hợp lệ. Cần kiểm tra:
+A string with two dots is not automatically a valid JWT. Likewise, a five-part string is not automatically a valid JWE. You must verify:
 
-- Đúng compact serialization mà endpoint cho phép.
-- Số segment và vị trí segment.
-- Base64url hợp lệ ở những segment phải mã hóa.
-- JOSE Header là JSON object hợp lệ.
-- Payload có cấu trúc phù hợp với token profile.
-- Chữ ký/MAC hoặc authentication tag được xác minh.
-- Issuer, audience, thời hạn, loại token và policy được đáp ứng.
+- Exact compact serialization permitted by the endpoint.
+- Segment count and segment positions.
+- Valid Base64url in segments required to be encoded.
+- JOSE Header is a valid JSON object.
+- Payload has a structure matching the token profile.
+- Signature/MAC or authentication tag is verified.
+- Issuer, audience, lifetime, token type, and policy are satisfied.
 
-## 2. Token thiếu phần hoặc thừa phần
+## 2. Tokens with Missing or Extra Segments
 
-Lỗi segment là lớp kiểm tra cấu trúc đầu tiên. Nếu parser tự bỏ dấu chấm thừa, tự nối segment hoặc bỏ qua phần dư, nó có thể xác minh một chuỗi khác với chuỗi mà thành phần trước đó đã xử lý.
+Segment validation is the first structural check. If a parser silently drops extra dots, joins segments, or ignores trailing parts, it may verify a different string than an upstream component processed.
 
-### 2.1. Ví dụ JWS malformed
+### 2.1. Malformed JWS Examples
 
-| Chuỗi minh họa | Vấn đề |
+| Illustrative String | Issue |
 | --- | --- |
-| header.payload | Thiếu segment chữ ký |
-| header | Không có dấu phân cách |
-| .payload.signature | Protected header rỗng |
-| header..signature | Payload rỗng; không phù hợp JWT claims set thông thường |
-| header.payload. | Chữ ký rỗng; không được chấp nhận trong profile access token có xác minh chữ ký |
-| header.payload.signature.extra | Thừa segment |
-| header.payload.signature. | Có dấu phân cách và segment dư |
-| header..signature..extra | Có nhiều segment rỗng và sai số lượng |
+| header.payload | Missing signature segment |
+| header | No separators |
+| .payload.signature | Empty protected header |
+| header..signature | Empty payload; unsuitable for standard JWT Claims Sets |
+| header.payload. | Empty signature; unacceptable in access token profiles requiring signature verification |
+| header.payload.signature.extra | Extra segment |
+| header.payload.signature. | Trailing separator and extra segment |
+| header..signature..extra | Multiple empty segments and wrong count |
 
-Các từ header, payload và signature trong bảng chỉ là placeholder, không phải Base64url hợp lệ.
+The words header, payload, and signature in this table are placeholders, not valid Base64url.
 
-### 2.2. Ví dụ JWE malformed
+### 2.2. Malformed JWE Examples
 
-| Chuỗi minh họa | Vấn đề |
+| Illustrative String | Issue |
 | --- | --- |
-| h.ek.iv.ciphertext | Thiếu authentication tag |
-| h.ek.iv.ciphertext.tag.extra | Thừa segment |
-| h.ek.iv | Thiếu ciphertext và tag |
-| h.ek.iv.ciphertext.tag | Đúng số phần; vẫn phải kiểm tra từng segment và thuật toán |
-| h..iv.ciphertext.tag | Encrypted Key rỗng; có thể hợp lệ ở một số key management mode |
+| h.ek.iv.ciphertext | Missing authentication tag |
+| h.ek.iv.ciphertext.tag.extra | Extra segment |
+| h.ek.iv | Missing ciphertext and tag |
+| h.ek.iv.ciphertext.tag | Correct part count; each segment and algorithm must still be verified |
+| h..iv.ciphertext.tag | Empty Encrypted Key; may be valid in certain key management modes |
 
-Điểm quan trọng: không phải mọi segment rỗng đều có cùng ý nghĩa. Parser phải áp dụng quy tắc theo loại serialization và thuật toán đã được cấu hình. Ví dụ encrypted-key segment của một số JWE key management mode có thể rỗng; nhưng protected header rỗng không thể cung cấp JOSE Header hợp lệ.
+Key point: not all empty segments have the same meaning. The parser must apply rules according to the configured serialization and algorithm. For instance, the encrypted-key segment of certain JWE key management modes can be empty, whereas an empty protected header cannot supply a valid JOSE Header.
 
-### 2.3. Split phải giữ nguyên segment rỗng
+### 2.3. Splitting Must Preserve Empty Segments
 
-Một lỗi triển khai phổ biến là dùng hàm split tự loại bỏ phần tử rỗng. Khi đó:
+A common implementation bug is using a split function that drops empty elements. When that happens:
 
 ~~~text
 header..signature
 ~~~
 
-có thể bị biến thành hai phần tử thay vì ba segment. Parser sau đó có thể xử lý sai vị trí segment.
+can become two elements instead of three segments. The parser may then misinterpret segment positions.
 
-Quy tắc:
+Rules:
 
-- Tách theo dấu chấm nhưng giữ nguyên phần tử rỗng.
-- Không trim chuỗi trước khi kiểm tra.
-- Không bỏ dấu chấm đầu/cuối.
-- Không tự ghép các segment dư.
-- Kiểm tra chính xác số segment theo serialization đã chọn.
-- Từ chối nếu token có cấu trúc không được profile hỗ trợ.
+- Split on dots while preserving empty elements.
+- Do not trim the string before checking.
+- Do not strip leading/trailing dots.
+- Do not automatically join extra segments.
+- Check the exact segment count for the chosen serialization.
+- Reject if the token structure is unsupported by the profile.
 
-### 2.4. Detached payload và unsecured JWS
+### 2.4. Detached Payload and Unsecured JWS
 
-JWS có một số dạng sử dụng đặc biệt, ví dụ detached payload hoặc unsecured JWS. Những dạng đó không nên được tự động chấp nhận như access JWT thông thường.
+JWS has special usage forms, such as detached payloads or unsecured JWS. These forms should not be automatically accepted as regular access JWTs.
 
-- Detached payload cần dữ liệu ngoài và quy tắc xác minh riêng; JWT claims set thông thường không nên được xử lý như payload rỗng.
-- JWS với alg là none không cung cấp chữ ký để xác minh. Profile access token an toàn phải từ chối dạng unsecured này.
-- Tùy chọn unencoded payload với tham số b64=false của RFC 7797 không được phép dùng cho JWT; không chấp nhận cách diễn giải này trong JWT parser.
-- Nếu hệ thống không chủ đích hỗ trợ các dạng đặc biệt, hãy từ chối thay vì cố gắng sửa token.
+- Detached payloads require external data and dedicated verification rules; standard JWT Claims Sets should not be treated as empty payloads.
+- JWS with alg set to none provides no signature to verify. Secure access-token profiles must reject this unsecured form.
+- The unencoded payload option with b64=false from RFC 7797 is disallowed for JWTs; do not accept this interpretation in a JWT parser.
+- If the system does not intentionally support special forms, reject them rather than trying to repair the token.
 
-## 3. Base64url là encoding bắt buộc của các segment compact
+## 3. Base64url Is Mandatory for Compact Segments
 
-JWS/JWE Compact Serialization dùng Base64url encoding cho các phần được quy định. Base64url khác Base64 thông thường ở bảng chữ cái và cách xử lý padding.
+JWS/JWE Compact Serialization uses Base64url encoding for the specified parts. Base64url differs from standard Base64 in its alphabet and padding rules.
 
-### 3.1. Bảng chữ cái Base64url
+### 3.1. The Base64url Alphabet
 
-Base64url sử dụng:
+Base64url uses:
 
 ~~~text
 A-Z
@@ -167,15 +167,15 @@ a-z
 _
 ~~~
 
-Khác với Base64 thông thường:
+Differences from standard Base64:
 
-| Base64 thông thường | Base64url |
+| Standard Base64 | Base64url |
 | --- | --- |
 | + | - |
 | / | _ |
-| Có thể dùng padding = | Compact JWT bỏ padding ở cuối |
+| May use = padding | Compact JWT omits trailing padding |
 
-Các ký tự sau không thuộc bảng chữ cái Base64url compact:
+The following characters do not belong to the compact Base64url alphabet:
 
 ~~~text
 +
@@ -187,125 +187,125 @@ CR
 LF
 ~~~
 
-Một decoder dễ dãi có thể chấp nhận chúng hoặc tự sửa chuỗi. Hành vi đó tạo khác biệt giữa các parser.
+A lenient decoder might accept them or silently fix the string. That behavior creates discrepancies across parsers.
 
-### 3.2. Kiểm tra độ dài
+### 3.2. Length Checks
 
-Với Base64/Base64url, độ dài encoded có một số ràng buộc. Độ dài modulo 4 bằng 1 là không hợp lệ vì không thể biểu diễn một chuỗi byte hợp lệ theo cách mã hóa chuẩn.
+For Base64/Base64url, encoded lengths have structural constraints. A length modulo 4 equal to 1 is invalid because it cannot represent a valid byte sequence under standard encoding.
 
-Ví dụ:
+For example:
 
-| Độ dài encoded modulo 4 | Nhận xét |
+| Encoded Length Modulo 4 | Notes |
 | --- | --- |
-| 0 | Có thể hợp lệ |
-| 2 | Có thể hợp lệ; tương ứng phần byte cuối |
-| 3 | Có thể hợp lệ; tương ứng phần byte cuối |
-| 1 | Không hợp lệ |
+| 0 | Potentially valid |
+| 2 | Potentially valid; corresponds to trailing partial byte |
+| 3 | Potentially valid; corresponds to trailing partial byte |
+| 1 | Invalid |
 
-Kiểm tra modulo chỉ là một bước. Chuỗi vẫn phải dùng đúng bảng chữ cái, có cấu trúc hợp lệ và giải mã thành dữ liệu đúng định dạng.
+The modulo check is only one step. The string must still use the right alphabet, have valid structure, and decode into properly formatted data.
 
-### 3.3. Không tự chấp nhận Base64 thông thường
+### 3.3. Never Silently Accept Standard Base64
 
-Các chuỗi chứa +, / hoặc = có thể được decoder Base64 thông thường chấp nhận, nhưng không phải dạng Base64url compact chuẩn.
+Strings containing +, /, or = may be accepted by standard Base64 decoders, yet they are not valid compact Base64url.
 
-Không nên:
+Do not:
 
-- Thay + thành - và / thành _ một cách âm thầm.
-- Bỏ mọi ký tự không hợp lệ rồi tiếp tục decode.
-- Tự xóa whitespace.
-- Chấp nhận padding tùy ý.
-- Dùng decoder MIME có thể bỏ qua CR/LF.
-- Dùng decoder tolerant mà không kiểm tra đầu vào trước.
+- Silently replace + with - and / with _.
+- Skip invalid characters and continue decoding.
+- Automatically strip whitespace.
+- Accept arbitrary padding.
+- Use a MIME decoder that ignores CR/LF.
+- Use a tolerant decoder without validating the input first.
 
-Nếu endpoint hỗ trợ một định dạng khác, hãy khai báo profile riêng. Không nới lỏng parser JWT compact để phục vụ dữ liệu không đúng định dạng.
+If an endpoint supports another format, declare a separate profile. Do not relax the compact JWT parser to accommodate malformed inputs.
 
-### 3.4. Padding phải theo đúng serialization
+### 3.4. Padding Must Conform to Serialization
 
-Base64url encoding trong compact serialization bỏ các ký tự padding ở cuối. Một số decoder tổng quát tự thêm padding để giải mã; việc thêm padding nội bộ có thể là bước kỹ thuật cần thiết, nhưng đầu vào vẫn phải được kiểm tra là dạng compact không padding.
+Base64url encoding in compact serialization omits trailing padding characters. Some general-purpose decoders add padding internally to decode; adding padding internally can be a valid implementation step, provided the input is still validated to be unpadded compact form.
 
-Phân biệt:
+Distinguish:
 
-- **Đầu vào:** kiểm tra alphabet và quy tắc không padding theo serialization.
-- **Decoder nội bộ:** có thể bổ sung padding cần thiết trong bộ nhớ để giải mã.
-- **Đầu ra kiểm tra:** không ghi lại token đã “sửa” rồi coi nó là token gốc.
+- **Input:** check alphabet and no-padding rules per serialization.
+- **Internal decoder:** may append necessary padding in memory for decoding.
+- **Validation output:** never store a "repaired" token and treat it as the original token.
 
-Không biến một chuỗi malformed thành token khác mà không có quy tắc giao thức rõ ràng.
+Do not transform a malformed string into another token without an explicit protocol rule.
 
-## 4. Kiểm tra Base64url nghiêm ngặt
+## 4. Strict Base64url Validation
 
-Một quy trình giải mã an toàn:
+A safe decoding workflow:
 
-1. Xác định segment đang giải mã và loại dữ liệu mong đợi.
-2. Kiểm tra segment không chứa ký tự ngoài alphabet Base64url cho phép.
-3. Kiểm tra độ dài không rơi vào trường hợp modulo 4 bằng 1.
-4. Kiểm tra quy tắc padding của compact serialization.
-5. Giải mã bằng decoder strict.
-6. Nếu profile yêu cầu biểu diễn canonical, mã hóa lại và so sánh với đầu vào.
-7. Kiểm tra kích thước dữ liệu sau decode.
-8. Chỉ chuyển bytes sang bước tiếp theo nếu mọi điều kiện đạt.
+1. Identify the segment being decoded and the expected data type.
+2. Verify the segment contains no characters outside the allowed Base64url alphabet.
+3. Verify length modulo 4 is not equal to 1.
+4. Verify the compact serialization no-padding rule.
+5. Decode using a strict decoder.
+6. If the profile requires canonical representation, re-encode and compare against the input.
+7. Verify the decoded byte size.
+8. Pass bytes to the next stage only if all checks pass.
 
-### 4.1. Canonical encoding và nhiều biểu diễn
+### 4.1. Canonical Encoding and Multiple Representations
 
-Một số decoder có thể chấp nhận các chuỗi khác nhau nhưng tạo ra cùng bytes do không kiểm tra các bit dư cuối hoặc padding không chuẩn. Nếu gateway và resource server có quy tắc khác nhau, một token có thể có nhiều cách biểu diễn văn bản.
+Some decoders accept distinct strings that produce the same bytes by ignoring trailing unused bits or non-standard padding. If a gateway and a resource server follow different rules, a single token can have multiple textual representations.
 
-Để giảm parser differential:
+To reduce parser differentials:
 
-- Dùng decoder strict theo Base64url.
-- Không chấp nhận ký tự thay thế hoặc padding ngoài profile.
-- Có thể yêu cầu canonical encoding bằng cách re-encode và so sánh nếu thư viện/profile hỗ trợ đúng.
-- Dùng cùng quy tắc tại mọi thành phần xử lý token.
+- Use a strict Base64url decoder.
+- Reject substitute characters or out-of-profile padding.
+- Require canonical encoding by re-encoding and comparing if the library/profile supports it cleanly.
+- Apply the same rules across all token-processing components.
 
-Canonical check không thay thế kiểm tra chữ ký. Nó chỉ giúp thống nhất cách biểu diễn segment.
+Canonical checks do not replace signature verification; they only enforce consistent segment representation.
 
-### 4.2. Không URL-decode token một cách tùy tiện
+### 4.2. Do Not Arbitrarily URL-Decode Tokens
 
-JWT compact thường được truyền trong Authorization header. Nếu token bị percent-encode hoặc URL-decode tùy tiện, chuỗi có thể thay đổi trước khi xác minh.
+Compact JWTs are typically carried in the Authorization header. If a token is arbitrarily percent-encoded or URL-decoded, the string can change before verification.
 
-- Không URL-decode Authorization header theo thói quen xử lý query string.
-- Không chuyển -/_ thành +//.
-- Không trim whitespace rồi coi kết quả là token gốc.
-- Nếu token được nhận từ một transport khác, phải quy định encoding của transport đó và chuyển đổi đúng một lần ở ranh giới.
+- Do not URL-decode the Authorization header out of query-string habits.
+- Do not convert -/_ into +//.
+- Do not trim whitespace and treat the result as the original token.
+- If a token arrives via another transport, define that transport's encoding and decode exactly once at the boundary.
 
-## 5. UTF-8 không hợp lệ sau khi giải mã
+## 5. Invalid UTF-8 After Decoding
 
-Base64url chỉ chuyển bytes sang dạng text an toàn để truyền. Sau khi decode, JOSE Header và JWT Claims Set được biểu diễn bằng JSON text mã hóa UTF-8 theo các tiêu chuẩn liên quan.
+Base64url only converts bytes into transmission-safe text. Once decoded, the JOSE Header and JWT Claims Set are represented as UTF-8 encoded JSON text per the relevant standards.
 
-Một decoder có thể trả bytes hợp lệ về mặt Base64url nhưng bytes đó không phải UTF-8 hợp lệ.
+A decoder may return valid Base64url bytes that do not form valid UTF-8.
 
-### 5.1. Các trường hợp UTF-8 lỗi
+### 5.1. UTF-8 Error Cases
 
-- Byte sequence bị cắt giữa một ký tự nhiều byte.
-- Continuation byte xuất hiện sai vị trí.
+- Byte sequence truncated mid-way through a multi-byte character.
+- Continuation byte in an invalid position.
 - Overlong encoding.
-- Encoding surrogate không hợp lệ.
-- Code point vượt giới hạn Unicode.
-- Payload chứa bytes ngẫu nhiên do segment bị hỏng.
+- Invalid surrogate encoding.
+- Code points exceeding the Unicode range.
+- Payload containing random bytes from segment corruption.
 
-Nếu runtime tự thay bytes lỗi bằng ký tự replacement, hai parser có thể nhận được nội dung khác nhau. Với header và JWT claims JSON, nên dùng UTF-8 decoder strict và từ chối chuỗi không hợp lệ.
+If the runtime replaces invalid bytes with a replacement character, two parsers may receive different content. For headers and JWT claims JSON, use a strict UTF-8 decoder and reject invalid sequences.
 
-### 5.2. Không dùng charset mặc định của máy
+### 5.2. Never Use the Machine Default Charset
 
-Không chuyển bytes sang text bằng charset mặc định của hệ điều hành hoặc process. Charset mặc định có thể khác giữa máy phát triển, container và production.
+Do not convert bytes to text using the OS or process default charset. Default charsets vary across developer machines, containers, and production environments.
 
-Quy tắc:
+Rules:
 
-- Decode JSON bytes bằng UTF-8 rõ ràng.
-- Từ chối chuỗi UTF-8 lỗi.
-- Không tự chuyển đổi Latin-1, Windows-1252 hoặc charset khác sang UTF-8.
-- Không chuẩn hóa payload theo locale.
-- Không thay ký tự lỗi bằng dấu hỏi hoặc replacement character rồi tiếp tục xác minh.
+- Decode JSON bytes explicitly as UTF-8.
+- Reject invalid UTF-8 sequences.
+- Never silently convert Latin-1, Windows-1252, or other charsets to UTF-8.
+- Never normalize payloads according to locale.
+- Never replace invalid characters with question marks or replacement characters and continue verification.
 
-### 5.3. BOM và JSON text
+### 5.3. BOM and JSON Text
 
-JSON được trao đổi giữa các hệ thống dùng UTF-8. RFC 8259 quy định generator không được thêm BOM vào JSON text; parser có thể bỏ qua BOM để tương thích. Trong security profile, nên thống nhất chính sách BOM giữa các thành phần và ưu tiên từ chối BOM nếu profile yêu cầu JSON UTF-8 không BOM, tránh hai parser diễn giải khác nhau.
+JSON exchanged between systems uses UTF-8. RFC 8259 states generators must not add a BOM to JSON text; parsers may ignore BOM for compatibility. In security profiles, harmonize BOM policy across components and prefer rejecting BOM when the profile requires BOM-free UTF-8 JSON to prevent differing parser interpretations.
 
-## 6. JSON Header và Claims Set phải đúng cấu trúc
+## 6. JSON Header and Claims Set Must Be Well-Structured
 
-Sau khi Base64url decode và UTF-8 decode, JOSE Header và JWT Claims Set phải được parse như JSON theo profile.
+After Base64url decoding and UTF-8 decoding, the JOSE Header and JWT Claims Set must be parsed as JSON per profile.
 
-### 6.1. Header phải là JSON object
+### 6.1. Header Must Be a JSON Object
 
-Ví dụ header hợp lệ về cấu trúc:
+Example structurally valid header:
 
 ~~~json
 {
@@ -315,7 +315,7 @@ Ví dụ header hợp lệ về cấu trúc:
 }
 ~~~
 
-Các dạng sau không phải JOSE Header object hợp lệ:
+The following are not valid JOSE Header objects:
 
 ~~~json
 ["RS256", "JWT"]
@@ -334,11 +334,11 @@ null
   "alg": "RS256",
 ~~~
 
-Parser không được tự chuyển array/string/null thành object hoặc bỏ qua phần JSON bị thiếu.
+The parser must never coerce arrays/strings/null into objects or ignore truncated JSON.
 
-### 6.2. JWT Claims Set phải là JSON object
+### 6.2. JWT Claims Set Must Be a JSON Object
 
-Payload của JWT Claims Set là JSON object chứa các claim names và values. Ví dụ:
+The payload of a JWT Claims Set is a JSON object containing claim names and values. Example:
 
 ~~~json
 {
@@ -349,7 +349,7 @@ Payload của JWT Claims Set là JSON object chứa các claim names và values.
 }
 ~~~
 
-Các payload sau phải bị từ chối như JWT Claims Set:
+The following payloads must be rejected as a JWT Claims Set:
 
 ~~~json
 ["user-01", "admin"]
@@ -367,40 +367,40 @@ Các payload sau phải bị từ chối như JWT Claims Set:
 null
 ~~~
 
-Không tự bọc array/string thành object hoặc tự tạo claims mặc định.
+Never wrap arrays/strings into objects or synthesize default claims.
 
-### 6.3. JSON không cho phép comment hoặc dấu phẩy thừa
+### 6.3. JSON Disallows Comments and Trailing Commas
 
-JSON chuẩn không cho phép comment kiểu JavaScript, trailing comma hoặc cú pháp mở rộng riêng của một parser.
+Standard JSON disallows JavaScript-style comments, trailing commas, or parser-specific syntax extensions.
 
-Ví dụ sai:
+Invalid example:
 
 ~~~json
 {
-  "sub": "demo-user-01", // comment không hợp lệ
+  "sub": "demo-user-01", // invalid comment
   "aud": "https://api.example",
 }
 ~~~
 
-Một parser permissive có thể chấp nhận trong khi parser khác từ chối. Token cần được tạo bằng JSON serializer chuẩn và được parse bằng chế độ strict.
+A permissive parser may accept this while another rejects it. Tokens must be produced with a standard JSON serializer and parsed in strict mode.
 
-### 6.4. Từ chối trailing data
+### 6.4. Reject Trailing Data
 
-Một JSON document hợp lệ không được theo sau bởi một JSON fragment hoặc ký tự tùy ý mà parser âm thầm bỏ qua.
+A valid JSON document must not be followed by another JSON fragment or arbitrary characters that a parser silently ignores.
 
-Ví dụ:
+Example:
 
 ~~~text
 {"sub":"demo-user-01"} {"role":"admin"}
 ~~~
 
-Nếu parser chỉ đọc object đầu tiên và bỏ qua phần còn lại, thành phần khác có thể đọc object thứ hai hoặc báo lỗi. Phải yêu cầu toàn bộ byte sequence là đúng một JSON document, không có trailing non-whitespace data ngoài quy tắc JSON.
+If one parser reads only the first object and ignores the rest, another component might read the second object or error out. Require the entire byte sequence to be exactly one JSON document with no trailing non-whitespace data outside JSON rules.
 
-## 7. Duplicate member names và JSON mơ hồ
+## 7. Duplicate Member Names and Ambiguous JSON
 
-RFC 8259 khuyến nghị tên member trong object nên duy nhất; RFC 7519 yêu cầu Claim Names trong JWT Claims Set phải duy nhất. JOSE Header cũng có yêu cầu uniqueness theo JWS/JWE.
+RFC 8259 recommends that member names in an object be unique; RFC 7519 requires Claim Names in a JWT Claims Set to be unique. JOSE Headers carry a similar uniqueness requirement under JWS/JWE.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -409,7 +409,7 @@ Ví dụ:
 }
 ~~~
 
-Hoặc claims:
+Or claims:
 
 ~~~json
 {
@@ -419,15 +419,15 @@ Hoặc claims:
 }
 ~~~
 
-Các parser có thể giữ giá trị đầu, giá trị cuối hoặc từ chối. Chính sách an toàn nên từ chối duplicate member names sau khi giải mã JSON escapes, ở mọi cấp object.
+Parsers may keep the first value, keep the last value, or reject. A safe policy should reject duplicate member names after decoding JSON escapes at every object level.
 
-Không chỉ quét raw text để tìm tên lặp. Hai cách viết khác nhau có thể giải mã thành cùng một JSON string. Duplicate detection cần dựa trên tên member sau khi JSON string escape được giải mã.
+Do not merely scan raw text for repeated names. Two different textual representations can decode into the same JSON string. Duplicate detection must compare member names after JSON string escapes are decoded.
 
-## 8. JSON number và kiểu dữ liệu bất thường
+## 8. JSON Numbers and Unusual Data Types
 
-JSON number không đồng nghĩa với mọi chuỗi có thể ép thành số. JWT claims có schema và ngữ nghĩa riêng.
+A JSON number is not synonymous with any string convertible to a number. JWT claims have dedicated schemas and semantics.
 
-Ví dụ các kiểu sai:
+Examples of wrong types:
 
 ~~~json
 {
@@ -437,121 +437,121 @@ Ví dụ các kiểu sai:
 }
 ~~~
 
-Nếu profile yêu cầu NumericDate, exp/nbf/iat phải có kiểu number hợp lệ. Không tự ép string thành number hoặc boolean thành 0/1.
+If the profile requires NumericDate, exp/nbf/iat must be valid JSON numbers. Do not automatically coerce strings to numbers or booleans to 0/1.
 
-Các giá trị như NaN và Infinity không phải JSON number hợp lệ theo RFC 8259. Parser phải từ chối chúng thay vì chấp nhận extension của một runtime.
+Values like NaN and Infinity are not valid JSON numbers per RFC 8259. Parsers must reject them instead of accepting runtime extensions.
 
-Ngoài ra, cần kiểm tra:
+Additionally, test:
 
-- Miền số mà runtime có thể biểu diễn chính xác.
+- Numeric range accurately representable by the runtime.
 - Overflow/underflow.
-- Số rất lớn hoặc rất nhỏ.
-- Precision của fractional NumericDate.
-- Giá trị ngoài miền hợp lý của profile.
+- Very large or very small numbers.
+- Precision of fractional NumericDate values.
+- Values outside reasonable profile bounds.
 
-Không để một parser làm tròn số còn parser khác giữ chính xác số đó.
+Do not let one parser round a number while another keeps it exact.
 
-## 9. JWE cần kiểm tra theo thứ tự khác JWS
+## 9. JWE Requires a Different Verification Order Than JWS
 
-Với JWS, payload có thể được Base64url decode trước khi xác minh chữ ký để chuẩn bị xử lý, nhưng claims chưa được tin cậy cho tới khi chữ ký/MAC hợp lệ.
+For JWS, the payload may be Base64url-decoded prior to signature verification to prepare processing, but claims must not be trusted until the signature/MAC is valid.
 
-Với JWE, payload là ciphertext. Không thể parse JWT Claims Set trước khi giải mã và xác minh authentication tag.
+For JWE, the payload is ciphertext. You cannot parse a JWT Claims Set before decrypting and verifying the authentication tag.
 
-### 9.1. Luồng xử lý JWS
+### 9.1. JWS Processing Flow
 
-1. Kiểm tra compact serialization có đúng ba segment theo profile.
-2. Kiểm tra Base64url và decode protected header.
-3. Parse header strict như JSON object; coi mọi giá trị là chưa tin cậy.
-4. Chọn thuật toán/khóa theo cấu hình trust, không theo chỉ thị tùy ý từ token.
-5. Xác minh chữ ký/MAC.
-6. Chỉ sau khi xác minh thành công mới chấp nhận payload là claims đáng tin.
-7. Decode payload bằng UTF-8 strict và parse JSON Claims Set strict.
-8. Kiểm tra issuer, audience, thời hạn, token type và authorization policy.
+1. Verify compact serialization has exactly three segments per profile.
+2. Validate Base64url and decode the protected header.
+3. Strictly parse the header as a JSON object; treat all values as untrusted.
+4. Select algorithm/key from trust configuration, not arbitrary token directives.
+5. Verify signature/MAC.
+6. Only after verification succeeds, accept the payload as trusted claims.
+7. Decode payload with strict UTF-8 and strictly parse the JSON Claims Set.
+8. Validate issuer, audience, lifetime, token type, and authorization policy.
 
-### 9.2. Luồng xử lý JWE
+### 9.2. JWE Processing Flow
 
-1. Kiểm tra compact serialization có đúng năm segment theo profile.
-2. Decode và parse protected header strict.
-3. Kiểm tra thuật toán key management và content encryption trong allowlist.
-4. Chọn khóa giải mã từ cấu hình tin cậy.
-5. Giải mã và xác minh authentication tag thành công.
-6. Chỉ sau khi authenticated decryption thành công mới sử dụng plaintext.
-7. Nếu plaintext là JWT lồng nhau, xác minh lớp JWT bên trong theo profile.
-8. Nếu plaintext là JWT Claims Set, decode/parse JSON strict và kiểm tra claims.
+1. Verify compact serialization has exactly five segments per profile.
+2. Decode and strictly parse the protected header.
+3. Verify key management and content encryption algorithms are in the allowlist.
+4. Select the decryption key from trusted configuration.
+5. Decrypt and verify the authentication tag successfully.
+6. Only after authenticated decryption succeeds, use the plaintext.
+7. If plaintext is a nested JWT, verify the inner JWT layer per profile.
+8. If plaintext is a JWT Claims Set, decode/parse JSON strictly and validate claims.
 
-Không parse hoặc sử dụng plaintext JWE trước khi authentication tag được xác minh. Không trả lỗi chi tiết khác nhau làm lộ thông tin về key, padding hoặc quá trình giải mã cho bên ngoài.
+Never parse or use JWE plaintext before the authentication tag is verified. Never return distinct detailed errors that leak information about keys, padding, or decryption stages externally.
 
-## 10. Giới hạn tài nguyên khi parse token
+## 10. Resource Limits When Parsing Tokens
 
-Một token malformed có thể được dùng để tiêu tốn CPU, memory hoặc kết nối mạng ngay cả khi cuối cùng bị từ chối.
+A malformed token can be used to exhaust CPU, memory, or network connections even when ultimately rejected.
 
-### 10.1. Giới hạn ở compact token
+### 10.1. Compact Token Limits
 
-- Tổng độ dài token.
-- Độ dài từng segment.
-- Số lượng segment.
-- Độ dài header và payload sau decode.
-- Số lượng request xác minh đồng thời.
-- Thời gian tối đa cho parse/verify.
+- Total token length.
+- Individual segment length.
+- Number of segments.
+- Decoded header and payload sizes.
+- Concurrent verification request count.
+- Maximum time allowed for parse/verify.
 
-### 10.2. Giới hạn JSON
+### 10.2. JSON Limits
 
-- Độ sâu lồng nhau.
-- Số lượng object member.
-- Số lượng phần tử array.
-- Độ dài string.
-- Kích thước number.
-- Tổng số node trong document.
+- Nesting depth.
+- Number of object members.
+- Number of array elements.
+- String length.
+- Number size/length.
+- Total nodes in the document.
 
-### 10.3. Giới hạn JWE và compression
+### 10.3. JWE and Compression Limits
 
-Nếu profile hỗ trợ compression:
+If the profile supports compression:
 
-- Giới hạn kích thước plaintext sau giải nén.
-- Giới hạn tỷ lệ giải nén.
-- Chống decompression bomb.
-- Chỉ hỗ trợ compression algorithm được cho phép.
-- Không giải nén trước khi authenticated decryption hoàn tất.
-- Từ chối dữ liệu vượt giới hạn thay vì cấp thêm memory vô hạn.
+- Limit plaintext size after decompression.
+- Limit decompression ratio.
+- Protect against decompression bombs.
+- Support only permitted compression algorithms.
+- Never decompress before authenticated decryption finishes.
+- Reject inputs exceeding limits instead of allocating unbounded memory.
 
-Nếu ứng dụng không cần compression, nên từ chối extension đó theo profile.
+If the application does not need compression, reject that extension per profile.
 
-### 10.4. Giới hạn network và key lookup
+### 10.4. Network and Key Lookup Limits
 
-Malformed header không được kích hoạt fetch URL tùy ý. Khi cần lấy JWKS:
+Malformed headers must not trigger fetching arbitrary URLs. When fetching JWKS:
 
-- Issuer phải được tra trong allowlist.
-- JWKS endpoint phải đến từ trust profile.
-- Unknown kid refresh có rate limit và chống request storm.
-- Có timeout, response-size limit và redirect policy.
-- Không để mỗi token malformed tạo một network request không giới hạn.
+- Issuer must be looked up in an allowlist.
+- JWKS endpoint must come from the trust profile.
+- Unknown kid refreshes must be rate-limited and protected against request storms.
+- Enforce timeouts, response-size limits, and redirect policies.
+- Never allow every malformed token to trigger unbounded network requests.
 
-## 11. Quy trình parse và xác minh an toàn
+## 11. Safe Parsing and Verification Workflow
 
 ~~~mermaid
 flowchart TD
-    A["Nhận compact token"] --> B["Giới hạn kích thước và ký tự đầu vào"]
-    B --> C["Xác định profile JWS/JWE được phép"]
-    C --> D["Kiểm tra số segment và vị trí segment"]
-    D --> E{"Segment hợp lệ?"}
-    E -- "Không" --> X["Từ chối"]
-    E -- "Có" --> F["Base64url strict decode"]
-    F --> G{"Decode hợp lệ?"}
-    G -- "Không" --> X
-    G -- "Có" --> H["UTF-8 strict và JSON strict cho header"]
-    H --> I{"Header là object hợp lệ?"}
-    I -- "Không" --> X
-    I -- "Có" --> J["Xác minh JWS hoặc authenticated decrypt JWE"]
-    J --> K{"Mật mã hợp lệ?"}
-    K -- "Không" --> X
-    K -- "Có" --> L["Parse claims JSON strict"]
-    L --> M{"Claims Set hợp lệ?"}
-    M -- "Không" --> X
-    M -- "Có" --> N["Kiểm tra issuer, audience, thời gian và profile"]
-    N --> O["Authorization trên tài nguyên"]
+    A["Receive compact token"] --> B["Limit input size and characters"]
+    B --> C["Identify permitted JWS/JWE profile"]
+    C --> D["Validate segment count and positions"]
+    D --> E{"Valid segments?"}
+    E -- "No" --> X["Reject"]
+    E -- "Yes" --> F["Strict Base64url decode"]
+    F --> G{"Valid decode?"}
+    G -- "No" --> X
+    G -- "Yes" --> H["Strict UTF-8 and strict JSON for header"]
+    H --> I{"Header is valid object?"}
+    I -- "No" --> X
+    I -- "Yes" --> J["Verify JWS or authenticated decrypt JWE"]
+    J --> K{"Cryptography valid?"}
+    K -- "No" --> X
+    K -- "Yes" --> L["Strict JSON parse claims"]
+    L --> M{"Valid Claims Set?"}
+    M -- "No" --> X
+    M -- "Yes" --> N["Validate issuer, audience, time, and profile"]
+    N --> O["Authorization on resource"]
 ~~~
 
-### 11.1. Pseudocode trung lập ngôn ngữ
+### 11.1. Language-Neutral Pseudocode
 
 ~~~text
 function parse_and_validate_compact_jwt(token, profile):
@@ -599,287 +599,287 @@ function parse_and_validate_compact_jwt(token, profile):
     return authorize_using_verified_claims(claims)
 ~~~
 
-Pseudocode minh họa các bước chính. Thư viện thực tế có thể kết hợp parse và verify theo API riêng. Điều bắt buộc là không dùng claims chưa xác minh để cấp quyền, không nới lỏng parser và không bỏ qua kiểm tra authentication tag của JWE.
+This pseudocode illustrates the core steps. Actual libraries may combine parsing and verification according to their own APIs. What is mandatory is never using unverified claims for authorization, never relaxing the parser, and never skipping JWE authentication tag verification.
 
-## 12. Phân biệt malformed token với token hợp lệ về cú pháp nhưng không hợp lệ về bảo mật
+## 12. Distinguishing Malformed Tokens from Syntactically Valid but Insecure Tokens
 
-Không phải mọi lỗi JWT đều là lỗi cấu trúc.
+Not every JWT failure is a structural failure.
 
-| Nhóm lỗi | Ví dụ | Lớp xử lý |
+| Error Class | Example | Processing Layer |
 | --- | --- | --- |
-| Compact syntax | Thiếu/thừa segment, dấu chấm sai | Parser compact |
-| Base64url | Ký tự sai, padding không hợp lệ, length modulo 4 bằng 1 | Decoder strict |
-| Text encoding | UTF-8 không hợp lệ | UTF-8 decoder |
-| JSON syntax | Thiếu ngoặc, trailing comma, comment, trailing data | JSON parser |
-| JSON semantics | Root không phải object, duplicate member | Schema/strict parser |
-| JOSE header policy | alg không được phép, crit không hỗ trợ | JOSE validation |
-| Cryptographic | Chữ ký sai, tag sai, key không phù hợp | JWS/JWE verification |
-| JWT claims | Sai iss/aud, hết hạn, thiếu claim bắt buộc | JWT profile validation |
-| Authorization | Thiếu scope hoặc không có quyền trên tài nguyên | Authorization policy |
+| Compact syntax | Missing/extra segment, invalid dots | Compact parser |
+| Base64url | Invalid characters, invalid padding, length modulo 4 equals 1 | Strict decoder |
+| Text encoding | Invalid UTF-8 | UTF-8 decoder |
+| JSON syntax | Missing braces, trailing comma, comments, trailing data | JSON parser |
+| JSON semantics | Root not an object, duplicate members | Schema/strict parser |
+| JOSE header policy | Disallowed alg, unsupported crit | JOSE validation |
+| Cryptographic | Invalid signature, invalid tag, incompatible key | JWS/JWE verification |
+| JWT claims | Wrong iss/aud, expired, missing required claim | JWT profile validation |
+| Authorization | Missing scope or no permission on resource | Authorization policy |
 
-Phân lớp lỗi giúp nhóm phát triển tìm đúng nguyên nhân mà không làm lộ chi tiết nhạy cảm ra response.
+Error classification helps engineering teams pinpoint root causes without leaking sensitive details in responses.
 
-### 12.1. Response bên ngoài nên thống nhất
+### 12.1. External Responses Should Be Uniform
 
-Với client không đáng tin, không nên tiết lộ quá nhiều chi tiết như:
+To untrusted clients, do not disclose excessive details such as:
 
-- Header JSON hỏng ở byte nào.
-- Base64url sai tại ký tự nào.
-- Key ID nào tồn tại hoặc không tồn tại.
-- Chữ ký sai vì key nào.
-- Authentication tag sai ở bước nào.
-- Issuer nội bộ nào được cấu hình.
+- At which byte the header JSON failed.
+- At which character Base64url failed.
+- Which Key ID exists or does not exist.
+- Which key caused the signature failure.
+- At which step the authentication tag failed.
+- Which internal issuers are configured.
 
-Có thể trả 401 với mã lỗi chung cho credential không hợp lệ. Log nội bộ chỉ ghi failure code đã chuẩn hóa, request ID và stage; không ghi raw token.
+Return 401 with a generic error code for invalid credentials. Internal logs should record only normalized failure codes, request ID, and stage; never log raw tokens.
 
-## 13. Bộ kiểm thử malformed token
+## 13. Malformed Token Test Suite
 
-Một bộ test tốt cần kiểm tra từng lớp và kết quả phải nhất quán ở mọi thành phần xử lý token.
+A good test suite checks each layer and yields consistent results across every token-processing component.
 
-### 13.1. Kiểm thử số segment
+### 13.1. Segment Count Tests
 
-| Test case | Đầu vào | Kết quả mong đợi |
+| Test Case | Input | Expected Result |
 | --- | --- | --- |
-| JWS thiếu signature | Hai segment | Từ chối |
-| JWS thiếu header | Segment đầu rỗng | Từ chối |
-| JWS thiếu payload | Segment giữa rỗng | Từ chối với JWT Claims Set thông thường |
-| JWS thừa segment | Bốn segment | Từ chối |
-| JWE thiếu tag | Bốn segment | Từ chối |
-| JWE thừa segment | Sáu segment | Từ chối |
-| JWE encrypted key rỗng | Năm segment | Chỉ chấp nhận nếu key management profile cho phép |
-| JWS signature rỗng | Ba segment | Từ chối với access-token profile yêu cầu chữ ký |
-| Token có dấu chấm cuối | Segment dư/rỗng | Từ chối theo số segment |
-| Token có nhiều dấu chấm | Sai compact structure | Từ chối |
+| JWS missing signature | Two segments | Reject |
+| JWS missing header | Empty first segment | Reject |
+| JWS missing payload | Empty middle segment | Reject for standard JWT Claims Sets |
+| JWS extra segment | Four segments | Reject |
+| JWE missing tag | Four segments | Reject |
+| JWE extra segment | Six segments | Reject |
+| JWE empty encrypted key | Five segments | Accept only if allowed by key management profile |
+| JWS empty signature | Three segments | Reject in access-token profiles requiring signatures |
+| Token with trailing dot | Extra/empty segment | Reject by segment count |
+| Token with multiple dots | Invalid compact structure | Reject |
 
-### 13.2. Kiểm thử Base64url
+### 13.2. Base64url Tests
 
-| Test case | Đầu vào | Kết quả mong đợi |
+| Test Case | Input | Expected Result |
 | --- | --- | --- |
-| Ký tự + | Base64 alphabet thường | Từ chối |
-| Ký tự / | Base64 alphabet thường | Từ chối |
-| Padding = trong compact segment | Padding không đúng serialization | Từ chối |
-| Whitespace | Space/tab/CR/LF trong segment | Từ chối |
-| Độ dài modulo 4 bằng 1 | Encoded string không thể hợp lệ | Từ chối |
-| Ký tự Unicode ngoài ASCII | Segment sai alphabet | Từ chối |
-| Encoded string bị cắt | Decode không hoàn chỉnh | Từ chối |
-| Non-canonical trailing bits | Biểu diễn không canonical | Từ chối nếu profile yêu cầu canonical |
-| Segment cực dài | Vượt giới hạn | Từ chối trước decode |
+| Character + | Standard Base64 alphabet | Reject |
+| Character / | Standard Base64 alphabet | Reject |
+| = padding in compact segment | Non-conforming padding | Reject |
+| Whitespace | Space/tab/CR/LF in segment | Reject |
+| Length modulo 4 equals 1 | Impossible encoded string | Reject |
+| Non-ASCII Unicode characters | Wrong segment alphabet | Reject |
+| Truncated encoded string | Incomplete decode | Reject |
+| Non-canonical trailing bits | Non-canonical representation | Reject if profile requires canonical |
+| Extremely long segment | Exceeds limit | Reject before decoding |
 
-### 13.3. Kiểm thử UTF-8 và JSON
+### 13.3. UTF-8 and JSON Tests
 
-| Test case | Đầu vào | Kết quả mong đợi |
+| Test Case | Input | Expected Result |
 | --- | --- | --- |
-| UTF-8 sequence bị cắt | Bytes không hợp lệ | Từ chối |
-| Overlong UTF-8 | Encoding không hợp lệ | Từ chối |
-| JSON header là array | Root không phải object | Từ chối |
-| Claims payload là string | Root không phải object | Từ chối |
-| Thiếu dấu ngoặc | JSON malformed | Từ chối |
-| Có comment | JSON extension | Từ chối |
-| Có trailing comma | JSON malformed | Từ chối |
-| Có hai JSON document | Trailing data | Từ chối |
-| Duplicate alg | Header member lặp | Từ chối |
-| Duplicate sub | Claim name lặp | Từ chối |
-| Duplicate sau Unicode escape | Tên trùng sau decode | Từ chối |
-| NaN/Infinity | JSON number không hợp lệ | Từ chối |
-| JSON quá sâu | Vượt parser limit | Từ chối |
+| Truncated UTF-8 sequence | Invalid bytes | Reject |
+| Overlong UTF-8 | Invalid encoding | Reject |
+| JSON header is array | Root is not an object | Reject |
+| Claims payload is string | Root is not an object | Reject |
+| Missing braces | Malformed JSON | Reject |
+| Contains comments | JSON extension | Reject |
+| Contains trailing comma | Malformed JSON | Reject |
+| Contains two JSON documents | Trailing data | Reject |
+| Duplicate alg | Repeated header member | Reject |
+| Duplicate sub | Repeated claim name | Reject |
+| Duplicate after Unicode escape | Repeated name after decode | Reject |
+| NaN/Infinity | Invalid JSON numbers | Reject |
+| Deeply nested JSON | Exceeds parser limit | Reject |
 
-### 13.4. Kiểm thử JWE và tài nguyên
+### 13.4. JWE and Resource Tests
 
-| Test case | Đầu vào | Kết quả mong đợi |
+| Test Case | Input | Expected Result |
 | --- | --- | --- |
-| Authentication tag sai | Ciphertext bị sửa | Từ chối; không sử dụng plaintext |
-| Key management algorithm ngoài allowlist | Header không được phép | Từ chối |
-| Compression vượt giới hạn | Plaintext sau giải nén quá lớn | Từ chối |
-| Decompression ratio bất thường | Dữ liệu có nguy cơ bomb | Từ chối |
-| Header chứa jku tùy ý | URL do token chỉ định | Không fetch URL |
-| Unknown kid liên tục | Nhiều request với kid ngẫu nhiên | Refresh JWKS có rate limit |
-| Parser timeout | Token gây tốn tài nguyên | Dừng theo timeout |
-| Token vượt max bytes | Input quá lớn | Từ chối trước parse |
+| Invalid authentication tag | Modified ciphertext | Reject; never use plaintext |
+| Key management algorithm outside allowlist | Disallowed header | Reject |
+| Compression exceeds limit | Decompressed plaintext too large | Reject |
+| Abnormal decompression ratio | Potential decompression bomb | Reject |
+| Header contains arbitrary jku | Token-specified URL | Do not fetch URL |
+| Repeated unknown kid | Many requests with random kids | Rate-limited JWKS refresh |
+| Parser timeout | Resource-intensive token | Abort on timeout |
+| Token exceeds max bytes | Oversized input | Reject before parsing |
 
-## 14. Fuzzing và differential testing
+## 14. Fuzzing and Differential Testing
 
-Malformed token có nhiều biến thể kết hợp. Test case viết tay là cần thiết nhưng không đủ để tìm lỗi parser.
+Malformed tokens have many combined variants. Hand-written test cases are necessary but insufficient to uncover all parser bugs.
 
 ### 14.1. Fuzzing
 
-Fuzzing có thể tạo đầu vào ngẫu nhiên hoặc biến đổi token hợp lệ:
+Fuzzing can generate random inputs or mutate valid tokens:
 
-- Xóa một ký tự hoặc một segment.
-- Chèn dấu chấm ở vị trí bất kỳ.
-- Thay alphabet Base64url bằng ký tự gần giống.
-- Thêm padding hoặc whitespace.
-- Cắt giữa UTF-8 multibyte sequence.
-- Thay dấu ngoặc hoặc dấu phẩy trong JSON.
-- Lặp tên member.
-- Tăng độ sâu object/array.
-- Tạo number cực lớn hoặc fractional value.
-- Sửa ciphertext hoặc authentication tag.
+- Delete a character or a segment.
+- Insert dots at arbitrary positions.
+- Substitute similar-looking characters into the Base64url alphabet.
+- Add padding or whitespace.
+- Truncate in the middle of a UTF-8 multi-byte sequence.
+- Alter braces or commas in JSON.
+- Repeat member names.
+- Increase object/array depth.
+- Generate huge numbers or fractional values.
+- Modify ciphertext or authentication tags.
 
-Các invariant cần giữ:
+Invariants to preserve:
 
-- Parser không crash hoặc treo.
-- Input vượt giới hạn bị từ chối nhanh.
-- Không có malformed token nào tạo security context.
-- Không dùng dữ liệu trước khi xác minh mật mã.
-- Lỗi parse không làm lộ raw token.
-- Bộ nhớ và CPU luôn nằm trong giới hạn được định nghĩa.
+- The parser never crashes or hangs.
+- Inputs exceeding limits are rejected fast.
+- No malformed token creates a security context.
+- No data is used prior to cryptographic verification.
+- Parse errors never leak raw tokens.
+- Memory and CPU remain within defined budgets.
 
-### 14.2. Differential testing giữa các thành phần
+### 14.2. Differential Testing Across Components
 
-Nếu gateway, service mesh và resource server dùng parser khác nhau:
+If the gateway, service mesh, and resource server use different parsers:
 
-1. Chuẩn bị corpus token hợp lệ và malformed.
-2. Gửi cùng corpus qua từng parser.
-3. So sánh kết quả accept/reject và phân loại lỗi.
-4. Token bị từ chối ở một nơi nhưng được chấp nhận ở nơi khác là sai khác cần điều tra.
-5. Kiểm tra cả JWS, JWE và nested token nếu hệ thống hỗ trợ.
-6. Chạy lại corpus khi nâng cấp thư viện, runtime hoặc cấu hình.
+1. Prepare a corpus of valid and malformed tokens.
+2. Send the same corpus through each parser.
+3. Compare accept/reject results and error classifications.
+4. Any token rejected in one place yet accepted in another is a discrepancy requiring investigation.
+5. Test JWS, JWE, and nested tokens if supported.
+6. Re-run the corpus whenever upgrading libraries, runtimes, or configurations.
 
-Mục tiêu là mọi thành phần có cùng ranh giới chấp nhận. Nếu không thể dùng chung parser, cần có hợp đồng serialization/profile và test corpus chung.
+The goal is for all components to enforce identical acceptance boundaries. If sharing a parser is not possible, establish an explicit serialization/profile contract and shared test corpus.
 
-### 14.3. Property-based tests
+### 14.3. Property-Based Tests
 
-Có thể định nghĩa các thuộc tính:
+Properties you can assert:
 
-- Bất kỳ token nào có số segment không đúng profile đều bị từ chối.
-- Thay một byte của signed content phải làm xác minh JWS thất bại.
-- Thay ciphertext hoặc tag phải làm authenticated decryption thất bại.
-- Decode rồi encode lại một Base64url segment canonical phải giữ nguyên biểu diễn.
-- JSON có duplicate member phải bị từ chối.
-- Thêm trailing non-whitespace data phải bị từ chối.
-- Tăng kích thước/depth vượt giới hạn phải bị từ chối mà không vượt resource budget.
+- Any token with a segment count not matching the profile is rejected.
+- Modifying one byte of signed content causes JWS verification to fail.
+- Modifying ciphertext or tag causes authenticated decryption to fail.
+- Decoding and re-encoding a canonical Base64url segment preserves its exact representation.
+- JSON containing duplicate members is rejected.
+- Appending trailing non-whitespace data is rejected.
+- Increasing size/depth beyond limits is rejected without exceeding resource budgets.
 
-## 15. Quy tắc vận hành parser an toàn
+## 15. Rules for Safe Parser Operations
 
-- Dùng thư viện JOSE/JWT được duy trì và có hỗ trợ strict parsing.
-- Không tự viết lại toàn bộ Base64url, JSON hoặc cryptographic parser nếu không có lý do chuyên môn.
-- Cấu hình giới hạn kích thước, độ sâu, thời gian và số lượng request.
-- Không tự sửa token malformed rồi tiếp tục xác minh.
-- Không fallback từ JWS sang JWE hoặc ngược lại chỉ vì parse thất bại.
-- Không fallback sang parser tolerant sau khi strict parser từ chối.
-- Không parse cùng token theo hai đường code có quy tắc khác nhau.
-- Không log token trong lỗi parse.
-- Cập nhật thư viện theo quy trình kiểm thử tương thích và bảo mật.
-- Lưu corpus malformed regression để ngăn lỗi tái xuất hiện.
+- Use maintained JOSE/JWT libraries supporting strict parsing.
+- Do not reimplement entire Base64url, JSON, or cryptographic parsers without specialized justification.
+- Configure limits on size, depth, duration, and request rate.
+- Never auto-repair malformed tokens and proceed with verification.
+- Never fall back from JWS to JWE or vice versa merely because parsing failed.
+- Never fall back to a tolerant parser after a strict parser rejects.
+- Never parse the same token through two code paths with differing rules.
+- Never log tokens inside parse error messages.
+- Update libraries following compatibility and security testing workflows.
+- Maintain a malformed regression corpus to prevent bugs from reappearing.
 
-## 16. Tình huống thực tế
+## 16. Real-World Scenarios
 
-### Tình huống A — Gateway bỏ segment rỗng
+### Scenario A — Gateway Drops Empty Segments
 
-Gateway dùng hàm split tự loại bỏ chuỗi rỗng. Token có payload rỗng bị biến đổi số segment; service phía sau lại dùng parser giữ nguyên segment và hiểu khác.
+A gateway uses a split function that drops empty strings. A token with an empty payload alters its segment count; a downstream service uses a parser that preserves segments and interprets it differently.
 
-**Bài học:** split phải giữ segment rỗng và kiểm tra đúng số lượng trước khi xử lý.
+**Lesson:** splitting must preserve empty segments and check exact counts before processing.
 
-### Tình huống B — Decoder chấp nhận Base64 thông thường
+### Scenario B — Decoder Accepts Standard Base64
 
-Gateway chấp nhận ký tự + và /, trong khi resource server chỉ chấp nhận - và _. Hai lớp có thể nhận cùng chuỗi theo cách khác nhau.
+The gateway accepts + and / characters, while the resource server accepts only - and _. Both layers may interpret the same string differently.
 
-**Bài học:** kiểm tra alphabet Base64url nghiêm ngặt và thống nhất decoder.
+**Lesson:** enforce the Base64url alphabet strictly and align decoders.
 
-### Tình huống C — JSON parser bỏ qua trailing data
+### Scenario C — JSON Parser Ignores Trailing Data
 
-Một parser chỉ đọc object đầu tiên rồi bỏ qua phần còn lại. Parser khác từ chối toàn bộ payload.
+One parser reads only the first object and ignores the remainder. Another parser rejects the entire payload.
 
-**Bài học:** yêu cầu đúng một JSON document, không có trailing non-whitespace data.
+**Lesson:** require exactly one JSON document with no trailing non-whitespace data.
 
-### Tình huống D — Duplicate claim được giữ giá trị cuối
+### Scenario D — Duplicate Claim Keeps the Last Value
 
-Payload có hai claim role. Gateway giữ giá trị đầu, service giữ giá trị cuối và đưa ra quyết định quyền khác nhau.
+The payload contains two role claims. The gateway keeps the first value, the service keeps the last value, leading to divergent authorization decisions.
 
-**Bài học:** từ chối duplicate member names sau khi decode JSON escapes.
+**Lesson:** reject duplicate member names after decoding JSON escapes.
 
-### Tình huống E — UTF-8 lỗi được thay bằng ký tự replacement
+### Scenario E — Invalid UTF-8 Replaced with Replacement Character
 
-Một runtime thay byte lỗi bằng ký tự replacement và tiếp tục parse. Runtime khác từ chối payload.
+One runtime replaces invalid bytes with a replacement character and continues parsing. Another runtime rejects the payload.
 
-**Bài học:** dùng UTF-8 decoder strict, không tự sửa bytes lỗi.
+**Lesson:** use a strict UTF-8 decoder and never silently fix invalid bytes.
 
-### Tình huống F — JWE plaintext được parse trước khi xác minh tag
+### Scenario F — JWE Plaintext Parsed Before Tag Verification
 
-Một pipeline giải mã một phần và đọc plaintext trước khi authentication tag được xác minh. Dữ liệu chưa được xác thực bị sử dụng.
+A pipeline partially decrypts and reads plaintext before the authentication tag is verified. Unauthenticated data is consumed.
 
-**Bài học:** chỉ sử dụng plaintext sau authenticated decryption thành công.
+**Lesson:** use plaintext only after authenticated decryption succeeds.
 
-### Tình huống G — Token quá lớn làm cạn tài nguyên
+### Scenario G — Oversized Token Exhausts Resources
 
-Một endpoint nhận token hàng chục MB, decode và parse JSON sâu trước khi kiểm tra giới hạn.
+An endpoint receives a token tens of MBs in size, decodes it, and parses deep JSON before checking size limits.
 
-**Bài học:** giới hạn tổng byte và segment trước decode; giới hạn JSON depth, node count và thời gian parse.
+**Lesson:** limit total bytes and segments before decoding; limit JSON depth, node count, and parse duration.
 
-## 17. Checklist kiểm thử token malformed
+## 17. Malformed Token Testing Checklist
 
-### Compact serialization
+### Compact Serialization
 
-- [ ] Endpoint xác định rõ chấp nhận JWS, JWE hoặc nested JWT.
-- [ ] JWS Compact có đúng ba segment.
-- [ ] JWE Compact có đúng năm segment.
-- [ ] Split giữ nguyên segment rỗng.
-- [ ] Không trim, nối hoặc bỏ segment sai.
-- [ ] Empty segment được đánh giá theo đúng vị trí và profile.
-- [ ] Không chấp nhận unsecured JWT nếu profile yêu cầu xác minh chữ ký.
+- [ ] Endpoint explicitly defines acceptance of JWS, JWE, or nested JWT.
+- [ ] JWS Compact has exactly three segments.
+- [ ] JWE Compact has exactly five segments.
+- [ ] Split preserves empty segments.
+- [ ] No trimming, joining, or dropping of invalid segments.
+- [ ] Empty segments are evaluated per exact position and profile.
+- [ ] Unsecured JWTs are rejected if the profile requires signature verification.
 
-### Base64url và text encoding
+### Base64url and Text Encoding
 
-- [ ] Chỉ chấp nhận alphabet Base64url.
-- [ ] Từ chối +, /, padding và whitespace không thuộc serialization.
-- [ ] Từ chối encoded length modulo 4 bằng 1.
-- [ ] Decoder không bỏ qua ký tự sai hoặc tự sửa input.
-- [ ] Kiểm tra canonical encoding nếu profile yêu cầu.
-- [ ] Decode JSON bytes bằng UTF-8 strict.
-- [ ] Không dùng charset mặc định hoặc replacement character.
+- [ ] Only the Base64url alphabet is accepted.
+- [ ] Reject +, /, padding, and whitespace disallowed by serialization.
+- [ ] Reject encoded length modulo 4 equal to 1.
+- [ ] Decoder does not skip invalid characters or auto-repair input.
+- [ ] Canonical encoding checked if required by profile.
+- [ ] JSON bytes decoded with strict UTF-8.
+- [ ] No default charset or replacement characters used.
 
-### JSON và JOSE
+### JSON and JOSE
 
-- [ ] Header là JSON object.
-- [ ] JWT Claims Set là JSON object.
-- [ ] Từ chối comment, trailing comma và trailing data.
-- [ ] Từ chối duplicate member names sau khi giải mã escape.
-- [ ] Từ chối JSON number không hợp lệ như NaN/Infinity.
-- [ ] Kiểm tra kiểu và miền số theo schema.
-- [ ] Với JWE, chỉ dùng plaintext sau khi authentication tag hợp lệ.
+- [ ] Header is a JSON object.
+- [ ] JWT Claims Set is a JSON object.
+- [ ] Reject comments, trailing commas, and trailing data.
+- [ ] Reject duplicate member names after decoding escapes.
+- [ ] Reject invalid JSON numbers such as NaN/Infinity.
+- [ ] Validate numeric types and ranges per schema.
+- [ ] For JWE, use plaintext only after the authentication tag is valid.
 
-### Resource limits và vận hành
+### Resource Limits and Operations
 
-- [ ] Có max token bytes và max segment bytes.
-- [ ] Có JSON depth/member/string limits.
-- [ ] Có timeout và giới hạn concurrency.
-- [ ] Có giới hạn giải nén nếu hỗ trợ compression.
-- [ ] Không fetch URL từ header/token tùy ý.
-- [ ] Lỗi bên ngoài không tiết lộ chi tiết parser/crypto.
-- [ ] Không log raw token.
-- [ ] Có fuzzing, differential và regression corpus.
+- [ ] Enforce max token bytes and max segment bytes.
+- [ ] Enforce JSON depth/member/string limits.
+- [ ] Enforce timeouts and concurrency limits.
+- [ ] Enforce decompression limits if compression is supported.
+- [ ] Never fetch arbitrary URLs from headers/tokens.
+- [ ] External errors do not leak parser/crypto details.
+- [ ] Never log raw tokens.
+- [ ] Maintain fuzzing, differential, and regression corpora.
 
-## 18. Tự kiểm tra
+## 18. Self-Check
 
-| Câu hỏi | Đáp án |
+| Question | Answer |
 | --- | --- |
-| JWS Compact Serialization có bao nhiêu segment? | **Ba**: protected header, payload và signature. |
-| JWE Compact Serialization có bao nhiêu segment? | **Năm**: protected header, encrypted key, IV, ciphertext và authentication tag. |
-| Mọi segment JWE đều bắt buộc không rỗng? | **Không.** Một số key management mode cho phép encrypted-key segment rỗng; phải theo profile/thuật toán. |
-| Có nên dùng split tự bỏ phần tử rỗng không? | **Không.** Nó có thể làm thay đổi vị trí và số segment. |
-| Base64url compact có dùng +, / và padding = không? | **Không.** Dùng -, _ và bỏ padding ở cuối. |
-| Encoded length modulo 4 bằng 1 có hợp lệ không? | **Không.** Không thể biểu diễn chuỗi bytes hợp lệ theo Base64url chuẩn. |
-| Có thể tự bỏ ký tự Base64url sai rồi decode không? | **Không.** Phải từ chối đầu vào malformed. |
-| JWS payload có thể parse thành claims đáng tin trước khi verify signature không? | **Không.** Có thể parse để chuẩn bị, nhưng không được tin hoặc dùng để cấp quyền trước khi xác minh thành công. |
-| Có thể parse plaintext JWE trước khi xác minh authentication tag không? | **Không.** Chỉ sử dụng plaintext sau authenticated decryption thành công. |
-| JSON array có thể thay JWT Claims Set object không? | **Không.** Claims Set phải là JSON object. |
-| Parser có nên bỏ qua duplicate claim hoặc trailing JSON data không? | **Không.** Từ chối để tránh parser differential. |
-| Cách kiểm thử parser tốt là gì? | Kết hợp test case viết tay, fuzzing, property-based tests và differential testing giữa các thành phần. |
+| How many segments does JWS Compact Serialization have? | **Three**: protected header, payload, and signature. |
+| How many segments does JWE Compact Serialization have? | **Five**: protected header, encrypted key, IV, ciphertext, and authentication tag. |
+| Must every JWE segment be non-empty? | **No.** Some key management modes allow an empty encrypted-key segment; follow the profile/algorithm. |
+| Should you use a split that drops empty elements? | **No.** It can alter segment positions and counts. |
+| Does compact Base64url use +, /, and = padding? | **No.** It uses -, _ and omits trailing padding. |
+| Is an encoded length modulo 4 equal to 1 valid? | **No.** It cannot represent a valid byte sequence under standard Base64url. |
+| Can invalid Base64url characters be stripped before decoding? | **No.** Malformed inputs must be rejected. |
+| Can a JWS payload be parsed into trusted claims before verifying the signature? | **No.** It may be parsed for preparation, but must never be trusted or used for authorization before verification succeeds. |
+| Can JWE plaintext be parsed before verifying the authentication tag? | **No.** Use plaintext only after authenticated decryption succeeds. |
+| Can a JSON array replace the JWT Claims Set object? | **No.** The Claims Set must be a JSON object. |
+| Should a parser ignore duplicate claims or trailing JSON data? | **No.** Reject them to prevent parser differentials. |
+| What is a good way to test parsers? | Combine hand-written test cases, fuzzing, property-based tests, and differential testing across components. |
 
-## 19. Ghi nhớ
+## 19. Takeaways
 
-- Xác định đúng serialization: JWS Compact có ba segment; JWE Compact có năm segment.
-- Không suy ra token hợp lệ chỉ từ số dấu chấm; kiểm tra đúng profile và vị trí từng segment.
-- Split phải giữ segment rỗng; không tự trim, nối, bỏ hoặc sửa phần token sai.
-- Base64url compact dùng alphabet URL-safe và không padding; từ chối ký tự sai, whitespace và length modulo 4 bằng 1.
-- Sau decode, dùng UTF-8 strict và JSON strict; header và JWT Claims Set phải là JSON object.
-- Từ chối duplicate member, trailing data, comment, trailing comma, NaN/Infinity và kiểu dữ liệu sai.
-- Với JWS, không tin claims trước khi chữ ký/MAC hợp lệ; với JWE, không sử dụng plaintext trước khi authentication tag được xác minh.
-- Giới hạn token size, segment size, JSON depth, node count, thời gian parse và giải nén.
-- Dùng test corpus, fuzzing, property-based testing và differential testing để phát hiện parser không nhất quán.
-- Không log raw token và không tự sửa malformed token để tiếp tục xử lý.
+- Identify the exact serialization: JWS Compact has three segments; JWE Compact has five segments.
+- Do not infer token validity merely from dot counts; check the exact profile and segment positions.
+- Splitting must preserve empty segments; never trim, join, drop, or repair malformed token parts.
+- Compact Base64url uses the URL-safe alphabet without padding; reject invalid characters, whitespace, and length modulo 4 equal to 1.
+- After decoding, use strict UTF-8 and strict JSON; header and JWT Claims Set must be JSON objects.
+- Reject duplicate members, trailing data, comments, trailing commas, NaN/Infinity, and wrong data types.
+- For JWS, never trust claims before the signature/MAC is valid; for JWE, never use plaintext before the authentication tag is verified.
+- Limit token size, segment size, JSON depth, node count, parse duration, and decompression.
+- Use test corpora, fuzzing, property-based testing, and differential testing to uncover parser inconsistencies.
+- Never log raw tokens and never auto-repair malformed tokens to continue processing.
 
-### Tiêu chuẩn và tài liệu tham khảo
+### Standards and References
 
 - [RFC 7515 – JSON Web Signature (JWS), Compact Serialization](https://www.rfc-editor.org/rfc/rfc7515)
 - [RFC 7516 – JSON Web Encryption (JWE), Compact Serialization](https://www.rfc-editor.org/rfc/rfc7516)

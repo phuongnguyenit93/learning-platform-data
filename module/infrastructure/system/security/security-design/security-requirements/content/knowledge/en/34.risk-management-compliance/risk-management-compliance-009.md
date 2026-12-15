@@ -1,491 +1,489 @@
-# Control baseline: tập kiểm soát nền cho yêu cầu bảo mật
+# Control baseline: foundational control set for security requirements
 
-## 1. Mục tiêu bài học
+## 1. Lesson objectives
 
-Trong thiết kế yêu cầu bảo mật, **control baseline** là một tập kiểm soát nền được chọn làm điểm xuất phát cho một phạm vi hệ thống xác định. Baseline mô tả mức bảo vệ cần có, điều kiện áp dụng và cách chứng minh đáp ứng. Nhóm dự án tiếp tục điều chỉnh tập nền theo tài sản, mô hình đe dọa, mức tác động và nghĩa vụ áp dụng.
+In security requirements design, a **control baseline** is a foundational control set selected as a starting point for a defined system scope. The baseline describes the required protection level, applicability conditions, and how fulfillment is proven. The project team then tailors the baseline according to assets, threat model, impact level, and applicable obligations.
 
-Học xong bài này, bạn có thể:
+After completing this lesson, you can:
 
-- Phân biệt baseline với danh mục kiểm soát, chính sách, cấu hình kỹ thuật và yêu cầu của một hệ thống cụ thể.
-- Chọn và điều chỉnh baseline dựa trên rủi ro, thay vì sao chép một checklist.
-- Chuyển kiểm soát nền thành yêu cầu có phạm vi, hành vi, ngưỡng đo và tiêu chí kiểm thử.
-- Liên kết rủi ro, yêu cầu, quyết định kiến trúc, bằng chứng và người chịu trách nhiệm.
-- Quản lý thiếu hụt, ngoại lệ và phiên bản baseline trong vòng đời phát triển.
+- Distinguish a baseline from a control catalog, policy, technical configuration, and a specific system's requirements.
+- Select and tailor a baseline based on risk, rather than copying a checklist.
+- Translate baseline controls into requirements with scope, behavior, measurable thresholds, and test criteria.
+- Link risks, requirements, architectural decisions, evidence, and accountable owners.
+- Manage gaps, exceptions, and baseline versions across the development life cycle.
 
-Các mã kiểm soát, cấp baseline, thời hạn và ngưỡng số trong bài đều là **ví dụ nội bộ để học cách đặc tả**. Chúng không phải mã của một tiêu chuẩn bên ngoài hay mức tuân thủ bắt buộc. Khi áp dụng, tổ chức phải xác định giá trị phù hợp và người có thẩm quyền phê duyệt.
+Control IDs, baseline tiers, deadlines, and numeric thresholds in this lesson are **internal examples for learning how to specify requirements**. They are not identifiers from an external standard or mandatory compliance levels. When applying in practice, the organization must establish appropriate values and designated approvers.
 
-## 2. Baseline giải quyết vấn đề gì?
+## 2. What problem does a baseline solve?
 
-Giả sử ba nhóm cùng xây dựng API xử lý dữ liệu khách hàng. Nhóm A yêu cầu xác thực cho mọi thao tác đọc dữ liệu; nhóm B chỉ kiểm tra token tại gateway; nhóm C có một endpoint xuất dữ liệu được gọi trực tiếp mà không đi qua gateway.
+Suppose three teams build APIs processing customer data. Team A requires authentication for all data reads; Team B checks tokens only at the gateway; Team C has a data-export endpoint called directly without passing through the gateway.
 
-Nếu mỗi nhóm tự diễn giải “API phải an toàn”, mức bảo vệ sẽ phụ thuộc vào kinh nghiệm của từng người. Một baseline thống nhất có thể quy định:
+If each team interprets "APIs must be secure" on its own, protection depends on individual experience. A unified baseline can stipulate:
 
-> Mọi đường truy cập dữ liệu không công khai phải xác minh danh tính và kiểm tra quyền theo chủ thể, hành động và tài nguyên; đường gọi trực tiếp cũng phải chịu kiểm soát.
+> Every non-public data access path must verify identity and check permissions by subject, action, and resource; direct call paths must also be governed.
 
-Từ quy định này, từng hệ thống phải xác định endpoint nào thuộc phạm vi, thành phần nào thực thi, ca kiểm thử nào chứng minh và ai xử lý khi có đường truy cập bị bỏ sót.
+From this rule, each system must identify which endpoints are in scope, which components enforce it, which test cases prove it, and who handles missed access paths.
 
-Baseline đem lại ba lợi ích chính:
+Baselines deliver three main benefits:
 
-1. **Tạo mặt bằng bảo vệ chung:** dự án không phải phát hiện lại những nhu cầu nền tảng.
-2. **Làm rõ khoảng thiếu hụt:** so sánh trạng thái hiện tại với tập kiểm soát đã chọn.
-3. **Tạo cơ sở truy vết:** biết vì sao một yêu cầu tồn tại và bằng chứng nào cho thấy nó được đáp ứng.
+1. **Establish a common protection floor:** projects do not rediscover foundational needs from scratch.
+2. **Expose gaps clearly:** compare current state against the chosen control set.
+3. **Create traceability grounds:** know why a requirement exists and what evidence proves it is met.
 
-Baseline không đảm bảo rằng mọi rủi ro đã được xử lý. Một chức năng mới, một đường tích hợp mới hoặc cách lạm dụng đặc thù vẫn có thể đòi hỏi kiểm soát bổ sung từ threat modeling.
+A baseline does not guarantee all risks are addressed. A new feature, new integration path, or specific abuse mode may still require extra controls from threat modeling.
 
-### 2.1. Các khái niệm dễ nhầm
+### 2.1. Easily confused concepts
 
-| Khái niệm | Câu hỏi được trả lời | Ví dụ |
+| Concept | Question answered | Example |
 |---|---|---|
-| Chính sách bảo mật | Tổ chức yêu cầu nguyên tắc nào? | Truy cập dữ liệu phải phù hợp trách nhiệm công việc. |
-| Danh mục kiểm soát | Có những biện pháp bảo vệ nào để lựa chọn? | Xác thực mạnh, phân quyền, quản lý khóa, giám sát, sao lưu. |
-| Control baseline | Tập kiểm soát nền nào được áp dụng cho phạm vi này? | Dịch vụ có dữ liệu khách hàng phải có các kiểm soát xác thực, cách ly dữ liệu, audit và khôi phục đã chọn. |
-| Yêu cầu bảo mật hệ thống | Hệ thống cụ thể phải có hành vi kiểm chứng được nào? | API xuất dữ liệu chỉ cho phép vai trò được duyệt truy cập tài nguyên trong tenant của người gọi. |
-| Thiết kế và triển khai | Cơ chế nào đáp ứng yêu cầu? | Dịch vụ kiểm tra chính sách quyền với tenant lấy từ ngữ cảnh danh tính đã xác minh. |
-| Bằng chứng xác minh | Dựa vào đâu kết luận đã đáp ứng? | Kết quả kiểm thử chéo tenant, cấu hình triển khai, bản ghi quyết định cấp quyền. |
+| Security policy | Which principles does the organization mandate? | Data access must match job responsibilities. |
+| Control catalog | Which safeguards exist to choose from? | Strong authentication, authorization, key management, monitoring, backups. |
+| Control baseline | Which foundational control set applies to this scope? | Services holding customer data must have chosen authentication, data isolation, audit, and recovery controls. |
+| System security requirement | Which verifiable behavior must a concrete system have? | Export API allows only approved roles to access resources inside the caller's tenant. |
+| Design and implementation | Which mechanism fulfills the requirement? | Service checks permission policy with tenant drawn from verified identity context. |
+| Verification evidence | On what basis is fulfillment concluded? | Cross-tenant test results, deployed configs, permission grant records. |
 
-Một baseline có thể chứa cả kiểm soát kỹ thuật lẫn hoạt động tổ chức, như xét duyệt quyền định kỳ hoặc diễn tập phục hồi. Tuy nhiên, bài học này tập trung vào cách chuyển chúng thành yêu cầu phục vụ thiết kế, phát triển và kiểm thử.
+A baseline can contain both technical controls and organizational activities, such as periodic permission reviews or recovery drills. However, this lesson focuses on translating them into requirements for design, development, and testing.
 
-## 3. Phạm vi và rủi ro phải đi trước lựa chọn baseline
+## 3. Scope and risk must precede baseline selection
 
-Trước khi chọn tập kiểm soát, cần mô tả ít nhất:
+Before selecting a control set, describe at least:
 
-- **Tài sản và dữ liệu:** dữ liệu công khai, dữ liệu khách hàng, thông tin định danh, bí mật dịch vụ.
-- **Tác nhân và đặc quyền:** khách chưa đăng nhập, người dùng, quản trị viên, tài khoản máy, nhà cung cấp.
-- **Bề mặt truy cập:** giao diện web, API, tác vụ nền, công cụ quản trị, kênh hỗ trợ và đường truy cập trực tiếp.
-- **Ranh giới tin cậy:** trình duyệt với API, tenant với tenant, ứng dụng với kho dữ liệu, dịch vụ với hệ thống ngoài.
-- **Mức tác động:** hậu quả khi mất tính bí mật, tính toàn vẹn hoặc tính sẵn sàng.
-- **Ràng buộc áp dụng:** cam kết hợp đồng, yêu cầu nội bộ và nghĩa vụ đã được người phụ trách xác định.
+- **Assets and data:** public data, customer data, identity info, service secrets.
+- **Actors and privileges:** unauthenticated guests, users, admins, machine accounts, providers.
+- **Access surface:** web UI, APIs, background jobs, admin tools, support channels, direct paths.
+- **Trust boundaries:** browser to API, tenant to tenant, app to data store, service to external systems.
+- **Impact levels:** consequences of losing confidentiality, integrity, or availability.
+- **Applicable constraints:** contractual commitments, internal mandates, and obligations identified by owners.
 
-Không nên chỉ dùng một nhãn “rủi ro trung bình” để quyết định mọi kiểm soát. Một ứng dụng có mức tác động tổng thể vừa phải vẫn có thể có luồng thay đổi tài khoản quản trị cần bảo vệ chặt hơn.
+Do not let a single "medium risk" label dictate every control. An app with moderate overall impact can still have an admin account modification flow needing stricter protection.
 
-### 3.1. Một cách tổ chức baseline nội bộ
+### 3.1. One way to organize an internal baseline
 
-Có thể tổ chức baseline theo tập nền chung và các gói bổ sung:
+A baseline can organize into a common foundation plus additive packs:
 
-| Tập kiểm soát | Điều kiện kích hoạt minh họa | Nội dung điển hình |
+| Control pack | Illustrative trigger condition | Typical contents |
 |---|---|---|
-| Nền chung | Mọi dịch vụ trong phạm vi quản lý | Quản lý danh tính, quyền tối thiểu, bảo vệ bí mật, ghi nhận sự kiện quan trọng, quy trình xử lý sự cố. |
-| Bổ sung cho dữ liệu khách hàng | Hệ thống lưu hoặc xử lý dữ liệu không công khai của khách hàng | Phân tách dữ liệu, hạn chế xuất dữ liệu, kiểm soát thời hạn lưu, audit truy cập nhạy cảm. |
-| Bổ sung cho đặc quyền cao | Có quản trị từ xa hoặc thao tác thay đổi quyền | Xác thực mạnh, kiểm tra lại danh tính cho thao tác nhạy cảm, giám sát thay đổi quyền. |
-| Bổ sung cho dịch vụ cần phục hồi nhanh | Gián đoạn hoặc mất dữ liệu vượt ngưỡng được chấp nhận | Mục tiêu phục hồi, sao lưu được bảo vệ và diễn tập khôi phục. |
+| Common foundation | All services in managed scope | Identity management, least privilege, secret protection, key event logging, incident procedures. |
+| Customer-data add-on | System stores or processes non-public customer data | Data separation, export limits, retention control, sensitive-access audit. |
+| High-privilege add-on | Remote administration or permission-editing operations | Strong auth, re-authentication for sensitive actions, privilege-change monitoring. |
+| Rapid-recovery add-on | Outage or data loss exceeds accepted thresholds | Recovery targets, protected backups, and restore drills. |
 
-Các tập bổ sung có thể đồng thời áp dụng. Chúng không nhất thiết tạo thành một thang điểm duy nhất.
+Additive packs can apply simultaneously. They do not need to collapse into a single scoring scale.
 
-Điều kiện áp dụng phải kiểm chứng được. “Áp dụng cho hệ thống quan trọng” là chưa đủ; cần xác định quan trọng theo tiêu chí nào, ai phân loại và hồ sơ phân loại nằm ở đâu.
+Applicability conditions must be verifiable. "Applies to critical systems" is insufficient; define criteria for critical, who categorizes, and where categorization records live.
 
-## 4. Quy trình chuyển baseline thành yêu cầu
+## 4. Process for turning a baseline into requirements
 
-### Bước 1: Xác định đơn vị áp dụng
+### Step 1: Define the unit of application
 
-Ghi rõ baseline áp dụng cho một ứng dụng, một dịch vụ, một nền tảng hay một luồng nghiệp vụ. Liệt kê thành phần nằm trong phạm vi và các phụ thuộc bên ngoài.
+State clearly whether the baseline applies to an application, service, platform, or business flow. List in-scope components and external dependencies.
 
-Ví dụ, phạm vi “dịch vụ hồ sơ khách hàng” có thể bao gồm API, worker xuất dữ liệu, kho lưu tệp, giao diện quản trị và pipeline triển khai. Nếu chỉ tính API chính, đường xuất dữ liệu có thể bị bỏ sót.
+For instance, the "customer record service" scope may cover the API, export worker, file store, admin UI, and deployment pipeline. Counting only the main API risks missing export paths.
 
-### Bước 2: Liên kết mục tiêu bảo vệ với kịch bản rủi ro
+### Step 2: Link protection objectives to risk scenarios
 
-Mục tiêu “bảo vệ dữ liệu khách hàng” cần được cụ thể hóa:
+The objective "protect customer data" must be made concrete:
 
-- Người dùng tenant A thử truy cập hồ sơ của tenant B.
-- Kẻ tấn công chiếm tài khoản quản trị rồi cấp thêm quyền.
-- Người vận hành vô tình đưa token vào log.
-- Tài khoản có quyền ghi dữ liệu xóa cả bản chính và bản sao lưu.
+- A tenant A user attempts to access tenant B's records.
+- An attacker compromises an admin account and grants extra privileges.
+- An operator accidentally logs tokens.
+- An account with data-write access deletes both primary data and backups.
 
-Mỗi kịch bản cần có hậu quả và giả định liên quan. Đây là căn cứ để chọn kiểm soát, mức yêu cầu và ưu tiên xử lý.
+Each scenario needs related consequences and assumptions. This grounds control selection, requirement strength, and treatment priority.
 
-### Bước 3: Chọn tập nền và bổ sung theo điều kiện
+### Step 3: Select foundational set and conditional add-ons
 
-Chọn baseline đã được tổ chức phê duyệt, ghi phiên bản và ngày áp dụng. Thêm các gói kiểm soát do loại dữ liệu, đặc quyền hoặc mục tiêu phục hồi kích hoạt.
+Pick an organization-approved baseline; record version and effective date. Add control packs triggered by data types, privileges, or recovery goals.
 
-Nếu mô hình đe dọa phát hiện rủi ro ngoài phạm vi tập nền, bổ sung kiểm soát và ghi lý do. Không chờ baseline chung được cập nhật mới xử lý rủi ro riêng của hệ thống.
+If threat modeling reveals risks outside the baseline, add controls and record rationale. Do not wait for the global baseline to update before addressing system-specific risks.
 
-### Bước 4: Tailoring — điều chỉnh có căn cứ
+### Step 4: Tailoring — justified adjustment
 
-Tailoring là điều chỉnh baseline cho đúng bối cảnh. Mỗi thay đổi cần có lý do và khả năng truy vết:
+Tailoring adapts the baseline to context. Each change needs rationale and traceability:
 
-| Kiểu điều chỉnh | Ví dụ | Điều phải làm rõ |
+| Adjustment type | Example | What must be clarified |
 |---|---|---|
-| Cụ thể hóa tham số | Xác định thời gian hết hạn phiên và thời hạn thu hồi quyền | Giá trị, điểm bắt đầu đo và cách đo. |
-| Tăng cường | Thêm xác thực lại trước khi cấp quyền quản trị | Rủi ro nào kích hoạt và những luồng nào bị ảnh hưởng. |
-| Dùng kiểm soát dùng chung | Dùng dịch vụ danh tính của nền tảng | Phần nền tảng bảo đảm, phần ứng dụng vẫn phải thực hiện và bằng chứng được dùng lại. |
-| Đánh dấu không áp dụng | Không có đăng nhập bằng mật khẩu do ứng dụng hoàn toàn dùng nhà cung cấp danh tính | Kiến trúc chứng minh điều kiện, phạm vi loại trừ và kiểm soát danh tính thay thế trong luồng thực tế. |
-| Đề xuất kiểm soát bù trừ | Chưa có cơ chế tự động nên áp dụng giới hạn phạm vi và giám sát bổ sung | Hiệu quả, hạn chế, thời hạn và rủi ro còn lại cần được chấp thuận. |
+| Specify parameters | Set session expiration and permission revocation bounds | Value, measurement start, and measurement method. |
+| Augment | Add re-authentication before granting admin rights | Which risk triggers it and which flows are affected. |
+| Use shared controls | Use platform identity service | What platform guarantees, what app must still do, and reusable evidence. |
+| Mark not applicable | No password login because app uses identity provider exclusively | Architecture proving condition, exclusion scope, and alternative identity controls in real flows. |
+| Propose compensating control | Lacks automated mechanism so enforce scope limits and extra monitoring | Effectiveness, limits, deadline, and residual risk needing approval. |
 
-Không áp dụng khác với chưa làm được. “Nhóm chưa có thời gian triển khai” là thiếu hụt, không phải lý do để đánh dấu không áp dụng.
+Not applicable differs from unbuilt. "Team lacked implementation time" is a gap, not grounds to mark not applicable.
 
-### Bước 5: Viết yêu cầu có thể kiểm chứng
+### Step 5: Write verifiable requirements
 
-Một mẫu diễn đạt hữu ích:
+A useful phrasing pattern:
 
-> Với [phạm vi/điều kiện], [thành phần/chủ thể] phải [hành vi bảo vệ], đạt [ngưỡng hoặc kết quả quan sát được]. Khi [tình huống lỗi], hệ thống phải [hành vi đã xác định]. Xác minh bằng [phương pháp và bằng chứng].
+> For [scope/condition], [component/actor] must [protective behavior], meeting [threshold or observable outcome]. Under [error condition], the system must [defined behavior]. Verify via [method and evidence].
 
-Không phải yêu cầu nào cũng cần một con số. “Mọi yêu cầu truy cập chéo tenant đều bị từ chối” có thể kiểm chứng bằng quy tắc quyết định quyền và tập ca kiểm thử thích hợp. Tuy nhiên, một vài ca kiểm thử thành công không đủ để chứng minh mọi đường truy cập đều đã được bao phủ; cần thêm kiểm kê và rà soát thiết kế.
+Not every requirement needs a number. "All cross-tenant access requests are denied" is verifiable via policy rules and an appropriate test suite. Yet a few passing tests do not prove every access path is covered; add inventory and design review.
 
-### Bước 6: Gắn yêu cầu với thiết kế và kiểm thử
+### Step 6: Bind requirements to design and testing
 
-Đối với từng yêu cầu:
+For each requirement:
 
-- Chỉ rõ điểm thực thi trong kiến trúc.
-- Xác định người chịu trách nhiệm triển khai và người xác minh.
-- Viết ca kiểm thử hợp lệ, bị từ chối, đường đi thay thế và tình huống lỗi.
-- Chỉ rõ bằng chứng cần lưu, phiên bản được xác minh và nơi lưu được kiểm soát quyền truy cập.
+- Identify enforcement points in architecture.
+- Name implementation owners and verifiers.
+- Write tests for allowed, denied, alternate paths, and failure scenarios.
+- Specify evidence to store, verified version, and access-controlled storage.
 
-Không dừng ở câu “đã dùng thư viện bảo mật”. Cần chứng minh thư viện được cấu hình và gọi đúng trên toàn bộ đường đi liên quan.
+Do not stop at "used a security library." Prove the library is configured and invoked across all relevant paths.
 
-### Bước 7: Quyết định xử lý khoảng thiếu hụt
+### Step 7: Decide how to treat gaps
 
-Yêu cầu chưa đạt phải dẫn đến hành động rõ ràng: hoàn thiện trước mốc phát hành, giảm phạm vi chức năng, trì hoãn triển khai hoặc xin ngoại lệ có thời hạn.
+Unmet requirements must lead to clear actions: finish before release, narrow feature scope, delay deployment, or request a time-bound exception.
 
-Mức ưu tiên phải xét khả năng bị khai thác và tác động nghiệp vụ. Không đếm số mục hoàn thành để thay cho đánh giá mức rủi ro.
+Priorities must weigh exploitability and business impact. Do not count completed items as a proxy for risk level.
 
-## 5. Hồ sơ tối thiểu cho một kiểm soát nền
+## 5. Minimum record for a baseline control
 
-Để baseline có thể sử dụng trong phát triển, mỗi kiểm soát cần đủ thông tin cho người triển khai và người xác minh:
+To make a baseline usable in development, each control needs enough detail for builders and verifiers:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| Mã và phiên bản | Định danh ổn định để truy vết thay đổi. |
-| Mục tiêu bảo vệ | Tài sản hoặc thuộc tính an toàn cần bảo vệ. |
-| Điều kiện áp dụng | Khi nào kiểm soát bắt buộc và cách xác định điều kiện đó. |
-| Nội dung yêu cầu | Hành vi cần có, phạm vi và tham số phải điền. |
-| Căn cứ rủi ro | Kịch bản đe dọa hoặc nghĩa vụ đã được xác nhận. |
-| Trách nhiệm | Chủ kiểm soát, nhóm triển khai, bên cung cấp kiểm soát dùng chung nếu có. |
-| Phương pháp xác minh | Kiểm tra cấu hình, thử nghiệm, rà soát kiến trúc, diễn tập hoặc kết hợp. |
-| Tiêu chí đạt | Kết quả quan sát được để kết luận đáp ứng. |
-| Bằng chứng | Loại bằng chứng, phiên bản và thời điểm xác minh. |
-| Trạng thái áp dụng | Áp dụng, không áp dụng có lý do, hoặc ngoại lệ được phê duyệt. |
-| Chu kỳ và sự kiện rà soát | Khi nào cần đánh giá lại, ngoài lịch định kỳ. |
+| ID and version | Stable identifier for tracking changes. |
+| Protection objective | Asset or security property to safeguard. |
+| Applicability conditions | When the control is mandatory and how that condition is determined. |
+| Requirement content | Needed behavior, scope, and parameters to populate. |
+| Risk rationale | Threat scenario or confirmed obligation. |
+| Responsibilities | Control owner, implementing team, shared provider if any. |
+| Verification method | Config inspection, testing, architecture review, drills, or combination. |
+| Pass criteria | Observable outcomes proving fulfillment. |
+| Evidence | Evidence type, version, and verification time. |
+| Applicability status | Applicable, justified not-applicable, or approved exception. |
+| Review cycle and triggers | When to re-assess beyond scheduled intervals. |
 
-Cần phân biệt **trạng thái áp dụng** với **trạng thái triển khai**. Một kiểm soát “áp dụng” có thể đang “chưa triển khai”, “đã triển khai nhưng chưa xác minh” hoặc “đã xác minh đạt”. Gộp tất cả vào một ô “Done” dễ che khuất thiếu hụt.
+Distinguish **applicability status** from **implementation status**. An "applicable" control might be "unimplemented," "implemented but unverified," or "verified passing." Collapsing everything into one "Done" cell hides gaps.
 
-Ví dụ bản ghi có cấu trúc dưới đây chỉ minh họa nội dung một yêu cầu, không phải cấu hình chạy của ứng dụng:
+The structured record below illustrates requirement content only, not runnable application config:
 
 ```yaml
 control_id: BL-AUTHZ-01
 baseline_version: "1.0"
-title: Cách ly truy cập dữ liệu giữa các tenant
-applicability: Mọi đường truy cập dữ liệu riêng của tenant
+title: Isolate data access across tenants
+applicability: Every access path to tenant-private data
 risk_refs:
   - RISK-03
 requirement_ids:
   - SEC-REQ-017
-owner: Nhóm dịch vụ hồ sơ
-enforcement: API, worker xuất dữ liệu và tầng truy vấn dữ liệu
+owner: Record Service Team
+enforcement: API, data export worker, and data query layer
 verification:
-  - Rà soát điểm thực thi quyền
-  - Kiểm thử API chéo tenant và tác vụ nền
+  - Review permission enforcement points
+  - Test cross-tenant API and background jobs
 pass_criteria:
-  - Không trả dữ liệu hoặc tạo tệp xuất của tenant khác
-  - Yêu cầu bị từ chối không làm thay đổi dữ liệu
+  - Never return data or generate export files for another tenant
+  - Denied requests cause no data changes
 applicability_status: APPLICABLE
 implementation_status: PLANNED
 ```
 
-Trường bằng chứng được bổ sung khi có kết quả thực tế. Không điền “PASS” chỉ vì bản thiết kế đã được chấp thuận.
+Evidence fields are populated once actual results exist. Never mark `PASS` simply because a design document was approved.
 
-## 6. Baseline minh họa cho một dịch vụ nhiều tenant
+## 6. Illustrative baseline for a multi-tenant service
 
-Xét một dịch vụ lưu hồ sơ khách hàng, có giao diện web, API, worker xuất dữ liệu và giao diện quản trị. Các yêu cầu bên dưới được đánh số để dùng trong ví dụ truy vết; chúng không tạo thành baseline đầy đủ cho mọi hệ thống.
+Consider a customer record service with a web UI, API, export worker, and admin UI. Requirements below are numbered for traceability examples; they do not form a complete baseline for every system.
 
-| Mã kiểm soát | Mục tiêu | Yêu cầu hệ thống minh họa | Xác minh chủ yếu |
+| Control ID | Objective | Illustrative system requirement | Primary verification |
 |---|---|---|---|
-| BL-AUTHN-01 | Chống truy cập bằng danh tính không hợp lệ | SEC-REQ-010: API dữ liệu riêng chỉ chấp nhận thông tin xác thực hợp lệ; token sai chữ ký, hết hạn hoặc sai đối tượng nhận phải bị từ chối. | Kiểm thử token và rà soát cấu hình xác minh. |
-| BL-PRIV-01 | Hạn chế chiếm dụng đặc quyền | SEC-REQ-011: Luồng đăng nhập quản trị phải yêu cầu MFA; các đường đăng nhập dự phòng cũng phải được kiểm kê và bảo vệ. | Kiểm thử toàn bộ đường đăng nhập quản trị. |
-| BL-AUTHZ-01 | Cách ly dữ liệu tenant | SEC-REQ-017: Mọi thao tác trên tài nguyên tenant phải kiểm tra quyền với tenant của danh tính đã xác minh và tài nguyên đích. | Ma trận quyền, kiểm thử API và worker. |
-| BL-DATA-01 | Bảo vệ dữ liệu khi truyền và lưu | SEC-REQ-021: Dữ liệu khách hàng phải được bảo vệ trên các chặng truyền và các bản lưu đã kiểm kê; quyền sử dụng khóa tách khỏi quyền đọc bản lưu theo thiết kế được duyệt. | Kiểm tra luồng dữ liệu, cấu hình lưu trữ và quyền quản lý khóa. |
-| BL-LOG-01 | Truy vết hành động nhạy cảm | SEC-REQ-030: Thay đổi quyền, xuất dữ liệu và thao tác quản trị phải có sự kiện audit chứa các trường quy định, không chứa bí mật xác thực. | Thực hiện thao tác mẫu, kiểm tra sự kiện và thử quyền truy cập log. |
-| BL-REC-01 | Khôi phục sau mất dữ liệu | SEC-REQ-040: Dịch vụ phải đạt RPO 1 giờ và RTO 4 giờ trong kịch bản khôi phục đã xác định, có bằng chứng diễn tập. | Khôi phục từ bản sao lưu và đo kết quả. |
+| BL-AUTHN-01 | Prevent access via invalid identities | SEC-REQ-010: Private data APIs accept only valid credentials; bad signatures, expired tokens, or wrong audiences must be rejected. | Token tests and validation config review. |
+| BL-PRIV-01 | Limit privilege takeover | SEC-REQ-011: Admin login flows must require MFA; fallback login paths must also be inventoried and protected. | Tests across all admin login paths. |
+| BL-AUTHZ-01 | Tenant data isolation | SEC-REQ-017: Every operation on tenant resources must check permissions against verified identity's tenant and target resource. | Permission matrix, API and worker tests. |
+| BL-DATA-01 | Protect data in transit and at rest | SEC-REQ-021: Customer data must be protected across transit hops and inventoried stores; key-usage rights separate from store-read rights per approved design. | Data-flow inspection, store config, key-management permissions. |
+| BL-LOG-01 | Traceability of sensitive actions | SEC-REQ-030: Permission changes, exports, and admin actions must produce audit events with specified fields and no auth secrets. | Run sample actions, inspect events, test log access rights. |
+| BL-REC-01 | Recovery after data loss | SEC-REQ-040: Service must meet 1-hour RPO and 4-hour RTO in defined recovery scenario with drill evidence. | Restore from backup and measure outcomes. |
 
-Những mô tả ngắn trong bảng cần được mở rộng thành đặc tả, đặc biệt về ranh giới áp dụng, cấu hình cụ thể và hành vi khi phụ thuộc bị lỗi. Các mục tiếp theo cho thấy cách mở rộng.
+Short summaries in tables must expand into full specs, especially applicability boundaries, exact configurations, and dependency-failure behavior. Next sections show how to expand them.
 
-## 7. Đặc tả yêu cầu theo từng nhóm kiểm soát
+## 7. Specifying requirements by control group
 
-### 7.1. Xác thực và vòng đời danh tính
+### 7.1. Authentication and identity life cycle
 
-Yêu cầu “có đăng nhập” bỏ sót nhiều quyết định thiết kế. Cần làm rõ:
+"Require login" omits crucial design decisions. Clarify:
 
-- Loại chủ thể nào đăng nhập và dùng phương thức xác thực nào.
-- Ai phát hành thông tin xác thực, ứng dụng kiểm tra những thuộc tính nào.
-- Thời hạn phiên và cách kết thúc phiên khi tài khoản bị khóa.
-- Cách thu hồi quyền truy cập sau thay đổi nhân sự hoặc sự cố.
-- Cách phục hồi tài khoản và quản lý các đường truy cập khẩn cấp.
+- Which actor types log in and with which auth methods.
+- Who issues credentials and which claims the app validates.
+- Session lifetimes and how sessions end when accounts lock.
+- How access is revoked after staff changes or incidents.
+- Account recovery and emergency access path governance.
 
-Ví dụ mở rộng SEC-REQ-010:
+Expanded example SEC-REQ-010:
 
-> API hồ sơ phải từ chối token truy cập không vượt qua kiểm tra chữ ký, bên phát hành, đối tượng nhận và thời hạn. Không được tin tenant hoặc vai trò từ một token chưa được xác minh. Khi dịch vụ xác thực cần thiết không khả dụng và không có căn cứ xác minh hợp lệ tại chỗ theo thiết kế, yêu cầu phải bị từ chối và được ghi nhận mà không lưu token nguyên vẹn.
+> Record APIs must reject access tokens failing signature, issuer, audience, or expiration checks. Never trust tenant or role claims from an unverified token. When required authentication services are unavailable and no valid local verification basis exists per design, requests must be denied and logged without storing raw tokens.
 
-Ca kiểm thử cần gồm token hợp lệ, bị sửa, hết hạn và token hợp lệ nhưng dành cho dịch vụ khác. Nếu thiết kế cho phép xác minh tại chỗ, phải làm rõ cơ chế cập nhật khóa và thời hạn thông tin được dùng.
+Test cases must cover valid, tampered, expired, and valid-for-another-service tokens. If design permits local verification, specify key-refresh mechanisms and allowed info lifetimes.
 
-Nếu yêu cầu khóa tài khoản phải có hiệu lực trong một khoảng thời gian, nhóm phải chọn cách thực hiện phù hợp như kiểm tra trạng thái, danh sách thu hồi hoặc vòng đời token. Việc token có chữ ký hợp lệ không tự chứng minh tài khoản vẫn được phép truy cập.
+If account locks must take effect within a set window, select suitable mechanisms like status checks, revocation lists, or short token lifetimes. A valid token signature alone does not prove an account remains permitted.
 
-### 7.2. Phân quyền và tenant isolation
+### 7.2. Authorization and tenant isolation
 
-Ví dụ mở rộng SEC-REQ-017:
+Expanded example SEC-REQ-017:
 
-> Trên API và worker xuất dữ liệu, mọi thao tác đọc, sửa, xóa hoặc xuất tài nguyên phải kiểm tra chủ thể, hành động và tenant sở hữu tài nguyên. Giá trị tenant do người gọi gửi chỉ được dùng sau khi đối chiếu với ngữ cảnh danh tính và quyền đã xác minh. Khi thiếu thông tin quyết định quyền, hệ thống phải từ chối thao tác.
+> Across API and export worker, every read, edit, delete, or export operation on resources must check actor, action, and owning tenant. Caller-sent tenant values are used only after matching against verified identity context and permissions. When permission-decision info is missing, deny the operation.
 
-Các kiểm tra cần có:
+Required checks:
 
-1. Người dùng được phép truy cập tài nguyên đúng tenant.
-2. Người dùng thử đổi mã tài nguyên sang tenant khác.
-3. Người dùng cùng tenant nhưng không có quyền cho hành động đó.
-4. Tác vụ nền được tạo khi còn quyền nhưng thực thi sau khi quyền đã thay đổi.
-5. Đường truy cập trực tiếp bỏ qua giao diện hoặc gateway.
-6. Yêu cầu bị từ chối không tạo tệp xuất, URL tải xuống hoặc tác dụng phụ trái phép.
+1. Permitted user accesses resources in the right tenant.
+2. User tries swapping resource ID to another tenant.
+3. User in same tenant lacks permission for that action.
+4. Background job created while permitted runs after permissions changed.
+5. Direct access paths bypassing UI or gateway.
+6. Denied requests create no export files, download URLs, or unauthorized side effects.
 
-Hành vi của tác vụ sau thay đổi quyền phải được đặc tả theo nghiệp vụ. Nếu cần quyền hiện hành tại thời điểm thực thi, worker phải kiểm tra lại thay vì chỉ tin quyết định lúc tạo tác vụ.
+Post-permission-change job behavior must follow business rules. If current permissions are needed at execution time, workers must re-check rather than trusting creation-time decisions.
 
-Kiểm tra ở giao diện giúp trải nghiệm người dùng, nhưng điểm thực thi quyền phải nằm ở thành phần người gọi không thể tự bỏ qua.
+UI checks improve user experience, yet enforcement points must sit where callers cannot bypass them.
 
-### 7.3. Bảo vệ dữ liệu và bí mật
+### 7.3. Data and secrets protection
 
-“Mã hóa dữ liệu” cần được tách thành các phạm vi có thể xác minh:
+"Encrypt data" must split into verifiable scopes:
 
-- Chặng truyền từ người dùng tới điểm kết thúc kết nối bảo mật và các chặng tiếp theo.
-- Cơ sở dữ liệu, tệp xuất, bản sao lưu, snapshot và dữ liệu tạm.
-- Vị trí lưu khóa, quyền sử dụng khóa và trách nhiệm quản lý.
-- Nơi bí mật ứng dụng được cấp phát, sử dụng, thay thế và thu hồi.
-- Quy tắc thời hạn lưu và xóa dữ liệu ở từng loại bản sao.
+- Transit from users to secure connection termination and downstream hops.
+- Databases, export files, backups, snapshots, and temporary files.
+- Key storage location, key-usage rights, and management duties.
+- Where app secrets are provisioned, used, rotated, and revoked.
+- Retention and deletion rules per copy type.
 
-Một yêu cầu có thể quy định rằng tệp xuất chỉ được lưu tại kho đã cấu hình bảo vệ dữ liệu, có quyền tải xuống giới hạn theo người nhận và được xóa theo thời hạn được duyệt. Tiêu chí kiểm thử phải bao gồm thử tải tệp bằng danh tính khác, kiểm tra cấu hình kho và kiểm tra tiến trình xóa.
+A requirement might state that export files store only in configured data-protected buckets, with download permissions restricted by recipient and deleted on approved schedules. Test criteria must cover downloading via other identities, inspecting store config, and verifying deletion jobs.
 
-Thuật toán, giao thức và tham số cụ thể phải được chọn theo chính sách kỹ thuật hiện hành đã được người phụ trách xác nhận. Không để cụm “mã hóa mạnh” làm tiêu chí đạt.
+Algorithms, protocols, and parameters must follow current technical policies confirmed by accountable owners. Never use "strong encryption" as pass criteria.
 
-Mã hóa bản lưu không thay thế kiểm tra quyền khi ứng dụng đang đọc và trả dữ liệu ở dạng rõ cho người dùng.
+Storage encryption does not replace permission checks when the app reads and returns plaintext data to users.
 
+### 7.4. Logging and traceability
 
-### 7.4. Logging và khả năng truy vết
+Expanded example SEC-REQ-030:
 
-Ví dụ mở rộng SEC-REQ-030:
+> Every permission change, data export, and security config edit must generate an audit event with timestamp, actor ID, tenant, action type, affected resource or scope, outcome, and correlation ID. Do not put passwords, access tokens, secret keys, or full record contents into events.
 
-> Mọi thao tác thay đổi quyền, xuất dữ liệu và thay đổi cấu hình bảo mật phải tạo sự kiện audit gồm thời điểm, định danh chủ thể, tenant, loại hành động, tài nguyên hoặc phạm vi bị tác động, kết quả và mã tương quan. Không ghi mật khẩu, token truy cập, khóa bí mật hoặc toàn bộ nội dung hồ sơ vào sự kiện.
+Further specification must clarify:
 
-Đặc tả tiếp theo cần xác định:
+- Which components emit events, including workers and admin tools.
+- How events of one operation correlate across services.
+- Who may read logs and who may alter collection configs.
+- How event loss, tampering, or unauthorized log deletion is detected.
+- Retention durations, deletion mechanisms, and selection rationale.
+- Behavior when the log collector is unavailable.
 
-- Những thành phần nào phát sinh sự kiện, kể cả worker và công cụ quản trị.
-- Cách liên kết các sự kiện của cùng một thao tác qua nhiều dịch vụ.
-- Ai được đọc log và ai được thay đổi cấu hình thu thập.
-- Cách phát hiện mất sự kiện, sửa hoặc xóa log trái phép.
-- Thời hạn lưu, cơ chế xóa và căn cứ lựa chọn.
-- Hành vi khi bộ thu log không khả dụng.
+Not every action defaults to halting on log failure. Admin privilege grants may need blocking if recording cannot be assured per policy; another flow might use durable queues with strict limits. Requirements must define strategy, buffer capacity, full-buffer behavior, and corresponding alerts.
 
-Không thể mặc định mọi thao tác phải dừng khi hệ thống log lỗi. Một thao tác cấp quyền quản trị có thể cần bị chặn nếu không bảo đảm ghi nhận theo chính sách; một luồng khác có thể dùng hàng đợi bền vững với giới hạn rõ ràng. Yêu cầu phải xác định phương án, dung lượng đệm, xử lý khi đầy và cảnh báo tương ứng.
+Pass criteria include accurate events on success, denial, and errors; zero leaked secrets; unauthorized users unable to read or delete logs. Seeing one log line in dev does not prove the full requirement.
 
-Tiêu chí đạt gồm tạo được sự kiện đúng khi thành công, khi bị từ chối và khi lỗi; không lộ bí mật; người không có quyền không thể đọc hoặc xóa log. Chỉ nhìn thấy một dòng log trong môi trường phát triển chưa đủ chứng minh toàn bộ yêu cầu.
+### 7.5. Backup and recovery
 
-### 7.5. Sao lưu và phục hồi
+In example SEC-REQ-040:
 
-Trong ví dụ SEC-REQ-040:
+- **RPO (Recovery Point Objective)** is the target acceptable data loss, expressed in time. A 1-hour RPO means within the examined scenario, recoverable data cannot be older than 1 hour before the incident.
+- **RTO (Recovery Time Objective)** is the target duration to restore service to an agreed operational level. A 4-hour RTO needs start-measurement and completion definitions.
 
-- **RPO (Recovery Point Objective)** là mục tiêu về mức mất dữ liệu chấp nhận được, được biểu diễn theo thời gian. RPO 1 giờ nghĩa là trong kịch bản được xét, điểm dữ liệu có thể khôi phục không được cũ hơn thời điểm sự cố quá 1 giờ.
-- **RTO (Recovery Time Objective)** là mục tiêu về thời gian khôi phục dịch vụ tới mức hoạt động đã thống nhất. RTO 4 giờ cần đi kèm định nghĩa thời điểm bắt đầu đo và điều kiện kết thúc.
+Spec can read:
 
-Đặc tả có thể viết:
+> For a primary database loss scenario, the service must restore to agreed business state within 4 hours from documented service-outage time in drills. Recovered data point must be within 1 hour of incident time. Recovery must include data, configs, and dependencies needed to read protected data.
 
-> Với kịch bản mất cơ sở dữ liệu chính, dịch vụ phải khôi phục tới trạng thái nghiệp vụ đã thống nhất trong 4 giờ tính từ thời điểm dịch vụ mất khả năng phục vụ được ghi nhận trong diễn tập. Điểm dữ liệu khôi phục phải cách thời điểm sự cố không quá 1 giờ. Việc khôi phục phải bao gồm dữ liệu, cấu hình và các phụ thuộc cần thiết để đọc được dữ liệu đã bảo vệ.
+Verify additionally:
 
-Cần kiểm tra thêm:
+- Are backups outside deletion reach of a compromised application account?
+- Can decryption keys or info recover under approved procedures?
+- Is recovered data consistent across databases, attachments, and job states?
+- Do manual steps have backup operators and up-to-date guides?
+- Is the recovery point evaluated safe against unauthorized data-modification scenarios?
 
-- Bản sao lưu có nằm ngoài phạm vi xóa của tài khoản ứng dụng bị chiếm dụng hay không.
-- Khóa hoặc thông tin cần để giải mã có thể được khôi phục theo quy trình được duyệt hay không.
-- Dữ liệu phục hồi có nhất quán giữa cơ sở dữ liệu, tệp đính kèm và trạng thái tác vụ hay không.
-- Những bước thủ công có người thực hiện thay thế và hướng dẫn cập nhật hay không.
-- Điểm phục hồi có được đánh giá là an toàn trong kịch bản dữ liệu bị sửa trái phép hay không.
+Backup jobs reporting success do not prove RPO or RTO. With hourly backups, runtime duration, failed runs, or unusable copies can push loss beyond 1 hour. Evidence requires restore drills and scenario-matched measurements.
 
-Tác vụ backup báo thành công chưa chứng minh RPO hoặc RTO. Với chu kỳ sao lưu 1 giờ, thời gian chạy, lần sao lưu lỗi hoặc bản sao không dùng được vẫn có thể khiến mất dữ liệu vượt 1 giờ. Bằng chứng cần có diễn tập khôi phục và phép đo phù hợp với kịch bản.
+## 8. Tracing from risks to evidence
 
-## 8. Truy vết từ rủi ro tới bằng chứng
-
-Chuỗi truy vết giúp trả lời câu hỏi: “Nếu bỏ hoặc thay đổi kiểm soát này, rủi ro nào sẽ tăng?”
+Traceability chains answer: "If we drop or alter this control, which risk increases?"
 
 ```text
-Mục tiêu bảo vệ + tài sản + kịch bản đe dọa
+Protection goal + assets + threat scenarios
                     |
                     v
-          Rủi ro cần được xử lý
+           Risks to be addressed
                     |
                     v
-       Kiểm soát nền + tailoring
+        Baseline controls + tailoring
                     |
                     v
-        Yêu cầu bảo mật cụ thể
+        Concrete security requirements
                     |
                     v
-       Quyết định kiến trúc / cơ chế
+      Architecture decisions / mechanisms
                     |
                     v
-       Kiểm thử, rà soát, diễn tập
+       Testing, reviews, and drills
                     |
                     v
-     Bằng chứng + thiếu hụt + rủi ro còn lại
+      Evidence + gaps + residual risk
 ```
 
-Một bảng truy vết tối thiểu:
+Minimal traceability table:
 
-| Rủi ro | Kiểm soát | Yêu cầu | Điểm thực thi | Xác minh và bằng chứng |
+| Risk | Control | Requirement | Enforcement points | Verification and evidence |
 |---|---|---|---|---|
-| RISK-03: Người dùng đọc dữ liệu tenant khác | BL-AUTHZ-01 | SEC-REQ-017 | Kiểm tra quyền tại API và worker; truy vấn giới hạn tài nguyên được phép | TC-017-A/B/C, báo cáo rà soát đường truy cập và kết quả trên bản phát hành xác định. |
-| RISK-07: Chiếm tài khoản quản trị | BL-PRIV-01 | SEC-REQ-011 | Nhà cung cấp danh tính và chính sách truy cập quản trị | Kết quả thử đăng nhập, đường dự phòng và quy trình phục hồi tài khoản. |
-| RISK-11: Mất dữ liệu sau sự cố | BL-REC-01 | SEC-REQ-040 | Cơ chế sao lưu, quyền bảo vệ bản sao và quy trình khôi phục | Báo cáo diễn tập, thời điểm dữ liệu phục hồi, thời gian đạt trạng thái hoạt động. |
+| RISK-03: User reads another tenant's data | BL-AUTHZ-01 | SEC-REQ-017 | Permission checks at API and worker; queries bound to allowed resources | TC-017-A/B/C, access-path review report, results on specific release. |
+| RISK-07: Admin account takeover | BL-PRIV-01 | SEC-REQ-011 | Identity provider and admin access policy | Login test results, fallback paths, account recovery process. |
+| RISK-11: Post-incident data loss | BL-REC-01 | SEC-REQ-040 | Backup mechanism, copy protection rights, recovery procedure | Drill report, recovered data timestamp, time to operational state. |
 
-Quan hệ thường là nhiều với nhiều: một rủi ro cần nhiều kiểm soát; một kiểm soát hỗ trợ nhiều yêu cầu. Không ép toàn bộ quan hệ vào một dòng nếu điều đó làm mất thông tin.
+Relationships are usually many-to-many: one risk needs multiple controls; one control supports multiple requirements. Do not force everything into one row if it loses detail.
 
-Bằng chứng nên gắn với phiên bản triển khai, môi trường, thời điểm và phạm vi kiểm tra. Kết quả kiểm thử của phiên bản cũ không tự động chứng minh một bản phát hành đã thay đổi điểm thực thi quyền.
+Evidence should bind to deployed version, environment, timestamp, and test scope. Old version test results do not automatically prove a release that changed enforcement points.
 
-Không đưa token, dữ liệu cá nhân thật hoặc bí mật vào hồ sơ chỉ để làm bằng chứng. Dùng dữ liệu thử và thông tin đã được giảm thiểu khi có thể; quản lý quyền truy cập bằng chứng theo độ nhạy cảm của nó.
+Avoid putting real tokens, personal data, or secrets into records merely as evidence. Use test data and minimized info whenever possible; govern evidence access by sensitivity.
 
-## 9. Kiểm soát dùng chung và trách nhiệm được kế thừa
+## 9. Shared controls and inherited responsibilities
 
-Một nền tảng có thể cung cấp dịch vụ danh tính, kho log hoặc sao lưu. Nhóm ứng dụng có thể dùng lại bằng chứng cho phần kiểm soát do nền tảng thực hiện, nhưng phải xác định rõ ranh giới.
+A platform may supply identity services, log stores, or backups. Application teams can reuse evidence for platform-executed parts, provided boundaries are clearly drawn.
 
-Ví dụ với nhà cung cấp danh tính tập trung:
+Example with a centralized identity provider:
 
-| Trách nhiệm nền tảng | Trách nhiệm ứng dụng |
+| Platform responsibility | Application responsibility |
 |---|---|
-| Vận hành đăng nhập và chính sách MFA đã thỏa thuận. | Chỉ chấp nhận thông tin xác thực hợp lệ dành cho chính ứng dụng. |
-| Cung cấp thông tin khóa và cơ chế cập nhật. | Xác minh đúng bên phát hành, đối tượng nhận và thời hạn; xử lý lỗi phù hợp. |
-| Quản lý nhóm hoặc thuộc tính danh tính theo phạm vi dịch vụ. | Ánh xạ danh tính sang quyền nghiệp vụ và kiểm tra quyền trên tài nguyên. |
-| Cung cấp bằng chứng về phần kiểm soát được cam kết. | Xác minh việc tích hợp, cấu hình và các đường truy cập thay thế. |
+| Operate login and agreed MFA policies. | Accept only valid credentials issued specifically for this app. |
+| Provide key info and refresh mechanisms. | Verify issuer, audience, and expiration; handle errors properly. |
+| Manage groups or identity attributes in service scope. | Map identities to business permissions and check resource access. |
+| Supply evidence for committed control parts. | Verify integration, config, and alternate access paths. |
 
-“Đã dùng SSO” không kết luận rằng phân quyền tenant đã được bảo đảm. “Kho dữ liệu hỗ trợ mã hóa” cũng không chứng minh mọi bản sao đã bật tính năng đó.
+"Uses SSO" does not mean tenant authorization is assured. "Data store supports encryption" does not prove every copy turned it on.
 
-Hồ sơ kế thừa nên ghi nhà cung cấp kiểm soát, phạm vi được bảo đảm, điều kiện sử dụng, bằng chứng còn phù hợp và phần ứng dụng phải tự xác minh. Nếu nhà cung cấp thay đổi cấu hình hoặc phạm vi dịch vụ, cần đánh giá tác động tới các yêu cầu phụ thuộc.
+Inheritance records should document control provider, assured scope, usage conditions, valid evidence, and parts the app must verify itself. When providers alter config or scope, assess impact on dependent requirements.
 
-## 10. Quản lý thiếu hụt và ngoại lệ
+## 10. Managing gaps and exceptions
 
-Baseline chỉ hữu ích khi mục chưa đạt được hiển thị và có người chịu trách nhiệm. Không nên đổi nội dung yêu cầu để một triển khai chưa đáp ứng trở thành “đạt”.
+Baselines help only when unmet items are visible and owned. Never rewrite requirement text just to make an unfulfilled implementation look "met."
 
-### 10.1. Phân biệt bốn tình huống
+### 10.1. Distinguishing four situations
 
-| Tình huống | Cách xử lý |
+| Situation | Handling |
 |---|---|
-| Áp dụng và đã xác minh đạt | Ghi bằng chứng cùng phạm vi và thời điểm đánh giá. |
-| Áp dụng nhưng chưa đạt | Mở hành động khắc phục, ưu tiên theo rủi ro và gắn mốc xử lý. |
-| Không áp dụng do điều kiện thực tế không tồn tại | Ghi căn cứ, người xác nhận và điều kiện khiến phải đánh giá lại. |
-| Áp dụng nhưng cần tạm chấp nhận thiếu hụt | Xin ngoại lệ có thời hạn, biện pháp bổ sung và người chấp nhận rủi ro còn lại. |
+| Applicable and verified met | Record evidence alongside scope and assessment time. |
+| Applicable but unmet | Open remediation action, prioritize by risk, set target milestone. |
+| Not applicable because real conditions don't exist | Record rationale, confirming owner, and re-assessment triggers. |
+| Applicable yet needs temporary gap acceptance | Request time-bound exception, extra measures, and residual risk acceptor. |
 
-Ngoại lệ không có nghĩa là kiểm soát đã đạt. Kiểm soát bù trừ cũng không mặc nhiên tương đương kiểm soát gốc; cần đánh giá hiệu quả của nó đối với cùng kịch bản rủi ro.
+Exceptions do not mean the control passed. Compensating controls do not automatically equal the original control; evaluate effectiveness against the same threat scenario.
 
-### 10.2. Hồ sơ ngoại lệ minh họa
+### 10.2. Illustrative exception record
 
-Giả sử một công cụ quản trị cũ chưa hỗ trợ MFA. Nhóm đề xuất cho phép sử dụng trong 14 ngày để hoàn tất chuyển đổi.
+Suppose a legacy admin tool lacks MFA support. The team proposes allowing use for 14 days to finish migration.
 
-Hồ sơ cần ghi:
+Record must capture:
 
-- Kiểm soát và yêu cầu bị ảnh hưởng: BL-PRIV-01, SEC-REQ-011.
-- Phạm vi: đúng công cụ, tài khoản và thao tác nào.
-- Nguyên nhân thiếu hụt, tác động và rủi ro còn lại.
-- Biện pháp tạm thời: tài khoản cá nhân, truy cập qua cổng quản trị có MFA, giới hạn mạng và thời gian truy cập, giám sát thao tác.
-- Giới hạn của biện pháp: còn đường truy cập nào bỏ qua cổng, phiên tồn tại bao lâu, ai kiểm tra.
-- Người chịu trách nhiệm sửa, kế hoạch thay thế, ngày hết hạn và người có thẩm quyền chấp nhận rủi ro.
-- Hành động khi hết hạn: thu hồi đường truy cập hoặc thực hiện quyết định mới đã được phê duyệt trước thời điểm đó.
+- Affected control and requirement: BL-PRIV-01, SEC-REQ-011.
+- Scope: exact tool, accounts, and actions.
+- Root cause of gap, impact, and residual risk.
+- Interim measures: individual accounts, access via MFA-enforced jump host, network and time limits, activity monitoring.
+- Measure limits: any path bypassing the jump host, session lifetime, who inspects logs.
+- Remediation owner, replacement plan, expiration date, and risk-accepting authority.
+- Action at expiration: revoke path or enact a fresh decision approved beforehand.
 
-Nếu công cụ vẫn có thể được gọi trực tiếp để bỏ qua cổng quản trị, đề xuất chưa chứng minh được hiệu quả bù trừ. Cần kiểm tra thực tế đường đi, không chỉ dựa trên sơ đồ.
+If the tool can still be called directly bypassing the jump host, compensating effectiveness is unproven. Verify actual paths, not diagrams alone.
 
-Không tự động gia hạn ngoại lệ. Gia hạn phải xem xét lại rủi ro, mức sử dụng, hiệu quả giám sát và tiến độ khắc phục.
+Never auto-renew exceptions. Renewals must re-examine risk, usage levels, monitoring effectiveness, and remediation progress.
 
-## 11. Baseline trong vòng đời phát triển và compliance
+## 11. Baselines in the development life cycle and compliance
 
-### 11.1. Tại các mốc của sản phẩm
+### 11.1. At product milestones
 
-| Mốc | Hoạt động cần thực hiện | Kết quả |
+| Milestone | Required activity | Output |
 |---|---|---|
-| Khởi tạo hoặc thay đổi phạm vi | Phân loại dữ liệu, tài sản, tác động và chọn baseline | Phiên bản baseline cùng phạm vi áp dụng. |
-| Phân tích yêu cầu và threat modeling | Điều chỉnh kiểm soát, bổ sung rủi ro đặc thù | Yêu cầu, lý do áp dụng và tiêu chí chấp nhận. |
-| Thiết kế | Chỉ rõ điểm thực thi, phụ thuộc và trách nhiệm | Quyết định kiến trúc và kế hoạch xác minh. |
-| Triển khai và kiểm thử | Kiểm tra các hành vi và cấu hình liên quan | Bằng chứng, thiếu hụt và hành động khắc phục. |
-| Quyết định phát hành | Đánh giá yêu cầu chưa đạt và ngoại lệ còn hiệu lực | Quyết định bởi người có thẩm quyền theo mức rủi ro. |
-| Vận hành và thay đổi | Theo dõi thay đổi, sự cố và hiệu lực kiểm soát | Đánh giá lại, cập nhật yêu cầu hoặc baseline khi cần. |
+| Initiation or scope change | Classify data, assets, impact, and choose baseline | Baseline version with applicability scope. |
+| Requirements analysis and threat modeling | Tailor controls, add system-specific risks | Requirements, applicability rationale, acceptance criteria. |
+| Design | Identify enforcement points, dependencies, duties | Architectural decisions and verification plan. |
+| Implementation and testing | Test relevant behaviors and configs | Evidence, gaps, and remediation actions. |
+| Release decision | Review unmet requirements and active exceptions | Decision by authorized role per risk level. |
+| Operation and change | Monitor changes, incidents, and control effectiveness | Re-assess, update requirements or baseline as needed. |
 
-Không chỉ rà soát theo lịch. Cần đánh giá lại khi thêm API công khai, thêm loại dữ liệu, thay đổi mô hình tenant, chuyển nhà cung cấp danh tính, sửa cơ chế quyền hoặc phát hiện sự cố làm sai giả định thiết kế.
+Do not review solely on a calendar. Re-assess when adding public APIs, new data types, changing tenant models, switching identity providers, modifying permission logic, or seeing incidents break design assumptions.
 
-### 11.2. Kiểm soát phiên bản
+### 11.2. Version control
 
-Mỗi hệ thống nên biết mình đang áp dụng baseline phiên bản nào và đã tailoring ra sao. Khi baseline chuyển từ phiên bản 1.0 lên 1.1:
+Every system should know which baseline version it applies and how it tailored it. When a baseline moves from 1.0 to 1.1:
 
-1. Xác định mục được thêm, bỏ, sửa nội dung hoặc sửa tham số.
-2. Tìm yêu cầu và hệ thống chịu ảnh hưởng qua liên kết truy vết.
-3. Đánh giá khoảng thiếu hụt và tác động triển khai.
-4. Xác định thời hạn chuyển đổi cùng cơ chế xử lý ngoại lệ.
-5. Xác minh lại phần thay đổi và cập nhật bằng chứng.
+1. Identify added, removed, edited items or changed parameters.
+2. Find affected requirements and systems via traceability links.
+3. Evaluate gaps and implementation impact.
+4. Set transition deadlines and exception handling.
+5. Re-verify changed parts and update evidence.
 
-Không thay phiên bản trên giấy mà giữ nguyên các yêu cầu cũ chưa được đối chiếu.
+Never update the version number on paper while leaving old requirements unreconciled.
 
-### 11.3. Liên hệ với compliance
+### 11.3. Relation to compliance
 
-Baseline có thể giúp tổ chức hóa các yêu cầu xuất phát từ nghĩa vụ đã xác định. Tuy nhiên, đáp ứng baseline nội bộ không tự động chứng minh đáp ứng toàn bộ một hợp đồng, quy định hoặc chương trình đánh giá bên ngoài.
+Baselines help organize requirements derived from identified obligations. However, meeting an internal baseline does not automatically prove compliance with an entire external contract, regulation, or assessment program.
 
-Cần tách rõ:
+Separate clearly:
 
-- Nguồn nghĩa vụ và phạm vi thực sự áp dụng.
-- Cách tổ chức diễn giải nghĩa vụ thành mục tiêu kiểm soát.
-- Kiểm soát và yêu cầu được chọn để đáp ứng.
-- Phương pháp đánh giá và bằng chứng mà bên có thẩm quyền chấp nhận.
-- Phần nghĩa vụ chưa được baseline bao phủ.
+- Obligation source and genuinely applicable scope.
+- How the organization interprets the obligation into control objectives.
+- Controls and requirements chosen to meet it.
+- Assessment methods and evidence accepted by authoritative reviewers.
+- Obligation parts uncovered by the baseline.
 
-Một kiểm soát có thể hỗ trợ nhiều nghĩa vụ, nhưng không nên dùng một ánh xạ tên gọi để khẳng định tương đương hoàn toàn. Nội dung, phạm vi và cách kiểm chứng mới quyết định mức đáp ứng.
+One control can support multiple obligations, yet never use name-mapping alone to claim full equivalence. Actual content, scope, and verification determine fulfillment.
 
-## 12. Đánh giá mức bao phủ mà không tạo cảm giác an toàn giả
+## 12. Assessing coverage without creating false security
 
-Một dashboard có thể báo “đạt 90%” khi 9 trong 10 kiểm soát được đánh dấu hoàn thành. Nếu mục còn lại là cách ly tenant, mức rủi ro vẫn có thể không chấp nhận được.
+A dashboard may read "90% complete" when 9 of 10 controls are checked off. If the missing item is tenant isolation, risk may remain unacceptable.
 
-Có thể theo dõi đồng thời:
+Track simultaneously:
 
-- Số yêu cầu áp dụng đã xác minh đạt trên tổng số yêu cầu áp dụng, kèm phiên bản và phạm vi.
-- Số yêu cầu rủi ro cao chưa đạt và tuổi của thiếu hụt.
-- Số kiểm soát đã triển khai nhưng chưa có bằng chứng phù hợp.
-- Số ngoại lệ sắp hết hạn hoặc đã hết hạn.
-- Số thay đổi ảnh hưởng kiểm soát nhưng chưa đánh giá lại.
-- Số kiểm soát dùng chung chưa có xác nhận về phạm vi và trách nhiệm.
+- Applicable requirements verified passing over total applicable requirements, with version and scope.
+- High-risk unmet requirements and gap age.
+- Controls implemented lacking suitable evidence.
+- Exceptions expiring soon or already expired.
+- Control-affecting changes awaiting re-assessment.
+- Shared controls lacking confirmed scope and duties.
 
-Nếu tính tỷ lệ, phải công bố mẫu số và cách xử lý mục không áp dụng. Không tính ngoại lệ thành “đã đạt”; không cộng các phần trăm cơ học để suy ra “hệ thống an toàn bao nhiêu phần trăm”.
+When reporting rates, disclose the denominator and handling of N/A items. Never count exceptions as "met"; never sum mechanical percentages to claim "the system is X% secure."
 
-Mục tiêu của đo lường là hỗ trợ quyết định xử lý rủi ro, không phải tối ưu số ô được đánh dấu.
+Measurement aims to guide risk decisions, not optimize checked boxes.
 
-## 13. Những lỗi thường gặp
+## 13. Common mistakes
 
-| Lỗi | Vì sao thiếu hiệu quả | Cách sửa |
+| Mistake | Why ineffective | Fix |
 |---|---|---|
-| Sao chép toàn bộ danh mục kiểm soát thành baseline | Không xét phạm vi, tạo nhiều mục hình thức và khó triển khai | Chọn theo điều kiện áp dụng, tác động và rủi ro; lưu lý do. |
-| Viết “phải bảo mật”, “mã hóa mạnh”, “log đầy đủ” | Người triển khai và kiểm thử không có cùng cách hiểu | Chỉ rõ hành vi, dữ liệu, điểm thực thi, tham số và tiêu chí đạt. |
-| Chỉ bảo vệ giao diện chính | API trực tiếp, worker và công cụ quản trị có thể đi vòng | Kiểm kê đường truy cập và kiểm thử đường thay thế. |
-| Coi tính năng có sẵn là đã đáp ứng | Tính năng có thể chưa bật hoặc không bao phủ đúng phạm vi | Kiểm tra cấu hình thực tế và hành vi trên bản triển khai. |
-| Dùng kiểm soát dùng chung để bỏ mọi trách nhiệm ứng dụng | Ranh giới giữa nền tảng và ứng dụng bị bỏ trống | Ghi rõ phần kế thừa và phần phải tự triển khai, xác minh. |
-| Đánh dấu không áp dụng vì chưa triển khai | Che giấu khoảng thiếu hụt đang tồn tại | Giữ trạng thái áp dụng, tạo hành động hoặc ngoại lệ. |
-| Xem bản thiết kế là bằng chứng triển khai đạt | Chưa chứng minh hành vi thực tế | Kết hợp rà soát thiết kế với kiểm thử, cấu hình và diễn tập. |
-| Phê duyệt ngoại lệ vô thời hạn | Rủi ro tạm thời trở thành mặc định | Đặt hạn, chủ sở hữu, kế hoạch sửa và điều kiện kết thúc. |
+| Copying whole control catalogs into a baseline | Ignores scope, adds ceremonial items hard to implement | Choose by applicability, impact, and risk; save rationale. |
+| Writing "must be secure," "strong encryption," "full logs" | Builders and testers lack shared understanding | State behavior, data, enforcement points, parameters, pass criteria. |
+| Protecting main UI only | Direct APIs, workers, admin tools bypass | Inventory access paths and test alternate paths. |
+| Treating available features as met | Features may be off or miss right scope | Inspect effective config and runtime behavior on deployed builds. |
+| Using shared controls to drop app duties | Leaves gaps between platform and app | Document inherited parts and app-implemented/verified duties. |
+| Marking N/A because unbuilt | Conceals active gaps | Keep applicable status, open action or exception. |
+| Treating design docs as passing implementation evidence | Unproven actual behavior | Pair design review with tests, configs, and drills. |
+| Approving indefinite exceptions | Temporary risk becomes default | Set deadline, owner, fix plan, and exit conditions. |
 
-## 14. Bài tập thực hành
+## 14. Practice exercise
 
-Bạn phụ trách bổ sung chức năng xuất hồ sơ khách hàng. Người dùng tạo tác vụ từ API; worker tạo tệp trên kho lưu trữ; người dùng tải tệp qua liên kết. Hệ thống dùng nhà cung cấp danh tính tập trung.
+You are responsible for adding a customer-record export feature. Users submit jobs via API; workers write files to storage; users download via links. The system uses a central identity provider.
 
-Hãy thực hiện:
+Perform these steps:
 
-1. Xác định tài sản, tác nhân, ranh giới tin cậy và phạm vi áp dụng baseline cho cả ba bước.
-2. Viết ít nhất ba kịch bản rủi ro, gồm truy cập chéo tenant, thay đổi quyền trong lúc chờ và rò rỉ liên kết tải.
-3. Chọn kiểm soát nền, chỉ rõ phần được kế thừa từ nền tảng và phần ứng dụng chịu trách nhiệm.
-4. Viết ba yêu cầu có tiêu chí đạt, gồm một yêu cầu phân quyền, một yêu cầu audit và một yêu cầu vòng đời tệp.
-5. Lập bảng truy vết tới điểm thực thi, ca kiểm thử và bằng chứng.
-6. Giả sử worker chưa kiểm tra lại quyền tại thời điểm thực thi: ghi thiếu hụt và đề xuất cách xử lý trước khi phát hành.
+1. Identify assets, actors, trust boundaries, and baseline applicability across all three stages.
+2. Write at least three risk scenarios, including cross-tenant access, permission changes while queued, and download-link leaks.
+3. Select baseline controls, stating what is inherited from the platform and what the application owns.
+4. Write three requirements with pass criteria: one authorization, one audit, and one file life-cycle requirement.
+5. Build a traceability table to enforcement points, test cases, and evidence.
+6. Suppose the worker does not yet re-check permissions at execution: log the gap and propose pre-release treatment.
 
-### Gợi ý đánh giá kết quả
+### Self-evaluation hints
 
-- Danh tính khởi tạo tác vụ, tenant và tài nguyên cần được ràng buộc trong dữ liệu tác vụ; worker không được tin một tenant tùy ý chưa xác minh.
-- Nếu chính sách yêu cầu quyền hiện hành khi thực thi và khi tải xuống, hai điểm đó phải được kiểm tra hoặc có cơ chế tương đương được đặc tả rõ.
-- Liên kết tải cần được coi là một phần của mô hình truy cập. Nếu là liên kết mang quyền truy cập, phải đánh giá nguy cơ chuyển tiếp, thời hạn hiệu lực và cơ chế thu hồi; không mặc định người giữ liên kết chính là người khởi tạo.
-- Sự kiện audit cần liên kết được tạo tác vụ, hoàn tất hoặc thất bại, và tải tệp khi thuộc phạm vi theo dõi; không ghi nguyên liên kết bí mật vào log.
-- Quy tắc xóa cần bao phủ tệp xuất và các bản sao thuộc phạm vi. Các bản lưu có vòng đời riêng phải được nhận diện trong yêu cầu thay vì bỏ qua.
-- Quyết định cho phát hành khi còn thiếu hụt cần dựa trên đánh giá rủi ro và thẩm quyền được xác định, không dựa vào tỷ lệ mục đã hoàn thành.
+- Job-initiating identity, tenant, and resource must bind inside job data; workers must never trust arbitrary unverified tenants.
+- If policy requires current permissions at execution and download, verify both points or specify equivalent mechanisms clearly.
+- Treat download links as part of the access model. If bearer links, assess forwarding risk, lifetime, and revocation; never assume link holders equal job creators.
+- Audit events must correlate job creation, completion/failure, and file download when in scope; omit raw secret links from logs.
+- Deletion rules must cover export files and in-scope copies. Stores with distinct life cycles must be named in requirements rather than ignored.
+- Release decisions with open gaps must rest on risk evaluation and designated authority, not percentage of completed checkboxes.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-check questions
 
-1. Khi nào một mục nên là “không áp dụng”, khi nào phải là “áp dụng nhưng chưa đạt”?
-2. Một API chỉ kiểm tra token ở gateway có thể đáp ứng baseline trong điều kiện nào? Cần kiểm tra thêm đường truy cập nào?
-3. Tại sao MFA tập trung không thay thế kiểm tra quyền truy cập tài nguyên của ứng dụng?
-4. Một kiểm soát đã triển khai nhưng chưa có bằng chứng phù hợp nên được báo cáo ra sao?
-5. Vì sao sao lưu mỗi giờ chưa đủ chứng minh RPO 1 giờ?
-6. Một ngoại lệ phải chứa thông tin nào để người khác có thể đánh giá lại?
-7. Khi baseline đổi phiên bản, cần làm gì để biết hệ thống vẫn đáp ứng?
-8. Tại sao đáp ứng baseline nội bộ chưa đủ để kết luận tuân thủ toàn bộ một nghĩa vụ bên ngoài?
+1. When should an item be marked "not applicable" versus "applicable but unmet"?
+2. Under what conditions can an API checking tokens only at the gateway satisfy a baseline? Which additional paths need checking?
+3. Why does centralized MFA not replace application resource access control?
+4. How should an implemented control lacking suitable evidence be reported?
+5. Why do hourly backups fail to prove a 1-hour RPO?
+6. What info must an exception contain so others can re-evaluate it?
+7. When a baseline increments versions, what steps confirm the system still complies?
+8. Why does meeting an internal baseline fail to prove compliance with all external obligations?
 
-Một baseline có giá trị sử dụng khi mỗi kiểm soát áp dụng dẫn tới yêu cầu cụ thể, có chủ sở hữu, có cách xác minh và có quyết định rõ ràng đối với phần chưa đạt. Đó là cách nối mục tiêu an toàn và mô hình đe dọa với thiết kế, kiểm thử và quản lý rủi ro trong suốt vòng đời hệ thống.
-
+A baseline is valuable when every applicable control leads to concrete requirements, has an owner, has a verification method, and has clear decisions for unmet items. That connects security objectives and threat models with design, testing, and risk management across the system life cycle.

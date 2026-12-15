@@ -1,166 +1,166 @@
 # Classification coverage
 
-Trong chương **Monitoring** của module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**, **Classification coverage** (mức độ bao phủ phân loại dữ liệu) là tập hợp các chỉ số, bằng chứng và quy trình giám sát cho biết **những tài sản/trường/bản sao dữ liệu nào trong phạm vi đã được xác định, gắn nhãn phân loại hợp lệ, được xác minh đủ mới và được áp các kiểm soát thích hợp**, đồng thời chỉ ra phần **chưa phát hiện, chưa phân loại, chưa chắc chắn, lỗi thời hoặc không thể quan sát**.
+In the **Monitoring** chapter of the **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION** module, **Classification coverage** is the set of metrics, evidence, and monitoring processes that indicate **which in-scope data assets, fields, or copies have been identified, assigned a valid classification label, verified as sufficiently fresh, and had appropriate controls applied**, while also showing what is **undiscovered, unclassified, uncertain, stale, or unobservable**.
 
-Mục tiêu của module là thiết kế chính sách **phân loại và tối thiểu hóa dữ liệu** xuyên suốt kiểm kê, gắn nhãn, xác định mục đích sử dụng, phạm vi chia sẻ, masking, hạn chế thu thập, retention, xóa dữ liệu và bảo vệ log, bản sao, dữ liệu kiểm thử. Vì vậy, coverage không phải một con số trang trí trên dashboard. Nó là **tín hiệu về mức độ hiểu biết và khả năng điều khiển vòng đời dữ liệu**: source database có nhãn nhưng API trả raw contact sang vendor, hay warehouse đã gắn nhãn nhưng backup/CI export chưa được kiểm kê, đều là những lỗ hổng mà tỷ lệ “100% datasets tagged” dễ che khuất.
+The module's goal is to design **data classification and minimization** policies across inventory, labeling, defining intended use, sharing scope, masking, collection limitation, retention, data deletion, and protecting logs, copies, and test data. Therefore, coverage is not a decorative number on a dashboard. It is a **signal of how well data is understood and controlled across its lifecycle**: a labeled source database whose API returns raw contact data to a vendor, or a labeled warehouse whose backups/CI exports have not been inventoried, are gaps that a "100% datasets tagged" metric easily obscures.
 
-Ví dụ: một đội báo cáo “100% bảng đã classified” vì cả 30 bảng chính đều có thuộc tính classification. Sau một thay đổi, event topic mới chứa recipientPhone không có nhãn, một S3 object chứa CSV khách hàng không thuộc data catalog và Log Analytics tự capture supportNote. Chỉ số 100% dựa trên 30 bảng **vẫn đúng về phép đếm cũ**, nhưng không phản ánh phạm vi thực tế. Hệ thống giám sát tốt phải nêu **denominator, nguồn inventory, đơn vị đếm, độ mới bằng chứng, độ tin cậy, kênh chưa quét và mối liên kết với enforcement**.
+For example, a team reports "100% of tables classified" because all 30 main tables have a classification attribute. After a change, a new event topic contains an unlabeled `recipientPhone`, an S3 object containing customer CSVs is missing from the data catalog, and Log Analytics automatically captures `supportNote`. The 100% metric based on 30 tables **remains accurate under the old count**, but does not reflect the actual scope. A good monitoring system must state the **denominator, inventory source, counting unit, evidence freshness, confidence, unscanned channels, and link to enforcement**.
 
-> **Nguyên tắc cốt lõi:** **“Có nhãn” khác “đã phân loại đúng”, “đã kiểm kê” khác “đã bao phủ”, và “đã phân loại” khác “kiểm soát truy cập/retention đang thực thi”.** Mỗi kết quả coverage phải trả lời được: **Trong phạm vi nào? Tại thời điểm nào? Theo chính sách phiên bản nào? Trên đơn vị đo nào? Có bao nhiêu nguồn Unknown/không quan sát được? Những bằng chứng nào xác nhận kết quả?**
+> **Core principle:** **"Labeled" differs from "correctly classified," "inventoried" differs from "covered," and "classified" differs from "access/retention controls enforced."** Every coverage result must answer: **Within what scope? At what point in time? Under which policy version? On what measurement unit? How many Unknown/unobservable sources exist? What evidence confirms the result?**
 
-Các tên field, data labels, dashboard, mã ví dụ, SLO, ngưỡng và retention references trong bài đều **minh họa**, không phải policy của một tổ chức hoặc yêu cầu pháp lý chung. Khi áp dụng thực tế cần lấy nguồn từ catalog, owners và các quy định có thẩm quyền.
+Field names, data labels, dashboards, code examples, SLOs, thresholds, and retention references in this lesson are **illustrative**, not an organization's policy or universal legal requirement. In practice, sources must be taken from catalogs, owners, and authoritative regulations.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Định nghĩa classification coverage theo **asset, dataset, table, column, field, record, object, document, event, API, copy và data flow**.
-2. Phân biệt **inventory coverage, label assignment coverage, valid/verified classification coverage, field completeness, policy enforcement coverage và copy lifecycle coverage**.
-3. Xây numerator/denominator đúng scope, **không làm mất UNKNOWN, unscanned, unreachable hoặc failed connectors**.
-4. Hiểu vì sao **coverage theo số lượng** khác coverage **theo volume/sensitivity/risk/business criticality**, và tránh các chỉ số đánh lừa.
-5. Xác định **nhãn trực tiếp, kế thừa, tự động, thủ công, bị override, hết hạn, thiếu nguồn và mâu thuẫn**.
-6. Đánh giá các nhãn **C/I/A**, data obligations, mục đích, owner, retention và data lineage mà không gộp các chiều khác nhau.
-7. Thiết kế inventory coverage cho **database, cloud object storage, SaaS, file share, logs, backups, CI/test, API, event bus, analytics và AI/RAG**.
-8. Tính **coverage snapshot, freshness, scan lag, time-to-classify, unclassified exposure duration và unknown coverage**.
-9. Thiết kế **SQL metrics, PromQL, JSON evidence, policy YAML, Java/Spring Boot aggregation** với định nghĩa đo rõ.
-10. Xây **monitoring pipeline, alerting, incident triage, owner remediation và exception governance**.
-11. Bảo vệ **metric labels, metadata, dashboard, exports và evidence** khỏi tự tạo thêm bản sao dữ liệu nhạy cảm.
-12. Kiểm thử cả **false positives, false negatives, connector outage, schema drift, label inheritance, derived data và restore/replay**.
+1. Define classification coverage by **asset, dataset, table, column, field, record, object, document, event, API, copy, and data flow**.
+2. Distinguish **inventory coverage, label assignment coverage, valid/verified classification coverage, field completeness, policy enforcement coverage, and copy lifecycle coverage**.
+3. Construct properly scoped numerators/denominators **without dropping UNKNOWN, unscanned, unreachable, or failed connectors**.
+4. Understand why **count-based coverage** differs from coverage **by volume, sensitivity, risk, or business criticality**, and avoid misleading metrics.
+5. Identify **direct, inherited, automated, manual, overridden, expired, unsourced, and conflicting labels**.
+6. Evaluate **C/I/A** labels, data obligations, purpose, owner, retention, and data lineage without collapsing distinct dimensions.
+7. Design inventory coverage for **databases, cloud object storage, SaaS, file shares, logs, backups, CI/test, APIs, event buses, analytics, and AI/RAG**.
+8. Compute **coverage snapshots, freshness, scan lag, time-to-classify, unclassified exposure duration, and unknown coverage**.
+9. Design **SQL metrics, PromQL, JSON evidence, policy YAML, and Java/Spring Boot aggregation** with clear measurement definitions.
+10. Build **monitoring pipelines, alerting, incident triage, owner remediation, and exception governance**.
+11. Protect **metric labels, metadata, dashboards, exports, and evidence** from creating additional copies of sensitive data.
+12. Test **false positives, false negatives, connector outages, schema drift, label inheritance, derived data, and restore/replay**.
 
-## 2. Classification coverage là gì và không phải gì?
+## 2. What classification coverage is and is not
 
-**Classification coverage** theo nghĩa hẹp trả lời tỷ lệ đơn vị dữ liệu *đã biết* được gán một nhãn theo taxonomy. Theo nghĩa vận hành có ích, nó phải phân tách ít nhất **ba tầng**:
+In a narrow sense, **classification coverage** answers what proportion of *known* data units are assigned a label according to a taxonomy. In a useful operational sense, it must separate at least **three layers**:
 
-| Tầng | Câu hỏi | Không tự chứng minh |
+| Layer | Question | Does not prove on its own |
 |---|---|---|
-| **Inventory/discovery coverage** | Bao nhiêu nguồn/tài sản nằm trong khả năng phát hiện và được scan? | Mọi dữ liệu trên thế giới đã được phát hiện |
-| **Valid classification coverage** | Bao nhiêu đối tượng đủ điều kiện có nhãn hợp lệ, mới, có nguồn? | Nhãn chắc chắn phản ánh mọi nội dung thực |
-| **Control application coverage** | Bao nhiêu đối tượng có policy bảo vệ phù hợp nhãn được áp và kiểm chứng? | Không còn leak qua mọi đường phụ |
+| **Inventory/discovery coverage** | How many sources/assets are within discovery capability and scanned? | Every piece of data in the world has been discovered |
+| **Valid classification coverage** | How many eligible objects have a valid, fresh, sourced label? | The label necessarily reflects all actual contents |
+| **Control application coverage** | How many objects have label-appropriate protective policies applied and verified? | No leaks remain through any side channel |
 
-### 2.1. Có nhãn không đồng nghĩa đúng nhãn
+### 2.1. Being labeled does not mean correctly labeled
 
-Một đối tượng được đánh PUBLIC mặc định có thể chứa contact, credentials hoặc free-text regulated data. Nếu báo “100% tagged” mà không xem độ tin cậy, ownership và review, metric có thể khuyến khích gắn nhãn tùy tiện.
+An object defaulted to PUBLIC may contain contact information, credentials, or free-text regulated data. Reporting "100% tagged" without inspecting confidence, ownership, and review can incentivize arbitrary labeling.
 
-### 2.2. Phạm vi là một phần của metric
+### 2.2. Scope is part of the metric
 
-“95% coverage” thiếu ý nghĩa nếu không biết đó là 95% databases, columns, files hay bytes; production hay nonprod; source hiện có hay cả retained copies; scan trong bao lâu và theo taxonomy phiên bản nào.
+"95% coverage" is meaningless without knowing whether that is 95% of databases, columns, files, or bytes; production or nonprod; live sources only or also retained copies; scanned over what timeframe and under which taxonomy version.
 
-### 2.3. Monitoring không tự là enforcement
+### 2.3. Monitoring is not enforcement
 
-Một scanner có thể nhận diện object Restricted, nhưng nếu cloud ACL vẫn public thì data chưa được bảo vệ. Báo **classification status** và **effective control status** tách biệt, liên kết finding để xử lý.
+A scanner may recognize a Restricted object, but if the cloud ACL remains public, the data is not protected. Report **classification status** and **effective control status** separately, linking findings for remediation.
 
-### 2.4. Coverage phải hỗ trợ quyết định
+### 2.4. Coverage must support decisions
 
-Một dashboard tốt cho biết **đội nào có việc cần làm, mức độ khẩn cấp, dữ liệu có thể bị ảnh hưởng, độ chắc chắn của kết quả và đường xử lý**, không chỉ hiển thị phần trăm màu xanh.
+A good dashboard shows **which team has work to do, urgency level, potentially affected data, result certainty, and remediation path**, rather than just displaying a green percentage.
 
-## 3. Đơn vị đếm: asset, field, record, byte và flow
+## 3. Counting units: asset, field, record, byte, and flow
 
-Cùng một hệ thống có thể có nhiều cách tính coverage, mỗi cách trả lời câu hỏi khác.
+The same system can calculate coverage in multiple ways, each answering a different question.
 
-| Đơn vị | Ví dụ | Ưu điểm | Hạn chế |
+| Unit | Example | Strengths | Limitations |
 |---|---|---|---|
-| Source/system | PostgreSQL cluster, SaaS CRM | Nhìn connector và nền tảng | Một source có nhiều assets |
-| Data asset | orders table, bucket, topic | Governance/catalog dễ | Chênh kích thước và rủi ro |
-| Dataset/table | 30 tables | Dễ theo dõi vận hành | Bỏ qua columns mới/JSON |
-| Field/column/path | recipientPhone, payload.contact | Phù hợp field-level control | Nested/unstructured khó |
-| Record/object | Một file hoặc một bản ghi | Sát đối tượng xử lý | Cardinality lớn, chi phí |
-| Bytes | Volume labeled/eligible bytes | Thấy exposure lớn | Raw bytes khác nhau về nhạy cảm |
-| Row/event count | N records/events | Theo volume flow | Một record có fields khác nhau |
-| Processing flow/edge | API → partner, event → warehouse | Phát hiện chuyển giao chưa review | Đòi lineage đáng tin |
-| Copy/replica | Backup, export, DLQ, test snapshot | Lifecycle và duplication | Một data asset có nhiều copies |
-| Access surface | Export endpoint, download link | Gắn classification với control | Không thay asset inventory |
+| Source/system | PostgreSQL cluster, SaaS CRM | Shows connectors and platforms | One source has many assets |
+| Data asset | orders table, bucket, topic | Easy for governance/catalog | Differs in size and risk |
+| Dataset/table | 30 tables | Easy operational tracking | Misses new columns/JSON |
+| Field/column/path | recipientPhone, payload.contact | Suitable for field-level control | Nested/unstructured is hard |
+| Record/object | One file or one record | Close to processing target | High cardinality, cost |
+| Bytes | Volume of labeled/eligible bytes | Shows large exposures | Raw bytes vary in sensitivity |
+| Row/event count | N records/events | Tracks flow volume | One record has diverse fields |
+| Processing flow/edge | API → partner, event → warehouse | Detects unreviewed transfers | Requires reliable lineage |
+| Copy/replica | Backup, export, DLQ, test snapshot | Lifecycle and duplication | One data asset has many copies |
+| Access surface | Export endpoint, download link | Ties classification to control | Does not replace asset inventory |
 
-### 3.1. Không trộn đơn vị trong một tỷ lệ
+### 3.1. Do not mix units in one ratio
 
-Không chia số *labeled fields* cho số *datasets*. Không so 2026 field coverage với 2025 asset coverage rồi gọi xu hướng tăng. Mỗi time series phải có metric contract và unit.
+Do not divide *labeled fields* by *datasets*. Do not compare 2026 field coverage with 2025 asset coverage and call it an upward trend. Every time series must have a metric contract and unit.
 
-### 3.2. Một object lớn có thể nặng hơn nghìn files nhỏ
+### 3.2. One large object can outweigh thousands of small files
 
-Một bucket CSV chứa hàng triệu khách có thể chỉ tính là một asset, trong khi hàng nghìn configuration files đều tagged. Asset-count coverage cao có thể che một exposure lớn.
+A CSV bucket holding millions of customers may count as one asset, while thousands of configuration files are all tagged. High asset-count coverage can mask a major exposure.
 
-### 3.3. Không mặc định byte-weighting là tốt nhất
+### 3.3. Do not assume byte-weighting is always best
 
-Volume bytes bị ảnh hưởng bởi compression, backup replication, encoding và log growth. Với regulated secrets, một token trong file nhỏ có thể rủi ro hơn gigabytes data public. Dùng nhiều góc nhìn và risk tier, không một score duy nhất.
+Byte volume is affected by compression, backup replication, encoding, and log growth. For regulated secrets, one token in a small file can be riskier than gigabytes of public data. Use multiple views and risk tiers rather than a single score.
 
-### 3.4. Dataset-level label có thể chưa đủ cho field access
+### 3.4. Dataset-level labels may be insufficient for field access
 
-Bảng orders được gắn Confidential nhưng consumer cần xuất masked status, raw phone và paymentRef theo quyền khác nhau. Coverage ở field/profile level giúp kiểm soát minimization tốt hơn.
+An orders table labeled Confidential may still require consumers to output masked status, raw phone, and paymentRef under different permissions. Coverage at the field/profile level supports better minimization control.
 
-## 4. Các trạng thái phân loại cần tách bạch
+## 4. Classification states that must be separated
 
-Một đơn vị dữ liệu không chỉ có “classified/unclassified”. Mô hình trạng thái vận hành gợi ý:
+A data unit is not simply "classified/unclassified." A suggested operational state model:
 
-| Trạng thái | Ý nghĩa | Tác động lên coverage đáng tin |
+| State | Meaning | Impact on trustworthy coverage |
 |---|---|---|
-| DISCOVERED | Được inventory nhận diện | Thuộc denominator nếu eligible |
-| UNCLASSIFIED | Chưa có nhãn hợp lệ | Không vào valid numerator |
-| UNKNOWN_CONTENT | Không biết dữ liệu bên trong | Không vào valid numerator |
-| LABEL_PROPOSED | Detector/AI gợi ý nhãn | Chưa được duyệt nếu policy yêu cầu |
-| LABEL_ASSIGNED | Có nhãn và provenance | Tính assignment, chưa chắc verified |
-| INHERITED | Nhãn lấy từ parent/source | Xem inheritance policy/conflicts |
-| VERIFIED | Được xác minh theo rule và freshness | Có thể vào valid numerator |
-| CONFLICTED | Nhiều labels/contexts bất nhất | Cần review, không tự pass |
-| STALE | Quá freshness threshold/scope thay | Không vào current valid numerator |
-| INVALID | Nhãn ngoài taxonomy hoặc provenance sai | Không vào valid numerator |
-| EXEMPT_APPROVED | Ngoại lệ có owner/scope/expiry | Báo riêng, không cộng là classified |
-| UNREACHABLE | Scanner/connector không đọc được | Unknown coverage, không pass |
-| PARTIAL_SCAN | Thiếu trang/path/nội dung | Ghi giới hạn, không full verified |
-| DECOMMISSIONED | Không còn hoạt động nhưng có thể còn copies | Xác minh lifecycle trước loại |
-| HELD | Có hold/disposition restriction | Không tự nói classification complete |
+| DISCOVERED | Identified by inventory | Included in denominator if eligible |
+| UNCLASSIFIED | Lacks a valid label | Excluded from valid numerator |
+| UNKNOWN_CONTENT | Inner data is unknown | Excluded from valid numerator |
+| LABEL_PROPOSED | Detector/AI suggested a label | Not approved if policy requires review |
+| LABEL_ASSIGNED | Has label and provenance | Counts toward assignment, not necessarily verified |
+| INHERITED | Label derived from parent/source | Subject to inheritance policy/conflicts |
+| VERIFIED | Verified per rules and freshness | May enter valid numerator |
+| CONFLICTED | Multiple inconsistent labels/contexts | Needs review, does not auto-pass |
+| STALE | Past freshness threshold or scope changed | Excluded from current valid numerator |
+| INVALID | Label outside taxonomy or bad provenance | Excluded from valid numerator |
+| EXEMPT_APPROVED | Exception with owner/scope/expiry | Reported separately, not counted as classified |
+| UNREACHABLE | Scanner/connector cannot read | Unknown coverage, does not pass |
+| PARTIAL_SCAN | Missing pages/paths/contents | Record limitations, not full verified |
+| DECOMMISSIONED | Inactive, though copies may remain | Verify lifecycle before excluding |
+| HELD | Has hold/disposition restriction | Does not itself mean classification complete |
 
-### 4.1. Unknown không giống Public
+### 4.1. Unknown is not Public
 
-Một scanner không thấy pattern phone trong file không chứng minh file Public. Free text, images, encrypted documents, Unicode, encoded data và nội dung được tổ hợp có thể bị bỏ sót.
+A scanner finding no phone pattern in a file does not prove the file is Public. Free text, images, encrypted documents, Unicode, encoded data, and combined content can be missed.
 
-### 4.2. Expired label không nên tính ngang label mới
+### 4.2. Expired labels should not count equally with fresh labels
 
-Khi field schema, owner, producer version, purpose hoặc source classification thay, nhãn inherited/manual cũ có thể không còn đáng tin. Báo labeled-at-some-time tách current-valid.
+When field schema, owner, producer version, purpose, or source classification changes, an old inherited/manual label may no longer be trustworthy. Report labeled-at-some-time separately from current-valid.
 
-### 4.3. Exemption là kết quả quản trị, không lấp đầy numerator
+### 4.3. Exemptions are governance outcomes, not numerator fillers
 
-Một object được loại khỏi yêu cầu scanning theo phê duyệt có thể vẫn thuộc inventory. Định nghĩa denominator và excluded scope có version; báo số excluded/expiry riêng, không bỏ âm thầm để coverage tăng.
+An object approved for exclusion from scanning requirements may still belong in the inventory. Define versioned denominators and excluded scopes; report excluded/expiry counts separately rather than silently dropping them to inflate coverage.
 
-## 5. Định nghĩa metric và hợp đồng chỉ số
+## 5. Metric definition and metric contract
 
-Trước dashboard, mỗi chỉ số phải có:
+Before building a dashboard, each metric must define:
 
-- **Metric ID và version**: ví dụ CLASSIFICATION_VALID_FIELD_COVERAGE_V1.
-- **Population**: toàn bộ *eligible fields* production thuộc approved inventory snapshot.
-- **Đơn vị**: distinct fieldRef ở version/source đã định nghĩa.
-- **Denominator**: số unique eligible fields, kể cả Unknown/unclassified/stale.
-- **Numerator**: eligible fields có label hợp lệ, trusted provenance, đủ mới và review đúng mức.
-- **Exclusions**: policy-supported, reason, owner, expiry; công bố riêng.
-- **Snapshot time/freshness**: event-time, scan-time và watermark.
+- **Metric ID and version**: e.g., CLASSIFICATION_VALID_FIELD_COVERAGE_V1.
+- **Population**: all production *eligible fields* in the approved inventory snapshot.
+- **Unit**: distinct fieldRef at the defined version/source.
+- **Denominator**: count of unique eligible fields, including Unknown/unclassified/stale.
+- **Numerator**: eligible fields with a valid label, trusted provenance, sufficient freshness, and appropriate review level.
+- **Exclusions**: policy-supported, reason, owner, expiry; published separately.
+- **Snapshot time/freshness**: event-time, scan-time, and watermark.
 - **Taxonomy version**: label dictionary/C-I-A policy.
-- **Coverage scope**: business units, environments, data stores và discovery sources.
+- **Coverage scope**: business units, environments, data stores, and discovery sources.
 - **Evidence**: scannerRef, classificationRef, lastVerifiedAt, policyRef.
-- **Unknown/partial**: connector fail, unreadable, unobserved locations.
-- **Result handling**: zero denominator → N/A, không tự coi 100%.
-- **Quality constraints**: no duplicates, unique identities, maximum lag và exception rules.
+- **Unknown/partial**: connector failures, unreadable items, unobserved locations.
+- **Result handling**: zero denominator → N/A, never default to 100%.
+- **Quality constraints**: no duplicates, unique identities, maximum lag, and exception rules.
 
-### 5.1. Hai báo cáo cùng tên có thể không so sánh được
+### 5.1. Two reports with the same name may be incomparable
 
-Nếu tuần trước coverage gồm 5 databases, tuần này thêm cloud drive, tỷ lệ có thể giảm dù thêm nhiều nhãn. Không kết luận đội “làm kém hơn” nếu denominator/scope thay; phải có scope delta.
+If last week's coverage included 5 databases and this week added cloud drives, the ratio may drop even as more labels are added. Do not conclude a team "performed worse" when denominator/scope changed; include the scope delta.
 
-### 5.2. Stable definitions trước incentives
+### 5.2. Stable definitions before incentives
 
-Nếu đội bị chấm điểm bằng một con số, họ có thể gán PUBLIC hàng loạt hoặc loại dữ liệu chưa scan khỏi inventory. Dùng nhiều chỉ số, sampling QA, owner review và minh bạch unknown.
+If a team is graded on a single number, they may bulk-assign PUBLIC or drop unscanned data from inventory. Use multiple metrics, QA sampling, owner reviews, and unknown transparency.
 
 ### 5.3. Snapshot vs event stream
 
-Một event “LabelAssigned” chỉ chứng minh thao tác đã xảy ra. Tỷ lệ current coverage cần đối chiếu actual asset state, label validity và pending events; không tăng numerator vĩnh viễn theo event count.
+A "LabelAssigned" event only proves an operation occurred. Current coverage ratios must reconcile actual asset state, label validity, and pending events; do not permanently increment the numerator by event count.
 
-## 6. Công thức coverage cốt lõi
+## 6. Core coverage formulas
 
-Ký hiệu:
+Notation:
 
-- \(U_t\): tập các đơn vị eligible được kiểm kê tại thời điểm \(t\), đã loại duplicate theo identity/version được duyệt.
-- \(V_t\subseteq U_t\): các đơn vị có **classification valid theo metric contract**, provenance và freshness.
-- \(A_t\subseteq U_t\): đơn vị *có nhãn được gán* dù chưa verify.
-- \(E_t\subseteq U_t\): đơn vị có policy enforcement thực tế được xác minh cho các controls applicable.
-- \(D_t\): tập nguồn/kết nối dự kiến phải discover/scan (không chỉ nguồn đã thành công).
+- \(U_t\): set of eligible inventoried units at time \(t\), deduplicated by approved identity/version.
+- \(V_t\subseteq U_t\): units with **valid classification per metric contract**, provenance, and freshness.
+- \(A_t\subseteq U_t\): units *with an assigned label* even if not yet verified.
+- \(E_t\subseteq U_t\): units with verified actual policy enforcement for applicable controls.
+- \(D_t\): set of sources/connectors expected to be discovered/scanned (not only those that succeeded).
 
-Các tỷ lệ có thể biểu diễn:
+The ratios can be expressed as:
 
 \[
 C_{\mathrm{assigned}}(t)=\frac{|A_t|}{|U_t|},\qquad
@@ -171,155 +171,155 @@ C_{\mathrm{valid}}(t)=\frac{|V_t|}{|U_t|}
 C_{\mathrm{enforced}}(t)=\frac{|E_t|}{|U_t|}
 \]
 
-Để tránh gộp nhãn với control, có thể đo **enforced-among-valid** riêng:
+To avoid conflating labels with controls, **enforced-among-valid** can be measured separately:
 
 \[
 C_{\mathrm{enforced\mid valid}}(t)
 =\frac{|E_t\cap V_t|}{|V_t|}
 \]
 
-Tất cả tỷ lệ chỉ xác định khi denominator lớn hơn 0. Khi denominator 0, trạng thái là **N/A với population size=0**, không phải đạt 100%.
+All ratios are defined only when the denominator is greater than 0. When the denominator is 0, the status is **N/A with population size=0**, not 100% achieved.
 
-### 6.1. Ví dụ số minh họa
+### 6.1. Illustrative numerical example
 
-Giả sử 100 fields đủ điều kiện trong inventory đã biết: 93 có nhãn, 82 nhãn còn hợp lệ và 65 có kiểm chứng control áp dụng phù hợp. Ta báo **assigned 93/100**, **valid 82/100**, **verified enforced 65/100**. Không gộp thành “93% data protection complete”. Nếu 65 nằm trong 82, enforced-among-valid=65/82.
+Suppose there are 100 eligible fields in the known inventory: 93 have labels, 82 labels remain valid, and 65 have verified appropriate controls applied. Report **assigned 93/100**, **valid 82/100**, **verified enforced 65/100**. Do not collapse into "93% data protection complete." If the 65 are within the 82, enforced-among-valid=65/82.
 
-### 6.2. Một tỷ lệ không thay thế source coverage
+### 6.2. One ratio does not replace source coverage
 
-Nếu 20 SaaS apps chưa hề được scan, 100 fields đã biết chỉ là population của những nguồn quan sát được. Cần báo discovery/connector coverage và unknown location, không tuyên bố “82% toàn hệ thống” khi không biết thực tế denominator.
+If 20 SaaS apps have never been scanned, the 100 known fields are only the population of observable sources. Discovery/connector coverage and unknown locations must be reported rather than claiming "82% enterprise-wide" when the true denominator is unknown.
 
-### 6.3. Tỷ lệ có thể đi xuống khi quản trị tốt hơn
+### 6.3. Ratios can drop as governance improves
 
-Khi quét thêm kho dữ liệu mới, denominator tăng mạnh; percentage giảm tạm thời trong khi discovery thật sự cải thiện. Thể hiện scope delta và số newly discovered unclassified, không ép metric chỉ tăng.
+When scanning new data stores, the denominator grows sharply; the percentage drops temporarily while discovery genuinely improves. Surface scope delta and newly discovered unclassified counts rather than forcing metrics to only go up.
 
-## 7. Denominator: vấn đề quan trọng hơn phép chia
+## 7. Denominator: a harder problem than division
 
-### 7.1. Denominator không phải “những thứ scanner trả về”
+### 7.1. The denominator is not "what the scanner returned"
 
-Nếu scanner bỏ sót source vì thiếu quyền, quota, API pagination hoặc encryption, việc chỉ dùng scan results làm denominator sẽ thổi phồng coverage. Thêm planned source inventory, scan health và unreachable counts.
+If a scanner misses sources due to lack of permissions, quota, API pagination, or encryption, using only scan results as the denominator inflates coverage. Include planned source inventory, scan health, and unreachable counts.
 
-### 7.2. Eligible theo policy, không theo khả năng thao tác
+### 7.2. Eligible by policy, not by operational convenience
 
-Một dữ liệu Restricted không thể quét vì vendor API không hỗ trợ vẫn là rủi ro chưa bao phủ, không tự biến thành “out of scope”. Nếu cần exclusion có thẩm quyền, giữ số riêng và lý do.
+Restricted data that cannot be scanned because a vendor API lacks support remains an uncovered risk, not automatically "out of scope." If an authorized exclusion is needed, keep separate counts and reasons.
 
-### 7.3. Định danh và deduplication
+### 7.3. Identity and deduplication
 
-Một asset có nhiều URI/aliases, object versions hoặc mirrored topics. Chọn identity như sourceRef+assetRef+versionRef đúng use case; giải thích vì sao copies được đếm riêng hay aggregate. Không double count nếu metric đo logical source fields nhưng cũng không ẩn physical copies trong lifecycle metric.
+An asset may have multiple URIs/aliases, object versions, or mirrored topics. Choose an identity such as sourceRef+assetRef+versionRef appropriate to the use case; explain why copies are counted separately or aggregated. Do not double count when a metric measures logical source fields, yet do not hide physical copies in lifecycle metrics.
 
 ### 7.4. Deleted vs retained
 
-Một source record bị xóa có thể vẫn còn backup, snapshot hoặc exported CSV. Không loại khỏi coverage của retained copies khi bản sao còn hiện diện; xem lifecycle status và verified disposition.
+A deleted source record may persist in backups, snapshots, or exported CSVs. Do not exclude retained copies from coverage while those copies remain present; track lifecycle status and verified disposition.
 
 ### 7.5. Ephemeral assets
 
-Temporary tables, CI artifacts, debug exports, staging workspaces và short-lived buckets vẫn có thể nhận dữ liệu nhạy cảm. Chọn discovery cadence/ephemeral tagging và time-weighted exposure để chúng không biến mất giữa hai scans.
+Temporary tables, CI artifacts, debug exports, staging workspaces, and short-lived buckets can still receive sensitive data. Use discovery cadence, ephemeral tagging, and time-weighted exposure so they do not vanish between two scans.
 
-## 8. Asset-level và field-level coverage
+## 8. Asset-level and field-level coverage
 
-Một bảng có nhãn Confidential vẫn có thể có column mới paymentCredential chưa được review. Một JSON column có nested paths cũng cần xử lý theo data contract.
+A table labeled Confidential can still contain a new unreviewed column `paymentCredential`. A JSON column with nested paths also needs handling per data contract.
 
-### 8.1. Asset-level dễ khởi đầu
+### 8.1. Asset-level is easy to start with
 
-Có thể tính số tables/buckets/topics có classification label valid. Hữu ích cho governance ownership, nhưng không nói tất cả field paths được hiểu.
+You can count tables/buckets/topics with a valid classification label. This is useful for governance ownership, but does not mean all field paths are understood.
 
-### 8.2. Field-level có giá trị cho minimization
+### 8.2. Field-level is valuable for minimization
 
-Cho mỗi output field, xác định label, meaning, purpose, raw/masked representation và allowed audience. Rà nguồn của field (physical column, JSON path, computed field, free text) và applicable controls.
+For each output field, define its label, meaning, purpose, raw/masked representation, and allowed audience. Trace the field's source (physical column, JSON path, computed field, free text) and applicable controls.
 
 ### 8.3. Derived/computed fields
 
-Một computed riskScore có thể không chứa raw phone nhưng vẫn là dữ liệu nhạy cảm vì suy luận về cá nhân. Không tự hạ nhãn do nó là output của phép tính/ML.
+A computed `riskScore` may contain no raw phone number yet still be sensitive data because it infers attributes about an individual. Do not automatically downgrade its label just because it is the output of a calculation/ML model.
 
-### 8.4. Structural field vs dynamic keys
+### 8.4. Structural fields vs dynamic keys
 
-Một Map<String,Object> hoặc arbitraryAttributes có thể nhận fields mới runtime. Nếu không xác định được key universe, classification coverage của declared schema không bao phủ actual payload. Có schema validation và UNKNOWN_UNREVIEWED_FIELDS.
+A `Map<String,Object>` or `arbitraryAttributes` field can receive new keys at runtime. If the key universe cannot be determined, classification coverage of the declared schema does not cover the actual payload. Apply schema validation and UNKNOWN_UNREVIEWED_FIELDS.
 
 ### 8.5. API/consumer-specific views
 
-Một source field Confidential có thể biến thành maskedPhone cho support, aggregateCount cho BI và raw contact cho partner được phê duyệt. Phân biệt **source label** và **output representation classification**; lưu lineage/transformation evidence.
+A Confidential source field can become `maskedPhone` for support, `aggregateCount` for BI, and raw contact for an approved partner. Separate **source label** from **output representation classification**; retain lineage/transformation evidence.
 
-## 9. Classification dimensions: C/I/A không phải một chiều
+## 9. Classification dimensions: C/I/A is not one-dimensional
 
 ### 9.1. Confidentiality
 
-Tác động khi truy cập/tiết lộ trái quyền. Ví dụ raw phone/contact, access token, internal financial report. Coverage cần xem field share paths và label confidentiality, nhưng không thay access control audit.
+Impact of unauthorized access/disclosure. For example, raw phone/contact, access token, internal financial report. Coverage needs to examine field share paths and confidentiality labels, though it does not replace access control audits.
 
 ### 9.2. Integrity
 
-Tác động nếu dữ liệu bị sửa sai, giả mạo hoặc stale. PaymentStatus có thể ít PII hơn supportNote nhưng integrity critical. Monitoring phải phát hiện data contract/validation và authorization của UPDATE/PUBLISH.
+Impact if data is tampered with, forged, or stale. `PaymentStatus` may carry less PII than `supportNote` yet be integrity-critical. Monitoring must inspect data contracts/validation and authorization of UPDATE/PUBLISH.
 
 ### 9.3. Availability
 
-Tác động nếu data/key/backup không còn sẵn. Delete permission và KMS key access có thể high availability impact. Không xóa mọi backup hoặc hold data tùy tiện để cải thiện coverage.
+Impact if data/keys/backups become unavailable. Delete permissions and KMS key access can have high availability impact. Do not arbitrarily delete backups or held data just to improve coverage.
 
 ### 9.4. Obligation tags
 
-Data residency, purpose, recipient restrictions, retention schedule, hold, rights requests và contract conditions không tự suy ra từ nhãn Confidential. Nên đo **obligation metadata completeness** riêng với label coverage.
+Data residency, purpose, recipient restrictions, retention schedules, holds, rights requests, and contractual conditions cannot be inferred solely from a Confidential label. Measure **obligation metadata completeness** separately from label coverage.
 
-### 9.5. Unknown từng chiều
+### 9.5. Unknown per dimension
 
-Có thể biết C=Confidential nhưng I/A=Unknown. Nếu metric chỉ yêu cầu C có nhãn, hãy gọi rõ “Confidentiality label coverage”, không nói “full C/I/A coverage”.
+C=Confidential may be known while I/A=Unknown. If a metric only requires C to be labeled, state clearly "Confidentiality label coverage," not "full C/I/A coverage."
 
-## 10. Sources of classification và provenance
+## 10. Sources of classification and provenance
 
-Nhãn có thể đến từ:
+Labels can come from:
 
-- Data owner/steward xác minh thủ công.
-- Schema/column metadata và field registry.
-- Policy-based rules (ví dụ tên field + source lineage + trusted owner).
+- Manual verification by data owner/steward.
+- Schema/column metadata and field registry.
+- Policy-based rules (e.g., field name + source lineage + trusted owner).
 - Content inspection, DLP/regex/checksums.
 - Exact data match/fingerprint/structured detector.
-- ML classifier hoặc semantic analysis.
-- Label inheritance từ source/parent/record.
+- ML classifier or semantic analysis.
+- Label inheritance from source/parent/record.
 - External producer-provided labels.
-- Contract annotation trong OpenAPI/AsyncAPI/Proto.
-- Consumer discovery và runtime schema observation.
-- Incident/security finding dẫn đến override.
+- Contract annotations in OpenAPI/AsyncAPI/Proto.
+- Consumer discovery and runtime schema observation.
+- Incident/security findings resulting in an override.
 
-### 10.1. Trọng số tin cậy không chỉ dựa vào tên engine
+### 10.1. Trust weighting does not depend solely on engine name
 
-Một ML classifier có confidence=0.98 không tự chứng minh class đúng trên distribution mới. Một regex phone có false positives/negatives. Trusted manual override cũng có thể stale. Nên lưu evidence type, coverage và verification process.
+An ML classifier with confidence=0.98 does not itself prove the right class on a new distribution. A phone regex has false positives/negatives. Trusted manual overrides can also go stale. Store evidence type, coverage, and verification process.
 
-### 10.2. Manual override có governance
+### 10.2. Manual overrides require governance
 
-Nếu user đổi Restricted → Public để chia sẻ, phải cần authority, justification, scope, expiry hoặc re-review theo policy. Đừng đếm nhãn override như verified chỉ vì nó có timestamp mới.
+If a user changes Restricted → Public to share, policy requires authority, justification, scope, expiry, or re-review. Do not count an overridden label as verified merely because its timestamp is recent.
 
-### 10.3. Provenance bảo vệ chống nhãn giả
+### 10.3. Provenance protects against spoofed labels
 
-Không tin client gửi "classification":"PUBLIC" trong JSON làm authority. Bên kiểm soát phải resolve approved label policy từ catalog/data owner và validate producer identity.
+Do not trust a client sending `"classification":"PUBLIC"` in JSON as authoritative. The controlling party must resolve approved label policy from the catalog/data owner and validate producer identity.
 
-### 10.4. Fallback khi classifier không chắc
+### 10.4. Fallback when the classifier is uncertain
 
-Một detector không nhận diện được nội dung encrypted/scanned document là UnknownContent, không phải Public. Đưa vào manual review hoặc conservative controls tùy rủi ro.
+Content that a detector cannot identify in an encrypted/scanned document is UnknownContent, not Public. Route it to manual review or conservative controls depending on risk.
 
-## 11. Label inheritance và coverage giả tạo
+## 11. Label inheritance and artificial coverage
 
-Một thư mục/folder/bucket có nhãn Confidential có thể khiến 100.000 objects “được gán nhãn” theo inheritance. Điều này hữu ích nhưng không đồng nghĩa kiểm từng file.
+A directory/folder/bucket labeled Confidential can cause 100,000 objects to become "labeled" via inheritance. That is useful, but it does not equal inspecting each file.
 
-### 11.1. Nhãn kế thừa dùng được khi nào?
+### 11.1. When is an inherited label usable?
 
-Cần inheritance rule/version, source parent, freshness, owner, policy đối với child overrides và khả năng detect exceptions. Với nested objects hoặc derived views, parent label có thể là bảo vệ conservative nhưng không đủ field semantics.
+It requires an inheritance rule/version, parent source, freshness, owner, policy for child overrides, and the ability to detect exceptions. For nested objects or derived views, a parent label can provide conservative protection but lacks field-level semantics.
 
-### 11.2. Inheritance bị phá vỡ ở đâu?
+### 11.2. Where does inheritance break?
 
-- Copy file sang bucket không giữ tags.
-- Convert PDF sang text index không giữ metadata.
-- ETL tạo derived dataset với new columns/joins.
-- Event mapping bỏ classification header.
-- Backup snapshot giữ dữ liệu nhưng không giữ current label mapping.
-- Client tải CSV và tạo local copy không được quản lý.
-- RAG ingestion tạo chunks/embeddings thiếu ACL/label.
-- Restore object version cũ sau khi taxonomy thay.
+- Copying files to a bucket that does not preserve tags.
+- Converting PDFs to a text index without retaining metadata.
+- ETL creating a derived dataset with new columns/joins.
+- Event mapping dropping classification headers.
+- Backup snapshots keeping data without current label mappings.
+- Clients downloading CSVs and creating unmanaged local copies.
+- RAG ingestion creating chunks/embeddings missing ACLs/labels.
+- Restoring an older object version after taxonomy changes.
 
-### 11.3. Báo inherited riêng
+### 11.3. Report inherited separately
 
-Một dashboard có thể tách DIRECT_VERIFIED, INHERITED_VALID, AUTO_PROPOSED, STALE, UNKNOWN. Nếu tất cả inherited được tính là valid, chứng minh policy cho phép và theo dõi inherited-rule drift, không giấu loại evidence.
+A dashboard can separate DIRECT_VERIFIED, INHERITED_VALID, AUTO_PROPOSED, STALE, and UNKNOWN. If all inherited labels are counted as valid, prove policy permits it and track inherited-rule drift without hiding evidence type.
 
-### 11.4. Khi source bị nâng nhãn
+### 11.4. When a source label is escalated
 
-Nếu source Internal → Restricted, downstream copies cần lineage reconciliation. Một bảng copied raw data còn nhãn Internal là classification drift; monitoring phải phát hiện và báo breach window.
+If a source moves Internal → Restricted, downstream copies require lineage reconciliation. A table copying raw data that still holds an Internal label is classification drift; monitoring must detect it and report the breach window.
 
-## 12. Sơ đồ giám sát coverage theo lớp
+## 12. Layered coverage monitoring diagram
 
 ~~~mermaid
 flowchart LR
@@ -338,277 +338,277 @@ flowchart LR
     M --> B
 ~~~
 
-### 12.1. Snapshot có phiên bản
+### 12.1. Versioned snapshots
 
-Không tính một asset vừa bị xóa khỏi catalog như chưa từng tồn tại. Lưu snapshotAt, sourceVersion, taxonomyVersion và scope để so xu hướng và hỗ trợ audit.
+Do not treat an asset just deleted from the catalog as though it never existed. Store snapshotAt, sourceVersion, taxonomyVersion, and scope to compare trends and support audits.
 
-### 12.2. Health signal tách data signal
+### 12.2. Separate health signals from data signals
 
-Nếu connector mất quyền scan, số asset có nhãn có thể đứng yên hoặc biến mất. Alert “scanner unreachable” khác alert “data classification drift”, nhưng cả hai đều ảnh hưởng coverage confidence.
+If a connector loses scan permissions, labeled asset counts may freeze or vanish. A "scanner unreachable" alert differs from a "data classification drift" alert, though both affect coverage confidence.
 
-### 12.3. Không nạp raw business data vào metric store
+### 12.3. Do not ingest raw business data into the metric store
 
-Dashboard coverage cần stable opaque refs, labels và counts; không cần copy phone, address, supportNote hay file contents vào hệ thống metrics. Content inspection nên có boundary an toàn riêng.
+Coverage dashboards need stable opaque refs, labels, and counts; they do not need phone numbers, addresses, supportNotes, or file contents copied into the metrics system. Content inspection should have its own secure boundary.
 
-## 13. Discovery coverage: thấy những gì và chưa thấy những gì
+## 13. Discovery coverage: what is seen and what is not
 
-Coverage classification đáng tin bắt đầu từ **inventory của những nơi có thể chứa dữ liệu**. Một scanner chỉ biết các nguồn nó được cấp cấu hình; ngoài đó có thể tồn tại SaaS app, bản xuất file, local downloads hoặc test artifact.
+Trustworthy classification coverage begins with an **inventory of where data can exist**. A scanner only knows the sources it is configured with; outside it may exist SaaS apps, file exports, local downloads, or test artifacts.
 
 ### 13.1. Planned sources vs discovered assets
 
-Định nghĩa danh sách nguồn cần quét \(D_t\), gồm accounts/projects, database instances, storage buckets, SaaS apps, drives, message topics, analytics stores, test environments và approved external recipients. Với mỗi source, lưu connector state, permissions, last successful scan và loại tài sản có thể được phát hiện.
+Define the list of sources to scan \(D_t\), including accounts/projects, database instances, storage buckets, SaaS apps, drives, message topics, analytics stores, test environments, and approved external recipients. For each source, store connector state, permissions, last successful scan, and discoverable asset types.
 
-### 13.2. Coverage connector không là coverage data
+### 13.2. Connector coverage is not data coverage
 
-Nếu 9/10 connectors healthy, không thể suy “90% assets được quét” vì connector thứ 10 có thể chứa phần lớn dữ liệu Restricted. Báo hai số: **healthy connectors / planned connectors** và **eligible assets observed / expected assets** khi expected asset inventory có nguồn đáng tin.
+If 9/10 connectors are healthy, you cannot infer "90% of assets scanned" because the 10th connector may hold most of the Restricted data. Report two numbers: **healthy connectors / planned connectors** and **eligible assets observed / expected assets** when a trusted expected asset inventory exists.
 
 ### 13.3. Unmanaged/shadow sources
 
-Một bucket không thuộc registry hoặc SaaS app được nhân viên tự kết nối có thể không xuất hiện trong catalog. Dùng infrastructure inventories, cloud account discovery, network/egress observations, procurement/SSO/OAuth lists và security review để tìm gap, nhưng không khẳng định đã phát hiện toàn bộ shadow data.
+An unregistered bucket or a SaaS app connected directly by an employee may not appear in the catalog. Use infrastructure inventories, cloud account discovery, network/egress observations, procurement/SSO/OAuth lists, and security reviews to find gaps, without claiming all shadow data has been discovered.
 
-### 13.4. Không dùng phép đếm “không lỗi” thay scan success
+### 13.4. Do not equate "no errors" with scan success
 
-API trả HTTP 200 với trang đầu nhưng pagination token bị bỏ, hoặc scanner chỉ đọc object metadata không đọc nội dung, phải là PARTIAL. Ghi exact coverage capabilities: metadata-only, content-sampled, content-full, field-scanned, ACL-scanned.
+An API returning HTTP 200 on the first page while dropping the pagination token, or a scanner reading only object metadata and not content, must be PARTIAL. Record exact coverage capabilities: metadata-only, content-sampled, content-full, field-scanned, ACL-scanned.
 
-### 13.5. Nguồn không có quyền quan sát
+### 13.5. Unobservable sources without permissions
 
-Nếu connector bị 403, API quota exhausted, key decryption denied hoặc vendor không expose local file permissions, **không loại source khỏi denominator âm thầm**. Tạo coverage gap, owner và next action.
+If a connector hits 403, API quota exhausted, key decryption denied, or a vendor does not expose local file permissions, **do not silently exclude the source from the denominator**. Create a coverage gap, owner, and next action.
 
-## 14. Coverage theo loại kho dữ liệu
+## 14. Coverage by data store type
 
-| Nguồn | Đối tượng nên đếm | Bẫy riêng |
+| Source | Objects to count | Specific pitfalls |
 |---|---|---|
-| Relational DB | Table, column, JSON path, view | SELECT * trong exports, derived views |
+| Relational DB | Table, column, JSON path, view | SELECT * in exports, derived views |
 | NoSQL/document DB | Collection, document shape/path | Dynamic schema, sparse fields |
-| Object storage | Bucket, object/version/prefix | Prefix tags không phản ánh mọi object |
+| Object storage | Bucket, object/version/prefix | Prefix tags do not reflect every object |
 | File share/cloud drive | Folder, file, link/copy | Sharing/link scope, local downloads |
-| SaaS CRM/ticketing | Object type/field/export | API thiếu access vào unstructured attachments |
+| SaaS CRM/ticketing | Object type/field/export | API lacks access to unstructured attachments |
 | Data warehouse/BI | Dataset, columns, materializations | Joins, inferred data, query results |
 | Message broker | Topic, schema version, event payload paths | Multiple consumers, DLQ/replay |
-| API/gRPC/GraphQL | Operations, response/request fields | Actual runtime payload khác schema |
+| API/gRPC/GraphQL | Operations, response/request fields | Actual runtime payload differs from schema |
 | Logs/traces/metrics | Event schema, attributes, destinations | Raw request body, dynamic labels |
-| Backups/snapshots | Snapshot/copy/restore capability | Không giữ metadata label hiện hành |
+| Backups/snapshots | Snapshot/copy/restore capability | Do not retain current label metadata |
 | CI/test/developer | Fixture, ephemeral DB, artifacts | Short lifetime, shadow copies |
 | Search/vector/RAG | Index, chunk, embedding, source lineage | ACL lost, derived content inference |
 | ML training/features | Dataset/feature/prompt/eval | Label reuse, vendor/model copies |
-| Mobile/browser cache | Managed offline copy classes | Unmanaged device khó kiểm chứng |
-| External partner | Recipient dataset/copy ref | Reported deletion khác verified |
+| Mobile/browser cache | Managed offline copy classes | Unmanaged devices hard to verify |
+| External partner | Recipient dataset/copy ref | Reported deletion differs from verified |
 
-### 14.1. Không thống nhất một unit giả tạo
+### 14.1. Do not force an artificial single unit
 
-Một bucket với một triệu objects không giống một column. Metric tổng có thể là executive view nhưng phải có drilldown theo sourceType, riskTier và unit. Không trộn bytes và count.
+A bucket with a million objects is not like a column. An overall metric can serve as an executive view, but must allow drilldown by sourceType, riskTier, and unit. Do not mix bytes and counts.
 
-### 14.2. Theo dõi unknown schema paths
+### 14.2. Track unknown schema paths
 
-JSONB/Map, GraphQL dynamic fields, proto unknown fields, arbitrary log attributes và event payload extensions là những chỗ “schema declared” chưa bao phủ actual data. Runtime drift detector cần flag ngoài contract.
+JSONB/Map, GraphQL dynamic fields, proto unknown fields, arbitrary log attributes, and event payload extensions are places where "declared schema" does not cover actual data. Runtime drift detectors must flag out-of-contract paths.
 
-### 14.3. Bản sao có thể thay audience
+### 14.3. Copies can change the audience
 
-Một database chỉ có data engineers đọc nhưng CSV export đi tới partner, hoặc event topic được mirror sang analytics, làm thay đổi receiver. Classification coverage không tự kiểm nhận thức của recipient; dùng downstream propagation + sharing coverage metric riêng.
+A database read only by data engineers whose CSV export goes to a partner, or an event topic mirrored to analytics, changes the receiver. Classification coverage does not automatically verify recipient authorization; use separate downstream propagation + sharing coverage metrics.
 
-## 15. Unstructured content: email, file, image, note, chat
+## 15. Unstructured content: email, files, images, notes, chat
 
-Unstructured data là nguồn classification gaps lớn vì schema chỉ có một trường như bodyText, notes hoặc attachmentBlob, trong khi nội dung có thể chứa nhiều loại dữ liệu.
+Unstructured data is a major source of classification gaps because the schema has only a single field like `bodyText`, `notes`, or `attachmentBlob`, while contents may hold many types of data.
 
-### 15.1. Classification ở document level
+### 15.1. Document-level classification
 
-Một email file được scan thấy số tài khoản có thể cần nhãn Restricted, nhưng detector không đọc attachments hoặc images embedded. Ghi scan modality, coverage và confidence, không báo “document verified” khi chỉ xem subject line.
+A scanned email file showing an account number may require a Restricted label, yet the detector may fail to read attachments or embedded images. Record scan modality, coverage, and confidence; do not report "document verified" when only inspecting the subject line.
 
-### 15.2. OCR và media
+### 15.2. OCR and media
 
-PDF scan, screenshots và images có thể chứa contact, ID documents, QR codes hoặc secrets. Nếu tool chỉ đọc text-layer, report content capability text_only, image_unscanned. OCR có false negatives, formats unsupported và chi phí; không quét vô hạn không có purpose.
+Scanned PDFs, screenshots, and images can contain contacts, ID documents, QR codes, or secrets. If a tool reads only the text layer, report content capability text_only, image_unscanned. OCR has false negatives, unsupported formats, and cost; do not scan endlessly without purpose.
 
-### 15.3. Free-text note
+### 15.3. Free-text notes
 
-supportNote có thể chứa thông tin sức khỏe, credentials hoặc dữ liệu khách khác. Không gán Public chỉ vì cột tên “note” hoặc regex không phát hiện. Có policy conservative, safe manual review và data minimization ở collection.
+`supportNote` can contain health information, credentials, or other customer data. Do not assign Public merely because a column is named "note" or regex finds nothing. Apply conservative policy, safe manual review, and data minimization at collection.
 
 ### 15.4. Encrypted archives/unsupported files
 
-Scanner không giải mã được encrypted ZIP không làm content an toàn. Record UNREADABLE_WITH_POLICY, cần source owner và compensating controls, không tự bỏ khỏi scope.
+A scanner unable to decrypt an encrypted ZIP does not make its content safe. Record UNREADABLE_WITH_POLICY, requiring a source owner and compensating controls rather than dropping it from scope.
 
-### 15.5. Precision/recall và manual QA
+### 15.5. Precision/recall and manual QA
 
-Một DLP rule đánh phone dựa regex có thể match order number (false positive), và bỏ sót unusual formats (false negative). Coverage số lượng không nói classification accuracy; đo **labeled correctness** và **missed sensitive fields** trên mẫu có nguồn kiểm chứng.
+A regex-based DLP rule for phones can match order numbers (false positive) and miss unusual formats (false negative). Count-based coverage does not measure classification accuracy; measure **labeled correctness** and **missed sensitive fields** on a verified sample.
 
-### 15.6. Sampling không đánh đồng full inspection
+### 15.6. Sampling does not equal full inspection
 
-Nếu chỉ scan 5% documents, có thể ước tính prevalence với phương pháp sampling phù hợp, nhưng không gắn “verified” cho 95% không quét. Lưu sampling frame, inclusion probability và confidence/limitations.
+If only 5% of documents are scanned, prevalence can be estimated with an appropriate sampling method, but do not mark the unscanned 95% as "verified." Record the sampling frame, inclusion probability, and confidence/limitations.
 
-## 16. Classification coverage cho API data contract
+## 16. Classification coverage for API data contracts
 
-Một API có thể khai schema đầy đủ nhưng runtime serializer trả thêm fields. Do đó kiểm ba tập:
+An API may declare a complete schema while the runtime serializer returns extra fields. Therefore, check three sets:
 
-1. **Declared fields** trong OpenAPI/JSON Schema/gRPC/GraphQL.
-2. **Observed fields** ở runtime synthetic/prod-like traffic được phê duyệt.
-3. **Approved field profiles** theo purpose, recipient và action.
+1. **Declared fields** in OpenAPI/JSON Schema/gRPC/GraphQL.
+2. **Observed fields** in approved runtime synthetic/prod-like traffic.
+3. **Approved field profiles** by purpose, recipient, and action.
 
-### 16.1. Coverage cho output projection
+### 16.1. Coverage for output projections
 
-Với mỗi endpoint/operation, fieldRef hợp đồng phải map tới trusted source label hoặc approved derivation, cùng allowed representation (raw/masked/aggregate/omitted). Unknown output fields là finding dù HTTP response thành công.
+For each endpoint/operation, a contract fieldRef must map to a trusted source label or approved derivation, along with its allowed representation (raw/masked/aggregate/omitted). Unknown output fields are findings even when the HTTP response succeeds.
 
-### 16.2. Input cũng cần phân loại
+### 16.2. Inputs also need classification
 
-Một request có unknown free-text field hoặc GraphQL mutation cho overposting có thể thu data không cần. Tách request field classification coverage với response egress coverage.
+A request with an unknown free-text field or a GraphQL mutation allowing overposting can collect unnecessary data. Separate request field classification coverage from response egress coverage.
 
-### 16.3. Client-selected fields không tự tăng quyền
+### 16.3. Client-selected fields do not expand authorization
 
-GraphQL query chỉ trả status ở test mẫu không chứng minh rawPhone field không thể được yêu cầu bởi client khác. Kiểm schema paths và field resolver authorization, không chỉ screenshot frontend.
+A GraphQL query returning only status in a sample test does not prove `rawPhone` cannot be requested by another client. Check schema paths and field resolver authorization, not just frontend screenshots.
 
-### 16.4. Errors và debug endpoints
+### 16.4. Errors and debug endpoints
 
-API error response, stack traces, development endpoint và query filter/sort có thể tiết lộ giá trị Restricted dù success schema đã có nhãn. Monitoring coverage nên có operation/error-path inventory.
+API error responses, stack traces, development endpoints, and query filters/sorts can disclose Restricted values even when the success schema is labeled. Monitoring coverage should include an operation/error-path inventory.
 
-### 16.5. Versioning thay đổi denominator
+### 16.5. Versioning changes the denominator
 
-Thêm optional field là wire-compatible nhưng nếu field chứa PII và đã phát tới consumers cũ, privacy scope thay. Có alert khi field mới không có classification/purpose/recipient review.
+Adding an optional field is wire-compatible, yet if it contains PII and is emitted to existing consumers, privacy scope changes. Alert when a new field lacks classification/purpose/recipient review.
 
-## 17. Messaging và sự kiện: coverage theo schema version
+## 17. Messaging and events: coverage by schema version
 
-Một broker topic có thể chứa nhiều phiên bản event trong cùng retention window; một schema registry “latest fully labeled” không tự bao phủ messages lịch sử.
+A broker topic can hold multiple event versions within the same retention window; a "latest fully labeled" schema registry does not automatically cover historical messages.
 
-### 17.1. Các đơn vị nên đo
+### 17.1. Units to measure
 
 - TopicRef + environment + tenant compartment.
 - EventType + schemaVersion.
 - Payload field paths + nested fields.
 - Message header/key classifications.
-- Consumer applications và mirror destinations.
+- Consumer applications and mirror destinations.
 - Outbox/DLQ/archive copies.
 - Replay and retention policy version.
 
-### 17.2. Event key cũng có thể là PII
+### 17.2. Event keys can also be PII
 
-Phone/email làm partition key có thể đi vào broker metrics/logs và bị nhiều consumer nhìn thấy. Classification coverage phải kiểm key/headers, không chỉ JSON body.
+Phone/email used as a partition key can flow into broker metrics/logs and be visible to many consumers. Classification coverage must inspect keys/headers, not just the JSON body.
 
-### 17.3. Producer vs consumer contract
+### 17.3. Producer vs consumer contracts
 
-Producer thêm field rawContact không mặc nhiên consumer analytics được nhận. Một topic có subscribed consumer chưa được review là **recipient coverage gap** dù event labels đủ.
+A producer adding `rawContact` does not automatically authorize analytics consumers to receive it. A topic with an unreviewed subscribed consumer is a **recipient coverage gap** even if event labels are complete.
 
-### 17.4. DLQ/replay và stale labels
+### 17.4. DLQ/replay and stale labels
 
-DLQ có thể chứa v1 events với fields đã cấm ở v3. Khi replay, cần current classification, deletion/correction tombstones và consumer permission checks, không tự lấy old labels để bypass policy.
+A DLQ may hold v1 events containing fields forbidden in v3. On replay, enforce current classification, deletion/correction tombstones, and consumer permission checks rather than relying on old labels to bypass policy.
 
 ### 17.5. Do not use event count as data asset count
 
-Một triệu messages cùng eventType không tương đương một triệu unique schemas. Khi đo volume exposure, có thể đếm events/bytes riêng; khi đo field schema coverage, đếm unique eventType/version/path.
+One million messages of the same eventType do not equal one million unique schemas. When measuring volume exposure, count events/bytes separately; when measuring field schema coverage, count unique eventType/version/path.
 
-## 18. Logs, telemetry và CI artifacts: các vùng ngoài catalog truyền thống
+## 18. Logs, telemetry, and CI artifacts: areas outside traditional catalogs
 
-### 18.1. Logger có thể tự tạo data asset
+### 18.1. Loggers can create new data assets
 
-Một Spring controller log.info("request={}", dto) có thể copy raw phone sang stdout, sidecar và SIEM. API database đã classified không có nghĩa log event đã được phân loại và minimization.
+A Spring controller `log.info("request={}", dto)` can copy raw phone numbers to stdout, sidecar, and SIEM. An already classified API database does not mean log events are classified and minimized.
 
-### 18.2. APM attributes và baggage
+### 18.2. APM attributes and baggage
 
-Traces có thể chứa URL query, DB bind values, exception messages, AI prompts, tenantRef hoặc HTTP headers. Theo dõi instrumentation profiles, allowed structured fields, unreviewed attributes và vendors.
+Traces can carry URL queries, DB bind values, exception messages, AI prompts, tenantRef, or HTTP headers. Track instrumentation profiles, allowed structured fields, unreviewed attributes, and vendors.
 
 ### 18.3. Metrics label cardinality
 
-Nếu metric labels dùng customerEmail/orderRef, observability backend thành index có thể liên kết tới cá nhân. Đếm/suppress unapproved labels, không đưa chính giá trị raw vào dashboard để giải thích finding.
+If metric labels use `customerEmail`/`orderRef`, the observability backend becomes an index linkable to individuals. Count/suppress unapproved labels rather than placing raw values into dashboards to explain findings.
 
 ### 18.4. Dev/test artifact discovery
 
-CI screenshot, HTTP fixture, build trace, heap dump, test DB snapshot và copied file trong remote dev workspace có thể giữ production-like data. Đưa chúng vào source inventory với type/lifetime/owner dù chúng có vòng đời ngắn.
+CI screenshots, HTTP fixtures, build traces, heap dumps, test DB snapshots, and copied files in remote dev workspaces can hold production-like data. Include them in the source inventory with type/lifetime/owner despite short lifetimes.
 
-### 18.5. Log retention và classification
+### 18.5. Log retention and classification
 
-Một log đã được gắn “Internal” có thể có raw JWT hoặc supportNote sau một feature change. Có synthetic canary tests, schema allowlist, scanning và review label policy; không xem một nhãn stream là proof mọi events đều sạch.
+A log labeled "Internal" can acquire raw JWTs or `supportNote` after a feature change. Run synthetic canary tests, schema allowlists, scanning, and label policy reviews; do not treat a stream label as proof all events are clean.
 
-## 19. Backup, archives và versioned objects
+## 19. Backups, archives, and versioned objects
 
-### 19.1. Retained copies khác logical source
+### 19.1. Retained copies differ from logical sources
 
-Một source table đã gắn nhãn nhưng backup snapshot không có mapping tới current classification/retention/hold thì **copy coverage chưa đủ**. Cần snapshotRef, sourceVersion/lineage, classificationRef, owner và access scope.
+A labeled source table whose backup snapshot lacks a mapping to current classification/retention/hold has **insufficient copy coverage**. Track snapshotRef, sourceVersion/lineage, classificationRef, owner, and access scope.
 
-### 19.2. Immutable backup
+### 19.2. Immutable backups
 
-Một backup giữ theo approved policy có thể không sửa/xóa chọn lọc ngay. Coverage monitoring phải biết label, retention expiry, hold, restores và privileged access, nhưng không tự phá recovery vì muốn “100% cleanup”.
+A backup kept under an approved policy may not allow immediate selective modification/deletion. Coverage monitoring must track labels, retention expiry, holds, restores, and privileged access without breaking recovery just to achieve "100% cleanup."
 
 ### 19.3. Object versions
 
-Một object current version được quét Public không chứng minh phiên bản cũ chứa raw contacts đã bị xóa. Với object versioning, định nghĩa unit và lifecycle per version; không chỉ scan latest object metadata.
+A current object version scanned as Public does not prove older versions containing raw contacts were deleted. With object versioning, define units and lifecycles per version rather than scanning only latest object metadata.
 
 ### 19.4. Snapshot security mismatch
 
-Restore production backup vào staging có thể mất IAM/RLS rules. Classification label phải được propagate và current authorization/tombstone gates chạy trước khi dữ liệu được serve.
+Restoring a production backup into staging can lose IAM/RLS rules. Classification labels must propagate and current authorization/tombstone gates must run before data is served.
 
-### 19.5. Deletion không bằng classification complete
+### 19.5. Deletion does not equal classification complete
 
-Một record đã xử lý xóa ở source có thể còn ở retained backups/outbox. Theo dõi disposition coverage riêng: bao nhiêu known copies có outcome VERIFIED/PENDING/HELD/UNKNOWN.
+A record processed for deletion at the source may remain in retained backups/outbox. Track disposition coverage separately: how many known copies have outcomes VERIFIED/PENDING/HELD/UNKNOWN.
 
-## 20. Data lineage và propagation coverage
+## 20. Data lineage and propagation coverage
 
-Một label tốt ở source chỉ phát huy giá trị khi transformations/recipients áp chính sách tương ứng.
+A good source label delivers value only when transformations and recipients apply corresponding policies.
 
-### 20.1. Một flow edge phải có gì?
+### 20.1. What a flow edge must contain
 
-sourceRef, destinationRef, fieldMapping, transformationRef, producerVersion, consumer owner, purpose, classificationPropagationRule và observedAt. Với external partner, cần recipient contract/scope và copy tracking.
+sourceRef, destinationRef, fieldMapping, transformationRef, producerVersion, consumer owner, purpose, classificationPropagationRule, and observedAt. For external partners, include recipient contract/scope and copy tracking.
 
-### 20.2. Định nghĩa edge coverage
+### 20.2. Defining edge coverage
 
-Cho tập edges eligible \(L_t\), đặt \(P_t\subseteq L_t\) là edges có source/destination classification mapping hợp lệ và current policy review:
+For the set of eligible edges \(L_t\), let \(P_t\subseteq L_t\) be edges with valid source/destination classification mappings and current policy review:
 
 \[
 C_{\mathrm{lineage}}(t) = \frac{|P_t|}{|L_t|}
 \]
 
-Nếu lineage graph không phát hiện edges tới unmanaged SaaS, đây là **coverage trong observed graph**, không phải proof không có shadow flows.
+If the lineage graph fails to detect edges to unmanaged SaaS, this is **coverage within the observed graph**, not proof that no shadow flows exist.
 
 ### 20.3. Source and sink mismatch
 
-Nếu source Restricted mà destination Internal, có thể có conflict. Nhưng classification không phải lúc nào cũng giữ nguyên: approved aggregation/redaction/declassification có thể thay sensitivity. Kiểm transformation evidence, inference risk và approver thay vì chỉ so string labels.
+If a source is Restricted while a destination is Internal, there may be a conflict. However, classification does not always stay identical: approved aggregation/redaction/declassification can alter sensitivity. Check transformation evidence, inference risk, and approver instead of comparing string labels alone.
 
-### 20.4. Mất metadata trong ETL
+### 20.4. Metadata loss in ETL
 
-CSV export, JSON reshape, Protobuf conversion, Parquet transformation hoặc BI materialization có thể bỏ classification tags. Monitor source-to-sink label attachment, output columns/paths mới và unknown derived datasets.
+CSV export, JSON reshape, Protobuf conversion, Parquet transformation, or BI materialization can drop classification tags. Monitor source-to-sink label attachment, new output columns/paths, and unknown derived datasets.
 
-### 20.5. Label propagation không tự đủ để protect
+### 20.5. Label propagation alone is insufficient for protection
 
-Một sink có Restricted tag nhưng viewer role cho toàn tổ chức đọc raw export vẫn rủi ro. Ràng buộc label coverage với applicable control evidence (RBAC/ABAC, masking, DLP, encryption, retention) nhưng không cộng chung thành “one number”.
+A sink with a Restricted tag whose viewer role lets the whole organization read raw exports remains risky. Link label coverage with applicable control evidence (RBAC/ABAC, masking, DLP, encryption, retention) without combining them into "one number."
 
-## 21. Freshness: nhãn có còn đáng tin hôm nay?
+## 21. Freshness: is the label still trustworthy today?
 
-Một nhãn được xác minh năm trước có thể vẫn chính xác với immutable content, nhưng nhãn một dynamic table được update hàng ngày có thể stale sau vài giờ. Không áp một TTL giống nhau cho tất cả data.
+A label verified a year ago may remain accurate for immutable content, whereas a label on a dynamic table updated daily may become stale within hours. Do not apply the same TTL to all data.
 
-### 21.1. Những timestamp cần phân biệt
+### 21.1. Timestamps to distinguish
 
-- discoveredAt: tài sản lần đầu được phát hiện.
-- lastObservedAt: snapshot/metadata gần nhất.
-- lastContentScannedAt: lần inspect nội dung thành công.
-- labelAssignedAt: lần gắn nhãn.
-- labelVerifiedAt: lần quyết định classification được kiểm.
-- sourceSchemaChangedAt: thay schema/payload version.
-- policyTaxonomyVersion: version được dùng đánh giá.
-- lastEnforcementObservedAt: bằng chứng control hiện hành.
-- connectorLastHealthyAt: quét từ source có còn đáng tin.
-- retentionDecisionAt: lần rà lifecycle/hold nếu applicable.
+- discoveredAt: when the asset was first discovered.
+- lastObservedAt: most recent snapshot/metadata observation.
+- lastContentScannedAt: last successful content inspection.
+- labelAssignedAt: when the label was assigned.
+- labelVerifiedAt: when the classification decision was verified.
+- sourceSchemaChangedAt: when schema/payload version changed.
+- policyTaxonomyVersion: version used for evaluation.
+- lastEnforcementObservedAt: current control evidence.
+- connectorLastHealthyAt: whether scans from the source remain reliable.
+- retentionDecisionAt: last lifecycle/hold review if applicable.
 
 ### 21.2. Invalidation triggers
 
-Một nhãn có thể cần reclassification khi new column, source content changed, new data purpose, external recipient, transformed dataset, upgraded detector, new policy version hoặc incident. Không chờ TTL nếu có explicit invalidation event.
+A label may need reclassification upon a new column, changed source content, new data purpose, external recipient, transformed dataset, upgraded detector, new policy version, or incident. Do not wait for TTL if an explicit invalidation event occurs.
 
-### 21.3. Metric stale fraction
+### 21.3. Stale fraction metric
 
-Định nghĩa:
+Define:
 
 \[
 C_{\mathrm{stale}}(t)
 =\frac{|\{u\in U_t : \mathrm{labelStale}(u,t)\}|}{|U_t|}
 \]
 
-Tách stale do time policy và stale do structural/source change. Nếu item chưa từng có label, nó là unclassified thay vì stale label.
+Separate staleness due to time policy from staleness due to structural/source changes. If an item has never been labeled, it is unclassified rather than a stale label.
 
-### 21.4. Scan lag không là processing lag
+### 21.4. Scan lag is not processing lag
 
-Content scan có thể thành công hôm qua nhưng asset mới được tạo sau đó. Đo discovery delay, classification lag và event ingestion delay riêng để xác định root cause.
+A content scan may have succeeded yesterday, but a new asset was created afterward. Measure discovery delay, classification lag, and event ingestion delay separately to identify root causes.
 
-## 22. Time-to-classify và exposure window
+## 22. Time-to-classify and exposure window
 
-Coverage theo snapshot không cho biết **mất bao lâu** trước khi dữ liệu mới được phân loại. Một Restricted export tồn tại 10 giờ rồi bị xóa giữa hai lần scan có thể không xuất hiện trong snapshot hằng ngày.
+Snapshot coverage does not show **how long it takes** before new data is classified. A Restricted export that exists for 10 hours and is deleted between two daily scans may never appear in a daily snapshot.
 
 ### 22.1. Time-to-classify
 
-Với asset mới, lấy chênh lệch từ first eligible observed/discovered timestamp đến **first valid verified label**, có thể giới hạn theo policy. Báo p50/p95/p99, % within target và unresolved age. Không dùng createdAt nếu nguồn không ghi tin cậy.
+For new assets, take the difference from the first eligible observed/discovered timestamp to the **first valid verified label**, bounded by policy if applicable. Report p50/p95/p99, % within target, and unresolved age. Do not use createdAt if the source does not record it reliably.
 
 ### 22.2. Time spent unknown
 
@@ -617,82 +617,82 @@ T_{\mathrm{unknown},u}
 =\max(0, t_{\mathrm{resolved}}-t_{\mathrm{first\_seen}})
 \]
 
-Với item chưa resolved, đo current age thay vì loại khỏi metric. Có thể dùng duration/risk weight để ưu tiên khắc phục.
+For unresolved items, measure current age rather than dropping them from the metric. Duration/risk weighting can be used to prioritize remediation.
 
-### 22.3. Exposure time không đồng nghĩa classification lag
+### 22.3. Exposure time is not classification lag
 
-Một unclassified public bucket có nguy cơ hiện tại khác một internal test table locked down. Cần correlate actual access/sharing controls, không khẳng định mọi Unknown từng bị lộ.
+An unclassified public bucket poses a different immediate risk than a locked-down internal test table. Correlate actual access/sharing controls rather than claiming every Unknown was exposed.
 
 ### 22.4. Ephemeral source monitoring
 
-Cloud event logs, object-create notifications, CI artifact registry và batch scans kết hợp giúp bắt short-lived assets. Không chắc full coverage nếu event delivery có loss hoặc account không được kết nối.
+Cloud event logs, object-create notifications, CI artifact registries, and batch scans work together to catch short-lived assets. Full coverage cannot be assumed if event delivery drops messages or accounts are disconnected.
 
-## 23. Confidence, evidence và sampling QA
+## 23. Confidence, evidence, and QA sampling
 
-### 23.1. Hai câu hỏi độc lập
+### 23.1. Two independent questions
 
-**Confidence của classifier**: khả năng detector đúng với một finding theo model assumption. **Confidence của coverage evidence**: liệu ta đã quan sát đúng toàn field/content/versions trong scope bằng nguồn đáng tin và đúng thời điểm hay chưa.
+**Classifier confidence**: likelihood a detector is right for a finding under model assumptions. **Coverage evidence confidence**: whether we accurately observed all in-scope fields/content/versions using a trusted source at the right time.
 
-### 23.2. Evidence levels minh họa
+### 23.2. Illustrative evidence levels
 
-| Level | Ví dụ | Có thể kết luận |
+| Level | Example | What can be concluded |
 |---|---|---|
-| CATALOG_ONLY | Catalog nói asset Confidential | Metadata declared |
-| SOURCE_TAG_CONFIRMED | Provider tag readback | Label tồn tại tại source |
-| RULE_CLASSIFIED | Approved rule với trusted lineage | Rule output có evidence |
-| CONTENT_SAMPLED | Một mẫu có scan | Chỉ sampled subset inspected |
-| CONTENT_FULL_SCOPE | Content/field scan trong scope | Inspected scope, không tuyệt đối |
-| OWNER_VERIFIED | Data owner review content/rule | Approved decision trong scope |
-| RUNTIME_FIELD_VERIFIED | Actual output schema fields checked | Path/version được test |
-| ENFORCEMENT_VERIFIED | Access/masking/DLP checks | Control works trong tested context |
-| PARTIAL_OR_UNKNOWN | 403, unsupported, timeout | Không kết luận sạch |
+| CATALOG_ONLY | Catalog says asset is Confidential | Metadata declared |
+| SOURCE_TAG_CONFIRMED | Provider tag readback | Label exists at source |
+| RULE_CLASSIFIED | Approved rule with trusted lineage | Rule output has evidence |
+| CONTENT_SAMPLED | A sample was scanned | Only sampled subset inspected |
+| CONTENT_FULL_SCOPE | Content/field scan in scope | Inspected scope, not absolute |
+| OWNER_VERIFIED | Data owner reviewed content/rule | Approved decision in scope |
+| RUNTIME_FIELD_VERIFIED | Actual output schema fields checked | Path/version tested |
+| ENFORCEMENT_VERIFIED | Access/masking/DLP checks | Control works in tested context |
+| PARTIAL_OR_UNKNOWN | 403, unsupported, timeout | Cannot conclude clean |
 
-### 23.3. False positives/negatives và gold set
+### 23.3. False positives/negatives and gold sets
 
-Một human-reviewed gold set với approved synthetic/de-identified examples giúp đo precision, recall theo data categories; tránh đưa raw PII làm benchmark công khai. Nếu dataset thay đổi, performance có thể drift.
+A human-reviewed gold set with approved synthetic/de-identified examples measures precision and recall across data categories; avoid using raw PII as a public benchmark. If datasets shift, performance may drift.
 
-### 23.4. Đừng nhầm confidence với probability calibrated
+### 23.4. Do not confuse confidence with calibrated probability
 
-Một model output 0.9 không nhất thiết nghĩa là 90% đúng. Nếu dùng ngưỡng để auto approve, cần calibration, validation và cost of false-negative theo risk tiers.
+A model output of 0.9 does not necessarily mean 90% accurate. If using thresholds for auto-approval, require calibration, validation, and false-negative cost analysis by risk tier.
 
-### 23.5. Unknown phải có đường giải quyết
+### 23.5. Unknowns must have a resolution path
 
-Unscannable PDF, encrypted archive, vendor API gap hoặc missing owner phải tạo finding với status, priority, owner và next review, không gắn nhãn tự động để tăng coverage.
+Unscannable PDFs, encrypted archives, vendor API gaps, or missing owners must create findings with status, priority, owner, and next review, rather than auto-labeling to boost coverage.
 
-## 24. Risk-weighted coverage và những cạm bẫy
+## 24. Risk-weighted coverage and pitfalls
 
-Nếu mọi asset cùng trọng số, hàng nghìn file Public có thể che 1 dataset Restricted. Dùng risk-tier views và weights có governance.
+If every asset has equal weight, thousands of Public files can mask 1 Restricted dataset. Use risk-tier views and governed weights.
 
-### 24.1. Công thức minh họa
+### 24.1. Illustrative formula
 
-Cho mỗi đơn vị \(u\in U_t\) trọng số \(w_u>0\) theo risk policy được duyệt:
+For each unit \(u\in U_t\), assign weight \(w_u>0\) per approved risk policy:
 
 \[
 C_{\mathrm{risk\ weighted}}(t)
 =\frac{\sum_{u\in V_t}w_u}{\sum_{u\in U_t}w_u}
 \]
 
-Ví dụ risk tiers minh họa LOW=1, MODERATE=3, HIGH=10. Đây không phải thang pháp lý hoặc mức độ chính xác tuyệt đối; có thể gây gaming nếu weights không có owner.
+Illustrative risk tiers might use LOW=1, MODERATE=3, HIGH=10. This is not a legal scale or absolute precision metric; it can be gamed if weights lack an owner.
 
-### 24.2. Không bỏ raw HIGH risk để cải thiện tỷ lệ
+### 24.2. Do not drop raw HIGH risk to improve ratios
 
-Một metric 99% overall nhưng 0% Restricted fields là cảnh báo nghiêm trọng. Dashboard hiển thị per-tier numerator/denominator và unknown, không chỉ weighted composite.
+A metric showing 99% overall yet 0% for Restricted fields is a critical warning. Dashboards must display per-tier numerators/denominators and unknowns, not only weighted composites.
 
-### 24.3. Trọng số từ nhãn Unknown?
+### 24.3. Weighting from an Unknown label?
 
-Nếu risk tier chỉ được biết sau classification, Unknown dễ bị mặc định LOW và metric đẹp giả. Dùng conservative prior/context-based risk hoặc unknown risk bucket riêng, có owner review.
+If risk tier is known only after classification, Unknown items can easily default to LOW and artificially inflate metrics. Use a conservative prior, context-based risk, or a separate unknown risk bucket with owner review.
 
-### 24.4. Volume và risk đều cần bối cảnh
+### 24.4. Both volume and risk need context
 
-Dùng số records/bytes khi có inventory đủ và mục đích được phép; không đếm raw PII contents trong metric labels. Một token credential có exposure cao dù volume nhỏ, nên có top high-impact findings.
+Use record/byte counts when inventory is sufficient and purpose is permitted; do not put raw PII values into metric labels. One credential token carries high exposure despite small volume, so surface top high-impact findings.
 
-### 24.5. Không so sánh weights khác policy version
+### 24.5. Do not compare weights across different policy versions
 
-Khi risk weighting đổi, time series có thể nhảy mà không có actual classification change. Ghi policyVersion và rebaseline lịch sử nếu muốn so trends.
+When risk weighting changes, time series can jump without any actual classification change. Record policyVersion and rebaseline history when comparing trends.
 
-## 25. PostgreSQL: dữ liệu nền cho classification coverage
+## 25. PostgreSQL: foundational data for classification coverage
 
-Để báo cáo lặp lại được, nên tạo **snapshot fact table** ở độ hạt thống nhất, bảng health theo source và bảng findings. DDL dưới đây là ví dụ học tập, không phải schema production. Production cần tenant-aware access, đúng identity/deduplication, indexes/partitioning, event ordering, retention và policy approvals.
+For repeatable reporting, build a **snapshot fact table** at uniform granularity, a source health table, and a findings table. The DDL below is a learning example, not a production schema. Production requires tenant-aware access, proper identity/deduplication, indexing/partitioning, event ordering, retention, and policy approvals.
 
 ~~~sql
 CREATE TABLE classification_scope_sources (
@@ -751,29 +751,29 @@ CREATE TABLE classification_coverage_findings (
 );
 ~~~
 
-### 25.1. snapshot_ref và unit_ref là references được kiểm soát
+### 25.1. snapshot_ref and unit_ref are controlled references
 
-Không dùng customer email, phone, full object path chứa PII hoặc raw file name làm key metric. Khi cần drill-down, chỉ người có quyền mới tra mapping trong catalog được bảo vệ.
+Do not use customer email, phone, full object paths containing PII, or raw file names as metric keys. When drill-down is needed, only authorized users should look up mappings in a protected catalog.
 
-### 25.2. expected_asset_count có thể unknown
+### 25.2. expected_asset_count can be unknown
 
-Không tự điền 0 khi connector không có khả năng ước tính. NULL biểu thị Unknown; việc nguồn planned nhưng chưa scan thành công phải hiển thị riêng thay vì dùng observed_asset_count làm expected.
+Do not fill in 0 when a connector cannot estimate counts. NULL represents Unknown; sources that are planned but not yet successfully scanned must be surfaced separately rather than substituting observed_asset_count as expected.
 
-### 25.3. Một row cho một unit trong một snapshot
+### 25.3. One row per unit per snapshot
 
-Unique (snapshot_ref,unit_ref) giúp tránh double count do scanner retry. Nếu cùng một logical unit có physical copies, xác định canonical identity và copy dimension rõ trong metric contract.
+Unique `(snapshot_ref, unit_ref)` prevents double counting from scanner retries. If the same logical unit has physical copies, define canonical identity and copy dimensions clearly in the metric contract.
 
-### 25.4. label_ref NULL và classification_state
+### 25.4. NULL label_ref and classification_state
 
-Không bắt một object chưa được phân loại phải có label. Chỉ state valid đã verify, taxonomy đúng, freshness hợp lệ mới vào numerator theo query; không cho "PUBLIC" giả thay NULL để thoát cảnh báo.
+Do not force an unclassified object to carry a label. Only verified valid states with matching taxonomy and valid freshness enter the numerator in queries; reject fake "PUBLIC" labels substituting for NULL to evade alerts.
 
-### 25.5. Bảo vệ inventory database
+### 25.5. Protecting the inventory database
 
-Một schema/table/topic name, tenantRef hoặc ownerRef cũng có thể nhạy cảm. Cần RBAC/ABAC, audit/export controls, retention theo evidence family và không copy raw content vào bảng coverage.
+Schema/table/topic names, tenantRef, or ownerRef can also be sensitive. Enforce RBAC/ABAC, audit/export controls, retention per evidence family, and do not copy raw content into coverage tables.
 
-## 26. SQL: valid field coverage theo snapshot
+## 26. SQL: valid field coverage by snapshot
 
-Giả sử nguồn đã nhập facts cho toàn bộ **fields phát hiện được** trong snapshot, mỗi field thuộc eligible scope và có classification_state do trusted evaluator chuẩn hóa. Truy vấn minh họa:
+Assume the pipeline has populated facts for all **discoverable fields** in the snapshot, each field belongs to the eligible scope, and classification_state is normalized by a trusted evaluator. Illustrative query:
 
 ~~~sql
 WITH eligible AS (
@@ -826,25 +826,25 @@ FROM summary
 ORDER BY risk_tier;
 ~~~
 
-### 26.1. Tại sao chỉ đếm state VERIFIED?
+### 26.1. Why count only state VERIFIED?
 
-Bởi metric này tuyên bố **valid verified**. Nếu muốn "assigned label coverage", query state khác và đặt tên khác. Một inherited label có thể vào VERIFIED khi đã qua rule/freshness kiểm chứng; không tự loại hoặc tự bao gồm mọi inherited.
+Because this metric claims **valid verified**. If you want "assigned label coverage," query the appropriate state and name it differently. An inherited label can enter VERIFIED once verified for rule/freshness; do not blindly exclude or include all inherited labels.
 
-### 26.2. Freshness cutoff là policy có phiên bản
+### 26.2. Freshness cutoff is a versioned policy
 
-Ví dụ query dùng cùng cutoff cho đơn giản. Production cần per-source/per-risk/per-content-mode freshness rule, invalidation events, immutable object treatment và policyVersion, không dùng một TTL tùy tiện cho mọi data.
+The query example uses a single cutoff for simplicity. Production needs per-source/per-risk/per-content-mode freshness rules, invalidation events, immutable object treatment, and policyVersion rather than an arbitrary TTL for all data.
 
-### 26.3. Bảng facts chưa đại diện nguồn bị 403
+### 26.3. Facts table does not represent sources hitting 403
 
-Nếu một source planned chưa scan, nó có thể không sinh field rows nên không vào denominator của query. Vì vậy luôn công bố **source discovery/connector coverage** cạnh field coverage; không gọi kết quả này full enterprise coverage.
+If a planned source has not been scanned, it may produce no field rows and thus be absent from this query's denominator. Always publish **source discovery/connector coverage** alongside field coverage; do not call this result full enterprise coverage.
 
 ### 26.4. Zero denominator
 
-NULLIF tránh chia cho 0; kết quả NULL nghĩa N/A, không phải 0% hoặc 100%. Dashboard nên hiện population size và nhắc metric not applicable.
+NULLIF prevents division by zero; a NULL result means N/A, not 0% or 100%. Dashboards should display population size and indicate metric not applicable.
 
-## 27. SQL: source coverage và scan health
+## 27. SQL: source coverage and scan health
 
-Một source chỉ được gọi healthy nếu scan đúng scope/capability, không phải API trả thành công cho một trang dữ liệu.
+A source is healthy only if it scanned with the right scope/capability, not merely because an API returned success for one page of data.
 
 ~~~sql
 SELECT
@@ -874,21 +874,21 @@ GROUP BY source_type
 ORDER BY source_type;
 ~~~
 
-### 27.1. Scan mode là thứ bậc capability, không luôn equality
+### 27.1. Scan mode is a capability hierarchy, not always equality
 
-Ví dụ METADATA_ONLY, CONTENT_SAMPLED, CONTENT_FULL, FIELD_PATHS có thứ tự/quan hệ không nhất thiết tuyến tính. Việc so equality chỉ là sơ đồ minh họa; production định nghĩa capability sets và chấp nhận observed đủ điều kiện bằng policy.
+For example, METADATA_ONLY, CONTENT_SAMPLED, CONTENT_FULL, and FIELD_PATHS have ordering/relationships that are not strictly linear. Equality comparison is only an illustrative simplification; production defines capability sets and validates whether observed meets policy.
 
-### 27.2. Planned source mới không được biến mất
+### 27.2. New planned sources must not disappear
 
-Nếu một connector không có row trong snapshot, truy vấn này cũng bỏ sót nó. Snapshot builder phải lấy danh sách planned sources **từ authoritative scope registry** và tạo row dù chưa scan.
+If a connector has no row in the snapshot, this query misses it too. The snapshot builder must pull planned sources **from the authoritative scope registry** and create rows even before scanning completes.
 
-### 27.3. Health count là một thước đo khác
+### 27.3. Health count is a different measure
 
-9/10 sources hoàn thành không đồng nghĩa 90% bytes, 90% fields hoặc 90% high-risk data. Hiển thị cùng classification units/critical assets và unknown asset counts.
+9/10 sources completing does not mean 90% of bytes, 90% of fields, or 90% of high-risk data. Display alongside classification units/critical assets and unknown asset counts.
 
-## 28. SQL: risk-weighted coverage và drift finding
+## 28. SQL: risk-weighted coverage and drift findings
 
-### 28.1. Risk weights được duyệt
+### 28.1. Approved risk weights
 
 ~~~sql
 WITH scoped AS (
@@ -926,9 +926,9 @@ SELECT
 FROM scoped;
 ~~~
 
-Weights phải có owner, risk definitions và policyVersion; query dùng weight_value đã chuẩn hóa theo một policy revision.
+Weights must have an owner, risk definitions, and policyVersion; the query uses `weight_value` normalized under a single policy revision.
 
-### 28.2. Phát hiện label bị hạ hoặc mất
+### 28.2. Detecting downgraded or lost labels
 
 ~~~sql
 SELECT
@@ -950,17 +950,17 @@ WHERE old.snapshot_ref = :previous_snapshot_ref
   );
 ~~~
 
-### 28.3. Không kết luận mọi label change là incident
+### 28.3. Do not treat every label change as an incident
 
-Nhãn thay có thể là correction, approved declassification, taxonomy migration hoặc copy transformation. Review source, owner approval, affected downstream paths và exposure window.
+A label change can be a correction, approved declassification, taxonomy migration, or copy transformation. Review source, owner approval, affected downstream paths, and exposure window.
 
-### 28.4. New/missing units cũng cần diff
+### 28.4. New/missing units also need diffing
 
-Inner join chỉ thấy units có ở cả hai snapshots. Production phải có full outer join/newly discovered/decommissioned analysis, nguồn/asset identity mapping và retention lifecycle. Nếu unit biến mất do connector failure, không coi là deletion.
+An inner join sees only units present in both snapshots. Production needs full outer join / newly discovered / decommissioned analysis, source/asset identity mapping, and retention lifecycle tracking. If a unit vanishes due to a connector failure, do not treat it as deletion.
 
-## 29. Prometheus/PromQL: publish các chỉ số aggregate, không raw identifiers
+## 29. Prometheus/PromQL: publish aggregate metrics, not raw identifiers
 
-Một monitoring exporter có thể xuất gauges theo **environment, unit_kind, risk_tier, state** với các nhãn bounded. Ví dụ series:
+A monitoring exporter can publish gauges by **environment, unit_kind, risk_tier, state** with bounded labels. Example series:
 
 ~~~text
 classification_units{environment="production",unit_kind="field",risk_tier="high",state="valid_verified"} 820
@@ -972,7 +972,7 @@ classification_source_scan_status{source_type="database",environment="production
 classification_source_scan_status{source_type="database",environment="production",state="failed"} 1
 ~~~
 
-### 29.1. Tỷ lệ valid verified trong observed eligible units
+### 29.1. Valid verified ratio among observed eligible units
 
 ~~~promql
 sum by (environment, unit_kind) (
@@ -984,9 +984,9 @@ sum by (environment, unit_kind) (
 )
 ~~~
 
-Query giả định mỗi eligible unit thuộc **đúng một state mutually exclusive** trong cùng một snapshot và exporter không publish unit ngoài scope. Nếu phân lớp không độc lập hoặc exporter trễ, denominator có thể double count.
+This query assumes every eligible unit belongs to **exactly one mutually exclusive state** in the same snapshot and the exporter publishes no out-of-scope units. If states are not disjoint or exporter updates lag, the denominator can double count.
 
-### 29.2. Tỷ lệ theo risk tier
+### 29.2. Ratio by risk tier
 
 ~~~promql
 sum by (environment, unit_kind, risk_tier) (
@@ -998,7 +998,7 @@ sum by (environment, unit_kind, risk_tier) (
 )
 ~~~
 
-### 29.3. Giám sát staleness của snapshot
+### 29.3. Monitoring snapshot staleness
 
 ~~~promql
 time()
@@ -1009,23 +1009,23 @@ classification_snapshot_timestamp_seconds{
 }
 ~~~
 
-Đơn vị là giây. Đặt alert threshold theo approved monitoring freshness SLO, không tự suy 24h hay 1h là phổ quát. Timestamp ví dụ chỉ để minh họa format.
+The unit is seconds. Set alert thresholds per approved monitoring freshness SLO rather than assuming 24h or 1h is universal. The example timestamp only illustrates format.
 
-### 29.4. Prometheus không phải data catalog
+### 29.4. Prometheus is not a data catalog
 
-Không đưa unitRef, fieldName, customerRef, tenantRef, object path, phone/email làm metric labels. Export **aggregate counts**; drill-down vào catalog/finding system có quyền.
+Do not place unitRef, fieldName, customerRef, tenantRef, object path, phone, or email into metric labels. Export **aggregate counts**; drill down into the authorized catalog/finding system.
 
-### 29.5. PromQL phân số 0/0
+### 29.5. PromQL 0/0 division
 
-Nếu không có series hoặc sum=0, PromQL có thể trả NaN/không có dữ liệu tùy expression/vector matching. Dashboard cần diễn giải N/A với source count, không làm thành 100%. Có alert exporter absent và stale timestamp.
+If series are absent or sum=0, PromQL may return NaN/no data depending on expression/vector matching. Dashboards must interpret N/A with source counts rather than turning it into 100%. Include exporter-absent and stale-timestamp alerts.
 
 ### 29.6. Snapshot consistency
 
-Metrics gauges từ nhiều nguồn cập nhật ở thời điểm khác nhau có thể tạo tỷ lệ vượt 100% hoặc thay đổi giả. Publish một immutable snapshot có version/watermark hoặc dùng một exporter đảm bảo atomic state đổi, kiểm tra numerator<=denominator.
+Gauge metrics updated at different times across sources can yield ratios above 100% or artificial swings. Publish an immutable snapshot with version/watermark or use an exporter ensuring atomic state updates, checking `numerator <= denominator`.
 
-## 30. YAML: metric contract và alert policy minh họa
+## 30. YAML: illustrative metric contract and alert policy
 
-YAML bên dưới **không tự được Prometheus, Grafana, OpenTelemetry hay Spring Boot áp dụng**. Đây là spec governance để chuyển hóa thành runtime metrics, tests và alerting theo hệ thống cụ thể.
+The YAML below **is not automatically applied by Prometheus, Grafana, OpenTelemetry, or Spring Boot**. It is a governance specification to translate into runtime metrics, tests, and alerting per specific system.
 
 ~~~yaml
 policy_id: CLASSIFICATION-COVERAGE-MONITORING-EXAMPLE
@@ -1119,21 +1119,21 @@ lifecycle:
   unknown_external_copies: explicit_gap
 ~~~
 
-### 30.1. Ngưỡng không được tự nâng thành yêu cầu pháp lý
+### 30.1. Thresholds must not be elevated into legal requirements
 
-Threshold/severity phải dựa trên risk, environment, contractual obligations và owner approval. Không dùng con số mẫu như 95% làm chuẩn áp dụng cho mọi dữ liệu/công ty.
+Thresholds/severity must be based on risk, environment, contractual obligations, and owner approval. Do not use sample numbers like 95% as universal standards across all data or companies.
 
-### 30.2. Policy missing cũng là health issue
+### 30.2. Missing policy is also a health issue
 
-Nếu registry không trả taxonomy version hoặc retention schedule, evaluator nên báo POLICY_UNKNOWN/PARTIAL thay vì coi mọi nhãn cũ hợp lệ.
+If the registry fails to return a taxonomy version or retention schedule, the evaluator should report POLICY_UNKNOWN/PARTIAL rather than treating all old labels as valid.
 
-### 30.3. Data classification coverage khác control enforcement coverage
+### 30.3. Data classification coverage differs from control enforcement coverage
 
-Cả hai cần được đo song song, nhưng việc thêm label không tự chứng minh ACL, DLP, encryption, masked API hay deletion đã hoạt động.
+Both must be measured in parallel, yet adding a label does not itself prove ACL, DLP, encryption, masked APIs, or deletion are working.
 
-## 31. JSON: finding và snapshot evidence an toàn
+## 31. JSON: safe finding and snapshot evidence
 
-Một finding phải đủ để owner xử lý mà **không copy raw dữ liệu nhạy cảm** vào alert stream.
+A finding must give the owner enough to act **without copying raw sensitive data** into the alert stream.
 
 ~~~json
 {
@@ -1162,21 +1162,21 @@ Một finding phải đủ để owner xử lý mà **không copy raw dữ liệ
 }
 ~~~
 
-### 31.1. Không cho raw data vào finding message
+### 31.1. Keep raw data out of finding messages
 
-Tránh "Object contains phone +84..."; dùng category và controlledEvidenceRef. Một log/event của detector chứa matched string cũng là data copy, phải suppress/hạn chế và xử lý lifecycle.
+Avoid "Object contains phone +84..."; use category and controlledEvidenceRef. A detector log/event containing matched strings is also a data copy that must be suppressed/restricted and managed across its lifecycle.
 
-### 31.2. EvidenceRef không phải credential
+### 31.2. EvidenceRef is not a credential
 
-Ref chỉ dùng định tuyến tới evidence store có authorization; không phải bearer signed URL mở raw file cho bất kỳ ai có link.
+The ref only routes to an authorized evidence store; it must not be a bearer signed URL opening the raw file to anyone with the link.
 
-### 31.3. Confidence và unknown
+### 31.3. Confidence and unknown
 
-Ví dụ metadata-only nên không được đánh VERIFIED_CONTENT nếu không inspect. Có owner, nextAction, scan limitations và timestamp để hỗ trợ triage.
+For example, metadata-only should not be marked VERIFIED_CONTENT without inspection. Include owner, nextAction, scan limitations, and timestamps to aid triage.
 
-## 32. Java/Spring Boot: tính coverage từ fact đã chuẩn hóa
+## 32. Java/Spring Boot: computing coverage from normalized facts
 
-Mẫu dưới đây chỉ tính **coverage của các eligible units đã được đưa vào snapshot**. Nó không phát hiện hidden cloud sources, không tự chứng minh classification accuracy, và giả định evaluator đã chuẩn hóa evidence. Dùng records/enum cho code rõ hơn.
+The sample below only calculates **coverage of eligible units already placed into the snapshot**. It does not discover hidden cloud sources, does not prove classification accuracy, and assumes an evaluator normalized the evidence. Records/enums are used for clarity.
 
 ~~~java
 import java.time.Duration;
@@ -1269,64 +1269,64 @@ public final class ClassificationCoverageCalculator {
 }
 ~~~
 
-### 32.1. Không lấy verified từ client-provided label
+### 32.1. Do not accept verified from client-provided labels
 
-ClassificationFact phải đến từ trusted snapshot/evaluator, không nhận JSON do người dùng tự gửi với state VERIFIED. Source owner, version, evidence và provenance validation nằm upstream.
+ClassificationFact must come from a trusted snapshot/evaluator, not user-submitted JSON claiming state VERIFIED. Source owner, version, evidence, and provenance validation belong upstream.
 
-### 32.2. allowedEvidenceAge chỉ để minh họa
+### 32.2. allowedEvidenceAge is illustrative only
 
-Production có thể cần per-source rule: immutable object và streaming table khác nhau. Tách policy resolver nếu freshness không đồng nhất, và invalidate khi schema/content/purpose thay đổi.
+Production may require per-source rules: immutable objects differ from streaming tables. Separate a policy resolver if freshness is non-uniform, and invalidate on schema/content/purpose changes.
 
-### 32.3. Duplicate là lỗi data pipeline
+### 32.3. Duplicates are data pipeline bugs
 
-Không im lặng bỏ duplicate bằng Set rồi báo metric đẹp. Nếu một physical copy và một logical asset cùng dùng unitRef, sửa identity scheme thay vì chấp nhận double count.
+Do not silently drop duplicates with a Set and report pretty metrics. If a physical copy and a logical asset share the same unitRef, fix the identity scheme rather than accepting double counts.
 
-### 32.4. No population không bằng 100%
+### 32.4. No population does not equal 100%
 
-OptionalDouble.empty biểu thị N/A. UI/service contract nên hiện population size=0 và source coverage status; không tự chuyển empty sang 1.0.
+OptionalDouble.empty represents N/A. The UI/service contract should display population size=0 and source coverage status; do not convert empty to 1.0.
 
-### 32.5. Unresolved bao gồm cả unverified
+### 32.5. Unresolved includes unverified
 
-Mẫu tính eligible-verified, do đó unresolved có thể gồm Assigned-but-not-verified, Stale, Invalid và Unknown. Muốn phân loại nguyên nhân cần additional breakdown, không suy tất cả unresolved đều chưa có nhãn.
+The sample calculates `eligible - verified`, so unresolved can include Assigned-but-not-verified, Stale, Invalid, and Unknown. Categorizing causes requires additional breakdown rather than assuming all unresolved items lack labels.
 
-## 33. Pipeline đánh giá coverage theo snapshot
+## 33. Snapshot-based coverage evaluation pipeline
 
-Một quy trình hoạt động được có thể theo các bước:
+A workable operational pipeline can follow these steps:
 
-1. **Read approved scope registry:** danh sách sources, business areas, environments, expected scan modes, risk priorities, owner refs.
-2. **Create snapshotRef:** cố định taxonomyVersion, policyVersion, snapshotAt và watermarks.
-3. **Discover sources/assets:** enumerate theo provider pagination/quota với checkpoint/retry và permission awareness.
-4. **Determine eligible units:** chuẩn hóa identities, dedup nhưng giữ physical copy dimension theo contract.
+1. **Read approved scope registry:** sources, business areas, environments, expected scan modes, risk priorities, owner refs.
+2. **Create snapshotRef:** pin taxonomyVersion, policyVersion, snapshotAt, and watermarks.
+3. **Discover sources/assets:** enumerate per provider pagination/quota with checkpoints/retries and permission awareness.
+4. **Determine eligible units:** normalize identities, deduplicate while preserving physical copy dimensions per contract.
 5. **Resolve labels:** source tags, catalog, inherited rules, content detector outputs, manually approved overrides.
 6. **Validate evidence:** provenance/trust, taxonomy version, freshness, conflicts, content-mode limitations.
-7. **Link lineage and copies:** downstream flows, outputs, event versions, backup/AI/exports.
-8. **Check applicable controls:** field exposure, ACL/ABAC/masking/retention/deletion observations trong scope.
-9. **Materialize fact table:** một unit/state mỗi snapshot, preserve unknown/partial.
+7. **Link lineage and copies:** downstream flows, outputs, event versions, backups/AI/exports.
+8. **Check applicable controls:** field exposure, ACL/ABAC/masking/retention/deletion observations in scope.
+9. **Materialize fact table:** one unit/state per snapshot, preserving unknown/partial.
 10. **Publish aggregate metrics:** no raw PII in metric labels, snapshot consistency.
-11. **Create findings:** unknown/unclassified/stale/downgrade/gap, owner/risk/nextAction.
-12. **Triage and remediate:** data steward, platform/SRE, security, owner xử lý theo loại.
+11. **Create findings:** unknown/unclassified/stale/downgrade/gaps, owner/risk/nextAction.
+12. **Triage and remediate:** data steward, platform/SRE, security, owner resolve by type.
 13. **Re-scan and verify:** actual field/label readback, monitor drift/regressions.
-14. **Retain evidence:** approved schedule, access, no raw data copies by default.
+14. **Retain evidence:** approved schedule, access controls, no raw data copies by default.
 
-### 33.1. Data pipeline có thể lỗi nhưng không được báo zero issues
+### 33.1. A failing data pipeline must not report zero issues
 
-Khi collector/connector outage, pipeline phải ghi scan health unknown. Một failed scan không thể cập nhật tất cả previously discovered assets thành “not found therefore deleted”.
+On collector/connector outage, the pipeline must record scan health unknown. A failed scan must not mark previously discovered assets as "not found therefore deleted."
 
-### 33.2. Eventual consistency và watermark
+### 33.2. Eventual consistency and watermarks
 
-Data catalog, IAM provider, SaaS sync và object events có độ trễ; snapshot tại T có thể chứa source states tại nhiều thời điểm. Ghi watermarks và partial labels, không hứa strong consistency nếu không có cơ chế.
+Data catalogs, IAM providers, SaaS syncs, and object events have lag; a snapshot at T may hold source states from multiple timestamps. Record watermarks and partial labels without promising strong consistency where none exists.
 
-### 33.3. Reconciliation sau structural change
+### 33.3. Reconciliation after structural changes
 
-Một database ALTER TABLE ADD COLUMN hoặc new API schema version phải tạo expected field và classification review trigger ngay, không chờ một content scan định kỳ.
+A database ALTER TABLE ADD COLUMN or new API schema version should immediately create expected fields and classification review triggers rather than waiting for a periodic content scan.
 
-## 34. Classification coverage và enforcement effectiveness
+## 34. Classification coverage and enforcement effectiveness
 
-**Được phân loại** là biết sensitivity, **được bảo vệ** là control phù hợp đang thực thi. Một Restricted data source có nhãn hoàn chỉnh nhưng IAM public read vẫn không an toàn.
+**Classified** means sensitivity is known; **protected** means appropriate controls are enforced. A fully labeled Restricted data source with public-read IAM remains unsafe.
 
-### 34.1. Bản đồ control theo nhãn
+### 34.1. Control mapping by label
 
-| Data class/obligation | Control có thể cần xét | Evidence minh họa |
+| Data class/obligation | Controls that may apply | Illustrative evidence |
 |---|---|---|
 | Confidential contact | Field-level masked/raw access | API negative/positive tests |
 | Restricted credential | No raw logging/export, secret management | Runtime payload/log canaries |
@@ -1337,173 +1337,173 @@ Một database ALTER TABLE ADD COLUMN hoặc new API schema version phải tạo
 | Recovery-critical backup | IAM/KMS/restore safeguards | Scoped restore evidence |
 | Free-text Unknown | Conservative handling/manual review | Detector+review status |
 
-### 34.2. Control applicability phải có owner
+### 34.2. Control applicability must have an owner
 
-Một attribute yêu cầu masking có thể không áp cho storage encrypted blob giống UI output. Đừng lấy “control pass count” chia cho toàn controls checklist bất kể applicability.
+A masking requirement may not apply to an encrypted storage blob the same way as UI output. Do not divide "control pass count" by the entire controls checklist regardless of applicability.
 
-### 34.3. Evidence là context-specific
+### 34.3. Evidence is context-specific
 
-Negative test 403 của user U trên resource R từ IP A chứng minh denial **trong context được test**, không chứng minh mọi principal khác đều bị chặn. Lưu verified scope và residual unknowns.
+A 403 negative test for user U on resource R from IP A proves denial **in the tested context**, not that every other principal is blocked. Store verified scope and residual unknowns.
 
-### 34.4. Effective access đa đường
+### 34.4. Multi-path effective access
 
-Direct grant, group membership, role trust, OAuth app consent, signed URL, public link, vendor copy hoặc backup restore có thể bypass một test. Classification coverage metric chỉ là một input cho access review/DLP control monitoring.
+Direct grants, group memberships, role trusts, OAuth app consents, signed URLs, public links, vendor copies, or backup restores can bypass a single test. Classification coverage metrics are only one input to access review/DLP control monitoring.
 
-### 34.5. Correctly labeled data vẫn có thể bị xử lý ngoài purpose
+### 34.5. Correctly labeled data can still be processed outside purpose
 
-Một warehouse raw phone được gắn Restricted nhưng analytics consumer có quyền query và dùng cho marketing trái purpose. Phải đánh purpose/recipient control riêng, không coi gắn nhãn là hợp thức hóa xử lý.
+Raw phone data in a warehouse labeled Restricted may still be queried by an analytics consumer and used for marketing against purpose. Purpose/recipient controls must be evaluated independently rather than treating labeling as processing authorization.
 
-## 35. Alerting: từ coverage gap đến hành động có thể kiểm chứng
+## 35. Alerting: from coverage gaps to verifiable action
 
-Không alert chỉ vì một tỷ lệ thay vài điểm phần trăm; cảnh báo nên gắn **mức nhạy cảm, số lượng/volume, exposure path, độ mới, tính nghiêm trọng, owner và khả năng điều chỉnh**.
+Do not alert merely because a percentage shifts a few points; tie alerts to **sensitivity, count/volume, exposure path, freshness, severity, owner, and actionability**.
 
-### 35.1. Nhóm alert
+### 35.1. Alert categories
 
-| Alert category | Điều kiện ví dụ | Hướng xử lý |
+| Alert category | Example condition | Handling direction |
 |---|---|---|
-| NEW_HIGH_RISK_UNKNOWN | Asset high-risk xuất hiện chưa có nhãn | Owner triage ngay theo policy |
-| LABEL_DOWNGRADE | Restricted → Internal/Public ngoài approval | Independent review |
+| NEW_HIGH_RISK_UNKNOWN | High-risk asset appears unlabeled | Immediate owner triage per policy |
+| LABEL_DOWNGRADE | Restricted → Internal/Public without approval | Independent review |
 | CONNECTOR_UNREACHABLE | Planned connector 403/timeout | Platform access repair |
-| STALE_CLASSIFICATION | Label hết hiệu lực sau schema change | Reclassification |
-| LINEAGE_LABEL_LOST | Raw fields copy sang sink không tag | Data flow review |
-| NEW_EXTERNAL_RECIPIENT | API/vendor/topic subscriber mới | Recipient approval |
-| PUBLIC_SENSITIVE_EXPOSURE | Classified Restricted public/share | Security incident process |
-| UNCLASSIFIED_BACKUP_COPY | Snapshot không mapping labels | Infra/records review |
-| CLASSIFIER_QUALITY_DROP | Recall QA giảm trên gold set | Detector calibration |
-| COVERAGE_SNAPSHOT_STALE | Monitor không cập nhật | Observability health |
+| STALE_CLASSIFICATION | Label invalidated after schema change | Reclassification |
+| LINEAGE_LABEL_LOST | Raw fields copied to untagged sink | Data flow review |
+| NEW_EXTERNAL_RECIPIENT | New API/vendor/topic subscriber | Recipient approval |
+| PUBLIC_SENSITIVE_EXPOSURE | Classified Restricted public/shared | Security incident process |
+| UNCLASSIFIED_BACKUP_COPY | Snapshot lacks label mapping | Infra/records review |
+| CLASSIFIER_QUALITY_DROP | QA recall drops on gold set | Detector calibration |
+| COVERAGE_SNAPSHOT_STALE | Monitor not updating | Observability health |
 | DELETION_RESURRECTION | Restored deleted record active | Block serving + lifecycle incident |
 
-### 35.2. Severity không chỉ dựa vào %, có thể dựa vào hiện trạng
+### 35.2. Severity depends on state, not just percentages
 
-Một object Restricted public mới, dù tổng coverage 99.99%, có thể là incident khẩn. Trong khi vài schema fields Internal mới có thể là backlog quản trị. Risk priority theo approved rules.
+A newly public Restricted object, even at 99.99% overall coverage, can be an urgent incident, whereas a few new Internal schema fields may be a governance backlog item. Prioritize risk per approved rules.
 
-### 35.3. Tránh alert storms và gamification
+### 35.3. Avoid alert storms and gamification
 
-Gộp findings theo source/owner/cause khi có thể, không chụp 50.000 screenshots raw labels. Maintain dedupe key, episode, suppressions có expiry và metrics alert acknowledgment vs actual remediation.
+Group findings by source/owner/cause where possible rather than capturing 50,000 raw label screenshots. Maintain dedupe keys, episodes, expiring suppressions, and metrics comparing alert acknowledgment vs actual remediation.
 
-### 35.4. Triage không đồng nghĩa sửa ngay label
+### 35.4. Triage does not mean waiting to fix labels first
 
-Nếu object Unknown nhưng public, containment theo authorized incident authority có thể cần trước nội dung classification. Không đợi AI classifier “chắc chắn 95%” trong khi exposure đang diễn ra.
+If an Unknown object is public, containment under authorized incident authority may be required before content classification completes. Do not wait for an AI classifier to be "95% confident" while exposure is ongoing.
 
 ### 35.5. Remediation verified vs requested
 
-Một ticket yêu cầu reclassify chỉ là action planned; mark Resolved khi source label, propagation và applicable control readback đạt trong scope. Ghi Pending, Held, Unknown nếu thiếu evidence.
+A ticket requesting reclassification is only a planned action; mark Resolved when source label, propagation, and applicable control readback pass in scope. Record Pending, Held, or Unknown when evidence is missing.
 
-## 36. Dashboard và evidence phải tối thiểu hóa dữ liệu
+## 36. Dashboards and evidence must minimize data
 
-Để giảm rủi ro, **coverage dashboard không nên biến thành catalog raw PII**.
+To reduce risk, **coverage dashboards must not turn into a raw PII catalog**.
 
-### 36.1. Các cấp truy cập
+### 36.1. Access levels
 
-- Executive: chỉ aggregate coverage, unknown share, high-risk counts và trends.
-- Data steward: source/asset refs, label provenance, owners và remediation.
+- Executive: aggregate coverage, unknown share, high-risk counts, and trends only.
+- Data steward: source/asset refs, label provenance, owners, and remediation.
 - Security: authorized risk/control evidence, scope.
-- Platform: connector health, scan mode, retries và quotas.
-- Incident/forensic: scoped case evidence, authorized direct source access khi thật cần.
+- Platform: connector health, scan mode, retries, and quotas.
+- Incident/forensic: scoped case evidence, authorized direct source access when genuinely needed.
 
-### 36.2. Không dùng customer IDs làm metric labels
+### 36.2. Do not use customer IDs as metric labels
 
-Các nhãn an toàn hơn gồm environment, source_type, unit_kind, risk_tier, label_state. Tránh raw object path, owner email, account number, tenant ID, phone, table keys có dữ liệu cá nhân. Ngay metadata cũng cần classification và access policy.
+Safer labels include environment, source_type, unit_kind, risk_tier, and label_state. Avoid raw object paths, owner emails, account numbers, tenant IDs, phones, or table keys carrying personal data. Metadata itself needs classification and access policies.
 
-### 36.3. Finding không được chứa match text
+### 36.3. Findings must not contain match text
 
-DLP detector có thể phát hiện chuỗi giống card number/secret. Không đưa matched raw substring vào Slack/email alert; dùng detector category, count và evidenceRef ở kho bảo vệ.
+A DLP detector may spot a string resembling a card number or secret. Do not put raw matched substrings into Slack/email alerts; use detector category, count, and evidenceRef in a protected store.
 
-### 36.4. Signed URLs và drill-down
+### 36.4. Signed URLs and drill-down
 
-Link dashboard tới raw file bằng presigned URL có thể trở thành bearer capability. Dùng app detail view với current authorization; kiểm TTL và logs nếu có presigned links.
+Linking a dashboard to raw files via presigned URLs creates a bearer capability. Use an authenticated app detail view with current authorization; enforce TTLs and logs if presigned links exist.
 
-### 36.5. Export coverage reports là data sharing
+### 36.5. Exporting coverage reports is data sharing
 
-Một CSV chứa source paths, owner names, risk labels hoặc tenant mapping có thể nhạy cảm. Export cần actor, purpose, audience, permission, retention và audit; không coi dashboard read = bulk export right.
+A CSV containing source paths, owner names, risk labels, or tenant mappings can be sensitive. Exports require actor, purpose, audience, permission, retention, and audit; do not equate dashboard read access with bulk export rights.
 
-### 36.6. Retention của evidence
+### 36.6. Evidence retention
 
-Source scanner logs, classification findings, approval overrides, snapshots và test canaries có lifecycle riêng. Có approved schedule/hold và disposal process, không giữ vĩnh viễn raw matches hoặc debug exports để tiện audit.
+Source scanner logs, classification findings, approval overrides, snapshots, and test canaries have their own lifecycle. Maintain approved schedules/holds and disposal processes rather than keeping raw matches or debug exports forever for audit convenience.
 
-## 37. Quality assurance cho classification, không chỉ kiểm completeness
+## 37. Quality assurance for classification, not just completeness
 
-Một hệ thống có thể gắn nhãn cho 100% objects nhưng gắn **sai** trên 20% nội dung. Vì thế báo cáo cần song song **coverage của metadata** và **classification quality**.
+A system can label 100% of objects yet mislabel 20% of actual content. Reports therefore need both **metadata coverage** and **classification quality**.
 
-### 37.1. Reference/gold set có nguồn rõ
+### 37.1. Sourced reference/gold sets
 
-Tạo tập samples được data owner/steward review theo classes/cases, ưu tiên synthetic hoặc approved de-identified examples; phân lớp free text, encrypted attachments, multilingual content, structured identifiers và derived records. Không dùng production PII làm benchmark công khai.
+Build a sample set reviewed by data owners/stewards across classes/cases, preferring synthetic or approved de-identified examples; cover free text, encrypted attachments, multilingual content, structured identifiers, and derived records. Do not use production PII as a public benchmark.
 
-### 37.2. Precision và recall
+### 37.2. Precision and recall
 
-Với một nhãn target (ví dụ Restricted content) trên tập test đã được xác minh:
+For a target label (e.g., Restricted content) on a verified test set:
 
 \[
 \mathrm{Precision}=\frac{TP}{TP+FP},\qquad
 \mathrm{Recall}=\frac{TP}{TP+FN}
 \]
 
-- TP: detector nhận diện đúng case thuộc class.
-- FP: detector gán class nhưng thực tế không thuộc.
-- FN: detector bỏ sót class.
-- TN: case còn lại được phân loại đúng không thuộc class.
+- TP: detector correctly identifies a case belonging to the class.
+- FP: detector assigns the class when it does not actually belong.
+- FN: detector misses the class.
+- TN: remaining cases correctly classified as not belonging to the class.
 
-Khi mẫu số bằng 0, ghi N/A và sample size. Precision/recall của một detector không đồng nghĩa tỷ lệ coverage toàn hệ thống; chúng chỉ đánh giá accuracy trong population/test distribution.
+When a denominator is 0, record N/A and sample size. Detector precision/recall does not equal system-wide coverage; it only evaluates accuracy on the tested population/distribution.
 
-### 37.3. Data labels nhiều lớp, nhiều mức độ
+### 37.3. Multi-class, multi-level data labels
 
-Một file có cả PII và business secret, nhãn có thể theo taxonomy multi-label hoặc most-restrictive propagation. Khi tính confusion matrix, xác định target class/rule trước; không gom mọi nhãn thành binary Public/Restricted mà bỏ Integrity/Availability.
+A file holding both PII and business secrets may be labeled via multi-label taxonomy or most-restrictive propagation. When computing a confusion matrix, define the target class/rule first; do not collapse everything into binary Public/Restricted while ignoring Integrity/Availability.
 
-### 37.4. Stratified sampling theo rủi ro
+### 37.4. Risk-stratified sampling
 
-Sample high-risk data, new schemas và underrepresented sources nhiều hơn có thể tăng khả năng phát hiện failure, nhưng một stratified sample **không tự đại diện thống kê** cho toàn population. Nếu ước tính prevalence chung, áp inclusion probabilities/weights thích hợp và báo confidence/limitations.
+Sampling high-risk data, new schemas, and underrepresented sources more heavily increases failure detection, yet a stratified sample **is not automatically statistically representative** of the whole population. When estimating overall prevalence, apply proper inclusion probabilities/weights and report confidence/limitations.
 
 ### 37.5. Reviewer disagreement
 
-Hai data stewards có thể bất đồng nhãn khi purpose không rõ. Ghi conflict, taxonomy rule, adjudicator và policyVersion; không “majority vote → Public” cho dữ liệu có rủi ro chưa giải quyết.
+Two data stewards may disagree on a label when purpose is unclear. Record the conflict, taxonomy rule, adjudicator, and policyVersion; do not apply "majority vote → Public" for data with unresolved risk.
 
 ### 37.6. Drift detection
 
-Một detector từng recall cao có thể giảm khi dữ liệu mới chứa QR code, nhiều ngôn ngữ, nested JSON hoặc encoded content. Theo dõi false negatives theo source/content type và trigger retraining/rule revision có version.
+A detector with previously high recall can degrade when new data introduces QR codes, multiple languages, nested JSON, or encoded content. Track false negatives by source/content type and trigger versioned retraining/rule revisions.
 
-## 38. SLI/SLO cho classification monitoring
+## 38. SLIs/SLOs for classification monitoring
 
-**SLI** là đại lượng đo; **SLO** là mục tiêu đã được phê duyệt; **alert threshold** là quy tắc phản ứng. Không suy SLA pháp lý từ ví dụ.
+An **SLI** is a measured quantity; an **SLO** is an approved target; an **alert threshold** is a response rule. Do not infer legal SLAs from examples.
 
-### 38.1. Bộ SLI khuyến nghị
+### 38.1. Recommended SLI suite
 
-- Source connector success/coverage trong planned scope.
+- Source connector success/coverage within planned scope.
 - Time since last successful inventory scan.
 - Eligible field count, valid verified count, unresolved count.
-- High-risk valid coverage và unknown exposure age.
-- Time-to-classify từ first seen đến verified.
-- Label changes requiring approval và downgrade incidents.
-- New field/version without source classification.
-- Lineage propagation missing/stale.
-- Control verification coverage theo applicable scope.
-- Owner remediation latency và unowned findings.
-- Classification QA recall/precision trên approved gold set.
+- High-risk valid coverage and unknown exposure age.
+- Time-to-classify from first seen to verified.
+- Label changes requiring approval and downgrade incidents.
+- New fields/versions without source classification.
+- Missing/stale lineage propagation.
+- Control verification coverage within applicable scope.
+- Owner remediation latency and unowned findings.
+- Classification QA recall/precision on approved gold sets.
 - Data-copy classification/retention completeness.
-- Monitoring exporter/queue error và missed-event count.
+- Monitoring exporter/queue errors and missed-event counts.
 
-### 38.2. Ví dụ mục tiêu *minh họa*
+### 38.2. Illustrative target examples
 
-Một đội có thể đề xuất: “Các new production Restricted assets phải được review trong window risk-tier target; mọi source connector lỗi được phát hiện trước next reporting window; không có unresolved publicly exposed Restricted object vượt incident response window.” Các giá trị thời gian thực phải do owners quyết định, có on-call coverage phù hợp.
+A team might propose: "New production Restricted assets must be reviewed within the risk-tier target window; all failing source connectors detected before the next reporting window; no unresolved publicly exposed Restricted objects beyond the incident response window." Actual time targets must be set by owners with appropriate on-call coverage.
 
-### 38.3. Coverage SLO cần ngoại lệ rõ
+### 38.3. Coverage SLOs need explicit exceptions
 
-Nếu planned SaaS connector luôn thiếu API field enumeration, mục tiêu phải ghi capability gap và compensating controls. Không silently exclude hoặc set asset_count=0 để đạt SLO.
+If a planned SaaS connector lacks API field enumeration, the objective must document the capability gap and compensating controls. Do not silently exclude it or set `asset_count=0` to meet an SLO.
 
-### 38.4. SLO không được khuyến khích gán nhãn giả
+### 38.4. SLOs must not incentivize fake labeling
 
-Một nhóm áp lực đạt 99% có thể gắn Internal/Public hàng loạt. Bổ sung evidence validity, label QA, sensitive-source coverage và downgrade approval để giảm gaming.
+A team pressured to hit 99% may bulk-assign Internal/Public. Pair SLOs with evidence validity, label QA, sensitive-source coverage, and downgrade approvals to curb gaming.
 
-### 38.5. Availability của monitoring
+### 38.5. Monitoring availability
 
-Nếu pipeline bị lỗi, các gauge metrics có thể giữ last known values; dashboard xanh trong lúc scanner chết. Theo dõi snapshot_age_seconds, source health, exporter heartbeat và data-quality checks riêng.
+If the pipeline fails, gauge metrics may retain their last known values, keeping dashboards green while the scanner is dead. Track `snapshot_age_seconds`, source health, exporter heartbeats, and data-quality checks independently.
 
-## 39. Trigger event-driven và lịch quét theo rủi ro
+## 39. Event-driven triggers and risk-based scan schedules
 
-Batch quét hằng đêm/hằng tuần không đủ cho mọi dữ liệu. Một public Restricted object có thể được tạo/xóa giữa hai lần scan.
+Nightly/weekly batch scans are insufficient for all data. A public Restricted object can be created and deleted between two scans.
 
-### 39.1. Trigger cần xem
+### 39.1. Triggers to watch
 
-| Trigger | Kiểm tra cần thực hiện |
+| Trigger | Checks required |
 |---|---|
 | New table/column/JSON path | Classification + purpose + downstream API |
 | New bucket/object/version | Label, ACL, content capability |
@@ -1521,148 +1521,148 @@ Batch quét hằng đêm/hằng tuần không đủ cho mọi dữ liệu. Một
 | Scanner failure/permission revoked | Unknown coverage + owner |
 | Incident or policy taxonomy revision | Re-evaluate affected labels |
 
-### 39.2. Không biến event arrival thành ground truth
+### 39.2. Do not treat event arrival as ground truth
 
-Một event OBJECT_CREATED có thể không được gửi nếu provider config sai hoặc queue full. Dùng event-driven detection kết hợp periodic reconciliation, watermark và scan health.
+An OBJECT_CREATED event may never arrive if provider configuration is wrong or a queue is full. Combine event-driven detection with periodic reconciliation, watermarks, and scan health.
 
 ### 39.3. Risk-based cadence
 
-Streaming Restricted exports có thể cần near-real-time detection, static documentation ít thay đổi có thể quét thưa hơn. Cadence phải theo business impact, data change frequency, scan cost, provider quotas và operational SLO, không có một nhịp duy nhất cho mọi source.
+Streaming Restricted exports may need near-real-time detection, while static documentation that rarely changes can be scanned less often. Cadence must follow business impact, data change frequency, scan cost, provider quotas, and operational SLOs rather than a single interval for every source.
 
-### 39.4. Blast radius của taxonomy update
+### 39.4. Blast radius of taxonomy updates
 
-Khi định nghĩa nhãn thay đổi, một triệu inherited labels có thể phải re-evaluate. Tránh bùng nổ load bằng batch scheduling, dependency graph và incremental scans, nhưng luôn báo trạng thái stale/pending thay vì giả định valid.
+When label definitions change, a million inherited labels may require re-evaluation. Prevent load spikes via batch scheduling, dependency graphs, and incremental scans, while reporting stale/pending status rather than assuming validity.
 
-## 40. Runbook sự cố: Restricted object xuất hiện không nhãn và public
+## 40. Incident runbook: unlabeled Restricted object appears publicly
 
-### 40.1. Bối cảnh
+### 40.1. Context
 
-Một object storage scanner phát hiện CSV xuất contact có public read permission, classification missing và lastModified sau lần scan. Dữ liệu có thể đang lộ, nhưng scanner chỉ đọc metadata, chưa được phép mở raw content.
+An object storage scanner detects a contact export CSV with public read permission, missing classification, and `lastModified` after the previous scan. Data may be exposed, yet the scanner only reads metadata and is not authorized to open raw content.
 
-### 40.2. Quy trình xử lý
+### 40.2. Response procedure
 
-1. **Xác thực finding:** sourceRef, object/versionRef, environment, scanner mode, label state, public policy signal, timestamp và confidence.
-2. **Xác định authority:** storage/data owner, security on-call, incident workflow; không tự truy xuất nội dung Restricted nếu quyền không cho phép.
-3. **Contain theo policy:** với exposure hiện tại, áp containment đúng scope/authorized change trước khi chờ full classification khi chính sách cho phép.
-4. **Kiểm tra effective access:** public/bucket policy, signed URLs, object version, anonymous link và alternate paths trong phạm vi provider.
-5. **Phân loại bằng phương pháp có quyền:** data owner/context + safe detectors; nếu thiếu bằng chứng, giữ Unknown/HighRiskReview.
-6. **Ghi evidence metadata-only:** controlled objectRef, policyVersion, decision, time, scan mode và evidenceRef; không paste CSV/phone vào alert.
-7. **Đánh giá data lineage:** nguồn export, event, CI job, partner transfers, retained logs và backups.
-8. **Xem access logs nếu có:** nêu coverage và giới hạn; log trống không chứng minh chưa ai tải.
-9. **Thu hồi/narrow sharing:** xác minh change accepted và actual effective denial trong test context.
-10. **Xử lý copies:** nếu có data download/vendor recipient, liên kết lifecycle/incident workflow, không nói revoke = data erasure.
-11. **Re-scan:** xác minh classification/ACL/current state, nguồn/child versions và regression.
-12. **Root cause:** source export defaults, missing schema label propagation, IaC policy, scanner gaps; sửa nguồn.
-13. **Báo kết quả:** Verified paths, Pending, Held, Unknown, risk owner và next action.
+1. **Verify the finding:** sourceRef, object/versionRef, environment, scanner mode, label state, public policy signal, timestamp, and confidence.
+2. **Establish authority:** storage/data owner, security on-call, incident workflow; do not access Restricted content directly if unauthorized.
+3. **Contain per policy:** for active exposure, apply scoped/authorized containment before waiting for full classification when policy allows.
+4. **Check effective access:** public/bucket policies, signed URLs, object versions, anonymous links, and alternate paths within provider scope.
+5. **Classify via authorized methods:** data owner/context + safe detectors; if evidence is lacking, keep Unknown/HighRiskReview.
+6. **Record metadata-only evidence:** controlled objectRef, policyVersion, decision, time, scan mode, and evidenceRef; do not paste CSV/phone into alerts.
+7. **Assess data lineage:** export source, events, CI jobs, partner transfers, retained logs, and backups.
+8. **Inspect access logs if available:** state coverage and limitations; empty logs do not prove nobody downloaded it.
+9. **Revoke/narrow sharing:** verify change accepted and actual effective denial in test context.
+10. **Handle copies:** if downloads or vendor recipients exist, link lifecycle/incident workflows without equating revoke with data erasure.
+11. **Re-scan:** verify current classification/ACL state, source/child versions, and regressions.
+12. **Root cause:** source export defaults, missing schema label propagation, IaC policy, scanner gaps; fix at the source.
+13. **Report results:** Verified paths, Pending, Held, Unknown, risk owner, and next action.
 
-### 40.3. Không đọc raw data chỉ để tăng confidence
+### 40.3. Do not read raw data merely to boost confidence
 
-Nếu không cần raw content để contain, không copy CSV tới local laptop hoặc support chat. Classification có thể được xác định bởi trusted source schema/copy lineage trước, kèm mức độ tin cậy phù hợp.
+If raw content is not needed for containment, do not copy the CSV to a local laptop or support chat. Classification can often be established first from trusted source schema/copy lineage with an appropriate confidence level.
 
-### 40.4. Bằng chứng phải theo thời điểm
+### 40.4. Evidence must be time-bound
 
-Object public lúc T nhưng bị sửa ACL lúc T+10 phút; một scan sau đó thấy private không chứng minh không có exposure trước T+10. Lưu observedAt, changeAt, verificationAt và log coverage.
+An object public at T and fixed via ACL at T+10 minutes will look private in a later scan, which does not prove no exposure happened before T+10. Store observedAt, changeAt, verificationAt, and log coverage.
 
-### 40.5. Đường đi khác nhau cần đánh giá
+### 40.5. Different paths require evaluation
 
-Một direct object grant bị gỡ nhưng signed URL còn hạn, CDN cache hoặc downloaded file vẫn tồn tại. Report data access closure vs copy disposal tách biệt.
+A direct object grant may be removed while a signed URL remains valid, a CDN cache holds a copy, or downloaded files persist. Report data access closure separately from copy disposal.
 
-## 41. Runbook vận hành classification coverage định kỳ
+## 41. Runbook for periodic classification coverage operations
 
-### 41.1. Chuẩn bị snapshot
+### 41.1. Prepare snapshot
 
-- Lấy approved source scope và taxonomyVersion.
-- Xác định unit_kind, eligibility/exclusions có owner và validity.
-- Kiểm connector credentials/permissions, pagination và scan capability.
-- Chốt snapshotRef, time window, watermark và policyVersion.
-- Đảm bảo không scan production raw content ngoài authority.
+- Retrieve approved source scope and taxonomyVersion.
+- Confirm unit_kind, eligibility/exclusions with owners and validity.
+- Check connector credentials/permissions, pagination, and scan capability.
+- Lock snapshotRef, time window, watermark, and policyVersion.
+- Ensure no unauthorized scanning of production raw content.
 
-### 41.2. Collect và normalize
+### 41.2. Collect and normalize
 
-- Enumerate sources/assets/fields/versions, dedup identities.
-- Resolve labels và provenance; tách direct/inherited/proposed.
-- Áp freshness, conflicts và policy-driven invalidation.
-- Link lineage and copies; rà missing tags ở sinks.
-- Tách known eligible vs excluded/unknown source counts.
-- Materialize fact table và validate totals.
+- Enumerate sources/assets/fields/versions; deduplicate identities.
+- Resolve labels and provenance; separate direct/inherited/proposed.
+- Apply freshness, conflicts, and policy-driven invalidation.
+- Link lineage and copies; check for missing tags at sinks.
+- Separate known eligible from excluded/unknown source counts.
+- Materialize fact table and validate totals.
 
-### 41.3. Đánh giá kết quả
+### 41.3. Evaluate results
 
-- Kiểm C_assigned, C_valid, high-risk, source health, unknown, stale và enforcement coverage.
-- So sánh previous snapshot với stable scope, phân tích new assets.
-- Rà label downgrade/conflicts và high-impact unclassified.
-- QA sample theo risk và content modality.
-- Phân biệt data changes với scanner outage.
+- Check C_assigned, C_valid, high-risk, source health, unknown, stale, and enforcement coverage.
+- Compare with previous snapshot under stable scope; analyze new assets.
+- Review label downgrades/conflicts and high-impact unclassified items.
+- QA sample by risk and content modality.
+- Distinguish data changes from scanner outages.
 
-### 41.4. Triaging
+### 41.4. Triage
 
-- Assign owner và next action cho từng source/field finding.
-- Escalate public/high-risk exposure đúng incident path.
-- Repair connector failures và unobserved sources.
-- Route classification decision tới data owner/steward.
-- Theo dõi provider/site limitations và approved exceptions.
-- Không gắn nhãn Public để đóng ticket.
+- Assign owner and next action for each source/field finding.
+- Escalate public/high-risk exposures via the incident path.
+- Repair connector failures and unobserved sources.
+- Route classification decisions to data owners/stewards.
+- Track provider/site limitations and approved exceptions.
+- Do not assign Public merely to close a ticket.
 
 ### 41.5. Verify
 
-- Re-scan actual source tag/content profile trong scope.
-- Rà runtime API/event/warehouse propagation.
-- Confirm control evidence nếu yêu cầu.
-- Ghi verifiedAt/policyVersion/evidenceRef.
-- Không mark full coverage khi còn missing sources ngoài denominator.
+- Re-scan actual source tag/content profiles in scope.
+- Check runtime API/event/warehouse propagation.
+- Confirm control evidence if required.
+- Record verifiedAt/policyVersion/evidenceRef.
+- Do not mark full coverage while missing sources remain outside the denominator.
 
-## 42. Case study: hệ thống giao hàng có dashboard 97% nhưng rủi ro cao
+## 42. Case study: delivery system with a 97% dashboard yet high risk
 
-### 42.1. Kiến trúc
+### 42.1. Architecture
 
-Doanh nghiệp giả lập có Order Service (Spring Boot), PostgreSQL, MongoDB notes, Redis, Kafka, cloud object storage, support CRM, partner gateway, data warehouse, observability backend, nightly backup, CI test environments và RAG support bot.
+A simulated enterprise runs an Order Service (Spring Boot), PostgreSQL, MongoDB notes, Redis, Kafka, cloud object storage, support CRM, partner gateway, data warehouse, observability backend, nightly backups, CI test environments, and a RAG support bot.
 
-Một số trường minh họa:
+Illustrative fields:
 
-| Field/asset | Classification | Lưu ý |
+| Field/asset | Classification | Notes |
 |---|---|---|
 | orderRef/status | Internal/linkable | Tenant/record authorization |
-| recipientPhone/address | Confidential | Sharing/masking theo task |
-| paymentCredentialRef | Restricted | Không export/log raw |
+| recipientPhone/address | Confidential | Task-based sharing/masking |
+| paymentCredentialRef | Restricted | No raw export/logging |
 | supportNote | Unknown unstructured | May contain secrets/PII |
 | deliveryStatistics | Derived, review-specific | Small cohort inference |
 | event outbox/DLQ | Derived from source labels | Retained copies |
 | backup snapshot | Inherited + obligations | Restore/tombstones |
 | RAG chunks | Source lineage + current ACL | Not automatically Public |
 
-### 42.2. Baseline giám sát
+### 42.2. Monitoring baseline
 
-Có **12 planned connectors**. 10 healthy, 1 partial do pagination và 1 failed do 403. Trong **10 nguồn scan được tại snapshot**, có **1.000 eligible fields**. Classification states:
+There are **12 planned connectors**: 10 healthy, 1 partial due to pagination, and 1 failed due to 403. Across the **10 scannable sources in the snapshot**, there are **1,000 eligible fields**. Classification states:
 
-| Risk tier | Verified | Assigned chưa verified | Stale | Conflicted | Unknown | Tổng |
+| Risk tier | Verified | Assigned unverified | Stale | Conflicted | Unknown | Total |
 |---|---:|---:|---:|---:|---:|---:|
 | High | 100 | 50 | 25 | 10 | 15 | 200 |
 | Other | 680 | 50 | 45 | 10 | 15 | 800 |
-| **Tổng** | **780** | **100** | **70** | **20** | **30** | **1.000** |
+| **Total** | **780** | **100** | **70** | **20** | **30** | **1,000** |
 
-Assigned label theo định nghĩa gồm Verified + Assigned-unverified + Stale + Conflicted = **970/1.000 = 97%**. Nhưng **valid verified chỉ 780/1.000 = 78%**, và trong high-risk chỉ **100/200 = 50%**. Đây mới là tình trạng có ý nghĩa để điều chỉnh risk.
+By definition, assigned labels comprise Verified + Assigned-unverified + Stale + Conflicted = **970/1,000 = 97%**. However, **valid verified is only 780/1,000 = 78%**, and within high-risk only **100/200 = 50%**. This is the meaningful picture for managing risk.
 
-### 42.3. Những gì không biết
+### 42.3. What is unknown
 
-Connector partial/failed có thể chứa thêm fields chưa nằm trong 1.000; do đó không gọi “78% of all enterprise data”. Metric chỉ là 78% trong known eligible observed fields với một số source coverage gaps.
+The partial/failed connectors may hold additional fields absent from the 1,000; therefore do not claim "78% of all enterprise data." The metric applies only to 78% of known eligible observed fields with documented source coverage gaps.
 
-### 42.4. Findings thực tế
+### 42.4. Actual findings
 
-- SupportNote dạng free text có content scan chưa bao phủ attachments.
-- New API field rawRecipientPhone đã khai OpenAPI nhưng thiếu field profile.
-- Object storage export CSV mới chưa có label và public link.
-- Kafka event v2 bổ sung address trong payload, consumer registry chưa review.
-- RAG chunks từ documents Restricted bị gắn Internal vì mất source tags.
-- APM logger nhận supportNote dù schema diagnostic chỉ cho phép error category.
-- Backup snapshot chứa source classification V1 nhưng hiện đã nâng Restricted.
-- CI fixture bị seed bằng bản sao dữ liệu chưa được phê duyệt.
+- Free-text `supportNote` had content scans missing attachments.
+- New API field `rawRecipientPhone` declared in OpenAPI lacked a field profile.
+- New object storage export CSV lacked a label and had a public link.
+- Kafka event v2 added `address` in payload with an unreviewed consumer registry.
+- RAG chunks from Restricted documents were labeled Internal due to lost source tags.
+- APM logger captured `supportNote` even though diagnostic schema allowed only error categories.
+- Backup snapshot carried V1 source classification despite a current upgrade to Restricted.
+- CI fixture was seeded with an unapproved data copy.
 
-### 42.5. Quyết định và owner
+### 42.5. Decisions and owners
 
-| Finding | Ưu tiên | Remediation |
+| Finding | Priority | Remediation |
 |---|---|---|
 | Public CSV Restricted/Unknown | Incident priority | Contain + verify access + copy review |
-| API raw field chưa review | High | Block/restrict output + data owner approval |
+| Unreviewed API raw field | High | Block/restrict output + data owner approval |
 | Kafka payload expansion | High | Minimal event profile, recipient review |
 | RAG lost label | High | Source lineage + ACL gate/reindex |
 | APM free text | High | Source omission + vendor copy review |
@@ -1671,34 +1671,34 @@ Connector partial/failed có thể chứa thêm fields chưa nằm trong 1.000; 
 | Nonprod fixture | Review/incident per actual data | Synthetic replacement + cleanup |
 | Partial/failed connector | Coverage unknown | Fix auth/pagination + rescan |
 
-### 42.6. Biến động sau mở rộng inventory
+### 42.6. Fluctuation after expanding inventory
 
-Giả sử đội gắn nhãn/xác minh thêm **110 fields** thuộc snapshot cũ, nhưng cùng lúc scan nguồn mới phát hiện **120 eligible fields** chưa valid. Khi đó nếu chưa có thay đổi khác, valid numerator = 780+110=890; denominator = 1.000+120=1.120; valid coverage khoảng **79,46%**. Con số tăng nhẹ dù số valid fields tăng đáng kể và inventory rộng hơn; báo cả absolute improvements, discovery delta và high-risk scope.
+Suppose the team labels/verifies **110 fields** from the old snapshot, while scanning a new source discovers **120 eligible fields** not yet valid. With no other changes, the valid numerator = 780+110=890; denominator = 1,000+120=1,120; valid coverage is about **79.46%**. The rate rose slightly despite a substantial increase in valid fields and broader inventory; report absolute gains, discovery delta, and high-risk scope.
 
-### 42.7. Không lấy 97% làm OK để bỏ hiện trường
+### 42.7. Do not use 97% as "OK" to ignore field reality
 
-97% assigned không chứng minh API raw field được phép hoặc public CSV đã được contain. Dashboard nên ưu tiên high-risk unknown/public exposures ngay cả khi overall coverage không đổi đáng kể.
+97% assigned does not prove the API raw field is permitted or the public CSV is contained. Dashboards should prioritize high-risk unknown/public exposures even when overall coverage barely moves.
 
-### 42.8. Kết quả bàn giao
+### 42.8. Deliverable summary
 
-Một báo cáo đúng nêu: observed field coverage, source health 10/12 healthy với one partial/one failed, classification quality caveats, high-risk backlog, control evidence, incident dispositions, owners và next scan. Không tuyên bố mọi backup/vendor copy đã xử lý khi actual evidence chưa có.
+An accurate report states: observed field coverage, source health (10/12 healthy with one partial/one failed), classification quality caveats, high-risk backlog, control evidence, incident dispositions, owners, and next scan. Do not claim all backups/vendor copies are resolved without actual evidence.
 
-## 43. Chiến lược kiểm thử monitoring pipeline
+## 43. Monitoring pipeline testing strategy
 
-### 43.1. Unit tests cho evaluator và metric contracts
+### 43.1. Unit tests for evaluators and metric contracts
 
-- Phân loại đúng states Verified, Assigned, Proposed, Unknown, Stale, Conflict.
-- Cập nhật taxonomy/label provenance invalidates state theo policy.
-- Không chia cho 0 thành 100%.
-- Dedup canonical identity và xử lý duplicate physical copies đúng unit contract.
-- Label inheritance chỉ valid nếu rule/provenance/freshness được duyệt.
-- High-risk weight/bucket không mặc định LOW cho Unknown.
-- Snapshot timestamps và watermarks có thể so sánh.
-- Manual override/exception có owner, expiry, reviewer.
-- Findings có severity, sourceRef, owner và no raw matched text.
-- Eligible filters không loại source fail âm thầm.
+- Correctly classify Verified, Assigned, Proposed, Unknown, Stale, and Conflict states.
+- Taxonomy/label provenance updates invalidate states per policy.
+- Division by 0 never yields 100%.
+- Deduplicate canonical identities and handle duplicate physical copies per unit contract.
+- Label inheritance is valid only when rule/provenance/freshness are approved.
+- High-risk weights/buckets never default Unknown to LOW.
+- Snapshot timestamps and watermarks are comparable.
+- Manual overrides/exceptions carry owner, expiry, and reviewer.
+- Findings include severity, sourceRef, owner, and no raw matched text.
+- Eligibility filters never silently drop failing sources.
 
-### 43.2. Java/JUnit minh họa phép tính kiểm chứng
+### 43.2. Illustrative Java/JUnit verification calculation
 
 ~~~java
 import java.time.Duration;
@@ -1765,374 +1765,373 @@ public class ClassificationCoverageCalculatorTest {
 }
 ~~~
 
-### 43.3. Giới hạn của unit test
+### 43.3. Limitations of unit tests
 
-Một test calculator pass chỉ chứng minh logic trên facts đã chuẩn hóa. Nó không phát hiện scanner bị 403, missing SaaS, API pagination hoặc wrong provenance. Cần integration tests nguồn và E2E data-flow.
+Passing calculator tests proves only the logic over normalized facts. They do not catch a scanner hitting 403, missing SaaS apps, API pagination bugs, or wrong provenance. Source integration tests and E2E data-flow tests are required.
 
-### 43.4. Integration tests cho connectors
+### 43.4. Integration tests for connectors
 
-- Database metadata read và column listing đúng authority.
-- Cloud object enumeration gồm versions nếu policy yêu cầu.
-- API pagination, rate limit, short reads, retries/checkpoints.
+- Database metadata reads and column listings under proper authority.
+- Cloud object enumeration including versions if required by policy.
+- API pagination, rate limits, short reads, retries/checkpoints.
 - SaaS permissions/unsupported field endpoints.
-- Label readback/source mutation và conflict resolution.
-- Broker event schema history và DLQ/replay paths.
+- Label readback/source mutations and conflict resolution.
+- Broker event schema history and DLQ/replay paths.
 - Files: encrypted, archive, text, image, unsupported formats.
-- Backup snapshot label mapping và restore gates.
+- Backup snapshot label mappings and restore gates.
 - RAG source label/ACL propagation.
-- API response runtime new/unknown fields.
+- Runtime new/unknown fields in API responses.
 
-### 43.5. End-to-end tests với synthetic content
+### 43.5. End-to-end tests with synthetic content
 
-Tạo assets giả có Internal/Confidential/Restricted, nested fields và Unknown; chạy discovery → classification → evidence → materialized metrics → alert → remediation → rescan. Không dùng production phone/credentials để test metrics.
+Create fake assets with Internal/Confidential/Restricted, nested fields, and Unknown; run discovery → classification → evidence → materialized metrics → alert → remediation → rescan. Do not use production phones/credentials to test metrics.
 
-### 43.6. Positive và negative coverage
+### 43.6. Positive and negative coverage
 
-Không chỉ test “unclassified object được alert”, phải test “asset mới có nhãn và evidence hợp lệ được tính đúng”; “healthy connector không bị false failure”; “nhãn đã approved vẫn còn quyền xử lý business hợp lệ”; “mandatory audit không bị drop do sampling”.
+Test not only "unclassified objects trigger alerts," but also "new assets with valid labels and evidence are counted accurately," "healthy connectors do not raise false failures," "approved labels preserve valid business processing," and "mandatory audits are not dropped by sampling."
 
-## 44. Ma trận kiểm thử Classification coverage
+## 44. Classification coverage test matrix
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected result |
 |---|---|
-| 10 assets, 8 valid | Valid coverage 8/10 trong scope |
-| 10 assets, 10 assigned nhưng 2 stale | Assigned 10/10; valid không quá 8/10 |
-| Denominator = 0 | N/A, không báo 100% |
-| Field không có label | Unclassified trong denominator |
-| Field label=UNKNOWN | Không coi Public/Verified |
-| Classifier chỉ đề xuất nhãn | Assigned proposed, không auto verified |
-| Human owner override hợp lệ | Tính theo rule/version phù hợp |
-| Owner tự hạ Restricted xuống Public | Independent review/policy violation |
-| Nhãn hết validity window | Stale, không vào valid numerator |
-| Schema/source thay sau verification | Invalidate/re-review |
-| Policy taxonomy đổi version | Rebaseline/stale review |
-| Label conflict giữa source/sink | CONFLICTED finding |
-| Inherited label từ parent hợp lệ | Có provenance và rule |
-| Inherited label không có sourceRef | Không verified |
-| Parent label bị nâng | Reevaluate downstream |
-| Derived aggregate nhỏ có inference | Classification review |
-| ML model confidence 0.99, uncalibrated | Không auto assumed correct |
-| Detector false-negative | QA recall test phát hiện |
-| RegEx match phone giả | Precision/false-positive review |
-| Encrypted ZIP không đọc được | Unknown content, not Public |
-| PDF image không được OCR | Partial modality coverage |
-| Email subject scan, attachment skip | Partial, not full |
-| Raw phone nằm trong JSON dynamic key | Runtime field discovery/review |
-| Table có label nhưng column mới thiếu | Field-level gap |
-| OpenAPI v2 thêm raw field | Contract/classification drift |
-| GraphQL nested field không scope | Field auth/control finding |
-| Kafka schema registry chỉ latest version | Historical version gap |
-| Kafka key chứa email | Classify metadata; privacy finding |
-| Event mirror sang warehouse | Lineage and recipient review |
-| DLQ còn raw old event | Copy/retention classification gap |
-| API error log chứa token | Observability high-risk finding |
-| APM exception attribute mới | Unknown attribute/detection alert |
-| Metrics label chứa customerRef | Metric privacy regression fail |
-| CI artifact chứa production snapshot | Test-data governance finding |
-| Backup object version cũ thiếu nhãn | Copy coverage incomplete |
-| Restore làm sống lại deleted record | Restore gate fail |
-| SaaS connector trả 403 | Source UNREACHABLE, no false 100% |
-| SaaS API trả 200 nhưng thiếu trang | PARTIAL_SCAN, not healthy |
-| Scan source chỉ metadata | Không claim content verified |
-| Planned source không tạo fact rows | Health metric vẫn báo missing |
-| One source chứa phần lớn Restricted data fail | High risk despite connector count |
-| Inventory mở rộng thêm 200 assets | Scope delta and denominator change |
-| Duplicate scanner retries | Không double count |
-| Physical copy khác source logical asset | Unit contract/copy metric rõ |
-| Source asset biến mất do connector outage | Không coi đã deleted |
-| Approval exception hết hạn | Coverage finding với owner |
-| Data label valid nhưng ACL public | Enforcement finding separate |
-| Negative read test 403 | Chỉ scope test, not universal deny |
-| Public signed link tồn tại | Effective access separate |
-| Vendor copy không enumerated | Unknown copy/recipient coverage |
+| 10 assets, 8 valid | Valid coverage 8/10 in scope |
+| 10 assets, 10 assigned but 2 stale | Assigned 10/10; valid at most 8/10 |
+| Denominator = 0 | N/A, do not report 100% |
+| Unlabeled field | Unclassified in denominator |
+| Field label=UNKNOWN | Not treated as Public/Verified |
+| Classifier only proposes label | Assigned proposed, not auto verified |
+| Valid human owner override | Evaluated per appropriate rule/version |
+| Owner self-downgrades Restricted to Public | Independent review/policy violation |
+| Label past validity window | Stale, excluded from valid numerator |
+| Schema/source changed after verification | Invalidate/re-review |
+| Policy taxonomy version changed | Rebaseline/stale review |
+| Label conflict between source/sink | CONFLICTED finding |
+| Valid inherited label from parent | Has provenance and rule |
+| Inherited label lacking sourceRef | Not verified |
+| Parent label escalated | Re-evaluate downstream |
+| Small derived aggregate with inference risk | Classification review |
+| ML model confidence 0.99, uncalibrated | Not auto-assumed correct |
+| Detector false-negative | Caught by QA recall test |
+| RegEx matches fake phone | Precision/false-positive review |
+| Unreadable encrypted ZIP | Unknown content, not Public |
+| Un-OCRed PDF image | Partial modality coverage |
+| Email subject scanned, attachment skipped | Partial, not full |
+| Raw phone inside dynamic JSON key | Runtime field discovery/review |
+| Table labeled but new column missing | Field-level gap |
+| OpenAPI v2 adds raw field | Contract/classification drift |
+| Unscoped GraphQL nested field | Field auth/control finding |
+| Kafka schema registry covers only latest version | Historical version gap |
+| Kafka key contains email | Classify metadata; privacy finding |
+| Event mirrored to warehouse | Lineage and recipient review |
+| DLQ retains old raw event | Copy/retention classification gap |
+| API error log contains token | High-risk observability finding |
+| New APM exception attribute | Unknown attribute/detection alert |
+| Metrics label contains customerRef | Metric privacy regression fail |
+| CI artifact contains production snapshot | Test-data governance finding |
+| Old backup object version lacks label | Copy coverage incomplete |
+| Restore resurrects deleted record | Restore gate fail |
+| SaaS connector returns 403 | Source UNREACHABLE, no false 100% |
+| SaaS API returns 200 but drops pages | PARTIAL_SCAN, not healthy |
+| Source scanned metadata-only | Do not claim content verified |
+| Planned source emits no fact rows | Health metric still reports missing |
+| Source holding most Restricted data fails | High risk despite connector count |
+| Inventory expands by 200 assets | Scope delta and denominator change |
+| Duplicate scanner retries | No double counting |
+| Physical copy differs from logical source asset | Clear unit contract/copy metric |
+| Source asset disappears on connector outage | Do not treat as deleted |
+| Approval exception expires | Coverage finding with owner |
+| Valid data label yet public ACL | Separate enforcement finding |
+| Negative read test 403 | Test scope only, not universal deny |
+| Public signed link exists | Separate effective access |
+| Unenumerated vendor copy | Unknown copy/recipient coverage |
 | Deletion request Accepted | PENDING, not Verified |
-| Active hold ngăn disposal | HELD, preserve lawful scope |
-| Owner thiếu ở high-risk asset | Governance gap/escalation |
-| Label do client gửi PUBLIC | Untrusted provenance rejected |
-| 100% assignment do auto Public | QA/provenance fail |
-| Snapshot age vượt threshold | Monitoring stale alert |
-| Prometheus exporter mất dữ liệu | No data/health alert |
+| Active hold blocks disposal | HELD, preserve lawful scope |
+| Missing owner on high-risk asset | Governance gap/escalation |
+| Client-sent label PUBLIC | Untrusted provenance rejected |
+| 100% assignment via auto Public | QA/provenance fail |
+| Snapshot age exceeds threshold | Monitoring stale alert |
+| Prometheus exporter drops data | No-data/health alert |
 | Coverage gauge numerator > denominator | Pipeline consistency fail |
-| Weighted policy thay nhưng không version | Noncomparable history |
-| High-risk 50%, all 95% | Show risk-tier gap |
-| Unclassified source chỉ tồn tại 2 phút | Event-driven discovery limitation |
-| Metric store có raw object path | Evidence privacy violation |
-| Finding alert chứa raw phone match | Privacy leak |
-| Dashboard analyst query tenant khác | Denied |
-| Classification ticket closed, no readback | Not verified |
-| Source scan thành công nhưng labels wrong | QA accuracy finding |
+| Weight policy changes unversioned | Noncomparable history |
+| High-risk 50%, overall 95% | Expose risk-tier gap |
+| Unclassified source exists only 2 minutes | Event-driven discovery limitation |
+| Metric store holds raw object path | Evidence privacy violation |
+| Finding alert contains raw phone match | Privacy leak |
+| Dashboard analyst queries another tenant | Denied |
+| Classification ticket closed without readback | Not verified |
+| Source scan succeeds but labels wrong | QA accuracy finding |
 | Multiple source names map same asset | Identity/dedup validation |
-| Snapshot time không đồng nhất | Watermark/partial warning |
-| Approved declassification có transformation | Validate inference/authority |
-| New AI/RAG index mất source ACL | Propagation/control gap |
+| Non-uniform snapshot timestamps | Watermark/partial warning |
+| Approved declassification via transformation | Validate inference/authority |
+| New AI/RAG index loses source ACL | Propagation/control gap |
 | Human reads high-risk object via backup | Privileged access review |
-| Security scanner bị mất quyền đột ngột | Connector health alert |
-| 0 Unknown do scanner offline | Never report clean |
+| Security scanner suddenly loses permissions | Connector health alert |
+| 0 Unknown due to offline scanner | Never report clean |
 
-### 44.1. Scope kiểm thử
+### 44.1. Test scope
 
-Mỗi test ghi dữ liệu giả, connector/service version, tax/policy version, observation path, timestamp, expected and actual state. Không đưa raw source data vào report lỗi.
+Each test records synthetic data, connector/service version, taxonomy/policy version, observation path, timestamp, and expected and actual states. Do not put raw source data into failure reports.
 
-### 44.2. Tiêu chí xuất bản dashboard
+### 44.2. Dashboard publication criteria
 
-Chỉ publish verified counts/coverage nếu snapshot và data-quality checks đạt. Nếu partial, hiển thị last known **với stale/partial banner hoặc state rõ**, không dùng dữ liệu cũ như tín hiệu real-time.
+Publish verified counts/coverage only if snapshot and data-quality checks pass. If partial, display last known **with a clear stale/partial banner or state**, rather than treating stale data as real-time truth.
 
-### 44.3. Không đòi “mọi thứ phải bằng 100%” bất chấp thực tế
+### 44.3. Do not demand "everything at 100%" regardless of reality
 
-Một nguồn chưa hỗ trợ full content inspection vẫn có thể được xử lý bằng conservative classification/compensating controls theo owner. Nhưng báo coverage type và unknown, không giả đầy đủ.
+A source that does not yet support full content inspection can still be governed via conservative classification and compensating controls per owner. Report coverage type and unknowns rather than faking completeness.
 
-## 45. Anti-patterns làm sai lệch classification coverage
+## 45. Anti-patterns that distort classification coverage
 
-| Anti-pattern | Hậu quả | Cách tốt hơn |
+| Anti-pattern | Consequence | Better approach |
 |---|---|---|
-| “Mọi asset có tag = 100%” | Sai/old tags vẫn được đếm | Valid+verified+freshness |
-| Denominator chỉ là scan success | Nguồn lỗi biến mất | Planned source health riêng |
-| Unreachable bị loại khỏi scope | Green dashboard giả | Explicit unknown coverage |
-| Đánh Unknown là Public | Lộ sensitive data | Conservative review |
-| Gán Public hàng loạt để đạt KPI | Metric gaming | Provenance/QA/SoD |
-| Chỉ đo số tables | Bỏ field mới/dynamic paths | Field-level coverage |
-| Chỉ đo bytes | Small critical credential bị che | Risk-tier and count |
-| Trộn assets với fields | Tỷ lệ vô nghĩa | Stable unit definitions |
-| Không version taxonomy | Trends không so được | Policy version + rebaseline |
-| Đếm LABEL_ASSIGNED như VERIFIED | Overclaim | Separate metrics |
-| inherited = direct verified | Bỏ propagation failures | Inheritance evidence |
-| OCR không hỗ trợ mà coi empty | False Public | Scan modality limitations |
-| ML confidence=90% nghĩa accuracy=90% | Miscalibration | Gold-set validation |
-| Chỉ scan current object version | Old raw versions còn | Version-aware inventory |
-| Chỉ scan DB chính | Logs/CI/backup/SaaS bị bỏ | Cross-copy inventory |
-| Latest event schema đại diện mọi message | Old DLQ/replay bị bỏ | Versioned topic coverage |
-| Scanner API 200 = full success | Pagination/capability miss | Completeness checks |
-| 100% field labels = protected | ACL/exports vẫn mở | Control evidence riêng |
-| One score để chấm mọi team | High-risk gap bị giấu | Risk buckets + unknown |
-| Một freshness TTL cho mọi source | Inaccurate/stale | Per-source policy |
-| Snapshot biến mất => asset deleted | Data outage nhầm xóa | Lifecycle verification |
-| Label mismatch tự hạ source | Sensitive sink bị Public | Data owner/transform review |
-| Alert chỉ báo % giảm | Không thấy public critical file | Risk/event triggers |
-| Không theo dõi time-to-classify | Ephemeral exposure ẩn | Time-based metrics |
-| Metrics labels là raw file paths | Metadata/PII leak | Aggregate labels |
-| Finding lưu matched secret | Monitoring tự gây leak | Metadata-only evidence |
-| Ticket Closed từ accepted API | Remediation chưa chắc | Provider readback |
-| Positive tests bị bỏ | Monitoring quá hạn chế | Healthy data flow tests |
-| Không thấy alert = không có issue | Pipeline có thể chết | Scan/exporter heartbeat |
-| Ngưỡng ví dụ thành chuẩn pháp lý | Sai governance | Approved risk-based SLO |
-| Exempt không có expiry | Permanent blind spot | Scoped exceptions |
-| Không quan sát external vendor | False universal claim | Pending/Unknown recipient |
+| "Every asset has a tag = 100%" | Wrong/old tags still counted | Valid + verified + freshness |
+| Denominator is scan success only | Failing sources vanish | Separate planned source health |
+| Unreachable excluded from scope | False green dashboard | Explicit unknown coverage |
+| Marking Unknown as Public | Sensitive data exposure | Conservative review |
+| Bulk-assigning Public to meet KPI | Metric gaming | Provenance/QA/SoD |
+| Counting tables only | Misses new fields/dynamic paths | Field-level coverage |
+| Measuring bytes only | Small critical credentials hidden | Risk tiers and counts |
+| Mixing assets and fields | Meaningless ratios | Stable unit definitions |
+| Unversioned taxonomy | Incomparable trends | Policy version + rebaseline |
+| Counting LABEL_ASSIGNED as VERIFIED | Overclaiming | Separate metrics |
+| Inherited = direct verified | Misses propagation failures | Inheritance evidence |
+| Unsupported OCR treated as empty | False Public | Scan modality limitations |
+| ML confidence=90% means accuracy=90% | Miscalibration | Gold-set validation |
+| Scanning only current object version | Old raw versions remain | Version-aware inventory |
+| Scanning only primary DB | Logs/CI/backups/SaaS missed | Cross-copy inventory |
+| Latest event schema represents all messages | Old DLQ/replays missed | Versioned topic coverage |
+| Scanner API 200 = full success | Missed pagination/capabilities | Completeness checks |
+| 100% field labels = protected | ACLs/exports remain open | Separate control evidence |
+| Single score grading all teams | High-risk gaps hidden | Risk buckets + unknowns |
+| One freshness TTL for all sources | Inaccurate/stale | Per-source policy |
+| Missing from snapshot => asset deleted | Outage mistaken for deletion | Lifecycle verification |
+| Label mismatch auto-downgrades source | Sensitive sink becomes Public | Data owner/transform review |
+| Alerting only on % drops | Public critical files missed | Risk/event triggers |
+| Not tracking time-to-classify | Ephemeral exposure hidden | Time-based metrics |
+| Metric labels are raw file paths | Metadata/PII leak | Aggregate labels |
+| Findings store matched secrets | Monitoring itself leaks | Metadata-only evidence |
+| Ticket closed on API accepted | Remediation unverified | Provider readback |
+| Skipping positive tests | Overly restrictive monitoring | Healthy data flow tests |
+| No alerts = no issues | Pipeline may be dead | Scan/exporter heartbeat |
+| Sample thresholds treated as law | Broken governance | Approved risk-based SLOs |
+| Exemptions without expiry | Permanent blind spots | Scoped exceptions |
+| Ignoring external vendors | False universal claims | Pending/Unknown recipients |
 
-## 46. Bài tập tình huống và gợi ý
+## 46. Scenario exercises and hints
 
-### A. 100/100 bảng đã gắn nhãn nhưng 15 cột mới chưa được review
+### A. 100/100 tables labeled, yet 15 new columns unreviewed
 
-**Hỏi:** Dashboard nào đúng?
+**Question:** Which dashboard is accurate?
 
-**Gợi ý:** Asset-level label coverage có thể là 100% trong population đã biết, nhưng field-level valid coverage thấp hơn; báo rõ denominator và schema delta.
+**Hint:** Asset-level label coverage may be 100% within the known population, yet field-level valid coverage is lower; report denominator and schema delta clearly.
 
-### B. SaaS connector trả 403, số asset giảm
+### B. SaaS connector returns 403, asset count drops
 
-**Hỏi:** Có thể coi những assets biến mất đã xóa?
+**Question:** Can the vanished assets be assumed deleted?
 
-**Gợi ý:** Không. Source unreachable; giữ last known snapshot với stale flag, report Unknown coverage và owner repair.
+**Hint:** No. The source is unreachable; retain the last known snapshot with a stale flag, report Unknown coverage, and route to owner repair.
 
-### C. Hệ thống gán PUBLIC hàng loạt để đạt 99%
+### C. System bulk-assigns PUBLIC to reach 99%
 
-**Hỏi:** Số này có chứng minh đúng classification?
+**Question:** Does this number prove accurate classification?
 
-**Gợi ý:** Không. Check provenance, owner approval, detector QA và downgrade governance.
+**Hint:** No. Check provenance, owner approval, detector QA, and downgrade governance.
 
-### D. Một bucket nhỏ có Restricted credential chưa nhãn
+### D. A small bucket holds an unlabeled Restricted credential
 
-**Hỏi:** Có cần ưu tiên dù weighted coverage cao?
+**Question:** Should it be prioritized despite high weighted coverage?
 
-**Gợi ý:** Có. High-risk finding/potential exposure cần xử lý theo incident policy, không chỉ nhìn %.
+**Hint:** Yes. High-risk findings/potential exposures require action under incident policy regardless of overall %.
 
-### E. Regex không tìm thấy PII trong file scan
+### E. Regex finds no PII in a scanned file
 
-**Hỏi:** Có thể ghi VERIFIED_PUBLIC?
+**Question:** Can it be marked VERIFIED_PUBLIC?
 
-**Gợi ý:** Chưa. Detector false negatives, scan modality, source context và owner review cần được xét.
+**Hint:** Not yet. Detector false negatives, scan modality, source context, and owner review must be considered.
 
-### F. Email subject được quét nhưng attachment là hình
+### F. Email subject scanned, attachment is an image
 
-**Hỏi:** Scan complete chưa?
+**Question:** Is the scan complete?
 
-**Gợi ý:** Chưa nếu content inspection policy yêu cầu; report text-only/attachment-unscanned, Unknown.
+**Hint:** No if content inspection policy requires it; report text-only/attachment-unscanned and Unknown.
 
-### G. Bảng đã Confidential nhưng event mirror sang partner mất nhãn
+### G. Table is Confidential, yet mirrored partner events lose labels
 
-**Hỏi:** Metric nào phát hiện?
+**Question:** Which metric catches this?
 
-**Gợi ý:** Lineage/label propagation coverage và recipient approval, tách source label metric.
+**Hint:** Lineage/label propagation coverage and recipient approval, distinct from the source label metric.
 
-### H. Cùng field được copy sang backup ba lần
+### H. Same field copied to backups three times
 
-**Hỏi:** Nên tính bốn lần không?
+**Question:** Should it be counted four times?
 
-**Gợi ý:** Tùy unit contract. Logical source-field coverage đếm một, physical copy/lifecycle coverage có thể đếm bốn với clear identifiers.
+**Hint:** Depends on the unit contract. Logical source-field coverage counts once; physical copy/lifecycle coverage may count four with clear identifiers.
 
-### I. Schema registry báo event v2 compatible nhưng thêm raw phone
+### I. Schema registry reports event v2 compatible, yet adds raw phone
 
-**Hỏi:** Có chấp nhận chỉ vì wire-compatible?
+**Question:** Should it pass merely because it is wire-compatible?
 
-**Gợi ý:** Không. Privacy/recipient/classification review phải độc lập.
+**Hint:** No. Privacy/recipient/classification reviews must be independent.
 
-### J. Snapshot đạt 90% nhưng có 2 nguồn chưa từng scan
+### J. Snapshot hits 90%, yet 2 sources were never scanned
 
-**Hỏi:** Có thể viết “90% dữ liệu công ty đã phân loại”?
+**Question:** Can we state "90% of company data is classified"?
 
-**Gợi ý:** Không. Chỉ “90% eligible observed units” và source coverage gaps.
+**Hint:** No. State only "90% of eligible observed units" plus source coverage gaps.
 
-### K. Một nguồn mới làm denominator tăng gấp đôi
+### K. A new source doubles the denominator
 
-**Hỏi:** Coverage giảm là hiệu quả kém?
+**Question:** Does a coverage drop mean worse performance?
 
-**Gợi ý:** Chưa chắc. Report discovery expansion, absolute verified count, scope changes và trends like-for-like.
+**Hint:** Not necessarily. Report discovery expansion, absolute verified counts, scope changes, and like-for-like trends.
 
-### L. API status field valid nhưng mọi user có thể export raw CSV
+### L. API status field is valid, yet any user can export raw CSV
 
-**Hỏi:** Classification complete có nghĩa protected?
+**Question:** Does complete classification mean protected?
 
-**Gợi ý:** Không. Enforcement/effective access và export action riêng.
+**Hint:** No. Enforcement/effective access and export actions are separate.
 
-### M. Dashboard Prometheus không có series nào
+### M. Prometheus dashboard shows no series
 
-**Hỏi:** Nên báo 100% vì không có unclassified?
+**Question:** Should it report 100% because nothing is unclassified?
 
-**Gợi ý:** Không. Missing telemetry/zero denominator phải là N/A/alert.
+**Hint:** No. Missing telemetry/zero denominator must yield N/A and an alert.
 
-### N. Data owner approve declassification sau aggregation
+### N. Data owner approves declassification after aggregation
 
-**Hỏi:** Có tự coi output Public?
+**Question:** Is the output automatically Public?
 
-**Gợi ý:** Cần valid transform evidence, small-cell/inference risk và approved output classification.
+**Hint:** Require valid transform evidence, small-cell/inference risk assessment, and approved output classification.
 
-### O. Outbox replay khôi phục deleted contact từ event cũ
+### O. Outbox replay restores deleted contact from an old event
 
-**Hỏi:** Cần kiểm gì?
+**Question:** What needs checking?
 
-**Gợi ý:** Copy lineage/retention, current deletion registry, tombstones và restore/replay gates.
+**Hint:** Copy lineage/retention, current deletion registry, tombstones, and restore/replay gates.
 
-### P. Security scanner lưu matched phone nguyên văn trong Slack alert
+### P. Security scanner logs literal matched phone in a Slack alert
 
-**Hỏi:** Vấn đề?
+**Question:** What is the issue?
 
-**Gợi ý:** Alert tạo bản sao dữ liệu mới. Dùng category/count/opaque evidenceRef và access-controlled details.
+**Hint:** The alert creates a new data copy. Use category/count/opaque evidenceRef and access-controlled details.
 
-## 47. Mô hình trưởng thành và lộ trình rollout
+## 47. Maturity model and rollout roadmap
 
-### 47.1. Cấp 0: Không có denominator đáng tin
+### 47.1. Level 0: No reliable denominator
 
-Các team tự báo % từ spreadsheets hoặc scanner results, không biết planned sources, asset identities, versions, owner hay unknown. **Việc đầu tiên:** định nghĩa scope, metric contract và source inventory, không mua thêm dashboard màu đẹp.
+Teams report percentages from spreadsheets or raw scanner outputs without knowing planned sources, asset identities, versions, owners, or unknowns. **First step:** define scope, metric contracts, and source inventory—not buying prettier dashboards.
 
-### 47.2. Cấp 1: Inventory và labeled assignment
+### 47.2. Level 1: Inventory and label assignment
 
-Có source registry, labels cơ bản và owners cho production tables/buckets. Báo assignment coverage và unknowns theo source. Bắt đầu phát hiện credentials/PII trong high-risk surfaces trước.
+Maintain a source registry, basic labels, and owners for production tables/buckets. Report assignment coverage and unknowns by source. Prioritize detecting credentials/PII on high-risk surfaces first.
 
-### 47.3. Cấp 2: Verified classification và freshness
+### 47.3. Level 2: Verified classification and freshness
 
-Có taxonomy version, provenance, inherited rules, conflicts, stale invalidation, manual review, field-level QA và per-tier coverage. Metric không còn coi “có tag” là verified.
+Enforce taxonomy versions, provenance, inherited rules, conflicts, stale invalidation, manual review, field-level QA, and per-tier coverage. Metrics stop equating "has a tag" with verified.
 
-### 47.4. Cấp 3: Cross-copy propagation và control evidence
+### 47.4. Level 3: Cross-copy propagation and control evidence
 
-Mở rộng sang API, event, logs, backups, SaaS, nonprod và AI. Đo lineage, recipient/copy coverage, effective access/masking/DLP/retention verification; có on-call findings và time-to-classify.
+Expand to APIs, events, logs, backups, SaaS, nonprod, and AI. Measure lineage, recipient/copy coverage, and verification of effective access/masking/DLP/retention; establish on-call findings and time-to-classify.
 
-### 47.5. Cấp 4: Event-driven/feedback learning
+### 47.5. Level 4: Event-driven and feedback-driven assurance
 
-Có trigger theo schema/object/share, synthetic canary tests, classifier QA drift, incident integration, owner feedback, business risk prioritization, stable SLO và reconciling runtime data flows. Vẫn báo known limitations và không hứa perfect detection.
+Implement schema/object/share triggers, synthetic canary tests, classifier QA drift tracking, incident integration, owner feedback, business-risk prioritization, stable SLOs, and runtime data-flow reconciliation—while still reporting known limitations without promising perfect detection.
 
-### 47.6. Thực hiện theo risk-first
+### 47.6. Risk-first execution
 
-Không cần quét từng file low-value trước khi giải quyết một public Restricted dataset. Bắt đầu từ high-risk sources và nơi export/share/restore, rồi mở rộng scope có kiểm soát.
+You do not need to scan every low-value file before resolving a public Restricted dataset. Start with high-risk sources and export/share/restore paths, then expand scope deliberately.
 
-## 48. Checklist thiết kế metric và báo cáo
+## 48. Metric and reporting design checklist
 
-### 48.1. Định nghĩa
+### 48.1. Definitions
 
-- [ ] Mỗi metric có name/version, unit_kind, approved scope, population.
-- [ ] Numerator và denominator ghi rõ bằng công thức.
-- [ ] Zero denominator = N/A, không giả 100%.
-- [ ] Snapshot time, taxonomyVersion, policyVersion và freshness có thể đối soát.
-- [ ] Định nghĩa label assigned vs valid verified vs enforced riêng.
-- [ ] Kế thừa/manual/auto-proposed/conflicted/stale/Unknown được phân biệt.
-- [ ] Exempt có owner/scope/expiry và được báo riêng.
-- [ ] Risk weights có owner/policy; không gán Unknown = LOW mặc định.
+- [ ] Every metric has a name/version, unit_kind, approved scope, and population.
+- [ ] Numerator and denominator are stated explicitly by formula.
+- [ ] Zero denominator = N/A, never fake 100%.
+- [ ] Snapshot time, taxonomyVersion, policyVersion, and freshness are reconcilable.
+- [ ] Assigned vs valid verified vs enforced labels are defined separately.
+- [ ] Inherited/manual/auto-proposed/conflicted/stale/Unknown states are distinguished.
+- [ ] Exemptions have owner/scope/expiry and are reported separately.
+- [ ] Risk weights have owners/policies; Unknown is never defaulted to LOW.
 
-### 48.2. Inventory và chất lượng
+### 48.2. Inventory and quality
 
-- [ ] Có planned sources kể cả connector fail/403.
-- [ ] Scan mode metadata/content/sampled/field được ghi đúng.
-- [ ] Pagination/rate limit/partial scans có health evidence.
-- [ ] Asset/field/version identity được dedup theo unit contract.
-- [ ] Dynamic schema, free text, images, encrypted files có Unknown handling.
-- [ ] High-risk fields được phân loại tại đúng độ hạt cần enforce.
-- [ ] Labels có trusted provenance, review và invalidation triggers.
-- [ ] Gold-set QA/false negatives được giám sát riêng với coverage.
+- [ ] Planned sources include failing/403 connectors.
+- [ ] Scan modes (metadata/content/sampled/field) are accurately recorded.
+- [ ] Pagination/rate-limit/partial scans carry health evidence.
+- [ ] Asset/field/version identities are deduplicated per unit contract.
+- [ ] Dynamic schemas, free text, images, and encrypted files have Unknown handling.
+- [ ] High-risk fields are classified at the granularity needed for enforcement.
+- [ ] Labels have trusted provenance, review, and invalidation triggers.
+- [ ] Gold-set QA/false negatives are monitored separately from coverage.
 
-### 48.3. Cross-copy và policy
+### 48.3. Cross-copy and policy
 
-- [ ] API/event/warehouse outputs có source-to-sink lineage.
-- [ ] Kafka keys/headers/old schema/DLQ được review.
-- [ ] Logs/APM/CI/test artifacts nằm trong source inventory thích hợp.
-- [ ] Backups/object versions có label/retention/hold/copy refs.
-- [ ] AI/RAG index/source ACL/derived classification có lineage.
-- [ ] External partners/SaaS recipients và exports có review scope.
-- [ ] Enforcement evidence được báo riêng classification metadata.
-- [ ] Delete/restore/replay không biến mất khỏi tracking chỉ vì source row deleted.
+- [ ] API/event/warehouse outputs have source-to-sink lineage.
+- [ ] Kafka keys/headers/old schemas/DLQs are reviewed.
+- [ ] Logs/APM/CI/test artifacts are in the appropriate source inventory.
+- [ ] Backups/object versions have label/retention/hold/copy refs.
+- [ ] AI/RAG indexes/source ACLs/derived classifications have lineage.
+- [ ] External partners/SaaS recipients and exports have review scope.
+- [ ] Enforcement evidence is reported separately from classification metadata.
+- [ ] Deletes/restores/replays do not drop from tracking merely because a source row was deleted.
 
-### 48.4. Dashboard
+### 48.4. Dashboards
 
-- [ ] Hiển thị source scan health, eligible population, valid %, Unknown.
-- [ ] Hiển thị high-risk tier và worst unclassified exposure age.
-- [ ] Hiển thị trends với scope delta, không so snapshot khác unit/policy.
-- [ ] Alerts về public sensitive exposure độc lập từ overall %.
-- [ ] Metrics labels không chứa PII, raw paths, object names hay secrets.
-- [ ] Dashboard drill-down có role/tenant/purpose scopes và export permission.
-- [ ] Missing exporter/data không được tô xanh.
-- [ ] Report nêu evidence coverage, uncertainty và next action.
+- [ ] Display source scan health, eligible population, valid %, and Unknowns.
+- [ ] Display high-risk tiers and worst unclassified exposure age.
+- [ ] Display trends with scope deltas; never compare snapshots with differing units/policies.
+- [ ] Alert on public sensitive exposure independently of overall %.
+- [ ] Metric labels contain no PII, raw paths, object names, or secrets.
+- [ ] Dashboard drill-down enforces role/tenant/purpose scopes and export permissions.
+- [ ] Missing exporters/data are never colored green.
+- [ ] Reports state evidence coverage, uncertainty, and next actions.
 
-## 49. Checklist vận hành và điểm kết luận
+## 49. Operational checklist and key takeaways
 
-### 49.1. Trước khi chạy scan
+### 49.1. Before running a scan
 
-- [ ] Scope registry, owner và taxonomy được xác nhận.
-- [ ] Connector IAM và scan capabilities được kiểm tra.
-- [ ] Phạm vi content inspection có authority, không copy raw tùy tiện.
-- [ ] Sampling có thiết kế và được ghi rõ nếu dùng.
-- [ ] SnapshotRef, watermark và source freshness objectives được chốt.
-- [ ] Có fallback khi source unreachable/partial; không thu hẹp denominator giả.
+- [ ] Scope registry, owners, and taxonomy are confirmed.
+- [ ] Connector IAM and scan capabilities are verified.
+- [ ] Content inspection scope is authorized without arbitrary raw copying.
+- [ ] Sampling is designed and documented if used.
+- [ ] SnapshotRef, watermark, and source freshness objectives are locked.
+- [ ] Fallbacks exist when sources are unreachable/partial without artificially shrinking denominators.
 
-### 49.2. Khi tính toán
+### 49.2. During calculation
 
-- [ ] Canonical identity/duplicate/version và unit_kind hợp lệ.
-- [ ] Classification states mutually exclusive theo metric contract.
-- [ ] Nhãn không trusted/stale/conflicted không được tính valid.
-- [ ] C/I/A và obligations thiếu được báo đúng chiều.
-- [ ] Weighting, per-tier breakdown và raw count nhất quán.
-- [ ] Zero/no data được xem N/A/Unknown, không 100%.
-- [ ] SQL/PromQL kết quả khớp approved source snapshot.
-- [ ] Numerator không vượt denominator và exporter heartbeat còn hoạt động.
+- [ ] Canonical identity/duplicates/versions and unit_kind are valid.
+- [ ] Classification states are mutually exclusive per the metric contract.
+- [ ] Untrusted/stale/conflicted labels do not count as valid.
+- [ ] Missing C/I/A and obligations are reported on their proper dimensions.
+- [ ] Weighting, per-tier breakdowns, and raw counts are consistent.
+- [ ] Zero/no-data is treated as N/A/Unknown, never 100%.
+- [ ] SQL/PromQL outputs match the approved source snapshot.
+- [ ] Numerator never exceeds denominator and exporter heartbeat is alive.
 
-### 49.3. Khi xử lý findings
+### 49.3. When handling findings
 
-- [ ] Public high-risk data được chuyển đúng incident priority.
-- [ ] Connector scan failure có platform owner và remediation.
-- [ ] Manual classification/declassification có authority/SoD.
+- [ ] Public high-risk data routes to the right incident priority.
+- [ ] Connector scan failures have platform owners and remediation.
+- [ ] Manual classification/declassification has authority/SoD.
 - [ ] Source label changes trigger downstream re-evaluation.
-- [ ] Enforced control (ACL, masking, DLP, retention) có evidence riêng.
-- [ ] Reclassification ticket chưa được coi VERIFIED trước source readback.
-- [ ] Expiring exceptions có owner/deadline và re-review.
-- [ ] Không log raw match/phone/credential vào finding hoặc alert.
+- [ ] Enforced controls (ACL, masking, DLP, retention) have separate evidence.
+- [ ] Reclassification tickets are not marked VERIFIED before source readback.
+- [ ] Expiring exceptions have owners/deadlines and re-reviews.
+- [ ] Raw matches/phones/credentials are never logged in findings or alerts.
 
-### 49.4. Khi báo cáo và đóng công việc
+### 49.4. When reporting and closing work
 
-- [ ] Dùng cụm “trong phạm vi known eligible units” khi có source gaps.
-- [ ] Nêu planned/healthy/partial/unreachable sources rõ.
-- [ ] Có eligible denominator, numerator, unit, policy và snapshot version.
-- [ ] Báo full assigned/valid/high-risk metrics thay vì một số duy nhất.
-- [ ] Nêu detection QA limitations và confidence hợp lý.
-- [ ] Phân biệt Verified, Pending, Held, Unknown cho các copies.
-- [ ] Có runtime monitoring và trigger cho schema/vendor/label changes.
-- [ ] Evidence/copy files có access, retention, deletion đúng policy.
-- [ ] Chỉ kết luận những gì đã quan sát và kiểm chứng.
+- [ ] Use "within known eligible units" when source gaps exist.
+- [ ] Explicitly state planned/healthy/partial/unreachable sources.
+- [ ] Include eligible denominator, numerator, unit, policy, and snapshot version.
+- [ ] Report full assigned/valid/high-risk metrics rather than a single number.
+- [ ] State detection QA limitations and reasonable confidence.
+- [ ] Separate Verified, Pending, Held, and Unknown across copies.
+- [ ] Maintain runtime monitoring and triggers for schema/vendor/label changes.
+- [ ] Evidence/copy files follow policy for access, retention, and deletion.
+- [ ] Conclude only what was observed and verified.
 
 ---
 
-**Điểm cần ghi nhớ:** **Classification coverage** không đơn thuần là đếm bao nhiêu assets có một tag. Chỉ số đáng tin cần xác định **phạm vi và mẫu số, đơn vị đếm, nguồn inventory, độ hạt field, taxonomy/policy version, provenance, freshness, nhãn kế thừa, nguồn Unknown/partial và chất lượng detector**. Báo **assigned**, **valid verified**, **high-risk/risk-weighted**, **source discovery/scan health**, **lineage/copy propagation** và **effective control coverage** thành các thước đo liên quan nhưng **không đánh đồng**. Một dashboard “đạt 97%” không được che một Restricted object public hoặc một SaaS source chưa scan. Logs, backups, CI/test data, API/events, analytics, AI/RAG và bản sao ngoài tổ chức phải được xem trong data map và retention/deletion lifecycle. Mọi finding, metric, alert và evidence cũng phải **tối thiểu hóa dữ liệu nhạy cảm**. Cuối cùng, **chỉ nói “đã bao phủ” trong phạm vi có bằng chứng**, công khai Unknown/Pending/Partial và gắn owner với hành động, thời hạn cùng lần xác minh tiếp theo.
-
+**Key takeaway:** **Classification coverage** is not simply counting how many assets carry a tag. Trustworthy metrics must specify **scope and denominator, counting unit, inventory source, field granularity, taxonomy/policy version, provenance, freshness, inherited labels, Unknown/partial sources, and detector quality**. Report **assigned**, **valid verified**, **high-risk/risk-weighted**, **source discovery/scan health**, **lineage/copy propagation**, and **effective control coverage** as related yet **distinct** measures. A "97% achieved" dashboard must never conceal a public Restricted object or an unscanned SaaS source. Logs, backups, CI/test data, APIs/events, analytics, AI/RAG, and external copies must all be tracked in the data map and retention/deletion lifecycle. All findings, metrics, alerts, and evidence must also **minimize sensitive data**. Finally, **claim "covered" only within the scope backed by evidence**, openly surface Unknown/Pending/Partial items, and attach owners with actions, deadlines, and the next verification check.

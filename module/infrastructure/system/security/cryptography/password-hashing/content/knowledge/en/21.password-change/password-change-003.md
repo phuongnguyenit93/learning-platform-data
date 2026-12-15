@@ -1,177 +1,177 @@
-# Salt mới khi đổi mật khẩu: bảo vệ từng phiên bản password hash
+# Fresh Salt on Password Change: Protecting Each Password Hash Version
 
-Khi người dùng **đổi mật khẩu**, hệ thống không chỉ thay một chuỗi ký tự rồi ghi đè dữ liệu. Nó tạo ra **một bản ghi xác thực mới**, được dẫn xuất từ mật khẩu mới bằng thuật toán password hashing phù hợp. Bản ghi này phải dùng **salt ngẫu nhiên mới**, ngay cả khi tài khoản đã có salt ở lần đăng ký hoặc khi mật khẩu mới tình cờ giống một mật khẩu từng sử dụng.
+When a user **changes their password**, the system does not merely swap a string and overwrite data. It creates **a new authentication record**, derived from the new password using an appropriate password hashing algorithm. This record must use a **fresh random salt**, even if the account already received a salt at registration or if the new password happens to match a previously used password.
 
-**Salt** là dữ liệu ngẫu nhiên riêng cho **mỗi lần tạo password hash**, không phải một bí mật cần giấu. Mục tiêu của salt là làm cho việc tính và so sánh hash của cùng một mật khẩu ở các lần tạo khác nhau trở nên độc lập: kẻ tấn công không thể dùng nguyên kết quả một phép tính với salt cũ để đối chiếu trực tiếp hash mới có salt khác. Nhưng salt **không làm tăng entropy vốn có** của mật khẩu và **không xóa bỏ rủi ro của bản sao hash cũ đã bị lộ**.
+A **salt** is random data unique to **each password hash generation**, not a secret to be hidden. The purpose of a salt is to make computing and comparing hashes of the same password across different generations independent: an attacker cannot take the output computed with an old salt and directly match it against a new hash with a different salt. However, salt **does not increase the inherent entropy** of a password and **does not eliminate the risk of an already-leaked old hash copy**.
 
-Bài thuộc chương **Đổi mật khẩu** trong module **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING**. Toàn bộ module hướng tới lưu và xác minh mật khẩu an toàn trước dò đoán ngoại tuyến; phân biệt password hashing với mã hóa có thể giải mã; sử dụng Argon2id, bcrypt, scrypt hoặc PBKDF2 với salt và work factor thích hợp; nâng cấp hash, quản lý phiên và bảo vệ đường đăng nhập. Trọng tâm ở đây là **vì sao phải sinh salt mới khi thay password hash**, và cách thực hiện đúng mà không làm hỏng xác minh hay tạo race condition.
+This lesson belongs to the **Password Change** chapter in the **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING** module. The overall module focuses on storing and verifying passwords safely against offline guessing; distinguishing password hashing from decryptable encryption; using Argon2id, bcrypt, scrypt, or PBKDF2 with appropriate salts and work factors; upgrading hashes, managing sessions, and protecting the login path. The focus here is **why a fresh salt must be generated whenever replacing a password hash**, and how to implement it properly without breaking verification or introducing race conditions.
 
-## 1. Phân biệt mật khẩu, salt và password hash
+## 1. Distinguishing Password, Salt, and Password Hash
 
-Một thiết kế mật khẩu chuẩn có ba phần cơ bản:
+A standard password design has three core components:
 
-| Thành phần | Vai trò | Có lưu trong database? |
+| Component | Role | Stored in the Database? |
 |---|---|---|
-| **Mật khẩu gốc** | Bí mật người dùng biết, được cung cấp khi đăng ký/đăng nhập/đổi | **Không** lưu dạng plaintext hoặc bản mã có thể giải mã |
-| **Salt** | Giá trị ngẫu nhiên làm đầu vào phụ cho từng lần hash | **Có**; thường nằm ngay trong chuỗi hash |
-| **Password hash/KDF output** | Kết quả phép dẫn xuất có chi phí tính toán | **Có**, cùng thuật toán, tham số và metadata |
-| **Pepper** (nếu dùng) | Bí mật do máy chủ quản lý, bổ sung lớp bảo vệ nếu chỉ database lộ | **Không** lưu chung database; phải ở secret manager/KMS/HSM |
+| **Raw password** | Secret known by the user, supplied at registration/login/change | **Never** stored as plaintext or decryptable ciphertext |
+| **Salt** | Random value used as auxiliary input for each hash | **Yes**; usually embedded directly in the hash string |
+| **Password hash/KDF output** | Result of a computationally expensive derivation | **Yes**, along with algorithm, parameters, and metadata |
+| **Pepper** (if used) | Server-managed secret adding a defense layer if only the DB leaks | **No**, never stored alongside the database; must live in a secret manager/KMS/HSM |
 
-Trong ví dụ trừu tượng:
+In an abstract example:
 
 ~~~text
 credential_version = 7
 password = P_old
-salt = S_old                     # Sinh an toàn khi tạo hash lần trước
+salt = S_old                     # Securely generated during previous hash creation
 stored_hash = KDF(P_old, S_old, cost_old)
 
-Sau khi đổi mật khẩu:
+After password change:
 credential_version = 8
 password = P_new
-salt = S_new                     # Sinh ngẫu nhiên mới
+salt = S_new                     # Freshly randomly generated
 stored_hash = KDF(P_new, S_new, cost_current)
 ~~~
 
-`P_old`, `P_new` là biến trong sơ đồ; plaintext mật khẩu **không được lưu** dưới dạng trường trong bản ghi thật. `credential_version` là bộ đếm phục vụ cạnh tranh cập nhật, không phải phiên bản thuật toán KDF.
+`P_old` and `P_new` are variables in the diagram; plaintext passwords **must not be stored** as columns in real records. `credential_version` is a counter for update concurrency control, not the KDF algorithm version.
 
-Trong triển khai, không nên tự viết `KDF` bằng cách gọi SHA-256 trực tiếp. Cần sử dụng password KDF được kiểm chứng và lưu đủ metadata để xác minh: salt, phiên bản/thuật toán, cost và digest. Với Argon2id hoặc bcrypt, thư viện thường cung cấp **chuỗi hash tự mô tả**.
+In implementation, never build a custom `KDF` by calling SHA-256 directly. Use a vetted password KDF and store complete metadata for verification: salt, version/algorithm, cost, and digest. With Argon2id or bcrypt, libraries typically produce a **self-describing hash string**.
 
-## 2. Tại sao không giữ salt cũ khi đổi mật khẩu?
+## 2. Why Not Keep the Old Salt on Password Change?
 
-Một salt có nhiệm vụ tách **các phép tạo hash**, không đơn thuần gắn nhãn tài khoản. Vì vậy khuyến nghị thực tế là **mỗi lần tạo hash mới thì sinh salt mới**, kể cả khi người dùng vẫn giữ nguyên định danh tài khoản.
+A salt's job is to separate **hash generations**, not merely label an account. Therefore, the practical rule is **generate a fresh salt every time a new hash is created**, even though the user keeps the same account identity.
 
-### 2.1. Tránh tái sử dụng trực tiếp phép tính và dấu vết giữa các phiên bản
+### 2.1. Avoiding Direct Computation Reuse and Cross-Version Correlation
 
-Nếu cùng mật khẩu, cùng thuật toán, cùng work factor và cùng salt, phép dẫn xuất có tính xác định sẽ tạo **cùng kết quả**. Giả sử một hệ thống có khả năng lưu lịch sử bản ghi credential hoặc các snapshot:
+Given the same password, algorithm, work factor, and salt, a deterministic derivation produces the **same output**. Suppose a system retains credential record history or snapshots:
 
 ~~~text
 Snapshot T1: hash = KDF("ExamplePass", S0, cost)
 Snapshot T2: hash = KDF("ExamplePass", S0, cost)
-             # Cùng mật khẩu + cùng salt/cost -> cùng hash
+             # Same password + same salt/cost -> identical hash
 ~~~
 
-Khi sinh salt mới:
+When generating a fresh salt:
 
 ~~~text
 Snapshot T1: hash = KDF("ExamplePass", S0, cost)
 Snapshot T2: hash = KDF("ExamplePass", S1, cost)
-             # S1 được sinh riêng; kết quả thường khác
+             # S1 is generated separately; outputs normally differ
 ~~~
 
-Đối thủ không thể kết luận hai mật khẩu giống nhau **chỉ vì hai hash bằng nhau**, do chúng giờ phụ thuộc vào salt khác nhau. Các phép tính đã chuẩn bị cho `S0` cũng không đối chiếu nguyên xi với `S1`.
+An adversary cannot conclude two passwords are identical **just because two hashes are equal**, since they now depend on different salts. Precomputed work prepared for `S0` also does not apply directly against `S1`.
 
-Điều này **không có nghĩa** hệ thống nên cho phép người dùng đặt lại đúng mật khẩu cũ: chính sách có thể yêu cầu mật khẩu mới khác mật khẩu hiện tại, đặc biệt khi thay đổi do nghi ngờ bị lộ. Salt mới là kiểm soát bảo vệ hash, không thay thế kiểm soát tái sử dụng mật khẩu.
+This **does not mean** the system should let users set their exact old password again: policy may require the new password to differ from the current one, especially when changing due to suspected compromise. A fresh salt is a hash-isolation control, not a substitute for password-reuse controls.
 
-### 2.2. Cô lập các lần đổi mật khẩu và rehash
+### 2.2. Isolating Password Changes and Rehashes
 
-Đổi mật khẩu, đặt lại mật khẩu qua quy trình khôi phục và **rehash sau đăng nhập đúng** đều tạo bản ghi dẫn xuất mới. Áp dụng một nguyên tắc chung giúp hạn chế lỗi:
+Password changes, recovery resets, and **rehashes after a valid login** all produce a new derived record. Applying one universal rule helps prevent bugs:
 
-> Mỗi lần gọi API tạo password hash để lưu phiên bản credential mới, thư viện phải sinh một salt CSPRNG mới.
+> Every time the password-hash creation API is called to store a new credential version, the library must generate a fresh CSPRNG salt.
 
-Không cần giữ salt cũ “để ổn định tài khoản”. **Đăng nhập thông thường** khác: nó chỉ xác minh bằng salt cũ đã lưu và **không sinh salt mới** trừ khi cần tạo hash thay thế.
+There is no need to retain the old salt "for account stability." **Normal login** is different: it only verifies using the stored old salt and **does not generate a new salt** unless a replacement hash is needed.
 
-### 2.3. Salt mới không thể sửa một sự cố trong quá khứ
+### 2.3. A Fresh Salt Cannot Fix a Past Incident
 
-Giả sử snapshot cũ chứa hash yếu bị sao chép vào thời điểm `T0`. Ở `T1`, ứng dụng tăng work factor và sinh salt mới. Hash mới được bảo vệ tốt hơn từ `T1`, nhưng đối thủ vẫn giữ dữ liệu cũ `T0` và có thể tiếp tục thử đoán mật khẩu từng dùng.
+Suppose an old snapshot containing weak hashes was copied at time `T0`. At `T1`, the application raises the work factor and generates a fresh salt. The new hash is better protected from `T1` onward, but the adversary still holds the `T0` data and can continue guessing previously used passwords.
 
-Nếu **mật khẩu mới bằng mật khẩu cũ** mà đối thủ đã tìm ra, việc sinh salt mới **không khiến mật khẩu đã lộ trở lại bí mật**. Khi có sự cố, có thể cần buộc chọn mật khẩu khác, thu hồi phiên, tăng cường MFA và đánh giá phạm vi tài khoản ảnh hưởng.
+If the **new password equals the old password** that the adversary already cracked, generating a fresh salt **does not make an exposed password secret again**. After an incident, you may need to enforce choosing a different password, revoke sessions, strengthen MFA, and assess the scope of affected accounts.
 
-## 3. Sinh salt mới đúng cách
+## 3. Generating a Fresh Salt Correctly
 
-Salt cho password hashing phải được tạo bởi **CSPRNG**, với kích thước và định dạng mà thuật toán/thư viện hỗ trợ. Trong nhiều triển khai hiện đại, salt dài **16 byte (128 bit)** là một giá trị phổ biến; bcrypt sử dụng salt 128 bit trong định dạng tiêu chuẩn. Không tự phát minh cách sinh salt riêng khi thư viện có API chuẩn.
+Salts for password hashing must be generated by a **CSPRNG**, in the size and format supported by the algorithm/library. In many modern implementations, a **16-byte (128-bit)** salt is a common choice; bcrypt uses a 128-bit salt in its standard format. Never invent a custom salt generator when the library provides a standard API.
 
-| Cách sinh/lưu salt | Đánh giá | Lý do |
+| Salt Generation / Storage Approach | Assessment | Reason |
 |---|---|---|
-| Để `argon2.hash(password)` tạo salt theo API thư viện | **Đúng** | Thư viện tự tạo salt mới và mã hóa metadata |
-| `bcrypt.hash(password, cost)` với thư viện sinh salt mới | **Đúng** | Chuỗi bcrypt chứa salt và cost để verify |
-| CSPRNG tạo salt byte mới cho scrypt/PBKDF2 rồi lưu cùng tham số | **Đúng** | Các API mức thấp thường yêu cầu caller cấp salt |
-| Tái sử dụng salt từ hash cũ cho mật khẩu mới | **Không nên** | Mất nguyên tắc salt riêng cho mỗi lần tạo hash |
-| `salt = SHA256(username)` hoặc email | **Sai** | Giá trị xác định, không phải salt ngẫu nhiên riêng cho hash |
-| `salt = currentTimeMillis()` | **Sai** | Dễ dự đoán và có thể trùng, nhất là request đồng thời |
-| Dùng `Math.random()` hoặc PRNG không an toàn | **Sai** | Không có bảo đảm mật mã học cần thiết |
-| Salt chung trong biến môi trường cho cả ứng dụng | **Sai** | Salt không riêng; có thể gây hash trùng và tái sử dụng tính toán |
-| Sinh salt mới trong **verify** rồi so chuỗi hash | **Sai** | Mật khẩu đúng thường sẽ không xác minh được |
+| Let `argon2.hash(password)` generate the salt via library API | **Correct** | Library generates a fresh salt and encodes metadata |
+| `bcrypt.hash(password, cost)` with library-generated salt | **Correct** | The bcrypt string embeds the salt and cost for verification |
+| CSPRNG generates fresh salt bytes for scrypt/PBKDF2, stored with params | **Correct** | Low-level APIs often require the caller to supply the salt |
+| Reusing the salt from the old hash for the new password | **Discouraged** | Breaks the principle of a unique salt per hash creation |
+| `salt = SHA256(username)` or email | **Wrong** | Deterministic value, not a per-hash random salt |
+| `salt = currentTimeMillis()` | **Wrong** | Predictable and prone to collisions, especially under concurrent requests |
+| Using `Math.random()` or a non-cryptographic PRNG | **Wrong** | Lacks required cryptographic guarantees |
+| Shared salt in an environment variable across the app | **Wrong** | Not unique; enables duplicate hashes and computation reuse |
+| Generating a new salt during **verify** and comparing hash strings | **Wrong** | Valid passwords will routinely fail verification |
 
-Salt không cần lưu trong KMS, vì khi verify server cần đọc nó từ bản ghi và salt được phép công khai. Nếu dùng **pepper** thì đó là một khóa bí mật khác, cần quản lý tách biệt và có chiến lược xoay vòng; không được nhầm pepper với salt.
+Salts do not need to be stored in a KMS, because the server must read them from the record during verification and salts are allowed to be public. If **pepper** is used, that is a separate secret key requiring isolated management and a rotation strategy; never confuse pepper with salt.
 
-### Xác suất trùng salt ngẫu nhiên
+### Probability of Random Salt Collision
 
-Với salt 128 bit sinh **độc lập và đều**, có \(2^{128}\) khả năng. Với \(n\) lần sinh, xác suất có ít nhất một cặp trùng rất nhỏ được xấp xỉ bởi công thức bài toán sinh nhật:
+With 128-bit salts generated **independently and uniformly**, there are \(2^{128}\) possibilities. Over \(n\) generations, the tiny probability of at least one collision is approximated by the birthday-problem formula:
 
 \[
-P(\text{trùng salt})\approx\frac{n(n-1)}{2^{129}}.
+P(\text{salt collision})\approx\frac{n(n-1)}{2^{129}}.
 \]
 
-Chẳng hạn nếu `n = 10^9` lần sinh, xác suất cỡ \(1,5\times10^{-21}\). Đây là ước lượng toán học dựa trên một **nguồn ngẫu nhiên an toàn**; một triển khai sử dụng seed cố định hoặc tự viết PRNG có thể cho salt trùng thường xuyên hơn rất nhiều. Với CSPRNG đúng, không cần quét toàn bộ database để kiểm tra từng salt mới có trùng hay không.
+For instance, at `n = 10^9` generations, the probability is around \(1.5\times10^{-21}\). This mathematical estimate assumes a **cryptographically secure random source**; an implementation using a fixed seed or a custom PRNG can collide far more often. With a proper CSPRNG, there is no need to scan the entire database to check whether each new salt is unique.
 
-## 4. Đường đổi mật khẩu khác đăng nhập và reset mật khẩu
+## 4. How the Password-Change Path Differs from Login and Reset
 
-Ba thao tác này đều liên quan đến mật khẩu, nhưng quyền thực hiện và hành vi với salt khác nhau:
+All three operations involve passwords, yet authorization and salt behavior differ:
 
-| Tác vụ | Cách xác nhận quyền | Salt sử dụng | Kết quả |
+| Operation | How Authority Is Confirmed | Salt Used | Outcome |
 |---|---|---|---|
-| **Đăng nhập** | Verify mật khẩu nhập với bản ghi hiện có; MFA nếu cần | **Salt đã lưu** | Đúng/sai; bình thường không thay hash |
-| **Đổi mật khẩu** | Phiên được xác thực + **xác thực lại phù hợp**, có thể yêu cầu mật khẩu hiện tại/MFA | Verify mật khẩu hiện tại bằng salt cũ; **hash mật khẩu mới bằng salt mới** | Thay credential và áp dụng chính sách phiên |
-| **Đặt lại mật khẩu** | Token/luồng khôi phục hợp lệ, hết hạn và một lần dùng; có thể thêm yếu tố khác | **Salt mới** cho mật khẩu được đặt | Thay credential mà không cần biết mật khẩu cũ |
-| **Rehash sau verify đúng** | Đã xác minh mật khẩu cũ thành công và thỏa điều kiện bảo mật | Verify bằng salt cũ; hash thay thế bằng **salt mới** | Nâng cost/thuật toán/pepper theo policy |
+| **Login** | Verify entered password against existing record; MFA if needed | **Stored salt** | Match/mismatch; normally leaves hash unchanged |
+| **Password change** | Authenticated session + **appropriate reauthentication**, potentially requiring current password/MFA | Verify current password with old salt; **hash new password with fresh salt** | Replaces credential and applies session policy |
+| **Password reset** | Valid, unexpired, single-use recovery token/flow; possibly additional factors | **Fresh salt** for the newly set password | Replaces credential without needing the old password |
+| **Rehash after valid verify** | Old password successfully verified and security conditions met | Verify with old salt; replacement hash uses **fresh salt** | Upgrades cost/algorithm/pepper per policy |
 
-**Đổi mật khẩu** không phải một biến thể của **quên mật khẩu**. Nếu người dùng không biết mật khẩu hiện tại, cần đi theo luồng recovery có kiểm soát, không bỏ bước xác thực lại trong endpoint đổi mật khẩu.
+**Password change** is not a variant of **forgot password**. If the user does not know the current password, they must follow a controlled recovery flow rather than skipping reauthentication on the password-change endpoint.
 
-Tùy rủi ro, yêu cầu nhập mật khẩu hiện tại không phải biện pháp duy nhất: ứng dụng có thể yêu cầu **recent reauthentication**, MFA/phương thức chống phishing hoặc bước xác nhận khác có độ tin cậy tương đương. Phiên đăng nhập từ nhiều ngày trước không nên tự động đủ quyền cho thao tác đổi credential nhạy cảm.
+Depending on risk, requiring the current password is not the sole option: an application may require **recent reauthentication**, MFA/phishing-resistant methods, or another confirmation step of equivalent assurance. A login session from days ago should not automatically carry enough authority for sensitive credential changes.
 
-## 5. Quy trình đổi mật khẩu từng bước
+## 5. Step-by-Step Password-Change Workflow
 
-Một đường đổi mật khẩu an toàn có thể chia thành các giai đoạn:
+A safe password-change path can be broken into stages:
 
-1. **Xác định đúng tài khoản từ phiên đã xác thực**, không tin `accountId` do client tùy ý gửi để đổi mật khẩu người khác.
-2. **Kiểm tra HTTPS/TLS, CSRF và phạm vi phiên** nếu dùng cookie; giới hạn kích thước input và số lần gọi endpoint.
-3. **Yêu cầu xác thực lại phù hợp**: mật khẩu hiện tại, MFA hoặc phương thức đã được phê duyệt theo rủi ro và freshness của phiên.
-4. **Đọc credential hiện tại cùng phiên bản bản ghi**, kiểm tra thuật toán/định dạng/cost trong giới hạn được phép.
-5. **Xác minh mật khẩu hiện tại bằng salt và tham số cũ**, dùng API `verify` của thư viện, không sinh salt mới ở bước này.
-6. **Kiểm tra chính sách mật khẩu mới**: độ dài, mật khẩu phổ biến/đã lộ, tương thích encoding, yêu cầu khác mật khẩu cũ và các điều kiện tổ chức.
-7. **Tạo hash mới bằng password KDF hiện hành**, để thư viện sinh salt CSPRNG mới; không giữ hoặc ghi mật khẩu plaintext vào queue/log.
-8. **Thay credential bằng cập nhật nguyên tử có điều kiện**, tránh ghi đè nếu mật khẩu được đổi/reset bởi request khác.
-9. **Điều chỉnh phiên và token** theo chính sách: thu hồi phiên khác, refresh tokens, remember-me hoặc yêu cầu đăng nhập lại nếu cần.
-10. **Ghi audit và gửi thông báo an toàn** qua kênh phù hợp; không đưa mật khẩu cũ/mới, pepper hay token bí mật vào thông báo.
+1. **Identify the account strictly from the authenticated session**, never trusting an arbitrary `accountId` sent by the client to change someone else's password.
+2. **Verify HTTPS/TLS, CSRF, and session scope** if using cookies; bound input size and endpoint call rate.
+3. **Require appropriate reauthentication**: current password, MFA, or an approved method based on risk and session freshness.
+4. **Read the current credential along with its record version**, checking that algorithm/format/cost fall within allowed bounds.
+5. **Verify the current password using the old salt and parameters**, calling the library's `verify` API without generating a new salt at this step.
+6. **Validate the new password policy**: length, common/breached passwords, encoding compatibility, difference from the old password, and organizational rules.
+7. **Generate the new hash with the current password KDF**, letting the library create a fresh CSPRNG salt; never keep or write plaintext passwords into queues/logs.
+8. **Replace the credential via an atomic conditional update**, preventing overwrites if the password was changed or reset by another request.
+9. **Adjust sessions and tokens** per policy: revoke other sessions, refresh tokens, remember-me cookies, or require re-login if needed.
+10. **Record audit logs and send a safe notification** through an appropriate channel; never include old/new passwords, pepper, or secret tokens in notifications.
 
 ~~~mermaid
 sequenceDiagram
-    actor U as Người dùng
-    participant API as API đổi mật khẩu
-    participant DB as Kho credential
+    actor U as User
+    participant API as Password Change API
+    participant DB as Credential Store
     participant KDF as Password KDF
-    participant S as Quản lý phiên
-    participant N as Thông báo an toàn
+    participant S as Session Manager
+    participant N as Secure Notification
 
-    U->>API: Mật khẩu hiện tại/mới qua TLS
-    API->>API: Kiểm tra phiên, CSRF, hạn mức và reauth/MFA
-    API->>DB: Đọc hash cũ + credential_version
-    DB-->>API: Thuật toán, salt cũ, cost cũ, hash cũ
-    API->>KDF: verify(mật khẩu hiện tại, hash cũ)
-    KDF-->>API: Đúng hoặc sai
-    alt Xác minh thất bại
-        API-->>U: Lỗi phù hợp, không đổi credential
-    else Xác minh hợp lệ
-        API->>API: Kiểm tra chính sách mật khẩu mới
-        API->>KDF: Hash mật khẩu mới với salt CSPRNG mới
-        KDF-->>API: Chuỗi hash mới có cost/metadata
-        API->>DB: Cập nhật credential nếu version chưa đổi
-        DB-->>API: Commit thành công hoặc xung đột
-        alt Commit thành công
-            API->>S: Điều chỉnh/thu hồi phiên theo chính sách
-            API->>N: Tạo sự kiện thông báo không chứa bí mật
-            API-->>U: Xác nhận đổi mật khẩu
-        else Bản ghi đã thay đổi
-            API-->>U: Yêu cầu xác thực lại/thử lại an toàn
+    U->>API: Current/new password over TLS
+    API->>API: Check session, CSRF, rate limit, and reauth/MFA
+    API->>DB: Read old hash + credential_version
+    DB-->>API: Algorithm, old salt, old cost, old hash
+    API->>KDF: verify(current password, old hash)
+    KDF-->>API: Match or mismatch
+    alt Verification fails
+        API-->>U: Appropriate error, credential unchanged
+    else Verification succeeds
+        API->>API: Validate new password policy
+        API->>KDF: Hash new password with fresh CSPRNG salt
+        KDF-->>API: New hash string with cost/metadata
+        API->>DB: Update credential if version unchanged
+        DB-->>API: Commit succeeded or conflict
+        alt Commit succeeded
+            API->>S: Adjust/revoke sessions per policy
+            API->>N: Create secret-free notification event
+            API-->>U: Confirm password change
+        else Record already changed
+            API-->>U: Require reauthentication / safe retry
         end
     end
 ~~~
 
-Không nhất thiết phải thực hiện tất cả bước qua một transaction database dài: **password KDF là tác vụ đắt**, nên thường tính hash ngoài transaction ngắn, rồi dùng cập nhật có điều kiện để đảm bảo nhất quán. Tuy nhiên các thay đổi credential, chính sách phiên và sự kiện outbox cần được phối hợp để tránh “đổi thành công nhưng không có tín hiệu audit/thu hồi phiên” mà hệ thống không phát hiện.
+Not every step needs to live inside one long database transaction: **password KDFs are expensive**, so hashing usually happens outside a short transaction, followed by a conditional update for consistency. Still, credential updates, session policies, and outbox events must be coordinated so the system never ends up in an undetected "changed password without audit/session revocation" state.
 
-## 6. Ví dụ mã giả: verify với salt cũ, hash với salt mới
+## 6. Pseudocode Example: Verify with Old Salt, Hash with Fresh Salt
 
-Đoạn sau trình bày **hợp đồng hành vi**; không phải API của một thư viện cụ thể:
+The snippet below presents a **behavioral contract**, not a specific library API:
 
 ~~~text
 function changePassword(authenticatedSession, oldPassword, newPassword, context):
@@ -198,7 +198,7 @@ function changePassword(authenticatedSession, oldPassword, newPassword, context)
         newPassword, oldPassword, previous.encodingVersion
     )
 
-    # Sinh hash từ mật khẩu mới: thư viện tạo SALT MỚI.
+    # Generate hash from new password: library creates a FRESH SALT.
     withLimitedKdfPermit():
         replacementHash = passwordHasher.hash(
             encodeByCurrentPasswordPolicy(newPassword),
@@ -222,18 +222,18 @@ function changePassword(authenticatedSession, oldPassword, newPassword, context)
     return passwordChangeSuccess()
 ~~~
 
-Trong thực tế, kiểm tra `newPassword` khác `oldPassword` dựa trên **các quy tắc byte/Unicode nhất quán**; không đưa mật khẩu vào log hoặc response để thông báo “khác bao nhiêu ký tự”. Một số chính sách cần kiểm tra lịch sử mật khẩu; điều đó phải được thiết kế riêng, không bắt buộc lưu plaintext hoặc SHA-256 không salt của mật khẩu cũ.
+In practice, checking that `newPassword` differs from `oldPassword` relies on **consistent byte/Unicode rules**; never log or return passwords in responses to report "by how many characters they differ." Some policies require password-history checks; those must be designed separately without storing plaintext or unsalted SHA-256 of old passwords.
 
-Lưu ý rằng reauthentication có thể yêu cầu chính mật khẩu hiện tại; việc xác minh lại trong hàm là minh họa luồng phổ biến. Nếu một hệ thống cho phép dùng passkey hoặc yếu tố tương đương để xác thực lại, điều kiện chấp nhận phải được định nghĩa rõ theo mức tin cậy và yêu cầu chính sách; không tự bỏ mọi bước reauth chỉ vì đang có access token.
+Note that reauthentication might require the current password itself; re-verifying inside the function illustrates the common flow. If a system permits passkeys or an equivalent factor for reauthentication, acceptance criteria must be explicitly defined by assurance level and policy—never skip all reauth merely because an access token is present.
 
-## 7. Ví dụ Python với argon2-cffi
+## 7. Python Example with argon2-cffi
 
-Khi dùng thư viện cấp cao như `argon2-cffi`, API `PasswordHasher.hash` **tự sinh salt mới**. API `verify` đọc salt và các tham số từ chuỗi hash đã lưu. Ví dụ chỉ tập trung vào đúng hành vi của KDF:
+With high-level libraries like `argon2-cffi`, `PasswordHasher.hash` **automatically generates a fresh salt**. `verify` reads the salt and parameters from the stored hash string. This example focuses strictly on KDF behavior:
 
 ~~~python
 from argon2 import PasswordHasher, exceptions
 
-# Các tham số thực tế phải lấy từ policy được phê duyệt và benchmark.
+# Real parameters must come from an approved and benchmarked policy.
 hasher = PasswordHasher()
 
 def verify_current_password(stored_hash: str, supplied: str) -> bool:
@@ -245,7 +245,7 @@ def verify_current_password(stored_hash: str, supplied: str) -> bool:
         return False
 
 def produce_replacement_hash(new_password: str) -> str:
-    # MỖI LẦN gọi hash sẽ dùng salt ngẫu nhiên mới.
+    # EVERY call to hash uses a fresh random salt.
     return hasher.hash(new_password)
 
 def demonstrate():
@@ -260,61 +260,61 @@ def demonstrate():
     assert verify_current_password(new_hash, new_password)
     assert not verify_current_password(new_hash, current_password)
 
-    # Cùng mật khẩu tạo hai hash thường khác nhau do SALT MỚI.
+    # Same password produces two different hashes thanks to FRESH SALT.
     another_hash = produce_replacement_hash(new_password)
     assert new_hash != another_hash
     assert verify_current_password(another_hash, new_password)
 ~~~
 
-Đây là ví dụ giáo dục, không phải endpoint đổi mật khẩu hoàn chỉnh. Code thật cần giới hạn input, reauth/MFA, kiểm tra quyền, giới hạn số phép KDF đồng thời, lưu hash nguyên tử, quản lý phiên, audit và lỗi có kiểm soát. **Không dùng các mật khẩu ví dụ làm mật khẩu thật**. Khi bắt exception, log phải phân biệt lỗi dữ liệu/hạ tầng cho vận hành nhưng không trả chi tiết nội bộ hoặc cấp quyền cho client.
+This is an educational example, not a complete password-change endpoint. Real code requires input limits, reauth/MFA, authorization checks, KDF concurrency caps, atomic hash storage, session management, auditing, and controlled errors. **Never use example passwords as real passwords.** When catching exceptions, logs must distinguish data/infrastructure errors for operations without returning internal details or granting privileges to the client.
 
-Nếu có nhiều chính sách hash cũ, thư viện cần hỗ trợ verify theo metadata đã lưu và có cách xác định `needs_rehash`; chỉ sau khi verify thành công mới tạo hash mới bằng salt mới.
+If multiple legacy hash policies exist, the library/router must verify according to stored metadata and determine `needs_rehash`; only after verification succeeds should a new hash be created with a fresh salt.
 
-## 8. Thuật toán nào cần thao tác salt như thế nào?
+## 8. How Each Algorithm Handles Salts
 
-| Thuật toán | Cách dùng salt khi hash mới | Khi verify bản ghi cũ | Lưu ý khi đổi mật khẩu |
+| Algorithm | Salt Handling When Hashing New | When Verifying Old Record | Notes on Password Change |
 |---|---|---|---|
-| **Argon2id** | Thư viện cấp cao thường tự tạo salt; dạng PHC ghi salt và m/t/p | Dùng `verify` với chuỗi hash cũ | Cấu hình memory/time cost được benchmark; salt mới khi hash thay thế |
-| **bcrypt** | `hash(newPassword, cost)` thường sinh 16 byte salt mới và ghi vào chuỗi bcrypt | `compare(oldPassword, storedHash)` lấy salt/cost cũ | Nhiều phiên bản chỉ xử lý 72 byte đầu; không cắt ngầm |
-| **scrypt** | Caller hoặc wrapper tạo salt CSPRNG mới, lưu N/r/p và digest | Tính với salt/chi phí đã lưu, so kết quả an toàn | Chú ý bộ nhớ đỉnh, giới hạn đồng thời và các tham số từ record |
-| **PBKDF2-HMAC** | Caller tạo salt CSPRNG mới, lưu PRF/iterations/dkLen | Tính với salt/iterations/PRF cũ, so digest bằng hàm timing-safe | Chủ yếu tốn CPU; không thay bằng SHA-256 trực tiếp |
+| **Argon2id** | High-level libraries usually auto-generate salt; PHC string stores salt and m/t/p | Call `verify` with the old hash string | Benchmarked memory/time cost; fresh salt for replacement hash |
+| **bcrypt** | `hash(newPassword, cost)` usually generates a fresh 16-byte salt embedded in the bcrypt string | `compare(oldPassword, storedHash)` reads old salt/cost | Many versions process only the first 72 bytes; never truncate silently |
+| **scrypt** | Caller or wrapper generates a fresh CSPRNG salt, storing N/r/p and digest | Compute with stored salt/cost, compare output safely | Watch peak memory, concurrency limits, and record-derived params |
+| **PBKDF2-HMAC** | Caller generates a fresh CSPRNG salt, storing PRF/iterations/dkLen | Compute with old salt/iterations/PRF, compare digest timing-safely | Primarily CPU-bound; never replace with direct SHA-256 |
 
-Không nên nghĩ “salt của bcrypt phải giữ nguyên 22 ký tự khi đổi để giữ cấu trúc”. Chuỗi bcrypt mới có **một salt khác được mã hóa thành 22 ký tự**, còn **độ dài định dạng** của hash vẫn phù hợp. Tương tự, Argon2id có thể dùng salt mới và đồng thời tăng m/t/p mà không cần một cột salt riêng nếu chuỗi hash đã tự mô tả.
+Do not assume "bcrypt's 22-character salt must stay the same on change to preserve structure." A new bcrypt string contains **a different salt encoded into 22 characters**, while the **format length** of the hash remains compatible. Likewise, Argon2id can use a fresh salt and raise m/t/p simultaneously without needing a separate salt column if the hash string is self-describing.
 
-### Độ dài đầu vào và encoding
+### Input Length and Encoding
 
-Password KDF làm việc với byte. Cùng một mật khẩu Unicode có thể được mã hóa khác nhau nếu đăng ký và xác minh sử dụng quy tắc khác. Một luồng đổi mật khẩu phải:
+Password KDFs operate on bytes. The same Unicode password can encode differently if registration and verification follow different rules. A password-change flow must:
 
-- Xác minh mật khẩu **cũ** với quy tắc encoding tương thích **bản ghi cũ**.
-- Tạo hash mật khẩu **mới** với quy tắc encoding hiện hành được tài liệu hóa.
-- Không `trim`, đổi chữ hoa/thường hoặc chuẩn hóa mật khẩu khác nhau một cách âm thầm giữa các endpoint.
-- Kiểm tra giới hạn độ dài theo byte khi dùng bcrypt truyền thống; 72 byte không đồng nghĩa 72 ký tự Unicode.
-- Đặt giới hạn input đủ để bảo vệ tài nguyên nhưng không gây trở ngại vô lý cho việc chọn passphrase dài.
+- Verify the **old** password using encoding rules compatible with the **old record**.
+- Hash the **new** password using the documented **current** encoding rules.
+- Never silently `trim`, alter case, or normalize passwords differently across endpoints.
+- Enforce byte-length checks when using traditional bcrypt; 72 bytes does not equal 72 Unicode characters.
+- Set input limits sufficient to protect resources without unreasonably blocking long passphrases.
 
-Nếu hệ thống đổi encoding policy, không được giả định mọi hash cũ có thể verify theo encoding mới mà không cần bước tương thích.
+If the system changes its encoding policy, never assume every legacy hash can verify under the new encoding without a compatibility step.
 
-## 9. Vì sao thay hash phải nguyên tử và kiểm soát race condition?
+## 9. Why Hash Replacement Must Be Atomic and Race-Safe
 
-Giả sử có hai request song song:
+Consider two parallel requests:
 
 ~~~text
 T0: credential_version = 7, password = OldP
 
-Request A: xác minh OldP, chuẩn bị hash mật khẩu NewP_A.
-Request B: xác minh OldP, chuẩn bị hash mật khẩu NewP_B.
+Request A: verifies OldP, prepares hash for NewP_A.
+Request B: verifies OldP, prepares hash for NewP_B.
 
-Nếu ghi đè vô điều kiện:
-  A ghi NewP_A
-  B ghi NewP_B
-=> A có thể được báo đổi thành công nhưng cuối cùng chỉ NewP_B hoạt động.
+If updated unconditionally:
+  A writes NewP_A
+  B writes NewP_B
+=> A may be told the change succeeded, yet only NewP_B ends up working.
 ~~~
 
-Hoặc request A thực hiện **đổi mật khẩu**, còn request B đăng nhập bằng hash cũ rồi **rehash nâng cost**. Nếu B ghi đè sau A, password cũ có thể được khôi phục một cách ngoài ý muốn.
+Or Request A performs a **password change**, while Request B logs in with the old hash and performs a **cost-upgrade rehash**. If B overwrites after A, the old password could unintentionally be restored.
 
-Giải pháp là gắn **credential_version** hoặc điều kiện khớp hash trước khi update, và dùng **compare-and-swap (CAS)**:
+The solution is attaching `credential_version` or a hash-matching condition to the update and using **compare-and-swap (CAS)**:
 
 ~~~sql
--- SQL minh họa: ứng dụng tự đảm bảo giá trị tham số an toàn.
+-- Illustrative SQL: the application ensures safe parameter binding.
 UPDATE account_credential
 SET password_hash      = :new_hash,
     encoding_version   = :new_encoding_version,
@@ -324,35 +324,35 @@ WHERE account_id = :account_id
   AND credential_version = :observed_version;
 ~~~
 
-Nếu số dòng cập nhật bằng **0**, bản ghi đã đổi hoặc tài khoản không còn ở trạng thái dự kiến. Không được báo đổi mật khẩu thành công chỉ vì đã tính được hash mới; cần **thất bại an toàn**, xác thực lại hoặc xử lý xung đột theo policy. Nếu cập nhật thành công, phiên bản mới phải được ghi nhận để các phiên hoặc tác vụ đang chạy phát hiện credential đã thay đổi.
+If the updated row count is **0**, the record changed or the account is no longer in the expected state. Never report password change success merely because the new hash was computed; **fail safely**, require reauthentication, or resolve conflicts per policy. If the update succeeds, the new version must be recorded so active sessions or in-flight tasks detect that the credential changed.
 
-### Đừng giữ transaction khóa database trong lúc chạy KDF
+### Do Not Hold Database Locks While Running the KDF
 
-Argon2id, scrypt, bcrypt hoặc PBKDF2 được thiết kế để tốn tài nguyên. Nếu bắt đầu transaction rồi khóa dòng credential suốt thời gian chờ KDF, hệ thống dễ gặp lock contention, timeout hoặc DoS. Thông thường:
+Argon2id, scrypt, bcrypt, or PBKDF2 are designed to be resource-intensive. Starting a transaction and locking the credential row throughout the KDF run invites lock contention, timeouts, or DoS. Typically:
 
-1. Đọc credential và phiên bản.
-2. Verify/hashing ở ngoài transaction dài, có giới hạn suất tính.
-3. Commit **một cập nhật có điều kiện ngắn**.
-4. Xử lý thu hồi phiên và outbox thông báo theo giao thức nhất quán.
+1. Read the credential and version.
+2. Run verification/hashing outside any long transaction, under compute-rate limits.
+3. Commit **one short conditional update**.
+4. Handle session revocation and outbox notifications under a consistent protocol.
 
-Nếu nghiệp vụ có yêu cầu audit hoặc thu hồi phiên phải gắn chặt với update, có thể lưu sự kiện phiên bản/epoch và outbox trong cùng transaction, rồi thực thi vô hiệu hóa phiên đồng bộ/bất đồng bộ tùy mô hình rủi ro. **Chỉ xếp sự kiện vào queue không chứng minh ngay lập tức mọi token đã bị thu hồi**; cần xác định rõ thời điểm hiệu lực và xử lý thất bại.
+If business rules require audit or session revocation to be tightly coupled with the update, store version/epoch markers and outbox events in the same transaction, then execute session invalidation synchronously or asynchronously per the threat model. **Simply enqueuing an event does not prove every token is immediately revoked**; define effective timing and failure handling explicitly.
 
-## 10. Quản lý phiên sau khi đổi mật khẩu
+## 10. Session Management After Password Change
 
-Đổi credential là một sự kiện bảo mật quan trọng. Một số tài khoản có nhiều thiết bị, refresh token, cookie remember-me hoặc phiên MFA tạm. Chính sách phải nói rõ chúng được xử lý thế nào:
+Changing credentials is a major security event. An account may have multiple devices, refresh tokens, remember-me cookies, or temporary MFA sessions. Policy must specify how each is handled:
 
-| Loại phiên/đối tượng | Quyết định cần xác định |
+| Session / Object Type | Decision to Define |
 |---|---|
-| Phiên hiện tại dùng để đổi mật khẩu | Giữ với xác thực lại phù hợp, yêu cầu login lại hay cấp lại session ID? |
-| Phiên trên các thiết bị khác | Có thu hồi tất cả hoặc cho lựa chọn đăng xuất mọi thiết bị không? |
-| Refresh token / remember-me | Có vô hiệu hóa khi credential_version tăng không? |
-| Access token dạng tự chứa | Có cơ chế epoch/version kiểm tra hoặc blacklist để thu hồi hiệu lực chưa? |
-| Phiên đang thực hiện MFA/challenge | Có yêu cầu khởi động lại nếu credential thay đổi trong lúc xác thực không? |
-| Kết nối đang mở / tác vụ dài | Có dùng phiên bản credential hay tín hiệu thu hồi để từ chối quyền cũ? |
+| Current session used to change password | Keep with appropriate reauthentication, require re-login, or reissue session ID? |
+| Sessions on other devices | Revoke all, or offer an option to sign out all devices? |
+| Refresh tokens / remember-me | Invalidate when `credential_version` increments? |
+| Self-contained access tokens | Is there an epoch/version check or denylist to revoke validity? |
+| In-progress MFA/challenge sessions | Require restart if the credential changes mid-authentication? |
+| Open connections / long-running tasks | Use credential version or revocation signals to reject stale authority? |
 
-**Không có một cách xử lý duy nhất cho mọi sản phẩm.** Tuy nhiên, nếu đổi mật khẩu nhằm ứng phó nghi ngờ tài khoản bị chiếm quyền, giữ mọi phiên cũ hoạt động vô thời hạn là rủi ro lớn. Hệ thống phải có khả năng thu hồi phiên và token theo mức độ rủi ro, đồng thời xử lý thay đổi credential nhất quán với kiểm tra quyền ở các API khác.
+**There is no single behavior for every product.** However, if a password change responds to suspected account takeover, leaving all old sessions active indefinitely is a severe risk. The system must be able to revoke sessions and tokens commensurate with risk, and keep credential changes consistent with authorization checks across other APIs.
 
-### Ví dụ credential epoch
+### Credential Epoch Example
 
 ~~~text
 account:
@@ -361,21 +361,21 @@ account:
 session:
   authenticated_credential_version = 8
 
-Nếu policy yêu cầu phiên luôn khớp phiên bản credential:
-  version 8 != version 9 -> phiên cần tái xác thực/thu hồi
+If policy requires sessions to always match credential version:
+  version 8 != version 9 -> session requires reauthentication/revocation
 ~~~
 
-Mô hình này chỉ hoạt động nếu các điểm xác thực kiểm tra version theo tần suất phù hợp và không chỉ tin một access token tự chứa sống quá lâu mà không có khả năng thu hồi. Việc tăng version không mặc nhiên vô hiệu hóa một token offline nếu người nhận token không bao giờ kiểm tra sự thay đổi.
+This model only works if verification points check the version at an appropriate cadence rather than trusting a long-lived self-contained access token with no revocation capability. Incrementing the version does not automatically invalidate an offline token if the consumer never checks for changes.
 
-## 11. Mật khẩu mới khác cũ: salt mới có đủ không?
+## 11. New Password Differing from Old: Is a Fresh Salt Enough?
 
-Không. **Salt mới làm hash khác**, nhưng không bảo đảm plaintext mới khác plaintext cũ. Để tránh thay mật khẩu “cho có”, ứng dụng có thể yêu cầu `P_new != P_current` theo policy, hoặc kiểm tra mật khẩu mới không thuộc những mật khẩu đã bị lộ.
+No. **A fresh salt makes the hash differ**, but does not ensure the new plaintext differs from the old plaintext. To prevent "no-op" password changes, the application can require `P_new != P_current` per policy, or check that the new password is not among breached passwords.
 
-### So sánh mật khẩu mới và cũ thế nào?
+### How to Compare New and Old Passwords?
 
-Nếu người dùng cung cấp cả mật khẩu hiện tại và mới, hệ thống có thể kiểm tra điều kiện “khác hiện tại” trong ngữ cảnh xử lý được bảo vệ. Hoặc có thể gọi `verify(newPassword, currentHash)` để biết mật khẩu mới có tương ứng bản ghi hiện tại hay không, nhưng cách này tiêu tốn thêm một phép KDF và phải nằm trong ngân sách tài nguyên.
+If the user provides both current and new passwords, the system can check the "differs from current" condition inside the protected processing context. Alternatively, it can call `verify(newPassword, currentHash)` to see whether the new password matches the current record, though that costs an extra KDF run and must fit within the resource budget.
 
-Ví dụ lựa chọn:
+Illustrative logic:
 
 ~~~text
 old password verified = true
@@ -387,165 +387,165 @@ else:
     create NEW hash with NEW salt
 ~~~
 
-Lưu ý: với bcrypt có hành vi giới hạn 72 byte ở một số triển khai, so sánh plaintext dựa trên số ký tự mà bỏ qua hành vi cắt byte có thể không phản ánh đúng **mật khẩu được KDF thực sự xử lý**. Cần kiểm soát độ dài/encoding từ đầu, không dùng các hash có nguy cơ truncation âm thầm.
+Note: with bcrypt's 72-byte limit in certain implementations, plaintext comparisons by character count that ignore byte truncation may fail to reflect **the password actually processed by the KDF**. Control length/encoding upfront and avoid hashes with silent truncation risks.
 
-### Có nên lưu danh sách mật khẩu cũ?
+### Should a List of Old Passwords Be Stored?
 
-Nếu tổ chức buộc hạn chế tái sử dụng một số mật khẩu trước đây, **không lưu plaintext hoặc hash nhanh không salt** của các mật khẩu đó. Có thể thiết kế lưu lịch sử các password hash có salt riêng và xác minh ứng viên mật khẩu mới lần lượt với lịch sử bằng thư viện; cách này tăng chi phí KDF và độ nhạy dữ liệu, nên giới hạn số bản ghi, thời hạn, quyền đọc, tài nguyên và xem xét yêu cầu chính sách. Không giữ lịch sử vô thời hạn chỉ vì “càng nhiều càng an toàn”.
+If an organization restricts reusing a number of previous passwords, **never store plaintext or unsalted fast hashes** of those passwords. You can store a bounded history of individually salted password hashes and verify the candidate password sequentially using the library; this increases KDF cost and data sensitivity, so bound the record count, retention period, read permissions, and compute budget while aligning with policy. Never retain history indefinitely just because "more feels safer."
 
-Trong nhiều trường hợp, chính sách mật khẩu dài/duy nhất, kiểm tra mật khẩu phổ biến hoặc đã lộ, trình quản lý mật khẩu và MFA đem lại lợi ích lớn hơn những quy tắc thay mật khẩu tùy ý theo lịch, không dựa trên rủi ro.
+In many cases, long/unique password policies, common/breached password checks, password managers, and MFA deliver greater security value than arbitrary, non-risk-based scheduled password rotations.
 
-## 12. Nếu password hash cũ thuộc thuật toán lỗi thời
+## 12. When the Old Password Hash Uses an Obsolete Algorithm
 
-Một bản ghi có thể đến từ nhiều thế hệ:
+A single table may hold records from multiple eras:
 
 ~~~text
 user A: bcrypt $2b$10$...
 user B: Argon2id m=...,t=...,p=...
 user C: PBKDF2-HMAC-SHA-256, iterations=...
-user D: legacy SHA256(password), không salt
+user D: legacy SHA256(password), unsalted
 ~~~
 
-Khi người dùng đổi mật khẩu:
+When the user changes their password:
 
-1. **Xác minh mật khẩu hiện tại bằng thuật toán cũ đã được cho phép**, đúng salt/cost/encoding của bản ghi. Với bản ghi legacy không salt, xác minh chỉ trong đường tương thích được kiểm soát.
-2. **Tạo hash mật khẩu mới bằng policy hiện hành**, ví dụ Argon2id với salt CSPRNG mới; tuyệt đối không tái sử dụng salt cũ hoặc dùng `SHA256(password)` để tạo mới.
-3. **Lưu nguyên chuỗi hash tự mô tả** hoặc schema đủ metadata, và tăng `credential_version`.
-4. **Không băm lại chuỗi digest legacy như thể đó là mật khẩu mới**. Điều đó không tương đương `Argon2id(password)`.
-5. Có kế hoạch cho tài khoản không bao giờ quay lại và cho sự cố hash cũ đã bị lộ; thay thuật toán sau sự cố không xóa được bản sao cũ trong tay đối thủ.
+1. **Verify the current password using an allowed legacy algorithm**, matching the record's salt/cost/encoding. For unsalted legacy records, verify only within a controlled compatibility path.
+2. **Hash the new password under current policy**, such as Argon2id with a fresh CSPRNG salt; never reuse the old salt or use `SHA256(password)` for new storage.
+3. **Store the complete self-describing hash string** or full metadata schema, and increment `credential_version`.
+4. **Never re-hash a legacy digest string as if it were the new password.** That is not equivalent to `Argon2id(password)`.
+5. Plan for accounts that never return and for incidents where old hashes leaked; changing algorithms after an incident does not erase old copies in an adversary's hands.
 
-Đổi mật khẩu là thời điểm phù hợp để nâng cấp **đồng thời** thuật toán, chi phí và salt. Nếu có pepper, bản ghi mới phải dùng phiên bản pepper hiện hành theo thiết kế đã được đánh giá, trong khi verify hash cũ vẫn dùng pepper version tương ứng. Việc xoay pepper cũng có chi phí vận hành, khác với việc thay salt công khai.
+Password change is a good opportunity to upgrade algorithm, cost, and salt **all at once**. If pepper is used, the new record must use the active pepper version per the evaluated design, while verifying the old hash still uses its corresponding pepper version. Rotating pepper also carries operational cost, unlike rotating public salts.
 
-## 13. Hiệu năng: một lần đổi có thể chạy hai hoặc nhiều KDF
+## 13. Performance: One Change Can Run Two or More KDFs
 
-Khác đăng ký chỉ cần hash mật khẩu mới, endpoint đổi mật khẩu thường thực hiện:
+Unlike registration, which only hashes the new password, a password-change endpoint typically runs:
 
 ~~~text
-1. KDF verify mật khẩu hiện tại  --> chi phí của bản ghi cũ
-2. KDF hash mật khẩu mới         --> chi phí theo policy hiện hành
-3. (tùy chọn) verify lịch sử     --> thêm chi phí mỗi hash được kiểm tra
+1. KDF verify current password   --> cost of old record
+2. KDF hash new password         --> cost under current policy
+3. (optional) history verifies   --> added cost per checked hash
 ~~~
 
-Với Argon2id, mỗi phép có thể tiêu tốn hàng chục MiB RAM hoặc hơn, tùy tham số. Hai phép thực hiện **nối tiếp** có bộ nhớ đỉnh khác với hai phép thực hiện **đồng thời**; benchmark phải đo đường đổi mật khẩu đầy đủ, không chỉ một lần `hash` đơn lẻ.
+With Argon2id, each operation can consume tens of MiB of RAM or more depending on parameters. Running two operations **sequentially** has a different peak memory footprint than running two **concurrently**; benchmarks must measure the full password-change path, not just a single `hash` call.
 
-### Ví dụ ngân sách có kiểm soát
+### Controlled Budget Example
 
-Giả sử **chỉ để lập kế hoạch**:
+Assume **strictly for capacity planning**:
 
-- Thư viện Argon2id cấu hình memory cost \(M=64\) MiB cho mỗi phép hash.
-- Server cho phép tối đa \(C=6\) tác vụ KDF đang chạy đồng thời.
-- Mỗi tác vụ mất trung bình \(W=0{,}2\) giây trên hạ tầng đã đo.
+- Argon2id configured with memory cost \(M=64\) MiB per hash operation.
+- Server allows at most \(C=6\) concurrent KDF tasks.
+- Each task averages \(W=0.2\) seconds on measured infrastructure.
 
-Vùng làm việc cấu hình khi đủ sáu suất:
+Configured working memory when all six slots are busy:
 
 \[
 RAM_{\text{KDF}}\approx C\times M=6\times64=384\ \mathrm{MiB}.
 \]
 
-Đây không phải tổng RSS hoặc yêu cầu RAM tối thiểu của cả ứng dụng; còn overhead, luồng, heap, cache, hệ điều hành và dự phòng. 0,2 giây là **giả định benchmark minh họa**; cost thực tế phụ thuộc CPU/RAM quota, cạnh tranh, thư viện và điều kiện tải.
+This is not total RSS or minimum RAM for the whole application; overhead, threads, heap, caches, OS, and headroom still apply. 0.2 seconds is an **illustrative benchmark assumption**; real cost depends on CPU/RAM quotas, contention, library, and load conditions.
 
-Nếu mỗi lượt đổi cần verify và hash, thì ở chế độ tuần tự hai phép, chỉ riêng KDF đã mất khoảng `0,4 s` **theo giả định ví dụ**, chưa kể I/O, MFA, queue hoặc concurrency. Giới hạn số lượt đổi/giây, số phép KDF đồng thời và hàng đợi hữu hạn. Không hạ cost tự động khi CPU cao, vì như vậy có thể tạo các hash yếu trong đợt lạm dụng.
+If each change requires both verify and hash, sequentially the KDFs alone take about `0.4 s` **under the example assumptions**, excluding I/O, MFA, queuing, or concurrency. Cap changes/second, concurrent KDF operations, and queue depth. Never auto-lower cost under high CPU, as doing so can mint weak hashes during abuse spikes.
 
-## 14. Những lỗi thường gặp với salt khi đổi
+## 14. Common Mistakes with Salts on Password Change
 
-| Sai lầm | Hậu quả | Hướng sửa |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Dùng lại salt của lần đăng ký khi tạo hash mới | Bỏ quy tắc tách biệt từng phiên bản hash | Sinh salt CSPRNG mới mỗi lần `hash` |
-| Sinh salt mới trước khi verify mật khẩu cũ | Mật khẩu đúng có thể không khớp | Verify bằng **hash đã lưu**, gồm salt và cost cũ |
-| Dùng email, timestamp hoặc account ID làm salt | Salt xác định/dự đoán, có thể tái sử dụng | Để thư viện password KDF sinh salt riêng |
-| Giấu salt trong KMS và dùng cùng giá trị cho toàn hệ thống | Nhầm salt với pepper, mất tính riêng cho hash | Salt công khai trong bản ghi; pepper bí mật lưu riêng nếu dùng |
-| Thấy hash mới khác nên cho rằng người dùng chắc chắn đã đổi plaintext | Salt mới tự làm hash khác | Kiểm tra chính sách không dùng lại mật khẩu riêng |
-| Dùng SHA-256 trực tiếp vì đổi mật khẩu quá tốn CPU | Hash quá nhanh trước dò đoán ngoại tuyến | KDF chuẩn, work factor benchmark và giới hạn request |
-| Hash được tạo mới nhưng cập nhật database vô điều kiện | Race có thể ghi đè password vừa đổi/reset | CAS/transaction theo credential version |
-| Chỉ báo thành công khi tính xong hash, chưa commit | Người dùng nhận thông báo sai, credential không đổi | Chỉ thành công sau cập nhật có xác nhận |
-| Không xử lý các phiên/token trước đó | Kẻ tấn công giữ phiên đã chiếm quyền | Chính sách revocation, epoch và reauth có kiểm chứng |
-| Giữ mật khẩu plaintext trong queue để hash về sau | Tăng nguy cơ lộ dữ liệu trong lưu trữ bền vững | Hash trong đường xử lý được kiểm soát, không ghi plaintext |
-| Tự sửa `$2b$10$` thành `$2b$12$` trong hash bcrypt | Hash không còn tương ứng phép dẫn xuất thật | Tạo hash mới từ plaintext người dùng cung cấp và salt mới |
-| Tin rằng salt mới loại bỏ rủi ro hash cũ đã bị lộ | Đối thủ vẫn có bản sao lịch sử | Đánh giá sự cố, thay plaintext mật khẩu nếu cần, thu hồi phiên |
+| Reusing registration salt for new hash | Violates per-hash isolation rule | Generate a fresh CSPRNG salt on every `hash` |
+| Generating a new salt before verifying old password | Valid passwords fail to match | Verify using the **stored hash**, including old salt and cost |
+| Using email, timestamp, or account ID as salt | Deterministic/predictable salt, reusable | Let the password KDF library generate a unique salt |
+| Hiding salt in KMS and sharing across the system | Confuses salt with pepper, loses per-hash uniqueness | Public salt in record; separate secret pepper if used |
+| Assuming different hash implies plaintext changed | Fresh salt alone makes hashes differ | Enforce password-reuse checks separately |
+| Using plain SHA-256 because password change is CPU-heavy | Hash too fast against offline guessing | Standard KDF, benchmarked work factor, and rate limits |
+| Generating new hash but updating DB unconditionally | Race can overwrite concurrent change/reset | CAS/transaction on `credential_version` |
+| Reporting success once hash computes, before commit | False notice to user, credential unchanged | Report success only after confirmed update |
+| Ignoring prior sessions/tokens | Attacker retains hijacked session | Revocation policy, epoch, and verified reauthentication |
+| Holding plaintext password in a queue to hash later | Increases exposure risk in durable storage | Hash inside a controlled request path, never persist plaintext |
+| Manually editing `$2b$10$` to `$2b$12$` in a bcrypt hash | Hash no longer matches any real derivation | Hash from user-supplied plaintext with fresh salt |
+| Believing a fresh salt neutralizes leaked old hashes | Adversary still holds the historical copy | Assess incident, force real password change, revoke sessions |
 
-## 15. Tình huống thực hành
+## 15. Practice Scenarios
 
-### Tình huống A — Đổi mật khẩu nhưng tái sử dụng salt
+### Scenario A — Password Change Reusing the Salt
 
-Ứng dụng đọc salt từ hash Argon2id hiện tại, sau đó dùng chính salt đó để tạo hash mật khẩu mới.
+An application reads the salt from the current Argon2id hash and reuses that exact salt to hash the new password.
 
-**Đánh giá:** Hash của mật khẩu mới vẫn có thể tính đúng và xác minh được, nhưng thiết kế bỏ nguyên tắc tạo salt riêng cho **mỗi lần phát sinh credential**. Hãy sinh salt ngẫu nhiên mới qua thư viện. Không cần truy vấn database để kiểm tra salt mới có khác tất cả salt cũ vì CSPRNG 128-bit đủ mạnh trong điều kiện sử dụng đúng.
+**Assessment:** The new hash will still compute and verify, but the design breaks the rule of a unique salt for **each credential generation**. Have the library generate a fresh random salt. There is no need to query the database to confirm the new salt differs from all historical salts because a properly seeded 128-bit CSPRNG suffices.
 
-### Tình huống B — Người dùng đổi sang đúng mật khẩu cũ
+### Scenario B — User Changes to the Exact Old Password
 
-Hệ thống tạo hash mới với salt mới rồi thấy chuỗi hash khác hoàn toàn, nên kết luận người dùng đã chọn một mật khẩu khác.
+The system creates a new hash with a fresh salt, sees the hash string looks completely different, and concludes the user picked a different password.
 
-**Đánh giá:** Kết luận sai. **Hash khác** có thể do **salt khác**. Nếu policy yêu cầu mật khẩu mới khác mật khẩu hiện tại, phải kiểm tra điều kiện đó trong ngữ cảnh bảo mật, không dựa trên việc so sánh hash mới/cũ.
+**Assessment:** Wrong conclusion. **Different hashes** can stem from **different salts**. If policy requires the new password to differ from the current password, verify that condition directly in a secure context rather than comparing new/old hash strings.
 
-### Tình huống C — Hai thiết bị đổi cùng lúc
+### Scenario C — Two Devices Change Simultaneously
 
-Thiết bị A đặt `NewA`, thiết bị B đặt `NewB`, cả hai đều xác minh được mật khẩu cũ trước khi bên nào commit.
+Device A sets `NewA`, Device B sets `NewB`, and both verify the old password before either commits.
 
-**Đánh giá:** Chỉ một request nên commit nếu cả hai quan sát cùng `credential_version`. Request còn lại gặp xung đột và cần xác thực lại. Nếu không CAS, việc báo thành công cho cả hai sẽ làm hành vi khó đoán và có thể ghi đè quyền của chủ tài khoản.
+**Assessment:** Only one request should commit if both observed the same `credential_version`. The other encounters a conflict and must reauthenticate. Without CAS, reporting success to both produces unpredictable behavior and can override the account owner's action.
 
-### Tình huống D — Đổi mật khẩu sau khi bị lộ database
+### Scenario D — Password Change After a Database Leak
 
-Database tháng trước bị sao chép, trong đó có hash bcrypt cost thấp. Hôm nay ứng dụng tăng cost, tạo salt mới nhưng cho phép người dùng giữ nguyên mật khẩu.
+Last month's database containing low-cost bcrypt hashes was exfiltrated. Today the application increases cost and generates a fresh salt, but allows users to keep the same password.
 
-**Đánh giá:** Hash mới được bảo vệ tốt hơn, nhưng bản sao cũ vẫn bị đối thủ dò đoán. Nếu mật khẩu đã bị lộ/đoán, salt mới không đủ. Cần đánh giá bắt buộc chọn mật khẩu khác, thông báo người dùng, kiểm tra chiếm quyền và thu hồi phiên phù hợp.
+**Assessment:** New hashes are better protected, yet the old copy remains crackable by the adversary. If a password was exposed/cracked, a fresh salt is not enough. Evaluate forcing a distinct password, notifying users, checking for takeover, and revoking sessions appropriately.
 
-### Tình huống E — Đổi mật khẩu nhưng giữ tất cả refresh token
+### Scenario E — Password Changed While Keeping All Refresh Tokens
 
-Người dùng đổi mật khẩu vì thấy một phiên đăng nhập lạ. Backend chỉ thay hash và giữ nguyên mọi refresh token đã phát hành.
+A user changes their password after spotting an unfamiliar login session. The backend updates only the hash and leaves all issued refresh tokens intact.
 
-**Đánh giá:** Đổi mật khẩu có thể không chặn được đối thủ đã giữ refresh token. Thiết kế phải có khả năng vô hiệu hóa những token/phiên theo mô hình rủi ro, và làm rõ khi nào thay credential có hiệu lực với các API dùng token.
+**Assessment:** The password change may fail to stop an adversary holding a refresh token. The design must invalidate tokens/sessions per the threat model and clarify when credential changes take effect across token-based APIs.
 
-### Tình huống F — Xác minh cũ bằng tham số mới
+### Scenario F — Verifying Old Password with New Parameters
 
-Bản ghi bcrypt cũ lưu cost 10, ứng dụng hiện tại dùng cost 12. Endpoint đổi mật khẩu cố tính lại hash cũ theo cost 12 để kiểm tra mật khẩu hiện tại.
+An old bcrypt record stores cost 10, while the application now uses cost 12. The password-change endpoint tries to recompute the old hash at cost 12 to verify the current password.
 
-**Đánh giá:** Sai. Verify phải đọc **cost và salt từ bản ghi cũ**. Sau khi xác minh thành công, tạo hash mật khẩu mới theo cost 12 với salt mới; không sửa metadata của hash cũ trước verify.
+**Assessment:** Wrong. Verification must read **cost and salt from the old record**. After verification succeeds, hash the new password at cost 12 with a fresh salt; never alter old hash metadata before verifying.
 
-### Tình huống G — Bỏ mật khẩu hiện tại vì đã có cookie
+### Scenario G — Skipping Current Password Because a Cookie Exists
 
-Trang đổi mật khẩu cho phép thực hiện thao tác nhạy cảm trên một session cookie tồn tại hàng tuần, không yêu cầu reauthentication.
+The password-change page permits this sensitive operation using a week-old session cookie without requiring reauthentication.
 
-**Đánh giá:** Nếu cookie bị đánh cắp hoặc nạn nhân có thiết bị không khóa, đối thủ có thể đổi mật khẩu. Cần reauth đủ mới và MFA/phương thức phù hợp, bảo vệ CSRF và theo dõi sự kiện thay credential; không mặc nhiên tin session lâu ngày.
+**Assessment:** If the cookie is stolen or the victim leaves a device unlocked, an adversary can change the password. Require sufficiently fresh reauthentication and MFA/appropriate methods, CSRF protection, and credential-change monitoring; never implicitly trust long-lived sessions.
 
-## 16. Bộ kiểm thử nghiệm thu
+## 16. Acceptance Test Suite
 
-| Ca kiểm thử | Kết quả mong đợi |
+| Test Case | Expected Result |
 |---|---|
-| Đổi thành công từ mật khẩu A sang B | A không còn xác minh trên credential mới; B xác minh đúng; salt mới |
-| Tạo hash hai lần với cùng mật khẩu và policy | Hash thường khác nhau do salt mới; cả hai verify đúng với mật khẩu đó |
-| Nhập sai mật khẩu hiện tại | Không cập nhật hash/version; trả lỗi an toàn, có hạn mức thử |
-| Không có phiên hoặc session quá cũ cho thao tác nhạy cảm | Không cho đổi khi chưa reauth đủ mức, kể cả password mới hợp lệ |
-| CSRF với session cookie | Request không có token/nguồn hợp lệ bị chặn theo chính sách |
-| Mật khẩu mới không đạt policy hoặc trùng cũ | Từ chối phù hợp; không tạo credential kém an toàn |
-| Hash cũ dùng bcrypt/Argon2id/PBKDF2 với cost thấp | Verify đúng theo metadata cũ; hash mới theo policy hiện hành và salt mới |
-| Bản ghi hash lỗi, cost/thuật toán lạ | Fail closed, không crash hoặc cấp phát vượt ngân sách |
-| Mật khẩu Unicode, byte dài, khoảng trắng | Encoding nhất quán, không cắt/trimming ngầm; bcrypt 72-byte được kiểm tra |
-| Hai yêu cầu đổi mật khẩu đồng thời | CAS ngăn ghi đè; request xung đột không được báo thành công |
-| Đổi mật khẩu trùng lúc login rehash | Không khôi phục mật khẩu cũ do rehash ghi đè |
-| Thay hash thành công nhưng phát thông báo gặp lỗi | Credential vẫn nhất quán, outbox/retry có kiểm soát, không phát lặp vô hạn |
-| Thay mật khẩu sau sự cố | Các phiên/tokens bị xử lý theo policy; kiểm tra bản sao hash cũ không được coi là đã bảo vệ ngược |
-| KMS/pepper không sử dụng được (nếu có) | Không bỏ pepper để chấp nhận xác minh hoặc tạo hash yếu hơn |
-| Tải đổi/đăng nhập/đăng ký đồng thời | Giới hạn KDF/CPU/RAM và hàng đợi hữu hạn, không hạ work factor âm thầm |
-| Kiểm tra log, queue, crash report và audit | Không chứa mật khẩu plaintext, pepper, token hoặc full hash không cần thiết |
-| Đổi xong đăng nhập thiết bị khác | Hành vi đúng chính sách thu hồi phiên/refresh token và credential epoch |
+| Successful change from password A to B | A no longer verifies on new credential; B verifies; fresh salt used |
+| Hashing the same password and policy twice | Hashes normally differ due to fresh salt; both verify against that password |
+| Wrong current password entered | Hash/version unchanged; safe error returned, attempts rate-limited |
+| Missing session or session too stale for sensitive action | Change blocked until sufficient reauth occurs, even if new password is valid |
+| CSRF with session cookie | Requests lacking valid token/origin blocked per policy |
+| New password violates policy or matches old | Properly rejected; no insecure credential created |
+| Old hash uses low-cost bcrypt/Argon2id/PBKDF2 | Verified accurately per old metadata; new hash uses current policy and fresh salt |
+| Corrupted hash record or unknown cost/algorithm | Fail closed, no crash or unbounded memory allocation |
+| Unicode, long byte sequences, whitespace passwords | Consistent encoding, no silent trim/truncate; bcrypt 72-byte limit checked |
+| Two concurrent password-change requests | CAS prevents overwrite; conflicting request is not reported as succeeded |
+| Password change overlapping login rehash | Rehash overwrite does not restore the old password |
+| Hash updated successfully but notification fails | Credential remains consistent, controlled outbox/retry without infinite duplicates |
+| Post-incident password change | Sessions/tokens handled per policy; leaked old hash copy is not treated as retroactively safe |
+| KMS/pepper unavailable (if configured) | Never drop pepper to accept verification or mint a weaker hash |
+| Concurrent change/login/signup load | KDF/CPU/RAM bounds and finite queues respected, work factor never silently lowered |
+| Inspect logs, queues, crash reports, and audits | Contain no plaintext passwords, pepper, tokens, or unnecessary full hashes |
+| Post-change login from another device | Behavior matches session/refresh-token revocation policy and credential epoch |
 
-Kiểm thử không nên chỉ kiểm tra `oldHash !== newHash`, vì hai hash có thể khác **chỉ do salt**, kể cả khi plaintext không đổi. Cần kiểm tra **quyền thay credential, tính đúng của verify, salt mới, cập nhật nguyên tử và xử lý phiên**. Load test phải đo đường thực tế gồm verify mật khẩu cũ, hash mật khẩu mới, MFA, database và xử lý quá tải.
+Tests must not check only `oldHash !== newHash`, because two hashes can differ **solely due to salt**, even when plaintext did not change. Verify **change authorization, verification correctness, fresh salt, atomic update, and session handling**. Load tests must measure the real path including old-password verification, new-password hashing, MFA, database writes, and overload handling.
 
-## 17. Checklist trước khi đưa luồng đổi mật khẩu vào production
+## 17. Pre-Production Checklist for Password Change
 
-- [ ] Hash mới luôn có **salt CSPRNG mới**; không tái sử dụng salt theo tài khoản hoặc lấy salt cũ từ hash trước.
-- [ ] Mật khẩu hiện tại được **verify bằng salt/cost/thuật toán đã lưu**, không tạo salt mới ở bước verify.
-- [ ] Mật khẩu mới được hash bởi Argon2id, bcrypt, scrypt hoặc PBKDF2-HMAC theo **policy hiện hành**, không dùng SHA-256 trực tiếp.
-- [ ] Không lưu plaintext password, không giải mã hash để khôi phục mật khẩu, không gửi mật khẩu qua log/queue/email.
-- [ ] Quy tắc Unicode, byte length và giới hạn bcrypt 72-byte được ghi rõ, nhất quán giữa các phiên bản.
-- [ ] Có recent reauthentication, MFA theo rủi ro, kiểm tra session/CSRF và rate limit cho endpoint đổi.
-- [ ] Có chính sách ngăn dùng lại mật khẩu khi cần; không dùng phép so sánh hai hash khác salt để kết luận plaintext đã thay đổi.
-- [ ] Lưu đầy đủ thuật toán, salt và cost trong chuỗi tự mô tả/schema, hỗ trợ verify hash cũ hợp lệ.
-- [ ] Có `credential_version` hoặc cơ chế CAS, transaction ngắn và xử lý xung đột khi đổi/reset/rehash đồng thời.
-- [ ] Có chính sách thu hồi phiên, refresh token và kiểm tra credential epoch; chỉ báo thành công sau commit hợp lệ.
-- [ ] Có sự kiện audit, thông báo an toàn không chứa mật khẩu và quy trình xử lý lỗi gửi thông báo.
-- [ ] Đã benchmark chi phí verify + hash mới, giới hạn số phép KDF đồng thời và không giảm cost khi quá tải.
-- [ ] Nếu hash cũ từng bị lộ, đã đánh giá riêng rủi ro bản sao cũ và yêu cầu thay mật khẩu thực sự/ứng phó sự cố.
-- [ ] Đã kiểm thử salt mới, sai mật khẩu cũ, phiên hết hạn, CSRF, race, migration, Unicode, KMS và revocation.
+- [ ] New hash always uses a **fresh CSPRNG salt**; never reuse salts per account or copy salt from the previous hash.
+- [ ] Current password is **verified using the stored salt/cost/algorithm**, never generating a fresh salt during verification.
+- [ ] New password is hashed by Argon2id, bcrypt, scrypt, or PBKDF2-HMAC per **current policy**, never plain SHA-256.
+- [ ] Never store plaintext passwords, decrypt hashes to recover passwords, or transmit passwords in logs/queues/emails.
+- [ ] Unicode, byte length, and bcrypt 72-byte rules are documented and consistent across versions.
+- [ ] Enforce recent reauthentication, risk-based MFA, session/CSRF checks, and rate limiting on the change endpoint.
+- [ ] Enforce password reuse prevention when required; never compare two differently salted hashes to conclude plaintext changed.
+- [ ] Store full algorithm, salt, and cost in self-describing strings/schemas and support verifying valid legacy hashes.
+- [ ] Implement `credential_version` or CAS, short transactions, and conflict handling for concurrent changes/resets/rehashes.
+- [ ] Define policies for session/refresh-token revocation and credential epoch checks; report success only after valid commit.
+- [ ] Emit audit events, secret-free security notifications, and failure handling for notification delivery.
+- [ ] Benchmark verify + new hash cost, cap concurrent KDFs, and never reduce cost under overload.
+- [ ] If old hashes ever leaked, separately assess old-copy risk and require genuine password changes/incident response.
+- [ ] Test fresh salts, wrong old passwords, expired sessions, CSRF, races, migrations, Unicode, KMS, and revocation.
 
-**Kết luận:** **Salt mới khi đổi mật khẩu** là nguyên tắc đơn giản nhưng quan trọng: bất cứ khi nào ứng dụng **tạo password hash thay thế**, hãy sinh một salt ngẫu nhiên mới bằng CSPRNG, dùng password KDF được kiểm chứng và lưu nguyên metadata cần xác minh. Đồng thời, **xác minh mật khẩu hiện tại phải dùng chính salt và tham số cũ đã lưu**, không dùng salt mới. Thiết kế an toàn còn cần xác thực lại quyền đổi, hạn chế tái sử dụng mật khẩu, cập nhật credential nguyên tử, quản lý phiên sau thay đổi và kế hoạch nâng cấp hash. Salt mới tách biệt các bản ghi; **work factor, mật khẩu khó đoán và bảo vệ vòng đời tài khoản** mới hoàn thiện khả năng chống tấn công.
+**Conclusion:** A **fresh salt on password change** is a simple yet vital principle: whenever the application **creates a replacement password hash**, generate a fresh random salt via CSPRNG, use a vetted password KDF, and store complete verification metadata. Meanwhile, **verifying the current password must use the exact stored old salt and parameters**, never a new salt. A secure design also requires reauthenticating change authority, curbing password reuse, updating credentials atomically, managing sessions post-change, and planning hash upgrades. A fresh salt isolates records; **work factors, unpredictable passwords, and account lifecycle protection** complete the defense.

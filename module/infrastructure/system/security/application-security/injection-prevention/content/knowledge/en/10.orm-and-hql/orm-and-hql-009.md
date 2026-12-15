@@ -1,26 +1,26 @@
-# Stored entity filter: lọc entity đã lưu an toàn trong ORM và HQL
+# Stored entity filters: safely filtering persisted entities in ORMs and HQL
 
-> **Chương:** ORM và HQL  
+> **Chapter:** ORM and HQL  
 > **Module:** `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION`  
-> **Chủ đề:** Stored entity filter – sử dụng điều kiện lọc entity đã lưu trong database, Hibernate `@Filter` và tham số HQL/JPQL, đồng thời phòng ngừa injection, vượt quyền giữa tenant và lỗi tin tưởng vào dữ liệu đã được lưu trước đó.
+> **Topic:** Stored entity filters – filtering entities persisted in the database using HQL/JPQL parameters and Hibernate `@Filter`, while preventing injection, cross-tenant privilege escalation, and over-trusting previously stored data.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau khi học bài này, bạn có thể:
+After completing this lesson, you will be able to:
 
-1. Giải thích **stored entity filtering** là gì: chọn tập entity đã được lưu theo trạng thái, tenant, chủ sở hữu, quyền và điều kiện nghiệp vụ.
-2. Phân biệt **HQL/JPQL `WHERE`**, **Hibernate `@Filter`**, filter tĩnh, repository criteria và bộ lọc thực hiện sau khi tải dữ liệu.
-3. Dùng **bind parameter** cho giá trị trong HQL, kể cả giá trị đi từ request hoặc từ một cấu hình tìm kiếm đã lưu.
-4. Hiểu giới hạn của Hibernate session filter: trạng thái bật/tắt, phạm vi `Session`, cách load entity theo ID, association, native SQL, cache và lệnh cập nhật/xóa.
-5. Thiết kế **tenant isolation** và **soft delete** theo hướng fail closed, kiểm tra quyền độc lập thay vì coi bộ lọc là bằng chứng authorization.
-6. Nhận diện **second-order injection** khi chuỗi do người dùng từng lưu trong database sau đó bị nối thành HQL/SQL động.
-7. Kiểm thử cả ngữ nghĩa tập kết quả, đường truy cập khác nhau và những tác động phụ ngoài ý muốn.
+1. Explain **stored entity filtering**: selecting a subset of persisted entities by status, tenant, owner, permissions, and business rules.
+2. Distinguish **HQL/JPQL `WHERE`**, **Hibernate `@Filter`**, static filters, repository criteria, and post-load Java filtering.
+3. Use **bind parameters** for values in HQL, whether values arrive from requests or from saved search configurations.
+4. Understand Hibernate session filter limits: enabled/disabled state, `Session` scope, load-by-ID, associations, native SQL, caches, and bulk updates/deletes.
+5. Design **tenant isolation** and **soft delete** to fail closed, verifying permissions independently rather than treating filters as proof of authorization.
+6. Identify **second-order injection** when user-originated strings previously saved in the database are later concatenated into dynamic HQL/SQL.
+7. Test result-set semantics, alternative access paths, and unintended side effects.
 
-## 1. Stored entity filter là gì?
+## 1. What is a stored entity filter?
 
-Trong ứng dụng ORM, **entity** là đối tượng được ánh xạ vào dữ liệu đã lưu, chẳng hạn `Invoice`, `Order`, `Document` hoặc `Customer`. Khi ứng dụng chỉ muốn đọc những entity thỏa điều kiện, nó cần **filter** ở tầng query hoặc trong cơ chế ORM.
+In ORM applications, an **entity** is an object mapped to stored data, such as `Invoice`, `Order`, `Document`, or `Customer`. When the application only wants to read entities meeting specific criteria, it applies a **filter** at the query layer or inside ORM mechanisms.
 
-Ví dụ bảng `invoices`:
+Example `invoices` table:
 
 | id | tenant_id | status | deleted_at | total_cents |
 |---|---|---|---|---:|
@@ -29,7 +29,7 @@ Ví dụ bảng `invoices`:
 | `inv-003` | `tenant-b` | `OPEN` | `NULL` | 990000 |
 | `inv-004` | `tenant-a` | `OPEN` | `2026-11-01` | 50000 |
 
-Giả sử người dùng thuộc `tenant-a` chỉ được xem hóa đơn chưa xóa mềm và trạng thái `OPEN`. Bộ lọc hợp lệ cần áp dụng **đồng thời**:
+Suppose a user in `tenant-a` may only see non-soft-deleted invoices with status `OPEN`. A valid filter must enforce **all together**:
 
 ```sql
 WHERE tenant_id = :tenantId
@@ -37,25 +37,25 @@ WHERE tenant_id = :tenantId
   AND status = :status
 ```
 
-Kết quả ví dụ chỉ nên có `inv-001`. Nếu thiếu điều kiện tenant, `inv-003` có thể bị lộ; nếu thiếu điều kiện soft delete, `inv-004` có thể xuất hiện. Nếu backend lấy `tenantId` trực tiếp từ body mà không xác minh quyền, query có đủ điều kiện vẫn chưa an toàn.
+The example should return only `inv-001`. Without the tenant condition, `inv-003` leaks; without the soft-delete condition, `inv-004` appears. If the backend takes `tenantId` straight from the request body without verifying authorization, the query remains unsafe even with all three clauses.
 
-Trong ORM, điều kiện này có thể được viết ở HQL/JPQL, qua Criteria API hoặc một cơ chế filter được kích hoạt trên `Session`. **Không có cơ chế nào tự động làm mọi truy cập dữ liệu trở nên an toàn trong tất cả các code path.**
+In an ORM, these conditions can be written in HQL/JPQL, via the Criteria API, or through a filter enabled on a `Session`. **No single mechanism automatically makes all data access safe across every code path.**
 
-## 2. Vì sao chủ đề này liên quan đến injection?
+## 2. Why does this topic relate to injection?
 
-HQL (Hibernate Query Language) và JPQL là **ngôn ngữ truy vấn**, có cú pháp riêng để chọn entity và thuộc tính. Dù ORM thay nhà phát triển thực hiện SQL mapping, một chuỗi HQL bị tạo bằng cách **nối dữ liệu không tin cậy** vẫn có rủi ro injection.
+HQL (Hibernate Query Language) and JPQL are **query languages** with their own syntax for selecting entities and properties. Although the ORM handles SQL mapping for the developer, an HQL string built by **concatenating untrusted data** still carries injection risk.
 
 ```java
-// KHÔNG AN TOÀN: field từ request trở thành một phần HQL source.
+// UNSAFE: field from request becomes part of HQL source.
 String hql = "select i from Invoice i where i.reference = '"
            + requestReference + "'";
 List<Invoice> invoices =
     session.createQuery(hql, Invoice.class).getResultList();
 ```
 
-Nếu `requestReference` chứa ký tự có ý nghĩa đối với HQL, bộ parser có thể hiểu chuỗi kết quả khác với câu query mà người viết dự kiến. Việc dùng ORM không loại bỏ điểm nguy hiểm vì **HQL sẽ được dịch thành SQL để truy vấn database**.
+If `requestReference` contains characters meaningful to HQL, the parser can interpret the resulting string differently from the query the author intended. Using an ORM does not eliminate the hazard because **HQL is compiled into SQL to query the database**.
 
-Cách sửa:
+The fix:
 
 ```java
 List<Invoice> invoices = session.createQuery(
@@ -68,43 +68,43 @@ List<Invoice> invoices = session.createQuery(
     .getResultList();
 ```
 
-Ở đây tên `reference` và `tenantId` sau dấu hai chấm là **tên bind parameter**. Giá trị tương ứng được chuyển qua API `setParameter` chứ không được ghép vào nguồn HQL.
+Here, `reference` and `tenantId` after the colons are **bind parameter names**. Corresponding values pass through the `setParameter` API rather than being concatenated into HQL source.
 
-**Bất biến bảo mật:** thay đổi nội dung giá trị của `requestReference` không được làm thay đổi cấu trúc truy vấn HQL mà server đã chọn.
+**Security invariant:** changing the value of `requestReference` must never alter the HQL query structure chosen by the server.
 
-Ngoài injection, entity filtering còn ảnh hưởng đến **authorization**. Một query đã parameterize nhưng không ràng buộc tenant hoặc chủ sở hữu vẫn có thể làm lộ dữ liệu của người khác. Đây là hai rủi ro độc lập phải cùng được giải quyết.
+Beyond injection, entity filtering also affects **authorization**. A parameterized query lacking tenant or owner constraints can still leak another user's data. These are two independent risks that must both be addressed.
 
-## 3. Phân biệt các cơ chế lọc entity
+## 3. Comparing entity-filtering mechanisms
 
-| Cơ chế | Khi nào hữu ích? | Hạn chế cần nhớ |
+| Mechanism | When useful? | Limitations to remember |
 |---|---|---|
-| HQL/JPQL có `WHERE` | Điều kiện rõ ràng cho một thao tác cụ thể | Developer phải đặt điều kiện đúng ở mỗi query nhạy cảm. |
-| JPA Criteria API | Điều kiện được lắp ghép có kiểu, nhiều bộ lọc tùy chọn | Vẫn phải quản lý predicate và quyền; tên property/đường dẫn động phải có allowlist. |
-| Hibernate `@Filter` | Điều kiện được định nghĩa trong mapping, bật và truyền tham số theo `Session` | Không mặc nhiên áp dụng cho mọi kiểu truy cập, session hoặc native query; cần test theo Hibernate version. |
-| Bộ lọc tĩnh ở mapping | Quy tắc cố định như loại bản ghi đã xóa mềm | Không phù hợp với tenant khác nhau theo request nếu không hỗ trợ tham số. |
-| Database Row-Level Security (RLS) | Lớp cô lập dữ liệu tại database khi được triển khai đúng | Cần cấu hình role, transaction context, connection pool và policy chính xác. |
-| Lọc `List` bằng Java sau truy vấn | Hiển thị/tính toán trên một tập dữ liệu đã được quyền đọc | Không phải hàng rào an toàn nếu dữ liệu ngoài quyền đã được tải vào bộ nhớ/cache/log. |
+| HQL/JPQL with `WHERE` | Explicit conditions for a concrete operation | Developers must place conditions properly in every sensitive query. |
+| JPA Criteria API | Typed assembly of conditions, many optional filters | Must still manage predicates and permissions; dynamic property paths require allowlists. |
+| Hibernate `@Filter` | Conditions defined in mapping, enabled and parameterized per `Session` | Does not automatically apply to all access paths, sessions, or native queries; test per Hibernate version. |
+| Static mapping filters | Fixed rules like excluding soft-deleted records | Unsuitable for per-request tenant variation without parameter support. |
+| Database Row-Level Security (RLS) | Database-level data isolation layer when deployed properly | Requires accurate roles, transaction contexts, connection pools, and policies. |
+| Java `List` filtering after querying | Display/calculations on an already authorized dataset | Not a security boundary if unauthorized data enters memory/caches/logs. |
 
-Một nguyên tắc quan trọng là **lọc ở database càng sớm càng tốt** cho tập bản ghi lớn hoặc nhạy cảm, nhưng điều đó không thay kiểm soát quyền ở tầng ứng dụng.
+An important rule is **filtering in the database as early as possible** for large or sensitive datasets, though that does not replace application-layer authorization checks.
 
-### Luồng xử lý mong muốn
+### Desired processing flow
 
 ```mermaid
 flowchart TD
     A["Request / saved search / job"] --> B["Parse, runtime validation"]
-    B --> C["Xác thực, quyền user/tenant"]
-    C --> D["Chọn predicate do code định nghĩa"]
-    D --> E["Bind giá trị vào HQL/Criteria"]
-    E --> F["Truy vấn DB đã giới hạn phạm vi"]
-    F --> G["Kiểm tra quyền theo hành động nếu cần"]
-    G --> H["Chỉ trả field/record được phép"]
+    B --> C["Authentication, user/tenant permissions"]
+    C --> D["Select code-defined predicates"]
+    D --> E["Bind values into HQL/Criteria"]
+    E --> F["Query DB with scoped range"]
+    F --> G["Check action permissions if needed"]
+    G --> H["Return only permitted fields/records"]
 ```
 
-Với Hibernate filter, có thêm bước **kích hoạt filter trên đúng `Session` trước truy vấn**. Nếu service mở session khác hoặc sử dụng native SQL, cần cơ chế ràng buộc lại ở đường đi tương ứng.
+With Hibernate filters, there is an extra step: **enabling the filter on the exact `Session` before querying**. If a service opens a different session or runs native SQL, equivalent constraints must be enforced on that path.
 
-## 4. Cơ bản: HQL lọc entity đã lưu bằng parameter
+## 4. Basics: filtering stored entities in HQL with parameters
 
-Ví dụ entity `Invoice` có các thuộc tính Java `id`, `tenantId`, `status`, `deletedAt` và `reference`. HQL viết tên **entity và thuộc tính Java**, không nhất thiết giống tên bảng/cột SQL.
+Suppose entity `Invoice` has Java properties `id`, `tenantId`, `status`, `deletedAt`, and `reference`. HQL uses **Java entity and property names**, which need not match SQL table/column names.
 
 ```java
 String hql = """
@@ -123,25 +123,25 @@ List<Invoice> result = session.createQuery(hql, Invoice.class)
     .getResultList();
 ```
 
-Những quyết định bảo mật:
+Security decisions:
 
-- `verifiedTenantId` đến từ ngữ cảnh xác thực/ủy quyền của server, không lấy trực tiếp từ một field client tự khai.
-- `status` là `enum` đã được chọn hoặc kiểm tra theo hợp đồng API.
-- HQL source được viết sẵn và có placeholder; không có chuỗi đầu vào được nối vào câu lệnh.
-- `deletedAt is null` loại bản ghi xóa mềm trong thao tác này.
-- `setMaxResults(50)` kiểm soát số dòng ở API query. Để phân trang, cần thêm quy tắc giới hạn và thứ tự ổn định.
-- Truy vấn vẫn cần kiểm tra quyền trên từng hóa đơn khi nghiệp vụ có role/trạng thái/quyền đặc biệt.
+- `verifiedTenantId` comes from the server's authentication/authorization context, never directly from a client-supplied field.
+- `status` is an `enum` chosen or validated per the API contract.
+- HQL source is pre-written with placeholders; no input strings are concatenated into the statement.
+- `deletedAt is null` excludes soft-deleted records in this operation.
+- `setMaxResults(50)` caps row count at the query API. For pagination, add limit rules and deterministic ordering.
+- Queries still need per-invoice permission checks when business logic restricts by role/state/special access.
 
-### Giá trị động khác identifier và cấu trúc truy vấn
+### Dynamic values vs. identifiers and query structure
 
-Tham số như `:status` đại diện cho **giá trị**. Không thể tùy tiện thay tên entity hoặc property bằng bind parameter theo cùng cách.
+Parameters like `:status` represent **values**. You cannot arbitrarily replace entity names or properties via bind parameters in the same way.
 
 ```java
-// KHÔNG nên cho client tự gửi HQL fragment để chọn cột sort.
+// DO NOT let clients submit HQL fragments to pick sort columns.
 String hql = "from Invoice i order by " + requestSort;
 ```
 
-Nếu muốn client chọn sort, dùng enum ánh xạ sang **những mảnh HQL cố định do server định nghĩa**, hoặc dùng Criteria API với đường dẫn property được chọn từ allowlist.
+If clients must pick sorting, use an enum mapped to **fixed server-defined HQL fragments**, or use the Criteria API with property paths chosen from an allowlist.
 
 ```java
 String orderBy = switch (sortMode) {
@@ -160,17 +160,17 @@ List<Invoice> result = session.createQuery(hql, Invoice.class)
     .getResultList();
 ```
 
-Ở ví dụ này, `sortMode` phải là enum đã parse hợp lệ; mọi giá trị của `orderBy` đều nằm trong source code. Không đưa `requestSort` thẳng vào HQL.
+Here `sortMode` must be a validly parsed enum; every value of `orderBy` lives in source code. Never pass `requestSort` straight into HQL.
 
-## 5. Hibernate `@Filter`: định nghĩa và kích hoạt điều kiện theo Session
+## 5. Hibernate `@Filter`: defining and enabling Session-scoped conditions
 
-**Hibernate filter** là tính năng cho phép định nghĩa điều kiện ở mapping entity/collection, rồi **bật filter và cấp tham số** trong một `Session`. Nó hữu ích khi nhiều truy vấn có chung điều kiện, chẳng hạn giới hạn tenant hoặc tập dữ liệu mà một request đang được phép xem.
+A **Hibernate filter** lets you declare a condition on an entity/collection mapping, then **enable the filter and supply parameters** within a `Session`. This helps when many queries share common predicates, such as tenant boundaries or accessible record subsets for a request.
 
-> `@Filter` là tính năng riêng của Hibernate ORM, **không phải annotation tiêu chuẩn JPA**. API và chi tiết áp dụng có thể khác theo phiên bản/provider; cần xác nhận bằng test trên phiên bản thật.
+> `@Filter` is a Hibernate ORM feature, **not a standard JPA annotation**. Exact APIs and applicability vary by version/provider; verify with tests on your actual version.
 
-### 5.1. Định nghĩa filter trên entity
+### 5.1. Defining a filter on an entity
 
-Minh họa với Hibernate ORM phiên bản hỗ trợ `@FilterDef` và `@ParamDef`:
+Illustrative example with Hibernate ORM versions supporting `@FilterDef` and `@ParamDef`:
 
 ```java
 import jakarta.persistence.*;
@@ -202,21 +202,21 @@ public class Invoice {
     @Column(name = "deleted_at")
     private java.time.Instant deletedAt;
 
-    // Các field khác, constructor và getter...
+    // Other fields, constructors, and getters...
 }
 ```
 
-Ở đây:
+Here:
 
-- `tenantScope` là **tên filter cố định** do developer định nghĩa.
-- `condition = "tenant_id = :tenantId"` là **đoạn SQL condition** theo mapping Hibernate filter, sử dụng tên cột SQL `tenant_id`; không phải một HQL query hoàn chỉnh.
-- `:tenantId` là placeholder; giá trị tenant được truyền riêng qua API của filter.
-- `@FilterDef` mô tả filter và parameter của nó, không có ý nghĩa là filter đã được bật trên mọi session.
-- Filter đang chỉ mô tả **tenant scope**, chưa loại bản ghi soft-deleted. Nếu cần cả hai, hãy định nghĩa điều kiện và chính sách tương ứng hoặc luôn thêm điều kiện nghiệp vụ trong query.
+- `tenantScope` is a **fixed filter name** defined by the developer.
+- `condition = "tenant_id = :tenantId"` is a **SQL condition fragment** per Hibernate filter mapping, using SQL column name `tenant_id`; it is not a standalone HQL query.
+- `:tenantId` is a placeholder; the tenant value is passed separately via the filter API.
+- `@FilterDef` declares the filter and its parameter, and does not mean the filter is active on every session.
+- This filter currently expresses only **tenant scope**, not excluding soft-deleted records. When both are required, declare the appropriate conditions/policies or always include business predicates in queries.
 
-**Không** tạo `condition` bằng string từ request hoặc bản ghi lưu trong database. Filter condition phải là cấu trúc được ứng dụng kiểm soát; chỉ các **tham số giá trị** được thay đổi.
+**Never** build `condition` strings from requests or database records. Filter conditions must remain application-controlled structure; only **parameter values** may vary.
 
-### 5.2. Kích hoạt filter trên đúng Session
+### 5.2. Enabling the filter on the right Session
 
 ```java
 import org.hibernate.Session;
@@ -240,23 +240,23 @@ public List<Invoice> listOpenInvoices(
 }
 ```
 
-Bằng cách kích hoạt filter trước truy vấn, các entity query thuộc phạm vi mà Hibernate filter hỗ trợ sẽ được ràng buộc tenant theo cấu hình này.
+By enabling the filter before querying, entity queries covered by Hibernate filters are constrained by this tenant configuration.
 
-**Nhưng không nên suy ra rằng filter đảm bảo mọi truy cập vào entity đã được bảo vệ.** Hành vi có thể phụ thuộc vào phiên bản Hibernate và đường truy cập: `find`/load-by-ID, proxy, association, collection, native SQL, lệnh bulk update/delete, dữ liệu đã được load trong persistence context và cache.
+**Never infer that a filter guarantees all entity accesses are protected.** Behavior can depend on Hibernate version and access path: `find`/load-by-ID, proxies, associations, collections, native SQL, bulk updates/deletes, entities already loaded in the persistence context, and caches.
 
-### 5.3. Session lifecycle: bật, tắt và tránh rò ngữ cảnh
+### 5.3. Session lifecycle: enabling, disabling, and preventing context leaks
 
-Filter gắn với một **`Session` cụ thể**. Nếu request sau dùng session khác, filter không tự đi theo; nếu một tác vụ tái sử dụng session không đúng cách, trạng thái filter có thể tồn tại hoặc bị thay đổi ngoài dự kiến.
+A filter is bound to a **specific `Session`**. If a later request uses another session, the filter does not carry over; conversely, if a task reuses a session improperly, filter state can linger or change unexpectedly.
 
-Trong kiến trúc request/transaction scoped:
+In request/transaction-scoped architectures:
 
-1. Xác minh identity và xác định tenant mà người dùng có quyền.
-2. Mở/nhận session thuộc phạm vi xử lý có chủ đích.
-3. **Bật tenant filter và cấp parameter** trước các thao tác query liên quan.
-4. Thực hiện các thao tác dữ liệu, phân quyền và transaction.
-5. Kết thúc phạm vi session/transaction đúng cách.
+1. Verify identity and determine which tenant the user is authorized for.
+2. Open/acquire a session scoped intentionally to the unit of work.
+3. **Enable the tenant filter and supply parameters** before relevant query operations.
+4. Execute data operations, authorization checks, and transactions.
+5. Close/clean up session and transaction scope properly.
 
-Khi thực sự **tạm bật** filter trên một session dùng cho nhiều thao tác, cần bảo đảm trạng thái được phục hồi:
+When **temporarily enabling** a filter on a session shared across multiple operations, ensure state is restored:
 
 ```java
 session.enableFilter("tenantScope")
@@ -274,31 +274,31 @@ try {
 }
 ```
 
-Đây là minh họa phạm vi filter có kiểm soát, **không phải mẫu giải quyết mọi use case đa tenant**. Khi filter bắt buộc để bảo vệ dữ liệu, một session mà code bất kỳ có thể `disableFilter` là rủi ro kiến trúc. Thường nên đóng gói việc tạo session/query trong một lớp mà các repository không thể tùy ý tắt bảo vệ, và sử dụng DB RLS hoặc cơ chế multi-tenancy phù hợp khi cần cô lập mạnh hơn.
+This illustrates controlled filter scoping, **not a pattern that solves every multi-tenant use case**. When a filter is mandatory for data protection, a session where arbitrary code can call `disableFilter` is an architectural hazard. Prefer encapsulating session/query creation in a layer that repositories cannot arbitrarily disable, and use DB RLS or dedicated multi-tenancy mechanisms when stronger isolation is needed.
 
-**Không sử dụng session riêng lẻ làm biến toàn cục giữa nhiều thread hoặc request.** `Session` gắn với unit of work và không có hợp đồng thread-safe để dùng chung tùy ý.
+**Never share a single session globally across multiple threads or requests.** A `Session` is tied to a unit of work and carries no thread-safe contract for arbitrary sharing.
 
-## 6. Điểm giới hạn: những truy cập có thể không đi qua filter
+## 6. Limits: access paths that can bypass filters
 
-Một lỗi thiết kế nghiêm trọng là cho rằng `@Filter` là hàng rào authorization tuyệt đối cho mọi thao tác. Thực tế cần review từng đường truy cập.
+A critical design mistake is assuming `@Filter` is an absolute authorization barrier for all operations. Audit every access path in practice.
 
-| Đường đi | Rủi ro hoặc điều cần xác minh |
+| Path | Risk or item to verify |
 |---|---|
-| HQL/JPQL query thông thường | Filter có được bật trên đúng session, tham số đúng tenant, điều kiện đúng mapping không? |
-| `EntityManager.find` / `Session.get` / load-by-ID | Một số phiên bản/cấu hình có xử lý khác với truy vấn entity; **không mặc định coi filter được áp dụng**. |
-| Lazy-loaded association/collection | Có thể có mapping/filter riêng; kiểm tra việc tải quan hệ và cách khởi tạo. |
-| Entity đã nằm trong persistence context | Có thể được trả từ identity map mà không chạy lại SQL; đừng dựa vào filter bật muộn để thu hồi quyền. |
-| Second-level cache hoặc query cache | Phải xem cache key/điều kiện filter và chính sách cache; không giả định mọi lần lấy object đều chạy qua WHERE. |
-| Native SQL qua Hibernate/JDBC | Có thể không chịu ảnh hưởng của Hibernate entity filter; phải có predicate an toàn riêng. |
-| Bulk `UPDATE` / `DELETE` bằng HQL hoặc native SQL | Không dựa vào filter mà không kiểm chứng; nên dùng điều kiện tenant/đối tượng tường minh. |
-| Async job hoặc service mở session mới | Phải truyền ngữ cảnh tenant/authorization qua cơ chế đáng tin và bật lại kiểm soát đúng chỗ. |
-| Export, count, aggregate, audit query | Dễ rò dữ liệu qua kết quả thống kê ngay cả khi list page có filter. |
+| Standard HQL/JPQL queries | Is the filter enabled on the right session, with the right tenant parameter and condition mapping? |
+| `EntityManager.find` / `Session.get` / load-by-ID | Some versions/configs handle these differently from entity queries; **never assume filters apply by default**. |
+| Lazy-loaded associations/collections | May have separate mappings/filters; check relationship loading and initialization. |
+| Entities already in persistence context | May be returned from the identity map without re-running SQL; do not rely on late-enabled filters to revoke access. |
+| Second-level cache or query cache | Inspect cache keys/filter conditions and cache policy; never assume every object fetch runs a WHERE clause. |
+| Native SQL via Hibernate/JDBC | May ignore Hibernate entity filters; enforce explicit safe predicates independently. |
+| Bulk `UPDATE` / `DELETE` via HQL or native SQL | Do not rely on filters without verification; use explicit tenant/object predicates. |
+| Async jobs or services opening new sessions | Pass tenant/authorization context through a trusted mechanism and re-enable controls properly. |
+| Exports, counts, aggregates, audit queries | Easy to leak data via statistics even when list pages apply filters. |
 
-**Điểm học cốt lõi:** Hibernate filter có thể giảm lặp lại điều kiện trong query, nhưng **không phải thay thế cho object-level authorization** hoặc cô lập dữ liệu ở database.
+**Core takeaway:** Hibernate filters can reduce repeated query predicates, yet **never replace object-level authorization** or database-level data isolation.
 
-### 6.1. Tra cứu một entity theo ID: ưu tiên predicate tường minh
+### 6.1. Looking up a single entity by ID: prefer explicit predicates
 
-Với endpoint `GET /invoices/{id}`, cần kiểm tra tenant cùng ID:
+For `GET /invoices/{id}`, enforce tenant alongside ID:
 
 ```java
 public Invoice loadInvoiceForTenant(
@@ -321,11 +321,11 @@ public Invoice loadInvoiceForTenant(
 }
 ```
 
-Điều này tạo một điều kiện phạm vi **hiển thị rõ trong query**, bất kể trạng thái filter. Tuy nhiên, nếu ứng dụng có quy tắc “chỉ người lập hóa đơn hoặc người có quyền tài chính mới xem được”, điều kiện tenant **chưa đủ**. Cần kiểm tra permission phù hợp theo resource.
+This makes the scope condition **explicitly visible in the query**, regardless of filter state. Still, if business rules state "only the invoice creator or finance role may view it," the tenant condition alone is **not enough**. Enforce resource-level permissions as appropriate.
 
-Với một số hệ thống, phản hồi `404 Not Found` cho object ngoài phạm vi giúp tránh tiết lộ sự tồn tại; điều này vẫn phải theo chính sách API.
+In some systems, returning `404 Not Found` for out-of-scope objects helps avoid leaking existence; align this with your API policy.
 
-### 6.2. Bulk update/delete: đặt ranh giới ngay trong lệnh
+### 6.2. Bulk updates/deletes: place boundaries inside the statement
 
 ```java
 int affected = session.createMutationQuery(
@@ -341,15 +341,15 @@ int affected = session.createMutationQuery(
     .executeUpdate();
 ```
 
-Trong ví dụ Hibernate hỗ trợ `createMutationQuery`, `affected` là số dòng được cập nhật. Trước khi cho phép chuyển sang `PAID`, code còn phải kiểm tra quyền, trạng thái hiện tại và tính hợp lệ nghiệp vụ; có thể đưa điều kiện trạng thái cũ vào chính lệnh update để tránh race condition.
+In Hibernate versions supporting `createMutationQuery`, `affected` is the updated row count. Before allowing the transition to `PAID`, code must also verify permissions, current state, and business validity; the prior status condition can be placed directly in the update statement to prevent race conditions.
 
-Bulk mutation có thể bỏ qua một số cơ chế lifecycle callback/auditing của entity hoặc làm dữ liệu đã load trong persistence context trở nên cũ. Cần kiểm tra cơ chế đồng bộ cache và transaction theo ORM/version.
+Bulk mutations can bypass entity lifecycle callbacks/auditing or leave entities already loaded in the persistence context stale. Verify cache synchronization and transaction behavior per ORM/version.
 
-**Không nên** coi `session.enableFilter("tenantScope")` là lý do bỏ `tenantId` khỏi câu bulk update mà chưa có chứng cứ rõ ràng từ phiên bản và kiểm thử runtime.
+**Never** treat `session.enableFilter("tenantScope")` as a reason to omit `tenantId` from a bulk update without clear evidence from your Hibernate version and runtime tests.
 
-## 7. Soft delete: một loại stored entity filter khác
+## 7. Soft delete: another kind of stored entity filter
 
-**Soft delete** là đánh dấu bản ghi đã bị xóa về mặt nghiệp vụ thay vì xóa vật lý, ví dụ trường `deleted_at` hoặc boolean `deleted`.
+**Soft delete** marks records as business-deleted instead of physically deleting them, using a `deleted_at` timestamp or `deleted` boolean.
 
 ```sql
 SELECT id, status
@@ -358,43 +358,43 @@ WHERE tenant_id = :tenantId
   AND deleted_at IS NULL;
 ```
 
-Một phương án ở Hibernate là dùng điều kiện tĩnh ở mapping hoặc cơ chế soft-delete riêng của phiên bản ORM. Các tùy chọn như `@Where` ở một số bản cũ hoặc `@SQLRestriction` ở bản mới có thể hỗ trợ lọc tĩnh, nhưng **hành vi/cấu hình tùy phiên bản** và không nên tùy tiện trộn nhiều cơ chế mà thiếu test.
+One Hibernate approach is static mapping conditions or ORM-version-specific soft-delete features. Options like `@Where` in older versions or `@SQLRestriction` in newer versions support static filtering, though **behavior/configuration depends on version**, and mixing mechanisms without tests should be avoided.
 
-Khác biệt chính:
+Key distinctions:
 
-- `deleted_at IS NULL` thường là **quy tắc cố định** cho mọi người dùng trong luồng đọc thường.
-- `tenant_id = :tenantId` là **quy tắc theo ngữ cảnh request** và thường cần parameter.
-- Quản trị viên có thể cần xem bản ghi đã xóa, nhưng đó phải là **một API/permission khác** chứ không nên cho người dùng bất kỳ tắt soft-delete filter.
+- `deleted_at IS NULL` is typically a **fixed rule** across normal user read paths.
+- `tenant_id = :tenantId` is a **request-context rule** and normally requires a parameter.
+- Administrators may need to view deleted records, yet that should be **a separate API/permission**, rather than letting arbitrary users disable the soft-delete filter.
 
-Nếu dùng `@Filter` để lọc soft delete, hãy xem xét tình huống filter chưa bật, bị tắt hoặc một query khác không áp dụng. Với yêu cầu bắt buộc “không bao giờ hiện dữ liệu xóa mềm trừ luồng quản trị”, nên có cơ chế kiểm soát ở tầng dữ liệu/đường truy cập và test riêng.
+If using `@Filter` for soft deletes, consider cases where the filter is unenabled, disabled, or bypassed by another query. For hard invariants like "never expose soft-deleted data outside admin flows," enforce controls at the data/access-path layer and test specifically.
 
-### Soft delete không phải quyền truy cập
+### Soft delete is not access control
 
-Một hóa đơn có `deleted_at = NULL` vẫn có thể thuộc tenant khác. Ngược lại, một hóa đơn thuộc tenant đúng nhưng đã soft-delete có thể không được phép truy cập ở API đọc thông thường.
+An invoice with `deleted_at = NULL` can still belong to another tenant. Conversely, an invoice in the right tenant that has been soft-deleted may be forbidden on standard read APIs.
 
-Vì vậy, hai điều kiện là hai **bất biến riêng**; không thay một điều kiện bằng điều kiện kia.
+Thus, the two conditions are **distinct invariants**; never substitute one for the other.
 
-## 8. Stored filter configuration và second-order injection
+## 8. Stored filter configurations and second-order injection
 
-Tên bài **Stored entity filter** còn liên hệ một mẫu nghiệp vụ phổ biến: **lưu cấu hình bộ lọc** hoặc “saved search” trong database để chạy lại sau.
+The lesson title **Stored entity filter** also connects to a common business pattern: **persisting filter configurations** or "saved searches" in the database for later re-execution.
 
-Ví dụ một người dùng lưu:
+Suppose a user saves:
 
 ```json
 {
-  "name": "Hóa đơn cần xử lý",
+  "name": "Invoices needing action",
   "statuses": ["OPEN", "OVERDUE"],
   "minTotalCents": 100000,
   "sort": "newest"
 }
 ```
 
-Cấu hình này có thể được truy xuất trong một job hoặc lần đăng nhập sau. **Dữ liệu đã nằm trong database không tự trở thành dữ liệu đáng tin.** Nếu ứng dụng lấy một chuỗi `whereClause` từng do người dùng lưu rồi ghép thành HQL ở lần sử dụng sau, đó là nguy cơ **second-order injection**: đầu vào không đáng tin được lưu lại, sau đó mới đi tới query interpreter.
+This configuration may be fetched in a background job or future login. **Data residing in the database does not automatically become trusted.** If the application takes a user-saved `whereClause` string and concatenates it into HQL later, that creates **second-order injection**: untrusted input is stored first, then reaches a query interpreter later.
 
-### Mẫu không an toàn
+### Unsafe pattern
 
 ```java
-// Dữ liệu từng lưu trong database, không có nghĩa là trusted code.
+// Data stored in the DB does not mean trusted code.
 String storedWhere = savedSearch.getWhereExpression();
 
 String hql = "select i from Invoice i where " + storedWhere;
@@ -402,12 +402,12 @@ List<Invoice> result =
     session.createQuery(hql, Invoice.class).getResultList();
 ```
 
-Nếu `storedWhere` đến từ người dùng/đối tác, ứng dụng đã cho dữ liệu quyết định **cú pháp HQL**. Việc validate ở thời điểm lưu hoặc mã hóa Base64 không bảo đảm rằng mọi cú pháp được chạy sau đó đều hợp lệ/được phép.
+If `storedWhere` came from a user or partner, the application let data dictate **HQL syntax**. Validating at save time or Base64-encoding does not guarantee every subsequently executed expression is valid or authorized.
 
-### Mẫu thiết kế an toàn hơn: lưu dữ liệu có schema
+### Safer design pattern: storing schema-bound data
 
 ```java
-// DTO ví dụ: dữ liệu không chứa cú pháp HQL.
+// DTO example: data contains no HQL syntax.
 record SavedInvoiceFilter(
     Set<InvoiceStatus> statuses,
     Long minTotalCents,
@@ -415,19 +415,19 @@ record SavedInvoiceFilter(
 ) {}
 ```
 
-Khi thực thi:
+At execution time:
 
-1. Parse và validate lại saved configuration theo phiên bản schema hiện hành.
-2. Xác minh quyền sở hữu saved search và quyền người dùng thực thi hiện tại.
-3. Ánh xạ `sort` sang một tập cấu trúc truy vấn **cố định**.
-4. Dùng parameter binding cho `statuses` và `minTotalCents`.
-5. Luôn gắn điều kiện tenant/soft delete/object permission ở backend.
+1. Re-parse and revalidate the saved configuration against the current schema version.
+2. Verify ownership of the saved search and permissions of the currently executing user.
+3. Map `sort` to a **fixed** set of query structures.
+4. Use parameter binding for `statuses` and `minTotalCents`.
+5. Always apply tenant/soft-delete/object-permission predicates server-side.
 
-Không cho client gửi nguyên HQL/SQL text vào một field chỉ vì nó sẽ được lưu trong database trước khi chạy.
+Never let clients submit raw HQL/SQL text in a field merely because it will be persisted in the database before execution.
 
-## 9. HQL cho saved filter: bind collection và lựa chọn sort cố định
+## 9. HQL for saved filters: binding collections and fixed sort choices
 
-Giả sử `statuses` chứa từ một đến ba enum đã được allowlist; `minTotalCents` là số không âm trong giới hạn; `sort` là `NEWEST` hoặc `TOTAL_ASC`.
+Suppose `statuses` holds one to three allowlisted enums; `minTotalCents` is a bounded non-negative number; `sort` is `NEWEST` or `TOTAL_ASC`.
 
 ```java
 String orderBy = switch (filter.sort()) {
@@ -450,15 +450,15 @@ List<Invoice> result = session.createQuery(hql, Invoice.class)
     .getResultList();
 ```
 
-Ở đây, `filter` phải là một đối tượng đã validate, `filter.statuses()` không rỗng và chứa enum hợp lệ; `filter.minTotalCents()` có giá trị cụ thể. Ví dụ dùng API `setParameterList` của Hibernate; chi tiết API có thể khác nếu dùng JPA `TypedQuery` thuần.
+Here, `filter` must already be validated, `filter.statuses()` non-empty containing valid enums, and `filter.minTotalCents()` non-null. The example uses Hibernate's `setParameterList`; API details may differ with plain JPA `TypedQuery`.
 
-Nếu filter cho phép **không gửi `minTotalCents`**, code cần xây dựng điều kiện tùy chọn từ **mảnh HQL cố định**, không bind `null` vào `>=` rồi kỳ vọng đúng nghiệp vụ. Nếu tập `statuses` rỗng, cần định nghĩa rõ “không có kết quả” hay “không lọc trạng thái”; không tạo biểu thức `IN ()` mơ hồ.
+If the filter allows **omitting `minTotalCents`**, build the optional condition from **fixed HQL fragments** rather than binding `null` into `>=` and expecting correct behavior. If `statuses` can be empty, specify whether that means "no results" or "do not filter by status"; never generate ambiguous `IN ()` expressions.
 
-**Không dựa vào stored `sort` để cấp quyền chọn biểu thức tùy ý.** Một bản ghi saved search có thể được sửa qua API khác hoặc tồn tại từ phiên bản cũ; lựa chọn trong đó vẫn phải qua allowlist tại thời điểm chạy.
+**Do not rely on stored `sort` to permit arbitrary expressions.** A saved-search record might be modified via another API or date from an older version; its choices must still pass an allowlist at runtime.
 
-## 10. Criteria API: xây điều kiện động mà không ghép HQL từ input
+## 10. Criteria API: building dynamic conditions without concatenating input into HQL
 
-Criteria API cho phép ứng dụng dựng các predicate bằng object thay vì tự ghép chuỗi HQL. Ví dụ minh họa dùng Jakarta Persistence:
+The Criteria API builds predicates using objects instead of assembling HQL strings. Illustrative Jakarta Persistence example:
 
 ```java
 import jakarta.persistence.criteria.*;
@@ -493,69 +493,69 @@ public List<Invoice> search(
 }
 ```
 
-Ở đây, provider ORM có trách nhiệm chuyển giá trị trong predicate thành query phù hợp với database. Tuy nhiên, **Criteria API không tự bảo đảm authorization**; code vẫn phải quyết định tenant và status được phép.
+Here, the ORM provider translates predicate values into database-safe queries. Still, **the Criteria API does not automatically enforce authorization**; code must determine allowed tenants and statuses.
 
-Nếu ứng dụng cho client tự nhập tên property:
+If the application lets clients supply property names directly:
 
 ```java
-// Không được dùng trực tiếp tên property do client tự khai
-// mà không có allowlist và hợp đồng type/permission.
+// Never use client-supplied property names directly
+// without an allowlist and type/permission contract.
 Path<?> path = invoice.get(requestedFieldName);
 ```
 
-Dù không còn lỗi nối HQL cổ điển, việc cho client tự chọn mọi field có thể làm lộ dữ liệu, gây query tốn tài nguyên hoặc phá quy tắc nghiệp vụ. Nên ánh xạ enum từ request sang các `Path` cố định của entity và chỉ cho phép filter/sort có ý nghĩa rõ ràng.
+Even without classic HQL concatenation bugs, letting clients pick any field can leak data, trigger costly queries, or break business rules. Map request enums to fixed entity `Path`s and allow only meaningful filters/sorts.
 
-## 11. Tenant isolation: lọc dữ liệu không đồng nghĩa phân quyền
+## 11. Tenant isolation: filtering data does not equal authorization
 
-Tenant filter chỉ nên là một lớp giảm nguy cơ quên điều kiện trong một số query. Cần thiết kế **tenant isolation** có căn cứ:
+A tenant filter should only be one layer reducing the chance of omitting conditions in queries. Design **sound tenant isolation**:
 
-- Danh tính và tenant hiện hành đến từ session/token đã xác minh hoặc một bước chọn tenant có kiểm tra quyền thành viên.
-- Quyền đối với **loại thao tác** như `invoice:read`, `invoice:approve` được kiểm tra độc lập với việc tài nguyên thuộc cùng tenant.
-- Quyền đối với **từng object** có thể cần kiểm tra owner, phòng ban, trạng thái, vai trò hoặc cơ chế khác.
-- Tác vụ nội bộ và batch job phải có **service identity** và scope riêng; không tự mặc định service có thể bỏ qua mọi filter.
-- Native SQL, reporting/analytics, export, cache và background job phải nằm trong chính sách cô lập, không chỉ code repository mặc định.
+- Identity and active tenant come from a verified session/token or a tenant-selection step that checks membership.
+- Permissions for **action types** like `invoice:read` or `invoice:approve` are checked independently of whether the resource shares the same tenant.
+- Permissions for **individual objects** may require checking owner, department, status, role, or other policies.
+- Internal tasks and batch jobs must carry a **service identity** and explicit scope; never assume services may bypass all filters.
+- Native SQL, reporting/analytics, exports, caches, and background jobs must all adhere to isolation policies, not just standard repository code.
 
-### Defense in depth với Row-Level Security
+### Defense in depth with Row-Level Security
 
-Một số hệ thống sử dụng **Row-Level Security** ở PostgreSQL hoặc cơ chế cô lập bằng schema/database riêng theo tenant để tăng độ tin cậy. Nếu có RLS:
+Some systems use **Row-Level Security** in PostgreSQL or schema/database-per-tenant isolation for stronger guarantees. With RLS:
 
-- Application role phải chịu các policy được định nghĩa; kiểm tra vai trò có quyền bypass RLS hay không.
-- Tenant context phải được thiết lập đúng **trong phạm vi transaction/connection**, và không được rò sang request khác khi dùng connection pool.
-- Các query/update vẫn cần bind parameter để tránh SQL injection.
-- Phải test đường truy cập trực tiếp bằng SQL, không chỉ qua Hibernate filter.
+- The application DB role must be subject to the defined policies; verify no roles have RLS bypass privileges.
+- Tenant context must be set cleanly **within the transaction/connection scope**, never leaking across requests in a connection pool.
+- Queries/updates must still bind parameters to prevent SQL injection.
+- Direct SQL access paths must be tested, not only Hibernate filters.
 
-RLS có thể bảo vệ khi một repository quên điều kiện tenant, nhưng cấu hình sai policy, role hoặc connection context cũng tạo lỗ hổng. **Không xem tên công nghệ là bằng chứng bảo mật**.
+RLS can catch a repository that forgot a tenant predicate, yet misconfigured policies, roles, or connection contexts also create vulnerabilities. **Never treat a technology name as proof of security.**
 
-## 12. Hiệu năng và tính đúng đắn của filter
+## 12. Performance and filter correctness
 
-Một filter đúng về cú pháp có thể vẫn gây tác động xấu khi vận hành:
+A syntactically valid filter can still cause operational damage:
 
-1. **N+1 queries:** truy vấn danh sách entity rồi load quan hệ từng bản ghi có thể phát sinh nhiều query. Nếu thêm filter trên association, cần kiểm tra SQL thực tế.
-2. **Chỉ mục:** điều kiện tenant/status/deletedAt và thứ tự sort cần được đo trên dữ liệu đại diện; có thể cần index phù hợp.
-3. **Phân trang:** `setMaxResults` không bảo đảm truy vấn nhẹ nếu join/aggregate/sort phức tạp. `ORDER BY` nên có tie-breaker để kết quả ổn định.
-4. **Count query:** endpoint trả `totalCount` phải đếm cùng phạm vi tenant/soft-delete như danh sách; nếu không, có thể rò số liệu hoặc phân trang sai.
-5. **Fetch join và phân trang:** một số pattern collection fetch join có thể làm ORM xử lý phân trang không như dự kiến; cần kiểm tra SQL thực tế và cảnh báo của framework.
-6. **Cache:** nếu cache dùng chung giữa tenant hoặc không phân biệt scope, cần test để tránh lộ object/collection đã được load trong ngữ cảnh khác.
-7. **Audit/logging:** ngay cả khi response được lọc, không được log hoặc phát sự kiện chứa entity ngoài phạm vi quyền.
-8. **Query timeout/quota:** filter không thay giới hạn tài nguyên, đặc biệt với tìm kiếm fuzzy, export hoặc các tập dữ liệu lớn.
+1. **N+1 queries:** querying a list of entities and lazy-loading associations per row can fire many queries. When filtering across associations, inspect the actual SQL.
+2. **Indexes:** tenant/status/deletedAt conditions and sort orders should be measured on representative data; add appropriate indexes.
+3. **Pagination:** `setMaxResults` does not make a query cheap if joins/aggregates/sorts are heavy. `ORDER BY` needs a tie-breaker for stable ordering.
+4. **Count queries:** endpoints returning `totalCount` must count over the exact same tenant/soft-delete scope as the list; otherwise counts leak statistics or break pagination.
+5. **Fetch joins and pagination:** collection fetch joins can cause ORMs to paginate unexpectedly; inspect actual SQL and framework warnings.
+6. **Caching:** if caches are shared across tenants or lack scope keys, test to prevent leaking objects/collections loaded in another context.
+7. **Auditing/logging:** even when responses are filtered, never log or emit events containing out-of-scope entities.
+8. **Query timeouts/quotas:** filters do not replace resource bounds, especially for fuzzy searches, exports, or large datasets.
 
-Nếu API cần trả `Page<Invoice>`, cả query lấy items lẫn query đếm tổng phải sử dụng **cùng điều kiện phạm vi**. Không chỉ lọc `items` sau khi lấy từ database rồi giữ nguyên `totalCount` của toàn hệ thống.
+If an API returns `Page<Invoice>`, both the items query and the total-count query must share **the exact same scope conditions**. Never filter `items` in memory after fetching while keeping a system-wide `totalCount`.
 
-## 13. Một ví dụ endpoint đầy đủ về tư duy thiết kế
+## 13. Complete endpoint design example
 
-Giả sử API `GET /api/invoices?status=OPEN&sort=newest` cần danh sách hóa đơn của tenant hiện hành, không bao gồm bản ghi đã xóa mềm.
+Suppose `GET /api/invoices?status=OPEN&sort=newest` returns invoices for the current tenant, excluding soft-deleted records.
 
-### Hợp đồng
+### Contract
 
-| Giá trị | Nguồn | Kiểm soát |
+| Value | Source | Control |
 |---|---|---|
-| `tenantId` | Identity/context đã xác minh phía server | Kiểm tra quyền thành viên tenant và scope truy cập. |
-| `status` | Query string client | Enum như `OPEN`, `PAID`, `OVERDUE`; xem role có được đọc trạng thái tương ứng không. |
-| `sort` | Query string client | Chỉ `newest` hoặc `total_asc`, ánh xạ sang HQL cố định. |
-| `limit` | Server hoặc số đã validate từ client | Số nguyên trong khoảng, ví dụ 1–50. |
-| `deletedAt` | Cột trong entity | Điều kiện soft-delete do server quyết định. |
+| `tenantId` | Server-verified identity/context | Verify tenant membership and access scope. |
+| `status` | Client query string | Enum like `OPEN`, `PAID`, `OVERDUE`; check if role may read that status. |
+| `sort` | Client query string | Only `newest` or `total_asc`, mapped to fixed HQL. |
+| `limit` | Server or validated client integer | Integer in range, e.g. 1–50. |
+| `deletedAt` | Entity column | Server-enforced soft-delete condition. |
 
-### Mã HQL minh họa
+### Illustrative HQL code
 
 ```java
 public List<Invoice> listInvoices(
@@ -591,136 +591,136 @@ public List<Invoice> listInvoices(
 }
 ```
 
-Mã này chủ động đặt điều kiện tenant ngay trong HQL, nên không phụ thuộc vào việc `@Filter` đã được bật hay chưa. Nó cũng không tự thực hiện kiểm tra `invoice:read` hoặc quyền trên từng hóa đơn; middleware/service layer phải chịu trách nhiệm đó. Tham số `status` phải là enum đã validate trước khi gọi hàm.
+This code puts the tenant condition directly in HQL, so it does not depend on whether `@Filter` was enabled. It does not by itself check `invoice:read` or per-invoice permissions; middleware/service layers remain responsible for those checks. `status` must already be a validated enum before calling this method.
 
-**Vì sao vẫn nên biết `@Filter`?** Trong hệ thống có nhiều repository, một session filter có thể giảm lặp điều kiện và giảm sai sót. Nhưng query tường minh ở các API bảo mật cao, kết hợp chính sách dữ liệu và kiểm thử, có thể tạo ranh giới dễ đánh giá hơn. Lựa chọn phụ thuộc kiến trúc và đặc điểm Hibernate phiên bản triển khai.
+**Why still learn `@Filter`?** In systems with many repositories, a session filter reduces repeated predicates and human oversight. Yet explicit queries on high-security APIs, paired with data policies and tests, often yield easier-to-audit boundaries. The choice depends on architecture and deployed Hibernate version semantics.
 
-## 14. Các lỗi thường gặp
+## 14. Common mistakes
 
-### 14.1. Bật filter ở một session, query ở session khác
+### 14.1. Enabling a filter on one session, querying on another
 
-Một service bật `tenantScope` trên session A, nhưng repository mở session B. Query ở B không có cấu hình đã bật của A. Tránh tạo session ngầm không rõ lifecycle; xác nhận đúng session/transaction mà repository đang dùng.
+A service enables `tenantScope` on session A, yet the repository opens session B. Queries on B lack A's enabled filter. Avoid implicit sessions with unclear lifecycles; confirm the exact session/transaction used by repositories.
 
-### 14.2. Quên bật filter cho một endpoint
+### 14.2. Forgetting to enable the filter on an endpoint
 
-Nếu filter mặc định không bật, một code path gọi query trước khi enable có thể đọc rộng hơn dự kiến. Với giới hạn bảo mật bắt buộc, nên thiết kế **fail closed** khi thiếu tenant context và có các predicate/phòng vệ tường minh tại điểm truy cập.
+If a filter is off by default, a code path querying before enabling can read wider than intended. For mandatory security bounds, design to **fail closed** when tenant context is missing and include explicit predicates/guards at access points.
 
-### 14.3. Đọc entity theo ID rồi tin vào filter
+### 14.3. Loading entities by ID and trusting the filter
 
-Entity load-by-ID, cache và persistence context có ngữ nghĩa khác query thông thường ở những cấu hình/phiên bản. Không khẳng định “bật `@Filter` = mọi `find(id)` an toàn”. Hãy dùng điều kiện tenant/ownership rõ ràng hoặc một API có bảo đảm đã được kiểm chứng và test trên runtime thật.
+Load-by-ID, caches, and persistence contexts have different semantics from standard queries in certain configs/versions. Never claim "enabling `@Filter` = all `find(id)` calls are safe." Use explicit tenant/ownership predicates or APIs with verified guarantees tested on the real runtime.
 
-### 14.4. Cho phép quản trị viên tắt mọi filter mà không kiểm soát
+### 14.4. Letting administrators disable all filters without controls
 
-Một người có quyền quản trị danh mục chưa chắc được phép xem dữ liệu mọi tenant. Các thao tác vượt phạm vi phải có API, role, audit và cơ chế xác nhận riêng; tránh để bất kỳ đoạn code nào cũng có thể vô hiệu hóa lớp cô lập.
+Someone managing catalogs may not be authorized to view every tenant's data. Cross-scope operations need dedicated APIs, roles, auditing, and confirmation mechanisms; avoid letting arbitrary code turn off isolation layers.
 
-### 14.5. Dữ liệu đã lưu được nối thành HQL
+### 14.5. Stored data concatenated into HQL
 
-`savedSearch.getWhereExpression()`, `entity.getSortColumn()` hoặc `storedRule.getQuery()` có thể xuất phát từ người dùng trước đây. Nếu được ghép trực tiếp vào HQL, đó là đường **second-order injection**. Lưu cấu hình có cấu trúc; dựng query bằng code và bind giá trị.
+`savedSearch.getWhereExpression()`, `entity.getSortColumn()`, or `storedRule.getQuery()` may have originated from earlier user input. Concatenating them directly into HQL creates a **second-order injection** path. Store structured configs; construct queries in code and bind values.
 
-### 14.6. Lọc `List` sau khi tải tất cả entity
+### 14.6. Filtering a `List` in Java after loading all entities
 
-`findAll()` rồi `stream().filter(i -> sameTenant(i))` không phải tenant isolation. Dữ liệu ngoài quyền đã xuất hiện trong application memory, có thể được log, cached, counted hoặc dùng trong tác vụ khác. Hãy lọc ngay trong database/query và kiểm tra quyền.
+`findAll()` followed by `stream().filter(i -> sameTenant(i))` is not tenant isolation. Unauthorized data enters application memory, risking logging, caching, counting, or exposure in other tasks. Filter inside the database/query and enforce permissions.
 
-### 14.7. Tin ORM tự khắc ngăn mọi SQL injection
+### 14.7. Trusting the ORM to automatically stop all SQL injection
 
-Các API `createNativeQuery`, HQL text nối chuỗi, `raw` expression và stored procedure tạo SQL động vẫn có thể tiềm ẩn injection. Cần review **điểm giá trị đi vào cú pháp truy vấn** thay vì chỉ nhìn thấy chữ “ORM”.
+`createNativeQuery`, concatenated HQL text, `raw` expressions, and stored procedures building dynamic SQL can still harbor injection. Review **where values enter query syntax** rather than stopping at the word "ORM."
 
-### 14.8. Bỏ qua trạng thái soft delete hoặc quyền khi cập nhật
+### 14.8. Omitting soft-delete or authorization checks during updates
 
-Danh sách hóa đơn có thể đã loại bản ghi xóa mềm, nhưng lệnh cập nhật theo ID không kiểm tra `deletedAt`, `tenantId` hoặc trạng thái hiện tại. Kết quả là API vẫn sửa được bản ghi lẽ ra không truy cập được. Đặt điều kiện đúng vào mutation và bảo vệ transaction.
+Invoice lists may hide soft-deleted records, yet an update-by-ID command omits `deletedAt`, `tenantId`, or current status. As a result, the API can mutate records that should not be accessible. Enforce proper conditions in mutations and guard transactions.
 
-## 15. Kiểm thử Stored entity filter
+## 15. Testing stored entity filters
 
-Kiểm thử phải bao phủ **cả dữ liệu đúng phạm vi, dữ liệu ngoài phạm vi và đường truy cập khác nhau**.
+Tests must cover **in-scope data, out-of-scope data, and alternative access paths**.
 
-| Trường hợp | Thiết lập hoặc request | Kỳ vọng |
+| Case | Setup or request | Expectation |
 |---|---|---|
-| Entity hợp lệ | Tenant A đọc invoice A chưa xóa | Có kết quả đúng trạng thái/quyền. |
-| Cross-tenant | Tenant A biết invoice ID của tenant B | Không lấy được dữ liệu B. |
-| Filter chưa bật | Repository dùng session chưa enable | Không được lộ dữ liệu nếu tenant scope là bắt buộc. |
-| Filter sai parameter | `tenantId` không được set hoặc sai | Thất bại an toàn, không đọc tenant khác. |
-| Load-by-ID | `find/get(id)` hoặc truy cập reference | Không lộ entity ngoài phạm vi; test đúng Hibernate version. |
-| Lazy association | Load chi tiết hóa đơn và các dòng hóa đơn | Các quan hệ không lộ record ngoài quyền. |
-| Persistence context | Entity đã load trước khi filter bật/đổi | Không được xem filter muộn là bằng chứng thu hồi quyền. |
-| Second-level cache | Cùng ID/scope qua tenant hoặc session khác | Không lộ entity hoặc collection sai phạm vi. |
-| Native SQL | Báo cáo gọi JDBC/Hibernate native query | Có điều kiện tenant/quyền riêng và bind parameter. |
-| Bulk mutation | Update/delete invoice theo ID | Không cập nhật record tenant khác/đã xóa; kiểm tra affected rows. |
-| Soft delete | Record có `deletedAt != null` | Không xuất hiện trong API đọc thường. |
-| Saved search | Filter được lưu từ phiên bản cũ hoặc người dùng khác | Validate lại schema và quyền; không chạy raw HQL. |
-| Chuỗi giống HQL | `reference` chứa dấu nháy/ký tự đặc biệt | Được bind như dữ liệu, không đổi cấu trúc query. |
-| Sort ngoài allowlist | Client gửi tên property hoặc HQL fragment tùy ý | Bị từ chối, không được dùng làm `ORDER BY`. |
-| Count/pagination | Danh sách có scope đúng nhưng tổng đếm rộng | Total count cũng theo đúng scope; không rò thống kê. |
-| Async/background job | Worker mở session riêng | Tenant/service scope được xác minh và áp dụng. |
-| Quyền theo hành động | Người được xem nhưng không được phê duyệt | Không update state dù đọc được entity. |
+| Valid entity | Tenant A reads non-deleted invoice A | Returns accurate status/permission results. |
+| Cross-tenant | Tenant A knows tenant B's invoice ID | Cannot retrieve B's data. |
+| Filter not enabled | Repository uses unenabled session | Leaks no data if tenant scope is mandatory. |
+| Wrong filter parameter | `tenantId` unset or invalid | Fails closed, never reads another tenant. |
+| Load-by-ID | `find/get(id)` or reference access | Leaks no out-of-scope entity; test exact Hibernate version. |
+| Lazy associations | Load invoice details and line items | Associations expose no unauthorized records. |
+| Persistence context | Entity loaded before filter enabled/changed | Never treat late filter enabling as revoking access. |
+| Second-level cache | Same ID/scope across tenants or sessions | Leaks no out-of-scope entities or collections. |
+| Native SQL | Report calling JDBC/Hibernate native query | Has dedicated tenant/permission conditions and bound params. |
+| Bulk mutation | Update/delete invoice by ID | Modifies no other-tenant/deleted records; checks affected rows. |
+| Soft delete | Record with `deletedAt != null` | Absent from standard read APIs. |
+| Saved search | Filter saved from old version or another user | Revalidates schema and permissions; never runs raw HQL. |
+| HQL-like string | `reference` contains quotes/special chars | Bound as data, never alters query structure. |
+| Non-allowlisted sort | Client submits arbitrary property or HQL fragment | Rejected, never used in `ORDER BY`. |
+| Count/pagination | List properly scoped, total count broad | Total count obeys same scope; leaks no stats. |
+| Async/background job | Worker opens its own session | Tenant/service scope verified and enforced. |
+| Action permissions | User can view but not approve | Cannot update state despite reading entity. |
 
-### Thiết kế integration test hai tenant
+### Designing a two-tenant integration test
 
-1. Tạo dữ liệu test của tenant A và B, mỗi bên có hóa đơn chưa xóa, đã xóa mềm và trạng thái khác nhau.
-2. Gọi endpoint list với identity A, xác minh không có invoice B trong **items** hoặc **totalCount**.
-3. Gọi API detail với ID của B và identity A, kiểm tra cả response lẫn log/event, không chỉ HTTP status.
-4. Test trực tiếp `Session.find`, native query, query có association và bulk update nếu codebase có những đường đi đó.
-5. Test reuse connection/session theo lifecycle ứng dụng, tránh rò filter hoặc tenant context giữa requests.
-6. Lưu một saved filter có chuỗi đặc biệt, đọc lại và thực thi; xác nhận giá trị được bind, không trở thành cú pháp HQL.
-7. Kiểm tra DB và side effects: mutation bị từ chối không làm thay đổi record trước khi trả lỗi.
-8. Nếu dùng RLS, test quyền database của application role và hành vi khi tenant context không được thiết lập.
+1. Seed test data for tenants A and B, each with active invoices, soft-deleted invoices, and varied statuses.
+2. Call the list endpoint as identity A; verify no invoice B appears in **items** or **totalCount**.
+3. Call the detail API with B's ID as identity A; inspect both response and logs/events, not just HTTP status.
+4. Test `Session.find`, native queries, association queries, and bulk updates directly if the codebase has those paths.
+5. Test connection/session reuse across the application lifecycle to avoid leaking filters or tenant context between requests.
+6. Save a filter with special characters, reload, and execute it; confirm values are bound and never become HQL syntax.
+7. Inspect DB state and side effects: rejected mutations leave records untouched before returning errors.
+8. If using RLS, test the application role's DB privileges and behavior when tenant context is unset.
 
-### Kiểm thử query/bind thực tế
+### Testing real queries and bindings
 
-Trong môi trường test, có thể thu thập **SQL text hoặc HQL source** và thông tin bind parameter (không log bí mật) để kiểm tra rằng:
+In test environments, collect **SQL text or HQL source** and bound parameter metadata (without logging secrets) to verify:
 
-- Các query đọc nhạy cảm đều có tenant/ownership predicate hoặc cơ chế RLS được chứng minh.
-- Giá trị từ request và saved configuration nằm trong tham số, không xuất hiện trong cấu trúc câu query.
-- Điều kiện filter có hiệu lực trong các phiên bản Hibernate và những API truy cập đang dùng.
-- Không có mảnh `ORDER BY`, `WHERE` hoặc tên property do client điều khiển trực tiếp.
+- Sensitive read queries all carry tenant/ownership predicates or proven RLS.
+- Values from requests and saved configurations remain in parameters, absent from query syntax.
+- Filter conditions hold across the deployed Hibernate version and access APIs.
+- No client-controlled `ORDER BY`, `WHERE` fragments, or property names exist.
 
-Unit test một phương thức repository là hữu ích, nhưng **integration test trên Hibernate và database thực** mới xác nhận hành vi của filter, join, cache và mutation.
+Unit testing a repository method is helpful, yet **integration tests on real Hibernate and a real database** confirm filter, join, cache, and mutation behavior.
 
-## 16. Bài thực hành: trang quản lý hóa đơn đa tenant
+## 16. Practice exercise: multi-tenant invoice management page
 
-Một ứng dụng dùng Hibernate có cấu hình:
+An application using Hibernate configures:
 
 ```java
 session.enableFilter("tenantScope")
        .setParameter("tenantId", currentTenantId);
 ```
 
-Nhóm phát triển cho rằng từ nay mọi entity đều an toàn. Tuy nhiên:
+The development team assumes every entity is now safe. However:
 
-- Endpoint danh sách dùng HQL và trả hóa đơn đúng tenant.
-- Endpoint chi tiết dùng `session.find(Invoice.class, id)`.
-- Một báo cáo dùng `createNativeQuery` rồi tự ghép điều kiện từ saved filter.
-- Một job đồng bộ gọi bulk update theo ID, không có điều kiện tenant.
-- Trang admin hiển thị số lượng hóa đơn của toàn hệ thống cho user tenant.
+- The list endpoint uses HQL and returns invoices for the right tenant.
+- The detail endpoint uses `session.find(Invoice.class, id)`.
+- A report uses `createNativeQuery` and concatenates conditions from a saved filter.
+- A sync job invokes a bulk update by ID without a tenant condition.
+- An admin dashboard displays the system-wide invoice count to tenant users.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Những đường đi nào có thể bỏ qua cơ chế filter đã bật? Vì sao?
-2. Saved filter gây nguy cơ injection ở bước nào?
-3. Cách kiểm tra tenant khi load-by-ID và bulk update nên được thiết kế ra sao?
-4. Có thể lấy tổng số hóa đơn toàn hệ thống làm total count cho trang tenant không?
-5. Nếu bật filter đúng nhưng người dùng có cùng tenant không đủ quyền phê duyệt, endpoint approve cần kiểm tra gì?
-6. Nên bổ sung kiểm thử nào trước khi kết luận tenant isolation được bảo đảm?
+1. Which paths can bypass the enabled filter mechanism, and why?
+2. At which step does the saved filter introduce injection risk?
+3. How should tenant checks be designed for load-by-ID and bulk updates?
+4. Can the system-wide invoice count be used as `totalCount` for a tenant page?
+5. If the filter is enabled properly, yet a user in the same tenant lacks approval permission, what must the approve endpoint check?
+6. Which tests should be added before concluding tenant isolation is enforced?
 
-**Gợi ý giải:** không giả định filter bao phủ `find`/cache, native SQL, bulk mutation hoặc các session khác; dùng predicate tenant/authorization tường minh và kiểm tra runtime. Saved filter phải lưu dữ liệu có schema rồi bind tham số, không chạy raw expression từ database. Total count cũng giới hạn tenant và điều kiện soft delete. Quyền approve phải kiểm tra riêng; kiểm thử nhiều tenant, soft delete, association, cache, bulk, async, count và quyền theo hành động.
+**Solution hints:** do not assume filters cover `find`/caches, native SQL, bulk mutations, or other sessions; use explicit tenant/authorization predicates and verify at runtime. Saved filters must store schema-bound data and bind parameters rather than running raw expressions from the database. Total counts must also enforce tenant and soft-delete conditions. Approval permissions require separate checks; test across multiple tenants, soft deletes, associations, caches, bulk ops, async paths, counts, and action permissions.
 
-## 17. Checklist code review
+## 17. Code review checklist
 
-- [ ] Entity filtering có hợp đồng rõ: tenant, owner, status, soft delete và quyền nghiệp vụ.
-- [ ] Dữ liệu đầu vào, kể cả saved search đã lưu, được parse/validate theo schema hiện hành.
-- [ ] HQL/JPQL dùng named bind parameters; không nối raw giá trị thành HQL source.
-- [ ] Tên entity, property, toán tử, sort chỉ được chọn từ allowlist/ánh xạ cố định.
-- [ ] Nếu dùng Hibernate `@Filter`, đã xác minh cấu hình `@FilterDef`, điều kiện, parameter và lifecycle `Session`.
-- [ ] Filter bắt buộc được bật trên đúng session trước khi truy vấn; thiếu identity/tenant thì thất bại an toàn.
-- [ ] Đã kiểm tra `find/get` theo ID, lazy association/collection, persistence context, second-level cache và query cache.
-- [ ] Native SQL, bulk update/delete, reporting, export và job có chính sách tenant/quyền riêng.
-- [ ] Soft delete không bị bỏ quên ở detail, update, count hoặc association.
-- [ ] Authentication/authorization theo từng hành động/tài nguyên không bị thay bằng filter.
-- [ ] Hệ thống không tải toàn bộ dữ liệu ngoài quyền rồi mới lọc bằng Java.
-- [ ] Saved filter chỉ lưu lựa chọn có cấu trúc, không lưu HQL/SQL tùy ý để thực thi.
-- [ ] Query có giới hạn kích thước, thứ tự ổn định, count cùng scope, timeout và index phù hợp.
-- [ ] Đã test dữ liệu của ít nhất hai tenant, quyền khác nhau, cache, session mới, job và mutation.
-- [ ] Nếu có RLS, đã kiểm tra application role, context transaction và connection pool để tránh bypass hoặc rò tenant.
+- [ ] Entity filtering has a clear contract: tenant, owner, status, soft delete, and business permissions.
+- [ ] Inputs, including saved searches, are parsed/validated against the current schema.
+- [ ] HQL/JPQL uses named bind parameters; no raw values are concatenated into HQL source.
+- [ ] Entity names, properties, operators, and sorts are selected solely from allowlists/fixed mappings.
+- [ ] If using Hibernate `@Filter`, `@FilterDef`, conditions, parameters, and `Session` lifecycle are verified.
+- [ ] Mandatory filters are enabled on the exact session before querying; missing identity/tenant fails closed.
+- [ ] `find/get` by ID, lazy associations/collections, persistence context, second-level cache, and query cache are audited.
+- [ ] Native SQL, bulk updates/deletes, reporting, exports, and jobs have dedicated tenant/authorization policies.
+- [ ] Soft deletes are not omitted in detail, update, count, or association queries.
+- [ ] Action/resource authentication and authorization are not replaced by filters.
+- [ ] The system never loads unauthorized records into memory before filtering in Java.
+- [ ] Saved filters store only structured choices, never arbitrary HQL/SQL for execution.
+- [ ] Queries enforce size limits, deterministic ordering, identically scoped counts, timeouts, and appropriate indexes.
+- [ ] Tests cover at least two tenants, differing roles, caches, fresh sessions, jobs, and mutations.
+- [ ] If RLS is present, application roles, transaction contexts, and connection pools are audited against bypasses or tenant leaks.
 
-## Ghi nhớ
+## Key takeaways
 
-**Stored entity filter giúp ứng dụng chỉ truy vấn tập entity đã lưu phù hợp với ngữ cảnh và nghiệp vụ.** Trong Hibernate/HQL, việc lọc có thể được thực hiện bằng query tường minh, Criteria API hoặc `@Filter` theo `Session`. Nhưng **lọc entity không tự đồng nghĩa phân quyền**; `@Filter` không được giả định bao phủ mọi kiểu load/query/mutation, và dữ liệu từng lưu trong database vẫn có thể là đầu vào **second-order injection**. Hãy giữ cú pháp HQL do server quản lý, bind giá trị, xác minh tenant/owner/quyền, xử lý soft delete nhất quán và kiểm thử trên Hibernate/database thực.
+**Stored entity filters help applications query only persisted entities matching context and business rules.** In Hibernate/HQL, filtering can be implemented via explicit queries, Criteria API, or `Session`-scoped `@Filter`. However, **entity filtering does not automatically equal authorization**; `@Filter` cannot be assumed to cover every load/query/mutation path, and previously saved database records can still become **second-order injection** inputs. Keep HQL syntax server-managed, bind values, verify tenant/owner/action permissions, handle soft deletes consistently, and test on real Hibernate and database instances.

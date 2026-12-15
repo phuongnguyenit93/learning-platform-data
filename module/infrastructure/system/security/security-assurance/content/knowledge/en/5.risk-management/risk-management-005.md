@@ -1,368 +1,368 @@
-# Likelihood: ước lượng khả năng xảy ra rủi ro trong security assurance
+# Likelihood: Estimating Risk Occurrence Probability in Security Assurance
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích **likelihood** (khả năng xảy ra) của một **kịch bản rủi ro cụ thể** và phân biệt nó với tác động, tần suất sự kiện, mức nghiêm trọng của lỗ hổng và mức độ tin cậy của ước lượng.
-2. Định nghĩa rõ **sự kiện cần đánh giá, tài sản/phạm vi, điều kiện, khoảng thời gian và hệ quả liên quan** trước khi cho điểm likelihood.
-3. Thu thập bằng chứng về mức phơi bày, hoạt động đe dọa, khả năng khai thác, hiệu quả của security controls và lịch sử sự kiện.
-4. Sử dụng có giới hạn các phương pháp **định tính, bán định lượng và định lượng** để ước lượng khả năng xảy ra.
-5. Phân biệt likelihood **vốn có/ban đầu** và likelihood **còn lại sau kiểm soát**, đồng thời trình bày giả định, độ bất định, giới hạn bằng chứng.
-6. Tổ chức kiểm thử, audit, theo dõi chỉ báo và đánh giá lại likelihood trong chương trình security assurance liên tục.
+1. Explain **likelihood** of a **specific risk scenario** and distinguish it from impact, event frequency, vulnerability severity, and estimate confidence.
+2. Clearly define the **event to assess, asset/scope, conditions, timeframe, and associated consequences** before scoring likelihood.
+3. Gather evidence on exposure, threat activity, exploitability, security control effectiveness, and historical events.
+4. Apply **qualitative, semi-quantitative, and quantitative** methods with clear boundaries to estimate likelihood.
+5. Distinguish between **inherent/initial** likelihood and **residual** likelihood after controls, while presenting assumptions, uncertainty, and evidence limitations.
+6. Organize testing, audits, indicator tracking, and likelihood reassessment within a continuous security assurance program.
 
-Trong module **SECURITY_SECURITY_ASSURANCE**, ước lượng likelihood là một mắt xích giữa **phân tích rủi ro → yêu cầu bảo mật → security controls → kiểm thử/audit → phát hiện và khắc phục**. Giá trị của một đánh giá không nằm ở con số trông chính xác, mà ở **kịch bản được xác định đúng, luận cứ kiểm chứng được và quyết định xử lý phù hợp với mức bất định**.
+In the **SECURITY_SECURITY_ASSURANCE** module, estimating likelihood bridges **risk analysis → security requirements → security controls → testing/audits → findings and remediation**. The value of an assessment lies not in a number that merely looks precise, but in a **well-defined scenario, verifiable rationale, and treatment decisions suited to uncertainty**.
 
-## 1. Likelihood là gì?
+## 1. What Is Likelihood?
 
-**Likelihood** là nhận định về **khả năng một sự kiện hoặc kịch bản rủi ro xảy ra trong bối cảnh đã xác định**. Tổ chức có thể thể hiện nhận định bằng mức định tính như *Thấp/Trung bình/Cao*, tần suất dự kiến, khoảng xác suất hoặc xác suất trong một khoảng thời gian.
+**Likelihood** is an assessment of **how plausible it is for an event or risk scenario to occur within a defined context**. Organizations may express this judgment via qualitative levels like *Low/Medium/High*, expected frequencies, probability ranges, or probability over a timeframe.
 
-Ví dụ, câu “API có nguy cơ cao” chưa phải là một đánh giá likelihood có thể kiểm tra. Một kịch bản rõ ràng hơn:
+For example, "The API is at high risk" is not a testable likelihood assessment. A clearer scenario:
 
-> Trong **12 tháng tới**, một người dùng đã xác thực có thể thay mã hóa đơn trên API truy vấn, khai thác lỗi kiểm tra quyền đối tượng để đọc được **ít nhất một hóa đơn không thuộc mình** trong môi trường production.
+> Within the **next 12 months**, an authenticated user can modify an invoice code on the query API, exploiting an object-level authorization flaw to read **at least one invoice not belonging to them** in the production environment.
 
-Đánh giá likelihood phải trả lời **khả năng xảy ra kịch bản trên là bao nhiêu hoặc ở mức nào**, dựa trên tình trạng endpoint, số đối tượng có thể truy cập, cách kiểm tra quyền, bằng chứng kiểm thử, sự kiện đã quan sát, thay đổi đang dự kiến và năng lực đối phương.
+A likelihood assessment must answer **how likely or at what level that scenario is to occur**, based on endpoint status, accessible object count, authorization enforcement, test evidence, observed events, planned changes, and adversary capability.
 
-### 1.1. Likelihood không phải là impact
+### 1.1. Likelihood Is Not Impact
 
-| Thuật ngữ | Câu hỏi cần trả lời | Ví dụ |
+| Term | Question to Answer | Example |
 |---|---|---|
-| **Likelihood** | Kịch bản xảy ra đến mức nào trong kỳ xem xét? | Người dùng có thể khai thác lỗi truy cập chéo hóa đơn trong 12 tháng tới hay không? |
-| **Impact / consequence** | Nếu sự kiện xảy ra, hậu quả đối với mục tiêu là gì? | Lộ thông tin khách hàng, thiệt hại tài chính, xử lý khiếu nại |
-| **Exposure** | Tài sản hoặc đường tấn công bị tiếp cận đến đâu? | API mở cho mọi tài khoản đã đăng nhập |
-| **Vulnerability** | Điểm yếu nào cho phép sự kiện xảy ra? | Thiếu kiểm tra hóa đơn có thuộc người gọi hay không |
-| **Threat activity** | Có dấu hiệu tác nhân tìm cách gây ra sự kiện không? | Thử nhiều mã hóa đơn, quét endpoint, thông tin về khai thác tương tự |
-| **Control effectiveness** | Kiểm soát ngăn chặn/phát hiện hoạt động hiệu quả đến đâu? | Kiểm thử truy cập chéo trả từ chối trên phiên bản đang chạy |
-| **Confidence / uncertainty** | Bằng chứng hỗ trợ ước lượng đáng tin đến đâu? | Có test production-like và log đầy đủ hay chỉ có giả định |
+| **Likelihood** | How likely is the scenario to occur within the review period? | Can a user exploit the cross-invoice access bug within the next 12 months? |
+| **Impact / consequence** | If the event occurs, what are the consequences for objectives? | Customer data exposure, financial loss, complaint handling |
+| **Exposure** | How reachable is the asset or attack path? | API open to all logged-in accounts |
+| **Vulnerability** | Which weakness enables the event? | Missing check verifying whether invoice belongs to caller |
+| **Threat activity** | Are there signs actors are attempting to trigger the event? | Trying multiple invoice IDs, scanning endpoints, intel on similar exploits |
+| **Control effectiveness** | How effectively do preventive/detective controls operate? | Cross-access tests return denials on the running version |
+| **Confidence / uncertainty** | How trustworthy is the evidence backing the estimate? | Production-like tests and complete logs vs. assumptions only |
 
-Một sự cố **hiếm nhưng có hậu quả đặc biệt nghiêm trọng** có thể cần ưu tiên cao. Ngược lại, một lỗi xuất hiện thường xuyên nhưng ảnh hưởng nhỏ có thể có mức rủi ro tổng thể thấp hơn. Không lấy likelihood làm từ đồng nghĩa với mức độ nghiêm trọng.
+A **rare incident with exceptionally severe consequences** may warrant high priority. Conversely, a frequent bug with minor impact may carry lower overall risk. Never treat likelihood as synonymous with severity.
 
-### 1.2. Phân biệt “có thể xảy ra”, “xảy ra bao lần” và “xác suất có ít nhất một lần”
+### 1.2. Distinguishing "Feasible," "How Often," and "Probability of At Least Once"
 
-- **Tính khả thi:** Có đường tấn công/lỗi khả thi về kỹ thuật hay không? Nó cung cấp căn cứ cho likelihood nhưng không tự cho biết xác suất.
-- **Tần suất (frequency):** Có bao nhiêu lần sự kiện được quan sát hoặc dự kiến trong một đơn vị thời gian? Ví dụ 8 lần mỗi quý.
-- **Xác suất xảy ra trong kỳ:** Khả năng **ít nhất một lần** xảy ra trong 12 tháng, hoặc một kỳ xác định khác.
-- **Xác suất có điều kiện:** Khả năng thành công **nếu** có một lần thử tấn công hoặc **nếu** một kiểm soát cụ thể thất bại.
+- **Feasibility:** Is there a technically viable attack path/flaw? This provides grounds for likelihood without giving a probability on its own.
+- **Frequency:** How many times is the event observed or expected per unit of time? For example, 8 times per quarter.
+- **Period probability:** Chance of occurring **at least once** within 12 months or another defined period.
+- **Conditional probability:** Chance of success **given** an attack attempt or **given** a specific control fails.
 
-Ba đại lượng trên liên quan nhưng không thể hoán đổi tùy ý. “Có 100 lượt truy cập đáng ngờ” không đồng nghĩa với “có 100 sự cố thành công”, còn “10% mỗi lần thử” không đồng nghĩa với “10% trong một năm” nếu có nhiều lần thử.
+These quantities are related but not freely interchangeable. "100 suspicious requests" does not mean "100 successful incidents," and "10% per attempt" does not mean "10% per year" when multiple attempts occur.
 
-## 2. Bắt đầu từ kịch bản rủi ro có thể kiểm chứng
+## 2. Starting from a Verifiable Risk Scenario
 
-Một đánh giá likelihood tốt xác định rõ **sự kiện nào đang được tính**, **xảy ra ở đâu**, **trong thời gian nào** và **điều kiện nào có thể làm thay đổi kết quả**.
+A sound likelihood assessment clearly defines **which event is counted**, **where it occurs**, **over what timeframe**, and **which conditions could alter the outcome**.
 
-### 2.1. Mẫu mô tả kịch bản
+### 2.1. Scenario Description Template
 
-Có thể dùng cấu trúc:
+You can use the structure:
 
-> Trong **[khoảng thời gian]**, do **[nguồn đe dọa/điều kiện]** và **[điểm yếu]**, **[sự kiện xác định rõ]** có thể xảy ra tại **[hệ thống/tài sản/phạm vi]**, dẫn tới **[hệ quả đối với mục tiêu]**.
+> Within **[timeframe]**, due to **[threat source/conditions]** and **[weakness]**, **[clearly defined event]** may occur at **[system/asset/scope]**, leading to **[consequence for objectives]**.
 
-Ví dụ:
+Example:
 
-> Trong 12 tháng tới, do API xuất báo cáo chưa kiểm tra quyền ở cấp đối tượng, một tài khoản đối tác có thể yêu cầu báo cáo thuộc tổ chức khác và tải dữ liệu nhạy cảm, gây vi phạm mục tiêu bí mật dữ liệu.
+> Within the next 12 months, because the report export API lacks object-level authorization checks, a partner account could request a report belonging to another organization and download sensitive data, violating data confidentiality objectives.
 
-Để ước lượng nhất quán, cần định nghĩa:
+To estimate consistently, define:
 
-1. **Sự kiện cần đếm:** Một lần trả về thành công báo cáo không thuộc quyền, không phải mỗi request bị từ chối.
-2. **Tập đối tượng:** API báo cáo đối tác trên production, bao gồm những phiên bản hoặc tuyến nào.
-3. **Thời hạn:** 12 tháng kể từ ngày đánh giá; nếu đo theo tháng phải nói rõ.
-4. **Điều kiện:** Yêu cầu phải có tài khoản đối tác; có thể sử dụng ID trong URL; không có chính sách kiểm tra đối tượng ở một tuyến cụ thể.
-5. **Tiêu chí xác minh:** Có log, kết quả kiểm thử có kiểm soát hoặc bằng chứng điều tra chứng tỏ dữ liệu ngoài quyền đã được trả về.
+1. **Counted event:** One successful return of an unauthorized report, not every denied request.
+2. **Target set:** Partner reporting API in production, specifying which versions or routes.
+3. **Horizon:** 12 months from the assessment date; if measured monthly, state explicitly.
+4. **Conditions:** Requires a partner account; IDs usable in URL; object-level checks absent on a specific route.
+5. **Verification criteria:** Logs, controlled test results, or investigative evidence showing out-of-scope data was returned.
 
-**Tránh nhập nhằng:** “Bị tấn công” có thể bao gồm quét, dò lỗi, thử mật khẩu hoặc truy cập trái phép thành công. Các sự kiện này có khả năng và hậu quả khác nhau; chấm một likelihood chung sẽ tạo cảm giác chính xác giả.
+**Avoid ambiguity:** "Being attacked" might encompass scanning, probing, password guessing, or successful unauthorized access. These events have different likelihoods and consequences; scoring one combined likelihood creates false precision.
 
-### 2.2. Mô hình chuỗi sự kiện
+### 2.2. Event Chain Model
 
 ```mermaid
 flowchart LR
-    A["Tác nhân có động cơ<br/>và cơ hội tiếp cận"] --> B["Gửi yêu cầu tới<br/>bề mặt tấn công"]
-    B --> C{"Điểm yếu có thể<br/>bị khai thác?"}
-    C -- "Không" --> X["Không thành công<br/>ở đường này"]
-    C -- "Có" --> D{"Kiểm soát ngăn chặn<br/>có hiệu quả?"}
-    D -- "Có" --> X
-    D -- "Không" --> E["Truy cập ngoài quyền<br/>thành công"]
-    E --> F["Hệ quả nghiệp vụ<br/>và xử lý sự cố"]
+    A["Actor with motive<br/>and access opportunity"] --> B["Sends request to<br/>attack surface"]
+    B --> C{"Can weakness<br/>be exploited?"}
+    C -- "No" --> X["Unsuccessful<br/>on this path"]
+    C -- "Yes" --> D{"Are preventive controls<br/>effective?"}
+    D -- "Yes" --> X
+    D -- "No" --> E["Unauthorized access<br/>succeeds"]
+    E --> F["Business consequences<br/>and incident handling"]
 ```
 
-Sơ đồ giúp phân biệt **điều kiện để xảy ra sự kiện** với **hậu quả nếu xảy ra**. Nó cũng gợi ý loại bằng chứng cần có ở mỗi điểm:
+This diagram separates **conditions for the event to occur** from **consequences if it occurs**. It also indicates what evidence is needed at each link:
 
-| Mắt xích | Câu hỏi đánh giá | Bằng chứng có thể dùng |
+| Link | Assessment Question | Usable Evidence |
 |---|---|---|
-| Động cơ và cơ hội | Ai có thể tiếp cận? Số tài khoản và môi trường nào mở? | Mô hình tác nhân, chính sách tài khoản, network exposure, access log |
-| Bề mặt tấn công | Endpoint có lộ ra không? Có luồng ít được kiểm thử không? | System inventory, API catalog, sơ đồ luồng, xác nhận cấu hình |
-| Điểm yếu | Có thể thực hiện bước sai trái nào? | Test case tái hiện, review code/config, kết quả pentest |
-| Ngăn chặn | Authorization, rate limit, MFA, ràng buộc nghiệp vụ có hoạt động? | Kiểm thử âm, policy, bản ghi quyết định, cấu hình thực tế |
-| Thành công | Có trường hợp ngoài quyền thực sự nhận được dữ liệu? | Log, kết quả thử trong môi trường được phép, báo cáo điều tra |
-| Hậu quả | Sự kiện thành công ảnh hưởng mục tiêu đến mức nào? | Phân loại dữ liệu, phạm vi người dùng, phân tích tác động |
+| Motive and opportunity | Who can reach it? How many accounts and environments are open? | Actor model, account policy, network exposure, access logs |
+| Attack surface | Is the endpoint exposed? Are there under-tested flows? | System inventory, API catalog, flow diagrams, config verification |
+| Weakness | What wrong action can be performed? | Reproduction test cases, code/config reviews, pentest results |
+| Prevention | Do authorization, rate limits, MFA, business constraints work? | Negative tests, policies, decision records, actual configs |
+| Success | Did an unauthorized case actually receive data? | Logs, authorized test results, investigation reports |
+| Consequence | How severely does a successful event impact objectives? | Data classification, user scope, impact analysis |
 
-Các mắt xích thường **phụ thuộc nhau**. Ví dụ, khi kẻ tấn công đã tìm ra một lỗi phân quyền, nhiều request tiếp theo có thể có tỷ lệ thành công cao và không độc lập. Không được nhân xác suất các mắt xích như thể độc lập nếu chưa có căn cứ.
+Links are frequently **dependent**. For instance, once an attacker finds an authorization flaw, subsequent requests may succeed at high rates and are not independent. Never multiply link probabilities as if independent without justification.
 
-## 3. Những yếu tố làm thay đổi likelihood
+## 3. Factors That Shift Likelihood
 
-### 3.1. Tác nhân và hoạt động đe dọa
+### 3.1. Actors and Threat Activity
 
-Likelihood của một kịch bản có chủ đích phụ thuộc vào **ai có thể thực hiện**, **cần năng lực gì**, **lợi ích gì**, và **liệu họ có cơ hội tiếp cận**. Ví dụ, một lỗi yêu cầu quyền quản trị hạ tầng khó xảy ra với người dùng công khai nhưng có thể đáng quan tâm hơn nếu nhiều tài khoản quản trị dùng chung hoặc đã xuất hiện dấu hiệu chiếm quyền.
+Likelihood for an intentional scenario depends on **who can execute it**, **what capability is required**, **what gain exists**, and **whether they have access opportunity**. For example, a bug requiring infrastructure admin rights is unlikely for public users, yet becomes concerning if admin accounts are shared or compromise signals appear.
 
-Các yếu tố cần khảo sát:
+Factors to examine:
 
-- Mức độ phổ biến và giá trị của tài sản; rủi ro bị tấn công có chủ đích hoặc tự động.
-- Yêu cầu kiến thức, quyền, thiết bị, điều kiện mạng và số bước cần thực hiện.
-- Việc có thông tin hoặc công cụ khai thác sẵn có, bằng chứng khai thác thực tế đối với lỗi liên quan.
-- Cường độ thử nghiệm hoặc thao tác bất thường trong log, với lưu ý log có thể bị thiếu, lọc hoặc thao túng.
-- Những biện pháp bảo vệ có thể làm giảm cơ hội hoặc khả năng thành công.
+- Asset visibility and value; risk of targeted or automated attacks.
+- Required knowledge, privileges, devices, network conditions, and steps.
+- Availability of public exploit details or tooling, and evidence of real-world exploitation for related flaws.
+- Volume of probing or anomalous activity in logs, noting that logs may be incomplete, filtered, or tampered with.
+- Safeguards capable of reducing opportunity or success rates.
 
-Với **lỗi vô tình**, tác nhân không cần là kẻ tấn công: có thể là người vận hành cấu hình nhầm, lập trình viên gửi sai message, dịch vụ gửi sự kiện trùng hoặc đối tác trả dữ liệu sai. Khi đó cần xem tần suất thay đổi, độ phức tạp thao tác, kiểm soát review, khả năng hoàn tác và dữ liệu lỗi trước đây.
+For **unintentional errors**, the actor need not be an attacker: it may be an operator misconfiguring settings, a developer sending a bad message, a service emitting duplicate events, or a partner returning malformed data. Examine change frequency, operational complexity, review controls, rollback capability, and historical error data.
 
-### 3.2. Bề mặt phơi bày và đường tiếp cận
+### 3.2. Exposure Surface and Access Paths
 
-Một API public có số lượng request lớn thường có **nhiều cơ hội xảy ra sự kiện** hơn API nội bộ hạn chế nghiêm ngặt, nhưng không thể khẳng định likelihood luôn cao hơn nếu chưa xem quyền truy cập, lỗ hổng và kiểm soát.
+A public API receiving heavy traffic generally offers **more opportunities for an event** than a strictly restricted internal API, though likelihood cannot automatically be deemed higher without examining permissions, flaws, and controls.
 
-Các thông tin cần làm rõ: số endpoint và phiên bản; số người dùng/tài khoản có thể gọi; có cần xác thực hay không; mức độ tự động hóa; quyền truy cập giữa các mạng; đường tương tác với nhà cung cấp; API batch hoặc đường cũ; thời gian endpoint ở trạng thái phơi bày.
+Details to clarify: number of endpoints and versions; number of callable users/accounts; whether authentication is required; level of automation; cross-network access permissions; vendor interaction paths; batch APIs or legacy routes; and how long endpoints remain exposed.
 
-**Bẫy thường gặp:** “Hệ thống ở mạng nội bộ nên khả năng khai thác thấp”. Điều này chỉ đúng khi ranh giới, quyền mạng, account compromise và đường truy cập qua nhà thầu thực sự được kiểm chứng.
+**Common trap:** "The system is on the internal network, so exploitability is low." This holds true only when network boundaries, permissions, account compromise risks, and contractor access paths are genuinely verified.
 
-### 3.3. Điểm yếu và hiệu quả thực tế của security controls
+### 3.3. Weaknesses and Actual Security Control Effectiveness
 
-Một điểm yếu đã được kiểm thử tái hiện ở production-like thường là căn cứ mạnh rằng đường tấn công **khả thi**, nhưng không trực tiếp cho ra tỷ lệ khai thác thực tế. Ngược lại, “chưa có báo cáo sự cố” là bằng chứng yếu nếu tổ chức không có logging hoặc giám sát phát hiện.
+A weakness reproduced in a production-like test provides strong evidence that an attack path is **feasible**, though it does not directly yield real-world exploitation frequency. Conversely, "no incidents reported" is weak evidence if the organization lacks logging or detective monitoring.
 
-Kiểm soát có thể ảnh hưởng likelihood theo nhiều cách:
+Controls influence likelihood in multiple ways:
 
-- **Phòng ngừa:** Server-side authorization, giao dịch nguyên tử, kiểm tra trạng thái, phân đoạn mạng, chính sách quyền truy cập.
-- **Giảm cơ hội:** Giới hạn tài khoản có quyền, giảm phạm vi endpoint, đóng đường cũ, loại bỏ chức năng không cần thiết.
-- **Giảm xác suất thành công mỗi lần thử:** MFA, yêu cầu phê duyệt, validation, xác thực nguồn và tính toàn vẹn của message.
-- **Phát hiện/ngăn tiếp diễn:** Cảnh báo, giám sát, khóa tài khoản, phát hiện gian lận, đối soát và ứng phó kịp thời.
+- **Prevention:** Server-side authorization, atomic transactions, state validation, network segmentation, access control policies.
+- **Opportunity reduction:** Limiting privileged accounts, narrowing endpoint scope, retiring legacy paths, removing unnecessary features.
+- **Reducing per-attempt success:** MFA, approval workflows, input validation, source authentication, and message integrity.
+- **Detection/stopping continuation:** Alerting, monitoring, account lockout, fraud detection, reconciliation, and timely response.
 
-Cần phân biệt **sự kiện định nghĩa** khi nói kiểm soát làm giảm likelihood. Ví dụ, giám sát có thể **không giảm xác suất một lần truy cập trái phép đầu tiên** nhưng làm giảm khả năng truy cập kéo dài hoặc phạm vi thiệt hại. Nếu mục tiêu là “rò rỉ ít nhất một bản ghi”, một cảnh báo sau khi đã lộ bản ghi chủ yếu tác động tới **hậu quả**, không thể tự coi là đã chặn sự kiện.
+Clarify the **defined event** when claiming a control reduces likelihood. For instance, monitoring might **not lower the probability of a first unauthorized access** yet reduce the chance of prolonged access or damage scope. If the target event is "at least one record exposed," an alert fired after a record is leaked mainly affects **consequences**, and cannot automatically count as preventing the event.
 
-### 3.4. Thay đổi theo thời gian
+### 3.4. Change Over Time
 
-Likelihood không phải thuộc tính cố định của CVE, hệ thống hay đội phát triển. Khi thay đổi cấu hình, thêm người dùng, tích hợp vendor, có khai thác mới, thu hồi quyền hoặc triển khai bản sửa, điều kiện nền tảng của ước lượng thay đổi.
+Likelihood is not a static property of a CVE, system, or dev team. When configs change, users are added, vendors integrate, new exploits emerge, privileges are revoked, or patches deploy, the underlying conditions shift.
 
-Mỗi giá trị likelihood nên đi kèm **ngày đánh giá, thời kỳ áp dụng, phiên bản, điều kiện giả định và sự kiện kích hoạt tái đánh giá**.
+Every likelihood estimate should carry an **assessment date, applicable period, version, stated assumptions, and reassessment triggers**.
 
-## 4. Phương pháp định tính
+## 4. Qualitative Methods
 
-Khi thiếu dữ liệu để tính xác suất đáng tin cậy, đánh giá **định tính có tiêu chí rõ** thường phù hợp hơn việc tạo phần trăm tùy ý.
+When data is lacking for reliable probability calculations, **qualitative assessment with explicit criteria** is usually preferable to inventing arbitrary percentages.
 
-### 4.1. Thang mức minh họa
+### 4.1. Illustrative Rating Scale
 
-| Mức | Tên | Căn cứ đánh giá tham khảo |
+| Level | Label | Reference Assessment Basis |
 |---|---|---|
-| **1** | Rất thấp | Kịch bản cần nhiều điều kiện hiếm; đường tiếp cận được giới hạn và các biện pháp liên quan có bằng chứng hiệu lực mạnh |
-| **2** | Thấp | Kịch bản khả thi nhưng có nhiều rào cản đáng tin, cơ hội tiếp cận hạn chế |
-| **3** | Trung bình | Có đường khả thi và cơ hội xảy ra đáng kể; kiểm soát tồn tại nhưng còn thiếu bằng chứng hoặc khoảng trống |
-| **4** | Cao | Điều kiện xảy ra tương đối dễ đạt; có điểm yếu rõ, bề mặt tiếp cận lớn hoặc kiểm soát kém hiệu quả |
-| **5** | Rất cao | Kịch bản đang xảy ra/lặp lại, hoặc có bằng chứng mạnh cho thấy sẽ dễ tái diễn trong thời kỳ xem xét |
+| **1** | Very Low | Scenario requires multiple rare conditions; access paths restricted and related controls have strong effectiveness evidence |
+| **2** | Low | Scenario feasible but faces credible barriers and limited access opportunities |
+| **3** | Medium | Feasible path and meaningful opportunity exist; controls exist but have evidence gaps or weaknesses |
+| **4** | High | Occurrence conditions relatively easy to meet; clear weakness, large exposure surface, or weak controls |
+| **5** | Very High | Scenario actively occurring/repeating, or strong evidence indicating easy recurrence during review period |
 
-**Thang này là ví dụ học tập**, không phải chuẩn xác suất phổ quát. Tổ chức phải định nghĩa các mốc dựa trên loại sự kiện, thời hạn và dữ liệu thực tế. Không gán mặc định “Cao = 70%” nếu phương pháp nội bộ chưa được hiệu chuẩn.
+**This scale is an educational example**, not a universal probability standard. Organizations must define milestones based on event types, timeframes, and real data. Never default to "High = 70%" unless internal methodology has been calibrated.
 
-### 4.2. Một quy trình chấm likelihood có thể kiểm tra
+### 4.2. An Auditable Likelihood Scoring Process
 
-1. Viết một **risk statement** đầy đủ sự kiện, ranh giới, hậu quả và kỳ xem xét.
-2. Liệt kê các **điều kiện cần** và bề mặt phơi bày.
-3. Thu thập dấu vết về **cơ hội, điểm yếu, hành vi đe dọa** và **kiểm soát đang hoạt động**.
-4. Chọn mức phù hợp với **tiêu chí đã ban hành**; nếu thiếu bằng chứng, nêu rõ giả định.
-5. Ghi ít nhất một **căn cứ thuận** và một **căn cứ phản biện** cho điểm số để giảm thiên lệch xác nhận.
-6. Ghi **độ tin cậy (confidence)** riêng với likelihood và đánh dấu nhu cầu kiểm thử bổ sung.
-7. Được risk owner và bên chuyên môn phù hợp rà soát; chuyển cấp nếu đánh giá thay đổi mức rủi ro quan trọng.
+1. Write a **risk statement** specifying event, boundaries, consequences, and review period.
+2. List **necessary preconditions** and exposure surfaces.
+3. Gather evidence on **opportunity, weaknesses, threat activity**, and **active controls**.
+4. Select the level matching **published criteria**; where evidence is missing, state assumptions clearly.
+5. Document at least one **supporting argument** and one **counter-argument** for the rating to mitigate confirmation bias.
+6. Record **confidence** separately from likelihood and flag needs for additional testing.
+7. Have it reviewed by the risk owner and relevant specialists; escalate if the assessment shifts a critical risk level.
 
-Ví dụ: một endpoint yêu cầu đăng nhập, đã có báo cáo pentest tái hiện lỗi IDOR, hệ thống chứa dữ liệu khách hàng và chưa có kiểm thử sửa lỗi. Tổ chức có thể tạm đánh giá likelihood **Cao** vì đường khai thác rõ. Tuy nhiên, cần ghi rõ chưa có số liệu cơ hội khai thác thực tế và kênh logging chưa đầy đủ; **confidence chỉ có thể ở mức Trung bình**, thay vì diễn đạt “gần như chắc chắn”.
+Example: an endpoint requires login, a pentest report reproduced an IDOR flaw, the system holds customer data, and the fix has not been tested. The organization may tentatively rate likelihood **High** due to a clear exploit path. However, note the lack of real exploitation-opportunity metrics and incomplete logging; **confidence can only be Medium**, rather than claiming "near certainty."
 
-### 4.3. Khi dùng ma trận rủi ro
+### 4.3. Using Risk Matrices
 
-Một ma trận thường ghép mức likelihood với **impact** để hỗ trợ ưu tiên xử lý. Ví dụ minh họa:
+A matrix typically pairs likelihood with **impact** to guide remediation priority. Illustrative example:
 
-| Kịch bản | Likelihood | Impact | Quyết định cần xem xét |
+| Scenario | Likelihood | Impact | Decision to Consider |
 |---|---|---|---|
-| Truy cập trái phép hóa đơn đối tác qua IDOR | Cao | Cao | Ưu tiên khắc phục, kiểm tra phạm vi ảnh hưởng và chuyển cấp phù hợp |
-| Log debug bị mất ở một chức năng ít quan trọng | Trung bình | Thấp | Tối ưu giám sát theo mức ưu tiên |
-| Lỗi hiếm có thể gây mất toàn bộ dữ liệu kế toán | Thấp | Rất cao | Cần đánh giá sâu và kiểm soát phục hồi dù likelihood thấp |
+| Unauthorized partner invoice access via IDOR | High | High | Prioritize remediation, check impact scope, and escalate appropriately |
+| Debug logs lost on a low-criticality feature | Medium | Low | Optimize monitoring per priority |
+| Rare bug capable of wiping all accounting data | Low | Very High | Requires deep assessment and recovery controls despite low likelihood |
 
-Nếu tổ chức quy đổi mức 1–5 thành điểm rồi nhân `Likelihood × Impact`, kết quả chỉ là **chỉ số xếp hạng do quy ước**. Thang thứ bậc không tự trở thành đại lượng đo chính xác; không dùng “4 × 5 = 20” như thể chứng minh được xác suất hay mức tổn thất bằng tiền.
+If an organization maps levels 1–5 to scores and multiplies `Likelihood × Impact`, the output is strictly a **convention-based ranking index**. Ordinal scales do not become precise measurements; do not use "4 × 5 = 20" as proof of probability or monetary loss.
 
-## 5. Phương pháp định lượng: khi nào và tính như thế nào?
+## 5. Quantitative Methods: When and How to Calculate?
 
-Ước lượng định lượng có thể hữu ích khi quyết định phụ thuộc nhiều vào chênh lệch xác suất, chi phí hoặc hiệu quả kiểm soát. Nhưng **đầu vào phải có căn cứ**, đặc biệt với các sự cố hiếm hoặc thay đổi nhanh.
+Quantitative estimation can be useful when decisions hinge heavily on probability differences, costs, or control efficacy. However, **inputs must be grounded**, especially for rare or fast-changing incidents.
 
-### 5.1. Xác suất có ít nhất một lần thành công
+### 5.1. Probability of At Least One Success
 
-Giả sử có `n` cơ hội thử độc lập trong một năm và xác suất thành công của **mỗi** cơ hội là `p`, không đổi trong khoảng đánh giá. Khi đó:
-
-```text
-P(ít nhất một lần thành công) = 1 - (1 - p)^n
-```
-
-**Ví dụ hoàn toàn giả định:** Có 40 cơ hội thử có ý nghĩa trong 12 tháng và mỗi lần có xác suất thành công 1% (`p = 0,01`). Mô hình cho:
+Suppose there are `n` independent attempt opportunities in a year and the success probability of **each** opportunity is `p`, constant over the assessment period. Then:
 
 ```text
-P(ít nhất một lần thành công)
-  = 1 - (1 - 0,01)^40
-  = 1 - 0,99^40
-  ≈ 33,1%
+P(at least one success) = 1 - (1 - p)^n
 ```
 
-Con số **33,1%** là *kết quả từ giả định minh họa*, không phải tỷ lệ xảy ra được quan sát hay mức rủi ro mặc định của API.
+**Purely hypothetical example:** There are 40 meaningful attempt opportunities in 12 months, each with a 1% success probability (`p = 0.01`). The model yields:
 
-Thử kiểm tra độ nhạy nếu vẫn giữ giả định 40 cơ hội độc lập:
+```text
+P(at least one success)
+  = 1 - (1 - 0.01)^40
+  = 1 - 0.99^40
+  ≈ 33.1%
+```
 
-| Xác suất thành công mỗi lần thử (giả định) | Khả năng có ít nhất một lần trong 40 cơ hội |
+The **33.1%** figure is a *result from illustrative assumptions*, not an observed occurrence rate or default API risk level.
+
+Checking sensitivity while holding 40 independent opportunities constant:
+
+| Success Probability per Attempt (Assumed) | Chance of At Least Once in 40 Opportunities |
 |---|---|
-| 0,2% | Khoảng 7,7% |
-| 1,0% | Khoảng 33,1% |
-| 3,0% | Khoảng 70,4% |
+| 0.2% | About 7.7% |
+| 1.0% | About 33.1% |
+| 3.0% | About 70.4% |
 
-Thay đổi tương đối nhỏ ở `p` có thể dẫn tới kết quả khác nhiều. Nếu không có căn cứ vững cho `p`, **không nên công bố một con số duy nhất với nhiều chữ số thập phân** như thể đã đo được thực tế.
+Relatively small shifts in `p` yield vastly different outcomes. Without solid grounding for `p`, **do not publish a single number with multiple decimal places** as if measured in reality.
 
-**Giới hạn mô hình:**
+**Model limitations:**
 
-- Các lần thử có thể **phụ thuộc**: sau lần thành công đầu tiên, kẻ tấn công có thể tự động mở rộng khai thác.
-- Xác suất thành công không nhất thiết cố định: phiên bản ứng dụng, quyền truy cập và kiểm soát có thể đổi trong kỳ.
-- Không phải request nào cũng là “một cơ hội tấn công có ý nghĩa”; đếm sai mẫu số làm lệch kết quả.
-- Không thể tự suy ra `p` chỉ từ số test pass/fail trong môi trường kiểm thử, nhất là khi test case được chọn có chủ đích.
+- Attempts may be **dependent**: after the first success, an attacker may automate expanded exploitation.
+- Success probability is not necessarily constant: app versions, permissions, and controls can change mid-period.
+- Not every request is a "meaningful attack opportunity"; miscounting the denominator skews results.
+- You cannot infer `p` solely from test pass/fail counts in a test environment, especially when test cases are deliberately chosen.
 
-### 5.2. Mô hình tần suất Poisson
+### 5.2. Poisson Frequency Model
 
-Nếu số sự kiện có thể được xấp xỉ bởi một quá trình Poisson với **cường độ trung bình** `λ` sự kiện trong mỗi năm, thì:
-
-```text
-P(có ít nhất một sự kiện trong t năm) = 1 - exp(-λ × t)
-```
-
-Ví dụ thuần túy minh họa: giả định cường độ `λ = 0,2` sự kiện/năm và điều kiện ổn định, khả năng có ít nhất một sự kiện trong một năm ≈ **18,1%**. Không thể lấy cường độ đó từ “tổ chức đã từng có một sự cố trong năm năm” mà bỏ qua mức độ thiếu dữ liệu và thay đổi điều kiện quan sát.
-
-Poisson yêu cầu các giả định phù hợp về quá trình phát sinh sự kiện và cường độ tương đối ổn định trong phạm vi mô hình. Các chiến dịch tấn công có xu hướng **tập trung theo đợt**, hoặc sự kiện bị kích hoạt bởi một thay đổi hệ thống, có thể không phù hợp với mô hình này. Khi đó nên mô hình theo từng kịch bản/giai đoạn hoặc dùng khoảng ước lượng thận trọng.
-
-### 5.3. Ước lượng chuỗi điều kiện
-
-Đối với một cơ hội riêng lẻ, quy tắc xác suất có điều kiện có thể biểu diễn:
+If event counts can be approximated by a Poisson process with **average rate** `λ` events per year, then:
 
 ```text
-P(truy cập trái phép thành công)
- = P(có cơ hội tiếp cận)
- × P(đường khai thác khả thi | có cơ hội)
- × P(kiểm soát không chặn | có cơ hội, đường khai thác khả thi)
+P(at least one event in t years) = 1 - exp(-λ × t)
 ```
 
-Đây là **quy tắc phân rã theo điều kiện**, không giả định ba sự kiện độc lập. Từng thành phần phải có định nghĩa và nguồn dữ liệu phù hợp. Nếu thiếu dữ liệu, nên thể hiện khoảng giá trị, kịch bản tốt–trung bình–xấu hoặc giữ kết luận định tính.
+Purely illustrative example: assuming rate `λ = 0.2` events/year under stable conditions, the chance of at least one event in one year ≈ **18.1%**. One cannot derive that rate from "the organization had one incident in five years" while ignoring missing data and shifting observation conditions.
 
-### 5.4. Bài học về mẫu số, quan sát thiếu và base rate
+Poisson modeling requires appropriate assumptions about event-generation processes and relatively stable intensity within model scope. Attack campaigns that **cluster in bursts**, or events triggered by a system change, may violate this model. In such cases, model by scenario/phase or use conservative intervals.
 
-Giả sử dashboard ghi nhận **0 sự cố** trong 12 tháng. Kết luận “likelihood = 0%” là sai vì:
+### 5.3. Conditional Chain Estimation
 
-- Có thể không có đủ cơ hội để quan sát sự kiện.
-- Hệ thống log không ghi lại hoặc không phân biệt được hành vi thành công.
-- Sự kiện xảy ra ngoài vùng giám sát hoặc không được báo cáo.
-- Thời gian quan sát quá ngắn đối với sự kiện hiếm.
-- Điều kiện tương lai khác quá khứ: bản mới, số người dùng mới hoặc kỹ thuật khai thác mới.
+For a single opportunity, the conditional probability rule can be expressed as:
 
-Muốn suy luận từ tỷ lệ quan sát, phải biết **đơn vị mẫu và mẫu số**: bao nhiêu giao dịch, lượt thử có ý nghĩa, thiết bị, thay đổi cấu hình hoặc “system-years” thực sự được theo dõi. Dữ liệu “không ghi nhận sự cố” hữu ích hơn khi kèm **độ bao phủ phát hiện** và điều kiện thu thập.
+```text
+P(successful unauthorized access)
+ = P(access opportunity exists)
+ × P(exploit path feasible | opportunity exists)
+ × P(controls fail to block | opportunity exists, exploit path feasible)
+```
 
-## 6. Dựa vào bằng chứng nào để đánh giá?
+This is a **conditional decomposition rule**, not an assumption that the three events are independent. Each term requires proper definition and data sources. Where data is missing, present ranges, best–baseline–worst scenarios, or retain qualitative conclusions.
 
-Không có một nguồn đơn lẻ đủ cho mọi kịch bản. Chương trình security assurance cần **đối chiếu nhiều nguồn**, đánh giá nguồn có thực sự đo điều cần đo hay không và ghi lại giới hạn.
+### 5.4. Lessons on Denominators, Missing Observations, and Base Rates
 
-| Nguồn bằng chứng | Có thể hỗ trợ nhận định gì? | Không tự chứng minh điều gì? |
+Suppose a dashboard records **0 incidents** in 12 months. Concluding "likelihood = 0%" is wrong because:
+
+- There may not have been enough opportunities to observe the event.
+- Logging failed to record or distinguish successful actions.
+- Events occurred outside monitored areas or went unreported.
+- The observation window was too short for rare events.
+- Future conditions differ from the past: new releases, new users, or new exploit techniques.
+
+To infer from observed rates, you must know the **sample unit and denominator**: how many transactions, meaningful attempts, devices, config changes, or "system-years" were actually monitored. "Zero incidents recorded" is far more useful when paired with **detection coverage** and collection conditions.
+
+## 6. What Evidence Grounds the Assessment?
+
+No single source suffices for every scenario. A security assurance program must **triangulate multiple sources**, evaluate whether each source actually measures what is needed, and document limitations.
+
+| Evidence Source | What Judgment Can It Support? | What Does It Not Prove on Its Own? |
 |---|---|---|
-| **Threat model, asset inventory, data flow** | Cơ hội tiếp cận, đường đi, giả định về tác nhân và kiểm soát | Xác suất tấn công thành công theo phần trăm |
-| **Review code/config, pentest, security test** | Đường khai thác khả thi; kiểm soát chặn được một nhóm trường hợp cụ thể | Tần suất khai thác thực tế trong toàn bộ kỳ đánh giá |
-| **Production access log, WAF/IDS alert** | Hoạt động bị phát hiện, biến động thử tấn công và độ bao phủ theo cấu hình | Mọi hành vi thành công, nhất là khi thiếu telemetry |
-| **Incident record, postmortem** | Sự kiện đã xảy ra, nguyên nhân gốc, điểm yếu và hậu quả | Tương lai sẽ lặp lại đúng tần suất đó |
-| **Vulnerability intelligence / advisories** | Xu hướng phơi bày, khai thác hoặc biện pháp khắc phục theo thông tin đã kiểm chứng | Tổ chức chắc chắn đang bị tấn công vào đúng đường đó |
-| **Access review, patch/change record** | Phạm vi quyền và thay đổi mức phơi bày, trạng thái kiểm soát | Hiệu quả của kiểm soát nếu chưa thử hành vi thực tế |
-| **Restore/recovery, replay, chaos/fault-injection test** | Mức chống chịu với tình huống lỗi đã kiểm thử | Mọi điều kiện lỗi và sự cố ngoài môi trường thử nghiệm |
-| **Báo cáo assurance của nhà cung cấp** | Kiểm soát và phạm vi đã được nhà cung cấp/bên thứ ba đánh giá | Các cấu hình và kiểm soát thuộc trách nhiệm khách hàng |
+| **Threat model, asset inventory, data flows** | Access opportunities, paths, assumptions about actors and controls | Percentage probability of successful attack |
+| **Code/config reviews, pentests, security tests** | Feasible exploit paths; control blocks a specific set of test cases | Real-world exploitation frequency across the entire assessment period |
+| **Production access logs, WAF/IDS alerts** | Detected activity, attempt trends, and coverage per configuration | All successful behavior, especially when telemetry is lacking |
+| **Incident records, postmortems** | Occurred events, root causes, weaknesses, and consequences | Future recurrence at the exact same frequency |
+| **Vulnerability intelligence / advisories** | Exposure trends, exploitation activity, or remediations per verified intel | That the organization is definitely being attacked via that exact path |
+| **Access reviews, patch/change records** | Privilege scope, exposure changes, control status | Control effectiveness if actual runtime behavior is untested |
+| **Restore/recovery, replay, chaos/fault-injection tests** | Resilience against tested failure scenarios | All failure modes and incidents outside test environments |
+| **Vendor assurance reports** | Controls and scope evaluated by vendor/third party | Customer-side configurations and controls |
 
-### 6.1. Chất lượng bằng chứng
+### 6.1. Evidence Quality
 
-Hỏi các câu sau trước khi dùng một bằng chứng để nâng hoặc hạ likelihood:
+Ask these questions before using evidence to raise or lower likelihood:
 
-1. **Nguồn có tin cậy?** Ai tạo, ai kiểm tra, có độc lập với người triển khai hay không?
-2. **Đúng phạm vi?** Có bao gồm hệ thống, môi trường, phiên bản, đường API, vùng triển khai và nhóm người dùng đang đánh giá?
-3. **Đủ mới?** Bằng chứng có trước hay sau thay đổi quan trọng, bản vá, chuyển vendor hoặc sự cố?
-4. **Đủ độ bao phủ?** Có một đường lỗi cũ, batch job hoặc ngoại lệ không được kiểm thử?
-5. **Đủ tính toàn vẹn?** Có kiểm soát quyền sửa, lịch sử thay đổi và cách truy vết để phục vụ audit?
-6. **Có thể tái hiện?** Có kịch bản, bộ dữ liệu, tiêu chí đạt và kết quả cần thiết để bên khác kiểm tra lại?
+1. **Reliable source?** Who generated it, who checked it, and are they independent from the implementer?
+2. **Right scope?** Does it cover the system, environment, version, API routes, deployment regions, and user groups under review?
+3. **Current enough?** Predates or postdates major changes, patches, vendor migrations, or incidents?
+4. **Sufficient coverage?** Are legacy error paths, batch jobs, or exceptions left untested?
+5. **Sufficient integrity?** Are there edit controls, change histories, and auditability trails?
+6. **Reproducible?** Are scenarios, datasets, pass criteria, and results sufficient for another party to re-verify?
 
-**Một số trường hợp không được coi là bằng chứng mạnh:** ảnh chụp màn hình “Passed” không rõ build, một CVSS score đơn lẻ, lời khẳng định “chưa từng bị tấn công”, dashboard thiếu thông tin mất log hoặc quyết định quản lý không có đánh giá kỹ thuật hỗ trợ.
+**Cases that do not constitute strong evidence:** a "Passed" screenshot without a build ID, a standalone CVSS score, assertions of "never been attacked," dashboards hiding log dropouts, or management sign-offs lacking technical evaluation support.
 
-### 6.2. Confidence khác likelihood
+### 6.2. Confidence Differs from Likelihood
 
-Nên ghi **độ tin cậy của đánh giá** riêng:
+Document **assessment confidence** separately:
 
-| Confidence | Tình trạng bằng chứng gợi ý | Cách báo cáo |
+| Confidence | Suggested Evidence Condition | How to Report |
 |---|---|---|
-| **Cao** | Kịch bản rõ; bằng chứng đúng phiên bản, có kiểm thử phù hợp, dữ liệu giám sát đủ và được kiểm chứng | Nêu mức likelihood cùng cơ sở và những giới hạn còn lại |
-| **Trung bình** | Có một số bằng chứng trực tiếp nhưng còn giả định hoặc thiếu một đường chạy | Nêu rõ phần chưa bao phủ và thời điểm dự kiến bổ sung |
-| **Thấp** | Chủ yếu dựa trên nhận định chuyên gia, dữ liệu lịch sử ít hoặc telemetry không đáng tin | Dùng khoảng/kịch bản thận trọng và ưu tiên thu thập bằng chứng |
+| **High** | Clear scenario; version-matched evidence, suitable tests, sufficient verified monitoring data | State likelihood alongside basis and remaining limits |
+| **Medium** | Some direct evidence exists, but assumptions remain or a runtime path is missing | Clearly state uncovered areas and target timeline to supplement |
+| **Low** | Relies mainly on expert opinion, sparse historical data, or unreliable telemetry | Use conservative ranges/scenarios and prioritize evidence collection |
 
-Ví dụ **Likelihood cao, confidence thấp** là hoàn toàn có thể: hệ thống mở rộng công khai và có báo cáo lỗi, nhưng tổ chức chưa xác minh được phiên bản đang chạy và thiếu log. Không được tự hạ likelihood chỉ vì thiếu thông tin; thay vào đó cần đánh giá thận trọng và xác minh thêm.
+For example, **High likelihood, Low confidence** is entirely plausible: a system is broadly public-facing with bug reports, yet the organization has not verified the running version and lacks logs. Never lower likelihood simply due to missing information; instead, assess conservatively and verify further.
 
-## 7. Likelihood vốn có và likelihood còn lại
+## 7. Inherent Likelihood and Residual Likelihood
 
-Trong quản lý rủi ro, thường cần nêu **mức trước khi xét hiệu quả kiểm soát** và **mức sau khi xét những kiểm soát thực tế đang hoạt động**. Tùy phương pháp của tổ chức, các thuật ngữ có thể là *inherent likelihood* và *residual likelihood*; phải ghi rõ giả định nền của phép so sánh.
+In risk management, it is often necessary to state **the level before considering control effectiveness** and **the level after considering actually operating controls**. Depending on organizational methodology, terms may be *inherent likelihood* and *residual likelihood*; always document the baseline assumptions of the comparison.
 
-### 7.1. Ví dụ xuyên suốt: lỗ hổng truy cập chéo hóa đơn
+### 7.1. End-to-End Example: Cross-Invoice Access Vulnerability
 
-**Bối cảnh:** Một API cho phép doanh nghiệp tải hóa đơn theo `invoiceId`. Ở phiên bản ban đầu, server xác thực người dùng nhưng không kiểm tra `invoiceId` có thuộc doanh nghiệp đó không.
+**Context:** An API lets businesses download invoices by `invoiceId`. Initially, the server authenticates users but fails to check whether `invoiceId` belongs to their company.
 
-| Nội dung | Trước khắc phục | Sau khắc phục và xác minh |
+| Aspect | Before Remediation | After Remediation and Verification |
 |---|---|---|
-| **Đường xảy ra sự kiện** | Tài khoản hợp lệ thay `invoiceId` để tải hóa đơn của đơn vị khác | API kiểm tra quyền theo doanh nghiệp đối với từng hóa đơn |
-| **Cơ hội tiếp cận** | Endpoint mở cho toàn bộ tài khoản đối tác | Vẫn mở cho đối tác hợp lệ; việc tiếp cận chưa biến mất |
-| **Bằng chứng điểm yếu/kiểm soát** | Pentest tái hiện được truy cập chéo; review xác nhận thiếu authorization | Test âm từ nhiều vai trò trả từ chối, review policy, đối chiếu bản production |
-| **Likelihood đánh giá** | Có thể xếp **Cao** nếu phù hợp tiêu chí nội bộ | Có thể giảm sau khi kiểm chứng độ bao phủ; **không tự gán bằng 0** |
-| **Bất định còn lại** | Chưa biết hoạt động khai thác và phạm vi các tuyến cũ | Cần kiểm tra batch/API cũ, trạng thái cấu hình, log và regression |
-| **Việc của risk owner** | Ưu tiên khắc phục, kiểm tra hệ quả và phương án giảm rủi ro tạm thời | Xem bằng chứng rồi quyết định đánh giá lại rủi ro theo thẩm quyền |
+| **Event pathway** | Valid account alters `invoiceId` to download another company's invoice | API enforces company-level authorization per invoice |
+| **Access opportunity** | Endpoint open to all partner accounts | Still open to valid partners; reachability has not vanished |
+| **Weakness/control evidence** | Pentest reproduced cross-access; review confirmed missing authz | Negative tests across roles return denials, policy review, production reconciliation |
+| **Assessed likelihood** | Could be rated **High** if aligned with internal criteria | May decrease after verifying coverage; **never set to 0 automatically** |
+| **Remaining uncertainty** | Unknown prior exploitation activity and legacy route scope | Must verify legacy batches/APIs, config state, logs, and regressions |
+| **Risk owner's job** | Prioritize fix, check impact, and interim risk-reduction measures | Review evidence and decide risk reassessment per authority |
 
-Trong ví dụ này, việc chỉ có pull request đã merge **chưa phải** bằng chứng hiệu quả của kiểm soát trên production. Không nên cập nhật likelihood còn lại dựa trên kế hoạch hoặc lời hứa.
+In this example, merely having a merged pull request **is not** evidence of control effectiveness in production. Do not update residual likelihood based on plans or promises.
 
-### 7.2. Kiểm soát nào thay đổi likelihood, kiểm soát nào thay đổi impact?
+### 7.2. Which Controls Change Likelihood, and Which Change Impact?
 
-| Kiểm soát | Tác động thường gặp với kịch bản đã định nghĩa |
+| Control | Typical Effect on Defined Scenario |
 |---|---|
-| Loại bỏ endpoint có lỗi | Có thể loại bỏ một đường gây sự kiện, làm giảm likelihood cho đường đó |
-| Server-side authorization đúng đối tượng | Có thể làm giảm xác suất truy cập ngoài quyền thành công |
-| Rate limiting | Có thể giảm số cơ hội thử trong kỳ; **không sửa logic phân quyền sai** |
-| Phát hiện gian lận và chặn giao dịch trước khi hoàn tất | Có thể giảm xác suất giao dịch gian lận thành công nếu thực sự chặn kịp |
-| Cảnh báo sau khi dữ liệu đã bị đọc | Chủ yếu hỗ trợ phát hiện và giảm phạm vi/tác động về sau; không đảo ngược lần lộ đầu tiên |
-| Backup và restore | Chủ yếu giảm thời gian mất dữ liệu, thời gian ngừng hoặc tổn thất; không nhất thiết ngăn sự kiện xóa dữ liệu |
-| Mã hóa dữ liệu ở trạng thái lưu trữ | Có thể làm giảm khả năng đọc dữ liệu từ thiết bị/lưu trữ bị mất; không thay thế kiểm soát quyền ở API |
+| Removing the flawed endpoint | Can eliminate one event path, reducing likelihood for that path |
+| Proper object-level server-side authorization | Can lower probability of successful unauthorized access |
+| Rate limiting | Can reduce attempt opportunities per period; **does not fix flawed authorization logic** |
+| Fraud detection blocking transactions before completion | Can reduce probability of successful fraudulent transactions if truly timely |
+| Alerting after data has been read | Mainly aids detection and reduces subsequent scope/impact; cannot undo the first exposure |
+| Backup and restore | Mainly reduces data loss window, downtime, or loss; does not necessarily prevent data deletion events |
+| Encryption at rest | Can reduce likelihood of reading data from lost media/storage; does not replace API access controls |
 
-Đánh giá *residual likelihood* phải ghi rõ **sự kiện mục tiêu không thay đổi** và kiểm soát giảm mắt xích nào. Nếu thay đổi định nghĩa sự kiện, cần đánh giá mới để tránh so sánh hai đại lượng khác nhau.
+A *residual likelihood* assessment must verify that **the target event definition remains unchanged** and note which chain link the control reduces. Changing the event definition requires a fresh assessment to avoid comparing two different quantities.
 
-## 8. Quy trình assurance cho kết luận likelihood
+## 8. Assurance Process for Likelihood Conclusions
 
-Một quy trình thực tế cần liên kết bằng chứng kỹ thuật với quyết định quản trị:
+A practical workflow links technical evidence to governance decisions:
 
 ```mermaid
 flowchart TD
-    A["Xác định mục tiêu, tài sản,<br/>sự kiện và kỳ xem xét"] --> B["Thu thập exposure,<br/>threat và control evidence"]
-    B --> C["Chọn phương pháp và<br/>ước lượng likelihood"]
-    C --> D["Ghi giả định, confidence<br/>và giới hạn phạm vi"]
-    D --> E{"Có đủ căn cứ<br/>cho quyết định?"}
-    E -- "Chưa" --> F["Kiểm thử bổ sung,<br/>giám sát và đánh giá lại"]
+    A["Define objective, asset,<br/>event, and review horizon"] --> B["Gather exposure,<br/>threat, and control evidence"]
+    B --> C["Select method and<br/>estimate likelihood"]
+    C --> D["Document assumptions, confidence,<br/>and scope limitations"]
+    D --> E{"Sufficient basis<br/>for decision?"}
+    E -- "No" --> F["Additional testing,<br/>monitoring, and reassessment"]
     F --> B
-    E -- "Có" --> G["Ghép với impact,<br/>xác định mức rủi ro"]
-    G --> H["Quyết định xử lý,<br/>phân vai và theo dõi"]
-    H --> I["Triển khai, kiểm chứng<br/>hiệu quả security controls"]
+    E -- "Yes" --> G["Combine with impact,<br/>determine risk level"]
+    G --> H["Treatment decision,<br/>role assignment, and tracking"]
+    H --> I["Implement, verify<br/>security control effectiveness"]
     I --> B
 ```
 
-### 8.1. Ai chịu trách nhiệm?
+### 8.1. Who Is Accountable?
 
-| Hoạt động | Vai trò thường tham gia | Kết quả cần lưu |
+| Activity | Typical Participating Roles | Records to Retain |
 |---|---|---|
-| Định nghĩa mục tiêu và hệ quả | Business owner, risk owner, data owner | Mục tiêu, phân loại, risk statement |
-| Xác định đường xảy ra sự kiện và điểm yếu | System owner, engineering, security | Sơ đồ luồng, threat model, phát hiện kiểm thử |
-| Ước lượng likelihood và độ tin cậy | Risk analyst / security assurance phối hợp chuyên gia | Phương pháp, nguồn dữ liệu, kết luận có giả định |
-| Xác nhận mức rủi ro và phương án xử lý | Risk owner, cấp có thẩm quyền | Risk register, quyết định và lịch tái đánh giá |
-| Triển khai, vận hành security controls | Control owner, engineering/operations | Cấu hình, build/deploy, log, kết quả chạy |
-| Xác minh hiệu quả và audit | QA, security assurance, bộ phận đánh giá độc lập theo nhiệm vụ | Test report, review, finding, kết quả retest |
+| Define objectives and consequences | Business owner, risk owner, data owner | Objectives, classification, risk statement |
+| Identify event paths and weaknesses | System owner, engineering, security | Flow diagrams, threat model, test findings |
+| Estimate likelihood and confidence | Risk analyst / security assurance with specialists | Methodology, data sources, conclusions with assumptions |
+| Confirm risk level and treatment plan | Risk owner, authorized governance | Risk register, decisions, and reassessment schedule |
+| Implement and operate security controls | Control owner, engineering/operations | Configs, build/deploy records, logs, runtime results |
+| Verify effectiveness and audit | QA, security assurance, independent assessors per mandate | Test reports, reviews, findings, retest results |
 
-Risk owner phải chịu trách nhiệm về **rủi ro và phương án xử lý**, nhưng không nhất thiết tự tính xác suất; chuyên gia có thể hỗ trợ đánh giá. Người phê duyệt chấp nhận rủi ro phải đúng thẩm quyền của tổ chức, đặc biệt khi rủi ro vượt giới hạn được ủy quyền.
+The risk owner is accountable for **the risk and treatment decision**, though they need not calculate probabilities themselves; specialists can support estimation. Risk acceptance approvers must hold proper organizational authority, especially when risks exceed delegated thresholds.
 
-### 8.2. Một hồ sơ likelihood có thể truy vết
+### 8.2. A Traceable Likelihood Record
 
-Mẫu YAML sau là **dữ liệu giả lập dùng để học**; các mức đánh giá chỉ có ý nghĩa trong phương pháp và tiêu chí của tổ chức:
+The following YAML template is **synthetic data for learning**; ratings have meaning only within an organization's methodology and criteria:
 
 ```yaml
 riskId: RSK-INVOICE-021
@@ -406,75 +406,75 @@ treatment:
     - PROD-DEPLOY-RECORD-2026-12
 ```
 
-Một bản ghi tốt liên kết **risk ID → kịch bản → điểm likelihood → nguồn bằng chứng → security controls → kiểm thử → phát hiện → quyết định xử lý**. Nếu cập nhật điểm sau bản vá, nên giữ lịch sử các lần đánh giá để audit có thể hiểu tại sao mức thay đổi.
+A strong record links **risk ID → scenario → likelihood rating → evidence sources → security controls → testing → findings → treatment decision**. When updating scores after a patch, retain assessment history so audits can trace why levels changed.
 
-### 8.3. Khi nào cần đánh giá lại?
+### 8.3. When Is Reassessment Required?
 
-- Có exploit hoặc sự cố thực tế, hoặc thông tin đe dọa mới liên quan trực tiếp.
-- Triển khai/rollback bản sửa, thay đổi authorization, IAM, network exposure, feature flag hoặc API route.
-- Tăng mạnh số tài khoản, số giao dịch, mức nhạy cảm hoặc phạm vi dữ liệu.
-- Kiểm soát mất hiệu lực; giám sát không thu đủ log; thử restore hoặc test bảo mật không đạt.
-- Nhà cung cấp thay đổi cách xử lý hoặc phát hiện một vùng không thuộc phạm vi kiểm toán trước đó.
-- Ngoại lệ sắp hết hạn, rủi ro vượt ngưỡng, hoặc phương pháp/thang đo của tổ chức được hiệu chỉnh.
+- An actual exploit or incident occurs, or new directly relevant threat intelligence arrives.
+- Deployment/rollback of fixes, or changes to authorization, IAM, network exposure, feature flags, or API routes.
+- Sharp increases in account counts, transaction volume, sensitivity, or data scope.
+- Control degradation; insufficient logging; failed restore tests or security tests.
+- Vendor changes processing methods or an area previously excluded from audit scope is discovered.
+- Exceptions approach expiration, risks exceed thresholds, or organizational methodology/scales are recalibrated.
 
-Việc theo dõi cần có người chịu trách nhiệm, thời hạn, nguồn tín hiệu và cách chuyển cấp. Đánh giá “mỗi năm một lần” không đủ nếu tình trạng tấn công hoặc cấu hình thay đổi đáng kể giữa hai kỳ.
+Monitoring requires accountable owners, timelines, signal sources, and escalation paths. Reviewing "once a year" is inadequate when attack conditions or configurations shift markedly mid-cycle.
 
-## 9. Những sai lầm thường gặp
+## 9. Common Mistakes
 
-| Sai lầm | Vì sao sai | Cách khắc phục |
+| Mistake | Why It Is Wrong | How to Fix |
 |---|---|---|
-| Chỉ nói “khả năng cao” mà không định nghĩa sự kiện | Các bên có thể chấm những thứ khác nhau | Nêu sự kiện, thời hạn, phạm vi và điều kiện |
-| Lấy CVSS severity làm likelihood | Điểm nghiêm trọng lỗ hổng không phải xác suất kịch bản xảy ra | Phân tích đường khai thác, exposure, threat và control cụ thể |
-| Đếm mọi alert là sự cố thành công | Alert có thể là request bị chặn, trùng lặp hoặc false positive | Phân biệt attempt, detection, incident và event đã thành công |
-| Kết luận likelihood bằng 0 vì chưa từng có sự cố | Bỏ qua sự kiện hiếm, thiếu giám sát và điều kiện thay đổi | Ghi độ bao phủ phát hiện, bất định và căn cứ bổ sung |
-| Hạ likelihood ngay khi có ticket “fixed” | Chưa chứng minh thay đổi đã chạy và kiểm soát hiệu quả | Đối chiếu bản triển khai, test hồi quy và giám sát |
-| Nhân xác suất các mắt xích như thể độc lập | Các điều kiện thường tương quan hoặc có nguyên nhân chung | Dùng xác suất có điều kiện hoặc nêu giả định/phân tích kịch bản |
-| Dùng số thập phân rất cụ thể từ nhận định chủ quan | Tạo ảo giác chính xác | Dùng khoảng, mức định tính hoặc phân tích nhạy cảm |
-| Coi confidence thấp đồng nghĩa likelihood thấp | Trộn điều chưa biết với khả năng xảy ra | Tách mức khả năng và độ tin cậy; ưu tiên thu thập bằng chứng |
-| Coi cảnh báo sau sự kiện là phòng ngừa sự kiện đầu tiên | Nhầm tác động giảm hậu quả với giảm khả năng xảy ra | Định nghĩa mốc sự kiện và kiểm soát ảnh hưởng mắt xích nào |
-| Dùng điểm likelihood cũ cho kiến trúc mới | Điều kiện phơi bày, tác nhân và kiểm soát đã khác | Gắn đánh giá với phiên bản và trigger tái đánh giá |
+| Saying "high likelihood" without defining the event | Stakeholders may end up scoring different things | Specify event, horizon, scope, and preconditions |
+| Treating CVSS severity as likelihood | Vulnerability severity is not scenario occurrence probability | Analyze specific exploit path, exposure, threat, and controls |
+| Counting every alert as a successful incident | Alerts can be blocked attempts, duplicates, or false positives | Separate attempts, detections, incidents, and successful events |
+| Concluding likelihood is 0 due to zero prior incidents | Ignores rare events, blind spots, and changing conditions | Document detection coverage, uncertainty, and supplementary evidence |
+| Lowering likelihood upon a "fixed" ticket | Fails to prove change is running and controls work | Reconcile deployment, regression tests, and monitoring |
+| Multiplying chain probabilities as if independent | Conditions are often correlated or share common causes | Use conditional probability or state assumptions/scenario analysis |
+| Reporting hyper-specific decimals from subjective guesses | Creates an illusion of precision | Use intervals, qualitative levels, or sensitivity analysis |
+| Equating low confidence with low likelihood | Confuses unknowns with unlikeliness | Separate likelihood level from confidence; prioritize gathering evidence |
+| Treating post-event alerting as preventing the first event | Confuses impact mitigation with likelihood reduction | Define event milestones and which chain link controls affect |
+| Reusing old likelihood scores for a new architecture | Exposure, actors, and controls have changed | Bind assessments to versions and reassessment triggers |
 
-## 10. Bài tập thực hành
+## 10. Practice Exercises
 
-### Bài tập 1 — Định nghĩa sự kiện và bằng chứng
+### Exercise 1 — Defining Events and Evidence
 
-Hệ thống thanh toán có chức năng đổi tài khoản nhận tiền. Đội security phát hiện một API cho phép người dùng nội bộ sửa tài khoản nhận sau khi lệnh đã được duyệt. Hệ thống có xác thực MFA và audit log, nhưng chưa có kiểm tra quyền theo trạng thái lệnh.
+A payment system allows changing the beneficiary account. Security finds an API permitting internal users to modify the beneficiary after an order is approved. The system has MFA and audit logs, yet lacks order-state-based authorization checks.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Viết một risk statement với sự kiện và thời hạn 12 tháng.
-2. Chỉ ra ba yếu tố có thể làm likelihood tăng và ba kiểm soát có khả năng làm giảm nó.
-3. Xác định MFA và audit log thực sự ảnh hưởng đến **mắt xích nào**; tránh kết luận chung rằng đã đủ an toàn.
-4. Đề xuất bốn bằng chứng nên thu thập trước khi risk owner đánh giá lại rủi ro sau bản sửa.
+1. Write a risk statement with a specific event and a 12-month horizon.
+2. Identify three factors that could raise likelihood and three controls capable of lowering it.
+3. Determine **which chain links** MFA and audit logs actually affect; avoid generic claims of sufficient safety.
+4. Propose four pieces of evidence to collect before the risk owner reassesses the risk post-fix.
 
-**Gợi ý:** Sự kiện cần xét là **lệnh được chi đến tài khoản khác nội dung đã duyệt**, thay vì chỉ xét “có request sửa tài khoản”. Bằng chứng phải liên kết trạng thái duyệt, nội dung, quyền thao tác và phiên bản deploy.
+**Hint:** The event to evaluate is **disbursing an order to an account differing from approved details**, rather than merely "a request to edit an account." Evidence must tie approval state, payload, operation permissions, and deployed version together.
 
-### Bài tập 2 — Ước lượng xác suất với giả định minh bạch
+### Exercise 2 — Estimating Probability with Transparent Assumptions
 
-Trong một kịch bản giả định, nhóm phân tích ước tính có **20 cơ hội độc lập** mỗi năm để thực hiện một thao tác sai và xác suất thành công **2% trên mỗi cơ hội**.
+In a hypothetical scenario, analysts estimate **20 independent opportunities** per year to execute an improper action with a **2% success probability per opportunity**.
 
-**Câu hỏi:** Theo mô hình độc lập, xác suất có ít nhất một sự kiện thành công trong năm là bao nhiêu? Kết quả còn đáng tin không nếu 20 cơ hội đến từ cùng một chiến dịch tự động hoặc xác suất thay đổi sau khi tìm thấy đường khai thác?
+**Questions:** Under the independence model, what is the probability of at least one successful event in the year? Does the result remain trustworthy if the 20 opportunities come from one automated campaign or if success probability changes once an exploit path is found?
 
-**Gợi ý tính toán:** `1 - 0,98^20 ≈ 33,2%`. Giá trị này chỉ đúng trong mô hình giả định; muốn dùng để quyết định thực tế cần chứng minh nguồn của `n`, `p` và kiểm tra sự phụ thuộc.
+**Calculation hint:** `1 - 0.98^20 ≈ 33.2%`. This value holds strictly within the hypothetical model; real decisions require proving sources for `n` and `p` and checking dependencies.
 
-### Bài tập 3 — Đánh giá lại likelihood sau khắc phục
+### Exercise 3 — Reassessing Likelihood After Remediation
 
-Một lỗi IDOR đã có bản vá, bản vá được merge và bài kiểm thử trên staging đạt. Production vẫn có một API cũ chưa được đưa vào test suite; hệ thống giám sát chỉ lưu log của API mới.
+An IDOR bug has a merged patch that passed staging tests. Production still runs a legacy API excluded from the test suite; monitoring logs only the new API.
 
-**Yêu cầu:** Có thể giảm likelihood ngay chưa? Mức confidence nên được diễn đạt thế nào? Hãy lập danh sách bằng chứng còn thiếu và điều kiện để đưa ra kết luận assurance đối với **toàn bộ** luồng truy cập.
+**Tasks:** Can likelihood be reduced immediately? How should confidence be expressed? List missing evidence and conditions needed to reach an assurance conclusion across **all** access flows.
 
-**Gợi ý:** Cần xác minh bản đang chạy, tuyến cũ, feature flag, quyền theo đối tượng, test âm cho các nhóm người dùng và phạm vi log. Nếu chỉ có một phần được bảo vệ, hãy ghi giới hạn scope thay vì đưa ra kết luận chung.
+**Hint:** Verify the running build, legacy routes, feature flags, object-level permissions, negative tests across user groups, and log scope. If only part is protected, state scope limitations rather than issuing a blanket conclusion.
 
-## 11. Checklist trước khi công bố likelihood
+## 11. Pre-Publication Likelihood Checklist
 
-- **Kịch bản:** Tôi đã xác định chính xác sự kiện, mục tiêu, tài sản, môi trường và kỳ xem xét chưa?
-- **Khái niệm:** Tôi có đang nhầm likelihood với impact, mức CVSS, tần suất alert hoặc độ tin cậy không?
-- **Mô hình:** Tôi dùng mức định tính, tần suất, xác suất hay mô hình có điều kiện? Giả định độc lập/ổn định có hợp lý không?
-- **Nguồn dữ liệu:** Bằng chứng có đúng phiên bản, đúng scope, đủ mới và có thể kiểm chứng lại không?
-- **Điểm mù:** Có thiếu log, batch job, API cũ, tài khoản đặc quyền, trường hợp lỗi hiếm hoặc phụ thuộc vendor không?
-- **Kiểm soát:** Biện pháp làm giảm cơ hội, xác suất thành công hay chủ yếu giảm hậu quả? Có kết quả xác minh hiệu quả không?
-- **Bất định:** Có ghi riêng mức confidence, khoảng ước lượng, giả định và căn cứ phản biện không?
-- **Quản trị:** Risk owner có nhận được đầy đủ căn cứ, quyết định xử lý và lịch tái đánh giá chưa?
-- **Audit:** Có thể truy từ điểm likelihood tới risk statement, test/log, control owner, phiên bản triển khai và lịch sử quyết định không?
+- **Scenario:** Have I defined the exact event, objective, asset, environment, and review horizon?
+- **Concepts:** Am I confusing likelihood with impact, CVSS level, alert frequency, or confidence?
+- **Model:** Am I using qualitative levels, frequency, probability, or conditional models? Are independence/stationarity assumptions valid?
+- **Data sources:** Is evidence version-matched, properly scoped, fresh, and independently verifiable?
+- **Blind spots:** Are missing logs, batch jobs, legacy APIs, privileged accounts, rare failure modes, or vendor dependencies omitted?
+- **Controls:** Do controls reduce opportunity, per-attempt success, or primarily consequences? Are effectiveness results available?
+- **Uncertainty:** Are confidence levels, estimate ranges, assumptions, and counter-arguments recorded separately?
+- **Governance:** Has the risk owner received complete rationale, treatment decisions, and reassessment schedules?
+- **Audit:** Can someone trace from the likelihood score back to the risk statement, tests/logs, control owner, deployed version, and decision history?
 
-**Điều cần ghi nhớ:** Likelihood là **ước lượng có điều kiện và có thời hạn** về khả năng một kịch bản xảy ra. Trong security assurance, một ước lượng tốt phải **có thể giải thích, kiểm tra bằng chứng và cập nhật khi hệ thống hoặc mối đe dọa thay đổi**. Coi đó là một phần của vòng quản lý rủi ro liên tục, không phải con số gắn cố định vào hệ thống.
+**Remember:** Likelihood is a **conditional, time-bound estimate** of how plausible a scenario is. In security assurance, a good estimate must be **explainable, evidence-checked, and updated whenever the system or threats change**. Treat it as part of a continuous risk management loop, not a permanent number stamped onto a system.

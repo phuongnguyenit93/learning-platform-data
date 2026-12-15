@@ -1,113 +1,113 @@
-# Lab: Bật TLS và kiểm tra certificate chain
+# Lab: Enabling TLS and Verifying the Certificate Chain
 
-**TLS (Transport Layer Security)** bảo vệ dữ liệu khi truyền giữa hai đầu kết nối bằng các cơ chế thương lượng khóa, mã hóa, kiểm tra tính toàn vẹn và xác thực danh tính theo chứng chỉ. Trong HTTPS, TLS thường xác thực **máy chủ** trước khi client gửi dữ liệu ứng dụng. Tuy nhiên, cấu hình “đã bật HTTPS” không có nghĩa client **tin đúng máy chủ**, **nhận đủ chuỗi chứng chỉ** hoặc **đường truyền đã được bảo vệ ở tất cả các chặng**.
+**TLS (Transport Layer Security)** protects data in transit between two connection endpoints through key negotiation, encryption, integrity checks, and certificate-based identity authentication. In HTTPS, TLS typically authenticates the **server** before the client sends application data. However, configuring “HTTPS enabled” does not automatically mean the client **trusts the right server**, **receives the complete certificate chain**, or **has the connection protected across every hop**.
 
-Bài thực hành thuộc chương **Dự án thực hành bảo mật mạng** của module `SECURITY_NETWORK_SECURITY`, nơi kiến thức về firewall, phân đoạn, DNS, VPN, giám sát mạng và quản trị hạ tầng được áp dụng để triển khai một dịch vụ TLS và kiểm chứng bằng chứng kỹ thuật. Trọng tâm là **bật TLS cho một endpoint lab, tạo và kiểm tra chuỗi chứng chỉ gồm Root CA → Intermediate CA → Server certificate**, thử các tình huống cấu hình sai và đưa ra tiêu chí nghiệm thu rõ ràng.
+This lab belongs to the **Network Security Lab Project** chapter of the `SECURITY_NETWORK_SECURITY` module, where knowledge of firewalls, segmentation, DNS, VPNs, network monitoring, and infrastructure management is applied to deploy a TLS service and verify technical evidence. The focus is **enabling TLS for a lab endpoint, building and verifying a certificate chain consisting of Root CA → Intermediate CA → Server certificate**, testing misconfiguration scenarios, and establishing clear acceptance criteria.
 
-> **Giới hạn an toàn:** Toàn bộ ví dụ thực hiện trên máy/lab mà bạn có quyền quản trị. Chứng chỉ và CA tự tạo chỉ dành cho môi trường học tập, không dùng làm chứng chỉ public production. Không tắt xác thực chứng chỉ bằng `curl -k`, `--insecure` hoặc “trust all” để đánh dấu bài lab thành công.
+> **Safety boundary:** All examples run on a machine/lab you are authorized to administer. Self-generated certificates and CAs are strictly for learning environments and must never be used as public production certificates. Never disable certificate verification with `curl -k`, `--insecure`, or “trust all” to mark the lab successful.
 
-## 1. Mục tiêu, đầu ra và điều kiện tiên quyết
+## 1. Objectives, Deliverables, and Prerequisites
 
-Kết thúc bài, người học cần làm được:
+By the end of the lesson, learners must be able to:
 
-1. Giải thích sự khác nhau giữa **TLS handshake**, **certificate chain**, **trust anchor** và **kiểm tra hostname**.
-2. Tạo CA gốc và CA trung gian trong phòng lab, sau đó cấp chứng chỉ server có `subjectAltName` (SAN), `serverAuth` và khóa riêng phù hợp.
-3. Cấu hình một máy chủ HTTPS chỉ cho phép TLS 1.2/1.3 trong lab, gửi đúng `leaf + intermediate`.
-4. Kiểm tra chuỗi bằng `openssl verify`, kiểm tra kết nối thực bằng `openssl s_client` và `curl` với SNI/hostname và trust store đúng.
-5. Nhận biết lỗi CA không được tin cậy, thiếu intermediate, hostname không khớp, chứng chỉ hết hạn và khóa riêng không tương ứng.
-6. Ghi lại bằng chứng, kết quả kiểm thử và kế hoạch gia hạn/rollback phù hợp vận hành an ninh mạng.
+1. Explain the difference between **TLS handshake**, **certificate chain**, **trust anchor**, and **hostname verification**.
+2. Create a Root CA and Intermediate CA in the lab, then issue a server certificate with `subjectAltName` (SAN), `serverAuth`, and an appropriate private key.
+3. Configure an HTTPS server allowing only TLS 1.2/1.3 in the lab and serving `leaf + intermediate`.
+4. Verify the chain with `openssl verify`, and test live connections with `openssl s_client` and `curl` using SNI/hostname and the proper trust store.
+5. Recognize untrusted CA errors, missing intermediates, hostname mismatches, expired certificates, and mismatched private keys.
+6. Document evidence, test results, and renewal/rollback plans suited to network security operations.
 
-### 1.1. Môi trường đề xuất
+### 1.1. Recommended Environment
 
-| Thành phần | Giá trị lab | Ghi chú |
+| Component | Lab Value | Notes |
 | --- | --- | --- |
-| Máy chủ TLS | Nginx trên Linux | Có thể thay bằng Apache, HAProxy, Envoy hoặc ingress controller; cú pháp sẽ khác. |
-| Client thử nghiệm | Cùng máy lab | Kết nối qua `127.0.0.1:8443` để không tạo lưu lượng ngoài phạm vi. |
-| Tên dịch vụ | `app.lab.test` | Miền `.test` được dành cho thử nghiệm; không cần đăng ký DNS public. |
-| Cổng HTTPS lab | TCP/8443 | Tránh cần chiếm cổng 443 của dịch vụ đang chạy. |
-| Bộ công cụ | OpenSSL, curl, Nginx | Các lệnh giả định OpenSSL phiên bản hỗ trợ `-addext`, `-verify_hostname` (ví dụ OpenSSL 1.1.1/3.x). |
-| PKI thử nghiệm | `root.crt`, `intermediate.crt`, `app.crt` và khóa riêng | Root chỉ được tin cậy cục bộ bằng `-CAfile` hoặc `--cacert` trong bài lab. |
-| Điểm bảo vệ mạng | Local loopback | Khi chuyển sang VM khác cần thêm quyền truy cập, firewall rule, DNS và log tương ứng. |
+| TLS server | Nginx on Linux | Can substitute Apache, HAProxy, Envoy, or an ingress controller; syntax will differ. |
+| Test client | Same lab host | Connects via `127.0.0.1:8443` to avoid generating out-of-scope traffic. |
+| Service name | `app.lab.test` | `.test` is reserved for testing; no public DNS registration required. |
+| Lab HTTPS port | TCP/8443 | Avoids occupying port 443 of any running service. |
+| Toolset | OpenSSL, curl, Nginx | Commands assume an OpenSSL version supporting `-addext` and `-verify_hostname` (e.g., OpenSSL 1.1.1/3.x). |
+| Test PKI | `root.crt`, `intermediate.crt`, `app.crt`, and private keys | Root is trusted only locally via `-CAfile` or `--cacert` in this lab. |
+| Network boundary | Local loopback | Moving to another VM requires access permissions, firewall rules, DNS, and corresponding logs. |
 
-**Điều kiện trước khi bắt đầu:** đã có quyền thao tác với máy Nginx, sẵn sàng khôi phục cấu hình nếu lỗi, không dùng tài khoản hoặc tên miền production, và không để khóa CA/khóa server trong Git. Đối với môi trường dùng container, có thể chạy Nginx trong container lab rồi ánh xạ TCP/8443 ra loopback thay cho cài trực tiếp.
+**Before starting:** ensure administrative access to the Nginx host, readiness to restore configs on error, no production accounts or domains used, and no CA/server private keys committed to Git. In container environments, you may run Nginx in a lab container and bind TCP/8443 to loopback instead of installing directly.
 
-### 1.2. Sơ đồ lab
+### 1.2. Lab Diagram
 
 ```mermaid
 flowchart LR
-    C["Client curl / openssl"] -->|"TLS trên 127.0.0.1:8443\nSNI=app.lab.test"| S["Nginx HTTPS"]
-    S -->|"Gửi leaf + intermediate"| C
-    C -->|"Kiểm tra chuỗi tới trust anchor"| R["Root CA được chỉ định cục bộ"]
-    I["Intermediate CA"] -->|"Ký"| L["Server certificate\nSAN=app.lab.test"]
-    R -->|"Ký"| I
-    L -->|"Cấu hình trên server"| S
+    C["Client curl / openssl"] -->|"TLS on 127.0.0.1:8443\nSNI=app.lab.test"| S["Nginx HTTPS"]
+    S -->|"Sends leaf + intermediate"| C
+    C -->|"Verifies chain to trust anchor"| R["Locally specified Root CA"]
+    I["Intermediate CA"] -->|"Signs"| L["Server certificate\nSAN=app.lab.test"]
+    R -->|"Signs"| I
+    L -->|"Configured on server"| S
 ```
 
-**Phân biệt hai hướng trong sơ đồ:** dấu mũi tên `Root → Intermediate → Leaf` biểu diễn **quan hệ ký chứng chỉ**, còn server gửi **Leaf → Intermediate** cho client. Root CA thường đã có trong kho tin cậy của client và **không cần gửi trong TLS handshake**. Trong bài lab, client được cung cấp Root CA qua tham số kiểm chứng tường minh.
+**Distinguish the two directions in the diagram:** the arrows `Root → Intermediate → Leaf` represent the **certificate signing relationship**, whereas the server sends **Leaf → Intermediate** to the client. The Root CA normally already resides in the client's trust store and **does not need to be sent in the TLS handshake**. In this lab, the client is given the Root CA via an explicit verification argument.
 
-## 2. Kiến thức nền: TLS và chuỗi chứng chỉ
+## 2. Background: TLS and Certificate Chains
 
-### 2.1. TLS mang lại những bảo đảm nào?
+### 2.1. What Guarantees Does TLS Provide?
 
-- **Bảo mật dữ liệu trên đường truyền:** dữ liệu ứng dụng sau khi thiết lập phiên TLS được mã hóa; một kẻ chỉ nhìn lưu lượng thường không thể đọc nội dung.
-- **Tính toàn vẹn:** dữ liệu bị sửa đổi trái phép trong quá trình truyền sẽ không vượt qua kiểm tra xác thực của phiên.
-- **Xác thực máy chủ:** khi dùng PKI đúng, client kiểm tra chữ ký và các điều kiện chứng chỉ, đồng thời xác minh chứng chỉ hợp lệ cho tên dịch vụ mà nó kết nối.
-- **Forward secrecy:** TLS hiện đại sử dụng cơ chế trao đổi khóa tạm thời thích hợp, giảm nguy cơ lộ lại nội dung phiên trước đó khi khóa lâu dài bị lộ.
+- **Confidentiality in transit:** application data after TLS session setup is encrypted; a passive network observer normally cannot read the content.
+- **Integrity:** unauthorized tampering in transit fails the session's integrity/authentication checks.
+- **Server authentication:** with proper PKI, the client verifies signatures and certificate constraints, and confirms the certificate is valid for the target service name.
+- **Forward secrecy:** modern TLS uses appropriate ephemeral key exchange, reducing the risk of past session decryption if a long-term key is compromised.
 
-TLS **không** tự quyết định ai được truy cập API, không thay thế firewall/VPN/IDS/IPS và không bảo vệ nội dung **sau khi đã giải mã** ở máy chủ hoặc reverse proxy. TLS xác thực client chỉ khi thiết kế có **mTLS** hoặc một cơ chế xác thực bổ sung.
+TLS **does not** decide who is authorized to call an API, does not replace firewalls/VPNs/IDS/IPS, and does not protect content **after decryption** at the server or reverse proxy. TLS authenticates the client only when **mTLS** or an additional authentication mechanism is designed.
 
-### 2.2. Leaf, Intermediate và Root
+### 2.2. Leaf, Intermediate, and Root
 
-| Thành phần | Chức năng | Thực tế triển khai |
+| Component | Role | Practical Deployment |
 | --- | --- | --- |
-| **Root CA / Trust anchor** | Điểm tin cậy ban đầu; thường tự ký, được phân phối độc lập qua hệ thống tin cậy | Private key phải được bảo vệ nghiêm ngặt; root public certificate nằm trong trust store. |
-| **Intermediate CA** | Được root (hoặc CA cấp trên) ký, dùng để ký chứng chỉ server | Server thường cần gửi chứng chỉ intermediate để client xây dựng chuỗi. |
-| **Leaf / End-entity / Server certificate** | Gắn public key server với danh tính như `app.lab.test` | Server gửi leaf trong TLS handshake và giữ kín private key tương ứng. |
+| **Root CA / Trust anchor** | Initial anchor of trust; usually self-signed, distributed independently via a trust system | Private key must be strictly protected; root public certificate sits in the trust store. |
+| **Intermediate CA** | Signed by root (or higher CA), used to sign server certificates | Server normally must send the intermediate certificate so clients can build the chain. |
+| **Leaf / End-entity / Server certificate** | Binds server public key to an identity like `app.lab.test` | Server sends leaf in the TLS handshake and keeps the matching private key secret. |
 
-Chuỗi mẫu:
+Sample chain:
 
 ```text
-Trust store của client:
+Client trust store:
   Lab Root CA                 [self-signed; CA:TRUE]
        |
-       | ký Intermediate CA
+       | signs Intermediate CA
        v
   Lab Intermediate CA         [CA:TRUE; pathLen:0]
        |
-       | ký chứng chỉ server
+       | signs server certificate
        v
   app.lab.test                [CA:FALSE; SAN=DNS:app.lab.test; EKU=serverAuth]
        ^
        |
-  Nginx gửi: app.crt + intermediate.crt
-  Nginx giữ: app.key (PRIVATE; không gửi cho client)
+  Nginx sends: app.crt + intermediate.crt
+  Nginx keeps: app.key (PRIVATE; never sent to client)
 ```
 
-Một đường kiểm tra thường gồm:
+A typical validation path checks:
 
-1. **Chữ ký và xây dựng đường chứng thực:** leaf được intermediate ký; intermediate được một CA được client tin cậy ký.
-2. **Thời hạn:** `notBefore ≤ thời gian hiện tại ≤ notAfter` trên các chứng chỉ cần thiết.
-3. **CA constraints và key usages:** intermediate phải được phép ký chứng chỉ; leaf không được đóng vai CA, phải phù hợp mục đích TLS server.
-4. **Danh tính đích:** SAN phải bao gồm đúng hostname; `CN` không nên được dùng thay SAN để xác minh tên.
-5. **Thuật toán/chính sách:** khóa, chữ ký, chính sách và độ mạnh mật mã đáp ứng client và yêu cầu tổ chức.
-6. **Trạng thái thu hồi:** nếu cần, phải có cơ chế OCSP/CRL hoặc kiểm soát vòng đời phù hợp; lệnh verify cơ bản **không tự bảo đảm đã kiểm tra thu hồi**.
+1. **Signatures and path building:** leaf is signed by intermediate; intermediate is signed by a client-trusted CA.
+2. **Validity period:** `notBefore ≤ current time ≤ notAfter` across required certificates.
+3. **CA constraints and key usages:** intermediate must be permitted to sign certs; leaf must not act as a CA and must fit TLS server usage.
+4. **Target identity:** SAN must include the exact hostname; `CN` should not substitute for SAN in hostname validation.
+5. **Algorithms/policy:** keys, signatures, policies, and cryptographic strength meet client and organizational standards.
+6. **Revocation status:** where needed, OCSP/CRL or lifecycle controls apply; a basic verify command **does not guarantee revocation was checked**.
 
-**Quan trọng:** `verify return code: 0 (ok)` không đủ để kết luận kết nối “an toàn toàn diện” nếu lệnh đã bỏ qua hostname, dùng CA không phù hợp, hoặc chưa xét revocation/môi trường thực. Cần kiểm tra đúng danh tính dịch vụ và phạm vi bảo vệ.
+**Important:** `verify return code: 0 (ok)` is insufficient to conclude a connection is “completely secure” if the command skipped hostname verification, used an inappropriate CA, or ignored revocation/environment context. Always verify the exact service identity and protection scope.
 
-### 2.3. SNI và SAN không phải một thứ
+### 2.3. SNI and SAN Are Not the Same Thing
 
-- **SNI (Server Name Indication):** client khai báo hostname cần truy cập khi bắt đầu handshake (trong ngữ cảnh TLS thông thường), giúp server chọn đúng certificate/virtual host.
-- **SAN (Subject Alternative Name):** danh sách danh tính được CA xác nhận trong chứng chỉ; client kiểm tra hostname yêu cầu có khớp SAN hay không.
+- **SNI (Server Name Indication):** the client declares the target hostname when starting the handshake (in standard TLS), helping the server select the right certificate/virtual host.
+- **SAN (Subject Alternative Name):** the list of identities attested by the CA inside the certificate; the client checks whether the requested hostname matches the SAN.
 
-SNI giúp **chọn** chứng chỉ, SAN giúp **xác minh** chứng chỉ. Một server có thể trả đúng certificate theo SNI nhưng certificate vẫn hết hạn, thiếu intermediate hoặc không được client tin cậy.
+SNI helps **select** a certificate; SAN helps **verify** a certificate. A server can return the right certificate via SNI while that certificate is still expired, missing an intermediate, or untrusted by the client.
 
-## 3. Chuẩn bị khóa và chứng chỉ trong phạm vi lab
+## 3. Preparing Keys and Certificates Within Lab Scope
 
-Tất cả lệnh trong phần này chạy ở một **thư mục thử nghiệm riêng**, trên Linux có OpenSSL và quyền tạo file. Ví dụ dùng RSA để thuận tiện với nhiều môi trường; triển khai thật nên chọn thuật toán, kích thước khóa và thời hạn theo chính sách hiện hành.
+All commands in this section run in a **dedicated test directory** on Linux with OpenSSL and file creation permissions. The example uses RSA for broad compatibility; real deployments should choose algorithms, key sizes, and lifetimes per current policy.
 
-**Không đưa `root.key`, `intermediate.key`, `app.key`, file `*.srl` hoặc file CSR có nội dung nhạy cảm vào repository công khai.** Có thể lưu chứng chỉ public phục vụ kiểm thử, nhưng khóa riêng vẫn phải được bảo vệ.
+**Never commit `root.key`, `intermediate.key`, `app.key`, `*.srl` files, or CSRs with sensitive details to public repositories.** Public certificates may be stored for testing, while private keys must remain protected.
 
-### Bước 1 — Tạo thư mục với quyền file chặt
+### Step 1 — Create a Directory with Tight File Permissions
 
 ```bash
 umask 077
@@ -115,9 +115,9 @@ mkdir -p "$HOME/tls-lab"
 cd "$HOME/tls-lab"
 ```
 
-`umask 077` giúp các file mới mặc định không cho người dùng khác đọc. CA root ở môi trường production nên có quản lý khóa chuyên dụng (HSM/offline root, quy trình cấp phát được kiểm soát); ở đây chỉ mô phỏng trong lab.
+`umask 077` prevents other users from reading newly created files by default. Production Root CAs need dedicated key management (HSM/offline root, audited issuance procedures); here we simulate inside the lab.
 
-### Bước 2 — Tạo Root CA của lab
+### Step 2 — Create the Lab Root CA
 
 ```bash
 openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 \
@@ -130,16 +130,16 @@ openssl req -new -x509 -sha256 -days 365 \
   -addext "keyUsage=critical,keyCertSign,cRLSign"
 ```
 
-Giải thích:
+Explanation:
 
-- `root.key` là private key của CA gốc; **không cài khóa này lên web server**.
-- `root.crt` là chứng chỉ public tự ký, đóng vai trust anchor chỉ khi client **được cấu hình tin cậy**.
-- `CA:TRUE` và `keyCertSign` cho phép CA ký chứng chỉ.
-- `pathlen:1` của root cho phép tối đa một lớp CA trung gian không tự phát hành bên dưới theo ràng buộc này; intermediate tiếp theo sẽ dùng `pathlen:0`.
+- `root.key` is the Root CA's private key; **never install this key on the web server**.
+- `root.crt` is the self-signed public certificate, acting as trust anchor only when the client **is explicitly configured to trust it**.
+- `CA:TRUE` and `keyCertSign` allow the CA to sign certificates.
+- `pathlen:1` on the root allows at most one subordinate CA layer beneath it under this constraint; the intermediate will use `pathlen:0`.
 
-Một CA tự ký không tự động được trình duyệt/curl tin cậy. **Không** nhập Root CA thử nghiệm vào trust store toàn hệ thống chỉ để lệnh curl thành công; truyền nó bằng tham số kiểm chứng trong bài lab sẽ ít ảnh hưởng hệ thống hơn.
+A self-signed CA is not automatically trusted by browsers or curl. **Do not** import a test Root CA into the system-wide trust store just to make curl pass; passing it via an explicit verification parameter in the lab avoids polluting the host system.
 
-### Bước 3 — Tạo Intermediate CA và xin Root ký
+### Step 3 — Create the Intermediate CA and Have Root Sign It
 
 ```bash
 openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 \
@@ -162,9 +162,9 @@ openssl x509 -req -sha256 -days 120 \
   -out intermediate.crt -extfile intermediate.ext
 ```
 
-`intermediate.crt` là CA certificate được ký bởi root. `pathlen:0` giới hạn intermediate **không được cấp tiếp một subordinate CA**, nhưng vẫn có thể ký leaf. Các file serial do OpenSSL tạo phải được quản lý nếu thực hiện cấp nhiều chứng chỉ; trong phòng lab nhỏ này chỉ tạo một certificate của mỗi cấp.
+`intermediate.crt` is the CA certificate signed by root. `pathlen:0` prevents the intermediate **from issuing another subordinate CA**, while still allowing it to sign leaf certificates. Serial files created by OpenSSL must be managed if issuing multiple certificates; this small lab issues one certificate per tier.
 
-### Bước 4 — Tạo khóa và CSR cho máy chủ HTTPS
+### Step 4 — Create the Key and CSR for the HTTPS Server
 
 ```bash
 openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 \
@@ -189,31 +189,31 @@ openssl x509 -req -sha256 -days 30 \
   -out app.crt -extfile app.ext
 ```
 
-`CN=app.lab.test` trong CSR giúp tên dễ đọc, nhưng **hostname verification dựa trên SAN** `DNS:app.lab.test`. Nếu dùng thêm alias `api.lab.test`, phải đưa alias vào SAN và cấp lại chứng chỉ đúng quy trình, không chỉ thêm `server_name` ở Nginx.
+`CN=app.lab.test` in the CSR makes the name human-readable, yet **hostname verification relies on SAN** `DNS:app.lab.test`. If adding an alias like `api.lab.test`, include it in SAN and reissue the certificate properly rather than merely adding `server_name` in Nginx.
 
-`extendedKeyUsage=serverAuth` xác định mục đích chứng chỉ. `CA:FALSE` ngăn leaf được dùng như CA cấp dưới. `keyEncipherment` trong ví dụ RSA phục vụ tương thích với một số cấu hình TLS cũ; với TLS hiện đại, `digitalSignature` là phần quan trọng cho xác thực bằng chữ ký. Các ràng buộc chính xác phụ thuộc thuật toán khóa/cơ chế xác thực.
+`extendedKeyUsage=serverAuth` specifies the certificate's purpose. `CA:FALSE` prevents the leaf from acting as a subordinate CA. `keyEncipherment` in the RSA example supports compatibility with some older TLS setups; in modern TLS, `digitalSignature` is essential for signature-based authentication. Exact requirements depend on key algorithm and authentication mode.
 
-### Bước 5 — Ghép fullchain đúng thứ tự
+### Step 5 — Concatenate fullchain in the Right Order
 
 ```bash
 cat app.crt intermediate.crt > fullchain.pem
 ```
 
-Trong ví dụ này:
+In this example:
 
 - `app.crt`: leaf.
 - `intermediate.crt`: intermediate.
-- `fullchain.pem`: **leaf trước, intermediate sau**.
-- `root.crt`: **không cần** ghép vào chain server gửi; client được cấp trust anchor riêng.
-- `app.key`: private key **không bao giờ** được ghép vào file chain phát cho client.
+- `fullchain.pem`: **leaf first, intermediate second**.
+- `root.crt`: **need not** be appended to the chain sent by the server; clients receive the trust anchor independently.
+- `app.key`: private key must **never** be appended to the chain file served to clients.
 
-Một lỗi phổ biến là cấu hình Nginx chỉ dùng `app.crt`, khiến server **không gửi intermediate**. Client sạch cache có thể không tìm được đường tin cậy, dù kiểm tra local với intermediate file riêng vẫn thành công.
+A common mistake is configuring Nginx with only `app.crt`, causing the server to **omit the intermediate**. A clean-cache client will fail to build a trust path even if local offline checks supplying the intermediate separately still pass.
 
-## 4. Kiểm tra chứng chỉ trước khi bật Nginx
+## 4. Verifying Certificates Before Enabling Nginx
 
-Việc kiểm tra ở trạng thái “offline” giúp loại bỏ lỗi sai SAN, EKU, CA constraint hoặc private key trước khi thay đổi dịch vụ.
+Performing “offline” checks eliminates wrong SAN, EKU, CA constraints, or key mismatches before modifying the service.
 
-### 4.1. Kiểm tra trường thông tin trên leaf và CA
+### 4.1. Inspect Fields on Leaf and CAs
 
 ```bash
 openssl x509 -in app.crt -noout -subject -issuer -dates
@@ -222,18 +222,18 @@ openssl x509 -in intermediate.crt -noout -text
 openssl x509 -in root.crt -noout -text
 ```
 
-Trong output, tìm các thành phần:
+In the output, verify these fields:
 
-| Thành phần | Ở leaf | Ở intermediate/root |
+| Field | On Leaf | On Intermediate / Root |
 | --- | --- | --- |
-| `Issuer` và `Subject` | Issuer là `TLS Lab Intermediate CA` | Intermediate có issuer là Root; root là self-signed. |
-| `Basic Constraints` | `CA:FALSE` | `CA:TRUE`, path length như cấu hình. |
-| `Subject Alternative Name` | `DNS:app.lab.test` | Không bắt buộc theo mục đích lab. |
-| `Extended Key Usage` | `TLS Web Server Authentication` hoặc `serverAuth` | Không được giả định tương tự leaf. |
-| `Key Usage` | `Digital Signature`, có thể thêm `Key Encipherment` | `Certificate Sign`, `CRL Sign`. |
-| `Not Before/Not After` | Khoảng thời gian đang có hiệu lực | CA phải đang còn hiệu lực phù hợp. |
+| `Issuer` and `Subject` | Issuer is `TLS Lab Intermediate CA` | Intermediate issuer is Root; root is self-signed. |
+| `Basic Constraints` | `CA:FALSE` | `CA:TRUE`, path length as configured. |
+| `Subject Alternative Name` | `DNS:app.lab.test` | Not required for lab purpose. |
+| `Extended Key Usage` | `TLS Web Server Authentication` or `serverAuth` | Do not assume identical to leaf. |
+| `Key Usage` | `Digital Signature`, optionally `Key Encipherment` | `Certificate Sign`, `CRL Sign`. |
+| `Not Before/Not After` | Currently valid time window | CAs must have appropriate valid lifetimes. |
 
-### 4.2. Xác minh đường chứng thực bằng OpenSSL
+### 4.2. Verify the Certificate Path with OpenSSL
 
 ```bash
 openssl verify \
@@ -243,17 +243,17 @@ openssl verify \
   app.crt
 ```
 
-Kết quả mong đợi:
+Expected output:
 
 ```text
 app.crt: OK
 ```
 
-Lệnh này chứng minh OpenSSL có thể xây dựng và xác minh đường từ `app.crt` tới `root.crt` khi **intermediate đã được cung cấp riêng**. Nó **chưa chứng minh Nginx sẽ gửi intermediate trong handshake**, cũng chưa xác minh một kết nối mạng hoặc tên đích tại thời điểm gọi lệnh. Những yêu cầu đó được kiểm tra ở phần sau.
+This proves OpenSSL can construct and verify a path from `app.crt` to `root.crt` when **the intermediate is explicitly supplied**. It **does not prove Nginx will send the intermediate during a handshake**, nor does it verify a live network connection or target hostname at call time. Those are tested next.
 
-### 4.3. Kiểm tra private key tương ứng với leaf
+### 4.3. Verify the Private Key Matches the Leaf
 
-Có thể so sánh hash của public key trích từ private key và public key trong certificate. Cách này dùng được cho cả RSA và các loại khóa khác nếu công cụ hỗ trợ:
+You can compare the SHA-256 hash of the public key extracted from the private key against that in the certificate. This works for RSA and other key types supported by the tool:
 
 ```bash
 openssl pkey -in app.key -pubout -outform DER \
@@ -264,41 +264,41 @@ openssl x509 -in app.crt -pubkey -noout \
   | openssl dgst -sha256
 ```
 
-Hai hash phải **giống nhau**. Nếu khác, `app.key` không tương ứng với `app.crt` và Nginx có thể không tải được cấu hình. Không dán private key thật lên trang web hoặc ticket để nhờ kiểm tra; so sánh tại máy được phép sử dụng key.
+Both hashes must **match**. If they differ, `app.key` does not match `app.crt` and Nginx may fail to load. Never paste real private keys onto websites or tickets for checking; compare only on a host authorized to hold the key.
 
-### 4.4. Kiểm tra chứng chỉ sắp hết hạn
+### 4.4. Check Upcoming Expiration
 
 ```bash
-# Exit code = 0 nếu app.crt còn hiệu lực hơn 7 ngày tính từ lúc chạy.
+# Exit code = 0 if app.crt remains valid for more than 7 days from now.
 openssl x509 -in app.crt -noout -checkend 604800
 
-# Xem thời hạn cụ thể để lập kế hoạch thay thế.
+# View exact validity dates for replacement planning.
 openssl x509 -in app.crt -noout -startdate -enddate
 ```
 
-`-checkend` dựa trên thời điểm môi trường chạy lệnh; cần đồng bộ đồng hồ (NTP hoặc nguồn thời gian tin cậy). Bài lab tạo leaf 30 ngày và CA có thời hạn dài hơn; vận hành thật phải có **thời gian cảnh báo trước hạn** theo chính sách, tránh đợi đúng ngày hết hạn mới gia hạn.
+`-checkend` relies on the local system clock; time synchronization (NTP or a trusted time source) is essential. The lab creates a 30-day leaf and longer-lived CAs; real operations require **pre-expiry alert thresholds** per policy rather than renewing on expiration day.
 
-## 5. Bật TLS cho Nginx trong lab
+## 5. Enabling TLS for Nginx in the Lab
 
-Các bước dưới đây giả định Nginx được cài sẵn và cấu hình `/etc/nginx/conf.d/*.conf` nằm trong khối `http`. Với môi trường khác, đặt `server` block ở vị trí tương ứng. **Không ghi đè cấu hình production**; sử dụng lab hoặc một virtual host mới.
+The steps below assume Nginx is installed and `/etc/nginx/conf.d/*.conf` is included in the `http` block. In other layouts, place the `server` block in the corresponding location. **Never overwrite production configs**; use a lab host or a separate virtual host.
 
-### Bước 1 — Đặt certificate và key vào đường dẫn Nginx đọc được
+### Step 1 — Place Certificate and Key Where Nginx Can Read Them
 
 ```bash
 sudo mkdir -p /etc/nginx/tls-lab
 
-# Chuỗi public: client có thể nhận khi bắt tay TLS.
+# Public chain: clients may receive this during TLS handshake.
 sudo install -m 0644 fullchain.pem /etc/nginx/tls-lab/fullchain.pem
 
-# Khóa riêng: chỉ cho tài khoản/quy trình được phép đọc.
+# Private key: readable only by authorized account/process.
 sudo install -m 0600 app.key /etc/nginx/tls-lab/app.key
 ```
 
-Không sao chép `root.key` hoặc `intermediate.key` vào thư mục Nginx. Trên production cần chú ý ownership và chính sách chạy Nginx, secret manager, sao lưu mã hóa và rotation.
+Never copy `root.key` or `intermediate.key` into Nginx's directory. In production, enforce proper ownership, Nginx worker privileges, secret managers, encrypted backups, and key rotation.
 
-### Bước 2 — Cấu hình virtual host HTTPS
+### Step 2 — Configure the HTTPS Virtual Host
 
-Thêm vào một file được Nginx include trong `http` (ví dụ `/etc/nginx/conf.d/tls-lab.conf`):
+Add to a file included by Nginx inside `http` (e.g., `/etc/nginx/conf.d/tls-lab.conf`):
 
 ```nginx
 server {
@@ -308,11 +308,11 @@ server {
     ssl_certificate     /etc/nginx/tls-lab/fullchain.pem;
     ssl_certificate_key /etc/nginx/tls-lab/app.key;
 
-    # Chỉ bật các phiên bản TLS hiện đại được môi trường hỗ trợ.
+    # Enable only modern TLS versions supported by the environment.
     ssl_protocols TLSv1.2 TLSv1.3;
 
-    # Giới hạn riêng trong lab; cấu hình cipher/groups thực tế
-    # cần xem chính sách và bản OpenSSL/Nginx đang chạy.
+    # Lab-specific restriction; actual cipher/group settings
+    # must match policy and the running OpenSSL/Nginx versions.
     ssl_session_tickets off;
 
     location / {
@@ -322,24 +322,24 @@ server {
 }
 ```
 
-Trong Nginx, `ssl_certificate` phải trỏ tới fullchain đã ghép theo thứ tự đúng. `ssl_certificate_key` trỏ tới private key leaf. `ssl_protocols` không thể bảo đảm cipher suite hoặc nhóm trao đổi khóa nào được chấp nhận trên mọi phiên bản phần mềm; cần kiểm chứng thực tế.
+In Nginx, `ssl_certificate` must point to the concatenated fullchain in the proper order. `ssl_certificate_key` points to the leaf private key. `ssl_protocols` does not by itself guarantee which cipher suites or key-exchange groups are accepted on every software version; verify empirically.
 
-**Lưu ý về port:** `listen 127.0.0.1:8443` chỉ nhận kết nối loopback. Nếu dùng hai VM trong mạng lab, cần chọn IP/port mà chủ hệ thống đã phê duyệt, cấu hình firewall/ACL cụ thể và dùng chứng chỉ có SAN khớp hostname được kiểm tra. Không mở `0.0.0.0:8443` trên máy production chỉ để làm lab.
+**Port note:** `listen 127.0.0.1:8443` accepts loopback connections only. If using two VMs on a lab network, choose an owner-approved IP/port, configure explicit firewall/ACLs, and use a certificate whose SAN matches the tested hostname. Never open `0.0.0.0:8443` on a production machine just for a lab.
 
-### Bước 3 — Kiểm tra cú pháp và nạp cấu hình
+### Step 3 — Validate Syntax and Reload Configuration
 
 ```bash
 sudo nginx -t
 sudo nginx -s reload
 ```
 
-Nếu `nginx -t` báo lỗi, **không reload**; kiểm tra đường dẫn file, quyền đọc private key, sự phù hợp giữa cert/key và xung đột port. Lệnh `reload` chỉ nên dùng khi dịch vụ đang chạy và cấu hình đã hợp lệ. Với distro dùng systemd, phương pháp quản lý dịch vụ có thể khác; tuân thủ quy trình vận hành tương ứng.
+If `nginx -t` fails, **do not reload**; inspect file paths, private key permissions, cert/key pairing, and port conflicts. `reload` should only be run while the service is running and config is valid. On systemd distros, service management commands may vary; follow standard operational procedures.
 
-## 6. Kiểm tra TLS handshake, SNI và certificate chain trên đường truyền
+## 6. Testing TLS Handshake, SNI, and Certificate Chain Over the Wire
 
-Đây là bước quan trọng nhất: xác minh **máy chủ đã gửi gì**, **client có thật sự xây dựng được chain** và **hostname có đúng hay không**.
+This is the most important step: verify **what the server sent**, **whether the client actually built the chain**, and **whether the hostname matched**.
 
-### 6.1. OpenSSL s_client: kiểm tra từ góc nhìn client
+### 6.1. OpenSSL s_client: Testing from the Client Perspective
 
 ```bash
 openssl s_client \
@@ -351,27 +351,27 @@ openssl s_client \
   -showcerts < /dev/null
 ```
 
-Phân tích tham số:
+Parameter breakdown:
 
-| Tham số | Ý nghĩa |
+| Parameter | Meaning |
 | --- | --- |
-| `-connect 127.0.0.1:8443` | Điểm mạng thực; dùng loopback trong lab. |
-| `-servername app.lab.test` | Gửi SNI để server chọn virtual host/certificate đúng. |
-| `-verify_hostname app.lab.test` | Buộc xác minh tên máy chủ trong certificate theo yêu cầu. |
-| `-CAfile root.crt` | Dùng trust anchor của lab, không can thiệp trust store hệ thống. |
-| `-verify_return_error` | Không im lặng tiếp tục khi xảy ra lỗi xác thực certificate. |
-| `-showcerts` | Hiển thị các chứng chỉ **server thật sự gửi** trong handshake. |
+| `-connect 127.0.0.1:8443` | Actual network target; loopback in the lab. |
+| `-servername app.lab.test` | Sends SNI so the server picks the right virtual host/certificate. |
+| `-verify_hostname app.lab.test` | Forces verification of the hostname inside the certificate. |
+| `-CAfile root.crt` | Uses the lab trust anchor without modifying the system trust store. |
+| `-verify_return_error` | Does not silently continue when certificate validation fails. |
+| `-showcerts` | Prints the certificates **actually sent by the server** during the handshake. |
 
-Những dòng quan trọng cần tìm:
+Key lines to look for:
 
-- `Certificate chain` có **leaf** và **intermediate** phù hợp (thường là chỉ số `0` và `1`).
-- Leaf có `subject`, `issuer`, SAN và thời hạn khớp `app.lab.test`.
-- Kết quả xác minh là `Verify return code: 0 (ok)`, trong điều kiện đã bật `-verify_hostname` và dùng trust anchor đúng.
-- `Protocol` hoặc dòng tương tự cho biết phiên bản TLS đã thương lượng; `Cipher` là bộ mật mã của phiên thực.
+- `Certificate chain` contains **leaf** and **intermediate** properly (typically indices `0` and `1`).
+- Leaf shows `subject`, `issuer`, SAN, and validity matching `app.lab.test`.
+- Verification result is `Verify return code: 0 (ok)` with `-verify_hostname` enabled and the proper trust anchor.
+- `Protocol` or similar line shows the negotiated TLS version; `Cipher` shows the actual session cipher suite.
 
-**Chú ý:** `-showcerts` cho biết những gì server gửi, khác với các certificate mà OpenSSL có thể tự lấy từ trust store. Nếu chỉ thấy leaf, không kết luận intermediate đã được gửi chỉ vì `openssl verify` offline thành công.
+**Note:** `-showcerts` reveals what the server sent, distinct from certificates OpenSSL might fetch from a trust store. If only the leaf appears, do not assume the intermediate was sent simply because offline `openssl verify` succeeded.
 
-### 6.2. curl: xác minh HTTPS và nội dung trả về
+### 6.2. curl: Verify HTTPS and Response Body
 
 ```bash
 curl --noproxy '*' \
@@ -381,49 +381,49 @@ curl --noproxy '*' \
   https://app.lab.test:8443/
 ```
 
-Kỳ vọng:
+Expected:
 
-- Client xác minh chứng chỉ, không có lỗi CA/hostname.
-- Kết nối TLS thương lượng phiên bản được phép.
-- HTTP trả mã 200 và nội dung `TLS lab OK`.
-- URL giữ đúng hostname để kiểm tra SAN, trong khi `--resolve` ánh xạ tên đó tới loopback **chỉ trong lệnh curl này**.
+- Client verifies certificate with no CA/hostname errors.
+- TLS negotiates an allowed protocol version.
+- HTTP returns status 200 and body `TLS lab OK`.
+- The URL keeps the hostname to test SAN verification, while `--resolve` maps that name to loopback **only for this curl command**.
 
-`--resolve` không chứng minh DNS toàn mạng hoạt động. Khi chuyển sang một dịch vụ thật, cần kiểm tra DNS resolver/view, load balancer, NAT, firewall, VPN và cách client nhìn hostname/IP đích. `--noproxy '*'` giúp ví dụ tránh proxy môi trường làm thay đổi đường đi.
+`--resolve` does not prove network-wide DNS works. Moving to a real service requires testing DNS resolvers/views, load balancers, NAT, firewalls, VPNs, and how clients resolve target hostnames/IPs. `--noproxy '*'` prevents environment proxies from altering the path in this example.
 
-### 6.3. Kiểm tra TLS 1.2 và 1.3 riêng
+### 6.3. Testing TLS 1.2 and 1.3 Individually
 
 ```bash
-# Kiểm tra một phiên TLS 1.2 (nếu bản OpenSSL/Nginx hỗ trợ).
+# Test a TLS 1.2 session (if supported by OpenSSL/Nginx builds).
 openssl s_client -connect 127.0.0.1:8443 \
   -servername app.lab.test -tls1_2 \
   -CAfile root.crt -verify_hostname app.lab.test \
   -verify_return_error < /dev/null
 
-# Kiểm tra một phiên TLS 1.3.
+# Test a TLS 1.3 session.
 openssl s_client -connect 127.0.0.1:8443 \
   -servername app.lab.test -tls1_3 \
   -CAfile root.crt -verify_hostname app.lab.test \
   -verify_return_error < /dev/null
 ```
 
-Nếu phần mềm hỗ trợ hai phiên bản đó, kỳ vọng cả hai thành công. Đối với TLS 1.0/1.1, chính sách ở lab là **không cho phép**; nếu có công cụ thử được giao thức cũ, kỳ vọng handshake thất bại. Một số bản OpenSSL mới không cho phép thử giao thức cũ ngay từ client nên cần phân biệt **client không hỗ trợ** với **server từ chối**.
+If software supports both versions, both are expected to succeed. For TLS 1.0/1.1, the lab policy is **disallowed**; if a tool can attempt legacy protocols, the handshake is expected to fail. Newer OpenSSL builds may disallow legacy protocols on the client side, so distinguish **unsupported by client** from **rejected by server**.
 
-## 7. Những bài kiểm thử lỗi cần thực hiện
+## 7. Failure Tests to Execute
 
-Không chỉ test luồng đúng. Chất lượng cấu hình TLS còn thể hiện ở việc client **từ chối đúng những certificate không hợp lệ**.
+Do not test only happy paths. TLS configuration quality also shows in whether clients **properly reject invalid certificates**.
 
-| Test ID | Cách thiết lập trong lab | Kỳ vọng | Điều chứng minh |
+| Test ID | Lab Setup | Expected | What It Proves |
 | --- | --- | --- | --- |
-| `TLS-01` | Đúng hostname, CA tin cậy, fullchain và TLS 1.2/1.3 | **PASS**, có HTTP 200 | Đường tin cậy và hostname đúng với kết nối đã thử. |
-| `TLS-02` | Bỏ `--cacert`, giả định Root CA lab không nằm trong trust store mặc định | Lỗi **unknown/untrusted CA** | Client không chấp nhận CA tùy ý. |
-| `TLS-03` | Gọi `other.lab.test` trong khi leaf chỉ có SAN `app.lab.test` | **Hostname mismatch** | SAN được xác minh; SNI không thay thế SAN. |
-| `TLS-04` | Server chỉ gửi leaf, không gửi intermediate | Thất bại khi client không có intermediate trong cache/trust | Server cần cung cấp chain đầy đủ cho client tương ứng. |
-| `TLS-05` | Chứng chỉ hết hạn hoặc chưa có hiệu lực | Client từ chối nếu kiểm chứng thời hạn đúng | Thời gian và validity là phần của xác thực chain. |
-| `TLS-06` | Private key server không tương ứng leaf | `nginx -t` hoặc nạp cấu hình thất bại | Cert/key phải tương ứng và được quản lý đúng. |
-| `TLS-07` | Thử phiên bản TLS không được cấu hình cho phép | Handshake bị từ chối, với điều kiện client có thể khởi tạo thử | Không hỗ trợ giao thức yếu ngoài chính sách. |
-| `TLS-08` | Cùng hostname nhưng endpoint sau reverse proxy/LB | Ghi nhận chain/cert ở đúng điểm kết thúc TLS | Không nhầm bảo vệ chặng ngoài với chặng nội bộ. |
+| `TLS-01` | Valid hostname, trusted CA, fullchain, TLS 1.2/1.3 | **PASS**, returns HTTP 200 | Trust path and hostname match the tested connection. |
+| `TLS-02` | Omit `--cacert`, assuming lab Root CA is absent from default trust store | **unknown/untrusted CA** error | Client does not accept arbitrary CAs. |
+| `TLS-03` | Request `other.lab.test` while leaf SAN has only `app.lab.test` | **Hostname mismatch** | SAN is enforced; SNI does not replace SAN. |
+| `TLS-04` | Server sends only leaf, omitting intermediate | Fails when client lacks intermediate in cache/trust | Server must provide complete chain for target clients. |
+| `TLS-05` | Expired or not-yet-valid certificate | Client rejects if validity checking works | Time and validity are part of chain verification. |
+| `TLS-06` | Server private key does not match leaf | `nginx -t` or config reload fails | Cert/key pair must match and be properly managed. |
+| `TLS-07` | Attempt disallowed TLS version | Handshake rejected, provided client can initiate probe | Weak protocols are not supported outside policy. |
+| `TLS-08` | Same hostname on endpoint behind reverse proxy/LB | Record cert/chain at exact TLS termination point | Avoid confusing outer hop protection with internal hops. |
 
-### 7.1. Cố ý thử sai hostname
+### 7.1. Intentionally Testing Wrong Hostname
 
 ```bash
 curl --noproxy '*' \
@@ -432,142 +432,142 @@ curl --noproxy '*' \
   https://other.lab.test:8443/
 ```
 
-Trong lab hiện tại, chứng chỉ chỉ có SAN `app.lab.test`. `other.lab.test` không nằm trong SAN, nên curl phải **từ chối vì hostname mismatch**. Không nên “sửa” kết quả bằng `--insecure`. Nếu server chọn một chứng chỉ khác có SAN `other.lab.test` do cấu hình SNI, cần kiểm tra lại virtual host thực và điều chỉnh test để vẫn đo đúng giả thuyết.
+In the current lab, the certificate only has SAN `app.lab.test`. `other.lab.test` is absent from SAN, so curl must **reject due to hostname mismatch**. Never “fix” the result with `--insecure`. If the server picks another certificate matching `other.lab.test` due to SNI config, inspect the real virtual host and adjust the test so it still measures the right hypothesis.
 
-### 7.2. Cố ý thử thiếu intermediate
+### 7.2. Intentionally Testing Missing Intermediate
 
-Trong môi trường lab **không có traffic production**, sao lưu cấu hình Nginx, tạm thời đổi `ssl_certificate` từ `fullchain.pem` sang `app.crt`, kiểm tra `nginx -t` rồi reload. Chạy lại lệnh `s_client` với `-CAfile root.crt` và `-verify_return_error`.
+In a lab environment **with no production traffic**, back up the Nginx config, temporarily switch `ssl_certificate` from `fullchain.pem` to `app.crt`, run `nginx -t`, and reload. Re-run `s_client` with `-CAfile root.crt` and `-verify_return_error`.
 
-Kỳ vọng một client sạch không có intermediate sẵn sẽ báo lỗi xây dựng chain, thường tương tự `unable to get local issuer certificate`. Sau đó **hoàn nguyên ngay** `fullchain.pem`, kiểm tra `nginx -t` và chạy lại `TLS-01`.
+A clean client lacking the intermediate is expected to fail chain building, typically with `unable to get local issuer certificate`. Afterward, **immediately restore** `fullchain.pem`, run `nginx -t`, and re-run `TLS-01`.
 
-**Không làm bài kiểm thử này trên dịch vụ production.** Một số client có thể tải intermediate qua AIA hoặc đã cache intermediate nên vẫn thành công; cần ghi rõ loại client và trust store. `openssl s_client` trong bài test là điểm đối chiếu vì lệnh không mặc định lấy intermediate qua mạng như một số ứng dụng.
+**Never run this test on a production service.** Some clients may fetch intermediates via AIA or already cache them and still succeed; clearly document client type and trust store. `openssl s_client` serves as a clean reference in this test because it does not fetch intermediates over the network by default like some applications.
 
-### 7.3. Kiểm tra certificate validity và lỗi đồng hồ
+### 7.3. Checking Certificate Validity and Clock Errors
 
-Thay vì tạo certificate cố ý quá hạn trong cùng lab, trước hết xem:
+Instead of issuing an intentionally expired cert in the same lab, first inspect:
 
 ```bash
 openssl x509 -in app.crt -noout -dates
 openssl x509 -in app.crt -noout -checkend 604800
 ```
 
-Nếu lab chuyên kiểm thử lỗi hết hạn, có thể cung cấp một certificate **hết hạn được tạo sẵn** từ bộ test có quyền sử dụng. Kỳ vọng client kiểm tra thời hạn từ chối. Không đổi đồng hồ của máy production hoặc vô hiệu hóa xác thực certificate để mô phỏng lỗi thời gian; thao tác đó có thể gây ảnh hưởng tới xác thực, log và nhiều dịch vụ khác.
+If a dedicated lab tests expiration errors, it can supply a **pre-generated expired certificate** from an authorized test fixture. Clients checking validity are expected to reject it. Never change the clock on a production host or disable certificate verification to simulate time errors; doing so disrupts authentication, logs, and many services.
 
-### 7.4. Nhận diện certificate không thuộc chuỗi tin cậy
+### 7.4. Recognizing Certificates Outside the Trust Chain
 
-Nếu thay `-CAfile root.crt` bằng CA certificate không phải issuer/trust anchor của chain, kết nối xác minh sẽ thất bại, trừ khi có **đường tin cậy hợp lệ khác** được cung cấp. Việc một CA tự ký tồn tại trên đĩa **không khiến nó đáng tin cậy** với client; tin cậy phải được thiết lập qua trust store và chính sách.
+If you swap `-CAfile root.crt` for a CA certificate that is not the issuer/trust anchor of the chain, verification will fail unless another **valid trust path** is supplied. A self-signed CA existing on disk **does not make it trusted** by clients; trust must be established through the trust store and policy.
 
-## 8. Đọc kết quả sai và tìm nguyên nhân gốc
+## 8. Reading Error Results and Finding Root Causes
 
-| Hiện tượng | Nguyên nhân cần kiểm tra | Cách phân biệt |
+| Symptom | Causes to Check | How to Distinguish |
 | --- | --- | --- |
-| `unable to get local issuer certificate` | Thiếu intermediate, CA chain không đúng, hoặc trust anchor chưa có | So sánh `-showcerts` với `app.crt`/`intermediate.crt`; xác minh lại `-CAfile`. |
-| `self-signed certificate in certificate chain` | Client không có trust anchor phù hợp hoặc gặp certificate không được tin | Kiểm tra root thực, CAfile/trust store và chain server gửi. |
-| `certificate verify failed: hostname mismatch` | SAN thiếu tên đích, client dùng IP thay hostname, SNI sai virtual host | Dùng `-verify_hostname`, kiểm tra SAN và tên URL thực. |
-| `certificate has expired` / `not yet valid` | Thời hạn leaf/CA hoặc đồng hồ không đúng | Xem `-dates` trên toàn chain; kiểm tra đồng bộ thời gian. |
-| Nginx báo key mismatch | `app.key` không thuộc public key trong `app.crt` | So hash public key; kiểm tra file đang được load. |
-| TLS handshake failure | Giao thức/cipher/group không giao nhau, lỗi SNI hoặc chính sách TLS | Đối chiếu phiên bản TLS, server log và certificate; không tự hạ chuẩn mật mã. |
-| curl thành công với `-k` nhưng thất bại bình thường | Kiểm chứng TLS không đạt; `-k` đã bỏ qua lỗi | Bỏ `-k`, xác minh CA/SAN/chain/time, không đánh dấu nghiệm thu. |
-| HTTPS ở load balancer đúng nhưng backend đi HTTP | TLS kết thúc ở LB, chặng sau chưa được mã hóa | Kiểm tra sơ đồ TLS termination và chính sách bảo vệ backend. |
-| Có certificate hợp lệ nhưng request lỗi 403/500 | TLS có thể đã thành công nhưng HTTP/authz/backend lỗi | Phân biệt log TLS, HTTP status, IAM và ứng dụng. |
-| `s_client` báo verify OK nhưng curl lỗi | Có thể khác SNI/hostname, proxy, CA store hoặc đường mạng | Đối chiếu chính xác lệnh, trust store và endpoint của hai client. |
+| `unable to get local issuer certificate` | Missing intermediate, wrong CA chain, or missing trust anchor | Compare `-showcerts` against `app.crt`/`intermediate.crt`; recheck `-CAfile`. |
+| `self-signed certificate in certificate chain` | Client lacks matching trust anchor or hit untrusted cert | Inspect actual root, CAfile/trust store, and server-sent chain. |
+| `certificate verify failed: hostname mismatch` | SAN missing target name, client used IP instead of hostname, SNI picked wrong vhost | Use `-verify_hostname`, inspect SAN and exact URL host. |
+| `certificate has expired` / `not yet valid` | Leaf/CA validity window or wrong clock | Check `-dates` across entire chain; verify time sync. |
+| Nginx reports key mismatch | `app.key` does not match public key in `app.crt` | Compare public key hashes; verify loaded file paths. |
+| TLS handshake failure | No overlapping protocol/cipher/group, SNI error, or TLS policy | Cross-check TLS versions, server logs, and certs; never downgrade crypto unilaterally. |
+| curl succeeds with `-k` yet fails normally | TLS verification failed; `-k` bypassed the error | Remove `-k`, verify CA/SAN/chain/time, do not mark accepted. |
+| HTTPS at load balancer works yet backend uses HTTP | TLS terminates at LB; downstream leg unencrypted | Inspect TLS termination diagram and backend protection policy. |
+| Valid cert yet request returns 403/500 | TLS succeeded while HTTP/authz/backend failed | Separate TLS logs, HTTP status, IAM, and app logs. |
+| `s_client` verifies OK yet curl fails | Different SNI/hostname, proxy, CA store, or network path | Compare exact commands, trust stores, and endpoints of both clients. |
 
-**Không nhầm các lớp:** DNS phân giải sai có thể dẫn tới sai hostname/endpoint; firewall chặn TCP khiến TLS handshake **chưa bắt đầu**; TLS xác thực thất bại có thể xảy ra dù TCP đã thiết lập; HTTP 401/403 có thể xuất hiện sau một phiên TLS hợp lệ. Một lệnh `curl` thất bại không đủ để quy trách nhiệm cho certificate chain.
+**Do not confuse layers:** bad DNS resolution leads to wrong hostnames/endpoints; a firewall blocking TCP keeps the TLS handshake **from starting**; TLS verification failure occurs after TCP connects; HTTP 401/403 occurs inside a valid TLS session. A single failed `curl` command is not enough to blame the certificate chain.
 
-## 9. TLS termination, mTLS và phạm vi bảo vệ
+## 9. TLS Termination, mTLS, and Protection Scope
 
-### 9.1. HTTPS có thể kết thúc trước ứng dụng
+### 9.1. HTTPS Can Terminate Before the Application
 
 ```mermaid
 flowchart LR
     U["Client"] -->|"TLS #1"| L["Load balancer / reverse proxy"]
-    L -->|"HTTP hoặc TLS #2"| B["Backend app"]
+    L -->|"HTTP or TLS #2"| B["Backend app"]
     L -.-> F["Access/TLS logs"]
     B -.-> A["App logs"]
 ```
 
-Nếu TLS kết thúc ở load balancer:
+When TLS terminates at the load balancer:
 
-- Chứng chỉ client nhìn thấy là chứng chỉ mà **load balancer** trình bày, không nhất thiết là chứng chỉ của backend.
-- Nếu proxy → backend dùng HTTP, dữ liệu **không được TLS bảo vệ trên chặng này**; cần mạng bảo vệ khác hoặc áp dụng TLS tới backend theo yêu cầu.
-- Nếu proxy → backend cũng dùng TLS, phải kiểm tra **CA, SAN, hostname, thời hạn và bảo mật** riêng cho chặng thứ hai.
-- Một số proxy có thể không xác thực certificate backend theo mặc định hoặc do cấu hình; cần kiểm chứng thực tế, không chỉ bật tùy chọn “https upstream”.
+- The certificate the client sees is presented by the **load balancer**, not necessarily the backend's certificate.
+- If proxy → backend uses HTTP, data **is not protected by TLS on that hop**; another network control or backend TLS is required.
+- If proxy → backend also uses TLS, inspect **CA, SAN, hostname, expiration, and security** independently on that second hop.
+- Some proxies may not validate backend certificates by default or depending on config; verify empirically rather than merely toggling “https upstream”.
 
-Đối với dịch vụ qua VPN/cloud, sơ đồ phải thể hiện rõ điểm bắt đầu/kết thúc TLS, route/zone, firewall/ACL và nơi thu log để tránh tuyên bố “mã hóa end-to-end” khi chỉ một đoạn có TLS.
+For services traversing VPN/cloud, diagrams must explicitly show TLS start/termination points, routes/zones, firewalls/ACLs, and log collection points to avoid claiming “end-to-end encryption” when only one segment uses TLS.
 
-### 9.2. TLS một chiều so với mTLS
+### 9.2. One-Way TLS vs. mTLS
 
-- **TLS server authentication:** client xác minh chứng chỉ của server. Web browser truy cập HTTPS thông thường dùng mô hình này.
-- **Mutual TLS (mTLS):** server cũng yêu cầu và xác minh chứng chỉ client, phù hợp service-to-service hoặc API theo chính sách. mTLS **không mặc định** được kích hoạt chỉ vì bật `ssl_certificate` trên Nginx.
-- **Authorization ứng dụng:** sau khi xác thực chứng chỉ, hệ thống vẫn cần quyết định danh tính đó được quyền gọi API/tài nguyên nào, theo role hoặc chính sách riêng.
+- **TLS server authentication:** client verifies the server's certificate. Standard web browsers visiting HTTPS use this model.
+- **Mutual TLS (mTLS):** server also requests and verifies a client certificate, suitable for service-to-service or policy-mandated APIs. mTLS **is not enabled by default** just by setting `ssl_certificate` in Nginx.
+- **Application authorization:** after verifying a certificate, the system still must decide which APIs/resources that identity may call via roles or policies.
 
-Nếu dùng mTLS, cần thêm CA tin cậy của client, kiểm soát vòng đời client certificate, mapping danh tính, quyền và revocation riêng. Đừng tự cấp cho certificate server quyền `clientAuth` chỉ để bỏ qua thiết kế định danh.
+When using mTLS, add trusted client CAs, client certificate lifecycle management, identity mapping, permissions, and revocation separately. Never grant a server certificate `clientAuth` just to bypass proper identity design.
 
-## 10. Lưu ý vận hành an toàn khi dùng chứng chỉ thật
+## 10. Safe Operations When Using Real Certificates
 
-### 10.1. Quản lý khóa và quyền cấp phát
+### 10.1. Key Management and Issuance Permissions
 
-- Private key leaf chỉ được truy cập bởi tiến trình/nhóm được phân quyền; tránh đưa vào CI logs, ticket hoặc backup không mã hóa.
-- Root private key cần kiểm soát nghiêm ngặt hơn intermediate; một số PKI sử dụng offline root/HSM và audit ký cấp phát.
-- Không dùng CA thử nghiệm của lab như CA tin cậy chung trong hệ thống doanh nghiệp.
-- Với production, chứng chỉ có thể được cấp bởi CA công khai, CA nội bộ hoặc ACME tùy dịch vụ; phải xác nhận yêu cầu sở hữu domain và trust store của client.
-- Sao lưu và khôi phục cần đi kèm quyền truy cập, mã hóa và quy trình xóa/thu hồi khi khóa bị lộ.
+- Leaf private keys must be readable only by authorized processes/groups; keep them out of CI logs, tickets, and unencrypted backups.
+- Root private keys require stricter controls than intermediates; many PKIs use offline roots/HSMs and audited signing ceremonies.
+- Never use a lab test CA as a general trusted CA in enterprise systems.
+- In production, certificates may come from public CAs, internal CAs, or ACME depending on service; verify domain ownership requirements and client trust stores.
+- Backups and recovery require access control, encryption, and revocation/replacement procedures if keys leak.
 
-### 10.2. Tự động gia hạn và không làm gián đoạn
+### 10.2. Automated Renewal Without Downtime
 
-Chu kỳ nên theo dõi:
+Lifecycle to track:
 
 ```mermaid
 flowchart TD
-    A["Inventory certificate + owner"] --> B["Cảnh báo trước hạn"]
-    B --> C["Cấp mới / rotate key khi phù hợp"]
-    C --> D["Cài leaf + intermediate đúng"]
-    D --> E["Kiểm tra Nginx -t / health"]
-    E --> F["Reload theo change window"]
-    F --> G["Kiểm chứng chain, SAN, TLS, ứng dụng"]
-    G --> H{"Đạt?"}
-    H -- "Có" --> I["Cập nhật SoT, log và hạn kế tiếp"]
-    H -- "Không" --> J["Rollback theo runbook, điều tra"]
+    A["Certificate inventory + owner"] --> B["Pre-expiry alert"]
+    B --> C["Reissue / rotate key as appropriate"]
+    C --> D["Install leaf + intermediate cleanly"]
+    D --> E["Verify Nginx -t / health"]
+    E --> F["Reload within change window"]
+    F --> G["Verify chain, SAN, TLS, application"]
+    G --> H{"Passed?"}
+    H -- "Yes" --> I["Update SoT, logs, and next expiry"]
+    H -- "No" --> J["Roll back per runbook, investigate"]
 ```
 
-Những trường nên lưu trong **certificate inventory**: FQDN/SAN, asset ID/owner, điểm kết thúc TLS, CA/issuer, serial/fingerprint, `notAfter`, đường dẫn secret (không phải nội dung khóa), phương pháp cấp phát, hệ thống gia hạn, mốc cảnh báo, phụ thuộc và người xử lý sự cố.
+Fields to keep in a **certificate inventory**: FQDN/SAN, asset ID/owner, TLS termination point, CA/issuer, serial/fingerprint, `notAfter`, secret path (never the key content), issuance method, renewal system, alert thresholds, dependencies, and incident responder.
 
-Gia hạn không chỉ là thay file: cần kiểm tra **certificate mới đã thực sự được tiến trình dùng** sau reload, không chỉ file trên đĩa. Giữ cấu hình cũ để rollback trong phạm vi cho phép và tránh thu hồi certificate cũ quá sớm nếu còn node chưa chuyển xong.
+Renewal is more than swapping files: verify the **running process actually serves the new certificate** after reload, not just that the file sits on disk. Keep previous config for rollback within policy and avoid revoking the old cert prematurely while nodes are still draining.
 
-### 10.3. Những vấn đề kiểm thử chain không bao phủ
+### 10.3. Issues Basic Chain Testing Does Not Cover
 
-| Mục tiêu | Kiểm tra thêm |
+| Objective | Additional Verification |
 | --- | --- |
-| **Thu hồi certificate** | OCSP/CRL và cách client xử lý lỗi/trạng thái; kiểm thử chain cơ bản không đủ kết luận revocation. |
-| **Mật mã và protocol** | Cấu hình cipher/group/signature algorithms phù hợp sản phẩm; kiểm tra TLS1.2/1.3 thật. |
-| **Certificate Transparency** | Phù hợp chứng chỉ công khai theo yêu cầu hệ sinh thái/browser, không đánh đồng với CA nội bộ. |
-| **HTTP security headers** | HSTS/cookie flags/CSP theo nhu cầu ứng dụng; HSTS chỉ triển khai sau khi HTTPS vận hành đúng. |
-| **Mã hóa chặng nội bộ** | TLS giữa proxy và backend hoặc cơ chế bảo vệ khác, đúng threat model. |
-| **Giám sát** | Alert về hạn, lỗi handshake tăng, request failures, unexpected issuer/certificate changes. |
-| **Bảo mật mạng** | Firewall, segmentation, IDS/IPS, DNS, quản lý quyền và logging; TLS không thay thế các lớp này. |
+| **Certificate revocation** | OCSP/CRL and how clients handle failures/status; basic chain checks cannot prove revocation handling. |
+| **Cryptography and protocols** | Product-appropriate ciphers/groups/signature algorithms; live TLS 1.2/1.3 tests. |
+| **Certificate Transparency** | Applies to public certificates per browser/ecosystem rules; do not conflate with internal CAs. |
+| **HTTP security headers** | HSTS/cookie flags/CSP per application needs; enable HSTS only after HTTPS works reliably. |
+| **Internal hop encryption** | TLS between proxy and backend or equivalent protection matching threat model. |
+| **Monitoring** | Alerts for expiry, handshake error spikes, request failures, unexpected issuer/cert changes. |
+| **Network security** | Firewalls, segmentation, IDS/IPS, DNS, access management, and logging; TLS does not replace these layers. |
 
-### 10.4. Không dùng chứng chỉ tự ký để che lỗi PKI production
+### 10.4. Never Use Self-Signed Certificates to Mask Production PKI Errors
 
-Trong lab, Root CA tự ký là điều kiện có chủ đích và được client cấp phát tin cậy qua `--cacert`. Trong hệ thống thật, nếu certificate được trình bày bởi endpoint public, việc yêu cầu người dùng bấm “Continue anyway” hoặc tắt xác thực là dấu hiệu cần sửa. Phải kiểm tra CA/chain, SAN, tên dịch vụ, DNS và time, sau đó triển khai chứng chỉ đúng loại; không dạy người dùng chấp nhận mọi certificate.
+In the lab, the self-signed Root CA is intentional and explicitly trusted via `--cacert`. In real systems, if an endpoint presents an untrusted certificate, telling users to click “Continue anyway” or disabling verification is a bug to fix. Inspect CA/chain, SAN, service name, DNS, and clock, then deploy the proper certificate type; never train users to accept arbitrary certificates.
 
-## 11. Mẫu ghi nhận kết quả bài lab
+## 11. Lab Results Recording Template
 
-Một bộ chứng cứ gọn nên có **cấu hình không chứa secret**, output kiểm tra từ client, thời gian UTC, phiên bản OpenSSL/Nginx, và ghi chú điều kiện thử. Không cần chép private key hoặc toàn bộ certificate body vào báo cáo; có thể lưu fingerprint và đường dẫn file certificate public.
+A concise evidence package should contain **secret-free configs**, client check outputs, UTC timestamps, OpenSSL/Nginx versions, and test condition notes. Never paste private keys or full certificate bodies into general reports; record fingerprints and public certificate file paths.
 
-| Test ID | Kỳ vọng | Kết quả quan sát (ví dụ) | Trạng thái |
+| Test ID | Expected | Observed Result (Example) | Status |
 | --- | --- | --- | --- |
-| `TLS-01` | Đúng CA, SAN, fullchain; HTTPS 200 | `Verify return code: 0 (ok)`, `TLS lab OK` | `PASS` |
-| `TLS-02` | Không được tin khi thiếu root lab | curl báo CA trust failure | `PASS` |
-| `TLS-03` | Sai hostname bị từ chối | curl hostname mismatch | `PASS` |
-| `TLS-04` | Thiếu intermediate gây lỗi với client sạch | s_client không xây dựng chain tới root | `PASS` |
-| `TLS-05` | Certificate cần còn hiệu lực và cảnh báo gần hạn | `-checkend 604800` exit 0 | `PASS` tại thời điểm thử |
-| `TLS-06` | Cert/key tương ứng | Hash public key trùng nhau | `PASS` |
-| `TLS-07` | TLS 1.2 và 1.3 theo chính sách; giao thức cũ bị từ chối | Handshake 1.2/1.3 OK | `PASS` nếu phần test giao thức cũ đủ dữ liệu; nếu không ghi `INCONCLUSIVE` |
-| `TLS-08` | Xác định đúng điểm TLS termination | Network diagram và log của đúng điểm | `PASS` nếu đã kiểm chứng |
+| `TLS-01` | Valid CA, SAN, fullchain; HTTPS 200 | `Verify return code: 0 (ok)`, `TLS lab OK` | `PASS` |
+| `TLS-02` | Untrusted when missing lab root | curl reports CA trust failure | `PASS` |
+| `TLS-03` | Wrong hostname rejected | curl hostname mismatch | `PASS` |
+| `TLS-04` | Missing intermediate fails clean client | s_client cannot build chain to root | `PASS` |
+| `TLS-05` | Cert valid with upcoming expiry check | `-checkend 604800` exits 0 | `PASS` at test time |
+| `TLS-06` | Cert/key match | Public key hashes match | `PASS` |
+| `TLS-07` | TLS 1.2 & 1.3 per policy; old versions denied | 1.2/1.3 handshake OK | `PASS` if old version test has sufficient data; else `INCONCLUSIVE` |
+| `TLS-08` | Identify exact TLS termination point | Network diagram and logs at exact point | `PASS` once verified |
 
-**Quy tắc trạng thái:** `PASS` chỉ khi có bằng chứng đối chiếu đủ; `FAIL` khi khác kỳ vọng; `INCONCLUSIVE` khi thiếu điều kiện hoặc log; `NOT RUN` khi chưa thực hiện; `N/A` khi tình huống không áp dụng và có lý do. Không biến việc bỏ qua xác thực thành `PASS`.
+**Status rules:** `PASS` only with sufficient cross-checked evidence; `FAIL` when differing from expectation; `INCONCLUSIVE` when conditions or logs are missing; `NOT RUN` when not executed; `N/A` when inapplicable with justification. Never turn bypassed validation into `PASS`.
 
-### 11.1. Mẫu evidence record (dữ liệu giả lập)
+### 11.1. Sample Evidence Record (Synthetic Data)
 
 ```yaml
 lab_id: "NET-TLS-CHAIN-006"
@@ -595,59 +595,59 @@ limitations:
   - "Revocation status and external CA trust are not established"
 ```
 
-Mẫu minh họa không phải log của một lần chạy thật. Khi nộp bài, điền kết quả **đã quan sát** và gắn file/bằng chứng tương ứng; che private data và lưu đường dẫn vào kho hạn chế truy cập.
+This illustrative template is not logs from a real run. When submitting, fill in **observed** results and attach corresponding files/evidence; redact private data and store paths in an access-restricted location.
 
-## 12. Câu hỏi phân tích tình huống
+## 12. Scenario Analysis Questions
 
-**Tình huống A — Client báo “unknown CA” dù Nginx đã bật TLS.**
+**Scenario A — Client reports “unknown CA” even though Nginx has TLS enabled.**
 
-Điều cần kiểm tra: root trust anchor trên client, certificate server thực gửi, intermediate chain, fingerprint/issuer và đường dẫn CAfile. Không tự bật `--insecure`; nếu là lab, chỉ định `root.crt` chính xác bằng `--cacert`/`-CAfile`.
+What to check: root trust anchor on client, certificate actually sent by server, intermediate chain, fingerprint/issuer, and CAfile path. Never enable `--insecure`; in the lab, specify `root.crt` accurately with `--cacert`/`-CAfile`.
 
-**Tình huống B — `openssl verify` offline OK nhưng Chrome hoặc curl báo lỗi.**
+**Scenario B — Offline `openssl verify` passes yet Chrome or curl errors out.**
 
-Có thể server không gửi intermediate, SAN không khớp tên truy cập, client chọn sai virtual host qua SNI, root không có trong trust store của ứng dụng hoặc certificate hết hạn. Chạy `s_client -showcerts -verify_hostname` tới đúng endpoint để xem chain thực.
+The server may not send the intermediate, SAN may not match the requested name, SNI may select the wrong virtual host, root may be missing from the app's trust store, or the certificate expired. Run `s_client -showcerts -verify_hostname` against the exact endpoint to see the live chain.
 
-**Tình huống C — Có chứng chỉ hợp lệ ở edge proxy, nhưng đội kiểm toán hỏi liệu API backend được mã hóa.**
+**Scenario C — Edge proxy has a valid certificate, yet auditors ask whether the backend API is encrypted.**
 
-Trả lời: chưa đủ dữ liệu. Cần kiểm tra proxy → backend dùng HTTP hay TLS, nếu TLS có xác minh hostname/chain không, ai quản lý private key và logs ở điểm termination.
+Answer: insufficient data. Inspect whether proxy → backend uses HTTP or TLS, if TLS whether hostname/chain are verified, who manages private keys, and logs at termination points.
 
-**Tình huống D — Sau khi gia hạn, một số node vẫn trả chứng chỉ cũ.**
+**Scenario D — After renewal, some nodes still serve the old certificate.**
 
-Kiểm tra load balancer upstream, deployment/reload trên từng node, SNI, cache/rollout, inventory và fingerprint/chứng chỉ từ từng node. Hoàn tất rollout trước khi đánh dấu nghiệp vụ thành công; theo dõi cảnh báo hết hạn cho node chưa thay.
+Check upstream load balancers, per-node deployment/reloads, SNI, caches/rollout state, inventory, and live cert fingerprints from each node. Complete the rollout before marking business tasks done; watch expiry alerts for unrotated nodes.
 
-**Tình huống E — Truy cập bằng IP khiến certificate bị từ chối dù hostname bình thường.**
+**Scenario E — Connecting by IP rejects the certificate even though the hostname works.**
 
-Certificate hiện có SAN DNS `app.lab.test`, không có SAN IP `127.0.0.1`. Khi client truy cập `https://127.0.0.1:8443`, nó xác minh danh tính IP thay vì DNS. Trong lab, dùng hostname URL và `--resolve`; trong triển khai thật, bổ sung SAN IP chỉ khi đó là danh tính thực cần phục vụ, theo quy trình cấp phát.
+The certificate currently has DNS SAN `app.lab.test`, not IP SAN `127.0.0.1`. Visiting `https://127.0.0.1:8443` makes the client validate IP identity instead of DNS. In the lab, use the hostname URL with `--resolve`; in real deployments, add an IP SAN only when IP access is an intended served identity, following issuance policy.
 
-## 13. Checklist nghiệm thu cuối
+## 13. Final Acceptance Checklist
 
-- [ ] Có quyền quản trị lab và không chạm các endpoint ngoài phạm vi được phê duyệt.
-- [ ] TLS server dùng private key bảo vệ; Root/Intermediate CA private key không nằm trên web server.
-- [ ] Leaf có `CA:FALSE`, SAN đúng hostname, `serverAuth`, thời hạn và thuật toán phù hợp.
-- [ ] Intermediate có `CA:TRUE`, quyền ký chứng chỉ và đường ký hợp lệ tới Root CA tin cậy.
-- [ ] `fullchain.pem` có thứ tự leaf → intermediate; không phát khóa riêng và không phụ thuộc root gửi từ server.
-- [ ] `openssl verify -purpose sslserver` hợp lệ với CA/intermediate được cấp.
-- [ ] Hash public key trong leaf và private key của server trùng nhau.
-- [ ] `nginx -t` thành công và Nginx thực dùng certificate/key đã cấu hình.
-- [ ] `s_client` có SNI, `-verify_hostname`, `-CAfile`, `-verify_return_error` và `-showcerts`; ghi lại chain server gửi.
-- [ ] `curl` xác minh HTTPS mà không có `-k` hoặc `--insecure`; URL đúng hostname, ứng dụng trả response mong đợi.
-- [ ] Đã xác minh TLS 1.2/1.3 theo cấu hình, không mặc định cho phép phiên bản cũ.
-- [ ] Các phép thử sai CA, sai hostname và thiếu intermediate được thực hiện trong lab hoặc giải thích rõ lý do chưa chạy.
-- [ ] Có nhận định rõ về validity, hostname, trust anchor, revocation và giới hạn kiểm chứng.
-- [ ] Nếu có reverse proxy/LB, sơ đồ TLS termination và chặng backend đã được xác minh.
-- [ ] Có kế hoạch expiry alert, renewal, inventory, rollback và owner của certificate.
-- [ ] Báo cáo lưu log/trạng thái test, không phát tán khóa riêng hoặc đưa CA lab vào trust store toàn cục.
+- [ ] Lab admin privileges confirmed and no out-of-scope endpoints touched.
+- [ ] TLS server uses a protected private key; Root/Intermediate CA private keys are absent from the web server.
+- [ ] Leaf has `CA:FALSE`, exact hostname SAN, `serverAuth`, valid dates, and proper algorithms.
+- [ ] Intermediate has `CA:TRUE`, cert-signing rights, and valid signing path to a trusted Root CA.
+- [ ] `fullchain.pem` follows leaf → intermediate order; private key never exposed and server does not rely on sending root.
+- [ ] `openssl verify -purpose sslserver` succeeds with the issued CA/intermediate.
+- [ ] Public key hashes of leaf cert and server private key match.
+- [ ] `nginx -t` succeeds and Nginx actively serves the configured cert/key.
+- [ ] `s_client` uses SNI, `-verify_hostname`, `-CAfile`, `-verify_return_error`, and `-showcerts`; recorded server-sent chain.
+- [ ] `curl` verifies HTTPS without `-k` or `--insecure`; URL uses exact hostname and app returns expected response.
+- [ ] Verified TLS 1.2/1.3 per config, without allowing legacy versions by default.
+- [ ] Wrong-CA, wrong-hostname, and missing-intermediate tests executed in lab or explicitly explained if skipped.
+- [ ] Clear assessment covers validity, hostname, trust anchor, revocation, and verification limits.
+- [ ] If behind reverse proxy/LB, TLS termination diagram and backend hop verified.
+- [ ] Expiry alert, renewal, inventory, rollback, and certificate owner plan documented.
+- [ ] Report records logs/test statuses without leaking private keys or polluting global trust stores with lab CAs.
 
-**Nguyên tắc cốt lõi:** Bật TLS là bước cấu hình; **kiểm tra certificate chain là bước xác minh danh tính và niềm tin**. Một bài lab đạt yêu cầu khi client xác nhận đúng hostname và đường chứng thực, máy chủ cung cấp leaf/intermediate phù hợp, luồng HTTPS hoạt động, và các chứng chỉ không hợp lệ bị từ chối mà không phải bỏ qua kiểm tra an toàn.
+**Core principle:** enabling TLS is configuration; **verifying the certificate chain is identity and trust verification**. A lab meets requirements when clients validate exact hostname and certification path, the server provides proper leaf/intermediate certs, HTTPS flows succeed, and invalid certificates are rejected without bypassing security checks.
 
-## Tài liệu tham khảo
+## References
 
-- [RFC 8446 — The Transport Layer Security (TLS) Protocol Version 1.3](https://datatracker.ietf.org/doc/html/rfc8446): TLS 1.3 và các mục tiêu bảo mật.
-- [RFC 9325 — Recommendations for Secure Use of TLS and DTLS](https://datatracker.ietf.org/doc/html/rfc9325): hướng dẫn lựa chọn phiên bản, cấu hình và sử dụng TLS an toàn.
-- [RFC 5280 — Internet X.509 Public Key Infrastructure Certificate and CRL Profile](https://datatracker.ietf.org/doc/html/rfc5280): đường xác thực chứng chỉ, CA constraints, key usage và CRL.
-- [RFC 9525 — Service Identity in TLS](https://datatracker.ietf.org/doc/html/rfc9525): xác thực danh tính dịch vụ/hostname trong TLS.
-- [RFC 6066 — Transport Layer Security (TLS) Extensions](https://datatracker.ietf.org/doc/html/rfc6066): tiện ích mở rộng TLS bao gồm SNI.
-- [RFC 8555 — Automatic Certificate Management Environment (ACME)](https://datatracker.ietf.org/doc/html/rfc8555): quy trình tự động cấp và gia hạn chứng chỉ trong môi trường phù hợp.
-- [OpenSSL — s_client manual](https://docs.openssl.org/3.0/man1/openssl-s_client/): kiểm tra handshake, SNI, certificate chain và trust.
-- [OpenSSL — verify manual](https://docs.openssl.org/3.0/man1/openssl-verify/): kiểm tra certificate path và các tùy chọn xác thực.
-- [Nginx — Configuring HTTPS servers](https://nginx.org/en/docs/http/configuring_https_servers.html): cấu hình `ssl_certificate`, `ssl_certificate_key` và HTTPS virtual host.
+- [RFC 8446 — The Transport Layer Security (TLS) Protocol Version 1.3](https://datatracker.ietf.org/doc/html/rfc8446): TLS 1.3 and security goals.
+- [RFC 9325 — Recommendations for Secure Use of TLS and DTLS](https://datatracker.ietf.org/doc/html/rfc9325): guidance on version selection, configuration, and secure TLS operation.
+- [RFC 5280 — Internet X.509 Public Key Infrastructure Certificate and CRL Profile](https://datatracker.ietf.org/doc/html/rfc5280): certificate path validation, CA constraints, key usage, and CRLs.
+- [RFC 9525 — Service Identity in TLS](https://datatracker.ietf.org/doc/html/rfc9525): validating service/hostname identity in TLS.
+- [RFC 6066 — Transport Layer Security (TLS) Extensions](https://datatracker.ietf.org/doc/html/rfc6066): TLS extensions including SNI.
+- [RFC 8555 — Automatic Certificate Management Environment (ACME)](https://datatracker.ietf.org/doc/html/rfc8555): automated issuance and renewal in suitable environments.
+- [OpenSSL — s_client manual](https://docs.openssl.org/3.0/man1/openssl-s_client/): inspecting handshakes, SNI, certificate chains, and trust.
+- [OpenSSL — verify manual](https://docs.openssl.org/3.0/man1/openssl-verify/): verifying certificate paths and validation flags.
+- [Nginx — Configuring HTTPS servers](https://nginx.org/en/docs/http/configuring_https_servers.html): configuring `ssl_certificate`, `ssl_certificate_key`, and HTTPS virtual hosts.

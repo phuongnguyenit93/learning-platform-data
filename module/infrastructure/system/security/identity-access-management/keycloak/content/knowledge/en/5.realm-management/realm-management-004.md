@@ -1,141 +1,141 @@
-# Thiết lập đăng nhập, ghi nhớ đăng nhập và xác minh email
+# Configuring Login Settings, Remember Me, and Email Verification
 
-Các tùy chọn đăng nhập của realm quyết định người dùng dùng định danh nào, có thể tự đăng ký hay khôi phục tài khoản không và cần hoàn tất những bước nào trước khi tiếp tục vào ứng dụng. Tính năng ghi nhớ đăng nhập liên quan đến cookie và phiên SSO; xác minh email liên quan đến việc chứng minh khả năng kiểm soát một địa chỉ thư. Chúng phục vụ các mục tiêu khác nhau và cần được cấu hình cùng chính sách phiên, luồng xác thực và hệ thống gửi thư.
+Realm login settings determine which identifiers users use, whether they can self-register or recover accounts, and which steps must be completed before continuing into an application. Remember Me relates to cookies and SSO sessions; email verification relates to proving control over an email address. They serve distinct goals and must be configured alongside session policies, authentication flows, and the email delivery system.
 
-Bài học dùng một realm ứng dụng để giải thích các lựa chọn, tác động và cách kiểm chứng. Nội dung áp dụng cho mọi loại client tích hợp Keycloak, không phụ thuộc ngôn ngữ hay framework của ứng dụng.
+This lesson uses an application realm to explain these options, their impacts, and how to verify them. The content applies to any client integrating with Keycloak, independent of application language or framework.
 
-## 1. Chuẩn bị trước khi thay đổi cấu hình
+## 1. Preparation Before Changing Configuration
 
-Giả sử realm là `workforce-lab`, có địa chỉ:
+Assume the realm is `workforce-lab`, located at:
 
 ```text
 https://id.auth-lab.test:8443/realms/workforce-lab
 ```
 
-Chuẩn bị:
+Prepare:
 
-- Tài khoản quản trị có quyền thay đổi thiết lập realm.
-- Một client thử nghiệm dùng luồng đăng nhập đã hoạt động.
-- Một hồ sơ trình duyệt riêng cho người dùng.
-- Người dùng lab có credential dùng được.
-- Một hộp thư thử nghiệm hoặc hệ thống nhận thư lab mà người học kiểm soát.
-- SMTP đã được chuẩn bị nếu sẽ kiểm tra xác minh hoặc khôi phục qua email.
+- An administrative account authorized to modify realm settings.
+- A test client using a working login flow.
+- A separate browser profile for the test user.
+- A lab user with usable credentials.
+- A test mailbox or lab email capture system you control.
+- SMTP configured if email verification or email recovery will be tested.
 
-Không sử dụng email giả không nhận được thư cho bước kiểm tra gửi liên kết. Có thể dùng dữ liệu giả ở các bài tạo user, nhưng bài xác minh email cần một đường nhận thư thực sự trong môi trường lab.
+Do not use fake email addresses that cannot receive mail for link-sending tests. Synthetic data works for user creation exercises, but email verification requires a real delivery path in the lab environment.
 
-Ghi lại cấu hình hiện tại trước khi thay đổi. Vì các lựa chọn này ở cấp realm, chúng có thể ảnh hưởng nhiều client dùng chung SSO, không chỉ trang đăng nhập đang mở trong một tab.
+Record current settings before making changes. Because these options apply at the realm level, they can affect multiple clients sharing SSO, not just the login page open in one tab.
 
-## 2. Phân biệt các mục tiêu của cấu hình
+## 2. Distinguishing Configuration Goals
 
-| Nhóm lựa chọn | Câu hỏi cần trả lời | Thành phần liên quan |
-| --- | --- | --- |
-| Định danh đăng nhập | Người dùng nhập username, email hay cả hai? | Cấu hình realm, user profile, nguồn người dùng |
-| Đăng ký và khôi phục | Người dùng có tự tạo hoặc khôi phục tài khoản không? | Registration flow, reset credentials flow, SMTP |
-| Ghi nhớ đăng nhập | Trình duyệt và phiên có được duy trì theo chính sách lâu hơn không? | Cookie, SSO session, thời hạn Remember Me |
-| Xác minh email | Địa chỉ email đã được người dùng chứng minh quyền kiểm soát chưa? | Email verified, required action, SMTP, action token |
+| Option Group | Question to Answer | Related Components |
+|---|---|---|
+| Login identifier | Does the user enter username, email, or both? | Realm settings, user profile, user sources |
+| Registration and recovery | Can users self-create or recover accounts? | Registration flow, reset credentials flow, SMTP |
+| Remember Me | Are browser and session maintained under a longer policy? | Cookies, SSO session, Remember Me lifespans |
+| Email verification | Has the user proven control over the email address? | Email verified, required action, SMTP, action tokens |
 
-Không nên bật mọi tùy chọn cùng lúc rồi kiểm tra bằng một tài khoản đã có sẵn phiên. Cách đó làm khó việc xác định thay đổi nào tạo ra hành vi đang quan sát.
+Do not toggle every option at once and test with an account that already has an active session. That makes it difficult to determine which change produced the observed behavior.
 
-## 3. Chọn định danh đăng nhập
+## 3. Choosing Login Identifiers
 
-Trong phần thiết lập đăng nhập của realm, Keycloak thường cung cấp các lựa chọn liên quan đến username và email. Tên trường và vị trí có thể khác theo phiên bản, nhưng cần phân biệt ý nghĩa.
+Under the realm's login settings, Keycloak typically provides options related to username and email. Field names and locations may vary by version, so focus on their meaning.
 
-### 3.1. Cho phép đăng nhập bằng email
+### 3.1. Allowing Login with Email
 
-Tùy chọn tương tự `Login with email` cho phép người dùng dùng email làm đầu vào đăng nhập theo điều kiện và cấu hình liên quan. Nó không có nghĩa mọi username đã được đổi thành email.
+An option like `Login with email` lets users use their email address as a login input under the corresponding conditions and configuration. It does not mean every username has been converted into an email.
 
-Ví dụ:
+For example:
 
 ```text
 username: learner01
 email: learner01@lab-mail.example
 ```
 
-Người dùng có thể đăng nhập bằng `learner01` hoặc email nếu chính sách cho phép. `sub` trong token vẫn là định danh chủ thể do issuer cung cấp, không nên bị ứng dụng thay bằng giá trị email đang dùng để đăng nhập.
+The user can log in with `learner01` or the email if policy permits. The `sub` claim in tokens remains the subject identifier provided by the issuer and should not be replaced by the application with the email value used at login.
 
-Email có thể thay đổi. Không dùng nó làm khóa bất biến của người dùng trong mọi bảng nghiệp vụ chỉ vì giao diện đăng nhập chấp nhận email.
+Emails can change. Do not use email as an immutable user key across business tables solely because the login interface accepts email.
 
-### 3.2. Dùng email làm username
+### 3.2. Using Email as Username
 
-Tùy chọn tương tự `Email as username` là một lựa chọn khác: email được dùng làm username trong mô hình tài khoản theo cấu hình đó.
+An option like `Email as username` is a different choice: the email is used as the username in the account model under that configuration.
 
-Trước khi bật trên realm đã có người dùng, cần xem xét:
+Before enabling it on a realm that already has users, review:
 
-- Tài khoản hiện tại có email đầy đủ và hợp lệ không?
-- Có email trùng lặp không?
-- Thay đổi email có tác động thế nào tới trải nghiệm đăng nhập và hệ thống liên quan?
-- Nguồn người dùng liên kết có cho phép và đồng bộ theo cách dự kiến không?
-- Ứng dụng hoặc quy trình hỗ trợ có đang phụ thuộc username cũ không?
+- Do existing accounts have complete and valid emails?
+- Are there duplicate emails?
+- How does changing an email impact the login experience and related systems?
+- Do federated user sources allow and sync as expected?
+- Do applications or support workflows depend on old usernames?
 
-Không coi một lần bật công tắc là kế hoạch chuyển đổi đầy đủ cho dữ liệu tài khoản hiện có. Kiểm tra trên bản dữ liệu thử nghiệm đại diện trước.
+Do not treat flipping a switch as a complete migration plan for existing account data. Test on a representative dataset first.
 
-### 3.3. Email trùng lặp và khả năng phân biệt tài khoản
+### 3.3. Duplicate Emails and Account Distinction
 
-Nếu email là một định danh đăng nhập hoặc kênh khôi phục, tính duy nhất cần được thiết kế rõ. Cho phép nhiều tài khoản có cùng email có thể tạo sự mơ hồ trong một số luồng.
+If email is a login identifier or recovery channel, uniqueness must be explicitly designed. Allowing multiple accounts to share the same email can introduce ambiguity in certain flows.
 
-Keycloak có các điều kiện tương thích giữa những tùy chọn như email đăng nhập, email làm username và email trùng lặp. Cần tôn trọng kiểm tra của phiên bản đang sử dụng và thử cả luồng đăng nhập lẫn khôi phục.
+Keycloak enforces compatibility rules among options such as login with email, email as username, and duplicate emails. Respect the checks of the version in use and test both login and recovery flows.
 
-Đối với lab dùng email để đăng nhập, một cấu hình dễ quan sát là giữ username riêng, cho phép đăng nhập bằng email và không cho phép email trùng lặp. Đây là lựa chọn của bài thực hành, không phải tuyên bố về cấu hình mặc định của mọi realm.
+For a lab using email login, an easily observable setup is keeping a separate username, allowing login with email, and disallowing duplicate emails. This is a choice for the exercise, not a claim about the default configuration of all realms.
 
-## 4. Đăng ký, đổi username và quên mật khẩu
+## 4. Registration, Editing Username, and Forgot Password
 
-### 4.1. Tự đăng ký người dùng
+### 4.1. User Self-Registration
 
-Bật `User registration` mở thêm đường tạo tài khoản theo registration flow của realm. Cần xác định ai được đăng ký, dữ liệu nào bắt buộc và có cần xác minh email trước khi tiếp tục hay không.
+Enabling `User registration` opens an account creation path via the realm's registration flow. Define who may register, which data is required, and whether email verification is needed before continuing.
 
-Một realm nhân viên được cấp tài khoản từ hệ thống nhân sự có thể không cần tự đăng ký công khai. Một cổng khách hàng lại có thể cần chức năng này. Quyết định theo vòng đời danh tính của hệ thống.
+An employee realm provisioned from an HR system may not want public self-registration. A customer portal might need this feature. Decide based on the system's identity lifecycle.
 
-### 4.2. Cho phép sửa username
+### 4.2. Allowing Username Edits
 
-Username có thể xuất hiện trong quy trình hỗ trợ, đồng bộ hoặc ánh xạ dữ liệu. Nếu cho phép sửa, cần bảo đảm hệ thống liên quan không dùng username như một định danh bất biến mà không có cơ chế xử lý thay đổi.
+Usernames may appear in support workflows, sync processes, or data mappings. If editing is allowed, ensure related systems do not treat username as an immutable identifier without change-handling mechanisms.
 
-Tương tự, việc sửa tên hiển thị không nên được hiểu là sửa chủ thể tài khoản. Ứng dụng cần biết thuộc tính nào phục vụ hiển thị và thuộc tính nào được dùng để định danh.
+Similarly, editing a display name should not be mistaken for editing the account subject. Applications need to know which attribute is for display and which is used for identification.
 
-### 4.3. Quên mật khẩu
+### 4.3. Forgot Password
 
-Bật `Forgot password` hoặc lựa chọn tương đương cần đi cùng reset credentials flow và kênh gửi thông báo hoạt động.
+Enabling `Forgot password` or an equivalent option requires pairing with a reset credentials flow and a working notification channel.
 
-Có một liên kết “Quên mật khẩu” trên trang không chứng minh luồng đã sẵn sàng. Cần kiểm tra:
+Seeing a "Forgot Password" link on the page does not prove the flow is ready. Check:
 
-- Người dùng nhập định danh nào để bắt đầu?
-- Phản hồi có tránh tiết lộ tài khoản ngoài chính sách không?
-- Thư có tới đúng hộp thư không?
-- Link có dùng đúng hostname HTTPS không?
-- Thời hạn và các bước xác minh tiếp theo có phù hợp không?
+- Which identifier does the user enter to start?
+- Do responses avoid revealing account existence outside policy?
+- Does the email reach the right mailbox?
+- Does the link use the correct HTTPS hostname?
+- Are the expiration and subsequent verification steps appropriate?
 
-Khôi phục mật khẩu có thể trở thành một đường kiểm soát tài khoản quan trọng. Không thiết kế chính sách MFA mạnh rồi bỏ qua mức bảo vệ của luồng khôi phục.
+Password recovery can become a critical account takeover vector. Do not design a strong MFA policy while overlooking the protection level of the recovery path.
 
-## 5. Remember Me ghi nhớ điều gì?
+## 5. What Does Remember Me Remember?
 
-Khi được bật, `Remember Me` thường đưa thêm lựa chọn ghi nhớ trên giao diện đăng nhập phù hợp. Nó tác động đến cách duy trì trạng thái phía trình duyệt và có thể sử dụng các thời hạn SSO dành cho phiên Remember Me.
+When enabled, `Remember Me` typically adds a remember option on the supported login screen. It affects how browser-side state is maintained and can apply Remember Me SSO lifespans.
 
-Tính năng này không lưu lại mật khẩu để tự điền như trình quản lý mật khẩu của trình duyệt. Nó cũng không tự làm access token có hiệu lực vô thời hạn.
+This feature does not save passwords for autofill like a browser password manager. Nor does it make access tokens valid indefinitely.
 
 ```mermaid
 flowchart TB
-    Login[Người dùng hoàn tất đăng nhập]
-    Choice{Có chọn Remember Me?}
-    Normal[Cookie và chính sách phiên thông thường]
-    Remember[Cookie và chính sách phiên Remember Me]
-    Token[Token vẫn có thời hạn và ràng buộc riêng]
+    Login[User completes login]
+    Choice{Remember Me selected?}
+    Normal[Standard cookies and session policy]
+    Remember[Remember Me cookies and session policy]
+    Token[Tokens still have separate lifespans and constraints]
     Login --> Choice
-    Choice -->|Không| Normal
-    Choice -->|Có| Remember
+    Choice -->|No| Normal
+    Choice -->|Yes| Remember
     Normal --> Token
     Remember --> Token
 ```
 
-### 5.1. Cookie và phiên server là hai phần phối hợp
+### 5.1. Cookies and Server Sessions Work Together
 
-Cookie giúp trình duyệt chứng minh mối liên hệ với phiên. Phiên phía server vẫn có giới hạn và trạng thái do Keycloak quản lý.
+Cookies help the browser prove association with a session. The server-side session still has limits and state managed by Keycloak.
 
-Một cookie còn tồn tại không bảo đảm phiên server còn hợp lệ. Ngược lại, xóa cookie không nhất thiết xóa ngay mọi trạng thái phiên hoặc token đã cấp ở phía server và ứng dụng.
+A surviving cookie does not guarantee the server session is still valid. Conversely, deleting cookies does not necessarily clear all session state or issued tokens on the server and applications immediately.
 
-Đóng rồi mở lại trình duyệt cũng không phải phép thử tuyệt đối cho session cookie, vì một số trình duyệt có khả năng khôi phục phiên. Cần quan sát cả chính sách cookie và trạng thái phiên, thay vì chỉ dựa vào việc cửa sổ đã đóng.
+Closing and reopening the browser is also not an absolute test for session cookies, because some browsers restore sessions automatically. Observe both cookie policies and session state rather than relying solely on whether a window was closed.
 
-### 5.2. Thời hạn SSO thường và thời hạn Remember Me
+### 5.2. Standard SSO Lifespans vs. Remember Me Lifespans
 
-Trong phần thiết lập phiên, có thể có các mục riêng cho idle timeout và maximum lifespan của Remember Me. Tên thường tương tự:
+In session settings, there may be dedicated fields for Remember Me idle timeout and maximum lifespan. Names are typically similar to:
 
 ```text
 SSO Session Idle
@@ -144,130 +144,130 @@ SSO Session Idle Remember Me
 SSO Session Max Remember Me
 ```
 
-Cần hiểu:
+Understand that:
 
-- **Idle timeout** giới hạn thời gian không có hoạt động được hệ thống tính là duy trì phiên.
-- **Maximum lifespan** đặt giới hạn tổng của phiên theo chính sách, ngay cả khi có hoạt động.
-- **Access token lifespan** là một giới hạn khác; không nên sửa nó chỉ để mô phỏng ghi nhớ đăng nhập.
-- **Phiên ứng dụng** có thể có cookie và thời hạn riêng, cần phối hợp với SSO của Keycloak.
+- **Idle timeout** limits how long inactivity is tolerated before the session expires.
+- **Maximum lifespan** sets an overall cap on the session per policy, even with activity.
+- **Access token lifespan** is a separate limit; do not alter it just to simulate Remember Me.
+- **Application sessions** may have their own cookies and lifespans that must be coordinated with Keycloak SSO.
 
-Ví dụ giả định cho một bài quan sát:
+Hypothetical values for an observation exercise:
 
-| Chính sách | Phiên thông thường | Phiên Remember Me |
-| --- | --- | --- |
-| SSO idle | 20 phút | 2 giờ |
-| SSO max | 8 giờ | 24 giờ |
+| Policy | Standard Session | Remember Me Session |
+|---|---|---|
+| SSO idle | 20 minutes | 2 hours |
+| SSO max | 8 hours | 24 hours |
 
-Các con số chỉ phục vụ minh họa. Giá trị thực tế phải dựa vào rủi ro, loại thiết bị và yêu cầu vận hành. Cũng cần xác nhận hành vi khi một trường để trống hoặc dùng giá trị đặc biệt theo đúng phiên bản.
+These numbers are purely illustrative. Real values must be grounded in risk, device types, and operational needs. Also verify the behavior when a field is left blank or uses special values in your exact version.
 
-Một phiên Remember Me không được hiểu là “được hoạt động đủ 24 giờ dù bỏ không”. Nếu idle timeout đã hết trước, phiên có thể không còn tiếp tục được. Các lần refresh hoặc hoạt động liên quan có thể ảnh hưởng idle theo cách triển khai xử lý, nên phép thử phải kiểm soát cả hoạt động nền của client.
+A Remember Me session should not be understood as "staying active for a full 24 hours even if left untouched". If the idle timeout expires first, the session may no longer continue. Refresh calls or related activities can affect idle time depending on how the implementation handles them, so tests must control background client activity.
 
-### 5.3. Thiết bị dùng chung cần chính sách rõ ràng
+### 5.3. Shared Devices Require Clear Policy
 
-Ghi nhớ đăng nhập trên máy công cộng hoặc thiết bị chia sẻ làm tăng khả năng người khác tiếp tục sử dụng phiên. Cần quyết định liệu có cho phép tính năng này trong realm và hướng dẫn người dùng phù hợp.
+Remembering logins on public kiosks or shared devices increases the risk of another person continuing the session. Decide whether to allow this feature in the realm and guide users appropriately.
 
-Một công tắc Remember Me ở cấp realm không mặc nhiên là chính sách chi tiết theo từng thiết bị hoặc từng client. Nếu cần phân biệt nhiều loại rủi ro, phải đánh giá khả năng của luồng, chính sách và kiến trúc được hỗ trợ.
+A realm-level Remember Me switch is not inherently a granular per-device or per-client policy. If different risk profiles must be distinguished, evaluate the capabilities of supported flows, policies, and architecture.
 
-### 5.4. Remember Me không phải offline access
+### 5.4. Remember Me Is Not Offline Access
 
-Offline token và các cơ chế truy cập khi người dùng không còn tương tác có vòng đời và quyền riêng. Không cấp offline access chỉ để trình duyệt nhớ đăng nhập lâu hơn. Các trường hợp đó cần được thiết kế và quản lý riêng.
+Offline tokens and mechanisms for access when the user is no longer interacting have separate lifecycles and permissions. Do not grant offline access just to keep browsers logged in longer. Those use cases must be designed and managed separately.
 
-## 6. Xác minh email chứng minh điều gì?
+## 6. What Does Email Verification Prove?
 
-Xác minh email thường yêu cầu người dùng nhận một thư và sử dụng liên kết hoặc hành động tương ứng. Kết quả xác nhận rằng người dùng có khả năng kiểm soát địa chỉ đó trong ngữ cảnh kiểm tra.
+Email verification typically requires the user to receive a message and follow a link or action. The result confirms that the user was able to control that address within the test context.
 
-Nó không tự chứng minh:
+It does not automatically prove:
 
-- Danh tính pháp lý của người sử dụng.
-- Người đó là nhân viên hợp lệ của một tổ chức.
-- Thiết bị đang dùng là thiết bị được quản lý.
-- Tài khoản đã hoàn tất MFA.
-- Email sẽ luôn thuộc về cùng người trong tương lai.
+- The legal identity of the user.
+- That the person is a valid employee of an organization.
+- That the device being used is managed.
+- That the account has completed MFA.
+- That the email will always belong to the same person in the future.
 
-Ứng dụng có thể cần `email_verified` theo hợp đồng token hoặc dữ liệu danh tính, nhưng vẫn phải kiểm tra issuer và cách nguồn danh tính thiết lập trạng thái đó.
+Applications may require `email_verified` under token contracts or identity data requirements, but they must still verify the issuer and how the identity source sets that status.
 
-## 7. Chuẩn bị SMTP trước khi yêu cầu xác minh
+## 7. Preparing SMTP Before Requiring Verification
 
-Trong phần email của realm, cấu hình dịch vụ gửi thư phù hợp. Các thông tin thường gồm:
+In the realm's email settings, configure an appropriate mail delivery service. Typical fields include:
 
-- SMTP host và cổng của dịch vụ.
-- Địa chỉ người gửi và tên hiển thị nếu cần.
-- Cách xác thực với SMTP.
-- Cơ chế bảo vệ kết nối như TLS theo cấu hình dịch vụ.
-- Secret để đăng nhập dịch vụ gửi thư.
+- SMTP host and service port.
+- Sender address and display name, if needed.
+- SMTP authentication method.
+- Connection protection such as TLS according to the service's configuration.
+- Credentials to authenticate to the mail service.
 
-Không tự bật các lựa chọn TLS khác nhau mà không hiểu dịch vụ SMTP yêu cầu kết nối mã hóa ngay từ đầu hay nâng cấp bằng STARTTLS. Dùng đúng cấu hình và xác minh chứng chỉ phù hợp.
+Do not randomly toggle TLS options without understanding whether the SMTP service expects implicit encryption from connection start or STARTTLS upgrade. Use the exact configuration and verify certificates properly.
 
-Nếu giao diện có chức năng thử kết nối hoặc gửi thử, dùng nó để kiểm tra bước đầu. Sau đó vẫn phải chạy một lần xác minh email thật trong lab, vì link được tạo còn phụ thuộc hostname công khai, realm và action token.
+If the UI provides a connection or test-email button, use it for an initial check. Afterward, still run a real email verification flow in the lab, because generated links also depend on the public hostname, realm, and action tokens.
 
-Các kiểm tra cần thiết:
+Required checks:
 
 ```text
-Keycloak kết nối được SMTP
-    -> SMTP chấp nhận xác thực và người gửi
-    -> Thư tới được hộp thư lab
-    -> Người dùng mở được link HTTPS
-    -> Link đi vào đúng realm và hoàn tất hành động
+Keycloak connects to SMTP
+    -> SMTP accepts authentication and sender
+    -> Message arrives in lab mailbox
+    -> User opens the HTTPS link
+    -> Link reaches the right realm and completes the action
 ```
 
-Mỗi mũi tên có thể gặp lỗi riêng. Một lần SMTP chấp nhận gửi không bảo đảm thư đã xuất hiện trong hộp thư đến.
+Each arrow can fail independently. SMTP accepting a message for delivery does not guarantee the message appeared in the inbox.
 
-## 8. Bật Verify Email và quan sát required action
+## 8. Enabling Verify Email and Observing Required Actions
 
-Sau khi SMTP hoạt động, bật lựa chọn yêu cầu xác minh email của realm theo giao diện. Với người dùng chưa có trạng thái email đã xác minh, luồng tiêu chuẩn sẽ yêu cầu xử lý hành động xác minh theo cấu hình liên quan.
+Once SMTP works, enable the realm's email verification requirement in the UI. For users whose email is not yet marked verified, the standard flow will require completing the verification action as configured.
 
-Một đường đi khái quát:
+A general sequence:
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
+    participant U as User
     participant K as Keycloak
-    participant M as Hộp thư lab
-    participant A as Ứng dụng
-    U->>K: Đăng nhập qua client
-    K->>K: Kiểm tra email và trạng thái xác minh
-    K->>M: Gửi thư chứa hành động xác minh
-    K-->>U: Hướng dẫn hoàn tất xác minh
-    U->>M: Mở thư
-    U->>K: Truy cập link hợp lệ
-    K->>K: Kiểm tra action token và cập nhật trạng thái
-    K-->>U: Tiếp tục luồng theo ngữ cảnh
-    U->>A: Trở lại ứng dụng khi luồng hoàn tất
+    participant M as Lab Mailbox
+    participant A as Application
+    U->>K: Log in via client
+    K->>K: Check email and verification status
+    K->>M: Send email containing verification action
+    K-->>U: Prompt to complete verification
+    U->>M: Open email
+    U->>K: Access valid link
+    K->>K: Validate action token and update status
+    K-->>U: Continue flow per context
+    U->>A: Return to application upon completion
 ```
 
-Nếu user chưa có địa chỉ email hoặc user profile yêu cầu bổ sung thông tin, có thể cần hoàn tất bước đó trước. Nếu dùng flow tùy chỉnh hoặc nguồn người dùng liên kết, phải kiểm tra hành vi thực tế thay vì giả định mọi user đi qua cùng đường.
+If the user lacks an email address or the user profile requires additional fields, completing that step first may be necessary. If using custom flows or federated user sources, verify actual behavior instead of assuming every user takes the exact same path.
 
-### 8.1. Trạng thái Email Verified không phải một nút bỏ qua lỗi SMTP
+### 8.1. Email Verified Status Is Not a Button to Bypass SMTP Errors
 
-Quản trị viên có thể có quyền thay đổi trạng thái xác minh. Nếu đánh dấu verified chỉ để vượt một lỗi gửi thư, hệ thống không còn kiểm chứng rằng người dùng thực sự nhận được liên kết.
+Administrators may have permission to modify verification status. Marking an account verified simply to bypass a delivery failure removes proof that the user actually received the link.
 
-Trong lab cần kiểm tra gửi email, giữ một user chưa xác minh và hoàn tất luồng thật. Trong vận hành, chỉ cập nhật trạng thái bằng quy trình có bằng chứng và quyền phù hợp.
+In the lab, test actual email sending, keep a user unverified, and complete the real flow. In production, update status manually only through a documented process with evidence and proper authorization.
 
-### 8.2. Giới hạn thời gian của liên kết
+### 8.2. Link Lifespan Limits
 
-Liên kết xác minh sử dụng cơ chế action token với thời hạn tương ứng. Cần chọn thời hạn đủ cho hành vi nhận thư nhưng không kéo dài tùy tiện.
+Verification links use action tokens with corresponding expirations. Choose an expiration long enough for receiving email without extending it arbitrarily.
 
-Kiểm tra các tình huống:
+Test these scenarios:
 
-- Link còn hiệu lực và thuộc đúng người dùng.
-- Link đã hết hạn.
-- Hành động đã hoàn tất trước đó.
-- Email hoặc trạng thái user đã thay đổi.
-- Người dùng mở link trong một trình duyệt hoặc phiên khác.
+- Valid link belonging to the right user.
+- Expired link.
+- Action already completed previously.
+- User email or status changed in the meantime.
+- User opening the link in a different browser or session.
 
-Thông báo có thể khác theo ngữ cảnh và phiên bản, nhưng một link không hợp lệ không được tạo ra quyền hoặc trạng thái ngoài chính sách.
+Messages may vary by context and version, but an invalid link must never produce permissions or state outside policy.
 
-### 8.3. Thay đổi email và nguồn bên ngoài
+### 8.3. Email Changes and External Sources
 
-Khi email thay đổi, phải xác định ai chịu trách nhiệm xác minh địa chỉ mới. Với user liên kết, email có thể do nguồn bên ngoài quản lý hoặc đồng bộ.
+When an email changes, determine who is responsible for verifying the new address. For federated users, emails may be managed or synced by an external source.
 
-Nếu cấu hình tin trạng thái email do identity provider gửi, chỉ làm điều đó khi đã hiểu mức bảo đảm của nhà cung cấp và ánh xạ dữ liệu. Không coi một claim bất kỳ từ một nguồn chưa được kiểm soát là bằng chứng đủ để đánh dấu địa chỉ đã xác minh.
+If configuring trust for email status sent by an identity provider, do so only when you understand the provider's assurance level and data mappings. Do not treat an arbitrary claim from an uncontrolled source as sufficient proof to mark an address verified.
 
-## 9. Một cấu hình minh họa cho realm nội bộ
+## 9. Illustrative Configuration for an Internal Realm
 
-Giả sử tổ chức cấp tài khoản nhân viên theo quy trình tập trung, muốn cho phép dùng email để đăng nhập và cần xác minh email trước khi sử dụng chức năng liên quan.
+Suppose an organization provisions employee accounts via a centralized process, wants to allow email login, and requires email verification before using relevant functions.
 
-Một phần thuộc tính realm có thể thể hiện ý định như sau:
+A subset of realm attributes could express this intent as follows:
 
 ```json
 {
@@ -282,78 +282,78 @@ Một phần thuộc tính realm có thể thể hiện ý định như sau:
 }
 ```
 
-Đây là minh họa các thuộc tính liên quan, không phải một bản cấu hình đầy đủ để nhập đè lên realm đang hoạt động. Các giá trị phải được đối chiếu với khả năng của phiên bản và cấu hình thực tế.
+This illustrates relevant attributes, not a complete configuration to import over a live realm. Values must be checked against version capabilities and actual settings.
 
-Giải thích lựa chọn:
+Rationale for choices:
 
-- Không tự đăng ký vì tài khoản được cấp tập trung.
-- Giữ username riêng nhưng cho phép email là đầu vào đăng nhập.
-- Không cho email trùng để giảm mơ hồ trong các luồng cần dùng email.
-- Chưa bật Remember Me trong giai đoạn đầu.
-- Yêu cầu xác minh email khi đường gửi thư đã sẵn sàng.
-- Cho phép khôi phục mật khẩu khi đã kiểm tra reset credentials flow và SMTP.
+- No self-registration because accounts are centrally provisioned.
+- Keep separate usernames while allowing email as a login input.
+- Disallow duplicate emails to reduce ambiguity in email-dependent flows.
+- Keep Remember Me off initially.
+- Require email verification once mail delivery is ready.
+- Allow password recovery once the reset credentials flow and SMTP are verified.
 
-Khi muốn kiểm tra Remember Me, bật riêng tính năng đó, đặt rõ thời hạn phiên rồi thực hiện ma trận thử nghiệm. Không thay đồng thời tuổi thọ token, flow và mapper nếu mục tiêu chỉ là quan sát cookie và SSO.
+When testing Remember Me, enable only that feature, set explicit session lifespans, and run a test matrix. Do not simultaneously change token lifespans, flows, and mappers if the goal is solely to observe cookies and SSO.
 
-## 10. Ma trận kiểm thử có thể lặp lại
+## 10. Repeatable Test Matrix
 
-Chuẩn bị ít nhất hai user hoặc trạng thái lab: một email đã xác minh và một email chưa xác minh. Dùng hồ sơ trình duyệt sạch cho các kịch bản cần lần đăng nhập mới.
+Prepare at least two lab users or states: one with a verified email and one with an unverified email. Use clean browser profiles for scenarios requiring fresh logins.
 
-| Kịch bản | Điều cần quan sát |
-| --- | --- |
-| Username đúng và credential đúng | Đăng nhập theo luồng được cấu hình |
-| Email đúng khi cho phép login bằng email | Tìm đúng tài khoản và không nhầm với tài khoản khác |
-| User chưa xác minh email | Bị yêu cầu thực hiện hành động theo chính sách |
-| User đã xác minh email | Không bị lặp lại bước không cần thiết theo trạng thái hiện tại |
-| SMTP cấu hình sai trong lab | Có lỗi quan sát được; không tự coi email là verified |
-| Link xác minh hết hạn | Không hoàn tất hành động bằng link không còn hợp lệ |
-| Không chọn Remember Me | Áp dụng chính sách phiên thông thường |
-| Chọn Remember Me | Áp dụng cookie và chính sách phiên Remember Me dự kiến |
-| Đóng và mở lại trình duyệt | Đối chiếu cả hành vi khôi phục của trình duyệt và trạng thái server |
-| Vượt idle hoặc max của phiên | Phiên không tiếp tục ngoài giới hạn đã cấu hình |
-| Đăng xuất ứng dụng | Kiểm tra có kết thúc SSO theo luồng mong muốn không |
-| Đổi email | Quan sát trạng thái xác minh và nguồn sở hữu dữ liệu theo chính sách |
+| Scenario | What to Observe |
+|---|---|
+| Correct username and credentials | Login proceeds per configured flow |
+| Correct email when email login is enabled | Resolves the right account without colliding with others |
+| User with unverified email | Prompted to complete action per policy |
+| User with verified email | No unnecessary step repeated given current state |
+| Misconfigured SMTP in lab | Observable error; email is not treated as verified |
+| Expired verification link | Action cannot be completed using an invalid link |
+| Remember Me unchecked | Standard session policy applies |
+| Remember Me checked | Expected Remember Me cookies and session policy apply |
+| Close and reopen browser | Compare both browser session restore behavior and server state |
+| Exceed session idle or max | Session does not continue past configured limits |
+| Application logout | Verify whether SSO terminates per desired flow |
+| Change email | Observe verification status and data ownership per policy |
 
-Khi kiểm tra timeout, kiểm soát hoạt động nền của client như refresh token. Nếu ứng dụng vẫn liên tục duy trì phiên, việc người dùng không chạm bàn phím không nhất thiết tương đương server không nhận hoạt động.
+When testing timeouts, control background client activity such as refresh tokens. If the application continuously keeps the session alive, the user not touching the keyboard does not mean the server receives no activity.
 
-Một phiên đã tồn tại trước khi bật Verify Email hoặc thay đổi chính sách có thể không phản ứng như một lần đăng nhập mới. Không giả định bật một công tắc sẽ ngay lập tức thu hồi mọi phiên và access token đã cấp. Kiểm tra riêng yêu cầu áp dụng cho phiên hiện tại và token đang được API chấp nhận.
+A session created before enabling Verify Email or changing policies may not react like a fresh login. Do not assume flipping a toggle immediately revokes all existing sessions and issued access tokens. Separately verify requirements applying to existing sessions and tokens accepted by APIs.
 
-## 11. Chẩn đoán lỗi theo từng nhóm
+## 11. Diagnosing Errors by Category
 
-### Người dùng không đăng nhập được bằng email
+### User Cannot Log In with Email
 
-Kiểm tra lựa chọn đăng nhập, email thực tế trên user, email trùng, realm đang dùng và nguồn người dùng. Không đổi username hàng loạt trước khi xác định nguyên nhân.
+Check login options, the actual email on the user, duplicate emails, the active realm, and the user source. Do not bulk-rename usernames before identifying the root cause.
 
-### Đã bật Remember Me nhưng vẫn phải đăng nhập lại
+### Remember Me Enabled but Still Prompts for Login
 
-Kiểm tra người dùng có chọn ô ghi nhớ trong đúng flow không, cookie có được giữ không, phiên server có hết idle hoặc max không và client có yêu cầu xác thực mới không. Xem thêm chính sách trình duyệt và việc đăng xuất ở ứng dụng khác.
+Check whether the user checked the remember box in the right flow, whether cookies were kept, whether the server session hit idle or max, and whether the client requested fresh authentication. Also check browser policies and logouts from other applications.
 
-### Không chọn Remember Me nhưng mở lại trình duyệt vẫn có SSO
+### Remember Me Unchecked but SSO Persists After Reopening Browser
 
-Xem cơ chế khôi phục phiên của trình duyệt, profile thực sự đã đóng chưa và trạng thái cookie. Không dùng kết quả này để kết luận Keycloak đã bỏ qua chính sách phiên.
+Check browser session restore mechanisms, whether the profile was actually closed, and cookie state. Do not use this result to conclude Keycloak ignored session policy.
 
-### Thư gửi được nhưng link trỏ sai hostname
+### Email Sends but Link Points to Wrong Hostname
 
-Kiểm tra hostname công khai và cấu hình proxy. Sửa nguồn tạo URL thay vì yêu cầu người dùng tự thay địa chỉ trong email.
+Check public hostname and proxy configuration. Fix the URL generation source rather than asking users to manually edit addresses in emails.
 
-### User đã verified nhưng vẫn bị yêu cầu hành động
+### User Already Verified but Still Prompted for Action
 
-Kiểm tra đúng user, đúng realm, required actions còn lại và dữ liệu từ nguồn liên kết. Một flow tùy chỉnh hoặc dữ liệu đồng bộ có thể tạo hành vi khác với giả định ban đầu.
+Check the exact user, exact realm, remaining required actions, and data from federated sources. A custom flow or synced data can produce behavior different from initial assumptions.
 
-### Quên mật khẩu hoạt động nhưng bỏ qua yêu cầu bảo vệ mong muốn
+### Forgot Password Works but Bypasses Desired Protections
 
-Rà soát reset credentials flow, kênh email và các bước xác thực. Đánh giá toàn bộ đường phục hồi tài khoản, không chỉ trang đăng nhập chính.
+Review the reset credentials flow, email channel, and authentication steps. Evaluate the entire account recovery path, not just the primary login page.
 
-## 12. Tiêu chí hoàn thành cấu hình
+## 12. Configuration Completion Criteria
 
-Người quản trị cần giải thích và chứng minh được:
+Administrators should be able to explain and demonstrate:
 
-- Người dùng có thể nhập định danh nào và email có cần duy nhất không.
-- Ai được tự đăng ký, ai được đổi username và ai được bắt đầu khôi phục mật khẩu.
-- Remember Me tác động tới cookie và phiên nào, với các giới hạn nào.
-- SMTP gửi được thư và link sử dụng đúng hostname HTTPS.
-- User chưa xác minh phải hoàn tất bước nào trước khi tiếp tục.
-- Trạng thái email verified đến từ luồng nào hoặc nguồn tin cậy nào.
-- Các phiên và token đã tồn tại được xử lý ra sao khi chính sách thay đổi.
+- Which identifiers users can enter and whether email uniqueness is required.
+- Who can self-register, who can change usernames, and who can initiate password recovery.
+- Which cookies and sessions Remember Me affects, and under what limits.
+- That SMTP delivers mail and links use the correct HTTPS hostname.
+- Which steps unverified users must complete before continuing.
+- Which flow or trusted source establishes email verified status.
+- How existing sessions and tokens are handled when policies change.
 
-Khi các phần này được cấu hình cùng nhau, trải nghiệm đăng nhập sẽ có ranh giới rõ: định danh giúp tìm tài khoản, credential và flow xác thực chủ thể, phiên duy trì trạng thái theo thời hạn, còn xác minh email bổ sung bằng chứng về quyền kiểm soát địa chỉ thư. Mỗi chức năng có mục đích riêng và cần được kiểm tra bằng đúng tình huống của nó.
+When these pieces are configured together, the login experience has clear boundaries: identifiers locate accounts, credentials and flows authenticate principals, sessions maintain state within time limits, and email verification adds proof of control over an email address. Each feature serves a distinct purpose and should be tested with its corresponding scenarios.

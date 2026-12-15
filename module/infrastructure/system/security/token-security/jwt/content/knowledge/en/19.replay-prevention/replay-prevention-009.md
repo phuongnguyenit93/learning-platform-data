@@ -1,60 +1,60 @@
-# Phân biệt JWT dùng một lần với token truy cập được phép tái sử dụng
+# Distinguishing One-Time JWTs from Reusable Access Tokens
 
-## 1. Vì sao cần phân biệt hai loại token?
+## 1. Why Must These Two Token Types Be Distinguished?
 
-JWT là một định dạng mang claims được bảo vệ bằng chữ ký/MAC hoặc mã hóa theo profile JOSE. Bản thân JWT không tự quy định rằng một token chỉ được dùng một lần hay được phép dùng nhiều lần. Ngữ nghĩa sử dụng phụ thuộc vào loại credential, giao thức và chính sách của ứng dụng.
+JWT is a format carrying claims protected by signatures/MACs or encryption per JOSE profiles. JWT itself does not dictate whether a token can be used only once or multiple times. Usage semantics depend on the credential type, protocol, and application policy.
 
-Hai trường hợp thường gặp có mục tiêu khác nhau:
+Two common cases have distinct objectives:
 
-- **JWT dùng một lần (one-time token):** được phát hành cho một hành động cụ thể, chẳng hạn đặt lại mật khẩu, xác nhận email, đăng nhập bằng magic link hoặc phê duyệt một giao dịch. Sau lần sử dụng hợp lệ đầu tiên, token phải bị đánh dấu đã tiêu thụ và không được dùng lại.
-- **Access token tái sử dụng (reusable access token):** đại diện cho quyền truy cập một resource trong một khoảng thời gian. Client có thể gửi cùng access token trong nhiều request hợp lệ cho tới khi token hết hạn, bị thu hồi hoặc không còn đáp ứng policy.
+- **One-time JWT:** issued for a specific action, such as password reset, email confirmation, magic link login, or approving a transaction. After the first valid use, the token must be marked consumed and never reused.
+- **Reusable access token:** represents permission to access a resource for a period of time. The client can send the same access token across multiple valid requests until it expires, is revoked, or ceases to satisfy policy.
 
-Điểm khác biệt không nằm ở việc cả hai đều có thể là JWT có chữ ký. Điểm khác biệt nằm ở **chính sách tiêu thụ và trạng thái sử dụng**. Chữ ký xác minh token được phát hành bởi nguồn tin cậy và nội dung không bị sửa; chữ ký không tự ghi nhớ rằng token đã được sử dụng trước đó.
+The difference does not lie in whether both can be signed JWTs. The difference lies in **consumption policy and usage state**. A signature verifies the token was issued by a trusted source and its content was not altered; the signature does not remember whether the token was used before.
 
-Một one-time JWT cần trạng thái phía server để ghi nhận việc tiêu thụ. Một access token thông thường được thiết kế để tái sử dụng trong thời hạn và phạm vi được cấp; resource server không được đánh dấu toàn bộ token là đã dùng chỉ vì một request thành công.
+A one-time JWT requires server-side state to record consumption. A standard access token is designed for reuse within its granted lifetime and scope; the resource server must not mark the entire token as used just because one request succeeded.
 
-Bài học này thuộc phạm vi JWT/JOSE và bảo mật ứng dụng tổng quát, không phụ thuộc Java, Spring Security hay framework cụ thể.
+This lesson falls within general JWT/JOSE and application security, independent of Java, Spring Security, or any specific framework.
 
-## 2. Định nghĩa và ví dụ sử dụng
+## 2. Definitions and Usage Examples
 
-### One-time JWT
+### One-Time JWT
 
-One-time JWT mang một quyền hoặc một hành động có thể được thực hiện tối đa một lần. Các trường hợp điển hình:
+A one-time JWT carries an authorization or action that can be executed at most once. Typical cases:
 
-- Link đặt lại mật khẩu.
-- Link xác nhận địa chỉ email.
-- Magic link để hoàn tất một lần đăng nhập.
-- Token xác nhận một hành động nhạy cảm đã được khởi tạo, ví dụ phê duyệt giao dịch.
-- Assertion gửi tới một endpoint và chỉ được chấp nhận một lần, nếu profile yêu cầu replay detection.
+- Password reset link.
+- Email address verification link.
+- Magic link to complete a single login.
+- Token confirming an initiated sensitive action, such as transaction approval.
+- Assertion sent to an endpoint and accepted strictly once, if the profile requires replay detection.
 
-Token cần được ràng buộc với đúng subject, mục đích, recipient và hành động. Sau khi xác minh chữ ký và các claim, server phải tiêu thụ token bằng thao tác nguyên tử để hai request đồng thời không thể cùng thành công.
+The token must be bound to the proper subject, purpose, recipient, and action. After verifying signature and claims, the server must consume the token via an atomic operation so two concurrent requests cannot both succeed.
 
-### Reusable access token
+### Reusable Access Token
 
-Access token đại diện cho quyền truy cập một resource server hoặc nhóm resource được chỉ định. Ví dụ:
+An access token represents permission to access a designated resource server or group of resources. Example:
 
-- Client gửi access token tới Orders API để đọc danh sách đơn hàng.
-- Client tiếp tục dùng token đó cho request đọc chi tiết đơn hàng.
-- Client gửi token trong nhiều request khác trong thời hạn hiệu lực, miễn là audience, scope và policy vẫn phù hợp.
+- Client sends an access token to the Orders API to list orders.
+- Client continues using that token to read order details.
+- Client sends the token across many other requests within its validity window, as long as audience, scopes, and policies remain satisfied.
 
-Đây là hành vi bình thường. Access token không phải mã dùng một lần. Việc token có claim jti duy nhất cũng không làm nó trở thành one-time token.
+This is normal behavior. An access token is not a one-time code. Carrying a unique `jti` claim does not make it a one-time token either.
 
-### Bảng so sánh
+### Comparison Table
 
-| Tiêu chí | One-time JWT | Reusable access token |
+| Criterion | One-Time JWT | Reusable Access Token |
 | --- | --- | --- |
-| Mục đích | Một hành động hoặc một lần đổi quyền cụ thể | Truy cập resource trong thời hạn được cấp |
-| Số lần sử dụng | Tối đa một lần thành công theo policy | Nhiều request cho tới khi hết hạn/thu hồi |
-| Trạng thái sử dụng | Phải ghi nhận trạng thái consumed/redeemed | Thường không ghi nhận token đã dùng sau mỗi request |
-| jti | Định danh để lưu trạng thái tiêu thụ và phát hiện replay | Định danh token, hỗ trợ log/denylist; không đồng nghĩa one-time |
-| exp | Giới hạn thời gian sử dụng | Giới hạn thời gian truy cập |
-| Audience | Endpoint hoặc dịch vụ thực hiện hành động cụ thể | Resource server được phép nhận access token |
-| Replay cùng token | Lần dùng thứ hai phải bị từ chối | Có thể là request hợp lệ nếu token còn hiệu lực và request được phép |
-| Ví dụ | Password reset, email verification, magic link | OAuth access token cho API |
+| Purpose | A single action or one-time privilege exchange | Accessing resources during a granted period |
+| Usage count | At most one successful use per policy | Multiple requests until expiration/revocation |
+| Usage state | Must record `consumed`/`redeemed` state | Typically does not record token as used after each request |
+| `jti` | Identifier to track consumption state and detect replay | Token identifier supporting logs/denylists; does not mean one-time |
+| `exp` | Limits usage window | Limits access duration |
+| Audience | Specific endpoint or service executing the action | Resource servers authorized to accept the access token |
+| Replaying same token | Second use must be rejected | Can be a valid request if token is unexpired and request is allowed |
+| Examples | Password reset, email verification, magic link | OAuth access token for APIs |
 
-## 3. JWT có chữ ký không tự tạo ngữ nghĩa dùng một lần
+## 3. A Signed JWT Does Not Automatically Create One-Time Semantics
 
-Giả sử server phát hành một JWT có:
+Suppose a server issues a JWT containing:
 
 ~~~json
 {
@@ -68,51 +68,51 @@ Giả sử server phát hành một JWT có:
 }
 ~~~
 
-Nếu token được ký hợp lệ, server có thể xác minh:
+If the token is validly signed, the server can verify:
 
-- Token được ký bởi khóa tương ứng với issuer tin cậy.
-- Payload chưa bị sửa sau khi ký.
-- Token được phát hành cho endpoint đặt lại mật khẩu.
-- Token có mục đích password_reset và chưa hết hạn.
+- The token was signed by the key matching the trusted issuer.
+- The payload was not modified after signing.
+- The token was issued for the password reset endpoint.
+- The token has purpose `password_reset` and is not expired.
 
-Nhưng chữ ký không trả lời câu hỏi: token này đã được sử dụng thành công trước đó hay chưa?
+Yet the signature does not answer the question: has this token already been used successfully?
 
-Nếu server chỉ kiểm tra chữ ký, audience, purpose và exp, cùng một token vẫn có thể được gửi lại nhiều lần trong thời hạn hiệu lực. Muốn bảo đảm dùng một lần, server cần lưu dấu vết tiêu thụ, thường dựa trên issuer và jti.
+If the server only validates signature, audience, purpose, and `exp`, the exact same token can still be submitted multiple times within its lifetime. To guarantee single use, the server must store consumption traces, typically keyed by issuer and `jti`.
 
-### jti không tự động ngăn replay
+### jti Does Not Automatically Prevent Replay
 
-RFC 7519 định nghĩa jti là JWT ID, một định danh duy nhất cho JWT. Giá trị này có thể được dùng để ngăn replay, nhưng việc đưa jti vào payload không tự tạo cơ chế chống replay.
+RFC 7519 defines `jti` as JWT ID, a unique identifier for a JWT. This value can be used to prevent replay, but merely placing `jti` in the payload does not create a replay prevention mechanism.
 
-Server cần:
+The server must:
 
-1. Sinh jti đủ khó đoán và không trùng trong phạm vi cần thiết.
-2. Xác minh chữ ký trước khi tin jti.
-3. Lưu trạng thái sử dụng trong kho dữ liệu có thẩm quyền.
-4. Đảm bảo việc chuyển trạng thái từ chưa dùng sang đã dùng là nguyên tử.
-5. Từ chối mọi lần sử dụng tiếp theo trong phạm vi one-time policy.
+1. Generate a sufficiently unpredictable `jti` with uniqueness across the required scope.
+2. Verify the signature before trusting `jti`.
+3. Store usage state in an authoritative data store.
+4. Ensure transitioning state from unused to used is atomic.
+5. Reject any subsequent uses within the one-time policy scope.
 
-Nếu không có bước lưu và kiểm tra trạng thái, jti chỉ là một claim định danh.
+Without storing and checking state, `jti` is merely an identifier claim.
 
-## 4. Thiết kế claim cho one-time JWT
+## 4. Designing Claims for One-Time JWTs
 
-Một one-time token nên có các claim đủ để giới hạn đúng hành động:
+A one-time token should contain sufficient claims to constrain the exact action:
 
-| Claim/thuộc tính | Mục đích |
+| Claim/Attribute | Purpose |
 | --- | --- |
-| iss | Xác định issuer đã phát hành token |
-| sub | Chủ thể mà hành động áp dụng |
-| aud | Endpoint/service duy nhất hoặc profile recipient được phép xử lý |
-| jti | Định danh duy nhất để lưu trạng thái tiêu thụ |
-| iat | Thời điểm phát hành |
-| exp | Thời điểm hết hạn |
-| nbf | Thời điểm token bắt đầu có hiệu lực, nếu cần |
-| purpose hoặc token_use | Claim riêng của profile để phân biệt password reset, email verification hoặc hành động khác |
-| action/resource | Ràng buộc token với loại hành động hoặc resource cụ thể nếu cần |
-| transaction binding | Ràng buộc với giao dịch cụ thể, ví dụ mã giao dịch hoặc digest của các thuộc tính đã chuẩn hóa |
+| `iss` | Identifies the issuer that minted the token |
+| `sub` | Subject to which the action applies |
+| `aud` | Single endpoint/service or recipient profile permitted to process it |
+| `jti` | Unique identifier to store consumption state |
+| `iat` | Issuance timestamp |
+| `exp` | Expiration timestamp |
+| `nbf` | Start time of token validity, if needed |
+| `purpose` or `token_use` | Profile-specific claim distinguishing password reset, email verification, or other actions |
+| `action`/`resource` | Binds the token to a specific action type or resource if needed |
+| Transaction binding | Binds to a specific transaction, e.g., transaction ID or digest of normalized attributes |
 
-purpose, token_use, action và transaction binding trong ví dụ là claim do profile ứng dụng định nghĩa, không phải claim JWT chuẩn bắt buộc.
+`purpose`, `token_use`, `action`, and transaction binding in these examples are application-profile-defined claims, not mandatory standard JWT claims.
 
-Ví dụ token xác nhận email:
+Example email verification token:
 
 ~~~json
 {
@@ -126,7 +126,7 @@ Ví dụ token xác nhận email:
 }
 ~~~
 
-Ví dụ token phê duyệt giao dịch cần ràng buộc nội dung:
+Example transaction approval token needing content binding:
 
 ~~~json
 {
@@ -143,44 +143,44 @@ Ví dụ token phê duyệt giao dịch cần ràng buộc nội dung:
 }
 ~~~
 
-Nếu token dùng để phê duyệt một giao dịch, server cần kiểm tra dữ liệu giao dịch hiện tại khớp với nội dung đã được người dùng xác nhận. Không chỉ kiểm tra transaction_id nếu số tiền, người nhận hoặc loại hành động có thể thay đổi sau khi token được phát hành.
+If a token approves a transaction, the server must verify that current transaction data matches what the user confirmed. Do not check only `transaction_id` if amount, recipient, or action type could change after token issuance.
 
-Không đưa dữ liệu cá nhân hoặc bí mật không cần thiết vào JWT. Payload có thể được đọc nếu chỉ dùng JWS; chữ ký không mã hóa nội dung.
+Do not place unnecessary personal data or secrets inside JWTs. Payloads are readable when using JWS alone; signing does not encrypt content.
 
-## 5. Luồng tiêu thụ one-time token an toàn
+## 5. Safe Consumption Flow for One-Time Tokens
 
-Quy trình cơ bản:
+Basic workflow:
 
-1. Nhận token tại đúng endpoint dành cho purpose đó.
-2. Kiểm tra kích thước, định dạng và parse theo profile.
-3. Xác minh chữ ký/MAC, thuật toán allowlist, issuer và audience.
-4. Kiểm tra exp, nbf, purpose, subject, transaction binding và các điều kiện nghiệp vụ.
-5. Lấy jti từ claims đã xác minh.
-6. Thực hiện thao tác consume nguyên tử: chỉ một request được chuyển jti từ unused sang consumed.
-7. Thực hiện hành động nghiệp vụ gắn với việc tiêu thụ token.
-8. Commit trạng thái tiêu thụ và kết quả nghiệp vụ theo một ranh giới transaction nhất quán.
-9. Trả kết quả; lần gửi lại token phải bị từ chối hoặc trả lại kết quả đã lưu theo idempotency policy, không thực hiện hành động lần nữa.
+1. Receive the token at the exact endpoint dedicated to that purpose.
+2. Validate size, format, and parse per profile.
+3. Verify signature/MAC, algorithm allowlist, issuer, and audience.
+4. Check `exp`, `nbf`, `purpose`, `subject`, transaction binding, and business conditions.
+5. Extract `jti` from verified claims.
+6. Execute an atomic consume operation: only one request transitions `jti` from unused to consumed.
+7. Execute the business action tied to token consumption.
+8. Commit consumption state and business result within a consistent transaction boundary.
+9. Return the result; resending the token must be rejected or return the stored result per idempotency policy without executing the action again.
 
 ~~~mermaid
 flowchart TD
-    A["Nhận one-time JWT"] --> B["Parse và xác minh chữ ký"]
-    B --> C{"Issuer, audience, exp và purpose hợp lệ?"}
-    C -- Không --> X["Từ chối"]
-    C -- Có --> D["Đọc jti từ claims đã xác minh"]
+    A["Receive one-time JWT"] --> B["Parse and verify signature"]
+    B --> C{"Issuer, audience, exp, and purpose valid?"}
+    C -- No --> X["Reject"]
+    C -- Yes --> D["Read jti from verified claims"]
     D --> E["Atomic consume jti"]
-    E --> F{"Token chưa từng được tiêu thụ?"}
-    F -- Không --> X
-    F -- Có --> G["Thực hiện hành động nghiệp vụ"]
-    G --> H{"Hành động và consume commit thành công?"}
-    H -- Không --> I["Rollback hoặc xử lý trạng thái retry theo transaction policy"]
-    H -- Có --> J["Trả kết quả"]
+    E --> F{"Token never consumed before?"}
+    F -- No --> X
+    F -- Yes --> G["Execute business action"]
+    G --> H{"Action and consume commit successfully?"}
+    H -- No --> I["Rollback or handle retry state per transaction policy"]
+    H -- Yes --> J["Return result"]
 ~~~
 
-Không được đánh dấu token đã dùng chỉ dựa trên jti chưa xác minh. Kẻ tấn công có thể gửi token giả với jti của một token hợp lệ để cố tình tiêu thụ trước token thật. Luôn xác minh chữ ký và ràng buộc purpose/audience trước khi thực hiện thao tác consume.
+Never mark a token as used based solely on an unverified `jti`. An attacker could send a forged token carrying a real token's `jti` to deliberately burn the genuine token prematurely. Always verify the signature and purpose/audience bindings before running the consume step.
 
-## 6. Atomic consume: ngăn hai request dùng cùng token đồng thời
+## 6. Atomic Consume: Preventing Two Requests from Using the Same Token Concurrently
 
-Kiểm tra kiểu read-then-write thông thường không đủ:
+A naive read-then-write check is insufficient:
 
 ~~~text
 if not isConsumed(jti):
@@ -188,11 +188,11 @@ if not isConsumed(jti):
     markConsumed(jti)
 ~~~
 
-Hai request đồng thời có thể cùng đọc trạng thái chưa dùng trước khi một request ghi consumed. Cả hai đều thực hiện hành động, dẫn tới double redemption.
+Two concurrent requests can both observe an unused state before either writes `consumed`. Both execute the action, leading to double redemption.
 
-### Dùng unique constraint hoặc compare-and-set
+### Using a Unique Constraint or Compare-and-Set
 
-Một cách là tạo bảng tiêu thụ với khóa duy nhất:
+One approach is creating a consumption table with a unique key:
 
 ~~~sql
 CREATE TABLE consumed_jwt (
@@ -205,73 +205,73 @@ CREATE TABLE consumed_jwt (
 );
 ~~~
 
-Trong transaction:
+Within a transaction:
 
 ~~~sql
 INSERT INTO consumed_jwt (issuer, jti, purpose, consumed_at, expires_at)
 VALUES (:issuer, :jti, :purpose, CURRENT_TIMESTAMP, :expires_at);
 ~~~
 
-Nếu insert thành công, request đã giành quyền tiêu thụ token. Nếu vi phạm unique constraint, token đã được tiêu thụ trước đó và request phải bị từ chối hoặc xử lý theo idempotency policy.
+If the insert succeeds, the request has won the right to consume the token. If a unique constraint violation occurs, the token was already consumed, and the request must be rejected or handled per idempotency policy.
 
-Một lựa chọn khác là atomic compare-and-set hoặc thao tác tạo key chỉ khi chưa tồn tại (ví dụ SET NX trong kho key-value có semantics phù hợp). Cần bảo đảm thao tác thực sự nguyên tử trên toàn bộ node/region liên quan.
+Another option is an atomic compare-and-set or create-if-absent operation (such as `SET NX` in a key-value store with appropriate semantics). Ensure the operation is genuinely atomic across all relevant nodes/regions.
 
-### Khóa định danh nên có namespace
+### Identifier Keys Should Be Namespaced
 
-Không chỉ dùng jti làm khóa toàn cục nếu nhiều issuer hoặc nhiều loại token cùng chia sẻ kho tiêu thụ. Một khóa tra cứu an toàn thường bao gồm:
+Do not use `jti` alone as a global key if multiple issuers or token types share the consumption store. A safe lookup key usually includes:
 
 ~~~text
 replay_key = issuer + ":" + purpose + ":" + jti
 ~~~
 
-Có thể thêm tenant hoặc recipient nếu profile yêu cầu. Dùng issuer đã xác minh và purpose đã được kiểm tra; không dùng giá trị từ token chưa xác minh để tạo quyết định tin cậy.
+Tenant or recipient can be added if required by the profile. Use the verified issuer and validated purpose; never rely on values from an unverified token to make trust decisions.
 
-## 7. Gắn consume với hành động nghiệp vụ
+## 7. Coupling Consumption with Business Actions
 
-Một vấn đề khó hơn là điều gì xảy ra nếu token đã được đánh dấu consumed nhưng hành động nghiệp vụ thất bại, hoặc hành động thành công nhưng server crash trước khi ghi consumed.
+A harder problem is what happens if the token was marked consumed yet the business action failed, or the action succeeded yet the server crashed before recording consumption.
 
-### Consume trước, hành động sau
+### Consume First, Action Second
 
-Nếu server commit consumed trước rồi mới thực hiện hành động ở hệ thống khác, tiến trình có thể crash sau consume nhưng trước hành động. Người dùng không thể thử lại token, dù hành động chưa xảy ra.
+If the server commits `consumed` first and then executes the action in another system, the process might crash after consumption but before the action. The user cannot retry the token even though the action never occurred.
 
-### Hành động trước, consume sau
+### Action First, Consume Second
 
-Nếu hành động hoàn tất trước rồi server mới ghi consumed, tiến trình có thể crash ở giữa. Request gửi lại có thể thực hiện hành động lần thứ hai.
+If the action finishes first and then the server writes `consumed`, the process might crash in between. A re-sent request could execute the action a second time.
 
-### Transaction chung hoặc idempotent operation
+### Shared Transaction or Idempotent Operations
 
-Nếu trạng thái consume và hành động nghiệp vụ nằm trong cùng một database, hãy đặt chúng trong một transaction để cả hai commit hoặc rollback cùng nhau.
+If consumption state and business actions reside in the same database, wrap both in a single transaction so both commit or roll back together.
 
-Nếu hành động gọi hệ thống bên ngoài:
+If the action calls an external system:
 
-- Ghi trạng thái consume và một outbox command trong cùng transaction.
-- Worker xử lý outbox với một idempotency key ổn định.
-- Downstream service phải lưu và trả lại kết quả cho cùng idempotency key thay vì thực hiện side effect lần nữa.
-- Theo dõi trạng thái pending, completed và failed để phục hồi sau crash.
+- Record consumption state and an outbox command within the same transaction.
+- A worker processes the outbox using a stable idempotency key.
+- The downstream service must store and return the result for the same idempotency key rather than repeating side effects.
+- Track `pending`, `completed`, and `failed` states to recover after crashes.
 
-**Không nên hứa exactly-once chỉ vì token dùng một lần.** Hệ thống phân tán thường cần phối hợp atomic state, idempotency và recovery để đạt hiệu ứng nghiệp vụ tương đương một lần.
+**Do not promise exactly-once solely because a token is one-time.** Distributed systems usually must combine atomic state, idempotency, and recovery to achieve effectively-once business outcomes.
 
-## 8. Hết hạn và dọn dữ liệu replay state
+## 8. Expiration and Cleanup of Replay State Data
 
-Record consumed cần được giữ đủ lâu để ngăn token hợp lệ bị phát lại. Thời gian lưu không được ngắn hơn khoảng thời gian token có thể còn được chấp nhận.
+Consumed records must be kept long enough to prevent valid tokens from being replayed. Retention must not be shorter than the period during which the token can still be accepted.
 
-Thông thường:
+Typically:
 
-- Lưu consumed record tới ít nhất exp cộng clock-skew leeway của verifier.
-- Nếu có nhiều verifier với clock skew khác nhau, dùng giới hạn lớn nhất được policy cho phép.
-- Nếu token có thể được chấp nhận sau exp do quy tắc grace riêng, record phải tồn tại hết khoảng grace đó.
-- Chỉ xóa record sau khi token chắc chắn không còn được chấp nhận ở bất kỳ node/region nào.
-- Dùng TTL làm cơ chế dọn dẹp, không dùng TTL thay cho kiểm tra consumed.
+- Retain consumed records at least until `exp` plus the verifier's clock-skew leeway.
+- If multiple verifiers have different clock skews, use the largest bound permitted by policy.
+- If a token can be accepted after `exp` under a specific grace rule, the record must remain throughout that grace window.
+- Delete records only after the token is certain never to be accepted in any node/region.
+- Use TTL as a cleanup mechanism, never instead of checking consumed status.
 
-Nếu record bị xóa trước khi token hết hạn, token cũ có thể được dùng lại. Nếu kho replay state mất dữ liệu hoặc không nhất quán, one-time guarantee cũng có thể mất.
+If a record is deleted before the token expires, the old token can be reused. If the replay state store loses data or becomes inconsistent, the one-time guarantee can also break.
 
-Đối với token có thời hạn dài hoặc yêu cầu chống replay dài hạn, có thể cần lưu audit/consumption record lâu hơn TTL thông thường theo yêu cầu nghiệp vụ và điều tra.
+For long-lived tokens or long-term anti-replay requirements, retaining audit/consumption records beyond normal TTLs may be needed for business or investigative purposes.
 
-## 9. Access token được phép tái sử dụng
+## 9. Reusable Access Tokens
 
-OAuth access token thường là bearer credential. Client có thể gửi cùng token trong nhiều request tới resource server được phép trong thời hạn token.
+OAuth access tokens are commonly bearer credentials. Clients can send the same token across many requests to authorized resource servers within the token's lifetime.
 
-Ví dụ:
+Example:
 
 ~~~http
 GET /orders HTTP/1.1
@@ -287,186 +287,186 @@ Host: api.example
 Authorization: Bearer <same-access-token>
 ~~~
 
-Các request trên có thể hợp lệ nếu:
+These requests can all be valid if:
 
-- Token còn hiệu lực và chữ ký/introspection hợp lệ.
-- Issuer và audience phù hợp với resource server.
-- Scope/authorization đủ cho từng thao tác.
-- Token chưa bị thu hồi hoặc vô hiệu hóa theo policy.
-- Các ràng buộc sender-constrained, nếu có, được đáp ứng.
+- The token is unexpired and signature/introspection succeeds.
+- Issuer and audience match the resource server.
+- Scopes/authorization suffice for each operation.
+- The token has not been revoked or disabled per policy.
+- Sender-constrained requirements, if any, are satisfied.
 
-Resource server không nên thêm jti vào danh sách consumed sau request đầu tiên đối với access token thông thường. Làm vậy sẽ biến một credential được thiết kế để tái sử dụng thành token dùng một lần và khiến request tiếp theo bị từ chối.
+The resource server must not add `jti` to a consumed list after the first request for standard access tokens. Doing so turns a credential built for reuse into a single-use token and causes subsequent requests to fail.
 
-### jti của access token vẫn hữu ích
+### Access Token jti Remains Useful
 
-jti có thể hỗ trợ:
+`jti` can support:
 
-- Tương quan log và điều tra sự cố.
-- Nhận diện một token cụ thể.
-- Denylist token khi cần thu hồi riêng.
-- Phát hiện việc cùng token bị dùng bất thường từ nhiều vị trí.
-- Ràng buộc với hệ thống quản lý phiên hoặc risk engine.
+- Log correlation and incident investigation.
+- Identifying a specific token.
+- Denylisting tokens when targeted revocation is needed.
+- Detecting anomalous use of the same token from multiple locations.
+- Integrating with session management or risk engines.
 
-Nhưng jti không có nghĩa rằng resource server phải lưu trạng thái đã dùng cho mọi request. Chính sách replay phải dựa trên loại token và giao thức.
+Yet `jti` does not mean the resource server should record used state on every request. Replay policy must match token type and protocol.
 
-## 10. Bearer access token có thể bị replay như thế nào?
+## 10. How Can Bearer Access Tokens Be Replayed?
 
-Reusable không có nghĩa là token an toàn trước replay. Bearer token có thể được sử dụng bởi bất kỳ bên nào sở hữu giá trị token. Nếu token bị đánh cắp, kẻ tấn công có thể gửi lại token tới đúng audience trong thời gian nó còn hiệu lực.
+Reusable does not mean safe against replay. A bearer token can be used by anyone holding the token value. If stolen, an attacker can resend the token to the intended audience while it remains valid.
 
-Nguồn rò rỉ có thể gồm:
+Leakage sources can include:
 
-- XSS hoặc malware đọc được token trong browser storage.
-- Log, trace, analytics hoặc error report ghi nhầm Authorization header.
-- URL/query string hoặc referrer làm lộ token.
-- Client/device bị xâm nhập.
-- Proxy, máy chủ hoặc kho lưu trữ không bảo vệ đúng cách.
-- Token bị sao chép từ bộ nhớ hoặc backup.
+- XSS or malware reading tokens from browser storage.
+- Logs, traces, analytics, or error reports accidentally recording the `Authorization` header.
+- URLs/query strings or referrers exposing tokens.
+- Compromised clients/devices.
+- Improperly protected proxies, servers, or data stores.
+- Tokens copied from memory or backups.
 
-Các biện pháp giảm tác động:
+Mitigation measures:
 
-1. Access token có lifetime ngắn phù hợp với rủi ro.
-2. Audience/resource hẹp và scope tối thiểu.
-3. TLS cho mọi đường truyền.
-4. Không log hoặc đưa token vào URL.
-5. Có cơ chế revoke/introspection hoặc denylist khi cần.
-6. Sender-constrained token bằng DPoP hoặc mTLS cho hệ thống cần giảm nguy cơ token bị dùng ở client khác.
-7. Phát hiện bất thường và giới hạn tốc độ theo subject/client/resource.
+1. Short access token lifetimes aligned with risk.
+2. Narrow audiences/resources and least-privilege scopes.
+3. TLS for all transport.
+4. Never log tokens or place them in URLs.
+5. Have revocation/introspection or denylist mechanisms ready when needed.
+6. Sender-constrained tokens via DPoP or mTLS for systems needing to reduce cross-client token abuse.
+7. Anomaly detection and rate limiting per subject/client/resource.
 
-Lifetime ngắn giảm cửa sổ replay nhưng không ngăn replay trong khoảng token còn hiệu lực. Audience và scope giới hạn nơi/hành động mà token có thể dùng, không chứng minh người gửi request hiện tại là client ban đầu.
+Short lifetimes shrink the replay window but do not stop replay while the token remains valid. Audience and scope limit where/what actions the token can perform; they do not prove the current sender is the original client.
 
-## 11. DPoP và mTLS: giảm replay của bearer token bị đánh cắp
+## 11. DPoP and mTLS: Reducing Replay of Stolen Bearer Tokens
 
 ### DPoP
 
-DPoP (Demonstrating Proof of Possession) ràng buộc access token với public key của client. Client gửi DPoP proof JWT cho từng request; proof có các thông tin như:
+DPoP (Demonstrating Proof of Possession) binds an access token to a client's public key. The client sends a DPoP proof JWT per request; the proof contains fields like:
 
-- htm: HTTP method.
-- htu: HTTP URI đích theo quy tắc DPoP.
-- iat: thời điểm tạo proof.
-- jti: định danh duy nhất của proof.
-- ath: hash của access token khi proof được dùng tại resource server.
-- nonce khi server yêu cầu.
+- `htm`: HTTP method.
+- `htu`: target HTTP URI per DPoP rules.
+- `iat`: proof creation timestamp.
+- `jti`: unique identifier of the proof.
+- `ath`: hash of the access token when the proof is used at a resource server.
+- `nonce` when required by the server.
 
-Resource server kiểm tra proof signature, key binding với access token, method/URI, thời gian và nonce theo profile. Để phát hiện replay proof, server cần lưu jti đã thấy trong một khoảng thời gian phù hợp và từ chối proof trùng lặp.
+The resource server checks proof signature, key binding to the access token, method/URI, time, and nonce per profile. To detect proof replay, the server must record seen `jti` values for an appropriate duration and reject duplicate proofs.
 
-Access token vẫn có thể được tái sử dụng qua nhiều request, nhưng mỗi request cần proof mới phù hợp với request đó. Không được tái sử dụng cùng một DPoP proof cho nhiều request nếu policy yêu cầu jti duy nhất.
+The access token remains reusable across multiple requests, but each request needs a fresh proof matching that request. Never reuse the same DPoP proof across multiple requests when policy requires unique `jti`.
 
-DPoP không tự ngăn XSS chạy trong browser gọi chức năng ký proof mà ứng dụng cung cấp. Nó giảm khả năng kẻ chỉ đánh cắp access token ở một môi trường khác có thể dùng token độc lập.
+DPoP does not automatically prevent XSS running in a browser from invoking proof-signing functions exposed by the app. It reduces the ability for someone stealing only the access token in another environment to use it independently.
 
-### Mutual TLS-bound access token
+### Mutual TLS-Bound Access Tokens
 
-Với mTLS-bound access token, AS ràng buộc token với chứng thư client. Resource server kiểm tra chứng thư trong kết nối TLS có khớp thumbprint được ràng buộc trong token hay không.
+With mTLS-bound access tokens, the AS binds the token to a client certificate. The resource server checks whether the certificate on the TLS connection matches the thumbprint bound in the token.
 
-Kẻ tấn công chỉ có chuỗi access token nhưng không có private key tương ứng thường không thể sử dụng token ở một kết nối TLS khác. Tuy nhiên:
+An attacker holding only the access token string without the corresponding private key generally cannot use the token over another TLS connection. However:
 
-- Private key và certificate phải được bảo vệ đúng cách.
-- Nếu attacker kiểm soát client hoặc có quyền dùng key, sender constraint không loại bỏ mọi replay.
-- Request vẫn có thể được gửi lặp lại từ client hợp lệ; mTLS không biến access token thành one-time token.
+- Private keys and certificates must be properly protected.
+- If an attacker controls the client or can use the key, sender constraints do not eliminate all replays.
+- Requests can still be repeated from a legitimate client; mTLS does not turn an access token into a one-time token.
 
-### So sánh
+### Comparison
 
-| Cơ chế | Token có thể dùng nhiều request? | Bằng chứng bổ sung | Replay cần phát hiện |
+| Mechanism | Can Token Span Multiple Requests? | Additional Proof | Replay to Detect |
 | --- | --- | --- | --- |
-| Bearer access token | Có | Không ngoài token | Token bị đánh cắp có thể được phát lại |
-| DPoP-bound access token | Có | Proof ký bằng private key của client cho từng request | Proof jti trùng, proof sai method/URI/thời gian/nonce |
-| mTLS-bound access token | Có | Client certificate/private key trong TLS | Dùng token từ client không có key binding; request lặp từ client hợp lệ vẫn cần policy nghiệp vụ |
-| One-time JWT | Không, sau một lần consume thành công | Server-side consumed state | jti/nonce đã tiêu thụ bị gửi lại |
+| Bearer access token | Yes | None beyond the token | Stolen token can be replayed |
+| DPoP-bound access token | Yes | Per-request proof signed by client's private key | Duplicate proof `jti`, mismatched method/URI/time/nonce |
+| mTLS-bound access token | Yes | Client certificate/private key in TLS | Token used from client lacking key binding; repeated requests from valid client still require business policies |
+| One-time JWT | No, after one successful consume | Server-side consumed state | Re-submission of consumed `jti`/nonce |
 
-## 12. Phân biệt one-time JWT với idempotency key
+## 12. Distinguishing One-Time JWTs from Idempotency Keys
 
-One-time token và idempotency key thường xuất hiện trong cùng một API nhưng giải quyết hai vấn đề khác nhau:
+One-time tokens and idempotency keys often appear in the same API yet solve two different problems:
 
-- One-time token kiểm soát credential/quyền được tiêu thụ tối đa một lần.
-- Idempotency key giúp cùng một yêu cầu nghiệp vụ được gửi lại mà không tạo side effect trùng lặp; server có thể trả lại kết quả đã lưu.
+- One-time tokens govern credentials/permissions consumed at most once.
+- Idempotency keys allow the same business request to be re-sent without creating duplicate side effects; the server can return the saved result.
 
-Ví dụ, client gửi token phê duyệt giao dịch một lần cùng idempotency key. Server tiêu thụ token và xử lý giao dịch. Nếu response bị mất, client gửi lại cùng yêu cầu:
+Example: a client sends a one-time transaction approval token alongside an idempotency key. The server consumes the token and processes the transaction. If the response is lost, the client resends the same request:
 
-- Server nhận diện token đã consumed.
-- Server tra cứu idempotency record.
-- Nếu cùng request và cùng subject, server có thể trả lại kết quả đã hoàn tất mà không chạy giao dịch lần nữa.
-- Nếu token được dùng với payload khác hoặc idempotency key khác, server từ chối.
+- The server sees the token was already consumed.
+- The server looks up the idempotency record.
+- If request and subject match, the server can return the completed result without running the transaction again.
+- If the token is paired with a different payload or different idempotency key, the server rejects.
 
-Idempotency key không phải bằng chứng xác thực và không thay thế chữ ký JWT. Một kẻ tấn công không được phép tạo quyền chỉ bằng cách biết một idempotency key.
+An idempotency key is not authentication proof and does not replace JWT signatures. An attacker cannot gain authorization merely by knowing an idempotency key.
 
-## 13. Refresh token và các assertion có quy tắc sử dụng riêng
+## 13. Refresh Tokens and Assertions Have Their Own Usage Rules
 
-Không nên gom mọi loại token vào một quy tắc chung:
+Do not lump all token types into one rule:
 
-- **Access token:** thường tái sử dụng trong lifetime và phạm vi được cấp.
-- **Refresh token:** dùng để yêu cầu access token mới; với refresh token rotation, token cũ bị vô hiệu hóa sau khi đổi thành công và việc reuse có thể là dấu hiệu compromise.
-- **JWT bearer assertion:** trong một số OAuth profile như RFC 7523, assertion có thể được yêu cầu chỉ chấp nhận một lần trong thời hạn ngắn; AS có thể dùng jti/replay cache để từ chối assertion đã thấy.
-- **One-time action token:** token reset password hoặc transaction approval phải được consume theo state của ứng dụng.
-- **DPoP proof:** proof được tạo cho từng request và có jti để phát hiện proof replay; access token gắn với proof vẫn có thể được tái sử dụng.
+- **Access token:** typically reusable within its granted lifetime and scope.
+- **Refresh token:** used to request new access tokens; with refresh token rotation, old tokens are invalidated upon successful exchange and reuse can signal compromise.
+- **JWT bearer assertion:** in OAuth profiles like RFC 7523, assertions may be required to be accepted strictly once within a short lifetime; the AS can use `jti`/replay caches to reject seen assertions.
+- **One-time action token:** password reset or transaction approval tokens must be consumed via application state.
+- **DPoP proof:** proofs are created per request with `jti` for proof replay detection; the paired access token remains reusable.
 
-Refresh token rotation là chính sách sử dụng refresh credential, không có nghĩa access token phát hành từ refresh token chỉ dùng được một request.
+Refresh token rotation is a usage policy for refresh credentials; it does not mean access tokens issued from refresh tokens can only run a single request.
 
-## 14. Các lỗi triển khai thường gặp
+## 14. Common Implementation Pitfalls
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Pitfall | Consequence | Remediation |
 | --- | --- | --- |
-| Nghĩ chữ ký JWT tự làm token dùng một lần | Cùng token có thể được xác minh nhiều lần | Lưu trạng thái consume và kiểm tra nguyên tử |
-| Nghĩ chỉ cần có jti là đã chống replay | jti chỉ là định danh nếu không có state check | Dùng jti làm khóa trong replay/consumption store |
-| Đánh dấu access token consumed sau request đầu tiên | Các request hợp lệ tiếp theo bị từ chối | Phân biệt access token reusable với one-time credential |
-| Dùng one-time token cho nhiều endpoint/purpose | Token có thể bị chuyển sang ngữ cảnh khác | Ràng buộc aud, purpose, subject và action |
-| Consume jti trước khi xác minh chữ ký | Token giả có thể tiêu thụ jti của token thật | Xác minh token trước khi tin jti và consume |
-| Kiểm tra unused rồi mới ghi consumed bằng hai thao tác rời | Hai request đồng thời cùng thành công | Unique constraint, atomic SET NX hoặc compare-and-set |
-| Lưu consumed record quá ngắn | Token còn hạn có thể được replay sau khi record bị xóa | Giữ record ít nhất tới exp + leeway/grace |
-| Không namespace jti theo issuer/purpose | Va chạm hoặc trộn trạng thái giữa các loại token | Dùng issuer + purpose + jti |
-| Consume xong nhưng side effect thất bại không có recovery | Token bị mất dù hành động chưa hoàn tất | Transaction chung, outbox và idempotency |
-| Side effect xong nhưng chưa ghi consumed | Retry có thể thực hiện hành động hai lần | Atomic transaction hoặc idempotent downstream |
-| Coi idempotency key là credential | Người biết key có thể bị hiểu nhầm là có quyền | Xác thực token và subject độc lập |
-| Dùng access token bearer dài hạn mà không có biện pháp replay | Token bị đánh cắp có thể dùng trong thời gian dài | Lifetime ngắn, scope/audience hẹp, revoke và sender constraint |
-| Dùng lại DPoP proof cho nhiều request | Proof có thể bị replay | Tạo proof mới cho mỗi request và kiểm tra jti/nonce |
-| Nghĩ mTLS biến access token thành one-time | Cùng client hợp lệ vẫn có thể gửi nhiều request | Giữ policy reusable và kiểm soát replay ở tầng request/nghiệp vụ |
+| Thinking a JWT signature makes a token one-time | The same token can be verified multiple times | Store consume state and check atomically |
+| Thinking merely having `jti` prevents replay | `jti` is only an identifier without a state check | Use `jti` as a key in a replay/consumption store |
+| Marking an access token consumed after the first request | Subsequent valid requests are rejected | Distinguish reusable access tokens from one-time credentials |
+| Using a one-time token across multiple endpoints/purposes | Token can be shifted to another context | Bind `aud`, `purpose`, `subject`, and `action` |
+| Consuming `jti` before verifying signature | Forged tokens can burn real tokens' `jti` | Verify token before trusting `jti` and consuming |
+| Checking unused then writing consumed in two separate ops | Two concurrent requests both succeed | Unique constraint, atomic `SET NX`, or compare-and-set |
+| Retaining consumed records too briefly | Unexpired tokens can be replayed after record deletion | Keep records at least until `exp` + leeway/grace |
+| Failing to namespace `jti` by issuer/purpose | Collisions or mixed state across token types | Use `issuer` + `purpose` + `jti` |
+| Consuming without recovery when side effect fails | Token lost despite incomplete action | Shared transaction, outbox, and idempotency |
+| Side effect finishes without recording consumed | Retries can execute action twice | Atomic transaction or idempotent downstream |
+| Treating idempotency keys as credentials | Knowing a key could be mistaken for authorization | Authenticate token and subject independently |
+| Using long-lived bearer access tokens without replay controls | Stolen tokens remain usable for long periods | Short lifetimes, narrow scopes/audiences, revocation, and sender constraints |
+| Reusing a DPoP proof across multiple requests | Proofs can be replayed | Generate fresh proofs per request and check `jti`/nonce |
+| Thinking mTLS turns access tokens into one-time tokens | Same legitimate client can still send multiple requests | Keep reusable policy and control replay at request/business layer |
 
-## 15. Bộ ca kiểm thử
+## 15. Test Case Suite
 
-Giả sử hệ thống có endpoint reset password dùng one-time JWT và Orders API dùng reusable access token.
+Suppose a system has a password reset endpoint using one-time JWTs and an Orders API using reusable access tokens.
 
-| Trường hợp | Kết quả mong đợi |
+| Scenario | Expected Outcome |
 | --- | --- |
-| One-time JWT hợp lệ, đúng purpose/audience, chưa consumed | **Chấp nhận một lần** |
-| Gửi lại cùng one-time JWT sau khi consume thành công | **Từ chối** |
-| Hai request đồng thời gửi cùng one-time JWT | Chỉ một request consume thành công |
-| One-time JWT có chữ ký sai nhưng jti trùng token thật | **Từ chối**, không consume jti thật |
-| One-time JWT đúng chữ ký nhưng sai purpose | **Từ chối** |
-| One-time JWT đúng purpose nhưng sai audience | **Từ chối** |
-| One-time JWT hết hạn | **Từ chối** |
-| One-time JWT bị dùng với transaction amount/recipient khác nội dung đã xác nhận | **Từ chối** |
-| Consumed record hết TTL trước exp | Test phải phát hiện token có thể replay; cấu hình lưu trữ phải được sửa |
-| Side effect thất bại trong transaction chung | Consume và side effect cùng rollback hoặc phục hồi theo policy |
-| Response mất sau khi side effect hoàn tất, client retry cùng idempotency key | Trả kết quả đã lưu; không thực hiện side effect lần hai |
-| Cùng idempotency key nhưng payload khác | **Từ chối xung đột** |
-| Reusable access token hợp lệ gửi tới nhiều request đúng audience/scope | **Chấp nhận** từng request |
-| Reusable access token hết hạn hoặc bị revoke | **Từ chối** |
-| Access token đúng chữ ký nhưng sai audience | **Từ chối** |
-| Access token bị đánh cắp và phát lại như bearer token | Có thể bị chấp nhận nếu còn hiệu lực; kiểm tra biện pháp giảm replay theo threat model |
-| DPoP access token được dùng với proof mới hợp lệ cho từng request | **Chấp nhận** |
-| Cùng DPoP proof jti được phát lại | **Từ chối proof replay** |
-| DPoP proof sai htm/htu hoặc ath | **Từ chối** |
-| mTLS-bound token được gửi từ client không có certificate/key tương ứng | **Từ chối** |
-| Refresh token cũ bị dùng lại sau rotation | Áp dụng reuse detection và revoke family theo policy |
+| Valid one-time JWT, right purpose/audience, unconsumed | **Accept once** |
+| Re-sending same one-time JWT after successful consumption | **Reject** |
+| Two concurrent requests sending the same one-time JWT | Only one request consumes successfully |
+| One-time JWT with invalid signature sharing a real token's `jti` | **Reject**, do not consume real `jti` |
+| One-time JWT with valid signature but wrong purpose | **Reject** |
+| One-time JWT with right purpose but wrong audience | **Reject** |
+| Expired one-time JWT | **Reject** |
+| One-time JWT used with transaction amount/recipient differing from confirmed details | **Reject** |
+| Consumed record TTL expires before `exp` | Test must catch replayability; storage config must be fixed |
+| Side effect fails inside shared transaction | Consume and side effect roll back or recover per policy |
+| Response lost after side effect finishes; client retries with same idempotency key | Return stored result; do not execute side effect twice |
+| Same idempotency key with different payload | **Reject conflict** |
+| Valid reusable access token sent across multiple requests with matching audience/scopes | **Accept** each request |
+| Expired or revoked reusable access token | **Reject** |
+| Access token with valid signature but wrong audience | **Reject** |
+| Stolen access token replayed as bearer token | May be accepted if valid; verify replay mitigations per threat model |
+| DPoP access token used with fresh valid proof per request | **Accept** |
+| Same DPoP proof `jti` replayed | **Reject proof replay** |
+| DPoP proof with wrong `htm`/`htu` or `ath` | **Reject** |
+| mTLS-bound token sent by client lacking matching certificate/key | **Reject** |
+| Old refresh token reused after rotation | Apply reuse detection and revoke family per policy |
 
-Kiểm thử concurrency cần chạy đồng thời trên nhiều worker/node dùng chung replay store. Một bài test tuần tự không chứng minh được atomic consume. Với thao tác tài chính hoặc thay đổi dữ liệu quan trọng, cần kiểm thử cả crash/retry ở các ranh giới transaction.
+Concurrency tests must run simultaneously across multiple workers/nodes sharing the replay store. Sequential tests do not prove atomic consumption. For financial operations or critical data changes, also test crashes/retries at transaction boundaries.
 
-## 16. Ghi nhớ
+## 16. Takeaways
 
-- JWT không tự quy định token dùng một lần hay tái sử dụng; ngữ nghĩa đến từ token profile và giao thức.
-- One-time JWT cần jti/nonce cùng trạng thái consumed ở phía server; chữ ký và exp không tự ngăn lần gửi lại.
-- Xác minh chữ ký, issuer, audience, purpose và thời hạn trước khi consume.
-- Consume phải nguyên tử để chỉ một request đồng thời thành công; unique constraint hoặc compare-and-set là các cách triển khai phổ biến.
-- Gắn consume với hành động nghiệp vụ bằng transaction chung, outbox hoặc idempotency để xử lý crash/retry.
-- Giữ consumed record ít nhất tới khi token không còn được chấp nhận.
-- Access token thông thường được phép tái sử dụng cho nhiều request trong lifetime và audience/scope được cấp; không đánh dấu jti của nó consumed sau request đầu.
-- Bearer access token vẫn có thể bị replay nếu bị đánh cắp; lifetime ngắn, audience hẹp, scope tối thiểu, revoke, DPoP và mTLS giúp giảm rủi ro.
-- DPoP proof cần được tạo cho từng request và replay detection áp dụng cho proof; điều đó không biến access token thành one-time token.
-- Refresh token rotation, JWT assertion replay prevention, one-time action token và idempotency key có ngữ nghĩa riêng, không được đánh đồng.
+- JWT does not dictate whether a token is one-time or reusable; semantics come from the token profile and protocol.
+- One-time JWTs require `jti`/nonces plus server-side consumed state; signatures and `exp` do not automatically stop resends.
+- Verify signature, issuer, audience, purpose, and lifetime before consuming.
+- Consumption must be atomic so only one concurrent request succeeds; unique constraints or compare-and-set are common implementations.
+- Couple consumption with business actions via shared transactions, outboxes, or idempotency to handle crashes/retries.
+- Retain consumed records at least until the token can no longer be accepted.
+- Standard access tokens are reusable across multiple requests within their granted lifetime and audience/scopes; never mark their `jti` consumed after the first request.
+- Bearer access tokens can still be replayed if stolen; short lifetimes, narrow audiences, minimal scopes, revocation, DPoP, and mTLS mitigate this risk.
+- DPoP proofs must be generated per request with replay detection applied to proofs; that does not turn the access token into a one-time token.
+- Refresh token rotation, JWT assertion replay prevention, one-time action tokens, and idempotency keys have distinct semantics and must never be conflated.
 
-### Tài liệu chuẩn tham khảo
+### Standard References
 
-- [RFC 7519 — JSON Web Token (JWT), mục 4.1.7](https://www.rfc-editor.org/rfc/rfc7519): claim jti và khả năng dùng để ngăn replay.
-- [RFC 7523 — JSON Web Token (JWT) Profile for OAuth 2.0 Client Authentication and Authorization Grants](https://www.rfc-editor.org/rfc/rfc7523): JWT bearer assertion và kiểm soát replay.
-- [RFC 6750 — OAuth 2.0 Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750): đặc tính bearer access token và rủi ro sử dụng token bị lộ.
-- [RFC 8705 — OAuth 2.0 Mutual-TLS Client Authentication and Certificate-Bound Access Tokens](https://www.rfc-editor.org/rfc/rfc8705): ràng buộc access token với chứng thư client.
-- [RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP)](https://www.rfc-editor.org/rfc/rfc9449): proof-of-possession, jti, nonce và phát hiện replay.
-- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700): bảo vệ access/refresh token và refresh token rotation.
+- [RFC 7519 — JSON Web Token (JWT), Section 4.1.7](https://www.rfc-editor.org/rfc/rfc7519): `jti` claim and its use in preventing replay.
+- [RFC 7523 — JSON Web Token (JWT) Profile for OAuth 2.0 Client Authentication and Authorization Grants](https://www.rfc-editor.org/rfc/rfc7523): JWT bearer assertions and replay control.
+- [RFC 6750 — OAuth 2.0 Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750): bearer access token traits and risks of exposed tokens.
+- [RFC 8705 — OAuth 2.0 Mutual-TLS Client Authentication and Certificate-Bound Access Tokens](https://www.rfc-editor.org/rfc/rfc8705): binding access tokens to client certificates.
+- [RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP)](https://www.rfc-editor.org/rfc/rfc9449): proof-of-possession, `jti`, nonces, and replay detection.
+- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700): protecting access/refresh tokens and refresh token rotation.

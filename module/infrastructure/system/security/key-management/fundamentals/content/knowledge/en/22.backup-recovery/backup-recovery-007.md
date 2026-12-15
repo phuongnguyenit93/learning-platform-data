@@ -1,89 +1,89 @@
-# Key escrow — Lưu ký và khôi phục khóa mật mã có kiểm soát
+# Key Escrow — Controlled Custody and Recovery of Cryptographic Keys
 
-Trong chương **Backup và recovery** của module **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS**, **key escrow** là cơ chế **lưu giữ có kiểm soát vật liệu khóa hoặc phương tiện khôi phục khóa**, để một tổ chức có thể khôi phục khả năng giải mã, xác minh hoặc vận hành khi người quản lý mất quyền truy cập, thiết bị hỏng, hệ thống KMS/HSM gặp sự cố hoặc cần đáp ứng một quy trình khôi phục đã được phê duyệt.
+In the **Backup and recovery** chapter of the **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS** module, **key escrow** is the mechanism of **controlled custody of key material or key recovery capabilities**, enabling an organization to restore decryption, verification, or operational capabilities when custodians lose access, devices fail, KMS/HSM systems suffer outages, or an approved recovery workflow must execute.
 
-Key escrow tạo ra một lựa chọn có chủ đích: tổ chức giữ một con đường phục hồi khóa trong điều kiện bình thường khóa vẫn được bảo vệ nghiêm ngặt. Đổi lại, **bất kỳ con đường escrow nào cũng trở thành một phần của bề mặt tấn công**. Nếu người không được phép lấy đủ shares, chiếm escrow account, lạm dụng quyền của trustee hoặc vượt qua quy trình phê duyệt, họ có thể khôi phục khóa và truy cập dữ liệu hay tạo chữ ký ngoài ý muốn.
+Key escrow creates an intentional trade-off: the organization preserves a recovery path for keys that remain strictly protected during normal operations. In exchange, **every escrow path becomes part of the attack surface**. If unauthorized parties gather enough shares, compromise escrow accounts, abuse trustee privileges, or bypass approval workflows, they can recover keys and access data or forge signatures improperly.
 
-Ví dụ, một hệ thống hóa đơn sử dụng **DEK (Data Encryption Key)** riêng cho từng object. DEK được bọc bởi **KEK (Key Encryption Key)** trong KMS/HSM. Nếu chỉ backup ciphertext và wrapped DEK nhưng mất vĩnh viễn KEK cùng mọi phương tiện khôi phục, dữ liệu có thể không còn giải mã được. Một thiết kế escrow phù hợp có thể bảo vệ **khả năng phục hồi KEK hoặc HSM backup domain** bằng cơ chế quorum, đồng thời giữ nguyên việc sử dụng khóa thường ngày trong KMS/HSM.
+For example, an invoicing system uses a dedicated **DEK (Data Encryption Key)** per object. Each DEK is wrapped by a **KEK (Key Encryption Key)** inside KMS/HSM. Backing up only ciphertext and wrapped DEKs while permanently losing the KEK and all recovery paths can leave data undecryptable. An appropriate escrow design can protect **KEK or HSM backup domain recoverability** using quorum controls while keeping everyday key operations inside KMS/HSM.
 
-**Key escrow không có nghĩa là đặt một bản raw key trong thư mục backup.** Nó phải xác định rõ: khóa nào được escrow, ai được giữ, điều kiện nào cho phép mở, cần bao nhiêu người phê duyệt, cách xác minh tính toàn vẹn, nơi khôi phục, cách kiểm thử và thời điểm hủy bản escrow. Đối với nhiều hệ thống, **escrow một khóa cấp cao hoặc backup domain được bảo vệ** sẽ hợp lý hơn việc tạo thêm bản sao raw của mọi DEK.
+**Key escrow does not mean placing a raw key copy inside a backup folder.** It must explicitly define: which keys are escrowed, who holds custody, which conditions permit opening, how many approvers are needed, how integrity is verified, where restoration occurs, how testing runs, and when escrow copies are destroyed. For many systems, **escrowing a top-level key or protected backup domain** makes far more sense than duplicating raw copies of every DEK.
 
-Bài học kết nối key escrow với **backup/recovery, envelope encryption, KMS/HSM, phân quyền, separation of duties, quorum control, kiểm toán và vòng đời khóa** từ tạo, cấp phát, lưu trữ, sử dụng, xoay vòng đến thu hồi và hủy.
+This lesson links key escrow with **backup/recovery, envelope encryption, KMS/HSM, authorization, separation of duties, quorum controls, auditing, and the key lifecycle** from creation, provisioning, storage, usage, and rotation to revocation and destruction.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích **key escrow** và phân biệt escrow với backup dữ liệu, key backup và quy trình recovery.
-2. Xác định **loại khóa nào phù hợp hoặc không phù hợp** để escrow dựa trên mục đích, tác động và yêu cầu trust.
-3. Thiết kế escrow cho **DEK/KEK** trong envelope encryption mà không tạo thêm bản raw key không cần thiết.
-4. Phân biệt **HSM-native backup/restore**, encrypted key package, **M-of-N secret sharing**, split knowledge và threshold cryptography.
-5. Xây dựng **quorum, dual control, separation of duties, custody records** và điều kiện phê duyệt recovery.
-6. Thiết kế một **escrow package** có metadata, integrity, authenticity, version và dependency references.
-7. Thực hiện recovery ceremony có kiểm soát, khôi phục vào HSM/KMS phù hợp và kiểm thử dữ liệu lịch sử.
-8. Đánh giá rủi ro khi escrow **private signing key, HMAC secret, CA key, KEM/session key** và các loại secret khác.
-9. Thiết lập **RPO/RTO, recovery drill, audit evidence, trustee rotation và escrow destruction**.
-10. Đọc ví dụ **Java 17** kiểm tra quorum/phê duyệt recovery và nhận biết vì sao code đó không tự khôi phục hay bảo vệ key material.
+1. Explain **key escrow** and distinguish escrow from data backup, key backup, and recovery workflows.
+2. Determine **which key types are appropriate or inappropriate** for escrow based on purpose, impact, and trust requirements.
+3. Design escrow for **DEKs/KEKs** in envelope encryption without creating unnecessary raw key copies.
+4. Distinguish **HSM-native backup/restore**, encrypted key packages, **M-of-N secret sharing**, split knowledge, and threshold cryptography.
+5. Establish **quorum, dual control, separation of duties, custody records**, and recovery approval conditions.
+6. Design an **escrow package** with metadata, integrity, authenticity, versions, and dependency references.
+7. Execute controlled recovery ceremonies, restore into appropriate HSM/KMS targets, and test historical data.
+8. Evaluate risks of escrowing **private signing keys, HMAC secrets, CA keys, KEM/session keys**, and other secrets.
+9. Establish **RPO/RTO, recovery drills, audit evidence, trustee rotation, and escrow destruction**.
+10. Read a **Java 17** example checking recovery quorum/approvals and recognize why that code does not recover or protect key material itself.
 
-## 2. Key escrow giải quyết vấn đề gì?
+## 2. What Problems Does Key Escrow Solve?
 
-### 2.1. Nguy cơ mất khóa cũng là nguy cơ mất dữ liệu
+### 2.1. Risk of Key Loss Is Risk of Data Loss
 
-Với mã hóa đối xứng, dữ liệu đã mã hóa thường không thể phục hồi nếu mất khóa giải mã và không còn bản sao hợp lệ. Một tổ chức có thể vẫn giữ đủ ciphertext, database, backup và application code nhưng không còn khả năng mở dữ liệu.
+With symmetric encryption, encrypted data is typically unrecoverable if decryption keys are lost and no valid copy remains. An organization may retain all ciphertext, databases, backups, and application code yet lose the ability to unlock the data.
 
-Những tình huống thường gặp:
+Common scenarios:
 
-- Người giữ khóa nghỉ việc, mất thiết bị hoặc không còn khả năng phê duyệt.
-- HSM bị hỏng, mất toàn bộ thiết bị trong một site hoặc security domain.
-- KMS account bị đóng, quyền quản trị bị mất hoặc cấu hình recovery không còn hiệu lực.
-- Root/KEK bị xóa nhầm, bị disable không thể khôi phục hoặc hết khả năng restore.
-- Backup data còn tồn tại nhưng wrapped DEK phụ thuộc vào KEK đã mất.
-- Môi trường DR được phục hồi nhưng thiếu key material, key metadata, grants hoặc quyền truy cập.
-- Một tổ chức cần phục hồi dữ liệu lịch sử theo retention, audit hoặc nghĩa vụ hợp đồng.
+- Key holders leave the organization, lose hardware, or can no longer approve.
+- HSMs fail, losing all devices in a site or security domain.
+- KMS accounts close, admin access is lost, or recovery configurations expire.
+- Root/KEK keys are accidentally deleted, irreversibly disabled, or become unrestorable.
+- Data backups exist yet wrapped DEKs depend on lost KEKs.
+- DR environments recover yet lack key material, key metadata, grants, or access permissions.
+- An organization must recover historical data for retention, audits, or contractual obligations.
 
-**Backup ciphertext mà không có đường khôi phục khóa không phải một kế hoạch backup hoàn chỉnh.**
+**Ciphertext backups without a key recovery path are not a complete backup plan.**
 
-### 2.2. Escrow cũng giải quyết bài toán kiểm soát quyền truy cập khẩn cấp
+### 2.2. Escrow Also Solves Controlled Emergency Access
 
-Không phải mọi recovery đều xuất phát từ hỏng phần cứng. Có thể cần khôi phục khi:
+Not every recovery stems from hardware failure. Recovery may be needed when:
 
-- Key Owner hoặc primary custodian không sẵn sàng.
-- Cần phục hồi sau incident khiến tài khoản vận hành bị khóa.
-- Tổ chức thay đổi nhà cung cấp hoặc di chuyển HSM.
-- Cần khôi phục dữ liệu lưu trữ dài hạn sau nhiều năm.
-- Cần thực hiện quy trình break-glass được phê duyệt.
+- The Key Owner or primary custodian is unavailable.
+- Post-incident recovery is required after operational accounts were locked.
+- The organization switches providers or migrates HSMs.
+- Long-term archived data must be decrypted years later.
+- An approved break-glass workflow must run.
 
-Escrow tạo ra **đường phục hồi có điều kiện**, có thể yêu cầu nhiều người độc lập, nhiều yếu tố xác thực và audit trước/sau thao tác.
+Escrow creates a **conditional recovery path** capable of requiring multiple independent individuals, multi-factor authentication, and pre/post-operation auditing.
 
-### 2.3. Escrow tạo thêm rủi ro gì?
+### 2.3. What New Risks Does Escrow Introduce?
 
-Escrow làm tăng số nơi hoặc số người có thể tham gia khôi phục khóa. Rủi ro gồm:
+Escrow expands the number of locations or individuals able to participate in key recovery. Risks include:
 
-- Escrow package bị đánh cắp hoặc sao chép.
-- Đủ số shares bị tập hợp trái phép.
-- Trustee bị lừa, bị ép buộc hoặc thông đồng.
-- Recovery approval giả mạo hoặc không ràng buộc đúng key/version.
-- Escrow metadata cũ bị replay để khôi phục khóa đã thu hồi.
-- Backup domain key hoặc recovery KEK bị mất, tạo ra một vòng phụ thuộc mới.
-- Một quy trình recovery hợp lệ bị lạm dụng để đọc dữ liệu ngoài scope.
+- Escrow packages stolen or copied.
+- Enough shares illicitly assembled.
+- Trustees deceived, coerced, or colluding.
+- Forged recovery approvals or approvals unbound to exact keys/versions.
+- Old escrow metadata replayed to restore revoked keys.
+- Backup domain keys or recovery KEKs lost, creating a new dependency loop.
+- Valid recovery workflows abused to read out-of-scope data.
 
-**Escrow giảm rủi ro mất khóa nhưng tăng rủi ro truy cập trái phép qua con đường phục hồi.** Phải đánh giá cả hai phía trong threat model.
+**Escrow lowers key-loss risk while raising unauthorized-access risk through the recovery path.** Threat modeling must weigh both sides.
 
-## 3. Phân biệt escrow, backup và recovery
+## 3. Distinguishing Escrow, Backup, and Recovery
 
-Ba thuật ngữ liên quan nhưng có vai trò khác nhau.
+Three related terms serve distinct roles.
 
-| Khái niệm | Mục đích | Câu hỏi chính |
+| Concept | Purpose | Core Question |
 | --- | --- | --- |
-| **Key escrow** | Lưu ký vật liệu khóa hoặc phương tiện khôi phục dưới điều kiện được kiểm soát. | Ai có thể khôi phục khóa, theo quorum và approval nào? |
-| **Key backup** | Tạo bản sao bảo vệ của key object/material hoặc trạng thái HSM/KMS cần cho restore. | Bản backup có toàn vẹn, tương thích và còn dùng được không? |
-| **Data backup** | Giữ bản sao ciphertext, metadata và dữ liệu cần phục hồi. | Có thể khôi phục object/database/backup set không? |
-| **Recovery** | Quy trình sử dụng các bản backup/escrow/identity/policy để phục hồi dịch vụ hoặc dữ liệu. | Có thể khôi phục đúng, đủ và trong RTO/RPO không? |
-| **Key archival** | Giữ khóa cũ để xử lý dữ liệu/chữ ký lịch sử theo policy. | Khóa có cần tồn tại để decrypt/verify trong retention không? |
+| **Key escrow** | Controlled custody of key material or recovery capabilities under governed conditions. | Who can recover the key, under what quorum and approvals? |
+| **Key backup** | Protected copy of key objects/material or HSM/KMS state needed for restoration. | Is the backup intact, compatible, and still usable? |
+| **Data backup** | Copies of ciphertext, metadata, and data needed for restoration. | Can objects/databases/backup sets be restored? |
+| **Recovery** | Process combining backups/escrow/identities/policies to restore services or data. | Can we restore accurately, completely, and within RTO/RPO? |
+| **Key archival** | Retaining legacy keys to handle historical data/signatures per policy. | Must the key persist to decrypt/verify during retention? |
 
-Một tổ chức có thể **backup key trong HSM** mà không dùng escrow trustee bên ngoài. Ngược lại, escrow có thể giữ các shares hoặc một recovery capability nhưng chưa đủ để restore ứng dụng nếu thiếu ciphertext, AAD, schema, KMS configuration hay IAM.
+An organization can **back up keys inside HSMs** without external escrow trustees. Conversely, escrow holding shares or recovery capabilities cannot restore applications alone without ciphertext, AAD, schemas, KMS configs, or IAM.
 
-### 3.1. Ví dụ: có data backup nhưng không có key recovery
+### 3.1. Example: Data Backup Exists Without Key Recovery
 
 ```text
 Backup:
@@ -98,12 +98,12 @@ Missing:
   compatible HSM/KMS restore path
 
 Result:
-  ciphertext còn nguyên
-  nhưng không unwrap được DEK
+  ciphertext remains intact
+  yet DEK cannot be unwrapped
   -> data recovery FAIL
 ```
 
-### 3.2. Ví dụ: có escrow nhưng không có data backup
+### 3.2. Example: Escrow Exists Without Data Backup
 
 ```text
 Escrow:
@@ -115,33 +115,33 @@ Missing:
   application metadata
 
 Result:
-  khôi phục được khả năng dùng KEK
-  nhưng không có ciphertext cần phục hồi
-  -> data recovery vẫn FAIL
+  KEK usability recovered
+  yet no ciphertext remains to recover
+  -> data recovery still FAILS
 ```
 
-**Recovery chỉ thành công khi cả key path và data path được phục hồi**, cùng metadata, identity, permissions và phần mềm tương thích.
+**Recovery succeeds only when both the key path and data path are restored**, along with compatible metadata, identities, permissions, and software.
 
-## 4. Loại khóa nào nên được escrow?
+## 4. Which Key Types Should Be Escrowed?
 
-Không có một chính sách escrow áp dụng giống nhau cho mọi khóa. Quyết định cần xét **mục đích, mức ảnh hưởng nếu mất, hậu quả nếu bị khôi phục trái phép, khả năng tái tạo khóa mới và yêu cầu xác minh lịch sử**.
+No single escrow policy fits every key. Decisions must factor in **purpose, impact if lost, consequences if recovered illicitly, regenerability of new keys, and historical verification requirements**.
 
-| Loại khóa | Cân nhắc escrow | Lý do và lưu ý |
+| Key Type | Escrow Consideration | Rationale and Notes |
 | --- | --- | --- |
-| **KEK bảo vệ dữ liệu** | Có thể phù hợp nếu cần khôi phục dữ liệu lâu dài. | Bảo vệ escrow rất chặt; cân nhắc HSM-native backup hoặc recovery domain. |
-| **DEK theo object** | Thường không cần escrow raw từng DEK nếu có wrapped DEK và KEK recovery đáng tin cậy. | Escrow toàn bộ DEK làm tăng quy mô secret inventory; giữ encrypted DEK cùng data backup. |
-| **DEK theo batch/tenant** | Tùy mức phụ thuộc và khả năng tái tạo. | Scope rộng; mất khóa ảnh hưởng nhiều object, lộ khóa cũng ảnh hưởng nhiều dữ liệu. |
-| **Private signing key** | Thường cần thận trọng hơn nhiều; không mặc định escrow. | Recovery có thể cho phép tạo chữ ký giả và làm suy yếu attribution/non-repudiation. |
-| **HMAC secret** | Chỉ khi có nhu cầu business rõ và kiểm soát tất cả bên cùng giữ secret. | Bên khôi phục có thể tạo MAC hợp lệ; cần rotate phối hợp với peers. |
-| **CA/root private key** | Chỉ theo quy trình PKI/ceremony rất nghiêm ngặt nếu policy cho phép. | Trust impact cực rộng; offline HSM, quorum và dual control thường quan trọng. |
-| **KEM/long-term agreement key** | Phụ thuộc protocol, retention và recovery requirements. | Có thể ảnh hưởng khả năng xử lý ciphertext lịch sử; cần đánh giá forward secrecy. |
-| **Ephemeral session key** | Thường không escrow. | Thiết kế forward secrecy dựa trên việc secret phiên không được lưu giữ dài hạn. |
-| **Public key/certificate** | Không cần escrow bí mật. | Public material có thể được backup/publish; cần bảo vệ authenticity và trust metadata. |
-| **Password verifier/hash** | Không escrow password gốc. | Dùng password reset/re-enrollment; không thiết kế khả năng lấy lại plaintext password. |
+| **Data-protecting KEK** | May fit when long-term data recovery is needed. | Protect escrow strictly; consider HSM-native backups or recovery domains. |
+| **Per-object DEK** | Usually unnecessary to escrow raw DEKs when wrapped DEKs and reliable KEK recovery exist. | Escrowing all DEKs inflates secret inventory; keep encrypted DEKs alongside data backups. |
+| **Per-batch/tenant DEK** | Depends on dependency scope and regenerability. | Broad scope; loss impacts many objects, exposure affects substantial data. |
+| **Private signing key** | Requires much greater caution; never escrow by default. | Recovery enables forging signatures and weakens attribution/non-repudiation. |
+| **HMAC secret** | Only with clear business need and control over all secret-holding parties. | Recovering parties can forge valid MACs; rotate coordinated across peers. |
+| **CA/root private key** | Only under strict PKI/ceremony workflows if policy permits. | Extreme trust impact; offline HSMs, quorum, and dual control typically crucial. |
+| **KEM/long-term agreement key** | Depends on protocol, retention, and recovery needs. | May affect historical ciphertext processing; evaluate forward secrecy. |
+| **Ephemeral session key** | Usually do not escrow. | Forward secrecy relies on session secrets not being retained long-term. |
+| **Public key/certificate** | No secret escrow required. | Public material can be backed up/published; protect authenticity and trust metadata. |
+| **Password verifier/hash** | Never escrow original passwords. | Use password resets/re-enrollment; never design plaintext password recovery. |
 
-### 4.1. DEK và KEK: ưu tiên bảo vệ tầng khóa phù hợp
+### 4.1. DEKs and KEKs: Protect the Right Key Layer
 
-Trong envelope encryption:
+In envelope encryption:
 
 ```mermaid
 flowchart TD
@@ -156,67 +156,67 @@ flowchart TD
     M["AAD + actual key refs + versions"] --> B
 ```
 
-Một thiết kế thường gặp:
+A common design:
 
-1. Ứng dụng tạo hoặc yêu cầu KMS tạo **DEK**.
-2. DEK mã hóa payload.
-3. KMS/HSM dùng **KEK** để wrap DEK.
-4. Ciphertext, wrapped DEK và metadata được backup.
-5. **Escrow/recovery bảo vệ khả năng phục hồi KEK hoặc HSM backup domain**, theo provider capability và policy.
-6. Khi recovery, khôi phục KEK capability rồi unwrap wrapped DEK để giải mã dữ liệu lịch sử.
+1. Application generates or asks KMS to create a **DEK**.
+2. DEK encrypts the payload.
+3. KMS/HSM uses a **KEK** to wrap the DEK.
+4. Ciphertext, wrapped DEK, and metadata are backed up.
+5. **Escrow/recovery protects KEK or HSM backup domain recoverability**, per provider capabilities and policy.
+6. Upon recovery, KEK capability is restored to unwrap wrapped DEKs and decrypt historical data.
 
-Như vậy không nhất thiết phải tạo một bản raw escrow riêng cho từng DEK. Tuy nhiên, **phải kiểm tra chính xác semantics của KMS/HSM**: có provider giữ key material non-exportable, có provider chỉ cho backup/restore trong một security domain, và có provider không cho tổ chức tự export material. Không tự giả định có thể lấy raw KEK ra để escrow.
+Thus individual raw DEKs need not be escrowed separately. However, **verify exact KMS/HSM semantics**: some providers keep key material non-exportable, some allow backup/restore strictly inside one security domain, and some disallow customer export entirely. Never assume raw KEKs can be pulled out for escrow.
 
-### 4.2. Signing key khác encryption key
+### 4.2. Signing Keys Differ from Encryption Keys
 
-Với encryption key, việc khôi phục có thể cần thiết để đọc dữ liệu đã lưu. Với private signing key, khôi phục có thể tạo ra khả năng **ký mới như chính chủ thể cũ**.
+For encryption keys, recovery may be necessary to read stored data. For private signing keys, recovery grants the ability to **create new signatures as the original identity**.
 
-Do đó:
+Therefore:
 
-- Giữ **public key/certificate** lịch sử để verify thường không đòi hỏi escrow private key.
-- Khi signer mất private key, có thể tạo key pair mới và cập nhật trust cho chữ ký mới.
-- Nếu business bắt buộc khôi phục private signing key cũ, cần đánh giá hậu quả với non-repudiation, attribution, legal policy và signer authorization.
-- CA/root key cần ceremony và quorum theo PKI policy, không dùng chung quy trình khôi phục với DEK thông thường.
+- Retaining historical **public keys/certificates** for verification rarely requires escrowing private keys.
+- When a signer loses a private key, generate a new key pair and update trust for new signatures.
+- If business forces recovering an old private signing key, evaluate impacts on non-repudiation, attribution, legal policy, and signer authorization.
+- CA/root keys require PKI ceremonies and quorum rather than sharing ordinary DEK recovery workflows.
 
-**Không escrow private signing key chỉ vì “để phòng mất khóa” mà không phân tích khả năng giả mạo chữ ký.**
+**Never escrow private signing keys "just in case" without analyzing signature forgery risks.**
 
-### 4.3. Session keys và forward secrecy
+### 4.3. Session Keys and Forward Secrecy
 
-Trong giao thức có forward secrecy, ephemeral session secrets được thiết kế để tồn tại trong thời gian ngắn. Escrow chúng có thể phá mục tiêu bảo vệ traffic lịch sử nếu recovery repository bị xâm nhập. Thông thường cần bảo vệ **long-term identity keys và quy trình khôi phục hệ thống**, không tạo kho escrow cho mọi ephemeral session key.
+In protocols providing forward secrecy, ephemeral session secrets are meant to be short-lived. Escrowing them undermines protecting past traffic if the recovery repository is breached. Protect **long-term identity keys and system recovery workflows**, rather than building escrow vaults for ephemeral session keys.
 
-## 5. Các mô hình key escrow phổ biến
+## 5. Common Key Escrow Models
 
-### 5.1. HSM-native backup/restore
+### 5.1. HSM-Native Backup/Restore
 
-HSM hoặc dịch vụ KMS có thể hỗ trợ backup key object bằng **backup key/domain** riêng. Bản backup thường được mã hóa và chỉ có thể restore trong thiết bị hoặc security domain tương thích, theo chính sách nhà cung cấp.
+An HSM or KMS service may support backing up key objects using a dedicated **backup key/domain**. Backups are typically encrypted and restorable only within compatible hardware or security domains per provider policy.
 
-Đặc điểm:
+Characteristics:
 
-- Key material có thể không bao giờ xuất hiện dạng plaintext bên ngoài HSM.
-- Backup package có thể bị ràng buộc với vendor, firmware, partition hoặc domain.
-- Restore có thể yêu cầu quorum/operator cards hoặc thao tác dual control.
-- Cần backup các metadata cần thiết và xác minh compatibility.
-- Phải thử restore thực tế vào HSM dự phòng được hỗ trợ.
+- Key material may never appear in plaintext outside the HSM.
+- Backup packages may be bound to vendor, firmware, partition, or domain.
+- Restoration may require quorum/operator cards or dual-control actions.
+- Required metadata must be backed up and compatibility verified.
+- Actual restoration must be tested onto approved standby HSMs.
 
-**Không suy từ nhãn “non-exportable” rằng key đã có backup.** Non-exportable có thể bảo vệ key khỏi export nhưng không tự tạo đường phục hồi nếu HSM bị mất.
+**Never infer from "non-exportable" that a key already has a backup.** Non-exportable blocks exports yet does not automatically create a recovery path if the HSM fails.
 
-### 5.2. Encrypted key escrow package
+### 5.2. Encrypted Key Escrow Packages
 
-Một mô hình khác là xuất một key object **chỉ khi provider/policy cho phép**, sau đó mã hóa package dưới một **recovery KEK** hoặc public key của escrow recipient. Package được lưu tại vị trí độc lập, có integrity, authenticity và access control.
+Another model exports a key object **only when provider/policy permits**, encrypting the package under a **recovery KEK** or escrow recipient's public key. Packages reside independently with integrity, authenticity, and access controls.
 
-Nguyên tắc:
+Principles:
 
-- Không ghi raw key vào filesystem, source code, email hoặc ticket.
-- Recovery KEK phải độc lập với key đang được escrow, tránh phụ thuộc vòng tròn.
-- Chỉ tạo package qua API/export mechanism được provider phê duyệt.
-- Ràng buộc package với key ID/version, algorithm, purpose, owner và recovery context.
-- Bảo vệ recovery private key bằng HSM hoặc threshold controls.
-- Có kiểm tra integrity/authenticity trước khi import/restore.
-- Giới hạn quyền đọc package; ciphertext escrow vẫn là tài sản nhạy cảm.
+- Never write raw keys to filesystems, source code, emails, or tickets.
+- Recovery KEKs must be independent of escrowed keys, avoiding circular dependencies.
+- Create packages strictly via provider-approved APIs/export mechanisms.
+- Bind packages to key ID/version, algorithm, purpose, owner, and recovery context.
+- Protect recovery private keys with HSMs or threshold controls.
+- Verify integrity/authenticity prior to import/restore.
+- Restrict read permissions; encrypted escrow blobs remain sensitive assets.
 
-### 5.3. M-of-N secret sharing
+### 5.3. M-of-N Secret Sharing
 
-**Secret sharing** chia một secret thành nhiều shares, trong đó cần tối thiểu **M trong N shares** để khôi phục secret. Ví dụ minh họa: chính sách 3-of-5 yêu cầu ba shares hợp lệ từ năm trustees được chỉ định.
+**Secret sharing** splits a secret into shares where at least **M of N shares** are required to reconstruct the secret. Illustrative example: a 3-of-5 policy requires three valid shares from five designated trustees.
 
 ```mermaid
 flowchart TD
@@ -230,144 +230,144 @@ flowchart TD
     C --> Q
     D --> Q
     Q --> R["Threshold met: recover under controls"]
-    B -.-> X["Không đủ một mình"]
+    B -.-> X["Insufficient alone"]
     E -.-> X
 ```
 
-Các điểm cần hiểu:
+Points to understand:
 
-- Một share riêng lẻ không được đủ để tái tạo secret trong một scheme threshold đúng.
-- Shares phải được phân phối tới **trustees độc lập**, không để một người hoặc một hệ thống kiểm soát đủ M shares.
-- Phải xác minh nguồn gốc, tính toàn vẹn, danh tính và version của từng share.
-- Cần bảo vệ shares khỏi mất mát, sao chép trái phép và thay thế.
-- Threshold M-of-N phải cân bằng khả năng phục hồi với rủi ro thông đồng.
-- Việc khôi phục phải được audit và có thể yêu cầu approval theo incident/purpose.
+- A single share reveals nothing about the secret in a proper threshold scheme.
+- Distribute shares to **independent trustees**, ensuring no single person or system controls M shares.
+- Verify provenance, integrity, identity, and version of every share.
+- Protect shares from loss, unauthorized duplication, and substitution.
+- M-of-N thresholds must balance recoverability against collusion risk.
+- Recovery must be audited and tied to incident/purpose approvals.
 
-**Không tự triển khai một thuật toán secret sharing mới.** Dùng scheme đã được đánh giá, thư viện/thiết bị được chấp thuận và quy trình kiểm chứng. Ví dụ Shamir Secret Sharing là một họ kỹ thuật threshold phổ biến, nhưng cách triển khai, field parameters, encoding, share authentication và key handling vẫn phải được đánh giá.
+**Never implement custom secret-sharing algorithms.** Use vetted schemes, approved libraries/hardware, and verified procedures. Shamir Secret Sharing is a common family of threshold techniques, yet implementations, field parameters, encodings, share authentication, and key handling still require scrutiny.
 
-### 5.4. Secret sharing khác threshold cryptography
+### 5.4. Secret Sharing Differs from Threshold Cryptography
 
-Hai khái niệm liên quan nhưng không giống nhau:
+Two related yet distinct concepts:
 
-- **Secret sharing:** M shares được dùng để khôi phục secret gốc, thường tại một recovery ceremony.
-- **Threshold cryptography:** nhiều participants cùng tham gia thực hiện một phép toán mật mã mà không nhất thiết tái tạo private key đầy đủ tại một nơi.
+- **Secret sharing:** M shares reconstruct the original secret, typically during a recovery ceremony.
+- **Threshold cryptography:** multiple participants jointly execute a cryptographic operation without necessarily reconstructing the full private key in one place.
 
-Ví dụ, một threshold signing protocol có thể tạo chữ ký từ nhiều participants mà không reconstruct private signing key thành một bản đầy đủ. Điều đó có thể giảm việc tập trung secret, nhưng cần protocol, implementation và governance riêng.
+For instance, a threshold signing protocol lets participants generate signatures without reconstructing the complete private signing key. That reduces secret centralization yet introduces dedicated protocol, implementation, and governance demands.
 
-### 5.5. Split knowledge và dual control
+### 5.5. Split Knowledge and Dual Control
 
-- **Split knowledge:** không một cá nhân nào nắm toàn bộ thông tin cần để khôi phục.
-- **Dual control:** một hành động nhạy cảm cần ít nhất hai người/role độc lập cùng tham gia.
-- **M-of-N:** một ngưỡng số lượng participants/shares.
-- **Threshold cryptography:** nhiều parties phối hợp thực hiện phép toán.
+- **Split knowledge:** no single individual holds all information required for recovery.
+- **Dual control:** sensitive actions require at least two independent people/roles participating together.
+- **M-of-N:** a numerical threshold of participants/shares.
+- **Threshold cryptography:** multiple parties collaborate to perform operations.
 
-Một quy trình “hai người cùng bấm nút” không tự động là secret sharing. Một key được chia thành hai file bằng cách tự nghĩ ra cách XOR cũng không tự động an toàn; cách tạo, phân phối, xác thực, lưu và tái hợp phải được thiết kế đúng.
+Two people clicking a button together is not automatically secret sharing. Slicing a key into two files using ad-hoc XOR is not automatically secure; generation, distribution, authentication, storage, and recombination must all be engineered properly.
 
-## 6. Chọn M-of-N và phân bố trustees
+## 6. Choosing M-of-N and Distributing Trustees
 
-### 6.1. Ý nghĩa của M và N
+### 6.1. Meaning of M and N
 
-- **N:** tổng số trustees/shares được thiết lập.
-- **M:** số shares/approvals tối thiểu để recovery.
-- **M phải lớn hơn 1** trong các trường hợp cần tránh single-person recovery, trừ khi threat model có lý do được phê duyệt khác.
-- M quá thấp làm giảm chống thông đồng.
-- M quá cao tăng nguy cơ không đủ người sẵn sàng khi thảm họa xảy ra.
+- **N:** total trustees/shares established.
+- **M:** minimum shares/approvals required for recovery.
+- **M must exceed 1** whenever preventing single-person recovery, unless the threat model justifies an approved exception.
+- M too low weakens collusion resistance.
+- M too high risks insufficient personnel availability during disasters.
 
-Ví dụ 3-of-5 chỉ để minh họa cơ chế. Không có cấu hình M-of-N mặc định phù hợp cho mọi tổ chức.
+3-of-5 is illustrative only. No default M-of-N fits every organization.
 
-### 6.2. Chọn trustees độc lập
+### 6.2. Selecting Independent Trustees
 
-Có thể phân bố theo vai trò/đơn vị:
+Distribute across roles/units:
 
-| Trustee | Vai trò minh họa | Kiểm soát |
+| Trustee | Illustrative Role | Controls |
 | --- | --- | --- |
-| **Security Custodian A** | Giữ share/approval của Security. | Danh tính mạnh, thiết bị riêng, audit. |
-| **Key Owner B** | Xác nhận quyền sở hữu và mục đích phục hồi. | Không tự thay đổi policy hoặc tự phê duyệt đủ quorum. |
-| **Compliance C** | Xác nhận nghĩa vụ retention/approval. | Kiểm tra change/incident scope. |
-| **Operations D** | Thực hiện recovery trong HSM/KMS. | Không tự quyết định data access. |
-| **Independent Trustee E** | Dự phòng nhân sự/quorum. | Custody độc lập, quy trình thay thế. |
+| **Security Custodian A** | Holds Security's share/approval. | Strong identity, dedicated device, auditing. |
+| **Key Owner B** | Confirms ownership and recovery purpose. | Cannot alter policies or self-approve full quorum. |
+| **Compliance C** | Confirms retention/approval obligations. | Reviews change/incident scope. |
+| **Operations D** | Executes recovery inside HSM/KMS. | Cannot unilaterally decide data access. |
+| **Independent Trustee E** | Personnel/quorum backup. | Independent custody, replacement workflow. |
 
-**Không để tất cả shares nằm trong cùng một vault hoặc dưới cùng một administrator** rồi gọi đó là M-of-N độc lập. Nếu một tài khoản admin có thể đọc mọi shares, quorum chỉ tồn tại trên giấy.
+**Never place all shares in the same vault or under one administrator** and call it independent M-of-N. If one admin account can read all shares, quorum exists only on paper.
 
-### 6.3. Địa lý và miền lỗi
+### 6.3. Geography and Failure Domains
 
-Trustees nên phân bố sao cho một sự kiện đơn lẻ khó làm mất hoặc chiếm đủ quorum:
+Distribute trustees so a single event cannot easily destroy or compromise full quorum:
 
-- Không cùng một văn phòng hoặc site vật lý.
-- Không cùng một cloud account/administrator domain nếu threat model yêu cầu độc lập.
-- Không cùng một thiết bị backup hoặc identity provider duy nhất.
-- Có phương án thay trustee khi nghỉ việc/mất thiết bị.
-- Có kiểm soát chống thông đồng và quy trình báo mất share.
-- Có khả năng liên lạc và phối hợp trong DR.
+- Not in the same office or physical site.
+- Not in the same cloud account/admin domain if independence is required.
+- Not on the same backup device or single identity provider.
+- Succession plans when custodians leave or lose devices.
+- Anti-collusion controls and lost-share reporting procedures.
+- Communication and coordination capabilities during DR.
 
-Độc lập địa lý không đủ nếu mọi trustee đều dùng chung một tài khoản đăng nhập hoặc một người có thể impersonate tất cả.
+Geographic dispersion fails if all trustees share one login domain or one person can impersonate everyone.
 
-## 7. Governance: ai sở hữu, giữ, phê duyệt và kiểm toán?
+## 7. Governance: Who Owns, Holds, Approves, and Audits?
 
-Key escrow là **quy trình quản trị**, không chỉ là một file hoặc API.
+Key escrow is a **governance process**, not merely a file or API.
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 | --- | --- |
-| **Key Owner** | Xác định mục đích, phạm vi, cryptoperiod, retention và nhu cầu recovery. |
-| **Escrow Custodian/Trustee** | Giữ share hoặc recovery credential; bảo vệ custody và tham gia đúng quorum. |
-| **Recovery Approver** | Xác nhận điều kiện kích hoạt, phạm vi và mục đích recovery. |
-| **KMS/HSM Administrator** | Quản trị thiết bị, backup domain, key objects và grants theo approval. |
-| **Recovery Operator** | Thực hiện restore/import/unwrap trong môi trường được kiểm soát. |
-| **Data Owner** | Xác nhận dữ liệu cần khôi phục và quyền truy cập nghiệp vụ. |
-| **Security Incident Lead** | Điều phối khi recovery liên quan compromise hoặc break-glass. |
-| **Auditor/Compliance** | Kiểm tra evidence, separation of duties, custody và retention. |
+| **Key Owner** | Defines purpose, scope, cryptoperiod, retention, and recovery needs. |
+| **Escrow Custodian/Trustee** | Holds shares or recovery credentials; protects custody and participates in proper quorums. |
+| **Recovery Approver** | Verifies trigger conditions, scope, and recovery purpose. |
+| **KMS/HSM Administrator** | Administers devices, backup domains, key objects, and grants per approval. |
+| **Recovery Operator** | Executes restore/import/unwrap inside controlled environments. |
+| **Data Owner** | Confirms data needing recovery and business access permissions. |
+| **Security Incident Lead** | Coordinates when recovery involves compromise or break-glass. |
+| **Auditor/Compliance** | Inspects evidence, separation of duties, custody, and retention. |
 
-### 7.1. Separation of duties
+### 7.1. Separation of Duties
 
-Tùy policy, các hoạt động sau nên được tách:
+Depending on policy, separate:
 
-- Người yêu cầu recovery không tự phê duyệt request.
-- Người giữ share không tự quyết định data scope.
-- Người quản trị HSM không tự tạo quorum giả.
-- Người có quyền import/restore không tự xóa audit.
-- Người tạo escrow package không tự kiểm duyệt toàn bộ việc tạo package.
-- Người phê duyệt destruction không chỉ dựa trên người đề nghị destruction.
+- Requesters cannot self-approve requests.
+- Share holders cannot unilaterally determine data scope.
+- HSM admins cannot fabricate quorum.
+- Personnel holding import/restore privileges cannot delete audits.
+- Package creators cannot solely audit package creation.
+- Destruction approvers cannot rely solely on the person proposing destruction.
 
-**Một người có thể giữ nhiều vai trò trong tổ chức nhỏ**, nhưng phải nhận diện xung đột và có kiểm soát bù trừ được phê duyệt. Không tuyên bố SoD đạt nếu cùng một administrator có thể tự cấp danh tính, tự lấy shares và tự khôi phục.
+**One person may hold multiple roles in small organizations**, provided conflicts are identified and approved compensating controls exist. Never claim SoD if one administrator can provision identities, grab shares, and self-recover.
 
-### 7.2. Điều kiện kích hoạt escrow
+### 7.2. Escrow Activation Triggers
 
-Một request recovery nên xác định:
+A recovery request should specify:
 
 1. Incident/change/business case ID.
-2. Key ID, version, material lineage và loại khóa.
-3. Mục đích cụ thể: restore database, DR, migration hoặc forensic.
-4. Phạm vi tenant/object/region và thời hạn.
-5. Người yêu cầu, approvers, trustees và recovery operator.
-6. M-of-N/quorum cần thiết.
-7. Nơi khôi phục, HSM/KMS destination và policy áp dụng.
-8. Điều kiện hết hiệu lực, đóng request và kiểm tra sau recovery.
+2. Key ID, version, material lineage, and key type.
+3. Exact purpose: database restore, DR, migration, or forensics.
+4. Tenant/object/region scope and duration.
+5. Requester, approvers, trustees, and recovery operator.
+6. Required M-of-N/quorum.
+7. Target location, HSM/KMS destination, and governing policy.
+8. Expiry conditions, request closure, and post-recovery verification.
 
-Không chấp nhận request chung chung kiểu **“mở escrow key để phòng khi cần”** mà không có scope, owner, approval và audit.
+Reject vague requests like **"open escrow key just in case"** lacking scope, owner, approval, and audit.
 
-## 8. Escrow package cần chứa gì?
+## 8. What Should an Escrow Package Contain?
 
-Một escrow package phải đủ thông tin để khôi phục **đúng key object**, nhưng không làm lộ raw key trong metadata.
+An escrow package must contain enough data to restore the **exact key object**, without exposing raw keys in metadata.
 
-### 8.1. Thành phần gợi ý
+### 8.1. Suggested Components
 
-| Thành phần | Mục đích |
+| Component | Purpose |
 | --- | --- |
-| **Encrypted key backup/blob** | Bản key object được bảo vệ bằng HSM backup domain hoặc recovery wrapping scheme. |
-| **Key identity** | Actual key ID, version, material lineage hoặc provider reference. |
-| **Algorithm/profile** | Key type, size/curve, mode, allowed operations và usage policy. |
+| **Encrypted key backup/blob** | Key object protected via HSM backup domain or recovery wrapping scheme. |
+| **Key identity** | Actual key ID, version, material lineage, or provider reference. |
+| **Algorithm/profile** | Key type, size/curve, mode, allowed operations, and usage policy. |
 | **Wrapping metadata** | Recovery KEK ID, wrapping algorithm, parameters, encryption context/AAD. |
-| **Integrity/authenticity manifest** | Digest/signature của package, creator, timestamp và revision. |
+| **Integrity/authenticity manifest** | Package digest/signature, creator, timestamp, and revision. |
 | **Ownership/governance** | Key Owner, trustees, approval policy, recovery contacts. |
-| **Dependency references** | Wrapped DEKs, data sets, backups, certificates hoặc consumers phụ thuộc. |
-| **Provider compatibility** | HSM/KMS vendor, firmware/domain/version requirements nếu cần. |
+| **Dependency references** | Wrapped DEKs, datasets, backups, certificates, or dependent consumers. |
+| **Provider compatibility** | HSM/KMS vendor, firmware/domain/version requirements if needed. |
 | **Lifecycle metadata** | Created/activated/deactivated, cryptoperiod, retention, revocation state. |
-| **Recovery instructions** | Quy trình restore, quorum, validation, test vectors và failure handling. |
+| **Recovery instructions** | Restore steps, quorum, validation, test vectors, failure handling. |
 | **Audit references** | Change ID, ceremony ID, operation IDs, custody evidence. |
 
-### 8.2. Manifest không phải nơi ghi secret
+### 8.2. Manifests Are Not Places for Secrets
 
-Manifest có thể chứa:
+A manifest might contain:
 
 ```json
 {
@@ -390,30 +390,30 @@ Manifest có thể chứa:
 }
 ```
 
-Đây là schema minh họa, không phải schema KMS tiêu chuẩn. **Không thêm raw key, HMAC secret, recovery share, plaintext DEK hoặc credential vào manifest.**
+This is an illustrative schema, not a standard KMS schema. **Never add raw keys, HMAC secrets, recovery shares, plaintext DEKs, or credentials to manifests.**
 
-### 8.3. Integrity, authenticity và anti-rollback
+### 8.3. Integrity, Authenticity, and Anti-Rollback
 
-Một checksum đơn giản chỉ giúp phát hiện một số thay đổi ngoài ý muốn; nó không chứng minh package đến từ nguồn đáng tin nếu attacker có thể thay cả blob lẫn checksum.
+A simple checksum only detects certain accidental errors; it cannot prove origin if attackers alter both blob and checksum.
 
-Cần cân nhắc:
+Consider:
 
-- Manifest được ký bởi identity/quy trình đáng tin.
-- Blob được bảo vệ bằng authenticated encryption hoặc cơ chế integrity của provider.
-- Package ID/version và revision được quản lý từ registry tin cậy.
-- Recovery kiểm tra package không bị thay bằng version cũ đã revoked.
-- Key ID, algorithm, purpose, owner và context được ràng buộc với package.
-- Audit ghi ai tạo, ai lưu, ai truy cập và ai xác minh.
+- Manifests signed by trusted identities/workflows.
+- Blobs protected via authenticated encryption or provider integrity mechanisms.
+- Package IDs/versions and revisions tracked in a trusted registry.
+- Recovery checks rejecting old revoked versions.
+- Key ID, algorithm, purpose, owner, and context bound to the package.
+- Audits logging who created, stored, accessed, and verified.
 
-**Escrow package cũ có thể hợp lệ về mặt chữ ký nhưng không còn được phép phục hồi.** Cần kiểm tra revocation/retirement state ở nguồn tin cậy.
+**An old escrow package may remain signature-valid yet no longer permitted for recovery.** Check revocation/retirement state against trusted sources.
 
-## 9. Bảo vệ escrow key và tránh phụ thuộc vòng tròn
+## 9. Protecting Escrow Keys and Avoiding Circular Dependencies
 
-Một thiết kế lỗi phổ biến là **dùng chính KEK đang escrow để mã hóa bản escrow của nó**. Khi KEK đó mất, tổ chức cũng không mở được escrow package.
+A common flawed design is **encrypting an escrow package with the exact KEK being escrowed**. Once that KEK is lost, the escrow package cannot be opened either.
 
-### 9.1. Tách các miền khóa
+### 9.1. Separating Key Domains
 
-Ví dụ:
+Example:
 
 ```mermaid
 flowchart TD
@@ -427,39 +427,39 @@ flowchart TD
     N --> W
 ```
 
-Recovery KEK/backup domain cần có:
+The recovery KEK/backup domain needs:
 
-- Owner và lifecycle riêng.
-- HSM/KMS hoặc trust boundary phù hợp.
-- Backup/restore độc lập.
+- Dedicated owner and lifecycle.
+- Appropriate HSM/KMS or trust boundary.
+- Independent backup/restore.
 - Quorum/dual control.
-- Policy riêng và audit.
-- Kế hoạch rotation/renewal.
-- Phương án phục hồi khi recovery KEK hoặc trustee system gặp sự cố.
+- Dedicated policies and auditing.
+- Rotation/renewal plans.
+- Recovery procedures when the recovery KEK or trustee system suffers incidents.
 
-### 9.2. Không tạo một “master escrow key” không có recovery plan
+### 9.2. Never Create a "Master Escrow Key" Without a Recovery Plan
 
-Nếu mọi escrow package đều được bọc bởi một recovery key duy nhất, recovery key đó trở thành **single point of failure và single point of compromise**. Phải có cách backup/restore/reconstitute chính recovery domain và kiểm thử định kỳ.
+If every escrow package is wrapped by one recovery key, that recovery key becomes a **single point of failure and single point of compromise**. Maintain ways to back up/restore/reconstitute the recovery domain itself and test periodically.
 
-### 9.3. Provider-managed key material
+### 9.3. Provider-Managed Key Material
 
-Nếu KMS/HSM giữ key non-exportable, escrow có thể là **provider-supported backup/restore, HSM cloning trong security domain hoặc recovery capability** thay vì raw key export. Cần xác minh:
+If KMS/HSM keeps keys non-exportable, escrow may take the form of **provider-supported backup/restore, HSM cloning within a security domain, or recovery capabilities** rather than raw key export. Verify:
 
-- Backup có được mã hóa và ràng buộc domain nào?
-- Có thể restore sang HSM khác hay chỉ cùng vendor/model/domain?
-- Firmware/partition/backup key compatibility ra sao?
-- Provider có thể khôi phục account/tenant hay tổ chức phải tự giữ backup?
-- Quorum/approval được enforce ở đâu?
-- Key attributes, grants, policy và audit có được restore cùng không?
-- Có thể test restore mà không làm thay đổi production key state không?
+- How are backups encrypted and to which domain are they bound?
+- Can they restore onto another HSM or solely the same vendor/model/domain?
+- What is firmware/partition/backup key compatibility?
+- Can the provider recover accounts/tenants or must customers retain backups?
+- Where are quorum/approvals enforced?
+- Do key attributes, grants, policies, and audits restore alongside?
+- Can restoration be tested without altering production key states?
 
-**Không hứa khả năng export/restore mà provider không hỗ trợ.** Nếu không có API hoặc quy trình khôi phục phù hợp, đó là dependency cần được xử lý trong kiến trúc và hợp đồng vận hành.
+**Never promise export/restore capabilities unsupported by the provider.** If lacking suitable APIs or recovery paths, treat that dependency inside architecture and operational contracts.
 
-## 10. Recovery ceremony: quy trình mở escrow có kiểm soát
+## 10. Recovery Ceremony: Controlled Escrow Opening Workflow
 
-Một recovery ceremony là chuỗi thao tác được ghi nhận từ lúc yêu cầu đến khi key capability được phục hồi.
+A recovery ceremony is a recorded sequence from initial request until key capability is restored.
 
-### 10.1. Trình tự đề xuất
+### 10.1. Proposed Sequence
 
 ```mermaid
 flowchart TD
@@ -478,50 +478,50 @@ flowchart TD
     L --> M["Record evidence, notify owners, close ceremony"]
 ```
 
-### 10.2. Các bước chi tiết
+### 10.2. Detailed Steps
 
-1. **Mở request:** ghi incident/change ID, key ID/version, purpose, data scope, requester và deadline.
-2. **Xác minh danh tính:** dùng identity mạnh, xác thực bổ sung cho trustee/operator, không chỉ email hoặc chat.
-3. **Xác minh trạng thái khóa:** key có bị compromised/revoked/destroyed không; package có còn hợp lệ?
-4. **Kiểm tra quorum:** đủ trustees độc lập và roles bắt buộc; mỗi approval ràng buộc đúng request, key và package digest.
-5. **Kiểm tra custody:** share/package còn nguyên niêm phong, vị trí và người giữ khớp inventory.
-6. **Mở/khôi phục:** thực hiện trên thiết bị/partition/region được phê duyệt, với quyền tối thiểu và audit.
-7. **Xác minh integrity:** manifest signature, backup blob, key attributes, algorithm, purpose và key identity.
-8. **Kiểm thử chức năng:** khôi phục một canary object hoặc test vector, kiểm tra decrypt/unwrap/verify đúng.
-9. **Cấp quyền có giới hạn:** chỉ cấp operation cần thiết, tenant/region/object scope và thời hạn.
-10. **Ghi nhận và đóng ceremony:** operation IDs, người tham gia, thời gian, kết quả, exceptions, key state mới.
-11. **Thu hồi quyền tạm thời:** đóng sessions, revoke temporary grants, thu hồi break-glass credentials.
-12. **Review sau recovery:** xác minh monitoring, data integrity, old-key dependencies và nhu cầu rewrap/rotation tiếp theo.
+1. **Open request:** record incident/change ID, key ID/version, purpose, data scope, requester, and deadline.
+2. **Verify identities:** use strong identities and extra verification for trustees/operators—never email or chat alone.
+3. **Check key state:** is the key compromised/revoked/destroyed; is the package still valid?
+4. **Verify quorum:** sufficient independent trustees and mandatory roles; each approval binds exact request, key, and package digest.
+5. **Verify custody:** shares/packages remain intact and sealed, locations and holders match inventory.
+6. **Open/restore:** execute on approved hardware/partition/region with least privilege and auditing.
+7. **Verify integrity:** manifest signature, backup blob, key attributes, algorithm, purpose, and key identity.
+8. **Functional test:** restore a canary object or test vector, verifying decrypt/unwrap/verify accuracy.
+9. **Grant bounded privileges:** grant only required operations, tenant/region/object scope, and duration.
+10. **Record and close ceremony:** operation IDs, participants, timestamps, outcomes, exceptions, new key state.
+11. **Revoke temporary access:** close sessions, revoke temporary grants, revoke break-glass credentials.
+12. **Post-recovery review:** check monitoring, data integrity, old-key dependencies, and subsequent rewrap/rotation needs.
 
-### 10.3. Không dùng recovery để bỏ qua incident policy
+### 10.3. Never Use Recovery to Bypass Incident Policy
 
-Nếu key bị compromise, việc khôi phục nó có thể **khôi phục cả khả năng attacker đã có**. Recovery team cần biết đây là:
+If a key was compromised, restoring it can **restore capabilities already held by the attacker**. The recovery team must classify:
 
-- **Loss-only event:** mất thiết bị/quyền nhưng chưa có dấu hiệu secret bị lộ.
-- **Availability event:** key service không sẵn sàng, cần restore.
-- **Compromise event:** có khả năng attacker biết hoặc sử dụng key.
-- **Forensic recovery:** cần bảo toàn evidence và giữ nguyên một bản để điều tra theo approval.
+- **Loss-only event:** device/access lost with no signs of exposure.
+- **Availability event:** key service unavailable, needs restoration.
+- **Compromise event:** potential attacker knowledge or usage of keys.
+- **Forensic recovery:** preserving evidence and holding a copy for investigation per approval.
 
-Với compromise, thường phải **contain, revoke hoặc thay key** theo incident policy; không tự động restore key cũ rồi đưa vào production.
+For compromise, typically **contain, revoke, or replace keys** per incident policy; never auto-restore old keys into production.
 
-## 11. Khôi phục dữ liệu envelope encryption bằng escrow
+## 11. Recovering Envelope-Encrypted Data via Escrow
 
-### 11.1. Các thành phần phải có đồng thời
+### 11.1. Components Needed Simultaneously
 
-Để giải mã một object envelope, thường cần:
+Decrypting an envelope object typically requires:
 
-- Ciphertext và authentication tag.
-- Nonce/IV và thuật toán/profile.
-- AAD hoặc encryption context chính xác.
+- Ciphertext and authentication tag.
+- Nonce/IV and algorithm/profile.
+- Exact AAD or encryption context.
 - Wrapped DEK.
-- KEK hoặc capability unwrap được khôi phục.
-- Key ID/version thực tế và mapping tới provider.
-- IAM/grants và authorization cho object/tenant.
-- Schema/version tương thích để đọc metadata.
+- Restored KEK or unwrap capability.
+- Actual key ID/version and provider mapping.
+- IAM/grants and object/tenant authorization.
+- Compatible schema/version to parse metadata.
 
-**Khôi phục KEK một mình chưa đủ** nếu thiếu wrapped DEK, context hoặc ciphertext. Tương tự, có ciphertext và wrapped DEK nhưng không có KEK recovery thì vẫn không giải mã được.
+**Recovering the KEK alone is insufficient** if wrapped DEKs, context, or ciphertext are missing. Similarly, having ciphertext and wrapped DEKs without KEK recovery leaves data undecryptable.
 
-### 11.2. Ví dụ đường recovery
+### 11.2. Example Recovery Path
 
 ```text
 Backup snapshot:
@@ -543,55 +543,55 @@ Data recovery:
   compare trusted object/version metadata
 ```
 
-### 11.3. Khôi phục theo thứ tự dependency
+### 11.3. Restoring in Dependency Order
 
-1. Khôi phục **identity, KMS/HSM control plane và trust** cần thiết.
-2. Khôi phục backup key/KEK capability.
-3. Khôi phục wrapped DEKs và metadata.
-4. Khôi phục ciphertext/object/database snapshots.
-5. Khôi phục application schema và AAD canonicalization.
-6. Khôi phục IAM/grants ở scope nhỏ.
-7. Thực hiện canary decrypt và integrity checks.
-8. Mở rộng recovery theo batch, ghi audit và reconciliation.
+1. Restore required **identities, KMS/HSM control plane, and trust**.
+2. Restore backup key/KEK capabilities.
+3. Restore wrapped DEKs and metadata.
+4. Restore ciphertext/object/database snapshots.
+5. Restore application schemas and AAD canonicalization.
+6. Restore tightly scoped IAM/grants.
+7. Run canary decryption and integrity checks.
+8. Scale recovery in batches with auditing and reconciliation.
 
-Không khôi phục quyền admin rộng trước khi có kiểm soát cần thiết. **Recovery không được biến thành một lần cấp quyền đọc toàn bộ dữ liệu không giới hạn.**
+Never restore broad admin privileges prior to controls. **Recovery must never become an unrestricted read grant across all data.**
 
-## 12. Escrow cho DEK và KEK: chọn phương án theo kiến trúc
+## 12. Escrow for DEKs and KEKs: Choosing by Architecture
 
-### 12.1. Per-object DEK
+### 12.1. Per-Object DEK
 
-Nếu mỗi object có một DEK riêng:
+When each object has a unique DEK:
 
-- Wrapped DEK được lưu cùng object hoặc metadata store.
-- KEK có thể bảo vệ hàng triệu wrapped DEKs.
-- Escrow **KEK/HSM recovery domain** có thể khôi phục nhiều object.
-- Cần bảo vệ escrow KEK vì phạm vi ảnh hưởng rộng.
-- Không nhất thiết lưu raw DEK riêng biệt trong escrow.
+- Wrapped DEKs reside with objects or metadata stores.
+- A KEK can protect millions of wrapped DEKs.
+- Escrowing the **KEK/HSM recovery domain** recovers vast object sets.
+- Protect KEK escrow tightly due to wide blast radius.
+- Unnecessary to store raw DEKs separately in escrow.
 
-### 12.2. Per-batch hoặc per-tenant DEK
+### 12.2. Per-Batch or Per-Tenant DEK
 
-Nếu một DEK bảo vệ nhiều object:
+When one DEK protects multiple objects:
 
-- Mất DEK có thể làm nhiều dữ liệu không thể đọc.
-- Lộ DEK có thể ảnh hưởng toàn bộ object trong batch/tenant.
-- Cần inventory chính xác và backup dependency.
-- Có thể cần escrow/recovery trực tiếp theo risk, hoặc giữ KEK recovery path đủ tin cậy.
-- Khi khôi phục, kiểm tra scope theo tenant và quyền data owner.
+- Losing the DEK renders substantial data unreadable.
+- Exposing the DEK impacts all objects in that batch/tenant.
+- Requires accurate inventories and backup dependencies.
+- May require direct escrow/recovery per risk, or keeping a sufficiently reliable KEK recovery path.
+- When recovering, enforce tenant scope and data owner permissions.
 
-### 12.3. KEK backup có thể phụ thuộc vào provider
+### 12.3. KEK Backups May Depend on Providers
 
-Một số dịch vụ cloud KMS quản lý key material trong service boundary và không cung cấp raw key export. Khi đó:
+Some cloud KMS offerings keep key material inside service boundaries without raw key export. In that case:
 
-- Kiểm tra provider backup/restore, account recovery và regional resilience.
-- Lưu key IDs, policies, grants, encryption context và resource metadata.
-- Xác minh key material version history được hỗ trợ trong backup/restore.
-- Xem xét khả năng migration/exit strategy trước khi phụ thuộc lâu dài.
-- Có test restore bằng cơ chế provider hỗ trợ.
-- Không tạo một bản “escrow raw KEK” bằng cách vi phạm non-exportable policy.
+- Verify provider backup/restore, account recovery, and regional resilience.
+- Store key IDs, policies, grants, encryption context, and resource metadata.
+- Verify key material version history support across backup/restore.
+- Assess migration/exit strategies prior to long-term lock-in.
+- Test restoration using provider-supported mechanisms.
+- Never build a "raw KEK escrow" by violating non-exportable policies.
 
-### 12.4. Escrow không thay thế key inventory
+### 12.4. Escrow Does Not Replace Key Inventories
 
-Inventory phải nối:
+Inventories must connect:
 
 ```text
 KEK identity / version / material lineage
@@ -601,147 +601,147 @@ KEK identity / version / material lineage
   -> owners / retention / recovery priority
 ```
 
-Thiếu dependency graph, recovery team có thể restore đúng KEK nhưng vẫn bỏ sót một nhóm backup hoặc ứng dụng lịch sử.
+Without dependency graphs, recovery teams may restore the right KEK yet overlook entire groups of backups or legacy applications.
 
-## 13. Escrow private signing key và HMAC secret
+## 13. Escrowing Private Signing Keys and HMAC Secrets
 
-### 13.1. Private signing key
+### 13.1. Private Signing Keys
 
-Escrow private signing key cần được xem là **khả năng tạo danh tính/chữ ký**, không chỉ là khả năng khôi phục dữ liệu.
+Escrowing a private signing key must be treated as **creating identity/signing capability**, not merely data recoverability.
 
-Rủi ro:
+Risks:
 
-- Người khôi phục có thể tạo chữ ký mà verifier tin là từ signer cũ.
-- Attribution/non-repudiation có thể bị tranh chấp.
-- Private key có thể được dùng ký token/artifact ngoài business workflow.
-- Một escrow compromise có thể ảnh hưởng mọi issuer/verifier tin key đó.
+- Recovering parties can forge signatures accepted by verifiers as the original signer.
+- Attribution/non-repudiation becomes disputable.
+- Private keys could sign tokens/artifacts outside business workflows.
+- Compromising escrow impacts every issuer/verifier trusting that key.
 
-Ưu tiên cân nhắc:
+Prioritize:
 
-1. Giữ public verification key/certificate lịch sử để xác minh.
-2. Nếu private key mất, tạo key pair mới và cập nhật trust/issuer.
-3. Nếu phải backup private key vì continuity, giới hạn purpose, quorum, thời gian và người được phép dùng.
-4. Có thể dùng threshold signing thay vì reconstruct private key đầy đủ, nếu protocol/provider phù hợp.
-5. Tách recovery của signing key khỏi recovery của encryption KEK.
+1. Retaining historical public verification keys/certificates for verification.
+2. If private keys are lost, generating fresh key pairs and updating trust/issuers.
+3. If continuity forces private key backup, bounding purpose, quorum, duration, and permitted operators.
+4. Considering threshold signing instead of reconstructing full private keys, if protocols/providers fit.
+5. Separating signing key recovery from encryption KEK recovery.
 
-**Không dùng một escrow package cho encryption và signing keys chỉ vì cả hai đều là “key material”.**
+**Never bundle encryption and signing keys in one escrow package merely because both are "key material".**
 
-### 13.2. HMAC secret
+### 13.2. HMAC Secrets
 
-Mọi bên giữ HMAC secret có thể tạo MAC. Escrow cho phép trustee hoặc operator khôi phục khả năng giả mạo message nếu không có kiểm soát bổ sung.
+Every party holding an HMAC secret can generate MACs. Escrow lets trustees or operators regain message-forging capability absent additional controls.
 
-Cần:
+Require:
 
-- Xác định mọi partner/service giữ secret.
-- Xác định MAC domain, message format và key version.
-- Quorum + business approval trước khi khôi phục.
-- Overlap dual-verify có thời hạn.
-- Replay defense và audit.
-- Rotate secret sau recovery nếu có nghi vấn material exposure.
-- Không khẳng định MAC hợp lệ chứng minh chính xác bên gửi khi nhiều bên cùng biết secret.
+- Identifying all partners/services holding the secret.
+- Defining MAC domain, message format, and key version.
+- Quorum + business approval prior to recovery.
+- Time-bounded dual-verify overlap.
+- Replay defense and auditing.
+- Rotating secrets post-recovery if material exposure is suspected.
+- Never claiming a valid MAC uniquely proves the sender when multiple parties share the secret.
 
-### 13.3. CA/root key
+### 13.3. CA/Root Keys
 
-Nếu escrow CA/root private key:
+If escrowing CA/root private keys:
 
-- Dùng HSM/PKI ceremony và trust policy chuyên biệt.
-- Phân tách trustees, approvers và certificate operators.
-- Kiểm soát offline, quorum và physical custody.
-- Có trust-anchor backup, certificate database, revocation/CRL/OCSP state và recovery docs.
-- Thử khôi phục trên môi trường PKI cô lập.
-- Không dùng recovery để ký chứng chỉ mới nếu chưa có approval và scope.
+- Follow dedicated HSM/PKI ceremonies and trust policies.
+- Separate trustees, approvers, and certificate operators.
+- Enforce offline controls, quorum, and physical custody.
+- Maintain trust-anchor backups, certificate databases, revocation/CRL/OCSP state, and recovery docs.
+- Test recovery in an isolated PKI environment.
+- Never use recovery to issue new certificates without approvals and scope.
 
-## 14. Mất hoặc compromise escrow shares
+## 14. Lost or Compromised Escrow Shares
 
-Escrow repository cũng có lifecycle và incident response riêng.
+Escrow repositories also carry dedicated lifecycles and incident responses.
 
-### 14.1. Một share bị mất
+### 14.1. One Share Lost
 
-Nếu scheme M-of-N còn đủ shares hợp lệ:
+If an M-of-N scheme retains enough valid shares:
 
-- Ghi nhận share bị mất và custodian.
-- Đánh giá liệu share có thể bị sao chép/đọc trái phép.
-- Thay trustee/device và **refresh/re-share** theo scheme được hỗ trợ.
-- Thu hồi identity/access của custodian cũ.
-- Xác minh quorum mới và test recovery.
-- Không mặc định một share mất đồng nghĩa secret gốc đã lộ nếu scheme threshold đúng; cũng không bỏ qua khả năng share copy.
+- Log the lost share and custodian.
+- Assess whether the share could have been copied/read illicitly.
+- Replace trustee/device and **refresh/re-share** per supported scheme.
+- Revoke old custodian identities/access.
+- Verify the new quorum and test recovery.
+- Never assume a lost share implies the secret is safe just because threshold held; nor ignore potential share copying.
 
-### 14.2. Có đủ M shares bị lộ hoặc nghi bị tập hợp
+### 14.2. M Shares Exposed or Suspected Assembled
 
-Xem như **escrow recovery capability bị compromise**:
+Treat as **compromised escrow recovery capability**:
 
-- Cô lập repository, trustee accounts và recovery HSM.
-- Dừng các recovery không được phê duyệt.
-- Xác định attacker có thể đã tái tạo key nào và package versions nào.
-- Nếu key có khả năng đã bị khôi phục trái phép, đánh giá rotate/re-encrypt/revoke trust tương ứng.
-- Tạo escrow generation mới với shares/recovery material mới.
-- Thu hồi shares, tokens và approvals cũ; kiểm tra cache/copies.
-- Giữ evidence và audit trước khi thay đổi state không thể đảo ngược.
+- Isolate repository, trustee accounts, and recovery HSMs.
+- Halt unapproved recoveries.
+- Identify which keys and package versions attackers could have reconstructed.
+- If keys could have been illicitly recovered, evaluate rotating/re-encrypting/revoking trust accordingly.
+- Generate a fresh escrow generation with new shares/recovery material.
+- Revoke old shares, tokens, and approvals; check caches/copies.
+- Preserve evidence and audits prior to making irreversible state changes.
 
-### 14.3. Trustee nghỉ việc hoặc đổi vai trò
+### 14.3. Trustee Leaves or Changes Role
 
-- Thu hồi quyền truy cập, device certificates, accounts và physical access.
-- Thay share/trustee theo thủ tục.
-- Kiểm kê bản sao/backup và xác minh custody.
-- Kiểm tra quorum mới không bị giảm ngoài policy.
-- Ghi audit về transfer/destruction của share cũ.
-- Không chỉ đổi tên trustee trong spreadsheet mà giữ nguyên credential cũ.
+- Revoke access rights, device certificates, accounts, and physical access.
+- Replace share/trustee per procedure.
+- Inventory copies/backups and verify custody.
+- Verify new quorum remains unbroken per policy.
+- Audit transfer/destruction of old shares.
+- Never merely edit a trustee's name in a spreadsheet while leaving old credentials active.
 
-## 15. Kiểm thử escrow và recovery trước production
+## 15. Testing Escrow and Recovery Before Production
 
-Một thiết kế escrow không được xem là hoàn tất chỉ vì package đã được tạo. Phải chứng minh **có thể khôi phục khi cần và không thể khôi phục ngoài điều kiện được phép**.
+An escrow design is incomplete merely because packages were created. Prove **recovery works when authorized and fails outside permitted conditions**.
 
-### 15.1. Test matrix
+### 15.1. Test Matrix
 
-| ID | Kiểm thử | Kết quả mong đợi |
+| ID | Test | Expected Outcome |
 | --- | --- | --- |
-| E01 | Escrow package được tạo từ key test-only. | Blob được bảo vệ, manifest đúng key/version/purpose. |
-| E02 | Trustee đơn lẻ yêu cầu recovery trong M-of-N. | DENY; không tiết lộ secret/capability. |
-| E03 | Đủ M trustees độc lập và role bắt buộc. | Cho phép ceremony theo scope. |
-| E04 | Hai approval cùng một trustee identity. | Chỉ tính một người; không đủ quorum. |
-| E05 | Approval gắn sai key ID/package digest. | DENY. |
-| E06 | Approval đã hết hạn hoặc request bị đóng. | DENY. |
-| E07 | Escrow blob bị sửa. | Integrity/authenticity verification FAIL. |
-| E08 | Package bị thay bằng revision cũ đã revoked. | Anti-rollback check DENY. |
-| E09 | Restore vào HSM/security domain không tương thích. | Fail an toàn, audit rõ, không xuất raw key. |
-| E10 | Restore key thành công nhưng grants thiếu. | Data operation không mở rộng quyền ngoài policy. |
-| E11 | Khôi phục KEK và unwrap wrapped DEK test. | Đúng context, đúng key version. |
-| E12 | Decrypt ciphertext lịch sử sau restore. | Tag/AAD PASS, plaintext đối chiếu đúng. |
-| E13 | Wrong tenant/object context. | DENY, không trả plaintext. |
-| E14 | Backup data thiếu wrapped DEK hoặc metadata. | Recovery report chỉ rõ dependency thiếu; không báo PASS giả. |
-| E15 | Recovery KEK bị unavailable. | Không có đường fallback bí mật không kiểm soát. |
-| E16 | Trustee nghỉ việc/mất share. | Quorum update/re-share được audit và test. |
-| E17 | M shares có dấu hiệu bị lộ. | Escrow capability incident được kích hoạt. |
-| E18 | Recovery request không có owner approval. | DENY. |
-| E19 | Operator vừa requester vừa approver trái SoD. | DENY hoặc exception theo policy đã duyệt. |
-| E20 | KMS outage ở primary, restore qua DR. | Recovery theo RTO/RPO đã phê duyệt. |
-| E21 | Restore xong còn raw DEK trong temporary buffer. | Cleanup/zeroization control được kiểm tra trong phạm vi platform. |
-| E22 | Recovery hoàn tất nhưng temporary grants chưa revoke. | Post-recovery check phát hiện và đóng quyền. |
-| E23 | Key bị compromised nhưng requester muốn restore vào production. | Incident policy chặn hoặc yêu cầu recovery-forensics riêng. |
-| E24 | Escrow package cũ thuộc key đã destroy. | Không restore cho production use nếu policy cấm. |
-| E25 | HSM backup restore nhưng firmware/domain không tương thích. | Fail an toàn, không đánh dấu recovery thành công. |
-| E26 | Backup snapshot có data nhưng thiếu KMS context. | Recovery FAIL hoặc partial rõ ràng; không báo full restore. |
+| E01 | Escrow package created from test-only key. | Blob protected, manifest matches exact key/version/purpose. |
+| E02 | Single trustee requests recovery in M-of-N. | DENY; leaks no secrets/capabilities. |
+| E03 | M independent trustees and mandatory roles approve. | Permits ceremony within scope. |
+| E04 | Two approvals from the same trustee identity. | Counts as one person; insufficient quorum. |
+| E05 | Approval bound to wrong key ID/package digest. | DENY. |
+| E06 | Expired approval or closed request. | DENY. |
+| E07 | Tampered escrow blob. | Integrity/authenticity verification FAILS. |
+| E08 | Package swapped with older revoked revision. | Anti-rollback check DENIES. |
+| E09 | Restore into incompatible HSM/security domain. | Fails safely, audits clearly, exports no raw keys. |
+| E10 | Key restores successfully yet grants are missing. | Data operations cannot widen rights beyond policy. |
+| E11 | Recover KEK and unwrap test wrapped DEK. | Exact context, exact key version. |
+| E12 | Decrypt historical ciphertext post-restore. | Tag/AAD PASS, plaintext matches reference. |
+| E13 | Wrong tenant/object context. | DENY; returns no plaintext. |
+| E14 | Data backup missing wrapped DEK or metadata. | Recovery report identifies missing dependency; no fake PASS. |
+| E15 | Recovery KEK unavailable. | No hidden uncontrolled fallback path. |
+| E16 | Trustee leaves/loses share. | Quorum update/re-share audited and tested. |
+| E17 | Signs of M shares exposed. | Escrow capability incident triggered. |
+| E18 | Recovery request lacks owner approval. | DENY. |
+| E19 | Operator acts as both requester and approver violating SoD. | DENY or approved policy exception. |
+| E20 | Primary KMS outage; restore via DR. | Recovery within approved RTO/RPO. |
+| E21 | Raw DEK left in temp buffer post-restore. | Cleanup/zeroization controls checked within platform scope. |
+| E22 | Recovery finished yet temporary grants unrevoked. | Post-recovery check detects and closes rights. |
+| E23 | Compromised key requested for production restore. | Incident policy blocks or demands separate forensic recovery. |
+| E24 | Old escrow package for destroyed key. | Blocked from production restore if policy prohibits. |
+| E25 | HSM backup restores with incompatible firmware/domain. | Fails safely; never marked recovery success. |
+| E26 | Backup snapshot has data yet lacks KMS context. | Explicit recovery FAIL or partial; never reported full restore. |
 
-### 15.2. Positive và negative tests đều bắt buộc
+### 15.2. Positive and Negative Tests Are Mandatory
 
-- **Positive:** đúng requester, đúng purpose, đủ quorum, package toàn vẹn, HSM tương thích, key restore đúng, data canary decrypt đúng.
-- **Negative:** thiếu trustee, duplicate identity, wrong package digest, revoked version, wrong tenant/context, expired request, unauthorized operator, provider unavailable.
+- **Positive:** valid requester, valid purpose, met quorum, intact package, compatible HSM, exact key restored, canary data decrypted accurately.
+- **Negative:** missing trustee, duplicate identity, wrong package digest, revoked version, wrong tenant/context, expired request, unauthorized operator, unavailable provider.
 
-**Expected DENY là test PASS** khi chính sách yêu cầu từ chối. Không đánh đồng mọi lỗi API với một kiểm soát bảo mật thành công; phải xác nhận đúng lý do từ chối.
+**An expected DENY is a PASS** when policy mandates rejection. Never equate generic API crashes with verified security enforcement; confirm the exact rejection cause.
 
-## 16. Java 17: mô phỏng kiểm tra quorum cho recovery request
+## 16. Java 17: Simulating Quorum Checks for Recovery Requests
 
-Ví dụ dưới đây chỉ kiểm tra **policy authorization** cho một recovery ceremony. Nó không tạo, chia, lưu, tái hợp hoặc giải mã key material. Việc xác minh chữ ký/identity của approval phải do **identity/approval service đáng tin cậy** thực hiện trước khi approval được đưa vào policy gate.
+The example below checks only **policy authorization** for a recovery ceremony. It does not generate, split, store, recombine, or decrypt key material. Verifying approval signatures/identities must be performed by a **trusted identity/approval service** before passing approvals into this policy gate.
 
-### 16.1. Mục tiêu của demo
+### 16.1. Demo Objectives
 
-- Recovery request có ID, key ID, package digest, purpose, thời gian tạo và hết hạn.
-- Policy xác định trustee IDs/roles được phép.
-- Mỗi approval phải ràng buộc đúng request, key và package digest.
-- Chỉ tính **trustee identity duy nhất**; gửi hai approval từ cùng một người không tăng quorum.
-- Có thể yêu cầu ít nhất một số role độc lập.
-- Không cho request hết hạn hoặc approval nằm ngoài thời gian request.
-- Demo không cho một approval tự khai role; role lấy từ policy registry.
+- Recovery requests hold ID, key ID, package digest, purpose, creation time, and expiration.
+- Policy specifies permitted trustee IDs/roles.
+- Every approval binds exact request, key, and package digest.
+- Count only **distinct trustee identities**; submitting duplicate approvals from one person never inflates quorum.
+- Require at least specific independent roles.
+- Reject expired requests or approvals outside the request window.
+- Prevent approvals from self-declaring roles; roles come from the policy registry.
 
 ```java
 import java.time.Instant;
@@ -779,8 +779,8 @@ public final class EscrowRecoveryApprovalDemo {
         }
     }
 
-    // Chỉ tạo đối tượng này sau khi signature và identity
-    // đã được kiểm chứng bởi một approval service đáng tin cậy.
+    // Construct this object only after signatures and identities
+    // have been verified by a trusted approval service.
     record VerifiedApproval(
             String requestId,
             String trusteeId,
@@ -954,7 +954,7 @@ public final class EscrowRecoveryApprovalDemo {
 }
 ```
 
-Đầu ra dự kiến:
+Expected output:
 
 ```text
 Valid 3-of-4 quorum: PASS
@@ -964,156 +964,156 @@ Wrong package digest: DENIED as expected
 Expired recovery request: DENIED as expected
 ```
 
-### 16.2. Demo chứng minh điều gì?
+### 16.2. What Does the Demo Prove?
 
-- Quorum tính theo **trustee IDs duy nhất**.
-- Approval phải khớp **request ID, key ID và package digest**.
-- Role bắt buộc được lấy từ policy registry.
-- Request/approval hết hạn bị từ chối.
-- Một approval lặp không được tăng số người tham gia.
+- Quorum counts **unique trustee IDs**.
+- Approvals must match **request ID, key ID, and package digest**.
+- Mandatory roles come from the policy registry.
+- Expired requests/approvals are rejected.
+- Repeated approvals cannot inflate participant count.
 
-### 16.3. Demo không chứng minh điều gì?
+### 16.3. What Does the Demo NOT Prove?
 
-1. Approval signature là thật — giả định đã được xác minh upstream.
-2. Trustee identity không bị chiếm — cần MFA, device assurance, identity governance.
-3. Shares được tạo theo secret sharing an toàn.
-4. Escrow package được mã hóa/tamper-proof.
-5. KMS/HSM thực sự enforce dual control hoặc quorum.
-6. Không có administrator bypass.
-7. Key material được restore đúng hoặc không export ra plaintext.
-8. Audit log chống sửa và có đầy đủ coverage.
-9. Quorum có tính độc lập về tổ chức/địa lý.
-10. Recovery request được data owner phê duyệt theo business scope.
+1. Approval signatures are genuine — assumed verified upstream.
+2. Trustee identities are uncompromised — requires MFA, device assurance, identity governance.
+3. Shares were created via secure secret sharing.
+4. Escrow packages are encrypted/tamper-proof.
+5. KMS/HSM genuinely enforces dual control or quorum.
+6. Absence of administrator bypasses.
+7. Key material restores properly or stays unexported from plaintext.
+8. Audit logs are tamper-resistant with full coverage.
+9. Quorum holds organizational/geographic independence.
+10. Recovery requests were approved by data owners per business scope.
 
-**Không dùng đoạn code này thay cơ chế authorization của KMS/HSM.** Nó minh họa logic kiểm tra điều kiện trước recovery; production cần identity, signature, transaction, policy store, audit và provider integration thật.
+**Never use this snippet to replace KMS/HSM authorization mechanisms.** It illustrates pre-recovery condition checking; production requires real identities, signatures, transactions, policy stores, auditing, and provider integrations.
 
-## 17. RPO, RTO và lịch kiểm thử recovery
+## 17. RPO, RTO, and Recovery Testing Schedules
 
-### 17.1. RPO cho key escrow
+### 17.1. RPO for Key Escrow
 
-**RPO (Recovery Point Objective)** của dữ liệu không tự động là RPO của key inventory hoặc escrow. Cần xác định:
+Data **RPO (Recovery Point Objective)** is not automatically the RPO of key inventory or escrow. Verify:
 
-- Key versions mới nhất nào đã được backup/escrow?
-- Wrapped DEKs và ciphertext có cùng thời điểm snapshot không?
-- Escrow package có bao phủ các key versions cần để mở backup đó không?
-- Metadata AAD/encryption context và key references có được backup đồng bộ?
-- Trustee roster/quorum policy có phiên bản tương ứng?
-- Key revoked/compromised có được đánh dấu để tránh restore nhầm?
+- Which latest key versions have been backed up/escrowed?
+- Are wrapped DEKs and ciphertext from the same snapshot timestamp?
+- Does the escrow package cover key versions needed to unwrap that backup?
+- Are AAD/encryption context metadata and key references backed up synchronously?
+- Do trustee rosters/quorum policies have matching versions?
+- Are revoked/compromised keys flagged to prevent erroneous restoration?
 
-Nếu backup data ở thời điểm T nhưng escrow package chỉ có KEK tới T-30 ngày, dữ liệu mới hơn có thể không phục hồi được.
+If data backups sit at timestamp T while escrow packages hold KEKs only up to T-30 days, newer data may be unrecoverable.
 
-### 17.2. RTO cho key recovery
+### 17.2. RTO for Key Recovery
 
-**RTO (Recovery Time Objective)** phải tính cả:
+**RTO (Recovery Time Objective)** must account for:
 
-- Tìm package và xác minh custody.
-- Liên lạc đủ quorum/trustees.
-- Khôi phục HSM/KMS control plane và backup domain.
-- Phê duyệt, restore/import và kiểm tra key attributes.
-- Khôi phục IAM/grants/encryption context.
-- Unwrap DEKs, đọc dữ liệu canary và đối chiếu integrity.
-- Mở rộng recovery sang production theo scope.
-- Audit, revoke quyền tạm thời và đóng ceremony.
+- Locating packages and verifying custody.
+- Contacting sufficient quorum/trustees.
+- Restoring HSM/KMS control planes and backup domains.
+- Approving, restoring/importing, and checking key attributes.
+- Restoring IAM/grants/encryption contexts.
+- Unwrapping DEKs, reading canary data, and reconciling integrity.
+- Expanding recovery to production per scope.
+- Auditing, revoking temporary rights, and closing ceremonies.
 
-Một quy trình M-of-N quá khó gọi người có thể có bảo mật tốt trên giấy nhưng RTO không đáp ứng nghiệp vụ. Ngược lại, recovery quá nhanh với một admin duy nhất có thể phá quorum.
+An M-of-N workflow too hard to assemble may look strong on paper yet miss business RTO. Conversely, overly fast recovery via a single admin breaks quorum.
 
-### 17.3. Diễn tập định kỳ
+### 17.3. Periodic Rehearsals
 
-Tổ chức nên xác định tần suất theo risk, regulatory requirements, change rate và RTO/RPO. Nội dung diễn tập:
+Organizations set frequency based on risk, regulatory mandates, change rates, and RTO/RPO. Rehearsals should cover:
 
-- Restore HSM backup vào thiết bị/domain dự phòng.
-- Dùng quorum trustees thật theo quy trình.
-- Phục hồi một mẫu wrapped DEK và decrypt dữ liệu test.
-- Kiểm tra backup ở region khác khi primary offline.
-- Thay trustee, mất share và re-share.
-- Kiểm tra key package cũ/revoked bị từ chối.
-- Đo thời gian từng bước và cập nhật runbook.
-- Xác minh quyền tạm thời đã được thu hồi.
+- Restoring HSM backups onto standby hardware/domains.
+- Using real quorum trustees per workflow.
+- Recovering sample wrapped DEKs and decrypting test data.
+- Testing backups in another region while primary is offline.
+- Replacing trustees, handling lost shares, and re-sharing.
+- Verifying old/revoked key packages are rejected.
+- Timing every step and updating runbooks.
+- Confirming temporary permissions were revoked.
 
-**Chỉ xác minh file backup tồn tại không phải một recovery drill thành công.** Phải restore thực sự bằng đường được phê duyệt và kiểm tra dữ liệu/metadata.
+**Merely checking backup file existence is not a successful recovery drill.** Actually restore through approved paths and verify data/metadata.
 
-## 18. Rotation và retirement của escrow material
+## 18. Rotation and Retirement of Escrow Material
 
-Escrow cũng cần rotation và lifecycle riêng.
+Escrow also requires its own rotation and lifecycle.
 
-### 18.1. Khi trustee thay đổi
+### 18.1. When Trustees Change
 
-- Cập nhật trustee roster và approval policy.
-- Re-share hoặc tạo lại shares theo scheme hỗ trợ.
-- Thu hồi credential/device cũ.
-- Xác minh quorum mới đủ và độc lập.
-- Ghi nhận share generation, version và custody transfer.
-- Hủy shares cũ theo thủ tục và xác minh không còn bản sao không được kiểm soát.
+- Update trustee rosters and approval policies.
+- Re-share or regenerate shares per supported scheme.
+- Revoke old credentials/devices.
+- Verify the new quorum is sufficient and independent.
+- Record share generations, versions, and custody transfers.
+- Destroy old shares per procedure and verify no uncontrolled copies remain.
 
-### 18.2. Khi recovery KEK thay đổi
+### 18.2. When Recovery KEKs Change
 
-Nếu recovery KEK bảo vệ nhiều escrow packages:
+If a recovery KEK protects multiple escrow packages:
 
-- Tạo recovery KEK mới theo policy.
-- Rewrap/re-encrypt escrow blobs nếu format/provider hỗ trợ.
-- Xác minh package mới mở được qua test recovery.
-- Giữ package cũ trong thời gian migration nếu policy yêu cầu.
-- Ngăn rollback về package/key đã revoked.
-- Chỉ destroy recovery KEK cũ sau khi mọi dependencies và backup được kiểm kê.
+- Generate a fresh recovery KEK per policy.
+- Rewrap/re-encrypt escrow blobs if formats/providers support it.
+- Verify new packages open via test recovery.
+- Retain old packages during migration if policy mandates.
+- Block rollback to revoked packages/keys.
+- Destroy the old recovery KEK only after inventorying all dependencies and backups.
 
-### 18.3. Khi operational key bị compromise
+### 18.3. When Operational Keys Are Compromised
 
-Escrow package của key cũ **không tự động còn hợp lệ cho production recovery**. Cần phân biệt:
-- Restore để forensic hoặc giải mã dữ liệu lịch sử theo approval.
-- Restore để tiếp tục sử dụng key cũ cho new operations.
-- Restore để migrate/rewrap/re-encrypt sang key mới.
+Escrow packages of old keys **do not automatically remain valid for production recovery**. Distinguish:
+- Restoring for forensics or decrypting historical data under approval.
+- Restoring to continue using old keys for new operations.
+- Restoring to migrate/rewrap/re-encrypt onto fresh keys.
 
-Nếu key đã compromised, mục tiêu thường là **contain và migrate**, không tái kích hoạt old key như chưa có sự cố.
+When compromised, the goal is usually **containment and migration**, never reactivating old keys as if nothing happened.
 
-### 18.4. Hủy escrow package
+### 18.4. Destroying Escrow Packages
 
-Chỉ hủy khi:
-- Không còn dữ liệu/backup cần khóa.
-- Retention/legal hold được xử lý.
-- Key đã được migrate hoặc không còn cần khôi phục.
-- Recovery package replicas, shares và offline copies đã được kiểm kê.
-- Có approval độc lập và evidence destruction.
-- Có xác nhận không vô tình xóa recovery path duy nhất cho một backup còn hiệu lực.
+Destroy only when:
+- No data/backups still need the key.
+- Retention/legal holds are cleared.
+- Keys have been migrated or no longer require recovery.
+- Recovery package replicas, shares, and offline copies are inventoried.
+- Independent approvals and destruction evidence exist.
+- Confirmed not accidentally deleting the sole recovery path for an active backup.
 
-## 19. Incident response khi escrow bị lạm dụng hoặc mất quorum
+## 19. Incident Response for Escrow Abuse or Lost Quorum
 
-### 19.1. Escrow package bị lấy
+### 19.1. Escrow Package Exfiltrated
 
-- Xác định package nào, revision nào, key nào và loại wrapping.
-- Đánh giá attacker có recovery KEK, đủ shares hoặc quyền HSM restore không.
-- Thu hồi access, sessions, share credentials và approval tokens.
-- Kiểm tra audit/physical custody/backup copies.
-- Xem xét reconstitute/re-share và rotate recovery domain.
-- Đánh giá các operational keys có thể đã được phục hồi trái phép.
-- Không giả định package encrypted là vô hại nếu attacker có thể lấy đủ recovery material.
+- Identify which package, revision, key, and wrapping type.
+- Assess whether attackers hold the recovery KEK, sufficient shares, or HSM restore access.
+- Revoke access, sessions, share credentials, and approval tokens.
+- Inspect audits/physical custody/backup copies.
+- Evaluate reconstituting/re-sharing and rotating the recovery domain.
+- Assess which operational keys could have been illicitly recovered.
+- Never assume an encrypted package is harmless if attackers can gather recovery material.
 
-### 19.2. Quorum bị compromise
+### 19.2. Quorum Compromised
 
-Nếu có bằng chứng hoặc khả năng đủ M shares/approvals bị chiếm:
+If evidence or likelihood exists that M shares/approvals were compromised:
 
-- Tạm dừng recovery ceremony không thiết yếu.
-- Cô lập trustee accounts/devices và repository.
-- Bảo toàn audit và chain of custody.
-- Đánh giá keys/packages có thể đã được reconstruct.
-- Rotate/revoke recovery capability và re-share.
-- Với operational key bị ảnh hưởng, thực hiện compromise response theo key type.
-- Thông báo data owners/PKI/Legal/Compliance theo policy.
+- Pause non-essential recovery ceremonies.
+- Isolate trustee accounts/devices and repositories.
+- Preserve audits and chain of custody.
+- Assess which keys/packages could have been reconstructed.
+- Rotate/revoke recovery capabilities and re-share.
+- For affected operational keys, run compromise response per key type.
+- Notify data owners/PKI/Legal/Compliance per policy.
 
-### 19.3. Không đủ quorum trong thảm họa
+### 19.3. Insufficient Quorum During a Disaster
 
-Nếu mất quá nhiều trustees hoặc shares:
+If too many trustees or shares are lost:
 
-- Kích hoạt succession/alternate trustee process đã phê duyệt.
-- Dùng backup quorum/secondary escrow domain nếu đã thiết kế.
-- Không cho một admin tự bypass quorum chỉ vì khẩn cấp.
-- Nếu không thể khôi phục, đánh giá data loss, key replacement và thông báo business owner.
-- Cập nhật RTO assumptions; tạo corrective action cho governance.
+- Activate pre-approved succession/alternate trustee processes.
+- Use pre-designed backup quorum/secondary escrow domains if available.
+- Never let an admin unilaterally bypass quorum due to emergency.
+- If unrecoverable, assess data loss, replace keys, and notify business owners.
+- Update RTO assumptions; create governance corrective actions.
 
-**Không có cách kỹ thuật an toàn để tự động “bỏ qua M-of-N” mà vẫn giữ nguyên bảo đảm quorum.** Bất kỳ emergency override nào phải là một cơ chế khác được thiết kế và phê duyệt trước, với rủi ro được chấp nhận rõ.
+**There is no secure technical way to automatically "skip M-of-N" while keeping quorum guarantees intact.** Any emergency override must be a distinct, pre-designed, pre-approved mechanism with explicit risk acceptance.
 
-## 20. Tình huống thực tế: khôi phục KEK để mở backup hóa đơn
+## 20. Practical Scenario: Recovering a KEK to Open Invoice Backups
 
-Một nền tảng hóa đơn có hai region và dùng envelope encryption:
+An invoicing platform spans two regions and uses envelope encryption:
 
 ```text
 Operational:
@@ -1131,138 +1131,138 @@ Escrow:
   trustees under 3-of-5 policy
 ```
 
-### 20.1. Sự cố
+### 20.1. Incident
 
-Primary region A bị sự cố nghiêm trọng, KMS control plane không truy cập được. Region B có data backup nhưng không thể unwrap DEKs vì operational KEK chưa được khôi phục.
+Primary region A suffers a severe outage, rendering the KMS control plane unreachable. Region B holds data backups yet cannot unwrap DEKs because the operational KEK is not yet recovered.
 
-### 20.2. Quy trình
+### 20.2. Workflow
 
-1. Incident Commander mở recovery request với incident ID và scope tenant/invoice.
-2. Key Owner xác nhận cần khôi phục KEK-v4 để mở backup.
-3. Security và Compliance kiểm tra policy, key state và không có compromise indicator.
-4. Ba trustees độc lập xác thực và phê duyệt đúng package digest.
-5. Recovery operator restore HSM backup vào HSM/domain được hỗ trợ tại region B.
-6. Xác minh key ID/version/algorithm/attributes và provider audit.
-7. Cấp grants tạm thời chỉ cho recovery service và tenant/object scope cần thiết.
-8. Unwrap DEK của một invoice canary bằng đúng context.
-9. Decrypt payload, kiểm tra GCM tag và đối chiếu object version.
-10. Nếu canary PASS, mở rộng theo batch và giám sát.
-11. Thu hồi quyền recovery tạm thời, cập nhật inventory/DR state và đóng ceremony.
-12. Khi primary phục hồi, reconcile key versions, grants, alias và tránh hai writer domains cùng hoạt động ngoài kế hoạch.
+1. Incident Commander opens a recovery request with incident ID and tenant/invoice scope.
+2. Key Owner confirms need to recover KEK-v4 to open backups.
+3. Security and Compliance check policies, key state, and absence of compromise indicators.
+4. Three independent trustees authenticate and approve the exact package digest.
+5. Recovery operator restores the HSM backup into a supported HSM/domain in region B.
+6. Verify key ID/version/algorithm/attributes and provider audits.
+7. Issue temporary grants strictly to the recovery service and required tenant/object scope.
+8. Unwrap a canary invoice's DEK using exact context.
+9. Decrypt payload, verify GCM tag, and check object version.
+10. If canary PASSES, scale in batches and monitor.
+11. Revoke temporary recovery permissions, update inventory/DR state, and close the ceremony.
+12. When primary recovers, reconcile key versions, grants, aliases, and prevent unplanned dual-writer domains.
 
-### 20.3. Điều kiện không được bỏ qua
+### 20.3. Non-Negotiable Checks
 
-- HSM backup package có tương thích với thiết bị/firmware/domain ở B không?
-- KEK-v4 có bị compromised/revoked hay chỉ unavailable?
-- Backup snapshot có wrapped DEKs và AAD đầy đủ không?
-- Key state/cryptoperiod có cho phép historical unwrap không?
-- Recovery grants có bị giới hạn và hết hạn không?
-- Có thể audit ai đã tham gia và thao tác nào đã chạy không?
-- Sau failback, có tránh split-brain hoặc duplicate writers không?
+- Is the HSM backup package compatible with hardware/firmware/domain in B?
+- Is KEK-v4 compromised/revoked or merely unavailable?
+- Do backup snapshots contain complete wrapped DEKs and AAD?
+- Do key state/cryptoperiod allow historical unwrapping?
+- Are recovery grants scoped and expiring?
+- Can audits show who participated and which operations ran?
+- Post-failback, are split-brain or duplicate writers prevented?
 
-Nếu key bị nghi compromise, **không restore nó làm operational key thông thường**. Có thể cần forensic recovery trong môi trường cách ly, sau đó rewrap/re-encrypt hoặc chuyển sang key mới theo incident policy.
+If compromise is suspected, **never restore it as a normal operational key**. Forensic recovery in an isolated environment followed by rewrapping/re-encryption or migrating to fresh keys may be required per incident policy.
 
-## 21. Sai lầm thường gặp khi thiết kế key escrow
+## 21. Common Mistakes When Designing Key Escrow
 
-| Sai lầm | Hậu quả | Cách làm đúng |
+| Mistake | Consequence | Proper Practice |
 | --- | --- | --- |
-| Backup ciphertext nhưng không có key recovery. | Dữ liệu không thể decrypt khi mất KEK. | Kiểm thử data + key recovery end-to-end. |
-| Gọi mọi file backup là escrow. | Không có quorum, custody hoặc release conditions. | Phân biệt key backup, escrow và recovery. |
-| Lưu raw key trong file hoặc email. | Escrow trở thành nơi lộ secret. | HSM-native backup hoặc encrypted package có controls. |
-| Escrow mọi DEK raw. | Secret inventory và blast radius tăng mạnh. | Đánh giá escrow KEK/recovery domain phù hợp. |
-| Dùng chính KEK để mã hóa backup của nó. | Circular dependency, không mở được khi KEK mất. | Recovery domain độc lập. |
-| Một admin giữ đủ M shares. | Quorum giả, single point of compromise. | Trustee independence và dual control. |
-| Shares nằm cùng một vault/account. | Một lần compromise có thể lấy đủ quorum. | Phân tách identity, location và admin domain. |
-| Chỉ test tạo package, không restore. | Không phát hiện package hỏng/incompatible. | Recovery drill thực tế. |
-| Dùng Shamir code tự viết chưa review. | Có thể lỗi scheme, encoding, randomness hoặc share integrity. | Dùng implementation được đánh giá. |
-| Nhầm secret sharing với threshold signing. | Có thể reconstruct private key không cần thiết. | Chọn đúng mô hình theo mục tiêu. |
-| Escrow private signing key như DEK. | Trustee có thể ký giả danh signer cũ. | Tránh escrow nếu không cần; nếu cần, governance nghiêm ngặt. |
-| Giữ HMAC secret cũ vô thời hạn. | Bên giữ secret vẫn có thể tạo MAC hợp lệ. | Overlap có thời hạn và rotate đồng bộ. |
-| Không lưu key ID/version/context. | Restore nhầm key hoặc unwrap thất bại. | Manifest và dependency inventory. |
-| Không kiểm tra package anti-rollback. | Khôi phục key cũ đã revoked/compromised. | Trusted revision/revocation state. |
-| Dùng checksum không xác thực. | Attacker có thể thay blob và checksum. | Signed manifest + authenticated protection. |
-| Quorum approvals không gắn package digest. | Approval có thể bị replay cho package khác. | Bind request, key, package revision và purpose. |
-| Trustee nghỉ việc nhưng giữ credential/share. | Quorum và custody không còn đúng. | Revoke, rotate/re-share và audit. |
-| Restore key compromised vào production. | Khôi phục cả khả năng attacker đã có. | Incident recovery/forensics và migration riêng. |
-| Hủy escrow khi backup còn phụ thuộc. | Mất khả năng restore dữ liệu lịch sử. | Dependency/retention review trước destruction. |
-| Cho recovery operator quyền đọc mọi tenant. | Recovery mở rộng thành đường exfiltration. | Scope hẹp, time-bound grants, object authorization. |
-| Coi non-exportable là đã backup. | Mất HSM có thể mất luôn khả năng khôi phục. | Xác minh provider backup/restore semantics. |
-| Chỉ backup shares nhưng mất trustee identity registry. | Không xác minh được người/role và quorum. | Backup governance metadata và succession plan. |
-| Không diễn tập RTO/RPO. | Quy trình có thể quá chậm khi sự cố thật. | Recovery drills và đo thời gian thực. |
-| Không audit temporary grants. | Quyền break-glass tồn tại sau recovery. | Revoke và post-ceremony review. |
+| Backing up ciphertext without key recovery. | Data undecryptable when KEK is lost. | Test data + key recovery end-to-end. |
+| Calling any backup file escrow. | Lacks quorum, custody, or release conditions. | Distinguish key backup, escrow, and recovery. |
+| Storing raw keys in files or emails. | Escrow becomes a secret exposure point. | HSM-native backups or controlled encrypted packages. |
+| Escrowing every raw DEK. | Secret inventory and blast radius explode. | Evaluate escrowing KEKs/appropriate recovery domains. |
+| Encrypting a KEK's backup with that KEK itself. | Circular dependency; unopenable when KEK is lost. | Independent recovery domain. |
+| One admin holding M shares. | Fake quorum, single point of compromise. | Trustee independence and dual control. |
+| Placing all shares in one vault/account. | Single compromise yields full quorum. | Separate identities, locations, and admin domains. |
+| Testing package creation without restoration. | Misses corrupted/incompatible packages. | Realistic recovery drills. |
+| Writing custom unreviewed Shamir code. | Flawed schemes, encodings, randomness, or share integrity. | Use vetted implementations. |
+| Confusing secret sharing with threshold signing. | Unnecessarily reconstructs private keys. | Choose model matching objective. |
+| Escrowing private signing keys like DEKs. | Trustees can forge signatures as original signer. | Avoid unless required; enforce strict governance. |
+| Keeping old HMAC secrets indefinitely. | Secret holders can still forge valid MACs. | Time-bounded overlap and coordinated rotation. |
+| Failing to store key ID/version/context. | Restores wrong key or unwrap fails. | Manifests and dependency inventories. |
+| Skipping package anti-rollback checks. | Restores old revoked/compromised keys. | Trusted revision/revocation states. |
+| Relying on unauthenticated checksums. | Attackers swap blobs and checksums. | Signed manifests + authenticated protection. |
+| Failing to bind quorum approvals to package digests. | Approvals replayable against different packages. | Bind request, key, package revision, and purpose. |
+| Departing trustees retaining credentials/shares. | Broken quorum and custody. | Revoke, rotate/re-share, and audit. |
+| Restoring compromised keys into production. | Restores attacker capabilities. | Isolated incident recovery/forensics and migration. |
+| Destroying escrow while backups remain dependent. | Loss of historical data recoverability. | Dependency/retention reviews prior to destruction. |
+| Letting recovery operators read all tenants. | Recovery becomes an exfiltration path. | Narrow scope, time-bound grants, object authorization. |
+| Assuming non-exportable equals backed up. | Losing the HSM can still lose recoverability. | Verify provider backup/restore semantics. |
+| Backing up shares while losing trustee identity registries. | Cannot verify holders/roles and quorum. | Back up governance metadata and succession plans. |
+| Never rehearsing RTO/RPO. | Workflows prove too slow during real incidents. | Recovery drills and real timing measurements. |
+| Not auditing temporary grants. | Break-glass rights linger post-recovery. | Revoke and run post-ceremony reviews. |
 
-## 22. Checklist triển khai key escrow
+## 22. Key Escrow Implementation Checklist
 
-1. **Business need:** có yêu cầu khôi phục cụ thể và owner chịu trách nhiệm?
-2. **Key classification:** khóa nào được escrow, loại nào không nên escrow?
-3. **Purpose separation:** encryption, signing, HMAC, CA và session keys có policy riêng?
-4. **Envelope architecture:** có thể bảo vệ KEK/recovery domain thay vì escrow từng DEK?
-5. **Provider capability:** KMS/HSM có hỗ trợ backup/restore thực tế? Có ràng buộc vendor/domain?
-6. **Non-exportability:** có vô tình giả định export raw key khi provider cấm?
-7. **Recovery domain:** recovery KEK/backup domain có độc lập với operational key?
-8. **Circular dependency:** không dùng chính key cần khôi phục để bảo vệ duy nhất escrow package?
-9. **M-of-N:** threshold phù hợp threat model và RTO?
-10. **Trustees:** danh tính/địa lý/admin domains có đủ độc lập?
-11. **Separation of duties:** requester, approver, custodian và operator được phân tách?
-12. **Identity:** MFA, device assurance, certificate và account lifecycle của trustees?
-13. **Escrow package:** có key ID/version, algorithm, purpose, provider, context và dependency refs?
-14. **Integrity:** package có authenticated protection và signed manifest?
-15. **Anti-rollback:** package cũ/revoked có bị từ chối?
-16. **Custody:** vị trí, niêm phong, người giữ, bản sao và lịch sử truy cập?
-17. **Recovery request:** có incident/change ID, reason, scope, deadline và approval?
-18. **Quorum binding:** approvals gắn đúng request/key/package digest?
-19. **Restore target:** HSM/KMS destination tương thích và được phê duyệt?
-20. **Least privilege:** grants recovery giới hạn operation, tenant, object, region và thời hạn?
-21. **Canary:** có test unwrap/decrypt/verify trước mở rộng?
-22. **Data backup:** ciphertext, wrapped DEK, AAD, schema và version được backup đồng bộ?
-23. **Signing keys:** đã đánh giá non-repudiation và khả năng giả mạo nếu escrow?
-24. **HMAC:** đã xem xét mọi partner cùng giữ secret và overlap?
-25. **CA/root:** có ceremony PKI riêng, trust/CRL/OCSP và offline HSM?
-26. **Shares:** mất share, trustee thay đổi, đủ quorum bị compromise có runbook?
-27. **RPO/RTO:** mục tiêu bao gồm cả key inventory, escrow, IAM và data dependencies?
-28. **DR:** đã restore thực tế khi primary offline?
-29. **Audit:** lưu participant, operation IDs, key versions, result và evidence?
-30. **Temporary access:** grants/tokens/session có được thu hồi sau recovery?
-31. **Rotation:** escrow/recovery key và trustee shares có lifecycle/rotation riêng?
-32. **Destruction:** đã kiểm kê backup/legal hold/dependencies trước hủy?
-33. **Incident:** có phân biệt loss-only, availability event và key compromise?
-34. **Review:** security/compliance/data owner kiểm tra định kỳ policy và evidence?
+1. **Business need:** specific recovery requirement and accountable owner exist?
+2. **Key classification:** which keys are escrowed vs. never escrowed?
+3. **Purpose separation:** distinct policies for encryption, signing, HMAC, CA, and session keys?
+4. **Envelope architecture:** can KEKs/recovery domains be protected instead of escrowing every DEK?
+5. **Provider capability:** do KMS/HSM genuinely support backup/restore? Any vendor/domain lock-in?
+6. **Non-exportability:** no accidental assumption of raw key export where prohibited?
+7. **Recovery domain:** is the recovery KEK/backup domain independent of operational keys?
+8. **Circular dependency:** never relying solely on the key being recovered to protect its own escrow package?
+9. **M-of-N:** threshold matched to threat model and RTO?
+10. **Trustees:** independent across identities/geographies/admin domains?
+11. **Separation of duties:** requester, approver, custodian, and operator separated?
+12. **Identity:** trustee MFA, device assurance, certificates, and account lifecycles enforced?
+13. **Escrow package:** includes key ID/version, algorithm, purpose, provider, context, and dependency refs?
+14. **Integrity:** package uses authenticated protection and signed manifests?
+15. **Anti-rollback:** old/revoked packages rejected?
+16. **Custody:** locations, seals, holders, copies, and access history tracked?
+17. **Recovery requests:** include incident/change ID, reason, scope, deadline, and approvals?
+18. **Quorum binding:** approvals bind exact request/key/package digest?
+19. **Restore target:** HSM/KMS destination compatible and approved?
+20. **Least privilege:** recovery grants bounded by operation, tenant, object, region, and duration?
+21. **Canary:** unwrap/decrypt/verify tested before scaling?
+22. **Data backup:** ciphertext, wrapped DEKs, AAD, schemas, and versions backed up synchronously?
+23. **Signing keys:** non-repudiation and forgery implications assessed if escrowed?
+24. **HMAC:** all shared-secret partners and overlap windows accounted for?
+25. **CA/root:** dedicated PKI ceremonies, trust/CRL/OCSP, and offline HSMs?
+26. **Shares:** runbooks exist for lost shares, trustee turnover, and full-quorum compromise?
+27. **RPO/RTO:** targets cover key inventory, escrow, IAM, and data dependencies?
+28. **DR:** actual restoration tested while primary is offline?
+29. **Auditing:** participants, operation IDs, key versions, outcomes, and evidence logged?
+30. **Temporary access:** grants/tokens/sessions revoked post-recovery?
+31. **Rotation:** escrow/recovery keys and trustee shares maintain dedicated lifecycles/rotations?
+32. **Destruction:** backups/legal holds/dependencies inventoried prior to destruction?
+33. **Incidents:** loss-only, availability events, and key compromises distinguished?
+34. **Reviews:** security/compliance/data owners periodically audit policies and evidence?
 
-## 23. Câu hỏi tự kiểm tra
+## 23. Self-Check Questions
 
-1. **Key escrow** khác gì **key backup** và **data backup**?
-2. Vì sao backup ciphertext nhưng không có khả năng khôi phục KEK có thể dẫn đến mất dữ liệu?
-3. Trong envelope encryption, tại sao escrow KEK/recovery domain thường hợp lý hơn escrow raw mọi DEK?
-4. Key escrow làm giảm rủi ro nào và đồng thời tăng bề mặt tấn công nào?
-5. Vì sao private signing key cần policy escrow khác encryption key?
-6. Tại sao public verification key lịch sử có thể được giữ mà không cần escrow private signing key?
-7. HMAC secret compromise ảnh hưởng gì đến khả năng xác định bên tạo message?
-8. Tại sao ephemeral session keys thường không nên được escrow trong giao thức có forward secrecy?
-9. **M-of-N secret sharing** có ý nghĩa gì? 3-of-5 khác 2-of-5 thế nào?
-10. Secret sharing khác threshold cryptography ra sao?
-11. Split knowledge, dual control và quorum có phải một khái niệm không?
-12. Tại sao 5 shares trong cùng một cloud account dưới một admin không tạo độc lập thực sự?
-13. Recovery KEK có nên được bảo vệ bằng chính operational KEK đang escrow không? Vì sao?
-14. HSM key non-exportable có đồng nghĩa đã có backup/restore không?
-15. Những thuộc tính nào của HSM backup package cần xác minh trước khi chọn thiết bị restore?
-16. Escrow package cần những metadata nào để không restore nhầm key version?
-17. Vì sao checksum đơn giản không đủ chứng minh package authenticity?
-18. Tại sao approval phải ràng buộc package digest và request ID?
-19. Nếu một trustee nghỉ việc nhưng share chưa được thu hồi, rủi ro là gì?
-20. Khi có đủ M shares bị lộ, vì sao phải xử lý cả escrow capability lẫn operational keys?
-21. Sau khi khôi phục KEK, những thành phần nào khác cần có để decrypt một invoice envelope?
-22. RPO của data backup và RPO của key escrow có thể khác nhau như thế nào?
-23. Recovery ceremony cần kiểm tra gì trước, trong và sau khi restore?
-24. Vì sao phải chạy canary decrypt trong môi trường được kiểm soát trước khi mở rộng recovery?
-25. Nếu operational KEK bị compromised, có nên restore nó để tiếp tục hoạt động không?
-26. Key escrow có thể làm suy yếu non-repudiation của chữ ký số theo cách nào?
-27. Khi nào nên dùng provider-native HSM backup thay vì export một encrypted key package?
-28. Tại sao recovery operator không nên có quyền đọc mọi tenant/object?
-29. Làm thế nào chứng minh DR có thể khôi phục khi primary KMS offline?
-30. Vì sao chỉ kiểm tra escrow file tồn tại không chứng minh recovery RTO đã đạt?
-31. Nếu chỉ mất một share trong M-of-N, khi nào cần re-share và khi nào cần đánh giá compromise?
-32. Hãy thiết kế escrow cho **KEK bảo vệ DEK hóa đơn**, gồm trustee roles, quorum, package metadata, recovery ceremony và DR test.
-33. Hãy giải thích tại sao bạn không escrow **JWT signing private key** theo cùng cách với KEK, và mô tả phương án continuity thay thế.
-34. Hãy xây test plan gồm positive/negative cases để chứng minh escrow vừa phục hồi được khi hợp lệ vừa từ chối truy cập trái phép.
+1. How does **key escrow** differ from **key backup** and **data backup**?
+2. Why can backing up ciphertext without KEK recoverability lead to data loss?
+3. In envelope encryption, why is escrowing KEKs/recovery domains usually more sensible than escrowing every raw DEK?
+4. Which risks does key escrow mitigate, and what attack surface does it expand?
+5. Why do private signing keys require different escrow policies than encryption keys?
+6. Why can historical public verification keys be retained without escrowing private signing keys?
+7. How does HMAC secret compromise affect identifying the message sender?
+8. Why should ephemeral session keys generally never be escrowed in protocols providing forward secrecy?
+9. What does **M-of-N secret sharing** mean? How does 3-of-5 differ from 2-of-5?
+10. How does secret sharing differ from threshold cryptography?
+11. Are split knowledge, dual control, and quorum identical concepts?
+12. Why do 5 shares in one cloud account under a single admin fail to provide genuine independence?
+13. Should a recovery KEK be protected by the very operational KEK being escrowed? Why or why not?
+14. Does a non-exportable HSM key imply backup/restore already exists?
+15. Which properties of an HSM backup package must be verified before picking target restore hardware?
+16. Which metadata must an escrow package carry to avoid restoring the wrong key version?
+17. Why is a simple checksum insufficient to prove package authenticity?
+18. Why must approvals bind package digests and request IDs?
+19. If a trustee resigns while keeping credentials/shares, what is the risk?
+20. When M shares are exposed, why must both escrow capability and operational keys be addressed?
+21. After recovering a KEK, what other components are needed to decrypt an invoice envelope?
+22. How can data backup RPO and key escrow RPO diverge?
+23. What must a recovery ceremony check before, during, and after restoration?
+24. Why run canary decryption inside a controlled environment prior to scaling recovery?
+25. If an operational KEK is compromised, should it be restored to resume operations?
+26. How can key escrow weaken non-repudiation of digital signatures?
+27. When should provider-native HSM backups be chosen over exporting encrypted key packages?
+28. Why should recovery operators not hold permissions to read all tenants/objects?
+29. How do you prove DR can recover when primary KMS is offline?
+30. Why does merely verifying an escrow file exists fail to prove recovery RTO is met?
+31. When only one share in M-of-N is lost, when is re-sharing needed and when must compromise be evaluated?
+32. Design escrow for a **KEK protecting invoice DEKs**, covering trustee roles, quorum, package metadata, recovery ceremony, and DR testing.
+33. Explain why you would not escrow a **JWT signing private key** the same way as a KEK, and describe an alternative continuity plan.
+34. Build a test plan with positive/negative cases proving escrow both recovers validly and denies unauthorized access.
 
-**Ghi nhớ:** **Key escrow là khả năng phục hồi khóa dưới điều kiện được kiểm soát**, không phải một bản raw key để ở nơi khác. Thiết kế cần xác định đúng loại khóa, bảo vệ recovery domain độc lập, quorum/trustees, separation of duties, package integrity, anti-rollback, recovery ceremony và DR test. Với envelope encryption, thường cần khôi phục **KEK/HSM capability** để mở wrapped DEKs; **rewrap không thay DEK**, và escrow private signing/HMAC/CA key có thể tạo khả năng giả mạo nghiêm trọng. Một escrow chỉ đáng tin khi vừa **khôi phục thành công đúng scope** vừa **từ chối recovery ngoài policy**, có audit và được kiểm thử định kỳ.
+**Takeaway:** **Key escrow is controlled key recoverability**, not placing raw keys in another location. Sound design defines key classifications, independent recovery domains, quorums/trustees, separation of duties, package integrity, anti-rollback, recovery ceremonies, and DR tests. In envelope encryption, you typically recover **KEK/HSM capabilities** to unlock wrapped DEKs; **rewrapping does not change DEKs**, and escrowing private signing/HMAC/CA keys introduces severe forgery capabilities. Reliable escrow both **succeeds within authorized scope** and **denies out-of-policy recovery**, backed by auditing and periodic testing.

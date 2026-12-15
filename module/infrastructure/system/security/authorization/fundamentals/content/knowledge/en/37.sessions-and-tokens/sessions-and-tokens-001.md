@@ -1,109 +1,109 @@
 # Session authorization context
 
-Trong một ứng dụng nhiều người dùng, **session** duy trì trạng thái đăng nhập hoặc sự liên tục của phiên, còn **token** là bằng chứng để server nhận diện yêu cầu theo cơ chế được thiết kế. Tuy nhiên, biết một người là ai **chưa đủ để quyết định** họ có thể xem, sửa, xóa hoặc xuất dữ liệu nào. Muốn đưa ra quyết định đúng, server cần tạo một **session authorization context**: tập thông tin đáng tin cậy về chủ thể, phiên, tenant, quyền hiện hành và các ràng buộc liên quan đến yêu cầu.
+In a multi-user application, a **session** maintains login state or session continuity, while a **token** is proof for the server to identify a request according to the designed mechanism. However, knowing who someone is **is not enough to decide** which data they can view, modify, delete, or export. To make the right decision, the server needs to build a **session authorization context**: a trusted set of information about the subject, session, tenant, current permissions, and constraints related to the request.
 
-Đây là chủ đề thuộc chương **Session và token** của module `SECURITY_AUTHORIZATION_FUNDAMENTALS`. Bài học kết nối kiến thức về **subject – action – resource – context**, phân biệt xác thực với cấp quyền, RBAC/ABAC, quyền cấp đối tượng và tenant, thực thi chính sách trên server, kiểm toán và kiểm thử các lỗ hổng truy cập.
+This topic belongs to the **Session and token** chapter of the `SECURITY_AUTHORIZATION_FUNDAMENTALS` module. The lesson connects concepts of **subject – action – resource – context**, distinguishing authentication from authorization, RBAC/ABAC, object-level and tenant-level permissions, server-side policy enforcement, auditing, and testing access vulnerabilities.
 
-Ví dụ xuyên suốt: An đăng nhập vào nền tảng quản lý tài liệu, là `viewer` của tenant A và `editor` của tenant B. Một request đọc tài liệu thuộc tenant A và một request sửa tài liệu thuộc tenant B có thể xuất phát từ cùng một phiên đăng nhập, nhưng phải được đánh giá với **authorization context khác nhau**.
+Running example: An logs into a document management platform, acting as a `viewer` of tenant A and an `editor` of tenant B. A request to read a document belonging to tenant A and a request to edit a document belonging to tenant B may originate from the same login session, but must be evaluated with **different authorization contexts**.
 
-## 1. Session authorization context là gì?
+## 1. What is a session authorization context?
 
-Trong bài này, *session authorization context* là biểu diễn phía server về những sự thật đã được xác minh và những thuộc tính cần thiết để đánh giá quyền cho **một request hoặc thao tác cụ thể**. Thông thường, context gồm:
+In this lesson, a *session authorization context* is the server-side representation of verified facts and attributes required to evaluate permissions for **a specific request or operation**. Typically, the context includes:
 
-| Nhóm dữ liệu | Ví dụ | Nguồn đáng tin cậy |
+| Data group | Examples | Trusted source |
 | --- | --- | --- |
-| Chủ thể (`subject`) | `userId`, loại chủ thể, trạng thái tài khoản | Hệ thống danh tính sau xác thực |
-| Phiên (`session`) | `sessionId`, trạng thái còn hiệu lực, thời điểm xác thực, mức bảo đảm | Session store hoặc chứng cứ token đã được kiểm chứng, tùy kiến trúc |
-| Phạm vi tenant | `activeTenantId`, quan hệ thành viên còn hiệu lực | Membership/tenant service phía server |
-| Quyền vai trò/phạm vi | `roles`, `permissions`, `scopes`, ràng buộc ủy quyền | Nguồn quản trị quyền và chính sách hiện hành |
-| Tài nguyên (`resource`) | `documentId`, `ownerId`, `tenantId`, `classification` | Database/service sở hữu tài nguyên |
-| Hành động (`action`) | `document:read`, `document:update`, `report:export` | Hành động được xác định bởi endpoint hoặc service trên server |
-| Ngữ cảnh thao tác | `requestId`, thời điểm, trạng thái nghiệp vụ, thiết bị hoặc mạng khi chính sách yêu cầu | Dữ liệu đã chuẩn hóa, có nguồn và mức tin cậy rõ ràng |
-| Thông tin chính sách | `policyVersion`, `roleVersion`, kết quả đánh giá | Policy engine và dữ liệu quản trị quyền |
+| Subject (`subject`) | `userId`, subject type, account status | Identity system after authentication |
+| Session (`session`) | `sessionId`, active status, authentication timestamp, assurance level | Session store or verified token evidence, depending on architecture |
+| Tenant scope | `activeTenantId`, active membership relationship | Server-side membership/tenant service |
+| Role/scope permissions | `roles`, `permissions`, `scopes`, delegation constraints | Authoritative permission store and current policies |
+| Resource (`resource`) | `documentId`, `ownerId`, `tenantId`, `classification` | Database/service owning the resource |
+| Action (`action`) | `document:read`, `document:update`, `report:export` | Action determined by the server endpoint or service |
+| Operation context | `requestId`, timestamp, business state, device or network when required by policy | Normalized data with a clear source and trust level |
+| Policy metadata | `policyVersion`, `roleVersion`, evaluation result | Policy engine and permission management data |
 
-**Phân biệt các lớp thông tin:** Token có thể chứa `sub` (chủ thể) hoặc `sid` (phiên), nhưng claims này chỉ có giá trị sau khi token được kiểm chứng. Quyền theo đối tượng, quyền tenant và điều kiện ABAC có thể thay đổi sau lúc phát hành token, vì vậy không thể suy ra toàn bộ quyền hiệu lực chỉ từ những claims cũ.
+**Distinguishing information layers:** A token may contain `sub` (subject) or `sid` (session), but these claims are only valid after the token is verified. Object-level permissions, tenant permissions, and ABAC conditions can change after token issuance, so effective permissions cannot be inferred solely from stale claims.
 
-Có thể mô hình hóa quyết định như sau:
+The decision can be modeled as follows:
 
 ```text
 Decision = authorize(
-  subject        = danh tính và thuộc tính được xác minh,
-  action         = thao tác server đang xử lý,
-  resource       = đối tượng đã tải đúng phạm vi tenant,
-  context        = trạng thái session, tenant, môi trường, thời điểm,
-  policyVersion  = phiên bản chính sách hiệu lực
+  subject        = verified identity and attributes,
+  action         = operation the server is processing,
+  resource       = object loaded within the correct tenant scope,
+  context        = session state, tenant, environment, timestamp,
+  policyVersion  = effective policy version
 )
 ```
 
-Context là **đầu vào cho việc ra quyết định**; việc có context không đồng nghĩa mọi hành động của người dùng đều được phép.
+Context is the **input for decision-making**; having a context does not imply that every action by the user is allowed.
 
-## 2. Phân biệt authentication, session, token và authorization
+## 2. Distinguishing authentication, session, token, and authorization
 
-| Khái niệm | Vai trò chính | Điều không thể kết luận chỉ từ nó |
+| Concept | Primary role | What cannot be concluded from it alone |
 | --- | --- | --- |
-| Authentication | Xác minh danh tính hoặc bằng chứng truy cập | Người dùng có được sửa tài nguyên cụ thể không |
-| Session | Liên kết các tương tác với trạng thái phiên, có thể quản lý thu hồi và hết hạn | Mọi quyền trong hệ thống vẫn còn nguyên |
-| Access token | Mang bằng chứng truy cập đến API theo một giao thức cụ thể | Token còn hạn thì quyền trên mọi tài nguyên vẫn hợp lệ |
-| Authorization context | Tổng hợp những thuộc tính được kiểm chứng để đánh giá quyền | Không thay cho bước so khớp chính sách và kiểm tra đối tượng |
-| Authorization decision | Kết quả `allow`/`deny` cho hành động và tài nguyên cụ thể | Không có nghĩa hành động đã thực thi thành công |
+| Authentication | Verifies identity or access credentials | Whether the user is allowed to edit a specific resource |
+| Session | Links interactions to session state, supporting revocation and expiration management | That all permissions in the system remain intact |
+| Access token | Carries access proof to an API according to a specific protocol | That a non-expired token means permissions on every resource are still valid |
+| Authorization context | Aggregates verified attributes to evaluate permissions | Does not replace policy matching and object-level checks |
+| Authorization decision | The `allow`/`deny` result for a specific action and resource | Does not mean the action has executed successfully |
 
-Một hệ thống có thể dùng **session stateful** với cookie chứa session ID, hoặc dùng **access token** (chẳng hạn JWT) cho API. Hai mô hình có khác biệt về cách duy trì/thu hồi phiên, nhưng đều cần xác thực nguồn thông tin và thực thi quyền **tại server**.
+A system may use a **stateful session** with a cookie containing a session ID, or an **access token** (such as a JWT) for APIs. Both models differ in how sessions are maintained and revoked, but both require validating information sources and enforcing permissions **on the server**.
 
-### Session stateful
+### Stateful session
 
-Trình duyệt giữ cookie ngẫu nhiên, server tra session store để biết chủ thể, trạng thái phiên và thời hạn. Khi session bị xóa hoặc đánh dấu thu hồi, lần kiểm tra kế tiếp phát hiện phiên không hợp lệ. Role và membership vẫn phải có chính sách cập nhật riêng; chỉ cất role vào session lâu dài mà không làm mới có thể tạo quyền cũ (*stale authorization*).
+The browser holds a random cookie, and the server looks up the session store to determine the subject, session status, and expiration. When a session is deleted or marked revoked, the next check detects that the session is invalid. Roles and memberships must still have their own update policies; merely storing roles in a long-lived session without refreshing them can create *stale authorization*.
 
-### Token tự chứa
+### Self-contained token
 
-JWT có thể được kiểm tra chữ ký và các claims như issuer, audience, expiry hoặc not-before mà không cần một truy vấn session cho mỗi request. Ưu điểm là dễ xác thực phân tán, nhưng **JWT hợp lệ về mặt mật mã không bảo đảm role/tenant/quyền chưa đổi**. Hệ thống cần chiến lược phù hợp: access token sống ngắn, kiểm tra phiên hoặc danh sách thu hồi, phiên bản quyền, hoặc truy vấn quyền hiện hành khi thao tác có rủi ro cao. Chỉ dùng `exp` là chưa đủ nếu yêu cầu thu hồi quyền ngay lập tức.
+A JWT can have its signature and claims such as issuer, audience, expiry, or not-before verified without a session lookup per request. The advantage is easier distributed verification, but **a cryptographically valid JWT does not guarantee that roles/tenants/permissions have not changed**. The system needs an appropriate strategy: short-lived access tokens, session or revocation list checks, permission versioning, or querying current permissions for high-risk operations. Relying solely on `exp` is insufficient if immediate permission revocation is required.
 
-**Refresh token** dùng để lấy access token mới trong các luồng được hỗ trợ. Refresh token phải được quản lý và bảo vệ chặt chẽ; nó không phải chứng cứ để API nghiệp vụ trực tiếp cấp phép cho `document:delete`.
+A **refresh token** is used to obtain a new access token in supported flows. Refresh tokens must be strictly managed and protected; they are not credentials for business APIs to directly authorize `document:delete`.
 
-## 3. Context được xây dựng ở đâu trong luồng request?
+## 3. Where is the context constructed in the request flow?
 
 ```mermaid
 flowchart TD
-    A[Request kèm cookie / access token] --> B[Xác thực bằng chứng truy cập]
-    B -->|Không hợp lệ| X[401 Unauthenticated]
-    B -->|Hợp lệ| C[Xác định subject và trạng thái session]
-    C -->|Hết hạn hoặc đã thu hồi| X
-    C -->|Đang hoạt động| D[Chọn tenant được yêu cầu]
-    D --> E{Membership tenant còn hiệu lực?}
-    E -->|Không| Y[403 / 404 theo chính sách]
-    E -->|Có| F[Tải role / grant / policy hiện hành]
-    F --> G[Tải tài nguyên trong phạm vi tenant]
-    G -->|Không tìm thấy| Z[404 Not Found]
-    G -->|Tìm thấy| H{Đánh giá subject + action + resource + context}
-    H -->|Deny| K[403 / 404 và audit từ chối]
-    H -->|Allow| L[Thực thi hành động được bảo vệ]
-    L --> M[Kết quả + audit]
+    A[Request with cookie / access token] --> B[Verify access credentials]
+    B -->|Invalid| X[401 Unauthenticated]
+    B -->|Valid| C[Identify subject and session status]
+    C -->|Expired or revoked| X
+    C -->|Active| D[Select requested tenant]
+    D --> E{Tenant membership active?}
+    E -->|No| Y[403 / 404 per policy]
+    E -->|Yes| F[Load current roles / grants / policies]
+    F --> G[Load resource within tenant scope]
+    G -->|Not found| Z[404 Not Found]
+    G -->|Found| H{Evaluate subject + action + resource + context}
+    H -->|Deny| K[403 / 404 and audit denial]
+    H -->|Allow| L[Execute protected action]
+    L --> M[Result + audit]
 ```
 
-Trình tự thực tế có thể khác theo thiết kế policy engine. Điểm cốt lõi là **mỗi thuộc tính phải có nguồn rõ ràng**, không được chọn đường đi cho phép vì chưa tải được quyền.
+The actual sequence may vary depending on the policy engine design. The core point is that **every attribute must have a clear source**, and an allow path must never be chosen simply because permissions failed to load.
 
-- **Authentication middleware** kiểm tra bằng chứng danh tính. Nó có thể tạo một *principal* tối thiểu, ví dụ `userId` và `sessionId`.
-- **Context resolver** lấy trạng thái phiên, tenant được chọn và quyền hiện hành từ nguồn tin cậy; nếu một dữ kiện bắt buộc không có, dừng hoặc từ chối request theo loại lỗi.
-- **Policy enforcement point (PEP)** đứng tại API/service sở hữu tài nguyên, nhận action và resource thật để xin quyết định `allow`/`deny`.
-- **Policy decision point (PDP)** tính kết quả theo RBAC, ABAC, quyền từng đối tượng và điều kiện ngữ cảnh. Policy version cần được theo dõi khi vận hành hoặc audit.
-- **Audit** ghi quyết định và hành động tại nơi thích hợp, kèm request ID, tenant, action và lý do nội bộ đã phân loại.
+- **Authentication middleware** verifies identity credentials. It may construct a minimal *principal*, such as `userId` and `sessionId`.
+- **Context resolver** retrieves session state, the selected tenant, and current permissions from trusted sources; if a required fact is missing, it halts or rejects the request depending on the error type.
+- **Policy enforcement point (PEP)** sits at the API/service owning the resource, receiving the actual action and resource to request an `allow`/`deny` decision.
+- **Policy decision point (PDP)** computes the result based on RBAC, ABAC, per-object permissions, and context conditions. Policy version should be tracked for operations or auditing.
+- **Audit** records the decision and action at the appropriate place, along with the request ID, tenant, action, and categorized internal reason.
 
-Nếu authorization service hoặc nguồn quyền bị timeout, server phải **fail closed**: không tự chuyển trạng thái “không xác định” thành `allow`. Lỗi hạ tầng nên được phân loại riêng với trường hợp người dùng thật sự không có quyền.
+If the authorization service or permission source times out, the server must **fail closed**: never turn an "unknown" state into `allow`. Infrastructure errors should be categorized separately from cases where the user genuinely lacks permission.
 
-## 4. Tenant context: chọn tenant không có nghĩa đã có quyền
+## 4. Tenant context: selecting a tenant does not mean having permission
 
-Giả sử An có những membership sau:
+Suppose An has the following memberships:
 
-| Tenant | Trạng thái | Role |
+| Tenant | Status | Role |
 | --- | --- | --- |
 | A | `active` | `viewer` |
 | B | `active` | `editor` |
-| C | Không là thành viên | Không có |
+| C | Not a member | None |
 
-Client có thể gửi `X-Tenant-Id: B` hoặc route dạng `/tenants/B/documents/42` để cho biết **tenant đang muốn thao tác**. Giá trị này là một *đề nghị chọn phạm vi*, không phải bằng chứng rằng An thuộc tenant B. Server phải kiểm tra membership từ nguồn được tin cậy và lấy grant của đúng tenant.
+The client may send `X-Tenant-Id: B` or a route like `/tenants/B/documents/42` to indicate **the tenant it wants to operate on**. This value is a *scope selection proposal*, not proof that An belongs to tenant B. The server must check membership from a trusted source and retrieve grants for that exact tenant.
 
-Không nên gộp tất cả role của An thành `["viewer", "editor"]` rồi dùng ở mọi tenant. Nếu làm vậy, quyền `editor` của tenant B có thể bị sử dụng nhầm để sửa tài liệu tenant A: đây là lỗi phân quyền chéo tenant.
+All of An's roles must not be merged into `["viewer", "editor"]` and applied across every tenant. Doing so would allow the `editor` permission in tenant B to be mistakenly used to edit tenant A's documents: this is a cross-tenant authorization bug.
 
-Khi tải đối tượng, áp dụng ràng buộc tenant tại truy vấn hoặc service sở hữu dữ liệu:
+When loading an object, apply the tenant constraint in the query or the data-owning service:
 
 ```sql
 SELECT id, tenant_id, owner_id, classification, title
@@ -112,27 +112,27 @@ WHERE id = :document_id
   AND tenant_id = :authorized_tenant_id;
 ```
 
-Giá trị `:authorized_tenant_id` phải đến từ context đã kiểm chứng. Nếu request dùng ID tài liệu thuộc tenant khác, có thể trả `404` theo chính sách che giấu sự tồn tại của tài nguyên. Không dùng tài liệu tìm được từ truy vấn chỉ theo `id` rồi trả metadata cho client trước khi xét tenant.
+The value `:authorized_tenant_id` must come from the verified context. If a request uses a document ID belonging to another tenant, `404` can be returned according to a policy that hides resource existence. Never use a document retrieved by querying only by `id` and return metadata to the client before checking the tenant.
 
-**Đổi tenant giữa phiên** là một thay đổi authorization context. Mỗi thao tác phải gắn với tenant đã xác minh cho chính thao tác đó. Nếu hệ thống có “active tenant” lưu trong session, server phải tái kiểm tra membership khi chuyển tenant và bảo đảm các request đồng thời không dùng nhầm tenant của nhau. Context nên bất biến trong suốt thời gian xử lý một request.
+**Switching tenants mid-session** is an authorization context change. Every operation must be bound to the tenant verified for that exact operation. If the system stores an "active tenant" in the session, the server must re-verify membership when switching tenants and ensure concurrent requests do not mix up each other's tenants. The context should remain immutable throughout the processing of a single request.
 
-## 5. RBAC, ABAC và quyền trên từng đối tượng
+## 5. RBAC, ABAC, and per-object permissions
 
-Context có vai trò đưa những thuộc tính phù hợp vào cùng một quyết định:
+The context brings the relevant attributes together into a single decision:
 
-**RBAC:** An có role `editor` trong tenant B; policy có thể cho phép `document:update` đối với tài liệu của tenant B. Role này được lấy từ quyền hiện hành của An trong tenant B.
+**RBAC:** An has the `editor` role in tenant B; the policy may allow `document:update` for documents in tenant B. This role is fetched from An's current permissions in tenant B.
 
-**ABAC:** Tài liệu có `classification=restricted`. Policy có thể yêu cầu mức xác thực mạnh hơn, tình trạng thiết bị đạt chuẩn hoặc một thuộc tính công việc hợp lệ. Nếu một thuộc tính thiết yếu không được xác nhận, kết quả cần là `deny` hoặc lỗi không xác định được xử lý an toàn, không tự giả định thuộc tính thuận lợi.
+**ABAC:** The document has `classification=restricted`. The policy may require a stronger authentication level, compliant device posture, or a valid work attribute. If an essential attribute is not confirmed, the result must be `deny` or a safely handled indeterminate error, never assuming a favorable attribute.
 
-**Object-level authorization:** An có thể là `editor` nhưng tài liệu `doc-42` đang bị khóa hoặc chỉ chủ sở hữu được thay đổi. Server phải tải trạng thái đối tượng và kiểm tra policy tại resource cụ thể; chỉ kiểm tra role ở cấp route là chưa đủ.
+**Object-level authorization:** An may be an `editor`, but document `doc-42` is locked or only the owner can modify it. The server must load the object's state and check the policy against the specific resource; checking roles only at the route level is insufficient.
 
-**Action-specific policy:** `document:read` khác `document:export`, dù cả hai đều liên quan đến việc nhận dữ liệu. Context có thể giống nhau nhưng hành động khác dẫn đến quyết định khác.
+**Action-specific policy:** `document:read` differs from `document:export`, even though both involve receiving data. The context may be identical, yet different actions lead to different decisions.
 
-**Context có thể thay đổi:** Điều kiện theo thời gian, trạng thái dự án hay phiên bản tài liệu có thể đổi giữa lúc kiểm tra và commit. Với thao tác quan trọng, cần sử dụng transaction, ràng buộc cập nhật có điều kiện, version check hoặc kiểm tra lại trong vùng nhất quán để hạn chế lỗi *time-of-check/time-of-use* (TOCTOU).
+**Context can change:** Time-based conditions, project status, or document version may change between check and commit. For critical operations, use transactions, conditional update constraints, version checks, or re-checks within a consistent boundary to mitigate *time-of-check/time-of-use* (TOCTOU) flaws.
 
-## 6. Ví dụ TypeScript: xây authorization context từ nguồn được xác minh
+## 6. TypeScript example: building an authorization context from verified sources
 
-Ví dụ sau minh họa một service dùng Bearer token đã xác thực, kiểm tra phiên có còn hiệu lực, xác minh membership của tenant được chọn và tải quyền hiện hành. Các hàm truy cập dữ liệu/kiểm chứng token là **cổng triển khai (ports)**. Khi tích hợp thực tế, `verifyAccessToken` phải thực hiện kiểm chứng mật mã và claims bằng thư viện, cấu hình issuer/audience/algorithm đáng tin cậy; không chỉ decode JWT rồi tin vào payload.
+The following example illustrates a service that uses an authenticated Bearer token, verifies that the session is still active, checks membership in the selected tenant, and loads current permissions. Data access and token verification functions are **ports**. In real integration, `verifyAccessToken` must perform cryptographic and claim verification using a library with trusted issuer/audience/algorithm configuration; never just decode a JWT and trust its payload.
 
 ```ts
 type VerifiedIdentity = {
@@ -169,15 +169,15 @@ type AuthorizationContext = Readonly<{
 type RequestEvidence = {
   authorizationHeader?: string;
   requestedTenantId?: string;
-  requestId: string; // Do server tạo/kiểm soát
+  requestId: string; // Generated/controlled by the server
 };
 
 type Ports = {
-  // Kiểm tra chữ ký, iss, aud, exp, nbf, token type và thuật toán cho phép.
-  // null nghĩa là token không hợp lệ hoặc vắng mặt.
+  // Verifies signature, iss, aud, exp, nbf, token type, and allowed algorithms.
+  // null means the token is invalid or absent.
   verifyAccessToken(header?: string): Promise<VerifiedIdentity | null>;
 
-  // Trả null khi không tồn tại; lỗi kết nối phải được ném ra, không giả null.
+  // Returns null when not found; connection errors must be thrown, not faked as null.
   getSession(sessionId: string): Promise<SessionRecord | null>;
   getMembership(userId: string, tenantId: string): Promise<Membership | null>;
   getCurrentPolicyVersion(): Promise<string>;
@@ -191,7 +191,7 @@ async function resolveAuthorizationContext(
   request: RequestEvidence,
   ports: Ports
 ): Promise<AuthorizationContext> {
-  // requestId phải do server tạo hoặc nhận từ proxy tin cậy.
+  // requestId must be generated by the server or received from a trusted proxy.
   const identity = await ports.verifyAccessToken(
     request.authorizationHeader
   );
@@ -209,8 +209,8 @@ async function resolveAuthorizationContext(
     throw new AuthenticationRequired();
   }
 
-  // Tenant là lựa chọn từ request; việc được phép dùng tenant phải
-  // được xác minh riêng bằng membership phía server.
+  // Tenant is a selection from the request; permission to use the tenant must
+  // be verified separately via server-side membership.
   const tenantId = request.requestedTenantId;
   if (!tenantId) throw new InvalidRequest();
 
@@ -241,15 +241,15 @@ async function resolveAuthorizationContext(
 }
 ```
 
-Những điểm đáng chú ý:
+Key takeaways:
 
-1. `verifyAccessToken` được coi là cổng kiểm chứng đã hoàn thiện. Việc parse `Authorization`, kiểm tra Bearer scheme, issuer, audience, hạn sử dụng, thuật toán, loại token và chữ ký phải được xử lý chặt ở đó. Không viết `JSON.parse(atob(tokenPart))` rồi coi claims là đáng tin.
-2. Claim `sessionId` chỉ giúp xác định session cần kiểm tra; trạng thái thu hồi, thời hạn và quan hệ với subject được lấy từ session store hiện hành. Nếu hệ thống thực sự không có session store, phải thay bằng chiến lược thu hồi/phát hành token phù hợp, không giả định hàm này luôn có.
-3. Membership được tải **theo cặp user–tenant**. Role và `grantsVersion` lấy tại thời điểm xây context, không đến từ header `X-Role` hoặc JSON do client gửi.
-4. Nếu database hoặc dịch vụ quyền gặp lỗi, port phải ném lỗi vận hành. Không được bắt mọi exception rồi trả membership mặc định có quyền.
-5. `Object.freeze` giúp giảm việc sửa context ngoài ý muốn ở lớp trên, nhưng không phải biện pháp bảo mật độc lập; bảo đảm chính vẫn là nguồn tin cậy, kiểm quyền server và ranh giới dữ liệu.
+1. `verifyAccessToken` is treated as a complete verification port. Parsing `Authorization`, checking the Bearer scheme, issuer, audience, expiration, algorithm, token type, and signature must be strictly handled there. Never write `JSON.parse(atob(tokenPart))` and treat claims as trusted.
+2. The `sessionId` claim only identifies which session to inspect; revocation status, expiration, and relationship to the subject come from the current session store. If the system genuinely lacks a session store, it must replace this with an appropriate token revocation/issuance strategy rather than assuming this function always exists.
+3. Membership is loaded **per user–tenant pair**. Roles and `grantsVersion` are fetched at context construction time, never from an `X-Role` header or client-sent JSON.
+4. If the database or permission service fails, the port must throw an operational error. Never catch all exceptions and return a default privileged membership.
+5. `Object.freeze` helps prevent accidental context mutation in upper layers, but it is not a standalone security control; the primary guarantees remain trusted sources, server-side authorization checks, and data boundaries.
 
-Để dùng context, **vẫn phải đánh giá quyền đối với resource thật**. Ví dụ:
+To use the context, **permissions must still be evaluated against the actual resource**. Example:
 
 ```ts
 type Document = {
@@ -261,7 +261,7 @@ type Document = {
 };
 
 type DocumentPorts = Ports & {
-  // Bắt buộc ràng buộc id VÀ tenantId ở nguồn dữ liệu.
+  // Enforce both id AND tenantId constraints at the data source.
   findDocumentInTenant(id: string, tenantId: string): Promise<Document | null>;
   decide(input: {
     subjectId: string;
@@ -302,114 +302,114 @@ async function readDocument(
 
   if (decision !== "allow") throw new AccessDenied();
 
-  // Chỉ công khai các trường đã được phép trả.
+  // Only expose fields allowed to be returned.
   return { id: document.id, title: document.title };
 }
 ```
 
-Ví dụ trên sử dụng `"allow" | "deny"` để làm rõ quyết định. Nếu PDP có trạng thái `indeterminate` hoặc timeout thì service phải từ chối thực thi và trả lỗi vận hành đã chuẩn hóa; không được hiểu `indeterminate` là cho phép.
+The example above uses `"allow" | "deny"` to clarify the decision. If the PDP returns an `indeterminate` state or times out, the service must refuse execution and return a standardized operational error; `indeterminate` must never be interpreted as allow.
 
-Ở API HTTP, thường ánh xạ lỗi xác thực sang **401**, thiếu quyền sang **403**, tài nguyên không có trong phạm vi nhìn thấy sang **404**. Khi cần che giấu sự tồn tại của đối tượng, chính sách có thể yêu cầu trả **404** cho một số trường hợp từ chối; phải thống nhất giữa các endpoint. Lỗi phụ thuộc hoặc không xây được context là lỗi hệ thống/khả dụng, không nên đánh đồng tất cả với “người dùng thiếu quyền”.
+In HTTP APIs, authentication errors are typically mapped to **401**, insufficient permissions to **403**, and resources outside the visible scope to **404**. When hiding object existence is needed, policy may require returning **404** for certain denials; this must be consistent across endpoints. Dependency failures or inability to construct context are system/availability errors and should not all be conflated with "user lacks permission."
 
-## 7. Freshness: quyền thay đổi trong khi session vẫn hoạt động
+## 7. Freshness: permissions changing while a session remains active
 
-Một lỗi phổ biến là phát token chứa `role=admin` với hạn sử dụng dài, sau đó gỡ role của người dùng nhưng server vẫn tin vào role cũ cho đến khi token hết hạn. Token có thể vẫn hợp lệ trong khi quyền đã bị thu hồi.
+A common flaw is issuing a token containing `role=admin` with a long expiration, then removing the user's role while the server still trusts the stale role until the token expires. The token may remain valid while permissions have already been revoked.
 
-Xét dòng thời gian:
+Consider the timeline:
 
-| Thời điểm | Sự kiện | Hệ quả mong muốn |
+| Time | Event | Desired outcome |
 | --- | --- | --- |
-| 09:00 | An đăng nhập, nhận access token | Xác thực thành công |
-| 09:10 | An được gán role `editor` ở tenant B | Quyền mới chỉ có hiệu lực theo chính sách cập nhật |
-| 09:20 | Quản trị viên thu hồi role `editor` | Yêu cầu sửa tiếp theo phải bị từ chối theo mục tiêu độ trễ thu hồi |
-| 09:25 | Token cũ của An vẫn chưa hết hạn | API không được chỉ nhìn claim `editor` cũ rồi cho sửa |
+| 09:00 | An logs in and receives an access token | Authentication succeeds |
+| 09:10 | An is assigned the `editor` role in tenant B | New permission takes effect according to the update policy |
+| 09:20 | Administrator revokes the `editor` role | Subsequent edit requests must be denied within the revocation latency target |
+| 09:25 | An's old token has not expired yet | The API must not blindly read the stale `editor` claim and allow editing |
 
-Các kỹ thuật có thể phối hợp:
+Techniques that can be combined:
 
-- **Tra cứu quyền hiện hành trên request:** tải membership, grant hoặc policy cho mỗi thao tác cần kiểm quyền. Độ tươi tốt nhưng có chi phí và phụ thuộc dịch vụ.
-- **Cache có thời hạn và khóa đầy đủ:** khóa tối thiểu cần tính đến subject, tenant, phạm vi quyền và phiên bản phù hợp; đặt TTL theo yêu cầu độ trễ thu hồi, đồng thời vô hiệu hóa cache khi quyền đổi nếu có cơ chế tin cậy.
-- **Version/epoch của quyền:** lưu `grantsVersion` hoặc `authzEpoch` phía server và so sánh với phiên bản được dùng để ra quyết định; khi lệch thì tải lại quyền hoặc từ chối.
-- **Access token sống ngắn và refresh hợp lệ:** giảm cửa sổ dùng claims cũ, nhưng không bảo đảm thu hồi tức thì nếu không có cơ chế kiểm tra bổ sung.
-- **Thu hồi session/token:** đánh dấu phiên vô hiệu hoặc kiểm tra `jti`/danh sách thu hồi nếu yêu cầu nghiệp vụ và kiến trúc hỗ trợ.
+- **Per-request current permission lookup:** load membership, grants, or policies for each operation requiring authorization. High freshness, but incurs latency and service dependency costs.
+- **Time-bounded cache with complete keys:** the key must minimally include subject, tenant, permission scope, and relevant versions; set TTL according to the revocation latency requirement, and invalidate the cache on permission changes when a reliable mechanism exists.
+- **Permission version/epoch:** store `grantsVersion` or `authzEpoch` on the server and compare it with the version used for the decision; on mismatch, reload permissions or deny.
+- **Short-lived access tokens and valid refresh:** reduces the stale-claims window, but does not guarantee immediate revocation without additional checks.
+- **Session/token revocation:** mark the session invalid or check `jti`/revocation lists if business requirements and architecture support it.
 
-Không có một thời gian cache mặc định đúng cho mọi hệ thống. Quyền xuất dữ liệu, thay đổi role hay thao tác quản trị thường cần độ tươi chặt hơn đọc dữ liệu ít nhạy cảm. Trong thiết kế, phải ghi rõ **mục tiêu độ trễ thu hồi** và kiểm thử để chứng minh đạt mục tiêu đó.
+There is no single default cache duration right for every system. Data export, role changes, or administrative operations typically require tighter freshness than low-sensitivity reads. In the design, specify the **revocation latency target** and test to prove that target is met.
 
-Một quyết định `allow` đã cache cũng chỉ có ý nghĩa trong **phạm vi key đã xác định**. Không được dùng kết quả cho `document:read/doc-1` để cho phép `document:delete/doc-2`, hoặc dùng kết quả của tenant A cho tenant B. Nếu policy phụ thuộc trạng thái đối tượng, cần đưa phiên bản/thuộc tính tài nguyên vào phạm vi quyết định hoặc đánh giá lại.
+A cached `allow` decision is also meaningful only within its **defined key scope**. Never reuse a result for `document:read/doc-1` to allow `document:delete/doc-2`, or apply a result from tenant A to tenant B. If policy depends on object state, include the resource version/attributes in the decision scope or re-evaluate.
 
-## 8. Nâng mức xác thực và các bối cảnh đặc biệt
+## 8. Step-up authentication and special contexts
 
-Một session hợp lệ có thể không đủ điều kiện cho mọi hành động. Ví dụ policy yêu cầu người dùng xác thực mạnh gần đây trước khi đổi chính sách hoặc xuất dữ liệu nhạy cảm.
+A valid session may not qualify for every action. For example, policy may require recent strong authentication before changing policies or exporting sensitive data.
 
-- **Step-up authentication:** kiểm tra `auth_time`, phương thức và mức bảo đảm đã được hệ thống danh tính xác minh. Khi không đạt, yêu cầu luồng xác thực tăng cường phù hợp; sau đó cập nhật context dựa trên bằng chứng mới.
-- **Đại diện/ủy quyền:** nếu nhân viên hỗ trợ thao tác thay người dùng, phân biệt **actor thực sự** và **subject được đại diện**, ghi bằng chứng ủy quyền, phạm vi và thời hạn. Không ghi log như thể chủ tài khoản trực tiếp thực hiện.
-- **Service-to-service:** service account có thể không có interactive session. Context phải thể hiện workload identity, audience, scopes và quyền được ủy quyền, thay vì tạo `userId` giả hoặc coi service account là admin.
-- **Tài khoản bị khóa/không còn hoạt động:** context phải xem xét trạng thái ở nguồn danh tính. Một session chưa hết hạn không có nghĩa tài khoản vẫn có thể truy cập.
-- **Tác vụ nền:** job cần giữ hoặc tái xác minh quyền theo chính sách được xác định cho thời điểm thực thi, đặc biệt khi có khoảng cách dài từ lúc nhận request đến lúc truy cập dữ liệu. Không mượn token người dùng đã hết hạn rồi giả định quyền vẫn còn.
+- **Step-up authentication:** check `auth_time`, authentication method, and assurance level verified by the identity system. When insufficient, require the appropriate step-up authentication flow; then update the context based on the new evidence.
+- **Impersonation/delegation:** if a support agent acts on behalf of a user, distinguish the **actual actor** from the **impersonated subject**, recording delegation proof, scope, and expiration. Never log as if the account owner directly performed the action.
+- **Service-to-service:** service accounts may not have an interactive session. The context must represent workload identity, audience, scopes, and delegated permissions, rather than fabricating a fake `userId` or treating a service account as an admin.
+- **Locked/inactive accounts:** the context must check account status at the identity source. An unexpired session does not mean the account can still access resources.
+- **Background jobs:** jobs must retain or re-verify permissions according to the policy defined for execution time, especially when there is a long gap between receiving the request and accessing data. Never borrow an expired user token and assume permissions still hold.
 
-Mỗi trường hợp cần mô hình rõ ràng về chủ thể, bằng chứng và thời điểm kiểm quyền. Một “session context” dùng chung không có phân biệt actor, tenant và loại credential sẽ dễ dẫn tới cấp quyền quá rộng.
+Each case requires an explicit model of subject, evidence, and authorization timing. A generic shared "session context" without distinguishing actor, tenant, and credential type easily leads to overly broad permissions.
 
-## 9. Bảo vệ session, token và authorization context
+## 9. Protecting sessions, tokens, and authorization context
 
-Bảo vệ context bắt đầu từ bảo vệ kênh tạo context:
+Protecting the context starts with protecting the channel that creates it:
 
-**Với cookie session trên trình duyệt:** dùng HTTPS và thuộc tính `Secure`, `HttpOnly`, `SameSite` phù hợp; cân nhắc prefix cookie và giới hạn `Domain`/`Path`. Chống **CSRF** cho các request thay đổi trạng thái theo mô hình cookie và rủi ro thực tế; `SameSite` giúp giảm nguy cơ nhưng không phải biện pháp duy nhất trong mọi trường hợp. Tạo lại session ID sau đăng nhập hoặc nâng đặc quyền để hạn chế *session fixation*.
+**For browser session cookies:** use HTTPS and appropriate `Secure`, `HttpOnly`, and `SameSite` attributes; consider cookie prefixes and restricting `Domain`/`Path`. Defend against **CSRF** for state-changing requests according to the cookie model and actual risk; `SameSite` reduces risk but is not a sole defense in all cases. Regenerate the session ID after login or privilege escalation to mitigate *session fixation*.
 
-**Với Bearer token:** lưu và truyền theo thiết kế bảo mật của client; tránh đưa token vào URL, log, analytics hoặc lỗi trả về. Access token bị lộ thường cho phép người có token sử dụng trong phạm vi token còn hiệu lực, nên cần giới hạn tuổi thọ, audience, quyền và cơ chế thu hồi phù hợp. Không dùng refresh token làm access token để gọi API nghiệp vụ.
+**For Bearer tokens:** store and transmit according to client security design; avoid putting tokens in URLs, logs, analytics, or error responses. Leaked access tokens typically allow anyone holding them to use them while valid, so limit lifetime, audience, permissions, and apply appropriate revocation mechanisms. Never use a refresh token as an access token to call business APIs.
 
-**Với context phía server:** không tin các header `X-User-Id`, `X-Role`, `X-Tenant-Id` là bằng chứng độc lập từ internet. Gateway có thể truyền thông tin danh tính cho service nội bộ nếu có kênh tin cậy, xác thực lẫn nhau và quy tắc xóa/ghi đè các header do client giả mạo; service sở hữu tài nguyên vẫn phải kiểm quyền đúng phạm vi.
+**For server-side context:** do not trust `X-User-Id`, `X-Role`, or `X-Tenant-Id` headers as standalone evidence from the internet. A gateway may forward identity information to internal services if there is a trusted channel, mutual authentication, and rules stripping/overwriting client-spoofed headers; the resource-owning service must still enforce permissions within the proper scope.
 
-**Với audit:** ghi hành động, tenant, kết quả `allow/deny`, phiên bản chính sách và `requestId` khi cần; bảo vệ log theo tenant và quyền truy cập. Không ghi token thô, cookie, secret hoặc toàn bộ thông tin cá nhân vào event. Nếu cần liên hệ phiên để điều tra, dùng định danh phiên nội bộ được kiểm soát và chính sách lưu giữ rõ ràng.
+**For auditing:** log the action, tenant, `allow/deny` result, policy version, and `requestId` when needed; protect logs by tenant and access permissions. Never write raw tokens, cookies, secrets, or full personal data into events. If session correlation is needed for investigations, use a controlled internal session identifier with a clear retention policy.
 
-## 10. Lỗi thường gặp và cách phát hiện
+## 10. Common mistakes and how to detect them
 
-| Sai lầm | Tình huống minh họa | Cách xử lý |
+| Mistake | Illustrative scenario | Remediation |
 | --- | --- | --- |
-| Dùng xác thực thay cho phân quyền | “Token hợp lệ nên cho phép xóa” | Tách authentication khỏi authorize theo action/resource |
-| Tin role trong token quá lâu | Role đã bị gỡ nhưng token chứa `admin` | Kiểm tra quyền hiện hành hoặc áp dụng giới hạn độ tươi/thu hồi |
-| Dùng role gộp của mọi tenant | `editor` ở B được dùng để sửa tài liệu A | Lấy role theo đúng tenant đã xác minh |
-| Tin tenant từ request body | Client gửi `tenantId=B` và được quyền B | Đối chiếu membership ở server, ràng buộc truy vấn tài nguyên |
-| Chỉ check role ở gateway | Route nội bộ hoặc worker bỏ qua kiểm quyền | PEP ở service thực thi và mỗi đường truy cập quan trọng |
-| Tải tài nguyên rồi mới phát hiện sai tenant | Metadata chéo tenant xuất hiện trong cache/log | Scope tenant ở truy vấn hoặc lớp dữ liệu |
-| Cache quyết định thiếu resource/action | `allow` cũ áp dụng cho đối tượng khác | Key đầy đủ; vô hiệu hóa và đánh giá lại đúng thời điểm |
-| Không xét trạng thái phiên | Token ký hợp lệ của phiên đã bị thu hồi | Kiểm tra session/denylist/version theo yêu cầu thu hồi |
-| Policy service lỗi thì cho qua | PDP timeout nhưng API trả dữ liệu | Fail closed; log lỗi và trả phản hồi hệ thống |
-| Đổi tài nguyên sau bước check | Kiểm quyền trên version cũ rồi cập nhật version mới | Transaction, optimistic locking hoặc kiểm tra lại điều kiện |
-| Dùng cùng context xuyên các request | Request tenant B ảnh hưởng request tenant A | Context bất biến, gắn với từng request/operation |
-| Ghi access token trong audit | Secret nằm trong log tập trung | Allowlist trường log và redaction |
+| Using authentication instead of authorization | "The token is valid, so allow deletion" | Separate authentication from authorization by action/resource |
+| Trusting roles in a token for too long | Role was removed, yet token still contains `admin` | Check current permissions or enforce freshness/revocation limits |
+| Using merged roles across all tenants | `editor` in B is used to edit document A | Fetch roles strictly for the verified tenant |
+| Trusting tenant from request body | Client sends `tenantId=B` and gains B's permissions | Verify membership on the server and scope resource queries |
+| Checking roles only at the gateway | Internal routes or workers bypass authorization | Enforce PEP in the executing service and every critical access path |
+| Loading the resource before detecting wrong tenant | Cross-tenant metadata appears in caches/logs | Scope tenant in the query or data access layer |
+| Caching decisions without resource/action | Stale `allow` applied to a different object | Use complete cache keys; invalidate and re-evaluate at the right time |
+| Ignoring session state | Validly signed token from a revoked session | Check session/denylist/version according to revocation requirements |
+| Allowing access when policy service fails | PDP times out yet API returns data | Fail closed; log the error and return a system response |
+| Resource mutates after check | Authorized on old version, updated on new version | Use transactions, optimistic locking, or re-check conditions |
+| Sharing the same context across requests | Request for tenant B affects request for tenant A | Immutable context bound to each request/operation |
+| Writing access tokens in audit logs | Secret ends up in centralized logs | Allowlist log fields and apply redaction |
 
-## 11. Ma trận kiểm thử session authorization context
+## 11. Session authorization context testing matrix
 
-Kiểm thử không dừng ở HTTP status; cần xác minh cả kết quả policy và dữ liệu/tác dụng phụ:
+Testing must not stop at HTTP status codes; it must also verify policy decisions and data/side effects:
 
-| Ca kiểm thử | Kỳ vọng |
+| Test case | Expected outcome |
 | --- | --- |
-| Thiếu token hoặc chữ ký sai | Không xây được principal; từ chối yêu cầu |
-| Token hết hạn, sai issuer/audience | Không tạo context hợp lệ |
-| Token còn hạn nhưng session đã thu hồi | Không cho phép thao tác |
-| `session.userId` khác `token.sub` | Không chấp nhận phiên |
-| User là `editor` tại B, `viewer` tại A | Chỉ cho sửa tài liệu B theo policy |
-| User chọn tenant C không có membership | Từ chối trước khi truy cập dữ liệu tenant C |
-| Tài liệu thuộc tenant B nhưng request scope A | Không thấy dữ liệu B, không rò metadata |
-| Role bị thu hồi khi token chưa hết hạn | Quyết định thay đổi trong mục tiêu độ trễ thu hồi đã công bố |
-| Policy engine timeout | Không cho phép mặc định; không có tác dụng phụ |
-| ABAC chặn do classification hoặc trạng thái | Quyết định `deny` dù role rộng |
-| Session không đủ mức xác thực cho hành động nhạy cảm | Yêu cầu xác thực tăng cường theo chính sách |
-| Membership bị thay đổi khi cache còn sống | Cache bị vô hiệu hoặc hết hiệu lực trong giới hạn cho phép |
-| Hai request đồng thời chọn hai tenant | Không lẫn tenant hoặc role giữa các context |
-| Tài nguyên đổi version giữa check và update | Không cập nhật trái điều kiện đã kiểm |
-| User A xem log của user/tenant B | Bị chặn bởi phân quyền riêng của audit |
+| Missing token or invalid signature | Principal cannot be constructed; request rejected |
+| Expired token, wrong issuer/audience | No valid context created |
+| Unexpired token but session revoked | Operation disallowed |
+| `session.userId` differs from `token.sub` | Session rejected |
+| User is `editor` in B, `viewer` in A | Only allowed to edit B's documents per policy |
+| User selects tenant C without membership | Denied before accessing tenant C's data |
+| Document belongs to tenant B but request scoped to A | B's data invisible, no metadata leaked |
+| Role revoked while token is unexpired | Decision changes within stated revocation latency target |
+| Policy engine timeout | No default allow; no side effects |
+| ABAC blocks due to classification or state | `deny` decision despite broad role |
+| Session lacks assurance level for sensitive action | Step-up authentication required per policy |
+| Membership changes while cache is warm | Cache invalidated or expires within allowed window |
+| Two concurrent requests select two tenants | No tenant or role bleed between contexts |
+| Resource changes version between check and update | No update violating checked conditions |
+| User A views logs of user/tenant B | Blocked by audit's own authorization |
 
-Nên tạo dữ liệu thử gồm hai tenant, nhiều role, tài nguyên cùng ID tương tự nhau và một tài khoản có quyền khác nhau ở từng tenant. Ngoài các phép thử đơn lẻ, kiểm thử toàn luồng từ xác thực đến query và commit để phát hiện lỗi **BOLA/IDOR** (truy cập trái phép vào đối tượng qua định danh trực tiếp).
+Test data should include two tenants, multiple roles, resources with similar IDs, and an account with different permissions in each tenant. Beyond unit tests, test the full flow from authentication through query and commit to catch **BOLA/IDOR** vulnerabilities (unauthorized object access via direct identifiers).
 
-## 12. Bài tập thực hành
+## 12. Practical exercise
 
-Một hệ thống bán hàng cho phép người dùng quản lý đơn hàng ở nhiều công ty. Lan có role `manager` trong tenant X và `viewer` trong tenant Y. Một access token của Lan còn hạn 30 phút; ngay sau khi đăng nhập, quản trị viên gỡ role `manager` ở X. Lan đồng thời gửi hai request:
+A sales system allows users to manage orders across multiple companies. Lan has the `manager` role in tenant X and `viewer` in tenant Y. Lan's access token has 30 minutes remaining; immediately after login, an administrator removes the `manager` role in X. Lan concurrently sends two requests:
 
-1. `PATCH /tenants/X/orders/120` để đổi trạng thái đơn hàng.
-2. `GET /tenants/Y/orders/840` để xem thông tin đơn hàng.
+1. `PATCH /tenants/X/orders/120` to change the order status.
+2. `GET /tenants/Y/orders/840` to view order details.
 
-Hãy mô tả cách server lấy principal từ token, xác minh session, xác định tenant cho từng request, tải membership/role hiện hành, tìm tài nguyên trong đúng tenant và đánh giá action thích hợp. Quyết định nào được đưa ra nếu role ở X đã bị thu hồi? Vì sao role `manager` cũ trong JWT không đủ để cho phép `PATCH`? Nếu dịch vụ membership bị timeout, API phải xử lý thế nào?
+Describe how the server extracts the principal from the token, verifies the session, determines the tenant for each request, loads current membership/roles, retrieves the resource within the correct tenant, and evaluates the appropriate action. What decision is made if the role in X has been revoked? Why is the stale `manager` role in the JWT insufficient to allow `PATCH`? If the membership service times out, how must the API respond?
 
-**Gợi ý kiểm tra đáp án:** Với request X, quyền sửa phải phản ánh trạng thái role hiện hành theo mục tiêu thu hồi của hệ thống; server không được dùng claim `manager` đã lỗi thời làm chứng cứ duy nhất. Với request Y, server xét role `viewer` cùng chính sách `order:read` và tài nguyên của Y. Hai request có context tenant riêng; lỗi tải membership không được biến thành quyền mặc định.
+**Answer check hints:** For request X, edit permissions must reflect the current role state according to the system's revocation target; the server must not rely on the stale `manager` claim as sole proof. For request Y, the server evaluates the `viewer` role with the `order:read` policy and Y's resource. The two requests have separate tenant contexts; a failure to load membership must never become a default permission.
 
-**Điểm cần ghi nhớ:** Session và token cung cấp bằng chứng để nhận diện người gửi, trong khi **authorization context** tập hợp các thông tin đã xác minh cần cho quyết định quyền tại thời điểm thao tác. Đánh giá đầy đủ **subject, action, resource, context** trên server, giữ quyền tenant tách biệt, kiểm soát độ tươi của dữ liệu quyền và kiểm thử các tình huống thu hồi là nền tảng để hạn chế truy cập trái phép trong ứng dụng nhiều phiên và nhiều tenant.
+**Key takeaway:** Sessions and tokens provide evidence to identify the sender, while the **authorization context** gathers the verified information required for a permission decision at operation time. Thoroughly evaluating **subject, action, resource, context** on the server, keeping tenant permissions isolated, controlling permission data freshness, and testing revocation scenarios form the foundation for preventing unauthorized access in multi-session and multi-tenant applications.

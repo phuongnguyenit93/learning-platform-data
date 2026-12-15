@@ -1,133 +1,133 @@
-# Login request — Thiết kế yêu cầu đăng nhập an toàn
+# Login request — Designing secure login requests
 
-Khi người dùng bấm **Đăng nhập**, trình duyệt gửi một yêu cầu tới hệ thống xác thực. Yêu cầu có thể chứa định danh tài khoản, lựa chọn phương thức xác thực, challenge hoặc dữ liệu để tiếp tục một giao dịch đăng nhập đang chờ. Tuy nhiên, việc nhận được request không chứng minh người gửi là chủ tài khoản. Request chỉ khởi tạo hoặc tiếp tục một quy trình; hệ thống phải xác minh bằng chứng, ràng buộc request với đúng trình duyệt/giao dịch và chỉ tạo phiên sau khi mọi kiểm tra đạt.
+When a user clicks **Sign in**, the browser sends a request to the authentication system. The request may contain an account identifier, an authentication method selection, a challenge, or data to continue a pending login transaction. However, receiving a request does not prove the sender is the account owner. The request only initiates or continues a workflow; the system must verify the proof, bind the request to the right browser/transaction, and issue a session only after all checks pass.
 
-Ví dụ, một ứng dụng web có form email và mật khẩu. Kẻ tấn công có thể gửi hàng nghìn request để dò mật khẩu, kiểm tra email nào tồn tại, thử credential bị rò rỉ hoặc ép nạn nhân đăng nhập vào account do attacker kiểm soát. Một luồng passkey cũng có thể bị lạm dụng nếu challenge bị dùng lại hoặc không kiểm tra origin. Vì vậy, thiết kế login request cần bao gồm bảo vệ giao thức, chống tự động hóa, kiểm tra đầu vào, quản lý trạng thái và xử lý lỗi.
+For example, a web application has an email and password form. An attacker can send thousands of requests to guess passwords, probe which emails exist, test leaked credentials, or force a victim to log into an account controlled by the attacker. A passkey flow can also be abused if a challenge is reused or the origin is not checked. Therefore, login request design must cover protocol protection, anti-automation, input validation, state management, and error handling.
 
-Trong module **SECURITY_AUTHENTICATION_FUNDAMENTALS**, bài học này kết nối credential, mật khẩu, MFA, passkey, token, phiên và ranh giới tin cậy. Người học sẽ biết cách mô hình hóa một login transaction, chọn phương thức phù hợp, ràng buộc state/challenge/redirect, hạn chế enumeration và brute force, xử lý retry an toàn, ghi audit tối thiểu và tránh tạo session trước khi xác thực hoàn tất.
+Within the **SECURITY_AUTHENTICATION_FUNDAMENTALS** module, this lesson connects credentials, passwords, MFA, passkeys, tokens, sessions, and trust boundaries. Learners will learn how to model a login transaction, choose appropriate methods, bind state/challenge/redirect, limit enumeration and brute force, handle retries safely, record minimal audit events, and avoid creating a session before authentication completes.
 
-## 1. Login request là gì?
+## 1. What is a login request?
 
-**Login request** là thông điệp mà client gửi tới hệ thống để bắt đầu hoặc tiếp tục quy trình đăng nhập. Nó có thể là:
+A **login request** is a message sent by a client to the system to start or continue a sign-in workflow. It can be:
 
-- Request hiển thị trang đăng nhập hoặc lấy cấu hình phương thức.
-- Request gửi identifier và password.
-- Request yêu cầu WebAuthn challenge cho passkey.
-- Request gửi assertion từ authenticator.
-- Request bắt đầu MFA hoặc gửi mã/challenge response.
-- Request khởi tạo federation redirect tới Identity Provider.
-- Request tiếp tục transaction sau khi người dùng hoàn tất một bước xác thực.
+- A request to display the login page or fetch method configuration.
+- A request submitting an identifier and password.
+- A request asking for a WebAuthn challenge for a passkey.
+- A request submitting an assertion from an authenticator.
+- A request to start MFA or submit a code/challenge response.
+- A request initiating a federation redirect to an Identity Provider.
+- A request continuing a transaction after the user completes an authentication step.
 
-Một login request không đồng nghĩa với một lần xác thực thành công. Cần phân biệt:
+A login request is not synonymous with a successful authentication. Distinguish between:
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| **Login request** | Khởi tạo hoặc tiếp tục một giao dịch đăng nhập |
-| **Credential/assertion** | Bằng chứng được gửi hoặc tạo để chứng minh quyền kiểm soát authenticator |
-| **Authentication decision** | Kết quả server xác minh bằng chứng và policy |
-| **Session/token issuance** | Cấp credential phiên sau khi xác thực thành công |
-| **Authorization** | Quyết định chủ thể được phép truy cập tài nguyên hoặc thực hiện hành động |
+| **Login request** | Initiates or continues a login transaction |
+| **Credential/assertion** | Proof submitted or generated to demonstrate control of an authenticator |
+| **Authentication decision** | The server's result after verifying proof and policy |
+| **Session/token issuance** | Issuing session credentials after successful authentication |
+| **Authorization** | Deciding whether the principal is permitted to access a resource or perform an action |
 
-Client có thể yêu cầu phương thức password, passkey hoặc MFA, nhưng server phải quyết định phương thức nào được phép cho account, tenant, client và mức assurance cần thiết. Không tin một trường do client tự gửi như **isAdmin**, **mfaPassed** hoặc **authenticated=true**.
+The client may request password, passkey, or MFA methods, but the server must decide which methods are permitted for the account, tenant, client, and required assurance level. Do not trust a client-supplied field such as **isAdmin**, **mfaPassed**, or **authenticated=true**.
 
-## 2. Các thành phần và ranh giới tin cậy
+## 2. Components and trust boundaries
 
-Một luồng đăng nhập thông thường có các thành phần:
+A typical sign-in flow includes these components:
 
-- **User agent:** trình duyệt hoặc ứng dụng đang tương tác với người dùng.
-- **Login UI/client:** hiển thị form, bắt đầu transaction và gửi request.
-- **Authentication service:** quản lý transaction, tra account, xác minh credential và áp dụng policy.
-- **Credential store:** lưu password verifier, public key passkey, authenticator metadata hoặc tham chiếu tới hệ thống credential.
-- **Risk/abuse controls:** rate limit, phát hiện automation, tín hiệu thiết bị và đánh giá rủi ro.
-- **Session/token service:** tạo session cookie hoặc token sau khi xác thực.
-- **Audit/monitoring:** ghi nhận sự kiện phục vụ vận hành và điều tra.
+- **User agent:** the browser or application interacting with the user.
+- **Login UI/client:** renders the form, starts the transaction, and sends requests.
+- **Authentication service:** manages transactions, looks up accounts, verifies credentials, and enforces policy.
+- **Credential store:** stores password verifiers, passkey public keys, authenticator metadata, or references to the credential system.
+- **Risk/abuse controls:** rate limiting, automation detection, device signals, and risk evaluation.
+- **Session/token service:** creates a session cookie or token after authentication.
+- **Audit/monitoring:** records events for operations and investigations.
 
 ~~~mermaid
 sequenceDiagram
-    participant U as Người dùng
+    participant U as User
     participant B as Browser / Client
     participant L as Login endpoint
     participant A as Authentication service
     participant C as Credential store
     participant S as Session service
-    U->>B: Mở trang đăng nhập
-    B->>L: Yêu cầu login transaction
-    L->>A: Validate request và tạo transaction
-    A-->>B: Transaction ID / phương thức được phép
-    U->>B: Gửi credential hoặc assertion
+    U->>B: Open login page
+    B->>L: Request login transaction
+    L->>A: Validate request and create transaction
+    A-->>B: Transaction ID / allowed methods
+    U->>B: Submit credential or assertion
     B->>L: Authentication response + transaction
-    L->>A: Xác minh bằng chứng và risk policy
-    A->>C: Kiểm tra credential
-    C-->>A: Kết quả xác minh
-    A->>A: Quyết định xác thực / step-up
-    A->>S: Tạo session nếu thành công
-    S-->>B: Session cookie hoặc token
+    L->>A: Verify proof and risk policy
+    A->>C: Check credential
+    C-->>A: Verification result
+    A->>A: Authentication / step-up decision
+    A->>S: Create session if successful
+    S-->>B: Session cookie or token
 ~~~
 
-Ranh giới tin cậy quan trọng:
+Important trust boundaries:
 
-1. Request từ browser là dữ liệu không tin cậy, kể cả khi đến từ trang login chính thức.
-2. Header như Host, Origin, Referer và forwarded headers cần được xử lý theo cấu hình proxy tin cậy; không để client tự xác định host/scheme nội bộ.
-3. Credential store và signing/session keys là tài sản nhạy cảm; login endpoint không được trả hoặc log chúng.
-4. Client chỉ nhận kết quả cần thiết; quyết định principal, assurance và session phải được tạo phía server.
-5. Mọi callback, challenge response và MFA response phải gắn với đúng transaction và subject.
+1. Requests from the browser are untrusted data, even when coming from the official login page.
+2. Headers such as Host, Origin, Referer, and forwarded headers must be processed according to trusted proxy configuration; never let the client determine internal host/scheme.
+3. The credential store and signing/session keys are sensitive assets; the login endpoint must not return or log them.
+4. The client only receives the necessary outcome; principal, assurance, and session decisions must be generated server-side.
+5. Every callback, challenge response, and MFA response must be bound to the right transaction and subject.
 
-## 3. Vòng đời của login transaction
+## 3. Lifecycle of a login transaction
 
-Không nên xử lý login như các request rời rạc không có quan hệ. Hãy tạo một **login transaction** phía server với ID khó đoán, TTL ngắn và trạng thái được kiểm soát.
+Do not handle logins as unrelated, standalone requests. Create a server-side **login transaction** with an unpredictable ID, short TTL, and controlled state.
 
 ~~~mermaid
 stateDiagram-v2
-    [*] --> CREATED: User bắt đầu login
-    CREATED --> METHOD_SELECTED: Chọn phương thức hợp lệ
-    METHOD_SELECTED --> CHALLENGE_ISSUED: Server phát challenge
-    CHALLENGE_ISSUED --> PRIMARY_VERIFIED: Credential chính hợp lệ
-    PRIMARY_VERIFIED --> STEP_UP_REQUIRED: Policy yêu cầu thêm yếu tố
-    PRIMARY_VERIFIED --> AUTHENTICATED: Không cần step-up
-    STEP_UP_REQUIRED --> AUTHENTICATED: Step-up hợp lệ
-    AUTHENTICATED --> SESSION_ISSUED: Tạo session mới
-    CREATED --> EXPIRED: Quá TTL
-    CHALLENGE_ISSUED --> FAILED: Credential sai / quá số lần
-    STEP_UP_REQUIRED --> FAILED: Step-up thất bại
-    AUTHENTICATED --> FAILED: Session issuance thất bại
-    CREATED --> CANCELLED: Người dùng hủy
+    [*] --> CREATED: User starts login
+    CREATED --> METHOD_SELECTED: Valid method selected
+    METHOD_SELECTED --> CHALLENGE_ISSUED: Server issues challenge
+    CHALLENGE_ISSUED --> PRIMARY_VERIFIED: Primary credential valid
+    PRIMARY_VERIFIED --> STEP_UP_REQUIRED: Policy requires additional factor
+    PRIMARY_VERIFIED --> AUTHENTICATED: No step-up required
+    STEP_UP_REQUIRED --> AUTHENTICATED: Step-up valid
+    AUTHENTICATED --> SESSION_ISSUED: Create new session
+    CREATED --> EXPIRED: TTL exceeded
+    CHALLENGE_ISSUED --> FAILED: Invalid credential / too many attempts
+    STEP_UP_REQUIRED --> FAILED: Step-up failed
+    AUTHENTICATED --> FAILED: Session issuance failed
+    CREATED --> CANCELLED: User cancelled
     SESSION_ISSUED --> [*]
     FAILED --> [*]
     EXPIRED --> [*]
     CANCELLED --> [*]
 ~~~
 
-Một transaction nên lưu các thuộc tính cần thiết:
+A transaction should store the necessary attributes:
 
-| Thuộc tính | Mục đích |
+| Attribute | Purpose |
 | --- | --- |
-| Transaction ID | Tham chiếu ngẫu nhiên, không chứa thông tin cá nhân |
-| Created/expiry time | Giới hạn thời gian hoàn thành |
-| Client/application | Ràng buộc transaction với đúng ứng dụng |
-| Tenant/realm | Ràng buộc phạm vi danh tính |
-| Expected origin/redirect | Kiểm tra callback và nguồn request |
-| Selected authentication method | Phương thức đã được server cho phép |
-| Subject reference | Account đã được xác định, nếu bước đó đã diễn ra |
-| State/nonce/challenge | Ràng buộc protocol và chống replay |
-| Attempt counter | Giới hạn số lần thử |
-| Risk context | Các tín hiệu và policy version cần thiết |
-| Status/version | Ngăn xử lý đồng thời hoặc tiêu thụ transaction nhiều lần |
+| Transaction ID | Random reference containing no personal information |
+| Created/expiry time | Limits time to complete |
+| Client/application | Binds the transaction to the correct application |
+| Tenant/realm | Binds identity scope |
+| Expected origin/redirect | Validates callbacks and request origin |
+| Selected authentication method | Method permitted by the server |
+| Subject reference | Identified account, if that step has occurred |
+| State/nonce/challenge | Protocol binding and replay protection |
+| Attempt counter | Limits number of tries |
+| Risk context | Required signals and policy version |
+| Status/version | Prevents concurrent processing or multiple consumptions of a transaction |
 
-Transaction phải được tiêu thụ hoặc chuyển trạng thái bằng thao tác nguyên tử. Nếu hai request cùng gửi một challenge, chỉ một request được phép hoàn tất transaction. Retry do mạng chập chờn cần có quy tắc rõ ràng; không để một challenge đã dùng được chấp nhận lần nữa.
+The transaction must be consumed or transitioned atomically. If two requests submit the same challenge simultaneously, only one request may complete the transaction. Retries due to flaky networks need clear rules; never allow an already-used challenge to be accepted again.
 
-### 3.1. Transaction ID không phải credential đăng nhập
+### 3.1. Transaction ID is not a login credential
 
-Transaction ID chỉ giúp tham chiếu một quy trình. Nó không được tự nó cấp quyền đăng nhập. Cần có entropy đủ cao, TTL ngắn, ràng buộc với browser/session context và kiểm tra trạng thái phía server. Không đưa dữ liệu nhạy cảm hoặc quyền vào transaction ID.
+A Transaction ID only references a workflow. By itself, it must not grant sign-in privileges. It needs sufficiently high entropy, a short TTL, binding to the browser/session context, and server-side state checks. Do not embed sensitive data or privileges inside the transaction ID.
 
-### 3.2. Một account, nhiều tab và nhiều thiết bị
+### 3.2. One account, multiple tabs, and multiple devices
 
-Người dùng có thể mở nhiều tab hoặc bắt đầu đăng nhập trên nhiều thiết bị. Không dùng một biến session toàn cục kiểu “current challenge” có thể bị request mới ghi đè request cũ. Mỗi transaction cần định danh riêng, ràng buộc đúng browser context và có giới hạn số transaction đang hoạt động. Khi một transaction hoàn tất, transaction khác không được tự động nhận kết quả đó.
+Users may open multiple tabs or start logging in on multiple devices. Do not use a global session variable like “current challenge” where a new request can overwrite an old one. Each transaction needs its own identifier, binding to the right browser context, and a limit on concurrent active transactions. When one transaction completes, another transaction must not automatically inherit that result.
 
-## 4. Thiết kế request và kiểm tra đầu vào
+## 4. Request design and input validation
 
-Login endpoint nên có contract rõ ràng: method, content type, trường bắt buộc, kích thước tối đa, encoding, trạng thái lỗi và giới hạn tốc độ.
+The login endpoint should have a clear contract: method, content type, required fields, maximum sizes, encoding, error states, and rate limits.
 
-Ví dụ một API bắt đầu login:
+Example API to start login:
 
 ~~~http
 POST /auth/login-transactions HTTP/1.1
@@ -144,7 +144,7 @@ X-CSRF-Token: <csrf-token>
 }
 ~~~
 
-Response có thể trả transaction ID và danh sách phương thức được phép:
+The response can return the transaction ID and list of allowed methods:
 
 ~~~json
 {
@@ -154,60 +154,60 @@ Response có thể trả transaction ID và danh sách phương thức được 
 }
 ~~~
 
-Đây là ví dụ contract minh họa; tên endpoint và field cần thống nhất trong hệ thống thực tế. Không đưa password, OTP hoặc access token vào request khởi tạo transaction.
+This is an illustrative contract example; endpoint names and fields must be consistent in a real system. Do not include passwords, OTPs, or access tokens in the transaction-initialization request.
 
-### Kiểm tra cú pháp và giới hạn
+### Syntax and limit validation
 
-- Chỉ chấp nhận HTTP method và content type được định nghĩa.
-- Giới hạn body size, số trường, độ dài identifier và kích thước assertion.
-- Từ chối JSON sai cấu trúc, duplicate key mơ hồ và encoding không hợp lệ.
-- Validate kiểu dữ liệu, enum, charset và định dạng trước khi xử lý credential.
-- Không cho phép client gửi thuật toán hash, role, assurance level hoặc trạng thái xác thực tùy ý.
-- Áp dụng timeout cho truy vấn database, external IdP và fraud/risk service.
-- Không phản chiếu trực tiếp input vào HTML hoặc log; escape dữ liệu hiển thị để tránh injection.
+- Only accept defined HTTP methods and content types.
+- Limit body size, field count, identifier length, and assertion size.
+- Reject malformed JSON, ambiguous duplicate keys, and invalid encoding.
+- Validate data types, enums, charsets, and formats before processing credentials.
+- Do not allow the client to submit arbitrary hashing algorithms, roles, assurance levels, or authentication states.
+- Apply timeouts to database queries, external IdPs, and fraud/risk services.
+- Do not reflect input directly into HTML or logs; escape displayed data to prevent injection.
 
-### Chuẩn hóa identifier
+### Identifier normalization
 
-Email, username, số điện thoại và mã nhân viên có quy tắc chuẩn hóa khác nhau. Server nên có một quy tắc canonicalization nhất quán với quy trình đăng ký và khôi phục:
+Email, username, phone number, and employee ID have different normalization rules. The server should enforce a canonicalization rule consistent with registration and recovery workflows:
 
-- Email domain có thể chuẩn hóa theo quy tắc domain; không tự ý thay đổi local-part nếu hệ thống không có policy tương ứng.
-- Username có thể case-sensitive hoặc case-insensitive; phải giữ đúng contract đã công bố.
-- Số điện thoại nên được parse theo vùng/quốc gia và chuẩn hóa theo format thống nhất.
-- Unicode cần xử lý theo một policy nhất quán để tránh hai biểu diễn được hiểu thành cùng hoặc khác account ngoài ý muốn.
-- Không trim hoặc normalize password một cách tùy tiện; password phải được xử lý nhất quán với lúc đăng ký và đổi mật khẩu.
-- Không dùng giá trị identifier thô làm cache key hoặc metric label nếu có nguy cơ lộ PII; cân nhắc keyed hash/pseudonymous reference.
+- Email domains may be normalized according to domain rules; do not arbitrarily alter the local-part if the system lacks a corresponding policy.
+- Usernames may be case-sensitive or case-insensitive; preserve the published contract.
+- Phone numbers should be parsed by region/country and normalized into a consistent format.
+- Unicode must be handled under a consistent policy to prevent two representations from being treated as the same or different accounts unintentionally.
+- Do not trim or normalize passwords arbitrarily; passwords must be processed identically to registration and password change.
+- Do not use raw identifier values as cache keys or metric labels if there is a risk of PII exposure; consider a keyed hash/pseudonymous reference.
 
-## 5. CSRF, login CSRF và ràng buộc nguồn request
+## 5. CSRF, login CSRF, and request origin binding
 
-CSRF thường được nhắc tới khi attacker khiến browser gửi request thay đổi trạng thái bằng cookie của nạn nhân. Đăng nhập cũng có thể bị CSRF: attacker khiến nạn nhân đăng nhập vào account do attacker kiểm soát. Sau đó nạn nhân có thể vô tình lưu dữ liệu cá nhân, địa chỉ hoặc phương thức thanh toán vào account của attacker.
+CSRF is commonly discussed when an attacker causes a browser to send state-changing requests using a victim's cookies. Login can also suffer from CSRF: the attacker forces the victim to sign into an account controlled by the attacker. Afterward, the victim may unwittingly save personal data, addresses, or payment methods into the attacker's account.
 
-Với browser flow dùng cookie:
+For browser flows using cookies:
 
-- Bảo vệ request khởi tạo và submit login bằng CSRF token hoặc cơ chế ràng buộc transaction phù hợp.
-- Kiểm tra Origin theo allowlist cho endpoint nhạy cảm; Referer có thể là tín hiệu bổ sung theo policy.
-- Dùng cookie Secure, HttpOnly và SameSite phù hợp.
-- Ràng buộc CSRF token với browser session/transaction, không chấp nhận token do client tự tạo.
-- Không dùng GET để gửi password, OTP hoặc thực hiện thao tác thay đổi trạng thái.
-- Sau khi xác thực thành công, rotate session ID để ngăn session fixation.
+- Protect login initiation and submission requests with a CSRF token or appropriate transaction-binding mechanism.
+- Verify Origin against an allowlist for sensitive endpoints; Referer can be an additional signal per policy.
+- Use Secure, HttpOnly, and appropriate SameSite cookies.
+- Bind the CSRF token to the browser session/transaction; do not accept client-generated tokens.
+- Never use GET to submit passwords, OTPs, or perform state-changing operations.
+- After successful authentication, rotate the session ID to prevent session fixation.
 
-Origin/Referer check không thay thế CSRF token trong mọi kiến trúc. Một số client native không gửi Origin như browser; cần contract riêng, client authentication hoặc proof-of-possession phù hợp. Không bật CORS rộng và cho credentials chỉ để sửa lỗi login request.
+Origin/Referer checks do not replace CSRF tokens in every architecture. Some native clients do not send Origin like browsers do; they require a separate contract, client authentication, or appropriate proof-of-possession. Do not enable overly broad CORS with credentials just to fix login request errors.
 
-### OIDC state, nonce và PKCE
+### OIDC state, nonce, and PKCE
 
-Nếu login request khởi tạo OIDC Authorization Code Flow:
+If a login request initiates an OIDC Authorization Code Flow:
 
-- **state** ràng buộc callback với transaction do RP tạo và giúp chống login CSRF.
-- **nonce** ràng buộc ID token với authentication request và chống token replay theo OIDC.
-- **PKCE** ràng buộc authorization code với client đã tạo verifier.
-- Redirect URI phải được đăng ký và khớp chính xác theo client registration.
+- **state** binds the callback to the RP-created transaction and helps prevent login CSRF.
+- **nonce** binds the ID token to the authentication request and prevents token replay per OIDC.
+- **PKCE** binds the authorization code to the client that created the verifier.
+- Redirect URIs must be registered and matched exactly against client registration.
 
-Các giá trị này có vai trò khác nhau; không thay thế lẫn nhau. Lưu state/nonce/verifier phía server hoặc trong cơ chế bảo vệ phù hợp, dùng giá trị khó đoán, TTL ngắn và chỉ tiêu thụ một lần.
+These values serve different roles; they do not replace one another. Store state/nonce/verifier server-side or in an appropriate protected mechanism, use unpredictable values, short TTLs, and single-use consumption.
 
-## 6. Redirect an toàn sau đăng nhập
+## 6. Safe post-login redirects
 
-Login request thường mang thông tin nơi người dùng muốn quay lại sau khi đăng nhập. Nếu server chấp nhận URL tùy ý, attacker có thể biến trang login đáng tin thành open redirect để đưa nạn nhân tới trang phishing.
+Login requests often carry information about where the user wants to return after signing in. If the server accepts arbitrary URLs, an attacker can turn a trusted login page into an open redirect to send victims to a phishing site.
 
-Không chấp nhận return URL tùy ý như:
+Do not accept arbitrary return URLs such as:
 
 ~~~text
 https://evil.example/collect
@@ -215,181 +215,181 @@ https://evil.example/collect
 https://trusted.example@evil.example/
 ~~~
 
-Các quy tắc:
+Rules:
 
-1. Ưu tiên lưu một route/path nội bộ đã được server xác nhận thay vì URL đầy đủ do client gửi.
-2. Nếu cần redirect URI đầy đủ, dùng allowlist chính xác gắn với client/tenant.
-3. Reject scheme, host, port hoặc path ngoài policy; không chỉ kiểm tra chuỗi bắt đầu bằng domain đáng tin.
-4. Xử lý percent-encoding, backslash, userinfo và scheme-relative URL nhất quán.
-5. Không tạo redirect từ Host hoặc X-Forwarded-Host chưa được proxy tin cậy xác thực.
-6. Không cho phép redirect tới HTTP hoặc domain không nằm trong trust configuration.
+1. Prefer storing an internal route/path validated by the server instead of a full client-supplied URL.
+2. If a full redirect URI is needed, use an exact allowlist tied to the client/tenant.
+3. Reject schemes, hosts, ports, or paths outside the policy; do not merely check whether the string starts with a trusted domain.
+4. Handle percent-encoding, backslashes, userinfo, and scheme-relative URLs consistently.
+5. Never build redirects from Host or X-Forwarded-Host headers that have not been validated by a trusted proxy.
+6. Do not allow redirects to HTTP or domains outside the trust configuration.
 
-Với OIDC, redirect URI phải khớp client registration. Với login nội bộ, route đích nên được ánh xạ bằng server-side identifier hoặc allowlist. Sau login, chỉ redirect khi transaction đã được xác minh và session được tạo thành công.
+With OIDC, the redirect URI must match client registration. For internal login, the target route should be mapped via a server-side identifier or allowlist. After login, redirect only once the transaction is verified and the session has been successfully created.
 
-## 7. Password login request
+## 7. Password login requests
 
-Password login gửi identifier và password qua HTTPS bằng POST. Server tra account, lấy password verifier và dùng password hashing scheme phù hợp để xác minh. Không gửi password trong URL, không lưu plaintext và không ghi password vào log.
+Password login submits an identifier and password over HTTPS via POST. The server looks up the account, retrieves the password verifier, and verifies it using an appropriate password hashing scheme. Do not send passwords in URLs, store plaintext, or write passwords to logs.
 
-### 7.1. Xử lý phía server
+### 7.1. Server-side processing
 
-1. Validate request size, encoding và required fields.
-2. Chuẩn hóa identifier theo policy.
-3. Áp dụng rate limit/abuse controls trước khi thực hiện phép hash tốn tài nguyên.
-4. Tra account trong đúng tenant/realm.
-5. Nếu account tồn tại, verify password bằng password hashing algorithm đã cấu hình; nếu không tồn tại, có thể chạy một phép kiểm tra giả có chi phí tương đương để giảm timing enumeration.
-6. Kiểm tra account state, credential state và policy.
-7. Nếu password đúng nhưng cần MFA/step-up, chuyển transaction sang trạng thái chờ yếu tố tiếp theo.
-8. Chỉ tạo session sau khi tất cả yếu tố bắt buộc hoàn tất.
+1. Validate request size, encoding, and required fields.
+2. Normalize the identifier per policy.
+3. Apply rate limits/abuse controls before running resource-intensive hashing.
+4. Look up the account in the right tenant/realm.
+5. If the account exists, verify the password with the configured password hashing algorithm; if it does not exist, run a dummy check of comparable cost to reduce timing enumeration.
+6. Check account state, credential state, and policy.
+7. If the password is correct but MFA/step-up is required, transition the transaction to the awaiting-next-factor state.
+8. Create the session only after all mandatory factors are completed.
 
-### 7.2. Không để lộ account enumeration
+### 7.2. Preventing account enumeration
 
-Thông báo cho identifier không tồn tại và password sai nên tương tự nhau, ví dụ: “Không thể đăng nhập với thông tin đã cung cấp.” Tránh trả lỗi “email không tồn tại” hoặc “tài khoản bị khóa” cho request công khai nếu điều đó làm lộ account state.
+Messages for a non-existent identifier and an incorrect password should be similar, for example: “Unable to sign in with the provided credentials.” Avoid returning “email does not exist” or “account locked” to public requests if doing so discloses account state.
 
-Ngoài nội dung response, cần xem:
+Beyond response content, check for:
 
-- Timing khác biệt do một nhánh tra account nhanh hơn nhánh verify password.
-- Response size hoặc HTTP status khác nhau.
-- CAPTCHA/challenge chỉ xuất hiện với account tồn tại.
-- Forgot-password, resend code và account recovery có thể trở thành kênh enumeration.
-- Log và analytics có thể vô tình hiển thị identifier hoặc account existence.
+- Timing differences caused by an account-lookup branch finishing faster than a password-verification branch.
+- Different response sizes or HTTP statuses.
+- CAPTCHA/challenges appearing only for existing accounts.
+- Forgot-password, resend-code, and account recovery endpoints becoming enumeration channels.
+- Logs and analytics inadvertently exposing identifiers or account existence.
 
-Không thể đảm bảo thời gian phản hồi giống hệt tuyệt đối trong hệ thống phân tán; mục tiêu là giảm tín hiệu rõ ràng, áp dụng kiểm soát tốc độ và không cung cấp thông tin account không cần thiết.
+Identical response times cannot be guaranteed in distributed systems; the goal is to reduce obvious signals, enforce rate limits, and avoid leaking unnecessary account information.
 
-### 7.3. Không khóa account theo cách tạo DoS
+### 7.3. Avoid locking accounts in ways that enable DoS
 
-Khóa cứng account sau một số lần sai cố định có thể cho attacker khóa account của nạn nhân. Dùng kiểm soát nhiều lớp:
+Hard-locking an account after a fixed number of failures lets an attacker lock out a victim's account. Use layered controls:
 
-- Rate limit theo account identifier, IP/network, device/session và phạm vi toàn hệ thống.
-- Progressive delay hoặc temporary throttling thay vì permanent lockout tự động.
-- Phát hiện credential stuffing và password spraying theo nhiều account.
-- Giới hạn song song và kiểm soát phân tán để nhiều node không vượt ngưỡng.
-- Cảnh báo và step-up khi có dấu hiệu rủi ro; không dùng IP làm tín hiệu duy nhất.
-- Có quy trình mở khóa/recovery an toàn và không để help desk trở thành bypass.
+- Rate limit by account identifier, IP/network, device/session, and system-wide scope.
+- Progressive delays or temporary throttling instead of automatic permanent lockout.
+- Credential stuffing and password spraying detection across multiple accounts.
+- Concurrency limits and distributed controls so multiple nodes cannot bypass thresholds.
+- Alerts and step-up when risk signals appear; do not use IP as the sole signal.
+- Provide a secure unlock/recovery process and prevent help desk workflows from becoming a bypass.
 
-## 8. Passkey login request
+## 8. Passkey login requests
 
-Với passkey/WebAuthn, client không gửi password. RP tạo challenge ngẫu nhiên và gửi options cho browser; authenticator ký dữ liệu liên quan tới challenge và RP. Server xác minh assertion rồi mới xác thực.
+With passkey/WebAuthn, the client does not send a password. The RP generates a random challenge and sends options to the browser; the authenticator signs data tied to the challenge and RP. The server verifies the assertion before authenticating.
 
 ~~~mermaid
 sequenceDiagram
     participant B as Browser
     participant RP as Relying Party
     participant A as Authenticator
-    B->>RP: POST bắt đầu passkey login
-    RP->>RP: Tạo challenge, lưu transaction và policy
+    B->>RP: POST start passkey login
+    RP->>RP: Generate challenge, store transaction and policy
     RP-->>B: PublicKeyCredentialRequestOptions
     B->>A: navigator.credentials.get()
-    A-->>B: Assertion được ký
+    A-->>B: Signed assertion
     B->>RP: POST assertion + transaction reference
-    RP->>RP: Kiểm tra challenge, origin, RP ID và chữ ký
-    RP->>RP: Kiểm tra credential/account state và policy
-    RP-->>B: Tạo session nếu hợp lệ
+    RP->>RP: Verify challenge, origin, RP ID, and signature
+    RP->>RP: Check credential/account state and policy
+    RP-->>B: Create session if valid
 ~~~
 
-### Các kiểm tra bắt buộc
+### Mandatory checks
 
-- Challenge được tạo bằng CSPRNG, có entropy đủ, TTL ngắn và dùng một lần.
-- Transaction ràng buộc challenge với đúng RP, browser context và login attempt.
-- Kiểm tra client data type là WebAuthn authentication assertion.
-- So sánh challenge trong client data với challenge lưu server-side.
-- Kiểm tra origin chính xác theo allowlist của RP.
-- Kiểm tra RP ID hash khớp RP ID được cấu hình.
-- Xác minh chữ ký bằng public key đã đăng ký cho credential ID.
-- Kiểm tra userHandle/credential mapping theo account discovery policy.
-- Kiểm tra user presence và user verification theo assurance policy.
-- Xử lý sign counter theo đặc tính authenticator; không giả định mọi passkey sync đều có counter tăng đơn điệu.
-- Tiêu thụ challenge nguyên tử để ngăn replay.
+- Challenge generated with a CSPRNG, sufficient entropy, short TTL, and single-use.
+- Transaction binds the challenge to the right RP, browser context, and login attempt.
+- Verify client data type is a WebAuthn authentication assertion.
+- Compare the challenge in client data against the server-stored challenge.
+- Verify the exact origin against the RP's allowlist.
+- Verify the RP ID hash matches the configured RP ID.
+- Verify the signature using the public key registered for the credential ID.
+- Verify userHandle/credential mapping per the account discovery policy.
+- Check user presence and user verification flags per the assurance policy.
+- Handle the sign counter according to authenticator characteristics; do not assume all synced passkeys have a monotonically increasing counter.
+- Consume the challenge atomically to prevent replay.
 
-Không tin credential ID, userHandle, origin hoặc trạng thái user verification do client tự khai nếu chưa được xác minh từ assertion. Với discoverable credential, server vẫn phải ánh xạ credential tới đúng account và kiểm tra account state.
+Do not trust client-asserted credential ID, userHandle, origin, or user verification status unless verified from the assertion. With discoverable credentials, the server must still map the credential to the right account and verify account state.
 
-### Usernameless và username-first
+### Usernameless and username-first
 
-Passkey flow có thể bắt đầu bằng username hoặc cho phép authenticator tìm discoverable credential. Hai mô hình có khác biệt về privacy và UX:
+A passkey flow can start with a username or allow the authenticator to locate a discoverable credential. The two models differ in privacy and UX:
 
-- Username-first có thể tiết lộ account existence nếu server trả phương thức hoặc lỗi khác nhau.
-- Usernameless có thể giảm việc nhập identifier nhưng cần xử lý account discovery, userHandle và lựa chọn credential đúng.
-- Không hiển thị thông tin cá nhân hoặc account metadata trước khi assertion được xác minh.
-- Với account có nhiều passkey, policy cần xử lý credential bị thu hồi, credential cũ và thông báo khi đăng ký mới.
+- Username-first may disclose account existence if the server returns different methods or errors.
+- Usernameless reduces identifier entry but requires handling account discovery, userHandle, and correct credential selection.
+- Do not display personal information or account metadata before the assertion is verified.
+- For accounts with multiple passkeys, policy must handle revoked credentials, stale credentials, and notifications when a new credential is registered.
 
-## 9. MFA và step-up request
+## 9. MFA and step-up requests
 
-Nếu password hoặc passkey đầu tiên hợp lệ nhưng policy yêu cầu thêm yếu tố, server chuyển transaction sang step-up. MFA request phải được gắn với cùng subject và login transaction; không được dùng mã từ transaction khác.
+If the primary password or passkey is valid but policy requires an additional factor, the server transitions the transaction to step-up. The MFA request must be bound to the same subject and login transaction; codes from another transaction must not be accepted.
 
-Các kiểm soát:
+Controls:
 
-- Challenge/MFA transaction có TTL ngắn, attempt limit và one-time use.
-- TOTP kiểm tra time window nhỏ, chống reuse mã trong cùng timestep theo policy.
-- Push approval hiển thị rõ thông tin đăng nhập; chống push fatigue bằng number matching hoặc context phù hợp.
-- SMS/voice OTP cần xét rủi ro SIM swap, interception và phishing; không xem là phishing-resistant.
-- WebAuthn/security key có thể cung cấp khả năng chống phishing tốt hơn nếu được cấu hình đúng.
-- Khi step-up thất bại hoặc hết hạn, không phát session có assurance thấp hơn yêu cầu.
-- Thay đổi MFA hoặc recovery factor cần reauthentication và audit riêng.
+- Challenge/MFA transactions have a short TTL, attempt limit, and single-use consumption.
+- TOTP checks a narrow time window and prevents code reuse within the same timestep per policy.
+- Push approvals clearly display sign-in context; defend against push fatigue with number matching or appropriate context.
+- SMS/voice OTP must account for SIM swap, interception, and phishing risks; do not treat them as phishing-resistant.
+- WebAuthn/security keys can provide stronger phishing resistance when configured properly.
+- When step-up fails or expires, never issue a session with lower assurance than required.
+- Modifying MFA or recovery factors requires reauthentication and separate auditing.
 
-Không gửi mã OTP qua log, URL, analytics hoặc thông báo không được bảo vệ. Không để request step-up chỉ chứa account ID mà thiếu transaction binding; attacker có thể thử gắn yếu tố của mình vào login của nạn nhân.
+Never send OTP codes via logs, URLs, analytics, or unprotected notifications. Never allow a step-up request containing only an account ID without transaction binding; an attacker could attempt to attach their own factor to a victim's login.
 
-## 10. Rate limiting và chống tự động hóa
+## 10. Rate limiting and anti-automation
 
-Login endpoint là mục tiêu phổ biến của brute force, password spraying, credential stuffing, account enumeration và denial of service. Rate limiting phải phối hợp nhiều chiều:
+Login endpoints are common targets for brute force, password spraying, credential stuffing, account enumeration, and denial of service. Rate limiting must coordinate across multiple dimensions:
 
-| Chiều giới hạn | Mục đích | Hạn chế nếu dùng riêng |
+| Limit dimension | Purpose | Limitation if used alone |
 | --- | --- | --- |
-| Account/identifier | Hạn chế thử nhiều password vào một account | Attacker có thể khóa hoặc làm chậm nạn nhân |
-| IP/network/ASN | Giảm automation từ một nguồn | NAT, carrier, VPN và proxy khiến nhiều người dùng chung IP |
-| Device/session | Phát hiện hành vi lặp trên một client | Fingerprint có thể giả mạo hoặc thay đổi |
-| Tenant/client | Bảo vệ một tổ chức hoặc ứng dụng khỏi burst | Cần tránh một tenant làm ảnh hưởng tenant khác |
-| Global/service | Bảo vệ hạ tầng và credential store | Ngưỡng toàn cục quá thấp gây ảnh hưởng diện rộng |
-| Credential pair / risk cluster | Phát hiện password spraying hoặc credential stuffing | Cần bảo vệ dữ liệu và tránh lưu password thô |
+| Account/identifier | Limits password guesses against one account | Attackers can lock out or slow down the victim |
+| IP/network/ASN | Reduces automation from a single source | NAT, carriers, VPNs, and proxies cause many users to share an IP |
+| Device/session | Detects repeated behavior from one client | Fingerprints can be spoofed or changed |
+| Tenant/client | Protects an organization or app from bursts | Must prevent one tenant from impacting others |
+| Global/service | Protects infrastructure and the credential store | Too low a global threshold causes widespread impact |
+| Credential pair / risk cluster | Detects password spraying or credential stuffing | Must protect data and avoid storing raw passwords |
 
-Rate limit cần phân tán và nhất quán đủ để nhiều instance không vượt ngưỡng. Có thể kết hợp token bucket, sliding window, concurrency limit và progressive delay. Ngưỡng cần dựa trên traffic thật và có khả năng điều chỉnh theo tenant/endpoint.
+Rate limits must be distributed and consistent enough that multiple instances cannot exceed thresholds. Combine token buckets, sliding windows, concurrency limits, and progressive delays. Thresholds should be based on real traffic and tunable per tenant/endpoint.
 
-### CAPTCHA và bot challenge
+### CAPTCHA and bot challenges
 
-CAPTCHA hoặc bot challenge có thể tăng chi phí automation nhưng không phải xác thực danh tính. Nó có thể bị giải tự động, gây khó tiếp cận hoặc chặn người dùng hợp lệ. Chỉ áp dụng khi risk policy cần, có phương thức thay thế accessible và không dùng kết quả CAPTCHA thay cho credential verification.
+CAPTCHA or bot challenges can raise automation cost, but they are not identity authentication. They can be solved automatically, hurt accessibility, or block legitimate users. Apply them only when risk policy requires, provide accessible alternatives, and never substitute CAPTCHA success for credential verification.
 
-## 11. Error handling và response contract
+## 11. Error handling and response contracts
 
-Response nên giúp client tiếp tục đúng bước mà không tiết lộ dữ liệu nội bộ hoặc trạng thái account nhạy cảm.
+Responses should help the client proceed to the right step without leaking internal data or sensitive account states.
 
-| Tình huống | Phản hồi công khai gợi ý | Hành vi server |
+| Scenario | Suggested public response | Server behavior |
 | --- | --- | --- |
-| Request sai cấu trúc | 400 Bad Request | Không gọi credential verifier |
-| Thiếu CSRF/state hoặc transaction không hợp lệ | Lỗi request chung | Không xử lý credential; ghi reason code nội bộ |
-| Credential không hợp lệ | Thông báo đăng nhập chung | Tăng attempt/risk counter |
-| Cần MFA/step-up | Trả trạng thái transaction cần bước tiếp | Chưa tạo session hoàn chỉnh |
-| Transaction hết hạn/đã dùng | Yêu cầu bắt đầu lại | Từ chối replay |
-| Rate limit | 429 Too Many Requests và Retry-After nếu phù hợp | Throttle theo policy |
-| Account disabled/policy denied | Thông báo chung hoặc hướng dẫn hỗ trợ phù hợp | Không tạo session; không tiết lộ account state không cần thiết |
-| Backend/IdP tạm lỗi | Thông báo thử lại sau | Không fail-open; giữ trạng thái nhất quán |
-| Thành công | Redirect an toàn hoặc trả session/token | Rotate session ID, ghi audit |
+| Malformed request | 400 Bad Request | Do not call credential verifier |
+| Missing CSRF/state or invalid transaction | Generic request error | Do not process credentials; record internal reason code |
+| Invalid credential | Generic login message | Increment attempt/risk counter |
+| MFA/step-up required | Return transaction state needing next step | Do not issue a full session yet |
+| Expired/used transaction | Prompt to restart | Reject replay |
+| Rate limited | 429 Too Many Requests and Retry-After if appropriate | Throttle per policy |
+| Account disabled/policy denied | Generic message or appropriate support guidance | Do not create session; avoid leaking unnecessary account state |
+| Temporary backend/IdP error | Retry-later message | Do not fail-open; preserve consistent state |
+| Success | Safe redirect or return session/token | Rotate session ID, record audit |
 
-Không trả stack trace, SQL error, password hash, MFA state, public key metadata nội bộ hoặc chi tiết risk score cho client. Dùng error code nội bộ ổn định để hỗ trợ vận hành; response công khai có thể được gom nhóm để chống enumeration.
+Do not return stack traces, SQL errors, password hashes, MFA state, internal public key metadata, or risk score details to the client. Use stable internal error codes for operations; public responses may be grouped to prevent enumeration.
 
-## 12. Session issuance sau login
+## 12. Post-login session issuance
 
-Sau khi authentication decision thành công, server tạo session mới. Không tạo session authenticated khi mới nhận identifier, khi password đúng nhưng MFA chưa xong, hoặc khi passkey assertion chưa được xác minh đầy đủ.
+After a successful authentication decision, the server creates a new session. Never issue an authenticated session upon merely receiving an identifier, when a password is correct but MFA is pending, or when a passkey assertion is not fully verified.
 
-Đối với browser session:
+For browser sessions:
 
-- Rotate session ID sau login và sau khi tăng privilege/assurance.
-- Cookie session dùng Secure, HttpOnly, Path phù hợp và SameSite theo flow.
-- Đặt idle timeout và absolute timeout.
-- Gắn session với subject, tenant, authentication time và assurance context cần thiết.
-- Hủy hoặc giới hạn session pre-authentication sau khi login hoàn tất.
-- Có CSRF protection cho request dùng cookie tự động gửi.
-- Không đặt session ID hoặc bearer token trong URL.
+- Rotate the session ID after login and after privilege/assurance elevation.
+- Session cookies use Secure, HttpOnly, appropriate Path, and SameSite per the flow.
+- Set idle and absolute timeouts.
+- Bind the session to the required subject, tenant, authentication time, and assurance context.
+- Destroy or restrict pre-authentication sessions once login completes.
+- Enforce CSRF protection for requests that automatically carry cookies.
+- Never place session IDs or bearer tokens in URLs.
 
-Đối với API/native client:
+For API/native clients:
 
-- Cấp token qua flow phù hợp, không tạo token từ response của login endpoint tùy tiện nếu kiến trúc dùng OAuth/OIDC.
-- Giới hạn audience, scope và lifetime.
-- Lưu token theo khả năng bảo vệ của nền tảng.
-- Có refresh/revocation policy và xử lý logout.
+- Issue tokens through the proper flow; do not arbitrarily mint tokens from a login endpoint response if the architecture uses OAuth/OIDC.
+- Restrict audience, scope, and lifetime.
+- Store tokens according to platform security capabilities.
+- Maintain refresh/revocation policies and logout handling.
 
-Sau khi đăng nhập, authentication context cần được lưu đủ để quyết định step-up cho hành động nhạy cảm. Một phiên được xác thực bằng password đơn lẻ không nhất thiết đáp ứng yêu cầu của thao tác quản trị hoặc chuyển tiền.
+After sign-in, authentication context must be retained sufficiently to decide step-up for sensitive actions. A session authenticated with a single password does not necessarily satisfy requirements for administrative actions or funds transfers.
 
-## 13. Java/Spring: mô hình hóa login transaction
+## 13. Java/Spring: modeling a login transaction
 
-Ví dụ sau minh họa cách tách request DTO, transaction service và authentication service. Đây là pseudocode Java/Spring để giải thích trách nhiệm; cần điều chỉnh theo framework, session architecture và credential provider của ứng dụng.
+The following example illustrates separating the request DTO, transaction service, and authentication service. This is Java/Spring pseudocode to explain responsibilities; adapt it to your application's framework, session architecture, and credential provider.
 
 ~~~java
 record StartLoginRequest(
@@ -435,7 +435,7 @@ class LoginController {
 }
 ~~~
 
-Khi nhận credential:
+When receiving credentials:
 
 ~~~java
 AuthenticationResult submitPassword(
@@ -473,104 +473,104 @@ AuthenticationResult submitPassword(
 }
 ~~~
 
-Đoạn minh họa không bao gồm mọi chi tiết production. Cần bổ sung:
+This illustration does not cover every production detail. You also need to:
 
-- Xử lý account không tồn tại với password verifier giả có chi phí phù hợp để giảm timing enumeration.
-- Xóa password khỏi bộ nhớ sớm nhất có thể; không ghi vào log, exception hoặc telemetry.
-- Đảm bảo transaction consume và session issuance có tính nhất quán; tránh hai request cùng tạo hai session không mong muốn.
-- Xác minh CSRF/Origin, content length, request rate và client/tenant policy ở filter hoặc gateway phù hợp.
-- Dùng password hashing algorithm chuyên dụng và tham số đã benchmark; không dùng SHA-256 thuần cho password.
-- Xử lý lỗi dependency, retry và timeout mà không chuyển sang fail-open.
-- Dùng secret manager và session store được bảo vệ; không hardcode secret.
-- Phân quyền sau authentication vẫn là bước riêng.
+- Handle non-existent accounts with a dummy password verifier of appropriate cost to reduce timing enumeration.
+- Clear passwords from memory as soon as possible; do not write them to logs, exceptions, or telemetry.
+- Ensure transaction consumption and session issuance are consistent; prevent two requests from simultaneously creating two unwanted sessions.
+- Verify CSRF/Origin, content length, request rate, and client/tenant policy at an appropriate filter or gateway.
+- Use a dedicated password hashing algorithm with benchmarked parameters; do not use plain SHA-256 for passwords.
+- Handle dependency failures, retries, and timeouts without failing open.
+- Use a secret manager and protected session store; do not hardcode secrets.
+- Post-authentication authorization remains a separate step.
 
-## 14. Logging, audit và monitoring
+## 14. Logging, auditing, and monitoring
 
-Login request cần observability để phát hiện tấn công và chẩn đoán lỗi, nhưng log cũng là nơi dễ rò rỉ credential.
+Login requests require observability to detect attacks and diagnose errors, yet logs are also a common place for credential leaks.
 
-### Trường audit phù hợp
+### Appropriate audit fields
 
-| Trường | Mục đích |
+| Field | Purpose |
 | --- | --- |
-| Request/correlation ID | Liên kết các bước của cùng transaction |
-| Transaction reference | Tham chiếu login flow mà không chứa credential |
-| Client/tenant reference | Xác định ứng dụng và phạm vi |
-| Authentication method | Password, passkey, MFA hoặc federation |
+| Request/correlation ID | Links steps of the same transaction |
+| Transaction reference | References the login flow without containing credentials |
+| Client/tenant reference | Identifies the application and scope |
+| Authentication method | Password, passkey, MFA, or federation |
 | Outcome/reason code | Success, invalid credential, expired, throttled, step-up |
-| Timestamp/latency | Phân tích thời gian và clock issues |
-| Risk/policy version | Giải thích policy đã áp dụng |
-| Network/device signal reference | Điều tra ở mức cần thiết, có giới hạn retention |
-| Session reference | Nối login với session được cấp mà không log session secret |
+| Timestamp/latency | Analyzes timing and clock issues |
+| Risk/policy version | Explains which policy was applied |
+| Network/device signal reference | Investigation at the required level with limited retention |
+| Session reference | Links login to the issued session without logging session secrets |
 
-Không ghi password, OTP, recovery code, raw passkey assertion, access/refresh token, session cookie hoặc full Authorization header. Identifier có thể là PII; mask hoặc pseudonymize theo policy. Log truy cập phải được kiểm soát, bảo vệ integrity và có thời hạn lưu.
+Never log passwords, OTPs, recovery codes, raw passkey assertions, access/refresh tokens, session cookies, or full Authorization headers. Identifiers can be PII; mask or pseudonymize them per policy. Access to logs must be controlled, integrity-protected, and subject to retention limits.
 
-### Chỉ số nên theo dõi
+### Metrics to monitor
 
-- Login success/failure theo client, tenant, method và thời gian.
-- Invalid credential, unknown identifier pattern và account enumeration signal.
-- Password spraying/credential stuffing, rate-limit hit và bot challenge rate.
-- Passkey challenge expiry, origin mismatch, RP ID mismatch và signature failure.
-- MFA failure, push denial, OTP reuse và step-up completion.
-- Transaction abandoned, expired, duplicate consume và concurrent request.
-- Session issuance, session rotation failure và token/session revocation.
-- Latency/error rate của credential store, IdP, risk engine và session store.
+- Login success/failure by client, tenant, method, and time.
+- Invalid credential, unknown identifier patterns, and account enumeration signals.
+- Password spraying/credential stuffing, rate-limit hits, and bot challenge rates.
+- Passkey challenge expiry, origin mismatch, RP ID mismatch, and signature failures.
+- MFA failures, push denials, OTP reuse, and step-up completion.
+- Abandoned, expired, duplicate-consume, and concurrent transaction requests.
+- Session issuance, session rotation failures, and token/session revocations.
+- Latency/error rates of the credential store, IdP, risk engine, and session store.
 
-Không tạo metric label có giá trị identifier thô hoặc transaction ID không giới hạn; điều đó có thể gây lộ PII và cardinality explosion.
+Do not create metric labels containing raw identifier values or unbounded transaction IDs; that can expose PII and cause cardinality explosion.
 
-## 15. Ma trận kiểm thử login request
+## 15. Login request testing matrix
 
-| Kịch bản | Kết quả mong đợi |
+| Scenario | Expected result |
 | --- | --- |
-| Request hợp lệ khởi tạo transaction | Tạo transaction ngẫu nhiên, TTL rõ và phương thức theo server policy |
-| Client gửi client ID không được đăng ký | Từ chối, không tạo transaction |
-| Tenant hint không thuộc client | Từ chối hoặc yêu cầu chọn tenant theo policy |
-| Return path là URL ngoài allowlist | Từ chối hoặc thay bằng route mặc định an toàn |
-| Thiếu CSRF token hoặc Origin không hợp lệ trong browser flow | Từ chối trước khi xử lý credential |
-| Login transaction hết hạn | Yêu cầu bắt đầu lại |
-| Challenge đã tiêu thụ được gửi lại | Từ chối replay |
-| Hai request cùng transaction tới đồng thời | Chỉ một request được phép chuyển trạng thái |
-| Password sai hoặc identifier không tồn tại | Response công khai tương tự, không tiết lộ account existence |
-| Password đúng nhưng account cần MFA | Step-up; chưa tạo authenticated session |
-| Password request body quá lớn hoặc encoding sai | Từ chối trước credential verification |
-| Password xuất hiện trong log/trace | Redaction test phát hiện và ngăn ghi |
-| Passkey assertion có challenge sai/hết hạn | Từ chối |
-| Passkey assertion có origin hoặc RP ID sai | Từ chối |
-| Passkey signature sai hoặc credential đã thu hồi | Từ chối |
-| MFA code đã dùng hoặc transaction khác | Từ chối replay/cross-transaction |
-| Password spraying từ nhiều IP | Phát hiện theo account/cluster và throttle phù hợp |
-| Một IP dùng chung bởi nhiều người hợp lệ | Không khóa toàn bộ người dùng chỉ vì IP |
-| Backend credential store timeout | Không fail-open; response lỗi có kiểm soát |
-| Login thành công | Rotate session ID và cấp session theo policy |
-| Login thất bại | Không tạo session authenticated |
-| Session cookie thiếu Secure/HttpOnly theo policy | Security test thất bại |
-| Client gửi role hoặc mfaPassed giả | Không ảnh hưởng quyết định server |
+| Valid request starts transaction | Random transaction created with clear TTL and server-policy methods |
+| Client sends unregistered client ID | Rejected, no transaction created |
+| Tenant hint does not belong to client | Rejected or prompts tenant selection per policy |
+| Return path is a URL outside allowlist | Rejected or replaced with safe default route |
+| Missing CSRF token or invalid Origin in browser flow | Rejected before credential processing |
+| Login transaction expired | Prompts to restart |
+| Consumed challenge resubmitted | Replay rejected |
+| Two concurrent requests for the same transaction | Only one request may transition state |
+| Wrong password or non-existent identifier | Similar public response, no account existence leaked |
+| Correct password but account requires MFA | Step-up; authenticated session not yet created |
+| Password request body too large or invalid encoding | Rejected before credential verification |
+| Password appears in logs/traces | Redaction test detects and blocks logging |
+| Passkey assertion has wrong/expired challenge | Rejected |
+| Passkey assertion has wrong origin or RP ID | Rejected |
+| Passkey signature invalid or credential revoked | Rejected |
+| MFA code already used or from another transaction | Replay/cross-transaction rejected |
+| Password spraying from multiple IPs | Detected by account/cluster and throttled appropriately |
+| One IP shared by many legitimate users | Does not lock out all users based solely on IP |
+| Backend credential store timeout | Does not fail-open; controlled error response |
+| Login succeeded | Session ID rotated and session issued per policy |
+| Login failed | No authenticated session created |
+| Session cookie missing Secure/HttpOnly per policy | Security test fails |
+| Client sends forged role or mfaPassed | Does not affect server decision |
 
-### Tình huống thực hành
+### Practical scenario
 
-Một cổng nhân viên dùng endpoint POST đăng nhập với email và mật khẩu. API trả lỗi “email không tồn tại” nếu không tìm thấy account và “sai mật khẩu” nếu account tồn tại. Không có rate limit theo account; chỉ giới hạn theo IP. Sau khi password đúng, server tạo session ngay, rồi frontend mới yêu cầu OTP. Tham số return URL được nhận trực tiếp từ query và redirect sau login.
+An employee portal uses a POST login endpoint with email and password. The API returns “email does not exist” if the account is not found and “wrong password” if the account exists. There is no per-account rate limit; only IP-based limiting. Once the password is correct, the server creates a session immediately, and then the frontend asks for an OTP. The return URL parameter is taken directly from the query string and redirected to after login.
 
-**Yêu cầu:** chỉ ra rủi ro và thiết kế lại luồng.
+**Task:** identify the risks and redesign the flow.
 
-**Hướng giải:**
+**Solution approach:**
 
-1. Gom lỗi identifier không tồn tại và password sai thành phản hồi công khai chung; cân bằng timing bằng verifier giả khi account không tồn tại.
-2. Thêm rate limit đa chiều: account/identifier, IP/network, device/session, tenant và global; dùng progressive delay, không khóa account vĩnh viễn chỉ vì số lần sai.
-3. Tạo login transaction có ID khó đoán, TTL ngắn, CSRF binding và trạng thái one-time.
-4. Sau password đúng, chuyển transaction sang step-up; chỉ tạo session authenticated khi OTP/MFA hợp lệ và được ràng buộc cùng subject/transaction.
-5. Thay return URL tùy ý bằng route nội bộ hoặc allowlist redirect URI chính xác; xác minh trước khi redirect.
-6. Bảo vệ password bằng HTTPS, không log credential, giới hạn body và dùng password hashing phù hợp.
-7. Rotate session ID sau login, đặt cookie Secure/HttpOnly/SameSite và giữ CSRF protection cho request dựa trên cookie.
-8. Ghi audit reason code, theo dõi password spraying, enumeration, MFA abuse và session issuance.
+1. Consolidate non-existent identifier and wrong-password errors into a generic public response; balance timing with a dummy verifier when the account does not exist.
+2. Add multi-dimensional rate limiting: account/identifier, IP/network, device/session, tenant, and global; use progressive delays instead of permanent account lockout solely from failed attempts.
+3. Create a login transaction with an unpredictable ID, short TTL, CSRF binding, and one-time state.
+4. After a correct password, transition the transaction to step-up; create an authenticated session only once a valid OTP/MFA bound to the same subject/transaction is verified.
+5. Replace arbitrary return URLs with internal routes or an exact redirect URI allowlist; verify before redirecting.
+6. Protect passwords with HTTPS, avoid logging credentials, cap body size, and use proper password hashing.
+7. Rotate the session ID after login, set Secure/HttpOnly/SameSite cookies, and maintain CSRF protection for cookie-based requests.
+8. Audit reason codes and monitor password spraying, enumeration, MFA abuse, and session issuance.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-check questions
 
-1. **Login request có chứng minh người gửi là chủ account không?** Không. Nó chỉ khởi tạo/tiếp tục transaction; server phải xác minh credential hoặc assertion.
-2. **Vì sao cần login transaction?** Để ràng buộc challenge, state, subject, client và thời hạn; ngăn replay, trộn tab hoặc dùng kết quả của request khác.
-3. **Login CSRF là gì?** Attacker khiến nạn nhân đăng nhập vào account của attacker, làm nạn nhân vô tình thao tác hoặc lưu dữ liệu trong account đó.
-4. **state, nonce và PKCE có thay thế nhau không?** Không. Chúng bảo vệ các ràng buộc khác nhau trong OIDC authorization flow.
-5. **Vì sao response password sai và account không tồn tại nên tương tự?** Để giảm account enumeration qua nội dung, status, kích thước hoặc timing.
-6. **Có nên khóa account vĩnh viễn sau nhiều lần sai?** Không nên dùng như kiểm soát duy nhất vì attacker có thể gây DoS; kết hợp rate limit, delay, risk và recovery.
-7. **Khi nào tạo session authenticated?** Chỉ sau khi tất cả credential, MFA/step-up và policy bắt buộc hoàn tất.
-8. **Passkey login cần kiểm tra gì?** Challenge, origin, RP ID hash, chữ ký, credential mapping, user presence/verification và one-time transaction.
+1. **Does a login request prove the sender is the account owner?** No. It only initiates/continues a transaction; the server must verify a credential or assertion.
+2. **Why is a login transaction needed?** To bind challenge, state, subject, client, and expiry; preventing replay, cross-tab mixing, or using another request's outcome.
+3. **What is login CSRF?** An attacker forces a victim to log into the attacker's account, causing the victim to unwittingly act or save data in that account.
+4. **Do state, nonce, and PKCE replace one another?** No. They protect different bindings in the OIDC authorization flow.
+5. **Why should responses for wrong password and non-existent account be similar?** To reduce account enumeration via content, status, size, or timing.
+6. **Should an account be permanently locked after several failed attempts?** It should not be used as the sole control because attackers can cause DoS; combine rate limits, delays, risk, and recovery.
+7. **When should an authenticated session be created?** Only after all required credentials, MFA/step-up, and policies have completed.
+8. **What must passkey login verify?** Challenge, origin, RP ID hash, signature, credential mapping, user presence/verification, and one-time transaction.
 
-**Ghi nhớ:** Login request là điểm bắt đầu của một giao dịch xác thực. Hãy tạo transaction có TTL và one-time state, xác minh nguồn request và redirect, kiểm tra credential theo đúng phương thức, chống enumeration/brute force/replay, gắn MFA với cùng subject và chỉ cấp session sau khi policy hoàn tất. Mọi quyết định tin cậy phải được tạo ở server; dữ liệu do client tự khai không thể thay thế bằng chứng xác thực.
+**Key takeaway:** A login request is the starting point of an authentication transaction. Create a transaction with a TTL and one-time state, verify request origin and redirects, validate credentials according to the method, defend against enumeration/brute force/replay, bind MFA to the same subject, and issue a session only after policies complete. All trust decisions must be made on the server; client-asserted data cannot replace authentication proof.

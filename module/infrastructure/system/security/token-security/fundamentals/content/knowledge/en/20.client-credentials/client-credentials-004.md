@@ -1,96 +1,96 @@
 # Service identity without end user
 
-Trong kiến trúc microservices, không phải mọi lời gọi API đều bắt đầu từ một người dùng đang đăng nhập. Một dịch vụ có thể cần lấy dữ liệu tồn kho định kỳ, thực thi tác vụ nền, đồng bộ báo cáo hoặc gọi một dịch vụ nội bộ khác **bằng danh tính của chính dịch vụ đó**. OAuth 2.0 **Client Credentials Grant** được thiết kế cho tình huống client truy cập tài nguyên **trong phạm vi quyền của chính client** hoặc theo một thỏa thuận ủy quyền có thể được biểu diễn bởi chính danh tính client — **không cần có end user ở thời điểm cấp token**.
+In microservices architectures, not every API call starts from a logged-in user. A service may need to fetch inventory data periodically, execute background tasks, synchronize reports, or call another internal service **using that service's own identity**. The OAuth 2.0 **Client Credentials Grant** is designed for scenarios where a client accesses resources **within the client's own permissions** or under an authorization arrangement representable by the client's identity itself — **without needing an end user at token issuance time**.
 
-Ví dụ: `billing-worker` gọi `invoice-api` để lấy các hóa đơn đến hạn. Authorization server (AS) xác thực `billing-worker` là **một client được đăng ký**, kiểm tra nó được phép sử dụng grant và scope nào, rồi cấp **access token** dành cho `invoice-api`. Resource server (RS) xác minh token và chính sách trước khi trả dữ liệu. Token không tuyên bố một nhân viên cụ thể đã đăng nhập chỉ vì request do một chương trình tự động tạo ra.
+For example: `billing-worker` calls `invoice-api` to retrieve due invoices. The authorization server (AS) authenticates `billing-worker` as **a registered client**, checks which grants and scopes it is allowed to use, and issues an **access token** intended for `invoice-api`. The resource server (RS) verifies the token and policy before returning data. The token does not claim a specific employee logged in merely because the request was initiated by an automated program.
 
-**Mô hình cần nhớ:**
+**Model to remember:**
 
 ```text
-Không có end user tương tác
+No interactive end user
 
 billing-worker --(client authentication)--> Authorization Server
                                                |
-                          kiểm tra client, grant, scope, resource
+                          check client, grant, scope, resource
                                                |
                                                v
-                           access token cho invoice-api
+                           access token for invoice-api
                                                |
                                                v
 billing-worker --(Bearer access token)--> invoice-api
                                                |
-                                  kiểm tra token + API policy
+                                  check token + API policy
                                                |
                                                v
-                                     Cho phép hoặc từ chối
+                                         Allow or deny
 ```
 
-**Điểm cốt lõi:** một access token của `client_credentials` đại diện cho **service principal / workload identity theo mô hình của AS**, không tự đại diện cho user A hoặc user B. Khi API cần biết **người dùng cuối nào** đã cho phép thao tác, phải dùng cơ chế ủy quyền/delegation phù hợp; **không được tự gắn `sub=user-123` hoặc `user_id` tùy ý** vào token của dịch vụ để tạo ra quyền thay người dùng.
+**Core point:** a `client_credentials` access token represents a **service principal / workload identity under the AS's model**, and does not automatically represent user A or user B. When an API needs to know **which end user** authorized an operation, an appropriate delegation mechanism must be used; **never inject an arbitrary `sub=user-123` or `user_id`** into a service token to fabricate permissions on a user's behalf.
 
-Bài thuộc chương **Client credentials** của module **SECURITY_TOKEN_SECURITY_FUNDAMENTALS**: tìm hiểu mô hình tin cậy và vòng đời token JWT/opaque, access/refresh token, xác thực, phân quyền và OAuth 2.0/OIDC; phát hành, kiểm tra claims, scope, audience, lưu trữ, thu hồi và phòng chống đánh cắp/phát lại token. Trọng tâm là **service identity không có end user**, các ranh giới tin cậy, cấp và sử dụng access token giữa máy với máy (*machine-to-machine*, M2M).
+This lesson belongs to the **Client credentials** chapter of the **SECURITY_TOKEN_SECURITY_FUNDAMENTALS** module: exploring trust models and token lifecycles for JWT/opaque tokens, access/refresh tokens, authentication, authorization, and OAuth 2.0/OIDC; issuance, claim verification, scope, audience, storage, revocation, and preventing token theft/replay. The focus is **service identity without an end user**, trust boundaries, and issuing and using access tokens *machine-to-machine* (M2M).
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích khi nào dùng **Client Credentials Grant** và vì sao flow này **không yêu cầu user-agent redirect, authorization code hoặc người dùng đăng nhập**.
-2. Phân biệt **OAuth client identity**, **service principal**, **workload identity**, **end-user identity** và **authorization grant**.
-3. Mô tả cách client gửi **POST `application/x-www-form-urlencoded` UTF-8** tới token endpoint, xác thực bằng cơ chế được AS đăng ký và nhận access token.
-4. Phân biệt `client_id`, client secret/private key/chứng chỉ, `sub`, `client_id` claims, scope, audience và quyền nghiệp vụ.
-5. Giải thích vì sao access token `client_credentials` có thể là **JWT** hoặc **opaque**, và vì sao API phải xác minh đúng token type, issuer, audience, thời hạn và authorization policy.
-6. Thiết kế quyền tối thiểu cho service-to-service, đặc biệt ở môi trường multi-tenant và thao tác nhạy cảm.
-7. Sử dụng ví dụ Java/Spring Security OAuth2 Client và Resource Server để thực hiện/kiểm tra lời gọi dịch vụ đúng vai trò.
-8. Phân biệt service token với **user-delegated token**, OAuth Token Exchange và trường hợp **on-behalf-of**.
-9. Bảo vệ và xoay vòng client credentials, access token, log, token cache; xử lý lỗi AS/RS và tình huống lộ khóa.
-10. Xây dựng ma trận kiểm thử chống nhầm danh tính, token substitution, sai audience, vượt scope và replay.
+1. Explain when to use the **Client Credentials Grant** and why this flow **does not require user-agent redirects, authorization codes, or user login**.
+2. Distinguish **OAuth client identity**, **service principal**, **workload identity**, **end-user identity**, and **authorization grant**.
+3. Describe how a client sends **POST `application/x-www-form-urlencoded` UTF-8** to the token endpoint, authenticates using the method registered with the AS, and receives an access token.
+4. Distinguish `client_id`, client secret/private key/certificate, `sub`, `client_id` claims, scope, audience, and business permissions.
+5. Explain why a `client_credentials` access token may be **JWT** or **opaque**, and why the API must verify the exact token type, issuer, audience, expiration, and authorization policy.
+6. Design least privilege for service-to-service calls, especially in multi-tenant environments and sensitive operations.
+7. Use Java/Spring Security OAuth2 Client and Resource Server examples to perform/verify service calls in the proper roles.
+8. Distinguish a service token from a **user-delegated token**, OAuth Token Exchange, and **on-behalf-of** cases.
+9. Protect and rotate client credentials, access tokens, logs, and token caches; handle AS/RS errors and key compromises.
+10. Build a test matrix against identity confusion, token substitution, wrong audience, scope escalation, and replay.
 
-## 2. Bốn vai trò OAuth 2.0 trong trường hợp M2M
+## 2. The four OAuth 2.0 roles in an M2M scenario
 
-OAuth 2.0 định nghĩa bốn vai trò; không phải vai trò nào cũng xuất hiện như một **con người riêng biệt** trong Client Credentials Grant.
+OAuth 2.0 defines four roles; not every role appears as a **distinct human being** in the Client Credentials Grant.
 
-| Vai trò | Trong một flow có người dùng | Trong Client Credentials M2M |
+| Role | In a user-facing flow | In Client Credentials M2M |
 | --- | --- | --- |
-| **Resource owner** | Có thể là người dùng kiểm soát dữ liệu cá nhân | Có thể là tổ chức/hệ thống sở hữu tài nguyên; không cần user tương tác |
-| **Client** | Web/mobile app thay mặt người dùng theo grant | **Dịch vụ hoặc job** xin access token bằng quyền của chính nó |
-| **Authorization server (AS)** | Xử lý authentication/consent/grant rồi phát token | **Xác thực client** và kiểm tra policy của service principal trước khi phát token |
-| **Resource server (RS)** | API nhận access token và kiểm tra quyền | API kiểm tra token M2M, quyền dịch vụ và policy tài nguyên |
+| **Resource owner** | May be a user controlling personal data | May be the organization/system owning the resource; no interactive user required |
+| **Client** | Web/mobile app acting on behalf of a user per grant | **Service or job** requesting an access token under its own permissions |
+| **Authorization server (AS)** | Handles authentication/consent/grant and issues tokens | **Authenticates client** and checks service principal policies before issuing tokens |
+| **Resource server (RS)** | API receiving access tokens and checking permissions | API checking M2M token, service permissions, and resource policies |
 
-**Không có bước hỏi người dùng cấp consent trong flow điển hình của Client Credentials.** Thay vào đó, một quản trị viên, quy trình provisioning hoặc policy tin cậy đã định nghĩa client nào được phép gọi API, scope/resource nào, giới hạn môi trường và điều kiện bảo mật. AS không được tự động cấp tất cả các scope chỉ vì client chứng minh được danh tính.
+**There is no interactive user consent prompt in a typical Client Credentials flow.** Instead, an administrator, provisioning pipeline, or trust policy pre-defines which clients may call which APIs, which scopes/resources, environment boundaries, and security conditions. The AS must never automatically grant all scopes merely because the client proved its identity.
 
-### 2.1. Không có browser redirect hoặc PKCE authorization code
+### 2.1. No browser redirect or PKCE authorization code
 
-Client Credentials Grant không dựa vào **authorization code** được gửi qua trình duyệt. Vì vậy flow này thông thường:
+The Client Credentials Grant does not rely on an **authorization code** delivered via a browser. Consequently, this flow typically has:
 
-- **Không có `/authorize` qua user-agent**.
-- **Không cần `redirect_uri`, `state`, `code_verifier` hay `code_challenge`**.
-- **Không có bước đăng nhập end user/consent tương tác trong giao dịch token request**.
-- **Không có `nonce` OIDC cho ID token chỉ để chứng minh người dùng đăng nhập**.
+- **No `/authorize` via a user-agent**.
+- **No `redirect_uri`, `state`, `code_verifier`, or `code_challenge`**.
+- **No end-user login/interactive consent step within the token request transaction**.
+- **No OIDC `nonce` for an ID token merely to prove a user logged in**.
 
-PKCE bảo vệ **Authorization Code Flow**, không phải một kỹ thuật thêm vào Client Credentials để thay client authentication. Cách an toàn của M2M là **xác thực client thích hợp, cấp quyền tối thiểu, kiểm tra audience/scope, giữ credential an toàn và có cơ chế thu hồi**.
+PKCE protects the **Authorization Code Flow**, not a technique tacked onto Client Credentials to replace client authentication. Security in M2M comes from **appropriate client authentication, least-privilege permissions, audience/scope verification, secure credential storage, and revocation capabilities**.
 
-### 2.2. Các tác vụ phù hợp
+### 2.2. Appropriate tasks
 
-- Worker định kỳ `billing-worker` truy cập `invoice-api` với scope `invoices:read`.
-- Dịch vụ `inventory-sync` cập nhật tồn kho trên `catalog-api` theo quyền dành cho workload.
-- CI/CD bot được cấp quyền giới hạn để công bố artifact lên một API triển khai.
-- Job đối soát chạy theo lịch và gọi API theo chính sách của tổ chức.
-- Dịch vụ quan sát vận hành yêu cầu telemetry từ một API cho phép client của nó.
+- Scheduled worker `billing-worker` accessing `invoice-api` with `invoices:read` scope.
+- Service `inventory-sync` updating stock on `catalog-api` under workload permissions.
+- CI/CD bot granted bounded permissions to publish artifacts to a deployment API.
+- Reconciliation job running on a schedule and calling APIs per organizational policy.
+- Observability service requesting telemetry from an API authorized for its client.
 
-**Không phù hợp** khi một request thực chất phải được ủy quyền **theo danh tính/ngữ cảnh của người dùng cuối** nhưng developer muốn “bỏ qua login cho tiện”. Ví dụ đọc hồ sơ cá nhân hay tạo giao dịch tài chính theo user thường cần user-delegated authorization hoặc mô hình ủy quyền dịch vụ được định nghĩa rõ, không chỉ client credentials với quyền quá rộng.
+**Inappropriate** when a request actually requires authorization **under an end user's identity/context** yet a developer wants to "skip login for convenience." Reading personal profiles or initiating financial transactions for a user generally requires user-delegated authorization or a well-defined service delegation model, not just overly broad client credentials.
 
-## 3. Service identity: “ai đang gọi” và “thay mặt ai” là hai câu hỏi
+## 3. Service identity: "who is calling" and "on whose behalf" are two separate questions
 
-Trong hệ thống phân tán, có thể tồn tại nhiều lớp danh tính:
+In distributed systems, multiple layers of identity can exist:
 
-1. **Workload/process identity:** instance, pod, job hoặc service account đang chạy code.
-2. **OAuth client identity:** `client_id` và credential/khóa/chứng chỉ được đăng ký tại AS.
-3. **Service principal:** chủ thể quyền mà AS/authorization policy gắn với OAuth client hoặc workload.
-4. **End-user identity:** tài khoản người dùng thực, chỉ có khi flow/nguồn đáng tin đã xác thực và biểu diễn đúng.
-5. **Actor/delegation context:** trong các hệ thống có ủy quyền, token có thể biểu diễn người dùng/actor theo một profile được kiểm tra đầy đủ.
+1. **Workload/process identity:** the instance, pod, job, or service account executing code.
+2. **OAuth client identity:** the `client_id` and credential/key/certificate registered at the AS.
+3. **Service principal:** the permission subject that the AS/authorization policy associates with the OAuth client or workload.
+4. **End-user identity:** an actual user account, present only when a trusted flow/source has authenticated and represented it accurately.
+5. **Actor/delegation context:** in systems supporting delegation, a token may represent the user/actor per a thoroughly validated profile.
 
-**Những danh tính này không tự đồng nhất.** Một pod tên `payments-worker-17` không chứng minh nó là OAuth client `payments-worker` nếu không có khóa/ràng buộc đáng tin; `client_id` do request tự khai cũng không phải credential. Một dịch vụ đã xác thực **không có nghĩa** nó tự mang quyền của tất cả người dùng.
+**These identities are not automatically identical.** A pod named `payments-worker-17` does not prove it is the OAuth client `payments-worker` without a trusted key/binding; a self-declared `client_id` in a request is not a credential either. An authenticated service **does not mean** it inherently carries the permissions of all users.
 
-### 3.1. Ví dụ phân biệt identity và authorization
+### 3.1. Example separating identity and authorization
 
 ```text
 Authenticated client:
@@ -99,7 +99,7 @@ Authenticated client:
 Issued access token:
   audience = analytics-api
   scopes = reports:aggregate
-  token subject = service principal (theo profile của AS)
+  token subject = service principal (per AS profile)
 
 Not asserted:
   end_user = "Alice"
@@ -107,18 +107,18 @@ Not asserted:
   owner_of_any_customer_record = reports-service
 ```
 
-API `analytics-api` có thể cho service tạo báo cáo tổng hợp theo policy. Nhưng API **không được suy ra** client `reports-service` sở hữu mọi dữ liệu cá nhân hoặc có quyền sửa hồ sơ bất kỳ.
+The `analytics-api` may let the service generate aggregate reports per policy. However, the API **must not infer** that `reports-service` owns all personal data or is permitted to modify any profile.
 
-### 3.2. Authentication khác authorization
+### 3.2. Authentication differs from authorization
 
-- **Client authentication:** AS xác minh client thực sự có credential/khóa/chứng chỉ được chấp nhận.
-- **Grant authorization:** AS quyết định client có được dùng `client_credentials` và xin scope/resource đó không.
-- **Token validation:** RS xác minh access token do AS tin cậy phát cho **RS hiện tại**.
-- **Resource authorization:** RS áp dụng policy trên thao tác/đối tượng cụ thể, ví dụ dịch vụ chỉ được đọc dữ liệu của một tổ chức.
+- **Client authentication:** AS verifies the client actually holds an accepted credential/key/certificate.
+- **Grant authorization:** AS decides whether the client may use `client_credentials` and request that scope/resource.
+- **Token validation:** RS verifies the access token issued by a trusted AS for **the current RS**.
+- **Resource authorization:** RS enforces policy on a specific operation/object, e.g., the service may only read one organization's data.
 
-Ngay cả khi ba bước đầu thành công, một giao dịch có thể bị **403 Forbidden** vì policy tài nguyên không cho phép.
+Even when the first three steps succeed, a transaction may still receive **403 Forbidden** because resource policy disallows it.
 
-## 4. Luồng Client Credentials đầy đủ
+## 4. Full Client Credentials flow
 
 ```mermaid
 sequenceDiagram
@@ -126,32 +126,32 @@ sequenceDiagram
     participant AS as Authorization Server
     participant RS as invoice-api / Resource Server
     S->>AS: POST /token, grant_type=client_credentials + client auth
-    AS->>AS: Xác thực client, kiểm grant, scope, resource
+    AS->>AS: Authenticate client, check grant, scope, resource
     AS-->>S: JSON access_token, token_type, expires_in, scope
     S->>RS: GET /invoices/due + Authorization: Bearer access_token
     RS->>RS: Validate issuer, audience, expiry, token type, scope
-    RS->>RS: Policy trên account/tenant và tài nguyên
-    RS-->>S: 200 data hoặc 401/403
+    RS->>RS: Policy on account/tenant and resource
+    RS-->>S: 200 data or 401/403
 ```
 
-Luồng cơ bản:
+Basic flow:
 
-1. **Provisioning:** tổ chức đăng ký một client/service principal tại AS, cấp quyền `client_credentials` và policy scope/audience/tenant phù hợp.
-2. **Credential:** service nhận bí mật/khóa/chứng chỉ qua một kênh quản lý an toàn, không từ source code công khai.
-3. **Request:** service gửi `POST` tới token endpoint qua TLS với `grant_type=client_credentials` và **client authentication**.
-4. **AS xác minh:** client identity, trạng thái client, grant được phép, quyền yêu cầu scope/resource, rate limit, điều kiện mTLS/private_key_jwt nếu áp dụng.
-5. **AS phát token:** access token JWT hoặc opaque, có audience/scope, issuer, expiry và metadata phù hợp profile.
-6. **Service gọi RS:** truyền access token đúng API qua `Authorization: Bearer` hoặc cơ chế sender-constrained được profile quy định.
-7. **RS quyết định:** chỉ xử lý API khi token hợp lệ **và** policy nghiệp vụ cho phép.
-8. **Vòng đời:** service có thể tái sử dụng access token còn hợp lệ trong cache an toàn, xin token mới khi cần; khóa client và token phải có khả năng quản lý/thu hồi.
+1. **Provisioning:** the organization registers a client/service principal at the AS, granting `client_credentials` permission and appropriate scope/audience/tenant policies.
+2. **Credential:** the service receives its secret/key/certificate via a secure management channel, never from public source code.
+3. **Request:** the service sends a `POST` to the token endpoint over TLS with `grant_type=client_credentials` and **client authentication**.
+4. **AS verification:** client identity, client status, permitted grant, permission to request scope/resource, rate limits, and mTLS/`private_key_jwt` conditions if applicable.
+5. **AS issues token:** JWT or opaque access token containing audience/scope, issuer, expiry, and profile-appropriate metadata.
+6. **Service calls RS:** sends the access token to the right API via `Authorization: Bearer` or a profile-mandated sender-constrained mechanism.
+7. **RS decides:** processes the API call only when the token is valid **and** business policy permits it.
+8. **Lifecycle:** the service may reuse a still-valid access token in a secure cache, requesting a new one when needed; client keys and tokens must be manageable and revocable.
 
-Không có authorization code hay refresh token bắt buộc trong flow này. Mỗi bước liên quan credential cần **TLS** và không được ghi raw token/secret vào log.
+No authorization code or mandatory refresh token exists in this flow. Every step involving credentials requires **TLS** and must never write raw tokens/secrets to logs.
 
 ## 5. Token request: `POST` form-urlencoded
 
-Theo **RFC 6749 `4.4**, Client Credentials Grant gửi yêu cầu token bằng **HTTP POST** với `grant_type=client_credentials` trong **`application/x-www-form-urlencoded` UTF-8**.
+Per **RFC 6749 §4.4**, the Client Credentials Grant sends a token request via **HTTP POST** with `grant_type=client_credentials` in **`application/x-www-form-urlencoded` UTF-8**.
 
-Ví dụ với client authentication dùng HTTP Basic:
+Example with client authentication using HTTP Basic:
 
 ```http
 POST /oauth2/token HTTP/1.1
@@ -163,40 +163,40 @@ Accept: application/json
 grant_type=client_credentials&scope=invoices%3Aread
 ```
 
-`<CLIENT_AUTH_PLACEHOLDER>` là giá trị minh họa, **không phải credential thật**. Với confidential client dùng Basic, phần header chứa định danh và bí mật của client đã được encode theo quy tắc OAuth; Base64 **không phải mã hóa bảo mật**.
+`<CLIENT_AUTH_PLACEHOLDER>` is an illustrative value, **not a real credential**. For confidential clients using Basic, the header carries the client's identifier and secret encoded per OAuth rules; Base64 **is not security encryption**.
 
-### 5.1. Các tham số quan trọng
+### 5.1. Key parameters
 
-| Vị trí | Trường | Ý nghĩa |
+| Location | Field | Meaning |
 | --- | --- | --- |
-| HTTP method | `POST` | Token exchange; không dùng GET để chứa client secret |
-| Request header | `Content-Type: application/x-www-form-urlencoded` | Định dạng request body, không phải JSON |
-| Body | `grant_type=client_credentials` | Chọn grant theo RFC 6749 |
-| Body | `scope` (tùy chọn) | Scope client yêu cầu, **không tự cấp quyền** |
-| Body | `resource` (nếu AS hỗ trợ RFC 8707) | Resource server dự kiến; AS phải xét policy |
-| Client authentication | Basic, `private_key_jwt`, mTLS... | Chứng minh danh tính client theo registration |
+| HTTP method | `POST` | Token exchange; do not use GET to carry client secrets |
+| Request header | `Content-Type: application/x-www-form-urlencoded` | Request body format, not JSON |
+| Body | `grant_type=client_credentials` | Selects grant per RFC 6749 |
+| Body | `scope` (optional) | Scope requested by client, **does not self-grant permissions** |
+| Body | `resource` (if AS supports RFC 8707) | Intended resource server; AS must evaluate policy |
+| Client authentication | Basic, `private_key_jwt`, mTLS... | Proves client identity per registration |
 
-Trong request client credentials đơn giản, **không gửi** `username`, `password` của người dùng, `authorization_code`, `code_verifier`, `redirect_uri` hay `refresh_token`. Những tham số đó thuộc các flow/mục đích khác.
+In a plain client credentials request, **do not send** user `username`/`password`, `authorization_code`, `code_verifier`, `redirect_uri`, or `refresh_token`. Those parameters belong to other flows/purposes.
 
-### 5.2. Scope dùng đúng form encoding
+### 5.2. Proper form encoding for scope
 
-Ví dụ yêu cầu hai scope:
+Example requesting two scopes:
 
 ```text
 grant_type=client_credentials&scope=invoices%3Aread+invoices%3Aexport
 ```
 
-Sau **form decode UTF-8 một lần**, `scope` là:
+After **a single UTF-8 form decode**, `scope` is:
 
 ```text
 invoices:read invoices:export
 ```
 
-Các scope trong OAuth thường được phân tách bởi dấu cách. `+` trong form đại diện dấu cách; nếu giá trị thật chứa dấu `+`, phải encode thành `%2B`. Không ghép chuỗi body chứa secret bằng thủ thuật encoding tự viết; dùng SDK/form encoder chuẩn.
+Scopes in OAuth are typically space-separated. `+` in form encoding represents a space; if a real value contains `+`, it must be encoded as `%2B`. Never assemble bodies containing secrets using custom encoding hacks; use standard SDKs/form encoders.
 
-### 5.3. Resource Indicator theo RFC 8707
+### 5.3. Resource Indicator per RFC 8707
 
-Nếu AS hỗ trợ tham số `resource`:
+If the AS supports the `resource` parameter:
 
 ```text
 grant_type=client_credentials
@@ -204,11 +204,11 @@ grant_type=client_credentials
 &resource=https%3A%2F%2Fapi.example.test%2Finvoices
 ```
 
-Các dòng chỉ được tách để đọc; form thực tế là **một chuỗi các cặp `name=value` nối bằng `&`**. Yêu cầu `resource` **không tự tạo** audience hoặc quyền. AS phải phê duyệt resource và phát token phù hợp; RS xác minh `aud`/resource binding ở token hoặc introspection.
+Line breaks are for readability only; the actual form is **a single string of `name=value` pairs joined by `&`**. Requesting `resource` **does not automatically create** an audience or permission. The AS must approve the resource and issue an appropriate token; the RS verifies `aud`/resource binding in the token or via introspection.
 
-### 5.4. JSON là định dạng token response, không phải request
+### 5.4. JSON is the token response format, not the request
 
-Một response minh họa:
+An illustrative response:
 
 ```http
 HTTP/1.1 200 OK
@@ -224,26 +224,26 @@ Pragma: no-cache
 }
 ```
 
-Đây là **placeholder**, không phải access token hợp lệ. `expires_in=600` là ví dụ, **không phải thời hạn bắt buộc**. Thời hạn thực tế do AS policy quyết định. Token có thể ở dạng JWT hoặc opaque; client **không nên dựa vào việc decode access token để tự xác định quyền** thay vì dùng token response/authorization contract.
+This is a **placeholder**, not a valid access token. `expires_in=600` is an example, **not a mandatory lifetime**. Actual lifetime is set by AS policy. The token may be JWT or opaque; the client **should not rely on decoding the access token to self-determine permissions** instead of using the token response/authorization contract.
 
-### 5.5. Không mặc định phát refresh token
+### 5.5. Do not issue refresh tokens by default
 
-**RFC 6749 `4.4.3 nêu rằng refresh token SHOULD NOT được bao gồm trong response của Client Credentials Grant.** Điều đó phù hợp với việc service có thể **xác thực lại bằng client credential** khi cần access token mới, thay vì sử dụng refresh token đại diện một phiên người dùng.
+**RFC 6749 §4.4.3 states that a refresh token SHOULD NOT be included in a Client Credentials Grant response.** That matches the fact that the service can **re-authenticate with its client credential** when needing a new access token, rather than using a refresh token representing a user session.
 
-Điều này là **SHOULD NOT**, không phải phát biểu rằng mọi extension/provider trên thế giới tuyệt đối không thể cấp refresh token cho client credentials. Khi AS có hành vi đặc biệt, cần kiểm tra profile và threat model; **không thiết kế client M2M mặc định dựa vào refresh token**.
+This is **SHOULD NOT**, not an assertion that no extension/provider in the world could ever issue a refresh token for client credentials. When an AS has special behavior, inspect the profile and threat model; **do not design M2M clients to depend on refresh tokens by default**.
 
-## 6. Chỉ client phù hợp mới được sử dụng Client Credentials
+## 6. Only eligible clients may use Client Credentials
 
-Theo RFC 6749, **Client Credentials Grant được sử dụng bởi confidential clients**. Confidential client có khả năng bảo vệ credential hoặc dựa vào cơ chế client authentication tương đương theo profile.
+Per RFC 6749, **the Client Credentials Grant is used by confidential clients**. A confidential client can protect its credentials or rely on an equivalent client authentication mechanism per profile.
 
-### 6.1. Public client không thể giữ bí mật chia sẻ
+### 6.1. Public clients cannot keep shared secrets
 
-Một SPA có source JavaScript gửi tới browser, hoặc một ứng dụng mobile bán công khai, không thể giữ một `client_secret` nhúng trong bundle như bí mật chỉ chủ ứng dụng biết.
+An SPA delivering JavaScript source to a browser, or a publicly distributed mobile app, cannot keep a `client_secret` embedded in its bundle as a secret known only to the app owner.
 
 **Anti-pattern:**
 
 ```javascript
-// SAI: client secret lộ cho mọi người tải ứng dụng.
+// WRONG: client secret is exposed to everyone downloading the app.
 const clientId = "backend-service";
 const clientSecret = "REPLACE_WITH_REAL_SECRET_IN_PRODUCTION";
 fetch("https://id.example.test/oauth2/token", {
@@ -252,53 +252,53 @@ fetch("https://id.example.test/oauth2/token", {
 });
 ```
 
-Mọi người có thể xem bundle, proxy network request hoặc giải mã ứng dụng để lấy secret. CORS không chứng minh ai đang gọi; Origin header cũng không phải client authentication.
+Anyone can inspect the bundle, proxy network requests, or decompile the app to extract the secret. CORS does not prove who is calling; the `Origin` header is not client authentication either.
 
-**Cách đúng:** backend/BFF hoặc workload server giữ credential; browser/mobile cần quyền theo người dùng thì dùng Authorization Code + PKCE, và/hoặc backend có policy rõ ràng cho những tác vụ M2M được phép.
+**Right approach:** a backend/BFF or workload server holds credentials; when browser/mobile needs user-scoped permissions, use Authorization Code + PKCE, and/or have the backend enforce clear policies for permitted M2M tasks.
 
-### 6.2. Không dùng tên service làm bằng chứng danh tính
+### 6.2. Do not use a service name as proof of identity
 
-Ví dụ:
+Example:
 
 ```text
 client_id=orders-service
 ```
 
-`client_id` là **định danh** để chọn cấu hình AS. Một request tự khai `client_id` không đủ chứng minh người gửi thật sự là `orders-service`. Cần xác thực bằng credential/khóa/chứng chỉ đã đăng ký, hoặc cơ chế workload identity federation đã được AS tin cậy theo profile.
+`client_id` is an **identifier** to select AS configuration. A request merely claiming `client_id` does not prove the sender is genuinely `orders-service`. Authentication requires a registered credential/key/certificate, or workload identity federation trusted by the AS per profile.
 
-### 6.3. Service account trong cloud và OAuth client registration
+### 6.3. Cloud service accounts and OAuth client registration
 
-Một workload có thể được cloud platform cấp **workload identity** hoặc chứng thư ngắn hạn. AS có thể thiết lập **federation** để chấp nhận assertion từ nền tảng tin cậy và ánh xạ nó sang service principal, giảm phụ thuộc client secret tĩnh.
+A workload may be issued a **workload identity** or short-lived credential by its cloud platform. The AS can establish **federation** to accept assertions from a trusted platform and map them to a service principal, reducing reliance on static client secrets.
 
-Tuy nhiên **service account name, Kubernetes service account, SPIFFE ID, OAuth client ID và JWT `sub`** không phải các chuỗi mặc định luôn tương đương. Hệ thống phải xác định và xác minh **quan hệ ánh xạ danh tính được cấu hình**, không chỉ khớp tên bằng string.
+However, **service account names, Kubernetes service accounts, SPIFFE IDs, OAuth client IDs, and JWT `sub` values** are not by default interchangeable strings. The system must define and verify **configured identity mappings**, rather than matching names via raw strings.
 
-## 7. Client authentication: so sánh các phương thức
+## 7. Client authentication: comparing methods
 
-AS xác thực **client** trước khi quyết định cấp access token. Các lựa chọn khác nhau về vận hành và rủi ro:
+The AS authenticates the **client** before deciding whether to issue an access token. Choices differ in operations and risk:
 
-| Phương thức | Bằng chứng | Đặc điểm/rủi ro | Phù hợp khi |
+| Method | Proof | Characteristics/risks | Suitable when |
 | --- | --- | --- | --- |
-| **`client_secret_basic`** | Client ID + secret qua HTTP Basic | Dễ tích hợp nhưng secret chia sẻ có thể bị sao chép; phải rotate và giữ kín | Backend kín, môi trường được kiểm soát |
-| **`client_secret_post`** | Secret trong form body | Secret dễ lộ nếu log request body; không phải lựa chọn ưu tiên so với Basic theo RFC 6749 | Tương thích khi được AS hỗ trợ và đánh giá |
-| **`private_key_jwt`** | JWT assertion ký bởi khóa riêng client | AS xác minh khóa công khai; cần quản lý `aud`, `exp`, `jti`, chống replay | Service kiểm soát khóa ký tốt |
-| **mTLS client authentication** | Client certificate trong TLS | Có thể dùng PKI/certificate rotation; cần cấu hình trust store/termination đúng | Dịch vụ có hạ tầng chứng chỉ |
-| **Workload identity federation** | Assertion từ một trusted workload identity provider | Ít secret dài hạn, nhưng trust config/audience/subject mapping cần chặt | Cloud/Kubernetes hoặc hạ tầng hỗ trợ |
+| **`client_secret_basic`** | Client ID + secret via HTTP Basic | Easy integration, though shared secret can be copied; must rotate and guard | Closed backend, controlled environment |
+| **`client_secret_post`** | Secret in form body | Secret easily leaks if request body is logged; disfavored over Basic per RFC 6749 | Compatibility when supported and evaluated by AS |
+| **`private_key_jwt`** | JWT assertion signed by client's private key | AS verifies public key; must manage `aud`, `exp`, `jti`, anti-replay | Service with strong signing key controls |
+| **mTLS client authentication** | Client certificate in TLS | Can use PKI/certificate rotation; requires proper trust store/termination config | Services with certificate infrastructure |
+| **Workload identity federation** | Assertion from a trusted workload identity provider | Fewer long-lived secrets, though trust config/audience/subject mapping must be tight | Cloud/Kubernetes or supporting infrastructure |
 
-**DPoP** theo RFC 9449 thường được dùng để chứng minh sở hữu khóa và **ràng buộc access token với sender**; nó **không nên được mặc định coi là thay thế client authentication** trong mọi phương thức hoặc profile.
+**DPoP** per RFC 9449 is typically used to prove key possession and **bind an access token to the sender**; it **should not by default be considered a replacement for client authentication** across all methods or profiles.
 
-### 7.1. Client secret trong HTTP Basic
+### 7.1. Client secret in HTTP Basic
 
-Theo OAuth 2.0 `2.3.1, khi dùng HTTP Basic, client ID và client secret được **form-encode** trước khi ghép dưới dạng username/password để mã hóa Base64. Với secret có dấu `:`, `+` hoặc ký tự đặc biệt, hãy sử dụng **OAuth client library đã hỗ trợ đúng chuẩn** thay vì ghép Basic tùy tiện.
+Per OAuth 2.0 §2.3.1, when using HTTP Basic, client ID and client secret are **form-encoded** before joining as username/password for Base64 encoding. For secrets containing `:`, `+`, or special characters, use a **standards-compliant OAuth client library** instead of ad-hoc Basic concatenation.
 
 ```http
 Authorization: Basic <BASE64_ENCODED_CLIENT_CREDENTIALS>
 ```
 
-Không log header này. Base64 chỉ là **encoding**; khi TLS bị giải mã và header xuất hiện trong log, secret có thể bị lấy lại ngay.
+Never log this header. Base64 is only **encoding**; once TLS is decrypted and the header appears in logs, the secret can be recovered immediately.
 
 ### 7.2. `private_key_jwt`
 
-Ví dụ phần form được tách dòng:
+Line-wrapped form example:
 
 ```text
 grant_type=client_credentials
@@ -307,40 +307,40 @@ grant_type=client_credentials
 &client_assertion=SIGNED_ASSERTION_TEST_ONLY
 ```
 
-AS phải xác minh assertion theo profile và client registration, gồm:
+The AS must verify the assertion per profile and client registration, including:
 
-- Chữ ký bằng khóa được client đăng ký và thuật toán được cho phép.
-- `iss`, `sub`/client identity theo profile.
-- `aud` trỏ đúng AS/token endpoint theo policy.
-- `exp`/`iat`/`nbf` khi áp dụng và giới hạn tuổi assertion.
-- `jti` hoặc cơ chế chống replay phù hợp, không chấp nhận cùng một bằng chứng vô hạn.
+- Signature using a key registered by the client and an allowed algorithm.
+- `iss`, `sub`/client identity per profile.
+- `aud` pointing to the exact AS/token endpoint per policy.
+- `exp`/`iat`/`nbf` when applicable and assertion age limits.
+- `jti` or appropriate replay protection, never accepting the same proof indefinitely.
 
-**Không dùng client assertion thay access token** để gọi `invoice-api`. JWT assertion này phục vụ **client authentication ở AS**, không mặc nhiên là token dùng tại RS.
+**Never use a client assertion in place of an access token** to call `invoice-api`. This JWT assertion serves **client authentication at the AS**, not as an RS token by default.
 
 ### 7.3. mTLS
 
-Trong mô hình mTLS, client trình chứng chỉ theo TLS, AS xác minh chuỗi tin cậy/định danh và ánh xạ đúng OAuth client registration. **TLS-terminating proxy phải giữ nguyên ranh giới tin cậy**; không cho một client ngoài gửi header giả định danh chứng chỉ rồi được AS tin.
+In an mTLS model, the client presents a certificate over TLS, and the AS verifies the trust chain/identity and maps it to the right OAuth client registration. **TLS-terminating proxies must preserve the trust boundary**; never let an external client send a header faking certificate identity and have the AS trust it.
 
-mTLS có thể phục vụ **client authentication** và/hoặc **certificate-bound access tokens** theo RFC 8705. Hai chức năng cần cấu hình và kiểm thử riêng: client đã xác thực bằng mTLS không tự có nghĩa mọi token đều bị ràng buộc với cùng chứng chỉ.
+mTLS can serve **client authentication** and/or **certificate-bound access tokens** per RFC 8705. The two functions must be configured and tested separately: a client authenticated via mTLS does not automatically mean every token is bound to the same certificate.
 
-### 7.4. Không trộn các phương thức để “tăng xác thực”
+### 7.4. Do not mix methods to "strengthen authentication"
 
-Không nên gửi đồng thời `client_secret_basic`, `client_secret_post` và assertion khác trong cùng request nếu profile/AS không quy định cách kết hợp. OAuth 2.0 không cho phép client dùng nhiều phương thức client authentication trong một request theo cách mơ hồ. AS phải xác định **đúng một client** từ bằng chứng tin cậy và từ chối các kết hợp không hợp lệ.
+Do not send `client_secret_basic`, `client_secret_post`, and another assertion simultaneously in the same request unless the profile/AS explicitly defines a combination. OAuth 2.0 forbids clients from using multiple client authentication methods ambiguously in a single request. The AS must identify **one exact client** from trusted proof and reject invalid combinations.
 
-## 8. AS quyết định cấp quyền cho service principal như thế nào?
+## 8. How does the AS decide whether to authorize a service principal?
 
-**Client authentication thành công không đồng nghĩa authorization thành công.** AS phải kiểm tra:
+**Successful client authentication does not equal successful authorization.** The AS must check:
 
-1. Client registration tồn tại, đang `ACTIVE`, được phép dùng `client_credentials`.
-2. Credential/khóa/chứng chỉ hợp lệ và phù hợp client đã khai.
-3. Client thuộc đúng **tenant/environment** nếu policy yêu cầu; không dùng registration production để xin token của staging và ngược lại.
-4. Scope được yêu cầu nằm trong **scope allowlist** của client.
-5. Resource/audience được yêu cầu là mục tiêu mà client được phép tiếp cận.
-6. Bất kỳ điều kiện tổ chức nào: workload attestation, network policy, time/risk policy, hạn chế token lifetime.
-7. Nếu cấp token sender-constrained, binding được gắn đúng client/khóa.
-8. Giới hạn tốc độ/token issuance audit được thực thi mà không log credential.
+1. Client registration exists, is `ACTIVE`, and is permitted to use `client_credentials`.
+2. Credential/key/certificate is valid and matches the declared client.
+3. Client belongs to the right **tenant/environment** if required by policy; never use a production registration to request staging tokens or vice versa.
+4. Requested scope is in the client's **scope allowlist**.
+5. Requested resource/audience is a target the client is permitted to access.
+6. Any organizational conditions: workload attestation, network policy, time/risk policy, token lifetime limits.
+7. If issuing a sender-constrained token, the binding is attached to the right client/key.
+8. Rate limits/token issuance audits are enforced without logging credentials.
 
-### 8.1. Ví dụ policy cấp quyền
+### 8.1. Example issuance policy
 
 ```text
 Client registration:
@@ -361,11 +361,11 @@ scope=invoices:read invoices:delete
 resource=payments-api
 ```
 
-AS phải **từ chối** hoặc xử lý giảm phạm vi đúng theo chuẩn và chính sách, **không** cấp quyền `invoices:delete` hay audience `payments-api` chỉ vì client đã tự ghi chúng trong form.
+The AS must **reject** or downscope strictly per standards and policy — **never** grant `invoices:delete` or audience `payments-api` just because the client wrote them in the form.
 
-### 8.2. Scope không phải “role” bất biến của client
+### 8.2. Scope is not an immutable client "role"
 
-`scope=invoices:read` trong token diễn tả một **phạm vi quyền đã được cấp cho token**, không tự chứng minh quyền với mọi invoice của mọi tenant. RS có thể cần thêm:
+`scope=invoices:read` in a token expresses a **permission scope granted to the token**; it does not automatically prove permission over every invoice of every tenant. The RS may also need:
 
 ```text
 allow =
@@ -376,11 +376,11 @@ allow =
     AND resource_ownership_policy_allows
 ```
 
-**Mô hình least privilege:** tạo **client registration riêng** cho các dịch vụ, môi trường và chức năng có mức rủi ro khác nhau. Không dùng một “super-client” có `admin:*` làm khóa chung cho mọi microservice.
+**Least privilege model:** create **separate client registrations** for services, environments, and functions with different risk profiles. Never use one "super-client" with `admin:*` as a shared key across all microservices.
 
-## 9. Claims access token: service principal không tự biến thành end user
+## 9. Access token claims: a service principal does not turn into an end user
 
-Một JWT access token M2M minh họa **payload đã được mô tả, không phải JWT ký thật**:
+An illustrative M2M JWT access token **describing the payload, not a real signed JWT**:
 
 ```json
 {
@@ -395,26 +395,26 @@ Một JWT access token M2M minh họa **payload đã được mô tả, không p
 }
 ```
 
-Giá trị trên chỉ là ví dụ học thuật, đặc biệt ngày tháng/expiry giả định. Một token thật phải được AS ký/định dạng theo profile và validate bởi RS. **Không tự cắt/dán payload JSON rồi gọi đó là access token**.
+Values above are instructional examples only, especially the hypothetical dates/expiry. A real token must be signed/formatted by the AS per profile and validated by the RS. **Never copy/paste a JSON payload and call it an access token**.
 
-### 9.1. Ý nghĩa của các claims
+### 9.1. Meaning of claims
 
-| Claim/metadata | Ý nghĩa | Điều không được suy ra |
-| --- | --- | --- |
-| `iss` | AS phát hành token | Không chứng minh token dành cho mọi API của issuer |
-| `sub` | Subject theo profile AS/token | Không mặc định là user end-user |
-| `client_id` | OAuth client được liên kết với token nếu profile cung cấp | Không tự cho phép mọi thao tác của client |
-| `aud` | Resource server dự kiến nhận token | Không được so khớp bằng substring/prefix |
-| `scope` | Những scope đã cấp cho access token | Không tự cấp ownership của tài nguyên |
-| `iat`/`nbf`/`exp` | Thời gian phát hành, chưa có hiệu lực, hết hạn theo claim áp dụng | Không nói token chưa bị thu hồi |
-| `jti` | Token identifier khi có | Không tự là nonce chống replay nếu không có state/policy |
-| `cnf` | Confirmation/sender binding theo profile khi áp dụng | Không được bỏ xác minh chứng minh khóa/chứng chỉ tương ứng |
+| Claim/metadata | Meaning | What must NOT be inferred |
+|---|---|---|
+| `iss` | AS issuing the token | Does not prove the token is meant for every API of that issuer |
+| `sub` | Subject per AS/token profile | Not a human end-user by default |
+| `client_id` | OAuth client associated with the token if provided by profile | Does not automatically permit every operation of that client |
+| `aud` | Intended recipient resource server | Must not be matched via substring/prefix |
+| `scope` | Scopes granted to the access token | Does not automatically confer ownership of resources |
+| `iat`/`nbf`/`exp` | Issued-at, not-before, and expiration times per applicable claim | Does not imply the token has not been revoked |
+| `jti` | Token identifier when present | Not automatically an anti-replay nonce without state/policy |
+| `cnf` | Confirmation/sender binding per profile when applicable | Never skip verifying the corresponding key/certificate proof |
 
-**JWT access token profile RFC 9068** cung cấp những quy tắc cụ thể về `iss`, `sub`, `aud`, `exp`, `iat`, `jti`, `client_id` và token type. Trong trường hợp Client Credentials, **`sub` có thể đại diện subject của client/service** theo profile, thay vì con người. Việc `sub` có bằng `client_id` hay biểu diễn một identifier được AS định nghĩa phải được hiểu theo **profile đã thống nhất và tài liệu issuer**.
+**The RFC 9068 JWT access token profile** provides specific rules for `iss`, `sub`, `aud`, `exp`, `iat`, `jti`, `client_id`, and token type. In Client Credentials, **`sub` may represent the client/service subject** per profile, rather than a human. Whether `sub` equals `client_id` or represents an AS-defined identifier must be interpreted per the **agreed profile and issuer documentation**.
 
-### 9.2. Đừng dùng `sub` để giả lập “user service”
+### 9.2. Do not use `sub` to fake a "user service"
 
-Sai về mô hình:
+Flawed model:
 
 ```text
 Client credentials token:
@@ -422,37 +422,37 @@ Client credentials token:
   client_id: billing-worker
   scope: orders:write
 
-API giả định:
-  sub == user-123 => có quyền sửa mọi đơn của user-123
+API assumes:
+  sub == user-123 => permitted to modify all of user-123's orders
 ```
 
-Nếu token không xuất phát từ một grant **ủy quyền người dùng được xác minh**, `sub=user-123` là tuyên bố không có cơ sở hoặc có thể gây **identity confusion**. Không “chế” người dùng giả trong token M2M để vượt policy yêu cầu user consent.
+If the token did not originate from a **verified user-authorized grant**, `sub=user-123` is an unsubstantiated claim and can cause **identity confusion**. Never "fabricate" a fake user inside an M2M token to bypass policies requiring user consent.
 
-Nếu hệ thống có một **system account** chuyên dụng làm chủ thể quyền, phải định nghĩa nó là **service/system principal** rõ ràng; không trộn với một người dùng cuối thật trong audit và authorization.
+If the system has a dedicated **system account** as a permission principal, define it clearly as a **service/system principal**; never mix it with a real end user in audits and authorization.
 
-### 9.3. OIDC ID token không có vai trò mặc định
+### 9.3. OIDC ID tokens have no default role here
 
-Client Credentials là **OAuth 2.0 grant**, không mặc định tạo một phiên **OpenID Connect login** của end user. Một token được cấp bằng client credentials thường là **access token** cho API, không phải ID token chứng minh người dùng đã đăng nhập.
+Client Credentials is an **OAuth 2.0 grant**; it does not by default create an end-user **OpenID Connect login** session. A token issued via client credentials is typically an **access token** for APIs, not an ID token proving a user logged in.
 
-Nếu resource server chấp nhận một OIDC **ID token** thay access token, đó là lỗi **token substitution/confusion**. RS phải kiểm tra token type, audience, issuer và các quy tắc profile phù hợp.
+If a resource server accepts an OIDC **ID token** in place of an access token, that is a **token substitution/confusion** flaw. The RS must verify token type, audience, issuer, and applicable profile rules.
 
-## 10. Access token JWT và opaque trong M2M
+## 10. JWT vs opaque access tokens in M2M
 
-Client Credentials Grant không quy định access token phải là JWT. AS có thể phát:
+The Client Credentials Grant does not mandate that the access token be a JWT. The AS can issue:
 
-| Đặc điểm | JWT access token | Opaque/reference access token |
+| Characteristic | JWT access token | Opaque/reference access token |
 | --- | --- | --- |
-| Hình thức | Cấu trúc có claims, thường là JWS ký số | Chuỗi opaque không tự mang claims công khai |
-| Xác minh ở RS | Kiểm chữ ký, issuer, audience, expiry, type, scope... | Thường gọi introspection hoặc tra store tin cậy |
-| Revocation | Có thể cần denylist/session lookup hay TTL ngắn để chặn trước `exp` | AS có thể trả `active=false` qua introspection |
-| Thông tin bị lộ nếu ghi log | Cả credential và claims đọc được nếu JWS | Vẫn là **credential** dù khó đọc claims |
-| Caching | JWKS/token validation có cache; trạng thái revoke có thể trễ | Introspection metadata có cache; revoke có thể trễ |
+| Format | Structured with claims, typically digitally signed JWS | Opaque string not carrying publicly readable claims |
+| Verification at RS | Check signature, issuer, audience, expiry, type, scope... | Typically call introspection or query a trusted store |
+| Revocation | May need denylist/session lookup or short TTL to block before `exp` | AS can return `active=false` via introspection |
+| Exposure if logged | Both credential and readable claims exposed if JWS | Still a **credential** even though claims are unreadable |
+| Caching | JWKS/token validation may be cached; revocation state may lag | Introspection metadata may be cached; revocation may lag |
 
-**Không để loại token quyết định quyền theo cảm tính.** Với JWT, chữ ký hợp lệ không thay audience/scope. Với opaque, `active=true` từ introspection cũng không thay **kiểm tra resource binding và policy**.
+**Do not let token format dictate permissions informally.** With JWTs, a valid signature does not replace audience/scope. With opaque tokens, `active=true` from introspection also does not replace **checking resource binding and policy**.
 
-### 10.1. JWT access token chỉ được dành cho đúng API
+### 10.1. JWT access tokens must be intended for the exact API
 
-Ví dụ:
+Example:
 
 ```text
 access_token:
@@ -462,28 +462,28 @@ access_token:
   client_id = billing-worker
 ```
 
-`invoice-api` có thể tiếp tục kiểm tra quyền đọc. `payments-api` phải **từ chối** token này nếu audience không khớp, dù hai API cùng issuer và cùng chạy trong nội bộ.
+`invoice-api` may proceed to check read permissions. `payments-api` must **reject** this token on audience mismatch, even though both APIs share the issuer and run internally.
 
-Kiểm tra audience có thể là **chuỗi hoặc array** tùy định dạng/profile; phải so khớp **chính xác membership** theo bên nhận dự kiến. Không chấp nhận `aud.startsWith("invoice")` hoặc `aud.contains("api")`.
+Audience checking may involve a **string or array** depending on format/profile; **exact membership** for the intended recipient must be matched. Never accept `aud.startsWith("invoice")` or `aud.contains("api")`.
 
-### 10.2. Opaque token không “an toàn để log”
+### 10.2. Opaque tokens are not "safe to log"
 
-Một opaque bearer token không lộ claims khi nhìn trực tiếp nhưng vẫn là **chìa khóa truy cập**. Ai có token có thể thử dùng tại RS cho đến khi token bị từ chối, hết hạn hoặc sender binding ngăn. Không log `Authorization: Bearer ...` ở gateway, app, APM, trace, metrics hay ticket hỗ trợ.
+An opaque bearer token does not expose readable claims directly, yet it remains an **access key**. Anyone holding the token can try calling the RS until it is rejected, expires, or sender binding blocks it. Never log `Authorization: Bearer ...` in gateways, apps, APMs, traces, metrics, or support tickets.
 
-### 10.3. Sender-constrained token
+### 10.3. Sender-constrained tokens
 
-mTLS certificate-bound token (RFC 8705) hoặc DPoP-bound token (RFC 9449) có thể hạn chế việc chỉ **sao chép chuỗi token** để gọi API nếu RS thực thi đúng bằng chứng sở hữu khóa.
+mTLS certificate-bound tokens (RFC 8705) or DPoP-bound tokens (RFC 9449) can restrict simply **copying the token string** to call an API, provided the RS properly enforces proof of key possession.
 
-Tuy nhiên:
+However:
 
-- Một token có claim `cnf` không đủ; RS phải kiểm chứng **sender proof/certificate** thực tế.
-- Khóa private/certificate có thể bị lộ, môi trường runtime có thể bị chiếm.
-- Không phải mọi loại token và client đều hỗ trợ sender constraint.
-- Sender constraint không cho phép nâng scope, bỏ audience hoặc impersonate user.
+- A token having a `cnf` claim is not enough; the RS must verify the actual **sender proof/certificate**.
+- Private keys/certificates can still be compromised, or the runtime environment hijacked.
+- Not every token type and client supports sender constraints.
+- Sender constraints do not allow escalating scope, skipping audience, or impersonating users.
 
-## 11. Resource server: xác minh service token và policy
+## 11. Resource server: verifying service tokens and policies
 
-Khi RS nhận:
+When the RS receives:
 
 ```http
 GET /v1/invoices/due HTTP/1.1
@@ -491,95 +491,95 @@ Host: api.example.test
 Authorization: Bearer <ACCESS_TOKEN_M2M_TEST_ONLY>
 ```
 
-Các lớp kiểm tra điển hình:
+Typical verification layers:
 
-1. **Vận chuyển:** TLS, Bearer header/DPoP/mTLS theo profile; không nhận token từ query nếu không được phép.
-2. **Nguồn token:** chữ ký/JWKS và thuật toán được phép đối với JWT, hoặc introspection đáng tin với opaque token.
-3. **Issuer:** `iss` là AS được RS tin cậy **cho API và môi trường này**.
-4. **Token type/profile:** RS chỉ nhận loại access token thích hợp; không nhận ID token, refresh token hay client assertion.
-5. **Lifetime:** `exp`, `nbf`, clock skew được kiểm soát; không chấp nhận vô hạn.
-6. **Audience:** `aud` chứa **đúng resource server** hiện tại.
-7. **Scope/quyền:** token có scope cần thiết, ví dụ `invoices:read`.
-8. **Service principal policy:** client/service nào được phép gọi endpoint.
-9. **Resource/tenant authorization:** có được đọc hóa đơn của tenant đó, trạng thái dữ liệu và chính sách hiện hành không.
-10. **Revocation và sender constraint** nếu hợp đồng bảo mật yêu cầu.
+1. **Transport:** TLS, Bearer header/DPoP/mTLS per profile; never accept tokens from query strings unless explicitly permitted.
+2. **Token origin:** signature/JWKS and allowlisted algorithms for JWT, or trusted introspection for opaque tokens.
+3. **Issuer:** `iss` is an AS trusted by the RS **for this API and environment**.
+4. **Token type/profile:** RS accepts only the appropriate access token type; rejects ID tokens, refresh tokens, or client assertions.
+5. **Lifetime:** `exp`, `nbf`, controlled clock skew; never accept indefinitely.
+6. **Audience:** `aud` contains the **exact current resource server**.
+7. **Scope/permissions:** token holds the required scope, e.g., `invoices:read`.
+8. **Service principal policy:** which client/service is allowed to call the endpoint.
+9. **Resource/tenant authorization:** is it permitted to read that tenant's invoices, given data state and active policies?
+10. **Revocation and sender constraint** if required by the security contract.
 
-**Điểm phân quyền quan trọng:** nếu service đã có token `invoices:read` nhưng muốn lấy hóa đơn của tenant khác, RS **vẫn phải từ chối**, trừ khi đã có một quyền cross-tenant rõ ràng và được đánh giá an ninh.
+**Critical authorization point:** if a service holds a token with `invoices:read` yet tries to fetch invoices of another tenant, the RS **must still reject it**, unless explicit cross-tenant permissions exist and have undergone security review.
 
-### 11.1. 401 và 403
+### 11.1. 401 and 403
 
-| Phản hồi RS | Trường hợp |
+| RS response | Scenario |
 | --- | --- |
-| **401 Unauthorized** | Thiếu token, token hết hạn/sai chữ ký/sai issuer/sai audience/sai token type hoặc xác thực token thất bại |
-| **403 Forbidden** | Token hợp lệ nhưng thiếu scope hoặc policy dịch vụ/tài nguyên từ chối |
+| **401 Unauthorized** | Missing token, expired/bad signature/wrong issuer/wrong audience/wrong token type, or token verification failed |
+| **403 Forbidden** | Token is valid, yet lacks scope or service/resource policy denies access |
 
-Ở OAuth Bearer usage (RFC 6750), `invalid_token` và `insufficient_scope` có ngữ nghĩa khác nhau. Mã HTTP và header `WWW-Authenticate` cần theo profile/implementation; không đánh đồng lỗi xác minh token với lỗi phân quyền nghiệp vụ.
+In OAuth Bearer usage (RFC 6750), `invalid_token` and `insufficient_scope` carry distinct semantics. HTTP status codes and `WWW-Authenticate` headers should follow the profile/implementation; never conflate token verification failures with business authorization denials.
 
-### 11.2. Không dùng IP hoặc network location thay identity
+### 11.2. Do not substitute IP or network location for identity
 
-`billing-worker` chạy trong private subnet chưa chứng minh request là client đã được AS xác thực. IP allowlist, service mesh mTLS và network policy là **defense in depth**, không tự thay OAuth access token/scope/audience checks nếu API contract yêu cầu chúng.
+The fact that `billing-worker` runs in a private subnet does not prove the request came from an AS-authenticated client. IP allowlists, service mesh mTLS, and network policies provide **defense in depth**, not replacements for OAuth access token/scope/audience checks when required by the API contract.
 
-## 12. Service identity khác delegated user identity
+## 12. Service identity differs from delegated user identity
 
-Đây là phân biệt quan trọng nhất của bài.
+This is the most important distinction in the lesson.
 
-| Câu hỏi | Client Credentials | User-delegated Authorization Code |
+| Question | Client Credentials | User-delegated Authorization Code |
 | --- | --- | --- |
-| Có end user tham gia grant? | **Không cần** | Có, theo luồng xác thực/ủy quyền |
-| Authorization endpoint/browser redirect? | Không | Có |
-| Client authentication? | Bắt buộc theo confidential client/profile | Tùy loại client; confidential client cần |
-| PKCE `code_verifier`? | Không phải flow của PKCE | Có vai trò bảo vệ code exchange |
-| Token đại diện cho ai? | **Client/service principal** theo profile | Grant/quyền liên quan user/client/resource |
-| Quyền từ đâu? | Policy/registration/workload authorization | Người dùng + AS/client/resource policy |
-| OIDC ID token người dùng? | Không mặc định | Có thể được cấp trong OIDC |
-| Scope/audience? | AS cấp theo quyền của service | AS cấp theo grant đã phê duyệt |
-| Thao tác “thay mặt Alice” | **Không tự động hợp lệ** | Có ngữ cảnh user khi được cấp/kiểm chứng đúng |
+| Does an end user participate in the grant? | **Not required** | Yes, via authentication/authorization flow |
+| Authorization endpoint/browser redirect? | No | Yes |
+| Client authentication? | Required per confidential client/profile | Depends on client type; required for confidential clients |
+| PKCE `code_verifier`? | Not PKCE's flow | Protects code exchange |
+| Who does the token represent? | **Client/service principal** per profile | Grant/permissions tied to user/client/resource |
+| Where do permissions come from? | Policy/registration/workload authorization | User + AS/client/resource policy |
+| User OIDC ID token? | Not by default | May be issued in OIDC |
+| Scope/audience? | AS grants per service's permissions | AS grants per approved grant |
+| Acting "on behalf of Alice" | **Not automatically valid** | Carries user context when properly issued/verified |
 
-### 12.1. Ví dụ nên dùng Client Credentials
+### 12.1. Example where Client Credentials should be used
 
 ```text
 inventory-sync -> GET /stock/snapshots
 
 Business rule:
-  “Mọi ngày 02:00, service inventory-sync đọc số liệu tồn kho
-   của một tenant do tổ chức quản trị đã cấp quyền.”
+  "Every day at 02:00, service inventory-sync reads inventory metrics
+   for a tenant authorized by the organization's administrators."
 
 Authorization:
   service identity, allowed audience, read-only scope,
-  tenant binding, audit as inventory-sync
+  tenant binding, audited as inventory-sync
 ```
 
-Ở đây không cần một người dùng đăng nhập vào lúc 02:00. Dùng client credentials là tự nhiên.
+Here there is no need for a user to log in at 02:00. Using client credentials is natural.
 
-### 12.2. Ví dụ không được “đóng giả” end user
+### 12.2. Example where an end user must NOT be "impersonated"
 
 ```text
 orders-service -> POST /users/{userId}/transfer-funds
 
 Business rule:
-  “Chuyển tiền theo yêu cầu hiện tại của một người dùng đã xác thực.”
+  "Transfer funds upon the active request of an authenticated user."
 ```
 
-Nếu `orders-service` chỉ có client credentials và chọn `userId` từ HTTP body, API không nên coi đó là consent/ủy quyền của người dùng. Cần **delegated user token**, cơ chế on-behalf-of/token exchange hoặc một workflow nghiệp vụ được phân quyền riêng (ví dụ hệ thống thanh toán có authority rõ và approval/audit), tùy threat model.
+If `orders-service` only has client credentials and picks `userId` from the HTTP body, the API must not treat that as user consent/authorization. It requires a **delegated user token**, an on-behalf-of/token exchange mechanism, or a dedicated authorized business workflow (e.g., a payment system with explicit authority and approval/audit), depending on the threat model.
 
-### 12.3. OAuth Token Exchange/on-behalf-of
+### 12.3. OAuth Token Exchange / on-behalf-of
 
-**RFC 8693 Token Exchange** cho phép những mẫu trao đổi token có `subject_token`, `actor_token`, audience/resource và token type theo AS policy, trong đó có thể biểu diễn bối cảnh *on-behalf-of* hoặc *delegation*. Nhưng:
+**RFC 8693 Token Exchange** enables token exchange patterns involving `subject_token`, `actor_token`, audience/resource, and token type per AS policy, which can represent *on-behalf-of* or *delegation* contexts. However:
 
-- Client Credentials Token **không tự biến thành user-delegated token** chỉ vì `scope` là `users:write`.
-- AS phải xác minh subject token/actor token và **chấp thuận delegation** theo chính sách.
-- RS phải biết cách đọc đúng **subject/actor semantics** của token profile; không tin client tự thêm `act` hoặc `user_id`.
-- Token Exchange không phải “đổi một token bất kỳ lấy mọi audience”.
+- A Client Credentials Token **does not turn into a user-delegated token** merely because `scope` is `users:write`.
+- The AS must verify the subject token/actor token and **approve delegation** per policy.
+- The RS must know how to interpret the **subject/actor semantics** of the token profile; never trust a client self-inserting `act` or `user_id`.
+- Token Exchange does not mean "swap any token for any audience."
 
-Nếu không có yêu cầu user-delegated, đừng triển khai token exchange chỉ để làm M2M đơn giản phức tạp hơn; Client Credentials với quyền tối thiểu thường đủ.
+If there is no user-delegation requirement, do not introduce token exchange merely to overcomplicate simple M2M calls; Client Credentials with least privilege usually suffices.
 
-## 13. Java/Spring Security OAuth2 Client: cấu hình M2M
+## 13. Java/Spring Security OAuth2 Client: M2M configuration
 
-Spring Security hỗ trợ **OAuth2 Client** thực hiện Client Credentials Grant. Nên tận dụng thư viện để xử lý form encoding, client authentication, token caching và các lỗi OAuth thay vì tự viết toàn bộ giao thức.
+Spring Security provides **OAuth2 Client** support for the Client Credentials Grant. Leverage the library to handle form encoding, client authentication, token caching, and OAuth errors instead of reimplementing the entire protocol.
 
 ### 13.1. Client registration
 
-Ví dụ `application.yml` minh họa cho dịch vụ `billing-worker`:
+Illustrative `application.yml` for the `billing-worker` service:
 
 ```yaml
 spring:
@@ -600,13 +600,13 @@ spring:
             token-uri: https://id.example.test/oauth2/token
 ```
 
-**Đây là cấu hình học thuật, không phải secret thật hay bản cấu hình production.** Khi triển khai, giá trị client secret phải được lấy từ secret manager/configuration phù hợp, không hardcode trong YAML, repository, image hoặc log. Nếu dùng environment variable để truyền secret, vẫn cần bảo vệ process environment, CI/CD, diagnostic dumps và quyền đọc.
+**This is an instructional configuration, not a real secret or production configuration.** In deployment, client secret values must be fetched from an appropriate secret manager/configuration, never hardcoded in YAML, repositories, images, or logs. If using environment variables to pass secrets, you still must protect the process environment, CI/CD, diagnostic dumps, and read permissions.
 
-`token-uri` phải đến từ **cấu hình AS tin cậy**, không từ input request. Nếu dùng `issuer-uri`/discovery, cần kiểm chứng metadata đúng issuer và policy.
+`token-uri` must come from **trusted AS configuration**, not request input. If using `issuer-uri`/discovery, verify the metadata matches the right issuer and policy.
 
-### 13.2. Authorization manager dành cho service principal
+### 13.2. Authorization manager for service principals
 
-Với ứng dụng Spring servlet/backend dùng `OAuth2AuthorizedClientService`, có thể cấu hình `AuthorizedClientServiceOAuth2AuthorizedClientManager` để cấp và lưu authorized client cho **client credentials**:
+For Spring servlet/backend applications using `OAuth2AuthorizedClientService`, you can configure `AuthorizedClientServiceOAuth2AuthorizedClientManager` to obtain and store authorized clients for **client credentials**:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -641,7 +641,7 @@ public class MachineOAuth2ClientConfig {
 }
 ```
 
-Ví dụ sử dụng manager trong một lớp gọi downstream:
+Example using the manager inside a downstream caller class:
 
 ```java
 import org.springframework.security.oauth2.client.OAuth2AuthorizeRequest;
@@ -673,7 +673,7 @@ public final class InvoiceApiClient {
 
         String accessToken = authorized.getAccessToken().getTokenValue();
 
-        // Không log accessToken, request hoặc authorized client object.
+        // Never log accessToken, request, or authorized client object.
         return invoices.get()
             .uri("/v1/invoices/due")
             .headers(h -> h.setBearerAuth(accessToken))
@@ -683,29 +683,29 @@ public final class InvoiceApiClient {
 }
 ```
 
-**Điểm cần hiểu:**
+**Points to understand:**
 
-- `.principal("billing-worker")` trong **OAuth2AuthorizeRequest** là **khóa principal ổn định cho việc quản lý authorized client/cache trong ngữ cảnh Spring**; không phải tuyên bố có end user tên `billing-worker`.
-- Nếu service cũng xử lý HTTP user request, **không vô tình dùng principal của user đang đăng nhập để quản lý M2M client token** rồi làm cache/access control phụ thuộc user trái mô hình.
-- Với nhiều instance, policy lưu authorized client/cache cần xem xét race/TTL và bảo vệ token.
-- `RestClient` minh họa từ các phiên bản Spring hỗ trợ API này; cần dependencies/auto-configuration phù hợp, timeout, retry và xử lý HTTP error. Các class trên **không phải ứng dụng chạy độc lập**.
-- Ví dụ dùng Bearer token. Nếu AS cấp **sender-constrained token**, HTTP client còn phải cung cấp mTLS/DPoP proof phù hợp; chỉ set Bearer header chưa đủ.
+- `.principal("billing-worker")` in **`OAuth2AuthorizeRequest`** is a **stable principal key for managing the authorized client/cache within Spring's context**; it does not claim an end user named `billing-worker` exists.
+- If the service also handles HTTP user requests, **never accidentally pass the logged-in user's principal to manage M2M client tokens**, which would tie caching/access control to a user in violation of the model.
+- With multiple instances, authorized-client storage/caching policies must consider races/TTL and token protection.
+- `RestClient` illustrates Spring versions supporting this API; proper dependencies/auto-configuration, timeouts, retries, and HTTP error handling are required. The classes above **are not a standalone runnable application**.
+- The example uses a Bearer token. If the AS issues a **sender-constrained token**, the HTTP client must also supply the matching mTLS/DPoP proof; setting the Bearer header alone is insufficient.
 
-### 13.3. Quản lý cache và đồng thời
+### 13.3. Managing cache and concurrency
 
-Một service có thể xử lý hàng trăm request và không nên **xin token mới cho mỗi lần gọi API**. Authorized client manager có thể giúp tái sử dụng access token chưa hết hạn; tuy nhiên:
+A service may handle hundreds of requests and should not **request a new token on every API call**. The authorized client manager can help reuse unexpired access tokens; however:
 
-- Cần **refresh sớm với clock-skew hợp lý** thay vì dùng token sát `exp`.
-- Token mới của Client Credentials thường được xin bằng client authentication, **không phụ thuộc refresh token**.
-- Nếu nhiều node/threads cùng thấy token hết hạn, nên giảm **thundering herd** tại AS bằng cache/locking/rate policy.
-- Không cache token vô hạn, không dùng token dành audience A cho API B.
-- Sau khi client bị disable hoặc credential bị thu hồi, cache không được tự mở quyền; RS vẫn phải thực thi token revocation/lifetime.
+- **Refresh ahead with reasonable clock-skew margin** instead of using a token right up to `exp`.
+- New Client Credentials tokens are typically acquired via client authentication, **without relying on refresh tokens**.
+- If multiple nodes/threads see an expired token simultaneously, mitigate **thundering herd** at the AS via caching/locking/rate policies.
+- Never cache tokens indefinitely, and never use a token intended for audience A on API B.
+- After a client is disabled or credentials are revoked, the cache must not self-authorize; the RS must still enforce token revocation/lifetime.
 
-## 14. Java/Spring Resource Server: bảo vệ API trước service token
+## 14. Java/Spring Resource Server: protecting the API against service tokens
 
-Một `invoice-api` cần đóng vai **resource server**, không chỉ là HTTP endpoint tin vào tên service ở header.
+An `invoice-api` must act as a **resource server**, not merely an HTTP endpoint trusting a service name in a header.
 
-### 14.1. Cấu hình resource server cho JWT
+### 14.1. Resource server configuration for JWT
 
 ```yaml
 spring:
@@ -716,9 +716,9 @@ spring:
           issuer-uri: https://id.example.test
 ```
 
-`issuer-uri` giúp Spring cấu hình kiểm tra issuer/JWKS theo provider, nhưng **chưa đủ để bảo đảm audience của API đúng trong mọi cấu hình**. RS phải cấu hình audience validator/token type và policy thích hợp theo profile.
+`issuer-uri` helps Spring configure issuer/JWKS verification per the provider, yet **is not enough to guarantee the right API audience in every setup**. The RS must configure an audience validator/token type and policy matching the profile.
 
-### 14.2. `SecurityFilterChain` với scope
+### 14.2. `SecurityFilterChain` with scopes
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -749,15 +749,15 @@ public class InvoiceApiSecurity {
 }
 ```
 
-Spring Security thường ánh xạ scope từ JWT thành authority tiền tố `SCOPE_`. Nhưng đây **chỉ là một phần kiểm tra**. Cấu hình thực còn phải:
+Spring Security typically maps JWT scopes to authorities prefixed with `SCOPE_`. However, this is **only part of verification**. Real configurations must also:
 
-- Bắt buộc `aud=invoice-api` bằng validator đúng issuer/profile.
-- Chỉ chấp nhận access token type/token use hợp lệ; từ chối OIDC ID token hoặc refresh token.
-- Giới hạn service principal/client được phép, nếu endpoint không dành cho mọi client có `invoices:read`.
-- Áp dụng kiểm tra tenant, invoice ownership, trạng thái nghiệp vụ tại service/method policy.
-- Đánh giá CSRF tùy API/cookie/session model; không tự ý xóa bảo vệ của một hệ thống khác chỉ vì endpoint dùng JWT.
+- Enforce `aud=invoice-api` via a validator aligned with the issuer/profile.
+- Accept only valid access token types/uses; reject OIDC ID tokens or refresh tokens.
+- Restrict permitted service principals/clients if the endpoint is not open to every client holding `invoices:read`.
+- Enforce tenant, invoice ownership, and business state checks in service/method policies.
+- Evaluate CSRF depending on API/cookie/session model; never blindly strip protection from another system merely because an endpoint uses JWTs.
 
-### 14.3. Validator audience minh họa
+### 14.3. Illustrative audience validator
 
 ```java
 import org.springframework.security.oauth2.core.OAuth2Error;
@@ -781,50 +781,50 @@ public final class InvoiceAudienceValidator
 }
 ```
 
-Validator này **phải được đăng ký vào JwtDecoder cùng các validator mặc định** (issuer/expiry/...); không thay toàn bộ validator chain bằng một audience check. Khi service token chứa `aud` là mảng hay chuỗi, thư viện JWT xử lý danh sách; RS phải so khớp **chính xác** audience dự kiến.
+This validator **must be registered with `JwtDecoder` alongside the default validators** (issuer/expiry/...); never replace the entire validator chain with only an audience check. Whether the service token's `aud` is an array or a string, the JWT library handles the list; the RS must match the **exact** expected audience.
 
-### 14.4. Không tự cho rằng `sub` là một user
+### 14.4. Do not assume `sub` is a user
 
-Một anti-pattern:
+An anti-pattern:
 
 ```java
-// SAI trong API có cả user-delegated và M2M access token.
+// WRONG in an API accepting both user-delegated and M2M access tokens.
 String userId = jwt.getSubject();
 userAccountService.transferFundsAsUser(userId, transfer);
 ```
 
-Nếu token M2M có `sub=billing-worker`, đoạn code đang biến service principal thành user. API cần phân biệt **loại principal được phép** cho mỗi endpoint; nếu có nhiều token profiles, dùng validator/authorization policy rõ ràng để định nghĩa subject semantics.
+If the M2M token has `sub=billing-worker`, this code turns a service principal into a user. The API must distinguish **permitted principal types** per endpoint; if multiple token profiles exist, use explicit validators/authorization policies to define subject semantics.
 
 ### 14.5. Opaque introspection
 
-Với opaque token, Spring Security có thể dùng resource server **opaque token introspection** thay vì JWT decoder. Cần cấu hình introspection endpoint và credential của RS qua secret manager, xác thực kết quả từ AS, rồi **vẫn kiểm tra audience, scope và service/tenant policy**. `active=true` đơn thuần chưa đủ cho endpoint nhạy cảm.
+For opaque tokens, Spring Security can use resource server **opaque token introspection** instead of a JWT decoder. Configure the introspection endpoint and RS credentials via a secret manager, validate the AS's response, and **still check audience, scope, and service/tenant policy**. `active=true` alone is insufficient for sensitive endpoints.
 
-## 15. Least privilege giữa các microservices
+## 15. Least privilege between microservices
 
-Các service thường được triển khai cùng mạng và dùng chung cơ chế observability, nhưng **không nên chia sẻ một client credential toàn cục**.
+Services are often deployed on the same network and share observability pipelines, yet **must not share a global client credential**.
 
-### 15.1. Tách client theo chức năng
+### 15.1. Separate clients by function
 
-| Service | Audience | Scope | Giới hạn thêm |
+| Service | Audience | Scope | Additional constraints |
 | --- | --- | --- | --- |
-| `billing-worker` | `invoice-api` | `invoices:read` | Chỉ tenant đã đăng ký, đọc dữ liệu đến hạn |
-| `payment-settler` | `payments-api` | `payments:settle` | Approval/policy rủi ro riêng |
-| `inventory-sync` | `catalog-api` | `inventory:update` | Chỉ SKU thuộc nguồn được cấp |
+| `billing-worker` | `invoice-api` | `invoices:read` | Registered tenants only, read due data |
+| `payment-settler` | `payments-api` | `payments:settle` | Separate risk approvals/policies |
+| `inventory-sync` | `catalog-api` | `inventory:update` | Only SKUs from permitted sources |
 
-Nếu cả ba sử dụng một client credential có `admin:*`, việc lộ secret của `inventory-sync` có thể cho attacker thực hiện nghiệp vụ thanh toán. Tách danh tính làm giảm **blast radius**.
+If all three share one client credential with `admin:*`, leaking `inventory-sync`'s secret would let an attacker perform payment operations. Separating identities reduces the **blast radius**.
 
-### 15.2. Một service gọi nhiều API
+### 15.2. One service calling multiple APIs
 
-Nếu một service cần `invoice-api` và `catalog-api`, có thể:
+If a service needs both `invoice-api` and `catalog-api`, it can:
 
-- Đăng ký một client có các audience/resource được kiểm soát, **xin token riêng đúng audience cho từng API** khi AS hỗ trợ resource indicator; hoặc
-- Dùng **client registration/credential riêng** theo trust boundary và chính sách vận hành.
+- Register a client with controlled audiences/resources and **request separate tokens with the exact audience for each API** when the AS supports resource indicators; or
+- Use **separate client registrations/credentials** per trust boundary and operational policy.
 
-Không gửi token có `aud=invoice-api` sang `catalog-api` rồi sửa RS để “tạm bỏ audience check”. Đó là lỗi cross-service token reuse.
+Never send a token with `aud=invoice-api` to `catalog-api` and then disable the RS's audience check "temporarily." That is a cross-service token reuse flaw.
 
 ### 15.3. Multi-tenant
 
-Một token service có scope `invoices:read` chưa đủ để chứng minh dịch vụ có quyền trên **tenant nào**. Ranh giới phải được quy định:
+A service token with `invoices:read` does not prove which **tenant** the service may access. Boundaries must be enforced:
 
 ```text
 token.client_id = billing-worker
@@ -837,11 +837,11 @@ Policy:
   => DENY tenant-B (403)
 ```
 
-AS có thể gắn tenant context vào token hoặc quản lý grant theo tenant; RS vẫn phải kiểm tra ánh xạ tenant/token/resource từ nguồn tin cậy. Không tin `X-Tenant-Id` do client tự đặt mà không ràng buộc với identity.
+The AS may embed tenant context in the token or manage per-tenant grants; the RS must still verify the tenant/token/resource mapping from a trusted source. Never trust a client-supplied `X-Tenant-Id` without binding it to identity.
 
-### 15.4. Audit “ai thực hiện”
+### 15.4. Auditing "who performed the action"
 
-Với M2M, event audit nên mô tả:
+For M2M, audit events should describe:
 
 ```json
 {
@@ -855,75 +855,75 @@ Với M2M, event audit nên mô tả:
 }
 ```
 
-Đây là metadata giả định. Không thêm `end_user_id` nếu **không có end user được xác minh**; nếu sau này có delegated token, audit phải phân biệt **actor** và **subject/user** theo profile.
+This is hypothetical metadata. Never add `end_user_id` if **no verified end user exists**; if delegated tokens are used later, audits must distinguish **actor** and **subject/user** per profile.
 
-## 16. Credentials, token storage và vòng đời
+## 16. Credentials, token storage, and lifecycle
 
-Client Credentials Grant không có refresh token mặc định; service thường cần **khả năng xác thực lại** để xin access token. Vì vậy bảo vệ **client credential gốc** đặc biệt quan trọng.
+The Client Credentials Grant has no default refresh token; services normally need the **ability to re-authenticate** to obtain access tokens. Protecting the **root client credential** is therefore especially important.
 
-### 16.1. Cấp, lưu và rotate client secret
+### 16.1. Issuing, storing, and rotating client secrets
 
-Quy trình tốt:
+Sound workflow:
 
-1. Provision một client/service principal riêng, cấp scope/audience tối thiểu.
-2. Tạo secret/khóa/chứng chỉ đủ mạnh trong secret manager, KMS/HSM hoặc hạ tầng PKI phù hợp.
-3. Chỉ runtime cần thiết mới có quyền đọc; tránh ghi secret trong repository, Docker image, startup args, CI log hoặc ticket.
-4. Có cơ chế **rotation không downtime** khi nền tảng cho phép chấp nhận hai khóa trong cửa sổ chuyển đổi được quản lý.
-5. Sau khi deploy secret/khóa mới, kiểm thử token issuance rồi thu hồi secret cũ.
-6. Audit thay đổi registration, quyền đọc secret, lần thất bại client authentication và hoạt động bất thường.
+1. Provision a dedicated client/service principal with least-privilege scopes/audience.
+2. Generate a strong secret/key/certificate in a secret manager, KMS/HSM, or appropriate PKI.
+3. Grant read access only to required runtimes; avoid placing secrets in repositories, Docker images, startup args, CI logs, or tickets.
+4. Provide a **zero-downtime rotation** mechanism when the platform supports accepting two keys during a managed transition window.
+5. After deploying the new secret/key, verify token issuance, then revoke the old secret.
+6. Audit registration changes, secret read accesses, failed client authentications, and anomalous activity.
 
-**Không truyền client secret từ bên ngoài vào API “để service xin token hộ”** nếu không có lý do đặc biệt; điều đó biến dịch vụ thành credential forwarding endpoint nguy hiểm.
+**Never pass a client secret from outside into an API "so the service can request tokens on someone's behalf"** without a compelling reason; that turns the service into a dangerous credential-forwarding endpoint.
 
 ### 16.2. Access token cache
 
-Access token M2M có thể được giữ trong **memory/cache được bảo vệ** đến gần hết hạn:
+M2M access tokens can be held in **protected memory/cache** until near expiration:
 
-- Dùng cache key phân biệt **client registration, issuer, audience/resource, scope và security context** phù hợp.
-- Không chia sẻ token giữa service khác vì cùng issuer.
-- Dùng thời hạn hiệu lực **ngắn hơn `exp`** một khoảng clock skew để tránh race.
-- Không ghi access token vào distributed cache mà không phân quyền/mã hóa/retention.
-- Sau khi đổi credential, cân nhắc những access token cũ còn hiệu lực và chính sách chặn sớm.
+- Use a cache key distinguishing **client registration, issuer, audience/resource, scope, and security context** appropriately.
+- Never share tokens across different services simply because they use the same issuer.
+- Use an effective lifetime **shorter than `exp`** by a clock-skew margin to avoid races.
+- Never write access tokens to a distributed cache without access control, encryption, and retention policies.
+- After rotating credentials, evaluate remaining valid access tokens and early-blocking policies.
 
-### 16.3. TTL và thu hồi
+### 16.3. TTL and revocation
 
-Access token TTL ngắn giúp giới hạn cửa sổ lạm dụng khi bị lộ; tuy nhiên **không làm attacker mất khả năng xin token mới nếu client credential vẫn còn giá trị**. Khi client secret/private key bị lộ, cần **vô hiệu hóa hoặc xoay credential nguồn** và đánh giá những access token đã phát.
+Short access token TTLs limit the abuse window on leakage; however, **they do not stop an attacker from requesting new tokens if the client credential remains valid**. When a client secret/private key leaks, **disable or rotate the root credential** and evaluate already-issued access tokens.
 
-Với JWT self-contained, RS chỉ kiểm chữ ký và `exp` có thể tiếp tục chấp nhận access token cũ tới hạn nếu không có cơ chế denylist/session version. Với opaque token, introspection có thể phản ánh revoke nhưng cache introspection gây độ trễ. Thiết kế “khẩn cấp ngừng quyền” phải xác định **revocation propagation** cụ thể.
+With self-contained JWTs, an RS checking only signatures and `exp` may continue accepting old access tokens until expiration without a denylist/session-version check. With opaque tokens, introspection can reflect revocation, though introspection caching introduces latency. An "emergency access cut-off" design must define concrete **revocation propagation**.
 
-### 16.4. Không giải quyết mọi vấn đề bằng token quá dài hạn
+### 16.4. Do not solve every problem with overly long-lived tokens
 
-Một access token service sống 30 ngày giúp giảm request tới AS, nhưng **tăng cửa sổ sử dụng khi bị lộ**. Thay vào đó, triển khai cache/manager tốt và credential authentication đáng tin để xin token ngắn hạn khi cần.
+A 30-day service access token reduces requests to the AS, yet **expands the usage window when compromised**. Instead, implement proper caching/management and reliable credential authentication to acquire short-lived tokens as needed.
 
-## 17. Rủi ro token theft, replay và sender-constraining
+## 17. Token theft, replay, and sender-constraining risks
 
-### 17.1. Bearer token là credential sao chép được
+### 17.1. Bearer tokens are copyable credentials
 
-Nếu RS chấp nhận `Authorization: Bearer <token>`, một bên sở hữu token còn hiệu lực có thể thử gọi API trong phạm vi token. **JWT có chữ ký không ngăn được sao chép JWT nguyên văn.** Opaque token cũng không khác về bản chất bearer.
+If the RS accepts `Authorization: Bearer <token>`, anyone possessing an unexpired token can attempt to call the API within the token's bounds. **Signed JWTs do not prevent verbatim copying of the JWT.** Opaque tokens are no different in their bearer nature.
 
-Do đó:
+Therefore:
 
-- Không log `Authorization` hoặc body token endpoint.
-- Không gửi token qua URL query, URL fragment, job payload không kiểm soát, analytics hoặc support ticket.
-- Dùng TLS, audience/scope hẹp và lifetime phù hợp.
-- Đánh giá sender-constrained access token khi threat model cần chống replay chỉ từ token copy.
+- Never log `Authorization` headers or token endpoint bodies.
+- Never pass tokens via URL queries, URL fragments, uncontrolled job payloads, analytics, or support tickets.
+- Use TLS, narrow audiences/scopes, and appropriate lifetimes.
+- Evaluate sender-constrained access tokens when the threat model requires preventing replay from copied tokens alone.
 
 ### 17.2. mTLS-bound access tokens
 
-Nếu token được ràng buộc với chứng chỉ client, RS phải kiểm tra rằng client đang kết nối **thực sự sở hữu chứng chỉ đúng**; chỉ đọc claim `cnf` mà không đối chiếu TLS peer là không đủ.
+If a token is bound to a client certificate, the RS must verify that the connecting client **actually possesses the matching certificate**; merely reading the `cnf` claim without checking the TLS peer is insufficient.
 
 ### 17.3. DPoP-bound access tokens
 
-DPoP yêu cầu proof ký số gắn với request/URL/method, khóa và các trường chống replay theo RFC 9449. Triển khai phải xác minh `htu`, `htm`, `iat`, `jti`, access token hash và nonce khi profile yêu cầu, cùng kiểm soát replay cache.
+DPoP requires a signed proof tied to the request/URL/method, key, and anti-replay fields per RFC 9449. Implementations must verify `htu`, `htm`, `iat`, `jti`, access token hash, and nonce when required by the profile, alongside replay cache controls.
 
-**Không nhầm DPoP proof với access token** và không giả định DPoP bằng `client_secret_basic`. Không log raw proof/khóa private.
+**Never confuse a DPoP proof with an access token** and never assume DPoP equals `client_secret_basic`. Never log raw proofs or private keys.
 
-### 17.4. Service mesh không tự cấp OAuth scope
+### 17.4. Service mesh does not automatically grant OAuth scopes
 
-Service mesh mTLS có thể bảo vệ **workload-to-workload connection** và xác minh workload identity ở tầng hạ tầng. Nó không tự quyết định quyền OAuth `invoices:read` hay quyền trên invoice #123. Kiến trúc có thể **kết hợp** workload mTLS với OAuth access token/ABAC; phải định nghĩa lớp nào là nguồn policy cho từng quyết định.
+Service mesh mTLS can protect **workload-to-workload connections** and verify workload identity at the infrastructure layer. It does not automatically decide OAuth `invoices:read` permissions or access to invoice #123. An architecture may **combine** workload mTLS with OAuth access tokens/ABAC; it must define which layer is the policy authority for each decision.
 
-## 18. Không để service token biến thành “super-user”
+## 18. Do not let service tokens become a "super-user"
 
-### 18.1. Một secret dùng cho mọi dịch vụ
+### 18.1. One secret shared across all services
 
 ```text
 client_id = internal-superuser
@@ -932,31 +932,31 @@ scope = *
 audience = every-api
 ```
 
-Vấn đề: không phân biệt được ai gọi, rotation khó, credential bị lộ ở một service ảnh hưởng cả hệ thống. Thay bằng **service-specific registrations**, audience/scope tối thiểu và audit theo client.
+Issues: cannot distinguish who called, rotation is hard, and credential compromise on one service impacts the whole system. Replace with **service-specific registrations**, minimal audience/scopes, and per-client auditing.
 
-### 18.2. RS bỏ scope vì request “đến từ mạng nội bộ”
+### 18.2. RS skips scope because the request "came from the internal network"
 
 ```text
 if caller_ip_is_private:
     allow_admin_operation()
 ```
 
-Đây là sự nhầm lẫn network location với quyền nghiệp vụ. Cần identity, audience, scope và policy; network isolation chỉ thêm một lớp bảo vệ.
+This confuses network location with business permissions. Identity, audience, scope, and policy are required; network isolation only adds one defense layer.
 
-### 18.3. Chuyển client ID thành user ID
+### 18.3. Turning a client ID into a user ID
 
 ```text
 sub=billing-worker
 API maps sub to UserAccount with role ADMIN
 ```
 
-Service principal phải được xử lý bằng **namespace/kiểu principal riêng** hoặc policy phân biệt rõ. Không cho service token gọi endpoint **đòi người dùng** chỉ vì tên trùng trong database.
+Service principals must be handled under a **distinct principal namespace/type** or clear differentiating policy. Never allow a service token to call an endpoint **requiring a user** just because names collide in the database.
 
-### 18.4. Cấp token cho mọi resource
+### 18.4. Issuing tokens for every resource
 
-AS phát `aud=["invoice-api","payments-api","user-api"]` cho mọi Client Credentials request. Điều này mở rộng blast radius. Khi có thể, phát **token riêng cho resource cụ thể** hoặc audience list thật sự được policy cấp, và RS tiếp tục kiểm tra audience theo mình.
+The AS issues `aud=["invoice-api","payments-api","user-api"]` for every Client Credentials request. This widens the blast radius. Whenever possible, issue **tokens tailored to a specific resource** or only audiences actually granted by policy, while each RS continues validating its own audience.
 
-### 18.5. Client tự đặt `tenant_id` hoặc `user_id`
+### 18.5. Client sets `tenant_id` or `user_id` itself
 
 ```text
 POST /token
@@ -965,53 +965,53 @@ user_id=user-999
 tenant_id=tenant-other
 ```
 
-Những trường tùy biến không trở thành nguồn tin cậy chỉ vì nằm trong token request. Nếu AS hỗ trợ context parameters, mọi giá trị phải được **xác thực/ràng buộc với registration/policy**. RS cũng không chấp nhận header tenant do client tự khai mà không kiểm tra token.
+Custom fields do not become trusted sources simply by appearing in a token request. If the AS supports context parameters, all values must be **authenticated/bound to registration/policy**. The RS must likewise reject self-asserted tenant headers from clients without checking the token.
 
-## 19. Lỗi AS và RS: phân biệt nguyên nhân
+## 19. AS and RS errors: distinguishing causes
 
 ### 19.1. Token endpoint
 
-| Kết quả | Nguyên nhân ví dụ | Cách xử lý |
+| Result | Example cause | Handling |
 | --- | --- | --- |
-| `invalid_client` | Secret sai, assertion/chứng chỉ không hợp lệ, client không được xác thực | Sửa/rotate credential; không bypass auth |
-| `unauthorized_client` | Client không được dùng `client_credentials` | Sửa registration/policy có phê duyệt |
-| `unsupported_grant_type` | AS không hỗ trợ grant | Chọn flow theo hợp đồng, không tự hạ bảo mật |
-| `invalid_scope` | Scope không hợp lệ hoặc không được cấp | Chọn scope phù hợp policy |
-| `invalid_request` | Form sai cấu trúc/thiếu/trùng field | Sửa POST form-urlencoded UTF-8 |
-| 5xx/timeout | AS/token store/PKI/network lỗi | Retry có giới hạn, không tự mint token |
+| `invalid_client` | Wrong secret, invalid assertion/certificate, client unauthenticated | Fix/rotate credential; never bypass auth |
+| `unauthorized_client` | Client not permitted to use `client_credentials` | Fix registration/policy with approval |
+| `unsupported_grant_type` | AS does not support the grant | Pick flow per contract, never weaken security |
+| `invalid_scope` | Scope invalid or not granted | Pick policy-compliant scope |
+| `invalid_request` | Malformed form/missing/duplicate fields | Fix UTF-8 form-urlencoded POST |
+| 5xx/timeout | AS/token store/PKI/network failure | Bounded retries, never self-mint tokens |
 
-Với client authentication qua Basic, token endpoint có thể dùng **HTTP 401** và `WWW-Authenticate` theo OAuth; các lỗi grant khác thường **HTTP 400**. Không coi mọi lỗi token endpoint là “user phải đăng nhập lại”.
+With client authentication via Basic, the token endpoint may use **HTTP 401** and `WWW-Authenticate` per OAuth; other grant errors are typically **HTTP 400**. Do not treat every token endpoint error as "the user must log in again."
 
 ### 19.2. Resource server
 
-| Kết quả | Ví dụ |
+| Result | Example |
 | --- | --- |
-| **401 `invalid_token`** | Thiếu access token, sai issuer/audience, hết hạn, chữ ký sai |
-| **403 `insufficient_scope`** | Token M2M hợp lệ nhưng thiếu `invoices:write` |
-| **403 policy denied** | Có `invoices:read` nhưng tenant không được phép |
-| **5xx** | RS có lỗi backend không phải vấn đề token; phân loại riêng |
+| **401 `invalid_token`** | Missing access token, wrong issuer/audience, expired, invalid signature |
+| **403 `insufficient_scope`** | Valid M2M token missing `invoices:write` |
+| **403 policy denied** | Has `invoices:read` but tenant is disallowed |
+| **5xx** | RS backend failure unrelated to token; classify separately |
 
-### 19.3. Không retry vô hạn
+### 19.3. Do not retry infinitely
 
-Nếu `client_secret` sai, retry liên tục `POST /token` sẽ không biến secret thành đúng; còn gây lockout/rate limits. Nếu RS trả 403 do thiếu scope/tenant policy, **xin token mới cùng quyền** thường không giải quyết được. Hãy phân biệt **misconfiguration**, **credential rotation**, **token expiry** và **authorization deny**.
+If `client_secret` is wrong, repeatedly retrying `POST /token` will not make it right; it also triggers lockouts/rate limits. If the RS returns 403 due to missing scope/tenant policy, **requesting a new token with the same permissions** usually solves nothing. Distinguish **misconfiguration**, **credential rotation**, **token expiry**, and **authorization denial**.
 
 ### 19.4. Fail closed
 
-Nếu AS không xác minh được client hoặc grant state, **không cấp access token**. Nếu RS không xác minh được JWT/opaque token hay quyền bắt buộc, **không tự cho phép** vì request đến từ nội bộ. Cần hợp đồng xử lý sự cố/rate limiting thay vì biến lỗi identity thành bypass.
+If the AS cannot verify the client or grant state, **do not issue an access token**. If the RS cannot verify the JWT/opaque token or required permissions, **do not auto-permit** just because the request came from inside the network. Define an incident/rate-limiting contract rather than turning identity failures into bypasses.
 
-## 20. Logging, telemetry và audit không lộ credential
+## 20. Logging, telemetry, and auditing without leaking credentials
 
-Client Credentials Grant tạo các credential nhạy cảm ở **token request** và **token response**:
+The Client Credentials Grant produces sensitive credentials in both **token requests** and **token responses**:
 
-- Client secret/private key/client assertion/chứng chỉ.
-- Access token JWT/opaque và các response token fields.
-- HTTP `Authorization: Basic` ở token endpoint.
-- HTTP `Authorization: Bearer` ở RS.
-- DPoP proof, sender-binding data nếu có.
+- Client secrets/private keys/client assertions/certificates.
+- JWT/opaque access tokens and response token fields.
+- HTTP `Authorization: Basic` at the token endpoint.
+- HTTP `Authorization: Bearer` at the RS.
+- DPoP proofs and sender-binding data if any.
 
-**Không log nguyên những giá trị trên** ở app, proxy/ingress, APM, traces, metric labels, crash reports hoặc ticket.
+**Never log these values verbatim** in apps, proxies/ingress, APMs, traces, metric labels, crash reports, or tickets.
 
-Sự kiện minh họa:
+Illustrative event:
 
 ```json
 {
@@ -1025,15 +1025,15 @@ Sự kiện minh họa:
 }
 ```
 
-Đây là metadata giả định. Ngay cả `client_id`, `resource` và tenant references cũng cần quyền đọc và retention phù hợp. Không in nguyên JSON token response để debug.
+This is hypothetical metadata. Even `client_id`, `resource`, and tenant references require proper read permissions and retention. Never print raw JSON token responses to debug.
 
-### 20.1. Đừng dùng raw token làm correlation ID
+### 20.1. Do not use raw tokens as correlation IDs
 
-Ghi một phần JWT/opaque token làm log key vẫn là dữ liệu bắt nguồn từ credential và có thể gây nguy cơ truy dấu. Ưu tiên **request ID**, trace ID do hệ thống kiểm soát và audit event ID không dùng được để đăng nhập. Nếu thật sự cần correlation token, phải có thiết kế nội bộ được đánh giá riêng.
+Logging a substring of a JWT/opaque token as a log key still exposes credential-derived data and creates tracking risks. Prefer system-controlled **request IDs**, trace IDs, and audit event IDs that cannot be used to authenticate. If token correlation is genuinely needed, design an internally reviewed mechanism.
 
-### 20.2. Audit phân biệt service và user
+### 20.2. Audits distinguish services and users
 
-Với M2M:
+For M2M:
 
 ```text
 actor_type = SERVICE
@@ -1041,83 +1041,83 @@ actor_ref = billing-worker
 delegated_user = NONE
 ```
 
-Với user-delegated request, có thể có **actor service** và **subject user** theo profile. Không giả tạo trường `user_id` hoặc gán một nhân viên vận hành làm chủ thể của mọi batch job để làm log “đẹp”.
+For user-delegated requests, there may be an **actor service** and **subject user** per profile. Never fabricate a `user_id` field or assign an operator as the principal of every batch job just to make logs "look nice."
 
-## 21. Sự cố lộ client credential hoặc access token M2M
+## 21. Compromised M2M client credentials or access tokens
 
-### 21.1. Access token bị lộ
+### 21.1. Access token leaked
 
-Nếu một bearer access token của `billing-worker` xuất hiện trong log:
+If a bearer access token for `billing-worker` appears in logs:
 
-1. Ngăn nguồn ghi token, cô lập log sink và bản sao.
-2. Xác định token còn hạn, audience/scope/tenant nào có thể bị truy cập.
-3. Kiểm tra khả năng RS chặn sớm qua denylist/introspection/session state; nếu không, xác định cửa sổ `exp` còn lại.
-4. Điều tra API calls bất thường với request ID và audit, không copy raw token.
-5. Sửa logging/telemetry, test sentinel để ngăn tái diễn.
+1. Stop the token logging source, isolate log sinks and copies.
+2. Determine remaining token lifetime and which audiences/scopes/tenants could be accessed.
+3. Check whether the RS can block early via denylist/introspection/session state; otherwise identify the remaining `exp` window.
+4. Investigate abnormal API calls via request IDs and audits, without copying the raw token.
+5. Fix logging/telemetry and add sentinel tests to prevent recurrence.
 
-Việc thu hồi riêng **client secret** không nhất thiết làm mọi access JWT đã cấp hết hạn ngay nếu RS vẫn chỉ kiểm tra chữ ký và `exp`.
+Revoking the **client secret** alone does not necessarily expire already-issued access JWTs immediately if the RS only checks signature and `exp`.
 
-### 21.2. Client secret hoặc private key bị lộ
+### 21.2. Client secret or private key leaked
 
-Đây có thể là sự cố nghiêm trọng hơn lộ một access token ngắn hạn vì attacker có thể **xin access token mới**:
+This can be more severe than leaking a short-lived access token because an attacker can **mint new access tokens**:
 
-1. Vô hiệu hóa/rotate client credential bị ảnh hưởng; nếu khóa lộ, ngừng tin khóa đó theo PKI/JWKS/trust policy.
-2. Cân nhắc **suspend OAuth client registration** khi cần ngăn cấp mới khẩn cấp.
-3. Xác định access token đã phát từ credential/client bị nghi xâm nhập và chính sách chặn/thu hồi tại RS.
-4. Kiểm tra scope/audience, tenant, API writes và hành vi tài khoản dịch vụ.
-5. Xử lý secret ở CI/CD, container, repo, secret store, log, crash report, backup.
-6. Cấp credential mới qua kênh an toàn, xác minh identity/policy rồi mở lại khi đủ điều kiện.
-7. Audit quyền đọc secret và client authentication, bổ sung kiểm thử rotation.
+1. Disable/rotate the affected client credential; if a key leaked, untrust that key per PKI/JWKS/trust policy.
+2. Consider **suspending the OAuth client registration** when an emergency halt on new issuance is needed.
+3. Identify access tokens issued from the suspected credential/client and apply RS blocking/revocation policies.
+4. Audit scopes/audiences, tenants, API writes, and service account activity.
+5. Purge secrets from CI/CD, containers, repos, secret stores, logs, crash reports, and backups.
+6. Issue a new credential via a secure channel, verify identity/policy, and re-enable when safe.
+7. Audit secret read permissions and client authentication, adding rotation tests.
 
-### 21.3. Không chỉ “đợi token hết hạn”
+### 21.3. Do not merely "wait for the token to expire"
 
-Với access token bị lộ, TTL ngắn giới hạn thời gian lạm dụng. Nhưng với **client credential** bị lộ, attacker có thể lặp token request nếu client vẫn active và credential vẫn được AS tin. **Thu hồi credential gốc và đánh giá token đã phát** là hai phần riêng biệt.
+With a leaked access token, a short TTL limits the abuse window. With a leaked **client credential**, however, an attacker can repeat token requests while the client stays active and the credential remains trusted by the AS. **Revoking the root credential and assessing issued tokens** are two separate tracks.
 
-## 22. Ma trận kiểm thử Client Credentials
+## 22. Client Credentials test matrix
 
-| Ca kiểm thử | Input/bối cảnh | Kết quả cần chứng minh |
+| Test case | Input/context | Result to prove |
 | --- | --- | --- |
-| Client hợp lệ | Client auth đúng, grant được phép | AS cấp access token cho scope/audience được duyệt |
-| Không có user session | Service request không có browser user | M2M hoạt động theo policy, không xuất hiện user identity giả |
-| Client ID giả | Chỉ khai `client_id`, thiếu auth proof | Không cấp token |
-| Secret sai | Basic/secret không hợp lệ | `invalid_client` |
-| Client bị disable | Registration không active | Không cấp token |
-| Grant không được phép | Client chỉ được dùng authorization code | `unauthorized_client` |
-| Scope vượt quyền | Xin `invoices:delete`, chỉ có `invoices:read` | Không nâng quyền |
-| Resource sai | Xin token cho `payments-api` trái policy | Không cấp audience ngoài quyền |
-| SPA nhúng client secret | Secret có thể sao chép | Security review từ chối kiến trúc |
-| Gửi JSON thay form | `Content-Type: application/json` | Không bypass token endpoint contract |
-| Hai client auth methods | Basic cùng `client_secret_post` | Từ chối ambiguity |
-| `private_key_jwt` hết hạn | Assertion quá `exp` | Không xác thực client |
-| `private_key_jwt` replay | Assertion `jti` dùng lại theo policy | Chặn replay |
-| mTLS sai cert/binding | Chứng chỉ không khớp client | Không cấp token hoặc RS từ chối |
-| Audience đúng | `aud=invoice-api`, gọi invoice API | Qua audience, còn kiểm scope/policy |
-| Audience sai | Token invoice API gửi payments API | RS từ chối |
-| Scope thiếu | Token `invoices:read` gọi write | 403 |
-| Tenant sai | Token tenant A truy cập tenant B | 403 |
-| ID token thay access token | OIDC ID token ở header Bearer | RS từ chối |
-| Client assertion thay access token | JWT proof gửi RS | RS từ chối |
-| User impersonation | Service gửi `user_id` tự chọn | Không trở thành user-delegated authorization |
-| JWT hết hạn | `exp` đã qua | RS từ chối |
-| Opaque introspection inactive | `active=false` | RS từ chối |
-| RS không đọc được introspection | AS/introspection timeout | Fail closed |
-| AS không đọc được client registration | Store outage | Không phát token mới |
-| Cache dùng sai audience | Token A dùng cho API B | Không gửi/RS từ chối |
-| Concurrent cache expiry | Nhiều threads/nodes xin token | Không lộ secret, giới hạn thundering herd |
-| Credential rotate | Secret cũ bị vô hiệu | Token endpoint từ chối secret cũ |
-| Raw token xuất hiện ở DEBUG log | App/proxy/APM capture | E2E test phát hiện lỗi bảo mật |
+| Valid client | Correct client auth, allowed grant | AS issues access token for approved scope/audience |
+| No user session | Service request with no browser user | M2M works per policy, no fake user identity appears |
+| Spoofed client ID | Declares `client_id` only, missing auth proof | No token issued |
+| Wrong secret | Invalid Basic/secret | `invalid_client` |
+| Disabled client | Inactive registration | No token issued |
+| Disallowed grant | Client only allowed authorization code | `unauthorized_client` |
+| Over-scoped request | Requests `invoices:delete`, only has `invoices:read` | No privilege escalation |
+| Wrong resource | Requests token for `payments-api` against policy | No unauthorized audience granted |
+| SPA embedding client secret | Copyable secret | Security review rejects architecture |
+| JSON instead of form | `Content-Type: application/json` | Does not bypass token endpoint contract |
+| Two client auth methods | Basic alongside `client_secret_post` | Reject ambiguity |
+| Expired `private_key_jwt` | Assertion past `exp` | Client not authenticated |
+| `private_key_jwt` replay | Reused assertion `jti` per policy | Replay blocked |
+| mTLS wrong cert/binding | Certificate does not match client | No token issued or RS rejects |
+| Valid audience | `aud=invoice-api`, calls invoice API | Passes audience, still checks scope/policy |
+| Wrong audience | Invoice API token sent to payments API | RS rejects |
+| Missing scope | `invoices:read` token calls write | 403 |
+| Wrong tenant | Tenant A token accesses tenant B | 403 |
+| ID token instead of access token | OIDC ID token in Bearer header | RS rejects |
+| Client assertion instead of access token | JWT proof sent to RS | RS rejects |
+| User impersonation | Service passes self-selected `user_id` | Does not become user-delegated authorization |
+| Expired JWT | `exp` in the past | RS rejects |
+| Opaque introspection inactive | `active=false` | RS rejects |
+| RS cannot reach introspection | AS/introspection timeout | Fail closed |
+| AS cannot read client registration | Store outage | No new tokens issued |
+| Cache uses wrong audience | Token A used for API B | Not sent / RS rejects |
+| Concurrent cache expiry | Multiple threads/nodes request token | No secret leak, thundering herd limited |
+| Credential rotation | Old secret invalidated | Token endpoint rejects old secret |
+| Raw token appears in DEBUG log | App/proxy/APM capture | E2E test catches security flaw |
 
-### 22.1. Unit/integration test cho Spring client
+### 22.1. Unit/integration tests for Spring client
 
-Test cần bao gồm:
+Tests should cover:
 
-1. `ClientRegistration` có đúng `client_credentials`, auth method đã đăng ký.
-2. `OAuth2AuthorizedClientManager` được gọi với **service principal ổn định**, không vô tình dùng end user ID.
-3. Token request dùng **POST form-urlencoded**, client auth đúng phương thức.
-4. Token được cache/đổi mới theo TTL, không có client secret trong log.
-5. Lỗi `invalid_client`/AS unavailable không làm client gọi RS với token rỗng hoặc tạo token giả.
+1. `ClientRegistration` has the right `client_credentials` and registered auth method.
+2. `OAuth2AuthorizedClientManager` is called with a **stable service principal**, never accidentally using an end user ID.
+3. Token requests use **POST form-urlencoded** with the proper client auth method.
+4. Tokens are cached/renewed per TTL, with no client secrets in logs.
+5. `invalid_client`/AS unavailable errors do not cause the client to call the RS with empty or fake tokens.
 
-Mã giả test:
+Test pseudocode:
 
 ```java
 @Test
@@ -1134,7 +1134,7 @@ void machineClientDoesNotImpersonateEndUser() {
 }
 ```
 
-`tokenProvider`, `accessTokenFor` và `endUserTokenProvider` là **test fixtures giả định**, không phải API Spring có sẵn. Trong integration test, kiểm tra cả HTTP request và security principal của RS.
+`tokenProvider`, `accessTokenFor`, and `endUserTokenProvider` are **hypothetical test fixtures**, not built-in Spring APIs. In integration tests, verify both the HTTP request and the RS's security principal.
 
 ### 22.2. Resource server security tests
 
@@ -1161,75 +1161,75 @@ Replace token with OIDC ID token
   -> rejected as wrong token type/profile
 ```
 
-Đây là khung kịch bản, không phải JWT thật. Khi test ký JWT, dùng khóa/issuer test và **không** tắt signature/issuer validation trong production để test cho dễ.
+This is a scenario skeleton, not a real JWT. When signing test JWTs, use test keys/issuers and **never** disable signature/issuer validation in production for testing convenience.
 
-### 22.3. End-to-end với hai resource servers
+### 22.3. End-to-end with two resource servers
 
-1. Đăng ký `billing-worker` chỉ được xin `invoice-api` và `invoices:read`.
-2. Dùng client credential test xin token qua đúng token endpoint.
-3. Gọi invoice API → kiểm audience/scope và policy.
-4. Gọi payments API bằng **cùng token** → từ chối vì sai audience.
-5. Xin `payments:refund` ở token endpoint → AS không tự cấp.
-6. Dùng token M2M gọi API đòi user-delegated token → từ chối.
-7. Rotate client secret/key và xác minh client auth cũ bị từ chối.
-8. Truy vấn log sinks bằng sentinel: không thấy secret, assertion hay access token.
+1. Register `billing-worker` to only request `invoice-api` and `invoices:read`.
+2. Use test client credentials to request a token from the right token endpoint.
+3. Call invoice API → check audience/scope and policy.
+4. Call payments API using the **same token** → rejected due to wrong audience.
+5. Request `payments:refund` at the token endpoint → AS does not grant it.
+6. Use the M2M token to call an API demanding a user-delegated token → rejected.
+7. Rotate the client secret/key and verify old client auth is rejected.
+8. Query log sinks with a sentinel: confirm no secrets, assertions, or access tokens appear.
 
-## 23. Tình huống nghiệp vụ
+## 23. Business scenarios
 
-### A — Job chạy lúc nửa đêm
+### A — Job running at midnight
 
-`settlement-job` chạy mỗi đêm, kiểm tra các giao dịch đến hạn. Không có user đang đăng nhập.
+`settlement-job` runs nightly to check due transactions. No user is logged in.
 
-**Thiết kế phù hợp:** client/service principal riêng, cho phép `client_credentials`, scope `settlements:read` và audience `settlement-api`. Audit ghi **actor_type=SERVICE**, `client_id=settlement-job`; policy vẫn quyết định kỳ giao dịch nào được phép đọc.
+**Appropriate design:** dedicated client/service principal, permitted `client_credentials`, `settlements:read` scope, and `settlement-api` audience. Audit logs record **actor_type=SERVICE**, `client_id=settlement-job`; policy still decides which transaction periods may be read.
 
-**Không làm:** gắn tài khoản của nhân viên kế toán vào `sub` rồi lưu refresh token của nhân viên để job chạy “hộ”. Mô hình đó phụ thuộc phiên người dùng và khó quy trách nhiệm.
+**Do not do:** put an accountant's account in `sub` and store their refresh token so the job runs "as them." That model depends on a user session and blurs accountability.
 
-### B — Order service gọi User API
+### B — Order service calling User API
 
-`orders-service` có client credentials hợp lệ. Request đến `GET /users/123/private-profile`; service truyền `user_id=123`.
+`orders-service` has valid client credentials. A request hits `GET /users/123/private-profile`; the service passes `user_id=123`.
 
-**Rủi ro:** API nhầm service identity với quyền của người dùng 123. **Cách giải quyết:** API chỉ cho service truy cập dữ liệu theo quyền nghiệp vụ được cấp rõ; nếu cần quyền của user 123, dùng user-delegated token/Token Exchange hoặc quy trình ủy quyền thay người dùng đã được AS xác minh.
+**Risk:** the API mistakes service identity for user 123's permissions. **Solution:** the API only gives the service data allowed under explicit service permissions; if user 123's permissions are needed, use a user-delegated token/Token Exchange or an AS-verified user-delegation workflow.
 
-### C — Một token tái sử dụng cho nhiều API
+### C — One token reused across multiple APIs
 
-`inventory-sync` xin token `aud=catalog-api` rồi gửi sang `payments-api`. Dev bỏ audience validation vì “hai API cùng nội bộ”.
+`inventory-sync` requests a token `aud=catalog-api` and sends it to `payments-api`. A developer removes audience validation because "both APIs are internal."
 
-**Sai:** token có thể bị dùng chéo API và trở thành confused deputy. Xin token riêng đúng audience/resource, giới hạn scope và để payments API từ chối token không dành cho nó.
+**Wrong:** tokens can be misused cross-API, creating a confused deputy. Request separate tokens with the right audience/resource, restrict scopes, and have the payments API reject tokens not meant for it.
 
-### D — Secret bị lộ trong CI log
+### D — Secret leaked in CI logs
 
-Một pipeline in client secret khi chạy test; attacker có quyền đọc CI log.
+A pipeline prints the client secret during test execution; an attacker has read access to CI logs.
 
-**Cách xử lý:** bảo vệ log, rotate/disable secret, điều tra access token cấp từ client sau thời điểm lộ, kiểm tra API calls, xử lý bản sao log và chỉnh pipeline. **Chỉ làm mới access token không sửa được client secret đã lộ**.
+**Handling:** secure logs, rotate/disable the secret, investigate access tokens issued for that client after the leak time, audit API calls, purge log copies, and fix the pipeline. **Merely refreshing the access token does not fix a leaked client secret**.
 
-### E — System account có quyền quá rộng
+### E — Overly privileged system account
 
-Mọi microservice dùng một tài khoản tên `system-admin` có quyền `admin:*`.
+All microservices share an account named `system-admin` with `admin:*` permissions.
 
-**Hậu quả:** không truy ra service nào làm việc gì, mất khả năng cách ly sự cố, khó rotate và dễ nâng đặc quyền. Nên có **principal riêng**, token audience/scope hẹp, audit và approval cho thao tác nhạy cảm.
+**Consequence:** impossible to trace which service did what, loss of incident isolation, hard to rotate, and easy privilege escalation. Use **separate principals**, narrow token audiences/scopes, auditing, and approvals for sensitive actions.
 
-### F — mTLS đã bật nhưng API vẫn bị gọi sai scope
+### F — mTLS enabled yet API called with wrong scope
 
-`billing-worker` trình chứng chỉ hợp lệ nhưng access token chỉ có `invoices:read`. Nó gọi `POST /invoices/delete`.
+`billing-worker` presents a valid certificate, yet its access token only has `invoices:read`. It calls `POST /invoices/delete`.
 
-**Kết luận:** mTLS chứng minh kết nối/khóa hoặc client identity tùy thiết kế; **không tự cho `invoices:delete`**. RS phải trả 403 nếu token/service không có quyền.
+**Conclusion:** mTLS proves connection/key or client identity depending on design; **it does not automatically grant `invoices:delete`**. The RS must return 403 if the token/service lacks permission.
 
-## 24. Bài thực hành
+## 24. Practice exercises
 
-### Bài A — Chọn grant đúng
+### Exercise A — Pick the right grant
 
-Phân loại:
+Classify:
 
-1. Bot tổng hợp tồn kho mỗi đêm, không có người dùng trực tuyến.
-2. Người dùng web muốn xem hồ sơ cá nhân qua ứng dụng.
-3. Backend cần gọi downstream **thay mặt người dùng đã có access token**.
-4. Service A cần gửi metrics tới Service B theo scope riêng của workload.
+1. A bot aggregating inventory nightly with no user online.
+2. A web user wanting to view their personal profile through an app.
+3. A backend needing to call downstream **on behalf of a user who already has an access token**.
+4. Service A needing to push metrics to Service B under the workload's own scope.
 
-Giải thích trường hợp nào dùng Client Credentials và trường hợp nào cần Authorization Code + PKCE, user-delegated grant hoặc Token Exchange. **Đừng dùng client credentials để giả người dùng.**
+Explain which cases use Client Credentials and which require Authorization Code + PKCE, user-delegated grants, or Token Exchange. **Never use client credentials to impersonate a user.**
 
-### Bài B — Phân loại claims
+### Exercise B — Classify claims
 
-Token giả định:
+Hypothetical token:
 
 ```json
 {
@@ -1242,141 +1242,141 @@ Token giả định:
 }
 ```
 
-Hãy cho biết: ai là **service principal**? Có bằng chứng người dùng Alice đã đăng nhập không? Token dùng tại API nào? Có quyền xóa hóa đơn hoặc mặc nhiên đọc mọi tenant không?
+Identify: who is the **service principal**? Is there proof user Alice logged in? Which API is the token for? Can it delete invoices or read all tenants by default?
 
-**Định hướng:** không có user authentication context được chứng minh; `aud` là invoice API; `scope` chỉ read; tenant policy vẫn bắt buộc.
+**Guidance:** no user authentication context is proven; `aud` is the invoice API; `scope` is read-only; tenant policy remains mandatory.
 
-### Bài C — Sửa token request
+### Exercise C — Fix the token request
 
-Một lập trình viên gửi:
+A developer sends:
 
 ```http
 GET /oauth2/token?grant_type=client_credentials&client_secret=SECRET_THAT HTTP/1.1
 Host: id.example.test
 ```
 
-Hãy đổi thành **HTTPS POST form-urlencoded UTF-8**, chọn client authentication theo registration và nêu lý do không đưa secret vào query. Tại sao `client_id` riêng lẻ không đủ?
+Convert it to **HTTPS POST form-urlencoded UTF-8**, choose client authentication per registration, and explain why secrets must not go in queries. Why is `client_id` alone insufficient?
 
-### Bài D — Least privilege trong ba services
+### Exercise D — Least privilege across three services
 
-Thiết kế client registration cho:
+Design client registrations for:
 
-- `inventory-sync` đọc/cập nhật tồn kho.
-- `billing-worker` đọc hóa đơn đến hạn.
-- `payment-settler` thực hiện settlement.
+- `inventory-sync` reading/updating inventory.
+- `billing-worker` reading due invoices.
+- `payment-settler` executing settlements.
 
-Viết bảng `client_id`, `aud`, `scope`, auth method, policy tenant/resource, TTL và audit. Xác định service nào cần approval/kiểm soát đặc biệt.
+Write a table of `client_id`, `aud`, `scope`, auth method, tenant/resource policy, TTL, and audit. Identify which service needs special approval/controls.
 
-### Bài E — Chống user impersonation
+### Exercise E — Prevent user impersonation
 
-Một endpoint nhận Bearer token M2M, đọc `sub` rồi tạo phiên user có cùng tên. Giải thích vì sao logic sai và đề xuất cách tách `SERVICE`/`USER` principals, token profiles và authorization policies.
+An endpoint receives an M2M Bearer token, reads `sub`, and creates a user session with the same name. Explain why this logic is flawed and propose how to separate `SERVICE`/`USER` principals, token profiles, and authorization policies.
 
-### Bài F — Token bị lộ nhưng key vẫn hoạt động
+### Exercise F — Token leaked while key remains active
 
-Access JWT M2M bị log trong 10 phút. Client secret chưa bị lộ. Hãy phân tích:
+An M2M access JWT was logged for 10 minutes. The client secret was not leaked. Analyze:
 
-1. Cửa sổ replay của JWT còn hạn.
-2. Audience/scope nào giới hạn thiệt hại.
-3. Cơ chế revoke/denylist/introspection nào chặn sớm.
-4. Tại sao vẫn phải sửa logging/backup và kiểm tra audit.
+1. The replay window of the unexpired JWT.
+2. Which audience/scope limits the damage.
+3. Which revocation/denylist/introspection mechanism blocks it early.
+4. Why logging/backups still need fixing and audits checked.
 
-Sau đó xét kịch bản **client secret cũng bị lộ**: vì sao cần disable/rotate credential nguồn chứ không chỉ thu hồi một access token?
+Then examine the scenario where **the client secret also leaked**: why must the root credential be disabled/rotated rather than only revoking one access token?
 
-### Bài G — Multi-tenant policy
+### Exercise G — Multi-tenant policy
 
-`billing-worker` được phép tenant-A, nhưng request API dùng `X-Tenant-Id: tenant-B`. Token đúng issuer/audience/scope. Hãy viết điều kiện authorization khiến API từ chối và giải thích không nên tin header chưa ràng buộc identity.
+`billing-worker` is permitted `tenant-A`, yet the API request uses `X-Tenant-Id: tenant-B`. The token has valid issuer/audience/scope. Write an authorization condition causing the API to reject it and explain why headers not bound to identity must not be trusted.
 
-### Bài H — Kiểm thử Spring
+### Exercise H — Spring testing
 
-Dựa trên `InvoiceApiClient` ở phần Java:
+Based on `InvoiceApiClient` in the Java section:
 
-1. Mock `OAuth2AuthorizedClientManager` trả token test.
-2. Xác minh principal đưa vào manager là **service principal ổn định**.
-3. Xác minh HTTP downstream chỉ nhận `Authorization: Bearer` đúng token test.
-4. Kiểm tra 401/403, token unavailable, timeout và retry có giới hạn.
-5. Kiểm tra token/secret không xuất hiện trong console/app/proxy/APM log.
+1. Mock `OAuth2AuthorizedClientManager` to return a test token.
+2. Verify the principal passed to the manager is a **stable service principal**.
+3. Verify the downstream HTTP call only receives `Authorization: Bearer` with that test token.
+4. Test 401/403, token unavailable, timeouts, and bounded retries.
+5. Verify tokens/secrets do not appear in console/app/proxy/APM logs.
 
-**Tiêu chí đạt:** token test không phải credential production; có test API không tự nhận một end user giả.
+**Pass criteria:** test tokens are not production credentials; a test proves the API does not assume a fake end user.
 
-## 25. Checklist trước khi triển khai production
+## 25. Pre-production deployment checklist
 
-- [ ] Chọn **Client Credentials Grant** chỉ khi workload truy cập bằng **quyền của chính client**, không cần end user/delegation trong giao dịch.
-- [ ] Client là confidential client hoặc cơ chế workload authentication/profile tương đương được AS tin cậy; không nhúng client secret vào SPA/mobile.
-- [ ] Mỗi service/trust boundary có registration và service principal được quản trị; không dùng super-client chung.
-- [ ] Client authentication phù hợp: `client_secret_basic`, `private_key_jwt`, mTLS hoặc federation theo registration và risk policy.
-- [ ] Client secret/private key/chứng chỉ được lưu trong secret manager/PKI, có rotation/revocation, không commit vào git hoặc in log.
-- [ ] Token request dùng **HTTPS POST**, `application/x-www-form-urlencoded` UTF-8, `grant_type=client_credentials`, scope/resource được encode đúng.
-- [ ] AS từ chối client sai credential, disabled client, grant chưa được phép, scope/resource trái registration và tham số request mơ hồ.
-- [ ] AS cấp access token **đúng audience và scope tối thiểu**, TTL phù hợp; không mặc định cấp refresh token cho Client Credentials.
-- [ ] Service giữ/cached access token an toàn; không dùng token của API A cho API B, không cache vô hạn.
-- [ ] RS kiểm chữ ký JWT/JWKS hoặc opaque introspection, issuer, token type, audience, thời hạn, scope và sender constraint khi áp dụng.
-- [ ] API phân biệt **SERVICE** với **USER principal**; không diễn giải `sub` của service token thành end user.
-- [ ] API có resource/tenant policy tách khỏi scope; không tin arbitrary `tenant_id`/`user_id` do client truyền.
-- [ ] Nếu cần on-behalf-of, dùng user-delegated grant/Token Exchange đã được AS xác minh, không tự chèn user identity.
-- [ ] Không bỏ audience/scope vì hai service cùng mạng/VPC/service mesh.
-- [ ] Không log raw access token, client secret, Basic header, client assertion, private key, DPoP proof hoặc token response.
-- [ ] Có phân quyền log/audit, sử dụng request ID và actor_type=SERVICE, không giả lập user_id.
-- [ ] Có cơ chế xử lý lộ access token **và** client credential; không coi rotate secret tự thu hồi mọi JWT đã cấp.
-- [ ] Token cache/retry có timeout, tránh thundering herd, phân biệt token endpoint errors với RS 401/403.
-- [ ] Đã test wrong issuer/audience/scope/client, user impersonation, multi-tenant, revoked credential, store outage và token logging.
-- [ ] Đã rà soát blast radius, client ownership, key rotation, revocation propagation và quy trình ứng phó sự cố.
+- [ ] Choose **Client Credentials Grant** only when the workload accesses resources using **the client's own permissions**, without needing an end user/delegation in the transaction.
+- [ ] Client is a confidential client or equivalent trusted workload authentication/profile at the AS; never embed client secrets in SPAs/mobile apps.
+- [ ] Each service/trust boundary has its own managed registration and service principal; no shared super-client.
+- [ ] Appropriate client authentication: `client_secret_basic`, `private_key_jwt`, mTLS, or federation per registration and risk policy.
+- [ ] Client secrets/private keys/certificates stored in secret manager/PKI with rotation/revocation; never committed to git or printed in logs.
+- [ ] Token requests use **HTTPS POST**, `application/x-www-form-urlencoded` UTF-8, `grant_type=client_credentials`, properly encoded scope/resource.
+- [ ] AS rejects wrong credentials, disabled clients, disallowed grants, out-of-policy scopes/resources, and ambiguous request parameters.
+- [ ] AS issues access tokens with **exact audience and least-privilege scopes**, appropriate TTL; does not issue refresh tokens by default for Client Credentials.
+- [ ] Service stores/caches access tokens securely; never uses API A's token for API B, never caches indefinitely.
+- [ ] RS checks JWT signature/JWKS or opaque introspection, issuer, token type, audience, expiration, scope, and sender constraints when applicable.
+- [ ] API distinguishes **SERVICE** from **USER principals**; never interprets a service token's `sub` as an end user.
+- [ ] API enforces resource/tenant policies separate from scope; never trusts arbitrary client-passed `tenant_id`/`user_id`.
+- [ ] If on-behalf-of is required, use an AS-verified user-delegated grant/Token Exchange, never inject user identity manually.
+- [ ] Never skip audience/scope because two services share a network/VPC/service mesh.
+- [ ] Never log raw access tokens, client secrets, Basic headers, client assertions, private keys, DPoP proofs, or token responses.
+- [ ] Access-controlled logs/audits use request IDs and `actor_type=SERVICE`, without fabricating `user_id`.
+- [ ] Handling exists for both leaked access tokens **and** client credentials; do not assume secret rotation revokes all issued JWTs.
+- [ ] Token cache/retries have timeouts, avoid thundering herd, and distinguish token endpoint errors from RS 401/403.
+- [ ] Tested wrong issuer/audience/scope/client, user impersonation, multi-tenant, revoked credentials, store outages, and token logging.
+- [ ] Reviewed blast radius, client ownership, key rotation, revocation propagation, and incident response playbooks.
 
-## 26. Câu hỏi tự kiểm tra
+## 26. Self-check questions
 
-**1. Client Credentials Grant có cần người dùng đăng nhập tại thời điểm xin token không?** Không. Nó dùng quyền đã cấp cho client/service principal, không yêu cầu end user tương tác.
+**1. Does the Client Credentials Grant require a logged-in user at token request time?** No. It uses permissions granted to the client/service principal and requires no interactive end user.
 
-**2. `client_id` có phải bí mật chứng minh danh tính client không?** Không. Đó thường là định danh; cần client authentication/binding.
+**2. Is `client_id` a secret proving client identity?** No. It is generally an identifier; client authentication/binding is required.
 
-**3. Client Credentials có bắt buộc dùng `code_verifier`/PKCE không?** Không. PKCE bảo vệ Authorization Code Flow.
+**3. Does Client Credentials require `code_verifier`/PKCE?** No. PKCE protects the Authorization Code Flow.
 
-**4. Token endpoint nhận request theo định dạng gì?** HTTPS POST với form-urlencoded UTF-8 chứa `grant_type=client_credentials` và các trường thích hợp; client auth theo registration.
+**4. What format does the token endpoint expect for requests?** HTTPS POST with UTF-8 form-urlencoded containing `grant_type=client_credentials` and applicable fields; client auth per registration.
 
-**5. Access token của M2M có nhất thiết là JWT không?** Không. Có thể là JWT hoặc opaque theo AS/profile.
+**5. Must an M2M access token be a JWT?** No. It may be JWT or opaque depending on the AS/profile.
 
-**6. `sub` trong token M2M có phải user ID không?** Không mặc định. Phải hiểu theo profile AS; trong Client Credentials nó có thể đại diện subject/service principal của client.
+**6. Is `sub` in an M2M token a user ID?** Not by default. It must be interpreted per AS profile; in Client Credentials it may represent the client's subject/service principal.
 
-**7. Tại sao không được dùng token M2M tùy ý gọi API thay Alice?** Vì token không chứng minh Alice đã xác thực/ủy quyền; cần delegated authorization/workflow được xác minh.
+**7. Why must an M2M token not arbitrarily call APIs on behalf of Alice?** Because the token does not prove Alice authenticated/authorized; verified delegated authorization/workflows are required.
 
-**8. Đã xác thực client rồi, sao vẫn cần `scope`?** Authentication xác nhận ai đang gọi; authorization kiểm quyền thực hiện thao tác gì.
+**8. Once the client is authenticated, why is `scope` still needed?** Authentication confirms who is calling; authorization controls which operations are allowed.
 
-**9. Access token `aud=invoice-api` dùng được ở `payments-api` không?** Không, RS phải từ chối nếu token không dành cho nó.
+**9. Can an access token with `aud=invoice-api` be used at `payments-api`?** No, the RS must reject it if the token is not intended for it.
 
-**10. Token có `invoices:read` tự cho phép đọc mọi tenant không?** Không. RS vẫn cần policy tenant và tài nguyên.
+**10. Does a token with `invoices:read` allow reading every tenant?** No. The RS still needs tenant and resource policies.
 
-**11. Có nên cấp refresh token mặc định trong Client Credentials không?** Không. RFC 6749 nói refresh token **SHOULD NOT** có trong response của flow này.
+**11. Should a refresh token be issued by default in Client Credentials?** No. RFC 6749 states a refresh token **SHOULD NOT** appear in responses of this flow.
 
-**12. Secret của client bị lộ nguy hiểm hơn một JWT ngắn hạn ở điểm nào?** Attacker có thể xin **token mới nhiều lần** nếu credential chưa bị vô hiệu.
+**12. Why is a leaked client secret more dangerous than a short-lived JWT?** An attacker can request **new tokens repeatedly** while the credential remains active.
 
-**13. mTLS hoặc DPoP có thay scope/audience không?** Không. Chúng phục vụ ràng buộc sender/identity theo profile, không tự cấp quyền nghiệp vụ.
+**13. Do mTLS or DPoP replace scope/audience?** No. They provide sender/identity binding per profile, not business permissions.
 
-**14. Một service nhận 403 thiếu scope nên retry token liên tục không?** Không. Cần sửa grant/policy có phê duyệt.
+**14. Should a service receiving 403 insufficient scope keep retrying token requests?** No. The grant/policy must be updated with approval.
 
-**15. OIDC ID token dùng làm M2M access token không?** Không. ID token dành cho OIDC client; RS phải kiểm access token type/audience.
+**15. Can an OIDC ID token serve as an M2M access token?** No. ID tokens are meant for OIDC clients; the RS must verify access token type/audience.
 
-**16. `client_secret_post` an toàn hơn Basic vì secret ở body không?** Không mặc định. Body có thể bị log; RFC 6749 không khuyến nghị so với Basic.
+**16. Is `client_secret_post` safer than Basic because the secret is in the body?** Not by default. Bodies can be logged; RFC 6749 recommends against it compared to Basic.
 
-**17. AS không đọc được client registration, có cấp token “tạm” không?** Không. Fail closed.
+**17. If the AS cannot read client registrations, should it issue "temporary" tokens?** No. Fail closed.
 
-**18. `principal("billing-worker")` ở Spring OAuth2AuthorizedClientManager có phải user đang đăng nhập không?** Không. Trong ví dụ đó là định danh ổn định dùng quản lý authorized client cho workload.
+**18. Is `principal("billing-worker")` in Spring's `OAuth2AuthorizedClientManager` a logged-in user?** No. In that example it is a stable identifier managing the authorized client for the workload.
 
-**19. Rotate client secret thì JWT access token cũ tự mất hiệu lực không?** Không nhất thiết. RS cần revocation/denylist hoặc chờ `exp` nếu chỉ validate offline.
+**19. Does rotating a client secret automatically invalidate old JWT access tokens?** Not necessarily. The RS needs revocation/denylist or waiting until `exp` if validating offline only.
 
-**20. Workload identity do cloud cấp có tự bằng OAuth client identity không?** Không. AS phải ánh xạ và xác minh trust/binding theo registration/federation policy.
+**20. Does a cloud-issued workload identity automatically equal an OAuth client identity?** No. The AS must map and verify trust/binding per registration/federation policy.
 
-## 27. Tài liệu tiêu chuẩn liên quan
+## 27. Related standards
 
-- **RFC 6749 — The OAuth 2.0 Authorization Framework:** `4.4 Client Credentials Grant`, confidential client, client authentication, access token và `4.4.3` về refresh token.
-- **RFC 6750 — OAuth 2.0 Bearer Token Usage:** sử dụng access token với resource server và bảo vệ bearer credential.
-- **RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens:** JWT access token, claims và token validation.
-- **RFC 7662 — OAuth 2.0 Token Introspection:** trạng thái/metadata của opaque access token.
-- **RFC 7009 — OAuth 2.0 Token Revocation:** revocation access/refresh token theo AS policy.
-- **RFC 8707 — Resource Indicators for OAuth 2.0:** `resource` và audience/resource-specific tokens.
-- **RFC 7523 — JWT Profile for OAuth 2.0 Client Authentication and Authorization Grants:** JWT assertion và xác thực client.
-- **RFC 8705 — OAuth 2.0 Mutual-TLS Client Authentication and Certificate-Bound Access Tokens:** mTLS client auth và certificate-bound access token.
-- **RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP):** sender-constrained token, proof of possession và replay.
-- **RFC 8693 — OAuth 2.0 Token Exchange:** subject/actor token, delegation/on-behalf-of khi AS hỗ trợ.
-- **RFC 9700 — Best Current Practice for OAuth 2.0 Security:** bảo mật OAuth hiện đại về tokens, clients, grants và rủi ro.
-- **RFC 8414 — OAuth 2.0 Authorization Server Metadata:** khám phá metadata và endpoint AS theo cấu hình tin cậy.
-- **OWASP OAuth 2.0 Security Cheat Sheet:** kiểm soát client authentication, token lifecycle, validation và least privilege.
+- **RFC 6749 — The OAuth 2.0 Authorization Framework:** `§4.4 Client Credentials Grant`, confidential clients, client authentication, access tokens, and `§4.4.3` on refresh tokens.
+- **RFC 6750 — OAuth 2.0 Bearer Token Usage:** using access tokens with resource servers and protecting bearer credentials.
+- **RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens:** JWT access tokens, claims, and token validation.
+- **RFC 7662 — OAuth 2.0 Token Introspection:** status/metadata of opaque access tokens.
+- **RFC 7009 — OAuth 2.0 Token Revocation:** revoking access/refresh tokens per AS policy.
+- **RFC 8707 — Resource Indicators for OAuth 2.0:** `resource` and audience/resource-specific tokens.
+- **RFC 7523 — JWT Profile for OAuth 2.0 Client Authentication and Authorization Grants:** JWT assertions and client authentication.
+- **RFC 8705 — OAuth 2.0 Mutual-TLS Client Authentication and Certificate-Bound Access Tokens:** mTLS client auth and certificate-bound access tokens.
+- **RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP):** sender-constrained tokens, proof of possession, and replay.
+- **RFC 8693 — OAuth 2.0 Token Exchange:** subject/actor tokens, delegation/on-behalf-of when supported by the AS.
+- **RFC 9700 — Best Current Practice for OAuth 2.0 Security:** modern OAuth security for tokens, clients, grants, and risks.
+- **RFC 8414 — OAuth 2.0 Authorization Server Metadata:** discovering AS metadata and endpoints via trusted configuration.
+- **OWASP OAuth 2.0 Security Cheat Sheet:** controls for client authentication, token lifecycle, validation, and least privilege.
 
-**Kết luận:** **Client Credentials Grant xác thực một client/workload và cấp access token cho quyền của service principal, không tự tạo danh tính người dùng cuối.** Hệ thống an toàn cần client registration được quản trị, credential đủ mạnh và có thể thu hồi, token chỉ dành cho **audience/scope tối thiểu**, RS xác minh token và policy tài nguyên, đồng thời **tách SERVICE principal khỏi USER/delegated principal**. Khi nghiệp vụ cần “thay mặt người dùng”, hãy dùng một luồng ủy quyền đã được AS xác minh thay vì mượn client credentials để giả lập user. Bảo vệ credential và access token xuyên suốt vòng đời, vì việc lộ **credential gốc** có thể cho attacker tiếp tục xin token mới dù access token cũ đã hết hạn.
+**Conclusion:** **The Client Credentials Grant authenticates a client/workload and issues an access token for a service principal's permissions, without fabricating an end-user identity.** A secure system needs managed client registrations, strong revocable credentials, tokens scoped strictly to **minimal audience/scope**, an RS verifying tokens and resource policies, and **separation between SERVICE principals and USER/delegated principals**. When business logic requires acting "on behalf of a user," use an AS-verified authorization flow instead of borrowing client credentials to fake a user. Protect credentials and access tokens throughout their lifecycle, because exposing the **root credential** lets an attacker keep requesting new tokens even after old access tokens expire.

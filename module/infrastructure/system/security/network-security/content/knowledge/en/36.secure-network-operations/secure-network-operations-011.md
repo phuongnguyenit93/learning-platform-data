@@ -1,204 +1,204 @@
-# SLA và chỉ số của Network Security Operation
+# SLAs and Metrics for Network Security Operations
 
-## 1. Tại sao vận hành bảo mật mạng cần SLA và chỉ số đo lường?
+## 1. Why Do Network Security Operations Need SLAs and Metrics?
 
-Một hệ thống firewall có thể hiển thị trạng thái **UP** nhưng lại áp dụng sai quy tắc phân đoạn; VPN có thể nhận đăng nhập nhưng nhân viên không vào được ứng dụng; SIEM có thể chạy ổn định trong khi log từ một thiết bị mạng quan trọng đã ngừng gửi. Vì vậy, chỉ đo uptime của thiết bị không đủ để chứng minh **dịch vụ bảo mật mạng đang được cung cấp đúng và hiệu quả**.
+A firewall appliance can report **UP** while enforcing the wrong segmentation rules; a VPN can accept logins while staff cannot reach apps; a SIEM can run cleanly while a critical firewall stopped shipping logs. Thus, measuring device uptime alone never proves **network security services are delivered accurately and effectively**.
 
-Trong chương **Quản trị vận hành mạng an toàn**, việc quản lý **Service Level Agreement (SLA)** và các chỉ số liên quan giúp biến lời hứa “hệ thống mạng an toàn và được giám sát liên tục” thành những kỳ vọng **có chủ sở hữu, ranh giới, cách đo, thời hạn và bằng chứng**. Đây là công cụ điều hành, kiểm soát rủi ro, ưu tiên nguồn lực và cải tiến dịch vụ; không phải chỉ là bảng điểm đẹp cho lãnh đạo.
+In the **Secure Network Operations Governance** chapter, managing **Service Level Agreements (SLAs)** and supporting metrics turns vague promises like “our network is secure and continuously monitored” into expectations with **clear owners, boundaries, measurement methods, deadlines, and evidence**. They serve operational governance, risk management, resource prioritization, and service improvement—not merely executive vanity scorecards.
 
-Bài học thuộc module **SECURITY_NETWORK_SECURITY**, áp dụng cho vận hành phân đoạn và firewall, VPN/ZTNA, IDS/IPS/NDR, DNS, Wi-Fi, xác thực kết nối, thiết bị mạng, kết nối cloud và các hệ thống điều phối. Nhóm Network Security Operation (NetSecOps) phải vừa giữ **khả năng kết nối hợp lệ**, vừa bảo đảm **luồng trái chính sách bị chặn, sự cố có thể quan sát và phản ứng đúng lúc**.
+This lesson belongs to the **SECURITY_NETWORK_SECURITY** module and applies across segmentation and firewalls, VPN/ZTNA, IDS/IPS/NDR, DNS, Wi-Fi, connection authentication, network devices, cloud connectivity, and orchestration systems. Network Security Operations (NetSecOps) must preserve **legitimate connectivity** while ensuring **out-of-policy flows stay blocked, incidents stay visible, and responses stay timely**.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt SLA, SLO, SLI, OLA, hợp đồng hỗ trợ và các mục tiêu phục hồi.
-2. Xác định đối tượng dịch vụ, ranh giới trách nhiệm, cửa sổ thời gian, mẫu số và nguồn dữ liệu đo.
-3. Thiết kế chỉ số cho tính sẵn sàng, hiệu lực kiểm soát, độ phủ log, chất lượng cảnh báo, xử lý sự cố, lỗ hổng và thay đổi cấu hình.
-4. Tính service availability, error budget, thời gian phát hiện và phản ứng mà không nhầm mốc bắt đầu/kết thúc.
-5. Xây dashboard, quy trình báo cáo, escalation và đánh giá vi phạm SLA có chứng cứ.
-6. Nhận diện trường hợp chỉ số “đạt” nhưng dịch vụ bảo mật thực tế vẫn có rủi ro.
+1. Distinguish SLAs, SLOs, SLIs, OLAs, underpinning contracts, and recovery objectives.
+2. Define target services, responsibility boundaries, time windows, denominators, and data sources.
+3. Design metrics for availability, control effectiveness, log coverage, alert quality, incident handling, vulnerabilities, and config changes.
+4. Calculate service availability, error budgets, and detection/response times without distorting start/end timestamps.
+5. Build dashboards, reporting workflows, escalations, and evidence-backed SLA breach reviews.
+6. Recognize when metrics appear “green” while live security posture still carries risk.
 
-> **Ý chính:** SLA có giá trị khi đo **dịch vụ theo trải nghiệm và rủi ro thật**, trong khi các chỉ số nội bộ cho biết **vì sao dịch vụ đạt hoặc không đạt**, và cần hành động gì tiếp theo.
+> **Key idea:** SLAs are meaningful when measuring **service outcomes and real risk**, while internal metrics explain **why a service met or missed targets**, and what action follows.
 
-## 2. Phân biệt SLA, SLO, SLI, OLA, RTO và RPO
+## 2. Distinguishing SLA, SLO, SLI, OLA, RTO, and RPO
 
-| Khái niệm | Định nghĩa thực dụng | Ví dụ trong network security |
-| --- | --- | --- |
-| **SLI – Service Level Indicator** | Đại lượng quan sát được, có công thức và phương pháp đo | Tỷ lệ probe VPN → ứng dụng hoàn thành thành công trong cửa sổ 30 ngày |
-| **SLO – Service Level Objective** | Mục tiêu mong muốn cho một SLI trong phạm vi và kỳ đo | Ít nhất 99,95% phút đủ điều kiện dịch vụ truy cập từ xa sẵn sàng |
-| **SLA – Service Level Agreement** | Cam kết/thỏa thuận chính thức giữa bên cung cấp và bên nhận dịch vụ, có cách đo và cơ chế xử lý vi phạm | Thời gian cung cấp dịch vụ, tỷ lệ sẵn sàng, cách thông báo và trách nhiệm khi không đạt |
-| **OLA – Operational Level Agreement** | Thỏa thuận phối hợp **nội bộ** giữa các nhóm để hỗ trợ SLA/SLO | NetOps cung cấp đường OOB, IAM duy trì IdP, SOC tiếp nhận cảnh báo theo quy trình |
-| **Supporting contract / underpinning agreement** | Cam kết của nhà cung cấp hoặc đối tác hỗ trợ dịch vụ | Hợp đồng bảo trì firewall, hỗ trợ kỹ thuật, thay thiết bị |
-| **RTO – Recovery Time Objective** | Mục tiêu thời gian phục hồi sau gián đoạn thuộc phạm vi liên tục kinh doanh/khôi phục | Khôi phục năng lực truy cập ứng dụng qua VPN sau một sự cố nghiêm trọng trong mục tiêu được phê duyệt |
-| **RPO – Recovery Point Objective** | Mức mất dữ liệu tối đa có thể chấp nhận theo thời gian, chủ yếu với dữ liệu/trạng thái cần khôi phục | Mức mất bản sao cấu hình hoặc dữ liệu nhật ký được chấp nhận khi phục hồi hệ quản lý |
+| Concept | Practical Definition | Network Security Example |
+|---|---|---|
+| **SLI – Service Level Indicator** | Observable quantity with an explicit formula and collection method | Share of VPN → app synthetic probes succeeding over a rolling 30-day window |
+| **SLO – Service Level Objective** | Target threshold for an SLI within defined scope and window | At least 99.95% of eligible minutes with remote access available |
+| **SLA – Service Level Agreement** | Formal commitment between provider and consumer defining targets, measurement, and breach handling | Service hours, availability target, notification rules, and breach remedies |
+| **OLA – Operational Level Agreement** | **Internal** team-to-team agreement supporting an SLA/SLO | NetOps provides OOB paths, IAM maintains IdP, SOC triages alerts per workflow |
+| **Supporting contract / underpinning agreement** | Vendor or partner agreement supporting service delivery | Firewall maintenance, technical support, hardware replacement SLAs |
+| **RTO – Recovery Time Objective** | Target time to restore service after disruption under business continuity plans | Restoring VPN app access after a severe outage within an approved target |
+| **RPO – Recovery Point Objective** | Maximum tolerable data/state loss in time when restoring stateful systems | Acceptable loss window for config backups or log archives during management recovery |
 
-SLO **không tự động** là điều khoản hợp đồng; SLA thường chứa nhiều điều kiện ngoài một ngưỡng kỹ thuật, chẳng hạn phạm vi khách hàng, giờ hỗ trợ, loại trừ được thỏa thuận, chế độ escalation và cách giải quyết vi phạm. Một tổ chức cũng có thể đặt **SLO nội bộ chặt hơn SLA** để có vùng dự phòng vận hành.
+An SLO is **not automatically** a contractual SLA; SLAs carry legal/service clauses beyond technical targets, such as covered customers, support hours, pre-approved exclusions, escalation tiers, and remediation terms. Organizations often set **stricter internal SLOs than external SLAs** to preserve an operational buffer.
 
-**RTO không phải MTTR:** RTO là *mục tiêu* phục hồi trong một kịch bản xác định, còn MTTR là chỉ số *đo thực tế* với định nghĩa riêng của tổ chức. **RPO không phải uptime:** RPO đo chấp nhận mất dữ liệu/trạng thái khi phục hồi và có thể không phải chỉ số phù hợp cho mọi dịch vụ chuyển tiếp gói tin.
+**RTO is not MTTR:** RTO is a recovery *target* for a defined scenario, whereas MTTR is an *observed measurement* defined by the organization. **RPO is not uptime:** RPO bounds acceptable data/state loss on recovery and may not apply cleanly to stateless packet forwarding.
 
-### 2.1. SLA có thể là cam kết gì?
+### 2.1. What Can a Network Security SLA Commit To?
 
-Một SLA vận hành bảo mật mạng có thể bao gồm các nhóm nghĩa vụ khác nhau:
+A NetSecOps SLA can cover distinct obligations:
 
-- **Khả năng truy cập dịch vụ được bảo vệ:** VPN, DNS resolver, secure web gateway hoặc đường ứng dụng qua firewall sẵn sàng theo giới hạn được định nghĩa.
-- **Thời gian tiếp nhận và cập nhật sự cố:** đội trực nhận ticket, xác nhận mức ưu tiên và cung cấp cập nhật theo lịch.
-- **Thời gian thực hiện yêu cầu tiêu chuẩn:** ví dụ phê duyệt và triển khai một firewall rule đã cung cấp đủ thông tin.
-- **Độ sẵn sàng của hoạt động giám sát:** hệ thống logging/telemetry có nguồn dữ liệu đầy đủ trong giới hạn đã cam kết.
-- **Yêu cầu kiểm soát:** chính sách default deny, ghi log quản trị và kiểm thử định kỳ; thường thích hợp dưới dạng tiêu chí kiểm soát hoặc OLO/SLO nội bộ hơn là một con số “an toàn 100%”.
+- **Protected service reachability:** VPN, DNS resolvers, secure web gateways, or firewall-mediated app paths available within defined bounds.
+- **Incident acknowledgment and update cadence:** on-call picks up tickets, confirms priority, and delivers scheduled updates.
+- **Standard request fulfillment time:** e.g., reviewing and deploying a complete, well-formed firewall rule request.
+- **Monitoring pipeline availability:** logging/telemetry systems maintain required source completeness within committed bounds.
+- **Control hygiene:** default-deny policies, admin audit logging, and periodic testing; usually governed as control criteria or internal OLA/SLOs rather than pretending “100% security.”
 
-Không tuyên bố cam kết “ngăn chặn mọi cuộc tấn công”, vì không thể xác minh đầy đủ và không phản ánh giới hạn thực tế của hệ thống phòng vệ.
+Never promise “we will block 100% of attacks,” as that is unverifiable and misrepresents the limits of defensive engineering.
 
-## 3. Định nghĩa dịch vụ trước khi đo
+## 3. Define the Service Before Measuring
 
-**Đơn vị được đo là dịch vụ**, không nhất thiết là một thiết bị đơn lẻ. Để thiết kế SLA, phải trả lời người dùng/ứng dụng đang nhận được năng lực nào và phần nào thuộc trách nhiệm NetSecOps.
+**The unit of measurement is the service**, not merely an individual box. Designing an SLA requires defining what capability users/apps receive and where NetSecOps boundaries end.
 
-| Dịch vụ | Trải nghiệm hoặc năng lực cần bảo đảm | Thành phần phụ thuộc |
-| --- | --- | --- |
-| Truy cập từ xa an toàn | Người dùng hợp lệ xác thực và truy cập **đúng ứng dụng được phép** | VPN/ZTNA gateway, IdP/MFA, DNS, policy, tuyến mạng |
-| Firewall phân đoạn | Luồng hợp lệ đi qua; luồng ngoài policy bị chặn | HA, rulebase, route/NAT, collector log, host/cloud policy |
-| Bảo vệ truy cập Internet | Ứng dụng được phép truy cập theo policy; rủi ro bị kiểm soát | Egress firewall, proxy, DNS, certificate, ISP |
-| DNS bảo mật | Phân giải đúng, kịp thời, theo chính sách, có thể truy vết | Resolver, forwarder, DNSSEC/policy theo thiết kế, upstream, log |
-| IDS/IPS/NDR | Có tín hiệu quan sát và xử lý các tình huống đã được chọn | Sensor, mirror/TAP/inline path, signature, telemetry, SIEM |
-| Mạng Wi-Fi doanh nghiệp | Thiết bị hợp lệ kết nối, xác thực và đến tài nguyên được phép | AP/controller, RADIUS/IdP, RF, VLAN, firewall |
-| Quản trị thiết bị mạng | Người được cấp phép truy cập quản trị an toàn và có audit | Bastion/OOB, AAA, SSH/HTTPS/SNMPv3, thiết bị |
-| Kết nối mạng cloud/hybrid | Workload được phép kết nối qua zone/region đúng chính sách | Security group, cloud firewall, routing, VPN/interconnect |
+| Service | Capability to Guarantee | Dependencies |
+|---|---|---|
+| Secure remote access | Authorized users authenticate and reach **exact permitted apps** | VPN/ZTNA gateway, IdP/MFA, DNS, policies, network paths |
+| Segmentation firewalls | Permitted flows pass; out-of-policy flows stay blocked | HA, rulebases, routes/NAT, log collectors, host/cloud policies |
+| Internet egress protection | Permitted apps reach external endpoints under risk controls | Egress firewalls, proxies, DNS, certificates, ISPs |
+| Secure DNS | Accurate, timely, policy-compliant, traceable name resolution | Resolvers, forwarders, DNSSEC/policies, upstreams, logs |
+| IDS/IPS/NDR | Visibility and handling for targeted threat scenarios | Sensors, mirrors/TAPs/inline paths, signatures, telemetry, SIEM |
+| Enterprise Wi-Fi | Valid devices associate, authenticate, and reach allowed resources | APs/controllers, RADIUS/IdP, RF, VLANs, firewalls |
+| Network device admin | Authorized admins manage safely with full auditability | Bastions/OOB, AAA, SSH/HTTPS/SNMPv3, appliances |
+| Cloud/hybrid connectivity | Workloads connect across zones/regions per policy | Security groups, cloud firewalls, routing, VPN/interconnects |
 
-Chẳng hạn, việc **một firewall node trong HA bị lỗi** có thể không làm gián đoạn dịch vụ nếu node còn lại tiếp tục phục vụ; tuy vậy đó là suy giảm **mức dự phòng**, cần cảnh báo riêng. Ngược lại, cả hai node “healthy” nhưng một policy bị áp sai vẫn có thể gây vi phạm kiểm soát. Vì vậy nên duy trì đồng thời **chỉ số trải nghiệm dịch vụ**, **chỉ số rủi ro/kiểm soát** và **chỉ số sức khỏe thành phần**.
+For example, **one firewall HA node failing** might cause zero service outage if the peer takes over cleanly; yet it degrades **redundancy**, warranting a separate alert. Conversely, both HA nodes may report “healthy” while a wrong policy causes a security breach. Therefore, track **service experience**, **control effectiveness**, and **component health** side by side.
 
-### 3.1. Service catalog tối thiểu
+### 3.1. Minimum Service Catalog Entry
 
-Một bản ghi danh mục dịch vụ nên có:
+A service catalog entry should capture:
 
-- **Service ID, tên, mô tả, người sử dụng và mức criticality**.
-- **Owner chịu trách nhiệm cuối cùng** và các nhóm vận hành/phụ thuộc.
-- **Phạm vi mạng và tài sản**: site, khu vực, VPC/VNet, tenant, IP/URL/FQDN, nhóm người dùng và trường hợp không thuộc phạm vi.
-- **Giờ cung cấp và kỳ đo**: 24×7 hay theo giờ kinh doanh; timezone; lịch bảo trì được xử lý thế nào.
-- **SLI, SLO, SLA áp dụng**, phương pháp kiểm chứng, thời hạn lưu chứng cứ và đầu mối escalation.
-- **Kênh thông báo, change freeze và hỗ trợ cứu hộ**, nhất là khi mất cả quản trị từ xa.
+- **Service ID, name, description, consumers, and criticality.**
+- **Accountable owner** and supporting/dependent teams.
+- **Network and asset scope:** sites, regions, VPCs/VNets, tenants, IPs/URLs/FQDNs, user groups, and explicit exclusions.
+- **Service hours and measurement window:** 24×7 vs. business hours, timezone, and how maintenance windows are treated.
+- **Applicable SLIs, SLOs, SLAs**, verification methods, evidence retention, and escalation contacts.
+- **Notification channels, change freezes, and out-of-band rescue paths**, especially if remote management breaks.
 
-Đừng lấy tổng số thiết bị trong CMDB làm mẫu số của “SLA kết nối” nếu điều khách hàng cần là **một luồng nghiệp vụ end-to-end**. Mô hình đo phải nhất quán với mục tiêu sử dụng.
+Never use total CMDB device counts as the denominator for a “connectivity SLA” when users care about an **end-to-end business flow**. Measurement models must match consumer outcomes.
 
-## 4. Xây dựng bộ chỉ số theo lớp
+## 4. Organizing Metrics by Layer
 
-Nên tổ chức các chỉ số theo ba lớp:
+Structure metrics across three tiers:
 
 ~~~mermaid
 flowchart TD
-    A["Lớp 1: Kết quả dịch vụ và rủi ro"] --> B["Sẵn sàng, truy cập đúng quyền, đáp ứng sự cố"]
-    C["Lớp 2: Hiệu quả kiểm soát an ninh"] --> D["Phân đoạn, detection, telemetry, khắc phục"]
-    E["Lớp 3: Chỉ số chẩn đoán vận hành"] --> F["HA, CPU, drops, collector lag, config drift"]
+    A["Layer 1: Service & Risk Outcomes"] --> B["Availability, right-sized access, incident response"]
+    C["Layer 2: Security Control Effectiveness"] --> D["Segmentation, detection, telemetry, remediation"]
+    E["Layer 3: Operational Diagnostics"] --> F["HA, CPU, drops, collector lag, config drift"]
     F --> D
     D --> B
-    B --> G["SLA / SLO và quyết định ưu tiên"]
+    B --> G["SLAs / SLOs and prioritization decisions"]
 ~~~
 
-Một dashboard tốt trình bày **kết quả trước, nguyên nhân sau**. Chỉ số thành phần như CPU firewall, session table, lỗi interface hoặc lượng log gửi về giúp điều tra, nhưng không nên sử dụng chúng như đại diện duy nhất cho tính bảo mật.
+Good dashboards show **outcomes first, causes second**. Component metrics such as firewall CPU, session tables, interface errors, or log volume aid diagnosis, yet must never serve as the sole proxy for security posture.
 
-### 4.1. Ma trận chỉ số gợi ý
+### 4.1. Suggested Metrics Matrix
 
-| Nhóm | SLI/KPI | Ý nghĩa | Rủi ro khi diễn giải |
-| --- | --- | --- | --- |
-| **Khả dụng** | Service availability, tỷ lệ probe end-to-end thành công | Dịch vụ đến được từ nơi người dùng sử dụng | Uptime thiết bị có thể cao trong khi ứng dụng bị chặn sai |
-| **Độ trễ/chất lượng** | p95/p99 DNS response, VPN connect duration, packet loss trên tuyến được duyệt | Trải nghiệm và hiệu năng | Không dùng trung bình che sự cố theo site/nhóm user |
-| **Chính sách** | Tỷ lệ positive/negative policy test đạt | Luồng hợp lệ chạy được, luồng trái policy bị chặn | Timeout không có log chưa đủ chứng minh deny đúng |
-| **Phủ giám sát** | Tỷ lệ nguồn telemetry trọng yếu gửi log đúng chuẩn và đúng hạn | Mức độ quan sát được môi trường | Có log không có nghĩa detection hoạt động |
-| **Phát hiện** | Detection test coverage, alert precision trên tập đã phân loại | Chất lượng phát hiện trong các tình huống có thể kiểm chứng | Không suy thành recall toàn bộ các cuộc tấn công thực |
-| **Sự cố** | TTD, thời gian acknowledge, triage/contain, escalation compliance | Tốc độ vận hành theo mức ưu tiên | Những sự cố chưa phát hiện không có trong mẫu đo |
-| **Lỗ hổng** | Tỷ lệ tài sản trong phạm vi được kiểm kê, tỷ lệ xử lý quá hạn | Mức độ kiểm soát exposure | “Đã tạo ticket” không bằng “đã khắc phục và xác minh” |
-| **Thay đổi** | Change success rate, rollback rate, unauthorized change count | Độ ổn định và kiểm soát cấu hình | Không khuyến khích bỏ qua thay đổi có ích để giữ KPI |
-| **Ngoại lệ** | Số ngoại lệ quá hạn, tỷ lệ ngoại lệ đủ owner/review/expiry | Mức kỷ luật quản trị policy | Rule 0 hits chưa chắc vô dụng, cần đối chiếu nghiệp vụ |
-| **Khả năng phục hồi** | HA failover test pass, restore config test pass | Dịch vụ tiếp tục hoặc khôi phục đúng mục tiêu | Một lần failover thành công không bảo đảm mọi kịch bản |
+| Group | SLI / KPI | Meaning | Interpretation Risk |
+|---|---|---|---|
+| **Availability** | Service availability, end-to-end probe pass rate | Service reachable from user vantage points | Appliance uptime can look high while apps are wrongly blocked |
+| **Latency / quality** | p95/p99 DNS latency, VPN connect time, approved-path loss | User experience and performance | Averages can mask site-specific or group-specific outages |
+| **Policy** | Positive/negative policy test pass rate | Valid flows pass; out-of-policy flows block | Timeouts lacking logs do not prove intentional deny |
+| **Monitoring coverage** | Share of critical sources shipping valid, timely logs | Visibility across the environment | Having logs does not prove detection rules work |
+| **Detection** | Detection test coverage, alert precision on triaged sets | Detection quality on verifiable scenarios | Never extrapolate to recall across all real-world attacks |
+| **Incidents** | TTD, acknowledge time, triage/contain, escalation SLA | Operational speed by priority | Undetected incidents are absent from the sample |
+| **Vulnerabilities** | Inventoried asset share, overdue remediation rate | Exposure control | “Ticket opened” does not equal “patched and verified” |
+| **Changes** | Change success rate, rollback rate, unauthorized changes | Configuration stability and governance | Do not incentivize skipping needed security changes |
+| **Exceptions** | Overdue exceptions, exceptions with full metadata | Policy governance discipline | Zero-hit rules are not automatically useless; verify business use |
+| **Resilience** | HA failover test pass rate, config restore test pass rate | Continuity and recovery readiness | One passing failover does not cover all scenarios |
 
-Không cần đặt SLA hợp đồng cho **tất cả** chỉ số. Một số phù hợp là SLI/SLO dịch vụ; số khác là **Key Risk Indicator (KRI)**, chỉ số kỹ thuật nội bộ hoặc mục kiểm toán. Hãy chỉ định rõ loại chỉ số để tránh dùng tỷ lệ hoàn thành công việc thay cho kết quả bảo mật.
+Do not bind contractual SLAs to **every** metric. Some fit service SLIs/SLOs; others work better as **Key Risk Indicators (KRIs)**, internal engineering metrics, or audit checks. Label each clearly so task completion counts never masquerade as security outcomes.
 
-## 5. Đo tính sẵn sàng dịch vụ và error budget
+## 5. Measuring Service Availability and Error Budgets
 
-### 5.1. Availability đo cái gì?
+### 5.1. What Does Availability Measure?
 
-Với cách đo theo số phút đủ điều kiện:
+Measured over eligible minutes:
 
 \[
 Availability = \frac{EligibleMinutes - UnavailableMinutes}
 {EligibleMinutes} \times 100\%.
 \]
 
-Trong đó:
+Where:
 
-- **EligibleMinutes:** tổng phút thuộc kỳ SLA đã cam kết, sau khi áp dụng **đúng các điều khoản loại trừ được phê duyệt trước**.
-- **UnavailableMinutes:** phút thuộc phạm vi được đo mà dịch vụ không đáp ứng điều kiện khả dụng đã định.
-- **Kỳ đo:** lịch tháng, 30 ngày liên tiếp hay cửa sổ rolling; phải chọn trước, không đổi hậu kiểm để cải thiện kết quả.
+- **EligibleMinutes:** total minutes in the committed SLA period after applying **pre-approved exclusion clauses**.
+- **UnavailableMinutes:** in-scope minutes where the service fails its defined availability criteria.
+- **Window:** calendar month, 30 consecutive days, or rolling window; lock beforehand rather than switching retroactively to improve scores.
 
-Một dịch vụ có nhiều site/người dùng có thể bị lỗi cục bộ. Cần định nghĩa **thế nào là “dịch vụ không khả dụng”**: tất cả site lỗi, một tỷ lệ người dùng bị ảnh hưởng, một endpoint trọng yếu lỗi hay mỗi site có SLI riêng. Không cộng số phút gián đoạn của nhiều site và gọi là phút downtime toàn dịch vụ nếu đã định nghĩa khác.
+Multi-site services can suffer localized outages. Define **what counts as “service unavailable”**: all sites down, a percentage of users affected, one critical endpoint failing, or per-site SLIs. Never sum downtime across sites arbitrarily unless defined that way.
 
-### 5.2. Error budget
+### 5.2. Error Budget
 
-Nếu mục tiêu availability là \(SLO\) (biểu diễn từ 0 đến 1) trong kỳ có \(T\) phút đủ điều kiện:
+Given availability target \(SLO\) (expressed between 0 and 1) across \(T\) eligible minutes:
 
 \[
 ErrorBudgetMinutes = T \times (1-SLO).
 \]
 
-**Ví dụ giả lập**: dịch vụ VPN/ZTNA có mục tiêu **99,95%** trong **30 ngày**, đo 24×7, không có phút loại trừ. Kỳ đo có:
+**Simulated example:** a VPN/ZTNA service targets **99.95%** over **30 days**, measured 24×7 with zero exclusions. Total minutes:
 
 \[
-T = 30 \times 24 \times 60 = 43\,200\text{ phút}.
+T = 30 \times 24 \times 60 = 43\,200\text{ minutes}.
 \]
 
-Error budget cho phép:
+Permitted error budget:
 
 \[
-43\,200 \times (1 - 0{,}9995) = 21{,}6\text{ phút}.
+43\,200 \times (1 - 0.9995) = 21.6\text{ minutes}.
 \]
 
-Nếu xác minh được **18 phút không khả dụng**:
+If **18 unavailable minutes** are verified:
 
 \[
 Availability = \frac{43\,200-18}{43\,200}\times100\%
-\approx 99{,}9583\%.
+\approx 99.9583\%.
 \]
 
-Kết quả **đạt** SLO 99,95% theo định nghĩa ví dụ, nhưng đã dùng \(18 / 21{,}6 \approx 83{,}33\%\) error budget, chỉ còn **3,6 phút**. Không nên chỉ ghi “SLO đạt” mà bỏ tín hiệu rằng dư địa chịu lỗi đã gần hết.
+The example **meets** its 99.95% SLO, yet consumed \(18 / 21.6 \approx 83.33\%\) of its error budget, leaving only **3.6 minutes**. Never just report “SLO met” while hiding that nearly the entire tolerance margin is gone.
 
-Lưu ý: cách làm tròn và quy tắc đo theo phút/phần trăm cần được thống nhất trong SLA. **Khoảng không có dữ liệu đo không được mặc định là thời gian hoạt động tốt**: nên đánh dấu **unknown**, truy nguồn đo khác và áp dụng quy tắc xử lý thiếu dữ liệu đã được công bố.
+Note: rounding rules and minute/percentage math must be agreed in the SLA. **Missing measurement intervals must never default to healthy uptime**: label them `unknown`, check alternate sources, and follow published missing-data rules.
 
-### 5.3. Đo bằng probe nào?
+### 5.3. Which Probes to Measure With?
 
-Thiết kế **synthetic transaction** có thể phản ánh trải nghiệm người dùng:
+Design **synthetic transactions** reflecting user experience:
 
 ~~~text
-SLO dịch vụ truy cập ứng dụng qua VPN:
-  1. Từ probe tại vùng client đại diện, thiết lập đường VPN/ZTNA.
-  2. Xác thực bằng tài khoản synthetic được phép, bảo vệ bí mật.
-  3. Phân giải tên ứng dụng theo DNS đúng.
-  4. Kết nối HTTPS và kiểm tra phản hồi ở tầng ứng dụng.
-  5. Kiểm tra certificate hợp lệ và không được phép mở sai phạm vi.
-  6. Ghi event time, site, kết quả từng chặng, HTTP/application result.
+VPN application-access service SLO:
+  1. From a representative client-zone probe, establish VPN/ZTNA tunnel.
+  2. Authenticate using an authorized synthetic account with protected secrets.
+  3. Resolve application hostname via the intended DNS.
+  4. Connect over HTTPS and check application-layer health response.
+  5. Verify certificate validity and ensure out-of-scope access stays blocked.
+  6. Log event time, site, per-step results, and HTTP/app outcomes.
 
-Thành công end-to-end:
-  Mọi điều kiện cần thiết của giao dịch tổng hợp đều đạt.
-Phân loại lỗi:
-  VPN, IdP, DNS, route, firewall, TLS, ứng dụng, probe hoặc unknown.
+End-to-end success:
+  All required synthetic transaction conditions pass.
+Failure classification:
+  VPN, IdP, DNS, route, firewall, TLS, application, probe, or unknown.
 ~~~
 
-Probe phải có quyền tối thiểu, dữ liệu không nhạy cảm và không gây tải đáng kể. Nếu tài khoản synthetic bị khóa hoặc bản thân probe hỏng, cần đánh dấu **measurement fault** để điều tra, không tùy tiện chuyển toàn bộ phút lỗi thành lỗi VPN hoặc thành thời gian hoạt động tốt.
+Probes must run with least privilege, non-sensitive data, and negligible load. If the synthetic account locks out or the probe itself breaks, mark **measurement fault** and investigate—never blindly convert probe failures into VPN downtime or healthy uptime.
 
-**Phân biệt hai loại SLI:** availability end-to-end là kết quả người dùng, còn firewall appliance availability là chỉ số thành phần. Có thể đo cả hai, nhưng không trộn chung mẫu số.
+**Distinguish two SLI types:** end-to-end availability reflects user outcomes, whereas firewall appliance availability is a component metric. Measure both without mixing denominators.
 
-## 6. SLA xử lý sự cố và cách đo thời gian
+## 6. Incident Handling SLAs and Timing Measurement
 
-### 6.1. Mốc thời gian phải có ngữ nghĩa
+### 6.1. Timestamps Must Carry Clear Semantics
 
 ~~~mermaid
 flowchart LR
-    A["t0: Sự kiện bắt đầu"] --> B["t1: Phát sinh tín hiệu / ingest"]
-    B --> C["t2: Phát hiện có thể hành động"]
+    A["t0: Event starts"] --> B["t1: Signal emitted / ingested"]
+    B --> C["t2: Actionable detection"]
     C --> D["t3: Acknowledge"]
-    D --> E["t4: Triage / xác minh"]
+    D --> E["t4: Triage / verification"]
     E --> F["t5: Containment"]
     F --> G["t6: Service recovery"]
     G --> H["t7: Root cause / closure"]
 ~~~
 
-Một số chỉ số:
+Key intervals:
 
 \[
 \begin{aligned}
@@ -209,59 +209,59 @@ TTR_{service} &= t_6-t_0.
 \end{aligned}
 \]
 
-- **TTD (Time to Detect):** từ thời điểm hành vi/sự cố bắt đầu tới lúc phát hiện theo định nghĩa rõ.
-- **TTA (Time to Acknowledge):** thời gian từ alert/case được phát sinh đến lúc người trực nhận trách nhiệm; một số tổ chức dùng MTTA là giá trị trung bình của nhiều TTA.
-- **Triage time:** thời gian để nhận định loại sự kiện, mức ưu tiên và hướng xử lý.
-- **TTC (Time to Contain):** thời gian đến khi kiểm soát ảnh hưởng theo tiêu chí containment đã định.
-- **Time to Restore / Recover:** thời gian tới khi **dịch vụ** hoạt động trở lại theo kiểm tra nghiệp vụ.
-- **MTTR:** thuật ngữ không nhất quán giữa các tổ chức (mean time to repair/recover/resolve/respond). Mọi dashboard phải ghi rõ nó là *mean time to điều gì, bắt đầu ở đâu, kết thúc ở đâu*.
+- **TTD (Time to Detect):** from incident start until clearly defined detection.
+- **TTA (Time to Acknowledge):** from alert/case creation until an on-call responder takes ownership; MTTA is the mean across cases.
+- **Triage time:** time to classify event type, severity, and action plan.
+- **TTC (Time to Contain):** time until impact is bounded per containment criteria.
+- **Time to Restore / Recover:** time until **business service** passes functional recovery checks.
+- **MTTR:** inconsistent across organizations (mean time to repair/recover/resolve/respond). Dashboards must state **mean time to what, starting when, ending when**.
 
-**Ví dụ giả lập:** sự kiện bắt đầu 10:00; ingest log lúc 10:02; cảnh báo được SOC xác nhận đủ ngữ cảnh lúc 10:04; analyst acknowledge 10:09; containment hoàn tất 10:35; dịch vụ được xác minh phục hồi 10:50.
+**Simulated example:** incident begins 10:00; log ingests 10:02; SOC confirms contextual alert 10:04; analyst acknowledges 10:09; containment completes 10:35; service recovery verified 10:50.
 
-| Chỉ số | Kết quả | Giải thích |
-| --- | ---: | --- |
-| Telemetry delay | 2 phút | 10:00 → 10:02 |
-| TTD | 4 phút | 10:00 → 10:04 |
-| TTA | 5 phút | 10:04 → 10:09 |
-| TTC | 35 phút | 10:00 → 10:35 |
-| Time to restore | 50 phút | 10:00 → 10:50 |
+| Metric | Value | Explanation |
+|---|---:|---|
+| Telemetry delay | 2 minutes | 10:00 → 10:02 |
+| TTD | 4 minutes | 10:00 → 10:04 |
+| TTA | 5 minutes | 10:04 → 10:09 |
+| TTC | 35 minutes | 10:00 → 10:35 |
+| Time to restore | 50 minutes | 10:00 → 10:50 |
 
-Không được báo TTC là **26 phút** chỉ vì tính từ lúc acknowledge nếu hợp đồng đã định nghĩa tính từ thời điểm bắt đầu. Mốc nào chưa biết chính xác cần đánh dấu **ước lượng và nguồn suy đoán**, không tự cho độ chính xác tới từng giây.
+Never report TTC as **26 minutes** by measuring from acknowledgment if policy defines it from incident start. Any uncertain timestamp must be labeled **estimated with basis**, never presented as exact to the second.
 
-### 6.2. Phân cấp ưu tiên và nghĩa vụ phản ứng
+### 6.2. Priority Tiers and Response Obligations
 
-Một bảng mục tiêu **nội bộ minh họa, không phải chuẩn chung**:
+An **illustrative internal target table, not a universal standard**:
 
-| Mức | Ví dụ điều kiện | Tiếp nhận/acknowledge mục tiêu | Xử lý tiếp theo |
-| --- | --- | --- | --- |
-| **P1 / Critical** | Hệ thống bảo vệ trọng yếu mất chức năng; sự cố ảnh hưởng lớn và đang diễn ra | Trong 15 phút theo trực 24×7 | Kích hoạt incident commander, SOC/NetOps/owner, cập nhật theo quy trình khẩn |
-| **P2 / High** | Suy giảm đáng kể hoặc rủi ro cao trong một vùng | Trong 30 phút theo giờ trực áp dụng | Điều tra ưu tiên, có kế hoạch containment và thông báo |
-| **P3 / Medium** | Lỗi cục bộ, có đường dự phòng hoặc workaround được phê duyệt | Trong 4 giờ làm việc | Xử lý theo hàng đợi và owner đã chỉ định |
-| **P4 / Low** | Yêu cầu chuẩn hóa, cải tiến hoặc cảnh báo ít ảnh hưởng | Trong 1 ngày làm việc | Lập ticket, xem xét trong lịch vận hành |
+| Tier | Example Conditions | Acknowledge Target | Next Actions |
+|---|---|---|---|
+| **P1 / Critical** | Core protective system down; severe active multi-impact incident | Within 15 min (24×7) | Page incident commander, SOC/NetOps/owners; update per emergency cadence |
+| **P2 / High** | Significant degradation or high risk in one zone | Within 30 min (active hours) | Priority investigation, containment plan, stakeholder notice |
+| **P3 / Medium** | Localized failure with redundancy or approved workaround | Within 4 business hours | Process in queue via assigned owner |
+| **P4 / Low** | Hygiene request, improvement, or low-impact alert | Within 1 business day | Log ticket; handle in regular schedule |
 
-Ngưỡng trên chỉ minh họa cách xây chính sách. Trong vận hành thật, phải định nghĩa **ai đánh giá severity**, **có chuyển cấp không**, **đồng hồ SLA tính giờ làm việc hay 24×7**, **cách đo khi đổi mức**, và **điều kiện tạm dừng đồng hồ** nếu tổ chức có cơ chế đó. Không tự động “pause” SLA mỗi khi chờ nhà cung cấp, trừ khi điều khoản đã cho phép.
+Real operations must define **who sets severity**, **upgrade/downgrade rules**, **business-hours vs. 24×7 clocks**, **how clock resets work on re-tiering**, and **pause conditions** if allowed. Never auto-pause SLA clocks whenever awaiting a vendor unless explicitly permitted by terms.
 
-### 6.3. Nguồn chứng cứ cho từng mốc
+### 6.3. Evidence Sources per Milestone
 
-| Mốc | Nguồn chính | Lỗi thường gặp |
-| --- | --- | --- |
-| Sự kiện bắt đầu | Network telemetry, host logs, flow/PCAP được phép, báo người dùng | Xác định bắt đầu quá muộn vì chỉ dựa trên ticket |
-| Ingest | Collector receive time, log pipeline | Nhầm thời gian ingest với event time |
-| Detection | SIEM/NDR alert có đủ tín hiệu, SOC case | Dùng timestamp của rule chạy batch trễ làm mốc bắt đầu |
-| Acknowledge | On-call system, ticket event, case assignment | Ticket tự động nhận là analyst đã tiếp nhận |
-| Containment | Firewall policy, account/session revoke, endpoint isolation kèm xác nhận | Chỉ ghi “đã ra lệnh”, chưa chứng minh tác động thực |
-| Recovery | Synthetic transaction, ứng dụng, người dùng hoặc owner xác nhận | Thiết bị “UP” nhưng dịch vụ không dùng được |
-| Closure | Post-incident review, owner approval và action items | Đóng ticket trước khi rủi ro được giao người xử lý |
+| Milestone | Primary Sources | Common Mistakes |
+|---|---|---|
+| Incident start | Network telemetry, host logs, authorized flow/PCAP, user reports | Picking ticket-open time as start time |
+| Ingest | Collector receive timestamp, log pipeline | Confusing ingest time with event time |
+| Detection | Contextual SIEM/NDR alert, SOC case | Using late batch-rule execution time as incident start |
+| Acknowledge | On-call paging system, ticket event, case assignment | Counting auto-assignment as human acknowledgment |
+| Containment | Firewall policy, account/session revocation, host isolation + check | Recording “command issued” without verifying enforcement |
+| Recovery | Synthetic transactions, app/user/owner confirmation | Appliance “UP” while service stays unusable |
+| Closure | Post-incident review, owner sign-off, action items | Closing ticket before assigning follow-up owners |
 
-Phải đồng bộ NTP, timezone và lưu **event time**, **collection time**, **action time** ở mức phù hợp. Nếu nguồn log bị mất, báo rõ độ bất định của thời điểm thay vì ép đủ các mốc cho KPI.
+Keep NTP synchronized, standardize timezones, and retain **event time**, **collection time**, and **action time**. When logs are missing, document timestamp uncertainty rather than inventing exact numbers for KPIs.
 
-## 7. Chỉ số hiệu lực kiểm soát và chất lượng phát hiện
+## 7. Control Effectiveness and Detection Quality Metrics
 
-Đây là nhóm quan trọng nhất để tránh tình huống uptime cao nhưng bảo mật sai.
+These metrics are vital to prevent high uptime from masking broken security controls.
 
-### 7.1. Kiểm chứng phân đoạn/firewall
+### 7.1. Segmentation / Firewall Verification
 
-Hai chỉ số tương hỗ:
+Two complementary metrics:
 
 \[
 PositivePassRate =
@@ -273,133 +273,133 @@ NegativePassRate =
 \frac{DenyTestsWithEvidence}{ValidDenyTests}\times100\%.
 \]
 
-**Positive test** chứng minh luồng hợp lệ chạy qua policy và hoàn thành điều kiện ứng dụng. **Negative test** chứng minh luồng **không được phê duyệt** bị chặn ở đúng điểm kiểm soát, có log/counter/trace phù hợp. Nếu một test timeout vì database không lắng nghe, nó không tự chứng minh firewall đã deny.
+**Positive tests** prove permitted flows traverse policy and complete app-level checks. **Negative tests** prove **unauthorized** flows are blocked at the intended enforcement point with matching logs/counters/traces. A timeout caused by a downed database does not prove the firewall denied traffic.
 
-**Ví dụ:** chạy 20 phép thử được phép, 19 đạt; chạy 30 phép thử bị cấm, 28 có bằng chứng bị chặn; một phép thử thiếu log và một phép thử cho phép trái policy. Khi đó:
+**Example:** 20 allowed tests run with 19 passing; 30 denied tests run with 28 showing block evidence, 1 lacking logs, and 1 passing despite policy. Then:
 
 - Positive pass rate = **95%**.
-- Negative pass rate = **93,33%**.
-- Trong hai negative test chưa đạt, cần phân biệt **thực sự vi phạm** với **không đủ bằng chứng**; không mặc định cả hai có cùng nguyên nhân.
+- Negative pass rate = **93.33%**.
+- Among the two failed negative checks, separate **actual policy breach** from **missing evidence** rather than treating both identically.
 
-Không nên gộp hai tỷ lệ vào một số duy nhất khi yêu cầu bảo mật là bắt buộc. Một hệ thống cho tất cả traffic đi qua có thể đạt positive pass rate 100% nhưng thất bại hoàn toàn ở negative test.
+Never collapse both rates into one blended percentage when security boundaries are mandatory. A wide-open firewall achieves 100% positive pass rate while failing negative controls completely.
 
-### 7.2. Telemetry health và coverage
+### 7.2. Telemetry Health and Coverage
 
-**Log source coverage** có thể định nghĩa:
+**Log source coverage** can be defined as:
 
 \[
 Coverage =
-\frac{\text{Nguồn bắt buộc gửi đủ dữ liệu trong kỳ}}
-{\text{Tổng nguồn bắt buộc trong phạm vi}}\times100\%.
+\frac{\text{Required sources shipping complete valid data in period}}
+{\text{Total required sources in scope}}\times100\%.
 \]
 
-Nhưng một thiết bị gửi **một log duy nhất** không có nghĩa nó đã gửi **đầy đủ các sự kiện cần thiết**. Nên tách:
+Sending **one log line** does not prove a device ships **all required event types**. Separate:
 
-- **Source enrollment:** đã đăng ký đúng nguồn và owner hay chưa.
-- **Source freshness:** còn phát sinh log trong ngưỡng phù hợp với hoạt động của nguồn hay không.
-- **Field completeness:** có timestamp, src/dst, action, rule ID, asset/user/context cần thiết hay không.
-- **Pipeline latency:** event time tới thời điểm log được ingest/searchable.
-- **Sensor/path coverage:** IDS/IPS/NDR có thực sự nhìn thấy luồng trọng yếu, hay chỉ có agent chạy?
-- **Retention và truy vấn được:** dữ liệu có thể truy xuất khi điều tra trong thời hạn đã phê duyệt không?
+- **Source enrollment:** source and owner registered accurately.
+- **Source freshness:** logs arrive within expected activity thresholds.
+- **Field completeness:** timestamps, src/dst, action, rule ID, and asset/user context present.
+- **Pipeline latency:** lag from event time to searchable ingestion.
+- **Sensor/path coverage:** do IDS/IPS/NDR sensors actually observe critical traffic paths, or is the agent merely running?
+- **Retention & queryability:** historical events remain retrievable within approved retention windows.
 
-Nguồn chỉ phát log theo sự kiện cần thêm **heartbeat hoặc active test**; không có log mới không tự chứng minh hệ thống lỗi, cũng không chứng minh nó còn hoạt động.
+Quiet event-driven sources need **heartbeats or active test events**; silence neither proves a failure nor proves healthy operation.
 
-### 7.3. Detection coverage, precision và chất lượng triage
+### 7.3. Detection Coverage, Precision, and Triage Quality
 
-Trong một tập **test case đã biết** (purple team/attack simulation được phép):
+Across a **known test suite** (authorized purple team / attack simulation):
 
 \[
 TestDetectionCoverage =
-\frac{\text{Case thử hợp lệ tạo phát hiện đúng}}
-{\text{Tổng case thử hợp lệ có yêu cầu phát hiện}}\times100\%.
+\frac{\text{Valid test cases triggering accurate detections}}
+{\text{Total valid test cases requiring detection}}\times100\%.
 \]
 
-Chỉ số này **không phải true recall trên mọi cuộc tấn công ngoài đời**, vì mẫu kiểm thử chưa bao phủ tất cả hành vi. Đồng thời phải ghi số case được chạy, phạm vi TTP, phiên bản rule, môi trường và các nguồn telemetry.
+This metric **is not true recall across all real-world attacks**, because test suites cover finite techniques. Always publish test count, TTP scope, rule versions, environment, and telemetry sources alongside it.
 
-Đối với cảnh báo đã được triage và gắn nhãn:
+For triaged and labeled alerts:
 
 \[
 AlertPrecision =
-\frac{\text{Cảnh báo xác nhận đúng}}
-{\text{Tất cả cảnh báo đã phân loại được}}\times100\%.
+\frac{\text{Confirmed true alerts}}
+{\text{All triaged/labeled alerts}}\times100\%.
 \]
 
-Định nghĩa **đúng** phải dựa trên tiêu chí nội bộ (cảnh báo chính xác một hành vi cần chú ý, không nhất thiết đã là sự cố nghiêm trọng). Một loạt cảnh báo chưa triage không được tự coi là false positive hoặc true positive; cần báo **tỷ lệ chưa phân loại** song song.
+“True” must follow internal criteria (accurately flagging behavior warranting attention, not necessarily a major breach). Never count untriaged alert backlogs as false or true positives; report the **untriaged share** separately.
 
-Quan sát bổ sung: tỷ lệ alert trùng, tỷ lệ alert có đủ ngữ cảnh, độ trễ triage, số case quá tải trên mỗi analyst và mức độ hữu ích của các rule. Chỉ đo “số lượng cảnh báo càng nhiều càng tốt” dễ dẫn đến nhiễu và làm giảm khả năng xử lý.
+Also monitor duplicate alert rates, alert context completeness, triage lag, cases per analyst, and rule signal quality. Optimizing raw “alert counts” drives noise and analyst burnout.
 
-### 7.4. Đo kết quả chặn và ngăn ngừa
+### 7.4. Measuring Blocks and Prevention
 
-Không nên dùng trực tiếp **số kết nối bị firewall chặn** hoặc **số lượng IDS alerts** làm KPI “đã ngăn được bao nhiêu cuộc tấn công”. Một deny có thể đến từ nhầm cấu hình hoặc ứng dụng lỗi; một IDS alert có thể chỉ là quan sát, không chặn. Chỉ kết luận hiệu lực khi có bằng chứng theo **test có kiểm soát, incident investigation hoặc review policy**.
+Never use **firewall deny counts** or **IDS alert counts** directly as “attacks stopped.” Denies can come from misconfigured apps; IDS alerts may be detect-only rather than blocking. Conclude preventive effectiveness only from **controlled tests, incident investigations, or policy reviews**.
 
-## 8. Chỉ số quản trị lỗ hổng, firmware, ngoại lệ và thay đổi
+## 8. Vulnerability, Firmware, Exception, and Change Metrics
 
-### 8.1. Lỗ hổng và phiên bản thiết bị
+### 8.1. Vulnerabilities and Device Versions
 
-Chỉ số có thể gồm:
+Useful metrics include:
 
-- **Inventory coverage:** tỷ lệ thiết bị mạng thuộc phạm vi được xác minh tồn tại và có owner.
-- **Firmware evidence freshness:** tỷ lệ thiết bị có running version được thu thập trong kỳ yêu cầu.
-- **Exposure validation:** tỷ lệ advisory áp dụng đã được đánh giá theo vendor/model/version/feature, không chỉ match CVE theo tên.
-- **Remediation within target:** tỷ lệ hạng mục lỗ hổng xử lý đúng hạn trên tập hạng mục đủ điều kiện và **đã kiểm chứng khắc phục**.
-- **Overdue high-risk exposure:** số hoặc tỷ lệ điểm phơi lộ nghiêm trọng quá hạn, có chủ sở hữu và biện pháp bù trừ.
-- **Unsupported assets:** số thiết bị hết hỗ trợ bảo mật, cần phân biệt nguồn lifecycle và tình trạng đã xác minh.
+- **Inventory coverage:** share of in-scope network devices verified alive with owners.
+- **Firmware evidence freshness:** share of devices with running OS/firmware collected within schedule.
+- **Exposure validation:** share of advisories assessed by exact vendor/model/version/enabled features rather than naive CVE name matching.
+- **Remediation within target:** share of eligible vulnerabilities fixed on time **with verified post-patch validation**.
+- **Overdue high-risk exposure:** count or rate of overdue critical exposures with owners and compensating controls.
+- **Unsupported assets:** end-of-security-support devices, distinguishing lifecycle records from verified live status.
 
-Không tính “đã lên lịch nâng cấp” hoặc “đã tải image” là đã sửa. Với firewall HA/stack, cần xác minh **phiên bản đang chạy của từng node/member** sau thay đổi.
+Never count “upgrade scheduled” or “image downloaded” as remediated. For HA firewalls/stacks, verify the **running version on every individual node/member** afterward.
 
-### 8.2. Quản lý ngoại lệ firewall
+### 8.2. Firewall Exception Governance
 
-Một ngoại lệ tốt cần ID, lý do, owner, source/destination, port/protocol, zone, phê duyệt, thời điểm có hiệu lực, expiry/review và test. Các KPI hữu ích:
+Good exceptions track ID, rationale, owner, source/destination, port/protocol, zone, approval, effective timestamp, expiry/review, and tests. Useful KPIs:
 
-- **Exception completeness:** ngoại lệ có đủ metadata bắt buộc / toàn bộ ngoại lệ đang hiệu lực.
-- **Expired active exceptions:** số ngoại lệ đã quá hạn nhưng rule còn hiệu lực; số này nên được ưu tiên đưa về **0**, cùng cơ chế escalations.
-- **Exception recertification:** tỷ lệ ngoại lệ được chủ dịch vụ xác nhận còn cần và kiểm thử lại đúng hạn.
-- **Overly broad rule review:** số rule có *any/any*, service rộng hoặc đối tượng không rõ được rà soát và có quyết định.
+- **Exception completeness:** active exceptions holding all mandatory metadata / total active exceptions.
+- **Expired active exceptions:** expired rules still enabled; drive this toward **0** with escalations.
+- **Exception recertification:** share of exceptions re-attested by service owners and retested on time.
+- **Overly broad rule review:** count of `any/any`, wide-service, or unclear-object rules reviewed with recorded decisions.
 
-Rule có **0 hit** chưa chắc có thể xóa ngay vì có thể chỉ phục vụ kỳ backup hiếm gặp; cần xác minh chu kỳ nghiệp vụ, thời gian reset counter và kế hoạch rollback.
+A **zero-hit** rule is not automatically deletable since it may cover rare backups; verify business schedules, counter resets, and rollback plans first.
 
-### 8.3. Chỉ số thay đổi cấu hình
+### 8.3. Configuration Change Metrics
 
-| Chỉ số | Định nghĩa gợi ý | Cách dùng |
-| --- | --- | --- |
-| Change success rate | Thay đổi hoàn thành tiêu chí nghiệp vụ và bảo mật, không phải rollback ngoài kế hoạch / thay đổi đã triển khai | Theo dõi chất lượng review, triển khai và test |
-| Failed change rate | Thay đổi gây sự cố/vi phạm tiêu chí nghiệm thu / thay đổi có thể đo | Tìm nhóm thay đổi rủi ro, không đổ lỗi cá nhân |
-| Emergency change share | Thay đổi khẩn / tổng thay đổi trong kỳ | Phát hiện thiếu dự báo, rủi ro hoặc backlog |
-| Unauthorized change count | Thay đổi trên runtime không khớp nguồn phê duyệt và không có ngoại lệ hợp lệ | Ưu tiên xác minh và xử lý config drift |
-| Post-change verification rate | Thay đổi có readback runtime và test dương/âm phù hợp / thay đổi cần xác minh | Chống trạng thái “deploy xong” nhưng control chưa có hiệu lực |
-| Rollback readiness | Các loại thay đổi quan trọng có phương án và thực hành rollback hợp lệ | Đánh giá khả năng phục hồi, không chỉ có tài liệu |
+| Metric | Suggested Definition | Usage |
+|---|---|---|
+| Change success rate | Changes meeting business and security criteria without unplanned rollback / deployed changes | Tracks review, rollout, and test quality |
+| Failed change rate | Changes causing incidents or failing acceptance / measurable changes | Identifies risky patterns without blaming individuals |
+| Emergency change share | Emergency changes / total changes in period | Reveals poor forecasting, high instability, or backlog |
+| Unauthorized change count | Runtime edits mismatching approved SoT without valid exception | Drives config drift investigation |
+| Post-change verification rate | Changes with live readback and positive/negative tests / changes needing verification | Prevents “deployed” without enforced verification |
+| Rollback readiness | Critical changes with valid, practiced rollback plans | Measures recoverability beyond paper plans |
 
-Không nên biến KPI thành động lực **né nâng cấp bảo mật** để giảm số lần failed change. Cần nhìn cùng tốc độ giảm exposure, error budget và kết quả kiểm thử.
+Never weaponize failed-change KPIs in ways that **discourage necessary security patching**. Pair change metrics with exposure burn-down, error budgets, and test quality.
 
-## 9. Thiết kế SLI đúng: nguồn, mẫu số và chất lượng đo
+## 9. Designing Sound SLIs: Sources, Denominators, and Quality
 
-Một SLI rõ ràng nên là **specification** có phiên bản, gồm:
+Every SLI needs a versioned **specification**:
 
-| Trường | Ý nghĩa |
-| --- | --- |
-| **metric_id / name** | Mã và tên không mơ hồ |
-| **service_id / scope** | Dịch vụ, site, region, user class và điểm thực thi thuộc phạm vi |
-| **intent** | Câu hỏi chỉ số muốn trả lời |
-| **numerator / denominator** | Điều kiện nào được tính; trường hợp nào loại khỏi mẫu |
-| **unit / aggregation** | Phút, %, seconds, p95, số lượng; tính theo site hay toàn dịch vụ |
-| **measurement method** | Synthetic probe, log, metrics, test case, audit, người xác minh |
-| **source of truth** | Hệ thống dữ liệu chính và nguồn bổ sung để đối chiếu |
-| **sampling & freshness** | Tần suất đo, độ trễ mong đợi và quy tắc dữ liệu thiếu |
-| **threshold & window** | Ngưỡng, khoảng thời gian, timezone, business-hours/24×7 |
-| **owner & escalation** | Người chịu trách nhiệm khi vi phạm, liên hệ và mức ưu tiên |
-| **exclusions** | Các điều kiện loại trừ đã phê duyệt từ trước, có chứng cứ |
-| **evidence / version** | Query/dashboard version, ticket, quyền truy cập, thời hạn lưu |
+| Field | Meaning |
+|---|---|
+| **metric_id / name** | Unambiguous identifier and name |
+| **service_id / scope** | Covered service, site, region, user class, and enforcement point |
+| **intent** | Exact question the metric answers |
+| **numerator / denominator** | Included conditions and excluded edge cases |
+| **unit / aggregation** | Minutes, %, seconds, p95, count; per-site vs. global aggregation |
+| **measurement method** | Synthetic probe, logs, metrics, test cases, audits, human sign-off |
+| **source of truth** | Primary data system and corroborating systems |
+| **sampling & freshness** | Polling interval, expected lag, missing-data policy |
+| **threshold & window** | Target threshold, period, timezone, business-hours vs. 24×7 |
+| **owner & escalation** | Accountable owner, contact, and priority on breach |
+| **exclusions** | Pre-approved exclusions requiring supporting evidence |
+| **evidence / version** | Query/dashboard version, ticket, access rights, retention |
 
-### 9.1. Metric registry mẫu
+### 9.1. Sample Metric Registry Entry
 
-Đây là dữ liệu **minh họa**, không phải hợp đồng SLA thật hay cấu hình hoàn chỉnh cho công cụ monitoring:
+Illustrative data only—neither a real SLA contract nor a complete tool configuration:
 
 ~~~yaml
 metric_id: NETSEC-SLI-REMOTE-ACCESS-001
 service_id: remote-access-critical-app
 owner_team: network-security-operations
 metric_type: SLI
-description: "Tỷ lệ phút dịch vụ truy cập từ xa khả dụng"
+description: "Percentage of eligible minutes remote access service is available"
 scope:
   sites: ["site-a", "site-b"]
   user_class: "synthetic-authorized-user"
@@ -429,11 +429,11 @@ evidence:
   retention_policy: org-approved
 ~~~
 
-Ví dụ này chọn **xuất SLI riêng cho từng site**, chưa quyết định cách tổng hợp thành một SLA duy nhất. Nếu hợp đồng yêu cầu tổng hợp, phải quy định rõ trọng số, đối tượng khách hàng và cách xử lý sự cố đồng thời giữa các site. Không đơn giản lấy trung bình phần trăm của hai site có quy mô khác nhau mà không có lý do.
+This example publishes **separate SLIs per site** without assuming a global rollup. If contracts require a combined SLA, define explicit weights, customer scope, and concurrent multi-site outage rules—never blindly average percentages across unequally sized sites.
 
-### 9.2. Ví dụ tính toán ngắn bằng Python
+### 9.2. Short Python Calculation Example
 
-Đoạn code thuần thư viện chuẩn minh họa **phép tính số học**, không tự động xác định downtime từ log thực:
+Pure standard-library snippet illustrating **arithmetic**, not automated log outage detection:
 
 ~~~python
 from decimal import Decimal
@@ -457,123 +457,123 @@ error_budget = eligible_minutes * (
 budget_used_percent = unavailable_minutes / error_budget * Decimal("100")
 
 print(f"Availability: {availability:.4f}%")
-print(f"Error budget: {error_budget} phút")
-print(f"Budget đã dùng: {budget_used_percent:.2f}%")
-print("SLO đạt:", availability >= slo_percent)
+print(f"Error budget: {error_budget} minutes")
+print(f"Budget consumed: {budget_used_percent:.2f}%")
+print("SLO met:", availability >= slo_percent)
 ~~~
 
-Với số liệu trên, mã cho kết quả xấp xỉ **99,9583%**, error budget **21,60000 phút**, đã dùng **83,33%** và SLO đạt. Trong hệ thống thật, việc xác định phút lỗi, phút chưa biết, các lần probe lặp và điều kiện loại trừ thường phức tạp hơn công thức này.
+With these inputs, output is roughly **99.9583%**, error budget **21.60000 minutes**, budget consumed **83.33%**, and SLO met. Production systems must handle partial outages, unknown minutes, probe retries, and approved exclusions with much richer logic.
 
-### 9.3. Những trường hợp làm sai số liệu
+### 9.3. Common Data Pitfalls That Distort Metrics
 
-- **Mẫu số không rõ:** tổng số alert có bao gồm alert chưa triage? Tổng tài sản có bao gồm node HA đang ngủ và thiết bị unmanaged?
-- **Dữ liệu thiếu thành dữ liệu tốt:** log collector lỗi và dashboard lại hiển thị “0 incident”.
-- **Trộn nguồn không tương đương:** byte/flow của exporter khác nhau, timestamp khác timezone, trạng thái allow khác định nghĩa.
-- **Mất context:** giá trị uptime thiết bị không cho thấy default deny đang được enforce.
-- **Nghiệp vụ theo lịch:** downtime trong giờ hệ thống không phục vụ có thể cần quy tắc riêng đã phê duyệt.
-- **Thiết bị có nhiều service:** một lỗi có thể ảnh hưởng nhiều dịch vụ hoặc không làm hỏng dịch vụ nào nhờ HA.
-- **Phiên và hành động không đối chiếu:** ticket đã “resolved” nhưng synthetic test chưa phục hồi, hoặc containment command chưa có hiệu lực.
-- **Phân bố bị che:** trung bình TTD đẹp nhưng một số case critical bị phát hiện quá trễ.
+- **Ambiguous denominators:** do alert totals include untriaged alerts? Do asset totals include standby HA nodes or unmanaged gear?
+- **Turning missing data into healthy data:** collector crashes and dashboards proudly display “0 incidents.”
+- **Mixing incompatible sources:** differing exporter byte/flow rules, mixed timezones, differing allow definitions.
+- **Loss of context:** device uptime tells you nothing about whether default deny is actually enforced.
+- **Scheduled business windows:** off-hours maintenance may require explicitly approved calculation rules.
+- **Multi-service appliances:** one fault can impact multiple services or zero services thanks to HA.
+- **Unreconciled tickets vs. state:** ticket marked “resolved” before synthetic probes recover or containment commands take effect.
+- **Masked distributions:** attractive mean TTD hiding severely late critical detections.
 
-Nên phân lớp dữ liệu thành **raw events → normalized events → metric calculations → dashboard/report** và giữ khả năng truy ngược đến event ID, nguồn và phiên bản quy tắc.
+Layer pipelines cleanly: **raw events → normalized events → metric calculations → dashboards/reports**, retaining traceability back to event IDs, sources, and calculation versions.
 
-## 10. Dashboard vận hành: đi từ dịch vụ tới nguyên nhân
+## 10. Operational Dashboards: From Service to Root Cause
 
-Một dashboard lãnh đạo và dashboard on-call có thể dùng **cùng nguồn đo**, nhưng mục đích khác:
+Executive and on-call dashboards can share **underlying data** while serving distinct audiences:
 
-| Tầng báo cáo | Người dùng | Nội dung trọng tâm |
-| --- | --- | --- |
-| **Executive / Service review** | Owner dịch vụ, lãnh đạo, risk/compliance | SLO/SLA đạt hay không, tác động người dùng, risk exceptions, xu hướng, quyết định cần hỗ trợ |
-| **Operational health** | NetSecOps, NetOps, CloudOps | Availability theo site, error budget, VPN/DNS health, HA, queue, config drift, thay đổi gần nhất |
-| **Security effectiveness** | SOC, Detection Engineering, Architecture | Detection tests, nguồn telemetry mất, negative test failures, false positive, xử lý exposure |
-| **Incident workspace** | On-call/Incident commander | Timeline, asset/service phụ thuộc, log, owner, next action, status và escalation |
+| Reporting Tier | Audience | Focus |
+|---|---|---|
+| **Executive / Service review** | Service owners, leadership, risk/compliance | SLO/SLA attainment, user impact, risk exceptions, trends, decisions needed |
+| **Operational health** | NetSecOps, NetOps, CloudOps | Per-site availability, error budgets, VPN/DNS health, HA, queues, config drift, recent changes |
+| **Security effectiveness** | SOC, Detection Engineering, Architecture | Detection tests, missing telemetry, negative test failures, false positives, exposure burn-down |
+| **Incident workspace** | On-call / Incident commander | Timelines, asset/service dependencies, logs, owners, next actions, status, escalations |
 
-### 10.1. Thiết kế dashboard không tạo hiểu nhầm
+### 10.1. Designing Honest Dashboards
 
-- Hiển thị **giá trị quan sát + mục tiêu + khoảng đo + phạm vi** cùng một chỗ.
-- Đặt **unknown / data gap** thành trạng thái riêng, không đổi thành xanh hoặc đỏ tùy tiện.
-- Có drill-down từ SLI dịch vụ tới site, giờ, thành phần, thay đổi gần nhất và raw evidence.
-- Hiển thị cả **số tuyệt đối và tỷ lệ**: 100% pass trên 2 test khác 99% pass trên 10.000 test.
-- Phân biệt **sự kiện và cảnh báo**, **đã phát hiện và đã phản ứng**, **đã triển khai và đã verify**.
-- Kèm chú thích phiên bản định nghĩa metric khi thay đổi cách đo để người đọc không so sai hai giai đoạn.
-- Đánh dấu **rủi ro cao còn tồn tại** ngay cả khi uptime/SLO đạt, ví dụ sai phân đoạn hoặc mất logging của vùng quan trọng.
+- Display **observed value + target + window + scope** together.
+- Render **unknown / data gap** as a distinct status rather than green or red.
+- Support drill-down from service SLIs to site, hour, component, recent changes, and raw evidence.
+- Show **absolute counts alongside percentages**: 100% pass on 2 tests differs completely from 99% pass on 10,000 tests.
+- Distinguish **events vs. alerts**, **detected vs. contained**, and **deployed vs. verified**.
+- Annotate metric definition version changes so readers do not miscompare across eras.
+- Highlight **active high risks** even when uptime/SLOs pass—e.g., broken segmentation or dark logging in a sensitive zone.
 
-### 10.2. Nhịp vận hành đề xuất
+### 10.2. Recommended Operational Cadence
 
 ~~~mermaid
 flowchart TD
-    A["Telemetry và synthetic tests liên tục"] --> B["On-call phát hiện sai lệch và xử lý"]
-    B --> C["Daily: kiểm tra health, data gaps, exceptions"]
-    C --> D["Weekly: review incident, detection, changes, backlog"]
-    D --> E["Monthly: SLO/SLA và rủi ro, kế hoạch cải tiến"]
-    E --> F["Quarterly hoặc khi thay đổi lớn: xem lại metric và kiến trúc"]
+    A["Continuous telemetry and synthetic probes"] --> B["On-call detects deviations and responds"]
+    B --> C["Daily: check health, data gaps, exceptions"]
+    C --> D["Weekly: review incidents, detection, changes, backlog"]
+    D --> E["Monthly: SLO/SLA & risk review; improvement plans"]
+    E --> F["Quarterly or on major shifts: revisit metrics & architecture"]
     F --> A
 ~~~
 
-Tần suất trên là gợi ý. Vùng mạng trọng yếu có thể cần review thường xuyên hơn; môi trường nhỏ có thể hợp nhất các buổi. Không thay đổi SLA/SLI ngay giữa kỳ chỉ để làm giảm một vi phạm đã phát sinh.
+Cadence is illustrative. Critical zones may need tighter review; smaller environments can combine meetings. Never rewrite SLAs/SLIs mid-period solely to erase an occurring breach.
 
-## 11. Khi SLA hoặc SLO có nguy cơ không đạt
+## 11. When SLAs or SLOs Approach Breach
 
-### 11.1. Error budget là tín hiệu điều hành
+### 11.1. Error Budgets as Operational Signals
 
-Khi error budget giảm nhanh, nhóm vận hành cần xét:
+When error budgets burn down rapidly, check:
 
-1. **Đây có phải lỗi đo không?** Probe, collector, DNS test hoặc định nghĩa availability có thay đổi?
-2. **Lỗi tập trung ở đâu?** Một site, một nhóm user, một firewall HA member, một IdP hoặc đường cloud interconnect?
-3. **Có thay đổi nào gần đây?** Policy, route, DNS, certificate, firmware, IdP, controller, HA?
-4. **Rủi ro bảo mật có tăng không?** Có cần đóng một đường không hợp lệ dù ảnh hưởng một phần truy cập?
-5. **Hành động ưu tiên là gì?** Khôi phục, rollback, tạm dừng rollout, tăng quan sát, thông báo khách hàng hoặc kích hoạt incident management?
+1. **Is this a measurement fault?** Did probes, collectors, DNS checks, or availability definitions change?
+2. **Where is the failure concentrated?** One site, user group, HA firewall peer, IdP, or cloud interconnect?
+3. **What changed recently?** Policies, routes, DNS, certificates, firmware, IdP, controllers, or HA?
+4. **Did security risk rise?** Must an unauthorized path close immediately even if partial access breaks?
+5. **What is the priority action?** Restore, roll back, freeze rollouts, boost monitoring, notify customers, or declare an incident?
 
-Không nên dùng error budget làm lý do **bỏ qua bản vá bảo mật bắt buộc** hoặc duy trì rule quá rộng. Quyết định phải kết hợp **security risk, reliability, tác động khách hàng và tính cấp thiết**, được người có thẩm quyền ghi nhận.
+Never invoke error budgets to **skip mandatory security patches** or leave overly broad rules open. Weigh **security risk, reliability, customer impact, and urgency** with documented accountable sign-off.
 
-### 11.2. Quy trình xử lý vi phạm SLA
+### 11.2. SLA Breach Handling Workflow
 
 ~~~text
-1. Phát hiện SLI vượt ngưỡng hoặc dự báo sẽ vượt trong kỳ.
-2. Xác minh chất lượng dữ liệu, scope và điều kiện tính theo SLA.
-3. Liên kết incident ID, thời gian, dịch vụ và nhóm bị ảnh hưởng.
-4. Kích hoạt escalation theo severity và giờ hỗ trợ đã cam kết.
-5. Khôi phục dịch vụ/kiểm soát, bảo toàn log và kiểm thử sau thay đổi.
-6. Tính kết quả chính thức theo định nghĩa metric có version.
-7. Thông báo cho chủ dịch vụ; thực hiện nghĩa vụ SLA tương ứng.
-8. Post-incident review: nguyên nhân, gaps phát hiện, biện pháp sửa.
-9. Giao action item, owner, hạn và test lại để chứng minh cải thiện.
+1. Detect SLI breaching or projected to breach within period.
+2. Validate data quality, scope, and SLA calculation terms.
+3. Link incident ID, timeframe, service, and impacted groups.
+4. Trigger escalation per severity and committed support hours.
+5. Restore service/controls, preserve logs, and verify post-change.
+6. Compute official outcome using versioned metric definition.
+7. Notify service owners and fulfill SLA obligations.
+8. Post-incident review: root causes, detection gaps, remediations.
+9. Assign action items, owners, deadlines, and retest to prove improvement.
 ~~~
 
-Trong một sự cố nghiêm trọng, **khôi phục kết nối nhanh nhất** không đồng nghĩa mở lại toàn bộ firewall hoặc tắt IDS/IPS một cách không kiểm soát. Phương án tạm phải bảo toàn ranh giới an toàn tối thiểu và được phê duyệt theo quy trình ứng phó.
+During severe incidents, **fastest connectivity restoration** never means opening firewalls wide or turning off IDS/IPS recklessly. Workarounds must preserve minimum safe boundaries under incident-response approval.
 
-## 12. Ca thực hành: VPN đạt uptime nhưng monitoring mất log
+## 12. Case Practice: VPN Meets Uptime Yet Monitoring Loses Logs
 
-**Bối cảnh giả lập.** Doanh nghiệp có dịch vụ truy cập ứng dụng qua VPN/ZTNA với SLO availability 99,95% trong 30 ngày, đo end-to-end. Firewall biên hoạt động HA. IDS/NDR và SIEM nhận log từ VPN gateway, IdP và firewall. Trong kỳ:
+**Simulated context:** An enterprise runs VPN/ZTNA application access with a 30-day end-to-end availability SLO of 99.95%. Edge firewalls run HA. IDS/NDR and SIEM ingest logs from VPN gateways, IdP, and firewalls. During the period:
 
-- Synthetic probe xác minh 18 phút dịch vụ không khả dụng.
-- Một collector ngừng nhận firewall deny logs của vùng DATA trong 4 giờ, nhưng cảnh báo mất log không hoạt động.
-- SOC phát hiện một sự kiện truy cập trái policy sau 35 phút dựa trên log từ nguồn khác.
-- Một thay đổi rule firewall đã được deploy nhưng chưa có negative test từ VLAN người dùng.
+- Synthetic probes record 18 minutes of service unavailability.
+- A collector stops receiving DATA-zone firewall deny logs for 4 hours, and the missing-log alert fails to fire.
+- SOC detects a policy-violating access event 35 minutes after start via another log source.
+- A firewall rule change deployed without running a negative test from the User VLAN.
 
-### 12.1. Đánh giá theo các lớp
+### 12.1. Multi-Layer Evaluation
 
-| Mục | Quan sát | Kết luận phù hợp |
-| --- | --- | --- |
-| Service availability | 18 / 43.200 phút không khả dụng | **Đạt** mục tiêu 99,95% của ví dụ, đã tiêu thụ ~83,33% error budget |
-| Telemetry freshness | Một nguồn bắt buộc mất deny logs trong 4 giờ | **Không đạt yêu cầu quan sát** nếu ngưỡng cho phép ngắn hơn; cần đo cụ thể |
-| Detection latency | Một sự kiện được phát hiện sau 35 phút | Cần so ngưỡng theo severity và độ tin cậy event time; không đủ dữ liệu để gọi MTTR |
-| Policy verification | Rule đã triển khai nhưng thiếu negative test | **Chưa xác nhận hiệu lực kiểm soát**; trạng thái cần là pending verification |
-| Chất lượng sự cố | SOC dựa vào nguồn log khác mới phát hiện | Có khả năng dự phòng tín hiệu, đồng thời lộ khoảng trống telemetry |
+| Item | Observation | Sound Conclusion |
+|---|---|---|
+| Service availability | 18 / 43,200 unavailable minutes | **Meets** example 99.95% target; ~83.33% error budget consumed |
+| Telemetry freshness | Mandatory source lost deny logs for 4 hours | **Fails observability requirements** if threshold is shorter; measure explicitly |
+| Detection latency | One event detected after 35 minutes | Compare against severity target and event-time accuracy; insufficient sample for MTTR |
+| Policy verification | Rule deployed without negative test | **Control effectiveness unconfirmed**; status must read `pending verification` |
+| Incident quality | SOC caught event via secondary source | Shows defense-in-depth value while exposing telemetry blind spots |
 
-**Không kết luận “NetSecOps đạt toàn bộ SLA nên mạng an toàn”**. Đạt availability chỉ mô tả một khía cạnh dịch vụ; mất log và thiếu kiểm thử âm là rủi ro khác có thể đòi hỏi escalation ngay dù SLA uptime chưa vi phạm.
+**Never conclude “NetSecOps met all SLAs so the network is secure.”** Passing availability covers only one service dimension; lost logs and missing negative tests represent separate operational risks warranting immediate action even without an uptime SLA breach.
 
-### 12.2. Kế hoạch khắc phục
+### 12.2. Remediation Plan
 
-1. Kiểm tra nguyên nhân synthetic probe ghi nhận 18 phút không khả dụng; xác định lỗi dịch vụ, probe hay hệ thống phụ thuộc.
-2. Khôi phục log forwarding của firewall và thử các sự kiện được phê duyệt để xác minh event time, field, rule ID và pipeline latency.
-3. Thiết lập **log source heartbeat/coverage** phù hợp cho nguồn ít phát sinh event, kèm cảnh báo mất tín hiệu.
-4. Chạy positive/negative tests từ đúng nguồn/vùng để chứng minh rule firewall đang thực thi; kiểm tra IPv6, NAT và HA nếu áp dụng.
-5. Rà soát TTD/TTA/containment của incident, phân biệt mốc đo và cải tiến correlation/enrichment nếu thiếu.
-6. Cập nhật SLI registry và dashboard để hiển thị **service availability, telemetry health và policy verification** cạnh nhau, không gộp sai.
-7. Giao owner, hạn hoàn tất và kế hoạch test lại; báo cáo risk exception nếu phải chấp nhận tạm thời thiếu telemetry.
+1. Investigate the 18-minute synthetic probe outage: isolate service, probe, or dependency failure.
+2. Restore firewall log forwarding and trigger approved test events to verify event time, fields, rule IDs, and pipeline latency.
+3. Deploy **log-source heartbeats/coverage checks** for low-volume sources with missing-signal alerts.
+4. Run positive/negative tests from real source zones to verify firewall enforcement across IPv6, NAT, and HA.
+5. Review incident TTD/TTA/containment timestamps and close correlation/enrichment gaps.
+6. Update SLI registry and dashboards to display **service availability, telemetry health, and policy verification** side by side rather than blending them.
+7. Assign owners, due dates, and retest plans; file a formal risk exception if any temporary telemetry blind spot persists.
 
-### 12.3. Bảng báo cáo mẫu
+### 12.3. Sample Report
 
 ~~~text
 Reporting period: 30-day example window, UTC
@@ -606,53 +606,53 @@ Actions:
   - assign owners, due dates and review evidence
 ~~~
 
-## 13. Sai lầm thường gặp và cách tránh
+## 13. Common Mistakes and How to Avoid Them
 
-1. **SLA = uptime của thiết bị:** thiết bị khỏe vẫn có thể chặn sai hoặc cho traffic trái policy. Đo theo luồng và giao dịch của dịch vụ.
-2. **SLO là điều khoản bắt buộc với khách hàng:** nhiều SLO chỉ là mục tiêu nội bộ. Phân biệt rõ hợp đồng SLA và target vận hành.
-3. **Không có alert tức không có sự cố:** có thể đang mất nguồn log, rule không kích hoạt, sensor không nhìn thấy traffic. Đo telemetry health độc lập.
-4. **Tính trung bình các tỷ lệ không cùng mẫu số:** gây sai số khi site có lượng người dùng/traffic khác nhau. Xác định trọng số và cách tổng hợp.
-5. **Tự loại downtime bảo trì sau khi kỳ đo kết thúc:** làm mất tính tin cậy. Quy tắc loại trừ phải được định nghĩa và phê duyệt trước.
-6. **Chỉ thống kê sự cố đã được phát hiện:** đánh giá thấp thời gian phát hiện thực khi có sự cố bị bỏ sót. Dùng purple-team/test và đối chiếu nhiều nguồn để thấy khoảng trống.
-7. **MTTR không có định nghĩa:** mean repair, recover, resolve hoặc respond có mốc khác nhau. Ghi rõ tên, bắt đầu/kết thúc và phạm vi.
-8. **Tỷ lệ false positive tính trên alert chưa triage:** dẫn tới kết luận sai. Báo riêng backlog chưa phân loại và tập có nhãn.
-9. **Đếm số deny như số cuộc tấn công bị chặn:** không xác định ý định hoặc chất lượng policy. Kiểm chứng bằng case/test có chứng cứ.
-10. **“Đã deploy” bằng “đã kiểm chứng”:** control có thể không có hiệu lực ở node HA hoặc đường IPv6. Cần readback và positive/negative testing.
-11. **Chỉ dùng chỉ số trung bình:** che p95/p99 và các sự cố nghiêm trọng. Hiển thị cả phân bố, cỡ mẫu và dữ liệu thiếu.
-12. **KPI phạt nhân sự khi số sự cố tăng:** tạo động lực giảm ghi nhận. Đo chất lượng phát hiện, cải tiến và hành động, không khuyến khích che giấu.
-13. **Thay đổi định nghĩa âm thầm:** hai tháng không còn so sánh được. Version metric, lưu lịch sử và chú thích thay đổi.
-14. **Thiếu owner và hành động sau báo cáo:** chỉ số đỏ lặp lại nhưng không ai xử lý. Mỗi gap có trách nhiệm, hạn, bằng chứng retest.
+1. **SLA = appliance uptime:** healthy boxes can still drop valid flows or permit banned ones. Measure end-to-end service flows and transactions.
+2. **Every SLO is a customer contract:** many SLOs are internal operational targets. Separate contractual SLAs from internal goals.
+3. **Zero alerts means zero incidents:** log pipelines might be dead, rules inactive, or sensors unseeing. Measure telemetry health independently.
+4. **Averaging rates with unequal denominators:** skews metrics across large vs. small sites. Define weights and aggregation rules explicitly.
+5. **Excluding maintenance downtime retroactively:** destroys credibility. Exclusions must be pre-defined and pre-approved.
+6. **Counting only detected incidents:** understates true detection gaps when silent compromises go unseen. Pair with purple-team tests and multi-source checks.
+7. **Undefined MTTR:** mean repair, recover, resolve, or respond use different endpoints. State exact name, start, end, and scope.
+8. **Computing false-positive rates on untriaged alerts:** distorts precision. Report untriaged backlog separately from labeled sets.
+9. **Equating deny counts with blocked attacks:** denies reflect misconfigurations and noise too. Measure effectiveness via evidence-backed cases/tests.
+10. **“Deployed” equals “verified”:** HA peers or IPv6 paths may lack enforcement. Always read back and run positive/negative tests.
+11. **Averages only:** hides p95/p99 tails and severe incidents. Display distributions, sample sizes, and missing data.
+12. **Punishing teams for higher incident counts:** incentivizes hiding issues. Measure detection quality, improvement speed, and action completion.
+13. **Silent definition changes:** breaks month-over-month comparisons. Version metrics and annotate changes.
+14. **Metrics without owners or actions:** red dashboards recur endlessly with zero fixes. Bind every gap to an owner, deadline, and retest proof.
 
-## 14. Checklist triển khai và tự kiểm tra
+## 14. Implementation and Self-Check Checklist
 
-| Câu hỏi | Có / Chưa / Không áp dụng |
-| --- | --- |
-| Đã lập service catalog với owner, scope, criticality, giờ hỗ trợ và người dùng? | |
-| Đã phân biệt SLA, SLO, SLI, OLA, RTO và RPO theo nghĩa tổ chức sử dụng? | |
-| Mỗi SLI có tử số, mẫu số, kỳ đo, nguồn dữ liệu, quy tắc thiếu dữ liệu và version? | |
-| Availability được đo end-to-end ở site/nhóm người dùng đại diện, không chỉ node uptime? | |
-| Có cả positive và negative tests cho các chính sách phân đoạn quan trọng? | |
-| Có đo độ phủ và độ mới telemetry, tình trạng sensor và chất lượng field? | |
-| Có phân biệt event, alert, analyst acknowledgement, containment, recovery và closure? | |
-| Detection metrics có cỡ mẫu, phạm vi TTP và tỷ lệ chưa phân loại rõ ràng? | |
-| Inventory, firmware, ngoại lệ và change verification có KPI gắn với risk không? | |
-| Dashboard hiển thị unknown/data gap và không tự tính khoảng thiếu là healthy? | |
-| SLA vi phạm có escalation, thông báo, evidence, PIR và chủ action item? | |
-| Có review và điều chỉnh SLI/SLO khi kiến trúc, công nghệ hoặc nhu cầu thay đổi? | |
+| Question | Yes / No / N/A |
+|---|---|
+| Is a service catalog built with owners, scope, criticality, support hours, and consumers? | |
+| Are SLA, SLO, SLI, OLA, RTO, and RPO clearly distinguished per organizational terminology? | |
+| Does every SLI specify numerator, denominator, window, data source, missing-data policy, and version? | |
+| Is availability measured end-to-end from representative sites/users rather than node uptime alone? | |
+| Do both positive and negative tests validate critical segmentation policies? | |
+| Are telemetry coverage, freshness, sensor health, and field completeness measured? | |
+| Are event, alert, acknowledgment, containment, recovery, and closure timestamps separated? | |
+| Do detection metrics include sample size, TTP scope, and untriaged alert rate? | |
+| Do inventory, firmware, exceptions, and change verification carry risk-linked KPIs? | |
+| Do dashboards display `unknown`/data gaps distinctly without counting darkness as healthy? | |
+| Do SLA breaches trigger escalation, notifications, evidence capture, PIR, and action owners? | |
+| Are SLIs/SLOs reviewed when architecture, technology, or business needs evolve? | |
 
-### Câu hỏi luyện tập
+### Practice Questions
 
-1. SLA khác SLO và SLI như thế nào? Vì sao một hệ thống có thể đạt uptime nhưng chưa đạt yêu cầu bảo mật?
-2. Với mục tiêu 99,95% trong 30 ngày 24×7, error budget bao nhiêu phút? Nếu downtime 18 phút, đã sử dụng bao nhiêu phần trăm?
-3. Tại sao không nên tính khoảng **mất telemetry** là phút dịch vụ hoạt động bình thường?
-4. Một collector nhận một dòng log mới mỗi ngày; vì sao chưa đủ để nói telemetry coverage đạt?
-5. Nếu SIEM tạo alert lúc 10:04 và analyst acknowledge 10:09 nhưng sự kiện bắt đầu 10:00, TTD và TTA bằng bao nhiêu theo định nghĩa bài?
-6. Khi một policy firewall được triển khai nhưng chưa có negative test, trạng thái kiểm soát nên được báo cáo như thế nào?
-7. Detection coverage trên 20 test case đã chọn có đồng nghĩa recall của mọi cuộc tấn công trong sản xuất không?
-8. Vì sao tỷ lệ xử lý lỗ hổng phải dựa trên **đã xác minh khắc phục** thay vì số ticket đóng?
-9. SLA uptime vẫn đạt trong khi một vùng mất IDS/IPS telemetry và xuất hiện ngoại lệ quá hạn; báo cáo lãnh đạo nên tách thông tin gì?
-10. Nêu ba biện pháp tránh “gaming metrics” trong vận hành network security.
+1. How does an SLA differ from an SLO and an SLI? Why can a system pass uptime targets yet fail security?
+2. With a 99.95% target over 30 days 24×7, how many error-budget minutes exist? If downtime hits 18 minutes, what percentage was consumed?
+3. Why should **missing telemetry** periods never count as normal healthy minutes?
+4. A collector receives one log line per day; why is that insufficient to claim telemetry coverage passes?
+5. If a SIEM alerts at 10:04 and an analyst acknowledges at 10:09 while the event started at 10:00, what are TTD and TTA per this lesson?
+6. When a firewall rule deploys without a negative test, how should its control status be reported?
+7. Does detection coverage on 20 selected test cases equal recall against all production attacks?
+8. Why must vulnerability remediation rates measure **verified fixes** rather than closed tickets?
+9. Uptime SLA passes while one zone loses IDS/IPS telemetry and holds overdue exceptions; how should executive reports separate these?
+10. Name three safeguards against “gaming metrics” in network security operations.
 
-**Gợi ý trả lời:** (1) SLA là thỏa thuận, SLO là mục tiêu, SLI là phép đo; uptime không chứng minh hiệu lực policy. (2) 21,6 phút và khoảng 83,33%. (3) Thiếu quan sát chưa chứng minh healthy; cần trạng thái unknown và nguồn đối chiếu. (4) Có thể thiếu loại event và field trọng yếu; cần heartbeat/active test và đánh giá chất lượng. (5) TTD 4 phút, TTA 5 phút. (6) Pending verification, có owner và hạn kiểm chứng. (7) Không, đó chỉ là độ phủ trên tập kiểm thử. (8) Ticket đóng không đảm bảo phiên bản đang chạy/rule đã thay đổi đúng. (9) Tách availability, telemetry/detection gaps và exception risk. (10) Cố định định nghĩa, đối chiếu bằng chứng độc lập, báo đủ unknown và phân bố, kết hợp chỉ số kết quả với chất lượng kiểm soát.
+**Suggested answers:** (1) SLA is a formal agreement, SLO is an objective, SLI is a measurement; uptime does not prove policy enforcement. (2) 21.6 minutes and ~83.33%. (3) Blindness does not prove health; mark `unknown` and corroborate sources. (4) Critical event types or fields may be missing; run heartbeats/active tests and schema checks. (5) TTD 4 minutes, TTA 5 minutes. (6) `Pending verification` with owner and due date. (7) No, it measures coverage on the specific test suite only. (8) Closing a ticket does not guarantee live firmware/rules actually updated. (9) Separate service availability, telemetry/detection gaps, and exception risk. (10) Lock versioned definitions, verify against independent evidence, publish `unknown` and distributions, and pair outcome metrics with control quality.
 
-**Ghi nhớ:** Một chương trình **Network Security Operation** trưởng thành không chỉ hỏi *“dịch vụ có chạy không?”* mà còn hỏi *“đúng người có vào được không, người không có quyền có bị chặn không, chúng ta có nhìn thấy rủi ro không và phản ứng có hiệu quả không?”*. SLA/SLO và chỉ số kỹ thuật chỉ đáng tin khi được định nghĩa rõ phạm vi, thu từ nguồn chứng cứ chất lượng, phân biệt trạng thái chưa biết và dẫn tới hành động cải tiến thực tế.
+**Key takeaway:** A mature **Network Security Operation** asks not only *“is the service up?”* but also *“can authorized users connect, are unauthorized users blocked, can we see risks, and do we respond effectively?”* SLAs, SLOs, and technical metrics are trustworthy only when tightly scoped, fed by verified evidence, honest about unknown gaps, and linked to real corrective action.

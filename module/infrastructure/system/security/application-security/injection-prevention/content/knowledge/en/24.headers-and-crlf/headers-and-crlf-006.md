@@ -1,22 +1,22 @@
-# Set-Cookie injection
+# Set-Cookie Injection
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Giải thích vai trò của HTTP response header `Set-Cookie` và phân biệt nó với request header `Cookie`; hiểu vì sao **giá trị từ người dùng không được trở thành cú pháp header hoặc thuộc tính cookie**.
-- Nhận diện hai nhóm lỗi thường được gọi chung là **Set-Cookie injection**: **CRLF/HTTP response splitting** và **cookie attribute/value injection** khi ghép header thủ công.
-- Phân biệt các phần của cookie: `name=value`, `Domain`, `Path`, `Expires/Max-Age`, `Secure`, `HttpOnly`, `SameSite` và các cơ chế prefix như `__Host-`.
-- Đánh giá rủi ro **cookie tossing**, trùng tên cookie, **session fixation**, mở rộng phạm vi cookie sang subdomain, ghi đè preference hoặc thao túng trạng thái đăng nhập.
-- Thiết kế API thiết lập cookie với **tên và thuộc tính cố định phía server**, giá trị theo schema hoặc token sinh bởi server, sử dụng serializer của framework thay vì tự nối HTTP header.
-- Nhận biết giới hạn của `HttpOnly`, `Secure`, `SameSite`, cookie prefixes, CSRF protection và các cơ chế hardening của HTTP server.
-- Viết kiểm thử cho dấu `;`, `=`, CR/LF, percent encoding, Unicode, nhiều `Set-Cookie` headers, trùng tên cookie, domain/path, proxy và browser.
+- Explain the role of the HTTP response header `Set-Cookie` and distinguish it from the request header `Cookie`; understand why **user-supplied values must never become header syntax or cookie attributes**.
+- Identify the two bug classes commonly grouped under **Set-Cookie injection**: **CRLF/HTTP response splitting** and **cookie attribute/value injection** during manual header concatenation.
+- Distinguish the parts of a cookie: `name=value`, `Domain`, `Path`, `Expires/Max-Age`, `Secure`, `HttpOnly`, `SameSite`, and prefix mechanisms like `__Host-`.
+- Assess risks of **cookie tossing**, cookie name collisions, **session fixation**, broadening cookie scope to subdomains, overwriting preferences, or manipulating login state.
+- Design cookie-setting APIs with **server-fixed names and attributes**, schema-bound values or server-generated tokens, using framework serializers instead of manually concatenating HTTP headers.
+- Recognize the limitations of `HttpOnly`, `Secure`, `SameSite`, cookie prefixes, CSRF protection, and HTTP server hardening mechanisms.
+- Write tests for `;`, `=`, CR/LF, percent-encoding, Unicode, multiple `Set-Cookie` headers, duplicate cookie names, domain/path, proxies, and browsers.
 
-Bài nằm trong chương **Header và CRLF** của module **SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION**. Module khảo sát injection khi dữ liệu không tin cậy bị diễn giải thành lệnh, truy vấn hoặc cú pháp thực thi (SQL/NoSQL, OS command, LDAP, XPath, template, XSS và prompt injection). Với bài này, ranh giới cần giữ là **dữ liệu ứng dụng → cú pháp HTTP response header → cú pháp Set-Cookie mà trình duyệt diễn giải**. Bảo vệ một parser không đồng nghĩa parser tiếp theo đã an toàn.
+This lesson sits in the **Headers and CRLF** chapter of module **SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION**. The module examines injection when untrusted data is interpreted as commands, queries, or execution syntax (SQL/NoSQL, OS commands, LDAP, XPath, templates, XSS, and prompt injection). For this lesson, the boundaries to preserve are **application data → HTTP response header syntax → Set-Cookie syntax interpreted by the browser**. Protecting one parser does not mean the next parser is already safe.
 
-## 1. HTTP cookie đi và về như thế nào?
+## 1. How Do HTTP Cookies Travel Back and Forth?
 
-Cookie thường được thiết lập bằng **response**:
+Cookies are typically set via a **response**:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -26,7 +26,7 @@ Set-Cookie: __Host-session=opaqueRandomToken; Path=/; Secure; HttpOnly; SameSite
 <html>...</html>
 ~~~
 
-Ở request sau, nếu trình duyệt áp dụng các điều kiện cookie, nó có thể gửi:
+On a subsequent request, if the browser's cookie rules apply, it may send:
 
 ~~~http
 GET /account HTTP/1.1
@@ -34,84 +34,84 @@ Host: app.example
 Cookie: __Host-session=opaqueRandomToken
 ~~~
 
-Hai header khác nhau:
+Two distinct headers:
 
-| Header | Chiều | Vai trò |
+| Header | Direction | Role |
 | --- | --- | --- |
-| **`Set-Cookie`** | Server → browser | Yêu cầu browser tạo, cập nhật hoặc xóa cookie với các thuộc tính |
-| **`Cookie`** | Browser → server | Gửi các cặp tên/giá trị cookie phù hợp với request, thường **không** chứa `Secure`, `HttpOnly`, `Domain`, `Path` |
-| **`Authorization`** | Client → server | Một cơ chế xác thực khác; không tự thay cookie/session policy |
+| **`Set-Cookie`** | Server → browser | Instructs the browser to create, update, or delete a cookie with attributes |
+| **`Cookie`** | Browser → server | Sends matching cookie name/value pairs for the request; typically **does not** contain `Secure`, `HttpOnly`, `Domain`, `Path` |
+| **`Authorization`** | Client → server | A different authentication mechanism; does not replace cookie/session policy |
 
-Điều cần ghi nhớ: server không được tin `Cookie` request như bằng chứng định danh hợp lệ; client có thể tự gửi header hoặc chỉnh cookie. Token phiên cần được **xác minh phía server**, có thời hạn, gắn trạng thái/quyền phù hợp.
+Key reminder: the server must never trust the request `Cookie` header as proof of valid identity; clients can craft headers or edit cookies. Session tokens must be **verified server-side**, have expiration, and bind appropriate state/permissions.
 
-## 2. Cú pháp cơ bản của `Set-Cookie`
+## 2. Basic Syntax of `Set-Cookie`
 
-Một header thường có cấu trúc:
+A header typically has the structure:
 
 ~~~http
 Set-Cookie: name=value; Path=/; Secure; HttpOnly; SameSite=Lax
 ~~~
 
-Gồm:
+Consisting of:
 
-1. **Tên cookie**: `name` — mã định danh cookie, cần tuân quy tắc token/grammar của HTTP cookie.
-2. **Giá trị cookie**: `value` — dữ liệu hoặc token, phải được serialize theo quy tắc cookie; không phải một chuỗi tùy ý được gắn trực tiếp vào header.
-3. **Thuộc tính** sau dấu `;`: `Path`, `Domain`, `Max-Age`, `Expires`, `Secure`, `HttpOnly`, `SameSite`, và những thuộc tính mới theo hỗ trợ của browser.
-4. **Cơ chế browser** quyết định có chấp nhận, lưu, gửi hoặc từ chối cookie theo origin/scheme, chính sách riêng tư, version và các thuộc tính.
+1. **Cookie name**: `name` — the cookie identifier, which must follow HTTP cookie token/grammar rules.
+2. **Cookie value**: `value` — data or token, which must be serialized per cookie rules; not an arbitrary string glued directly into the header.
+3. **Attributes** after `;`: `Path`, `Domain`, `Max-Age`, `Expires`, `Secure`, `HttpOnly`, `SameSite`, and newer attributes supported by browsers.
+4. **Browser mechanics** deciding whether to accept, store, send, or reject the cookie based on origin/scheme, privacy policies, version, and attributes.
 
-Ví dụ:
+Example:
 
 ~~~http
 Set-Cookie: theme=dark; Path=/; Secure; SameSite=Lax
 ~~~
 
-`theme` là **tên**, `dark` là **giá trị**, còn `Path=/` và `Secure` là **policy do server đặt**. Nếu người dùng chỉ được chọn giá trị theme, họ **không được quyết định thuộc tính** hay tạo cookie thứ hai.
+`theme` is the **name**, `dark` is the **value**, and `Path=/` and `Secure` are **server-set policy**. If users are only allowed to choose the theme value, they **must not dictate attributes** or create a second cookie.
 
-## 3. Định nghĩa Set-Cookie injection
+## 3. Definition of Set-Cookie Injection
 
-**Set-Cookie injection** là trường hợp dữ liệu không tin cậy được đưa vào chỗ mà HTTP server, reverse proxy hoặc user agent **diễn giải nó như cú pháp của header/cookie** ngoài ý định.
+**Set-Cookie injection** occurs when untrusted data is placed where an HTTP server, reverse proxy, or user agent **interprets it as unintended header/cookie syntax**.
 
-Có hai nhóm cần phân biệt:
+Two primary groups must be distinguished:
 
-| Nhóm | Ranh giới bị phá | Ví dụ về lỗi thiết kế |
+| Group | Broken Boundary | Example Design Flaw |
 | --- | --- | --- |
-| **CRLF / HTTP response splitting** | Dữ liệu thành **ranh giới HTTP header** | Cho raw CR/LF vào chuỗi header trên stack không chặn |
-| **Cookie attribute injection** | Dữ liệu thành **dấu phân cách/thuộc tính cookie** | Ghép raw cookie value có dấu `;` vào `Set-Cookie` |
-| Cookie name/selection abuse | User điều khiển tên/loại cookie | Input quyết định ghi `session` thay vì `theme` |
-| Cookie scope abuse | User điều khiển `Domain`/`Path` | Tự mở rộng cookie sang các subdomain/route |
-| Cookie tossing/collision | Cookie trùng tên, nhiều scope | Server đọc nhầm cookie không đáng tin |
-| Session fixation | Client khiến server chấp nhận ID phiên biết trước | Đăng nhập mà không đổi session ID |
+| **CRLF / HTTP response splitting** | Data becomes an **HTTP header boundary** | Letting raw CR/LF into a header string on a non-blocking stack |
+| **Cookie attribute injection** | Data becomes **cookie delimiters/attributes** | Concatenating a raw cookie value containing `;` into `Set-Cookie` |
+| Cookie name/selection abuse | User controls cookie name/type | Input decides to write `session` instead of `theme` |
+| Cookie scope abuse | User controls `Domain`/`Path` | Expanding cookie scope to subdomains/routes |
+| Cookie tossing/collision | Duplicate cookie names, multiple scopes | Server reads the wrong untrusted cookie |
+| Session fixation | Client causes server to accept a pre-known session ID | Logging in without rotating the session ID |
 
-Những vấn đề này có thể xuất hiện riêng hoặc đồng thời. **Không phải mọi cookie có dấu chấm phẩy đều tạo response splitting**, và **không phải mọi cookie tossing đều bắt nguồn từ CRLF**.
+These issues can occur separately or together. **Not every cookie containing a semicolon causes response splitting**, and **not every cookie tossing issue stems from CRLF**.
 
-## 4. Trust boundary từ input đến browser
+## 4. Trust Boundary from Input to Browser
 
 ~~~mermaid
 flowchart TD
   U["HTTP/query/form/JSON/DB/CMS/AI"] --> V["Parse + validate schema"]
-  V --> A["Authorize action và tài nguyên"]
-  A --> C["Cookie name/value/policy do server quyết định"]
+  V --> A["Authorize action and resource"]
+  A --> C["Server-decided cookie name/value/policy"]
   C --> S["Framework cookie serializer"]
   S --> H["Response headers"]
   H --> B["Browser cookie parser/storage"]
-  B --> R["Request Cookie header lần sau"]
-  R --> P["Server parse + verify token/authorization"]
-  U -. "Không ghép raw data" .-> X["Raw Set-Cookie string builder"]
-  X -. "Có thể làm data thành cú pháp" .-> H
+  B --> R["Next request Cookie header"]
+  R --> P["Server parses + verifies token/authorization"]
+  U -. "Do not concatenate raw data" .-> X["Raw Set-Cookie string builder"]
+  X -. "Can turn data into syntax" .-> H
 ~~~
 
-Các câu hỏi review:
+Review questions:
 
-1. **Ai được đặt tên cookie?** Thường phải do ứng dụng quyết định.
-2. **Ai được đặt giá trị?** Preference có thể nhận enum từ user; session ID phải được server sinh và quản lý.
-3. **Ai chọn thuộc tính?** `Domain`, `Path`, `Secure`, `HttpOnly`, `SameSite` là security policy, không được nhận raw từ request.
-4. **Header được tạo bằng cách nào?** Dùng API framework có serializer/validation thay vì ghép chuỗi.
-5. **Cookie được server đọc như thế nào?** Cần xử lý cookie trùng tên, xác minh token và kiểm tra authorization.
-6. **Có thành phần trung gian không?** Proxy/edge/cache có thể thay đổi cách serialize hoặc chuyển HTTP phiên bản.
+1. **Who gets to set the cookie name?** Usually must be decided by the application.
+2. **Who gets to set the value?** Preferences may accept an enum from users; session IDs must be server-generated and managed.
+3. **Who chooses attributes?** `Domain`, `Path`, `Secure`, `HttpOnly`, `SameSite` are security policy—never accept them raw from requests.
+4. **How is the header created?** Use a framework API with serializer/validation instead of string concatenation.
+5. **How does the server read cookies?** Handle duplicate cookie names, verify tokens, and check authorization.
+6. **Are there intermediary components?** Proxies/edges/caches can alter serialization or translate HTTP versions.
 
-## 5. CRLF: hai byte có ý nghĩa phân tách HTTP/1.x
+## 5. CRLF: Two Bytes with HTTP/1.x Delimiter Meaning
 
-Trong HTTP/1.x, CR và LF thường xuất hiện dưới dạng cặp:
+In HTTP/1.x, CR and LF typically appear as a pair:
 
 ~~~text
 CR = carriage return = \r = byte 0x0D
@@ -119,9 +119,9 @@ LF = line feed       = \n = byte 0x0A
 CRLF                  = \r\n
 ~~~
 
-Một dòng header về mặt truyền tải kết thúc bằng CRLF. Nếu ứng dụng trên một stack có lỗi cho phép raw CR/LF do người dùng cung cấp được ghi vào giá trị header, dữ liệu ấy có thể bị hiểu như **dòng header mới** hoặc ranh giới khác trong response.
+On the wire, a header line ends with CRLF. If an application on a flawed stack allows user-supplied raw CR/LF to be written into a header value, that data can be interpreted as a **new header line** or another boundary in the response.
 
-Minh họa bằng chuỗi escaped, **không phải khẳng định mọi framework sẽ phát ra response này**:
+Escaped illustration, **not claiming every framework will emit this response**:
 
 ~~~text
 Expected:
@@ -130,49 +130,49 @@ Expected:
 Untrusted value:
   blue\r\nX-Demo: extra
 
-Nếu stack yếu kém cho phép raw CRLF trong header:
+If a weak stack allows raw CRLF in headers:
   Set-Cookie: preference=blue
   X-Demo: extra
   ...
 ~~~
 
-Đây là dạng **HTTP response splitting/header injection**. Modern HTTP frameworks thường **từ chối CR/LF hoặc header values không hợp lệ**; những hành vi đó cần được xác minh trên phiên bản và cả chuỗi proxy/HTTP gateway.
+This is a form of **HTTP response splitting/header injection**. Modern HTTP frameworks usually **reject CR/LF or invalid header values**; verify that behavior on your version and across the entire proxy/HTTP gateway chain.
 
-## 6. CRLF injection khác dấu chấm phẩy trong cookie
+## 6. CRLF Injection vs. Semicolons in Cookies
 
-Một raw input:
+A raw input:
 
 ~~~text
 blue; Path=/; SameSite=None
 ~~~
 
-không nhất thiết tạo **header line mới**. Tuy nhiên, nếu được ghép vào chuỗi:
+does not necessarily create a **new header line**. However, if concatenated into:
 
 ~~~text
 Set-Cookie: preference=blue; Path=/; SameSite=None
 ~~~
 
-thì phần sau dấu `;` có thể được browser parse như **cookie attributes**. Đây là **cookie attribute injection** trong một serializer thiết kế sai.
+the part after `;` may be parsed by browsers as **cookie attributes**. This is **cookie attribute injection** inside an improperly designed serializer.
 
-Trong khi đó:
+Meanwhile:
 
 ~~~text
 blue\r\nSet-Cookie: other=1
 ~~~
 
-nhằm tác động **ranh giới dòng header** ở HTTP/1.x. Một hệ thống có thể chống CRLF tốt nhưng vẫn gặp lỗi chấp nhận thuộc tính cookie không mong muốn nếu tự nối raw value.
+targets the **header line boundary** in HTTP/1.x. A system may block CRLF well yet still suffer from accepting unintended cookie attributes if it manually concatenates raw values.
 
-**Tách kiểm thử:** Test CR/LF là một nhóm; test `;`, dấu nháy, `=` và cookie delimiters là nhóm khác. Không suy rằng chặn CRLF đã giải quyết toàn bộ Set-Cookie injection.
+**Separate testing:** Testing CR/LF is one category; testing `;`, quotes, `=`, and cookie delimiters is another. Never assume blocking CRLF solves all Set-Cookie injection.
 
-## 7. Anti-pattern: tự nối `Set-Cookie` từ raw input
+## 7. Anti-Pattern: Manually Concatenating `Set-Cookie` from Raw Input
 
-Ví dụ Node.js **cố ý không an toàn về thiết kế**:
+Node.js example **intentionally insecure by design**:
 
 ~~~js
 app.post("/preferences", (req, res) => {
   const rawTheme = req.body.theme;
 
-  // KHÔNG NÊN: rawTheme bị ghép vào syntax Set-Cookie.
+  // AVOID: rawTheme is concatenated into Set-Cookie syntax.
   const header = "theme=" + rawTheme +
     "; Path=/; Secure; SameSite=Lax";
 
@@ -181,11 +181,11 @@ app.post("/preferences", (req, res) => {
 });
 ~~~
 
-Nếu `rawTheme` không phải enum, người gửi có thể đưa chuỗi chứa dấu phân cách cookie; nếu chứa CR/LF, một runtime hiện đại có thể ném lỗi trước khi gửi header, còn stack yếu kém có thể có response splitting.
+If `rawTheme` is not an enum, a sender can supply strings containing cookie delimiters; if it contains CR/LF, a modern runtime may throw before sending headers, while a weak stack may experience response splitting.
 
-Vấn đề chính không nằm ở tên API `setHeader` đơn lẻ: ứng dụng đã tạo **ngôn ngữ Set-Cookie bằng phép nối string từ dữ liệu không tin cậy**.
+The core issue is not the single `setHeader` API name: the application constructed **Set-Cookie syntax by concatenating strings from untrusted data**.
 
-Hướng đúng cho preference chỉ có ba lựa chọn:
+Proper approach for a preference with only three choices:
 
 ~~~js
 const THEMES = new Set(["light", "dark", "system"]);
@@ -208,32 +208,32 @@ app.post("/preferences", (req, res) => {
 });
 ~~~
 
-`res.cookie` là API cookie của Express, với option `maxAge` được tính bằng **milliseconds** trong API này. Trong production cần cân nhắc CSRF, authentication/authorization để sửa preference và cách vận hành HTTPS. Tên cookie và options được **server cố định**, chỉ value enum đến từ client.
+`res.cookie` is Express's cookie API, where the `maxAge` option is in **milliseconds** in this API. Production must also consider CSRF, authentication/authorization to modify preferences, and HTTPS operation. Cookie name and options are **server-fixed**; only the enum value comes from the client.
 
-## 8. Vì sao serializer quan trọng?
+## 8. Why Does the Serializer Matter?
 
-Một cookie serializer phù hợp có thể:
+A proper cookie serializer can:
 
-- Kiểm tra tên cookie theo grammar được hỗ trợ.
-- Encode hoặc từ chối cookie value không phù hợp.
-- Biểu diễn `Max-Age`, `Expires` và các flags theo cấu trúc.
-- Hỗ trợ header output an toàn hơn là phép nối tùy ý.
-- Kết hợp với HTTP response API từ chối CR/LF/control characters trong header values.
+- Check cookie names against supported grammar.
+- Encode or reject unsuitable cookie values.
+- Express `Max-Age`, `Expires`, and flags structurally.
+- Support safer header output than arbitrary concatenation.
+- Combine with the HTTP response API rejecting CR/LF/control characters in header values.
 
-Tuy nhiên, **serializer không xác minh nghiệp vụ**:
+However, **serializers do not verify business logic**:
 
-- Token phiên có phải do server tạo và còn hợp lệ không?
-- Client có được phép thay một cookie tên `admin` không?
-- `Domain` có phù hợp cấu hình origin không?
-- `SameSite=None` có thật sự cần thiết không?
-- Cookie value có chứa PII/secret không nên lưu ở browser không?
-- Server có đọc nhầm cookie trùng tên không?
+- Was the session token server-generated and is it still valid?
+- Is the client allowed to alter a cookie named `admin`?
+- Does `Domain` match origin configuration?
+- Is `SameSite=None` genuinely necessary?
+- Does the cookie value contain PII/secrets that should not be stored in browsers?
+- Could the server read the wrong duplicate-named cookie?
 
-**Thiết kế đúng:** Serializer bảo vệ **ngữ pháp**, còn validation, policy và authorization bảo vệ **ý nghĩa**.
+**Right design:** The serializer protects **grammar**, while validation, policy, and authorization protect **meaning**.
 
-## 9. Cookie name phải đến từ allowlist
+## 9. Cookie Names Must Come from an Allowlist
 
-Một API không nên cho client gửi:
+An API should not let clients send:
 
 ~~~json
 {
@@ -242,11 +242,11 @@ Một API không nên cho client gửi:
 }
 ~~~
 
-rồi tạo header cho bất kỳ name/value nào.
+and emit a header for any arbitrary name/value.
 
-Tên cookie có thể xác định **vai trò bảo mật**. Việc cho người dùng chọn tên sẽ biến một chức năng lưu preference thành khả năng ghi đè hoặc tạo cookie không mong muốn.
+A cookie name can determine **security role**. Letting users choose names turns a preference-saving feature into the ability to overwrite or create unwanted cookies.
 
-Cách đúng:
+Correct approach:
 
 ~~~js
 const PREFERENCE_COOKIE = "theme";
@@ -260,33 +260,33 @@ function acceptTheme(input) {
 }
 ~~~
 
-Trong mô hình này, client gửi **giá trị nghiệp vụ** `dark`, server quyết định cookie `theme` và toàn bộ attributes.
+In this model, the client sends the **business value** `dark`, and the server decides the cookie `theme` and all attributes.
 
-Nếu sản phẩm có nhiều cookie theo loại feature, dùng **mapping hằng số** từ một action đã được authorize sang cookie name do code quản lý; không dùng cookie name tùy ý từ request.
+If the product has multiple cookies by feature, use a **constant mapping** from an authorized action to a code-managed cookie name; never use arbitrary cookie names from requests.
 
-## 10. Cookie value cần schema hoặc nguồn sinh đáng tin
+## 10. Cookie Values Need a Schema or Trusted Generator
 
-Không phải cookie nào cũng có cùng loại value:
+Not all cookies carry the same type of value:
 
-| Loại cookie | Nguồn value | Policy |
+| Cookie Type | Value Source | Policy |
 | --- | --- | --- |
-| Session token | Cryptographically secure server-generated token | Opaque, không do client quyết định |
-| Theme | Enum từ user | Allowlist `light/dark/system` |
-| Locale | Enum/bộ mã ngôn ngữ được duyệt | Không cho raw ký tự điều khiển |
-| A/B assignment | Tính từ server | Không tin client tự sửa experiment group |
-| CSRF-related state | Token/ngữ cảnh phiên theo thiết kế | Không dùng thay server-side verification |
-| Analytics preference | Value theo policy/consent | Tôn trọng consent, privacy, expiry |
+| Session token | Cryptographically secure server-generated token | Opaque, never client-chosen |
+| Theme | Enum from user | Allowlist `light/dark/system` |
+| Locale | Approved enum/language code set | No raw control characters |
+| A/B assignment | Computed server-side | Do not trust clients to edit experiment groups |
+| CSRF-related state | Token/session context per design | Not a replacement for server-side verification |
+| Analytics preference | Value per policy/consent | Respect consent, privacy, expiry |
 
-Một value như `"dark; Domain=example.com"` không phải theme hợp lệ. Dùng enum validation sẽ loại bỏ cả rủi ro injection lẫn sai nghiệp vụ.
+A value like `"dark; Domain=example.com"` is not a valid theme. Using enum validation eliminates both injection risk and business invalidity.
 
-Với value tùy ý hơn, dùng **serializer của framework**; không tự quyết định “escape mỗi dấu chấm phẩy là đủ”. Trường hợp cần lưu cấu trúc, ưu tiên server-side state hoặc serializer có schema rõ, bảo đảm cookie size không vượt giới hạn browser/proxy.
+For freer values, use the **framework's serializer**; never decide "escaping only semicolons is enough." When structured data must be stored, prefer server-side state or a clearly schema-bound serializer, ensuring cookie size stays within browser/proxy limits.
 
-## 11. Semicolon injection: giá trị bị hiểu thành attributes
+## 11. Semicolon Injection: Values Interpreted as Attributes
 
-Giả sử ứng dụng cố ý cho client nhập raw value:
+Suppose an application intentionally lets clients input raw values:
 
 ~~~js
-// KHÔNG NÊN: người dùng có thể đưa cookie grammar vào value.
+// AVOID: users can inject cookie grammar into the value.
 const header = "theme=" + req.query.theme +
   "; Path=/; Secure; SameSite=Lax";
 ~~~
@@ -297,18 +297,18 @@ Input:
 dark; Path=/; SameSite=None
 ~~~
 
-có thể tạo chuỗi header chứa **nhiều attributes**, thay vì một value thuần text. Cách browser phân giải thuộc tính lặp, thứ tự và phiên bản có thể khác; **không nên dựa vào một thứ tự cụ thể** để “chứng minh” khai thác thành công.
+can produce a header string containing **multiple attributes**, instead of a plain-text value. How browsers resolve repeated attributes, ordering, and versions can differ; **do not rely on a specific order** to "prove" exploitation succeeds.
 
-Bài học là **raw data đã được trộn vào grammar của Set-Cookie**. Cách xử lý:
+The takeaway is that **raw data was mixed into `Set-Cookie` grammar**. Remediation:
 
-1. Không để client chọn attributes.
-2. Với theme, chỉ chấp nhận enum.
-3. Dùng `res.cookie`/`set_cookie` hoặc serializer tương đương.
-4. Kiểm response header thực tế và behavior browser qua test.
+1. Never let clients choose attributes.
+2. For themes, accept only an enum.
+3. Use `res.cookie`/`set_cookie` or an equivalent serializer.
+4. Inspect actual response headers and browser behavior in tests.
 
-## 12. Dấu `=`, dấu nháy, khoảng trắng và Unicode
+## 12. `=`, Quotes, Spaces, and Unicode
 
-Cookie value có tập ký tự được phép khác với JSON string hay HTML text. Những dữ liệu chứa:
+Cookie values have a different permitted character set than JSON strings or HTML text. Data containing:
 
 ~~~text
 a=b
@@ -318,232 +318,232 @@ Xin chào
 blue; Path=/
 ~~~
 
-cần được xử lý theo **cookie serializer và hợp đồng field**.
+must be handled according to the **cookie serializer and field contract**.
 
-Điều nên tránh:
+Things to avoid:
 
-- Truyền Unicode tùy ý trực tiếp vào raw HTTP header.
-- Thay một vài ký tự bằng regex rồi tự nối header.
-- Tự decode percent-encoded value sau khi đã validate.
-- Lưu JSON object raw vào cookie mà không có serializer và size limit.
-- Dùng cookie value làm SQL/HTML/JS source ở nơi khác.
+- Passing arbitrary Unicode directly into raw HTTP headers.
+- Replacing a few characters with regex and manually concatenating headers.
+- Decoding percent-encoded values yourself after validation.
+- Storing raw JSON objects in cookies without a serializer and size limit.
+- Using cookie values as SQL/HTML/JS sources elsewhere.
 
-Nếu một giá trị cần giữ nguyên Unicode, serializer có thể dùng **percent-encoding hoặc một representation được hỗ trợ**, nhưng đây không phải một URL encoder cho toàn bộ Set-Cookie string. Browser và backend phải thống nhất encode/decode **đúng một hợp đồng**.
+If a value must preserve Unicode, the serializer may use **percent-encoding or a supported representation**, which is distinct from URL-encoding an entire `Set-Cookie` string. Browser and backend must agree on **one encode/decode contract**.
 
-## 13. Cookie domain: host-only và Domain-scoped
+## 13. Cookie Domain: Host-Only vs. Domain-Scoped
 
-Cookie không có `Domain` thường là **host-only cookie**, được gửi cho host đã đặt cookie, theo các quy tắc browser.
+A cookie without `Domain` is generally a **host-only cookie**, sent only to the host that set it, per browser rules.
 
-Ví dụ:
+Example:
 
 ~~~http
 Set-Cookie: session=token; Path=/; Secure; HttpOnly; SameSite=Lax
 ~~~
 
-Cookie có `Domain=example.com` có thể được áp dụng cho **domain và các subdomain phù hợp**, tùy quy tắc tiếp nhận cookie:
+A cookie with `Domain=example.com` may apply to **the domain and matching subdomains**, per cookie acceptance rules:
 
 ~~~http
 Set-Cookie: preference=dark; Domain=example.com; Path=/; Secure
 ~~~
 
-| Cấu hình | Phạm vi khái quát | Rủi ro |
+| Configuration | General Scope | Risk |
 | --- | --- | --- |
-| Không có `Domain` | Host đã đặt cookie | Phạm vi hẹp hơn, thường phù hợp session |
-| `Domain=example.com` | Có thể bao gồm nhiều subdomain | Tăng bề mặt bị ảnh hưởng từ sibling subdomain |
-| `Domain` không hợp lệ với host đang đặt | Browser có thể từ chối | Không thể dùng tùy ý để đặt cookie cho unrelated domain |
-| `Domain` đến từ query user | Không có chính sách scope đáng tin | Người dùng ảnh hưởng cookie scope ngoài mục đích |
+| No `Domain` | Host that set the cookie | Narrower scope, usually suitable for sessions |
+| `Domain=example.com` | May include multiple subdomains | Increases exposure from sibling subdomains |
+| Invalid `Domain` for setting host | Browser may reject | Cannot arbitrarily set cookies for unrelated domains |
+| `Domain` from user query | No trusted scope policy | User alters cookie scope beyond intent |
 
-Dấu chấm đầu trong `Domain=.example.com` về cơ bản không tạo một security boundary đặc biệt trong các browser hiện đại; không dùng nó làm biện pháp bảo vệ.
+A leading dot in `Domain=.example.com` essentially creates no special security boundary in modern browsers; do not rely on it as a protection mechanism.
 
-**Chỉ cấu hình `Domain` khi có nhu cầu cụ thể.** Đối với session của một host, thường nên dùng host-only cookie và prefix phù hợp.
+**Configure `Domain` only when specifically required.** For single-host sessions, prefer host-only cookies and appropriate prefixes.
 
-## 14. Path là quy tắc gửi cookie, không phải access-control boundary
+## 14. Path Is a Cookie-Sending Rule, Not an Access-Control Boundary
 
-Cookie có thể có:
+A cookie may have:
 
 ~~~http
 Set-Cookie: theme=dark; Path=/settings; Secure
 ~~~
 
-Khi đó browser xem path để quyết định gửi cookie với những request phù hợp. Nhưng **Path không nên được coi là cách cô lập các ứng dụng không đáng tin cậy cùng host**.
+Browsers inspect the path to decide whether to attach the cookie to matching requests. However, **Path must never be treated as isolation between untrusted apps on the same host**.
 
-Vì sao?
+Why?
 
-- Script cùng origin có thể tương tác với nhiều tài nguyên cùng origin, tùy các bảo vệ khác.
-- Cookie có thể có **tên trùng** nhưng các path khác nhau.
-- Server nhận `Cookie` request thường không được cung cấp attributes `Path`/`Domain` của từng cặp.
-- Một request có thể mang nhiều cookie cùng tên, gây nhầm lẫn nếu parser hoặc ứng dụng giả định thứ tự.
+- Scripts on the same origin can interact with multiple same-origin resources, depending on other protections.
+- Cookies can share **the same name** across different paths.
+- Servers receiving the request `Cookie` header are usually not given each pair's `Path`/`Domain` attributes.
+- A single request can carry multiple cookies with the same name, causing confusion if parsers or apps assume ordering.
 
-Cho session token quan trọng, dùng phạm vi tối thiểu theo kiến trúc và tránh trùng tên; không trao quyền riêng chỉ vì cookie có `Path=/admin`.
+For critical session tokens, use minimal architectural scope and avoid name collisions; never grant special trust merely because a cookie had `Path=/admin`.
 
-## 15. Cookie tossing và collision
+## 15. Cookie Tossing and Collision
 
-**Cookie tossing** là nhóm tình huống attacker có khả năng đặt một cookie thuộc scope mà browser gửi tới ứng dụng mục tiêu, dẫn tới **cookie trùng tên hoặc giá trị được ứng dụng hiểu nhầm**.
+**Cookie tossing** refers to scenarios where an attacker can set a cookie in a scope that the browser sends to the target application, leading to **duplicate cookie names or values misunderstood by the application**.
 
-Ví dụ kiến trúc:
+Architectural example:
 
 ~~~text
-app.example            ← ứng dụng chính
-untrusted.example      ← sibling subdomain không đáng tin cậy
-                        (cùng parent example khi thuộc policy tương ứng)
+app.example            ← primary application
+untrusted.example      ← untrusted sibling subdomain
+                        (sharing parent example when under matching policy)
 ~~~
 
-Nếu một sibling subdomain được phép đặt cookie `Domain=example.com`, cookie đó có thể được gửi tới `app.example` theo quy tắc browser. Nếu nó dùng **cùng name** với cookie mà ứng dụng chính đọc, server có thể nhìn thấy nhiều cặp cùng tên.
+If a sibling subdomain is allowed to set `Domain=example.com`, that cookie can be sent to `app.example` per browser rules. If it uses the **same name** as the cookie read by the main app, the server may see multiple pairs with that name.
 
-Ví dụ request minh họa:
+Illustrative request:
 
 ~~~http
 Cookie: session=VALUE_A; session=VALUE_B
 ~~~
 
-**Không dựa vào việc A hay B đứng trước.** Browser và server cookie parsers có thể có hành vi thứ tự hoặc chọn giá trị khác nhau; chuẩn cũng không khuyến nghị server dựa vào thứ tự khi gặp cùng tên.
+**Do not rely on whether A or B comes first.** Browsers and server cookie parsers may order or pick values differently; standards also advise servers not to depend on ordering when duplicate names occur.
 
-Biện pháp giảm rủi ro:
+Mitigations:
 
-1. Session dùng **host-only cookie**, cân nhắc `__Host-` prefix.
-2. Không chia sẻ tên session giữa các ứng dụng cùng domain nếu không cần.
-3. Kiểm server cookie parser khi gặp **duplicate names**, fail closed hoặc có policy rõ.
-4. Session token luôn được xác minh; không coi token từ client là thông tin định danh đã được tin.
-5. Tách các ứng dụng không đáng tin sang origin/domain riêng theo threat model.
-6. Dùng test browser thật cho Domain/Path và cookie prefixes.
+1. Sessions use **host-only cookies**; consider the `__Host-` prefix.
+2. Do not share session cookie names across applications on the same domain unnecessarily.
+3. Check how the server cookie parser handles **duplicate names**; fail closed or enforce an explicit policy.
+4. Always verify session tokens; never treat client-supplied tokens as trusted identity.
+5. Isolate untrusted applications onto separate origins/domains per threat model.
+6. Use real browser tests for Domain/Path and cookie prefixes.
 
-## 16. Session fixation: khi người dùng bị gắn ID phiên biết trước
+## 16. Session Fixation: When a User Is Bound to a Pre-Known Session ID
 
-Session fixation khác CRLF injection, nhưng có thể trở nên liên quan nếu cookie bị **ghi đè hoặc trùng tên**.
+Session fixation differs from CRLF injection, yet becomes related if cookies are **overwritten or collide by name**.
 
-Mô hình rủi ro:
+Risk model:
 
 ~~~text
-Attacker khiến browser có session ID đã biết
+Attacker causes browser to hold a known session ID
     ↓
-Người dùng đăng nhập
+User logs in
     ↓
-Server tiếp tục dùng session ID cũ
+Server continues using the old session ID
     ↓
-Attacker có thể sử dụng ID biết trước nếu các điều kiện khác cho phép
+Attacker may use the pre-known ID if other conditions allow
 ~~~
 
-Phòng vệ:
+Defenses:
 
-- **Không** nhận session ID tự do từ request rồi ghi vào `Set-Cookie`.
-- Server sinh session ID ngẫu nhiên đủ mạnh, gắn trạng thái phiên phía server.
-- **Rotate/regenerate session ID khi đăng nhập hoặc tăng privilege**.
-- Invalidate phiên cũ khi phù hợp; logout xóa browser cookie và hủy server-side session.
-- Dùng host-only/`__Host-`, Secure và HttpOnly cho session cookie.
-- Không cho sibling subdomain tạo session cookie tương đương scope.
-- Kiểm parser duplicate cookies và session store behavior.
+- **Never** accept a free-form session ID from a request and write it into `Set-Cookie`.
+- Server generates sufficiently random session IDs bound to server-side session state.
+- **Rotate/regenerate the session ID upon login or privilege elevation**.
+- Invalidate old sessions appropriately; logout clears browser cookies and destroys the server-side session.
+- Use host-only/`__Host-`, `Secure`, and `HttpOnly` for session cookies.
+- Prevent sibling subdomains from creating equivalent-scope session cookies.
+- Verify duplicate cookie parser and session store behavior.
 
-Cookie flags hỗ trợ giảm rủi ro, nhưng **không thay session lifecycle và server-side validation**.
+Cookie flags help reduce risk, yet **do not replace session lifecycle management and server-side validation**.
 
-## 17. Secure, HttpOnly, SameSite: ba mục đích khác nhau
+## 17. Secure, HttpOnly, SameSite: Three Distinct Purposes
 
-| Thuộc tính | Mục đích chính | Không tự ngăn được |
+| Attribute | Primary Purpose | Does Not Automatically Prevent |
 | --- | --- | --- |
-| **`Secure`** | Browser chỉ gửi cookie qua kênh đáp ứng yêu cầu secure transport theo cơ chế hỗ trợ | Lỗi backend authorization, XSS cùng origin, cookie name collision |
-| **`HttpOnly`** | Hạn chế JavaScript truy cập cookie qua `document.cookie` | XSS gửi request với quyền của người dùng, CSRF, server-side session misuse |
-| **`SameSite=Lax`** | Hạn chế gửi cookie trong một số ngữ cảnh cross-site, hỗ trợ giảm CSRF | Mọi CSRF, same-site subdomain abuse, injection của raw Set-Cookie |
-| **`SameSite=Strict`** | Hạn chế cross-site hơn Lax | Mọi cross-origin/same-site rủi ro, lỗi quyền |
-| **`SameSite=None`** | Cho phép gửi trong ngữ cảnh cross-site theo policy của browser | Không phải lựa chọn mặc định; đòi Secure trong các browser hỗ trợ hiện đại |
+| **`Secure`** | Browser sends cookie only over channels meeting secure-transport requirements per supported rules | Backend authorization bugs, same-origin XSS, cookie name collisions |
+| **`HttpOnly`** | Restricts JavaScript from accessing the cookie via `document.cookie` | XSS sending requests with user's privileges, CSRF, server-side session misuse |
+| **`SameSite=Lax`** | Restricts cookie transmission in certain cross-site contexts, helping mitigate CSRF | All CSRF, same-site subdomain abuse, raw `Set-Cookie` injection |
+| **`SameSite=Strict`** | More restrictive cross-site than Lax | All cross-origin/same-site risks, authorization flaws |
+| **`SameSite=None`** | Permits sending in cross-site contexts per browser policy | Not a default choice; requires `Secure` in modern supporting browsers |
 
-**SameSite là khái niệm về site, không đồng nhất với origin.** Các subdomain có thể khác origin nhưng cùng site theo quy tắc schemeful site. Vì vậy SameSite không thay origin isolation hoặc CSRF tokens cho những thao tác nhạy cảm.
+**SameSite is a site-level concept, not identical to origin.** Subdomains can be different origins yet belong to the same site under schemeful site rules. Thus SameSite does not replace origin isolation or CSRF tokens for sensitive operations.
 
-Một session cookie thường có:
+A typical session cookie looks like:
 
 ~~~http
 Set-Cookie: __Host-session=opaque; Path=/; Secure; HttpOnly; SameSite=Lax
 ~~~
 
-Đây là cấu hình **tham khảo**, không phải chính sách universal. Một số luồng đăng nhập/cross-site embed cần điều chỉnh SameSite với phân tích CSRF và browser privacy restrictions.
+This is a **reference** configuration, not a universal policy. Certain login/cross-site embed flows require adjusting SameSite alongside CSRF analysis and browser privacy restrictions.
 
-## 18. Cookie prefixes: `__Secure-` và `__Host-`
+## 18. Cookie Prefixes: `__Secure-` and `__Host-`
 
-Browser hỗ trợ cookie name prefixes có thể áp đặt điều kiện đối với những tên đặc biệt:
+Browsers supporting cookie name prefixes enforce conditions on special names:
 
-| Prefix | Điều kiện khái quát | Ý nghĩa |
+| Prefix | General Conditions | Significance |
 | --- | --- | --- |
-| **`__Secure-`** | Cookie được đặt từ secure origin và có `Secure` | Giảm việc cấu hình cookie không secure |
-| **`__Host-`** | Secure origin, `Secure`, `Path=/`, **không có `Domain`** | Ràng buộc cookie với host và path gốc |
-| Tên cookie thường | Không có prefix constraints | Cần tự đảm bảo policy/không collision |
+| **`__Secure-`** | Cookie set from a secure origin and has `Secure` | Reduces insecure cookie misconfiguration |
+| **`__Host-`** | Secure origin, `Secure`, `Path=/`, **no `Domain`** | Binds cookie to the exact origin host and root path |
+| Regular cookie name | No prefix constraints | Must manually enforce policy/avoid collisions |
 
-Ví dụ phù hợp:
+Compliant example:
 
 ~~~http
 Set-Cookie: __Host-session=opaque; Path=/; Secure; HttpOnly; SameSite=Lax
 ~~~
 
-Ví dụ không đáp ứng điều kiện `__Host-`:
+Example failing `__Host-` requirements:
 
 ~~~http
 Set-Cookie: __Host-session=opaque; Domain=example.com; Path=/; Secure
 ~~~
 
-Các browser thực thi prefix semantics có thể **từ chối cookie sai điều kiện**. Prefix không thay xác minh phiên, CSRF mitigation, XSS protection hoặc security boundary nếu chính host tin cậy đã bị chiếm quyền.
+Browsers enforcing prefix semantics may **reject non-compliant cookies**. Prefixes do not replace session verification, CSRF mitigation, XSS protection, or security boundaries if the trusted host itself is compromised.
 
-## 19. Vì sao `__Host-` giúp giảm cookie tossing?
+## 19. Why Does `__Host-` Help Mitigate Cookie Tossing?
 
-Giả sử ứng dụng chính ở `app.example` dùng:
+Suppose the main application at `app.example` uses:
 
 ~~~http
 Set-Cookie: __Host-session=serverGenerated; Path=/; Secure; HttpOnly
 ~~~
 
-Vì tên bắt đầu bằng `__Host-`, browser hỗ trợ prefix sẽ yêu cầu cookie **không có `Domain`**. Một sibling subdomain không thể dùng `Domain=example.com` để tạo cookie `__Host-session` có scope parent domain. Cookie có cùng tên do sibling tự đặt host-only sẽ chỉ áp dụng cho host của sibling đó.
+Because the name starts with `__Host-`, prefix-supporting browsers require the cookie to have **no `Domain`**. A sibling subdomain cannot use `Domain=example.com` to create a `__Host-session` cookie scoped to the parent domain. Any cookie of the same name set host-only by the sibling applies solely to that sibling's host.
 
-Điều này **giảm một đường cookie tossing liên quan Domain**.
+This **mitigates a Domain-based cookie tossing vector**.
 
-Nhưng cần lưu ý:
+However, note:
 
-- Tính năng dựa vào browser hỗ trợ và thực thi prefix.
-- Không chống server tự đặt cookie sai business logic hoặc bị khai thác XSS ở host chính.
-- Không thay việc server xử lý duplicate cookie names và kiểm session token.
-- Với những dịch vụ không thể dùng prefix, cần thiết kế scope/cookie names phù hợp và kiểm thử browser.
+- Relies on browsers supporting and enforcing prefix rules.
+- Does not stop the server itself from setting cookies with flawed business logic or XSS on the main host.
+- Does not replace server handling of duplicate cookie names and session token checks.
+- For services unable to use prefixes, design scopes/cookie names carefully and test in browsers.
 
-## 20. Max-Age, Expires và xóa cookie
+## 20. Max-Age, Expires, and Deleting Cookies
 
-Cookie có thể có lifetime:
+Cookies can have a lifetime:
 
 ~~~http
 Set-Cookie: theme=dark; Max-Age=2592000; Path=/; Secure; SameSite=Lax
 ~~~
 
-Các điểm đáng chú ý:
+Notable points:
 
-- `Max-Age` được biểu diễn bằng **số giây** trong cú pháp Set-Cookie, nhưng **API framework có thể dùng đơn vị khác**. Ví dụ Express `res.cookie` dùng `maxAge` theo milliseconds.
-- `Expires` dùng định dạng ngày HTTP; chuỗi ngày có thể chứa dấu phẩy.
-- Trong browser hỗ trợ, `Max-Age` thường được ưu tiên khi cả hai được cung cấp.
-- Không nhận thời hạn tùy ý từ client; hạn sống session phải do server policy quyết định.
-- Session token hết hạn ở browser **không thay** thời hạn xác minh phía server.
+- `Max-Age` is expressed in **seconds** in `Set-Cookie` syntax, yet **framework APIs may use different units**. For example, Express `res.cookie` uses `maxAge` in milliseconds.
+- `Expires` uses HTTP date format; the date string may contain a comma.
+- In supporting browsers, `Max-Age` generally takes precedence when both are supplied.
+- Never accept arbitrary lifetimes from clients; session lifetime must be determined by server policy.
+- Browser cookie expiration **does not replace** server-side session expiration checks.
 
-Khi xóa cookie, cần dùng **cùng tên và scope Domain/Path** tương ứng với cookie đã đặt, kèm expiration phù hợp. Chỉ xóa cookie trong browser không tự hủy server session; logout cần invalidation phía server theo thiết kế.
+When deleting a cookie, use the **exact same name and Domain/Path scope** as when it was set, with an appropriate expiration. Deleting a cookie in the browser alone does not destroy a server session; logout requires server-side invalidation by design.
 
-## 21. Nhiều Set-Cookie: không gộp header bằng dấu phẩy
+## 21. Multiple Set-Cookie Headers: Never Merge with Commas
 
-HTTP responses có thể có nhiều cookies:
+HTTP responses may set multiple cookies:
 
 ~~~http
 Set-Cookie: theme=dark; Path=/; Secure
 Set-Cookie: locale=vi; Path=/; Secure
 ~~~
 
-**Không tự gộp thành một header theo cách thông thường dùng dấu phẩy**:
+**Never merge them into one header using standard comma-joining**:
 
 ~~~http
 Set-Cookie: theme=dark; Path=/, locale=vi; Path=/
 ~~~
 
-Vì `Set-Cookie` có cú pháp và xử lý đặc biệt; chẳng hạn `Expires` chứa dấu phẩy trong ngày:
+Because `Set-Cookie` has special syntax and handling; for instance, `Expires` contains a comma in the date:
 
 ~~~http
 Set-Cookie: theme=dark; Expires=Wed, 21 Oct 2037 07:28:00 GMT; Path=/
 ~~~
 
-Do đó, các lớp proxy, HTTP library hoặc code middleware cần **giữ các Set-Cookie field values riêng biệt**, không fold/join tùy tiện.
+Therefore, proxy layers, HTTP libraries, and middleware must **keep `Set-Cookie` field values separate**, never folding/joining them arbitrarily.
 
-Trong Express, gọi `res.cookie` nhiều lần để framework quản lý kết quả. Trong các HTTP APIs dùng headers array, phải sử dụng API **append/add** đúng cách khi muốn thêm cookie, tránh ghi đè cookie trước.
+In Express, call `res.cookie` multiple times so the framework manages the output. In HTTP APIs using header arrays, use the proper **append/add** API when adding cookies to avoid overwriting earlier ones.
 
-## 22. Không nhận `Domain` và `Path` từ client
+## 22. Do Not Accept `Domain` and `Path` from Clients
 
-Một API như sau là thiết kế rủi ro:
+An API like the following is a risky design:
 
 ~~~json
 {
@@ -554,19 +554,19 @@ Một API như sau là thiết kế rủi ro:
 }
 ~~~
 
-Nếu server dùng toàn bộ fields để tạo Set-Cookie, caller đang được quyền cấu hình cookie scope và thậm chí cookie nhận dạng.
+If the server uses all these fields to construct `Set-Cookie`, callers are granted authority over cookie scope and even identity cookies.
 
-Thay vào đó:
+Instead:
 
-- `Domain` phải là **hằng số cấu hình tin cậy** hoặc bỏ qua để tạo host-only cookie.
-- `Path` phải do ứng dụng chọn dựa trên loại cookie, không lấy raw từ query.
-- `Secure`/`HttpOnly`/`SameSite` phải do security policy quyết định.
-- Với nhiều tenants/domain tùy chỉnh, xác thực mapping domain ↔ tenant trên server và có quy trình quản lý domain/chứng chỉ; không nhận `Domain` tự do.
-- Chỉ nhận các giá trị nghiệp vụ hẹp như `theme` hoặc `locale` và validate enum.
+- `Domain` must be a **trusted configuration constant** or omitted to create a host-only cookie.
+- `Path` must be selected by the application based on cookie type, never taken raw from queries.
+- `Secure`/`HttpOnly`/`SameSite` must be determined by security policy.
+- For multi-tenant/custom domains, validate the domain ↔ tenant mapping server-side with proper domain/certificate management; never accept free-form `Domain`.
+- Accept only narrow business values like `theme` or `locale` and validate enums.
 
-## 23. Express: session cookie với tên/policy cố định
+## 23. Express: Session Cookies with Fixed Name/Policy
 
-Ví dụ Node.js/Express:
+Node.js/Express example:
 
 ~~~js
 function issueSessionCookie(res, sessionId) {
@@ -581,12 +581,12 @@ function issueSessionCookie(res, sessionId) {
     sameSite: "lax",
     path: "/",
     maxAge: 2 * 60 * 60 * 1000
-    // KHÔNG truyền domain.
+    // DO NOT pass domain.
   });
 }
 ~~~
 
-Gọi sau khi server đã tạo session token bằng **cryptographically secure RNG** hoặc cơ chế session store phù hợp:
+Call after the server generates a session token using a **cryptographically secure RNG** or appropriate session store:
 
 ~~~js
 app.post("/login", async (req, res, next) => {
@@ -602,20 +602,20 @@ app.post("/login", async (req, res, next) => {
 });
 ~~~
 
-Các hàm `authenticateCredentials` và `sessions.createAndRotate` là **pseudocode nghiệp vụ**, không được tự coi đã triển khai đầy đủ xác thực/MFA/rate limiting. Cookie được đặt với `Secure` cần chạy trên HTTPS phù hợp.
+`authenticateCredentials` and `sessions.createAndRotate` are **business pseudocode** and must not be assumed to implement full authentication/MFA/rate limiting. Cookies set with `Secure` require running over proper HTTPS.
 
-**Không đưa input password, username hay user-supplied session ID vào cookie session.** Server quyết định token, lifetime và scope.
+**Never put input passwords, usernames, or user-supplied session IDs into session cookies.** The server decides the token, lifetime, and scope.
 
-## 24. Flask: dùng `Response.set_cookie`
+## 24. Flask: Using `Response.set_cookie`
 
-Trong Flask:
+In Flask:
 
 ~~~python
 from flask import make_response, jsonify
 
 def make_login_response(session_token: str):
-    # session_token đến từ session manager phía server;
-    # không dùng chuỗi do client tự chọn.
+    # session_token comes from a server-side session manager;
+    # never use a client-chosen string.
     response = make_response(jsonify({"ok": True}), 200)
 
     response.set_cookie(
@@ -626,25 +626,25 @@ def make_login_response(session_token: str):
         httponly=True,
         samesite="Lax",
         path="/"
-        # Không truyền domain.
+        # Do not pass domain.
     )
 
     return response
 ~~~
 
-Điểm kiểm soát:
+Control points:
 
-- Cookie name cố định; không lấy từ form/query.
-- `domain` bị bỏ qua để giữ host-only.
-- `secure`, `httponly`, `samesite` là policy.
-- `max_age` trong API này sử dụng seconds hoặc giá trị được framework hỗ trợ, không copy đơn vị milliseconds của Express.
-- Giá trị token do server tạo và phải được verify/rotate/invalidate đúng cách.
+- Fixed cookie name; not taken from form/query.
+- `domain` omitted to keep it host-only.
+- `secure`, `httponly`, `samesite` are policy.
+- `max_age` in this API uses seconds or framework-supported values; do not copy Express's millisecond unit.
+- Token value is server-generated and must be verified/rotated/invalidated properly.
 
-Nếu cookie là preference thay vì session, chọn HttpOnly theo nhu cầu JavaScript và threat model; **không đổi flags bằng cách nhận options raw từ client**.
+If the cookie is a preference rather than a session, choose `HttpOnly` based on JavaScript needs and threat model; **never change flags by accepting raw options from clients**.
 
-## 25. Java/Spring: dùng Cookie builder
+## 25. Java/Spring: Using Cookie Builders
 
-Ví dụ Spring Framework với `ResponseCookie`:
+Spring Framework example with `ResponseCookie`:
 
 ~~~java
 import java.time.Duration;
@@ -653,7 +653,7 @@ import org.springframework.http.ResponseCookie;
 import org.springframework.http.ResponseEntity;
 
 public ResponseEntity<Void> loginResponse(String serverSessionToken) {
-    // serverSessionToken do session manager tạo và xác minh định dạng.
+    // serverSessionToken is generated and format-verified by the session manager.
     ResponseCookie cookie = ResponseCookie
         .from("__Host-session", serverSessionToken)
         .httpOnly(true)
@@ -669,138 +669,138 @@ public ResponseEntity<Void> loginResponse(String serverSessionToken) {
 }
 ~~~
 
-Mục đích là **builder/serializer tạo Set-Cookie từ cấu trúc**. Đoạn mã dùng một cookie và không có input raw cho name/domain/path. Nếu trả **nhiều** cookie, dùng API thêm nhiều header values, tránh nối chúng bằng dấu phẩy.
+The purpose is **using a structured builder/serializer to produce `Set-Cookie`**. The snippet emits one cookie and takes no raw input for name/domain/path. When returning **multiple** cookies, use an API that adds multiple header values rather than joining with commas.
 
-Cần xác minh behavior của dependency Spring và servlet container đang chạy; không mặc định mọi version có cùng validation flags hoặc cookie prefix support.
+Verify the behavior of your running Spring dependency and servlet container; do not assume all versions share identical flag validation or cookie prefix support.
 
-## 26. Vì sao không dùng `encodeURIComponent` cho cả Set-Cookie?
+## 26. Why Not Use `encodeURIComponent` on the Entire `Set-Cookie`?
 
-Một số người cố sửa như sau:
+Some attempt to fix it like this:
 
 ~~~js
-// SAI VỀ MỤC TIÊU: encode cả header làm mất cấu trúc header.
+// WRONG TARGET: encoding the entire header breaks header structure.
 const encodedHeader = encodeURIComponent(
   "theme=dark; Path=/; Secure"
 );
 ~~~
 
-Nó sẽ mã hóa cả dấu `=`, `;` và spaces thuộc **cookie grammar**, khiến chuỗi không còn là header theo cấu trúc mong muốn.
+This encodes `=`, `;`, and spaces belonging to **cookie grammar**, leaving the string no longer a valid structured header.
 
-Mục tiêu thực sự là:
+The actual objective is:
 
-1. Server chọn tên cookie và attributes.
-2. Input chỉ có vai trò **cookie value** với schema rõ.
-3. Serializer encode/validate **value** theo cookie grammar.
-4. HTTP response API ghi header theo cách đúng.
-5. Browser lưu cookie nếu policy cho phép.
+1. Server chooses cookie name and attributes.
+2. Input serves only as the **cookie value** with a clear schema.
+3. Serializer encodes/validates the **value** per cookie grammar.
+4. HTTP response API writes the header properly.
+5. Browser stores the cookie if policy permits.
 
-Nếu library encode value bằng percent-encoding, việc đó khác với URL percent-encoding một whole header string. Không tự decode value nhiều lần khi đọc lại.
+If a library encodes values using percent-encoding, that differs from URL-percent-encoding an entire header string. Never decode values multiple times when reading them back.
 
-## 27. Đọc lại cookie: request Cookie header cũng không đáng tin
+## 27. Reading Cookies Back: Request `Cookie` Headers Are Also Untrusted
 
-Tại request tiếp theo:
+On the next request:
 
 ~~~http
 Cookie: theme=dark; __Host-session=opaque
 ~~~
 
-Server cần phân biệt:
+The server must distinguish:
 
-- Preference `theme`: parse và validate enum khi sử dụng; đừng coi browser luôn giữ giá trị do server từng đặt.
+- Preference `theme`: parse and validate the enum when used; never assume the browser always holds the exact value the server once set.
 - Session `__Host-session`: verify token/server-side record, expiry, revocation, user/account status.
-- Các cookie lạ: bỏ qua hoặc ghi log có giới hạn, không coi là configuration.
-- Cookie trùng tên: cần parser behavior/policy rõ, đặc biệt với session.
-- Không tự suy ra `Secure/HttpOnly/SameSite/Domain/Path` từ request Cookie header vì **các attributes này không được gửi lại dưới dạng cặp kèm value**.
+- Unknown cookies: ignore or log minimally, never treat as configuration.
+- Duplicate cookie names: need clear parser behavior/policy, especially for sessions.
+- Never infer `Secure/HttpOnly/SameSite/Domain/Path` from the request `Cookie` header because **these attributes are not sent back alongside values**.
 
-**Không đặt logic admin như `if (cookies.admin === "true")`** nếu giá trị không được ký/verify và gắn với server authorization.
+**Never write admin logic like `if (cookies.admin === "true")`** unless the value is signed/verified and bound to server authorization.
 
-## 28. Signed cookie và encrypted cookie không thay schema/quyền
+## 28. Signed and Encrypted Cookies Do Not Replace Schemas/Permissions
 
-Một số framework cho phép ký cookie hoặc mã hóa dữ liệu cookie.
+Some frameworks support signing cookies or encrypting cookie data.
 
-- **Chữ ký** có thể giúp phát hiện client sửa nội dung nếu secret/algorithm và implementation đúng; không tự giữ bí mật value.
-- **Mã hóa xác thực** có thể bảo vệ nội dung tùy design; vẫn cần quản lý key, expiry và replay.
-- Cả hai **không ngăn raw header injection** nếu code tự nối input vào Set-Cookie trước khi serializer.
-- Cookie có chữ ký vẫn có thể được browser gửi tới sai scope nếu `Domain/Path` cấu hình sai.
-- Người dùng vẫn không được cấp quyền chỉ bởi một field “role=admin” nếu backend không xác minh chính sách hiện tại.
+- **Signatures** can help detect client tampering if secret/algorithm and implementation are sound; they do not keep the value secret.
+- **Authenticated encryption** can protect contents depending on design; key management, expiry, and replay still need handling.
+- Neither **prevents raw header injection** if code concatenates input into `Set-Cookie` before the serializer.
+- Signed cookies can still be sent by browsers to the wrong scope if `Domain`/`Path` are misconfigured.
+- Users still must not receive privileges simply from a `"role=admin"` field if the backend does not verify current policy.
 
-Nếu chỉ cần state trên server, một session token opaque thường giảm nguy cơ client-side data tampering và tiết lộ thông tin.
+When only server-side state is needed, an opaque session token generally reduces client-side data tampering and exposure risk.
 
-## 29. Cookie injection và XSS/CSRF có quan hệ nhưng khác nhau
+## 29. Cookie Injection and XSS/CSRF Are Related Yet Distinct
 
-| Vấn đề | Parser/ranh giới | Bảo vệ ưu tiên |
+| Issue | Parser / Boundary | Priority Defense |
 | --- | --- | --- |
-| **Set-Cookie attribute injection** | Data thành thuộc tính cookie | Structured cookie API, fixed policy, value schema |
-| **CRLF header injection** | Data thành dòng HTTP header mới | Reject CR/LF, framework headers, proxy normalization |
-| **Session fixation/cookie tossing** | Browser/server chọn cookie và session sai | Host-only/`__Host-`, token rotation, duplicate policy |
-| **XSS** | Data thành HTML/JS ở browser | Output encoding/safe DOM, CSP bổ sung |
-| **CSRF** | Browser gửi credential trong cross-site request | SameSite + CSRF tokens + Origin checks tùy flow |
-| **Authorization failure** | Caller truy cập dữ liệu/hành động ngoài quyền | Server-side permissions |
-| **Open redirect** | Destination URL do input quyết định | URL scheme/origin/route allowlist |
+| **Set-Cookie attribute injection** | Data becomes cookie attributes | Structured cookie API, fixed policy, value schema |
+| **CRLF header injection** | Data becomes new HTTP header line | Reject CR/LF, framework headers, proxy normalization |
+| **Session fixation/cookie tossing** | Browser/server picks wrong cookie and session | Host-only/`__Host-`, token rotation, duplicate policy |
+| **XSS** | Data becomes HTML/JS in browser | Output encoding/safe DOM, supplemental CSP |
+| **CSRF** | Browser sends credentials in cross-site requests | SameSite + CSRF tokens + Origin checks per flow |
+| **Authorization failure** | Caller accesses out-of-scope data/actions | Server-side permissions |
+| **Open redirect** | Destination URL controlled by input | URL scheme/origin/route allowlist |
 
-`HttpOnly` hạn chế JavaScript đọc cookie, nhưng nếu website bị XSS, script có thể vẫn thực hiện request với quyền session trong browser. `SameSite` giúp giảm một số request cross-site, nhưng không hoàn toàn thay **CSRF protection** hoặc kiểm quyền phía server.
+`HttpOnly` restricts JavaScript from reading cookies, yet if a site has XSS, scripts can still make requests with the browser's session privileges. `SameSite` reduces certain cross-site requests, yet does not fully replace **CSRF protection** or server-side permission checks.
 
-## 30. HTTP/1.1, HTTP/2, HTTP/3 và reverse proxy
+## 30. HTTP/1.1, HTTP/2, HTTP/3, and Reverse Proxies
 
-CRLF có vai trò ranh giới dòng trong **HTTP/1.x text serialization**. HTTP/2 và HTTP/3 sử dụng những biểu diễn header khác, nên không nên mô tả “thêm CRLF sẽ luôn tạo header mới” như một kết luận chung.
+CRLF acts as a line boundary in **HTTP/1.x text serialization**. HTTP/2 and HTTP/3 use different header representations, so one should not state "adding CRLF will always create a new header" as a universal conclusion.
 
-Tuy nhiên hệ thống thực có thể đi qua:
+However, a real system may traverse:
 
 ~~~text
 Browser HTTP/2
   → CDN/edge
-  → reverse proxy HTTP/1.1
+  → HTTP/1.1 reverse proxy
   → application framework
   → servlet/HTTP adapter
 ~~~
 
-Các điểm cần test:
+Points to test:
 
-- Framework từ chối CR/LF/control characters trong header value không?
-- Proxy có tự rewrite, merge hoặc reserialize `Set-Cookie` không?
-- HTTP/2 → HTTP/1.x gateway xử lý malformed values thế nào?
-- Headers có bị **fold/join bằng dấu phẩy** không?
-- Caching layer có cache Set-Cookie hoặc response chứa private state ngoài ý định không?
-- Response headers có bị custom middleware thay đổi sau serializer không?
+- Does the framework reject CR/LF/control characters in header values?
+- Does the proxy automatically rewrite, merge, or reserialize `Set-Cookie`?
+- How does the HTTP/2 → HTTP/1.x gateway handle malformed values?
+- Are headers **folded/comma-joined**?
+- Does the caching layer cache `Set-Cookie` or responses containing private state unintentionally?
+- Do custom middlewares alter response headers after the serializer?
 
-**Không tự kết luận “HTTP/2 thì không cần review CRLF”.** Hãy xem chuỗi hạ tầng và phụ thuộc thực, nhưng tránh nói một dạng payload chắc chắn có tác dụng trên mọi server.
+**Do not conclude "with HTTP/2, no CRLF review is needed."** Examine the actual infrastructure and dependencies, while avoiding claiming a single payload works across every server.
 
-## 31. Cache, CDN và phạm vi cookie
+## 31. Caches, CDNs, and Cookie Scope
 
-Cookie injection có thể trở nên nghiêm trọng hơn nếu response/caching policy sai:
+Cookie injection can become more severe if response/caching policies are flawed:
 
-- Response cá nhân hóa hoặc Set-Cookie bị lưu vào cache shared.
-- CDN không loại trừ cookie/session response khỏi caching theo policy.
-- Nhiều tenants dùng cùng cache key hoặc thiếu phân biệt user/session.
-- Reverse proxy làm thay đổi hoặc giữ lại header Set-Cookie không mong muốn.
-- Browser nhận cookie của một account/tenant khác qua cached response.
+- Personalized responses or `Set-Cookie` stored in a shared cache.
+- CDN fails to exclude cookie/session responses from caching per policy.
+- Multiple tenants share the same cache key or lack user/session differentiation.
+- Reverse proxy modifies or retains unwanted `Set-Cookie` headers.
+- Browsers receive another account/tenant's cookie via a cached response.
 
-Những kiểm soát:
+Controls:
 
-1. Xác định response nào là private và cấu hình `Cache-Control` phù hợp.
-2. Không cache nội dung chứa session-specific Set-Cookie trong shared cache nếu không có thiết kế được kiểm chứng.
-3. Kiểm CDN behavior về Set-Cookie, cache key, cookies và header forwarding.
-4. Không đưa token vào query hoặc log nếu không cần.
-5. Test với hai tài khoản/tenant và cache warming khác nhau.
+1. Identify which responses are private and configure `Cache-Control` appropriately.
+2. Never cache content containing session-specific `Set-Cookie` in a shared cache without a verified design.
+3. Verify CDN behavior regarding `Set-Cookie`, cache keys, cookies, and header forwarding.
+4. Do not place tokens in queries or logs unnecessarily.
+5. Test with two accounts/tenants and varied cache warming.
 
-Đây là **cache/authorization boundary**, không tự được giải quyết bằng escaping cookie value.
+This is a **cache/authorization boundary**, not solved simply by escaping cookie values.
 
-## 32. Không gửi Set-Cookie vào log hoặc error response tùy tiện
+## 32. Do Not Arbitrarily Send `Set-Cookie` to Logs or Error Responses
 
-Cookie header có thể chứa session ID hoặc preference. Dùng logging phù hợp:
+Cookie headers can contain session IDs or preferences. Use appropriate logging:
 
-- **Không log raw session tokens, Set-Cookie hoặc Cookie headers** trong telemetry mặc định.
-- Redact token và giới hạn kích thước input trước khi ghi log.
-- Không trả stack trace chứa header values về browser.
-- Nếu muốn debug cookie, log **cookie name và policy state** (Secure/HttpOnly/SameSite) mà không log value.
-- Không echo raw cookie value từ request vào error response hoặc debug page.
-- Với proxy observability, kiểm xem header redaction có áp dụng cả upstream/downstream log không.
+- **Never log raw session tokens, `Set-Cookie`, or `Cookie` headers** in default telemetry.
+- Redact tokens and limit input size before logging.
+- Never return stack traces containing header values to the browser.
+- To debug cookies, log **cookie name and policy state** (`Secure`/`HttpOnly`/`SameSite`) without logging the value.
+- Never echo raw cookie values from requests into error responses or debug pages.
+- For proxy observability, check that header redaction applies to both upstream and downstream logs.
 
-Một session token đủ mạnh vẫn có thể bị lộ nếu log hoặc tracing giữ nguyên giá trị.
+Even a strong session token can be exposed if logs or tracing retain its raw value.
 
-## 33. Unit test: enum value và cố định security policy
+## 33. Unit Tests: Enum Values and Fixed Security Policy
 
-Một cách test phòng vệ tại tầng business:
+One way to test defenses at the business layer:
 
 ~~~js
 const test = require("node:test");
@@ -815,11 +815,11 @@ function validateTheme(input) {
   return input;
 }
 
-test("nhận theme enum hợp lệ", () => {
+test("accepts valid theme enum", () => {
   assert.equal(validateTheme("dark"), "dark");
 });
 
-test("từ chối chuỗi giống cookie syntax", () => {
+test("rejects strings resembling cookie syntax", () => {
   for (const value of [
     "dark; Path=/",
     "dark; SameSite=None",
@@ -835,36 +835,36 @@ test("từ chối chuỗi giống cookie syntax", () => {
   }
 });
 
-test("từ chối type không phải string", () => {
+test("rejects non-string types", () => {
   for (const value of [null, 123, {}, [], true]) {
     assert.throws(() => validateTheme(value));
   }
 });
 ~~~
 
-Test này chứng minh **input enum được khóa**, nhưng chưa kiểm response serializer đã tạo header đúng. Với user input có thể chứa raw text, cần cookie value encoding/size tests theo serializer thật.
+This test proves the **input enum is locked down**, though it does not verify that the response serializer built the header properly. For user input that may contain raw text, cookie value encoding/size tests against the real serializer are needed.
 
-## 34. Integration test: kiểm Set-Cookie ở response
+## 34. Integration Tests: Checking `Set-Cookie` in Responses
 
-Một test HTTP cấp API nên kiểm:
+An API-level HTTP test should verify:
 
-1. Cookie name đúng literal `theme` hoặc `__Host-session`.
-2. `Path`, `Secure`, `HttpOnly`, `SameSite` phù hợp policy của từng loại cookie.
-3. Cookie session **không có Domain** khi áp host-only/`__Host-`.
-4. User-supplied semicolon không thể tạo thêm attributes.
-5. User-supplied CR/LF không làm xuất hiện header `X-Demo` hoặc cookie thứ hai.
-6. Multiple Set-Cookie values không bị gộp bằng dấu phẩy.
-7. Không có duplicate session cookie ngoài ý định.
-8. Cookie không bị đặt từ response khi validation thất bại.
-9. Max-Age/Expires dùng đơn vị/thời hạn đúng.
-10. Logout xóa cookie với đúng name/scope và hủy session server-side.
+1. Cookie name is exact literal `theme` or `__Host-session`.
+2. `Path`, `Secure`, `HttpOnly`, `SameSite` match each cookie type's policy.
+3. Session cookies have **no `Domain`** when applying host-only/`__Host-`.
+4. User-supplied semicolons cannot create extra attributes.
+5. User-supplied CR/LF cannot emit an `X-Demo` header or a second cookie.
+6. Multiple `Set-Cookie` values are not comma-joined.
+7. No unintended duplicate session cookies exist.
+8. No cookies are set in the response when validation fails.
+9. `Max-Age`/`Expires` use the right units/lifetimes.
+10. Logout clears cookies with matching name/scope and destroys the server-side session.
 
-Pseudocode test với Express/Supertest:
+Test pseudocode with Express/Supertest:
 
 ~~~js
 const request = require("supertest");
 
-test("theme cookie chỉ nhận enum và giữ flags", async () => {
+test("theme cookie accepts only enum and preserves flags", async () => {
   const response = await request(app)
     .post("/preferences")
     .send({ theme: "dark" })
@@ -878,7 +878,7 @@ test("theme cookie chỉ nhận enum và giữ flags", async () => {
   assert.match(cookies[0], /;\s*SameSite=Lax/i);
 });
 
-test("cookie attribute syntax trong input bị từ chối", async () => {
+test("cookie attribute syntax in input is rejected", async () => {
   const response = await request(app)
     .post("/preferences")
     .send({ theme: "dark; Domain=example.com" })
@@ -891,192 +891,192 @@ test("cookie attribute syntax trong input bị từ chối", async () => {
 });
 ~~~
 
-Ví dụ giả định `app` được cấu hình và test trên HTTPS-compatible environment; test client vẫn có thể quan sát header ngay cả khi browser sẽ không lưu Secure cookie trên HTTP test environment.
+The example assumes `app` is configured and tested in an HTTPS-compatible environment; test clients can still observe headers even when browsers would not store `Secure` cookies over an HTTP test environment.
 
-## 35. Browser test: Domain, Path, prefixes và duplicate names
+## 35. Browser Tests: Domain, Path, Prefixes, and Duplicate Names
 
-Unit tests không mô phỏng đầy đủ cookie store của browser. Một browser-level test có thể dùng **các host test do nhóm kiểm soát**, HTTPS và profile cô lập:
+Unit tests do not fully simulate browser cookie stores. A browser-level test can use **team-controlled test hosts**, HTTPS, and isolated profiles:
 
 ~~~text
-Host chính:       app.test.example
+Main host:        app.test.example
 Sibling test:     sibling.test.example
-Cookie session:   __Host-session
-Cookie preference: theme
+Session cookie:   __Host-session
+Preference cookie: theme
 ~~~
 
-Kịch bản:
+Scenario:
 
-1. Ứng dụng chính đặt `__Host-session` với Secure, Path=/, không Domain.
-2. Sibling cố đặt cookie với cùng tên và `Domain=test.example` — browser hỗ trợ prefix phải từ chối biến thể vi phạm prefix.
-3. Sibling đặt cookie thông thường có `Domain=test.example`; quan sát request tới app host và duplicate name handling.
-4. Kiểm `HttpOnly`: script trong document không đọc được token session qua `document.cookie`.
-5. Kiểm `Secure`, `SameSite` ở các navigation/requests phù hợp.
-6. Kiểm Path variants và thứ tự cookie được server parser xử lý.
-7. Sau login, session ID đã được rotate; session cũ không còn hiệu lực.
-8. Sau logout, browser cookie và server session đều bị vô hiệu hóa đúng cách.
+1. Main app sets `__Host-session` with `Secure`, `Path=/`, no `Domain`.
+2. Sibling tries to set a cookie with the same name and `Domain=test.example` — prefix-supporting browsers must reject the prefix-violating variant.
+3. Sibling sets an ordinary cookie with `Domain=test.example`; observe requests to the app host and duplicate-name handling.
+4. Check `HttpOnly`: scripts in the document cannot read the session token via `document.cookie`.
+5. Check `Secure` and `SameSite` across relevant navigations/requests.
+6. Check Path variants and cookie order handled by the server parser.
+7. After login, session ID is rotated; the old session is no longer valid.
+8. After logout, both browser cookie and server session are properly invalidated.
 
-**Không thử cookie tossing trên domain ngoài quyền quản lý**. Dùng môi trường được cấp phép và token giả.
+**Never test cookie tossing on domains outside your management authority**. Use authorized environments and synthetic tokens.
 
-## 36. Ma trận kiểm thử Set-Cookie injection
+## 36. Set-Cookie Injection Test Matrix
 
-| Nhóm | Trường hợp | Kỳ vọng |
+| Category | Case | Expectation |
 | --- | --- | --- |
-| Header CRLF | Value chứa `\r\n` | Không tạo response header mới |
-| Header newline | Chỉ `\n` hoặc `\r` | Bị từ chối/serialize đúng, không splitting |
-| Percent-encoded CRLF | `%0D%0A` trong input | Không bị decode rồi chèn vào header raw |
-| Attribute delimiter | `dark; Domain=...` | Không thay Domain attribute |
-| Attribute delimiter | `dark; SameSite=None` | Không thay SameSite policy |
-| Cookie name | User tự yêu cầu `session` | Không được ghi cookie đó |
-| Value type | Object/array/null | Từ chối theo schema |
-| Unicode value | `Bình` | Validate/serialize đúng theo contract |
-| Equals | `a=b` | Không phá cú pháp |
-| Quotes | `"value"` | Không phá value/attribute boundary |
-| Cookie size | Value quá dài | Từ chối theo giới hạn |
-| Domain | Session không có Domain | Host-only |
-| Path | Session `Path=/` | Đúng prefix policy |
-| Prefix | `__Host-` thiếu Secure/Path | Browser từ chối cấu hình sai |
-| Secure | HTTPS production | Không gửi qua kết nối không an toàn theo policy |
-| HttpOnly | Session | Không đọc được qua document.cookie |
-| SameSite | Strict/Lax/None | Phù hợp flow và CSRF policy |
-| Multiple headers | Hai cookie trong một response | Hai Set-Cookie field values riêng |
-| Duplicate names | Cookies khác Path/Domain | Parser có chính sách nhất quán |
-| Session fixation | Login từ unauthenticated session | Regenerate ID |
-| Logout | Xóa cookie + revoke token | Session cũ không được chấp nhận |
-| Proxy | HTTP/2 ↔ HTTP/1.x gateway | Không sinh header ngoài ý định |
-| Cache | Response riêng tư có Set-Cookie | Không rò qua shared cache |
-| Multi-tenant | User A nhận cookie/token B | Không được xảy ra |
+| Header CRLF | Value contains `\r\n` | Does not create new response header |
+| Header newline | Lone `\n` or `\r` | Rejected/serialized properly, no splitting |
+| Percent-encoded CRLF | `%0D%0A` in input | Not decoded and injected raw into headers |
+| Attribute delimiter | `dark; Domain=...` | Does not alter `Domain` attribute |
+| Attribute delimiter | `dark; SameSite=None` | Does not alter `SameSite` policy |
+| Cookie name | User requests `session` | That cookie is not written |
+| Value type | Object/array/null | Rejected per schema |
+| Unicode value | `Bình` | Validated/serialized per contract |
+| Equals | `a=b` | Does not break syntax |
+| Quotes | `"value"` | Does not break value/attribute boundary |
+| Cookie size | Oversized value | Rejected per limit |
+| Domain | Session has no `Domain` | Host-only |
+| Path | Session `Path=/` | Matches prefix policy |
+| Prefix | `__Host-` missing `Secure`/`Path` | Browser rejects misconfigured cookie |
+| Secure | Production HTTPS | Not sent over insecure connections per policy |
+| HttpOnly | Session | Unreadable via `document.cookie` |
+| SameSite | Strict/Lax/None | Fits flow and CSRF policy |
+| Multiple headers | Two cookies in one response | Two separate `Set-Cookie` field values |
+| Duplicate names | Cookies with differing Path/Domain | Parser has consistent policy |
+| Session fixation | Login from unauthenticated session | Regenerate ID |
+| Logout | Clear cookie + revoke token | Old session no longer accepted |
+| Proxy | HTTP/2 ↔ HTTP/1.x gateway | No unintended header emitted |
+| Cache | Private response with `Set-Cookie` | Not leaked via shared cache |
+| Multi-tenant | User A receives B's cookie/token | Must never occur |
 | Malformed input | Control chars, encoded delimiters | Fail closed |
 
-Test phải kiểm **behavior**, không chỉ “không trả HTTP 500”.
+Tests must check **behavior**, not just "does not return HTTP 500."
 
-## 37. Code review: lần theo source → header sink
+## 37. Code Review: Tracing Source → Header Sink
 
-Những điểm cần tìm:
+Patterns to look for:
 
-| Mẫu code | Câu hỏi review |
+| Code Pattern | Review Question |
 | --- | --- |
-| `setHeader("Set-Cookie", "name=" + value)` | Có raw input trong cookie grammar không? |
-| `headers.append("Set-Cookie", rawString)` | String đó đến từ ai, đã serialize đúng chưa? |
-| `res.cookie(req.query.name, ...)` | Client có quyền chọn cookie name không? |
-| `res.cookie("session", req.body.sessionId)` | Session ID có do server sinh không? |
-| `domain: req.body.domain` | Client có đang mở rộng cookie scope không? |
-| `sameSite: req.body.sameSite` | Bảo vệ CSRF có bị chọn theo input không? |
-| `path: req.query.path` | Scope có bị thay đổi tùy ý không? |
-| `Max-Age: userValue` | Thời hạn đã validate kiểu/range chưa? |
-| `Set-Cookie` nhiều giá trị bị `join(",")` | Có làm hỏng cú pháp với Expires không? |
-| Cookie parser đọc `session` | Nếu hai cookie cùng tên thì sao? |
-| Login không rotate ID | Session fixation có thể xảy ra không? |
-| Client xem trạng thái admin từ cookie unsigned | Có thiếu server-side authorization không? |
-| Proxy custom rewrite Set-Cookie | Có bảo toàn header separation/flags không? |
-| Log toàn bộ response headers | Có lộ session token không? |
+| `setHeader("Set-Cookie", "name=" + value)` | Does raw input enter cookie grammar? |
+| `headers.append("Set-Cookie", rawString)` | Where does the string come from, and is it serialized properly? |
+| `res.cookie(req.query.name, ...)` | Does the client have authority to pick cookie names? |
+| `res.cookie("session", req.body.sessionId)` | Is the session ID server-generated? |
+| `domain: req.body.domain` | Is the client expanding cookie scope? |
+| `sameSite: req.body.sameSite` | Is CSRF protection chosen by input? |
+| `path: req.query.path` | Can scope be altered arbitrarily? |
+| `Max-Age: userValue` | Is lifetime type/range-validated? |
+| Multiple `Set-Cookie` joined with `join(",")` | Does that corrupt syntax with `Expires`? |
+| Cookie parser reading `session` | What happens if two cookies share the name? |
+| Login without rotating ID | Could session fixation happen? |
+| Client checks admin state from unsigned cookie | Is server-side authorization missing? |
+| Custom proxy rewrite of `Set-Cookie` | Are header separation/flags preserved? |
+| Logging all response headers | Could session tokens leak? |
 
-Điểm bắt đầu là **untrusted data**, nhưng cần theo tới **header serializer/browser cookie store** và **server cookie parser ở request kế tiếp**. Một lỗi có thể phát sinh ở một vòng sau khi cookie bị lưu hoặc trùng tên.
+The starting point is **untrusted data**, yet you must trace through to the **header serializer/browser cookie store** and the **server cookie parser on the next request**. A flaw can manifest on a later round-trip once cookies are stored or names collide.
 
-## 38. Sai lầm thường gặp
+## 38. Common Mistakes
 
-1. **“Đã chặn CRLF nên không thể có Set-Cookie injection.”** Dấu `;` vẫn có thể làm đổi attributes khi tự nối value vào header.
-2. **“Node/Flask đã reject CRLF nên bỏ qua validation.”** Framework không thay schema, name, scope và session policy.
-3. **“Cookie là dữ liệu từ server, nên Cookie request đáng tin.”** Client có thể tự gửi hoặc sửa Cookie header.
-4. **“Thêm HttpOnly là chống XSS.”** HttpOnly giảm JS đọc cookie, không ngăn script độc hại gửi request cùng origin.
-5. **“SameSite=Lax chặn mọi CSRF.”** SameSite có phạm vi site và ngoại lệ browser; còn cần CSRF/Origin checks theo flow.
-6. **“Path=/admin cô lập phần admin.”** Path không phải access-control boundary.
-7. **“Domain=.example.com an toàn hơn Domain=example.com.”** Dấu chấm đầu không là cơ chế bảo vệ.
-8. **“Có Secure nên subdomain không thể ảnh hưởng cookie.”** Secure không kiểm cookie name collision hoặc Domain scope.
-9. **“Browser sẽ luôn chọn cookie đầu tiên.”** Duplicate-name ordering không phải security contract.
-10. **“Session ID lấy từ cookie có thể tái dùng sau login.”** Cần regenerate/rotate và invalidate khi đổi privilege.
-11. **“Có thể gom mọi Set-Cookie bằng dấu phẩy.”** Set-Cookie là header đặc biệt, ngày Expires còn chứa dấu phẩy.
-12. **“Percent-encode nguyên header là an toàn.”** Đã encode cả cú pháp header, sai mục tiêu.
-13. **“Cookie value đã ký thì header injection không còn.”** Chữ ký bảo vệ integrity của value theo design, không thay header serialization.
-14. **“Cookie prefix thay thế authorization.”** Prefix giới hạn scope theo browser, không quyết định quyền nghiệp vụ.
-15. **“HTTP/2 không có CRLF nên hạ tầng không thể bị header injection.”** Gateway/proxy chuyển giao thức vẫn cần kiểm thử.
-16. **“Chỉ test chuỗi header, không cần browser.”** Domain, Path, HttpOnly, SameSite, prefix và duplicate behavior cần test browser.
-17. **“Xóa cookie là đủ logout.”** Server session/token còn hiệu lực có thể vẫn bị tái sử dụng.
-18. **“Tất cả subdomain nội bộ đều cùng quyền.”** Một sibling subdomain bị compromise có thể ảnh hưởng scope chung.
+1. **"We blocked CRLF so Set-Cookie injection is impossible."** `;` can still alter attributes when manually concatenating values into headers.
+2. **"Node/Flask already reject CRLF so skip validation."** Frameworks do not replace schemas, names, scope, and session policy.
+3. **"Cookies come from the server, so request `Cookie` headers are trustworthy."** Clients can craft or modify `Cookie` headers.
+4. **"Adding `HttpOnly` prevents XSS."** `HttpOnly` reduces JS reading cookies, but does not stop malicious scripts from sending same-origin requests.
+5. **"`SameSite=Lax` blocks all CSRF."** SameSite is site-scoped with browser exceptions; CSRF/Origin checks are still needed per flow.
+6. **"`Path=/admin` isolates the admin area."** Path is not an access-control boundary.
+7. **"`Domain=.example.com` is safer than `Domain=example.com`."** The leading dot provides no security protection.
+8. **"With `Secure`, subdomains can't affect cookies."** `Secure` does not prevent cookie name collisions or Domain scope sharing.
+9. **"Browsers always pick the first cookie."** Duplicate-name ordering is not a security contract.
+10. **"A session ID from a cookie can be reused after login."** Must regenerate/rotate and invalidate on privilege change.
+11. **"All `Set-Cookie` headers can be merged with commas."** `Set-Cookie` is special; `Expires` dates even contain commas.
+12. **"Percent-encoding the whole header is safe."** That encodes the header syntax itself, missing the goal.
+13. **"Signed cookie values eliminate header injection."** Signatures protect value integrity per design, not header serialization.
+14. **"Cookie prefixes replace authorization."** Prefixes restrict browser scope, not business permissions.
+15. **"HTTP/2 has no CRLF so infrastructure can't have header injection."** Protocol-translating gateways/proxies still need testing.
+16. **"Test only header strings, no need for browsers."** Domain, Path, HttpOnly, SameSite, prefixes, and duplicate behavior need browser tests.
+17. **"Deleting the cookie is enough for logout."** Still-valid server sessions/tokens could be reused.
+18. **"All internal subdomains have equal trust."** A compromised sibling subdomain can affect shared scope.
 
-## 39. Tình huống tự luyện
+## 39. Self-Practice Scenarios
 
-**Tình huống A — Theme bị ghép vào Set-Cookie.** Backend nhận raw `theme` và nối `Set-Cookie: theme=<input>; Path=/`.
+**Scenario A — Theme concatenated into `Set-Cookie`.** Backend accepts raw `theme` and concatenates `Set-Cookie: theme=<input>; Path=/`.
 
-*Phân tích:* Data đã được ghép thành cookie grammar. Dùng enum validation và cookie API của framework.
+*Analysis:* Data is concatenated into cookie grammar. Use enum validation and the framework's cookie API.
 
-**Tình huống B — CRLF trong value.** Test gửi value chứa `\r\nX-Demo: extra`.
+**Scenario B — CRLF in value.** Test sends a value containing `\r\nX-Demo: extra`.
 
-*Phân tích:* Trên stack yếu kém có thể gây response header splitting. Modern frameworks thường reject; cần test toàn bộ stack và không cho raw value vào header.
+*Analysis:* On weak stacks this can cause response header splitting. Modern frameworks typically reject; test the entire stack and never let raw values enter headers.
 
-**Tình huống C — Không có CRLF nhưng có semicolon.** Input `dark; SameSite=None` được nối thủ công.
+**Scenario C — No CRLF, but contains a semicolon.** Input `dark; SameSite=None` is manually concatenated.
 
-*Phân tích:* Đây là khả năng cookie attribute injection; chặn CRLF chưa giải quyết gốc rễ.
+*Analysis:* Potential cookie attribute injection; blocking CRLF does not fix the root cause.
 
-**Tình huống D — Admin chọn Domain.** Endpoint nội bộ nhận `domain` từ request để tạo cookie phiên.
+**Scenario D — Admin chooses Domain.** Internal endpoint accepts `domain` from a request to create a session cookie.
 
-*Phân tích:* User/admin content không đồng nghĩa quyền cấu hình cookie scope. Domain phải đến từ cấu hình tin cậy và mapping server-side.
+*Analysis:* User/admin content does not imply permission to configure cookie scope. Domain must come from trusted config and server-side mapping.
 
-**Tình huống E — Sibling subdomain đặt cookie session.** App và một widget có chung parent domain, server app đọc cookie trùng tên.
+**Scenario E — Sibling subdomain sets a session cookie.** An app and a widget share a parent domain; the app server reads duplicate-named cookies.
 
-*Phân tích:* Có rủi ro cookie tossing/collision. Dùng host-only/`__Host-`, token validation, duplicate policy, origin separation khi cần.
+*Analysis:* Risk of cookie tossing/collision. Use host-only/`__Host-`, token validation, duplicate policy, and origin separation where needed.
 
-**Tình huống F — Login không đổi session ID.** Người dùng chuyển từ anonymous sang authenticated nhưng giữ cùng ID.
+**Scenario F — Login without changing session ID.** User transitions from anonymous to authenticated while keeping the same ID.
 
-*Phân tích:* Session fixation risk. Regenerate ID khi login hoặc privilege escalation, revoke old session.
+*Analysis:* Session fixation risk. Regenerate ID on login or privilege escalation, and revoke the old session.
 
-**Tình huống G — HttpOnly được bật.** Team kết luận trang đã hết XSS.
+**Scenario G — `HttpOnly` is enabled.** Team concludes the page is immune to XSS.
 
-*Phân tích:* Không. HttpOnly bảo vệ một phần truy cập cookie từ JS, không thay output encoding hoặc CSP/CSRF policy.
+*Analysis:* No. `HttpOnly` partially protects cookie reading from JS, but does not replace output encoding or CSP/CSRF policies.
 
-**Tình huống H — SameSite=None.** Widget cross-site cần cookie và developer tắt mọi CSRF kiểm tra.
+**Scenario H — `SameSite=None`.** A cross-site widget requires cookies and the developer disables all CSRF checks.
 
-*Phân tích:* SameSite=None không phải permission model; cần Secure, browser privacy constraints và CSRF/authorization theo flow.
+*Analysis:* `SameSite=None` is not a permission model; `Secure`, browser privacy constraints, and flow-appropriate CSRF/authorization checks are required.
 
-**Tình huống I — Proxy gộp hai Set-Cookie.** Response có `Expires=Wed, ...` và middleware dùng `join(",")`.
+**Scenario I — Proxy merges two `Set-Cookie` headers.** Response contains `Expires=Wed, ...` and middleware runs `join(",")`.
 
-*Phân tích:* Có thể làm hỏng header semantics. Giữ nhiều Set-Cookie values riêng biệt.
+*Analysis:* Can break header semantics. Keep multiple `Set-Cookie` values separate.
 
-**Tình huống J — Logout chỉ xóa browser cookie.** Token phiên vẫn hợp lệ trên server.
+**Scenario J — Logout only deletes browser cookies.** Session token remains valid on the server.
 
-*Phân tích:* Người giữ token cũ có thể tái sử dụng nếu không có revocation/expiry đúng. Logout phải xử lý server session lifecycle.
+*Analysis:* Anyone holding the old token can reuse it without proper revocation/expiry. Logout must manage server session lifecycle.
 
-**Tình huống K — Client gửi `Cookie: admin=true`.** Backend tin đây là quyền admin.
+**Scenario K — Client sends `Cookie: admin=true`.** Backend trusts this as admin permission.
 
-*Phân tích:* Cookie request là dữ liệu client điều khiển. Quyền phải được xác minh từ session và backend policy.
+*Analysis:* Request cookies are client-controlled data. Permissions must be verified from session and backend policy.
 
-**Tình huống L — Response có Set-Cookie bị shared cache.** Một user nhận session cookie của user khác sau cache hit.
+**Scenario L — Response with `Set-Cookie` is stored in a shared cache.** One user receives another user's session cookie after a cache hit.
 
-*Phân tích:* Đây là cache isolation và session disclosure nghiêm trọng. Cần cache policy, variation và test multi-user.
+*Analysis:* Serious cache isolation and session disclosure bug. Requires cache policy, variance, and multi-user tests.
 
-## 40. Checklist cuối bài
+## 40. Final Checklist
 
-- [ ] Đã phân biệt `Set-Cookie` response và `Cookie` request.
-- [ ] Cookie name là **literal/allowlist phía server**, không lấy raw từ client.
-- [ ] Cookie value có schema/enum hoặc token sinh bởi server, không là cú pháp do client tự định nghĩa.
-- [ ] Không tự ghép raw input vào `Set-Cookie` header string.
-- [ ] Dùng cookie serializer/API framework và HTTP header validation được duy trì.
-- [ ] Kiểm CR, LF, CRLF, control chars, delimiter `;`, `=`, quotes và Unicode.
-- [ ] Không decode percent-encoded user input rồi đưa thẳng vào header raw.
-- [ ] Cookie attributes `Domain/Path/Secure/HttpOnly/SameSite/Max-Age/Expires` do server policy quyết định.
-- [ ] Session cookie host-only khi phù hợp, cân nhắc `__Host-` với `Secure`, `Path=/`, không Domain.
-- [ ] Không dùng Path như quyền tách các ứng dụng cùng origin.
-- [ ] Đã đánh giá Domain scope và quyền của các sibling subdomains.
-- [ ] Không có cookie tossing/duplicate-name ambiguity làm server đọc sai token.
-- [ ] Session ID do server tạo đủ entropy, được rotate khi login/escalation và revoke khi logout.
-- [ ] Server xác minh session token và authorization, không tin raw Cookie header.
-- [ ] HttpOnly, Secure, SameSite được chọn theo flow và test trong browser.
-- [ ] SameSite không thay CSRF protections/Origin checks cho tác vụ nhạy cảm.
-- [ ] Nhiều Set-Cookie headers được giữ riêng, không gộp thành chuỗi dấu phẩy.
-- [ ] Max-Age/Expires và đơn vị thời gian của từng framework được kiểm đúng.
-- [ ] Cookie deletion dùng đúng name/Domain/Path và invalidation server-side.
-- [ ] HTTP/1.x, HTTP/2/3 và proxy/gateway headers behavior được kiểm theo hạ tầng thực.
-- [ ] Response chứa session cookie không bị cache sai qua CDN/shared cache.
-- [ ] Log/tracing/error response không lộ giá trị session hoặc raw cookie headers.
-- [ ] Có unit test schema và integration test headers thực.
-- [ ] Có browser test `__Host-`, Domain/Path, SameSite, duplicate names và phiên đăng nhập.
-- [ ] Test quyền cross-tenant/cross-user độc lập với cookie serialization.
+- [ ] Distinguished `Set-Cookie` response from `Cookie` request.
+- [ ] Cookie name is a **server-side literal/allowlist**, never taken raw from clients.
+- [ ] Cookie value has a schema/enum or server-generated token, not client-defined syntax.
+- [ ] Never manually concatenated raw input into `Set-Cookie` header strings.
+- [ ] Used maintained cookie serializers/framework APIs and HTTP header validation.
+- [ ] Checked CR, LF, CRLF, control chars, `;`, `=`, quotes, and Unicode.
+- [ ] Never decoded percent-encoded user input and placed it straight into raw headers.
+- [ ] Cookie attributes `Domain/Path/Secure/HttpOnly/SameSite/Max-Age/Expires` are decided by server policy.
+- [ ] Session cookies are host-only where appropriate; considered `__Host-` with `Secure`, `Path=/`, no `Domain`.
+- [ ] Did not use `Path` as an isolation permission between same-origin apps.
+- [ ] Evaluated `Domain` scope and trust level of sibling subdomains.
+- [ ] Prevented cookie tossing/duplicate-name ambiguity from making the server read the wrong token.
+- [ ] Server-generated session IDs have sufficient entropy, rotate on login/escalation, and revoke on logout.
+- [ ] Server verifies session tokens and authorization rather than trusting raw `Cookie` headers.
+- [ ] `HttpOnly`, `Secure`, and `SameSite` chosen per flow and tested in browsers.
+- [ ] `SameSite` does not replace CSRF protections/Origin checks for sensitive actions.
+- [ ] Multiple `Set-Cookie` headers remain separate rather than joined into a comma-separated string.
+- [ ] `Max-Age`/`Expires` and framework-specific time units verified accurately.
+- [ ] Cookie deletion uses matching name/Domain/Path and server-side invalidation.
+- [ ] HTTP/1.x, HTTP/2/3, and proxy/gateway header behavior tested against real infrastructure.
+- [ ] Responses containing session cookies are not improperly cached by CDNs/shared caches.
+- [ ] Logs/tracing/error responses do not leak session values or raw cookie headers.
+- [ ] Schema unit tests and real-header integration tests exist.
+- [ ] Browser tests cover `__Host-`, Domain/Path, SameSite, duplicate names, and login sessions.
+- [ ] Cross-tenant/cross-user permission tests run independently of cookie serialization.
 
-## 41. Ghi nhớ
+## 41. Key Takeaways
 
-- **Set-Cookie injection** xảy ra khi data không tin cậy được diễn giải thành **cú pháp HTTP response header hoặc cookie attributes** thay vì chỉ là value.
-- **CRLF response splitting** và **semicolon/attribute injection** là các ranh giới khác nhau: chặn một dạng không tự chặn dạng kia.
-- Giải pháp chính là **cookie name/policy cố định, value schema hoặc server-generated token, serializer của framework và header validation**; không ghép raw Set-Cookie string.
-- **Domain, Path và duplicate cookie names** có thể gây cookie tossing; host-only/`__Host-` giúp giảm một số rủi ro, nhưng **không thay session validation và authorization**.
-- **Secure, HttpOnly, SameSite** giải quyết những mối đe dọa riêng; không một flag đơn lẻ thay XSS prevention, CSRF controls hoặc server-side access control.
-- **Session fixation** cần quản lý vòng đời: rotate ID khi đăng nhập/thay quyền, invalidate khi logout và không tin client tự chọn session ID.
-- Test cần bao phủ **header serializer, HTTP/proxy stack, browser cookie store, server cookie parser và session lifecycle**, không chỉ một chuỗi input.
+- **Set-Cookie injection** happens when untrusted data is interpreted as **HTTP response header syntax or cookie attributes** instead of remaining strictly a value.
+- **CRLF response splitting** and **semicolon/attribute injection** are distinct boundaries: blocking one does not automatically block the other.
+- The primary solution is **fixed cookie names/policies, value schemas or server-generated tokens, framework serializers, and header validation**; never concatenate raw `Set-Cookie` strings.
+- **Domain, Path, and duplicate cookie names** can enable cookie tossing; host-only/`__Host-` reduces some risks, yet **does not replace session validation and authorization**.
+- **Secure, HttpOnly, and SameSite** address distinct threats; no single flag replaces XSS prevention, CSRF controls, or server-side access control.
+- **Session fixation** requires lifecycle management: rotate IDs on login/privilege change, invalidate on logout, and never trust client-chosen session IDs.
+- Tests must cover the **header serializer, HTTP/proxy stack, browser cookie store, server cookie parser, and session lifecycle**, not just one input string.

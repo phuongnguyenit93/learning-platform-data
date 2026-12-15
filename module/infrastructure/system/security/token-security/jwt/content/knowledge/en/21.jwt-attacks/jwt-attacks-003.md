@@ -1,46 +1,46 @@
-# Khóa HMAC yếu và thử đoán khóa ngoại tuyến
+# Weak HMAC Keys and Offline Key Guessing
 
-## 1. Vì sao khóa HMAC yếu là rủi ro nghiêm trọng?
+## 1. Why Are Weak HMAC Keys a Serious Risk?
 
-JSON Web Signature (JWS) có thể dùng HMAC để tạo và xác minh chữ ký JWT. Với các thuật toán như HS256, HS384 và HS512, issuer và verifier cùng sử dụng một bí mật đối xứng. Bí mật đó vừa cho phép tạo chữ ký, vừa cho phép xác minh chữ ký.
+JSON Web Signature (JWS) can use HMAC to create and verify JWT signatures. With algorithms such as HS256, HS384, and HS512, the issuer and verifier share a symmetric secret. That same secret allows both creating signatures and verifying signatures.
 
-Nếu bí mật HMAC được chọn từ mật khẩu dễ đoán, chuỗi ngắn hoặc giá trị mặc định, kẻ tấn công có thể thử các khóa ứng viên **ngoại tuyến** sau khi lấy được một JWT có chữ ký. Họ không cần gửi hàng triệu yêu cầu đến API. Với mỗi khóa ứng viên, họ tính HMAC trên đúng phần dữ liệu được ký và so sánh kết quả với chữ ký trong token.
+If the HMAC secret is chosen from a guessable password, a short string, or a default value, an attacker can test candidate keys **offline** after obtaining a single signed JWT. They do not need to send millions of requests to the API. For each candidate key, they compute HMAC over the signed portion of the token and compare the result against the signature in the token.
 
-Khi một khóa ứng viên khớp, kẻ tấn công đã tìm được bí mật có thể dùng để tạo chữ ký hợp lệ. Nếu verifier tin khóa đó, attacker có thể tự tạo JWT với claims do họ lựa chọn, trong phạm vi các quy tắc xác minh còn cho phép.
+When a candidate key matches, the attacker has recovered the secret capable of producing valid signatures. If the verifier trusts that key, the attacker can mint JWTs with arbitrary claims, within whatever remaining validation rules still apply.
 
-Điểm cần nhớ:
+Key points to remember:
 
-- HMAC an toàn khi khóa có đủ entropy và được bảo vệ tốt.
-- Độ dài chuỗi nhìn thấy được không đồng nghĩa với entropy.
-- HS512 không cứu được một khóa mật khẩu yếu.
-- JWT có chữ ký không mã hóa payload; người có token thường có thể đọc header và claims để kiểm tra khóa ứng viên.
-- Rate limit của API không làm chậm phép đoán khóa ngoại tuyến.
+- HMAC is secure when the key has sufficient entropy and is well protected.
+- Visible string length does not equate to entropy.
+- HS512 cannot rescue a weak password key.
+- A signed JWT does not encrypt its payload; anyone possessing the token can usually read the header and claims to test candidate keys.
+- API rate limits do not slow down offline key guessing.
 
-Bài viết thuộc phạm vi **Security - JSON Web Token (JWT)** tổng quát, tập trung vào rủi ro khóa HMAC yếu, cách hiểu đúng về thử đoán ngoại tuyến và biện pháp phòng vệ, không phụ thuộc ngôn ngữ lập trình hay framework.
+This article falls under the general **Security - JSON Web Token (JWT)** scope, focusing on weak HMAC key risks, accurate understanding of offline guessing, and defenses, independent of programming language or framework.
 
-## 2. HMAC trong JWT hoạt động như thế nào?
+## 2. How Does HMAC Work in JWT?
 
-### 2.1. JWS signing input
+### 2.1. JWS Signing Input
 
-Với JWS Compact Serialization, dữ liệu được ký có dạng:
+In JWS Compact Serialization, the signed data has the form:
 
 ~~~text
 BASE64URL(protected-header) + "." + BASE64URL(payload)
 ~~~
 
-Chuỗi ghép này được gọi là signing input. Với HS256, chữ ký được tính bằng HMAC-SHA-256 trên signing input và khóa bí mật K:
+This concatenated string is called the signing input. For HS256, the signature is computed with HMAC-SHA-256 over the signing input and secret key `K`:
 
 ~~~text
 signature = HMAC-SHA-256(K, signing-input)
 ~~~
 
-JWT compact sau đó chứa ba phần:
+The compact JWT then contains three parts:
 
 ~~~text
 BASE64URL(header).BASE64URL(payload).BASE64URL(signature)
 ~~~
 
-Ví dụ header minh họa:
+Illustrative header example:
 
 ~~~json
 {
@@ -49,42 +49,42 @@ Ví dụ header minh họa:
 }
 ~~~
 
-Header cho biết thuật toán được khai báo là HS256. Verifier vẫn phải áp dụng allowlist thuật toán do hệ thống cấu hình; không được để token tự quyết định thuật toán được chấp nhận.
+The header indicates that the declared algorithm is HS256. The verifier must still enforce a system-configured algorithm allowlist; a token must never be allowed to decide which algorithms are accepted.
 
-### 2.2. Cùng một bí mật dùng để ký và xác minh
+### 2.2. Same Secret Used for Signing and Verification
 
-HMAC là cơ chế xác thực thông điệp bằng khóa đối xứng:
+HMAC is a symmetric-key message authentication mechanism:
 
-- Issuer có K và dùng K để tạo MAC.
-- Verifier có cùng K và dùng K để tính lại MAC.
-- Nếu MAC tính lại khớp chữ ký nhận được, thông điệp được xác minh theo khóa K.
+- The issuer holds `K` and uses `K` to generate the MAC.
+- The verifier holds the same `K` and uses `K` to recompute the MAC.
+- If the recomputed MAC matches the received signature, the message is verified under key `K`.
 
-Hệ quả quan trọng: bất kỳ thành phần nào có K đều có khả năng tạo JWT có chữ ký hợp lệ, không chỉ xác minh JWT. Vì vậy, chia sẻ bí mật HMAC cho nhiều API verifier làm tăng số nơi có thể giả mạo token nếu một nơi bị xâm nhập.
+Important consequence: any component holding `K` can mint JWTs with valid signatures, not merely verify them. Therefore, sharing an HMAC secret across many verifier APIs expands the number of places where tokens could be forged if one service is compromised.
 
-### 2.3. Chữ ký không che giấu payload
+### 2.3. Signatures Do Not Hide the Payload
 
-Với JWS thông thường, header và payload được Base64url-encode chứ không được mã hóa. Người lấy được token có thể đọc claims như issuer, subject, audience, thời gian và các dữ liệu khác.
+In a standard JWS, the header and payload are Base64url-encoded rather than encrypted. Anyone obtaining the token can read claims such as issuer, subject, audience, timestamps, and other data.
 
-Việc payload có thể đọc được giúp attacker biết signing input cần kiểm tra. Họ không cần đoán nội dung bí mật của payload trước khi thử khóa; token đã cung cấp phần header và payload được ký.
+Because the payload is readable, the attacker already knows the signing input to test against. They do not need to guess hidden payload contents before testing keys; the token itself supplies the signed header and payload.
 
-Không đưa mật khẩu, API secret hoặc dữ liệu nhạy cảm không cần thiết vào JWT. Nếu cần bảo mật nội dung, phải đánh giá JWE hoặc một cơ chế bảo vệ dữ liệu phù hợp; mã hóa payload không thay thế việc dùng khóa ký mạnh.
+Never place passwords, API secrets, or unnecessary sensitive data into a JWT. If payload confidentiality is required, evaluate JWE or an appropriate data-protection mechanism; encrypting the payload does not replace using a strong signing key.
 
-## 3. Thử đoán khóa HMAC ngoại tuyến diễn ra thế nào?
+## 3. How Does Offline HMAC Key Guessing Work?
 
-### 3.1. Điều kiện để có thể kiểm tra khóa ứng viên
+### 3.1. Conditions Needed to Test Candidate Keys
 
-Một cuộc thử đoán khóa ngoại tuyến thường cần:
+An offline key-guessing effort typically requires:
 
-1. Một JWT/JWS có chữ ký HMAC hợp lệ được tạo bằng khóa mục tiêu.
-2. Header và payload của token để dựng lại signing input.
-3. Chữ ký nhận được để so sánh.
-4. Một tập khóa ứng viên, chẳng hạn mật khẩu phổ biến, chuỗi mặc định, tên sản phẩm hoặc các biến thể có quy luật.
+1. A valid HMAC-signed JWT/JWS generated with the target key.
+2. The token's header and payload to reconstruct the signing input.
+3. The observed signature for comparison.
+4. A set of candidate keys, such as common passwords, default strings, product names, or patterned variants.
 
-Attacker không cần quyền gọi token endpoint hoặc quyền truy cập API xác minh. Họ có thể kiểm tra từng ứng viên trên thiết bị của mình.
+The attacker does not need permission to call the token endpoint or access the verification API. They can test each candidate locally on their own hardware.
 
-### 3.2. Ý tưởng kiểm tra ở mức khái niệm
+### 3.2. Conceptual Verification Idea
 
-Quy trình logic:
+Logical workflow:
 
 ~~~text
 signing_input = encoded_header + "." + encoded_payload
@@ -96,90 +96,90 @@ for each candidate_key:
         candidate_key matches the token
 ~~~
 
-Đây là mô tả nguyên lý để hiểu và phòng vệ, không phải hướng dẫn khai thác một hệ thống cụ thể. Mỗi ứng viên chỉ cần một phép tính HMAC và phép so sánh cục bộ. Không có server-side rate limit hoặc khóa tài khoản nào tự động làm chậm vòng lặp này.
+This describes the underlying principle for understanding and defense, not an exploitation guide for a specific system. Each candidate requires only one local HMAC computation and comparison. No server-side rate limit or account lockout slows down this loop.
 
-### 3.3. Vì sao chỉ cần một token?
+### 3.3. Why Is Only One Token Needed?
 
-Một token cung cấp signing input và MAC tương ứng. Attacker có thể kiểm tra xem một khóa ứng viên có tạo ra chữ ký đó hay không. Nhiều token có thể giúp xác nhận thêm một ứng viên, nhưng không cần gửi yêu cầu đến issuer để thực hiện phép kiểm tra cơ bản.
+A single token provides the signing input and corresponding MAC. The attacker can check whether a candidate key reproduces that signature. Additional tokens can help confirm a candidate, yet calling the issuer is unnecessary for the core check.
 
-Nếu một khóa yếu được dùng để ký nhiều token, việc lấy được một token có thể đủ để kiểm tra danh sách ứng viên. Nếu khóa được khôi phục, attacker có thể tạo token mới thay vì chỉ sửa token cũ.
+If a weak key signs many tokens, obtaining just one token may be enough to test candidate lists. Once the key is recovered, the attacker can mint new tokens rather than merely modifying old ones.
 
-### 3.4. Vì sao đây là tấn công ngoại tuyến?
+### 3.4. Why Is This an Offline Attack?
 
-Trong tấn công trực tuyến, attacker gửi từng yêu cầu đến một dịch vụ và phụ thuộc vào phản hồi của dịch vụ. Dịch vụ có thể áp dụng rate limit, phát hiện bất thường hoặc khóa tài khoản.
+In an online attack, the attacker sends each attempt to a service and relies on service responses. The service can enforce rate limits, anomaly detection, or account lockouts.
 
-Trong tấn công ngoại tuyến:
+In an offline attack:
 
-- Việc tính HMAC diễn ra cục bộ.
-- API không nhận được từng lần thử.
-- Không có phản hồi lỗi để giám sát.
-- Có thể chạy song song trên nhiều lõi hoặc thiết bị.
-- Tốc độ chủ yếu phụ thuộc phần cứng, thuật toán và chi phí mỗi phép thử.
+- HMAC computation happens locally.
+- The API never receives individual guesses.
+- There are no error responses to monitor.
+- Work can be parallelized across multiple cores or machines.
+- Speed depends primarily on hardware, algorithm, and per-guess cost.
 
-Vì vậy, biện pháp trọng tâm là làm cho khóa không thể đoán thực tế, chứ không dựa vào rate limit của endpoint.
+Accordingly, the primary defense is making the key practically unguessable rather than relying on endpoint rate limits.
 
-## 4. Mật khẩu không phải khóa HMAC phù hợp
+## 4. Passwords Are Not Suitable HMAC Keys
 
-### 4.1. Độ dài và entropy là hai khái niệm khác nhau
+### 4.1. Length and Entropy Are Different Concepts
 
-Một chuỗi có nhiều ký tự vẫn có thể có entropy thấp nếu được tạo theo quy luật hoặc lấy từ từ điển. Ví dụ:
+A string with many characters can still have low entropy if generated by predictable patterns or drawn from a dictionary. For example:
 
-| Kiểu giá trị | Đặc điểm | Rủi ro |
+| Value style | Characteristics | Risk |
 | --- | --- | --- |
-| Tên sản phẩm hoặc tên công ty | Dễ đoán theo ngữ cảnh | Có thể nằm trong danh sách ứng viên |
-| Mật khẩu phổ biến | Được chọn bởi nhiều người | Có sẵn trong từ điển |
-| Cụm từ có quy luật | Dài nhưng dễ suy luận | Không gian tìm kiếm thực tế nhỏ |
-| Chuỗi ngẫu nhiên do CSPRNG tạo | Không có cấu trúc dễ đoán | Có entropy gần với số bit ngẫu nhiên sinh ra |
+| Product or company name | Contextually guessable | Likely present in candidate lists |
+| Common password | Chosen by many people | Available in dictionaries |
+| Patterned passphrase | Long yet easily inferred | Small effective search space |
+| Random string generated by a CSPRNG | No predictable structure | Entropy close to the generated random bit count |
 
-Không đánh giá khóa chỉ bằng số ký tự. Hãy đánh giá cách tạo khóa và số bit entropy thực tế.
+Do not judge a key solely by character count. Evaluate how the key was generated and its actual bits of entropy.
 
-### 4.2. Vì sao dùng mật khẩu làm secret nguy hiểm?
+### 4.2. Why Is Using a Password as a Secret Dangerous?
 
-Mật khẩu của con người thường được chọn để dễ nhớ. Người dùng có xu hướng dùng từ, tên, ngày tháng, mẫu bàn phím hoặc biến thể quen thuộc. Các lựa chọn đó tạo ra phân bố không đồng đều; attacker có thể thử ứng viên có xác suất cao trước.
+Human passwords are usually chosen to be memorable. People gravitate toward words, names, dates, keyboard patterns, or familiar substitutions. Those choices produce skewed distributions; an attacker can test high-probability candidates first.
 
-Khóa HMAC cần là bí mật máy được tạo ngẫu nhiên với entropy đủ lớn. Một chuỗi dễ nhớ, kể cả có thêm tiền tố/hậu tố hoặc thay chữ bằng số, không tương đương khóa ngẫu nhiên.
+An HMAC key must be a machine secret generated randomly with ample entropy. A memorable string—even with prefixes/suffixes or letter-to-digit substitutions—is not equivalent to a random key.
 
-### 4.3. Không thể sửa khóa yếu bằng cách tăng độ dài thuật toán
+### 4.3. Increasing the Algorithm Output Size Cannot Fix a Weak Key
 
-HS256, HS384 và HS512 dùng các kích thước đầu ra HMAC khác nhau, nhưng mức an toàn vẫn phụ thuộc khóa. Dùng HS512 với một mật khẩu yếu không biến mật khẩu đó thành bí mật 512-bit.
+HS256, HS384, and HS512 use different HMAC output sizes, yet security still depends on the key. Using HS512 with a weak password does not turn that password into a 512-bit secret.
 
-Đầu ra MAC dài không thể bù cho khóa có ít khả năng lựa chọn. Nếu attacker đoán đúng khóa, họ có thể tạo MAC hợp lệ theo thuật toán đã dùng.
+A longer MAC output cannot compensate for a key drawn from a small choice space. If an attacker guesses the key, they can compute a valid MAC under whichever algorithm was used.
 
-## 5. Yêu cầu độ dài khóa theo HMAC JWA
+## 5. HMAC Key Length Requirements Under JWA
 
-RFC 7518 quy định yêu cầu kích thước khóa tối thiểu cho các thuật toán HMAC trong JSON Web Algorithms:
+RFC 7518 specifies minimum key sizes for HMAC algorithms in JSON Web Algorithms:
 
-| Thuật toán | Hàm băm | Kích thước khóa tối thiểu theo JWA |
+| Algorithm | Hash function | Minimum key size per JWA |
 | --- | --- | --- |
-| HS256 | SHA-256 | 256 bit |
-| HS384 | SHA-384 | 384 bit |
-| HS512 | SHA-512 | 512 bit |
+| HS256 | SHA-256 | 256 bits |
+| HS384 | SHA-384 | 384 bits |
+| HS512 | SHA-512 | 512 bits |
 
-Các kích thước này là yêu cầu tối thiểu cho khóa của thuật toán tương ứng. Khóa nên được sinh từ nguồn ngẫu nhiên mật mã với ít nhất lượng entropy tương ứng, thay vì lấy một mật khẩu rồi đệm thêm ký tự cho đủ độ dài.
+These sizes are the minimum key requirements for the respective algorithms. Keys should be generated from a cryptographic random source with at least the corresponding amount of entropy, rather than taking a password and padding characters to reach the length.
 
-Ví dụ, 32 byte ngẫu nhiên độc lập cung cấp 256 bit entropy trước khi mã hóa thành chuỗi biểu diễn. Nếu biểu diễn bằng Base64url, chuỗi kết quả dài hơn 32 ký tự nhưng không có thêm entropy; entropy vẫn đến từ 32 byte ban đầu.
+For instance, 32 independent random bytes provide 256 bits of entropy before encoding into a string representation. If encoded as Base64url, the resulting string exceeds 32 characters without adding entropy; the entropy still comes from the original 32 bytes.
 
-### 5.1. Độ dài chuỗi không chứng minh độ mạnh
+### 5.1. String Length Does Not Prove Strength
 
-Không nên:
+Avoid:
 
-- Dùng một câu dễ nhớ làm khóa HS256 chỉ vì nó dài hơn 32 ký tự.
-- Thêm nhiều số 0 hoặc ký tự cố định vào mật khẩu để đạt 256 bit.
-- Dùng hash của mật khẩu làm khóa mà không giải quyết entropy gốc.
-- Dùng chung một secret ngắn cho HS256, HS384 và HS512.
-- Coi tên thuật toán là bằng chứng khóa được tạo đúng.
+- Using a memorable sentence as an HS256 key simply because it exceeds 32 characters.
+- Appending zeros or fixed characters to a password to reach 256 bits.
+- Using a plain hash of a password as the key without addressing the original entropy.
+- Reusing a single short secret across HS256, HS384, and HS512.
+- Treating the algorithm name as proof that the key was generated properly.
 
-### 5.2. KDF có giải quyết được mật khẩu yếu không?
+### 5.2. Can a KDF Solve a Weak Password?
 
-Password KDF như PBKDF2, scrypt hoặc Argon2 được thiết kế để làm chậm việc kiểm tra mật khẩu. Chúng có thể tăng chi phí cho mỗi lần đoán nếu hệ thống cần xử lý bí mật do người dùng cung cấp, nhưng không tạo ra entropy mới từ một mật khẩu yếu.
+Password KDFs such as PBKDF2, scrypt, or Argon2 are designed to slow down password verification. They can increase per-guess cost when a system must process user-supplied secrets, but they do not create new entropy out of a weak password.
 
-Không nên biến mật khẩu người dùng thành khóa HMAC JWT theo cách tự thiết kế. Hãy sinh khóa HMAC bằng CSPRNG theo yêu cầu thuật toán. Nếu có một yêu cầu đặc biệt buộc phải dẫn xuất khóa, cần một thiết kế mật mã được đánh giá riêng, KDF phù hợp và đầu ra đáp ứng đầy đủ yêu cầu khóa của JWA; KDF không thay thế nguồn bí mật đủ mạnh.
+Do not invent custom schemes to turn user passwords into JWT HMAC keys. Generate HMAC keys with a CSPRNG per algorithm requirements. If a special requirement forces key derivation, it requires an independently reviewed cryptographic design, a suitable KDF, and output satisfying JWA key requirements; a KDF does not replace a strong secret source.
 
-## 6. Ví dụ về khóa yếu và khóa được sinh đúng cách
+## 6. Examples of Weak Keys and Properly Generated Keys
 
-### 6.1. Ví dụ giá trị không nên dùng
+### 6.1. Examples of Values Not to Use
 
-Các giá trị sau chỉ minh họa loại lựa chọn rủi ro, tuyệt đối không dùng làm secret:
+The following values illustrate risky choices and must never be used as secrets:
 
 ~~~text
 secret
@@ -187,197 +187,197 @@ password
 company-name-2026
 jwt-signing-key
 welcome-to-our-service
-<chuoi-mat-khau-tu-con-nguoi>
+<human-chosen-password-string>
 ~~~
 
-Chúng có thể xuất hiện trong từ điển, tài liệu cấu hình mẫu hoặc suy luận theo bối cảnh tổ chức.
+They may appear in dictionaries, sample configuration docs, or organizational guesses.
 
-### 6.2. Ví dụ quy trình tạo khóa phù hợp
+### 6.2. Conceptual Key Generation Workflow
 
-Đối với HS256, quy trình khái niệm:
+For HS256, a conceptual workflow is:
 
-1. Dùng bộ sinh số ngẫu nhiên mật mã (CSPRNG) của nền tảng tin cậy.
-2. Sinh ít nhất 32 byte ngẫu nhiên độc lập.
-3. Lưu byte khóa trong secret manager hoặc kho bí mật phù hợp.
-4. Chỉ cung cấp khóa cho issuer và các verifier thực sự cần xác minh HMAC.
-5. Không ghi khóa vào source code, repository, image build hoặc log.
-6. Luân chuyển khóa theo quy trình có phiên bản và thời gian chuyển tiếp rõ ràng.
+1. Use a trusted platform's cryptographic random number generator (CSPRNG).
+2. Generate at least 32 independent random bytes.
+3. Store the key bytes in a secret manager or suitable secret vault.
+4. Provide the key only to the issuer and verifiers that genuinely require HMAC verification.
+5. Never write keys into source code, repositories, build images, or logs.
+6. Rotate keys through a versioned process with clear transition windows.
 
-Với HS384 và HS512, kích thước khóa tối thiểu lần lượt là 48 byte và 64 byte theo yêu cầu JWA.
+For HS384 and HS512, minimum key sizes are 48 bytes and 64 bytes respectively under JWA requirements.
 
-Nếu dùng công cụ sinh khóa, phải bảo đảm công cụ dùng CSPRNG và xuất đúng số byte ngẫu nhiên, không phải sinh một chuỗi có vẻ ngẫu nhiên từ timestamp hoặc bộ sinh không mật mã.
+If using a key-generation tool, ensure it invokes a CSPRNG and outputs the exact number of random bytes, rather than producing a random-looking string from timestamps or a non-cryptographic generator.
 
-## 7. Hậu quả khi attacker khôi phục được khóa
+## 7. Consequences When an Attacker Recovers the Key
 
-Khi attacker tìm được khóa HMAC, họ có thể tạo JWT mới có chữ ký hợp lệ đối với verifier đang tin khóa đó. Tùy hệ thống, hậu quả có thể gồm:
+Once an attacker recovers the HMAC key, they can mint new JWTs with signatures accepted by verifiers still trusting that key. Depending on the system, consequences can include:
 
-- Tự chọn subject hoặc client claims.
-- Tự đặt audience vào một API dùng cùng secret.
-- Tự khai scope, role hoặc quyền tùy chỉnh.
-- Tự đặt thời điểm phát hành và hết hạn theo cách verifier chấp nhận.
-- Giả mạo token cho nhiều dịch vụ nếu các dịch vụ dùng chung khóa.
-- Duy trì truy cập bằng token giả mới ngay cả khi token cũ đã bị thu hồi riêng lẻ.
+- Choosing arbitrary subject or client claims.
+- Setting the audience to any API sharing the same secret.
+- Asserting custom scopes, roles, or permissions.
+- Setting issuance and expiration times acceptable to the verifier.
+- Forging tokens across multiple services if those services share the key.
+- Maintaining access with newly forged tokens even after old tokens are individually revoked.
 
-Hậu quả phụ thuộc chính sách xác minh phía resource server. Nếu API kiểm tra issuer, audience, thời gian, loại token và quyền bổ sung đúng cách, một số token giả có thể bị chặn. Tuy nhiên, khi attacker có đúng khóa ký, chữ ký không còn là bằng chứng đáng tin để phân biệt token do issuer hợp lệ tạo ra.
+Actual impact depends on resource-server verification policies. If an API properly validates issuer, audience, timestamps, token type, and additional authorization rules, some forged tokens may be blocked. Still, once an attacker holds the signing key, the signature is no longer reliable evidence distinguishing legitimate issuer-minted tokens.
 
-### 7.1. Claims thời gian không cứu được khóa đã bị đoán
+### 7.1. Time Claims Cannot Rescue a Guessed Key
 
-Việc kiểm tra exp, nbf và iat vẫn cần thiết, nhưng không giải quyết được việc attacker có thể tạo chữ ký bằng khóa đã khôi phục. Attacker có thể đặt các claims thời gian trong giới hạn mà verifier cho phép.
+Validating `exp`, `nbf`, and `iat` remains necessary, yet it does not address the attacker's ability to sign with the recovered key. The attacker can set time claims within whatever window the verifier permits.
 
-Thời hạn ngắn giúp giảm cửa sổ sử dụng của token được phát hành hợp lệ, nhưng không khôi phục độ tin cậy của khóa. Khi khóa đã bị đoán hoặc lộ, cần thay khóa và ngừng chấp nhận chữ ký từ khóa bị ảnh hưởng.
+Short lifetimes shrink the usability window of validly issued stolen tokens, but they do not restore trust in a compromised key. Once a key is guessed or leaked, rotate it and stop accepting signatures under the affected key.
 
-### 7.2. Chia sẻ HMAC secret làm tăng phạm vi ảnh hưởng
+### 7.2. Sharing HMAC Secrets Increases Blast Radius
 
-Với HMAC, mỗi verifier phải biết bí mật để xác minh chữ ký. Vì vậy, mỗi verifier cũng có khả năng ký token. Nếu nhiều API, môi trường hoặc tổ chức dùng chung một secret:
+With HMAC, every verifier must know the secret to verify signatures. Consequently, every verifier also possesses signing capability. If multiple APIs, environments, or organizations share a single secret:
 
-- Một API bị xâm nhập có thể làm lộ khóa dùng ở các API khác.
-- Môi trường thử nghiệm có thể trở thành đường lộ khóa production.
-- Việc thu hồi một khóa ảnh hưởng nhiều dịch vụ.
-- Khó xác định thành phần nào đã tạo ra token giả.
+- One compromised API can expose the key used by other APIs.
+- Test environments can become a leak path for production keys.
+- Revoking a single key impacts multiple services.
+- Attributing which component created a forged token becomes difficult.
 
-Giảm phạm vi chia sẻ bằng khóa riêng theo issuer, môi trường, nhóm dịch vụ hoặc purpose khi kiến trúc cho phép.
+Limit sharing by using distinct keys per issuer, environment, service group, or purpose where architecture permits.
 
-## 8. Phòng vệ ở lớp tạo và quản lý khóa
+## 8. Defenses at Key Generation and Management Layers
 
-### 8.1. Sinh khóa bằng CSPRNG
+### 8.1. Generate Keys with a CSPRNG
 
-- Sinh khóa bằng nguồn ngẫu nhiên mật mã của hệ điều hành hoặc HSM/secret manager tin cậy.
-- Đáp ứng kích thước tối thiểu của thuật toán JWA.
-- Không dùng mật khẩu, từ điển, tên tổ chức, timestamp hoặc chuỗi mặc định.
-- Không tái sử dụng khóa giữa production, staging, development và test.
-- Không dùng một khóa cho nhiều mục đích mật mã không liên quan.
+- Generate keys using the OS cryptographic RNG or a trusted HSM/secret manager.
+- Meet the minimum key size required by the JWA algorithm.
+- Never use passwords, dictionary words, organization names, timestamps, or default strings.
+- Never reuse keys across production, staging, development, and test.
+- Never reuse one key across unrelated cryptographic purposes.
 
-### 8.2. Lưu trữ và phân phối bí mật
+### 8.2. Secret Storage and Distribution
 
-- Lưu secret trong secret manager hoặc hệ thống quản lý khóa có kiểm soát truy cập.
-- Giới hạn quyền đọc theo nguyên tắc least privilege.
-- Mã hóa dữ liệu lưu trữ và bảo vệ kênh phân phối khóa.
-- Không hardcode secret trong source, cấu hình mẫu, container image hoặc pipeline log.
-- Không đưa secret vào ticket, chat, tài liệu hướng dẫn hoặc biến môi trường bị ghi lại không kiểm soát.
-- Ghi audit về việc đọc, tạo, xoay vòng và thu hồi khóa.
+- Store secrets in a secret manager or key management system with access control.
+- Restrict read access under least privilege.
+- Encrypt secrets at rest and protect key distribution channels.
+- Never hardcode secrets in source code, sample configs, container images, or pipeline logs.
+- Never paste secrets into tickets, chats, guides, or uncontrolled logged environment variables.
+- Audit key reads, creation, rotation, and revocation.
 
-### 8.3. Tách khóa theo môi trường và phạm vi
+### 8.3. Separate Keys by Environment and Scope
 
-Mỗi môi trường nên có khóa độc lập. Không dùng chung khóa HMAC giữa:
+Each environment should have independent keys. Never share HMAC keys across:
 
-- Development và production.
-- Staging và production.
-- Các tenant không cùng miền tin cậy.
-- Các issuer độc lập.
-- Các API có ranh giới bảo mật khác nhau nếu không có lý do rõ ràng.
+- Development and production.
+- Staging and production.
+- Tenants outside a shared trust domain.
+- Independent issuers.
+- APIs with distinct security boundaries unless clearly justified.
 
-Phân tách khóa giúp một sự cố có phạm vi ảnh hưởng nhỏ hơn và cho phép thu hồi có chọn lọc.
+Key isolation limits incident blast radius and enables selective revocation.
 
-## 9. Phòng vệ ở lớp xác minh JWT
+## 9. Defenses at the JWT Verification Layer
 
-Khóa mạnh là yêu cầu nền tảng, nhưng verifier vẫn cần xác minh token theo ngữ cảnh:
+Strong keys are foundational, yet verifiers must still validate tokens in context:
 
-1. Cấu hình allowlist thuật toán; nếu endpoint chỉ hỗ trợ HS256 thì chỉ chấp nhận HS256.
-2. Không chọn thuật toán theo cách tin mù quáng giá trị alg trong token.
-3. Kiểm tra chữ ký bằng đúng khóa được liên kết với issuer và thuật toán.
-4. Kiểm tra iss và aud theo giá trị được cấu hình.
-5. Kiểm tra exp, nbf, iat và giới hạn tuổi token.
-6. Kiểm tra typ hoặc loại token theo profile nếu hệ thống sử dụng.
-7. Kiểm tra scope, quyền và các claims bắt buộc.
-8. Không dùng chung validator lỏng lẻo cho ID token, access token và assertion.
+1. Configure an algorithm allowlist; if an endpoint supports only HS256, accept only HS256.
+2. Never choose the verification algorithm by blindly trusting the `alg` header in the token.
+3. Verify the signature with the exact key bound to the issuer and algorithm.
+4. Validate `iss` and `aud` against configured values.
+5. Validate `exp`, `nbf`, `iat`, and maximum token age.
+6. Validate `typ` or token type per profile if used by the system.
+7. Validate scopes, permissions, and required claims.
+8. Never share a loose validator across ID tokens, access tokens, and assertions.
 
-Các kiểm tra này hạn chế việc dùng token sai ngữ cảnh. Chúng không thay thế khóa mạnh: nếu attacker đã có secret HMAC, họ có thể tạo chữ ký hợp lệ và cố đáp ứng các claims mà verifier yêu cầu.
+These checks curb out-of-context token misuse. They do not substitute for strong keys: an attacker holding the HMAC secret can produce valid signatures and attempt to satisfy all claims expected by the verifier.
 
-## 10. Khi nào nên cân nhắc chữ ký bất đối xứng?
+## 10. When Should Asymmetric Signatures Be Considered?
 
-Với HMAC, mọi bên xác minh đều phải giữ cùng một secret có khả năng ký. Nếu có nhiều resource server hoặc nhiều tổ chức cần xác minh token nhưng không được phép phát hành token, chữ ký bất đối xứng có thể phù hợp hơn:
+With HMAC, every verifying party must hold the same signing-capable secret. When multiple resource servers or multiple organizations need to verify tokens without being allowed to mint them, asymmetric signatures may be a better fit:
 
-| Tiêu chí | HMAC (HS*) | Chữ ký bất đối xứng (RS*, ES*, PS* tùy profile) |
-| --- | --- | --- |
-| Khóa ký | Bí mật dùng chung | Private key của issuer |
-| Khóa xác minh | Cùng secret với khóa ký | Public key tương ứng |
-| Verifier có thể tự ký token? | Có, vì giữ secret | Không, nếu chỉ giữ public key |
-| Phân phối khóa | Phải bảo vệ secret tại mọi verifier | Có thể phân phối public key qua JWKS |
-| Phạm vi ảnh hưởng khi verifier bị lộ | Có thể lộ khả năng ký | Public key bị lộ không cho phép ký |
-| Vận hành | Quản lý secret dùng chung | Bảo vệ private key và phân phối/luân chuyển public key |
+| Criterion | HMAC (`HS*`) | Asymmetric signatures (`RS*`, `ES*`, `PS*` per profile) |
+|---|---|---|
+| Signing key | Shared secret | Issuer private key |
+| Verification key | Same secret as signing key | Corresponding public key |
+| Can the verifier self-sign tokens? | Yes, since it holds the secret | No, if it holds only the public key |
+| Key distribution | Must protect the secret at every verifier | Public key can be distributed via JWKS |
+| Impact if a verifier is compromised | May leak signing capability | Leaking a public key does not allow signing |
+| Operations | Manage shared secrets | Protect private key and distribute/rotate public keys |
 
-Chữ ký bất đối xứng không tự động an toàn nếu private key yếu, bị lộ hoặc verifier cấu hình sai. Tuy nhiên, nó giảm nhu cầu chia sẻ bí mật có quyền ký đến mọi resource server.
+Asymmetric signatures are not automatically safe if private keys are weak, leaked, or verifiers are misconfigured. However, they eliminate the need to distribute a signing-capable secret to every resource server.
 
-## 11. Xử lý khi nghi ngờ khóa HMAC yếu hoặc bị đoán
+## 11. Responding When a Weak or Guessed HMAC Key Is Suspected
 
-Nếu phát hiện secret là mật khẩu, chuỗi mặc định, có entropy không rõ hoặc có khả năng đã bị lộ, hãy coi độ tin cậy của chữ ký từ khóa đó là bị ảnh hưởng.
+If a secret is found to be a password, default string, of unknown entropy, or potentially leaked, treat trust in signatures from that key as compromised.
 
-Các bước xử lý:
+Response steps:
 
-1. **Xác định phạm vi:** issuer, thuật toán, môi trường, API và token nào sử dụng secret.
-2. **Tạo khóa mới:** sinh khóa ngẫu nhiên bằng CSPRNG, đáp ứng kích thước tối thiểu theo JWA.
-3. **Chuyển issuer sang khóa mới:** bắt đầu ký token mới bằng secret mới.
-4. **Ngừng tin khóa cũ:** nếu nghi ngờ khóa đã bị khôi phục, không giữ khóa cũ chỉ để chờ token hết hạn nếu điều đó cho phép attacker tiếp tục giả mạo.
-5. **Vô hiệu hóa credential liên quan:** thu hồi phiên, refresh token hoặc token state theo khả năng của hệ thống.
-6. **Yêu cầu xác thực/cấp token lại:** khi cần, buộc client nhận credential mới.
-7. **Kiểm tra log và sự kiện:** tìm token bất thường, thay đổi quyền, truy cập từ nguồn lạ và dấu hiệu secret bị truy cập.
-8. **Rà soát nơi lưu khóa:** secret manager, CI/CD, repository, backup, image và log.
-9. **Xác minh tất cả verifier:** bảo đảm mọi API đã ngừng chấp nhận khóa cũ.
+1. **Scope the impact:** identify which issuers, algorithms, environments, APIs, and tokens use the secret.
+2. **Generate a new key:** produce a random key with a CSPRNG meeting the JWA minimum size.
+3. **Switch the issuer to the new key:** start signing new tokens with the new secret.
+4. **Stop trusting the old key:** if key recovery is suspected, do not keep trusting the old key until old tokens expire if doing so lets attackers continue forging tokens.
+5. **Invalidate related credentials:** revoke sessions, refresh tokens, or token state according to system capabilities.
+6. **Force re-authentication/re-issuance:** require clients to obtain fresh credentials when necessary.
+7. **Review logs and events:** look for anomalous tokens, privilege changes, unusual access sources, and signs of secret access.
+8. **Audit key storage locations:** secret managers, CI/CD, repositories, backups, images, and logs.
+9. **Verify all verifiers:** confirm every API has stopped accepting the old key.
 
-Nếu dùng khóa HMAC cũ và mới song song trong giai đoạn chuyển tiếp bình thường, chỉ làm vậy khi khóa cũ vẫn đáng tin. Khi khóa cũ bị nghi ngờ đã bị đoán, khoảng chấp nhận song song cũng là khoảng attacker có thể tiếp tục ký token giả.
+Overlap of old and new HMAC keys during routine rotation is appropriate only while the old key remains trustworthy. When the old key is suspected of having been guessed, any overlap window is also a window in which attackers can keep signing forged tokens.
 
-### 11.1. Vai trò của kid trong luân chuyển
+### 11.1. Role of `kid` in Rotation
 
-Header kid có thể giúp verifier chọn phiên bản khóa. kid không phải secret và không chứng minh khóa mạnh. Verifier phải ánh xạ kid tới khóa đã được cấu hình tin cậy; không được dùng kid để tải hoặc tin một khóa tùy ý.
+The `kid` header can help the verifier select a key version. `kid` is not a secret and does not prove key strength. The verifier must map `kid` to a configured trusted key; never use `kid` to fetch or trust an arbitrary key.
 
-Với HMAC, việc phân phối secret mới đến verifier cần được bảo vệ. Không công bố HMAC secret trong JWKS công khai; JWKS có thể chứa khóa đối xứng trong một số ngữ cảnh nội bộ được bảo vệ, nhưng không được phát tán bí mật cho bên không có quyền ký.
+With HMAC, distributing the new secret to verifiers must be protected. Never publish HMAC secrets in a public JWKS; a JWKS may contain symmetric keys in certain protected internal contexts, but secrets must never be exposed to parties lacking signing authority.
 
-## 12. Những ngộ nhận thường gặp
+## 12. Common Misconceptions
 
-| Ngộ nhận | Thực tế |
+| Misconception | Reality |
 | --- | --- |
-| Secret càng dài thì càng mạnh | Độ mạnh phụ thuộc entropy và cách sinh, không chỉ số ký tự |
-| HS512 luôn an toàn hơn HS256 | Khóa yếu vẫn yếu dù dùng hàm băm đầu ra dài hơn |
-| JWT có chữ ký thì payload được mã hóa | JWS thông thường chỉ ký; payload có thể đọc được |
-| Rate limit API ngăn brute-force HMAC | Thử khóa có thể diễn ra ngoại tuyến, không gọi API |
-| Hash mật khẩu một lần là có khóa mạnh | Hash không tạo thêm entropy từ mật khẩu yếu |
-| Thêm ký tự cố định làm secret đủ 256 bit | Padding không tăng entropy thực tế |
-| jti hoặc exp ngăn attacker ký token giả | Attacker có khóa có thể tạo jti và exp mới |
-| Chỉ issuer cần giữ secret HMAC | Mọi verifier HMAC cũng cần secret và có khả năng ký |
-| Đổi kid là đủ để thu hồi khóa cũ | Verifier phải ngừng tin khóa cũ; kid chỉ là định danh |
-| Có thể giữ khóa bị lộ đến khi token cũ hết hạn | Attacker có thể tiếp tục tạo token mới trong thời gian đó |
+| Longer secrets are always stronger | Strength depends on entropy and generation method, not character count alone |
+| HS512 is always safer than HS256 | A weak key remains weak even with a larger hash output |
+| Signed JWTs encrypt the payload | Standard JWS only signs; the payload is readable |
+| API rate limits stop HMAC brute-forcing | Key guessing can run offline without calling the API |
+| Hashing a password once makes a strong key | Hashing adds no entropy to a weak password |
+| Appending fixed padding makes a secret 256-bit strong | Padding adds zero real entropy |
+| `jti` or `exp` stops an attacker from signing forged tokens | An attacker holding the key can set fresh `jti` and `exp` values |
+| Only the issuer needs the HMAC secret | Every HMAC verifier also needs the secret and can sign |
+| Changing `kid` is enough to revoke an old key | Verifiers must stop trusting the old key; `kid` is only an identifier |
+| A compromised key can be kept until old tokens expire | Attackers can continue minting fresh tokens during that window |
 
-## 13. Checklist đánh giá khóa HMAC
+## 13. HMAC Key Assessment Checklist
 
-### Tạo khóa
+### Key Generation
 
-- [ ] Khóa được sinh bằng CSPRNG hoặc HSM phù hợp.
-- [ ] HS256 dùng khóa tối thiểu 256 bit; HS384 tối thiểu 384 bit; HS512 tối thiểu 512 bit.
-- [ ] Khóa có entropy tương ứng với kích thước yêu cầu, không chỉ đủ số ký tự.
-- [ ] Không dùng mật khẩu người dùng, chuỗi mặc định hoặc dữ liệu có thể suy luận.
-- [ ] Không dùng chung secret giữa môi trường hoặc miền tin cậy không liên quan.
+- [ ] Keys are generated via a CSPRNG or appropriate HSM.
+- [ ] HS256 uses at least 256 bits; HS384 at least 384 bits; HS512 at least 512 bits.
+- [ ] Keys possess entropy matching the required size, not just character count.
+- [ ] No human passwords, default strings, or guessable data are used.
+- [ ] Secrets are never shared across unrelated environments or trust domains.
 
-### Lưu trữ và phân phối
+### Storage and Distribution
 
-- [ ] Secret nằm trong hệ thống quản lý bí mật có kiểm soát.
-- [ ] Quyền đọc secret giới hạn theo least privilege.
-- [ ] Không hardcode hoặc commit secret vào repository.
-- [ ] Secret không xuất hiện trong log, ticket, chat hoặc image build.
-- [ ] Có audit cho việc truy cập và thay đổi khóa.
-- [ ] Có quy trình backup/khôi phục và rotation.
+- [ ] Secrets reside in a controlled secret management system.
+- [ ] Secret read permissions follow least privilege.
+- [ ] Secrets are never hardcoded or committed to repositories.
+- [ ] Secrets do not appear in logs, tickets, chats, or build images.
+- [ ] Access to and changes of keys are audited.
+- [ ] Backup/recovery and rotation procedures are in place.
 
-### Xác minh và ứng phó
+### Verification and Response
 
-- [ ] Verifier dùng allowlist thuật toán.
-- [ ] Kiểm tra issuer, audience, thời gian và loại token.
-- [ ] Secret HMAC chỉ được phân phối đến các thành phần thực sự cần.
-- [ ] Có kế hoạch thu hồi khóa và xác minh mọi verifier đã ngừng tin khóa cũ.
-- [ ] Có quy trình xử lý token/session/refresh credential khi khóa bị lộ.
-- [ ] Đánh giá khả năng chuyển sang chữ ký bất đối xứng nếu có nhiều verifier.
+- [ ] Verifiers enforce an algorithm allowlist.
+- [ ] Issuer, audience, timestamps, and token type are validated.
+- [ ] HMAC secrets are distributed only to components that truly require them.
+- [ ] A key-revocation plan exists, including verifying all verifiers drop the old key.
+- [ ] Procedures cover revoking tokens/sessions/refresh credentials on key compromise.
+- [ ] Switching to asymmetric signatures is evaluated when many verifiers exist.
 
-## 14. Kết luận
+## 14. Conclusion
 
-Khóa HMAC yếu tạo điều kiện cho thử đoán ngoại tuyến: khi attacker có một JWT đã ký, họ có thể tự tính HMAC cho từng khóa ứng viên và so sánh với chữ ký mà không cần gọi API. Nếu đoán đúng secret, họ có thể tạo JWT mới có chữ ký hợp lệ đối với các verifier vẫn tin khóa đó.
+Weak HMAC keys enable offline guessing: once an attacker obtains a signed JWT, they can locally compute HMAC for candidate keys and compare against the signature without ever calling the API. If they guess the secret, they can mint new JWTs with signatures valid for any verifier still trusting that key.
 
-Biện pháp phòng vệ cốt lõi là sinh khóa bằng CSPRNG với entropy và kích thước tối thiểu theo JWA, không dùng mật khẩu làm secret, bảo vệ và phân tách khóa, giới hạn thuật toán và có quy trình luân chuyển/thu hồi. Nếu nhiều resource server chỉ cần xác minh mà không cần quyền phát hành, chữ ký bất đối xứng có thể giảm phạm vi chia sẻ bí mật.
+The core defense is generating keys via a CSPRNG with entropy and minimum size meeting JWA requirements, never using passwords as secrets, protecting and isolating keys, restricting algorithms, and maintaining rotation/revocation procedures. When multiple resource servers need verification without issuance rights, asymmetric signatures reduce secret-sharing blast radius.
 
-**Chữ ký HMAC chỉ đáng tin khi khóa thực sự bí mật và đủ mạnh.** Thời hạn token, rate limit hoặc việc tăng HS256 lên HS512 không thể bù cho một khóa dễ đoán.
+**An HMAC signature is trustworthy only when the key is genuinely secret and sufficiently strong.** Token lifetimes, rate limits, or upgrading HS256 to HS512 cannot compensate for a guessable key.
 
-## Tài liệu chuẩn để đọc tiếp
+## Standards for Further Reading
 
-- [RFC 7515 — JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515): signing input và cấu trúc JWS.
-- [RFC 7518 — JSON Web Algorithms (JWA), Section 3.2](https://www.rfc-editor.org/rfc/rfc7518#section-3.2): yêu cầu kích thước khóa cho HMAC SHA-2.
-- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): cấu trúc JWT và registered claims.
-- [RFC 8725 — JSON Web Token Best Current Practices, Section 3.5](https://www.rfc-editor.org/rfc/rfc8725#section-3.5): yêu cầu khóa đủ mạnh.
-- [RFC 2104 — HMAC: Keyed-Hashing for Message Authentication](https://www.rfc-editor.org/rfc/rfc2104): nguyên lý HMAC.
-- [NIST SP 800-57 Part 1](https://csrc.nist.gov/pubs/sp/800/57/pt1/r5/final): hướng dẫn quản lý khóa mật mã.
+- [RFC 7515 — JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515): signing input and JWS structure.
+- [RFC 7518 — JSON Web Algorithms (JWA), Section 3.2](https://www.rfc-editor.org/rfc/rfc7518#section-3.2): key size requirements for HMAC SHA-2.
+- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): JWT structure and registered claims.
+- [RFC 8725 — JSON Web Token Best Current Practices, Section 3.5](https://www.rfc-editor.org/rfc/rfc8725#section-3.5): requirements for sufficiently strong keys.
+- [RFC 2104 — HMAC: Keyed-Hashing for Message Authentication](https://www.rfc-editor.org/rfc/rfc2104): HMAC fundamentals.
+- [NIST SP 800-57 Part 1](https://csrc.nist.gov/pubs/sp/800/57/pt1/r5/final): cryptographic key management guidelines.

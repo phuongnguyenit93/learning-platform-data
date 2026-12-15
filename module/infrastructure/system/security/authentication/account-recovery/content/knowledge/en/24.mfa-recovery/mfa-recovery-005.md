@@ -1,118 +1,118 @@
-# MFA bypass duration: Giới hạn thời gian quyền khôi phục MFA tạm thời
+# MFA bypass duration: Time-bounding Temporary MFA Recovery Authority
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and Scope
 
-Trong chương **MFA Recovery** của module `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, bài học này giải thích cách thiết kế **thời hạn bỏ qua yêu cầu MFA thông thường trong một luồng khôi phục được kiểm soát**. Trọng tâm là giảm nguy cơ chiếm đoạt tài khoản khi người dùng mất ứng dụng MFA, passkey hoặc thiết bị xác thực, đồng thời tạo đủ điều kiện để họ đăng ký phương tiện thay thế.
+In the **MFA Recovery** chapter of the `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY` module, this lesson explains how to design **the duration for bypassing normal MFA requirements during a controlled recovery flow**. The focus is on reducing account takeover risk when a user loses an MFA app, passkey, or authentication device, while providing adequate opportunity to enroll a replacement authenticator.
 
-Một thiết kế thiếu chặt chẽ thường có dạng: “bỏ MFA trong mười phút, sau đó bật lại”. Câu nói này chưa trả lời được mười phút tính từ lúc nào, người dùng được làm gì trong khoảng đó, session có sống lâu hơn không, và điều gì xảy ra nếu một request bắt đầu trước nhưng thực hiện thay đổi sau hạn chót.
+A loose design often takes the form: "disable MFA for ten minutes, then turn it back on". That statement fails to answer when the ten minutes start, what the user may do during that window, whether a session outlives it, and what happens if a request starts before yet executes a change after the deadline.
 
-Trong bài học, **bypass grant** là quyền khôi phục tạm thời do máy chủ cấp sau khi bằng chứng khôi phục đã đạt chính sách. Nó gắn với một tài khoản, một yêu cầu và một tập thao tác hẹp. Cách triển khai ưu tiên là giữ chính sách MFA thông thường của tài khoản, đồng thời mở một đường được cấp quyền riêng để đăng ký phương tiện mới.
+In this lesson, a **bypass grant** is temporary recovery authority issued by the server after recovery evidence meets policy. It is bound to one account, one request, and a narrow set of operations. The preferred implementation preserves the account's normal MFA policy while opening a separately authorized path to enroll a replacement authenticator.
 
-Mục tiêu sau bài học:
+Objectives after this lesson:
 
-- Phân biệt hạn dùng mã, thời gian xác minh, thời hạn bypass, timeout session và khoảng hạn chế sau recovery.
-- Chọn thời lượng theo phạm vi thao tác, rủi ro và thời gian thực tế để hoàn tất đăng ký.
-- Áp dụng hạn tuyệt đối, hạn không hoạt động, số lần sử dụng và thu hồi sớm.
-- Bảo đảm refresh, retry, cache và token ở dịch vụ khác không kéo dài quyền.
-- Thiết kế trạng thái hết hạn, hoàn tất và hủy mà không để lại một tài khoản được hạ yêu cầu MFA vô thời hạn.
+- Distinguish code validity, evidence freshness, bypass duration, session timeouts, and post-recovery restriction periods.
+- Choose durations based on operation scope, risk, and realistic time to complete enrollment.
+- Enforce absolute deadlines, idle timeouts, usage counts, and early revocation.
+- Ensure refreshes, retries, caches, and tokens at other services do not extend authority.
+- Design expiration, completion, and cancellation states without leaving an account with indefinitely lowered MFA requirements.
 
-Các thời lượng cụ thể trong bài là **giả định của thiết kế minh họa**, không phải thời hạn MFA bypass do NIST, OWASP hoặc giao thức JWT quy định chung cho mọi hệ thống.
+Specific durations in this lesson are **illustrative design assumptions**, not universal MFA bypass durations mandated by NIST, OWASP, or the JWT protocol for all systems.
 
-## 2. Xác định quyền tạm trước khi chọn số phút
+## 2. Define Temporary Authority Before Picking Minutes
 
-### 2.1. Phân biệt ba cơ chế thường bị gọi chung là bypass
+### 2.1. Distinguishing Three Mechanisms Often Conflated as Bypass
 
-| Cơ chế | Quyền thực tế | Rủi ro cần xử lý |
+| Mechanism | Actual Authority | Risk to Handle |
 | --- | --- | --- |
-| Quyền đăng ký lại MFA | Cho thực hiện một luồng enrollment đã được phê duyệt | Bị dùng để gắn phương tiện của kẻ tấn công nếu bằng chứng recovery yếu |
-| Session recovery có phạm vi hạn chế | Cho truy cập một số màn hình và API recovery | Bị chấp nhận nhầm như session đăng nhập thông thường |
-| Ngoại lệ miễn MFA khi đăng nhập | Cho đăng nhập mà không thực hiện MFA theo quy tắc thường lệ | Có thể mở truy cập rộng và tạo session/token vượt thời hạn ngoại lệ |
+| Authority to re-enroll MFA | Allows executing an approved enrollment flow | Used to bind an attacker's authenticator if recovery evidence is weak |
+| Scoped recovery session | Allows accessing specific recovery screens and APIs | Mistakenly accepted as a normal sign-in session |
+| MFA exemption at sign-in | Allows signing in without performing normal MFA | Can open broad access and spawn sessions/tokens outliving the exception |
 
-Bài học chủ yếu dùng hai cơ chế đầu. Nếu sản phẩm bắt buộc có cơ chế thứ ba, thời hạn ngoại lệ chỉ là một điều kiện; vẫn phải kiểm soát quyền của mọi session được tạo ra từ ngoại lệ đó.
+This lesson primarily uses the first two mechanisms. If a product must support the third mechanism, the exception duration is only one condition; authority of every session created from that exception must still be controlled.
 
-Không dùng chung cờ `mfa_bypassed = true` cho cả ba trường hợp. Cờ này không thể hiện mục đích, tài khoản, thời điểm kết thúc hoặc mức bảo đảm của bằng chứng đã sử dụng.
+Do not share a single `mfa_bypassed = true` flag for all three cases. That flag cannot express purpose, account, end time, or the assurance level of the evidence used.
 
-### 2.2. Phạm vi hẹp giúp thời lượng có ý nghĩa
+### 2.2. Narrow Scope Makes Duration Meaningful
 
-Một grant minh họa chỉ cho phép:
+An illustrative grant only permits:
 
-- Xem trạng thái của yêu cầu recovery hiện tại.
-- Bắt đầu và xác minh đăng ký phương tiện thay thế được chính sách cho phép.
-- Hoàn tất đúng một giao dịch thay thế.
-- Hủy yêu cầu hoặc kết thúc session recovery.
+- Viewing the status of the current recovery request.
+- Starting and verifying enrollment of a policy-permitted replacement authenticator.
+- Completing exactly one replacement transaction.
+- Cancelling the request or ending the recovery session.
 
-Grant này không cho phép thay email khôi phục, tạo API key, sửa quyền quản trị, xuất dữ liệu hoặc thực hiện giao dịch tài chính. Những thao tác đó cần quyết định cấp quyền riêng.
+This grant does not permit changing the recovery email, creating API keys, editing administrative privileges, exporting data, or executing financial transactions. Those operations require separate authorization decisions.
 
-Grant mười phút với quyền rộng có thể gây thiệt hại ngay trong vài giây đầu. Giảm thời lượng không sửa được lỗi cấp quá nhiều quyền hoặc lỗi xác minh danh tính. Ngược lại, phạm vi hẹp không làm thời hạn trở nên không cần thiết: một grant đăng ký MFA bị đánh cắp vẫn có thể được dùng để giành quyền kiểm soát tài khoản.
+A ten-minute grant with broad privileges can cause damage within the first few seconds. Shortening the duration does not fix over-privileged grants or flawed identity verification. Conversely, narrow scope does not make expiration unnecessary: a stolen MFA enrollment grant can still be used to seize control of an account.
 
-### 2.3. Không ghi nhận mức xác thực cao hơn bằng chứng thực tế
+### 2.3. Do Not Record an Assurance Level Higher Than Actual Evidence
 
-Session được tạo từ recovery phải lưu nguồn xác minh và mức bảo đảm thực tế. Không đánh dấu `mfa_satisfied = true` hoặc gán mức xác thực cao chỉ để vượt middleware yêu cầu MFA.
+Sessions created from recovery must store the verification source and actual assurance level. Do not mark `mfa_satisfied = true` or assign a high authentication level merely to get past middleware requiring MFA.
 
-OWASP coi thay phương tiện MFA là thao tác nhạy cảm và khuyến nghị không chỉ dựa vào session đang mở. Xem [OWASP, Changing MFA Factors](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html#changing-mfa-factors). Khi mất mọi phương tiện, hệ thống phải áp dụng quy trình recovery thay thế đã được thiết kế và phê duyệt; việc người dùng không thể thực hiện MFA cũ không tự tạo ra quyền bypass.
+OWASP treats changing MFA authenticators as a sensitive action and recommends not relying solely on an open session. See [OWASP, Changing MFA Factors](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html#changing-mfa-factors). When all authenticators are lost, the system must apply a designed and approved fallback recovery process; a user's inability to perform old MFA does not automatically create bypass authority.
 
-## 3. Những đồng hồ phải được quản lý riêng
+## 3. Clocks That Must Be Managed Separately
 
-### 3.1. Bảng phân biệt thời hạn
+### 3.1. Timeout Distinction Table
 
-| Thời hạn | Câu hỏi nó trả lời | Có đồng nghĩa với thời hạn bypass không? |
+| Timeout / Period | Question It Answers | Equivalent to Bypass Duration? |
 | --- | --- | --- |
-| Hạn dùng mã/challenge | Còn được trình mã hoặc kết quả challenge này không? | Không; kiểm soát một bằng chứng cụ thể |
-| Độ mới của bằng chứng | Kết quả xác minh trước đó còn đủ mới để cấp quyền hoặc làm bước nhạy cảm không? | Không; tùy chính sách của từng bước |
-| Hạn kích hoạt | Grant đã phát hành nhưng chưa kích hoạt còn được bắt đầu dùng không? | Không; cần thêm hạn kết thúc quyền sau kích hoạt |
-| Hạn tuyệt đối của grant | Quyền recovery phải dừng muộn nhất lúc nào? | Đây là trần thời gian của quyền |
-| Hạn không hoạt động | Người dùng bỏ dở bao lâu thì session recovery phải dừng? | Có thể kết thúc sớm hơn trần tuyệt đối |
-| Hạn access token | Token cụ thể còn được chấp nhận không? | Không được làm quyền sống lâu hơn grant |
-| Hạn session | Phiên còn được tiếp tục ở mức quyền hiện tại không? | Phụ thuộc cả nguồn quyền và chính sách session |
-| Thời gian chờ trước cấp quyền | Khi nào người dùng mới được bắt đầu bước recovery? | Không phải thời gian được phép bypass |
-| Khoảng hạn chế sau recovery | Bao lâu một số thao tác giá trị cao còn bị hạn chế? | Là một chính sách sau recovery, không kéo dài bypass |
+| Code/challenge expiration | May this code or challenge result still be submitted? | No; controls one specific piece of evidence |
+| Evidence freshness | Is a prior verification result recent enough to issue authority or perform a sensitive step? | No; depends on each step's policy |
+| Activation deadline | Can an issued yet unactivated grant still begin to be used? | No; also requires an end time after activation |
+| Grant absolute deadline | When must recovery authority cease at the latest? | This is the hard ceiling for the authority |
+| Idle timeout | How long after user abandonment must the recovery session stop? | May end earlier than the absolute ceiling |
+| Access token lifetime | Is a specific token still accepted? | Must not let authority outlive the grant |
+| Session lifetime | May the session continue at its current privilege level? | Depends on both authority source and session policy |
+| Pre-grant waiting period | When may the user begin the recovery step? | Not time during which bypass is permitted |
+| Post-recovery restriction window | How long do certain high-value actions remain restricted? | A post-recovery policy, does not extend bypass |
 
-Một yêu cầu hỗ trợ có thể mở nhiều ngày trong lúc chờ xác minh. Điều đó không có nghĩa người yêu cầu được giữ quyền recovery trong toàn bộ những ngày đó. Chỉ phát hành quyền có thể sử dụng sau khi các điều kiện cấp quyền đã đạt.
+A support request may remain open for days while awaiting verification. That does not mean the requester holds recovery authority throughout all those days. Issue usable authority only after eligibility conditions are satisfied.
 
-Tương tự, một bộ mã dự phòng được lưu từ lâu có thể còn hiệu lực theo chính sách riêng; trình thành công một mã không đồng nghĩa bypass được giữ cùng thời lượng với tuổi thọ của bộ mã.
+Similarly, a long-lived saved backup code set may remain valid under its own policy; successfully submitting one code does not mean bypass lasts as long as the code set's lifetime.
 
-### 3.2. Hạn tuyệt đối và hạn không hoạt động
+### 3.2. Absolute Timeout and Idle Timeout
 
-**Hạn tuyệt đối** là mốc kết thúc không bị đẩy lùi bởi việc tải lại trang hoặc gửi request. **Hạn không hoạt động** có thể được cập nhật khi có hoạt động hợp lệ, nhưng luôn bị chặn bởi mốc tuyệt đối.
+An **absolute deadline** is an end point not pushed forward by page reloads or sending requests. An **idle timeout** may be updated upon valid activity, yet is always capped by the absolute deadline.
 
-OWASP phân biệt hai loại timeout này và yêu cầu thực thi phía máy chủ. Đồng hồ đếm ngược phía trình duyệt chỉ hỗ trợ trải nghiệm. Xem [OWASP, Session Expiration](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html#session-expiration).
+OWASP distinguishes these two timeout types and requires server-side enforcement. Client-side countdown timers only support UX. See [OWASP, Session Expiration](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html#session-expiration).
 
-Trong mô hình của bài học, hoạt động có ý nghĩa như gửi yêu cầu đăng ký hợp lệ có thể làm mới hạn không hoạt động. Ping nền, polling hiển thị trạng thái hoặc mở tab không tự gia hạn. Đây là lựa chọn chính sách của ứng dụng, cần được định nghĩa nhất quán để tránh vừa làm người dùng hết phiên bất ngờ vừa cho phép một script giữ phiên vô thời hạn.
+In this lesson's model, meaningful activity such as submitting a valid enrollment request can refresh the idle timeout. Background pings, status polling, or keeping a tab open do not automatically renew it. This is an application policy choice that must be defined consistently to avoid both surprising users with premature expiration and letting a script keep a session alive indefinitely.
 
-### 3.3. Thời hạn session thông thường không phải mặc định cho bypass
+### 3.3. Normal Session Lifetimes Are Not Defaults for Bypass
 
-NIST mô tả timeout tổng thể và timeout không hoạt động của session, cùng điều kiện xác thực lại. Các giới hạn session phụ thuộc bối cảnh và mức bảo đảm; không nên sao chép một con số timeout session sang quyền recovery. Xem [NIST SP 800-63B-4, Session Management](https://pages.nist.gov/800-63-4/sp800-63b/session/).
+NIST describes overall and idle session timeouts along with re-authentication conditions. Session limits depend on context and assurance level; one should not copy a session timeout number onto recovery authority. See [NIST SP 800-63B-4, Session Management](https://pages.nist.gov/800-63-4/sp800-63b/session/).
 
-Một lần refresh token chỉ chứng minh client còn giữ thông tin để refresh theo cơ chế đã cấp. Nó không tự trở thành một lần xác minh danh tính mới để bắt đầu lại đồng hồ bypass.
+A token refresh only proves the client still holds the credential to refresh under the issued mechanism. It does not become a fresh identity verification to restart the bypass clock.
 
-## 4. Đặt điểm bắt đầu và điểm kết thúc rõ ràng
+## 4. Setting Clear Start and End Points
 
-### 4.1. Chính sách đơn giản: tính từ khi phát hành
+### 4.1. Simple Policy: Measured from Issuance
 
-Với grant được dùng ngay sau xác minh, có thể đặt:
+For a grant used immediately after verification, one can set:
 
 ```text
-issued_at       = thời điểm máy chủ phát hành grant
+issued_at       = timestamp when server issues the grant
 not_before      = issued_at
 absolute_end    = issued_at + allowed_duration
 
-Cho phép về mặt thời gian khi:
+Temporally permitted when:
     not_before <= now < absolute_end
 ```
 
-Tại đúng `absolute_end`, grant đã hết hạn. Không dùng điều kiện `now <= absolute_end` nếu chính sách đã định nghĩa khoảng có đầu đóng và cuối mở như trên.
+At exactly `absolute_end`, the grant is already expired. Do not use `now <= absolute_end` if policy defines a half-open interval as above.
 
-Ví dụ: phát hành lúc 09:00, cho phép tối đa mười phút thì mốc kết thúc là 09:10. Mở trang lần đầu lúc 09:08 không làm mốc đó thành 09:18.
+Example: issued at 09:00 with a maximum of ten minutes means the end point is 09:10. Opening the page for the first time at 09:08 does not shift that end point to 09:18.
 
-### 4.2. Nếu thời lượng tính từ lần kích hoạt đầu
+### 4.2. If Duration Is Measured from First Activation
 
-Một số sản phẩm phát hành thông tin kích hoạt trước khi người dùng sẵn sàng thao tác. Khi đó phải giới hạn cả thời gian chờ và tổng tuổi thọ:
+Some products issue activation details before the user is ready to act. In that case, bound both wait time and total lifetime:
 
 ```text
 activation_deadline = issued_at + maximum_wait_to_activate
 total_deadline      = issued_at + maximum_total_lifetime
 
-Khi kích hoạt hợp lệ lần đầu:
+Upon first valid activation:
     absolute_end = min(
         activated_at + allowed_active_duration,
         total_deadline,
@@ -120,79 +120,79 @@ Khi kích hoạt hợp lệ lần đầu:
     )
 ```
 
-Kích hoạt phải là một chuyển trạng thái được bảo vệ, không phải sự kiện mở email hoặc crawler truy cập URL. Chỉ yêu cầu sở hữu link mà không có các ràng buộc cần thiết có thể cho phép người nhận nhầm kích hoạt quyền.
+Activation must be a protected state transition, not an email open event or a crawler visiting a URL. Requiring mere link possession without necessary constraints can allow an unintended recipient to activate authority.
 
-Không ghi lại `activated_at` mỗi lần đăng nhập recovery. Lần kích hoạt đầu phải được xác định nguyên tử; hai request đồng thời không được tạo ra hai mốc kết thúc khác nhau.
+Do not overwrite `activated_at` on every recovery sign-in. First activation must be determined atomically; two concurrent requests must never produce two different end points.
 
-### 4.3. Nhiều giới hạn cùng có hiệu lực
+### 4.3. Multiple Limits in Effect Simultaneously
 
-Với một session recovery đã hoạt động, mốc kết thúc hữu hiệu có thể là:
+For an active recovery session, the effective end point can be:
 
 ```text
 effective_end = min(
     grant.absolute_end,
     recovery_session.absolute_end,
     recovery_session.idle_deadline,
-    current_policy.hard_stop_at nếu có
+    current_policy.hard_stop_at if present
 )
 ```
 
-Đây mới là điều kiện về thời gian. Trạng thái thu hồi, tài khoản bị khóa, bằng chứng bị vô hiệu hoặc phiên bản bảo mật thay đổi vẫn có thể chặn quyền trước `effective_end`.
+This is only the time condition. Revocation status, locked account, invalidated evidence, or changed security version can still block authority before `effective_end`.
 
-Độ mới của bằng chứng được kiểm tra đúng bước chính sách yêu cầu. Nếu bằng chứng chỉ cần đủ mới khi phát hành grant, không tự coi lúc nó hết độ mới là grant bị thu hồi. Nếu chính sách yêu cầu bằng chứng còn mới ở bước hoàn tất, phải kiểm tra lại tại bước đó. Phân biệt này giúp tránh hai dịch vụ áp dụng thời hạn khác nhau cho cùng một yêu cầu.
+Evidence freshness is checked at the exact step required by policy. If evidence only needs to be fresh at grant issuance, do not treat it aging past freshness as revoking the grant. If policy requires evidence to still be fresh at completion, re-check it at that step. This distinction prevents two services from applying different deadlines to the same request.
 
-## 5. Chọn thời lượng dựa trên thao tác và rủi ro
+## 5. Choosing Durations Based on Operation and Risk
 
-### 5.1. Cân bằng thời gian hoàn tất và thời gian phơi nhiễm
+### 5.1. Balancing Completion Time and Exposure Time
 
-Thời lượng cần đủ để một người hợp lệ hoàn tất công việc được cấp quyền: chuẩn bị thiết bị mới, thực hiện ceremony, xác minh phương tiện và xác nhận hoàn tất. Cần đo cả trường hợp mạng chậm, người dùng dùng công nghệ hỗ trợ và thao tác trên nhiều thiết bị.
+The duration must suffice for a legitimate user to finish the authorized task: preparing the new device, performing the ceremony, verifying the authenticator, and confirming completion. Measure slow networks, users relying on assistive technology, and multi-device flows.
 
-Tuy nhiên, không cấp một grant dài chỉ vì người dùng chưa mua khóa bảo mật mới hoặc bộ phận hỗ trợ chưa xử lý xong hồ sơ. Có thể giữ yêu cầu ở trạng thái chờ mà chưa tạo quyền bypass, rồi phát hành một cửa sổ thao tác ngắn khi họ sẵn sàng.
+However, do not issue a long grant merely because the user has not bought a new security key yet or support has not finished reviewing the case. The request can stay in a pending state without creating bypass authority, then a short action window can be issued when they are ready.
 
-Rủi ro ảnh hưởng cả quyết định có được cấp quyền hay không. Bằng chứng không đủ mạnh, nghi chiếm tài khoản hoặc dấu hiệu sửa kênh recovery bất thường có thể yêu cầu kiểm tra thêm hoặc từ chối. Không dùng phép đổi “bằng chứng yếu hơn thì bypass ngắn hơn” như một quy tắc bảo đảm an toàn.
+Risk affects whether authority should be granted at all. Insufficiently strong evidence, suspected account takeover, or anomalous recovery-channel changes may require extra checks or rejection. Do not use a trade-off like "weaker evidence gets a shorter bypass" as a security rule.
 
-### 5.2. Một chính sách minh họa
+### 5.2. An Illustrative Policy
 
-Giả sử sản phẩm chỉ cho phép session recovery đăng ký lại MFA, không có quyền truy cập nghiệp vụ:
+Suppose the product only allows recovery sessions to re-enroll MFA, with no business access:
 
-| Thành phần | Giá trị giả định | Ý nghĩa |
+| Component | Hypothetical Value | Meaning |
 | --- | --- | --- |
-| Hạn tuyệt đối grant | 10 phút từ lúc phát hành | Trần cố định cho cửa sổ đăng ký |
-| Hạn không hoạt động | 3 phút | Kết thúc sớm khi bỏ dở |
-| Hạn challenge | Tối đa 2 phút, đồng thời không vượt trần grant | Challenge không sống lâu hơn quyền mẹ |
-| Access token recovery | Tối đa 2 phút, đồng thời không vượt trần grant/session | Token được cấp muộn không mở thêm thời gian |
-| Số lần hoàn tất | 1 | Thành công thì đóng quyền ngay |
-| Gia hạn tự động | Không | Refresh và retry không sửa mốc tuyệt đối |
+| Grant absolute deadline | 10 minutes from issuance | Fixed ceiling for the enrollment window |
+| Idle timeout | 3 minutes | Early termination upon abandonment |
+| Challenge expiration | Max 2 minutes, also not exceeding grant ceiling | Challenge does not outlive parent authority |
+| Recovery access token | Max 2 minutes, also not exceeding grant/session ceiling | Late-issued tokens add no extra time |
+| Completion count | 1 | Success closes authority immediately |
+| Automatic renewal | No | Refreshes and retries do not shift the absolute deadline |
 
-Các giá trị này chỉ giúp minh họa công thức và tình huống biên. Trước khi áp dụng, cần có dữ liệu về thời gian hoàn tất, đánh giá tác động và khả năng thực thi nhất quán tại các dịch vụ.
+These values only help illustrate formulas and edge cases. Before applying them, gather data on completion times, impact assessments, and consistent enforcement capabilities across services.
 
-Một tài khoản quản trị có thể không được phép dùng loại grant này; chính sách có thể yêu cầu kênh xác minh mạnh hơn hoặc quy trình khác. Không nhất thiết phải tạo một dòng thời lượng cho mọi nhóm tài khoản.
+An admin account might not be permitted to use this grant type; policy may require stronger verification channels or a different workflow. One does not have to create a single duration row for every account group.
 
-### 5.3. Đo cửa sổ quyền thực tế
+### 5.3. Measuring the Actual Authority Window
 
-Nếu grant kết thúc lúc 09:10 nhưng session sinh từ nó vẫn truy cập được tới 17:00, thời gian phơi nhiễm không dừng ở mười phút. Cần theo dõi đến thời điểm cuối cùng mọi quyền có nguồn gốc từ grant bị dừng hoặc được thay bằng một quyết định xác thực mới hợp lệ.
+If the grant ends at 09:10 yet a session spawned from it can still access until 17:00, exposure time did not stop at ten minutes. Track until the final point when every privilege originating from the grant ceases or is replaced by a valid fresh authentication decision.
 
-Những quyền bền vững được tạo trong cửa sổ ngắn cũng cần được xét: refresh token, API key, phương tiện xác thực mới hoặc kênh recovery mới. Đó là lý do grant không được cấp quyền tùy ý tạo các tài nguyên này ngoài mục đích đã phê duyệt.
+Persistent entitlements created during the short window must also be accounted for: refresh tokens, API keys, new authenticators, or new recovery channels. That is why grants must not arbitrarily permit creating those resources outside the approved purpose.
 
-## 6. Mô hình dữ liệu và vòng đời của grant
+## 6. Grant Data Model and Lifecycle
 
-### 6.1. Các trường cần lưu
+### 6.1. Fields to Store
 
-| Nhóm | Trường minh họa | Vai trò |
+| Group | Illustrative Fields | Role |
 | --- | --- | --- |
-| Chủ thể | `tenant_id`, `account_id`, `recovery_request_id` | Ràng buộc quyền vào đúng tài khoản và hồ sơ |
-| Định danh quyền | `grant_id`, `token_digest` nếu dùng token opaque | Tra cứu grant; tránh lưu bản rõ bearer token |
-| Phạm vi | `purpose`, `allowed_actions`, `audience` | Giới hạn thao tác và nơi nhận |
-| Nguồn cấp | `proof_reference`, `approval_reference`, `issued_by` | Truy vết cơ sở phát hành |
-| Thời gian | `issued_at`, `not_before`, `absolute_end`, `activated_at` nếu cần | Giữ các mốc có thẩm quyền phía máy chủ |
-| Trạng thái | `state`, `completed_at`, `revoked_at`, `reason_code` | Phân biệt hoàn tất, thu hồi và hết hạn |
-| Nhất quán | `record_version`, `security_version`, `policy_version` | Phát hiện thay đổi giữa các bước |
-| Ràng buộc session | `recovery_session_ref` | Giới hạn quyền vào session được cấp; không phải bằng chứng chống đánh cắp tuyệt đối |
-| Chống lạm dụng | `attempt_count`, giới hạn phát hành theo tài khoản/yêu cầu | Ngăn brute force và tạo grant nối tiếp |
+| Subject | `tenant_id`, `account_id`, `recovery_request_id` | Bind authority to the exact account and case |
+| Authority identifier | `grant_id`, `token_digest` if using opaque token | Look up grant; avoid storing plaintext bearer token |
+| Scope | `purpose`, `allowed_actions`, `audience` | Restrict operations and recipients |
+| Issuance source | `proof_reference`, `approval_reference`, `issued_by` | Trace issuance basis |
+| Timing | `issued_at`, `not_before`, `absolute_end`, `activated_at` if needed | Hold server-authoritative timestamps |
+| State | `state`, `completed_at`, `revoked_at`, `reason_code` | Distinguish completion, revocation, and expiration |
+| Consistency | `record_version`, `security_version`, `policy_version` | Detect changes between steps |
+| Session binding | `recovery_session_ref` | Restrict authority to the issued session; not absolute theft protection |
+| Anti-abuse | `attempt_count`, per-account/request issuance limits | Prevent brute force and chained grant creation |
 
-Thông tin session có thể chứa hạn tuyệt đối và hạn không hoạt động riêng. Tách dữ liệu session khỏi grant giúp thấy rõ đóng grant có tác động gì đến phiên đang sử dụng nó.
+Session data can store its own absolute and idle timeouts. Separating session data from the grant makes it clear what effect closing a grant has on sessions currently using it.
 
-Ví dụ bản ghi nội bộ đã bỏ token và dữ liệu bằng chứng nhạy cảm:
+Example internal record with tokens and sensitive evidence data stripped:
 
 ```json
 {
@@ -218,58 +218,58 @@ Ví dụ bản ghi nội bộ đã bỏ token và dữ liệu bằng chứng nh�
 }
 ```
 
-Trong ví dụ, UTC 02:00 tương ứng 09:00 tại Việt Nam. Dữ liệu lưu bằng một hệ thời gian thống nhất; giao diện có thể hiển thị múi giờ của người dùng.
+In the example, UTC 02:00 corresponds to 09:00 in Vietnam. Store timestamps in a unified time system; the UI can display the user's local timezone.
 
-`purpose` và `allowed_actions` ở đây là từ vựng ứng dụng, không phải claim chuẩn tự được mọi thư viện hiểu. Mỗi API cần ánh xạ rõ thao tác được phép và kiểm tra phía máy chủ.
+`purpose` and `allowed_actions` here are application vocabulary, not standard claims automatically understood by every library. Each API must explicitly map permitted actions and enforce them server-side.
 
-### 6.2. Máy trạng thái
+### 6.2. State Machine
 
 ```mermaid
 stateDiagram-v2
     [*] --> PENDING_PROOF
-    PENDING_PROOF --> ACTIVE: Bằng chứng đạt chính sách, phát hành grant
-    PENDING_PROOF --> REJECTED: Không đủ điều kiện
-    ACTIVE --> COMPLETED: Hoàn tất hợp lệ đúng một lần
-    ACTIVE --> EXPIRED: Đạt hạn tuyệt đối hoặc hạn không hoạt động
-    ACTIVE --> REVOKED: Hủy hoặc có sự kiện an ninh
+    PENDING_PROOF --> ACTIVE: Evidence meets policy, grant issued
+    PENDING_PROOF --> REJECTED: Ineligible
+    ACTIVE --> COMPLETED: Valid completion exactly once
+    ACTIVE --> EXPIRED: Absolute or idle deadline reached
+    ACTIVE --> REVOKED: Cancelled or security event
     COMPLETED --> [*]
     EXPIRED --> [*]
     REVOKED --> [*]
     REJECTED --> [*]
 ```
 
-Đây là máy trạng thái nghiệp vụ gộp hồ sơ và grant. Ở mức lưu trữ, có thể chưa tồn tại grant khi hồ sơ còn `PENDING_PROOF`. Không nên tạo một grant sử dụng được trước rồi hy vọng một trường trạng thái ở hệ thống khác sẽ chặn nó.
+This is a business state machine combining the case and grant. At the storage layer, a grant might not exist yet while the case is `PENDING_PROOF`. Do not create a usable grant upfront and hope a status field in another system blocks it.
 
-Các trạng thái kết thúc không được đổi ngược thành `ACTIVE` chỉ bằng cách sửa thời gian. Nếu chính sách cho phép cấp lại, đó là một quyết định mới có định danh, bằng chứng và audit riêng.
+Terminal states must not be reverted to `ACTIVE` merely by editing timestamps. If policy allows reissuance, that is a new decision with its own identifier, evidence, and audit.
 
-### 6.3. Hết hạn logic khác với cập nhật trạng thái trong cơ sở dữ liệu
+### 6.3. Logical Expiration Differs from Database State Updates
 
-Một bản ghi vẫn có thể ghi `state = ACTIVE` khi đồng hồ đã qua `absolute_end` và tác vụ nền chưa chạy. Bộ kiểm tra quyền phải từ chối dựa trên thời gian, không chờ tác vụ đổi trạng thái thành `EXPIRED`.
+A record may still read `state = ACTIVE` when the clock has passed `absolute_end` and the background job has not run yet. Authorization checkers must reject based on time, not wait for a job to flip the state to `EXPIRED`.
 
-Tương tự, TTL của kho cache chủ yếu hỗ trợ loại bỏ bản ghi đúng lúc hoặc gần đúng lúc. Không dùng việc “key còn tồn tại” làm điều kiện đầy đủ để cho phép thao tác. Bản ghi cần chứa hạn cuối và được kiểm tra theo thời gian có thẩm quyền.
+Similarly, a cache store's TTL primarily helps evict records on time or approximately on time. Do not treat "the key still exists" as a sufficient condition to permit an action. Records must contain an end deadline and be checked against authoritative time.
 
-## 7. Thực thi thời hạn ở điểm quyết định có thẩm quyền
+## 7. Enforcing Deadlines at Authoritative Decision Points
 
-### 7.1. Điều kiện cho phép gồm nhiều thành phần
+### 7.1. Allow Condition Consists of Multiple Components
 
-Một grant chỉ được sử dụng khi tất cả điều kiện liên quan đều đạt:
+A grant may only be used when all relevant conditions pass:
 
 ```text
 allow =
-    đúng tenant, tài khoản, session và yêu cầu
-    AND grant đang hoạt động và chưa bị tiêu thụ
-    AND yêu cầu recovery chưa hủy/đóng
+    exact tenant, account, session, and request
+    AND grant is active and unconsumed
+    AND recovery request is not cancelled/closed
     AND not_before <= trusted_now < effective_end
-    AND thao tác nằm trong allowed_actions
-    AND bằng chứng cần cho bước này hợp lệ và đủ mới
-    AND trạng thái bảo mật và chính sách hiện hành còn cho phép
+    AND action is in allowed_actions
+    AND evidence needed for this step is valid and sufficiently fresh
+    AND current security state and policy still permit
 ```
 
-Thời hạn là một điều kiện bắt buộc, không thay thế các điều kiện còn lại. Token còn thời gian cũng không làm grant đã bị thu hồi trở nên hợp lệ.
+Duration is a mandatory condition, not a replacement for the remaining conditions. An unexpired token also does not make a revoked grant valid.
 
-### 7.2. Pseudocode cho bước hoàn tất
+### 7.2. Pseudocode for the Completion Step
 
-Ví dụ sau minh họa một ranh giới giao dịch cục bộ. Nó không tự cung cấp giao dịch nguyên tử với IdP bên ngoài:
+The following example illustrates a local transaction boundary. It does not automatically provide atomic transactions with an external IdP:
 
 ```text
 function finalizeEnrollment(session, grantId, enrollmentId, requestKey):
@@ -306,33 +306,33 @@ function finalizeEnrollment(session, grantId, enrollmentId, requestKey):
     return completionStatusWithoutReopeningGrant()
 ```
 
-Các hàng và phiên bản liên quan phải được phối hợp sao cho một request khác không thể thu hồi grant hoặc thay chính sách giữa lần kiểm tra và lần thay đổi mà vẫn bị bỏ qua. Cách cụ thể có thể là khóa phù hợp, cập nhật có điều kiện hoặc cơ chế kiểm soát cạnh tranh tương đương.
+Related rows and versions must be coordinated so another request cannot revoke the grant or change policy between check and mutation without being caught. Specifically, this can be locking, conditional updates, or equivalent concurrency control.
 
-Nếu việc xác minh giao thức được thực hiện ngoài giao dịch để tránh giữ khóa lâu, kết quả phải được lưu phía máy chủ, gắn với enrollment và được kiểm tra lại về trạng thái, mục đích, thời hạn và quyền sử dụng trong giao dịch. Không tin một cờ `verified` do client gửi.
+If protocol verification runs outside the transaction to avoid holding locks long, the result must be stored server-side, bound to the enrollment, and re-checked for state, purpose, expiration, and usage rights inside the transaction. Do not trust a `verified` flag sent by the client.
 
-### 7.3. Chọn rõ mốc được dùng để xét hạn
+### 7.3. Explicitly Choosing the Timestamp Used for Expiration Checks
 
-Giả sử request tới API lúc 09:09:59 nhưng chờ khóa cơ sở dữ liệu đến 09:10:02, trong khi grant hết hạn lúc 09:10. Nếu chỉ lấy giờ ở middleware đầu request, thao tác có thể được cho phép sai.
+Suppose a request arrives at the API at 09:09:59 yet waits for a database lock until 09:10:02, while the grant expires at 09:10. If time is captured only in middleware at the start of the request, the operation could be wrongly allowed.
 
-Trong thiết kế này, mốc xét quyền là **thời điểm quyết định nhạy cảm được tuần tự hóa cùng thay đổi trạng thái**, sau những bước chờ liên quan. Điều kiện thời gian và việc tiêu thụ quyền phải được phối hợp với nhau. Không lấy timestamp từ client hoặc từ đầu request rồi tái sử dụng sau một lần chờ dài.
+In this design, the authorization check timestamp is **when the sensitive decision is serialized alongside the state change**, after relevant waits. The time condition and authority consumption must be coordinated together. Do not grab a timestamp from the client or the start of the request and reuse it after a long wait.
 
-Cần hiểu semantics của nguồn thời gian được chọn. Có hệ thống cơ sở dữ liệu cung cấp giá trị thời gian cố định từ đầu giao dịch; nếu dùng giá trị đó sau khi chờ lâu, nó có thể không phản ánh thời điểm quyết định. Triển khai phải chọn cách lấy giờ phù hợp và có giới hạn thời gian xử lý.
+Understand the semantics of the chosen time source. Some database systems provide a fixed timestamp from the start of the transaction; if used after a long lock wait, it might not reflect the decision point. Implementations must pick an appropriate time source and bound processing time.
 
-Một quyết định hợp lệ đã được thực hiện trước hạn có thể có response về tới người dùng sau hạn. Thời điểm nhận response không làm quyết định trước đó hết hiệu lực. Ngược lại, chỉ nhận request trước hạn không giữ chỗ quyền cho công việc nhạy cảm sẽ diễn ra sau hạn.
+A valid decision executed before the deadline may have its response reach the user after the deadline. Response arrival time does not invalidate an earlier decision. Conversely, merely receiving a request before the deadline does not reserve authority for sensitive work happening after the deadline.
 
-### 7.4. Dùng thời gian phía máy chủ một cách nhất quán
+### 7.4. Using Server Time Consistently
 
-Lưu các mốc dưới dạng instant thống nhất, tránh cộng trừ trên chuỗi giờ địa phương. Thay múi giờ, chuyển giờ mùa hè hoặc sửa đồng hồ trên điện thoại không được thay đổi hạn của grant.
+Store timestamps as unified instants, avoiding arithmetic on local time strings. Timezone changes, daylight saving transitions, or editing a phone's clock must not alter grant expiration.
 
-Đồng hồ đơn điệu có ích để đo thời gian xử lý trong một tiến trình, nhưng không tự thay thế timestamp bền vững dùng qua nhiều máy và sau restart. Hệ thống phân tán cần nguồn giờ đáng tin cậy, giám sát độ lệch và chính sách khi không thể bảo đảm độ mới của thời gian.
+Monotonic clocks are useful for measuring elapsed duration within one process, yet cannot replace durable timestamps across multiple machines and restarts. Distributed systems need reliable time sources, skew monitoring, and policies when time freshness cannot be guaranteed.
 
-Nếu đồng hồ có thể lùi đáng kể hoặc một node lệch quá mức cho phép, không được âm thầm làm quyền sống lại. Có thể ngừng cấp/quyết định quyền recovery trên node đó và chuyển sang thành phần có thẩm quyền. Khi hệ thống không thể kiểm tra điều kiện hết hạn, bước nhạy cảm phải bị từ chối thay vì mặc định cho qua.
+If clocks can jump backward significantly or a node drifts beyond tolerances, do not silently resurrect expired authority. Issuing or deciding recovery authority on that node can be halted and routed to an authoritative component. When the system cannot verify expiration conditions, sensitive steps must be denied rather than allowed by default.
 
-## 8. Session, token và dịch vụ khác không được vượt quyền mẹ
+## 8. Sessions, Tokens, and Other Services Must Not Exceed Parent Authority
 
-### 8.1. Kế thừa trần thời gian
+### 8.1. Inheriting Time Ceilings
 
-Một challenge hoặc token con không được có hạn cấp quyền vượt mốc của quyền mẹ:
+A child challenge or token must not have an authorization deadline exceeding the parent authority's boundary:
 
 ```text
 child_end = min(
@@ -342,227 +342,227 @@ child_end = min(
 )
 ```
 
-Hạn không hoạt động có thể thay đổi khi có hoạt động hợp lệ; dịch vụ vẫn cần kiểm tra hạn hiện hành. Chỉ chép hạn tuyệt đối vào token không thực thi được hạn không hoạt động hoặc thu hồi sớm.
+Idle timeouts may shift upon valid activity; services still need to check the current deadline. Simply copying the absolute deadline into a token does not enforce idle timeouts or early revocation.
 
-Nếu grant kết thúc lúc 09:10, phát hành token lúc 09:09 với cấu hình hai phút thì hạn token không được trở thành 09:11. Mốc cuối phải bị chặn ở 09:10, và token còn có thể bị từ chối sớm hơn vì trạng thái session/grant.
+If a grant ends at 09:10, issuing a token at 09:09 with a two-minute configuration must not set the token's deadline to 09:11. The end point must be capped at 09:10, and the token can still be rejected earlier due to session/grant state.
 
-### 8.2. JWT không tự biết grant đã bị đóng
+### 8.2. JWTs Do Not Automatically Know a Grant Was Closed
 
-RFC 7519 quy định ý nghĩa của `exp` và cho phép khoảng dung sai nhỏ để xử lý lệch đồng hồ. Dung sai không phải cơ chế gia hạn nghiệp vụ. Xem [RFC 7519, mục 4.1.4](https://www.rfc-editor.org/rfc/rfc7519.html#section-4.1.4).
+RFC 7519 defines the meaning of `exp` and permits small leeway to account for clock skew. Leeway is not a business extension mechanism. See [RFC 7519, Section 4.1.4](https://www.rfc-editor.org/rfc/rfc7519.html#section-4.1.4).
 
-Trong thiết kế có mốc dừng cứng cho recovery, bộ kiểm tra có thẩm quyền vẫn phải xét `absolute_end` và trạng thái grant. Không dùng cấu hình dung sai chung của thư viện để cho phép bước hoàn tất sau mốc đó.
+In designs with a hard stop for recovery, authoritative checkers must still evaluate `absolute_end` and grant state. Do not use a library's global leeway configuration to permit completion steps past that boundary.
 
-Chữ ký JWT hợp lệ chỉ cho biết token đáp ứng kiểm tra mật mã tương ứng; còn phải kiểm tra issuer, audience, mục đích, thời gian và điều kiện cấp quyền. Một API nghiệp vụ không được nhận token recovery chỉ vì nó được ký bằng cùng khóa với token đăng nhập.
+A valid JWT signature only indicates the token passed the corresponding cryptographic check; issuer, audience, purpose, timing, and issuance conditions must still be verified. A business API must not accept a recovery token merely because it is signed with the same key as sign-in tokens.
 
-Token tự chứa được xác minh hoàn toàn ngoại tuyến không nhận biết ngay việc grant bị hủy hoặc hoàn tất. Nếu cần dừng quyền tức thời, nơi chấp nhận phải kiểm tra trạng thái có thẩm quyền hoặc sử dụng cơ chế thu hồi tương đương. Token ngắn hạn đơn thuần chỉ giảm khoảng trễ, không biến nó thành bằng không.
+Self-contained tokens verified completely offline do not immediately know a grant was cancelled or completed. If immediate termination is needed, acceptors must check authoritative state or use an equivalent revocation mechanism. Short token lifetimes alone only shrink the lag window; they do not reduce it to zero.
 
-### 8.3. Cache và độ trễ thu hồi
+### 8.3. Caches and Revocation Latency
 
-Trong OAuth, introspection là một cơ chế để resource server hỏi trạng thái token; RFC 7662 lưu ý việc cache kết quả có thể tạo khoảng thời gian chấp nhận token đã bị thu hồi. Xem [RFC 7662, Security Considerations](https://www.rfc-editor.org/rfc/rfc7662.html#section-4).
+In OAuth, introspection is a mechanism for resource servers to query token status; RFC 7662 notes that caching results can create a window where revoked tokens are still accepted. See [RFC 7662, Security Considerations](https://www.rfc-editor.org/rfc/rfc7662.html#section-4).
 
-Nếu dịch vụ cache quyết định `allow`, hạn cache không được vượt hạn grant/token. Đối với bước hoàn tất đăng ký, có thể cần đọc trạng thái hiện tại tại nơi có thẩm quyền thay vì chấp nhận một quyết định `allow` cũ.
+If a service caches `allow` decisions, cache TTL must not exceed the grant/token deadline. For the enrollment completion step, reading current state from the authoritative source may be necessary rather than accepting a stale `allow` decision.
 
-Đây là hai yêu cầu khác nhau:
+These are two distinct requirements:
 
-- **Không chấp nhận sau hạn tuyệt đối:** cần xét thời gian và hạn cuối tại nơi quyết định.
-- **Không chấp nhận sau thu hồi sớm:** cần trạng thái đủ mới hoặc cơ chế vô hiệu hóa đồng bộ thích hợp.
+- **Do not accept past absolute deadline:** requires evaluating time and end boundary at the decision point.
+- **Do not accept past early revocation:** requires sufficiently fresh state or an appropriate synchronous invalidation mechanism.
 
-Pub/sub hoặc sự kiện hỗ trợ giảm độ trễ, nhưng không tự bảo đảm mọi consumer luôn nhận sự kiện đúng lúc. Phải xác định hành vi khi mất kết nối, cache lỗi hoặc nguồn trạng thái không truy cập được.
+Pub/sub or events help reduce latency, yet do not guarantee every consumer receives events on time. Define behavior when connections drop, caches fail, or the state source is unreachable.
 
-### 8.4. Kiểm soát mọi đường sử dụng quyền
+### 8.4. Controlling Every Path Using Authority
 
 ```mermaid
 flowchart LR
-    G[Grant recovery có hạn] --> S[Session recovery giới hạn]
-    S --> E[API đăng ký MFA]
-    S --> T[Token recovery có audience riêng]
-    T --> D[Dịch vụ được phép nhận]
-    E --> C[Kiểm tra lại grant tại bước hoàn tất]
+    G[Bounded recovery grant] --> S[Restricted recovery session]
+    S --> E[MFA enrollment API]
+    S --> T[Recovery token with distinct audience]
+    T --> D[Permitted receiving service]
+    E --> C[Re-check grant at completion step]
     D --> C
-    C --> F[Hoàn tất một lần và đóng quyền]
+    C --> F[Complete once and close authority]
 ```
 
-Kiểm tra không chỉ áp dụng trên màn hình web. API di động, kết nối thời gian dài và công việc nền cũng cần giữ thông tin về nguồn quyền. Một kết nối được mở trước hạn không được tiếp tục gửi lệnh nhạy cảm vô thời hạn; mỗi thông điệp liên quan phải được cấp quyền theo chính sách hiện tại.
+Checks apply beyond web screens. Mobile APIs, long-lived connections, and background jobs also need to preserve authority source information. A connection opened before the deadline must not keep sending sensitive commands indefinitely; each relevant message must be authorized under current policy.
 
-## 9. Gia hạn, phát hành lại và retry
+## 9. Renewal, Reissuance, and Retries
 
-### 9.1. Hoạt động không tạo lại hạn tuyệt đối
+### 9.1. Activity Does Not Recreate the Absolute Deadline
 
-Những sự kiện sau không được tự đặt lại `issued_at` hoặc `absolute_end`:
+The following events must not reset `issued_at` or `absolute_end`:
 
-- Tải lại trang hay đổi tab.
-- Polling trạng thái, heartbeat hoặc gọi API đọc thông tin.
-- Refresh access token hoặc xoay session ID.
-- Gửi lại cùng một request vì mạng chậm.
-- Phát hành challenge mới sau một lần nhập sai trong giới hạn cho phép.
+- Reloading the page or switching tabs.
+- Status polling, heartbeats, or read-only info API calls.
+- Refreshing an access token or rotating a session ID.
+- Resending the same request due to slow network.
+- Issuing a new challenge after a wrong entry within allowed limits.
 
-Nếu challenge cần được cấp lại, hạn challenge mới vẫn không vượt hạn grant. Việc nhập sai còn phải chịu giới hạn số lần thử và chính sách chống lạm dụng, không chỉ chịu timeout.
+If a challenge must be reissued, the new challenge's deadline still cannot exceed the grant's deadline. Wrong entries must also be subject to attempt limits and anti-abuse policy, not just timeouts.
 
-### 9.2. Cấp lại phải là một quyết định mới
+### 9.2. Reissuance Must Be a New Decision
 
-Nếu hết thời gian trước khi người hợp lệ hoàn tất, ứng dụng có thể cho bắt đầu lại theo chính sách. Quy trình đó cần xác định bằng chứng nào phải kiểm tra lại, bằng chứng nào còn đủ mới, và có cần đánh giá rủi ro hoặc phê duyệt mới không.
+If time runs out before a legitimate user completes, the application may allow starting over per policy. That workflow must specify which evidence must be re-verified, which evidence remains sufficiently fresh, and whether a new risk evaluation or approval is needed.
 
-Trong mô hình minh họa, chỉ một grant đang hoạt động cho cùng mục đích và yêu cầu. Khi phát hành grant thay thế, đóng grant trước và các session phụ thuộc theo một quy trình nhất quán. Không để hai cửa sổ quyền chồng nhau ngoài ý muốn.
+In the illustrative model, only one active grant exists for the same purpose and request. When issuing a replacement grant, close the prior grant and dependent sessions via a consistent procedure. Do not allow two authority windows to overlap unintentionally.
 
-Giới hạn tần suất phải tính theo tài khoản, hồ sơ và nguồn phù hợp; không chỉ đếm theo `grant_id`. Nếu mỗi lần hết hạn đều được tự tạo grant mới vô điều kiện, hệ thống đã biến nhiều cửa sổ ngắn thành một ngoại lệ không có điểm dừng.
+Rate limits must be tracked per account, case, and appropriate source; do not count solely by `grant_id`. If every expiration unconditionally spawns a new grant, the system turns multiple short windows into an unbounded exception.
 
-### 9.3. Idempotency không đồng nghĩa phát hành lại quyền
+### 9.3. Idempotency Does Not Mean Reissuing Authority
 
-Hai request retry có cùng khóa idempotency có thể nhận cùng kết quả nghiệp vụ, nhưng không được nhận một grant mới có hạn dài hơn. Kết quả idempotency cần gắn với tài khoản, hành động và nội dung thích hợp để tránh dùng nhầm giữa người dùng hoặc giao dịch.
+Two retry requests with the same idempotency key may receive the same business outcome, yet must not receive a new grant with a longer deadline. Idempotency results must bind to account, action, and appropriate payload to prevent misuse across users or transactions.
 
-Nếu bước hoàn tất đã thành công và response bị mất, retry sau hạn có thể trả trạng thái đã hoàn tất qua kênh kiểm tra trạng thái được cấp quyền riêng. Nó không được thực hiện enrollment lần thứ hai, khôi phục bearer token cũ hoặc mở lại grant đã đóng.
+If the completion step succeeded and the response was lost, a retry after the deadline can return the completed status via a separately authorized status-check channel. It must not run enrollment a second time, restore an old bearer token, or reopen a closed grant.
 
-“Dùng một lần” cũng cần được định nghĩa rõ. Một session enrollment có thể cần nhiều HTTP request; chỉ có thao tác hoàn tất được tiêu thụ đúng một lần. Đừng tiêu thụ grant ở lần tải giao diện đầu tiên rồi buộc người dùng xin bypass mới cho từng bước.
+"Single-use" also needs a clear definition. An enrollment session may need multiple HTTP requests; only the completion operation is consumed once. Do not consume the grant on the first page load and force the user to request a new bypass for every step.
 
-## 10. Ví dụ theo dòng thời gian
+## 10. Timeline Example
 
-### 10.1. Giả định
+### 10.1. Assumptions
 
-Người dùng U123 mất điện thoại có ứng dụng TOTP. Quy trình RC42 đã kiểm tra bằng chứng recovery đạt chính sách. Máy chủ cấp grant BG42 lúc 09:00 giờ Việt Nam, với các giới hạn minh họa ở mục 5:
+User U123 lost their phone containing a TOTP app. Workflow RC42 verified recovery evidence meeting policy. The server issues grant BG42 at 09:00 Vietnam time, with the illustrative limits from Section 5:
 
-- Kết thúc tuyệt đối lúc 09:10.
-- Hết phiên nếu không có hoạt động hợp lệ trong ba phút.
-- Chỉ cho đăng ký và hoàn tất một phương tiện thay thế.
-- Token/challenge con không vượt hạn của grant.
+- Absolute end at 09:10.
+- Session expires if no valid activity for three minutes.
+- Only allows enrolling and completing one replacement authenticator.
+- Child tokens/challenges do not exceed the grant's deadline.
 
-Việc mất điện thoại không tự làm mật khẩu đủ để cấp BG42. Giả định bằng chứng đạt chính sách là một điều kiện đầu vào của ví dụ, không phải bước được phép bỏ qua.
+Losing a phone does not make a password sufficient to issue BG42. Assuming evidence meets policy is an input precondition of the example, not a skippable step.
 
-### 10.2. Một chuỗi hoạt động hợp lệ
+### 10.2. A Valid Activity Sequence
 
-| Thời điểm | Sự kiện | Hạn không hoạt động sau xử lý | Hạn tuyệt đối |
+| Time | Event | Idle Deadline After Processing | Absolute Deadline |
 | --- | --- | --- | --- |
-| 09:00 | Phát hành grant và session recovery | 09:03 | 09:10 |
-| 09:02 | Bắt đầu enrollment hợp lệ | 09:05 | 09:10 |
-| 09:04 | Thực hiện bước enrollment hợp lệ | 09:07 | 09:10 |
-| 09:06 | Tiếp tục bước xác minh được cho phép | 09:09 | 09:10 |
-| 09:08 | Hoạt động hợp lệ tiếp theo | Không muộn hơn 09:10 | 09:10 |
+| 09:00 | Grant and recovery session issued | 09:03 | 09:10 |
+| 09:02 | Valid enrollment started | 09:05 | 09:10 |
+| 09:04 | Valid enrollment step performed | 09:07 | 09:10 |
+| 09:06 | Permitted verification step continued | 09:09 | 09:10 |
+| 09:08 | Next valid activity | No later than 09:10 | 09:10 |
 
-Nếu một token con có thời lượng cấu hình hai phút được cấp lúc 09:08:30, hạn của nó bị chặn ở 09:10, thay vì 09:10:30. Nếu thao tác lúc 09:08 chỉ là polling nền không được tính hoạt động, hạn không hoạt động không tự đổi theo bảng; bảng giả định đó là một hoạt động được chính sách chấp nhận.
+If a child token with a configured two-minute lifetime is issued at 09:08:30, its deadline is capped at 09:10, rather than 09:10:30. If the operation at 09:08 were merely background polling not counted as activity, the idle deadline would not shift per the table; the table assumes it is a policy-accepted activity.
 
-### 10.3. Các kết cục độc lập của ví dụ
+### 10.3. Independent Outcomes of the Example
 
-**Nhánh A — hoàn tất sớm:** lúc 09:09, hệ thống kiểm tra lại mọi điều kiện, kích hoạt binding mới và chuyển BG42 sang `COMPLETED` trong giao dịch hợp lệ. Quyền bypass kết thúc ngay lúc hoàn tất, không tiếp tục tồn tại đến 09:10. Muốn truy cập nghiệp vụ, người dùng cần đi qua bước xác thực và cấp session thông thường theo chính sách sau recovery.
+**Branch A — early completion:** at 09:09, the system re-checks all conditions, activates the new binding, and transitions BG42 to `COMPLETED` in a valid transaction. Bypass authority ends immediately upon completion, rather than persisting until 09:10. To access business features, the user must go through authentication and normal session issuance per post-recovery policy.
 
-**Nhánh B — hết hạn:** người dùng chưa hoàn tất khi tới 09:10. Một request lúc 09:10 bị từ chối dù bản ghi chưa được tác vụ nền chuyển sang `EXPIRED`. Đến 09:12 tác vụ dọn dữ liệu mới chạy cũng không tạo thêm hai phút quyền.
+**Branch B — expiration:** the user has not completed by 09:10. A request at 09:10 is rejected even if the record has not yet been transitioned to `EXPIRED` by a background job. A cleanup job running at 09:12 does not create two extra minutes of authority.
 
-**Nhánh C — request vượt ranh giới thời gian:** request đến lúc 09:09:59 nhưng chờ một tài nguyên đến 09:10:02 mới quyết định thay đổi. Bước hoàn tất bị từ chối vì điều kiện thời gian được kiểm tra tại điểm quyết định có thẩm quyền, không phải chỉ ở lúc nhận request.
+**Branch C — request crossing the time boundary:** a request arrives at 09:09:59 yet waits on a resource until 09:10:02 before deciding changes. Completion is rejected because the time condition is checked at the authoritative decision point, not solely when receiving the request.
 
-**Nhánh D — bỏ dở sớm:** với một lịch sử khác, người dùng chỉ hoạt động đến 09:04 rồi dừng. Session kết thúc lúc 09:07 vì không hoạt động. Mốc tuyệt đối 09:10 không bảo đảm họ vẫn được dùng quyền đến 09:10.
+**Branch D — early abandonment:** in a different history, the user is only active until 09:04 and stops. The session ends at 09:07 due to inactivity. The 09:10 absolute boundary does not guarantee they can keep using authority until 09:10.
 
-### 10.4. Hoàn tất enrollment chưa phải đăng nhập thông thường
+### 10.4. Completing Enrollment Is Not Normal Sign-In
 
-Xác minh một mã từ TOTP mới hoặc một kết quả WebAuthn mới cho biết người đang thao tác kiểm soát phương tiện mới tương ứng. Nó không tự chứng minh quy trình recovery ban đầu đã xác minh đúng chủ tài khoản; điều kiện cấp quyền recovery vẫn phải hợp lệ ở bước hoàn tất.
+Verifying a code from the new TOTP or a fresh WebAuthn output shows the operator controls that new authenticator. It does not prove the initial recovery workflow verified the right account owner; recovery authorization conditions must still hold at completion.
 
-Sau khi đăng ký hợp lệ, nên đóng session recovery và yêu cầu một quyết định xác thực mới đáp ứng chính sách thông thường, với định danh session mới khi cấp phiên. Những hạn chế sau recovery, nếu có, vẫn được kiểm tra độc lập. Không chỉ sửa `session.type` từ `RECOVERY` thành `NORMAL` và giữ nguyên mọi quyền cũ.
+After valid enrollment, close the recovery session and require a fresh authentication decision meeting normal policy, with a new session ID when issuing the session. Post-recovery restrictions, if any, are still checked independently. Do not merely change `session.type` from `RECOVERY` to `NORMAL` and retain all old privileges.
 
-## 11. Hết hạn, hủy và công việc dở dang
+## 11. Expiration, Cancellation, and Incomplete Work
 
-### 11.1. Hết hạn phải tạo trạng thái an toàn
+### 11.1. Expiration Must Leave a Safe State
 
-Khi bypass kết thúc mà enrollment chưa hoàn tất:
+When bypass ends before enrollment completes:
 
-- Grant không còn được sử dụng để cấp quyền thao tác.
-- Session recovery và token phụ thuộc không tiếp tục có quyền recovery.
-- Challenge hoặc giao dịch đăng ký chưa hoàn tất không được tự kích hoạt credential sau đó.
-- Dữ liệu tạm được xử lý theo chính sách lưu giữ và dọn dẹp phù hợp với loại authenticator.
-- Hồ sơ vẫn có thể giữ tiến độ không nhạy cảm để hướng dẫn người dùng bắt đầu lại qua bước được kiểm soát.
+- The grant can no longer be used to authorize operations.
+- The recovery session and dependent tokens no longer carry recovery authority.
+- Incomplete challenges or enrollment transactions cannot activate credentials later.
+- Temporary data is handled per retention and cleanup policies suited to the authenticator type.
+- The case may retain non-sensitive progress to guide the user to restart via a controlled step.
 
-Nếu đã tạo TOTP seed nhưng chưa hoàn tất đăng ký, không coi seed đó là binding đang hoạt động. Sau hết hạn, quy trình mới cần quyết định có thể tái sử dụng dữ liệu nào an toàn; mặc định không tiếp tục một giao dịch mật mã đã bị vô hiệu chỉ để tiết kiệm thao tác.
+If a TOTP seed was generated yet enrollment did not complete, do not treat that seed as an active binding. After expiration, a new workflow must decide what data can be safely reused; by default, do not resume an invalidated cryptographic transaction just to save clicks.
 
-Không tự khôi phục credential cũ đã bị thu hồi vì nghi lộ chỉ để người dùng đỡ bị khóa. Trạng thái credential và trạng thái ngoại lệ là hai vấn đề riêng: hết bypass phải chấm dứt ngoại lệ, còn việc phục hồi quyền truy cập cần tiếp tục theo chính sách recovery.
+Do not automatically restore an old credential revoked for suspected exposure just to keep the user from being locked out. Credential state and exception state are two separate issues: bypass expiration ends the exception, while restoring access continues under recovery policy.
 
-### 11.2. Không dựa vào tác vụ “bật MFA lại”
+### 11.2. Do Not Rely on a "Re-Enable MFA" Job
 
-Mẫu triển khai sau có khoảng hở:
-
-```text
-Khi bắt đầu: cập nhật mfa_enabled = false
-Sau 10 phút: cron cập nhật mfa_enabled = true
-```
-
-Nếu cron lỗi, trạng thái yếu hơn có thể tồn tại lâu hơn dự kiến. Nếu đăng nhập trong khoảng đó tạo session dài hạn, bật lại MFA cũng chưa chắc làm session hết hiệu lực.
-
-Thiết kế grant có hạn tránh phụ thuộc này: chính sách MFA thông thường vẫn tồn tại, và mỗi thao tác recovery chỉ được phép khi grant còn hợp lệ. Nếu hệ thống cũ bắt buộc dùng ngoại lệ ở mức tài khoản, mọi nơi đánh giá ngoại lệ phải xét mốc kết thúc có thẩm quyền; một boolean cùng tác vụ phục hồi chạy sau là chưa đủ.
-
-### 11.3. Queue, callback và IdP bên ngoài
-
-Một công việc được đưa vào queue lúc grant còn hạn chưa có nghĩa được phép kích hoạt MFA nhiều phút sau khi grant hết hạn. Job phải mang tham chiếu giao dịch và kiểm tra lại quyền tại bước có tác động bảo mật. Tùy quy trình, có thể lưu kết quả xác minh để người dùng tiếp tục sau khi đạt một quyết định recovery mới, nhưng không âm thầm kích hoạt bằng quyền cũ.
-
-Callback từ IdP cũng cần gắn với đúng enrollment, yêu cầu, trạng thái và quyền sử dụng. Callback đến muộn không tự được kéo dài BG42.
-
-Khi thay đổi credential thực sự diễn ra ở IdP, một transaction của ứng dụng không thể tự bảo đảm nguyên tử với transaction ở IdP. Cần thiết kế điểm mà IdP thực thi quyền có hạn, cơ chế điều phối và đối soát trạng thái, cùng hành động xử lý khi hai bên không nhất quán. Không được báo “đã hủy đăng ký” nếu credential đã hoạt động ở nguồn ngoài mà chưa được vô hiệu hóa.
-
-Nếu nhà cung cấp chỉ hỗ trợ ngoại lệ MFA ở phạm vi rộng hoặc không thực thi được giới hạn cần thiết, ứng dụng phải xét lại khả năng dùng cơ chế đó cho luồng này. Một bộ đếm thời gian trên trang web không thể bổ sung bảo đảm mà nơi cấp quyền thực sự không hỗ trợ.
-
-### 11.4. Sự kiện chấm dứt sớm
-
-Ngoài timeout, có thể cần đóng quyền khi người dùng hủy, phát hiện chiếm tài khoản, hồ sơ recovery bị bác bỏ hoặc chính sách yêu cầu đánh giá lại sau một thay đổi bảo mật. Đóng sớm phải phối hợp với những session, token và job phụ thuộc.
-
-Không cho phép một người chưa được xác minh liên tục hủy hoặc cấp lại grant của nạn nhân. Các thao tác hủy, báo gian lận và yêu cầu bắt đầu lại đều cần được thiết kế để giảm cả chiếm đoạt lẫn từ chối dịch vụ.
-
-## 12. Trải nghiệm người dùng và quy trình hỗ trợ
-
-### 12.1. Thông báo đúng về quyền và thời hạn
-
-Giao diện recovery có thể hiển thị:
+The following implementation pattern has a gap:
 
 ```text
-Bạn có quyền đăng ký lại phương tiện xác thực cho yêu cầu này.
-Quyền kết thúc muộn nhất lúc 09:10 hôm nay (giờ Việt Nam).
-Phiên cũng có thể kết thúc sớm nếu không có hoạt động trong 3 phút.
-
-Hãy chuẩn bị thiết bị mới trước khi tiếp tục.
-Nếu hết thời gian, bạn sẽ được hướng dẫn kiểm tra điều kiện để bắt đầu lại.
+On start: update mfa_enabled = false
+After 10 minutes: cron updates mfa_enabled = true
 ```
 
-Máy chủ trả mốc kết thúc và thông tin giờ cần thiết để giao diện tính phần thời gian còn lại. Đồng hồ phía client không quyết định quyền. Khi server báo hết hạn, giao diện phải ngừng trình bày thao tác như vẫn có thể thực hiện dù bộ đếm cục bộ còn vài giây.
+If the cron job fails, the weaker state can persist longer than intended. If sign-in during that window creates a long-lived session, re-enabling MFA may not invalidate that session either.
 
-Cho cảnh báo sắp hết hạn ở thời điểm hữu ích, nhưng không tự thêm “thời gian ân hạn” sau khi người dùng đã được thông báo mốc kết thúc. Nếu chính sách cần một khoảng dự phòng cho thao tác, hãy tính nó vào thời lượng được cấp và thực thi nhất quán.
+The expiring-grant design avoids this dependency: normal MFA policy remains intact, and each recovery operation is only allowed while the grant is valid. If a legacy system forces an account-level exception, every place evaluating the exception must check the authoritative end time; a boolean plus a delayed restore job is insufficient.
 
-### 12.2. Không ép người dùng làm nhanh bằng cách giảm chất lượng xác minh
+### 11.3. Queues, Callbacks, and External IdPs
 
-Người dùng cần đọc và xác nhận đúng thao tác đang thực hiện. Một cửa sổ quá ngắn có thể làm tăng việc xin hỗ trợ và khuyến khích nhân viên tạo ngoại lệ ngoài quy trình. Có thể cải thiện bằng hướng dẫn chuẩn bị trước khi cấp grant, giảm bước thừa hoặc sửa độ trễ hệ thống.
+A job enqueued while a grant was valid does not mean it is allowed to activate MFA minutes after the grant expired. Jobs must carry transaction references and re-check authority at the security-impacting step. Depending on the workflow, verification results may be saved for the user to continue after obtaining a new recovery decision, without silently activating on old authority.
 
-Không vì gần hết hạn mà bỏ xác minh phương tiện mới, yêu cầu họ gửi seed/QR cho nhân viên hỗ trợ hoặc tắt kiểm tra rủi ro. Thời gian hoàn tất nên được đo từ khi thực sự cấp quyền, tách khỏi thời gian chờ hỗ trợ trước đó.
+Callbacks from an IdP must also bind to the right enrollment, request, state, and usage authority. A late-arriving callback does not automatically extend BG42.
 
-### 12.3. Nhân viên hỗ trợ không được tùy ý sửa hạn cuối
+When credential changes actually occur at an IdP, an application transaction cannot guarantee atomicity with the IdP's transaction. Design where the IdP enforces bounded authority, coordination and state reconciliation mechanisms, and handling when the two sides diverge. Do not report "registration cancelled" if the credential already became active externally without being invalidated.
 
-Nếu nhân viên có quyền phát hành grant, hệ thống cần giới hạn loại grant, phạm vi tài khoản, trần thời lượng và điều kiện phê duyệt. Tài khoản nhạy cảm có thể cần kiểm soát bổ sung theo chính sách.
+If a provider only supports broad MFA exemptions or cannot enforce required limits, the application must reconsider using that mechanism for this flow. A countdown timer on a web page cannot supply guarantees the actual authority issuer does not support.
 
-Mỗi quyết định cấp lại phải có mã lý do và cơ sở xác minh. Không cung cấp thao tác tùy ý “thêm một ngày” vào grant đang hoạt động mà không đánh giá lại. Một hồ sơ hỗ trợ vẫn đang mở không tự kéo dài quyền đã cấp.
+### 11.4. Early Termination Events
 
-Thông báo về sự kiện recovery nên đi qua kênh đã được thiết lập và phù hợp với tình huống. Không đặt bearer token, mã bypass hoặc nội dung nhạy cảm vào log, thông báo hỗ trợ hay URL có nguy cơ bị ghi lại ngoài ý muốn.
+Besides timeouts, authority may need to close when the user cancels, account takeover is detected, the recovery case is rejected, or policy requires re-evaluation after a security change. Early closure must coordinate with dependent sessions, tokens, and jobs.
 
-## 13. Sai lầm và dữ liệu cần quan sát
+Do not allow an unverified person to repeatedly cancel or reissue a victim's grants. Cancellation, fraud reporting, and restart requests must all be designed to reduce both takeover and denial of service.
 
-### 13.1. Những lỗi làm thời hạn mất hiệu lực
+## 12. User Experience and Support Workflows
 
-| Sai lầm | Hậu quả | Cách xử lý trong thiết kế |
+### 12.1. Accurate Notices About Authority and Deadlines
+
+The recovery UI can display:
+
+```text
+You have permission to re-enroll an authenticator for this request.
+Permission ends at 09:10 today (Vietnam time) at the latest.
+The session may also end early after 3 minutes of inactivity.
+
+Please prepare your new device before continuing.
+If time runs out, you will be guided to check eligibility to restart.
+```
+
+The server returns the end timestamp and necessary time metadata for the UI to compute remaining time. Client clocks do not decide authority. When the server reports expiration, the UI must stop presenting actions as usable even if a local timer shows a few seconds left.
+
+Provide expiry warnings at helpful times, without adding an automatic "grace period" after informing the user of the end time. If policy needs a buffer for operations, factor it into the granted duration and enforce it consistently.
+
+### 12.2. Do Not Force Users to Rush by Cutting Verification Quality
+
+Users need to read and confirm the exact operation being performed. An overly short window can drive up support tickets and encourage staff to grant out-of-band exceptions. Improve this with preparation guidance before issuing the grant, cutting redundant steps, or fixing system latency.
+
+Do not skip verifying the new authenticator, ask users to send seeds/QR codes to support, or turn off risk checks because expiration is near. Completion time should be measured from when authority is actually granted, separate from prior support wait times.
+
+### 12.3. Support Staff Must Not Arbitrarily Edit Deadlines
+
+If staff have permission to issue grants, the system must restrict grant types, account scope, duration ceilings, and approval conditions. Sensitive accounts may require additional controls per policy.
+
+Each reissuance decision must have a reason code and verification basis. Do not provide an arbitrary "add one day" action on an active grant without re-evaluation. An open support ticket does not automatically extend granted authority.
+
+Notifications of recovery events should travel through established channels suited to the situation. Do not place bearer tokens, bypass codes, or sensitive details in logs, support notices, or URLs at risk of unintended capture.
+
+## 13. Mistakes and Operational Data to Observe
+
+### 13.1. Mistakes That Invalidate Time Limits
+
+| Mistake | Consequence | Fix in Design |
 | --- | --- | --- |
-| Chỉ dùng đồng hồ đếm ngược trên giao diện | Client có thể tiếp tục gọi API sau khi trang hết giờ | Kiểm tra thời gian phía máy chủ ở mọi thao tác liên quan |
-| Dùng sliding timeout mà không có trần tuyệt đối | Gửi request liên tục giữ quyền mãi | Giữ hạn tuyệt đối không đổi |
-| Tính lại hạn từ lần refresh | Token mới nối dài cửa sổ bypass | Mọi quyền con kế thừa trần của grant |
-| Chỉ kiểm tra quyền lúc mở trang | Request hoàn tất muộn vẫn có thể đổi MFA | Kiểm tra lại tại điểm quyết định nhạy cảm |
-| Chờ TTL hoặc cron xóa bản ghi mới chặn | Quyền sống thêm khi dọn dữ liệu chậm | Tách hết hạn logic khỏi dọn dữ liệu |
-| Dùng cache `allow` quá lâu | Thu hồi hoặc hết hạn chưa được phản ánh | Ràng buộc hạn cache và kiểm tra nguồn có thẩm quyền khi cần |
-| Coi grant đã hoàn tất là vẫn còn hạn để dùng lại | Có thể đăng ký thêm phương tiện ngoài quyết định ban đầu | Tiêu thụ đúng một lần và đóng quyền ngay |
-| Cấp grant mới vô điều kiện sau mỗi lần hết hạn | Tạo bypass không có điểm dừng bằng các lần cấp nối tiếp | Xác minh lại theo chính sách và giới hạn phát hành |
-| Thay trạng thái session thành xác thực đầy đủ | Che mất nguồn quyền và mức bảo đảm | Cấp session mới qua quyết định xác thực phù hợp |
-| Chấp nhận job/callback chỉ vì được tạo trước hạn | Thay đổi nhạy cảm diễn ra sau khi quyền đã hết | Kiểm tra lại quyền tại nơi thực hiện thay đổi |
+| Using only a UI countdown timer | Clients can keep calling APIs after page timeout | Enforce server-side time checks on all related operations |
+| Sliding timeout without absolute ceiling | Continuous requests hold authority forever | Maintain an immutable absolute deadline |
+| Recalculating deadline from token refresh | New tokens extend the bypass window | All child privileges inherit the grant's ceiling |
+| Checking authority only when opening the page | Late-completing requests can still change MFA | Re-check at sensitive decision points |
+| Waiting for TTL or cron record deletion to block | Authority lives on when cleanup lags | Separate logical expiration from data cleanup |
+| Caching `allow` decisions too long | Revocation or expiration goes unreflected | Bound cache TTL and check authoritative source when needed |
+| Treating completed grants as still valid for reuse | Additional authenticators can be enrolled outside initial decision | Consume exactly once and close authority immediately |
+| Unconditionally issuing new grants on each expiry | Creates an endless bypass via chained issuances | Re-verify per policy and limit issuances |
+| Flipping session state to fully authenticated | Masks authority source and assurance level | Issue a new session via an appropriate authentication decision |
+| Accepting jobs/callbacks merely because created before deadline | Sensitive changes happen after authority expired | Re-check authority where the change executes |
 
-### 13.2. Audit cho quyết định thời gian
+### 13.2. Auditing Timing Decisions
 
-Một sự kiện audit có thể chứa định danh hồ sơ/grant, tài khoản tham chiếu, thao tác, tác nhân, thời điểm quyết định, hạn hữu hiệu, phiên bản chính sách, kết quả và mã lý do. Những mốc này giúp phân biệt hết hạn tuyệt đối, hết hạn không hoạt động, thu hồi sớm và xung đột phiên bản.
+An audit event can contain case/grant IDs, account reference, action, actor, decision timestamp, effective deadline, policy version, outcome, and reason code. These markers help distinguish absolute expiration, idle expiration, early revocation, and version conflicts.
 
-Không ghi bearer token, mã recovery, TOTP seed hoặc session secret vào audit. Hệ thống điều tra cần định danh tham chiếu, không cần bí mật để tái sử dụng quyền.
+Do not log bearer tokens, recovery codes, TOTP seeds, or session secrets in audit trails. Investigators need reference identifiers, not secrets to replay authority.
 
-Các chỉ số hữu ích gồm:
+Useful metrics include:
 
-- Thời gian từ phát hành grant đến hoàn tất, theo phân vị và loại enrollment.
-- Tỷ lệ hết hạn trước hoàn tất, phân biệt nguyên nhân không hoạt động và hạn tuyệt đối.
-- Số lần phát hành lại theo cùng tài khoản/yêu cầu trong một khoảng thời gian.
-- Số request bị chặn ở bước cuối do quyền hết hạn sau khi đã bắt đầu xử lý.
-- Độ trễ dừng quyền sau thu hồi sớm tại từng nơi chấp nhận session/token.
-- Số hoạt động nhạy cảm được chấp nhận ngoài hạn hoặc sau khi grant đã hoàn tất; đây là tín hiệu cần điều tra thiết kế thực thi.
+- Time from grant issuance to completion, by percentile and enrollment type.
+- Expiration rate before completion, distinguishing idle timeout from absolute deadline.
+- Reissuance counts for the same account/request within a time window.
+- Requests blocked at the final step because authority expired after processing began.
+- Latency to stop authority after early revocation at each session/token acceptor.
+- Sensitive operations accepted out-of-bounds or after grant completion; this is a signal to investigate enforcement design.
 
-Khi điều chỉnh thời lượng, dùng cả dữ liệu hoàn tất và dữ liệu phơi nhiễm quyền. Tăng tỷ lệ hoàn tất bằng cách cho phép session rộng tồn tại lâu hơn có thể làm chỉ số trải nghiệm đẹp lên nhưng làm sai mục tiêu bảo mật. Một chính sách có thể giải thích được phải chỉ rõ ai được nhận quyền, quyền làm được gì, bắt đầu và kết thúc khi nào, sự kiện nào đóng sớm, và nơi nào thực thi từng điều kiện đó.
+When tuning durations, use both completion data and privilege exposure data. Raising completion rates by letting broad sessions linger can polish UX metrics while violating security goals. An explainable policy must specify who receives authority, what it can do, when it starts and ends, which events close it early, and where each condition is enforced.

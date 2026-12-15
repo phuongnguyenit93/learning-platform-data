@@ -1,371 +1,370 @@
-# Attack surface và vulnerability
+# Attack Surface and Vulnerabilities
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích attack surface, vulnerability, attack vector, exposure và attack path; phân biệt các khái niệm này khi đánh giá rủi ro.
-- Liệt kê các thành phần tạo nên bề mặt tấn công của ứng dụng, API, hạ tầng cloud, danh tính, mạng và chuỗi cung ứng phần mềm.
-- Lập bản đồ tài sản, điểm vào, luồng dữ liệu, ranh giới tin cậy và các đường tấn công có thể xảy ra.
-- Ưu tiên giảm thiểu dựa trên khả năng tiếp cận, mức độ khai thác, quyền mà điểm yếu có thể đem lại và tác động nghiệp vụ.
-- Xác định phạm vi kiểm thử phù hợp và theo dõi thay đổi của bề mặt tấn công theo thời gian.
+- Explain attack surface, vulnerability, attack vector, exposure, and attack path; distinguish these concepts during risk assessment.
+- List components that form the attack surface of applications, APIs, cloud infrastructure, identities, networks, and the software supply chain.
+- Map assets, entry points, data flows, trust boundaries, and plausible attack paths.
+- Prioritize mitigations based on reachability, exploitability, privileges a weakness could yield, and business impact.
+- Define appropriate testing scope and track changes to the attack surface over time.
 
-## 1. Attack surface là gì?
+## 1. What Is an Attack Surface?
 
-**Attack surface (bề mặt tấn công)** là tập hợp các điểm, giao diện, thành phần và luồng mà qua đó một tác nhân bên ngoài hoặc bên trong có thể tương tác với hệ thống, gửi dữ liệu vào, lấy dữ liệu ra hoặc tác động đến hành vi của hệ thống. Những điểm này có thể bị khai thác trực tiếp, bị lạm dụng bằng quyền hợp lệ hoặc trở thành mắt xích trong một chuỗi tấn công.
+An **attack surface** is the collection of points, interfaces, components, and flows through which an external or internal actor can interact with a system, send data in, extract data, or influence system behavior. These points can be exploited directly, abused with legitimate permissions, or become links in an attack chain.
 
-Với một ứng dụng web, attack surface có thể bao gồm tên miền công khai, trang đăng nhập, endpoint API, chức năng tải tệp, cookie phiên, máy chủ ứng dụng, cơ sở dữ liệu, kho lưu trữ tệp, tài khoản dịch vụ, pipeline triển khai và dịch vụ của nhà cung cấp bên ngoài. Với một nền tảng cloud, bề mặt còn bao gồm cấu hình mạng, cổng quản trị, role và policy IAM, storage bucket, workload, metadata service, secret store và các kết nối giữa tài khoản hoặc project.
+For a web application, the attack surface may include public domains, login pages, API endpoints, file upload features, session cookies, application servers, databases, file storage, service accounts, deployment pipelines, and external vendor services. For a cloud platform, the surface also includes network configurations, admin portals, IAM roles and policies, storage buckets, workloads, metadata services, secret stores, and connections between accounts or projects.
 
-Attack surface không phải một danh sách cố định. Nó thay đổi khi đội ngũ thêm endpoint, mở một cổng mạng, cấp quyền mới, kết nối SaaS, triển khai phiên bản mới, thay đổi cấu hình cloud hoặc đưa thư viện mới vào sản phẩm. Một tài sản đã ngừng sử dụng nhưng vẫn có DNS trỏ tới, chứng thư còn hiệu lực hoặc dịch vụ vẫn chạy cũng có thể tiếp tục tạo ra điểm phơi lộ.
+An attack surface is not a static list. It changes when teams add endpoints, open a network port, grant new permissions, connect SaaS tools, deploy a new version, alter cloud configurations, or introduce a new library into a product. A decommissioned asset that still has DNS pointing to it, valid certificates, or a still-running service can also continue creating exposure points.
 
-Có thể hình dung attack surface qua ba câu hỏi:
+The attack surface can be understood through three questions:
 
-1. **Có gì cần bảo vệ?** Tài sản, dữ liệu, danh tính, dịch vụ và quy trình nào có giá trị?
-2. **Có thể tương tác bằng cách nào?** Những điểm vào, giao diện, giao thức, tài khoản và luồng nào kết nối tới tài sản đó?
-3. **Từ một điểm tương tác, có thể đi tới đâu?** Các quyền, phụ thuộc và ranh giới tin cậy nào có thể cho phép một tác nhân tiến sâu hơn?
+1. **What needs protection?** Which assets, data, identities, services, and processes hold value?
+2. **How can they be interacted with?** Which entry points, interfaces, protocols, accounts, and flows connect to those assets?
+3. **From an interaction point, where can one reach?** Which permissions, dependencies, and trust boundaries could allow an actor to advance further?
 
-## 2. Phân biệt attack surface với vulnerability và các khái niệm liên quan
+## 2. Distinguishing Attack Surface from Vulnerability and Related Concepts
 
-Các khái niệm này liên quan chặt chẽ nhưng mô tả những khía cạnh khác nhau của rủi ro.
+These concepts are closely related but describe different aspects of risk.
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| Attack surface | Tổng thể các điểm và đường tương tác có thể bị tác động | Một API công khai, trang quản trị, role IAM, pipeline CI/CD và kho lưu trữ tệp |
-| Vulnerability (lỗ hổng) | Điểm yếu trong thiết kế, mã, cấu hình hoặc quy trình có thể bị khai thác để ảnh hưởng tới tính bảo mật | API kiểm tra quyền truy cập không đầy đủ; storage bucket cấu hình công khai ngoài ý muốn |
-| Attack vector (vector tấn công) | Cách hoặc phương tiện được dùng để tiếp cận hay khai thác điểm yếu | Gửi yêu cầu qua API, sử dụng thông tin đăng nhập bị lộ, lợi dụng dependency dễ bị tổn thương |
-| Exposure (mức phơi lộ) | Mức độ một tài sản hoặc điểm yếu có thể được tiếp cận trong điều kiện thực tế | Endpoint truy cập được từ Internet; cổng quản trị chỉ truy cập qua VPN; dịch vụ nội bộ không có đường truy cập từ vùng không tin cậy |
-| Threat (mối đe dọa) | Tác nhân hoặc sự kiện có khả năng gây ảnh hưởng tới hệ thống | Kẻ tấn công bên ngoài, tài khoản nội bộ bị chiếm quyền, nhà cung cấp bị xâm nhập |
-| Attack path (đường tấn công) | Chuỗi điểm và quan hệ mà qua đó tác nhân có thể đi từ điểm tiếp cận tới tài sản hoặc mục tiêu | Endpoint tải tệp → dịch vụ xử lý tệp → tài khoản dịch vụ có quyền rộng → kho dữ liệu |
-| Risk (rủi ro) | Khả năng xảy ra và mức độ hậu quả của một tình huống gây hại | Một API công khai có lỗi phân quyền cho phép đọc dữ liệu khách hàng |
+| Attack surface | The totality of interaction points and paths that can be impacted | A public API, admin page, IAM role, CI/CD pipeline, and file storage |
+| Vulnerability | A weakness in design, code, configuration, or process that can be exploited to affect security | API enforcing incomplete access control checks; storage bucket unintentionally configured as public |
+| Attack vector | The method or means used to reach or exploit a weakness | Sending requests via an API, using leaked credentials, leveraging a vulnerable dependency |
+| Exposure | The degree to which an asset or weakness can be reached under actual conditions | Endpoint reachable from the Internet; admin portal reachable only via VPN; internal service with no path from untrusted zones |
+| Threat | An actor or event capable of causing harm to the system | External attacker, compromised internal account, compromised vendor |
+| Attack path | A chain of points and relationships through which an actor can move from an access point to an asset or target | File upload endpoint → file processing service → overly privileged service account → data store |
+| Risk | The likelihood and severity of consequences from a harmful scenario | A public API with an authorization flaw allowing customer data to be read |
 
-Một **vulnerability** có thể tồn tại mà chưa thể bị khai thác từ bên ngoài, chẳng hạn một thành phần dễ bị tổn thương nằm trong mạng cô lập và không có đường gọi tới. Ngược lại, một điểm trong **attack surface** có thể không chứa lỗ hổng đã biết nhưng vẫn cần được quản lý: endpoint đăng nhập là điểm tương tác hợp lệ, song có thể bị dò mật khẩu, lạm dụng quy trình khôi phục tài khoản hoặc khai thác cấu hình giới hạn yêu cầu yếu.
+A **vulnerability** can exist without currently being exploitable from the outside, such as a vulnerable component residing in an isolated network with no calling path to it. Conversely, a point on the **attack surface** may contain no known vulnerabilities yet still require management: a login endpoint is a valid interaction point, yet it can face password guessing, account recovery abuse, or weak rate-limiting configurations.
 
-Vì vậy, số lượng lỗ hổng không đại diện đầy đủ cho độ lớn hay mức nguy hiểm của attack surface. Một lỗi phân quyền nghiêm trọng trên API công khai có thể quan trọng hơn nhiều lỗi cấu hình ít tác động trong môi trường không thể tiếp cận. Đánh giá đúng cần kết hợp điểm yếu với khả năng tiếp cận, quan hệ phụ thuộc, quyền có thể đạt được và giá trị của tài sản.
+Therefore, vulnerability counts do not fully represent the size or danger of an attack surface. A critical authorization flaw on a public API may matter far more than multiple low-impact misconfigurations in an unreachable environment. Accurate assessment must combine weaknesses with reachability, dependency relationships, attainable privileges, and asset value.
 
-## 3. Những nhóm thành phần tạo nên attack surface
+## 3. Component Groups Forming the Attack Surface
 
-### 3.1. Ứng dụng và giao diện người dùng
+### 3.1. Applications and User Interfaces
 
-Các điểm thường gặp gồm trang đăng nhập, đăng ký, đặt lại mật khẩu, biểu mẫu, chức năng tìm kiếm, tải lên và tải xuống tệp, webhook, giao diện quản trị, chức năng xuất dữ liệu và các endpoint dành cho ứng dụng di động. Đầu vào có thể đến từ trình duyệt, ứng dụng di động, tích hợp đối tác hoặc một dịch vụ khác.
+Common points include login, registration, password reset pages, forms, search features, file uploads and downloads, webhooks, admin interfaces, data export features, and mobile app endpoints. Input can originate from browsers, mobile apps, partner integrations, or other services.
 
-Khi lập danh sách, cần ghi nhận cả giao diện ít được sử dụng, endpoint cũ, phiên bản API còn hoạt động và chức năng chỉ hiển thị với một nhóm người dùng. Việc một liên kết không xuất hiện trên giao diện không có nghĩa endpoint tương ứng không thể được gọi.
+When building the list, record rarely used interfaces, legacy endpoints, still-active API versions, and features visible only to specific user groups. A link not appearing in the UI does not mean the corresponding endpoint cannot be called.
 
-### 3.2. API và tích hợp
+### 3.2. APIs and Integrations
 
-API mở rộng attack surface thông qua endpoint, phương thức HTTP, tham số, schema, cơ chế xác thực, phân quyền theo đối tượng, giới hạn lưu lượng và webhook. Các API nội bộ cũng cần được xem xét nếu chúng có thể được gọi qua workload khác hoặc qua một kết nối mạng dùng chung.
+APIs expand the attack surface through endpoints, HTTP methods, parameters, schemas, authentication mechanisms, object-level authorization, rate limits, and webhooks. Internal APIs must also be reviewed if they can be invoked via other workloads or across a shared network connection.
 
-Tích hợp với hệ thống thanh toán, định danh, CRM, phân tích dữ liệu hoặc đối tác tạo thêm luồng dữ liệu và thông tin xác thực. Cần xác định ai có thể gọi tích hợp, dữ liệu nào được gửi đi, token có phạm vi quyền gì, cách thu hồi quyền và hành vi của hệ thống khi nhà cung cấp gặp sự cố.
+Integrations with payment, identity, CRM, analytics, or partner systems add data flows and credentials. Determine who can call the integration, what data is sent out, what scope tokens hold, how permissions are revoked, and how the system behaves when a vendor experiences an incident.
 
-### 3.3. Hạ tầng mạng và cloud
+### 3.3. Network and Cloud Infrastructure
 
-Các thành phần cần kiểm kê gồm tên miền và DNS, địa chỉ IP, load balancer, CDN, firewall, security group, VPN, cổng quản trị, container, Kubernetes cluster, máy ảo, serverless function, database, message broker và storage. Cấu hình định tuyến, kết nối ngang giữa các mạng và quyền truy cập từ Internet đều ảnh hưởng đến khả năng tiếp cận.
+Components to inventory include domains and DNS, IP addresses, load balancers, CDNs, firewalls, security groups, VPNs, admin ports, containers, Kubernetes clusters, virtual machines, serverless functions, databases, message brokers, and storage. Routing configurations, lateral connections between networks, and Internet access permissions all affect reachability.
 
-Một tài nguyên không có địa chỉ công khai vẫn có thể nằm trên đường tấn công nếu workload công khai được phép gọi nó. Ngược lại, một tài nguyên có địa chỉ công khai nhưng được giới hạn truy cập chặt chẽ có mức phơi lộ khác với tài nguyên mở cho mọi nguồn. Cần đánh giá đường kết nối thực tế thay vì chỉ dựa vào nhãn “public” hoặc “private”.
+A resource without a public address can still lie on an attack path if a public workload is permitted to call it. Conversely, a resource with a public address that has tight access restrictions has a different exposure profile than one open to all sources. Evaluate actual connection paths rather than relying merely on "public" or "private" labels.
 
-### 3.4. Danh tính và quyền truy cập
+### 3.4. Identity and Access
 
-Danh tính là một phần quan trọng của attack surface vì quyền hợp lệ có thể được dùng để truy cập dữ liệu hoặc thực hiện hành động nhạy cảm. Phạm vi này bao gồm tài khoản người dùng, tài khoản quản trị, tài khoản dịch vụ, workload identity, khóa API, token, chứng thư, cơ chế đăng nhập một lần, MFA, quy trình cấp và thu hồi quyền, cũng như quan hệ tin cậy giữa các tenant hoặc tài khoản cloud.
+Identities form a key part of the attack surface because valid permissions can be used to access data or execute sensitive actions. This scope covers user accounts, admin accounts, service accounts, workload identities, API keys, tokens, certificates, single sign-on mechanisms, MFA, provisioning and revocation workflows, and trust relationships between tenants or cloud accounts.
 
-Hãy xem xét cả quyền trực tiếp lẫn quyền kế thừa, quyền tạm thời, quyền của ứng dụng bên thứ ba và các credential không có người sở hữu rõ ràng. Một tài khoản dịch vụ có quyền quá rộng có thể biến một lỗi nhỏ ở workload thành sự cố ảnh hưởng nhiều hệ thống.
+Examine both direct and inherited permissions, temporary permissions, third-party application permissions, and credentials lacking clear owners. An overly privileged service account can turn a minor flaw in a workload into an incident affecting multiple systems.
 
-### 3.5. Dữ liệu và luồng dữ liệu
+### 3.5. Data and Data Flows
 
-Dữ liệu có thể đi qua trình duyệt, API gateway, dịch vụ nghiệp vụ, hàng đợi, database, kho tệp, hệ thống phân tích, bản sao lưu và nhà cung cấp. Mỗi lần dữ liệu chuyển qua một thành phần hoặc ranh giới quản trị đều cần được xem xét.
+Data can pass through browsers, API gateways, business services, queues, databases, file stores, analytics systems, backups, and vendors. Every time data crosses a component or administrative boundary, it requires examination.
 
-Ghi lại loại dữ liệu, mức nhạy cảm, nơi lưu trữ, nơi xử lý, nơi truyền tới, thời gian lưu giữ và danh tính có quyền đọc hoặc sửa. Luồng xuất dữ liệu thường bị bỏ sót: báo cáo tải xuống, log, bản sao lưu, telemetry và bản sao dữ liệu gửi cho bên thứ ba cũng có thể chứa thông tin nhạy cảm.
+Record data types, sensitivity levels, storage locations, processing locations, transmission destinations, retention periods, and identities with read or write permissions. Data export flows are frequently overlooked: downloadable reports, logs, backups, telemetry, and data copies sent to third parties can also contain sensitive information.
 
-### 3.6. Chuỗi cung ứng phần mềm và quy trình vận hành
+### 3.6. Software Supply Chain and Operational Processes
 
-Attack surface còn nằm trong mã nguồn, package và container image, registry, công cụ build, runner CI/CD, artifact, kho secret, tài khoản nhà phát triển, hệ thống quản lý cấu hình và quy trình phát hành. Một pipeline có quyền triển khai production là tài sản có giá trị cao, ngay cả khi nó không phục vụ yêu cầu trực tiếp từ người dùng.
+The attack surface also resides in source code, packages and container images, registries, build tools, CI/CD runners, artifacts, secret stores, developer accounts, configuration management systems, and release workflows. A pipeline with production deployment permissions is a high-value asset, even if it serves no direct user requests.
 
-Các phụ thuộc bên ngoài, action hoặc plugin của pipeline, image nền và công cụ của nhà cung cấp đều có thể ảnh hưởng tới độ tin cậy của phần mềm được phát hành. Cần theo dõi nguồn gốc artifact, quyền của runner, cách bảo vệ secret và khả năng xác minh thay đổi trước khi triển khai.
+External dependencies, pipeline actions or plugins, base images, and vendor tools can all impact the trustworthiness of released software. Track artifact provenance, runner permissions, secret protection, and the ability to verify changes prior to deployment.
 
-## 4. Điểm vào, ranh giới tin cậy và đường tấn công
+## 4. Entry Points, Trust Boundaries, and Attack Paths
 
-### 4.1. Điểm vào (entry point)
+### 4.1. Entry Points
 
-Điểm vào là nơi một tác nhân hoặc hệ thống khác có thể bắt đầu tương tác với phạm vi đang đánh giá. Ví dụ: một hostname công khai, endpoint API, cổng VPN, trang quản trị, webhook, tài khoản liên kết, kênh hỗ trợ khách hàng hoặc pipeline nhận thay đổi mã nguồn.
+An entry point is where an actor or external system can initiate interaction with the scope under assessment. Examples: a public hostname, API endpoint, VPN gateway, admin page, webhook, federated account, customer support channel, or pipeline receiving source code changes.
 
-Với mỗi điểm vào, hãy xác định:
+For each entry point, identify:
 
-- Ai hoặc thành phần nào có thể sử dụng điểm vào: Internet, nhân viên, đối tác, workload nội bộ hay quản trị viên.
-- Giao thức và phương thức tương tác: HTTPS, SSH, giao thức cơ sở dữ liệu, thông điệp hàng đợi, giao diện quản trị hoặc API.
-- Cơ chế xác thực và phân quyền: có yêu cầu đăng nhập không, danh tính được xác minh ra sao, quyền được kiểm tra ở cấp chức năng hay cấp từng đối tượng.
-- Loại dữ liệu có thể gửi vào hoặc nhận ra, giới hạn kích thước và tần suất, cũng như cách xử lý lỗi.
-- Chủ sở hữu, môi trường, mức độ quan trọng và trạng thái sử dụng của điểm vào.
+- Who or which component can use the entry point: Internet, employees, partners, internal workloads, or administrators.
+- Protocol and interaction method: HTTPS, SSH, database protocol, queue message, admin interface, or API.
+- Authentication and authorization mechanisms: whether login is required, how identity is verified, and whether authorization is enforced at the function level or per-object level.
+- Types of data accepted or returned, size and rate limits, and error handling behavior.
+- Owner, environment, criticality level, and operational status of the entry point.
 
-### 4.2. Ranh giới tin cậy (trust boundary)
+### 4.2. Trust Boundaries
 
-Ranh giới tin cậy là nơi dữ liệu, lệnh hoặc danh tính đi từ một miền có mức tin cậy, quyền kiểm soát hoặc chính sách bảo mật sang một miền khác. Ví dụ: từ Internet vào mạng ứng dụng, từ frontend vào backend, từ workload sang dịch vụ cloud, từ tenant này sang tenant khác hoặc từ pipeline build sang môi trường production.
+A trust boundary is where data, commands, or identities cross from a domain with one trust level, control authority, or security policy to another. Examples: from the Internet into the application network, from frontend to backend, from workload to cloud service, from one tenant to another, or from a build pipeline into production.
 
-Ranh giới không nhất thiết trùng với ranh giới mạng. Hai dịch vụ trong cùng một VPC vẫn có thể thuộc hai miền quyền khác nhau. Một request đi qua API gateway cũng không tự động trở nên đáng tin cậy; backend vẫn phải xác thực danh tính, kiểm tra quyền và xác thực dữ liệu theo ngữ cảnh của chính nó.
+Boundaries do not necessarily align with network boundaries. Two services within the same VPC can still belong to different privilege domains. Nor does a request passing through an API gateway automatically become trustworthy; the backend must still authenticate identity, check permissions, and validate data within its own context.
 
-Khi vẽ ranh giới, ghi rõ điều kiện để vượt qua ranh giới: xác thực, phê duyệt, kiểm tra schema, kiểm tra quyền, mã hóa, chính sách mạng, xác minh chữ ký hoặc kiểm soát thay đổi. Chỉ đánh dấu “trusted” mà không nêu cơ chế bảo vệ sẽ tạo cảm giác an toàn giả.
+When drawing boundaries, specify the conditions required to cross them: authentication, approval, schema validation, authorization checks, encryption, network policies, signature verification, or change controls. Simply marking "trusted" without stating protective mechanisms creates a false sense of security.
 
-### 4.3. Đường tấn công (attack path)
+### 4.3. Attack Paths
 
-Attack path là chuỗi các điểm tiếp cận và quan hệ cho phép một tác nhân tiến từ vị trí ban đầu tới một tài sản hoặc mục tiêu. Một đường có thể đi qua nhiều dịch vụ, danh tính và ranh giới tin cậy. Đường tấn công thường hình thành từ sự kết hợp của nhiều điểm yếu hoặc cấu hình riêng lẻ.
+An attack path is a chain of access points and relationships enabling an actor to progress from an initial position to an asset or target. A path can span multiple services, identities, and trust boundaries. Attack paths often emerge from combining multiple individual weaknesses or configurations.
 
-Ví dụ ở mức kiến trúc:
+Architectural-level example:
 
 ~~~text
-Người dùng bên ngoài
+External user
        |
        v
-API tải tệp công khai
+Public file upload API
        |
        v
-Dịch vụ xử lý tệp
+File processing service
        |
        v
-Tài khoản dịch vụ có quyền đọc rộng
+Service account with broad read permissions
        |
        v
-Kho lưu trữ dữ liệu khách hàng
+Customer data storage repository
 ~~~
 
-Trong ví dụ này, cần đánh giá riêng khả năng kiểm soát đầu vào của API, cách dịch vụ xử lý tệp, quyền của tài khoản dịch vụ và chính sách truy cập kho dữ liệu. Nếu tài khoản dịch vụ chỉ có quyền ghi vào một vùng lưu trữ tạm thời, tác động của sự cố tại dịch vụ xử lý có thể được giới hạn đáng kể.
+In this example, separately evaluate input validation on the API, how the service processes files, permissions of the service account, and access policies on the data store. If the service account holds write permissions only to a temporary storage zone, the impact of an incident in the processing service can be significantly constrained.
 
-Khi phân tích một đường tấn công, không chỉ hỏi “có lỗ hổng nào?” mà còn hỏi “điểm này kết nối tới đâu?”, “danh tính nào được sử dụng?”, “quyền nào được kế thừa?” và “có kiểm soát nào ngăn bước tiếp theo?”. Điều này giúp tìm ra các đường dẫn rủi ro cao mà việc rà từng tài sản riêng lẻ có thể bỏ sót.
+When analyzing an attack path, do not only ask "what vulnerabilities exist?"—also ask "where does this point connect?", "which identity is used?", "which permissions are inherited?", and "what controls block the next step?". This uncovers high-risk paths that reviewing individual assets in isolation can miss.
 
-## 5. Lập bản đồ attack surface
+## 5. Mapping the Attack Surface
 
-Một bản đồ có ích phải liên kết tài sản với điểm vào, chủ sở hữu, luồng dữ liệu, danh tính, ranh giới tin cậy và các kiểm soát. Danh sách tài sản đơn thuần là điểm bắt đầu; nó chưa cho biết một tài sản có thể bị tiếp cận hoặc gây ảnh hưởng đến đâu.
+A useful map must link assets to entry points, owners, data flows, identities, trust boundaries, and controls. A standalone asset list is a starting point; it does not yet show how far an asset can be reached or affected.
 
-### Bước 1: Xác định phạm vi và mục tiêu
+### Step 1: Define Scope and Objectives
 
-Chốt hệ thống, môi trường, tenant, tài khoản cloud, miền DNS, nhóm API và quy trình triển khai thuộc phạm vi. Ghi rõ những thành phần được quản lý bởi đối tác hoặc nhà cung cấp, những vùng không thuộc phạm vi và đầu mối chịu trách nhiệm. Xác định tài sản nghiệp vụ quan trọng như dữ liệu khách hàng, thông tin xác thực, giao dịch, dịch vụ định danh hoặc chức năng quản trị.
+Finalize the systems, environments, tenants, cloud accounts, DNS domains, API groups, and deployment pipelines in scope. Clearly state components managed by partners or vendors, out-of-scope areas, and accountable points of contact. Identify critical business assets such as customer data, credentials, transactions, identity services, or administrative functions.
 
-### Bước 2: Kiểm kê tài sản từ nguồn có thẩm quyền
+### Step 2: Inventory Assets from Authoritative Sources
 
-Đối chiếu nhiều nguồn để giảm khả năng bỏ sót:
+Cross-reference multiple sources to reduce blind spots:
 
-- Danh mục tài sản và chủ sở hữu nội bộ, nếu có.
-- Cloud inventory, cấu hình hạ tầng dưới dạng mã (IaC), tài khoản và project cloud.
-- DNS, chứng thư TLS, load balancer, CDN, firewall và cấu hình mạng.
-- API gateway, tài liệu API, cấu hình webhook và log định tuyến.
-- Repository, manifest dependency, container registry và pipeline CI/CD.
-- Identity provider, danh sách role, service account, khóa và ứng dụng OAuth.
-- Kết quả kiểm kê hoặc quét bảo mật đã được phê duyệt.
+- Internal asset and owner catalogs, if available.
+- Cloud inventories, infrastructure-as-code (IaC) configurations, cloud accounts, and projects.
+- DNS, TLS certificates, load balancers, CDNs, firewalls, and network configurations.
+- API gateways, API documentation, webhook configurations, and routing logs.
+- Repositories, dependency manifests, container registries, and CI/CD pipelines.
+- Identity providers, role lists, service accounts, keys, and OAuth applications.
+- Approved inventory or security scan results.
 
-Gắn mỗi tài sản với chủ sở hữu, môi trường, mức quan trọng, trạng thái hoạt động, vị trí quản lý và ngày xác minh gần nhất. Đặc biệt rà soát tài sản không còn chủ, hostname cũ, môi trường thử nghiệm bị bỏ quên và dịch vụ do nhóm khác tạo.
+Associate each asset with an owner, environment, criticality, operational status, management location, and last verification date. Specifically review unowned assets, legacy hostnames, forgotten test environments, and services created by other teams.
 
-### Bước 3: Liệt kê điểm vào và khả năng tiếp cận
+### Step 3: Enumerate Entry Points and Reachability
 
-Với từng tài sản, xác định các giao diện có thể tương tác và nguồn có thể truy cập chúng. Phân loại rõ Internet, mạng doanh nghiệp, VPN, mạng workload, tenant hoặc đối tác. Ghi nhận yêu cầu xác thực, cơ chế phân quyền và giới hạn truy cập. Không suy luận rằng một endpoint không tồn tại chỉ vì nó không xuất hiện trong tài liệu giao diện.
+For each asset, identify interactive interfaces and sources able to reach them. Clearly classify Internet, corporate network, VPN, workload network, tenant, or partner access. Record authentication requirements, authorization mechanisms, and access restrictions. Do not infer that an endpoint does not exist simply because it does not appear in UI documentation.
 
-### Bước 4: Vẽ luồng dữ liệu và ranh giới tin cậy
+### Step 4: Map Data Flows and Trust Boundaries
 
-Theo dấu dữ liệu từ nơi phát sinh đến nơi lưu trữ, xử lý, chia sẻ và xóa. Với mỗi mũi tên, ghi nguồn, đích, giao thức, loại dữ liệu, danh tính sử dụng và kiểm soát áp dụng. Đánh dấu nơi dữ liệu đi qua miền quản trị khác, nơi quyền được nâng lên hoặc nơi dữ liệu nhạy cảm được giải mã.
+Trace data from origin to storage, processing, sharing, and deletion. For each arrow, record source, destination, protocol, data type, identity used, and applied controls. Mark where data crosses administrative domains, where privileges are elevated, or where sensitive data is decrypted.
 
-### Bước 5: Xác định các đường tấn công đáng chú ý
+### Step 5: Identify Notable Attack Paths
 
-Kết nối điểm vào với các dịch vụ, danh tính và kho dữ liệu mà nó có thể tác động. Tìm các quan hệ quyền quá rộng, đường đi không cần xác thực, kết nối ngang không cần thiết, secret dùng chung và phụ thuộc bên ngoài có quyền triển khai. Đánh giá cả kịch bản lạm dụng tài khoản hợp lệ, không chỉ kịch bản khai thác từ Internet.
+Connect entry points to services, identities, and data stores they can affect. Look for overly broad permission relationships, unauthenticated paths, unnecessary lateral connections, shared secrets, and external dependencies holding deployment permissions. Evaluate abuse scenarios involving legitimate accounts, not just exploitation from the Internet.
 
-### Bước 6: Xác minh và duy trì bản đồ
+### Step 6: Verify and Maintain the Map
 
-Đối chiếu bản đồ với cấu hình thực tế và người sở hữu tài sản. Ghi thời điểm, nguồn dữ liệu và mức độ tin cậy của từng phát hiện. Thiết lập quy trình cập nhật khi có thay đổi kiến trúc, triển khai, DNS, quyền IAM, tích hợp hoặc dependency. Một bản đồ cũ không được xác minh có thể nguy hiểm vì tạo ra giả định sai về phạm vi.
+Reconcile the map against actual configurations and asset owners. Record timestamps, data sources, and confidence levels for each finding. Establish processes to update when architecture, deployments, DNS, IAM permissions, integrations, or dependencies change. An unverified legacy map can be dangerous because it creates false assumptions about scope.
 
-### Ví dụ bảng kiểm kê tối thiểu
+### Example Minimal Inventory Table
 
-| Trường | Nội dung cần ghi |
+| Field | Information to record |
 |---|---|
-| Asset ID và tên | Định danh ổn định, tên dịch vụ hoặc tài nguyên |
-| Loại tài sản | API, workload, database, identity, storage, pipeline, SaaS… |
-| Chủ sở hữu | Nhóm hoặc vai trò chịu trách nhiệm |
-| Môi trường | Production, staging, development hoặc môi trường khác |
-| Điểm vào | Hostname, endpoint, cổng, webhook, tài khoản hoặc trigger |
-| Khả năng tiếp cận | Internet, VPN, mạng nội bộ, workload cụ thể, đối tác |
-| Dữ liệu và quyền | Dữ liệu xử lý, danh tính gọi và phạm vi quyền |
-| Ranh giới tin cậy | Các miền mà tài sản giao tiếp hoặc chuyển dữ liệu qua |
-| Kiểm soát | Xác thực, phân quyền, network policy, mã hóa, logging… |
-| Trạng thái | Đang dùng, sắp ngừng, đã ngừng; ngày xác minh gần nhất |
+| Asset ID and name | Stable identifier, service or resource name |
+| Asset type | API, workload, database, identity, storage, pipeline, SaaS… |
+| Owner | Responsible team or role |
+| Environment | Production, staging, development, or other environment |
+| Entry point | Hostname, endpoint, port, webhook, account, or trigger |
+| Reachability | Internet, VPN, internal network, specific workload, partner |
+| Data and permissions | Processed data, calling identity, and permission scope |
+| Trust boundaries | Domains the asset communicates with or transfers data across |
+| Controls | Authentication, authorization, network policy, encryption, logging… |
+| Status | Active, pending retirement, retired; last verification date |
 
-Ví dụ một bản ghi rút gọn:
+Abbreviated example records:
 
-| Tài sản | Điểm vào và khả năng tiếp cận | Quyền / dữ liệu | Kiểm soát cần xác minh |
+| Asset | Entry point and reachability | Permissions / data | Controls to verify |
 |---|---|---|---|
-| Customer API | api.example.test, HTTPS, Internet | Token khách hàng; dữ liệu hồ sơ | Xác thực token, phân quyền theo từng hồ sơ, rate limit, audit log |
-| File worker | Hàng đợi nội bộ; chỉ workload được phép gửi | Đọc tệp tạm; ghi object storage | Quyền service account tối thiểu, kiểm tra loại tệp, giới hạn tài nguyên |
-| Deployment pipeline | Trigger từ repository và phê duyệt phát hành | Quyền triển khai production | Bảo vệ nhánh, phê duyệt, secret ngắn hạn, kiểm soát runner |
+| Customer API | api.example.test, HTTPS, Internet | Customer tokens; profile data | Token authentication, per-profile authorization, rate limit, audit log |
+| File worker | Internal queue; only authorized workloads can publish | Reads temp files; writes object storage | Least-privilege service account, file type validation, resource limits |
+| Deployment pipeline | Trigger from repository and release approval | Production deployment permissions | Branch protection, approval, short-lived secrets, runner controls |
 
-Tên miền .test trong ví dụ chỉ là tên minh họa, không phải hệ thống thật.
+The `.test` domain in the example is illustrative only, not a real system.
 
-## 6. Đánh giá và ưu tiên rủi ro
+## 6. Risk Assessment and Prioritization
 
-Không phải mọi điểm trong attack surface đều có mức rủi ro như nhau. Hãy đánh giá ít nhất năm yếu tố:
+Not all points in the attack surface carry equal risk. Evaluate at least five factors:
 
-1. **Mức độ nghiêm trọng của điểm yếu:** lỗi có thể làm lộ dữ liệu, sửa dữ liệu, chiếm tài khoản, thực thi hành động trái phép hay gây gián đoạn không?
-2. **Khả năng tiếp cận:** điểm yếu có thể được tiếp cận từ Internet, từ mạng nội bộ, từ một tenant khác hay chỉ từ một workload rất hạn chế?
-3. **Khả năng khai thác:** cần quyền hoặc điều kiện đặc biệt nào, có biện pháp bảo vệ đang hoạt động không, và có bằng chứng khai thác thực tế hay không?
-4. **Quyền và phạm vi ảnh hưởng:** nếu bị khai thác, tác nhân có thể truy cập dữ liệu nào, nâng quyền tới đâu, di chuyển sang dịch vụ nào hoặc ảnh hưởng bao nhiêu khách hàng?
-5. **Giá trị nghiệp vụ và khả năng phục hồi:** tài sản có quan trọng với hoạt động, nghĩa vụ bảo vệ dữ liệu hoặc khả năng khôi phục dịch vụ không?
+1. **Weakness severity:** can the flaw expose data, modify data, hijack accounts, execute unauthorized actions, or cause disruption?
+2. **Reachability:** can the weakness be reached from the Internet, from an internal network, from another tenant, or only from a highly restricted workload?
+3. **Exploitability:** what special permissions or conditions are required, are protective controls active, and is there evidence of real-world exploitation?
+4. **Privileges and blast radius:** if exploited, which data can the actor access, how high can they escalate, which services can they pivot to, or how many customers are affected?
+5. **Business value and resilience:** is the asset critical to operations, data protection obligations, or service recovery capability?
 
-Có thể dùng công thức định hướng sau để thảo luận và xếp hạng:
+The following directional formula can be used for discussion and ranking:
 
 ~~~text
-Ưu tiên xử lý ≈ Khả năng khai thác × Mức phơi lộ × Tác động nghiệp vụ
+Remediation Priority ≈ Exploitability × Exposure × Business Impact
 ~~~
 
-Đây là mô hình định tính để hỗ trợ quyết định, không phải phép tính xác suất chính xác. Nhóm bảo mật cần ghi rõ giả định và bằng chứng. Điểm CVSS hoặc nhãn severity của scanner là đầu vào hữu ích, nhưng không thay thế việc xác minh đường tiếp cận, quyền thực tế và tác động trong kiến trúc cụ thể.
+This is a qualitative model to support decision-making, not an exact probability calculation. Security teams must document assumptions and evidence. CVSS scores or scanner severity labels are useful inputs, but do not replace verifying actual reachability, effective permissions, and impact in the specific architecture.
 
-Ví dụ: một thư viện có cảnh báo mức nghiêm trọng cao nhưng chỉ được dùng trong công cụ build cô lập, không đưa vào artifact production và không có đường gọi từ hệ thống đang chạy có thể được xếp sau một lỗi phân quyền mức trung bình trên API công khai đang xử lý hồ sơ khách hàng. Nếu thư viện đó nằm trong runner có quyền phát hành production hoặc có thể bị kích hoạt qua pipeline, mức ưu tiên cần được đánh giá lại.
+For example, a library with a high-severity alert used only inside an isolated build tool, excluded from production artifacts and unreachable from the running system, might be prioritized below a medium-severity authorization flaw on a public API handling customer profiles. If that library resides in a runner holding production release rights or can be triggered via a pipeline, the priority must be re-evaluated.
 
-Khi sắp xếp công việc, nên tách ba nhóm:
+When organizing work, separate into three groups:
 
-- **Xử lý ngay:** điểm yếu đang bị khai thác, tài sản công khai có rủi ro nghiêm trọng, credential bị lộ hoặc đường đi trực tiếp tới dữ liệu/tài khoản đặc quyền.
-- **Lập kế hoạch có thời hạn:** điểm yếu đã xác minh nhưng có điều kiện khai thác hạn chế, tài sản quan trọng có kiểm soát bù trừ hoặc cấu hình cần thay đổi qua quy trình phát hành.
-- **Theo dõi và giảm dần:** điểm yếu tác động thấp, tài sản sắp ngừng hoặc vấn đề cần thêm bằng chứng; vẫn phải có chủ sở hữu và ngày xem xét lại.
+- **Remediate immediately:** actively exploited weaknesses, public assets with critical risk, leaked credentials, or direct paths to sensitive data/privileged accounts.
+- **Schedule with a deadline:** verified weaknesses with constrained exploitation prerequisites, critical assets with compensating controls, or configurations requiring changes via release pipelines.
+- **Monitor and reduce over time:** low-impact weaknesses, assets pending retirement, or issues needing additional evidence; these still require an owner and review date.
 
-Mỗi quyết định chấp nhận rủi ro cần có người chịu trách nhiệm, lý do, phạm vi ảnh hưởng, kiểm soát bù trừ và thời hạn xem xét. “Không thấy cảnh báo” không phải bằng chứng rằng tài sản an toàn.
+Every risk acceptance decision needs an accountable person, rationale, impact scope, compensating controls, and review deadline. "No alerts seen" is not evidence that an asset is secure.
 
-## 7. Giảm attack surface và xử lý vulnerability
+## 7. Reducing the Attack Surface and Remediating Vulnerabilities
 
-Giảm attack surface là làm cho hệ thống có ít điểm tương tác không cần thiết hơn, giới hạn khả năng tiếp cận và giảm quyền mà một điểm bị xâm nhập có thể đạt được. Xử lý vulnerability là sửa hoặc giảm tác động của một điểm yếu cụ thể. Hai hoạt động bổ trợ cho nhau.
+Reducing the attack surface means giving the system fewer unnecessary interaction points, limiting reachability, and shrinking privileges reachable by a compromised point. Remediating vulnerabilities means fixing or mitigating a specific weakness. The two activities complement each other.
 
-### 7.1. Loại bỏ hoặc thu hẹp điểm vào không cần thiết
+### 7.1. Remove or Narrow Unnecessary Entry Points
 
-- Ngừng dịch vụ, endpoint, tài khoản và môi trường không còn sử dụng; thu hồi DNS, chứng thư, khóa và quyền liên quan theo quy trình.
-- Đưa giao diện quản trị vào mạng quản trị hoặc cơ chế truy cập có kiểm soát; giới hạn nguồn truy cập và yêu cầu xác thực mạnh.
-- Tắt cổng, giao thức, chức năng debug và endpoint cũ không cần cho vận hành.
-- Giới hạn API theo client, tenant, chức năng và mục đích sử dụng; loại bỏ phiên bản API hết vòng đời theo kế hoạch có thông báo.
-- Rà soát kết nối ra ngoài để workload chỉ gọi được những dịch vụ thực sự cần thiết.
+- Retire unused services, endpoints, accounts, and environments; revoke related DNS, certificates, keys, and permissions per procedure.
+- Move administrative interfaces to management networks or controlled access mechanisms; restrict access sources and require strong authentication.
+- Disable ports, protocols, debug features, and legacy endpoints not needed for operations.
+- Scope APIs by client, tenant, function, and intended use; retire end-of-life API versions on an announced schedule.
+- Review outbound connections so workloads call only genuinely required services.
 
-### 7.2. Củng cố xác thực và phân quyền
+### 7.2. Strengthen Authentication and Authorization
 
-- Áp dụng MFA cho tài khoản có quyền cao và các luồng truy cập nhạy cảm.
-- Dùng quyền tối thiểu cho người dùng, service account, workload identity và pipeline.
-- Kiểm tra quyền ở phía máy chủ cho từng chức năng và từng đối tượng; không chỉ dựa vào việc giao diện đã ẩn nút.
-- Dùng credential có thời hạn phù hợp, hỗ trợ thu hồi và luân chuyển; tránh khóa dài hạn dùng chung giữa nhiều dịch vụ.
-- Rà soát role kế thừa, trust policy, quyền liên tài khoản và quyền của ứng dụng bên thứ ba.
+- Enforce MFA for high-privilege accounts and sensitive access flows.
+- Apply least privilege to users, service accounts, workload identities, and pipelines.
+- Enforce server-side authorization per function and per object; do not rely solely on hidden UI buttons.
+- Use appropriately time-bound credentials supporting revocation and rotation; avoid long-lived keys shared across multiple services.
+- Review inherited roles, trust policies, cross-account permissions, and third-party application rights.
 
-### 7.3. Bảo vệ dữ liệu và luồng xử lý
+### 7.3. Protect Data and Processing Flows
 
-- Xác thực dữ liệu ở ranh giới tin cậy; kiểm tra schema, kích thước, định dạng và ngữ cảnh sử dụng.
-- Mã hóa dữ liệu khi truyền và khi lưu; quản lý khóa riêng biệt với dữ liệu được bảo vệ.
-- Giảm dữ liệu thu thập và lưu giữ; giới hạn quyền đọc, xuất, chia sẻ và sao lưu.
-- Tránh ghi token, mật khẩu, khóa hoặc dữ liệu nhạy cảm vào log, thông báo lỗi và artifact.
-- Tách vùng tải tệp, vùng xử lý và kho dữ liệu chính; giới hạn quyền và tài nguyên của từng bước.
+- Validate data at trust boundaries; inspect schema, size, format, and usage context.
+- Encrypt data in transit and at rest; manage keys separately from the protected data.
+- Minimize data collection and retention; restrict read, export, sharing, and backup permissions.
+- Avoid writing tokens, passwords, keys, or sensitive data into logs, error messages, and artifacts.
+- Separate file upload zones, processing zones, and primary data stores; constrain permissions and resources at each step.
 
-### 7.4. Gia cố cloud, mạng và workload
+### 7.4. Harden Cloud, Networks, and Workloads
 
-- Dùng security group, firewall và network policy theo nguyên tắc chỉ cho phép luồng cần thiết.
-- Tách môi trường development, staging và production; kiểm soát đường truy cập và danh tính giữa các môi trường.
-- Bật cấu hình bảo vệ phù hợp cho storage, database, container, cluster và dịch vụ quản trị.
-- Cập nhật hệ điều hành, runtime, container image và thành phần phụ thuộc theo mức độ rủi ro.
-- Giới hạn quyền của workload và khả năng truy cập metadata hoặc secret; không cấp quyền quản trị toàn tài khoản cho một dịch vụ nghiệp vụ thông thường.
+- Apply security groups, firewalls, and network policies permitting only necessary flows.
+- Separate development, staging, and production environments; control access paths and identities across environments.
+- Enable appropriate security configurations for storage, databases, containers, clusters, and management services.
+- Update operating systems, runtimes, container images, and dependencies according to risk level.
+- Restrict workload permissions and access to metadata or secrets; do not grant account-wide admin permissions to an ordinary business service.
 
-### 7.5. Bảo vệ chuỗi cung ứng và quy trình phát hành
+### 7.5. Protect the Supply Chain and Release Processes
 
-- Theo dõi dependency trực tiếp và gián tiếp; đánh giá nguồn, phiên bản, giấy phép và cảnh báo bảo mật.
-- Bảo vệ repository, nhánh phát hành, tài khoản nhà phát triển và cấu hình CI/CD.
-- Giới hạn quyền của runner, tách runner theo mức độ tin cậy và không để secret production xuất hiện trong job không cần chúng.
-- Xác minh artifact và nguồn gốc build; yêu cầu phê duyệt phù hợp trước khi triển khai thay đổi nhạy cảm.
-- Có quy trình thu hồi token, khóa và artifact khi phát hiện sự cố chuỗi cung ứng.
+- Track direct and transitive dependencies; evaluate provenance, versions, licenses, and security advisories.
+- Protect repositories, release branches, developer accounts, and CI/CD configurations.
+- Restrict runner permissions, segregate runners by trust level, and prevent production secrets from appearing in jobs that do not need them.
+- Verify artifacts and build provenance; require appropriate approvals before deploying sensitive changes.
+- Maintain procedures to revoke tokens, keys, and artifacts when a supply chain incident is detected.
 
-WAF, API gateway, scanner và hệ thống phát hiện xâm nhập có thể bổ sung lớp bảo vệ, nhưng không thay thế sửa lỗi gốc, phân quyền đúng và giảm quyền. Một bộ lọc ở phía trước không thể bảo đảm mọi đường gọi nội bộ đều an toàn.
+WAFs, API gateways, scanners, and intrusion detection systems can add protective layers, but do not replace fixing root causes, enforcing proper authorization, and reducing permissions. A front-end filter cannot guarantee all internal call paths are safe.
 
-## 8. Kiểm thử attack surface có phạm vi
+## 8. Scoped Testing of the Attack Surface
 
-Kiểm thử cần dựa trên bản đồ tài sản và mục tiêu rủi ro. Trước khi thực hiện, xác định bằng văn bản hệ thống, hostname, IP, API, tenant, môi trường, thời gian, loại kiểm thử, giới hạn lưu lượng, dữ liệu được phép sử dụng và đầu mối liên hệ khi có sự cố. Chỉ kiểm thử tài sản thuộc phạm vi được phê duyệt.
+Testing should be grounded in the asset map and risk objectives. Before execution, document in writing the systems, hostnames, IPs, APIs, tenants, environments, timing, test types, rate limits, permitted data, and incident points of contact. Test only assets within approved scope.
 
-Các hoạt động có thể phối hợp gồm:
+Activities that can be coordinated include:
 
-| Hoạt động | Câu hỏi cần trả lời | Phạm vi thường phù hợp |
+| Activity | Question to answer | Typically appropriate scope |
 |---|---|---|
-| Kiểm kê và rà soát cấu hình | Có tài sản, cổng, dịch vụ hoặc quyền nào bị phơi lộ ngoài dự kiến? | DNS, cloud inventory, network policy, IAM, storage và cấu hình IaC |
-| SAST và rà soát mã | Mã có lỗi xử lý đầu vào, xác thực, phân quyền hoặc quản lý secret không? | Repository và phần mã liên quan tới luồng nhạy cảm |
-| DAST / API testing | Ứng dụng đang chạy có phản hồi không an toàn hoặc kiểm tra quyền thiếu không? | Endpoint và môi trường được chỉ định; tài khoản thử nghiệm phù hợp |
-| SCA và kiểm tra image | Thành phần phụ thuộc hoặc image có vulnerability đã biết không? | Manifest, lockfile, artifact và container image được phát hành |
-| Kiểm tra IaC và cloud posture | Cấu hình triển khai có mở quyền hoặc tạo tài nguyên công khai ngoài ý muốn không? | Module IaC, tài khoản và project cloud thuộc phạm vi |
-| Kiểm thử xâm nhập | Có thể kết hợp các điểm yếu thành đường tấn công có tác động không? | Kịch bản, mục tiêu và giới hạn được phê duyệt trước |
-| Kiểm thử quyền và luồng nghiệp vụ | Người dùng hoặc tenant có thể thao tác trên dữ liệu ngoài quyền của mình không? | Vai trò, tenant và đối tượng thử nghiệm đã xác định |
+| Inventory and configuration review | Are any assets, ports, services, or permissions exposed unexpectedly? | DNS, cloud inventory, network policies, IAM, storage, and IaC configurations |
+| SAST and code review | Does code contain input handling, authentication, authorization, or secret management bugs? | Repositories and code tied to sensitive flows |
+| DAST / API testing | Does the running application return unsafe responses or miss authorization checks? | Designated endpoints and environments; appropriate test accounts |
+| SCA and image inspection | Do dependencies or images contain known vulnerabilities? | Manifests, lockfiles, artifacts, and released container images |
+| IaC and cloud posture checks | Do deployment configs unintentionally open permissions or create public resources? | In-scope IaC modules, cloud accounts, and projects |
+| Penetration testing | Can weaknesses be combined into impactful attack paths? | Pre-approved scenarios, targets, and boundaries |
+| Authorization and business logic testing | Can users or tenants act on data outside their permissions? | Defined test roles, tenants, and test objects |
 
-Ưu tiên kiểm thử các điểm vào công khai, luồng dữ liệu nhạy cảm, chức năng quản trị, danh tính đặc quyền, tích hợp có quyền rộng và đường kết nối giữa các vùng tin cậy. Với production, cần có giới hạn tốc độ, tài khoản thử nghiệm, kế hoạch khôi phục và cơ chế dừng kiểm thử khi có ảnh hưởng ngoài dự kiến.
+Prioritize testing public entry points, sensitive data flows, administrative functions, privileged identities, broadly permissioned integrations, and connections between trust zones. For production, enforce rate limits, test accounts, rollback plans, and kill-switches if unexpected impact occurs.
 
-Kết quả kiểm thử nên liên kết tới asset ID, điểm vào, vulnerability, attack path, bằng chứng, mức độ ảnh hưởng, chủ sở hữu, biện pháp khắc phục và trạng thái xác minh lại. Báo cáo chỉ có danh sách CVE mà không nêu tài sản hoặc đường tiếp cận sẽ khó hỗ trợ ưu tiên.
+Test results should link to asset ID, entry point, vulnerability, attack path, evidence, impact level, owner, remediation action, and retest verification status. A report containing only a CVE list without stating affected assets or reachability paths hinders prioritization.
 
-## 9. Theo dõi thay đổi của attack surface
+## 9. Tracking Attack Surface Changes
 
-Vì attack surface thay đổi liên tục, việc kiểm kê định kỳ cần kết hợp với phát hiện thay đổi theo sự kiện. Các sự kiện đáng theo dõi gồm:
+Because the attack surface changes continuously, periodic inventorying must combine with event-driven change detection. Events worth tracking include:
 
-- Hostname, IP, chứng thư, cổng hoặc endpoint mới xuất hiện.
-- API mới, phiên bản API mới, webhook hoặc tích hợp mới được bật.
-- Tài nguyên cloud chuyển từ private sang public hoặc thay đổi security group, route và storage policy.
-- Role, trust policy, service account, token hoặc quyền ứng dụng được mở rộng.
-- Dependency, container image, build action, runner hoặc pipeline thay đổi.
-- Luồng dữ liệu mới, loại dữ liệu mới hoặc nhà cung cấp mới được thêm vào.
-- Tài sản không còn người sở hữu, không được cập nhật hoặc không có hoạt động trong thời gian dài.
+- New hostnames, IPs, certificates, ports, or endpoints appearing.
+- New APIs, API versions, webhooks, or integrations enabled.
+- Cloud resources switching from private to public, or changes to security groups, routes, and storage policies.
+- Roles, trust policies, service accounts, tokens, or application permissions expanded.
+- Changes to dependencies, container images, build actions, runners, or pipelines.
+- New data flows, new data types, or new vendors added.
+- Unowned, un-updated, or long-idle assets.
 
-Có thể đưa các kiểm tra vào quy trình phát triển và vận hành:
+Checks can be embedded into development and operations workflows:
 
-1. Khi tạo hoặc thay đổi hạ tầng, so sánh cấu hình trước và sau; yêu cầu phê duyệt khi mở truy cập công khai hoặc cấp quyền nhạy cảm.
-2. Trong CI/CD, kiểm tra dependency, image, IaC, secret và cấu hình phát hành theo chính sách của tổ chức.
-3. Định kỳ đối chiếu DNS, cloud inventory, API gateway, IdP và danh mục tài sản để phát hiện chênh lệch.
-4. Gắn mỗi phát hiện với chủ sở hữu và thời hạn xử lý; xác minh lại sau khi thay đổi được triển khai.
-5. Cập nhật bản đồ và kịch bản kiểm thử khi kiến trúc hoặc luồng dữ liệu thay đổi.
+1. When creating or modifying infrastructure, compare before-and-after configurations; require approval when opening public access or granting sensitive permissions.
+2. In CI/CD, check dependencies, images, IaC, secrets, and release configurations against organizational policies.
+3. Periodically reconcile DNS, cloud inventories, API gateways, IdPs, and asset catalogs to uncover drift.
+4. Assign every finding an owner and remediation deadline; re-verify after changes deploy.
+5. Update maps and test scenarios when architecture or data flows change.
 
-Một số chỉ số có thể giúp theo dõi xu hướng:
+Metrics that help track trends include:
 
-- Tỷ lệ tài sản có chủ sở hữu và ngày xác minh gần nhất.
-- Số điểm vào công khai mới, đã được phê duyệt và chưa được phân loại.
-- Số tài khoản hoặc workload có quyền vượt quá nhu cầu đã xác định.
-- Thời gian trung bình từ khi phát hiện tới khi đóng hoặc giảm thiểu vulnerability ưu tiên cao.
-- Tỷ lệ phát hiện được xác minh lại sau khắc phục.
-- Số tài sản cũ, không rõ chủ hoặc không còn cần thiết vẫn có thể truy cập.
+- Percentage of assets with an owner and recent verification date.
+- Number of new public entry points, approved versus unclassified.
+- Number of accounts or workloads with permissions exceeding defined needs.
+- Mean time from detection to closure or mitigation of high-priority vulnerabilities.
+- Percentage of findings re-verified after remediation.
+- Number of legacy, unowned, or unneeded assets remaining reachable.
 
-Chỉ số cần có định nghĩa và phạm vi ổn định. Ví dụ, số endpoint giảm không nhất thiết đồng nghĩa rủi ro giảm nếu các endpoint còn lại có quyền rộng hơn hoặc tập trung nhiều dữ liệu hơn.
+Metrics require stable definitions and scope. For instance, a decrease in endpoint count does not necessarily mean reduced risk if remaining endpoints hold broader privileges or concentrate more data.
 
-## 10. Ví dụ tổng hợp: ứng dụng SaaS quản lý hồ sơ khách hàng
+## 10. Synthesis Example: Customer Profile Management SaaS Application
 
-Giả sử một ứng dụng SaaS có kiến trúc: người dùng truy cập frontend qua CDN; frontend gọi API gateway; API sử dụng dịch vụ định danh; dịch vụ nghiệp vụ đọc và ghi database, object storage; worker xử lý tệp từ hàng đợi; pipeline CI/CD triển khai các dịch vụ; một nhà cung cấp bên ngoài nhận sự kiện thanh toán.
+Suppose a SaaS application has this architecture: users access the frontend via a CDN; the frontend calls an API gateway; the API uses an identity service; business services read and write to a database and object storage; a worker processes files from a queue; a CI/CD pipeline deploys the services; an external vendor receives payment events.
 
-| Thành phần | Điểm tương tác | Tài sản hoặc quyền quan trọng | Việc cần xác minh |
+| Component | Interaction point | Critical asset or permission | What to verify |
 |---|---|---|---|
-| CDN và frontend | Hostname công khai, nội dung tĩnh | Phiên người dùng và luồng gọi API | TLS, header bảo mật, cache dữ liệu riêng tư, cấu hình origin |
-| API gateway | Endpoint HTTPS | Token, chức năng và dữ liệu hồ sơ | Xác thực, phân quyền theo tenant, giới hạn yêu cầu và log |
-| Identity provider | Đăng nhập, callback, khôi phục tài khoản | Danh tính và phiên | MFA, redirect URI, thời hạn token, thu hồi phiên |
-| Dịch vụ nghiệp vụ | Request từ gateway và workload nội bộ | Quyền đọc/ghi hồ sơ | Kiểm tra quyền ở phía máy chủ, phân tách tenant, xác thực đầu vào |
-| Database | Kết nối từ dịch vụ được phép | Hồ sơ và dữ liệu giao dịch | Network policy, quyền theo dịch vụ, mã hóa và backup |
-| File worker và object storage | Hàng đợi, API lưu trữ | Tệp khách hàng và quyền service account | Cách ly tệp, quyền tối thiểu, thời hạn lưu và kiểm tra nội dung |
-| CI/CD | Trigger từ repository, phê duyệt release | Quyền triển khai production và secret | Bảo vệ nhánh, runner, secret ngắn hạn, provenance và phê duyệt |
-| Nhà cung cấp thanh toán | Webhook và API tích hợp | Sự kiện giao dịch, credential tích hợp | Xác minh chữ ký webhook, chống xử lý lặp, phạm vi token và quy trình thu hồi |
+| CDN and frontend | Public hostname, static content | User sessions and API call flows | TLS, security headers, private data caching, origin configuration |
+| API gateway | HTTPS endpoints | Tokens, functions, and profile data | Authentication, tenant-scoped authorization, rate limits, and logs |
+| Identity provider | Login, callbacks, account recovery | Identities and sessions | MFA, redirect URIs, token lifetimes, session revocation |
+| Business service | Requests from gateway and internal workloads | Profile read/write permissions | Server-side authorization, tenant isolation, input validation |
+| Database | Connections from authorized services | Profiles and transaction data | Network policies, per-service permissions, encryption, and backups |
+| File worker and object storage | Queues, storage APIs | Customer files and service account permissions | File isolation, least privilege, retention limits, and content checks |
+| CI/CD | Repository triggers, release approvals | Production deployment permissions and secrets | Branch protection, runners, short-lived secrets, provenance, and approvals |
+| Payment vendor | Webhooks and integration APIs | Transaction events, integration credentials | Webhook signature verification, replay protection, token scope, and revocation procedures |
 
-Một số đường cần xem xét:
+Paths to inspect include:
 
-- Request từ Internet đi qua CDN và API gateway tới dịch vụ nghiệp vụ; cần xác minh quyền trên từng hồ sơ để ngăn truy cập chéo tenant.
-- Tệp được gửi tới API, đưa vào hàng đợi và xử lý bởi worker; cần giới hạn định dạng, tài nguyên, quyền của worker và nơi tệp có thể được ghi.
-- Thay đổi mã đi qua repository và pipeline tới production; cần bảo vệ nguồn thay đổi, runner, secret và quyền triển khai.
-- Webhook từ nhà cung cấp đi vào hệ thống; cần xác minh nguồn, chữ ký, thời điểm và tính duy nhất của sự kiện trước khi cập nhật trạng thái giao dịch.
+- Requests from the Internet pass through the CDN and API gateway to the business service; verify per-profile authorization to prevent cross-tenant access.
+- Files are sent to the API, placed in a queue, and processed by the worker; restrict formats, resources, worker permissions, and where files can be written.
+- Code changes pass through the repository and pipeline to production; protect change sources, runners, secrets, and deployment permissions.
+- Webhooks from the vendor enter the system; verify origin, signature, timestamp, and event uniqueness before updating transaction status.
 
-Giả sử quá trình rà soát phát hiện worker có quyền đọc toàn bộ object storage dù chỉ cần ghi vào một vùng cách ly. Việc thu hẹp quyền này có thể giảm đáng kể phạm vi ảnh hưởng nếu worker gặp sự cố. Nếu đồng thời API công khai thiếu kiểm tra quyền theo tenant, lỗi API cần được ưu tiên cao vì nó có đường tiếp cận trực tiếp tới dữ liệu khách hàng. Hai phát hiện cần được xử lý theo bằng chứng và tác động, không chỉ theo số lượng cảnh báo.
+Suppose the review discovers that the worker has read permission across all object storage despite needing only write access to an isolated area. Narrowing this permission can significantly reduce blast radius if the worker is compromised. If concurrently the public API lacks tenant-scoped authorization checks, the API flaw must receive high priority because it has a direct path to customer data. Both findings must be addressed based on evidence and impact, not merely alert counts.
 
-## 11. Những sai lầm thường gặp
+## 11. Common Mistakes
 
-- **Chỉ kiểm kê tài sản công khai:** bỏ qua danh tính, pipeline, dịch vụ nội bộ, SaaS, luồng xuất dữ liệu và quan hệ tin cậy.
-- **Đồng nhất attack surface với danh sách CVE:** bỏ sót điểm vào hợp lệ, cấu hình quyền và đường tấn công hình thành từ nhiều thành phần.
-- **Coi mạng nội bộ là đáng tin cậy:** không xác minh danh tính và quyền ở từng dịch vụ, dẫn đến di chuyển ngang khi một workload bị xâm nhập.
-- **Chỉ kiểm tra giao diện:** bỏ sót endpoint cũ, API không được liên kết trên giao diện và chức năng chỉ gọi được bằng request trực tiếp.
-- **Dựa hoàn toàn vào công cụ quét:** scanner có thể bỏ sót luồng nghiệp vụ, quyền theo tenant, tài sản không được đưa vào phạm vi hoặc cấu hình chỉ thể hiện khi chạy thực tế.
-- **Không gắn chủ sở hữu:** phát hiện tồn tại lâu nhưng không có người chịu trách nhiệm và thời hạn xử lý.
-- **Không cập nhật sau triển khai:** bản đồ nhanh chóng lỗi thời khi thêm cloud resource, endpoint, quyền hoặc tích hợp.
-- **Dùng một biện pháp bảo vệ cho mọi ranh giới:** gateway hoặc WAF không thay thế kiểm tra quyền ở backend, kiểm soát workload và bảo vệ dữ liệu.
+- **Inventorying only public assets:** overlooking identities, pipelines, internal services, SaaS, data export flows, and trust relationships.
+- **Equating attack surface with a CVE list:** missing valid entry points, permission configurations, and multi-component attack paths.
+- **Assuming internal networks are trustworthy:** failing to verify identity and permissions at each service, enabling lateral movement when one workload is compromised.
+- **Testing only the UI:** missing legacy endpoints, APIs unlinked in the UI, and features callable via direct requests.
+- **Relying solely on scanning tools:** scanners can miss business flows, tenant permissions, out-of-scope assets, or runtime-only configurations.
+- **Failing to assign owners:** findings persist without accountable people or remediation deadlines.
+- **Failing to update after deployments:** maps quickly go stale when adding cloud resources, endpoints, permissions, or integrations.
+- **Using a single control for every boundary:** gateways or WAFs do not replace backend authorization checks, workload controls, and data protection.
 
-## 12. Checklist rà soát
+## 12. Review Checklist
 
-- [ ] Phạm vi hệ thống, môi trường, tenant và chủ sở hữu đã được xác định.
-- [ ] Tài sản ứng dụng, API, cloud, mạng, danh tính, dữ liệu và chuỗi cung ứng đã được kiểm kê.
-- [ ] Mỗi tài sản quan trọng có điểm vào, khả năng tiếp cận và trạng thái hoạt động rõ ràng.
-- [ ] Luồng dữ liệu nhạy cảm và ranh giới tin cậy đã được ghi lại.
-- [ ] Các tài khoản, service account, token và quyền liên quan đã được rà soát.
-- [ ] Những đường tấn công đáng chú ý đã được phân tích theo quyền và tác động.
-- [ ] Vulnerability được ưu tiên theo khả năng khai thác, mức phơi lộ và tác động nghiệp vụ.
-- [ ] Điểm vào và quyền không cần thiết đã được thu hẹp hoặc có kế hoạch xử lý.
-- [ ] Phạm vi, giới hạn và bằng chứng của hoạt động kiểm thử đã được ghi nhận.
-- [ ] Thay đổi DNS, API, cloud, IAM, dependency và pipeline có cơ chế theo dõi.
-- [ ] Phát hiện có chủ sở hữu, thời hạn, trạng thái khắc phục và kết quả xác minh lại.
+- [ ] System scope, environments, tenants, and owners have been defined.
+- [ ] Application, API, cloud, network, identity, data, and supply chain assets have been inventoried.
+- [ ] Each critical asset has clear entry points, reachability, and operational status.
+- [ ] Sensitive data flows and trust boundaries have been documented.
+- [ ] Accounts, service accounts, tokens, and associated permissions have been reviewed.
+- [ ] Notable attack paths have been analyzed by privileges and impact.
+- [ ] Vulnerabilities are prioritized by exploitability, exposure, and business impact.
+- [ ] Unnecessary entry points and permissions have been narrowed or scheduled for remediation.
+- [ ] Scope, boundaries, and evidence of testing activities have been recorded.
+- [ ] Changes to DNS, APIs, cloud, IAM, dependencies, and pipelines have tracking mechanisms.
+- [ ] Findings have owners, deadlines, remediation status, and retest verification results.
 
-## Kết luận
+## Conclusion
 
-Attack surface mô tả nơi hệ thống có thể bị tương tác; vulnerability mô tả điểm yếu có thể bị lợi dụng tại một thành phần hoặc quy trình. Đánh giá bảo mật hiệu quả cần nối hai góc nhìn này với exposure, trust boundary, danh tính, luồng dữ liệu và attack path. Khi bản đồ tài sản được duy trì cùng quy trình ưu tiên rủi ro, kiểm thử có phạm vi và theo dõi thay đổi, đội ngũ có thể tập trung gia cố những điểm có khả năng dẫn tới tác động lớn nhất.
-
+The attack surface describes where a system can be interacted with; vulnerabilities describe weaknesses that can be exploited in a component or process. Effective security assessment connects these two perspectives with exposure, trust boundaries, identities, data flows, and attack paths. When the asset map is maintained alongside risk prioritization, scoped testing, and change tracking, teams can focus hardening on points most likely to cause major impact.

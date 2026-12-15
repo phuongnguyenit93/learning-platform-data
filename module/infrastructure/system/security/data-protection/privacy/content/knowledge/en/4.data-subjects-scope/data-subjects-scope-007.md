@@ -1,323 +1,323 @@
-# Đồng kiểm soát và quan hệ nhiều bên
+# Joint Controllership and Multi-Party Relationships
 
-Một nền tảng học tập có thể đồng thời phục vụ học viên, đơn vị tổ chức khóa học, giảng viên, nhà cung cấp hạ tầng, công cụ phân tích và dịch vụ gửi thông báo. Các bên đều có thể tiếp xúc với dữ liệu cá nhân, nhưng **không phải bên nào có quyền truy cập cũng có cùng vai trò hoặc trách nhiệm**. Điều cần tìm hiểu là ai quyết định dữ liệu được xử lý **để làm gì**, ai quyết định các phương thức xử lý quan trọng, ai chỉ xử lý thay mặt theo chỉ dẫn, và các bên phải phối hợp ra sao để bảo vệ quyền của chủ thể dữ liệu.
+A learning platform may simultaneously serve learners, course-organizing entities, instructors, infrastructure vendors, analytics tools, and notification services. All parties may come into contact with personal data, yet **not every party with access holds the same role or responsibilities**. What must be established is who decides **why** data is processed, who decides critical processing means, who merely processes on behalf per instructions, and how parties must coordinate to protect data subject rights.
 
-Bài học thuộc chương **Chủ thể và phạm vi dữ liệu**, module **SECURITY_DATA_PROTECTION_PRIVACY**. Nội dung tập trung vào **đồng kiểm soát dữ liệu** (*joint controllership*) và các quan hệ nhiều bên theo cách tiếp cận *Privacy by Design*: xác định mục đích, giảm thu thập, thông báo minh bạch, quản lý chia sẻ, phân quyền, lưu giữ, xóa dữ liệu, thực hiện quyền của chủ thể và đánh giá tác động quyền riêng tư.
+This lesson belongs to the **Data Subjects and Scope** chapter of the **SECURITY_DATA_PROTECTION_PRIVACY** module. It focuses on **joint controllership** and multi-party relationships using a *Privacy by Design* approach: purpose specification, collection minimization, transparent notices, sharing management, access control, retention, data deletion, data subject rights, and privacy impact assessment.
 
-> **Nguyên tắc cốt lõi:** Xác định vai trò theo **hoạt động xử lý cụ thể và quyền quyết định thực chất**; không suy vai trò chỉ từ tên hợp đồng, sơ đồ tổ chức, việc sở hữu máy chủ hay việc một bên có thể xem dữ liệu. Cùng một tổ chức có thể giữ những vai trò khác nhau đối với những mục đích xử lý khác nhau.
+> **Core principle:** Determine roles by **specific processing activities and substantive decision-making authority**; never infer roles solely from contract titles, org charts, server ownership, or whether a party can view data. The same organization can hold different roles for different processing purposes.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt chủ thể dữ liệu, bên kiểm soát dữ liệu, các bên **đồng kiểm soát**, bên kiểm soát độc lập, bên xử lý và bên xử lý phụ.
-2. Phân tích khi nào hai hay nhiều bên **cùng xác định mục đích và phương thức thiết yếu** của một hoạt động xử lý; biết các dấu hiệu chưa đủ để kết luận đồng kiểm soát.
-3. Lập bản đồ các luồng dữ liệu và trách nhiệm giữa nhiều bên, gồm điểm thu thập, nơi nhận, mục đích, phân quyền, lưu giữ và xóa.
-4. Thiết kế cơ chế phối hợp về thông báo, căn cứ xử lý, yêu cầu của chủ thể dữ liệu, sự cố, tích hợp và thay đổi mục đích.
-5. Viết các tiêu chí kiểm chứng để một thỏa thuận trách nhiệm có thể được thực thi trong sản phẩm, API và vận hành.
-6. Phân tích tình huống thực tế của nền tảng học tập liên kết nhiều tổ chức, nhà cung cấp và bên phân tích.
+1. Distinguish data subjects, data controllers, **joint controllers**, independent controllers, processors, and subprocessors.
+2. Analyze when two or more parties **jointly determine the purposes and essential means** of a processing activity; recognize indicators insufficient to conclude joint controllership.
+3. Map data flows and responsibilities across multiple parties, covering collection points, destinations, purposes, permissions, retention, and deletion.
+4. Design coordination mechanisms for notices, processing bases, data subject requests, incidents, integrations, and purpose changes.
+5. Write verifiable criteria so a responsibility agreement can be enforced in product, APIs, and operations.
+6. Analyze realistic scenarios of a learning platform connecting multiple organizations, vendors, and analytics providers.
 
-## 2. Bắt đầu từ chủ thể dữ liệu và hoạt động xử lý
+## 2. Starting from data subjects and processing activities
 
-**Chủ thể dữ liệu** là cá nhân mà dữ liệu cá nhân liên quan tới. Trong nền tảng học tập, chủ thể có thể là học viên, giảng viên, người đăng ký thử, người liên hệ hỗ trợ hoặc nhân viên của tổ chức sử dụng hệ thống.
+**A data subject** is the individual to whom personal data relates. On a learning platform, subjects can be learners, instructors, trial registrants, support contacts, or employees of organizations using the system.
 
-Một người có thể là chủ thể của nhiều hoạt động xử lý độc lập:
+One person can be the subject of multiple independent processing activities:
 
-- **Đăng ký khóa học:** tên, thông tin liên hệ, lựa chọn khóa học.
-- **Tổ chức giảng dạy:** lịch học, điểm danh, bài làm, phản hồi.
-- **Phân tích hiệu quả học tập:** tiến độ, thời lượng, sự kiện tương tác.
-- **Thanh toán:** thông tin giao dịch cần thiết.
-- **Tiếp thị:** lựa chọn nhận thông tin, lịch sử tương tác với chiến dịch.
-- **Chăm sóc khách hàng:** nội dung yêu cầu hỗ trợ và lịch sử xử lý.
+- **Course registration:** name, contact info, course selection.
+- **Instruction delivery:** schedule, attendance, assignments, feedback.
+- **Learning effectiveness analytics:** progress, duration, interaction events.
+- **Payments:** necessary transaction info.
+- **Marketing:** communication preferences, campaign engagement history.
+- **Customer care:** support request contents and handling history.
 
-Không nên dùng một nhãn vai trò duy nhất cho tất cả các hoạt động trên. Ví dụ, đơn vị tổ chức khóa học có thể quyết định cách dùng điểm số để chứng nhận, trong khi nền tảng có thể tự quyết định dữ liệu cần cho an ninh tài khoản của dịch vụ. Hai mục đích này cần phân tích riêng.
+Do not apply a single role label to all of those activities. For example, a course-organizing entity may decide how grades are used for certification, while the platform may independently decide what data is needed for service account security. These two purposes must be analyzed separately.
 
-**Đơn vị phân tích** nên là một hoạt động xử lý đã xác định, có đầu vào, đầu ra và mục đích đủ rõ, chẳng hạn “ghi nhận điểm và cấp chứng nhận khóa A”, thay vì nhãn chung “toàn bộ dữ liệu học viên”.
+**The unit of analysis** should be a defined processing activity with sufficiently clear inputs, outputs, and purpose—such as “recording scores and issuing Course A certificates”—rather than a generic label like “all learner data”.
 
-## 3. Các vai trò thường gặp trong quan hệ nhiều bên
+## 3. Common roles in multi-party relationships
 
-| Vai trò | Câu hỏi để nhận diện | Trách nhiệm hoặc giới hạn điển hình |
-| --- | --- | --- |
-| **Chủ thể dữ liệu** (*data subject*) | Dữ liệu này liên quan tới cá nhân nào? | Được cung cấp thông tin và có các quyền phù hợp theo pháp luật áp dụng; không phải bên vận hành hay tự quyết định toàn bộ hoạt động xử lý |
-| **Bên kiểm soát** (*controller*) | Ai xác định mục đích và phương thức quan trọng của hoạt động xử lý? | Chịu trách nhiệm đối với cơ sở xử lý, minh bạch, giới hạn mục đích, bảo vệ quyền và quản trị hoạt động mình kiểm soát |
-| **Các bên đồng kiểm soát** (*joint controllers*) | Hai hay nhiều bên có **cùng quyết định** mục đích và phương thức thiết yếu của hoạt động này không? | Cần phân định trách nhiệm và tổ chức phối hợp một cách rõ ràng, phù hợp với quy định áp dụng |
-| **Các bên kiểm soát độc lập** (*independent/separate controllers*) | Mỗi bên tự quyết định mục đích/phương thức của hoạt động do mình thực hiện? | Mỗi bên tự chịu trách nhiệm cho hoạt động xử lý của mình; chia sẻ dữ liệu giữa họ vẫn cần cơ sở và kiểm soát |
-| **Bên xử lý** (*processor*) | Bên này xử lý dữ liệu **thay mặt và theo chỉ dẫn** của bên kiểm soát? | Hoạt động trong phạm vi thỏa thuận/chỉ dẫn; áp dụng biện pháp bảo vệ, hỗ trợ và không tự ý dùng dữ liệu cho mục đích riêng |
-| **Bên xử lý phụ** (*subprocessor*) | Một bên xử lý có thuê thêm đơn vị khác xử lý thay mình không? | Cần cơ chế chấp thuận, ràng buộc và giám sát phù hợp với hợp đồng và pháp luật áp dụng |
-| **Bên nhận dữ liệu** (*recipient*) | Ai được tiết lộ hoặc chuyển giao dữ liệu? | Đây là mô tả vị trí trong luồng dữ liệu, **không tự xác định** người nhận là controller hay processor |
+| Role | Identifying question | Typical duties or limits |
+|---|---|---|
+| **Data subject** | Which individual does this data relate to? | Provided with information and appropriate rights under applicable law; not an operator or sole decider of all processing |
+| **Controller** | Who determines the purposes and critical means of the processing activity? | Accountable for processing basis, transparency, purpose limitation, rights protection, and governance of controlled activities |
+| **Joint controllers** | Do two or more parties **jointly decide** purposes and essential means of this activity? | Must clearly allocate responsibilities and organize coordination aligned with applicable regulations |
+| **Independent / separate controllers** | Does each party independently decide purposes/means of activities it conducts? | Each party is independently accountable for its own processing; data sharing between them still requires basis and controls |
+| **Processor** | Does this party process data **on behalf of and per instructions** of a controller? | Operates within agreement/instruction scope; applies safeguards, assists, and does not unilaterally use data for its own purposes |
+| **Subprocessor** | Does a processor hire another entity to process on its behalf? | Needs authorization, binding terms, and oversight aligned with contracts and applicable law |
+| **Data recipient** | To whom is data disclosed or transferred? | Describes a position in the data flow; **does not itself identify** whether the recipient is controller or processor |
 
-Các tên gọi và nghĩa vụ cụ thể khác nhau giữa các hệ thống pháp luật. Bài dùng thuật ngữ quen thuộc từ mô hình controller/processor, đặc biệt trong GDPR, để tạo phương pháp phân tích kỹ thuật và quản trị. Khi triển khai thực tế phải đối chiếu quy định, hợp đồng và hoạt động xử lý ở nơi áp dụng, không sao chép nhãn pháp lý một cách máy móc.
+Exact titles and specific obligations differ across legal systems. This lesson uses familiar terminology from the controller/processor model, especially in GDPR, to create a technical and governance analysis method. In real deployment, cross-check regulations, contracts, and processing activities in force locally rather than mechanically copying legal labels.
 
-### 3.1. Ai sở hữu dữ liệu không phải là câu hỏi đủ
+### 3.1. Who owns the data is not a sufficient question
 
-Câu “dữ liệu của công ty A” thường không cho biết ai quyết định mục đích xử lý. Tương tự:
+Statements like “Company A's data” usually fail to tell who decides processing purposes. Similarly:
 
-- Bên trả phí cho dịch vụ không đương nhiên là bên kiểm soát mọi hoạt động.
-- Bên giữ máy chủ hoặc quản trị cơ sở dữ liệu không đương nhiên quyết định mục đích.
-- Bên có quyền dùng một công cụ không tự động được phép tái sử dụng dữ liệu cho mục đích khác.
-- Một thỏa thuận tự gọi “processor” không làm thay đổi vai trò thực tế nếu bên nhận đang tự quyết định mục đích độc lập.
+- The party paying for a service is not automatically the controller of all activities.
+- The party hosting servers or administering the DB does not automatically decide purposes.
+- A party permitted to use a tool is not automatically permitted to reuse data for other purposes.
+- An agreement calling itself “processor” does not alter actual roles if the recipient independently sets its own purposes.
 
-Để xác định vai trò, phải xem **quyền quyết định thực tế, cách sử dụng và quan hệ giữa các bên**.
+To determine roles, inspect **actual decision-making power, usage practices, and relationships between parties**.
 
-## 4. Đồng kiểm soát thực chất là gì?
+## 4. What is joint controllership in substance?
 
-Trong cách tiếp cận của GDPR, **đồng kiểm soát** xuất hiện khi **hai hay nhiều bên cùng xác định mục đích và phương thức của hoạt động xử lý dữ liệu cá nhân**. Đây không nhất thiết là việc các bên ra cùng một quyết định trong mọi chi tiết; các quyết định có thể bổ sung, liên kết hoặc phụ thuộc lẫn nhau theo cách cùng tạo nên hoạt động xử lý.
+Under GDPR's approach, **joint controllership** arises when **two or more parties jointly determine the purposes and means of processing personal data**. This does not necessarily mean making identical decisions on every detail; decisions can complement, interlock, or depend on one another in ways that together constitute the processing activity.
 
-Các câu hỏi quan trọng:
+Key questions:
 
-1. Có **mục đích chung** hoặc các quyết định gắn chặt với nhau khiến hoạt động xử lý diễn ra không?
-2. Mỗi bên có tham gia quyết định **mục đích** (để làm gì) hoặc **phương thức thiết yếu** (những loại dữ liệu nào, của ai, ai nhận, thời hạn hoặc cách thức xử lý quan trọng) không?
-3. Một bên có thể tự mình tiến hành cùng hoạt động với mục đích/phương thức đó nếu không có quyết định của bên còn lại không?
-4. Phạm vi quyết định chung áp dụng cho **toàn bộ vòng đời** hay chỉ một giai đoạn như thu thập và chuyển giao?
-5. Vai trò thực tế có thể được chứng minh bằng kế hoạch, đặc tả, hội đồng quyết định, yêu cầu tích hợp và hành vi vận hành không?
+1. Is there a **common purpose** or tightly coupled decisions causing processing to occur?
+2. Does each party participate in deciding **purposes** (what for) or **essential means** (which data categories, whose data, who receives it, retention, or key processing methods)?
+3. Could one party run the same activity with those purposes/means on its own without the other party's decisions?
+4. Does joint decision-making cover the **entire lifecycle** or only one stage such as collection and transfer?
+5. Can actual roles be evidenced by plans, specs, decision boards, integration requirements, and operational behavior?
 
-**Không nên suy ra đồng kiểm soát chỉ vì:**
+**Do not infer joint controllership merely because:**
 
-- Hai bên cùng có lợi ích kinh tế hoặc cùng tham gia hợp tác.
-- Hai bên ký một hợp đồng, cùng hiển thị logo hoặc cùng phát hành một sự kiện.
-- Một bên xử lý dữ liệu theo hợp đồng dịch vụ cho bên kia.
-- Hai bên có truy cập cùng một cơ sở dữ liệu.
-- Một bên chuyển dữ liệu cho bên khác để bên nhận sử dụng cho mục đích độc lập.
+- Two parties share commercial interests or collaborate together.
+- Two parties sign one contract, display logos side by side, or co-host an event.
+- One party processes data under a service contract for the other.
+- Two parties have access to the same database.
+- One party transfers data to another so the recipient uses it for an independent purpose.
 
-Ngược lại, việc các bên **không trực tiếp xem toàn bộ dữ liệu**, không có quyền bằng nhau hoặc không cùng ký mọi thao tác kỹ thuật cũng chưa đủ để loại trừ đồng kiểm soát.
+Conversely, parties **not directly viewing all data**, lacking equal control, or not co-signing every technical action does not automatically rule out joint controllership.
 
-### 4.1. Đồng kiểm soát có thể chỉ áp dụng cho một phần luồng dữ liệu
+### 4.1. Joint controllership may apply to only part of a data flow
 
-Ví dụ, hai tổ chức cùng quyết định triển khai biểu mẫu đăng ký chung: lựa chọn thông tin bắt buộc, đối tượng tiếp nhận và mục đích liên hệ. Họ có thể cùng kiểm soát **giai đoạn thu thập và chuyển giao** đó. Sau khi mỗi tổ chức nhận dữ liệu và quyết định riêng cách vận hành khóa học của mình, từng tổ chức có thể là **bên kiểm soát độc lập** cho hoạt động tiếp theo.
+For instance, two organizations co-decide to deploy a joint registration form: selecting mandatory fields, target recipients, and contact purpose. They may jointly control that **collection and transfer stage**. After each organization receives data and independently decides how to run its own course, each may act as an **independent controller** for subsequent activities.
 
-Do đó, cần xác định **điểm bắt đầu và kết thúc của quyết định chung**. Tránh viết rằng “A và B là đồng kiểm soát mọi dữ liệu” nếu thực tế chỉ chung một quy trình cụ thể.
+Hence, define **where joint decisions start and end**. Avoid writing “A and B are joint controllers for all data” if only one specific workflow is shared.
 
-### 4.2. Quyết định về phương thức thiết yếu khác lựa chọn kỹ thuật thông thường
+### 4.2. Decisions on essential means differ from routine technical choices
 
-Bên xử lý thường có thể tự chọn kỹ thuật triển khai như loại phần cứng, cấu hình tối ưu, phương thức backup hoặc phân bổ nhân sự trong phạm vi chỉ dẫn. Những lựa chọn kỹ thuật thực thi không tự động biến họ thành đồng kiểm soát.
+A processor can typically pick technical implementation choices like hardware types, optimization settings, backup methods, or staffing within instruction bounds. Such execution choices do not automatically turn it into a joint controller.
 
-Nhưng nếu một bên tự quyết định **thu thêm dữ liệu nào, dùng dữ liệu để lập hồ sơ cho mục đích riêng, chia sẻ với ai** thì phải đánh giá lại vai trò và tính hợp lệ của hoạt động. “Chỉ là chi tiết kỹ thuật” không thể là lý do để mở rộng mục đích xử lý.
+However, if a party independently decides **what extra data to collect, to profile data for its own purposes, or whom to share with**, roles and activity lawfulness must be re-assessed. “Just a technical detail” cannot excuse expanding processing purposes.
 
-## 5. Phân biệt qua các tình huống thực tế
+## 5. Distinguishing via realistic scenarios
 
-| Tình huống | Vai trò có thể phù hợp | Vì sao? | Điều cần xác minh |
-| --- | --- | --- | --- |
-| Doanh nghiệp đặt nền tảng học trực tuyến để vận hành khóa học nội bộ; doanh nghiệp quyết định học viên, nội dung, thời hạn lưu; nhà cung cấp chỉ lưu và xử lý theo chỉ dẫn | Doanh nghiệp: controller; nền tảng: processor đối với hoạt động đã mô tả | Nền tảng không tự quyết định mục đích sử dụng tiến độ cho hoạt động này | Điều khoản xử lý, chức năng nền tảng thực tế, hoạt động nền tảng tự quyết cho mục đích riêng |
-| Hai trường cùng thiết kế chương trình chung, thống nhất thu điểm danh và kết quả để cấp chứng nhận chung | Có thể là đồng kiểm soát đối với chương trình/chứng nhận chung | Cùng quyết định mục đích và phương thức thiết yếu | Mỗi trường quyết định gì; phạm vi và giai đoạn chung |
-| Hai đơn vị chuyển dữ liệu ứng viên cho nhau; mỗi bên tự tuyển chọn theo tiêu chí riêng | Thường là hai controller độc lập đối với quyết định tuyển chọn của mình | Quyết định mục đích/phương thức sau khi nhận dữ liệu là độc lập | Cơ sở chia sẻ, thông báo và giới hạn mục đích mỗi bên |
-| Nền tảng thuê dịch vụ gửi email nhắc lịch theo danh sách và mẫu do nền tảng quyết định | Dịch vụ email có thể là processor | Gửi theo chỉ dẫn; không dùng địa chỉ cho tiếp thị riêng | Dịch vụ có phân tích/mục đích riêng hay không, bên xử lý phụ nào tham gia |
-| Dịch vụ email thuê hạ tầng lưu queue để vận hành thông báo | Hạ tầng có thể là subprocessor đối với phần việc đó | Thực hiện một công đoạn thay mặt bên xử lý | Phê duyệt, hợp đồng, địa điểm lưu, quyền truy cập |
-| Nền tảng tích hợp dịch vụ thanh toán có các nghĩa vụ phòng chống gian lận/quản lý giao dịch riêng | Dịch vụ thanh toán có thể là controller độc lập cho một số xử lý | Tự xác định một số mục đích theo nghĩa vụ hoặc hoạt động riêng | Tách hoạt động thanh toán/đối soát/chống gian lận, dữ liệu nào chia sẻ |
-| Hai doanh nghiệp chia sẻ nền tảng phân tích và cùng quyết định thu sự kiện người dùng để xây phân khúc chung | Có thể đồng kiểm soát đối với việc thu/phân tích chung | Quyết định chung cả mục đích và phương thức phân tích | Tài liệu quyết định, vai trò từng bên, phạm vi dữ liệu, sự minh bạch |
+| Scenario | Potentially fitting role | Why? | What to verify |
+|---|---|---|---|
+| Enterprise sets up an LMS for internal courses; enterprise decides learners, content, retention; vendor merely stores/processes per instructions | Enterprise: controller; platform: processor for described activity | Platform does not decide progress-usage purposes for this activity | Processing terms, actual platform features, any self-decided platform activities for own purposes |
+| Two schools co-design a joint program, agreeing on attendance and score collection to issue joint certificates | Potentially joint controllers for joint program/certification | Jointly decide purposes and essential means | What each school decides; joint scope and stages |
+| Two firms pass candidate data to each other; each recruits independently by its own criteria | Typically two independent controllers for their own hiring decisions | Decisions on purposes/means after receipt are independent | Sharing basis, notices, and each party's purpose limits |
+| Platform hires an email vendor to send schedule reminders per platform's list and templates | Email vendor may be processor | Sends per instructions; does not use addresses for own marketing | Whether vendor runs own analytics/purposes, which subprocessors participate |
+| Email vendor hires infra to host queues for delivering notifications | Infra may be subprocessor for that portion | Executes one stage on the processor's behalf | Approval, contracts, storage locations, access rights |
+| Platform integrates a payment service with its own anti-fraud / transaction-management duties | Payment service may be independent controller for some processing | Independently determines certain purposes per own duties or operations | Separating payment/reconciliation/anti-fraud activities, which data is shared |
+| Two companies share an analytics platform and co-decide to collect user events to build shared segments | Potentially joint controllers for joint collection/analytics | Jointly decide both analytics purposes and means | Decision docs, party roles, data scope, transparency |
 
-**Các nhãn trong bảng là giả định phân tích**, không phải kết luận pháp lý chỉ từ một câu mô tả. Một nhà cung cấp nền tảng có thể đồng thời là processor cho dữ liệu học tập của khách hàng và controller độc lập cho quản trị tài khoản, an ninh hoặc dữ liệu hoạt động riêng, tùy cách hệ thống thực tế vận hành và quy định áp dụng.
+**Labels in the table are analytical hypotheses**, not legal conclusions drawn from a single sentence. A platform vendor may simultaneously act as processor for customer learning data and independent controller for account administration, security, or its own operational data, depending on how the system actually operates and applicable law.
 
-## 6. Cách nhận diện vai trò theo từng hoạt động
+## 6. How to identify roles per activity
 
-Một bảng phân loại nên tách rõ **mục đích**, **quyết định thiết yếu** và **đường đi dữ liệu**.
+A classification table should clearly separate **purposes**, **essential decisions**, and **data paths**.
 
 ```mermaid
 flowchart TD
-    A["Chọn một hoạt động xử lý cụ thể"] --> B["Ai quyết định mục đích và phương thức thiết yếu?"]
-    B --> C{"Có ít nhất hai bên cùng quyết định?"}
-    C -->|"Có, đối với cùng hoạt động"| D["Đánh giá đồng kiểm soát và giới hạn phạm vi"]
-    C -->|"Không"| E{"Một bên chỉ xử lý theo chỉ dẫn bên kia?"}
-    E -->|"Có"| F["Đánh giá controller - processor - subprocessor"]
-    E -->|"Không"| G["Đánh giá các controller độc lập / vai trò khác"]
-    D --> H["Phân bổ trách nhiệm và thiết kế kiểm soát"]
+    A["Select a specific processing activity"] --> B["Who decides purposes and essential means?"]
+    B --> C{"At least two parties deciding jointly?"}
+    C -->|"Yes, for the same activity"| D["Assess joint controllership and scope boundaries"]
+    C -->|"No"| E{"One party only processes per the other's instructions?"}
+    E -->|"Yes"| F["Assess controller - processor - subprocessor"]
+    E -->|"No"| G["Assess independent controllers / other roles"]
+    D --> H["Allocate duties and design controls"]
     F --> H
     G --> H
-    H --> I["Đối chiếu thực tế, hợp đồng, luật áp dụng và kiểm thử"]
+    H --> I["Verify against reality, contracts, applicable law, and tests"]
 ```
 
-Quy trình thực hiện:
+Execution workflow:
 
-1. **Khoanh đúng hoạt động:** ví dụ “gửi danh sách kết quả của khóa A cho hai đơn vị cùng cấp chứng chỉ”.
-2. **Liệt kê các bên:** bộ phận sản phẩm, tổ chức khách hàng, đối tác liên kết, nhà cung cấp phân tích, nhà cung cấp hạ tầng; ghi rõ chủ thể dữ liệu là ai.
-3. **Ghi mục đích từng bên:** mục đích chung hay mỗi bên có mục đích riêng? Có hoạt động nào ngoài phạm vi dịch vụ không?
-4. **Ghi quyền quyết định:** ai chọn loại dữ liệu, đối tượng được xử lý, nơi nhận, cách sử dụng và thời hạn?
-5. **Đối chiếu hành vi thực tế:** sự kiện được gửi đi đâu, log ở đâu, bên nào có thể tự sửa schema hoặc xuất dữ liệu?
-6. **Gắn vai trò theo giai đoạn:** thu thập, sử dụng, phân tích, chuyển giao, lưu giữ, xóa; tránh nhãn áp dụng vô điều kiện.
-7. **Xác nhận và lưu bằng chứng:** tài liệu phân công, thông báo, thỏa thuận, sơ đồ luồng, ma trận quyền và người duyệt.
+1. **Scope the activity accurately:** e.g., “sending Course A result lists to two entities co-issuing certificates”.
+2. **List the parties:** product team, customer organizations, affiliate partners, analytics vendors, hosting providers; note who the data subjects are.
+3. **Record each party's purpose:** shared purpose or each party having its own? Are there activities outside service scope?
+4. **Record decision authority:** who selects data categories, processed individuals, destinations, usage methods, and retention?
+5. **Cross-check actual behavior:** where do events go, where do logs live, which party can unilaterally edit schemas or export data?
+6. **Assign roles by stage:** collection, use, analytics, transfer, retention, deletion; avoid unconditional blanket labels.
+7. **Confirm and store evidence:** allocation docs, notices, agreements, flow diagrams, permission matrices, and approvers.
 
-Bảng dùng trong workshop:
+Workshop table:
 
-| Hoạt động | Chủ thể | Mục đích / dữ liệu | Ai quyết định mục đích và phương thức thiết yếu? | Bên nhận / xử lý | Vai trò sơ bộ |
-| --- | --- | --- | --- | --- | --- |
-| Ghi danh khóa chung | Học viên | Tạo hồ sơ tham gia; tên, email, khóa | Trường A và đối tác B cùng quyết định quy trình | Nền tảng, đơn vị gửi email | A/B có thể đồng kiểm soát; nền tảng xử lý theo nhiệm vụ được giao nếu đúng thực tế |
-| Quản lý bài tập | Học viên | Nộp bài, chấm điểm | Trường A quyết định nội dung và chính sách chấm | Nền tảng cung cấp phần mềm | A kiểm soát; nền tảng có thể xử lý |
-| Gửi chiến dịch của B | Người đăng ký | Giới thiệu chương trình B | B tự quyết định chiến dịch của mình | Công cụ tiếp thị B thuê | B kiểm soát độc lập đối với chiến dịch |
-| An ninh tài khoản nền tảng | Người dùng | Ngăn đăng nhập trái phép; dữ liệu sự kiện cần thiết | Nền tảng quyết định cơ chế và mục đích vận hành riêng nếu có | Dịch vụ giám sát | Cần đánh giá vai trò độc lập cho hoạt động này |
+| Activity | Subjects | Purpose / data | Who decides purposes and essential means? | Recipients / processors | Preliminary role |
+|---|---|---|---|---|---|
+| Joint course enrollment | Learners | Create participation record; name, email, course | School A and Partner B co-decide workflow | Platform, email sender | A/B potentially joint controllers; platform processes per assigned duty if accurate in practice |
+| Assignment management | Learners | Submit assignments, grading | School A decides content and grading policy | Software platform | A controls; platform may process |
+| B's campaign dispatch | Registrants | Promote B's programs | B independently decides its campaign | B's hired marketing tool | B independent controller for campaign |
+| Platform account security | Users | Prevent unauthorized logins; needed event data | Platform decides own operational mechanisms and purposes if any | Monitoring service | Must assess independent role for this activity |
 
-**Thời điểm quan trọng:** cập nhật bảng khi thêm mục đích, nguồn dữ liệu, trường API, bên nhận mới hoặc thay đổi quyền quyết định. Một bảng vai trò cũ không chứng minh được phân loại hiện tại.
+**Critical timing:** update the table whenever adding purposes, data sources, API fields, new recipients, or shifting decision authority. An outdated role table cannot substantiate current classification.
 
-## 7. Thỏa thuận và phân công giữa các bên
+## 7. Agreements and responsibility allocation among parties
 
-Khi các bên cùng kiểm soát một hoạt động, cần làm rõ **ai thực hiện công việc nào, bằng cơ chế nào và chủ thể dữ liệu có thể tìm thông tin ở đâu**. Với GDPR, Điều 26 quy định các đồng kiểm soát phải xác định trách nhiệm tương ứng một cách minh bạch, nhất là về quyền chủ thể và nghĩa vụ cung cấp thông tin; bản chất của thỏa thuận phải được cung cấp cho chủ thể theo quy định, và chủ thể có thể thực hiện quyền đối với từng bên bất kể phân bổ nội bộ.
+When parties jointly control an activity, clarify **who performs which task, via which mechanism, and where data subjects can find information**. Under GDPR, Article 26 requires joint controllers to transparently determine their respective responsibilities, especially regarding subject rights and information duties; the essence of the arrangement must be made available to subjects as required, and subjects may exercise their rights against each controller regardless of internal allocation.
 
-Trong khuôn khổ khác, tên thỏa thuận, hình thức và nghĩa vụ có thể khác. Dù vậy, bảng phân công rõ ràng vẫn hữu ích cho vận hành.
+In other frameworks, agreement names, formats, and obligations may differ. Even so, a clear allocation matrix remains operationally valuable.
 
-### 7.1. Những nội dung nên làm rõ
+### 7.1. Contents to clarify
 
-- Hoạt động và phạm vi dữ liệu thuộc thỏa thuận; **mục đích chung và giới hạn** của từng giai đoạn.
-- Vai trò và quyền quyết định của từng bên, kể cả hoạt động xử lý độc lập ngoài phạm vi chung.
-- Cách xác định căn cứ xử lý phù hợp; nội dung thông báo, vị trí hiển thị và đầu mối liên hệ.
-- Cơ chế thực hiện quyền của chủ thể: tiếp nhận, xác minh, chuyển yêu cầu, hạn xử lý và phản hồi.
-- Quyền truy cập, kiểm soát dữ liệu, chứng cứ truy vết, kiểm toán và thời hạn lưu giữ.
-- Phạm vi chia sẻ với bên thứ ba; điều kiện sử dụng processor/subprocessor và chuyển dữ liệu.
-- Cơ chế phối hợp khi có sự cố, đánh giá tác động, thay đổi mục đích hoặc chấm dứt quan hệ.
-- Nguyên tắc chịu trách nhiệm nội bộ, giải quyết bất đồng, người có quyền quyết định cuối cùng khi phát sinh thay đổi.
+- Activities and data scope under the arrangement; **shared purposes and boundaries** of each stage.
+- Roles and decision rights of each party, including independent processing outside shared scope.
+- How appropriate processing bases are established; notice contents, display locations, and contact points.
+- Mechanisms to exercise subject rights: intake, verification, forwarding, handling deadlines, and responses.
+- Access permissions, data controls, audit trails, inspections, and retention durations.
+- Third-party sharing scope; conditions for processors/subprocessors and data transfers.
+- Coordination mechanisms for incidents, impact assessments, purpose changes, or termination.
+- Internal accountability principles, dispute resolution, and final decision authority upon changes.
 
-Thỏa thuận **không thay thế** việc thực hiện nghĩa vụ và quyền theo luật. Phân công “bên A nhận mọi yêu cầu” không cho phép bên B bỏ qua yêu cầu hợp lệ mà người dùng gửi trực tiếp cho B nếu pháp luật vẫn cho phép người dùng thực hiện quyền đối với B.
+Agreements **do not replace** fulfilling statutory obligations and rights. Assigning “Party A receives all requests” does not allow Party B to ignore valid requests sent directly to B if law still lets users exercise rights against B.
 
-### 7.2. Ma trận phân công trách nhiệm minh họa
+### 7.2. Illustrative responsibility allocation matrix
 
-Ví dụ cho hai đối tác **A và B** cùng tổ chức chương trình chứng nhận, với đơn vị nền tảng **P** xử lý dữ liệu theo chỉ dẫn trong phạm vi này:
+Example for two partners **A and B** co-organizing a certification program, with platform **P** processing data per instructions within this scope:
 
-| Hạng mục | Đối tác A | Đối tác B | Nền tảng P | Điểm đối soát |
-| --- | --- | --- | --- | --- |
-| Chốt mục đích và danh mục dữ liệu cho chứng nhận chung | Đồng quyết định | Đồng quyết định | Tư vấn kỹ thuật | Biên bản và data catalog |
-| Soạn và công bố thông báo chung | Chủ trì bản tiếng Việt | Rà soát/chấp thuận nội dung áp dụng | Hiển thị ở điểm thu thập | Phiên bản thông báo và kiểm thử UX |
-| Tiếp nhận yêu cầu chủ thể | Đầu mối điều phối | Có kênh tiếp nhận và chuyển yêu cầu | Hỗ trợ kỹ thuật theo chỉ dẫn | Ticket, SLA nội bộ và kiểm tra phản hồi |
-| Xác minh danh tính/phạm vi yêu cầu | Phụ trách theo quy trình chung | Phối hợp xác minh khi liên quan | Không tự ý tiết lộ dữ liệu | Nhật ký xác minh tối thiểu |
-| Phân quyền người chấm | Xác định quy tắc nghiệp vụ | Phê duyệt nhóm thuộc B | Cưỡng chế quyền ở API | Ma trận quyền và test truy cập |
-| Lưu giữ và xóa | Chốt chính sách chung | Đồng phê duyệt ngoại lệ hợp lệ | Thực thi, báo lỗi, cung cấp bằng chứng | Báo cáo job và đối soát các bản sao |
-| Sự cố rò rỉ dữ liệu | Điều phối đánh giá phạm vi chung | Phối hợp xác định tác động và nghĩa vụ | Phát hiện, ngăn chặn, báo theo thỏa thuận | Hồ sơ xử lý sự cố |
-| Thay đổi mục đích/sự kiện dữ liệu | Đề xuất và đánh giá | Đồng phê duyệt trong phạm vi chung | Không triển khai vượt phạm vi chỉ dẫn | Quyết định change review |
+| Item | Partner A | Partner B | Platform P | Verification checkpoint |
+|---|---|---|---|---|
+| Finalize purposes and data catalog for joint certification | Co-decides | Co-decides | Technical advisor | Meeting minutes and data catalog |
+| Draft and publish joint notice | Leads Vietnamese version | Reviews/approves applicable copy | Displays at collection point | Notice version and UX tests |
+| Receive subject requests | Coordination contact | Maintains intake channel and forwards requests | Technical support per instructions | Tickets, internal SLAs, and response checks |
+| Verify identity / request scope | Handles per joint workflow | Cooperates on verification when involved | Never discloses unilaterally | Minimal verification logs |
+| Authorize graders | Defines business rules | Approves B's groups | Enforces permissions in APIs | Permission matrix and access tests |
+| Retention and deletion | Finalizes joint policy | Co-approves valid exceptions | Executes, reports errors, supplies evidence | Job reports and copy reconciliation |
+| Data breach incident | Coordinates joint scope evaluation | Cooperates on impact and duties | Detects, contains, reports per agreement | Incident response records |
+| Purpose / data event changes | Proposes and assesses | Co-approves within joint scope | Never implements beyond instructions | Change review decisions |
 
-Bảng này là **ví dụ vận hành**, không xác lập thay các nghĩa vụ pháp lý của các bên. Phân chia phải điều chỉnh theo người kiểm soát thực tế, hợp đồng và nơi pháp luật áp dụng. Một nhiệm vụ có “đầu mối” vẫn cần các bên khác phối hợp đúng trách nhiệm.
+This matrix is an **operational example**, not a substitute for the parties' legal obligations. Allocation must adapt to actual controllers, contracts, and applicable jurisdictions. Even when a task has a “lead contact”, other parties must still cooperate per their duties.
 
-### 7.3. Quan hệ controller – processor và processor – subprocessor
+### 7.3. Controller – processor and processor – subprocessor relationships
 
-Nếu một bên chỉ xử lý thay mặt bên kiểm soát, thỏa thuận xử lý dữ liệu thường cần nêu hoạt động xử lý, loại dữ liệu và chủ thể, mục đích, thời hạn, chỉ dẫn, bảo mật, phân quyền, nhà thầu phụ, hỗ trợ thực hiện quyền, sự cố, kiểm toán và xử lý khi kết thúc dịch vụ. Trong mô hình GDPR, Điều 28 đưa ra các yêu cầu cụ thể cho quan hệ controller/processor và việc dùng subprocessor.
+If a party processes solely on behalf of a controller, the data processing agreement typically needs to cover processing activities, data and subject categories, purposes, duration, instructions, security, permissions, subprocessors, rights assistance, incidents, audits, and end-of-service handling. In the GDPR model, Article 28 specifies concrete requirements for controller/processor relationships and subprocessor usage.
 
-Không coi một thỏa thuận “không tiết lộ thông tin” (NDA) là đủ để thay thế các cơ chế quản trị xử lý dữ liệu. Cũng không tự động xem mọi subprocessor là bên nhận được tự do dùng dữ liệu cho mục đích riêng.
+Do not treat a “non-disclosure agreement” (NDA) as sufficient to replace data processing governance mechanisms. Also do not automatically treat every subprocessor as a recipient free to use data for its own purposes.
 
-## 8. Bản đồ luồng dữ liệu nhiều bên
+## 8. Multi-party data flow map
 
-Khi một luồng có nhiều tổ chức, cần thể hiện rõ **dữ liệu nào đi qua ranh giới nào**, mục đích, bên quyết định và cơ chế xóa/thu hồi tương ứng.
+When a flow spans multiple organizations, clearly depict **which data crosses which boundary**, purposes, decision-makers, and corresponding deletion/revocation mechanisms.
 
 ```mermaid
 flowchart LR
-    S["Chủ thể: học viên"] --> F["Biểu mẫu đăng ký chung"]
-    A["Đối tác A: đồng kiểm soát"] -. "Cùng quyết định mục đích" .-> F
-    B["Đối tác B: đồng kiểm soát"] -. "Cùng quyết định mục đích" .-> F
-    F --> API["Nền tảng P: API theo chỉ dẫn"]
-    API --> DB[("Kho ghi danh chung")]
-    DB --> CA["Nhân sự A được phân quyền"]
-    DB --> CB["Nhân sự B được phân quyền"]
-    API --> E["Dịch vụ email: xử lý theo hợp đồng"]
-    E --> SP["Hạ tầng gửi thư: xử lý phụ nếu có"]
-    DB --> DEL["Quy trình lưu giữ, xóa và đối soát"]
+    S["Subject: learner"] --> F["Joint registration form"]
+    A["Partner A: joint controller"] -. "Co-decides purpose" .-> F
+    B["Partner B: joint controller"] -. "Co-decides purpose" .-> F
+    F --> API["Platform P: API per instructions"]
+    API --> DB[("Shared enrollment store")]
+    DB --> CA["Authorized A personnel"]
+    DB --> CB["Authorized B personnel"]
+    API --> E["Email service: processes under contract"]
+    E --> SP["Mail delivery infra: subprocessor if any"]
+    DB --> DEL["Retention, deletion, and reconciliation workflow"]
     E --> DEL
 ```
 
-Đây chỉ là **một cấu hình giả định**. Nếu P tự xử lý dữ liệu vì mục đích độc lập, cần thêm một hoạt động và vai trò tương ứng. Không nên cố ép nhiều mục đích vào một đường luồng duy nhất.
+This is merely **one hypothetical configuration**. If P processes data independently for its own purpose, add a corresponding activity and role. Do not force multiple purposes into a single flow line.
 
-Mỗi đường truyền tối thiểu nên ghi:
+Each transfer link should record at least:
 
-| Thuộc tính | Câu hỏi |
-| --- | --- |
-| Nguồn → đích | Bản ghi đi từ hệ thống/tổ chức nào đến đâu? |
-| Trường dữ liệu | Tên, email, mã học viên, kết quả, ID thiết bị hay dữ liệu nào? |
-| Mục đích | Việc truyền trường đó có cần thiết cho hoạt động được xác định không? |
-| Quyền quyết định | Ai phê duyệt truyền, ai chỉ thực hiện? |
-| Phạm vi truy cập | Ai được đọc, sửa, xuất hoặc kết hợp với nguồn khác? |
-| Lưu giữ | Bên nhận giữ bao lâu; có bản sao ở log, queue, backup không? |
-| Yêu cầu chủ thể | Khi có yêu cầu phù hợp, bên nào tìm và xử lý bản ghi? |
-| Bằng chứng | Đặc tả API/event, hợp đồng, log tối thiểu, test quyền, báo cáo xóa |
+| Attribute | Question |
+|---|---|
+| Source → destination | From which system/organization does the record travel to where? |
+| Data fields | Name, email, learner ID, scores, device ID, or which data? |
+| Purpose | Is transferring that field necessary for the defined activity? |
+| Decision authority | Who approves transfer, who merely executes? |
+| Access scope | Who may read, edit, export, or join with other sources? |
+| Retention | How long does recipient retain; are copies in logs, queues, backups? |
+| Subject requests | Upon valid request, which party locates and acts on records? |
+| Evidence | API/event specs, contracts, minimal logs, permission tests, deletion reports |
 
-Một dữ liệu được chia sẻ an toàn qua TLS vẫn có thể bị sử dụng sai mục đích nếu người nhận tự kết hợp và tái sử dụng ngoài phạm vi đã được đánh giá.
+Data transferred securely over TLS can still be misused if the recipient independently joins and reuses it outside the evaluated scope.
 
-## 9. Thông báo minh bạch khi có nhiều bên
+## 9. Transparency notices with multiple parties
 
-Một trong những nguyên nhân phổ biến gây hiểu nhầm là người dùng thấy **một biểu mẫu duy nhất** nhưng dữ liệu lại được nhiều tổ chức xử lý.
+A common source of user misunderstanding is seeing **a single form** while data is processed by multiple organizations.
 
-Thông báo ở điểm thu thập nên giúp người dùng hiểu, theo quy định áp dụng:
+Notices at collection points should help users understand, per applicable rules:
 
-1. **Những tổ chức nào** tham gia quyết định/tiếp nhận dữ liệu, với vai trò và phạm vi tương ứng.
-2. **Mục đích của hoạt động chung**; đâu là mục đích riêng nếu có.
-3. **Loại dữ liệu cần thiết** và vì sao cần từng nhóm trường.
-4. **Bên nhận hoặc nhóm bên nhận** và các chuyển giao liên quan.
-5. **Căn cứ xử lý** và cách người dùng thực hiện lựa chọn hoặc yêu cầu phù hợp.
-6. **Thời hạn lưu giữ** hoặc tiêu chí xác định thời hạn ở từng phạm vi.
-7. **Kênh liên hệ và thực hiện quyền**, gồm cách yêu cầu được chuyển giữa các bên.
-8. Thông tin bổ sung theo quy định cụ thể, chẳng hạn về chuyển dữ liệu, quyết định tự động hoặc khiếu nại nếu áp dụng.
+1. **Which organizations** participate in deciding/receiving data, with their respective roles and scopes.
+2. **Purposes of the joint activity**; which purposes are separate if any.
+3. **Required data types** and why each field group is needed.
+4. **Recipients or recipient categories** and relevant transfers.
+5. **Processing bases** and how users exercise choices or appropriate requests.
+6. **Retention periods** or criteria determining retention in each scope.
+7. **Contact and rights-exercising channels**, including how requests are routed between parties.
+8. Additional info required by specific regulations, e.g., transfers, automated decisions, or complaints if applicable.
 
-Ví dụ mô tả ngắn trong giao diện, cần điều chỉnh để phản ánh thực tế:
+Example short UI description, to be adapted to reflect reality:
 
-> “Thông tin đăng ký của bạn được đối tác A và đối tác B sử dụng để quản lý chương trình chứng nhận chung. Nền tảng P hỗ trợ lưu trữ và vận hành theo phạm vi được giao. Bạn có thể xem thông tin chi tiết về dữ liệu, thời hạn lưu và cách liên hệ tại [thông tin quyền riêng tư].”
+> “Your registration information is used by Partner A and Partner B to manage the joint certification program. Platform P supports hosting and operations within its assigned scope. You can view detailed info on data, retention periods, and contacts at [privacy information].”
 
-**Không dùng mẫu này nguyên xi** nếu P còn sử dụng dữ liệu cho mục đích tự quyết, nếu A/B không thực sự đồng kiểm soát hoặc nếu có bên nhận khác cần được nêu. Một lời thông báo đơn giản nhưng sai vai trò có thể tạo kỳ vọng sai và làm chậm việc xử lý yêu cầu.
+**Do not reuse this sample verbatim** if P also uses data for self-decided purposes, if A/B are not genuinely joint controllers, or if other recipients must be named. A simple notice with wrong roles creates false expectations and slows request handling.
 
-### 9.1. Dữ liệu dùng cho hai mục đích khác nhau
+### 9.1. Data used for two different purposes
 
-Nếu A và B cùng tổ chức khóa học nhưng B muốn thêm thông tin học viên vào chiến dịch tiếp thị riêng:
+If A and B co-host a course yet B wants to add learner info into its own marketing campaign:
 
-- Mục đích tiếp thị cần được phân tích tách biệt với mục đích chứng nhận chung.
-- Phải xem xét căn cứ xử lý, sự minh bạch, lựa chọn phù hợp và quyền chủ thể.
-- Hợp đồng hợp tác học tập không tự động cho phép mở rộng sang tiếp thị.
-- Kỹ thuật cần giới hạn luồng xuất và quyền xem tương ứng.
+- The marketing purpose must be analyzed separately from the joint certification purpose.
+- Processing basis, transparency, suitable choices, and subject rights must be examined.
+- A learning collaboration agreement does not automatically permit expansion into marketing.
+- Engineering must restrict export flows and viewing permissions accordingly.
 
-Thông báo minh bạch phải mô tả **mục đích thực tế**, không thể dùng từ chung như “nâng cao dịch vụ” để bao trùm mọi hành vi sử dụng về sau.
+Transparency notices must describe **actual purposes**, and cannot use vague phrases like “improve services” to cover every future use.
 
-## 10. Quyền của chủ thể dữ liệu: tiếp nhận một nơi, phối hợp nhiều nơi
+## 10. Data subject rights: single intake, multi-party coordination
 
-Người dùng không nên phải hiểu toàn bộ sơ đồ hệ thống mới biết gửi yêu cầu truy cập, chỉnh sửa, xóa hoặc các yêu cầu khác thuộc phạm vi quyền của họ. Nên có **đầu mối rõ ràng** và quy trình chuyển yêu cầu đến đúng bên có trách nhiệm.
+Users should not have to decipher the entire system diagram just to know where to send requests for access, rectification, deletion, or other rights within their entitlement. Have **clear contacts** and routing workflows to the right accountable party.
 
-Tuy nhiên, các quyền và ngoại lệ phụ thuộc loại dữ liệu, mục đích, nghĩa vụ lưu trữ và pháp luật áp dụng. Không hứa “xóa tất cả ngay lập tức” nếu quy định cho phép hoặc yêu cầu giữ lại một số hồ sơ.
+However, rights and exceptions depend on data type, purpose, retention obligations, and applicable law. Never promise “delete everything immediately” if regulations permit or require keeping certain records.
 
 ```mermaid
 flowchart TD
-    R["Nhận yêu cầu từ chủ thể"] --> V["Xác minh danh tính và phạm vi với mức dữ liệu tối thiểu"]
-    V --> T["Xác định hoạt động, bên kiểm soát và kho dữ liệu liên quan"]
-    T --> C{"Yêu cầu thuộc phạm vi chung hay riêng?"}
-    C -->|"Chung"| J["Đầu mối phối hợp các đồng kiểm soát và processor"]
-    C -->|"Riêng"| I["Chuyển tới controller chịu trách nhiệm hoạt động đó"]
-    J --> E["Đánh giá điều kiện, ngoại lệ và thực hiện phù hợp"]
+    R["Receive request from subject"] --> V["Verify identity and scope with minimal data"]
+    V --> T["Identify relevant activities, controllers, and data stores"]
+    T --> C{"Does request belong to shared or separate scope?"}
+    C -->|"Shared"| J["Contact coordinates joint controllers and processors"]
+    C -->|"Separate"| I["Route to controller accountable for that activity"]
+    J --> E["Assess conditions, exceptions, and fulfill appropriately"]
     I --> E
-    E --> Q["Đối soát các hệ thống, bản sao và bên nhận"]
-    Q --> F["Phản hồi chủ thể, lưu chứng cứ tối thiểu và đóng yêu cầu"]
+    E --> Q["Reconcile across systems, copies, and recipients"]
+    Q --> F["Respond to subject, log minimal evidence, and close request"]
 ```
 
-### 10.1. Quy trình xử lý cần định nghĩa cụ thể
+### 10.1. Handling workflow needing concrete definition
 
-| Bước | Câu hỏi cần có lời đáp |
-| --- | --- |
-| Tiếp nhận | Người dùng gửi yêu cầu tới A, B hay P? Có chuyển tiếp an toàn không? |
-| Xác minh | Cần xác minh ở mức nào để tránh tiết lộ dữ liệu cho người không có quyền? |
-| Phân loại | Yêu cầu liên quan hoạt động chung, hoạt động riêng hay cả hai? |
-| Phân trách nhiệm | Ai đưa ra quyết định nghiệp vụ, ai thao tác kỹ thuật, ai phản hồi? |
-| Thời hạn | Mốc tiếp nhận nào được tính; thời hạn theo luật áp dụng là gì; cơ chế cảnh báo trễ? |
-| Thực thi | Những kho dữ liệu và đối tác nào phải được xử lý; ngoại lệ được quản lý thế nào? |
-| Kiểm chứng | Làm sao biết việc sửa/xóa/hạn chế thực sự được thực hiện? |
-| Phản hồi | Chủ thể nhận kết quả, lý do hạn chế và kênh tiếp tục làm việc ra sao? |
+| Step | Questions needing answers |
+|---|---|
+| Intake | Does the user submit to A, B, or P? Is forwarding secure? |
+| Verification | What level of verification prevents disclosing data to unauthorized persons? |
+| Classification | Does the request relate to joint activities, separate activities, or both? |
+| Duty allocation | Who makes business decisions, who executes technically, who responds? |
+| Deadlines | Which intake timestamp counts; what are statutory deadlines; what escalation alerts delay? |
+| Execution | Which data stores and partners must be processed; how are exceptions managed? |
+| Verification | How is it confirmed that correction/deletion/restriction actually occurred? |
+| Response | How does the subject receive results, restriction reasons, and follow-up channels? |
 
-**Điểm quan trọng:** Phân công đầu mối là cách tổ chức công việc nội bộ. Trong mô hình GDPR, cơ chế Điều 26 không loại bỏ khả năng chủ thể thực hiện quyền đối với từng đồng kiểm soát. Cần thiết kế tiếp nhận và chuyển tiếp tương ứng, không từ chối máy móc rằng “hãy chỉ gửi cho đối tác bên kia”.
+**Key point:** Designating a primary contact is how internal work is organized. In the GDPR model, Article 26 mechanisms do not eliminate a subject's ability to exercise rights against each joint controller. Design intake and forwarding accordingly, rather than mechanically refusing with “please contact the other partner only”.
 
-### 10.2. Ví dụ một yêu cầu xóa
+### 10.2. Example of a deletion request
 
-Học viên đề nghị xóa hồ sơ sau khóa học. A tiếp nhận yêu cầu. Việc xử lý có thể bao gồm:
+A learner asks to delete their profile after the course. A receives the request. Handling may include:
 
-1. Xác minh phù hợp và xác định những hồ sơ nào thuộc người yêu cầu.
-2. Tra cứu thỏa thuận vai trò để biết dữ liệu đăng ký chung, bài làm, chứng chỉ, email nhắc lịch, log và dữ liệu do từng bên dùng riêng.
-3. A và B xác định điều kiện xử lý, những dữ liệu có nghĩa vụ lưu giữ hợp lệ, thời hạn liên quan và kết quả cần thông báo.
-4. P thực hiện thao tác theo chỉ dẫn: đánh dấu hạn chế, xóa/cập nhật các kho có liên quan, xử lý hàng đợi và đối soát index, cache, bản xuất.
-5. Các bên nhận hoặc processor liên quan được thông báo/điều phối theo phạm vi nghĩa vụ.
-6. A tổng hợp kết quả, ngoại lệ hợp lệ và gửi phản hồi; lưu bằng chứng tối thiểu cần thiết về việc đã xử lý.
+1. Appropriate verification and identifying which records belong to the requester.
+2. Looking up role agreements to map joint registration data, assignments, certificates, reminder emails, logs, and data each party uses separately.
+3. A and B determine processing conditions, data carrying valid retention duties, relevant periods, and outcome to communicate.
+4. P executes actions per instructions: marks restrictions, deletes/updates relevant stores, handles queues, and reconciles indexes, caches, and exports.
+5. Relevant recipients or processors are notified/coordinated within obligation scope.
+6. A compiles results and valid exceptions, sends the response, and stores minimal necessary evidence of fulfillment.
 
-Không nên xóa dữ liệu chung một cách đơn phương khi chưa xác định tác động tới quyền và nghĩa vụ của các bên; cũng không được dùng sự bất đồng giữa các bên để bỏ mặc yêu cầu hợp lệ.
+Do not unilaterally delete shared data without assessing impacts on all parties' rights and duties; nor use disagreement among parties to neglect a valid request.
 
-## 11. Kiểm soát kỹ thuật để ràng buộc mục đích và bên nhận
+## 11. Technical controls to bind purposes and recipients
 
-Hợp đồng và thông báo chỉ hữu ích khi luồng dữ liệu tuân thủ chúng. Nên triển khai:
+Contracts and notices only help when data flows obey them. Implement:
 
-- **Phân vùng dữ liệu theo tổ chức/tenant và mục đích:** dùng khóa phân vùng, quyền cấp bản ghi và chính sách truy vấn tương ứng; tránh một tenant đọc dữ liệu tenant khác.
-- **Hợp đồng API/event tối thiểu:** trường dữ liệu được gửi phải nằm trong danh sách cho phép cho đúng người nhận và mục đích.
-- **Phân quyền theo hành động và tài nguyên:** quyền đọc điểm khác quyền xuất danh sách email hoặc chuyển sang nền tảng tiếp thị.
-- **Nhật ký kiểm toán có kiểm soát:** ghi ai thực hiện chia sẻ, với bên nhận, mục đích và thời điểm; tránh ghi nguyên dữ liệu cá nhân hoặc khóa bí mật.
-- **Cơ chế hết hạn và xóa theo phạm vi:** phân biệt dữ liệu chung với dữ liệu xử lý riêng của mỗi bên; có cách quản lý bản sao và nghĩa vụ giữ lại.
-- **Quy trình phê duyệt thay đổi:** không tự động thêm trường vào event hoặc gửi sang bên nhận mới chỉ vì hệ thống có kết nối sẵn.
-- **Thu hồi/giới hạn truy cập:** khóa token, giới hạn quyền dịch vụ và ngừng luồng chia sẻ khi thỏa thuận hết hiệu lực hoặc thay đổi phạm vi.
+- **Partitioning data by organization/tenant and purpose:** use partition keys, record-level permissions, and corresponding query policies; prevent one tenant reading another's data.
+- **Minimal API/event contracts:** transmitted fields must sit on an allowlist for the right recipient and purpose.
+- **Permissions by action and resource:** permission to read scores differs from exporting email lists or pushing to marketing platforms.
+- **Controlled audit logs:** record who performed sharing, with which recipient, purpose, and timestamp; avoid logging raw personal data or secret keys.
+- **Scoped expiry and deletion mechanisms:** separate joint data from each party's standalone processing data; handle copies and retention obligations.
+- **Change approval workflows:** never automatically add fields to events or forward to a new recipient merely because a connection already exists.
+- **Revoking / limiting access:** revoke tokens, restrict service scopes, and stop sharing flows when agreements expire or scope changes.
 
-### 11.1. Ví dụ: không cho chia sẻ trường ngoài phạm vi đã duyệt
+### 11.1. Example: disallowing field sharing outside approved scope
 
-TypeScript dưới đây minh họa một kiểm soát tại backend. Hệ thống có danh sách quan hệ chia sẻ đã được phê duyệt theo **bên gửi, bên nhận, mục đích và trường dữ liệu**.
+The TypeScript below illustrates a backend control. The system maintains an approved sharing policy list by **sender, recipient, purpose, and data fields**.
 
 ```ts
 type Purpose = "joint_course_delivery" | "support" | "marketing";
@@ -374,190 +374,190 @@ function assertShareAuthorized(
 }
 ```
 
-Đây là **ví dụ minh họa điều kiện kiểm soát**, không phải hệ thống ủy quyền hoàn chỉnh. Trước khi truy vấn và truyền dữ liệu thật, ứng dụng còn cần xác thực danh tính; kiểm tra quyền trên **từng bản ghi và chủ thể**; đánh giá căn cứ xử lý, hạn lưu, giới hạn chuyển dữ liệu và thỏa thuận; khóa chính sách theo phiên bản; ngăn *race condition*; kiểm soát kênh truyền; xử lý yêu cầu chủ thể và ghi nhận sự kiện kiểm toán phù hợp.
+This is an **illustrative control-condition example**, not a complete authorization system. Before querying and transmitting real data, an application also needs identity authentication; **record- and subject-level** permission checks; evaluation of legal basis, retention, transfer limits, and agreements; policy versioning; *race condition* prevention; transport channel controls; subject request handling; and appropriate audit event logging.
 
-Đặc biệt, việc `SharePolicy` tồn tại **không tự chứng minh** hoạt động chia sẻ được phép theo pháp luật. Chính sách kỹ thuật là kết quả được chuyển hóa từ quyết định hợp lệ, không thể tự tạo ra căn cứ xử lý.
+Specifically, the mere existence of `SharePolicy` **does not prove** sharing is legally permitted. Technical policies are outputs translated from valid decisions; they cannot manufacture a processing basis by themselves.
 
-### 11.2. Kiểm thử luồng nhiều bên
+### 11.2. Testing multi-party flows
 
-| Tình huống kiểm thử | Kết quả mong đợi |
-| --- | --- |
-| Nhân viên A đọc kết quả riêng mà chỉ nhân viên B được phép xem | Backend từ chối, không rò rỉ qua API hoặc log |
-| API gửi email cho đối tác chỉ được nhận mã lớp và trạng thái | Contract test thất bại; trường `email` không đi ra |
-| Thay `recipientOrgId` trong yêu cầu để trỏ sang tổ chức khác | Bị từ chối nếu không có quyền và chính sách phù hợp |
-| Bên xử lý gửi event tới subprocessor chưa được phép | Luồng bị chặn hoặc không được triển khai; có cảnh báo/thẩm định |
-| Chủ thể yêu cầu truy cập dữ liệu chung, nhưng hồ sơ nằm ở hai kho | Điều phối đúng hai bên, hợp nhất phản hồi có kiểm soát |
-| Hết hợp đồng nhưng token chia sẻ còn hiệu lực | Token bị vô hiệu hóa; không còn quyền truy cập ngoài phạm vi |
-| Job xóa ở kho chính thành công nhưng bản sao ở analytics còn dữ liệu | Báo lỗi đối soát, còn hạng mục xử lý, không báo xóa hoàn tất sai sự thật |
-| Đối tác thêm mục đích `marketing` vào job hiện hành | Chặn đến khi có đánh giá và cơ chế cho phép tương ứng |
+| Test scenario | Expected outcome |
+|---|---|
+| Staff A reads private results permitted only to Staff B | Backend denies, no leakage via API or logs |
+| Email API for partner may receive only class ID and status | Contract test fails; `email` field does not go out |
+| Altering `recipientOrgId` in request to point to another organization | Denied without appropriate authority and policy |
+| Processor sends events to an unapproved subprocessor | Flow blocked or prevented from deployment; alert/review triggered |
+| Subject requests access to shared data sitting across two stores | Coordinates both parties properly, merges response under control |
+| Contract ended yet sharing token still active | Token invalidated; no access remains out of scope |
+| Deletion job succeeds on primary store yet analytics copy still has data | Reconciliation failure reported, remaining item tracked, no false deletion confirmation |
+| Partner adds `marketing` purpose to existing job | Blocked until reviewed and corresponding authorization mechanism is in place |
 
-## 12. Chia sẻ dữ liệu, bên xử lý phụ và chuyển giao
+## 12. Data sharing, subprocessors, and transfers
 
-### 12.1. Chia sẻ giữa hai bên kiểm soát độc lập
+### 12.1. Sharing between two independent controllers
 
-Trong quan hệ hai controller độc lập, bên gửi cần xem xét **mục đích và căn cứ của việc chia sẻ**, giới hạn trường, yêu cầu thông báo và các điều kiện áp dụng. Bên nhận cũng phải đánh giá **mục đích và căn cứ cho việc sử dụng của mình**.
+Between two independent controllers, the sender must examine the **purpose and basis of sharing**, field limits, notice requirements, and applicable conditions. The recipient must also evaluate **purpose and basis for its own use**.
 
-Không thể mặc định trách nhiệm của bên nhận biến mất chỉ vì bên gửi đã có một biểu mẫu đồng ý hoặc một chính sách quyền riêng tư. Cũng không nên sao chép toàn bộ hồ sơ khi bên nhận chỉ cần mã xác nhận trạng thái tham gia.
+Do not assume the recipient's duties vanish simply because the sender had a consent form or privacy policy. Also avoid copying entire profiles when the recipient only needs a participation status confirmation code.
 
-### 12.2. Bên xử lý phụ
+### 12.2. Subprocessors
 
-Một processor có thể dùng subprocessor để gửi email, lưu hạ tầng hoặc giám sát. Điều đó thường cần:
+A processor may use subprocessors for email delivery, hosting infrastructure, or monitoring. That usually requires:
 
-- Thẩm định năng lực, biện pháp bảo vệ và phạm vi cần xử lý.
-- Cơ chế chấp thuận/phê duyệt theo hợp đồng và quy định áp dụng.
-- Điều khoản ràng buộc nghĩa vụ, bảo mật, thời hạn và hỗ trợ quyền chủ thể tương ứng.
-- Danh sách subprocessor, địa điểm xử lý và thay đổi có thể ảnh hưởng đến rủi ro.
-- Quy trình ứng phó sự cố, chấm dứt dịch vụ, hoàn trả hoặc xóa dữ liệu.
-- Chứng cứ kiểm tra thay vì chỉ dựa vào tuyên bố “nhà cung cấp đạt chuẩn”.
+- Vetting capability, safeguards, and needed processing scope.
+- Approval/authorization mechanisms per contract and applicable rules.
+- Clauses binding equivalent duties, security, duration, and subject-rights support.
+- Subprocessor list, processing locations, and changes affecting risk.
+- Incident response, service termination, and data return or deletion workflows.
+- Audit evidence rather than relying solely on “vendor claims compliance”.
 
-Subprocessor không vì được thuê mà có quyền dùng dữ liệu cho phát triển sản phẩm, quảng cáo hoặc lập hồ sơ của chính họ.
+Subprocessors do not gain rights to use data for their own product development, ads, or profiling simply by being hired.
 
-### 12.3. Dữ liệu qua biên giới và nhiều khu vực pháp lý
+### 12.3. Data across borders and multiple jurisdictions
 
-Một luồng có thể đi qua nhiều quốc gia, nhà cung cấp và cơ chế pháp lý. Cần ghi rõ địa điểm xử lý, bên chuyển và nhận dữ liệu, các chủ thể bị ảnh hưởng, biện pháp bảo vệ, hạn chế mục đích và quy trình phản hồi. Yêu cầu chuyển dữ liệu xuyên biên giới có thể bổ sung nghĩa vụ cụ thể khác nhau tùy nơi áp dụng.
+A flow may cross multiple countries, vendors, and legal regimes. Document processing locations, data senders and recipients, affected subjects, safeguards, purpose limits, and response workflows. Cross-border data transfer requirements may add distinct obligations depending on applicable jurisdictions.
 
-**Không đồng nhất** nơi đặt máy chủ với toàn bộ địa điểm xử lý: nhân viên hỗ trợ từ xa, log trong dịch vụ thứ ba hoặc bản sao lưu tại khu vực khác cũng có thể làm phát sinh luồng cần đánh giá.
+**Do not equate** server physical location with all processing locations: remote support staff, logs in third-party services, or backups in other regions can also trigger flows needing assessment.
 
-## 13. Lưu giữ, xóa dữ liệu và kết thúc quan hệ hợp tác
+## 13. Retention, deletion, and ending collaboration
 
-Các bên thường gặp vướng mắc khi kết thúc hợp đồng: ai được giữ dữ liệu chứng nhận, ai xóa bản sao phân tích, còn bản ghi trong hệ thống gửi email hay sao lưu không?
+Parties often run into friction when ending a contract: who keeps certification data, who deletes analytics copies, and do records linger in email senders or backups?
 
-Cần lên kế hoạch từ đầu:
+Plan from the beginning:
 
-1. **Phân loại bộ dữ liệu:** dữ liệu của hoạt động chung, dữ liệu phục vụ riêng từng bên và dữ liệu do processor tạo ra trong phạm vi xử lý.
-2. **Xác định quy tắc lưu giữ:** theo mục đích, nghĩa vụ và căn cứ áp dụng; tránh một mốc “giữ mãi” cho mọi hệ thống.
-3. **Ghi rõ điểm có bản sao:** kho chính, hệ thống học, analytics, log, backup, export, công cụ hỗ trợ, queue và bên nhận.
-4. **Quy định hành động khi kết thúc:** ngừng thu thập/chia sẻ, thu hồi quyền, trả lại/xóa/giới hạn xử lý theo chỉ dẫn và nghĩa vụ.
-5. **Đối soát ngoại lệ hợp lệ:** hồ sơ có nghĩa vụ lưu, khiếu nại đang xử lý hoặc các trường hợp khác phải được xem xét có giới hạn.
-6. **Theo dõi kết quả:** ai chạy job, ai xác nhận, ai xử lý thất bại, bao giờ kiểm tra lại.
-7. **Bảo vệ bằng chứng:** lưu kết quả công việc ở mức tối thiểu, có thời hạn và quyền truy cập phù hợp.
+1. **Classify datasets:** joint activity data, each party's standalone data, and data generated by processors within processing scope.
+2. **Define retention rules:** by purpose, obligations, and applicable bases; avoid a “keep forever” setting across systems.
+3. **Document copy locations:** primary store, LMS, analytics, logs, backups, exports, support tools, queues, and recipients.
+4. **Specify termination actions:** halt collection/sharing, revoke access, return/delete/restrict processing per instructions and duties.
+5. **Reconcile valid exceptions:** records with retention duties, open disputes, or other cases must be reviewed with strict boundaries.
+6. **Track outcomes:** who runs jobs, who verifies, who handles failures, when to re-check.
+7. **Protect evidence:** keep work outcomes at minimal scope, with suitable retention and access controls.
 
-Ví dụ: A và B ngừng đồng tổ chức khóa học. Nền tảng P không nên tự động đưa toàn bộ dữ liệu chung vào tài khoản riêng của B hoặc xóa mọi dữ liệu ngay mà chưa có quyết định hợp lệ. Cần tách những bản ghi nào thuộc chương trình chung, nghĩa vụ chứng nhận cần lưu của từng bên, các bản sao tại P và các chỉ dẫn xử lý khi chấm dứt.
+Example: A and B stop co-hosting a course. Platform P should not automatically dump all shared data into B's private account or delete everything immediately without valid decisions. Separate records belonging to the joint program, certification retention duties of each party, copies at P, and termination instructions.
 
-**Quản trị vòng đời** là yêu cầu liên tục; một bản ghi được xóa khỏi giao diện không đồng nghĩa mọi bản sao hoặc việc sử dụng bởi bên nhận đã chấm dứt.
+**Lifecycle governance** is continuous; deleting a record from a UI does not mean all copies or uses by recipients have ceased.
 
-## 14. Phối hợp sự cố và đánh giá tác động quyền riêng tư
+## 14. Incident coordination and privacy impact assessments
 
-### 14.1. Sự cố trong một hệ thống có thể ảnh hưởng nhiều bên
+### 14.1. An incident in one system can affect multiple parties
 
-Giả sử nền tảng P phát hiện API xuất danh sách học viên cho sai tổ chức. Việc phản ứng phải bao gồm cả an toàn thông tin và nghĩa vụ quyền riêng tư:
+Suppose Platform P discovers an API exporting learner lists to the wrong organization. Response must cover both infosec and privacy obligations:
 
-1. **Ngăn chặn:** vô hiệu hóa token, endpoint hoặc luồng xuất gây lỗi; bảo toàn chứng cứ phù hợp.
-2. **Đánh giá phạm vi:** những dữ liệu nào, của ai, giai đoạn nào, bên nhận nào và bản sao nào có khả năng bị ảnh hưởng?
-3. **Xác định vai trò:** P cần báo cho bên kiểm soát nào; A/B có phải phối hợp đánh giá và thông báo theo nghĩa vụ của họ không?
-4. **Phối hợp xử lý:** yêu cầu bên nhận hạn chế sử dụng, xóa/hoàn trả khi phù hợp; sửa phân quyền và luồng dữ liệu.
-5. **Xem xét nghĩa vụ thông báo:** cơ quan, chủ thể và các bên liên quan theo quy định và mức độ ảnh hưởng; thời hạn phụ thuộc nơi áp dụng.
-6. **Rút kinh nghiệm:** bổ sung kiểm thử phân vùng, review API/event, hợp đồng và kế hoạch khắc phục.
+1. **Contain:** disable the faulty token, endpoint, or export flow; preserve appropriate evidence.
+2. **Assess scope:** which data, whose data, which stages, which recipients, and which copies may be affected?
+3. **Determine roles:** which controllers must P notify; must A/B coordinate assessment and notification under their obligations?
+4. **Coordinate remediation:** instruct recipients to restrict use, delete/return when appropriate; fix permissions and data flows.
+5. **Evaluate notification duties:** authorities, subjects, and relevant parties per regulations and impact severity; deadlines depend on applicable jurisdiction.
+6. **Learn lessons:** add partition tests, API/event reviews, contract updates, and remediation plans.
 
-Không nên mặc định bên phát hiện sự cố là bên duy nhất chịu mọi trách nhiệm; cũng không nên chờ tất cả các bên đồng thuận về mọi chi tiết rồi mới ngăn chặn sự cố đang diễn ra.
+Do not assume the party discovering the incident bears all responsibility alone; nor wait for every party to agree on every detail before halting an ongoing incident.
 
-### 14.2. Khi nào cần đánh giá tác động?
+### 14.2. When is an impact assessment needed?
 
-Một hoạt động phối hợp nhiều bên dễ làm tăng rủi ro do dữ liệu di chuyển, ghép nối và mở rộng quyền truy cập. Cần xem xét **đánh giá tác động quyền riêng tư** (*Privacy Impact Assessment*, PIA) hoặc quy trình tương ứng theo pháp luật áp dụng, nhất là khi:
+Multi-party collaboration easily raises risk as data moves, combines, and expands access. Consider a **Privacy Impact Assessment** (PIA) or equivalent workflow under applicable law, especially when:
 
-- Hai bên định kết hợp hồ sơ người dùng từ nhiều nguồn để lập chân dung hoặc chấm điểm.
-- Hoạt động bao gồm dữ liệu nhạy cảm, giám sát hành vi, định vị chi tiết hoặc số lượng lớn chủ thể.
-- Thêm bên nhận mới, thay đổi mục đích, triển khai quyết định tự động có tác động đáng kể.
-- Cần chuyển dữ liệu qua nhiều khu vực pháp lý hoặc có chuỗi subprocessor phức tạp.
-- Người dùng khó nhận biết ai đang quyết định việc xử lý hoặc khó thực hiện quyền.
+- Two parties intend to merge user profiles from multiple sources for profiling or scoring.
+- Activities include sensitive data, behavioral monitoring, precise location, or large subject counts.
+- Adding new recipients, changing purposes, or deploying automated decisions with significant impact.
+- Transferring data across multiple jurisdictions or complex subprocessor chains.
+- Users struggle to tell who decides processing or how to exercise rights.
 
-PIA nên chỉ ra: hoạt động, mục đích, bên tham gia và vai trò, luồng và mức độ cần thiết của dữ liệu, khả năng liên kết/tái định danh, rủi ro đối với chủ thể, biện pháp bảo vệ, rủi ro còn lại, người phê duyệt và thời điểm đánh giá lại. Không biến PIA thành một ô checkbox chỉ ký sau khi sản phẩm đã thu thập dữ liệu.
+A PIA should document: activity, purpose, involved parties and roles, data flows and necessity, linkability/re-identification potential, risks to subjects, safeguards, residual risk, approver, and review timing. Do not turn a PIA into a checkbox signed only after the product already collected data.
 
-## 15. Tình huống xuyên suốt: chương trình chứng nhận chung A–B trên nền tảng P
+## 15. End-to-end scenario: A–B joint certification program on Platform P
 
-**Bối cảnh:** Trường A và doanh nghiệp B đồng tổ chức khóa đào tạo. Họ cùng quyết định mục tiêu cấp chứng nhận, dữ liệu ghi danh, cách tính kết quả và tiêu chí nhận chứng chỉ. Nền tảng P cung cấp biểu mẫu, kho học viên và API tính điểm theo chỉ dẫn. P thuê dịch vụ E gửi nhắc lịch. Sau đó B đề xuất dùng thông tin liên hệ của người học để mời họ tham gia tuyển dụng.
+**Context:** School A and Enterprise B co-host a training course. They jointly decide certification goals, enrollment data, scoring formulas, and certificate criteria. Platform P supplies forms, learner store, and grading APIs per instructions. P hires service E to send schedule reminders. Later, B proposes using learner contact info to invite them to apply for jobs.
 
-### 15.1. Phân tách hoạt động
+### 15.1. Separating activities
 
-| Hoạt động | Ai quyết định? | Phân loại sơ bộ | Ranh giới cần bảo vệ |
-| --- | --- | --- | --- |
-| Ghi danh và chứng nhận chung | A và B cùng xác định mục đích và phương thức thiết yếu | A/B có thể đồng kiểm soát | Chỉ thu dữ liệu cần thiết; thông báo vai trò chung |
-| Lưu trữ/đánh giá kết quả theo chỉ dẫn | A/B quyết định, P thực thi | P có thể là processor trong phạm vi này | P không tái sử dụng dữ liệu ngoài chỉ dẫn |
-| Gửi thông báo học tập | A/B xác định nhu cầu; P điều phối; E gửi | E có thể là processor/subprocessor tùy chuỗi hợp đồng thực tế | Chỉ gửi dữ liệu tối thiểu; kiểm soát nhà cung cấp |
-| Phân tích an ninh nền tảng phục vụ mục đích riêng | P tự quyết định nếu đúng thực tế | Cần đánh giá P là controller độc lập cho hoạt động riêng | Tách dữ liệu và thông báo/phạm vi nếu áp dụng |
-| Mời học viên ứng tuyển tại B | B tự quyết định mục đích tuyển dụng | B có thể là controller độc lập cho hoạt động này | Không tự động dùng dữ liệu học tập chung cho mục đích mới |
+| Activity | Who decides? | Preliminary classification | Boundaries to protect |
+|---|---|---|---|
+| Joint enrollment and certification | A and B co-determine purposes and essential means | A/B potentially joint controllers | Collect only needed data; disclose joint roles |
+| Hosting / scoring results per instructions | A/B decide, P executes | P may be processor within this scope | P does not reuse data outside instructions |
+| Sending study notifications | A/B set need; P coordinates; E sends | E may be processor/subprocessor depending on real contract chain | Send minimal data; control vendor |
+| Platform security analytics for own purpose | P decides independently if accurate in practice | Must evaluate P as independent controller for own activity | Isolate data and notices/scope if applicable |
+| Inviting learners to apply at B | B independently decides recruiting purpose | B may be independent controller for this activity | Do not automatically use joint learning data for new purpose |
 
-### 15.2. Lỗi thiết kế dễ xuất hiện
+### 15.2. Design flaws likely to appear
 
-- Form ghi danh chỉ hiển thị logo của A, không giải thích vai trò thực tế của B.
-- API của P trả toàn bộ hồ sơ học viên cho mọi token của tổ chức B dù token chỉ cần xem tỷ lệ hoàn thành.
-- Dịch vụ E được gửi cả điểm bài thi mặc dù chỉ cần email, tiêu đề và thời gian nhắc.
-- Hệ thống phân tích mặc định sao chép dữ liệu cá nhân để “phân tích sau”.
-- B được xuất danh sách email để tuyển dụng qua nút xuất CSV có sẵn mà không có kiểm soát mục đích riêng.
-- Khi một học viên yêu cầu sửa thông tin, A cập nhật kho chính nhưng bản sao chứng chỉ ở B không được đối soát.
-- Hết hợp đồng, token của B và các bản export vẫn có thể truy cập.
+- Enrollment form displays only A's logo, omitting B's actual role.
+- P's API returns full learner profiles for every token of org B even when the token only needs completion rates.
+- Service E receives exam scores even though it only needs email, subject line, and reminder time.
+- Analytics system copies personal data by default to “analyze later”.
+- B can export email lists for recruiting via an existing CSV export button without separate purpose controls.
+- When a learner requests correction, A updates the primary store while B's certificate copy goes unreconciled.
+- After contract termination, B's tokens and exported files remain accessible.
 
-### 15.3. Phương án triển khai có thể kiểm chứng
+### 15.3. Verifiable implementation options
 
-| Quy tắc | Thiết kế | Bằng chứng |
-| --- | --- | --- |
-| Xác định rõ giai đoạn đồng kiểm soát | A/B ghi mục đích, quyết định chung và phạm vi dữ liệu | Bản đồ hoạt động, biên bản quyết định |
-| Minh bạch tại điểm thu | Form hiển thị thông báo phù hợp và đầu mối quyền của chủ thể | Kiểm thử UX, phiên bản nội dung |
-| Thu thập tối thiểu | API allowlist trường cần cho đăng ký/chứng nhận | Schema, test trường dư |
-| Giới hạn dữ liệu sang E | Payload email chỉ có định danh gửi/địa chỉ, mẫu và thời gian cần thiết | Contract test, cấu hình tích hợp |
-| Tách mục đích tuyển dụng | Luồng riêng tại B, kiểm tra căn cứ xử lý và lựa chọn/thông báo cần thiết | Hồ sơ review mục đích, test quyền xuất |
-| Thực hiện quyền xuyên hệ thống | Ticket có routing A/B/P, kiểm tra bản sao và ngoại lệ | SLA nội bộ, kết quả đối soát |
-| Kết thúc hợp tác an toàn | Thu hồi token, xử lý dữ liệu và bản sao theo quyết định hợp lệ | Kết quả job và kiểm thử quyền sau thu hồi |
+| Rule | Design | Evidence |
+|---|---|---|
+| Clearly define joint-control stage | A/B document purposes, joint decisions, and data scope | Activity map, decision minutes |
+| Transparency at collection point | Form displays suitable notice and subject-rights contact | UX tests, content versions |
+| Minimal collection | API allowlists fields needed for enrollment/certification | Schema, extra-field tests |
+| Limit data to E | Email payload contains only send ID/address, template, and needed time | Contract tests, integration configs |
+| Separate recruiting purpose | Separate flow at B, check processing basis and needed choices/notices | Purpose review records, export permission tests |
+| Cross-system rights execution | Tickets route across A/B/P, checking copies and exceptions | Internal SLAs, reconciliation results |
+| Safe partnership termination | Revoke tokens, handle data and copies per valid decisions | Job logs and post-revocation permission tests |
 
-**Câu hỏi phân tích:** Nếu B không trực tiếp vận hành hệ thống P và không xem được log P, liệu B có thể là đồng kiểm soát đối với ghi danh chung không? Có thể, nếu B thực sự cùng quyết định mục đích và phương thức thiết yếu. Ngược lại, việc B xem được điểm của học viên không tự chứng minh B là đồng kiểm soát mọi hoạt động mà P thực hiện.
+**Analytical question:** If B does not directly operate system P and cannot view P's logs, can B still be a joint controller for joint enrollment? Possibly, if B genuinely co-decides purposes and essential means. Conversely, B being able to view learner scores does not prove B is a joint controller of every activity P performs.
 
-## 16. Các phản mẫu thường gặp
+## 16. Common anti-patterns
 
-| Phản mẫu | Vấn đề | Cách khắc phục |
-| --- | --- | --- |
-| “Hợp đồng gọi P là processor, nên mọi hoạt động của P đều chỉ là xử lý thay mặt” | Bỏ qua mục đích P tự quyết định nếu có | Phân loại theo hoạt động và kiểm tra hệ thống thực tế |
-| “Đã cùng làm dự án thì chắc chắn đồng kiểm soát” | Đồng dự án không đồng nghĩa cùng quyết định mục đích/phương thức | Kiểm tra quyết định thiết yếu và phạm vi chung |
-| “A là đầu mối quyền chủ thể, B không cần tiếp nhận” | Có thể bỏ qua quyền gửi yêu cầu tới từng bên theo luật áp dụng | Thiết kế cơ chế phối hợp, xử lý yêu cầu trực tiếp |
-| “Một bên nhận dữ liệu chỉ là đối tác nên có thể dùng lại” | Chia sẻ không xóa yêu cầu mục đích và căn cứ riêng | Giới hạn mục đích, hợp đồng, kiểm tra trước khi chia sẻ |
-| “Có NDA là đủ” | NDA không mô tả đầy đủ trách nhiệm xử lý hoặc quyền chủ thể | Thỏa thuận xử lý/đồng kiểm soát phù hợp, kiểm soát kỹ thuật |
-| “Bên xử lý có thể tự thêm subprocessor khi cần” | Phát sinh bên nhận và vị trí xử lý chưa được quản trị | Phê duyệt và ràng buộc chuỗi cung ứng |
-| “Xóa ở P là toàn bộ dữ liệu đã xóa” | Dữ liệu có thể còn ở A, B, E, export và backup | Bản đồ vòng đời, đối soát và xử lý các ngoại lệ |
-| “Ẩn nút trên giao diện là đã phân quyền” | API có thể bị gọi trực tiếp hoặc token dùng sai phạm vi | Kiểm tra quyền ở backend và tầng dữ liệu |
-| “Đồng kiểm soát nghĩa là mọi bên chịu cùng trách nhiệm kỹ thuật” | Nhầm lẫn vai trò pháp lý với phân công công việc | Ghi rõ đầu mối thực thi và nghĩa vụ của từng bên |
-| “Đã đồng ý một lần cho mục đích chung thì dùng được mọi mục đích mới” | Mục đích mới cần đánh giá riêng | Review nhu cầu, căn cứ, thông báo, lựa chọn và quyền |
+| Anti-pattern | Problem | Remediation |
+|---|---|---|
+| “The contract calls P a processor, so all of P's activities are processing on behalf” | Misses purposes P decides independently if any | Classify by activity and inspect actual systems |
+| “Working on a joint project automatically means joint controllers” | Co-project does not equal co-deciding purposes/means | Check essential decisions and joint scope |
+| “A is the subject-rights contact, so B needs no intake” | May overlook rights to send requests to each party under applicable law | Design coordination mechanisms and direct request handling |
+| “A recipient is just a partner so it can reuse data” | Sharing does not erase separate purpose and basis requirements | Limit purposes, contracts, check before sharing |
+| “An NDA is enough” | NDAs do not adequately cover processing duties or subject rights | Appropriate processing/joint-control agreements, technical controls |
+| “Processors can freely add subprocessors when needed” | Introduces ungoverned recipients and processing locations | Approve and bind supply chain |
+| “Deleting in P means all data is deleted” | Data may persist in A, B, E, exports, and backups | Lifecycle map, reconciliation, and exception handling |
+| “Hiding UI buttons equals access control” | APIs may be called directly or tokens misused out of scope | Enforce permissions in backend and data layers |
+| “Joint control means all parties carry identical technical tasks” | Confuses legal roles with operational task division | Document execution contacts and each party's duties |
+| “Consent once for the joint purpose covers all new purposes” | New purposes require separate evaluation | Review need, basis, notice, choices, and rights |
 
-## 17. Checklist khi thiết kế tích hợp nhiều bên
+## 17. Checklist when designing multi-party integrations
 
-Đánh dấu khi có tài liệu hoặc bằng chứng kiểm chứng:
+Check off when verifiable documentation or evidence exists:
 
-- [ ] Đã xác định các nhóm **chủ thể dữ liệu** liên quan và từng hoạt động xử lý cụ thể.
-- [ ] Đã liệt kê bên quyết định mục đích/phương thức thiết yếu, bên xử lý theo chỉ dẫn và bên nhận.
-- [ ] Đã kiểm tra phạm vi **đồng kiểm soát**, hoạt động kiểm soát độc lập và chuỗi processor/subprocessor.
-- [ ] Có sơ đồ luồng dữ liệu qua tổ chức, API, event, kho lưu, log, bản sao và bên ngoài.
-- [ ] Có bảng trường dữ liệu, mục đích, căn cứ xử lý và lý do cần thiết tại từng luồng.
-- [ ] Thông báo và kênh liên hệ phản ánh đúng các bên và trách nhiệm thực tế.
-- [ ] Có thỏa thuận hoặc cơ chế phân công phù hợp về quyền chủ thể, sự cố, thay đổi và kết thúc hợp tác.
-- [ ] Có phân quyền backend theo tổ chức, tài nguyên, hành động và mục đích; có ca kiểm thử trái quyền.
-- [ ] Không xuất dữ liệu sang bên nhận hoặc subprocessor mới khi chưa đánh giá/phê duyệt phù hợp.
-- [ ] Đã xác định hạn lưu và cách đối soát xóa/giới hạn xử lý trên các bản sao.
-- [ ] Có quy trình chuyển, theo dõi và phản hồi yêu cầu của chủ thể dù yêu cầu đến bất kỳ bên nào có trách nhiệm.
-- [ ] Có cơ chế rà soát lại vai trò và PIA khi thêm mục đích, trường, bên nhận hoặc kết nối mới.
+- [ ] Identified involved **data subject** groups and each specific processing activity.
+- [ ] Listed parties deciding purposes/essential means, parties processing per instructions, and recipients.
+- [ ] Checked scope of **joint controllership**, independent control activities, and processor/subprocessor chains.
+- [ ] Created a data flow map across organizations, APIs, events, stores, logs, copies, and external parties.
+- [ ] Built a table of data fields, purposes, processing bases, and necessity rationale at each flow.
+- [ ] Notices and contact channels accurately reflect actual parties and responsibilities.
+- [ ] Appropriate agreements or allocation mechanisms cover subject rights, incidents, changes, and partnership termination.
+- [ ] Enforced backend access control by organization, resource, action, and purpose; included unauthorized-access test cases.
+- [ ] No data exported to new recipients or subprocessors without appropriate assessment/approval.
+- [ ] Defined retention limits and reconciliation of deletion/restriction across copies.
+- [ ] Established flows to route, track, and respond to subject requests regardless of which accountable party receives them.
+- [ ] Mechanisms exist to re-review roles and PIAs when adding purposes, fields, recipients, or new integrations.
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-1. Sự khác biệt giữa **đồng kiểm soát** và **hai bên kiểm soát độc lập** nằm ở quyết định nào, thay vì việc cùng được truy cập dữ liệu?
-2. Vì sao một bên có thể là processor cho dữ liệu học tập nhưng là controller độc lập cho một hoạt động vận hành riêng?
-3. Hai đơn vị cùng chọn mục đích và schema form đăng ký, nhưng sau khi nhận dữ liệu mỗi đơn vị quản lý người học riêng. Nên phân tích vai trò theo những giai đoạn nào?
-4. Một yêu cầu xóa gửi đến đối tác B, trong khi thỏa thuận chỉ định A là đầu mối. B nên làm gì?
-5. Khi thêm subprocessor, cần kiểm tra những điều khoản, dữ liệu và cơ chế giám sát nào?
-6. Vì sao giới hạn trường trong API và kiểm tra quyền theo `recipientOrgId` không tự động thay thế việc xác định căn cứ xử lý?
-7. Nếu hợp tác A–B chấm dứt, những việc gì phải được đối soát ngoài xóa database chính?
-8. Có thể kết luận vai trò chỉ từ một cụm từ trong hợp đồng mà không xem hoạt động thực tế không? Vì sao?
+1. Where does the difference between **joint controllership** and **two independent controllers** lie in terms of decisions, rather than merely both accessing data?
+2. Why can one party be a processor for learning data yet an independent controller for a separate operational activity?
+3. Two entities co-select the purpose and schema of a registration form, yet after receiving data each manages learners separately. Along which stages should roles be analyzed?
+4. A deletion request arrives at Partner B while the agreement designates A as the contact point. What should B do?
+5. When adding a subprocessor, which clauses, data, and oversight mechanisms must be checked?
+6. Why do API field allowlists and `recipientOrgId` permission checks not automatically replace establishing a processing basis?
+7. If the A–B partnership ends, what must be reconciled besides deleting the primary database?
+8. Can roles be concluded solely from a phrase in a contract without examining actual activities? Why or why not?
 
-### Bài tập áp dụng
+### Applied exercise
 
-Một nền tảng giáo dục nhận dữ liệu từ trường A, cho doanh nghiệp B tham gia đánh giá bài tập và thuê dịch vụ C gửi email thông báo. Hãy thực hiện:
+An educational platform receives data from School A, lets Enterprise B participate in grading assignments, and hires Service C to send email notifications. Complete the following:
 
-1. Chọn **ba hoạt động xử lý** tách biệt (ví dụ ghi danh, chấm điểm chung và tuyển dụng riêng) và liệt kê mục đích/dữ liệu của mỗi hoạt động.
-2. Vẽ luồng dữ liệu qua A, B, nền tảng và C; ghi bên quyết định, bên thực thi, bên nhận và mọi bản sao.
-3. Lập ma trận trách nhiệm tối thiểu cho thông báo, phân quyền, yêu cầu chủ thể, sự cố, lưu giữ và kết thúc hợp tác.
-4. Viết **ba tiêu chí kiểm thử pass/fail**, trong đó có một kiểm thử truy cập chéo tổ chức, một kiểm thử payload chia sẻ và một kiểm thử xử lý yêu cầu chủ thể.
-5. Nêu một thay đổi mới (thêm trường, bên nhận hoặc mục đích) khiến tổ chức phải đánh giá lại vai trò và rủi ro.
+1. Pick **three distinct processing activities** (e.g., enrollment, joint grading, and separate recruiting) and list each activity's purpose/data.
+2. Draw data flows across A, B, the platform, and C; label decision-makers, executors, recipients, and all copies.
+3. Build a minimal responsibility matrix for notices, access control, subject requests, incidents, retention, and partnership termination.
+4. Write **three pass/fail test criteria**, including one cross-organization access test, one shared-payload test, and one subject-request handling test.
+5. Identify one new change (adding a field, recipient, or purpose) requiring the organization to re-evaluate roles and risks.
 
-**Tiêu chí đánh giá:** Phân loại vai trò cần được chứng minh bằng **quyền quyết định thực chất**; thỏa thuận, sơ đồ, mã nguồn, kiểm thử và quy trình vận hành phải nhất quán với nhau.
+**Evaluation criteria:** Role classification must be substantiated by **substantive decision-making authority**; agreements, diagrams, source code, tests, and operational workflows must align consistently.
 
-## 18. Ghi nhớ
+## 18. Key takeaways
 
-Đồng kiểm soát xuất hiện khi **hai hay nhiều bên cùng quyết định mục đích và phương thức thiết yếu** của một hoạt động xử lý. Hai tổ chức cùng tiếp cận dữ liệu chưa chắc là đồng kiểm soát; cùng một tổ chức cũng có thể giữ vai trò khác nhau ở các hoạt động khác nhau. Hãy phân loại **theo mục đích và giai đoạn**, sau đó chuyển kết luận thành trách nhiệm rõ ràng cho thông báo, quyền chủ thể, giới hạn chia sẻ, phân quyền, lưu giữ, xóa, đánh giá tác động và ứng phó sự cố.
+Joint controllership arises when **two or more parties jointly decide the purposes and essential means** of a processing activity. Two organizations accessing the same data are not necessarily joint controllers; one organization can also hold different roles across different activities. Classify **by purpose and stage**, then turn conclusions into clear duties for notices, subject rights, sharing limits, permissions, retention, deletion, impact assessments, and incident response.
 
-Trong mọi luồng dữ liệu nhiều bên, luôn hỏi: **“Ai thực sự quyết định việc xử lý này, ai được làm gì theo mục đích nào, và ai có thể chứng minh yêu cầu quyền riêng tư đã được thực hiện từ đầu đến cuối?”**
+In every multi-party data flow, always ask: **“Who genuinely decides this processing, who may do what for which purpose, and who can prove privacy requirements were fulfilled end to end?”**

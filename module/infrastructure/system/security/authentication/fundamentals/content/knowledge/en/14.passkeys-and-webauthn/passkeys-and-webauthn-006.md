@@ -1,66 +1,66 @@
-# Authentication ceremony — Nghi thức xác thực bằng WebAuthn
+# Authentication Ceremony — WebAuthn Authentication Protocol
 
-**Authentication ceremony** trong WebAuthn là chuỗi bước mà trình duyệt, relying party (RP) và authenticator phối hợp để chứng minh người dùng đang kiểm soát một credential đã đăng ký cho website. Máy chủ tạo một challenge mới; trình duyệt chuyển yêu cầu tới authenticator; authenticator có thể yêu cầu người dùng xác minh cục bộ bằng PIN, sinh trắc hoặc phương thức phù hợp; sau đó authenticator ký dữ liệu xác thực bằng private key. RP kiểm tra chữ ký và ngữ cảnh trước khi tạo phiên đăng nhập.
+The WebAuthn **authentication ceremony** is the sequence of steps in which the browser, relying party (RP), and authenticator cooperate to prove the user controls a credential registered for the website. The server generates a fresh challenge; the browser forwards the request to the authenticator; the authenticator may ask the user to verify locally with a PIN, biometrics, or a suitable gesture; then the authenticator signs the authentication data with its private key. The RP verifies the signature and context before creating a login session.
 
-Nghi thức này là nền tảng của **passkey** và khóa bảo mật FIDO2. Điểm mạnh quan trọng là chữ ký được ràng buộc với **RP ID và origin** của website, nhờ đó credential không thể được dùng tùy tiện trên một trang phishing có domain khác. Tuy nhiên, việc có một assertion hợp lệ vẫn chưa tự cấp quyền truy cập mọi tài nguyên: ứng dụng còn phải kiểm tra account, trạng thái phiên, chính sách assurance và authorization.
+This ceremony is the foundation of **passkeys** and FIDO2 security keys. A crucial strength is that the signature is bound to the website's **RP ID and origin**, so the credential cannot simply be used on a phishing site at a different domain. However, having a valid assertion does not by itself grant access to every resource: the application must still check the account, session state, assurance policy, and authorization.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Mô tả vai trò của RP, trình duyệt, authenticator và credential trong một authentication ceremony.
-2. Phân biệt **registration ceremony** với **authentication ceremony**, biết dữ liệu nào được tạo ở mỗi giai đoạn.
-3. Giải thích challenge, client data, authenticator data, RP ID hash, origin, chữ ký và các cờ UP/UV.
-4. Mô tả luồng WebAuthn assertion từ server options đến bước xác minh chữ ký ở server.
-5. Thiết kế challenge có thời hạn, dùng một lần và ràng buộc với đúng tài khoản/phiên/giao dịch.
-6. Phân biệt xác thực có username với luồng discoverable credential (usernameless/conditional UI).
-7. Kiểm thử các trường hợp replay, origin/RP ID sai, credential không thuộc tài khoản, UV không đạt policy và session bị chiếm.
+1. Describe the roles of the RP, browser, authenticator, and credential in an authentication ceremony.
+2. Distinguish the **registration ceremony** from the **authentication ceremony**, knowing what data is produced in each phase.
+3. Explain challenges, client data, authenticator data, RP ID hash, origin, signatures, and UP/UV flags.
+4. Trace the WebAuthn assertion flow from server options to server-side signature verification.
+5. Design challenges that are time-limited, single-use, and bound to the right account/session/transaction.
+6. Distinguish username-first authentication from discoverable credential flows (usernameless/conditional UI).
+7. Test cases including replay, wrong origin/RP ID, credential belonging to a different account, UV failing policy, and hijacked sessions.
 
-## 2. Các thành phần tham gia
+## 2. Participating Components
 
-| Thành phần | Vai trò trong ceremony | Điều cần tin/kiểm tra |
+| Component | Role in the Ceremony | What to Trust / Verify |
 | --- | --- | --- |
-| **Relying Party (RP)** | Website/dịch vụ yêu cầu xác thực, thường gồm backend và frontend | RP ID, challenge, policy, danh sách credential và kết quả xác minh phía server. |
-| **Browser / user agent** | Thực thi WebAuthn API, kiểm soát origin và chuyển yêu cầu tới authenticator | Origin hiện tại, secure context, điều kiện API và dữ liệu trả về từ authenticator. |
-| **Authenticator** | Giữ private key và tạo chữ ký cho credential | Credential đã được ghi danh, xác minh người dùng nếu policy yêu cầu và bảo vệ private key. |
-| **Credential** | Cặp khóa gắn với một RP; server giữ public key/credential metadata | Credential ID, public key, user/account mapping và trạng thái thu hồi. |
-| **Người dùng** | Khởi tạo thao tác và có thể xác minh cục bộ | Hiểu website/tác vụ đang yêu cầu xác thực; không chia sẻ PIN/recovery secret. |
+| **Relying Party (RP)** | Website/service requesting authentication, typically backend and frontend | RP ID, challenge, policy, credential list, and server-side verification results. |
+| **Browser / user agent** | Executes the WebAuthn API, enforces origin, and relays requests to the authenticator | Current origin, secure context, API preconditions, and data returned by the authenticator. |
+| **Authenticator** | Holds private keys and generates signatures for credentials | Credential was enrolled, user verified if required by policy, and private key protected. |
+| **Credential** | Key pair bound to an RP; server holds public key/credential metadata | Credential ID, public key, user/account mapping, and revocation status. |
+| **User** | Initiates the action and may verify locally | Understands which website/action is requesting authentication; never shares PIN/recovery secrets. |
 
-Authenticator có thể là **platform authenticator** tích hợp trong điện thoại/máy tính hoặc **roaming authenticator** như security key USB/NFC/BLE. Passkey có thể đồng bộ giữa các thiết bị qua hệ sinh thái cung cấp hoặc gắn với một thiết bị cụ thể. RP không nhận private key và không trực tiếp đọc dữ liệu sinh trắc dùng để mở khóa authenticator.
+An authenticator can be a **platform authenticator** built into a phone/computer or a **roaming authenticator** like a USB/NFC/BLE security key. Passkeys may sync across devices via a provider ecosystem or remain bound to a specific device. The RP never receives the private key and never directly reads the biometric data used to unlock the authenticator.
 
-### 2.1. Ranh giới tin cậy
+### 2.1. Trust Boundaries
 
 ~~~mermaid
 flowchart LR
-    U["Người dùng"] --> B["Browser / origin"]
+    U["User"] --> B["Browser / origin"]
     B -->|"WebAuthn API"| A["Authenticator"]
-    A -->|"Assertion có chữ ký"| B
+    A -->|"Signed assertion"| B
     B -->|"Credential response"| RP["RP backend"]
     RP --> DB[("Credential store: public key")]
     RP --> S[("Challenge / session state")]
-    RP -->|"Xác minh xong mới cấp"| APP["Application session"]
+    RP -->|"Issue only after verification"| APP["Application session"]
 ~~~
 
-Browser và authenticator giúp ràng buộc yêu cầu với website, nhưng **backend vẫn là nơi quyết định assertion có hợp lệ hay không**. Frontend không được tự đánh dấu đăng nhập thành công chỉ vì lời gọi WebAuthn trả về không lỗi.
+The browser and authenticator help bind requests to the website, yet **the backend remains the authority deciding whether an assertion is valid**. The frontend must never mark login as successful simply because the WebAuthn call returned without error.
 
-## 3. Registration ceremony và authentication ceremony khác nhau
+## 3. Registration Ceremony vs. Authentication Ceremony
 
-WebAuthn có hai nghi thức chính:
+WebAuthn has two primary ceremonies:
 
-| Nghi thức | Mục đích | Kết quả lưu tại RP |
+| Ceremony | Purpose | Result Stored at RP |
 | --- | --- | --- |
-| **Registration / create** (navigator.credentials.create) | Tạo credential mới cho RP và liên kết với tài khoản sau khi xác minh enrollment | Credential ID, public key, user handle, thông tin thuật toán và metadata cần thiết. |
-| **Authentication / get** (navigator.credentials.get) | Chứng minh quyền kiểm soát private key của credential đã đăng ký | Assertion được xác minh; RP cập nhật trạng thái đăng nhập và cấp phiên theo policy. |
+| **Registration / create** (`navigator.credentials.create`) | Create a new credential for the RP and bind it to an account after verifying enrollment | Credential ID, public key, user handle, algorithm details, and necessary metadata. |
+| **Authentication / get** (`navigator.credentials.get`) | Prove control over the private key of an already-registered credential | Assertion verified; RP updates sign-in state and issues a session per policy. |
 
-Registration không phải là đăng nhập thông thường. Khi ghi danh, RP cần xác thực người dùng bằng một phiên hiện tại hoặc quy trình enrollment đủ tin cậy; nếu attacker có thể tự thêm passkey vào tài khoản nạn nhân, mọi lần xác thực sau đó có thể hợp lệ về mật mã nhưng sai chủ thể.
+Registration is not ordinary sign-in. During enrollment, the RP must authenticate the user via an existing session or sufficiently trusted enrollment workflow; if an attacker can add their own passkey to a victim's account, every subsequent authentication will be cryptographically valid yet belong to the wrong subject.
 
-Authentication ceremony **không tạo credential mới**. Nó dùng credential đã đăng ký để ký challenge mới. Attestation (nếu được dùng) chủ yếu thuộc registration và chính sách tin cậy authenticator; không phải thứ server yêu cầu trong mỗi lần authentication.
+The authentication ceremony **does not create a new credential**. It uses an existing registered credential to sign a fresh challenge. Attestation (when used) mainly belongs to registration and authenticator trust policy; it is not something the server requests on every authentication.
 
-## 4. Trước ceremony: server tạo request options
+## 4. Before the Ceremony: Server Creates Request Options
 
-Khi người dùng chọn “Đăng nhập bằng passkey”, frontend gọi backend để bắt đầu giao dịch. Backend tạo challenge mới bằng bộ sinh số ngẫu nhiên mật mã (CSPRNG), có entropy đủ mạnh, gắn challenge với transaction và đặt thời hạn ngắn.
+When a user selects "Sign in with passkey", the frontend calls the backend to start a transaction. The backend generates a fresh challenge using a cryptographic random number generator (CSPRNG) with sufficient entropy, binds the challenge to the transaction, and sets a short expiration.
 
-Một bộ request options minh họa:
+An illustrative set of request options:
 
 ~~~json
 {
@@ -77,22 +77,22 @@ Một bộ request options minh họa:
 }
 ~~~
 
-Đây là JSON khái niệm; server cần serialize challenge đúng định dạng base64url và frontend phải chuyển về ArrayBuffer khi gọi WebAuthn API. Giá trị timeout chỉ là gợi ý cho user agent, không thay thế thời hạn giao dịch ở server.
+This is conceptual JSON; the server must serialize the challenge properly as base64url, and the frontend must decode it into an `ArrayBuffer` before calling the WebAuthn API. The `timeout` value is merely a hint to the user agent, not a replacement for server-side transaction expiration.
 
-Các lựa chọn quan trọng:
+Key options:
 
-- **challenge**: phải mới, khó đoán, gắn với một lần yêu cầu; server giữ bản gốc để so sánh khi nhận response.
-- **rpId**: RP ID đã cấu hình cho website, thường là domain hiện tại hoặc domain cha đủ điều kiện theo quy tắc WebAuthn. Không lấy tùy ý từ dữ liệu người dùng.
-- **allowCredentials**: danh sách credential ID được phép cho tài khoản đã biết. Có thể bỏ hoặc để rỗng trong luồng discoverable credential.
-- **userVerification**: required, preferred hoặc discouraged. Policy có thể yêu cầu UV; không nên đặt discouraged cho thao tác cần xác minh người dùng.
-- **timeout**: thời gian UI chờ; backend vẫn phải tự hết hạn transaction.
-- **extensions**: chỉ bật khi RP hiểu rõ semantics, dữ liệu trả về và tác động quyền riêng tư/bảo mật.
+- **challenge**: must be fresh, unpredictable, and tied to one request; the server keeps the original to compare upon receiving the response.
+- **rpId**: configured RP ID for the website, typically the current domain or an eligible parent domain per WebAuthn rules. Never derive it arbitrarily from user input.
+- **allowCredentials**: list of permitted credential IDs for a known account. May be omitted or empty in discoverable credential flows.
+- **userVerification**: `required`, `preferred`, or `discouraged`. Policy may mandate UV; avoid `discouraged` for operations requiring user verification.
+- **timeout**: UI wait duration; backend must still expire the transaction itself.
+- **extensions**: enable only when the RP understands their semantics, returned data, and privacy/security implications.
 
-Giao dịch chờ nên lưu server-side: transaction ID, challenge, RP ID, account/subject nếu đã biết, session khởi tạo, mục đích, thời hạn, trạng thái chưa tiêu thụ và policy UV. Không tin challenge do client tự tạo hoặc client tự gửi lại một giá trị không gắn với giao dịch server.
+Pending transactions should be stored server-side: transaction ID, challenge, RP ID, account/subject if known, initiating session, purpose, expiration, unconsumed status, and UV policy. Never trust a client-generated challenge or a value resent by the client unattached to a server transaction.
 
-## 5. Frontend gọi WebAuthn API
+## 5. Frontend Calls the WebAuthn API
 
-Browser nhận request options từ backend, chuyển trường challenge và credential ID từ base64url sang binary rồi gọi:
+The browser receives request options from the backend, converts `challenge` and credential IDs from base64url to binary, and invokes:
 
 ~~~javascript
 const assertion = await navigator.credentials.get({
@@ -100,7 +100,7 @@ const assertion = await navigator.credentials.get({
 });
 ~~~
 
-Đoạn mã chỉ minh họa lời gọi API; ứng dụng thực tế cần chuyển đổi các trường nhị phân đúng chuẩn, xử lý null, cancellation, timeout và lỗi thiết bị. Với luồng discoverable credential, ứng dụng có thể dùng conditional mediation để trình duyệt đề xuất passkey trong trường username:
+This snippet illustrates only the API call; production applications must convert binary fields strictly per spec and handle nulls, cancellations, timeouts, and device errors. For discoverable credential flows, applications can use conditional mediation so the browser suggests passkeys inside the username field:
 
 ~~~javascript
 const assertion = await navigator.credentials.get({
@@ -109,33 +109,33 @@ const assertion = await navigator.credentials.get({
 });
 ~~~
 
-Conditional UI là trải nghiệm lựa chọn credential; nó không làm thay đổi các phép xác minh mật mã bắt buộc ở server. Trình duyệt có thể hiển thị passkey phù hợp, người dùng chọn credential, rồi authenticator xử lý yêu cầu.
+Conditional UI is a credential selection experience; it does not alter the mandatory cryptographic checks on the server. The browser can display matching passkeys, the user selects a credential, and the authenticator processes the request.
 
-### 5.1. Authenticator làm gì?
+### 5.1. What Does the Authenticator Do?
 
-1. Nhận yêu cầu từ browser và xác định credential phù hợp với RP ID.
-2. Có thể yêu cầu user presence (ví dụ chạm security key) và/hoặc user verification (PIN, sinh trắc hoặc cơ chế cục bộ).
-3. Tạo authenticatorData chứa RP ID hash và các cờ liên quan.
-4. Tạo clientDataJSON ở browser, trong đó có loại thao tác, challenge và origin.
-5. Ký dữ liệu xác thực bằng private key của credential.
-6. Trả assertion về browser để frontend chuyển tiếp tới RP backend.
+1. Receives the request from the browser and identifies credentials matching the RP ID.
+2. May request user presence (e.g., tapping a security key) and/or user verification (PIN, biometrics, or local mechanism).
+3. Constructs `authenticatorData` containing the RP ID hash and relevant flags.
+4. Browser constructs `clientDataJSON`, containing operation type, challenge, and origin.
+5. Signs the authentication data using the credential's private key.
+6. Returns the assertion to the browser so the frontend forwards it to the RP backend.
 
-Authenticator không gửi private key cho browser hoặc server. PIN/sinh trắc thường dùng cục bộ để mở khóa credential hoặc xác minh người dùng theo khả năng authenticator; RP chỉ nhận cờ kết quả và chữ ký, không nhận mẫu sinh trắc.
+The authenticator never sends the private key to the browser or server. PINs/biometrics are used locally to unlock the credential or verify the user per authenticator capabilities; the RP receives only result flags and the signature, never biometric templates.
 
-## 6. Assertion response chứa những gì?
+## 6. What Is Inside an Assertion Response?
 
-Một authentication response WebAuthn thường có các trường:
+A WebAuthn authentication response typically contains these fields:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| id / rawId | Credential ID được chọn. |
-| type | Loại credential, thường là public-key. |
-| response.clientDataJSON | Client data được browser tạo; chứa type, challenge, origin và các dữ liệu liên quan theo chuẩn. |
-| response.authenticatorData | Dữ liệu do authenticator tạo, bao gồm RP ID hash, flags và sign counter; có thể có phần mở rộng nếu được dùng. |
-| response.signature | Chữ ký trên authenticator data kết hợp hash của client data JSON theo WebAuthn. |
-| response.userHandle | User handle nếu có; thường quan trọng với discoverable credential. Có thể null trong một số luồng. |
+| `id` / `rawId` | Selected credential ID. |
+| `type` | Credential type, typically `public-key`. |
+| `response.clientDataJSON` | Browser-generated client data; contains `type`, `challenge`, `origin`, and spec-defined fields. |
+| `response.authenticatorData` | Authenticator-generated data, including RP ID hash, flags, and sign counter; plus extension data if used. |
+| `response.signature` | Signature over `authenticatorData` concatenated with the hash of `clientDataJSON` per WebAuthn. |
+| `response.userHandle` | User handle if present; often critical for discoverable credentials. Can be null in some flows. |
 
-Mô hình dữ liệu:
+Data model:
 
 ~~~text
 Authentication response
@@ -152,209 +152,209 @@ Authentication response
   userHandle (optional)
 ~~~
 
-Không dùng riêng id, userHandle hoặc một cờ do frontend gửi để xác thực. Backend phải kiểm tra **toàn bộ assertion theo WebAuthn** bằng thư viện server-side được duy trì.
+Never authenticate using only `id`, `userHandle`, or a frontend-sent flag. The backend must verify the **entire assertion per WebAuthn** using a maintained server-side library.
 
-## 7. Server xác minh assertion theo thứ tự
+## 7. Server Verifies the Assertion in Order
 
-Server phải chứng minh response thuộc đúng transaction, đúng RP/origin, được ký bởi credential đã đăng ký và đạt policy. Các bước dưới đây mô tả logic tổng quát; thứ tự và điều kiện chi tiết cần tuân theo phiên bản WebAuthn và thư viện triển khai.
+The server must establish that the response belongs to the right transaction, right RP/origin, was signed by a registered credential, and satisfies policy. The steps below describe the general logic; exact order and rules must follow the WebAuthn spec version and verification library.
 
-### 7.1. Xác minh transaction và client data
+### 7.1. Verify Transaction and Client Data
 
-- Tìm transaction đang chờ dựa trên session/transaction ID server-side.
-- Kiểm tra transaction còn hạn, chưa bị tiêu thụ và đúng mục đích.
-- Parse clientDataJSON theo định dạng chuẩn.
-- Kiểm tra type là webauthn.get.
-- So sánh challenge trong client data với challenge server đã tạo; dùng so sánh an toàn phù hợp.
-- Kiểm tra origin chính xác thuộc danh sách origin được phép cho RP.
-- Kiểm tra các điều kiện cross-origin/top-origin nếu kiến trúc cho phép iframe hoặc luồng cross-origin; mặc định không mở rộng origin tùy tiện.
+- Locate the pending transaction via server-side session/transaction ID.
+- Confirm the transaction is unexpired, unconsumed, and matches the intended purpose.
+- Parse `clientDataJSON` per standard format.
+- Verify `type` is `webauthn.get`.
+- Compare the challenge in client data against the server-generated challenge using an appropriate safe comparison.
+- Verify `origin` matches the RP's allowed origin list exactly.
+- Check `crossOrigin`/`topOrigin` constraints if the architecture permits iframes or cross-origin flows; do not broaden origins arbitrarily by default.
 
-### 7.2. Xác minh authenticator data
+### 7.2. Verify Authenticator Data
 
-- Tính hash của RP ID đã cấu hình và so sánh với rpIdHash trong authenticatorData.
-- Kiểm tra cờ **UP (User Present)** nếu policy yêu cầu có tương tác người dùng.
-- Kiểm tra cờ **UV (User Verified)** nếu policy yêu cầu xác minh người dùng bằng PIN/sinh trắc/cơ chế authenticator.
-- Parse sign counter và các cờ backup liên quan theo chuẩn.
-- Chỉ chấp nhận extension nếu đã yêu cầu/hỗ trợ và xác minh đúng semantics.
+- Compute the hash of the configured RP ID and compare it against `rpIdHash` in `authenticatorData`.
+- Check the **UP (User Present)** flag if policy requires user interaction.
+- Check the **UV (User Verified)** flag if policy requires user verification via PIN/biometrics/authenticator mechanism.
+- Parse the sign counter and backup flags per specification.
+- Accept extensions only if requested/supported and verified for proper semantics.
 
-### 7.3. Xác minh credential và chữ ký
+### 7.3. Verify Credential and Signature
 
-- Tìm credential theo credential ID đã đăng ký; xác định public key và account mapping từ database đáng tin cậy.
-- Kiểm tra credential đang hoạt động, chưa bị thu hồi và thuộc đúng RP/account theo policy.
-- Xác minh chữ ký trên dữ liệu đúng theo WebAuthn: authenticator data kết hợp hash của client data JSON, sử dụng public key và thuật toán gắn với credential.
-- Nếu response có userHandle, đối chiếu với user handle đã lưu; không dùng nó để tự chọn account nếu credential ID đã ánh xạ sang tài khoản khác.
-- Xử lý sign counter theo đặc tính authenticator; không từ chối mọi passkey đồng bộ chỉ vì counter bằng 0 hoặc không tăng như kỳ vọng.
+- Look up the credential by registered credential ID; retrieve the public key and account mapping from a trusted database.
+- Verify the credential is active, unrevoked, and belongs to the expected RP/account per policy.
+- Verify the signature over the exact WebAuthn data—`authenticatorData` concatenated with the SHA-256 hash of `clientDataJSON`—using the public key and algorithm tied to the credential.
+- If the response includes `userHandle`, compare it against the stored user handle; never use it to pick a different account if the credential ID maps to someone else.
+- Handle the sign counter according to authenticator characteristics; never reject all synced passkeys solely because the counter is 0 or fails to increment as expected.
 
-### 7.4. Kiểm tra policy rồi mới cấp phiên
+### 7.4. Check Policy Before Issuing a Session
 
-- Xác định account từ credential mapping đã xác minh.
-- Kiểm tra tài khoản còn hoạt động, không bị khóa hoặc thu hồi.
-- Xác minh UV/UP và mức assurance đáp ứng chính sách của hành động.
-- Tiêu thụ transaction/challenge một lần để chống replay và race condition.
-- Xoay session ID, tạo phiên mới phía server và thiết lập cookie bảo vệ.
-- Ghi sự kiện cần thiết nhưng không log assertion/token hoặc dữ liệu nhạy cảm không cần thiết.
+- Resolve the account from the verified credential mapping.
+- Check that the account is active, not locked or revoked.
+- Confirm UV/UP and assurance level satisfy the action's policy.
+- Consume the transaction/challenge once to defeat replay and race conditions.
+- Rotate the session ID, create a fresh server-side session, and set hardened cookies.
+- Log necessary events without logging raw assertions, tokens, or unnecessary sensitive data.
 
 ~~~mermaid
 flowchart TD
-    A["Nhận assertion"] --> B["Tải transaction server-side"]
-    B --> C{"Còn hạn và chưa dùng?"}
-    C -->|Không| X["Từ chối"]
-    C -->|Có| D["Kiểm tra clientDataJSON: type, challenge, origin"]
-    D --> E{"Đúng request/origin?"}
-    E -->|Không| X
-    E -->|Có| F["Kiểm tra rpIdHash và flags UP/UV"]
-    F --> G{"Đạt policy?"}
-    G -->|Không| X
-    G -->|Có| H["Tìm credential và public key"]
-    H --> I["Xác minh chữ ký"]
-    I --> J{"Chữ ký hợp lệ và credential active?"}
-    J -->|Không| X
-    J -->|Có| K["Tiêu thụ challenge, xoay session ID"]
-    K --> L["Cấp application session theo policy"]
+    A["Receive assertion"] --> B["Load server-side transaction"]
+    B --> C{"Unexpired and unused?"}
+    C -->|No| X["Reject"]
+    C -->|Yes| D["Verify clientDataJSON: type, challenge, origin"]
+    D --> E{"Valid request/origin?"}
+    E -->|No| X
+    E -->|Yes| F["Verify rpIdHash and UP/UV flags"]
+    F --> G{"Policy satisfied?"}
+    G -->|No| X
+    G -->|Yes| H["Look up credential and public key"]
+    H --> I["Verify signature"]
+    I --> J{"Signature valid and credential active?"}
+    J -->|No| X
+    J -->|Yes| K["Consume challenge, rotate session ID"]
+    K --> L["Issue application session per policy"]
 ~~~
 
-Nếu bất kỳ kiểm tra bắt buộc nào thất bại, RP không được tạo phiên đã xác thực. Thông báo cho người dùng nên hữu ích nhưng không tiết lộ thông tin cho phép dò credential hoặc account.
+If any mandatory check fails, the RP must not create an authenticated session. User-facing messages should be helpful without leaking information that enables credential or account enumeration.
 
-## 8. UP, UV và mức bảo đảm
+## 8. UP, UV, and Assurance Levels
 
-Hai cờ thường được nhắc tới:
+Two commonly referenced flags:
 
-- **UP — User Present:** authenticator cho biết có tương tác/sự hiện diện người dùng theo cơ chế của nó, ví dụ chạm security key.
-- **UV — User Verified:** authenticator cho biết người dùng đã được xác minh theo phương thức cục bộ của authenticator, ví dụ PIN hoặc sinh trắc.
+- **UP — User Present:** authenticator reports user interaction/presence per its mechanism, such as tapping a security key.
+- **UV — User Verified:** authenticator reports the user was verified via its local method, such as a PIN or biometrics.
 
-UP và UV không đồng nghĩa. Một lần chạm khóa có thể đáp ứng UP nhưng không nhất thiết đáp ứng UV. Nếu policy yêu cầu xác minh người dùng, RP phải yêu cầu userVerification là required và kiểm tra cờ UV trong assertion đã xác minh. Không suy luận UV chỉ từ giao diện có hiện màn hình PIN hay không.
+UP and UV are not synonymous. A key tap satisfies UP without necessarily satisfying UV. If policy requires user verification, the RP must request `userVerification` as `required` and verify the UV flag inside the verified assertion. Never infer UV merely from whether the UI showed a PIN prompt.
 
-| userVerification | Ý nghĩa request | Khi dùng |
+| `userVerification` | Request Meaning | When to Use |
 | --- | --- | --- |
-| required | Yêu cầu authenticator thực hiện user verification | Tài khoản/hành động cần assurance cao hoặc policy yêu cầu UV. |
-| preferred | Ưu tiên UV nếu authenticator hỗ trợ | Trải nghiệm linh hoạt; RP vẫn phải xác định policy khi UV không xảy ra. |
-| discouraged | Không yêu cầu UV | Chỉ khi mô hình bảo đảm cho phép; không dùng như mặc định cho thao tác nhạy cảm. |
+| `required` | Require the authenticator to perform user verification | Accounts/actions needing high assurance or policy-mandated UV. |
+| `preferred` | Prefer UV if supported by the authenticator | Flexible UX; RP must still define policy when UV does not occur. |
+| `discouraged` | Do not require UV | Only when the assurance model permits; never default for sensitive actions. |
 
-Một passkey có UV có thể cung cấp nhiều bằng chứng trong cùng một thao tác. Tuy nhiên, mức bảo đảm cuối cùng còn phụ thuộc enrollment, bảo vệ authenticator, backup/sync, recovery, tài khoản nền tảng và chính sách RP. **Một assertion hợp lệ không tự chứng minh identity proofing đã đạt một mức cụ thể.**
+A passkey with UV can deliver multiple forms of proof in a single gesture. However, final assurance still depends on enrollment, authenticator protection, backup/sync, recovery, platform accounts, and RP policy. **A valid assertion does not by itself prove identity proofing met a specific level.**
 
-## 9. Discoverable credential và usernameless authentication
+## 9. Discoverable Credentials and Usernameless Authentication
 
-Trong luồng truyền thống, người dùng nhập username trước; server tìm credential tương ứng và gửi allowCredentials gồm các credential ID được phép. Với **discoverable credential** (trước đây thường gọi resident credential), authenticator có thể tìm credential phù hợp với RP mà không cần RP gửi trước danh sách credential ID.
+In traditional flows, users enter a username first; the server looks up matching credentials and sends `allowCredentials` listing allowed credential IDs. With **discoverable credentials** (formerly often called resident credentials), the authenticator can locate credentials matching the RP without the server sending a credential ID list upfront.
 
-### 9.1. Luồng discoverable
+### 9.1. Discoverable Flow
 
-1. Người dùng chọn “Đăng nhập bằng passkey” mà không nhập username.
-2. Server tạo challenge và options cho RP ID, thường không chỉ định credential ID cụ thể.
-3. Browser/authenticator hiển thị các passkey phù hợp với RP.
-4. Người dùng chọn passkey và xác minh cục bộ nếu cần.
-5. Assertion trả về credential ID và có thể có user handle.
-6. Server tìm account theo credential ID đã đăng ký, kiểm tra user handle nếu có và xác minh assertion.
+1. User chooses "Sign in with passkey" without entering a username.
+2. Server generates a challenge and options for the RP ID, usually omitting specific credential IDs.
+3. Browser/authenticator displays passkeys matching the RP.
+4. User selects a passkey and verifies locally if needed.
+5. Assertion returns the credential ID and potentially a user handle.
+6. Server looks up the account from the registered credential ID, validates the user handle if present, and verifies the assertion.
 
-UserHandle là định danh người dùng do RP cấp khi tạo credential, không phải username tùy ý do client gửi. Nó cần được ánh xạ đúng với tài khoản đã lưu. Không dùng email hiển thị để thay cho credential mapping.
+`userHandle` is an RP-issued user identifier created during credential registration, not an arbitrary username sent by the client. It must map accurately to the stored account. Never substitute a display email for credential mapping.
 
 ### 9.2. Conditional UI
 
-Conditional mediation cho phép browser gợi ý passkey ngay trong trường username, giúp trải nghiệm đăng nhập tự nhiên. Nó là cách trình bày/khởi tạo credential selection, không làm giảm yêu cầu xác minh ở backend. RP vẫn phải xác minh challenge, origin, RP ID, chữ ký, credential status và policy.
+Conditional mediation lets the browser suggest passkeys directly inside the username input, creating a natural sign-in experience. It is a presentation/initiation pattern for credential selection, not a relaxation of backend verification requirements. The RP must still verify challenge, origin, RP ID, signature, credential status, and policy.
 
-### 9.3. Rủi ro enumeration và quyền riêng tư
+### 9.3. Enumeration and Privacy Risks
 
-Luồng discoverable có thể giúp tránh gửi danh sách credential của một tài khoản cụ thể trước khi biết người dùng. Tuy vậy, response và lỗi vẫn cần được xử lý cẩn trọng để không tiết lộ account tồn tại. Không ghi log credential ID hoặc user handle dạng rõ nếu không cần; giới hạn thông tin hiển thị về tài khoản.
+Discoverable flows can help avoid sending an account's credential list before knowing the user. Even so, responses and errors must be handled carefully so they do not reveal whether an account exists. Avoid logging plaintext credential IDs or user handles unnecessarily; minimize exposed account details.
 
-## 10. Sign counter, backup flags và passkey đồng bộ
+## 10. Sign Counter, Backup Flags, and Synced Passkeys
 
-Authenticator data có trường **signCount** (signature counter). Trong một số authenticator, bộ đếm tăng sau mỗi lần ký; RP có thể dùng nó như một tín hiệu phát hiện credential clone hoặc bất thường. Nhưng nhiều passkey đồng bộ và authenticator hiện đại có thể luôn trả counter bằng 0 hoặc không bảo đảm counter tăng tuần tự giữa các thiết bị.
+Authenticator data includes the **signCount** (signature counter) field. On some authenticators, this counter increments on every signature; RPs may use it as a signal for cloned credentials or anomalies. Yet many synced passkeys and modern authenticators always return 0 or do not guarantee sequential increments across devices.
 
-Vì vậy:
+Therefore:
 
-- Không xem sign counter là bằng chứng duy nhất chống clone.
-- Nếu counter có giá trị và không tăng như kỳ vọng, ghi nhận tín hiệu rủi ro và áp policy phù hợp thay vì mặc định khóa tài khoản.
-- Đánh giá theo loại authenticator, backup eligibility/state và mô hình đồng bộ.
-- Không nhầm BE (backup eligible) với BS (backup state); chúng mô tả các thuộc tính backup của credential theo chuẩn, không tự chứng minh tài khoản nền tảng an toàn.
-- Không giả định RP có thể thu hồi bản sao passkey trên mọi thiết bị đồng bộ; RP có thể thu hồi credential ở phía dịch vụ để từ chối assertion tiếp theo.
+- Do not treat sign counter as the sole proof against cloning.
+- If a counter has a non-zero value and fails to increment as expected, log a risk signal and apply appropriate policy instead of blindly locking the account.
+- Evaluate based on authenticator type, backup eligibility/state, and sync model.
+- Do not confuse BE (backup eligible) with BS (backup state); they describe protocol-level backup attributes of the credential, not independent proof that the platform account is secure.
+- Do not assume the RP can delete passkey copies across all synced devices; the RP can revoke the credential server-side to reject future assertions.
 
-Các cờ backup không thay thế việc xác minh chữ ký và ràng buộc origin/RP ID. Chúng là metadata bổ sung giúp RP đưa ra quyết định chính sách và quan sát phù hợp.
+Backup flags do not replace signature verification or origin/RP ID binding. They are supplementary metadata helping the RP enforce policy and observability.
 
-## 11. Lỗi và tấn công trong authentication ceremony
+## 11. Errors and Attacks in the Authentication Ceremony
 
-| Lỗi/tấn công | Cách xảy ra | Phòng vệ |
+| Flaw/Attack | How It Occurs | Defense |
 | --- | --- | --- |
-| **Replay assertion** | Gửi lại assertion của lần đăng nhập trước | Challenge mới, transaction một lần, TTL ngắn và atomic consume. |
-| **Origin mismatch** | Response từ trang giả hoặc origin ngoài allowlist | Kiểm tra origin chính xác trong client data JSON. |
-| **RP ID mismatch** | Assertion gắn với RP ID khác | Kiểm tra RP ID hash với RP ID đã cấu hình. |
-| **Credential substitution** | Dùng credential của tài khoản khác để hoàn tất giao dịch | Ràng buộc transaction với account/credential policy, kiểm tra credential mapping và user handle. |
-| **Challenge injection** | Client thay challenge hoặc dùng transaction của request khác | Server tạo/lưu challenge, gắn session/action và kiểm tra đúng giao dịch. |
-| **Session fixation** | Session ID do attacker biết được giữ sau đăng nhập | Xoay session ID sau xác thực và nâng quyền. |
-| **CSRF/login CSRF** | Nạn nhân bị ép hoàn tất đăng nhập vào tài khoản attacker | Bảo vệ transaction, cookie SameSite phù hợp, CSRF/state cho luồng ứng dụng liên quan. |
-| **User verification downgrade** | Policy yêu cầu UV nhưng server chỉ kiểm tra chữ ký | Yêu cầu UV và kiểm tra cờ UV ở server. |
-| **Enrollment takeover** | Attacker thêm passkey của mình vào account nạn nhân | Xác thực/enrollment đủ mạnh trước registration, thông báo thay đổi và audit. |
-| **XSS** | Script chạy trên origin hợp lệ thực hiện hành động thay người dùng | CSP, output encoding, chống XSS, reauth/step-up cho hành động nhạy cảm; private key không bị lộ nhưng phiên có thể bị lạm dụng. |
-| **RP ID cấu hình quá rộng** | Nhiều subdomain không đáng tin cùng phạm vi RP ID | Chọn RP ID tối thiểu phù hợp, kiểm soát subdomain và origin. |
-| **Recovery yếu** | Email/help desk bỏ qua passkey | Recovery assurance tương xứng, kiểm soát hỗ trợ, thông báo và thu hồi. |
+| **Replay assertion** | Re-submitting an assertion from a prior login | Fresh challenge, single-use transaction, short TTL, atomic consumption. |
+| **Origin mismatch** | Response from a fake site or unlisted origin | Exact origin check inside `clientDataJSON`. |
+| **RP ID mismatch** | Assertion bound to a different RP ID | Compare RP ID hash against configured RP ID. |
+| **Credential substitution** | Using another account's credential to finish a transaction | Bind transaction to account/credential policy; verify credential mapping and user handle. |
+| **Challenge injection** | Client swaps challenge or uses a transaction from another request | Server generates/stores challenge, binds session/action, and validates exact transaction. |
+| **Session fixation** | Attacker-known session ID persists after login | Rotate session ID upon authentication and privilege elevation. |
+| **CSRF/login CSRF** | Victim forced to complete login into attacker's account | Protect transactions, set appropriate `SameSite` cookies, CSRF/state on related flows. |
+| **User verification downgrade** | Policy requires UV, but server checks only signature | Request UV and enforce the UV flag on the server. |
+| **Enrollment takeover** | Attacker adds their passkey to victim's account | Strong auth/enrollment before registration, change notifications, and auditing. |
+| **XSS** | Script running on legitimate origin acts on user's behalf | CSP, output encoding, XSS defenses, reauth/step-up for sensitive actions; private key stays safe, yet session can be abused. |
+| **Overly broad RP ID** | Untrusted subdomains share the RP ID scope | Choose minimal appropriate RP ID; govern subdomains and origins. |
+| **Weak recovery** | Email/help desk bypasses passkeys | Commensurate recovery assurance, support controls, notifications, and revocation. |
 
-WebAuthn giúp chống phishing bằng cách ràng buộc credential với RP ID/origin, nhưng không tự bảo vệ khỏi XSS trên chính origin hợp lệ, session hijacking sau đăng nhập, enrollment yếu hoặc recovery bị lạm dụng. Phải bảo vệ toàn bộ vòng đời credential.
+WebAuthn resists phishing by binding credentials to the RP ID/origin, yet it does not inherently protect against XSS on the legitimate origin, post-login session hijacking, weak enrollment, or abused recovery. The entire credential lifecycle must be secured.
 
-## 12. Quản lý lỗi và trải nghiệm người dùng
+## 12. Error Handling and User Experience
 
-Các lỗi phổ biến khi gọi WebAuthn gồm người dùng hủy, không có credential phù hợp, authenticator không hỗ trợ UV, timeout, thiết bị không sẵn sàng, browser không hỗ trợ tính năng hoặc server từ chối assertion. Giao diện nên:
+Common WebAuthn errors include user cancellation, no matching credential, authenticator lacking UV support, timeouts, device unavailable, unsupported browsers, or server rejection of the assertion. The interface should:
 
-- Thông báo rõ người dùng có thể thử thiết bị/khóa khác hoặc phương thức dự phòng đã đăng ký.
-- Không để thông báo lỗi tiết lộ danh sách tài khoản/credential.
-- Cho phép hủy và thử lại với challenge mới; không tái sử dụng transaction đã hết hạn/tiêu thụ.
-- Tránh fallback âm thầm xuống mật khẩu yếu nếu policy yêu cầu passkey/MFA.
-- Hỗ trợ khả năng tiếp cận, nhiều thiết bị và trải nghiệm conditional UI khi phù hợp.
-- Hướng dẫn recovery an toàn nếu người dùng mất tất cả authenticator.
+- Clearly inform users they can try another device/key or a registered backup method.
+- Avoid error messages that leak account/credential existence.
+- Allow cancelling and retrying with a fresh challenge; never reuse expired/consumed transactions.
+- Avoid silently falling back to weak passwords if policy requires passkeys/MFA.
+- Support accessibility, multiple devices, and conditional UI where appropriate.
+- Guide users through secure recovery if they lose all authenticators.
 
-Không nên hiển thị thông tin kỹ thuật nhạy cảm từ exception hoặc assertion cho người dùng. Backend có thể log mã nguyên nhân đã chuẩn hóa để vận hành và điều tra.
+Never expose sensitive technical details from exceptions or assertions to end users. The backend may log standardized reason codes for operations and investigation.
 
-## 13. Bài thực hành: xây dựng authentication ceremony cho StudyHub
+## 13. Practical Lab: Building an Authentication Ceremony for StudyHub
 
-**Bối cảnh:** StudyHub có website login.studyhub.example. Học viên có thể đăng nhập bằng username + passkey hoặc usernameless conditional UI. Giảng viên cần UV cho thao tác sửa điểm. Người dùng có thể ghi danh nhiều passkey và security key dự phòng. Backend lưu credential ID, public key, user handle, trạng thái và session.
+**Context:** StudyHub operates `login.studyhub.example`. Learners can sign in with username + passkey or usernameless conditional UI. Instructors require UV to modify grades. Users can enroll multiple passkeys and backup security keys. The backend stores credential ID, public key, user handle, status, and sessions.
 
-### 13.1. Thiết kế cần hoàn thành
+### 13.1. Design Deliverables
 
-1. **Sơ đồ registration:** xác thực phiên/enrollment, tạo challenge, gọi navigator.credentials.create, xác minh attestation/registration response theo policy và lưu public key.
-2. **Sơ đồ authentication:** tạo challenge, options, gọi navigator.credentials.get, trả assertion và xác minh server-side.
-3. **Bảng policy:** xác định tài khoản/hành động nào yêu cầu UP, UV, discoverable credential hoặc step-up.
-4. **Credential mapping:** xác định account ID nội bộ, credential ID, public key và user handle; quy tắc thêm/xóa credential.
-5. **Threat model:** phân tích replay, origin/RP ID mismatch, XSS, enrollment takeover, recovery và session fixation.
-6. **Bộ kiểm thử:** viết ca thành công, hủy, timeout, sai challenge, sai origin, sai chữ ký, UV thiếu, credential revoked và transaction replay.
+1. **Registration diagram:** verify session/enrollment, generate challenge, call `navigator.credentials.create`, verify attestation/registration response per policy, and store public key.
+2. **Authentication diagram:** generate challenge and options, call `navigator.credentials.get`, return assertion, and verify server-side.
+3. **Policy table:** define which accounts/actions require UP, UV, discoverable credentials, or step-up.
+4. **Credential mapping:** define internal account ID, credential ID, public key, and user handle; rules for adding/removing credentials.
+5. **Threat model:** analyze replay, origin/RP ID mismatch, XSS, enrollment takeover, recovery, and session fixation.
+6. **Test suite:** write cases for success, cancellation, timeout, wrong challenge, wrong origin, invalid signature, missing UV, revoked credential, and transaction replay.
 
-### 13.2. Bảng kiểm tra chấp nhận
+### 13.2. Acceptance Test Matrix
 
-| Trường hợp | Kết quả mong đợi |
+| Case | Expected Result |
 | --- | --- |
-| Assertion hợp lệ từ origin được phép | Server xác minh và cấp phiên mới theo policy. |
-| Challenge đã hết hạn | Từ chối; không cấp phiên. |
-| Assertion dùng challenge của giao dịch khác | Từ chối. |
-| clientDataJSON.type không phải webauthn.get | Từ chối. |
-| Origin không thuộc allowlist | Từ chối. |
-| RP ID hash không khớp | Từ chối. |
-| Chữ ký không hợp lệ | Từ chối; ghi nhận sự kiện an ninh phù hợp. |
-| Credential ID không tồn tại hoặc đã thu hồi | Từ chối. |
-| Policy yêu cầu UV nhưng assertion không có cờ UV | Từ chối hoặc yêu cầu phương thức đạt policy; không downgrade. |
-| Credential thuộc account A nhưng request được gắn account B | Từ chối. |
-| Usernameless response có userHandle không khớp mapping | Từ chối. |
-| Assertion bị replay sau khi đã thành công | Từ chối vì challenge/transaction đã tiêu thụ. |
-| Session ID trước đăng nhập bị giữ nguyên | Kiểm thử thất bại; hệ thống phải xoay session ID. |
-| Sign counter luôn bằng 0 trên passkey đồng bộ | Không tự động từ chối chỉ vì counter bằng 0; áp policy phù hợp. |
-| User hủy prompt hoặc authenticator timeout | Không cấp phiên; cho phép thử lại bằng transaction mới. |
-| XSS thực hiện request nhạy cảm trong phiên hợp lệ | Kiểm soát XSS/CSRF và step-up hạn chế tác động; WebAuthn không được xem là giải pháp thay thế. |
+| Valid assertion from allowed origin | Server verifies and issues a new session per policy. |
+| Expired challenge | Reject; do not issue session. |
+| Assertion using challenge from another transaction | Reject. |
+| `clientDataJSON.type` is not `webauthn.get` | Reject. |
+| Origin not in allowlist | Reject. |
+| RP ID hash mismatch | Reject. |
+| Invalid signature | Reject; log appropriate security event. |
+| Non-existent or revoked credential ID | Reject. |
+| Policy requires UV, but assertion lacks UV flag | Reject or require policy-compliant method; do not downgrade. |
+| Credential belongs to account A, but request targets account B | Reject. |
+| Usernameless response has `userHandle` mismatching mapping | Reject. |
+| Assertion replayed after already succeeding | Reject because challenge/transaction was consumed. |
+| Pre-login session ID retained | Test fails; system must rotate session ID. |
+| Sign counter always 0 on synced passkey | Do not automatically reject solely because counter is 0; apply appropriate policy. |
+| User cancels prompt or authenticator times out | Do not issue session; allow retrying with a new transaction. |
+| XSS sends sensitive request inside a valid session | XSS/CSRF defenses and step-up limit impact; WebAuthn must not be treated as a substitute. |
 
-### 13.3. Câu hỏi tự đánh giá
+### 13.3. Self-Assessment Questions
 
-1. Authentication ceremony khác registration ceremony ở mục đích và dữ liệu nào?
-2. Vì sao challenge phải do server tạo và chỉ dùng một lần?
-3. clientDataJSON và authenticatorData chứa những thông tin gì?
-4. RP ID hash và origin bảo vệ những ranh giới nào?
-5. UP khác UV thế nào? Khi nào server phải bắt buộc UV?
-6. Tại sao chữ ký hợp lệ vẫn chưa đủ để cấp quyền?
-7. Khi nào dùng allowCredentials, khi nào dùng discoverable credential?
-8. Vì sao sign counter có thể không tăng trên passkey đồng bộ?
-9. Attestation thuộc giai đoạn nào? Vì sao không phải bước bắt buộc trong mọi authentication?
-10. WebAuthn chống phishing nhưng không tự bảo vệ session/recovery như thế nào?
+1. How does the authentication ceremony differ from the registration ceremony in purpose and data?
+2. Why must challenges be server-generated and single-use?
+3. What information do `clientDataJSON` and `authenticatorData` contain?
+4. Which boundaries do `rpIdHash` and `origin` protect?
+5. How does UP differ from UV? When must the server require UV?
+6. Why is a valid signature alone insufficient to grant access?
+7. When should `allowCredentials` be used vs. discoverable credentials?
+8. Why might the sign counter fail to increment on synced passkeys?
+9. Which phase does attestation belong to? Why is it not mandatory in every authentication?
+10. How does WebAuthn resist phishing without automatically protecting sessions/recovery?
 
-**Tiêu chí hoàn thành:** Người học có thể giải thích dữ liệu được ký, vẽ đúng luồng từ request options đến assertion verification, chỉ ra mỗi kiểm tra phải chạy ở browser hay server, và viết test chứng minh assertion sai ngữ cảnh, sai credential hoặc bị replay không thể tạo phiên.
+**Completion criteria:** Learners can explain what data is signed, accurately diagram the flow from request options to assertion verification, identify whether each check runs in the browser or server, and write tests proving assertions with wrong context, wrong credentials, or replay cannot create a session.
 
-## 14. Tài liệu đọc tiếp
+## 14. Further Reading
 
-- **W3C Web Authentication (WebAuthn) Level 2/Level 3**: cấu trúc request/response, credential, flags, discoverable credentials và các thuật toán xác minh.
-- **FIDO Alliance — Passkeys**: passkey đồng bộ, device-bound credential, UX và khả năng tương tác.
-- **MDN Web Docs — Web Authentication API**: cách dùng navigator.credentials.create() và navigator.credentials.get() trong browser.
-- **OWASP Authentication Cheat Sheet và ASVS**: quản lý credential, session, enrollment, recovery và kiểm thử.
-- **NIST SP 800-63B**: đánh giá authenticator, user verification và mức bảo đảm; đối chiếu phiên bản hiện hành.
+- **W3C Web Authentication (WebAuthn) Level 2/Level 3**: request/response structures, credentials, flags, discoverable credentials, and verification algorithms.
+- **FIDO Alliance — Passkeys**: synced passkeys, device-bound credentials, UX, and interoperability.
+- **MDN Web Docs — Web Authentication API**: using `navigator.credentials.create()` and `navigator.credentials.get()` in browsers.
+- **OWASP Authentication Cheat Sheet and ASVS**: credential management, sessions, enrollment, recovery, and testing.
+- **NIST SP 800-63B**: evaluating authenticators, user verification, and assurance levels; check the current revision.
 
-Khi triển khai thực tế, dùng thư viện WebAuthn server-side được duy trì, kiểm tra đúng phiên bản chuẩn, cấu hình RP ID/origin chặt chẽ và kiểm thử trên các browser/authenticator mục tiêu. **Authentication ceremony chỉ hoàn tất khi RP xác minh đầy đủ assertion và cấp phiên theo policy ở phía server.**
+In production implementations, use a maintained server-side WebAuthn library, check exact spec versions, lock down RP ID/origin configuration, and test against target browsers and authenticators. **The authentication ceremony completes only when the RP fully verifies the assertion and issues a policy-compliant session server-side.**

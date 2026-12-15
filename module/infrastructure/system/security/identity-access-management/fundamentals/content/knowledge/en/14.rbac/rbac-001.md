@@ -1,33 +1,33 @@
 # Role-Based Access Control
 
-## 1. RBAC giải quyết vấn đề gì?
+## 1. What problem does RBAC solve?
 
-Một ứng dụng quản lý tài liệu có hàng nghìn người dùng. Mỗi người có thể cần đọc, tạo, chỉnh sửa hoặc lưu trữ tài liệu. Nếu quản trị viên phải gán từng quyền riêng lẻ cho từng người, việc tiếp nhận nhân viên mới, chuyển vị trí và thu hồi quyền sẽ khó theo dõi. Hai người làm cùng công việc cũng dễ nhận những tập quyền khác nhau do thao tác thủ công.
+A document management application has thousands of users. Each person may need to read, create, edit, or archive documents. If an administrator had to assign individual permissions directly to each person, onboarding new employees, handling role transfers, and revoking permissions would become hard to track. Two people doing the same job could also easily end up with different permission sets due to manual operations.
 
-**Role-Based Access Control — RBAC** là mô hình kiểm soát truy cập trong đó quyền được tổ chức theo vai trò. Hệ thống gán quyền cho role, rồi gán role phù hợp cho người dùng. Ví dụ:
+**Role-Based Access Control — RBAC** is an access control model in which permissions are organized around roles. The system assigns permissions to a role, and then assigns the appropriate role to users. For example:
 
 ```text
 Lan  → DOCUMENT_EDITOR → document.read, document.update
 Minh → DOCUMENT_VIEWER → document.read
 ```
 
-Role đóng vai trò trung gian giữa danh tính và tập quyền. Khi nhiệm vụ thay đổi, quản trị viên có thể thay role được gán; khi chức năng của một role thay đổi, tập permission của role được cập nhật có kiểm soát.
+A role acts as an intermediary between an identity and a set of permissions. When responsibilities change, an administrator can change the assigned role; when the function of a role changes, the role's permission set is updated in a controlled manner.
 
-RBAC thuộc bài toán **phân quyền**. Xác thực trả lời người gọi là ai; RBAC giúp xác định quyền mà người gọi nhận được từ các vai trò. Đăng nhập thành công, kể cả đăng nhập qua SSO và MFA, không tự động cấp quyền đọc mọi tài liệu hoặc quản trị hệ thống.
+RBAC belongs to the **authorization** problem. Authentication answers who the caller is; RBAC helps determine the permissions the caller receives from their roles. A successful sign-in, even through SSO and MFA, does not automatically grant permission to read every document or administer the system.
 
-Cách tổ chức người dùng, vai trò và quyền là nền tảng của mô hình RBAC được NIST mô tả. Các biến thể có thể bổ sung phiên, phân cấp và ràng buộc. [Tham khảo: NIST — Role Based Access Control](https://csrc.nist.gov/projects/role-based-access-control).
+This way of organizing users, roles, and permissions is the foundation of the RBAC model described by NIST. Variants may add sessions, hierarchies, and constraints. [Reference: NIST — Role Based Access Control](https://csrc.nist.gov/projects/role-based-access-control).
 
-## 2. Các thành phần cơ bản
+## 2. Core components
 
-### 2.1. User hoặc principal
+### 2.1. User or principal
 
-Trong mô hình RBAC, user là danh tính được gán role. Khi triển khai IAM, thực thể nhận role có thể là người dùng, tài khoản dịch vụ hoặc một danh tính workload mà nền tảng hỗ trợ.
+In the RBAC model, a user is an identity that is assigned roles. In IAM implementations, the entity receiving a role may be a human user, a service account, or a workload identity supported by the platform.
 
-Ứng dụng cần một định danh ổn định cho thực thể này. Tên hiển thị, tên phòng ban hoặc địa chỉ email không nên được dùng tùy tiện như bằng chứng về quyền. Với danh tính liên kết, phải ánh xạ đúng danh tính do nhà cung cấp tin cậy phát hành sang principal của ứng dụng trước khi giải quyết role.
+The application needs a stable identifier for this entity. Display names, department names, or email addresses should not be used arbitrarily as proof of permissions. For federated identities, the identity issued by a trusted provider must be mapped accurately to an application principal before resolving roles.
 
 ### 2.2. Permission
 
-Permission biểu diễn thẩm quyền thực hiện một hành động trên một đối tượng hoặc một phạm vi đối tượng. Cách gọi thường gặp trong ứng dụng là:
+A permission represents the authority to perform an action on an object or a scope of objects. Common naming conventions in applications look like:
 
 ```text
 document.read
@@ -37,41 +37,41 @@ document.archive
 document.share
 ```
 
-Tên permission phải đủ rõ để người thiết kế chính sách biết nó cho phép điều gì. `document.update` có thể chỉ cho sửa nội dung thông thường; không nên ngầm bao gồm chuyển chủ sở hữu, thay tổ chức hoặc sửa danh sách phân quyền.
+Permission names must be clear enough for policy designers to know what they allow. `document.update` might only allow editing regular content; it should not implicitly include transferring ownership, changing the organization, or modifying access control lists.
 
-Một chuỗi như `write` có thể quá rộng nếu nhiều nghiệp vụ có mức ảnh hưởng khác nhau. Ngược lại, tạo một permission cho từng chi tiết giao diện thường gây khó quản lý. Ranh giới thích hợp nằm ở hành động nghiệp vụ cần kiểm soát độc lập.
+A string like `write` can be too broad if multiple operations have different levels of impact. Conversely, creating a permission for every UI detail often becomes unmanageable. The right boundary lies at each business action that needs independent control.
 
 ### 2.3. Role
 
-Role là tập quyền được đặt tên để phục vụ một trách nhiệm có ý nghĩa. Ví dụ:
+A role is a named set of permissions serving a meaningful responsibility. For example:
 
-| Role | Trách nhiệm dự kiến | Tập quyền minh họa |
+| Role | Intended responsibility | Illustrative permission set |
 |---|---|---|
-| `DOCUMENT_VIEWER` | Đọc tài liệu | `document.read` |
-| `DOCUMENT_EDITOR` | Biên tập nội dung | `document.read`, `document.update` |
-| `DOCUMENT_MANAGER` | Quản lý tài liệu | Quyền của editor, thêm `document.archive`, `document.share` |
+| `DOCUMENT_VIEWER` | Reading documents | `document.read` |
+| `DOCUMENT_EDITOR` | Editing content | `document.read`, `document.update` |
+| `DOCUMENT_MANAGER` | Managing documents | Editor permissions, plus `document.archive`, `document.share` |
 
-Đây là chính sách mẫu của ứng dụng trong bài học. Tên `MANAGER` không tự mang ý nghĩa bảo mật ngoài những permission thực sự được cấu hình.
+This is a sample policy for the application in this lesson. The name `MANAGER` carries no inherent security meaning beyond the permissions actually configured for it.
 
-Role cũng không nhất thiết trùng với chức danh nhân sự. Một người có chức danh “Trưởng nhóm” không vì thế được đọc bảng lương hoặc quản trị khóa mã hóa. Nếu hệ thống muốn ánh xạ chức danh sang role, phải định nghĩa rõ quy tắc ánh xạ và quy trình phê duyệt.
+A role also does not necessarily match an HR job title. Someone with the title "Team Lead" does not therefore get to read payroll or manage encryption keys. If a system wants to map job titles to roles, the mapping rules and approval workflow must be explicitly defined.
 
-### 2.4. Hai quan hệ gán quyền
+### 2.4. Two assignment relationships
 
-Có hai quan hệ khác nhau:
+There are two distinct relationships:
 
 ```text
 User Assignment       : user → role
 Permission Assignment : role → permission
 ```
 
-Một user có thể được gán nhiều role; một role có thể gán cho nhiều user. Tương tự, nhiều role có thể cùng chứa một permission.
+A user can be assigned multiple roles; a role can be assigned to multiple users. Likewise, multiple roles can contain the same permission.
 
-Không nên gộp hai quan hệ này thành một cột chuỗi khó kiểm soát trong bảng người dùng. Tách chúng giúp trả lời được cả “ai đang có role này?” và “role này đang cho phép những hành động nào?”.
+These two relationships should not be collapsed into an unwieldy string column in the users table. Separating them allows answering both "who currently holds this role?" and "what actions does this role currently allow?".
 
 ```mermaid
 flowchart LR
-    U1[Lan] --> B1[Role binding trong org-a]
-    U2[Minh] --> B2[Role binding trong org-a]
+    U1[Lan] --> B1[Role binding in org-a]
+    U2[Minh] --> B2[Role binding in org-a]
     B1 --> E[DOCUMENT_EDITOR]
     B2 --> V[DOCUMENT_VIEWER]
     E --> R[document.read]
@@ -79,124 +79,124 @@ flowchart LR
     V --> R
 ```
 
-Role binding trong hình là bản ghi gán role có phạm vi. Đây là cách triển khai được chọn cho ứng dụng nhiều tổ chức trong bài; mô hình RBAC không bắt buộc mọi sản phẩm phải dùng đúng tên bảng hay cấu trúc bản ghi này.
+The role binding in the diagram is a scoped role assignment record. This is the implementation choice made for the multi-organization application in this lesson; the RBAC model does not require every product to use this exact table name or record structure.
 
-## 3. Từ role đến quyết định cho phép truy cập
+## 3. From roles to an allow decision
 
-Trong mô hình đơn giản không có phân cấp, hệ thống có thể lấy hợp các permission từ các role đang được sử dụng:
+In a simple model without hierarchy, the system can take the union of permissions from the roles currently in use:
 
 ```text
-effectivePermissions = hợp các permission của activeRoles
+effectivePermissions = union of permissions of activeRoles
 
-RBAC cho phép hành động nếu:
-  tồn tại một role đang có hiệu lực
-  và role đó chứa permission tương ứng.
+RBAC allows the action if:
+  there exists an active role
+  and that role contains the corresponding permission.
 ```
 
-Ví dụ Lan có hai role:
+For example, Lan has two roles:
 
 ```text
 DOCUMENT_VIEWER → {document.read}
 DOCUMENT_EDITOR → {document.read, document.update}
 ```
 
-Tập quyền hợp là `{document.read, document.update}`. Có thêm một role không chứa `document.update` không làm mất quyền cập nhật do role editor cung cấp.
+The combined permission set is `{document.read, document.update}`. Adding a role that does not contain `document.update` does not remove the update permission provided by the editor role.
 
-Đây là ngữ nghĩa cấp quyền theo phép hợp được dùng trong ví dụ. Việc thêm một permission tên `DENY_UPDATE` không tự tạo cơ chế phủ định. Nếu sản phẩm hỗ trợ quy tắc từ chối tường minh, phải xác định riêng cách kết hợp cho phép, từ chối và các ràng buộc; không được suy ra thứ tự ưu tiên từ tên role.
+This is the union-based granting semantics used in the example. Adding a permission named `DENY_UPDATE` does not automatically create a negation mechanism. If a product supports explicit deny rules, how allow, deny, and constraints are combined must be defined separately; precedence must never be inferred from role names.
 
-### Kiểm tra RBAC cần gắn với tài nguyên
+### RBAC checks must be tied to a resource
 
-Giả sử Lan là editor ở `org-a`. Kết luận “Lan có `document.update`” vẫn cần được đặt trong phạm vi:
+Suppose Lan is an editor in `org-a`. The conclusion "Lan has `document.update`" still needs to be placed in scope:
 
 ```text
 subject  = Lan
-resource = tài liệu doc-18 thuộc org-a
+resource = document doc-18 belonging to org-a
 action   = document.update
 ```
 
-Nếu đổi resource sang tài liệu của `org-b`, role ở `org-a` không được sử dụng để cấp quyền. Nếu tài liệu trong `org-a` còn có quy tắc riêng tư theo dự án hoặc chủ sở hữu, phải kiểm tra thêm những điều kiện ấy.
+If the resource changes to a document in `org-b`, the role in `org-a` must not be used to grant permission. If documents in `org-a` also have privacy rules by project or owner, those conditions must be checked as well.
 
-Một biểu thức minh họa cho ứng dụng có điều kiện bổ sung là:
+An illustrative expression for an application with additional conditions is:
 
 ```text
-cho_phép = tài_khoản_hoạt_động
-           AND role_binding_đang_hiệu_lực
-           AND role_binding_đúng_phạm_vi
-           AND role_cấp_permission
-           AND điều_kiện_tài_nguyên_thỏa_mãn
+allow = account_active
+        AND role_binding_effective
+        AND role_binding_in_scope
+        AND role_grants_permission
+        AND resource_conditions_satisfied
 ```
 
-RBAC đóng góp phần quyền dựa trên role. Những điều kiện khác phải được thực thi rõ ràng nếu nghiệp vụ yêu cầu; không tự xuất hiện chỉ vì hệ thống đã có bảng role.
+RBAC contributes the role-based portion of authorization. Other conditions must be explicitly enforced if required by business logic; they do not appear automatically just because the system has a roles table.
 
-## 4. Assigned roles và active roles trong phiên
+## 4. Assigned roles and active roles in a session
 
-Role đã được gán cho một user không nhất thiết phải được kích hoạt đồng thời trong mọi phiên. Một người có thể có cả quyền vận hành thông thường và quyền quản trị nhưng chọn chỉ dùng tập quyền thường ngày trong một phiên làm việc.
+Roles assigned to a user do not necessarily have to be activated simultaneously in every session. A person may hold both regular operational permissions and administrative permissions, yet choose to use only the day-to-day permission set during a working session.
 
-Ví dụ:
+For example:
 
 ```text
 assignedRoles(Lan) = {EMPLOYEE, PRIVILEGED_OPERATOR}
 
-Phiên A: activeRoles = {EMPLOYEE}
-Phiên B: activeRoles = {PRIVILEGED_OPERATOR}
+Session A: activeRoles = {EMPLOYEE}
+Session B: activeRoles = {PRIVILEGED_OPERATOR}
 ```
 
-Trong mô hình cơ bản, các role được kích hoạt phải thuộc tập role mà user được phép sử dụng. Nếu có phân cấp role, hệ thống phải giải quyết thêm các role được ủy quyền qua phân cấp theo quy tắc đã chọn.
+In the basic model, activated roles must belong to the set of roles the user is authorized to use. If there is a role hierarchy, the system must also resolve roles authorized through the hierarchy according to the chosen rules.
 
-Khi kích hoạt quyền cao, ứng dụng có thể yêu cầu bước xác thực bổ sung, lý do công việc hoặc một thời hạn ngắn. Đây là các cơ chế bổ sung vào việc sử dụng role, không phải hệ quả tự động của RBAC.
+When activating high privileges, the application may require an additional authentication step, a business justification, or a short duration. These are mechanisms added around role usage, not automatic consequences of RBAC.
 
-Một session hợp lệ cũng không thể duy trì vĩnh viễn role vừa bị thu hồi. Cơ chế xử lý phải xét dữ liệu gán role hiện hành hoặc có chính sách hết hạn, vô hiệu hóa và cập nhật phiên phù hợp.
+A valid session must also not retain a recently revoked role indefinitely. The processing mechanism must consult current role assignment data or apply appropriate expiration, invalidation, and session update policies.
 
-Các khái niệm role assignment, role activation và authorization được giải thích trong phần hỏi đáp về mô hình RBAC của NIST. [Tham khảo: NIST — RBAC FAQs](https://csrc.nist.gov/Projects/role-based-access-control/faqs).
+The concepts of role assignment, role activation, and authorization are explained in NIST's RBAC FAQs. [Reference: NIST — RBAC FAQs](https://csrc.nist.gov/Projects/role-based-access-control/faqs).
 
-## 5. Phân cấp role và ràng buộc
+## 5. Role hierarchy and constraints
 
-### 5.1. Phân cấp role
+### 5.1. Role hierarchy
 
-Nếu policy quy định `DOCUMENT_MANAGER` kế thừa permission của `DOCUMENT_EDITOR`, còn editor kế thừa viewer, có thể diễn đạt:
+If a policy specifies that `DOCUMENT_MANAGER` inherits the permissions of `DOCUMENT_EDITOR`, and editor inherits viewer, it can be expressed as:
 
 ```text
 DOCUMENT_MANAGER
-  kế thừa permission của DOCUMENT_EDITOR
-    kế thừa permission của DOCUMENT_VIEWER
+  inherits permissions of DOCUMENT_EDITOR
+    inherits permissions of DOCUMENT_VIEWER
 ```
 
-Trong ví dụ này, manager nhận các quyền đọc và cập nhật thông qua kế thừa. Chiều kế thừa phải được ghi rõ; một sơ đồ có mũi tên nhưng không giải thích chiều dễ làm người triển khai hiểu ngược.
+In this example, the manager receives read and update permissions through inheritance. The inheritance direction must be stated clearly; a diagram with arrows but no direction explanation easily leads implementers to interpret it backward.
 
-Phân cấp quyền không phải bản sao bắt buộc của sơ đồ tổ chức. Giám đốc không nhất thiết cần mọi quyền kỹ thuật của quản trị viên cơ sở dữ liệu. Tạo một role đứng trên mọi role khác chỉ để phản ánh cấp bậc có thể cấp nhiều quyền hơn nhu cầu công việc.
+A permission hierarchy is not a mandatory mirror of an organizational chart. A director does not necessarily need all technical permissions of a database administrator. Creating a role above all other roles merely to reflect rank can grant far more permissions than the job requires.
 
-Hệ thống cũng cần phát hiện chu trình trong phân cấp và tính đầy đủ quyền bắc cầu. Chỉ kiểm tra các permission gắn trực tiếp mà bỏ qua quyền kế thừa có thể tạo kết quả khác giữa các thành phần.
+The system also needs cycle detection in the hierarchy and full transitive permission evaluation. Checking only directly attached permissions while ignoring inherited ones can produce inconsistent results across components.
 
-### 5.2. Phân tách nhiệm vụ
+### 5.2. Separation of duties
 
-Giả sử quy trình thanh toán có hai role:
+Suppose a payment workflow has two roles:
 
 ```text
-PAYMENT_PREPARER → tạo đề nghị thanh toán
-PAYMENT_APPROVER → phê duyệt đề nghị thanh toán
+PAYMENT_PREPARER → creates payment requests
+PAYMENT_APPROVER → approves payment requests
 ```
 
-Một ràng buộc tĩnh có thể cấm gán đồng thời cả hai role cho cùng một người. Một ràng buộc động có thể cho phép người đó được gán cả hai nhưng cấm kích hoạt đồng thời trong một phiên theo mô hình đã chọn.
+A static constraint can forbid assigning both roles to the same person simultaneously. A dynamic constraint can allow the person to be assigned both, while forbidding simultaneous activation within a single session according to the chosen model.
 
-Tuy nhiên, cấm kích hoạt đồng thời chưa đủ để bảo đảm “người tạo không được phê duyệt chính đề nghị của mình”. Người đó có thể đổi phiên hoặc đổi role giữa hai bước. Quy tắc theo từng đề nghị cần so sánh danh tính người tạo và người phê duyệt trên chính đối tượng nghiệp vụ.
+However, forbidding simultaneous activation is not enough to guarantee "the creator cannot approve their own request." That person could switch sessions or switch roles between the two steps. A per-request rule needs to compare the creator identity and the approver identity on the business object itself.
 
-Điều này cho thấy ràng buộc role và ràng buộc giao dịch giải quyết các khía cạnh khác nhau. Khi yêu cầu là hai con người độc lập, không thể thay bằng hai tên role được một người dùng luân phiên sử dụng.
+This shows that role constraints and transaction constraints address different aspects. When the requirement is two independent people, it cannot be replaced by two role names used alternately by one person.
 
-### 5.3. Giới hạn và thời hạn gán role
+### 5.3. Limits and time bounds on role assignments
 
-Ứng dụng có thể bổ sung giới hạn số người giữ một role, thời gian có hiệu lực hoặc điều kiện phê duyệt. Ví dụ, role vận hành đặc quyền chỉ có hiệu lực trong ca trực và phải được cấp bởi người có thẩm quyền.
+An application can add limits on how many people may hold a role, validity periods, or approval conditions. For example, a privileged operations role is only valid during an on-call shift and must be granted by an authorized person.
 
-Các điều kiện này cần được lưu và thực thi. Một trường `expiresAt` trong cơ sở dữ liệu không có tác dụng thu hồi quyền nếu mọi truy vấn cấp quyền đều bỏ qua nó.
+These conditions must be stored and enforced. An `expiresAt` field in the database has no effect on revoking permissions if every authorization query ignores it.
 
-## 6. Thiết kế role có phạm vi trong hệ thống nhiều tổ chức
+## 6. Designing scoped roles in a multi-organization system
 
-Một ứng dụng SaaS phục vụ nhiều tổ chức không nên chỉ lưu:
+A multi-organization SaaS application should not store only:
 
 ```text
 Lan → DOCUMENT_EDITOR
 ```
 
-Vì bản ghi ấy chưa cho biết role có hiệu lực ở đâu. Cấu trúc có phạm vi rõ hơn là:
+Because that record does not indicate where the role takes effect. A clearer scoped structure is:
 
 ```text
 principal = Lan
@@ -205,35 +205,35 @@ scopeType = ORGANIZATION
 scopeId   = org-a
 ```
 
-Lan có thể đồng thời là editor của `org-a` và viewer của `org-b`:
+Lan can simultaneously be an editor in `org-a` and a viewer in `org-b`:
 
-| Principal | Role | Phạm vi |
+| Principal | Role | Scope |
 |---|---|---|
 | Lan | `DOCUMENT_EDITOR` | `org-a` |
 | Lan | `DOCUMENT_VIEWER` | `org-b` |
 
-Khi Lan sửa tài liệu, service phải lấy tổ chức của tài liệu từ dữ liệu có thẩm quyền rồi tìm role binding khớp. Không dùng role editor từ bất kỳ tổ chức nào để cấp phép cho mọi tài liệu.
+When Lan edits a document, the service must retrieve the document's organization from authoritative data and then find matching role bindings. Do not use an editor role from just any organization to authorize every document.
 
-Tham số `tenantId` trong URL hoặc header có thể cho biết phạm vi người gọi muốn sử dụng, nhưng chưa chứng minh họ được phép sử dụng phạm vi ấy. Metadata của tài liệu, role binding và ngữ cảnh được xác nhận phải nhất quán.
+A `tenantId` parameter in the URL or header may indicate the scope the caller wants to use, but it does not prove they are allowed to use that scope. The document metadata, role binding, and verified context must be consistent.
 
-Phạm vi cũng có thể là dự án, workspace hoặc tập tài nguyên khác. Nếu có quan hệ cha–con giữa các phạm vi, phải định nghĩa việc quyền ở phạm vi cha có được áp dụng xuống con hay không. Không tự coi mọi role ở tổ chức là role ở mọi dự án.
+A scope can also be a project, workspace, or another resource collection. If there is a parent–child relationship between scopes, it must be defined whether permissions at the parent scope apply down to children. Do not automatically treat every organization-level role as a role across every project.
 
-### Một mô hình lưu trữ khái niệm
+### A conceptual storage model
 
-| Nhóm dữ liệu | Trường chính minh họa | Mục đích |
+| Data group | Illustrative key fields | Purpose |
 |---|---|---|
-| Role catalogue | `roleId`, `roleKey`, mô tả | Định nghĩa ý nghĩa của role |
-| Role permissions | `roleId`, `permissionId` | Xác định role cấp hành động nào |
-| Role bindings | `principalId`, `roleId`, `scopeType`, `scopeId` | Gán role cho đúng danh tính trong đúng phạm vi |
-| Dữ liệu vòng đời | trạng thái, thời hạn, người phê duyệt | Xác định bản ghi gán role còn hiệu lực hay không |
+| Role catalogue | `roleId`, `roleKey`, description | Defines the meaning of a role |
+| Role permissions | `roleId`, `permissionId` | Determines which actions the role grants |
+| Role bindings | `principalId`, `roleId`, `scopeType`, `scopeId` | Assigns a role to the right identity in the right scope |
+| Lifecycle data | status, expiration, approver | Determines whether a role assignment record is still effective |
 
-Các khóa ngoại và ràng buộc duy nhất cần ngăn bản ghi mồ côi hoặc gán trùng không mong muốn. Nếu tổ chức được tự tạo role riêng, phải bảo vệ cả phạm vi sở hữu role lẫn tập permission mà role ấy có thể chứa.
+Foreign keys and unique constraints need to prevent orphaned records or unwanted duplicate assignments. If organizations can define custom roles, both the role ownership scope and the set of permissions that role may contain must be protected.
 
-## 7. Minh họa Java: RBAC theo phạm vi tổ chức
+## 7. Java illustration: organization-scoped RBAC
 
-Đoạn code dùng cú pháp Java 17, không phụ thuộc framework. Nó minh họa chính sách đơn giản: trong cùng tổ chức, viewer được đọc; editor được đọc và cập nhật; manager được thêm quyền chia sẻ và lưu trữ.
+The following code uses Java 17 syntax with no framework dependencies. It illustrates a simple policy: within the same organization, a viewer can read; an editor can read and update; a manager additionally gets share and archive permissions.
 
-Trong ví dụ, `currentBindings` là các role binding đang có hiệu lực mà server đã giải quyết cho principal. Tất cả các binding này được sử dụng trong lần đánh giá. Ví dụ chưa triển khai chọn active roles theo phiên, phân cấp hay phân tách nhiệm vụ.
+In the example, `currentBindings` are the effective role bindings the server has resolved for the principal. All of these bindings are used during evaluation. The example does not yet implement session-based active role selection, hierarchy, or separation of duties.
 
 ```java
 import java.util.Map;
@@ -313,114 +313,114 @@ public final class TenantRbac {
 }
 ```
 
-Điểm quyết định nằm ở việc lọc binding theo tổ chức của tài liệu trước khi tìm permission. Cùng một principal có role ở nhiều tổ chức vẫn được đánh giá riêng cho từng tài nguyên.
+The decision point lies in filtering bindings by the document's organization before looking up permissions. The same principal holding roles across multiple organizations is still evaluated separately for each resource.
 
-`DOCUMENT_MANAGER` được khai báo đầy đủ permission trong map. Code không triển khai cây kế thừa; việc manager chứa quyền của editor ở đây là kết quả cấu hình tường minh.
+`DOCUMENT_MANAGER` is declared with its full set of permissions in the map. The code does not implement an inheritance tree; the manager containing the editor's permissions here is the result of explicit configuration.
 
-Các cấu trúc immutable giúp hạn chế việc một phần code vô tình sửa tập quyền sau khi tạo đối tượng. Chúng không xác thực nguồn dữ liệu. Server vẫn phải tạo `Principal` từ danh tính đã xác thực và role binding có thẩm quyền; `DocumentFacts` phải lấy từ kho tài nguyên, không nhận nguyên trạng từ JSON của client.
+Immutable structures help prevent a piece of code from accidentally mutating a permission set after object creation. They do not validate the data source. The server must still construct `Principal` from an authenticated identity and authoritative role bindings; `DocumentFacts` must come from the resource store, not be accepted verbatim from client JSON.
 
-Permission cần kiểm tra do nghiệp vụ server xác định. Nếu nhánh service đang lưu trữ tài liệu, nó phải yêu cầu `DOCUMENT_ARCHIVE`, kể cả khi client gửi một trường mang giá trị `DOCUMENT_READ`.
+The required permission is determined by the server's business logic. If a service branch is archiving a document, it must require `DOCUMENT_ARCHIVE`, even if the client sends a field carrying the value `DOCUMENT_READ`.
 
-Code chỉ minh họa quyết định RBAC với phạm vi tổ chức. Nếu trong một tổ chức có tài liệu riêng tư, policy này đang cho viewer đọc toàn bộ tài liệu của tổ chức ấy; cần bổ sung điều kiện đối tượng nếu yêu cầu thực tế hẹp hơn.
+The code only illustrates an organization-scoped RBAC decision. If an organization has private documents, this policy currently lets a viewer read every document in that organization; object-level conditions must be added if actual requirements are narrower.
 
-## 8. Quản trị role là một bề mặt đặc quyền
+## 8. Role administration is a privileged surface
 
-### 8.1. Gán role cũng là một hành động phải được phân quyền
+### 8.1. Assigning roles is also an action that must be authorized
 
-Không nên chỉ bảo vệ các API nghiệp vụ rồi để một endpoint quản trị cập nhật role theo dữ liệu client gửi. Người được sửa tên hồ sơ không được tự thêm `DOCUMENT_MANAGER` vào tài khoản của mình.
+You should not protect business APIs while leaving an admin endpoint that updates roles based on client-supplied data. Someone permitted to edit their profile name must not be able to add `DOCUMENT_MANAGER` to their own account.
 
-Với yêu cầu gán role, cần xác định:
-
-```text
-ai đang gán;
-gán cho principal nào;
-role nào được gán;
-role có hiệu lực trong phạm vi nào;
-người gán được phép cấp những role nào ở phạm vi ấy;
-có cần phê duyệt, thời hạn hoặc kiểm tra xung đột nhiệm vụ không.
-```
-
-Một người có quyền quản lý thành viên của `org-a` không mặc nhiên được cấp role quản trị toàn nền tảng. Quyền sử dụng một role cũng không đồng nghĩa có quyền gán role đó cho người khác.
-
-Nếu ứng dụng cho phép ủy quyền quản trị, phải xác định riêng tập role có thể được cấp. Không chỉ kiểm tra một cờ chung `canManageUsers` rồi cho phép người gọi chọn mọi role trong catalogue.
-
-### 8.2. Sửa định nghĩa role ảnh hưởng nhiều người
-
-Gán role cho một user làm thay đổi quyền của user ấy. Thêm permission vào một role có thể làm thay đổi quyền của mọi người đang giữ role, và cả những role kế thừa nó.
-
-Ví dụ, thêm `document.share` vào `DOCUMENT_VIEWER` sẽ cho toàn bộ viewer trong phạm vi áp dụng một hành động mới. Tên role vẫn là viewer nên giao diện quản trị hoặc người kiểm toán có thể không nhận ra mức quyền đã tăng nếu chỉ nhìn tên.
-
-Do đó, thay đổi định nghĩa role cần có khả năng xem tập permission trước và sau, đánh giá những danh tính bị ảnh hưởng và lưu dấu vết phê duyệt khi cần. Role catalogue là một phần của chính sách bảo mật, không chỉ là dữ liệu hiển thị.
-
-### 8.3. Ánh xạ group hoặc claim vào role
-
-Một ứng dụng có thể ánh xạ group trong hệ thống danh tính sang role nội bộ. Ví dụ:
+For a role assignment request, you must determine:
 
 ```text
-group đã xác nhận: finance-document-editors
-  → role nội bộ: DOCUMENT_EDITOR
-  → phạm vi đã cấu hình: org-a
+who is assigning;
+to which principal;
+which role is being assigned;
+in which scope the role is effective;
+which roles the assigner is allowed to grant in that scope;
+whether approval, expiration, or conflict-of-duty checks are needed.
 ```
 
-Quy tắc ánh xạ phải xác định nguồn danh tính, ý nghĩa group và phạm vi. Không tự coi mọi claim có tên `admin` từ bất kỳ issuer nào là quản trị viên của ứng dụng.
+Someone authorized to manage members of `org-a` is not automatically allowed to grant platform-wide admin roles. Being able to use a role also does not mean having the right to assign that role to others.
 
-Nếu nhiều service có role trùng tên, phải giữ ngữ cảnh ứng dụng hoặc miền quyền. `ADMIN` của ứng dụng báo cáo không tự trở thành `ADMIN` của hệ thống quản lý tài khoản.
+If the application supports delegated administration, the exact set of grantable roles must be defined separately. Do not merely check a generic flag like `canManageUsers` and then allow the caller to pick any role in the catalogue.
 
-## 9. Vòng đời role và khả năng thu hồi quyền
+### 8.2. Modifying a role definition affects many people
 
-RBAC giúp chuẩn hóa việc cấp quyền, nhưng chỉ có ích khi việc thay đổi nhân sự và nhiệm vụ được phản ánh vào dữ liệu quyền.
+Assigning a role to one user changes that user's permissions. Adding a permission to a role can change the permissions of everyone holding that role, as well as any roles that inherit from it.
 
-| Sự kiện | Việc cần xác định trong ứng dụng |
+For example, adding `document.share` to `DOCUMENT_VIEWER` gives all viewers within the applicable scope a new action. The role name remains viewer, so an admin UI or auditor might fail to notice the privilege increase if they only look at the name.
+
+Therefore, changes to role definitions should support inspecting before-and-after permission sets, assessing affected identities, and recording an approval trail when required. The role catalogue is part of the security policy, not just display data.
+
+### 8.3. Mapping groups or claims to roles
+
+An application can map groups in an identity system to internal roles. For example:
+
+```text
+verified group: finance-document-editors
+  → internal role: DOCUMENT_EDITOR
+  → configured scope: org-a
+```
+
+Mapping rules must specify the identity source, group meaning, and scope. Do not automatically treat any claim named `admin` from any issuer as an application administrator.
+
+If multiple services have roles with the same name, the application or permission domain context must be preserved. `ADMIN` of a reporting application does not automatically become `ADMIN` of the account management system.
+
+## 9. Role lifecycle and revocability
+
+RBAC helps standardize permission granting, but it is only useful when personnel and responsibility changes are reflected in permission data.
+
+| Event | What needs to be determined in the application |
 |---|---|
-| Tiếp nhận thành viên | Role tối thiểu, đúng tổ chức, người phê duyệt |
-| Chuyển vị trí | Role mới cần thêm và role cũ cần bỏ |
-| Thực hiện nhiệm vụ tạm thời | Thời hạn, điều kiện kết thúc, quyền bổ sung |
-| Rời tổ chức | Thu hồi binding, xử lý phiên và tác vụ đang chờ |
-| Sửa một role | Danh tính bị ảnh hưởng và quyền kế thừa phát sinh |
-| Rà soát định kỳ | Quyền còn cần thiết, binding không có chủ sở hữu nghiệp vụ |
+| Member onboarding | Minimal role, right organization, approver |
+| Role transfer | New roles to add and old roles to remove |
+| Temporary assignment | Expiration, end conditions, supplemental permissions |
+| Leaving the organization | Revoking bindings, handling active sessions and pending tasks |
+| Modifying a role | Affected identities and resulting inherited permissions |
+| Periodic review | Whether permissions are still needed, bindings lacking a business owner |
 
-Một lỗi vận hành thường gặp là khi người dùng chuyển vị trí, hệ thống chỉ thêm role mới mà không bỏ role cũ. Sau vài lần chuyển nhóm, tập quyền trở thành hợp của nhiều nhiệm vụ mà người dùng không còn thực hiện.
+A common operational mistake is that when a user transfers positions, the system only adds new roles without removing old ones. After several team transfers, the permission set becomes the union of many jobs the user no longer performs.
 
-Thu hồi một role cũng chưa chắc thu hồi một permission. Nếu permission ấy còn được cấp qua role khác hoặc qua phân cấp, người dùng vẫn có thể thực hiện hành động. Việc rà soát nên truy vết nguồn quyền hiệu lực, không chỉ nhìn một binding vừa xóa.
+Revoking a role also does not guarantee revoking a permission. If that permission is still granted through another role or through hierarchy, the user can still perform the action. Reviews should trace the effective sources of permissions, not only look at a single recently deleted binding.
 
-### Token và cache có thể giữ trạng thái cũ
+### Tokens and caches can hold stale state
 
-Nếu ứng dụng đưa danh sách role vào token hoặc lưu tạm kết quả giải quyết quyền, thay đổi cơ sở dữ liệu chưa chắc được phản ánh ngay trong request tiếp theo. Hệ thống cần mục tiêu rõ ràng: quyền đã thu hồi phải ngừng có hiệu lực sau bao lâu và bằng cơ chế nào.
+If the application embeds a role list in a token or caches authorization results, database changes may not be reflected immediately on the next request. The system needs clear targets: within how long must revoked permissions stop taking effect, and by what mechanism?
 
-Các lựa chọn có thể gồm thời hạn ngắn, kiểm tra phiên bản quyền, vô hiệu hóa phiên hoặc tra cứu hiện hành ở thao tác nhạy cảm. Cách chọn phụ thuộc kiến trúc và yêu cầu thu hồi; không thể suy ra “đã xóa role trong database” đồng nghĩa mọi token cũ lập tức mất tác dụng.
+Options may include short lifetimes, permission version checks, session invalidation, or live lookups on sensitive operations. The choice depends on architecture and revocation requirements; one cannot infer that "deleting a role in the database" means every old token immediately stops working.
 
-Cache quyết định cũng không được chỉ có khóa `principalId`. Quyền còn phụ thuộc tài nguyên, action, phạm vi và phiên bản dữ liệu quyền. Lưu kết quả của một yêu cầu đọc ở `org-a` rồi dùng lại cho thao tác chia sẻ ở `org-b` là sai dù principal không đổi.
+Decision caches must also not be keyed solely by `principalId`. Permissions also depend on the resource, action, scope, and permission data version. Caching the result of a read request in `org-a` and reusing it for a share operation in `org-b` is wrong even though the principal has not changed.
 
-Với tác vụ nền, cần xác định thực thi bằng danh tính workload hay thay mặt người dùng, và quyền được đánh giá lúc tiếp nhận hay lúc chạy. Role mạnh của workload không nên vô tình bỏ qua giới hạn của người dùng được đại diện.
+For background tasks, it must be defined whether execution runs under a workload identity or on behalf of a user, and whether permissions are evaluated at submission time or execution time. A workload's strong role should not accidentally bypass the limits of the represented user.
 
-## 10. Thực thi RBAC ở đâu?
+## 10. Where should RBAC be enforced?
 
-Chính sách phải được thực thi tại đường xử lý có quyền đọc dữ liệu hoặc gây tác động. Ẩn nút trên giao diện giúp người dùng hiểu khả năng của mình nhưng không chặn request được gửi trực tiếp.
+Policies must be enforced along the execution path that can read data or cause side effects. Hiding a button in the UI helps users understand what they can do, but it does not block requests sent directly.
 
-Một gateway có thể chặn truy cập vào một nhóm endpoint. Service thường vẫn cần kiểm tra tài nguyên cụ thể, tổ chức và nghiệp vụ. Đặc biệt, cùng một hành động có thể được gọi từ REST API, consumer hoặc lịch chạy; mọi đường vào cần chịu kiểm soát phù hợp.
+A gateway can block access to a group of endpoints. Services typically still need to check specific resources, organizations, and business rules. In particular, the same action may be invoked from a REST API, a consumer, or a scheduled job; every entry point must be subject to appropriate controls.
 
-Không nên rải những chuỗi role khác nhau khắp code:
+Role strings should not be scattered across the codebase:
 
 ```java
-// Minh họa một cách kiểm tra dễ trở nên khó bảo trì.
+// Illustrates a check style that easily becomes hard to maintain.
 if (roles.contains("EDITOR") || roles.contains("MANAGER")) {
-    // thực hiện một nghiệp vụ
+    // perform a business operation
 }
 ```
 
-Nếu nhiều endpoint tự liệt kê các role được chấp nhận, việc thêm role mới dễ khiến một nơi thiếu quyền trong khi nơi khác thừa quyền. Một lớp chính sách dùng permission nghiệp vụ có thể giúp tập trung ánh xạ role–permission và giữ việc kiểm tra nhất quán.
+If multiple endpoints independently list accepted roles, adding a new role easily causes one place to lack permissions while another has too many. A policy layer using business permissions can centralize the role–permission mapping and keep checks consistent.
 
-Tập trung chính sách không có nghĩa mọi request chỉ cần kiểm tra role một lần khi đăng nhập. Mỗi thao tác cần được đánh giá với tài nguyên và dữ kiện phù hợp tại thời điểm sử dụng.
+Centralizing policy does not mean every request only needs to check roles once at login. Each operation must be evaluated against the relevant resource and facts at the time of use.
 
-Nếu dữ liệu quyền không truy cập được, không coi đó là danh sách quyền không hạn chế. Khi chưa xác nhận được việc cấp phép, thao tác cần được chặn; log có thể phân biệt lỗi vận hành với một quyết định từ chối thông thường.
+If permission data is unreachable, do not treat that as an unrestricted permission list. When authorization cannot be confirmed, the operation should be blocked; logs can distinguish an operational error from a normal deny decision.
 
-OWASP khuyến nghị áp dụng quyền tối thiểu, từ chối mặc định và kiểm tra quyền trên mọi request cần được bảo vệ. Những nguyên tắc này vẫn cần được thực thi khi ứng dụng dùng RBAC. [Tham khảo: OWASP — Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html).
+OWASP recommends applying least privilege, deny by default, and checking permissions on every request that needs protection. These principles must still be enforced when an application uses RBAC. [Reference: OWASP — Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html).
 
-## 11. Khi RBAC cần kết hợp với mô hình khác
+## 11. When RBAC needs to be combined with other models
 
-RBAC phù hợp khi nhiều người chia sẻ một số trách nhiệm tương đối ổn định: người đọc, người biên tập, người quản lý, nhân viên tiếp nhận hoặc người kiểm duyệt.
+RBAC fits well when many people share relatively stable responsibilities: reader, editor, manager, intake staff, or reviewer.
 
-Khó khăn xuất hiện khi cố biểu diễn mọi tổ hợp điều kiện thành một role riêng:
+Difficulty arises when trying to express every combination of conditions as a separate role:
 
 ```text
 EDITOR_ORG_A_PROJECT_17_OWNER_ONLY_WORK_HOURS
@@ -428,74 +428,74 @@ EDITOR_ORG_A_PROJECT_18_OWNER_ONLY_WORK_HOURS
 EDITOR_ORG_B_PROJECT_21_OWNER_ONLY_WORK_HOURS
 ```
 
-Số role có thể tăng theo tổ hợp tổ chức, dự án, loại dữ liệu và điều kiện môi trường. Khi ấy người quản trị khó hiểu sự khác biệt, còn thay đổi một điều kiện phải sửa hàng loạt role.
+The number of roles can grow by the cross-product of organizations, projects, data types, and environmental conditions. Administrators then struggle to understand the differences, and changing one condition requires editing a slew of roles.
 
-Có thể giữ role ở mức trách nhiệm rồi biểu diễn các ranh giới khác bằng phạm vi binding, thuộc tính hoặc quan hệ:
+You can keep roles at the responsibility level and express other boundaries via binding scopes, attributes, or relationships:
 
-| Yêu cầu | Thành phần chính sách có thể dùng |
+| Requirement | Policy component that can be used |
 |---|---|
-| Ai được thực hiện hành động biên tập? | Role cấp `document.update` |
-| Role có hiệu lực trong tổ chức nào? | Phạm vi role binding |
-| Tài liệu có thuộc dự án mà người gọi tham gia không? | Quan hệ thành viên dự án |
-| Tài liệu đã đóng băng chưa? | Thuộc tính trạng thái tài nguyên |
-| Phiên có đáp ứng bước xác thực bổ sung không? | Context của lần truy cập |
+| Who may perform the edit action? | Role granting `document.update` |
+| In which organization is the role effective? | Role binding scope |
+| Does the document belong to a project the caller participates in? | Project membership relationship |
+| Is the document frozen? | Resource state attribute |
+| Did the session satisfy step-up authentication? | Access request context |
 
-Đây là cách phân chia cho ví dụ, không phải một công thức bắt buộc cho mọi sản phẩm. Một hệ thống RBAC có thể mô hình hóa permission ở mức đối tượng cụ thể; một hệ thống khác dùng ABAC hoặc mô hình quan hệ để biểu diễn cùng yêu cầu hiệu quả hơn.
+This is the division chosen for the example, not a mandatory formula for every product. One RBAC system may model permissions at the specific-object level; another may use ABAC or a relationship-based model to express the same requirement more effectively.
 
-Khi kết hợp, cần quy định rõ điều kiện nào là bắt buộc. Nếu người dùng phải vừa có permission vừa là thành viên dự án, phép kết hợp là `AND`. Dùng `OR` sẽ cho phép người chỉ có một trong hai điều kiện vượt qua kiểm tra.
+When combining models, you must specify which conditions are mandatory. If a user must have both the permission and project membership, the combination operator is `AND`. Using `OR` would allow someone meeting only one of the two conditions to pass the check.
 
-## 12. Kiểm toán và kiểm chứng chính sách
+## 12. Auditing and policy verification
 
-### 12.1. Ghi được lý do cấp quyền
+### 12.1. Recording the reason for granting access
 
-Để điều tra một quyết định, nên có khả năng trả lời:
+To investigate a decision, you should be able to answer:
 
 ```text
-principal nào đã yêu cầu;
-resource nào được truy cập;
-action hoặc permission nào được kiểm tra;
-role binding và phạm vi nào đã cấp quyền;
-phiên bản policy hoặc role definition nào được áp dụng;
-kết quả là cho phép, từ chối hay lỗi đánh giá.
+which principal made the request;
+which resource was accessed;
+which action or permission was checked;
+which role binding and scope granted the permission;
+which version of the policy or role definition was applied;
+whether the result was allow, deny, or evaluation error.
 ```
 
-Không cần ghi access token, secret hoặc nội dung đầy đủ của tài liệu vào log để giải thích một quyết định RBAC. Dấu vết phân quyền cũng cần được bảo vệ vì nó có thể tiết lộ cấu trúc tổ chức và danh tính đặc quyền.
+There is no need to log access tokens, secrets, or full document contents to explain an RBAC decision. Authorization audit trails must also be protected because they can reveal organizational structure and privileged identities.
 
-Ngoài log quyết định truy cập, cần theo dõi thay đổi quản trị: ai gán role, ai thu hồi, ai sửa permission của role, phạm vi nào bị ảnh hưởng và vì sao. Hai loại log phục vụ những câu hỏi khác nhau.
+In addition to access decision logs, administrative changes must be tracked: who assigned a role, who revoked it, who edited a role's permissions, which scopes were affected, and why. The two log types serve different questions.
 
-### 12.2. Ma trận kiểm chứng cho ví dụ Java
+### 12.2. Verification matrix for the Java example
 
-Giả sử Lan có editor ở `org-a` và viewer ở `org-b`. Các tình huống sau giúp kiểm tra việc ánh xạ permission và phạm vi:
+Suppose Lan is an editor in `org-a` and a viewer in `org-b`. The following scenarios help verify permission mapping and scoping:
 
-| Yêu cầu | Kết quả mong đợi theo ví dụ |
+| Request | Expected result per example |
 |---|---|
-| Đọc tài liệu của `org-a` | Cho phép |
-| Cập nhật tài liệu của `org-a` | Cho phép |
-| Chia sẻ tài liệu của `org-a` | Từ chối vì editor không có quyền chia sẻ |
-| Đọc tài liệu của `org-b` | Cho phép |
-| Cập nhật tài liệu của `org-b` | Từ chối; editor ở `org-a` không áp dụng |
-| Đọc tài liệu của `org-c` | Từ chối vì không có binding phù hợp |
-| Tài khoản Lan bị vô hiệu hóa | Từ chối dù binding vẫn còn |
-| Không có role binding nào | Từ chối |
+| Read a document in `org-a` | Allow |
+| Update a document in `org-a` | Allow |
+| Share a document in `org-a` | Deny because editor lacks share permission |
+| Read a document in `org-b` | Allow |
+| Update a document in `org-b` | Deny; editor in `org-a` does not apply |
+| Read a document in `org-c` | Deny because there is no matching binding |
+| Lan's account is disabled | Deny even though bindings remain |
+| No role bindings present | Deny |
 
-Nếu ứng dụng thêm phân cấp hoặc chọn role theo phiên, cần kiểm chứng thêm quyền bắc cầu, role chưa được kích hoạt và các ràng buộc xung đột. Nếu có dữ liệu riêng tư theo đối tượng, cần bổ sung tình huống cùng role, cùng tổ chức nhưng khác tài liệu.
+If the application adds hierarchy or session-based role selection, verification must also cover transitive permissions, inactive roles, and conflict constraints. If there is object-level private data, add scenarios with the same role and same organization but different documents.
 
-Một thay đổi định nghĩa role nên được so với ma trận quyền đã thống nhất. Nếu thêm một permission làm nhiều nhóm người được phép thực hiện hành động mới, kết quả đó phải là thay đổi có chủ đích.
+A role definition change should be compared against the agreed permission matrix. If adding a permission enables multiple groups of people to perform a new action, that outcome must be an intentional change.
 
-## 13. Bài tập vận dụng
+## 13. Applied exercise
 
-Thiết kế quyền cho một ứng dụng quản lý đề nghị thanh toán gồm ba nhiệm vụ: người lập đề nghị, người phê duyệt và người kiểm toán. Mỗi đề nghị thuộc một tổ chức. Người lập được tạo và sửa bản nháp; người phê duyệt được duyệt đề nghị đủ điều kiện; người kiểm toán chỉ đọc lịch sử.
+Design permissions for a payment request management application involving three responsibilities: preparer, approver, and auditor. Each request belongs to an organization. Preparers can create and edit drafts; approvers can approve eligible requests; auditors only read history.
 
-Hãy thực hiện các việc sau:
+Perform the following tasks:
 
-1. Đặt tên các permission theo nghiệp vụ và lập bảng role–permission.
-2. Biểu diễn việc một người là người lập ở `org-a` nhưng chỉ là người kiểm toán ở `org-b`.
-3. Chọn cách kiểm soát yêu cầu “không tự phê duyệt đề nghị do mình tạo”.
-4. Mô tả điều gì xảy ra với phiên cũ khi người phê duyệt bị thu hồi role.
-5. Xác định người nào được phép cấp role phê duyệt và trong phạm vi nào.
+1. Name business-aligned permissions and build a role–permission table.
+2. Represent a person being a preparer in `org-a` but only an auditor in `org-b`.
+3. Choose how to enforce the requirement "cannot self-approve a request one created."
+4. Describe what happens to an existing session when an approver has their role revoked.
+5. Determine who is permitted to grant the approver role and within what scope.
 
-Khi phân tích, chú ý rằng quyền sửa bản nháp không đồng nghĩa được sửa một đề nghị đã duyệt. Role cấp một khả năng nghiệp vụ; trạng thái của đối tượng vẫn có thể giới hạn lúc khả năng ấy được sử dụng.
+When analyzing, note that permission to edit a draft does not imply permission to edit an approved request. A role grants a business capability; the object's state can still restrict when that capability may be used.
 
-Với yêu cầu không tự phê duyệt, chỉ chia thành hai role chưa đủ nếu một người có thể giữ cả hai. Cần quy tắc phù hợp theo danh tính trên từng đề nghị hoặc một ràng buộc mạnh hơn đáp ứng đúng yêu cầu tổ chức.
+For the no-self-approval requirement, splitting into two roles is not enough if one person can hold both. An appropriate identity-based rule per request or a stronger constraint matching the organization's exact requirement is needed.
 
-Kết quả thiết kế cần cho phép truy vết một quyền từ hành động cần thực hiện, qua permission và role, đến binding của đúng danh tính trong đúng phạm vi. Đường truy vết đó giúp việc cấp quyền, thu hồi và kiểm toán dựa trên dữ liệu có thể kiểm chứng.
+The resulting design should allow tracing a permission from the action to be performed, through the permission and role, to the binding for the right identity in the right scope. That traceability supports verifiable granting, revocation, and auditing based on concrete data.

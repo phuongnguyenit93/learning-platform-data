@@ -1,220 +1,220 @@
-# Encryption key backup: sao lưu khóa mã hóa cho hệ thống PAM
+# Encryption key backup: backing up encryption keys for PAM systems
 
-## 1. Mục tiêu và tình huống mở đầu
+## 1. Objectives and opening scenario
 
-Một hệ thống Privileged Access Management (PAM) đã sao lưu cơ sở dữ liệu chứa credential, cấu hình chính sách và bản ghi phiên quản trị. Khi trung tâm dữ liệu chính gặp sự cố, đội vận hành khôi phục được toàn bộ file nhưng vault vẫn không mở được: bản sao chứa dữ liệu mã hóa và khóa dữ liệu đã được bọc, còn khóa cần để mở lớp bọc chỉ tồn tại ở miền đã mất.
+A Privileged Access Management (PAM) system backed up its database containing credentials, policy configurations, and privileged session recordings. When the primary datacenter failed, operations restored every file, yet the vault still refused to open: the backup contained encrypted data and wrapped data keys, while the key required to unwrap them existed only in the lost domain.
 
-Tình huống này cho thấy **sao lưu dữ liệu mã hóa chưa đủ để bảo đảm khôi phục dữ liệu**. Cần khôi phục được toàn bộ chuỗi khóa, quyền sử dụng khóa và các thành phần tin cậy liên quan.
+This scenario demonstrates that **backing up encrypted data is insufficient to guarantee data recovery**. The entire key chain, key usage permissions, and associated trust components must be recoverable.
 
-Encryption key backup là việc tạo và bảo quản vật liệu khôi phục khóa theo cơ chế được hệ thống hỗ trợ, sao cho người có thẩm quyền có thể phục hồi khả năng giải mã khi xảy ra sự cố. Vật liệu đó có thể là khóa đã bọc, bản sao HSM được bảo vệ, các phần bí mật theo ngưỡng hoặc cơ chế khôi phục do nhà cung cấp quản lý. Không nhất thiết tồn tại một file khóa có thể tải xuống.
+Encryption key backup is the creation and safekeeping of key recovery material using system-supported mechanisms so authorized personnel can restore decryption capability during an incident. That material may be a wrapped key, a protected HSM backup, threshold secret shares, or a provider-managed recovery mechanism. A downloadable key file does not necessarily exist.
 
-Sau bài học, người học cần làm được:
+After this lesson, learners should be able to:
 
-- Phân biệt bản sao dữ liệu, bản sao khóa và cơ chế mở khóa hệ thống.
-- Xác định khóa nào bảo vệ credential, phiên ghi hình và các bản sao lưu của PAM.
-- Thiết kế bản sao đủ độc lập với miền sự cố chính nhưng vẫn duy trì least privilege.
-- Tổ chức phục hồi có phê duyệt, ghi bằng chứng và đối soát trạng thái credential.
-- Chứng minh khả năng khôi phục bằng diễn tập, thay vì chỉ dựa vào thông báo backup thành công.
+- Distinguish among data backups, key backups, and system unsealing mechanisms.
+- Identify which keys protect credentials, session recordings, and PAM backups.
+- Design backups sufficiently independent of the primary failure domain while preserving least privilege.
+- Organize recovery with approvals, evidence logging, and credential state reconciliation.
+- Prove recoverability through drills rather than relying solely on "backup succeeded" notifications.
 
-## 2. Phân biệt các đối tượng trước khi sao lưu
+## 2. Separating objects before backing up
 
-### 2.1. Dữ liệu, khóa và quyền sử dụng khóa
+### 2.1. Data, keys, and key usage permissions
 
-Ba đối tượng sau liên quan chặt chẽ nhưng không thay thế nhau:
+These three objects are tightly coupled yet non-interchangeable:
 
-| Đối tượng | Ví dụ trong PAM | Điều cần khôi phục |
+| Object | PAM example | What must be recovered |
 |---|---|---|
-| Dữ liệu được bảo vệ | Mật khẩu quản trị, secret tài khoản dịch vụ, recording phiên | Nội dung, phiên bản và metadata cần để diễn giải |
-| Khóa mật mã | Khóa mã hóa dữ liệu, khóa bọc khóa, khóa của kho backup | Đúng vật liệu khóa hoặc khả năng sử dụng đúng khóa |
-| Quyền và môi trường sử dụng khóa | Chính sách KMS, miền bảo mật HSM, danh tính workload | Đường xác thực và cấp quyền hoạt động trong môi trường phục hồi |
+| Protected data | Admin passwords, service account secrets, session recordings | Content, versions, and metadata required for interpretation |
+| Cryptographic keys | Data encryption keys, key-wrapping keys, backup repository keys | The exact key material or ability to use the exact key |
+| Key usage permissions and environment | KMS policies, HSM security domains, workload identities | Authentication and authorization paths functioning in the recovery environment |
 
-Có key ID nhưng mất vật liệu khóa thì không giải mã được. Có khóa nhưng không xác thực được vào KMS cũng có thể khiến dịch vụ ngừng hoạt động. Có cả hai nhưng sử dụng sai phiên bản hoặc sai ngữ cảnh mã hóa vẫn có thể thất bại.
+Having a key ID without key material makes decryption impossible. Having the key without being able to authenticate to KMS can likewise halt service. Having both yet using the wrong version or wrong encryption context can still fail.
 
-Mật khẩu của một tài khoản quản trị được lưu trong vault là **dữ liệu cần bảo vệ**, không mặc nhiên là khóa dùng để mã hóa vault. Hai loại bí mật có vòng đời và phương án phục hồi riêng.
+An admin account password stored in the vault is **data to be protected**, not automatically the key used to encrypt the vault. The two types of secrets have separate lifecycles and recovery procedures.
 
-### 2.2. DEK, KEK và điểm tin cậy gốc
+### 2.2. DEK, KEK, and root of trust
 
-Trong một mô hình envelope encryption minh họa:
+In an illustrative envelope encryption model:
 
-- **Data Encryption Key (DEK):** mã hóa nội dung, chẳng hạn một nhóm credential hoặc một recording.
-- **Key Encryption Key (KEK):** bảo vệ DEK dưới dạng đã bọc; KEK có thể nằm trong KMS hoặc HSM.
-- **Điểm tin cậy gốc:** thành phần cho phép sử dụng hoặc phục hồi KEK, tùy kiến trúc. Có thể liên quan đến miền bảo mật HSM, khóa cấp cao hơn hoặc cơ chế quản lý của nhà cung cấp.
+- **Data Encryption Key (DEK):** encrypts content, such as a group of credentials or a recording.
+- **Key Encryption Key (KEK):** protects the DEK in wrapped form; the KEK may reside in a KMS or HSM.
+- **Root of trust:** the component enabling use or recovery of the KEK, depending on architecture. It may involve an HSM security domain, a higher-level key, or a provider management mechanism.
 
 ~~~text
 Credential / recording
-        │ mã hóa bằng
+        │ encrypted with
         ▼
        DEK
-        │ được bọc bằng
+        │ wrapped with
         ▼
        KEK
-        │ được bảo vệ và sử dụng trong
+        │ protected and used within
         ▼
-KMS / HSM / cơ chế tin cậy của nền tảng
+KMS / HSM / platform trust mechanism
 ~~~
 
-Đây là mô hình khái niệm. Không áp đặt tên gọi hoặc số tầng này lên mọi sản phẩm PAM. Một số nền tảng còn có khóa barrier, khóa mở niêm phong, khóa phục hồi và khóa riêng cho backup.
+This is a conceptual model. Do not impose these exact names or layer counts on every PAM product. Some platforms also have barrier keys, unseal keys, recovery keys, and dedicated backup keys.
 
-Điểm cần kiểm kê là quan hệ thực: **vật gì cần để giải mã vật gì**, và quan hệ đó có tồn tại ở môi trường khôi phục hay không.
+What must be inventoried is the actual relationship: **what is needed to decrypt what**, and whether that relationship exists in the recovery environment.
 
-### 2.3. Backup, archive, replication và recovery
+### 2.3. Backup, archive, replication, and recovery
 
-| Khái niệm | Mục đích chính | Giới hạn cần nhớ |
+| Concept | Primary purpose | Limitation to remember |
 |---|---|---|
-| Backup | Khôi phục từ một điểm đã lưu | Có thể thiếu khóa hoặc metadata nếu phạm vi sai |
-| Archive khóa | Giữ khả năng xử lý dữ liệu lịch sử theo chính sách | Cần theo dõi dữ liệu nào vẫn phụ thuộc khóa |
-| Replication | Duy trì bản sao phục vụ tính sẵn sàng | Có thể lan truyền xóa nhầm, thay đổi sai hoặc sự cố quyền |
-| Recovery | Tái lập khả năng sử dụng dữ liệu an toàn | Bao gồm khóa, dữ liệu, danh tính, chính sách và kiểm chứng |
+| Backup | Restore from a saved point | May lack keys or metadata if scope is wrong |
+| Key archive | Retain ability to process historical data per policy | Must track which data still depends on each key |
+| Replication | Maintain replicas for availability | Can propagate accidental deletions, bad edits, or permission faults |
+| Recovery | Re-establish safe data usability | Encompasses keys, data, identities, policies, and verification |
 
-NIST phân biệt nhu cầu lưu khóa theo loại khóa và thời gian còn phải sử dụng dữ liệu được bảo vệ. Vì vậy, chính sách backup không nên áp dụng giống nhau cho mọi khóa. Xem [NIST SP 800-57 Part 1 Revision 5](https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-57pt1r5.pdf).
+NIST distinguishes key retention needs by key type and how long protected data must remain usable. Backup policies should therefore not treat all keys identically. See [NIST SP 800-57 Part 1 Revision 5](https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-57pt1r5.pdf).
 
-Một cụm KMS có tính sẵn sàng cao có thể giúp chịu lỗi hạ tầng, nhưng chưa chứng minh rằng tổ chức có thể phục hồi sau việc xóa khóa hoặc mất quyền kiểm soát tài khoản quản lý.
+A highly available KMS cluster helps survive infrastructure faults, but it does not prove an organization can recover from key deletion or loss of management-account control.
 
-## 3. Kiểm kê khóa theo dữ liệu và phụ thuộc
+## 3. Inventorying keys by data and dependencies
 
-### 3.1. Bắt đầu từ tài sản cần phục hồi
+### 3.1. Start from assets needing recovery
 
-Không bắt đầu bằng câu hỏi “có thể xuất khóa nào?”. Hãy bắt đầu bằng các tài sản:
+Do not start with "which keys can we export?". Start with the assets:
 
-1. Credential tài khoản người quản trị.
-2. Secret tài khoản dịch vụ và tác vụ tự động.
-3. Cơ sở dữ liệu, cấu hình và metadata của vault.
-4. Bản ghi phiên, transcript và chỉ mục phục vụ kiểm toán.
-5. Dữ liệu sao lưu và archive của chính PAM.
-6. Thành phần cần để khởi động môi trường phục hồi.
+1. Human administrator account credentials.
+2. Service account and automated task secrets.
+3. Vault database, configuration, and metadata.
+4. Session recordings, transcripts, and audit indices.
+5. Backups and archives of PAM itself.
+6. Components needed to bootstrap the recovery environment.
 
-Với mỗi tài sản, lần theo DEK, khóa bọc DEK, nơi chứa khóa và danh tính có quyền sử dụng khóa.
+For each asset, trace the DEK, the key wrapping the DEK, where keys reside, and the identities authorized to use them.
 
-Một bảng kiểm kê minh họa:
+Illustrative inventory table:
 
-| Tài sản | Khóa hoặc cơ chế phụ thuộc | Metadata cần giữ | Người chịu trách nhiệm |
+| Asset | Dependent key or mechanism | Metadata to retain | Owner |
 |---|---|---|---|
-| Database credential | DEK và KEK của vault | Key version, định dạng snapshot, tenant | Chủ dịch vụ PAM |
-| Recording phiên | Khóa của kho recording | Object ID, key reference, ngữ cảnh mã hóa | Đội vận hành phiên |
-| Bản sao database | Khóa mã hóa backup, ngoài các khóa của vault | Backup set, thuật toán, phiên bản công cụ | Đội backup |
-| Bản sao HSM | Cơ chế backup của HSM | Miền bảo mật, khả năng tương thích, quorum | Nhóm quản trị mật mã |
-| Kho archive | Khóa lịch sử còn cần cho dữ liệu lưu giữ | Dữ liệu phụ thuộc và thời hạn lưu | Chủ dữ liệu và kiểm toán |
+| Credential database | Vault DEK and KEK | Key version, snapshot format, tenant | PAM service owner |
+| Session recordings | Recording store key | Object ID, key reference, encryption context | Session operations team |
+| Database backup | Backup encryption key, in addition to vault keys | Backup set, algorithm, tool version | Backup team |
+| HSM backup | HSM backup mechanism | Security domain, compatibility, quorum | Cryptography admin team |
+| Archive store | Historical keys still needed for retained data | Dependent data and retention period | Data owner and audit |
 
-Bảng này không chứa giá trị khóa, mật khẩu hoặc các phần bí mật. Metadata cũng cần kiểm soát truy cập vì có thể tiết lộ cấu trúc hạ tầng.
+This table contains no key values, passwords, or secret shares. Metadata also requires access control because it can expose infrastructure structure.
 
-### 3.2. Vẽ đồ thị phụ thuộc phục hồi
+### 3.2. Drawing the recovery dependency graph
 
-Giả sử:
+Suppose:
 
 ~~~text
-Snapshot vault
-  ├─ cần KEK-V của vault để mở DEK
-  └─ nằm trong backup package cần KEK-B để giải mã
+Vault snapshot
+  ├─ needs vault KEK-V to unwrap DEK
+  └─ resides in backup package needing KEK-B to decrypt
 
 KEK-V
-  └─ cần HSM recovery package và quorum người giữ vật liệu
+  └─ needs HSM recovery package and custodian quorum
 
 KEK-B
-  └─ cần KMS độc lập và danh tính phục hồi
+  └─ needs independent KMS and recovery identity
 
-Danh tính phục hồi
-  └─ cần phương thức xác thực hoạt động khi PAM chính ngừng
+Recovery identity
+  └─ needs an authentication method working when primary PAM is down
 ~~~
 
-Nếu mật khẩu duy nhất của danh tính phục hồi nằm trong vault đang khóa, đồ thị có vòng phụ thuộc. Nếu vật liệu phục hồi HSM chỉ lưu trong backup package mà KEK-B lại nằm trong HSM đó, có một vòng phụ thuộc khác.
+If the recovery identity's sole password lives inside the locked vault, the graph has a circular dependency. If the HSM recovery material lives only inside the backup package while KEK-B resides in that same HSM, another circular dependency exists.
 
-Mỗi đường phục hồi cần kết thúc ở một điểm tin cậy có thể sử dụng khi miền chính mất. Điểm này có thể là phần cứng, tài liệu niêm phong hoặc cơ chế xác thực dự phòng có kiểm soát; không nhất thiết là một credential lâu dài có quyền rộng.
+Every recovery path must terminate at a root of trust usable when the primary domain is lost. This point may be hardware, sealed documents, or a controlled backup authentication mechanism; it need not be a long-lived, broadly privileged credential.
 
-### 3.3. Không mặc định xuất mọi khóa
+### 3.3. Do not assume every key can be exported
 
-Một số khóa không cho xuất ra ngoài miền mật mã. Trong trường hợp đó, kiểm tra cơ chế backup, sao chép hoặc phục hồi chính thức của nền tảng.
+Some keys cannot be exported outside their cryptographic boundary. In such cases, inspect official platform backup, cloning, or recovery mechanisms.
 
-Không thay thế bằng cách tìm cách đọc khóa từ bộ nhớ, chụp debug hoặc sao chép file nội bộ không được hỗ trợ. Một file có vẻ chứa khóa chưa chắc là bản sao có thể phục hồi, và việc lấy nó có thể phá vỡ ranh giới bảo vệ đã thiết kế.
+Do not substitute unsupported attempts to dump keys from memory, capture debug output, or copy internal files. A file that appears to contain a key is not guaranteed to be a recoverable copy, and extracting it may break designed protection boundaries.
 
-Đối với khóa ký, khóa xác thực hoặc khóa phiên tạm thời, mục tiêu phục hồi có thể là cấp khóa mới, thu hồi khóa cũ hoặc lưu bằng chứng xác minh. Không suy từ nhu cầu giải mã dữ liệu sang yêu cầu lưu mọi khóa riêng vô thời hạn.
+For signing keys, authentication keys, or ephemeral session keys, the recovery goal may be issuing new keys, revoking old ones, or preserving verification evidence. Do not infer from data-decryption needs that every private key must be stored forever.
 
-## 4. Mô hình đe dọa của bản sao khóa
+## 4. Threat model for key backups
 
-Bản sao khóa là một đường truy cập đặc quyền. Nếu bảo vệ yếu hơn hệ thống chính, người tấn công có thể chọn đường backup để lấy credential mà không đi qua quy trình yêu cầu quyền của PAM.
+Key backups are a privileged access path. If protected more weakly than the primary system, attackers can target backups to extract credentials while bypassing PAM approval workflows.
 
-Cần xét đồng thời ít nhất năm tình huống:
+Consider at least five simultaneous scenarios:
 
-| Tình huống | Rủi ro | Biện pháp thiết kế |
+| Scenario | Risk | Design measure |
 |---|---|---|
-| Mất thiết bị hoặc trung tâm dữ liệu | Không còn khóa để mở dữ liệu | Bản sao phục hồi ở miền sự cố khác |
-| Tài khoản backup bị chiếm | Lấy hoặc xóa vật liệu phục hồi | Tách quyền đọc, phục hồi, xóa và quản trị khóa |
-| Quản trị viên nội bộ lạm quyền | Tự phục hồi vault ngoài kiểm soát | Phê duyệt độc lập, dual control, bằng chứng |
-| Ransomware hoặc xóa nhầm | Mất cả dữ liệu và bản sao cùng lúc | Bản sao có cơ chế chống sửa/xóa phù hợp, quyền quản trị độc lập |
-| Thay thế package hoặc manifest | Khôi phục sai dữ liệu, sai khóa hoặc dữ liệu bị sửa | Kiểm tra tính xác thực, tính toàn vẹn và nguồn gốc |
+| Device or datacenter loss | No keys remain to open data | Keep recovery copies in a separate failure domain |
+| Backup account compromise | Theft or deletion of recovery material | Separate read, restore, delete, and key administration rights |
+| Insider admin abuse | Uncontrolled self-recovery of vault | Independent approvals, dual control, evidence |
+| Ransomware or accidental deletion | Simultaneous loss of data and backups | Backups with tamper/delete protection, independent admin rights |
+| Package or manifest substitution | Restoring wrong data, wrong keys, or tampered data | Authenticity, integrity, and provenance checks |
 
-Không có vị trí nào tự động giải quyết cả năm tình huống. Một thiết bị offline vẫn có thể bị mất, hỏng hoặc bị sao chép. Một kho lưu giữ bất biến vẫn cần bảo vệ người có quyền đổi chính sách và quản lý khóa mã hóa kho.
+No single location automatically solves all five scenarios. An offline device can still be lost, damaged, or copied. An immutable store still requires protecting whoever can alter policies and manage store encryption keys.
 
-Mục tiêu không chỉ là “có thêm một bản”. Mục tiêu là bản sao còn dùng được sau sự cố đã xác định và không tạo đường vượt quyền cho một cá nhân.
+The goal is not merely "having an extra copy". The goal is a backup that remains usable after defined incidents without creating an unchecked bypass for a single individual.
 
-## 5. Bảo vệ khóa khi sao lưu
+## 5. Protecting keys during backup
 
-### 5.1. Giữ khóa trong dạng được bảo vệ
+### 5.1. Keep keys in protected form
 
-Các cách triển khai có thể gồm:
+Implementations may include:
 
-- Backup gốc của HSM, có bảo vệ mật mã và điều kiện phục hồi của HSM.
-- Xuất khóa dưới dạng đã bọc sang miền đích được nền tảng hỗ trợ.
-- Bản sao do KMS quản lý hoặc cơ chế khôi phục được dịch vụ hỗ trợ.
-- Vật liệu phục hồi theo ngưỡng được sản phẩm triển khai chính thức.
+- Native HSM backups with cryptographic protection and HSM recovery conditions.
+- Key export in wrapped form to a platform-supported target domain.
+- KMS-managed replication or service-supported recovery mechanisms.
+- Threshold recovery material officially implemented by the product.
 
-Không coi Base64, mã QR hoặc nén file là mã hóa. Một file chứa khóa thô trong thư mục chỉ có quyền đọc hạn chế vẫn là khóa thô.
+Do not treat Base64, QR codes, or file compression as encryption. A file holding a raw key in a directory with restricted read permissions is still a raw key.
 
-Cũng không tự sáng tạo quy trình bọc khóa bằng một đoạn script chưa được kiểm chứng. Cần sử dụng cơ chế mật mã và định dạng được nền tảng hỗ trợ, bao gồm bảo vệ tính toàn vẹn khi cần.
+Likewise, never invent custom key-wrapping flows with an unverified script. Use platform-supported cryptographic mechanisms and formats, including integrity protection where needed.
 
-### 5.2. Phân biệt mã hóa package và bọc khóa
+### 5.2. Distinguishing package encryption from key wrapping
 
-Mã hóa toàn bộ backup package bảo vệ phương tiện lưu trữ. Bọc khóa bảo vệ chính vật liệu khóa và ràng buộc cách mở khóa. Một triển khai có thể cần cả hai lớp.
+Encrypting the entire backup package protects the storage medium. Key wrapping protects the key material itself and binds how it can be unlocked. A deployment may require both layers.
 
-Ví dụ, bản sao vault có DEK đã bọc bằng KEK-V, rồi cả package được mã hóa bằng KEK-B. Muốn phục hồi cần cả đường sử dụng KEK-B và đường sử dụng KEK-V. Có thêm lớp bảo vệ cũng có nghĩa là có thêm phụ thuộc phải thử.
+For example, a vault backup may contain DEKs wrapped by KEK-V, and the whole package encrypted by KEK-B. Recovery requires both the path to use KEK-B and the path to use KEK-V. Adding protection layers also adds dependencies that must be tested.
 
-Không gộp mọi lớp bảo vệ vào một câu “backup đã mã hóa” rồi bỏ qua việc ai có thể giải mã, từ đâu và bằng danh tính nào.
+Do not collapse all layers into "backup is encrypted" and ignore who can decrypt, from where, and using which identity.
 
-### 5.3. Quorum, dual control và split knowledge
+### 5.3. Quorum, dual control, and split knowledge
 
-- **Dual control:** một hoạt động nhạy cảm cần sự tham gia hoặc chấp thuận của nhiều người theo chính sách.
-- **Split knowledge:** vật liệu khóa được chia để một phần riêng lẻ không tiết lộ khóa.
-- **Quorum:** cần đủ số người, thiết bị hoặc phần bí mật hợp lệ để thực hiện hành động.
+- **Dual control:** a sensitive action requires participation or approval from multiple people per policy.
+- **Split knowledge:** key material is divided so no single share reveals the key.
+- **Quorum:** a sufficient number of valid people, devices, or secret shares are needed to perform the action.
 
-Ba khái niệm có thể kết hợp, nhưng không đồng nghĩa. Hai người cùng biết toàn bộ mật khẩu là một dạng kiểm soát vận hành, không phải split knowledge.
+These three concepts can be combined, but they are not synonymous. Two people both knowing the full password is an operational control, not split knowledge.
 
-Ví dụ minh họa cơ chế ngưỡng 3 trong 5: cần ba phần hợp lệ để phục hồi. Không thực hiện bằng cách cắt chuỗi khóa thành năm đoạn văn bản. [Định nghĩa split knowledge của NIST](https://csrc.nist.gov/glossary/term/split_knowledge) nhấn mạnh rằng từng phần không cung cấp hiểu biết về giá trị khóa.
+An illustrative 3-of-5 threshold mechanism requires three valid shares to recover. Do not implement this by splitting a key string into five text chunks. [NIST's definition of split knowledge](https://csrc.nist.gov/glossary/term/split_knowledge) emphasizes that individual shares provide no knowledge of the key value.
 
-Cần xác minh sản phẩm thực sự hỗ trợ cơ chế nào. Không mặc định rằng bộ “recovery keys” của một sản phẩm có thể thay thế khóa KMS bên ngoài hoặc mở dữ liệu khi mất hoàn toàn khóa gốc.
+Verify what mechanisms the product actually supports. Do not assume a product's "recovery keys" can replace an external KMS key or unlock data if the original key is completely lost.
 
-Các phần bí mật phải được giữ ở các vị trí và bởi các chủ thể đủ độc lập. Năm phần trong cùng một password manager hoặc cùng một két có thể không tạo được khả năng chịu lỗi như dự định.
+Secret shares must be held in sufficiently independent locations and by sufficiently independent principals. Five shares inside the same password manager or the same safe may fail to provide intended fault tolerance.
 
-### 5.4. Tách quyền theo hành động
+### 5.4. Separating permissions by action
 
-Một mô hình phân quyền có thể là:
+A possible authorization model:
 
-| Vai trò | Được phép | Không tự có quyền |
+| Role | Permitted | Not inherently authorized |
 |---|---|---|
-| Backup operator | Tạo và kiểm tra bản sao theo job | Giải mã toàn bộ credential |
-| Recovery operator | Thực hiện restore đã duyệt trong môi trường chỉ định | Phê duyệt yêu cầu của chính mình |
-| Key custodian | Tham gia bước mật mã được giao | Tự truy cập dữ liệu vault sau restore |
-| Approver | Duyệt mục đích, phạm vi và thời hạn | Sở hữu đủ vật liệu khóa để tự phục hồi |
-| Auditor | Xem sự kiện, hash, biên bản và kết quả | Đọc khóa hoặc secret thực tế |
+| Backup operator | Create and check backups per job | Decrypting all credentials |
+| Recovery operator | Execute approved restores in designated environments | Self-approving own requests |
+| Key custodian | Perform assigned cryptographic steps | Accessing vault data after restore on their own |
+| Approver | Approve purpose, scope, and duration | Holding enough key material to self-recover |
+| Auditor | View events, hashes, minutes, and outcomes | Reading actual keys or secrets |
 
-Áp dụng JIT/JEA cho quyền phục hồi khi nền tảng hỗ trợ: quyền có thời hạn, giới hạn môi trường và hành động cụ thể. Cơ chế khẩn cấp phải hoạt động khi PAM chính ngừng, đồng thời vẫn có xác thực mạnh và cách ghi bằng chứng độc lập.
+Apply JIT/JEA to recovery privileges where supported: time-bound rights, environment restrictions, and specific actions. Emergency mechanisms must work when primary PAM is down while retaining strong authentication and independent evidence capture.
 
-## 6. Bảo đảm bản sao khóa khớp với bản sao dữ liệu
+## 6. Ensuring key backups match data backups
 
-### 6.1. Khóa mới không tự giải mã dữ liệu cũ
+### 6.1. New keys do not automatically decrypt old data
 
-Giả sử vault chuyển từ KEK-V phiên bản 7 sang phiên bản 8. Có thể xảy ra hai cách xử lý, tùy nền tảng:
+Suppose a vault rotates from KEK-V version 7 to version 8. Depending on the platform, two behaviors may occur:
 
-1. Dữ liệu mới dùng DEK hoặc lớp bọc mới, còn dữ liệu cũ vẫn phụ thuộc phiên bản 7.
-2. Các DEK hiện có được bọc lại bằng phiên bản 8, nhưng snapshot trước đó vẫn chứa lớp bọc phiên bản 7.
+1. New data uses new DEKs or new wrapping, while older data still depends on version 7.
+2. Existing DEKs are re-wrapped with version 8, but prior snapshots still contain version 7 wrapping.
 
-Trong cả hai trường hợp, bản sao lịch sử có thể cần khóa cũ. Tạo khóa mới với tên hoặc alias giống khóa cũ không tạo lại cùng giá trị mật mã.
+In both cases, historical backups may require the older key. Creating a new key with the same name or alias as the old key does not recreate the same cryptographic value.
 
-Thời điểm ngừng dùng khóa để mã hóa mới không tự động là thời điểm được xóa khóa. Cần xác định mọi dữ liệu, snapshot và archive còn phải giải mã bằng khóa đó.
+Retiring a key from encrypting new data does not automatically mean the key can be deleted. Identify all data, snapshots, and archives that still require that key for decryption.
 
-### 6.2. Lập recovery set
+### 6.2. Building a recovery set
 
-Một recovery set là tập dữ liệu, khóa và metadata được chứng minh có thể khôi phục cùng nhau. Khái niệm này giúp tránh việc chọn ngẫu nhiên “bản database mới nhất” và “bản khóa mới nhất”.
+A recovery set is a collection of data, keys, and metadata proven capable of restoring together. This concept avoids randomly pairing "latest database" with "latest key".
 
-Manifest minh họa, chỉ chứa dữ liệu giả định:
+Illustrative manifest containing only synthetic data:
 
 ~~~yaml
 recoverySetId: pam-dr-example-042
@@ -236,255 +236,255 @@ restoreRunbookVersion: "rb-pam-dr-6"
 lastRestoreTestId: "drill-example-021"
 ~~~
 
-Đây không phải schema cấu hình của một sản phẩm. Không đưa khóa, phần bí mật, token, passphrase hoặc credential vào manifest.
+This is not a product configuration schema. Never include keys, secret shares, tokens, passphrases, or credentials in manifests.
 
-Manifest cần thể hiện đủ tham chiếu để tìm được dependency. Việc chỉ ghi key alias có thể không đủ nếu alias được chuyển sang khóa khác. Dùng định danh ổn định và quy tắc phiên bản đúng với nền tảng.
+Manifests must contain sufficient references to locate dependencies. Recording only a key alias may be insufficient if the alias is repointed to another key. Use stable identifiers and versioning rules matching the platform.
 
-### 6.3. Tính toàn vẹn không đồng nghĩa tính xác thực
+### 6.3. Integrity does not equal authenticity
 
-Hash giúp phát hiện khác biệt nếu có giá trị chuẩn đáng tin cậy. Nếu kẻ tấn công có thể thay cả package lẫn file hash, so sánh hai file đó không chứng minh nguồn gốc.
+Hashes detect tampering if a trusted reference value exists. If an attacker can replace both the package and the hash file, comparing those two files does not prove provenance.
 
-Bảo vệ manifest và bằng chứng bằng cơ chế xác thực phù hợp, chẳng hạn chữ ký hoặc kho lưu có quyền và lịch sử thay đổi được kiểm soát. Chuỗi tin cậy xác minh manifest cũng cần khả dụng trong môi trường phục hồi.
+Protect manifests and evidence using an appropriate authentication mechanism, such as digital signatures or repositories with controlled permissions and change history. The trust chain verifying the manifest must also be available in the recovery environment.
 
-Nếu mã hóa sử dụng ngữ cảnh hoặc associated data, cần bảo toàn các giá trị cần thiết như tenant, object ID và mục đích sử dụng. Không sửa tùy tiện metadata để “thử cho giải mã được”; lỗi có thể báo sai bộ dữ liệu hoặc bị thay thế.
+If encryption uses context or associated data, preserve required values such as tenant, object ID, and usage purpose. Do not arbitrarily alter metadata to "try to make decryption work"; errors may indicate the wrong dataset or substitution.
 
-## 7. Quy trình tạo và bảo quản bản sao
+## 7. Backup creation and safekeeping procedure
 
-### Bước 1: Xác định kịch bản và mục tiêu
+### Step 1: Define scenarios and objectives
 
-Ghi rõ cần chịu được lỗi nào: hỏng một node, mất site, mất tài khoản quản trị, xóa khóa hay compromise toàn miền chính. Mỗi kịch bản yêu cầu mức độc lập khác nhau.
+Specify which faults must be survived: single node loss, site loss, admin account loss, key deletion, or full primary-domain compromise. Each scenario demands a different level of independence.
 
-Đặt mục tiêu:
+Set targets:
 
-- **RPO:** lượng thay đổi chấp nhận mất, xét cả dữ liệu và khả năng truy cập khóa tương ứng.
-- **RTO:** thời gian tái lập dịch vụ, bao gồm triệu tập quorum, dựng môi trường, phục hồi khóa, dữ liệu và kiểm chứng.
+- **RPO:** acceptable change loss, considering both data and corresponding key accessibility.
+- **RTO:** time to re-establish service, including assembling quorum, building environments, restoring keys and data, and verification.
 
-Không lấy thời gian sao chép file làm toàn bộ RTO.
+Do not treat file-copy duration as the entirety of RTO.
 
-### Bước 2: Chuẩn bị phạm vi và quyền
+### Step 2: Prepare scope and permissions
 
-Xác nhận loại khóa, chính sách xuất/backup, nền tảng đích và người thực hiện. Cấp đúng quyền cần cho job; kiểm tra danh tính dùng khi sự cố mà không cần lấy credential từ PAM đang khóa.
+Confirm key types, export/backup policies, target platforms, and operators. Grant exact permissions needed for the job; verify incident identities without pulling credentials from the locked PAM.
 
-Chuẩn bị môi trường không ghi khóa thô vào shell history, log debug, ticket hoặc recording phiên. Bằng chứng nên lưu hành động và kết quả, không lưu nội dung bí mật.
+Prepare an environment that does not record raw keys in shell history, debug logs, tickets, or session recordings. Evidence should record actions and outcomes, not secret contents.
 
-### Bước 3: Tạo bản sao bằng cơ chế được hỗ trợ
+### Step 3: Create backups via supported mechanisms
 
-Thực hiện theo runbook và phiên bản sản phẩm đã được kiểm chứng. Tạo hoặc cập nhật manifest liên kết bản dữ liệu với các dependency.
+Follow verified runbooks and product versions. Create or update manifests linking the data backup to its dependencies.
 
-Nếu có rotation hoặc thay đổi miền bảo mật trong lúc backup, dùng cơ chế nhất quán của nền tảng hoặc một cửa sổ có điều phối. Không mặc định hai job chạy gần nhau theo thời gian là nhất quán.
+If rotations or security domain changes occur during backup, use platform consistency mechanisms or coordinated windows. Do not assume two jobs running close together in time are consistent.
 
-### Bước 4: Xác minh và lưu ở miền phù hợp
+### Step 4: Verify and store in an appropriate domain
 
-Kiểm tra artifact có đọc được, đủ thành phần, đúng định danh và được bảo vệ theo chính sách. Chuyển tới vị trí phục hồi đã xác định; ghi nhận chain of custody khi có thiết bị hoặc vật liệu vật lý.
+Confirm artifacts are readable, complete, properly identified, and protected per policy. Transfer to the designated recovery location; record chain of custody when physical devices or materials are involved.
 
-Tính độc lập có thể cần xét vùng địa lý, tài khoản quản trị, hệ thống danh tính, khóa bảo vệ backup và người có quyền xóa. Lưu khác thư mục trên cùng máy không tạo miền sự cố riêng.
+Independence may require evaluating geographic regions, administrative accounts, identity systems, backup-protection keys, and delete privileges. Storing in a different folder on the same host does not create a separate failure domain.
 
-### Bước 5: Thử khả năng sử dụng
+### Step 5: Test usability
 
-Kiểm tra metadata hoặc lệnh kiểm tra package chỉ là bước sơ bộ. Cần phục hồi thử theo lịch và sau các thay đổi trọng yếu.
+Metadata checks or package validation commands are only preliminary steps. Perform restore tests on schedule and after major changes.
 
-Chỉ đánh dấu recovery set có thể dùng sau khi tiêu chí kỹ thuật của quy trình được đáp ứng. Ghi riêng “job tạo backup thành công” và “restore đã kiểm chứng”; hai trạng thái không nên bị nhập làm một.
+Mark a recovery set as usable only after technical procedure criteria are met. Record "backup job succeeded" and "restore verified" separately; never merge the two states into one.
 
-## 8. Khôi phục khóa và dữ liệu PAM có kiểm soát
+## 8. Controlled recovery of PAM keys and data
 
-### 8.1. Khởi tạo phiên phục hồi
+### 8.1. Initiating a recovery session
 
-Một yêu cầu phục hồi nên ghi:
+A recovery request should record:
 
-- Sự cố hoặc mục đích diễn tập.
-- Recovery set, phạm vi tenant và dữ liệu được phép xử lý.
-- Môi trường đích cùng mức cô lập.
-- Người thực hiện, người phê duyệt và key custodian.
-- Khoảng thời gian quyền có hiệu lực.
-- Nơi lưu bằng chứng và tiêu chí kết thúc.
+- Incident or drill purpose.
+- Recovery set, tenant scope, and permitted data.
+- Target environment with matching isolation level.
+- Operators, approvers, and key custodians.
+- Privilege validity window.
+- Evidence storage location and termination criteria.
 
-Xác định sự cố là mất khả dụng hay nghi lộ khóa. Nếu nghi lộ khóa, phục hồi khả năng truy cập chưa đủ để khôi phục độ tin cậy; cần phối hợp ứng phó sự cố và kế hoạch chuyển sang khóa mới.
+Determine whether the incident is an availability outage or suspected key compromise. If key compromise is suspected, restoring access does not restore trust; coordinate with incident response and plan migration to new keys.
 
-### 8.2. Dựng môi trường sạch và kiểm tra tương thích
+### 8.2. Building a clean environment and checking compatibility
 
-Chuẩn bị KMS/HSM, phiên bản phần mềm, miền bảo mật và đường xác thực theo runbook. Một artifact tạo từ thiết bị này không mặc nhiên phục hồi được lên mọi thiết bị cùng hãng hoặc mọi phiên bản.
+Prepare KMS/HSM, software versions, security domains, and authentication paths per runbook. An artifact created on one appliance is not automatically restorable onto every appliance of the same vendor or every version.
 
-Cô lập mạng của vault phục hồi trước khi mở dữ liệu. Vô hiệu hoặc chặn các tác vụ tự động có thể tác động tới hệ thống thật, như rotation, discovery, connector và cấp credential cho workload.
+Network-isolate the recovery vault before opening data. Disable or block automated tasks capable of impacting live systems, such as rotation, discovery, connectors, and workload credential issuance.
 
-Nếu bản backup nghi bị can thiệp, kiểm tra nguồn gốc và trạng thái tin cậy trước khi nhập vào môi trường đích.
+If a backup is suspected of tampering, verify provenance and trust state before importing into the target environment.
 
-### 8.3. Khôi phục theo thứ tự phụ thuộc
+### 8.3. Restoring in dependency order
 
-Thứ tự minh họa:
+Illustrative order:
 
 ~~~text
-Phê duyệt và xác thực độc lập
-  → cơ sở tin cậy KMS/HSM
-  → khả năng sử dụng khóa backup
-  → giải mã package
-  → khả năng sử dụng khóa vault
-  → mở dữ liệu và kiểm tra
-  → đối soát credential, chính sách, audit
-  → quyết định đưa dịch vụ trở lại
+Independent approval and authentication
+  → KMS/HSM trust foundation
+  → backup key usability
+  → package decryption
+  → vault key usability
+  → data opening and verification
+  → credential, policy, and audit reconciliation
+  → decision to return service online
 ~~~
 
-Thứ tự thực tế do đồ thị phụ thuộc và sản phẩm quyết định. Không thực hiện bước xuất khóa thô chỉ để làm quy trình dễ hơn.
+Actual order is dictated by the dependency graph and product. Never export raw keys solely to make the workflow easier.
 
-Key custodian tham gia đúng bước cần thiết; không chuyển phần bí mật qua chat để một operator gom đủ và giữ lâu dài. Thu hồi quyền tạm sau khi hoàn thành.
+Key custodians participate in their required steps; never pass secret shares over chat so one operator can collect and retain them long-term. Revoke temporary privileges upon completion.
 
-### 8.4. Kiểm chứng cả mật mã lẫn nghiệp vụ
+### 8.4. Verifying both cryptography and business function
 
-Bài kiểm tra nên chứng minh:
+Tests should prove:
 
-1. Mở được recovery set đúng phiên bản.
-2. Giải mã được các đối tượng mẫu thuộc nhiều nhóm dữ liệu và các thế hệ khóa cần hỗ trợ.
-3. Giải mã thất bại khi cố tình thiếu quyền hoặc dùng sai ngữ cảnh trong bài thử đã thiết kế.
-4. Chính sách tenant và quyền đọc secret còn được thực thi.
-5. Ghi nhận được hành động phục hồi và truy cập sau phục hồi.
-6. Recording và metadata liên quan còn đối chiếu được.
+1. The recovery set opens at the exact expected version.
+2. Sample objects across multiple data groups and supported key generations decrypt properly.
+3. Decryption fails when permissions are deliberately omitted or wrong context is used in designed negative tests.
+4. Tenant policies and secret-read restrictions remain enforced.
+5. Recovery actions and post-recovery accesses are audited.
+6. Related recordings and metadata remain cross-referenceable.
 
-Sử dụng dữ liệu tổng hợp khi có thể. Nếu cần kiểm tra dữ liệu thật, giới hạn mẫu, người xem, đầu ra và thời gian lưu theo phê duyệt.
+Use synthetic data whenever possible. If real data checks are necessary, limit samples, viewers, outputs, and retention per approval.
 
-Không chỉ kiểm tra trang đăng nhập của PAM: giao diện hoạt động có thể cùng tồn tại với lỗi giải mã ở một nhóm credential hoặc một tập recording lịch sử.
+Do not check only the PAM login page: a working UI can coexist with decryption failures for a credential group or historical recordings.
 
-### 8.5. Đối soát credential sau khi mở vault
+### 8.5. Reconciling credentials after opening the vault
 
-Snapshot cũ có thể chứa mật khẩu trước lần rotation gần nhất, trong khi hệ thống đích đã dùng mật khẩu mới. Giải mã thành công chỉ chứng minh vault đọc được giá trị đã lưu.
+An old snapshot may contain passwords prior to the most recent rotation, while target systems already use the new password. Successful decryption only proves the vault can read stored values.
 
-Trước khi nối lại connector và automation:
+Before reconnecting connectors and automation:
 
-- Xác định tài khoản nào đã rotation sau thời điểm snapshot.
-- Đối soát theo quy trình được hỗ trợ, có giới hạn thử đăng nhập để tránh khóa tài khoản.
-- Kiểm tra tài khoản đã thu hồi, thay đổi chủ sở hữu và chính sách vừa cập nhật.
-- Bảo toàn bằng chứng lịch sử, rồi lập kế hoạch reconcile hoặc rotation phù hợp.
+- Identify which accounts rotated after the snapshot timestamp.
+- Reconcile via supported procedures with login-attempt limits to avoid account lockouts.
+- Check revoked accounts, ownership changes, and recently updated policies.
+- Preserve historical evidence, then plan appropriate reconciliation or rotation.
 
-Một vault phục hồi từ snapshot không nên tự động lấy lại quyền tác động production chỉ vì bước giải mã đã thành công.
+A vault restored from a snapshot must not automatically regain production-impacting rights merely because decryption succeeded.
 
-## 9. Rotation, compromise và hủy khóa
+## 9. Rotation, compromise, and key destruction
 
-### 9.1. Sau rotation
+### 9.1. After rotation
 
-Mỗi thay đổi khóa cần trả lời:
+Every key change must answer:
 
-- Dữ liệu nào dùng phiên bản mới?
-- Dữ liệu hoặc snapshot nào vẫn cần phiên bản cũ?
-- Artifact phục hồi đã bao phủ phiên bản mới chưa?
-- Quyền phục hồi và runbook có đổi không?
-- Bài diễn tập gần nhất đã kiểm tra đường mới chưa?
+- Which data uses the new version?
+- Which data or snapshots still require the old version?
+- Do recovery artifacts already cover the new version?
+- Do recovery permissions or runbooks change?
+- Has the latest drill tested the new path?
 
-Chỉ hủy khóa cũ khi chứng minh không còn dữ liệu cần sử dụng, hoặc khi có quyết định hủy dữ liệu được phê duyệt. Thời hạn giữ khóa phải gắn với nhu cầu dữ liệu, không chỉ lịch backup gần nhất.
+Destroy old keys only after proving no data still depends on them, or under an approved data-destruction decision. Key retention must track data needs, not just the most recent backup schedule.
 
-### 9.2. Khi nghi lộ khóa
+### 9.2. When key compromise is suspected
 
-Khôi phục một khóa từ bản sao không làm khóa đó trở lại bí mật. Cần đánh giá phạm vi dữ liệu và thời gian có thể bị ảnh hưởng, các bản sao khóa đã phân phối và credential có nguy cơ lộ.
+Restoring a key from backup does not make that key secret again. Assess potentially affected data scope and timeframe, distributed key copies, and at-risk credentials.
 
-Tùy lớp bị ảnh hưởng, có thể cần bọc lại DEK, mã hóa lại dữ liệu bằng DEK mới và rotation credential trên hệ thống đích. Bọc lại DEK không xóa được việc đối phương đã lấy DEK hoặc plaintext trước đó.
+Depending on the compromised layer, it may be necessary to re-wrap DEKs, re-encrypt data with new DEKs, and rotate credentials on target systems. Re-wrapping DEKs does not undo prior extraction of DEKs or plaintext by an adversary.
 
-Giữ bằng chứng và các bản dữ liệu lịch sử theo quyết định ứng phó sự cố. Không xóa ngay khóa cũ khi hành động đó có thể làm mất khả năng điều tra hoặc khôi phục dữ liệu cần thiết.
+Retain evidence and historical datasets per incident-response decisions. Do not immediately delete old keys when doing so could destroy forensic or needed recovery capability.
 
-### 9.3. Khi hết thời hạn lưu
+### 9.3. At end of retention
 
-Quy trình hủy cần xét khóa chính, bản sao được bọc, artifact HSM, bản sao offline và các phần bí mật liên quan. Nếu còn một đường phục hồi hợp lệ, tuyên bố “đã hủy khóa” có thể chưa đúng.
+Destruction workflows must cover primary keys, wrapped copies, HSM artifacts, offline copies, and associated secret shares. If any valid recovery path remains, declaring "the key is destroyed" may be inaccurate.
 
-Ngược lại, không giả định xóa một alias hoặc một bản sao cục bộ đã thực hiện cryptographic erasure. Cần hiểu cơ chế xóa thực tế, các bản sao còn tồn tại và khả năng khôi phục của nền tảng.
+Conversely, do not assume deleting an alias or a single local copy performs cryptographic erasure. Understand actual deletion mechanisms, remaining copies, and platform recovery capabilities.
 
-Việc hủy phải có thẩm quyền, bằng chứng và đối chiếu phạm vi dữ liệu được phép mất khả năng giải mã.
+Destruction requires authority, evidence, and cross-checks confirming which data is authorized to lose decryptability.
 
-## 10. Diễn tập và bằng chứng phục vụ kiểm toán
+## 10. Drills and evidence for audit
 
-### 10.1. Bộ tình huống diễn tập
+### 10.1. Drill scenario suite
 
-| Bài thử | Điều muốn chứng minh | Tiêu chí đạt minh họa |
+| Test | What to prove | Illustrative pass criterion |
 |---|---|---|
-| Mất site chính | Đường phục hồi không phụ thuộc site đó | Mở được mẫu dữ liệu ở môi trường DR trong RTO |
-| IdP hoặc PAM chính ngừng | Danh tính phục hồi vẫn dùng được | Có xác thực mạnh và audit độc lập |
-| Một custodian vắng mặt | Quorum khả thi trong thực tế | Đủ người/phần hợp lệ trong thời gian mục tiêu |
-| Khôi phục snapshot trước rotation | Khóa lịch sử được bảo toàn | Giải mã đúng các phiên bản cần giữ |
-| Package bị sửa | Cơ chế kiểm tra phát hiện can thiệp | Chặn trước khi sử dụng dữ liệu không tin cậy |
-| Thiếu khóa hoặc bị từ chối quyền | Lỗi có thể phân loại và xử lý | Xác định đúng dependency, không nới quyền tùy tiện |
-| Nâng cấp phần mềm hoặc HSM | Bản sao còn tương thích | Restore thử đạt trên cấu hình đích đã định |
-| Vault mở được nhưng secret lỗi thời | Có kiểm chứng nghiệp vụ | Phát hiện chênh lệch trước khi bật automation |
+| Primary site loss | Recovery path does not depend on that site | Sample data opens in DR environment within RTO |
+| Primary IdP or PAM down | Recovery identity remains usable | Strong authentication and independent audit work |
+| One custodian absent | Quorum is feasible in practice | Sufficient valid participants/shares within target time |
+| Restore pre-rotation snapshot | Historical keys are preserved | Retained versions decrypt accurately |
+| Tampered package | Checks detect modification | Blocked before untrusted data is used |
+| Missing key or denied permission | Errors are classified and handled | Exact dependency identified without arbitrary privilege widening |
+| Software or HSM upgrade | Backups remain compatible | Test restore passes on designated target config |
+| Vault opens but secrets stale | Business validation works | Discrepancies caught before enabling automation |
 
-Tần suất diễn tập dựa trên rủi ro, thay đổi và yêu cầu vận hành của tổ chức. Thay đổi KMS/HSM, cơ chế seal, danh tính phục hồi hoặc định dạng backup là lý do cụ thể để thử lại.
+Drill frequency depends on organizational risk, changes, and operational requirements. Changes to KMS/HSM, seal mechanisms, recovery identities, or backup formats are concrete triggers to re-test.
 
-### 10.2. Bằng chứng nên lưu
+### 10.2. Evidence to retain
 
-Một báo cáo diễn tập hữu ích ghi recovery set, định danh artifact, phiên bản công cụ, môi trường đích, người phê duyệt, mốc thời gian, sự kiện sử dụng khóa và kết quả từng kiểm tra.
+A useful drill report documents the recovery set, artifact IDs, tool versions, target environment, approvers, timestamps, key-usage events, and per-check results.
 
-Không đưa plaintext credential, khóa thô, toàn bộ phần bí mật hoặc ảnh chụp chứa token vào báo cáo. Với phép thử giải mã, có thể ghi kết quả kiểm tra dữ liệu tổng hợp hoặc digest dự kiến đã được quản lý, thay vì nội dung bí mật.
+Never put plaintext credentials, raw keys, full secret shares, or screenshots containing tokens in reports. For decryption tests, record checks on synthetic data or managed expected digests instead of secret contents.
 
-Các chỉ số nên theo dõi gồm:
+Metrics to monitor include:
 
-- Tỷ lệ recovery set còn thời hạn đã được restore thử.
-- Thời gian thực tế cho từng chặng, nhất là triệu tập quorum và tái lập xác thực.
-- Số dependency chưa có đường phục hồi độc lập.
-- Số khóa lịch sử không đối chiếu được với dữ liệu phụ thuộc.
-- Các thay đổi production xảy ra sau lần diễn tập gần nhất.
+- Percentage of in-retention recovery sets that have undergone restore testing.
+- Actual duration of each stage, especially assembling quorum and re-establishing authentication.
+- Number of dependencies lacking an independent recovery path.
+- Number of historical keys that cannot be reconciled against dependent data.
+- Production changes occurring after the latest drill.
 
-Một tỷ lệ “100% backup job thành công” không thay thế được các chỉ số này.
+A "100% backup job success" rate cannot replace these metrics.
 
-## 11. Ví dụ thiết kế và bài tập
+## 11. Design example and exercise
 
-### 11.1. Ví dụ: khôi phục PAM sau khi mất miền chính
+### 11.1. Example: recovering PAM after losing the primary domain
 
-Một tổ chức có vault production tại site A. Vault dùng HSM cho lớp khóa gốc, còn backup package được mã hóa qua một KMS. Kho recording có vòng đời khóa riêng. Yêu cầu là phục hồi ở site B khi site A không thể sử dụng.
+An organization operates a production vault at site A. The vault uses an HSM for its root key layer, while backup packages are encrypted via KMS. The recording store has a separate key lifecycle. The requirement is recovery at site B when site A is unusable.
 
-Thiết kế minh họa gồm:
+Illustrative design:
 
-1. Snapshot vault và recording có manifest riêng, được liên kết thành recovery set.
-2. Artifact phục hồi HSM lưu ngoài site A, theo cơ chế và khả năng tương thích đã thử.
-3. Vật liệu quorum phân cho các custodian ở những vị trí phù hợp với kịch bản sự cố.
-4. Đường sử dụng khóa mã hóa backup và danh tính DR không chỉ tồn tại trong PAM production.
-5. Vai trò đọc backup không tự có quyền phục hồi khóa và đọc secret.
-6. Môi trường DR cô lập, chặn connector trước khi mở snapshot.
-7. Diễn tập kiểm tra cả dữ liệu mới, snapshot cũ và recording lịch sử.
-8. Đối soát các lần rotation credential sau snapshot trước khi nối lại hệ thống thật.
+1. Vault and recording snapshots have separate manifests linked into a recovery set.
+2. HSM recovery artifacts are stored outside site A using tested mechanisms and compatibility.
+3. Quorum materials are distributed to custodians in locations aligned with the incident scenario.
+4. Access paths for backup encryption keys and DR identities do not exist solely inside production PAM.
+5. Backup-reader roles do not automatically hold key-recovery and secret-read rights.
+6. The DR environment is isolated with connectors blocked before opening snapshots.
+7. Drills test new data, older snapshots, and historical recordings.
+8. Credential rotations occurring after the snapshot are reconciled before reconnecting live systems.
 
-Thiết kế chỉ đạt khi bài thử chứng minh các dependency hoạt động. Việc mua thêm HSM hoặc lưu thêm bản sao chưa tự tạo bằng chứng này.
+The design passes only when tests prove dependencies function. Buying additional HSMs or storing extra copies does not by itself create this evidence.
 
-### 11.2. Bài tập phân tích
+### 11.2. Analysis exercise
 
-Cho hiện trạng:
+Current state:
 
-- Database vault được backup mỗi đêm.
-- DEK đã bọc nằm trong snapshot.
-- KEK nằm trong KMS của cùng tài khoản hạ tầng.
-- Quyền xóa backup và xóa KEK do cùng một nhóm quản trị nắm.
-- Credential của tài khoản DR chỉ nằm trong vault.
-- Đội vận hành đã thử restore database nhưng chưa mở credential.
-- Sau lần thử gần nhất, KEK đã rotation.
+- Vault database is backed up nightly.
+- Wrapped DEKs reside inside the snapshot.
+- The KEK resides in the KMS of the same infrastructure account.
+- Permissions to delete backups and delete the KEK are held by the same admin group.
+- DR account credentials exist only inside the vault.
+- Operations tested restoring the database but did not unlock credentials.
+- Since the last test, the KEK was rotated.
 
-Hãy đề xuất kế hoạch cải thiện và một bài diễn tập có tiêu chí đạt.
+Propose an improvement plan and a drill with pass criteria.
 
-Hướng giải:
+Solution direction:
 
-- Bổ sung kiểm kê phiên bản khóa và xác định snapshot nào còn cần khóa cũ.
-- Thiết lập đường xác thực DR độc lập có kiểm soát, xử lý vòng phụ thuộc vào vault.
-- Tách quyền và miền sự cố theo kịch bản mất tài khoản quản trị; kiểm tra cơ chế phục hồi KMS thực tế.
-- Liên kết dữ liệu, metadata và artifact khóa thành recovery set.
-- Phục hồi vào môi trường cô lập, thử giải mã và kiểm tra quyền từ chối.
-- Đối soát credential đã rotation; chưa bật connector cho tới khi xác nhận trạng thái.
-- Ghi RPO/RTO thực tế, bằng chứng sử dụng khóa và công việc khắc phục còn lại.
+- Add key-version inventorying and identify which snapshots still require older keys.
+- Establish a controlled independent DR authentication path to break the circular vault dependency.
+- Separate privileges and failure domains for the compromised-admin scenario; test actual KMS recovery mechanisms.
+- Bind data, metadata, and key artifacts into a recovery set.
+- Restore into an isolated environment, test decryption, and run negative permission checks.
+- Reconcile rotated credentials; keep connectors off until state is verified.
+- Record actual RPO/RTO, key-usage evidence, and remaining remediation items.
 
-Không thể giải bằng cách chỉ tăng tần suất backup database.
+This cannot be solved simply by increasing database backup frequency.
 
-## 12. Những lỗi thường gặp và cách nhận biết
+## 12. Common mistakes and how to recognize them
 
-| Lỗi | Dấu hiệu | Hướng xử lý |
+| Mistake | Symptom | Remediation |
 |---|---|---|
-| Có ciphertext nhưng thiếu khóa gốc | Restore file đạt, mở vault thất bại | Kiểm kê đầy đủ chuỗi khóa và đường phục hồi |
-| Chỉ giữ khóa hiện hành | Snapshot cũ không giải mã được | Quản lý phiên bản theo dữ liệu còn lưu |
-| Lưu mọi thứ cùng miền quản trị | Một tài khoản có thể xóa dữ liệu lẫn khóa | Thiết kế quyền và bản sao theo miền sự cố |
-| Hiểu nhầm recovery key | Đủ phần phục hồi nhưng vẫn thiếu KMS ngoài | Đọc đúng cơ chế của sản phẩm và thử mất dependency |
-| Dùng hash không có nguồn tin cậy | Package và hash bị thay mà vẫn “PASS” | Bảo vệ tính xác thực của manifest và artifact |
-| Lộ khóa qua bằng chứng | Ticket, log hoặc recording chứa bí mật | Chỉ ghi metadata và kết quả cần thiết |
-| Quorum chỉ tồn tại trên giấy | Không triệu tập đủ người trong RTO | Diễn tập vắng mặt và quản lý thay đổi nhân sự |
-| Kết nối vault cũ vào production quá sớm | Rotation tự động gây lỗi tài khoản | Cô lập rồi đối soát trước khi bật tích hợp |
-| Chỉ thử đường thành công | Sai tenant hoặc sai quyền chưa từng được thử | Bổ sung phép thử từ chối có kiểm soát |
-| Hủy khóa khi dữ liệu vẫn cần | Archive còn file nhưng mất khả năng đọc | Đối chiếu dependency và phê duyệt trước hủy |
+| Have ciphertext but lack root key | File restore passes, opening vault fails | Inventory full key chain and recovery paths |
+| Retain only current key | Old snapshots fail to decrypt | Manage versions according to retained data |
+| Store everything in one admin domain | Single account can delete both data and keys | Design permissions and copies by failure domain |
+| Misunderstand recovery keys | Sufficient recovery shares exist yet external KMS is missing | Read exact product mechanism and test dependency loss |
+| Use hashes without trusted origin | Package and hash are altered yet still show "PASS" | Protect authenticity of manifests and artifacts |
+| Expose keys in evidence | Tickets, logs, or recordings contain secrets | Record only required metadata and outcomes |
+| Quorum exists only on paper | Cannot assemble enough people within RTO | Drill with absences and manage personnel turnover |
+| Connect old vault to production too soon | Automated rotation causes account failures | Isolate and reconcile before enabling integrations |
+| Test only happy paths | Wrong tenant or wrong privilege never tested | Add controlled denial tests |
+| Destroy keys while data still needs them | Archive files exist yet become unreadable | Cross-check dependencies and approve before destruction |
 
-## 13. Điểm cần ghi nhớ
+## 13. Key takeaways
 
-Sao lưu khóa mã hóa trong PAM là bảo đảm **đường khôi phục khả năng giải mã có kiểm soát**, không đơn thuần là sao chép một file bí mật. Đường đó phải bao phủ dữ liệu, phiên bản khóa, ngữ cảnh mật mã, danh tính, chính sách và các điểm tin cậy.
+Encryption key backup in PAM is about ensuring a **controlled path to restore decryption capability**, not simply copying a secret file. That path must cover data, key versions, cryptographic context, identities, policies, and roots of trust.
 
-Một thiết kế có thể chấp nhận khi đã chứng minh: recovery set đúng và đủ, miền sự cố được xử lý, quyền phục hồi được giới hạn, không lộ vật liệu khóa trong quá trình thao tác, và dữ liệu mở được trong một bài diễn tập phù hợp. Với PAM, cần thêm bước đối soát credential và quyền trước khi dịch vụ trở lại production.
+A design is acceptable when proven that: the recovery set is accurate and complete, failure domains are addressed, recovery privileges are restricted, no key material is exposed during execution, and data unlocks in an appropriate drill. For PAM, add credential and permission reconciliation before returning the service to production.
 
-### Tài liệu tham khảo
+### References
 
-- [NIST SP 800-57 Part 1 Revision 5 — Recommendation for Key Management: General](https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-57pt1r5.pdf): nguyên tắc vòng đời và bảo vệ vật liệu khóa.
-- [NIST CSRC Glossary — Split knowledge](https://csrc.nist.gov/glossary/term/split_knowledge): phân biệt chia bí mật với việc chia chuỗi ký tự hoặc chỉ có nhiều người phê duyệt.
+- [NIST SP 800-57 Part 1 Revision 5 — Recommendation for Key Management: General](https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-57pt1r5.pdf): lifecycle principles and protection of key material.
+- [NIST CSRC Glossary — Split knowledge](https://csrc.nist.gov/glossary/term/split_knowledge): distinguishing secret sharing from splitting character strings or mere multi-person approval.

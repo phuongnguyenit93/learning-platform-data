@@ -1,43 +1,43 @@
-# IPsec tunnel mode và transport mode: cấu trúc gói, bảo mật và ứng dụng VPN
+# IPsec tunnel mode and transport mode: packet structure, security, and VPN applications
 
-## 1. IPsec bảo vệ điều gì?
+## 1. What does IPsec protect?
 
-**Internet Protocol Security (IPsec)** là bộ giao thức và cơ chế bảo mật ở **lớp IP**, dùng để bảo vệ các gói tin theo chính sách và các **Security Association (SA)** đã được thiết lập. Tùy cấu hình, IPsec có thể cung cấp **tính bí mật (confidentiality), toàn vẹn, xác thực nguồn gói theo SA, chống phát lại (anti-replay)** và phân tách lưu lượng cần bảo vệ khỏi lưu lượng không thuộc phạm vi. IPsec không tự thay thế việc xác thực người dùng ứng dụng, phân quyền hay an ninh endpoint.
+**Internet Protocol Security (IPsec)** is a suite of protocols and security mechanisms at the **IP layer** used to protect packets according to policies and established **Security Associations (SAs)**. Depending on configuration, IPsec can provide **confidentiality, integrity, packet origin authentication per SA, anti-replay**, and separation of protected traffic from out-of-scope traffic. IPsec does not automatically replace application user authentication, authorization, or endpoint security.
 
-Hai cách đóng gói quan trọng là:
+Two key encapsulation modes are:
 
-- **Tunnel mode:** Bảo vệ **toàn bộ gói IP gốc** bằng cách đặt nó vào một gói IP bên ngoài mới. Thường thấy ở **site-to-site VPN**, kết nối **remote-access VPN tới security gateway**, các mạng cloud/hybrid.
-- **Transport mode:** Bảo vệ **payload phía sau IP header hiện hữu** (và các cấu trúc liên quan theo ESP/AH) mà **không bọc toàn bộ gói IP gốc trong IP header mới**. Thường dùng khi chính các đầu IPsec là endpoint của kết nối hoặc khi bảo vệ một giao thức tunnel như GRE giữa hai gateway.
+- **Tunnel mode:** Protects the **entire original IP packet** by placing it inside a new outer IP packet. Commonly seen in **site-to-site VPNs**, **remote-access VPN connections to a security gateway**, and cloud/hybrid networks.
+- **Transport mode:** Protects the **payload behind the existing IP header** (and related ESP/AH structures) **without wrapping the entire original IP packet in a new IP header**. Commonly used when the IPsec peers themselves are the connection endpoints or when protecting a tunneling protocol like GRE between two gateways.
 
-Trong module **SECURITY_NETWORK_SECURITY**, chủ đề này liên kết trực tiếp với kiến trúc **VPN, firewall, segmentation, IDS/IPS, xác thực kết nối, phân tích lưu lượng, cloud networking và threat modeling**. Chọn sai mode có thể khiến traffic selector không phù hợp, lộ metadata ngoài dự định, đường VPN không hoạt động hoặc thiếu kiểm soát trên đường từ gateway tới ứng dụng.
+In the **SECURITY_NETWORK_SECURITY** module, this topic connects directly to **VPN architecture, firewalls, segmentation, IDS/IPS, connection authentication, traffic analysis, cloud networking, and threat modeling**. Choosing the wrong mode can result in mismatched traffic selectors, unintended metadata exposure, broken VPN paths, or missing controls between the gateway and the application.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài, người học có thể:
+After this lesson, learners can:
 
-1. Vẽ cấu trúc gói **plaintext, ESP transport, ESP tunnel và ESP qua NAT-T**.
-2. Giải thích **phần nào được mã hóa/xác thực**, phần nào vẫn nhìn thấy trên đường truyền.
-3. Phân biệt **IPsec mode**, **ESP/AH**, **IKEv2**, **CHILD_SA**, **route-based/policy-based VPN**.
-4. Chọn mode thích hợp cho **host-to-host, gateway-to-gateway, remote access, GRE, hybrid/cloud**.
-5. Phân tích **NAT-T, MTU/MSS, anti-replay, rekey, routing bất đối xứng** và firewall policies.
-6. Xây dựng ma trận kiểm thử có cả traffic được phép và bị từ chối, cùng quy trình điều tra sự cố IPsec an toàn.
+1. Draw packet structures for **plaintext, ESP transport, ESP tunnel, and ESP over NAT-T**.
+2. Explain **which parts are encrypted/authenticated** and which remain visible on the wire.
+3. Distinguish **IPsec modes**, **ESP/AH**, **IKEv2**, **CHILD_SA**, and **route-based/policy-based VPN**.
+4. Choose the appropriate mode for **host-to-host, gateway-to-gateway, remote access, GRE, and hybrid/cloud**.
+5. Analyze **NAT-T, MTU/MSS, anti-replay, rekey, asymmetric routing**, and firewall policies.
+6. Build a test matrix covering both allowed and denied traffic, along with a safe IPsec troubleshooting procedure.
 
-## 2. Trước hết phải phân biệt ba câu hỏi
+## 2. First distinguish three questions
 
-| Câu hỏi | Thành phần trả lời | Ví dụ |
+| Question | Answering component | Examples |
 | --- | --- | --- |
-| **Dùng cách bảo vệ gói nào?** | **ESP** hoặc **AH** (theo kiến trúc/giao thức) | ESP có mã hóa và xác thực/toàn vẹn phù hợp |
-| **Bọc gói như thế nào?** | **Tunnel mode** hoặc **transport mode** | Tunnel mode thêm outer IP header |
-| **Hai đầu thương lượng khóa và chính sách ra sao?** | **IKEv2** hoặc cơ chế quản lý SA được hỗ trợ | IKE_SA, CHILD_SA, key exchange và traffic selectors |
+| **Which packet protection is used?** | **ESP** or **AH** (per architecture/protocol) | ESP with encryption and appropriate authentication/integrity |
+| **How is the packet wrapped?** | **Tunnel mode** or **transport mode** | Tunnel mode adds an outer IP header |
+| **How do the two ends negotiate keys and policies?** | **IKEv2** or supported SA management mechanism | IKE_SA, CHILD_SA, key exchange, and traffic selectors |
 
-Đây là các trục **khác nhau**. “Dùng IKEv2” chưa cho biết đang dùng tunnel hay transport mode; “dùng AES-GCM” cũng chưa cho biết traffic đi qua những gateway nào. Trong thực tế, nhiều VPN dùng **ESP + tunnel mode + IKEv2**, nhưng đó là một cấu hình phổ biến chứ không phải định nghĩa của IPsec.
+These are **distinct** axes. "Using IKEv2" does not state whether tunnel or transport mode is in use; "using AES-GCM" does not tell which gateways traffic traverses. In practice, many VPNs use **ESP + tunnel mode + IKEv2**, which is a common profile rather than the definition of IPsec.
 
-### 2.1. Gói IP gốc và endpoint
+### 2.1. Original IP packet and endpoints
 
-Giả sử một client gửi HTTPS tới server:
+Suppose a client sends HTTPS traffic to a server:
 
 ~~~text
-IP header gốc:
+Original IP header:
   Source IP      = 10.10.10.20
   Destination IP = 10.20.20.30
 
@@ -45,117 +45,117 @@ Payload:
   TCP source port 51500 -> destination port 443
   TLS application data
 
-Gói ban đầu:
-  [ IP(gốc) ][ TCP ][ TLS data ]
+Initial packet:
+  [ IP(original) ][ TCP ][ TLS data ]
 ~~~
 
-Trong ví dụ, **TLS** đã mã hóa dữ liệu ứng dụng, còn **IPsec** có thể mã hóa thêm ở lớp IP. Hai lớp không loại trừ nhau; một site-to-site VPN có thể chở HTTPS, SSH, DNS, database traffic và những giao thức khác.
+In this example, **TLS** already encrypts application data, while **IPsec** can additionally encrypt at the IP layer. The two layers are not mutually exclusive; a site-to-site VPN can carry HTTPS, SSH, DNS, database traffic, and other protocols.
 
-## 3. ESP là gì và trường nào hiện diện trong gói?
+## 3. What is ESP and which fields appear in the packet?
 
-**Encapsulating Security Payload (ESP)** là giao thức IPsec được sử dụng rộng rãi để bảo vệ nội dung gói. ESP hỗ trợ bảo mật thông qua các **thuật toán mã hóa và/hoặc xác thực/toàn vẹn** được cấu hình theo Security Association; nhiều triển khai hiện đại dùng **authenticated encryption (AEAD)** như AES-GCM để cung cấp mã hóa và xác thực toàn vẹn theo cấu hình thích hợp.
+**Encapsulating Security Payload (ESP)** is the widely used IPsec protocol for protecting packet contents. ESP provides security via **encryption and/or authentication/integrity algorithms** configured per Security Association; many modern deployments use **authenticated encryption (AEAD)** such as AES-GCM to provide encryption and integrity authentication when properly configured.
 
-Các thành phần thường gặp:
+Common fields include:
 
-| Trường | Vai trò |
+| Field | Role |
 | --- | --- |
-| **SPI (Security Parameters Index)** | Cùng địa chỉ đích, giao thức và ngữ cảnh thích hợp, giúp bên nhận tìm SA để xử lý gói |
-| **Sequence Number** | Hỗ trợ kiểm tra thứ tự và cơ chế chống phát lại của SA |
-| **Protected payload** | Dữ liệu được bảo vệ: transport payload hoặc toàn bộ inner IP packet tùy mode |
-| **Padding / Pad Length / Next Header** | Đệm, chiều dài đệm và chỉ thị giao thức/dữ liệu tiếp theo |
-| **Integrity data / authentication tag** | Hỗ trợ kiểm tra toàn vẹn/xác thực theo thuật toán đã thương lượng |
+| **SPI (Security Parameters Index)** | Combined with destination address, protocol, and appropriate context, helps the receiver look up the SA to process the packet |
+| **Sequence Number** | Supports ordering checks and the SA's anti-replay mechanism |
+| **Protected payload** | Protected data: transport payload or entire inner IP packet depending on mode |
+| **Padding / Pad Length / Next Header** | Padding, padding length, and next protocol/payload indicator |
+| **Integrity data / authentication tag** | Supports integrity/authentication verification per negotiated algorithm |
 
-**SPI và sequence number trong ESP header không được mã hóa để bên nhận có thể chọn SA và xử lý gói.** Trong cấu hình ESP có bảo vệ toàn vẹn/xác thực, những trường thích hợp trong ESP header cũng nằm trong phạm vi xác thực; **outer IP header không được ESP bảo đảm tính toàn vẹn theo cùng cách**. Cần phân biệt *được nhìn thấy*, *được mã hóa* và *được xác thực*.
+**The SPI and sequence number in the ESP header are not encrypted so the receiver can select the SA and process the packet.** When ESP is configured with integrity/authentication protection, appropriate ESP header fields are also covered by authentication; **the outer IP header is not integrity-protected by ESP in the same manner**. Distinguish *visible*, *encrypted*, and *authenticated*.
 
-### 3.1. Hai Security Association cho hai hướng
+### 3.1. Two Security Associations for two directions
 
-IPsec SA truyền thống là **đơn hướng**: cần trạng thái bảo vệ outbound và inbound tương ứng. IKEv2 thông thường thiết lập một **cặp SA cho hai hướng** trong một CHILD_SA. Mỗi hướng có SPI, khóa, bộ đếm và trạng thái anti-replay phù hợp.
+Traditional IPsec SAs are **unidirectional**: separate outbound and inbound protection states are needed. IKEv2 normally establishes a **pair of SAs for both directions** inside a CHILD_SA. Each direction has its own SPI, keys, counters, and anti-replay state.
 
 ~~~mermaid
 sequenceDiagram
     participant A as Gateway A
     participant B as Gateway B
-    Note over A,B: IKEv2 xác thực và thương lượng CHILD_SA
-    A->>B: ESP outbound của A (SPI theo SA nhận ở B)
-    B->>B: Lookup SA + integrity + anti-replay + decrypt
-    B->>A: ESP outbound của B (SPI theo SA nhận ở A)
-    A->>A: Lookup SA + integrity + anti-replay + decrypt
+    Note over A,B: IKEv2 authenticates and negotiates CHILD_SA
+    A->>B: A's outbound ESP (SPI per B's inbound SA)
+    B->>B: SA lookup + integrity + anti-replay + decrypt
+    B->>A: B's outbound ESP (SPI per A's inbound SA)
+    A->>A: SA lookup + integrity + anti-replay + decrypt
 ~~~
 
-Không tự cấu hình cùng một khóa/sequence counter cho mọi hướng nếu sản phẩm không hướng dẫn; hệ thống IKEv2 quản lý SA theo chuẩn và chính sách.
+Do not manually configure the same key/sequence counter for both directions unless instructed by the product; IKEv2 manages SAs per standard and policy.
 
-## 4. Tunnel mode: bọc toàn bộ gói IP gốc
+## 4. Tunnel mode: wrapping the entire original IP packet
 
-Ở **ESP tunnel mode**, gói IP gốc được xem là **inner packet** và được đặt bên trong vùng payload được bảo vệ. Một **outer IP header mới** được thêm vào để Internet/WAN định tuyến giữa các **IPsec endpoints**, thường là hai security gateway.
+In **ESP tunnel mode**, the original IP packet is treated as the **inner packet** and placed inside the protected payload area. A **new outer IP header** is added for Internet/WAN routing between the **IPsec endpoints**, typically two security gateways.
 
 ~~~text
-Trước IPsec:
+Before IPsec:
   [ IP-inner: client -> server ][ TCP ][ TLS data ]
 
-ESP tunnel mode (mã hóa + xác thực):
+ESP tunnel mode (encryption + authentication):
   [ IP-outer: gateway A -> gateway B ]
   [ ESP header: SPI, sequence ]
   { ENCRYPTED: [ IP-inner ][ TCP ][ TLS data ]
                [ ESP padding / trailer ] }
-  [ ESP integrity/tag theo thuật toán ]
+  [ ESP integrity/tag per algorithm ]
 
-Nhìn thấy trên đường WAN:
-  Outer source/destination IP, ESP header, kích thước, timing
+Visible on the WAN path:
+  Outer source/destination IP, ESP header, size, timing
 
-Không thấy plaintext nếu cấu hình mã hóa đúng:
-  Inner source/destination IP, TCP ports, nội dung được bọc
+Not visible in plaintext if encryption is properly configured:
+  Inner source/destination IP, TCP ports, encapsulated content
 ~~~
 
-Dấu **ngoặc nhọn** là minh họa vùng bảo mật, không phải format byte chính xác cho mọi thuật toán. Vị trí và dạng tag, IV/nonce, padding phụ thuộc transform/thuật toán; không dùng sơ đồ như bản đặc tả nhị phân đầy đủ.
+The **curly braces** illustrate the confidentiality boundary, not an exact byte layout for every algorithm. Tag, IV/nonce, and padding positions and formats depend on the transform/algorithm; do not use the diagram as a full binary specification.
 
-### 4.1. Đường đi site-to-site
+### 4.1. Site-to-site path
 
 ~~~mermaid
 flowchart LR
     C["Client 10.10.10.20"] --> GA["IPsec Gateway A | public 198.51.100.10"]
-    GA ==>|"ESP tunnel qua WAN: outer IP 198.51.100.10 → 203.0.113.10"| GB["IPsec Gateway B | public 203.0.113.10"]
+    GA ==>|"ESP tunnel over WAN: outer IP 198.51.100.10 → 203.0.113.10"| GB["IPsec Gateway B | public 203.0.113.10"]
     GB --> S["Server 10.20.20.30"]
 ~~~
 
-Gói từ client ban đầu mang **10.10.10.20 → 10.20.20.30**. Gateway A chọn gói thuộc policy/route cần IPsec, mã hóa inner packet và gửi giữa hai public gateway IP. Gateway B kiểm tra, giải mã và **chuyển tiếp inner packet** tới server theo routing, firewall và segmentation của mình.
+The packet from the client initially carries **10.10.10.20 → 10.20.20.30**. Gateway A selects packets matching IPsec policy/routing, encrypts the inner packet, and sends it between the two public gateway IPs. Gateway B verifies, decrypts, and **forwards the inner packet** to the server according to its routing, firewall, and segmentation.
 
-**Các IP 198.51.100.0/24 và 203.0.113.0/24 là dải tài liệu TEST-NET**, dùng minh họa. Trong lab cô lập có thể thay bằng địa chỉ được cấp hợp lệ.
+**IPs 198.51.100.0/24 and 203.0.113.0/24 are TEST-NET documentation ranges** used for illustration. In an isolated lab they can be replaced with properly allocated addresses.
 
-### 4.2. Tunnel mode che giấu và không che giấu điều gì?
+### 4.2. What does tunnel mode hide and not hide?
 
-- Che được **inner IP header, protocol payload và nội dung** khỏi người quan sát trên đoạn WAN được mã hóa đúng cách.
-- **Không** che outer gateway IP, sự tồn tại của lưu lượng, kích thước gói, hướng, thời gian hoặc toàn bộ đặc trưng lưu lượng.
-- Không đảm bảo traffic **trước gateway A** và **sau gateway B** được mã hóa; nếu LAN nội bộ không có TLS/mTLS/host IPsec, những đoạn đó có rủi ro riêng.
-- Không tự hạn chế ứng dụng nào được truy cập; cần **traffic selectors, routing, firewall allow/deny, IAM, DNS policy** và xác thực đầu cuối.
-- Không biến gói có inner source IP thành bằng chứng xác thực người dùng; gateway tin tưởng peer/SA trong một phạm vi, nhưng **người dùng/thiết bị bên trong** vẫn phải được quản lý.
+- Hides the **inner IP header, protocol payload, and contents** from observers on the WAN segment when properly encrypted.
+- Does **not** hide outer gateway IPs, traffic existence, packet sizes, direction, timing, or overall traffic characteristics.
+- Does not guarantee traffic **before gateway A** and **after gateway B** is encrypted; if internal LANs lack TLS/mTLS/host IPsec, those segments carry separate risks.
+- Does not inherently restrict which applications may be accessed; requires **traffic selectors, routing, firewall allow/deny, IAM, DNS policy**, and endpoint authentication.
+- Does not turn an inner source IP into proof of user authentication; the gateway trusts the peer/SA within a scope, while **internal users/devices** must still be governed.
 
-### 4.3. Dùng khi nào?
+### 4.3. When to use it?
 
-**Tunnel mode** phù hợp khi **security gateway đại diện cho nhiều thiết bị ở phía sau**, vì các host nội bộ không cần chạy IPsec cho từng kết nối. Nó cũng phù hợp khi **remote-access client** tạo tunnel từ endpoint tới gateway và được cấp virtual inner address để truy cập tài nguyên doanh nghiệp.
+**Tunnel mode** fits when **a security gateway represents many devices behind it**, since internal hosts do not need to run IPsec per connection. It also fits when a **remote-access client** creates a tunnel from the endpoint to the gateway and receives a virtual inner address to access enterprise resources.
 
-Tunnel mode không đòi hỏi **hai mạng LAN khác nhau**: một client đơn lẻ vẫn có thể làm IPsec endpoint. Điều quyết định là **có inner IP packet được bọc thêm outer IP header**.
+Tunnel mode does not require **two different LANs**: a single client can still act as an IPsec endpoint. The defining aspect is **having an inner IP packet wrapped in an outer IP header**.
 
-## 5. Transport mode: bảo vệ payload, giữ IP header hiện tại
+## 5. Transport mode: protecting payload, keeping current IP header
 
-Trong **ESP transport mode**, IP header hiện hữu vẫn được dùng làm IP header chuyển tiếp. ESP được đặt sau phần header IP tương ứng (theo chuẩn áp dụng cho IPv4/IPv6) và bảo vệ **upper-layer payload**, ví dụ TCP segment hoặc một phần giao thức bên trên IP.
+In **ESP transport mode**, the existing IP header continues to be used as the forwarding IP header. ESP is inserted after the corresponding IP header (per applicable IPv4/IPv6 standards) and protects the **upper-layer payload**, such as a TCP segment or an upper protocol over IP.
 
 ~~~text
-Trước IPsec:
+Before IPsec:
   [ IP: host A -> host B ][ TCP ][ Application data ]
 
-ESP transport mode (mã hóa + xác thực):
+ESP transport mode (encryption + authentication):
   [ IP: host A -> host B ]
   [ ESP header: SPI, sequence ]
   { ENCRYPTED: [ TCP ][ Application data ]
                [ ESP padding / trailer ] }
-  [ ESP integrity/tag theo thuật toán ]
+  [ ESP integrity/tag per algorithm ]
 
-Trên đường truyền:
-  IP nguồn/đích gốc vẫn được nhìn thấy ở ngoài ESP.
-  TCP/UDP header và data được bảo vệ nếu nằm trong ESP payload.
+On the wire:
+  Original source/destination IPs remain visible outside ESP.
+  TCP/UDP headers and data are protected if inside ESP payload.
 ~~~
 
-Khác với tunnel mode, **transport mode không tạo một inner IP header hoàn chỉnh mới để mã hóa**. Do đó metadata địa chỉ IP đầu cuối hiển thị trên đường truyền (ngoại trừ những lớp tunnel/NAT khác có thể đã tồn tại và các đặc điểm của IPv6 extension headers).
+Unlike tunnel mode, **transport mode does not create a complete new inner IP header to encrypt**. Thus end-to-end IP address metadata remains visible on the wire (aside from any other tunnel/NAT layers that may exist and IPv6 extension header specifics).
 
 ### 5.1. Host-to-host transport mode
 
@@ -164,13 +164,13 @@ flowchart LR
     A["Host A 192.0.2.10 | IPsec endpoint"] ==>|"ESP transport mode"| B["Host B 192.0.2.20 | IPsec endpoint"]
 ~~~
 
-Host A và B cùng tham gia IPsec. Bên gửi xử lý ESP trước khi phát packet lên mạng, bên nhận giải mã và đưa phần dữ liệu đã được bảo vệ cho stack giao thức tương ứng.
+Host A and B both participate in IPsec. The sender processes ESP before transmitting the packet onto the network; the receiver decrypts and passes the protected data up to the corresponding protocol stack.
 
-**Lợi ích:** Không thêm outer IP header chỉ để tạo IPsec tunnel; phù hợp cho bảo vệ trực tiếp giao tiếp giữa hai host hỗ trợ IPsec. **Giới hạn:** Quản trị identity, keying, policy, endpoint compatibility và trạng thái thiết bị có thể phức tạp khi rất nhiều host; các địa chỉ gốc vẫn là metadata bên ngoài.
+**Benefits:** Does not add an outer IP header solely to create an IPsec tunnel; suits direct communication protection between two IPsec-capable hosts. **Limitations:** Managing identity, keying, policies, endpoint compatibility, and device state can become complex across many hosts; original addresses remain exposed as outer metadata.
 
-### 5.2. Transport mode không chỉ giới hạn ở host-to-host
+### 5.2. Transport mode is not limited to host-to-host
 
-Một trường hợp hợp lệ là **GRE over IPsec transport mode** giữa hai router/gateway. GRE đã đóng gói lưu lượng nội bộ vào một packet IP giữa **GRE endpoints**; ESP transport mode có thể bảo vệ **payload GRE** của packet đó.
+A valid use case is **GRE over IPsec transport mode** between two routers/gateways. GRE already encapsulates internal traffic into an IP packet between **GRE endpoints**; ESP transport mode can protect the **GRE payload** of that packet.
 
 ~~~text
 Inner application packet:
@@ -180,7 +180,7 @@ GRE encapsulation:
   [ IP-GRE-router-A -> IP-GRE-router-B ]
   [ GRE ][ IP-client -> IP-server ][ TCP ][ Data ]
 
-ESP transport bảo vệ packet GRE:
+ESP transport protecting GRE packet:
   [ IP-GRE-router-A -> IP-GRE-router-B ]
   [ ESP header ]
   { ENCRYPTED: [ GRE ][ IP-client -> IP-server ][ TCP ][ Data ]
@@ -188,77 +188,77 @@ ESP transport bảo vệ packet GRE:
   [ ESP integrity/tag ]
 ~~~
 
-Vì **GRE đã cung cấp chức năng tunneling**, transport mode có thể bảo vệ GRE mà không cần thêm một lớp IP-in-IP từ ESP tunnel mode. Tuy nhiên, **GRE không tự mã hóa**, và không phải mọi thiết bị/hệ thống hỗ trợ cùng cách kết hợp GRE + IPsec. Tùy topology, cấu hình IPSec tunnel mode bảo vệ GRE cũng có thể tồn tại nhưng có overhead khác.
+Because **GRE already provides tunneling**, transport mode can protect GRE without adding another IP-in-IP layer from ESP tunnel mode. However, **GRE itself does not encrypt**, and not every device/system supports the same GRE + IPsec combination. Depending on topology, IPsec tunnel mode protecting GRE may also exist with different overhead.
 
-## 6. So sánh tunnel mode và transport mode
+## 6. Comparing tunnel mode and transport mode
 
-| Tiêu chí | ESP tunnel mode | ESP transport mode |
+| Criterion | ESP tunnel mode | ESP transport mode |
 | --- | --- | --- |
-| **IP header mới do mode thêm** | **Có outer IP header mới** | **Không thêm outer IP header** chỉ vì IPsec |
-| **Phần được bảo vệ** | Toàn bộ **inner IP packet**, gồm inner IP header | **Payload phía sau IP header** tương ứng |
-| **Địa chỉ IP hiển thị trên WAN** | Outer gateway/endpoint IP | IP nguồn/đích hiện hữu của packet được bảo vệ |
-| **Inner IP header được mã hóa** | Thường **có**, khi ESP dùng encryption | Không có inner IP header được thêm bởi IPsec |
-| **Vai trò phổ biến** | Security gateway ↔ gateway, remote client ↔ gateway | Host ↔ host; bảo vệ tunnel như GRE |
-| **Hỗ trợ nhiều host phía sau gateway** | Tự nhiên khi bọc inner packets của nhiều host | Cần một cơ chế tunnel khác hoặc kiến trúc endpoint phù hợp |
-| **Chi phí header** | ESP và outer IP (cộng NAT-T nếu có) | ESP (cộng NAT-T nếu có); thường ít overhead IPsec hơn |
-| **Che inner subnet** | Có thể che inner source/destination trong đoạn được mã hóa | IP nguồn/đích packet đang bảo vệ vẫn nhìn thấy |
-| **NAT, route, firewall** | Phải kiểm soát cả outer và inner flows | Phải xem endpoint/header gốc và NAT-T theo hỗ trợ |
-| **Bảo vệ ứng dụng** | Bảo vệ đoạn từ IPsec endpoint A tới B | Bảo vệ đoạn từ IPsec endpoint A tới B |
+| **New IP header added by mode** | **Yes, new outer IP header** | **No outer IP header added** solely by IPsec |
+| **Protected portion** | Entire **inner IP packet**, including inner IP header | **Payload behind the respective IP header** |
+| **IP addresses visible on WAN** | Outer gateway/endpoint IPs | Existing source/destination IPs of the protected packet |
+| **Inner IP header encrypted** | Usually **yes**, when ESP uses encryption | No inner IP header added by IPsec |
+| **Common role** | Security gateway ↔ gateway, remote client ↔ gateway | Host ↔ host; protecting tunnels such as GRE |
+| **Multi-host behind gateway support** | Natural when wrapping inner packets from many hosts | Needs another tunneling mechanism or suitable endpoint architecture |
+| **Header cost** | ESP and outer IP (plus NAT-T if used) | ESP (plus NAT-T if used); generally less IPsec overhead |
+| **Hides inner subnets** | Can hide inner source/destination within encrypted segment | Source/destination IPs of protected packet remain visible |
+| **NAT, routing, firewall** | Must control both outer and inner flows | Must consider original endpoints/headers and NAT-T support |
+| **Application protection** | Protects segment from IPsec endpoint A to B | Protects segment from IPsec endpoint A to B |
 
-Không nói “transport luôn tốt hơn vì nhanh hơn”: overhead là **một** yếu tố. Throughput, latency còn phụ thuộc thuật toán, CPU/crypto offload, MTU, NIC, packet size, packet rate và việc mode có đáp ứng đúng trust boundary hay không.
+Do not say "transport is always better because it is faster": overhead is **one** factor. Throughput and latency also depend on algorithms, CPU/crypto offload, MTU, NIC, packet size, packet rate, and whether the mode satisfies the required trust boundary.
 
-### 6.1. Hai câu hỏi quyết định nhanh
+### 6.1. Two quick decision questions
 
-1. **Hai IPsec endpoints có trực tiếp là hai IP endpoints cần bảo vệ không?** Nếu có, transport mode là một ứng viên; cần xem NAT, identity và thiết bị hỗ trợ.
-2. **Cần bảo vệ các mạng/host nằm phía sau security gateway hoặc che toàn bộ inner IP packet?** Tunnel mode thường là lựa chọn tự nhiên.
+1. **Are the two IPsec endpoints directly the two IP endpoints needing protection?** If so, transport mode is a candidate; evaluate NAT, identity, and device support.
+2. **Need to protect networks/hosts behind security gateways or hide the entire inner IP packet?** Tunnel mode is usually the natural choice.
 
-Nếu đang dùng **GRE/L2TP hoặc một tunnel khác**, hãy xét lớp encapsulation đã có; không tự áp dụng quy tắc “gateway thì luôn tunnel mode” bất kể giao thức.
+If using **GRE/L2TP or another tunnel**, account for the existing encapsulation layer; do not blindly apply a "gateways always use tunnel mode" rule regardless of protocol.
 
-## 7. ESP và AH khác mode như thế nào?
+## 7. How do ESP and AH differ from modes?
 
-**Authentication Header (AH)** là một giao thức IPsec khác ESP. AH cung cấp **xác thực nguồn gói/toàn vẹn và cơ chế chống phát lại** theo SA; **AH không cung cấp mã hóa bảo mật nội dung**. AH còn bảo vệ một số trường IP header được xác định là bất biến hoặc có thể dự đoán trong quá trình truyền, nên thường **không tương thích thuận lợi với NAT** làm thay đổi địa chỉ IP.
+**Authentication Header (AH)** is an IPsec protocol distinct from ESP. AH provides **packet origin authentication/integrity and anti-replay** per SA; **AH does not provide payload encryption/confidentiality**. AH also protects selected IP header fields defined as immutable or predictable in transit, so it is typically **poorly compatible with NAT** that alters IP addresses.
 
-| Đặc điểm | ESP | AH |
+| Characteristic | ESP | AH |
 | --- | --- | --- |
-| Confidentiality | Có thể có khi chọn thuật toán encryption | **Không** |
-| Integrity/authentication | Có theo thuật toán và cấu hình được chọn | Là khả năng cốt lõi |
-| Anti-replay | Có khi được cấu hình/kích hoạt phù hợp | Có khi được cấu hình/kích hoạt phù hợp |
-| Tunnel/transport mode | **Cả hai** | **Cả hai** |
-| NAT traversal | Thường dùng **ESP over UDP NAT-T** | Không có NAT-T phổ biến tương đương cho AH; NAT dễ phá kiểm tra |
-| Sử dụng VPN thực tế | Rất phổ biến | Ít gặp hơn trong các triển khai VPN hiện đại |
+| Confidentiality | Available when an encryption algorithm is chosen | **No** |
+| Integrity/authentication | Available per chosen algorithm and configuration | Core capability |
+| Anti-replay | Available when properly configured/enabled | Available when properly configured/enabled |
+| Tunnel/transport mode | **Both** | **Both** |
+| NAT traversal | Commonly uses **ESP over UDP NAT-T** | No equivalent widespread NAT-T for AH; NAT easily breaks checks |
+| Practical VPN usage | Very common | Less common in modern VPN deployments |
 
-**Mode ≠ protocol.** Có thể nói “ESP tunnel” hoặc “ESP transport”; cũng có AH tunnel/transport. Trong thực tế, hãy ưu tiên các cấu hình ESP/IKEv2 với thuật toán hiện đại được chính sách và nền tảng hỗ trợ, thay vì giả định AH là bắt buộc để có toàn vẹn.
+**Mode ≠ protocol.** One can say "ESP tunnel" or "ESP transport"; AH tunnel/transport also exist. In practice, prefer ESP/IKEv2 configurations with modern algorithms supported by policy and platforms, rather than assuming AH is required for integrity.
 
-### 7.1. ESP có thể không mã hóa không?
+### 7.1. Can ESP operate without encryption?
 
-Trong đặc tả có những cách dùng ESP chỉ bảo vệ toàn vẹn mà không mã hóa payload; vì vậy phát biểu **“thấy ESP là chắc chắn payload bí mật”** là quá mức. Với VPN cần bảo mật nội dung, phải kiểm tra **transform/SA thực tế đã thương lượng** và chính sách yêu cầu encryption, không chỉ kiểm tra “tunnel UP”.
+Specifications allow ESP configurations that protect integrity only without encrypting the payload; hence the claim **"seeing ESP guarantees payload confidentiality"** is overreaching. For VPNs needing data confidentiality, verify the **actual negotiated transform/SA** and policies mandating encryption, not just "tunnel UP".
 
-## 8. Sơ đồ tổng quan các lớp đóng gói
+## 8. Overview diagram of encapsulation layers
 
 ~~~mermaid
 flowchart TD
-    P["Gói gốc: IP-inner | TCP/UDP | App"] --> M{"Chọn ESP mode"}
+    P["Original packet: IP-inner | TCP/UDP | App"] --> M{"Choose ESP mode"}
     M -- "Tunnel" --> T["IP-outer | ESP | encrypted IP-inner + payload | tag"]
-    M -- "Transport" --> R["IP-hiện-hữu | ESP | encrypted transport payload | tag"]
-    T --> W["WAN: route theo outer IP"]
-    R --> V["WAN: route theo IP header hiện hữu"]
-    W --> D["Peer IPsec: lookup SA, anti-replay, decrypt"]
+    M -- "Transport" --> R["Existing-IP | ESP | encrypted transport payload | tag"]
+    T --> W["WAN: routed by outer IP"]
+    R --> V["WAN: routed by existing IP header"]
+    W --> D["IPsec peer: SA lookup, anti-replay, decrypt"]
     V --> D
-    D --> F["Policy + routing + firewall + ứng dụng"]
+    D --> F["Policy + routing + firewall + application"]
 ~~~
 
-Với **transport mode bảo vệ GRE**, IP header hiện hữu ở nhánh transport có thể chính là header được GRE tạo ra, còn gói người dùng nằm trong GRE. Đừng nhầm khái niệm **IP header hiện hữu tại thời điểm IPsec áp dụng** với địa chỉ ứng dụng luôn cố định trong mọi kiến trúc.
+For **transport mode protecting GRE**, the existing IP header on the transport branch can be the header created by GRE, with the user packet inside GRE. Do not confuse the concept of **existing IP header at the moment IPsec is applied** with fixed application addresses in every architecture.
 
-## 9. IKEv2 thiết lập bảo mật cho tunnel/transport ra sao?
+## 9. How does IKEv2 establish security for tunnel/transport?
 
-**Internet Key Exchange version 2 (IKEv2)** là giao thức thương lượng và quản lý Security Association cho IPsec: xác thực peers theo cấu hình, trao đổi khóa, chọn thuật toán/chính sách, duy trì và thay thế SA. IKEv2 không phải “tầng dữ liệu tunnel mode”; **ESP** mới xử lý phần lớn traffic dữ liệu được bảo vệ.
+**Internet Key Exchange version 2 (IKEv2)** is the protocol that negotiates and manages Security Associations for IPsec: authenticating peers per configuration, exchanging keys, selecting algorithms/policies, and maintaining/replacing SAs. IKEv2 is not "the tunnel mode data layer"; **ESP** handles most protected data traffic.
 
-Ở mức khái niệm, IKEv2 có hai đối tượng:
+Conceptually, IKEv2 involves two objects:
 
-- **IKE_SA:** Quan hệ bảo mật để bảo vệ thông điệp điều khiển IKE giữa hai peers, gồm khóa và trạng thái của IKE.
-- **CHILD_SA:** Tập SA dùng bảo vệ **luồng dữ liệu** qua IPsec (thông thường một SA mỗi chiều), gắn với transform và **Traffic Selectors (TS)**.
+- **IKE_SA:** Security association protecting IKE control messages between two peers, including IKE keys and state.
+- **CHILD_SA:** Set of SAs protecting **data flows** over IPsec (typically one SA per direction), bound to transforms and **Traffic Selectors (TS)**.
 
-### 9.1. Trình tự thương lượng khái quát
+### 9.1. High-level negotiation sequence
 
 ~~~mermaid
 sequenceDiagram
@@ -268,439 +268,439 @@ sequenceDiagram
     B->>A: IKE_SA_INIT: selected proposal, nonces, key exchange
     A->>B: IKE_AUTH: identity/authentication, CHILD_SA proposal, TS
     B->>A: IKE_AUTH: authentication, CHILD_SA result, TS
-    Note over A,B: IKE_SA và CHILD_SA theo thương lượng hợp lệ
+    Note over A,B: IKE_SA and CHILD_SA per valid negotiation
     A->>B: ESP protected data (SA A→B)
     B->>A: ESP protected data (SA B→A)
-    Note over A,B: Rekey/liveness/recovery theo khả năng và cấu hình
+    Note over A,B: Rekey/liveness/recovery per capability and config
 ~~~
 
-Sơ đồ không liệt kê mọi payload, thông điệp bổ sung, yêu cầu EAP, tình huống NAT hoặc trường hợp đàm phán thất bại. Trong IKEv2, một **IKE_SA** có thể quản lý **nhiều CHILD_SA** tùy thiết kế. **Tunnel mode thường là mặc định được thương lượng theo chuẩn IKEv2**, trong khi transport mode có cơ chế yêu cầu/đồng thuận của hai peers; không giả định một peer có thể tự ép transport mode khi peer kia không hỗ trợ.
+The diagram does not list every payload, supplemental message, EAP exchange, NAT scenario, or negotiation failure. In IKEv2, one **IKE_SA** can manage **multiple CHILD_SAs** depending on design. **Tunnel mode is typically the default negotiated under IKEv2**, whereas transport mode involves request/agreement mechanisms between both peers; do not assume one peer can force transport mode if the other does not support it.
 
-### 9.2. Những tham số cần đồng thuận
+### 9.2. Parameters requiring agreement
 
-| Tham số | Vai trò | Lỗi phổ biến |
+| Parameter | Role | Common failure |
 | --- | --- | --- |
-| Peer address/identity | Kết nối đúng đối tác, phân biệt IP giao tiếp với identity được chứng thực | Peer IP đúng nhưng certificate/ID không khớp |
-| Authentication | PSK, chứng chỉ hoặc phương thức được hỗ trợ | PSK yếu, certificate hết hạn, trust store sai |
-| IKE algorithms | Bảo vệ kênh điều khiển IKE | Hai bên không có proposal chung |
-| Key exchange group | Thương lượng bí mật phiên theo nhóm được phê duyệt | Peer chỉ hỗ trợ nhóm yếu/không tương thích |
-| ESP algorithms | Confidentiality/integrity cho data plane | Một bên yêu cầu AEAD, bên kia chỉ cấu hình transform khác |
-| **Mode** | Tunnel hay transport cho data SA | Hai bên không thống nhất mode/đóng gói |
-| Traffic selectors | Dải IP/giao thức/port thuộc CHILD_SA | Selector không giao nhau hoặc thiếu prefix |
-| Lifetime/rekey | Thời gian thay SA, tránh gián đoạn khi hết hạn | Rekey thất bại, thiết bị giữ SA cũ |
-| NAT-T/UDP encapsulation | Chuyển ESP qua NAT khi cần và được hỗ trợ | Chặn UDP 4500 hoặc NAT làm mất mapping |
-| Route/forwarding | Gửi đúng traffic vào đường IPsec | CHILD_SA UP nhưng application traffic không đi vào SA |
+| Peer address/identity | Connect to the right partner, separate transport IP from verified identity | Correct peer IP but certificate/ID mismatch |
+| Authentication | PSK, certificate, or supported method | Weak PSK, expired certificate, wrong trust store |
+| IKE algorithms | Protect the IKE control channel | No shared proposal between sides |
+| Key exchange group | Negotiate session secret using approved group | Peer supports only weak/incompatible groups |
+| ESP algorithms | Confidentiality/integrity for data plane | One side requires AEAD, other only configures another transform |
+| **Mode** | Tunnel or transport for data SA | Sides disagree on mode/encapsulation |
+| Traffic selectors | IP ranges/protocols/ports belonging to CHILD_SA | Non-overlapping selectors or missing prefixes |
+| Lifetime/rekey | SA replacement interval to avoid expiry disruption | Rekey failure, device holds stale SA |
+| NAT-T/UDP encapsulation | Carry ESP through NAT when needed and supported | UDP 4500 blocked or NAT drops mapping |
+| Route/forwarding | Send appropriate traffic into IPsec path | CHILD_SA UP yet application traffic never enters SA |
 
-**IKE authentication không chứng minh mỗi user nằm phía sau gateway đã được xác thực riêng.** Một site-to-site gateway có thể xác thực tổ chức/peer, còn quyền của host và user vẫn phải do firewall/IAM/NAC/mTLS hoặc lớp khác bảo vệ.
+**IKE authentication does not prove every user behind a gateway was individually authenticated.** A site-to-site gateway can authenticate an organization/peer, while host and user privileges must still be protected by firewall/IAM/NAC/mTLS or other layers.
 
-### 9.3. CHILD_SA rekey, liveness và tính sẵn sàng
+### 9.3. CHILD_SA rekey, liveness, and availability
 
-Rekey đổi khóa/SA theo chu kỳ hoặc chính sách. Trong giai đoạn chuyển, hai peers phải xử lý các SA cũ/mới theo protocol và giới hạn thiết bị. Nếu quản lý lifetime, retransmission, đồng hồ, peer reachability hoặc NAT mapping không đúng, có thể thấy **VPN vẫn kết nối nhưng phiên dữ liệu gián đoạn**.
+Rekeying rotates keys/SAs periodically or by policy. During transition, both peers must handle old/new SAs per protocol and device limits. If lifetime management, retransmission, clocks, peer reachability, or NAT mappings misbehave, **the VPN can appear connected while data sessions stall**.
 
-**Perfect Forward Secrecy (PFS)** thường được thảo luận ở key exchange: việc dùng trao đổi khóa tạm thời phù hợp làm giảm tác động khi lộ khóa dài hạn về sau, theo threat model và đặc tính thuật toán. Cần phân biệt khả năng bảo vệ của **IKE_SA**, việc dùng **Diffie–Hellman khi tạo/rekey CHILD_SA** và các lựa chọn cụ thể của nền tảng; không khẳng định bật một ô “PFS” luôn bảo vệ mọi loại khóa/phiên với cùng ý nghĩa.
+**Perfect Forward Secrecy (PFS)** is commonly discussed at key exchange: using appropriate ephemeral key exchanges reduces the impact of later long-term key compromise, depending on the threat model and algorithm properties. Distinguish protection of the **IKE_SA**, use of **Diffie–Hellman when creating/rekeying CHILD_SA**, and specific platform options; do not claim checking a "PFS" box always protects every key/session with identical semantics.
 
-## 10. Traffic Selectors, SPD và SAD
+## 10. Traffic Selectors, SPD, and SAD
 
-IPsec không nhất thiết xử lý mọi packet gửi đến một IPsec peer. Hệ thống có **chính sách chọn traffic** và **trạng thái SA** xác định packet nào cần bảo vệ, được phép bypass hoặc bị từ chối.
+IPsec does not necessarily process every packet sent to an IPsec peer. The system maintains **traffic selection policies** and **SA state** determining which packets need protection, may bypass, or must be discarded.
 
 ### 10.1. Security Policy Database (SPD)
 
-**SPD** mô tả xử lý traffic theo selector: gói nào cần **PROTECT** bằng IPsec, gói nào có thể **BYPASS**, gói nào phải **DISCARD**. Trong thực tế, sản phẩm có thể biểu diễn bằng các policy, object, tunnel interfaces, rule tables hoặc cấu hình khác; không phải mọi giao diện quản trị đều lộ SPD đúng tên.
+**SPD** defines packet handling by selector: which packets to **PROTECT** with IPsec, which may **BYPASS**, and which to **DISCARD**. In practice, products may represent this via policies, objects, tunnel interfaces, rule tables, or other configurations; not every admin interface exposes SPD by exact name.
 
 ~~~text
-Ví dụ chính sách logic cho site-to-site:
+Example logical policy for site-to-site:
 
-Nguồn nội bộ 10.10.10.0/24  → đích 10.20.20.0/24:
-  PROTECT qua IPsec tunnel đã được phê duyệt
+Internal source 10.10.10.0/24  → dest 10.20.20.0/24:
+  PROTECT via approved IPsec tunnel
 
-Nguồn guest 10.10.90.0/24  → đích 10.20.20.0/24:
-  DISCARD / DENY theo phân đoạn
+Guest source 10.10.90.0/24     → dest 10.20.20.0/24:
+  DISCARD / DENY per segmentation
 
-Traffic Internet khác:
-  Áp dụng policy internet egress riêng; không tự đi vào VPN
+Other Internet traffic:
+  Apply separate internet egress policy; do not enter VPN automatically
 ~~~
 
 ### 10.2. Security Association Database (SAD)
 
-**SAD** chứa thông tin phục vụ xử lý SA, như **SPI, thuật toán, khóa, sequence/anti-replay, lifetime và endpoint/mode** theo mô hình cụ thể. Khi nhận ESP, peer phải tìm đúng SA trước khi kiểm tra xác thực và giải mã.
+**SAD** holds state for processing SAs, such as **SPI, algorithms, keys, sequence/anti-replay, lifetime, and endpoints/mode** per the specific model. Upon receiving ESP, the peer must look up the right SA before verifying authentication and decrypting.
 
-### 10.3. Traffic Selectors (TSi, TSr) trong IKEv2
+### 10.3. Traffic Selectors (TSi, TSr) in IKEv2
 
-**Traffic Selectors** giới hạn những traffic được chấp nhận qua một CHILD_SA, ví dụ subnet nguồn/đích, protocol và khoảng port phù hợp. Cần xem **hướng của từng peer**: một selector “local subnet” của gateway A là “remote subnet” tương ứng ở gateway B.
+**Traffic Selectors** constrain traffic accepted across a CHILD_SA, such as source/destination prefixes/ranges, protocol, and port ranges where applicable. Pay attention to **each peer's perspective**: gateway A's "local subnet" selector is gateway B's corresponding "remote subnet".
 
 | Gateway A | Gateway B |
 | --- | --- |
 | Local: 10.10.10.0/24 | Remote: 10.10.10.0/24 |
 | Remote: 10.20.20.0/24 | Local: 10.20.20.0/24 |
-| Chỉ bảo vệ vùng cần thiết | Chấp nhận vùng tương ứng theo quyền |
+| Protect only required scope | Accept corresponding scope per privilege |
 
-Hai phía có thể **thu hẹp (narrow)** traffic selectors theo quy tắc IKEv2 và chính sách được hỗ trợ. Đừng suy từ “IPsec SA established” rằng mọi subnet bạn muốn đã nằm trong CHILD_SA; phải xem **TS thực tế đã thương lượng** và counters theo traffic.
+Both sides can **narrow** traffic selectors per IKEv2 rules and supported policies. Do not deduce from "IPsec SA established" that every subnet you want is in the CHILD_SA; inspect the **actually negotiated TS** and traffic counters.
 
-### 10.4. Traffic selectors khác firewall authorization
+### 10.4. Traffic selectors differ from firewall authorization
 
-**TS nói traffic nào thuộc SA**, không tự thay thế kiểm soát ứng dụng và phân đoạn. Nếu TS là **0.0.0.0/0** ở một tunnel interface, không có nghĩa mọi host ở phía xa được quyền đến mọi DB. **Route, firewall policy, identity, security group, NAT và dịch vụ đích** vẫn quyết định quyền truy cập.
+**TS defines which traffic belongs to an SA**; it does not replace application control and segmentation. If TS is **0.0.0.0/0** on a tunnel interface, that does not mean every remote host has permission to reach every DB. **Routes, firewall policies, identity, security groups, NAT, and target services** still govern access permissions.
 
-## 11. Site-to-site VPN: đi từ LAN A đến LAN B
+## 11. Site-to-site VPN: going from LAN A to LAN B
 
-### 11.1. Sơ đồ khái quát
+### 11.1. High-level diagram
 
 ~~~mermaid
 flowchart LR
     L["LAN A 10.10.10.0/24"] --> A["Gateway A"]
-    A ==>|"IKEv2 + ESP tunnel mode qua WAN"| B["Gateway B"]
+    A ==>|"IKEv2 + ESP tunnel mode over WAN"| B["Gateway B"]
     B --> R["LAN B 10.20.20.0/24"]
 ~~~
 
-Đối với site-to-site, **gateway A và B là IPsec endpoints**, còn host nội bộ chỉ gửi packet như bình thường tới default gateway/routing domain. Điều đó làm **tunnel mode** phù hợp: inner header chứa địa chỉ host A/B, outer header chứa địa chỉ hai gateway.
+For site-to-site, **gateways A and B are the IPsec endpoints**, while internal hosts simply send packets normally to their default gateway/routing domain. That makes **tunnel mode** appropriate: inner headers carry host A/B addresses, outer headers carry the two gateway addresses.
 
-### 11.2. Đường dữ liệu theo từng bước
+### 11.2. Step-by-step data path
 
-1. Host A phát gói từ 10.10.10.20 tới 10.20.20.30.
-2. Routing ở site A đưa gói tới gateway có policy/route cho site B.
-3. Gateway A kiểm tra vùng nguồn/đích, route/selector và firewall policy.
-4. Gói inner được mã hóa, xác thực thành **ESP tunnel**, outer source/destination là địa chỉ gateway theo thiết kế.
-5. Mạng WAN chuyển packet theo outer IP; trên WAN người quan sát không thấy inner IP khi ESP mã hóa đúng.
-6. Gateway B kiểm tra SA, anti-replay, giải mã, đối chiếu inbound policy và route inner packet vào LAN B.
-7. Server B trả lời tới host A theo route phù hợp; gateway B mã hóa bằng **SA chiều B→A**.
-8. Host A nhận được response nếu **return route, security policies, NAT, MTU và các ứng dụng** đều hợp lệ.
+1. Host A sends a packet from 10.10.10.20 to 10.20.20.30.
+2. Routing at Site A directs the packet to the gateway with the policy/route for Site B.
+3. Gateway A checks source/destination zones, routes/selectors, and firewall policy.
+4. The inner packet is encrypted and authenticated as **ESP tunnel**, with outer source/destination set to gateway addresses by design.
+5. The WAN forwards the packet by outer IP; WAN observers cannot see inner IPs when ESP encrypts properly.
+6. Gateway B checks SA, anti-replay, decrypts, validates inbound policy, and routes the inner packet into LAN B.
+7. Server B replies to Host A via the appropriate route; Gateway B encrypts using the **B→A direction SA**.
+8. Host A receives the response if **return routes, security policies, NAT, MTU, and applications** are all valid.
 
-**Đường về là bắt buộc:** Tunnel A→B có ESP packet ra và counter tăng chưa bảo đảm return path B→A đã hoạt động. Khi phân đoạn, site B cần cho phép đúng lưu lượng và chặn những luồng không có quyền, không đơn giản “ALLOW entire subnet because VPN peer is trusted”.
+**The return path is mandatory:** Tunnel A→B having outbound ESP packets and rising counters does not guarantee the B→A return path works. With segmentation, Site B must allow legitimate flows and block unauthorized ones rather than simply doing "ALLOW entire subnet because VPN peer is trusted".
 
-### 11.3. Policy-based VPN và route-based VPN
+### 11.3. Policy-based VPN and route-based VPN
 
-Đây là **cách lựa chọn/đưa traffic qua IPsec**, không phải hai tên khác của tunnel mode/transport mode.
+These are **methods of selecting/directing traffic into IPsec**, not alternate names for tunnel mode/transport mode.
 
-| Mô hình | Đặc điểm khái quát | Cần kiểm tra |
+| Model | Overview | What to check |
 | --- | --- | --- |
-| **Policy-based** | Chính sách/selector xác định luồng nào cần IPsec | Sự tương thích local/remote selectors, NAT exemption, thay subnet |
-| **Route-based** | Dùng virtual tunnel interface (VTI/XFRM interface hoặc tương đương) và route đưa traffic đến interface | Route/VRF, firewall zone, TS thực tế và interface state |
-| **Dynamic route over tunnel** | BGP/OSPF hoặc cơ chế tương tự chạy qua/nhờ tunnel phù hợp | Reachability peers, keepalive, route filtering và loop prevention |
+| **Policy-based** | Policies/selectors define which flows require IPsec | Local/remote selector compatibility, NAT exemption, subnet changes |
+| **Route-based** | Uses a virtual tunnel interface (VTI/XFRM interface or equivalent) and routing directs traffic to the interface | Routes/VRFs, firewall zones, actual TS, and interface state |
+| **Dynamic routing over tunnel** | BGP/OSPF or similar mechanism runs over/via a compatible tunnel | Peer reachability, keepalives, route filtering, and loop prevention |
 
-Một route-based VPN vẫn dùng **IPsec SA và traffic selectors**; tùy giải pháp, TS có thể rộng để routing/zone policy quyết định luồng đi qua. Không nói “route-based tự động bảo mật hơn policy-based”, cũng không đồng nhất tunnel interface với encryption nếu SA chưa sẵn sàng.
+A route-based VPN still uses **IPsec SAs and traffic selectors**; depending on the solution, TS may be broad so routing/zone policies decide which flows pass. Do not say "route-based is automatically more secure than policy-based", nor equate a tunnel interface with encryption if no SA is active.
 
-## 12. Remote-access VPN: laptop, thiết bị di động và virtual IP
+## 12. Remote-access VPN: laptops, mobile devices, and virtual IPs
 
-Trong **remote-access IPsec**, client thường là một **IPsec endpoint** và security gateway của tổ chức là endpoint còn lại. Với **tunnel mode**, client có thể được cấp một **inner/virtual IP** hoặc các cấu hình tuyến để truy cập các ứng dụng nội bộ theo quyền.
+In **remote-access IPsec**, the client is usually one **IPsec endpoint** and the organization's security gateway is the other. With **tunnel mode**, the client may be assigned an **inner/virtual IP** or route configurations to access authorized internal applications.
 
 ~~~mermaid
 flowchart LR
-    U["Remote client | outer IP: mạng nhà/4G"] -->|"IKEv2 auth + ESP tunnel"| G["Corporate VPN gateway"]
-    G --> APP["Ứng dụng nội bộ"]
-    G -. "Firewall/Identity policy" .-> DB["Dữ liệu/zone nhạy cảm"]
+    U["Remote client | outer IP: home/4G network"] -->|"IKEv2 auth + ESP tunnel"| G["Corporate VPN gateway"]
+    G --> APP["Internal applications"]
+    G -. "Firewall/Identity policy" .-> DB["Sensitive data/zones"]
 ~~~
 
-### 12.1. Đừng đồng nhất địa chỉ bên ngoài và bên trong
+### 12.1. Do not equate external and internal addresses
 
 ~~~text
-Client ngoài Internet (outer):
-  Public IP do ISP/NAT cấp: 198.51.100.55
+Client on external Internet (outer):
+  Public IP from ISP/NAT:  198.51.100.55
   Gateway public IP:       203.0.113.10
 
-Địa chỉ logic bên trong VPN (một ví dụ):
+Logical address inside VPN (example):
   Assigned inner IP:       10.50.10.25
   Internal application:    10.20.20.30:443
 
-Trên WAN sau khi tạo tunnel:
+On WAN after tunnel creation:
   [ IP-outer 198.51.100.55 → 203.0.113.10 ]
-  [ UDP/NAT-T nếu có ][ ESP ]
+  [ UDP/NAT-T if applicable ][ ESP ]
   { inner IP 10.50.10.25 → 10.20.20.30, TCP 443 ... }
 ~~~
 
-Nếu client sau NAT, public IP ghi trên ví dụ có thể là địa chỉ NAT nhìn thấy bởi gateway, không nhất thiết là IP được gán cho NIC client. Các địa chỉ đều dành cho minh họa.
+If the client sits behind NAT, the public IP in the example is the NAT address observed by the gateway, not necessarily the IP bound to the client NIC. All addresses are for illustration.
 
-### 12.2. Full tunnel và split tunnel
+### 12.2. Full tunnel and split tunnel
 
-| Cấu hình | Mô tả | Lợi ích/rủi ro |
+| Configuration | Description | Benefits/risks |
 | --- | --- | --- |
-| **Full tunnel** | Traffic thuộc phạm vi cấu hình (thường gồm Internet egress) được đưa qua corporate VPN | Kiểm soát egress tập trung nhưng tăng tải gateway, độ trễ và nguy cơ phụ thuộc VPN |
-| **Split tunnel** | Chỉ một số dải/dịch vụ thuộc VPN, traffic Internet khác có thể đi trực tiếp | Giảm tải gateway nhưng cần chính sách endpoint, DNS, EDR, firewall và chống rò rỉ rõ ràng |
+| **Full tunnel** | Traffic within configured scope (often including Internet egress) is sent via corporate VPN | Centralized egress control, but increases gateway load, latency, and VPN dependency risk |
+| **Split tunnel** | Only certain ranges/services use VPN; other Internet traffic goes direct | Reduces gateway load, but requires clear endpoint, DNS, EDR, firewall, and anti-leak policies |
 
-**Full/split tunnel không phải một IPsec mode thứ ba.** Đây là chính sách **định tuyến và lưu lượng nào đi vào VPN**; cả hai thường dùng ESP tunnel mode. Bên cạnh IPv4 phải xem cả **IPv6, DNS split-horizon, proxy settings, application routes và nội dung không được phép bypass**.
+**Full/split tunnel is not a third IPsec mode.** It is a **routing policy deciding which traffic enters the VPN**; both normally use ESP tunnel mode. Alongside IPv4, verify **IPv6, split-horizon DNS, proxy settings, application routes, and forbidden bypasses**.
 
-### 12.3. Xác thực client và thiết bị
+### 12.3. Client and device authentication
 
-IKEv2 có thể kết hợp chứng chỉ, phương pháp xác thực được hỗ trợ và **EAP** trong những kiến trúc remote-access; một hệ thống có thể gắn thêm **MFA, device posture, certificate lifecycle, nhóm quyền và session timeout**. Phải xét **phương thức EAP cụ thể**, nền tảng client, xác thực gateway và giới hạn triển khai.
+IKEv2 can combine certificates, supported auth methods, and **EAP** in remote-access architectures; a system may add **MFA, device posture, certificate lifecycle, permission groups, and session timeouts**. Check the **specific EAP method**, client platform, gateway verification, and deployment constraints.
 
-**Mã hóa tunnel không thay thế user authorization.** Một client được kết nối VPN vẫn có thể chỉ được phép tới một nhóm ứng dụng, không được đi tới DB hoặc quản trị mạng. Firewall phía sau gateway nên kiểm soát **identity, subnet, ứng dụng và logging**, không tự tin tưởng toàn bộ VPN pool.
+**Tunnel encryption does not replace user authorization.** A connected VPN client may still be restricted to one set of apps and barred from DBs or network management. Firewalls behind the gateway should enforce **identity, subnet, application, and logging**, rather than trusting the entire VPN pool.
 
-## 13. NAT traversal (NAT-T) và cổng/giao thức cần lưu ý
+## 13. NAT traversal (NAT-T) and ports/protocols to note
 
-ESP nguyên thủy thường được mang trực tiếp bằng **IP protocol number 50**. ESP không dùng **TCP/UDP port** trong cách mang native đó. IKE thường dùng **UDP 500** để thương lượng; khi phát hiện NAT hoặc cần encapsulation được hỗ trợ, **NAT Traversal (NAT-T)** thường dùng **UDP 4500** cho ESP-over-UDP và các thông điệp IKE liên quan.
+Native ESP is typically carried directly as **IP protocol number 50**. ESP uses **no TCP/UDP ports** in that native transport. IKE typically uses **UDP 500** for negotiation; when NAT is detected or supported encapsulation is required, **NAT Traversal (NAT-T)** commonly uses **UDP 4500** for ESP-over-UDP and related IKE messages.
 
-| Thành phần trên đường mạng | Dấu hiệu thường gặp | Ghi chú |
+| Network component | Common signature | Notes |
 | --- | --- | --- |
-| IKEv2 ban đầu | UDP **500** | Thương lượng và phát hiện NAT theo quy trình |
-| IKE qua NAT-T | UDP **4500** | Phân biệt thông điệp IKE với ESP encapsulated ở cổng này |
-| ESP native | **IP protocol 50** | Không phải TCP/50 hoặc UDP/50 |
-| ESP over UDP (NAT-T) | **UDP 4500** | Thêm UDP header; bảo vệ ESP payload theo SA |
-| AH native | **IP protocol 51** | Không có NAT traversal phổ biến tương đương |
+| Initial IKEv2 | UDP **500** | Negotiation and NAT detection per workflow |
+| IKE over NAT-T | UDP **4500** | Distinguishes IKE messages from encapsulated ESP on this port |
+| Native ESP | **IP protocol 50** | Not TCP/50 or UDP/50 |
+| ESP over UDP (NAT-T) | **UDP 4500** | Adds UDP header; protects ESP payload per SA |
+| Native AH | **IP protocol 51** | No equivalent widespread NAT traversal |
 
-### 13.1. Packet dạng NAT-T
+### 13.1. NAT-T packet format
 
 ~~~text
-Tunnel mode không NAT-T:
+Tunnel mode without NAT-T:
   [ Outer IP ][ ESP hdr ][ encrypted inner packet ][ ESP tag ]
 
-Tunnel mode có NAT-T:
+Tunnel mode with NAT-T:
   [ Outer IP ][ UDP 4500 ][ ESP hdr ]
   [ encrypted inner packet ][ ESP tag ]
 ~~~
 
-Trong UDP 4500, **IKE message** và **UDP-encapsulated ESP** có cách phân biệt theo định dạng quy định; IKE có **Non-ESP Marker** theo chuẩn, còn ESP encapsulation bắt đầu từ ESP header phù hợp. **Không suy mọi packet UDP 4500 đều là payload ESP data**.
+On UDP 4500, **IKE messages** and **UDP-encapsulated ESP** are distinguished by standard framing; IKE carries a **Non-ESP Marker** per standard, while ESP encapsulation starts directly with the ESP header. **Do not assume every UDP 4500 packet is ESP data payload**.
 
-### 13.2. NAT-T không phải thay thế tunnel mode
+### 13.2. NAT-T does not replace tunnel mode
 
-**NAT-T là lớp đóng gói ESP qua UDP để đi qua NAT/firewall**, không phải một mode thứ ba. Nó có thể xuất hiện với cấu hình IPsec phù hợp; hỗ trợ/giới hạn **transport mode qua NAT** phải được xác minh trên hai đầu vì liên quan địa chỉ/port/checksum và điều kiện triển khai.
+**NAT-T is a layer encapsulating ESP over UDP to traverse NAT/firewalls**, not a third mode. It can appear with appropriate IPsec configurations; support/limitations of **transport mode across NAT** must be verified on both ends due to address/port/checksum interactions and implementation constraints.
 
-### 13.3. Các lỗi NAT-T thường gặp
+### 13.3. Common NAT-T errors
 
-- Peer đến được UDP 500 nhưng **UDP 4500 bị chặn**, khiến IKE có thể bắt đầu mà data SA không truyền traffic như mong đợi.
-- NAT mapping **hết hạn** hoặc thay đổi mạng Wi-Fi/4G làm gián đoạn kết nối.
-- Nhiều client sau cùng NAT, cần **session mapping** đúng cho các peer.
-- MTU/fragmentation tăng do thêm UDP header, outer IP và ESP overhead.
-- Nơi kiểm soát chỉ cho phép ESP native (protocol 50) nhưng quên NAT-T hoặc ngược lại.
-- VPN gateway nhận outer source IP đã NAT, gây sai **peer identity policy** nếu hệ thống nhầm IP nguồn với identity được chứng thực.
+- Peers reach UDP 500 but **UDP 4500 is blocked**, allowing IKE to start while data SAs fail to pass expected traffic.
+- NAT mappings **expire** or Wi-Fi/4G network switches disrupt the connection.
+- Multiple clients behind the same NAT requiring proper **session mapping** per peer.
+- Higher MTU/fragmentation pressure from added UDP header, outer IP, and ESP overhead.
+- Controls allow native ESP (protocol 50) but forget NAT-T, or vice versa.
+- VPN gateway observes a NATed outer source IP, breaking **peer identity policy** if the system confuses source IP with verified identity.
 
-Giải pháp không phải mở toàn bộ inbound traffic: chỉ cấu hình những port/protocol và peers cần thiết, giới hạn quyền truy cập, bảo vệ control plane, kiểm tra logs ở cả hai phía và duy trì thông tin NAT-T/keepalive theo chuẩn/nền tảng.
+The fix is not opening all inbound traffic: configure only required ports/protocols and peers, limit access, protect the control plane, inspect logs on both sides, and maintain NAT-T/keepalive per standard/platform.
 
-## 14. MTU, MSS, fragmentation và chi phí đóng gói
+## 14. MTU, MSS, fragmentation, and encapsulation overhead
 
-Mọi lớp encapsulation tiêu thụ một phần **Maximum Transmission Unit (MTU)** trên đường WAN. Nếu một inner packet gần bằng MTU gốc rồi thêm outer IP, ESP header, IV/nonce, tag, padding và có thể UDP NAT-T, packet ngoài có thể **vượt Path MTU (PMTU)**.
+Every encapsulation layer consumes part of the WAN path's **Maximum Transmission Unit (MTU)**. If an inner packet is near the original MTU and adds outer IP, ESP header, IV/nonce, tag, padding, and potentially UDP NAT-T, the outer packet may **exceed Path MTU (PMTU)**.
 
-### 14.1. Overhead phụ thuộc cấu hình
+### 14.1. Overhead varies with configuration
 
-| Thành phần | Chi phí minh họa | Điều kiện |
+| Component | Illustrative cost | Condition |
 | --- | --- | --- |
-| Outer IPv4 header không options | **20 bytes** | Chỉ trong tunnel với outer IPv4 |
-| Outer IPv6 header cơ bản | **40 bytes** | Chỉ trong tunnel với outer IPv6; extension headers có thể thêm |
-| UDP header cho NAT-T | **8 bytes** | Khi ESP encapsulated over UDP |
-| ESP header SPI + sequence number | **8 bytes** | ESP theo cấu trúc cơ bản |
-| ESP trailer/padding/tag | **Thay đổi** | Theo transform, IV, block alignment, thuật toán, ESN |
-| Inner IP header | **20 bytes IPv4 cơ bản** hoặc **40 bytes IPv6 cơ bản** | Được bảo vệ trong tunnel mode; có sẵn từ gói gốc |
+| Outer IPv4 header without options | **20 bytes** | Only in tunnel with outer IPv4 |
+| Basic outer IPv6 header | **40 bytes** | Only in tunnel with outer IPv6; extension headers may add more |
+| UDP header for NAT-T | **8 bytes** | When ESP is encapsulated over UDP |
+| ESP header SPI + sequence number | **8 bytes** | Basic ESP header structure |
+| ESP trailer/padding/tag | **Variable** | Depends on transform, IV, block alignment, algorithm, ESN |
+| Inner IP header | **20 bytes basic IPv4** or **40 bytes basic IPv6** | Protected in tunnel mode; present from original packet |
 
-**Không suy ra một con số overhead cố định cho mọi VPN.** Ví dụ AES-GCM và AES-CBC/HMAC có cấu trúc IV/nonce, padding/tag khác nhau; GRE over ESP transport lại có overhead GRE đã được thêm trước.
+**Do not deduce a single fixed overhead figure for all VPNs.** For example, AES-GCM and AES-CBC/HMAC differ in IV/nonce and padding/tag structure; GRE over ESP transport already carries pre-added GRE overhead.
 
-### 14.2. Ví dụ tính sức chứa khái quát
+### 14.2. Conceptual capacity calculation example
 
 ~~~text
-PMTU của đường ngoài:            1500 bytes
-Outer IPv4 (tunnel):              20 bytes
-UDP NAT-T (nếu có):                8 bytes
-ESP fixed header:                  8 bytes
-IV/nonce, padding, trailer, tag:  thay đổi theo thuật toán
+Outer path PMTU:                  1500 bytes
+Outer IPv4 (tunnel):                20 bytes
+UDP NAT-T (if present):              8 bytes
+ESP fixed header:                    8 bytes
+IV/nonce, padding, trailer, tag:   varies by algorithm
 --------------------------------------------------------
-Sức chứa cho inner IP packet
-  < 1500 - 20 - 8 - 8  (vì còn cryptographic overhead)
+Capacity for inner IP packet
+  < 1500 - 20 - 8 - 8  (due to remaining cryptographic overhead)
 ~~~
 
-Khi transport mode không cần thêm outer IP header riêng, overhead có thể thấp hơn; nhưng gói trên mạng vẫn cần vừa PMTU. **MSS clamping** chỉ điều chỉnh MSS TCP ở những vị trí phù hợp; không tự giải quyết mọi vấn đề của **UDP, ICMP, IPv6 PMTUD, tunnel lồng nhau hoặc ứng dụng gửi datagram lớn**.
+When transport mode avoids adding a dedicated outer IP header, overhead can be lower; packets on the wire must still fit within PMTU. **MSS clamping** adjusts TCP MSS only at suitable points; it does not automatically solve issues with **UDP, ICMP, IPv6 PMTUD, nested tunnels, or applications sending large datagrams**.
 
-### 14.3. Triệu chứng MTU/PMTUD bị lỗi
+### 14.3. Broken MTU/PMTUD symptoms
 
-Một số request nhỏ qua VPN thành công nhưng tải dữ liệu lớn bị treo. Có thể do ICMP cần cho PMTUD bị chặn, gateway tạo packet lớn hơn PMTU, fragment bị loại hoặc offload/tunnel path xử lý không nhất quán.
+Small requests over VPN succeed while large data transfers hang. Causes can include blocked ICMP needed for PMTUD, the gateway generating packets exceeding PMTU, dropped fragments, or inconsistent offload/tunnel path handling.
 
-Quy trình chẩn đoán an toàn:
+Safe diagnostic workflow:
 
-1. Xác định **outer link PMTU**, địa chỉ outer IPv4/IPv6, NAT-T và ESP transform.
-2. Kiểm tra packet size khi gửi và nhận, các counters **fragmentation/PMTU/ICMP** tại thiết bị có quyền quan sát.
-3. Xem **TCP MSS** của các flow bị ảnh hưởng, so với những luồng đang hoạt động.
-4. Thử có kiểm soát trong lab/staging với kích thước gói khác nhau; không dùng traffic flood.
-5. Điều chỉnh MTU/MSS hoặc đường truyền **theo tài liệu thiết bị**, kiểm tra ứng dụng và lưu lượng UDP/IPv6 sau thay đổi.
+1. Determine **outer link PMTU**, outer IPv4/IPv6 addressing, NAT-T, and ESP transform.
+2. Check packet sizes sent and received, along with **fragmentation/PMTU/ICMP** counters on observable devices.
+3. Inspect **TCP MSS** of affected flows compared to working flows.
+4. Perform controlled tests in lab/staging with varying packet sizes; do not use traffic floods.
+5. Adjust MTU/MSS or path settings **per device documentation**, and verify apps and UDP/IPv6 traffic after changes.
 
-**Nguyên tắc:** Không vô hiệu hóa mọi ICMP một cách máy móc; một số thông điệp ICMP/ICMPv6 cần thiết cho PMTUD và vận hành IP.
+**Principle:** Do not blindly disable all ICMP; specific ICMP/ICMPv6 messages are essential for PMTUD and IP operation.
 
-## 15. Anti-replay, khóa, identity và những giới hạn bảo mật
+## 15. Anti-replay, keys, identity, and security boundaries
 
-### 15.1. Anti-replay hoạt động ra sao?
+### 15.1. How does anti-replay work?
 
-ESP dùng **sequence number** để bên nhận phát hiện những packet đã xuất hiện hoặc nằm quá xa phía sau cửa sổ chấp nhận, tùy cơ chế và thiết lập. Điều này giúp giảm **replay** với gói thuộc SA.
+ESP uses a **sequence number** so the receiver can detect packets that already arrived or fall too far behind the acceptance window, depending on mechanism and settings. This helps mitigate **replay** of SA packets.
 
 ~~~text
-Ví dụ minh họa (không phải thuật toán đầy đủ):
-  Receive seq=100: accept nếu integrity/SA hợp lệ
-  Receive seq=101: accept nếu integrity/SA hợp lệ
-  Receive seq=100 lần nữa: có thể bị drop vì duplicate
+Illustrative example (not full algorithm):
+  Receive seq=100: accept if integrity/SA valid
+  Receive seq=101: accept if integrity/SA valid
+  Receive seq=100 again: may be dropped as duplicate
 
-Thứ tự đường WAN:
-  Packet có thể đến không theo thứ tự.
-  Anti-replay phải xem xét cửa sổ, không đơn thuần
-  yêu cầu sequence tăng liên tục từng gói.
+WAN ordering:
+  Packets may arrive out of order.
+  Anti-replay must use a sliding window, rather than
+  simply requiring strictly consecutive sequence increments.
 ~~~
 
-**Extended Sequence Numbers (ESN)** và độ lớn cửa sổ anti-replay tùy hỗ trợ và thương lượng. Khi routing asymmetry, load balancing hoặc failover làm **đảo thứ tự đáng kể**, gói hợp lệ có thể bị loại nếu vượt cửa sổ; cần chẩn đoán counter và thiết kế đường đi, không tắt anti-replay tùy tiện.
+**Extended Sequence Numbers (ESN)** and anti-replay window size depend on support and negotiation. When routing asymmetry, load balancing, or failover causes **significant reordering**, legitimate packets outside the window may be dropped; diagnose counters and path design instead of disabling anti-replay arbitrarily.
 
-### 15.2. Integrity không đồng nghĩa peer an toàn tuyệt đối
+### 15.2. Integrity does not mean the peer is completely safe
 
-ESP có thể xác nhận gói thuộc **SA và khóa hợp lệ**, nhưng:
+ESP can verify that a packet belongs to a **valid SA and key**, but:
 
-- Không kiểm tra server/web application không có lỗ hổng.
-- Không chứng minh mọi user/host phía sau gateway đáng tin.
-- Không bảo vệ data khi đã giải mã tại endpoint khỏi phần mềm độc hại trên endpoint.
-- Không ngăn người quan sát phân tích **traffic pattern, gateway addresses và thời gian**.
-- Không tự bảo vệ DNS resolution ngoài tunnel, routing bypass, chính sách split tunnel hoặc quản trị khóa yếu.
+- It does not verify that a server/web application has no vulnerabilities.
+- It does not prove every user/host behind the gateway is trustworthy.
+- It does not protect decrypted data at the endpoint from malware on that endpoint.
+- It does not prevent observers from analyzing **traffic patterns, gateway addresses, and timing**.
+- It does not automatically protect out-of-tunnel DNS resolution, routing bypasses, split tunnel policies, or weak key management.
 
-### 15.3. Khuyến nghị quản trị khóa
+### 15.3. Key management recommendations
 
-- Dùng **IKEv2** và bộ thuật toán mạnh được chính sách tổ chức, chuẩn áp dụng và hai bên hỗ trợ.
-- Quản lý **certificate trust chain**, peer identity, expiration, revocation và account/secret lifecycle.
-- Với PSK, dùng bí mật mạnh, cấp quyền tối thiểu, tránh chia sẻ cho quá nhiều peers; cân nhắc chứng chỉ khi thích hợp.
-- Ghi nhận **rekey failure, authentication failure, SA lifetime** và liveness; không bật các transform cũ/yếu chỉ để “hết lỗi negotiation” mà không đánh giá.
-- Nếu cần lưu lượng dữ liệu nhạy cảm, áp dụng **TLS/mTLS và kiểm soát ứng dụng** bổ sung theo threat model dù đã có IPsec tunnel.
+- Use **IKEv2** and strong algorithm suites approved by organizational policy, applicable standards, and supported on both sides.
+- Manage **certificate trust chains**, peer identities, expiration, revocation, and account/secret lifecycles.
+- With PSKs, use strong random secrets with least privilege and avoid sharing across too many peers; consider certificates where appropriate.
+- Log **rekey failures, authentication failures, SA lifetimes**, and liveness; do not enable legacy/weak transforms just to "stop negotiation errors" without evaluation.
+- For sensitive traffic, apply **TLS/mTLS and application controls** additionally per threat model even over an IPsec tunnel.
 
-## 16. Packet capture và điều gì có thể kết luận?
+## 16. Packet capture and what can be concluded?
 
-Tùy vị trí capture, người phân tích có thể quan sát:
+Depending on capture location, an analyst can observe:
 
-| Điểm capture | Trong tunnel mode | Trong transport mode |
+| Capture point | In tunnel mode | In transport mode |
 | --- | --- | --- |
-| **Trước IPsec encryption** tại bên gửi | Inner IP, TCP/UDP và ứng dụng theo trạng thái mã hóa riêng | Original IP header và upper-layer data |
-| **Trên WAN** | Outer IP, ESP SPI/sequence, length/timing, NAT-T nếu có | IP header hiện hữu, ESP SPI/sequence, length/timing |
-| **Sau IPsec decryption** tại bên nhận | Inner IP, protocol và ứng dụng sau IPsec | Payload upper-layer đã được giải mã |
-| **Trong endpoint/browser sau TLS** | Có thể xem dữ liệu ứng dụng theo quyền và điểm quan sát | Tương tự |
+| **Before IPsec encryption** at sender | Inner IP, TCP/UDP, and application per its own encryption state | Original IP header and upper-layer data |
+| **On WAN** | Outer IP, ESP SPI/sequence, length/timing, NAT-T if used | Existing IP header, ESP SPI/sequence, length/timing |
+| **After IPsec decryption** at receiver | Inner IP, protocol, and application after IPsec | Decrypted upper-layer payload |
+| **Inside endpoint/browser after TLS** | Can see application data per privilege and observation point | Same |
 
-### 16.1. Các lệnh quan sát *read-only* trên Linux
+### 16.1. *Read-only* observation commands on Linux
 
-Đây là lệnh **minh họa để học**, chỉ dùng với thiết bị/mạng thuộc quyền quản lý; không cần thực thi để hiểu bài.
+These are **illustrative learning commands**, solely for devices/networks you are authorized to manage; executing them is not required to understand the lesson.
 
 ~~~sh
-# Xem policy và state xfrm từ kernel Linux (khi có quyền phù hợp)
+# View xfrm policies and state from the Linux kernel (with proper privilege)
 ip xfrm policy
 ip xfrm state
 
-# Xem route và policy-based routing của host
+# View host routes and policy-based routing
 ip route show
 ip rule show
 
-# Xem địa chỉ và interface
+# View addresses and interfaces
 ip -br addr
 ~~~
 
-**Lưu ý bảo mật đặc biệt:** Output của **ip xfrm state** trên một số hệ thống có thể **hiển thị thuật toán và vật liệu khóa bí mật**. Vì vậy, dù lệnh chỉ đọc, **không chụp màn hình, dán raw output hay xuất log toàn phần** vào ticket/chat không được bảo vệ. Tốt hơn là xem **trạng thái đã được che khóa** thông qua cơ chế quản trị an toàn của sản phẩm. Không chạy lệnh trên hệ thống không được cấp quyền.
+**Special security note:** Output of **ip xfrm state** on some systems can **display algorithms and secret key material**. Therefore, even though it is a read-only command, **never screenshot, paste raw output, or export full logs** into unprotected tickets/chats. Prefer viewing **key-redacted status** through the product's secure admin interface. Never run commands on unauthorized systems.
 
-### 16.2. Wireshark và IPsec
+### 16.2. Wireshark and IPsec
 
-Khi capture chỉ có ESP đã mã hóa, Wireshark thường không tự khôi phục nội dung inner packet nếu không có **khóa SA và cấu hình giải mã hợp lệ**. Không thu thập hay chia sẻ khóa của VPN Production chỉ để minh họa bài học. Trong lab riêng có thể tạo hai peers và kiểm tra sự khác biệt giữa outer IP, ESP, UDP NAT-T và inner packet **trên dữ liệu được phép**.
+When a capture contains only encrypted ESP, Wireshark normally cannot recover inner packet contents without **valid SA keys and decryption configuration**. Do not collect or share Production VPN keys just to illustrate a lesson. In a private lab you can create two peers and examine the difference between outer IP, ESP, UDP NAT-T, and inner packets **on authorized data**.
 
-**Một VPN “Connected” trên UI chưa đủ:** Cần kiểm tra IKE_SA/CHILD_SA, traffic selectors, route vào tunnel, packet/byte counters hai chiều, NAT policy, firewall rules và ứng dụng thực sự hoạt động.
+**A "Connected" VPN in the UI is not enough:** Inspect IKE_SA/CHILD_SA, traffic selectors, tunnel routes, bidirectional packet/byte counters, NAT policies, firewall rules, and actual application behavior.
 
-## 17. Chọn mode theo trust boundary và mô hình hóa mối đe dọa
+## 17. Choosing mode by trust boundary and threat modeling
 
-Trước khi chọn mode, hãy trả lời **cần bảo vệ dữ liệu trên đoạn nào, khỏi ai, và ai phải đọc được IP header nào để định tuyến**. Việc dùng tunnel mode thay transport mode không tự bảo đảm toàn bộ kiến trúc mạng an toàn.
+Before selecting a mode, answer **which segment needs data protection, against whom, and who must read which IP header to route**. Using tunnel mode instead of transport mode does not inherently make the entire network architecture secure.
 
-### 17.1. Xác định các vùng tin cậy
+### 17.1. Identifying trust zones
 
 ~~~mermaid
 flowchart LR
-    A["Endpoint nội bộ Site A"] --> G1["Gateway A"]
-    G1 ==>|"ESP tunnel mode: WAN không tin cậy"| G2["Gateway B"]
-    G2 --> B["Endpoint nội bộ Site B"]
+    A["Internal Endpoint Site A"] --> G1["Gateway A"]
+    G1 ==>|"ESP tunnel mode: untrusted WAN"| G2["Gateway B"]
+    G2 --> B["Internal Endpoint Site B"]
     G1 -. "Policy / logging" .-> FW1["Firewall zone Site A"]
     G2 -. "Policy / logging" .-> FW2["Firewall zone Site B"]
 ~~~
 
-Từ endpoint A tới gateway A, dữ liệu có thể chưa được IPsec bảo vệ nếu VPN chỉ chạy giữa gateways. Đoạn gateway B tới endpoint B cũng có thể là plaintext ở lớp IPsec, dù ứng dụng còn dùng TLS riêng. Với **transport mode host-to-host**, IPsec bảo vệ trực tiếp giữa hai host, nhưng rủi ro ở chính **endpoint/process** vẫn còn.
+From endpoint A to gateway A, data may not be protected by IPsec if VPN runs only between gateways. The segment from gateway B to endpoint B can also be plaintext at the IPsec layer, though applications may use separate TLS. With **host-to-host transport mode**, IPsec protects directly between the two hosts, while risks on the **endpoint/process** itself remain.
 
-### 17.2. Threat modeling cho IPsec modes
+### 17.2. Threat modeling for IPsec modes
 
-| Kịch bản | Tác động | Kiểm soát cần xem |
+| Scenario | Impact | Controls to review |
 | --- | --- | --- |
-| **Nghe lén trên WAN** | Lộ dữ liệu nếu ESP không dùng encryption phù hợp | ESP transforms, SA thực tế, khóa và cấu hình bắt buộc |
-| **Lộ inner addressing** | Tiết lộ địa chỉ nội bộ qua WAN nếu không được bọc như dự kiến | Tunnel mode với encryption; kiểm tra capture tại đường không tin cậy |
-| **Lộ outer metadata** | Biết gateway IP, timing, packet size dù payload mã hóa | Threat model traffic analysis; không cam kết anonymity |
-| **Impersonated VPN gateway** | Client nối nhầm peer | Kiểm tra certificate/peer identity/trust chain, chống downgrade |
-| **PSK hoặc private key lộ** | Peer giả mạo hoặc mất tính bảo vệ theo khả năng bị lộ | Quản lý secrets/certificate, rekey, thu hồi quyền, audit |
-| **Traffic selectors quá rộng** | Đưa traffic trái chủ đích vào VPN hoặc gateway nhìn thấy subnet nhạy cảm | SPD/TS review, route, zone firewall, identity |
-| **Split tunnel bypass policy** | Internet egress/IPv6/DNS đi ngoài đường quan sát | Endpoint policy, DNS routing, EDR/WAF, IPv6 tests |
-| **Tunnel route leak** | Dev/Guest kết nối Prod/Management ngoài ý định | VRF, route filtering, ACL, segmentation, regression DENY |
-| **Replay/reorder packets** | Gói trùng hoặc hợp lệ bị drop khi biến động đường | Anti-replay, route stability, window diagnostics |
-| **NAT-T blocked/mapping expired** | VPN mất lưu lượng hoặc reconnect liên tục | UDP 500/4500 policy, keepalive, NAT/session monitoring |
-| **IKE/ESP SA mismatch** | “Connected” nhưng không truyền data | IKE/CHILD_SA, mode, transforms, TS và counters |
-| **IPsec gateway bị xâm nhập** | Data bị giải mã hoặc policy bị thay đổi tại trust boundary | RBAC, MFA, hardening, firmware, logs và bảo vệ khóa |
-| **Security gateway HA mất state** | Session cũ reset/route bất đối xứng sau failover | Peer health, SA sync theo khả năng, routing, ứng dụng reconnect |
+| **Eavesdropping on WAN** | Data exposure if ESP lacks proper encryption | ESP transforms, actual SAs, keys, and mandatory configs |
+| **Inner addressing exposure** | Exposes internal addresses across WAN if not wrapped as intended | Tunnel mode with encryption; verify capture on untrusted link |
+| **Outer metadata exposure** | Reveals gateway IPs, timing, packet sizes even with encrypted payload | Traffic analysis threat model; do not promise anonymity |
+| **Impersonated VPN gateway** | Client connects to wrong peer | Verify certificates/peer identity/trust chain, prevent downgrade |
+| **PSK or private key leak** | Peer impersonation or loss of protection per exposure scope | Secret/certificate management, rekey, revocation, audit |
+| **Overly broad traffic selectors** | Sends unintended traffic into VPN or lets gateway reach sensitive subnets | SPD/TS review, routing, zone firewalls, identity |
+| **Split tunnel policy bypass** | Internet egress/IPv6/DNS leaves outside observation points | Endpoint policy, DNS routing, EDR/WAF, IPv6 tests |
+| **Tunnel route leak** | Dev/Guest connects to Prod/Management unintentionally | VRF, route filtering, ACL, segmentation, DENY regression |
+| **Replay/reordered packets** | Duplicate or valid packets dropped during path changes | Anti-replay, route stability, window diagnostics |
+| **NAT-T blocked/mapping expired** | VPN loses traffic or reconnects constantly | UDP 500/4500 policy, keepalives, NAT/session monitoring |
+| **IKE/ESP SA mismatch** | "Connected" without passing data | IKE/CHILD_SA, mode, transforms, TS, and counters |
+| **IPsec gateway compromised** | Data decrypted or policy altered at trust boundary | RBAC, MFA, hardening, firmware, logs, and key protection |
+| **Security gateway HA state loss** | Old sessions reset/asymmetric routing post-failover | Peer health, SA sync where supported, routing, app reconnect |
 
-### 17.3. Chọn mode theo tình huống
+### 17.3. Choosing mode by scenario
 
-| Bối cảnh | Mode thường phù hợp | Lý do |
+| Context | Typically suitable mode | Reason |
 | --- | --- | --- |
-| **Chi nhánh ↔ data center** với nhiều thiết bị phía sau gateway | **ESP tunnel** | Bọc inner packets, hai gateway đại diện cho nhiều host |
-| **Cloud VPC ↔ on-prem** site-to-site | **ESP tunnel** | Bảo vệ các prefix nội bộ qua WAN và peer gateways |
-| **Laptop remote-access ↔ corporate VPN gateway** | **ESP tunnel** | Virtual inner address, split/full tunnel, quyền theo user/device |
-| **Hai host trực tiếp hỗ trợ IPsec** | **ESP transport** là ứng viên | Bảo vệ upper-layer traffic giữa chính hai endpoint |
-| **GRE router ↔ GRE router đã tạo outer GRE IP header** | **ESP transport** có thể phù hợp | Bảo vệ GRE payload, không cần thêm một outer IP riêng do ESP |
-| **Yêu cầu mã hóa cả inner IP header qua WAN** | **ESP tunnel** | Inner source/destination nằm trong vùng mã hóa |
-| **Ứng dụng HTTPS tới Internet công cộng không có peer IPsec** | Thường **TLS**, không tự triển khai IPsec | HTTPS không đòi endpoint Internet hỗ trợ IKEv2/ESP |
-| **L2TP/IPsec hoặc vendor-specific overlay** | Tùy giao thức và nền tảng | Lớp tunnel hiện hữu và mode cần đúng tài liệu triển khai |
+| **Branch ↔ data center** with many devices behind gateways | **ESP tunnel** | Wraps inner packets; two gateways represent multiple hosts |
+| **Cloud VPC ↔ on-prem** site-to-site | **ESP tunnel** | Protects internal prefixes across WAN and peer gateways |
+| **Remote-access laptop ↔ corporate VPN gateway** | **ESP tunnel** | Virtual inner address, split/full tunnel, user/device authorization |
+| **Two hosts directly supporting IPsec** | **ESP transport** is a candidate | Protects upper-layer traffic directly between the two endpoints |
+| **GRE router ↔ GRE router with existing outer GRE IP header** | **ESP transport** may fit | Protects GRE payload without adding a separate ESP outer IP |
+| **Requirement to encrypt inner IP header over WAN** | **ESP tunnel** | Inner source/destination sit inside the encrypted portion |
+| **HTTPS app to public Internet without IPsec peer** | Usually **TLS**, do not force IPsec | HTTPS does not require Internet endpoints to support IKEv2/ESP |
+| **L2TP/IPsec or vendor-specific overlay** | Protocol and platform dependent | Existing tunnel layer and mode must match implementation docs |
 
-**Không dùng mode làm cơ chế phân quyền.** Sau khi packet được giải mã, luôn áp dụng **security zone policy, identity, service access và logging** phù hợp.
+**Do not use mode as an authorization mechanism.** After packets are decrypted, always apply appropriate **security zone policies, identity, service access, and logging**.
 
-## 18. Quy trình điều tra khi IPsec không hoạt động
+## 18. Investigation procedure when IPsec fails
 
-Người vận hành thường gặp ba trạng thái: **IKE không lên**, **IKE lên nhưng CHILD_SA không có**, hoặc **SA có mà dữ liệu ứng dụng không đi được**. Mỗi trạng thái có nguyên nhân khác nhau; đừng sửa đồng thời tất cả cấu hình.
+Operators commonly face three states: **IKE does not come up**, **IKE comes up without CHILD_SA**, or **SAs exist yet application data does not flow**. Each state has different causes; do not alter all configurations at once.
 
-### 18.1. Bước 1 — Xác nhận kết nối tới peer và giao thức
+### 18.1. Step 1 — Confirm peer reachability and protocols
 
-- Xác định **địa chỉ peers, interface, NAT**, thời gian UTC và thay đổi gần nhất.
-- Xem DNS nếu peer được định danh bằng FQDN; kiểm tra path tới **UDP 500/4500** và ESP protocol 50 khi dùng native ESP.
-- Kiểm tra security group/ACL/provider policies có cho đúng **IKE/ESP** không; cần xét chiều và thiết kế stateful/stateless.
-- Nếu có NAT, xem peer đã chuyển sang UDP encapsulation và NAT mapping còn sống không.
+- Identify **peer addresses, interfaces, NAT**, UTC time, and recent changes.
+- Check DNS if peers are identified by FQDN; verify paths for **UDP 500/4500** and IP protocol 50 for native ESP.
+- Verify security groups/ACLs/provider policies permit **IKE/ESP** properly; inspect directionality and stateful/stateless behavior.
+- If NAT is present, confirm peers transitioned to UDP encapsulation and NAT mappings remain alive.
 
-**Không mở mọi protocol từ Internet** như một cách “thử nhanh”. Dùng log và phép kiểm được phê duyệt trên đúng các địa chỉ/port liên quan.
+**Do not open all protocols from the Internet** as a "quick test". Use logs and approved checks against exact relevant addresses/ports.
 
-### 18.2. Bước 2 — Kiểm tra IKE và xác thực
+### 18.2. Step 2 — Check IKE and authentication
 
-| Dấu hiệu | Nhóm nguyên nhân |
+| Indicator | Cause category |
 | --- | --- |
-| Không có IKE response | Peer IP/route sai, upstream ACL, UDP blocked, NAT hoặc peer service lỗi |
-| Authentication failure | PSK/certificate/peer ID, trust chain, policy xác thực |
-| No matching IKE proposal | Algorithms/key-exchange groups không giao nhau |
-| IKE_SA established nhưng không có CHILD_SA | ESP proposals, mode, traffic selectors hoặc quyền của peer |
-| SA liên tục rekey/reconnect | Lifetime/liveness, policy mismatch, NAT mapping, HA và thiết bị quá tải |
+| No IKE response | Wrong peer IP/route, upstream ACL, UDP blocked, NAT, or peer service failure |
+| Authentication failure | PSK/certificate/peer ID, trust chain, authentication policy |
+| No matching IKE proposal | Non-overlapping algorithms/key-exchange groups |
+| IKE_SA established without CHILD_SA | ESP proposals, mode, traffic selectors, or peer permissions |
+| Constant SA rekey/reconnect | Lifetime/liveness, policy mismatch, NAT mapping, HA, or device overload |
 
-Không xuất **private keys, raw IKE secrets hoặc key material từ SA** để chia sẻ hỗ trợ; dùng các logs đã được redaction.
+Never export **private keys, raw IKE secrets, or SA key material** to share with support; use redacted logs.
 
-### 18.3. Bước 3 — Kiểm tra mode và selectors
+### 18.3. Step 3 — Check mode and selectors
 
-Hỏi rõ:
+Clarify explicitly:
 
-1. Hai bên cùng dự định dùng **ESP tunnel hay transport**?
-2. Với tunnel mode, **inner local/remote prefix** đã nằm trong TS? Outer endpoint addresses có đúng peer?
-3. Với transport mode, hai **IPsec endpoints** có tương ứng với IP header hiện hữu cần bảo vệ?
-4. Với GRE over transport, GRE endpoints, IP protocol 47 và chính sách IPsec có áp đúng packet GRE (sau khi tạo header GRE) không?
-5. Hệ thống có **selector narrowing** khiến một số subnet/port bị loại khỏi CHILD_SA không?
-6. Vùng DMZ/Dev/Prod và các luồng cần DENY có còn bị chặn dù TS chấp nhận traffic?
+1. Do both sides intend **ESP tunnel or transport**?
+2. For tunnel mode, are **inner local/remote prefixes** inside TS? Are outer endpoint addresses the right peers?
+3. For transport mode, do the two **IPsec endpoints** match the existing IP headers needing protection?
+4. For GRE over transport, do GRE endpoints, IP protocol 47, and IPsec policies apply cleanly to the GRE packet (after GRE header creation)?
+5. Is **selector narrowing** excluding certain subnets/ports from the CHILD_SA?
+6. Are DMZ/Dev/Prod zones and DENY flows still blocked even if TS accepts traffic?
 
-### 18.4. Bước 4 — Xem route, NAT, firewall và counters
+### 18.4. Step 4 — Inspect routes, NAT, firewall, and counters
 
 ~~~text
 Client:
   src IP:port / dst IP:port / protocol
-  route tới VPN gateway hoặc virtual tunnel interface
+  route to VPN gateway or virtual tunnel interface
 
 Gateway A:
-  SPD/route match?  outbound CHILD_SA byte/packet counter tăng?
-  NAT/no-NAT policy?  rule ALLOW/DENY nào xử lý?
+  SPD/route match?  outbound CHILD_SA byte/packet counter rising?
+  NAT/no-NAT policy?  which ALLOW/DENY rule matched?
 
 WAN:
-  ESP protocol 50 hoặc UDP encapsulated 4500 có đi/đến?
-  outer peer IP là gì, MTU/fragmentation thế nào?
+  ESP protocol 50 or UDP-encapsulated 4500 traversing?
+  what are outer peer IPs, MTU/fragmentation?
 
 Gateway B:
-  inbound CHILD_SA counter tăng? integrity/replay drops?
-  inner packet sau decrypt có được route/allow đúng?
+  inbound CHILD_SA counter rising? integrity/replay drops?
+  inner packet post-decrypt routed/allowed properly?
 
 Server:
-  nhận được request không? route trả về tới client IP ở đâu?
+  receives request? where does return route to client IP go?
 ~~~
 
-Một dấu hiệu đặc trưng: **SA tồn tại nhưng outbound counter luôn bằng 0**, gợi ý traffic chưa được route/chọn vào SA. Ngược lại, **A outbound tăng nhưng B inbound không tăng**, cần xem đường WAN, NAT-T, filter và peer. Nếu **B inbound tăng nhưng server không thấy dữ liệu**, xem firewall/routing/NAT **sau giải mã**. Cách diễn giải counter tùy vendor: có nền tảng đếm trước/sau encrypt hoặc áp filter theo cách khác.
+A classic sign: **SA exists yet outbound counter stays at 0**, suggesting traffic is not routed/selected into the SA. Conversely, **A outbound rises while B inbound stays flat** points to WAN path, NAT-T, filters, or the peer. If **B inbound rises yet the server sees no data**, check **post-decryption** firewall/routing/NAT. Counter interpretation varies by vendor: some count pre/post-encryption or filter differently.
 
-### 18.5. Bước 5 — Kiểm chứng MTU, return path và ứng dụng
+### 18.5. Step 5 — Verify MTU, return path, and application
 
-Khi ping nhỏ được nhưng HTTP tải lớn lỗi, kiểm tra **PMTUD/MSS**. Khi chỉ một subnet lỗi, kiểm tra **TS, policy, route prefix cụ thể hơn, NAT exemption**. Khi một chiều hoạt động, xem **asymmetric routing, SA mapping và return route**. Khi data tới server nhưng app fail, kiểm tra **TLS, DNS, certificate, authorization và backend**.
+When small pings work but large HTTP transfers fail, check **PMTUD/MSS**. When only one subnet fails, check **TS, policies, more specific route prefixes, and NAT exemption**. When one direction works, check **asymmetric routing, SA mapping, and return routes**. When data reaches the server yet the app fails, inspect **TLS, DNS, certificates, authorization, and backend**.
 
-### 18.6. Bước 6 — Thay đổi có kiểm soát và rollback
+### 18.6. Step 6 — Controlled change and rollback
 
-Mỗi thay đổi mode, cipher, TS, route, NAT hoặc firewall cần lưu:
+Every change to mode, cipher, TS, route, NAT, or firewall should record:
 
 ~~~text
 Incident/change ID:
@@ -717,87 +717,86 @@ Rollback plan:
 Post-change ALLOW/DENY test evidence:
 ~~~
 
-Đặc biệt **không chuyển cả site-to-site sang transport mode chỉ vì tunnel không lên**. Nếu hai gateway đang bảo vệ LAN phía sau, transport mode đơn thuần có thể không mang inner packets theo kiến trúc mong muốn.
+Specifically, **never switch an entire site-to-site VPN to transport mode just because the tunnel fails to come up**. When two gateways protect underlying LANs, bare transport mode cannot carry inner packets as required by the architecture.
 
-## 19. Case study 1: site-to-site chọn sai transport mode
+## 19. Case study 1: site-to-site wrongly configured with transport mode
 
-**Bối cảnh giả định:** Site A có subnet **10.10.10.0/24**, site B có **10.20.20.0/24**. Hai firewall được giao tạo VPN giữa hai LAN; đội triển khai quen dùng transport mode để bảo vệ chính các giao tiếp **firewall A ↔ firewall B** rồi áp mode này cho policy site-to-site.
+**Fictional context:** Site A has subnet **10.10.10.0/24**, Site B has **10.20.20.0/24**. Two firewalls are tasked with establishing a VPN between the two LANs; the deployment team is used to transport mode for protecting direct **firewall A ↔ firewall B** traffic and applies it to the site-to-site policy.
 
-### 19.1. Điều mong muốn và điều đã triển khai
+### 19.1. Intended vs. deployed setup
 
 ~~~text
-Mong muốn:
+Intended:
   Inner IP 10.10.10.20 -> 10.20.20.30
   Outer IP 198.51.100.10 -> 203.0.113.10
-  ESP tunnel mode bảo vệ toàn inner packet.
+  ESP tunnel mode protecting the entire inner packet.
 
-Thiết lập nhầm:
-  ESP transport mode trên packet IP của gateway
+Misconfigured:
+  ESP transport mode on gateway IP packets
   198.51.100.10 -> 203.0.113.10
-  nhưng không có GRE/tunnel khác để mang inner packet.
+  with no GRE/other tunnel to carry inner packets.
 
-Hệ quả:
-  Chính sách bảo vệ packet gateway-to-gateway không tự
-  cung cấp IP-in-IP để chở traffic LAN-to-LAN như thiết kế.
+Consequence:
+  Policy protecting gateway-to-gateway packets does not
+  provide IP-in-IP encapsulation to carry LAN-to-LAN traffic as designed.
 ~~~
 
-Đừng kết luận mọi phần mềm chắc chắn thương lượng được SA rồi mất dữ liệu: một số nền tảng sẽ **từ chối mode/policy không hợp lệ trước đó**. Kết quả phụ thuộc sản phẩm và cách trùng khớp selectors; ý chính là **encapsulation và traffic cần bảo vệ không tương ứng**.
+Do not assume every product will negotiate the SA and silently drop data: some platforms **reject invalid mode/policy upfront**. Behavior depends on the product and selector matching; the core point is a **mismatch between encapsulation and the traffic requiring protection**.
 
-### 19.2. Cách điều tra
+### 19.2. Investigation approach
 
-| Bằng chứng | Quan sát có thể có | Bước xử lý |
+| Evidence | Possible observation | Remediation step |
 | --- | --- | --- |
-| IKE_AUTH / CHILD_SA | Mode mismatch hoặc TS không phù hợp | Đối chiếu hai đầu, không tự đổi thuật toán ngẫu nhiên |
-| Outbound ESP counters | Chỉ tăng với packet giữa gateway, không với LAN traffic | So route/selector và mục đích tunnel |
-| Capture WAN | Không thấy ESP đại diện cho lưu lượng LAN đang kiểm thử | Xác nhận packet được chọn vào IPsec hay không |
-| Inner subnet reachability | TCP/HTTPS từ LAN A tới LAN B thất bại | Kiểm tra forward/return, route, zone policy |
-| Change record | Yêu cầu thực sự là gateway-to-gateway site-to-site | Chuyển thiết kế về ESP tunnel mode có phê duyệt |
+| IKE_AUTH / CHILD_SA | Mode mismatch or incompatible TS | Compare both sides; do not randomly swap algorithms |
+| Outbound ESP counters | Rise only for gateway-to-gateway packets, not LAN traffic | Check routes/selectors and tunnel purpose |
+| WAN capture | No ESP representing test LAN traffic | Verify whether packets are selected into IPsec |
+| Inner subnet reachability | TCP/HTTPS from LAN A to LAN B fails | Inspect forward/return paths, routes, zone policies |
+| Change record | Actual requirement is gateway-to-gateway site-to-site | Switch design to approved ESP tunnel mode |
 
-### 19.3. Khắc phục
+### 19.3. Remediation
 
-1. Xác nhận LAN prefixes, owner, phân đoạn và ứng dụng được phép.
-2. Cấu hình **ESP tunnel mode** và selectors/route đúng theo tài liệu của cặp gateway.
-3. Kiểm tra NAT/no-NAT, route đến protected prefixes, anti-spoofing và gateway firewall rules.
-4. Giới hạn quyền **ALLOW** đến đúng server/port cần thiết; giữ các bài thử **Dev → Prod DB DENY**.
-5. Đo IKE/CHILD_SA, ESP counters hai chiều và ứng dụng end-to-end; có rollback.
+1. Confirm LAN prefixes, owners, segmentation, and permitted apps.
+2. Configure **ESP tunnel mode** and proper selectors/routes per the gateway pair documentation.
+3. Verify NAT/no-NAT, routes to protected prefixes, anti-spoofing, and gateway firewall rules.
+4. Restrict **ALLOW** rules to required servers/ports; preserve **Dev → Prod DB DENY** tests.
+5. Measure IKE/CHILD_SA, bidirectional ESP counters, and end-to-end apps; maintain a rollback plan.
 
-**Bài học:** Tên “VPN” hay “đã có SA” không nói đủ về khả năng chở traffic. Phải hiểu IP header **nào** được tạo, giữ nguyên hoặc mã hóa.
+**Lesson:** Calling something "VPN" or having an "SA up" says little about traffic carriage. Understand **which** IP headers are created, preserved, or encrypted.
 
-## 20. Case study 2: remote-access VPN lên nhưng traffic bị bypass
+## 20. Case study 2: remote-access VPN comes up but traffic bypasses
 
-**Bối cảnh giả định:** Nhân viên kết nối VPN IKEv2 bằng tunnel mode từ Wi-Fi công cộng. UI báo *Connected*; người dùng truy cập ứng dụng nội bộ qua IPv4 được, nhưng một ứng dụng thử nghiệm có địa chỉ IPv6 public lại đi trực tiếp qua mạng Wi-Fi, trái với ý định “mọi lưu lượng công việc phải được kiểm soát”.
+**Fictional context:** An employee connects an IKEv2 VPN in tunnel mode from public Wi-Fi. The UI reports *Connected*; the user can reach internal apps over IPv4, yet a test application with a public IPv6 address goes directly over Wi-Fi, violating the intent that "all work traffic must be controlled."
 
-### 20.1. Nguyên nhân cần kiểm tra
+### 20.1. Causes to investigate
 
-- Chính sách **full tunnel IPv4** đã được cấu hình nhưng **IPv6 không có route/selector phù hợp**, làm một số traffic IPv6 đi ngoài VPN.
-- DNS trả kết quả **AAAA** trong khi split DNS và split tunnel policy chỉ đề cập IPv4.
-- Một số ứng dụng sử dụng **proxy/DoH** hoặc mạng riêng theo policy của endpoint.
-- Endpoint có nhiều interface và **route metrics** thay đổi sau khi Wi-Fi/VPN reconnect.
-- Gateway có TS rộng nhưng **client routing** vẫn không chọn gửi traffic qua đường được bảo vệ.
+- **IPv4 full tunnel** policy was configured, yet **IPv6 lacks matching routes/selectors**, letting some IPv6 traffic exit outside the VPN.
+- DNS returns **AAAA** records while split DNS and split tunnel policies cover only IPv4.
+- Certain apps use **proxies/DoH** or independent networking per endpoint policy.
+- Endpoint has multiple interfaces and **route metrics** change after Wi-Fi/VPN reconnect.
+- Gateway has broad TS yet **client routing** still does not send traffic down the protected path.
 
-### 20.2. Phân tích và khắc phục
+### 20.2. Analysis and remediation
 
-1. Xác định **ý định**: full tunnel thật sự gồm IPv4, IPv6, DNS và những traffic loại nào?
-2. Kiểm tra client effective routes, **IPv4/IPv6 selectors** và DNS resolver được dùng; quan sát bằng logs và kiểm tra theo quyền.
-3. Xem VPN gateway policy có cho phép các luồng cần thiết và chặn các luồng trái quyền không.
-4. Cấu hình routing/endpoint security cho các address families phù hợp, tránh lỗi **IPv6 bypass**; nếu chưa hỗ trợ IPv6 tunnel, thiết kế phải có biện pháp thay thế rõ ràng, không tự che giấu khoảng trống.
-5. Đo các hành trình người dùng, đặc biệt ứng dụng có A/AAAA, DNS, authentication và các phần mềm proxy.
-6. Thử tình huống client đổi từ Wi-Fi sang 4G, thay NAT mapping, tunnel reconnect và logout; xác minh các route được thu hồi hoặc phục hồi đúng.
+1. Clarify **intent**: what does full tunnel cover across IPv4, IPv6, DNS, and traffic classes?
+2. Inspect client effective routes, **IPv4/IPv6 selectors**, and active DNS resolvers via authorized logs and checks.
+3. Verify VPN gateway policies permit needed flows and block unauthorized ones.
+4. Configure routing/endpoint security across relevant address families to avoid **IPv6 bypass**; if IPv6 tunneling is not yet supported, design explicit mitigations rather than hiding the gap.
+5. Test user journeys, especially apps with A/AAAA, DNS, authentication, and proxies.
+6. Test client switches from Wi-Fi to 4G, NAT mapping changes, tunnel reconnect, and logout; confirm routes are added or removed properly.
 
-**Bài học:** **Tunnel mode** đã bảo vệ các gói **được chọn vào tunnel**; nó **không tự buộc mọi kết nối trên thiết bị phải đi qua VPN**. Kiểm soát đường đi là tổng hợp của traffic selectors, client routes, DNS, endpoint posture và policy.
+**Lesson:** **Tunnel mode** protects packets **selected into the tunnel**; it **does not automatically force every connection on the device into the VPN**. Path control is the combined result of traffic selectors, client routes, DNS, endpoint posture, and policy.
 
-## 21. Thực hành Python offline: nhìn metadata và tính overhead IPsec
+## 21. Offline Python lab: inspecting metadata and calculating IPsec overhead
 
-Bài lab này dùng **số liệu và gói giả lập có sẵn**, không tạo VPN, không phát packet, không đụng đến firewall hoặc mạng bên ngoài. Mục tiêu: mô tả **khác biệt metadata hiện ra ngoài ESP** và minh họa vì sao tunnel mode thường cần thêm số byte cho outer IP header.
+This lab uses **pre-defined synthetic figures and packets**; it creates no real VPN, emits no packets, and touches no external firewall or network. Goal: illustrate **differences in metadata exposed outside ESP** and show why tunnel mode typically adds bytes for an outer IP header.
 
-### 21.1. Mô hình hóa một gói
+### 21.1. Modeling a packet
 
-Giả định gói IP gốc dài **1.200 bytes**, gồm inner IP header + upper-layer payload. Chọn tổng IV/nonce/trailer/tag/padding là **32 bytes giả định** để làm toán; con số **không phải overhead chuẩn cố định của AES-GCM hay sản phẩm nào**. ESP fixed header 8 bytes, outer IPv4 20 bytes, NAT-T UDP 8 bytes trong ví dụ.
+Assume an original IP packet of **1,200 bytes**, consisting of inner IP header + upper-layer payload. Choose a combined **assumed 32 bytes** for IV/nonce/trailer/tag/padding to do the math; this figure is **not a fixed standard overhead of AES-GCM or any specific product**. Fixed ESP header is 8 bytes, outer IPv4 is 20 bytes, and NAT-T UDP is 8 bytes in this example.
 
 ~~~python
 from dataclasses import dataclass
 from typing import Literal
-
 
 Mode = Literal["tunnel", "transport"]
 
@@ -811,7 +810,7 @@ class IPsecExample:
     gateway_a: str
     gateway_b: str
     nat_t: bool = False
-    # Các số dưới đây chỉ dùng làm số liệu giả định để học.
+    # These numbers are hypothetical figures for learning only.
     esp_fixed_header_bytes: int = 8
     crypto_overhead_bytes: int = 32
     outer_ip_header_bytes: int = 20
@@ -823,7 +822,7 @@ def describe(packet: IPsecExample) -> dict:
     if packet.mode not in ("tunnel", "transport"):
         raise ValueError("Unsupported mode")
 
-    # Transport giữ IP header hiện hữu, tunnel thêm outer IP header.
+    # Transport keeps existing IP header; tunnel adds an outer IP header.
     added_outer = packet.outer_ip_header_bytes if packet.mode == "tunnel" else 0
     added_udp = 8 if packet.nat_t else 0
     length = (
@@ -871,61 +870,61 @@ assert tunnel["on_wire_bytes_estimate"] == 1268
 assert transport["on_wire_bytes_estimate"] == 1240
 ~~~
 
-Kết quả dự kiến:
+Expected output:
 
 ~~~text
 tunnel bytes= 1268 visible= ('198.51.100.10', '203.0.113.10') inner_header_encrypted= True
 transport bytes= 1240 visible= ('10.10.10.20', '10.20.20.30') inner_header_encrypted= False
 ~~~
 
-### 21.2. Hiểu đúng giới hạn lab
+### 21.2. Understanding lab limitations
 
-- Đây là **phép cộng kích thước**, không phải mã hóa IPsec, không có khóa thật, không kiểm tra xác thực và không mô phỏng SA/anti-replay.
-- Giá trị 32 bytes crypto overhead là **giả định học thuật**, thay đổi theo ESP transform; tag/IV/padding/extension headers không nhất thiết có cấu trúc cố định.
-- Dòng **inner_header_encrypted = True** chỉ diễn giải khi ESP tunnel **có bật encryption hợp lệ**; đây là tiền đề của bài lab.
-- Với **transport mode bảo vệ GRE**, source/destination được hiển thị là **IP header của GRE tunnel**, không nhất thiết là IP của client ứng dụng.
-- Kết quả không tính header L2, VLAN/MPLS, outer IPv6, GRE thêm, TCP retransmission, IP fragmentation hoặc cloud/provider encapsulation.
-- Dùng tunnel và transport với NAT-T khác nhau để cho thấy hai nguồn overhead; muốn so sánh riêng phần **mode** thì đặt cùng giá trị **nat_t** ở cả hai case.
+- This is **size addition**, not real IPsec encryption; there are no real keys, authentication checks, or SA/anti-replay simulation.
+- The 32-byte crypto overhead is a **teaching assumption** that varies by ESP transform; tags/IVs/padding/extension headers do not have a single fixed size.
+- **inner_header_encrypted = True** holds only when ESP tunnel **has valid encryption enabled**; that is a premise of the lab.
+- For **transport mode protecting GRE**, displayed source/destination are the **GRE tunnel IP header**, not necessarily the application client IP.
+- Results exclude L2 headers, VLAN/MPLS, outer IPv6, extra GRE, TCP retransmissions, IP fragmentation, or cloud/provider encapsulation.
+- Tunnel and transport use different NAT-T settings to show two sources of overhead; to isolate **mode** difference alone, set the same **nat_t** value for both cases.
 
-### 21.3. Bài tập mở rộng
+### 21.3. Extension exercises
 
-1. Chạy mô hình tư duy với **transport + NAT-T**, dự đoán thêm bao nhiêu byte so với transport không NAT-T.
-2. Đổi **outer_ip_header_bytes = 40** cho tunnel dùng outer IPv6 cơ bản; so sánh packet length.
-3. Thêm một trường **is_encryption_enabled** và chỉ xác nhận inner header được bảo mật bí mật nếu chế độ encryption có hiệu lực.
-4. Thêm **path_mtu = 1500** và cảnh báo khi length vượt giới hạn; giải thích vì sao MSS hoặc PMTUD có thể cần thay đổi.
-5. Thêm case GRE+ESP transport có **GRE overhead riêng**, rồi phân biệt nó với outer IP do ESP tunnel mode tạo.
-6. Viết bộ câu hỏi không cần chạy code để phân biệt thông tin **được nhìn thấy** với **được mã hóa** và **được xác thực** trong một gói ESP.
+1. Run a thought experiment with **transport + NAT-T**; predict how many more bytes it adds over transport without NAT-T.
+2. Change **outer_ip_header_bytes = 40** for a tunnel with basic outer IPv6; compare packet lengths.
+3. Add an **is_encryption_enabled** field and report inner header confidentiality only when encryption is active.
+4. Add **path_mtu = 1500** and warn when length exceeds the limit; explain why MSS or PMTUD may need adjustment.
+5. Add a GRE+ESP transport case with **separate GRE overhead**, then distinguish it from the outer IP created by ESP tunnel mode.
+6. Write a code-free quiz distinguishing what is **visible**, **encrypted**, and **authenticated** in an ESP packet.
 
-## 22. Ma trận kiểm thử IPsec tunnel/transport mode
+## 22. IPsec tunnel/transport mode test matrix
 
-Mọi kiểm thử chủ động phải thực hiện trong **lab/staging hoặc cửa sổ thay đổi được phê duyệt**, trên peers và tài sản thuộc quyền quản lý. Không quét peer bên ngoài, chặn NAT/ISP, ép failover hay thay chính sách Production khi chưa được cấp phép.
+All active tests must run in **lab/staging or an approved change window**, against peers and assets under your authority. Never scan external peers, block ISP/NAT paths, force failovers, or modify Production policies without authorization.
 
-| Test ID | Kịch bản | Kết quả kỳ vọng |
+| Test ID | Scenario | Expected outcome |
 | --- | --- | --- |
-| VPN-01 | Gateway A ↔ B thương lượng IKEv2 được phép | IKE_SA được xác thực đúng peer identity, proposal được duyệt |
-| VPN-02 | Site-to-site dùng **ESP tunnel mode** | Quan sát WAN thấy outer gateway IP, không lộ inner IP nếu encryption đúng |
-| VPN-03 | Host-to-host dùng **ESP transport mode** | WAN thấy IP header host hiện hữu, phần upper layer được bảo vệ |
-| VPN-04 | GRE được bảo vệ bằng ESP transport theo thiết kế | GRE/IPsec phối hợp đúng, inner application packet được chuyển |
-| VPN-05 | Một peer yêu cầu tunnel, peer kia transport | Thương lượng thất bại hoặc từ chối mode sai theo platform; không âm thầm nới chính sách |
-| VPN-06 | CHILD_SA TS chỉ cho 10.10.10.0/24 ↔ 10.20.20.0/24 | Luồng trong scope vào tunnel, ngoài scope không được phép vô ý |
-| VPN-07 | App HTTPS từ LAN A tới server được phép LAN B | TCP/TLS và giao dịch ứng dụng thành công cả hai chiều |
-| VPN-08 | Guest/Dev đến DB Prod không được phép | **DENY** dù VPN tunnel đang UP và TS có thể rộng |
-| VPN-09 | ESP native qua firewall/ISP | Cho đúng IP protocol 50 khi thiết kế yêu cầu, không nhầm TCP/50 |
-| VPN-10 | NAT-T sau một NAT gateway trong lab | IKE/ESP qua UDP 4500 hoạt động, mapping ổn định |
-| VPN-11 | NAT mapping thay đổi/reconnect | Peer khôi phục hoặc báo lỗi theo mục tiêu, không mất identity validation |
-| VPN-12 | Gói nhỏ và gói gần PMTU | Không có black-hole bất ngờ; counters/PMTUD/MTU đã kiểm tra |
-| VPN-13 | Remote client đổi Wi-Fi ↔ 4G | VPN reconnect/route theo quy trình, session/user identity còn phù hợp |
-| VPN-14 | Full tunnel/IPv4 + IPv6 | Không có đường bypass ngoài ý định, DNS và endpoint policy đúng |
-| VPN-15 | Split tunnel các prefix nội bộ | Chỉ traffic được chọn vào tunnel; đường còn lại theo chính sách rõ ràng |
-| VPN-16 | Rekey CHILD_SA trong lab | Traffic phục hồi/tiếp tục theo mục tiêu, không kéo dài khóa/SA cũ ngoài chính sách |
-| VPN-17 | Anti-replay thấy packet trùng trong mô phỏng engine được phép | Packet trùng bị xử lý theo policy; không tự tắt bảo vệ |
-| VPN-18 | Hai hướng đi khác firewall khi HA/failover | Route/SA/session ownership không gây bypass hoặc drop ngoài mục tiêu |
-| VPN-19 | Cloud route table/NAT exemption đổi trong lab | Counter và application test cho thấy traffic đi đúng gateway/tunnel |
-| VPN-20 | Chính sách IKE yếu hoặc certificate/identity sai | Từ chối peer/proposal không được phép |
-| VPN-21 | Sau decryption tại gateway B | Firewall/logging/segmentation của inner traffic còn hiệu lực |
-| VPN-22 | Tắt tunnel và rollback theo runbook | Route/SA/policy trở về trạng thái trước, lưu dấu vết và không có ngoại lệ rộng |
+| VPN-01 | Gateway A ↔ B negotiate permitted IKEv2 | IKE_SA authenticated with exact peer identity, approved proposal |
+| VPN-02 | Site-to-site using **ESP tunnel mode** | WAN capture sees outer gateway IPs, inner IPs hidden when encrypted properly |
+| VPN-03 | Host-to-host using **ESP transport mode** | WAN sees existing host IP headers, upper layer protected |
+| VPN-04 | GRE protected by ESP transport per design | GRE/IPsec interoperate properly, inner application packets forwarded |
+| VPN-05 | One peer requests tunnel, other transport | Negotiation fails or rejects mismatched mode per platform; no silent policy relaxation |
+| VPN-06 | CHILD_SA TS only for 10.10.10.0/24 ↔ 10.20.20.0/24 | In-scope flows enter tunnel, out-of-scope not unintentionally permitted |
+| VPN-07 | HTTPS app from LAN A to permitted LAN B server | TCP/TLS and app transactions succeed bidirectionally |
+| VPN-08 | Unauthorized Guest/Dev to Prod DB | **DENY** even when VPN tunnel is UP and TS may be broad |
+| VPN-09 | Native ESP across firewall/ISP | Allows IP protocol 50 when design requires, not confused with TCP/50 |
+| VPN-10 | NAT-T behind a lab NAT gateway | IKE/ESP over UDP 4500 works, mapping stays stable |
+| VPN-11 | NAT mapping change/reconnect | Peers recover or report error per target, without dropping identity validation |
+| VPN-12 | Small packets and near-PMTU packets | No unexpected black-hole; counters/PMTUD/MTU verified |
+| VPN-13 | Remote client switches Wi-Fi ↔ 4G | VPN reconnect/routes follow workflow, session/user identity remains valid |
+| VPN-14 | Full tunnel/IPv4 + IPv6 | No unintended bypass path, DNS and endpoint policies intact |
+| VPN-15 | Split tunnel for internal prefixes | Only selected traffic enters tunnel; rest follows explicit policy |
+| VPN-16 | CHILD_SA rekey in lab | Traffic recovers/continues as designed, old key/SA not retained beyond policy |
+| VPN-17 | Anti-replay sees duplicate packets in authorized engine sim | Duplicate handled per policy; protection not auto-disabled |
+| VPN-18 | Two directions traverse different firewalls during HA/failover | Route/SA/session ownership causes no unintended bypass or drop |
+| VPN-19 | Cloud route table/NAT exemption changed in lab | Counters and app tests show traffic takes right gateway/tunnel |
+| VPN-20 | Weak IKE policy or wrong certificate/identity | Rejects unauthorized peer/proposal |
+| VPN-21 | Post-decryption at gateway B | Inner traffic firewall/logging/segmentation remain active |
+| VPN-22 | Tunnel teardown and rollback per runbook | Routes/SAs/policies revert to baseline, audit trail kept, no broad leftovers |
 
-### 22.1. Mẫu ghi kết quả một ca
+### 22.1. Template for recording a test case result
 
 ~~~text
 Test ID:
@@ -945,114 +944,114 @@ Owner/approval:
 Rollback status:
 ~~~
 
-**Kiểm chứng hai lớp:** (1) **Bảo mật đường truyền đúng**: mode, crypto, selectors, peer identity, routing. (2) **Ứng dụng và phân quyền đúng**: giao dịch hợp lệ thành công, traffic không có quyền bị từ chối, giám sát và audit không có vùng mù.
+**Two-layer verification:** (1) **Correct transport protection**: mode, crypto, selectors, peer identity, routing. (2) **Correct application and authorization**: legitimate transactions succeed, unauthorized traffic is denied, and monitoring/auditing have no blind spots.
 
-## 23. Giám sát và vận hành IPsec lâu dài
+## 23. Long-term IPsec monitoring and operations
 
-| Nhóm | Dấu hiệu cần theo dõi | Vì sao quan trọng |
+| Category | Signals to monitor | Why it matters |
 | --- | --- | --- |
-| **IKE** | IKE_SA up/down, auth failure, proposal mismatch, liveness timeout | Tìm lỗi đàm phán/peer identity |
-| **CHILD_SA** | SPI/transform/mode/TS summary, rekey, inbound/outbound bytes | Xác nhận data plane và selector thực |
-| **ESP** | Integrity failures, anti-replay drops, invalid SPI, sequence/ESN state | Phát hiện lỗi state, lưu lượng không hợp lệ hoặc reordering |
-| **NAT-T** | UDP 4500 reachability, NAT mapping/keepalive, reconnect | Phát hiện lỗi chuyển mạng và NAT |
-| **Path** | Route/VRF, WAN loss, latency, PMTU, fragmentation | Phát hiện routing asymmetry và black-hole MTU |
-| **Performance** | Encryption CPU/offload, throughput, pps, tunnel concurrency | Tránh quá tải gateway khi mở rộng |
-| **Remote access** | User/device authentication, MFA status, virtual IP assignment | Bảo vệ danh tính và least privilege |
-| **Segmentation** | Rule hits/denies giữa Prod/Dev/Management và VPN pool | Chứng minh không có đường truy cập trái quyền |
-| **Endpoint/cloud** | IPv4/IPv6 routes, DNS policy, effective cloud route tables | Phát hiện split-tunnel leak và đường bypass |
-| **Governance** | Certificate/PSK lifecycle, firmware, change history, backups | Kiểm toán và giảm rủi ro mất quyền kiểm soát |
+| **IKE** | IKE_SA up/down, auth failures, proposal mismatch, liveness timeouts | Identify negotiation/peer identity failures |
+| **CHILD_SA** | SPI/transform/mode/TS summary, rekey, inbound/outbound bytes | Confirm data plane and actual selectors |
+| **ESP** | Integrity failures, anti-replay drops, invalid SPI, sequence/ESN state | Detect state errors, invalid traffic, or reordering |
+| **NAT-T** | UDP 4500 reachability, NAT mapping/keepalive, reconnects | Catch network transitions and NAT issues |
+| **Path** | Routes/VRFs, WAN loss, latency, PMTU, fragmentation | Detect asymmetric routing and MTU black-holes |
+| **Performance** | Encryption CPU/offload, throughput, pps, tunnel concurrency | Prevent gateway overload at scale |
+| **Remote access** | User/device auth, MFA status, virtual IP assignment | Protect identity and least privilege |
+| **Segmentation** | Rule hits/denies between Prod/Dev/Management and VPN pools | Prove no unauthorized access paths exist |
+| **Endpoint/cloud** | IPv4/IPv6 routes, DNS policies, effective cloud route tables | Catch split-tunnel leaks and bypasses |
+| **Governance** | Certificate/PSK lifecycle, firmware, change history, backups | Auditing and reducing risk of control loss |
 
-### 23.1. Cập nhật và khả năng tương thích
+### 23.1. Upgrades and compatibility
 
-Khi nâng cấp VPN gateway/client:
+When upgrading VPN gateways/clients:
 
-1. Kiểm tra **mode, IKE/ESP algorithms, proposal set, traffic selectors** và certificate validation.
-2. Xác định **cặp phiên bản client/server** được hỗ trợ, nhất là EAP/MFA và NAT-T trên thiết bị di động.
-3. Đo tác động **rekey, tunnel reconnect, PMTU** trong lab.
-4. Thử cả **full/split tunnel, IPv4/IPv6, DNS và route-based/policy-based**, theo đúng profile đang sử dụng.
-5. Có rollback và kế hoạch thu hồi các transform/PSK cũ khi chuyển đổi thành công.
+1. Check **mode, IKE/ESP algorithms, proposal sets, traffic selectors**, and certificate validation.
+2. Verify supported **client/server version pairs**, especially EAP/MFA and NAT-T on mobile devices.
+3. Measure impact on **rekey, tunnel reconnect, PMTU** in the lab.
+4. Test **full/split tunnel, IPv4/IPv6, DNS, and route-based/policy-based** per active profiles.
+5. Prepare rollback and a plan to retire legacy transforms/PSKs after successful cutover.
 
-### 23.2. Theo dõi license/HA và giới hạn công suất
+### 23.2. Tracking license/HA and capacity limits
 
-Một VPN cluster có thể có giới hạn **số tunnel, IKE SA, CHILD SA, kết nối đồng thời, CPU crypto, throughput có inspection và khả năng sync state**. Khi một node lỗi, node còn lại phải có năng lực thực sự để gánh số peers/traffic dự kiến. **Stateful failover không mặc nhiên bảo toàn mọi SA**; phải thử riêng các phiên IPsec site-to-site và remote access.
+A VPN cluster may have limits on **tunnel count, IKE SAs, CHILD SAs, concurrent connections, crypto CPU, throughput with inspection, and state sync capacity**. When one node fails, the surviving node must have real capacity to carry expected peers/traffic. **Stateful failover does not automatically preserve all SAs**; test site-to-site and remote-access IPsec sessions separately.
 
-## 24. Những nhầm lẫn thường gặp
+## 24. Common misconceptions
 
-| Nhận định sai | Cách hiểu đúng |
+| Misconception | Accurate understanding |
 | --- | --- |
-| “Tunnel mode mã hóa luôn outer IP header.” | Outer header phải nhìn thấy để route; **inner packet** mới được ESP tunnel bảo vệ khi bật encryption. |
-| “Transport mode không mã hóa dữ liệu.” | ESP transport mode **có thể mã hóa upper-layer payload**; chỉ giữ IP header hiện hữu bên ngoài. |
-| “Tunnel chỉ dành cho hai gateway, không dùng remote access.” | Remote client ↔ security gateway cũng thường dùng tunnel mode. |
-| “Transport chỉ dùng cho hai ứng dụng trên cùng host.” | Nó dùng giữa IPsec endpoints và có thể bảo vệ GRE giữa routers. |
-| “IKEv2 là tunnel mode.” | IKEv2 thương lượng SA; mode là thuộc tính cách bảo vệ dữ liệu. |
-| “ESP và AH khác nhau chủ yếu vì tunnel/transport.” | ESP/AH là giao thức bảo vệ; cả hai có thể dùng tunnel hoặc transport. |
-| “Thấy IPsec/ESP là chắc chắn có mã hóa.” | Cần xem transform và policy; ESP có những trường hợp integrity-only. |
-| “NAT-T nghĩa là IPsec luôn chạy TCP/4500.” | NAT-T đi qua **UDP 4500**, ESP native là IP protocol 50. |
-| “Đã có CHILD_SA nghĩa là mọi subnet đi được.” | TS, route, firewall, NAT và return path phải khớp. |
-| “Full tunnel là một mode IPsec khác.” | Full/split tunnel là chính sách route/scope, không phải tunnel/transport mode. |
-| “Tunnel tự bảo vệ toàn bộ laptop khi dùng Wi-Fi công cộng.” | Chỉ các gói đi vào tunnel được bảo vệ theo SA; cần endpoint security và DNS/IPv6 policy. |
-| “IPsec bảo vệ toàn bộ traffic kể cả sau gateway.” | Bảo vệ ở **đoạn giữa hai IPsec endpoints**; sau decrypt cần kiểm soát khác. |
-| “MSS clamp giải quyết được mọi lỗi MTU.” | MSS chỉ liên quan TCP ở những vị trí phù hợp; UDP/IPv6/fragmentation vẫn cần xét. |
-| “uRPF/ACL không quan trọng khi đã có VPN.” | Source validation, route, zone policy vẫn quan trọng sau giải mã. |
-| “VPN Connected chứng minh ứng dụng được phép truy cập.” | Cần kiểm tra CHILD_SA, counters hai chiều, route, DNS, TLS và authorization. |
-| “Muốn chẩn đoán nhanh thì có thể chia sẻ khóa IPsec.” | Key material là bí mật; dùng logs đã redaction và lab riêng. |
+| "Tunnel mode always encrypts the outer IP header." | The outer header must stay visible for routing; the **inner packet** is protected by ESP tunnel when encryption is enabled. |
+| "Transport mode does not encrypt data." | ESP transport mode **can encrypt upper-layer payload**; it only keeps the existing outer IP header. |
+| "Tunnel mode is only for two gateways, not remote access." | Remote client ↔ security gateway also commonly uses tunnel mode. |
+| "Transport is only for two apps on the same host." | It runs between IPsec endpoints and can protect GRE between routers. |
+| "IKEv2 is tunnel mode." | IKEv2 negotiates SAs; mode is a property of how data is protected. |
+| "ESP and AH differ mainly by tunnel/transport." | ESP/AH are protection protocols; both can use tunnel or transport. |
+| "Seeing IPsec/ESP guarantees encryption is active." | Inspect negotiated transforms and policy; ESP supports integrity-only cases. |
+| "NAT-T means IPsec always runs on TCP/4500." | NAT-T runs over **UDP 4500**, while native ESP is IP protocol 50. |
+| "Having a CHILD_SA means every subnet works." | TS, routes, firewall, NAT, and return path must all align. |
+| "Full tunnel is another IPsec mode." | Full/split tunnel is a route/scope policy, not tunnel/transport mode. |
+| "A tunnel automatically protects the entire laptop on public Wi-Fi." | Only packets entering the tunnel are protected per SA; endpoint security and DNS/IPv6 policies are still needed. |
+| "IPsec protects all traffic even beyond the gateway." | Protection spans **between the two IPsec endpoints**; post-decryption requires other controls. |
+| "MSS clamping fixes every MTU error." | MSS applies to TCP at specific points; UDP/IPv6/fragmentation still need attention. |
+| "uRPF/ACLs don't matter once VPN is present." | Source validation, routes, and zone policies still matter post-decryption. |
+| "VPN Connected proves the app is authorized." | Verify CHILD_SA, bidirectional counters, routes, DNS, TLS, and authorization. |
+| "To troubleshoot fast, share IPsec keys." | Key material is secret; use redacted logs and a dedicated lab. |
 
-## 25. Câu hỏi tự kiểm tra và bài tập thiết kế
+## 25. Self-check questions and design exercise
 
-1. **Tunnel mode khác transport mode ở điểm quan trọng nhất nào?** Tunnel thêm outer IP và bảo vệ toàn inner IP packet; transport giữ IP header của packet hiện hữu và bảo vệ payload phía sau.
-2. **Trên WAN của ESP tunnel mode, người quan sát thấy những IP nào?** Thông thường thấy **outer endpoints**; inner addresses được che khi ESP encryption đúng.
-3. **ESP transport có thể bảo vệ TCP header không?** Có, vì TCP segment nằm trong phần payload ESP được bảo vệ theo mode/transform.
-4. **Host-to-host transport có thay outer IP header không?** Không thêm outer IP do mode; địa chỉ nguồn/đích của packet hiện hữu vẫn ở header bên ngoài.
-5. **Khi nào GRE over ESP transport có ý nghĩa?** Khi GRE đã cung cấp IP-in-IP/tunneling, còn IPsec bảo vệ GRE payload giữa endpoints.
-6. **AH có mã hóa nội dung không?** Không; AH tập trung xác thực/toàn vẹn và anti-replay.
-7. **Tại sao SA có thể UP nhưng LAN-to-LAN không thông?** Route, selectors, policy, NAT, MTU, return traffic hoặc ứng dụng có thể sai.
-8. **IKEv2 làm nhiệm vụ gì?** Thương lượng và quản lý IKE_SA/CHILD_SA, keys, peer authentication và các tham số phù hợp.
-9. **UDP 4500 dùng cho cơ chế nào?** NAT-T/ESP-over-UDP và IKE trên cổng đó theo quy định, không phải TCP VPN mặc định.
-10. **Một thiết bị VPN từ xa cần gì ngoài encryption?** Identity/MFA, device policy, virtual IP, route, DNS, firewall authorization và audit.
-11. **Bảo vệ ESP tunnel có thay được TLS/mTLS không?** Không nhất thiết; TLS/mTLS bảo vệ xác thực/dữ liệu ứng dụng ở đoạn khác và threat boundary khác.
-12. **Lý do gói lớn có thể lỗi trong khi gói nhỏ thành công?** ESP/outer headers làm tăng kích thước, gây PMTU black-hole/fragmentation nếu mạng không xử lý đúng.
-13. **Anti-replay kiểm tra điều gì?** Sequence number và cửa sổ nhận để hạn chế packet trùng/phát lại thuộc SA.
-14. **Khi nào một gói hợp lệ có thể bị anti-replay drop?** Khi reordering/độ trễ vượt giới hạn của cơ chế nhận hoặc state không đồng bộ.
-15. **Một IPv6 public flow có thể đi ngoài full-tunnel IPv4 không?** Có nếu IPv6 route/selectors/endpoint policy không được bao phủ đúng.
-16. **Sau khi sửa tunnel phải test những loại quyền nào?** Cả traffic **ALLOW hợp lệ** và traffic **DENY bắt buộc**, tại các zone/identity đã được phê duyệt.
+1. **What is the most important difference between tunnel mode and transport mode?** Tunnel adds an outer IP header and protects the entire inner IP packet; transport keeps the existing packet's IP header and protects the payload behind it.
+2. **On the WAN in ESP tunnel mode, which IPs does an observer see?** Normally the **outer endpoints**; inner addresses are hidden when ESP encryption is configured properly.
+3. **Can ESP transport protect a TCP header?** Yes, because the TCP segment resides in the ESP payload protected per mode/transform.
+4. **Does host-to-host transport replace the outer IP header?** It adds no outer IP due to mode; source/destination addresses of the existing packet remain in the outer header.
+5. **When does GRE over ESP transport make sense?** When GRE already provides IP-in-IP/tunneling and IPsec protects the GRE payload between endpoints.
+6. **Does AH encrypt contents?** No; AH focuses on authentication/integrity and anti-replay.
+7. **Why can an SA be UP yet LAN-to-LAN fails?** Routes, selectors, policies, NAT, MTU, return traffic, or the application can be misconfigured.
+8. **What does IKEv2 do?** Negotiates and manages IKE_SA/CHILD_SA, keys, peer authentication, and applicable parameters.
+9. **What mechanism uses UDP 4500?** NAT-T/ESP-over-UDP and IKE on that port per specification, not a default TCP VPN.
+10. **What does a remote VPN device need besides encryption?** Identity/MFA, device policy, virtual IP, routes, DNS, firewall authorization, and auditing.
+11. **Does ESP tunnel protection replace TLS/mTLS?** Not necessarily; TLS/mTLS protects application authentication/data across a different segment and threat boundary.
+12. **Why can large packets fail while small pings succeed?** ESP/outer headers increase packet size, causing PMTU black-holes/fragmentation if the network fails to handle it properly.
+13. **What does anti-replay check?** Sequence numbers and receive windows to limit duplicate/replayed packets belonging to an SA.
+14. **When can a legitimate packet be dropped by anti-replay?** When reordering/delay exceeds the receiver's window tolerance or state becomes desynchronized.
+15. **Can a public IPv6 flow bypass an IPv4 full-tunnel?** Yes, if IPv6 routes/selectors/endpoint policies are not properly covered.
+16. **After fixing a tunnel, which access types must be tested?** Both legitimate **ALLOW** traffic and mandatory **DENY** traffic across authorized zones/identities.
 
-### Bài tập cuối chương
+### End-of-chapter exercise
 
-Một doanh nghiệp có hai văn phòng nối IPsec site-to-site, 150 nhân viên truy cập từ xa, hai môi trường Dev và Production trong cloud, cùng hệ thống DNS nội bộ. Một nhà cung cấp đề xuất “bật transport mode ở mọi nơi vì tiết kiệm header”.
+An enterprise has two offices connected via site-to-site IPsec, 150 remote employees, Dev and Production environments in the cloud, and internal DNS. A vendor proposes "enabling transport mode everywhere to save header bytes."
 
-Hãy lập bản thiết kế:
+Create a design covering:
 
-1. Vẽ **host-to-host transport**, **gateway-to-gateway tunnel**, **remote-client-to-gateway tunnel** và **GRE over transport**. Với mỗi hình, đánh dấu inner/outer IP.
-2. Chọn mode cho từng đường và giải thích theo **điểm kết thúc IPsec, trust boundary, metadata cần che giấu**.
-3. Tạo bảng **IKEv2 peer ID, authentication, ESP transform, traffic selectors, route, NAT-T**, không ghi secrets.
-4. Xây dựng chính sách **remote-access split/full tunnel** cho IPv4, IPv6, DNS, EDR và quyền theo người dùng/thiết bị.
-5. Tính **packet overhead giả định** của ESP tunnel có NAT-T so với transport không NAT-T; ghi rõ giới hạn.
-6. Liệt kê **ít nhất 10 ca regression test**, bao gồm tunnel UP nhưng data fail, wrong mode, certificate mismatch, PMTU, HA, Dev → Prod DENY và VPN logout.
-7. Đề xuất quy trình **key rotation, certificate renewal, rollback và giám sát SA** theo trách nhiệm từng nhóm.
+1. Diagrams for **host-to-host transport**, **gateway-to-gateway tunnel**, **remote-client-to-gateway tunnel**, and **GRE over transport**. Mark inner/outer IPs on each.
+2. Mode selection per link, justified by **IPsec endpoints, trust boundaries, and metadata to conceal**.
+3. A table of **IKEv2 peer IDs, authentication, ESP transforms, traffic selectors, routes, NAT-T**, with no secrets.
+4. A **remote-access split/full tunnel** policy for IPv4, IPv6, DNS, EDR, and user/device permissions.
+5. **Hypothetical packet overhead** calculations for ESP tunnel with NAT-T vs. transport without NAT-T; state assumptions and limits.
+6. At least **10 regression test cases**, covering tunnel UP with data fail, wrong mode, certificate mismatch, PMTU, HA, Dev → Prod DENY, and VPN logout.
+7. Procedures for **key rotation, certificate renewal, rollback, and SA monitoring** by team responsibility.
 
-**Gợi ý:** Câu trả lời tốt không chỉ “tunnel tăng một header, transport giảm một header”, mà phải giải thích **đường nào đang được bảo vệ và ai cần thực thi chính sách sau giải mã**.
+**Hint:** A good answer does not merely state "tunnel adds a header, transport saves a header", but explains **which segment is being protected and who enforces policy after decryption**.
 
-## 26. Checklist triển khai IPsec tunnel/transport mode
+## 26. IPsec tunnel/transport mode deployment checklist
 
-- [ ] Đã xác định **IPsec endpoints** và luồng ứng dụng cần bảo vệ?
-- [ ] Đã phân biệt **ESP/AH**, **IKEv2** và **tunnel/transport mode**?
-- [ ] Với tunnel mode, outer IP và inner IP được chỉ rõ trong thiết kế?
-- [ ] Với transport mode, có hiểu **IP header hiện hữu** và upper-layer data được bảo vệ?
-- [ ] Nếu dùng GRE/L2TP hoặc overlay khác, thứ tự encapsulation và mode đúng theo hỗ trợ?
-- [ ] IKE peer ID, certificate/PSK, trust chain và authentication được xác minh?
-- [ ] IKE/ESP algorithms và key-exchange groups được phê duyệt, không dùng transform yếu vì tiện?
-- [ ] CHILD_SA traffic selectors/route-based hoặc policy-based policy khớp hai đầu?
-- [ ] Có kiểm tra **routes, VRF, NAT exemption, return path và asymmetric routing**?
-- [ ] Nếu có NAT, đã kiểm chứng **UDP 500/4500, NAT-T và session lifetimes**?
-- [ ] Firewall trên WAN phân biệt **ESP protocol 50** với TCP/UDP ports?
-- [ ] Đã đo **ESP overhead, PMTU/MSS, IPv6 và nested tunnels**?
-- [ ] Anti-replay, SA lifetime, rekey, peer liveness và lỗi integrity được giám sát?
-- [ ] Với remote access, có kiểm tra **MFA, user identity, virtual IP, DNS, split/full tunnel, IPv4/IPv6**?
-- [ ] Các vùng Dev/Prod/Management có **segmentation và DENY** sau khi decrypt?
-- [ ] Không lộ key material/PSK/private key trong log, ticket, bản chụp hoặc tài liệu chia sẻ?
-- [ ] Đã kiểm chứng traffic bằng **SA counters hai chiều và ứng dụng thực tế**, không chỉ trạng thái VPN UI?
-- [ ] HA/failover có phương án cho mất SA/session, route hội tụ và client reconnect?
-- [ ] Có owner, change approval, kiểm thử ALLOW/DENY, rollback và audit?
-- [ ] Có runbook xử lý IKE, CHILD_SA, NAT-T, route, PMTU và lỗi ứng dụng?
+- [ ] Identified **IPsec endpoints** and application flows needing protection?
+- [ ] Distinguished **ESP/AH**, **IKEv2**, and **tunnel/transport mode**?
+- [ ] For tunnel mode, outer IP and inner IP clearly specified in design?
+- [ ] For transport mode, understood which **existing IP header** and upper-layer data are protected?
+- [ ] If using GRE/L2TP or another overlay, encapsulation order and mode verified per support?
+- [ ] IKE peer IDs, certificates/PSKs, trust chains, and authentication verified?
+- [ ] Approved IKE/ESP algorithms and key-exchange groups used, avoiding weak transforms for convenience?
+- [ ] CHILD_SA traffic selectors/route-based or policy-based policies match on both sides?
+- [ ] Verified **routes, VRFs, NAT exemption, return paths, and asymmetric routing**?
+- [ ] If NAT is present, verified **UDP 500/4500, NAT-T, and session lifetimes**?
+- [ ] WAN firewalls distinguish **IP protocol 50 (ESP)** from TCP/UDP ports?
+- [ ] Measured **ESP overhead, PMTU/MSS, IPv6, and nested tunnels**?
+- [ ] Anti-replay, SA lifetimes, rekey, peer liveness, and integrity errors monitored?
+- [ ] For remote access, verified **MFA, user identity, virtual IP, DNS, split/full tunnel, IPv4/IPv6**?
+- [ ] Dev/Prod/Management zones enforce **segmentation and DENY** after decryption?
+- [ ] No key material/PSKs/private keys exposed in logs, tickets, captures, or shared docs?
+- [ ] Verified traffic via **bidirectional SA counters and real applications**, not just VPN UI status?
+- [ ] HA/failover addresses SA/session loss, route convergence, and client reconnection?
+- [ ] Owners, change approvals, ALLOW/DENY tests, rollback, and audits in place?
+- [ ] Runbooks exist for IKE, CHILD_SA, NAT-T, routes, PMTU, and application failures?
 
-**Kết luận:** **Tunnel mode** thêm outer IP header và bảo vệ cả **inner IP packet**, rất phù hợp khi IPsec gateway kết nối những mạng/thiết bị ở phía sau hoặc remote client vào hệ thống nội bộ. **Transport mode** bảo vệ payload của IP packet hiện hữu, phù hợp với host-to-host và một số kiến trúc có sẵn lớp tunnel như GRE. Để chọn đúng, phải xét **ESP/IKEv2/SA, traffic selectors, NAT-T, routing, MTU, khóa, danh tính, firewall và vùng tin cậy**. Đánh giá thành công không chỉ bằng **“VPN connected”**, mà bằng việc **dữ liệu được bảo vệ đúng đoạn, ứng dụng hợp lệ hoạt động, và truy cập không có quyền vẫn bị từ chối**.
+**Conclusion:** **Tunnel mode** adds an outer IP header and protects the entire **inner IP packet**, making it ideal when IPsec gateways connect downstream networks/devices or remote clients to internal systems. **Transport mode** protects the payload of the existing IP packet, suiting host-to-host links and architectures with an existing tunnel layer such as GRE. Choosing properly requires assessing **ESP/IKEv2/SAs, traffic selectors, NAT-T, routing, MTU, keys, identities, firewalls, and trust zones**. Success is measured not merely by **"VPN connected"**, but by ensuring **data is protected on the right segment, legitimate applications function, and unauthorized access remains denied**.

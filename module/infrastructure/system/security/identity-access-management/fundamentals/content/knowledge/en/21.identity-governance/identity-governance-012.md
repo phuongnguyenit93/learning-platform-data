@@ -1,124 +1,124 @@
-# Owner accountability — Trách nhiệm giải trình của chủ sở hữu trong IAM
+# Owner Accountability
 
-## 1. Có tên chủ sở hữu chưa có nghĩa đã có trách nhiệm thực chất
+## 1. Having an owner field populated does not mean real accountability exists
 
-Một ứng dụng có trường `owner = IT Team`, nhưng khi cần quyết định ai được xuất dữ liệu khách hàng, nhóm vận hành nói họ chỉ quản lý máy chủ. Quản lý nhân sự biết người dùng thuộc phòng ban nào nhưng không hiểu quyền xuất dữ liệu. Nhóm IAM có thể gỡ role nhưng không biết role đó còn cần thiết hay không. Yêu cầu vì thế bị chuyển vòng quanh, còn quyền cũ vẫn tồn tại.
+An application lists `owner = IT Team`, yet when deciding who may export customer data, operations says they only manage servers. HR managers know which department users belong to, but do not understand data export permissions. The IAM team can remove the role, but does not know whether the role is still needed. Requests therefore bounce around while stale permissions persist.
 
-**Owner accountability** trong quản trị danh tính là việc xác định rõ ai chịu trách nhiệm giải trình cho một tài nguyên, danh tính hoặc nhóm quyết định truy cập; người đó phải có thẩm quyền phù hợp, đưa ra quyết định có căn cứ, theo dõi việc thực hiện và xử lý những vấn đề thuộc phạm vi của mình.
+**Owner accountability** in identity governance means clearly defining who is accountable for a resource, identity, or set of access decisions; that person must hold appropriate authority, make justified decisions, monitor execution, and resolve issues within their scope.
 
-Trách nhiệm giải trình cần thể hiện qua hành động và bằng chứng: quyền được mô tả đúng, yêu cầu được quyết định đúng người, rà soát được thực hiện, phát hiện được khắc phục và việc bàn giao không để lại khoảng trống quản trị. Một trường owner chỉ có giá trị nếu nó dẫn tới những việc đó.
+Accountability must appear through actions and evidence: permissions are accurately described, requests are decided by the right people, reviews are performed, findings are remediated, and handovers leave no governance gaps. An owner field has value only if it drives those outcomes.
 
-Trong bài này, “chủ sở hữu” là vai trò quản trị do tổ chức chỉ định, không mặc nhiên nói về quyền sở hữu pháp lý. Người chịu trách nhiệm cho một ứng dụng cũng không tự động được phép đọc mọi dữ liệu trong ứng dụng đó.
+In this article, "owner" denotes an organizationally designated governance role, not necessarily legal ownership. Someone accountable for an application is also not automatically allowed to read all data inside that application.
 
-## 2. Phân biệt các trách nhiệm thường bị gộp chung
+## 2. Distinguishing responsibilities often conflated
 
-### 2.1. Accountable và responsible
+### 2.1. Accountable vs. responsible
 
-**Accountable** là chịu trách nhiệm về một kết quả hoặc quyết định trong phạm vi đã định. **Responsible** là trực tiếp thực hiện công việc để tạo ra kết quả đó. Hai vai trò có thể do cùng người đảm nhiệm nếu chính sách cho phép, nhưng cần được phân biệt để không đẩy trách nhiệm nghiệp vụ cho người vận hành kỹ thuật.
+**Accountable** means bearing ultimate accountability for an outcome or decision within a defined scope. **Responsible** means directly performing the work to produce that outcome. Both roles may be held by the same person if policy allows, yet they must be distinguished so business accountability is not pushed onto technical operators.
 
-Ví dụ, chủ sở hữu dữ liệu chịu trách nhiệm quyết định quyền xuất dữ liệu có còn cần thiết không. Nhóm IAM thực hiện gỡ entitlement qua connector. Người vận hành connector không nên tự quyết định căn cứ nghiệp vụ; ngược lại, người quyết định thu hồi không nên coi việc gửi ticket là bằng chứng quyền đã mất.
+For example, the data owner is accountable for deciding whether data export access remains needed. The IAM team executes entitlement removal via connectors. Connector operators should not unilaterally decide business justification; conversely, the person deciding revocation must not treat filing a ticket as proof access is gone.
 
-### 2.2. Phê duyệt, quản lý nhân sự và quản trị kỹ thuật
+### 2.2. Approval, personnel management, and technical administration
 
-Một quản lý trực tiếp có thể xác nhận nhân viên đang làm nhiệm vụ đối soát, nhưng chưa chắc có thẩm quyền chấp thuận xuất toàn bộ dữ liệu khách hàng. Chủ sở hữu dữ liệu hiểu tác động của việc xuất dữ liệu, còn chủ sở hữu ứng dụng hiểu role nào thực sự cho phép hành động đó.
+A direct manager can confirm an employee performs reconciliation duties, yet may lack authority to approve exporting all customer data. The data owner understands the impact of exporting data, while the application owner understands which role actually allows that action.
 
-Vì vậy, một workflow có thể cần nhiều loại xác nhận với mục đích khác nhau. Không nên thêm nhiều chữ ký chỉ để tăng số bước; cần biết mỗi bước xác minh điều gì và ai có khả năng làm việc đó.
+Thus, a workflow may need multiple confirmation types for different purposes. Do not add signatures just to increase step counts; know what each step verifies and who is capable of doing it.
 
-### 2.3. Sở hữu một đối tượng và được cấp quyền sử dụng đối tượng đó
+### 2.3. Owning an object vs. being granted access to use it
 
-Người được ghi là owner của tài khoản dịch vụ chịu trách nhiệm về mục đích và vòng đời của tài khoản. Điều này không tự cấp quyền đọc secret, đăng nhập bằng tài khoản hoặc sử dụng mọi quyền của workload.
+A person listed as owner of a service account is accountable for the account's purpose and lifecycle. This does not automatically grant permission to read secrets, log in as the account, or use every workload permission.
 
-Tương tự, người có thể sửa metadata của entitlement không nên mặc nhiên được tự phê duyệt entitlement cho mình. Quyền quản trị quy trình, quyền quyết định và quyền sử dụng cần được thiết kế riêng, theo nguyên tắc ít quyền nhất và phân tách nhiệm vụ.
+Likewise, someone allowed to edit entitlement metadata should not implicitly self-approve entitlements for themselves. Process administration, decision authority, and usage rights must be designed separately under least privilege and separation of duties.
 
-## 3. Những đối tượng nào cần có owner?
+## 3. Which objects need an owner?
 
-| Đối tượng quản trị | Trách nhiệm tiêu biểu của owner |
+| Governance object | Typical owner responsibilities |
 | --- | --- |
-| Ứng dụng | Xác nhận mô hình quyền, đầu mối xử lý và khả năng thực thi cấp/thu hồi |
-| Dữ liệu hoặc miền dữ liệu | Xác định điều kiện truy cập, phạm vi và tác động nghiệp vụ |
-| Entitlement, role hoặc group cấp quyền | Giữ mô tả đúng, xác định điều kiện cấp và rà soát các assignment |
-| Business role hoặc gói truy cập | Bảo đảm các quyền thành phần phù hợp công việc và không mở rộng âm thầm |
-| Tài khoản dịch vụ hoặc workload identity | Xác nhận mục đích, người phụ trách, phạm vi quyền và vòng đời |
-| Quy trình yêu cầu và rà soát | Duy trì người quyết định hợp lệ, thời hạn, cơ chế chuyển cấp và bằng chứng |
-| Ngoại lệ quyền truy cập | Theo dõi lý do, hạn dùng, biện pháp kiểm soát và việc kết thúc ngoại lệ |
+| Application | Confirm permission model, points of contact, and grant/revocation enforceability |
+| Data or data domain | Define access criteria, scope, and business impact |
+| Entitlement, role, or access-granting group | Keep descriptions accurate, define grant rules, and review assignments |
+| Business role or access package | Ensure component permissions fit job duties without silent expansion |
+| Service account or workload identity | Confirm purpose, assignee, permission scope, and lifecycle |
+| Request and review workflows | Maintain valid decision-makers, deadlines, escalations, and evidence |
+| Access exceptions | Track justification, expiration, controls, and exception closure |
 
-Không cần tạo một cá nhân owner riêng cho từng bản ghi nếu tổ chức có thể quản lý theo nhóm đối tượng hoặc vai trò nghiệp vụ. Tuy nhiên, phạm vi phải rõ. Một owner cho “toàn bộ CRM” có thể quá rộng nếu các miền dữ liệu thuộc nhiều đơn vị và có thẩm quyền khác nhau.
+Individual owners need not be assigned per record if the organization can govern by object group or business role. However, scope must be explicit. One owner for "all of CRM" may be too broad if data domains span multiple units with different authorities.
 
-Quản trị cũng cần bao phủ tenant và môi trường. Có quyền chịu trách nhiệm cho ứng dụng thử nghiệm không mặc nhiên có thẩm quyền quyết định quyền quản trị production. Cùng một tên role ở hai tenant có thể thuộc hai owner khác nhau.
+Governance must also cover tenants and environments. Accountability for a test application does not implicitly carry authority to decide production admin rights. Identical role names in two tenants can belong to two different owners.
 
-## 4. Một hợp đồng trách nhiệm cần những gì?
+## 4. What does an accountability contract need?
 
-### 4.1. Phạm vi cụ thể
+### 4.1. Explicit scope
 
-Phải xác định owner chịu trách nhiệm cho đối tượng nào, loại quyết định nào và trong khoảng thời gian nào. “Chịu trách nhiệm IAM” quá chung để giải quyết một yêu cầu gỡ quyền cụ thể.
+Specify which objects, decision types, and timeframes an owner is accountable for. "Accountable for IAM" is too vague to resolve a specific permission removal request.
 
-Ví dụ về phạm vi rõ hơn:
+Example of a clearer scope:
 
 ```text
-Đối tượng: entitlement xuất khách hàng khu vực miền Nam
-Ứng dụng: CRM production
+Object: Southern region customer export entitlement
+Application: CRM production
 Tenant: company-a
-Trách nhiệm: quyết định nhu cầu nghiệp vụ, điều kiện cấp và rà soát assignment
-Thẩm quyền không bao gồm: tự thay đổi ánh xạ sang quyền xuất toàn tổ chức
-Đầu mối thực thi: nhóm vận hành IAM
-Đầu mối xác nhận kỹ thuật: chủ sở hữu ứng dụng CRM
+Responsibilities: decide business need, grant conditions, and review assignments
+Authority excluded: unilaterally changing mapping to organization-wide export
+Execution point of contact: IAM operations team
+Technical verification contact: CRM application owner
 ```
 
-Một người có thể sở hữu nhiều đối tượng, nhưng cần đủ hiểu biết và năng lực xử lý khối lượng công việc. Phân bổ hàng nghìn entitlement cho một người mà không có nhóm hỗ trợ hoặc công cụ phù hợp dễ tạo ra phê duyệt hình thức.
+One person may own multiple objects, yet must possess sufficient understanding and capacity for the workload. Assigning thousands of entitlements to one individual without supporting teams or proper tooling encourages rubber-stamp approvals.
 
-### 4.2. Thẩm quyền và thông tin cần thiết
+### 4.2. Authority and required information
 
-Owner cần có thẩm quyền yêu cầu sửa hoặc thu hồi quyền thuộc phạm vi được giao, đồng thời được cung cấp thông tin để quyết định: ý nghĩa entitlement, scope, nguồn cấp, căn cứ nghiệp vụ, rủi ro và các ngoại lệ.
+Owners need authority to request modifying or revoking permissions within assigned scope, alongside information to decide: entitlement meaning, scope, grant source, business basis, risk, and exceptions.
 
-Nếu chỉ yêu cầu owner “chịu trách nhiệm” nhưng không cho biết quyền làm được gì hoặc không có đường yêu cầu khắc phục, cơ chế đó khó hoạt động. Thẩm quyền vẫn có giới hạn: owner không được tự miễn mọi kiểm soát an ninh hoặc chấp nhận rủi ro vượt quá mức tổ chức cho phép.
+Asking owners to be "accountable" without explaining what permissions allow or giving them a remediation path fails to operate effectively. Authority still has bounds: owners cannot unilaterally waive all security controls or accept risk exceeding organizationally allowed thresholds.
 
-### 4.3. Công việc và thời hạn
+### 4.3. Tasks and deadlines
 
-Quy định rõ các sự kiện cần hành động: yêu cầu mới, thay đổi ý nghĩa role, chuyển vị trí, nghỉ việc, chiến dịch rà soát, phát hiện quyền thừa hoặc hết hạn ngoại lệ.
+Explicitly specify events requiring action: new requests, role semantic changes, job transfers, terminations, review campaigns, excess access findings, or exception expirations.
 
-Thời hạn xử lý phụ thuộc mức rủi ro và chính sách. Quyền quản trị nhạy cảm có thể cần cách xử lý khác quyền đọc thông thường. Bài học không đặt một con số chung; điều quan trọng là có thời hạn được duyệt, được theo dõi và có người nhận chuyển cấp khi quá hạn.
+Deadlines depend on risk level and policy. Sensitive admin rights may need different handling than routine read access. This lesson prescribes no universal numbers; what matters is having approved deadlines, tracking, and escalation recipients when overdue.
 
-### 4.4. Bằng chứng và điều kiện hoàn tất
+### 4.4. Evidence and completion criteria
 
-Owner cần biết khi nào nhiệm vụ được coi là hoàn tất. Với một quyết định thu hồi, các mốc có thể gồm:
+Owners must know when a task counts as complete. For a revocation decision, milestones may include:
 
 ```text
-Quyết định thu hồi có căn cứ
+Justified revocation decision
         ↓
-Công việc thực thi được giao đúng đích
+Execution task routed to right target
         ↓
-Hệ thống đích áp dụng thay đổi
+Target system applies change
         ↓
-Kết quả được xác minh theo mức yêu cầu
+Outcome verified to required level
         ↓
-Đóng công việc hoặc giữ ngoại lệ được phê duyệt
+Task closed or approved exception retained
 ```
 
-Owner không cần tự vận hành mọi connector, nhưng cần có khả năng theo dõi lỗi, yêu cầu xử lý và xác nhận điều kiện đóng công việc. “Tôi đã bấm thu hồi” chỉ chứng minh một quyết định đã được gửi.
+Owners need not operate every connector themselves, yet must be able to track failures, request remediation, and confirm closure criteria. "I clicked revoke" only proves a decision was submitted.
 
-## 5. Phân công theo quyết định, tránh nhiều owner nhưng không ai quyết
+## 5. Assigning by decision, avoiding multiple owners where no one decides
 
-Một cách thể hiện trách nhiệm là ma trận RACI: `A` chịu trách nhiệm về quyết định hoặc kết quả, `R` thực hiện, `C` được tham vấn và `I` được thông báo. Đây là công cụ phân công; không thay thế chính sách thẩm quyền hoặc điều kiện phê duyệt.
+One way to express accountability is a RACI matrix: `A` accountable for the decision or outcome, `R` executes, `C` consulted, and `I` informed. This is an assignment tool; it does not replace authority policies or approval conditions.
 
-Ví dụ dưới đây chỉ minh họa một cách phân chia:
+The example below illustrates only one way of dividing duties:
 
-| Công việc hoặc quyết định | Owner nghiệp vụ/dữ liệu | Owner ứng dụng | Nhóm IAM | An toàn thông tin |
+| Task or decision | Business/data owner | Application owner | IAM team | InfoSec |
 | --- | --- | --- | --- | --- |
-| Xác định nhu cầu nghiệp vụ của entitlement | A/R | C | C | C |
-| Xác nhận role kỹ thuật thực sự cấp quyền gì | C | A/R | C | C |
-| Thực hiện cập nhật qua connector IAM | I | C | A/R | I |
-| Rà soát nhu cầu giữ assignment | A/R | C | R về điều phối | C |
-| Đánh giá ảnh hưởng của thay đổi permission thành phần | A về chấp thuận nghiệp vụ | R về phân tích kỹ thuật | C | C |
+| Define entitlement business need | A/R | C | C | C |
+| Confirm what technical role actually grants | C | A/R | C | C |
+| Execute update via IAM connector | I | C | A/R | I |
+| Review need to retain assignment | A/R | C | R for coordination | C |
+| Assess impact of component permission changes | A for business approval | R for technical analysis | C | C |
 
-Nên xác định đầu mối `A` rõ cho từng quyết định hoặc kết quả. Khi một hoạt động có nhiều phần độc lập, tách chúng thành các quyết định cụ thể thay vì gán nhiều người “cùng chịu trách nhiệm” cho một mục không rõ ranh giới.
+Define a clear single `A` point of contact per decision or outcome. When an activity spans independent parts, split them into concrete decisions rather than making multiple people "jointly accountable" over an unclear boundary.
 
-Quyết định chấp nhận rủi ro ngoại lệ cần được giao cho người có thẩm quyền theo chính sách riêng của tổ chức. Không mặc định nhóm an toàn thông tin, người quản lý nhân sự hoặc owner ứng dụng luôn có quyền chấp nhận mọi rủi ro.
+Exception risk-acceptance decisions must go to authorized personnel per organizational policy. Do not assume InfoSec, HR managers, or application owners always hold authority to accept every risk.
 
-## 6. Ghi nhận ownership có thể vận hành được
+## 6. Recording operational ownership
 
-Một bản ghi ownership nên dùng định danh ổn định, liên kết đúng đối tượng và giữ lịch sử thay đổi. Chỉ lưu email liên hệ có thể gây nhầm khi địa chỉ đổi hoặc được tái sử dụng.
+Ownership records should use stable identifiers, link to the exact object, and preserve change history. Storing only contact emails causes confusion when addresses change or are reassigned.
 
-Ví dụ cấu trúc dữ liệu minh họa:
+Illustrative data structure example:
 
 ```yaml
 ownershipId: own-204
@@ -142,152 +142,152 @@ escalationRole: customer-data-governance-lead
 version: 4
 ```
 
-Đây không phải schema bắt buộc. Điểm chính là phân biệt vai trò chịu trách nhiệm với người đang đảm nhiệm, xác nhận đã nhận việc và đầu mối chuyển cấp.
+This is not a mandatory schema. The point is separating the accountable role from the current assignee, confirming acceptance, and naming an escalation point.
 
-Một danh sách email hoặc nhóm cộng tác có thể là kênh nhận thông báo hữu ích, nhưng cần biết ai đang có thẩm quyền trong nhóm, ai xử lý công việc và cách kiểm soát thay đổi thành viên. Gửi thông báo thành công tới một hộp thư không chứng minh đã có người nhận trách nhiệm.
+A mailing list or collaboration group can serve as a useful notification channel, yet you must know who holds authority inside the group, who processes tasks, and how membership changes are controlled. Delivering a notification to a shared inbox does not prove someone took accountability.
 
-Trạng thái tài khoản owner còn hoạt động cũng chưa đủ. Người đó có thể đã chuyển bộ phận, không còn thẩm quyền hoặc không còn hiểu tài nguyên. Kiểm tra ownership phải xét cả tính hợp lệ của vai trò được giao.
+An active owner account status is also insufficient. That person may have changed departments, lost authority, or lost familiarity with the resource. Ownership checks must evaluate whether the assigned role remains valid.
 
-## 7. Ủy quyền mà vẫn giữ rõ trách nhiệm
+## 7. Delegating while preserving clear accountability
 
-Owner có thể cần người thay thế khi nghỉ phép hoặc phân công một số công việc cho chuyên viên hiểu hệ thống hơn. Ủy quyền cần xác định rõ đối tượng, hành động được làm, thời gian hiệu lực và cách ghi nhận người thực sự quyết định.
+Owners may need substitutes during leave or delegate certain tasks to specialists closer to the system. Delegation must clearly define target objects, permitted actions, effective window, and how the actual decision-maker is recorded.
 
-Phân biệt hai tình huống:
+Distinguish two situations:
 
-- **Ủy quyền thực hiện:** người khác chuẩn bị dữ liệu, rà soát hoặc xử lý công việc trong phạm vi được phép; đầu mối chịu trách nhiệm chính vẫn được xác định.
-- **Chuyển giao ownership:** vai trò hoặc người chịu trách nhiệm chính thay đổi thông qua quy trình có thẩm quyền và có hiệu lực rõ ràng.
+- **Execution delegation:** another person prepares data, reviews, or processes work within allowed scope; the primary accountable party remains identified.
+- **Ownership transfer:** the primary accountable role or person changes through an authorized workflow with explicit effective timing.
 
-Ủy quyền không nên trở thành đường vòng để tự phê duyệt. Ví dụ, người yêu cầu quyền không được chọn mình làm người được ủy quyền chỉ để vượt kiểm soát phân tách nhiệm vụ. Khi có xung đột lợi ích, cần người quyết định thay thế hợp lệ theo chính sách.
+Delegation must not become a bypass for self-approval. For instance, an access requester cannot designate themselves as delegate solely to evade separation of duties controls. When conflicts of interest arise, policy-compliant substitute decision-makers are required.
 
-Hệ thống nên ghi cả owner gốc, người được ủy quyền, căn cứ ủy quyền và người đưa ra quyết định. Không dùng chung tài khoản hoặc giả danh owner để thao tác, vì sẽ mất khả năng truy vết.
+Systems should record the original owner, delegate, delegation basis, and actual decision-maker. Never share accounts or impersonate an owner to act, as traceability is lost.
 
-Khi thời hạn ủy quyền kết thúc, quyền xử lý tương ứng phải được cập nhật. Công việc đang chờ cần được định tuyến lại theo quy định; một liên kết phê duyệt cũ không nên tiếp tục dùng chỉ vì nó vẫn mở được trên trình duyệt.
+When delegation expires, corresponding processing rights must update. Pending tasks must reroute per rules; an old approval link must not remain usable merely because it stays open in a browser.
 
-## 8. Bàn giao khi owner đổi vị trí hoặc nghỉ việc
+## 8. Handover when owners change roles or leave
 
-### 8.1. Bàn giao là một quy trình, không chỉ sửa trường tên
+### 8.1. Handover is a workflow, not just editing a name field
 
 ```mermaid
 flowchart TD
-    A[Phát hiện owner sắp thay đổi] --> B[Kiểm kê đối tượng và công việc còn mở]
-    B --> C[Chỉ định người nhận có thẩm quyền]
-    C --> D[Người nhận xác nhận phạm vi và trách nhiệm]
-    D --> E[Chuyển định tuyến và quyền quản trị cần thiết]
-    E --> F[Kiểm tra luồng phê duyệt và công việc tồn]
-    F --> G[Kết thúc thẩm quyền cũ và lưu bằng chứng bàn giao]
+    A[Detect upcoming owner change] --> B[Inventory objects and open tasks]
+    B --> C[Designate authorized successor]
+    C --> D[Successor confirms scope and responsibilities]
+    D --> E[Transfer routing and required admin rights]
+    E --> F[Inspect approval flows and pending backlog]
+    F --> G[End old authority and save handover evidence]
 ```
 
-Danh sách bàn giao cần gồm tài nguyên, entitlement, tài khoản dịch vụ, ngoại lệ, chiến dịch rà soát và công việc khắc phục chưa đóng. Người nhận cần biết vấn đề đang tồn tại, không chỉ nhận danh sách đối tượng có vẻ đã ổn định.
+Handover inventories must include resources, entitlements, service accounts, exceptions, review campaigns, and open remediation tasks. Successors must learn about existing issues, not just receive a list of seemingly stable objects.
 
-Chuyển ownership không đồng nghĩa sao chép secret cho người mới. Nếu cần quyền quản trị hoặc truy cập kho secret để thực hiện nhiệm vụ, phải cấp theo quy trình tương ứng và đánh giá việc cập nhật credential khi có căn cứ.
+Transferring ownership does not mean copying secrets to the successor. If administrative access or secret vault access is needed to perform duties, grant via appropriate workflows and evaluate credential rotation where warranted.
 
-### 8.2. Xử lý công việc đang chờ
+### 8.2. Handling pending tasks
 
-Một yêu cầu có thể được tạo trước khi bàn giao nhưng xử lý sau khi owner cũ mất thẩm quyền. Workflow cần kiểm tra người quyết định còn được phép hành động tại thời điểm thao tác và xử lý công việc đang chờ theo quy tắc bàn giao.
+A request may be created before handover yet processed after the old owner loses authority. Workflows must verify the decision-maker remains authorized at action time and handle pending tasks per handover rules.
 
-Không phải mọi phê duyệt hợp lệ trong quá khứ đều tự mất hiệu lực khi owner đổi. Cần phân biệt quyết định đã hoàn tất theo thẩm quyền lúc đó với yêu cầu còn chờ hoặc nội dung đã thay đổi đáng kể. Nếu đối tượng quyền, scope hoặc rủi ro thay đổi, việc phê duyệt lại có thể cần thiết theo chính sách.
+Not every valid past approval automatically expires when an owner changes. Distinguish decisions already completed under valid authority then from pending requests or cases where contents changed significantly. If the permission target, scope, or risk changes, re-approval may be required per policy.
 
-### 8.3. Thu hồi thẩm quyền cũ nhưng giữ lịch sử
+### 8.3. Revoking old authority while preserving history
 
-Sau bàn giao, cập nhật quyền phê duyệt và quản trị tương ứng của người cũ, định tuyến thông báo và cơ chế chuyển cấp. Đồng thời giữ lịch sử ai chịu trách nhiệm và ai đã quyết định trong từng khoảng thời gian để phục vụ điều tra và kiểm toán.
+Post-handover, update the outgoing owner's approval and administrative rights, notification routing, and escalation paths. Meanwhile, preserve history of who held accountability and who decided during each timeframe for investigation and auditing.
 
-Không nên sửa toàn bộ các bản ghi quá khứ thành tên owner mới, vì sẽ làm sai lịch sử. Bản ghi hiện hành và bằng chứng quyết định quá khứ có mục đích khác nhau.
+Never overwrite all historical records with the new owner's name, as doing so falsifies history. Current ownership records and historical decision evidence serve different purposes.
 
-## 9. Khi không tìm được owner hợp lệ
+## 9. When no valid owner can be found
 
-Đối tượng không có chủ sở hữu hợp lệ thường được gọi là **orphaned** trong bối cảnh quản trị. Có thể là một role không rõ ai phê duyệt, một tài khoản dịch vụ do người đã nghỉ việc tạo hoặc một ứng dụng đã chuyển nhóm nhưng chưa cập nhật trách nhiệm.
+Objects lacking a valid owner are commonly termed **orphaned** in governance contexts. Examples include a role with no clear approver, a service account created by someone who left, or an application transferred between teams without updated accountability.
 
-Quy trình xử lý nên phân loại rủi ro, xác định thẩm quyền tạm thời và giao việc tìm owner chính thức. Tránh hai cực: tiếp tục cho phép mọi yêu cầu vì “chưa biết hỏi ai”, hoặc vô hiệu hóa hàng loạt workload production chỉ vì metadata thiếu owner.
+Handling workflows should classify risk, assign interim authority, and dispatch tasks to identify a permanent owner. Avoid two extremes: allowing every request because "we don't know who to ask," or disabling production workloads en masse solely because owner metadata is missing.
 
-| Tình huống | Cách xử lý cần cân nhắc theo chính sách |
-| --- | --- |
-| Yêu cầu cấp quyền mới chưa có người quyết định hợp lệ | Giữ chờ hoặc từ chối theo quy định, chuyển cấp để chỉ định đầu mối |
-| Quyền nhạy cảm hiện có nhưng chưa xác nhận nhu cầu | Đánh giá rủi ro, rà soát khẩn và áp dụng hạn chế phù hợp |
-| Workload quan trọng không có owner | Giao đầu mối tạm thời có thẩm quyền, kiểm kê phụ thuộc và lập kế hoạch xử lý |
-| Owner quá hạn phản hồi | Nhắc việc, chuyển cấp và áp dụng kết quả mặc định đã được chính sách quy định |
+| Situation | Handling options to consider per policy |
+|---|---|
+| New access request lacks valid decision-maker | Hold pending or deny per rules; escalate to designate contact |
+| Existing sensitive access lacks confirmed need | Assess risk, conduct urgent review, and apply appropriate restrictions |
+| Critical workload lacks owner | Assign authorized interim contact, inventory dependencies, and plan remediation |
+| Owner overdue on response | Remind, escalate, and apply policy-defined default outcome |
 
-Không phản hồi không nên được âm thầm hiểu là chấp thuận. Nếu tổ chức có quy tắc tự động thu hồi sau quá hạn cho một loại quyền, quy tắc cần được phê duyệt, được biết trước và có cách xử lý tác động vận hành tương ứng.
+Non-response must never be silently interpreted as approval. If the organization has an auto-revocation rule upon overdue status for a permission class, the rule must be pre-approved, communicated, and account for operational impacts.
 
-Quyền tạm thời hoặc ngoại lệ trong lúc tìm owner cần có người chấp nhận theo đúng thẩm quyền, phạm vi giới hạn, thời hạn và kế hoạch kết thúc. Ghi nhãn “tạm thời” mà không có ngày hoặc điều kiện kết thúc chỉ tạo thêm một trạng thái không được quản lý.
+Temporary access or exceptions while locating an owner require authorized acceptance, narrow scope, duration, and an exit plan. Labeling something "temporary" without an end date or exit criteria creates another unmanaged state.
 
-Trong tình huống khẩn cấp, đầu mối được chỉ định trước có thể kích hoạt quy trình khẩn cấp theo thẩm quyền. Cần lưu lý do, người thực hiện, thời hạn và hậu kiểm; không tự sáng tạo một owner mới chỉ để yêu cầu được đi qua workflow.
+In emergencies, pre-designated contacts may trigger emergency workflows per authority. Record justification, actor, duration, and post-event review; never invent a new owner just to push a request through the workflow.
 
-## 10. Trách nhiệm theo vòng đời quyền truy cập
+## 10. Accountability across the access lifecycle
 
-### Cấp mới
+### New provisioning
 
-Owner xác nhận nhu cầu, scope, thời hạn và điều kiện nghiệp vụ trong phạm vi của mình. Hệ thống vẫn cần kiểm tra danh tính người nhận, quyền phê duyệt và những chính sách bắt buộc; chữ ký owner không thay thế mọi kiểm soát kỹ thuật.
+Owners confirm business need, scope, duration, and business prerequisites within their scope. Systems must still verify beneficiary identity, approval authority, and mandatory policies; an owner's signature does not replace all technical controls.
 
-### Thay đổi vai trò hoặc entitlement
+### Role or entitlement changes
 
-Owner đánh giá cả quyền được thêm và quyền cần gỡ. Khi role giữ tên nhưng tăng permission thành phần, cần xem tác động lên các assignment hiện có; không chỉ xem các yêu cầu cấp mới.
+Owners evaluate both added permissions and permissions needing removal. When a role keeps its name while adding component permissions, evaluate impact on existing assignments—not just new requests.
 
-### Rà soát định kỳ hoặc theo sự kiện
+### Periodic or event-driven reviews
 
-Owner cần đủ thông tin để xác nhận căn cứ còn tồn tại, quyết định giữ hoặc thu hồi, nêu lý do khi cần và theo dõi việc khắc phục. Dữ liệu không sử dụng gần đây có thể hỗ trợ, nhưng không tự chứng minh quyền không còn cần thiết.
+Owners need sufficient context to confirm continuing justification, decide retain or revoke, explain reasons when required, and track remediation. Recent inactivity data can support evaluation, though it does not by itself prove access is unneeded.
 
-### Thu hồi và kết thúc sử dụng
+### Revocation and retirement
 
-Owner bảo đảm quyết định được chuyển thành công việc có người xử lý và có kết quả. Tùy loại quyền, xác minh có thể cần xem trạng thái đích, nguồn cấp gián tiếp, phiên hoặc credential liên quan. Một quyết định thu hồi trên hệ thống governance chưa tự làm quyền mất hiệu lực tại ứng dụng.
+Owners ensure decisions turn into assigned execution work with verified outcomes. Depending on permission type, verification may require checking target state, indirect paths, sessions, or related credentials. A revocation decision in the governance system does not automatically remove permissions inside the application.
 
-### Chấm dứt ứng dụng hoặc workload
+### Application or workload decommissioning
 
-Owner phối hợp xác định các danh tính, role, credential và quy trình phụ thuộc cần kết thúc hoặc chuyển đổi. Việc xóa ứng dụng khỏi catalog không tự thu hồi tài khoản hay quyền còn tồn tại ở các hệ thống khác.
+Owners coordinate identifying dependent identities, roles, credentials, and workflows requiring termination or migration. Deleting an application from a catalog does not automatically revoke accounts or permissions lingering in other systems.
 
-## 11. Bằng chứng để chứng minh trách nhiệm đã được thực hiện
+## 11. Evidence demonstrating accountability was exercised
 
-Một chuỗi bằng chứng nên nối được:
+An evidence chain should connect:
 
 ```text
-Đối tượng + phạm vi + phiên bản
-        → owner có thẩm quyền tại thời điểm quyết định
-        → quyết định và căn cứ
-        → công việc thực thi
-        → kết quả xác minh hoặc ngoại lệ còn mở
+Object + scope + version
+        → authorized owner at decision time
+        → decision and justification
+        → execution task
+        → verification outcome or open exception
 ```
 
-Thông tin hữu ích gồm định danh người quyết định, vai trò được giao, ủy quyền nếu có, thời điểm, lý do, dữ liệu quyền đã được xem, mã yêu cầu và kết quả xử lý. Đối với thu hồi thất bại, cần biết ai nhận cảnh báo và công việc đang ở đâu.
+Useful information includes decision-maker identifier, assigned role, delegation if any, timestamp, justification, permission data viewed, request ID, and execution result. For failed revocations, know who received alerts and where the task stands.
 
-Không cần ghi mật khẩu hoặc token để chứng minh ownership. Dữ liệu bằng chứng và quyền xem chúng cần được giới hạn theo nhu cầu. Đồng thời bảo vệ log khỏi việc người đang bị kiểm tra tự sửa hoặc xóa dấu vết.
+Passwords or tokens need not be logged to prove ownership. Evidence data and viewing rights must be restricted on a need-to-know basis. Protect logs from subjects under review altering or deleting trails.
 
-Metadata owner cũng là dữ liệu điều khiển an ninh: người sửa owner có thể thay người nhận yêu cầu phê duyệt. Thay đổi này cần thẩm quyền, lịch sử và kiểm soát phù hợp, đặc biệt với quyền nhạy cảm. Không chỉ kiểm toán quyết định cấp quyền mà bỏ qua thay đổi người có quyền quyết định.
+Owner metadata is also security-control data: someone editing an owner can redirect who receives approval requests. Such edits require appropriate authority, history, and controls, especially for sensitive permissions. Do not audit only access grants while ignoring changes to who holds decision authority.
 
-## 12. Ví dụ xử lý một quyền bị mở rộng ngoài dự kiến
+## 12. Example: handling an unexpectedly broadened permission
 
-Một entitlement CRM được mô tả là “Xuất khách hàng miền Nam”. Nhóm ứng dụng cập nhật role kỹ thuật và vô tình mở phạm vi xuất ra toàn tổ chức. Owner dữ liệu miền Nam sắp nghỉ việc, còn người kế nhiệm chưa nhận bàn giao.
+A CRM entitlement is described as "Export Southern Customers." The application team updates a technical role and inadvertently widens export scope organization-wide. The Southern data owner is about to leave, and their successor has not completed handover.
 
-Quy trình có trách nhiệm cần xử lý những việc sau:
+An accountable workflow must handle the following:
 
-1. Phát hiện thay đổi ngữ nghĩa quyền và ghi nhận entitlement cùng các assignment có thể bị ảnh hưởng.
-2. Định tuyến tới owner ứng dụng để xác nhận phạm vi kỹ thuật thực tế, đồng thời chuyển cấp tới đầu mối quản trị có thẩm quyền khi owner nghiệp vụ đang trong giai đoạn bàn giao.
-3. Hạn chế cấp mới entitlement đang có ngữ nghĩa chưa được xác nhận theo chính sách; đánh giá các quyền hiện có và biện pháp giảm tác động phù hợp.
-4. Quyết định sửa ánh xạ, tách entitlement hoặc xin phê duyệt cho nhu cầu rộng hơn. Người có thẩm quyền phải chịu trách nhiệm cho căn cứ nghiệp vụ, thay vì để nhóm IAM tự chọn.
-5. Giao thực thi, theo dõi lỗi và xác minh phạm vi quyền sau thay đổi. Nếu còn quyền xuất toàn cục qua một role khác, tiếp tục xử lý thay vì đóng việc chỉ vì một nhóm đã được sửa.
-6. Hoàn tất bàn giao ownership, chuyển các công việc còn mở và kết thúc thẩm quyền cũ theo điều kiện có hiệu lực.
+1. Detect the permission semantics change and flag the entitlement plus potentially affected assignments.
+2. Route to the application owner to confirm actual technical scope while escalating to an authorized governance lead while the business owner is in handover.
+3. Restrict new grants of the unverified entitlement per policy; evaluate existing access and appropriate risk mitigations.
+4. Decide whether to fix the mapping, split entitlements, or obtain approval for broader need. Authorized personnel must own business justification rather than letting IAM guess.
+5. Assign execution, monitor errors, and verify permission scope post-change. If global export rights remain via another role, continue remediation rather than closing just because one group was fixed.
+6. Complete ownership handover, transfer open tasks, and end prior authority per effective conditions.
 
-Bằng chứng cần cho thấy ai có thẩm quyền tại từng quyết định và kết quả đã đạt tới đâu. Chỉ sửa tên owner hoặc chỉ gửi thông báo cho người kế nhiệm không giải quyết quyền đang quá rộng.
+Evidence must show who held authority at each decision and what outcome was achieved. Merely renaming the owner or emailing the successor does not fix overly broad permissions.
 
-## 13. Chỉ số chất lượng và những lỗi thường gặp
+## 13. Quality metrics and common mistakes
 
-Các chỉ số nên đánh giá khả năng thực hiện trách nhiệm, không chỉ tỷ lệ có trường owner khác rỗng:
+Metrics should evaluate how well accountability functions, not merely the percentage of non-empty owner fields:
 
-- Tỷ lệ tài nguyên hoặc entitlement có owner hợp lệ, đã nhận trách nhiệm và đúng phạm vi.
-- Số đối tượng nhạy cảm không có owner, hoặc owner không còn thẩm quyền.
-- Số quyết định và công việc khắc phục quá hạn, phân theo mức rủi ro.
-- Tỷ lệ quyết định thu hồi có kết quả xác minh, tách khỏi tỷ lệ đã bấm quyết định.
-- Số ủy quyền hết hạn chưa được cập nhật và bàn giao chưa hoàn tất.
-- Số thay đổi ownership hoặc ánh xạ quyền chưa có căn cứ phù hợp.
+- Percentage of resources or entitlements with valid, accepted, properly scoped owners.
+- Sensitive objects lacking owners, or with owners who lost authority.
+- Overdue decisions and remediation tasks, segmented by risk level.
+- Verified revocation decision rate, separated from clicked-decision rates.
+- Unupdated expired delegations and incomplete handovers.
+- Unjustified changes to ownership or permission mappings.
 
-Mỗi chỉ số cần phạm vi và mẫu số rõ ràng, kể cả những hệ thống chưa tích hợp đầy đủ. Thời gian phản hồi nhanh không chứng minh quyết định tốt; tỷ lệ phê duyệt cao cũng không phải mục tiêu an toàn tự thân.
+Each metric requires a clear scope and denominator, including systems not yet fully integrated. Fast response times do not prove good decisions; high approval rates are not a security goal in themselves.
 
-| Lỗi thường gặp | Hệ quả |
-| --- | --- |
-| Gán mặc định mọi thứ cho nhóm IAM | Thiếu người chịu trách nhiệm về nhu cầu nghiệp vụ |
-| Chỉ ghi tên nhóm nhưng không biết ai có thẩm quyền | Công việc không được nhận hoặc quyết định sai người |
-| Cho owner tự cấp đặc quyền cho mình | Tạo xung đột lợi ích và đường vượt kiểm soát |
-| Coi không phản hồi là đồng ý | Quyền tồn tại mà không có quyết định hợp lệ |
-| Đóng rà soát khi đã gửi yêu cầu gỡ quyền | Quyền thực tế có thể vẫn còn |
-| Đổi owner mà không bàn giao việc tồn | Ngoại lệ, lỗi và tài khoản dịch vụ bị bỏ quên |
-| Sửa lịch sử thành tên owner mới | Không còn giải thích được ai đã quyết định trong quá khứ |
+| Common mistake | Consequence |
+|---|---|
+| Defaulting everything to the IAM team | Lacks accountable owners for business justification |
+| Listing only a group name without knowing who holds authority | Tasks go unclaimed or are decided by wrong people |
+| Letting owners self-grant privileges | Creates conflicts of interest and control bypasses |
+| Treating non-response as approval | Permissions persist without valid decisions |
+| Closing reviews once removal requests are submitted | Actual access may remain intact |
+| Changing owners without handing over open backlog | Exceptions, failures, and service accounts are forgotten |
+| Overwriting history with the new owner's name | Makes it impossible to explain who decided in the past |
 
-Khi đánh giá một cơ chế ownership, hãy kiểm tra bằng một yêu cầu cụ thể: có biết đúng người phải quyết định không, người đó có đủ thông tin và thẩm quyền không, nếu họ vắng mặt thì chuyện gì xảy ra, và bằng chứng nào chứng minh quyết định đã được thực hiện? Trả lời được những câu hỏi đó mới cho thấy owner accountability đang vận hành, thay vì chỉ tồn tại dưới dạng metadata.
+When evaluating an ownership mechanism, test it with a concrete request: is the right decision-maker known, do they have sufficient information and authority, what happens if they are absent, and what evidence proves the decision was executed? Answering these questions demonstrates owner accountability in operation rather than merely existing as metadata.

@@ -1,220 +1,220 @@
-# Multi-factor authentication (MFA) — Xác thực đa yếu tố
+# Multi-Factor Authentication (MFA)
 
-> **Chương:** Authentication factor  
-> **Chủ đề:** Multi-factor authentication  
-> **Phạm vi:** Bài học thuộc module `SECURITY_AUTHENTICATION_FUNDAMENTALS`, tập trung vào nguyên lý xác thực danh tính và thiết kế luồng đăng nhập an toàn. MFA được xem trong quan hệ với credential, mật khẩu, passkey, chứng chỉ, token, phiên, liên kết danh tính, khôi phục tài khoản, ranh giới tin cậy, phishing, replay và lạm dụng đăng nhập.
+> **Chapter:** Authentication factor  
+> **Topic:** Multi-factor authentication  
+> **Scope:** This lesson belongs to the `SECURITY_AUTHENTICATION_FUNDAMENTALS` module, focusing on identity authentication principles and secure login flow design. MFA is examined alongside credentials, passwords, passkeys, certificates, tokens, sessions, identity federation, account recovery, trust boundaries, phishing, replay, and login abuse.
 
-## 1. MFA giải quyết vấn đề gì?
+## 1. What Problem Does MFA Solve?
 
-**Multi-factor authentication (MFA)** là cơ chế yêu cầu người dùng chứng minh quyền kiểm soát **ít nhất hai loại yếu tố xác thực khác nhau** trong cùng một quy trình xác thực, theo chính sách của hệ thống. Ý tưởng là nếu một yếu tố bị lộ hoặc bị chiếm, kẻ tấn công vẫn còn phải vượt qua yếu tố độc lập khác.
+**Multi-factor authentication (MFA)** requires a user to prove control over **at least two different authentication factor categories** within a single authentication process, according to system policy. The goal is that if one factor is leaked or compromised, an attacker must still defeat another independent factor.
 
-Ví dụ: một người nhập mật khẩu (thứ họ **biết**) và sử dụng khóa bảo mật có thao tác chạm hoặc xác minh bằng PIN trên thiết bị (thứ họ **có**, có thể kèm xác minh cục bộ). Nếu kẻ tấn công đoán được mật khẩu nhưng không kiểm soát authenticator đã đăng ký, hệ thống không nên cấp phiên đăng nhập.
+For example, someone enters a password (something they **know**) and uses a security key via touch or on-device PIN verification (something they **have**, potentially paired with local user verification). If an attacker guesses the password without controlling the registered authenticator, the system must not issue a login session.
 
-MFA không phải lời bảo đảm tuyệt đối. Kẻ tấn công có thể lừa người dùng nhập OTP vào website giả, gửi liên tiếp các yêu cầu push để người dùng chấp nhận, chiếm phiên sau khi MFA hoàn tất hoặc lợi dụng một quy trình khôi phục yếu. Vì vậy **mục tiêu của MFA là tăng độ tin cậy của sự kiện xác thực trong một mô hình đe dọa cụ thể**, chứ không thay thế toàn bộ hệ thống kiểm soát truy cập.
+MFA is not an absolute guarantee. Attackers can trick users into entering OTPs on fake websites, flood push prompts until approved, hijack sessions after MFA finishes, or exploit weak recovery paths. Thus, **the purpose of MFA is to raise confidence in an authentication event within a specific threat model**, not to replace the rest of access control.
 
-**Phân biệt ba lớp:**
+**Distinguish three layers:**
 
-- **Identification:** tìm tài khoản đang được tuyên bố, ví dụ username `linh` hoặc account ID nội bộ.
-- **Authentication:** xác minh bằng chứng từ một hay nhiều authenticator đã được ràng buộc với tài khoản đó, bao gồm yêu cầu MFA.
-- **Authorization:** quyết định principal trong phiên đã xác thực có quyền đối với tài nguyên hoặc hành động cụ thể hay không.
+- **Identification:** locating the claimed account, such as username `linh` or an internal account ID.
+- **Authentication:** verifying evidence from one or more authenticators bound to that account, including MFA policies.
+- **Authorization:** deciding whether the principal in the authenticated session has permission for a specific resource or action.
 
-Một tài khoản đã qua MFA vẫn không được tự ý xem dữ liệu của tài khoản khác.
+An account that passed MFA still must never arbitrarily access another account's data.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Hoàn thành bài này, người học có thể:
+Upon completing this lesson, learners can:
 
-1. Nhận diện đúng ba nhóm yếu tố, phân biệt nhiều bước với nhiều yếu tố và giải thích vì sao **tính độc lập** quan trọng.
-2. Đánh giá mật khẩu, TOTP, SMS, push, passkey/WebAuthn, khóa bảo mật và chứng chỉ theo khả năng chống phishing, replay và chiếm quyền.
-3. Thiết kế luồng MFA có kiểm tra phía server, giới hạn thử, quản lý phiên và hỗ trợ xác thực tăng cường (*step-up*).
-4. Mô hình hóa vòng đời đăng ký, thay thế, thu hồi, khôi phục authenticator và ranh giới tin cậy với IdP.
-5. Kiểm tra các trường hợp gây lạm dụng như MFA fatigue, chuyển tiếp OTP theo thời gian thực, SIM swap và bỏ qua bước MFA.
+1. Correctly identify the three factor categories, distinguish multiple steps from multiple factors, and explain why **independence** matters.
+2. Evaluate passwords, TOTP, SMS, push, passkeys/WebAuthn, security keys, and certificates for resistance to phishing, replay, and takeover.
+3. Design MFA flows with server-side verification, attempt limits, session management, and *step-up* authentication.
+4. Model the lifecycle of enrollment, replacement, revocation, authenticator recovery, and IdP trust boundaries.
+5. Test abuse cases including MFA fatigue, real-time OTP relay, SIM swap, and MFA bypass.
 
-## 2. Factor, authenticator và credential không phải một khái niệm
+## 2. Factor, Authenticator, and Credential Are Not the Same Concept
 
-**Yếu tố xác thực (factor)** là loại bằng chứng mà người dùng cần kiểm soát. Có ba nhóm phổ biến:
+An **authentication factor** is the category of evidence a user must control. Three common categories:
 
-| Loại yếu tố | Câu hỏi kiểm tra | Ví dụ | Rủi ro đặc trưng |
+| Factor category | Verification question | Examples | Characteristic risks |
 | --- | --- | --- | --- |
-| **Knowledge — Điều biết** | Người dùng biết bí mật nào? | Mật khẩu, PIN, passphrase | Phishing, rò rỉ, đoán, tái sử dụng, chia sẻ bí mật. |
-| **Possession — Điều có** | Người dùng kiểm soát thiết bị/khóa nào? | Khóa FIDO2, ứng dụng TOTP trên thiết bị, smart card có khóa riêng | Mất thiết bị, sao chép bí mật, thiết bị bị chiếm hoặc đồng bộ không an toàn. |
-| **Inherence — Đặc điểm vốn có** | Người dùng biểu hiện thuộc tính sinh trắc nào? | Vân tay, khuôn mặt, giọng nói trong hệ thống phù hợp | Giả mạo cảm biến, sai số, rủi ro riêng tư và khó thay đổi đặc điểm sau lộ dữ liệu. |
+| **Knowledge** | What secret does the user know? | Password, PIN, passphrase | Phishing, leaks, guessing, reuse, secret sharing. |
+| **Possession** | What device or key does the user control? | FIDO2 key, TOTP app on device, smart card with private key | Device loss, secret cloning, device takeover, or insecure sync. |
+| **Inherence** | What biometric trait does the user present? | Fingerprint, face, voice in an appropriate system | Sensor spoofing, error rates, privacy risk, and inability to rotate traits after exposure. |
 
-**Authenticator** là cơ chế/phương tiện được dùng để sinh hoặc trình bằng chứng: một ứng dụng tạo mã TOTP, khóa bảo mật, passkey, thẻ thông minh, hoặc cơ chế mật khẩu. **Credential** là dữ liệu đã đăng ký để verifier kiểm tra, ví dụ bộ xác minh mật khẩu, bí mật TOTP, khóa công khai của passkey hoặc chứng chỉ gắn với quan hệ tin cậy.
+An **authenticator** is the mechanism or medium used to generate or present evidence: a TOTP app, security key, passkey, smart card, or password mechanism. A **credential** is the registered data checked by the verifier, such as a password verifier, TOTP secret, passkey public key, or trust-bound certificate.
 
-Ví dụ, điện thoại là **thiết bị**, ứng dụng TOTP là **authenticator**, khóa bí mật TOTP đã đăng ký là **credential**, mã 6 chữ số hiện tại là **bằng chứng**. Phân biệt các tầng này giúp thiết kế đăng ký và thu hồi chính xác.
+For example, the phone is the **device**, the TOTP app is the **authenticator**, the registered TOTP secret key is the **credential**, and the current 6-digit code is the **evidence**. Separating these layers enables accurate enrollment and revocation design.
 
-**Sinh trắc không nên được hiểu là một mật khẩu để gửi lên server.** Với passkey, vân tay/khuôn mặt thường chỉ được xác minh cục bộ nhằm mở quyền dùng khóa riêng; ứng dụng từ xa nhận chữ ký mật mã cùng chỉ báo của authenticator. Server không nhất thiết nhìn thấy dữ liệu sinh trắc.
+**Biometrics should not be treated as a password sent to the server.** With passkeys, fingerprints/faces are typically verified locally only to unlock use of the private key; the remote app receives a cryptographic signature and authenticator flags. The server does not necessarily see biometric data.
 
-### Hai bước không tự động là hai yếu tố
+### Two Steps Do Not Automatically Make Two Factors
 
-- Mật khẩu rồi câu hỏi “tên thú cưng đầu tiên?” → **hai lần hỏi điều biết**, không phải hai loại yếu tố độc lập.
-- Hai mật khẩu khác nhau → vẫn chỉ là knowledge.
-- Mật khẩu và mã gửi đến email có thể giảm rủi ro trong một số tình huống, nhưng **không được mặc nhiên xem là MFA độc lập** nếu hộp thư có thể truy cập chỉ bằng cùng mật khẩu/phiên bị chiếm.
-- Mật khẩu cộng TOTP từ ứng dụng đã đăng ký thường tạo hai loại yếu tố: knowledge + possession, mặc dù TOTP vẫn có thể bị chuyển tiếp khi phishing.
-- Dùng khóa mật mã kết hợp kiểm tra PIN/sinh trắc cục bộ có thể đáp ứng một mô hình xác thực đa yếu tố trên cùng thiết bị nếu giải pháp thực sự bảo vệ khóa, buộc kích hoạt cục bộ và có mức bảo đảm phù hợp. **Không phải mọi cách mở khóa điện thoại đều tự động được tính là MFA của ứng dụng.**
+- Password followed by "first pet's name?" → **two knowledge prompts**, not two independent factor categories.
+- Two different passwords → still only knowledge.
+- Password plus an emailed code can reduce risk in certain situations, yet **must not automatically be counted as independent MFA** if the inbox is accessible via the same compromised password or session.
+- Password plus TOTP from a registered app typically provides two categories: knowledge + possession, though TOTP remains vulnerable to real-time phishing relay.
+- A cryptographic key paired with local PIN/biometric verification can satisfy a multi-factor model on a single device if the solution genuinely protects the key, enforces local activation, and meets assurance requirements. **Not every phone unlock method automatically counts as MFA for an application.**
 
-**Nguyên tắc:** đếm **loại bằng chứng độc lập**, không đếm số màn hình, số thông báo hoặc số thao tác chạm.
+**Principle:** count **independent evidence categories**, not screens, notifications, or taps.
 
-## 3. Một sự kiện MFA cần chứng minh điều gì?
+## 3. What Must an MFA Event Prove?
 
-Một luồng MFA đạt mục tiêu khi verifier có thể trả lời rõ ràng:
+An MFA flow achieves its goal when the verifier can clearly answer:
 
-1. **Chủ thể nào?** Bằng chứng gắn với cùng một account ID đáng tin cậy.
-2. **Credential nào?** Từng authenticator đã được đăng ký với đúng tài khoản, chưa bị thu hồi và còn đủ điều kiện.
-3. **Yếu tố nào?** Những bước đã thực hiện thực sự thuộc loại yếu tố cần thiết theo chính sách.
-4. **Giao dịch nào?** Challenge, OTP hoặc yêu cầu push đúng luồng đang chờ, đúng người dùng, đúng hành động, còn hiệu lực.
-5. **Khi nào?** Bằng chứng và kết quả xác thực còn đủ mới cho lần đăng nhập hoặc thao tác nhạy cảm.
-6. **Ai xác minh?** Kết luận được đưa ra bởi server/verifier đáng tin, không phải cờ `mfaCompleted=true` do client tự gửi.
-7. **Duy trì bao lâu?** Session/token nhận được sau MFA có hạn dùng, phạm vi, cơ chế thu hồi và ràng buộc với principal phù hợp.
+1. **Which subject?** Evidence binds to the same trusted account ID.
+2. **Which credential?** Each authenticator is enrolled for that exact account, unrevoked, and eligible.
+3. **Which factors?** Completed steps genuinely belong to the factor categories required by policy.
+4. **Which transaction?** The challenge, OTP, or push prompt belongs to the active pending flow, right user, right action, and has not expired.
+5. **When?** Evidence and authentication outcome are fresh enough for this login or sensitive action.
+6. **Who verified?** The conclusion is made by a trusted server/verifier, not a client-sent `mfaCompleted=true` flag.
+7. **For how long?** The post-MFA session/token has appropriate lifetime, scope, revocation, and principal binding.
 
-Mô hình luồng:
+Flow model:
 
 ~~~mermaid
 flowchart TD
-    A["Client yêu cầu đăng nhập"] --> B["Server tìm tài khoản theo chính sách"]
-    B --> C["Xác minh yếu tố thứ nhất"]
-    C --> D{"Kết quả hợp lệ?"}
-    D -- "Không" --> F["Từ chối và ghi nhận chống lạm dụng"]
-    D -- "Có" --> E["Server tạo giao dịch MFA có thời hạn"]
-    E --> G["Authenticator đã đăng ký tạo bằng chứng"]
-    G --> H["Verifier kiểm tra yếu tố bổ sung"]
-    H --> I{"Đúng chủ thể, chính sách, giao dịch?"}
-    I -- "Không" --> F
-    I -- "Có" --> J["Server tạo principal + trạng thái bảo đảm"]
-    J --> K["Tạo session/token hợp lệ"]
-    K --> L["Mỗi API tiếp tục kiểm tra phiên và quyền"]
+    A["Client requests login"] --> B["Server looks up account per policy"]
+    B --> C["Verify first factor"]
+    C --> D{"Valid result?"}
+    D -- "No" --> F["Reject and record anti-abuse signal"]
+    D -- "Yes" --> E["Server creates time-bound MFA transaction"]
+    E --> G["Registered authenticator generates evidence"]
+    G --> H["Verifier checks additional factor"]
+    H --> I{"Matches subject, policy, transaction?"}
+    I -- "No" --> F
+    I -- "Yes" --> J["Server establishes principal + assurance state"]
+    J --> K["Issue valid session/token"]
+    K --> L["Each API continues checking session and permissions"]
 ~~~
 
-Cần phân biệt **hoàn thành yếu tố thứ nhất** với **đã đăng nhập**. Không cấp phiên có toàn bộ quyền trước khi MFA bắt buộc thành công; nếu cần phiên tạm để thực hiện bước thứ hai, phiên đó phải bị giới hạn chức năng rõ ràng.
+Distinguish **completing the first factor** from **being logged in**. Never issue a full-privilege session before mandatory MFA succeeds; if a temporary session is needed for the second step, strictly limit its capabilities.
 
-## 4. Khả năng bảo vệ của các phương thức MFA
+## 4. Protective Strength of MFA Methods
 
-Không có một nhãn “MFA bật” nào đủ để kết luận về sức mạnh của hệ thống. Các phương thức có mức chống phishing và replay rất khác nhau.
+A binary "MFA enabled" label reveals little about system strength. Methods vary widely in phishing and replay resistance.
 
-| Phương thức | Cơ chế chứng minh | Chống phishing theo nguồn gốc ứng dụng? | Các giới hạn cần giải quyết |
+| Method | Proof mechanism | Phishing-resistant by app origin? | Limitations to address |
 | --- | --- | --- | --- |
-| **TOTP app** | Mã ngắn sinh từ bí mật chia sẻ và thời gian | **Không**: có thể bị trang giả chuyển tiếp trong thời gian hiệu lực | Phải giới hạn thử, kiểm soát lệch giờ và phát lại; bảo vệ bí mật khi đăng ký, sao lưu. |
-| **HOTP** | Mã ngắn từ bí mật chia sẻ và bộ đếm | **Không** | Cần đồng bộ bộ đếm, giới hạn thử, xử lý mã đã sử dụng. |
-| **SMS OTP** | Chứng minh truy cập kênh nhận SMS tại thời điểm đó | **Không** | SIM swap, chuyển hướng, phishing, đổi chủ số, sóng/yếu tố chi phí. |
-| **Email OTP/link** | Chứng minh truy cập một hộp thư/đường dẫn | **Không** theo mặc định | Có thể phụ thuộc tài khoản email bị chiếm; mức độc lập yếu nếu dùng cùng bí mật/phiên. |
-| **Push approve/deny** | Người dùng phê duyệt yêu cầu từ ứng dụng đã đăng ký | **Không nhất thiết** | MFA fatigue, prompt bombing, chấp thuận nhầm; cải thiện bằng number matching và ngữ cảnh. |
-| **Push có xác nhận chi tiết giao dịch** | Người dùng kiểm tra và chấp thuận giao dịch cụ thể | Phụ thuộc **cách ràng buộc giao dịch** | Nếu chỉ hiển thị văn bản do client cung cấp, vẫn có thể bị đánh lừa. |
-| **FIDO2/WebAuthn / passkey** | Khóa riêng ký challenge cho RP ID/origin hợp lệ | **Có**, nếu xác minh đúng RP ID/origin và giao thức | Phải quản lý user verification, đăng ký, thiết bị, đồng bộ, thu hồi và khôi phục. |
-| **Smart card / client certificate** | Chứng minh kiểm soát khóa riêng kèm quan hệ tin cậy | Phụ thuộc giao thức và cách ràng buộc với server | Xác minh chứng chỉ, định danh, mục đích, thu hồi, bảo vệ khóa và PIN. |
+| **TOTP app** | Short code derived from shared secret and time | **No**: can be relayed by a fake site within its validity window | Must throttle attempts, handle clock skew and replay; protect secret at enrollment and backup. |
+| **HOTP** | Short code derived from shared secret and counter | **No** | Needs counter sync, attempt limits, and consumed-code tracking. |
+| **SMS OTP** | Proof of access to an SMS channel at that time | **No** | SIM swap, forwarding, phishing, number reassignment, coverage/cost. |
+| **Email OTP / link** | Proof of access to a mailbox or link | **No** by default | May depend on a compromised email account; weak independence if sharing secrets/sessions. |
+| **Push approve/deny** | User approves request from registered app | **Not necessarily** | MFA fatigue, prompt bombing, accidental taps; improve via number matching and context. |
+| **Push with transaction details** | User inspects and approves specific transaction | Depends on **how the transaction is bound** | If displaying only unverified client text, users can still be misled. |
+| **FIDO2/WebAuthn / passkey** | Private key signs challenge for valid RP ID/origin | **Yes**, when RP ID/origin and protocol are verified | Must manage user verification, enrollment, devices, sync, revocation, and recovery. |
+| **Smart card / client certificate** | Proof of private key control plus trust chain | Depends on protocol and server binding | Validate certificates, identity, purpose, revocation, key protection, and PIN. |
 
-**Phishing-resistant authentication** là thuộc tính kỹ thuật đặc biệt: bằng chứng không thể dễ dàng chuyển từ tên miền giả sang tên miền thật như một mã OTP. MFA có TOTP thường mạnh hơn chỉ có mật khẩu trước rò rỉ mật khẩu, nhưng **không tương đương** MFA chống phishing.
+**Phishing-resistant authentication** is a specific technical property: evidence cannot trivially be relayed from a spoofed domain to the legitimate domain like an OTP code. MFA with TOTP is typically stronger than passwords alone against credential leaks, yet **not equivalent** to phishing-resistant MFA.
 
-**Khả năng chống replay** cũng riêng biệt: một giá trị TOTP vẫn có thể bị gửi lại trong khoảng thời gian hợp lệ nếu server không ngăn tái sử dụng; với WebAuthn, verifier sinh challenge ngẫu nhiên cho phiên giao dịch và xác minh chữ ký với khóa đã đăng ký. Không nên đánh đồng “có thời gian hết hạn” với “không thể phát lại”.
+**Replay resistance** is distinct as well: a TOTP value can still be replayed within its valid window unless the server prevents reuse; in WebAuthn, the verifier generates a fresh random challenge per ceremony and verifies the signature against the registered key. Never equate "has an expiration" with "cannot be replayed."
 
-### 4.1. Mật khẩu kết hợp OTP
+### 4.1. Password Combined with OTP
 
-Đây là cấu hình phổ biến do dễ triển khai. Sau khi kiểm tra bộ xác minh mật khẩu bằng thuật toán băm có salt và chi phí phù hợp (ví dụ Argon2id), hệ thống đòi hỏi OTP từ authenticator đã đăng ký.
+This is common due to ease of rollout. After verifying the password verifier with a salted, appropriately expensive hash (e.g., Argon2id), the system requests an OTP from a registered authenticator.
 
-Đối với **TOTP**, server và authenticator chia sẻ bí mật; thuật toán chuẩn tạo mã từ thời gian. Cần đặt thời hạn bước thời gian, cửa sổ chấp nhận lệch đồng hồ hợp lý, giới hạn số lần thử và chống chấp nhận lại mã đã dùng trong thời gian còn hiệu lực. Hạn chế cửa sổ quá rộng vì làm tăng số mã có thể chấp nhận. Lưu bí mật TOTP an toàn ở server: không nhầm với mật khẩu vốn cần lưu dạng bộ xác minh một chiều.
+For **TOTP**, the server and authenticator share a secret; standard algorithms derive time-based codes. Enforce step duration, reasonable clock-skew tolerance, attempt limits, and rejection of reused codes within their validity window. Avoid overly wide tolerance windows, which expand the set of valid codes. Protect the TOTP secret carefully server-side—do not confuse it with passwords, which require one-way verifiers.
 
-Với **SMS**, mã phải gắn với tài khoản, mục đích và yêu cầu đang chờ, có thời hạn ngắn, giới hạn số lần thử và không chấp nhận lại sau khi dùng. SMS không tự chứng minh danh tính pháp lý của chủ tài khoản và không bảo vệ trước SIM swap; các môi trường có rủi ro cao cần cân nhắc phương thức mạnh hơn.
+For **SMS**, bind the code to the account, purpose, and pending request, with a short lifetime, attempt limits, and single-use consumption. SMS does not prove legal identity and does not protect against SIM swapping; high-risk environments should consider stronger methods.
 
-**Cẩn thận về điện thoại cùng thiết bị:** nếu mật khẩu được lưu tự động và mã SMS cũng đến trên chính thiết bị đang bị chiếm, mức độc lập thực tế giảm. Không nhất thiết phải dùng hai thiết bị vật lý, nhưng cần phân tích điểm lỗi chung của các yếu tố.
+**Beware single-device overlap:** if a password is autofilled and SMS codes arrive on that exact same compromised device, practical independence drops. Two physical devices are not always required, yet shared failure points must be analyzed.
 
 ### 4.2. Push MFA
 
-Một ứng dụng trên thiết bị gửi thông báo “Có yêu cầu đăng nhập, chấp thuận hay từ chối?”. Đây là trải nghiệm thuận tiện, nhưng có thể bị **push bombing**: kẻ tấn công biết mật khẩu liên tục phát sinh yêu cầu, hy vọng người dùng bấm nhầm.
+A mobile app displays "Login requested—approve or deny?". While convenient, it is vulnerable to **push bombing**: an attacker who knows the password spams requests hoping the user mistakenly taps approve.
 
-Các kiểm soát hữu ích gồm: number matching khi liên kết challenge với màn hình đăng nhập, hiển thị tên ứng dụng và ngữ cảnh đăng nhập, giới hạn tần suất, đưa ra nút từ chối rõ ràng, chặn thử lại bất thường, ghi log và cảnh báo. Number matching giúp giảm chấp thuận vô ý, nhưng **không đảm bảo chống phishing nếu trang giả dụ người dùng nhập số khớp**.
+Helpful controls include number matching tying the challenge to the login screen, displaying app name and context, rate limiting prompts, providing a clear deny button, blocking anomalous retries, logging, and alerting. Number matching cuts accidental approvals, yet **does not guarantee phishing resistance if a fake site tricks the user into entering the matching number**.
 
-Với giao dịch nhạy cảm, yêu cầu xác nhận nội dung cụ thể (ví dụ người nhận, số tiền) và ràng buộc mật mã vào giao dịch có thể phù hợp hơn thao tác “Approve” chung.
+For sensitive actions, requiring confirmation of specific details (such as recipient and amount) cryptographically bound to the transaction may be better than a generic "Approve."
 
-### 4.3. Passkey, WebAuthn và khóa bảo mật
+### 4.3. Passkeys, WebAuthn, and Security Keys
 
-Passkey dựa trên mật mã khóa công khai. Trong quá trình đăng ký, authenticator tạo cặp khóa; server lưu **khóa công khai và credential ID**, còn khóa riêng được authenticator giữ và quản lý theo đặc tính sản phẩm. Khi xác thực, server sinh challenge mới, authenticator ký dữ liệu gắn với **RP ID**, còn client mang theo thông tin về **origin**. Server kiểm tra challenge, chữ ký, RP ID, origin, loại thao tác, thông tin user presence (**UP**) và user verification (**UV**) theo chính sách.
+Passkeys rely on public-key cryptography. During registration, the authenticator generates a key pair; the server stores the **public key and credential ID**, while the authenticator holds and protects the private key per product characteristics. At login, the server generates a fresh challenge, the authenticator signs data bound to the **RP ID**, and the client supplies the **origin**. The server verifies the challenge, signature, RP ID, origin, operation type, user presence (**UP**), and user verification (**UV**) per policy.
 
-- **UP (user presence)** chỉ thể hiện có hành động hiện diện như chạm thiết bị; nó không đồng nghĩa đã xác minh người dùng bằng PIN hoặc sinh trắc.
-- **UV (user verification)** thể hiện authenticator đã thực hiện kiểm tra người dùng cục bộ theo cơ chế của nó. Đây là tín hiệu quan trọng khi dùng passkey cho đăng nhập yêu cầu xác minh người dùng.
-- Một passkey **đồng bộ (synced)** có thể sẵn trên nhiều thiết bị qua hệ sinh thái quản lý khóa; tính chống phishing theo RP ID vẫn được thiết kế giữ lại, nhưng đánh giá mức bảo đảm và quy trình khôi phục khác với khóa riêng bị giới hạn trên phần cứng.
-- **Device-bound credential** với bảo vệ khóa phần cứng có thể phù hợp chính sách cao hơn trong một số môi trường, tùy cơ chế chứng thực và quản lý thiết bị.
+- **UP (user presence)** indicates a physical/presence gesture such as touching the device; it does not mean the user was verified with a PIN or biometric.
+- **UV (user verification)** indicates the authenticator performed local user verification via its mechanism. This is vital when using passkeys for user-verified sign-in.
+- A **synced passkey** can appear across devices via a key management ecosystem; RP ID phishing resistance is preserved by design, though assurance evaluation and recovery differ from hardware-bound private keys.
+- **Device-bound credentials** with hardware key protection may satisfy stricter policies in certain environments, depending on attestation and device governance.
 
-Một lần đăng nhập bằng passkey với UV có thể cung cấp trải nghiệm **không mật khẩu** và thực hiện xác thực đa yếu tố trong cùng authenticator, tùy thuộc đặc tính, cấu hình và yêu cầu mức bảo đảm. Không cần buộc người dùng nhập mật khẩu lại chỉ để có hai màn hình nếu authenticator đã đáp ứng đầy đủ mục tiêu xác thực.
+Signing in with a passkey using UV can deliver a **passwordless** experience performing multi-factor authentication within a single authenticator, depending on properties, configuration, and assurance standards. There is no need to force a password entry just to create two screens if the authenticator already meets the authentication goal.
 
-### 4.4. Chứng chỉ, smart card và môi trường tổ chức
+### 4.4. Certificates, Smart Cards, and Enterprise Environments
 
-Trong một số hệ thống doanh nghiệp, smart card hoặc thiết bị chứa khóa riêng được dùng cùng PIN. Một giao thức như mTLS có thể chứng minh bên kết nối kiểm soát khóa riêng tương ứng với chứng chỉ, nhưng **chứng chỉ hợp lệ không tự chứng minh người vận hành hiện tại chính là người đã được cấp tài khoản**. Cần chính sách phát hành, ràng buộc chủ thể, bảo vệ khóa, kiểm tra chain, mục đích sử dụng, thời hạn và thu hồi. Nếu muốn tính là MFA, phải đánh giá cả cơ chế kích hoạt bằng PIN hoặc yếu tố khác.
+In some enterprise systems, smart cards or private-key tokens are paired with a PIN. Protocols like mTLS prove the connecting party controls the private key matching the certificate, yet **a valid certificate does not automatically prove the current human operator is the person issued the account**. Issuance policy, subject binding, key protection, chain validation, key usage, expiration, and revocation are all required. To count as MFA, evaluate the PIN or secondary activation mechanism as well.
 
-## 5. Khả năng chống phishing, replay và chiếm phiên
+## 5. Resistance to Phishing, Replay, and Session Hijacking
 
-MFA cần được xem trong mô hình đe dọa của toàn bộ phiên đăng nhập.
+MFA must be evaluated within the threat model of the entire login session.
 
 ~~~mermaid
 flowchart LR
-    A["Kẻ tấn công"] --> B["Đánh cắp mật khẩu"]
-    B --> C["Phishing proxy chuyển tiếp OTP"]
-    C --> D["Verifier chấp nhận đăng nhập"]
-    D --> E["Phát hành cookie / token"]
-    E --> F["Kẻ tấn công sử dụng phiên"]
-    G["Passkey/WebAuthn ràng buộc RP ID"] -. "Cản chuyển tiếp chữ ký qua domain giả" .-> C
-    H["Bảo vệ session, XSS/CSRF, thu hồi, step-up"] -. "Giảm lạm dụng sau đăng nhập" .-> F
+    A["Attacker"] --> B["Steals password"]
+    B --> C["Phishing proxy relays OTP"]
+    C --> D["Verifier accepts login"]
+    D --> E["Issues cookie / token"]
+    E --> F["Attacker uses session"]
+    G["RP-ID-bound Passkey/WebAuthn"] -. "Blocks relaying signature across fake domain" .-> C
+    H["Session protection, XSS/CSRF, revocation, step-up"] -. "Limits post-login abuse" .-> F
 ~~~
 
-Một cuộc tấn công **adversary-in-the-middle (AiTM)** có thể dựng trang giả và chuyển tiếp mật khẩu lẫn OTP tới trang thật gần như ngay lập tức. Người dùng trải qua đủ hai bước, nhưng kẻ tấn công vẫn có thể chiếm cookie phiên. Vì vậy:
+An **adversary-in-the-middle (AiTM)** attack can stand up a spoofed site and relay both passwords and OTPs to the real service nearly instantaneously. The user completes both steps, yet the attacker captures the session cookie. Thus:
 
-- **TOTP/SMS/push thông thường** có giá trị ngăn sử dụng một mình mật khẩu bị lộ, nhưng vẫn có lỗ hổng trước phishing thời gian thực.
-- **WebAuthn/passkey** dùng challenge và ràng buộc theo RP ID/origin để ngăn việc tạo bằng chứng có thể dùng cho RP thật từ origin giả, với điều kiện triển khai đúng.
-- **Cookie/token sau MFA** vẫn là tài sản nhạy cảm. Nếu thiết bị bị nhiễm mã độc, có XSS hoặc máy chủ bị xâm nhập, kẻ tấn công có thể sử dụng phiên mà không cần nhập lại yếu tố.
-- **Step-up** hạn chế rủi ro khi kẻ tấn công có phiên cũ muốn thực hiện hành động nhạy cảm, nhưng không thay thế kiểm soát token và phân quyền.
+- **Standard TOTP/SMS/push** stop reliance on a leaked password alone, yet remain exposed to real-time phishing.
+- **WebAuthn/passkeys** use challenges and RP ID/origin binding to prevent valid proofs for the real RP from being generated via a fake origin, provided they are properly implemented.
+- **Post-MFA cookies/tokens** remain sensitive assets. If a device has malware, XSS occurs, or a server is compromised, attackers can exploit the session without re-entering factors.
+- **Step-up** limits damage when an attacker holds an aged session and tries sensitive operations, though it does not replace token controls and authorization.
 
-MFA không ngăn các lỗi như **IDOR/BOLA**, nơi API cho phép tài khoản A truy cập tài nguyên của B dù A đã đăng nhập hợp lệ. Mỗi yêu cầu vẫn phải kiểm tra quyền theo principal và đối tượng.
+MFA does not prevent bugs like **IDOR/BOLA**, where an API lets account A access B's resources even though A signed in validly. Every request must still verify authorization by principal and object.
 
-## 6. Kiến trúc luồng MFA với ranh giới tin cậy
+## 6. MFA Flow Architecture Across Trust Boundaries
 
-Ví dụ ứng dụng quản trị có mật khẩu và TOTP. Các thành phần gồm trình duyệt (không tin cậy), authentication service, kho dữ liệu credential, session service và API nghiệp vụ.
+Consider an administrative app using password and TOTP. Components include an untrusted browser, authentication service, credential store, session service, and business APIs.
 
 ~~~text
 Browser                           Authentication service               Credential store
    |                                      |                                  |
    |-- username + password -------------->|                                  |
-   |                                      |-- tìm account theo policy ------>|
+   |                                      |-- look up account per policy --->|
    |                                      |<-- password verifier -----------|
-   |                                      |-- kiểm tra password             |
-   |<-- MFA transaction (giới hạn) -------|                                  |
+   |                                      |-- verify password                |
+   |<-- MFA transaction (restricted) -----|                                  |
    |                                      |                                  |
    |-- TOTP + MFA transaction ----------->|                                  |
-   |                                      |-- tìm TOTP secret / trạng thái ->|
+   |                                      |-- fetch TOTP secret / status --->|
    |                                      |<-- credential metadata ---------|
-   |                                      |-- kiểm tra OTP + chống replay   |
+   |                                      |-- check OTP + anti-replay        |
    |<-- new session cookie ---------------|                                  |
    |                                      |                                  |
    |-- request + cookie ----------------------------------------------------> API
-   |                                                      API kiểm tra session
-   |                                                      + quyền tài nguyên
+   |                                                      API checks session
+   |                                                      + resource perms
 ~~~
 
-Các bất biến kiến trúc:
+Architectural invariants:
 
-1. **Trạng thái MFA đang chờ** chỉ chứa account, yếu tố thứ nhất đã kiểm tra, phương thức tiếp theo cho phép, challenge/giao dịch, hạn dùng và bộ đếm thử; không mang toàn quyền đăng nhập.
-2. **MFA transaction** được tạo bởi server, có mã định danh khó đoán và gắn với đúng account, phương thức, ngữ cảnh đăng nhập; không chấp nhận chuỗi `accountId` hay `mfaPassed` do client khai báo.
-3. **Từng authenticator** thuộc đúng account và trạng thái đăng ký còn hiệu lực. Người dùng không thể dùng TOTP của tài khoản A để hoàn tất yêu cầu của tài khoản B.
-4. **Kết quả chỉ được nâng quyền** sau khi verifier kiểm tra đủ điều kiện và ghi nhận giao dịch đã sử dụng; thao tác hoàn tất phải nhất quán khi hai request đến đồng thời.
-5. **Session ID được tạo hoặc làm mới** sau khi hoàn tất xác thực để chống session fixation; phiên có chính sách hết hạn, thu hồi và cơ chế bảo vệ cookie/token.
-6. **Quyền tài nguyên** vẫn được kiểm tra trong từng API; hoàn tất MFA không có nghĩa được cấp mọi quyền.
+1. **Pending MFA state** holds only the account, verified first factor, allowed next methods, challenge/transaction, expiration, and attempt counter; it never grants full login access.
+2. **MFA transaction** is server-generated with an unpredictable ID bound to the exact account, method, and login context; never accept client-asserted `accountId` or `mfaPassed`.
+3. **Each authenticator** belongs to the right account and is active. A user cannot use account A's TOTP to complete account B's login.
+4. **Privilege is granted only** after the verifier checks all conditions and marks the transaction consumed; completion must behave consistently under concurrent requests.
+5. **Session IDs are created or rotated** upon completing authentication to prevent session fixation; sessions carry expiration, revocation, and cookie/token protections.
+6. **Resource permissions** are still enforced in every API; finishing MFA does not grant blanket privileges.
 
-Nếu dùng cookie phiên trên trình duyệt, áp dụng `Secure`, `HttpOnly`, `SameSite` theo kiến trúc, bảo vệ CSRF khi cần và giảm XSS. Đối với access token, kiểm tra chữ ký/introspection, issuer, audience, thời gian, phạm vi và quyền; một token còn hạn vẫn có thể thiếu mức xác thực phù hợp với hành động nhạy cảm.
+For browser session cookies, apply `Secure`, `HttpOnly`, and `SameSite` appropriately, defend against CSRF as needed, and mitigate XSS. For access tokens, check signature/introspection, issuer, audience, timestamps, scopes, and permissions; an unexpired token may still lack the assurance required for a sensitive action.
 
-### Ví dụ giả mã server xác nhận yếu tố bổ sung
+### Pseudocode Example: Server Verifying Additional Factor
 
 ~~~java
 MfaResult completeMfa(String pendingTransactionId, String submittedOtp) {
     PendingAuth tx = pendingStore.requireActive(pendingTransactionId);
 
-    // Giới hạn lần thử trước khi kiểm tra, bao gồm account, IP,
-    // thiết bị và giao dịch theo chính sách chống lạm dụng.
+    // Rate-limit attempts before verification across account, IP,
+    // device, and transaction per anti-abuse policy.
     abuseGuard.checkAllowed(tx.accountId(), tx.id(), requestContext);
 
     Account account = accountStore.requireActive(tx.accountId());
     TotpAuthenticator totp =
         authenticatorStore.requireEnabledTotp(account.id(), tx.factorId());
 
-    // Thư viện kiểm tra TOTP chuẩn; verifier còn phải chống dùng lại
-    // cùng bước thời gian và xử lý đồng thời bằng cơ chế atomic.
+    // Standard TOTP verification; verifier must also block reuse within
+    // the same time step and handle concurrency atomically.
     VerificationResult result =
         totpVerifier.verifyOnce(totp, submittedOtp, clock.now());
 
@@ -223,7 +223,7 @@ MfaResult completeMfa(String pendingTransactionId, String submittedOtp) {
         throw genericAuthenticationFailure();
     }
 
-    // Hoàn tất một lần. Giao dịch đã dùng/đã hết hạn không thể dùng lại.
+    // Complete once. Used or expired transactions cannot be reused.
     pendingStore.completeAtomically(tx.id());
 
     Principal principal = new Principal(
@@ -234,201 +234,201 @@ MfaResult completeMfa(String pendingTransactionId, String submittedOtp) {
 }
 ~~~
 
-Đây là **giả mã giải thích trách nhiệm**, không phải triển khai đầy đủ: để an toàn trước race condition, trạng thái *OTP đã sử dụng* và *giao dịch MFA hoàn tất* phải được kiểm soát nhất quán trong kho dữ liệu. Một triển khai thực nên dùng thư viện TOTP/WebAuthn/IdP đáng tin cậy, không tự viết thuật toán mật mã từ ví dụ.
+This is **responsibility pseudocode**, not a complete implementation: to prevent race conditions, *used OTP* state and *completed MFA transaction* state must be enforced atomically in storage. Production implementations should use vetted TOTP/WebAuthn/IdP libraries rather than rolling custom cryptography from examples.
 
-Nếu verifier kiểm tra TOTP thành công nhưng ghi trạng thái dùng một lần thất bại, hoặc đánh dấu giao dịch hoàn tất trước khi kiểm tra trạng thái tài khoản, hệ thống có thể tạo điều kiện replay hoặc cấp phiên sai. Cần xử lý rollback, idempotency và tính nguyên tử phù hợp với kho dữ liệu.
+If the verifier validates TOTP but fails to persist single-use consumption, or marks a transaction complete before checking account status, replay or improper session issuance can occur. Handle rollback, idempotency, and atomicity properly with your data store.
 
-## 7. Đăng ký authenticator: mắt xích quyết định độ mạnh MFA
+## 7. Enrolling Authenticators: The Decisive Link in MFA Strength
 
-MFA mạnh đến đâu cũng có thể bị bỏ qua nếu kẻ tấn công được phép **đăng ký yếu tố mới** cho tài khoản nạn nhân. Phải coi thêm, thay, xóa authenticator là thao tác nhạy cảm.
+No matter how strong MFA is, it can be bypassed if attackers are permitted to **enroll a new factor** on a victim's account. Adding, replacing, and removing authenticators must be treated as sensitive operations.
 
-### 7.1. Quy trình thêm TOTP
+### 7.1. Adding TOTP
 
-1. Người dùng có phiên đã xác thực với mức tin cậy phù hợp và, khi cần, **xác thực lại** trước khi thay đổi bảo mật.
-2. Server tạo một **TOTP secret mới** và giao dịch đăng ký ngắn hạn gắn với account và session. Bí mật chỉ hiển thị qua kênh được bảo vệ; không đưa vào analytics hoặc log.
-3. Ứng dụng authenticator của người dùng quét mã QR có secret; server yêu cầu người dùng nhập một mã đúng để chứng minh đã cấu hình thành công.
-4. Chỉ sau khi mã được xác minh và kiểm tra xung đột, server mới kích hoạt authenticator cho account.
-5. Hệ thống ghi audit, thông báo thêm yếu tố mới qua kênh phù hợp và cung cấp phương án dự phòng an toàn.
-6. Nếu hủy/timeout đăng ký, xóa hoặc vô hiệu hóa secret đang chờ; tránh giữ credential “nửa đăng ký” có thể được dùng để hoàn tất đăng nhập.
+1. The user has an authenticated session at an appropriate trust level and, when needed, **re-authenticates** before changing security settings.
+2. The server generates a **new TOTP secret** and a short-lived enrollment transaction bound to the account and session. Display the secret only over a protected channel; keep it out of analytics and logs.
+3. The user's authenticator app scans the QR code containing the secret; the server requires entering a valid code to prove setup succeeded.
+4. Only after verifying the code and checking for conflicts does the server activate the authenticator for the account.
+5. Log an audit event, notify about the new factor over an appropriate channel, and provide safe backup options.
+6. If enrollment is canceled or times out, delete or invalidate the pending secret; avoid leaving "half-enrolled" credentials usable for login.
 
-**Cẩn thận:** kẻ tấn công có thể chèn QR giả vào giao diện hoặc đánh cắp secret trong quá trình thiết lập. Cần ràng buộc thao tác với đúng account và phiên, chống CSRF, bảo vệ giao diện và không chấp nhận callback tự khai là “đã quét”.
+**Caution:** attackers can inject fake QR codes into compromised UIs or steal the secret during setup. Bind the operation to the right account and session, mitigate CSRF, protect the UI, and never accept a client-asserted "scanned" callback.
 
-### 7.2. Đăng ký passkey và khóa phần cứng
+### 7.2. Enrolling Passkeys and Hardware Keys
 
-RP sinh challenge đăng ký, trình duyệt gọi WebAuthn, server xác minh challenge, origin, RP ID, các thông tin credential và chính sách authenticator trước khi lưu **credential ID, public key, metadata cần thiết** với account. Khóa riêng không được gửi cho server. Chính sách có thể yêu cầu UV, đặc tính authenticator phù hợp hoặc attestation trong môi trường quản lý thiết bị; không nên tin client chỉ khai `uv=true` mà bỏ qua việc kiểm tra dữ liệu đã được xác thực bằng giao thức.
+The RP generates a registration challenge, the browser invokes WebAuthn, and the server validates challenge, origin, RP ID, credential details, and authenticator policies before storing **credential ID, public key, and needed metadata** for the account. The private key is never sent to the server. Policy may require UV, suitable authenticator properties, or attestation in managed environments; never trust a client merely sending `uv=true` without verifying protocol-authenticated data.
 
-Khi thêm passkey thứ hai, vẫn phải xác minh quyền kiểm soát **tài khoản hiện tại** và đăng ký credential mới đúng phiên giao dịch. Khuyến khích nhiều phương án truy cập hợp lệ để giảm khóa tài khoản, nhưng không mở một đường thêm thiết bị mới chỉ bằng email không đủ bảo đảm.
+When adding a second passkey, still verify control over the **current account** and bind the new credential to the exact transaction. Supporting multiple valid methods reduces lockouts, yet never allow adding a new device solely through an inadequately assured email.
 
-### 7.3. Thu hồi, đổi thiết bị và audit
+### 7.3. Revocation, Device Replacement, and Auditing
 
-Một authenticator có thể bị mất, thu hồi khi nhân viên nghỉ việc hoặc bị thay khi đổi máy. Server phải cập nhật trạng thái, ngừng chấp nhận credential đã bị thu hồi, cân nhắc thu hồi các phiên hiện hữu và ghi sự kiện thêm/xóa/thay thế. Đối với tài khoản quản trị, nên có chính sách yêu cầu phê duyệt hoặc xác thực mạnh hơn khi thay phương thức.
+An authenticator may be lost, revoked upon employee offboarding, or replaced when upgrading hardware. The server must update status, stop accepting revoked credentials, consider revoking existing sessions, and audit additions/removals/replacements. Admin accounts should require approvals or stronger re-authentication when changing methods.
 
-## 8. Recovery và fallback: đường vòng dễ làm MFA mất tác dụng
+## 8. Recovery and Fallbacks: Bypass Paths That Undermine MFA
 
-Người dùng có thể mất điện thoại, khóa bảo mật hoặc ứng dụng TOTP. Một hệ thống không có cách khôi phục sẽ gây khóa tài khoản; nhưng một cơ chế khôi phục quá dễ sẽ trở thành **đường tắt bỏ qua MFA**.
+Users lose phones, security keys, and TOTP apps. A system without recovery locks users out; an overly easy recovery path becomes an **MFA bypass shortcut**.
 
-Các lựa chọn cần đánh giá cùng mức rủi ro:
+Evaluate options at the same risk level:
 
-| Cách phục hồi | Lợi ích | Rủi ro và kiểm soát |
+| Recovery option | Benefits | Risks and controls |
 | --- | --- | --- |
-| **Authenticator dự phòng đã đăng ký** | Hạn chế phải dựa vào hỗ trợ thủ công | Phải được đăng ký khi tài khoản còn ở trạng thái tin cậy; hỗ trợ thu hồi khi mất. |
-| **Recovery codes một lần** | Sử dụng được khi mất thiết bị, có thể offline | Mỗi mã mạnh, lưu băm/kiểm tra an toàn ở server khi phù hợp, một lần, giới hạn thử; hướng dẫn lưu ngoài thiết bị chính. |
-| **Quy trình hỗ trợ quản trị** | Giải quyết trường hợp mất mọi thiết bị | Kiểm chứng nhiều tín hiệu phù hợp, tách nhiệm vụ/phê duyệt khi cần, chống social engineering, audit đầy đủ. |
-| **Email/SMS reset** | Thuận tiện và dễ tiếp cận | Không tương đương authenticator chống phishing; cần đánh giá đổi chủ kênh, chiếm email/SIM, giới hạn tác vụ và bổ sung xác minh. |
-| **Recovery bằng kênh tổ chức** | Tận dụng quy trình nội bộ | Chỉ mạnh bằng quy trình xác minh nhân viên, danh tính và quyền của người thực hiện. |
+| **Registered backup authenticator** | Reduces reliance on manual support | Must be enrolled while the account is in a trusted state; support revocation if lost. |
+| **Single-use recovery codes** | Works when devices are lost, even offline | Strong entropy per code, hashed/securely checked server-side where suitable, single-use, rate-limited; instruct storing off the primary device. |
+| **Admin support process** | Handles loss of all devices | Verify multiple appropriate signals, separation of duties/approvals when needed, anti-social engineering, full audit trail. |
+| **Email/SMS reset** | Convenient and accessible | Not equivalent to phishing-resistant authenticators; evaluate channel hijacking, email/SIM takeover, post-reset restrictions, extra checks. |
+| **Organizational channel recovery** | Leverages internal processes | Only as strong as employee verification, identity checks, and operator permissions. |
 
-**Recovery code** là bí mật khẩn cấp dùng cho luồng phục hồi; đừng coi nó là bằng chứng đa yếu tố tương đương passkey trong mọi trường hợp. Chính sách cần phân biệt **đăng nhập thường**, **khôi phục quyền truy cập** và **gỡ/thay yêu cầu MFA**.
+A **recovery code** is an emergency secret for recovery flows; do not treat it as multi-factor proof equivalent to a passkey in all cases. Policies should separate **normal sign-in**, **access recovery**, and **removing/replacing MFA**.
 
-Quy trình khôi phục tốt nên:
+Good recovery processes should:
 
-- Xác định đúng account bằng định danh, nhưng **không** xem identifier là bằng chứng sở hữu.
-- Dùng bằng chứng đủ tương xứng với hậu quả của việc cấp credential mới; áp dụng thời gian chờ, kênh thông báo hoặc kiểm tra thủ công cho trường hợp rủi ro cao.
-- Không để nhân viên hỗ trợ tự ý tắt MFA chỉ sau khi biết tên, email, ngày sinh hoặc thông tin có thể tra cứu.
-- Ghi audit về ai yêu cầu, bằng chứng/quyết định theo chính sách, khi nào, credential nào bị vô hiệu và phiên nào được thu hồi; không ghi token hoặc bí mật thuần.
-- Thông báo thay đổi bảo mật qua kênh đã đăng ký nếu còn tin cậy, hỗ trợ người dùng phản hồi nếu thay đổi không do họ thực hiện.
-- Có cách xử lý trường hợp tài khoản bị kẻ tấn công khóa trước khi người dùng hợp lệ kịp can thiệp.
+- Identify the account via an identifier, while **never** treating an identifier as proof of ownership.
+- Require evidence commensurate with the impact of issuing new credentials; apply cooling-off periods, notification channels, or manual review in high-risk cases.
+- Prevent support staff from disabling MFA based solely on name, email, birth date, or lookupable details.
+- Audit who requested recovery, policy evidence/decision, timestamp, which credentials were disabled, and which sessions were revoked; never log plaintext tokens or secrets.
+- Notify security changes via existing trusted channels when available, enabling users to contest unauthorized changes.
+- Handle scenarios where an attacker locks an account before the legitimate owner intervenes.
 
-**Nguyên tắc kiểm tra:** một MFA chống phishing mạnh sẽ không giúp nhiều nếu tính năng “Tôi mất thiết bị” cho phép thay MFA chỉ bằng một email vừa bị chiếm.
+**Check principle:** strong phishing-resistant MFA helps little if a "Lost my device" feature lets someone replace MFA using just a compromised email inbox.
 
-## 9. Step-up authentication cho hành động nhạy cảm
+## 9. Step-Up Authentication for Sensitive Actions
 
-Không phải mọi yêu cầu cần xác thực lại. Một người vừa đăng nhập bằng MFA có thể xem nội dung thường, nhưng đổi mật khẩu, chuyển tiền, thêm thiết bị đăng nhập, gỡ MFA hoặc xuất dữ liệu hàng loạt có thể đòi hỏi **kết quả xác thực mới và mạnh hơn**.
+Not every request needs re-authentication. Someone who signed in with MFA may view routine content, whereas changing passwords, transferring funds, adding login devices, disabling MFA, or bulk exporting data may demand **fresher and stronger authentication**.
 
-Ví dụ:
+Example:
 
 ~~~text
-10:00 — Đăng nhập bằng password + TOTP: tạo session S1.
-11:30 — Người dùng mở trang hồ sơ: session S1 đủ theo policy.
-11:31 — Người dùng yêu cầu thêm passkey mới:
-         Server thấy xác thực gần nhất đã quá ngưỡng cho tác vụ này.
-         -> Bắt đầu step-up, ràng buộc với session S1 và tác vụ.
-11:32 — Người dùng hoàn thành WebAuthn trên domain thật.
-         Server kiểm tra challenge và độ mới, cập nhật thông tin
-         assurance của session theo chính sách.
-11:33 — Server cho phép thêm passkey sau khi kiểm tra quyền và
-         trạng thái giao dịch còn hiệu lực.
+10:00 — Login via password + TOTP: creates session S1.
+11:30 — User opens profile page: session S1 satisfies policy.
+11:31 — User requests adding a new passkey:
+         Server sees latest auth is too old for this action.
+         -> Starts step-up bound to session S1 and the action.
+11:32 — User completes WebAuthn on the real domain.
+         Server checks challenge and freshness, updates session
+         assurance metadata per policy.
+11:33 — Server permits adding passkey after checking permissions
+         and active transaction state.
 ~~~
 
-Đối với những giao dịch có hậu quả lớn, có thể cần **transaction authorization**: yêu cầu xác nhận cụ thể giao dịch (ví dụ người nhận/số tiền) theo cơ chế không cho phép sửa nội dung sau xác nhận. Chỉ yêu cầu người dùng gõ một OTP mới rồi cho phép mọi giao dịch bất kỳ trong thời gian dài có thể không đủ.
+For high-impact transactions, **transaction authorization** may be required: confirming specific details (e.g., recipient/amount) via a mechanism preventing tampering after confirmation. Simply asking for a fresh OTP and then allowing arbitrary actions indefinitely may fall short.
 
-**Không nhầm session age với authentication age.** Token được phát hành lại lúc 11:30 không có nghĩa người dùng vừa xác thực lại lúc đó. Cần duy trì `auth_time` hoặc metadata tương đương là thời điểm kiểm tra credential thật sự, đồng thời xác định phương thức và mức bảo đảm đã đạt.
+**Do not confuse session age with authentication age.** Refreshing a token at 11:30 does not mean the user re-authenticated at 11:30. Maintain `auth_time` or equivalent metadata recording actual credential verification time, alongside verified methods and assurance levels.
 
-Một ví dụ policy:
+Example policy:
 
-| Hành động | Ví dụ yêu cầu có thể đặt | Lý do |
+| Action | Example requirement | Rationale |
 | --- | --- | --- |
-| Xem nội dung phổ thông | Phiên hợp lệ, không cần step-up | Giảm phiền toái, vẫn kiểm tra quyền. |
-| Xem thông tin cá nhân nhạy cảm | Phiên có MFA phù hợp và không quá cũ | Giảm lạm dụng phiên bị đánh cắp. |
-| Thay email khôi phục | Xác thực lại bằng authenticator đủ mạnh, thông báo thay đổi | Hạn chế chiếm quyền qua vòng đời account. |
-| Thêm/xóa passkey hoặc MFA | Reauthentication, anti-CSRF, kiểm soát rủi ro và audit | Bảo vệ đường quản lý credential. |
-| Phê duyệt tài chính/đặc quyền quản trị | Phương thức chống phishing, giao dịch được ràng buộc và chính sách riêng | Hậu quả của chiếm quyền lớn. |
+| Viewing general content | Valid session, no step-up needed | Lowers friction while still enforcing authorization. |
+| Viewing sensitive personal info | Session with appropriate, reasonably fresh MFA | Limits abuse of stolen sessions. |
+| Changing recovery email | Re-authenticate with strong authenticator, notify change | Curtails lifecycle account takeover. |
+| Adding/removing passkeys or MFA | Re-authentication, anti-CSRF, risk checks, audit | Protects credential management paths. |
+| Financial approvals / admin privileges | Phishing-resistant method, bound transaction, strict policy | High impact of compromise. |
 
-Các ngưỡng thời gian và phương thức trong bảng là ví dụ thiết kế; tổ chức cần dựa trên mô hình rủi ro và yêu cầu tuân thủ thực tế.
+Timeouts and methods in this table are design examples; organizations must calibrate to their threat models and compliance mandates.
 
-## 10. Liên kết danh tính và MFA trong môi trường SSO/OIDC
+## 10. Identity Federation and MFA in SSO/OIDC Environments
 
-Trong đăng nhập liên kết, **Identity Provider (IdP)** thực hiện xác thực, còn ứng dụng **Relying Party (RP)** nhận kết quả qua giao thức như OpenID Connect. Không được để client tự tuyên bố “đã qua MFA tại IdP”.
+In federated login, an **Identity Provider (IdP)** performs authentication and the **Relying Party (RP)** receives assertions via a protocol such as OpenID Connect. Never let the client self-assert "passed MFA at IdP."
 
-RP phải hoàn thành flow đúng giao thức, kiểm tra chữ ký token và các điều kiện thích hợp: issuer, audience, expiry, nonce, state/PKCE ở nơi áp dụng, rồi ánh xạ danh tính ngoài theo **(issuer, subject)** vào account nội bộ. Email trùng nhau không đủ để tự động liên kết tài khoản.
+The RP must complete the protocol flow properly, verify token signatures and required claims—issuer, audience, expiry, nonce, state/PKCE where applicable—and map the external identity by **(issuer, subject)** to an internal account. Matching email addresses alone is insufficient for automatic account linking.
 
-Một IdP có thể cung cấp:
+An IdP may include:
 
-- **`amr` (Authentication Methods References):** những phương thức xác thực đã sử dụng, nếu IdP phát hành claim và hai bên có quy ước hiểu giá trị.
-- **`acr` (Authentication Context Class Reference):** ngữ cảnh/lớp bảo đảm xác thực theo một định nghĩa đã thỏa thuận.
-- **`auth_time`:** thời điểm xác thực cuối cùng có ý nghĩa cho chính sách độ mới, nếu có và được xác minh trong thông điệp đáng tin cậy.
+- **`amr` (Authentication Methods References):** methods used during authentication, if issued and semantically agreed upon by both parties.
+- **`acr` (Authentication Context Class Reference):** authentication assurance class/context under a mutual definition.
+- **`auth_time`:** timestamp of the last meaningful authentication for freshness policies, when present and verified in a trusted assertion.
 
-**Không được tự suy ra rằng bất kỳ chuỗi `amr: ["mfa"]` nào cũng đáp ứng toàn bộ chính sách của RP.** RP và IdP cần thỏa thuận rõ phương thức, cấp độ, hiệu lực, cách xử lý step-up và yêu cầu bảo mật. RP vẫn kiểm soát phiên ứng dụng và phân quyền dữ liệu của mình.
+**Never assume any `amr: ["mfa"]` claim satisfies every RP policy.** The RP and IdP must explicitly agree on methods, assurance levels, validity, step-up handling, and security expectations. The RP still governs its own application sessions and data authorization.
 
-Khi cần xác thực tăng cường, RP có thể yêu cầu IdP tương ứng theo khả năng giao thức, sau đó **xác minh lại kết quả trả về** trước khi nâng assurance. Không nên tăng mức bảo đảm chỉ vì URL redirect đã trả về thành công.
+When step-up is needed, the RP can request it from the IdP per protocol capabilities, then **re-verify the returned assertion** before elevating assurance. Never elevate assurance merely because a redirect returned successfully.
 
-Trường hợp người dùng đăng nhập qua nhiều IdP, một danh tính ở IdP A và một danh tính ở IdP B không tự nhiên là cùng người. Việc liên kết phải qua thao tác có kiểm soát với bằng chứng từ cả tài khoản nội bộ và danh tính mới.
+When users sign in through multiple IdPs, an identity at IdP A and one at IdP B are not automatically the same person. Linking requires a controlled workflow with proof from both the internal account and the new identity.
 
-## 11. Chống lạm dụng đăng nhập và bảo vệ quyền riêng tư
+## 11. Preventing Login Abuse and Protecting Privacy
 
-Yêu cầu MFA cũng là bề mặt tấn công: kẻ xấu có thể tiêu hao SMS, khóa tài khoản người dùng hợp lệ, gửi hàng nghìn yêu cầu push hoặc dò xem tài khoản nào đã bật MFA.
+MFA endpoints themselves form an attack surface: adversaries can drain SMS budgets, lock out legitimate users, spam thousands of push prompts, or probe which accounts have MFA enabled.
 
-Biện pháp thường cần được phối hợp:
+Controls generally need to work together:
 
-- **Rate limiting theo nhiều chiều:** account, identifier đã chuẩn hóa, IP, thiết bị, số điện thoại, giao dịch và nguồn mạng. Không chỉ chặn IP vì kẻ tấn công có thể phân tán IP.
-- **Giới hạn số lần nhập OTP và gửi lại:** hết hạn challenge, tiêu hủy yêu cầu cũ theo chính sách, không cho dùng lại mã/giao dịch đã hoàn tất.
-- **Phản hồi lỗi hợp lý:** tránh lộ tài khoản tồn tại, đã đăng ký yếu tố nào hoặc đang khóa ở bước nào cho người chưa xác thực. Vẫn cung cấp trải nghiệm hỗ trợ phù hợp cho người dùng hợp lệ.
-- **Phát hiện bất thường:** nhiều lần sai mật khẩu, đổi thiết bị, chuyển SIM đáng nghi, thay đổi vùng địa lý quá nhanh, push liên tục, đăng ký thiết bị lạ, thử phục hồi dồn dập. Tín hiệu rủi ro không phải tự thân là bằng chứng danh tính.
-- **Chính sách khóa và phục hồi thận trọng:** khóa cứng toàn bộ sau vài lần sai có thể tạo từ chối dịch vụ; dùng progressive throttling và phương án hỗ trợ phù hợp.
-- **Bảo vệ kênh:** TLS, CSRF protection khi dùng cookie, CSP và phòng XSS, session cookie an toàn, tránh log mật khẩu, mã OTP, QR secret, reset link hoặc bearer token.
-- **Thông báo bảo mật có ngữ cảnh:** cảnh báo thêm yếu tố, tắt MFA, reset bất thường, đăng nhập rủi ro cao; không tiết lộ dữ liệu cá nhân thừa.
+- **Multi-dimensional rate limiting:** by account, normalized identifier, IP, device, phone number, transaction, and network source. Never block solely by IP since attackers distribute IPs.
+- **OTP entry and resend caps:** expire challenges, invalidate prior requests per policy, and reject reuse of completed codes/transactions.
+- **Measured error responses:** avoid exposing to unauthenticated callers whether an account exists, which factors are enrolled, or where lockout occurred, while keeping UX helpful for valid users.
+- **Anomaly detection:** repeated password failures, device switches, suspicious SIM changes, rapid geo shifts, push floods, unfamiliar device enrollment, heavy recovery attempts. Risk signals alone do not prove identity.
+- **Cautious lockout and recovery policies:** hard global lockouts after a few bad guesses enable denial of service; use progressive throttling and safe support paths.
+- **Channel protection:** TLS, CSRF defense for cookies, CSP and XSS mitigation, secure session cookies, and never logging passwords, OTPs, QR secrets, reset links, or bearer tokens.
+- **Contextual security alerts:** notify on added factors, disabled MFA, unusual resets, and high-risk logins without leaking excess personal data.
 
-**Khả năng sử dụng và tiếp cận là một phần bảo mật.** Yêu cầu điện thoại cho mọi người có thể loại trừ người không có thiết bị; ép người dùng chọn cách MFA không phù hợp dẫn đến chia sẻ authenticator hoặc phụ thuộc hỗ trợ. Nên có ít nhất một lựa chọn dự phòng đủ mạnh và phù hợp người dùng, không hạ toàn bộ hệ thống xuống phương thức yếu nhất.
+**Usability and accessibility are part of security.** Requiring a smartphone for everyone excludes users without one; forcing unsuitable MFA drives credential sharing or support dependency. Offer at least one strong, accessible backup option without lowering the entire system to the weakest method.
 
-## 12. Đánh giá mức bảo đảm thay vì chỉ bật/tắt MFA
+## 12. Evaluating Assurance Instead of Binary MFA On/Off
 
-Các tiêu chuẩn như **NIST SP 800-63B** đưa ra khái niệm mức bảo đảm xác thực (*Authentication Assurance Level*, AAL). Chỉ biết một luồng có “hai bước” không đủ để kết luận đáp ứng một AAL cụ thể. Cần xem xét **loại authenticator, khả năng chống replay/phishing, bảo vệ kênh, vòng đời đăng ký/thu hồi, chính sách phiên, khôi phục và các yêu cầu liên quan** của chuẩn áp dụng.
+Standards such as **NIST SP 800-63B** define Authentication Assurance Levels (AAL). Knowing a flow has "two steps" is insufficient to claim compliance with a specific AAL. Evaluate **authenticator types, replay/phishing resistance, channel protection, enrollment/revocation lifecycle, session rules, recovery, and related requirements** of the applicable standard.
 
-Có thể thiết lập một bảng yêu cầu nội bộ như sau:
+An internal requirements matrix might look like:
 
-| Nhóm sử dụng | Mô hình đe dọa chính | Hướng kiểm soát gợi ý |
+| User group | Primary threat model | Suggested control direction |
 | --- | --- | --- |
-| Tài khoản người học | Mật khẩu bị lộ, chiếm email, mất thiết bị | Khuyến khích passkey; hỗ trợ MFA và recovery có kiểm soát. |
-| Nhân viên truy cập dữ liệu nhạy cảm | Phishing quy mô lớn, chiếm phiên, lộ thông tin | Ưu tiên phương thức chống phishing, step-up, quản lý phiên và thiết bị theo rủi ro. |
-| Quản trị viên hệ thống | Tấn công có mục tiêu, leo thang đặc quyền | Yêu cầu phương thức mật mã chống phishing, bảo vệ authenticator, tách đặc quyền và audit. |
-| Tài khoản dịch vụ/workload | Rò rỉ API key, giả mạo máy gọi | Dùng xác thực máy bằng mTLS hoặc workload identity, khóa ngắn hạn/luân chuyển; không ép mô hình OTP dành cho con người. |
+| Learner accounts | Leaked passwords, email compromise, lost devices | Encourage passkeys; support MFA and controlled recovery. |
+| Staff accessing sensitive data | Large-scale phishing, session hijacking, data leaks | Prefer phishing-resistant methods, step-up, risk-based session and device controls. |
+| System administrators | Targeted attacks, privilege escalation | Mandate cryptographic phishing-resistant methods, protected authenticators, privilege separation, auditing. |
+| Service/workload accounts | API key leaks, caller spoofing | Machine auth via mTLS or workload identity, short-lived/rotated keys; do not force human OTP models. |
 
-Đối với hệ thống xác thực **service-to-service**, “MFA cho người dùng” thường không phải mô hình phù hợp. Thay vào đó là danh tính workload, chứng chỉ hoặc token được cấp theo chính sách tin cậy; vẫn phải chống replay, bảo vệ khóa, ràng buộc audience và phân quyền API.
+For **service-to-service** authentication, "human MFA" is usually the wrong model. Use workload identities, certificates, or policy-issued tokens; still enforce anti-replay, key protection, audience binding, and API authorization.
 
-**Quyết định thiết kế nên bắt đầu từ rủi ro**, rồi lựa chọn phương thức và yêu cầu kỹ thuật có thể kiểm thử. “Có bật MFA” chỉ là một thông số, chưa phải kết luận an toàn.
+**Design decisions should start from risk**, then select testable methods and technical controls. "MFA enabled" is a single configuration flag, not a security verdict.
 
-## 13. Các lỗi thiết kế MFA phổ biến
+## 13. Common MFA Design Mistakes
 
-| Lỗi | Vì sao nguy hiểm | Sửa như thế nào |
+| Mistake | Why it is dangerous | How to fix |
 | --- | --- | --- |
-| Kiểm tra chỉ ở giao diện: client gửi `mfaPassed=true` | Bỏ qua UI là vượt MFA | Server lưu/chứng thực giao dịch MFA và tạo principal sau xác minh. |
-| Cấp session đầy đủ sau mật khẩu, chờ OTP sau | API có thể được gọi trước OTP | Chỉ dùng phiên tạm với quyền rất hạn chế; nâng quyền sau MFA. |
-| Dùng OTP của tài khoản A cho giao dịch của B | Hoán đổi bằng chứng để chiếm account | Ràng buộc credential, account, mục đích, giao dịch tại server. |
-| Chấp nhận lại TOTP trong cùng cửa sổ | Replay để hoàn tất nhiều lần | Ghi nhận bước thời gian đã dùng cho authenticator, xử lý atomic. |
-| Không giới hạn thử mã 6 chữ số | Có thể đoán brute force | Giới hạn thử theo account/giao dịch và giảm tốc. |
-| Push “approve” không ngữ cảnh | Fatigue, người dùng bấm nhầm | Number matching, ngữ cảnh, giới hạn prompt; ưu tiên chống phishing nếu rủi ro cao. |
-| Đăng ký yếu tố mới chỉ cần mật khẩu đã lộ | Kẻ tấn công tự đặt MFA để giữ tài khoản | Reauthentication, kiểm tra rủi ro, thông báo và audit. |
-| Tắt MFA qua kênh support yếu | Đường tắt vượt MFA | Recovery có mức bảo đảm tương xứng, phê duyệt, kiểm tra và audit. |
-| Token vẫn mang assurance cao sau khi khôi phục yếu | Quá trình khôi phục làm sai ngữ cảnh xác thực | Xác định lại mức bảo đảm, thời điểm, phiên và quyền sau recovery. |
-| Tin claim MFA từ IdP không được cấu hình/kiểm tra | Kẻ tấn công giả thông điệp hoặc IdP yếu | Kiểm tra giao thức, issuer, audience, token và thỏa thuận acr/amr. |
-| Mặc định mật khẩu + SMS chống phishing | AiTM có thể chuyển tiếp mã | Ưu tiên WebAuthn/passkey cho tài khoản có rủi ro phishing. |
-| Bỏ qua bảo vệ phiên và phân quyền sau MFA | Kẻ tấn công dùng session bị đánh cắp hoặc IDOR | Bảo vệ cookie/token, hạn phiên, step-up và kiểm tra quyền từng API. |
+| UI-only enforcement: client sends `mfaPassed=true` | Bypassing the UI bypasses MFA | Server tracks/verifies MFA transaction and sets principal after validation. |
+| Issuing full session after password while waiting for OTP | APIs can be called prior to OTP | Use strictly scoped temporary sessions; elevate privileges only after MFA. |
+| Using account A's OTP for B's transaction | Evidence swapping leads to takeover | Bind credential, account, purpose, and transaction server-side. |
+| Accepting TOTP twice in the same window | Replay completes multiple logins | Record consumed time step per authenticator atomically. |
+| Unlimited guesses on 6-digit codes | Vulnerable to brute force | Rate-limit per account/transaction and throttle. |
+| Contextless "Approve" push prompts | Fatigue causes accidental approval | Number matching, context, prompt caps; prefer phishing-resistant auth if risk is high. |
+| Enrolling new factors with only a leaked password | Attackers enroll persistent MFA | Re-authentication, risk checks, alerts, and auditing. |
+| Disabling MFA via weak support checks | Shortcut around MFA | Assurance-matched recovery, approvals, checks, and auditing. |
+| Retaining high assurance on tokens after weak recovery | Recovery breaks auth context | Reset assurance level, timestamps, sessions, and permissions post-recovery. |
+| Blindly trusting unconfigured/unverified IdP MFA claims | Attackers forge messages or abuse weak IdPs | Verify protocol, issuer, audience, token, and agreed `acr`/`amr`. |
+| Assuming password + SMS resists phishing | AiTM relays codes | Prefer WebAuthn/passkeys for phishing-exposed accounts. |
+| Neglecting post-MFA session protection and AuthZ | Stolen sessions or IDOR exploits | Protect cookies/tokens, session lifetimes, step-up, and per-API authorization. |
 
-### Tình huống: OTP đúng nhưng vẫn không an toàn
+### Scenario: Valid OTP, Still Insecure
 
-Giả sử người dùng A nhận OTP để **đổi email**, còn người dùng B đang ở bước **đăng nhập**. Server chỉ lưu một bảng `otp -> valid`, không lưu mục đích hay account. Kẻ tấn công lấy được mã của A rồi gửi trong giao dịch B. Nếu server chỉ kiểm tra mã tồn tại và chưa hết hạn, hệ thống có thể cấp phiên cho B.
+Suppose user A requests an OTP to **change email**, while user B is at the **login** step. The server keeps only a flat `otp -> valid` table without purpose or account. An attacker grabs A's code and submits it in B's transaction. If the server checks only existence and expiration, it issues a session for B.
 
-Cần thiết kế dữ liệu kiểu:
+Design records like:
 
 ~~~text
-challenge_id: ngẫu nhiên, không đoán được
-account_id:  acc-A
-purpose:     CHANGE_EMAIL
-authenticator_id: authenticator đã đăng ký của A
-expires_at:  ...
-attempts:    ...
-consumed_at: ...
+challenge_id: random, unpredictable
+account_id:   acc-A
+purpose:      CHANGE_EMAIL
+authenticator_id: A's registered authenticator
+expires_at:   ...
+attempts:     ...
+consumed_at:  ...
 ~~~
 
-Với mã **server-generated OTP**, việc ràng buộc có thể nằm ngay trong bản ghi challenge. Với **TOTP theo thời gian**, giá trị mã không tự mang challenge ID hoặc mục đích; server phải duy trì **giao dịch đăng nhập đang chờ** gắn với account/authenticator và không cho dùng lại bằng chứng đã chấp nhận theo chính sách. Hai loại mã không thể áp dụng nguyên xi cùng một mô hình lưu trữ.
+With **server-generated OTPs**, binding lives right in the challenge record. With **time-based TOTP**, the code itself carries no challenge ID or purpose; the server must maintain a **pending login transaction** bound to the account/authenticator and reject reuse of accepted codes per policy. The two code types cannot blindly share the exact same storage model.
 
-## 14. Thiết kế một luồng MFA từ yêu cầu đến kiểm thử
+## 14. Designing an MFA Flow from Requirements to Testing
 
-Xét hệ thống quản lý tài khoản có ba nhóm: người học, nhân viên hỗ trợ và quản trị viên. Mục tiêu là ngăn chiếm quyền do mật khẩu lộ, chống phishing có mục tiêu với quản trị viên và cho phép khôi phục khi mất thiết bị.
+Consider an account management system with three groups: learners, support staff, and administrators. Goals are stopping password-leak takeovers, resisting targeted phishing for admins, and allowing recovery after device loss.
 
-### Bước 1: Xác định tài sản và ranh giới tin cậy
+### Step 1: Identify Assets and Trust Boundaries
 
-- Tài sản: dữ liệu người học, hồ sơ cá nhân, quyền hỗ trợ, khóa cấp phát token, các API quản trị.
-- Vùng không tin cậy: trình duyệt, ứng dụng cài trên máy người dùng, các trường do client gửi và mạng có thể bị giám sát.
-- Vùng tin cậy: verifier, kho credential được bảo vệ, session service, hệ thống phân quyền; khi có SSO phải chỉ rõ IdP tin cậy và giao thức.
-- Hành động rủi ro cao: đổi credential, thêm IdP, gỡ MFA, cấp quyền quản trị, xuất dữ liệu diện rộng.
+- Assets: learner data, personal profiles, support privileges, token signing keys, admin APIs.
+- Untrusted zone: browsers, user-installed apps, client-submitted fields, and potentially monitored networks.
+- Trusted zone: verifiers, protected credential stores, session service, authorization engine; for SSO, specify trusted IdPs and protocols.
+- High-risk actions: credential changes, adding IdPs, removing MFA, granting admin rights, mass data exports.
 
-### Bước 2: Chọn phương thức theo nhóm
+### Step 2: Select Methods per Group
 
-- **Người học:** cho phép passkey; hỗ trợ mật khẩu + TOTP hoặc phương thức khác theo mức rủi ro; cơ chế dự phòng an toàn, không khóa người dùng chỉ vì đổi điện thoại.
-- **Nhân viên hỗ trợ:** ưu tiên phương thức chống phishing, yêu cầu MFA phù hợp trước khi truy cập dữ liệu nhạy cảm; audit hành động hỗ trợ.
-- **Quản trị viên:** yêu cầu phương thức mật mã chống phishing, xác thực lại cho hành động đặc quyền và thu hồi nhanh khi mất thiết bị.
+- **Learners:** allow passkeys; support password + TOTP or other risk-appropriate methods; safe backups so changing phones does not lock out users.
+- **Support staff:** prefer phishing-resistant methods, enforce appropriate MFA before accessing sensitive records; audit support actions.
+- **Administrators:** mandate cryptographic phishing-resistant methods, require re-authentication for privileged actions, and enable rapid revocation if devices are lost.
 
-### Bước 3: Định nghĩa trạng thái xác thực
+### Step 3: Define Authentication States
 
 ~~~text
 ANONYMOUS
@@ -454,66 +454,66 @@ AUTHENTICATED_WITH_STEP_UP
 ENDED
 ~~~
 
-Không đặt `AUTHENTICATED` chỉ vì biết username hoặc vì màn hình MFA đã hiển thị. Trạng thái phải được kiểm tra trên server và tương ứng với quyền thực tế của phiên.
+Never set `AUTHENTICATED` merely because a username is known or an MFA screen was rendered. State must be checked server-side and match the session's actual privileges.
 
-### Bước 4: Định nghĩa tiêu chí chấp nhận
+### Step 4: Define Acceptance Criteria
 
-| Ca thử | Hành vi mong đợi |
+| Test case | Expected behavior |
 | --- | --- |
-| Đúng mật khẩu, sai OTP | Không cấp phiên đầy đủ; ghi nhận và giới hạn thử. |
-| Đúng OTP nhưng sai account hoặc authenticator | Từ chối; không nâng quyền. |
-| OTP đúng nhưng challenge đã hết hạn | Từ chối. |
-| Gửi lại cùng OTP/challenge đã dùng | Từ chối theo cơ chế một lần của giao thức. |
-| Hai yêu cầu song song hoàn tất cùng giao dịch | Chỉ một yêu cầu được chấp nhận; kết quả nhất quán. |
-| Client tự gửi `mfaPassed=true` | Không có tác dụng. |
-| Đổi tài khoản giữa bước mật khẩu và bước MFA | Không được dùng transaction cũ cho tài khoản mới. |
-| Phiên tạm trước MFA gọi API dữ liệu | Bị từ chối. |
-| Passkey từ origin không được phép | WebAuthn verification từ chối. |
-| Passkey ký challenge đã sử dụng hoặc sai RP ID | Từ chối. |
-| Push liên tục do kẻ tấn công phát sinh | Rate limit và cơ chế giảm MFA fatigue hoạt động. |
-| Quản trị viên đã xác thực từ quá lâu cố thêm passkey | Yêu cầu step-up mới. |
-| IdP không đáp ứng `acr` theo hợp đồng | RP không coi chính sách MFA là đã thỏa mãn. |
-| Mất authenticator và kích hoạt recovery | Cần bằng chứng/phê duyệt theo policy; có audit và thu hồi cần thiết. |
-| Tài khoản A đã qua MFA nhưng yêu cầu tài nguyên B không có quyền | API từ chối vì thiếu quyền. |
-| Session token bị thu hồi | Không được dùng dù MFA trước đó thành công. |
+| Valid password, wrong OTP | No full session issued; record failure and throttle. |
+| Valid OTP for wrong account or authenticator | Reject; do not elevate privileges. |
+| Valid OTP on expired challenge | Reject. |
+| Resubmitting an already consumed OTP/challenge | Reject per protocol single-use enforcement. |
+| Two parallel requests completing one transaction | Only one succeeds; consistent final state. |
+| Client sends `mfaPassed=true` | Ignored / has no effect. |
+| Switching account between password and MFA steps | Old transaction rejected for the new account. |
+| Pre-MFA temporary session calls data API | Denied. |
+| Passkey from disallowed origin | WebAuthn verification rejects. |
+| Passkey signing consumed challenge or wrong RP ID | Reject. |
+| Attacker spams push requests | Rate limits and MFA-fatigue protections engage. |
+| Admin with stale auth attempts to add a passkey | Fresh step-up required. |
+| IdP omits contracted `acr` | RP treats MFA policy as unsatisfied. |
+| Lost authenticator triggers recovery | Policy proof/approvals required; audited and old factors/sessions revoked as needed. |
+| MFA-verified account A requests unauthorized resource B | API denies access for missing permissions. |
+| Revoked session token presented | Rejected despite earlier MFA success. |
 
-### Bước 5: Theo dõi vận hành
+### Step 5: Operational Monitoring
 
-Có thể theo dõi tỷ lệ hoàn tất MFA theo phương thức, số lần thử sai, push bị từ chối, thất bại do đồng hồ TOTP lệch, số lần recovery, khóa tài khoản, thời gian đến khi thu hồi authenticator mất và sự kiện thêm yếu tố bất thường. Khi phân tích cần tách vấn đề **phishing/lạm dụng** khỏi vấn đề **UX/khả năng tiếp cận**. Log có thể lưu account ID nội bộ hoặc mã sự kiện phù hợp; tuyệt đối không lưu OTP hay secret để tiện debug.
+Track MFA completion rates by method, failure counts, denied pushes, TOTP clock-skew failures, recovery volume, lockouts, time-to-revocation for lost authenticators, and anomalous factor additions. Separate **phishing/abuse** issues from **UX/accessibility** issues during analysis. Logs may include internal account IDs or event codes, yet must never store OTPs or secrets for debugging convenience.
 
-## 15. Bài tập tình huống và câu hỏi tự đánh giá
+## 15. Case Study and Knowledge Check
 
-### Tình huống: tài khoản kế toán bị đánh cắp mật khẩu
+### Case Study: Accountant's Password Compromised
 
-Lan là kế toán của một doanh nghiệp. Hệ thống dùng mật khẩu + SMS OTP. Kẻ tấn công dựng website giả có giao diện giống hệ thống, thu mật khẩu của Lan và yêu cầu Lan điền OTP. OTP được chuyển tiếp ngay sang website thật, kẻ tấn công lấy cookie phiên rồi mở chức năng đổi tài khoản nhận tiền.
+Lan is a company accountant. The system uses password + SMS OTP. Attackers build a convincing spoofed website, capture Lan's password, and prompt Lan for the OTP. The OTP is relayed immediately to the legitimate site, the attackers extract the session cookie, and they open the payout recipient change feature.
 
-**Các câu hỏi cần giải quyết:**
+**Questions to resolve:**
 
-1. Vì sao hệ thống vẫn bị xâm nhập dù đã yêu cầu hai yếu tố?
-2. Phương thức nào có thể cải thiện khả năng chống phishing và vì sao?
-3. Nếu kẻ tấn công đã đánh cắp cookie phiên, những biện pháp nào còn giúp giảm rủi ro?
-4. Trước khi đổi tài khoản nhận tiền, hệ thống nên yêu cầu gì ngoài việc kiểm tra “đã đăng nhập”?
-5. Nếu Lan mất thiết bị xác thực, quy trình recovery cần tránh những đường vòng nào?
+1. Why was the system compromised despite requiring two factors?
+2. Which method improves phishing resistance, and why?
+3. Once attackers steal the session cookie, what controls can still limit harm?
+4. Before changing a payout account, what should the system require beyond "is logged in"?
+5. If Lan loses her device, what bypasses must the recovery workflow avoid?
 
-**Phân tích:** Phishing proxy đã chuyển tiếp mật khẩu và SMS OTP theo thời gian thực, nên **MFA kiểu mã nhập không bảo đảm chống phishing**. Dùng passkey/WebAuthn đúng RP ID/origin giúp chặn việc sử dụng bằng chứng từ domain giả; tuy nhiên vẫn cần ngăn chiếm phiên bằng kiểm soát session, chống XSS, phát hiện bất thường và thu hồi. Với đổi người nhận tiền, yêu cầu quyền phù hợp, xác thực lại bằng phương thức mạnh và, nếu chính sách cần, xác nhận được ràng buộc với nội dung giao dịch. Recovery không được chỉ dựa vào thông tin cá nhân dễ tra hoặc email đã bị chiếm.
+**Analysis:** The phishing proxy relayed both password and SMS OTP in real time, proving **typed-code MFA does not guarantee phishing resistance**. Enforcing RP ID/origin-bound passkeys/WebAuthn blocks generating valid assertions from fake domains; still, session hijacking requires session controls, XSS mitigation, anomaly detection, and revocation. Before changing payout recipients, enforce appropriate permissions, strong re-authentication, and, if policy requires, transaction-bound confirmation. Recovery must never rely solely on lookupable personal info or a compromised email.
 
-### Câu hỏi kiểm tra kiến thức
+### Knowledge Check Questions
 
-1. Vì sao mật khẩu + câu hỏi bí mật không nhất thiết là MFA?
-2. Sự khác nhau giữa yếu tố xác thực, authenticator và credential là gì?
-3. TOTP có chống phishing tốt như WebAuthn không? Giải thích bằng ví dụ.
-4. Tại sao một mã OTP chưa hết hạn vẫn có thể phải bị từ chối?
-5. Number matching giải quyết rủi ro nào và không giải quyết được rủi ro nào?
-6. Phân biệt user presence (UP) và user verification (UV) trong WebAuthn.
-7. Vì sao bật MFA mạnh nhưng reset tài khoản bằng hỗ trợ yếu vẫn nguy hiểm?
-8. `auth_time` khác thời điểm cấp mới access token thế nào?
-9. Vì sao RP cần xác minh `acr`/`amr` theo chính sách IdP thay vì tin mọi chuỗi `mfa`?
-10. Vì sao một tài khoản đã qua MFA vẫn có thể gặp lỗ hổng IDOR?
+1. Why is password + security question not necessarily MFA?
+2. What is the difference between an authentication factor, an authenticator, and a credential?
+3. Does TOTP resist phishing as well as WebAuthn? Explain with an example.
+4. Why might an unexpired OTP still have to be rejected?
+5. Which risk does number matching solve, and which risk does it leave unsolved?
+6. Distinguish user presence (UP) from user verification (UV) in WebAuthn.
+7. Why is weak support-driven password/account reset dangerous even with strong MFA?
+8. How does `auth_time` differ from when an access token was refreshed?
+9. Why should an RP verify `acr`/`amr` against IdP policy instead of trusting any `"mfa"` string?
+10. Why can an MFA-authenticated account still suffer from IDOR?
 
-**Gợi ý đáp án:** (1) đều là knowledge; (2) factor là loại bằng chứng, authenticator là phương tiện, credential là dữ liệu đăng ký để kiểm tra; (3) TOTP có thể bị chuyển tiếp, WebAuthn ràng buộc RP ID/origin; (4) đã dùng, sai account, sai giao dịch/mục đích hoặc nằm ngoài chính sách; (5) giảm duyệt push nhầm nhưng không chống được mọi phishing; (6) UP cho biết có thao tác hiện diện, UV là kiểm tra người dùng cục bộ; (7) kẻ tấn công thay credential qua đường phục hồi; (8) refresh token không tự chứng minh xác thực mới; (9) claim chỉ có nghĩa theo hợp đồng tin cậy và giao thức; (10) MFA xác thực principal, còn từng quyền tài nguyên phải được kiểm tra riêng.
+**Answer hints:** (1) Both are knowledge; (2) factor is the evidence category, authenticator is the mechanism, credential is the registered verification data; (3) TOTP can be relayed, WebAuthn binds RP ID/origin; (4) already used, wrong account, wrong transaction/purpose, or out of policy; (5) reduces blind push approvals, does not stop all phishing; (6) UP proves presence gesture, UV proves local user verification; (7) attackers swap credentials via recovery; (8) refresh tokens do not prove fresh authentication; (9) claims mean only what trust contracts and protocols enforce; (10) MFA authenticates the principal, whereas each resource permission must be checked separately.
 
-## 16. Ghi nhớ
+## 16. Key Takeaways
 
-**MFA thực chất là việc kết hợp các loại bằng chứng xác thực phù hợp và độc lập, được kiểm tra trong đúng ngữ cảnh, cho đúng tài khoản, theo chính sách rủi ro.** Chọn phương thức cần phân biệt MFA thông thường và MFA chống phishing; thiết kế phải bao phủ ranh giới client–verifier, đăng ký authenticator, chống replay, phiên/token, SSO, xác thực tăng cường và khôi phục. Khi kiểm tra một luồng, hãy luôn hỏi:
+**MFA is truly about combining appropriate, independent categories of authentication evidence, verified in the right context, for the right account, under a risk policy.** When choosing methods, distinguish ordinary MFA from phishing-resistant MFA; design must cover client–verifier boundaries, authenticator enrollment, anti-replay, sessions/tokens, SSO, step-up authentication, and recovery. When reviewing any flow, always ask:
 
-> **Hai yếu tố được xác minh là gì? Bên nào tin kết quả đó? Bằng chứng có bị chuyển tiếp hoặc phát lại được không? Phiên được bảo vệ ra sao, và có đường đăng ký/khôi phục nào cho phép kẻ tấn công bỏ qua bảo vệ này không?**
+> **What two factors were verified? Who trusts that result? Can the evidence be relayed or replayed? How is the session protected, and is there any enrollment or recovery path that lets an attacker bypass these protections?**

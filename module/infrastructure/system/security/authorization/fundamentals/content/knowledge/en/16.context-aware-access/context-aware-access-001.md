@@ -1,77 +1,77 @@
-# Thời gian truy cập trong Context-aware Authorization
+# Access Time in Context-aware Authorization
 
-## 1. Thời gian có thể thay đổi quyết định cấp quyền như thế nào?
+## 1. How can time change an authorization decision?
 
-Trong **context-aware access**, hệ thống không chỉ hỏi “người dùng có vai trò gì?” mà còn hỏi **“yêu cầu đang xảy ra khi nào và điều kiện thời gian nào đang có hiệu lực?”**. Một người có role `report_exporter` có thể được phép xuất báo cáo trong giờ làm việc, nhưng không được xuất cùng báo cáo ngoài khung giờ; một tài khoản được cấp quyền tạm thời có thể được phép hôm nay nhưng không còn được phép sau khi hết hạn.
+In **context-aware access**, the system does not only ask “what role does the user have?”; it also asks **“when is the request occurring and what time conditions are currently in effect?”**. A user with the `report_exporter` role may be allowed to export reports during working hours, but not allowed to export the same report outside that window; an account granted temporary access may be permitted today, yet no longer permitted after expiration.
 
-Ví dụ trong SaaS nhiều tenant:
+Example in a multi-tenant SaaS:
 
-> Người có role `report_exporter` đang hoạt động tại tenant của báo cáo chỉ được xuất báo cáo `internal` đã `published` vào **thứ Hai đến thứ Sáu, từ 09:00 (bao gồm) đến trước 18:00** theo múi giờ đã cấu hình của tenant, trừ ngày nghỉ nghiệp vụ; phiên phải được xác minh MFA đủ gần thời điểm thực hiện.
+> A user with an active `report_exporter` role in the report's tenant may export a `published` `internal` report only from **Monday to Friday, from 09:00 (inclusive) to before 18:00** in the tenant's configured time zone, excluding business holidays; the session must have MFA verified sufficiently close to execution time.
 
-Ở đây, **thời gian truy cập** là một phần của **context (ngữ cảnh)**, được kết hợp với:
+Here, **access time** is part of the **context**, combined with:
 
-- **Subject:** ai đang yêu cầu, membership và role còn hiệu lực không?
-- **Action:** `report:read` hay `report:export`?
-- **Resource:** báo cáo thuộc tenant nào, trạng thái và phân loại dữ liệu là gì?
-- **Context:** thời điểm đáng tin cậy, múi giờ, lịch làm việc, tuổi phiên MFA và những giới hạn khác.
+- **Subject:** who is making the request, and are their membership and role still active?
+- **Action:** `report:read` or `report:export`?
+- **Resource:** which tenant does the report belong to, and what are its status and data classification?
+- **Context:** trusted timestamp, time zone, work schedule, MFA session age, and other constraints.
 
-Một lần authentication thành công không tự tạo quyền truy cập vĩnh viễn; token chưa hết hạn cũng không có nghĩa một grant tạm thời còn hiệu lực. Ngược lại, đúng giờ làm việc không thay thế kiểm tra role, tenant, ACL hay quyền theo đối tượng.
+A single successful authentication does not automatically grant permanent access; an unexpired token also does not mean a temporary grant is still valid. Conversely, being within working hours does not replace checks on role, tenant, ACL, or object-level permissions.
 
-Trong module **SECURITY_AUTHORIZATION_FUNDAMENTALS**, thiết kế thời gian truy cập giúp thực hành **RBAC kết hợp ABAC**, phân biệt authentication với authorization, kiểm soát tenant/object ở server, quản lý policy, kiểm toán và kiểm thử lỗ hổng như BOLA/IDOR.
+In the **SECURITY_AUTHORIZATION_FUNDAMENTALS** module, designing access time helps practice **RBAC combined with ABAC**, distinguishing authentication from authorization, server-side tenant/object control, policy management, auditing, and testing vulnerabilities such as BOLA/IDOR.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **khung giờ truy cập**, **thời hạn grant**, **thời gian hiệu lực token** và **tuổi MFA**.
-2. Đặc tả chính xác một chính sách thời gian có múi giờ, ngày trong tuần, biên bắt đầu/kết thúc và ngoại lệ lịch.
-3. Thu thập thời điểm từ nguồn đáng tin cậy, không cho client tự khai giờ để vượt quyền.
-4. Kết hợp điều kiện thời gian với role, tenant, object, ABAC và **default deny/fail-closed** tại PEP.
-5. Xử lý thời gian thay đổi giữa lúc kiểm tra và thực thi, job nền, cache, thay đổi giờ mùa hè và kiểm thử các thời điểm biên.
+1. Distinguish between **access time window**, **grant validity duration**, **token validity time**, and **MFA age**.
+2. Precisely specify a time policy with time zone, days of the week, start/end boundaries, and calendar exceptions.
+3. Obtain timestamps from a trusted source without letting clients self-report the time to bypass permissions.
+4. Combine time conditions with role, tenant, object, ABAC, and **default deny/fail-closed** at the PEP.
+5. Handle time changing between check and execution, background jobs, caching, daylight saving time changes, and boundary timestamp testing.
 
-## 2. Các loại điều kiện thời gian thường gặp
+## 2. Common Types of Time Conditions
 
-Không phải yêu cầu nào nói tới “thời gian” cũng có cùng ý nghĩa. Cần phân biệt trước khi viết policy:
+Not every requirement mentioning “time” means the same thing. It is necessary to distinguish them before writing policies:
 
-| Loại điều kiện | Câu hỏi | Ví dụ |
+| Condition Type | Question | Example |
 | --- | --- | --- |
-| **Khung giờ trong ngày (time-of-day window)** | Bây giờ có nằm trong giờ được phép không? | 09:00–18:00 mỗi ngày làm việc của tenant |
-| **Ngày trong tuần** | Hôm nay có nằm trong ngày được phép không? | Thứ Hai–thứ Sáu |
-| **Lịch nghiệp vụ và ngày nghỉ** | Có ngoại lệ vào ngày nghỉ hoặc ngày bảo trì không? | Không được export trong ngày nghỉ do tenant cấu hình |
-| **Khoảng hiệu lực tuyệt đối** | Grant có bắt đầu và chưa hết hạn không? | `validFromUtc <= now < validUntilUtc` |
-| **Tuổi xác thực / step-up MFA** | Lần xác thực mạnh gần nhất còn đủ mới không? | MFA trong vòng 15 phút |
-| **Session/token expiry** | Bằng chứng xác thực còn hợp lệ không? | Access token đã quá `exp` thì bị từ chối xác thực |
-| **Tạm cấp đặc quyền** | Role nhạy cảm được cấp tới khi nào? | `support_admin@T1` hết hạn cuối ca trực |
-| **Điều kiện theo giai đoạn workflow** | Quyền phụ thuộc thời điểm hoặc thời hạn nghiệp vụ không? | Không duyệt hóa đơn sau hạn khóa kỳ |
-| **Thời điểm thực thi job** | Quyền còn hiệu lực khi worker bắt đầu thao tác không? | Job xuất báo cáo chạy muộn sau giờ cho phép |
+| **Time-of-day window** | Is now within the allowed hours? | 09:00–18:00 on each working day of the tenant |
+| **Day of the week** | Is today within the allowed days? | Monday–Friday |
+| **Business calendar and holidays** | Are there exceptions on holidays or maintenance days? | No exports on holidays configured by the tenant |
+| **Absolute validity interval** | Has the grant started and not yet expired? | `validFromUtc <= now < validUntilUtc` |
+| **Authentication age / step-up MFA** | Is the most recent strong authentication still fresh enough? | MFA within 15 minutes |
+| **Session/token expiry** | Is the authentication credential still valid? | An access token past `exp` fails authentication |
+| **Temporary privilege grant** | Until when is a sensitive role granted? | `support_admin@T1` expires at the end of the shift |
+| **Workflow-stage condition** | Does permission depend on a business deadline or cutoff? | Do not approve invoices after the period-closing deadline |
+| **Job execution time** | Is the permission still valid when the worker begins the operation? | A report export job runs late, after allowed hours |
 
-Một hệ thống thường cần **kết hợp nhiều loại điều kiện**. Ví dụ, một grant bắt đầu ngày 10, hết hạn ngày 20 chỉ là điều kiện cần; trong khoảng đó, người dùng còn phải xuất dữ liệu vào giờ hợp lệ và đáp ứng MFA.
+A system often needs to **combine multiple types of conditions**. For example, a grant starting on the 10th and expiring on the 20th is only a necessary condition; within that range, the user must still export data during valid hours and satisfy MFA.
 
-### Phân biệt authentication với authorization
+### Distinguishing Authentication from Authorization
 
-| Kiểm tra | Thường thuộc bước nào? | Không được suy luận |
+| Check | Which step does it usually belong to? | Must not infer |
 | --- | --- | --- |
-| Token chưa hết hạn và chữ ký hợp lệ | Authentication/session validation | Chắc chắn có quyền export |
-| Lần MFA mới đủ theo chính sách | Thuộc tính phiên/context phục vụ authorization | Có quyền trên mọi tài nguyên |
-| Role binding chưa quá hạn | Entitlement/authorization | Quyền đó có thể dùng ở tenant khác |
-| Yêu cầu nằm trong giờ cho phép | Context-aware authorization | Người gọi có role hợp lệ |
-| Resource thuộc đúng tenant và được phép xuất | Object-level authorization | Có thể bỏ qua giờ hoặc MFA |
+| Token is not expired and signature is valid | Authentication/session validation | Definitely has export permission |
+| MFA is recent enough per policy | Session/context attribute for authorization | Has permission on all resources |
+| Role binding is not expired | Entitlement/authorization | That permission can be used in another tenant |
+| Request is within allowed hours | Context-aware authorization | Caller holds a valid role |
+| Resource belongs to the right tenant and is exportable | Object-level authorization | Can skip time or MFA checks |
 
-**Quyết định phải dựa trên tất cả điều kiện bắt buộc**, không dựa riêng một kiểm tra “đúng giờ”.
+**The decision must be based on all mandatory conditions**, not solely on a “within hours” check.
 
-## 3. Từ yêu cầu nghiệp vụ mơ hồ đến policy kiểm thử được
+## 3. From Vague Business Requirements to Testable Policies
 
-Yêu cầu “chỉ cho nhân viên truy cập trong giờ hành chính” thiếu nhiều thông số:
+The requirement “only allow employees to access during business hours” lacks many parameters:
 
-1. Giờ hành chính của **tenant nào** và theo múi giờ nào?
-2. Khung 09:00–18:00 có cho phép đúng 18:00 không?
-3. Thứ Bảy, Chủ nhật, ngày lễ, lịch bảo trì và ca đêm được xử lý ra sao?
-4. Mốc thời gian được đọc **khi request đến, khi PDP ra quyết định hay khi dữ liệu được xuất**?
-5. Nếu thao tác đã bắt đầu lúc 17:59 nhưng hoàn thành sau 18:00, có được phát hành kết quả không?
-6. Nếu không tải được lịch nghỉ hoặc cấu hình múi giờ, xử lý thế nào?
-7. Có trường hợp hỗ trợ khẩn cấp hoặc cấp quyền tạm thời có kiểm soát không?
+1. Business hours of **which tenant** and in which time zone?
+2. Does the 09:00–18:00 window allow exactly 18:00?
+3. How are Saturdays, Sundays, public holidays, maintenance windows, and night shifts handled?
+4. Is the timestamp read **when the request arrives, when the PDP makes a decision, or when the data is exported**?
+5. If an operation starts at 17:59 but finishes after 18:00, may the result be released?
+6. If the holiday calendar or time zone configuration cannot be loaded, how should it be handled?
+7. Are there emergency support cases or controlled temporary privilege grants?
 
-Một đặc tả rõ hơn:
+A clearer specification:
 
 ```text
 Policy ID: report-export-business-hours
@@ -79,134 +79,134 @@ Action: report:export
 Subject: membership.active=true, role=report_exporter
 Scope: membership.tenantId = resource.tenantId = verifiedActiveTenantId
 Resource: classification=internal, status=published
-Time source: clock của hạ tầng server được tin cậy
-Time zone: IANA timeZone cấu hình cho tenant, không nhận từ request body
+Time source: trusted server infrastructure clock
+Time zone: IANA timeZone configured for the tenant, not accepted from the request body
 Schedule: Mon–Fri, 09:00 <= local time < 18:00
-Holidays: không cho phép ngày được đánh dấu nghỉ trong calendar đã duyệt
-MFA: có step-up hợp lệ, tuổi MFA <= 15 phút
+Holidays: disallowed on days marked as holidays in the approved calendar
+MFA: valid step-up present, MFA age <= 15 minutes
 Grant: validFromUtc <= now < validUntilUtc
-Default: không thực thi khi không có PERMIT cuối hợp lệ
-Errors: không thể xác minh thuộc tính bắt buộc => không thực thi
+Default: do not execute when there is no valid final PERMIT
+Errors: unable to verify required attributes => do not execute
 ```
 
-Đây là **đặc tả minh họa** cho nghiệp vụ xuất báo cáo, không phải quy định giờ làm việc chung cho mọi sản phẩm. Nếu tenant có ca đêm, ngày nghỉ khác hoặc việc xuất báo cáo kéo dài, phải điều chỉnh chính sách một cách rõ ràng.
+This is an **illustrative specification** for report export operations, not a universal working-hours rule for every product. If a tenant has night shifts, different holidays, or long-running exports, the policy must be adjusted explicitly.
 
-## 4. Mô hình hóa thời gian: instant, local time và time zone
+## 4. Modeling Time: Instant, Local Time, and Time Zone
 
-### Instant: thời điểm tuyệt đối
+### Instant: Absolute Point in Time
 
-**Instant** là một thời điểm trên trục thời gian toàn cầu, thường lưu dưới dạng timestamp có UTC offset hoặc UTC chuẩn hóa, ví dụ:
+An **Instant** is a point on the global timeline, usually stored as a timestamp with a UTC offset or normalized UTC, for example:
 
 ```text
 2026-11-28T08:15:00Z
 ```
 
-Dùng instant để so sánh **bắt đầu/hết hạn grant, tuổi MFA, thời điểm ra quyết định và mốc audit**. Đừng so sánh chuỗi ngày giờ không có thông tin múi giờ như thể đó là những thời điểm tuyệt đối.
+Use an instant to compare **grant start/expiration, MFA age, decision timestamp, and audit timestamps**. Do not compare date-time strings lacking time zone information as if they were absolute points in time.
 
-### Local time: giờ theo lịch của tenant
+### Local Time: Time on the Tenant's Calendar
 
-`09:00` là **giờ địa phương**, không đủ để xác định một instant nếu thiếu ngày và múi giờ. Tenant ở Hà Nội có thể dùng `Asia/Ho_Chi_Minh`; tenant ở New York có thể dùng `America/New_York`. Cùng một UTC instant có thể nằm trong giờ làm việc của tenant này nhưng không nằm trong giờ làm việc của tenant khác.
+`09:00` is a **local time**, which is insufficient to determine an instant without a date and time zone. A tenant in Hanoi may use `Asia/Ho_Chi_Minh`; a tenant in New York may use `America/New_York`. The same UTC instant may fall within working hours for one tenant while falling outside working hours for another.
 
-| Kiểu dữ kiện | Ví dụ | Dùng cho |
+| Data Type | Example | Used For |
 | --- | --- | --- |
-| UTC instant | `2026-11-28T08:15:00Z` | So sánh hạn grant, session, audit |
-| Local time | `09:00` | Định nghĩa cửa sổ giờ làm việc |
-| Time zone identifier | `Asia/Ho_Chi_Minh` | Chuyển instant sang ngày/giờ địa phương |
-| Local date | `2026-12-01` | Tra lịch nghỉ áp dụng cho tenant |
-| Weekly schedule | `Mon–Fri` | Quy tắc ngày trong tuần theo địa phương |
+| UTC instant | `2026-11-28T08:15:00Z` | Comparing grant expiry, session, audit |
+| Local time | `09:00` | Defining working-hours windows |
+| Time zone identifier | `Asia/Ho_Chi_Minh` | Converting an instant to local date/time |
+| Local date | `2026-12-01` | Looking up holidays applicable to the tenant |
+| Weekly schedule | `Mon–Fri` | Local day-of-week rules |
 
-Nên dùng **IANA time zone ID**, không cố định một UTC offset cho các vùng có thay đổi giờ mùa hè. Ví dụ `America/New_York` có offset thay đổi theo mùa; cấu hình cố định `UTC-05:00` không mô tả đúng mọi ngày trong năm.
+You should use an **IANA time zone ID** and not hardcode a fixed UTC offset for regions that observe daylight saving time. For example, `America/New_York` changes its offset seasonally; a fixed `UTC-05:00` configuration does not accurately describe every day of the year.
 
-### Biên khoảng thời gian: quy ước nửa mở
+### Time Interval Boundaries: Half-Open Convention
 
-Nên biểu diễn khoảng hợp lệ bằng:
+Valid intervals should be represented as:
 
 ```text
 start <= time < end
 ```
 
-Với khung 09:00–18:00:
+For the 09:00–18:00 window:
 
-| Thời điểm địa phương | Kết quả thời gian |
+| Local Time | Time Evaluation Result |
 | --- | --- |
-| `08:59:59` | Ngoài khung |
-| `09:00:00` | Trong khung |
-| `12:00:00` | Trong khung |
-| `17:59:59` | Trong khung |
-| `18:00:00` | Ngoài khung |
+| `08:59:59` | Outside window |
+| `09:00:00` | Inside window |
+| `12:00:00` | Inside window |
+| `17:59:59` | Inside window |
+| `18:00:00` | Outside window |
 
-Tương tự, một grant `[validFromUtc, validUntilUtc)` không còn hiệu lực **đúng tại** `validUntilUtc`. Quy ước nửa mở giảm mơ hồ khi nối hai ca trực hoặc hai phiên bản grant.
+Similarly, a grant `[validFromUtc, validUntilUtc)` is no longer valid **at** `validUntilUtc`. The half-open convention reduces ambiguity when chaining two shifts or two grant versions.
 
-## 5. Các trường hợp thời gian dễ sai
+## 5. Error-Prone Time Edge Cases
 
-### 5.1. Giờ mùa hè (DST)
+### 5.1. Daylight Saving Time (DST)
 
-Một vùng có DST có thể có giờ địa phương **không xuất hiện** khi đồng hồ nhảy tới, hoặc **xuất hiện hai lần** khi đồng hồ lùi. Nếu policy chỉ đánh giá một instant đã biết, thư viện time zone có thể chuyển instant đó thành local date/time tương ứng; tuy nhiên, nếu nghiệp vụ **lên lịch trước tại một local time mơ hồ**, phải có quy tắc giải quyết trường hợp thiếu/trùng thời điểm.
+A region with DST can have a local time that **does not occur** when clocks spring forward, or **occurs twice** when clocks fall back. If a policy only evaluates an already-known instant, a time zone library can convert that instant into the corresponding local date/time; however, if the business workflow **schedules ahead at an ambiguous local time**, there must be a rule to resolve nonexistent or repeated times.
 
-Không dùng phép cộng thủ công `UTC + 7h` cho mọi tenant. Không ghi lịch “09:00 giờ địa phương” rồi tự đổi sang UTC bằng offset cố định quanh năm.
+Do not use manual arithmetic like `UTC + 7h` for all tenants. Do not record a schedule as “09:00 local time” and convert it to UTC using a year-round fixed offset.
 
-### 5.2. Khung giờ qua nửa đêm
+### 5.2. Windows Crossing Midnight
 
-Một ca trực 22:00–06:00 trải qua **hai ngày địa phương**. Điều kiện `start <= now < end` chỉ phù hợp với khung **không vượt nửa đêm**. Nếu policy hỗ trợ ca đêm, cần xác định “ngày làm việc của ca” là ngày **bắt đầu** hay ngày hiện tại.
+A 22:00–06:00 shift spans **two local calendar days**. The condition `start <= now < end` is only suitable for windows **not crossing midnight**. If a policy supports night shifts, you must define whether the “shift's working day” is the **start day** or the current day.
 
-Ví dụ ca bắt đầu thứ Sáu 22:00 và kết thúc thứ Bảy 06:00: nếu chỉ cho phép ca bắt đầu vào thứ Hai–thứ Sáu, phần sau nửa đêm thứ Bảy vẫn có thể được phép theo chính sách đó. Điều này phải được ghi rõ, không suy ra từ một so sánh đơn giản của `weekday`.
+For example, a shift starting Friday at 22:00 and ending Saturday at 06:00: if only shifts starting Monday–Friday are allowed, the post-midnight Saturday portion may still be permitted under that policy. This must be documented explicitly, rather than inferred from a simple `weekday` comparison.
 
-### 5.3. Ngày nghỉ và lịch làm việc
+### 5.3. Holidays and Work Calendars
 
-Ngày nghỉ có thể khác nhau theo quốc gia, tenant, văn phòng hoặc nhóm người dùng. Với action nhạy cảm, cần chỉ rõ:
+Holidays can vary by country, tenant, office, or user group. For sensitive actions, specify clearly:
 
-- Calendar ID, version và đơn vị sở hữu.
-- Múi giờ dùng để xác định **ngày địa phương**.
-- Quy tắc ngày nghỉ thay thế, nghỉ đột xuất, bảo trì.
-- Xử lý khi calendar service không sẵn sàng hoặc thông tin quá cũ.
+- Calendar ID, version, and owning unit.
+- Time zone used to determine the **local date**.
+- Rules for observed/substitute holidays, ad-hoc holidays, and maintenance windows.
+- Handling when the calendar service is unavailable or its data is stale.
 
-Một rule “thứ Hai–thứ Sáu” **không đồng nghĩa** “mọi ngày làm việc” nếu thiếu lịch nghỉ.
+A “Monday–Friday” rule **is not synonymous with** “every business day” if a holiday calendar is missing.
 
-### 5.4. Đồng hồ lệch hoặc không đáng tin
+### 5.4. Skewed or Untrusted Clocks
 
-Server clock có thể lệch với IdP, database hoặc PDP ở vùng khác. Với các policy nhạy cảm, cần đồng bộ đồng hồ, theo dõi độ lệch theo khả năng hạ tầng và định nghĩa ngưỡng chấp nhận. Không để client chọn `requestTime` hoặc gửi header “giờ hiện tại” làm bằng chứng cấp quyền.
+Server clocks can drift from the IdP, database, or PDP in another region. For sensitive policies, synchronize clocks, monitor drift according to infrastructure capabilities, and define an acceptable skew threshold. Never let the client supply `requestTime` or send a “current time” header as authorization evidence.
 
-Nếu không xác định được thời gian đáng tin cậy khi policy **bắt buộc phụ thuộc thời gian**, hệ thống phải **không thực thi action**, đồng thời ghi lỗi đánh giá. Chấp nhận sai số đồng hồ là quyết định bảo mật/nghiệp vụ được cấu hình, không phải lý do để mặc định cho phép.
+If a reliable timestamp cannot be determined when a policy **strictly depends on time**, the system must **not execute the action** and must log an evaluation error. Tolerating clock skew is a configured security/business decision, not a reason to allow by default.
 
-## 6. Ví dụ RBAC + ABAC: export báo cáo trong giờ làm việc
+## 6. RBAC + ABAC Example: Exporting Reports During Business Hours
 
-Giả sử hệ thống có tenant `T1` (múi giờ `Asia/Ho_Chi_Minh`) và `T2` (múi giờ `America/New_York`), các role `viewer`, `analyst`, `report_exporter`. Báo cáo gồm `tenantId`, `ownerId`, `status`, `classification`, `version`.
+Suppose the system has tenants `T1` (time zone `Asia/Ho_Chi_Minh`) and `T2` (time zone `America/New_York`), and roles `viewer`, `analyst`, `report_exporter`. A report has `tenantId`, `ownerId`, `status`, `classification`, `version`.
 
-**Các điều kiện chung**:
+**General conditions**:
 
-1. Subject có membership **đang hoạt động** trong tenant hiện hành đã được server xác minh.
-2. Role tại tenant đó là `report_exporter`; không sử dụng role ở tenant khác.
-3. Resource thực thuộc chính tenant đó, có `status=published` và `classification=internal`.
-4. Quyền `report:export` còn hiệu lực trong khoảng grant tuyệt đối.
-5. Thời điểm thực thi thuộc **khung 09:00–18:00, thứ Hai–thứ Sáu**, theo time zone của tenant.
-6. Ngày địa phương không nằm trong calendar nghỉ đã được duyệt.
-7. Phiên MFA gần nhất hợp lệ, không quá 15 phút trước thời điểm quyết định.
-8. PEP chỉ cho phép export khi có quyết định `PERMIT` cuối hợp lệ; không có quyền mặc định khi thiếu policy hoặc dữ kiện.
+1. The subject has an **active** membership in the current server-verified tenant.
+2. Their role in that tenant is `report_exporter`; roles from other tenants cannot be used.
+3. The resource actually belongs to that same tenant, with `status=published` and `classification=internal`.
+4. The `report:export` permission is still within its absolute grant validity interval.
+5. Execution time falls within **09:00–18:00, Monday–Friday**, in the tenant's time zone.
+6. The local date is not in the approved holiday calendar.
+7. The most recent MFA session is valid, no more than 15 minutes before the decision timestamp.
+8. The PEP allows export only when there is a valid final `PERMIT` decision; there is no default permission when policy or facts are missing.
 
-### Ma trận quyết định
+### Decision Matrix
 
-| Yêu cầu | Role/scope và resource | Context thời gian | Kết quả |
+| Request | Role/scope and resource | Time context | Result |
 | --- | --- | --- | --- |
-| Export hợp lệ | `report_exporter@T1`, báo cáo internal published tại T1 | Thứ Hai 10:00, không nghỉ, MFA mới | `PERMIT` |
-| Đến trước giờ | Quyền/resource đều hợp lệ | Thứ Hai 08:59:59 | `DENY` |
-| Đúng đầu khung | Quyền/resource đều hợp lệ | Thứ Hai 09:00:00 | `PERMIT` |
-| Đúng hết khung | Quyền/resource đều hợp lệ | Thứ Hai 18:00:00 | `DENY` |
-| Cuối tuần | Quyền/resource đều hợp lệ | Chủ nhật 11:00 | `DENY` |
-| Ngày nghỉ | Quyền/resource đều hợp lệ | Ngày được calendar đánh dấu nghỉ | `DENY` |
-| Grant hết hạn | Role từng hợp lệ | `now == grant.validUntilUtc` | `DENY` |
-| MFA quá cũ | Role/resource/thời gian còn đúng | MFA cách 16 phút | `DENY` |
-| Khác tenant | User có role tại T1, report thuộc T2 | Giờ hợp lệ của T1 | `DENY` |
-| Calendar timeout | Quyền và thời gian còn lại có vẻ hợp lệ | Không biết hôm nay là ngày nghỉ hay không | Không thực thi; lỗi đánh giá |
-| Client gửi giờ giả | User chưa trong giờ được phép | Payload tự ghi `localTime=10:00` | Không dùng giá trị đó để cấp quyền |
+| Valid export | `report_exporter@T1`, published internal report in T1 | Monday 10:00, non-holiday, fresh MFA | `PERMIT` |
+| Arrives before window | Role/resource are valid | Monday 08:59:59 | `DENY` |
+| Exact start of window | Role/resource are valid | Monday 09:00:00 | `PERMIT` |
+| Exact end of window | Role/resource are valid | Monday 18:00:00 | `DENY` |
+| Weekend | Role/resource are valid | Sunday 11:00 | `DENY` |
+| Holiday | Role/resource are valid | Day marked as holiday by calendar | `DENY` |
+| Expired grant | Role was previously valid | `now == grant.validUntilUtc` | `DENY` |
+| Stale MFA | Role/resource/time are still valid | MFA 16 minutes old | `DENY` |
+| Different tenant | User has role in T1, report belongs to T2 | Valid hours of T1 | `DENY` |
+| Calendar timeout | Permissions and remaining time appear valid | Unknown whether today is a holiday | Do not execute; evaluation error |
+| Client sends fake time | User is outside allowed hours | Payload self-reports `localTime=10:00` | Do not use that value to grant access |
 
-**Ý nghĩa:** thời gian chỉ là một điều kiện bổ sung. Dù đang đúng giờ, một `viewer` không tự trở thành `report_exporter`, và `report_exporter@T1` không được export báo cáo của `T2`.
+**Key takeaway:** time is only an additional condition. Even during valid hours, a `viewer` does not become a `report_exporter`, and `report_exporter@T1` cannot export a report belonging to `T2`.
 
-## 7. Đặc tả policy time-aware bằng dữ liệu có phiên bản
+## 7. Specifying Time-Aware Policies Using Versioned Data
 
-Một policy quản trị được có thể tách **lịch** khỏi **điều kiện nghiệp vụ**:
+A manageable policy can separate **the schedule** from **the business conditions**:
 
 ```yaml
-# Pseudocode minh họa, không phải định dạng chuẩn của một engine cụ thể.
+# Illustrative pseudocode, not a standard format for a specific engine.
 policyId: report-export-business-hours
 version: 3
 action: report:export
@@ -236,63 +236,63 @@ onMissingRequiredAttribute: DO_NOT_PERMIT
 onEvaluationError: DO_NOT_PERMIT
 ```
 
-Các trường trên dùng để **diễn giải yêu cầu**, không thay thế việc chuyển đổi chính xác sang ngôn ngữ policy engine. Một số engine hỗ trợ ABAC time conditions trực tiếp; số khác cần PIP chuẩn hóa lịch và thời điểm trước khi PDP đánh giá.
+These fields serve to **express the requirement**, not replace accurate translation into the policy engine's language. Some engines support ABAC time conditions directly; others require the PIP to normalize schedules and timestamps before PDP evaluation.
 
-### Ai được sửa cấu hình?
+### Who May Modify Configuration?
 
-**PAP (Policy Administration Point)** hoặc quy trình quản lý policy tương đương cần kiểm soát:
+The **PAP (Policy Administration Point)** or equivalent policy management process needs to control:
 
-- Time zone và calendar thuộc phạm vi tenant nào, ai có quyền thay đổi?
-- Ai được nới giờ export từ 18:00 lên 22:00?
-- Sửa schedule có ảnh hưởng tới mọi role binding đang dùng policy không?
-- Bản policy nào đang được PDP nạp và hiệu lực từ thời điểm nào?
-- Có kiểm thử vùng DST, ngày nghỉ và điểm biên trước khi publish không?
+- Which tenant owns the time zone and calendar, and who is authorized to change them?
+- Who is allowed to extend export hours from 18:00 to 22:00?
+- Does editing a schedule affect all role bindings currently using that policy?
+- Which policy version is loaded by the PDP, and from what time is it effective?
+- Are DST transitions, holidays, and boundary points tested before publishing?
 
-Một thay đổi schedule có thể tạo nhiều quyết định **`DENY → PERMIT`** cùng lúc. Phải coi đó là thay đổi quyền, có diff, review, audit và kế hoạch rollback.
+A schedule change can produce many **`DENY → PERMIT`** transitions at once. It must be treated as a permission change, with diffs, reviews, audits, and a rollback plan.
 
-## 8. PEP, PDP, PIP và luồng thu thập thời gian
+## 8. PEP, PDP, PIP, and the Time Collection Flow
 
 ```mermaid
 sequenceDiagram
-    actor User as Người dùng
+    actor User as User
     participant PEP as API / PEP
-    participant PIP as PIP / thuộc tính
+    participant PIP as PIP / attributes
     participant PDP as PDP
-    participant PAP as Kho policy đã phát hành
+    participant PAP as Published policy store
     User->>PEP: POST /reports/R8/export
-    PEP->>PEP: Xác thực session và tenant
-    PEP->>PIP: Lấy membership, report, MFA, calendar
-    PIP-->>PEP: Thuộc tính với scope và nguồn tin cậy
-    PEP->>PEP: Lấy thời điểm từ clock server tin cậy
+    PEP->>PEP: Authenticate session and tenant
+    PEP->>PIP: Fetch membership, report, MFA, calendar
+    PIP-->>PEP: Attributes with scope and trusted source
+    PEP->>PEP: Read timestamp from trusted server clock
     PEP->>PDP: Evaluate subject/action/resource/context
-    PAP-->>PDP: Policy version đang có hiệu lực
-    PDP-->>PEP: PERMIT / DENY / lỗi đánh giá
-    alt PERMIT cuối hợp lệ
-        PEP->>PEP: Kiểm tra điều kiện thực thi, phát hành export an toàn
-    else Không PERMIT hoặc exception
-        PEP->>PEP: Không xuất; ghi audit/metric phù hợp
+    PAP-->>PDP: Currently effective policy version
+    PDP-->>PEP: PERMIT / DENY / evaluation error
+    alt Valid final PERMIT
+        PEP->>PEP: Check execution conditions, safely release export
+    else Non-PERMIT or exception
+        PEP->>PEP: Do not export; record appropriate audit/metric
     end
 ```
 
-Sơ đồ là kiến trúc minh họa. PDP có thể tự hỏi PIP, còn PAP không cần tham gia mỗi request. Điều cốt lõi là **time source, timezone, calendar và policy version có provenance rõ ràng**.
+The diagram is an illustrative architecture. The PDP may query the PIP directly, and the PAP does not need to participate in every request. The core requirement is that **time source, time zone, calendar, and policy version have clear provenance**.
 
-### Thuộc tính cần được phân loại
+### Attributes Must Be Classified
 
-| Dữ kiện | Nguồn có thẩm quyền | Nếu thiếu/không kiểm chứng được |
+| Fact | Authoritative Source | If Missing / Unverifiable |
 | --- | --- | --- |
-| `subject.id` | Session/token đã xác thực tại server | Không tiếp tục, authentication thất bại |
-| `membership.role`, `active`, `tenantId` | IAM hoặc membership store | Không cấp quyền; phân biệt `absent` với lỗi tải |
-| `resource.status`, `classification`, `tenantId` | Database sở hữu báo cáo | Không cấp quyền trên resource không kiểm chứng được |
-| `nowUtc` | Đồng hồ server được quản lý và giám sát | Không đánh giá rule thời gian theo hướng nới quyền |
-| `tenantTimeZone` | Cấu hình tenant đã phê duyệt | Không dùng time zone từ header/body tự khai |
-| `holidayCalendar` | Nguồn lịch có owner/version hợp lệ | Không coi calendar timeout là “không có ngày nghỉ” |
-| `grant.validFromUtc`, `validUntilUtc` | Kho entitlement/grant | Không tự tạo khoảng vô hạn |
-| `lastMfaAtUtc` | Phiên/IdP đã xác minh | Không dùng timestamp tự khai hoặc session cũ |
-| `policyVersion` | Bản phát hành đã có hiệu lực | Không dùng policy draft để cấp quyền |
+| `subject.id` | Server-authenticated session/token | Do not proceed; authentication fails |
+| `membership.role`, `active`, `tenantId` | IAM or membership store | Do not grant; distinguish `absent` from load error |
+| `resource.status`, `classification`, `tenantId` | Database owning the report | Do not grant access on an unverifiable resource |
+| `nowUtc` | Managed and monitored server clock | Do not evaluate time rules in a permissive direction |
+| `tenantTimeZone` | Approved tenant configuration | Do not use a self-reported time zone from header/body |
+| `holidayCalendar` | Calendar source with valid owner/version | Do not treat a calendar timeout as “not a holiday” |
+| `grant.validFromUtc`, `validUntilUtc` | Entitlement/grant store | Do not synthesize an unbounded interval |
+| `lastMfaAtUtc` | Verified session/IdP | Do not use a self-reported timestamp or stale session |
+| `policyVersion` | Effective published release | Do not use a draft policy to grant access |
 
-## 9. TypeScript: đánh giá một khung giờ theo time zone của tenant
+## 9. TypeScript: Evaluating a Time Window in the Tenant's Time Zone
 
-Ví dụ sau tập trung vào **khung không qua nửa đêm**. Sử dụng `Intl.DateTimeFormat` với một **IANA time zone đã được xác minh** để chuyển một instant tuyệt đối thành ngày trong tuần và phút trong ngày địa phương. Không cộng offset thủ công.
+The following example focuses on **windows not crossing midnight**. It uses `Intl.DateTimeFormat` with a **verified IANA time zone** to convert an absolute instant into local weekday and minute-of-day. Never add offsets manually.
 
 ```ts
 type Weekday = "Mon" | "Tue" | "Wed" | "Thu" | "Fri" | "Sat" | "Sun";
@@ -300,7 +300,7 @@ type Weekday = "Mon" | "Tue" | "Wed" | "Thu" | "Fri" | "Sat" | "Sun";
 type BusinessSchedule = {
   id: string;
   version: number;
-  timeZone: string;          // Lấy từ cấu hình tenant đã phê duyệt.
+  timeZone: string;          // From approved tenant configuration.
   weekdays: readonly Weekday[];
   startMinute: number;      // 09:00 = 9 * 60 = 540.
   endMinuteExclusive: number; // 18:00 = 18 * 60 = 1080.
@@ -314,7 +314,7 @@ function readLocalClock(now: Date, timeZone: string) {
     throw new Error("missing-time-zone");
   }
 
-  // Unknown IANA time zones throw RangeError: PEP phải xử lý fail-closed.
+  // Unknown IANA time zones throw RangeError: PEP must fail closed.
   const formatter = new Intl.DateTimeFormat("en-US", {
     timeZone,
     weekday: "short",
@@ -376,13 +376,13 @@ const scheduleT1: BusinessSchedule = {
 };
 ```
 
-**Giới hạn của ví dụ:** hàm xử lý khung cùng ngày, **chưa xử lý ca qua nửa đêm và holiday calendar**. Hai điều kiện này cần logic riêng tương ứng với đặc tả nghiệp vụ. Adapter tải schedule phải validate mọi trường, bao gồm IANA ID, ngày hợp lệ và nguồn dữ liệu; không được gán timezone mặc định tùy ý khi dữ liệu tenant bị thiếu.
+**Limitations of this example:** the function handles same-day windows and **does not yet handle overnight shifts or holiday calendars**. Those two conditions require dedicated logic matching the business specification. The adapter loading the schedule must validate all fields, including the IANA ID, valid weekdays, and data source; it must never assign an arbitrary default time zone when tenant data is missing.
 
-Độ chính xác đến **phút** phù hợp với quy tắc 09:00–18:00: mọi instant ở phút 08:59 đều bị chặn, còn mọi instant bắt đầu phút 18:00 đều bị chặn. Nếu policy cần biên đến giây hoặc mili giây, biểu diễn schedule cũng phải tăng độ chính xác tương ứng.
+**Minute-level** precision fits the 09:00–18:00 rule: every instant in minute 08:59 is blocked, and every instant starting at minute 18:00 is blocked. If a policy requires boundaries down to the second or millisecond, the schedule representation must also increase its precision accordingly.
 
-## 10. TypeScript: kết hợp giờ, role, grant, MFA và resource
+## 10. TypeScript: Combining Time, Role, Grant, MFA, and Resource
 
-Đây là **mô hình policy thuần** trên dữ kiện mà server đã thu thập và kiểm tra. Các trường bắt buộc bị lỗi schema phải dẫn đến **lỗi đánh giá**, thay vì tạo ra một giá trị thuận lợi cho `PERMIT`.
+This is a **pure policy model** operating on facts that the server has already collected and verified. Required fields failing schema validation must result in an **evaluation error**, rather than producing a value favorable to `PERMIT`.
 
 ```ts
 type Membership = {
@@ -408,7 +408,7 @@ type ExportContext = {
   report: Report | null;
   trustedNow: Date;
   lastMfaAtUtc: string | null;
-  isHoliday: boolean;     // Từ calendar PIP, KHÔNG từ client.
+  isHoliday: boolean;     // From calendar PIP, NOT from client.
   schedule: BusinessSchedule;
 };
 
@@ -472,7 +472,7 @@ function evaluateExport(input: ExportContext): Decision {
   }
   if (input.isHoliday) return deny("holiday");
 
-  // Không có MFA đã xác minh => chưa thể cấp quyền export.
+  // No verified MFA => export permission cannot be granted yet.
   if (input.lastMfaAtUtc === null) return deny("mfa-required");
   const lastMfaMs = parseVerifiedUtc(input.lastMfaAtUtc);
   const ageMs = nowMs - lastMfaMs;
@@ -483,13 +483,13 @@ function evaluateExport(input: ExportContext): Decision {
 }
 ```
 
-Ví dụ dùng **`DENY` cho dữ liệu xác định không thỏa chính sách** và **throw cho lỗi cấu hình/timestamp bắt buộc**, để tầng PEP báo lỗi đánh giá. Một engine có thể trả `INDETERMINATE`; trong cả hai thiết kế, PEP **không được thực thi khi thiếu `PERMIT` cuối hợp lệ**.
+The example uses **`DENY` for deterministic data that fails the policy** and **throws for required configuration/timestamp errors**, so the PEP layer reports an evaluation error. Another engine might return `INDETERMINATE`; in both designs, the PEP **must not execute without a valid final `PERMIT`**.
 
-Các kiểu TypeScript chưa đủ để bảo vệ runtime. Nếu dữ liệu nhận về có `membership.active="true"`, `grantEnd` không phải UTC hoặc `isHoliday` không lấy được do PIP timeout, adapter phải phân loại lỗi chính xác; code không được tự thay bằng “active” hoặc “không nghỉ”.
+TypeScript types alone are not enough to protect at runtime. If incoming data has `membership.active="true"`, a non-UTC `grantEnd`, or `isHoliday` unavailable due to a PIP timeout, the adapter must classify the error accurately; code must never silently substitute “active” or “not a holiday”.
 
-## 11. PEP tại server: không dùng đồng hồ hoặc time zone client
+## 11. Server-Side PEP: Never Use Client Clock or Time Zone
 
-API xuất báo cáo cần xác thực trước, lấy tenant từ một lựa chọn **đã được xác minh**, sau đó lấy membership, report, schedule và lịch nghỉ từ nguồn có thẩm quyền. Chỉ những dữ kiện đã chuẩn hóa mới được gửi cho PDP.
+The report export API must authenticate first, obtain the tenant from a **verified** selection, and then fetch membership, report, schedule, and holiday calendar from authoritative sources. Only normalized facts are passed to the PDP.
 
 ```ts
 async function requestReportExport(request: Request, reportId: string) {
@@ -506,8 +506,8 @@ async function requestReportExport(request: Request, reportId: string) {
       tenantId,
       reportId,
     });
-    // Adapter phải phân biệt: dữ kiện không tồn tại và nguồn tải lỗi.
-    // Schedule, holiday và MFA đều được kiểm chứng ở server.
+    // Adapter must distinguish: missing facts vs source loading failure.
+    // Schedule, holiday, and MFA are all verified on the server.
     evaluatedAt = readTrustedServerInstant();
     report = data.report;
     decision = evaluateExport({
@@ -543,8 +543,8 @@ async function requestReportExport(request: Request, reportId: string) {
     throw new ForbiddenError();
   }
 
-  // Trước khi phát hành file hoặc signed URL, cần kiểm tra lại mọi
-  // điều kiện có thể đã đổi theo yêu cầu nghiệp vụ.
+  // Before releasing the file or signed URL, re-check all
+  // conditions that may have changed per business requirements.
   return createAuthorizedExportWithFinalCheck({
     reportId: report.id,
     tenantId,
@@ -554,28 +554,28 @@ async function requestReportExport(request: Request, reportId: string) {
 }
 ```
 
-**Đây là pseudocode với các adapter giả định**, không phải API của một framework. `loadExportAuthorizationData` phải xác thực report ID/tenant và `data.isHolidayAt` phải dùng lịch đúng ngày địa phương của tenant. Nếu calendar service lỗi, không được trả `false` như thể chắc chắn không phải ngày nghỉ.
+**This is pseudocode with hypothetical adapters**, not a specific framework's API. `loadExportAuthorizationData` must verify the report ID/tenant and `data.isHolidayAt` must use the calendar for the tenant's correct local date. If the calendar service fails, it must not return `false` as though it were certainly not a holiday.
 
-Các kiểm tra trước khi giao file phải phù hợp với thời điểm thực thi thực tế. Nếu quá trình xuất lâu, đừng chỉ dựa vào `evaluatedAt` cũ. Phải thiết kế rõ **có cho phép tiếp tục action đã bắt đầu đúng giờ hay phải kiểm tra lại tại thời điểm tạo/phát hành kết quả**.
+Checks before delivering the file must reflect the actual execution time. If export generation takes a long time, do not rely solely on a stale `evaluatedAt`. It must be explicitly designed **whether an action started on time may continue or must be re-checked at result creation/release time**.
 
-## 12. Thời gian giữa quyết định và thực thi: TOCTOU
+## 12. Time Between Decision and Execution: TOCTOU
 
-**TOCTOU (time-of-check to time-of-use)** xảy ra khi hệ thống xác định quyền tại một thời điểm nhưng resource, role hoặc điều kiện thời gian đã đổi trước khi action được thực hiện.
+**TOCTOU (time-of-check to time-of-use)** occurs when the system determines permission at one moment, but the resource, role, or time condition changes before the action executes.
 
-Giả sử request được PDP cho phép lúc **17:59:58** nhưng tác vụ xuất bắt đầu lúc **18:00:03**. Có ít nhất hai cách định nghĩa nghiệp vụ:
+Suppose a request is permitted by the PDP at **17:59:58**, but the export task starts at **18:00:03**. There are at least two ways to define the business semantics:
 
-1. **Authorize-at-request:** action được chấp nhận nếu điều kiện đúng tại lúc tiếp nhận; phần còn lại được phép hoàn tất theo một capability/job đã cấp với thời hạn và phạm vi giới hạn.
-2. **Authorize-at-use:** quyền phải còn đúng tại thời điểm thực sự đọc/xuất hoặc phát hành kết quả; nếu quá 18:00 phải dừng hoặc từ chối.
+1. **Authorize-at-request:** the action is accepted if conditions hold at intake; the remainder is allowed to complete under an issued capability/job with bounded lifetime and scope.
+2. **Authorize-at-use:** permissions must still hold at the moment data is actually read/exported or the result is released; past 18:00 it must stop or be denied.
 
-Không có một câu trả lời đúng cho mọi sản phẩm. **Yêu cầu phải quyết định trước**, đặc biệt khi action có thể xuất dữ liệu hoặc tạo tác động khó thu hồi. Ví dụ và bài tập trong bài ưu tiên **authorize-at-use** cho export dữ liệu nhạy cảm.
+There is no single right answer for every product. **Requirements must decide upfront**, especially when an action can exfiltrate data or create hard-to-revoke effects. The examples and exercises in this lesson prioritize **authorize-at-use** for sensitive data exports.
 
-### Ràng buộc tại lúc ghi hoặc lúc xuất
+### Constraints at Write or Export Time
 
-Với một action cập nhật thuộc tính có hiệu lực thời gian, có thể dùng điều kiện cập nhật tại database để hạn chế race:
+For an action updating a time-bound attribute, database update conditions can help limit races:
 
 ```sql
--- Ví dụ theo kiểu PostgreSQL; :verified_tenant_id do server xác minh.
--- DB clock phải đồng bộ/đáp ứng mô hình thời gian được chấp thuận.
+-- PostgreSQL-style example; :verified_tenant_id is server-verified.
+-- DB clock must be synchronized / satisfy the approved time model.
 UPDATE temporary_grants
 SET last_used_at = CURRENT_TIMESTAMP
 WHERE id = :grant_id
@@ -586,78 +586,78 @@ WHERE id = :grant_id
 RETURNING id, tenant_id;
 ```
 
-Câu SQL chỉ minh họa **ràng buộc khoảng grant lúc ghi**; nó **chưa kiểm tra role, MFA, resource hay local business hours**. Những điều kiện đó cần được thực thi ở nơi phù hợp và bảo đảm nhất quán với thời điểm commit. Nếu dùng nhiều clock (PDP, API, database), phải có chiến lược đồng bộ và sai số được phê duyệt.
+This SQL statement only illustrates the **grant interval constraint at write time**; it **does not check role, MFA, resource, or local business hours**. Those conditions must be enforced in the appropriate place and kept consistent with commit time. If multiple clocks are used (PDP, API, database), there must be a synchronization strategy and an approved skew tolerance.
 
-Đối với export, signed URL, email đính kèm hoặc dữ liệu đã phát tán, không thể “rollback” nội dung mà người nhận đã tải. Vì vậy, **kiểm tra cuối trước khi công bố dữ liệu** quan trọng không kém kiểm tra lúc tạo request.
+For exports, signed URLs, email attachments, or disseminated data, you cannot “roll back” content a recipient has already downloaded. Therefore, **a final check right before publishing data** is just as important as the check when creating the request.
 
-## 13. Job nền, ca trực và quyền tạm thời
+## 13. Background Jobs, Shifts, and Temporary Privileges
 
-Thời gian của job bất đồng bộ có thể khác rất xa thời gian người dùng bấm nút:
+An asynchronous job's execution time can differ widely from when the user clicked the button:
 
 ```mermaid
 sequenceDiagram
-    actor User as Người dùng
+    actor User as User
     participant API as API / PEP
     participant Queue as Queue
     participant Worker as Worker / PEP
     participant PDP as PDP / PIP
     participant Store as Resource
-    User->>API: Yêu cầu export lúc 17:58
-    API->>PDP: Kiểm tra quyền tạo job
+    User->>API: Request export at 17:58
+    API->>PDP: Check job creation permission
     PDP-->>API: PERMIT
-    API->>Queue: Lưu job, actor, tenant, resource, action
-    Queue->>Worker: Chạy job lúc 18:05
-    Worker->>PDP: Tái kiểm tra context thời gian và grant
-    alt Authorize-at-use và không còn PERMIT
-        Worker->>Worker: Không công bố dữ liệu; log lý do
-    else PERMIT còn hiệu lực
-        Worker->>Store: Đọc/xuất đúng phạm vi
+    API->>Queue: Store job, actor, tenant, resource, action
+    Queue->>Worker: Run job at 18:05
+    Worker->>PDP: Re-check time context and grant
+    alt Authorize-at-use and no longer PERMIT
+        Worker->>Worker: Do not publish data; log reason
+    else PERMIT still valid
+        Worker->>Store: Read/export within exact scope
     end
 ```
 
-**Chỉ mang theo `authorized=true` trong job payload là không đủ** nếu quyền phải được xác minh ở lúc chạy. Client và job producer có thể lỗi, còn grant có thể đã bị thu hồi. Có thể sử dụng *delegated capability* đã ký, có scope, expiry và cơ chế thu hồi phù hợp nếu nghiệp vụ cố ý cho phép hoàn tất sau giờ; khi đó phải mô tả đúng giới hạn, chứ không gọi một boolean tùy ý là bằng chứng.
+**Merely carrying `authorized=true` in the job payload is insufficient** if permission must be verified at runtime. Clients and job producers can have bugs, and grants may have been revoked. A signed *delegated capability* with appropriate scope, expiry, and revocation mechanism can be used if the business intentionally permits completion after hours; in that case its bounds must be accurately modeled rather than treating an arbitrary boolean as proof.
 
-### Ca trực qua nửa đêm
+### Overnight Shifts
 
-Với nhân viên trực hỗ trợ 22:00–06:00, cần định nghĩa rõ ca nào được phép bắt đầu vào ngày nào, ai duyệt ngoại lệ và lịch nghỉ áp dụng cho ngày bắt đầu hay từng ngày địa phương. Ví dụ cho phép ca bắt đầu thứ Sáu và kết thúc sáng thứ Bảy **không thể** viết thành `weekday in Mon..Fri && hour >= 22 || hour < 6` mà không có ngoặc/scope chính xác: biểu thức đó có thể cho phép 00:00–06:00 cả ngày không được dự kiến.
+For on-call support staff working 22:00–06:00, you must clearly define which shifts may start on which days, who approves exceptions, and whether the holiday calendar applies to the start day or each local day. For instance, allowing shifts starting Friday and ending Saturday morning **cannot** be written as `weekday in Mon..Fri && hour >= 22 || hour < 6` without proper parentheses/scoping: that expression could allow 00:00–06:00 on unintended days.
 
-Khi cần loại quy tắc này, hãy mô hình hóa **ca trực như một đối tượng có `startInstant`/`endInstant` đã được duyệt**, rồi kiểm tra quan hệ của subject với ca trực đó, thay vì ghép các điều kiện giờ và ngày mơ hồ.
+When this type of rule is needed, model **a shift as an object with approved `startInstant`/`endInstant`**, and check the subject's relationship to that shift, instead of combining ambiguous hour and weekday conditions.
 
-## 14. Cache, đồng hồ và lỗi phụ thuộc thời gian
+## 14. Caching, Clocks, and Time-Dependent Failures
 
-Cache có thể cải thiện độ trễ nhưng **điều kiện thời gian tự hết hiệu lực ngay cả khi không có sự kiện thay đổi quyền**. Một `PERMIT` lúc 17:59 không còn đáng tin lúc 18:01 chỉ vì cache vẫn còn hạn kỹ thuật.
+Caching can improve latency, but **time conditions expire on their own even without any permission-change event**. A `PERMIT` at 17:59 is no longer trustworthy at 18:01 simply because its technical cache TTL has not elapsed.
 
-| Loại dữ liệu được cache | Rủi ro | Biện pháp thiết kế |
+| Cached Data Type | Risk | Design Measure |
 | --- | --- | --- |
-| Role/membership | Quyền đã thu hồi vẫn có hiệu lực | TTL và invalidation theo scope tenant/subject |
-| Grant có hạn | Cache tồn tại sau `validUntilUtc` | Thời hạn cache không vượt hạn grant |
-| Decision `PERMIT` | Quyết định cũ dùng ngoài khung giờ | TTL không vượt ranh giới thời gian tiếp theo; tính lại với context mới |
-| Lịch nghỉ | Ngày nghỉ đột xuất chưa được cập nhật | Calendar version, freshness và cơ chế làm mới |
-| Time zone của tenant | Tenant đổi cấu hình hoặc version TZDB cập nhật | Version cấu hình, invalidation, kiểm thử khi thay đổi |
-| MFA/session age | MFA đủ mới ở request trước nhưng đã quá hạn | Ràng buộc cache theo session, thời điểm MFA và max age |
-| Policy version | PDP dùng bản schedule cũ | Pin version và triển khai atomic, theo dõi rollout |
+| Role/membership | Revoked permissions stay effective | TTL and invalidation scoped by tenant/subject |
+| Time-limited grant | Cache persists past `validUntilUtc` | Cache lifetime must not exceed grant expiry |
+| `PERMIT` decision | Old decision used outside time window | TTL must not cross the next time boundary; recompute with fresh context |
+| Holiday calendar | Ad-hoc holiday not yet updated | Calendar version, freshness, and refresh mechanism |
+| Tenant time zone | Tenant changes setting or TZDB version updates | Config versioning, invalidation, testing on change |
+| MFA/session age | MFA was fresh enough on previous request but now expired | Bind cache to session, MFA timestamp, and max age |
+| Policy version | PDP uses stale schedule version | Version pinning and atomic rollout, rollout monitoring |
 
-Với time-sensitive decision, TTL tối đa nên bị giới hạn bởi **mốc hết hạn sớm nhất** giữa grant, cửa sổ giờ, MFA và những điều kiện biến đổi khác. Ví dụ chỉ còn 8 giây trước 18:00 thì không hợp lý cache `PERMIT` trong 5 phút.
+For time-sensitive decisions, maximum TTL should be bounded by the **earliest expiration point** across grant, time window, MFA, and other mutable conditions. For example, if only 8 seconds remain before 18:00, caching `PERMIT` for 5 minutes is unacceptable.
 
-### Khi dependency lỗi
+### When Dependencies Fail
 
-| Sự cố | Ý nghĩa | Hành vi |
+| Failure | Meaning | Behavior |
 | --- | --- | --- |
-| Role không đủ hoặc grant đã hết hạn được xác minh | Điều kiện không thỏa | `DENY` |
-| Calendar provider timeout | Chưa biết có phải ngày nghỉ không | Không thực thi; lỗi đánh giá hoặc `INDETERMINATE` |
-| Cấu hình time zone không hợp lệ | Không thể quy đổi thời gian đáng tin cậy | Không thực thi; cảnh báo cấu hình |
-| Server clock lỗi hoặc vượt ngưỡng sai lệch | Không biết thời điểm đủ tin cậy | Không thực thi action phụ thuộc thời gian |
-| JWT hợp lệ nhưng MFA timestamp sai kiểu | Không thể đánh giá thời hạn MFA | Không cấp quyền; lỗi dữ liệu |
-| PDP không tải được policy version | Không có bộ quy tắc hợp lệ | Không thực thi; không dùng draft |
-| `NOT_APPLICABLE` ở một rule | Rule đó không áp dụng | Xem các rule khác; cuối cùng không có `PERMIT` thì chặn |
+| Insufficient role or verified expired grant | Condition not satisfied | `DENY` |
+| Calendar provider timeout | Unknown whether today is a holiday | Do not execute; evaluation error or `INDETERMINATE` |
+| Invalid time zone configuration | Cannot reliably convert time | Do not execute; configuration alert |
+| Server clock error or drift beyond threshold | Trusted time is unknown | Do not execute time-dependent actions |
+| Valid JWT but MFA timestamp has wrong type | Cannot evaluate MFA age | Do not grant; data error |
+| PDP cannot load policy version | No valid rule set available | Do not execute; do not use draft |
+| `NOT_APPLICABLE` on one rule | That rule does not apply | Check other rules; if no final `PERMIT`, block |
 
-**Fail-closed không đồng nghĩa luôn trả HTTP `403`.** Với quyền xác định không đủ có thể trả `403` hoặc `404` theo API. Khi không đánh giá được vì lỗi hệ thống, có thể trả `500`/`503`; trong mọi trường hợp **không thực thi action khi thiếu `PERMIT` cuối hợp lệ**.
+**Fail-closed does not always mean returning HTTP `403`.** Deterministically insufficient permission can return `403` or `404` per API design. When unable to evaluate due to a system error, it may return `500`/`503`; in all cases **do not execute the action without a valid final `PERMIT`**.
 
-## 15. Kiểm toán các quyết định phụ thuộc thời gian
+## 15. Auditing Time-Dependent Decisions
 
-Khi điều tra vì sao một request bị chặn hoặc được phép, chỉ ghi “outside-hours” là chưa đủ nếu không biết **policy, time zone và thời điểm được dùng**.
+When investigating why a request was blocked or allowed, logging only “outside-hours” is insufficient without knowing **the policy, time zone, and timestamp used**.
 
-Một audit event nội bộ có thể bao gồm:
+An internal audit event can include:
 
 ```json
 {
@@ -677,103 +677,103 @@ Một audit event nội bộ có thể bao gồm:
 }
 ```
 
-Trong ví dụ, 11:00 UTC tương ứng 18:00 ở `Asia/Ho_Chi_Minh` nên nằm **ngoài** khoảng `[09:00,18:00)`; ngày trên cũng có thể là ngày không thuộc lịch làm việc. Audit cần ghi lý do **đúng thứ tự kiểm tra và quy ước ứng dụng**, không tự suy ra nguyên nhân chỉ từ kết quả.
+In this example, 11:00 UTC corresponds to 18:00 in `Asia/Ho_Chi_Minh`, so it lies **outside** `[09:00,18:00)`; that date might also be a non-working day. Auditing must record reasons **matching the actual check order and application convention**, rather than guessing the cause solely from the result.
 
-Không ghi raw token, bí mật MFA, nội dung báo cáo hoặc toàn bộ dữ kiện cá nhân vào audit. Với policy thời gian, có thể lưu thời điểm quyết định, thời điểm thực thi, version calendar và request correlation ID để xác minh sự khác nhau do TOCTOU. Bảo vệ log theo vai trò và tenant.
+Do not log raw tokens, MFA secrets, report contents, or full personal data in audits. For time policies, you may store decision time, execution time, calendar version, and request correlation ID to verify discrepancies caused by TOCTOU. Protect logs by role and tenant.
 
-## 16. Ma trận kiểm thử thời gian truy cập
+## 16. Access Time Testing Matrix
 
-Kiểm thử phải kiểm tra **biên thời gian, nguồn dữ liệu, scope và side effect**, không chỉ một request giữa giờ. Cần dùng clock giả có kiểm soát (*fake clock*) trong unit test thay vì phụ thuộc giờ thật của máy chạy test.
+Tests must verify **time boundaries, data sources, scope, and side effects**, not just a single mid-day request. Use a controlled fake clock (*fake clock*) in unit tests instead of relying on the test runner's real system clock.
 
-| ID | Tình huống | Kết quả mong đợi |
+| ID | Scenario | Expected Result |
 | --- | --- | --- |
-| T01 | Thứ Hai 08:59:59 theo múi giờ tenant | `DENY` vì ngoài giờ |
-| T02 | Thứ Hai 09:00:00 | Giờ hợp lệ; còn phải thỏa role/resource/MFA |
-| T03 | Thứ Hai 17:59:59 | Giờ hợp lệ |
-| T04 | Thứ Hai 18:00:00 | `DENY` tại biên kết thúc |
-| T05 | Thứ Bảy 10:00 | `DENY` theo lịch ngày làm việc |
-| T06 | Ngày nghỉ tenant, giữa giờ | `DENY` |
-| T07 | Calendar PIP timeout | Không thực thi; lỗi đánh giá |
-| T08 | Time zone cấu hình không hợp lệ | Không thực thi; lỗi cấu hình |
-| T09 | Client gửi `requestTime` giả hợp lệ | Không thay đổi trusted time của server |
-| T10 | UTC instant như nhau, tenant ở hai múi giờ khác nhau | Kết quả theo đúng local schedule của mỗi tenant |
-| T11 | Ngày chuyển DST: giờ địa phương không tồn tại | Không sinh instant sai từ local time mơ hồ |
-| T12 | Ngày kết thúc DST: giờ địa phương lặp | Chính sách xử lý theo từng instant đúng quy tắc |
-| T13 | Grant `now == validFromUtc` | Được xét tiếp vì bắt đầu bao gồm |
-| T14 | Grant `now == validUntilUtc` | `DENY` vì kết thúc loại trừ |
-| T15 | MFA vừa đúng ngưỡng 15 phút | Được xét tiếp nếu policy dùng giới hạn `<= 15 phút` |
-| T16 | MFA cũ hơn 15 phút | `DENY` |
-| T17 | MFA timestamp ở tương lai hoặc sai kiểu | Không tạo `PERMIT`; lỗi/deny đúng nguyên nhân |
-| T18 | `viewer@T1` request export trong giờ | `DENY`: không có role |
-| T19 | `report_exporter@T1` request báo cáo T2 | `DENY`: chéo tenant |
-| T20 | Báo cáo `restricted`, đúng role và giờ | `DENY` theo chính sách export internal |
-| T21 | Request được accept lúc 17:59, job chạy 18:05 | Tái kiểm tra theo **authorize-at-use**, không export |
-| T22 | Cache `PERMIT` vượt qua 18:00 | Không được dùng decision hết hiệu lực |
-| T23 | Policy đổi khung giờ 18:00 → 22:00 | Kiểm thử diff quyền `DENY → PERMIT`, review và version |
-| T24 | PDP/PIP lỗi hoặc thiếu required attribute | Không thực thi, audit lỗi |
+| T01 | Monday 08:59:59 in tenant time zone | `DENY` for outside hours |
+| T02 | Monday 09:00:00 | Time valid; still must satisfy role/resource/MFA |
+| T03 | Monday 17:59:59 | Time valid |
+| T04 | Monday 18:00:00 | `DENY` at exclusive end boundary |
+| T05 | Saturday 10:00 | `DENY` per working-days schedule |
+| T06 | Tenant holiday, mid-day | `DENY` |
+| T07 | Calendar PIP timeout | Do not execute; evaluation error |
+| T08 | Invalid configured time zone | Do not execute; configuration error |
+| T09 | Client sends valid-looking fake `requestTime` | Does not alter server's trusted time |
+| T10 | Same UTC instant, tenants in two different time zones | Results follow each tenant's local schedule |
+| T11 | DST transition day: nonexistent local time | Does not generate wrong instant from ambiguous local time |
+| T12 | DST end day: repeated local time | Policy handles each instant per rules |
+| T13 | Grant `now == validFromUtc` | Proceeds because start is inclusive |
+| T14 | Grant `now == validUntilUtc` | `DENY` because end is exclusive |
+| T15 | MFA exactly at 15-minute threshold | Proceeds if policy uses `<= 15 minutes` |
+| T16 | MFA older than 15 minutes | `DENY` |
+| T17 | MFA timestamp in the future or wrong type | Does not produce `PERMIT`; error/deny with accurate reason |
+| T18 | `viewer@T1` requests export during hours | `DENY`: lacks role |
+| T19 | `report_exporter@T1` requests T2 report | `DENY`: cross-tenant |
+| T20 | `restricted` report, valid role and time | `DENY` per internal-export policy |
+| T21 | Request accepted at 17:59, job runs at 18:05 | Re-checked under **authorize-at-use**, no export |
+| T22 | Cached `PERMIT` crosses 18:00 | Expired decision must not be used |
+| T23 | Policy changes window 18:00 → 22:00 | Test `DENY → PERMIT` permission diff, review, and versioning |
+| T24 | PDP/PIP failure or missing required attribute | Do not execute, audit failure |
 
-### Bất biến cần kiểm chứng
+### Invariants to Verify
 
 ```text
-Không có PERMIT cuối cùng hợp lệ
-  => Không thực hiện action được bảo vệ.
+No valid final PERMIT
+  => Protected action is not executed.
 
-Role đúng nhưng sai tenant/resource
-  => Không được PERMIT chỉ vì thời điểm hợp lệ.
+Valid role but wrong tenant/resource
+  => Must not PERMIT merely because timestamp is valid.
 
-Giờ địa phương chưa vào khung hoặc đã tới thời điểm endExclusive
-  => Không được thực thi action phụ thuộc khung giờ.
+Local time before window or at endExclusive
+  => Must not execute time-window-dependent action.
 
-Grant đã hết hạn, MFA quá cũ hoặc lịch bắt buộc không tải được
-  => Không được tạo PERMIT bằng fallback.
+Expired grant, stale MFA, or mandatory calendar failed to load
+  => Must not synthesize PERMIT via fallback.
 
-Sau khi quyền đã hết hiệu lực theo policy
-  => Cache và job không được tự kéo dài quyền ngoài quy định.
+After permission expires under policy
+  => Caches and jobs must not extend permissions beyond rules.
 ```
 
-Nên có integration test qua API, export/file gateway và job worker, kiểm tra **không có báo cáo/tệp nào được trả hoặc phát hành** khi quyết định bị từ chối. Với action ghi, đọc lại database để xác nhận không có thay đổi. Với thao tác bất đồng bộ, kiểm thử cả mốc enqueue và mốc execute.
+There should be integration tests across the API, export/file gateway, and job worker verifying **no report/file is returned or released** when a decision is denied. For write actions, re-read the database to confirm no mutations occurred. For asynchronous operations, test both enqueue time and execute time.
 
-## 17. Bài tập vận dụng: quyền truy cập hồ sơ trong ca trực
+## 17. Applied Exercise: Case File Access During Shifts
 
-Một hệ thống hỗ trợ doanh nghiệp có tenant `A` và `B`. Người dùng có role `support_agent`, `support_lead`, `auditor`. Hồ sơ chứa `id`, `tenantId`, `assignedTo`, `classification`, `status`, `version`. Nghiệp vụ:
+An enterprise support system has tenants `A` and `B`. Users have roles `support_agent`, `support_lead`, `auditor`. Case files contain `id`, `tenantId`, `assignedTo`, `classification`, `status`, `version`. Business rules:
 
-1. `support_agent` được xem hồ sơ `internal` được phân công cho mình trong **ca trực đã được duyệt**.
-2. `support_lead` được xem hồ sơ `restricted` của tenant mình nếu phiên MFA còn hiệu lực trong vòng 10 phút.
-3. Ca trực thông thường 09:00–18:00 thứ Hai–thứ Sáu theo múi giờ tenant; ca đêm 22:00–06:00 theo lịch đã duyệt riêng.
-4. Quyền hỗ trợ khẩn cấp hết hạn theo instant UTC và cần audit sau sử dụng.
-5. API danh sách, tải attachment và job export phải cùng tuân thủ điều kiện tenant/object/thời gian.
+1. `support_agent` may view `internal` case files assigned to them during an **approved shift**.
+2. `support_lead` may view `restricted` case files of their tenant if their MFA session is valid within 10 minutes.
+3. Regular shifts are 09:00–18:00 Monday–Friday in the tenant's time zone; night shifts are 22:00–06:00 per a separately approved schedule.
+4. Emergency support grants expire at a UTC instant and require post-use audit.
+5. List APIs, attachment downloads, and export jobs must all obey tenant/object/time conditions.
 
-**Yêu cầu thực hành:**
+**Practice tasks:**
 
-1. Viết policy theo subject/action/resource/context. Phân biệt role của tenant và resource thật.
-2. Chọn cách lưu ca trực như một grant có `startInstant`/`endInstant`, tránh lỗi ngày bắt đầu khi qua nửa đêm.
-3. Xác định nguồn clock, time zone, MFA, lịch nghỉ, membership và dữ liệu phân công đáng tin cậy.
-4. Viết quy ước biên `[start,end)` cho ca, grant tạm thời và tuổi MFA.
-5. Mô tả khi PIP calendar/MFA timeout thì PDP/PEP xử lý thế nào.
-6. Thiết kế cách xử lý khi job bắt đầu sau khi quyền của user đã hết hạn.
-7. Lập ít nhất mười test, gồm DST, ca đêm, khác tenant, role sai, owner/assignee sai, MFA cũ, hết hạn grant và cache `PERMIT` cũ.
-8. Nêu thông tin audit cần giữ để giải thích quyết định và phục vụ review thay đổi lịch.
+1. Write the policy by subject/action/resource/context. Distinguish tenant roles and actual resources.
+2. Choose how to store shifts as grants with `startInstant`/`endInstant`, avoiding start-day bugs across midnight.
+3. Identify trusted sources for clock, time zone, MFA, holiday calendar, membership, and assignment data.
+4. Write `[start,end)` boundary conventions for shifts, temporary grants, and MFA age.
+5. Describe how PDP/PEP handle calendar/MFA PIP timeouts.
+6. Design handling when a job starts after the user's permission has expired.
+7. Design at least ten tests covering DST, night shifts, cross-tenant, wrong role, wrong owner/assignee, stale MFA, grant expiration, and stale `PERMIT` cache.
+8. State what audit information must be retained to explain decisions and support schedule-change reviews.
 
-**Gợi ý tự đối chiếu:** ca 22:00–06:00 cần xem **ca bắt đầu vào ngày nào**, không chỉ ngày hiện tại. Role `support_lead@A` không cấp quyền tại B. Hồ sơ `restricted` đòi đúng điều kiện MFA; giờ hợp lệ không thay thế kiểm tra object. Nếu công việc được xếp hàng trong giờ nhưng chạy ngoài giờ, cách xử lý phải theo mô hình hiệu lực đã định nghĩa, không tự cấp quyền thông qua cờ `authorized=true` trong payload.
+**Self-check hints:** a 22:00–06:00 shift needs to check **which day the shift started**, not just the current day. Role `support_lead@A` grants no access in B. `restricted` case files require the right MFA condition; valid hours do not replace object checks. If work is queued during hours but runs outside hours, handling must follow the defined validity model rather than granting permission through an `authorized=true` flag in the payload.
 
-## 18. Checklist thiết kế chính sách theo thời gian
+## 18. Time-Based Policy Design Checklist
 
-- [ ] Mô tả rõ action nào chịu giới hạn thời gian và vì sao.
-- [ ] Phân biệt thời hạn session/token, MFA, entitlement và khung giờ truy cập.
-- [ ] Clock dùng để đánh giá đến từ server/hạ tầng được tin cậy, có giám sát sai lệch.
-- [ ] Cấu hình time zone là IANA ID có nguồn xác minh; không tin header/body tự khai.
-- [ ] Ngày trong tuần, khung giờ, biên bao gồm/loại trừ được viết rõ ràng.
-- [ ] Có quy tắc ca qua nửa đêm, DST và lịch ngày nghỉ nếu nghiệp vụ cần.
-- [ ] Grant có mốc bắt đầu/kết thúc UTC, không tự tạo hiệu lực vô thời hạn.
-- [ ] MFA và session age được kiểm tra theo thời điểm đã xác minh, không dùng cờ giả.
-- [ ] RBAC, tenant, owner/ACL, resource status được kiểm tra cùng với điều kiện thời gian.
-- [ ] Có cơ chế xử lý `DENY`, thiếu thuộc tính, `INDETERMINATE` và exception theo hướng không cấp quyền.
-- [ ] Quyết định chỉ thực thi tại PEP ở server, không ở frontend hoặc timestamp client.
-- [ ] Đã xác định rõ **authorize-at-request** hay **authorize-at-use**, kể cả job và export.
-- [ ] Cache `PERMIT` không được tồn tại vượt mốc hết hạn thời gian hoặc grant.
-- [ ] Thay đổi lịch/zone/calendar được review, version hóa, kiểm thử và audit.
-- [ ] Test có điểm biên, cuối tuần, ngày nghỉ, chéo tenant, lỗi dữ kiện, DST, TOCTOU và job chạy muộn.
+- [ ] Clearly describe which actions are subject to time restrictions and why.
+- [ ] Distinguish session/token lifetime, MFA, entitlement, and access time windows.
+- [ ] Evaluation clock comes from a trusted server/infrastructure source with drift monitoring.
+- [ ] Time zone configuration is a verified IANA ID; never trust self-reported headers/bodies.
+- [ ] Weekdays, time windows, and inclusive/exclusive boundaries are written unambiguously.
+- [ ] Rules exist for overnight shifts, DST, and holiday calendars if required by the business.
+- [ ] Grants have UTC start/end timestamps; never default to unbounded validity.
+- [ ] MFA and session age are checked against verified timestamps, not spoofable flags.
+- [ ] RBAC, tenant, owner/ACL, and resource status are checked alongside time conditions.
+- [ ] Mechanisms exist to handle `DENY`, missing attributes, `INDETERMINATE`, and exceptions without granting access.
+- [ ] Decisions are enforced only at the server-side PEP, not in the frontend or via client timestamps.
+- [ ] Explicitly decided between **authorize-at-request** and **authorize-at-use**, including for jobs and exports.
+- [ ] Cached `PERMIT` entries cannot outlive time-window or grant expiration bounds.
+- [ ] Schedule/time-zone/calendar changes are reviewed, versioned, tested, and audited.
+- [ ] Tests cover boundaries, weekends, holidays, cross-tenant, attribute errors, DST, TOCTOU, and late-running jobs.
 
-## 19. Ghi nhớ
+## 19. Key Takeaways
 
-**Thời gian truy cập là một điều kiện ABAC thuộc context**, bổ sung cho role, quyền đối tượng và phạm vi tenant; nó **không thay thế** những kiểm tra đó. Muốn thiết kế đúng, cần phân biệt instant UTC với giờ địa phương, dùng IANA time zone, xác định chính xác biên `[start,end)`, ngày nghỉ, ca trực và tuổi MFA. PEP/PDP/PIP phải dựa vào clock và thuộc tính có nguồn tin cậy, xử lý lỗi theo hướng **không có `PERMIT` hợp lệ thì không thực thi**, kiểm soát TOCTOU, cache và job bất đồng bộ. Chính sách thời gian tốt là chính sách **có thể giải thích, kiểm toán, quản lý phiên bản và kiểm thử ở cả các thời điểm biên**.
+**Access time is a contextual ABAC condition**, supplementing roles, object permissions, and tenant scope; it **does not replace** those checks. To design it properly, distinguish UTC instants from local time, use IANA time zones, and precisely define `[start,end)` boundaries, holidays, shifts, and MFA age. PEP/PDP/PIP must rely on trusted clocks and attributes, handle errors so that **without a valid `PERMIT`, nothing executes**, and control TOCTOU, caching, and asynchronous jobs. A good time policy is **explainable, auditable, version-controlled, and tested at boundary timestamps**.

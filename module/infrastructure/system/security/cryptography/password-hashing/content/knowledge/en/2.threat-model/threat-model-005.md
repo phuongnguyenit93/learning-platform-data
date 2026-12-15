@@ -1,229 +1,229 @@
-# Rainbow table: mối đe dọa với mật khẩu đã băm
+# Rainbow Tables: A Threat to Hashed Passwords
 
-## 1. Rainbow table là gì?
+## 1. What Is a Rainbow Table?
 
-**Rainbow table** (bảng cầu vồng) là một kỹ thuật **tính toán trước** để tìm lại đầu vào có thể tạo ra một giá trị hash. Trong bối cảnh mật khẩu, kẻ tấn công chuẩn bị sẵn dữ liệu từ nhiều mật khẩu ứng viên, sau đó tận dụng dữ liệu này để dò những password hash thu được từ hệ thống bị xâm nhập.
+A **rainbow table** is a **precomputation** technique used to find an input capable of producing a given hash value. In the context of passwords, an attacker prepares data in advance from many candidate passwords, then leverages that data to crack password hashes obtained from a compromised system.
 
-Rainbow table đặc biệt đáng chú ý khi hệ thống sử dụng **hàm băm nhanh và không có salt**, chẳng hạn lưu trực tiếp `MD5(password)` hoặc `SHA256(password)`. Cùng một mật khẩu luôn tạo ra cùng một giá trị băm; phần tính toán trước có thể được tái sử dụng để tấn công nhiều tài khoản, nhiều cơ sở dữ liệu và nhiều lần rò rỉ.
+Rainbow tables are especially relevant when a system uses a **fast, unsalted hash function**, such as storing `MD5(password)` or `SHA256(password)` directly. The same password always produces the same hash value; the precomputed work can be reused to attack many accounts, multiple databases, and multiple breaches.
 
-Không nên hiểu “khôi phục mật khẩu từ hash” là **giải mã hash**. Hàm băm mật mã không có thao tác giải mã như AES. Rainbow table tìm **một đầu vào ứng viên** có hash trùng với giá trị đích bằng cách khai thác công sức đã tính toán từ trước. Với mật khẩu đủ yếu, đầu vào tìm được thường chính là mật khẩu của người dùng.
+"Recovering a password from a hash" should not be misunderstood as **decrypting a hash**. Cryptographic hash functions have no decryption operation like AES. A rainbow table finds **a candidate input** whose hash matches the target value by exploiting precomputed effort. For sufficiently weak passwords, the input found is usually the user's actual password.
 
-> **Thông điệp chính:** Salt ngẫu nhiên, riêng cho mỗi bản ghi ngăn việc tái sử dụng hàng loạt bảng tính trước. Thuật toán password hashing chuyên dụng như Argon2id làm mỗi lần thử mật khẩu tốn tài nguyên hơn. Cả hai cần đi cùng nhau.
+> **Key message:** A random, unique salt per record prevents bulk reuse of precomputed tables. A dedicated password hashing algorithm such as Argon2id makes each password guess more resource-intensive. Both must work together.
 
-## 2. Rainbow table nằm ở đâu trong mô hình đe dọa?
+## 2. Where Do Rainbow Tables Fit in the Threat Model?
 
-Giả sử ứng dụng có bảng người dùng chứa tên đăng nhập và dữ liệu xác minh mật khẩu. Kẻ tấn công lấy được bản sao bảng này từ bản sao lưu bị lộ, tài khoản cơ sở dữ liệu bị chiếm quyền hoặc lỗ hổng trong ứng dụng.
+Suppose an application has a users table containing usernames and password verification data. An attacker obtains a copy of this table from an exposed backup, a compromised database account, or an application vulnerability.
 
-| Thành phần | Giả định trong kịch bản |
+| Component | Assumption in the scenario |
 | --- | --- |
-| Tài sản cần bảo vệ | Mật khẩu người dùng, tài khoản đăng nhập và những dịch vụ khác có thể bị ảnh hưởng bởi việc dùng lại mật khẩu |
-| Điểm truy cập của kẻ tấn công | Bản sao dữ liệu chứa password hash; có thể biết thuật toán, tham số và salt nếu có |
-| Khả năng của kẻ tấn công | Tính hash, chuẩn bị bảng trước khi có dữ liệu đích, tra cứu bảng và kiểm tra mật khẩu ứng viên **ngoại tuyến** |
-| Mục tiêu | Tìm mật khẩu khớp với hash, chiếm tài khoản hoặc thử mật khẩu đó trên dịch vụ khác |
-| Điều kiện khiến rainbow table hữu ích | Hash không có salt hoặc sử dụng salt cố định/tái sử dụng rộng rãi; thuật toán đủ nhanh; mật khẩu thuộc không gian đoán được |
-| Ranh giới phòng vệ | Dữ liệu trong cơ sở dữ liệu đã bị lộ; mọi giới hạn yêu cầu tại màn hình đăng nhập không kiểm soát được số phép thử hash ngoại tuyến |
+| Assets to protect | User passwords, login accounts, and other services potentially impacted by password reuse |
+| Attacker entry point | A copy of data containing password hashes; may also know algorithm, parameters, and salt if present |
+| Attacker capabilities | Computing hashes, preparing tables before obtaining target data, looking up tables, and checking candidate passwords **offline** |
+| Objective | Find a password matching the hash, take over the account, or try that password on other services |
+| Conditions making rainbow tables useful | Unsalted hashes or fixed/widely reused salts; fast algorithm; passwords within a guessable space |
+| Defensive boundary | Database data is already exposed; request limits on the login screen cannot control offline hash checks |
 
-Đây là một dạng **offline password cracking** (dò mật khẩu ngoại tuyến). Kẻ tấn công tự thực hiện các phép tính trên máy của họ, vì thế hệ thống không nhìn thấy mỗi lần thử và không thể chặn bằng cách khóa tài khoản sau vài lần đăng nhập sai.
+This is a form of **offline password cracking**. The attacker executes computations on their own hardware, so the system neither sees individual attempts nor can block them by locking accounts after a few failed logins.
 
-Rainbow table thường có lợi khi kẻ tấn công định khai thác **nhiều giá trị hash sử dụng cùng một phép băm**. Nếu mục tiêu là một hash đơn lẻ, việc đoán bằng từ điển hoặc vét cạn trực tiếp đôi khi kinh tế hơn công sức tạo bảng. Chọn kỹ thuật nào còn phụ thuộc độ yếu của mật khẩu, chi phí tính hash, dung lượng lưu trữ và dữ liệu chuẩn bị sẵn.
+Rainbow tables are typically advantageous when an attacker intends to crack **many hash values computed with the exact same hash operation**. If the target is a single hash, direct dictionary or brute-force guessing is sometimes more economical than building a table. Which technique is chosen depends on password weakness, hash computation cost, storage capacity, and already-prepared data.
 
-## 3. Rainbow table hoạt động như thế nào?
+## 3. How Does a Rainbow Table Work?
 
-### 3.1. Ý tưởng đánh đổi thời gian và bộ nhớ
+### 3.1. The Time–Memory Tradeoff Idea
 
-Một “bảng tra cứu đầy đủ” có thể lưu mọi cặp `mật khẩu -> hash` trong phạm vi đã chọn. Cách này nhanh khi tra cứu nhưng tốn rất nhiều dung lượng lưu trữ.
+A "full lookup table" could store every `password -> hash` pair within a chosen scope. That makes lookups fast, but consumes enormous storage.
 
-Rainbow table dùng một kỹ thuật **đánh đổi thời gian – bộ nhớ** (*time–memory tradeoff*). Thay vì lưu tất cả cặp giá trị, nó tạo ra nhiều **chuỗi** (*chain*) bằng cách lần lượt:
+A rainbow table uses a **time–memory tradeoff** technique. Instead of storing every pair, it constructs many **chains** by repeatedly:
 
-1. Lấy một mật khẩu ứng viên `p`.
-2. Tính `H(p)`, trong đó `H` là hàm băm mục tiêu.
-3. Dùng một **hàm rút gọn** (*reduction function*, ký hiệu `Rᵢ`) để biến hash thành một ứng viên mật khẩu mới trong miền tìm kiếm.
-4. Lặp lại cho đến cuối chuỗi; thường chỉ lưu **điểm đầu** và **điểm cuối** cùng thông tin cấu hình của chuỗi.
+1. Taking a candidate password `p`.
+2. Computing `H(p)`, where `H` is the target hash function.
+3. Using a **reduction function** (denoted `Rᵢ`) to map the hash into a new candidate password within the search domain.
+4. Repeating until the end of the chain; typically storing only the **starting point** and **ending point** along with chain configuration metadata.
 
-Ví dụ ký hiệu cho một chuỗi ba bước:
+Symbolic example of a three-step chain:
 
 ```text
 p0 --H--> h0 --R1--> p1 --H--> h1 --R2--> p2 --H--> h2 --R3--> p3
 
-Lưu vào bảng: (p0, p3)
+Stored in table: (p0, p3)
 ```
 
-Ở đây `R1`, `R2`, `R3` không phải hàm nghịch đảo của `H`. Chúng chỉ ánh xạ kết quả băm về miền ứng viên mật khẩu, ví dụ chuỗi gồm sáu chữ số. **Không có bước nào giải ngược một hash thành mật khẩu.**
+Here `R1`, `R2`, `R3` are not inverse functions of `H`. They simply map a hash output back into the candidate password domain, such as six-digit strings. **No step reverses a hash into a password.**
 
-Khác với một số kỹ thuật chuỗi băm đời trước dùng cùng phép rút gọn tại mọi vị trí, rainbow table dùng **các hàm rút gọn khác nhau theo từng cột**. Cách tổ chức này giảm tác hại của việc nhiều chuỗi nhập vào nhau, giúp bao phủ nhiều ứng viên hơn so với việc lặp cùng một hàm rút gọn.
+Unlike earlier hash-chain techniques that used the same reduction at every step, a rainbow table uses **different reduction functions per column**. This structure reduces the harm of multiple chains merging together, covering more candidates than repeating the same reduction function.
 
 ```mermaid
 flowchart LR
-    A["p0: mật khẩu đầu"] -->|"H"| B["h0"]
+    A["p0: start password"] -->|"H"| B["h0"]
     B -->|"R1"| C["p1"]
     C -->|"H"| D["h1"]
     D -->|"R2"| E["p2"]
     E -->|"H"| F["h2"]
-    F -->|"R3"| G["p3: mật khẩu cuối"]
+    F -->|"R3"| G["p3: end password"]
 ```
 
-Sơ đồ chỉ minh họa một chuỗi. Bảng thực tế gồm nhiều chuỗi với điểm đầu khác nhau; điểm đầu và điểm cuối được lập chỉ mục để phục vụ tìm kiếm. Do chuỗi có thể trùng hoặc chồng lấn, độ bao phủ thực tế không đơn giản bằng số chuỗi nhân số bước.
+The diagram illustrates only one chain. An actual table contains many chains with distinct starting points; starting and ending points are indexed for search. Because chains can collide or overlap, effective coverage is not simply the number of chains multiplied by chain length.
 
-### 3.2. Tra cứu một hash bị lộ
+### 3.2. Looking Up an Exposed Hash
 
-Giả sử kẻ tấn công có hash đích `h*`. Vì không biết hash đó thuộc vị trí nào trong chuỗi, họ thử các **vị trí có thể có**: áp dụng các hàm rút gọn tương ứng từ vị trí giả định đến cuối chuỗi, rồi xem có tạo ra điểm cuối nào đang được lưu trong bảng hay không.
+Suppose the attacker holds a target hash `h*`. Because they do not know which position in a chain that hash corresponds to, they test **possible positions**: applying the corresponding reduction functions from the assumed position to the end of the chain, and checking whether the resulting endpoint appears in the stored table.
 
-Khi tìm thấy một điểm cuối khớp, kẻ tấn công tái tạo chuỗi từ điểm đầu đã lưu và kiểm tra từng ứng viên bằng `H(candidate) == h*`. Nếu không ứng viên nào khớp, đó là một trường hợp khớp điểm cuối nhưng **không tìm được mật khẩu**. Nếu có ứng viên khớp, việc dò thành công.
+When a matching endpoint is found, the attacker reconstructs the chain from the stored starting point and checks each candidate via `H(candidate) == h*`. If no candidate matches, it is a false-alarm endpoint match with **no password recovered**. If a candidate matches, cracking succeeds.
 
 ```mermaid
 flowchart TD
-    A["Hash đích h* bị lộ"] --> B["Giả định h* nằm ở từng vị trí trong chuỗi"]
-    B --> C["Tính tiếp các R và H đến điểm cuối"]
-    C --> D{"Điểm cuối có trong bảng?"}
-    D -->|"Không"| E["Thử vị trí khác hoặc thất bại"]
-    D -->|"Có"| F["Tái tạo chuỗi từ điểm đầu đã lưu"]
-    F --> G{"Có ứng viên H(p) = h*?"}
-    G -->|"Có"| H["Tìm thấy mật khẩu ứng viên"]
-    G -->|"Không"| E
+    A["Exposed target hash h*"] --> B["Assume h* is at each chain position"]
+    B --> C["Compute remaining R and H steps to endpoint"]
+    C --> D{"Endpoint in table?"}
+    D -->|"No"| E["Try another position or fail"]
+    D -->|"Yes"| F["Reconstruct chain from stored start point"]
+    F --> G{"Candidate with H(p) = h*?"}
+    G -->|"Yes"| H["Candidate password found"]
+    G -->|"No"| E
 ```
 
-Kỹ thuật này tiết kiệm chỗ lưu so với giữ toàn bộ cặp mật khẩu–hash, đổi lại phải thực hiện thêm phép tính khi truy vấn. Nó **không đảm bảo** tìm ra một mật khẩu bất kỳ: bảng chỉ bao phủ một phần không gian ứng viên và có thể chứa các chuỗi giao nhau.
+This technique saves storage compared to keeping all password–hash pairs, at the cost of extra computation during lookup. It **does not guarantee** finding any given password: a table covers only a subset of the candidate space and may contain merging chains.
 
-## 4. Vì sao hash không có salt nguy hiểm?
+## 4. Why Are Unsalted Hashes Dangerous?
 
-Xét một dịch vụ lưu `SHA256(password)` cho mỗi tài khoản. Nếu An và Bình dùng cùng mật khẩu, hai bản ghi có cùng hash. Kẻ tấn công có thể:
+Consider a service storing `SHA256(password)` for each account. If An and Binh use the same password, both records have the same hash. An attacker can:
 
-- Phát hiện những tài khoản trùng mật khẩu thông qua hash trùng nhau.
-- Chuẩn bị bảng hoặc dữ liệu dò đoán trước khi đánh cắp cơ sở dữ liệu.
-- Dùng lại kết quả tính toán trên nhiều bản ghi, thậm chí trên nhiều dịch vụ cùng thuật toán và cùng cách xử lý mật khẩu.
+- Spot accounts sharing passwords via matching hashes.
+- Prepare tables or guessing data before stealing the database.
+- Reuse computed results across many records, and even across multiple services using the same algorithm and password handling.
 
-Ví dụ minh họa:
+Illustrative example:
 
-| Tài khoản | Cách tạo hash | Kết quả quan sát |
+| Account | Hash creation | Observed result |
 | --- | --- | --- |
-| An | `SHA256("matkhau-yeu")` | `H` |
-| Bình | `SHA256("matkhau-yeu")` | `H` — trùng An |
-| Chi | `SHA256("matkhau-khac")` | `H2` — khác |
+| An | `SHA256("weak-password")` | `H` |
+| Binh | `SHA256("weak-password")` | `H` — matches An |
+| Chi | `SHA256("other-password")` | `H2` — different |
 
-`H` và `H2` là ký hiệu, không phải giá trị SHA-256 cụ thể. Ở mô hình này, nếu bảng tính trước đã tìm được `"matkhau-yeu"` cho `H`, nó có thể được tận dụng cho cả An và Bình.
+`H` and `H2` are symbols, not literal SHA-256 values. Under this model, if a precomputed table has already found `"weak-password"` for `H`, it can be leveraged for both An and Binh.
 
-Một lỗi gần tương tự là sử dụng **salt cố định cho tất cả người dùng**, ví dụ `SHA256("salt-toan-he-thong" + password)`. Cách này thay đổi hash so với công thức không salt, nhưng mọi tài khoản vẫn dùng chung một phép biến đổi; bảng tính trước có thể được tạo riêng cho salt chung đó. Salt dự đoán được từ ID hoặc tên người dùng cũng không đáp ứng yêu cầu **salt ngẫu nhiên, duy nhất trên thực tế**.
+A closely related flaw is using a **fixed salt across all users**, such as `SHA256("system-wide-salt" + password)`. That changes the hash compared to an unsalted formula, yet every account still shares one transformation; a precomputed table can be built specifically for that shared salt. Salts predictable from user IDs or usernames also fail the requirement for **practically unique, random salts**.
 
-## 5. Salt ngăn rainbow table bằng cách nào?
+## 5. How Do Salts Defeat Rainbow Tables?
 
-**Salt** là giá trị ngẫu nhiên được sinh độc lập cho từng lần tạo password hash. Một bản ghi lưu cả salt và hash; salt **không cần bí mật**.
+A **salt** is a random value generated independently each time a password hash is created. A record stores both the salt and the hash; the salt **does not need to be secret**.
 
-Về mặt khái niệm:
+Conceptually:
 
 ```text
-An:   HashPassword("matkhau-yeu", salt_A, cost) -> verifier_A
-Bình: HashPassword("matkhau-yeu", salt_B, cost) -> verifier_B
+An:   HashPassword("weak-password", salt_A, cost) -> verifier_A
+Binh: HashPassword("weak-password", salt_B, cost) -> verifier_B
 
-salt_A != salt_B  =>  verifier_A thường khác verifier_B
+salt_A != salt_B  =>  verifier_A usually differs from verifier_B
 ```
 
-Nếu có salt riêng, kết quả tính trước cho `salt_A` không thể dùng trực tiếp để dò `verifier_B` có `salt_B`. Muốn lập bảng sẵn để tái sử dụng trên số lượng lớn salt ngẫu nhiên, kẻ tấn công phải bao phủ rất nhiều khả năng salt; chi phí này trở nên không thực tế khi salt đủ dài và sinh đúng cách.
+With per-record salts, precomputed results for `salt_A` cannot be applied directly to crack `verifier_B` with `salt_B`. To precompute reusable tables across a large set of random salts, an attacker would have to cover a vast range of possible salts; this cost becomes impractical when the salt is long enough and generated properly.
 
-**Điều salt không làm được:** Nếu đã đánh cắp một bản ghi gồm salt và hash, kẻ tấn công vẫn có thể thử từng mật khẩu ứng viên với **salt đã biết**. Salt làm mất lợi thế của việc dùng lại bảng tính trước trên nhiều bản ghi; nó **không tăng độ khó đoán của bản thân mật khẩu** và không chặn dò từ điển cho một tài khoản cụ thể.
+**What salts cannot do:** If an attacker steals a record containing both salt and hash, they can still test candidate passwords one by one against the **known salt**. Salts eliminate the advantage of reusing precomputed tables across many records; they **do not make the password itself harder to guess** and do not stop dictionary guessing against a specific account.
 
-Một ứng dụng nên để thư viện password hashing tự sinh salt từ nguồn ngẫu nhiên mật mã, thường ở mức ít nhất 128 bit theo cấu hình thư viện; khi người dùng đổi hoặc đặt lại mật khẩu thì tạo salt mới. Không dùng timestamp, tên người dùng, số thứ tự hoặc cùng một hằng số cho mọi tài khoản làm salt.
+An application should let the password hashing library generate salts from a cryptographic random source, typically at least 128 bits per library configuration; whenever a user changes or resets their password, generate a new salt. Never use timestamps, usernames, sequential numbers, or a single constant across all accounts as a salt.
 
-## 6. Vì sao chỉ thêm salt vào SHA-256 vẫn chưa đủ?
+## 6. Why Is Simply Adding a Salt to SHA-256 Still Not Enough?
 
-Salt xử lý vấn đề **tính trước và tái sử dụng kết quả**. Nhưng SHA-256, SHA-3 và nhiều hàm băm thông thường được tối ưu để chạy nhanh. Sau khi có cơ sở dữ liệu và salt, kẻ tấn công vẫn có thể thử rất nhiều mật khẩu ứng viên với chi phí thấp, đặc biệt trên phần cứng chuyên dụng.
+Salts address **precomputation and result reuse**. However, SHA-256, SHA-3, and many general-purpose hash functions are optimized to run fast. Once an attacker has the database and salts, they can still test vast numbers of candidate passwords at low cost, especially on specialized hardware.
 
-Do đó, lưu `SHA256(salt + password)` là một cải tiến so với lưu `SHA256(password)` đối với rainbow table, **nhưng không phải cơ chế lưu mật khẩu đạt yêu cầu**. Cách đúng là dùng thuật toán password hashing chuyên dụng:
+Therefore, storing `SHA256(salt + password)` is an improvement over `SHA256(password)` against rainbow tables, **but is not an acceptable password storage mechanism**. The right approach is to use a dedicated password hashing algorithm:
 
-| Thuật toán | Vai trò đối với tấn công ngoại tuyến | Lưu ý |
+| Algorithm | Role against offline attacks | Notes |
 | --- | --- | --- |
-| **Argon2id** | Cho phép điều chỉnh thời gian, bộ nhớ và song song; bộ nhớ lớn làm tăng chi phí tính đồng thời nhiều ứng viên | Thường là lựa chọn ưu tiên cho hệ thống mới nếu môi trường hỗ trợ |
-| **scrypt** | Dùng nhiều bộ nhớ, tăng chi phí thử song song | Cần cấu hình tham số phù hợp với tải và tài nguyên |
-| **bcrypt** | Có tham số `cost` để tăng lượng công việc mỗi phép thử | Cần chú ý giới hạn đầu vào khoảng 72 byte ở các triển khai phổ biến và xác nhận hành vi thư viện |
-| **PBKDF2** | Tăng chi phí CPU bằng số vòng lặp; không có cơ chế tốn bộ nhớ tương đương Argon2id | Phù hợp khi có ràng buộc tương thích hoặc tiêu chuẩn; cấu hình vòng lặp phải được cập nhật |
+| **Argon2id** | Allows tuning time, memory, and parallelism; large memory raises the cost of computing many candidates concurrently | Typically the preferred choice for new systems when supported by the environment |
+| **scrypt** | Uses substantial memory, increasing parallel guessing cost | Needs parameters tuned to load and resources |
+| **bcrypt** | Has a `cost` parameter to increase work per guess | Watch the ~72-byte input limit in common implementations and verify library behavior |
+| **PBKDF2** | Raises CPU cost via iteration count; lacks memory-hardness comparable to Argon2id | Suitable when compatibility or standards constraints apply; iteration count must be kept current |
 
-Các thuật toán này vẫn dùng **salt riêng cho bản ghi**. Tham số chi phí cần được hiệu chỉnh bằng đo đạc trên hạ tầng thật, với tải đăng nhập và khả năng chịu đựng tấn công gây cạn tài nguyên. Không có một cấu hình tối ưu bất biến cho mọi hệ thống.
+These algorithms still use **per-record salts**. Cost parameters must be calibrated by measuring on real infrastructure, accounting for login load and resilience against resource-exhaustion attacks. There is no immutable optimal configuration for every system.
 
-Vì sao giải pháp hai lớp quan trọng:
+Why the two-layer approach matters:
 
-- **Salt riêng:** phá khả năng tái sử dụng một bảng rainbow chung cho nhiều hash.
-- **Hash chậm / tốn bộ nhớ:** khiến ngay cả việc dò ứng viên cho **một bản ghi với salt đã biết** cũng tốn kém hơn.
-- **Mật khẩu khó đoán:** làm giảm xác suất một thử đoán thành công. Không thuật toán nào biến mật khẩu như `123456` thành bí mật mạnh.
+- **Per-record salt:** breaks the ability to reuse a single shared rainbow table across many hashes.
+- **Slow / memory-hard hash:** makes even testing candidates for **a single record with a known salt** much more expensive.
+- **Hard-to-guess passwords:** lowers the likelihood of a guess succeeding. No algorithm turns a password like `123456` into a strong secret.
 
-## 7. Phân biệt rainbow table với các kiểu dò mật khẩu khác
+## 7. Distinguishing Rainbow Tables from Other Guessing Methods
 
-| Kỹ thuật | Cách thực hiện | Dùng tính toán trước? | Salt riêng có ngăn hoàn toàn? |
+| Technique | How it works | Uses precomputation? | Does a per-record salt stop it completely? |
 | --- | --- | --- | --- |
-| **Rainbow table** | Dựng và lưu điểm đầu/cuối các chuỗi hash–reduction, rồi tra cứu hash mục tiêu | Có, đây là lợi thế cốt lõi | Phá khả năng tái sử dụng bảng rộng rãi, nhưng không ngăn thử từng ứng viên |
-| **Bảng hash tra cứu đầy đủ** (*lookup table*) | Lưu trực tiếp nhiều cặp `password -> hash` | Có, nhưng lưu nhiều hơn | Phải tạo dữ liệu tương ứng với từng salt, nếu muốn có lợi thế tra cứu |
-| **Dictionary attack** | Thử danh sách mật khẩu phổ biến, biến thể và tổ hợp có khả năng cao | Có thể có dữ liệu từ điển sẵn; hash thường được tính lúc tấn công | Không; vẫn thử được từng ứng viên với salt của bản ghi |
-| **Brute force** | Liệt kê ứng viên trong một không gian được xác định | Không nhất thiết | Không; salt không làm tăng entropy của mật khẩu |
-| **Online password guessing** | Gửi từng ứng viên qua API đăng nhập | Không cần hash bị lộ | Salt không trực tiếp kiểm soát số yêu cầu; cần giới hạn tốc độ, MFA và phát hiện bất thường |
+| **Rainbow table** | Builds and stores start/end points of hash–reduction chains, then looks up target hashes | Yes, that is its core advantage | Breaks broad table reuse, but does not stop testing individual candidates |
+| **Full lookup table** | Directly stores many `password -> hash` pairs | Yes, but uses much more storage | Data must be built for each specific salt to retain lookup advantage |
+| **Dictionary attack** | Tests lists of common passwords, variations, and high-probability combinations | May use prepared dictionaries; hashes are typically computed during attack | No; can still test candidates one by one with the record's salt |
+| **Brute force** | Enumerates candidates across a defined space | Not necessarily | No; salts do not add entropy to the password |
+| **Online password guessing** | Sends each candidate through the login API | Needs no leaked hashes | Salts do not directly control request volume; requires rate limiting, MFA, and anomaly detection |
 
-Khi đánh giá một sự cố rò rỉ password hash có salt, câu hỏi không nên dừng ở “rainbow table còn hoạt động không?”. Một mật khẩu yếu vẫn có thể bị tìm ra nhanh bằng từ điển hoặc thử đoán có mục tiêu. Các biện pháp chống rainbow table vì vậy chỉ là một phần của mô hình phòng vệ.
+When assessing a leak of salted password hashes, the question should not stop at "do rainbow tables still work?" A weak password can still be found quickly via dictionary or targeted guessing. Defenses against rainbow tables are therefore only one part of the defensive model.
 
-## 8. Ví dụ an toàn: cùng mật khẩu nhưng hai hash khác nhau
+## 8. Safe Example: Same Password, Two Different Hashes
 
-Đoạn Python sau dùng `argon2-cffi` để quan sát tính chất của salt trong hệ thống thực tế. Thư viện tự sinh salt và đóng gói thuật toán, tham số, salt cùng kết quả vào chuỗi lưu trữ. Không cần tự nối salt hoặc tự viết hàm băm.
+The following Python snippet uses `argon2-cffi` to observe how salts behave in a real system. The library generates the salt and packages the algorithm, parameters, salt, and output into the stored string. There is no need to concatenate salts manually or write custom hash wrappers.
 
 ```python
-# Cài thư viện: pip install argon2-cffi
+# Install library: pip install argon2-cffi
 from argon2 import PasswordHasher
 
-hasher = PasswordHasher()  # Chọn tham số thực tế sau khi benchmark.
-password = "vi-du-mat-khau-khong-dung-that"
+hasher = PasswordHasher()  # Choose real parameters after benchmarking.
+password = "example-password-do-not-use-for-real"
 
-# Tạo hai bản ghi độc lập cho cùng một mật khẩu.
+# Create two independent records for the same password.
 record_a = hasher.hash(password)
 record_b = hasher.hash(password)
 
-assert record_a != record_b            # Salt ngẫu nhiên khác nhau.
+assert record_a != record_b            # Different random salts.
 assert hasher.verify(record_a, password)
 assert hasher.verify(record_b, password)
 
-print("Hai bản ghi khác nhau:", record_a != record_b)
+print("Two records are different:", record_a != record_b)
 ```
 
-Kết quả mong đợi là `Hai bản ghi khác nhau: True`. Trong ứng dụng, chỉ lưu chuỗi `record_a` hoặc `record_b` tương ứng với tài khoản. Mật khẩu dùng trong đoạn mã chỉ là dữ liệu minh họa; không ghi mật khẩu thật vào mã nguồn, log hoặc bản sao lưu.
+Expected output is `Two records are different: True`. In the application, store only `record_a` or `record_b` for the respective account. The password in the snippet is illustrative data only; never record real passwords in source code, logs, or backups.
 
-Một chuỗi Argon2id thường chứa dạng `$argon2id$...$salt$hash`. Việc salt được lưu công khai cùng hash là **thiết kế bình thường**: khi xác minh, thư viện dùng chính salt và tham số đã lưu; tạo một salt mới tại bước xác minh sẽ cho kết quả không khớp.
+An Argon2id string typically looks like `$argon2id$...$salt$hash`. Storing the salt publicly alongside the hash is **normal design**: during verification, the library uses the exact stored salt and parameters; generating a new salt at verification time would cause verification to fail.
 
-## 9. Phòng vệ và xử lý hệ thống cũ
+## 9. Defenses and Legacy System Remediation
 
-### Khi thiết kế hệ thống mới
+### When Designing a New System
 
-1. Dùng thư viện password hashing được duy trì; ưu tiên Argon2id khi phù hợp, hoặc scrypt, bcrypt, PBKDF2 theo ràng buộc cụ thể.
-2. Để thư viện tạo salt ngẫu nhiên, độc lập cho mỗi hash và lưu cùng thông tin thuật toán, phiên bản, tham số chi phí.
-3. Đo độ trễ, bộ nhớ và CPU trong tình huống nhiều yêu cầu xác thực đồng thời; điều chỉnh chi phí và giới hạn tài nguyên để tránh quá tải.
-4. Áp dụng chính sách mật khẩu hợp lý, ngăn mật khẩu đã biết là phổ biến hoặc bị lộ; khuyến khích trình quản lý mật khẩu và MFA.
-5. Bảo vệ lưu lượng đăng nhập bằng TLS; giới hạn tốc độ, giám sát bất thường và không để lộ mật khẩu trong log hay thông báo lỗi.
+1. Use a maintained password hashing library; prefer Argon2id when suitable, or scrypt, bcrypt, or PBKDF2 under specific constraints.
+2. Let the library generate a random, independent salt per hash and store it alongside the algorithm, version, and cost parameters.
+3. Measure latency, memory, and CPU under concurrent authentication requests; tune cost and resource limits to avoid overload.
+4. Enforce sensible password policies, blocking passwords known to be common or breached; encourage password managers and MFA.
+5. Protect login traffic with TLS; enforce rate limits, monitor anomalies, and never expose passwords in logs or error messages.
 
-### Khi phát hiện hệ thống đang lưu hash nhanh hoặc không salt
+### When a System Stores Fast or Unsalted Hashes
 
-Không thể tự đổi một bản ghi `SHA256(password)` thành Argon2id đúng chuẩn **nếu không biết mật khẩu gốc**. Cách nâng cấp thực tế là:
+A `SHA256(password)` record cannot be automatically converted into a proper Argon2id hash **without knowing the original password**. The practical upgrade path is:
 
-1. Hỗ trợ xác minh bản ghi cũ trong giai đoạn chuyển đổi được kiểm soát.
-2. Sau khi người dùng đăng nhập thành công với mật khẩu họ vừa nhập, tạo hash mới bằng thuật toán mạnh, salt ngẫu nhiên và cấu hình hiện hành.
-3. Cập nhật bản ghi có điều kiện để không vô tình ghi đè một lần đổi mật khẩu khác; bỏ đường xác minh cũ cho tài khoản đã nâng cấp.
-4. Với tài khoản không quay lại đăng nhập, sử dụng luồng đặt lại mật khẩu an toàn; đặt thời hạn ngừng hỗ trợ hash cũ theo chính sách.
+1. Support verifying legacy records during a controlled transition period.
+2. Once a user logs in successfully with the password they just entered, create a new hash using a strong algorithm, random salt, and current configuration.
+3. Update the record conditionally so you do not accidentally overwrite a concurrent password change; disable the legacy verification path for upgraded accounts.
+4. For accounts that do not return to log in, use a secure password reset flow; set a policy deadline to retire legacy hash support.
 
-Nếu nghi ngờ password hash đã bị lộ, đánh giá mức độ ảnh hưởng theo thuật toán, salt, chi phí và tuổi đời dữ liệu; thu hồi phiên khi phù hợp, yêu cầu đặt lại mật khẩu cho tài khoản chịu ảnh hưởng và chủ động xử lý nguy cơ dùng lại mật khẩu. **Không coi việc thêm salt vào cơ sở dữ liệu sau sự cố là đã vô hiệu hóa dữ liệu hash mà kẻ tấn công từng lấy được.**
+If password hashes are suspected to have been exposed, evaluate impact by algorithm, salt, cost, and data age; revoke sessions where appropriate, require password resets for affected accounts, and proactively address password reuse risk. **Never treat adding salts to the database after an incident as invalidating hashes an attacker has already taken.**
 
-Một số hệ thống bổ sung **pepper** — bí mật chung được quản lý bên ngoài cơ sở dữ liệu. Pepper có thể tăng khả năng chống dò khi chỉ lộ cơ sở dữ liệu, nhưng phức tạp trong triển khai và xoay vòng; nó không thay thế salt và thuật toán password hashing chuyên dụng.
+Some systems add a **pepper**—a shared secret managed outside the database. A pepper can increase resistance to guessing in a database-only breach, but adds complexity to deployment and rotation; it does not replace salts and dedicated password hashing algorithms.
 
-## 10. Những hiểu nhầm thường gặp
+## 10. Common Misconceptions
 
-**“Rainbow table là danh sách mọi mật khẩu và hash tương ứng.”** Không hẳn. Đó là mô tả của bảng tra cứu đầy đủ. Rainbow table dùng các chuỗi với hàm rút gọn theo cột và chỉ lưu một phần thông tin để tiết kiệm bộ nhớ.
+**"A rainbow table is a list of every password and its corresponding hash."** Not quite. That describes a full lookup table. A rainbow table uses chains with column-specific reduction functions and stores only partial endpoints to save memory.
 
-**“Hàm reduction đảo được SHA-256.”** Sai. Reduction chỉ biến một giá trị hash thành một ứng viên theo quy tắc đã định. Việc khớp chỉ được xác nhận bằng cách băm lại ứng viên.
+**"The reduction function inverts SHA-256."** False. Reduction merely turns a hash value into a candidate according to a defined rule. A match is only confirmed by re-hashing the candidate.
 
-**“Có salt thì không thể dò mật khẩu nữa.”** Sai. Salt công khai giúp chống tính trước và tái sử dụng kết quả; kẻ tấn công vẫn có thể đoán ngoại tuyến với salt của tài khoản đó.
+**"With a salt, passwords can no longer be guessed."** False. A public salt prevents precomputation and result reuse; an attacker can still guess offline using that account's salt.
 
-**“Bcrypt, Argon2id hoặc PBKDF2 chỉ cần dùng đúng tên thuật toán là đủ.”** Sai. Cấu hình chi phí, chất lượng thư viện, salt và quy trình nâng cấp đều ảnh hưởng đến khả năng bảo vệ.
+**"Using bcrypt, Argon2id, or PBKDF2 by name alone is enough."** False. Cost configuration, library quality, salts, and upgrade processes all affect protection.
 
-**“Giới hạn năm lần đăng nhập sai sẽ ngăn rainbow table.”** Sai trong kịch bản cơ sở dữ liệu đã bị sao chép. Hạn chế đăng nhập chỉ kiểm soát thử đoán trực tuyến.
+**"Limiting failed logins to five attempts stops rainbow tables."** False when the database has already been copied. Login limits only control online guessing.
 
-## 11. Câu hỏi tự kiểm tra
+## 11. Self-Check Questions
 
-1. **Tại sao hash không salt thuận lợi cho rainbow table?** Vì cùng một mật khẩu và cùng thuật toán tạo ra cùng hash, nên dữ liệu tính trước có thể tái sử dụng trên nhiều tài khoản.
-2. **Rainbow table lưu gì để giảm dung lượng?** Chủ yếu điểm đầu và điểm cuối các chuỗi hash–reduction, thay vì giữ tất cả cặp mật khẩu–hash.
-3. **Nếu salt nằm cùng bản ghi hash thì có vô dụng không?** Không. Salt không cần bí mật; nhiệm vụ của nó là làm cho các bản ghi dùng các phép biến đổi khác nhau và ngăn tái sử dụng bảng tính trước.
-4. **Một hệ thống dùng SHA-256 với salt 128 bit có an toàn trước mọi kiểu dò ngoại tuyến?** Không. Rainbow table khó tái sử dụng nhưng SHA-256 vẫn nhanh, nên dò từ điển theo từng salt vẫn có thể hiệu quả.
-5. **Tại sao cần cả salt và Argon2id?** Salt giảm lợi thế tính trước trên nhiều bản ghi; Argon2id tăng chi phí thử từng mật khẩu và có thể sử dụng đáng kể bộ nhớ.
-6. **Nếu hash cũ bị lộ, chỉ nâng cấp hash trong cơ sở dữ liệu là đủ chưa?** Chưa. Bản sao mà kẻ tấn công giữ vẫn có thể bị dò; cần đánh giá sự cố và có thể phải yêu cầu đặt lại mật khẩu.
+1. **Why do unsalted hashes favor rainbow tables?** Because the same password and algorithm yield the same hash, allowing precomputed data to be reused across many accounts.
+2. **What does a rainbow table store to reduce storage?** Primarily the starting and ending points of hash–reduction chains, rather than keeping every password–hash pair.
+3. **If the salt sits next to the hash record, is it useless?** No. Salts do not need to be secret; their job is to give records distinct transformations and block precomputed table reuse.
+4. **Is a system using SHA-256 with a 128-bit salt safe against all forms of offline guessing?** No. Rainbow tables are hard to reuse, but SHA-256 remains fast, so per-salt dictionary guessing can still be effective.
+5. **Why do we need both salt and Argon2id?** Salt diminishes precomputation advantages across many records; Argon2id increases the cost of guessing each password and can consume substantial memory.
+6. **If legacy hashes are exposed, is simply upgrading hashes in the database enough?** Not yet. The copy held by the attacker can still be guessed; the incident must be assessed and password resets may be required.
 
-**Ghi nhớ:** Rainbow table cho thấy cái giá của việc lưu password hash **nhanh, không salt hoặc dùng salt chung**. Phòng vệ đúng là salt ngẫu nhiên độc lập, thuật toán password hashing có chi phí thích hợp, mật khẩu khó đoán và quy trình vận hành an toàn, đặc biệt khi dữ liệu xác thực bị rò rỉ.
+**Remember:** Rainbow tables illustrate the cost of storing **fast, unsalted, or shared-salt password hashes**. Proper defense combines independent random salts, an appropriately costly password hashing algorithm, hard-to-guess passwords, and sound operational practices—especially when authentication data is breached.

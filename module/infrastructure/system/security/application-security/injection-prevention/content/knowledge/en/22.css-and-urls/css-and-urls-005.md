@@ -1,16 +1,16 @@
-# data scheme: Hiểu và kiểm soát `data:` URL trong CSS và các ngữ cảnh web
+# `data` Scheme: Understanding and Controlling `data:` URLs in CSS and Web Contexts
 
-## 1. Vì sao một URL có thể chứa ngay nội dung của tài nguyên?
+## 1. Why Can a URL Directly Contain Resource Content?
 
-Trong phần lớn giao diện web, thuộc tính `src` hoặc cú pháp CSS `url(...)` trỏ đến tài nguyên qua một địa chỉ như `https://cdn.example.com/icon.png`. Tuy nhiên, URL không nhất thiết trỏ đến một máy chủ. **`data:` scheme** cho phép biểu diễn **nội dung tài nguyên ngay bên trong URL**.
+In most web interfaces, the `src` attribute or CSS `url(...)` syntax points to a resource via an address like `https://cdn.example.com/icon.png`. However, a URL does not have to point to a server. The **`data:` scheme** lets a **resource's content be embedded directly inside the URL**.
 
-Ví dụ một ảnh PNG rất nhỏ có thể được biểu diễn theo dạng:
+For example, a tiny PNG image can be represented as:
 
 ```text
-data:image/png;base64,<chuỗi base64 của dữ liệu PNG>
+data:image/png;base64,<base64 string of PNG data>
 ```
 
-Khi được gán vào CSS:
+When placed in CSS:
 
 ```css
 .badge {
@@ -18,112 +18,112 @@ Khi được gán vào CSS:
 }
 ```
 
-trình duyệt có thể giải mã nội dung URL để tạo một tài nguyên ảnh cho thuộc tính `background-image`. Phần `iVBORw0KGgo...` chỉ là đoạn minh họa đã rút gọn, **không phải ảnh PNG hoàn chỉnh**.
+the browser can decode the URL content to create an image resource for the `background-image` property. The `iVBORw0KGgo...` portion is merely an abbreviated illustration, **not a complete PNG image**.
 
-Cơ chế này hữu ích cho icon nhỏ, hình ảnh được nhúng cố định trong CSS và một số tài nguyên độc lập. Nhưng nó cũng tạo ra một **ranh giới tin cậy khác thường**: một chuỗi được gọi là “URL” có thể mang **HTML, SVG, JavaScript, CSS, font hoặc dữ liệu nhị phân**, không chỉ một địa chỉ điều hướng.
+This mechanism is convenient for small icons, fixed CSS-embedded images, and self-contained assets. Yet it also creates an **unusual trust boundary**: a string called a "URL" can carry **HTML, SVG, JavaScript, CSS, fonts, or binary data**, not merely a navigation address.
 
-Nếu ứng dụng cho phép người dùng nhập tùy ý URL rồi đặt nó vào `href`, `src`, `iframe` hoặc CSS, câu hỏi không chỉ là **“URL được escape đúng chưa?”**, mà còn là **“scheme này chứa kiểu nội dung gì, và trình duyệt sẽ xử lý nó ở sink nào?”**
+If an application lets users input arbitrary URLs and places them into `href`, `src`, `iframe`, or CSS, the question is not only **"is the URL properly escaped?"**, but also **"what content type does this scheme carry, and in which sink will the browser process it?"**
 
-Bài thuộc chương **CSS và URL** của module `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION`. Module tìm hiểu injection khi dữ liệu không tin cậy bị diễn giải thành lệnh, truy vấn hoặc cú pháp thực thi trong SQL/NoSQL, OS command, LDAP, XPath, template, XSS và prompt injection, với các kỹ thuật tham số hóa, output encoding, kiểm thử và phòng vệ theo ngữ cảnh. Bài này tập trung vào **`data:` scheme**, đặc biệt khi nó được sử dụng trong **CSS `url(...)`**, và những hệ quả về XSS, HTML injection, tài nguyên, Content Security Policy (CSP) cùng thiết kế URL an toàn.
+This lesson belongs to the **CSS and URLs** chapter of the `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION` module. The module explores injection where untrusted data is interpreted as commands, queries, or executable syntax across SQL/NoSQL, OS commands, LDAP, XPath, templates, XSS, and prompt injection, using parameterization, output encoding, testing, and context-aware defense. This lesson focuses on the **`data:` scheme**, particularly in **CSS `url(...)`**, along with implications for XSS, HTML injection, resources, Content Security Policy (CSP), and safe URL design.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài, người đọc có thể:
+After this lesson, readers will be able to:
 
-1. Đọc đúng cấu trúc `data:` URL và phân biệt **media type**, `;base64`, dấu phẩy phân tách và payload.
-2. Giải thích vì sao **Base64 không phải mã hóa bảo mật**, và MIME type tự khai báo không chứng minh nội dung đáng tin.
-3. Phân biệt cách trình duyệt tiêu thụ `data:` trong CSS image, font, link, iframe, script và SVG.
-4. Giải thích vì sao **HTML escaping, CSS escaping, URL validation và CSP** có nhiệm vụ khác nhau.
-5. Thiết kế chính sách **từ chối `data:` theo mặc định**, chỉ mở cho trường hợp được định nghĩa rõ.
-6. Xây pipeline nhận ảnh phù hợp: xác thực dữ liệu, giới hạn byte/pixel, chuẩn hóa hoặc tái mã hóa và cấp URL/asset nội bộ.
-7. Viết unit/integration tests kiểm tra scheme, MIME, size, cấu trúc CSS/HTML, CSP và quyền truy cập.
+1. Read `data:` URL structure accurately and distinguish **media type**, `;base64`, the comma delimiter, and the payload.
+2. Explain why **Base64 is not security encryption**, and a self-declared MIME type does not prove content is trustworthy.
+3. Distinguish how browsers consume `data:` across CSS images, fonts, links, iframes, scripts, and SVGs.
+4. Explain why **HTML escaping, CSS escaping, URL validation, and CSP** have distinct responsibilities.
+5. Design a **deny `data:` by default** policy, opening it only for clearly defined cases.
+6. Build an appropriate image ingestion pipeline: validate data, enforce byte/pixel bounds, normalize or re-encode, and serve internal URLs/assets.
+7. Write unit/integration tests checking scheme, MIME, size, CSS/HTML structure, CSP, and access permissions.
 
-## 2. Cú pháp `data:` URL
+## 2. `data:` URL Syntax
 
-Dạng tổng quát thường được mô tả:
+The general syntax is typically written:
 
 ```text
 data:[<media-type>][;base64],<data>
 ```
 
-Các thành phần:
+Components:
 
-- `data:`: scheme cho biết đây là URL chứa dữ liệu.
-- `<media-type>`: kiểu nội dung theo cú pháp MIME, ví dụ `image/png`, `text/plain`, `text/html`.
-- `;base64`: marker tùy chọn cho biết phần data được mã hóa Base64.
-- `,`: dấu phân cách giữa metadata và payload; là một phần của cú pháp.
-- `<data>`: nội dung được biểu diễn dưới dạng phù hợp, có thể dùng percent-encoding hoặc Base64.
+- `data:`: scheme indicating a data-bearing URL.
+- `<media-type>`: MIME-syntax content type, e.g., `image/png`, `text/plain`, `text/html`.
+- `;base64`: optional marker indicating the data portion is Base64-encoded.
+- `,`: separator between metadata and payload; part of the syntax.
+- `<data>`: represented content, using percent-encoding or Base64 as appropriate.
 
-Ví dụ minh họa:
+Illustrative examples:
 
 ```text
 data:,Hello%20world
 data:text/plain,Hello%20world
 data:text/plain;charset=UTF-8,Ch%C3%A0o
-data:image/png;base64,<dữ liệu PNG Base64 đầy đủ>
+data:image/png;base64,<complete Base64 PNG data>
 data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%3E...
 ```
 
-Hai ví dụ cuối chỉ biểu thị cấu trúc, chưa phải payload hoàn chỉnh. Khi không khai báo media type, quy ước mặc định của `data:` là `text/plain;charset=US-ASCII`. Không nên dựa vào giá trị mặc định nếu ứng dụng đang xử lý ảnh hoặc nội dung nhạy cảm theo media type.
+The last two examples illustrate structure only, not complete payloads. When no media type is declared, the default convention for `data:` is `text/plain;charset=US-ASCII`. Do not rely on defaults if the application processes images or media-type-sensitive content.
 
-### 2.1. Base64 không phải encryption
+### 2.1. Base64 Is Not Encryption
 
-Base64 là **cách biểu diễn bytes bằng ký tự văn bản**, không phải thuật toán giữ bí mật. Bất kỳ người nào đọc được URL đều có thể giải mã phần data mà không cần khóa.
+Base64 is a **way to represent bytes as text characters**, not a secrecy algorithm. Anyone who can read the URL can decode the data portion without a key.
 
-Một URL như:
+A URL such as:
 
 ```text
 data:text/plain;base64,SGVsbG8=
 ```
 
-mang nội dung `Hello`. Việc nhìn thấy chuỗi Base64 khó đọc hơn văn bản gốc **không giúp bảo vệ secret, token hay dữ liệu khách hàng**.
+carries the content `Hello`. Seeing a Base64 string that looks harder to read than plaintext **does not protect secrets, tokens, or customer data**.
 
-Không đặt access token, credential, session secret hoặc hồ sơ riêng trong `data:` URL rồi coi nó an toàn vì đã Base64. Nếu URL được ghi vào HTML, CSS, log, analytics, snapshot hoặc email, **payload cũng có thể bị sao chép và giải mã**.
+Never put access tokens, credentials, session secrets, or private records inside a `data:` URL assuming Base64 makes it safe. If the URL is written into HTML, CSS, logs, analytics, snapshots, or emails, **the payload can be copied and decoded**.
 
-### 2.2. Media type không chứng minh nội dung đã được kiểm tra
+### 2.2. A Media Type Does Not Prove Content Was Verified
 
-Ví dụ chuỗi bắt đầu bằng:
+For instance, a string beginning with:
 
 ```text
 data:image/png;base64,...
 ```
 
-chỉ thể hiện **loại nội dung mà người tạo URL khai báo**. Nó không chứng minh payload thật sự là một ảnh PNG hợp lệ, không vượt kích thước hoặc không chứa dữ liệu sai cấu trúc.
+only reflects **the content type declared by the URL's creator**. It does not prove the payload is truly a valid PNG, within size bounds, or free of malformed structures.
 
-Tương tự, `data:image/svg+xml,...` không đồng nghĩa nội dung SVG đã được sanitize. **Kiểm tra định dạng phải dựa trên bytes được giải mã và một pipeline xử lý phù hợp**, không chỉ dựa vào prefix hoặc đuôi tệp.
+Likewise, `data:image/svg+xml,...` does not mean SVG content has been sanitized. **Format verification must inspect decoded bytes through a proper processing pipeline**, not just prefixes or file extensions.
 
-### 2.3. Percent-encoding khác Base64
+### 2.3. Percent-Encoding Differs from Base64
 
-Với payload văn bản, một số bytes/ký tự có thể được percent-encode, ví dụ dấu cách thường biểu diễn bằng `%20`. Với payload Base64, dấu `+`, `/` và `=` là những ký tự của bảng chữ cái Base64 chuẩn.
+For text payloads, bytes/characters may be percent-encoded—for example, spaces as `%20`. For Base64 payloads, `+`, `/`, and `=` belong to the standard Base64 alphabet.
 
-Không được áp dụng quy tắc query string kiểu `application/x-www-form-urlencoded` một cách tùy tiện cho toàn bộ payload Base64. Trong query form, `+` có thể được diễn giải thành dấu cách; trong chuỗi Base64 chuẩn, `+` lại là dữ liệu có nghĩa. **Parser được dùng phải phù hợp chính xác với thành phần và ngữ cảnh URL**.
+Never indiscriminately apply `application/x-www-form-urlencoded` query rules to a Base64 payload. In form queries, `+` can mean space; in standard Base64, `+` is meaningful data. **The parser used must match the exact URL component and context.**
 
-Khi tạo `data:` URL, nên dùng **serializer hoặc hàm tạo theo định dạng cố định** thay vì ghép dữ liệu thô từ nhiều nguồn không tin cậy.
+When generating `data:` URLs, use a **serializer or fixed-format builder** rather than concatenating raw data from untrusted sources.
 
-## 3. Cùng một `data:` URL có thể khác rủi ro theo sink
+## 3. The Same `data:` URL Carries Different Risks Depending on Sink
 
-Một URL không tự “thực thi” hoặc “không thực thi”. Ý nghĩa thực tế phụ thuộc **cách trình duyệt hoặc ứng dụng sử dụng URL**.
+A URL does not inherently "execute" or "not execute." Practical impact depends on **how the browser or application consumes the URL**.
 
-| Sink / cách sử dụng | Vai trò của `data:` | Câu hỏi an toàn |
+| Sink / usage | Role of `data:` | Security questions |
 | --- | --- | --- |
-| CSS `background-image: url(...)` | Dữ liệu được tải như ảnh nền | Có kiểm soát loại ảnh, CSS parser, size và CSP? |
-| HTML `img[src]` | Tài nguyên được xử lý trong image context | Nội dung có đúng là ảnh hợp lệ và nguồn được phép? |
-| CSS `@font-face src: url(...)` | Dữ liệu font được đưa vào font parser | Có cần font từ user không; đã giới hạn dữ liệu? |
-| CSS `@import url(...)` | Tải stylesheet theo khả năng của browser | Có cho user điều khiển CSS source không? |
-| HTML `a[href]` | Đích điều hướng khi người dùng kích hoạt link | Có cho phép scheme/data document này không? |
-| HTML `iframe[src]` | Nạp một document vào frame | Nội dung có thể là HTML/script và chịu policy nào? |
-| HTML `script[src]` | Tải nội dung như script nếu được phép | Không để user quyết định code source |
-| HTML `object[data]` / `embed[src]` | Nhúng tài nguyên theo ngữ nghĩa riêng | Có được CSP chặn và sandbox hóa thích hợp? |
-| JavaScript `fetch(...)` | Dữ liệu URL được API xử lý theo semantics fetch | Có giới hạn protocol, type, size và cách dùng kết quả? |
-| Server-side fetch | Backend tiêu thụ URL | Chính sách URL, tài nguyên và network khác browser |
+| CSS `background-image: url(...)` | Data loaded as a background image | Are image type, CSS parser, size, and CSP controlled? |
+| HTML `img[src]` | Resource processed in image context | Is content a genuine valid image from an allowed source? |
+| CSS `@font-face src: url(...)` | Font data passed to font parser | Are user fonts needed; are data limits enforced? |
+| CSS `@import url(...)` | Loads stylesheet per browser capability | Should users control CSS source at all? |
+| HTML `a[href]` | Navigation target on link activation | Should this scheme/data document be permitted? |
+| HTML `iframe[src]` | Loads a document into a frame | Can content be HTML/script, and what policy applies? |
+| HTML `script[src]` | Loads content as script if allowed | Never let users choose code sources |
+| HTML `object[data]` / `embed[src]` | Embeds resource with specific semantics | Blocked by CSP and properly sandboxed? |
+| JavaScript `fetch(...)` | Data URL processed by fetch semantics | Are protocol, type, size, and result usage restricted? |
+| Server-side fetch | Backend consumes URL | URL, resource, and network policies differ from browsers |
 
-**Không có quy tắc “`data:` lúc nào cũng gây XSS” hoặc “`data:` lúc nào cũng là ảnh vô hại”.** Cần xác định **media type, consumer, quyền, chính sách trình duyệt và đường sử dụng tiếp theo**.
+**There is no rule saying "`data:` always causes XSS" or "`data:` is always a harmless image."** Determine **media type, consumer, permissions, browser policy, and subsequent usage**.
 
-Đặc biệt, một SVG được tải dưới dạng ảnh bằng `<img>` thường chịu **image-document restrictions** và không thực thi script như khi SVG được mở/nạp dưới dạng document hoạt động. Không vì vậy mà cho phép cùng dữ liệu SVG tùy ý trong iframe, object hoặc navigation. Độ an toàn phải được xác minh theo **sink thực tế**.
+Specifically, an SVG loaded as an image via `<img>` generally faces **image-document restrictions** and does not execute scripts as when opened/loaded as an active document. Do not extrapolate from that to allow arbitrary SVG bytes in iframes, objects, or navigation. Safety must be verified per **actual sink**.
 
-## 4. Cách xuất hiện trong CSS `url(...)`
+## 4. How `data:` Appears in CSS `url(...)`
 
-CSS hỗ trợ các giá trị URL cho nhiều thuộc tính. Ví dụ với icon PNG cố định:
+CSS supports URL values on many properties. Example with a fixed PNG icon:
 
 ```css
 .small-icon {
@@ -134,28 +134,28 @@ CSS hỗ trợ các giá trị URL cho nhiều thuộc tính. Ví dụ với ico
 }
 ```
 
-Trong biểu thức này có **hai ngôn ngữ**:
+Two **languages** are involved in this expression:
 
-1. CSS parser hiểu `background-image` và cú pháp `url(...)`.
-2. URL parser / resource loader tiêu thụ URL có scheme `data:` để lấy ảnh.
+1. The CSS parser reads `background-image` and `url(...)` syntax.
+2. The URL parser / resource loader consumes the `data:` URL to obtain the image.
 
-Nếu CSS được viết vào HTML `style="..."`, còn có **HTML attribute parser** ở ngoài. Khi một biến từ HTTP đi qua các lớp này, một encoder của URL không tự bảo vệ lớp CSS hoặc HTML.
+If CSS is placed in an HTML `style="..."` attribute, an **HTML attribute parser** wraps it on the outside. When an HTTP variable traverses these layers, a URL encoder does not automatically protect the CSS or HTML layers.
 
-### 4.1. Mẫu sai: ghép raw URL thành CSS source
+### 4.1. Bad Pattern: Concatenating Raw URLs into CSS Source
 
 ```javascript
-// KHÔNG AN TOÀN khi rawBackground đến từ request hoặc CMS.
+// UNSAFE when rawBackground comes from a request or CMS.
 const cssText =
   ".banner { background-image: url(" + rawBackground + "); }";
 
 styleElement.textContent = cssText;
 ```
 
-Dữ liệu đang được nối **trực tiếp vào nguồn CSS**. Nếu đầu vào chứa ký tự có nghĩa đối với CSS grammar, cấu trúc `url(...)` và các khai báo CSS khác có thể bị thay đổi. Ngay cả khi không làm vỡ cú pháp, người dùng vẫn có thể chọn một URL hoặc loại tài nguyên ngoài chính sách.
+Data is concatenated **directly into CSS source**. If input contains characters significant to CSS grammar, `url(...)` structure and subsequent CSS declarations can be altered. Even without breaking syntax, users can still choose out-of-policy URLs or resource types.
 
-**Cách sửa tốt nhất:** đừng cho người dùng chọn nguồn CSS; cho họ chọn **asset ID hoặc mã giao diện** được server ánh xạ tới CSS/URL cố định.
+**Best fix:** do not let users pick CSS sources; let them select an **asset ID or theme key** mapped server-side to fixed CSS/URLs.
 
-### 4.2. Mẫu tốt: class và asset được định nghĩa trước
+### 4.2. Good Pattern: Predefined Classes and Assets
 
 ```css
 .banner--plain {
@@ -189,115 +189,115 @@ function applyBannerTheme(element, rawTheme) {
 }
 ```
 
-Người dùng chỉ được chọn từ khóa `plain`, `brand` hoặc `neutral`. Họ **không có quyền tạo CSS source hoặc chọn toàn bộ URL**. Khi đủ cho nghiệp vụ, đây là phương án đơn giản và dễ kiểm thử nhất.
+Users can only pick `plain`, `brand`, or `neutral`. They have **no power to author CSS source or pick arbitrary URLs**. When sufficient for business requirements, this is the simplest and most testable design.
 
-### 4.3. Khi bắt buộc dùng ảnh `data:` động
+### 4.3. When Dynamic `data:` Images Are Unavoidable
 
-Nếu một chức năng thật sự cần ảnh nhúng `data:`, hãy kiểm soát nó **trước khi chạm CSS parser**. Ví dụ chỉ chấp nhận một `data:image/png;base64,...` đã được backend tạo sau khi decode/kiểm tra/tái mã hóa ảnh.
+If a feature genuinely requires embedded `data:` images, control them **before they touch the CSS parser**. For instance, accept only a `data:image/png;base64,...` produced by the backend after decoding/validating/re-encoding the image.
 
 ```javascript
 function setTrustedPngBackground(element, approvedDataUrl) {
-  // approvedDataUrl phải đến từ đường cấp asset đáng tin
-  // hoặc đã đi qua validator đầy đủ theo chính sách.
+  // approvedDataUrl must come from a trusted asset path
+  // or have passed a complete policy validator.
   element.style.backgroundImage =
     'url("' + approvedDataUrl + '")';
 }
 ```
 
-**Đoạn trên không phải sanitizer.** Nó chỉ minh họa cách gán CSS property. Nếu `approvedDataUrl` do user quyết định, dữ liệu vẫn có thể ảnh hưởng CSS grammar và URL semantics. Cần một **contract đầu vào chặt**: chỉ PNG Base64 canonical do pipeline đáng tin tạo, không có dấu nháy/backslash/semicolon tùy ý, đã giới hạn kích thước và được kiểm tra bytes.
+**This snippet is not a sanitizer.** It only shows setting the CSS property. If `approvedDataUrl` is user-controlled, data can still affect CSS grammar and URL semantics. A **strict input contract** is required: only canonical Base64 PNG produced by a trusted pipeline, no arbitrary quotes/backslashes/semicolons, size-bounded, and byte-verified.
 
-Một đường an toàn hơn nữa là **không cần CSS URL động**: server lưu ảnh thành asset và cho client dùng một HTTPS URL đã được cấp quyền.
+An even safer approach removes **dynamic CSS URLs altogether**: the server stores the image as an asset and gives the client an authorized HTTPS URL.
 
-## 5. Phân biệt CSS escaping, URL encoding và HTML escaping
+## 5. Distinguishing CSS Escaping, URL Encoding, and HTML Escaping
 
-Xét một style attribute:
+Consider a style attribute:
 
 ```html
 <div style="background-image: url('DATA_URL_HERE')"></div>
 ```
 
-Nếu `DATA_URL_HERE` chưa tin cậy, có nhiều cấp parsing:
+If `DATA_URL_HERE` is untrusted, multiple parsing layers apply:
 
 ```mermaid
 flowchart TD
-    A["Nguồn dữ liệu: URL hoặc ảnh tải lên"] --> B["Validate scheme, MIME, bytes, size và quyền"]
-    B --> C["URL serializer: tạo URL đúng cấu trúc"]
-    C --> D{"Sử dụng như thế nào?"}
-    D -->|"CSS source"| E["Giá trị theo grammar CSS và cú pháp url()"]
+    A["Data source: URL or uploaded image"] --> B["Validate scheme, MIME, bytes, size, and permissions"]
+    B --> C["URL serializer: produce well-formed URL"]
+    C --> D{"How is it used?"}
+    D -->|"CSS source"| E["Value conforms to CSS grammar and url() syntax"]
     D -->|"HTML style attribute"| F["CSS grammar + HTML attribute escaping"]
     D -->|"DOM style property"| G["CSSOM property setter"]
     E --> H["CSS parser"]
     F --> H
     G --> H
     H --> I["URL/resource loader"]
-    I --> J["Image/font/document parser theo sink"]
+    I --> J["Image/font/document parser per sink"]
 ```
 
-Các quy tắc quan trọng:
+Key rules:
 
-- **URL percent-encoding** bảo vệ các thành phần URL, không tự quote/escape CSS `url(...)`.
-- **HTML escaping** bảo vệ khi đưa một chuỗi vào **HTML source**, không làm URL có scheme nguy hiểm trở thành được phép.
-- **CSS escaping** phải phù hợp **CSS string/identifier/URL syntax**; không dùng chung một bộ escape HTML cho CSS.
-- `CSS.escape()` là API phục vụ escape **CSS identifier** (chẳng hạn khi xây selector), **không phải** bộ sanitize URL hay biểu thức CSS `url(...)`.
-- Gán `element.style.backgroundImage` tránh việc tự dựng toàn bộ chuỗi HTML, nhưng **giá trị vẫn được CSS parser xử lý**.
-- Nếu chỉ cần một ảnh được quản lý, **dùng URL asset cố định** hoặc class allowlist an toàn và dễ hiểu hơn việc tự viết nhiều lớp escaping.
+- **URL percent-encoding** protects URL components; it does not quote/escape CSS `url(...)`.
+- **HTML escaping** protects putting strings into **HTML source**; it does not make dangerous URL schemes safe.
+- **CSS escaping** must match **CSS string/identifier/URL syntax**; never reuse an HTML escaper for CSS.
+- `CSS.escape()` escapes **CSS identifiers** (e.g., when building selectors), **not** URLs or CSS `url(...)` expressions.
+- Assigning `element.style.backgroundImage` avoids building an entire HTML string, yet **the value is still processed by the CSS parser**.
+- If only managed images are needed, **fixed asset URLs** or class allowlists are safer and clearer than stacking escaping layers.
 
-### Bảng so sánh
+### Comparison Table
 
-| Dữ liệu | Vị trí đích | Biện pháp chính |
+| Data | Target location | Primary control |
 | --- | --- | --- |
-| Tên theme `brand` | Chọn CSS class | Exact-match allowlist |
-| Mã ảnh `IMG-42` | Chọn asset trong kho | Tra ID, kiểm tra quyền, trả URL cố định |
-| Giá trị query trong HTTPS URL | Query component | URLSearchParams/urlencode |
-| Cả URL ảnh do người dùng gửi | `img[src]` hoặc CSS image URL | Scheme/host/type policy và xử lý asset |
-| `data:image/png` do backend tạo | CSS `url(...)` | Bytes/type/size validation trước khi dựng CSS |
-| Chuỗi CSS chưa tin | `style` attribute | Tránh CSS source; nếu buộc cần parser/sanitizer đúng CSS |
-| Nội dung HTML chưa tin | HTML document | HTML sanitizer hoặc xuất như text, không phải URL encoder |
-| Link do người dùng gửi | `a[href]` | Parse scheme/origin, dùng DOM hoặc HTML attribute escape |
+| Theme name `brand` | Selecting a CSS class | Exact-match allowlist |
+| Image ID `IMG-42` | Selecting a stored asset | Look up ID, check permissions, return fixed URL |
+| Query value in HTTPS URL | Query component | `URLSearchParams`/urlencode |
+| Entire user-submitted image URL | `img[src]` or CSS image URL | Scheme/host/type policy and asset handling |
+| Backend-generated `data:image/png` | CSS `url(...)` | Bytes/type/size validation before building CSS |
+| Untrusted CSS string | `style` attribute | Avoid CSS source; if required, proper CSS parser/sanitizer |
+| Untrusted HTML content | HTML document | HTML sanitizer or render as text, not URL encoder |
+| User-submitted link | `a[href]` | Parse scheme/origin, use DOM or HTML attribute escaping |
 
-## 6. Các loại `data:` khác nhau về tính chủ động
+## 6. How `data:` Content Types Differ in Active Behavior
 
 ### 6.1. `data:image/png`, `data:image/jpeg`, `data:image/webp`
 
-Các định dạng ảnh raster là trường hợp thường thấy cho icon nhúng, nhưng vẫn cần:
-- Kiểm tra đúng media type.
-- Xác nhận bytes giải mã là ảnh hợp lệ, không chỉ tin MIME.
-- Giới hạn kích thước bytes, kích thước pixel và tài nguyên xử lý ảnh.
-- Không cho phép nguồn từ người dùng trở thành CSS source.
-- Dùng trình xử lý ảnh/decoder được cập nhật; cân nhắc tái mã hóa ảnh trước khi lưu/phát.
-- Kiểm soát nơi đầu ra được sử dụng: `img[src]`, CSS background, nội dung tải xuống.
+Raster image formats are the typical case for embedded icons, yet still require:
+- Verifying exact media type.
+- Confirming decoded bytes are valid images rather than trusting the MIME label.
+- Limiting byte count, pixel dimensions, and image-processing resources.
+- Preventing user input from becoming raw CSS source.
+- Using updated image processors/decoders; considering re-encoding images before storage/serving.
+- Controlling where output is used: `img[src]`, CSS backgrounds, downloads.
 
-**Ảnh không có JavaScript source** không có nghĩa decoder không thể có lỗi hoặc không thể gây DoS nếu input quá lớn. Đây là những bề mặt riêng so với XSS.
+**An image without JavaScript source** does not mean decoders cannot have bugs or suffer DoS on oversized inputs. These are distinct surfaces from XSS.
 
 ### 6.2. `data:image/svg+xml`
 
-SVG là định dạng ảnh dựa trên XML có khả năng biểu diễn cấu trúc phức tạp. Nó có thể được xử lý dưới nhiều chế độ:
+SVG is an XML-based image format capable of representing complex structures. It can be processed in multiple modes:
 
-- **SVG trong image context** (như `img[src]` hoặc CSS image) thường chịu những hạn chế khiến script và một số tương tác bị vô hiệu.
-- **SVG dưới dạng document hoạt động** (ví dụ được điều hướng hoặc nhúng theo cách cung cấp document context) có những khả năng và chính sách khác, phụ thuộc browser và chế độ nạp.
-- SVG còn có thể chứa liên kết, reference, CSS hoặc nội dung gây chi phí xử lý; các hạn chế cụ thể phải được kiểm tra trên nền tảng mục tiêu.
+- **SVG in an image context** (such as `img[src]` or CSS images) typically faces restrictions disabling scripts and certain interactions.
+- **SVG as an active document** (such as when navigated to or embedded in a way providing a document context) has different capabilities and policies depending on browser and load mode.
+- SVG can also contain links, references, CSS, or expensive structures; specific restrictions must be tested on target platforms.
 
-Đừng kết luận “SVG luôn thực thi script” khi làm `background-image`; cũng đừng kết luận “SVG luôn an toàn” rồi dùng lại cùng bytes ở iframe hoặc object. **Ranh giới là ngữ cảnh render**.
+Do not conclude "SVG always executes script" in `background-image`; nor conclude "SVG is always safe" and reuse the same bytes in an iframe or object. **The boundary is the rendering context.**
 
-Nếu nhu cầu chỉ là avatar/logo do user upload, hướng đơn giản là **không chấp nhận SVG tùy ý**; chỉ chấp nhận raster đã được decode và tái mã hóa trong pipeline phù hợp. Nếu sản phẩm thực sự cần SVG, hãy có **sanitizer chuyên dụng, chính sách upload/origin/CSP và kiểm thử browser**; không chỉ lọc chuỗi `<script>`.
+If the need is simply user-uploaded avatars/logos, the simplest path is **rejecting arbitrary SVGs** and accepting only raster images decoded and re-encoded in a controlled pipeline. If the product truly requires SVG, apply a **dedicated sanitizer, upload/origin/CSP policies, and browser testing**—never merely filter `<script>` strings.
 
 ### 6.3. `data:text/html`
 
-Một `data:text/html,...` mang nội dung HTML. Khi được xử lý như **document**, HTML parser có thể tạo DOM và những hoạt động khác tùy browser, CSP, sandbox và chính sách điều hướng.
+A `data:text/html,...` URL carries HTML content. When handled as a **document**, the HTML parser can construct a DOM and perform other actions depending on browser, CSP, sandboxing, and navigation policies.
 
-Không đặt URL kiểu này vào một link/iframe từ user rồi kỳ vọng **HTML escaping của thuộc tính** ngăn mọi rủi ro. Nội dung HTML bên trong `data:` không được chuyển thành văn bản vô hại chỉ vì nó đi qua một URL.
+Never put such a URL from a user into a link/iframe expecting **HTML attribute escaping** to stop risks. HTML inside `data:` does not become harmless text merely because it rode inside a URL.
 
-Các trình duyệt hiện đại có thể **hạn chế điều hướng top-level tới `data:` URL** trong nhiều trường hợp. Đây là cơ chế bảo vệ bổ sung, **không phải lý do để cho phép tùy ý `data:text/html`** ở các sink khác hoặc giả định mọi browser/webview có chính sách giống nhau.
+Modern browsers often **restrict top-level navigation to `data:` URLs**. That is an extra safeguard, **not a reason to allow arbitrary `data:text/html`** in other sinks or assume every browser/webview shares the same policy.
 
-### 6.4. `data:text/javascript` và script resource
+### 6.4. `data:text/javascript` and Script Resources
 
-Nếu một `data:` URL chứa JavaScript được gắn vào sink **tải script**, hậu quả phụ thuộc vào việc browser có chấp nhận resource như script hay không, MIME checking và CSP.
+If a `data:` URL containing JavaScript is attached to a **script-loading** sink, consequences depend on whether the browser accepts the resource as script, MIME checking, and CSP.
 
-**Không bao giờ cấp quyền cho người dùng cấu hình `script[src]` hoặc module source bằng `data:` URL tự do.** Đó là quyền chọn mã chạy trong browser, chứ không phải chỉ quyền chọn ảnh.
+**Never grant users control over `script[src]` or module sources with arbitrary `data:` URLs.** That grants code execution in the browser, not merely image selection.
 
-### 6.5. `data:font/...` và tài nguyên khác
+### 6.5. `data:font/...` and Other Resources
 
-Font có thể được nhúng qua CSS `@font-face`:
+Fonts can be embedded via CSS `@font-face`:
 
 ```css
 @font-face {
@@ -306,89 +306,89 @@ Font có thể được nhúng qua CSS `@font-face`:
 }
 ```
 
-Đây là ví dụ cú pháp rút gọn. Font thường không mang HTML script, nhưng font parser vẫn phải xử lý dữ liệu nhị phân và có thể chịu chi phí bộ nhớ/CPU. Nếu cho người dùng upload font, phải kiểm tra định dạng, giới hạn tài nguyên, bản quyền và nguồn phân phối theo nghiệp vụ. **CSP `font-src` riêng** có thể áp dụng.
+This is an abbreviated syntax example. Fonts normally do not carry HTML scripts, yet font parsers still process binary data and incur memory/CPU cost. If users can upload fonts, verify format, resource limits, licensing, and distribution sources per business policy. A dedicated **CSP `font-src`** may apply.
 
-Không mở toàn bộ `data:` ở mọi resource sink chỉ vì một tính năng cần font icon nhúng.
+Do not open `data:` across all resource sinks just because one feature embeds an icon font.
 
-## 7. Tại sao `data:` không phải một “trusted origin”?
+## 7. Why Is `data:` Not a "Trusted Origin"?
 
-Với URL mạng, ứng dụng có thể kiểm soát đích bằng `https://cdn.example.com` hoặc một origin được allowlist. `data:` không có host tương đương để so sánh. Nó mang dữ liệu nội tuyến.
+With network URLs, applications can restrict destinations via `https://cdn.example.com` or an allowlisted origin. `data:` has no comparable host to match; it carries inline data.
 
-Trong mô hình trình duyệt hiện đại, **document được điều hướng tới `data:` URL thường được cấp một unique opaque origin** thay vì thừa hưởng origin của trang tạo URL. Đây là cơ chế cách ly quan trọng, nhưng nó **không phải giấy phép bỏ qua kiểm tra dữ liệu**:
+In the modern browser model, **a document navigated to a `data:` URL typically receives a unique opaque origin** instead of inheriting the creating page's origin. This is an important isolation boundary, yet **not a license to skip data checks**:
 
-- Không lấy giá trị `origin` kiểu `"null"` làm bằng chứng một document đáng tin.
-- Không dùng `data:` để né authorization hoặc đưa secret cho một frame.
-- Không suy rằng sandbox/CSP của document cha tự động giải quyết mọi loại nhúng.
-- Không coi một `data:` URL là đường dẫn nội bộ thuộc app origin để cấp quyền truy cập API.
+- Never treat an `origin` like `"null"` as proof a document is trusted.
+- Never use `data:` to bypass authorization or hand secrets to a frame.
+- Never assume the parent document's sandbox/CSP automatically resolves every embedding risk.
+- Never treat a `data:` URL as an internal app-origin path granting API access.
 
-Trong các API dùng `postMessage`, việc kiểm tra `event.origin` và `event.source` phải được thiết kế riêng cho các frame có opaque origin. **Không cho phép mọi message có origin `"null"` thực hiện thao tác nhạy cảm**.
+In `postMessage` APIs, `event.origin` and `event.source` checks must be designed explicitly for opaque-origin frames. **Never allow arbitrary messages with origin `"null"` to perform sensitive operations.**
 
-## 8. Content Security Policy: cấp quyền `data:` theo đúng loại tài nguyên
+## 8. Content Security Policy: Granting `data:` Per Resource Type
 
-**Content Security Policy (CSP)** cung cấp các directives để hạn chế loại tài nguyên mà browser được tải hoặc thực thi. Một scheme source `data:` có thể được liệt kê trong một directive phù hợp.
+**Content Security Policy (CSP)** provides directives restricting which resources the browser may load or execute. The `data:` scheme source can be listed in a specific directive.
 
-Ví dụ chính sách minh họa cho website cần hiển thị một số ảnh PNG nhúng và ảnh từ chính origin:
+Illustrative policy for a site displaying certain embedded PNGs alongside same-origin images:
 
 ```http
 Content-Security-Policy: default-src 'self'; img-src 'self' data:; script-src 'self'; style-src 'self'; font-src 'self'; object-src 'none'; frame-src 'none'; base-uri 'self'
 ```
 
-Giải thích:
+Explanation:
 
-- `img-src 'self' data:`: cho phép ảnh từ origin và `data:` ở **image resource sink** chịu directive này.
-- `script-src 'self'`: không chủ động cho `data:` trong danh sách nguồn script.
-- `style-src 'self'`: không chủ động cho data stylesheet source; chính sách về inline style còn phụ thuộc chi tiết `style-src-elem`/`style-src-attr` và browser.
-- `font-src 'self'`: không cho dữ liệu font `data:` theo chính sách minh họa.
-- `object-src 'none'` và `frame-src 'none'`: hạn chế các đường nhúng không cần thiết.
-- `base-uri 'self'`: giới hạn tác động của base URL động.
+- `img-src 'self' data:`: permits images from same-origin and `data:` at **image resource sinks** governed by this directive.
+- `script-src 'self'`: does not actively permit `data:` in script sources.
+- `style-src 'self'`: does not actively permit data stylesheet sources; inline style policies depend further on `style-src-elem`/`style-src-attr` details and browser behavior.
+- `font-src 'self'`: disallows `data:` font data under this illustrative policy.
+- `object-src 'none'` and `frame-src 'none'`: restrict unnecessary embedding paths.
+- `base-uri 'self'`: limits dynamic base URL impact.
 
-**Đây là một chính sách mẫu, không phải cấu hình CSP copy-paste phù hợp cho mọi website.** Nó có thể chặn stylesheet/script/iframe hợp lệ của ứng dụng; phải điều chỉnh theo nhu cầu và test thực tế.
+**This is a sample policy, not a copy-paste CSP configuration suitable for every website.** It may block legitimate app stylesheets/scripts/iframes; tailor to real needs and test thoroughly.
 
-### 8.1. `img-src data:` không có nghĩa `script-src data:`
+### 8.1. `img-src data:` Does Not Mean `script-src data:`
 
-Một nhầm lẫn là cho phép ảnh nhúng rồi tưởng rằng browser cho phép cùng URL ở script context. CSP có **các directive theo loại tài nguyên**.
+A misconception is allowing embedded images and assuming the browser allows the same URL in script contexts. CSP enforces **per-resource-type directives**.
 
-Ngược lại, cấu hình quá rộng:
+Conversely, an overly broad configuration:
 
 ```http
 Content-Security-Policy: default-src * data:; script-src * data: 'unsafe-inline'
 ```
 
-không phải hướng phòng vệ phù hợp cho một ứng dụng muốn chống XSS. Việc mở `data:` và inline script ở context thực thi mã tạo bề mặt nguy hiểm hơn rất nhiều. Cú pháp và hiệu lực thực tế còn phụ thuộc chính sách đầy đủ cùng browser, nhưng **nguyên tắc là không cấp scheme ở nơi không cần**.
+is not an appropriate defense for an app defending against XSS. Opening `data:` and inline script in code-execution contexts creates a far more dangerous surface. Actual syntax and enforcement depend on the full policy and browser, yet the **principle is never granting schemes where unneeded**.
 
-### 8.2. CSP không phải URL sanitizer
+### 8.2. CSP Is Not a URL Sanitizer
 
-Ngay cả khi CSP chặn một số tài nguyên `data:`, ứng dụng vẫn cần:
-- Không đưa dữ liệu user vào raw HTML/CSS source.
-- Validate URL scheme/host/type theo sink.
-- Kiểm soát quyền tài nguyên và dữ liệu được phép xuất.
-- Giới hạn kích thước/chi phí xử lý.
-- Test ở browser/webview mục tiêu.
-- Không dựa vào CSP làm bằng chứng duy nhất khi nội dung đi qua email renderer, PDF renderer hoặc những consumer không thực thi CSP giống browser.
+Even when CSP blocks certain `data:` resources, the application still must:
+- Keep user data out of raw HTML/CSS source.
+- Validate URL scheme/host/type per sink.
+- Enforce resource permissions and allowed outputs.
+- Bound sizes and processing costs.
+- Test on target browsers/webviews.
+- Never rely solely on CSP when content goes through email renderers, PDF renderers, or consumers not enforcing CSP like browsers.
 
-CSP có thể giúp giảm tác động **khi một ranh giới khác thất bại**. Nó không tự biết sản phẩm có cho một user dùng avatar của tenant khác hay không.
+CSP helps limit impact **when another boundary fails**. It does not know whether a user is authorized to use another tenant's avatar.
 
-### 8.3. Cho phép `data:` chỉ ở `img-src` vẫn là một quyết định chính sách rộng
+### 8.3. Allowing `data:` Only in `img-src` Remains a Broad Policy Choice
 
-`img-src data:` cho phép **các ảnh inline thuộc sink đó**, không tự phân biệt “PNG do server tạo” với “image data URL do người dùng dán vào”. Nếu tính năng chỉ cần hai icon cố định, tốt hơn dùng file asset `/assets/icon.png` và **không cần `data:` trong `img-src`**.
+`img-src data:` permits **inline images in that sink**, without distinguishing "server-generated PNG" from "user-pasted image data URL." If a feature only needs two fixed icons, storing `/assets/icon.png` files avoids **needing `data:` in `img-src` at all**.
 
-Nếu có yêu cầu hiệu năng/nhúng ảnh, hãy giới hạn đầu vào ở **application layer** và không xem CSP như trình xác thực MIME hoặc kích thước ảnh.
+When inline images are required for performance, enforce input constraints at the **application layer** and never treat CSP as a MIME or image-dimension validator.
 
-## 9. Thiết kế chính sách URL theo loại trường
+## 9. Designing URL Policies by Field Type
 
-Cùng là string “URL”, nhưng nghiệp vụ có thể cần những quy tắc khác nhau.
+Even when fields are all "URL strings," business rules differ.
 
-### 9.1. Link website cá nhân
+### 9.1. Personal Website Link
 
-Người dùng được phép cung cấp website công khai:
+Users may provide a public website:
 
 ```text
-Hợp đồng: HTTPS URL với host phù hợp chính sách.
-Dùng ở: a[href].
-Không cần: data:, javascript:, file:, blob:.
+Contract: HTTPS URL with policy-compliant host.
+Used in: a[href].
+Not needed: data:, javascript:, file:, blob:.
 ```
 
-Ví dụ validator JavaScript:
+JavaScript validator example:
 
 ```javascript
 function parsePublicWebsite(raw) {
@@ -410,70 +410,70 @@ function parsePublicWebsite(raw) {
 }
 ```
 
-Nếu sản phẩm cần host allowlist, thêm so sánh `hostname`/`origin` sau parse. Mẫu trên chỉ hạn chế scheme và userinfo; nó **không xác nhận mọi HTTPS site là đáng tin** hoặc loại bỏ redirect/phishing.
+If the product needs a host allowlist, compare `hostname`/`origin` after parsing. The snippet above restricts only scheme and userinfo; it **does not certify every HTTPS site as trustworthy** or eliminate redirects/phishing.
 
-### 9.2. Avatar hoặc ảnh sản phẩm
+### 9.2. Avatars or Product Images
 
-Người dùng có thể upload ảnh, nhưng **không nhất thiết được đưa một URL bất kỳ vào CSS**. Hợp đồng phù hợp hơn:
+Users may upload images without **needing to place arbitrary URLs into CSS**. A better contract:
 
 ```text
-Input: mã asset / upload bytes
-Server: xác thực owner, định dạng, size, pixel
-Storage: cấp asset ID nội bộ
-Output: URL HTTPS do server/CDN quản lý
-Dùng ở: img[src] hoặc background-image
+Input: asset ID / uploaded bytes
+Server: verify owner, format, size, pixels
+Storage: issue internal asset ID
+Output: server/CDN-managed HTTPS URL
+Used in: img[src] or background-image
 ```
 
-Nếu UX cho phép paste `data:` URL, hãy xem nó như **một container chứa bytes chưa tin**, decode rồi đưa qua đúng pipeline ảnh upload. Không đơn giản lưu nguyên URL và phát lại trong HTML/CSS.
+If UX allows pasting a `data:` URL, treat it as an **untrusted byte container**: decode and pass it through the exact image-upload pipeline. Never store the raw URL and echo it back into HTML/CSS.
 
-### 9.3. Icon tĩnh của ứng dụng
+### 9.3. Static Application Icons
 
-Nếu icon là asset do developer tạo và được build vào CSS, `data:image/png` có thể hợp lý. Tập nguồn ở đây đã được kiểm soát trong quy trình triển khai; **không có người dùng tác động vào URL**.
+If an icon is a developer-provided asset bundled into CSS during builds, `data:image/png` may be reasonable. The source set is controlled in deployment; **no user influences the URL**.
 
-Ngay cả vậy, cần cân nhắc CSP, kích thước CSS/HTML, cache và chi phí parse. Icon dùng nhiều lần có thể hiệu quả và dễ bảo trì hơn khi được lưu thành file riêng trên CDN.
+Even then, evaluate CSP, CSS/HTML size, caching, and parse overhead. Reused icons may be faster and easier to maintain as separate CDN files.
 
-### 9.4. URL chuyển hướng
+### 9.4. Redirect URLs
 
-Một URL `data:` không nên được đưa vào trường `next` hoặc `returnUrl` chỉ vì parser `URL` chấp nhận nó. Redirect cần chính sách **same-origin, path allowlist** hoặc một đích ngoài đã được duyệt.
+A `data:` URL must never enter `next` or `returnUrl` simply because the `URL` parser accepts it. Redirects require **same-origin, path allowlist**, or approved external destinations.
 
-**URL parser parse được không đồng nghĩa destination được phép.**
+**A URL parser accepting a string does not authorize the destination.**
 
-## 10. Hạn chế rủi ro bằng cách dùng asset ID, không dùng raw data URL
+## 10. Reducing Risk with Asset IDs Instead of Raw Data URLs
 
-Một pipeline an toàn hơn cho avatar:
+A safer pipeline for avatars:
 
 ```mermaid
 flowchart TD
-    A["User upload bytes hoặc ảnh từ form"] --> B["Kiểm tra auth và quyền upload"]
-    B --> C["Giới hạn request byte và số file"]
-    C --> D["Decode bằng thư viện ảnh đáng tin, có quota"]
-    D --> E{"Định dạng/kích thước/pixel hợp lệ?"}
-    E -->|"Không"| F["Từ chối"]
-    E -->|"Có"| G["Chuẩn hóa và tái mã hóa thành PNG/WebP"]
-    G --> H["Lưu với storage key do server tạo"]
-    H --> I["Cấp asset ID + ACL"]
-    I --> J["Trả HTTPS asset URL theo chính sách"]
-    J --> K["Gán img.src hoặc CSS class/property"]
+    A["User uploads bytes or form image"] --> B["Verify auth and upload permission"]
+    B --> C["Enforce request byte and file-count limits"]
+    C --> D["Decode with trusted image library under quota"]
+    D --> E{"Valid format/dimensions/pixels?"}
+    E -->|"No"| F["Reject"]
+    E -->|"Yes"| G["Normalize and re-encode as PNG/WebP"]
+    G --> H["Store under server-generated storage key"]
+    H --> I["Issue asset ID + ACL"]
+    I --> J["Return HTTPS asset URL per policy"]
+    J --> K["Assign img.src or CSS class/property"]
 ```
 
-Ưu điểm:
+Advantages:
 
-- Không đưa nội dung tùy ý vào CSS source.
-- Tách tên gốc/metadata của upload khỏi đường dẫn và URL phục vụ.
-- Có chỗ kiểm tra **MIME thật, byte size, pixel count, metadata và lỗi decoder**.
-- Có thể dùng **origin/CDN riêng** cho nội dung upload để giảm tác động nếu file bị xử lý sai.
-- Có thể thu hồi/xóa asset, kiểm tra owner và kiểm soát cache.
-- Có thể chặn hoàn toàn `data:` ở URL do client cung cấp mà vẫn hỗ trợ upload ảnh.
+- Keeps arbitrary content out of CSS source.
+- Decouples original upload filenames/metadata from storage paths and serving URLs.
+- Provides a clear place to verify **true MIME, byte size, pixel count, metadata, and decoder errors**.
+- Enables serving uploads from a **separate origin/CDN** to reduce impact if a file is mishandled.
+- Enables revoking/deleting assets, verifying ownership, and controlling caching.
+- Allows blocking `data:` completely in client-supplied URLs while still supporting image uploads.
 
-### 10.1. Quyền truy cập và dữ liệu riêng tư
+### 10.1. Access Control and Private Data
 
-Ảnh người dùng không mặc nhiên public. Nếu ảnh chứa nội dung riêng hoặc nằm trong kho tài liệu nội bộ, server phải kiểm tra principal/tenant/ACL khi cấp và tải URL. Với signed URL, token có thể là **bearer capability** cần scope, thời hạn và kênh phân phối phù hợp.
+User images are not inherently public. If an image contains private content or belongs to an internal document store, the server must verify principal/tenant/ACL when issuing and serving the URL. With signed URLs, tokens act as **bearer capabilities** needing appropriate scope, TTL, and delivery channels.
 
-**Một asset URL đã encode đúng không thay thế authorization.** Cũng không nên nhúng nội dung riêng vào `data:` URL trong HTML nếu không muốn người nhận HTML có thể đọc toàn bộ dữ liệu ảnh.
+**A properly encoded asset URL does not replace authorization.** Nor should private content be embedded as `data:` URLs inside HTML unless every recipient of that HTML is authorized to read the entire image.
 
-## 11. Python: tạo `data:image/png` từ PNG đáng tin
+## 11. Python: Generating `data:image/png` from a Trusted PNG
 
-Nếu thực sự cần nhúng một **asset tĩnh do ứng dụng kiểm soát**, có thể dựng URL từ bytes thay vì ghép dữ liệu người dùng:
+When genuinely needing to embed a **static app-controlled asset**, build the URL from bytes rather than concatenating user data:
 
 ```python
 import base64
@@ -483,8 +483,8 @@ MAX_ICON_BYTES = 16 * 1024
 PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
 
 def trusted_png_to_data_url(asset_path: Path) -> str:
-    # asset_path phải được chọn từ một allowlist assets thuộc deployment,
-    # không phải đường dẫn do HTTP request tự tạo.
+    # asset_path must be picked from a deployment asset allowlist,
+    # never a path constructed from an HTTP request.
     payload = asset_path.read_bytes()
 
     if not payload.startswith(PNG_MAGIC):
@@ -496,11 +496,11 @@ def trusted_png_to_data_url(asset_path: Path) -> str:
     return "data:image/png;base64," + encoded
 ```
 
-Đoạn ví dụ **chỉ dành cho file PNG đáng tin do deployment quản lý**. Kiểm tra magic bytes **không chứng minh** một upload không tin cậy là PNG an toàn hoặc file có kích thước pixel phù hợp. Nếu bytes đến từ user, phải decode/validate/re-encode bằng một pipeline ảnh được kiểm soát như mục tiếp theo.
+This example applies **only to trusted deployment-managed PNG files**. Magic-byte checks **do not prove** an untrusted upload is a safe PNG or has bounded pixel dimensions. For user-supplied bytes, decode/validate/re-encode through a controlled image pipeline as shown next.
 
-### 11.1. Trường hợp input là upload không tin cậy
+### 11.1. Handling Untrusted Uploads
 
-Một hướng xử lý bằng Python và Pillow (thư viện ngoài) có thể:
+One approach using Python and Pillow (external library):
 
 ```python
 from io import BytesIO
@@ -525,7 +525,7 @@ def reencode_upload_as_png(raw: object) -> bytes:
             if width < 1 or height < 1 or width * height > MAX_PIXELS:
                 raise ValueError("Image dimensions exceed budget")
 
-            # Decode ảnh; chỉ giữ pixel và loại metadata không cần.
+            # Decode image; keep only pixels and strip unneeded metadata.
             converted = image.convert("RGBA")
             out = BytesIO()
             converted.save(out, format="PNG")
@@ -538,34 +538,34 @@ def reencode_upload_as_png(raw: object) -> bytes:
     return png_bytes
 ```
 
-Sau khi tái mã hóa, ứng dụng có thể **lưu `png_bytes` thành asset** và trả một URL nội bộ. Nếu tuyệt đối cần `data:` URL, ứng dụng có thể gọi `base64.b64encode(png_bytes)` và tự tạo **prefix `data:image/png;base64,` cố định**.
+After re-encoding, the application can **save `png_bytes` as an asset** and return an internal URL. If a `data:` URL is strictly necessary, call `base64.b64encode(png_bytes)` and prepend the **fixed `data:image/png;base64,` prefix**.
 
-**Giới hạn quan trọng:** đây là đoạn minh họa, không phải một dịch vụ xử lý ảnh hoàn chỉnh. Cần đặt timeout, memory/CPU quota, số frame, concurrency, khả năng có ảnh nhiều frame/animation, giới hạn metadata/decoder và cập nhật thư viện. Pillow có cơ chế cảnh báo decompression bomb theo ngưỡng pixel, nhưng không thay thế kiểm tra tài nguyên ở tầng runner. Production có thể cần xử lý lỗi ảnh rút gọn, quản lý color mode, policy EXIF/ICC, kiểm tra pixel trước/sau decode và cô lập image decoder.
+**Important limitations:** this is an illustration, not a complete image-processing service. Enforce timeouts, memory/CPU quotas, frame-count/animated-image checks, metadata/decoder bounds, and library updates. Pillow warns on decompression bombs by pixel threshold, yet does not replace runner-level resource limits. Production may need handling for truncated images, color modes, EXIF/ICC policies, pre/post-decode pixel checks, and isolated image decoders.
 
-### 11.2. Tại sao không nên chỉ kiểm tra prefix?
+### 11.2. Why Not Check Only the Prefix?
 
-Mẫu dễ sai:
+Error-prone pattern:
 
 ```python
 def looks_safe(raw_url: str) -> bool:
     return raw_url.startswith("data:image/png;base64,")
 ```
 
-Một input có prefix trên vẫn có thể chứa:
-- Payload Base64 sai định dạng.
-- Bytes không phải PNG hoặc PNG lỗi.
-- Dữ liệu cực lớn gây chi phí decode/parse.
-- Hình ảnh có pixel count cao bất thường.
-- Nội dung khiến bước chuyển mã/metadata xử lý ngoài mong đợi.
-- Chuỗi không phù hợp khi được nối vào CSS source.
+An input with that prefix can still carry:
+- Malformed Base64 payloads.
+- Non-PNG bytes or corrupted PNGs.
+- Oversized data causing decode/parse overhead.
+- Images with abnormally high pixel counts.
+- Content causing unexpected transcoding/metadata behavior.
+- Strings unsuitable for concatenation into CSS source.
 
-**Prefix chỉ kiểm tra một phần khai báo**, không thay thế xác nhận dữ liệu/chi phí và không cho quyền sử dụng URL ở mọi sink.
+**A prefix validates only part of a declaration**, not the bytes/cost, and grants no permission to use the URL across arbitrary sinks.
 
-## 12. JavaScript/Node.js: khi cần parse `data:` URL từ bên ngoài
+## 12. JavaScript/Node.js: When Parsing External `data:` URLs
 
-Nếu một API thực sự nhận một **`data:image/png;base64,...`** từ client, hãy coi nó như **một container bytes chưa tin cậy**, không như một link đã được cấp phép.
+If an API genuinely accepts a **`data:image/png;base64,...`** from a client, treat it as an **untrusted byte container**, not an authorized link.
 
-Ví dụ một validator bước đầu trong Node.js:
+Initial Node.js validator example:
 
 ```javascript
 const PNG_SIGNATURE = Buffer.from([
@@ -582,7 +582,7 @@ function parseCandidatePngDataUrl(value) {
     throw new TypeError("Data URL too long");
   }
 
-  // Chính sách CỐ TÌNH hẹp: chỉ nhận PNG + Base64 canonical.
+  // INTENTIONALLY narrow policy: accept only PNG + canonical Base64.
   const match = /^data:image\/png;base64,([A-Za-z0-9+/]+={0,2})$/.exec(value);
   if (!match) {
     throw new TypeError("Unsupported data URL syntax");
@@ -608,42 +608,42 @@ function parseCandidatePngDataUrl(value) {
 }
 ```
 
-Đây chỉ là **bước lọc định dạng bề ngoài, kích thước và signature PNG**. Nó **không xác minh ảnh PNG hoàn chỉnh hoặc khả năng decode an toàn**; bytes phải đi tiếp tới pipeline decode/re-encode đáng tin cậy và có quota. Không trả lại nguyên URL client đã gửi để đặt ngay vào CSS hoặc HTML.
+This is only **superficial format, size, and PNG-signature screening**. It **does not verify a complete PNG or safe decoding**; bytes must proceed to a trusted, quota-bounded decode/re-encode pipeline. Never echo the client-submitted URL directly back into CSS or HTML.
 
-Một số điểm thiết kế:
+Design points:
 
-- Regex cố ý yêu cầu **chính xác `data:image/png;base64,...`**, không nhận tham số MIME tùy ý.
-- Dùng size limit **trước và sau** khi decode.
-- Round-trip Base64 giúp từ chối dạng không canonical mà `Buffer.from` có thể xử lý khá rộng.
-- Kiểm tra signature chỉ là sàng lọc; **không là chữ ký số hoặc bằng chứng file an toàn**.
-- Một URL parse được bằng `new URL(value)` không phải bằng chứng MIME/bytes đáng tin.
-- Sau khi kiểm tra, tốt hơn chuyển thành **storage asset** và cấp ID; không xem client-supplied data URL là kết quả cuối.
+- The regex intentionally requires **exact `data:image/png;base64,...`**, rejecting arbitrary MIME parameters.
+- Size limits apply **before and after** decoding.
+- Base64 round-tripping rejects non-canonical forms that `Buffer.from` would otherwise tolerate.
+- Signature checking is screening only—**not a digital signature or proof of file safety**.
+- Passing `new URL(value)` does not prove MIME/bytes are trustworthy.
+- After validation, convert into a **storage asset** and issue an ID; do not treat client-supplied data URLs as the final artifact.
 
-### 12.1. Không dùng `new URL` như một sanitizer
+### 12.1. Do Not Use `new URL` as a Sanitizer
 
 ```javascript
 const u = new URL("data:text/html,Hello");
 console.log(u.protocol); // "data:"
 ```
 
-`new URL` phân tích cú pháp URL; nó **không đánh giá nội dung an toàn hay không**. Nếu logic chỉ kiểm tra “parser không throw”, `data:text/html` vẫn có thể được chấp nhận dù nghiệp vụ chỉ muốn một HTTPS image URL.
+`new URL` parses URL syntax; it **does not judge whether content is safe**. If logic checks only "the parser didn't throw," `data:text/html` slips through even when business rules expected an HTTPS image URL.
 
-Ngược lại, nếu chỉ cho upload ảnh bằng bytes, không cần chấp nhận URL đầu vào ở mọi trường hợp; thiết kế API theo **blob/file upload** có thể rõ ràng hơn.
+Conversely, if uploading images as bytes suffices, avoid accepting URLs altogether; a **blob/file upload** API design is often clearer.
 
-## 13. Browser DOM: đặt ảnh an toàn mà không dựng HTML/CSS source từ user
+## 13. Browser DOM: Setting Images Safely Without Building User HTML/CSS Source
 
-Ví dụ sản phẩm trả một URL ảnh HTTPS do server tạo:
+Example where the product returns a server-generated HTTPS image URL:
 
 ```javascript
 const img = document.createElement("img");
-img.alt = "Ảnh sản phẩm";
+img.alt = "Product image";
 img.src = "/assets/products/IMG-42.webp";
 document.querySelector("#product").appendChild(img);
 ```
 
-Cách này không cần HTML string concatenation.
+This avoids HTML string concatenation.
 
-Nếu ảnh nền là một trong các asset cố định:
+If background images come from a fixed asset set:
 
 ```javascript
 const imageByTheme = new Map([
@@ -664,192 +664,192 @@ function applyBackground(element, rawTheme) {
 }
 ```
 
-Ở đây mọi URL đều là **hằng số trong code**, không có URL/CSS fragment của client. Nếu cần nhận URL từ backend, phải kiểm tra provenance và định dạng; nếu cần nhận URL từ người dùng, dùng chính sách theo sink như mục 9.
+Here all URLs are **constants in code**, with no client URL/CSS fragments. If URLs come from the backend, verify provenance and format; if from users, enforce per-sink policies as in section 9.
 
-**DOM API không tự chặn scheme nguy hiểm.** Gán `img.src` hoặc `element.style.backgroundImage` bằng chuỗi chưa được xác minh không biến chuỗi ấy thành dữ liệu an toàn. DOM API chỉ giúp tránh một số lỗi **HTML source concatenation**.
+**DOM APIs do not automatically block dangerous schemes.** Assigning unverified strings to `img.src` or `element.style.backgroundImage` does not make them safe. DOM APIs merely avoid certain **HTML source concatenation** bugs.
 
-## 14. HTML attribute `style` và sự nhập nhằng của nhiều parser
+## 14. HTML `style` Attribute and Multi-Parser Ambiguity
 
-Một trang server-rendered có thể có:
+A server-rendered page might contain:
 
 ```html
 <div style="background-image: url('data:image/png;base64,...')">
-  Nội dung
+  Content
 </div>
 ```
 
-Nếu code lắp một chuỗi `style="..."` từ giá trị chưa tin cậy, phải đối mặt đồng thời với:
+If code builds a `style="..."` string from untrusted values, it simultaneously faces:
 - HTML attribute quoting/escaping.
 - CSS declaration syntax.
 - CSS `url(...)` syntax.
 - URL/data scheme semantics.
-- Resource parser của ảnh/font/stylesheet.
+- Image/font/stylesheet resource parsers.
 
-**Không có một hàm `htmlEscape` chung giải quyết đủ năm lớp**. Với dữ liệu do người dùng điều khiển, ưu tiên để template chỉ render **class name allowlist** hoặc asset URL do server tạo; không cho user cung cấp raw CSS.
+**No single generic `htmlEscape` handles all five layers.** For user-controlled data, prefer rendering **allowlisted class names** or server-generated asset URLs in templates; never accept raw CSS from users.
 
-Ví dụ với template Jinja2:
+Jinja2 template example:
 
 ```jinja2
-{# class_name chỉ được chọn từ mapping trong code server. #}
-<div class="{{ class_name }}">Nội dung</div>
+{# class_name is chosen only from a mapping in server code. #}
+<div class="{{ class_name }}">Content</div>
 ```
 
-Một class name được autoescape đúng vẫn không đủ nếu server cho raw input lựa chọn nhiều class tùy ý hoặc đưa CSS giá trị tự do. **Allowlist nghiệp vụ** giúp loại bỏ nhu cầu escape CSS grammar.
+Properly autoescaping a class name is still insufficient if the server lets raw input pick arbitrary classes or inject free-form CSS values. **Business allowlists** eliminate the need to escape CSS grammar.
 
-### 14.1. Vì sao `CSS.escape` không phù hợp cho raw URL?
+### 14.1. Why `CSS.escape` Is Unsuitable for Raw URLs
 
-`CSS.escape` giúp xây một **CSS identifier** an toàn (ví dụ tên class/ID trong selector). Nó không parse `data:`, không xác minh MIME, không giới hạn size, và không bảo đảm URL được đặt an toàn trong CSS `url(...)`.
+`CSS.escape` helps build safe **CSS identifiers** (such as class/ID names in selectors). It does not parse `data:`, verify MIME types, bound sizes, or guarantee a URL is safely placed inside CSS `url(...)`.
 
-Không dùng nó làm phương án thay thế cho:
-- Asset ID allowlist.
-- CSS property contract.
-- URL scheme/type policy.
-- Image decode/re-encode pipeline.
-- CSP theo loại tài nguyên.
+Do not use it as a substitute for:
+- Asset ID allowlists.
+- CSS property contracts.
+- URL scheme/type policies.
+- Image decode/re-encode pipelines.
+- Resource-type CSP.
 
-## 15. Khi CSS chứa URL tới mạng ngoài
+## 15. When CSS Contains External Network URLs
 
-Không phải mọi CSS URL đều là `data:`. Nếu attacker được phép sửa **toàn bộ CSS**, họ có thể tìm cách yêu cầu trình duyệt tải những tài nguyên ngoài qua `url(...)`, `@import` hoặc những vị trí hỗ trợ resource fetching.
+Not all CSS URLs are `data:`. If an attacker can edit **full CSS**, they may attempt to make the browser fetch external resources via `url(...)`, `@import`, or other resource-fetching constructs.
 
-Rủi ro có thể gồm:
-- Tải tài nguyên ngoài chính sách, ảnh hưởng riêng tư.
-- Tracking người xem qua các request.
-- Gây nhiều request/ảnh hưởng hiệu năng.
-- Trong một số cấu hình, lạm dụng selectors và resource loading để suy đoán dữ liệu có sẵn trong trang.
+Risks can include:
+- Loading out-of-policy resources, impacting privacy.
+- Tracking viewers via requests.
+- Generating excessive requests/performance degradation.
+- In certain setups, abusing selectors and resource loading to infer page state/data.
 
-**Điểm quan trọng:** cho phép người dùng chọn một `data:image/png` đã được kiểm tra **khác** cho phép họ viết **toàn bộ CSS source**. Việc đánh giá nguy cơ phải đúng với quyền mà user thực sự có.
+**Key distinction:** letting users pick a validated `data:image/png` **differs** from letting them write **entire CSS source**. Risk assessment must reflect the exact capabilities granted.
 
-`data:` không tự thực hiện network fetch tới một origin ngoài cho payload chính, nhưng **nội dung/consumer hoặc những URL khác trong CSS** có thể có ngữ nghĩa riêng. Đừng dùng “không có network URL ở prefix” làm chứng minh tuyệt đối rằng mọi thứ trong chuỗi CSS/HTML đều an toàn.
+`data:` does not issue a network fetch to an external origin for its main payload, yet **content/consumers or other URLs in CSS** carry their own semantics. Never treat "no network URL at the prefix" as absolute proof that everything in a CSS/HTML string is safe.
 
-## 16. Sự khác nhau giữa `data:`, `blob:` và HTTPS asset URL
+## 16. Differences Between `data:`, `blob:`, and HTTPS Asset URLs
 
-| Loại URL | Nguồn dữ liệu | Ưu điểm | Điều cần kiểm soát |
+| URL type | Data source | Advantages | What must be controlled |
 | --- | --- | --- | --- |
-| `data:` | Payload chứa ngay trong URL | Tự chứa, tiện cho asset rất nhỏ | MIME, payload, size, sink, CSP |
-| `blob:` | Blob/object URL do môi trường tạo | Dùng cho dữ liệu nhị phân trong phiên | Quyền tạo, loại blob, vòng đời và revoke |
-| HTTPS asset URL | File/resource trên server/CDN | Caching/ACL/revocation, dễ phân phối | Auth/ACL, host/origin policy, upload processing |
-| HTTPS third-party URL | Tài nguyên ở máy chủ ngoài | Không cần lưu dữ liệu nội bộ | Destination policy, privacy, redirect, content trust |
+| `data:` | Payload embedded directly in URL | Self-contained, handy for very small assets | MIME, payload, size, sink, CSP |
+| `blob:` | Runtime-created Blob/object URL | Good for in-session binary data | Creation authority, blob type, lifecycle and revocation |
+| HTTPS asset URL | File/resource on server/CDN | Caching/ACL/revocation, easy distribution | Auth/ACL, host/origin policy, upload processing |
+| Third-party HTTPS URL | Resource on external server | No internal storage needed | Destination policy, privacy, redirects, content trust |
 
-**`blob:` không phải `data:`**, và cũng không phải scheme mặc định đáng tin. Một Blob có thể chứa HTML/SVG hoặc file nhị phân; rủi ro phụ thuộc sink, quyền tạo blob và origin semantics. Nếu nhu cầu là preview ảnh local, việc dùng `URL.createObjectURL(blob)` có thể phù hợp, nhưng phải kiểm tra loại file, giới hạn resource và gọi `URL.revokeObjectURL` khi không cần.
+**`blob:` is not `data:`**, nor is it trusted by default. A Blob can hold HTML/SVG or binary files; risk depends on sink, blob creation rights, and origin semantics. For local image previews, `URL.createObjectURL(blob)` can be appropriate when file type, resource limits, and `URL.revokeObjectURL` cleanup are enforced.
 
-Với asset được sử dụng nhiều lần, một file HTTPS thường dễ cache, audit và thu hồi hơn một `data:` URL nhúng lặp trong CSS/HTML. Không mặc định “inline luôn nhanh hơn”.
+For frequently reused assets, an HTTPS file is typically easier to cache, audit, and revoke than repeating inline `data:` URLs across CSS/HTML. Never assume "inline is always faster."
 
-## 17. Tác động hiệu năng và giới hạn tài nguyên
+## 17. Performance Impact and Resource Limits
 
-Một `data:` URL rất lớn có thể:
-- Tăng kích thước HTML/CSS và thời gian truyền tải.
-- Tăng chi phí parse, decode và cấp phát bộ nhớ.
-- Gây duplication khi nhiều trang hoặc thành phần sử dụng lại cùng payload.
-- Giảm hiệu quả cache độc lập so với asset URL.
-- Tạo output/log/trace lớn bất thường nếu ứng dụng ghi nguyên URL.
-- Tăng nguy cơ decoder bị quá tải khi kích thước pixel lớn hơn nhiều so với byte nén.
+A very large `data:` URL can:
+- Bloat HTML/CSS size and transfer time.
+- Increase parse, decode, and memory allocation cost.
+- Cause duplication across pages or components reusing the same payload.
+- Reduce independent caching efficiency compared to asset URLs.
+- Generate oversized logs/traces if raw URLs are recorded.
+- Overload decoders when pixel dimensions vastly exceed compressed bytes.
 
-Cần phân biệt:
+Distinguish:
 
-- **Giới hạn kích thước URL theo ký tự/byte.**
-- **Giới hạn bytes giải mã.**
-- **Giới hạn dimensions và tổng pixels.**
-- **Giới hạn thời gian CPU, RAM, số job và output.**
-- **Giới hạn số lượng tài nguyên nhúng trên một trang.**
+- **URL length limits in characters/bytes.**
+- **Decoded byte limits.**
+- **Dimension and total pixel limits.**
+- **CPU, RAM, job count, and output budgets.**
+- **Limits on embedded resources per page.**
 
-Base64 thường có độ dài lớn hơn dữ liệu bytes gốc, vì thế cân nhắc kích thước payload trước khi quyết định inline. Không dùng một ngưỡng size quá lớn với mục tiêu “cho phép mọi data URL” nếu nghiệp vụ chỉ cần icon vài kilobyte.
+Base64 expands size beyond the raw bytes, so weigh payload size before inlining. Never set huge size thresholds just to "allow all data URLs" when the business only needs small icons of a few kilobytes.
 
-### 17.1. Decode ở đâu?
+### 17.1. Where to Decode?
 
-Không nên đẩy toàn bộ việc xác minh sang browser nếu dữ liệu được upload rồi hiển thị cho nhiều người khác. Việc server kiểm tra/tái mã hóa giúp người nhận không cần trực tiếp xử lý mọi loại dữ liệu tùy ý mà attacker cung cấp. Tuy nhiên, image processing trên server cũng có bề mặt parser/DoS; cần bảo vệ bằng quota, cập nhật thư viện và cách ly phù hợp.
+Do not push all verification onto the browser when data is uploaded and shown to other users. Server-side verification/re-encoding avoids forcing recipients to parse arbitrary attacker-crafted bytes. Nevertheless, server-side image processing also exposes parser/DoS surfaces and needs quotas, updated libraries, and proper isolation.
 
-### 17.2. Log không nên chứa toàn bộ data URL
+### 17.2. Logs Must Not Contain Full Data URLs
 
-Một chuỗi `data:` có thể rất dài và chứa dữ liệu riêng tư. Thay vì log raw URL:
+A `data:` string can be huge and carry private data. Instead of logging raw URLs:
 
 ```text
-bad:  background_url=data:image/png;base64,<hàng trăm KB dữ liệu>
+bad:  background_url=data:image/png;base64,<hundreds of KB of data>
 good: asset_id=IMG-42, mime=image/png, bytes=12345, status=accepted
 ```
 
-Với log bảo mật, ghi metadata đủ điều tra nhưng không làm lộ ảnh riêng hoặc tạo log-amplification. Không ghi full payload vào telemetry/tracing hay exception message.
+For security logs, record enough metadata for investigation without leaking private images or causing log amplification. Never log full payloads in telemetry, tracing, or exception messages.
 
-## 18. Canonicalization: cùng nội dung có thể có nhiều biểu diễn
+## 18. Canonicalization: Same Content Can Have Multiple Representations
 
-Những đầu vào khác nhau có thể giải mã ra cùng dữ liệu hoặc được parser hiểu theo những quy tắc tương tự:
+Different inputs can decode to the same data or be parsed under similar rules:
 
-- Scheme thường **không phân biệt chữ hoa/chữ thường** theo URL semantics, nhưng ứng dụng có thể cố ý chỉ nhận một dạng canonical.
-- Media type và tham số có quy tắc so sánh riêng; không dùng kiểm tra chuỗi hời hợt để xác minh định dạng.
-- Payload có thể dùng percent-encoding hoặc Base64.
-- Base64 có các cách trình bày với/không padding trong một số parser; validator phải xác định **dạng được chấp nhận**.
-- HTML entity parsing, CSS string parsing và URL decoding có thể xảy ra ở **nhiều lớp**.
-- Một chuỗi được kiểm tra trước khi decode có thể đổi nghĩa sau lần decode tiếp theo.
+- Schemes are typically **case-insensitive** per URL semantics, though an app may intentionally accept only one canonical form.
+- Media types and parameters have their own comparison rules; never verify formats via naive string checks.
+- Payloads can use percent-encoding or Base64.
+- Some parsers accept Base64 with or without padding; validators must define **accepted forms**.
+- HTML entity parsing, CSS string parsing, and URL decoding can occur across **multiple layers**.
+- A string validated before decoding can change meaning after a subsequent decode.
 
-**Không áp dụng “decode đến khi hết ký tự percent”** rồi xem là chuẩn hóa an toàn. Hãy xác định rõ một parser chịu trách nhiệm cho mỗi lớp, validate trên dữ liệu đã decode đúng hợp đồng, và sử dụng **kết quả đã kiểm tra** chứ không quay lại chuỗi raw.
+**Do not "decode until no `%` remains"** and assume it is safe normalization. Designate one parser per layer, validate post-decode data per contract, and pass the **validated output** forward instead of reverting to the raw string.
 
-### 18.1. Anti-pattern prefix-based policy
+### 18.1. Anti-Pattern: Prefix-Based Policy
 
 ```javascript
-// KHÔNG AN TOÀN: mọi data URL có prefix hợp dạng đều được tin.
+// UNSAFE: trusts any data URL with a matching prefix.
 function isImage(raw) {
   return raw.startsWith("data:image/");
 }
 ```
 
-Hàm trên:
-- Có thể chấp nhận nhiều image subtypes mà ứng dụng không muốn.
-- Không giới hạn payload hoặc xác minh bytes.
-- Không xác minh ảnh có thực sự decode được.
-- Không xác minh URL thích hợp khi đưa vào CSS source.
-- Không kiểm soát việc tái sử dụng cùng URL trong iframe/link/document.
+This function:
+- Can accept unwanted image subtypes.
+- Imposes no payload bounds or byte verification.
+- Does not verify the image actually decodes.
+- Does not verify the URL is safe for CSS source concatenation.
+- Does not govern reusing the same URL in iframes, links, or documents.
 
-**Allowlist phải mô tả chính sách thực**, ví dụ PNG/JPEG/WebP đã đi qua image processing và được phục vụ bằng asset HTTPS, không chỉ chứa chuỗi `image/`.
+**Allowlists must express real policy**, such as PNG/JPEG/WebP processed through the image pipeline and served as HTTPS assets—not merely containing `image/`.
 
-## 19. CSS data URL và HTML XSS: không nên trộn hai vấn đề
+## 19. CSS Data URLs and HTML XSS: Do Not Conflate the Two
 
-Cần phân biệt các lỗi:
+Distinguish these flaws:
 
-| Tình huống | Loại vấn đề chính | Phòng vệ |
+| Situation | Primary issue class | Defense |
 | --- | --- | --- |
-| User đưa raw string vào `style="..."` | CSS/HTML injection | Không nối source; class/asset allowlist |
-| User cung cấp `data:text/html` cho iframe | HTML document injection | Không cho data HTML tùy ý; frame policy/sandbox |
-| User cung cấp `data:text/javascript` cho script | Script loading/injection | Không cho user chọn script source; CSP |
-| User cung cấp SVG ngoài cho CSS background | Image/XML parsing + sink semantics | Policy SVG/decoder, kiểm tra browser |
-| User đưa URL HTTPS ngoài vào CSS | Resource loading/tracking | Origin/host policy, CSP |
-| User nhúng ảnh dung lượng rất lớn | Availability/DoS | Size/pixel/CPU quota |
-| User dùng URL ảnh của tenant khác | Authorization | ACL/owner kiểm tra server |
-| Data URL chứa secret được hiển thị | Information disclosure | Không đưa secret vào output |
-| User đưa dữ liệu HTML vào `innerHTML` | DOM XSS | `textContent`/DOM APIs hoặc sanitizer |
-| Server fetch URL do user nhập | SSRF nếu đến đích không phép | Network/DNS/IP/redirect policy |
+| User puts raw string in `style="..."` | CSS/HTML injection | Avoid source concatenation; class/asset allowlists |
+| User supplies `data:text/html` for iframe | HTML document injection | Disallow arbitrary data HTML; frame policy/sandbox |
+| User supplies `data:text/javascript` for script | Script loading/injection | Never let users pick script sources; CSP |
+| User supplies external SVG for CSS background | Image/XML parsing + sink semantics | SVG/decoder policy, browser testing |
+| User puts external HTTPS URL in CSS | Resource loading/tracking | Origin/host policy, CSP |
+| User embeds huge image | Availability/DoS | Size/pixel/CPU quotas |
+| User references another tenant's image URL | Authorization | Server-side ACL/ownership check |
+| Data URL with secrets is rendered | Information disclosure | Never place secrets in output |
+| User passes HTML into `innerHTML` | DOM XSS | `textContent`/DOM APIs or sanitizer |
+| Server fetches user-supplied URL | SSRF if hitting unauthorized targets | Network/DNS/IP/redirect policy |
 
-Kỹ thuật **URL encoding** giải quyết một kiểu ranh giới cú pháp, **CSP** giải quyết một tập resource policy, **authorization** giải quyết quyền truy cập và **image processing** giải quyết cấu trúc bytes. Không một trong số đó thay thế tất cả những lớp còn lại.
+**URL encoding** solves one syntax boundary, **CSP** enforces a set of resource policies, **authorization** governs access rights, and **image processing** validates byte structures. None replaces all the others.
 
-## 20. Kiểm thử: chứng minh `data:` chỉ được sử dụng ở đúng context
+## 20. Testing: Proving `data:` Is Used Only in the Right Context
 
-### 20.1. Ma trận thử nghiệm
+### 20.1. Test Matrix
 
-| Đầu vào/tình huống | Đích hoặc ranh giới | Kết quả mong đợi |
+| Input/scenario | Target or boundary | Expected result |
 | --- | --- | --- |
-| PNG Base64 do build pipeline tạo | CSS image | Hiển thị đúng nếu policy cho phép |
-| HTTPS asset URL nội bộ | CSS image | Hiển thị khi asset được phép |
-| `data:text/plain,...` | Chỉ cho image/png | Từ chối |
-| `data:text/html,...` | Link/iframe | Từ chối theo chính sách |
-| `data:image/svg+xml,...` | Upload avatar | Từ chối nếu chỉ cho raster |
-| `data:text/javascript,...` | Script URL | Không được cấp quyền |
-| `data:image/png;base64,....` sai Base64 | Decoder | Từ chối |
-| Prefix PNG đúng nhưng bytes sai | Image pipeline | Từ chối sau decode |
-| Data URL quá dài | Boundary validation | Từ chối trước khi decode lớn |
-| Ảnh nén nhỏ nhưng pixels cực lớn | Image decoder budget | Từ chối |
-| Raw URL chứa dấu nháy/CSS delimiter | CSS source | Không thành CSS code |
-| User nhập theme ngoài allowlist | CSS class selection | Từ chối |
-| `img-src` cho phép data, `script-src` không cho | CSP | Chỉ ảnh phù hợp được nạp |
-| Font data URL khi `font-src` không cho | CSP | Bị chặn theo directive |
-| URL từ DB được render lại | Second-order flow | Kiểm tra lại tại sink |
-| User A tham chiếu asset riêng của B | Authorization | Không đọc được |
-| Data URL có dữ liệu nhạy cảm | Output/log | Không được phát hoặc ghi raw |
-| `data:` làm redirect target | URL policy | Từ chối |
-| SVG ở `img` vs iframe | Browser sink difference | Không suy kết quả một sink cho sink khác |
-| Ảnh bị xóa/thu hồi | Asset lifecycle | Không còn truy cập theo chính sách |
-| Browser/CSP nâng phiên bản | Regression | Chạy lại test resource loading |
+| Build-pipeline Base64 PNG | CSS image | Displays properly if policy allows |
+| Internal HTTPS asset URL | CSS image | Displays when asset is permitted |
+| `data:text/plain,...` | Image/png only | Rejected |
+| `data:text/html,...` | Link/iframe | Rejected per policy |
+| `data:image/svg+xml,...` | Avatar upload | Rejected if raster-only |
+| `data:text/javascript,...` | Script URL | Not authorized |
+| `data:image/png;base64,....` invalid Base64 | Decoder | Rejected |
+| Valid PNG prefix but invalid bytes | Image pipeline | Rejected after decode |
+| Oversized data URL | Boundary validation | Rejected before heavy decoding |
+| Small compressed file with huge pixel dimensions | Image decoder budget | Rejected |
+| Raw URL with quotes/CSS delimiters | CSS source | Never becomes CSS code |
+| Out-of-allowlist theme input | CSS class selection | Rejected |
+| `img-src` allows data, `script-src` does not | CSP | Only appropriate images load |
+| Font data URL when `font-src` disallows | CSP | Blocked per directive |
+| URL retrieved from DB and re-rendered | Second-order flow | Re-validated at sink |
+| User A references User B's private asset | Authorization | Access denied |
+| Data URL with sensitive data | Output/logs | Never emitted or logged raw |
+| `data:` as redirect target | URL policy | Rejected |
+| SVG in `img` vs. iframe | Browser sink difference | Never extrapolate one sink's safety to another |
+| Deleted/revoked image | Asset lifecycle | No longer accessible per policy |
+| Browser/CSP version upgrade | Regression | Re-run resource loading tests |
 
-### 20.2. Unit tests Node.js cho validator bước đầu
+### 20.2. Node.js Unit Tests for the Initial Validator
 
-Với hàm `parseCandidatePngDataUrl` ở mục 12:
+For `parseCandidatePngDataUrl` from section 12:
 
 ```javascript
 import test from "node:test";
@@ -888,18 +888,18 @@ test("rejects oversized string before decoding", () => {
 });
 ```
 
-Những test này **không** chứng minh một PNG có signature hợp lệ là ảnh an toàn. Cần integration test image decoder/tái mã hóa và kiểm tra kích thước pixel, quota, storage ACL.
+These tests **do not** prove a PNG with a valid signature is a safe image. Pair them with image decoder/re-encoding integration tests plus pixel, quota, and storage ACL checks.
 
-### 20.3. Test CSS class allowlist
+### 20.3. CSS Class Allowlist Tests
 
-Với `applyBannerTheme` ở mục 4:
+For `applyBannerTheme` from section 4:
 
 ```javascript
 import test from "node:test";
 import assert from "node:assert/strict";
 
 test("known theme becomes fixed class", () => {
-  // DOM test environment được chuẩn bị bởi test runner.
+  // DOM test environment provided by test runner.
   const el = document.createElement("div");
   applyBannerTheme(el, "brand");
   assert.equal(el.classList.contains("banner--brand"), true);
@@ -911,92 +911,92 @@ test("arbitrary CSS value is rejected", () => {
 });
 ```
 
-Đoạn unit test này cần **DOM test environment** (ví dụ browser runner) vì Node.js thuần không có global `document`. Bản thân cách chọn class không dùng URL/CSS source từ input, nên những ký tự đặc biệt không thể chuyển thành khai báo CSS qua nhánh này.
+This unit test needs a **DOM test environment** (e.g., browser runner) because plain Node.js lacks global `document`. Selecting classes does not take URL/CSS source from input, so special characters cannot turn into CSS declarations through this branch.
 
-### 20.4. Integration tests với browser/CSP
+### 20.4. Integration Tests with Browser/CSP
 
-Cần kiểm tra:
+Verify:
 
-1. Một icon PNG được build sẵn dùng `data:image/png` thực sự hiển thị theo policy `img-src`/CSS của ứng dụng.
-2. URL `data:text/html` không được phép xuất hiện ở `iframe[src]` hoặc `a[href]` khi chính sách không cho.
-3. CSP chặn những loại resource không được cấp, không chỉ được khai báo trong header.
-4. Khi user nhập raw CSS-like text, DOM thực tế **không xuất hiện style rule hoặc attribute ngoài ý định**.
-5. Nếu cho phép SVG, test riêng **image context** và những document contexts được cho phép/không cho phép.
-6. Không có secret hoặc nội dung riêng bị đưa thành Base64 trong HTML/CSS/network logs.
-7. Kích thước HTML/CSS, thời gian render và memory không vượt ngưỡng.
-8. Renderer email/PDF/WebView nếu được dùng có chính sách riêng; không mặc định nó giống Chrome.
-9. Khi thay đổi browser, framework, sanitizer hoặc CSP, chạy regression tests.
-10. Lưu ý output, log, trace và cache có thể chứa URL inline dù browser không cho resource load.
+1. A pre-built PNG icon using `data:image/png` actually renders under the app's `img-src`/CSS policy.
+2. `data:text/html` URLs cannot appear in `iframe[src]` or `a[href]` when disallowed by policy.
+3. CSP blocks unpermitted resource types—not merely appearing in headers.
+4. When users enter raw CSS-like text, the actual DOM **contains no unintended style rules or attributes**.
+5. If SVG is permitted, test **image context** separately from allowed/disallowed document contexts.
+6. No secrets or private content are Base64-embedded in HTML/CSS/network logs.
+7. HTML/CSS size, render latency, and memory remain within budgets.
+8. Any email/PDF/WebView renderers enforce dedicated policies; never assume Chrome parity.
+9. Re-run regression tests whenever updating browsers, frameworks, sanitizers, or CSP.
+10. Remember outputs, logs, traces, and caches may retain inline URLs even if the browser blocks resource loads.
 
-**Kiểm thử trong môi trường có quyền và dữ liệu giả**, không dùng tài liệu riêng hoặc secret thật làm payload kiểm tra. Xác minh quyền qua các đối tượng test khác tenant.
+**Test in an authorized environment with mock data**, never using real private documents or real secrets as test payloads. Verify authorization across separate test-tenant objects.
 
-## 21. Second-order data URL injection: dữ liệu lưu rồi mới đưa vào CSS
+## 21. Second-Order Data URL Injection: Stored Data Entering CSS Later
 
-Một chuỗi URL có thể đến từ bản ghi DB hoặc CMS:
+A URL string might come from a DB record or CMS:
 
 ```text
-1. Tenant admin lưu avatar_url vào DB.
-2. Backend trả avatar_url trong API.
-3. Frontend gán avatar_url vào CSS background-image.
-4. Một widget khác dùng lại avatar_url trong <a href>.
+1. Tenant admin saves avatar_url to DB.
+2. Backend returns avatar_url in API.
+3. Frontend assigns avatar_url to CSS background-image.
+4. Another widget reuses avatar_url in <a href>.
 ```
 
-Nếu bước 1 chỉ kiểm tra “chuỗi bắt đầu bằng `data:image/`”, dữ liệu này có thể được tái sử dụng tại **sink khác có ngữ nghĩa khác**. Ngay cả khi hình ảnh đã được duyệt cho image context, dùng lại nguyên URL trong link/iframe không tự được cấp phép.
+If step 1 checked only "starts with `data:image/`," that data could be reused at a **different sink with different semantics**. Even when an image is approved for image context, reusing the exact URL in links/iframes is not automatically authorized.
 
-Chính sách tốt hơn:
-- Lưu **asset ID và metadata đã kiểm tra**, không lưu raw URL làm “giấy phép dùng mọi nơi”.
-- Khi frontend nhận dữ liệu, ràng buộc field với mục đích: `avatarAssetId` khác `externalWebsiteUrl`.
-- Giao diện chỉ lấy URL từ endpoint/serializer dành riêng cho ảnh.
-- Khi render HTML/CSS, dùng sink phù hợp và encoding đúng lớp.
-- Kiểm tra lại quyền tài nguyên khi đọc/tải và khi chia sẻ.
-- Không phát một URL có thể được tiêu thụ như document/script nếu chỉ muốn ảnh.
+Better policy:
+- Store **verified asset IDs and metadata**, not raw URLs acting as an "all-access pass."
+- When the frontend receives data, bind fields to purpose: `avatarAssetId` is distinct from `externalWebsiteUrl`.
+- UI components fetch URLs only from image-specific endpoints/serializers.
+- When rendering HTML/CSS, use the proper sink and layer-appropriate encoding.
+- Re-check asset permissions on read/load and sharing.
+- Never emit a URL consumable as a document/script when only an image was intended.
 
-Đây là ví dụ **second-order injection**: input không gây lỗi ở nơi lưu, mà khi được một consumer khác giải mã hoặc xử lý như cú pháp.
+This is **second-order injection**: input causes no issue when stored, but triggers when another consumer decodes or parses it as syntax.
 
-## 22. Trường hợp cần giữ `data:` trong CSS: quy trình review
+## 22. If `data:` Must Stay in CSS: Review Process
 
-Nếu nhóm sản phẩm quyết định dùng inline PNG icon trong CSS, có thể đặt các điều kiện rõ ràng:
+If a product team decides to inline PNG icons in CSS, set explicit rules:
 
-1. **Nguồn:** bytes chỉ từ thư mục asset do developer/build pipeline quản lý.
-2. **Định dạng:** PNG được xác minh và không cho chuyển tùy ý sang SVG/HTML.
-3. **Giới hạn:** chỉ icon nhỏ; có trần bytes và pixel.
-4. **Serialization:** data URL do build script tạo với prefix cố định, không lấy từ request.
-5. **CSS:** cấu trúc `url("...")` do developer viết; không nối raw CSS.
-6. **CSP:** `img-src` chỉ mở `data:` nếu thực sự cần; không mở `script-src data:`.
-7. **Không chứa secret:** asset là nội dung có thể công bố.
-8. **Cache/hiệu năng:** cân nhắc số icon được inline và khả năng tái sử dụng.
-9. **Testing:** browser thực sự hiển thị, no-executable-sink regressions và CSP hoạt động.
-10. **Ownership:** nguồn icon hoặc bộ build không cho bên ít tin cậy thay thế.
+1. **Source:** bytes come solely from developer/build-pipeline-managed asset directories.
+2. **Format:** verified PNG, never convertible arbitrarily to SVG/HTML.
+3. **Limits:** small icons only; byte and pixel caps enforced.
+4. **Serialization:** data URL generated by build scripts with a fixed prefix, never from requests.
+5. **CSS:** `url("...")` structure authored by developers; no raw CSS concatenation.
+6. **CSP:** `img-src` opens `data:` only if strictly required; never open `script-src data:`.
+7. **No secrets:** assets are publishable content.
+8. **Caching/performance:** evaluate number of inlined icons and reuse frequency.
+9. **Testing:** verify real browser rendering, non-executable-sink regressions, and active CSP.
+10. **Ownership:** icon sources and build pipelines cannot be altered by less-trusted parties.
 
-Nếu nhu cầu không đáp ứng các điều kiện này, một **HTTPS asset URL nội bộ** hoặc CSS class allowlist thường là lựa chọn rõ ràng hơn.
+If requirements fall outside these rules, an **internal HTTPS asset URL** or CSS class allowlist is usually cleaner.
 
-## 23. Anti-patterns và cách thay thế
+## 23. Anti-Patterns and Alternatives
 
-| Anti-pattern | Vì sao sai? | Thay bằng |
+| Anti-pattern | Why is it wrong? | Replace with |
 | --- | --- | --- |
-| Chấp nhận mọi URL bắt đầu `data:` | Mở nhiều MIME/content types | Scheme policy theo sink, mặc định từ chối |
-| Chấp nhận mọi `data:image/` | Có thể mở SVG hoặc loại ảnh ngoài policy | MIME allowlist và pipeline ảnh |
-| Chỉ kiểm tra `data:image/png;base64,` | Không xác minh bytes/pixel/size | Decode/re-encode có quota |
-| Coi Base64 là mã hóa secret | Dễ giải mã, vẫn lộ trong source/log | Không đưa secret vào URL |
-| Ghép raw URL vào CSS `url(...)` | CSS parser vẫn diễn giải dữ liệu | Asset URL/class allowlist |
-| Chỉ HTML-escape raw `style` | Không bảo vệ toàn bộ CSS grammar | Tránh raw style, dùng property/class |
-| Dùng `CSS.escape` để sanitize URL | Escape identifier, không phải URL | Policy URL/asset riêng |
-| Bật CSP `data:` ở mọi directive | Mở các sink không cần | Chỉ cho đúng loại tài nguyên |
-| Cho user đặt `data:text/html` vào iframe | Document có thể có nội dung hoạt động | Không cho data HTML; frame policy |
-| Cho user chọn script data URL | User được chọn mã chạy | Script source do deployment quản lý |
-| Tin mọi SVG vì “nó là ảnh” | SVG có nhiều ngữ cảnh thực thi | Phân biệt image/document, sanitize hoặc rasterize |
-| Dùng nguyên data URL trong DB cho mọi field | Consumer khác nhau có quyền khác nhau | Field chuyên biệt + asset ID |
-| Chấp nhận ảnh rất lớn vì URL không có request mạng | Decode/parse vẫn tốn tài nguyên | Size/pixel/CPU/RAM quota |
-| Tin URL đã encode nên có quyền xem | Encoding không phải authorization | ACL theo asset/tenant |
-| Log nguyên data URL | Rò dữ liệu và làm phình log | Log metadata tối thiểu |
+| Accepting any URL starting with `data:` | Opens multiple MIME/content types | Per-sink scheme policy, deny by default |
+| Accepting any `data:image/` | Can admit SVGs or out-of-policy formats | MIME allowlist and image pipeline |
+| Checking only `data:image/png;base64,` | Does not verify bytes/pixels/size | Quota-bounded decode/re-encode |
+| Treating Base64 as secret encryption | Easily decoded, exposed in source/logs | Never put secrets in URLs |
+| Concatenating raw URLs into CSS `url(...)` | CSS parser still interprets input | Asset URL/class allowlist |
+| Only HTML-escaping raw `style` | Does not protect full CSS grammar | Avoid raw styles; use properties/classes |
+| Using `CSS.escape` to sanitize URLs | Escapes identifiers, not URLs | Dedicated URL/asset policy |
+| Enabling CSP `data:` across all directives | Opens unneeded sinks | Enable only for exact resource types |
+| Letting users put `data:text/html` in iframes | Documents can contain active content | Disallow data HTML; frame policies |
+| Letting users pick script data URLs | Users choose executable code | Deployment-managed script sources |
+| Trusting any SVG because "it's an image" | SVGs have multiple execution contexts | Separate image/document, sanitize or rasterize |
+| Reusing raw DB data URLs across fields | Different consumers carry different privileges | Purpose-specific fields + asset IDs |
+| Accepting huge images because URL makes no network fetch | Decoding/parsing still consumes resources | Size/pixel/CPU/RAM quotas |
+| Assuming encoded URL grants viewing rights | Encoding is not authorization | Asset/tenant ACLs |
+| Logging raw data URLs | Leaks data and bloats logs | Log minimal metadata |
 
-## 24. Tình huống vận dụng: avatar của người dùng trong dashboard
+## 24. Applied Scenario: User Avatars in a Dashboard
 
-Một dashboard có chức năng cho người dùng thay avatar và chọn cách dùng avatar làm ảnh nền của thẻ cá nhân.
+A dashboard lets users change their avatar and optionally use it as the background image of their profile card.
 
-### 24.1. Thiết kế ban đầu có rủi ro
+### 24.1. Risky Initial Design
 
-Frontend nhận:
+Frontend receives:
 
 ```json
 {
@@ -1005,36 +1005,36 @@ Frontend nhận:
 }
 ```
 
-rồi làm:
+and runs:
 
 ```javascript
 card.style.backgroundImage =
   "url(" + response.avatar + ")";
 ```
 
-Những vấn đề:
-- Client chưa biết bytes ảnh đã được kiểm tra hay chưa.
-- `avatar` là dữ liệu chưa tin, được lắp vào CSS `url(...)` source.
-- Không có MIME/type policy, size/pixel budget hoặc quyền asset.
-- Nếu nơi khác dùng lại `avatar` cho `iframe[src]` hoặc `a[href]`, ngữ cảnh tiêu thụ thay đổi.
-- Có thể xảy ra log/data leakage nếu lưu nguyên Base64 trong analytics.
-- Không thể dựa vào cấu hình `img-src data:` để coi mọi dữ liệu avatar là an toàn.
+Issues:
+- The client has no assurance the image bytes were checked.
+- `avatar` is untrusted data interpolated into CSS `url(...)` source.
+- No MIME/type policy, size/pixel budget, or asset authorization.
+- If another view reuses `avatar` in `iframe[src]` or `a[href]`, the consumption context shifts.
+- Potential log/data leaks if full Base64 is saved in analytics.
+- Cannot rely on `img-src data:` to treat all avatar data as safe.
 
-### 24.2. Thiết kế phù hợp hơn
+### 24.2. Better Design
 
 Backend upload:
 
 ```text
 POST /api/avatar
-  -> xác thực user
-  -> giới hạn upload bytes
+  -> authenticate user
+  -> cap upload bytes
   -> decode/re-encode PNG/WebP
-  -> giới hạn pixels và metadata
-  -> lưu asset với owner/tenant
-  -> trả {"assetId":"IMG-42"}
+  -> cap pixels and strip metadata
+  -> store asset with owner/tenant
+  -> return {"assetId":"IMG-42"}
 ```
 
-Frontend nhận asset ID và URL chỉ từ hệ thống:
+Frontend receives the asset ID and system-derived URLs only:
 
 ```javascript
 function avatarUrl(assetId) {
@@ -1043,7 +1043,7 @@ function avatarUrl(assetId) {
     throw new TypeError("Invalid asset ID");
   }
 
-  // Endpoint /assets/... kiểm tra quyền nếu tài nguyên riêng tư.
+  // /assets/... endpoint checks permissions for private resources.
   return "/assets/avatars/" + encodeURIComponent(assetId);
 }
 
@@ -1053,7 +1053,7 @@ function renderAvatar(img, assetId) {
 }
 ```
 
-Với ảnh nền, có thể gán CSS property bằng URL **do code dựng**, không phải raw data URL:
+For backgrounds, assign the CSS property with a **code-built URL**, never a raw data URL:
 
 ```javascript
 function renderAvatarBackground(card, assetId) {
@@ -1062,70 +1062,70 @@ function renderAvatarBackground(card, assetId) {
 }
 ```
 
-Nếu avatar cần quyền truy cập, endpoint ảnh phải xác minh **principal/ACL hoặc capability**. Ví dụ `IMG-42` chỉ là định dạng ID giả định; **không vì ID đúng regex mà có quyền đọc ảnh**.
+If avatars require access control, the image endpoint must check **principal/ACL or capability**. `IMG-42` is just an illustrative ID format; **matching a regex does not grant permission to read an image**.
 
-### 24.3. Nếu cần offline preview dưới dạng `data:`?
+### 24.3. What If an Offline Preview as `data:` Is Needed?
 
-Có thể tạo một **preview local có thời hạn** từ bytes đã được client chọn. Điều đó vẫn là dữ liệu chưa tin trước khi server xử lý. Tránh lưu URL preview như một quyền sử dụng vĩnh viễn và tránh cho người dùng tự gửi data URL của người khác vào mọi sink.
+You can create a **short-lived local preview** from client-selected bytes. That remains untrusted data before server processing. Avoid persisting preview URLs as permanent entitlements or letting users submit others' data URLs to arbitrary sinks.
 
-Sau khi upload được xác minh, server cấp asset ID/URL ổn định. Phân biệt:
-- Preview chưa được duyệt, chỉ dùng tạm trong phạm vi UI đã kiểm soát.
-- Asset chính thức đã kiểm tra định dạng, quyền, size và storage.
-- Link chia sẻ hoặc URL công khai cần chính sách riêng.
+Once the upload is verified, the server issues a stable asset ID/URL. Distinguish:
+- Unapproved previews, used strictly temporarily inside controlled UI scope.
+- Official assets verified for format, permissions, size, and storage.
+- Shared links or public URLs requiring separate policies.
 
-## 25. Câu hỏi tự đánh giá
+## 25. Self-Assessment Questions
 
-1. `data:` URL khác URL HTTPS ở điểm nào về nơi chứa nội dung?
-2. Vì sao `data:image/png;base64,...` chưa đủ để chứng minh một tệp là PNG hợp lệ?
-3. Base64 có bảo vệ ảnh riêng tư hoặc API key không? Vì sao?
-4. Cùng một SVG, vì sao dùng trong `<img>` và trong iframe có thể có ngữ nghĩa khác nhau?
-5. Khi `data:` được đặt trong CSS `url(...)`, ít nhất những parser nào có thể tham gia?
-6. Vì sao `CSS.escape` không phải bộ validate/sanitize data URL?
-7. Nếu CSP cho `img-src data:` nhưng không cho `script-src data:`, khác biệt nào được tạo?
-8. Nếu trang chỉ cần icon do developer cung cấp, tại sao CSS class hoặc HTTPS asset thường dễ kiểm soát hơn nhận raw URL?
-9. Tại sao `data:text/html` không nên được chấp nhận cho link ngoài dù HTML attribute đã escape?
-10. Một data URL có ảnh nén rất nhỏ nhưng kích thước pixel rất lớn có thể gây rủi ro gì?
-11. Vì sao lưu raw data URL trong DB rồi dùng lại ở widget khác có thể tạo second-order injection?
-12. Tại sao file có đúng media type vẫn phải qua decoder và giới hạn tài nguyên?
-13. Khi một data URL được đưa vào log, Base64 có ngăn lộ dữ liệu không?
-14. Với avatar thuộc tenant khác, URL encoding hay CSP có thể thay thế ACL không?
-15. `blob:` khác `data:` và HTTPS asset URL như thế nào về lifecycle và quyền sử dụng?
+1. How does a `data:` URL differ from an HTTPS URL regarding where content lives?
+2. Why is `data:image/png;base64,...` insufficient to prove a file is a valid PNG?
+3. Does Base64 protect private images or API keys? Why?
+4. For the exact same SVG, why can using it in `<img>` vs. an iframe have different semantics?
+5. When `data:` appears inside CSS `url(...)`, which parsers participate at minimum?
+6. Why is `CSS.escape` not a validator/sanitizer for data URLs?
+7. If CSP allows `img-src data:` but disallows `script-src data:`, what distinction is created?
+8. If a page only needs developer-supplied icons, why are CSS classes or HTTPS assets easier to govern than raw URLs?
+9. Why should `data:text/html` not be accepted for external links even with HTML-attribute escaping?
+10. What risks can a data URL with a tiny compressed image yet huge pixel dimensions pose?
+11. Why can storing raw data URLs in a DB and reusing them in another widget create second-order injection?
+12. Why must files with a matching media type still pass through a decoder and resource limits?
+13. When a data URL is written to logs, does Base64 prevent information leakage?
+14. For another tenant's avatar, can URL encoding or CSP replace ACLs?
+15. How does `blob:` differ from `data:` and HTTPS asset URLs regarding lifecycle and usage rights?
 
-## 26. Checklist code review
+## 26. Code Review Checklist
 
-Khi thấy một trường hoặc đường code dùng `data:` scheme, hãy kiểm tra:
+When inspecting a field or code path using the `data:` scheme, check:
 
-1. **Nguồn:** developer asset, upload, request, CMS, DB, email, LLM output hay webhook?
-2. **Sink:** CSS image, `img[src]`, font, link, iframe, script, stylesheet hay backend fetch?
-3. **Có thật cần `data:` không?** Dùng asset URL hoặc CSS class được không?
-4. **Scheme policy:** chỉ cho scheme cần thiết, không chấp nhận URL chỉ vì parse thành công?
-5. **MIME:** có allowlist loại nội dung và loại bỏ SVG/HTML/script khi không cần?
-6. **Payload:** có giới hạn trước/sau Base64 decode và validate bytes?
-7. **Decoder:** có kiểm tra kích thước pixel, khả năng xử lý file lỗi, tái mã hóa?
-8. **CSS:** có nối raw input thành `url(...)` hoặc style source không?
-9. **HTML:** có attribute escaping và tránh `innerHTML` không?
-10. **CSS escape:** có nhầm `CSS.escape` hoặc HTML escape là URL sanitizer không?
-11. **CSP:** `data:` chỉ nằm trong directive cần thiết, đặc biệt không mở script source?
-12. **Browser:** có test các sink khác nhau và giới hạn navigation/document không?
-13. **SVG:** có phân biệt image mode với document mode và renderer khác browser không?
-14. **Network:** có URL outside/host fetch hoặc resource loader cần chính sách riêng không?
-15. **Authorization:** user được quyền dùng/đọc asset, đúng tenant và thời hạn không?
-16. **Secrets:** payload có chứa thông tin riêng được đưa vào HTML/CSS/log/email không?
-17. **Storage:** có dùng asset ID và filename nội bộ thay raw data URL khi phù hợp không?
-18. **Resource bounds:** byte, pixel, CPU, RAM, output, concurrency có hạn mức không?
-19. **Second-order:** URL lấy từ DB/cache/queue có được kiểm tra lại ở consumer không?
-20. **Testing:** có unit tests validator và browser integration/CSP regression tests không?
-21. **Lifecycle:** quyền, thu hồi, xóa asset hoặc revoke blob URL có được quản lý không?
-22. **Production parity:** browser, PDF/email renderer, CSP, sanitizer và decoder đã được kiểm tra trên phiên bản thật chưa?
+1. **Source:** developer asset, upload, request, CMS, DB, email, LLM output, or webhook?
+2. **Sink:** CSS image, `img[src]`, font, link, iframe, script, stylesheet, or backend fetch?
+3. **Is `data:` actually needed?** Could an asset URL or CSS class work instead?
+4. **Scheme policy:** only required schemes allowed, never accepting a URL merely because parsing succeeded?
+5. **MIME:** content types allowlisted and SVG/HTML/script excluded unless required?
+6. **Payload:** bounded before/after Base64 decoding and byte-validated?
+7. **Decoder:** checks pixel dimensions, handles malformed files, re-encodes?
+8. **CSS:** avoids concatenating raw input into `url(...)` or style source?
+9. **HTML:** applies attribute escaping and avoids `innerHTML`?
+10. **CSS escape:** avoids mistaking `CSS.escape` or HTML escaping for URL sanitization?
+11. **CSP:** `data:` restricted to needed directives, especially never opening script sources?
+12. **Browser:** tested across sinks and navigation/document restrictions?
+13. **SVG:** distinguishes image mode vs. document mode and non-browser renderers?
+14. **Network:** any external/host fetches or resource loaders needing separate policies?
+15. **Authorization:** user permitted to use/read the asset, right tenant and TTL?
+16. **Secrets:** does payload contain private data placed into HTML/CSS/logs/emails?
+17. **Storage:** internal asset IDs and filenames used instead of raw data URLs where suitable?
+18. **Resource bounds:** byte, pixel, CPU, RAM, output, and concurrency budgets enforced?
+19. **Second-order:** URLs from DB/cache/queues re-validated at the consumer?
+20. **Testing:** validator unit tests and browser integration/CSP regression tests present?
+21. **Lifecycle:** permissions, revocation, deletion, or blob URL revocation managed?
+22. **Production parity:** browsers, PDF/email renderers, CSP, sanitizers, and decoders tested at real versions?
 
-Mục tiêu code review không chỉ hỏi **“URL có bắt đầu bằng `data:image/` không?”** mà phải xác định **ai đã tạo payload, nó là dữ liệu gì, được xử lý ở sink nào và ai được phép xem kết quả**.
+The goal of code review is not merely asking **"does the URL start with `data:image/`?"** but determining **who created the payload, what data it holds, which sink processes it, and who is permitted to view the result**.
 
-## 27. Tổng kết
+## 27. Summary
 
-**`data:` scheme** cho phép nhúng payload trực tiếp trong URL. Trong CSS, nó thường xuất hiện ở `background-image: url("data:image/...")` hoặc `@font-face`, có thể hữu ích cho asset nhỏ do developer kiểm soát. Nhưng cùng scheme cũng có thể mang HTML, SVG, JavaScript hoặc dữ liệu nhị phân; **rủi ro thay đổi theo media type và ngữ cảnh tiêu thụ**.
+The **`data:` scheme** embeds payloads directly inside URLs. In CSS, it often appears in `background-image: url("data:image/...")` or `@font-face`, useful for small developer-controlled assets. Yet the same scheme can carry HTML, SVG, JavaScript, or binary data; **risk shifts according to media type and consumption context**.
 
-Không có một hàm escape duy nhất bảo vệ đầy đủ. **URL encoding** giữ cấu trúc URL; **HTML/CSS escaping** giữ đúng cú pháp ở lớp bao ngoài; **validation** xác định scheme/MIME/nguồn được phép; **CSP** giới hạn resource sinks; **authorization** quyết định ai được xem và sử dụng dữ liệu; **quota/decoder** giới hạn lỗi và DoS.
+No single escape function provides complete protection. **URL encoding** preserves URL structure; **HTML/CSS escaping** preserves syntax in outer wrappers; **validation** enforces permitted schemes/MIME/sources; **CSP** restricts resource sinks; **authorization** governs who can view and use data; **quotas/decoders** limit bugs and DoS.
 
-Thiết kế ưu tiên **không nhận raw `data:` URL từ người dùng để đưa thẳng vào CSS/HTML**. Với ảnh upload, hãy decode, xác minh, tái mã hóa và phục vụ qua **asset ID/HTTPS URL do server quản lý**. Chỉ dùng data URL inline khi có nhu cầu được định nghĩa rõ, nguồn tin cậy và giới hạn byte/type/sink tương ứng.
+The preferred design **does not accept raw user `data:` URLs for direct insertion into CSS/HTML**. For uploaded images, decode, verify, re-encode, and serve via **server-managed asset IDs/HTTPS URLs**. Use inline data URLs only when clearly justified, from trusted sources, and bounded by bytes, types, and sinks.
 
-Câu hỏi quan trọng nhất: **“Chuỗi `data:` này chỉ là một ảnh được kiểm soát trong CSS image context, hay chúng ta đang trao cho dữ liệu không tin cậy khả năng quyết định nội dung và cách browser sẽ diễn giải tài nguyên?”**
+The defining question is: **"Is this `data:` string strictly a controlled image inside a CSS image context, or are we letting untrusted data decide the content and how the browser interprets the resource?"**

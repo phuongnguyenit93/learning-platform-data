@@ -1,204 +1,204 @@
-# Defense in depth cho authorization
+# Defense in depth for authorization
 
-## 1. Mục tiêu và tình huống xuất phát
+## 1. Objective and starting scenario
 
-Một ứng dụng quản lý hóa đơn có ba thành phần: giao diện web, API gateway và dịch vụ hóa đơn. Người dùng Lan đã đăng nhập, thuộc doanh nghiệp A và được xem những hóa đơn mình phụ trách. Trên giao diện, Lan chỉ thấy nút xem của các hóa đơn đó.
+An invoicing application has three components: a web UI, an API gateway, and an invoice service. User Lan is logged in, belongs to organization A, and may view invoices assigned to her. In the UI, Lan sees view buttons only for those invoices.
 
-Giả sử Lan thay ID trong đường dẫn từ hóa đơn của mình sang hóa đơn của doanh nghiệp B. Gateway nhận thấy access token hợp lệ và cho request đi qua. Dịch vụ chạy `findById(id)` rồi trả toàn bộ bản ghi. Hệ thống có đăng nhập, token, gateway và giao diện phân quyền, nhưng dữ liệu vẫn bị lộ.
+Suppose Lan replaces the ID in the URL path from her own invoice to an invoice belonging to organization B. The gateway sees a valid access token and forwards the request. The service runs `findById(id)` and returns the full record. The system has login, tokens, a gateway, and role-aware UI controls, yet data leaks anyway.
 
-Vấn đề nằm ở chỗ các thành phần chưa cùng bảo vệ đúng hành động trên đúng tài nguyên. Token hợp lệ chỉ là một đầu vào của quyết định. Giao diện không phải ranh giới tin cậy. Gateway thường không có đầy đủ dữ liệu về chủ sở hữu và trạng thái hóa đơn.
+The flaw is that the components do not jointly protect the exact action on the exact resource. A valid token is only one input to a decision. The UI is not a trust boundary. The gateway usually lacks full ownership and invoice-state facts.
 
-Defense in depth cho authorization là thiết kế nhiều lớp kiểm soát có vai trò rõ ràng để một sai sót tại một điểm không lập tức mở toàn bộ đường tới tài nguyên. Những lớp này có thể ngăn truy cập, giới hạn phạm vi thiệt hại hoặc giúp phát hiện và thu hồi quyền khi có sự cố.
+Defense in depth for authorization means designing multiple control layers with distinct responsibilities so a failure at any single point does not immediately open the entire path to resources. These layers prevent unauthorized access, limit blast radius, or aid detection and revocation during incidents.
 
-Sau bài học, người học cần có khả năng:
+After this lesson, learners should be able to:
 
-- Phân biệt kiểm tra danh tính, kiểm tra quyền ở cửa vào, quyền trên đối tượng và giới hạn ở tầng dữ liệu.
-- Chọn nơi thực thi cho từng quy tắc, đồng thời nhận ra các đường đi có thể bỏ qua nơi đó.
-- Kết hợp RBAC, ABAC hoặc ReBAC với các lớp bảo vệ mà không sao chép chính sách tùy tiện.
-- Giải thích hành vi khi thiếu dữ kiện, policy engine lỗi, quyền bị thu hồi hoặc tác vụ chạy bất đồng bộ.
-- Thiết kế ví dụ kiểm tra quyền trong Java và các phép kiểm chứng cho từng lớp.
+- Distinguish identity checks, ingress capability checks, object-level permissions, and data-layer boundaries.
+- Choose where each rule is enforced while recognizing paths that could bypass that point.
+- Combine RBAC, ABAC, or ReBAC across protection layers without ad-hoc policy duplication.
+- Explain system behavior when facts are missing, policy engines fail, rights are revoked, or jobs run asynchronously.
+- Design Java authorization checks and layer-by-layer verification cases.
 
-Các tình huống, bảng phân quyền và mã minh họa dưới đây là thiết kế giả định phục vụ học tập; chúng không mô tả cấu hình sẵn có của một sản phẩm cụ thể.
+Scenarios, permission tables, and code examples below are hypothetical learning designs; they do not describe out-of-the-box configurations of a specific product.
 
-## 2. Mô hình quyền và chiều sâu bảo vệ giải quyết hai câu hỏi khác nhau
+## 2. Permission models and defense depth solve different questions
 
-RBAC mô tả quyền gắn với vai trò. ABAC mô tả quyết định dựa trên thuộc tính. ReBAC mô tả quyền dựa trên quan hệ. Defense in depth mô tả cách các quyết định và giới hạn được bố trí trong hệ thống, kể cả khi có lỗi hoặc có một thành phần bị xâm nhập.
+RBAC models role-bound rights. ABAC models attribute-based decisions. ReBAC models relationship-based rights. Defense in depth describes how decisions and boundaries are arranged across the system, even under bugs or a compromised component.
 
-Một hệ thống dùng ABAC vẫn có thể chỉ kiểm tra tại gateway rồi để dịch vụ nội bộ truy cập mọi dữ liệu. Ngược lại, một hệ thống RBAC đơn giản vẫn có thể bảo vệ nhiều lớp nếu dịch vụ kiểm tra hành động, truy vấn giới hạn tenant và tài khoản chạy ứng dụng chỉ có quyền cần thiết.
+A system using ABAC can still check permissions solely at a gateway while letting internal services read any record. Conversely, a simple RBAC system can achieve strong defense in depth when services verify actions, queries enforce tenant bounds, and application DB accounts hold least-privilege grants.
 
-Với tình huống hóa đơn, có thể chia câu hỏi như sau:
+For the invoicing scenario, split the questions as follows:
 
-| Câu hỏi | Ví dụ dữ kiện | Nơi có thể đánh giá |
-| --- | --- | --- |
-| Bên gọi là ai? | Danh tính người dùng và workload đã được xác thực | Bộ phận xác thực tại ranh giới nhận request |
-| Bên gọi có thể dùng chức năng này không? | Scope `invoice:read` | Gateway và dịch vụ nhận API |
-| Người dùng thuộc tenant nào? | Membership đã được hệ thống xác nhận | Dịch vụ hoặc nguồn thuộc tính quyền |
-| Có được xem hóa đơn cụ thể này không? | Tenant của hóa đơn, người phụ trách, quyền xem toàn tenant | Chính sách nghiệp vụ tại dịch vụ |
-| Có được trả trường dữ liệu này không? | Quyền xem thông tin thanh toán nhạy cảm | Lớp dựng response hoặc truy vấn cột phù hợp |
-| Khi ứng dụng có lỗi, tài khoản DB có thể làm gì? | Quyền trên bảng, schema và hàng | Cơ sở dữ liệu và cấu hình workload |
+| Question | Example facts | Where it can be evaluated |
+|---|---|---|
+| Who is calling? | Authenticated user and workload identities | Auth layer at the request-receiving boundary |
+| May the caller use this feature? | Scope `invoice:read` | Gateway and API-receiving service |
+| Which tenant does the user belong to? | System-confirmed membership | Service or permission-attribute source |
+| May they view this specific invoice? | Invoice tenant, assignee, tenant-wide read permission | Business policy in the service |
+| May this data field be returned? | Rights to view sensitive payment fields | Response builder or scoped column query |
+| If the app has a bug, what can the DB account do? | Table, schema, and row privileges | Database and workload configuration |
 
-Các kiểm soát bắt buộc trên một đường thực thi thường kết hợp theo điều kiện đồng thời:
+Mandatory controls along an execution path typically combine conjunctively:
 
 ```text
-được thực hiện hành động
-    = danh tính hợp lệ
-      AND chức năng được phép
-      AND tài nguyên thuộc phạm vi được phép
-      AND điều kiện nghiệp vụ được thỏa mãn
-      AND các nghĩa vụ bắt buộc đã được áp dụng
+permitted to execute action
+    = valid identity
+      AND permitted function
+      AND resource within permitted scope
+      AND business conditions satisfied
+      AND required obligations applied
 ```
 
-Công thức này mô tả thiết kế giả định của bài học. Nó không khẳng định mọi policy engine đều kết hợp các rule bằng `AND`: bên trong một chính sách, các quyền thay thế hợp lệ có thể kết hợp bằng `OR`, và cách xử lý xung đột phải được định nghĩa riêng. Điều cần tránh là cho phép một tầng sau vô hiệu hóa việc từ chối bắt buộc của tầng trước.
+This formula describes the lesson’s hypothetical design. It does not assert every policy engine combines all rules solely with `AND`: within a policy, valid alternative grant paths can combine with `OR`, and conflict resolution must be defined explicitly. What must be avoided is letting a later layer override a mandatory denial from an earlier layer.
 
-## 3. Đặt các lớp quanh tài nguyên và ranh giới tin cậy
+## 3. Placing layers around resources and trust boundaries
 
-### 3.1. Một đường truy cập điển hình
+### 3.1. A typical access path
 
 ```mermaid
 flowchart TD
-    U[Client và dữ liệu request không đáng tin] --> G[Gateway: xác thực và kiểm tra quyền chức năng]
-    G --> S[Dịch vụ: danh tính bên gọi và context hợp lệ]
-    J[Job hoặc consumer nội bộ] --> S
-    S --> P[Chính sách: subject, action, resource, context]
-    P --> Q[Repository: truy vấn trong phạm vi được phép]
-    Q --> D[Database: tài khoản tối thiểu và RLS nếu phù hợp]
-    D --> O[Response: chỉ trường dữ liệu được phép]
-    S -. sự kiện quyết định .-> A[Audit, phát hiện và thu hồi quyền]
+    U[Client and untrusted request data] --> G[Gateway: authenticate and check functional access]
+    G --> S[Service: verified caller identity and valid context]
+    J[Internal job or consumer] --> S
+    S --> P[Policy: subject, action, resource, context]
+    P --> Q[Repository: query within permitted scope]
+    Q --> D[Database: least-privilege account and RLS if suitable]
+    D --> O[Response: permitted fields only]
+    S -. decision events .-> A[Audit, detection, and revocation]
 ```
 
-Sơ đồ cho thấy job nội bộ cũng đi qua lớp dịch vụ có kiểm soát. Nếu job gọi thẳng repository có quyền rộng, nhánh này có thể bỏ qua policy dù mọi request HTTP đều đã được bảo vệ.
+The diagram shows internal jobs also passing through the controlled service layer. If a job calls a broadly privileged repository directly, that branch bypasses policy even when every HTTP request is protected.
 
-Một lớp đáng tin cần có ba thuộc tính:
+A trustworthy control layer needs three properties:
 
-1. Có thông tin đủ tin cậy để quyết định phần việc của mình.
-2. Bao phủ những đường đi cần được bảo vệ, hoặc có cơ chế đóng các đường vòng.
-3. Có hành vi xác định khi thiếu dữ liệu, xảy ra lỗi hoặc nhận quyết định không hợp lệ.
+1. Access to sufficiently trustworthy facts to decide its share of responsibility.
+2. Coverage of all paths needing protection, or mechanisms closing bypass routes.
+3. Deterministic behavior when facts are missing, errors occur, or decisions are invalid.
 
-### 3.2. Độ độc lập quan trọng hơn số lượng kiểm tra
+### 3.2. Independence matters more than check count
 
-Giả sử gateway, controller và service đều tin vào cùng một header `X-Role: ADMIN` do client gửi. Có ba lần so sánh chuỗi, nhưng chỉ một giả định sai: tin dữ liệu phân quyền do người yêu cầu tự khai báo. Cả ba lớp có thể bị vượt qua cùng lúc.
+Suppose gateway, controller, and service all trust the same client-sent `X-Role: ADMIN` header. That gives three string comparisons resting on one flawed assumption: trusting caller-declared authorization claims. All three layers fail together.
 
-Một thiết kế hữu ích hơn là gateway kiểm tra token theo cấu hình tin cậy, dịch vụ lấy membership từ nguồn được quản lý, truy vấn luôn giới hạn tenant và tài khoản DB không được tự cấp thêm quyền. Mỗi lớp chặn một nhóm lỗi khác nhau.
+A stronger design has the gateway validate tokens per trusted configuration, the service fetch memberships from governed stores, queries always scope by tenant, and DB accounts remain unable to grant themselves extra rights. Each layer blocks a different failure class.
 
-Độ độc lập cũng có giới hạn. RLS sử dụng tenant context do cùng tiến trình ứng dụng đặt có thể chặn lỗi quên điều kiện truy vấn, nhưng không nhất thiết ngăn được kẻ đã chiếm tiến trình và có thể thay đổi context đó. Khi đánh giá một lớp, phải nêu rõ nó chống lỗi lập trình, tài khoản bị lộ hay toàn bộ workload bị kiểm soát.
+Independence also has limits. RLS using a tenant context set by the same app process catches forgotten query predicates, yet cannot stop an attacker who compromised that process and alters the context variable. When assessing a layer, state explicitly whether it defends against coding errors, compromised user accounts, or full workload compromise.
 
-### 3.3. Quan hệ với zero trust
+### 3.3. Relationship to Zero Trust
 
-NIST SP 800-207 nêu rằng vị trí trong mạng hoặc quyền sở hữu thiết bị không tự tạo ra sự tin cậy. Từ nguyên tắc đó, một kết luận thiết kế cho ví dụ này là lời gọi từ subnet nội bộ vẫn cần danh tính và quyết định quyền phù hợp tại dịch vụ. Đây là cách vận dụng nguyên tắc, không phải yêu cầu phải triển khai một bộ sản phẩm riêng. [Nguồn: NIST SP 800-207](https://csrc.nist.gov/pubs/sp/800/207/final).
+NIST SP 800-207 states that network location or device ownership does not implicitly establish trust. Applying that principle here, calls from internal subnets still require appropriate identity and authorization decisions at the service. That is applying a principle, not a requirement to deploy a specific product suite. [Source: NIST SP 800-207](https://csrc.nist.gov/pubs/sp/800/207/final).
 
-## 4. Phân công trách nhiệm cho từng lớp
+## 4. Assigning responsibilities to each layer
 
-### 4.1. Giao diện: thể hiện khả năng thao tác
+### 4.1. UI: reflects capabilities
 
-Giao diện có thể ẩn chức năng không phù hợp, giải thích vì sao người dùng chưa có quyền và tránh tạo các thao tác chắc chắn bị từ chối. Tuy nhiên, API vẫn phải xử lý một request được tạo ngoài giao diện.
+The UI can hide unavailable features, explain missing permissions, and prevent futile actions. Still, the API must handle requests crafted outside the UI.
 
-Trong ví dụ, việc ẩn nút xuất hóa đơn giúp Lan hiểu khả năng của tài khoản. Nó không chứng minh rằng `POST /invoice-exports` đã an toàn. Kiểm tra thực tế phải gửi request trực tiếp tới API với một tài khoản không có quyền xuất.
+In the example, hiding the export button helps Lan understand her account capabilities. It does not prove `POST /invoice-exports` is secure. Real verification sends requests straight to the API using an account lacking export permission.
 
-### 4.2. Gateway: loại bỏ request không đạt điều kiện chung
+### 4.2. Gateway: filters requests failing common prerequisites
 
-Gateway phù hợp với việc kiểm tra đường vào, phương thức HTTP, token và quyền chức năng ở mức tổng quát. Dịch vụ vẫn cần kiểm tra đối tượng và điều kiện nghiệp vụ. OWASP mô tả gateway và kiểm soát tại dịch vụ là các phần bổ sung cho nhau; việc đi qua gateway chưa xác lập rằng thao tác downstream được phép. [Nguồn: OWASP Microservices Security](https://cheatsheetseries.owasp.org/cheatsheets/Microservices_Security_Cheat_Sheet.html).
+Gateways suit checking ingress routes, HTTP methods, tokens, and coarse functional rights. Services still must check target objects and business conditions. OWASP describes gateway checks and service-level checks as complementary; passing the gateway does not establish that downstream operations are authorized. [Source: OWASP Microservices Security](https://cheatsheetseries.owasp.org/cheatsheets/Microservices_Security_Cheat_Sheet.html).
 
-Một cách phân công trong ví dụ:
+One split in the example:
 
 ```text
 Gateway:
-    GET /invoices/{id} cần access token hợp lệ và scope invoice:read.
+    GET /invoices/{id} requires valid access token and scope invoice:read.
 
-Dịch vụ:
-    người dùng đang hoạt động, thuộc tenant được chọn;
-    hóa đơn thuộc tenant đó;
-    người dùng phụ trách hóa đơn hoặc có quyền xem toàn tenant.
+Service:
+    user is active and belongs to selected tenant;
+    invoice belongs to that tenant;
+    user is assigned to the invoice or holds tenant-wide read permission.
 ```
 
-Nếu có thể gọi trực tiếp dịch vụ từ một mạng không được kiểm soát, rule gateway có thể bị bỏ qua. Biện pháp thiết kế gồm đóng đường vào ngoài dự kiến và để dịch vụ thực thi lại những điều kiện cần cho tài nguyên của mình. Hai việc này phải có người chịu trách nhiệm rõ ràng.
+If callers can reach the service directly from an untrusted network, gateway rules can be bypassed. Mitigations include blocking unintended direct ingress and having the service re-enforce rules needed for its resources. Both require clear ownership.
 
-### 4.3. Ranh giới dịch vụ: xây dựng context có nguồn gốc
+### 4.3. Service boundary: build provenance-backed context
 
-Trước khi policy nghiệp vụ chạy, dịch vụ phải biết các trường trong context đến từ đâu:
+Before business policies run, the service must know where every context field originates:
 
-| Trường | Nguồn phù hợp trong ví dụ | Dữ liệu không được tự coi là chứng cứ quyền |
-| --- | --- | --- |
-| `userId` | Ánh xạ danh tính đã xác thực sang ID nội bộ | `userId` trong JSON của request |
-| `tenantId` đang thao tác | Tenant được chọn sau khi xác nhận membership | Header tenant đứng riêng |
-| `scopes` | Access token đã được kiểm tra theo contract | Chuỗi token chỉ được decode |
-| `ownerId` của hóa đơn | Bản ghi hóa đơn từ kho dữ liệu | `ownerId` người dùng gửi để xin quyền |
-| `callerService` | Danh tính workload đã xác thực | Tên dịch vụ tự khai trong header |
-| Quyền xem toàn tenant | Nguồn cấp quyền do hệ thống quản lý | Trường `isAdmin` trong body |
+| Field | Appropriate source in example | Data never trusted as permission proof |
+|---|---|---|
+| `userId` | Verified identity mapped to internal ID | `userId` in request JSON |
+| Active `tenantId` | Selected tenant confirmed against membership | Standalone tenant header |
+| `scopes` | Access token verified per contract | Simply decoded token string |
+| Invoice `ownerId` | Invoice record from datastore | `ownerId` sent by caller claiming access |
+| `callerService` | Authenticated workload identity | Self-declared service name in header |
+| Tenant-wide read permission | System-managed permission store | `isAdmin` field in body |
 
-Tenant trên đường dẫn hoặc header có thể là yêu cầu chọn tenant, nhưng phải được ràng buộc với membership của bên gọi. Không lấy giá trị đầu tiên tìm thấy rồi dùng nó làm phạm vi tin cậy.
+A path or header tenant can express selection intent, yet must bind to caller membership. Never grab the first value encountered and treat it as a trusted scope.
 
-Với JWT access token theo RFC 9068, resource server phải kiểm tra theo profile, bao gồm kiểu token, issuer, audience, chữ ký và thời hạn; chữ ký hợp lệ riêng lẻ chưa đủ. Phải phân biệt access token với ID token. Những quy tắc này bảo vệ đầu vào danh tính trước khi áp dụng policy của ứng dụng. [Nguồn: RFC 9068, mục 4](https://www.rfc-editor.org/rfc/rfc9068.html#section-4).
+For JWT access tokens under RFC 9068, resource servers must validate against the profile—including token type, issuer, audience, signature, and expiration; a valid signature alone is insufficient. Separate access tokens from ID tokens. These rules protect identity inputs before application policies evaluate. [Source: RFC 9068, Section 4](https://www.rfc-editor.org/rfc/rfc9068.html#section-4).
 
-### 4.4. Lớp nghiệp vụ: quyết định trên hành động và tài nguyên thật
+### 4.4. Business layer: decide on real actions and resources
 
-Policy nghiệp vụ xử lý câu hỏi gần nhất với mục đích truy cập. Chẳng hạn, `invoice:read` cho phép yêu cầu chức năng đọc; policy vẫn cần biết hóa đơn nào đang được đọc.
+Business policies evaluate the question closest to access intent. For example, `invoice:read` permits requesting the read feature; policy still needs to know which specific invoice is read.
 
-Một quyết định có thể dựa trên:
+A decision may rely on:
 
-- RBAC: vai trò kế toán có permission đọc hóa đơn trong tenant.
-- ABAC: tài khoản đang hoạt động và hóa đơn có độ nhạy phù hợp.
-- ReBAC: người dùng được phân công phụ trách hóa đơn.
-- Điều kiện nghiệp vụ: chỉ người có quyền điều chỉnh mới được sửa hóa đơn đã phát hành.
+- RBAC: accountant role holds invoice-read permission within tenant.
+- ABAC: account is active and invoice sensitivity qualifies.
+- ReBAC: user is assigned to manage the invoice.
+- Business conditions: only adjustment-authorized roles edit issued invoices.
 
-Không nhất thiết dùng đủ ba mô hình. Hãy chọn biểu diễn phù hợp với quan hệ quyền thực tế, rồi đặt việc thực thi ở nơi mọi thao tác được bảo vệ đều đi qua.
+You do not need all three models at once. Pick representations fitting real authority relationships, then place enforcement where every protected operation passes through.
 
-### 4.5. Repository và database: thu hẹp phạm vi dữ liệu
+### 4.5. Repository and database: narrow data scope
 
-Một phương thức `findByTenantAndId(tenantId, invoiceId)` diễn đạt phạm vi rõ hơn `findById(invoiceId)` trong hệ thống đa tenant. Nó giảm nguy cơ lấy nhầm bản ghi khác tenant trước khi kiểm tra tiếp các điều kiện trong tenant.
+`findByTenantAndId(tenantId, invoiceId)` expresses scope far more clearly than `findById(invoiceId)` in multi-tenant systems. It lowers the risk of loading a cross-tenant row before running intra-tenant checks.
 
-Phạm vi truy vấn có thể cần thêm điều kiện chủ sở hữu, quan hệ hoặc tập ID được policy cho phép. Chỉ lọc tenant không đủ khi hai người trong cùng tenant có quyền khác nhau.
+Query scope may also need owner, relationship, or policy-permitted ID conditions. Filtering solely by tenant is insufficient when two users in the same tenant hold different permissions.
 
-RLS là một lựa chọn bổ sung. Trong PostgreSQL, cần chú ý các ngoại lệ: superuser và role có `BYPASSRLS` bỏ qua RLS; chủ bảng thường cũng bỏ qua nếu không áp dụng cấu hình phù hợp. RLS không bao phủ mọi loại thao tác như `TRUNCATE`. Vì vậy kiểm chứng bằng tài khoản ứng dụng thực tế có ý nghĩa hơn kiểm chứng bằng tài khoản quản trị. [Nguồn: PostgreSQL Row Security Policies](https://www.postgresql.org/docs/current/ddl-rowsecurity.html).
+RLS is an optional reinforcement. In PostgreSQL, watch exceptions: `superuser` and `BYPASSRLS` roles bypass RLS; table owners typically bypass it too unless configured otherwise. RLS also does not cover operations like `TRUNCATE`. Testing with the real runtime account therefore matters far more than testing with an admin account. [Source: PostgreSQL Row Security Policies](https://www.postgresql.org/docs/current/ddl-rowsecurity.html).
 
-Tài khoản chạy dịch vụ trong ví dụ chỉ nên có quyền dữ liệu cần thiết. Tài khoản migration có thể cần thay đổi schema, nhưng không vì thế mà tiến trình xử lý request cũng nhận cùng quyền đó.
+The service’s runtime DB account should hold only needed data privileges. Migration accounts may need schema modification rights, yet request-serving processes must never inherit those privileges.
 
-### 4.6. Đầu ra: giới hạn cả hàng và trường
+### 4.6. Output: constrain both rows and fields
 
-Quyền đọc một hóa đơn chưa mặc nhiên cho phép xem mọi trường liên quan. Một màn hình có thể được xem tổng tiền và trạng thái nhưng không được xem số tài khoản nhận tiền hoặc ghi chú điều tra.
+Permission to read an invoice does not automatically authorize viewing every related field. One screen may view total amount and status without viewing payout bank accounts or investigation notes.
 
-Lớp response nên tạo kiểu dữ liệu thể hiện đúng tập trường được trả. Tránh serialize nguyên entity rồi hy vọng client tự ẩn dữ liệu nhạy cảm. Với truy vấn lớn, chọn cột từ đầu còn giúp giảm lượng dữ liệu nhạy cảm đi qua bộ nhớ và các thành phần trung gian.
+Response layers should define explicit types matching returned fields. Avoid serializing raw entities hoping clients hide sensitive columns. On large queries, selecting columns early also keeps sensitive fields out of memory and intermediaries.
 
-## 5. Chính sách thống nhất, thực thi tại các nơi cần thiết
+## 5. Unified policies, enforced wherever needed
 
-Hai thuật ngữ hữu ích khi tổ chức authorization:
+Two helpful terms when structuring authorization:
 
-- **PDP — Policy Decision Point:** thành phần đánh giá chính sách và trả quyết định.
-- **PEP — Policy Enforcement Point:** thành phần dùng quyết định để cho phép, từ chối hoặc áp dụng nghĩa vụ như giới hạn trường dữ liệu.
+- **PDP — Policy Decision Point:** component evaluating policies and returning decisions.
+- **PEP — Policy Enforcement Point:** component applying decisions to allow, deny, or enforce obligations such as field masking.
 
-PDP có thể là một thư viện trong ứng dụng hoặc một dịch vụ riêng. PEP có thể nằm tại API, lớp nghiệp vụ hoặc nơi truy cập dữ liệu. Một PDP dùng chung không tự bảo đảm rằng mọi đường gọi đều có PEP.
+A PDP can be an in-app library or a standalone service. PEPs can sit at APIs, business services, or data-access layers. Having a shared PDP does not guarantee every call path has a PEP.
 
-Giả sử cả REST API và consumer hàng đợi đều gọi `InvoiceService.readInvoice`. Nếu việc kiểm tra tài nguyên nằm trong phương thức dịch vụ đó, hai đường đi có thể dùng chung chính sách. Nếu chỉ controller HTTP có kiểm tra, consumer sẽ có đường vòng.
+Suppose both REST APIs and queue consumers call `InvoiceService.readInvoice`. Putting resource checks inside that service method lets both paths share policy. Putting checks solely in HTTP controllers leaves consumers an unguarded bypass.
 
-Khi dùng nhiều PEP, nên phân định:
+When using multiple PEPs, delineate ownership:
 
-| Thành phần | Quy tắc sở hữu trong ví dụ | Dữ liệu để điều tra |
-| --- | --- | --- |
-| Gateway | Contract token và scope của route | Route, issuer được chấp nhận, kết quả xác thực |
-| InvoiceService | Quyền trên hóa đơn và trạng thái nghiệp vụ | Action, resource ID, reason code, phiên bản policy |
-| Repository | Hợp đồng truy vấn luôn có phạm vi | Loại truy vấn và tenant context |
-| Database | Giới hạn quyền của role và RLS nếu có | Role thực thi, policy dữ liệu áp dụng |
-| Response mapper | Tập trường được công bố | Loại view hoặc nghĩa vụ che trường |
+| Component | Owned rules in example | Investigative data |
+|---|---|---|
+| Gateway | Token contract and route scopes | Route, accepted issuer, auth outcome |
+| `InvoiceService` | Per-invoice permissions and business states | Action, resource ID, reason code, policy version |
+| Repository | Scoped query contract | Query kind and tenant context |
+| Database | Role privileges and RLS if enabled | Runtime role, active data policies |
+| Response mapper | Disclosed field set | View type or field-masking obligations |
 
-Không sao chép toàn bộ danh sách vai trò vào gateway, controller, service và SQL rồi cập nhật từng nơi bằng tay. Các bản sao có thể lệch nhau khi phát sinh quyền mới hoặc khi thu hồi quyền cũ.
+Avoid duplicating full role lists across gateway, controllers, services, and SQL while maintaining them manually. Copies drift when new permissions emerge or old ones are revoked.
 
-Có thể dùng chung policy và bộ dữ liệu kiểm chứng, đồng thời giữ các giới hạn bổ sung ở tầng khác: chẳng hạn policy xác định quyền xem hóa đơn, còn DB giới hạn tenant và đặc quyền. Cần kiểm tra cả trường hợp hệ thống từ chối nhầm người có quyền, vì xung đột giữa các lớp cũng tạo lỗi vận hành.
+You can share one policy and verification suite while keeping complementary bounds across layers: e.g., policy governs invoice access while the DB restricts tenant and privileges. Test false-positive denials too, since conflicts between layers cause operational outages.
 
-## 6. Ví dụ Java: kiểm tra chức năng, đối tượng và đầu ra
+## 6. Java example: checking feature, object, and output
 
-### 6.1. Quy tắc của ví dụ
+### 6.1. Example rules
 
-Đối với `READ_INVOICE`, thiết kế giả định yêu cầu:
+For `READ_INVOICE`, the hypothetical design requires:
 
-1. Caller context được tạo từ quá trình xác thực đáng tin cậy.
-2. Người dùng đang hoạt động và membership của tenant còn hiệu lực.
-3. Caller có scope `invoice:read`.
-4. Hóa đơn thuộc tenant của context.
-5. Caller là người phụ trách hóa đơn hoặc có quyền đọc toàn tenant.
-6. Chỉ trả `InvoiceView` đã chọn trường.
+1. Caller context constructed from trustworthy authentication.
+2. User is active and tenant membership is active.
+3. Caller holds scope `invoice:read`.
+4. Invoice belongs to context tenant.
+5. Caller is assigned to the invoice or holds tenant-wide read permission.
+6. Return only the field-filtered `InvoiceView`.
 
-Các kiểu và lớp bên dưới minh họa logic Java 17 trở lên. Những interface kho dữ liệu cần có triển khai của ứng dụng; đây không phải một cấu hình framework hoàn chỉnh. Việc kiểm tra token, nạp dữ kiện quyền với độ mới yêu cầu và xuất audit là trách nhiệm tích hợp được nêu rõ bên ngoài đoạn mã.
+Types and classes below illustrate Java 17+ logic. Store interfaces require application implementations; this is not a full framework setup. Validating tokens, loading permission facts within freshness bounds, and emitting audits are integration duties outside this snippet.
 
-### 6.2. Policy không nhận thuộc tính quyền từ request body
+### 6.2. Policies never accept permission attributes from request bodies
 
 ```java
 import java.math.BigDecimal;
@@ -215,7 +215,7 @@ record CallerContext(UUID userId, UUID tenantId, Set<String> scopes) {
     }
 }
 
-// Nạp từ nguồn quyền được quản lý, không bind trực tiếp từ JSON client.
+// Loaded from a governed permission source, never bound directly from client JSON.
 record AccessFacts(
         boolean activeUser,
         boolean currentTenantMember,
@@ -263,11 +263,11 @@ final class InvoicePolicy {
 }
 ```
 
-`readAllInvoices` có nghĩa là quyền đọc toàn bộ hóa đơn **trong tenant đã chọn**, không phải quyền xuyên tenant. `AccessFacts` phải được nạp bằng cả `userId` và `tenantId`; nếu chỉ tra quyền theo người dùng rồi bỏ qua tenant, ý nghĩa này bị phá vỡ.
+`readAllInvoices` means permission to read all invoices **within the selected tenant**, never cross-tenant access. `AccessFacts` must be fetched using both `userId` and `tenantId`; querying solely by user and ignoring tenant breaks that semantic boundary.
 
-Nhánh trả `PERMIT` chỉ xuất hiện sau khi các điều kiện bắt buộc đều đạt. Danh tính nội bộ `userId` phải ánh xạ đúng namespace của nhà phát hành danh tính; không tùy tiện coi cùng chuỗi `sub` từ các issuer khác nhau là cùng một người.
+`PERMIT` appears only after all mandatory conditions succeed. Internal `userId` must map cleanly within the identity issuer’s namespace; never assume matching `sub` strings across different issuers identify the same person.
 
-### 6.3. Service giữ kiểm tra tài nguyên trên đường dùng chung
+### 6.3. Service keeps resource checks on the shared path
 
 ```java
 interface InvoiceRepository {
@@ -275,8 +275,8 @@ interface InvoiceRepository {
 }
 
 interface AccessFactsProvider {
-    // Phải nạp facts đúng tenant và thỏa contract về độ mới.
-    // Không lấy được dữ kiện bắt buộc thì phải báo lỗi.
+    // Must load facts for the exact tenant and meet freshness contracts.
+    // Must fail if mandatory facts cannot be retrieved.
     AccessFacts load(UUID userId, UUID tenantId);
 }
 
@@ -313,7 +313,7 @@ final class InvoiceService {
 
         Decision decision = policy.canRead(caller, facts, invoice);
         if (decision != Decision.PERMIT) {
-            // Reason code được ghi ở audit nội bộ khi tích hợp.
+            // Reason code is recorded in internal audit upon integration.
             throw new ResourceUnavailableException();
         }
 
@@ -322,33 +322,33 @@ final class InvoiceService {
 }
 ```
 
-Trong thiết kế này, lớp ngoài có thể ánh xạ `ResourceUnavailableException` thành một phản hồi không phân biệt tài nguyên không tồn tại với tài nguyên người dùng không được xem. Chọn 403 hay 404 cần theo contract API và yêu cầu tránh lộ sự tồn tại; reason code chi tiết chỉ dùng ở phía có quyền điều tra.
+In this design, an outer layer can map `ResourceUnavailableException` to a response that avoids distinguishing non-existent resources from unauthorized ones. Choosing `403` vs. `404` follows the API contract and existence-hiding requirements; detailed reason codes stay restricted to authorized investigators.
 
-Đoạn mã có các lớp giới hạn khác nhau:
+This code layers multiple boundaries:
 
-- Repository chỉ tìm trong tenant được xác nhận.
-- Policy vẫn xác nhận tenant, nên một lỗi triển khai repository trả sai tenant có thể bị chặn.
-- Policy kiểm tra tiếp quyền trên đối tượng trong cùng tenant.
-- View chỉ trả các trường đã chọn.
+- Repository queries strictly inside the verified tenant.
+- Policy re-verifies tenant, catching repository bugs that leak cross-tenant rows.
+- Policy checks object permissions within that tenant.
+- View emits only selected fields.
 
-Nếu `factsProvider` lỗi, phương thức không chạy đến phần trả dữ liệu. Không thêm khối `catch` chuyển lỗi đó thành `readAllInvoices = true`. Lớp xử lý lỗi cần trả tình trạng dịch vụ phù hợp, tránh biến lỗi hạ tầng thành một quyền mới.
+If `factsProvider` fails, the method aborts before returning data. Never add a `catch` block flipping failures to `readAllInvoices = true`. Error handling must emit appropriate service errors rather than turning infrastructure outages into new permissions.
 
-Ví dụ đọc dữ liệu chưa giải quyết mọi yêu cầu về nhất quán. Facts và hóa đơn có thể thay đổi sau khi được nạp. Nếu nghiệp vụ yêu cầu thu hồi tức thời hoặc cập nhật nhạy cảm, phải bổ sung mô hình nhất quán như phần tiếp theo; chỉ đặt hai lệnh đọc cạnh nhau không tạo ra một snapshot chung.
+This read example does not solve every consistency demand. Facts and invoices can mutate right after loading. If business rules require immediate revocation or sensitive writes, add consistency controls like the next section; placing two reads side by side does not create a shared snapshot.
 
-## 7. Tính nhất quán: quyền phải đúng lúc hành động xảy ra
+## 7. Consistency: permissions must hold when actions happen
 
-### 7.1. Khoảng cách giữa kiểm tra và sử dụng
+### 7.1. Time of check to time of use gap
 
-Một lỗi TOCTOU — time of check to time of use — có thể xuất hiện khi kiểm tra trạng thái rồi cập nhật sau đó:
+A TOCTOU — time of check to time of use — flaw appears when checking state and updating later:
 
 ```text
-t0: Đọc hóa đơn; trạng thái là DRAFT và Lan đang phụ trách.
-t1: Policy cho phép chỉnh sửa bản nháp.
-t2: Một giao dịch khác phát hành hóa đơn hoặc chuyển người phụ trách.
-t3: Request cũ cập nhật hóa đơn chỉ theo ID.
+t0: Read invoice; status is DRAFT and Lan is assignee.
+t1: Policy permits editing draft.
+t2: Another transaction issues the invoice or changes assignee.
+t3: Stale request updates invoice by ID alone.
 ```
 
-Quyết định tại `t1` không đủ để chứng minh cập nhật tại `t3` còn phù hợp. Một phương án trong ví dụ là optimistic concurrency kết hợp điều kiện nghiệp vụ trong lệnh cập nhật:
+The `t1` decision does not guarantee `t3` remains valid. One option in this example combines optimistic concurrency with business predicates in the update statement:
 
 ```sql
 UPDATE invoice
@@ -361,114 +361,114 @@ WHERE id = :invoice_id
   AND version = :expected_version;
 ```
 
-Đây là SQL minh họa cho nhánh chỉ người phụ trách được sửa bản nháp. Các tham số dùng binding của driver hoặc thư viện dữ liệu, không nối chuỗi. Nếu không có hàng nào được cập nhật, ứng dụng phải xử lý như thao tác chưa thực hiện; không tự thử lại bằng câu lệnh bỏ điều kiện.
+This SQL illustrates only the assignee-edits-draft branch. Parameters bind via driver or data libraries, never string concatenation. If zero rows update, treat the operation as unexecuted; never retry blindly with a stripped-down statement.
 
-Phiên bản và các điều kiện trên bảo vệ những thuộc tính xuất hiện trong chính câu lệnh. Chúng không tự khóa membership hoặc policy ở một hệ thống khác. Với quyền nằm ngoài DB, cần xác định riêng cửa sổ thu hồi chấp nhận được, cơ chế xác nhận gần thời điểm thực thi hoặc giao thức nghiệp vụ phù hợp.
+`version` and these predicates guard attributes appearing in the statement itself. They do not lock memberships or policies in external services. For permissions living outside the database, define acceptable revocation windows, near-execution re-checks, or matching business protocols.
 
-Khóa hàng trong transaction cũng là một lựa chọn cho một số thao tác, nhưng phải bao phủ đúng dữ liệu cần giữ ổn định và có quy ước cập nhật tương ứng. Việc thêm transaction không tự giải quyết mọi race condition giữa nhiều nguồn quyền.
+Pessimistic row locks inside transactions can work for some flows, provided they cover all state needing stability and obey consistent locking conventions. Wrapping code in a transaction alone does not solve race conditions across separate permission sources.
 
-### 7.2. Quyền và kết quả cache có độ mới khác nhau
+### 7.2. Permissions and cached outcomes have different freshness needs
 
-Thiết kế giả định đặt hai yêu cầu:
+The hypothetical design sets two targets:
 
-- Đọc hóa đơn thông thường cho phép dữ kiện quyền chậm tối đa 30 giây.
-- Xuất dữ liệu nhạy cảm yêu cầu kiểm tra trạng thái cấp quyền tại thời điểm bắt đầu thực thi, và kiểm tra lại trước khi phát hành tệp nếu tác vụ chạy lâu.
+- Standard invoice reads allow authorization facts up to 30 seconds old.
+- Sensitive exports require checking grant status when execution starts, plus re-checking right before releasing output on long-running jobs.
 
-Các con số và mốc kiểm tra này là lựa chọn minh họa, không phải giá trị tiêu chuẩn cho mọi hệ thống.
+These figures and checkpoints are illustrative choices, not universal defaults.
 
-Khóa cache cho một quyết định cần phản ánh các yếu tố mà policy sử dụng. Chẳng hạn:
+Cache keys for decisions must reflect all factors used by policies, such as:
 
 ```text
 subject + tenant + action + resource
-        + phiên bản quan hệ/quyền
-        + phiên bản policy
-        + thuộc tính context có ảnh hưởng
+        + permission/relation version
+        + policy version
+        + influencing context attributes
 ```
 
-Chỉ dùng `resourceId` làm khóa có thể khiến quyết định của người này được tái sử dụng cho người khác. Chỉ dùng vai trò cũng có thể bỏ qua tenant hoặc quan hệ sở hữu. Nếu dùng version để vô hiệu hóa cache, phải có cơ chế đáng tin cậy để biết version đã thay đổi; thêm tên trường version vào khóa mà không cập nhật nó không giúp thu hồi quyền.
+Keying only by `resourceId` lets one person’s decision be reused for another. Keying only by role ignores tenant or ownership. If using versions for cache invalidation, ensure reliable version bumps; adding a version field to a key without updating it never revokes access.
 
-Token còn hạn cũng không tự chứng minh membership vẫn còn hiệu lực. Cần lựa chọn thời hạn token, dữ kiện quyền phía server và cơ chế vô hiệu hóa sao cho đáp ứng yêu cầu thu hồi của hành động.
+An unexpired token also does not prove membership remains active. Align token lifetimes, server-side permission facts, and invalidation mechanics with each action’s revocation goals.
 
-## 8. Lời gọi nội bộ, ủy quyền và tác vụ bất đồng bộ
+## 8. Internal calls, delegation, and asynchronous jobs
 
-### 8.1. Giữ riêng người yêu cầu và dịch vụ thực thi
+### 8.1. Keep requester and executing service separate
 
-Giả sử `report-service` yêu cầu `invoice-service` đọc hóa đơn thay cho Lan. Có ít nhất hai danh tính cần quan tâm:
+Suppose `report-service` asks `invoice-service` to read invoices on Lan’s behalf. At least two identities matter:
 
 ```text
-Người khởi tạo: Lan.
-Workload đang gọi: report-service.
-Hành động: đọc hóa đơn phục vụ một báo cáo cụ thể.
-Phạm vi: tenant A và tập hóa đơn được phép.
+Initiator: Lan.
+Calling workload: report-service.
+Action: read invoice for a specific report.
+Scope: tenant A and permitted invoice set.
 ```
 
-Trong mô hình ủy quyền của ví dụ, yêu cầu chỉ được thực thi nếu Lan có quyền trên dữ liệu, `report-service` được phép thực hiện chức năng đó và phạm vi ủy quyền hợp lệ. Không lấy hợp quyền của hai bên, vì quyền kỹ thuật rộng của workload có thể làm tăng quyền của người yêu cầu.
+In this example’s delegation model, execution proceeds only if Lan holds data access, `report-service` is authorized to perform that function, and delegation scope is valid. Never take the union of both parties’ permissions, lest broad technical service privileges escalate the requester’s scope.
 
-mTLS giúp xác thực các bên kết nối, nhưng không tự chứng minh Lan được đọc hóa đơn đang yêu cầu. Tương tự, một assertion có chữ ký bảo vệ tính toàn vẹn của context, nhưng bên nhận vẫn phải đánh giá quyền theo ngữ nghĩa đã thống nhất. [Nguồn: OWASP Microservices Security](https://cheatsheetseries.owasp.org/cheatsheets/Microservices_Security_Cheat_Sheet.html).
+mTLS authenticates connected peers, yet never proves Lan may read the requested invoice. Similarly, signed assertions protect context integrity, yet receivers still must evaluate permissions under agreed semantics. [Source: OWASP Microservices Security](https://cheatsheetseries.owasp.org/cheatsheets/Microservices_Security_Cheat_Sheet.html).
 
-Để giảm nguy cơ confused deputy, context ủy quyền trong ví dụ phải ràng buộc với đúng dịch vụ nhận, hành động, tenant, tài nguyên hoặc phạm vi và thời hạn. Không chuyển tiếp một header nhận diện người dùng tự do rồi cho mọi dịch vụ nội bộ diễn giải nó là quyền quản trị.
+To curb confused deputies, bind delegation context in the example to the exact target service, action, tenant, resource or scope, and expiration. Never forward an unconstrained user-identity header that internal services treat as administrative power.
 
-Với một workload chạy độc lập, không có người dùng ủy quyền, phải định nghĩa policy cho chính workload đó. Không tạo người dùng giả chỉ để vượt qua kiểm tra bắt buộc của một API dành cho người dùng.
+For autonomous workloads lacking a delegating user, define policies explicitly for that workload. Never fabricate dummy users just to satisfy user-oriented API checks.
 
-### 8.2. Hàng đợi tạo thêm khoảng cách thời gian
+### 8.2. Queues widen the time gap
 
-Một yêu cầu xuất báo cáo được chấp nhận lúc 09:00, nhưng worker bắt đầu chạy lúc 09:20. Nếu Lan bị thu hồi quyền lúc 09:10, việc từng được phép tạo job không nhất thiết cho phép xuất dữ liệu lúc 09:20.
+An export request is accepted at 09:00, yet the worker starts at 09:20. If Lan’s access was revoked at 09:10, permission at job creation does not automatically authorize exporting data at 09:20.
 
-Một luồng thiết kế cho ví dụ:
+An illustrative design flow:
 
-1. Khi tạo job, kiểm tra quyền yêu cầu xuất và lưu danh tính khởi tạo cùng phạm vi dự kiến.
-2. Consumer xác thực nguồn thông điệp và danh tính workload của mình.
-3. Khi chạy, nạp lại dữ kiện quyền cần thiết theo contract về độ mới.
-4. Tạo dữ liệu trong phạm vi đã được cho phép, không nâng phạm vi theo quyền rộng của consumer.
-5. Trước khi giao tệp, kiểm tra điều kiện phát hành và quyền nhận tệp theo policy.
-6. Ghi kết quả và xử lý retry bằng cơ chế idempotency đã định nghĩa.
+1. At job creation, verify export-request permission and record initiator identity plus intended scope.
+2. Consumer verifies message provenance and its own workload identity.
+3. At run time, reload required permission facts meeting freshness contracts.
+4. Generate output strictly within authorized scope without widening via consumer privileges.
+5. Before delivering output, verify release conditions and download rights per policy.
+6. Persist outcomes and handle retries using defined idempotency mechanics.
 
-Không coi trường `approved: true` trong một thông điệp là chứng cứ đầy đủ. Nếu nghiệp vụ dùng một grant bền vững để tác vụ tiếp tục sau khi người tạo mất quyền, grant đó phải được cấp và quản lý có chủ đích: phạm vi, thời hạn, khả năng thu hồi và người có quyền tạo grant đều cần rõ ràng.
+Never treat `approved: true` inside a queue message as complete authorization proof. If business rules use durable grants letting jobs finish after creator revocation, issue and govern those grants explicitly: scope, lifetime, revocability, and who may mint them must all be clear.
 
-Retry cũng không miễn kiểm tra quyền. Tuy nhiên, retry phải tôn trọng trạng thái nghiệp vụ đã thực hiện: tránh thực hiện lại một giao dịch thành công chỉ vì bước gửi kết quả trước đó lỗi.
+Retries do not bypass permission checks either. Still, retries must respect already-completed business state so a succeeded operation does not repeat merely because response delivery failed.
 
-## 9. Bao phủ những đường đọc và ghi thường bị bỏ sót
+## 9. Covering read and write paths commonly missed
 
-Kiểm tra một API chi tiết là chưa đủ khi cùng tài nguyên còn xuất hiện ở tìm kiếm, xuất tệp và công cụ quản trị.
+Securing one detail API is insufficient when the same resource surfaces in search, exports, and admin tools.
 
-| Đường truy cập | Lỗi có thể xảy ra trong ví dụ | Kiểm soát cần bố trí |
-| --- | --- | --- |
-| Đọc theo ID | Thay ID để xem hóa đơn khác | Kiểm tra đối tượng và tenant |
-| Danh sách, tìm kiếm | Trả hóa đơn ngoài phạm vi hoặc tổng số nhạy cảm | Lọc quyền trước phân trang và tính tổng |
-| Bulk update | Một ID hợp lệ che lẫn nhiều ID không có quyền | Kiểm tra từng tài nguyên hoặc truy vấn bảo đảm toàn phạm vi |
-| GraphQL hoặc resolver khác | Resolver phụ truy cập repository trực tiếp | Dùng đường dịch vụ có policy và kiểm soát trường |
-| Export | Endpoint chi tiết đúng quyền nhưng xuất toàn bảng | Policy xuất riêng và truy vấn dữ liệu có phạm vi |
-| Tệp trong object storage | Biết URL là tải được tài liệu | Quyền trên object và cơ chế cấp quyền tải phù hợp |
-| WebSocket hoặc subscription | Mất quyền nhưng tiếp tục nhận dữ liệu | Policy khi đăng ký và cơ chế cập nhật/đóng luồng |
-| Trang quản trị | Vai trò quản trị tenant bị hiểu thành quản trị toàn hệ thống | Tách loại quyền và phạm vi quản trị |
-| Công cụ support | Nhân viên hỗ trợ có quyền xem mọi tenant lâu dài | Cấp quyền có thời hạn và phạm vi ca hỗ trợ |
+| Access path | Potential flaw in example | Control to put in place |
+|---|---|---|
+| Read by ID | Swap ID to view another invoice | Object and tenant checks |
+| Listings, search | Return out-of-scope invoices or sensitive totals | Filter by permissions prior to pagination and counting |
+| Bulk update | One valid ID masks unauthorized IDs | Check each resource or use scope-safe queries |
+| GraphQL or alternate resolvers | Secondary resolvers hit repository directly | Route through policy-enforced services and field controls |
+| Export | Detail endpoint checks properly while export dumps whole table | Dedicated export policy and scoped queries |
+| Object storage files | Guessing URL allows downloading documents | Object permissions and controlled download authorization |
+| WebSockets or subscriptions | Access lost yet stream keeps pushing updates | Policy at subscribe time plus stream update/close controls |
+| Admin consoles | Tenant admin roles interpreted as platform-wide admin | Separate permission types and administrative scopes |
+| Support tools | Support staff hold standing read access across all tenants | Time-boxed permissions scoped to active support tickets |
 
-Với danh sách, lọc trong bộ nhớ sau khi đã lấy một trang từ toàn bảng có thể làm sai phân trang và bỏ sót việc giới hạn tổng số. Nên đẩy phạm vi xuống truy vấn hoặc dùng cơ chế truy vấn có hiểu quyền. Nếu có nhiều nguồn dữ liệu, cần xác định chính xác nguồn nào chịu trách nhiệm lọc.
+For listings, filtering in memory after paging the full table corrupts pagination and omits count bounds. Push scope predicates into queries or use authorization-aware search. With multiple data sources, define clearly which source enforces filtering.
 
-Với bulk operation, phải chọn trước hành vi khi một phần tài nguyên bị từ chối. Có thể từ chối toàn bộ hoặc trả kết quả từng phần theo contract. Không trả trạng thái thành công chung trong khi một phần thao tác vượt quyền đã được thực hiện.
+For bulk operations, choose upfront how partial denials behave—fail the whole batch or return per-item results per contract. Never report overall success while unauthorized items were mutated.
 
-Với URL ký sẵn, trong thiết kế bearer URL, bất kỳ ai giữ URL còn hiệu lực đều có thể sử dụng trong giới hạn của URL. Vì thế cần cân nhắc phạm vi object, thời hạn, khả năng chia sẻ và yêu cầu kiểm tra lại quyền. Việc API phát hành URL đúng quyền không đồng nghĩa mọi lượt tải sau đó đều kiểm tra quyền hiện tại của người dùng.
+For presigned URLs, in bearer URL designs anyone holding an unexpired URL can download within URL constraints. Weigh object scope, lifetime, forwardability, and live re-check needs. Checking permissions when issuing a URL does not mean every subsequent download verifies current user permissions.
 
-## 10. Hành vi khi một lớp không thể quyết định
+## 10. Behavior when a layer cannot decide
 
-OWASP khuyến nghị mặc định từ chối và kiểm tra quyền trên mọi request được bảo vệ. Khi áp dụng vào hệ thống nhiều lớp, điều đó đòi hỏi phân biệt rõ quyết định từ chối với lỗi không đủ dữ kiện; cả hai đều không được tự chuyển thành cho phép hành động đang cần chứng cứ quyền. [Nguồn: OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html).
+OWASP recommends default deny and checking permissions on every protected request. Across layered systems, that requires distinguishing explicit denials from missing-fact failures; neither should silently permit actions needing proof of authority. [Source: OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html).
 
-| Tình huống | Hành vi trong thiết kế giả định | Điều không được suy diễn |
-| --- | --- | --- |
-| Thiếu membership bắt buộc | Chặn thao tác cần membership | Tenant trên URL là bằng chứng membership |
-| Policy engine timeout | Không thực hiện hành động được bảo vệ; trả lỗi dịch vụ phù hợp | Timeout tương đương `PERMIT` |
-| Quyết định chứa action hoặc resource khác | Bỏ quyết định, chặn thao tác | Chỉ cần chữ `PERMIT` là đủ |
-| Cache quyền đã quá hạn | Nạp dữ kiện mới hoặc chặn theo contract | Giá trị cũ luôn tốt hơn từ chối |
-| Không dựng được view đã che trường | Không trả entity nguyên bản | Chỉ cần UI không hiển thị trường nhạy cảm |
-| Không thiết lập được tenant context của DB | Không chạy truy vấn cần context | Chuyển sang tenant mặc định hoặc toàn hệ thống |
+| Situation | Behavior in hypothetical design | Unwarranted inference |
+|---|---|---|
+| Missing mandatory membership | Block operations needing membership | Tenant in URL proves membership |
+| Policy engine timeout | Abort protected operation; return service error | Timeout equals `PERMIT` |
+| Decision names different action or resource | Discard decision, block operation | Seeing the word `PERMIT` suffices |
+| Cached permissions expired | Reload fresh facts or block per contract | Stale values always beat denying |
+| Failed to build field-masked view | Never return raw entity | Relying on UI to hide sensitive fields suffices |
+| Failed to set DB tenant context | Do not execute context-dependent queries | Fall back to default or global tenant |
 
-Nếu có cơ chế vận hành khi PDP trung tâm gián đoạn, ví dụ dùng bản policy đã ký và đồng bộ sẵn tại dịch vụ, thì đó phải là chế độ được thiết kế và kiểm chứng trước. Tính hợp lệ, độ mới, phạm vi hành động và điều kiện dừng phải rõ. Không gọi một nhánh `catch -> allow` là cơ chế bảo đảm sẵn sàng.
+If an architecture provides fallback execution when a central PDP goes down—such as locally synced signed policy bundles—that mode must be designed and tested upfront. Validity, staleness limits, supported actions, and halt conditions must be explicit. Never label a `catch -> allow` block an availability mechanism.
 
-Đối với tài nguyên công khai, quyền công khai phải được mô tả bằng rule rõ ràng. Nó không phải đường dự phòng tự bật khi hệ thống không xác định được người dùng.
+For public resources, express public access via explicit rules. Public access must never be a fallback triggered when user identification fails.
 
-## 11. Audit, phát hiện và vòng đời quyền
+## 11. Auditing, detection, and permission lifecycle
 
-Các lớp phòng ngừa có thể vẫn gặp lỗi, vì vậy cần lưu dấu quyết định đủ để điều tra. Một bản ghi minh họa:
+Preventive layers can still suffer bugs, so preserve enough decision traces for investigation. Illustrative record:
 
 ```json
 {
@@ -486,122 +486,122 @@ Các lớp phòng ngừa có thể vẫn gặp lỗi, vì vậy cần lưu dấu
 }
 ```
 
-Các ID trong ví dụ là dữ liệu giả. Khi triển khai, phải kiểm soát quyền đọc audit, thời gian lưu và mức độ nhận diện cần thiết. Không ghi access token, thông tin xác thực hoặc toàn bộ hóa đơn chỉ để hỗ trợ truy vết. Reason code nội bộ không nhất thiết phù hợp để đưa ra response công khai.
+Example IDs are fictitious. Production implementations must govern audit read access, retention, and identification detail. Never log access tokens, credentials, or entire invoices just for tracing. Internal reason codes rarely belong verbatim in public responses.
 
-Phát hiện có thể tập trung vào mẫu hành vi như nhiều lần yêu cầu hóa đơn khác tenant, một workload đột ngột gọi action chưa từng dùng hoặc số lượng bản ghi xuất tăng bất thường. Ngưỡng cần được hiệu chỉnh theo hệ thống; không xem mỗi lần bị từ chối là một cuộc tấn công.
+Detection can watch patterns such as repeated cross-tenant invoice lookups, workloads suddenly calling unused actions, or spikes in exported row counts. Calibrate thresholds to the system; not every denial indicates an attack.
 
-Vòng đời quyền hoàn chỉnh còn cần:
+A complete permission lifecycle also requires:
 
-- Thu hồi membership khi người dùng rời doanh nghiệp hoặc đổi trách nhiệm.
-- Hết hạn quyền hỗ trợ tạm thời và quyền đặc biệt.
-- Xóa quyền workload không còn dùng sau khi tách dịch vụ.
-- Đồng bộ thay đổi tới cache, token hoặc grant theo thời hạn thu hồi đã cam kết.
-- Rà soát quyền quản trị và quyền truy cập trực tiếp kho dữ liệu.
+- Revoking memberships when users leave or change responsibilities.
+- Expiring temporary support and elevated privileges.
+- Removing unused workload rights after service decompositions.
+- Propagating changes to caches, tokens, and grants within committed SLAs.
+- Reviewing administrative privileges and direct datastore access.
 
-Audit giúp phát hiện và khôi phục kiểm soát; nó không ngăn dữ liệu bị đọc sai trong một request đã được cho phép. Với một số thao tác nhạy cảm, nghiệp vụ có thể yêu cầu lưu audit bền vững trước hoặc cùng giao dịch. Khi đó phải thiết kế cơ chế như transactional outbox và hành vi khi không lưu được. Không mặc định mọi sự cố hệ thống log đều phải làm dừng mọi API, cũng không mặc định mọi thao tác được phép bỏ qua audit.
+Audits aid detection and remediation; they cannot stop unauthorized reads inside an already-permitted request. For highly sensitive actions, business rules may require durable audit logs before or atomically with mutations—requiring patterns like transactional outbox and failure handling. Never assume every logging outage must halt all APIs, nor that every action may silently skip auditing.
 
-## 12. Kiểm chứng từng lớp và khả năng chống đường vòng
+## 12. Verifying each layer and resistance to bypasses
 
-### 12.1. Ma trận kiểm chứng cho ví dụ hóa đơn
+### 12.1. Verification matrix for the invoicing example
 
-| Ca kiểm chứng | Kết quả mong đợi | Lớp cần quan sát |
-| --- | --- | --- |
-| Lan xem hóa đơn mình phụ trách trong tenant A | Trả đúng view được phép | Luồng hợp lệ từ API tới đầu ra |
-| Lan có scope nhưng xem hóa đơn người khác trong tenant A | Từ chối nếu không có quyền đọc toàn tenant | Policy trên đối tượng |
-| Lan thay ID sang tenant B | Không nhận dữ liệu tenant B | Repository và kiểm tra tenant |
-| Token có chữ ký hợp lệ nhưng sai audience | Từ chối trước nghiệp vụ | Xác thực token tại ranh giới |
-| Client tự thêm `X-Role: ADMIN` | Không làm thay đổi quyền | Xây dựng context |
-| Bỏ qua UI và gọi endpoint export | Vẫn kiểm tra quyền xuất | API và service xuất |
-| Gọi service bằng đường nội bộ được phép trong môi trường kiểm thử | Vẫn có kiểm tra quyền tài nguyên | Ranh giới service |
-| Dữ kiện quyền không tải được | Không trả hóa đơn | Xử lý lỗi của provider và PEP |
-| Quyền Lan bị thu hồi trước khi export job chạy | Job tuân theo policy thực thi đã định nghĩa | Consumer, cache và vòng đời grant |
-| Connection pool chuyển từ tenant A sang B | Không dùng lại context tenant A | Quản lý context DB |
-| Đọc entity có trường nhạy cảm | Response chỉ chứa trường của view | Mapper hoặc truy vấn cột |
+| Test case | Expected outcome | Layer to inspect |
+|---|---|---|
+| Lan views her assigned invoice in tenant A | Returns permitted view | Valid end-to-end path from API to output |
+| Lan holds scope yet views another’s invoice in tenant A | Denied unless tenant-wide read applies | Object-level policy |
+| Lan swaps ID to tenant B | Receives no tenant B data | Repository and tenant checks |
+| Validly signed token with wrong audience | Rejected before business logic | Token validation at boundary |
+| Client adds `X-Role: ADMIN` | Does not alter permissions | Context construction |
+| Bypass UI and call export endpoint | Still checks export permission | Export API and service |
+| Call service over permitted internal path in test env | Still enforces resource permissions | Service boundary |
+| Permission facts fail to load | Does not return invoice | Provider and PEP error handling |
+| Lan loses rights before export job runs | Job obeys defined execution policy | Consumer, caches, and grant lifecycle |
+| Pooled connection switches from tenant A to B | Does not reuse tenant A context | DB context management |
+| Read entity containing sensitive fields | Response holds only view fields | Mapper or column selection |
 
-Không chỉ kiểm tra HTTP status. Phải kiểm tra response body, dữ liệu đã thay đổi hay chưa, tác vụ phụ đã được tạo hay chưa và dấu vết quyết định. Một API trả 403 sau khi đã cập nhật dữ liệu vẫn là lỗi authorization.
+Do not inspect only HTTP status codes. Verify response bodies, database mutations, triggered side effects, and decision traces. An API returning `403` after mutating the record is still an authorization bug.
 
-### 12.2. Chủ động vô hiệu hóa một lớp trong môi trường thử nghiệm
+### 12.2. Intentionally disabling one layer in test environments
 
-Để biết chiều sâu có tác dụng, có thể tạo lỗi có kiểm soát trong môi trường kiểm thử:
+To verify depth works, inject controlled faults in test environments:
 
-- Cho repository giả lập trả nhầm hóa đơn khác tenant, xem policy còn chặn được không.
-- Bỏ rule scope tại gateway trong một cấu hình thử riêng, xem dịch vụ còn giữ điều kiện cần không.
-- Đặt cache quyết định sai subject, xem bộ kiểm chứng có phát hiện rò rỉ chéo người dùng không.
-- Gọi cùng use case từ consumer, xem có đường gọi repository bỏ qua service không.
-- Mô phỏng PDP timeout, xem có nhánh mặc định cho phép không.
+- Make a mocked repository return a cross-tenant invoice and verify policy still blocks it.
+- Temporarily drop a gateway scope rule in a dedicated test config and verify the service still enforces prerequisites.
+- Seed a decision cache with another subject and verify cross-user leaks are caught.
+- Invoke the same use case from a queue consumer and verify no repository path bypasses the service.
+- Simulate a PDP timeout and verify no default-allow branch runs.
 
-Các thử nghiệm này phải có phạm vi và dữ liệu giả phù hợp. Không vô hiệu hóa kiểm soát trên môi trường sản xuất để chứng minh kiến trúc có nhiều lớp.
+Keep such tests strictly scoped with synthetic data. Never disable controls in production to prove multiple layers exist.
 
-Không kỳ vọng mọi lớp đều phát hiện mọi lỗi. Mapper đầu ra không thể sửa một quyết định cho phép sửa hóa đơn trái quyền; một bảng audit cũng không thể thay thế điều kiện tenant trong truy vấn. Mỗi thử nghiệm phải gắn với tuyên bố cụ thể của lớp đang đánh giá.
+Do not expect every layer to catch every bug. Output mappers cannot fix an unauthorized write decision; audit tables cannot replace tenant query filters. Tie each test to the specific claim of the layer under test.
 
-## 13. Những cách làm tạo cảm giác có nhiều lớp nhưng vẫn yếu
+## 13. Patterns creating an illusion of depth while remaining weak
 
-### 13.1. Chỉ đếm số lần kiểm tra
+### 13.1. Simply counting checks
 
-Ba lần gọi cùng một hàm với cùng dữ liệu sai có thể tạo ba kết quả sai giống nhau. Hãy xem các lớp có nguồn tin cậy, phạm vi và giả định độc lập đến đâu.
+Calling the same function three times with the same tainted input produces the same wrong outcome three times. Examine how independent the layers’ trust sources, scopes, and assumptions truly are.
 
-### 13.2. Dùng UUID hoặc đường dẫn khó đoán làm quyền truy cập
+### 13.2. Relying on UUIDs or obscure paths as access control
 
-ID khó đoán có thể giảm khả năng dò tìm, nhưng người dùng vẫn có thể nhận ID từ liên kết, lịch sử hoặc tài liệu chia sẻ. Chính sách phải đánh giá quyền khi ID đã được biết.
+Unpredictable IDs slow enumeration, yet users still receive IDs via links, history, or shared files. Policies must verify permissions once IDs are known.
 
-### 13.3. Coi mạng nội bộ, CORS, WAF hoặc rate limit là quyền trên đối tượng
+### 13.3. Treating internal networks, CORS, WAF, or rate limits as object access control
 
-Các cơ chế này có nhiệm vụ riêng: giới hạn đường kết nối, tương tác của trình duyệt hoặc lưu lượng. Chúng không tự biết Lan có quan hệ gì với một hóa đơn cụ thể. Cần kiểm tra trực tiếp hành động và tài nguyên.
+Those controls serve distinct goals: limiting reachability, browser cross-origin behavior, or traffic volume. They cannot tell how Lan relates to a specific invoice. Enforce action and resource checks directly.
 
-### 13.4. Cấp quyền quản trị rộng để xử lý lỗi phân quyền
+### 13.4. Granting broad admin roles to fix authorization errors
 
-Nếu một job thiếu permission, cấp role toàn quyền cho mọi consumer có thể khiến job chạy được nhưng làm tăng phạm vi thiệt hại. Trước hết phải xác định action và tập tài nguyên đúng với mục đích của job.
+When a job lacks permission, giving all consumers superuser roles gets it running while inflating blast radius. Identify the exact actions and resource scope the job genuinely needs.
 
-### 13.5. Coi RLS là bằng chứng toàn bộ ứng dụng đã an toàn
+### 13.5. Assuming RLS proves the whole application is safe
 
-RLS giới hạn dữ liệu theo chính sách của DB, nhưng ứng dụng còn có object storage, tìm kiếm, cache, hàng đợi và dữ liệu đã xuất. Cũng cần kiểm soát context và đặc quyền của role DB. Không nên tuyên bố RLS bảo vệ một đường truy cập chưa được kiểm chứng.
+RLS constrains database rows under policy, yet applications also have object storage, search indexes, caches, queues, and exports. Runtime DB context and role privileges must also be controlled. Never claim RLS protects an access path you have not verified.
 
-### 13.6. Đặt quyền ở controller nhưng cho mọi nơi dùng repository
+### 13.6. Enforcing at controllers while exposing repositories everywhere
 
-Kiểm soát tại controller có thể hiệu quả với đường HTTP hiện có. Khi bổ sung scheduler, CLI hoặc consumer, quyền phải tiếp tục được thực thi trên đường nghiệp vụ tương ứng. Quy ước kiến trúc và phép kiểm chứng đường gọi giúp giữ thuộc tính đó khi hệ thống mở rộng.
+Controller checks protect existing HTTP routes. When adding schedulers, CLIs, or queue consumers, permissions must remain enforced along those business paths too. Architectural conventions and path-coverage tests keep depth intact as systems grow.
 
-## 14. Bài tập thiết kế có gợi ý
+## 14. Guided design exercises
 
-### Tình huống 1: Gateway đã kiểm tra `invoice:read`
+### Scenario 1: Gateway already checked `invoice:read`
 
-Một lập trình viên đề xuất bỏ kiểm tra quyền ở service để giảm độ trễ. Hãy nêu dữ kiện gateway còn thiếu và lỗi có thể xuất hiện.
+A developer proposes removing service-level authorization checks to cut latency. Identify facts the gateway lacks and vulnerabilities that could arise.
 
-**Gợi ý:** gateway có thể chưa biết chủ sở hữu, tenant thực của bản ghi hoặc trạng thái quyền hiện tại. Cần phân biệt chi phí kiểm tra token lặp lại với nhu cầu kiểm tra tài nguyên tại nơi có dữ kiện; không gộp hai vấn đề thành một quyết định bỏ mọi kiểm soát ở service.
+**Hint:** The gateway may lack ownership, the record’s actual tenant, or live permission status. Distinguish repeated token-validation overhead from evaluating resource policies where domain facts live; never collapse both into stripping service controls.
 
-### Tình huống 2: Kết quả tìm kiếm an toàn nhưng tổng số bị lộ
+### Scenario 2: Search results are safe yet total count leaks
 
-Endpoint trả đúng mười hóa đơn Lan được phép xem, nhưng `totalCount` được tính trên toàn doanh nghiệp B do một truy vấn khác dùng thiếu tenant. Điều gì đã sai?
+An endpoint returns only the ten invoices Lan may view, yet `totalCount` counts all of organization B because another query omitted the tenant filter. What went wrong?
 
-**Gợi ý:** metadata của response cũng là dữ liệu cần phân quyền. Truy vấn tổng số phải cùng phạm vi quyền với tập kết quả theo contract. Cần kiểm chứng cả hàng, trường và thông tin tổng hợp.
+**Hint:** Response metadata is data requiring authorization too. Total-count queries must share the exact permission scope as result rows per contract. Verify rows, fields, and aggregates together.
 
-### Tình huống 3: RLS dùng tenant context của connection pool
+### Scenario 3: RLS relies on pooled connection tenant context
 
-Request trước đặt tenant A, request sau thuộc tenant B nhưng không thiết lập lại context. Hãy mô tả điều kiện để lỗi này dẫn tới rò rỉ và cách kiểm chứng.
+A prior request set tenant A; the next request belongs to tenant B yet skips resetting context. Describe conditions making this leak and how to verify protection.
 
-**Gợi ý:** xem phạm vi sống của context, việc dọn context khi trả connection và hành vi khi tenant bị thiếu. Có thể thiết kế context gắn với transaction khi DB hỗ trợ, đồng thời kiểm tra ràng buộc tenant phía ứng dụng. Phải chạy thử bằng role thực tế, không chỉ bằng tài khoản quản trị.
+**Hint:** Examine context lifetime, cleanup on connection return, and behavior when tenant is unset. Scope context to transactions when supported by the DB while enforcing tenant bounds in app code too. Test using the actual runtime role, not admin credentials.
 
-### Tình huống 4: Quyền bị thu hồi trong khi xuất tệp
+### Scenario 4: Permission revoked mid-export
 
-Job đã đọc xong một phần dữ liệu thì người tạo mất quyền. Có bắt buộc tiếp tục hay dừng ngay không?
+A job finished reading part of the data when the creator lost access. Must it continue or halt immediately?
 
-**Gợi ý:** câu trả lời phụ thuộc contract nghiệp vụ về độ mới và grant. Hãy xác định các mốc kiểm tra, xử lý tệp đã tạo, quyền nhận kết quả và hành vi retry. Tránh hứa thu hồi tức thời khi kiến trúc chỉ làm mới quyền theo khoảng thời gian.
+**Hint:** The answer depends on the business contract for freshness and job grants. Define check checkpoints, handling of partial files, download authorization, and retry behavior. Avoid promising instant revocation when architecture refreshes rights periodically.
 
-### Tình huống 5: Service bị chiếm toàn bộ tiến trình
+### Scenario 5: Entire service process compromised
 
-Hệ thống có policy trong Java và RLS lấy context do chính service đặt. Hai lớp này có bảo đảm chặn mọi truy cập chéo tenant không?
+The system enforces Java policies and RLS using context set by the service itself. Do those two layers guarantee blocking all cross-tenant access?
 
-**Gợi ý:** phân tích quyền của tiến trình bị chiếm: có thể đổi context, dùng credential nào, kết nối trực tiếp được kho nào. Một giới hạn bảo vệ lỗi lập trình không tự có hiệu lực tương đương trước quyền điều khiển toàn workload. Có thể cần thêm ranh giới credential, dữ liệu hoặc tenant theo mô hình đe dọa thực tế.
+**Hint:** Analyze privileges held by the compromised process: can it alter context variables, which DB credentials does it hold, and which stores can it connect to directly? Controls guarding against application bugs do not hold equally against full workload takeover. Threat models may demand stronger credential, datastore, or tenant isolation boundaries.
 
-## 15. Tự đánh giá một thiết kế authorization nhiều lớp
+## 15. Self-assessing a layered authorization design
 
-Khi đọc một sơ đồ hệ thống, hãy chọn một hành động cụ thể như xuất hóa đơn và lần theo toàn bộ đường tới dữ liệu. Với mỗi điểm kiểm soát, trả lời:
+When reviewing a system diagram, pick a concrete action like exporting an invoice and trace the entire path to data. At each control point, answer:
 
-1. Nó bảo vệ chức năng, đối tượng, trường dữ liệu hay đặc quyền kỹ thuật nào?
-2. Dữ kiện quyền đến từ đâu, ai có thể sửa và được phép cũ bao lâu?
-3. Những đường gọi nào đi qua nó; đường nào có thể bỏ qua?
-4. Nếu nó trả lỗi, thiếu dữ kiện hoặc dùng quyết định cũ thì hành động có tiếp tục không?
-5. Nếu một lớp khác bị cấu hình sai, lớp này còn giữ được giới hạn gì?
-6. Có bằng chứng kiểm chứng cho cả người được phép và người không được phép không?
-7. Khi quyền thay đổi, những token, cache, job, tệp và grant nào cần cập nhật?
+1. Does it guard a function, object, data field, or technical privilege?
+2. Where do authorization facts come from, who can mutate them, and how stale may they be?
+3. Which call paths pass through it, and which paths could bypass it?
+4. If it errors, lacks facts, or holds stale decisions, does the operation still proceed?
+5. If another layer is misconfigured, what boundary does this layer still preserve?
+6. Does verification cover both authorized and unauthorized actors?
+7. When permissions change, which tokens, caches, jobs, files, and grants must update?
 
-Một thiết kế có chiều sâu phải trả lời được bằng các kiểm soát cụ thể trên đường thực thi. Số lượng gateway, annotation hay sản phẩm bảo mật không tự chứng minh rằng một người chỉ có thể thực hiện đúng hành động trên đúng tài nguyên trong phạm vi quyền hiện tại của mình.
+Depth in authorization must be backed by concrete controls on actual execution paths. Counting gateways, annotations, or security products never proves on its own that a user can execute only the right action on the right resource within their current permissions.

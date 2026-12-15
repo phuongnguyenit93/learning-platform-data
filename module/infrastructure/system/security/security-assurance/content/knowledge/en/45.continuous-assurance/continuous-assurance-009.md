@@ -1,388 +1,388 @@
-# Cải tiến kiểm soát trong Continuous assurance: từ phát hiện đến hiệu quả bảo mật được chứng minh
+# Control Improvement in Continuous Assurance: From Detection to Proven Security Effectiveness
 
-## 1. Cải tiến kiểm soát là gì và vì sao cần liên tục?
+## 1. What Is Control Improvement and Why Must It Be Continuous?
 
-**Cải tiến kiểm soát** (*control improvement*) là quá trình có hệ thống nhằm tăng khả năng của các biện pháp bảo mật trong việc **ngăn ngừa, phát hiện, ứng phó hoặc phục hồi** trước những kịch bản rủi ro đã xác định. Cải tiến không chỉ là bổ sung cấu hình, cập nhật công cụ hay đóng một ticket; kết quả phải được xem xét bằng **bằng chứng về hiệu lực kiểm soát**, đúng phạm vi, môi trường và khoảng thời gian.
+**Control improvement** is the systematic process of increasing the capability of security safeguards to **prevent, detect, respond to, or recover from** identified risk scenarios. Improvement is not merely adding configuration, updating tools, or closing a ticket; outcomes must be judged by **evidence of control effectiveness**, within the right scope, environment, and time window.
 
-Trong chương **Continuous assurance** của module **SECURITY_SECURITY_ASSURANCE**, cải tiến kiểm soát là một vòng học hỏi có chứng cứ: từ **phân tích rủi ro → mục tiêu/yêu cầu bảo mật → security controls → kiểm thử và audit → phát hiện → khắc phục nguyên nhân → xác minh hiệu quả → cập nhật lập luận assurance**. Vòng lặp này tiếp tục trong phát triển và vận hành vì kiến trúc, mã nguồn, quyền IAM, cloud accounts, dependency, hành vi tấn công và nghĩa vụ bảo vệ dữ liệu thay đổi theo thời gian.
+In the **Continuous assurance** chapter of the **SECURITY_SECURITY_ASSURANCE** module, control improvement is an evidence-backed learning loop: **risk analysis → security objectives/requirements → security controls → testing and auditing → findings → root-cause remediation → effectiveness verification → updating the assurance argument**. This loop continues across development and operations because architectures, source code, IAM privileges, cloud accounts, dependencies, attacker behaviors, and data-protection obligations evolve over time.
 
-Ví dụ: nền tảng SaaS có policy yêu cầu mọi API đọc hóa đơn phải xác minh quyền trên **tài nguyên và tenant**. Một lần penetration test phát hiện endpoint export chỉ dựa trên `tenant_id` do client gửi. Đổi câu lệnh query để thêm điều kiện `tenant_id` có thể sửa endpoint đó. Nhưng nếu ba endpoints khác dùng cùng middleware sai, xử lý duy nhất một route sẽ chỉ là **sửa triệu chứng**. Cải tiến kiểm soát đúng nghĩa còn phải kiểm tra root cause, đưa invariant vào thiết kế, bổ sung các test âm tính, đảm bảo các routes mới kế thừa enforcement và theo dõi regression sau triển khai.
+Example: a SaaS platform's policy requires every invoice-reading API to verify authorization on **both resource and tenant**. A penetration test finds an export endpoint trusting client-supplied `tenant_id`. Adding a `tenant_id` filter to that query may fix that endpoint. Yet if three other endpoints share the same flawed middleware, fixing one route merely **treats a symptom**. Genuine control improvement checks root causes, embeds invariants into design, adds negative tests, ensures new routes inherit enforcement, and monitors for post-deployment regressions.
 
-Điểm khác biệt của continuous assurance: không chỉ hỏi **“control có tồn tại không?”**, mà hỏi **“control có còn phù hợp, được triển khai đủ, hoạt động như kỳ vọng, được chứng minh bằng nguồn tin cậy và đang tốt lên theo rủi ro không?”**
+The distinguishing question of continuous assurance: do not just ask **"does the control exist?"**, ask **"is the control still fit for purpose, completely deployed, operating as expected, proven by trustworthy sources, and improving with risk?"**
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt remediation, control improvement, optimization, redesign, risk acceptance và evidence gap.
-2. Thiết lập vòng cải tiến theo **risk–control–test–evidence–decision**, có ownership và trigger.
-3. Đánh giá **design effectiveness**, **implementation effectiveness**, **operating effectiveness** và độ tin cậy bằng chứng trước khi chọn giải pháp.
-4. Xác định nguyên nhân gốc và giả thuyết cải tiến, so sánh phương án theo tác động rủi ro và chi phí vận hành.
-5. Thiết kế tiêu chí thành công, guardrails, phép thử đối chứng, canary, rollback và revalidation.
-6. Đo độ bao phủ, hiệu lực và tác động thực tế mà không bị đánh lừa bởi thay đổi mẫu số, missing data hay KPI dễ bị thao túng.
-7. Quản lý CAPA, exception, regression, dữ liệu và audit trail để kết quả cải tiến có thể tái hiện.
-8. Viết một assurance statement về **phần đã cải thiện, phần chưa chứng minh và rủi ro tồn dư**.
+1. Distinguish remediation, control improvement, optimization, redesign, risk acceptance, and evidence gaps.
+2. Establish an improvement loop following **risk–control–test–evidence–decision**, with clear ownership and triggers.
+3. Evaluate **design effectiveness**, **implementation effectiveness**, **operating effectiveness**, and evidence reliability before selecting solutions.
+4. Identify root causes and improvement hypotheses, comparing options by risk impact and operational cost.
+5. Design success criteria, guardrails, control tests, canaries, rollbacks, and revalidation.
+6. Measure coverage, effectiveness, and real impact without being misled by denominator shifts, missing data, or gameable KPIs.
+7. Manage CAPA, exceptions, regressions, data, and audit trails so improvement results stay reproducible.
+8. Write an assurance statement covering **what improved, what remains unproven, and residual risk**.
 
-## 2. Cải tiến khác với sửa lỗi và chấp nhận rủi ro như thế nào?
+## 2. How Does Improvement Differ from Bug Fixing and Risk Acceptance?
 
-Từ “cải tiến” đôi khi được dùng quá rộng để mô tả bất cứ việc gì nhóm kỹ thuật đã thực hiện. Trong security assurance, phải gọi đúng loại hành động.
+"Improvement" is sometimes stretched to describe anything engineering did. In security assurance, name each action accurately.
 
-| Khái niệm | Ý nghĩa | Ví dụ | Cách kiểm chứng |
+| Concept | Meaning | Example | How to Verify |
 | --- | --- | --- | --- |
-| **Remediation** | Khắc phục điều kiện gây finding, thường là nguyên nhân hoặc điểm yếu xác định | Sửa API để từ chối quyền đọc sai tenant | Negative test xác minh lỗi không còn trong scope |
-| **Mitigation** | Giảm xác suất hoặc hậu quả khi vấn đề vẫn tồn tại | Tắt export feature hoặc giới hạn access | Test biện pháp giảm phơi nhiễm còn hoạt động |
-| **Control improvement** | Tăng khả năng, độ bao phủ, độ tin cậy hoặc khả năng chống suy giảm của control | Dùng shared authorization policy, phủ tests cho mọi route, tự động drift alerts | So với baseline bằng tiêu chí đo được và kiểm thử |
-| **Control redesign** | Thay đổi mô hình thực thi hoặc kiến trúc kiểm soát | Đưa authz khỏi từng handler sang lớp có enforcement nhất quán | Design review và end-to-end validation |
-| **Optimization** | Giảm chi phí hoặc độ trễ nhưng vẫn giữ mục tiêu bảo mật | Giảm false positives của SIEM mà không mất detection coverage | Kiểm thử precision lẫn recall trên bộ tín hiệu |
-| **Assurance improvement** | Tăng tính đầy đủ và tin cậy của việc chứng minh control | Bổ sung provenance, source health, independent review | Reviewer truy được evidence, scope và chất lượng |
-| **Risk acceptance** | Quyết định chịu rủi ro tồn dư trong phạm vi/thời hạn nhất định | Phê duyệt ngoại lệ tạm cho hệ thống legacy | Thẩm quyền, điều kiện, expiry; không phải control PASS |
+| **Remediation** | Fixing the condition causing a finding, typically the identified root cause or weakness | Fix API to deny cross-tenant reads | Negative tests prove bug gone within scope |
+| **Mitigation** | Reducing likelihood or impact while the underlying issue remains | Disable export feature or restrict access | Tests show exposure-reducing measure works |
+| **Control improvement** | Raising control capability, coverage, reliability, or drift resistance | Shared authorization policy, route-wide tests, automated drift alerts | Measurable criteria and tests vs baseline |
+| **Control redesign** | Changing the enforcement model or control architecture | Move authz out of handlers into consistent enforcement layer | Design review and end-to-end validation |
+| **Optimization** | Lowering cost or latency while preserving security goals | Cut SIEM false positives without losing detection coverage | Test both precision and recall on signal sets |
+| **Assurance improvement** | Raising completeness and trustworthiness of proving controls | Add provenance, source health, independent reviews | Reviewers trace evidence, scope, and quality |
+| **Risk acceptance** | Decision to carry residual risk within defined scope/duration | Approve temporary exception for legacy system | Authority, conditions, expiry; not a control PASS |
 
-Một finding có thể được sửa và đóng sau retest nhưng chưa có **cải tiến có tính hệ thống** để ngăn lỗi cùng lớp tái xuất hiện. Ngược lại, một chương trình tăng độ bao phủ log có thể làm lộ thêm nhiều phát hiện: số finding tăng chưa chắc là hệ thống kém an toàn hơn, mà có thể do **khả năng quan sát tốt hơn**.
+A finding can be fixed and closed post-retest without achieving **systemic improvement** to stop same-class bugs from reappearing. Conversely, expanding log coverage may surface more findings: rising finding counts do not necessarily mean weaker security—they may reflect **better observability**.
 
-### 2.1. Không đồng nhất “đã triển khai” với “đã cải thiện”
+### 2.1. Do Not Equate "Deployed" with "Improved"
 
-- Có PR merge không chứng minh bản sửa đã chạy trên production.
-- Có rule WAF không chứng minh mọi đường khai thác đã bị chặn.
-- Có scan report mới không chứng minh đã giảm rủi ro.
-- Có SIEM dashboard xanh không chứng minh collector nhận đủ nguồn.
-- Có quyết định chấp nhận rủi ro không đồng nghĩa control đạt yêu cầu gốc.
-- Có 100% task checklist hoàn thành không chứng minh **security objective** được bảo vệ.
+- A merged PR does not prove the fix runs in production.
+- A WAF rule does not prove all exploit paths are blocked.
+- A fresh scan report does not prove risk dropped.
+- A green SIEM dashboard does not prove collectors receive all sources.
+- A risk-acceptance decision does not mean the original control requirement is met.
+- A 100% completed task checklist does not prove the **security objective** is protected.
 
-Cải tiến chỉ có cơ sở khi evidence được gắn với **một giả thuyết thay đổi và tiêu chí thành công**.
+Improvement has substantiation only when evidence ties to **a change hypothesis and success criteria**.
 
-## 3. Vòng cải tiến có vòng phản hồi đóng
+## 3. A Closed-Loop Improvement Cycle
 
-Một chu trình có thể mô phỏng bằng **Plan–Do–Check–Act** kết hợp quản lý finding và hành động khắc phục/phòng ngừa (*corrective and preventive actions*, CAPA). Đây là **mô hình thực hành**, không phải lời khẳng định mọi tổ chức phải sử dụng cùng tên giai đoạn.
+One cycle can follow **Plan–Do–Check–Act** paired with finding management and corrective/preventive actions (*CAPA*). This is a **practical model**, not a claim that every organization must name stages identically.
 
 ```mermaid
 flowchart TD
-    A["Security objectives, risk appetite và control baseline"] --> B["Collect: tests, audit, incidents, telemetry, changes"]
+    A["Security objectives, risk appetite, and control baseline"] --> B["Collect: tests, audits, incidents, telemetry, changes"]
     B --> C["Assess: gaps, failures, exposure, confidence"]
     C --> D["Diagnose: root causes, contributing factors"]
     D --> E["Plan: improvement hypothesis + acceptance criteria"]
     E --> F["Implement: controlled change, owner, rollout"]
     F --> G["Verify: negative tests, operational metrics, independent review"]
-    G --> H{"Hiệu lực và guardrails đạt?"}
-    H -- "Không / chưa đủ evidence" --> I["Contain, fix, retest hoặc reassess"]
+    G --> H{"Effectiveness and guardrails met?"}
+    H -- "No / insufficient evidence" --> I["Contain, fix, retest, or reassess"]
     I --> D
-    H -- "Có theo scope" --> J["Update baseline + assurance case + controls"]
-    J --> K["Continuous monitoring, drift và new threat triggers"]
+    H -- "Yes within scope" --> J["Update baseline + assurance case + controls"]
+    J --> K["Continuous monitoring, drift, and new threat triggers"]
     K --> B
 ```
 
-Vòng lặp không bắt đầu và kết thúc tại ticket. Một cải tiến thành công phải để lại **baseline mới**, evidence của hiệu lực, nguồn giám sát và điều kiện cần đánh giá lại.
+The loop neither starts nor ends at a ticket. Successful improvement leaves behind a **new baseline**, effectiveness evidence, monitoring sources, and re-evaluation triggers.
 
-### 3.1. Trước khi sửa, cần một câu hỏi có thể kiểm chứng
+### 3.1. Before Fixing, State a Verifiable Question
 
-**Mơ hồ:** “Cải thiện bảo mật IAM trong quý này.”
+**Vague:** "Improve IAM security this quarter."
 
-**Kiểm chứng được:** “Đối với 100 production service identities thuộc inventory I, thay đổi role model và policy automation sẽ làm số identity có effective permission vượt yêu cầu giảm từ 12 xuống tối đa 2, đồng thời bảo đảm 100 identity được kiểm tra và mọi thay đổi quyền đặc biệt có event truy vết; không phá luồng xử lý hợp lệ theo bộ test T.”
+**Verifiable:** "For all 100 production service identities in inventory I, updating the role model and policy automation will reduce identities with effective permissions exceeding requirements from 12 to at most 2, while ensuring all 100 identities are inspected and every privileged change emits traceable events—without breaking legitimate workflows per test suite T."
 
-Câu thứ hai có **population, baseline, target, acceptance criteria và guardrail**. Tuy nhiên, mục tiêu “tối đa 2” cũng có thể chưa chấp nhận được với những quyền cực kỳ nhạy cảm; cần xét severity và các hard stops theo policy.
+The second version includes **population, baseline, target, acceptance criteria, and guardrails**. Even then, "at most 2" might be unacceptable for ultra-sensitive privileges; check severities and policy hard stops.
 
-## 4. Xác định control objectives và chủ sở hữu
+## 4. Defining Control Objectives and Owners
 
-Muốn cải tiến có định hướng, cần biết control bảo vệ **mục tiêu nào, trước rủi ro gì, trên phạm vi nào**.
+Purposeful improvement requires knowing **which objective a control protects, against which risk, across which scope**.
 
-| Thành phần control record | Câu hỏi |
+| Control Record Field | Question |
 | --- | --- |
-| `control_id`, `version` | Control nào, phiên bản policy/implementation nào? |
-| `security_objective` | Confidentiality, integrity, availability, auditability, privacy hay recoverability? |
-| `risk_ids`, `threat_scenarios` | Tình huống rủi ro nào là lý do tồn tại của control? |
-| `requirement_ids` | Requirement hoặc baseline nào định nghĩa điều phải đạt? |
-| `control_type` | Preventive, detective, corrective hoặc kết hợp? |
+| `control_id`, `version` | Which control, which policy/implementation version? |
+| `security_objective` | Confidentiality, integrity, availability, auditability, privacy, or recoverability? |
+| `risk_ids`, `threat_scenarios` | Which risk scenarios justify this control's existence? |
+| `requirement_ids` | Which requirement or baseline defines mandatory outcomes? |
+| `control_type` | Preventive, detective, corrective, or hybrid? |
 | `enforcement_point` | IAM, application middleware, network, KMS, CI/CD, operations? |
-| `service`, `assets`, `identities`, `environments` | Scope và population chính xác? |
-| `design_owner`, `operation_owner`, `assurance_reviewer` | Ai thiết kế, ai vận hành, ai xác minh? |
-| `acceptance_criteria`, `test_ids` | Khi nào một phép kiểm có thể kết luận đạt? |
-| `evidence_source`, `health` | Nguồn đo và tình trạng tin cậy của nguồn? |
-| `dependencies`, `failure_behavior` | Control sẽ ra sao nếu IdP, vendor hoặc collector lỗi? |
-| `changes`, `review_triggers` | Những sự kiện nào làm bằng chứng cũ mất hiệu lực? |
+| `service`, `assets`, `identities`, `environments` | Exact scope and population? |
+| `design_owner`, `operation_owner`, `assurance_reviewer` | Who designs, operates, and verifies? |
+| `acceptance_criteria`, `test_ids` | When can checks conclude compliant? |
+| `evidence_source`, `health` | Measurement source and source reliability? |
+| `dependencies`, `failure_behavior` | What happens if IdP, vendor, or collector fails? |
+| `changes`, `review_triggers` | Which events invalidate old evidence? |
 
-### 4.1. Không cải tiến một control ngoài ngữ cảnh
+### 4.1. Never Improve a Control Out of Context
 
-Ví dụ thêm rate limiting có thể giảm lạm dụng API, nhưng không thay thế server-side resource authorization để bảo vệ tenant boundary. Việc xác định đúng mục tiêu giúp tránh đầu tư nhiều vào một control thuận tiện trong khi **đường tấn công trọng yếu** vẫn tồn tại.
+For example, adding rate limiting reduces API abuse yet cannot replace server-side resource authorization protecting tenant boundaries. Grounding in the exact objective avoids over-investing in convenient controls while **critical attack paths** remain wide open.
 
-Một security objective có thể cần nhiều controls bổ trợ: phòng ngừa truy cập trái phép, phát hiện bypass, thu hồi quyền, điều tra và khôi phục. Nhưng các controls có chung IdP hoặc source inventory có thể cùng thất bại; cần kiểm tra **common-mode dependencies**, không đếm cơ học số lớp.
+One security objective may need multiple complementary controls: preventing unauthorized access, detecting bypasses, revoking rights, investigating, and recovering. Yet controls sharing one IdP or source inventory can fail together; inspect **common-mode dependencies** rather than mechanically counting layers.
 
-## 5. Chẩn đoán hiện trạng: design, implementation và operation
+## 5. Diagnosing Current State: Design, Implementation, and Operation
 
-Đánh giá control theo nhiều mức giúp chọn đúng biện pháp cải tiến.
+Evaluating controls across tiers helps pick the right improvement intervention.
 
-| Mức | Câu hỏi | Evidence thường dùng | Lỗi suy luận phổ biến |
+| Level | Question | Typical Evidence | Common Fallacy |
 | --- | --- | --- | --- |
-| **Design effectiveness** | Thiết kế có khả năng giải quyết threat và mục tiêu không? | Threat model, architecture, policy mapping | Có tài liệu nghĩa là bảo vệ thực sự |
-| **Implementation effectiveness** | Thiết kế đã được triển khai đúng ở scope đích chưa? | IaC, runtime config, deployment digest, IAM state | Code merged nghĩa là production đã cập nhật |
-| **Operating effectiveness** | Control có hoạt động đều đặn trong thời kỳ cần đánh giá không? | Operational tests, logs, sampling, drift checks | Một screenshot chứng minh cả quý |
-| **Detection/response effectiveness** | Control nhận diện và xử lý được hành vi sai khi xảy ra không? | Synthetic events, alert-to-action, drill | Có alert rule nghĩa là on-call sẽ xử lý |
-| **Assurance confidence** | Bằng chứng có nguồn, độ bao phủ và thời điểm đủ tin cậy? | Provenance, source-health, audit review | Không thấy finding nghĩa là không có lỗi |
+| **Design effectiveness** | Can the design address the threat and objective? | Threat model, architecture, policy mapping | Having docs means real protection |
+| **Implementation effectiveness** | Is the design deployed properly across target scope? | IaC, runtime configs, deployment digests, IAM state | Merged code means updated production |
+| **Operating effectiveness** | Did the control operate consistently over the target period? | Operational tests, logs, sampling, drift checks | One screenshot proves the whole quarter |
+| **Detection/response effectiveness** | Does the control spot and handle violations when they occur? | Synthetic events, alert-to-action, drills | Having an alert rule means on-call handles it |
+| **Assurance confidence** | Does evidence have trustworthy sources, coverage, and timing? | Provenance, source-health, audit reviews | Zero findings means zero bugs |
 
-### 5.1. Phân loại phát hiện đúng nguyên nhân
+### 5.1. Classifying Findings by True Root Cause
 
-- **Design gap:** thiếu cơ chế kiểm tra resource ownership trong kiến trúc.
-- **Implementation gap:** policy đúng nhưng một route không gọi enforcement.
-- **Operating failure:** cấu hình bị drift hoặc job kiểm tra ngừng chạy.
-- **Evidence gap:** không biết control đạt vì collector mất quyền hoặc population chưa đầy đủ.
-- **Process/governance gap:** approval, review hoặc exception workflow bị bỏ qua.
+- **Design gap:** architecture lacks resource-ownership checks.
+- **Implementation gap:** policy is right, yet one route skips enforcement.
+- **Operating failure:** config drifted or checking jobs stopped running.
+- **Evidence gap:** unknown if control works because collectors lost permissions or population is incomplete.
+- **Process/governance gap:** approval, review, or exception workflows bypassed.
 
-Có thể tồn tại nhiều loại cùng lúc. Ví dụ IAM scanner không còn thấy một cloud account là **assurance gap**; nếu effective policy ở account đó thật sự cấp quyền rộng, còn có **control failure**. Đừng gộp thành một nhãn `noncompliant` thiếu căn cứ.
+Multiple types can coexist. For example, an IAM scanner losing visibility into a cloud account is an **assurance gap**; if that account's effective policy actually grants excessive rights, there is also a **control failure**. Never lump everything under an unsubstantiated `noncompliant` label.
 
-## 6. Nguồn tín hiệu cho chương trình cải tiến
+## 6. Signal Sources for Improvement Programs
 
-Một hệ thống continuous assurance nên tiếp nhận bằng chứng từ nhiều hoạt động, không chỉ kết quả audit định kỳ.
+Continuous assurance programs should ingest improvement signals from many activities, not just periodic audits.
 
-| Nguồn | Tín hiệu cải tiến | Phải kiểm tra |
+| Source | Improvement Signal | Must Check |
 | --- | --- | --- |
-| **Threat modeling** | Attack path mới, trust boundary chưa bảo vệ | Kiến trúc, assumptions, phạm vi và version |
-| **Security tests** | Negative test FAIL, coverage thấp, regression | Test fixture, build, real enforcement, SKIP |
-| **Penetration testing** | Exploit chain hoặc control bypass được xác minh | Scope, authorization, thời điểm, reproducibility |
-| **Incidents/near misses** | Control không ngăn/phát hiện đúng, response chậm | Timeline, root cause, evidence preservation |
-| **Vulnerability management** | Root cause lặp lại, fix lead time dài | Scope scanner, false positive, exploitability |
-| **IAM/cloud drift** | Permission/exposure mở ngoài baseline | Effective state, asset inventory, event completeness |
-| **Detection engineering** | Alert false positives, misses, collector lag | Ground truth, sampling và source health |
-| **Audit findings** | Điều kiện kiểm soát không đạt hoặc thiếu bằng chứng | Requirement, kỳ, criteria và reviewer |
-| **Change/release assurance** | Gate failures, bypass, test lỗi sau deploy | Artifact digest, approval và rollback |
-| **Third-party assurance** | Vendor control gap, coverage mới, contract exceptions | Scope sản phẩm, kỳ report, shared responsibility |
-| **Customer/regulatory obligations** | Mục tiêu mới hoặc ngưỡng rủi ro thay đổi | Nghĩa vụ áp dụng, effective date và owner |
-| **Reliability/BCDR drills** | Recovery không đạt, dependency SPOF | Restore verification, key access, RTO/RPO |
+| **Threat modeling** | New attack paths, unprotected trust boundaries | Architecture, assumptions, scope, and versions |
+| **Security tests** | Negative test FAILs, low coverage, regressions | Test fixtures, builds, real enforcement, SKIPs |
+| **Penetration testing** | Verified exploit chains or control bypasses | Scope, authorization, timing, reproducibility |
+| **Incidents/near misses** | Control failed to prevent/detect, slow response | Timelines, root causes, evidence preservation |
+| **Vulnerability management** | Recurring root causes, long fix lead times | Scanner scope, false positives, exploitability |
+| **IAM/cloud drift** | Privileges/exposures opened outside baseline | Effective state, asset inventory, event completeness |
+| **Detection engineering** | Alert false positives, misses, collector lag | Ground truth, sampling, and source health |
+| **Audit findings** | Unmet control conditions or missing evidence | Requirements, periods, criteria, and reviewers |
+| **Change/release assurance** | Gate failures, bypasses, post-deploy test breaks | Artifact digests, approvals, and rollbacks |
+| **Third-party assurance** | Vendor control gaps, new coverage, contract exceptions | Product scope, report period, shared responsibilities |
+| **Customer/regulatory obligations** | Shifting objectives or risk thresholds | Applicable obligations, effective dates, and owners |
+| **Reliability/BCDR drills** | Failed recovery, dependency SPOFs | Restore verification, key access, RTO/RPO |
 
-**Một nguồn báo “0 vấn đề” cần health evidence.** Nếu scanner mất quyền hoặc SIEM không nhận nguồn, thiếu tín hiệu không phải bằng chứng hiệu quả cao.
+**A source reporting "0 issues" needs health evidence.** If scanners lost permissions or SIEM lost feeds, zero signals do not prove high effectiveness.
 
-### 6.1. Tín hiệu định lượng và định tính
+### 6.1. Quantitative and Qualitative Signals
 
-Tỉ lệ alert, thời gian xác minh, độ bao phủ tests là dữ liệu định lượng. Một kỹ sư phát hiện “break-glass account dùng mật khẩu dùng chung” là một tín hiệu định tính có thể cực kỳ quan trọng dù chưa có số thống kê. Cả hai phải được gắn với risk scenario và evidence, không quyết định ưu tiên chỉ từ dashboard.
+Alert rates, validation times, and test coverage are quantitative data. An engineer spotting "break-glass accounts use a shared password" is a qualitative signal that can be crucial even without statistical metrics. Anchor both to risk scenarios and evidence rather than prioritizing solely from dashboards.
 
-## 7. Chất lượng dữ liệu: nền tảng của quyết định cải tiến
+## 7. Data Quality: Foundation of Improvement Decisions
 
-Một kế hoạch cải tiến có thể sai nếu dữ liệu dùng để chẩn đoán không đáng tin.
+An improvement plan misfires if diagnostic data is untrustworthy.
 
-| Thuộc tính | Nội dung cần kiểm tra |
+| Attribute | What to Verify |
 | --- | --- |
-| **Relevance** | Tín hiệu có trực tiếp nói về control và objective đang đánh giá không? |
-| **Completeness** | Có đủ account, region, tenant, API route, identity và kỳ không? |
-| **Accuracy** | Event/value có phản ánh trạng thái thật hay bị mapping sai? |
-| **Authenticity/provenance** | Source, collector và transformation nào tạo artifact? |
-| **Integrity** | Artifact có bị sửa sau khi ghi nhận? |
-| **Freshness** | `observed_at`, `test_run_at` và `period_end` còn đại diện cho current state? |
-| **Independence** | Các báo cáo có thực sự dựa vào nguồn khác nhau? |
-| **Reproducibility** | Query, test version, build và input có được lưu để lặp lại? |
-| **Uncertainty** | Missing data, assumptions và hạn chế được công bố? |
-| **Protection** | Evidence có tiết lộ PII, secrets, attack paths không? |
+| **Relevance** | Does the signal speak directly to the evaluated control and objective? |
+| **Completeness** | Are all accounts, regions, tenants, API routes, identities, and periods included? |
+| **Accuracy** | Do events/values reflect real state or suffer from mis-mappings? |
+| **Authenticity/provenance** | Which source, collector, and transformations produced the artifact? |
+| **Integrity** | Was the artifact altered after capture? |
+| **Freshness** | Do `observed_at`, `test_run_at`, and `period_end` still reflect current state? |
+| **Independence** | Do multiple reports actually rely on separate sources? |
+| **Reproducibility** | Are queries, test versions, builds, and inputs saved for replay? |
+| **Uncertainty** | Are missing data, assumptions, and limitations disclosed? |
+| **Protection** | Does evidence expose PII, secrets, or attack paths? |
 
-### 7.1. Một dashboard đẹp có thể che khoảng mù
+### 7.1. A Pretty Dashboard Can Hide Blind Spots
 
-Nếu 95 account được quét và 5 account mất quyền đọc, một báo cáo `95/95 compliant` chỉ diễn đạt **tập quan sát**, không phải toàn bộ 100 account. Với security assurance, cần hiển thị thêm `verified coverage = 95/100`, trạng thái của 5 account là `UNKNOWN` và lý do.
+If 95 accounts are scanned while 5 lost read permissions, reporting `95/95 compliant` covers only **the observed subset**, not all 100 accounts. For security assurance, show `verified coverage = 95/100`, mark the 5 accounts `UNKNOWN`, and state why.
 
-Nếu một collector bị compromise, hash của output vẫn có thể hợp lệ; checksum chỉ giúp kiểm tra tính toàn vẹn sau mốc ghi, **không chứng minh nguồn trung thực**. Cần xác minh trust boundary và nguồn đối chứng phù hợp.
+Even if a collector is compromised, output hashes can still validate; checksums verify integrity post-write, **not source truthfulness**. Verify trust boundaries and cross-check sources appropriately.
 
-### 7.2. Khi phát hiện dữ liệu sai
+### 7.2. When Bad Data Is Discovered
 
-Không âm thầm thay ảnh chụp kỳ trước bằng số mới. Cần giữ **data correction event**: nguồn nào bị lỗi, thời gian nào, kết quả mới, ai phê duyệt sửa và dashboard/historical conclusions nào bị ảnh hưởng. Khi trend được tính lại, công bố **restatement** hoặc sự thay đổi phương pháp.
+Never silently swap last period's snapshots with fresh numbers. Maintain a **data correction event**: which source erred, time window, corrected outcome, approver, and impacted historical conclusions/dashboards. When trends recalculate, publish **restatements** or methodology changes.
 
-## 8. Ưu tiên cải tiến theo tác động rủi ro
+## 8. Prioritizing Improvements by Risk Impact
 
-Không thể cải tiến tất cả controls cùng lúc. Cần chọn tập trung vào **rủi ro quan trọng, khoảng bảo vệ thực sự và khả năng giảm rủi ro của hành động**.
+You cannot improve all controls simultaneously. Focus on **material risks, genuine protection gaps, and actionable risk reduction**.
 
-### 8.1. Các yếu tố nên xem
+### 8.1. Factors to Weigh
 
-1. **Hậu quả:** dữ liệu khách hàng, an toàn, thanh toán, IAM, KMS, DR hoặc nghĩa vụ trọng yếu.
-2. **Khả năng khai thác:** đường tới attack surface, exploit đang xuất hiện, điều kiện attacker cần có.
-3. **Exposure và blast radius:** Internet-facing, tenant boundary, shared service, nhiều accounts/regions.
-4. **Hiệu lực hiện tại:** control fail đã xác minh hay chỉ thiếu evidence?
-5. **Độ tin cậy dữ liệu:** còn unknown nào đủ lớn khiến đánh giá rủi ro không đáng tin?
-6. **Khả năng giảm rủi ro:** phương án can thiệp chặn được attack path nào và còn đường bypass không?
-7. **Thời gian phơi nhiễm:** finding đã mở bao lâu, có quá hạn, tái diễn hoặc vượt risk appetite không?
-8. **Dependency và chi phí:** đòi hỏi downtime, vendor, migration, khó kiểm thử, ảnh hưởng vận hành?
-9. **Tác động đa mục tiêu:** cải tiến confidentiality có gây gián đoạn availability hoặc làm hỏng recovery không?
-10. **Tính bền vững:** có thể chuẩn hóa thành baseline, automation và guardrails để không tái diễn?
+1. **Consequences:** customer data, safety, payments, IAM, KMS, DR, or critical obligations.
+2. **Exploitability:** attack surface reachability, active exploits, attacker preconditions.
+3. **Exposure and blast radius:** Internet-facing, tenant boundaries, shared services, multi-account/region.
+4. **Current effectiveness:** confirmed control failure vs missing evidence alone?
+5. **Data confidence:** are unknowns big enough to make risk estimates unreliable?
+6. **Risk reduction potential:** which attack paths does the fix close, and do bypasses stay open?
+7. **Exposure duration:** how long open, overdue, recurring, or exceeding risk appetite?
+8. **Dependencies and cost:** downtime, vendors, migrations, test difficulty, operational drag?
+9. **Multi-objective impact:** does improving confidentiality harm availability or break recovery?
+10. **Sustainability:** can it standardize into baselines, automation, and guardrails to block recurrence?
 
-### 8.2. Một ma trận minh họa
+### 8.2. Illustrative Matrix
 
-| Cơ hội cải tiến | Risk context | Kỳ vọng | Ưu tiên minh họa |
+| Improvement Opportunity | Risk Context | Expectation | Illustrative Priority |
 | --- | --- | --- | --- |
-| Resource-level authorization cho export | Nguy cơ đọc dữ liệu chéo tenant | Chặn truy cập sai quyền, test mọi route | **Khẩn** nếu bypass đã xác minh |
-| IAM permission review tự động | Quyền service account quá rộng | Giảm effective permissions và drift | Cao |
-| Synthetic audit event health | Một cloud account không gửi logs | Phát hiện khoảng mù nhanh, giảm thời gian không giám sát | Cao |
-| Chỉnh ngưỡng alert ít quan trọng | False positives ở sự kiện low risk | Giảm noise, giữ coverage | Trung bình |
-| Đổi màu dashboard kiểm toán | Không thay risk/control effectiveness | Chỉ cải thiện presentation | Thấp |
+| Resource-level authz for export | Cross-tenant data read risk | Block unauthorized access, test all routes | **Urgent** if bypass confirmed |
+| Automated IAM permission review | Over-broad service account rights | Shrink effective permissions and drift | High |
+| Synthetic audit event health | One cloud account stopped sending logs | Detect blind spots fast, cut unmonitored time | High |
+| Tune low-priority alert thresholds | False positives on low-risk events | Cut noise while keeping coverage | Medium |
+| Recolor audit dashboards | Zero change to risk/control effectiveness | Presentation tweak only | Low |
 
-Mức ưu tiên là **ví dụ**, không phải chính sách chung. Nếu thấy một lỗ hổng đang bị khai thác, việc containment và incident response cần diễn ra theo quyền tương ứng, không chờ buổi họp xếp thứ tự backlog.
+Priority tiers are **examples**, not universal policy. If active exploitation appears, containment and incident response act under their authorities rather than waiting for backlog grooming.
 
-### 8.3. Không dùng priority score che hard stops
+### 8.3. Never Let Priority Scores Override Hard Stops
 
-Tổ chức có thể dùng weighted score để xếp hạng, nhưng các tình huống cấm chấp nhận theo policy, active exploitation hoặc nghĩa vụ pháp lý cần **quy tắc điều phối riêng**. Một control critical có score trung bình do thuật toán cho nhiều điểm “dễ sửa” không được vì thế mà bị bỏ qua.
+Organizations may use weighted scores for ranking, yet policy prohibitions, active exploitation, or legal obligations require **separate routing rules**. A critical control earning a middling score because an algorithm heavily weights "easy to fix" must never be skipped.
 
-## 9. Phân tích nguyên nhân gốc: vượt khỏi triệu chứng
+## 9. Root-Cause Analysis: Moving Beyond Symptoms
 
-**Root-cause analysis (RCA)** giúp chọn biện pháp có thể ngăn tái diễn. Không nên dừng ở “lập trình viên quên gọi middleware” khi câu hỏi sâu hơn là **vì sao kiến trúc và kiểm thử cho phép một route mới bỏ qua enforcement**.
+**Root-cause analysis (RCA)** identifies interventions capable of preventing recurrence. Never stop at "developer forgot middleware" when the deeper question is **why architecture and testing allowed a new route to bypass enforcement**.
 
-### 9.1. Sơ đồ nhân quả minh họa
+### 9.1. Illustrative Causal Diagram
 
 ```mermaid
 flowchart TD
-    F["Finding: export API cho truy cập chéo tenant"] --> A["Handler không kiểm resource ownership"]
-    A --> B["Authz logic phân tán qua từng endpoint"]
-    A --> C["API inventory chưa nhận diện export route"]
-    A --> D["Negative tests chỉ bao phủ GET /invoices"]
-    C --> E["Route inventory không đối soát gateway và worker"]
-    D --> G["CI gate chỉ đếm test PASS đã chạy"]
-    B --> H["Thiết kế thiếu fail-closed policy chung"]
-    E --> I["Control owner/coverage review chưa rõ"]
+    F["Finding: export API allows cross-tenant access"] --> A["Handler skips resource ownership check"]
+    A --> B["Authz logic scattered across individual endpoints"]
+    A --> C["API inventory missed the export route"]
+    A --> D["Negative tests covered only GET /invoices"]
+    C --> E["Route inventory unreconciled across gateway and worker"]
+    D --> G["CI gate only counts executed PASS tests"]
+    B --> H["Design lacks shared fail-closed policy"]
+    E --> I["Control owner/coverage review unclear"]
     G --> I
 ```
 
-Một nguyên nhân trực tiếp có thể là code sai. Nhưng các **contributing causes** gồm thiết kế kiểm soát, test scope, cơ chế review, inventory và quy tắc gate. Nếu không sửa các nguyên nhân góp phần, cùng lỗi có thể xuất hiện ở API khác.
+An immediate cause may be buggy code. Yet **contributing causes** include control design, test scope, review workflows, inventories, and gate rules. Without fixing contributing causes, the same class of bug resurfaces in another API.
 
-### 9.2. Các kỹ thuật có thể áp dụng
+### 9.2. Applicable Techniques
 
-- **Five Whys:** đặt câu hỏi vì sao nhiều lần để tìm yếu tố tổ chức/kỹ thuật, không coi câu thứ năm tự động là “nguyên nhân gốc”.
-- **Fault tree / attack path:** phân tích những điều kiện phải cùng xảy ra hoặc các nhánh thay thế để attacker đạt mục tiêu.
-- **Timeline/event reconstruction:** kiểm tra đổi code, config, quyền, deploy, alert và response theo mốc thực tế.
-- **Causal graph:** xem quan hệ giữa source-of-truth, workflow, controls, dependencies và failure.
-- **Barrier analysis:** những hàng rào nào lẽ ra chặn hành vi, tại sao không thực thi hoặc không phát hiện?
+- **Five Whys:** ask why iteratively to uncover organizational/technical drivers without blindly declaring the fifth answer "the root cause."
+- **Fault tree / attack path:** map necessary joint conditions or alternate branches enabling an attacker's goal.
+- **Timeline/event reconstruction:** trace code, config, privilege, deploy, alert, and response edits chronologically.
+- **Causal graphs:** map interactions between sources of truth, workflows, controls, dependencies, and failures.
+- **Barrier analysis:** which barriers should have stopped the behavior, and why did they fail to enforce or detect?
 
-**RCA không phải quy trách nhiệm cá nhân để kết thúc nhanh.** Cần tìm các điều kiện có thể thay đổi và kiểm chứng để giảm xác suất lặp lại.
+**RCA is not blaming individuals for fast closure.** Seek modifiable, verifiable conditions that lower recurrence odds.
 
-### 9.3. Tách yếu tố kỹ thuật và quản trị
+### 9.3. Separating Technical and Governance Factors
 
-| Root/contributing factor | Ví dụ | Cải tiến có thể kiểm chứng |
+| Root/Contributing Factor | Example | Verifiable Improvement |
 | --- | --- | --- |
-| **Design** | Không có interface authz bắt buộc | Centralized policy enforcement, architecture tests |
-| **Implementation** | Route thiếu middleware | Test deny-by-default cho route inventory |
-| **Process** | PR review không có threat impact | Security-impact trigger theo thay đổi API |
-| **Data** | Inventory thiếu đường worker | Đối soát source, gateway, runtime routes |
-| **Tooling** | Scanner không có account permission | Source-health check và inventory coverage |
-| **People/ownership** | Không rõ ai ký sign-off tenant boundary | RACI, accountable owner, approval workflow |
-| **Operations** | SIEM parser không còn match schema | End-to-end synthetic event và schema contracts |
+| **Design** | No mandatory authz interface | Centralized policy enforcement, architecture tests |
+| **Implementation** | Route lacks middleware | Deny-by-default tests against route inventory |
+| **Process** | PR reviews omit threat impacts | Security-impact triggers on API edits |
+| **Data** | Inventory misses worker paths | Reconcile source, gateway, and runtime routes |
+| **Tooling** | Scanner lacks account permissions | Source-health checks and inventory coverage |
+| **People/ownership** | Unclear tenant-boundary sign-off owner | RACI, accountable owner, approval workflow |
+| **Operations** | SIEM parser broke on schema change | End-to-end synthetic events and schema contracts |
 
-## 10. Thiết kế giả thuyết cải tiến có thể bác bỏ
+## 10. Designing Falsifiable Improvement Hypotheses
 
-Một sáng kiến cần phát biểu **thay đổi gì → tác động kỳ vọng lên điều gì → đo bằng cách nào → điều gì làm kết luận không đúng**.
+An initiative must state **what changes → expected effect on what → how measured → what falsifies the claim**.
 
-### 10.1. Mẫu hypothesis
+### 10.1. Hypothesis Template
 
-> “Nếu áp dụng **policy enforcement phía server cho tất cả invoice read/export routes**, kết hợp route discovery và negative authorization tests, thì số đường truy cập cross-tenant thành công trong ma trận kiểm thử sẽ giảm về 0 tại các environment trong scope; đồng thời positive requests hợp lệ vẫn hoạt động và mọi route mới bắt buộc có owner/test trước release.”
+> "If we enforce **server-side policy checks across all invoice read/export routes**, paired with route discovery and negative authorization tests, then successful cross-tenant access paths in the test matrix will drop to 0 across in-scope environments; meanwhile valid positive requests continue working and every new route requires an owner/test before release."
 
-Các biến quan trọng:
+Key variables:
 
-- **Population:** inventory endpoints/tenants/roles/identities; có thay đổi sau baseline không?
-- **Intervention:** enforcement code/config, test framework, approval workflow cụ thể.
-- **Outcome:** unauthorized access denied, coverage đạt, incident detection nếu liên quan.
-- **Guardrails:** legitimate business traffic, latency, error rates, availability, capacity và privacy.
-- **Observation window:** test tại thời điểm deploy cộng với giám sát theo kỳ.
-- **Uncertainty:** các routes chưa kiểm và test-fixture limitations.
-- **Falsification:** một negative test trả dữ liệu tenant khác hoặc có bypass thì hypothesis chưa được hỗ trợ trong scope.
+- **Population:** inventory of endpoints/tenants/roles/identities; did it shift post-baseline?
+- **Intervention:** specific enforcement code/config, test framework, approval workflow.
+- **Outcome:** unauthorized access denied, coverage met, incident detection where relevant.
+- **Guardrails:** legitimate business traffic, latency, error rates, availability, capacity, and privacy.
+- **Observation window:** deploy-time tests plus periodic monitoring.
+- **Uncertainty:** untested routes and test-fixture limits.
+- **Falsification:** one negative test returning another tenant's data or revealing a bypass refutes the hypothesis in scope.
 
-### 10.2. Kế hoạch đo trước/sau
+### 10.2. Before/After Measurement Plan
 
-Đừng chờ deploy rồi mới chọn chỉ số có vẻ đẹp. Trước thực hiện, ghi:
+Do not deploy first and cherry-pick flattering metrics later. Document upfront:
 
-1. Baseline và thời điểm, nguồn dữ liệu, population.
-2. Metric definitions và query/test versions.
-3. Expected effect và ngưỡng thành công.
-4. Guardrail failures khiến phải pause/rollback.
-5. Các threats/paths phải test; ai phê duyệt exclusion.
-6. Người thu evidence, reviewer, kế hoạch revalidation.
-7. Thời hạn quan sát, thời gian trễ data và cách xử lý missing.
-8. Phương án thay thế nếu hypothesis không được xác nhận.
+1. Baseline, timestamps, data sources, population.
+2. Metric definitions and query/test versions.
+3. Expected effect and success thresholds.
+4. Guardrail failures triggering pause/rollback.
+5. Threats/paths required to test; who approves exclusions.
+6. Evidence collectors, reviewers, revalidation plans.
+7. Observation windows, data latency, and missing-data rules.
+8. Fallback plans if the hypothesis fails confirmation.
 
-## 11. Chọn phương án: phòng ngừa, phát hiện, ứng phó và bền vững
+## 11. Selecting Options: Preventive, Detective, Corrective, and Sustainable
 
-Một cải tiến thường kết hợp nhiều lớp, nhưng cần phân biệt **tác dụng và giới hạn**.
+Improvements often span multiple layers, while respecting **each layer's role and limits**.
 
-| Loại | Mục tiêu | Biện pháp | Cách xác minh |
+| Type | Objective | Measures | Verification |
 | --- | --- | --- | --- |
-| **Preventive** | Ngăn hành vi sai trước hậu quả | Resource authorization, least privilege, admission policy | Negative tests, effective configuration |
-| **Detective** | Nhận biết hành vi sai và control failure | Audit events, detection rules, drift, source health | Synthetic events, alert delivery, source coverage |
-| **Corrective** | Giảm tác động và phục hồi | Token revoke, feature disable, recovery automation | Drill/replay, integrity và restoration checks |
-| **Governance** | Ngăn bỏ qua yêu cầu khi thay đổi | Risk-based change review, exception expiry, SoD | Workflow tests, approval audit |
-| **Assurance** | Duy trì khả năng chứng minh control | Evidence provenance, inventory, continuous testing | Reviewer truy vết và reproduced evaluation |
+| **Preventive** | Stop bad behavior before harm | Resource authorization, least privilege, admission policies | Negative tests, effective configurations |
+| **Detective** | Spot bad behavior and control failures | Audit events, detection rules, drift, source health | Synthetic events, alert delivery, source coverage |
+| **Corrective** | Curb impact and recover | Token revocation, feature toggles, recovery automation | Drills/replays, integrity and restoration checks |
+| **Governance** | Prevent skipping requirements on changes | Risk-based change reviews, exception expiry, SoD | Workflow tests, approval audits |
+| **Assurance** | Sustain provability of controls | Evidence provenance, inventories, continuous tests | Reviewers trace and reproduce evaluations |
 
-### 11.1. Detective không thay preventive khi hậu quả xảy ra ngay
+### 11.1. Detective Does Not Replace Preventive When Harm Is Instant
 
-Nếu API trả dữ liệu bí mật trước khi alert phát, tăng logging không đủ bù một lỗi authorization trọng yếu. Cải tiến phù hợp có thể cần **chặn đường truy cập** làm trọng tâm, còn logging làm lớp bổ trợ để phát hiện nỗ lực tấn công hoặc regression.
+If an API leaks confidential data before alerts fire, adding logging cannot compensate for a critical authorization bug. Improvement must center on **blocking the unauthorized path**, using logging as a supplementary layer to detect attack attempts or regressions.
 
-### 11.2. Cải tiến phải tránh rủi ro mới
+### 11.2. Improvements Must Avoid Introducing New Risks
 
-Ví dụ tăng mức độ kiểm tra KMS có thể làm hệ thống backup không giải mã được; bật fail-closed nghiêm ngặt có thể cản thao tác khẩn; logging quá chi tiết có thể lưu secrets. Mỗi phương án cần **security impact analysis** và guardrails về availability, integrity, privacy, chi phí, vận hành.
+Tightening KMS checks might prevent backups from decrypting; overly strict fail-closed rules might block emergency responders; verbose logging might capture secrets. Every option needs **security impact analysis** and guardrails covering availability, integrity, privacy, cost, and operations.
 
-## 12. Phương pháp kiểm chứng: không phải chỉ chạy scan lại
+## 12. Verification Methods: Not Just Re-Running Scans
 
-Để xác nhận một cải tiến, nên dùng các phép thử **đúng loại kết luận**, không chỉ số lượng.
+Validate improvements with **checks matched to the claim type**, not sheer scan volume.
 
-| Phương pháp | Hỗ trợ điều gì? | Giới hạn |
+| Method | Supports What? | Limitation |
 | --- | --- | --- |
-| Design/threat review | Thiết kế đã bao phủ các threat scenarios được nhận diện | Chưa chứng minh implementation |
-| Unit/property tests | Các bất biến logic ở phạm vi hàm/component | Có thể mock mất enforcement thực |
-| Integration tests | Identity, middleware, DB, network thực thi đúng phối hợp | Khác production về config/traffic |
-| End-to-end negative tests | Hành vi trái quyền bị từ chối trong luồng đã thử | Không bao phủ mọi attack path |
-| IaC/policy-as-code | Desired state đáp ứng rule đã định | Runtime drift và effective permissions có thể khác |
-| Runtime effective-state checks | Control được triển khai đúng build/account/region | Snapshot không chứng minh cả kỳ |
-| Synthetic detection tests | Event đến parser/alert/on-call theo điều kiện | Một lần PASS không bảo đảm continuity |
-| Independent review/pentest | Cung cấp phản biện và kiểm tra bypass | Phạm vi/thời điểm giới hạn |
-| Restore/failover drills | Recovery path đạt mục tiêu trong kịch bản đã thử | Không chứng minh mọi thảm họa |
-| Continuous drift/invalidation | Phát hiện thay đổi làm bằng chứng cũ không còn dùng được | Phụ thuộc nguồn event/inventory |
+| Design/threat review | Design covers identified threat scenarios | Does not prove implementation |
+| Unit/property tests | Logical invariants at function/component scope | Mocks can hide broken real enforcement |
+| Integration tests | Identity, middleware, DB, network coordinate properly | Differs from production configs/traffic |
+| End-to-end negative tests | Unauthorized acts denied along tested flows | Does not cover every attack path |
+| IaC/policy-as-code | Desired state satisfies defined rules | Runtime drift and effective permissions can differ |
+| Runtime effective-state checks | Control deployed on exact build/account/region | Snapshots do not prove full periods |
+| Synthetic detection tests | Events reach parser/alert/on-call per rules | One PASS does not guarantee continuity |
+| Independent review/pentest | Challenges assumptions and probes bypasses | Bounded scope/timing |
+| Restore/failover drills | Recovery path meets goals in tested scenario | Does not prove every disaster |
+| Continuous drift/invalidation | Spots changes invalidating prior evidence | Relies on event/inventory sources |
 
-### 12.1. Positive và negative testing phải cùng tồn tại
+### 12.1. Positive and Negative Testing Must Coexist
 
-Sửa authorization mà mọi request đều bị từ chối cũng là lỗi nghiệp vụ. Cần:
+Fixing authorization by blocking every request breaks the business. Include:
 
-- **Positive:** user tenant A đọc invoice A đã được cấp quyền.
-- **Negative:** user A không thể đọc, sửa hoặc export invoice B.
-- **Service identity:** worker/automation token không tự bypass tenant/resource checks.
-- **Alternate paths:** signed URLs, cache, search, batch, webhook, background jobs, admin support.
-- **Failure modes:** revoked token, IdP unavailable, gateway direct route, stale privilege cache.
-- **Audit:** hành vi hợp lệ/từ chối tạo event có actor, action, resource, tenant và mốc thời gian phù hợp.
+- **Positive:** tenant A user reads authorized invoice A.
+- **Negative:** user A cannot read, edit, or export invoice B.
+- **Service identities:** worker/automation tokens cannot bypass tenant/resource checks.
+- **Alternate paths:** signed URLs, caches, search, batches, webhooks, background jobs, admin support.
+- **Failure modes:** revoked tokens, IdP outages, direct gateway routes, stale privilege caches.
+- **Auditing:** permitted/denied actions emit events with actor, action, resource, tenant, and timestamps.
 
-Các negative tests chỉ được thực hiện trong phạm vi được ủy quyền, ưu tiên dữ liệu giả và môi trường kiểm soát. Không sử dụng dữ liệu khách hàng thật để chứng minh truy cập trái phép ngoài quyền.
+Negative tests run strictly within authorized scope, preferring synthetic data and controlled environments. Never use real customer data to demonstrate unauthorized access outside permissions.
 
-## 13. Thử nghiệm cải tiến bằng canary và guardrails
+## 13. Testing Improvements with Canaries and Guardrails
 
-Một thay đổi kiểm soát có thể tạo regression trước khi mang lại lợi ích. Vì vậy cần kết hợp canary, synthetic probes, runtime checks và kế hoạch dừng.
+Control changes can cause regressions before delivering benefits. Combine canaries, synthetic probes, runtime checks, and stop plans.
 
 ```mermaid
 flowchart TD
-    A["Baseline + hypothesis + acceptance criteria"] --> B["Security-impact review và test plan"]
-    B --> C["Build/test đúng artifact và target config"]
-    C --> D{"Required security tests + evidence đủ?"}
-    D -- "Không" --> X["HOLD: fix gaps / tests"]
-    D -- "Có" --> E["Controlled canary + runtime verification"]
-    E --> F{"Security probes và availability guardrails đạt?"}
-    F -- "Không" --> Y["Pause, contain, rollback/roll-forward an toàn"]
-    F -- "Có" --> G["Progressive rollout theo target population"]
+    A["Baseline + hypothesis + acceptance criteria"] --> B["Security-impact review and test plan"]
+    B --> C["Build/test exact artifact and target config"]
+    C --> D{"Required security tests + evidence sufficient?"}
+    D -- "No" --> X["HOLD: fix gaps / tests"]
+    D -- "Yes" --> E["Controlled canary + runtime verification"]
+    E --> F{"Security probes and availability guardrails pass?"}
+    F -- "No" --> Y["Pause, contain, safe rollback/roll-forward"]
+    F -- "Yes" --> G["Progressive rollout across target population"]
     G --> H["Operating evidence + source-health + drift monitoring"]
-    H --> I{"Effectiveness bền vững / regression?"}
+    H --> I{"Sustained effectiveness / regression?"}
     I -- "Regression/unknown" --> Y
-    I -- "Đạt theo scope" --> J["Update baseline, case và control standard"]
+    I -- "Passing within scope" --> J["Update baseline, case, and control standard"]
     Y --> B
     X --> B
     J --> H
 ```
 
-### 13.1. Guardrails nên cụ thể
+### 13.1. Concrete Guardrails
 
-| Guardrail | Điều kiện ví dụ | Hành động |
+| Guardrail | Example Condition | Action |
 | --- | --- | --- |
-| Unauthorized reads | Bất kỳ negative test đã xác minh trả dữ liệu sai tenant | Stop rollout, containment và incident triage theo mức ảnh hưởng |
-| Legitimate business flow | Tỉ lệ lỗi request được phép vượt ngưỡng đã duyệt | Pause/rollback hoặc sửa với testing |
-| IAM scope | Effective permission vượt allowlist | Chặn/grant review theo policy |
-| Audit coverage | Một required source mất event vượt thời gian cho phép | Reassess claim, khôi phục nguồn, giảm exposure |
-| Privacy | Log hoặc response phát sinh secret/PII ngoài policy | Dừng luồng gây lộ và xử lý theo quy trình |
-| Recoverability | Restore/checkpoint không đạt sau key/schema change | Hold rộng rollout, xác minh recovery plan |
+| Unauthorized reads | Any confirmed negative test returns cross-tenant data | Halt rollout, containment, and impact-matched incident triage |
+| Legitimate business flow | Authorized request error rate exceeds approved limit | Pause/rollback or fix with testing |
+| IAM scope | Effective permissions exceed allowlist | Block/trigger policy-driven grant review |
+| Audit coverage | Mandatory source drops events past allowed duration | Reassess claim, restore source, cut exposure |
+| Privacy | Logs or responses emit secrets/PII violating policy | Halt leaking flow and follow incident procedures |
+| Recoverability | Restore/checkpoint fails after key/schema edit | Hold broad rollout, verify recovery plan |
 
-Ngưỡng cụ thể phải do tổ chức định nghĩa dựa trên hệ thống thực tế. Không tự đặt một ngưỡng failure rate làm chuẩn chung.
+Specific thresholds must come from the organization based on live systems. Never copy a generic failure-rate threshold as universal.
 
-### 13.2. Rollback cũng cần security assurance
+### 13.2. Rollbacks Also Require Security Assurance
 
-Rollback về image cũ có thể mang lại lỗ hổng trước đó hoặc không tương thích schema/KMS. Nếu rollback gây hỏng dữ liệu hoặc mở lại quyền cũ, cần phương án **roll-forward hotfix, feature isolation hoặc containment**. Thực hiện rollback không đồng nghĩa cải tiến thất bại đã được khôi phục an toàn nếu chưa có retest.
+Rolling back to an older image can reintroduce old vulnerabilities or clash with schemas/KMS. If rollbacks corrupt data or reopen old privileges, prepare **roll-forward hotfixes, feature isolation, or containment**. Executing a rollback does not mean the failed improvement safely recovered without retesting.
 
-## 14. Hiệu lực control: cách tính coverage, failure và cải tiến
+## 14. Control Effectiveness: Calculating Coverage, Failures, and Improvement
 
-Một metric hữu ích phải định nghĩa **đơn vị đếm, population, kết quả đủ căn cứ và thời điểm**.
+Useful metrics clearly define **counting units, populations, substantiated outcomes, and timestamps**.
 
-### 14.1. Những tỷ lệ khác nhau không được trộn
+### 14.1. Distinct Ratios Must Never Be Mixed
 
-Giả sử một control áp dụng cho tập `N` đơn vị bắt buộc (có thể là identity, API route, account hoặc control–asset pair):
+Suppose a control applies to a set of `N` mandatory units (identities, API routes, accounts, or control–asset pairs):
 
 \[
 \text{Evidence coverage} = \frac{N_{\text{observed-and-valid}}}{N_{\text{required}}}
@@ -396,352 +396,352 @@ Giả sử một control áp dụng cho tập `N` đơn vị bắt buộc (có t
 \text{Observed pass rate} = \frac{N_{\text{verified pass}}}{N_{\text{observed-and-valid}}}
 \]
 
-Ba tỷ lệ trả lời ba câu hỏi khác nhau. **Observed pass rate** có thể cao dù chỉ quan sát được một phần nhỏ. **Verified pass coverage** phản ánh số đơn vị vừa có evidence vừa đạt; unknown không tự chuyển thành compliant.
+Three ratios answer three distinct questions. **Observed pass rate** can look high even when observing only a tiny slice. **Verified pass coverage** counts units both evidenced and passing; unknowns never convert to compliant.
 
-Nếu mỗi đơn vị có nhiều test bắt buộc, `verified pass` chỉ nên áp dụng khi **tập test cần thiết** đã đủ, không phải khi một phép thử thuận tiện PASS.
+If each unit requires multiple mandatory tests, `verified pass` applies only when **the required test suite** completes cleanly, not when one easy test passes.
 
-### 14.2. Ví dụ trước/sau 100 service identities
+### 14.2. Before/After Example: 100 Service Identities
 
-Một đội muốn cải thiện **least privilege** cho 100 production service identities, giả định population cố định giữa hai snapshot và mỗi identity có test đủ để xác minh effective permissions.
+A team improves **least privilege** across 100 production service identities, assuming a fixed population between two snapshots where each identity undergoes effective-permission verification.
 
-| Kết quả | Baseline T0 | Sau cải tiến T1 |
+| Outcome | Baseline T0 | Post-Improvement T1 |
 | --- | ---: | ---: |
 | Required identities | 100 | 100 |
-| Có evidence hợp lệ | 80 | 95 |
+| With valid evidence | 80 | 95 |
 | Verified PASS | 68 | 92 |
 | Verified FAIL | 12 | 3 |
-| UNKNOWN / thiếu evidence | 20 | 5 |
+| UNKNOWN / missing evidence | 20 | 5 |
 | Evidence coverage | 80% | 95% |
 | Verified pass coverage | 68% | 92% |
-| Observed pass rate | 85% | 96,84% |
+| Observed pass rate | 85% | 96.84% |
 
-Cách tính:
+Calculations:
 
 - Baseline: `68/100 = 68%` verified pass coverage; `68/80 = 85%` observed pass rate.
-- Sau cải tiến: `92/100 = 92%` verified pass coverage; `92/95 ≈ 96,84%` observed pass rate.
-- **Absolute change** của verified pass coverage = `92% − 68% = 24 điểm phần trăm`.
-- Số FAIL quan sát được giảm từ `12` xuống `3`; số UNKNOWN từ `20` xuống `5`.
+- Post-improvement: `92/100 = 92%` verified pass coverage; `92/95 ≈ 96.84%` observed pass rate.
+- **Absolute change** in verified pass coverage = `92% − 68% = 24 percentage points`.
+- Observed FAIL dropped from `12` to `3`; UNKNOWN dropped from `20` to `5`.
 
-Kết quả gợi ý **hiệu lực kiểm chứng và coverage** cùng tốt lên. Nhưng chưa thể kết luận toàn bộ chương trình ít rủi ro hơn 24%, hay đã hết vấn đề: còn **3 identities FAIL**, **5 UNKNOWN**, mức hậu quả của chúng chưa được xét và có thể có threat mới ngoài rubric.
+Results suggest **verification effectiveness and coverage** improved together. Still, you cannot conclude the entire program has 24% less risk or zero remaining issues: **3 identities still FAIL**, **5 are UNKNOWN**, their consequence severity goes unweighed here, and new threats outside the rubric may exist.
 
-### 14.3. Khi population thay đổi
+### 14.3. When Population Changes
 
-Nếu ở T1 xuất hiện thêm 20 identities mới mà dashboard vẫn lấy mẫu số 100, tỷ lệ sẽ sai. Ví dụ tại T1 có **120 required**, 115 có evidence, 110 PASS, 5 FAIL và 5 UNKNOWN:
+If 20 new identities appear at T1 while dashboards keep denominator 100, rates break. Suppose T1 has **120 required**, 115 with evidence, 110 PASS, 5 FAIL, and 5 UNKNOWN:
 
-- Evidence coverage = `115/120 ≈ 95,83%`.
-- Verified pass coverage = `110/120 ≈ 91,67%`.
-- Observed pass rate = `110/115 ≈ 95,65%`.
+- Evidence coverage = `115/120 ≈ 95.83%`.
+- Verified pass coverage = `110/120 ≈ 91.67%`.
+- Observed pass rate = `110/115 ≈ 95.65%`.
 
-Không so sánh các tỷ lệ như thể scope không đổi. Cần ghi **population delta**, các control requirements mới, methodology version và nếu cần có chuỗi `constant-cohort` bên cạnh tỷ lệ toàn population.
+Never compare percentages as if scope stayed static. Publish **population deltas**, new control requirements, methodology versions, and—if helpful—a `constant-cohort` series alongside full-population rates.
 
-## 15. Hiệu lực không chỉ đo bằng tỷ lệ PASS
+## 15. Effectiveness Is More Than PASS Rate
 
-Một control có thể **vẫn có lỗ hổng trọng yếu dù tỷ lệ PASS cao**. Những yếu tố cần xem:
+A control can **still hold critical flaws despite a high PASS rate**. Additional dimensions:
 
-| Chiều đo | Metric hoặc test | Ý nghĩa/giới hạn |
+| Dimension | Metric or Check | Meaning/Limitation |
 | --- | --- | --- |
-| **Risk reduction** | Attack paths bị chặn, exposure giảm, residual risk reassessment | Cần threat model và evidence, không chỉ số scan |
-| **Control coverage** | Tài sản/identity/path có proof / tổng bắt buộc | Phải tính UNKNOWN |
-| **Reliability** | Time in effective state, drift count/duration | Phụ thuộc source health |
-| **Detection quality** | Precision, recall trên tập dữ liệu được gắn nhãn | Có thể thiên lệch nếu ground truth yếu |
-| **Response** | Alert-to-triage, contain/revoke/restore elapsed time | Tách notification khỏi hành động hiệu quả |
-| **Regression recurrence** | Finding cùng root cause tái xuất hiện sau verified fix | Cần lineage và quan sát đủ dài |
-| **Operational cost** | False positive burden, toil, latency, maintenance | Không tối ưu tới mức mất độ nhạy |
-| **Assurance confidence** | Evidence age, source health, reviewer reproducibility | Cải thiện cách chứng minh, không tự chứng minh risk giảm |
-| **Change safety** | Security gate failures/escapes, post-deploy drift | Số gate fail nhiều có thể do phát hiện tốt hơn |
+| **Risk reduction** | Blocked attack paths, reduced exposure, residual risk reassessment | Needs threat models and evidence, not scan counts alone |
+| **Control coverage** | Assets/identities/paths with proof / total mandatory | Must include UNKNOWNs |
+| **Reliability** | Time in effective state, drift count/duration | Depends on source health |
+| **Detection quality** | Precision, recall on labeled datasets | Biased if ground truth is weak |
+| **Response** | Alert-to-triage, contain/revoke/restore elapsed times | Separate notification from effective action |
+| **Regression recurrence** | Same-root-cause findings reappearing post-verified fix | Needs lineage and long enough observation |
+| **Operational cost** | False-positive burden, toil, latency, maintenance | Do not optimize until sensitivity drops |
+| **Assurance confidence** | Evidence age, source health, reviewer reproducibility | Improves proof quality without itself proving risk fell |
+| **Change safety** | Security gate failures/escapes, post-deploy drift | More gate failures may reflect better catching |
 
-### 15.1. Precision và recall không phải một số chung
+### 15.1. Precision and Recall Are Not One Shared Number
 
-Với detection control, từ bộ kiểm tra có nhãn đáng tin:
+For detection controls, over a trusted labeled test suite:
 
 \[
 \text{Precision}=\frac{TP}{TP+FP},\quad
 \text{Recall}=\frac{TP}{TP+FN}
 \]
 
-- `TP`: hành vi mục tiêu được phát hiện.
-- `FP`: cảnh báo nhưng không phải hành vi mục tiêu theo ground truth.
-- `FN`: hành vi mục tiêu xảy ra nhưng không được phát hiện.
+- `TP`: target behavior detected.
+- `FP`: alerted yet not target behavior per ground truth.
+- `FN`: target behavior occurred yet missed.
 
-Giảm alerts bằng cách tăng threshold có thể cải thiện precision, nhưng recall có thể giảm nếu bỏ sót hành vi nguy hiểm. Với những trường hợp hiếm gặp, ground truth thiếu và sampling bias khiến ước lượng kém tin cậy; phải công bố **phương pháp, cửa sổ và limits**, không tự gắn “99% detection”.
+Cutting alerts by raising thresholds can boost precision while hurting recall by missing dangerous behaviors. For rare events, missing ground truth and sampling bias make estimates shaky; publish **methods, windows, and limits** rather than claiming "99% detection."
 
-### 15.2. Thời gian và rủi ro không cùng đơn vị
+### 15.2. Time and Risk Do Not Share Units
 
-Giảm **mean time to detect** từ 50 phút xuống 10 phút có thể có giá trị, nhưng không suy rằng rủi ro đã giảm 80% vì tác động còn phụ thuộc attack path, mức hậu quả, thời gian phản ứng, dữ liệu bị ảnh hưởng và độ bao phủ sự kiện. Metric là **tín hiệu hỗ trợ lập luận**, không phải phép chuyển đổi trực tiếp sang một xác suất bảo mật.
+Cutting **mean time to detect** from 50 minutes to 10 minutes is valuable, yet does not imply risk fell 80%, because impact also depends on attack paths, consequence severity, response speed, affected data, and event coverage. Metrics are **supporting signals in an argument**, not direct conversions to security probability.
 
-## 16. Thiên lệch đo lường và nguy cơ tối ưu nhầm KPI
+## 16. Measurement Bias and the Risk of Gaming KPIs
 
-Một chương trình được thưởng vì “không còn finding” dễ vô tình hoặc cố ý giảm mức phát hiện.
+Programs rewarded for "zero findings" accidentally or deliberately dial down detection.
 
-| Thói quen | KPI trông như tốt hơn | Rủi ro thực tế |
+| Habit | KPI Looks Better | Real Risk |
 | --- | --- | --- |
-| Chỉ quét assets có agent hoạt động | Tỷ lệ PASS cao hơn | Shadow accounts/hosts không được kiểm |
-| Tắt rule nhiễu mà không kiểm recall | Alert volume giảm | Detection misses tăng |
-| Đóng ticket sau khi merge PR | Time to close ngắn | Production chưa có fix |
-| Đặt lại detected date khi reopen | Finding aging giảm | Lỗ hổng thực tồn tại liên tục |
-| Hạ severity để tránh overdue | High overdue giảm | Hậu quả không thay đổi |
-| Chỉ thống kê test đã chạy | Pass rate cao | SKIP/NOT_RUN không được tính |
-| Gộp nhiều control FAIL thành accepted risk | Compliance dashboard xanh | Exception không phải remediation |
-| Đổi inventory để loại asset khó | Coverage đẹp | Population không đầy đủ |
-| So trends khác scanner/rule version | Tưởng cải tiến hoặc suy giảm | Khác phương pháp đo |
-| Tính nhiều báo cáo từ cùng collector như nguồn độc lập | “Nhiều evidence” | Common-source failure chưa được kiểm |
+| Scan only assets with active agents | Higher PASS rate | Shadow accounts/hosts unchecked |
+| Mute noisy rules without checking recall | Lower alert volume | Detection misses climb |
+| Close tickets upon PR merge | Shorter time to close | Production lacks fix |
+| Reset detected date on reopen | Lower finding aging | Real flaw persisted continuously |
+| Downgrade severity to dodge overdue | Fewer High overdue | Consequence unchanged |
+| Count only executed tests | Higher pass rate | SKIP/NOT_RUN omitted |
+| Fold FAIL controls into accepted risk | Greener compliance dashboard | Exceptions are not remediation |
+| Narrow inventory to drop hard assets | Pretty coverage | Incomplete population |
+| Compare trends across scanner/rule versions | Apparent improvement or regression | Measurement method changed |
+| Count reports from one collector as independent | "Lots of evidence" | Unchecked common-source failure |
 
-### 16.1. Đặt metric pairs thay cho một KPI
+### 16.1. Pair Metrics Instead of Relying on One KPI
 
-- Tỉ lệ PASS **đi kèm** evidence coverage và unknown count.
-- Alert noise **đi kèm** detection recall/negative test success.
-- Remediation closure rate **đi kèm** retest failure/reopen rate.
-- Deploy frequency **đi kèm** post-release security regressions.
-- Exception count **đi kèm** age, expiry, severity và nguồn giám sát.
-- Tool automation coverage **đi kèm** manual override/approval audit.
+- PASS rate **paired with** evidence coverage and unknown count.
+- Alert noise **paired with** detection recall/negative test success.
+- Remediation closure rate **paired with** retest failure/reopen rate.
+- Deploy frequency **paired with** post-release security regressions.
+- Exception count **paired with** age, expiry, severity, and monitoring sources.
+- Tool automation coverage **paired with** manual override/approval audits.
 
-Nhờ đó, tối ưu một metric khó che đi một loại tổn hại khác. **Goodhart effect** đặc biệt nguy hiểm khi KPI biến thành mục tiêu thưởng/phạt đơn lẻ.
+Pairing makes it hard to game one metric without exposing harm elsewhere. The **Goodhart effect** is especially dangerous when single KPIs tie to rewards/penalties.
 
-## 17. Từ finding đến CAPA: không chỉ giải quyết một ticket
+## 17. From Finding to CAPA: More Than Resolving One Ticket
 
-Một chương trình cải tiến có thể dùng hai luồng song song:
+Improvement programs run two parallel tracks:
 
-- **Corrective action:** khắc phục một failure/root cause đang tồn tại và xác minh hiệu quả.
-- **Preventive action:** giảm xác suất lỗi cùng lớp xuất hiện trong thành phần, release hoặc quy trình tương lai.
+- **Corrective action:** eliminate an existing failure/root cause and verify effectiveness.
+- **Preventive action:** lower the likelihood of same-class flaws appearing in future components, releases, or processes.
 
-Ví dụ phát hiện export API bypass tenant isolation:
+Example: export API bypassing tenant isolation:
 
-| Action | Tính chất | Acceptance criteria |
+| Action | Nature | Acceptance Criteria |
 | --- | --- | --- |
-| Tắt route export dễ khai thác | Containment | Không còn đường lấy dữ liệu trái quyền trong scope; paths phụ được kiểm |
-| Sửa resource authorization của route | Corrective | Negative tests theo actor/resource và signed URL PASS |
-| Đưa authz enforcement vào shared library/policy | Systemic improvement | Mọi route trong inventory bị deny-by-default nếu thiếu context |
-| Yêu cầu route mới có test trong CI | Preventive | Test matrix gate chặn PR/release thiếu negative cases |
-| Route inventory tự đối soát runtime | Preventive/assurance | Phát hiện route mới và missing ownership trong SLA đã duyệt |
-| Synthetic audit events và health alerts | Detective improvement | Event từ các nguồn đến detection pipeline, mất nguồn có cảnh báo |
-| Training + secure-design review | Administrative improvement | Học theo failure mode, review hiệu quả qua mẫu thay đổi |
+| Disable exploitable export route | Containment | No unauthorized data retrieval paths remain in scope; alternate paths checked |
+| Fix route resource authorization | Corrective | Actor/resource and signed-URL negative tests PASS |
+| Move authz enforcement into shared library/policy | Systemic improvement | All inventoried routes deny-by-default if context missing |
+| Require new routes to ship CI tests | Preventive | Test-matrix gate blocks PRs/releases lacking negative cases |
+| Runtime route-inventory reconciliation | Preventive/assurance | New routes and missing owners flagged within approved SLA |
+| Synthetic audit events and health alerts | Detective improvement | Source events reach detection pipeline; source loss alerts |
+| Training + secure-design reviews | Administrative improvement | Targets exact failure modes; review effectiveness via sample edits |
 
-**CAPA closure không chỉ kiểm tra action items**. Cần xác minh tính hiệu quả sau một thời gian hoặc số thay đổi phù hợp, để biết biện pháp phòng ngừa có thực sự ngăn lặp lại, không chỉ có tài liệu ban hành.
+**CAPA closure is more than checking off tasks.** Verify effectiveness after a suitable period or number of changes to confirm preventive measures genuinely prevent recurrence rather than remaining paper policy.
 
-### 17.1. Tiêu chí đóng CAPA
+### 17.1. CAPA Closure Criteria
 
-- Root cause/contributing factors được mô tả có evidence.
-- Corrective actions được triển khai đúng scope.
-- Negative tests và runtime checks không tái hiện failure cũ.
-- Preventive controls được test bằng tình huống mới/route mới hoặc fault injection an toàn.
-- Owner/maintainer và monitoring plan rõ.
-- Open gaps/residual risk, exceptions được công bố và phê duyệt theo policy.
-- Follow-up review được thực hiện sau cửa sổ quan sát.
-- Evidence/report/assurance case được version hóa và lưu.
+- Root causes/contributing factors documented with evidence.
+- Corrective actions deployed across exact scope.
+- Negative tests and runtime checks do not reproduce the old failure.
+- Preventive controls tested with new scenarios/routes or safe fault injection.
+- Clear owners/maintainers and monitoring plans.
+- Open gaps/residual risks and exceptions disclosed and approved per policy.
+- Follow-up review executed after an observation window.
+- Evidence/reports/assurance cases versioned and retained.
 
-## 18. Cải tiến IAM và kiểm soát truy cập
+## 18. Improving IAM and Access Control
 
-IAM thường cung cấp nhiều cơ hội cải tiến vì quyền thay đổi thường xuyên.
+IAM offers high-leverage improvements because permissions shift constantly.
 
-### 18.1. Những vấn đề thường gặp
+### 18.1. Common Issues
 
-- Service identities dùng wildcard permissions.
-- Privileged access không có expiry hoặc approval thích hợp.
-- Tài khoản dormant vẫn tồn tại.
-- Federation claims không được map chính xác tới tenant/role.
-- Break-glass không có audit và review.
-- Quyền cloud thay đổi ngoài IaC; policy scan chỉ thấy desired state.
-- Access review chỉ tick hoàn tất, không đối soát effective roles.
+- Service identities using wildcard permissions.
+- Privileged access lacking expirations or proper approvals.
+- Dormant accounts lingering active.
+- Federation claims mapped inaccurately to tenants/roles.
+- Break-glass accounts lacking audits and reviews.
+- Cloud privileges altered outside IaC; policy scans see only desired state.
+- Access reviews rubber-stamped without checking effective roles.
 
-### 18.2. Gói cải tiến có thể thử
+### 18.2. Improvement Package to Consider
 
-1. Thiết lập inventory identities và scope ownership, bao gồm non-human identities.
-2. So quyền **effective** với quyền cần cho nhiệm vụ; áp dụng permission boundaries theo nền tảng.
-3. Tách privileged role và service-to-service role, loại long-lived broad credentials nếu khả thi.
-4. Áp dụng approval/JIT và expiry cho privilege elevation.
-5. Thử **negative access** ở API/cloud resources, không chỉ diff JSON policy.
-6. Tạo drift detection và audit event cho role grants, token rotation, revoke.
-7. Giám sát coverage của IAM scanners/collectors.
-8. Duy trì test regression khi thêm account, region hoặc permission set.
+1. Establish identity inventories and scope ownership, including non-human identities.
+2. Compare **effective** rights against job needs; enforce platform permission boundaries.
+3. Separate privileged roles from service-to-service roles; phase out long-lived broad credentials where feasible.
+4. Enforce approvals/JIT and expiry for privilege elevation.
+5. Test **negative access** on APIs/cloud resources, not just JSON policy diffs.
+6. Implement drift detection and audit events for role grants, token rotations, and revocations.
+7. Monitor IAM scanner/collector coverage.
+8. Maintain regression tests as accounts, regions, or permission sets expand.
 
 ### 18.3. Guardrails
 
-Giảm quyền có thể làm worker thất bại khi chạy batch hoặc restore. Nên test legitimate job và disaster recovery path song song với negative tests. Một control “deny all” không phải là thành công nếu gây mất khả năng xử lý nghiệp vụ thiết yếu mà không có phương án phù hợp.
+Tightening permissions can break batch workers or restore jobs. Test legitimate jobs and disaster recovery paths alongside negative tests. A "deny all" control is not a success if it breaks vital business operations without an appropriate path.
 
-## 19. Cải tiến logging và detection engineering
+## 19. Improving Logging and Detection Engineering
 
-Detection improvement không nên được đánh giá chỉ bằng số lượng rule hoặc volume alert.
+Detection improvement should not be judged solely by rule counts or alert volume.
 
-### 19.1. Tình huống nguồn bị mù
+### 19.1. Blind-Source Scenario
 
-Một `export-worker` có audit logs ở application, nhưng sau khi đổi schema trường `actor_id` thành `principal_id`, SIEM parser không còn map actor. Alert “export dữ liệu bất thường” không match, trong khi dashboard access log vẫn xanh.
+An `export-worker` emits application audit logs, yet after renaming `actor_id` to `principal_id` in its schema, the SIEM parser stops mapping actors. The "anomalous data export" alert stops matching while access-log dashboards stay green.
 
-Cải tiến cần:
+Required improvements:
 
-- Có **event contract** cho actor, action, resource, tenant, outcome, timestamp và correlation.
-- Synthetic event đi từ producer qua collector/parser tới detector và on-call.
-- Schema versioning và test contract khi source thay đổi.
-- Heartbeat/last-seen, ingestion lag và missing-source alerts.
-- Traceability giữa risk scenario, detection rule, event source và test evidence.
-- Cách bảo vệ log integrity, retention và quyền truy cập theo yêu cầu.
-- Quy trình review false positives **cùng** kiểm tra detection misses.
+- Define **event contracts** for actor, action, resource, tenant, outcome, timestamp, and correlation.
+- Run synthetic events from producers through collectors/parsers to detectors and on-call.
+- Enforce schema versioning and contract tests on source changes.
+- Add heartbeats/last-seen, ingestion lag, and missing-source alerts.
+- Maintain traceability across risk scenarios, detection rules, event sources, and test evidence.
+- Protect log integrity, retention, and access permissions per requirements.
+- Review false positives **alongside** detection-miss checks.
 
-### 19.2. KPI minh họa
+### 19.2. Illustrative KPIs
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| Required source coverage | Nguồn có event hợp lệ / tổng nguồn phải có |
-| End-to-end test success | Synthetic scenarios đi qua toàn pipeline |
-| Ingestion latency | Chậm từ event tới khi truy vấn/alert được |
-| Detection recall trên test set | Những threat cases đã gắn nhãn được phát hiện |
-| Alert precision | Tỉ lệ alert thực sự phù hợp trên tập xác minh |
-| Mean time to triage/contain | Tốc độ phản ứng sau tín hiệu |
-| Schema regression count | Lần đổi schema làm mất detection quality |
-| Source outage aging | Thời gian mất nguồn chưa khắc phục |
+| Required source coverage | Sources emitting valid events / total mandatory sources |
+| End-to-end test success | Synthetic scenarios traversing the full pipeline |
+| Ingestion latency | Delay from event emission to queryable/alertable state |
+| Detection recall on test set | Labeled threat cases detected |
+| Alert precision | Share of alerts verified appropriate across triaged set |
+| Mean time to triage/contain | Speed of response post-signal |
+| Schema regression count | Schema edits breaking detection quality |
+| Source outage aging | Unresolved source-loss duration |
 
-Đừng tuyên bố “không có compromise” chỉ vì không ghi được alert. Nếu collector mất nguồn, status nên là `UNKNOWN_COVERAGE` và cần xử lý assurance gap.
+Never claim "no compromise" simply because zero alerts fired. If collectors lost sources, status should read `UNKNOWN_COVERAGE` and drive assurance-gap remediation.
 
-## 20. Cải tiến cloud configuration và policy-as-code
+## 20. Improving Cloud Configuration and Policy-as-Code
 
-Infrastructure/cloud controls thường cần vừa **prevention lúc thay đổi** vừa **detection sau deploy**.
+Infrastructure/cloud controls usually need both **prevention at change time** and **detection post-deploy**.
 
-### 20.1. Trường hợp cloud account mới
+### 20.1. New Cloud Account Scenario
 
-Một tổ chức có 20 cloud accounts. Policy yêu cầu management ports không public, storage không public-write và audit events được thu đầy đủ. Đội triển khai thêm account thứ 21; pipeline IaC check PASS ở account mẫu nhưng scanner runtime chưa được cấp quyền vào account mới.
+An organization manages 20 cloud accounts. Policy forbids public admin ports, forbids public-write storage, and mandates full audit event collection. Engineering creates a 21st account; IaC checks PASS on template accounts yet runtime scanners lack permissions into the new account.
 
-Không được kết luận “toàn bộ cloud compliant” từ 20 accounts cũ. Cải tiến có thể gồm:
+You cannot conclude "all cloud complies" from the 20 older accounts. Improvements may include:
 
-- Account discovery có nguồn chính thức và đối chiếu organization inventory.
-- Provisioning template triển khai controls bắt buộc khi tạo account.
-- Admission/policy-as-code chặn cấu hình thuộc hard-stop categories.
-- Continuous runtime config attestation và drift reconciliation.
-- Negative tests với đường truy cập public/private khi phù hợp.
-- Audit collector source-health và error alerts khi quyền đọc mất.
-- Deadline onboarding account, owner và exception nếu cần.
-- Review independent sampling, không chỉ để team triển khai tự xác nhận.
+- Account discovery from authoritative sources reconciled against organization inventories.
+- Provisioning templates deploying mandatory controls at account creation.
+- Admission/policy-as-code blocking hard-stop configurations.
+- Continuous runtime config attestation and drift reconciliation.
+- Negative tests on public/private access paths where appropriate.
+- Audit collector source-health and error alerts when read permissions fail.
+- Account onboarding deadlines, owners, and exceptions where needed.
+- Independent sampling reviews rather than relying solely on deploying teams self-confirming.
 
-### 20.2. Desired state và effective state
+### 20.2. Desired State vs Effective State
 
-Một IaC security group `allow_ssh: false` không đủ nếu có rule khác hoặc console change mở cổng. Cần đo **effective network exposure** theo context, account, region, route và role, không chỉ scan nguồn IaC. Kết quả sau cải tiến phải chứng minh actual configuration và cảnh báo drift, cùng lịch sử của exceptions.
+An IaC security group stating `allow_ssh: false` is insufficient if another rule or console edit opens the port. Measure **effective network exposure** by context, account, region, route, and role—not just scanning IaC source. Post-improvement results must verify live config and alert on drift, preserving exception histories.
 
-## 21. Cải tiến SDLC, release assurance và supply chain
+## 21. Improving SDLC, Release Assurance, and Supply Chain
 
-Với phát triển phần mềm, cải tiến tốt có thể chuyển từ “security review cuối kỳ” sang **security invariants và evidence trong pipeline**.
+In software engineering, effective improvements shift from "end-of-cycle security reviews" to **pipeline security invariants and evidence**.
 
-### 21.1. Các đòn bẩy
+### 21.1. Levers
 
-| Điểm trong SDLC | Cải tiến | Evidence |
+| SDLC Point | Improvement | Evidence |
 | --- | --- | --- |
-| Threat/design review | Trigger review cho thay đổi trust boundary và dữ liệu | Change-impact assessment có owner |
-| Coding | Shared secure patterns, authorization library | Unit/property/negative tests |
-| Pull request | Required checks theo loại change và protected branch | CI policy, approvals, bypass audit |
-| Build | Dependency lock, artifact provenance, signing khi áp dụng | Source/build/digest và verifier result |
-| Test | Risk-driven matrix không bỏ new routes | Test results và coverage inventory |
-| Release | GO/HOLD/NO_GO theo claims và evidence | Gate reason codes, risk decision |
-| Deployment | Verify target digest, IAM/config, canary | Runtime attestation và security probes |
-| Post-deploy | Drift, logging health và regression | Event streams, synthetic tests, findings |
-| Vulnerability fix | Lưu test tái hiện lỗi, retest production | Regression test link với finding |
+| Threat/design review | Trigger reviews on trust-boundary and data changes | Owned change-impact assessments |
+| Coding | Shared secure patterns, authorization libraries | Unit/property/negative tests |
+| Pull request | Required checks by change type and protected branches | CI policies, approvals, bypass audits |
+| Build | Dependency locks, artifact provenance, signing where used | Source/build/digest and verifier results |
+| Test | Risk-driven matrix omitting no new routes | Test outcomes and coverage inventories |
+| Release | GO/HOLD/NO_GO tied to claims and evidence | Gate reason codes, risk decisions |
+| Deployment | Verify target digest, IAM/configs, canaries | Runtime attestations and security probes |
+| Post-deploy | Drift, logging health, and regressions | Event streams, synthetic tests, findings |
+| Vulnerability fix | Retain bug-reproducing tests, retest production | Regression tests linked to findings |
 
-### 21.2. Bảo toàn ý nghĩa `UNKNOWN`
+### 21.2. Preserving the Meaning of `UNKNOWN`
 
-Nếu test runner bị lỗi, repository không có test cho endpoint mới hoặc một SCA scanner không thể tải database advisory, pipeline không nên coi “job không báo lỗi” là security PASS. Cần phân biệt `PASS`, `FAIL`, `ERROR`, `NOT_RUN`, `SKIPPED_APPROVED` và `UNKNOWN_SOURCE`.
+If a test runner crashes, a repository lacks tests for a new endpoint, or an SCA scanner fails to fetch its advisory database, pipelines must not turn "job didn't report bugs" into security PASS. Distinguish `PASS`, `FAIL`, `ERROR`, `NOT_RUN`, `SKIPPED_APPROVED`, and `UNKNOWN_SOURCE`.
 
-Emergency release có thể có đường phê duyệt có điều kiện theo policy, nhưng **không biến kết quả chưa chạy thành đã kiểm chứng**.
+Emergency releases may have policy-governed conditional approval paths, yet **never turn unrun checks into verified outcomes**.
 
-## 22. Cải tiến recovery, availability và third-party assurance
+## 22. Improving Recovery, Availability, and Third-Party Assurance
 
-Security assurance không chỉ bảo vệ confidentiality. Đổi KMS policy, kiến trúc DR hoặc dependency bên thứ ba có thể làm mất khả năng phục hồi.
+Security assurance protects more than confidentiality. Editing KMS policies, DR architectures, or third-party dependencies can break recoverability.
 
-### 22.1. Recovery controls
+### 22.1. Recovery Controls
 
-- Restore drill phải chứng minh dữ liệu **giải mã được, toàn vẹn và sử dụng được**.
-- Test RTO/RPO cần theo kịch bản, dataset, thời gian và method có thể tái lập.
-- Backup job `SUCCESS` không chứng minh restore khi key đã rotate.
-- Failback/rollback cần xét tương thích schema, replication lag và quyền.
-- Review single points of failure khi thêm identity proxy hoặc centralized KMS.
+- Restore drills must prove data is **decryptable, intact, and usable**.
+- RTO/RPO tests need reproducible scenarios, datasets, timings, and methods.
+- Backup job `SUCCESS` does not prove restore after key rotation.
+- Failback/rollback must check schema compatibility, replication lag, and permissions.
+- Review single points of failure when introducing identity proxies or centralized KMS.
 
-Một cải tiến tăng số bản backup nhưng không giảm rủi ro mất dữ liệu nếu mọi bản đều không thể decrypt; cần đo **recovery effectiveness**, không chỉ số lần job chạy.
+Increasing backup counts does not cut data-loss risk if every backup fails decryption; measure **recovery effectiveness**, not job execution counts.
 
-### 22.2. Third-party controls
+### 22.2. Third-Party Controls
 
-Khi nhà cung cấp chậm đưa evidence, phải phân biệt **control failure** với **assurance gap**. Biện pháp có thể gồm contractual reporting, technical integration restrictions, permission scope reduction, alternative assessments, audit rights hoặc chuyển dữ liệu ít hơn. Nhưng một report audit mới phát hành có thể bao phủ kỳ cũ, không chứng minh tích hợp mới.
+When vendors delay delivering evidence, distinguish **control failure** from **assurance gap**. Responses may include contractual reporting, technical integration limits, permission scoping, alternate assessments, audit rights, or minimizing shared data. Note that a newly issued audit report often covers a past period, not a brand-new integration.
 
-Tổ chức vẫn sở hữu phần trách nhiệm nằm trong **shared responsibility**. Một certificate/vendor statement không tự giải quyết mọi risk scenario của hệ thống đang tích hợp.
+The organization still owns its slice of **shared responsibility**. A certificate or vendor statement never resolves every risk scenario of an integrated system.
 
-## 23. Cơ chế giám sát hiệu lực và đánh giá lại
+## 23. Monitoring Effectiveness and Re-Evaluation Triggers
 
-Sau khi cải tiến đạt, cần biết khi nào evidence **không còn đại diện** cho trạng thái hiện tại.
+Once improvements succeed, track when evidence **ceases to represent** current state.
 
-| Trigger | Evidence/control có thể bị ảnh hưởng | Hành động |
+| Trigger | Potentially Impacted Evidence/Controls | Action |
 | --- | --- | --- |
-| API/worker route mới | Authorization coverage và tenant isolation | Cập nhật inventory, threat model, negative tests |
-| New IAM role/service identity | Least privilege và privileged access | Effective permission review và deny tests |
-| Deploy/version thay | Artifact-bound test results | Confirm digest, run impacted tests |
-| Feature flag bật trên cohort mới | Exposure/data flow | Revalidate scope, rollout guardrails |
-| KMS key/region/storage đổi | Encryption và recovery | Key access + restore exercise |
-| Logging schema/collector đổi | Detection/operating evidence | Synthetic event, source health |
-| Cloud account mới | Inventory, scanning coverage | Onboard controls và source health |
-| Incident/pentest phát hiện bypass | Assumptions và control effectiveness | Finding, containment, RCA và retest |
-| Vendor/subprocessor đổi | Third-party assurance | Contract/scope/data handling review |
-| Policy/risk appetite mới | Acceptance criteria/authority | Reassess priority và exception |
-| Exception hết hạn | Governance decision validity | Escalate/renew theo quyền hoặc giảm exposure |
+| New API/worker route | Authorization coverage and tenant isolation | Update inventory, threat model, negative tests |
+| New IAM role/service identity | Least privilege and privileged access | Effective permission review and deny tests |
+| Deploy/version change | Artifact-bound test results | Confirm digest, run impacted tests |
+| Feature flag enabled on new cohort | Exposure/data flows | Revalidate scope, rollout guardrails |
+| KMS key/region/storage change | Encryption and recovery | Key access + restore exercises |
+| Logging schema/collector edit | Detection/operating evidence | Synthetic events, source health |
+| New cloud account | Inventory, scanning coverage | Onboard controls and source health |
+| Incident/pentest uncovers bypass | Assumptions and control effectiveness | Finding, containment, RCA, and retest |
+| Vendor/subprocessor change | Third-party assurance | Contract/scope/data-handling review |
+| New policy/risk appetite | Acceptance criteria/authority | Reassess priorities and exceptions |
+| Exception expires | Governance decision validity | Escalate/renew under authority or cut exposure |
 
-### 23.1. Không chỉ lên lịch review
+### 23.1. Do Not Merely Schedule Reviews
 
-Một biên bản ghi “sẽ kiểm tra hằng tháng” không chứng minh kiểm tra đã diễn ra. Cần lưu `reviewed_at`, những bằng chứng mới, kết quả, findings và quyết định. Với rủi ro trọng yếu, cần **event-triggered revalidation** bên cạnh review định kỳ.
+A record saying "will check monthly" does not prove checks happened. Store `reviewed_at`, fresh evidence, outcomes, findings, and decisions. For critical risks, pair periodic reviews with **event-triggered revalidation**.
 
-### 23.2. Kiểm soát chính pipeline continuous assurance
+### 23.2. Controlling the Continuous Assurance Pipeline Itself
 
-Pipeline có thể tự gây false confidence nếu:
+Pipelines create false confidence when:
 
-- Collector không có quyền vào account mới nhưng dashboard vẫn báo 100% success trên tập cũ.
-- Test suite chỉ đếm PASS, bỏ `SKIP/NOT_RUN`.
-- Rule pack thay đổi nhưng trend không annotate.
-- Một exception được gia hạn tự động mà không có approval.
-- Evidence được upload lại tạo `collected_at` mới dù `observed_at` cũ.
-- Hai báo cáo cùng phụ thuộc một nguồn sai được xem là hai xác nhận độc lập.
+- Collectors lack access to new accounts while dashboards report 100% success on old ones.
+- Test suites count PASS while dropping `SKIP/NOT_RUN`.
+- Rule packs update without annotating trends.
+- Exceptions auto-renew without approvals.
+- Re-uploading evidence stamps a fresh `collected_at` onto a stale `observed_at`.
+- Two reports relying on the same faulty source count as two independent confirmations.
 
-Cần **health checks của chính công cụ assurance**, audit logs cho decision engine và đối soát population từ nguồn khác.
+Maintain **health checks on the assurance tools themselves**, audit logs on decision engines, and cross-source population reconciliation.
 
-## 24. Workflow governance, ownership và phê duyệt
+## 24. Workflow Governance, Ownership, and Approvals
 
-Một chương trình hiệu quả không phụ thuộc một cá nhân làm hết công việc.
+Effective programs never rely on one individual doing everything.
 
-| Hoạt động | Vai trò chịu trách nhiệm chính | Bên cần tham gia |
+| Activity | Primarily Accountable Role | Stakeholders to Involve |
 | --- | --- | --- |
-| Xác định risk/control objective | Risk owner / security architect theo governance | Business/asset owner, privacy khi cần |
-| Phát hiện và triage | SecOps, control owner hoặc assurance team | Service/incident team |
-| RCA và phương án kỹ thuật | Technical/control owner | Architects, operations, threat specialists |
-| Xác định success criteria | Control owner + assurance reviewer | Risk owner, release manager |
-| Triển khai cải tiến | Engineering/platform owner | SRE, change management |
-| Thực hiện test & vận hành | Test/operations owner | Security engineering, QA |
-| Đánh giá bằng chứng | Security assurance reviewer độc lập phù hợp | Control owner cung cấp dữ liệu |
-| Quyết định rủi ro tồn dư | Risk owner có thẩm quyền | Security, legal/compliance, committee nếu cần |
-| Cho phép phát hành/thay đổi | Release/change authority | Security/risk, operations |
-| Cập nhật baseline và đóng CAPA | Control owner + assurance reviewer | Policy owner, SecOps |
-| Đánh giá xu hướng/ngoại lệ | Security leadership/risk committee | Internal audit, stakeholders |
+| Define risk/control objective | Risk owner / security architect per governance | Business/asset owners, privacy if needed |
+| Detection and triage | SecOps, control owner, or assurance team | Service/incident teams |
+| RCA and technical solution | Technical/control owner | Architects, operations, threat specialists |
+| Define success criteria | Control owner + assurance reviewer | Risk owner, release manager |
+| Implement improvement | Engineering/platform owner | SRE, change management |
+| Execute tests & operations | Test/operations owner | Security engineering, QA |
+| Evaluate evidence | Appropriately independent security assurance reviewer | Control owner supplies data |
+| Decide residual risk | Authorized risk owner | Security, legal/compliance, committees if needed |
+| Authorize release/changes | Release/change authority | Security/risk, operations |
+| Update baselines and close CAPA | Control owner + assurance reviewer | Policy owner, SecOps |
+| Review trends/exceptions | Security leadership/risk committee | Internal audit, stakeholders |
 
-### 24.1. Segregation of duties và tranh chấp kết luận
+### 24.1. Segregation of Duties and Disputed Conclusions
 
-Với control quan trọng, không nên để một người duy nhất tự thiết kế, tự chạy test, tự phê duyệt exception và tự đóng finding mà không có nguồn đối chứng. Nếu reviewer kết luận **không đủ bằng chứng**, risk owner có thể đưa ra quyết định theo quyền hạn, nhưng phải **giữ nguyên đánh giá chuyên môn và lý do**.
+For critical controls, never let one person design, run tests, approve exceptions, and close findings without corroborating checks. If reviewers conclude **insufficient evidence**, risk owners may act within authority while **preserving professional assessments and rationale intact**.
 
-Risk acceptance có thời hạn **không tự chuyển** control từ FAIL sang PASS và không reset remediation aging. Nếu một nghĩa vụ không cho phép miễn trừ, quyết định nội bộ không làm biến mất nghĩa vụ đó.
+Time-bounded risk acceptance **never converts** a control from FAIL to PASS and never resets remediation aging. If an obligation forbids waivers, internal decisions cannot erase it.
 
-## 25. Mô hình dữ liệu cho improvement backlog
+## 25. Data Model for an Improvement Backlog
 
-Cải tiến cần một bản ghi có ID và liên kết từ **finding → root cause → intervention → test → evidence → decision → baseline update**.
+Improvements need ID-linked records tracing **finding → root cause → intervention → test → evidence → decision → baseline update**.
 
-| Trường | Mục đích |
+| Field | Purpose |
 | --- | --- |
-| `improvement_id`, `version`, `status` | Định danh và lifecycle |
-| `control_id`, `requirement_id`, `risk_ids` | Mục tiêu và rủi ro liên quan |
-| `finding_ids`, `incident_refs` | Nguồn kích hoạt thay đổi |
-| `root_cause`, `contributing_factors` | Lý do cần sửa có hệ thống |
-| `current_baseline`, `target_baseline` | Trạng thái trước và kỳ vọng |
-| `scope`, `population`, `asset_inventory_version` | Những đối tượng bắt buộc |
-| `hypothesis`, `success_criteria`, `guardrails` | Điều dự kiến cải thiện và cách bác bỏ |
-| `change_refs`, `build_digest`, `rollout_plan` | Cấu phần can thiệp |
-| `test_ids`, `evidence_refs`, `source_health` | Kiểm chứng và độ tin cậy nguồn |
-| `risk_before`, `risk_after`, `uncertainty` | Kết luận residual risk và giới hạn |
-| `owner`, `reviewer`, `approved_by` | Trách nhiệm/authority |
-| `observed_at`, `reviewed_at`, `next_review_at` | Mốc thời gian |
-| `regression_triggers`, `rollback_ref` | Điều kiện invalidation và phương án dự phòng |
-| `related_exceptions`, `capa_id` | Liên kết governance và corrective actions |
-| `decision_history`, `supersedes` | Tái dựng lịch sử |
+| `improvement_id`, `version`, `status` | Identity and lifecycle |
+| `control_id`, `requirement_id`, `risk_ids` | Linked objectives and risks |
+| `finding_ids`, `incident_refs` | Change triggers |
+| `root_cause`, `contributing_factors` | Rationale for systemic fix |
+| `current_baseline`, `target_baseline` | Prior and expected states |
+| `scope`, `population`, `asset_inventory_version` | Mandatory targets |
+| `hypothesis`, `success_criteria`, `guardrails` | Expected gains and falsification |
+| `change_refs`, `build_digest`, `rollout_plan` | Intervention components |
+| `test_ids`, `evidence_refs`, `source_health` | Verification and source reliability |
+| `risk_before`, `risk_after`, `uncertainty` | Residual risk conclusions and limits |
+| `owner`, `reviewer`, `approved_by` | Accountability/authority |
+| `observed_at`, `reviewed_at`, `next_review_at` | Timestamps |
+| `regression_triggers`, `rollback_ref` | Invalidation rules and fallback plans |
+| `related_exceptions`, `capa_id` | Governance and corrective action links |
+| `decision_history`, `supersedes` | Historical reconstruction |
 
-### 25.1. YAML minh họa: đang chờ kiểm chứng
+### 25.1. Illustrative YAML: Pending Verification
 
-Ví dụ **không phản ánh hệ thống thật**; trạng thái `UNDER_REVIEW` cố ý giữ một phần evidence chưa đủ.
+Example **does not reflect a real system**; status `UNDER_REVIEW` intentionally retains incomplete evidence.
 
 ```yaml
 control_improvement:
@@ -804,11 +804,11 @@ control_improvement:
     next_action: "Complete tests and reassess before baseline approval"
 ```
 
-Không thể lấy `change_id` hoặc một test PASS trong ví dụ để kết luận toàn bộ control đã cải thiện. Bản ghi còn `coverage_status: INCOMPLETE` và `log_source_health: UNKNOWN`; phải tiếp tục test và review trước khi cập nhật baseline.
+You cannot take `change_id` or one passing test here to conclude the whole control improved. The record still shows `coverage_status: INCOMPLETE` and `log_source_health: UNKNOWN`; keep testing and reviewing before approving the new baseline.
 
-## 26. Giả mã evaluator cho một cải tiến
+## 26. Evaluator Pseudocode for an Improvement
 
-Automation có thể kiểm tra dữ liệu nền tảng, nhưng **không thay thế lập luận assurance và quyết định quản trị**.
+Automation verifies underlying data, yet **does not replace assurance reasoning and governance decisions**.
 
 ```text
 function evaluateImprovement(improvement, asOfTime, policy):
@@ -860,250 +860,250 @@ function evaluateImprovement(improvement, asOfTime, policy):
     }
 ```
 
-### 26.1. Ý nghĩa các trạng thái
+### 26.1. Meaning of Statuses
 
-- `UNSUPPORTED`: có failure được xác minh, không dùng tỷ lệ PASS tổng để che.
-- `INSUFFICIENT_OR_NEEDS_REVALIDATION`: chưa đủ nguồn hoặc scope, **không khẳng định control đã fail chỉ vì thiếu data**.
-- `NOT_DEMONSTRATED`: test đủ nhưng cải tiến không đạt outcome đã định.
-- `EVIDENCE_SUFFICIENT_FOR_REVIEW`: đủ điều kiện đánh giá; **chưa phải bảo đảm tuyệt đối** và không tự phê duyệt acceptance/risk.
+- `UNSUPPORTED`: confirmed failure exists; never mask it with aggregate PASS rates.
+- `INSUFFICIENT_OR_NEEDS_REVALIDATION`: missing sources or scope—**do not claim control failed solely due to missing data**.
+- `NOT_DEMONSTRATED`: sufficient testing ran, yet improvement missed defined outcomes.
+- `EVIDENCE_SUFFICIENT_FOR_REVIEW`: ready for assessment; **not an absolute guarantee** and never auto-approves risk acceptance.
 
-Một evaluator thực tế cần policy version, event history, authority, conflict resolution và nhiều claim dependencies. Nếu không thể xác minh nguồn failure thuộc đúng scope/build, phải triage provenance, **không đưa kết luận chắc chắn từ evidence chưa xác thực**.
+Real evaluators need policy versions, event histories, authorities, conflict resolution, and multi-claim dependencies. When failure provenance in scope/build cannot be verified, triage provenance—**never issue firm conclusions from unverified evidence**.
 
-## 27. Metrics và báo cáo chương trình cải tiến
+## 27. Metrics and Reporting for Control Improvement Programs
 
-Dashboard của control improvement nên trả lời: **rủi ro nào đang giảm, bằng chứng có đủ không, đầu tư nào hiệu quả, còn gì có thể làm lập luận sai?**
+Control improvement dashboards must answer: **which risks are shrinking, is evidence sufficient, which investments work, and what could invalidate the argument?**
 
-### 27.1. Operational dashboard
+### 27.1. Operational Dashboard
 
-| Metric | Dùng để |
+| Metric | Used To |
 | --- | --- |
-| Open improvements theo priority/owner | Xác định ai cần hành động |
-| Findings liên quan và remediation aging | Tránh mất dấu rủi ro đang mở |
-| Coverage missing/UNKNOWN | Ưu tiên phục hồi source và test |
-| Regression tests FAIL/NOT_RUN | Dừng release hoặc retest |
-| Control drift/revalidation lag | Phát hiện mất hiệu lực sau thay đổi |
-| CAPA verification status | Không đóng hành động vì đã merge code |
-| Blocking dependencies | Tháo gỡ vendor, IAM, KMS, release window |
-| Guardrail violations | Pause/contain hoặc đổi phương án |
-| Approvals/exceptions/expiry | Tránh vận hành ngoài thẩm quyền |
+| Open improvements by priority/owner | Clarify who needs to act |
+| Linked findings and remediation aging | Avoid losing track of open risks |
+| Coverage missing/UNKNOWN | Prioritize restoring sources and tests |
+| Regression tests FAIL/NOT_RUN | Halt releases or retest |
+| Control drift/revalidation lag | Spot post-change degradation |
+| CAPA verification status | Block closing actions solely on code merges |
+| Blocking dependencies | Unblock vendors, IAM, KMS, release windows |
+| Guardrail violations | Pause/contain or pivot design |
+| Approvals/exceptions/expiry | Prevent out-of-authority operations |
 
-### 27.2. Leadership/risk committee dashboard
+### 27.2. Leadership/Risk Committee Dashboard
 
-| Metric | Câu hỏi quản trị |
+| Metric | Governance Question |
 | --- | --- |
-| Critical control gaps có evidence | Rủi ro quan trọng nào vẫn chưa giảm? |
-| Verified outcome improvements | Control nào tốt lên theo tiêu chí cụ thể? |
-| Effectiveness by risk tier | Hiệu quả trên dịch vụ/data class quan trọng? |
-| Repeat finding/root cause rate | Cải tiến có ngăn tái diễn không? |
-| Evidence coverage & source health | Có thể tin bao nhiêu phần của báo cáo? |
-| Risk accepted/expiry/renewals | Ngoại lệ nào đang kéo dài? |
-| Improvement lead time + retest time | Nút thắt nằm ở thiết kế, deploy hay verification? |
-| Investment vs residual risk | Có nên đổi kiến trúc, tăng nguồn lực hoặc giảm exposure? |
+| Evidenced critical control gaps | Which major risks remain unreduced? |
+| Verified outcome improvements | Which controls measurably improved? |
+| Effectiveness by risk tier | Performance across critical services/data classes? |
+| Repeat finding/root-cause rate | Are improvements stopping recurrence? |
+| Evidence coverage & source health | How much of the report is trustworthy? |
+| Risk accepted/expiry/renewals | Which exceptions are dragging on? |
+| Improvement lead time + retest time | Are bottlenecks in design, deploy, or verification? |
+| Investment vs residual risk | Redesign architecture, add capacity, or cut exposure? |
 
-### 27.3. Một assurance statement mẫu
+### 27.3. Sample Assurance Statement
 
-> “Tại snapshot T1, với 100 service identities thuộc inventory I và rubric chính sách P, tỉ lệ có evidence hợp lệ tăng từ 80/100 lên 95/100; số identity được kiểm chứng có effective permissions phù hợp tăng từ 68 lên 92. Kết luận hỗ trợ rằng **coverage và mức đáp ứng được kiểm chứng đã cải thiện** trong tập này. Tuy nhiên ba identities vẫn FAIL, năm identities thiếu evidence và các threat scenarios ngoài rubric chưa được đánh giá. Do đó chưa thể kết luận toàn bộ IAM đã đáp ứng yêu cầu hoặc residual risk đã giảm theo một tỷ lệ tương đương.”
+> "At snapshot T1, across 100 service identities in inventory I under policy rubric P, valid-evidence coverage rose from 80/100 to 95/100; verified identities holding compliant effective permissions rose from 68 to 92. This supports that **verified coverage and compliance improved** within this set. However, three identities remain FAIL, five lack evidence, and threat scenarios outside rubric P were not evaluated. Therefore we cannot conclude all IAM requirements are satisfied or that residual risk fell by an equivalent percentage."
 
-**Ngôn ngữ kết luận phải tương ứng với bằng chứng.** Không biến `92% verified pass coverage` thành “92% hệ thống an toàn”.
+**Conclusion language must match the evidence.** Never convert `92% verified pass coverage` into "92% of the system is secure."
 
-## 28. Case study: nâng chất lượng tenant isolation sau finding nghiêm trọng
+## 28. Case Study: Raising Tenant Isolation Quality After a Critical Finding
 
-### 28.1. Bối cảnh
+### 28.1. Context
 
-Hệ thống SaaS xử lý hóa đơn gồm `invoice-api`, `export-worker`, IdP, IAM, database, object storage, CI/CD và SIEM. Một kiểm thử có thẩm quyền phát hiện token tenant A nhận signed URL của file tenant B. Tổ chức đã tắt export tạm thời để giảm rủi ro trong khi điều tra. Kết luận điều tra chưa cho thấy toàn bộ phạm vi khách hàng bị ảnh hưởng; không được suy “đã có breach diện rộng” khi evidence còn thiếu.
+An invoicing SaaS comprises `invoice-api`, `export-worker`, IdP, IAM, databases, object storage, CI/CD, and SIEM. An authorized test finds tenant A's token receives a signed URL for tenant B's file. The organization disables exports temporarily to reduce risk while investigating. Investigation has not yet established full customer impact; never infer "widespread breach occurred" while evidence is incomplete.
 
-### 28.2. Baseline và gaps
+### 28.2. Baseline and Gaps
 
-| Control/claim | Evidence trước cải tiến | Đánh giá |
+| Control/Claim | Pre-Improvement Evidence | Assessment |
 | --- | --- | --- |
-| Invoice read authorization | Negative tests PASS cho 10 API routes | Chỉ hỗ trợ 10 routes trong scope |
-| Export resource authorization | Negative test trả file sai tenant | **Verified failure** trên đường đã thử |
-| Worker least privilege | IAM policy có wildcard read | Cần đánh giá effective scope và attack path |
-| Audit pipeline | Mất 30 phút events của `export-worker` | Assurance/detection gap |
-| Release gate | CI chỉ đếm test PASS đã chạy | Process/control gap, bỏ sót required export tests |
-| API inventory | Export route mới chưa có owner/test | Coverage gap |
+| Invoice read authorization | Negative tests PASS on 10 API routes | Supports only those 10 in-scope routes |
+| Export resource authorization | Negative test returns cross-tenant file | **Verified failure** on tested path |
+| Worker least privilege | IAM policy has wildcard read | Assess effective scope and attack paths |
+| Audit pipeline | Lost 30 minutes of `export-worker` events | Assurance/detection gap |
+| Release gate | CI counts only executed PASS tests | Process/control gap omitting required export tests |
+| API inventory | New export route lacks owner/tests | Coverage gap |
 
-### 28.3. Root cause và các giả thuyết cải tiến
+### 28.3. Root Causes and Improvement Hypotheses
 
-- **H1 — Enforcement:** đưa resource–tenant authorization vào nơi không thể bỏ qua với mọi export/read route. Chứng minh bằng negative tests và runtime mapping.
-- **H2 — Inventory:** đối soát route registry, gateway, worker và deployed paths trước release. Cảnh báo nếu route mới thiếu owner.
-- **H3 — CI gate:** required test matrix phải bao gồm cross-tenant cases cho mọi đường đọc/export; `NOT_RUN` không thể chuyển PASS.
-- **H4 — IAM:** worker permissions được giới hạn theo nguyên tắc tối thiểu, test deny cases sau deploy.
-- **H5 — Detection:** sự kiện export có actor/tenant/resource và đi end-to-end tới SIEM; nguồn mất event phải sinh health alert.
-- **H6 — Regression prevention:** lưu test tái hiện finding làm test bắt buộc cho các release liên quan.
+- **H1 — Enforcement:** move resource–tenant authorization to an unbypassable point for every read/export route. Prove via negative tests and runtime mapping.
+- **H2 — Inventory:** reconcile route registries, gateways, workers, and deployed paths pre-release. Alert if new routes lack owners.
+- **H3 — CI gate:** required test matrix must include cross-tenant cases for all read/export paths; `NOT_RUN` cannot become PASS.
+- **H4 — IAM:** worker permissions scoped by least privilege; run post-deploy deny tests.
+- **H5 — Detection:** export events include actor/tenant/resource and flow end-to-end to SIEM; missing sources fire health alerts.
+- **H6 — Regression prevention:** keep the finding-reproducing test mandatory on related releases.
 
-### 28.4. Kế hoạch rollout minh họa
+### 28.4. Illustrative Rollout Plan
 
-1. Triage incident/finding, giữ evidence gốc và xác minh phạm vi ảnh hưởng.
-2. Đối soát mọi đường tạo/download signed URL, cache, batch và worker.
-3. Thực hiện fix ở môi trường kiểm soát; chạy positive/negative tests với tenant thử.
-4. Review IAM effective state và audit event end-to-end.
-5. Build artifact có provenance/digest và gated tests đầy đủ.
-6. Triển khai canary đã được phê duyệt; xác minh đúng digest/config và negative probes không gây hại.
-7. Theo dõi security/availability guardrails, duy trì kill switch.
-8. Nếu đạt trong phạm vi, mở rộng theo quyết định release; không suy canary là toàn production.
-9. Sau thay đổi, cập nhật assurance case và control baseline; lập lịch đánh giá CAPA effectiveness.
-10. Theo dõi new routes, permission drift, log-health và regression qua các kỳ release.
+1. Triage incident/finding, preserve original evidence, and bound affected scope.
+2. Reconcile all signed-URL generation/download, cache, batch, and worker paths.
+3. Implement fixes in controlled environments; run positive/negative tests with test tenants.
+4. Review IAM effective state and end-to-end audit events.
+5. Build provenance/digest-tracked artifacts with complete gated tests.
+6. Deploy an approved canary; verify exact digest/config and safe negative probes.
+7. Watch security/availability guardrails, keeping kill switches ready.
+8. If passing in-scope, expand per release decisions; never extrapolate canary to full production automatically.
+9. Post-change, update assurance cases and control baselines; schedule CAPA effectiveness review.
+10. Monitor new routes, permission drift, log health, and regressions across future releases.
 
-### 28.5. Kết luận theo giai đoạn
+### 28.5. Staged Conclusions
 
-- **Sau containment:** nguy cơ qua route đã tắt có thể giảm nếu disable được kiểm chứng; root cause chưa verified remediated.
-- **Sau fix ở staging:** bằng chứng hỗ trợ môi trường đã thử; chưa tự chứng minh production.
-- **Sau canary:** bằng chứng có thể hỗ trợ phạm vi canary với đúng artifact, identities và test cases; còn unknown ngoài cohort.
-- **Sau full rollout + post-deploy verification:** có thể kết luận cải tiến được **hỗ trợ trong phạm vi đã kiểm**, tiếp tục monitoring theo trigger; không tuyên bố không có đường bypass chưa biết.
-- **Sau follow-up review:** đánh giá thêm liệu cơ chế inventory/gates ngăn được lỗi cùng lớp khi có route mới, thay vì chỉ xác nhận lỗi cũ không tái hiện một lần.
+- **Post-containment:** exposure along the disabled route may drop if disablement is verified; root cause not yet verified remediated.
+- **Post-staging fix:** evidence supports tested staging environment; does not prove production.
+- **Post-canary:** evidence supports canary scope for exact artifact, identities, and test cases; unknown outside cohort.
+- **Post-full rollout + post-deploy verification:** improvement is **supported within tested scope**, with ongoing trigger monitoring; never claim zero unknown bypasses exist.
+- **Post-follow-up review:** further assesses whether inventories/gates block same-class flaws on new routes, beyond confirming the old bug stayed away once.
 
-### 28.6. Những phép thử có tính phân biệt
+### 28.6. Discriminating Tests
 
-| Test | Expected | Vì sao cần |
+| Test | Expected | Why Needed |
 | --- | --- | --- |
-| Token A đọc invoice A đã có quyền | ALLOW | Không chặn nhầm nghiệp vụ |
-| Token A đọc invoice B trực tiếp | DENY, không lộ dữ liệu | Tenant boundary |
-| Token A dùng signed URL cũ của B | DENY hoặc URL không còn có thể sử dụng trái quyền theo thiết kế | Cache/object access |
-| Service worker A đọc prefix B | DENY | Không bypass bằng service identity |
-| Route mới chưa khai báo control/test | Release gate HOLD/FAIL | Preventive enforcement |
-| Parser audit đổi field | Synthetic event vẫn match hoặc gate báo lỗi | Detection regression |
-| Collector mất một source | Health alert/coverage UNKNOWN | Assurance reliability |
-| Fix deploy khác digest đã test | Revalidation required | Artifact equivalence |
+| Token A reads authorized invoice A | ALLOW | Avoid breaking business flows |
+| Token A reads invoice B directly | DENY, zero data leak | Tenant boundary |
+| Token A reuses old signed URL for B | DENY or URL unusable without authority per design | Cache/object access |
+| Service worker A reads prefix B | DENY | No service-identity bypass |
+| Undeclared new route lacking controls/tests | Release gate HOLD/FAIL | Preventive enforcement |
+| Audit parser renames field | Synthetic event still matches or gate errors | Detection regression |
+| Collector loses one source | Health alert/coverage UNKNOWN | Assurance reliability |
+| Deployed fix digest differs from tested | Revalidation required | Artifact equivalence |
 
-Kết quả cần gắn `test_id`, source, artifact, environment, actor/resource fixtures, expected/actual, limitations và thời gian. Nếu một test FAIL, không thể dùng số PASS còn lại để hợp thức hóa claim tổng.
+Results must record `test_id`, sources, artifacts, environments, actor/resource fixtures, expected/actual, limitations, and timestamps. If any test FAILS, remaining PASS counts never justify the overall claim.
 
-## 29. Ma trận kiểm thử chương trình cải tiến kiểm soát
+## 29. Test Matrix for the Control Improvement Program
 
-Bộ kiểm thử bên dưới thử **logic của hệ thống continuous assurance**, không chỉ chức năng ứng dụng.
+Tests below probe **the continuous assurance system's own logic**, not just app features.
 
-| Test ID | Tình huống | Kết quả kỳ vọng |
+| Test ID | Scenario | Expected Result |
 | --- | --- | --- |
-| **CCI-01** | Có kế hoạch cải tiến nhưng chưa triển khai | `PROPOSED`, không ghi verified improvement |
-| **CCI-02** | Code merged nhưng production chưa chạy artifact | Chưa kết luận runtime control đã cải thiện |
-| **CCI-03** | Negative test cross-tenant đã xác minh FAIL | Control failure, containment/triage theo mức rủi ro |
-| **CCI-04** | Positive tests PASS nhưng negative test NOT_RUN | Không xác nhận security invariant |
-| **CCI-05** | API route mới ngoài inventory | Coverage gap, trigger review và tests |
-| **CCI-06** | Test staging PASS nhưng build production khác digest | Evidence mismatch, revalidation |
-| **CCI-07** | IaC policy PASS nhưng runtime cloud rule nới quyền | Drift finding, không tin desired state một mình |
-| **CCI-08** | IAM role giảm quyền làm batch job thất bại | Guardrail FAIL, thiết kế lại an toàn |
-| **CCI-09** | Control bù trừ chỉ hoạt động qua gateway, direct route bypass | Negative path FAIL, không chấp thuận cải tiến |
-| **CCI-10** | Collector outage làm dashboard “0 alert” | Coverage UNKNOWN và source-health alert |
-| **CCI-11** | Detection rule giảm FP nhưng bỏ sót abuse cases | Recall regression, không coi optimization đạt |
-| **CCI-12** | Scanner đổi rule pack làm findings tăng | Tách detection change khỏi risk regression |
-| **CCI-13** | Population tăng 100 lên 120, dashboard vẫn dùng mẫu số 100 | Data quality error, tính lại coverage |
-| **CCI-14** | 3 verified failures bị 92 PASS lấn át | Không gắn toàn control PASS |
-| **CCI-15** | Một identity trong UNKNOWN thực ra có quyền rộng | Truy vết source gap và cập nhật findings |
-| **CCI-16** | Evidence mới upload nhưng observed_at trước thay đổi | Stale/needs revalidation |
-| **CCI-17** | Hai reports phụ thuộc cùng collector bị lỗi | Không coi là hai xác nhận độc lập |
-| **CCI-18** | Finding đã sửa được mở lại vì retest FAIL | Giữ original timeline, history và RCA |
-| **CCI-19** | CAPA chỉ đóng tasks, chưa có effectiveness review | `PENDING_EFFECTIVENESS_CHECK` |
-| **CCI-20** | Exception được approved nhưng control vẫn FAIL | Giữ hai trạng thái riêng |
-| **CCI-21** | Exception hết hạn mà control chưa sửa | Escalation/reassessment, không auto-renew |
-| **CCI-22** | Material IAM change sau evidence snapshot | Invalidate affected claims |
-| **CCI-23** | Third-party report mới phát hành nhưng ngoài sản phẩm/kỳ | Không hỗ trợ control hiện tại |
-| **CCI-24** | Key policy mới làm restore test FAIL | Recovery improvement chưa đạt |
-| **CCI-25** | Rollback image cũ tạo schema/key incompatibility | Rollback không được coi safe |
-| **CCI-26** | Reviewer không có quyền xem evidence chứa PII | Cấp cơ chế review an toàn, không công khai raw data |
-| **CCI-27** | Improvement score tốt nhưng active exploitation được ghi nhận | Hard escalation; không đợi metric review |
-| **CCI-28** | One-month improvement dựa trên cohort bị thay đổi | Annotate scope hoặc dùng comparable cohort |
-| **CCI-29** | Người triển khai tự phê duyệt exception rủi ro cao | SoD/authority validation, audit |
-| **CCI-30** | Đánh giá ngược một claim cải tiến đã xác nhận | Truy đủ risk, baseline, action, test, evidence, decision |
-| **CCI-31** | Synthetic audit test PASS một lần nhưng mất event cả tuần | Operating effectiveness không được suy từ snapshot |
-| **CCI-32** | Một route bị chặn nhưng response body vẫn lộ PII | Negative test FAIL theo tiêu chí đầy đủ |
-| **CCI-33** | Implied risk reduction chỉ dựa projected score chưa test | Không cho cập nhật verified residual risk |
-| **CCI-34** | Cải tiến policy đã triển khai, source IAM mất quyền ở region mới | `INSUFFICIENT_EVIDENCE`, chưa được báo global PASS |
-| **CCI-35** | Cùng một root cause tái diễn ở hai release | Liên kết regression lineage, mở lại effectiveness assessment |
-| **CCI-36** | Cập nhật chuẩn sau cải tiến nhưng test/guardrail bị gỡ | Baseline/invariant regression cần review |
+| **CCI-01** | Improvement planned yet undeployed | `PROPOSED`, never marked verified improvement |
+| **CCI-02** | Code merged yet production lacks artifact | Do not conclude runtime control improved |
+| **CCI-03** | Confirmed cross-tenant negative test FAILS | Control failure, containment/triage by risk |
+| **CCI-04** | Positive tests PASS while negative test NOT_RUN | Security invariant unconfirmed |
+| **CCI-05** | New API route outside inventory | Coverage gap, triggers review and tests |
+| **CCI-06** | Staging test PASSES yet production runs different digest | Evidence mismatch, revalidation |
+| **CCI-07** | IaC policy PASSES yet runtime cloud rule widens rights | Drift finding, do not trust desired state alone |
+| **CCI-08** | Narrowing IAM role breaks batch job | Guardrail FAILS, redesign safely |
+| **CCI-09** | Compensating control works via gateway while direct route bypasses | Negative path FAILS, reject improvement |
+| **CCI-10** | Collector outage makes dashboard show "0 alerts" | Coverage UNKNOWN and source-health alert |
+| **CCI-11** | Detection rule cuts FP yet misses abuse cases | Recall regression, reject optimization |
+| **CCI-12** | Scanner updates rule pack causing findings to climb | Separate detection shift from risk regression |
+| **CCI-13** | Population grows 100 to 120 while dashboard keeps denominator 100 | Data quality error, recompute coverage |
+| **CCI-14** | 3 verified failures outnumbered by 92 PASS | Never mark overall control PASS |
+| **CCI-15** | One UNKNOWN identity actually holds broad rights | Trace source gap and update findings |
+| **CCI-16** | Freshly uploaded evidence has observed_at predating change | Stale/needs revalidation |
+| **CCI-17** | Two reports rely on the same broken collector | Never treat as two independent confirmations |
+| **CCI-18** | Fixed finding reopens after retest FAILS | Preserve original timeline, history, and RCA |
+| **CCI-19** | CAPA tasks closed without effectiveness review | `PENDING_EFFECTIVENESS_CHECK` |
+| **CCI-20** | Exception approved while control still FAILS | Keep both statuses separate |
+| **CCI-21** | Exception expires while control remains unfixed | Escalate/reassess; never auto-renew |
+| **CCI-22** | Material IAM edit occurs after evidence snapshot | Invalidate affected claims |
+| **CCI-23** | New third-party report issued yet out-of-product/period | Does not support current control |
+| **CCI-24** | New key policy breaks restore test | Recovery improvement unmet |
+| **CCI-25** | Rollback to old image causes schema/key mismatch | Rollback marked unsafe |
+| **CCI-26** | Reviewer lacks permissions for PII-bearing evidence | Provide safe review path without exposing raw data |
+| **CCI-27** | Good improvement score while active exploitation logged | Hard escalation; never wait for metric reviews |
+| **CCI-28** | One-month improvement spans a changed cohort | Annotate scope or compare like-for-like cohort |
+| **CCI-29** | Implementer self-approves high-risk exception | SoD/authority validation, audit |
+| **CCI-30** | Reverse-audit a confirmed improvement claim | Trace full risk, baseline, action, test, evidence, decision |
+| **CCI-31** | Synthetic audit test PASSES once yet events drop all week | Operating effectiveness cannot infer from snapshot |
+| **CCI-32** | Route blocked yet response body still leaks PII | Negative test FAILS under full criteria |
+| **CCI-33** | Implied risk drop relies solely on untested projected score | Block updating verified residual risk |
+| **CCI-34** | Policy improvement deployed yet IAM source lacks new-region perms | `INSUFFICIENT_EVIDENCE`, block global PASS |
+| **CCI-35** | Same root cause recurs across two releases | Link regression lineage, reopen effectiveness assessment |
+| **CCI-36** | Post-improvement standard updates drop tests/guardrails | Baseline/invariant regression triggers review |
 
-### 29.1. Kiểm thử tính auditability
+### 29.1. Auditability Testing
 
-Chọn một cải tiến được báo “thành công” và yêu cầu reviewer:
+Pick an improvement reported "successful" and have reviewers:
 
-1. Truy từ security objective/risk tới control và finding trước đó.
-2. Xem baseline có scope, version, thời gian và data quality rõ không.
-3. Kiểm tra RCA và hypotheses có thể bị bác bỏ.
-4. So test matrix trước và sau, bao gồm negative/bypass/operational tests.
-5. Mở evidence gốc qua quyền phù hợp; kiểm tra artifact digest, collector và source health.
-6. Tái tính coverage/metrics theo cùng phương pháp và population.
-7. Xác định open failures, unknowns, exceptions và risk owner.
-8. Kiểm tra quyết định cập nhật baseline, thời điểm và revalidation triggers.
-9. Xem follow-up CAPA effectiveness và regression sau các changes tiếp theo.
-10. Viết kết luận có giới hạn; không chấp nhận “đã làm việc nên đạt”.
+1. Trace from security objectives/risks to controls and prior findings.
+2. Check baselines for clear scope, version, timing, and data quality.
+3. Inspect RCA and falsifiable hypotheses.
+4. Compare before/after test matrices, including negative/bypass/operational tests.
+5. Access original evidence under proper permissions; verify artifact digests, collectors, and source health.
+6. Recompute coverage/metrics using the same method and population.
+7. Identify open failures, unknowns, exceptions, and risk owners.
+8. Inspect baseline update decisions, timestamps, and revalidation triggers.
+9. Check follow-up CAPA effectiveness and regressions across subsequent changes.
+10. Write a scoped conclusion; reject "we did the work so it passes."
 
-Nếu không thể làm các bước này, chương trình có **assurance gap** dù control trên thực tế có thể vẫn đang hoạt động tốt.
+If these steps fail, the program has an **assurance gap** even if live controls happen to be working.
 
-## 30. Những sai lầm phổ biến
+## 30. Common Mistakes
 
-| Sai lầm | Hệ quả | Cách cải thiện |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Tối ưu số tasks closed thay rủi ro | Fix không được kiểm chứng | Verified outcome + retest |
-| Đánh đồng acceptance với compliance | Che control failure | Tách decision, control và remediation states |
-| Chỉ dùng policy/design docs | Không biết runtime | Effective-state và operating evidence |
-| Thiếu root-cause analysis | Cùng loại lỗi tái xuất hiện | CAPA có preventive actions |
-| Chỉ chạy happy path | Bỏ lỡ unauthorized access | Negative/abuse-case tests |
-| Tăng number of scanners | Tool overlap, false confidence | Risk-driven coverage và nguồn tin cậy |
-| Không có baseline phương pháp đo | Trend trước/sau không đáng tin | Versioned metrics, cohort, scope |
-| Bỏ unknown khỏi mẫu số | KPI trông xanh giả | Full required population |
-| Không giám sát nguồn đo | Pipeline lỗi im lặng | Health, lag, missing-source tests |
-| Không thử control failure modes | Fail-open/bypass bị bỏ qua | Fault/negative tests có kiểm soát |
-| Chỉ kiểm tra lúc release | Drift sau deploy không thấy | Change-triggered revalidation |
-| Đổi policy để biến fail thành PASS | Governance và risk bị che | Review policy với rationale độc lập |
-| Cải tiến logging làm lộ PII | Tạo rủi ro mới | Data minimization, redaction, access control |
-| Không xét availability khi siết quyền | Outage hoặc hỏng recovery | Guardrails và restore/rollback drills |
-| Coi nhiều reports cùng collector là độc lập | Common-mode failure | Dependency/source analysis |
-| Sửa finding nhưng xóa FAIL history | Mất lessons learned và audit trail | Immutable/versioned evidence |
-| Không kiểm tra long-term effect | Cải tiến thoái hóa sau vài release | Follow-up effectiveness review |
-| Dùng một điểm risk score như xác suất | Sai bản chất phương pháp | Thuyết minh rubric và uncertainty |
-| Sao chép test PASS staging sang production | Môi trường/identity khác | Version/config mapping và runtime checks |
-| Coi “không có alert” là không có tấn công | Source coverage có thể thiếu | Synthetic end-to-end và health tests |
+| Optimizing closed tasks instead of risk | Fixes go unverified | Verified outcomes + retests |
+| Equating acceptance with compliance | Hides control failures | Separate decisions, controls, and remediation states |
+| Relying on policy/design docs alone | Runtime unknown | Effective-state and operating evidence |
+| Skipping root-cause analysis | Same-class bugs keep returning | CAPA with preventive actions |
+| Running happy-path tests only | Unauthorized access missed | Negative/abuse-case tests |
+| Adding more scanners | Overlapping tools, false confidence | Risk-driven coverage and trusted sources |
+| No measurement-method baseline | Before/after trends untrustworthy | Versioned metrics, cohorts, scope |
+| Dropping unknowns from denominator | Falsely green KPIs | Full required population |
+| Not monitoring measurement sources | Pipelines fail silently | Health, lag, missing-source checks |
+| Not testing control failure modes | Fail-open/bypasses missed | Controlled fault/negative tests |
+| Checking only at release time | Post-deploy drift unseen | Change-triggered revalidation |
+| Weakening policy to turn fail into PASS | Governance and risk masked | Independent rationale reviews on policies |
+| Logging improvements leak PII | Introduces new risk | Data minimization, redaction, access control |
+| Ignoring availability when tightening access | Outages or broken recovery | Guardrails and restore/rollback drills |
+| Counting reports from one collector as independent | Common-mode failures | Dependency/source analysis |
+| Fixing findings while erasing FAIL history | Loses lessons and audit trails | Immutable/versioned evidence |
+| Skipping long-term effectiveness checks | Improvements decay over releases | Follow-up effectiveness reviews |
+| Using risk scores as probabilities | Methodologically unsound | Document rubrics and uncertainty |
+| Copying staging PASS to production | Different envs/identities | Version/config mapping and runtime checks |
+| Treating "no alerts" as "no attacks" | Source coverage may be incomplete | End-to-end synthetic and health checks |
 
-## 31. Bài tập thực hành: lập chương trình cải tiến kiểm soát cho SaaS
+## 31. Practical Exercise: Building a Control Improvement Program for SaaS
 
-Bạn làm việc trong nhóm security assurance của một nền tảng SaaS đa tenant có `invoice-api`, `export-worker`, IAM, KMS, cloud accounts, CI/CD và SIEM. Tổ chức vừa kiểm tra một quý hoạt động và thu được các dữ kiện **giả định** sau:
+You work on security assurance for a multi-tenant SaaS platform with `invoice-api`, `export-worker`, IAM, KMS, cloud accounts, CI/CD, and SIEM. After reviewing one quarter of operations, you collect these **fictional** facts:
 
-- `F-01`: Negative test xác nhận signed URL của file tenant B được dùng bởi actor tenant A; export feature đã tạm tắt.
-- `F-02`: Trong 100 service identities bắt buộc, 80 được kiểm tra: 68 PASS, 12 FAIL, 20 UNKNOWN.
-- `F-03`: IAM least-privilege project đã sửa 9 trong 12 lỗi được nhìn thấy nhưng 5 identities mới chưa có trong inventory.
-- `F-04`: Logging pipeline đổi schema và mất 30 phút audit events của export-worker; dashboard vẫn “zero anomalies”.
-- `F-05`: CI gate cho authz PASS vì chỉ chạy tests của 10 API routes cũ; endpoint mới không có owner/test.
-- `F-06`: Một restore drill thất bại sau key rotation, dù backup job báo SUCCESS.
-- `F-07`: Ngoại lệ cho legacy admin thiếu MFA sẽ hết hạn sau 10 ngày; gateway MFA đã bật nhưng direct management port chưa được thử.
-- `F-08`: CISO đề nghị giảm số finding bằng cách loại các cloud accounts đang thiếu scanner permission khỏi dashboard chính.
+- `F-01`: Negative test confirms a signed URL for tenant B's file works for tenant A's actor; exports were toggled off temporarily.
+- `F-02`: Out of 100 mandatory service identities, 80 were checked: 68 PASS, 12 FAIL, 20 UNKNOWN.
+- `F-03`: IAM least-privilege project fixed 9 of 12 visible flaws, yet 5 newly created identities are absent from inventory.
+- `F-04`: Logging pipeline changed schemas and dropped 30 minutes of `export-worker` audit events; dashboard stayed "zero anomalies."
+- `F-05`: Authz CI gate PASSED by running tests only for 10 legacy API routes; new endpoints lack owners/tests.
+- `F-06`: A restore drill failed post-key-rotation despite backup jobs reporting SUCCESS.
+- `F-07`: Legacy admin missing-MFA exception expires in 10 days; gateway MFA is on, yet direct management ports remain untested.
+- `F-08`: CISO suggests lowering finding counts by excluding cloud accounts lacking scanner permissions from the main dashboard.
 
-Chính sách giả định yêu cầu verified cross-tenant data exposure phải được containment và triage, mọi thay đổi control trọng yếu có negative tests, và risk acceptance phải có scope/expiry/authority. Mọi con số chỉ dùng cho bài tập, **không phải tiêu chuẩn chung**.
+Fictional policy mandates verified cross-tenant data exposure triggers containment and triage, all critical control edits carry negative tests, and risk acceptance needs scope/expiry/authority. All figures serve the exercise, **not universal standards**.
 
-### Nhiệm vụ
+### Tasks
 
-1. Phân loại các dữ kiện theo **control failure, assurance gap, governance gap, operating degradation và improvement opportunity**.
-2. Xây sơ đồ **risk → security objective → control → evidence → finding → cải tiến** cho F-01 và F-04.
-3. Đề xuất containment và điều tra cho F-01, phân biệt rõ với remediation verified.
-4. Viết RCA có ít nhất ba contributing causes cho việc export route bỏ qua tenant boundary.
-5. Đề xuất hai hypotheses cho cải tiến tenant isolation có **acceptance criteria và falsification conditions**.
-6. Thiết kế negative tests actor–resource, signed URL, worker token và cache; kèm positive guardrail.
-7. Giải thích vì sao 68/80=85% không phải coverage toàn bộ; tính lại các metrics cần thiết.
-8. Lập kế hoạch xử lý F-03 khi có 5 identities mới: cập nhật population trước khi so tỷ lệ.
-9. Thiết kế cải tiến detection gồm schema contract, synthetic event, source health và alert-to-response.
-10. Đề xuất retest cho restore với key mới, gồm khả năng decrypt, integrity và recovery objective.
-11. Phân tích F-07: vì sao gateway MFA chưa chứng minh direct route được chặn; xác định scope/expiry/authority.
-12. Đánh giá F-08 theo data integrity: có được loại UNKNOWN khỏi báo cáo không, ai phải xử lý source permissions?
-13. Lập bảng lựa chọn ưu tiên với lý do rủi ro, expected impact, dependency và effort.
-14. Thiết kế improvement backlog record theo mẫu có `baseline`, `hypothesis`, `owner`, `evidence`, `guardrails`, `review triggers`, `residual risk`.
-15. Lập hai dashboard cho engineering và risk committee, có CAPA effectiveness và unknown coverage.
-16. Viết ít nhất tám test cases cho evaluator, gồm version mismatch, active exploit, source offline, exception expired, missing route, failed guardrail, rollback unsafe và post-release regression.
-17. Soạn assurance conclusion cho thời điểm hiện tại; sau đó mô tả điều kiện để kết luận hiệu quả đã cải thiện ở T1.
-18. Nêu cách giữ evidence FAIL và decision history, đồng thời quản lý quyền truy cập vì artifacts có thể chứa PII.
+1. Classify facts under **control failure, assurance gap, governance gap, operating degradation, and improvement opportunity**.
+2. Build **risk → security objective → control → evidence → finding → improvement** chains for F-01 and F-04.
+3. Propose containment and investigation for F-01, clearly separating them from verified remediation.
+4. Write an RCA with at least three contributing causes explaining why the export route bypassed tenant boundaries.
+5. Propose two hypotheses for tenant isolation improvement with **acceptance criteria and falsification conditions**.
+6. Design negative tests for actor–resource, signed URLs, worker tokens, and caches, plus positive guardrails.
+7. Explain why `68/80 = 85%` is not full coverage; recompute required metrics.
+8. Plan F-03 handling with 5 new identities: update population before comparing ratios.
+9. Design detection improvements covering schema contracts, synthetic events, source health, and alert-to-response.
+10. Propose restore retests under new keys, covering decryption, integrity, and recovery objectives.
+11. Analyze F-07: why gateway MFA does not prove direct routes are blocked; specify scope/expiry/authority.
+12. Evaluate F-08 against data integrity: may UNKNOWNs be dropped from reports, and who fixes source permissions?
+13. Build a prioritization table with risk rationale, expected impact, dependencies, and effort.
+14. Design an improvement backlog record using fields like `baseline`, `hypothesis`, `owner`, `evidence`, `guardrails`, `review triggers`, `residual risk`.
+15. Design two dashboards—engineering and risk committee—including CAPA effectiveness and unknown coverage.
+16. Write at least eight evaluator test cases covering version mismatch, active exploit, offline source, expired exception, missing route, failed guardrail, unsafe rollback, and post-release regression.
+17. Draft an assurance conclusion for the present state; then specify conditions to conclude effectiveness improved at T1.
+18. Describe how to preserve FAIL evidence and decision history while governing access since artifacts may hold PII.
 
-### Hướng tự kiểm
+### Self-Check Guide
 
-Một bài làm chất lượng sẽ:
+A strong answer will:
 
-- Không coi `F-01` đã hết vì export feature tạm tắt; cần fix root cause, retest và đánh giá ảnh hưởng.
-- Báo `68/100 = 68%` **verified pass coverage**, `80/100 = 80%` **evidence coverage**, `68/80 = 85%` **observed pass rate**, 12 FAIL và 20 UNKNOWN.
-- Không tự ghép 5 identities mới vào population cũ mà thiếu version/timestamp; phải công bố scope delta.
-- Xem F-04 vừa là **detection/operational gap** vừa là **assurance gap**.
-- Không coi gateway MFA là bù trừ đầy đủ khi direct route chưa test.
-- Không dùng quyết định/ngoại lệ để đổi `CONTROL_FAILED` thành `CONTROL_PASSED`.
-- Đề xuất tiêu chí đóng CAPA bằng test/evidence và follow-up, không chỉ ticket DONE.
-- Đặt **ưu tiên xử lý rủi ro đã xác minh và kiểm soát nguồn dữ liệu** trước thay đổi màu dashboard.
+- Never treat `F-01` as resolved just because exports are off; fix root causes, retest, and assess impact.
+- Report `68/100 = 68%` **verified pass coverage**, `80/100 = 80%` **evidence coverage**, `68/80 = 85%` **observed pass rate**, 12 FAIL, and 20 UNKNOWN.
+- Avoid silently folding the 5 new identities into the old population without versions/timestamps; disclose scope deltas.
+- Treat F-04 as both a **detection/operational gap** and an **assurance gap**.
+- Reject gateway MFA as full compensation while direct routes go untested.
+- Refuse to let decisions/exceptions mutate `CONTROL_FAILED` to `CONTROL_PASSED`.
+- Require tests/evidence and follow-up for CAPA closure, not just ticket DONE.
+- Prioritize **addressing verified risks and source data integrity** over repainting dashboard colors.
 
-**Tiêu chí đạt:** reviewer độc lập lần được **rủi ro → mục tiêu → control → baseline → finding/RCA → giải pháp → kiểm thử → evidence → residual risk → phê duyệt → theo dõi/revalidation**, thấy rõ phần đã chứng minh và phần còn chưa đủ dữ liệu.
+**Passing criteria:** an independent reviewer can trace **risk → objective → control → baseline → finding/RCA → solution → testing → evidence → residual risk → approval → monitoring/revalidation**, clearly seeing what is proven and what lacks sufficient data.
 
-## 32. Ghi nhớ
+## 32. Key Takeaways
 
-**Cải tiến kiểm soát chỉ có giá trị khi tạo ra kết quả bảo mật tốt hơn hoặc căn cứ assurance đáng tin hơn, được chứng minh theo phạm vi và thời kỳ xác định.** Hãy bắt đầu từ risk scenario và security objective, đo baseline có chất lượng, tìm root cause, đặt hypothesis có thể kiểm chứng, thực hiện thay đổi có guardrails, kiểm thử cả đường bị cấm lẫn đường hợp lệ, cập nhật bằng chứng/baseline và giám sát regression. Không dùng số task đóng, dashboard xanh hoặc risk acceptance thay cho operating effectiveness. Trong **SECURITY_SECURITY_ASSURANCE**, vòng **rủi ro → control → test/evidence → phát hiện → CAPA → kiểm chứng → giám sát** chính là cách tổ chức duy trì và nâng cao security assurance liên tục trong phát triển và vận hành.
+**Control improvement matters only when it yields better security outcomes or stronger assurance backing, proven within a defined scope and period.** Start from risk scenarios and security objectives, measure clean baselines, uncover root causes, state falsifiable hypotheses, ship changes with guardrails, test both denied and valid paths, update evidence/baselines, and watch for regressions. Never use closed task counts, tool counts, or green dashboards that omit unknowns as proof of improvement.

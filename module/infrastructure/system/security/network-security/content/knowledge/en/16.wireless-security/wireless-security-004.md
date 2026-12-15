@@ -1,96 +1,96 @@
-# Enterprise authentication: xác thực Wi-Fi doanh nghiệp bằng 802.1X, EAP và RADIUS
+# Enterprise authentication: authenticating enterprise Wi-Fi with 802.1X, EAP, and RADIUS
 
-Một công ty có hàng trăm laptop, điện thoại và thiết bị chuyên dụng. Nếu mọi nhân viên cùng sử dụng một mật khẩu Wi-Fi, khi một người rời tổ chức hoặc mật khẩu bị lộ, đội vận hành phải thay khóa trên rất nhiều thiết bị. Cùng lúc, một người dùng hợp lệ chưa chắc được phép truy cập mạng quản trị, còn máy khách của nhà thầu phải được giới hạn vào những dịch vụ được phê duyệt.
+A company has hundreds of laptops, phones, and specialized devices. If every employee shares a single Wi-Fi password, whenever someone leaves or the password leaks, operations must rotate the key across countless devices. At the same time, a legitimate employee should not automatically be allowed onto the management network, and a contractor's machine must be restricted to approved services.
 
-**Enterprise authentication** trong bảo mật mạng không dây giải quyết việc **xác minh danh tính khi thiết bị gia nhập mạng**, kết hợp cơ chế cấp quyền và thiết lập khóa phiên. Trên Wi-Fi doanh nghiệp, kiến trúc phổ biến là **WPA2-Enterprise hoặc WPA3-Enterprise sử dụng 802.1X/EAP với máy chủ xác thực RADIUS**. Thay vì chia sẻ một mật khẩu chung, từng người dùng hoặc thiết bị có thể dùng chứng chỉ, danh tính và chính sách riêng.
+**Enterprise authentication** in wireless security addresses **verifying identity when a device joins the network**, combined with authorization and session key establishment. On enterprise Wi-Fi, the common architecture is **WPA2-Enterprise or WPA3-Enterprise using 802.1X/EAP with a RADIUS authentication server**. Instead of sharing one common password, individual users or devices can use distinct certificates, identities, and policies.
 
-Đây là một phần của chương **Wireless security**, thuộc module **SECURITY_NETWORK_SECURITY**. Lớp xác thực Wi-Fi cần phối hợp với phân đoạn VLAN, firewall, VPN, IDS/IPS, DNS protection, giám sát, quản trị endpoint và hạ tầng cloud. Việc 802.1X báo thành công **không đồng nghĩa** thiết bị được quyền truy cập mọi tài nguyên hoặc ứng dụng đã được bảo vệ.
+This is part of the **Wireless security** chapter under the **SECURITY_NETWORK_SECURITY** module. The Wi-Fi authentication layer must work alongside VLAN segmentation, firewalls, VPNs, IDS/IPS, DNS protection, monitoring, endpoint management, and cloud infrastructure. 802.1X reporting success **does not mean** a device is authorized to access every resource or that applications are already protected.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt WPA-Personal/PSK với WPA2/WPA3-Enterprise và hiểu vai trò của 802.1X, EAP, RADIUS.
-- Mô tả đường đi **supplicant → authenticator/AP → authentication server**, EAPOL/RADIUS và bước thiết lập khóa bảo vệ dữ liệu.
-- Đánh giá EAP-TLS, PEAP, EAP-TTLS và các phương thức EAP khác theo yêu cầu xác thực và rủi ro.
-- Thiết kế trust store, CA, chứng chỉ máy chủ RADIUS và chứng chỉ client; giải thích vì sao **xác minh server certificate là bắt buộc**.
-- Gắn authentication với authorization: dynamic VLAN, role-based policy, ACL, Network Access Control (NAC) và chính sách thiết bị.
-- Phân tích rủi ro evil twin, credential harvesting, rogue AP, lộ private key, RADIUS misconfiguration và lỗi khi roaming.
-- Điều tra lỗi **association, EAP, RADIUS, four-way handshake, DHCP, DNS, routing, TLS/ứng dụng** theo từng lớp.
-- Xây dựng kế hoạch thử nghiệm, triển khai, giám sát, xử lý vòng đời chứng chỉ và phục hồi dịch vụ.
+- Distinguish WPA-Personal/PSK from WPA2/WPA3-Enterprise and understand the roles of 802.1X, EAP, and RADIUS.
+- Describe the **supplicant → authenticator/AP → authentication server** path, EAPOL/RADIUS, and data-protection key establishment steps.
+- Evaluate EAP-TLS, PEAP, EAP-TTLS, and other EAP methods based on authentication requirements and risk.
+- Design trust stores, CAs, RADIUS server certificates, and client certificates; explain why **verifying the server certificate is mandatory**.
+- Link authentication to authorization: dynamic VLANs, role-based policies, ACLs, Network Access Control (NAC), and device policies.
+- Analyze risks from evil twins, credential harvesting, rogue APs, private key leakage, RADIUS misconfiguration, and roaming failures.
+- Troubleshoot **association, EAP, RADIUS, four-way handshake, DHCP, DNS, routing, and TLS/application** failures layer by layer.
+- Build a plan for testing, deployment, monitoring, certificate lifecycle management, and service recovery.
 
-## 1. Tại sao Wi-Fi doanh nghiệp cần cơ chế xác thực riêng?
+## 1. Why does enterprise Wi-Fi need a dedicated authentication mechanism?
 
-Wi-Fi là môi trường truyền dẫn vô tuyến: thiết bị trong vùng phủ có thể phát hiện SSID và thử kết nối mà không cần cắm dây vào switch. Do đó, mạng cần trả lời đồng thời các câu hỏi:
+Wi-Fi is a radio transmission medium: devices within coverage can detect the SSID and attempt to connect without plugging into a switch port. Therefore, the network must simultaneously answer:
 
-1. **Authentication:** đây là người dùng hoặc thiết bị nào, có bằng chứng danh tính hợp lệ không?
-2. **Authorization:** sau khi xác thực, đối tượng đó được kết nối vào phân đoạn và dịch vụ nào?
-3. **Accounting:** hệ thống cần ghi lại phiên truy cập nào, vào thời điểm nào, qua AP nào, và kết thúc ra sao?
-4. **Confidentiality/integrity:** lưu lượng trên liên kết vô tuyến được thiết lập khóa và bảo vệ như thế nào?
-5. **Lifecycle:** khi nhân viên nghỉ việc, mất máy, hết hạn chứng chỉ hoặc đổi quyền, làm sao thu hồi hoặc thay đổi quyền truy cập?
+1. **Authentication:** Which user or device is this, and does it have valid identity proof?
+2. **Authorization:** Once authenticated, which segments and services may that subject access?
+3. **Accounting:** Which sessions must be logged, at what time, via which AP, and how did they terminate?
+4. **Confidentiality/integrity:** How is wireless-link traffic keyed and protected?
+5. **Lifecycle:** When an employee leaves, a machine is lost, a certificate expires, or permissions change, how is access revoked or updated?
 
-Ba ý đầu thường được gọi là **AAA — Authentication, Authorization, Accounting**. Hai ý sau yêu cầu các cơ chế WPA/RSN, quản lý khóa, PKI, NAC và vận hành thiết bị.
+The first three are commonly called **AAA — Authentication, Authorization, Accounting**. The latter two require WPA/RSN mechanisms, key management, PKI, NAC, and device operations.
 
-### 1.1. WPA-Personal và WPA-Enterprise
+### 1.1. WPA-Personal vs. WPA-Enterprise
 
-| Đặc điểm | Wi-Fi Personal | Wi-Fi Enterprise |
+| Characteristic | Wi-Fi Personal | Wi-Fi Enterprise |
 |---|---|---|
-| Cơ chế điển hình | WPA2-Personal/PSK hoặc WPA3-Personal/SAE | WPA2/WPA3-Enterprise với 802.1X/EAP |
-| Danh tính truy cập | Thường dựa trên khóa/mật khẩu mạng được chia sẻ hoặc thông tin tương đương | Có thể gắn với tài khoản người dùng, chứng chỉ thiết bị và chính sách tập trung |
-| Thu hồi một thiết bị | Khó nếu chỉ dùng chung một PSK | Có thể vô hiệu hóa tài khoản/chứng chỉ/quyền của thiết bị đó |
-| Quản trị số lượng lớn | Đơn giản ban đầu, khó khi nhân sự và thiết bị thay đổi | Cần hạ tầng AAA/PKI nhưng quản trị chi tiết hơn |
-| Cấp quyền theo vai trò | Không phải khả năng cốt lõi của shared PSK | Có thể trả VLAN/role/ACL phù hợp qua RADIUS/NAC |
-| Điểm cần bảo vệ | PSK hoặc mật khẩu, AP, cấu hình bảo mật | Chứng chỉ/khóa, RADIUS/IdP, policy, supplicant và đường mạng |
+| Typical mechanism | WPA2-Personal/PSK or WPA3-Personal/SAE | WPA2/WPA3-Enterprise with 802.1X/EAP |
+| Access identity | Usually based on a shared network key/password or equivalent | Can bind to user accounts, device certificates, and centralized policy |
+| Revoking one device | Difficult when sharing a single PSK | Can disable that specific device's account/certificate/permissions |
+| Large-scale administration | Simple initially; hard as staff and devices change | Requires AAA/PKI infrastructure, but offers granular governance |
+| Role-based access | Not a core capability of a shared PSK | Can return suitable VLAN/role/ACL via RADIUS/NAC |
+| Assets to protect | PSK or password, AP, security configuration | Certificates/keys, RADIUS/IdP, policy, supplicant, and network paths |
 
-**WPA3-Personal với SAE không giống WPA3-Enterprise.** SAE cải thiện cơ chế xác thực dựa trên mật khẩu dùng chung trong mô hình Personal, còn Enterprise sử dụng cơ chế 802.1X/EAP và dịch vụ AAA.
+**WPA3-Personal with SAE is not the same as WPA3-Enterprise.** SAE improves shared-password authentication in the Personal model, whereas Enterprise uses 802.1X/EAP and AAA services.
 
-Một số vendor hỗ trợ **PPSK/MPSK** (khóa Personal riêng theo thiết bị) hoặc cơ chế quản lý định danh riêng. Những tính năng đó có thể phù hợp một số môi trường IoT, nhưng không mặc nhiên tương đương 802.1X/EAP về xác thực và bảo đảm danh tính.
+Some vendors support **PPSK/MPSK** (per-device Personal keys) or custom identity management. Those features can fit certain IoT environments, but are not by default equivalent to 802.1X/EAP in authentication and identity assurance.
 
-### 1.2. Wi-Fi Enterprise không phải chỉ là một lựa chọn trong danh sách SSID
+### 1.2. Enterprise Wi-Fi is not just a checkbox in the SSID list
 
-Một SSID được đặt tên `CORP-WIFI` hoặc bật tùy chọn `WPA2-Enterprise` chưa chứng minh hệ thống an toàn. Cần kiểm tra **AP/controller, RADIUS server, EAP method, certificate validation trên client, authorization policy, key management, VLAN, firewall và monitoring**.
+An SSID named `CORP-WIFI` or toggling `WPA2-Enterprise` does not prove the system is secure. You must verify the **AP/controller, RADIUS server, EAP method, client certificate validation, authorization policy, key management, VLANs, firewalls, and monitoring**.
 
-Nếu người dùng có thể bỏ qua xác thực chứng chỉ máy chủ RADIUS chỉ bằng một nút “Continue”, mạng có thể bị thiết bị giả mạo lợi dụng để thu thập thông tin hoặc buộc client vào một quá trình xác thực không an toàn.
+If users can bypass RADIUS server certificate verification by clicking a “Continue” button, an attacker's rogue device can exploit that to harvest credentials or force clients into an unsafe authentication flow.
 
-## 2. Kiến trúc 802.1X: ba vai trò và các kênh giao tiếp
+## 2. 802.1X architecture: three roles and communication channels
 
-**IEEE 802.1X** là cơ chế port-based network access control. Trên Wi-Fi doanh nghiệp, ba thành phần cơ bản:
+**IEEE 802.1X** is a port-based network access control mechanism. On enterprise Wi-Fi, the three foundational components are:
 
-- **Supplicant:** phần mềm trên laptop/điện thoại/thiết bị, sử dụng một EAP method để chứng minh danh tính.
-- **Authenticator:** AP hoặc WLAN controller/NAS điều khiển việc cho phép thiết bị sử dụng mạng; chuyển tiếp thông điệp xác thực.
-- **Authentication server:** thường là RADIUS server kiểm tra danh tính/chứng chỉ và chính sách; có thể tích hợp directory, IdP, PKI, NAC.
+- **Supplicant:** software on the laptop/phone/device using an EAP method to prove identity.
+- **Authenticator:** AP or WLAN controller/NAS controlling whether the device may use the network; relays authentication messages.
+- **Authentication server:** typically a RADIUS server verifying identity/certificates and policy; may integrate with directories, IdPs, PKI, and NAC.
 
 ```mermaid
 flowchart LR
-    C["Laptop / Supplicant"] -->|"802.11 + EAPOL<br/>qua Wi-Fi"| A["AP / WLAN Controller<br/>Authenticator"]
-    A -->|"RADIUS chứa EAP<br/>mạng quản trị được bảo vệ"| R["AAA / RADIUS Server"]
+    C["Laptop / Supplicant"] -->|"802.11 + EAPOL<br/>over Wi-Fi"| A["AP / WLAN Controller<br/>Authenticator"]
+    A -->|"RADIUS carrying EAP<br/>protected management network"| R["AAA / RADIUS Server"]
     R --- I["Identity / PKI / NAC<br/>Directory, CA, policy"]
-    A -->|"Sau xác thực thành công<br/>cấp VLAN/role và dữ liệu được mã hóa"| N["VLAN / Gateway / Firewall"]
-    N --> S["Ứng dụng nội bộ / Internet"]
+    A -->|"After successful auth<br/>assign VLAN/role and encrypted data"| N["VLAN / Gateway / Firewall"]
+    N --> S["Internal apps / Internet"]
 ```
 
-Ở bước gia nhập mạng:
+During network joining:
 
-1. Client phát hiện SSID, đánh giá các chế độ bảo mật AP công bố và thực hiện thủ tục association phù hợp.
-2. Supplicant và authenticator trao đổi các thông điệp **EAP over LAN (EAPOL)** qua liên kết mạng.
-3. Authenticator đóng vai trò chuyển tiếp EAP tới RADIUS; AP thường **không tự giữ mật khẩu hoặc chứng chỉ của mọi người dùng** để đối chiếu như một user directory.
-4. RADIUS xử lý quá trình EAP theo cấu hình, kiểm tra thông tin xác thực/chứng chỉ, có thể liên hệ các hệ thống identity.
-5. Nếu xác thực và chính sách phù hợp, RADIUS trả kết quả chấp nhận kèm những thuộc tính authorization thích hợp.
-6. Client và AP hoàn tất quá trình thiết lập khóa liên kết; sau đó client mới có đường truyền dữ liệu được bảo vệ và có thể nhận cấu hình IP.
+1. The client discovers the SSID, evaluates advertised AP security modes, and performs appropriate association procedures.
+2. The supplicant and authenticator exchange **EAP over LAN (EAPOL)** messages over the link.
+3. The authenticator relays EAP to RADIUS; the AP normally **does not store all users' passwords or certificates** to verify locally like a user directory.
+4. RADIUS processes the EAP exchange per configuration, checks credentials/certificates, and may consult identity systems.
+5. If authentication and policy succeed, RADIUS returns an accept decision with appropriate authorization attributes.
+6. The client and AP complete link key establishment; only then does the client gain an encrypted data path and obtain IP configuration.
 
-**Thuật ngữ “802.11 authentication” không đồng nghĩa toàn bộ “802.1X/EAP authentication”.** Một client có thể đã hoàn thành một bước association nhưng chưa được phép truyền dữ liệu thông thường vì quá trình EAP hoặc key establishment chưa hoàn tất.
+**The term “802.11 authentication” does not encompass all of “802.1X/EAP authentication.”** A client may have completed an initial association step while still blocked from normal data transmission because EAP or key establishment has not completed.
 
-### 2.1. EAPOL và RADIUS nằm trên những đoạn nào?
+### 2.1. Which segments carry EAPOL and RADIUS?
 
-| Thành phần giao tiếp | Giao thức | Điều cần biết |
+| Communication pair | Protocol | What to know |
 |---|---|---|
-| Client ↔ AP | EAPOL (EtherType `0x888e` trong mô hình Ethernet tương ứng) | Trao đổi thông điệp 802.1X/EAP, không phải giao thức DHCP hay HTTP. |
-| AP/controller ↔ AAA server | RADIUS, thường UDP `1812` cho authentication | Chuyển thông tin EAP và kết quả AAA; có thể có cơ chế vận chuyển an toàn khác nếu hỗ trợ. |
-| AP/controller ↔ AAA accounting | RADIUS Accounting, thường UDP `1813` | Ghi start/stop/interim update theo khả năng và cấu hình. |
-| Controller/NAS ↔ AAA dynamic authorization | CoA/Disconnect-Request, thường UDP `3799` trong triển khai hỗ trợ | Có thể điều chỉnh/thu hồi quyền sau khi client đã kết nối. |
-| Client ↔ network resources | IPv4/IPv6, DHCP/SLAAC, DNS, TCP/UDP/TLS... | Chỉ hoạt động như mong đợi sau khi quyền mạng, VLAN và routing đã đúng. |
+| Client ↔ AP | EAPOL (EtherType `0x888e` in corresponding Ethernet framing) | Exchanges 802.1X/EAP messages, not DHCP or HTTP. |
+| AP/controller ↔ AAA server | RADIUS, typically UDP `1812` for authentication | Carries EAP data and AAA results; can use other secure transports if supported. |
+| AP/controller ↔ AAA accounting | RADIUS Accounting, typically UDP `1813` | Records start/stop/interim updates per capability and configuration. |
+| Controller/NAS ↔ AAA dynamic authorization | CoA/Disconnect-Request, typically UDP `3799` where supported | Can adjust/revoke permissions after a client is already connected. |
+| Client ↔ network resources | IPv4/IPv6, DHCP/SLAAC, DNS, TCP/UDP/TLS... | Works as expected only once network permissions, VLANs, and routing are right. |
 
-Port có thể thay đổi theo thiết bị hoặc chính sách; một số hệ thống còn dùng cổng RADIUS cũ hoặc RADIUS over TLS/TCP. Phải kiểm tra **port và transport thật** thay vì mở mọi RADIUS port trên toàn mạng.
+Ports may vary by device or policy; some systems use legacy RADIUS ports or RADIUS over TLS/TCP. Check **actual ports and transports** rather than opening all RADIUS ports across the entire network.
 
-### 2.2. Chuỗi xác thực 802.1X/EAP rút gọn
+### 2.2. Simplified 802.1X/EAP authentication sequence
 
 ```mermaid
 sequenceDiagram
@@ -98,72 +98,72 @@ sequenceDiagram
     participant A as AP / Authenticator
     participant R as RADIUS / AAA
     participant N as VLAN / Network
-    C->>A: Association theo bảo mật SSID
+    C->>A: Associate per SSID security
     A->>C: EAP-Request/Identity
     C->>A: EAP-Response/Identity
     A->>R: RADIUS Access-Request (EAP-Message)
     R-->>A: Access-Challenge (EAP-Message)
     A-->>C: EAP challenge
-    C->>A: EAP response và trao đổi phương thức EAP
-    A->>R: Chuyển tiếp EAP response
-    Note over C,R: Có thể có nhiều vòng EAP; với EAP-TLS diễn ra TLS handshake
-    R-->>A: Access-Accept + key material / attributes nếu thành công
+    C->>A: EAP response and EAP method exchange
+    A->>R: Relay EAP response
+    Note over C,R: Multiple EAP rounds may occur; EAP-TLS runs a TLS handshake
+    R-->>A: Access-Accept + key material / attributes on success
     A-->>C: EAP-Success
-    C->>A: Thiết lập khóa liên kết (ví dụ four-way handshake)
-    A-->>C: Hoàn tất khóa bảo vệ dữ liệu
-    A->>N: Cho client vào VLAN/role đã được policy cấp
-    C->>N: DHCPv4, IPv6 RA/SLAAC/DHCPv6, traffic ứng dụng
+    C->>A: Link key establishment (e.g., four-way handshake)
+    A-->>C: Data protection keys complete
+    A->>N: Place client into policy-assigned VLAN/role
+    C->>N: DHCPv4, IPv6 RA/SLAAC/DHCPv6, application traffic
 ```
 
-Sơ đồ mang tính logic: thứ tự báo hiệu cụ thể, đặc biệt việc trao EAP-Success, key handshake, gắn VLAN và accounting, khác nhau theo EAP method/WPA/driver/controller; trong thực tế các thao tác cấp quyền/khóa không nhất thiết diễn ra đúng một thứ tự tuần tự đơn giản như các dòng minh họa.
+This diagram is logical: exact signaling order—especially EAP-Success delivery, key handshake, VLAN assignment, and accounting—varies by EAP method, WPA mode, driver, and controller; in practice, keying and authorization operations do not necessarily occur in a simple strictly linear sequence as illustrated.
 
-## 3. EAP là giao thức khung; phương thức EAP quyết định cách xác thực
+## 3. EAP is a framing protocol; the EAP method determines authentication
 
-**Extensible Authentication Protocol (EAP)** quy định khung trao đổi thông điệp xác thực và cho phép nhiều **EAP methods**. 802.1X sử dụng EAP, còn RADIUS có thể vận chuyển các bản tin EAP giữa authenticator và authentication server.
+**Extensible Authentication Protocol (EAP)** defines an authentication message-exchange framework supporting multiple **EAP methods**. 802.1X uses EAP, while RADIUS can transport EAP messages between the authenticator and the authentication server.
 
-EAP **không phải một mật khẩu, thuật toán mã hóa Wi-Fi hay một giao thức TLS cố định**. Những thuộc tính bảo mật quan trọng đến từ phương thức EAP được chọn và cách client/server kiểm tra danh tính.
+EAP **is not a password, a Wi-Fi encryption algorithm, or a fixed TLS protocol**. Critical security properties come from the chosen EAP method and how client and server validate identity.
 
-### 3.1. So sánh các phương thức thường gặp
+### 3.1. Comparing common EAP methods
 
-| Phương thức | Cách xác thực điển hình | Điểm mạnh | Rủi ro/giới hạn |
+| Method | Typical authentication | Strengths | Risks/limitations |
 |---|---|---|---|
-| **EAP-TLS** | TLS với chứng chỉ máy chủ và chứng chỉ client | Xác thực dựa trên PKI, tránh truyền mật khẩu người dùng trong một số mô hình, phù hợp thiết bị quản lý tập trung | Đòi hỏi CA, cấp/thu hồi chứng chỉ, bảo vệ khóa riêng, tương thích supplicant |
-| **PEAP**, ví dụ PEAP + MSCHAPv2 | TLS tunnel xác minh server; xác thực password bên trong | Có thể tích hợp tài khoản hiện hữu; thiết bị hỗ trợ rộng trong một số môi trường | Nếu client không xác minh server certificate, nguy cơ evil twin/credential theft; MSCHAPv2 có rủi ro riêng |
-| **EAP-TTLS** | TLS tunnel đến server, phương thức inner như PAP trong tunnel | Linh hoạt với hệ thống password/identity | Phải xác minh server/tunnel, kiểm tra hỗ trợ client và bảo vệ inner credentials |
-| **TEAP** | Tunnel EAP có thể hỗ trợ kết hợp/chaining các danh tính theo khả năng | Có thể liên kết thông tin xác thực máy và người dùng với chính sách | Hỗ trợ và cách cấu hình tùy hệ điều hành/RADIUS/NAC |
-| Các EAP method khác | Phụ thuộc method và nền tảng | Đáp ứng các hệ thống chuyên biệt | Không tự giả định mọi method có mutual authentication hoặc key derivation phù hợp |
+| **EAP-TLS** | TLS with server certificate and client certificate | PKI-based auth; avoids sending user passwords in some models; fits managed fleets | Requires CA, cert issuance/revocation, private key protection, supplicant support |
+| **PEAP**, e.g. PEAP + MSCHAPv2 | TLS tunnel verifying server; inner password auth | Integrates with existing accounts; broad device support in some settings | If client skips server cert check, evil twin/credential theft risk; MSCHAPv2 has own risks |
+| **EAP-TTLS** | TLS tunnel to server, inner method like PAP inside tunnel | Flexible with password/identity systems | Must verify server/tunnel, check client support, and protect inner credentials |
+| **TEAP** | Tunneled EAP supporting chaining multiple identities where capable | Can bind machine and user auth with policy | Support and configuration vary by OS/RADIUS/NAC |
+| Other EAP methods | Method- and platform-dependent | Serves specialized systems | Never assume every method provides mutual authentication or suitable key derivation |
 
-**Đối với mạng doanh nghiệp quản lý thiết bị, EAP-TLS thường là lựa chọn đáng ưu tiên** khi có năng lực PKI và provisioning. Tuy nhiên lựa chọn cuối cùng phải dựa trên khả năng thiết bị, yêu cầu danh tính người dùng/thiết bị, quản trị chứng chỉ, compliance và môi trường đang triển khai.
+**For managed enterprise device networks, EAP-TLS is generally preferred** when PKI and provisioning capabilities exist. Final selection must still consider device capability, user/device identity requirements, certificate governance, compliance, and the deployment environment.
 
-### 3.2. Vì sao cần cẩn trọng với xác thực bằng mật khẩu?
+### 3.2. Why exercise caution with password-based authentication?
 
-Trong PEAP/EAP-TTLS, TLS tunnel có thể bảo vệ credentials khi được triển khai đúng, nhưng **client phải biết đang kết nối tới đúng authentication server**. Nếu client tin bất kỳ certificate nào hoặc chỉ bấm bỏ qua cảnh báo, một AP giả có thể dụ thiết bị kết nối tới một hệ thống xác thực không đáng tin.
+In PEAP/EAP-TTLS, a TLS tunnel can protect credentials when properly deployed, yet **the client must know it is talking to the right authentication server**. If a client trusts any certificate or clicks past a warning, a rogue AP can lure the device into authenticating against an untrusted server.
 
-Đối với cấu hình dùng mật khẩu:
+For password-based configurations:
 
-- Bật xác minh CA và **tên máy chủ RADIUS được phép**, không chấp nhận certificate bất kỳ.
-- Dùng profile Wi-Fi do MDM/GPO/hệ thống quản lý cấp, thay vì yêu cầu người dùng tự chọn method và bấm bỏ qua certificate warning.
-- Có MFA hoặc kiểm soát identity khác ở những lớp phù hợp; MFA của hệ thống ứng dụng **không tự thay** cấu hình EAP an toàn.
-- Tránh những EAP method/inner method cũ, không được hỗ trợ an toàn theo chính sách tổ chức.
+- Enable CA verification and **allowed RADIUS server names**; never accept arbitrary certificates.
+- Deploy Wi-Fi profiles via MDM/GPO/management tooling rather than having users manually pick methods and skip certificate warnings.
+- Apply MFA or other identity controls at appropriate layers; application MFA **does not replace** secure EAP configuration.
+- Avoid legacy EAP or inner methods not securely supported under organizational policy.
 
-**Một SSID có chữ “Enterprise” không bảo đảm credentials an toàn nếu supplicant không xác minh server.**
+**An SSID labeled “Enterprise” does not protect credentials if the supplicant fails to verify the server.**
 
-## 4. EAP-TLS: chứng chỉ, danh tính và thiết lập niềm tin
+## 4. EAP-TLS: certificates, identity, and establishing trust
 
-EAP-TLS sử dụng TLS để xác thực **authentication server** và **client** bằng chứng chỉ trong cơ chế phương thức EAP. Nó phù hợp với những tổ chức có thể cấp chứng chỉ cho laptop/thiết bị và quản lý vòng đời bằng MDM/PKI.
+EAP-TLS uses TLS to authenticate both the **authentication server** and the **client** with certificates within the EAP method flow. It suits organizations able to provision certificates to laptops/devices and manage their lifecycle via MDM/PKI.
 
-### 4.1. Hai loại chứng chỉ và chủ thể phải xác minh
+### 4.1. Two certificate types and who verifies them
 
-| Chứng chỉ | Ai trình diện? | Ai phải xác minh? | Mục đích |
+| Certificate | Who presents it? | Who must verify it? | Purpose |
 |---|---|---|---|
-| **RADIUS/EAP server certificate** | AAA server hoặc thành phần xử lý EAP | Supplicant/client | Chứng minh client đang nói chuyện với **máy chủ xác thực được phép**. |
-| **Client certificate** | Supplicant/người dùng/thiết bị | AAA/EAP server | Chứng minh client nắm khóa riêng tương ứng với danh tính được cấp. |
+| **RADIUS/EAP server certificate** | AAA server or EAP-terminating component | Supplicant/client | Proves the client is talking to an **authorized authentication server**. |
+| **Client certificate** | Supplicant/user/device | AAA/EAP server | Proves the client holds the private key matching an issued identity. |
 
-Máy khách không chỉ kiểm tra “certificate được ký bởi CA nào đó”. Cần đối chiếu **CA tin cậy đúng mục đích, tên RADIUS server được cho phép, thời hạn, key usage/EKU, revocation theo chính sách và các ràng buộc certificate** mà client thực sự hỗ trợ.
+Clients must not just check “certificate signed by some CA.” They should validate the **purpose-specific trusted CA, allowed RADIUS server name, validity period, key usage/EKU, revocation per policy, and certificate constraints** actually supported by the client.
 
-Với client certificate, AAA server cần kiểm tra chain, policy phát hành, key usage/EKU thích hợp, trạng thái thu hồi theo cơ chế triển khai và **mapping tới identity thực tế**. Một certificate hợp lệ về mặt mật mã nhưng thuộc nhầm thiết bị/tenant không nên mặc nhiên được quyền vào mạng.
+For client certificates, the AAA server must check the chain, issuance policy, proper key usage/EKU, revocation status per deployment mechanism, and **mapping to an actual identity**. A cryptographically valid certificate belonging to the wrong device or tenant must not automatically grant network access.
 
-### 4.2. Một luồng EAP-TLS điển hình
+### 4.2. Typical EAP-TLS flow
 
 ```text
 Client (supplicant)       AP / authenticator       RADIUS/EAP server
@@ -181,48 +181,48 @@ Client (supplicant)       AP / authenticator       RADIUS/EAP server
         |        Allowed VLAN/role -> DHCP/DNS/traffic     |
 ```
 
-AP thường **chuyển tiếp** thông điệp EAP giữa supplicant và RADIUS. Nó không cần giải mã và kiểm tra mọi thành phần của phiên EAP-TLS như AAA server. Việc trao keying material liên quan EAP/RSN phải được bảo vệ theo kiến trúc AAA và cơ chế WPA tương ứng.
+The AP typically **relays** EAP messages between the supplicant and RADIUS. It does not need to decrypt and inspect all internals of the EAP-TLS session like the AAA server does. Passing EAP/RSN keying material must be protected per the AAA architecture and corresponding WPA mechanism.
 
-### 4.3. Xác minh chứng chỉ RADIUS trên client là điểm sống còn
+### 4.3. Validating the RADIUS certificate on the client is critical
 
-Một profile sai có thể cấu hình:
+A flawed profile might configure:
 
 ```text
 SSID:              CORP-WIFI
-EAP method:        EAP-TLS hoặc PEAP
-Trusted CA:        Bất kỳ CA / không xác minh
-Server name check: Tắt
+EAP method:        EAP-TLS or PEAP
+Trusted CA:        Any CA / do not verify
+Server name check: Disabled
 ```
 
-**Không sử dụng cấu hình trên.** Với profile đúng, client cần biết **những tên AAA server nào được phép**, CA nào được tin và hành vi khi certificate không hợp lệ. Nếu AAA certificate đổi bất ngờ, client phải **từ chối hoặc cảnh báo theo policy**, thay vì âm thầm chấp nhận.
+**Never use the configuration above.** With a proper profile, the client must know **which AAA server names are permitted**, which CA is trusted, and how to behave on an invalid certificate. If the AAA certificate changes unexpectedly, the client must **reject or alert per policy**, rather than silently accepting.
 
-Các yếu tố cần kiểm tra:
+Elements to verify:
 
-1. Certificate chain dẫn tới CA được tổ chức cho phép.
-2. SAN/DNS name của server tương ứng với danh sách RADIUS server được phê duyệt (theo cách client hỗ trợ).
-3. Certificate còn hạn, chữ ký/thuật toán phù hợp và không bị thu hồi theo chính sách.
-4. TLS version và EAP method được supplicant/AAA hỗ trợ tương thích.
-5. Client certificate và private key được bảo vệ, không thể xuất trái phép từ kho khóa khi có cơ chế hỗ trợ.
+1. Certificate chain leads to an organization-approved CA.
+2. Server SAN/DNS name matches the approved RADIUS server list (as supported by the client).
+3. Certificate is valid in time, uses acceptable signatures/algorithms, and is unrevoked per policy.
+4. TLS version and EAP method are compatibly supported by supplicant/AAA.
+5. Client certificate and private key are protected and non-exportable from the keystore where supported.
 
-**Xác minh hostname trong TLS của EAP server và hostname trong URL ứng dụng là hai kiểm tra khác nhau.** Việc browser truy cập HTTPS an toàn không bảo đảm Wi-Fi EAP đã xác minh đúng server.
+**Hostname validation in EAP server TLS and hostname validation in an application URL are two separate checks.** A browser reaching HTTPS securely does not guarantee Wi-Fi EAP verified the right server.
 
-### 4.4. User certificate hay machine certificate?
+### 4.4. User certificate vs. machine certificate
 
-| Phương án | Danh tính chứng minh | Lợi ích | Điểm cần cân nhắc |
+| Option | Identity proven | Benefits | Considerations |
 |---|---|---|---|
-| **Machine/device EAP-TLS** | Thiết bị được quản lý | Có thể kết nối trước đăng nhập, phù hợp cập nhật/policy máy | Không chứng minh người đang sử dụng thiết bị; cần bảo vệ máy và khóa riêng |
-| **User EAP-TLS** | Tài khoản/người dùng có chứng chỉ | Phân quyền gắn với cá nhân | Trải nghiệm đăng nhập, vòng đời user cert, dùng chung thiết bị |
-| **Chaining/multi-stage identity** | Kết hợp máy và người dùng khi hệ thống hỗ trợ | Phân quyền dựa trên cả compliance máy và người dùng | Phức tạp hơn; đòi hỏi supplicant, AAA và NAC tương thích |
+| **Machine/device EAP-TLS** | Managed device | Can connect before user login; suits updates/machine policy | Does not prove who is using the machine; requires machine and key protection |
+| **User EAP-TLS** | User account with certificate | Permissions tied to individual | Login UX, user cert lifecycle, shared-device handling |
+| **Chaining/multi-stage identity** | Combines machine and user where supported | Permissions based on both machine compliance and user | More complex; requires compatible supplicant, AAA, and NAC |
 
-Một máy đã xác thực bằng chứng chỉ thiết bị vẫn có thể đang có tài khoản không được phép sử dụng. Quyền truy cập ứng dụng nhạy cảm vẫn phải do **IAM/app authorization** thực thi.
+A machine authenticated with a device certificate may still have an unauthorized account logged into the OS. Access to sensitive apps must still be enforced by **IAM/app authorization**.
 
-## 5. WPA2-Enterprise, WPA3-Enterprise và khóa bảo vệ liên kết
+## 5. WPA2-Enterprise, WPA3-Enterprise, and link-protection keys
 
-802.1X/EAP giải quyết chứng minh danh tính và cung cấp cơ sở thiết lập khóa, trong khi họ cơ chế **WPA/RSN** tổ chức cách bảo vệ dữ liệu trên liên kết Wi-Fi. Hai vấn đề liên quan nhưng không hoàn toàn giống nhau.
+802.1X/EAP handles proving identity and supplying key-establishment material, while the **WPA/RSN** mechanism family organizes how data is protected on the Wi-Fi link. These two aspects are related but not identical.
 
-### 5.1. Sau EAP thành công còn bước four-way handshake
+### 5.1. After EAP success comes the four-way handshake
 
-Đối với kiến trúc WPA2-Enterprise thông thường, quá trình EAP tạo **keying material** để supplicant và authenticator sử dụng cơ sở khóa như **PMK (Pairwise Master Key)**. Sau đó, four-way handshake giúp hai bên kiểm chứng cùng có PMK và thiết lập những khóa phiên phù hợp như PTK; group key/GTK được phân phối theo cơ chế hỗ trợ.
+In standard WPA2-Enterprise architectures, the EAP exchange yields **keying material** so the supplicant and authenticator establish a key basis such as the **PMK (Pairwise Master Key)**. Next, the four-way handshake lets both sides verify shared possession of the PMK and install appropriate session keys such as the PTK; group keys/GTK are distributed via supported mechanisms.
 
 ```text
 802.1X/EAP success → keying material → PMK
@@ -230,90 +230,90 @@ Một máy đã xác thực bằng chứng chỉ thiết bị vẫn có thể đ
                          AP <------> Client
                             four-way handshake
                                      |
-                           PTK/GTK và bảo vệ data
+                           PTK/GTK and data protection
                                      |
-                           DHCP/IPv6 và ứng dụng
+                           DHCP/IPv6 and applications
 ```
 
-Các chi tiết **key hierarchy và handshake thay đổi** theo WPA2, WPA3, mode bảo mật và khả năng triển khai. Không suy rằng một handshake mô tả khái quát trên đây là nguyên văn mọi bước của WPA3-Enterprise 192-bit mode.
+Exact **key hierarchy and handshake details vary** across WPA2, WPA3, security modes, and implementations. Do not assume this general handshake overview matches every step of WPA3-Enterprise 192-bit mode literally.
 
-Nếu EAP đã báo thành công nhưng **key handshake thất bại**, client có thể bị ngắt hoặc chưa gửi được dữ liệu IP. Cần phân tích riêng **authentication failure** với **key establishment/RSN failure**.
+If EAP reports success yet the **key handshake fails**, the client may disconnect or fail to send IP data. Investigate **authentication failure** separately from **key establishment/RSN failure**.
 
-### 5.2. WPA2-Enterprise và WPA3-Enterprise
+### 5.2. WPA2-Enterprise vs. WPA3-Enterprise
 
-| Thuộc tính | WPA2-Enterprise | WPA3-Enterprise |
+| Attribute | WPA2-Enterprise | WPA3-Enterprise |
 |---|---|---|
-| Cơ chế xác thực doanh nghiệp | 802.1X/EAP | 802.1X/EAP |
-| Bảo vệ dữ liệu | RSN với các cipher suites được hỗ trợ; AES-CCMP phổ biến | Các yêu cầu và cipher suites WPA3 theo mode/certification |
-| Protected Management Frames (PMF) | Có thể được hỗ trợ/yêu cầu tùy cấu hình, client và AP | PMF được yêu cầu trong chế độ WPA3 phù hợp |
-| EAP method | Phụ thuộc client và AAA | Phụ thuộc mode WPA3, tiêu chuẩn và khả năng tương thích |
-| Vận hành | Tương thích thiết bị cũ hơn; cần hardening EAP/cert và cipher | Bảo mật mạnh hơn theo chế độ được hỗ trợ; đòi hỏi inventory client/firmware |
+| Enterprise authentication mechanism | 802.1X/EAP | 802.1X/EAP |
+| Data protection | RSN with supported cipher suites; AES-CCMP common | WPA3 requirements and cipher suites per mode/certification |
+| Protected Management Frames (PMF) | May be supported/required depending on config, client, and AP | PMF required in corresponding WPA3 modes |
+| EAP method | Depends on client and AAA | Depends on WPA3 mode, standard, and compatibility |
+| Operations | Wider legacy compatibility; requires EAP/cert and cipher hardening | Stronger baseline per supported mode; requires client/firmware inventory |
 
-**WPA3-Enterprise 192-bit security mode** là chế độ cụ thể với yêu cầu mật mã/thuật toán và chứng chỉ nghiêm ngặt hơn; **không đồng nghĩa** mọi mạng bật tùy chọn “WPA3-Enterprise” đều tự động chạy 192-bit mode. Phải xác minh tiêu chuẩn và cấu hình của AP/controller, AAA và supplicant, bao gồm cipher suite, EAP method, PMF và PKI.
+**WPA3-Enterprise 192-bit security mode** is a specific mode with stricter cryptographic/algorithm and certificate requirements; **it does not mean** every network toggling “WPA3-Enterprise” automatically runs 192-bit mode. Verify standards and configs across AP/controller, AAA, and supplicants, including cipher suites, EAP methods, PMF, and PKI.
 
-Một triển khai WPA2-Enterprise với EAP-TLS và xác minh certificate tốt có thể là lựa chọn an toàn trong giai đoạn di chuyển nếu thiết bị chưa hỗ trợ đầy đủ WPA3; vẫn cần quản lý rủi ro và kế hoạch nâng cấp. **Đừng bật transition mode mà không đánh giá cơ chế downgrade và quyền truy cập của thiết bị legacy.**
+A WPA2-Enterprise deployment with EAP-TLS and proper certificate verification can be a secure choice during migration if devices lack full WPA3 support; maintain risk management and an upgrade plan. **Do not enable transition mode without evaluating downgrade mechanics and legacy device permissions.**
 
-### 5.3. PMF bảo vệ điều gì?
+### 5.3. What does PMF protect?
 
-**Protected Management Frames** theo 802.11w/RSN bảo vệ một số **robust management frames** sau khi có ngữ cảnh bảo mật phù hợp, giúp giảm một số kiểu giả mạo management frame như deauthentication/disassociation trong phạm vi mà PMF bảo vệ.
+**Protected Management Frames** under 802.11w/RSN protect certain **robust management frames** once an appropriate security context exists, helping reduce certain management-frame spoofing such as deauthentication/disassociation within PMF's scope.
 
-PMF **không mã hóa mọi frame quản lý**, không chặn nhiễu sóng/jamming và không đảm bảo AP không thể bị làm nghẽn bởi lưu lượng vô tuyến. Nó là lớp phòng vệ bổ sung, không thay cho phát hiện rogue AP, bảo vệ chứng chỉ hay thiết kế RF.
+PMF **does not encrypt all management frames**, does not block radio jamming, and does not guarantee an AP cannot be congested by wireless traffic. It is an added defensive layer, not a substitute for rogue AP detection, certificate protection, or RF design.
 
-## 6. RADIUS và AAA: ai quyết định quyền sau xác thực?
+## 6. RADIUS and AAA: who decides post-authentication permissions?
 
-RADIUS thường nhận thông điệp xác thực do AP/controller chuyển tiếp, kiểm tra EAP với identity service và trả kết quả:
+RADIUS typically receives authentication messages relayed by the AP/controller, validates EAP against identity services, and returns an outcome:
 
-- **Access-Request:** AP/NAS gửi thông tin phiên và EAP-Message tới AAA.
-- **Access-Challenge:** server yêu cầu trao đổi thêm EAP, có thể diễn ra nhiều lần.
-- **Access-Accept:** AAA chấp nhận và có thể gửi thuộc tính quyền/VLAN, thông tin cần cho key establishment.
-- **Access-Reject:** yêu cầu bị từ chối; controller không nên xem một response lỗi là mặc định được quyền.
-- **Accounting-Request/Response:** bản ghi phiên theo cấu hình, có thể gồm start/stop/interim.
+- **Access-Request:** AP/NAS sends session info and EAP-Message to AAA.
+- **Access-Challenge:** server requests additional EAP exchanges, potentially across multiple rounds.
+- **Access-Accept:** AAA accepts and may return authorization/VLAN attributes and info needed for key establishment.
+- **Access-Reject:** request is denied; controllers must never treat an error response as default permission.
+- **Accounting-Request/Response:** session records per config, potentially including start/stop/interim.
 
-**Access-Accept không có nghĩa client được vào mọi VLAN**. Chính sách AAA nên liên kết danh tính với device posture/role, độ tin cậy, địa điểm, thời điểm và quyền được phê duyệt.
+**Access-Accept does not mean the client can enter every VLAN.** AAA policy should bind identity to device posture/role, trust level, location, time, and approved permissions.
 
-### 6.1. RADIUS shared secret không phải cơ chế bảo mật toàn diện
+### 6.1. A RADIUS shared secret is not a complete security mechanism
 
-RADIUS qua UDP truyền thống sử dụng shared secret cho một số chức năng xác thực/bảo vệ thuộc tính theo giao thức. **Không được coi toàn bộ RADIUS traffic mặc nhiên được mã hóa và xác thực đầu-cuối mạnh chỉ vì đã đặt shared secret.** Mức độ bảo vệ phụ thuộc phiên bản/transport, cấu hình, đường mạng và đặc điểm từng loại thuộc tính.
+Traditional RADIUS over UDP uses a shared secret for certain protocol authentication/attribute-protection functions. **Never assume all RADIUS traffic is strongly encrypted and authenticated end-to-end merely because a shared secret is set.** Protection depends on protocol version/transport, configuration, network path, and attribute types.
 
-Các thực hành nên có:
+Recommended practices:
 
-1. Giới hạn AP/controller nào được phép trở thành **RADIUS client/NAS**.
-2. Dùng shared secret mạnh, riêng theo thiết bị/nhóm có kiểm soát khi phù hợp; lưu trong kho bí mật và luân chuyển.
-3. Bảo vệ đường AP/controller–RADIUS qua mạng quản trị riêng, ACL/firewall, VPN hoặc **RADIUS over TLS (RadSec)** nếu hệ thống hỗ trợ.
-4. Với RadSec, phải có chứng chỉ/PKI và policy xác minh server/client tương ứng, không chỉ “bật TCP”.
-5. Không log shared secret, client private key, password hoặc toàn bộ EAP payload có thể chứa dữ liệu nhạy cảm.
-6. Giới hạn và audit các chức năng **Change of Authorization (CoA)**, không để một bên không tin cậy yêu cầu thay đổi phiên Wi-Fi.
+1. Restrict which APs/controllers are permitted as **RADIUS clients/NASs**.
+2. Use strong shared secrets, unique per device/group where appropriate; store in a secrets vault and rotate.
+3. Protect the AP/controller–RADIUS path via a dedicated management network, ACLs/firewalls, VPN, or **RADIUS over TLS (RadSec)** if supported.
+4. With RadSec, enforce proper certificates/PKI and server/client validation policies—do not just “turn on TCP.”
+5. Never log shared secrets, client private keys, passwords, or raw EAP payloads that may contain sensitive data.
+6. Restrict and audit **Change of Authorization (CoA)** capabilities; never let an untrusted party request Wi-Fi session changes.
 
-### 6.2. RADIUS và directory/IdP không phải một dịch vụ duy nhất
+### 6.2. RADIUS and directory/IdP are not a single service
 
-RADIUS server có thể tự thực hiện EAP-TLS và kiểm tra certificate, sau đó tra LDAP/Active Directory hoặc một nguồn identity/PKI khác để áp policy. Một số giải pháp cloud NAC/IdP có mô hình tích hợp khác.
+A RADIUS server may terminate EAP-TLS and validate certificates itself, then query LDAP/Active Directory or another identity/PKI source to apply policy. Some cloud NAC/IdP platforms use different integration models.
 
-**Ứng dụng quản lý người dùng** có MFA hay chính sách mật khẩu mạnh không đảm bảo Wi-Fi được xác thực an toàn nếu RADIUS–supplicant vẫn chấp nhận certificate sai hoặc sử dụng inner EAP method không phù hợp. Phải kiểm tra toàn bộ đường từ thiết bị tới AAA server.
+An **identity/user management system** having MFA or strong password policies does not guarantee Wi-Fi authentication is safe if RADIUS–supplicant still accepts bad certificates or uses an unsuitable inner EAP method. Inspect the full path from device to AAA server.
 
-### 6.3. RADIUS server dự phòng
+### 6.3. Redundant RADIUS servers
 
-Thiết kế doanh nghiệp nên có:
+Enterprise designs should include:
 
-- Ít nhất hai AAA endpoints hoặc cơ chế HA tương đương theo SLA.
-- DNS/IP, route và firewall để AP/controller có thể tiếp cận AAA.
-- Time synchronization đủ cho certificate validity, log correlation và chính sách.
-- CA/trust store đồng nhất, cấu hình EAP method và role mapping không mâu thuẫn giữa các node.
-- Timeout/retry/failover của controller có giới hạn; theo dõi độ trễ RADIUS và tỷ lệ Reject/Timeout.
+- At least two AAA endpoints or equivalent HA per SLA.
+- DNS/IPs, routes, and firewalls allowing APs/controllers to reach AAA.
+- Time synchronization accurate enough for certificate validity, log correlation, and policy.
+- Identical CAs/trust stores, EAP method configs, and non-conflicting role mappings across nodes.
+- Bounded controller timeouts/retries/failovers; monitor RADIUS latency and Reject/Timeout rates.
 
-RADIUS node dự phòng có thể **trả các policy khác nhau** nếu cấu hình lệch; kết quả là một client lúc vào VLAN 10, lúc vào VLAN cách ly. HA chỉ có ý nghĩa khi chức năng và chính sách được kiểm thử đồng nhất.
+A backup RADIUS node can **return different policies** if configurations drift; as a result, a client sometimes lands in VLAN 10 and sometimes in quarantine. HA is meaningful only when functions and policies are tested consistently.
 
-## 7. Authorization: dynamic VLAN, role và Network Access Control
+## 7. Authorization: dynamic VLANs, roles, and Network Access Control
 
-Sau xác thực, tổ chức có thể dùng **RADIUS authorization attributes** để gán VLAN, role, danh sách ACL hoặc chính sách khác theo khả năng AP/controller.
+After authentication, organizations can use **RADIUS authorization attributes** to assign a VLAN, role, ACL list, or other policy per AP/controller capabilities.
 
-Ví dụ logic:
+Logical example:
 
 ```text
 EAP-TLS client authentication
            |
            v
-AAA/NAC xác định:
-  device certificate = hợp lệ
+AAA/NAC determines:
+  device certificate = valid
   device posture     = compliant
   user role          = employee
            |
@@ -323,60 +323,60 @@ Access-Accept + policy:
   VLAN = 10
            |
            v
-AP/Controller áp VLAN 10 và kết nối traffic tới gateway/firewall
+AP/Controller applies VLAN 10 and connects traffic to gateway/firewall
 ```
 
-Các điều kiện *posture compliant* hoặc *user role* chỉ có hiệu lực nếu có **nguồn dữ liệu, policy và tích hợp được cấu hình thực sự**. Một EAP-TLS certificate hợp lệ tự nó không cung cấp kết quả kiểm tra malware, patch level hoặc tài khoản đăng nhập của người đang sử dụng.
+Conditions like *posture compliant* or *user role* take effect only when **backed by real data sources, policies, and configured integrations**. A valid EAP-TLS certificate alone does not provide malware checks, patch levels, or the identity of the person currently logged into the OS.
 
-### 7.1. Thuộc tính VLAN thường được dùng
+### 7.1. Commonly used VLAN attributes
 
-Các RADIUS attributes chuẩn thường dùng trong mô hình VLAN assignment:
+Standard RADIUS attributes commonly used in VLAN assignment models:
 
-| Attribute | Giá trị logic minh họa | Mục đích |
+| Attribute | Illustrative logical value | Purpose |
 |---|---|---|
-| `Tunnel-Type` | `VLAN` | Thể hiện loại tunnel/assignment được yêu cầu. |
-| `Tunnel-Medium-Type` | `IEEE-802` | Chỉ môi trường liên quan Ethernet/802. |
-| `Tunnel-Private-Group-ID` | `"10"` | VLAN ID theo biểu diễn chuỗi của thuộc tính. |
-| `Filter-Id` hoặc vendor-specific attributes | `EMPLOYEE-ACL` | Yêu cầu/đánh dấu chính sách theo khả năng sản phẩm. |
+| `Tunnel-Type` | `VLAN` | Indicates requested tunnel/assignment type. |
+| `Tunnel-Medium-Type` | `IEEE-802` | Specifies Ethernet/802 medium. |
+| `Tunnel-Private-Group-ID` | `"10"` | VLAN ID as a string representation in the attribute. |
+| `Filter-Id` or vendor-specific attributes | `EMPLOYEE-ACL` | Requests/tags policy per product capability. |
 
-Đây là **minh họa**, không phải payload cấu hình có thể copy cho mọi AP/NAC. Một số nền tảng hỗ trợ downloadable ACL, role ID, Security Group Tag hoặc policy động thông qua thuộc tính riêng của vendor.
+These are **illustrative**, not copy-paste payloads for every AP/NAC. Some platforms support downloadable ACLs, role IDs, Security Group Tags, or dynamic policies via vendor-specific attributes.
 
-### 7.2. Dynamic VLAN vẫn cần hạ tầng lớp 2/lớp 3
+### 7.2. Dynamic VLANs still rely on Layer-2/Layer-3 infrastructure
 
-Nếu AAA trả `VLAN=30` nhưng trunk giữa AP và switch **không cho VLAN 30 đi qua**, thiết bị có thể:
+If AAA returns `VLAN=30` yet the trunk between AP and switch **does not permit VLAN 30**, the device may:
 
-- Xác thực 802.1X thành công.
-- Hoàn tất trao đổi khóa Wi-Fi.
-- Nhưng không nhận DHCP, không liên lạc được gateway hoặc bị cô lập ngoài dự kiến.
+- Pass 802.1X authentication.
+- Complete the Wi-Fi key exchange.
+- Yet fail to get DHCP, reach the gateway, or be unexpectedly isolated.
 
-Vì vậy phải kiểm tra **SSID ↔ WLAN policy ↔ dynamic VLAN ↔ AP uplink/trunk ↔ switch ↔ DHCP/relay ↔ router/firewall**. VLAN khác nhau chia miền lớp 2; truy cập xuyên VLAN còn phụ thuộc route và firewall policy.
+Therefore, verify **SSID ↔ WLAN policy ↔ dynamic VLAN ↔ AP uplink/trunk ↔ switch ↔ DHCP/relay ↔ router/firewall**. Different VLANs separate Layer-2 domains; cross-VLAN reachability still depends on routing and firewall policy.
 
-### 7.3. Thiết kế theo role thay vì chỉ theo SSID
+### 7.3. Role-based design instead of SSID-only design
 
-| Đối tượng | Xác thực đề xuất | Phân đoạn minh họa | Quyền truy cập |
+| Subject | Recommended authentication | Illustrative segmentation | Access rights |
 |---|---|---|---|
-| Laptop nhân viên quản lý | EAP-TLS với certificate thiết bị phù hợp | `VLAN 10 - CORP` | DNS/NTP, Internet, các dịch vụ nghiệp vụ được cấp quyền |
-| Thiết bị nhà thầu được quản lý | EAP-TLS theo danh tính và policy nhà thầu | `VLAN 20 - CONTRACTOR` | Chỉ các ứng dụng dự án được phê duyệt |
-| BYOD đáp ứng điều kiện | EAP method và onboarding được phê duyệt | `VLAN 30 - BYOD` | Truy cập giới hạn, ưu tiên ứng dụng qua gateway an toàn |
-| Thiết bị vi phạm compliance | NAC policy/quarantine theo cơ chế hỗ trợ | `VLAN 90 - REMEDIATION` | Chỉ dịch vụ cần để sửa và xác minh trạng thái |
-| IoT không hỗ trợ 802.1X | Thiết kế ngoại lệ riêng, không giả định EAP-TLS khả dụng | `VLAN 40 - IOT` | Chỉ dịch vụ điều khiển/giám sát cần thiết, anti-spoofing |
+| Managed employee laptop | EAP-TLS with appropriate device certificate | `VLAN 10 - CORP` | DNS/NTP, Internet, authorized business services |
+| Managed contractor device | EAP-TLS per contractor identity and policy | `VLAN 20 - CONTRACTOR` | Approved project applications only |
+| Eligible BYOD | Approved EAP method and onboarding | `VLAN 30 - BYOD` | Restricted access, prefer apps via secure gateway |
+| Non-compliant device | NAC policy/quarantine per supported mechanism | `VLAN 90 - REMEDIATION` | Only services needed to remediate and re-verify |
+| IoT lacking 802.1X | Separate exception design; do not assume EAP-TLS | `VLAN 40 - IOT` | Required control/monitoring services only, anti-spoofing |
 
-Địa chỉ VLAN và policy trong bảng là **ví dụ**. Không nên chỉ dựa vào MAC address của IoT làm danh tính có bảo đảm; nếu thiết bị không hỗ trợ 802.1X, cần đánh giá rủi ro, phân đoạn và phương pháp cấp quyền bổ sung.
+VLAN IDs and policies in the table are **examples**. Do not rely solely on an IoT MAC address as assured identity; if a device lacks 802.1X support, evaluate risk, segmentation, and supplemental authorization controls.
 
-## 8. Kiến trúc tham chiếu: từ Wi-Fi tới tài nguyên doanh nghiệp
+## 8. Reference architecture: from Wi-Fi to enterprise resources
 
-Giả sử công ty có một SSID quản lý `CORP-WIFI` và một SSID dành cho khách `GUEST-WIFI`. Mục tiêu:
+Suppose a company has a managed SSID `CORP-WIFI` and a guest SSID `GUEST-WIFI`. Goals:
 
-- Nhân viên/thiết bị có certificate hợp lệ được 802.1X/EAP-TLS và gán role phù hợp.
-- Khách không được dùng cùng danh tính/cơ chế như nhân viên nếu chưa được phê duyệt.
-- RADIUS và WLAN management không được truy cập từ guest network.
-- Sau xác thực, traffic vẫn đi qua phân đoạn mạng và policy truy cập ứng dụng.
+- Employees/devices with valid certificates run 802.1X/EAP-TLS and receive the right role.
+- Guests cannot use employee identities/mechanisms without approval.
+- RADIUS and WLAN management are unreachable from the guest network.
+- Post-authentication, traffic still passes through network segmentation and application access policies.
 
 ```mermaid
 flowchart TB
     E["Managed laptop<br/>EAP-TLS supplicant"] --> AP["AP / WLAN Controller<br/>SSID CORP-WIFI"]
-    G["Guest device"] --> GP["Guest SSID / Portal<br/>thiết kế riêng"]
-    AP -->|"RADIUS qua management network"| AAA["AAA / RADIUS HA"]
+    G["Guest device"] --> GP["Guest SSID / Portal<br/>separate design"]
+    AP -->|"RADIUS via management network"| AAA["AAA / RADIUS HA"]
     AAA --> PKI["PKI / Identity / NAC"]
     AP --> S["Switch trunk / role mapping"]
     GP --> S
@@ -390,114 +390,114 @@ flowchart TB
     FW --> NET["Internet egress"]
 ```
 
-**Sơ đồ là kiến trúc logic, không phải sơ đồ frame forwarding cụ thể của mọi controller.** Một hệ thống có thể local bridge tại AP hoặc tunnel dữ liệu về controller; VLAN tagging và vị trí firewall thực tế thay đổi theo triển khai.
+**This diagram depicts logical architecture, not the exact frame-forwarding diagram of every controller.** Systems may bridge locally at the AP or tunnel data to a controller; VLAN tagging and actual firewall placement vary by deployment.
 
-### 8.1. Ma trận tối thiểu
+### 8.1. Minimal access matrix
 
-| Nguồn | Đích | Chính sách ví dụ | Lưu ý |
+| Source | Destination | Example policy | Notes |
 |---|---|---|---|
-| AP/controller management | RADIUS AAA | Allow đúng authentication/accounting/CoA transport cần dùng | Giới hạn source/destination, bảo vệ đường AAA |
-| CORP clients | Internal DNS/NTP | Allow dịch vụ cần thiết | Đảm bảo DNS path, IPv6 NDP/RA đúng |
-| CORP clients | Business API | Allow HTTPS tới endpoint được cấp quyền | API vẫn phải kiểm tra AuthN/AuthZ |
-| CONTRACTOR/BYOD | Database/MGMT | Deny theo mặc định | Ngoại lệ theo quy trình được phê duyệt |
-| GUEST clients | CORP/MGMT/AAA | Deny | Cần firewall policy và client isolation nếu áp dụng |
-| REMEDIATION | Update/MDM/NAC service | Allow giới hạn | Không cho truy cập production rộng |
-| MGMT admin | AP/controller/AAA | Allow từ VPN/bastion được cấp quyền | Xác thực mạnh và audit quản trị |
+| AP/controller management | RADIUS AAA | Allow required auth/accounting/CoA transport | Restrict source/dest, protect AAA path |
+| CORP clients | Internal DNS/NTP | Allow needed services | Ensure DNS path, proper IPv6 NDP/RA |
+| CORP clients | Business API | Allow HTTPS to authorized endpoints | API must still check AuthN/AuthZ |
+| CONTRACTOR/BYOD | Database/MGMT | Deny by default | Exceptions via approved workflow |
+| GUEST clients | CORP/MGMT/AAA | Deny | Requires firewall policy and client isolation where applicable |
+| REMEDIATION | Update/MDM/NAC service | Limited Allow | Do not grant broad production access |
+| MGMT admin | AP/controller/AAA | Allow from authorized VPN/bastion | Strong auth and administrative audit |
 
-Nếu traffic giữa hai vùng được định tuyến trên switch L3 trước khi tới firewall mong muốn, firewall đó **không nhìn thấy và không tự chặn** những kết nối này. Cần xác định đúng enforcement point, giống mọi thiết kế segmentation.
+If traffic between two zones routes on an L3 switch before reaching the intended firewall, that firewall **never sees and cannot block** those connections. Identify the real enforcement point, just as in any segmentation design.
 
-### 8.2. DHCP/DNS sau xác thực
+### 8.2. DHCP/DNS after authentication
 
-Một lỗi điển hình: RADIUS trả `Access-Accept`, client thấy “Connected”, nhưng không có Internet. Nguyên nhân có thể là:
+A classic failure: RADIUS returns `Access-Accept`, the client shows “Connected,” yet there is no Internet. Possible causes:
 
-- Dynamic VLAN không nằm trong allowed VLANs trên uplink.
-- DHCP scope/relay hoặc server không hoạt động.
-- IPv6 RA/DHCPv6 và ICMPv6 bị chặn.
-- DNS resolver sai hoặc traffic tới resolver bị firewall chặn.
-- Default route/ACL hoặc proxy sai.
+- Dynamic VLAN missing from allowed VLANs on the uplink.
+- DHCP scope/relay or server not working.
+- IPv6 RA/DHCPv6 and ICMPv6 blocked.
+- Wrong DNS resolver or firewall blocking traffic to the resolver.
+- Incorrect default route/ACL or proxy.
 
-**Không cần và không nên tắt 802.1X** chỉ để xử lý lỗi DHCP sau khi auth đã thành công; phải điều tra đúng tầng.
+**Do not disable 802.1X** just to troubleshoot DHCP failures after auth already succeeded; investigate the right layer.
 
-## 9. Triển khai EAP-TLS: PKI, provisioning và vòng đời thiết bị
+## 9. Deploying EAP-TLS: PKI, provisioning, and device lifecycle
 
-Để dùng EAP-TLS quy mô lớn, tổ chức cần vận hành **Public Key Infrastructure (PKI)** hoặc dịch vụ chứng chỉ có quản trị. Đây không chỉ là bước tạo certificate lúc đầu, mà còn là toàn bộ vòng đời danh tính.
+To run EAP-TLS at scale, an organization needs a **Public Key Infrastructure (PKI)** or managed certificate service. This spans not just initial cert issuance, but the entire identity lifecycle.
 
-### 9.1. Thành phần cần có
+### 9.1. Required components
 
-1. **CA/trust model:** CA phát hành server và client certificates theo phạm vi/chuỗi tin cậy được quản lý.
-2. **Registration/enrollment:** xác định ai/thiết bị nào được cấp certificate, kiểm tra quyền trước khi cấp.
-3. **Key generation/storage:** private key được tạo/lưu trong TPM/Secure Enclave/OS keystore hoặc kho bí mật phù hợp; giảm khả năng bị sao chép.
-4. **Profile deployment:** phân phối SSID, EAP method, CA certificate, server name, lựa chọn client cert và chính sách PMF/RSN bằng MDM/GPO hoặc công cụ tin cậy.
-5. **Renewal:** tự động gia hạn trước khi hết hạn, không làm đồng loạt ngắt kết nối khi roll over.
-6. **Revocation/disable:** cơ chế thu hồi chứng chỉ, ngắt quyền truy cập và xử lý thiết bị mất/nhân viên nghỉ.
-7. **Audit:** lưu kết quả cấp/thu hồi và mapping certificate → asset/user theo thời gian, giới hạn quyền xem thông tin.
+1. **CA/trust model:** CAs issuing server and client certificates within a managed scope/trust chain.
+2. **Registration/enrollment:** determines who/which device receives a certificate, checking authorization before issuance.
+3. **Key generation/storage:** private keys generated/stored in TPM/Secure Enclave/OS keystore or suitable secret store; minimize exportability.
+4. **Profile deployment:** distribute SSID, EAP method, CA certificate, server name, client cert selection, and PMF/RSN policy via MDM/GPO or trusted tooling.
+5. **Renewal:** auto-renew ahead of expiration without mass disconnects during rollover.
+6. **Revocation/disable:** mechanism to revoke certificates, cut access, and handle lost devices or departing staff.
+7. **Audit:** retain issuance/revocation records and certificate → asset/user mappings over time, with restricted viewing access.
 
-### 9.2. Server certificate và client certificate khác vai trò
+### 9.2. Server certificates and client certificates play different roles
 
-| Thuộc tính | Server certificate (AAA/EAP) | Client certificate |
+| Attribute | Server certificate (AAA/EAP) | Client certificate |
 |---|---|---|
-| Ai dùng private key? | AAA server | Thiết bị/supplicant |
-| Tên/định danh cần ràng buộc | RADIUS server name(s) được client phê duyệt | Device/user ID phù hợp chính sách mapping |
-| Extended Key Usage thường gặp | `serverAuth` theo khả năng/profile | `clientAuth` theo khả năng/profile |
-| Ai kiểm tra? | Client/supplicant | AAA/RADIUS |
-| Khi hết hạn hoặc bị thu hồi | Nhiều client có thể không auth được | Thiết bị hoặc user liên quan không auth được |
+| Who uses the private key? | AAA server | Device/supplicant |
+| Name/identifier to pin | Client-approved RADIUS server name(s) | Device/user ID matching mapping policy |
+| Common Extended Key Usage | `serverAuth` per capability/profile | `clientAuth` per capability/profile |
+| Who checks it? | Client/supplicant | AAA/RADIUS |
+| On expiry or revocation | Many clients may fail to authenticate | Relevant device or user fails to authenticate |
 
-Các profile X.509/EKU và cơ chế kiểm tra phải tương thích với EAP method và nền tảng thực tế. **Chỉ có CN trông đúng không đủ** nếu client/server không kiểm tra SAN/name, chain hoặc policy theo cấu hình đã được thiết lập.
+X.509/EKU profiles and verification mechanisms must align with the actual EAP method and platforms. **Having a seemingly valid CN is insufficient** if the client/server checks SAN/name, chain, or policy per configured settings.
 
-### 9.3. Quy trình onboarding thiết bị minh họa
+### 9.3. Illustrative device onboarding workflow
 
 ```text
-Thiết bị vào MDM / asset inventory
+Device enters MDM / asset inventory
           |
           v
-Xác minh quyền sở hữu và compliance tối thiểu
+Verify ownership and baseline compliance
           |
           v
-Enroll client certificate + giữ private key an toàn
+Enroll client certificate + secure private key
           |
           v
-MDM cài profile CORP-WIFI:
+MDM pushes CORP-WIFI profile:
   EAP-TLS, trusted CA, allowed RADIUS server names
           |
           v
-Client kết nối và kiểm tra chứng chỉ server
+Client connects and validates server certificate
           |
           v
-AAA kiểm tra certificate client + role policy
+AAA validates client certificate + role policy
           |
           v
-Gán VLAN/role, thiết lập khóa, nhận IP và kiểm thử quyền
+Assign VLAN/role, establish keys, get IP, and verify permissions
 ```
 
-Không nên yêu cầu nhân viên tự tải certificate private key qua email hoặc gửi khóa lên ticket. Với thiết bị không hỗ trợ MDM/TPM, cần đánh giá giải pháp enrollment và bảo vệ khóa tương ứng.
+Do not ask employees to download private keys over email or upload keys to tickets. For devices without MDM/TPM support, evaluate appropriate enrollment and key-protection options.
 
-### 9.4. Thu hồi không có nghĩa mọi phiên lập tức bị cắt
+### 9.4. Revocation does not instantly terminate every active session
 
-Khi user hoặc device bị thu hồi:
+When a user or device is revoked:
 
-- AAA có thể từ chối **phiên xác thực mới** theo trạng thái account/cert hiện tại.
-- Một phiên Wi-Fi **đang hoạt động** có thể tiếp tục tới khi session được reauthenticate, hết hạn hoặc bị disconnect theo cơ chế sản phẩm.
-- Có thể dùng CoA/Disconnect-Request hoặc chính sách controller để hạn chế phiên đang sống khi hỗ trợ.
-- Certificate revocation checking (CRL/OCSP) có hành vi và xử lý outage khác nhau theo cấu hình; cần kiểm thử trường hợp không truy cập được nguồn trạng thái thu hồi.
+- AAA can reject **new authentication sessions** based on current account/cert status.
+- An **active Wi-Fi session** may continue until reauthentication, timeout, or explicit disconnect per product behavior.
+- CoA/Disconnect-Request or controller policies can terminate live sessions where supported.
+- Certificate revocation checking (CRL/OCSP) varies in behavior and outage handling by configuration; test what happens when revocation status sources are unreachable.
 
-Thiết kế phải có **thời gian thu hồi mục tiêu** và cách kiểm chứng thực tế, không chỉ xóa một certificate record rồi kết luận máy đã bị đuổi khỏi mạng.
+Designs must define a **target revocation time** and real verification method, not merely delete a certificate record and assume the machine was evicted from the network.
 
-## 10. Ví dụ cấu hình supplicant và cách kiểm tra
+## 10. Example supplicant configuration and inspection
 
-Ví dụ dưới đây dành cho **Linux `wpa_supplicant` hỗ trợ EAP-TLS**, minh họa việc chọn CA, tên RADIUS server và client certificate. **Đây không phải profile WPA3-Enterprise đầy đủ**; những tham số chọn RSN/cipher/PMF, phương thức cất khóa và tên interface phải dựa vào AP/controller/OS đang dùng.
+The example below is for **Linux `wpa_supplicant` supporting EAP-TLS**, illustrating CA selection, RADIUS server name pinning, and client certificate. **This is not a full WPA3-Enterprise profile**; RSN/cipher/PMF selectors, key-storage methods, and interface names must match your AP/controller/OS.
 
 ```ini
-# Nội dung minh họa một network block trong wpa_supplicant.conf.
-# File chứa đường dẫn khóa riêng cần được giới hạn quyền đọc.
+# Illustrative network block in wpa_supplicant.conf.
+# Files containing private key paths must have restricted read permissions.
 network={
     ssid="CORP-WIFI"
     key_mgmt=WPA-EAP
     eap=TLS
     identity="device-042@corp.example.test"
 
-    # CA cụ thể được phép phát hành chứng chỉ RADIUS.
+    # Specific CA authorized to issue the RADIUS certificate.
     ca_cert="/etc/wifi/corp-radius-ca.pem"
-    # Ràng buộc tên server được chấp nhận theo khả năng supplicant.
+    # Pin acceptable server name per supplicant capability.
     domain_match="radius.corp.example.test"
 
     client_cert="/etc/wifi/device-042.crt"
@@ -505,434 +505,434 @@ network={
 }
 ```
 
-**Những giới hạn quan trọng:**
+**Important caveats:**
 
-- `key_mgmt=WPA-EAP` trong ví dụ mô tả cấu hình kiểu WPA2-Enterprise/EAP thông dụng; **không tự kích hoạt** mọi yêu cầu WPA3-Enterprise. Phải xác minh mode được negotiated trên client/AP và cấu hình WPA3 phù hợp nếu cần.
-- `domain_match` cần được supplicant phiên bản đang chạy hỗ trợ và xác thực đúng tên trong certificate; với những hệ thống dùng `domain_suffix_match` hoặc cơ chế khác, phải kiểm tra semantic để không vô tình tin phạm vi quá rộng.
-- `identity` chỉ là định danh logic trong EAP; server phải map tới chứng chỉ/danh tính hợp lệ, không tin bất kỳ chuỗi identity tự khai nào.
-- `client_cert` và `private_key` trong bài là đường dẫn minh họa. Trong hệ thống thật nên ưu tiên kho khóa phần cứng/OS và enrollment có quản lý, không lưu private key dùng chung trong repository.
-- Không thêm lựa chọn **bỏ xác minh certificate/CA** chỉ vì kết nối đang lỗi. Cần sửa chính xác trust chain, server name hoặc đồng hồ hệ thống.
-- Không tự chạy cấu hình lên máy production đang quản trị từ xa nếu chưa có phương án kết nối dự phòng.
+- `key_mgmt=WPA-EAP` in the example reflects common WPA2-Enterprise/EAP config; it **does not automatically enable** all WPA3-Enterprise requirements. Verify the mode negotiated on client/AP and configure WPA3 appropriately if needed.
+- `domain_match` must be supported by the running supplicant version and match the name in the certificate; on systems using `domain_suffix_match` or other mechanisms, check semantics so you do not inadvertently trust an overly broad scope.
+- `identity` is only a logical EAP identifier; the server must map to a valid certificate/identity and never trust arbitrary self-declared strings.
+- `client_cert` and `private_key` here are illustrative file paths. Production systems should favor hardware/OS keystores and managed enrollment, never storing shared private keys in repositories.
+- Never add options that **skip certificate/CA validation** just because a connection is failing. Fix the trust chain, server name, or system clock instead.
+- Do not apply untested configs to remotely managed production machines without a fallback connection path.
 
-### 10.1. Quan sát phía client Linux
+### 10.1. Client-side observation on Linux
 
 ```bash
-# Nếu dùng NetworkManager, xem trạng thái Wi-Fi và kết nối.
+# If using NetworkManager, inspect Wi-Fi status and connections.
 nmcli device status
 nmcli connection show --active
 
-# Xem liên kết Wi-Fi khi công cụ iw có sẵn.
+# View Wi-Fi link if the iw tool is available.
 iw dev wlan0 link
 
-# Xem địa chỉ và route sau khi đã xác thực.
+# Inspect IP addresses and routes after authentication.
 ip -br address
 ip route
 ip -6 route
 
-# Xem sự kiện mạng (nếu service tương ứng được dùng).
+# View network events (if the corresponding services are used).
 journalctl -u NetworkManager --since "30 minutes ago"
 journalctl -u wpa_supplicant --since "30 minutes ago"
 ```
 
-`wlan0` có thể mang tên khác; môi trường dùng NetworkManager, iwd, wpa_supplicant độc lập hay một stack khác cũng sẽ có lệnh/log khác. Không mong chờ mọi hệ thống đều có cả hai services `NetworkManager` và `wpa_supplicant` đang hoạt động.
+`wlan0` may have another name; environments running NetworkManager, iwd, standalone wpa_supplicant, or another stack will have different commands/logs. Do not assume every system runs both `NetworkManager` and `wpa_supplicant` services.
 
-### 10.2. Quan sát trên Windows
+### 10.2. Observation on Windows
 
 ```powershell
-# Trạng thái Wi-Fi và profile ở mức cấu hình, không chỉnh sửa.
+# Wi-Fi status and profiles at configuration level, read-only.
 netsh wlan show interfaces
 netsh wlan show profiles
 
-# Một số event WLAN AutoConfig gần đây khi log được bật.
+# Recent WLAN AutoConfig events when logging is enabled.
 Get-WinEvent -LogName 'Microsoft-Windows-WLAN-AutoConfig/Operational' -MaxEvents 20
 
-# Kiểm tra IP, gateway, DNS sau khi kết nối.
+# Check IP, gateway, and DNS after connecting.
 Get-NetIPConfiguration
 Get-DnsClientServerAddress
 ```
 
-Windows có thể quản lý profile 802.1X qua Group Policy, MDM và chứng chỉ trong certificate store. **Không khuyến nghị xóa profile/reinstall CA** như bước đầu khi chưa xác định sự cố vì có thể làm mất dữ liệu điều tra hoặc khiến thiết bị bị khóa khỏi mạng.
+Windows can manage 802.1X profiles via Group Policy, MDM, and certificates in the certificate store. **Do not advise deleting profiles/reinstalling CAs** as a blind first step before diagnosing the issue, as it can destroy investigation evidence or lock the device off the network.
 
-### 10.3. Kiểm chứng certificate của AAA trên hệ thống quản lý
+### 10.3. Verifying the AAA certificate on management systems
 
-Với một certificate file **có quyền đọc**, lệnh minh họa:
+For a **readable** certificate file, an illustrative command:
 
 ```bash
 openssl x509 -in radius-server.crt \
   -noout -subject -issuer -dates -ext subjectAltName
 ```
 
-Lệnh cho biết thông tin trong certificate file, **không tự chứng minh** supplicant đang nhìn thấy đúng certificate đó, chain được tin, private key khớp, hoặc server đã vượt qua policy. Cần đối chiếu cùng RADIUS logs, client TLS validation và certificate profile thực tế.
+This shows what is inside the certificate file; it **does not prove** the supplicant sees that exact certificate, that the chain is trusted, that the private key matches, or that the server passes policy. Cross-check against RADIUS logs, client TLS validation, and the active certificate profile.
 
-## 11. Roaming, reauthentication và các cơ chế hỗ trợ
+## 11. Roaming, reauthentication, and supporting mechanisms
 
-Trong văn phòng lớn, một laptop có thể di chuyển từ AP tầng 1 sang AP tầng 2 mà vẫn dùng cùng SSID. **Roaming** là quá trình chuyển kết nối giữa các BSS/AP; yêu cầu trải nghiệm tốt có thể khiến hệ thống dùng caching hoặc các cơ chế fast transition phù hợp.
+In a large office, a laptop may move from a floor-1 AP to a floor-2 AP while keeping the same SSID. **Roaming** is the process of transitioning connections between BSSs/APs; good user experience may lead systems to use caching or appropriate fast-transition mechanisms.
 
-| Cơ chế | Chức năng chính | Không nên nhầm |
+| Mechanism | Primary function | Do not confuse with |
 |---|---|---|
-| **802.11r Fast BSS Transition (FT)** | Hỗ trợ roaming nhanh bằng cơ chế liên quan khóa/transition | Không phải bỏ qua mọi bước bảo mật để “vào Wi-Fi không cần xác thực”. |
-| **802.11k** | Hỗ trợ thông tin neighbor/radio measurements | Không phải cơ chế certificate authentication. |
-| **802.11v** | Hỗ trợ quản lý/chỉ dẫn BSS transition theo khả năng client | Không đảm bảo client luôn tuân theo khuyến nghị AP. |
-| **PMKSA caching** và cơ chế cache liên quan | Giảm nhu cầu lặp lại một số thao tác khi reconnect/roam theo điều kiện | Không thay revocation, authorization và chính sách lifetime. |
-| **Periodic reauthentication/session timeout** | Có thể yêu cầu kiểm tra lại danh tính/quyền | Không nên mặc định một cấu hình timeout tốt cho mọi thiết bị/giao thức. |
+| **802.11r Fast BSS Transition (FT)** | Supports fast roaming via key/transition mechanisms | Not bypassing all security steps to “join Wi-Fi without authentication.” |
+| **802.11k** | Assists with neighbor/radio measurement info | Not a certificate authentication mechanism. |
+| **802.11v** | Supports BSS transition management/steering per client capability | Does not guarantee clients always follow AP recommendations. |
+| **PMKSA caching** and related caches | Reduces repeating certain operations on reconnect/roam under conditions | Does not replace revocation, authorization, or lifetime policies. |
+| **Periodic reauthentication/session timeout** | Can require re-checking identity/permissions | Should not assume one timeout value fits all devices/protocols. |
 
-Với VoWiFi/real-time calls, roaming chậm có thể gây mất tiếng hoặc gián đoạn ứng dụng. Nhưng bật FT không đúng hỗ trợ client/controller có thể gây lỗi association hoặc key handshake. Cần thử trên các nhóm thiết bị và firmware thực tế, đo **roam latency, auth failures và packet loss**, không chỉ nhìn RSSI.
+For VoWiFi/real-time calls, slow roaming can cause audio dropouts or app disruption. Yet enabling FT without verifying client/controller support can break association or key handshakes. Test across real device groups and firmware, measuring **roam latency, auth failures, and packet loss** rather than only RSSI.
 
-Nếu client sau roaming được chuyển sang VLAN mới mà thiết kế không duy trì đường IP hợp lệ, kết nối tầng ứng dụng có thể ngắt dù EAP thành công. Phải xét **mobility domain, L2/L3 roaming, policy continuity, DHCP/IPv6 và phiên ứng dụng**.
+If a client moves to a new VLAN after roaming without an IP-continuity design, application connections can drop even though EAP succeeded. Consider **mobility domains, L2/L3 roaming, policy continuity, DHCP/IPv6, and application sessions**.
 
-## 12. Threat modeling cho enterprise wireless authentication
+## 12. Threat modeling for enterprise wireless authentication
 
-Hệ thống bảo vệ nhiều thành phần: sóng vô tuyến, thiết bị đầu cuối, CA, AAA, AP/controller, switching/uplink, DNS/DHCP và các ứng dụng sau khi xác thực. Mô hình hóa mối đe dọa theo nơi có khả năng bị giả mạo hoặc cấu hình sai.
+The system protects multiple components: radio space, endpoints, CA, AAA, APs/controllers, switching/uplinks, DNS/DHCP, and post-authentication applications. Model threats around where spoofing or misconfiguration can occur.
 
-| Mối đe dọa | Điều kiện/ảnh hưởng | Phòng vệ cần kiểm tra |
+| Threat | Condition/impact | Defenses to verify |
 |---|---|---|
-| **Evil twin / rogue AP** | AP giả dùng SSID tương tự để dụ client kết nối | Supplicant xác minh certificate và tên RADIUS, MDM profile, WIDS/WIPS theo policy |
-| **Credential harvesting** | PEAP/TTLS client bỏ qua certificate verification hoặc inner method yếu | Ràng buộc CA/server names, ưu tiên EAP-TLS, training và thiết lập qua MDM |
-| **Private key của client bị lộ** | Đối tượng khác dùng certificate/key như một thiết bị hợp lệ | TPM/Secure Enclave/OS keystore, quyền truy cập, thu hồi và quản lý vòng đời |
-| **RADIUS server/secret bị lộ** | AAA bị giả mạo hoặc policy/thuộc tính bị can thiệp theo bối cảnh | Bảo vệ management plane, RadSec khi hỗ trợ, unique secrets, RBAC/audit |
-| **RADIUS policy mở quá rộng** | Client hợp lệ được đưa nhầm vào VLAN quản trị | Least privilege, role mapping, review, test negative/positive |
-| **Trunk/VLAN sai** | Client được xác thực nhưng dữ liệu rơi vào vùng không mong muốn hoặc mất DHCP | Đồng bộ allowed VLANs, switch ACL, DHCP relay và audit đường đi |
-| **Thiết bị không được quản lý dùng tài khoản hợp lệ** | Chỉ xác thực user, không ràng buộc posture/device | Device EAP-TLS, NAC/MDM, policy gắn compliance |
-| **Replay/fake management frames** | Có thể gây ngắt kết nối hoặc tác động Wi-Fi nếu thiếu bảo vệ | PMF ở chế độ tương thích, cập nhật firmware, giám sát RF |
-| **Jamming/DoS lớp vô tuyến** | Dịch vụ Wi-Fi không sẵn sàng dù credential vẫn an toàn | RF design, monitoring, HA, phương án ứng phó; PMF không chống jamming |
-| **RADIUS không sẵn sàng** | Client mới không auth được, người dùng mất truy cập | AAA HA, kiểm thử failover, đồng nhất certificate/policy, runbook |
-| **Thu hồi chậm** | Máy bị mất vẫn giữ một phiên hoặc credential chưa hết hiệu lực | CoA/Disconnect, CRL/OCSP policy, session timeout và asset response |
-| **MAC spoofing** | Gán quyền theo MAC bị vượt qua hoặc inventory sai | Không dùng MAC làm xác thực mạnh, 802.1X cert và NAC |
-| **Bỏ lọt IPv6** | Wi-Fi auth đúng nhưng route/firewall IPv6 quá rộng | IPv6 RA/DHCPv6, ICMPv6 và L3 policy riêng |
+| **Evil twin / rogue AP** | Rogue AP uses lookalike SSID to lure clients | Supplicant checks cert and RADIUS name, MDM profiles, WIDS/WIPS per policy |
+| **Credential harvesting** | PEAP/TTLS client skips cert verification or uses weak inner method | Pin CA/server names, prefer EAP-TLS, training, and MDM provisioning |
+| **Client private key compromised** | Unauthorized party uses cert/key as a valid device | TPM/Secure Enclave/OS keystore, access controls, revocation, and lifecycle management |
+| **RADIUS server/secret compromised** | AAA spoofed or policy/attributes tampered depending on context | Protect management plane, RadSec where supported, unique secrets, RBAC/audit |
+| **Over-permissive RADIUS policy** | Valid client placed into management VLAN | Least privilege, role mapping, reviews, negative/positive tests |
+| **Wrong trunk/VLAN** | Client authenticated, yet data lands in wrong zone or loses DHCP | Sync allowed VLANs, switch ACLs, DHCP relay, and path audits |
+| **Unmanaged device uses valid account** | Only user authenticated, no posture/device binding | Device EAP-TLS, NAC/MDM, compliance-bound policies |
+| **Replayed/fake management frames** | Can cause disconnects or Wi-Fi disruption if unprotected | Compatible PMF mode, firmware updates, RF monitoring |
+| **Radio-layer jamming/DoS** | Wi-Fi service unavailable even while credentials remain safe | RF design, monitoring, HA, response plans; PMF does not stop jamming |
+| **RADIUS unavailable** | New clients cannot auth, users lose access | AAA HA, failover testing, consistent certs/policies, runbooks |
+| **Slow revocation** | Lost machine keeps an active session or unexpired credential | CoA/Disconnect, CRL/OCSP policy, session timeouts, and asset response |
+| **MAC spoofing** | MAC-based access bypassed or inventory skewed | Never use MAC as strong auth; 802.1X certs and NAC |
+| **IPv6 leakage** | Wi-Fi auth works yet IPv6 routes/firewalls are overly permissive | Dedicated IPv6 RA/DHCPv6, ICMPv6, and L3 policies |
 
-### 12.1. Evil twin là vấn đề xác minh identity của AAA
+### 12.1. Evil twin is an AAA identity-verification problem
 
-Đặt SSID giống mạng công ty không tự làm một rogue AP có chứng chỉ RADIUS được tin cậy. Nếu supplicant **xác minh đúng CA và server name** và dùng EAP method an toàn, đối tượng giả khó hoàn tất xác thực như AAA hợp lệ.
+Setting the same SSID as the corporate network does not give a rogue AP a trusted RADIUS certificate. If the supplicant **properly validates the CA and server name** and uses a secure EAP method, a spoofer struggles to complete authentication like legitimate AAA.
 
-Ngược lại, nếu người dùng được phép bỏ qua cảnh báo chứng chỉ hoặc profile không ràng buộc tên server, kẻ tấn công có thể tạo môi trường giả khiến một số phương thức EAP kém an toàn phơi lộ thông tin xác thực. **Hướng phòng vệ ưu tiên là client profile được quản lý**, không chỉ tìm và tắt AP giả trong môi trường RF.
+Conversely, if users can bypass certificate warnings or the profile fails to pin server names, an attacker can construct a rogue environment that exposes credentials in weaker EAP methods. **The primary defense is managed client profiles**, not merely hunting and disabling rogue APs in RF space.
 
-### 12.2. Phân biệt PMF, mã hóa và xác thực
+### 12.2. Distinguish PMF, encryption, and authentication
 
-- **802.1X/EAP:** xác thực danh tính và tạo cơ sở khóa.
-- **WPA/RSN encryption:** bảo vệ frame dữ liệu trên liên kết Wi-Fi.
-- **PMF:** bảo vệ một số robust management frames.
-- **TLS/mTLS ứng dụng:** bảo vệ kết nối đến API và/hoặc xác thực service trên đường end-to-end tương ứng.
-- **Firewall/NAC:** kiểm soát tài nguyên nào client được truy cập sau khi có kết nối.
+- **802.1X/EAP:** verifies identity and supplies key basis.
+- **WPA/RSN encryption:** protects data frames on the Wi-Fi link.
+- **PMF:** protects certain robust management frames.
+- **Application TLS/mTLS:** protects API connections and/or authenticates services end-to-end as designed.
+- **Firewall/NAC:** controls which resources a client can reach after connecting.
 
-Không có một cơ chế đơn lẻ thay hết các cơ chế còn lại. **Một laptop xác thực EAP-TLS thành công vẫn cần TLS và authorization khi gọi API nội bộ.**
+No single control replaces the others. **A laptop authenticating via EAP-TLS still needs TLS and authorization when calling internal APIs.**
 
-## 13. Phương pháp điều tra: xác định bước đầu tiên thất bại
+## 13. Investigation methodology: find the first failing step
 
-Khi người dùng nói “Wi-Fi không vào được”, hãy tách thành các trạng thái có thể kiểm chứng:
+When a user says “Wi-Fi doesn't work,” break it into verifiable states:
 
 ```mermaid
 flowchart TD
-    A["Client không truy cập được ứng dụng"] --> B{"Phát hiện SSID/association ổn?"}
-    B -- Không --> C["RF, SSID, band, bảo mật WPA/PMF, AP availability"]
-    B -- Có --> D{"802.1X/EAP thành công?"}
-    D -- Không --> E["EAP method, server certificate, client cert, RADIUS AAA"]
-    D -- Có --> F{"Key handshake và policy/VLAN thành công?"}
-    F -- Không --> G["RSN/cipher/PMF, key exchange, VLAN role, controller"]
-    F -- Có --> H{"Có IP/gateway/DNS đúng?"}
-    H -- Không --> I["Trunk, DHCP/relay, IPv6 RA, DNS resolver"]
-    H -- Có --> J{"Route/TLS/ứng dụng thành công?"}
-    J -- Không --> K["L3 firewall, route, VPN, TLS certificate, app auth"]
-    J -- Có --> L["Kiểm tra trải nghiệm, roaming, logging và SLO"]
+    A["Client cannot reach application"] --> B{"SSID discovery / association stable?"}
+    B -- No --> C["RF, SSID, band, WPA/PMF security, AP availability"]
+    B -- Yes --> D{"802.1X/EAP succeeded?"}
+    D -- No --> E["EAP method, server certificate, client cert, RADIUS AAA"]
+    D -- Yes --> F{"Key handshake and policy/VLAN succeeded?"}
+    F -- No --> G["RSN/cipher/PMF, key exchange, VLAN role, controller"]
+    F -- Yes --> H{"Valid IP/gateway/DNS?"}
+    H -- No --> I["Trunk, DHCP/relay, IPv6 RA, DNS resolver"]
+    H -- Yes --> J{"Route/TLS/application succeeded?"}
+    J -- No --> K["L3 firewall, route, VPN, TLS certificate, app auth"]
+    J -- Yes --> L["Check UX, roaming, logging, and SLO"]
 ```
 
-### 13.1. Bảng triệu chứng theo lớp
+### 13.1. Symptom table by layer
 
-| Triệu chứng | Điểm điều tra ưu tiên | Bằng chứng cần có |
+| Symptom | Priority check point | Evidence needed |
 |---|---|---|
-Không thấy SSID | RF/AP/SSID availability | AP status, radio/channel, thiết bị và độ phủ |
-| Thấy SSID nhưng không association | WPA/RSN/PMF/client compatibility | AP association log, negotiated security capabilities |
-| “Cannot validate server certificate” | Trust CA, tên RADIUS server, certificate expiry, clock | Supplicant EAP/TLS logs, cert SAN/chain, allowed server names |
-| EAP-TLS bị Reject | Certificate client, identity mapping, CA/revocation, NAC policy | RADIUS reject reason, issuer/serial, asset/role |
-| RADIUS timeout | Reachability/AAA server, transport, shared secret/trust | AP/controller logs, RADIUS ports, network flow, HA state |
-| EAP Success rồi disconnect | Four-way handshake, RSN/PMF hoặc controller policy | EAPOL/key messages, AP logs, supplicant state |
-| Connected nhưng IP `169.254.x.x` | DHCPv4 chưa hoàn tất hoặc client fallback link-local | VLAN assignment, DHCP Discover/Offer, relay, scope |
-| IP thuộc subnet sai | Dynamic VLAN/RADIUS role hoặc DHCP/SSID mapping sai | Access-Accept attributes, AP VLAN, DHCP server identifier |
-| IP đúng nhưng không có Internet | DNS, gateway, route, ACL/firewall, proxy | IP/mask, DNS response, traceroute, policy logs |
-| Chỉ một AP/zone bị lỗi | AP uplink, trunk, AAA connectivity, RF | AP name/BSSID, VLAN allowed, controller event |
-| Sau roaming cuộc gọi bị ngắt | FT/PMK cache/mobility, L2/L3 policy continuity | Roam timeline, key/auth logs, IP change, loss/latency |
-| Chỉ thiết bị cũ không kết nối | WPA3/PMF/EAP method/cipher support | Client driver/OS, negotiated RSN, supported EAP |
+| SSID not visible | RF/AP/SSID availability | AP status, radio/channel, device, and coverage |
+| Sees SSID but fails association | WPA/RSN/PMF/client compatibility | AP association log, negotiated security capabilities |
+| “Cannot validate server certificate” | CA trust, RADIUS server name, cert expiry, clock | Supplicant EAP/TLS logs, cert SAN/chain, allowed server names |
+| EAP-TLS Rejected | Client certificate, identity mapping, CA/revocation, NAC policy | RADIUS reject reason, issuer/serial, asset/role |
+| RADIUS timeout | AAA server reachability, transport, shared secret/trust | AP/controller logs, RADIUS ports, network flows, HA state |
+| EAP Success then disconnect | Four-way handshake, RSN/PMF, or controller policy | EAPOL/key messages, AP logs, supplicant state |
+| Connected but IP `169.254.x.x` | DHCPv4 incomplete or client fell back to link-local | VLAN assignment, DHCP Discover/Offer, relay, scope |
+| IP in wrong subnet | Dynamic VLAN/RADIUS role or DHCP/SSID mapping error | Access-Accept attributes, AP VLAN, DHCP server identifier |
+| Valid IP but no Internet | DNS, gateway, route, ACL/firewall, proxy | IP/mask, DNS response, traceroute, policy logs |
+| Only one AP/zone fails | AP uplink, trunk, AAA connectivity, RF | AP name/BSSID, allowed VLANs, controller events |
+| Call drops after roaming | FT/PMK cache/mobility, L2/L3 policy continuity | Roam timeline, key/auth logs, IP change, loss/latency |
+| Only legacy devices fail to connect | WPA3/PMF/EAP method/cipher support | Client driver/OS, negotiated RSN, supported EAP |
 
-**Một RADIUS `Access-Accept` không chứng minh DHCP hoặc Internet hoạt động.** **Một DHCP lease hợp lệ cũng không chứng minh người dùng đã được cấp quyền vào ứng dụng.**
+**A RADIUS `Access-Accept` does not prove DHCP or Internet works.** **A valid DHCP lease likewise does not prove the user is authorized for the application.**
 
-### 13.2. Phân biệt lỗi xác thực và lỗi chứng chỉ
+### 13.2. Distinguishing auth failures from certificate failures
 
-Giả sử laptop báo `EAP-TLS authentication failed`. Có thể:
+Suppose a laptop reports `EAP-TLS authentication failed`. Possibilities:
 
-1. Client không tin **RADIUS server certificate** (đúng hành vi khi CA/tên không phù hợp).
-2. Client không có **client certificate** hoặc không truy cập được private key.
-3. Server từ chối certificate client vì hết hạn, sai CA, revocation hoặc policy mapping.
-4. Client và server không thương lượng được TLS/EAP method.
-5. RADIUS không nhận được các thông điệp cần thiết vì network/timeout.
+1. Client does not trust the **RADIUS server certificate** (expected behavior if CA/name mismatches).
+2. Client lacks a **client certificate** or cannot access its private key.
+3. Server rejects the client certificate due to expiry, wrong CA, revocation, or policy mapping.
+4. Client and server cannot negotiate a TLS/EAP method.
+5. RADIUS did not receive required messages due to network/timeout.
 
-Không sửa bằng cách “disable validate certificate” hoặc bật một EAP method yếu tùy tiện. Thu **reason codes phía supplicant và RADIUS** để xác định bước nào không thành công.
+Never fix this by clicking “disable validate certificate” or arbitrarily enabling a weak EAP method. Collect **supplicant and RADIUS reason codes** to pinpoint the failing step.
 
-### 13.3. Quan sát EAPOL và RADIUS tại điểm đúng
+### 13.3. Observing EAPOL and RADIUS at the right vantage points
 
-Ví dụ capture trên thiết bị được phép, interface phù hợp:
+Example captures on authorized systems and interfaces:
 
 ```bash
-# EAPOL tại liên kết hỗ trợ hiển thị loại frame này.
-# Tên interface chỉ minh họa; việc thấy EAPOL phụ thuộc nơi capture.
+# EAPOL on a link supporting visibility of these frame types.
+# Interface name is illustrative; seeing EAPOL depends on capture point.
 sudo tcpdump -eni wlan0 'ether proto 0x888e'
 
-# Tại management link giữa authenticator và RADIUS server:
+# On the management link between authenticator and RADIUS server:
 sudo tcpdump -ni mgmt0 '(udp port 1812 or udp port 1813)'
 ```
 
-**Lưu ý:**
+**Notes:**
 
-- AP/controller có thể tunnel hoặc proxy trao đổi EAP, nên capture tại một interface không nhất thiết thấy toàn bộ các messages ở dạng dự kiến.
-- Với RadSec, RADIUS chạy trong TLS/TCP; filter chỉ UDP `1812/1813` sẽ không nhìn thấy trao đổi ấy.
-- 802.11 capture, monitor mode, driver và encryption state ảnh hưởng dữ liệu có thể quan sát.
-- EAP-TLS có dữ liệu handshake nhạy cảm; packet capture hoặc RADIUS logs cần được bảo vệ theo chính sách.
-- Một packet EAPOL nhìn thấy ở client không chứng minh AAA server đã nhận EAP-Message; phải đối chiếu AP/controller/RADIUS logs.
+- APs/controllers may tunnel or proxy EAP exchanges, so capturing on one interface will not necessarily show every message in expected form.
+- With RadSec, RADIUS runs over TLS/TCP; filtering only UDP `1812/1813` will miss that traffic.
+- 802.11 capture, monitor mode, drivers, and encryption state affect observable data.
+- EAP-TLS involves sensitive handshake data; packet captures and RADIUS logs must be protected per policy.
+- Seeing an EAPOL packet at the client does not prove the AAA server received the EAP-Message; cross-check AP/controller/RADIUS logs.
 
-### 13.4. Những log nên tương quan
+### 13.4. Logs to correlate
 
-| Hệ thống | Trường hữu ích | Điều không được suy diễn |
+| System | Useful fields | Do not infer |
 |---|---|---|
-| Supplicant/client | SSID/BSSID, EAP method, certificate error, state, timestamp | Thông báo UI “Connected” không đồng nghĩa mọi lớp thành công |
-| AP/controller | Association, EAP/RSN result, RADIUS server, VLAN/role, disconnect reason | Association không phải ứng dụng được cấp quyền |
-| RADIUS | Username/outer identity phù hợp, client certificate result, Accept/Reject, policy ID, AAA node | `Access-Accept` không chứng minh gateway/route hoạt động |
-| DHCP/IPv6 services | Lease, client ID, VLAN, RA/DHCPv6, DNS/gateway | Lease hiện tại không gắn chắc IP với user trong quá khứ |
-| Firewall/NDR/IDS | Source/destination, flow, deny/allow, anomaly | IP có thể bị tái cấp hoặc qua NAT; flow không xác thực user |
-| MDM/PKI | Enrollment, cert serial/expiry/revocation, device compliance | Inventory record không chứng minh thiết bị đang an toàn ở thời điểm hiện tại |
+| Supplicant/client | SSID/BSSID, EAP method, certificate error, state, timestamp | UI “Connected” does not mean every layer succeeded |
+| AP/controller | Association, EAP/RSN result, RADIUS server, VLAN/role, disconnect reason | Association does not equal authorized app access |
+| RADIUS | Appropriate username/outer identity, client cert result, Accept/Reject, policy ID, AAA node | `Access-Accept` does not prove gateway/routing works |
+| DHCP/IPv6 services | Lease, client ID, VLAN, RA/DHCPv6, DNS/gateway | Current lease does not permanently tie an IP to a historical user |
+| Firewall/NDR/IDS | Source/destination, flow, deny/allow, anomaly | IPs can be reassigned or NATted; flows do not authenticate users |
+| MDM/PKI | Enrollment, cert serial/expiry/revocation, device compliance | An inventory record does not prove the device is clean right now |
 
-Trong thực tế **Calling-Station-Id** ở RADIUS có thể chứa MAC client và **Called-Station-Id** có thể chứa AP/BSSID/SSID theo format vendor. MAC randomization, thay adapter hoặc thiết bị dùng chung có thể làm thông tin thay đổi; cần ghép thêm certificate serial/asset identity và **timestamp đúng thời điểm sự kiện**.
+In practice, **Calling-Station-Id** in RADIUS may hold the client MAC and **Called-Station-Id** may hold AP/BSSID/SSID in vendor-specific format. MAC randomization, adapter swaps, or shared devices can change these values; also correlate certificate serial/asset identity and **accurate event timestamps**.
 
-## 14. Vận hành quy mô lớn và giám sát chất lượng xác thực
+## 14. Operating at scale and monitoring authentication quality
 
-Hệ thống 802.1X/RADIUS nằm trên đường quan trọng: nếu AAA lỗi, số lượng lớn client mới có thể không truy cập mạng. Các chỉ số cần đo gồm:
+The 802.1X/RADIUS system sits on the critical path: if AAA fails, large numbers of new clients may lose network access. Metrics to measure include:
 
-| Nhóm chỉ số | Câu hỏi |
+| Metric group | Question |
 |---|---|
-| EAP auth success/reject/timeout | Phần trăm client xác thực thành công theo SSID/AP/EAP method/AAA node? |
-| TLS/certificate errors | Có CA, hostname, certificate expiry, CRL/OCSP lỗi hoặc time skew không? |
-| RADIUS server latency | Authentication có chậm và timeout khi tải cao không? |
-| Retry và failover | AP có chuyển đúng sang AAA dự phòng không, chính sách giữa các node có đồng nhất không? |
-| Unauthorized VLAN assignment | Có client nào được đưa vào role/VLAN ngoài kỳ vọng? |
-| Key handshake failures | EAP thành công nhưng four-way handshake lỗi ở nhóm client/firmware nào? |
-| DHCP/DNS post-auth failure | Có bao nhiêu thiết bị xác thực được nhưng không nhận IP/dịch vụ nền? |
-| Roaming interruption | Khi chuyển AP, auth/FT latency và packet loss có ảnh hưởng ứng dụng thời gian thực? |
-| Certificates expiring | Bao nhiêu chứng chỉ server/client sắp hết hạn? Tỷ lệ renew thành công? |
-| Policy changes / CoA | Ai thay policy hoặc phát lệnh disconnect; kết quả/rollback là gì? |
+| EAP auth success/reject/timeout | Percentage of clients authenticating successfully by SSID/AP/EAP method/AAA node? |
+| TLS/certificate errors | Are there CA, hostname, cert expiry, CRL/OCSP errors, or time skew? |
+| RADIUS server latency | Is authentication slowing down and timing out under heavy load? |
+| Retry and failover | Do APs fail over cleanly to secondary AAA, and are policies identical across nodes? |
+| Unauthorized VLAN assignment | Are any clients landing in unexpected roles/VLANs? |
+| Key handshake failures | On which client/firmware groups does EAP succeed yet four-way handshake fail? |
+| Post-auth DHCP/DNS failure | How many devices authenticate yet fail to obtain IP/core services? |
+| Roaming interruption | When switching APs, do auth/FT latency and packet loss impact real-time apps? |
+| Certificates expiring | How many server/client certs are nearing expiration? Renewal success rate? |
+| Policy changes / CoA | Who changed policy or issued disconnects; what were the result/rollback? |
 
-### 14.1. Alert dựa trên ngữ cảnh thay vì chỉ một con số
+### 14.1. Context-based alerting instead of raw counts
 
-Ví dụ **RADIUS Reject tăng đột ngột ở một AP** có thể do profile mới bị lỗi, sự cố radio, một nhóm thiết bị vừa hết hạn certificate hoặc hành vi không được phép. Cần phân nhóm theo **SSID, AP/controller, EAP method, reason code, certificate issuer, AAA node, thời gian deploy và loại thiết bị**.
+For instance, a **sudden spike in RADIUS Rejects at one AP** could stem from a broken new profile, radio trouble, a batch of devices with simultaneously expiring certificates, or unauthorized attempts. Break down by **SSID, AP/controller, EAP method, reason code, certificate issuer, AAA node, deploy time, and device type**.
 
-Không tự coi mọi Reject là tấn công brute force; cũng không tự coi nhiều Access-Accept là tốt nếu policy bị cấu hình mở. Các chỉ số phải được gắn với kết quả **kết nối đúng role**.
+Do not assume every Reject is a brute-force attack; nor assume high Access-Accept counts are healthy if policies are overly permissive. Metrics must tie back to **connecting into the right role**.
 
-### 14.2. Cập nhật RADIUS certificate mà không làm gián đoạn
+### 14.2. Rotating RADIUS certificates without downtime
 
-1. Kiểm kê tên AAA endpoints, certificate SAN, CA, ngày hết hạn, tất cả supplicant profiles/MDM.
-2. Phát hành certificate mới đúng tên và profile; chuẩn bị trust chain được phép.
-3. Nếu đổi CA, lên kế hoạch **giai đoạn cùng tin cậy CA cũ và mới** khi phù hợp với chính sách, không bỏ xác minh.
-4. Thử EAP-TLS/PEAP đúng nhóm client, OS, AP/controller và AAA node trong staging/canary.
-5. Triển khai theo từng nhóm, theo dõi Reject/certificate errors và xác nhận policy VLAN.
-6. Kiểm tra failover AAA và roaming; tránh tất cả node cùng dùng certificate cũ đã hết hạn.
-7. Thu hồi/tắt trust cũ theo lịch đã kiểm chứng, bảo đảm có phương án khôi phục quản trị.
+1. Inventory AAA endpoint names, certificate SANs, CAs, expiry dates, and all supplicant/MDM profiles.
+2. Issue the new certificate with the proper name and profile; prepare the authorized trust chain.
+3. If changing CAs, plan an **overlap period trusting both old and new CAs** when aligned with policy—never skip validation.
+4. Test EAP-TLS/PEAP across client groups, OSs, APs/controllers, and AAA nodes in staging/canary.
+5. Roll out in waves, watch Reject/certificate errors, and confirm VLAN policies.
+6. Verify AAA failover and roaming; avoid letting all nodes hold expired old certificates simultaneously.
+7. Revoke/remove old trust on a verified schedule, keeping an administrative recovery path.
 
-Một server certificate hết hạn có thể khiến **hàng nghìn client cùng ngừng auth**; đây là rủi ro vận hành khác với việc một client certificate riêng lẻ hết hạn.
+An expired server certificate can cause **thousands of clients to stop authenticating at once**; this is a very different operational blast radius than a single client certificate expiring.
 
-## 15. Kế hoạch triển khai có kiểm chứng
+## 15. Verifiable deployment plan
 
-Đối với mạng đang dùng shared PSK, nên triển khai Enterprise theo từng nhóm thay vì chuyển toàn tổ chức trong một bước.
+For networks currently using shared PSKs, roll out Enterprise in waves rather than switching the whole organization in one cutover.
 
-### 15.1. Các giai đoạn thực hiện
+### 15.1. Execution phases
 
-1. **Inventory:** danh sách thiết bị, OS/driver, Wi-Fi chipset, hỗ trợ EAP-TLS/WPA3/PMF, thiết bị IoT/legacy.
-2. **Identity & PKI:** chọn method, certificate enrollment, thiết kế CA, server names, trust distribution và revocation.
-3. **AAA/NAC:** dựng RADIUS HA, policy role/VLAN/ACL, accounting, management ACL và audit.
-4. **WLAN design:** kiểm tra SSID, AP/controller security mode, RSN/PMF, roaming, VLAN trunk, firewall và DHCP/IPv6.
-5. **Pilot:** một nhóm laptop quản lý, nhiều OS/firmware, nhiều AP và một vùng ít rủi ro.
-6. **Positive/negative tests:** thử user/device hợp lệ và không hợp lệ, certificate sai/hết hạn, policy role sai, AAA node down, trunk VLAN thiếu.
-7. **MDM rollout:** đẩy profile có CA và server names được ràng buộc, không yêu cầu người dùng bỏ qua cảnh báo.
-8. **Quan sát:** đo auth failure, RADIUS timeout, key handshake, DHCP sau auth, kết nối ứng dụng và roaming.
-9. **Chuyển đổi có kiểm soát:** loại bỏ shared PSK cũ theo kế hoạch; giữ đường quản trị dự phòng.
-10. **Vận hành dài hạn:** rotation, revocation, threat monitoring, review policy, kiểm tra HA và incident playbooks.
+1. **Inventory:** list devices, OS/drivers, Wi-Fi chipsets, EAP-TLS/WPA3/PMF support, and IoT/legacy devices.
+2. **Identity & PKI:** choose method, cert enrollment, CA design, server names, trust distribution, and revocation.
+3. **AAA/NAC:** build RADIUS HA, role/VLAN/ACL policies, accounting, management ACLs, and audit.
+4. **WLAN design:** verify SSIDs, AP/controller security modes, RSN/PMF, roaming, VLAN trunks, firewalls, and DHCP/IPv6.
+5. **Pilot:** a group of managed laptops spanning OSs/firmware, multiple APs, and a low-risk area.
+6. **Positive/negative tests:** test valid and invalid users/devices, wrong/expired certs, wrong role policies, AAA node down, missing trunk VLAN.
+7. **MDM rollout:** push profiles pinning CA and server names, never asking users to bypass warnings.
+8. **Observation:** measure auth failures, RADIUS timeouts, key handshakes, post-auth DHCP, app connectivity, and roaming.
+9. **Controlled cutover:** retire old shared PSKs on schedule; keep an administrative fallback path.
+10. **Long-term operations:** rotation, revocation, threat monitoring, policy reviews, HA drills, and incident playbooks.
 
-### 15.2. Ma trận kiểm thử tối thiểu
+### 15.2. Minimum test matrix
 
-| Kịch bản | Kết quả mong đợi | Bằng chứng |
+| Scenario | Expected result | Evidence |
 |---|---|---|
-| Thiết bị EAP-TLS hợp lệ | Accept, vào role/VLAN đã định | Client/EAP logs, RADIUS Accept + attributes, AP VLAN |
-| Client không tin RADIUS CA/tên | Từ chối server certificate | Supplicant TLS validation event |
-| Client certificate không hợp lệ | Reject, không có quyền vào CORP | AAA reject reason, mapping certificate |
-| Client hợp lệ nhưng policy là Contractor | Chỉ vào VLAN/role Contractor | RADIUS attributes, firewall deny tới vùng nhạy cảm |
-| RADIUS node chính không sẵn sàng | Client có thể auth qua node dự phòng theo thiết kế và deadline | AP failover logs, AAA node logs |
-| VLAN động thiếu trên uplink trong lab | Authentication có thể thành công, DHCP/IP thất bại theo đường thử | AAA Accept, AP mapping, trunk/DHCP capture |
-| Roam giữa hai AP | Không có ngắt kết nối nghiêm trọng so với mục tiêu ứng dụng | Roam event, latency, key/auth state |
-| Certificate bị thu hồi | Auth mới bị từ chối theo revocation policy, session cũ xử lý theo mục tiêu đã thiết kế | PKI/AAA logs và CoA/session status |
-| IPv6 hoạt động | Nhận RA/default route và tuân thủ firewall IPv6 | Interface config, RA/NDP, policy logs |
+| Valid EAP-TLS device | Accept, enters designated role/VLAN | Client/EAP logs, RADIUS Accept + attributes, AP VLAN |
+| Client distrusts RADIUS CA/name | Rejects server certificate | Supplicant TLS validation event |
+| Invalid client certificate | Reject, denied CORP access | AAA reject reason, certificate mapping |
+| Valid client with Contractor policy | Enters Contractor VLAN/role only | RADIUS attributes, firewall deny to sensitive zones |
+| Primary RADIUS node unavailable | Client auths via backup node per design and SLA | AP failover logs, AAA node logs |
+| Dynamic VLAN missing on lab uplink | Auth may succeed; DHCP/IP fails along test path | AAA Accept, AP mapping, trunk/DHCP capture |
+| Roam between two APs | No severe disconnect relative to app target | Roam event, latency, key/auth state |
+| Revoked certificate | New auth denied per revocation policy; live session handled per design | PKI/AAA logs and CoA/session status |
+| IPv6 operation | Receives RA/default route and obeys IPv6 firewall | Interface config, RA/NDP, policy logs |
 
-**Không chạy negative test gây mất mạng trên production** nếu chưa có kế hoạch thay đổi được ủy quyền, thiết bị thử nghiệm riêng và rollback. Đối với thử nghiệm evil twin, chỉ sử dụng lab cô lập và dữ liệu/chứng chỉ giả lập được phép.
+**Do not run outage-inducing negative tests on production** without an authorized change plan, dedicated test devices, and rollback. For evil twin testing, use only isolated labs and authorized synthetic data/certificates.
 
-## 16. Các tình huống điều tra thực tế
+## 16. Practical troubleshooting scenarios
 
-### Tình huống A: Nhân viên kết nối được Wi-Fi giả nhưng đăng nhập hệ thống thất bại
+### Scenario A: Employee connected to a fake Wi-Fi yet corporate login failed
 
-**Quan sát:** Thiết bị được phép “không xác minh certificate” trong profile PEAP, tự kết nối vào SSID có tên giống mạng công ty ở khu vực công cộng.
+**Observation:** The device had “do not verify certificate” enabled in its PEAP profile and auto-connected to a lookalike corporate SSID in a public area.
 
-**Vấn đề:** Tên SSID không xác thực danh tính AP/AAA. Nếu client bỏ qua CA/server name verification, có nguy cơ kết nối tới hệ thống xác thực do đối tượng khác kiểm soát.
+**Problem:** An SSID name does not authenticate AP/AAA identity. When a client skips CA/server name validation, it risks talking to an authentication system controlled by someone else.
 
-**Khắc phục:** Thu hồi/đổi thông tin xác thực nếu nghi lộ; điều tra endpoint và log identity; cấp lại profile từ MDM với EAP method được phê duyệt, tin cậy CA và ràng buộc server names. Không giải quyết bằng cách chỉ đổi tên SSID.
+**Remediation:** Rotate/revoke credentials if exposure is suspected; investigate endpoint and identity logs; re-provision via MDM with an approved EAP method, trusted CA, and pinned server names. Do not try fixing this merely by renaming the SSID.
 
-### Tình huống B: Laptop EAP-TLS chỉ bị lỗi sau khi đổi certificate RADIUS
+### Scenario B: EAP-TLS laptops fail only after RADIUS certificate renewal
 
-**Quan sát:** Laptop A vẫn vào mạng, laptop B báo certificate name mismatch; AP/RADIUS vẫn hoạt động với một số client.
+**Observation:** Laptop A still connects, while laptop B reports certificate name mismatch; AP/RADIUS still works for some clients.
 
-**Giả thuyết:** Server certificate mới có SAN không khớp allowed server names của nhóm B, hoặc một AAA node vẫn trình diện certificate cũ.
+**Hypothesis:** The new server certificate's SAN does not match group B's allowed server names, or one AAA node is still presenting the old certificate.
 
-**Kiểm chứng:** So profile MDM, CA, SAN, thời hạn và RADIUS node thực tế mà mỗi client sử dụng. Sửa trust/naming/deployment; không tắt kiểm tra certificate.
+**Verification:** Compare MDM profiles, CAs, SANs, validity dates, and the exact RADIUS node each client hits. Fix trust/naming/deployment; never disable certificate checking.
 
-### Tình huống C: Authentication thành công nhưng không có IP
+### Scenario C: Authentication succeeds yet no IP is assigned
 
-**Quan sát:** RADIUS trả `Access-Accept` kèm `VLAN=30`; supplicant báo đã hoàn tất EAP, nhưng client nhận IPv4 link-local `169.254.x.x`.
+**Observation:** RADIUS returns `Access-Accept` with `VLAN=30`; the supplicant reports EAP complete, yet the client gets IPv4 link-local `169.254.x.x`.
 
-**Giả thuyết:** VLAN 30 bị thiếu trên AP uplink, relay/DHCP scope VLAN 30 sai hoặc firewall/port policy chặn DHCP.
+**Hypothesis:** VLAN 30 is missing on the AP uplink, VLAN 30 relay/DHCP scope is wrong, or firewall/port policy blocks DHCP.
 
-**Kiểm chứng:** Xem AP/controller assigned VLAN, trunk allowed list, DHCP Discover/Offer, server identifier và lease. Chỉ sửa đúng đường dữ liệu hậu xác thực.
+**Verification:** Inspect AP/controller assigned VLAN, trunk allowed list, DHCP Discover/Offer, server identifier, and leases. Fix only the post-authentication data path.
 
-### Tình huống D: Một nhân viên hợp lệ được đưa nhầm vào VLAN quản trị
+### Scenario D: A regular employee lands in the management VLAN by mistake
 
-**Quan sát:** AAA Access-Accept áp role quản trị dù user không thuộc nhóm được cấp quyền.
+**Observation:** AAA Access-Accept applies the management role even though the user is not in the authorized group.
 
-**Giả thuyết:** Policy group matching sai thứ tự, identity mapping lỗi, certificate thuộc nhóm cũ hoặc AAA HA node lệch cấu hình.
+**Hypothesis:** Policy group matching order is wrong, identity mapping failed, the certificate belongs to an old group, or AAA HA nodes have drifted configs.
 
-**Kiểm chứng:** Kiểm tra RADIUS policy ID, user/device identity, directory groups, thứ tự/ưu tiên rule, từng AAA node và VLAN/ACL thực tế. Thu hồi quyền sai theo quy trình, rồi thử **negative authorization** cho các nhóm khác.
+**Verification:** Check RADIUS policy ID, user/device identity, directory groups, rule precedence, every AAA node, and actual VLAN/ACLs. Revoke improper permissions per procedure, then run **negative authorization** tests for other groups.
 
-### Tình huống E: Laptop xác thực được nhưng roaming chậm làm gián đoạn cuộc gọi
+### Scenario E: Laptop authenticates yet slow roaming drops calls
 
-**Quan sát:** Lúc chuyển tầng, AP association thay đổi và RADIUS/EAP lại chạy đầy đủ mỗi lần; cuộc gọi bị mất âm thanh.
+**Observation:** When changing floors, AP association changes and full RADIUS/EAP runs every time; calls lose audio.
 
-**Giả thuyết:** FT/PMKSA caching không hoạt động hoặc không tương thích; cũng có thể RF quality, client roaming algorithm, VLAN mobility hoặc DHCP ảnh hưởng.
+**Hypothesis:** FT/PMKSA caching is not working or incompatible; RF quality, client roaming algorithm, VLAN mobility, or DHCP could also contribute.
 
-**Kiểm chứng:** Đo timeline roam, EAP/RSN messages, RSSI, packet loss và IP continuity. Không bật 802.11r đại trà khi chưa kiểm thử trên client legacy.
+**Verification:** Measure roam timeline, EAP/RSN messages, RSSI, packet loss, and IP continuity. Do not enable 802.11r broadly without testing legacy clients.
 
-### Tình huống F: Nhiều thiết bị bắt đầu EAP Reject vào nửa đêm
+### Scenario F: Many devices start getting EAP Reject at midnight
 
-**Quan sát:** RADIUS Accept giảm mạnh, lỗi “certificate expired/not yet valid” tăng trên nhiều AP.
+**Observation:** RADIUS Accepts drop sharply, with “certificate expired/not yet valid” errors rising across multiple APs.
 
-**Giả thuyết:** AAA server certificate hết hạn, client certificates cùng chu kỳ hết hạn, hệ thống thời gian sai hoặc PKI revocation dependency gặp vấn đề.
+**Hypothesis:** AAA server certificate expired, client certificates expired in a batch, system clocks skewed, or PKI revocation dependencies failed.
 
-**Kiểm chứng:** Phân loại lỗi server certificate vs client certificate, kiểm tra UTC/time sync, trust chain và HA node. Khôi phục bằng chứng chỉ/cấu hình hợp lệ theo quy trình, không bỏ TLS validation.
+**Verification:** Distinguish server certificate errors from client certificate errors, check UTC/time sync, trust chain, and HA nodes. Restore valid certs/configs per process rather than disabling TLS validation.
 
-### Tình huống G: AP mới chỉ hoạt động với mạng Guest
+### Scenario G: New AP works only for the Guest network
 
-**Quan sát:** Guest SSID truy cập Internet bình thường; CORP-WIFI với 802.1X luôn timeout.
+**Observation:** Guest SSID reaches the Internet normally; CORP-WIFI with 802.1X always times out.
 
-**Giả thuyết:** AP chưa được đăng ký đúng RADIUS client/NAS, sai source IP/shared secret, thiếu route/firewall tới AAA hoặc policy AAA chưa nhận biết AP.
+**Hypothesis:** The AP is not properly registered as a RADIUS client/NAS, has the wrong source IP/shared secret, lacks route/firewall to AAA, or AAA policy does not recognize the AP.
 
-**Kiểm chứng:** Xem AP management IP, AAA client inventory, Access-Request có tới server không, log invalid authenticator/shared secret, transport và policy áp cho NAS. **Guest hoạt động không chứng minh AAA path hoạt động.**
+**Verification:** Check AP management IP, AAA client inventory, whether Access-Request reaches the server, invalid authenticator/shared secret logs, transport, and NAS policy. **Guest working does not prove the AAA path works.**
 
-### Tình huống H: Thiết bị cũ không vào được SSID sau khi bật WPA3-Enterprise
+### Scenario H: Legacy devices cannot join after enabling WPA3-Enterprise
 
-**Quan sát:** Thiết bị mới dùng được, máy quét mã vạch cũ không association hoặc key handshake thất bại.
+**Observation:** New devices work fine, while old barcode scanners fail association or key handshake.
 
-**Giả thuyết:** Client không hỗ trợ mode WPA3, PMF bắt buộc, cipher/AKM hoặc TLS/EAP method được triển khai.
+**Hypothesis:** Clients lack support for the deployed WPA3 mode, required PMF, cipher/AKM, or TLS/EAP method.
 
-**Kiểm chứng:** Inventory OS/driver, RSN/AKM negotiation, AP/controller logs và firmware. Nếu cần giữ thiết bị legacy, tách SSID/segment theo chính sách rủi ro và kế hoạch thay thế, không hạ toàn bộ mạng xuống cấu hình yếu.
+**Verification:** Inventory OS/drivers, RSN/AKM negotiation, AP/controller logs, and firmware. If legacy hardware must stay, separate its SSID/segment under a risk policy and replacement plan rather than downgrading the whole network.
 
-## 17. Những hiểu lầm phổ biến
+## 17. Common misconceptions
 
-| Nhận định | Điều cần hiểu đúng |
+| Claim | Accurate understanding |
 |---|---|
-| “SSID bí mật là đủ an toàn.” | SSID không phải phương thức xác thực mạnh; tên SSID có thể bị biết hoặc giả mạo. |
-| “WPA2-Enterprise là một mật khẩu dùng chung.” | Enterprise thường dùng 802.1X/EAP và AAA, khác Personal/PSK. |
-| “EAP-TLS không cần xác minh chứng chỉ server vì đã có client cert.” | Client vẫn phải xác minh **RADIUS server**; nếu không, có nguy cơ nói chuyện với bên giả mạo. |
-| “RADIUS Access-Accept có nghĩa Internet hoạt động.” | Còn four-way handshake, VLAN, DHCP/IPv6, DNS, routing, firewall và ứng dụng. |
-| “Gán VLAN động là bảo vệ mọi truy cập.” | VLAN phân đoạn lớp 2; cần ACL/firewall và authN/authZ tại ứng dụng. |
-| “MAC address là thiết bị được xác thực.” | MAC có thể đổi/giả mạo, đặc biệt khi có randomization. |
-| “Có shared secret RADIUS là toàn bộ traffic đã mã hóa.” | RADIUS transport truyền thống có những giới hạn; cần bảo vệ network path, cân nhắc RadSec. |
-| “WPA3-Enterprise luôn là 192-bit mode.” | WPA3-Enterprise có mode/yêu cầu tương ứng; cần kiểm tra khả năng hỗ trợ thực tế. |
-| “PMF ngăn được jamming.” | PMF chỉ bảo vệ một số management frames; không loại bỏ nhiễu/phá sóng. |
-| “802.11r làm Wi-Fi bỏ xác thực.” | Fast Transition có cơ chế khóa và điều kiện an toàn riêng; không phải mở mạng. |
-| “Thu hồi certificate sẽ ngắt mọi phiên ngay lập tức.” | Cần xét phiên đang sống, reauth và CoA/Disconnect nếu hỗ trợ. |
-| “Client vào được Wi-Fi nghĩa là máy sạch.” | EAP xác thực danh tính; compliance cần tín hiệu NAC/MDM/EDR và policy riêng. |
+| “A secret SSID is secure enough.” | An SSID is not strong authentication; SSID names can be learned or spoofed. |
+| “WPA2-Enterprise is just a shared password.” | Enterprise typically uses 802.1X/EAP and AAA, distinct from Personal/PSK. |
+| “EAP-TLS doesn't need server cert validation since there's a client cert.” | Clients must still verify the **RADIUS server**; otherwise they risk talking to an impostor. |
+| “RADIUS Access-Accept means the Internet works.” | Four-way handshake, VLAN, DHCP/IPv6, DNS, routing, firewall, and applications still follow. |
+| “Dynamic VLAN assignment protects all access.” | VLANs segment Layer 2; ACLs/firewalls and application AuthN/AuthZ are still needed. |
+| “A MAC address is an authenticated device.” | MACs can change/be spoofed, especially with randomization. |
+| “Setting a RADIUS shared secret encrypts all traffic.” | Traditional RADIUS transport has limits; protect the network path and consider RadSec. |
+| “WPA3-Enterprise is always 192-bit mode.” | WPA3-Enterprise has specific modes/requirements; verify actual support. |
+| “PMF prevents jamming.” | PMF protects only specific management frames; it does not eliminate interference/jamming. |
+| “802.11r makes Wi-Fi skip authentication.” | Fast Transition has its own key mechanisms and security conditions; it does not open the network. |
+| “Revoking a certificate cuts every session immediately.” | Account for active sessions, reauth intervals, and CoA/Disconnect if supported. |
+| “Joining Wi-Fi means the machine is clean.” | EAP authenticates identity; compliance requires NAC/MDM/EDR signals and separate policy. |
 
-## 18. Bài tập và câu hỏi ôn tập
+## 18. Exercises and review questions
 
-### Bài 1. Vì sao chứng chỉ RADIUS quan trọng?
+### Exercise 1. Why does the RADIUS certificate matter?
 
-Một laptop có certificate EAP-TLS hợp lệ nhưng profile Wi-Fi không ràng buộc CA/tên AAA server. Rủi ro chính là gì?
+A laptop has a valid EAP-TLS certificate, yet its Wi-Fi profile does not pin the CA/AAA server name. What is the main risk?
 
-**Gợi ý:** Client không xác minh được danh tính máy chủ đang thực hiện EAP. Cần tin CA được phê duyệt và kiểm tra đúng tên RADIUS server; client certificate đơn độc không đủ chống evil twin.
+**Hint:** The client cannot verify the identity of the server conducting EAP. You must trust an approved CA and check the exact RADIUS server name; a client certificate alone cannot stop evil twins.
 
-### Bài 2. EAP thành công nhưng DHCP lỗi
+### Exercise 2. EAP succeeds yet DHCP fails
 
-Client được RADIUS gán `VLAN 30`, nhưng không có IPv4. Nêu ít nhất bốn điểm cần kiểm tra.
+A client is assigned `VLAN 30` by RADIUS, yet receives no IPv4 address. List at least four items to inspect.
 
-**Gợi ý:** RADIUS Access-Accept attributes, AP/controller VLAN assignment, trunk allowed VLANs, DHCP scope/relay, gateway, UDP traffic/policy và DHCP log.
+**Hint:** RADIUS Access-Accept attributes, AP/controller VLAN assignment, trunk allowed VLANs, DHCP scope/relay, gateway, UDP traffic/policy, and DHCP logs.
 
-### Bài 3. WPA3 và PMF
+### Exercise 3. WPA3 and PMF
 
-Một kỹ sư tuyên bố “bật WPA3-Enterprise 192-bit” nhưng tất cả thiết bị đều dùng lại profile WPA2-Enterprise cũ và không thấy PMF. Có thể khẳng định hệ thống ở 192-bit mode không?
+An engineer claims “WPA3-Enterprise 192-bit is enabled,” yet all devices reuse old WPA2-Enterprise profiles and show no PMF. Can the system be confirmed in 192-bit mode?
 
-**Gợi ý:** Không. Phải kiểm tra negotiated AKM/cipher suite, PMF, EAP/TLS/certificate requirements và chứng nhận/khả năng của client/AP/controller.
+**Hint:** No. Check negotiated AKM/cipher suite, PMF, EAP/TLS/certificate requirements, and certification/support across client/AP/controller.
 
-### Bài 4. User và device identity
+### Exercise 4. User and device identity
 
-Laptop xác thực bằng machine EAP-TLS, sau đó một tài khoản khách đăng nhập OS. Khả năng người đó truy cập dữ liệu nội bộ cần được quyết định ở đâu?
+A laptop authenticates via machine EAP-TLS, then a guest user logs into the OS. Where must that user's access to internal data be decided?
 
-**Gợi ý:** Machine certificate chứng minh thiết bị; quyền người dùng cần hệ thống identity, NAC policy phù hợp và authorization ở ứng dụng, không dựa duy nhất vào IP/VLAN.
+**Hint:** Machine certificates prove the device; user permissions require identity systems, appropriate NAC policies, and application-layer authorization—never relying solely on IP/VLAN.
 
-### Bài 5. AAA dự phòng
+### Exercise 5. Redundant AAA
 
-Hai RADIUS servers đều hoạt động nhưng client luân phiên được đưa vào VLAN 10 và VLAN 90. Vì sao?
+Two RADIUS servers are both up, yet a client alternates between VLAN 10 and VLAN 90. Why?
 
-**Gợi ý:** Chính sách role, CA trust, certificate mapping, attribute hoặc group membership có thể lệch giữa hai nodes. Cần so từng Access-Accept và policy ID.
+**Hint:** Role policy, CA trust, certificate mapping, attributes, or group memberships may have drifted between the two nodes. Compare individual Access-Accepts and policy IDs.
 
-### Bài 6. RADIUS CoA và thu hồi
+### Exercise 6. RADIUS CoA and revocation
 
-Một thiết bị bị đánh dấu không compliant nhưng vẫn đang kết nối Wi-Fi. Xóa certificate trong hệ thống enrollment có đủ để ngắt phiên ngay không?
+A device is flagged non-compliant while currently connected to Wi-Fi. Is deleting the certificate in the enrollment system enough to disconnect the session immediately?
 
-**Gợi ý:** Chưa chắc. Cần kiểm tra thời gian/điều kiện reauthentication, revocation status, CoA/Disconnect và hiệu lực ACL trên phiên đang hoạt động.
+**Hint:** Not necessarily. Check reauthentication intervals/triggers, revocation status, CoA/Disconnect, and ACL enforcement on live sessions.
 
-### Bài 7. Captive portal và 802.1X
+### Exercise 7. Captive portal and 802.1X
 
-Guest Wi-Fi dùng captive portal và cấp IP trước khi hiện trang đăng nhập. Có thể nói đây là EAP-TLS enterprise authentication không?
+Guest Wi-Fi uses a captive portal and hands out an IP before showing the login page. Can this be called EAP-TLS enterprise authentication?
 
-**Gợi ý:** Không mặc nhiên. Captive portal là cơ chế ứng dụng/web access flow; 802.1X/EAP và WPA-Enterprise có các bước xác thực/khóa khác. Cần kiểm tra SSID security mode thực tế.
+**Hint:** Not by default. A captive portal is an application/web access flow; 802.1X/EAP and WPA-Enterprise have distinct authentication/key steps. Inspect the actual SSID security mode.
 
-### Bài 8. Khả năng giám sát
+### Exercise 8. Monitoring visibility
 
-SIEM thấy nhiều RADIUS Reject với cùng tên SSID nhưng từ nhiều BSSID. Bạn sẽ tương quan những gì trước khi khẳng định có tấn công?
+SIEM sees many RADIUS Rejects for the same SSID across multiple BSSIDs. What should you correlate before declaring an attack?
 
-**Gợi ý:** EAP method, TLS reason code, AAA node, certificate expiry/CA, thiết bị/OS, RADIUS client identity, thời gian deploy, roaming, RF và hoạt động identity bất thường.
+**Hint:** EAP method, TLS reason code, AAA node, certificate expiry/CA, device/OS, RADIUS client identity, deploy window, roaming, RF, and anomalous identity activity.
 
-### Bài 9. Network segmentation
+### Exercise 9. Network segmentation
 
-Một nhà thầu có EAP-TLS certificate hợp lệ và được cấp VLAN Contractor. Nhà thầu vẫn truy cập được IP của database. Có phải EAP-TLS yếu?
+A contractor holds a valid EAP-TLS certificate and receives the Contractor VLAN, yet can still reach the database IP. Is EAP-TLS weak?
 
-**Gợi ý:** Không nhất thiết. EAP-TLS xác thực danh tính; kiểm soát traffic giữa VLAN/role cần firewall/ACL và authZ ở database/API. Kiểm tra đúng đường L3 và rule.
+**Hint:** Not necessarily. EAP-TLS authenticates identity; controlling inter-VLAN/role traffic requires firewalls/ACLs and database/API AuthZ. Inspect the actual L3 path and rules.
 
-### Bài 10. Thay máy hoặc thay khóa
+### Exercise 10. Replacing a machine or rotating keys
 
-Thiết bị được cấp certificate mới nhưng RADIUS vẫn từ chối. Những yếu tố nào có thể khác nhau?
+A device receives a new certificate, yet RADIUS still rejects it. Which factors might differ?
 
-**Gợi ý:** CA/issuer, clientAuth EKU, identity mapping, tên certificate, revocation, private key, đồng hồ, policy NAC/MDM hoặc cấu hình server khác node. Cần evidence từ supplicant và AAA logs.
+**Hint:** CA/issuer, `clientAuth` EKU, identity mapping, certificate name, revocation, private key, clock, NAC/MDM policy, or differing server node configs. Collect evidence from supplicant and AAA logs.
 
-## 19. Checklist triển khai enterprise authentication an toàn
+## 19. Secure enterprise authentication deployment checklist
 
-- [ ] Có inventory SSID, AP/controller, client OS/driver và khả năng WPA2/WPA3/PMF/EAP.
-- [ ] Đã xác định rõ mô hình supplicant → authenticator → RADIUS/AAA, đường transport và nguồn identity.
-- [ ] EAP method được chọn theo rủi ro và khả năng quản trị; ưu tiên EAP-TLS cho thiết bị quản lý khi phù hợp.
-- [ ] Supplicant profile **bắt buộc xác minh CA và allowed RADIUS server names**; không cho phép bỏ qua certificate warning tùy tiện.
-- [ ] Client certificate có identity mapping, PKI enrollment, storage bảo mật, revocation và renewal có kiểm chứng.
-- [ ] Server certificate của mọi AAA node đúng SAN/EKU/CA/expiry và có kế hoạch rotation không gây gián đoạn.
-- [ ] RADIUS management plane được phân đoạn; AP/NAS được allowlist, dùng shared secrets mạnh và/hoặc RadSec theo khả năng.
-- [ ] AAA HA/failover được thử với policy và trust store đồng nhất, không chỉ kiểm tra port đang mở.
-- [ ] WPA/RSN negotiated mode, cipher, PMF, four-way handshake được xác minh trên client/AP thực tế.
-- [ ] Authorization gắn với role/device/user/posture theo nguồn dữ liệu được cấp quyền, không chỉ dựa MAC hay SSID.
-- [ ] Dynamic VLAN/ACL và AP uplink/trunk, DHCP/relay, IPv6 RA, DNS, routing/firewall được kiểm tra end-to-end.
-- [ ] Guest/BYOD/IoT/remediation nằm trong các vùng được kiểm soát, không thể tùy ý tới MGMT/AAA/database.
-- [ ] Roaming/802.11r/k/v và PMK caching được kiểm thử với thiết bị cũ, ứng dụng thời gian thực và policy continuity.
-- [ ] Có log association, EAP/TLS, AAA, key handshake, VLAN, DHCP, firewall và request ứng dụng với timestamp nhất quán.
-- [ ] Có phát hiện rogue AP/evil twin và đánh giá rủi ro credential harvesting, cert/key theft, fake RADIUS.
-- [ ] Thu hồi identity được xác minh cả phiên mới và phiên đang hoạt động; CoA/Disconnect được kiểm soát/audit.
-- [ ] Có alert về certificate expiry, RADIUS Reject/Timeout, lỗi key handshake, sai VLAN, auth latency và AAA failover.
-- [ ] Đã chạy positive và negative tests trong phạm vi được phép, có pilot/canary, quản trị dự phòng và rollback.
-- [ ] Không nhầm kết nối Wi-Fi thành công với quyền truy cập ứng dụng; giữ AuthN/AuthZ, TLS/mTLS và firewall riêng.
+- [ ] Inventoried SSIDs, APs/controllers, client OS/drivers, and WPA2/WPA3/PMF/EAP support.
+- [ ] Defined the supplicant → authenticator → RADIUS/AAA model, transport paths, and identity sources.
+- [ ] Selected EAP methods by risk and manageability; prioritized EAP-TLS for managed devices where appropriate.
+- [ ] Supplicant profiles **enforce CA and allowed RADIUS server name verification**; no arbitrary bypassing of certificate warnings.
+- [ ] Client certificates have verified identity mapping, PKI enrollment, secure storage, revocation, and renewal.
+- [ ] Server certificates across all AAA nodes have accurate SAN/EKU/CA/expiry and a zero-downtime rotation plan.
+- [ ] RADIUS management plane is segmented; APs/NASs are allowlisted, using strong shared secrets and/or RadSec where capable.
+- [ ] AAA HA/failover tested with synchronized policies and trust stores, not merely open ports.
+- [ ] WPA/RSN negotiated modes, ciphers, PMF, and four-way handshakes verified on real clients/APs.
+- [ ] Authorization binds to role/device/user/posture from authorized sources, not merely MAC or SSID.
+- [ ] Dynamic VLANs/ACLs and AP uplinks/trunks, DHCP/relays, IPv6 RA, DNS, and routing/firewalls tested end-to-end.
+- [ ] Guest/BYOD/IoT/remediation reside in controlled zones without arbitrary reachability to MGMT/AAA/databases.
+- [ ] Roaming/802.11r/k/v and PMK caching tested with legacy gear, real-time apps, and policy continuity.
+- [ ] Logs captured for association, EAP/TLS, AAA, key handshake, VLAN, DHCP, firewall, and application requests with consistent timestamps.
+- [ ] Detection covers rogue APs/evil twins, and risks like credential harvesting, cert/key theft, and fake RADIUS are evaluated.
+- [ ] Identity revocation verified for both new and active sessions; CoA/Disconnect controlled and audited.
+- [ ] Alerts configured for certificate expiry, RADIUS Reject/Timeout, key handshake failures, wrong VLANs, auth latency, and AAA failover.
+- [ ] Positive and negative tests executed within authorized scope, with pilot/canary, fallback admin access, and rollback.
+- [ ] Do not confuse successful Wi-Fi connectivity with application access permissions; keep AuthN/AuthZ, TLS/mTLS, and firewalls distinct.
 
-**Ghi nhớ:** Enterprise authentication không chỉ là bật `WPA2-Enterprise` hay `WPA3-Enterprise` trên AP. Cốt lõi là **danh tính được xác minh hai chiều qua EAP**, đặc biệt kiểm tra chứng chỉ AAA, **khóa Wi-Fi được thiết lập đúng**, và **quyền mạng sau xác thực được cấp tối thiểu theo vai trò**. Khi kết hợp PKI/MDM, RADIUS HA, NAC, VLAN/firewall, IDS/IPS và giám sát, Wi-Fi doanh nghiệp có thể vừa mở rộng thuận tiện vừa giảm rủi ro từ mật khẩu dùng chung, thiết bị giả mạo và sai phạm phân đoạn.
+**Remember:** Enterprise authentication is more than toggling `WPA2-Enterprise` or `WPA3-Enterprise` on an AP. The core lies in **mutually verified identity via EAP**—especially validating the AAA certificate—**properly established Wi-Fi keys**, and **least-privilege post-authentication network access by role**. Combining PKI/MDM, RADIUS HA, NAC, VLAN/firewalls, IDS/IPS, and monitoring enables enterprise Wi-Fi to scale smoothly while reducing risks from shared passwords, rogue devices, and segmentation gaps.

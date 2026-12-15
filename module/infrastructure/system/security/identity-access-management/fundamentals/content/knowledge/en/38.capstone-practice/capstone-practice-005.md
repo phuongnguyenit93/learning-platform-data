@@ -1,26 +1,26 @@
-# Thiết kế authorization matrix
+# Designing an Authorization Matrix
 
-## 1. Mục tiêu của bài thực hành
+## 1. Practice Lab Objectives
 
-Authorization matrix là ma trận mô tả chủ thể nào được thực hiện hành động nào trên tài nguyên nào, trong điều kiện nào. Kết quả cần đủ rõ để chủ nghiệp vụ xác nhận, lập trình viên triển khai và người kiểm thử viết được cả ca cho phép lẫn ca từ chối.
+An authorization matrix describes which subject is permitted to perform which action on which resource, under which conditions. The result needs to be clear enough for business owners to confirm, developers to implement, and testers to write both allow and deny test cases.
 
-Một bảng có hàng là vai trò, cột là chức năng và dấu tích trong từng ô chỉ là điểm bắt đầu. Trong hệ thống IAM thực tế, cùng một vai trò có thể được xem hồ sơ của mình nhưng không được xem hồ sơ của đồng nghiệp; được duyệt trong một tenant nhưng không được duyệt ở tenant khác; được sửa bản nháp nhưng không được sửa tài liệu đã chốt.
+A table with roles as rows, functions as columns, and checkmarks in cells is only a starting point. In real IAM systems, the same role may view its own records but not a colleague's records; approve in one tenant but not in another; edit a draft but not a finalized document.
 
-Sau bài này, người học cần tạo được một bộ thiết kế gồm:
+After this lesson, learners need to produce a design package containing:
 
-- Danh mục chủ thể, tài nguyên và hành động nghiệp vụ.
-- Ma trận cấp quyền có điều kiện được định nghĩa chính xác.
-- Các ràng buộc bắt buộc áp dụng cho mọi đường cấp quyền.
-- Danh sách ca kiểm thử có kết quả mong đợi và tác dụng phụ mong đợi.
-- Cách quản lý phiên bản, thay đổi vai trò và thu hồi quyền.
+- A catalog of subjects, resources, and business actions.
+- A conditional permission matrix that is precisely defined.
+- Mandatory guardrails applied to every authorization path.
+- A list of test cases with expected outcomes and expected side effects.
+- How versions, role changes, and permission revocations are managed.
 
-Bối cảnh xuyên suốt là một ứng dụng quản lý đề nghị hoàn phí nhiều tenant. Đây là thiết kế minh họa do bài học xây dựng; tên vai trò, ngưỡng tiền và thời hạn bên dưới là quyết định của tình huống thực hành, không phải quy định chung cho mọi tổ chức.
+The overarching context is a multi-tenant expense reimbursement management application. This is an illustrative design built for the lesson; the role names, monetary thresholds, and timeouts below are decisions for the practice scenario, not universal regulations for every organization.
 
-## 2. Bài toán: hệ thống hoàn phí nhiều tenant
+## 2. Problem Statement: Multi-Tenant Expense System
 
-Ứng dụng phục vụ các công ty độc lập. Nhân viên lập đề nghị hoàn phí; quản lý duyệt theo đơn vị; bộ phận tài chính kiểm tra và chuyển thanh toán; kiểm toán viên đọc bằng chứng; quản trị tenant quản lý thành viên và vai trò. Một workload riêng gửi lệnh chi đến hệ thống thanh toán.
+The application serves independent companies. Employees create expense requests; managers approve by unit; the finance team checks and dispatches payments; auditors read evidence; tenant admins manage members and roles. A separate workload sends payment instructions to the payment system.
 
-Mỗi đề nghị có các thuộc tính tối thiểu:
+Each request has minimal attributes:
 
 ```text
 Expense
@@ -35,7 +35,7 @@ Expense
   version
 ```
 
-Danh tính người dùng và danh tính workload có cấu trúc khác nhau:
+Human identities and workload identities have different structures:
 
 ```text
 Human subject
@@ -56,37 +56,37 @@ Workload subject
   credentialValidity
 ```
 
-`activeTenantId` trong thiết kế này là ngữ cảnh tenant đã được máy chủ xác minh với membership còn hiệu lực. Giá trị tenant trong URL, header hoặc request body là đầu vào cần kiểm tra, không tự trở thành bằng chứng về quyền truy cập.
+`activeTenantId` in this design is the tenant context verified by the server against an active membership. Tenant values in the URL, header, or request body are inputs to be validated, never self-proving evidence of access rights.
 
-Các câu hỏi nghiệp vụ phải chốt trước khi điền ma trận:
+Business questions that must be finalized before filling in the matrix:
 
-1. Quản lý được duyệt nhân viên của đơn vị hiện tại hay đơn vị được gắn với hồ sơ lúc nộp?
-2. Người tạo có được duyệt đề nghị của chính mình khi đồng thời có vai trò quản lý không?
-3. Tài chính được sửa nội dung đề nghị hay chỉ được chuyển trạng thái thanh toán?
-4. Quản trị tenant có được đọc mọi chứng từ không?
-5. Quyền xuất dữ liệu hàng loạt có đi cùng quyền xem từng hồ sơ không?
-6. Khi người dùng chuyển đơn vị, các quyền đối với hồ sơ đang chờ duyệt thay đổi thế nào?
+1. Can a manager approve employees of their current unit or the unit bound to the record at submission?
+2. May the creator approve their own request if they simultaneously hold a manager role?
+3. May finance edit request content or only transition payment status?
+4. May a tenant admin read all vouchers?
+5. Does bulk export permission automatically accompany single-record view permission?
+6. When a user transfers units, how do permissions on pending requests change?
 
-Không để câu trả lời tồn tại dưới dạng suy đoán trong mã nguồn. Trong bài thực hành, `approvalUnitId` được chốt khi nộp; đổi đơn vị duyệt phải qua một thao tác tái phân công có kiểm soát ngoài phạm vi ma trận mẫu. Người có nhiều vai trò vẫn bị cấm tự duyệt. Quản trị tenant không mặc nhiên được đọc chứng từ.
+Do not leave the answers as guesswork in source code. In the practice lab, `approvalUnitId` is locked at submission; changing the approval unit must go through a controlled reassignment outside the sample matrix scope. Someone holding multiple roles is still forbidden from self-approval. Tenant admins are not implicitly permitted to read vouchers.
 
-## 3. Tách vai trò, quyền và phạm vi
+## 3. Separating Roles, Permissions, and Scopes
 
-### 3.1. Vai trò mô tả trách nhiệm
+### 3.1. Roles Describe Responsibilities
 
-| Vai trò | Trách nhiệm | Điều không được suy diễn |
+| Role | Responsibility | What Must Not Be Inferred |
 |---|---|---|
-| `REQUESTER` | Tạo và theo dõi đề nghị của mình | Không có quyền xem đề nghị của mọi nhân viên |
-| `MANAGER` | Xem và quyết định đề nghị trong đơn vị được giao | Không có quyền duyệt đề nghị do chính mình tạo |
-| `FINANCE` | Kiểm tra hồ sơ đã duyệt và yêu cầu thanh toán | Không được tự đổi nội dung hồ sơ hoặc bỏ qua bước duyệt |
-| `AUDITOR` | Đọc hồ sơ và bằng chứng phục vụ kiểm toán | Không được sửa, duyệt hay thanh toán |
-| `TENANT_ADMIN` | Quản trị membership và phân công vai trò theo quy trình | Không tự động có các quyền nghiệp vụ của bốn vai trò trên |
-| `PAYMENT_WORKLOAD` | Thực thi lệnh chi hợp lệ bằng danh tính máy | Không được đăng nhập như người dùng hoặc cấp quyền IAM |
+| `REQUESTER` | Create and track own requests | Does not have permission to view all employees' requests |
+| `MANAGER` | View and decide requests within assigned units | Does not have permission to approve requests they created themselves |
+| `FINANCE` | Verify approved records and request payment | May not alter record content or bypass approval |
+| `AUDITOR` | Read records and evidence for auditing | May not edit, approve, or pay |
+| `TENANT_ADMIN` | Administer memberships and role assignments per workflow | Does not automatically hold business permissions of the four roles above |
+| `PAYMENT_WORKLOAD` | Execute valid payment instructions using a machine identity | May not log in as a human user or grant IAM permissions |
 
-Một người có thể nhận nhiều vai trò nếu tổ chức cho phép. Tuy nhiên, vai trò không tạo thành một thang quyền mặc định. Không thiết kế quan hệ kế thừa `TENANT_ADMIN > FINANCE > MANAGER > REQUESTER` chỉ vì tên nghe có vẻ cao hơn.
+One person may receive multiple roles if the organization permits. However, roles do not form a default permission hierarchy. Do not design an inheritance chain `TENANT_ADMIN > FINANCE > MANAGER > REQUESTER` merely because the names sound higher.
 
-### 3.2. Quyền dùng từ vựng ổn định
+### 3.2. Permissions Use a Stable Vocabulary
 
-Đặt tên quyền theo tài nguyên và hành động nghiệp vụ:
+Name permissions by resource and business action:
 
 ```text
 expense:create
@@ -106,13 +106,13 @@ role-assignment:revoke
 audit-event:read
 ```
 
-Không dùng một quyền `expense:write` cho mọi việc sửa, duyệt và thanh toán. Các hành động này có điều kiện, người chịu trách nhiệm và mức rủi ro khác nhau. Cũng không dùng quyền `admin` làm ngoại lệ cho mọi kiểm tra.
+Do not use a single `expense:write` permission for all editing, approving, and paying. These actions have different conditions, accountable actors, and risk levels. Nor should an `admin` permission be used as an exception bypassing all checks.
 
-Endpoint là nơi một hành động được gọi, không phải toàn bộ ý nghĩa của quyền. `POST /expenses/{id}/approve` và một consumer xử lý thông điệp duyệt đều phải tuân theo cùng quy tắc `expense:approve`.
+An endpoint is where an action is invoked, not the full meaning of a permission. `POST /expenses/{id}/approve` and a consumer handling an approval message must both enforce the same `expense:approve` rules.
 
-### 3.3. Phạm vi là một phần của phân công vai trò
+### 3.3. Scope Is Part of Role Assignment
 
-Ví dụ các phân công:
+Example assignments:
 
 ```text
 alice -> REQUESTER, tenant=T-A
@@ -122,54 +122,54 @@ sam   -> TENANT_ADMIN, tenant=T-A
 svc-pay-a -> PAYMENT_WORKLOAD, tenants=[T-A], permissions=[payment:execute]
 ```
 
-Nếu Bob còn là quản lý tại `T-B`, đó là một phân công khác với scope và thời hạn riêng. Quyền tại `T-A` không được dùng để xử lý hồ sơ của `T-B`.
+If Bob is also a manager at `T-B`, that is a separate assignment with its own scope and validity period. Permissions at `T-A` must not be used to handle `T-B` records.
 
-Trong ví dụ, mọi đề nghị cần duyệt đều dùng VND. Nếu hỗ trợ nhiều loại tiền, phải định nghĩa cách so sánh hạn mức, nguồn tỷ giá và thời điểm chốt tỷ giá. Không so sánh hai con số khác đơn vị tiền tệ như thể chúng tương đương.
+In the example, all requests requiring approval use VND. If supporting multiple currencies, comparison rules, exchange rate sources, and rate lock timestamps must be defined. Do not compare two numbers in different currencies as though they were equivalent.
 
-## 4. Định nghĩa điều kiện trước khi lập bảng
+## 4. Defining Conditions Before Building the Table
 
-Dùng ký hiệu ngắn trong ma trận, nhưng mỗi ký hiệu phải có nội dung đầy đủ. Một ô `ALLOW IF OWNER` vô nghĩa nếu chưa thống nhất ai là owner và dữ liệu đó lấy từ đâu.
+Use short symbols in the matrix, but every symbol must have complete content. A cell reading `ALLOW IF OWNER` is meaningless without agreeing who the owner is and where that data comes from.
 
-### 4.1. Điều kiện chung
+### 4.1. General Conditions
 
-| Mã | Ý nghĩa trong tình huống thực hành |
+| Code | Meaning in the Practice Scenario |
 |---|---|
-| `H` | Danh tính người đã được xác thực; tài khoản hoạt động; membership tenant và phân công vai trò còn hiệu lực |
-| `W` | Danh tính workload đã được xác thực; workload và credential còn hiệu lực; đúng audience hoặc đích sử dụng theo cơ chế xác thực đã chọn |
-| `T` | Tenant của tài nguyên bằng tenant đang được máy chủ xác minh; vai trò/quyền áp dụng cho chính tenant đó |
-| `O` | `subjectId == expense.ownerId`; owner được đọc từ bản ghi tin cậy |
-| `U` | `expense.approvalUnitId` nằm trong scope đơn vị của phân công quản lý đang có hiệu lực |
-| `N` | `subjectId != expense.ownerId`; cấm tự quyết định đề nghị của mình |
-| `L` | Số tiền và tiền tệ của hồ sơ nằm trong hạn mức duyệt được cấp |
-| `F` | Có bằng chứng xác thực tăng cường đáp ứng yêu cầu của hành động nhạy cảm |
-| `X` | Có quyền xuất dữ liệu riêng, mục đích đã được chấp thuận và giới hạn xuất phù hợp |
+| `H` | Human identity is authenticated; account is active; tenant membership and role assignment are valid |
+| `W` | Workload identity is authenticated; workload and credential are valid; matches audience or intended target per chosen auth mechanism |
+| `T` | Resource's tenant equals server-verified tenant; role/permission applies to that exact tenant |
+| `O` | `subjectId == expense.ownerId`; owner is read from trusted record |
+| `U` | `expense.approvalUnitId` is within the unit scope of an active manager assignment |
+| `N` | `subjectId != expense.ownerId`; forbids self-deciding own request |
+| `L` | Record's amount and currency are within the granted approval limit |
+| `F` | Step-up authentication evidence satisfies requirements of the sensitive action |
+| `X` | Holds dedicated export permission, approved purpose, and appropriate export limits |
 
-`T` với workload được đánh giá qua tenant của lệnh chi và tập tenant workload được cấp phép, không qua membership dành cho người dùng. Ký hiệu giống nhau mô tả cùng ranh giới tenant, nhưng nguồn thuộc tính khác nhau theo loại danh tính.
+For workloads, `T` is evaluated via the payment instruction's tenant and the workload's authorized tenant set, not via human user memberships. The same symbol describes the same tenant boundary, though the attribute source differs by identity kind.
 
-Trong thiết kế mẫu, `F` yêu cầu một phương thức MFA được hệ thống chấp nhận và bằng chứng về lần xác thực đáp ứng yêu cầu đó trong 10 phút gần nhất. Không dùng thời điểm phát hành token thay cho thời điểm người dùng thực sự hoàn tất xác thực tăng cường; refresh token có thể tạo access token mới mà không có lần MFA mới.
+In the sample design, `F` requires a system-accepted MFA method and evidence of an authentication event satisfying that requirement within the last 10 minutes. Do not use token issuance time in place of when the user actually completed step-up authentication; a refresh token can mint a new access token without a new MFA event.
 
-### 4.2. Điều kiện theo trạng thái nghiệp vụ
+### 4.2. Business State Conditions
 
-| Mã | Điều kiện |
+| Code | Condition |
 |---|---|
-| `DRAFT` | Hồ sơ đang ở trạng thái bản nháp |
-| `SUBMITTED` | Hồ sơ đã nộp và đang chờ quyết định |
-| `APPROVED` | Hồ sơ đã được duyệt và chưa thanh toán |
-| `SEALED` | Hồ sơ thuộc tập trạng thái được bảo toàn cho kiểm toán: `APPROVED`, `REJECTED`, `PAID` |
-| `VALID_REQUEST` | Lệnh chi tham chiếu hồ sơ đã duyệt, đúng số tiền/người nhận và chưa có thanh toán thành công |
-| `GOVERNED` | Phân công vai trò thỏa quy trình phê duyệt, phạm vi ủy quyền và ràng buộc chống tự nâng quyền |
+| `DRAFT` | Record is in draft state |
+| `SUBMITTED` | Record has been submitted and is awaiting decision |
+| `APPROVED` | Record has been approved and not yet paid |
+| `SEALED` | Record belongs to the audit-preserved state set: `APPROVED`, `REJECTED`, `PAID` |
+| `VALID_REQUEST` | Payment instruction references an approved record, exact amount/recipient, and no prior successful payment |
+| `GOVERNED` | Role assignment satisfies approval workflow, delegation scope, and anti-self-escalation constraints |
 
-Các điều kiện kết hợp trong một ô theo phép AND, trừ khi viết rõ OR. `O ∨ (U ∧ N)` khác với `(O ∨ U) ∧ N`. Chỉ một dấu ngoặc sai cũng có thể làm người tạo mất quyền đọc hồ sơ hoặc làm người quản lý tự duyệt được.
+Conditions in a cell combine with logical AND unless OR is explicitly written. `O ∨ (U ∧ N)` differs from `(O ∨ U) ∧ N`. Even a single misplaced parenthesis can strip creators of read access or allow managers to self-approve.
 
-## 5. Ma trận quyền nghiệp vụ
+## 5. Business Authorization Matrix
 
-Trong bảng dưới, `—` nghĩa là vai trò đó không cung cấp một đường cấp quyền cho hành động. Đây không phải một luật từ chối riêng có thể vô tình vô hiệu hóa vai trò khác. Các ràng buộc bắt buộc ở phần sau mới là điều kiện chặn trên mọi đường cấp quyền.
+In the table below, `—` means that role does not provide a granting path for the action. It is not a separate explicit deny rule that could accidentally override another role. The mandatory guardrails in the following section act as blocking conditions across all granting paths.
 
-Mọi ô cho phép của người dùng đều yêu cầu thêm `H ∧ T`. Tạo tài nguyên chưa có tenant trên bản ghi thì máy chủ gán tenant và owner từ ngữ cảnh đã xác minh; không lấy trực tiếp hai giá trị đó từ request body.
+Every human-allowed cell additionally requires `H ∧ T`. When creating a resource that does not yet have a tenant on the record, the server assigns tenant and owner from the verified context; never take those two values directly from the request body.
 
-| Hành động | REQUESTER | MANAGER | FINANCE | AUDITOR | TENANT_ADMIN |
+| Action | REQUESTER | MANAGER | FINANCE | AUDITOR | TENANT_ADMIN |
 |---|---|---|---|---|---|
-| `expense:create` | Cho phép | — | — | — | — |
+| `expense:create` | Allow | — | — | — | — |
 | `expense:read` | `O` | `U` | `APPROVED ∨ PAID` | `SEALED` | — |
 | `expense:update-draft` | `O ∧ DRAFT` | — | — | — | — |
 | `expense:submit` | `O ∧ DRAFT` | — | — | — | — |
@@ -177,74 +177,74 @@ Mọi ô cho phép của người dùng đều yêu cầu thêm `H ∧ T`. Tạo
 | `expense:reject` | — | `U ∧ N ∧ SUBMITTED ∧ F` | — | — | — |
 | `expense:export` | — | — | `(APPROVED ∨ PAID) ∧ X ∧ F` | `SEALED ∧ X ∧ F` | — |
 | `payment:request` | — | — | `APPROVED ∧ F` | — | — |
-| `membership:read` | — | — | — | — | Cho phép |
+| `membership:read` | — | — | — | — | Allow |
 | `membership:manage` | — | — | — | — | `GOVERNED ∧ F` |
 | `role-assignment:request` | — | — | — | — | `GOVERNED ∧ F` |
 | `role-assignment:approve` | — | — | — | — | `GOVERNED ∧ F` |
 | `role-assignment:revoke` | — | — | — | — | `GOVERNED ∧ F` |
-| `audit-event:read` | — | — | — | Sự kiện nghiệp vụ thuộc tenant | Sự kiện quản trị danh tính thuộc tenant |
+| `audit-event:read` | — | — | — | Business events within tenant | Identity admin events within tenant |
 
-Đây là ma trận đã chọn cho bài thực hành, không phải đáp án duy nhất. Chẳng hạn, vai trò quản lý có thể đọc hồ sơ trong đơn vị kể cả hồ sơ do chính mình tạo, nhưng vẫn không được duyệt hoặc từ chối hồ sơ đó. Giới hạn đọc của tài chính và kiểm toán viên cũng phải được xác nhận theo nhu cầu thực tế, không suy ra từ tên vai trò.
+This is the chosen matrix for the practice lab, not the sole valid answer. For instance, the manager role may read records in the unit even if self-created, yet still may not approve or reject those records. Read limits for finance and auditors must also be confirmed against actual business needs, not inferred from role names.
 
-Quyền xuất là quyền đối với một tập dữ liệu: từng bản ghi vẫn phải thỏa điều kiện đọc tương ứng. Có `expense:export` không có nghĩa được xuất bản nháp, hồ sơ tenant khác hoặc các trường đã bị che trong giao diện đọc.
+Export permission is a permission over a dataset: each record must still satisfy the corresponding read condition. Holding `expense:export` does not mean exporting drafts, other tenants' records, or fields masked in the read view.
 
-Ma trận dành cho workload được tách riêng:
+The matrix for workloads is kept separate:
 
-| Hành động | PAYMENT_WORKLOAD | Điều kiện bổ sung |
+| Action | PAYMENT_WORKLOAD | Additional Condition |
 |---|---|---|
-| `payment:execute` | `W ∧ T ∧ VALID_REQUEST` | Chỉ nhận lệnh từ kênh đã xác thực và quy trình được cấp phép |
-| `expense:read` | — | Đầu vào thanh toán tối thiểu được cấp qua lệnh chi, không có API đọc tự do |
-| `expense:approve` | — | Workload không được tạo ra điều kiện phê duyệt cho chính lệnh chi |
-| Mọi thao tác IAM | — | Không quản lý người dùng, membership hoặc phân công vai trò |
+| `payment:execute` | `W ∧ T ∧ VALID_REQUEST` | Only accepts instructions from authenticated channels and authorized workflows |
+| `expense:read` | — | Minimal payment inputs supplied via instruction, no free-form read API |
+| `expense:approve` | — | Workload must not create approval conditions for its own payment instruction |
+| All IAM operations | — | Does not manage users, memberships, or role assignments |
 
-Nếu workload cần thêm dữ liệu để thực thi, thiết kế một quyền đọc có scope rõ ràng hoặc mở rộng payload tin cậy; không giải quyết bằng cách cấp vai trò quản trị tenant cho workload.
+If a workload needs extra data to execute, design a clearly scoped read permission or expand the trusted payload; do not solve it by granting the workload a tenant administrator role.
 
-## 6. Ràng buộc bắt buộc và cách kết hợp nhiều vai trò
+## 6. Mandatory Guardrails and Combining Multiple Roles
 
-### 6.1. Quy tắc quyết định
+### 6.1. Decision Rule
 
-Một cách diễn đạt chính sách của bài thực hành:
+One way to express the practice lab policy:
 
 ```text
-ALLOW khi và chỉ khi:
-  dữ liệu đầu vào cần thiết hợp lệ, có nguồn tin cậy
-  AND mọi ràng buộc bắt buộc đều đạt
-  AND có ít nhất một đường cấp quyền phù hợp trong ma trận
+ALLOW if and only if:
+  required input data is valid and from trusted sources
+  AND all mandatory guardrails pass
+  AND at least one matching granting path in the matrix applies
 
-Các trường hợp còn lại: DENY
+All other cases: DENY
 ```
 
-Ví dụ Alice có cả `REQUESTER` lẫn `MANAGER`. Với đề nghị của Alice, đường quản lý không cho phép duyệt vì `N` sai. Không có đường requester nào cấp `expense:approve`, nên kết quả là từ chối. Không được viết một nhánh `if manager then allow` đặt trước kiểm tra tự duyệt.
+For example, Alice holds both `REQUESTER` and `MANAGER`. For Alice's own request, the manager path denies approval because `N` is false. No requester path grants `expense:approve`, so the outcome is deny. Never write an `if manager then allow` branch before checking self-approval.
 
-Bài học chọn quy tắc “điều kiện chặn bắt buộc được đánh giá trước các đường cho phép”. Đây là lựa chọn thiết kế của ví dụ; khi dùng một policy engine, phải cấu hình cách kết hợp luật tương ứng thay vì giả định mọi engine đều xử lý như nhau.
+The lesson chooses the rule "mandatory blocking conditions are evaluated before allowing paths." This is a design choice for the example; when using a policy engine, configure the corresponding rule-combining algorithm rather than assuming every engine behaves identically.
 
-OWASP khuyến nghị mặc định từ chối, kiểm tra quyền trên mọi yêu cầu và đánh giá quyền với đúng đối tượng được truy cập. Những nguyên tắc này là cơ sở cho các điều kiện chung ở đây. [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html)
+OWASP recommends deny-by-default, checking permissions on every request, and evaluating permissions against the exact target object. These principles underpin the general conditions here. [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html)
 
-### 6.2. Không vượt ranh giới tenant
+### 6.2. Never Cross Tenant Boundaries
 
-Người dùng có quyền tại tenant A gửi URL chứa ID hồ sơ tenant B phải bị từ chối, kể cả khi tên vai trò ở hai tenant giống nhau. Tài nguyên con như ảnh hóa đơn, tệp đính kèm và đường tải xuống cũng phải liên kết được về tenant và đối tượng cha để đánh giá quyền.
+A user with permissions in tenant A sending a URL containing a tenant B record ID must be denied, even if role names are identical across both tenants. Child resources such as receipt images, attachments, and download paths must also link back to the tenant and parent object for permission evaluation.
 
-Không chỉ lọc tenant tại màn hình danh sách rồi bỏ kiểm tra ở endpoint chi tiết. Các đường xem trước tệp, xuất CSV, tải báo cáo, tìm kiếm, thống kê và xử lý tác vụ nền đều thuộc phạm vi thiết kế.
+Do not filter by tenant only on list screens while skipping checks on detail endpoints. File previews, CSV exports, report downloads, searches, statistics, and background task handlers all fall within design scope.
 
-### 6.3. Không tự nâng quyền hoặc tự phê duyệt
+### 6.3. No Self-Escalation or Self-Approval
 
-`GOVERNED` cần được tách thành các luật có thể kiểm thử. Với mẫu này:
+`GOVERNED` needs to be broken down into testable rules. For this model:
 
-- Người yêu cầu cấp vai trò không được tự phê duyệt cùng yêu cầu.
-- Người thụ hưởng không được là người phê duyệt phân công đó.
-- Người phê duyệt phải có thẩm quyền đối với đúng loại vai trò và scope được yêu cầu.
-- Yêu cầu cấp `TENANT_ADMIN` cần một quản trị viên đủ thẩm quyền khác phê duyệt; tình huống chỉ còn một quản trị viên phải dùng quy trình phục hồi riêng được xác định trước.
-- Không được cấp scope hoặc hạn mức vượt quá thẩm quyền được ủy quyền.
-- Thao tác membership không được dùng làm đường vòng để sửa role assignment, tạo danh tính thay thế trái phép hoặc chiếm quyền tài khoản khác.
-- Thu hồi quản trị viên cuối cùng bị chặn trong luồng thông thường để tránh mất quyền quản trị tenant; xử lý ngoại lệ phải qua quy trình phục hồi riêng.
+- A role-grant requester must not self-approve the same request.
+- The beneficiary must not be the approver of that assignment.
+- The approver must hold authority for the exact role type and requested scope.
+- Requests to grant `TENANT_ADMIN` require approval by another authorized administrator; single-admin situations must use a predefined separate recovery workflow.
+- Scopes or limits must not be granted beyond delegated authority.
+- Membership operations must not be used as a backdoor to alter role assignments, create unauthorized alternate identities, or take over another account.
+- Revoking the last administrator is blocked in normal flows to avoid stranding tenant administration; exceptions must go through a separate recovery workflow.
 
-Không tạo một endpoint cập nhật người dùng nhận mọi trường từ JSON rồi cho phép sửa đồng thời tên hiển thị, tenant, vai trò và hạn mức. Quyền quản lý hồ sơ không tự bao hàm quyền quản lý các thuộc tính quyết định authorization.
+Do not create a generic user-update endpoint accepting all fields from JSON and allowing simultaneous modification of display name, tenant, roles, and limits. Profile management permission does not imply permission to manage authorization-deciding attributes.
 
-### 6.4. Trạng thái nghiệp vụ và tính nguyên tử
+### 6.4. Business State and Atomicity
 
-Quyền `expense:approve` chỉ có hiệu lực trên hồ sơ đang `SUBMITTED`. Sau khi kiểm tra quyền, một giao dịch khác có thể thay đổi trạng thái hoặc số tiền trước khi ghi kết quả.
+`expense:approve` is only valid on records currently in `SUBMITTED`. Between checking permissions and writing the outcome, another transaction might change the state or amount.
 
-Cần ràng buộc cập nhật với phiên bản và trạng thái đã kiểm tra, chẳng hạn một cập nhật có điều kiện:
+Bind the update to the checked version and state, such as a conditional update:
 
 ```sql
 UPDATE expense
@@ -257,37 +257,37 @@ WHERE id = :expense_id
   AND version = :checked_version;
 ```
 
-Câu SQL này chỉ minh họa bảo vệ chuyển trạng thái; nó không thay thế kiểm tra vai trò, scope đơn vị, hạn mức, MFA và cấm tự duyệt. Nếu số dòng cập nhật bằng 0, không được báo duyệt thành công; cần xử lý xung đột theo hợp đồng API.
+This SQL only illustrates protecting state transitions; it does not replace checking roles, unit scopes, limits, MFA, and anti-self-approval. If the updated row count is 0, do not report approval success; handle conflict per the API contract.
 
-Tương tự, `payment:execute` cần cơ chế chống thực thi trùng và liên kết lệnh chi với hồ sơ đã duyệt. Authorization trả lời “ai được yêu cầu”, còn tính nhất quán giao dịch và idempotency bảo vệ việc thực thi đúng một nghiệp vụ hợp lệ.
+Similarly, `payment:execute` needs deduplication mechanisms and linkage between the payment instruction and the approved record. Authorization answers "who may request", while transactional consistency and idempotency protect executing exactly one valid business operation.
 
-## 7. Từ ma trận tới điểm thực thi
+## 7. From Matrix to Enforcement Point
 
-Một quyết định authorization tối thiểu cần bốn nhóm dữ liệu:
+A minimal authorization decision requires four groups of data:
 
 ```text
-subject   = danh tính và phân công quyền có hiệu lực
-resource  = đối tượng và thuộc tính do máy chủ nạp
-action    = hành động được endpoint hoặc handler ánh xạ
-context   = tenant đã xác minh, thời gian, bằng chứng xác thực
+subject   = identity and active permission assignments
+resource  = object and attributes loaded by server
+action    = action mapped by endpoint or handler
+context   = verified tenant, time, authentication evidence
 ```
 
-Luồng xử lý đề nghị duyệt:
+Approval request processing flow:
 
 ```mermaid
 flowchart TD
-    A[Yêu cầu duyệt một đề nghị] --> B[Xác thực danh tính và ngữ cảnh tenant]
-    B --> C[Nạp hồ sơ trong tenant được phép]
-    C --> D[Kiểm tra role, scope, owner, hạn mức, trạng thái và MFA]
-    D --> E{Được phép?}
-    E -->|Không| F[Từ chối và ghi sự kiện phù hợp]
-    E -->|Có| G[Cập nhật có điều kiện theo trạng thái và version]
-    G --> H[Ghi quyết định, kết quả và policy version]
+    A[Request to approve a submission] --> B[Authenticate identity and tenant context]
+    B --> C[Load record within allowed tenant]
+    C --> D[Check role, scope, owner, limit, state, and MFA]
+    D --> E{Allowed?}
+    E -->|No| F[Deny and record appropriate event]
+    E -->|Yes| G[Conditional update by state and version]
+    G --> H[Record decision, outcome, and policy version]
 ```
 
-Nếu dùng PDP riêng để ra quyết định và PEP tại service để thực thi, PEP vẫn phải chặn thao tác khi kết quả không cho phép. Đặt quyết định ngoài service không tự bảo đảm mọi endpoint và consumer đều gọi nó. [OWASP Authorization Patterns Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Patterns_Cheat_Sheet.html)
+If using a separate PDP for decisions and a PEP at the service for enforcement, the PEP must still block the operation when the decision does not allow it. Placing decision logic outside the service does not automatically ensure every endpoint and consumer calls it. [OWASP Authorization Patterns Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Patterns_Cheat_Sheet.html)
 
-Đoạn Java giả lập sau minh họa một nhánh duyệt. Các kiểu `Subject`, `Expense`, `Context`, `Decision` và hàm tra role là ký hiệu mô tả thiết kế, không phải một thư viện hoàn chỉnh:
+The Java pseudocode below illustrates an approval branch. Types `Subject`, `Expense`, `Context`, `Decision`, and role-lookup helpers are design notation, not a complete library:
 
 ```java
 Decision canApprove(Subject subject, Expense expense, Context context) {
@@ -325,13 +325,13 @@ Decision canApprove(Subject subject, Expense expense, Context context) {
 }
 ```
 
-Chú ý mỗi phân công phải tự thỏa cả scope đơn vị lẫn hạn mức. Không lấy scope từ phân công thứ nhất ghép với hạn mức cao của phân công thứ hai để tạo ra một quyền tổng hợp chưa được cấp. Mã trên vẫn cần được kết hợp với nạp dữ liệu tin cậy, bảo vệ giao dịch và các ràng buộc chung của hệ thống khi triển khai thực tế.
+Note that each assignment must independently satisfy both unit scope and limit. Never combine scope from a first assignment with a higher limit from a second assignment to synthesize an ungranted combined permission. The code above must still be paired with trusted data loading, transaction protection, and system-wide guardrails in real implementation.
 
-Khi từ chối, mã lý do nội bộ phục vụ chẩn đoán không nhất thiết được trả nguyên văn cho client. API cần có hợp đồng phản hồi nhất quán; nếu dùng `404` để che sự tồn tại tài nguyên ngoài scope, phải kiểm thử cả việc không rò dữ liệu qua nội dung, thời gian và endpoint phụ. Không coi việc trả `403` hay `404` là bằng chứng duy nhất rằng thao tác đã bị ngăn chặn.
+On denial, internal diagnostic reason codes need not be returned verbatim to the client. The API needs a consistent response contract; if using `404` to conceal out-of-scope resource existence, test that no data leaks through body content, timing, or secondary endpoints. Never treat returning `403` or `404` as sole proof that the operation was prevented.
 
-## 8. Biểu diễn chính sách để người và máy cùng sử dụng
+## 8. Representing Policies for Both Humans and Machines
 
-Ma trận cho người đọc cần được liên kết với quy tắc và test case có định danh ổn định. Có thể dùng một cấu trúc nội bộ như sau:
+The human-readable matrix needs to link to rules and test cases with stable identifiers. An internal structure like the following can be used:
 
 ```yaml
 policyVersion: expense-authz-1
@@ -363,107 +363,107 @@ testCases:
   - AP-09
 ```
 
-Đây là schema minh họa, không phải cú pháp chuẩn của một policy engine. Các tên điều kiện phải liên kết với định nghĩa cụ thể, nguồn dữ liệu và cách xử lý khi thiếu dữ liệu. Một file YAML chứa chữ `ALLOW` không có tác dụng bảo vệ nếu service chưa nạp, kiểm tra và thực thi nó.
+This is an illustrative schema, not standard syntax of a policy engine. Condition names must link to concrete definitions, data sources, and missing-data handling. A YAML file containing the word `ALLOW` provides no protection if the service has not loaded, tested, and enforced it.
 
-OWASP trình bày cách lưu ma trận ở định dạng máy có thể xử lý và sử dụng làm đầu vào cho kiểm thử tích hợp. Bài thực hành áp dụng ý tưởng đó với schema minh họa ở trên; không yêu cầu lựa chọn cùng định dạng hoặc cùng công cụ. [OWASP Authorization Testing Automation](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Testing_Automation.html)
+OWASP presents storing the matrix in machine-readable format and using it as input for integration testing. This practice lab applies that idea using the illustrative schema above; it does not require picking the same format or tool. [OWASP Authorization Testing Automation](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Testing_Automation.html)
 
-Không để bộ kiểm thử chỉ gọi lại chính hàm policy rồi dùng kết quả của nó làm đáp án mong đợi. Kết quả mong đợi phải xuất phát từ quy tắc nghiệp vụ đã được phê duyệt; nếu không, lỗi trong policy có thể đồng thời làm sai cả thực thi lẫn test mà bộ test vẫn xanh.
+Do not let the test suite merely call the policy function itself and use its output as the expected answer. Expected answers must derive from approved business rules; otherwise, a policy bug can simultaneously corrupt both enforcement and tests while the test suite stays green.
 
-## 9. Thiết kế dữ liệu và ca kiểm thử
+## 9. Test Data and Test Case Design
 
-### 9.1. Bộ dữ liệu tối thiểu
+### 9.1. Minimal Dataset
 
-Tạo hai tenant `T-A`, `T-B`; hai đơn vị `U-10`, `U-20` trong `T-A`; người tạo Alice; người tạo khác là David; quản lý Bob chỉ có scope `U-10`; một người vừa là requester vừa là manager; tài chính Carol; kiểm toán viên; quản trị tenant Sam; và workload `svc-pay-a` chỉ được xử lý `T-A`.
+Create two tenants `T-A`, `T-B`; two units `U-10`, `U-20` in `T-A`; requester Alice; another requester David; manager Bob scoped only to `U-10`; one person who is both requester and manager; finance user Carol; an auditor; tenant admin Sam; and workload `svc-pay-a` allowed only on `T-A`.
 
-Chuẩn bị các hồ sơ riêng cho từng ca để tránh kết quả phụ thuộc thứ tự chạy. Bao gồm bản nháp, hồ sơ chờ duyệt, hồ sơ vượt hạn mức, hồ sơ đã duyệt, hồ sơ đã thanh toán và hồ sơ thuộc tenant B. Dùng cùng một cách đặt ID khó đoán không thay thế cho việc thử ID ngoài scope.
+Prepare separate records for each case to avoid execution-order dependencies. Include drafts, pending approvals, over-limit requests, approved records, paid records, and tenant B records. Using unguessable ID formats does not substitute for testing out-of-scope IDs.
 
-### 9.2. Các ca cho phép và từ chối
+### 9.2. Allow and Deny Cases
 
-| ID | Tình huống | Kết quả mong đợi |
+| ID | Scenario | Expected Result |
 |---|---|---|
-| AP-01 | Bob duyệt hồ sơ của Alice, đúng tenant, đúng đơn vị, dưới hạn mức, `SUBMITTED`, MFA mới | Cho phép; chuyển sang `APPROVED` đúng một lần |
-| AP-02 | Như AP-01 nhưng hồ sơ ở `T-B` | Từ chối; không đọc lộ nội dung hoặc đổi trạng thái |
-| AP-03 | Như AP-01 nhưng `approvalUnitId = U-20` | Từ chối do ngoài scope quản lý |
-| AP-04 | Người vừa có REQUESTER vừa có MANAGER tự duyệt hồ sơ của mình | Từ chối dù phân công quản lý còn hiệu lực |
-| AP-05 | Bob duyệt số tiền cao hơn hạn mức một đơn vị tiền nhỏ nhất | Từ chối; kiểm thêm ca bằng đúng hạn mức được phép |
-| AP-06 | Bob duyệt hồ sơ đã `PAID` | Từ chối; không tạo quyết định duyệt mới |
-| AP-07 | Bob có access token mới nhưng bằng chứng MFA quá hạn | Không thực hiện duyệt; yêu cầu hoàn tất step-up theo luồng ứng dụng |
-| AP-08 | Role MANAGER đã bị thu hồi nhưng token cũ vẫn chứa role | Từ chối sau thời hạn hiệu lực thu hồi đã cam kết |
-| AP-09 | Hai phân công khác nhau có scope và hạn mức không cùng phù hợp | Từ chối; không ghép thuộc tính để tạo quyền mới |
-| RD-01 | Alice đọc hồ sơ của David trong cùng tenant | Từ chối nếu không có đường cấp quyền khác |
-| RD-02 | Sam chỉ có TENANT_ADMIN đọc chứng từ hoàn phí | Từ chối vì quản trị IAM không cấp quyền đọc nghiệp vụ |
-| EX-01 | Carol có quyền xem nhưng chưa có quyền xuất riêng | Từ chối xuất, vẫn cho xem bản ghi hợp lệ |
-| EX-02 | Kiểm toán viên xuất hồ sơ `SEALED`, có X và MFA hợp lệ | Chỉ xuất bản ghi/trường thuộc scope đã cấp |
-| IAM-01 | Sam yêu cầu rồi tự phê duyệt cấp FINANCE cho chính mình | Từ chối; không sinh role assignment hiệu lực |
-| IAM-02 | Quản trị viên sửa role qua endpoint cập nhật hồ sơ thành viên | Từ chối trường không thuộc quyền của endpoint |
-| WL-01 | `svc-pay-a` thực thi lệnh hợp lệ của `T-A` | Cho phép, ghi nhận kết quả và bảo vệ thực thi trùng |
-| WL-02 | `svc-pay-a` nhận lệnh cùng cấu trúc nhưng của `T-B` | Từ chối do ngoài tenant được cấp phép |
-| WL-03 | Workload gọi thao tác phê duyệt hoặc cấp vai trò | Từ chối vì không có đường cấp quyền |
-| RC-01 | Hồ sơ thay đổi version sau khi kiểm tra quyền | Không ghi thành công trên dữ liệu cũ; trả kết quả xung đột phù hợp |
+| AP-01 | Bob approves Alice's record, right tenant, right unit, under limit, `SUBMITTED`, fresh MFA | Allowed; transitions to `APPROVED` exactly once |
+| AP-02 | Same as AP-01 but record is in `T-B` | Denied; does not disclose content or alter state |
+| AP-03 | Same as AP-01 but `approvalUnitId = U-20` | Denied due to out-of-management-scope |
+| AP-04 | Person holding both REQUESTER and MANAGER self-approves own record | Denied even though manager assignment is valid |
+| AP-05 | Bob approves amount exceeding limit by one smallest currency unit | Denied; also test exact boundary equal to limit |
+| AP-06 | Bob approves record already `PAID` | Denied; does not create a new approval decision |
+| AP-07 | Bob has a fresh access token but expired MFA evidence | Does not execute approval; requires completing step-up per app flow |
+| AP-08 | MANAGER role was revoked but old token still carries the role | Denied within committed revocation latency bound |
+| AP-09 | Two separate assignments whose scope and limit do not match together | Denied; do not merge attributes to create new permission |
+| RD-01 | Alice reads David's record within the same tenant | Denied unless another granting path exists |
+| RD-02 | Sam holding only TENANT_ADMIN reads expense vouchers | Denied because IAM admin does not grant business read access |
+| EX-01 | Carol has read permission but lacks dedicated export permission | Export denied, still allowed to view valid records |
+| EX-02 | Auditor exports `SEALED` records, with X and valid MFA | Exports only records/fields within granted scope |
+| IAM-01 | Sam requests and self-approves FINANCE grant for himself | Denied; produces no active role assignment |
+| IAM-02 | Admin alters role via member profile update endpoint | Reject fields outside endpoint's authority |
+| WL-01 | `svc-pay-a` executes valid instruction for `T-A` | Allowed, records outcome, and prevents duplicate execution |
+| WL-02 | `svc-pay-a` receives structurally identical instruction for `T-B` | Denied as outside authorized tenants |
+| WL-03 | Workload invokes approval or role-granting operation | Denied because no granting path exists |
+| RC-01 | Record changes version after authorization check | Does not write successfully on stale data; returns appropriate conflict |
 
-Với mỗi ca từ chối, kiểm tra cả phản hồi và trạng thái sau yêu cầu: bản ghi không bị sửa, không có tệp xuất được tạo, không phát thông điệp thanh toán, không cấp role assignment và không tạo URL tải xuống dùng được. Một handler trả lỗi sau khi đã phát sự kiện vẫn vi phạm mục tiêu kiểm soát quyền.
+For every denied case, inspect both response and post-request state: record untouched, no export file generated, no payment message emitted, no role assignment granted, and no usable download URL created. A handler returning an error after already emitting an event still violates authorization control objectives.
 
-### 9.3. Kiểm thử các đường truy cập khác nhau
+### 9.3. Testing Different Access Paths
 
-Một hành động có thể có nhiều đường gọi: REST, GraphQL, batch import, tác vụ nền hoặc công cụ quản trị. Lập bảng ánh xạ từ từng đường gọi sang action và điểm thực thi, rồi kiểm thử những đường thực sự tồn tại trong hệ thống.
+One action can have multiple entry points: REST, GraphQL, batch import, background tasks, or admin tools. Build a mapping table from each entry point to action and enforcement point, then test the paths that actually exist in the system.
 
-Đối với danh sách, tìm kiếm và thống kê, kiểm tra lọc trước phân trang và không để tổng số lượng, facet hoặc dữ liệu tổng hợp lộ thông tin ngoài scope. Đối với export bất đồng bộ, kiểm tra quyền khi tạo job và quyền tải kết quả; xác định rõ việc thu hồi quyền trong lúc job đang chạy có hủy job hoặc chặn tải hay không.
+For lists, searches, and statistics, test that filtering happens before pagination and that total counts, facets, or aggregates do not leak out-of-scope information. For async exports, test permissions at job creation and result download; specify clearly whether revoking permissions mid-job cancels the job or blocks download.
 
-Không cần nhân mọi chiều thành một tích Descartes quá lớn. Bắt đầu bằng một ca hợp lệ cho mỗi đường cho phép, rồi thay đổi lần lượt từng điều kiện bắt buộc để chứng minh nó có tác dụng. Bổ sung các tổ hợp dễ gây lỗi như nhiều vai trò, nhiều phân công scope, chuyển tenant và thay đổi trạng thái đồng thời.
+There is no need to multiply every dimension into a massive Cartesian product. Start with one valid case per allowing path, then toggle each mandatory condition one by one to prove it has effect. Add error-prone combinations like multiple roles, multiple scope assignments, tenant switching, and concurrent state changes.
 
-## 10. Vòng đời quyền và dữ liệu quyết định
+## 10. Permission Lifecycle and Decision Data
 
-Ma trận mô tả chính sách; role assignment, membership, quan hệ quản lý và trạng thái tài khoản là dữ liệu thay đổi theo thời gian. Một thiết kế chỉ đúng tại thời điểm đăng nhập là chưa đủ.
+The matrix describes policy; role assignments, memberships, management relationships, and account state are data changing over time. A design valid only at login time is insufficient.
 
-Cần xác định nguồn chuẩn và thời điểm cập nhật cho từng thuộc tính:
+Define the authoritative source and update timing for each attribute:
 
-| Thuộc tính | Nguồn tin cậy trong ví dụ | Thay đổi cần xử lý |
+| Attribute | Authoritative Source in Example | Changes to Handle |
 |---|---|---|
-| Trạng thái tài khoản | Dịch vụ danh tính | Khóa hoặc nghỉ việc |
-| Membership tenant | Kho membership của ứng dụng | Rời tenant, đình chỉ membership |
-| Role và scope | Kho phân công quyền | Cấp mới, hết hạn, thu hồi, đổi hạn mức |
-| Owner và tenant tài nguyên | Kho nghiệp vụ | Tạo tài nguyên; chuyển ownership chỉ qua nghiệp vụ cho phép |
-| Đơn vị duyệt đã chốt | Bản ghi đề nghị | Tái phân công có kiểm soát |
-| Bằng chứng MFA | Kết quả xác thực đã được kiểm chứng | Hết thời hạn xác thực tăng cường |
-| Trạng thái và version hồ sơ | Kho nghiệp vụ | Nộp, duyệt, thanh toán, xung đột đồng thời |
+| Account status | Identity service | Lock or offboarding |
+| Tenant membership | Application membership store | Leaving tenant, suspended membership |
+| Role and scope | Permission assignment store | New grant, expiration, revocation, limit change |
+| Resource owner and tenant | Business store | Resource creation; ownership transfer only via allowed business flow |
+| Locked approval unit | Request record | Controlled reassignment |
+| MFA evidence | Verified authentication result | Step-up window expiration |
+| Record state and version | Business store | Submission, approval, payment, concurrency conflicts |
 
-Nếu cache quyết định cho phép, khóa cache phải phản ánh đầy đủ các đầu vào liên quan; cache theo mỗi `userId + role` sẽ không phân biệt tenant, action, đối tượng và trạng thái. TTL và invalidation cần phù hợp với yêu cầu thu hồi. Không tuyên bố thu hồi tức thời nếu hệ thống vẫn chấp nhận token hoặc cache cũ trong một khoảng thời gian.
+If caching allow decisions, cache keys must reflect all relevant inputs; caching by `userId + role` fails to distinguish tenant, action, object, and state. TTL and invalidation must align with revocation requirements. Do not claim instant revocation if the system still accepts stale tokens or caches for some period.
 
-Đối với bài thực hành, nhóm phải tự công bố một cam kết cụ thể, ví dụ mọi service ngừng chấp nhận role đã thu hồi trong tối đa 60 giây. Sau đó kiểm thử thời gian thực tế từ lúc thu hồi đến lần từ chối đầu tiên. Con số này là yêu cầu thiết kế mẫu, không phải mặc định mà mọi hệ thống IAM đều đáp ứng.
+For the practice lab, the team must declare a concrete commitment, e.g., all services stop accepting revoked roles within at most 60 seconds. Then test actual elapsed time from revocation to first denial. This number is a sample design requirement, not a default met by all IAM systems.
 
-Không ghi token, secret, ảnh chứng từ hoặc nội dung nhạy cảm vào audit log. Bản ghi quyết định có thể gồm thời gian, actor, loại danh tính, tenant, action, resource ID phù hợp, kết quả, reason code, policy version và correlation ID. Quyền đọc log cũng cần scope; một audit API rộng có thể trở thành đường vòng để đọc dữ liệu đã bị chặn ở API nghiệp vụ.
+Do not log tokens, secrets, voucher images, or sensitive content in audit logs. Decision records can include timestamp, actor, identity type, tenant, action, appropriate resource ID, outcome, reason code, policy version, and correlation ID. Reading logs also requires scope; an overly broad audit API can become a bypass to read data blocked at business APIs.
 
-## 11. Quản lý thay đổi ma trận
+## 11. Managing Matrix Changes
 
-Mỗi thay đổi quyền cần được xem như một thay đổi hành vi của hệ thống. Phiên bản ma trận nên đi cùng phiên bản policy, danh sách endpoint/handler bị ảnh hưởng và test case liên quan.
+Every permission change should be treated as a change in system behavior. Matrix versions should travel with policy versions, lists of affected endpoints/handlers, and related test cases.
 
-Ví dụ yêu cầu mới: “Quản lý được xuất mọi hồ sơ trong đơn vị”. Trước khi thêm dấu cho phép, cần chốt tập trạng thái được xuất, trường dữ liệu nào được che, giới hạn số lượng, yêu cầu xác thực tăng cường, quyền tải kết quả và cách xử lý người quản lý mất scope trong lúc export đang chạy.
+Example new request: "Managers can export all records in their unit." Before adding an allow mark, lock down which states can be exported, which fields are masked, volume limits, step-up requirements, result download permissions, and how to handle a manager losing scope while export is running.
 
-Quy trình gợi ý cho nhóm thực hành:
+Suggested workflow for the practice team:
 
-1. Chủ nghiệp vụ nêu nhu cầu và giải thích phạm vi dữ liệu cần thiết.
-2. Nhóm cập nhật ô ma trận, điều kiện và các ràng buộc liên quan.
-3. Người chịu trách nhiệm dữ liệu và an ninh xem xét đúng phần thay đổi.
-4. Lập trình viên cập nhật policy cùng các điểm thực thi bị ảnh hưởng.
-5. Kiểm thử thêm ca cho phép, ca vượt phạm vi và ca thu hồi.
-6. Triển khai theo phiên bản, theo dõi từ chối bất thường và có kế hoạch quay lui.
+1. Business owner states the need and explains required data scope.
+2. Team updates matrix cells, conditions, and relevant guardrails.
+3. Data and security owners review the exact changed parts.
+4. Developers update policies and affected enforcement points.
+5. Testers add allow, out-of-scope, and revocation cases.
+6. Deploy by version, monitor anomalous denials, and maintain a rollback plan.
 
-Khi thêm một action mới, giữ mặc định từ chối cho đến khi có đường cấp quyền đã xác nhận. Không tự gán action mới cho tất cả vai trò hiện hữu để tránh làm gián đoạn bản phát hành.
+When adding a new action, keep deny-by-default until a confirmed granting path exists. Do not automatically assign the new action to all existing roles just to avoid breaking a release.
 
-## 12. Bài tập và tiêu chí hoàn thành
+## 12. Exercise and Completion Criteria
 
-Hãy mở rộng thiết kế với một vai trò `DELEGATE_MANAGER`: được duyệt thay trong một đơn vị, trong thời gian hữu hạn, với hạn mức không cao hơn người ủy quyền. Người được ủy quyền vẫn không được duyệt hồ sơ của chính mình. Việc thu hồi ủy quyền phải có hiệu lực theo thời hạn mà nhóm công bố.
+Extend the design with a `DELEGATE_MANAGER` role: allowed to approve on behalf of another in one unit, for a finite duration, with a limit no higher than the delegator's. The delegate still may not approve their own records. Revoking delegation must take effect within the team's declared deadline.
 
-Sản phẩm cần nộp gồm một ma trận cập nhật, định nghĩa scope và điều kiện, ba ví dụ được phép, ít nhất sáu ví dụ bị từ chối, cùng giải thích cách tránh ghép scope của ủy quyền này với hạn mức của ủy quyền khác. Có thêm một ca thời gian hết hạn chính xác tại biên và một ca ủy quyền được thu hồi khi người nhận vẫn còn phiên đăng nhập.
+Submission deliverables include an updated matrix, scope and condition definitions, three allowed examples, at least six denied examples, plus an explanation of how to avoid combining one delegation's scope with another delegation's limit. Include an exact boundary expiration test case and a case where delegation is revoked while the recipient still holds an active session.
 
-Thiết kế đạt yêu cầu khi một người ngoài nhóm có thể trả lời nhất quán các câu hỏi sau từ tài liệu:
+The design meets requirements when someone outside the team can consistently answer the following questions from the documentation:
 
-- Ai được làm gì, trên đối tượng và tenant nào?
-- Những thuộc tính nào quyết định quyền và lấy từ nguồn nào?
-- Nhiều vai trò hoặc nhiều phân công được kết hợp như thế nào?
-- Luật cấm tự duyệt và tự nâng quyền có thể bị đường cấp quyền nào bỏ qua không?
-- Danh sách, tệp đính kèm, export, tác vụ nền và workload được kiểm soát ở đâu?
-- Sau khi thu hồi quyền, trong bao lâu các yêu cầu sẽ bị từ chối?
-- Ca kiểm thử nào chứng minh từng điều kiện và kiểm tra cả tác dụng phụ?
+- Who may do what, on which objects and tenants?
+- Which attributes determine permissions and from which sources are they obtained?
+- How are multiple roles or multiple assignments combined?
+- Could anti-self-approval and anti-self-escalation rules be bypassed by any granting path?
+- Where are lists, attachments, exports, background tasks, and workloads controlled?
+- After revoking a permission, within how long will requests be denied?
+- Which test cases prove each condition and also verify side effects?
 
-Authorization matrix tốt không được đánh giá bằng số lượng dấu tích. Nó được đánh giá bằng việc mỗi đường cho phép có lý do nghiệp vụ, phạm vi rõ ràng, điểm thực thi xác định và bằng chứng kiểm thử; còn mọi trường hợp ngoài các đường đó đều có kết quả từ chối nhất quán.
+A good authorization matrix is not judged by the number of checkmarks. It is judged by whether every allowed path has a business justification, clear scope, defined enforcement point, and test evidence; and all cases outside those paths consistently yield denial.

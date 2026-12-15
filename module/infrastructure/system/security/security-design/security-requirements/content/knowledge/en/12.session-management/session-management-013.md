@@ -1,55 +1,55 @@
-# Session rotation sau login
+# Session rotation after login
 
-## 1. Rotation sau login phải tạo ra thay đổi bảo mật nào?
+## 1. What security change must post-login rotation produce?
 
-**Session rotation sau login** là việc thay định danh hoặc bằng chứng truy cập phiên tại thời điểm chuyển từ trạng thái trước đăng nhập sang trạng thái đã xác thực. Trong ứng dụng web dùng phiên phía server, hành vi thường thấy là server cấp một session ID mới và đặt lại cookie phiên sau khi xác minh người dùng thành công.
+**Session rotation after login** is replacing the session identifier or access credential at the moment of transitioning from pre-login state to authenticated state. In web applications using server-side sessions, the typical behavior is that the server issues a new session ID and resets the session cookie after successfully verifying the user.
 
-Mục tiêu không chỉ là làm cookie trông khác đi. Người đang giữ session ID trước đăng nhập không được dùng ID đó để hưởng danh tính, mức xác thực hoặc quyền được cấp sau đăng nhập.
+The goal is not merely making the cookie look different. Whoever holds the pre-login session ID must not use that ID to enjoy the identity, authentication level, or privileges granted after login.
 
-Ví dụ:
+Example:
 
 ```text
-Trước login:
+Before login:
     cookie APPSESSION=S0
-    phiên chưa xác thực, chỉ có ngôn ngữ và giỏ hàng ẩn danh
+    unauthenticated session, holding only language and anonymous cart
 
-Sau login thành công:
+After successful login:
     cookie APPSESSION=S1
-    phiên gắn với danh tính đã được xác minh
+    session bound to verified identity
 
-Yêu cầu:
-    S1 khác S0, do server sinh và khó dự đoán;
-    S0 không còn là bằng chứng truy cập phiên đã xác thực;
-    không có ánh xạ tự động cho phép người giữ S0 nhận S1 hoặc quyền của S1.
+Requirement:
+    S1 differs from S0, is server-generated and unpredictable;
+    S0 is no longer an access credential for the authenticated session;
+    no automatic mapping allows a holder of S0 to obtain S1 or S1's privileges.
 ```
 
-Nếu server chỉ thêm `userId` vào phiên `S0` mà không đổi ràng buộc truy cập, một bên đã biết `S0` trước đó có thể sử dụng phiên sau đăng nhập. Đây là rủi ro session fixation. Rotation còn giúp tách rõ bối cảnh tin cậy trước và sau xác thực, nhưng không thay thế bảo vệ cookie, chống CSRF, phân quyền hoặc thu hồi phiên khi có sự cố.
+If the server simply attaches `userId` to session `S0` without changing access bindings, a party who already knew `S0` beforehand can use the post-login session. This is session fixation risk. Rotation also separates pre- and post-authentication trust contexts cleanly, though it does not replace cookie protection, CSRF defense, authorization, or incident revocation.
 
-Trong đặc tả yêu cầu bảo mật, cần mô tả đầy đủ **điểm chuyển đổi, nguồn tạo ID, trạng thái được chuyển, hiệu lực của ID cũ và kết quả khi chuyển đổi thất bại**. Chỉ ghi “regenerate session after login” chưa đủ để thiết kế hoặc nghiệm thu một hệ thống nhiều luồng xác thực và nhiều node.
+In security requirements specifications, fully describe the **transition point, ID generation source, carried-over state, validity of the old ID, and outcome if the transition fails**. Writing only “regenerate session after login” is insufficient to design or accept a multi-flow, multi-node system.
 
-## 2. Phân biệt rotation với những thao tác dễ bị nhầm
+## 2. Distinguishing rotation from easily confused operations
 
-| Thao tác | Thay đổi gì? | Có đủ để chứng minh rotation an toàn sau login không? |
+| Operation | What changes? | Sufficient to prove secure post-login rotation? |
 | --- | --- | --- |
-| Gửi lại cookie cùng giá trị | Có thể thay hạn dùng hoặc thuộc tính cookie | Không, ID cũ vẫn được sử dụng |
-| Đổi session ID | Thay bằng chứng tìm/truy cập phiên | Chưa đủ nếu ID cũ vẫn dẫn tới quyền mới |
-| Tạo session record mới | Thay nơi lưu trạng thái | Chưa đủ nếu session cũ vẫn có authentication context hoặc alias sang phiên mới |
-| Xóa cookie ở trình duyệt | Xóa một bản sao phía client | Không vô hiệu hóa bản sao ID ở client khác |
-| Refresh access token | Cấp token tiếp theo theo mô hình token | Phải kiểm tra quyền, liên kết phiên và hiệu lực token trước đó |
-| Đổi CSRF token | Thay bằng chứng chống yêu cầu giả mạo theo thiết kế | Không thay thế session rotation |
-| Đổi mật khẩu | Thay credential dài hạn của người dùng | Không tự chứng minh các session ID cũ đã mất hiệu lực |
+| Resend cookie with same value | May change expiry or cookie attributes | No, the old ID remains in use |
+| Change session ID | Replaces session lookup/access credential | Insufficient if the old ID still leads to new privileges |
+| Create new session record | Replaces state storage location | Insufficient if the old session still has an auth context or aliases to the new session |
+| Delete cookie in browser | Removes one client-side copy | Does not invalidate ID copies on other clients |
+| Refresh access token | Issues subsequent token per token model | Must verify privileges, session binding, and prior token validity |
+| Rotate CSRF token | Replaces anti-forgery proof per design | Does not replace session rotation |
+| Change password | Replaces user’s long-term credential | Does not automatically prove old session IDs lost validity |
 
-Một hệ thống có thể giữ **ID quản trị của phiên logic** để theo dõi audit hoặc số suất đăng nhập, trong khi thay **session ID dùng làm bearer credential**. Hai loại ID cần được phân biệt để tránh vừa rotation đúng vừa vô tình tạo thêm phiên đồng thời hoặc làm mất lịch sử quản trị.
+A system may keep a **logical session management ID** for audit tracking or concurrent slot counting while rotating the **session ID used as a bearer credential**. These two ID types must be distinguished so proper rotation neither accidentally allocates extra concurrent sessions nor breaks administrative history.
 
-Rotation cũng không nhất thiết kéo dài toàn bộ vòng đời phiên. Ví dụ, đổi ID để chống fixation hoặc đổi ID định kỳ không được tự động làm idle timeout và absolute timeout mất ý nghĩa. Điểm bắt đầu tính thời hạn phải theo chính sách phiên đã được chốt, thay vì luôn lấy thời điểm vừa tạo ID mới.
+Rotation also must not extend the entire session lifecycle unnecessarily. For instance, rotating IDs against fixation or periodically must not automatically nullify idle timeout and absolute timeout. Baseline timestamps for limits must follow the agreed session policy rather than always resetting to when a new ID was created.
 
-## 3. Chốt ranh giới xác thực và các đường login thuộc phạm vi
+## 3. Lock down authentication boundaries and in-scope login paths
 
-### 3.1. Khi nào được coi là login hoàn tất?
+### 3.1. When is login considered complete?
 
-Một ứng dụng có thể yêu cầu mật khẩu, MFA, kiểm tra rủi ro và chấp thuận bổ sung. “Xác minh mật khẩu thành công” không luôn bằng “đã hoàn tất đăng nhập”. Đặc tả phải xác định mức xác thực nào đủ để cấp phiên ứng dụng có quyền.
+An application may require password, MFA, risk checks, and additional approvals. “Password verified successfully” does not always equal “login complete”. The specification must state what authentication level suffices to grant a privileged application session.
 
-Luồng minh họa:
+Illustrative flow:
 
 ```text
 ANONYMOUS
@@ -58,120 +58,120 @@ ANONYMOUS
     -> AUTHENTICATED
 ```
 
-Nếu có trạng thái trung gian, nó chỉ được truy cập chức năng cần thiết cho bước đó. Endpoint bảo vệ không được kiểm tra mỗi việc đã có `userId` rồi coi như MFA hoàn tất. Khi vượt một ranh giới nâng mức bảo đảm, bằng chứng phiên ở bước trước không được tự trở thành chìa khóa cho mức mới.
+If intermediate states exist, they may access only functions needed for that step. Protected endpoints must not check merely that `userId` is set and treat MFA as complete. When crossing an assurance-elevation boundary, credentials from the prior step must not automatically become keys to the new level.
 
-Rotation sau login trong bài này tập trung vào lần chuyển sang `AUTHENTICATED`. Hệ thống còn có thể yêu cầu rotation ở các ranh giới như hoàn tất MFA hoặc step-up; các ranh giới đó cần được liệt kê riêng để không bỏ sót ID đã được cấp ở bước trung gian.
+Post-login rotation in this article focuses on the transition to `AUTHENTICATED`. Systems may also require rotation at boundaries such as MFA completion or step-up; those boundaries must be listed separately so IDs issued at intermediate steps are not missed.
 
-### 3.2. Không chỉ kiểm tra form đăng nhập chính
+### 3.2. Do not test only the main login form
 
-Phạm vi phải bao phủ mọi đường thực sự tạo phiên đã xác thực của ứng dụng, chẳng hạn:
+Scope must cover every path that actually creates an authenticated application session, such as:
 
-- Form username/password.
-- Callback đăng nhập liên kết/SSO.
-- Luồng đăng nhập bằng liên kết hoặc cơ chế không mật khẩu được hỗ trợ.
-- Đăng nhập tự động từ một credential dài hạn nếu ứng dụng có chức năng này.
-- Luồng khôi phục tài khoản có khả năng cấp phiên đăng nhập.
-- Chuyển tài khoản trong cùng trình duyệt.
+- Username/password forms.
+- Federated/SSO login callbacks.
+- Supported magic-link or passwordless login flows.
+- Auto-login from a long-lived credential if the app supports that feature.
+- Account recovery flows capable of issuing a login session.
+- Switching accounts within the same browser.
 
-Các đường này không nhất thiết dùng cùng giao thức, nhưng cần đạt cùng hậu điều kiện của phiên local. Identity Provider đã xác thực người dùng không chứng minh ứng dụng đã đổi ID local hoặc vô hiệu hóa đường truy cập bằng ID trước xác thực.
+These paths need not share the same protocol, yet must achieve the same postconditions for the local session. An Identity Provider authenticating a user does not prove the application rotated the local ID or disabled access via the pre-authentication ID.
 
-Không được đưa một đường khôi phục hoặc callback vào danh sách ngoại lệ chỉ vì nó không gọi handler của form login. Cách tổ chức mã không làm thay đổi ranh giới tin cậy mà yêu cầu bảo mật phải bảo vệ.
+Do not exclude a recovery or callback path merely because it does not invoke the form-login handler. Code organization does not alter the trust boundaries security requirements must protect.
 
-## 4. Trình tự chuyển phiên đúng về mặt yêu cầu
+## 4. Requirement-sound session transition sequence
 
-### 4.1. Tách xác minh credential khỏi cấp phiên
+### 4.1. Separate credential verification from session issuance
 
-Một quy trình có thể chia thành những bước có trách nhiệm rõ ràng:
+A workflow can be divided into steps with clear responsibilities:
 
-1. Kiểm tra giao dịch đăng nhập, dữ liệu đầu vào và cơ chế chống giả mạo yêu cầu theo thiết kế.
-2. Xác minh credential và hoàn tất những yếu tố xác thực cần thiết.
-3. Tạo kết quả xác thực đáng tin ở phía server: danh tính chuẩn, mức bảo đảm và dữ liệu cần thiết cho quyết định quyền.
-4. Chuyển phiên, tạo ID mới và bảo đảm ID cũ không tiếp cận được quyền sau login.
-5. Gửi cookie/bằng chứng phiên mới qua kênh đã quy định.
-6. Chỉ báo đăng nhập hoàn tất khi các điều kiện cấp phiên đã thành công theo hợp đồng.
+1. Validate login transaction, input data, and anti-forgery protection per design.
+2. Verify credentials and complete required authentication factors.
+3. Produce a trusted server-side authentication result: canonical identity, assurance level, and data needed for authorization decisions.
+4. Transition session, generate a new ID, and ensure the old ID cannot reach post-login privileges.
+5. Send the new cookie/session credential over the designated channel.
+6. Report login completion only once session-issuance conditions succeed per contract.
 
-Kết quả xác thực ở bước 3 không phải đối tượng `userId`, `role` hay `mfaComplete` do client tự gửi. Nó phải xuất phát từ quá trình xác minh và nguồn identity đáng tin của hệ thống.
+The authentication result in step 3 is not a client-sent `userId`, `role`, or `mfaComplete` object. It must originate from verification and trusted identity sources of the system.
 
 ```mermaid
 sequenceDiagram
     participant B as Browser
-    participant A as Thành phần xác thực
-    participant P as Hệ thống phiên
-    participant R as Endpoint bảo vệ
-    B->>A: Login với phiên trước xác thực S0
-    A->>A: Xác minh đủ yếu tố cần thiết
-    A->>P: Chuyển phiên với kết quả xác thực đáng tin
-    P->>P: Cấp S1, gắn context mới, cắt quyền truy cập bằng S0
-    P-->>A: Chuyển phiên thành công
-    A-->>B: Kết quả login và cookie S1
-    B->>R: Request dùng S1
-    R-->>B: Kết quả theo quyền của người đã xác thực
-    Note over P,R: Request dùng S0 không được nhận quyền của S1
+    participant A as Authentication component
+    participant P as Session system
+    participant R as Protected endpoint
+    B->>A: Login with pre-auth session S0
+    A->>A: Verify all required factors
+    A->>P: Transition session with trusted auth result
+    P->>P: Issue S1, attach new context, cut access via S0
+    P-->>A: Transition succeeded
+    A-->>B: Login result and cookie S1
+    B->>R: Request using S1
+    R-->>B: Result per authenticated user's permissions
+    Note over P,R: Requests using S0 receive no S1 privileges
 ```
 
-### 4.2. Không lưu authentication context có quyền vào ID cũ trước
+### 4.2. Do not save a privileged authentication context onto the old ID first
 
-Trình tự sau có thể tạo một cửa sổ sai:
+The following sequence can create a flawed window:
 
 ```text
-Gắn principal và quyền vào S0.
-Lưu S0 như phiên đã đăng nhập.
-Sau đó mới đổi S0 thành S1.
+Attach principal and permissions to S0.
+Save S0 as a logged-in session.
+Only afterward rotate S0 to S1.
 ```
 
-Một request song song giữ `S0` có thể lọt vào giữa các bước và được xử lý như request đã xác thực. Vấn đề không biến mất chỉ vì khoảng thời gian đó ngắn.
+A parallel request carrying `S0` can slip in between steps and be handled as authenticated. The flaw does not vanish just because the window is short.
 
-Yêu cầu cần nói rõ rằng việc gắn authentication context mới và cắt khả năng dùng ID cũ tạo thành một chuyển đổi nhất quán ở nơi quyết định quyền. Trong triển khai cụ thể, có thể dùng thao tác thay ID an toàn của nền tảng hoặc tạo phiên mới rồi vô hiệu hóa phiên cũ; cần kiểm tra hợp đồng thực tế thay vì chỉ dựa vào tên API.
+Requirements must state that attaching the new authentication context and cutting off use of the old ID form a consistent transition at authorization decision points. In concrete implementations, one may use a platform’s safe ID-change operation or create a new session and invalidate the old one; check the actual contract rather than relying solely on API names.
 
-### 4.3. Hậu điều kiện của một lần chuyển phiên thành công
+### 4.3. Postconditions of a successful session transition
 
-Một lần login được coi là hoàn tất về mặt quản lý phiên khi:
+A login is complete from a session-management standpoint when:
 
-- ID mới được server cấp bằng cơ chế sinh khó dự đoán phù hợp và không trùng phiên khác.
-- Authentication context của phiên mới thuộc đúng giao dịch và đúng danh tính đã được xác minh.
-- ID cũ không được các điểm thực thi trong phạm vi chấp nhận để dùng quyền hoặc lấy context của phiên mới.
-- Không có alias, redirect hay endpoint khôi phục cấp phiên mới chỉ dựa vào ID cũ.
-- Dữ liệu giữ lại từ trước login đã đi qua quy tắc chuyển trạng thái được duyệt.
-- Các thuộc tính cookie/token và chính sách thời hạn được áp dụng đúng.
+- The new ID is server-issued using an appropriately unpredictable generator and collides with no other session.
+- The new session’s authentication context belongs to the right transaction and verified identity.
+- The old ID is rejected by in-scope enforcement points for exercising privileges or retrieving the new session’s context.
+- No alias, redirect, or recovery endpoint mints a new session based solely on the old ID.
+- Data retained from pre-login passed approved state-transition rules.
+- Cookie/token attributes and timeout policies are applied accurately.
 
-Việc đăng nhập thành công không tự yêu cầu thu hồi mọi phiên khác của tài khoản. Rotation thường nhắm vào phiên trước xác thực đang được chuyển. Nếu chính sách muốn kết thúc phiên trên thiết bị khác, đó là yêu cầu thu hồi/concurrent session riêng phải được mô tả rõ.
+Successful login does not automatically require revoking all other sessions of the account. Rotation typically targets the pre-authentication session being transitioned. If policy calls for ending sessions on other devices, that is a separate revocation/concurrent-session requirement to describe explicitly.
 
-## 5. Giữ dữ liệu cần thiết mà không giữ trạng thái chưa đáng tin
+## 5. Retain needed data without retaining untrusted state
 
-### 5.1. Danh sách cho phép thay vì sao chép toàn bộ
+### 5.1. Allowlist instead of copying everything
 
-Phiên ẩn danh có thể chứa dữ liệu mà người dùng mong muốn giữ: ngôn ngữ, giao diện, giỏ hàng hoặc bước đang làm của một biểu mẫu. Bảo toàn trải nghiệm không có nghĩa sao chép nguyên mọi thuộc tính session.
+An anonymous session may hold data the user wants preserved: language, theme, shopping cart, or in-progress form steps. Preserving experience does not mean copying every session attribute verbatim.
 
-| Dữ liệu trước login | Cách xử lý yêu cầu |
+| Pre-login data | Requirement handling |
 | --- | --- |
-| Ngôn ngữ, giao diện | Chỉ giữ giá trị thuộc tập hợp hợp lệ |
-| Tham chiếu giỏ hàng | Kiểm tra quyền/sở hữu và quy tắc hợp nhất trước khi gắn với tài khoản |
-| Tiến trình biểu mẫu | Chỉ giữ phần dữ liệu được phép, vẫn kiểm tra nghiệp vụ khi sử dụng |
-| Đích điều hướng sau login | Kiểm tra theo chính sách redirect, không dùng nguyên URL bất kỳ |
-| Principal hoặc user ID | Tạo từ kết quả xác thực chuẩn, không tin giá trị trong phiên ẩn danh |
-| Role, quyền và tenant được phép | Tính/kiểm tra lại theo nguồn quyền đáng tin |
-| Trạng thái MFA hoặc step-up | Tạo từ giao dịch xác thực đã hoàn tất tương ứng |
-| CSRF state gắn với phiên | Cấp/ràng buộc lại theo thiết kế sau khi chuyển phiên |
+| Locale, UI preferences | Keep only values from a valid set |
+| Cart reference | Verify ownership and merge rules before binding to account |
+| Form progress | Retain only permitted data; still validate business rules on use |
+| Post-login redirect target | Validate per redirect policy; do not use arbitrary URLs verbatim |
+| Principal or user ID | Create from authoritative auth result; distrust values in anonymous session |
+| Roles, permissions, permitted tenants | Recompute/recheck from trusted authorization sources |
+| MFA or step-up status | Create from the corresponding completed auth transaction |
+| Session-bound CSRF state | Re-issue/re-bind per design after session transition |
 
-Một cách diễn đạt yêu cầu:
+One way to phrase the requirement:
 
-> Hệ thống chỉ chuyển các thuộc tính được liệt kê trong hợp đồng chuyển phiên. Mỗi thuộc tính phải có quy tắc kiểm tra và nguồn sở hữu rõ ràng. Những thuộc tính quyết định danh tính hoặc quyền không được lấy từ trạng thái trước xác thực do client có thể tác động.
+> The system transfers only attributes listed in the session-transition contract. Every attribute must have explicit validation rules and clear ownership origin. Attributes dictating identity or permissions must not be taken from pre-authentication state that clients can influence.
 
-Ngay cả khi session store nằm trên server, dữ liệu bên trong vẫn có thể bắt nguồn từ input chưa đáng tin. “Đã lưu phía server” không làm một giá trị `isAdmin=true` trở thành quyết định quyền hợp lệ.
+Even when the session store sits on the server, data inside may originate from untrusted input. “Already stored server-side” does not turn an `isAdmin=true` value into a valid authorization decision.
 
-### 5.2. CSRF và giao dịch xác thực có vòng đời riêng
+### 5.2. CSRF and auth transactions have separate lifecycles
 
-Session ID mới và CSRF token phục vụ hai mục đích khác nhau. Nếu CSRF token được ràng buộc với phiên cũ, cần quy định rõ khi nào tạo lại, cách frontend nhận giá trị mới và hành vi khi tab cũ gửi token trước login.
+A new session ID and a CSRF token serve two distinct purposes. If the CSRF token is bound to the old session, specify clearly when it regenerates, how the frontend obtains the new value, and behavior when an old tab sends a pre-login token.
 
-Không cấp ID phiên mới cho người đang giữ ID cũ chỉ để họ lấy lại CSRF token. Một client đã có phiên mới hợp lệ có thể lấy CSRF state mới qua luồng được bảo vệ tương ứng; ID cũ không được trở thành vé đổi sang phiên mới.
+Do not issue a new session ID to someone holding an old ID just so they can fetch a fresh CSRF token. A client already holding a valid new session can obtain new CSRF state through the corresponding protected flow; the old ID must never act as a ticket exchangeable for the new session.
 
-Đối với SSO, các giá trị ràng buộc giao dịch như `state` hoặc `nonce` phải được xử lý theo giao thức và thiết kế thực tế. Rotation local không thay thế kiểm tra callback, và việc kiểm tra callback thành công cũng không thay thế rotation local.
+For SSO, transaction-binding values such as `state` or `nonce` must be handled per actual protocol and design. Local rotation does not replace callback checks, and passing callback checks does not replace local rotation.
 
-## 6. Cấp cookie mới đúng cách
+## 6. Issuing new cookies properly
 
-### 6.1. Đổi đúng cookie và đúng phạm vi
+### 6.1. Replace the right cookie and right scope
 
-Response login có thể minh họa như sau; đây không phải cấu hình bắt buộc cho mọi ứng dụng:
+A login response can be illustrated as follows; this is not a mandatory config for every application:
 
 ```http
 HTTP/1.1 200 OK
@@ -182,188 +182,188 @@ Content-Type: application/json
 {"authenticated":true}
 ```
 
-Giá trị `SameSite`, tên cookie, phạm vi và thời hạn phải được chốt theo luồng thực tế, đặc biệt khi có SSO/callback. Không dùng một ví dụ cấu hình để suy ra mọi ứng dụng đều tương thích.
+`SameSite` value, cookie name, scope, and lifetime must be finalized for actual flows, especially with SSO/callbacks. Do not use one config example to assume compatibility across all apps.
 
-Cookie mới phải thay thế cookie phiên mà các request sau sẽ gửi. Nếu cookie trước đó dùng `Path` hoặc `Domain` khác, việc đặt một cookie cùng tên ở phạm vi mới có thể để lại nhiều cookie trùng tên thay vì thay thế đúng cookie cũ. Cần kiểm kê các phạm vi ứng dụng thực sự dùng và xử lý chúng theo hợp đồng.
+The new cookie must replace the session cookie subsequent requests will send. If the earlier cookie used a different `Path` or `Domain`, setting a same-named cookie under a new scope may leave duplicate-named cookies rather than replacing the old one. Inventory scopes the app actually uses and handle them per contract.
 
-Xóa cookie cũ khi cần cũng phải chỉ đúng tên và phạm vi liên quan. Tuy nhiên, xóa phía browser chỉ là phần làm sạch client; ID cũ vẫn phải mất khả năng truy cập phiên đã xác thực ở phía thực thi.
+Deleting old cookies when needed must also target the exact relevant name and scope. However, browser-side deletion is only client cleanup; the old ID must still lose access to the authenticated session at enforcement points.
 
-### 6.2. Thuộc tính cookie không thay thế vô hiệu hóa ID cũ
+### 6.2. Cookie attributes do not replace invalidating the old ID
 
-`Secure` hạn chế việc gửi cookie qua kênh không an toàn theo hành vi browser, còn `HttpOnly` hạn chế truy cập cookie qua JavaScript thông thường. `SameSite` giới hạn một số ngữ cảnh gửi cookie. Các thuộc tính này bảo vệ những đường rủi ro khác nhau, nhưng không tự làm mất hiệu lực một ID đã bị biết trước login.
+`Secure` restricts sending cookies over insecure channels per browser behavior, while `HttpOnly` restricts access via standard JavaScript. `SameSite` limits certain cookie-sending contexts. These attributes protect distinct risk paths, yet do not invalidate an ID already known before login.
 
-Nếu chọn cookie tiền tố `__Host-`, cần đáp ứng ràng buộc của tiền tố ở browser hỗ trợ: `Secure`, `Path=/` và không có `Domain`. `HttpOnly` vẫn là thuộc tính cần đặt riêng theo chính sách. Việc dùng tiền tố cũng không thay thế kiểm tra server rằng ID cũ không dẫn tới quyền mới.
+If choosing a `__Host-` prefixed cookie, satisfy prefix constraints on supporting browsers: `Secure`, `Path=/`, and no `Domain`. `HttpOnly` remains an attribute to set explicitly per policy. Using the prefix also does not replace server checks that the old ID never leads to new privileges.
 
-### 6.3. Không phát tán ID mới qua kênh phụ
+### 6.3. Do not leak the new ID via secondary channels
 
-Đối với ứng dụng chọn cookie làm kênh phiên, không trả thêm session ID trong URL redirect, HTML, dữ liệu analytics hoặc một JSON field chỉ để tiện frontend. Mỗi bản sao tạo thêm một đường có thể bị log hoặc chia sẻ.
+For apps choosing cookies as the session channel, do not also return session IDs in redirect URLs, HTML, analytics data, or a JSON field merely for frontend convenience. Each copy creates another path prone to logging or sharing.
 
-Response đăng nhập chứa trạng thái nhạy cảm không được dùng như nội dung cache chung cho nhiều người. Cần kiểm soát cấu hình proxy/cache, log request/response và công cụ theo dõi để không thu thập raw cookie hoặc header `Set-Cookie`. Bằng chứng kiểm thử chứa token thật cũng phải được xử lý như dữ liệu nhạy cảm.
+Login responses containing sensitive state must not be cached as shared content across users. Control proxy/cache configs, request/response logs, and monitoring tools so raw cookies or `Set-Cookie` headers are not collected. Test evidence containing real tokens must also be handled as sensitive data.
 
-## 7. Request đồng thời, nhiều tab và nhiều node
+## 7. Concurrent requests, multiple tabs, and multiple nodes
 
-### 7.1. Một ID cũ không được làm cửa khôi phục tự động
+### 7.1. An old ID must never act as an automatic recovery door
 
-Một cơ chế chuyển tiếp như sau phá vỡ mục tiêu rotation:
+A forwarding mechanism like the following defeats rotation’s purpose:
 
 ```text
-Nhận S0 sau login -> tra bảng S0:S1 -> trả S1 hoặc xử lý như S1.
+Receive S0 post-login -> look up table S0:S1 -> return S1 or handle as S1.
 ```
 
-Nó cho bất kỳ bên nào giữ `S0` khả năng tiếp cận phiên mới. Nếu cần hỗ trợ nhiều tab, tab có cookie mới trong cùng browser profile sẽ sử dụng nó theo hành vi browser; request cũ đang bay có thể bị yêu cầu gửi lại hoặc bắt đầu luồng phù hợp. Không được giữ quyền mới cho ID cũ chỉ để mọi request cũ đều thành công.
+It grants any party holding `S0` access to the new session. To support multiple tabs, tabs sharing the new cookie within the same browser profile will adopt it per browser behavior; stale in-flight requests may be asked to retry or start an appropriate flow. Never keep new privileges active for the old ID just so every stale request succeeds.
 
-Nếu nhiều response đặt cookie đến không đúng thứ tự, browser có thể giữ một giá trị không còn hợp lệ. Thiết kế phải kiểm soát nơi phát hành cookie, nhận diện request thuộc trạng thái cũ và có cách phục hồi an toàn. Không sửa lỗi trải nghiệm bằng cách bật lại authentication context dưới ID cũ.
+If multiple cookie-setting responses arrive out of order, the browser might retain an invalidated value. Designs must control where cookies are issued, detect requests bearing stale state, and provide safe recovery. Never fix UX glitches by re-enabling the authentication context under the old ID.
 
-### 7.2. Hai lần hoàn tất login cạnh tranh
+### 7.2. Two competing login completions
 
-Hai request có thể đồng thời hoàn tất cùng một giao dịch đăng nhập do người dùng bấm lại, timeout hoặc retry. Nếu mỗi request tự chuyển phiên độc lập, chúng có thể tạo nhiều phiên, ghi đè cookie hoặc vô tình khôi phục trạng thái đã kết thúc.
+Two requests might concurrently complete the same login transaction due to double-clicks, timeouts, or retries. If each independently rotates the session, they can spawn multiple sessions, overwrite cookies, or inadvertently restore terminated state.
 
-Yêu cầu cần có chính sách xử lý giao dịch lặp/xung đột:
+Requirements need a policy for duplicate/conflicting transactions:
 
-- Ràng buộc kết quả chuyển phiên với giao dịch xác thực và chủ thể tương ứng.
-- Chỉ cho phép kết quả hợp lệ theo mô hình cấp phiên đã chốt.
-- Không cho một khóa retry tùy ý lấy credential của người khác.
-- Kết quả thua xung đột không được làm ID cũ có quyền hoặc ghi lại trạng thái lỗi thời.
+- Bind the transition outcome to the authentication transaction and matching principal.
+- Permit only valid outcomes per the agreed session-issuance model.
+- Do not let an arbitrary retry key fetch someone else’s credentials.
+- Conflict-losing outcomes must never leave the old ID privileged or write back stale state.
 
-Không nhất thiết mọi ứng dụng phải trả lại cùng credential khi retry. Có thể yêu cầu khởi động lại login một cách an toàn. Điều cần bảo đảm là retry không tạo đường bỏ qua ranh giới xác thực hoặc làm sai chính sách phiên đồng thời.
+Not every app must return the exact same credential on retry. It may require safely restarting login. What must be guaranteed is that retries create no bypass around authentication boundaries or violate concurrent-session policies.
 
-### 7.3. Session store và cache phải cùng thực thi hậu điều kiện
+### 7.3. Session stores and caches must enforce postconditions together
 
-Nếu node A đã đổi sang `S1` nhưng node B vẫn chấp nhận `S0` với principal mới, rotation chưa đạt yêu cầu. Cần xác định nguồn chuẩn, thời điểm commit và hành vi của cache/bản sao khi nhận ID cũ.
+If node A switched to `S1` while node B still accepts `S0` with the new principal, rotation fails requirements. Specify the authoritative source, commit point, and cache/replica behavior upon receiving an old ID.
 
-Đối với ranh giới login, không nên có khoảng grace mà ID trước xác thực vẫn được dùng quyền sau xác thực. Nếu kiến trúc chưa bảo đảm điều này, cần thay cách thực thi hoặc đặc tả lại khả năng của hệ thống; không thể chỉ so sánh cookie ở node A rồi coi toàn bộ luồng đã an toàn.
+For login boundaries, there should be no grace period where the pre-auth ID uses post-auth privileges. If the architecture cannot guarantee this, change the implementation or respecify system capabilities; one cannot simply compare cookies on node A and declare the whole flow safe.
 
-Khóa trong bộ nhớ một process không tự bảo vệ được giao dịch qua nhiều node. Cơ chế cụ thể có thể dựa trên thao tác nguyên tử, version hoặc phối hợp phù hợp của session store. Tính chất cần chứng minh là kết quả quan sát ở nơi quyết định quyền, không phải chỉ tên cơ chế được sử dụng.
+Locks in a single process’s memory do not protect transactions across multiple nodes. Concrete mechanisms may rely on atomic operations, versioning, or suitable session-store coordination. The property to prove is the observable outcome at authorization decision points, not merely the name of the mechanism used.
 
-### 7.4. Login cạnh tranh với logout hoặc thu hồi toàn tài khoản
+### 7.4. Login racing with logout or account-wide revocation
 
-Trong lúc login đang hoàn tất, có thể xảy ra logout, đổi credential hoặc quyết định thu hồi phiên. Nếu một kết quả xác thực cũ vẫn được ghi nhận sau quyết định thu hồi, nó có thể tạo lại quyền truy cập trái với chính sách.
+While login is finishing, logout, credential change, or session revocation may occur. If a stale auth result still gets persisted after revocation, it can recreate access privileges against policy.
 
-Hệ thống cần quy định thứ tự có hiệu lực và phiên bản/trạng thái nào phải được kiểm tra khi commit chuyển phiên. Ví dụ, nếu chính sách yêu cầu một lệnh thu hồi ngăn cả giao dịch login cũ đang chờ, bước cấp phiên phải nhận biết điều kiện đó. Không giả định rằng một kết quả kiểm tra credential từ trước luôn còn đủ để cấp phiên ở thời điểm sau.
+The system must specify effective ordering and which state/version must be checked when committing a session transition. For example, if policy requires a revocation command to block pending old login transactions, session issuance must recognize that condition. Do not assume an earlier credential check remains sufficient to grant a session later.
 
-## 8. Xử lý lỗi mà không quay về ID cũ đã được nâng quyền
+## 8. Handling failures without falling back to an elevated old ID
 
-| Tình huống lỗi | Kết quả bảo mật cần giữ |
+| Failure scenario | Security outcome to preserve |
 | --- | --- |
-| Xác thực thất bại hoặc chưa đủ MFA | Không có phiên có quyền đầy đủ; trạng thái trước login không được nâng quyền |
-| Không tạo được ID/record mới | Không báo login hoàn tất với phiên cũ được dùng quyền mới |
-| Không bảo đảm cắt quyền của ID cũ | Không chốt kết quả chuyển phiên thành công cho đến khi bảo đảm hậu điều kiện |
-| Lỗi khi ghi authentication context | Không cấp phiên có context thiếu hoặc thuộc sai chủ thể |
-| Response chứa cookie mới bị mất | Không khôi phục quyền dưới ID cũ; cho khôi phục/đăng nhập lại theo luồng an toàn |
-| Request cũ đến sau khi chuyển phiên | Không cập nhật sống lại ID cũ hoặc sao chép quyền từ phiên mới |
-| Store/cache không cung cấp trạng thái đáng tin | Áp dụng hành vi lỗi đã được chốt, không tự bỏ qua kiểm soát rotation |
+| Authentication failed or MFA incomplete | No full-privilege session; pre-login state must not be elevated |
+| Failed to create new ID/record | Never report login complete with old session exercising new privileges |
+| Cannot guarantee cutting old ID’s privileges | Do not commit transition success until postconditions are guaranteed |
+| Error writing authentication context | Do not issue a session with incomplete context or wrong principal |
+| Response carrying new cookie lost | Never restore privileges under old ID; allow safe recovery/re-login flow |
+| Stale request arrives after transition | Do not update-revive old ID or copy privileges from new session |
+| Store/cache fails to supply trusted state | Apply agreed failure behavior; never silently skip rotation controls |
 
-Cần tách sự kiện “credential được xác minh” khỏi “phiên ứng dụng được cấp thành công”. Nếu audit ghi login thành công ngay sau kiểm tra mật khẩu, trong khi chuyển phiên thất bại, dữ liệu vận hành sẽ mô tả sai kết quả mà client thực sự nhận được.
+Separate the event “credentials verified” from “application session issued successfully”. If audits log login success immediately after password check while session transition fails, operational logs misrepresent what the client actually received.
 
-Một phiên mới được tạo nhưng chưa được client sử dụng cần được thu dọn theo chính sách vòng đời. Phần phục hồi cũng phải tính đến số suất phiên và retry, tránh để một mạng lỗi tạo hàng loạt phiên mồ côi. Không cần duy trì khả năng truy cập bằng ID cũ để giải quyết vấn đề này.
+A newly created session not yet used by the client must be cleaned up per lifecycle policy. Recovery must also account for session slots and retries so network glitches do not generate floods of orphaned sessions. Maintaining access via the old ID is not needed to solve this.
 
-## 9. Mô tả hợp đồng bằng pseudocode
+## 9. Expressing the contract in pseudocode
 
-Ví dụ sau thể hiện thứ tự và ràng buộc. Đây không phải API framework, không phải mã đã chạy và không thể thay thế việc kiểm tra hợp đồng session store thực tế.
+The example below shows ordering and constraints. It is not a framework API, not executed code, and cannot replace verifying real session-store contracts.
 
 ```text
 finishLogin(authenticationTransaction, oldSessionId):
     authentication = verifyRequiredAuthentication(authenticationTransaction)
-    require authentication hoàn tất và thuộc giao dịch đáng tin
+    require authentication complete and from trusted transaction
 
     atomically with respect to session authorization:
-        require giao dịch còn hợp lệ và không bị thu hồi/xung đột
-        oldState = đọc trạng thái trước xác thực được phép sử dụng
+        require transaction still valid and not revoked/conflicting
+        oldState = read permitted pre-authentication state
         carriedState = validateAllowlistedState(oldState, authentication.subject)
         newSessionId = generateUnpredictableUniqueId()
 
-        tạo phiên mới với:
-            principal từ authentication
-            assurance từ authentication
-            quyền từ nguồn quyền đáng tin
-            carriedState đã kiểm tra
-            thời hạn theo chính sách, không reset tùy tiện mọi mốc thời gian
+        create new session with:
+            principal from authentication
+            assurance from authentication
+            permissions from trusted authorization source
+            validated carriedState
+            lifetimes per policy, without arbitrarily resetting all timestamps
 
-        ngăn oldSessionId truy cập context/quyền của phiên mới
-        không tạo alias cho phép đổi oldSessionId lấy newSessionId
-        ghi nhận kết quả chuyển đổi của giao dịch
+        prevent oldSessionId from accessing new session context/privileges
+        create no alias allowing oldSessionId exchange for newSessionId
+        record transition outcome of the transaction
 
-    gửi newSessionId qua kênh phiên đã quy định
-    ghi audit không chứa raw session ID
-    trả kết quả login hoàn tất
+    send newSessionId via designated session channel
+    log audit without raw session ID
+    return login-complete result
 ```
 
-Nếu không có phiên ẩn danh trước đó, hệ thống vẫn cần tạo một phiên mới từ kết quả xác thực đáng tin; không lấy một ID client tự chọn làm ID của phiên đã xác thực. Nếu framework giữ nguyên các thuộc tính khi đổi ID, ứng dụng vẫn phải đáp ứng yêu cầu kiểm tra trạng thái mang theo.
+If no prior anonymous session existed, the system must still create a new session from the trusted auth result; never adopt a client-chosen ID as the authenticated session ID. If a framework preserves attributes during ID change, the application must still satisfy carried-state validation requirements.
 
-## 10. Bộ yêu cầu và bằng chứng nghiệm thu
+## 10. Requirement set and acceptance evidence
 
-| ID | Yêu cầu | Bằng chứng cần thu thập |
+| ID | Requirement | Evidence to collect |
 | --- | --- | --- |
-| LR-01 | Mọi đường cấp phiên local sau login trong phạm vi phải đi qua ranh giới chuyển phiên an toàn | Danh sách flow/endpoint và kết quả kiểm tra từng flow, gồm callback nếu có |
-| LR-02 | ID sau login do server sinh, khác ID trước login và không được nhận nguyên văn từ client | So sánh ID trong kiểm thử; thử ID client tự đặt; xem cơ chế cấp ID phù hợp |
-| LR-03 | ID trước login không thực hiện được request có quyền hoặc lấy được context/ID của phiên sau login | Hai client độc lập, một client giữ ID cũ và thử lại sau login |
-| LR-04 | Không công bố login hoàn tất khi thao tác chuyển phiên chưa bảo đảm các hậu điều kiện | Mô phỏng lỗi tạo phiên, lưu context và vô hiệu hóa; không cấp quyền dưới ID cũ |
-| LR-05 | Trạng thái mang theo thuộc danh sách cho phép; dữ liệu principal/quyền/MFA lấy từ nguồn đáng tin | Chèn thuộc tính trước login; kết quả không ảnh hưởng principal hoặc quyền phiên mới |
-| LR-06 | Cookie mới có đúng tên, phạm vi, thuộc tính và không làm phát sinh kênh lộ ID phụ | Kiểm tra response, cookie jar, redirect và dữ liệu log trong các flow thuộc phạm vi |
-| LR-07 | Hậu điều kiện ID cũ mất quyền được thực thi qua mọi node/cache phục vụ endpoint bảo vệ | Dùng ID cũ tại các điểm thực thi sau thời điểm chuyển hoàn tất |
-| LR-08 | Request lặp/đồng thời không khôi phục phiên cũ hoặc cấp context sai giao dịch | Ca cạnh tranh nhiều request, retry qua node khác và response sai thứ tự |
-| LR-09 | Rotation tuân thủ chính sách phiên logic, quota và timeout đã chốt | Không tăng suất hoặc đặt lại mốc tuyệt đối trái chính sách chỉ vì đổi ID |
-| LR-10 | Audit phân biệt xác minh credential với cấp phiên thành công và không ghi raw credential phiên | Sự kiện mẫu có kết quả, loại chuyển đổi và correlation ID nhưng không có token/cookie thô |
+| LR-01 | Every in-scope local post-login session-issuance path traverses a secure transition boundary | Inventory of flows/endpoints and verification results per flow, including callbacks |
+| LR-02 | Post-login ID is server-generated, differs from pre-login ID, and is never adopted verbatim from clients | Compare IDs in tests; send client-chosen IDs; review suitable ID generation mechanism |
+| LR-03 | Pre-login ID cannot perform privileged requests or obtain post-login session context/ID | Two independent clients, one keeping old ID and retrying post-login |
+| LR-04 | Never report login complete until transition guarantees postconditions | Simulate session creation, context save, and invalidation errors; grant no privileges under old ID |
+| LR-05 | Carried-over state belongs to allowlist; principal/permission/MFA data come from trusted sources | Inject pre-login attributes; outcomes do not affect new session principal or permissions |
+| LR-06 | New cookie has right name, scope, and attributes without introducing secondary ID leak paths | Inspect responses, cookie jars, redirects, and logs across in-scope flows |
+| LR-07 | Postcondition that old ID lost privileges holds across all nodes/caches serving protected endpoints | Replay old ID across enforcement points after transition completes |
+| LR-08 | Duplicate/concurrent requests do not revive old sessions or grant wrong-transaction context | Multi-request races, cross-node retries, and out-of-order responses |
+| LR-09 | Rotation obeys logical-session, quota, and timeout policies | Do not inflate slots or reset absolute deadlines against policy merely due to ID change |
+| LR-10 | Audits distinguish credential verification from successful session issuance and log no raw session credentials | Sample events show outcome, transition type, and correlation ID with no raw tokens/cookies |
 
-Yêu cầu “ID cũ mất quyền” cần kiểm tra tại thời điểm chuyển đã hoàn tất theo hợp đồng. Không chỉ kiểm tra một node thuận tiện hoặc một request may mắn không trúng cache. Nếu cần mô tả request đang thực thi, phải chỉ rõ điểm quyết định quyền và tác vụ nào phải kiểm tra lại; không dùng từ “ngay” để che đi ngữ nghĩa chưa được chốt.
+The requirement “old ID loses privileges” must be checked once transition has completed per contract. Do not test only a convenient node or one lucky request missing cache. If describing in-flight requests, state the decision point and which tasks must re-check; never use “immediately” to mask unspecified semantics.
 
-## 11. Kịch bản nghiệm thu có thể thực hiện
+## 11. Actionable acceptance scenarios
 
-### 11.1. Hai client giữ riêng ID trước và sau login
+### 11.1. Two clients holding separate pre- and post-login IDs
 
-Sử dụng hai cookie jar độc lập trong môi trường được phép kiểm thử:
+Use two independent cookie jars in an authorized test environment:
 
 ```text
-1. Client A tạo phiên ẩn danh hợp lệ và giữ bản sao S0.
-2. Trong thiết lập kiểm thử, client B sử dụng S0 để bắt đầu login.
-3. B hoàn tất đủ yếu tố xác thực; nhận S1.
-4. Xác nhận S1 khác S0.
-5. B dùng S1 truy cập được tài nguyên đúng quyền.
-6. A tiếp tục dùng S0 gọi cùng tài nguyên.
-7. A không nhận dữ liệu, không thực hiện được hành động có quyền,
-   không lấy được S1 và không được tự chuyển sang phiên đã xác thực.
+1. Client A starts a valid anonymous session and keeps a copy of S0.
+2. Under test setup, client B uses S0 to initiate login.
+3. B completes all required auth factors; receives S1.
+4. Confirm S1 differs from S0.
+5. B uses S1 to access resources with proper permissions.
+6. A continues using S0 to call the same resources.
+7. A receives no data, performs no privileged actions,
+   obtains no S1, and is not transitioned into the authenticated session.
 ```
 
-Đây là kiểm tra ranh giới chuyển phiên khi ID trước login đã bị biết. Việc cài đặt ID có kiểm soát trong môi trường kiểm thử không tự chứng minh một đường gieo ID đang tồn tại trong production; đó là câu hỏi của mô hình đe dọa và kiểm tra bề mặt ứng dụng riêng.
+This tests the session-transition boundary when the pre-login ID is known. Setting an ID under test control does not prove an ID-seeding vector exists in production; that belongs to threat modeling and separate attack-surface testing.
 
-Không dùng hai tab chung cookie jar làm bằng chứng duy nhất: cookie mới có thể tự được dùng ở cả hai tab, khiến client kiểm thử vô tình gửi `S1` khi muốn kiểm tra `S0`.
+Do not use two tabs sharing one cookie jar as sole proof: the new cookie may update across both tabs automatically, causing the test client to accidentally send `S1` when intending to test `S0`.
 
-### 11.2. Ca đăng nhập nhiều bước
+### 11.2. Multi-step login case
 
 ```gherkin
-Feature: Phiên sau login không kế thừa quyền từ ID ở bước trước
+Feature: Post-login session inherits no privileges from prior-step ID
 
-  Scenario: Hoàn tất MFA và chuyển sang phiên có quyền đầy đủ
-    Given giao dịch login mới chỉ hoàn tất yếu tố xác thực đầu tiên
-    And client kiểm thử giữ ID của trạng thái trước khi MFA hoàn tất
-    When người dùng hoàn tất MFA và hệ thống cấp phiên đã xác thực
-    Then phiên mới có authentication context đúng với kết quả đã xác minh
-    And ID ở bước trước không được dùng quyền đầy đủ của phiên mới
-    And các thuộc tính MFA do client tự đặt không quyết định kết quả
+  Scenario: Completing MFA and transitioning to full-privilege session
+    Given a login transaction has completed only the first authentication factor
+    And a test client holds the ID of the state before MFA completion
+    When the user completes MFA and the system issues the authenticated session
+    Then the new session has an authentication context matching verified results
+    And the prior-step ID cannot exercise full privileges of the new session
+    And client-set MFA attributes do not dictate the outcome
 ```
 
-Ca này phải được điều chỉnh theo trạng thái thực tế của ứng dụng, thay vì mặc định mọi hệ thống có cùng số lần rotation. Điều cần chứng minh là bằng chứng ở mức tin cậy thấp hơn không được giữ lại quyền truy cập ở mức cao hơn.
+This scenario must be adapted to the application’s actual states rather than assuming every system has the same number of rotations. What must be proven is that lower-assurance credentials retain no higher-assurance access privileges.
 
-### 11.3. Các ca biên quan trọng
+### 11.3. Valuable boundary cases
 
-- Không có phiên ẩn danh trước login: vẫn cấp ID mới từ server.
-- ID client tự chọn hoặc không tồn tại: không được nhận nguyên văn làm ID đã xác thực.
-- Login thất bại: ID cũ không chứa authentication context đầy đủ.
-- Trạng thái ẩn danh chứa `role=admin`, tenant hoặc MFA flag giả: không được kế thừa làm quyền.
-- Giỏ hàng và locale hợp lệ: được giữ đúng quy tắc mà không giữ toàn bộ session tùy tiện.
-- Hai request hoàn tất cùng giao dịch tại hai node: không ghi đè context hoặc khôi phục ID cũ.
-- Login callback, login chính và khôi phục truy cập: cùng đạt hậu điều kiện local đã chốt.
-- Request cũ chạy song song với login: không nhận quyền chỉ vì session object bị cập nhật.
-- Response cookie mới thất lạc hoặc đến sau một response cũ: phục hồi an toàn, không bật lại ID cũ.
-- Logout/thu hồi cạnh tranh với commit login: tuân thủ thứ tự có hiệu lực của chính sách.
+- No pre-login anonymous session: server still issues a fresh ID.
+- Client-chosen or non-existent ID: never accepted verbatim as the authenticated ID.
+- Failed login: old ID holds no complete authentication context.
+- Anonymous state containing fake `role=admin`, tenant, or MFA flag: never inherited as privileges.
+- Valid shopping cart and locale: preserved per rules without copying the whole session indiscriminately.
+- Two requests completing the same transaction across two nodes: no context overwrite or old-ID restoration.
+- Login callback, main login, and access recovery: all satisfy agreed local postconditions.
+- Old request running concurrently with login: gains no privileges just because a session object updated.
+- New cookie response lost or arriving after an older response: safe recovery without re-enabling old ID.
+- Logout/revocation racing with login commit: obeys policy effective ordering.
 
-Mã HTTP chỉ là một phần bằng chứng. ID cũ có thể nhận `401`, redirect về login hoặc được coi là không có phiên tùy hợp đồng. Điều cần kiểm tra là dữ liệu không bị lộ, hành động có quyền không xảy ra và không có đường tự lấy phiên mới bằng ID cũ.
+HTTP status codes are only part of the evidence. The old ID may receive `401`, a login redirect, or be treated as sessionless depending on contract. What must be verified is no data leaks, no privileged action occurs, and no path exists to fetch the new session with the old ID.
 
-Các kịch bản trên là tiêu chí để nghiệm thu hệ thống được thiết kế; chúng không phải kết quả kiểm thử sản phẩm đã được thực hiện khi soạn bài học.
+The scenarios above are acceptance criteria for the designed system; they are not product test results already executed while authoring this lesson.
 
-## 12. Audit và lỗi đặc tả thường gặp
+## 12. Audit and common specification mistakes
 
-Một sự kiện chuyển phiên có thể ghi loại login, kết quả, mức xác thực và ID tương quan không phải credential. Ví dụ:
+A session transition event can log login type, outcome, authentication level, and a non-credential correlation ID. Example:
 
 ```json
 {
@@ -377,27 +377,27 @@ Một sự kiện chuyển phiên có thể ghi loại login, kết quả, mức
 }
 ```
 
-Giá trị trong log chỉ là mô tả hệ thống ghi nhận, không thay thế bằng chứng request bằng ID cũ đã bị từ chối. Audit và dữ liệu nhận diện người dùng phải được bảo vệ theo phạm vi truy cập/lưu giữ phù hợp.
+Log values are merely system-recorded descriptions, not a substitute for evidence that requests with the old ID were rejected. Audits and user-identifying data must be protected under appropriate access/retention scopes.
 
-Các lỗi đặc tả dễ gặp:
+Common specification pitfalls:
 
-- **Chỉ yêu cầu cookie đổi giá trị:** bỏ sót alias, cache và hiệu lực ID cũ.
-- **Đổi ID sau khi đã lưu quyền vào phiên cũ:** tạo cửa sổ nâng quyền ngoài ý muốn.
-- **Giữ ID cũ dùng được vài giây để hỗ trợ nhiều tab:** cho người giữ ID cũ cùng hưởng quyền mới.
-- **Sao chép toàn bộ thuộc tính session:** mang trạng thái chưa đáng tin sang bối cảnh đã xác thực.
-- **Chỉ kiểm tra form login:** bỏ sót callback hoặc đường cấp phiên phụ.
-- **Reset mọi thời hạn khi đổi ID:** biến rotation thành cách kéo dài phiên ngoài chính sách.
-- **Ghi raw ID trước/sau vào log:** tạo nguồn credential mới cho người có quyền đọc log.
-- **Cho rằng gọi một API framework là đủ bằng chứng:** bỏ qua cấu hình, handler riêng và hành vi của store/cache trong ứng dụng thực tế.
+- **Requiring only that the cookie changes value:** misses aliases, caches, and old-ID validity.
+- **Rotating the ID after already saving privileges into the old session:** creates an unintended privilege-escalation window.
+- **Keeping the old ID usable for a few seconds to support multiple tabs:** lets the old-ID holder share new privileges.
+- **Copying all session attributes:** carries untrusted state into authenticated context.
+- **Testing only the login form:** misses callbacks or secondary session-issuance paths.
+- **Resetting all timeouts upon ID change:** turns rotation into out-of-policy session extension.
+- **Logging raw pre/post IDs:** creates a new credential source for anyone with log read access.
+- **Assuming calling a framework API is sufficient proof:** ignores configs, custom handlers, and real app store/cache behavior.
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-check questions
 
-1. Hệ thống định nghĩa login hoàn tất ở bước nào và những flow nào có thể tạo phiên local đã xác thực?
-2. Điều gì bảo đảm request giữ ID trước login không được hưởng quyền mới, kể cả trong khoảng chuyển đổi?
-3. Những thuộc tính nào được chuyển, ai kiểm tra chúng và dữ liệu xác thực nào phải được tạo lại từ nguồn đáng tin?
-4. Cookie mới có thay đúng cookie cũ theo phạm vi không? Có response hoặc kênh phụ nào phát hành lại ID cũ không?
-5. Nhiều node, request lặp, response thất lạc và logout cạnh tranh được xử lý thế nào?
-6. Rotation có làm tăng số phiên logic hoặc đặt lại timeout trái chính sách không?
-7. Bằng chứng nghiệm thu có dùng hai client độc lập và kiểm tra quyền truy cập thực tế bằng ID cũ không?
+1. At which step does the system define login complete, and which flows can create an authenticated local session?
+2. What guarantees that requests holding the pre-login ID gain no new privileges, even during transition?
+3. Which attributes transfer, who validates them, and which auth data must be recreated from trusted sources?
+4. Does the new cookie properly replace the old cookie by scope? Do any responses or side channels re-emit the old ID?
+5. How are multiple nodes, duplicate requests, lost responses, and racing logouts handled?
+6. Does rotation increase logical session count or reset timeouts against policy?
+7. Does acceptance evidence use two independent clients and verify real access control with the old ID?
 
-Session rotation sau login đạt mục tiêu khi phiên đã xác thực có bằng chứng truy cập mới, authentication context đáng tin và ranh giới rõ ràng với trạng thái trước login. Yêu cầu phải mô tả cả đường thành công lẫn lỗi để ID cũ không trở thành đường quay lại quyền mới.
+Post-login session rotation meets its objective when the authenticated session receives fresh access credentials, a trusted authentication context, and a clean boundary from pre-login state. Requirements must describe both success and failure paths so the old ID never becomes a backdoor to new privileges.

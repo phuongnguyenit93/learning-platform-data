@@ -1,65 +1,65 @@
-# Metric 401, 403 và 5xx
+# 401, 403, and 5xx Metrics
 
-Trong một hệ thống xác thực và phân quyền bằng token, các mã HTTP **401, 403 và 5xx** cho biết những nhóm kết quả khác nhau của request. Theo dõi chúng bằng metric giúp đội vận hành nhận biết lỗi đăng nhập, lỗi quyền truy cập và sự cố dịch vụ; tìm ra API hoặc dependency đang gặp vấn đề; đồng thời đánh giá tác động của thay đổi chính sách token.
+In a token-based authentication and authorization system, HTTP status codes **401, 403, and 5xx** indicate different request outcome categories. Tracking them with metrics helps operations teams identify login failures, access-permission denials, and service outages; pinpoint which API or dependency is experiencing issues; and evaluate the impact of token policy changes.
 
-Metric chỉ có ý nghĩa khi hệ thống phân loại đúng nguyên nhân. `401 Unauthorized` thường biểu thị request chưa được xác thực hợp lệ; `403 Forbidden` biểu thị request đã được hiểu nhưng không được phép thực hiện hành động; `5xx` biểu thị server hoặc thành phần trung gian không thể hoàn tất request do lỗi phía server. Trong OAuth 2.0 Bearer Token, RFC 6750 còn phân biệt `invalid_token` với `insufficient_scope`, giúp gắn kết mã HTTP với kết quả xác thực và phân quyền.
+Metrics are only meaningful when the system classifies causes accurately. `401 Unauthorized` generally indicates that the request has not been validly authenticated; `403 Forbidden` indicates that the request was understood but the action is not permitted; `5xx` indicates that the server or an intermediary could not complete the request due to a server-side failure. In OAuth 2.0 Bearer Token usage, RFC 6750 further distinguishes `invalid_token` from `insufficient_scope`, helping align HTTP status codes with authentication and authorization outcomes.
 
-Trong module **SECURITY_TOKEN_SECURITY_FUNDAMENTALS**, các metric này tạo tín hiệu vận hành cho vòng đời token: token hết hạn, sai issuer/audience, thiếu scope, bị thu hồi, authorization server không phản hồi hoặc resource server gặp lỗi đều cần được quan sát theo cách có thể phân tích mà không làm lộ token hay dữ liệu nhạy cảm.
+In the **SECURITY_TOKEN_SECURITY_FUNDAMENTALS** module, these metrics provide operational signals across the token lifecycle: expired tokens, wrong issuer/audience, missing scopes, revoked tokens, unresponsive authorization servers, or resource server errors must all be observable in an analyzable way without exposing tokens or sensitive data.
 
-## 1. Ý nghĩa của 401, 403 và 5xx
+## 1. Meaning of 401, 403, and 5xx
 
-### 401 Unauthorized: xác thực chưa thành công
+### 401 Unauthorized: Authentication Failed
 
-HTTP `401` cho biết request chưa cung cấp thông tin xác thực hợp lệ cho tài nguyên được yêu cầu. Với Bearer Token, các nguyên nhân phổ biến gồm:
+HTTP `401` indicates that the request did not provide valid authentication credentials for the requested resource. With Bearer Tokens, common causes include:
 
-- Không có access token trong request đến endpoint yêu cầu xác thực.
-- Token sai định dạng hoặc không thể parse.
-- Chữ ký JWT không hợp lệ hoặc `kid` không tìm thấy trong JWKS.
-- `iss` không khớp issuer tin cậy.
-- `aud` không dành cho resource server đang xử lý.
-- Token đã hết hạn theo `exp` hoặc chưa đến thời điểm `nbf`.
-- Opaque token bị introspection trả `active: false`.
-- Token bị thu hồi hoặc không còn hợp lệ theo trạng thái mà resource server kiểm tra.
+- No access token in a request to an endpoint requiring authentication.
+- Malformed or unparseable token.
+- Invalid JWT signature or `kid` not found in JWKS.
+- `iss` does not match a trusted issuer.
+- `aud` is not intended for the handling resource server.
+- Token has expired per `exp` or is not yet valid per `nbf`.
+- Opaque token introspection returned `active: false`.
+- Token was revoked or is no longer valid per the state checked by the resource server.
 
-Với HTTP authentication, response `401` thường đi kèm `WWW-Authenticate` challenge để client biết phương thức xác thực được yêu cầu. Với Bearer Token, server có thể cung cấp error code như `invalid_token` trong challenge theo RFC 6750. API cần thực hiện đúng contract của mình và tránh đưa thông tin nội bộ nhạy cảm vào `error_description`.
+With HTTP authentication, a `401` response typically includes a `WWW-Authenticate` challenge informing the client of the required authentication scheme. For Bearer Tokens, the server may return an error code such as `invalid_token` in the challenge per RFC 6750. The API should adhere to its contract and avoid placing sensitive internal details in `error_description`.
 
-Một số endpoint công khai có thể cho phép request không có token. Vì vậy, không nên mặc định mọi request không có `Authorization` đều là lỗi. Chỉ ghi nhận `401` khi request thực sự bị từ chối với status đó; có thể bổ sung metric về lý do từ chối nếu ứng dụng có phân loại an toàn.
+Some public endpoints may allow requests without a token. Therefore, do not assume every request lacking an `Authorization` header is an error. Record `401` only when a request is actually rejected with that status; you may add metrics for rejection reasons if the application uses a safe classification.
 
-### 403 Forbidden: đã xác thực nhưng không đủ quyền
+### 403 Forbidden: Authenticated but Insufficient Permissions
 
-HTTP `403` biểu thị server hiểu request nhưng từ chối thực hiện hành động. Trong hệ thống token, các nguyên nhân thường gặp:
+HTTP `403` indicates that the server understood the request but refuses to authorize the action. In token-based systems, common causes include:
 
-- Access token hợp lệ nhưng thiếu scope cần thiết.
-- Principal không có role hoặc permission cho hành động.
-- User không có membership hợp lệ trong tenant của tài nguyên.
-- Policy từ chối theo thuộc tính, trạng thái tài nguyên hoặc điều kiện nghiệp vụ.
-- Tenant bị đình chỉ hoặc vô hiệu hóa theo chính sách.
-- Client đã xác thực nhưng không được phép truy cập API hoặc resource cụ thể.
+- Valid access token lacking the required scope.
+- Principal lacks the role or permission for the action.
+- User lacks valid membership in the resource's tenant.
+- Policy denies access based on attributes, resource state, or business conditions.
+- Tenant is suspended or disabled by policy.
+- Client is authenticated but not allowed to access a specific API or resource.
 
-RFC 6750 quy định `insufficient_scope` là một trường hợp Bearer Token có thể dẫn tới `403`. Đây là tín hiệu khác với `invalid_token`: token có thể hợp lệ về xác thực nhưng không chứa quyền đủ để truy cập tài nguyên. Ứng dụng nên giữ ranh giới này rõ ràng để client biết khi nào cần xác thực lại và khi nào cần yêu cầu quyền phù hợp.
+RFC 6750 specifies `insufficient_scope` as a Bearer Token condition that can lead to `403`. This signal differs from `invalid_token`: the token may be valid for authentication yet lack sufficient permissions to access the resource. Applications should keep this boundary clear so clients know when to re-authenticate versus when to request appropriate permissions.
 
-Không nên tự động đổi mọi lỗi authorization thành `401`. Làm như vậy có thể khiến client refresh token hoặc đăng nhập lại liên tục dù quyền của principal không thay đổi. Ngược lại, nếu token thực sự không hợp lệ thì trả `403` có thể che giấu vấn đề xác thực và gây hiểu nhầm cho client.
+Do not automatically turn every authorization failure into a `401`. Doing so can cause clients to refresh tokens or re-login repeatedly even though the principal's permissions have not changed. Conversely, returning `403` when a token is actually invalid can mask authentication problems and mislead clients.
 
-### 5xx: server không hoàn tất được request
+### 5xx: Server Could Not Complete the Request
 
-Nhóm `5xx` cho biết lỗi xảy ra khi server hoặc gateway xử lý request. Các mã thường cần quan sát:
+The `5xx` family indicates an error while the server or gateway was processing the request. Codes commonly observed include:
 
-| Mã | Ý nghĩa thường gặp | Ví dụ trong hệ thống token |
+| Code | Common Meaning | Example in a Token System |
 |---|---|---|
-| `500 Internal Server Error` | Lỗi không dự kiến trong ứng dụng. | Exception trong JWT validation, policy engine hoặc xử lý claim. |
-| `502 Bad Gateway` | Gateway nhận response không hợp lệ từ upstream. | Gateway gọi authorization service hoặc introspection endpoint và nhận response sai. |
-| `503 Service Unavailable` | Service tạm thời không sẵn sàng. | Authorization server, JWKS endpoint hoặc dependency quá tải/bảo trì. |
-| `504 Gateway Timeout` | Gateway không nhận response kịp thời từ upstream. | Introspection hoặc token service vượt quá timeout. |
+| `500 Internal Server Error` | Unexpected error inside the application. | Unhandled exception in JWT validation, policy engine, or claim processing. |
+| `502 Bad Gateway` | Gateway received an invalid response from upstream. | Gateway called the authorization service or introspection endpoint and received a malformed response. |
+| `503 Service Unavailable` | Service temporarily unavailable. | Authorization server, JWKS endpoint, or dependency overloaded or under maintenance. |
+| `504 Gateway Timeout` | Gateway did not receive a timely response from upstream. | Introspection or token service exceeded the timeout. |
 
-Không phải mọi lỗi xác thực đều là `5xx`. Token hết hạn hoặc thiếu scope thường là kết quả nghiệp vụ dự kiến và cần được biểu diễn bằng `401` hoặc `403` theo contract. Một lỗi kết nối đến authorization server có thể làm request không thể được xác minh; nếu ứng dụng trả `503` hoặc `5xx` thì metric cần phản ánh sự cố dependency. Hành vi cuối cùng phụ thuộc chính sách fail closed và thiết kế của hệ thống.
+Not every authentication-related error should be a `5xx`. Expired tokens or missing scopes are usually expected business outcomes and should be represented by `401` or `403` per the API contract. A connection failure to the authorization server may prevent the request from being verified; if the application returns `503` or `5xx`, metrics must reflect a dependency outage. The exact behavior depends on the fail-closed policy and system design.
 
-## 2. Phân biệt authentication failure, authorization denial và server failure
+## 2. Distinguishing Authentication Failure, Authorization Denial, and Server Failure
 
-Một cách phân loại hữu ích là đặt ba câu hỏi theo thứ tự:
+A useful classification is to ask three questions in order:
 
-1. **Có xác minh được danh tính hoặc credential không?** Nếu không, request có thể kết thúc bằng `401`.
-2. **Principal đã xác thực có quyền thực hiện hành động không?** Nếu không, request có thể kết thúc bằng `403`.
-3. **Hệ thống có thể hoàn tất quyết định và xử lý request không?** Nếu không vì lỗi nội bộ hoặc dependency, response có thể là `5xx`.
+1. **Could identity or credentials be verified?** If not, the request may end with `401`.
+2. **Does the authenticated principal have permission to perform the action?** If not, the request may end with `403`.
+3. **Can the system complete the decision and process the request?** If not due to an internal or dependency error, the response may be `5xx`.
 
 ```mermaid
 flowchart TD
@@ -74,83 +74,83 @@ flowchart TD
     H -->|Yes| J[Success response]
 ```
 
-Sơ đồ thể hiện logic tổng quát; hệ thống thực tế có thể kiểm tra dependency trước hoặc trong quá trình xác thực/phân quyền. Điều quan trọng là metric phải phân biệt kết quả từ chối có chủ đích với lỗi kỹ thuật khiến quyết định không thể hoàn tất.
+This diagram shows the general logic; real systems may check dependencies before or during authentication/authorization. What matters is that metrics distinguish intentional policy rejections from technical errors that prevent a decision from completing.
 
-Ví dụ: nếu introspection trả `active: false`, đây thường là kết quả xác thực thất bại và API trả `401`. Nếu introspection endpoint timeout, ứng dụng không biết token có active hay không; có thể trả `503` theo chính sách fail closed. Không ghi timeout này thành `401 invalid_token`, vì điều đó làm sai số liệu về chất lượng token và che giấu sự cố authorization server.
+For example: if introspection returns `active: false`, this is usually an authentication failure and the API returns `401`. If the introspection endpoint times out, the application does not know whether the token is active; it may return `503` under a fail-closed policy. Do not record this timeout as `401 invalid_token`, as doing so corrupts token-quality statistics and masks an authorization server outage.
 
-## 3. Những metric cốt lõi cần thu thập
+## 3. Core Metrics to Collect
 
-Nên bắt đầu từ một số metric có định nghĩa ổn định, sau đó mở rộng theo nhu cầu điều tra.
+Start with a small set of metrics with stable definitions, then expand as investigation needs grow.
 
-| Metric logic | Loại | Dùng để trả lời câu hỏi |
+| Logical Metric | Type | Question Answered |
 |---|---|---|
-| Tổng số HTTP request | Counter | Lưu lượng request đang đi qua service là bao nhiêu? |
-| Request theo HTTP status | Counter | Bao nhiêu request kết thúc với 2xx, 4xx hoặc 5xx? |
-| Authentication failure | Counter | Bao nhiêu lần xác thực token thất bại? |
-| Authorization denial | Counter | Bao nhiêu lần policy từ chối quyền? |
-| Server/dependency error | Counter | Bao nhiêu lỗi xử lý hoặc lỗi dependency xảy ra? |
-| Request duration | Histogram | Request thành công và request lỗi mất bao lâu? |
-| Dependency duration | Histogram | JWKS, introspection, token endpoint hoặc policy service phản hồi trong bao lâu? |
-| In-flight requests | Gauge | Có bao nhiêu request đang được xử lý tại thời điểm đo? |
-| JWKS refresh / cache miss | Counter | Có bao nhiêu lần phải tải hoặc làm mới signing keys? |
-| Token validation result | Counter | Token bị từ chối vì lý do nào trong nhóm lý do đã định nghĩa? |
+| Total HTTP requests | Counter | What is the request volume passing through the service? |
+| Requests by HTTP status | Counter | How many requests end with 2xx, 4xx, or 5xx? |
+| Authentication failures | Counter | How many token authentication checks failed? |
+| Authorization denials | Counter | How many times did policy deny access? |
+| Server/dependency errors | Counter | How many processing or dependency errors occurred? |
+| Request duration | Histogram | How long do successful and failed requests take? |
+| Dependency duration | Histogram | How fast do JWKS, introspection, token endpoint, or policy services respond? |
+| In-flight requests | Gauge | How many requests are currently being processed? |
+| JWKS refresh / cache misses | Counter | How often do signing keys have to be fetched or refreshed? |
+| Token validation result | Counter | For which defined reasons are tokens being rejected? |
 
-Tên metric cụ thể tùy hệ thống và convention đang dùng. Ví dụ Prometheus có thể dùng `http_server_requests_total`, `http_server_request_duration_seconds`, `authn_failures_total`, `authz_denials_total` và `oauth_dependency_requests_total`. Tránh tạo nhiều metric có cùng ý nghĩa nhưng tên hoặc cách tính khác nhau giữa các service.
+Exact metric names depend on the system and conventions in use. For example, Prometheus setups may use `http_server_requests_total`, `http_server_request_duration_seconds`, `authn_failures_total`, `authz_denials_total`, and `oauth_dependency_requests_total`. Avoid creating multiple metrics with the same meaning but different names or calculation rules across services.
 
-### Counter, gauge và histogram
+### Counter, Gauge, and Histogram
 
-- **Counter** tăng dần theo số sự kiện. Dùng cho request, 401, 403, 5xx, refresh failure và dependency error. Khi phân tích theo thời gian, dùng `rate()` hoặc `increase()` thay vì đọc giá trị tích lũy thô.
-- **Gauge** biểu diễn giá trị tại thời điểm hiện tại. Dùng cho in-flight request, queue depth hoặc trạng thái số lượng worker. Không dùng gauge cho tổng số request đã xảy ra.
-- **Histogram** ghi nhận phân bố giá trị như latency. Có thể tính p50, p95, p99 hoặc tỷ lệ request vượt ngưỡng từ bucket và count/sum.
+- **Counter** increases monotonically with event counts. Use it for requests, 401s, 403s, 5xxs, refresh failures, and dependency errors. When analyzing over time, use `rate()` or `increase()` instead of reading raw cumulative totals.
+- **Gauge** represents a value at the current instant. Use it for in-flight requests, queue depth, or worker counts. Do not use a gauge for total cumulative requests.
+- **Histogram** records value distributions such as latency. You can compute p50, p95, p99, or the proportion of requests exceeding a threshold from buckets, counts, and sums.
 
-Đối với metric request, nên tăng counter một lần cho mỗi request hoàn tất tại một điểm quan sát nhất quán. Nếu gateway và application đều xuất metric, cần hiểu đó là hai góc nhìn khác nhau; không cộng chúng như thể cùng một request duy nhất.
+For request metrics, increment the counter once per completed request at a consistent observation point. If both the gateway and application emit metrics, recognize them as two distinct perspectives; do not add them together as if they were a single request.
 
-## 4. Instrumentation trong luồng xác thực và phân quyền
+## 4. Instrumentation in the Authentication and Authorization Flow
 
-Metric cần được phát ra tại nơi biết chính xác kết quả. Có thể tách instrumentation thành các lớp:
+Metrics must be emitted where the outcome is accurately known. Instrumentation can be separated by layer:
 
-1. **HTTP server/gateway:** ghi nhận request, route template, method, status code và latency cuối cùng.
-2. **Authentication middleware:** ghi nhận kết quả kiểm tra credential/token như valid, missing, expired, invalid signature hoặc introspection inactive.
-3. **Authorization layer:** ghi nhận policy decision như allow, insufficient scope, role denied hoặc tenant inactive.
-4. **OAuth dependency client:** ghi nhận request đến discovery, JWKS, introspection, revocation hoặc token endpoint; bao gồm latency, timeout và HTTP result.
-5. **Background processing:** ghi nhận lỗi token khi worker xử lý message hoặc gọi service downstream.
+1. **HTTP server/gateway:** records request, route template, method, final status code, and overall latency.
+2. **Authentication middleware:** records credential/token check results such as valid, missing, expired, invalid signature, or introspection inactive.
+3. **Authorization layer:** records policy decisions such as allow, insufficient scope, role denied, or tenant inactive.
+4. **OAuth dependency client:** records requests to discovery, JWKS, introspection, revocation, or token endpoints, including latency, timeouts, and HTTP results.
+5. **Background processing:** records token errors when workers process messages or call downstream services.
 
-Mỗi lớp cần có trách nhiệm riêng. Ví dụ một request đến API có thể phát sinh một `401` ở HTTP server và một authentication failure ở middleware. Đây là hai góc nhìn cho cùng một lần xử lý, không nên cộng hai counter rồi gọi là tổng số lần thất bại. Hãy đặt tên metric rõ ràng và xác định metric nào dùng cho dashboard request, metric nào dùng cho phân tích nguyên nhân.
+Each layer has its own responsibility. For instance, a single API request may produce one `401` at the HTTP server and one authentication failure in middleware. These are two views of the same execution—do not add the two counters together and call it total failures. Name metrics clearly and designate which metrics drive request dashboards versus root-cause analysis.
 
-### Bảng phân loại kết quả xác thực
+### Authentication Outcome Classification Table
 
-| Kết quả nội bộ | HTTP thường trả về | Metric nhóm |
-|---|---:|---|
-| Thiếu credential ở endpoint yêu cầu đăng nhập | 401 | Authentication failure: missing credential |
-| JWT signature hoặc issuer không hợp lệ | 401 | Authentication failure: invalid token |
-| Token hết hạn | 401 | Authentication failure: expired token |
+| Internal Outcome | Typical HTTP Response | Metric Category |
+|---|---|---|
+| Missing credential on an endpoint requiring login | 401 | Authentication failure: missing credential |
+| Invalid JWT signature or issuer | 401 | Authentication failure: invalid token |
+| Expired token | 401 | Authentication failure: expired token |
 | Opaque token inactive | 401 | Authentication failure: inactive token |
-| Introspection/JWKS timeout | 5xx theo fail-closed policy | Dependency/server failure |
-| Thiếu scope | 403 | Authorization denial: insufficient scope |
-| Membership hoặc role không hợp lệ | 403 | Authorization denial: policy denied |
-| Tenant inactive | 403 hoặc mã theo contract | Authorization denial: tenant inactive |
-| Exception không xử lý trong policy engine | 5xx | Server failure |
+| Introspection/JWKS timeout | 5xx per fail-closed policy | Dependency/server failure |
+| Missing scope | 403 | Authorization denial: insufficient scope |
+| Invalid membership or role | 403 | Authorization denial: policy denied |
+| Tenant inactive | 403 or contract-defined code | Authorization denial: tenant inactive |
+| Unhandled exception in policy engine | 5xx | Server failure |
 
-Các giá trị ở cột HTTP là quy ước thường dùng, không thay thế contract API. Ví dụ một API có thể dùng `404` để không tiết lộ sự tồn tại của tài nguyên; khi đó cần metric riêng cho policy decision để không suy ra mọi denial từ status code.
+The values in the HTTP column are common conventions and do not replace the API contract. For example, an API may return `404` to avoid disclosing the existence of a resource; in that case, dedicated policy-decision metrics are needed so denials are not inferred solely from status codes.
 
-## 5. Thiết kế label và tránh cardinality bùng nổ
+## 5. Label Design and Avoiding Cardinality Explosion
 
-Metric có label giúp phân tích theo service, route hoặc status. Tuy nhiên, mỗi tổ hợp label tạo một time series. Nếu label chứa giá trị thay đổi liên tục như user ID, token, session ID hoặc raw URL, số time series có thể tăng rất nhanh, làm tăng chi phí lưu trữ và giảm hiệu năng truy vấn.
+Labeled metrics enable breakdowns by service, route, or status. However, each label combination creates a time series. If labels contain continuously varying values such as user IDs, tokens, session IDs, or raw URLs, time series count can grow rapidly, increasing storage costs and degrading query performance.
 
-### Label có cardinality thấp
+### Low-Cardinality Labels
 
-Các label thường hữu ích:
+Commonly useful labels:
 
-- `service`: tên service từ danh sách hữu hạn.
-- `method`: GET, POST, PUT, PATCH, DELETE hoặc nhóm method đã chuẩn hóa.
-- `route`: route template như `/api/orders/{orderId}`, không phải URL có ID thực.
-- `status_code`: mã HTTP hoặc nhóm status.
+- `service`: service name from a finite list.
+- `method`: GET, POST, PUT, PATCH, DELETE, or normalized method group.
+- `route`: route template like `/api/orders/{orderId}`, not a URL with an actual ID.
+- `status_code`: HTTP status code or status class.
 - `auth_result`: success, missing, invalid, expired, inactive.
-- `auth_reason`: tập lý do đã chuẩn hóa và giới hạn.
+- `auth_reason`: standardized, bounded set of reasons.
 - `dependency`: jwks, introspection, token_endpoint, policy_service.
 - `environment`: dev, staging, production.
 
-Ví dụ series có thể dùng:
+Example series you can use:
 
 ```text
 http_server_requests_total{
@@ -161,22 +161,22 @@ http_server_requests_total{
 }
 ```
 
-### Những label cần tránh
+### Labels to Avoid
 
-Không đưa các giá trị sau vào label metric:
+Do not put the following values into metric labels:
 
-- Raw access token, refresh token, authorization code hoặc cookie.
-- `sub`, email, username, session ID hoặc client secret.
-- Request ID, trace ID, correlation ID hoặc `jti`.
-- Raw tenant ID nếu số tenant lớn hoặc tăng không giới hạn.
-- URL đầy đủ có query parameter hoặc path ID thực.
-- Error message tùy ý, exception text hoặc chuỗi do client kiểm soát.
+- Raw access tokens, refresh tokens, authorization codes, or cookies.
+- `sub`, email, username, session ID, or client secret.
+- Request ID, trace ID, correlation ID, or `jti`.
+- Raw tenant IDs if the number of tenants is large or unbounded.
+- Full URLs with query parameters or concrete path IDs.
+- Arbitrary error messages, exception text, or client-controlled strings.
 
-Các giá trị này có thể chứa dữ liệu nhạy cảm hoặc tạo cardinality gần như không giới hạn. Nếu cần điều tra một request cụ thể, dùng trace/log có kiểm soát truy cập và retention phù hợp; không biến mọi định danh thành label metric. Với tenant, có thể phân nhóm theo plan, region hoặc tier có số lượng hữu hạn, hoặc dùng dashboard tổng hợp theo nhóm được phê duyệt.
+These values can contain sensitive data or create virtually unbounded cardinality. To investigate a specific request, use traces/logs with proper access controls and retention rather than turning every identifier into a metric label. For tenants, group by plan, region, or tier with finite counts, or use aggregated dashboards for approved groups.
 
-### Chuẩn hóa reason code
+### Normalizing Reason Codes
 
-Thay vì dùng exception message làm label, ánh xạ lỗi vào một enum cố định:
+Instead of using exception messages as labels, map errors to a fixed enum:
 
 ```text
 INVALID_SIGNATURE
@@ -192,13 +192,13 @@ INTROSPECTION_TIMEOUT
 INTERNAL_ERROR
 ```
 
-Chỉ thêm reason khi có thể phân loại ổn định. Nếu một reason hiếm hoặc không đáng tin cậy, nhóm vào `OTHER` để giữ tập giá trị hữu hạn.
+Add a reason only when it can be classified reliably. If a reason is rare or unreliable, group it into `OTHER` to keep the value set finite.
 
-## 6. Tính tỷ lệ 401, 403 và 5xx
+## 6. Calculating 401, 403, and 5xx Rates
 
-Số lượng tuyệt đối cho biết khối lượng, còn tỷ lệ giúp so sánh giữa các thời điểm có lưu lượng khác nhau.
+Absolute counts show volume, while ratios allow comparison across periods with different traffic levels.
 
-Các định nghĩa phổ biến:
+Common definitions:
 
 ```text
 request_rate = requests / time_window
@@ -208,26 +208,26 @@ request_rate = requests / time_window
 5xx_rate = 5xx_requests / all_requests * 100
 ```
 
-Mẫu số cần được xác định rõ. Khi đo tỷ lệ lỗi của API, thường dùng tổng request trong cùng service/route/method và cùng cửa sổ thời gian. Với authentication failure, có thể bổ sung tỷ lệ trên số request đến các endpoint yêu cầu xác thực; không nên chia cho toàn bộ traffic có cả endpoint công khai nếu điều đó làm tín hiệu bị loãng.
+The denominator must be clearly defined. When measuring an API's error rate, total requests within the same service/route/method and time window are typically used. For authentication failures, you can also measure the rate over requests to endpoints requiring authentication; avoid dividing by all traffic including public endpoints if that dilutes the signal.
 
-Ví dụ trong 5 phút:
+Example over 5 minutes:
 
-| Kết quả | Số request |
+| Outcome | Requests |
 |---|---:|
-| Tổng request | 100.000 |
-| 401 | 2.000 |
+| Total requests | 100,000 |
+| 401 | 2,000 |
 | 403 | 500 |
 | 5xx | 300 |
 
-Tỷ lệ tương ứng là 2% cho 401, 0,5% cho 403 và 0,3% cho 5xx. Các tỷ lệ này không cộng thành một chỉ số lỗi duy nhất vì 401/403 có thể là kết quả policy dự kiến, còn 5xx thường phản ánh lỗi dịch vụ.
+The corresponding rates are 2% for 401, 0.5% for 403, and 0.3% for 5xx. These rates should not be summed into a single failure metric because 401/403 may be expected policy outcomes, whereas 5xx generally reflects service failures.
 
-Một endpoint login có thể có nhiều 401 do mật khẩu sai hoặc token hết hạn; điều đó không nhất thiết là sự cố. Một endpoint admin có 403 tăng đột biến có thể cho thấy policy thay đổi, membership bị thu hồi hoặc client đang gọi sai scope. Cần đặt ngưỡng theo route và hành vi bình thường của ứng dụng.
+A login endpoint may see many 401s due to wrong passwords or expired tokens; that is not necessarily an outage. An admin endpoint experiencing a sudden jump in 403s may indicate a policy change, revoked membership, or a client calling with wrong scopes. Set thresholds based on route and normal application behavior.
 
-## 7. Ví dụ Prometheus và PromQL
+## 7. Prometheus and PromQL Examples
 
-Giả sử ứng dụng xuất metric `http_server_requests_total` với label `service`, `route`, `method` và `status_code`.
+Assume the application exports `http_server_requests_total` with labels `service`, `route`, `method`, and `status_code`.
 
-### Tốc độ request tổng
+### Overall Request Rate
 
 ```promql
 sum by (service) (
@@ -235,7 +235,7 @@ sum by (service) (
 )
 ```
 
-### Tốc độ 401 theo service
+### 401 Rate by Service
 
 ```promql
 sum by (service) (
@@ -243,7 +243,7 @@ sum by (service) (
 )
 ```
 
-### Tỷ lệ 403 theo route
+### 403 Percentage by Route
 
 ```promql
 100 *
@@ -257,7 +257,7 @@ clamp_min(
 )
 ```
 
-### Tỷ lệ 5xx theo service
+### 5xx Percentage by Service
 
 ```promql
 100 *
@@ -271,11 +271,11 @@ clamp_min(
 )
 ```
 
-`clamp_min` tránh phép chia cho 0 khi không có traffic. Tên metric và label trong ví dụ phải được điều chỉnh theo instrumentation thực tế. Nếu metric được xuất ở gateway và application cùng lúc, không cộng chéo hai nguồn nếu chúng đếm cùng request.
+`clamp_min` prevents division by zero when there is no traffic. Metric and label names in examples must be adapted to match your actual instrumentation. If metrics are emitted by both the gateway and the application, do not cross-sum both sources if they count the same request.
 
-### Latency p95 của request
+### Request p95 Latency
 
-Với histogram có bucket theo giây:
+With a histogram whose buckets are in seconds:
 
 ```promql
 histogram_quantile(
@@ -286,9 +286,9 @@ histogram_quantile(
 )
 ```
 
-Nên quan sát latency tổng và latency dependency riêng. Nếu p95 của API tăng cùng p95 của introspection, dependency có thể là nguyên nhân. Nếu API latency tăng nhưng introspection ổn định, cần điều tra application, database hoặc policy engine.
+Observe overall latency and dependency latency separately. If the API's p95 rises alongside introspection's p95, the dependency may be the root cause. If API latency increases while introspection remains stable, investigate the application, database, or policy engine.
 
-### Tỷ lệ lỗi introspection
+### Introspection Error Rate
 
 ```promql
 sum by (dependency) (
@@ -296,83 +296,83 @@ sum by (dependency) (
 )
 ```
 
-Counter dependency cần có định nghĩa `result` hữu hạn, ví dụ `success`, `oauth_error`, `timeout`, `http_error`, `invalid_response`. Không gộp `active=false` thành lỗi mạng: đó là kết quả token inactive, không phải dependency failure.
+The dependency counter should have a finite `result` definition, such as `success`, `oauth_error`, `timeout`, `http_error`, `invalid_response`. Do not lump `active=false` into network errors: that is an inactive-token outcome, not a dependency failure.
 
-## 8. Dashboard cho vận hành token security
+## 8. Dashboards for Token Security Operations
 
-Một dashboard nên trả lời được ba câu hỏi: traffic đang ra sao, request bị từ chối vì lý do nào, và dependency có đang ảnh hưởng đến quyết định bảo mật không.
+A dashboard should answer three questions: what does traffic look like, why are requests being rejected, and are dependencies affecting security decisions?
 
-### Hàng tổng quan
+### Overview Row
 
-- Request rate theo service.
-- 401, 403 và 5xx rate theo service.
+- Request rate by service.
+- 401, 403, and 5xx rates by service.
 - p50/p95/p99 latency.
-- Số request đang xử lý và tỷ lệ timeout.
-- Availability hoặc success rate của các dependency quan trọng.
+- In-flight request count and timeout rate.
+- Availability or success rate of critical dependencies.
 
-### Hàng authentication
+### Authentication Row
 
-- 401 theo route và auth reason.
-- Token expired, invalid signature, issuer mismatch, audience mismatch và introspection inactive.
-- JWKS cache hit/miss, refresh count và refresh error.
-- Tỷ lệ request thiếu credential trên endpoint yêu cầu xác thực.
+- 401s by route and auth reason.
+- Token expired, invalid signature, issuer mismatch, audience mismatch, and introspection inactive.
+- JWKS cache hits/misses, refresh count, and refresh errors.
+- Rate of requests missing credentials on endpoints requiring authentication.
 
-### Hàng authorization
+### Authorization Row
 
-- 403 theo route và policy reason.
-- Insufficient scope, role denied, membership denied và tenant inactive.
-- Tỷ lệ denial trên endpoint nhạy cảm.
-- Thay đổi đột ngột theo phiên bản ứng dụng hoặc policy release.
+- 403s by route and policy reason.
+- Insufficient scope, role denied, membership denied, and tenant inactive.
+- Denial rate on sensitive endpoints.
+- Sudden shifts correlated with application versions or policy releases.
 
-### Hàng dependency
+### Dependency Row
 
-- Latency và error rate của JWKS, introspection, token endpoint và policy service.
-- Timeout, HTTP 429, 5xx và circuit breaker state.
-- Token refresh/exchange success và failure.
-- Số lần retry và request đang chờ.
+- Latency and error rate for JWKS, introspection, token endpoint, and policy service.
+- Timeouts, HTTP 429s, 5xxs, and circuit breaker state.
+- Token refresh/exchange successes and failures.
+- Retry counts and pending requests.
 
-Dashboard cần có bộ lọc theo môi trường, service, route template và phiên bản ứng dụng. Tránh filter tự do theo user ID, token hoặc raw tenant ID.
+Dashboards should support filtering by environment, service, route template, and application version. Avoid free-form filters on user IDs, tokens, or raw tenant IDs.
 
-## 9. Alert: cảnh báo theo tác động, không chỉ theo mã status
+## 9. Alerting: Alert on Impact, Not Status Code Alone
 
-Một metric vượt ngưỡng chưa chắc cần paging. Alert nên kết hợp tỷ lệ, số lượng tối thiểu, thời gian kéo dài và phạm vi ảnh hưởng.
+A metric crossing a threshold does not always warrant paging. Alerts should combine rate, minimum volume, duration, and scope of impact.
 
-### 5xx alert
+### 5xx Alerts
 
-5xx tăng cao thường cần ưu tiên vì có thể biểu thị lỗi server đang ảnh hưởng người dùng. Ví dụ điều kiện:
+A rise in 5xx generally takes priority because it can indicate server errors affecting users. Example conditions:
 
-- Tỷ lệ 5xx vượt ngưỡng trong một cửa sổ liên tục.
-- Có đủ request để loại bỏ nhiễu từ một hoặc hai request lẻ.
-- p95 latency hoặc dependency error cũng tăng.
-- Một service hoặc route quan trọng bị ảnh hưởng.
+- 5xx percentage exceeds threshold over a sustained window.
+- Sufficient request volume to filter out noise from one or two stray requests.
+- p95 latency or dependency errors are also rising.
+- A critical service or route is affected.
 
-Có thể dùng cảnh báo nhiều cửa sổ để tránh báo động giả: cửa sổ ngắn phát hiện sự cố nhanh, cửa sổ dài xác nhận lỗi còn tiếp diễn. Với hệ thống có SLO, gắn cảnh báo với error budget burn rate thay vì một ngưỡng status code duy nhất.
+Multi-window alerts can reduce false alarms: a short window detects incidents quickly, while a longer window confirms the error is ongoing. For services with SLOs, tie alerts to error budget burn rates rather than a single status-code threshold.
 
-### 401 alert
+### 401 Alerts
 
-401 tăng có thể do:
+An increase in 401s can result from:
 
-- Authorization server phát token sai issuer hoặc audience.
-- Signing key rotate nhưng JWKS cache/refresh có lỗi.
-- Clock skew làm token bị xem là hết hạn hoặc chưa có hiệu lực.
-- Client gửi sai token hoặc ngừng gửi credential.
-- Một đợt tấn công thử token hoặc credential.
+- Authorization server issuing tokens with the wrong issuer or audience.
+- Signing key rotation where JWKS caching/refreshing fails.
+- Clock skew causing tokens to appear expired or not yet valid.
+- Clients sending invalid tokens or stopping credential transmission.
+- A token-probing or credential-testing attack.
 
-401 cũng có thể tăng do người dùng nhập sai thông tin hoặc token hết hạn tự nhiên. Do đó, cần phân biệt endpoint, reason code, client category và baseline trước khi paging. Không đưa username hoặc token vào alert label.
+401s can also increase because users enter wrong credentials or tokens expire naturally. Therefore, distinguish endpoint, reason code, client category, and baseline before paging. Never include usernames or tokens in alert labels.
 
-### 403 alert
+### 403 Alerts
 
-403 tăng có thể là dấu hiệu:
+An increase in 403s can indicate:
 
-- Scope hoặc role mapping bị thay đổi sai.
-- Client yêu cầu API mà không có quyền.
-- Membership hoặc tenant status thay đổi hàng loạt.
-- Policy engine triển khai phiên bản lỗi.
-- Một principal liên tục thử hành động vượt quyền.
+- Scope or role mapping was misconfigured.
+- Clients calling an API without required permissions.
+- Bulk changes in membership or tenant status.
+- A buggy policy engine version deployed.
+- A principal repeatedly attempting unauthorized actions.
 
-403 thường là một kết quả authorization có chủ đích. Nên cảnh báo theo route nhạy cảm, reason code và tỷ lệ tăng bất thường; không mặc định mọi 403 là lỗi dịch vụ.
+403 is often an intentional authorization outcome. Alert based on sensitive routes, reason codes, and abnormal spike rates; do not treat all 403s as service outages.
 
-### Ví dụ Prometheus alert rule
+### Example Prometheus Alert Rules
 
 ```yaml
 groups:
@@ -406,146 +406,146 @@ groups:
           summary: "Introspection dependency errors for {{ $labels.service }}"
 ```
 
-Ngưỡng `5%`, `1 request/second` và `0.1 error/second` chỉ là giá trị minh họa. Cần điều chỉnh theo lưu lượng, SLO và mức độ quan trọng của từng service. Không copy rule mẫu vào production mà không xác nhận tên metric, label và baseline.
+Thresholds `5%`, `1 request/second`, and `0.1 error/second` are illustrative only. Tune them according to each service's traffic, SLO, and criticality. Do not copy sample rules into production without verifying metric names, labels, and baselines.
 
-## 10. Liên kết metric với trace và log
+## 10. Linking Metrics with Traces and Logs
 
-Metric cho biết vấn đề xảy ra bao nhiêu lần và ở đâu; trace giúp lần theo một request qua gateway, application, authorization service và database; log cung cấp chi tiết sự kiện. Ba tín hiệu cần liên kết nhưng có vai trò khác nhau.
+Metrics tell you how often and where an issue occurs; traces follow a single request through the gateway, application, authorization service, and database; logs provide event details. All three signals should correlate while serving distinct roles.
 
-Một quy trình điều tra có thể là:
+An investigation workflow might look like:
 
-1. Dashboard phát hiện 401 tăng trên `/api/orders/{orderId}`.
-2. Lọc theo `auth_reason` thấy `AUDIENCE_MISMATCH` tăng sau một lần deploy.
-3. Mở exemplar hoặc trace liên quan để xem service nhận token từ client nào và bước xác minh nào thất bại.
-4. Kiểm tra log bảo mật đã redact để xác định cấu hình issuer/audience.
-5. So sánh phiên bản ứng dụng và thay đổi cấu hình gần thời điểm lỗi.
+1. Dashboard detects a 401 spike on `/api/orders/{orderId}`.
+2. Filtering by `auth_reason` shows `AUDIENCE_MISMATCH` rising after a deployment.
+3. Open a related exemplar or trace to see which client sent the token and which verification step failed.
+4. Check redacted security logs to identify the issuer/audience configuration.
+5. Compare application versions and configuration changes near the onset of the errors.
 
-Không đưa token, authorization header, cookie, client secret, authorization code hoặc refresh token vào trace attribute hay log. Nếu cần nhận diện token trong sự kiện bảo mật, dùng fingerprint an toàn đã được thiết kế cho mục đích đó; không lưu token gốc. Trace ID và request ID phù hợp ở log/trace nhưng không phù hợp làm label metric.
+Do not put tokens, authorization headers, cookies, client secrets, authorization codes, or refresh tokens into trace attributes or logs. If you need to identify a token in security events, use a safe fingerprint designed for that purpose; never store the raw token. Trace IDs and request IDs belong in logs/traces, not in metric labels.
 
 ### OpenTelemetry
 
-OpenTelemetry có thể ghi HTTP server/client metrics và span attributes theo semantic conventions. Khi instrument ứng dụng:
+OpenTelemetry can record HTTP server/client metrics and span attributes using semantic conventions. When instrumenting applications:
 
-- Ghi HTTP method, route template và status code theo convention đang sử dụng.
-- Ghi span cho outbound request đến JWKS, introspection và token endpoint.
-- Ghi kết quả authentication/authorization dưới dạng thuộc tính có cardinality được kiểm soát.
-- Không ghi credential hoặc claim nhạy cảm vào span event.
-- Giữ nhất quán service name, environment và deployment version giữa metric, trace và log.
+- Record HTTP method, route template, and status code according to the convention in use.
+- Record spans for outbound requests to JWKS, introspection, and token endpoints.
+- Record authentication/authorization outcomes as attributes with controlled cardinality.
+- Do not record credentials or sensitive claims in span events.
+- Keep service name, environment, and deployment version consistent across metrics, traces, and logs.
 
-Semantic conventions thay đổi theo phiên bản. Hãy chọn một phiên bản convention và áp dụng nhất quán thay vì tự tạo nhiều tên thuộc tính gần giống nhau.
+Semantic conventions evolve across versions. Pick one convention version and apply it consistently rather than inventing slightly different custom attribute names.
 
-## 11. Bảo vệ dữ liệu và chống metric bị lạm dụng
+## 11. Protecting Data and Preventing Metric Abuse
 
-Metric security có thể trở thành nguồn rò rỉ dữ liệu hoặc điểm gây quá tải nếu thiết kế thiếu kiểm soát.
+Security metrics can become a source of data leakage or an overload vector if designed without controls.
 
-- Không ghi raw token hoặc Authorization header vào bất kỳ metric label nào.
-- Không dùng input do client điều khiển làm label không giới hạn.
-- Giới hạn tập `auth_reason`, `route`, `dependency` và `client_type`.
-- Áp dụng retention và quyền truy cập phù hợp cho dashboard/log/trace.
-- Không trả chi tiết nội bộ như tên signing key, exception stack hoặc trạng thái user khác trong HTTP error response.
-- Giới hạn tốc độ và bảo vệ endpoint metrics; không để endpoint `/metrics` công khai ngoài ý muốn.
-- Phát hiện traffic bất thường nhưng tránh tạo metric riêng cho từng attacker IP nếu cardinality không được kiểm soát; dùng hệ thống security analytics phù hợp khi cần phân tích định danh.
+- Do not record raw tokens or Authorization headers in any metric label.
+- Do not use client-controlled input as unbounded labels.
+- Bound the value sets of `auth_reason`, `route`, `dependency`, and `client_type`.
+- Apply proper retention and access controls to dashboards, logs, and traces.
+- Do not return internal details such as signing key names, exception stacks, or other users' states in HTTP error responses.
+- Rate-limit and protect metrics endpoints; never leave `/metrics` accidentally public.
+- Detect anomalous traffic without creating separate metrics per attacker IP when cardinality is unbounded; use appropriate security analytics systems for identity-level analysis.
 
-Khi có yêu cầu audit theo tenant, hãy cân nhắc event/audit store có quyền truy cập và retention rõ ràng. Prometheus-style metric phù hợp cho xu hướng tổng hợp, không phải kho lưu lịch sử chi tiết từng user hoặc token.
+When per-tenant auditing is required, consider an event/audit store with explicit access controls and retention. Prometheus-style metrics are suited for aggregated trends, not as a historical store of individual user or token details.
 
-## 12. Các tình huống vận hành thực tế
+## 12. Real-World Operational Scenarios
 
-### 12.1. 401 tăng ngay sau khi rotate signing key
+### 12.1. 401 Spike Immediately After Signing Key Rotation
 
-Triệu chứng: `401` tăng trên nhiều route; reason `KID_NOT_FOUND` hoặc `INVALID_SIGNATURE` tăng; JWKS refresh error cũng tăng.
+Symptoms: `401` increases across multiple routes; `KID_NOT_FOUND` or `INVALID_SIGNATURE` rises; JWKS refresh errors also increase.
 
-Hướng điều tra:
+Investigation steps:
 
-- Kiểm tra JWKS endpoint có công bố key mới chưa.
-- Kiểm tra token `kid` có khớp một key trong JWKS không.
-- Kiểm tra cache TTL và hành vi refresh khi gặp `kid` lạ.
-- Kiểm tra issuer và algorithm allowlist có thay đổi cùng lúc không.
-- Xác minh public key được công bố khớp private key dùng để ký.
+- Check whether the JWKS endpoint has published the new key.
+- Check whether the token `kid` matches a key in JWKS.
+- Check cache TTL and refresh behavior upon encountering an unknown `kid`.
+- Check whether the issuer and algorithm allowlist changed at the same time.
+- Verify that the published public key matches the private key used for signing.
 
-Không nên tắt kiểm tra chữ ký hoặc chấp nhận mọi `kid` để giảm 401. Khắc phục phải giữ nguyên quy tắc xác minh token.
+Do not disable signature verification or accept any `kid` to reduce 401s. Remediation must preserve token verification rules.
 
-### 12.2. 403 tăng sau khi thay đổi scope
+### 12.2. 403 Spike After Scope Changes
 
-Triệu chứng: request vẫn xác thực thành công nhưng API trả `403`; reason `INSUFFICIENT_SCOPE` tăng trên một số route.
+Symptoms: requests still authenticate successfully, but the API returns `403`; `INSUFFICIENT_SCOPE` rises on certain routes.
 
-Hướng điều tra:
+Investigation steps:
 
-- So sánh scope được cấp trong token với scope endpoint yêu cầu.
-- Kiểm tra mapping scope giữa authorization server và resource server.
-- Kiểm tra client có đang yêu cầu đúng scope không.
-- Xem thay đổi policy có làm scope bị thu hẹp ngoài dự kiến không.
-- Kiểm tra API gateway có chuyển tiếp đúng access token và audience không.
+- Compare scopes granted in the token against scopes required by the endpoint.
+- Check scope mapping between the authorization server and resource server.
+- Check whether the client is requesting the correct scopes.
+- Check whether a policy change narrowed scopes unexpectedly.
+- Verify that the API gateway forwards the right access token and audience.
 
-Không giải quyết bằng cách cấp scope rộng hơn cho tất cả client. Điều chỉnh quyền theo nguyên tắc least privilege.
+Do not resolve this by granting broader scopes to all clients. Adjust permissions following the principle of least privilege.
 
-### 12.3. 5xx tăng khi introspection chậm
+### 12.3. 5xx Spike When Introspection Slows Down
 
-Triệu chứng: p95 latency API tăng; timeout của introspection tăng; 503 hoặc 504 tăng cùng thời điểm.
+Symptoms: API p95 latency rises; introspection timeouts increase; 503 or 504 increases concurrently.
 
-Hướng điều tra:
+Investigation steps:
 
-- Kiểm tra latency, error rate và saturation của authorization server.
-- Kiểm tra connection pool, DNS, TLS handshake và timeout ở client.
-- Xem cache introspection có được cấu hình hợp lý và tuân thủ yêu cầu thu hồi không.
-- Kiểm tra retry có làm tăng tải lên dependency không.
-- Xác minh ứng dụng fail closed mà không biến dependency timeout thành `invalid_token`.
+- Check latency, error rate, and saturation of the authorization server.
+- Check connection pools, DNS, TLS handshakes, and client-side timeouts.
+- Verify whether introspection caching is configured appropriately and respects revocation requirements.
+- Check whether retries are amplifying load on the dependency.
+- Confirm the application fails closed without turning dependency timeouts into `invalid_token`.
 
-Không chuyển sang fail open để giảm 5xx, vì khi không xác minh được token thì hệ thống có thể cho phép truy cập trái phép. Cần cải thiện độ sẵn sàng, cache có kiểm soát hoặc thay đổi kiến trúc xác minh phù hợp.
+Do not switch to fail-open to lower 5xxs, because failing to verify tokens can allow unauthorized access. Instead, improve availability, add controlled caching, or adjust verification architecture appropriately.
 
-### 12.4. 401 và 403 tăng ở một tenant
+### 12.4. 401 and 403 Spike in a Single Tenant
 
-Nếu cần điều tra một tenant cụ thể, dùng audit event hoặc security analytics có quyền truy cập phù hợp. Metric tổng hợp có thể phân nhóm theo tier/region hoặc một tập tenant đã được giới hạn. Không thêm raw `tenant_id` tùy ý vào mọi metric series.
+To investigate a specific tenant, use access-controlled audit events or security analytics. Aggregated metrics can group by tier/region or a bounded set of tenants. Never add arbitrary raw `tenant_id`s to every metric series.
 
-Kiểm tra tenant status, membership, authorization version và thời điểm phát hành token. Token cũ có thể vẫn có chữ ký hợp lệ nhưng không còn được chấp nhận nếu tenant hoặc membership đã bị thu hồi.
+Check tenant status, membership, authorization version, and token issuance timestamps. Older tokens may still have valid signatures yet no longer be accepted if the tenant or membership has been revoked.
 
-## 13. Quy trình xây dựng metric từ đầu
+## 13. Process for Building Metrics from Scratch
 
-Một quy trình triển khai có thể thực hiện theo các bước:
+An implementation workflow can follow these steps:
 
-1. **Xác định contract HTTP:** thống nhất trường hợp nào trả 401, 403, 5xx và có cần mã lỗi nội bộ hay không.
-2. **Xác định điểm instrumentation:** HTTP layer, authentication middleware, authorization policy, OAuth dependency client và worker.
-3. **Định nghĩa metric:** tên, loại, đơn vị, label, ý nghĩa và nơi phát ra.
-4. **Chuẩn hóa reason code:** tạo tập giá trị hữu hạn, không lấy exception message làm label.
-5. **Kiểm tra cardinality:** ước tính số tổ hợp label ở lưu lượng và số service thực tế.
-6. **Tạo dashboard:** tổng request, 401, 403, 5xx, latency và dependency health.
-7. **Đặt alert theo SLO/baseline:** tách lỗi dịch vụ khỏi denial nghiệp vụ bình thường.
-8. **Liên kết trace/log an toàn:** hỗ trợ điều tra mà không lưu token hoặc secret.
-9. **Kiểm thử instrumentation:** tạo token hợp lệ, token hết hạn, sai audience, thiếu scope, introspection timeout và lỗi server; xác minh metric tăng đúng nhóm.
-10. **Đánh giá sau triển khai:** so sánh số liệu với traffic thật, điều chỉnh label và ngưỡng để tránh nhiễu.
+1. **Define the HTTP contract:** agree on when to return 401, 403, and 5xx, and whether internal error codes are needed.
+2. **Identify instrumentation points:** HTTP layer, authentication middleware, authorization policy, OAuth dependency client, and background workers.
+3. **Define metrics:** name, type, unit, labels, semantics, and emission point.
+4. **Standardize reason codes:** define a finite value set; never use exception messages as labels.
+5. **Check cardinality:** estimate label combinations at realistic traffic and service counts.
+6. **Build dashboards:** total requests, 401, 403, 5xx, latency, and dependency health.
+7. **Set alerts by SLO/baseline:** separate service failures from normal business denials.
+8. **Link traces/logs safely:** support investigation without storing tokens or secrets.
+9. **Test instrumentation:** simulate valid tokens, expired tokens, wrong audiences, missing scopes, introspection timeouts, and server errors; verify metrics increment in the right categories.
+10. **Review post-deployment:** compare metrics against live traffic, and tune labels and thresholds to eliminate noise.
 
-## 14. Ma trận kiểm thử metric
+## 14. Metric Testing Matrix
 
-| Tình huống test | HTTP mong đợi | Metric cần tăng |
+| Test Scenario | Expected HTTP | Metrics to Increment |
 |---|---:|---|
-| Request không có token tại endpoint bắt buộc xác thực | 401 | HTTP request 401; authentication failure missing credential. |
-| JWT sai chữ ký | 401 | HTTP request 401; authentication failure invalid signature. |
-| JWT sai issuer hoặc audience | 401 | HTTP request 401; reason tương ứng. |
-| JWT hết hạn | 401 | HTTP request 401; reason expired token. |
+| Request without token on endpoint requiring auth | 401 | HTTP request 401; authentication failure missing credential. |
+| JWT with invalid signature | 401 | HTTP request 401; authentication failure invalid signature. |
+| JWT with wrong issuer or audience | 401 | HTTP request 401; corresponding reason. |
+| Expired JWT | 401 | HTTP request 401; reason expired token. |
 | Opaque token introspection `active=false` | 401 | HTTP request 401; inactive token. |
-| Token hợp lệ nhưng thiếu scope | 403 | HTTP request 403; authorization denial insufficient scope. |
-| Membership bị thu hồi | 403 theo API policy | Authorization denial membership denied. |
-| Tenant bị vô hiệu hóa | 403 hoặc contract đã định nghĩa | Authorization denial tenant inactive. |
-| JWKS endpoint timeout | 5xx theo fail-closed policy | Dependency timeout; HTTP 5xx. |
-| Introspection endpoint trả 503 | 5xx theo policy | Dependency HTTP error; HTTP 5xx. |
-| Policy engine ném exception | 5xx | Server failure; không ghi thành 403. |
-| Request thành công | 2xx | HTTP request counter; latency histogram. |
-| Route công khai không yêu cầu token | Theo nghiệp vụ | Không tự tăng authentication failure chỉ vì thiếu token. |
+| Valid token lacking scope | 403 | HTTP request 403; authorization denial insufficient scope. |
+| Revoked membership | 403 per API policy | Authorization denial membership denied. |
+| Disabled tenant | 403 or defined contract | Authorization denial tenant inactive. |
+| JWKS endpoint timeout | 5xx per fail-closed policy | Dependency timeout; HTTP 5xx. |
+| Introspection endpoint returns 503 | 5xx per policy | Dependency HTTP error; HTTP 5xx. |
+| Policy engine throws exception | 5xx | Server failure; do not record as 403. |
+| Successful request | 2xx | HTTP request counter; latency histogram. |
+| Public route not requiring a token | Per business logic | Do not automatically increment authentication failure solely for missing token. |
 
-Test nên xác minh không chỉ status code mà cả metric label, counter increment và histogram observation. Mỗi test cần reset hoặc dùng delta counter để tránh ảnh hưởng từ test trước. Nếu request đi qua gateway và application, xác định rõ nguồn metric đang được kiểm tra.
+Tests should verify not only status codes but also metric labels, counter increments, and histogram observations. Each test must reset or use delta counters to prevent pollution from previous tests. If requests traverse both a gateway and an application, clarify which metric source is under test.
 
-## 15. Kết luận
+## 15. Conclusion
 
-Metric 401, 403 và 5xx giúp quan sát ba khía cạnh khác nhau: xác thực credential, quyết định phân quyền và khả năng xử lý của server. Để số liệu đáng tin cậy, ứng dụng phải phân loại đúng `invalid_token`, `insufficient_scope` và lỗi dependency; dùng counter cho số lần xảy ra, histogram cho latency; chuẩn hóa label có cardinality thấp; và liên kết metric với trace/log mà không làm lộ token hoặc dữ liệu cá nhân.
+401, 403, and 5xx metrics provide visibility into three distinct dimensions: credential authentication, authorization decisions, and server processing capability. For numbers to be trustworthy, applications must accurately classify `invalid_token`, `insufficient_scope`, and dependency errors; use counters for counts and histograms for latency; standardize low-cardinality labels; and link metrics with traces/logs without exposing tokens or personal data.
 
-Dashboard và alert cần dựa trên baseline, route, mức độ nhạy cảm và SLO. 401/403 có thể là kết quả bảo mật dự kiến; 5xx thường là dấu hiệu lỗi kỹ thuật. Khi hiểu đúng sự khác biệt này, đội vận hành có thể xử lý sự cố nhanh hơn mà vẫn giữ nguyên nguyên tắc xác minh token và least privilege.
+Dashboards and alerts should rely on baselines, routes, sensitivity levels, and SLOs. 401/403 can be expected security outcomes, whereas 5xx generally signals a technical failure. Understanding this difference helps operations teams resolve incidents faster while upholding token verification and least-privilege principles.
 
-## Tài liệu tham khảo
+## References
 
-- [RFC 6750 — The OAuth 2.0 Authorization Framework: Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750): định nghĩa Bearer Token error `invalid_token` và `insufficient_scope`.
-- [RFC 6749 — The OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): token endpoint, scope và OAuth error response.
-- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): trạng thái token qua thuộc tính `active`.
-- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): claim thời gian và cấu trúc JWT.
-- [Prometheus — Metric types](https://prometheus.io/docs/concepts/metric_types/): counter, gauge, histogram và summary.
-- [Prometheus — Instrumentation practices](https://prometheus.io/docs/practices/instrumentation/): thực hành instrument ứng dụng và thiết kế metric.
-- [Prometheus — Naming](https://prometheus.io/docs/practices/naming/): quy tắc đặt tên metric và label.
-- [OpenTelemetry — HTTP semantic conventions](https://opentelemetry.io/docs/specs/semconv/http/): thuộc tính chuẩn cho HTTP server/client metrics và spans.
+- [RFC 6750 — The OAuth 2.0 Authorization Framework: Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750): defines Bearer Token errors `invalid_token` and `insufficient_scope`.
+- [RFC 6749 — The OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): token endpoint, scopes, and OAuth error responses.
+- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): token status via the `active` attribute.
+- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): time claims and JWT structure.
+- [Prometheus — Metric types](https://prometheus.io/docs/concepts/metric_types/): counter, gauge, histogram, and summary.
+- [Prometheus — Instrumentation practices](https://prometheus.io/docs/practices/instrumentation/): practices for instrumenting applications and designing metrics.
+- [Prometheus — Naming](https://prometheus.io/docs/practices/naming/): metric and label naming rules.
+- [OpenTelemetry — HTTP semantic conventions](https://opentelemetry.io/docs/specs/semconv/http/): standard attributes for HTTP server/client metrics and spans.

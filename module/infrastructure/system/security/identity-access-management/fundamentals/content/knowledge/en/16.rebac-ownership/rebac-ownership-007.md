@@ -1,145 +1,145 @@
-# Delegated access
+# Delegated Access
 
-## 1. Truy cập được ủy quyền giải quyết vấn đề gì?
+## 1. What Problem Does Delegated Access Solve?
 
-Delegated access là cơ chế cho phép một chủ thể trao cho chủ thể khác một phạm vi quyền có kiểm soát, hoặc cho phép một bên thực hiện công việc dựa trên thẩm quyền được trao. Người nhận dùng danh tính của mình hoặc một danh tính actor đã được nhận diện; hệ thống vẫn biết quyền đến từ đâu, áp dụng cho tài nguyên nào và còn hiệu lực trong điều kiện nào.
+Delegated access is a mechanism allowing one subject to grant another subject a controlled scope of permissions, or allowing one party to perform work based on granted authority. The recipient uses their own identity or an identified actor identity; the system still knows where the permission came from, which resource it applies to, and under what conditions it remains valid.
 
-Ví dụ, Lan sở hữu một báo cáo và muốn Minh đọc, bổ sung nhận xét trong hai ngày. Lan không cần đưa mật khẩu cho Minh, chuyển quyền sở hữu báo cáo hoặc cấp cho Minh vai trò quản trị toàn hệ thống. Hệ thống tạo một ủy quyền có phạm vi rõ ràng và kiểm tra nó khi Minh truy cập.
+For example, Lan owns a report and wants Minh to read and add comments for two days. Lan does not need to give Minh a password, transfer report ownership, or grant Minh a system-wide admin role. The system creates a clearly scoped delegation and checks it when Minh accesses the report.
 
-Trong ReBAC — Relationship-Based Access Control — quyền có thể được suy ra từ những quan hệ giữa chủ thể và tài nguyên. Delegation bổ sung một loại đường dẫn quyền: Minh được thực hiện một hành động vì có quan hệ ủy quyền hợp lệ nối tới một nguồn thẩm quyền được policy công nhận.
+In ReBAC — Relationship-Based Access Control — permissions can be derived from relationships between subjects and resources. Delegation adds a kind of permission path: Minh is permitted to perform an action because a valid delegation relationship connects to an authority basis recognized by policy.
 
-Bài học tập trung vào ba câu hỏi:
+The lesson focuses on three questions:
 
-- Ai được tạo hoặc thay đổi một ủy quyền?
-- Người nhận được làm gì, với tài nguyên nào và trong bao lâu?
-- Khi nguồn thẩm quyền thay đổi, quyền phát sinh từ ủy quyền còn hiệu lực thế nào?
+- Who is allowed to create or modify a delegation?
+- What can the recipient do, on which resource, and for how long?
+- When the authority source changes, how does permission derived from the delegation remain in effect?
 
-Các mô hình dữ liệu, tuple, công thức và mã trong bài là thiết kế minh họa của ứng dụng. Chúng không phải schema bắt buộc cho mọi hệ thống ReBAC hay một giao thức ủy quyền chung.
+Data models, tuples, formulas, and code in this lesson are illustrative application designs. They are not mandatory schemas for every ReBAC system or a universal delegation protocol.
 
-## 2. Phân biệt ủy quyền, chia sẻ và chuyển ownership
+## 2. Distinguishing Delegation, Sharing, and Ownership Transfer
 
-Các sản phẩm có thể dùng cùng nút “Share” để tạo những cơ chế quyền khác nhau. Cần đọc ngữ nghĩa thật sự, thay vì suy ra từ tên trên giao diện.
+Products may use the same “Share” button to create different permission mechanisms. Read the true semantics rather than inferring from UI labels.
 
-| Cơ chế | Thay đổi chính | Ví dụ |
+| Mechanism | Primary Change | Example |
 |---|---|---|
-| Cấp quyền trực tiếp | Policy công nhận quan hệ trực tiếp giữa người dùng và tài nguyên | Quản trị viên thêm Minh vào danh sách viewer |
-| Delegation | Một nguồn thẩm quyền được dùng để tạo phạm vi quyền cho người nhận | Lan ủy quyền Minh nhận xét báo cáo đến ngày hết hạn |
-| Chuyển ownership | Thay đổi quan hệ chủ sở hữu và các quyền gắn với ownership | Minh trở thành owner mới của báo cáo |
-| Chia sẻ bằng liên kết | Khả năng truy cập gắn với liên kết hoặc một điều kiện của liên kết | Người có URL có thể tải tài liệu trong thời hạn |
-| Giả danh — impersonation | Một bên được biểu diễn như chủ thể khác trong phạm vi được định nghĩa | Công cụ hỗ trợ mở phiên dưới danh tính người dùng |
+| Direct permission grant | Policy recognizes a direct relationship between user and resource | Administrator adds Minh to the viewer list |
+| Delegation | An authority basis is used to create a permission scope for a recipient | Lan delegates report commenting to Minh until expiration |
+| Ownership transfer | Changes the owner relationship and ownership-tied permissions | Minh becomes the new owner of the report |
+| Link sharing | Access capability attached to a link or a link condition | Anyone with the URL can download the document within the time window |
+| Impersonation | One party is represented as another subject within a defined scope | Support tool opens a session under a user's identity |
 
-Một quan hệ viewer có thể do ủy quyền tạo ra, nhưng chỉ lưu viewer mà không lưu nguồn cấp sẽ làm mất thông tin cần để theo dõi vòng đời ủy quyền.
+A viewer relationship might be created by delegation, yet storing only viewer without the granting source loses information needed to track the delegation's lifecycle.
 
-Delegation cũng không đồng nghĩa chia sẻ mật khẩu hoặc đưa phiên đăng nhập cho người khác. Những cách đó khiến hệ thống khó phân biệt người thực hiện và phá vỡ khả năng thu hồi riêng quyền đã trao.
+Delegation is also not synonymous with sharing passwords or handing over a login session to someone else. Those practices make it hard to distinguish who performed an action and break the ability to selectively revoke granted permissions.
 
-Cần phân biệt hai dạng thường gặp:
+Two common forms must be distinguished:
 
-**Ủy quyền quyền truy cập:** Minh nhận quyền nhận xét bằng chính danh tính Minh. Lan là nguồn cấp quyền; người tạo nhận xét vẫn là Minh.
+**Access delegation:** Minh receives commenting permission using Minh's own identity. Lan is the granting authority; the comment author is still Minh.
 
-**Ủy quyền thực hiện công việc:** Một dịch vụ hoặc trợ lý thực hiện hành động thay mặt người dùng. Hệ thống cần giữ cả người yêu cầu hoặc người được đại diện và actor thật sự thực thi.
+**Work execution delegation:** A service or assistant performs an action on behalf of a user. The system needs to preserve both the requester or represented user and the actual executing actor.
 
-Không tự gán Lan thành danh tính người thực hiện chỉ vì quyền của Minh bắt nguồn từ Lan. Việc thể hiện “thay mặt ai” phụ thuộc hợp đồng của từng luồng nghiệp vụ.
+Do not automatically record Lan as the executing identity merely because Minh's permission originated from Lan. How “on behalf of whom” is represented depends on each business flow's contract.
 
-## 3. Ví dụ xuyên suốt: cộng tác trên báo cáo
+## 3. End-to-End Example: Collaborating on a Report
 
-Giả sử hệ thống quản lý tài liệu của tenant acme có báo cáo document:report-42.
-
-~~~text
-Lan   : owner của document:report-42
-Minh  : thành viên tenant acme
-An    : thành viên tenant acme
-Hà    : người dùng thuộc tenant khác
-~~~
-
-Lan muốn tạo ủy quyền:
+Suppose tenant acme's document management system has the report document:report-42.
 
 ~~~text
-Người nhận       : Minh
-Tài nguyên       : document:report-42
-Hành động        : document:read, document:comment
-Bắt đầu          : 26/11/2026 09:00, Asia/Saigon
-Kết thúc         : 28/11/2026 09:00, Asia/Saigon
-Ủy quyền tiếp    : Không
-Chuyển owner     : Không
-Quyền xóa        : Không
+Lan   : owner of document:report-42
+Minh  : member of tenant acme
+An    : member of tenant acme
+Hà    : user belonging to another tenant
 ~~~
 
-Trong hệ thống này, permission document:comment yêu cầu cả quyền đọc. Việc chọn tập hành động phải phù hợp với quy tắc phụ thuộc đó; không giả định mọi ứng dụng đều có cùng quan hệ giữa read và comment.
+Lan wants to create a delegation:
 
-Một lần cấp thành công tạo bản ghi delegation, không biến Minh thành owner. Nếu Minh gọi API xóa tài liệu, việc có quyền đọc và nhận xét không làm phát sinh quyền xóa.
+~~~text
+Recipient        : Minh
+Resource         : document:report-42
+Actions          : document:read, document:comment
+Starts           : 26/11/2026 09:00, Asia/Saigon
+Ends             : 28/11/2026 09:00, Asia/Saigon
+Redelegation     : No
+Transfer owner   : No
+Delete permission: No
+~~~
 
-Nếu Lan sửa thời hạn hoặc thu hồi, những lần truy cập sau phải được đánh giá theo trạng thái mới trong giới hạn độ nhất quán đã cam kết. Quyền đã được dùng để tạo một nhận xét trước đó không mặc nhiên làm mất hiệu lực nhận xét sau khi delegation hết hạn.
+In this system, the document:comment permission also requires read permission. Selecting the action set must respect that dependency rule; do not assume every application shares the same relationship between read and comment.
 
-## 4. Các chủ thể và thành phần của một ủy quyền
+A successful grant creates a delegation record and does not turn Minh into the owner. If Minh calls the delete document API, having read and comment permissions does not generate delete permission.
 
-Một mô hình đủ rõ nên phân biệt các vai trò sau:
+If Lan alters the expiration or revokes it, subsequent accesses must be evaluated against the new state within committed consistency bounds. A permission already used to post an earlier comment does not automatically invalidate that comment after the delegation expires.
 
-| Thành phần | Ý nghĩa trong ví dụ |
+## 4. Subjects and Components of a Delegation
+
+A sufficiently clear model should distinguish the following roles:
+
+| Component | Meaning in the Example |
 |---|---|
-| Grantor hoặc delegator | Lan, bên tạo ủy quyền dựa trên thẩm quyền được policy công nhận |
-| Grantee hoặc delegate | Minh, người nhận phạm vi quyền |
-| Actor | Người hoặc workload thực sự gửi yêu cầu và thực hiện hành động |
-| Resource | Báo cáo report-42 |
-| Action set | Những thao tác được ủy quyền |
-| Authority basis | Quan hệ hoặc quyền làm căn cứ để cấp ủy quyền |
-| Constraints | Thời gian, tenant, người nhận, mục đích hoặc điều kiện khác |
-| Parent grant | Ủy quyền cha khi có ủy quyền tiếp |
-| Enforcement point | Nơi kiểm tra rồi cho phép hoặc chặn thao tác |
+| Grantor or delegator | Lan, the party creating the delegation based on policy-recognized authority |
+| Grantee or delegate | Minh, the party receiving the permission scope |
+| Actor | Person or workload actually sending requests and performing actions |
+| Resource | Report report-42 |
+| Action set | Operations being delegated |
+| Authority basis | Relationship or permission serving as grounds to grant delegation |
+| Constraints | Time, tenant, recipient, purpose, or other conditions |
+| Parent grant | Parent delegation when redelegation occurs |
+| Enforcement point | Place that checks and allows or blocks the operation |
 
-Grantor và owner có thể là cùng người nhưng không bắt buộc. Một quản trị viên được phép quản lý quyền chia sẻ có thể tạo grant mà không được đọc nội dung tài liệu. Vì vậy, “được ủy quyền những gì” phải dựa trên authority basis được định nghĩa, không chỉ trên tập thao tác mà người đó tự thực hiện được.
+Grantor and owner can be the same person, though not necessarily. An administrator permitted to manage sharing permissions might create a grant without being allowed to read the document content. Thus, “what can be delegated” must rest on the defined authority basis, not solely on the operations that person can execute themselves.
 
-Ngược lại, có quyền đọc không mặc nhiên có quyền cấp quyền đọc cho người khác. Nếu cứ có read là được chia sẻ read, một báo cáo nhạy cảm có thể lan truyền ngoài ý định của owner.
+Conversely, having read permission does not automatically grant permission to give read access to others. If anyone with read could share read, a sensitive report could spread beyond the owner's intent.
 
-Trong thiết kế ví dụ, Lan có quyền document:delegate vì là owner hiện hành. Minh chỉ có các hành động được liệt kê trong grant và không có quyền ủy quyền tiếp.
+In the example design, Lan has document:delegate permission because Lan is the current owner. Minh has only the actions listed in the grant and has no redelegation permission.
 
-## 5. Hai lần kiểm tra khác nhau: cấp grant và dùng grant
+## 5. Two Distinct Checks: Granting and Using a Grant
 
-Hệ thống cần kiểm soát cả việc tạo quan hệ quyền lẫn việc sử dụng quan hệ đó.
+The system must control both creating permission relationships and using them.
 
-### 5.1. Khi tạo ủy quyền
+### 5.1. When Creating a Delegation
 
-API tạo grant phải xác minh:
+The grant creation API must verify:
 
-1. Danh tính người tạo đã được xác thực.
-2. Người tạo có thẩm quyền cấp đúng phạm vi yêu cầu.
-3. Người nhận là chủ thể tồn tại và được policy chấp nhận.
-4. Tài nguyên và tenant được xác định từ dữ liệu đáng tin cậy.
-5. Hành động, thời hạn và khả năng ủy quyền tiếp nằm trong giới hạn được cấp.
-6. Các yêu cầu phê duyệt hoặc xác thực mạnh hơn đã được đáp ứng.
-7. Việc ghi grant không dựa trên căn cứ quyền đã thay đổi trước lúc commit.
+1. The creator's identity is authenticated.
+2. The creator has authority to grant the exact requested scope.
+3. The recipient is an existing subject accepted by policy.
+4. Resource and tenant are determined from trusted data.
+5. Actions, duration, and redelegation capability fall within granted bounds.
+6. Any approval or stronger authentication requirements are satisfied.
+7. Writing the grant is not based on authority grounds that changed before commit.
 
-Không chấp nhận trường grantor do client gửi như bằng chứng danh tính. Server lấy người tạo từ principal đã xác thực; nếu có actor thay mặt một người khác, phải kiểm chứng quan hệ đại diện theo hợp đồng.
+Do not accept a client-sent grantor field as proof of identity. The server takes the creator from the authenticated principal; if an actor acts on behalf of someone else, the representative relationship must be verified per contract.
 
-### 5.2. Khi sử dụng ủy quyền
+### 5.2. When Using a Delegation
 
-Khi Minh nhận xét, server phải xác minh:
+When Minh comments, the server must verify:
 
-1. Actor hiện tại đúng người nhận hoặc thành viên hợp lệ của nhóm nhận quyền.
-2. Grant đã active, đã bắt đầu và chưa hết hạn.
-3. Tài nguyên, tenant và hành động khớp phạm vi grant.
-4. Grant và các phụ thuộc của nó chưa bị thu hồi hoặc mất hiệu lực.
-5. Điều kiện hiện hành như trạng thái tài khoản, mức bảo đảm phiên vẫn đáp ứng policy.
-6. Đường thực thi thật sự bị chặn nếu không đạt yêu cầu.
+1. Current actor is the exact recipient or a valid member of the receiving group.
+2. The grant is active, has started, and has not expired.
+3. Resource, tenant, and action match the grant's scope.
+4. The grant and its dependencies have not been revoked or invalidated.
+5. Current conditions such as account status and session assurance level still satisfy policy.
+6. Actual execution path is blocked if requirements are not met.
 
-Một grant đã được kiểm tra lúc tạo vẫn có thể không còn hợp lệ lúc sử dụng. Tài khoản người nhận bị khóa, quan hệ owner thay đổi hoặc grant cha bị thu hồi là những ví dụ.
+A grant checked at creation time can still become invalid by usage time. A locked recipient account, an owner relationship change, or a revoked parent grant are examples.
 
-## 6. Biểu diễn delegation trong đồ thị quan hệ
+## 6. Representing Delegation in the Relationship Graph
 
-Một tuple quan hệ tối giản thường được biểu diễn bằng tài nguyên, quan hệ và chủ thể:
+A minimal relationship tuple is typically represented by resource, relation, and subject:
 
 ~~~text
 document:report-42#owner@user:lan
 ~~~
 
-Trong ký pháp minh họa này, Lan có quan hệ owner đối với báo cáo. Ký pháp không phải API cụ thể của một sản phẩm.
+In this illustrative notation, Lan has the owner relation on the report. The notation is not a specific product API.
 
-Có thể thêm cạnh trực tiếp:
+A direct edge could be added:
 
 ~~~text
 document:report-42#delegated_reader@user:minh
 ~~~
 
-Tuy nhiên, một cạnh như vậy chưa biểu diễn đầy đủ ai đã cấp, khi nào hết hạn, grant cha là gì hoặc thu hồi theo nguồn cấp nào. Nếu ứng dụng cần quản lý các yếu tố đó, có thể mô hình hóa grant thành một đối tượng có định danh riêng:
+However, such an edge does not fully express who granted it, when it expires, what the parent grant is, or by which granting source it is revoked. If the application needs to manage those factors, a grant can be modeled as an object with its own identifier:
 
 ~~~text
 document:report-42#delegation@grant:dg-101
@@ -148,7 +148,7 @@ grant:dg-101#grantee@user:minh
 grant:dg-101#resource@document:report-42
 ~~~
 
-Metadata bổ sung:
+Additional metadata:
 
 ~~~json
 {
@@ -176,28 +176,28 @@ Metadata bổ sung:
 }
 ~~~
 
-Thời gian JSON dùng UTC, tương ứng với ví dụ lúc 09:00 tại Asia/Saigon. Lưu timestamp có múi giờ rõ ràng giúp tránh lệch thời điểm hết hạn giữa các dịch vụ.
+JSON timestamps use UTC, matching 09:00 in Asia/Saigon in the example. Storing timestamps with explicit time zones avoids expiration drift across services.
 
-Trong mô hình này, quyền không được suy ra chỉ từ việc tồn tại grant:dg-101. Bộ đánh giá còn cần kiểm tra metadata, authority basis và trạng thái tài khoản. Một engine đồ thị thuần quan hệ có thể cần điều kiện, dữ liệu bổ sung hoặc một tầng policy phối hợp để thực hiện các kiểm tra đó.
+In this model, permission is not derived solely from grant:dg-101 existing. The evaluator also needs to check metadata, authority basis, and account status. A pure relationship-graph engine may need conditions, auxiliary data, or a coordinating policy layer to perform those checks.
 
-Sơ đồ nguồn quyền:
+Permission source diagram:
 
 ~~~mermaid
 flowchart LR
-    L["Lan"] -->|owner| D["Báo cáo report-42"]
+    L["Lan"] -->|owner| D["Report report-42"]
     G["Grant dg-101"] -->|grantor| L
     G -->|resource| D
     G -->|grantee| M["Minh"]
-    G --> C["read, comment; có thời hạn; không ủy quyền tiếp"]
+    G --> C["read, comment; time-bounded; no redelegation"]
 ~~~
 
-Trong sản phẩm cho phép cấp quyền tới nhóm, grantee có thể là một tập người dùng qua quan hệ membership. Khi đó, cần xác định membership được chụp tại lúc cấp hay được đánh giá tại lúc dùng. Bài này dùng người nhận trực tiếp để giữ rõ luồng cơ bản.
+In products permitting grants to groups, grantee may be a set of users via a membership relationship. In that case, decide whether membership is snapshotted at grant time or evaluated at use time. This lesson uses a direct individual recipient to keep the basic flow clear.
 
-## 7. Quy tắc giới hạn quyền: không khuếch đại thẩm quyền
+## 7. Permission Bounding Rule: Do Not Amplify Authority
 
-Hệ thống phải ngăn việc một chuỗi grant tạo ra nhiều thẩm quyền hơn nguồn cấp cho phép.
+The system must prevent a grant chain from creating more authority than the granting source allows.
 
-Với mô hình ủy quyền phụ thuộc động vào nguồn cấp của bài, tập quyền có hiệu lực tại thời điểm t có thể mô tả:
+In this lesson's model where delegation depends dynamically on its granting source, the effective action set at time t can be described as:
 
 ~~~text
 EffectiveActions(grant, actor, resource, t)
@@ -206,89 +206,89 @@ EffectiveActions(grant, actor, resource, t)
     ∩ AllowedActions(globalPolicy, actor, resource, t)
 ~~~
 
-Công thức chỉ là một phần của điều kiện cấp quyền. Grant còn phải hợp lệ về người nhận, tài nguyên, tenant, thời gian và toàn bộ chuỗi phụ thuộc.
+This formula is only part of the authorization conditions. The grant must also be valid regarding recipient, resource, tenant, time, and the entire dependency chain.
 
-DelegableActions là những hành động authority basis cho phép trao cho người khác. Nó không nhất thiết bằng quyền sử dụng trực tiếp của grantor. Ví dụ, quản trị viên quyền chia sẻ có thể được phép cấp read nhưng bản thân không được đọc nội dung.
+DelegableActions are the actions the authority basis allows delegating to others. It does not necessarily equal the grantor's direct usage permissions. For example, a sharing administrator might be permitted to grant read without being allowed to read the content themselves.
 
-Các chiều giới hạn cần xem xét độc lập:
+Dimensions of restriction to evaluate independently:
 
-| Chiều | Ví dụ giới hạn |
+| Dimension | Restriction Example |
 |---|---|
-| Hành động | Được read và comment, không được delete |
-| Tài nguyên | Chỉ report-42, không phải toàn bộ thư mục |
-| Chủ thể nhận | Chỉ Minh, không phải mọi người cùng tenant |
-| Thời gian | Hết hiệu lực sau hai ngày |
-| Môi trường | Chỉ khi mức bảo đảm phiên đáp ứng yêu cầu |
-| Ủy quyền tiếp | Không được tạo grant con |
-| Phạm vi tổ chức | Không chia sẻ ra ngoài tenant nếu chưa được phê duyệt |
+| Action | Allowed read and comment, not delete |
+| Resource | Only report-42, not the entire folder |
+| Receiving subject | Only Minh, not everyone in the same tenant |
+| Time | Expires after two days |
+| Environment | Only when session assurance level meets requirements |
+| Redelegation | Cannot create child grants |
+| Organization scope | No sharing outside the tenant without approval |
 
-Phép so sánh tập con của scope không phải lúc nào cũng là so sánh chuỗi. Nếu phạm vi cha là “các tài liệu thuộc dự án P”, phạm vi con “mọi tài liệu của tổ chức” rõ ràng rộng hơn dù dùng một tên ngắn hơn.
+Comparing subset scopes is not always string comparison. If a parent scope is “documents belonging to project P”, a child scope “all organization documents” is clearly broader despite using a shorter name.
 
-Với tập tài nguyên biến động, cần định nghĩa delegation áp dụng cho các thành viên hiện hành của tập hay chỉ các tài nguyên có tại thời điểm cấp. Một grant “đọc cả thư mục” có thể bao gồm tài liệu được thêm vào sau, nếu policy mô tả như vậy. Người cấp cần thấy được ngữ nghĩa đó.
+For dynamic resource sets, define whether delegation applies to current members of the set or only resources existing at grant time. A grant to “read the entire folder” can include documents added later if policy describes it that way. The grantor needs to see those semantics clearly.
 
-Nếu policy có điều kiện phức tạp, không tự giả định rằng server có thể chứng minh mọi biểu thức con đều hẹp hơn biểu thức cha. Có thể giới hạn người dùng vào các mẫu scope đã biết cách so sánh, hoặc luôn kiểm tra đồng thời điều kiện cha và con khi sử dụng.
+If policy uses complex conditions, never assume the server can prove every child expression is narrower than the parent expression. Users can be restricted to scope templates with known comparability, or parent and child conditions can always be checked together at usage time.
 
-## 8. Khi nào một grant còn phụ thuộc người cấp?
+## 8. When Does a Grant Still Depend on Its Grantor?
 
-Không có một ngữ nghĩa vòng đời duy nhất cho mọi delegation. Cần chọn rõ mô hình trước khi viết logic thu hồi.
+There is no single lifecycle semantics for every delegation. Explicitly choose the model before writing revocation logic.
 
-### 8.1. Grant phụ thuộc động vào nguồn thẩm quyền
+### 8.1. Grant Dynamically Dependent on Authority Source
 
-Grant còn hiệu lực khi authority basis vẫn cho phép quyền được ủy. Nếu Lan không còn là owner và đó là căn cứ duy nhất của dg-101, dg-101 không còn làm căn cứ truy cập.
+The grant remains valid while the authority basis still permits the delegated permission. If Lan ceases to be owner and that is dg-101's sole basis, dg-101 no longer serves as grounds for access.
 
-Đây là mô hình chính của ví dụ. Nó thuận tiện khi tổ chức muốn quyền phát sinh biến mất theo nguồn cấp.
+This is the example's primary model. It is convenient when an organization wants derived permissions to vanish along with the granting source.
 
-### 8.2. Cấp quyền độc lập sau khi được phê duyệt
+### 8.2. Independent Permission Grant After Approval
 
-Một người có thẩm quyền có thể thực hiện hành động quản trị để tạo quyền bền vững cho người khác. Sau khi cấp thành công, quyền đó do policy quản trị sở hữu và không nhất thiết phụ thuộc việc người cấp còn giữ vai trò cũ.
+An authorized person may perform an administrative action creating durable permission for someone else. Once granted successfully, that permission is owned by administrative policy and does not necessarily depend on the grantor keeping their old role.
 
-Ví dụ, quản trị viên dự án cấp một vai trò theo quy trình phê duyệt chính thức. Người quản trị rời vị trí không tự xóa vai trò đã cấp nếu hợp đồng quản trị quy định quyền độc lập.
+For example, a project administrator grants a role through a formal approval workflow. The administrator leaving their post does not automatically delete the granted role if governance contracts specify independent permissions.
 
-### 8.3. Grant gắn với nhiệm vụ hoặc sự kiện
+### 8.3. Task- or Event-Bound Grants
 
-Một ủy quyền có thể chấm dứt khi công việc kết thúc, hợp đồng hết hiệu lực hoặc tài nguyên chuyển giai đoạn, ngay cả khi thời hạn lịch chưa tới.
+A delegation may end when a job finishes, a contract expires, or a resource transitions phases, even before calendar expiration arrives.
 
-Ba mô hình có thể cùng tồn tại, nhưng phải được thể hiện bằng loại grant hoặc policy đủ rõ. Không dùng trường grantor chỉ phục vụ audit rồi lại giả định nó tự tạo ra cơ chế thu hồi theo chuỗi.
+All three models can coexist, but must be expressed with clear grant types or policies. Never use a grantor field intended only for auditing and assume it automatically creates cascading revocation.
 
-Với dg-101, hệ thống cần đánh giá lại authorityBasis CURRENT_OWNER. version trong bản ghi grant phục vụ phát hiện thay đổi grant; nó không tự chứng minh Lan vẫn là owner hiện hành.
+For dg-101, the system needs to re-evaluate the CURRENT_OWNER authorityBasis. The version in the grant record detects changes to the grant itself; it does not prove Lan is still the current owner.
 
-## 9. Vòng đời của một ủy quyền
+## 9. Lifecycle of a Delegation
 
-Một vòng đời minh họa:
+An illustrative lifecycle:
 
 ~~~mermaid
 stateDiagram-v2
-    [*] --> Pending: Cần phê duyệt hoặc người nhận chấp nhận
-    Pending --> Active: Đạt điều kiện kích hoạt
-    Pending --> Rejected: Không được chấp thuận
-    Active --> Revoked: Thu hồi
-    Active --> Expired: Hết thời hạn
-    Active --> Suspended: Nguồn quyền hoặc điều kiện không còn
-    Suspended --> Active: Khôi phục nếu policy cho phép
+    [*] --> Pending: Needs approval or recipient acceptance
+    Pending --> Active: Activation conditions met
+    Pending --> Rejected: Not approved
+    Active --> Revoked: Revoked
+    Active --> Expired: Time limit reached
+    Active --> Suspended: Authority source or conditions lost
+    Suspended --> Active: Restored if policy allows
     Revoked --> [*]
     Expired --> [*]
     Rejected --> [*]
 ~~~
 
-Không phải hệ thống nào cũng cần mọi trạng thái. Một ứng dụng cộng tác nội bộ có thể tạo Active ngay; một ứng dụng chia sẻ dữ liệu nhạy cảm có thể yêu cầu phê duyệt trước.
+Not every system needs all states. An internal collaboration app might create Active immediately; a sensitive data-sharing app might require prior approval.
 
-Cần phân biệt trạng thái lưu trữ và hiệu lực tại lúc đánh giá. Bản ghi có status ACTIVE nhưng thời gian hiện tại đã vượt expiresAt vẫn phải bị coi là không hợp lệ. Không chờ một job dọn dữ liệu chuyển status sang EXPIRED mới chặn truy cập.
+Distinguish stored status from validity at evaluation time. A record with status ACTIVE whose current time has passed expiresAt must still be treated as invalid. Do not wait for a cleanup job to switch status to EXPIRED before blocking access.
 
-Trong ví dụ, khoảng hiệu lực là:
+In the example, the validity interval is:
 
 ~~~text
-notBefore <= thời điểm đánh giá < expiresAt
+notBefore <= evaluation time < expiresAt
 ~~~
 
-Đúng tại expiresAt, grant đã hết hiệu lực. Dùng nguồn thời gian phía server và quy định rõ cách xử lý sai lệch đồng hồ; thời gian do client tự gửi không quyết định grant còn sống.
+Right at expiresAt, the grant is expired. Use server-side time sources and specify clock-skew handling; client-sent time never decides whether a grant is still alive.
 
-Nếu cho phép mở rộng thời hạn hoặc tăng hành động, đó là thay đổi quyền cần phân quyền lại. API sửa grant không được biến thành lối đi vòng qua kiểm soát của API tạo grant.
+If extending expiration or adding actions is allowed, that is a permission change requiring re-authorization. Grant-editing APIs must not become a bypass around grant-creation API controls.
 
-## 10. Ủy quyền tiếp và kiểm tra chuỗi
+## 10. Redelegation and Chain Checking
 
-Ở grant dg-101 ban đầu, allowRedelegation bằng false. Minh không được tạo dg-102 để cấp quyền cho An chỉ vì Minh có thể đọc tài liệu.
+In the initial dg-101 grant, allowRedelegation is false. Minh cannot create dg-102 to grant An access merely because Minh can read the document.
 
-Để minh họa một biến thể cho phép ủy quyền tiếp, giả sử Lan tạo một grant khác có:
+To illustrate a variant allowing redelegation, suppose Lan creates another grant with:
 
 ~~~text
 actions            = read, comment
@@ -296,47 +296,47 @@ allowRedelegation  = true
 remainingDepth     = 1
 ~~~
 
-Minh có thể tạo grant con cho An theo quy định của ứng dụng:
+Minh can create a child grant for An per application rules:
 
 ~~~text
-parentGrantId      = grant của Lan cấp cho Minh
+parentGrantId      = grant from Lan to Minh
 grantor            = Minh
 grantee            = An
 actions            = read
 allowRedelegation  = false
 remainingDepth     = 0
-expiresAt          <= expiresAt của grant cha
+expiresAt          <= parent grant's expiresAt
 ~~~
 
-Quan hệ phụ thuộc:
+Dependency relationship:
 
 ~~~text
-Nguồn thẩm quyền của Lan
-    -> Grant cha: Lan cấp cho Minh
-        -> Grant con: Minh cấp cho An
-            -> An đọc đúng báo cáo
+Lan's authority basis
+    -> Parent grant: Lan grants to Minh
+        -> Child grant: Minh grants to An
+            -> An reads that exact report
 ~~~
 
-Ứng dụng cần kiểm tra cạnh cha–con, không chỉ kiểm tra từng bản ghi riêng lẻ:
+The application must verify parent–child edges, not only each record in isolation:
 
-- Người cấp grant con là người nhận hợp lệ của grant cha.
-- Grant cha cho phép ủy quyền tiếp.
-- Tài nguyên và tenant không được mở rộng.
-- Hành động của grant con nằm trong phạm vi cha có thể ủy.
-- Khoảng thời gian của con nằm trong khoảng của cha.
-- Các điều kiện cha vẫn được áp dụng, kể cả khi con không chép lại chúng.
-- remainingDepth của con không lớn hơn remainingDepth của cha trừ một.
-- Không có vòng lặp hoặc chuỗi vượt giới hạn hệ thống.
+- The child grant's grantor is a valid recipient of the parent grant.
+- The parent grant permits redelegation.
+- Resource and tenant are not expanded.
+- Child grant actions lie within the scope the parent can delegate.
+- Child time window lies within parent time window.
+- Parent constraints still apply, even if the child does not copy them.
+- Child remainingDepth is no greater than parent remainingDepth minus one.
+- There are no cycles or chains exceeding system limits.
 
-Trong quy ước này, remainingDepth bằng 1 cho phép tạo thêm một cấp con; con phải có remainingDepth bằng 0. Định nghĩa phải thống nhất ở API, kho dữ liệu và bộ đánh giá, tránh mỗi nơi hiểu “độ sâu” khác nhau.
+Under this convention, remainingDepth equal to 1 allows creating one more child level; the child must have remainingDepth equal to 0. The definition must stay consistent across API, data store, and evaluator so different components do not interpret “depth” differently.
 
-Nếu parentGrantId trỏ đến một grant bất kỳ, attacker có thể ghép grant đang dùng vào nguồn quyền không liên quan. Vì vậy, kiểm tra cha tồn tại chưa đủ; phải xác minh quan hệ nguồn cấp và phạm vi.
+If parentGrantId can point to any arbitrary grant, an attacker could attach an active grant to an unrelated permission source. Thus, checking the parent exists is insufficient; verify source relationship and scope.
 
-Với grantee là nhóm, quy tắc “grantor con bằng grantee cha” không thể chỉ so sánh hai chuỗi. Cần chứng minh người tạo grant con là thành viên hợp lệ được phép đại diện nhóm theo policy. Không nên tự mở rộng thuật toán dành cho người nhận trực tiếp sang nhóm mà bỏ phần chứng minh này.
+When grantee is a group, the rule “child grantor equals parent grantee” cannot simply compare two strings. You must prove the child grant creator is a valid member authorized to represent the group under policy. Do not blindly extend direct-recipient algorithms to groups while skipping this proof.
 
-## 11. Minh họa kiểm tra chuỗi bằng Java
+## 11. Java Illustration of Chain Checking
 
-Đoạn mã sau chỉ tập trung vào đường sử dụng delegation dành cho người nhận trực tiếp. Các interface và kiểu dữ liệu là hợp đồng minh họa, không phải SDK của một engine ReBAC và chưa phải ứng dụng chạy độc lập.
+The snippet below focuses solely on the delegation usage path for direct recipients. Interfaces and data types are illustrative contracts, not an SDK of a ReBAC engine and not yet a standalone application.
 
 ~~~java
 public final class DelegatedAccessEvaluator {
@@ -364,7 +364,7 @@ public final class DelegatedAccessEvaluator {
             VerifiedAccessRequest request,
             String leafGrantId) {
 
-        // Đọc chuỗi và dữ kiện quyền theo hợp đồng nhất quán của ứng dụng.
+        // Load chain and permission facts under the application's consistency contract.
         DelegationSnapshot snapshot = store.loadSnapshot(
                 request.tenantId(), leafGrantId);
 
@@ -439,142 +439,142 @@ public final class DelegatedAccessEvaluator {
 }
 ~~~
 
-Các hợp đồng quan trọng của đoạn mã:
+Key contracts of the code:
 
-**VerifiedAccessRequest** chứa actor đã được xác thực, tài nguyên, tenant và action do backend ánh xạ. leafGrantId là một lựa chọn grant, không phải bằng chứng đủ để cấp quyền.
+**VerifiedAccessRequest** contains the authenticated actor, resource, tenant, and backend-mapped action. leafGrantId is a grant selection, not sufficient proof to grant permission.
 
-**DelegationSnapshot** chứa chuỗi từ lá tới gốc và dữ kiện phục vụ phân quyền. complete bằng false khi thiếu parent, dữ liệu bị cắt hoặc không thể tạo snapshot theo hợp đồng. Lỗi đọc snapshot phải kết thúc mà không tạo Permit.
+**DelegationSnapshot** holds the leaf-to-root chain and facts for authorization. complete is false when a parent is missing, data is truncated, or a snapshot cannot be built per contract. Snapshot read failures must stop without producing Permit.
 
-**activeAt** kiểm tra trạng thái sử dụng được và khoảng thời gian. **covers** kiểm tra đúng tài nguyên, tenant và action ở mỗi grant.
+**activeAt** checks usable status and time interval. **covers** verifies exact resource, tenant, and action on each grant.
 
-**isValidNarrowingOf** bao gồm tập hành động, tài nguyên, thời gian, độ sâu và các quy tắc làm hẹp phạm vi. Trong mô hình tài nguyên đơn của bài, con phải trỏ đúng tài nguyên cha. Điều kiện bổ sung của cha vẫn được đánh giá khi duyệt qua cha.
+**isValidNarrowingOf** includes action set, resource, time, depth, and scope-narrowing rules. In this lesson's single-resource model, child must point to the exact parent resource. Additional parent conditions are still evaluated when traversing through parent.
 
-**allowsGrantLink** áp dụng các giới hạn cho từng mắt xích, chẳng hạn policy không cho phép tiếp tục dùng grant qua một chủ thể đã bị vô hiệu hóa. **allowsUse** kiểm tra actor thực tế và điều kiện của yêu cầu hiện tại.
+**allowsGrantLink** applies limits to each link, such as policy forbidding continued use of a grant through a deactivated subject. **allowsUse** checks the actual actor and current request conditions.
 
-**mayDelegate** kiểm chứng nguồn thẩm quyền gốc theo dữ kiện trong snapshot. Nó không được suy ra thẩm quyền của Lan bằng chính grant đang cần chứng minh, vì như vậy sẽ tạo lập luận vòng tròn.
+**mayDelegate** verifies the root authority basis from facts in the snapshot. It must not derive Lan's authority using the very grant being proven, as that would create circular reasoning.
 
-**Decision.permit** là kết quả đánh giá, chưa tự công bố hoặc sửa tài nguyên. PEP phải ràng buộc quyết định với request, revision và thời hạn phù hợp trước khi thực hiện thao tác.
+**Decision.permit** is an evaluation outcome, not yet publishing or modifying the resource. The PEP must bind the decision to the request, revision, and appropriate expiration before executing the operation.
 
-Một triển khai thật cần kiểm tra null, kiểu dữ liệu và cấu trúc grant tại biên nạp dữ liệu; không để bản ghi sai cấu trúc trở thành một đường bỏ qua điều kiện. Nếu evaluator gặp lỗi hoặc hết ngân sách duyệt, kết quả của luồng đó không được chuyển thành Permit.
+A real implementation must check nulls, data types, and grant structure at the data ingestion boundary; never let malformed records become a way to bypass conditions. If the evaluator errors or exhausts its traversal budget, that flow's outcome must not turn into Permit.
 
-Thuật toán này đánh giá một đường quyền đã chọn. Người dùng có thể có đường cấp quyền khác độc lập. Ví dụ, dg-101 bị thu hồi nhưng Minh vẫn là viewer trực tiếp theo một quyền riêng. Khi kiểm tra quyền tổng thể, ứng dụng có thể tìm đường khác hợp lệ; phải ghi nhận đúng nguồn quyền đã được sử dụng.
+This algorithm evaluates one chosen permission path. A user may have another independent permission-granting path. For instance, dg-101 is revoked while Minh remains direct viewer under a separate permission. When checking overall permission, the application can look for another valid path; record the exact permission source used.
 
-## 12. Tạo grant phải chống thay đổi nguồn quyền giữa chừng
+## 12. Creating a Grant Must Guard Against Mid-Flight Authority Changes
 
-Một lỗi dễ gặp nằm ở khoảng thời gian giữa kiểm tra quyền cấp và ghi grant:
+A common bug lies in the window between checking grant-creation permission and writing the grant:
 
 ~~~text
-T0: Lan là owner của báo cáo.
-T1: API xác nhận Lan có thể ủy quyền.
-T2: Ownership chuyển sang người khác.
-T3: API vẫn ghi một grant mới dựa trên căn cứ cũ.
+T0: Lan is owner of the report.
+T1: API confirms Lan can delegate.
+T2: Ownership transfers to someone else.
+T3: API still writes a new grant based on old grounds.
 ~~~
 
-Nếu hợp đồng yêu cầu người tạo vẫn có thẩm quyền tại lúc grant được ghi, cần ràng buộc việc tạo với phiên bản hoặc trạng thái nguồn cấp.
+If the contract requires the creator to still hold authority when the grant is written, bind creation to the version or state of the granting source.
 
-Một quy trình minh họa:
+An illustrative workflow:
 
 ~~~text
-1. Đọc tài nguyên và revision của quan hệ owner.
-2. Kiểm tra người tạo được cấp đúng scope, người nhận và thời hạn.
-3. Mở giao dịch hoặc dùng thao tác có điều kiện phù hợp với kho dữ liệu.
-4. Xác minh revision làm căn cứ chưa đổi.
-5. Ghi grant cùng nguồn cấp, parent và phiên bản.
-6. Commit, phát sự kiện vòng đời theo cơ chế bảo đảm của ứng dụng.
+1. Read resource and revision of the owner relationship.
+2. Verify creator is permitted to grant exact scope, recipient, and duration.
+3. Open a transaction or use a conditional operation fitting the data store.
+4. Verify the baseline revision has not changed.
+5. Write grant with granting source, parent, and version.
+6. Commit, emit lifecycle events per the application's guarantees.
 ~~~
 
-Nếu nguồn quan hệ và kho grant nằm ở hai hệ thống khác nhau, một transaction cục bộ không tự bao phủ cả hai. Cần cơ chế điều phối hoặc phải chấp nhận một mô hình nhất quán được định nghĩa rõ, kèm đánh giá lại nguồn quyền khi sử dụng.
+If the relationship source and grant store live in two different systems, a local transaction does not automatically cover both. Coordination mechanisms are needed, or an explicitly defined consistency model paired with authority re-evaluation at usage time.
 
-Nguyên tắc tương tự áp dụng cho grant con. Không được kiểm tra cha đang active rồi tạo con sau khi cha đã bị thu hồi mà vẫn tuyên bố grant con độc lập hợp lệ.
+The same principle applies to child grants. Never check that the parent is active and then create a child after the parent was revoked while claiming the child grant is independently valid.
 
-Trong mô hình phụ thuộc động, việc kiểm tra lại chuỗi ở thời điểm sử dụng giúp ngăn grant tạo muộn trở thành quyền tồn tại lâu dài. Nó không thay thế kiểm tra đúng khi tạo, vì grant sai vẫn có thể gây nhiễu audit, gửi thông báo hoặc bị dùng qua những đường khác chưa được bảo vệ.
+In the dynamically dependent model, re-checking the chain at usage time prevents a late-created grant from becoming long-lived access. It does not replace checking properly at creation time, because an invalid grant can still pollute audit logs, trigger notifications, or be used via other unprotected paths.
 
-## 13. Thu hồi grant và hiệu ứng đối với các quyền phát sinh
+## 13. Revoking Grants and Effects on Derived Permissions
 
-Thu hồi là thay đổi khả năng sử dụng grant, không chỉ xóa một dòng trên giao diện.
+Revocation is changing whether a grant can be used, not merely deleting a row in the UI.
 
-Giả sử có:
+Suppose we have:
 
 ~~~text
-dg-201: Lan -> Minh, read + comment, cho phép ủy quyền tiếp
+dg-201: Lan -> Minh, read + comment, redelegation allowed
 dg-202: Minh -> An, read, parent = dg-201
 ~~~
 
-Khi dg-201 bị thu hồi, dg-202 phải mất hiệu lực nếu policy quy định grant con phụ thuộc cha. Có hai cách triển khai thường có thể phối hợp:
+When dg-201 is revoked, dg-202 must lose validity if policy states child grants depend on parent. Two implementation approaches can often be combined:
 
-| Cách | Cơ chế | Điểm cần xử lý |
+| Approach | Mechanism | Points to Handle |
 |---|---|---|
-| Kiểm tra phụ thuộc khi sử dụng | Mỗi lần đánh giá xác minh mọi grant cha còn hợp lệ | Cần kiểm soát độ trễ, độ nhất quán và chi phí duyệt |
-| Cập nhật các grant phát sinh | Đánh dấu hoặc vô hiệu hóa các grant con khi thu hồi cha | Cần chỉ mục phụ thuộc và xử lý sự kiện bền vững |
+| Check dependencies at usage time | Every evaluation verifies all parent grants remain valid | Must control latency, consistency, and traversal cost |
+| Update derived grants | Mark or invalidate child grants when parent is revoked | Needs dependency index and durable event processing |
 
-Đánh dấu grant cha bị thu hồi rồi kiểm tra đầy đủ chuỗi có thể chặn quyền trước khi mọi bản ghi con được cập nhật. Nếu chỉ dựa vào một job cập nhật con chạy sau, cần xác định khoảng thời gian mà con vẫn có thể được chấp nhận.
+Marking the parent grant revoked and checking the full chain can block access before every child record is updated. If relying solely on an asynchronous child-update job running later, define the window during which the child could still be accepted.
 
-Không tự xóa toàn bộ quyền của An. An có thể còn một grant khác do owner cấp trực tiếp. Thu hồi theo nguồn cần giữ lại các nguồn quyền độc lập được policy công nhận.
+Do not automatically delete all of An's permissions. An might still hold another grant directly from the owner. Source-based revocation must preserve independent permission sources recognized by policy.
 
-Một API “thu hồi grant dg-201” và một API “gỡ mọi quyền của An trên tài liệu” có phạm vi khác nhau. Giao diện quản trị nên nói rõ hành động nào đang được thực hiện và những đường quyền nào còn tồn tại.
+A “revoke grant dg-201” API and a “remove all of An's permissions on the document” API have different scopes. Admin interfaces should clarify which action is being performed and which permission paths remain.
 
-Grant đã REVOKED không nên tự sống lại khi Lan nhận lại vai trò owner. Nếu muốn khôi phục, phải dùng quy trình được phân quyền và lưu lịch sử. Tạm mất điều kiện nguồn rồi phục hồi có thể được xử lý bằng trạng thái suspended trong một mô hình khác, nhưng cần phân biệt với thu hồi có chủ đích.
+A REVOKED grant should not automatically resurrect if Lan regains the owner role. To restore it, use an authorized workflow with preserved history. Temporary loss of a source condition followed by recovery can be handled with a suspended state in another model, but must be distinguished from intentional revocation.
 
-Thu hồi quyền truy cập cũng không lấy lại được nội dung mà người nhận đã tải trước đó. Với dữ liệu đã công bố, hệ thống cần chính sách sử dụng và kiểm soát dữ liệu riêng; không mô tả revocation như cơ chế xóa trí nhớ hoặc thu hồi mọi bản sao ngoài hệ thống.
+Revoking access also does not retrieve content the recipient already downloaded earlier. For already-released data, the system needs separate usage policies and data controls; do not describe revocation as memory erasure or recall of external copies.
 
-## 14. Độ nhất quán, cache và thời hạn hiệu lực
+## 14. Consistency, Caching, and Validity Windows
 
-Một mô hình thu hồi đúng trên giấy vẫn có thể hoạt động sai nếu bộ kiểm tra dùng dữ liệu quan hệ cũ.
+A revocation model that is correct on paper can still misbehave if the checker uses stale relationship data.
 
-Ví dụ, dịch vụ A đã ghi dg-201 là REVOKED nhưng dịch vụ B đọc bản sao chưa cập nhật và tiếp tục chấp nhận dg-202. Cần nêu rõ cam kết: quyền bị thu hồi có hiệu lực ngay sau phản hồi API, sau một mốc revision hay trong một khoảng trễ tối đa.
+For example, service A wrote dg-201 as REVOKED, yet service B reads an un-updated replica and continues accepting dg-202. Explicitly state the commitment: revoked permissions take effect immediately upon API response, after a revision milestone, or within a maximum lag window.
 
-Cache quyết định delegation phải xét các phụ thuộc liên quan:
+Delegation decision caches must account for relevant dependencies:
 
 ~~~text
 actor
 resource + resource authorization version
 action
 leaf grant id + grant version
-ancestor grant versions hoặc revision bao phủ chúng
+ancestor grant versions or revision covering them
 authority basis revision
 policy version
-các điều kiện ảnh hưởng đến quyền
+conditions affecting permission
 ~~~
 
-Chỉ cache theo leafGrantId không phát hiện cha bị thu hồi. Chỉ thêm expiresAt của leaf cũng chưa đủ nếu cha hết hạn sớm hơn hoặc policy cho phép quyền thay đổi vì điều kiện khác.
+Caching only by leafGrantId fails to detect a revoked parent. Adding only the leaf's expiresAt is also insufficient if the parent expires sooner or policy allows permissions to change from other conditions.
 
-Thời hạn sử dụng một quyết định không được vượt quá mốc gần nhất mà một phụ thuộc bắt buộc hết hiệu lực. Ví dụ, nếu grant con còn một ngày nhưng phiên xác thực chỉ được chấp nhận thêm mười phút, không được dùng cùng quyết định mà bỏ qua hạn của phiên.
+A decision's usable lifetime must not exceed the earliest time any mandatory dependency expires. For example, if a child grant has one day left while the authentication session is accepted for only ten more minutes, do not reuse the same decision ignoring session expiration.
 
-Một cache key có đủ trường vẫn không tự giải quyết độ mới. Cần cơ chế biết phiên bản mới, sự kiện vô hiệu hóa hoặc giới hạn thời gian chấp nhận dữ liệu cũ.
+Even a cache key with sufficient fields does not solve freshness on its own. You need version awareness, invalidation events, or bounded staleness windows.
 
-Với yêu cầu thu hồi chặt, có thể cần đọc theo revision đủ mới trước thao tác nhạy cảm. Revision chỉ có ý nghĩa theo hợp đồng của kho quan hệ; không tự gán một bộ đếm cục bộ thành bằng chứng nhất quán xuyên mọi dịch vụ.
+For strict revocation requirements, read at a sufficiently fresh revision before sensitive operations. Revisions are meaningful only under the relationship store's contract; never turn a local counter into proof of cross-service consistency.
 
-Khi kho quan hệ hoặc nguồn trạng thái không truy cập được, hệ thống chỉ được dùng bằng chứng còn hợp lệ theo chính sách đã định nghĩa. Lỗi truy vấn không trở thành “không có giới hạn delegation”.
+When the relationship store or status source is unreachable, the system may use only evidence still valid under defined policy. Query failures never turn into “no delegation limits”.
 
-## 15. Delegation trong ReBAC và token OAuth
+## 15. Delegation in ReBAC and OAuth Tokens
 
-ReBAC mô tả nguồn quyền và các quan hệ. Token là một phương tiện truyền bằng chứng hoặc kết quả cấp quyền qua ranh giới hệ thống. Hai phần cần ánh xạ rõ nhưng không thay thế nhau.
+ReBAC describes permission sources and relationships. Tokens are a transport medium carrying proof or authorization outcomes across system boundaries. The two must map cleanly without replacing each other.
 
-[RFC 8693](https://www.rfc-editor.org/rfc/rfc8693.html) phân biệt delegation với impersonation: delegation giữ actor riêng với chủ thể được đại diện. Token Exchange hỗ trợ phát hành token cho các ngữ nghĩa này; claim act có thể biểu diễn actor. Giao thức không tự bảo đảm thu hồi token đầu vào sẽ làm token đầu ra mất hiệu lực. Việc lan truyền thu hồi cần cơ chế của triển khai.
+[RFC 8693](https://www.rfc-editor.org/rfc/rfc8693.html) distinguishes delegation from impersonation: delegation keeps the actor separate from the represented subject. Token Exchange supports issuing tokens for these semantics; the act claim can represent the actor. The protocol does not automatically guarantee revoking an input token invalidates output tokens. Revocation propagation is up to the implementation.
 
-Trong ứng dụng của bài, có thể chọn:
+In this lesson's application, options include:
 
-- Token nhận diện Minh, còn backend kiểm tra grant trong kho quan hệ ở mỗi lần truy cập.
-- Token chứa định danh grant và phạm vi cần thiết; backend vẫn kiểm tra các điều kiện hiện hành theo hợp đồng.
-- Dịch vụ nhận token dành cho một hành động thay mặt người dùng, rồi ánh xạ sang kiểm tra quan hệ và phạm vi nghiệp vụ.
+- The token identifies Minh, while the backend checks grants in the relationship store on every access.
+- The token carries grant identifier and required scope; the backend still checks current conditions per contract.
+- A service receives a token for an on-behalf-of action, then maps it to relationship and business scope checks.
 
-Không mặc định claim sub luôn là grantor. Với quyền truy cập được trao cho Minh, sub có thể nhận diện Minh; grantor Lan là nguồn thẩm quyền được lưu riêng. Với một luồng dịch vụ thay mặt người dùng, cách biểu diễn subject và actor cần tuân thủ giao thức và hợp đồng token đang dùng.
+Do not assume the sub claim is always the grantor. For access granted to Minh, sub can identify Minh; grantor Lan is the authority source stored separately. For a service acting on behalf of a user, how subject and actor are represented must follow the token protocol and contract in use.
 
-Một chuỗi actor hoặc một grantId trong token không tự chứng minh mọi mắt xích còn thẩm quyền. Server phải xác minh token và áp dụng mô hình quyền phù hợp. Không lấy các header tự khai như X-Acting-For làm bằng chứng.
+An actor chain or a grantId inside a token does not prove every link still holds authority. The server must validate the token and apply the appropriate permission model. Never accept self-asserted headers like X-Acting-For as proof.
 
-[RFC 9700, mục 2.3](https://www.rfc-editor.org/rfc/rfc9700.html#section-2.3) khuyến nghị giới hạn đặc quyền access token ở mức cần thiết và giới hạn audience. Resource server phải từ chối token không dành cho mình. Đây là cơ sở để tránh dùng một token được cấp cho dịch vụ tài liệu như quyền gọi mọi backend.
+[RFC 9700, Section 2.3](https://www.rfc-editor.org/rfc/rfc9700.html#section-2.3) recommends constraining access token privileges to what is necessary and restricting audience. Resource servers must reject tokens not intended for them. This prevents using a token issued for a document service as permission to call every backend.
 
-Trong thiết kế delegation, cần kiểm soát cả scope giao thức và phạm vi tài nguyên. Scope document:read không nhất thiết liệt kê từng document được đọc; backend có thể vẫn cần ReBAC để quyết định Minh được đọc report-42 nhưng không được đọc report-99.
+In delegation design, control both protocol scope and resource scope. A document:read scope does not necessarily enumerate every readable document; the backend may still need ReBAC to decide Minh can read report-42 but cannot read report-99.
 
-Token còn hạn nhưng grant đã bị thu hồi là tình huống phải được thiết kế trước. Nếu backend chỉ kiểm tra chữ ký và exp của token, độ trễ thu hồi sẽ khác với một thiết kế đọc trạng thái grant khi dùng. Không hứa thu hồi tức thời nếu đường thực thi không có cơ chế đáp ứng lời hứa đó.
+A valid, unexpired token whose underlying grant was revoked is a scenario that must be designed upfront. If the backend verifies only token signature and exp, revocation latency will differ from a design reading grant status at use time. Do not promise instant revocation if the execution path has no mechanism fulfilling that promise.
 
-## 16. Danh tính workload và nguy cơ dùng quyền quá rộng
+## 16. Workload Identity and the Risk of Over-Privileged Execution
 
-Giả sử Minh yêu cầu ReportService tạo bản xuất của báo cáo được ủy quyền. ReportService có tài khoản workload truy cập nhiều tài liệu để phục vụ hệ thống.
+Suppose Minh asks ReportService to generate an export of a delegated report. ReportService has a workload account accessing many documents to serve the system.
 
-Nếu dịch vụ chỉ dùng quyền rộng của mình rồi trả dữ liệu theo tài nguyên Minh yêu cầu, nó có thể thực hiện hành động vượt quá delegation của Minh. Đây là một tình huống dịch vụ có thẩm quyền bị dẫn dắt thực hiện công việc cho bên không đủ quyền.
+If the service uses only its broad permissions and returns data for the resource Minh requested, it can perform actions exceeding Minh's delegation. This is a situation where a privileged service is induced to perform work for an under-authorized party.
 
-Ngữ cảnh cần giữ rõ:
+Context to keep explicit:
 
 ~~~text
 actorWorkload    = report-service
@@ -584,23 +584,23 @@ resource         = document:report-42
 requestedAction  = document:export
 ~~~
 
-Trong grant ban đầu, dg-101 chỉ có read và comment. Backend không được tự coi export là read nếu policy phân biệt hai thao tác. Việc service có thể đọc file trong kho không làm phát sinh quyền cho Minh xuất file đó.
+In the initial grant, dg-101 has only read and comment. The backend must not treat export as read if policy distinguishes the two operations. The service being able to read files in storage does not create permission for Minh to export that file.
 
-Cần phân quyền đúng các mốc:
+Authorize the proper milestones:
 
-1. Minh yêu cầu tạo job.
-2. Job thực sự đọc và xuất tài liệu.
-3. Minh hoặc người khác tải tệp kết quả.
+1. Minh requests creating the job.
+2. The job actually reads and exports the document.
+3. Minh or someone else downloads the output file.
 
-Nếu delegation hết hạn trước khi job bắt đầu, policy của ví dụ yêu cầu kiểm tra lại và chặn. Nếu sản phẩm muốn tạo một quyền thực hiện job độc lập ngay khi nhận yêu cầu, phải mô hình hóa quyền đó, thời hạn và cơ chế hủy một cách rõ ràng.
+If the delegation expires before the job starts, the example's policy requires re-checking and blocking. If the product wants to create an independent job execution permission at request time, model that permission, duration, and cancellation mechanism explicitly.
 
-Không giữ nguyên toàn bộ token người dùng trong log hoặc thông điệp hàng đợi chỉ để “đỡ mất context”. Có thể dùng định danh công việc và bằng chứng ủy quyền được bảo vệ theo thiết kế, đồng thời hạn chế quyền của chính workload.
+Do not persist entire user tokens in logs or queue messages just to “avoid losing context”. Use job identifiers and protected delegation proof by design, while also restricting the workload's own permissions.
 
-## 17. Audit phải giữ được nguồn quyền và người thực hiện
+## 17. Audits Must Preserve Permission Source and Executing Actor
 
-Một hệ thống delegation cần trả lời được ai đã cấp quyền, ai đã dùng và quyền nào được dùng làm căn cứ.
+A delegation system must be able to answer who granted permission, who used it, and which permission served as the basis.
 
-Sự kiện tạo grant minh họa:
+Illustrative grant creation event:
 
 ~~~json
 {
@@ -617,7 +617,7 @@ Sự kiện tạo grant minh họa:
 }
 ~~~
 
-Sự kiện sử dụng quyền minh họa:
+Illustrative permission usage event:
 
 ~~~json
 {
@@ -633,82 +633,81 @@ Sự kiện sử dụng quyền minh họa:
 }
 ~~~
 
-Các giá trị event và revision ở đây do ứng dụng tự định nghĩa. Chỉ ghi comment_committed sau khi thay đổi đã commit theo hợp đồng giao dịch; PDP trả Permit chưa chứng minh thao tác thành công.
+Event and revision values here are application-defined. Log comment_committed only after the change commits under the transaction contract; the PDP returning Permit does not prove the operation succeeded.
 
-Với chuỗi nhiều cấp, cần lưu hoặc có khả năng truy xuất chuỗi nguồn quyền tại thời điểm quyết định. Chỉ giữ leaf grant hiện tại có thể không đủ nếu bản ghi cha bị chỉnh hoặc xóa sau đó.
+With multi-level chains, store or be able to retrieve the authority chain at decision time. Keeping only the current leaf grant may be insufficient if parent records are later edited or deleted.
 
-Audit log cũng chứa quan hệ nhạy cảm giữa người dùng và tài liệu. Không công bố toàn bộ đồ thị quyền cho người chỉ được đọc một tài liệu, và không ghi token hoặc thông tin phiên vào log.
+Audit logs also contain sensitive relationships between users and documents. Do not expose the full permission graph to someone only permitted to read one document, and do not write tokens or session info into logs.
 
-## 18. Tình huống kiểm thử cần có
+## 18. Essential Test Scenarios
 
-Kiểm thử delegation cần bao phủ việc tạo, sử dụng, thay đổi và thu hồi.
+Delegation tests must cover creation, usage, modification, and revocation.
 
-| Tình huống | Kết quả mong đợi theo mô hình của bài |
+| Scenario | Expected Result Under Lesson Model |
 |---|---|
-| Owner cấp read và comment trong thời hạn cho phép | Tạo grant đúng scope và lưu nguồn cấp |
-| Viewer tự cấp quyền cho người khác | Từ chối nếu viewer không có authority để ủy quyền |
-| Client tự khai grantor là owner | Không thay thế principal đã xác thực |
-| Người nhận truy cập đúng tài nguyên, action và thời gian | Cho phép qua một đường quyền hợp lệ |
-| Người nhận dùng cùng grant để xóa hoặc export | Từ chối nếu hành động không được cấp |
-| Actor khác dùng grantId của Minh | Không cấp quyền theo grant dành riêng cho Minh |
-| Grant chưa tới notBefore hoặc đúng tại expiresAt | Không cho sử dụng |
-| Minh ủy quyền tiếp khi allowRedelegation bằng false | Không tạo grant con |
-| Grant con mở rộng tài nguyên, action hoặc thời hạn | Từ chối |
-| Grant con trỏ tới một parent không liên quan | Từ chối |
-| Chuỗi có vòng lặp hoặc quá giới hạn duyệt | Không cấp Permit cho đường đó |
-| Grant cha bị thu hồi | Grant con không còn căn cứ trong mô hình phụ thuộc |
-| Lan mất ownership | Grant phụ thuộc CURRENT_OWNER không còn hợp lệ |
-| Quyền của An có thêm một nguồn độc lập | Thu hồi một chuỗi không xóa nguồn độc lập |
-| Grant thay đổi trong lúc tạo con | Phát hiện xung đột hoặc đánh giá lại theo hợp đồng |
-| Cache còn dữ liệu cha cũ | Hành vi thu hồi đáp ứng cam kết về độ mới |
-| Job dùng service account quyền rộng | Vẫn kiểm tra phạm vi người yêu cầu và grant |
-| Token còn hạn nhưng grant bị thu hồi | Hành vi đúng với mô hình kiểm tra trạng thái đã công bố |
-| Kho quan hệ bị lỗi | Không tự cho phép vì thiếu dữ kiện |
+| Owner grants read and comment within allowed duration | Creates grant with exact scope and records granting source |
+| Viewer tries to grant permission to someone else | Denied if viewer lacks authority to delegate |
+| Client claims grantor is owner | Does not replace authenticated principal |
+| Recipient accesses matching resource, action, and time | Allowed through a valid permission path |
+| Recipient uses same grant to delete or export | Denied if action was not granted |
+| Another actor uses Minh's grantId | Does not grant permission via grant dedicated to Minh |
+| Grant before notBefore or right at expiresAt | Disallowed from use |
+| Minh redelegates when allowRedelegation is false | Does not create child grant |
+| Child grant expands resource, action, or duration | Denied |
+| Child grant points to an unrelated parent | Denied |
+| Chain has a cycle or exceeds traversal limit | Does not return Permit for that path |
+| Parent grant is revoked | Child grant loses grounds in dependent model |
+| Lan loses ownership | Grant dependent on CURRENT_OWNER becomes invalid |
+| An's permission has another independent source | Revoking one chain does not delete the independent source |
+| Grant changes while creating child | Conflict detected or re-evaluated per contract |
+| Cache holds stale parent data | Revocation behavior meets freshness commitment |
+| Job uses broadly privileged service account | Still checks requester scope and grant |
+| Token still valid while grant is revoked | Behavior matches published status-check model |
+| Relationship store errors | Never allows by default due to missing facts |
 
-Ở kiểm thử API, cần xác minh không chỉ mã trạng thái mà cả tác động: grant không hợp lệ có bị ghi không, dữ liệu có bị xuất không và sự kiện nghiệp vụ có được phát nhầm không.
+In API tests, verify not only status codes but also side effects: was an invalid grant written, was data exported, and was a business event emitted by mistake?
 
-Đối với thu hồi, nên kiểm tra trên chính đường truy cập có cache, bản sao dữ liệu hoặc job nền. Chạy kiểm thử trực tiếp vào kho chính không chứng minh mọi PEP trong hệ thống nhìn thấy thay đổi đúng thời hạn.
+For revocation, test on the exact access path that includes caches, data replicas, or background jobs. Running tests directly against the primary store does not prove every PEP in the system sees changes on time.
 
-## 19. Tự kiểm tra kiến thức
+## 19. Knowledge Self-Check
 
-**Có quyền đọc tài liệu thì được ủy quyền quyền đọc cho người khác không?**
+**Does having permission to read a document allow delegating read permission to someone else?**
 
-Không thể suy ra như vậy. Policy phải cấp riêng thẩm quyền tạo delegation hoặc xác định rõ quan hệ nào cho phép việc đó.
+That cannot be inferred. Policy must separately grant authority to create delegations or explicitly specify which relationships allow it.
 
-**Ủy quyền có bắt buộc thay owner không?**
+**Does delegation require changing owner?**
 
-Không. Owner có thể giữ nguyên; người nhận chỉ có tập hành động trong phạm vi được cấp.
+No. Owner can remain unchanged; the recipient gets only the action set within the granted scope.
 
-**Vì sao lưu một cạnh delegated_reader có thể chưa đủ?**
+**Why might storing a single delegated_reader edge be insufficient?**
 
-Cạnh đó chưa thể hiện đầy đủ nguồn cấp, thời hạn, grant cha và quy tắc thu hồi. Nếu sản phẩm cần các yếu tố này, mô hình và bộ đánh giá phải bổ sung chúng.
+That edge does not fully represent granting source, expiration, parent grant, and revocation rules. If the product needs those factors, the model and evaluator must include them.
 
-**Khi grant cha bị thu hồi, có cần xóa mọi grant con trước khi chặn không?**
+**When a parent grant is revoked, must all child grants be deleted before blocking?**
 
-Không nhất thiết. Nếu bộ đánh giá luôn kiểm tra phụ thuộc theo dữ liệu đủ mới, grant con có thể bị chặn ngay khi cha mất hiệu lực. Nếu chỉ dựa vào cập nhật con bất đồng bộ, phải xử lý khoảng trễ tương ứng.
+Not necessarily. If the evaluator always checks dependencies against sufficiently fresh data, child grants can be blocked as soon as the parent loses validity. If relying only on asynchronous child updates, handle the corresponding lag window.
 
-**Owner được thay đổi rồi trở lại, grant đã revoked có tự active không?**
+**If owner changes and then reverts, does a revoked grant become active again automatically?**
 
-Trong mô hình của bài, không. Thu hồi có chủ đích khác với tạm ngừng vì điều kiện nguồn chưa đáp ứng.
+Under this lesson's model, no. Intentional revocation differs from suspension due to unmet source conditions.
 
-**Một token có scope document:read chứng minh được đọc mọi tài liệu không?**
+**Does a token with scope document:read prove permission to read every document?**
 
-Không. Scope có thể chỉ là một phần của quyết định; hệ thống còn phải kiểm tra tài nguyên, quan hệ, tenant và các điều kiện liên quan.
+No. Scope may be only part of the decision; the system still must check resource, relationships, tenant, and relevant conditions.
 
-**Vì sao cần ghi cả actor và nguồn thẩm quyền?**
+**Why record both actor and authority source?**
 
-Actor cho biết ai thực hiện. Nguồn thẩm quyền giải thích tại sao hành động được cấp quyền. Hai thông tin phục vụ các câu hỏi kiểm toán khác nhau.
+Actor tells who executed the action. Authority source explains why the action was authorized. Both pieces serve different audit questions.
 
-## 20. Áp dụng vào thiết kế IAM
+## 20. Applying to IAM Design
 
-Delegated access cần được thiết kế như một quan hệ quyền có nguồn gốc, phạm vi và vòng đời. Trước khi triển khai, hãy xác định rõ loại authority được phép tạo grant, những giới hạn phải giữ qua mỗi cấp và hành vi khi nguồn cấp thay đổi.
+Delegated access must be designed as a permission relationship with origin, scope, and lifecycle. Before implementing, clearly define which authority types may create grants, which bounds must hold across every level, and how behavior changes when the granting source changes.
 
-Khi grant được sử dụng, hệ thống phải kiểm tra người thực hiện, tài nguyên, hành động, thời gian và chuỗi phụ thuộc theo ngữ nghĩa đã chọn. Sự tồn tại của bản ghi, ID grant hoặc token có chữ ký chưa tự thay thế quá trình kiểm tra đó.
+When a grant is used, the system must check executing actor, resource, action, time, and dependency chain under the chosen semantics. Record existence, a grant ID, or a signed token does not replace that verification process.
 
-PEP phải bảo vệ đường thực thi thực tế, từ API tương tác đến workload và job nền. Audit cần giữ được nguồn quyền đã dùng; cache và cơ chế thu hồi phải đáp ứng thời gian hiệu lực mà sản phẩm cam kết.
+The PEP must protect real execution paths, from interactive APIs to workloads and background jobs. Audits must preserve the permission source used; caches and revocation mechanisms must meet the effective time committed by the product.
 
-## Tài liệu tham khảo
+## References
 
-- [RFC 8693 — OAuth 2.0 Token Exchange](https://www.rfc-editor.org/rfc/rfc8693.html): tham chiếu delegation, impersonation, actor và giới hạn về liên kết vòng đời token.
-- [RFC 9700 — Best Current Practice for OAuth 2.0 Security, mục 2.3](https://www.rfc-editor.org/rfc/rfc9700.html#section-2.3): giới hạn đặc quyền và audience của access token.
-
+- [RFC 8693 — OAuth 2.0 Token Exchange](https://www.rfc-editor.org/rfc/rfc8693.html): references delegation, impersonation, actor, and limits on token lifecycle coupling.
+- [RFC 9700 — Best Current Practice for OAuth 2.0 Security, Section 2.3](https://www.rfc-editor.org/rfc/rfc9700.html#section-2.3): limiting access token privileges and audience.

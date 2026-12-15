@@ -1,307 +1,307 @@
-# Tài sản của bên thứ ba
+# Third-Party Assets
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and Scope
 
-Trong chương **Phân loại tài sản**, tài sản của bên thứ ba cần được nhìn nhận theo mối liên hệ với hệ thống đang thiết kế: hệ thống sử dụng tài sản nào, giao dữ liệu hoặc quyền gì cho tài sản đó và chịu hậu quả gì khi tài sản bị xâm phạm. Việc tài sản nằm ngoài quyền sở hữu hoặc hạ tầng của tổ chức không làm mất đi rủi ro đối với tổ chức.
+In the **Asset Classification** chapter, third-party assets must be viewed through their relationship to the system under design: which assets the system uses, which data or permissions it hands over to those assets, and what consequences it suffers if those assets are compromised. Sitting outside organizational ownership or infrastructure does not eliminate risk to the organization.
 
-Bài học này hướng dẫn chuyển thông tin về tài sản bên ngoài thành **yêu cầu bảo mật cụ thể, đo được và có thể kiểm chứng**. Sau bài học, người học có thể:
+This lesson guides translating information about external assets into **concrete, measurable, and verifiable security requirements**. After this lesson, learners can:
 
-- Nhận diện tài sản, chủ thể sở hữu, nơi lưu giữ và bên có khả năng kiểm soát tài sản.
-- Phân loại tài sản theo tính bí mật, toàn vẹn, sẵn sàng và phạm vi tác động khi xảy ra sự cố.
-- Xác định ranh giới tin cậy, trách nhiệm và bằng chứng cần thu thập.
-- Đặc tả yêu cầu về xác thực, phân quyền, dữ liệu, logging, phục hồi và kết thúc sử dụng dịch vụ.
-- Liên kết từng yêu cầu với rủi ro, quyết định kiến trúc và tiêu chí kiểm thử trong vòng đời phát triển.
+- Identify assets, owning principals, custody locations, and parties able to control the asset.
+- Classify assets by confidentiality, integrity, availability, and blast radius when incidents occur.
+- Define trust boundaries, responsibilities, and evidence to collect.
+- Specify requirements for authentication, authorization, data, logging, recovery, and service offboarding.
+- Link each requirement to risks, architectural decisions, and test criteria across the development lifecycle.
 
-Các con số trong bài là **giả định cho ví dụ học tập**, cần được điều chỉnh theo dữ liệu, mô hình đe dọa và năng lực vận hành thực tế. Chúng không phải ngưỡng bảo mật áp dụng chung cho mọi nhà cung cấp.
+Figures in this lesson are **assumptions for learning examples** and must be tuned to real data, threat models, and operational capacity. They are not universal security thresholds applicable to every vendor.
 
-## 2. Hiểu đúng tài sản của bên thứ ba
+## 2. Properly Understanding Third-Party Assets
 
-### 2.1. Xác định phạm vi theo quan hệ phụ thuộc
+### 2.1. Defining Scope by Dependency Relationships
 
-Trong bài này, bên thứ ba là tổ chức hoặc cá nhân bên ngoài phạm vi quản trị nội bộ, cung cấp tài sản, dịch vụ hoặc khả năng truy cập mà hệ thống phụ thuộc vào. Ví dụ gồm nhà cung cấp đám mây, nền tảng gửi thông báo, đơn vị vận hành thuê ngoài và nhà phát hành thư viện phần mềm.
+In this lesson, a third party is an organization or individual outside internal governance boundaries providing assets, services, or access capabilities on which the system depends. Examples include cloud providers, notification platforms, outsourced operators, and software library publishers.
 
-**Tài sản của bên thứ ba** có thể là dữ liệu, phần mềm, hạ tầng, dịch vụ hoặc danh tính do bên ngoài sở hữu hay quản lý nhưng tham gia vào hoạt động của hệ thống. Cần phân biệt với **tài sản của tổ chức do bên thứ ba xử lý**. Hai nhóm này có thể xuất hiện trong cùng một tích hợp nhưng có quyền sở hữu và yêu cầu kiểm soát khác nhau.
+**Third-party assets** can be data, software, infrastructure, services, or identities owned or managed externally that participate in system operations. Distinguish them from **organizational assets processed by a third party**. Both groups can appear in the same integration while carrying different ownership and control requirements.
 
-| Tình huống | Tài sản bên ngoài | Tài sản của tổ chức liên quan | Câu hỏi bảo mật chính |
+| Scenario | External Assets | Related Organizational Assets | Core Security Question |
 |---|---|---|---|
-| Gửi thông báo giao dịch qua dịch vụ bên ngoài | API gửi thông báo, hạ tầng xử lý, tài khoản hỗ trợ của nhà cung cấp | Địa chỉ nhận, nội dung thông báo, khóa tích hợp | Bên ngoài thấy dữ liệu gì và ai được quyền gửi? |
-| Đăng nhập qua dịch vụ nhận dạng | Điểm cấp token, khóa công khai, dịch vụ xác thực | Ánh xạ người dùng, phiên ứng dụng, chính sách cấp quyền | Tin cậy danh tính nào và ứng dụng tự quyết định quyền ra sao? |
-| Cài thư viện từ kho gói | Mã thư viện, gói phát hành, tài khoản nhà phát hành | Mã ứng dụng, môi trường build, sản phẩm triển khai | Gói nào được phép chạy và có khả năng tiếp cận bí mật nào? |
-| Thuê vận hành cơ sở dữ liệu | Dịch vụ quản trị, công cụ hỗ trợ, tài khoản kỹ thuật | Cơ sở dữ liệu, bản sao lưu, khóa mã hóa | Ai có quyền đọc, sửa và phục hồi dữ liệu? |
-| Nhận bảng giá từ một đối tác | Tệp dữ liệu hoặc API bảng giá | Quy tắc tính tiền, đơn hàng, báo cáo | Làm sao phát hiện dữ liệu sai hoặc quá cũ? |
+| Sending transaction notifications via external service | Notification API, processing infrastructure, vendor support accounts | Recipient addresses, message contents, integration keys | What data does the external party see and who is permitted to send? |
+| Signing in via identity service | Token-issuing endpoint, public keys, auth service | User mapping, app sessions, permission policies | Which identities are trusted and how does the app decide permissions itself? |
+| Installing library from package registry | Library code, release package, publisher account | App code, build environment, deployment artifacts | Which packages may run and what secrets can they reach? |
+| Outsourcing database operations | Admin service, support tools, technical accounts | Database, backups, encryption keys | Who can read, edit, and restore data? |
+| Receiving price lists from a partner | Price list data file or API | Pricing rules, orders, reports | How are wrong or stale data detected? |
 
-Tên nhà cung cấp là thông tin về **chủ thể**; API, tài khoản, kho lưu trữ, tập dữ liệu hoặc gói phần mềm mới là các đối tượng cần lập hồ sơ tài sản. Chỉ ghi một dòng “nhà cung cấp A” thường không đủ để xác định quyền, dữ liệu và yêu cầu kiểm thử.
+A vendor name is information about a **principal**; APIs, accounts, stores, datasets, or software packages are the objects requiring asset profiles. Recording a single line "Vendor A" is usually insufficient to determine permissions, data, and test requirements.
 
-### 2.2. Tách quyền sở hữu khỏi khả năng kiểm soát
+### 2.2. Separating Ownership from Control Capability
 
-Với mỗi tài sản, cần xác định riêng:
+For each asset, identify separately:
 
-- **Chủ sở hữu tài sản:** bên có quyền sở hữu đối với tài sản đang xét.
-- **Bên lưu giữ hoặc xử lý:** bên đang lưu trữ, truyền tải, vận hành hoặc biến đổi tài sản.
-- **Đầu mối chịu trách nhiệm nội bộ:** người hoặc nhóm chấp nhận rủi ro, phê duyệt cách sử dụng và theo dõi yêu cầu bảo mật.
-- **Bên thực thi kiểm soát:** bên có khả năng cấu hình quyền, thu hồi khóa, giữ log, khôi phục hoặc xóa tài sản.
+- **Asset owner:** party holding ownership rights over the asset in question.
+- **Storing or processing party:** party storing, transmitting, operating, or transforming the asset.
+- **Internal accountable point of contact:** person or team accepting risk, approving usage, and tracking security requirements.
+- **Control-enforcing party:** party capable of configuring permissions, revoking keys, retaining logs, restoring, or deleting assets.
 
-Ví dụ, doanh nghiệp sở hữu nội dung thông báo; nhà cung cấp lưu một bản sao để xử lý; nhóm sản phẩm chịu trách nhiệm về mục đích sử dụng; nhóm nền tảng quản lý khóa API; nhà cung cấp thực hiện xóa bản sao trong hệ thống của họ. Một nhãn “thuộc nhà cung cấp” không thể thay cho các phân định này.
+For example, the enterprise owns notification contents; the vendor stores a copy for processing; the product team owns usage purpose; the platform team manages API keys; the vendor executes deleting copies inside their system. A label "belongs to vendor" cannot replace these distinctions.
 
-### 2.3. Nhận diện phụ thuộc gián tiếp
+### 2.3. Identifying Indirect Dependencies
 
-Nhà cung cấp có thể tiếp tục sử dụng nền tảng đám mây, dịch vụ hỗ trợ hoặc nhà thầu khác. Phụ thuộc trực tiếp và gián tiếp có thể tạo thêm nơi lưu dữ liệu, tài khoản truy cập và điểm gây gián đoạn.
+Vendors may further rely on cloud platforms, support services, or subcontractors. Direct and indirect dependencies can create additional data storage locations, access accounts, and outage points.
 
-Không phải lúc nào nhóm phát triển cũng có thể kiểm kê toàn bộ chuỗi phụ thuộc. Tuy nhiên, với các phụ thuộc có ảnh hưởng đáng kể, cần biết ít nhất: chức năng được chuyển tiếp, nhóm dữ liệu được tiếp cận, thay đổi nào phải thông báo và bên nào cung cấp bằng chứng kiểm soát. Chỗ chưa biết phải được ghi thành khoảng trống cần giải quyết, thay vì mặc định rằng không có rủi ro.
+Development teams cannot always inventory the entire dependency chain. However, for dependencies with material impact, know at least: which functions are delegated, which data categories are reachable, which changes require notification, and who provides control evidence. Unknowns must be recorded as gaps to resolve rather than assuming zero risk.
 
-## 3. Lập hồ sơ và phân loại tài sản
+## 3. Profiling and Classifying Assets
 
-### 3.1. Hồ sơ tối thiểu phục vụ đặc tả yêu cầu
+### 3.1. Minimum Profile for Requirements Specification
 
-Một hồ sơ tài sản cần đủ chi tiết để trả lời câu hỏi “yêu cầu này bảo vệ đối tượng nào, ở đâu, do ai thực hiện?”. Các trường sau là một mẫu thực hành:
+An asset profile must be detailed enough to answer "which object does this requirement protect, where, and enforced by whom?". The following fields are a practical template:
 
-| Nhóm thông tin | Nội dung cần ghi |
+| Information Group | Content to Record |
 |---|---|
-| Định danh | Mã tài sản, tên, loại tài sản, môi trường sử dụng, dịch vụ hoặc sản phẩm phụ thuộc |
-| Chủ thể | Nhà cung cấp trực tiếp, bên xử lý tiếp theo đã biết, đầu mối chịu trách nhiệm nội bộ |
-| Dữ liệu | Các trường dữ liệu gửi đi, nhận về, lưu tạm, ghi log và đưa vào bản sao lưu |
-| Truy cập | Danh tính máy, tài khoản hỗ trợ, phạm vi quyền, cơ chế xác thực và điểm quản lý bí mật |
-| Luồng và vị trí | Nguồn, đích, giao thức, nơi xử lý đã xác nhận và ranh giới tin cậy |
-| Tầm quan trọng | Mức bí mật, toàn vẹn, sẵn sàng; chức năng bị ảnh hưởng; phạm vi người dùng chịu tác động |
-| Vòng đời | Tạo lập, sử dụng, thay đổi, lưu giữ, xuất dữ liệu, thu hồi quyền và kết thúc sử dụng |
-| Kiểm chứng | Kiểm soát hiện có, bằng chứng, ngày xác nhận, hạn chế và rủi ro còn lại |
+| Identification | Asset ID, name, asset type, environment used, dependent services or products |
+| Principals | Direct vendor, known sub-processors, internal accountable contact |
+| Data | Fields sent out, received back, cached, logged, and backed up |
+| Access | Machine identities, support accounts, permission scopes, auth mechanisms, and secret management points |
+| Flows and locations | Sources, destinations, protocols, confirmed processing locations, and trust boundaries |
+| Criticality | Confidentiality, integrity, availability levels; affected functions; impacted user scope |
+| Lifecycle | Creation, use, change, retention, data export, permission revocation, and offboarding |
+| Verification | Existing controls, evidence, confirmation date, limits, and residual risks |
 
-Không ghi giá trị bí mật thật vào hồ sơ. Với khóa API, chỉ ghi mã tham chiếu tới nơi quản lý bí mật, chủ thể được sử dụng và phạm vi quyền.
+Do not record real secret values in profiles. For API keys, record only reference IDs to secret management locations, consuming subjects, and permission scopes.
 
-### 3.2. Đánh giá theo ba thuộc tính và phạm vi tác động
+### 3.2. Assessing Across Three Attributes and Blast Radius
 
-Phân loại cần dựa trên cách tài sản được sử dụng trong hệ thống, không chỉ dựa trên mức độ nổi tiếng hay chứng nhận của nhà cung cấp.
+Classification must rest on how the asset is used within the system, not merely vendor reputation or certifications.
 
-- **Bí mật:** nếu dữ liệu hoặc quyền truy cập bị lộ, ai bị ảnh hưởng và thông tin nào bị tiết lộ?
-- **Toàn vẹn:** nếu tài sản bị sửa sai hoặc giả mạo, quyết định nghiệp vụ nào có thể bị thay đổi?
-- **Sẵn sàng:** nếu tài sản không truy cập được hoặc trả kết quả chậm, chức năng nào ngừng hoạt động và trong bao lâu?
-- **Phạm vi tác động:** một lỗi chỉ ảnh hưởng một giao dịch, một khách hàng hay nhiều hệ thống và toàn bộ môi trường sản xuất?
+- **Confidentiality:** if data or access rights leak, who is affected and what information is disclosed?
+- **Integrity:** if the asset is altered or spoofed, which business decisions can change?
+- **Availability:** if the asset is unreachable or returns slowly, which functions stop and for how long?
+- **Blast radius:** does one failure affect one transaction, one customer, or multiple systems and all of production?
 
-Một tập dữ liệu công khai có thể có yêu cầu bí mật thấp nhưng yêu cầu toàn vẹn cao nếu được dùng để tính tiền. Một thư viện không lưu dữ liệu khách hàng vẫn có thể có mức tác động cao nếu mã của nó chạy trong tiến trình có quyền truy cập cơ sở dữ liệu.
+A public dataset may carry low confidentiality needs yet high integrity needs if used for billing. A library storing no customer data can still carry high impact if its code runs inside a process with database access.
 
-Cũng cần đánh giá dữ liệu suy ra: địa chỉ nhận, thời điểm gửi, mã tương quan và tần suất giao dịch có thể tiết lộ hoạt động của người dùng dù nội dung thông báo đã được rút gọn.
+Also assess inferred data: recipient addresses, send timestamps, correlation IDs, and transaction frequency can reveal user activity even if message bodies are trimmed.
 
-### 3.3. Ví dụ phân loại một tích hợp gửi thông báo
+### 3.3. Example Classification of a Notification Integration
 
-Giả sử hệ thống đặt hàng dùng nhà cung cấp **NotifyHub** để gửi email xác nhận. Đây là tên giả định xuyên suốt bài. Quyết định nghiệp vụ của ví dụ là: lỗi gửi email không được làm mất hoặc hủy đơn hàng đã xác nhận.
+Suppose an ordering system uses provider **NotifyHub** to send confirmation emails. This is a hypothetical name used throughout the lesson. The example's business decision is: email-sending failures must not lose or cancel confirmed orders.
 
-| Mã | Tài sản cần quản lý | Đánh giá theo ngữ cảnh | Hệ quả đối với yêu cầu |
+| ID | Managed Asset | Context Assessment | Requirement Implications |
 |---|---|---|---|
-| AS-01 | API gửi email và tài khoản tích hợp NotifyHub | Toàn vẹn cao vì có thể phát tán nội dung giả; sẵn sàng quan trọng với thông báo | Hạn chế quyền gửi, kiểm soát đích kết nối, quản lý hàng đợi khi dịch vụ lỗi |
-| AS-02 | Địa chỉ nhận và nội dung email do tổ chức chuyển đi | Cần bảo vệ bí mật; phạm vi ảnh hưởng tăng theo số bản ghi được lưu | Giảm trường dữ liệu, giới hạn lưu giữ, kiểm soát truy cập và xóa dữ liệu |
-| AS-03 | Danh tính máy và khóa API do tổ chức sử dụng | Bí mật cao; lộ khóa có thể cho phép gửi giả hoặc tiêu thụ hạn mức | Lưu trong kho bí mật, tách môi trường, giới hạn phạm vi và có quy trình thu hồi |
-| AS-04 | Sự kiện trạng thái gửi do nhà cung cấp trả về | Toàn vẹn cao nếu được dùng để cập nhật trạng thái | Xác thực nguồn, chống phát lại và kiểm tra quan hệ với thông báo đã gửi |
-| AS-05 | Bản sao nội dung và log tại nhà cung cấp | Mức nhạy cảm phụ thuộc dữ liệu thực tế được lưu | Xác định truy cập hỗ trợ, thời hạn lưu, cách xuất log và bằng chứng xóa |
+| AS-01 | NotifyHub email-sending API and integration account | High integrity since forged content can spread; availability important for notifications | Restrict send rights, verify target endpoints, manage queues when service errors |
+| AS-02 | Recipient addresses and email content sent by organization | Requires confidentiality protection; impact grows with stored record count | Minimize fields, limit retention, control access, and delete data |
+| AS-03 | Machine identities and API keys used by organization | High confidentiality; key leak enables forged sends or quota exhaustion | Store in secret vault, separate environments, scope limits, and revocation workflow |
+| AS-04 | Delivery-status events returned by provider | High integrity if used to update states | Authenticate origin, prevent replay, and verify link to sent messages |
+| AS-05 | Content copies and logs at provider | Sensitivity depends on actual stored data | Define support access, retention, log export, and deletion evidence |
 
-Mức phân loại phải đi kèm lý do. Nếu “cao” chỉ là một nhãn mà không dẫn đến yêu cầu hoặc quyết định kiến trúc nào, hồ sơ chưa giúp được việc thiết kế bảo mật.
+Classification levels must accompany rationale. If "high" is just a label leading to no requirements or architectural decisions, the profile is not yet aiding security design.
 
-## 4. Ranh giới tin cậy và trách nhiệm chung
+## 4. Trust Boundaries and Shared Responsibility
 
-### 4.1. Vẽ luồng dữ liệu trước khi viết yêu cầu
+### 4.1. Draw Data Flows Before Writing Requirements
 
-Với ví dụ NotifyHub, luồng chính có thể được mô tả như sau:
+For the NotifyHub example, the primary flow can be described as:
 
 ```text
-[Dịch vụ đơn hàng] -> [Hàng đợi nội bộ] -> [Bộ gửi thông báo]
-                                               |
-                                      Ranh giới ra ngoài
-                                               v
-                                      [API NotifyHub]
-                                               |
-                                       [Hộp thư người nhận]
+[Order service] -> [Internal queue] -> [Notification sender]
+                                              |
+                                      Outbound boundary
+                                              v
+                                       [NotifyHub API]
+                                              |
+                                     [Recipient inbox]
 
-[NotifyHub] -> Ranh giới vào ứng dụng -> [Điểm nhận webhook]
-                                            |
-                                   [Trạng thái thông báo]
+[NotifyHub] -> Inbound app boundary -> [Webhook receiver]
+                                              |
+                                   [Notification status]
 ```
 
-Webhook là yêu cầu HTTP do bên ngoài chủ động gửi tới điểm nhận của ứng dụng. Luồng đi ra có xác thực không làm cho luồng webhook đi vào tự động đáng tin cậy. Mỗi chiều cần có giả định và kiểm soát riêng.
+Webhooks are HTTP requests actively sent by an external party to the application's receiving endpoint. Having authenticated outbound flows does not make inbound webhook flows automatically trustworthy. Each direction needs separate assumptions and controls.
 
-Ngoài luồng dữ liệu chính, cần xem xét đường quản trị: bảng điều khiển của nhà cung cấp, tài khoản hỗ trợ, thao tác đổi khóa và nơi tải log. Đường quản trị thường có quyền lớn hơn đường xử lý giao dịch thông thường.
+Beyond primary data flows, examine administrative paths: vendor dashboards, support accounts, key-rotation actions, and log download portals. Administrative paths usually carry broader permissions than routine transaction processing paths.
 
-### 4.2. Phân định ai làm, ai kiểm chứng
+### 4.2. Defining Who Acts and Who Verifies
 
-| Hoạt động | Trách nhiệm của tổ chức sử dụng | Trách nhiệm cần xác nhận với nhà cung cấp |
+| Activity | Consuming Organization Responsibilities | Responsibilities to Confirm with Vendor |
 |---|---|---|
-| Chọn dữ liệu gửi | Quyết định trường dữ liệu và mục đích; loại bỏ dữ liệu không cần thiết | Xác nhận dữ liệu được tiếp nhận, xử lý, ghi log và chuyển tiếp |
-| Quản lý danh tính | Cấp quyền cho ứng dụng và nhân sự của mình; thu hồi khi thay đổi vai trò | Cơ chế phân quyền nền tảng, truy cập hỗ trợ và truy vết thao tác |
-| Bảo vệ tích hợp | Kiểm tra kết nối, bảo vệ bí mật, giới hạn quyền và xác thực webhook | Cung cấp cơ chế xác thực, quản lý khóa và giao thức tích hợp phù hợp |
-| Xử lý sự cố | Phát hiện ảnh hưởng trong hệ thống, cô lập tích hợp và vận hành phương án dự phòng | Cung cấp đầu mối sự cố, thông tin ảnh hưởng và bằng chứng trong phạm vi của họ |
-| Phục hồi | Khôi phục trạng thái nghiệp vụ, hàng đợi và dữ liệu do tổ chức quản lý | Khôi phục dịch vụ, dữ liệu và bản sao lưu thuộc phần họ vận hành |
-| Kết thúc sử dụng | Ngắt luồng dữ liệu, thu hồi quyền, kiểm tra dữ liệu đã xuất | Xuất và xóa dữ liệu theo phạm vi cùng lịch lưu giữ đã thống nhất |
+| Choosing sent data | Decide data fields and purpose; strip unnecessary data | Confirm data ingested, processed, logged, and forwarded |
+| Identity management | Provision permissions for own apps and staff; revoke on role change | Platform authorization mechanisms, support access, and action trails |
+| Securing integration | Verify connections, protect secrets, restrict permissions, authenticate webhooks | Provide suitable auth mechanisms, key management, and integration protocols |
+| Incident handling | Detect impact in own systems, isolate integration, run fallback plans | Provide incident contact, impact info, and evidence within their scope |
+| Recovery | Restore business states, queues, and org-managed data | Restore services, data, and backups within their operated scope |
+| Offboarding | Cut data flows, revoke permissions, verify exported data | Export and delete data per agreed scope and retention schedule |
 
-Không có một mô hình trách nhiệm chung duy nhất áp dụng cho mọi dịch vụ. Nếu nhà cung cấp chỉ nêu “có mã hóa” nhưng không xác định dữ liệu nào, tại giai đoạn nào và ai quản lý khóa, thông tin đó chưa đủ để viết tiêu chí chấp nhận.
+No single shared-responsibility model fits every service. If a vendor states only "encrypted" without specifying which data, at which stages, and who manages keys, that info is insufficient to write acceptance criteria.
 
-## 5. Từ tài sản và đe dọa đến yêu cầu kiểm chứng được
+## 5. From Assets and Threats to Verifiable Requirements
 
-### 5.1. Chuỗi truy vết
+### 5.1. Traceability Chain
 
-Một yêu cầu hữu ích có thể truy ngược theo chuỗi:
-
-```text
-Tài sản -> Mục tiêu bảo vệ -> Kịch bản đe dọa -> Rủi ro
-        -> Yêu cầu bảo mật -> Cơ chế kiến trúc -> Kiểm thử và bằng chứng
-```
-
-Ví dụ:
+A useful requirement traces backward along:
 
 ```text
-AS-04: Sự kiện trạng thái gửi
-Mục tiêu: Chỉ cập nhật trạng thái từ sự kiện hợp lệ, đúng thông báo.
-Đe dọa: Kẻ tấn công gửi webhook giả hoặc phát lại sự kiện cũ.
-Rủi ro: Ứng dụng ghi nhận sai kết quả gửi, gây sai lệch đối soát.
-Yêu cầu: Xác thực chữ ký, kiểm tra thời gian, chống xử lý lặp và ràng buộc sự kiện.
-Kiến trúc: Bộ kiểm tra webhook trước tầng ghi trạng thái, có kho mã sự kiện.
-Kiểm thử: Chữ ký sai, dữ liệu bị sửa, sự kiện quá hạn, lặp và sai tài khoản.
+Asset -> Protection goal -> Threat scenario -> Risk
+      -> Security requirement -> Architectural mechanism -> Tests and evidence
 ```
 
-### 5.2. Cấu trúc một yêu cầu
+Example:
 
-Mỗi yêu cầu nên nêu rõ:
+```text
+AS-04: Delivery-status events
+Goal: Update status only from valid events matching the right message.
+Threat: Attacker sends forged webhooks or replays old events.
+Risk: Application records wrong delivery outcomes, causing reconciliation errors.
+Requirement: Verify signature, check timestamp, prevent duplicate processing, and bind event.
+Architecture: Webhook verifier before state-writing layer, backed by event ID store.
+Testing: Invalid signature, altered payload, expired timestamp, replay, and wrong account.
+```
 
-1. **Đối tượng và điều kiện:** áp dụng cho tài sản, luồng hoặc môi trường nào.
-2. **Hành vi bắt buộc:** hệ thống hoặc nhà cung cấp phải thực hiện điều gì.
-3. **Chỉ số hoặc giới hạn:** thời gian, phạm vi quyền, tập dữ liệu hay điều kiện từ chối.
-4. **Trách nhiệm:** ai triển khai, ai vận hành và ai cung cấp bằng chứng.
-5. **Tiêu chí chấp nhận:** kiểm thử thế nào và kết quả quan sát được là gì.
+### 5.2. Structure of a Requirement
 
-Ví dụ yêu cầu “nhà cung cấp phải an toàn” không có đối tượng kiểm thử. Có thể cụ thể hóa thành: “Mọi tài khoản nhân sự truy cập bảng điều khiển sản xuất phải sử dụng xác thực đa yếu tố; nhóm vận hành xuất danh sách tài khoản và cấu hình xác thực để kiểm tra trước khi đưa tích hợp vào sử dụng, sau đó kiểm tra lại theo lịch đã thống nhất”.
+Each requirement should state clearly:
 
-Các yêu cầu kiểm soát ứng dụng cần được đưa vào thiết kế và kiểm thử. Các yêu cầu về hành vi nội bộ của nhà cung cấp cần được xác nhận bằng cấu hình có thể quan sát, điều khoản dịch vụ, báo cáo phù hợp hoặc bằng chứng do nhà cung cấp cung cấp. Không tự coi điều khoản đã ký là bằng chứng kiểm soát đang hoạt động.
+1. **Object and condition:** which asset, flow, or environment it applies to.
+2. **Mandatory behavior:** what the system or vendor must perform.
+3. **Metric or limit:** time, permission scope, dataset, or rejection conditions.
+4. **Accountability:** who implements, who operates, and who provides evidence.
+5. **Acceptance criteria:** how to test and what observable results pass.
 
-## 6. Đặc tả các nhóm yêu cầu cốt lõi
+For example, "the vendor must be secure" has no testable target. It can be made concrete: "All staff accounts accessing the production dashboard must use multi-factor authentication; operations exports account lists and auth configurations for inspection before launching the integration, then re-checks on the agreed schedule."
 
-### 6.1. Xác thực và quản lý bí mật
+Application-control requirements belong in design and testing. Requirements on vendor internal behavior must be verified via observable configurations, service terms, appropriate reports, or vendor-supplied evidence. Never treat signed contract terms as proof that controls are actively operating.
 
-Các danh tính cần được tách theo ứng dụng và môi trường. Một khóa dùng chung cho thử nghiệm và sản xuất làm tăng phạm vi tác động khi môi trường thử nghiệm bị lộ.
+## 6. Specifying Core Requirement Groups
 
-Trong ví dụ NotifyHub, có thể đặt yêu cầu:
+### 6.1. Authentication and Secret Management
 
-- **REQ-AUTH-01:** Bộ gửi thông báo sản xuất chỉ lấy khóa tích hợp từ kho bí mật qua danh tính chạy dịch vụ được cấp quyền đọc đúng khóa đó. Khóa không được ghi trong mã nguồn, URL, log hoặc phản hồi lỗi. Kiểm chứng bằng cấu hình cấp quyền và một lượt thử gửi có kiểm tra log.
-- **REQ-AUTH-02:** Khóa cũ phải bị vô hiệu hóa tại nhà cung cấp trong vòng 15 phút kể từ khi đầu mối ứng cứu xác nhận khóa bị lộ. Sau thu hồi, một yêu cầu mới dùng khóa cũ phải bị từ chối. Thử diễn tập bằng khóa dành riêng cho kiểm thử, có đo thời gian và lưu kết quả.
-- **REQ-AUTH-03:** Tài khoản nhân sự có quyền quản trị tích hợp sản xuất phải dùng xác thực đa yếu tố và có thể truy về từng người. Việc cấp, đổi và thu hồi quyền phải để lại dấu vết kiểm tra.
+Identities must be separated per application and environment. One key shared between testing and production widens blast radius if the test environment is compromised.
 
-Thu hồi khóa không chứng minh rằng các yêu cầu đã được chấp nhận trước đó đã bị hủy. Cần xác định riêng cách xử lý công việc đang chờ, phiên đang tồn tại và tác vụ mà nhà cung cấp đã bắt đầu thực hiện.
+In the NotifyHub example, set requirements:
 
-### 6.2. Phân quyền và giới hạn phạm vi
+- **REQ-AUTH-01:** The production notification sender retrieves integration keys solely from the secret store via a service runtime identity granted read access to that exact key. Keys must not appear in source code, URLs, logs, or error responses. Verify via permission config checks and a test send inspecting logs.
+- **REQ-AUTH-02:** Old keys must be disabled at the provider within 15 minutes of the incident lead confirming key compromise. After revocation, a new request using the old key must be rejected. Drill using a dedicated test key, measuring time and recording results.
+- **REQ-AUTH-03:** Staff accounts with production integration admin rights must use MFA and attribute to individuals. Permission grants, edits, and revocations must leave an audit trail.
 
-Quyền được cấp phải tương xứng với chức năng tích hợp. Với dịch vụ gửi thông báo, cần xem xét quyền gửi, đọc nội dung, xuất danh sách người nhận, quản trị khóa và thay đổi cấu hình.
+Revoking a key does not prove previously accepted requests were canceled. Define separately how queued jobs, active sessions, and tasks the provider already started executing are handled.
 
-**REQ-AUTHZ-01:** Danh tính gửi thông báo sản xuất chỉ được gửi bằng miền gửi đã phê duyệt, không có quyền quản lý người dùng hoặc tạo khóa mới. Tiêu chí chấp nhận gồm gửi thành công với miền hợp lệ, bị từ chối khi dùng miền ngoài phạm vi và không thực hiện được thao tác quản trị.
+### 6.2. Authorization and Scope Limits
 
-Nếu nhà cung cấp không hỗ trợ quyền chi tiết như yêu cầu, phải ghi rõ khoảng thiếu. Có thể đánh giá một tài khoản tách biệt, giới hạn luồng ra hoặc lựa chọn tích hợp khác. Chỉ ghi “đã áp dụng quyền tối thiểu” khi tập quyền thực tế đã được kiểm tra.
+Granted permissions must match integration functionality. For a notification service, inspect permissions to send, read contents, export recipient lists, manage keys, and alter configs.
 
-Với truy cập hỗ trợ của nhà cung cấp vào tài sản do tổ chức quản lý, yêu cầu cần nêu tài nguyên, mục đích, thời hạn quyền, người phê duyệt và bằng chứng thao tác. Quyền hỗ trợ thường trực trên toàn bộ môi trường phải được đánh giá như một rủi ro riêng.
+**REQ-AUTHZ-01:** The production notification-sending identity may send only using approved sending domains and has no permission to manage users or create new keys. Acceptance criteria cover succeeding with valid domains, rejection when using out-of-scope domains, and inability to perform admin actions.
 
-### 6.3. Dữ liệu và giới hạn sử dụng
+If the provider lacks fine-grained permissions as required, document the gap explicitly. Evaluate a separate account, outbound flow restrictions, or alternative integrations. Record "least privilege applied" only after actual effective permissions are verified.
 
-Mã hóa bảo vệ một số tình huống truy cập trái phép nhưng không thay thế quyết định về việc bên ngoài có cần nhận dữ liệu hay không. Dịch vụ xử lý nội dung thường phải tiếp cận nội dung rõ tại một giai đoạn nào đó.
+For vendor support access into organization-managed assets, requirements must state resources, purpose, permission duration, approver, and action evidence. Standing support rights across entire environments must be evaluated as a distinct risk.
 
-**REQ-DATA-01:** Luồng gửi email xác nhận chỉ chuyển địa chỉ nhận, mã thông báo, ngôn ngữ, mã mẫu và tham số nội dung đã được liệt kê trong hợp đồng dữ liệu. Không gửi thông tin thanh toán hoặc bản ghi khách hàng đầy đủ. Kiểm chứng bằng kiểm thử hợp đồng với dữ liệu giả và kiểm tra payload tại điểm tích hợp.
+### 6.3. Data and Usage Limits
 
-**REQ-DATA-02:** Kết nối tới API phải dùng HTTPS, xác thực chứng chỉ và tên máy chủ theo chính sách của ứng dụng. Kết nối có chứng chỉ không được tin cậy hoặc sai tên phải thất bại và không chuyển sang kết nối không mã hóa.
+Encryption protects against certain unauthorized access scenarios yet does not replace deciding whether the external party needs the data at all. Services processing content usually must access plaintext at some stage.
 
-**REQ-DATA-03:** Nhà cung cấp phải xác nhận rõ nơi xử lý, phạm vi truy cập, mục đích sử dụng và các bên tiếp nhận tiếp theo đối với dữ liệu gửi. Những thay đổi làm vượt phạm vi đã phê duyệt phải được đánh giá trước khi cho phép chuyển dữ liệu theo phạm vi mới.
+**REQ-DATA-01:** Confirmation email sending flows transmit only recipient address, notification ID, language, template ID, and content parameters listed in the data contract. Never send payment info or full customer records. Verify via contract tests with synthetic data and payload checks at the integration boundary.
 
-Với lưu giữ, cần tách dữ liệu đang hoạt động, log, bản sao lưu và dữ liệu tại bên xử lý tiếp theo. Ví dụ, có thể yêu cầu xóa nội dung email khỏi kho hoạt động trong 7 ngày sau khi kết thúc xử lý và loại khỏi chu kỳ bản sao lưu trong tối đa 35 ngày. Hai mốc phải có bằng chứng riêng; xác nhận xóa trên giao diện không chứng minh mọi bản sao đã bị xóa.
+**REQ-DATA-02:** API connections must use HTTPS, verifying certificates and hostnames per application policy. Connections with untrusted certificates or hostname mismatches must fail without falling back to unencrypted connections.
 
-Nếu chỉ có thể kiểm chứng thông qua xác nhận của nhà cung cấp, hồ sơ phải ghi rõ giới hạn bằng chứng. Trước khi tiếp nhận dữ liệu nhạy cảm, cần xử lý khoảng thiếu bằng lựa chọn dữ liệu, kiến trúc hoặc quyết định chấp nhận rủi ro có trách nhiệm.
+**REQ-DATA-03:** The vendor must clearly confirm processing locations, access scopes, usage purposes, and sub-processors for transmitted data. Changes exceeding approved scope must be assessed before permitting data transfers under the new scope.
 
-### 6.4. Toàn vẹn dữ liệu nhận về
+For retention, separate active data, logs, backups, and data at sub-processors. For example, require deleting email content from active stores within 7 days after processing completes and purging from backup cycles within at most 35 days. Both milestones need separate evidence; UI deletion confirmation does not prove every copy was removed.
 
-Dữ liệu từ bên thứ ba vẫn là đầu vào cần kiểm tra. Kết nối mã hóa không chứng minh dữ liệu đúng về nghiệp vụ hoặc chưa bị phát lại.
+If verification relies solely on vendor attestations, the profile must note the evidence limitation. Before ingesting sensitive data, address gaps via data minimization, architecture, or accountable risk-acceptance decisions.
 
-**REQ-INT-01:** Điểm nhận webhook chỉ xử lý sự kiện có chữ ký hợp lệ theo giao thức đã thống nhất, dấu thời gian nằm trong khoảng lệch cho phép 5 phút và mã sự kiện chưa được xử lý. Khi giao thức ký trên nội dung thô, việc xác minh phải dùng đúng chuỗi byte nhận được trước khi biến đổi nội dung.
+### 6.4. Integrity of Incoming Data
 
-Ngoài chữ ký, sự kiện phải thuộc đúng tài khoản tích hợp, tham chiếu đến thông báo có tồn tại và tạo ra chuyển trạng thái hợp lệ. Mã sự kiện đã xử lý được lưu bền vững trong 7 ngày; thời hạn này giả định bao phủ toàn bộ khoảng nhà cung cấp được phép gửi lại. Nếu lịch gửi lại thay đổi, thời hạn chống lặp phải được đánh giá lại.
+Data from third parties remains input requiring validation. Encrypted connections do not prove business correctness or absence of replay.
 
-Tiêu chí kiểm thử gồm: sự kiện hợp lệ được xử lý một lần; sai chữ ký, bị sửa hoặc quá hạn bị từ chối; sự kiện trùng không tạo thêm tác động nghiệp vụ; sự kiện có chữ ký hợp lệ nhưng thuộc tài khoản khác không cập nhật dữ liệu. Việc chống xử lý lặp phải có hiệu lực cả khi hai bản sao đến đồng thời.
+**REQ-INT-01:** Webhook endpoints process only events with valid signatures per agreed protocol, timestamps within a 5-minute tolerance window, and previously unseen event IDs. When the protocol signs raw bodies, verification must use exact received byte sequences prior to payload transformation.
 
-Với dữ liệu tham chiếu như bảng giá, tiêu chí có thể là nguồn được phê duyệt, phiên bản, độ mới tối đa, định dạng, miền giá trị và ngưỡng biến động cần rà soát. Không dùng chữ ký làm tiêu chí duy nhất cho tính đúng đắn nghiệp vụ.
+Beyond signatures, events must belong to the proper integration account, reference an existing notification, and produce a valid state transition. Processed event IDs are stored durably for 7 days; this assumes coverage of the vendor's entire allowed retry window. If retry schedules change, re-evaluate anti-replay retention.
 
-### 6.5. Logging và khả năng điều tra
+Test criteria include: valid events processed once; invalid signatures, tampered bodies, or expired events rejected; duplicate events cause no extra business effects; validly signed events belonging to another account do not update data. Replay protection must hold even when two copies arrive concurrently.
 
-Log cần giúp nối một thao tác nội bộ với yêu cầu gửi ra ngoài, kết quả nhận về và hoạt động quản trị. Tuy nhiên, log cũng là một bản sao dữ liệu cần được phân loại.
+For reference data such as price lists, criteria may include approved origin, version, maximum staleness, format, value ranges, and variance thresholds requiring review. Never use signatures as the sole criterion for business validity.
 
-**REQ-LOG-01:** Mỗi lần gọi API phải có mã tương quan, mã thông báo nội bộ, danh tính dịch vụ, thời điểm, loại thao tác, kết quả và mã lỗi đã chuẩn hóa. Log không chứa khóa API, token, nội dung email hoặc địa chỉ nhận đầy đủ.
+### 6.5. Logging and Investigability
 
-**REQ-LOG-02:** Mọi thao tác tạo khóa, đổi quyền và thay đổi cấu hình tích hợp sản xuất phải có dấu vết gồm chủ thể, thời điểm, đối tượng và kết quả. Trong ví dụ, dấu vết phải truy vấn được trong vòng 10 phút sau thao tác và được lưu 90 ngày với quyền truy cập hạn chế.
+Logs must connect internal operations to outbound requests, inbound results, and administrative actions. However, logs are also data copies needing classification.
 
-Mã tương quan nên là mã không chứa dữ liệu cá nhân trực tiếp. Nếu cần liên kết với người dùng, quyền tra cứu bảng ánh xạ phải được kiểm soát riêng. Tránh cho rằng băm một địa chỉ email sẽ tự động làm dữ liệu không còn nhạy cảm.
+**REQ-LOG-01:** Every API call logs correlation ID, internal notification ID, service identity, timestamp, operation type, outcome, and normalized error code. Logs exclude API keys, tokens, email contents, or full recipient addresses.
 
-Kiểm chứng log bằng một chuỗi thao tác có chủ đích: gửi thành công, xác thực thất bại, webhook bị từ chối và thay đổi cấu hình. Đối chiếu kết quả thực tế với trường log bắt buộc; thử truy cập bằng danh tính không được cấp quyền. Nếu thiếu log phía nhà cung cấp, phải ghi rõ phần điều tra nào không thể thực hiện.
+**REQ-LOG-02:** All key creation, permission changes, and production integration config edits emit trails with actor, timestamp, target, and outcome. In the example, trails must be queryable within 10 minutes of the action and retained for 90 days with restricted access.
 
-### 6.6. Sẵn sàng và phục hồi
+Correlation IDs should contain no direct personal data. If linking to users is needed, lookup permissions on mapping tables must be separately controlled. Avoid assuming hashing an email address makes data non-sensitive.
 
-Cam kết thời gian hoạt động của nhà cung cấp không tự tạo ra khả năng phục hồi cho ứng dụng. Kiến trúc phải xác định hành vi khi bên ngoài lỗi, chậm, trả kết quả không rõ ràng hoặc ngừng cung cấp dịch vụ.
+Verify logs using a deliberate sequence of actions: successful send, failed auth, rejected webhook, and config change. Reconcile actual outputs against required log fields; test access with unauthorized identities. Where vendor-side logs are lacking, explicitly record which investigative steps cannot be performed.
 
-Trong ví dụ NotifyHub:
+### 6.6. Availability and Recovery
 
-- **REQ-REC-01:** Lỗi dịch vụ gửi email không làm mất đơn hàng đã xác nhận. Yêu cầu gửi được lưu bền vững và có thể đối soát với đơn hàng sau phục hồi. Dùng thử nghiệm dừng tiến trình ở các điểm chuyển trạng thái để kiểm tra không mất yêu cầu.
-- **REQ-REC-02:** Mỗi lần gọi API có thời gian chờ tối đa 3 giây. Cơ chế thử lại có giới hạn, tăng khoảng chờ và tuân theo tín hiệu giới hạn lưu lượng. Yêu cầu không xác định được kết quả phải có cách đối soát trước khi gửi lại để giảm nguy cơ gửi trùng.
-- **REQ-REC-03:** Khi giả lập nhà cung cấp ngừng hoạt động 30 phút, hệ thống tiếp tục tiếp nhận đơn hàng và bảo toàn yêu cầu gửi. Sau khi dịch vụ trở lại, hàng đợi phải được xử lý hết trong 60 phút với giả định tối đa 10.000 yêu cầu đang chờ và lưu lượng mới không quá 100 yêu cầu mỗi phút.
+Vendor uptime commitments do not create application resilience by themselves. Architecture must define behavior when external parties fail, slow down, return ambiguous results, or discontinue service.
 
-Yêu cầu cuối chỉ có ý nghĩa nếu hạn mức gửi, năng lực xử lý và phương pháp đo đã được xác nhận. Chuyển sang nhà cung cấp dự phòng cũng cần kiểm tra dữ liệu, khóa, cấu hình miền gửi và khả năng gửi trùng; không thể coi dự phòng là một thao tác chuyển địa chỉ đơn giản.
+In the NotifyHub example:
 
-Nếu tài sản bên ngoài là nguồn lưu dữ liệu cần phục hồi, hãy đặc tả thêm **RPO** và **RTO**. RPO là mức mất dữ liệu tối đa chấp nhận được theo khoảng thời gian; RTO là khoảng thời gian mục tiêu để khôi phục hoạt động sau gián đoạn. Bằng chứng phải đến từ thử phục hồi dữ liệu và chức năng phù hợp, không chỉ từ việc có tệp sao lưu.
+- **REQ-REC-01:** Email-sending service failures do not lose confirmed orders. Send requests persist durably and reconcile against orders after recovery. Use process-crash tests at state transition points to verify no requests are lost.
+- **REQ-REC-02:** Every API call has at most a 3-second timeout. Retry mechanisms are bounded, use exponential backoff, and respect rate-limit signals. Requests with undetermined outcomes have a reconciliation method prior to retrying to reduce duplicate-send risk.
+- **REQ-REC-03:** Simulating a 30-minute vendor outage, the system continues accepting orders and preserving send requests. Once service returns, the queue drains within 60 minutes assuming up to 10,000 queued requests and new traffic at most 100 requests per minute.
 
-## 7. Thay đổi và kết thúc vòng đời tài sản
+The final requirement is meaningful only when send quotas, processing capacity, and measurement methods are confirmed. Switching to a backup provider also requires verifying data, keys, sending-domain configs, and duplicate-send risks; failover cannot be treated as merely swapping a URL.
 
-Phân loại tài sản không chỉ thực hiện khi chọn nhà cung cấp. Mỗi thay đổi có thể làm khác đi dữ liệu, quyền hoặc mức phụ thuộc ban đầu.
+If an external asset stores recoverable data, specify **RPO** and **RTO** as well. RPO is the maximum acceptable time-based data loss; RTO is the target timeframe to restore operations after disruption. Evidence must come from restoring actual data and functions appropriately, not merely having backup files.
 
-| Sự kiện | Điều cần xem lại | Kết quả phải có |
+## 7. Asset Lifecycle Changes and Offboarding
+
+Asset classification is not done only at vendor selection. Any change can alter initial data, permissions, or dependencies.
+
+| Event | What to Review | Required Outcome |
 |---|---|---|
-| Thêm loại dữ liệu hoặc mục đích sử dụng | Mức bí mật, phạm vi sử dụng, nơi ghi log và lưu giữ | Hồ sơ tài sản cùng yêu cầu dữ liệu được cập nhật trước khi dùng |
-| Cài SDK hoặc cập nhật gói phần mềm | Quyền chạy mã, nguồn gói, dữ liệu thu thập, ảnh hưởng môi trường build | Phiên bản được chấp thuận, bằng chứng kiểm tra và khả năng quay về phiên bản phù hợp |
-| Thay đổi API, cơ chế ký hoặc hạn mức | Xác thực, hợp đồng dữ liệu, chống lặp và năng lực phục hồi | Kiểm thử tích hợp và vận hành được thực hiện lại theo phần ảnh hưởng |
-| Thay bên xử lý tiếp theo hoặc nơi xử lý | Đường đi dữ liệu và khả năng kiểm chứng kiểm soát | Đánh giá thay đổi và quyết định chấp thuận có trách nhiệm |
-| Nhân sự hỗ trợ thay vai trò | Tài khoản, quyền tồn tại và phiên truy cập | Thu hồi quyền, xử lý phiên theo cơ chế thực tế và giữ bằng chứng |
-| Ngừng sử dụng | Luồng đang chạy, dữ liệu, khóa, webhook, bản sao và chi phí còn phát sinh | Hoàn thành các tiêu chí thoát dịch vụ |
+| Adding data types or purposes | Confidentiality level, usage scope, log sinks, and retention | Asset profile and data requirements updated prior to use |
+| Installing SDK or updating packages | Code execution rights, package source, collected data, build impact | Approved version, inspection evidence, and rollback capability |
+| Changing APIs, signing, or rate limits | Auth, data contracts, deduplication, and resilience | Affected integration and ops tests re-executed |
+| Changing sub-processors or locations | Data paths and control verifiability | Change assessment and accountable approval decision |
+| Support staff role changes | Accounts, lingering rights, and active sessions | Revoke rights, handle sessions per real mechanism, keep evidence |
+| Offboarding | Active flows, data, keys, webhooks, copies, and ongoing charges | Complete service-exit criteria |
 
-Một bộ tiêu chí thoát dịch vụ có thể yêu cầu: ngừng phát sinh yêu cầu mới; xử lý công việc đang chờ; xuất dữ liệu theo định dạng đọc được; kiểm tra số lượng, quan hệ và khả năng sử dụng của dữ liệu đã xuất; thu hồi khóa; ngắt webhook; đóng tài khoản và xác nhận xóa dữ liệu theo từng lớp lưu trữ.
+A set of offboarding criteria can require: halting new request generation; draining queued jobs; exporting data in readable formats; verifying counts, relationships, and usability of exported data; revoking keys; disconnecting webhooks; closing accounts; and confirming data deletion across each storage layer.
 
-Nếu bản sao lưu còn tồn tại đến hết chu kỳ lưu giữ, cần ghi ngày hết hạn và cách ngăn dữ liệu đã yêu cầu xóa quay trở lại kho hoạt động sau phục hồi. Kết thúc hợp đồng hoặc nhận một tệp xuất chưa đủ để chứng minh đã kết thúc mọi phụ thuộc.
+If backups persist until retention cycles expire, record expiration dates and how deleted data is prevented from re-entering active stores upon restoration. Ending a contract or receiving an export file does not prove all dependencies are terminated.
 
-## 8. Ma trận truy vết dùng trong phát triển
+## 8. Traceability Matrix for Development
 
-Bảng sau nối việc phân loại với những đầu việc cụ thể trong thiết kế và kiểm thử của ví dụ:
+The table below links classification to concrete engineering and testing tasks in the example:
 
-| Tài sản và rủi ro | Yêu cầu liên quan | Quyết định kiến trúc | Bằng chứng chấp nhận |
+| Asset and Risk | Related Requirements | Architectural Decisions | Acceptance Evidence |
 |---|---|---|---|
-| AS-03: Lộ khóa cho phép gửi giả | REQ-AUTH-01, REQ-AUTH-02, REQ-AUTHZ-01 | Kho bí mật, danh tính riêng, phạm vi quyền gửi | Cấu hình quyền; kiểm thử lấy khóa trái phép; diễn tập thu hồi; thử thao tác vượt quyền |
-| AS-02, AS-05: Dữ liệu bị chuyển hoặc giữ quá phạm vi | REQ-DATA-01, REQ-DATA-03 và yêu cầu lưu giữ | Bộ ánh xạ dữ liệu cho phép; cấu hình lưu giữ; quy trình xóa | Payload kiểm thử; phạm vi xử lý đã xác nhận; cấu hình và bằng chứng xóa theo từng lớp |
-| AS-04: Webhook giả hoặc phát lại làm sai trạng thái | REQ-INT-01 | Xác minh trước khi cập nhật; chống lặp bền vững; kiểm tra chuyển trạng thái | Kiểm thử chữ ký, thời gian, sự kiện trùng đồng thời, sai tài khoản và sai quan hệ |
-| AS-01: Nhà cung cấp lỗi gây mất thông báo | REQ-REC-01, REQ-REC-02, REQ-REC-03 | Lưu bền vững yêu cầu gửi, hàng đợi, thử lại và đối soát | Thử lỗi tại điểm chuyển trạng thái; mô phỏng ngừng dịch vụ; số liệu xử lý tồn đọng |
-| AS-01, AS-05: Không truy được nguyên nhân sự cố | REQ-LOG-01, REQ-LOG-02 | Mã tương quan, thu thập dấu vết, giới hạn quyền đọc log | Đối chiếu chuỗi sự kiện; đo độ trễ log; thử truy cập log trái quyền |
+| AS-03: Leaked key allows forged sends | REQ-AUTH-01, REQ-AUTH-02, REQ-AUTHZ-01 | Secret store, dedicated identity, send-permission scope | Permission config; unauthorized key-fetch tests; revocation drill; over-privilege tests |
+| AS-02, AS-05: Data sent or kept beyond scope | REQ-DATA-01, REQ-DATA-03 and retention requirements | Allowed-data mapper; retention config; deletion workflow | Test payloads; confirmed processing scope; per-layer config and deletion evidence |
+| AS-04: Spoofed or replayed webhook corrupts state | REQ-INT-01 | Verify prior to updates; durable deduplication; state transition checks | Tests for signature, timestamp, concurrent duplicates, wrong account, and wrong link |
+| AS-01: Vendor outage loses notifications | REQ-REC-01, REQ-REC-02, REQ-REC-03 | Durable send-request persistence, queues, retries, and reconciliation | Fault injection at state transitions; outage simulation; backlog drainage metrics |
+| AS-01, AS-05: Cannot trace incident root cause | REQ-LOG-01, REQ-LOG-02 | Correlation IDs, trail collection, restricted log reads | Event-chain reconciliation; log latency measurement; unauthorized log-read tests |
 
-Trong quản lý yêu cầu, mỗi dòng nên có người chịu trách nhiệm, trạng thái triển khai, liên kết tới bằng chứng, ngày kiểm tra và rủi ro còn lại. Một kiểm thử đã đạt chỉ phản ánh phiên bản và phạm vi đã thử; thay đổi quyền hoặc cấu hình có thể làm bằng chứng cũ không còn phù hợp.
+In requirements management, each row should carry an accountable owner, implementation status, links to evidence, inspection date, and residual risk. Passing tests reflect only tested versions and scopes; permission or config changes can invalidate old evidence.
 
-Nếu một kiểm soát không khả thi, cần mô tả rõ tài sản chịu ảnh hưởng, kịch bản còn mở, biện pháp thay thế, người có thẩm quyền chấp nhận và thời điểm xem lại. Không đổi nhãn tài sản xuống mức thấp hơn chỉ để phù hợp với khả năng hiện có của nhà cung cấp.
+If a control is infeasible, explicitly document affected assets, open scenarios, compensating controls, accountable risk acceptor, and review date. Never downgrade asset labels merely to fit a vendor's current capabilities.
 
-## 9. Những sai sót thường gặp
+## 9. Common Oversights
 
-| Sai sót | Hệ quả | Cách xử lý |
+| Oversight | Consequence | Remedy |
 |---|---|---|
-| Chỉ phân loại dữ liệu tổ chức tự lưu | Bỏ sót bản sao, log và quyền bên ngoài | Theo toàn bộ luồng gửi, nhận, hỗ trợ, sao lưu và xóa |
-| Coi dữ liệu công khai là không quan trọng | Bỏ qua rủi ro sửa sai dữ liệu dùng cho nghiệp vụ | Đánh giá toàn vẹn và ảnh hưởng quyết định sử dụng dữ liệu |
-| Coi mọi dữ liệu của cùng nhà cung cấp có một mức phân loại | Kiểm soát quá rộng hoặc thiếu chính xác | Tách theo loại tài sản, tập dữ liệu, môi trường và chức năng |
-| Chỉ yêu cầu “mã hóa, có log, có backup” | Không có điều kiện kiểm thử rõ ràng | Ghi phạm vi, hành vi bắt buộc, chỉ số, trách nhiệm và bằng chứng |
-| Dùng chứng nhận hoặc báo cáo chung thay cho kiểm tra tích hợp | Không biết cấu hình và luồng dữ liệu của mình có được bảo vệ | Đối chiếu phạm vi báo cáo và kiểm tra cấu hình, quyền, luồng thực tế |
-| Đồng nhất chữ ký hợp lệ với sự kiện đúng nghiệp vụ | Sự kiện đúng nguồn nhưng sai tài khoản hoặc sai quan hệ vẫn được xử lý | Xác minh cả nguồn, thời gian, chống lặp và ràng buộc nghiệp vụ |
-| Kiểm tra thành công ở môi trường thử nghiệm rồi coi như hoàn tất | Quyền, dữ liệu và hạn mức sản xuất có thể khác | Xác nhận các khác biệt cấu hình và bằng chứng cho môi trường đích |
-| Có nhà cung cấp dự phòng nhưng chưa thử chuyển đổi | Phương án dự phòng có thể không gửi được hoặc gây gửi trùng | Diễn tập theo tải, dữ liệu và điều kiện lỗi đã xác định |
+| Classifying only self-hosted data | Misses external copies, logs, and permissions | Follow entire send, receive, support, backup, and deletion flows |
+| Treating public data as unimportant | Ignores risk of corrupting business-critical data | Assess integrity and impact on decisions using that data |
+| Assigning one level to all data at a vendor | Overly broad or inaccurate controls | Separate by asset type, dataset, environment, and function |
+| Demanding only "encryption, logs, backups" | Lacks clear test conditions | Specify scope, mandatory behavior, metrics, ownership, and evidence |
+| Using generic certifications instead of integration tests | Unknown whether your own config and data flows are protected | Reconcile report scope and inspect real configs, rights, and flows |
+| Equating valid signature with business-valid event | Valid-source events for wrong account or link still get processed | Verify origin, timestamp, anti-replay, and business constraints |
+| Passing tests in staging and calling it done | Production permissions, data, and quotas differ | Confirm config deltas and evidence for target environment |
+| Having a backup vendor without testing failover | Failover may fail to send or cause duplicate sends | Drill under defined load, data, and failure conditions |
 
-## 10. Bài tập vận dụng
+## 10. Applied Exercise
 
-Một hệ thống bán hàng dự định thêm công cụ phân tích hành vi do bên ngoài cung cấp. SDK chạy trong trình duyệt, gửi sự kiện sang máy chủ nhà cung cấp và cho phép kỹ thuật viên bên ngoài hỗ trợ cấu hình. Nhóm phát triển dự định gửi mã khách hàng, URL trang và nội dung lỗi để điều tra vấn đề thanh toán.
+A retail system plans to add an externally provided behavioral analytics tool. The SDK runs in browsers, sends events to vendor servers, and lets external technicians assist with configuration. The development team plans to send customer IDs, page URLs, and error messages to investigate payment issues.
 
-Hãy thực hiện các bước sau:
+Perform the following steps:
 
-1. Lập hồ sơ riêng cho SDK, điểm nhận sự kiện, tập dữ liệu phân tích và danh tính hỗ trợ. Phân biệt tài sản thuộc nhà cung cấp với dữ liệu do tổ chức chuyển giao.
-2. Vẽ luồng dữ liệu, chỉ ra khả năng URL hoặc nội dung lỗi chứa thông tin nhạy cảm và xác định quyền SDK có trong trang thanh toán.
-3. Phân loại bí mật, toàn vẹn, sẵn sàng và phạm vi tác động; giải thích bằng tình huống cụ thể thay vì chỉ gán nhãn.
-4. Viết ít nhất một yêu cầu kiểm chứng được cho mỗi nhóm: xác thực, phân quyền, dữ liệu, logging và phục hồi. Chọn các ngưỡng có lý do và nêu cách đo.
-5. Xác định bằng chứng nào nhóm phát triển tự thu được, bằng chứng nào phải lấy từ nhà cung cấp và khoảng thiếu nào cần giải quyết trước khi sử dụng.
-6. Đề xuất điều kiện kết thúc sử dụng, bao gồm gỡ SDK, ngắt đường gửi dữ liệu, thu hồi quyền hỗ trợ và xử lý dữ liệu đã lưu bên ngoài.
+1. Create separate profiles for the SDK, event ingestion endpoint, analytics dataset, and support identities. Distinguish vendor-owned assets from organization-transferred data.
+2. Draw data flows, highlighting how URLs or error contents might carry sensitive info and identifying what privileges the SDK holds inside payment pages.
+3. Classify confidentiality, integrity, availability, and blast radius; explain using concrete scenarios rather than merely assigning labels.
+4. Write at least one verifiable requirement per group: authentication, authorization, data, logging, and recovery. Choose justified thresholds and state how to measure them.
+5. Identify which evidence the dev team can collect itself, which must come from the vendor, and which gaps need resolution before launch.
+6. Propose offboarding conditions, including removing the SDK, cutting data-sending paths, revoking support rights, and handling externally stored data.
 
-Một kết quả đạt yêu cầu phải nối được từng tài sản với rủi ro và từng yêu cầu với một cách kiểm chứng. Chẳng hạn, yêu cầu “không gửi thông tin thanh toán” cần được cụ thể hóa bằng danh sách trường được phép, xử lý URL và lỗi trước khi gửi, rồi kiểm thử với dữ liệu giả có chứa các giá trị cần loại bỏ. Đồng thời, việc SDK có thể truy cập trang thanh toán cần được đánh giá riêng; lọc payload do ứng dụng chủ động gửi không chứng minh mọi hành vi của mã bên ngoài đã bị giới hạn.
+A satisfactory result links each asset to risks and each requirement to a verification method. For example, "do not send payment information" must be made concrete via an allowed-field list, URL/error scrubbing before transmission, and tests using synthetic data containing values to strip. Simultaneously, the SDK's access inside the payment page must be assessed separately; filtering app-sent payloads does not prove all behavior of external code is constrained.

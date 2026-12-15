@@ -1,172 +1,172 @@
-# Support agent boundaries — Ranh giới quyền của nhân viên hỗ trợ trong khôi phục tài khoản
+# Support agent boundaries — Authority boundaries of support agents in account recovery
 
-## 1. Vì sao hỗ trợ khách hàng là một ranh giới bảo mật?
+## 1. Why is customer support a security boundary?
 
-Khi mất mật khẩu, MFA, passkey hoặc thiết bị xác thực, người dùng có thể không còn đi qua được luồng đăng nhập thông thường. Nhân viên hỗ trợ cần giúp họ tìm phương án khôi phục phù hợp, nhưng cũng có thể trở thành mục tiêu của người muốn chiếm đoạt tài khoản.
+When losing a password, MFA, passkey, or authentication device, users may no longer be able to get through the normal sign-in flow. Support staff need to help them find an appropriate recovery option, but can also become the target of someone trying to take over an account.
 
-Một người gọi điện biết tên, chức danh, giao dịch gần đây hoặc số ticket cũ chưa chắc là chủ tài khoản. Tương tự, một nhân viên đã đăng nhập vào hệ thống hỗ trợ chưa chắc có quyền thay MFA cho mọi tài khoản.
+A caller who knows a name, title, recent transaction, or old ticket number is not necessarily the account owner. Likewise, an agent logged into the support system does not necessarily have authority to change MFA for every account.
 
-**Support agent boundaries** là các giới hạn về dữ liệu được xem, hành động được làm, điều kiện được quyết định và trách nhiệm phải chuyển tiếp của nhân viên hỗ trợ. Trong bài này, support agent là nhân viên hỗ trợ con người.
+**Support agent boundaries** are the limits on viewable data, permitted actions, decision conditions, and escalation responsibilities for support staff. In this article, a support agent refers to a human support representative.
 
-Mục tiêu thiết kế là cho phép hỗ trợ người dùng mà vẫn giữ được các bất biến:
+The design goal is to enable assisting users while maintaining key invariants:
 
-- Không có thay đổi bảo mật chỉ dựa trên lời kể hoặc áp lực của người liên hệ.
-- Mỗi quyền thao tác gắn với đúng tenant, tài khoản, hồ sơ và mục đích.
-- Bằng chứng danh tính và quyết định cho phép được kiểm tra bởi quy trình đã được phê duyệt.
-- Hành động nhạy cảm có phạm vi, thời hạn và người chịu trách nhiệm rõ ràng.
-- Nhân viên không cần biết bí mật xác thực để hỗ trợ khôi phục.
-- Việc thiếu bằng chứng không được giải quyết bằng cách tự hạ mức xác minh.
+- No security changes based solely on a contact's narrative or pressure.
+- Every operational permission is bound to the exact tenant, account, case, and purpose.
+- Identity evidence and authorization decisions are checked by an approved process.
+- Sensitive actions have explicit scope, expiration, and clear accountability.
+- Staff do not need to know authentication secrets to assist with recovery.
+- Lack of evidence is not solved by lowering verification requirements ad hoc.
 
-Một ranh giới chỉ tồn tại trong tài liệu nhưng không được backend thực thi sẽ không đủ để bảo vệ tài khoản.
+A boundary that exists only in documentation without backend enforcement will not suffice to protect accounts.
 
-## 2. Tách ba câu hỏi thường bị nhầm lẫn
+## 2. Separating three frequently confused questions
 
-### 2.1. Ai đang thao tác trong hệ thống hỗ trợ?
+### 2.1. Who is operating in the support system?
 
-Đây là danh tính của nhân viên hoặc dịch vụ nội bộ. Hệ thống cần biết người thao tác, vai trò, phiên đăng nhập, quyền được cấp và phạm vi được phân công.
+This is the identity of the employee or internal service. The system must know the operator, role, login session, granted permissions, and assigned scope.
 
-Việc xác thực nhân viên chỉ trả lời ai đang dùng công cụ. Nó không chứng minh người đang gọi điện là chủ tài khoản.
+Staff authentication only answers who is using the tool. It does not prove the caller on the phone is the account owner.
 
-### 2.2. Người yêu cầu có đủ căn cứ khôi phục tài khoản không?
+### 2.2. Does the requester have sufficient grounds to recover the account?
 
-Đây là câu hỏi về claimant, tức người đang yêu cầu lấy lại quyền truy cập.
+This is the question about the claimant—the person requesting to regain access.
 
-Căn cứ có thể đến từ phương thức khôi phục đã thiết lập, authenticator còn dùng được, recovery code hoặc quy trình identity proofing được áp dụng đúng bối cảnh. Sự thuyết phục trong cuộc trò chuyện không thay thế việc kiểm tra này.
+Grounds may come from an established recovery method, a usable authenticator, a recovery code, or an identity proofing process applied in the proper context. Persuasiveness in conversation does not replace this check.
 
-Một giấy tờ mới cung cấp cũng không tự chứng minh quyền đối với một tài khoản vốn chỉ có tên giả và chưa từng được gắn với danh tính pháp lý đó.
+A newly provided identity document also does not automatically prove rights to an account that only ever held a pseudonym and was never bound to that legal identity.
 
-### 2.3. Ai có quyền cho phép và thực hiện thay đổi cụ thể?
+### 2.3. Who has the authority to permit and execute the specific change?
 
-Đây là câu hỏi về authorization.
+This is the question about authorization.
 
-Ngay cả khi bằng chứng đạt yêu cầu, nhân viên tiếp nhận chưa chắc được phép phê duyệt việc thay passkey hoặc vô hiệu hóa MFA. Quyền có thể thuộc một nhóm riêng hoặc được hệ thống quyết định dựa trên chính sách.
+Even when evidence meets requirements, an intake agent is not necessarily permitted to approve replacing a passkey or disabling MFA. Authority may belong to a separate team or be decided by the system based on policy.
 
-OWASP phân biệt xác thực với phân quyền, đồng thời khuyến nghị quyền tối thiểu, mặc định từ chối và kiểm tra quyền ở từng request. Những nguyên tắc này cần được áp dụng cho cả công cụ hỗ trợ. Xem [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html).
+OWASP distinguishes authentication from authorization, recommending least privilege, default deny, and per-request permission checks. These principles must apply to support tools as well. See [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html).
 
-## 3. Xác định quyền theo hành động, không chỉ theo chức danh
+## 3. Defining permissions by action, not just by title
 
-Một role chung như `SUPPORT_ADMIN` dễ trở thành quyền quá rộng. Nên mô tả các capability cụ thể và điều kiện đi kèm.
+A broad role like `SUPPORT_ADMIN` easily becomes overly permissive. Specific capabilities and their accompanying conditions should be described instead.
 
-| Nhóm hoặc vai trò | Phạm vi có thể được cấp | Giới hạn cần giữ |
+| Group or role | Scope that may be granted | Limits to maintain |
 | --- | --- | --- |
-| Nhân viên tiếp nhận | Tạo hồ sơ, giải thích luồng, xem trạng thái đã che thông tin | Không tự ghi nhận “đã xác minh” từ cuộc trò chuyện |
-| Nhóm xác minh chuyên trách | Xử lý bằng chứng theo quy trình được giao | Không tự sửa credential để hoàn tất hồ sơ |
-| Người phê duyệt | Phê duyệt đúng kế hoạch trong phạm vi thẩm quyền | Không phê duyệt mọi thay đổi tương lai của tài khoản |
-| Dịch vụ recovery | Thực hiện kế hoạch hợp lệ và còn hiệu lực | Không chấp nhận lệnh tùy ý chỉ vì đến từ mạng nội bộ |
-| Nhóm ứng phó sự cố | Hạn chế quyền hoặc thu hồi theo quy trình sự cố | Không mặc nhiên có quyền đọc toàn bộ bí mật hoặc dữ liệu người dùng |
-| Người kiểm tra audit | Xem bằng chứng thao tác theo quyền | Không sử dụng quyền đọc audit để thực hiện recovery |
+| Intake agent | Create case, explain flow, view masked status | Do not self-record "verified" from a conversation |
+| Dedicated verification team | Process evidence under assigned workflow | Do not edit credentials directly to finish a case |
+| Approver | Approve the exact plan within authority | Do not approve all future changes to the account |
+| Recovery service | Execute a valid, unexpired plan | Do not accept arbitrary commands just because they come from an internal network |
+| Incident response team | Restrict permissions or revoke under incident process | Do not implicitly have rights to read all secrets or user data |
+| Audit reviewer | View operational evidence per permissions | Do not use audit read access to perform recovery |
 
-Đây là mô hình phân vai minh họa. Một tổ chức nhỏ có thể có ít nhóm hơn, nhưng vẫn cần tách quyền và áp dụng kiểm soát độc lập phù hợp với mức rủi ro.
+This is an illustrative role model. A smaller organization may have fewer groups, but still needs separation of duties and independent controls commensurate with risk.
 
-Với thay đổi có ảnh hưởng cao, có thể yêu cầu người chuẩn bị và người phê duyệt khác nhau. Hai tài khoản của cùng một người không tạo ra tính độc lập. Việc tách vai trò cũng không có ích nếu người phê duyệt chỉ nhấn đồng ý mà không xem đúng bằng chứng và kế hoạch.
+For high-impact changes, a different preparer and approver may be required. Two accounts belonging to the same person do not create independence. Role separation also provides no benefit if the approver just clicks approve without reviewing the actual evidence and plan.
 
-Không bắt mọi hồ sơ phải qua cùng số lượng người theo một quy tắc tùy ý. Chính sách cần xác định các trường hợp yêu cầu kiểm soát bổ sung, chẳng hạn tài khoản đặc quyền, thay toàn bộ phương thức xác thực hoặc có dấu hiệu chiếm đoạt.
+Do not force every case through the same number of people under an arbitrary rule. Policy must identify scenarios requiring extra controls, such as privileged accounts, replacing all authentication methods, or indicators of takeover.
 
-## 4. Nhân viên được xem gì và không cần biết gì?
+## 4. What can staff see and what do they not need to know?
 
-Công cụ nên hiển thị đủ để hỗ trợ đúng hồ sơ, nhưng không tạo một kho bí mật xác thực cho nhân viên.
+Tools should display enough to assist the right case without creating a vault of authentication secrets for staff.
 
-### Dữ liệu có thể cần hiển thị
+### Data that may need to be displayed
 
-- Mã hồ sơ và trạng thái workflow.
-- Tài khoản tham chiếu trong đúng tenant được phép.
-- Phương thức liên hệ đã che thông tin.
-- Loại authenticator đang được đăng ký, nếu cần cho bước hỗ trợ.
-- Kết quả kiểm tra bằng chứng và hạn hiệu lực của kết quả.
-- Kế hoạch thay đổi, phiên bản và phạm vi đang chờ phê duyệt.
-- Lý do từ chối hoặc chuyển tiếp đã chuẩn hóa.
-- Timeline các hành động liên quan trong phạm vi được cấp.
+- Case ID and workflow status.
+- Account reference within the permitted tenant.
+- Masked contact methods.
+- Registered authenticator types, if needed for the support step.
+- Evidence check results and result expiration.
+- Change plan, version, and scope awaiting approval.
+- Standardized denial or referral reasons.
+- Timeline of relevant actions within granted scope.
 
-### Dữ liệu không nên được nhân viên yêu cầu hoặc sao chép
+### Data that staff should not request or copy
 
-- Mật khẩu hiện tại hoặc mật khẩu mới.
-- OTP đang có hiệu lực.
-- Recovery code chưa sử dụng.
-- TOTP seed và QR code đăng ký authenticator.
-- Private key hoặc bí mật của passkey.
-- Cookie, session token hoặc access token.
-- Đường dẫn recovery chứa bearer token.
+- Current or new passwords.
+- Active OTPs.
+- Unused recovery codes.
+- TOTP seeds and authenticator enrollment QR codes.
+- Passkey private keys or secrets.
+- Cookies, session tokens, or access tokens.
+- Recovery links containing bearer tokens.
 
-Người dùng nhập recovery code hoặc OTP vào endpoint chính thức được thiết kế để xác minh. Nhân viên có thể thấy kết quả kiểm tra khi được phép, thay vì đọc mã rồi nhập thay người dùng.
+Users enter recovery codes or OTPs at the official endpoint designed for verification. Staff can see the check result when permitted, rather than reading codes and entering them on the user's behalf.
 
-Nếu bí mật bị gửi nhầm vào chat, ticket hoặc cuộc gọi được ghi âm, cần xử lý theo quy trình lộ bí mật: giới hạn truy cập, bảo vệ hoặc loại bỏ bản sao theo chính sách, và vô hiệu hóa quyền bị ảnh hưởng khi phù hợp. Không tiếp tục dùng mã đã bị lộ như thể chỉ chủ tài khoản biết nó.
+If a secret is mistakenly sent in chat, a ticket, or a recorded call, handle it under a secret-exposure procedure: restrict access, protect or purge copies per policy, and invalidate affected privileges when appropriate. Do not continue treating an exposed code as if only the account owner knows it.
 
-Tài liệu identity proofing, nếu cần, phải được thu qua kênh chuyên dụng với quyền truy cập và thời hạn lưu phù hợp. Không yêu cầu mọi khách hàng gửi giấy tờ qua email chỉ vì đó là cách tiện cho nhân viên.
+Identity proofing documents, if needed, must be collected via a dedicated channel with appropriate access controls and retention limits. Do not require all customers to email ID documents simply because it is convenient for staff.
 
-## 5. Phạm vi quyền phải gắn với hồ sơ đang được xử lý
+## 5. Permission scope must bind to the case being handled
 
-Quyền hỗ trợ nên phụ thuộc cả thuộc tính của người thao tác và quan hệ của họ với hồ sơ.
+Support permissions should depend on both the operator's attributes and their relationship to the case.
 
-Một quyết định cho phép có thể yêu cầu đồng thời:
+An authorization decision may simultaneously require:
 
 ```text
-nhân viên đang hoạt động
-AND phiên nhân viên đáp ứng yêu cầu xác thực
-AND capability phù hợp với hành động
-AND tenant nằm trong phạm vi được cấp
-AND hồ sơ đã được phân công hợp lệ
-AND hồ sơ đang ở trạng thái cho phép hành động
-AND tài khoản đích đúng với hồ sơ
-AND bằng chứng còn hiệu lực
-AND kế hoạch chưa bị thay đổi hoặc hết hạn
-AND có phê duyệt độc lập nếu chính sách yêu cầu
+staff member is active
+AND staff session meets authentication requirements
+AND capability matches the action
+AND tenant is within granted scope
+AND case is validly assigned
+AND case is in a state permitting the action
+AND target account matches the case
+AND evidence is still valid
+AND plan has not been modified or expired
+AND independent approval exists if policy requires
 ```
 
-Biết case ID không tạo ra quyền đọc hồ sơ. Trường `accountId` trong request của trình duyệt cũng không được tự quyết định tài khoản đích. Backend cần kiểm tra quan hệ giữa hồ sơ, tenant và tài khoản.
+Knowing a case ID does not create permission to read the case. An `accountId` field in a browser request must also not dictate the target account. The backend must check the relationship between case, tenant, and account.
 
-Ví dụ, nhân viên được phép chuẩn bị thay MFA cho tài khoản A trong hồ sơ C không có nghĩa họ được:
+For example, an agent permitted to prepare an MFA replacement for account A in case C does not mean they can:
 
-- Chuyển sang tài khoản B bằng cách đổi ID trong URL.
-- Xem tài liệu của một hồ sơ khác.
-- Thay email recovery trước để gửi mã tới một địa chỉ mới.
-- Tạo session đăng nhập đầy đủ thay mặt người dùng.
-- Gỡ mọi authenticator thay vì đúng thiết bị được phê duyệt.
+- Switch to account B by changing the ID in the URL.
+- View documents belonging to a different case.
+- Change the recovery email first to send codes to a new address.
+- Create a full login session on the user's behalf.
+- Remove all authenticators instead of only the approved device.
 
-Các API nội bộ, tác vụ hàng loạt và công cụ dòng lệnh cũng phải giữ những điều kiện tương tự. Một giao diện đã ẩn nút không bảo vệ được endpoint còn cho phép hành động.
+Internal APIs, batch jobs, and command-line tools must enforce those same conditions. Hiding a button in the UI does not protect an endpoint that still allows the action.
 
-## 6. Quy trình hỗ trợ có giới hạn rõ ràng
+## 6. Support workflow with explicit boundaries
 
-Một workflow minh họa:
+An illustrative workflow:
 
 ```mermaid
 flowchart TD
-    A[Tiếp nhận yêu cầu] --> B[Phân loại mất quyền truy cập]
-    B --> C[Chọn nhánh recovery được phê duyệt]
-    C --> D[Thu và kiểm tra bằng chứng qua kênh phù hợp]
-    D --> E{Đạt điều kiện?}
-    E -->|Chưa đủ| F[Hướng dẫn bổ sung hoặc chuyển nhóm có thẩm quyền]
-    E -->|Không đạt| G[Từ chối có lý do và lưu kết quả]
-    E -->|Đạt| H[Chuẩn bị kế hoạch có phạm vi]
-    H --> I[Phê duyệt theo mức rủi ro]
-    I --> J[Dịch vụ kiểm tra lại và thực hiện]
-    J --> K[Thông báo, kiểm soát session và đóng hồ sơ]
+    A[Intake request] --> B[Classify loss of access]
+    B --> C[Select approved recovery branch]
+    C --> D[Collect and check evidence via proper channel]
+    D --> E{Meets conditions?}
+    E -->|Insufficient yet| F[Guide supplementation or escalate to authorized group]
+    E -->|Not met| G[Deny with reason and save result]
+    E -->|Met| H[Prepare scoped plan]
+    H --> I[Approve by risk level]
+    I --> J[Service re-checks and executes]
+    J --> K[Notify, control sessions, and close case]
 ```
 
-### Tiếp nhận và phân loại
+### Intake and classification
 
-Làm rõ người dùng mất mật khẩu, mất một thiết bị hay mất mọi phương thức xác thực. Những trường hợp này có thể cần các nhánh khác nhau.
+Clarify whether the user lost a password, one device, or all authentication methods. These cases may require different branches.
 
-Nếu authenticator cũ không còn khả dụng, không yêu cầu người dùng hoàn thành một bước bất khả thi rồi dùng “ngoại lệ thủ công” không có quy trình. Chuyển sang phương án recovery được phê duyệt cho tình huống đó.
+If the old authenticator is no longer available, do not require the user to complete an impossible step and then use an undocumented "manual exception". Switch to the approved recovery option for that situation.
 
-### Kiểm tra bằng chứng
+### Checking evidence
 
-Nhân viên không tự sáng tạo một bộ câu hỏi chỉ vì khách hàng không làm được bước chuẩn. Những thông tin có thể lấy từ mạng xã hội, hóa đơn bị lộ hoặc email cũ cần được đánh giá đúng giới hạn.
+Staff must not invent a set of questions simply because the customer cannot complete a standard step. Information obtainable from social media, leaked invoices, or old emails must be evaluated within its proper limits.
 
-NIST cho phép phương pháp recovery đặc thù của ứng dụng khi được đánh giá rủi ro và ghi nhận thành quy trình. Điều này không đồng nghĩa mỗi nhân viên được tự chọn một phương pháp khác nhau cho từng cuộc gọi. Xem [NIST SP 800-63B-4 — Account Recovery](https://pages.nist.gov/800-63-4/sp800-63b/events/#account-recovery).
+NIST allows application-specific recovery methods when risk-assessed and documented as a process. This does not mean each agent can pick a different method for each call. See [NIST SP 800-63B-4 — Account Recovery](https://pages.nist.gov/800-63-4/sp800-63b/events/#account-recovery).
 
-### Chuẩn bị và phê duyệt
+### Preparation and approval
 
-Nhân viên có quyền chuẩn bị chỉ mô tả đúng thay đổi cần thiết. Phê duyệt gắn với kế hoạch đó, không phải một nhãn “khách này đáng tin” dùng vô thời hạn.
+Staff authorized to prepare only describe the exact change needed. Approval binds to that plan, not an indefinite "trusted customer" label.
 
-### Thực hiện và đóng hồ sơ
+### Execution and closing the case
 
-Dịch vụ recovery kiểm tra lại điều kiện tại thời điểm thay đổi. Đóng ticket hỗ trợ không được tự coi là bằng chứng recovery đã commit thành công.
+The recovery service re-checks conditions at the time of change. Closing a support ticket must not automatically count as proof that recovery committed successfully.
 
-Nếu việc thực hiện đang có kết quả chưa xác định, hồ sơ phải thể hiện cần đối soát. Không để nhân viên gửi lệnh lặp chỉ để làm trạng thái ticket chuyển sang hoàn tất.
+If execution has an undetermined outcome, the case must reflect that reconciliation is required. Do not let staff resend commands repeatedly just to flip the ticket status to completed.
 
-## 7. Phê duyệt một kế hoạch cụ thể và có hạn dùng
+## 7. Approving a specific and time-bounded plan
 
-Một kế hoạch thay đổi cần đủ chi tiết để không bị mở rộng sau khi phê duyệt.
+A change plan needs enough detail so it cannot be expanded after approval.
 
 ```json
 {
@@ -189,23 +189,23 @@ Một kế hoạch thay đổi cần đủ chi tiết để không bị mở r�
 }
 ```
 
-Ví dụ chỉ biểu diễn kế hoạch nội bộ. Nó không phải recovery token và không được dùng riêng như một bearer grant.
+The example only represents an internal plan. It is not a recovery token and must not be used on its own as a bearer grant.
 
-Các điều kiện cần giữ:
+Conditions to uphold:
 
-- Thay account, purpose, authenticator đích hoặc tập hành động làm mất hiệu lực phê duyệt cũ.
-- Hết hạn thì phải đánh giá lại theo chính sách, không cho nhân viên tự sửa timestamp.
-- Thay đổi bảo mật của tài khoản sau khi duyệt có thể làm bằng chứng cũ không còn phù hợp.
-- Kết quả xác minh phải gắn với đúng hồ sơ, tài khoản và mức bảo đảm cần thiết.
-- Không dùng một phê duyệt để cấp nhiều quyền khác nhau ngoài kế hoạch.
+- Changing account, purpose, target authenticator, or action set invalidates prior approval.
+- Upon expiration, re-evaluation under policy is required; do not allow staff to edit timestamps directly.
+- Account security changes after approval may render old evidence no longer suitable.
+- Verification results must bind to the exact case, account, and required assurance level.
+- Do not use one approval to grant multiple unrelated permissions outside the plan.
 
-Ví dụ, được duyệt thay một thiết bị TOTP bị mất không đồng nghĩa được đổi email recovery, gỡ passkey đang hoạt động hoặc cấp quyền quản trị mới.
+For instance, approval to replace a lost TOTP device does not mean changing the recovery email, removing an active passkey, or granting new admin privileges.
 
-Bản kế hoạch có thể tham chiếu một đối tượng đăng ký mới đã được kiểm tra. Việc liên kết passkey hoặc thiết bị mới phải đi qua giao thức đăng ký phù hợp, thay vì nhân viên sao chép một giá trị từ ticket vào database.
+The plan may reference a verified new registration object. Binding a new passkey or device must pass through the appropriate registration protocol rather than an agent copying a value from a ticket into the database.
 
-## 8. Backend thực thi ranh giới như thế nào?
+## 8. How does the backend enforce boundaries?
 
-Pseudocode sau minh họa hành động gửi một kế hoạch đã được duyệt sang dịch vụ recovery:
+The following pseudocode illustrates submitting an approved plan to the recovery service:
 
 ```text
 submitApprovedPlan(staffSession, caseId, planId, expectedPlanVersion):
@@ -251,82 +251,82 @@ submitApprovedPlan(staffSession, caseId, planId, expectedPlanVersion):
     return operationReceipt
 ```
 
-Dịch vụ thực hiện vẫn phải kiểm tra lại kế hoạch, tài khoản và phiên bản bảo mật tại thời điểm commit. Lệnh hợp lệ lúc xếp hàng chưa chắc còn hợp lệ sau khi chờ.
+The executing service must still re-check the plan, account, and security version at commit time. A command valid when queued is not guaranteed to remain valid after waiting.
 
-Nhân viên gửi lệnh không được chọn một service account tùy ý để mượn quyền. Danh tính người khởi tạo, người phê duyệt và dịch vụ thực hiện phải được giữ riêng trong audit.
+Staff submitting a command must not pick an arbitrary service account to borrow privileges. Identities of the initiator, approver, and executing service must be preserved separately in audit logs.
 
-Nếu cần quyền tạm thời, quyền đó nên giới hạn theo hành động, hồ sơ, tenant và thời hạn. Nhãn “đang xử lý sự cố” không nên mở quyền thay credential của mọi khách hàng.
+If temporary privileges are needed, they should be restricted by action, case, tenant, and duration. An "handling incident" label should not unlock permission to change credentials for every customer.
 
-Đặc biệt, hỗ trợ không cần quyền SQL tùy ý để sửa `mfa_enabled`, xóa authenticator hoặc tạo session. Các đường sửa trực tiếp như vậy có thể bỏ qua kiểm tra bằng chứng, token dùng một lần, session revocation và thông báo cho chủ tài khoản.
+In particular, support does not need arbitrary SQL access to edit `mfa_enabled`, delete authenticators, or mint sessions. Such direct modification paths can bypass evidence checks, single-use tokens, session revocation, and account-owner notifications.
 
-## 9. Chống social engineering và việc tìm nhân viên dễ chấp nhận
+## 9. Defending against social engineering and agent shopping
 
-Các tình huống thường gây áp lực lên ranh giới:
+Situations that commonly pressure boundaries:
 
-| Lời yêu cầu hoặc dấu hiệu | Phản ứng đúng phạm vi |
+| Request or indicator | In-scope response |
 | --- | --- |
-| “Tôi là lãnh đạo, phải làm ngay” | Giữ yêu cầu bằng chứng; ưu tiên xử lý nếu chính sách cho phép nhưng không giảm điều kiện |
-| “Nhân viên trước đã đồng ý” | Kiểm tra quyết định và hồ sơ bền vững; không dựa vào lời thuật lại |
-| “Hãy gửi mã tới email mới vì email cũ hỏng” | Chuyển sang nhánh đổi kênh/recovery đã được phê duyệt |
-| “Tôi biết giao dịch gần nhất và địa chỉ cũ” | Xem đây là thông tin cần đánh giá, không tự coi là bằng chứng đủ |
-| “Hãy tắt MFA vài phút” | Xử lý như một thay đổi bảo mật có rủi ro, không như thao tác tiện ích |
-| “Tôi sẽ đọc OTP cho anh/chị” | Hướng người dùng tới endpoint chính thức; không nhận mã để thao tác thay |
-| Tạo nhiều ticket với các câu chuyện khác nhau | Liên kết và chuyển đánh giá theo quyền, giữ lịch sử quyết định |
+| "I'm an executive, do this immediately" | Maintain evidence requirements; prioritize handling if policy allows without lowering conditions |
+| "The previous agent already agreed" | Check persisted decisions and case records; do not rely on verbal retelling |
+| "Send the code to my new email because the old one is broken" | Route to the approved channel-change/recovery branch |
+| "I know the latest transaction and old address" | Treat as information to evaluate, not automatically sufficient proof |
+| "Just turn off MFA for a few minutes" | Handle as a risky security change, not a convenience operation |
+| "I'll read the OTP to you" | Direct user to the official endpoint; do not take codes to act on their behalf |
+| Creates multiple tickets with varying stories | Link and route assessment per permissions, keeping decision history |
 
-Caller ID, logo trong email, tên hiển thị hoặc việc gọi từ số mới tự khai báo không tự tạo độ tin cậy. Nếu cần liên hệ lại, dùng phương thức đã được xác định qua quy trình phù hợp, không chỉ dùng số mà người gọi vừa cung cấp.
+Caller ID, email logos, display names, or calling from a self-declared new number do not create trust. If a callback is needed, use a method established through an appropriate process, not solely a number the caller just provided.
 
-“Agent shopping” xảy ra khi người yêu cầu thử nhiều nhân viên để tìm người chấp nhận bằng chứng yếu hơn. Có thể giảm rủi ro bằng hồ sơ liên kết, lịch sử quyết định và giới hạn theo tài khoản hoặc workflow, có kiểm soát quyền riêng tư.
+"Agent shopping" occurs when a requester tries multiple agents to find someone accepting weaker evidence. Risk can be reduced by linking cases, preserving decision history, and applying limits per account or workflow with privacy controls.
 
-Tuy nhiên, không khóa tài khoản chỉ vì một người chưa xác minh tạo nhiều ticket. Cần tránh biến chính quy trình chống lạm dụng thành công cụ gây mất quyền truy cập cho chủ tài khoản.
+However, do not lock an account just because an unverified person created many tickets. Avoid turning anti-abuse processes themselves into a denial-of-access tool against the account owner.
 
-Nhân viên cũng phải có cơ chế chuyển tiếp khi nghi ngờ bị gây áp lực. Mục tiêu đánh giá công việc không nên khiến họ phải đánh đổi kiểm soát bảo mật để đóng ticket nhanh hơn.
+Agents must also have an escalation path when pressured. Performance targets should not force them to trade away security controls to close tickets faster.
 
-## 10. Chuyển tiếp và ngoại lệ có kiểm soát
+## 10. Controlled escalation and exceptions
 
-Chuyển tiếp khi bằng chứng thiếu hoặc có rủi ro không phải là từ bỏ người dùng. Đó là chuyển quyết định tới nơi có đúng thẩm quyền và công cụ.
+Escalating when evidence is lacking or risk is present does not mean abandoning the user. It means transferring the decision to the place with the proper authority and tools.
 
-Một gói handoff nên có:
+A handoff package should include:
 
-- Mã hồ sơ và phạm vi tài khoản đã xác định theo quyền.
-- Nhánh recovery đang áp dụng.
-- Các kiểm tra đã thực hiện và kết quả.
-- Tham chiếu bằng chứng, không sao chép bí mật.
-- Điểm mâu thuẫn hoặc lý do cần đánh giá thêm.
-- Hành động đã làm và việc chưa được phép làm.
-- Owner hiện tại và người nhận tiếp theo.
+- Case ID and account scope identified per permissions.
+- Recovery branch being applied.
+- Checks already performed and their results.
+- Evidence references, without copying secrets.
+- Contradictions or reasons requiring further evaluation.
+- Actions already taken and actions not yet permitted.
+- Current owner and next recipient.
 
-Bàn giao hồ sơ không làm reset số lần thử hoặc xóa quyết định từ chối trước đó. Người nhận cần hiểu điều gì đã được xác minh, điều gì chỉ là lời khai và điều gì vẫn chưa biết.
+Handing off a case does not reset attempt counters or erase prior denial decisions. Recipients need to understand what has been verified, what is merely a claim, and what remains unknown.
 
-Nếu tổ chức có cơ chế ngoại lệ hoặc break-glass, cơ chế đó cần có điều kiện sử dụng được xác định trước, người có thẩm quyền, phạm vi tối thiểu, thời hạn và audit. Nó không nên trở thành nút “bỏ qua xác minh” cho mọi tình huống khẩn cấp.
+If an organization has an exception or break-glass mechanism, it must have predefined usage conditions, authorized personnel, minimal scope, expiration, and audit trails. It must not become a "skip verification" button for every urgent situation.
 
-Sự chấp thuận của quản lý nội bộ không tự chứng minh danh tính người yêu cầu bên ngoài. Với trường hợp không thể đạt yêu cầu chứng minh, có thể phải tiếp tục chờ bằng chứng, chuyển nhánh phù hợp hoặc từ chối thay đổi.
+An internal manager's approval does not by itself prove an external requester's identity. For cases unable to meet proof requirements, it may be necessary to keep waiting for evidence, switch to an eligible branch, or deny the change.
 
-Không có phương án nào trong chính sách hiện tại thì nhân viên không tự thiết kế một quy trình mới trong cuộc gọi. Cần đưa vấn đề tới người sở hữu chính sách để đánh giá, thay vì để mỗi ca trực tạo một chuẩn bảo mật riêng.
+If no option exists in current policy, an agent must not design a new process on the call. Escalate the issue to the policy owner for evaluation rather than letting each shift invent its own security standard.
 
-## 11. Trường hợp tài khoản đặc quyền và recovery sau nghi ngờ chiếm đoạt
+## 11. Privileged accounts and recovery after suspected takeover
 
-Tài khoản quản trị, tài khoản có quyền thay đổi nhiều người dùng hoặc tài khoản có dữ liệu nhạy cảm cần được đánh giá theo phạm vi ảnh hưởng.
+Admin accounts, accounts with authority over multiple users, or accounts holding sensitive data must be evaluated by blast radius.
 
-Các kiểm soát bổ sung có thể gồm:
+Additional controls may include:
 
-- Người phê duyệt độc lập.
-- Bằng chứng mạnh hơn hoặc xác minh bổ sung.
-- Quyền tạm thời có mục đích hẹp.
-- Khoảng chờ có thông báo và phương án báo thay đổi trái phép.
-- Giám sát sau recovery.
-- Quy trình ứng phó sự cố riêng.
+- Independent approver.
+- Stronger evidence or additional verification.
+- Narrowly scoped temporary permissions.
+- Waiting periods with notifications and a way to report unauthorized changes.
+- Post-recovery monitoring.
+- Separate incident response procedures.
 
-Khoảng chờ không thay thế chứng minh danh tính. Không nhận được phản đối cũng không có nghĩa chủ tài khoản đồng ý, vì họ có thể đã mất quyền vào kênh nhận cảnh báo.
+Waiting periods do not replace identity proof. Receiving no objection also does not mean the account owner consents, as they may have lost access to the alert channel.
 
-Sau nghi ngờ chiếm đoạt, cần đánh giá cả session hiện có, authenticator mới được thêm và thông tin recovery đã thay đổi. Chỉ đặt lại password có thể không loại bỏ quyền truy cập của kẻ tấn công.
+After suspected takeover, evaluate existing sessions, newly added authenticators, and modified recovery info. Merely resetting the password may fail to remove an attacker's access.
 
-Nhân viên chỉ yêu cầu hoặc thực hiện các biện pháp nằm trong quyền được cấp. Dịch vụ bảo mật phải bảo đảm việc thu hồi authenticator, vô hiệu hóa grant và kiểm soát session được thực thi theo chính sách, có thể kiểm chứng và có kết quả bền vững.
+Agents only request or execute measures within their granted permissions. The security service must ensure authenticator revocation, grant invalidation, and session controls are enforced per policy, verifiable, and durably persisted.
 
-OWASP coi thay MFA là hành động có rủi ro cao, khuyến nghị kiểm tra lại xác thực, không dựa riêng vào session hiện có và gửi thông báo ngoài giao dịch khi factor thay đổi. Khi người dùng đã mất factor cũ, cần đi qua quy trình recovery phù hợp thay vì tự bỏ bước kiểm tra. Xem [OWASP — Changing MFA Factors](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html#changing-mfa-factors).
+OWASP classifies changing MFA as a high-risk action, recommending re-authentication, not relying solely on the current session, and sending out-of-band notifications when a factor changes. When users have lost the old factor, go through a proper recovery process instead of skipping checks. See [OWASP — Changing MFA Factors](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html#changing-mfa-factors).
 
-## 12. Audit, trách nhiệm giải trình và bảo vệ nhân viên
+## 12. Audit, accountability, and protecting staff
 
-Audit cần cho phép trả lời ai đã xem, ai đã quyết định và hành động nào thực sự xảy ra.
+Audit trails must answer who viewed, who decided, and which action actually occurred.
 
 ```json
 {
@@ -346,32 +346,32 @@ Audit cần cho phép trả lời ai đã xem, ai đã quyết định và hành
 }
 ```
 
-`QUEUED` không có nghĩa thay đổi đã hoàn tất. Sự kiện thực thi và kết quả commit phải được ghi nhận riêng, cùng một chuỗi liên kết có thể điều tra.
+`QUEUED` does not mean the change is complete. Execution events and commit outcomes must be recorded separately, with an investigable correlation chain.
 
-Cần lưu cả các lần từ chối quan trọng, truy cập hồ sơ và thay đổi phân công. Nội dung audit phải được giới hạn, bảo vệ khỏi sửa trái phép và phân quyền đọc. Không ghi password, OTP hoặc toàn bộ hồ sơ giấy tờ vào event chỉ để “đủ bằng chứng”.
+Log significant denials, case accesses, and assignment changes as well. Audit contents must be bounded, protected against tampering, and read-restricted. Do not log passwords, OTPs, or full identity documents in events just to have "complete proof".
 
-Nhân viên không được xóa lịch sử từ chối để mở một ticket mới có vẻ sạch. Ghi chú bổ sung nên có người tạo và thời điểm, không âm thầm sửa kết quả xác minh đã được sử dụng.
+Staff must not delete denial history to open a clean-looking new ticket. Supplemental notes should carry creator and timestamp, without silently altering verification results already used.
 
-Hệ thống audit cũng bảo vệ nhân viên: nó chứng minh họ đã tuân thủ phạm vi và đã chuyển tiếp đúng chỗ, thay vì phải dựa vào trí nhớ sau một cuộc gọi căng thẳng.
+Audit systems also protect staff: they prove agents stayed within scope and escalated properly, rather than relying on memory after a tense call.
 
-Các dấu hiệu như truy cập hàng loạt hồ sơ không được phân công, liên tục xin quyền tạm thời hoặc bỏ qua tuyến phê duyệt cần được điều tra theo quy trình nội bộ. Chỉ số bất thường là căn cứ để xem xét, chưa phải kết luận cá nhân có hành vi xấu.
+Signals such as bulk access to unassigned cases, repeated requests for temporary privileges, or bypassing approval lines should be investigated under internal procedures. Anomalous metrics are grounds for review, not an automatic conclusion of individual misconduct.
 
-## 13. Một tình huống áp dụng ranh giới
+## 13. Scenario applying boundaries
 
-Một người gọi tự nhận là quản lý doanh nghiệp, báo mất điện thoại và yêu cầu thay MFA ngay. Người đó cung cấp đúng tên tổ chức, số hóa đơn và một email mới để nhận mã.
+A caller claiming to be an enterprise manager reports a lost phone and demands an immediate MFA replacement. They accurately provide the organization name, an invoice number, and a new email to receive codes.
 
-Cách xử lý có giới hạn:
+Bounded handling approach:
 
-1. Nhân viên tạo hoặc tiếp nhận hồ sơ theo quy trình, tránh tiết lộ thông tin tài khoản chưa được phép.
-2. Phân loại mất factor, không coi sự khẩn cấp là bằng chứng.
-3. Hướng người yêu cầu tới nhánh recovery được phê duyệt, ưu tiên phương thức đã thiết lập còn dùng được.
-4. Không đổi email recovery rồi gửi mã tới email mới chỉ từ lời khai.
-5. Nếu cần identity proofing, chuyển sang kênh chuyên trách và chỉ sử dụng kết quả phù hợp với tài khoản.
-6. Khi đủ bằng chứng, chuẩn bị kế hoạch thay đúng authenticator, với hạn dùng và phiên bản tài khoản.
-7. Thực hiện phê duyệt độc lập nếu chính sách tài khoản yêu cầu.
-8. Dịch vụ kiểm tra lại và commit thay đổi, kiểm soát session, phát thông báo qua các kênh còn an toàn.
-9. Nhân viên xác nhận kết quả thực tế, hướng dẫn người dùng tiếp tục qua giao diện chính thức và đóng hồ sơ.
+1. The agent creates or intakes the case per process, avoiding unauthorized disclosure of account information.
+2. Classifies it as factor loss, not treating urgency as evidence.
+3. Directs the requester to an approved recovery branch, prioritizing remaining usable established methods.
+4. Does not change the recovery email and send codes to the new email based solely on claims.
+5. If identity proofing is needed, routes to the dedicated channel and uses only results properly bound to the account.
+6. Once evidence is sufficient, prepares a plan to replace the exact authenticator, with expiration and account version.
+7. Performs independent approval if required by account policy.
+8. The service re-checks and commits the change, controls sessions, and issues notifications via still-safe channels.
+9. The agent confirms the actual outcome, guides the user to proceed via the official interface, and closes the case.
 
-Nếu không có đủ bằng chứng, kết quả đúng có thể là chờ bổ sung hoặc từ chối thay đổi. Nhân viên vẫn có thể giải thích bước tiếp theo và cách báo mất thiết bị mà không cấp quyền vượt phạm vi.
+If sufficient evidence is unavailable, the right outcome may be awaiting additions or denying the change. Staff can still explain next steps and how to report a lost device without granting out-of-scope access.
 
-Ranh giới hỗ trợ tốt làm cho sự trợ giúp nhất quán và có thể kiểm chứng: nhân viên giúp người dùng đi đúng quy trình, còn việc cấp lại quyền luôn dựa trên bằng chứng, chính sách và một thay đổi bảo mật có phạm vi rõ ràng.
+Strong support boundaries make assistance consistent and verifiable: staff help users follow the right process, while re-granting access always rests on evidence, policy, and a clearly scoped security change.

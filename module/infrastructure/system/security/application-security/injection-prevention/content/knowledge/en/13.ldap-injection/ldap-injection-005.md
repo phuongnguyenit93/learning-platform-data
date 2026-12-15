@@ -1,27 +1,27 @@
-# Allowlist LDAP attribute: Kiểm soát tên thuộc tính để phòng chống LDAP injection
+# LDAP Attribute Allowlisting: Controlling Attribute Names to Prevent LDAP Injection
 
-## 1. Tổng quan
+## 1. Overview
 
-**Allowlist LDAP attribute** là kỹ thuật chỉ cho phép ứng dụng sử dụng **những thuộc tính LDAP đã được định nghĩa và phê duyệt** khi xây dựng bộ lọc tìm kiếm, chọn trường trả về, sắp xếp hoặc cập nhật entry. Thay vì lấy nguyên tên thuộc tính do người dùng gửi rồi đưa vào ngôn ngữ truy vấn LDAP, ứng dụng cho người dùng chọn một **khóa nghiệp vụ** và ánh xạ khóa đó sang tên thuộc tính cố định do server sở hữu.
+**LDAP attribute allowlisting** is the technique of permitting an application to use **only predefined and approved LDAP attributes** when constructing search filters, selecting returned fields, sorting, or updating entries. Rather than taking a raw attribute name sent by a user and placing it into the LDAP query language, the application lets the user choose a **business key** and maps that key to a fixed, server-owned attribute name.
 
-Trong LDAP, thông tin người dùng được lưu dưới dạng các **entry** có **distinguished name (DN)** và tập **attribute** như `uid`, `cn`, `mail` hoặc `sn`. Một LDAP search filter có thể dùng cú pháp `(uid=alice)`; phía bên trái dấu `=` là **attribute description**, còn phía bên phải là **assertion value**. Hai phần này thuộc **hai vị trí ngữ pháp khác nhau** và cần hai cách bảo vệ khác nhau.
+In LDAP, user information is stored as **entries** having a **distinguished name (DN)** and a set of **attributes** such as `uid`, `cn`, `mail`, or `sn`. An LDAP search filter may use syntax like `(uid=alice)`; to the left of `=` is the **attribute description**, while to the right is the **assertion value**. These two parts occupy **two different syntactic positions** and require two different protections.
 
-Bài này thuộc chương **LDAP injection** của module **SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION**, vốn nghiên cứu injection khi dữ liệu không đáng tin cậy bị diễn giải như lệnh, truy vấn hoặc cú pháp thực thi. Module còn bao quát SQL/NoSQL, OS command, XPath, template, XSS và prompt injection, cùng kỹ thuật tham số hóa, output encoding, kiểm thử và phòng vệ theo ngữ cảnh. Ở đây, trọng tâm là **attribute allowlist trong LDAP**, kết hợp **escaping giá trị filter**, bảo vệ DN, phân quyền, giới hạn phạm vi truy vấn và kiểm thử.
+This lesson belongs to the **LDAP injection** chapter of the **SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION** module, which examines injection when untrusted data is interpreted as commands, queries, or executable syntax. The module also covers SQL/NoSQL, OS command, XPath, template, XSS, and prompt injection alongside parameterization, output encoding, testing, and context-specific defense. Here, the focus is on **LDAP attribute allowlisting**, combined with **filter value escaping**, DN protection, authorization, query scope restriction, and testing.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Nhận biết điểm khác nhau giữa **attribute name**, **filter value**, **DN/RDN** và **tên trường API**.
-- Giải thích vì sao **escape giá trị filter không làm an toàn tên thuộc tính động**.
-- Dùng **allowlist mapping** để giới hạn attribute trong filter, projection, sort, compare và modify.
-- Tạo truy vấn LDAP an toàn với ví dụ Python `ldap3` và Java JNDI.
-- Phân biệt **LDAP injection** với **đọc/ghi sai thuộc tính do phân quyền**, dù cú pháp filter hợp lệ.
-- Kiểm thử attribute lạ, attribute nhạy cảm, cú pháp option/OID và giá trị chứa ký tự đặc biệt.
+- Distinguish **attribute names**, **filter values**, **DNs/RDNs**, and **API field names**.
+- Explain why **escaping filter values does not make dynamic attribute names safe**.
+- Use **allowlist mapping** to constrain attributes across filters, projections, sorting, comparisons, and modifications.
+- Build safe LDAP queries with Python `ldap3` and Java JNDI examples.
+- Distinguish **LDAP injection** from **unauthorized attribute reads/writes caused by missing authorization**, even when filter syntax is valid.
+- Test unknown attributes, sensitive attributes, option/OID syntax, and values containing special characters.
 
-## 2. Nền tảng: LDAP attribute nằm ở đâu trong filter?
+## 2. Background: Where Do LDAP Attributes Sit in a Filter?
 
-Một LDAP search filter ở dạng văn bản có thể biểu diễn:
+An LDAP search filter in text representation can look like:
 
 ~~~text
 (uid=alice)
@@ -30,20 +30,20 @@ Một LDAP search filter ở dạng văn bản có thể biểu diễn:
 (|(uid=alice)(mail=alice@example.test))
 ~~~
 
-Trong ví dụ thứ ba:
+In the third example:
 
-- `&` là phép kết hợp **AND**.
-- `objectClass` và `uid` là **tên thuộc tính**.
-- `inetOrgPerson` và `alice` là **giá trị so sánh**.
-- Dấu ngoặc `(`, `)` và dấu `=` là **cú pháp filter**.
+- `&` is the **AND** combinator.
+- `objectClass` and `uid` are **attribute names**.
+- `inetOrgPerson` and `alice` are **comparison values**.
+- Parentheses `(`, `)` and `=` are **filter syntax**.
 
-Tùy loại filter, LDAP còn hỗ trợ các biểu thức như equality, presence, substring, approximate, greater-or-equal và less-or-equal. Ngữ pháp chi tiết được mô tả trong LDAP search filter string representation (RFC 4515). Attribute description và schema được mô tả trong các tài liệu LDAP liên quan, trong đó có RFC 4512.
+Depending on filter type, LDAP also supports equality, presence, substring, approximate, greater-or-equal, and less-or-equal expressions. Detailed grammar is specified in LDAP search filter string representation (RFC 4515). Attribute descriptions and schemas are specified in related LDAP documents, including RFC 4512.
 
-**Điểm bảo mật:** Nếu ứng dụng muốn tìm email, người dùng nên chỉ quyết định **email cần tìm**, chứ không được tùy ý biến `mail` thành một attribute khác, một fragment cú pháp, hoặc một trường nhạy cảm ngoài hợp đồng.
+**Security point:** If an application intends to look up an email, the user should only specify the **email to find**, never arbitrarily turn `mail` into a different attribute, a syntax fragment, or an out-of-contract sensitive field.
 
-### 2.1. Mô hình dữ liệu đơn giản
+### 2.1. Simple Data Model
 
-Giả sử LDAP directory chứa entry:
+Suppose an LDAP directory contains an entry:
 
 ~~~ldif
 dn: uid=alice,ou=people,dc=example,dc=test
@@ -54,19 +54,19 @@ sn: Nguyen
 mail: alice@example.test
 ~~~
 
-Một API tìm kiếm danh bạ có thể hỗ trợ lựa chọn:
+A directory search API might support these choices:
 
-| Khóa API công khai | Thuộc tính LDAP do server chọn | Mục đích |
+| Public API Key | Server-Selected LDAP Attribute | Purpose |
 | --- | --- | --- |
-| `login` | `uid` | Tìm theo định danh đăng nhập. |
-| `email` | `mail` | Tìm theo địa chỉ email. |
-| `name` | `cn` | Tìm theo tên hiển thị. |
+| `login` | `uid` | Search by login identifier. |
+| `email` | `mail` | Search by email address. |
+| `name` | `cn` | Search by display name. |
 
-Khóa API như `email` **không nhất thiết trùng** tên attribute thật `mail`. Việc tách hai lớp giúp ứng dụng không để client biết hoặc điều khiển tùy ý schema LDAP nội bộ.
+An API key like `email` **does not have to match** the real attribute name `mail`. Separating the two layers prevents clients from knowing or arbitrarily controlling the internal LDAP schema.
 
-## 3. Vì sao tên thuộc tính động là một trust boundary?
+## 3. Why Are Dynamic Attribute Names a Trust Boundary?
 
-Một API linh hoạt có thể nhận:
+A flexible API might accept:
 
 ~~~json
 {
@@ -75,10 +75,10 @@ Một API linh hoạt có thể nhận:
 }
 ~~~
 
-Thiết kế nguy hiểm là cho phép `field` trở thành **nguyên văn attribute description**:
+The dangerous design is letting `field` become a **verbatim attribute description**:
 
 ~~~python
-# KHÔNG AN TOÀN: client trực tiếp chọn vị trí thuộc tính trong filter.
+# UNSAFE: client directly controls the attribute position in the filter.
 attribute_from_client = payload["field"]
 value_from_client = payload["value"]
 
@@ -87,75 +87,75 @@ ldap_filter = (
 )
 ~~~
 
-Có hai vấn đề độc lập:
+There are two independent problems:
 
-1. **Injection vào cú pháp LDAP:** dữ liệu thô đưa vào vị trí attribute hoặc value có thể làm hỏng hay thay đổi cấu trúc filter nếu chứa ký tự ngữ pháp.
-2. **Lạm dụng trường hợp lệ:** ngay cả một tên attribute đúng cú pháp cũng có thể không thuộc tập API cho phép, ví dụ một thuộc tính cấu hình, quyền hoặc danh tính nhạy cảm.
+1. **Injection into LDAP syntax:** raw data placed into the attribute or value position can break or alter the filter structure if it contains grammatical characters.
+2. **Abuse of valid fields:** even a syntactically valid attribute name may fall outside what the API permits—for instance, a configuration, privilege, or sensitive identity attribute.
 
-Không phải mọi chuỗi attribute lạ đều làm filter parser hiểu thành biểu thức hợp lệ. Một giá trị sai cú pháp có thể chỉ khiến tìm kiếm thất bại. Tuy nhiên, không được dựa vào hành vi lỗi của parser làm cơ chế an toàn: ứng dụng phải **không trao quyền xây cú pháp truy vấn** cho client.
+Not every unusual attribute string is parsed by the filter parser into a valid expression. A malformed value may simply cause the search to fail. However, never rely on parser error behavior as a security mechanism: the application must **never grant the client control over constructing query syntax**.
 
 ~~~mermaid
 flowchart TD
-    A["Client gửi field và value"] --> B{"Server kiểm soát field?"}
-    B -->|"Không: chèn raw field"| C["Tên thuộc tính hoặc cấu trúc filter từ input"]
+    A["Client sends field and value"] --> B{"Does server control field?"}
+    B -->|"No: insert raw field"| C["Attribute name or filter structure from input"]
     C --> D["LDAP parser / directory search"]
-    D --> E["Lỗi cú pháp, sai phạm vi hoặc injection"]
-    B -->|"Có: ánh xạ allowlist"| F["Tên attribute cố định do server định nghĩa"]
-    F --> G["Escape assertion value đúng RFC 4515"]
-    G --> H["Lắp filter với schema cố định"]
-    H --> I["Search trong base/scope/quyền được phép"]
+    D --> E["Syntax error, wrong scope, or injection"]
+    B -->|"Yes: allowlist mapping"| F["Fixed attribute name defined by server"]
+    F --> G["Escape assertion value per RFC 4515"]
+    G --> H["Assemble filter with fixed schema"]
+    H --> I["Search within permitted base/scope/permissions"]
 ~~~
 
-## 4. Allowlist attribute khác escaping filter value
+## 4. Attribute Allowlisting Differs from Filter Value Escaping
 
-Đây là nội dung quan trọng nhất của bài.
+This is the most important takeaway of the lesson.
 
-**Allowlist attribute** giải quyết câu hỏi: *ứng dụng cho phép dùng những tên attribute nào trong vị trí cấu trúc?*
+**Attribute allowlisting** answers: *which attribute names is the application allowed to place in a structural position?*
 
-**Filter value escaping** giải quyết câu hỏi: *làm sao giữ dữ liệu tìm kiếm ở vai trò giá trị, thay vì có thể bị parser hiểu thành cú pháp filter?*
+**Filter value escaping** answers: *how do we keep search data in the role of a value instead of letting the parser interpret it as filter syntax?*
 
-Hai bước phải **kết hợp**, không thay thế nhau.
+The two steps must be **combined**, never substituted for one another.
 
-| Thành phần | Ví dụ | Kiểm soát chính | Không nên làm |
+| Component | Example | Primary Control | What Not to Do |
 | --- | --- | --- | --- |
-| Tên thuộc tính | `mail`, `uid`, `cn` | Map lựa chọn API sang tập tên cố định. | Chèn trực tiếp `req.body.field` vào filter. |
-| Giá trị equality | `alice@example.test` | Escape theo LDAP filter syntax hoặc API builder hỗ trợ value. | Nối raw value vào filter. |
-| Giá trị substring | Chuỗi tìm kiếm có `*` | Escape text theo semantics literal; wildcard do server quyết định. | Để `*` của người dùng vô tình thành wildcard. |
-| Search base DN | `ou=people,dc=example,dc=test` | Cố định base, hoặc chọn từ allowlist DN; kiểm tra quyền. | Cho client gửi tùy ý base DN. |
-| RDN component | `uid=alice` | Dùng DN/RDN escaping đúng RFC 4514 hoặc API DN builder. | Dùng filter escaping để dựng DN. |
-| Projection | `mail`, `cn` | Allowlist trường được phép trả về. | Dùng raw danh sách attributes từ client. |
-| Sort attribute | `cn` | Allowlist trường sắp xếp/controls, giới hạn chi phí. | Dùng raw sort key của client. |
-| Modify attribute | `telephoneNumber` | Allowlist riêng cho ghi + authorization. | Cho client cập nhật mọi tên attribute trong request. |
+| Attribute name | `mail`, `uid`, `cn` | Map API choices to a fixed set of names. | Insert `req.body.field` directly into filter. |
+| Equality value | `alice@example.test` | Escape per LDAP filter syntax or value-aware builder API. | Concatenate raw value into filter. |
+| Substring value | Search string with `*` | Escape text for literal semantics; server decides wildcards. | Let user's `*` accidentally act as a wildcard. |
+| Search base DN | `ou=people,dc=example,dc=test` | Fix base or pick from a DN allowlist; check permissions. | Let client send arbitrary base DNs. |
+| RDN component | `uid=alice` | Use RFC 4514 DN/RDN escaping or DN builder API. | Use filter escaping to build DNs. |
+| Projection | `mail`, `cn` | Allowlist fields permitted in output. | Pass raw attribute list from client. |
+| Sort attribute | `cn` | Allowlist sort fields/controls; cap cost. | Use client's raw sort key. |
+| Modify attribute | `telephoneNumber` | Separate write allowlist + authorization. | Let client update any attribute name in request. |
 
-### 4.1. Escaping theo RFC 4515 dành cho assertion value
+### 4.1. RFC 4515 Escaping for Assertion Values
 
-Các ký tự sau cần được escape ở ngữ cảnh filter value khi dùng string representation:
+The following characters must be escaped in the filter value context when using string representations:
 
-| Ký tự | Dạng escape thường dùng | Vì sao? |
+| Character | Common Escaped Form | Why? |
 | --- | --- | --- |
-| `*` | `\2a` | Có vai trò wildcard/presence trong filter. |
-| `(` | `\28` | Mở một nhóm biểu thức. |
-| `)` | `\29` | Đóng một nhóm biểu thức. |
-| `\` | `\5c` | Là ký tự escape. |
-| NUL | `\00` | Không được đưa thô vào giá trị string representation. |
+| `*` | `\2a` | Acts as wildcard/presence in filters. |
+| `(` | `\28` | Opens an expression group. |
+| `)` | `\29` | Closes an expression group. |
+| `\` | `\5c` | Is the escape character. |
+| NUL | `\00` | Must not appear raw in string representations. |
 
-Thư viện có thể chọn biểu diễn escaped tương đương theo chuẩn, đặc biệt với các octet và xử lý UTF-8. Hãy dùng hàm do thư viện LDAP cung cấp, thay vì tự triển khai escape bằng vài lệnh thay chuỗi.
+Libraries may choose equivalent standard-compliant escaped forms, especially for octets and UTF-8 handling. Use functions provided by your LDAP library rather than implementing escaping with a few string replacements.
 
-Ví dụ ý nghĩa:
+Illustrative example:
 
 ~~~text
-Input literal:   Alice (QA)*
+Literal input:   Alice (QA)*
 Filter value:    Alice \28QA\29\2a
-Filter equality: (cn=Alice \28QA\29\2a)
+Equality filter: (cn=Alice \28QA\29\2a)
 ~~~
 
-Ở đây dấu sao của người dùng phải là **dấu sao literal**, không phải ký hiệu tìm kiếm substring. Chuỗi dấu nháy đơn `'` không có cùng vai trò như trong SQL; **đừng dùng SQL escaping cho LDAP**.
+Here the user's asterisk must remain a **literal asterisk**, not a substring search marker. Single quotes `'` do not play the same role as in SQL; **do not use SQL escaping for LDAP**.
 
-### 4.2. Tại sao không áp dụng escape_filter_chars lên attribute?
+### 4.2. Why Not Apply `escape_filter_chars` to Attribute Names?
 
-Vị trí attribute description tuân theo ngữ pháp **tên thuộc tính**, không phải ngữ pháp **filter value**. Escape mọi ký tự trong tên theo cơ chế dành cho value có thể tạo tên không hợp lệ, hoặc không giới hạn được quyền tìm kiếm thuộc tính.
+The attribute description position obeys **attribute name** grammar, not **filter value** grammar. Escaping characters in a name with a value-escaping mechanism can yield invalid names or fail to restrict which attributes may be queried.
 
-Ngay cả khi một tên attribute có cú pháp hợp lệ, nó **vẫn có thể bị cấm bởi hợp đồng API**. Do vậy giải pháp ưu tiên là **mapping chính xác**:
+Even when an attribute name is syntactically valid, it **may still be forbidden by the API contract**. Hence the preferred solution is **exact mapping**:
 
 ~~~python
 SEARCH_ATTRIBUTES = {
@@ -169,13 +169,13 @@ if attribute is None:
     raise ValueError("Unsupported search field")
 ~~~
 
-Nếu chỉ cho phép ba lựa chọn này, client không thể tự đưa các thuộc tính khác vào filter, bất kể tên đó có khớp một regex “chỉ chữ và số” hay không.
+When only these three choices are permitted, clients cannot introduce other attributes into the filter, regardless of whether a name matches an "alphanumeric-only" regex.
 
-## 5. Ví dụ Python ldap3: tìm kiếm với allowlist và escape đúng ngữ cảnh
+## 5. Python `ldap3` Example: Searching with Allowlist and Context-Appropriate Escaping
 
-`ldap3` là thư viện LDAP client cho Python, có hàm `escape_filter_chars` dành cho giá trị filter.
+`ldap3` is an LDAP client library for Python that includes `escape_filter_chars` for filter values.
 
-### 5.1. Hàm service an toàn
+### 5.1. Safe Service Function
 
 ~~~python
 from ldap3 import SUBTREE
@@ -187,10 +187,10 @@ SEARCH_ATTRIBUTES = {
     "name": "cn",
 }
 
-# Những thuộc tính output được chủ động cho phép.
+# Output attributes explicitly permitted.
 RETURN_ATTRIBUTES = ["uid", "cn", "mail"]
 
-# Search base phải thuộc vùng mà service được phép tra cứu.
+# Search base must lie within the region the service is authorized to query.
 PEOPLE_BASE_DN = "ou=people,dc=example,dc=test"
 
 def search_people(connection, requested_field, requested_value):
@@ -207,7 +207,7 @@ def search_people(connection, requested_field, requested_value):
 
     escaped_value = escape_filter_chars(requested_value)
 
-    # attribute từ mapping cố định; escaped_value là value.
+    # attribute comes from a fixed map; escaped_value is the value.
     ldap_filter = (
         f"(&(objectClass=inetOrgPerson)"
         f"({attribute}={escaped_value}))"
@@ -222,51 +222,51 @@ def search_people(connection, requested_field, requested_value):
         time_limit=5,
     )
     if not ok:
-        # Nên phân biệt kết quả rỗng, timeout và lỗi LDAP
-        # theo API response/result của phiên bản thư viện.
+        # Distinguish empty results, timeouts, and LDAP errors
+        # per the library version's API response/result.
         raise RuntimeError("LDAP search failed")
 
     return connection.entries
 ~~~
 
-**Phân tích:**
+**Analysis:**
 
-1. `requested_field` chỉ được phép là một key như `email`, không phải LDAP attribute name trực tiếp.
-2. `SEARCH_ATTRIBUTES` ánh xạ sang `mail`/`uid`/`cn` là các chuỗi **do code ứng dụng định nghĩa**.
-3. `requested_value` được kiểm tra kiểu và chiều dài trước khi escape.
-4. `escape_filter_chars` bảo vệ giá trị theo ngữ pháp filter, không dùng để bảo vệ tên attribute.
-5. `PEOPLE_BASE_DN` cố định; ứng dụng không để client tự đổi phạm vi tìm kiếm.
-6. `RETURN_ATTRIBUTES` là danh sách output cố định; client không thể yêu cầu trường bí mật.
-7. `size_limit` và `time_limit` hỗ trợ kiểm soát tài nguyên, nhưng không thay cho hạn chế quyền.
+1. `requested_field` may only be a key like `email`, never a direct LDAP attribute name.
+2. `SEARCH_ATTRIBUTES` maps to `mail`/`uid`/`cn` strings **defined by application code**.
+3. `requested_value` is type- and length-checked before escaping.
+4. `escape_filter_chars` protects the value per filter grammar, not the attribute name.
+5. `PEOPLE_BASE_DN` is fixed; the application never lets clients alter search scope.
+6. `RETURN_ATTRIBUTES` is a fixed output list; clients cannot request secret fields.
+7. `size_limit` and `time_limit` assist resource control, yet do not replace privilege restrictions.
 
-Lưu ý về `ldap3`: giá trị boolean trả về, `connection.result`, exception và kết quả `connection.entries` có thể khác tùy chiến lược client, quyền và chính sách server. Ví dụ minh họa kỹ thuật xây filter; trong ứng dụng thực cần xử lý **không tìm thấy entry** khác với **LDAP operation failure**, giới hạn dữ liệu trả về và quản lý vòng đời kết nối.
+Note on `ldap3`: boolean return values, `connection.result`, exceptions, and `connection.entries` can vary by client strategy, permissions, and server policy. This example illustrates filter construction; real applications must distinguish **no entry found** from **LDAP operation failure**, cap returned data, and manage connection lifecycles.
 
-### 5.2. So sánh anti-pattern
+### 5.2. Anti-Pattern Comparison
 
 ~~~python
-# SAI: escaped_value có thể đã an toàn, nhưng raw_attr vẫn
-# do client quyết định vị trí thuộc tính.
+# WRONG: escaped_value may be safe, yet raw_attr still
+# lets the client control the attribute position.
 raw_attr = payload["field"]
 safe_value = escape_filter_chars(payload["value"])
 ldap_filter = f"({raw_attr}={safe_value})"
 ~~~
 
-Đoạn trên vẫn để client chọn **ngữ pháp hoặc một trường ngoài quyền**, vì chỉ `value` được escape. Không thể coi một filter an toàn chỉ từ việc nhìn thấy `escape_filter_chars` ở đâu đó trong code path.
+This snippet still lets the client choose **syntax or an unauthorized field**, because only `value` is escaped. Never deem a filter safe simply because `escape_filter_chars` appears somewhere in the code path.
 
-### 5.3. Không nên sửa bằng một regex cú pháp duy nhất
+### 5.3. Do Not Fix with a Single Syntax Regex
 
-Ví dụ kiểm tra:
+Example check:
 
 ~~~python
-# Chỉ minh họa loại kiểm tra KHÔNG ĐỦ:
+# Illustrates an INSUFFICIENT check:
 # re.fullmatch(r"[A-Za-z][A-Za-z0-9-]*", raw_attr)
 ~~~
 
-Một tên được regex chấp nhận như `userPassword` hoặc `memberOf` vẫn có thể không được API cho phép tìm kiếm. Ngoài ra, LDAP schema có **OID**, alias và option; regex tự viết vừa có thể không khớp ngữ pháp thực tế, vừa không giải quyết authorization. **Allowlist theo nghiệp vụ** mới là tiêu chí quyết định.
+A name accepted by regex such as `userPassword` or `memberOf` may still be disallowed for search by the API. Moreover, LDAP schemas have **OIDs**, aliases, and options; a hand-rolled regex may fail to match real grammar while still failing to solve authorization. A **business allowlist** is the deciding criterion.
 
-## 6. Java JNDI: filter arguments và attribute allowlist
+## 6. Java JNDI: Filter Arguments and Attribute Allowlisting
 
-Trong Java JNDI, `DirContext.search` có overload cho phép truyền **filter expression có placeholder** và **filter arguments**:
+In Java JNDI, `DirContext.search` has an overload accepting a **filter expression with placeholders** and **filter arguments**:
 
 ~~~java
 NamingEnumeration<SearchResult> search(
@@ -277,7 +277,7 @@ NamingEnumeration<SearchResult> search(
 )
 ~~~
 
-Ví dụ với những lựa chọn đã được giới hạn:
+Example with constrained choices:
 
 ~~~java
 import java.util.Map;
@@ -328,39 +328,39 @@ public class PeopleSearch {
 }
 ~~~
 
-Trong JNDI search overload này, `{0}` là placeholder cho **giá trị filter argument**; thư viện chịu trách nhiệm biểu diễn giá trị khi tạo filter. Tên thuộc tính vẫn phải được chọn qua `FIELDS`; **không có lý do để giả định filter argument placeholder có thể thay tên attribute**.
+In this JNDI search overload, `{0}` is a placeholder for a **filter argument value**; the library handles representing the value when constructing the filter. The attribute name must still be picked from `FIELDS`; **there is no reason to assume a filter argument placeholder can substitute an attribute name**.
 
-### 6.1. Những điều ví dụ Java chưa thay thế
+### 6.1. What the Java Example Does Not Replace
 
-- `DirContext` phải được tạo với kết nối và **cơ chế xác thực** thích hợp, qua TLS khi vận chuyển credentials hoặc dữ liệu nhạy cảm.
-- Caller phải có quyền truy vấn và xem những entry/attribute được trả về.
-- `NamingEnumeration` cần được xử lý và đóng đúng API sau khi sử dụng.
-- Khi xác định DN, referral, search scope và trang kết quả, phải theo chính sách của hệ thống LDAP thực tế.
-- Cần quản lý error handling để không tiết lộ DN nội bộ hoặc thông tin xác thực trong HTTP response.
+- `DirContext` must be initialized with an appropriate connection and **authentication mechanism**, over TLS when transporting credentials or sensitive data.
+- Callers must be authorized to query and view returned entries/attributes.
+- `NamingEnumeration` must be processed and closed properly via its API after use.
+- Handling of DNs, referrals, search scopes, and paged results must follow real LDAP system policy.
+- Error handling must avoid exposing internal DNs or authentication details in HTTP responses.
 
-## 7. Một allowlist cho mọi thao tác là chưa đủ
+## 7. One Allowlist for Every Operation Is Insufficient
 
-**Quyền tìm kiếm theo thuộc tính**, **quyền đọc giá trị trả về** và **quyền sửa thuộc tính** có thể khác nhau.
+**Permission to search by an attribute**, **permission to read its returned value**, and **permission to modify an attribute** can differ.
 
-Ví dụ:
+For example:
 
-| Thao tác | Có thể cho phép | Thường cần hạn chế |
+| Operation | May Be Permitted | Usually Must Be Restricted |
 | --- | --- | --- |
-| Tìm user theo field | `uid`, `mail`, `cn` | Field nhạy cảm hoặc không cần cho API. |
-| Trả về profile | `uid`, `cn`, `mail` | `userPassword`, secrets, thuộc tính cấu hình nội bộ. |
-| Sắp xếp | `cn`, `uid` | Attribute tính toán đắt đỏ, nội bộ hoặc không hỗ trợ sort. |
-| Cập nhật profile | `displayName`, `telephoneNumber` theo role | `memberOf`, `userPassword`, `objectClass` hoặc quyền tài khoản nếu không được cấp. |
-| Điều kiện phân quyền | Các thuộc tính nhóm/role được policy engine kiểm chứng | Dữ liệu raw hoặc nhóm do client tự khai. |
+| Search user by field | `uid`, `mail`, `cn` | Sensitive fields or fields unneeded for the API. |
+| Return profile | `uid`, `cn`, `mail` | `userPassword`, secrets, internal configuration attributes. |
+| Sort | `cn`, `uid` | Expensive computed attributes, internal fields, or unsortable attributes. |
+| Update profile | `displayName`, `telephoneNumber` per role | `memberOf`, `userPassword`, `objectClass`, or ungranted account privileges. |
+| Authorization conditions | Group/role attributes verified by policy engine | Raw data or client-self-declared groups. |
 
-Không nên tạo một allowlist chung chứa mọi attribute từng xuất hiện trong hệ thống rồi cho tất cả endpoint tìm, trả về và cập nhật chúng. Thiết kế các **allowlist theo thao tác, role và nghiệp vụ**; kiểm tra server-side authorization độc lập với khả năng hợp lệ của tên thuộc tính.
+Do not create one global allowlist containing every attribute ever seen in the system and allow every endpoint to search, return, and update them. Design **allowlists per operation, role, and business flow**; enforce server-side authorization independently of whether an attribute name is valid.
 
-### 7.1. Projection cũng là một ranh giới dữ liệu
+### 7.1. Projection Is Also a Data Boundary
 
-Ở LDAP search API, đối số `attributes` hoặc `SearchControls.setReturningAttributes(...)` quyết định **tên những thuộc tính được yêu cầu trả về**.
+In LDAP search APIs, the `attributes` parameter or `SearchControls.setReturningAttributes(...)` governs **which attribute names are requested back**.
 
 ~~~python
-# KHÔNG AN TOÀN về phạm vi dữ liệu nếu raw danh sách từ client
-# được chuyển tiếp mà không kiểm tra.
+# UNSAFE for data scope if a raw client list
+# is forwarded unchecked.
 requested_attrs = payload["attributes"]
 connection.search(
     search_base=PEOPLE_BASE_DN,
@@ -369,7 +369,7 @@ connection.search(
 )
 ~~~
 
-Giải pháp là ánh xạ các tên công khai thành tên LDAP được phép:
+The fix is mapping public names to permitted LDAP names:
 
 ~~~python
 PUBLIC_PROFILE_FIELDS = {
@@ -388,19 +388,19 @@ def make_projection(requested_keys):
     if unknown:
         raise ValueError("Unsupported output field")
 
-    # Không nhận raw LDAP attribute name từ client.
+    # Never accept raw LDAP attribute names from clients.
     return [PUBLIC_PROFILE_FIELDS[key] for key in requested_keys]
 ~~~
 
-API thực tế có thể luôn trả về một tập cố định, đơn giản hơn việc cho client tùy chọn. Nếu client không cần chọn attributes thì **không cung cấp tùy chọn** là giải pháp dễ kiểm soát hơn.
+Real APIs can simply return a fixed set, which is simpler than letting clients choose. If clients do not need to pick attributes, **not offering that option** is easier to control.
 
-### 7.2. Không dùng yêu cầu trả về “tất cả attributes” một cách vô thức
+### 7.2. Do Not Blindly Request "All Attributes"
 
-Một số client/server cho phép các cú pháp hoặc giá trị đặc biệt để yêu cầu nhiều thuộc tính. Việc đó có thể hữu ích cho công cụ quản trị nhưng không phù hợp API công khai mặc định. Cần quản lý cả **user attributes** và **operational attributes** theo chính sách server, tránh lấy nhiều hơn dữ liệu được phép tiết lộ. Không suy rằng “LDAP server sẽ chặn nên ứng dụng không cần giới hạn projection”.
+Some clients/servers support special syntax or values to request many attributes. While useful for admin tools, this is unsuitable as a default for public APIs. Manage both **user attributes** and **operational attributes** under server policy to avoid pulling more data than allowed for disclosure. Never assume "the LDAP server will block it so the app does not need projection limits."
 
-## 8. Sort key và tìm kiếm nâng cao
+## 8. Sort Keys and Advanced Search
 
-Nếu UI cho phép người dùng sắp xếp danh bạ theo tên hoặc email, cần dùng allowlist riêng cho các khóa sắp xếp:
+If the UI lets users sort a directory by name or email, use a dedicated allowlist for sort keys:
 
 ~~~python
 SORT_ATTRIBUTES = {
@@ -414,17 +414,17 @@ if sort_attribute is None:
     raise ValueError("Unsupported sort")
 ~~~
 
-Tùy server và thư viện LDAP, việc sắp xếp có thể diễn ra:
+Depending on the LDAP server and library, sorting may happen:
 
-- Phía ứng dụng sau khi nhận một tập kết quả đã giới hạn.
-- Qua LDAP **server-side sorting control**, nếu được server hỗ trợ và caller có quyền.
-- Bằng một API tìm kiếm khác có mô hình index/phân trang rõ ràng.
+- Application-side after receiving a bounded result set.
+- Via an LDAP **server-side sorting control**, if supported by the server and authorized for the caller.
+- Through another search API with explicit indexing/pagination models.
 
-Trong mọi trường hợp, **attribute dùng để sắp xếp** cũng phải được chọn từ tập được phép. Đồng thời giới hạn số lượng kết quả, kiểu dữ liệu và chi phí tìm kiếm. Cố định tên attribute chưa đủ nếu cho phép truy vấn một subtree rất rộng không có size/time limit.
+In all cases, the **attribute used for sorting** must also come from an allowed set. Also bound result count, data types, and search cost. Fixing attribute names is insufficient if queries can traverse a massive subtree without size/time limits.
 
-### 8.1. Tìm kiếm substring có chủ đích
+### 8.1. Intentional Substring Search
 
-Nếu sản phẩm cần chức năng “tên chứa từ khóa”, wildcard `*` có thể là **cú pháp do server quyết định**:
+If a product needs a "name contains keyword" feature, the `*` wildcard can be **server-decided syntax**:
 
 ~~~python
 def build_contains_cn_filter(text):
@@ -434,31 +434,31 @@ def build_contains_cn_filter(text):
     return f"(cn=*{escaped}*)"
 ~~~
 
-Trong filter này:
+In this filter:
 
-- Hai dấu `*` ngoài cùng là **wildcard do server thêm có chủ đích**.
-- Dấu `*` trong `text` của người dùng đã được escape thành literal.
-- Attribute `cn` là hằng số do server viết.
-- Cần tính tới hiệu năng; tìm substring không có index phù hợp có thể tốn tài nguyên.
+- The two outer `*` characters are **wildcards intentionally added by the server**.
+- Any `*` inside the user's `text` is escaped to literal.
+- The `cn` attribute is a server-written constant.
+- Performance must be considered; unindexed substring searches can be resource-intensive.
 
-Nếu sản phẩm chỉ cho phép exact match, không thêm wildcard. **Giữ ngữ nghĩa tìm kiếm theo hợp đồng**, không để người dùng vô tình kiểm soát loại so khớp.
+If the product only permits exact matches, do not add wildcards. **Keep search semantics aligned with the contract**, preventing users from inadvertently controlling match modes.
 
-## 9. Allowlist khi cập nhật LDAP attribute
+## 9. Allowlisting When Updating LDAP Attributes
 
-LDAP `ModifyRequest` chứa một tập **thao tác cập nhật** trên các attribute. Nếu một API nhận tùy ý tên attribute và giá trị, người gọi có thể cố sửa dữ liệu ngoài quyền, ngay cả khi không làm parser thay đổi ngữ pháp filter.
+An LDAP `ModifyRequest` carries a set of **modification operations** on attributes. If an API accepts arbitrary attribute names and values, callers can attempt to edit unauthorized data even without changing filter syntax.
 
-Ví dụ anti-pattern:
+Anti-pattern example:
 
 ~~~python
-# KHÔNG AN TOÀN về quyền cập nhật:
-# name/value được chuyển nguyên từ client vào modify operation.
+# UNSAFE for update authorization:
+# name/value passed verbatim from client into modify operation.
 connection.modify(
     entry_dn,
     {payload["attribute"]: [(MODIFY_REPLACE, [payload["value"]])]},
 )
 ~~~
 
-Một thiết kế tốt hơn:
+A better design:
 
 ~~~python
 from ldap3 import MODIFY_REPLACE
@@ -476,7 +476,7 @@ def modify_profile_field(connection, entry_dn, field, new_value,
     if type(new_value) is not str or not (1 <= len(new_value) <= 100):
         raise ValueError("Invalid field value")
 
-    # Hàm kiểm tra quyền minh họa: phải triển khai trong service.
+    # Illustrative authorization check: must be implemented in the service.
     if not actor_can_edit(authenticated_actor, entry_dn, field):
         raise PermissionError("Not authorized")
 
@@ -486,23 +486,23 @@ def modify_profile_field(connection, entry_dn, field, new_value,
     )
 ~~~
 
-**Phải xác minh DN đích** thuộc tài nguyên mà actor được phép sửa, không chỉ kiểm tra field. `entry_dn` nên được resolve từ identity/database đáng tin và kiểm chứng quyền với entry thực tế; không tin một DN raw mà client đưa tới.
+**You must verify that the target DN** belongs to a resource the actor is permitted to edit, not merely validate the field. `entry_dn` should be resolved from a trusted identity/database and checked against the actual entry; never trust a raw DN supplied by the client.
 
-Các attribute chứa credential, membership, role hoặc policy thường cần **luồng cập nhật riêng** với quyền và quy trình kiểm soát tương ứng. **Allowlist không thay thế quyền của directory server**: service account LDAP vẫn nên có ACL tối thiểu cho các thao tác đọc/ghi được phép.
+Attributes holding credentials, memberships, roles, or policies usually require **dedicated update flows** with matching permissions and controls. **Allowlists do not replace directory server permissions**: the LDAP service account should still carry least-privilege ACLs for allowed read/write operations.
 
-## 10. LDAP schema, alias, OID và attribute options
+## 10. LDAP Schemas, Aliases, OIDs, and Attribute Options
 
-LDAP có hệ thống schema để mô tả attribute type. Một **attribute description** có thể dựa trên tên mô tả hoặc **numeric OID**, và trong một số ngữ cảnh có thêm **option** (ví dụ liên quan ngôn ngữ hoặc cách truyền giá trị). Nhiều schema hỗ trợ alias cho cùng attribute type.
+LDAP uses a schema system to describe attribute types. An **attribute description** can rely on a descriptive name or a **numeric OID**, and in some contexts include **options** (e.g., related to language or value transfer format). Many schemas support aliases for the same attribute type.
 
-Các vấn đề cần chú ý:
+Points to watch:
 
-1. **Tên attribute đúng cú pháp không đồng nghĩa hợp lệ về nghiệp vụ.** Một attribute có thể tồn tại trong directory nhưng không được API này cho phép.
-2. **OID và alias** có thể là cách gọi khác cho một attribute type; nếu API để client nhập tên raw rồi chỉ so khớp cú pháp, có thể bỏ sót mục tiêu chính sách.
-3. **Chữ hoa/chữ thường** trong LDAP attribute description thường không mang ý nghĩa phân biệt, nhưng ứng dụng không nên dựa vào các phép normalize tự chế để hợp thức hóa một tên raw không có trong hợp đồng.
-4. **Attribute options** như `;lang-en` hoặc `;binary` có ngữ nghĩa tùy loại attribute/schema/server. Không cho client ghép tùy ý option sau một tên đã cho phép.
-5. **Schema drift** có thể khiến những attribute khác nhau giữa LDAP server, Active Directory hoặc phiên bản schema. Mapping cần được xác minh trên hệ directory đang dùng.
+1. **A syntactically valid attribute name does not mean business-valid.** An attribute can exist in the directory yet not be allowed by this API.
+2. **OIDs and aliases** can be alternate ways to reference the same attribute type; letting clients supply raw names with only syntax matching can bypass policy intent.
+3. **Case sensitivity** in LDAP attribute descriptions is generally case-insensitive, yet applications should not rely on ad-hoc normalization to legitimize raw names outside the contract.
+4. **Attribute options** like `;lang-en` or `;binary` have meanings depending on attribute type/schema/server. Never let clients append arbitrary options after an allowed name.
+5. **Schema drift** can cause attributes to differ across LDAP servers, Active Directory, or schema versions. Mappings must be verified against the active directory system.
 
-Ví dụ, nếu API public chỉ có `email` và `name`, hãy map trực tiếp sang các **chuỗi canonical ổn định**:
+For example, if a public API only exposes `email` and `name`, map them directly to **stable canonical strings**:
 
 ~~~python
 SEARCH_ATTRIBUTES = {
@@ -511,117 +511,117 @@ SEARCH_ATTRIBUTES = {
 }
 ~~~
 
-Không có lý do cần cho client gửi `mail;lang-en` hoặc OID thay thế chỉ để tìm email, trừ khi đó là yêu cầu nghiệp vụ đã được định nghĩa và cấp quyền riêng. Với server có alias hoặc option cần hỗ trợ, hãy **liệt kê cụ thể từng lựa chọn** trong mapping thay vì mở rộng tùy ý.
+There is no reason to let clients send `mail;lang-en` or an alternate OID just to search by email, unless explicitly defined and authorized as a business requirement. On servers where aliases or options must be supported, **explicitly enumerate each option** in the mapping rather than allowing arbitrary extensions.
 
-### 10.1. Regex hợp lệ cú pháp không thay cho allowlist
+### 10.1. Syntactically Valid Regex Does Not Replace an Allowlist
 
-Một đoạn code có thể dùng regex để kiểm tra tên attribute theo một tập ký tự trông hợp lệ. Nhưng:
+Code might use regex to validate attribute names against a seemingly safe character set. However:
 
-- Có thể loại nhầm OID hoặc option hợp lệ trong schema.
-- Có thể chấp nhận một tên attr hoàn toàn không được chức năng cho phép.
-- Không kiểm tra được attribute thuộc trường nhạy cảm hay thuộc quyền role nào.
-- Không xác minh được liệu attribute có thể được dùng trong filter, sort hoặc modify với semantics mong muốn.
+- It may wrongly reject valid OIDs or options in a schema.
+- It may accept an attribute name completely disallowed by the feature.
+- It cannot determine whether an attribute is sensitive or restricted by role.
+- It cannot verify whether the attribute supports filtering, sorting, or modifying with the expected semantics.
 
-**Schema validation** trả lời “có dùng được ở LDAP không?”; **application allowlist và authorization** trả lời “chức năng/người gọi này có được phép dùng không?”. Cần cả hai khi xây API phức tạp.
+**Schema validation** answers "can LDAP use this?"; **application allowlists and authorization** answer "is this feature/caller permitted to use it?" Both are needed in complex APIs.
 
-## 11. DN/RDN escaping khác với filter escaping
+## 11. DN/RDN Escaping Differs from Filter Escaping
 
-Ngoài tìm kiếm filter, LDAP dùng **DN** để định danh entry. Ví dụ:
+Beyond filter searches, LDAP uses **DNs** to identify entries. For example:
 
 ~~~text
 uid=alice,ou=people,dc=example,dc=test
 ~~~
 
-Nếu ứng dụng cần xây **RDN** từ một phần giá trị, phải dùng cơ chế escape đúng ngữ pháp **LDAP DN/RDN (RFC 4514)** hoặc API DN builder của thư viện. **Không dùng hàm escape cho filter value để tạo DN**.
+If an application must build an **RDN** from a value, it must use escaping matching **LDAP DN/RDN grammar (RFC 4514)** or the library's DN builder API. **Never use filter-value escaping functions to build a DN**.
 
-| Ngữ cảnh | Ví dụ | Cách xử lý |
+| Context | Example | Handling |
 | --- | --- | --- |
-| LDAP filter assertion value | `(uid=...)` | Filter value escaping theo RFC 4515. |
-| LDAP filter attribute description | Phần `uid` trong `(uid=alice)` | Application allowlist cho attribute. |
-| LDAP DN/RDN | `uid=alice,ou=people,...` | DN/RDN escaping/builder theo RFC 4514; kiểm tra base và quyền. |
-| SQL sau khi đọc LDAP data | Trường LDAP được đưa vào SQL query | SQL parameter binding. |
-| HTML render kết quả LDAP | `cn` hoặc `mail` hiển thị trên website | Contextual output encoding hoặc DOM text API. |
+| LDAP filter assertion value | `(uid=...)` | Filter value escaping per RFC 4515. |
+| LDAP filter attribute description | The `uid` portion in `(uid=alice)` | Application allowlist for attributes. |
+| LDAP DN/RDN | `uid=alice,ou=people,...` | RFC 4514 DN/RDN escaping/builder; verify base and permissions. |
+| SQL after reading LDAP data | LDAP field passed into SQL query | SQL parameter binding. |
+| HTML rendering LDAP results | `cn` or `mail` displayed on a website | Contextual output encoding or DOM text APIs. |
 
-Ví dụ một mã xử lý DN không đúng:
+Example of incorrect DN handling:
 
 ~~~python
-# SAI: escape filter không bảo vệ ngữ pháp DN/RDN.
+# WRONG: filter escaping does not protect DN/RDN grammar.
 unsafe_rdn = "uid=" + escape_filter_chars(user_supplied_uid)
 ~~~
 
-Thay vào đó, ưu tiên **tìm entry bằng filter có parameter/escaping** và dùng **DN do directory trả về**, sau đó kiểm tra DN đó thuộc base và tài nguyên được phép. Khi buộc phải dựng DN mới, dùng hàm DN/RDN builder được tài liệu thư viện khuyến nghị và kiểm tra input theo hợp đồng.
+Instead, prefer **finding entries via a parameterized/escaped filter** and using the **DN returned by the directory**, then verifying that DN falls within the permitted base and resource. When constructing a new DN is unavoidable, use the library-recommended DN/RDN builder and validate input against the contract.
 
-## 12. Scope, base DN và LDAP ACL là lớp bảo vệ độc lập
+## 12. Scope, Base DN, and LDAP ACLs Are Independent Protection Layers
 
-Giả sử ứng dụng chỉ được tra cứu danh bạ nhân viên trong:
+Suppose an application should only search the employee directory under:
 
 ~~~text
 ou=people,dc=example,dc=test
 ~~~
 
-Một người có thể thử tìm trong `ou=admins`, `ou=serviceAccounts` hoặc rộng hơn cả domain nếu API nhận raw base DN. Dù **attribute và value đều an toàn về cú pháp**, mở rộng search base vẫn có thể làm lộ dữ liệu ngoài chức năng.
+Someone might attempt to search inside `ou=admins`, `ou=serviceAccounts`, or the whole domain if the API accepts a raw base DN. Even when **both attributes and values are syntactically safe**, broadening the search base can expose data beyond the feature's scope.
 
-Các biện pháp:
+Controls:
 
-- Cố định **search base** hoặc chọn từ một tập base DN do server định nghĩa.
-- Chọn `BASE`, `LEVEL` hay `SUBTREE` theo đúng yêu cầu nghiệp vụ; chỉ dùng subtree khi cần.
-- Áp dụng ACL của directory server, phân quyền application-level và identity của caller.
-- Giới hạn số kết quả/độ dài thời gian query, phân trang khi phù hợp.
-- Dùng TLS cho kết nối chứa credentials hoặc dữ liệu nhạy cảm và bảo vệ credential của bind account.
-- Không giả định rằng một entry đọc được bằng tài khoản service là entry mà **người dùng HTTP** được quyền xem.
+- Fix the **search base** or select from a server-defined set of base DNs.
+- Choose `BASE`, `LEVEL`, or `SUBTREE` strictly per business need; use subtree only when required.
+- Enforce directory server ACLs, application-level authorization, and caller identity checks.
+- Cap result counts/query durations, and paginate when appropriate.
+- Use TLS for connections carrying credentials or sensitive data, and protect bind account credentials.
+- Never assume an entry readable by a service account is an entry the **HTTP user** is permitted to view.
 
-**Least privilege** hỗ trợ giới hạn hậu quả nếu còn lỗi injection hoặc lỗ hổng nghiệp vụ. Nhưng một bind account chỉ có quyền đọc vẫn có thể làm lộ những entry/attribute được account đó nhìn thấy. Phải giới hạn projection và authorization tại service.
+**Least privilege** limits impact if an injection or business flaw remains. Yet even a read-only bind account can expose every entry/attribute visible to it. Restrict projections and enforce authorization in the service.
 
-## 13. Xác thực và kiểm tra quyền: một search filter đúng chưa đủ
+## 13. Authentication and Authorization: A Valid Search Filter Is Not Enough
 
-LDAP thường được dùng cho xác thực, tra cứu tài khoản và membership. Nếu một service xây filter theo tên đăng nhập:
+LDAP is commonly used for authentication, account lookup, and membership checks. If a service constructs a filter by username:
 
 ~~~text
 (&(objectClass=inetOrgPerson)(uid=<user-input>))
 ~~~
 
-Nên:
+You should:
 
-1. Giữ `uid` là tên attribute **cố định do server xác định**.
-2. Escape `user-input` theo filter value grammar hoặc dùng API builder chuyên dụng.
-3. Giới hạn base DN, scope và số entry được phép khớp; xử lý không tìm thấy hoặc trùng tên đúng chính sách.
-4. Kiểm tra chứng thực bằng cơ chế thích hợp, không coi chỉ “tìm thấy entry” là đã xác thực.
-5. Sau khi xác thực, kiểm tra **authorization** độc lập theo role/group/tenant và chính sách ứng dụng.
+1. Keep `uid` as a **fixed, server-determined** attribute name.
+2. Escape `user-input` per filter value grammar or use a dedicated builder API.
+3. Limit base DN, scope, and allowed match count; handle not-found or duplicate names per policy.
+4. Verify credentials via an appropriate authentication mechanism, never treating "entry found" as authenticated.
+5. After authentication, enforce **authorization** independently by role/group/tenant and application policy.
 
-**Không dùng tên attribute hay nhóm raw do người dùng khai để quyết định đặc quyền.** Nếu ứng dụng tra cứu membership, cách giải thích `memberOf` hoặc các nhóm lồng nhau tùy directory; cần chính sách rõ và kiểm thử, không chỉ ghép một filter rồi quyết định quyền từ một string.
+**Never use raw attribute names or client-declared group names to grant privileges.** When querying memberships, interpretation of `memberOf` or nested groups depends on the directory; establish clear policies and test them rather than assembling a filter and deciding privileges from a single string.
 
-### 13.1. Một ví dụ sai ngữ cảnh
+### 13.1. A Context-Mismatched Example
 
 ~~~python
-# Query có thể đúng cú pháp nhưng vẫn sai quyền nghiệp vụ:
+# Query may be syntactically valid yet violate business authorization:
 attribute = "mail"
 value = escape_filter_chars(requested_email)
 ldap_filter = f"({attribute}={value})"
 
-# Không đồng nghĩa user HTTP được xem mọi entry khớp email.
+# Does not mean the HTTP user may view every entry matching that email.
 ~~~
 
-Cấu trúc LDAP an toàn chỉ giải quyết **một lớp injection**. Cần hạn chế dữ liệu trả về và actor được phép tra cứu thông tin đó.
+Safe LDAP structure addresses only **one injection layer**. Restrict returned data and which actors are authorized to query that information.
 
-## 14. Dữ liệu được lưu hoặc đi qua nhiều hệ thống vẫn chưa đáng tin mặc định
+## 14. Stored Data or Data Passing Across Systems Remains Untrusted by Default
 
-Một attribute value có thể đến từ:
+An attribute value may originate from:
 
-- HTTP request, user profile hoặc SSO claim;
-- database hoặc cache;
-- event/queue xử lý đồng bộ hóa user;
-- log hoặc báo cáo cũ;
-- import LDAP/CSV;
-- kết quả tra cứu từ một LDAP directory khác.
+- HTTP requests, user profiles, or SSO claims;
+- databases or caches;
+- events/queues handling user synchronization;
+- legacy logs or reports;
+- LDAP/CSV imports;
+- lookup results from another LDAP directory.
 
-Nếu service đọc tên field từ cấu hình bên ngoài hoặc một record trong database rồi dùng làm **LDAP attribute name**, nó vẫn cần allowlist. Đó có thể là **second-order injection hoặc lỗi vượt phạm vi truy vấn** tùy điểm sink.
+If a service reads a field name from external configuration or a database record and uses it as an **LDAP attribute name**, it still requires an allowlist. That can become **second-order injection or a query-scope bypass** depending on the sink.
 
 ~~~python
-# KHÔNG AN TOÀN: cấu hình/record bên ngoài chọn attribute trực tiếp.
+# UNSAFE: external config/record directly picks the attribute.
 ldap_filter = f"({stored_record['lookup_attr']}={escaped_value})"
 ~~~
 
-An toàn hơn: lưu một **khóa nghiệp vụ** như `email`, sau đó map lại theo allowlist hiện tại trước khi dùng:
+Safer: store a **business key** such as `email`, then re-map it through the current allowlist before use:
 
 ~~~python
 lookup_key = stored_record["lookup_kind"]
@@ -630,99 +630,99 @@ if attribute is None:
     raise ValueError("Unsupported stored lookup type")
 ~~~
 
-Việc record đã nằm trong database hoặc được gửi từ service nội bộ **không biến nó thành SQL/LDAP/HTML syntax tin cậy**. Mỗi nơi diễn giải lại dữ liệu cần lớp kiểm soát đúng ngữ cảnh.
+Having a record in a database or receiving it from an internal service **does not turn it into trusted SQL/LDAP/HTML syntax**. Every place that re-interprets data requires context-specific controls.
 
-## 15. Phân biệt LDAP injection với các lỗi liên quan
+## 15. Distinguishing LDAP Injection from Related Vulnerabilities
 
-| Tình huống | Bản chất | Cách phòng vệ |
+| Scenario | Root Nature | Defense |
 | --- | --- | --- |
-| Raw value làm biến đổi filter | **LDAP filter injection** | Escape/filter builder cho assertion value. |
-| Raw attribute name/chunk được nối vào filter | **Injection vào cấu trúc filter** hoặc truy vấn ngoài hợp đồng | Attribute allowlist; tránh raw fragment. |
-| Attribute hợp lệ nhưng nhạy cảm được dùng để tra cứu | **Lỗi phạm vi dữ liệu/quyền**; không nhất thiết injection | Allowlist theo chức năng và authorization. |
-| Client tự chọn base DN ngoài phạm vi | **Broken access control/scope abuse** | Base allowlist, ACL, xác minh DN. |
-| Input được dùng để dựng DN sai cách | **DN injection hoặc DN parsing mismatch** | DN/RDN builder và kiểm soát base. |
-| Update một field không được cấp quyền | **Broken field-level authorization** | Allowlist ghi riêng + ACL. |
-| Giá trị từ LDAP được render thành HTML | **XSS** ở output sink | Contextual output encoding/DOM text API. |
-| Giá trị LDAP đưa vào SQL query động | **SQL injection** ở SQL sink | Parameterized SQL API. |
-| Nội dung LDAP được LLM đọc như lệnh | **Prompt injection** trong workflow AI | Phân cấp chỉ dẫn và kiểm soát tool. |
+| Raw value alters the filter | **LDAP filter injection** | Escaping/filter builder for assertion values. |
+| Raw attribute name/chunk concatenated into filter | **Filter structure injection** or out-of-contract query | Attribute allowlist; avoid raw fragments. |
+| Valid yet sensitive attribute used for lookup | **Data-scope/authorization flaw**; not necessarily injection | Feature-specific allowlists and authorization. |
+| Client picks out-of-scope base DN | **Broken access control / scope abuse** | Base allowlists, ACLs, DN verification. |
+| Input used to build a DN improperly | **DN injection or DN parsing mismatch** | DN/RDN builders and base controls. |
+| Updating an unauthorized field | **Broken field-level authorization** | Separate write allowlist + ACLs. |
+| Values from LDAP rendered into HTML | **XSS** at output sink | Contextual output encoding / DOM text APIs. |
+| LDAP values passed into dynamic SQL queries | **SQL injection** at SQL sink | Parameterized SQL APIs. |
+| LDAP content read by an LLM as commands | **Prompt injection** in AI workflows | Instruction hierarchy and tool controls. |
 
-**Cùng một giá trị có thể an toàn ở filter LDAP nhưng không an toàn khi chuyển sang interpreter khác**. Không áp dụng duy nhất một hàm escape cho toàn hệ thống.
+**The same value can be safe in an LDAP filter yet unsafe when passed to another interpreter.** Never apply a single escaping function across the entire system.
 
-## 16. Phòng thủ nhiều lớp cho LDAP search và modify
+## 16. Layered Defense for LDAP Search and Modify
 
-| Lớp | Biện pháp | Ý nghĩa |
+| Layer | Control | Purpose |
 | --- | --- | --- |
-| Thiết kế API | API chỉ nhận business key `email`, `login`, `name` | Không cho client nhập LDAP filter/attribute raw. |
-| Schema/type validation | Field là enum, value là string phù hợp, giới hạn độ dài | Chặn dữ liệu sai hợp đồng. |
-| Attribute allowlist | Map khóa nghiệp vụ sang attribute canonical cố định | Giữ phần cấu trúc do server kiểm soát. |
-| Filter value escaping/builder | Escape `*`, `(`, `)`, `\`, NUL | Giữ assertion value là literal. |
-| Search scope/limits | Base DN, scope, size/time limit hợp lý | Hạn chế miền dữ liệu và tài nguyên. |
-| LDAP ACL/least privilege | Bind account với quyền đọc/ghi tối thiểu | Giảm tác động khi còn lỗi. |
-| Application authorization | Kiểm tra actor, target, field, action | Ngăn lộ hoặc sửa entry ngoài quyền. |
-| Audit/monitoring | Theo dõi search rộng, modify nhạy cảm, lỗi lọc | Hỗ trợ phát hiện/điều tra. |
-| Tests | Kiểm tra attribute lạ, value đặc biệt, quyền chéo phạm vi | Ngăn regression và xác minh bất biến. |
+| API design | API accepts only business keys `email`, `login`, `name` | Prevents clients from supplying raw LDAP filters/attributes. |
+| Schema/type validation | Field is an enum, value is a bounded string | Blocks out-of-contract inputs. |
+| Attribute allowlist | Map business keys to fixed canonical attributes | Keeps structure under server control. |
+| Filter value escaping/builder | Escape `*`, `(`, `)`, `\`, NUL | Keeps assertion values literal. |
+| Search scope/limits | Reasonable base DN, scope, size/time limits | Limits data domain and resource usage. |
+| LDAP ACL / least privilege | Bind account with minimal read/write privileges | Reduces impact if flaws remain. |
+| Application authorization | Check actor, target, field, action | Prevents unauthorized entry disclosure or modification. |
+| Audit/monitoring | Track broad searches, sensitive modifications, filter errors | Aids detection and investigation. |
+| Tests | Test unknown attributes, special values, cross-scope access | Prevents regressions and verifies invariants. |
 
-**WAF hoặc blacklist ký tự chỉ là lớp phụ.** Một LDAP query có thể được tạo bởi worker nội bộ hoặc nhận dữ liệu đã lưu, không đi qua WAF. Kiểm soát quan trọng nhất nằm tại **điểm dựng filter, projection, sort, modify và kiểm tra quyền**.
+**A WAF or character blacklist is only a secondary layer.** An LDAP query may be constructed by an internal worker or consume stored data without passing through a WAF. The primary controls belong at **filter construction, projection, sorting, modification, and authorization checks**.
 
-## 17. Case study: API danh bạ có chọn trường tìm kiếm
+## 17. Case Study: Directory API with Search Field Selection
 
-Một endpoint cho phép tìm nhân viên theo email hoặc login:
+An endpoint allows looking up employees by email or login:
 
 ~~~http
 GET /directory/search?field=email&value=alice%40example.test
 ~~~
 
-Các bước hợp lý:
+Sensible steps:
 
-1. HTTP framework parse query string, cung cấp `field` và `value` dưới dạng dữ liệu.
-2. Schema yêu cầu `field` thuộc `email`/`login`/`name`; `value` là string có giới hạn.
-3. Map `field=email` thành `mail` bằng allowlist.
-4. Escape `value` theo ngữ pháp filter assertion value.
-5. Dựng filter với `objectClass=inetOrgPerson` cố định và điều kiện `mail`.
-6. Search dưới `ou=people,dc=example,dc=test`, giới hạn số kết quả và thời gian.
-7. Trả về chỉ `uid`, `cn`, `mail` nếu actor được quyền xem.
-8. Render vào HTML bằng text API/contextual encoding; không coi dữ liệu LDAP là HTML an toàn.
+1. The HTTP framework parses the query string, providing `field` and `value` as data.
+2. Schema requires `field` to be in `email`/`login`/`name`; `value` is a bounded string.
+3. Map `field=email` to `mail` via allowlist.
+4. Escape `value` per filter assertion value grammar.
+5. Build a filter with fixed `objectClass=inetOrgPerson` and the `mail` condition.
+6. Search under `ou=people,dc=example,dc=test`, capping result count and duration.
+7. Return only `uid`, `cn`, `mail` if the actor is authorized to view them.
+8. Render into HTML using text APIs/contextual encoding; never treat LDAP data as safe HTML.
 
-| Dữ liệu thử | Xử lý mong muốn |
+| Test Data | Desired Handling |
 | --- | --- |
-| `field=email` | Chọn `mail` do server định nghĩa. |
-| `field=name` | Chọn `cn` do server định nghĩa. |
-| `field=userPassword` | Từ chối dù attribute có thể tồn tại trong schema. |
-| `field=mail;lang-en` | Từ chối nếu không có lựa chọn nghiệp vụ riêng cho option này. |
-| `field=1.2.3.4` | Từ chối nếu OID đó không được allowlist. |
-| `value=Alice (QA)*` | Escape thành literal; không biến dấu `*` thành wildcard ngoài ý muốn. |
-| `value` là object/array | Từ chối vì API yêu cầu string. |
-| Client chọn base DN khác | Không cho phép thay search base từ raw input. |
+| `field=email` | Selects server-defined `mail`. |
+| `field=name` | Selects server-defined `cn`. |
+| `field=userPassword` | Rejected even if the attribute exists in the schema. |
+| `field=mail;lang-en` | Rejected unless a dedicated business option exists for it. |
+| `field=1.2.3.4` | Rejected if that OID is not allowlisted. |
+| `value=Alice (QA)*` | Escaped as literal; never turns `*` into an unintended wildcard. |
+| `value` is object/array | Rejected because the API expects a string. |
+| Client chooses another base DN | Changing search base via raw input is disallowed. |
 
-### 17.1. Tính đúng đắn và tính an toàn phải cùng tồn tại
+### 17.1. Correctness and Security Must Coexist
 
-Một tên hợp lệ có thể chứa dấu ngoặc hoặc dấu sao. Loại bỏ toàn bộ ký tự đặc biệt sẽ làm hỏng dữ liệu và tạo trải nghiệm sai. Hãy **giữ dữ liệu hợp lệ**, escape nó khi đưa vào LDAP filter và xác định rõ tìm kiếm exact hay substring. Ngược lại, một tên attribute đúng ngữ pháp nhưng nằm ngoài mục đích API cần bị từ chối.
+A valid name may contain parentheses or asterisks. Stripping all special characters corrupts data and degrades user experience. **Preserve valid data**, escape it when placing it into an LDAP filter, and clearly distinguish exact from substring searches. Conversely, a syntactically valid attribute name outside the API's purpose must be rejected.
 
-## 18. Kiểm thử allowlist LDAP attribute
+## 18. Testing LDAP Attribute Allowlisting
 
-Kiểm thử trong môi trường directory thử nghiệm được phép, với entry giả lập, bind account ít quyền và dữ liệu không nhạy cảm. Mục tiêu là chứng minh **người dùng không điều khiển attribute ngoài allowlist**, value không đổi cấu trúc filter, và query không vượt quyền.
+Test in an authorized test directory environment with mock entries, a low-privilege bind account, and non-sensitive data. The goal is to prove **users cannot control attributes outside the allowlist**, values do not alter filter structure, and queries do not exceed permissions.
 
-| Ca thử | Đầu vào | Bất biến cần kiểm tra |
+| Test Case | Input | Invariant to Verify |
 | --- | --- | --- |
-| Field hợp lệ | `email` | Filter dùng attribute `mail` cố định. |
-| Field không tồn tại | `unknown` | API từ chối trước khi gọi directory. |
-| Field nhạy cảm | `userPassword` | Không xuất hiện trong filter/projection/modify. |
-| Field có ngữ pháp filter | Chuỗi chứa dấu ngoặc/toán tử | Không được nối vào filter. |
-| Field có ký tự hoa khác | `EMAIL` | Chấp nhận/từ chối theo schema API đã công bố; không tự mở rộng quyền. |
-| Field là OID/alias/option | OID, `mail;lang-en` | Chỉ dùng nếu mapping đã quy định cụ thể. |
-| Value chứa `*` | `A*B` | Khi exact match, dấu sao được escape literal. |
-| Value chứa `(`, `)`, `\` | Chuỗi hợp lệ | Filter không đổi cấu trúc, không vỡ parser. |
-| Value rỗng/đại lượng lớn | Empty hoặc vượt giới hạn | Xử lý theo hợp đồng, tránh search toàn bộ. |
-| Projection raw field | `memberOf` hoặc field nhạy cảm | Không bị lộ nếu không thuộc output allowlist. |
-| Sort lạ | `password` hoặc attribute ngoài scope | Từ chối, không dùng control với raw attr. |
-| Modify field lạ | `memberOf` từ endpoint đổi profile | Không cập nhật; kiểm tra quyền ghi độc lập. |
-| Search base ngoài phạm vi | DN của nhánh admin | Không mở rộng search từ raw input. |
-| Dữ liệu đã lưu | Lookup key đến từ queue/DB | Map lại allowlist ở sink LDAP mới. |
-| Directory error | Bind thất bại, timeout | Phản hồi an toàn; không lộ bind credentials. |
+| Valid field | `email` | Filter uses fixed `mail` attribute. |
+| Non-existent field | `unknown` | API rejects before calling directory. |
+| Sensitive field | `userPassword` | Never appears in filter/projection/modify. |
+| Field with filter syntax | String with parentheses/operators | Never concatenated into filter. |
+| Field with different casing | `EMAIL` | Accepted/rejected per published API schema; never widens permissions. |
+| Field as OID/alias/option | OID, `mail;lang-en` | Permitted only if explicitly defined in mapping. |
+| Value containing `*` | `A*B` | In exact match, asterisk is escaped literally. |
+| Value containing `(`, `)`, `\` | Valid string | Filter structure unchanged; parser does not break. |
+| Empty/oversized value | Empty or over limit | Handled per contract, avoiding full-directory search. |
+| Projection raw field | `memberOf` or sensitive field | Not exposed unless in output allowlist. |
+| Unknown sort key | `password` or out-of-scope attribute | Rejected; no control sent with raw attribute. |
+| Unknown modify field | `memberOf` from profile-edit endpoint | Not updated; write permission checked independently. |
+| Out-of-scope search base | DN of admin branch | Search never expanded from raw input. |
+| Stored data | Lookup key from queue/DB | Re-mapped via allowlist at the new LDAP sink. |
+| Directory error | Bind failure, timeout | Safe response; bind credentials never leaked. |
 
-### 18.1. Unit test không cần kết nối LDAP thật
+### 18.1. Unit Tests Without a Real LDAP Connection
 
-Có thể tách chức năng dựng filter ra khỏi hàm thực hiện network query. Ví dụ:
+You can separate filter construction from the function executing network queries. For example:
 
 ~~~python
 from ldap3.utils.conv import escape_filter_chars
@@ -737,7 +737,7 @@ def build_safe_filter(field, value):
     return f"({FIELDS[field]}={escape_filter_chars(value)})"
 ~~~
 
-Một số assertion minh họa:
+Illustrative assertions:
 
 ~~~python
 def test_attribute_allowlist():
@@ -745,7 +745,7 @@ def test_attribute_allowlist():
         "(mail=a@example.test)"
     )
 
-    # Input là value string, không phải wildcard LDAP.
+    # Input is a value string, not an LDAP wildcard.
     assert build_safe_filter("login", "a*b") == r"(uid=a\2ab)"
 
     for rejected in ("userPassword", "mail;binary", "unknown"):
@@ -756,33 +756,33 @@ def test_attribute_allowlist():
             pass
 ~~~
 
-Trong test thật, cân nhắc thêm framework assertion và integration test với directory đã cấu hình đúng schema. Unit test trên chuỗi không chứng minh quyền LDAP server đã được triển khai đúng.
+In real tests, consider adding framework assertions and integration tests against a directory configured with the proper schema. String-level unit tests alone do not prove LDAP server permissions are configured properly.
 
-### 18.2. Integration test và side effects
+### 18.2. Integration Tests and Side Effects
 
 ~~~text
 Arrange:
-  - Tạo ou=people và ou=admins trong test directory.
-  - Tạo user thường với mail, uid, cn và một entry admin khác.
-  - Tạo service bind identity chỉ có ACL theo yêu cầu API.
+  - Create ou=people and ou=admins in the test directory.
+  - Create a normal user with mail, uid, cn and a separate admin entry.
+  - Create a service bind identity with ACLs scoped strictly to API needs.
 Act:
-  - Search email hợp lệ có ký tự đặc biệt.
-  - Search field ngoài allowlist.
-  - Cố xem hoặc sửa field nhạy cảm qua endpoint thông thường.
-  - Thử chọn base DN ngoài nhánh people.
+  - Search a valid email containing special characters.
+  - Search a field outside the allowlist.
+  - Attempt to read or edit a sensitive field via the standard endpoint.
+  - Attempt to select a base DN outside the people branch.
 Assert:
-  - Attribute được dùng đúng mapping, filter giữ cấu trúc.
-  - Input bị từ chối không gây LDAP search/modify ngoài dự kiến.
-  - Entry admin không bị đọc/ghi trái quyền.
-  - Giá trị hợp lệ được trả về đúng, không bị phá vì blacklist.
-  - Audit và kết quả tìm kiếm phản ánh đúng actor/target.
+  - Mapped attribute is used accurately; filter preserves structure.
+  - Rejected inputs trigger no unintended LDAP search/modify calls.
+  - Admin entries cannot be read/written without authorization.
+  - Valid values return accurately without being mangled by blacklists.
+  - Audit logs and search results reflect the proper actor/target.
 ~~~
 
-**Không chỉ kiểm tra HTTP status.** Một endpoint có thể trả lỗi nhưng đã gọi directory hoặc cập nhật entry trước khi từ chối. Test phải đo **các lời gọi LDAP thực tế và trạng thái dữ liệu sau yêu cầu**.
+**Do not check only HTTP status.** An endpoint might return an error after already querying the directory or modifying an entry prior to rejection. Tests must measure **actual LDAP calls and post-request data state**.
 
-## 19. Code review: điểm nào cần tìm?
+## 19. Code Review: What to Look For?
 
-Tìm các nơi ứng dụng nhận **tên attribute hoặc cấu trúc filter** từ bên ngoài:
+Locate places where the application receives **attribute names or filter structure** from outside:
 
 ~~~text
 HTTP field / report config / message / DB row
@@ -802,89 +802,89 @@ HTTP field / report config / message / DB row
        directory + ACL / scope
 ~~~
 
-Câu hỏi review quan trọng:
+Key review questions:
 
-1. API có chấp nhận nguyên **LDAP filter string**, tên attribute, search base hay DN từ client?
-2. Nếu có field động, nó đã được **map qua hằng số server-side** theo chức năng chưa?
-3. Giá trị filter đã được escape theo RFC 4515 hoặc chuyển vào builder đúng cách chưa?
-4. Có nhầm **DN escaping** với **filter escaping** không?
-5. Projection, sort và modify có allowlist riêng, đúng role không?
-6. Có code dùng raw attribute để tìm group/role rồi trực tiếp quyết định authorization không?
-7. LDAP bind account có quyền vượt quá chức năng này không?
-8. Search base, scope, size limit, time limit và paging có hợp đồng rõ ràng không?
-9. Alias, OID, option hoặc khác biệt schema có khiến mapping sai nghĩa không?
-10. Dữ liệu từ DB/queue/config có bị dùng lại như tên attribute mà không qua mapping?
-11. Có log giá trị nhạy cảm hoặc render log không encode an toàn không?
-12. Có regression test cho input hợp lệ chứa ký tự đặc biệt và attribute nhạy cảm bị từ chối không?
+1. Does the API accept raw **LDAP filter strings**, attribute names, search bases, or DNs from clients?
+2. When dynamic fields exist, are they **mapped via server-side constants** per feature?
+3. Are filter values escaped per RFC 4515 or passed cleanly into a builder?
+4. Is **DN escaping** ever confused with **filter escaping**?
+5. Do projection, sorting, and modification each have distinct, role-appropriate allowlists?
+6. Does any code use raw attributes to look up groups/roles and directly grant authorization?
+7. Does the LDAP bind account hold permissions exceeding this feature?
+8. Do search base, scope, size limit, time limit, and paging have explicit contracts?
+9. Could aliases, OIDs, options, or schema differences cause mappings to change meaning?
+10. Is data from DBs/queues/configs reused as attribute names without passing through mapping?
+11. Are sensitive values logged or rendered without safe encoding?
+12. Are there regression tests for valid inputs with special characters and rejected sensitive attributes?
 
-## 20. Những hiểu nhầm thường gặp
+## 20. Common Misconceptions
 
-**“Escaped value rồi nên toàn bộ filter an toàn.”** Không. Attribute, base DN, scope và fragment khác có thể vẫn do input chưa tin cậy điều khiển.
+**"The value is escaped so the whole filter is safe."** No. Attributes, base DNs, scopes, and other fragments may still be controlled by untrusted input.
 
-**“Tên attribute đúng regex là có thể cho phép.”** Không. Regex chỉ phản ánh một phần cú pháp; không biết chức năng này được đọc/ghi field nào.
+**"An attribute name matching a regex can be allowed."** No. Regex only reflects partial syntax; it does not know which fields this feature may read/write.
 
-**“Đã có LDAP ACL nên không cần kiểm tra attribute tại API.”** ACL giảm phạm vi đọc/ghi, nhưng service account vẫn có thể thấy nhiều dữ liệu hơn người dùng HTTP. Cần application-level policy và output allowlist.
+**"LDAP ACLs are in place so API-level attribute checks aren't needed."** ACLs narrow read/write scope, yet the service account may still see more data than an HTTP user. Application-level policies and output allowlists are required.
 
-**“Cấm mọi dấu sao sẽ chống injection.”** Dấu sao có thể là dữ liệu hợp lệ. Escape `*` trong value khi exact search; chỉ dùng wildcard do ứng dụng chủ đích thêm vào.
+**"Blocking all asterisks stops injection."** Asterisks can be valid data. Escape `*` in values during exact searches; use wildcards only when intentionally added by the application.
 
-**“Dùng SQL escaping cho LDAP cũng đủ.”** Không. SQL, LDAP filter và LDAP DN có ngữ pháp và cách escape khác nhau.
+**"SQL escaping works for LDAP too."** No. SQL, LDAP filters, and LDAP DNs have distinct grammars and escaping rules.
 
-**“Đặt tên field giống attribute trong directory giúp API linh hoạt hơn.”** Nó làm client gắn chặt với schema nội bộ và dễ mở rộng quyền ngoài hợp đồng. Ánh xạ business key → attribute thường an toàn hơn.
+**"Naming API fields identically to directory attributes makes the API more flexible."** It tightly couples clients to internal schemas and makes out-of-contract privilege expansion easier. Mapping business keys → attributes is safer.
 
-**“Chỉ filter mới cần allowlist.”** Projection, sort và modify cũng sử dụng attribute names và có ảnh hưởng tới dữ liệu/quyền.
+**"Only filters need allowlists."** Projection, sorting, and modification also use attribute names and affect data/privileges.
 
-**“Tên OID hoặc alias hợp lệ chắc chắn tương đương một key công khai.”** Không. Phải có mapping và chính sách rõ ràng; không chấp nhận raw OID/option nếu không được định nghĩa.
+**"A valid OID or alias definitely equals a public key."** No. Explicit mappings and policies are required; never accept raw OIDs/options unless defined.
 
-**“Tài khoản bind chỉ đọc nên không có rủi ro.”** Vẫn có nguy cơ đọc dữ liệu nhạy cảm hoặc tìm kiếm quá rộng; cần hạn chế scope, projection và authorization.
+**"Read-only bind accounts carry no risk."** Risks of reading sensitive data or running overly broad searches still remain; constrain scope, projection, and authorization.
 
-**“Dữ liệu đến từ service nội bộ có thể dùng làm LDAP filter syntax.”** Không mặc định. Dữ liệu từ cache, event, queue và DB có thể bắt nguồn từ client hoặc cấu hình có thể thay đổi; vẫn cần allowlist tại sink.
+**"Data from internal services can be used as LDAP filter syntax."** Never by default. Data from caches, events, queues, and DBs can originate from clients or mutable configs; always allowlist at the sink.
 
-## 21. Checklist triển khai
+## 21. Implementation Checklist
 
-1. **API contract:** Có dùng business key cho lựa chọn field thay vì nhận raw attribute?
-2. **Allowlist filter:** Tên attribute trong search filter là hằng số/mapping có giới hạn?
-3. **Escaping value:** Assertion value được escape theo ngữ pháp LDAP filter?
-4. **Search semantics:** Exact/substring/presence đã được định nghĩa rõ?
-5. **DN handling:** Search base cố định; RDN được build/escape bằng API đúng loại?
-6. **Projection:** Chỉ yêu cầu và trả những attribute được phép?
-7. **Sort/controls:** Các sort keys, match rules hoặc controls động đều được giới hạn?
-8. **Modify:** Allowlist trường ghi riêng và kiểm tra actor/entry/field/action?
-9. **Schema:** OID, alias, option và thay đổi directory schema được xử lý rõ ràng?
-10. **Authorization:** Caller có quyền với entry và thuộc tính được dùng?
-11. **Least privilege:** LDAP bind identity, network transport và secrets được bảo vệ?
-12. **Resources:** Search scope, size/time limit và pagination phù hợp?
-13. **Second-order:** Config/DB/queue có được map lại trước khi dùng thành attribute?
-14. **Tests:** Đã test field lạ/nhạy cảm, value đặc biệt, base ngoài phạm vi và LDAP side effect?
-15. **Monitoring:** Có audit lỗi search/modify với log an toàn, không tiết lộ credentials?
+1. **API contract:** Does field selection use business keys instead of raw attributes?
+2. **Filter allowlist:** Are attribute names in search filters bounded constants/mappings?
+3. **Value escaping:** Are assertion values escaped per LDAP filter grammar?
+4. **Search semantics:** Are exact/substring/presence behaviors clearly defined?
+5. **DN handling:** Is the search base fixed, and are RDNs built/escaped with the right API?
+6. **Projection:** Are only permitted attributes requested and returned?
+7. **Sort/controls:** Are dynamic sort keys, matching rules, and controls constrained?
+8. **Modify:** Is there a separate write allowlist checking actor/entry/field/action?
+9. **Schema:** Are OIDs, aliases, options, and directory schema changes explicitly handled?
+10. **Authorization:** Is the caller authorized for the entries and attributes accessed?
+11. **Least privilege:** Are LDAP bind identities, network transport, and secrets protected?
+12. **Resources:** Are search scope, size/time limits, and pagination appropriate?
+13. **Second-order:** Are config/DB/queue sources re-mapped before serving as attributes?
+14. **Tests:** Are unknown/sensitive fields, special values, out-of-scope bases, and LDAP side effects tested?
+15. **Monitoring:** Are search/modify errors audited with safe logs that never leak credentials?
 
-## 22. Câu hỏi ôn tập
+## 22. Review Questions
 
-**Câu 1.** Vì sao `escape_filter_chars(value)` không bảo vệ được một `attribute` do client cung cấp tùy ý?
+**Question 1.** Why does `escape_filter_chars(value)` fail to protect an arbitrary client-supplied `attribute`?
 
-**Trả lời:** Hàm này dùng cho **assertion value** theo ngữ pháp LDAP filter, không quyết định tên attribute nào được phép trong **cấu trúc filter**. Attribute phải được chọn từ allowlist ứng dụng.
+**Answer:** That function targets **assertion values** in LDAP filter grammar; it does not restrict which attribute names are permitted in the **filter structure**. Attributes must be chosen from an application allowlist.
 
-**Câu 2.** Nếu input là `field=userPassword` và tên đó đúng cú pháp LDAP, API tra cứu email nên xử lý thế nào?
+**Question 2.** If the input is `field=userPassword` and that name is valid LDAP syntax, how should an email-lookup API handle it?
 
-**Trả lời:** Từ chối vì không thuộc mapping được phép của chức năng. Một tên hợp lệ về cú pháp hoặc tồn tại trong schema vẫn có thể là trường nhạy cảm ngoài quyền.
+**Answer:** Reject it because it is not in the feature's permitted mapping. A syntactically valid name or one present in the schema can still be an unauthorized sensitive field.
 
-**Câu 3.** Dấu `*` trong tên `Alice*QA` phải được xử lý thế nào khi API yêu cầu exact match?
+**Question 3.** How should `*` in `Alice*QA` be handled when the API specifies an exact match?
 
-**Trả lời:** Escape thành giá trị literal theo RFC 4515; không được để nó thành wildcard. Nếu API hỗ trợ substring, wildcard phải do **ứng dụng thêm có chủ đích**.
+**Answer:** Escape it as a literal value per RFC 4515; never let it act as a wildcard. If the API supports substring matching, wildcards must be **intentionally added by the application**.
 
-**Câu 4.** Có thể dùng filter escaping để ghép `uid=<input>,ou=people,...` thành DN không?
+**Question 4.** Can filter escaping be used to concatenate `uid=<input>,ou=people,...` into a DN?
 
-**Trả lời:** Không. DN/RDN theo ngữ pháp RFC 4514 khác filter RFC 4515. Hãy dùng DN builder/escaper phù hợp hoặc lấy DN đã được directory trả về, đồng thời kiểm tra quyền.
+**Answer:** No. DN/RDN grammar under RFC 4514 differs from RFC 4515 filters. Use an appropriate DN builder/escaper or use the DN returned by the directory while enforcing authorization.
 
-**Câu 5.** Vì sao cần allowlist riêng cho search, projection và modify?
+**Question 5.** Why are separate allowlists needed for search, projection, and modification?
 
-**Trả lời:** Quyền lọc theo một field không đồng nghĩa quyền đọc giá trị field đó hoặc sửa field đó. Mỗi thao tác có phạm vi nghiệp vụ, quyền và hậu quả khác nhau.
+**Answer:** Permission to filter by a field does not imply permission to read or edit that field. Each operation has a distinct business scope, privilege level, and impact.
 
-**Câu 6.** Nếu mapping attribute an toàn nhưng client được chọn base DN ngoài nhánh người dùng, hệ thống đã an toàn chưa?
+**Question 6.** If attribute mapping is safe yet the client can pick a base DN outside the employee branch, is the system secure?
 
-**Trả lời:** Chưa. Query có thể đúng cú pháp nhưng mở rộng phạm vi dữ liệu. Cần base DN/scope cố định hoặc allowlist, directory ACL và application authorization.
+**Answer:** No. The query may be syntactically valid while expanding data scope. Fixed or allowlisted base DNs/scopes, directory ACLs, and application authorization are required.
 
-## 23. Ghi nhớ
+## 23. Takeaway
 
-**Allowlist LDAP attribute giữ tên thuộc tính ở phía cấu trúc do ứng dụng kiểm soát.** Người dùng chỉ chọn những khóa nghiệp vụ đã công bố; server ánh xạ chúng sang các tên LDAP cố định. **Assertion value phải được escape hoặc bind bằng API LDAP phù hợp**, trong khi DN/RDN cần cơ chế escaping khác. Escape đúng giá trị mà bỏ qua attribute, projection, sort hoặc modify vẫn chưa đủ bảo vệ.
+**LDAP attribute allowlisting keeps attribute names on the application-controlled structural side.** Users choose only published business keys; the server maps them to fixed LDAP names. **Assertion values must be escaped or bound via appropriate LDAP APIs**, while DNs/RDNs require a different escaping mechanism. Escaping values properly while neglecting attributes, projections, sorting, or modifications leaves insufficient protection.
 
-Phòng chống LDAP injection hiệu quả phải kết hợp **attribute allowlist theo chức năng**, input schema, filter value escaping, kiểm soát DN/base/scope, LDAP ACL, authorization theo actor/entry/field/action, quyền tối thiểu, kiểm thử và giám sát. Nguyên tắc có thể khái quát cho các loại injection khác trong module: **dữ liệu không tin cậy không được tự quyết định cú pháp hay tài nguyên mà interpreter được phép thao tác**.
+Effective LDAP injection prevention combines **feature-specific attribute allowlists**, input schemas, filter value escaping, DN/base/scope controls, LDAP ACLs, actor/entry/field/action authorization, least privilege, testing, and monitoring. The principle generalizes to other injection types in this module: **untrusted data must never choose the syntax or resources an interpreter is permitted to operate on**.

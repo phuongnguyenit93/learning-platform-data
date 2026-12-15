@@ -1,122 +1,122 @@
-# Xác minh identity trước mỗi phiên truy cập trong Zero Trust Network Access
+# Verifying Identity Before Every Access Session in Zero Trust Network Access
 
-Một nhân viên làm việc từ xa cần truy cập hệ thống quản lý đơn hàng nội bộ. Trong mô hình mạng truyền thống, khi laptop kết nối VPN thành công, thiết bị có thể có đường mạng tới nhiều subnet hoặc máy chủ nội bộ, dù người đó chỉ cần sử dụng một ứng dụng. Giả sử sau khi vào VPN, một token của ứng dụng bị đánh cắp hoặc laptop chuyển từ trạng thái an toàn sang không tuân thủ chính sách. **Quyền truy cập đã cấp trước đó nên tiếp tục bao lâu và ai có quyền thu hồi?**
+A remote employee needs to access an internal order management system. In a traditional network model, once the laptop connects to the VPN successfully, the device may have network routes to multiple internal subnets or servers, even though the person only needs to use one application. Suppose that after entering the VPN, an application token is stolen or the laptop transitions from a secure state to non-compliant with policy. **How long should previously granted access continue, and who has the authority to revoke it?**
 
-**Zero Trust Network Access (ZTNA)** giải quyết một phần bài toán này bằng cách thiết kế quyền truy cập **dựa vào danh tính, thiết bị, ngữ cảnh và tài nguyên cụ thể**, thay vì coi việc xuất hiện trong một mạng "nội bộ" là bằng chứng đáng tin. Trước khi thiết lập **một phiên truy cập được bảo vệ**, hệ thống cần xác minh danh tính chủ thể, đánh giá điều kiện chính sách và chỉ mở đường cần thiết tới ứng dụng đích. Trong phiên, chính sách có thể được đánh giá lại theo thời gian hoặc sự kiện khi hệ thống hỗ trợ.
+**Zero Trust Network Access (ZTNA)** addresses part of this problem by designing access **based on identity, device, context, and the specific resource**, rather than treating presence on an "internal" network as proof of trustworthiness. Before establishing **a protected access session**, the system must verify the subject's identity, evaluate policy conditions, and open only the necessary path to the target application. During the session, policy can be re-evaluated over time or upon events when supported by the system.
 
-Bài thuộc chương **Zero Trust Network Access** của module **SECURITY_NETWORK_SECURITY**: nắm các lớp phòng vệ mạng từ phân đoạn, firewall, VPN, IDS/IPS và xác thực kết nối đến bảo vệ DNS, mạng không dây và hạ tầng đám mây; biết phân tích lưu lượng, mô hình hóa mối đe dọa, giám sát xâm nhập và xây dựng kiến trúc mạng an toàn. Trọng tâm bài này là **xác minh identity trước mỗi phiên truy cập** và mối quan hệ giữa *authentication*, *authorization*, *session establishment*, *continuous assessment* và *revocation*.
+This lesson belongs to the **Zero Trust Network Access** chapter of the **SECURITY_NETWORK_SECURITY** module: mastering network defense layers from segmentation, firewalls, VPN, IDS/IPS, and connection authentication to securing DNS, wireless networks, and cloud infrastructure; knowing how to analyze traffic, model threats, monitor intrusions, and build secure network architectures. The focus of this lesson is **verifying identity before every access session** and the relationship between *authentication*, *authorization*, *session establishment*, *continuous assessment*, and *revocation*.
 
-> **Nguyên tắc:** **Không cấp phiên truy cập tới tài nguyên chỉ vì một thiết bị đã nằm trong mạng công ty, có IP VPN, hoặc từng đăng nhập thành công.** Cần có quyết định dựa trên danh tính được xác minh, quyền được phép tại thời điểm xét và điều kiện bảo mật của phiên. **“Never trust, always verify” không đồng nghĩa nhập lại mật khẩu hoặc MFA cho từng TCP packet.**
+> **Principle:** **Never grant an access session to a resource merely because a device is on the corporate network, has a VPN IP, or logged in successfully earlier.** Decisions must rely on verified identity, permitted entitlements at evaluation time, and session security conditions. **"Never trust, always verify" does not mean re-entering a password or MFA for every TCP packet.**
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích **identity trước phiên** trong ZTNA và phân biệt **authentication, authorization, session management**.
-2. Phân biệt **identity người dùng, thiết bị, workload và ứng dụng**; xác định nguồn chứng cứ tin cậy của từng loại.
-3. Mô tả kiến trúc **Identity Provider (IdP), Policy Decision Point (PDP), Policy Enforcement Point (PEP), Policy Administrator** và tài nguyên cần bảo vệ.
-4. Trình bày cơ chế **SSO, OIDC/OAuth 2.0, SAML, MFA/passkeys, device posture**, cùng giới hạn khi sử dụng.
-5. Giải thích **đánh giá trước cấp phiên, đánh giá lại trong phiên, timeout, renew, revoke và step-up authentication**.
-6. Phân tích cách chặn **session hijacking, token replay, giả mạo header, lạm dụng máy tin cậy, truy cập sai tenant**.
-7. Thiết kế policy theo **principal + resource + action + posture + context**, không dựa duy nhất vào mạng hoặc địa chỉ IP.
-8. Phân biệt ZTNA với VPN, network segmentation, API gateway, mTLS, service mesh và application authorization.
-9. Lập phép thử positive/negative, telemetry, runbook và quy trình chuyển đổi an toàn.
+1. Explain **pre-session identity verification** in ZTNA and distinguish **authentication, authorization, and session management**.
+2. Distinguish **user, device, workload, and application identities**, and identify authoritative evidence sources for each.
+3. Describe the architecture of **Identity Provider (IdP), Policy Decision Point (PDP), Policy Enforcement Point (PEP), Policy Administrator**, and protected resources.
+4. Explain **SSO, OIDC/OAuth 2.0, SAML, MFA/passkeys, and device posture**, along with their limitations.
+5. Explain **pre-session evaluation, mid-session re-evaluation, timeout, renewal, revocation, and step-up authentication**.
+6. Analyze how to prevent **session hijacking, token replay, header spoofing, trusted-machine abuse, and cross-tenant access**.
+7. Design policies by **principal + resource + action + posture + context**, without relying solely on network or IP address.
+8. Distinguish ZTNA from VPN, network segmentation, API gateway, mTLS, service mesh, and application authorization.
+9. Build positive/negative tests, telemetry, runbooks, and safe migration procedures.
 
-## 2. “Trước mỗi phiên truy cập” có nghĩa chính xác là gì?
+## 2. What does "before every access session" mean precisely?
 
-Từ **phiên (session)** có nhiều nghĩa trong networking và identity, vì thế cần thống nhất ngữ cảnh:
+The word **session** has multiple meanings in networking and identity, so context must be aligned:
 
-| Khái niệm | Đối tượng/quy mô | Điều gì được xác minh? |
+| Concept | Object/scope | What is verified? |
 |---|---|---|
-| **TCP connection** | Một kết nối transport đến IP:port | Bắt tay TCP không tự xác thực danh tính người dùng |
-| **TLS session/connection** | Kết nối bảo vệ bằng TLS, có thể có resumption | Danh tính server; đôi khi client nếu mTLS |
-| **IdP login/SSO session** | Lần đăng nhập với nhà cung cấp danh tính | Chứng cứ xác thực người dùng, MFA, phiên IdP |
-| **ZTNA access session** | Quyền đi từ một subject tới tài nguyên ứng dụng theo policy | Identity, entitlement, device/context và quyết định allow/deny |
-| **Application session** | Cookie/token và trạng thái nghiệp vụ tại ứng dụng | Quyền user, phiên ứng dụng, CSRF/session controls |
-| **HTTP API request** | Từng lời gọi API | Token/credential, scope và resource authorization theo thiết kế |
+| **TCP connection** | A transport connection to IP:port | TCP handshake does not authenticate user identity |
+| **TLS session/connection** | TLS-protected connection, potentially with resumption | Server identity; sometimes client if mTLS |
+| **IdP login/SSO session** | Login session with the identity provider | User authentication evidence, MFA, IdP session |
+| **ZTNA access session** | Permission from a subject to an application resource per policy | Identity, entitlement, device/context, and allow/deny decision |
+| **Application session** | Cookie/token and business state at the application | User permissions, app session, CSRF/session controls |
+| **HTTP API request** | Individual API call | Token/credential, scope, and resource authorization by design |
 
-**“Xác minh trước mỗi phiên truy cập”** thường có nghĩa: **trước khi PEP cho phép thiết lập một phiên truy cập tới tài nguyên bảo vệ, phải có quyết định policy dựa trên identity và ngữ cảnh đủ mới**. Tùy hệ thống, phiên ZTNA có thể kéo dài qua nhiều HTTP requests hoặc kết nối TCP; không nhất thiết cần yêu cầu user làm MFA cho mỗi request.
+**"Verify before every access session"** typically means: **before the PEP allows establishing an access session to a protected resource, there must be a policy decision based on sufficiently fresh identity and context**. Depending on the system, a ZTNA session can span many HTTP requests or TCP connections; it does not necessarily require the user to complete MFA for every request.
 
-Ví dụ:
+Examples:
 
-- Nhân viên đã đăng nhập IdP lúc 09:00 với MFA; lúc 09:10 mở ứng dụng quản trị nhạy cảm. ZTNA vẫn cần **xem xét quyền vào ứng dụng đó** và freshness của xác thực, không mặc định cho qua vì SSO còn hiệu lực.
-- Lúc 09:20, máy bị phát hiện không còn tuân thủ chính sách. Tùy khả năng tích hợp của ZTNA, hệ thống có thể **từ chối phiên mới**, yêu cầu xác minh bổ sung hoặc **thu hồi phiên đang hoạt động**.
-- Lúc 09:25, nhân viên xin truy cập một ứng dụng khác. Cần **quyết định truy cập riêng cho tài nguyên thứ hai**, không suy từ phiên đầu tiên rằng người đó được vào mọi hệ thống.
+- An employee logged into the IdP at 09:00 with MFA; at 09:10 they open a sensitive admin application. ZTNA still needs to **evaluate permission for that application** and authentication freshness, rather than letting them through automatically because SSO is still valid.
+- At 09:20, the machine is detected as no longer policy-compliant. Depending on ZTNA integration capabilities, the system may **deny new sessions**, require additional verification, or **revoke active sessions**.
+- At 09:25, the employee requests access to a different application. A **separate access decision is required for the second resource**, rather than inferring from the first session that the person can access every system.
 
-### 2.1. Ba điều kiện khác nhau
+### 2.1. Three distinct conditions
 
-1. **Authentication (AuthN):** chứng minh chủ thể đang yêu cầu là ai hoặc sở hữu credential của ai.
-2. **Authorization (AuthZ):** chủ thể đó **được làm gì với tài nguyên nào** tại thời điểm này.
-3. **Session enforcement:** cách cho phép, giới hạn thời lượng, giám sát, gia hạn và **cắt quyền** khi hết điều kiện.
+1. **Authentication (AuthN):** proves who the requesting subject is or whose credential they possess.
+2. **Authorization (AuthZ):** what that subject **is allowed to do on which resource** at this time.
+3. **Session enforcement:** how access is permitted, time-bounded, monitored, renewed, and **cut off** when conditions expire.
 
-Một IdP trả kết quả **“user đã đăng nhập”** không đồng nghĩa ứng dụng tài chính đã phê duyệt **“được chuyển tiền từ tài khoản khách hàng X”**. ZTNA và ứng dụng phải phân tách hai quyết định.
+An IdP returning **"user logged in"** does not mean the finance application approved **"transfer funds from customer account X."** ZTNA and the application must separate the two decisions.
 
-## 3. Vì sao “nằm trong mạng nội bộ” không đủ tin cậy?
+## 3. Why is "being inside the internal network" not trustworthy enough?
 
-Mô hình cấp quyền theo vị trí mạng có một số hạn chế:
+Network-location-based access models have several limitations:
 
-- Một thiết bị nội bộ bị malware có thể sử dụng các đường mạng đang mở.
-- Laptop có VPN IP hợp lệ vẫn có thể do người dùng sai quyền hoặc token bị đánh cắp điều khiển.
-- NAT, proxy, VDI, cloud workloads và mạng hybrid khiến **IP không gắn ổn định với danh tính người dùng**.
-- Một nhóm nhà thầu chỉ cần truy cập một API nhưng VPN có thể cho route tới cả subnet.
-- Người dùng thay đổi vai trò, nghỉ việc hoặc hết hợp đồng; ACL theo IP khó thu hồi quyền theo identity.
-- Phiên đăng nhập cũ có thể tồn tại sau khi posture thay đổi nếu không kiểm tra/revoke.
+- An internal device infected with malware can use open network paths.
+- A laptop with a valid VPN IP may still be controlled by an unauthorized user or a stolen token.
+- NAT, proxies, VDI, cloud workloads, and hybrid networks mean **IPs do not stably map to user identities**.
+- A contractor group may only need one API, yet a VPN might route them to an entire subnet.
+- Users change roles, leave, or end contracts; IP-based ACLs are difficult to revoke by identity.
+- Old login sessions can persist after posture changes if not rechecked or revoked.
 
 ~~~mermaid
 flowchart LR
-    subgraph OLD["Mô hình tin cậy quá rộng"]
-      V["User + VPN"] --> N["Mạng nội bộ"]
-      N --> A["Ứng dụng A"]
-      N --> B["Ứng dụng B"]
+    subgraph OLD["Overly broad trust model"]
+      V["User + VPN"] --> N["Internal network"]
+      N --> A["Application A"]
+      N --> B["Application B"]
       N --> C["Admin subnet"]
     end
-    subgraph NEW["Ý định ZTNA"]
+    subgraph NEW["ZTNA intent"]
       U["User / device"] --> P["Identity + policy enforcement"]
-      P -->|"Chỉ route đã duyệt"| APP["Ứng dụng được phép"]
-      P -.->|"Không tự cấp quyền"| OTH["Ứng dụng khác"]
+      P -->|"Only approved routes"| APP["Authorized application"]
+      P -.->|"No automatic grant"| OTH["Other applications"]
     end
 ~~~
 
-Sơ đồ mô tả **mục tiêu phân quyền**, không khẳng định mọi VPN đều mở mạng rộng hoặc mọi ZTNA sản phẩm đều mặc định an toàn. VPN có thể được kết hợp segmentation, MFA và per-app policies; ZTNA cũng có thể bị cấu hình allow-all.
+The diagram depicts the **access-control goal**; it does not claim every VPN opens the entire network or every ZTNA product is secure by default. A VPN can be combined with segmentation, MFA, and per-app policies; ZTNA can also be misconfigured as allow-all.
 
-## 4. Các đối tượng identity trong một phiên
+## 4. Identity entities in a session
 
-Không nên gom toàn bộ danh tính vào một trường `username`.
+Do not collapse all identity into a single `username` field.
 
-| Identity / bằng chứng | Câu hỏi | Nguồn chứng cứ có thể dùng | Giới hạn |
+| Identity / evidence | Question | Possible evidence sources | Limitations |
 |---|---|---|---|
-| **User identity** | Người thực hiện yêu cầu là ai? | IdP/SSO, directory, MFA/passkey | Tài khoản hợp lệ vẫn có thể bị chiếm quyền |
-| **Device identity** | Thiết bị nào kết nối? | MDM enrollment, device certificate, TPM-bound key | Cert máy không chứng minh user đang thao tác hợp lệ |
-| **Device posture** | Thiết bị có tuân thủ yêu cầu hiện tại? | EDR/MDM signals, OS patch, disk encryption | Tín hiệu có thể trễ, thiếu hoặc bị giả nếu nguồn không tin cậy |
-| **Workload identity** | Service/process nào tạo kết nối? | ServiceAccount, mTLS certificate, SPIFFE ID | Credential của workload vẫn có thể bị lạm dụng |
-| **Application identity** | Tài nguyên đích nào đang được gọi? | App catalog, service ID, FQDN, certificate | FQDN/IP không tự chứng minh app owner |
-| **Session identity** | Đây có phải phiên đã cấp và còn hợp lệ? | Signed/opaque session, policy version, device binding | Token/phiên có thể bị đánh cắp nếu lưu và quản lý sai |
-| **Risk context** | Có tín hiệu bất thường hay cần step-up? | Account alerts, impossible travel, posture drift, network signals | Risk score là chỉ báo, không phải identity |
+| **User identity** | Who is making the request? | IdP/SSO, directory, MFA/passkey | Valid accounts can still be compromised |
+| **Device identity** | Which device is connecting? | MDM enrollment, device certificate, TPM-bound key | Machine cert does not prove a legitimate user is acting |
+| **Device posture** | Does the device meet current requirements? | EDR/MDM signals, OS patch, disk encryption | Signals can be delayed, missing, or spoofed if source is untrusted |
+| **Workload identity** | Which service/process initiated the connection? | ServiceAccount, mTLS certificate, SPIFFE ID | Workload credentials can still be abused |
+| **Application identity** | Which target resource is being called? | App catalog, service ID, FQDN, certificate | FQDN/IP alone does not prove app owner |
+| **Session identity** | Is this an issued and still-valid session? | Signed/opaque session, policy version, device binding | Tokens/sessions can be stolen if poorly stored/managed |
+| **Risk context** | Are there anomaly signals or step-up needs? | Account alerts, impossible travel, posture drift, network signals | Risk score is an indicator, not identity |
 
-Một quyết định truy cập an toàn thường dựa vào **nhiều yếu tố có nguồn gốc được xác minh**. Ngược lại, việc một client tự gửi `X-Device-Compliant: true` hoặc `X-Employee: admin` **không phải** bằng chứng đáng tin.
+A secure access decision typically relies on **multiple factors from verified sources**. Conversely, a client sending `X-Device-Compliant: true` or `X-Employee: admin` on its own **is not** trustworthy evidence.
 
-### 4.1. Identity khác location
+### 4.1. Identity differs from location
 
-- **IP doanh nghiệp** là thuộc tính của một điểm mạng; có thể chia sẻ bởi nhiều user và thay đổi qua NAT.
-- **Username** có thể là claim chưa được xác minh nếu chỉ lấy từ HTTP header.
-- **JWT** có thể mang các claims đã được ký, nhưng phải xác thực issuer, audience, signature, validity và ngữ cảnh sử dụng; nó không tự chứng minh thiết bị an toàn.
-- **Client certificate** chứng minh bên kết nối sở hữu private key tương ứng trong cơ chế handshake; quyền truy cập vẫn cần chính sách.
+- **Corporate IP** is a property of a network point; it can be shared by many users and changed via NAT.
+- **Username** can be an unverified claim if taken merely from an HTTP header.
+- **JWT** can carry signed claims, but issuer, audience, signature, validity, and usage context must be validated; it does not prove the device is safe.
+- **Client certificate** proves the connecting party possesses the corresponding private key during the handshake; access still requires policy.
 
-### 4.2. Identity của nhà thầu và tài khoản đặc quyền
+### 4.2. Contractor and privileged account identities
 
-Nhà thầu có thể cần truy cập một ứng dụng trong thời gian hợp đồng, còn nhân viên vận hành có thể cần truy cập SSH/RDP/DB trong ca trực. Hai trường hợp nên dùng **policy riêng** về resource, role, xác thực tăng cường, posture và thời gian phiên.
+Contractors may need access to one application for the duration of a contract, while operations staff may need SSH/RDP/DB access during an on-call shift. The two cases should use **separate policies** for resource, role, strengthened authentication, posture, and session duration.
 
-**Không biến “đã có corporate account” thành allow mọi internal apps**. Quyền nên gắn với vai trò/nhiệm vụ và được rà soát khi joiner–mover–leaver xảy ra.
+**Do not turn "has a corporate account" into allow-all internal apps.** Permissions should align with roles/duties and be reviewed during joiner–mover–leaver events.
 
-## 5. Kiến trúc ZTNA: PDP, PEP, IdP và ứng dụng
+## 5. ZTNA architecture: PDP, PEP, IdP, and application
 
-Một kiến trúc tham chiếu thường phân tách **thành phần quyết định** và **thành phần thực thi** chính sách. Có thể đối chiếu mô hình Policy Engine/Policy Administrator/Policy Enforcement Point trong cách tiếp cận Zero Trust.
+A reference architecture typically separates the **policy decision component** from the **policy enforcement component**. This aligns with the Policy Engine / Policy Administrator / Policy Enforcement Point model in Zero Trust approaches.
 
 ~~~mermaid
 flowchart LR
     USER["User + managed device"] --> CLIENT["Browser / ZTNA client"]
     CLIENT --> PEP["Policy Enforcement Point / connector / gateway"]
-    PEP -->|"Chỉ phiên đã cấp"| APP["Private application"]
+    PEP -->|"Only granted sessions"| APP["Private application"]
     PEP -.->|"Access decision"| PDP["Policy Decision Point"]
     PDP -.-> IDP["IdP / SSO / MFA"]
     PDP -.-> MDM["MDM / EDR posture signals"]
@@ -126,179 +126,179 @@ flowchart LR
     APP -.-> AUTH["Application AuthN/AuthZ / audit"]
 ~~~
 
-### 5.1. Trách nhiệm từng thành phần
+### 5.1. Responsibility of each component
 
-| Thành phần | Trách nhiệm chính | Nếu bị compromise |
+| Component | Primary responsibility | If compromised |
 |---|---|---|
-| **IdP** | Xác thực người dùng, điều kiện đăng nhập, session IdP | Có thể làm sai nguồn sự thật về identity |
-| **PDP / policy engine** | Tổng hợp identity, entitlement, context để ra allow/deny/step-up | Có thể cấp quyền sai cho nhiều ứng dụng |
-| **Policy administrator / session broker** | Thiết lập/thu hồi đường truy cập theo quyết định (tùy sản phẩm) | Có thể tạo phiên ngoài policy nếu quyền rộng |
-| **PEP / gateway / connector / agent** | Chặn trước khi truy cập, chỉ cho luồng đã cấp, giám sát và terminate khi cần | Có thể bypass policy hoặc trở thành đường vào origin |
-| **Device posture provider** | Đưa tín hiệu trạng thái thiết bị | Có thể cấp quyết định sai khi signal bị giả/stale |
-| **Application** | Xác thực/ủy quyền nghiệp vụ và dữ liệu | Lỗi object-level AuthZ dù ZTNA đúng |
-| **Audit/telemetry** | Ghi chính sách, quyết định, phiên, sự kiện thu hồi | Khó điều tra và phát hiện lạm dụng nếu thiếu |
+| **IdP** | User authentication, sign-in conditions, IdP session | Can falsify the source of truth for identity |
+| **PDP / policy engine** | Aggregates identity, entitlement, context to emit allow/deny/step-up | Can grant improper access across many applications |
+| **Policy administrator / session broker** | Establishes/revokes access paths per decision (product-dependent) | Can create out-of-policy sessions if permissions are broad |
+| **PEP / gateway / connector / agent** | Intercepts before access, permits only granted flows, monitors and terminates as needed | Can bypass policy or become an entry path to origin |
+| **Device posture provider** | Supplies device state signals | Can cause wrong decisions if signals are spoofed/stale |
+| **Application** | Business and data authentication/authorization | Object-level AuthZ flaws even when ZTNA is right |
+| **Audit/telemetry** | Logs policies, decisions, sessions, revocation events | Hard to investigate and detect abuse if missing |
 
-**PEP phải nằm trên đường thực tới tài nguyên cần bảo vệ**. Một policy tồn tại trên dashboard nhưng người dùng vẫn có thể truy cập trực tiếp origin IP/FQDN qua firewall/peering khác là **bypass**.
+**The PEP must sit on the actual path to the protected resource.** A policy existing on a dashboard while users can still reach the origin IP/FQDN directly via another firewall/peering path is a **bypass**.
 
-### 5.2. Control plane và data plane không đồng nhất
+### 5.2. Control plane and data plane are not identical
 
-Tùy nhà cung cấp:
+Depending on the vendor:
 
-- User có thể đăng nhập qua cloud identity service.
-- Một PEP/connector nội bộ chuyển data traffic tới ứng dụng.
-- PDP/console có thể nằm ở hệ thống cloud hoặc cụm do doanh nghiệp vận hành.
-- Phiên có thể sử dụng reverse proxy HTTPS, tunnel đến private app hoặc client/agent cho TCP ứng dụng.
+- The user may log in through a cloud identity service.
+- An internal PEP/connector forwards data traffic to the application.
+- The PDP/console may reside in a cloud service or an enterprise-operated cluster.
+- Sessions may use HTTPS reverse proxies, tunnels to private apps, or clients/agents for TCP apps.
 
-Không suy rằng **mọi data packet** đều đi qua PDP hoặc cloud control plane. PEP thường **thực thi quyết định đã được cấp** tại data plane, với khả năng kiểm tra lại theo policy.
+Do not assume **every data packet** traverses the PDP or cloud control plane. The PEP typically **enforces an issued decision** in the data plane, with mechanisms to recheck per policy.
 
-## 6. Vòng đời một phiên truy cập theo ZTNA
+## 6. Lifecycle of a ZTNA access session
 
-Một phiên điển hình có thể trải qua các trạng thái:
+A typical session may transition through these states:
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> Requested
-    Requested --> Authenticated: Kiểm chứng user/device/workload
-    Requested --> Denied: Identity không hợp lệ
-    Authenticated --> Evaluated: PDP đánh giá entitlement/context
-    Evaluated --> Denied: Không thỏa policy
-    Evaluated --> StepUp: Cần MFA/phê duyệt bổ sung
-    StepUp --> Evaluated: Xác thực bổ sung thành công
-    StepUp --> Denied: Thất bại / timeout
-    Evaluated --> Granted: Quyết định allow
-    Granted --> Active: PEP thiết lập access session
-    Active --> Reevaluate: TTL / sự kiện / posture thay đổi
-    Reevaluate --> Active: Vẫn thỏa policy
-    Reevaluate --> Restricted: Điều kiện xấu đi
-    Reevaluate --> Revoked: Hết quyền / nguy cơ cao
-    Active --> Expired: Hết phiên hoặc inactivity
-    Restricted --> Revoked: Policy yêu cầu cắt quyền
+    Requested --> Authenticated: Verify user/device/workload
+    Requested --> Denied: Invalid identity
+    Authenticated --> Evaluated: PDP evaluates entitlement/context
+    Evaluated --> Denied: Policy not satisfied
+    Evaluated --> StepUp: Additional MFA/approval needed
+    StepUp --> Evaluated: Additional auth succeeded
+    StepUp --> Denied: Failure / timeout
+    Evaluated --> Granted: Allow decision
+    Granted --> Active: PEP establishes access session
+    Active --> Reevaluate: TTL / event / posture change
+    Reevaluate --> Active: Still satisfies policy
+    Reevaluate --> Restricted: Conditions degraded
+    Reevaluate --> Revoked: Entitlement lost / high risk
+    Active --> Expired: Session or inactivity timeout
+    Restricted --> Revoked: Policy requires cutoff
     Revoked --> [*]
     Denied --> [*]
     Expired --> [*]
 ~~~
 
-Đây là **mô hình khái niệm**, không phải state machine bắt buộc trong mọi sản phẩm. Một số ZTNA không có trạng thái `Restricted` hay cơ chế thu hồi ngay TCP sessions đã mở; một số chỉ cập nhật policy khi reconnect hoặc token hết hạn. **Năng lực thực tế phải được thử**.
+This is a **conceptual model**, not a mandatory state machine in every product. Some ZTNAs lack a `Restricted` state or immediate revocation of open TCP sessions; some only update policies upon reconnect or token expiry. **Actual capabilities must be tested.**
 
-### 6.1. Pha A — Request và authentication
+### 6.1. Phase A — Request and authentication
 
-Người dùng chọn ứng dụng `orders-admin.example.test` trong portal, browser hoặc client. Hệ thống cần xác minh có một principal hợp lệ:
+The user selects `orders-admin.example.test` in a portal, browser, or client. The system must verify a valid principal:
 
-1. Chọn IdP/trust federation được công ty phê duyệt.
-2. Kiểm tra hình thức chứng thực (password + MFA, passkey/FIDO2 hoặc phương án đáp ứng chính sách).
-3. Kiểm tra trạng thái account: active, locked, disabled, quyền truy cập ứng dụng.
-4. Kiểm tra session IdP còn đủ mới, có cần step-up/reauthentication không.
-5. Kiểm chứng device identity/posture khi policy yêu cầu, tránh tin claim client tự khai.
+1. Select a corporate-approved IdP/trust federation.
+2. Verify authentication form (password + MFA, passkey/FIDO2, or policy-compliant method).
+3. Check account status: active, locked, disabled, application access rights.
+4. Check whether the IdP session is fresh enough and whether step-up/reauthentication is needed.
+5. Verify device identity/posture when required by policy, avoiding trusting self-asserted client claims.
 
-Các kiểm tra có thể sử dụng **SSO session còn hiệu lực** thay vì bắt nhập lại mật khẩu. Điều quan trọng là **bằng chứng authentication được chấp nhận có độ tin cậy và độ mới phù hợp** với ứng dụng được truy cập.
+Checks may use an **active SSO session** instead of prompting for a password again. What matters is that **the accepted authentication evidence has reliability and freshness suited** to the accessed application.
 
-### 6.2. Pha B — Authorization và context
+### 6.2. Phase B — Authorization and context
 
-PDP xét tối thiểu:
+The PDP evaluates at minimum:
 
-- Principal `user:employee-123` đã xác thực.
-- Group/role/entitlement cho tài nguyên `orders-admin`.
-- Action được yêu cầu: mở ứng dụng, SSH tới host, gọi API hay mở console.
-- Thiết bị thuộc nhóm managed/được chứng thực hay BYOD; EDR và mã hóa đĩa khi được yêu cầu.
-- Tín hiệu risk: đăng nhập bất thường, thiết bị không compliant, phiên IdP hết hạn.
-- Điều kiện thời gian/location nếu chính sách có căn cứ; **không dựa duy nhất IP geolocation** để xác minh danh tính.
+- Authenticated principal `user:employee-123`.
+- Group/role/entitlement for the `orders-admin` resource.
+- Requested action: open app, SSH to host, call API, or open console.
+- Whether the device is managed/verified or BYOD; EDR and disk encryption when required.
+- Risk signals: anomalous login, non-compliant device, expired IdP session.
+- Time/location conditions if policy has grounds; **never rely solely on IP geolocation** to verify identity.
 
-Kết quả có thể là **Allow**, **Deny** hoặc **Step-up/Require remediation**, theo mô hình sản phẩm.
+Outcomes can be **Allow**, **Deny**, or **Step-up/Require remediation**, depending on the product model.
 
-### 6.3. Pha C — PEP thiết lập access session
+### 6.3. Phase C — PEP establishes the access session
 
-Chỉ khi policy cho phép, PEP cấp **đường tới tài nguyên đã được phê duyệt**, với các thuộc tính:
+Only when policy permits does the PEP grant **a path to the approved resource**, with attributes:
 
-| Thuộc tính phiên | Mục đích |
+| Session attribute | Purpose |
 |---|---|
-| Session ID ngẫu nhiên/không đoán được | Ghép log, quản lý thời lượng; không dùng session ID có tính dự đoán |
-| User/service principal đã xác thực | Biết ai được cấp phiên |
-| Device binding/posture reference nếu hỗ trợ | Ràng buộc hoặc kiểm tra ngữ cảnh thiết bị |
-| Resource/application ID | Chỉ mở đúng tài nguyên |
-| Authorization scopes/actions | Quyền tối thiểu, tránh mở toàn subnet |
-| Issued time, expiry, idle timeout | Giới hạn độ dài |
-| Risk level/assurance | Quy định yêu cầu MFA/reauth hoặc policy riêng |
-| Policy version/decision ID | Truy vết tại sao phiên được cấp |
-| Revocation handle khi hỗ trợ | Khóa/đóng phiên khi điều kiện thay đổi |
+| Random/unpredictable Session ID | Log correlation, duration management; never use predictable session IDs |
+| Authenticated user/service principal | Know whom the session was granted to |
+| Device binding/posture reference if supported | Bind or check device context |
+| Resource/application ID | Open only the right resource |
+| Authorization scopes/actions | Least privilege, avoid opening whole subnets |
+| Issued time, expiry, idle timeout | Bound session length |
+| Risk level/assurance | Dictate MFA/reauth requirements or specific policies |
+| Policy version/decision ID | Trace why the session was granted |
+| Revocation handle when supported | Lock/close the session when conditions change |
 
-**Không đồng nghĩa PEP tự thay thế ứng dụng AuthZ.** Với một API đọc đơn hàng, ZTNA cho phép vào `orders-api` nhưng backend vẫn phải kiểm tra user được phép đọc **đơn hàng cụ thể** nào.
+**This does not mean the PEP replaces application AuthZ.** For an order-reading API, ZTNA allows entry to `orders-api`, but the backend must still check which **specific orders** the user may read.
 
-### 6.4. Pha D — Theo dõi, đánh giá lại và thu hồi
+### 6.4. Phase D — Monitoring, re-evaluation, and revocation
 
-Các tín hiệu cần re-evaluate có thể là:
+Triggers for re-evaluation can include:
 
-- Phiên IdP quá cũ so với mức assurance của ứng dụng.
-- Token/access grant đến thời điểm hết hạn.
-- MDM/EDR báo thiết bị không còn compliant hoặc mất kết nối lâu.
-- User bị khóa, đổi nhóm, rời tổ chức hoặc tài khoản bị nghi bị chiếm.
-- Đổi vị trí/network bất thường kèm những yếu tố rủi ro khác.
-- Access pattern cho thấy khai thác quyền, trích xuất dữ liệu bất thường.
-- Thay policy ứng dụng, chỉ cho phép vào một môi trường/tenant khác.
+- IdP session is too old for the application's assurance level.
+- Token/access grant reaches expiration.
+- MDM/EDR reports the device is no longer compliant or has been offline too long.
+- User is locked, changes groups, leaves the organization, or the account is suspected compromised.
+- Unusual location/network change accompanied by other risk factors.
+- Access pattern indicates privilege abuse or anomalous data extraction.
+- Application policy changes to allow only a different environment/tenant.
 
-Tùy hỗ trợ của hệ thống, kết quả có thể là yêu cầu MFA mới, giới hạn quyền, từ chối tạo phiên mới, **đóng phiên đang mở** hoặc chờ đến kỳ đánh giá tiếp theo. Không hứa **real-time revocation** nếu PEP không nhận sự kiện/không có khả năng chấm dứt kết nối.
+Depending on system support, outcomes may be prompting for fresh MFA, restricting rights, denying new sessions, **closing open sessions**, or waiting until the next evaluation cycle. Never promise **real-time revocation** if the PEP does not receive events or cannot terminate connections.
 
-## 7. “Verify explicitly” không phải “authenticate every packet”
+## 7. "Verify explicitly" is not "authenticate every packet"
 
-Phải phân biệt **frequency** và **granularity** của các quyết định:
+Distinguish **frequency** and **granularity** of decisions:
 
-| Thời điểm | Việc nên đánh giá | Ví dụ thực thi |
+| Timing | What should be evaluated | Execution example |
 |---|---|---|
-| Khi login IdP | User authentication, MFA, sign-in risk | Passkey, conditional access |
-| Khi mở ứng dụng mới | Per-resource entitlement và session assurance | PDP allow/deny trước PEP |
-| Khi truy cập chức năng nhạy cảm | Step-up và application-level AuthZ | MFA cho thay đổi tài khoản, phê duyệt giao dịch |
-| Mỗi request API | Token validity, scopes, tenant/object quyền | Gateway + backend AuthZ |
-| Khi phiên cần renew | TTL, posture, account state, authorization | Token refresh + policy re-evaluation |
-| Khi có sự kiện risk | Revoke/restrict nếu nền tảng hỗ trợ | Account disable, EDR noncompliance, CAE-like event |
-| Khi logout hoặc hết hạn | Session invalidation và cleanup | Đóng session, thu hồi credential theo khả năng |
+| At IdP login | User authentication, MFA, sign-in risk | Passkey, conditional access |
+| When opening a new app | Per-resource entitlement and session assurance | PDP allow/deny before PEP |
+| Accessing sensitive functions | Step-up and application-level AuthZ | MFA for account changes, transaction approval |
+| Every API request | Token validity, scopes, tenant/object permissions | Gateway + backend AuthZ |
+| When session needs renewal | TTL, posture, account state, authorization | Token refresh + policy re-evaluation |
+| On risk events | Revoke/restrict if platform supports | Account disable, EDR noncompliance, CAE-like event |
+| On logout or expiration | Session invalidation and cleanup | Close session, revoke credentials per capability |
 
-**Nhiều tầng có thể cùng xác minh** mà vẫn không bắt user tương tác lặp đi lặp lại. Ví dụ browser có cookie SSO HttpOnly/Secure, PDP có decision cache ngắn hạn và API có token validity/authorization; các cơ chế đó phục vụ những quyết định **khác nhau**.
+**Multiple layers can verify concurrently** without forcing repetitive user interaction. For example, the browser holds an HttpOnly/Secure SSO cookie, the PDP holds a short-lived decision cache, and the API enforces token validity/authorization; these mechanisms serve **distinct decisions**.
 
-### 7.1. Độ mới của xác thực (authentication freshness)
+### 7.1. Authentication freshness
 
-Một phiên đăng nhập từ hôm qua **không nhất thiết đủ** cho thao tác quản trị đặc quyền hôm nay. Policy có thể yêu cầu:
+A login session from yesterday **is not necessarily sufficient** for privileged admin operations today. Policies may require:
 
-- MFA/passkey gần đây trong một khoảng thời gian xác định.
-- Identity assurance level phù hợp.
-- Thiết bị có chứng cứ compliance còn hạn.
-- Session phải tái xác minh khi truy cập tài nguyên rủi ro cao.
+- Recent MFA/passkey within a defined time window.
+- Appropriate identity assurance level.
+- Device holding valid compliance evidence.
+- Session re-verification when accessing high-risk resources.
 
-Thời hạn không nên là một con số “chuẩn ZTNA” áp cho mọi ứng dụng. Chọn theo **phân loại dữ liệu, rủi ro, khả năng IdP/PEP, yêu cầu pháp lý và usability** rồi thử trong thực tế.
+Time limits should not be a single "ZTNA standard" number applied to every app. Choose based on **data classification, risk, IdP/PEP capabilities, legal requirements, and usability**, then test in practice.
 
-### 7.2. Chặn lại toàn bộ phiên khi mất kết nối IdP?
+### 7.2. Block all sessions when the IdP loses connectivity?
 
-Nếu IdP/PDP tạm thời unavailable, hệ thống phải có **degraded-mode/failure policy**:
+If the IdP/PDP is temporarily unavailable, the system must have a **degraded-mode/failure policy**:
 
-- Không cấp **phiên mới** nếu không thể xác minh identity/policy theo yêu cầu.
-- Phiên đã có có thể tiếp tục trong **TTL/cached decision được thiết kế**, nếu được phê duyệt cho resource đó.
-- Các tài nguyên đặc quyền có thể chọn **fail-closed** nghiêm hơn.
-- Không dùng lý do availability để mặc định bypass PEP và mở direct origin.
+- Do not issue **new sessions** if identity/policy cannot be verified as required.
+- Existing sessions may continue within **designed TTL/cached decisions**, if approved for that resource.
+- Privileged resources may choose stricter **fail-closed** behavior.
+- Never use availability as an excuse to bypass the PEP and open the direct origin.
 
-**Fail closed cần xét đúng bối cảnh**: nếu mọi access bị chặn khi IdP outage, ứng dụng quan trọng có thể mất khả dụng. Thiết kế policy phải ghi rõ **đánh đổi bảo mật–khả dụng**, phương án break-glass đã được quản trị và điều kiện kết thúc ngoại lệ.
+**Fail-closed requires proper context**: if all access is blocked during an IdP outage, critical apps may lose availability. Policy design must document **security–availability trade-offs**, governed break-glass procedures, and exception termination conditions.
 
-## 8. Identity Provider, SSO, OIDC và MFA
+## 8. Identity Provider, SSO, OIDC, and MFA
 
-### 8.1. IdP cung cấp danh tính nhưng ZTNA quyết định truy cập tài nguyên
+### 8.1. IdP provides identity, while ZTNA decides resource access
 
-IdP giúp xác thực user, quản lý nhóm, MFA và phát các assertions/tokens cho client ứng dụng hoặc gateway. Nhưng **membership/claim không tự cấp mọi quyền**: PDP hoặc application phải ánh xạ đúng group/role đến **resource/action**.
+The IdP authenticates users, manages groups, enforces MFA, and issues assertions/tokens to client applications or gateways. However, **membership/claims do not automatically grant all permissions**: the PDP or application must properly map groups/roles to **resources/actions**.
 
-Một IdP có thể phục vụ nhiều ứng dụng. Một user có SSO session hợp lệ vẫn bị từ chối vào database console nếu không có entitlement hoặc posture không đạt yêu cầu.
+One IdP can serve multiple applications. A user with a valid SSO session is still denied access to the database console if they lack entitlement or fail posture requirements.
 
-### 8.2. OIDC, OAuth 2.0 và SAML đóng vai trò nào?
+### 8.2. What roles do OIDC, OAuth 2.0, and SAML play?
 
-| Cơ chế | Vai trò phù hợp | Điểm dễ nhầm |
+| Mechanism | Appropriate role | Common confusion |
 |---|---|---|
-| **OpenID Connect (OIDC)** | Identity layer trên OAuth 2.0, hỗ trợ login và ID token | **ID token không mặc định là access token cho mọi API** |
-| **OAuth 2.0** | Ủy quyền cho client dùng access tokens tới resource server | Token phải được API kiểm tra issuer/audience/scope, không chỉ xem có chuỗi token |
-| **SAML 2.0** | Federation/SSO bằng signed assertions trong nhiều enterprise apps | Assertion có lifetime, audience, recipient và signature cần kiểm tra |
-| **WebAuthn/FIDO2 passkeys** | Xác thực người dùng mạnh, có khả năng chống phishing tốt khi triển khai đúng | Không thay per-resource authorization hoặc device posture |
-| **MFA qua push/OTP** | Tăng chứng cứ người dùng sở hữu yếu tố bổ sung | Có rủi ro phishing, MFA fatigue, adversary-in-the-middle tùy phương án |
-| **mTLS client certificates** | Xác thực endpoint/workload/device ở kênh TLS | Không chứng minh user đang được phép thao tác một tài nguyên nghiệp vụ |
+| **OpenID Connect (OIDC)** | Identity layer on OAuth 2.0, supporting login and ID tokens | **ID tokens are not implicitly access tokens for all APIs** |
+| **OAuth 2.0** | Authorizes clients to use access tokens with resource servers | APIs must verify token issuer/audience/scope, not merely token presence |
+| **SAML 2.0** | Federation/SSO via signed assertions in many enterprise apps | Assertions have lifetime, audience, recipient, and signature to verify |
+| **WebAuthn/FIDO2 passkeys** | Strong user authentication with strong phishing resistance when properly deployed | Does not replace per-resource authorization or device posture |
+| **MFA via push/OTP** | Adds evidence of an extra factor possessed by the user | Carries phishing, MFA fatigue, and adversary-in-the-middle risks depending on method |
+| **mTLS client certificates** | Authenticates endpoint/workload/device at the TLS channel | Does not prove the user is authorized to act on a business resource |
 
-**OIDC/OAuth 2.0 không “mã hóa đường mạng”**; HTTPS/TLS vẫn cần cho transport và token. **SAML không phải cách xác thực trực tiếp mỗi TCP connection**. ZTNA products có thể dùng các giao thức đó ở lớp identity rồi cấp session/tunnel riêng.
+**OIDC/OAuth 2.0 do not "encrypt the network path"**; HTTPS/TLS is still required for transport and tokens. **SAML is not a way to directly authenticate every TCP connection.** ZTNA products can use these protocols at the identity layer and then issue separate sessions/tunnels.
 
-### 8.3. OIDC Authorization Code + PKCE ở client có browser
+### 8.3. OIDC Authorization Code + PKCE in browser-based clients
 
-Một flow minh họa:
+An illustrative flow:
 
 ~~~mermaid
 sequenceDiagram
@@ -307,80 +307,80 @@ sequenceDiagram
     participant IDP as OIDC IdP
     participant POL as PDP
     participant APP as Protected app
-    U->>C: Mở ứng dụng được bảo vệ
-    C-->>U: Redirect sang IdP (state, PKCE, nonce khi áp dụng)
-    U->>IDP: Login / MFA theo policy
-    IDP-->>C: Authorization code qua redirect hợp lệ
-    C->>IDP: Code exchange + PKCE verifier (và client auth nếu cần)
-    IDP-->>C: Tokens/claims theo quyền được cấp
+    U->>C: Open protected application
+    C-->>U: Redirect to IdP (state, PKCE, nonce as applicable)
+    U->>IDP: Login / MFA per policy
+    IDP-->>C: Authorization code via valid redirect
+    C->>IDP: Code exchange + PKCE verifier (and client auth if needed)
+    IDP-->>C: Tokens/claims per granted permissions
     C->>POL: Validated identity + device/context + resource
     POL-->>C: Allow/Deny/Step-up
     opt Allow
-        C->>APP: Chỉ truy cập app được cấp
-        APP-->>U: Response sau app AuthN/AuthZ
+        C->>APP: Access granted app only
+        APP-->>U: Response after app AuthN/AuthZ
     end
 ~~~
 
-Đây là **sơ đồ khái niệm**, không phải cấu hình OAuth/OIDC hoàn chỉnh. Khi triển khai thực:
+This is a **conceptual diagram**, not a complete OAuth/OIDC configuration. In production deployments:
 
-- Xác thực **authorization code**, `state` để chống CSRF/login response confusion, PKCE và `nonce` khi OIDC flow yêu cầu.
-- Kiểm tra ID token **signature, issuer (`iss`), audience (`aud`), expiration (`exp`), nonce và các claim cần thiết** theo OIDC.
-- Với access token, resource server phải kiểm tra **token dành cho chính nó**, scope/permissions, expiry và trạng thái được chấp nhận; JWT hoặc opaque token có quy trình xác minh khác nhau.
-- Không gửi access token vào URL query hoặc log và không coi raw `email` claim không có validation là danh tính đáng tin.
-- Chọn redirect URIs cố định/được allowlist; tránh open redirects, token leakage và client secret trong ứng dụng public.
+- Validate **authorization code**, `state` to prevent CSRF/login response confusion, PKCE, and `nonce` when required by the OIDC flow.
+- Verify ID token **signature, issuer (`iss`), audience (`aud`), expiration (`exp`), nonce, and required claims** per OIDC.
+- For access tokens, the resource server must verify **the token is intended for itself**, scopes/permissions, expiry, and accepted status; JWT and opaque tokens follow different verification workflows.
+- Never place access tokens in URL queries or logs, and do not treat an unvalidated raw `email` claim as a trusted identity.
+- Use fixed/allowlisted redirect URIs; avoid open redirects, token leakage, and placing client secrets in public applications.
 
-### 8.4. MFA chống phishing và rủi ro session hijack
+### 8.4. Phishing-resistant MFA and session hijacking risks
 
-MFA giảm nguy cơ account takeover nhưng **không luôn ngăn được token/cookie bị đánh cắp sau khi đăng nhập**. Adversary-in-the-middle có thể đánh cắp session artifacts khi phương án xác thực và app session handling yếu.
+MFA reduces account takeover risk, but **it does not always prevent tokens/cookies from being stolen after login**. Adversary-in-the-middle attacks can steal session artifacts when authentication methods and app session handling are weak.
 
-Các lớp phòng vệ bổ sung:
+Additional defense layers:
 
-- Ưu tiên **phishing-resistant MFA** cho quyền nhạy cảm khi triển khai hỗ trợ.
-- Giới hạn lifetime, kiểm tra session assurance và step-up với hành động nhạy cảm.
-- Dùng cookie `Secure`, `HttpOnly`, `SameSite` phù hợp cho browser sessions; chống CSRF khi cần.
-- Hạn chế token exposure, script injection, XSS, thông tin trình duyệt và local storage.
-- Cân nhắc **proof-of-possession/device-bound** token hoặc mTLS-bound tokens nếu hệ sinh thái hỗ trợ và có cơ chế bảo vệ private key.
-- Giám sát anomalous use và cho phép revoke sessions/tokens theo khả năng của nền tảng.
+- Prefer **phishing-resistant MFA** for sensitive privileges when supported by deployment.
+- Bound lifetimes, check session assurance, and step-up on sensitive actions.
+- Use `Secure`, `HttpOnly`, `SameSite` cookies appropriately for browser sessions; enforce CSRF protections where needed.
+- Minimize token exposure, script injection, XSS, and exposure in browser/local storage.
+- Consider **proof-of-possession/device-bound** tokens or mTLS-bound tokens if the ecosystem supports them and protects private keys.
+- Monitor anomalous use and enable session/token revocation per platform capabilities.
 
-## 9. Device posture: tín hiệu bổ sung, không phải danh tính tự khai
+## 9. Device posture: supplemental signal, not self-asserted identity
 
-Các tiêu chí posture thường có thể bao gồm:
+Posture criteria often include:
 
-| Tín hiệu | Mục tiêu | Giới hạn cần nhớ |
+| Signal | Goal | Limitations to remember |
 |---|---|---|
-| Thiết bị enrolled vào MDM | Biết thiết bị được quản lý | Không có nghĩa user hiện tại đã được xác thực |
-| EDR healthy / recent check-in | Giảm rủi ro endpoint bị chiếm quyền | Telemetry có thể trễ hoặc offline |
-| Disk encryption enabled | Giảm lộ dữ liệu khi mất máy | Không chứng minh không có malware |
-| OS patch level | Giảm rủi ro lỗ hổng đã biết | Không chứng minh không có zero-day |
-| Screen lock / device key | Hạn chế sử dụng khi bỏ máy | Không thay user MFA khi cần |
-| Device certificate / TPM key | Chứng minh possession của identity thiết bị | Nếu attacker điều khiển thiết bị, có thể vẫn dùng credentials tại chỗ |
-| Jailbreak/root detection | Tín hiệu rủi ro đối với mobile client | Có khả năng bị bypass; không tin vô điều kiện |
-| Managed browser / application | Hạn chế token/data exposure | Chỉ bảo vệ những đường thật đi qua browser/app được quản lý |
+| Device enrolled in MDM | Know the device is managed | Does not mean the current user is authenticated |
+| EDR healthy / recent check-in | Reduce endpoint compromise risk | Telemetry can lag or be offline |
+| Disk encryption enabled | Reduce data exposure if machine is lost | Does not prove absence of malware |
+| OS patch level | Reduce known vulnerability exposure | Does not prove absence of zero-days |
+| Screen lock / device key | Limit use when unattended | Does not replace user MFA when needed |
+| Device certificate / TPM key | Proves possession of device identity | If attacker controls device, they can still use local credentials |
+| Jailbreak/root detection | Risk signal for mobile clients | Can be bypassed; do not trust unconditionally |
+| Managed browser / application | Limit token/data exposure | Protects only paths actually traversing the managed browser/app |
 
-**Không tin posture do HTTP client gửi qua header tùy ý.** PDP nên lấy signal từ nguồn **đã xác thực và có integrity**, kèm thời điểm ghi nhận, trạng thái và độ tin cậy.
+**Never trust posture sent by an HTTP client via arbitrary headers.** The PDP should fetch signals from **authenticated, integrity-protected sources**, along with capture timestamp, status, and confidence.
 
-### 9.1. Thiết bị không quản lý (BYOD)
+### 9.1. Unmanaged devices (BYOD)
 
-Một chính sách có thể cho BYOD truy cập **ứng dụng rủi ro thấp qua browser isolation/remote desktop hoặc session hạn chế**, nhưng không cho kết nối trực tiếp vào database hoặc môi trường production. Đây là **quyết định rủi ro tùy tổ chức**, không phải mọi ZTNA đều bắt buộc cài agent/MDM trên mọi thiết bị.
+A policy might allow BYOD to access **low-risk apps via browser isolation/remote desktop or restricted sessions**, while forbidding direct connections to databases or production environments. This is an **organization-specific risk decision**; not every ZTNA requires installing agents/MDM on every device.
 
-Nếu BYOD không thể cung cấp posture đáng tin, policy có thể yêu cầu **step-up, read-only access, session recording, data loss controls hoặc deny**, tùy dữ liệu và công cụ hỗ trợ.
+If BYOD cannot provide trustworthy posture, policy can require **step-up, read-only access, session recording, data loss controls, or deny**, depending on data and tool support.
 
-### 9.2. Posture thay đổi trong phiên
+### 9.2. Posture changing mid-session
 
-Ví dụ MDM ghi nhận laptop từ "compliant" sang "non-compliant". Để phản ứng đúng:
+For example, MDM records a laptop changing from "compliant" to "non-compliant." To react properly:
 
-1. Hệ thống phải **nhận được tín hiệu thay đổi** với độ trễ chấp nhận được.
-2. PDP áp chính sách vào **session/resource đang liên quan**.
-3. PEP thực thi **đóng phiên, giảm quyền hoặc yêu cầu reauth** theo khả năng.
-4. Có **audit** về thời điểm đánh giá lại, hành vi áp dụng và user impact.
+1. The system must **receive the change signal** within an acceptable delay.
+2. The PDP applies policy to the **affected session/resource**.
+3. The PEP enforces **session closure, privilege reduction, or reauth** per capability.
+4. **Audit** records the re-evaluation time, enforced action, and user impact.
 
-Một giải pháp chỉ kiểm tra posture **ở login** rồi bỏ qua 8 tiếng tiếp theo không nên được mô tả là "continuous verification" trọn vẹn.
+A solution that checks posture **only at login** and ignores the next 8 hours should not be described as full "continuous verification."
 
-## 10. Độ chính xác của policy: từ network access đến ứng dụng cụ thể
+## 10. Policy precision: from network access to specific applications
 
-### 10.1. Mô hình policy có thể kiểm toán
+### 10.1. Auditable policy model
 
-Mỗi chính sách cần xác định rõ ít nhất năm nhóm dữ liệu:
+Each policy should clearly specify at least five data groups:
 
 ~~~text
 Policy decision = f(
@@ -391,366 +391,366 @@ Policy decision = f(
   time/risk/assurance context
 )
 
-Kết quả:
-  Allow + giới hạn cụ thể
+Outcomes:
+  Allow + specific constraints
   Deny + reason/category
-  Step-up / Remediate + yêu cầu bổ sung
+  Step-up / Remediate + additional requirements
 ~~~
 
-Không dùng công thức để suy rằng hệ thống có một **risk score chính xác tuyệt đối**. Mọi nguồn signal có độ tin cậy, độ mới và khả năng lỗi khác nhau; quyết định cần có policy version và owner.
+Do not use the formula to assume the system has an **absolutely accurate risk score**. Every signal source has differing reliability, freshness, and failure modes; decisions require a policy version and owner.
 
-### 10.2. Ví dụ policy matrix theo ứng dụng
+### 10.2. Sample per-application policy matrix
 
-| Principal | Resource | Điều kiện bổ sung | Quyết định dự kiến |
+| Principal | Resource | Additional conditions | Expected decision |
 |---|---|---|---|
-| Nhân viên kinh doanh | Orders portal | MFA phù hợp, account active | Allow đúng portal và quyền app |
-| Nhân viên kinh doanh | DB production | Dù đã SSO/MFA | Deny nếu không có entitlement DB |
-| DBA trực ca | DB production | Managed device, step-up, JIT approval | Allow phiên hạn chế thời gian/protocol |
-| Nhà thầu | Dev wiki | Đang trong thời hạn hợp đồng, MFA | Allow ứng dụng đã duyệt |
-| Nhà thầu | Admin console production | Không có quyền production | Deny |
-| Workload `orders-api` | Payments API | Service identity được xác thực, scope phù hợp | Allow service-to-service theo policy |
-| BYOD không có posture | Console chứa dữ liệu nhạy cảm | Không đạt posture | Deny hoặc dùng cách truy cập thay thế được phê duyệt |
-| User đã bị disable | Mọi phiên mới | Account revoked | Deny; xử lý phiên đang hoạt động theo runbook |
+| Sales employee | Orders portal | Valid MFA, active account | Allow exact portal and app permissions |
+| Sales employee | Production DB | Even after SSO/MFA | Deny without DB entitlement |
+| On-call DBA | Production DB | Managed device, step-up, JIT approval | Allow time-/protocol-limited session |
+| Contractor | Dev wiki | Within contract period, MFA | Allow approved application |
+| Contractor | Production admin console | No production privileges | Deny |
+| Workload `orders-api` | Payments API | Verified service identity, proper scope | Allow service-to-service per policy |
+| BYOD without posture | Console with sensitive data | Fails posture | Deny or use approved alternative access |
+| Disabled user | Any new session | Account revoked | Deny; handle active sessions per runbook |
 
-**Mỗi dòng là một yêu cầu chính sách, không tự là cấu hình hệ thống.** Ứng dụng phải có object-level authorization ngay cả khi ZTNA cho user vào portal.
+**Each row is a policy requirement, not automatically a system configuration.** Applications must enforce object-level authorization even after ZTNA admits the user to the portal.
 
-## 11. Một ví dụ end-to-end: cấp phiên truy cập quản trị
+## 11. An end-to-end example: granting an administrative access session
 
-Giả sử nhân viên vận hành cần truy cập `admin.ops.example.test` qua HTTPS, còn SSH/RDP được mở theo kênh riêng. Hệ thống có:
+Suppose an operations engineer needs to access `admin.ops.example.test` over HTTPS, while SSH/RDP is opened through a separate channel. The system has:
 
-- IdP liên kết directory với MFA/passkey.
-- MDM/EDR cấp posture đã xác minh của thiết bị quản trị.
-- PDP đánh giá quyền `production-admin`, sự kiện risk và yêu cầu JIT.
-- PEP/gateway có đường riêng tới ứng dụng/host trong vùng quản trị.
-- Ứng dụng tiếp tục kiểm tra vai trò, tài nguyên và audit.
+- IdP linked to directory with MFA/passkeys.
+- MDM/EDR providing verified posture of the admin device.
+- PDP evaluating `production-admin` rights, risk events, and JIT requirements.
+- PEP/gateway with a private path to the app/host in the management zone.
+- Application continuing to enforce role, resource, and audit checks.
 
-### 11.1. Luồng quyết định
+### 11.1. Decision flow
 
 ~~~mermaid
 flowchart TD
-    R["Yêu cầu phiên tới admin.ops.example.test"] --> A{"Identity được IdP xác minh?"}
-    A -->|"Không"| DENY["Deny + audit"]
-    A -->|"Có"| ENT{"Có entitlement/role cho resource này?"}
-    ENT -->|"Không"| DENY
-    ENT -->|"Có"| POS{"Device posture đạt yêu cầu?"}
-    POS -->|"Không"| FIX["Remediation hoặc deny theo policy"]
-    POS -->|"Có"| RISK{"Auth assurance / risk đạt mức?"}
-    RISK -->|"Không"| MFA["Step-up MFA / JIT approval"]
+    R["Session request to admin.ops.example.test"] --> A{"Identity verified by IdP?"}
+    A -->|"No"| DENY["Deny + audit"]
+    A -->|"Yes"| ENT{"Has entitlement/role for this resource?"}
+    ENT -->|"No"| DENY
+    ENT -->|"Yes"| POS{"Device posture meets requirements?"}
+    POS -->|"No"| FIX["Remediation or deny per policy"]
+    POS -->|"Yes"| RISK{"Auth assurance / risk acceptable?"}
+    RISK -->|"No"| MFA["Step-up MFA / JIT approval"]
     MFA --> RISK
-    RISK -->|"Có"| G["PDP cấp session grant giới hạn"]
-    G --> PEP["PEP cho đúng ứng dụng/protocol và giám sát"]
+    RISK -->|"Yes"| G["PDP issues scoped session grant"]
+    G --> PEP["PEP permits exact app/protocol and monitors"]
     PEP --> APP["Application AuthZ + audit"]
-    APP --> RE["Đánh giá lại khi TTL / risk / revocation event"]
-    RE -->|"Không còn quyền"| CLOSE["Cắt phiên / deny renew"]
+    APP --> RE["Re-evaluate on TTL / risk / revocation event"]
+    RE -->|"Access lost"| CLOSE["Terminate session / deny renewal"]
 ~~~
 
-Ở mỗi bước cần xác định **đâu là dữ liệu gốc được tin**. Ví dụ quyền production admin phải đến từ identity governance/PAM/approval đáng tin, không từ query parameter `role=admin` do người dùng tự gửi.
+At each step, identify **where the trusted source data resides**. For example, production admin rights must come from trusted identity governance/PAM/approvals, not a user-supplied `role=admin` query parameter.
 
-### 11.2. “Thành công” nghĩa là gì?
+### 11.2. What does "success" mean?
 
-Không chỉ vì HTTP 200:
+Not merely HTTP 200:
 
-1. Gateway **không mở origin trực tiếp** trước khi có policy grant.
-2. Session có **user principal, resource ID, device context và expiry** rõ.
-3. Access path từ nguồn không được phép bị chặn **tại đúng PEP**.
-4. Một principal hợp lệ nhưng sai role bị **deny**.
-5. Tài khoản bị disable hoặc phiên hết hạn không thể tiếp tục tạo/renew quyền trái chính sách.
-6. Ứng dụng vẫn từ chối hành động trái quyền dù phiên ZTNA hợp lệ.
-7. Logs ghi đúng actor và quyết định, không ghi secrets/session tokens.
+1. The gateway **never opens the origin directly** prior to a policy grant.
+2. The session records clear **user principal, resource ID, device context, and expiry**.
+3. Access paths from unauthorized sources are blocked **at the right PEP**.
+4. A valid principal with the wrong role is **denied**.
+5. A disabled account or expired session cannot continue creating/renewing out-of-policy access.
+6. The application still rejects unauthorized actions despite a valid ZTNA session.
+7. Logs record the right actor and decision without logging secrets/session tokens.
 
-## 12. ZTNA khác VPN truyền thống thế nào?
+## 12. How does ZTNA differ from traditional VPNs?
 
-| Trục so sánh | VPN theo mạng (cấu hình truyền thống) | ZTNA theo ứng dụng/session |
+| Comparison axis | Network-based VPN (traditional config) | Application/session-based ZTNA |
 |---|---|---|
-| Đối tượng mở quyền | Thường là tunnel/network routes/subnets | Một ứng dụng/service/resource theo policy |
-| Tín hiệu trust | VPN auth, device cert, network ACL nếu có | Identity, entitlement, device/context, risk, session |
-| Blast radius khi user bị chiếm | Phụ thuộc segmentation; có thể rộng khi route toàn subnet | Có thể hẹp hơn nếu per-app access và origin thật sự bị khóa |
-| Xác minh trước truy cập | Trước VPN tunnel; ứng dụng có thể kiểm tra tiếp | Trước mỗi access session tới protected resource |
-| Đánh giá lại | Tùy VPN/vendor và IAM tích hợp | Mục tiêu là continuous/adaptive, nhưng phải xác minh khả năng thực tế |
-| Legacy protocols | Thường truyền IP/TCP/UDP rộng | Tùy vendor/client/connector hỗ trợ HTTP/TCP/SSH/RDP |
-| App AuthZ | Vẫn phải có | Vẫn phải có |
+| Access unit granted | Typically tunnels/network routes/subnets | A specific application/service/resource per policy |
+| Trust signals | VPN auth, device cert, network ACL if any | Identity, entitlement, device/context, risk, session |
+| Blast radius on user compromise | Depends on segmentation; can be broad if whole subnets routed | Can be narrower if per-app access and origin are truly locked |
+| Verification before access | Before VPN tunnel; apps may check further | Before every access session to a protected resource |
+| Re-evaluation | Varies by VPN/vendor and IAM integration | Aims for continuous/adaptive, but actual capability must be verified |
+| Legacy protocols | Usually passes broad IP/TCP/UDP | Varies by vendor/client/connector support for HTTP/TCP/SSH/RDP |
+| App AuthZ | Still required | Still required |
 | Monitoring | VPN sessions, firewall flows, app logs | Identity/resource/session decisions + network/app logs |
 
-**VPN không tự là insecure**, và **ZTNA không tự là Zero Trust** nếu cấu hình:
+**A VPN is not inherently insecure**, and **ZTNA is not automatically Zero Trust** if configured to:
 
-- Cho mọi user toàn bộ application catalog.
-- Không xác minh nguồn danh tính và device posture.
-- Không cắt direct origin access.
-- Không có least privilege hoặc app AuthZ.
-- Không đánh giá lại khi role/account bị thu hồi.
+- Give every user the entire application catalog.
+- Fail to verify identity sources and device posture.
+- Leave direct origin access open.
+- Lack least privilege or app AuthZ.
+- Fail to re-evaluate when roles/accounts are revoked.
 
-ZTNA có thể dùng **VPN, overlay, mutual TLS hoặc tunnel** làm lớp transport bên dưới; điểm khác biệt nằm ở **quyết định quyền truy cập theo identity và resource**, không đơn thuần loại cổng hay giao thức.
+ZTNA may use **VPNs, overlays, mutual TLS, or tunnels** as underlying transport; the distinction lies in **making access decisions by identity and resource**, not merely port or protocol type.
 
-## 13. Session tokens, cookie và khả năng thu hồi
+## 13. Session tokens, cookies, and revocation capabilities
 
-**Điểm yếu sau authentication** là các session artifacts. Hệ thống có thể xác minh người dùng rất tốt lúc đầu nhưng vẫn bị session hijacking nếu token/cookie bị lộ và có thể tái sử dụng ở thiết bị khác.
+**The post-authentication weak point** is session artifacts. A system can verify a user thoroughly at the start yet still suffer session hijacking if tokens/cookies leak and can be reused from another device.
 
-### 13.1. Bearer token và proof-of-possession
+### 13.1. Bearer tokens vs. proof-of-possession
 
-| Loại credential | Cách chứng minh | Rủi ro / giới hạn |
+| Credential type | How it proves | Risks / limitations |
 |---|---|---|
-| **Bearer access token** | Ai có token hợp lệ có thể sử dụng theo phạm vi token | Bị đánh cắp có thể replay cho tới khi token hết hạn/được revoke theo cơ chế |
-| **Opaque session ID** | Server/gateway tra session state được lưu | Phải bảo vệ ID, kiểm tra expiration và revoke ở server |
-| **Signed JWT access token** | Resource server kiểm tra signature/claims | Tự chứa thông tin; revoke tức thì không tự có nếu không thêm cơ chế |
-| **mTLS-bound access token** | Token có ràng buộc với client certificate/key theo profile | Phải verify token binding và certificate ở resource server đúng cách |
-| **DPoP-bound token** | Client chứng minh possession của key bằng DPoP proof cho request theo profile | Chống một số kiểu replay nhưng không cứu client bị compromise, cần kiểm tra proof và replay |
-| **Browser cookie session** | Browser gửi cookie, server/gateway xác định phiên | Cần Secure/HttpOnly/SameSite, CSRF/XSS/session fixation protections |
+| **Bearer access token** | Anyone holding a valid token can use it within token scope | If stolen, can be replayed until expired/revoked per mechanism |
+| **Opaque session ID** | Server/gateway looks up stored session state | Must protect ID, check expiration, and revoke on server |
+| **Signed JWT access token** | Resource server verifies signature/claims | Self-contained; immediate revocation is not automatic without extra mechanisms |
+| **mTLS-bound access token** | Token bound to client certificate/key per profile | Must verify both token binding and certificate properly at resource server |
+| **DPoP-bound token** | Client proves key possession via DPoP proof per request per profile | Mitigates certain replay attacks but does not save a compromised client; must check proof and replay |
+| **Browser cookie session** | Browser sends cookie; server/gateway identifies session | Requires Secure/HttpOnly/SameSite, CSRF/XSS/session fixation protections |
 
-**Không khẳng định có một token binding chuẩn duy nhất dùng cho mọi ZTNA product**. mTLS-bound tokens và DPoP có use cases/protocol requirements riêng; phải đánh giá client support, key protection, session resumption và giới hạn khi tích hợp.
+**Do not claim there is a single token binding standard usable across all ZTNA products.** mTLS-bound tokens and DPoP have specific use cases and protocol requirements; evaluate client support, key protection, session resumption, and integration limits.
 
-### 13.2. JWT validation đúng không chỉ là giải mã Base64
+### 13.2. Proper JWT validation is more than Base64 decoding
 
-Một gateway/resource server nhận JWT cần kiểm tra:
+A gateway/resource server receiving a JWT must verify:
 
-- Chữ ký theo **thuật toán được allowlist** và khóa từ issuer đáng tin; không chấp nhận `alg=none`.
-- `iss`, `aud`, `exp`, `nbf` và claim policy theo giao thức.
-- `kid`/JWKS lookup và key rotation an toàn; không lấy public key từ URL bất kỳ do token chỉ định.
-- Quyền `scope`/`roles` có áp cho **đúng resource/action** không.
-- Nếu token có `cnf` hoặc ràng buộc proof-of-possession, kiểm tra **bằng chứng possession thực tế**.
-- Revocation/session state hoặc risk signal nếu kiến trúc yêu cầu từ chối sớm hơn `exp`.
+- Signature using an **allowlisted algorithm** and keys from a trusted issuer; never accept `alg=none`.
+- `iss`, `aud`, `exp`, `nbf`, and policy claims per protocol.
+- Safe `kid`/JWKS lookup and key rotation; never fetch public keys from arbitrary token-specified URLs.
+- Whether `scope`/`roles` apply to the **exact resource/action**.
+- If the token carries `cnf` or proof-of-possession binding, verify **actual proof of possession**.
+- Revocation/session state or risk signals if the architecture requires rejection prior to `exp`.
 
-**Đọc payload JWT** không phải hành động xác minh chữ ký. Một API chỉ decode claims rồi tin `role=admin` là lỗi authentication/authorization.
+**Reading a JWT payload** is not signature verification. An API that merely decodes claims and trusts `role=admin` has an authentication/authorization vulnerability.
 
-### 13.3. Revocation có thể chậm hơn kỳ vọng
+### 13.3. Revocation can be slower than expected
 
-Giả sử account bị disable lúc 14:05, nhưng API sử dụng JWT tự kiểm tra với thời hạn còn 30 phút. Nếu không có cơ chế nhận revoke event, introspection hoặc session denylist phù hợp, API có thể chấp nhận token cho tới khi hết hạn.
+Suppose an account is disabled at 14:05, but an API uses self-validating JWTs with 30 minutes remaining. Without a mechanism to receive revoke events, perform introspection, or check a session denylist, the API may accept the token until expiration.
 
-| Cơ chế | Ưu điểm | Điểm cần quản lý |
+| Mechanism | Advantages | What must be managed |
 |---|---|---|
-| Access token ngắn hạn | Giới hạn thời gian hữu ích khi token lộ | Phải có refresh/reauth an toàn |
-| Server-side opaque session | Có thể thu hồi bằng session store | Cần HA, consistency, cache invalidation |
-| Token introspection | Resource server có thể hỏi trạng thái hiện hành | Thêm dependency và cần timeout/cache policy |
-| Revocation events / CAE-like integration | Có thể đẩy tín hiệu account/risk tới PEP | Không đảm bảo mọi app/connection lập tức ngắt nếu không tích hợp |
-| Gateway terminate session | Cắt đường PEP tới app theo scope | Direct origin path hoặc phiên ngoài PEP có thể vẫn tồn tại |
-| Credential/key rotation | Giới hạn reuse của credential bị lộ | Đòi hỏi rollout, handling active sessions và incident response |
+| Short-lived access tokens | Limits useful window of leaked tokens | Must have secure refresh/reauth |
+| Server-side opaque sessions | Revocable via session store | Needs HA, consistency, cache invalidation |
+| Token introspection | Resource server can query current status | Adds dependency and needs timeout/cache policy |
+| Revocation events / CAE-like integration | Can push account/risk signals to PEP | Does not guarantee all apps/connections drop immediately without integration |
+| Gateway terminates session | Cuts PEP path to app by scope | Direct origin paths or out-of-PEP sessions may persist |
+| Credential/key rotation | Limits reuse of compromised credentials | Requires rollout, active-session handling, and incident response |
 
-**Mỗi phiên** phải có mô hình expiration/re-evaluation rõ. Khi nói "revoke ngay", cần xác minh bằng test thực: **đang mở WebSocket, SSH, RDP hoặc phiên DB dài hạn có thật sự bị đóng trong độ trễ mục tiêu không?**
+**Every session** must have an explicit expiration/re-evaluation model. When claiming "instant revocation," verify with real tests: **are already-open WebSocket, SSH, RDP, or long-lived DB sessions actually closed within the target latency?**
 
-### 13.4. Browser sessions: một số sai lầm thường gặp
+### 13.4. Browser sessions: common mistakes
 
-Không:
+Do not:
 
-- Đưa session ID/token vào URL query, Referer hoặc client logs.
-- Coi một cookie còn tồn tại là đủ chứng minh account vẫn active.
-- Dùng client-provided user/device headers như principal tin cậy.
-- Tự động nâng quyền chỉ vì URL `/admin` hay vì request xuất phát từ IP doanh nghiệp.
-- Cho refresh tokens tồn tại vô hạn không có rotation/reuse detection khi bối cảnh cần.
+- Put session IDs/tokens in URL queries, Referer headers, or client logs.
+- Treat a surviving cookie as sufficient proof the account is still active.
+- Use client-provided user/device headers as a trusted principal.
+- Automatically elevate privileges simply because the URL is `/admin` or the request came from a corporate IP.
+- Let refresh tokens live indefinitely without rotation/reuse detection where context demands.
 
-Nên thực thi **session regeneration** sau thay đổi mức xác thực, logout/timeout rõ, cookie attributes an toàn, CSRF protections phù hợp, app AuthZ từng request và những phương án tránh token xuất hiện trong các kênh không tin cậy.
+Enforce **session regeneration** after authentication-level changes, clear logout/timeouts, secure cookie attributes, appropriate CSRF protections, per-request app AuthZ, and measures keeping tokens out of untrusted channels.
 
-## 14. Per-app access và bảo vệ origin: không chỉ là chính sách trên portal
+## 14. Per-app access and origin protection: more than a portal policy
 
-Một nguy cơ nghiêm trọng là **đường truy cập bypass PEP**:
+A critical threat is **access paths bypassing the PEP**:
 
 ~~~mermaid
 flowchart LR
     U["Untrusted client"] -->|"Identity & posture"| PEP["ZTNA gateway / PEP"]
-    PEP -->|"Allow sau PDP decision"| APP["Private application"]
+    PEP -->|"Allow after PDP decision"| APP["Private application"]
     U -.->|"Direct IP / old VPN route"| ORI["Origin listener"]
     ORI --> APP
-    FW["Firewall / private ingress"] -.->|"Phải DENY bypass"| ORI
+    FW["Firewall / private ingress"] -.->|"Must DENY bypass"| ORI
 ~~~
 
-Nếu app còn một public IP/FQDN hoặc peering route mà caller có thể dùng để đi thẳng tới origin không qua PEP, việc PDP từ chối truy cập qua portal **không đủ**. Vì vậy:
+If an app retains a public IP/FQDN or peering route that callers can use to reach the origin directly without traversing the PEP, PDP denials at the portal **are insufficient**. Therefore:
 
-1. Cần **private ingress/connector** hoặc firewall giới hạn origin chỉ nhận traffic từ nguồn/tunnel xác thực phù hợp.
-2. Phân biệt **người dùng ↔ PEP** và **PEP ↔ origin**: cả hai hop phải bảo vệ TLS/identity theo thiết kế.
-3. Không tự động trust mọi `X-Forwarded-User` từ client; origin chỉ tin **headers được PEP ghi đè qua kênh đã xác minh**, hoặc xác thực tokens/assertions theo thiết kế.
-4. Các đường VPN legacy, DNS split-horizon, IPv6, direct LoadBalancer, admin SSH/RDP và cloud private endpoints phải được kiểm kê.
-5. Kiểm thử **PEP deny nhưng origin vẫn reachable trực tiếp** là một negative test quan trọng.
+1. Require a **private ingress/connector** or firewall restricting the origin to accept traffic only from authenticated sources/tunnels.
+2. Distinguish **user ↔ PEP** and **PEP ↔ origin**: both hops must protect TLS/identity by design.
+3. Never automatically trust `X-Forwarded-User` from clients; the origin trusts only **headers overwritten by the PEP over an authenticated channel**, or validates tokens/assertions by design.
+4. Legacy VPN paths, split-horizon DNS, IPv6, direct LoadBalancers, admin SSH/RDP, and cloud private endpoints must be inventoried.
+5. Testing **PEP denies while origin remains directly reachable** is a crucial negative test.
 
-### 14.1. DNS, SNI và TLS peer identity
+### 14.1. DNS, SNI, and TLS peer identity
 
-ZTNA thường dựa vào hostname ứng dụng. Phải đảm bảo:
+ZTNA often relies on application hostnames. Ensure:
 
-- DNS trả đích phù hợp từ **đúng mạng nguồn**; phân biệt resolver corporate, browser DoH, split DNS và public DNS.
-- TLS certificate của **endpoint thực client gặp** hợp lệ cho hostname; không tắt certificate/hostname verification.
-- Connector/gateway khi kết nối origin cũng xác thực server identity, không chỉ tin địa chỉ private IP.
-- Nếu TLS kết thúc ở PEP, ứng dụng phía sau cần kênh **PEP → app** được bảo vệ và có metadata identity đáng tin.
-- Nếu dùng passthrough/tunnel, policy ở lớp nào **thấy được HTTP request/user claims** cần được xác định rõ.
+- DNS returns the right target from the **right source network**; distinguish corporate resolvers, browser DoH, split DNS, and public DNS.
+- The TLS certificate of the **actual endpoint the client meets** is valid for the hostname; never disable certificate/hostname verification.
+- Connectors/gateways connecting to the origin also verify server identity, not just trust private IP addresses.
+- If TLS terminates at the PEP, the backend needs a protected **PEP → app** channel and trustworthy identity metadata.
+- If using passthrough/tunnels, clearly specify which layer **inspects HTTP requests/user claims**.
 
-**Identity không thể thay TLS**, và private DNS/IP không tự chứng minh app chính là tài nguyên được người dùng yêu cầu.
+**Identity cannot replace TLS**, and private DNS/IP alone does not prove the app is the exact resource requested by the user.
 
-### 14.2. SSH, RDP và non-HTTP applications
+### 14.2. SSH, RDP, and non-HTTP applications
 
-Không phải phiên ZTNA nào cũng là browser HTTPS. Với SSH/RDP/database client:
+Not every ZTNA session is browser HTTPS. For SSH/RDP/database clients:
 
-- PEP cần hỗ trợ **protocol và session establishment** tương ứng, có thể qua agent/tunnel hoặc bastion.
-- Quyết định identity/posture có thể cấp quyền **một host/service:port**, không phải toàn bộ dải IP.
-- SSH host key hoặc server certificate và RDP server authentication vẫn phải được xác minh.
-- Account/role trên đích vẫn có quyền riêng; ZTNA allow không tự tạo tài khoản DB/SSH đúng quyền.
-- Session recording/command restrictions, JIT/PAM hoặc step-up có thể được dùng với tài nguyên đặc quyền khi sản phẩm hỗ trợ.
-- Thu hồi access **mới** và ngắt **phiên TCP lâu dài đã lập** là hai bài toán khác nhau; cả hai phải được thử.
+- The PEP must support the corresponding **protocol and session establishment**, via agent/tunnel or bastion.
+- Identity/posture decisions can grant access to **a specific host/service:port**, rather than an entire IP range.
+- SSH host keys or server certificates and RDP server authentication must still be verified.
+- Accounts/roles on the target still carry their own permissions; a ZTNA allow does not create DB/SSH accounts or privileges.
+- Session recording/command restrictions, JIT/PAM, or step-up can be applied to privileged resources when supported by the product.
+- Revoking **new** access and terminating **established long-lived TCP sessions** are two different problems; both must be tested.
 
-### 14.3. Service-to-service identity không dùng MFA người dùng
+### 14.3. Service-to-service identity does not use human MFA
 
-Một backend microservice gọi một API khác không có người ngồi trước màn hình để nhập OTP. Trong trường hợp workload-to-workload:
+A backend microservice calling another API does not have a human sitting at a screen entering an OTP. For workload-to-workload traffic:
 
-- Dùng service account/workload identity/certificates và credential issuance/rotation.
-- Có thể dùng mTLS (ví dụ service mesh/SPIFFE-related patterns) để xác minh peer.
-- PDP/PEP hoặc service authorization engine đánh giá `workload principal → target service/action`.
-- Không lưu static admin API key vô hạn vào image chỉ để "đăng nhập" mỗi phiên.
-- Quyền dữ liệu của ứng dụng vẫn phải được kiểm tra độc lập.
+- Use service accounts/workload identities/certificates with credential issuance and rotation.
+- mTLS (e.g., service mesh/SPIFFE-related patterns) can verify peers.
+- PDP/PEP or service authorization engines evaluate `workload principal → target service/action`.
+- Do not bake static, non-expiring admin API keys into images just to "log in" per session.
+- Application data permissions must still be checked independently.
 
-Nguyên tắc **verify identity trước access** áp cho cả workload, nhưng **phương thức chứng thực phù hợp đối tượng** khác với user MFA.
+The principle **verify identity before access** applies to workloads too, though the **object-appropriate authentication mechanism** differs from human MFA.
 
-## 15. Decision caching và hiệu năng: cân bằng với tính cập nhật
+## 15. Decision caching and performance: balancing against freshness
 
-Nếu PDP phải gọi IdP, MDM, entitlement store và risk service **cho từng HTTP request** mà không có caching, độ trễ và phụ thuộc có thể rất cao. ZTNA có thể dùng session grants hoặc cached decisions trong thời hạn giới hạn.
+If the PDP had to call the IdP, MDM, entitlement store, and risk service **for every HTTP request** without caching, latency and dependency coupling could be very high. ZTNA can use session grants or cached decisions for a bounded duration.
 
-| Chiến lược | Lợi ích | Rủi ro |
+| Strategy | Benefits | Risks |
 |---|---|---|
-| Quyết định mới tại mỗi lần mở app | Rõ ràng theo resource, hạn chế trust mặc định | Có overhead auth/policy |
-| Cached decision TTL ngắn | Giảm latency và tải PDP | Quyền thay đổi có thể chưa phản ánh ngay |
-| PDP checks trên từng API request | Phản ứng nhanh hơn cho action rủi ro | Phụ thuộc availability và performance; không cần cho mọi action |
-| Push revoke events | Giảm latency thu hồi nếu PEP nhận và enforce | Delivery/ordering/offline gaps |
-| Session reauth theo rủi ro | Tập trung MFA khi cần | Risk signals có false positives/false negatives |
-| Break-glass session | Duy trì vận hành trong khẩn cấp | Cần approval, scope nhỏ, TTL ngắn, audit đặc biệt |
+| Fresh decision on every app launch | Resource-explicit, limits implicit trust | Auth/policy overhead |
+| Short-TTL cached decisions | Reduces latency and PDP load | Permission changes may not reflect immediately |
+| PDP checks on every API request | Faster reaction for risky actions | Availability and performance dependency; unnecessary for all actions |
+| Push revoke events | Reduces revocation latency if PEP receives and enforces | Delivery/ordering/offline gaps |
+| Risk-based session reauth | Focuses MFA where needed | Risk signals have false positives/false negatives |
+| Break-glass sessions | Preserves operations during emergencies | Needs approval, narrow scope, short TTL, special audit |
 
-### 15.1. Phiên dài và phiên ngắn đều có tradeoff
+### 15.1. Both long and short sessions carry trade-offs
 
-- **Phiên quá dài**: khi user đổi vai trò, rời tổ chức hoặc device compromise, quyền có thể còn hiệu lực lâu.
-- **Phiên quá ngắn**: nhân viên phải tái kết nối liên tục; outage IdP/PDP có thể làm ngừng nghiệp vụ.
-- **MFA nhắc quá thường xuyên**: tạo mệt mỏi, tăng khả năng người dùng phớt lờ prompt hoặc dùng cách làm yếu bảo mật.
-- **Cache không có invalidate/revoke**: chính sách tưởng cập nhật ngay nhưng active sessions vẫn còn.
+- **Sessions too long:** when a user changes roles, leaves, or suffers device compromise, permissions linger too long.
+- **Sessions too short:** employees must reconnect constantly; IdP/PDP outages can halt business.
+- **MFA prompted too frequently:** causes fatigue, increasing the chance users ignore prompts or seek weaker workarounds.
+- **Caches without invalidation/revocation:** policy looks updated immediately while active sessions persist.
 
-Không có một thông số TTL/MFA frequency phù hợp mọi tài nguyên. Dùng **risk tier**, UX/SLO, regulatory requirements và test độ trễ revoke thực tế.
+No single TTL/MFA frequency fits every resource. Use **risk tiers**, UX/SLO, regulatory requirements, and real revocation latency testing.
 
-### 15.2. Access session khác session ứng dụng
+### 15.2. Access session differs from application session
 
-Một ZTNA access grant có thể hết hạn trong khi application vẫn còn cookie. Nếu PEP đóng đường, app session **không tự bị invalidate**, và ngược lại: app logout có thể không chấm dứt quyền mở tunnel. Cần policy nhất quán:
+A ZTNA access grant can expire while the application cookie remains valid. Closing the PEP path **does not automatically invalidate** the app session, and conversely, logging out of the app may not terminate tunnel permissions. Align policies:
 
-1. Khi logout, gateway và ứng dụng có cần revoke riêng không?
-2. Khi user disable, những thành phần nào nhận sự kiện?
-3. Khi app cookie bị đánh cắp, PEP có khả năng chặn request từ device không hợp lệ không?
-4. Nếu ZTNA session còn hiệu lực, backend có thực thi authorization **mỗi request** không?
+1. On logout, do both the gateway and application need separate revocation?
+2. When a user is disabled, which components receive the event?
+3. If an app cookie is stolen, can the PEP block requests from an invalid device?
+4. While the ZTNA session remains valid, does the backend enforce authorization **per request**?
 
-**Không suy hai session stores khác nhau chia sẻ revocation semantics chỉ vì cùng dùng IdP SSO.**
+**Never assume two separate session stores share revocation semantics simply because they share IdP SSO.**
 
-## 16. Telemetry: chứng minh một phiên đã được xác minh
+## 16. Telemetry: proving a session was verified
 
-Một bảng access log chỉ có `sourceIP` và `destinationIP` thường **không đủ** để xác minh ZTNA. Tối thiểu nên có:
+An access log showing only `sourceIP` and `destinationIP` is usually **insufficient** to verify ZTNA. At minimum, capture:
 
-| Nhóm | Trường gợi ý | Công dụng |
+| Group | Suggested fields | Use |
 |---|---|---|
-| **Identity** | Principal ID đã xác minh, auth method/assurance, IdP tenant | Phân biệt ai được cấp |
-| **Device** | Device ID pseudonymous, posture status + timestamp | Kiểm tra device context |
-| **Resource** | App/resource ID, protocol, hostname, approved port | Xác minh per-app scope |
-| **Decision** | Allow/Deny/Step-up, reason category, policy ID/version | Giải thích quyết định |
-| **Session** | Session ID không chứa bí mật, start/expiry/end reason | Correlate lifecycle |
-| **Revocation** | Event type, event time, decision time, enforcement time | Đo độ trễ revoke thực |
-| **Network** | Trusted peer/source, PEP/connector ID, origin path | Phát hiện bypass hoặc sai connector |
-| **Application** | User role/tenant, API AuthZ result, request ID | Phân biệt gateway allow và app allow |
-| **Risk** | Risk category/score đã chuẩn hóa, signal freshness | Điều tra step-up, posture drift |
-| **Operations** | Policy deploy version, approver, change ticket | Truy vết policy drift |
+| **Identity** | Verified principal ID, auth method/assurance, IdP tenant | Identify whom access was granted to |
+| **Device** | Pseudonymous device ID, posture status + timestamp | Verify device context |
+| **Resource** | App/resource ID, protocol, hostname, approved port | Verify per-app scope |
+| **Decision** | Allow/Deny/Step-up, reason category, policy ID/version | Explain the decision |
+| **Session** | Secret-free session ID, start/expiry/end reason | Correlate lifecycle |
+| **Revocation** | Event type, event time, decision time, enforcement time | Measure actual revocation latency |
+| **Network** | Trusted peer/source, PEP/connector ID, origin path | Detect bypass or wrong connector |
+| **Application** | User role/tenant, API AuthZ result, request ID | Distinguish gateway allow from app allow |
+| **Risk** | Normalized risk category/score, signal freshness | Investigate step-up, posture drift |
+| **Operations** | Policy deploy version, approver, change ticket | Trace policy drift |
 
-### 16.1. Không ghi những gì?
+### 16.1. What should NOT be logged?
 
 - Raw passwords, passkeys/private keys, MFA one-time codes.
 - OIDC authorization codes, ID/access/refresh tokens, session cookies.
-- PII/device fingerprint chi tiết không cần thiết.
-- Full request/response bodies chứa dữ liệu thanh toán, hồ sơ người dùng hoặc secrets.
+- Unnecessary PII or detailed device fingerprints.
+- Full request/response bodies containing payment data, user profiles, or secrets.
 
-Audit cần hạn chế quyền đọc, encryption at rest, retention và mục đích sử dụng theo quy định. Nếu cần điều tra lạm dụng, dùng **correlation ID và quyết định policy** thay vì lưu bearer tokens.
+Audits require read-access restrictions, encryption at rest, retention, and purpose limits per policy. For abuse investigation, use **correlation IDs and policy decisions** rather than storing bearer tokens.
 
-### 16.2. Đo độ trễ từ phát hiện đến enforce
+### 16.2. Measuring latency from detection to enforcement
 
-Để đánh giá tuyên bố “continuous verification”, đo:
+To evaluate claims of "continuous verification," measure:
 
 ~~~text
-T0: Thiết bị bị đánh dấu non-compliant ở EDR/MDM.
-T1: PDP nhận được tín hiệu (hoặc lấy lại khi re-check).
-T2: PDP ra quyết định mới (deny/restrict/re-auth).
-T3: PEP áp policy và chặn/đóng access session.
-T4: App xác nhận không có request ngoài quyền được phục vụ.
+T0: Device is marked non-compliant in EDR/MDM.
+T1: PDP receives the signal (or fetches it on re-check).
+T2: PDP computes new decision (deny/restrict/re-auth).
+T3: PEP applies policy and blocks/closes access session.
+T4: App confirms no unauthorized requests are served.
 
-Độ trễ thực tế liên quan:
+Relevant actual latencies:
   T1 - T0: signal propagation
   T2 - T1: policy evaluation
   T3 - T2: enforcement / revocation
   T4 - T3: application session consistency
 ~~~
 
-Không đo các mốc này trong thực tế thì không nên cam kết **thu hồi ngay lập tức**.
+Without measuring these milestones in practice, never commit to **immediate revocation**.
 
-## 17. Threat modeling: 22 tình huống rủi ro
+## 17. Threat modeling: 22 risk scenarios
 
-| ID | Nguy cơ | Kịch bản | Kiểm soát / bằng chứng |
+| ID | Threat | Scenario | Control / evidence |
 |---|---|---|---|
-| Z01 | **Tin network location** | Có VPN IP thì vào mọi app | Per-resource PDP/PEP, deny direct origin |
-| Z02 | **SSO login bị coi là app authorization** | User có IdP account vào admin app | Entitlement/role checks cho từng tài nguyên |
-| Z03 | **Token/cookie replay** | Attacker dùng session artifact đã lộ | Token storage, TTL, PoP binding nếu hỗ trợ, revoke |
-| Z04 | **MFA phishing/fatigue** | User chấp nhận push lạ hoặc bị phishing OTP | Phishing-resistant MFA, risk signals và awareness |
-| Z05 | **Device posture giả mạo** | Client gửi `X-Compliant: true` | Trusted MDM/EDR attestation, không tin headers |
-| Z06 | **Device compliance quá cũ** | Máy mất EDR nhưng phiên vẫn kéo dài | Signal freshness, re-evaluation, expiry |
-| Z07 | **Sai audience/issuer token** | Access token của app khác được chấp nhận | Issuer/audience/signature/scope validation |
-| Z08 | **JWT đã bị revoke nhưng vẫn accepted** | Local verification chỉ xét signature/`exp` | Short TTL, introspection/revoke events |
-| Z09 | **PEP bypass qua origin** | App còn public listener/direct VPN route | Firewall/private ingress, direct-path negative tests |
-| Z10 | **Quyền theo nhóm quá rộng** | Nhân viên mới có toàn bộ app catalog | Least privilege, access review, JIT/PAM |
-| Z11 | **Role change chưa cập nhật phiên** | User đổi phòng ban nhưng grant cũ còn | Entitlement sync, renewal/revoke policy |
-| Z12 | **SSO/MFA nhưng app BOLA** | User được vào API và xem data tenant khác | Object-level application AuthZ |
-| Z13 | **PEP tin client headers** | Request có `X-User: admin` vượt policy | Strip/overwrite headers, token verification |
-| Z14 | **PDP/IdP outage xử lý fail-open** | Mất identity source rồi bypass auth | Approved degraded-mode, fail-closed với high-risk |
-| Z15 | **Session không thực sự bị cắt** | Disable account nhưng SSH/RDP còn mở | Active-session revocation tests, connection termination |
-| Z16 | **Rủi ro tích lũy từ service accounts** | Workload identity dùng token admin lâu dài | Short-lived workload identities, scoped permissions |
-| Z17 | **Thiết bị hợp lệ nhưng bị malware** | EDR compliant ở T0, process bị compromise ở T1 | Endpoint protection, posture updates, app AuthZ, anomaly detection |
-| Z18 | **DNS/TLS identity confusion** | PEP chuyển tới sai origin hoặc cert không được verify | Trusted DNS, TLS peer validation, app catalog mapping |
-| Z19 | **ZTNA connector quyền quá lớn** | Một connector tiếp cận mọi subnet/tenant | Network segmentation, connector-specific allowlist |
-| Z20 | **Multi-tenant app mapping sai** | Một identity vào app/tenant khác | Per-tenant resource IDs, app AuthZ, tests |
-| Z21 | **Log lộ credential/session data** | Audit chứa raw cookie/token | Redaction, retention, RBAC, secret scanning |
-| Z22 | **Policy drift/exception quên thu hồi** | Break-glass grant sống vô hạn | Config version, expiry, approvals, audit and cleanup |
+| Z01 | **Trusting network location** | Having VPN IP grants access to all apps | Per-resource PDP/PEP, deny direct origin |
+| Z02 | **SSO login treated as app authorization** | User with IdP account accesses admin app | Per-resource entitlement/role checks |
+| Z03 | **Token/cookie replay** | Attacker reuses leaked session artifact | Token storage, TTL, PoP binding if supported, revoke |
+| Z04 | **MFA phishing/fatigue** | User approves unexpected push or gets OTP-phished | Phishing-resistant MFA, risk signals, and awareness |
+| Z05 | **Spoofed device posture** | Client sends `X-Compliant: true` | Trusted MDM/EDR attestation, ignore client headers |
+| Z06 | **Stale device compliance** | Machine loses EDR but session persists | Signal freshness, re-evaluation, expiry |
+| Z07 | **Wrong audience/issuer token** | Access token for another app is accepted | Issuer/audience/signature/scope validation |
+| Z08 | **Revoked JWT still accepted** | Local verification checks only signature/`exp` | Short TTL, introspection/revoke events |
+| Z09 | **PEP bypass via origin** | App retains public listener/direct VPN route | Firewall/private ingress, direct-path negative tests |
+| Z10 | **Overly broad group rights** | New employee gets full app catalog | Least privilege, access reviews, JIT/PAM |
+| Z11 | **Role change not reflected in session** | User changes department while old grant persists | Entitlement sync, renewal/revoke policy |
+| Z12 | **SSO/MFA passed but app BOLA** | User accesses API and reads another tenant's data | Object-level application AuthZ |
+| Z13 | **PEP trusts client headers** | Request with `X-User: admin` bypasses policy | Strip/overwrite headers, token verification |
+| Z14 | **PDP/IdP outage fails open** | Loss of identity source bypasses auth | Approved degraded-mode, fail-closed for high-risk |
+| Z15 | **Session not actually terminated** | Account disabled yet SSH/RDP remains open | Active-session revocation tests, connection termination |
+| Z16 | **Accumulated service account risk** | Workload identity uses long-lived admin tokens | Short-lived workload identities, scoped permissions |
+| Z17 | **Valid device infected with malware** | EDR compliant at T0, process compromised at T1 | Endpoint protection, posture updates, app AuthZ, anomaly detection |
+| Z18 | **DNS/TLS identity confusion** | PEP forwards to wrong origin or unverified cert | Trusted DNS, TLS peer validation, app catalog mapping |
+| Z19 | **ZTNA connector over-privileged** | One connector reaches every subnet/tenant | Network segmentation, connector-specific allowlists |
+| Z20 | **Multi-tenant app mis-mapping** | One identity enters another app/tenant | Per-tenant resource IDs, app AuthZ, tests |
+| Z21 | **Logs leak credential/session data** | Audit logs contain raw cookies/tokens | Redaction, retention, RBAC, secret scanning |
+| Z22 | **Policy drift / forgotten exceptions** | Break-glass grant lives indefinitely | Config versioning, expiry, approvals, audit and cleanup |
 
-### 17.1. Đặt ưu tiên theo blast radius
+### 17.1. Prioritizing by blast radius
 
-Một **người dùng có token bị đánh cắp** có thể bị giới hạn bởi scope của token, session expiry và device binding nếu được thực thi. Một **PDP/PEP admin bị chiếm quyền** có thể thay policy cho nhiều users/resources, tạo blast radius lớn hơn. Một **origin bypass** có thể làm vô hiệu cả hệ thống policy dù IdP vẫn hoạt động bình thường.
+A **user with a stolen token** can be bounded by token scope, session expiry, and device binding if enforced. A **compromised PDP/PEP admin** can alter policies across many users/resources, creating a larger blast radius. An **origin bypass** can nullify the entire policy system even when the IdP functions normally.
 
-Ưu tiên bảo vệ **control plane và đường bắt buộc qua PEP**, đồng thời giới hạn identity/role và kiểm tra quyền của ứng dụng.
+Prioritize protecting the **control plane and mandatory path through the PEP**, while scoping identities/roles and verifying application permissions.
 
-### 17.2. Ba câu hỏi khi mô hình hóa mỗi mối đe dọa
+### 17.2. Three questions when modeling each threat
 
-1. Đối thủ kiểm soát gì: **network, user credential, browser cookie, device, workload hay policy management**?
-2. Quyết định allow xảy ra ở **IdP, PDP, PEP, gateway hay backend application**? Có đường bypass không?
-3. Bằng chứng nào chứng minh **trước phiên**, **trong phiên** và **sau revoke** chính sách đã được áp?
+1. What does the adversary control: **network, user credentials, browser cookies, device, workload, or policy management**?
+2. Does the allow decision happen at the **IdP, PDP, PEP, gateway, or backend application**? Are there bypass paths?
+3. What evidence proves policy was enforced **before the session**, **during the session**, and **after revocation**?
 
-Trả lời theo đường đi thực, không chỉ liệt kê tên sản phẩm như “ZTNA + MFA + EDR”.
+Answer along the actual execution path rather than merely listing product names like "ZTNA + MFA + EDR."
 
-## 18. Giám sát phiên và xử lý sự cố
+## 18. Session monitoring and incident troubleshooting
 
-| Triệu chứng | Nguyên nhân khả dĩ | Cách khoanh vùng |
+| Symptom | Possible cause | Isolation method |
 |---|---|---|
-| User đăng nhập SSO thành công nhưng không vào app | Thiếu entitlement, PDP deny, posture không đạt | IdP event + PDP decision reason |
-| Laptop compliant nhưng bị yêu cầu step-up | Resource risk tier, auth freshness hoặc risk signal | Policy ID, assurance, action yêu cầu |
-| Gateway allow nhưng app trả 403 | Application authorization/tenant role | App logs, verified identity propagation |
-| App đã bị đóng public path nhưng một client vẫn vào | Đường bypass khác, IPv6, VPN/peering cũ | Origin firewall/routing, source-specific tests |
-| Mất IdP khiến user không vào được | Session renewal, IdP/PDP fail-closed, cache expiry | IdP health, decision cache, grant TTL |
-| User đã bị disable nhưng SSH còn kết nối | Active-session termination chưa hoạt động | PEP revoke event, TCP session state |
-| API báo invalid token | Issuer/audience/key rotation/expiry/clock skew | Token validation reason, JWKS/IdP config |
-| Login loop liên tục | Redirect URI, SSO cookie, state/nonce, browser policy | OIDC logs, cookie/site rules |
-| MFA prompts tăng bất thường | Password spray/MFA fatigue, reauth TTL quá ngắn | IdP risk, policy change, user reports |
-| Chỉ BYOD gặp lỗi | Posture policy/agent requirements hoặc browser support | Device class, compliance decision |
-| Chỉ một region truy cập app lỗi | Connector/backend/DNS/TLS certificate khác | PEP ID, region, certificate/route |
-| Log không xác định ai đã được allow | Forwarded headers thiếu trust, audit config | Identity headers, token checks, PEP logs |
-| Trang web vào được nhưng thao tác nhạy cảm fail | App-level step-up/transaction AuthZ | App decision logs |
+| User completes SSO login but cannot enter app | Missing entitlement, PDP deny, failing posture | IdP event + PDP decision reason |
+| Compliant laptop prompted for step-up | Resource risk tier, auth freshness, or risk signal | Policy ID, assurance, requested action |
+| Gateway allows, app returns 403 | Application authorization/tenant role | App logs, verified identity propagation |
+| Public path closed, yet one client still enters | Alternate bypass path, IPv6, old VPN/peering | Origin firewall/routing, source-specific tests |
+| IdP outage blocks user access | Session renewal, IdP/PDP fail-closed, cache expiry | IdP health, decision cache, grant TTL |
+| Disabled user still has active SSH | Active-session termination not working | PEP revoke event, TCP session state |
+| API reports invalid token | Issuer/audience/key rotation/expiry/clock skew | Token validation reason, JWKS/IdP config |
+| Endless login loop | Redirect URI, SSO cookie, state/nonce, browser policy | OIDC logs, cookie/site rules |
+| Unusual spike in MFA prompts | Password spray/MFA fatigue, overly short reauth TTL | IdP risk, policy change, user reports |
+| Only BYOD encounters errors | Posture policy/agent requirements or browser support | Device class, compliance decision |
+| App fails in only one region | Different connector/backend/DNS/TLS certificate | PEP ID, region, certificate/route |
+| Logs do not identify who was allowed | Untrusted forwarded headers, audit config | Identity headers, token checks, PEP logs |
+| Web page loads but sensitive action fails | App-level step-up/transaction AuthZ | App decision logs |
 
-### 18.1. Runbook revoke user hoặc credential bị lộ
+### 18.1. Runbook for revoking a compromised user or credential
 
-1. Xác nhận principal/credential/session nào bị ảnh hưởng và phạm vi ứng dụng.
-2. Khóa/giới hạn account theo quy trình IdP/IAM, thu hồi grants/tokens nơi nền tảng hỗ trợ.
-3. Yêu cầu PDP/PEP **re-evaluate hoặc terminate active sessions**, không chỉ deny logins mới.
-4. Kiểm tra mọi đường **direct origin/VPN/remote admin sessions** nằm ngoài ZTNA.
-5. Rotate compromised tokens/certificates/keys; kiểm tra dấu hiệu lạm dụng ở ứng dụng và dữ liệu.
-6. Ghi timeline từ **detection → policy decision → enforcement → backend denial**.
-7. Khôi phục bằng quyền tối thiểu sau xác thực mới, kiểm tra thiết bị và kết thúc security incident.
+1. Confirm which principal/credential/session is affected and the application scope.
+2. Lock/restrict the account per IdP/IAM procedure; revoke grants/tokens where supported by the platform.
+3. Instruct PDP/PEP to **re-evaluate or terminate active sessions**, not just deny new logins.
+4. Check all **direct origin/VPN/remote admin sessions** outside ZTNA.
+5. Rotate compromised tokens/certificates/keys; inspect apps and data for signs of abuse.
+6. Record the timeline from **detection → policy decision → enforcement → backend denial**.
+7. Restore with least privilege after fresh authentication, device check, and security incident closure.
 
-**Không đăng xuất người dùng khỏi một ứng dụng rồi coi là đã thu hồi mọi phiên ZTNA, IdP và TCP/RDP khác.** Phải đối chiếu lifecycle từng hệ thống.
+**Do not log a user out of one application and assume all other ZTNA, IdP, and TCP/RDP sessions were revoked.** Verify each system's lifecycle.
 
-## 19. Policy-as-code minh họa: chỉ cấp đúng phiên cần thiết
+## 19. Illustrative policy-as-code: granting only the needed session
 
-Một doanh nghiệp có thể ghi lại yêu cầu bằng **mô hình chính sách độc lập sản phẩm** trước khi dịch thành cú pháp ZTNA vendor, IdP Conditional Access, gateway, PAM và ứng dụng.
+An enterprise can document requirements in a **product-agnostic policy model** before translating them into ZTNA vendor syntax, IdP Conditional Access, gateways, PAM, and applications.
 
 ~~~yaml
-# PSEUDO-POLICY dành cho review thiết kế.
-# KHÔNG phải schema triển khai được của một nhà cung cấp ZTNA.
+# PSEUDO-POLICY for design review.
+# NOT a deployable schema for any ZTNA vendor.
 protectedResource:
   id: orders-admin
   hostname: admin.ops.example.test
@@ -796,16 +796,16 @@ accessPolicy:
     exceptionRequiresApprovalAndExpiry: true
 ~~~
 
-**Đọc đúng:**
+**Reading this properly:**
 
-- `requireRecentAuthentication: true` cần một **định nghĩa độ mới** cụ thể cho resource đó, không thể dùng nguyên boolean trên hệ thống thật.
-- `requireManagedDevice` là lựa chọn chính sách với **tài nguyên nhạy cảm**; không phải mọi người dùng BYOD đều phải bị chặn mọi ứng dụng.
-- `terminateOnRevokeWhenSupported` là **yêu cầu kiểm thử capability** của gateway/agent; không bảo đảm tự có.
-- `expiresAt: configured-by-risk-owner` là placeholder cố ý để nhắc phải có TTL được phê duyệt. Không copy YAML này vào production.
-- `denyDirectOriginAccess` phải được **firewall/route/connector policy hiện thực hóa**, không chỉ cấu hình trong portal.
-- `requireUserAndObjectAuthorization` là yêu cầu với backend, không phải chức năng ZTNA tự áp cho từng bản ghi dữ liệu.
+- `requireRecentAuthentication: true` needs a **concrete freshness definition** for that resource; a raw boolean cannot be used as-is on a real system.
+- `requireManagedDevice` is a policy choice for **sensitive resources**; not every BYOD user must be blocked from every application.
+- `terminateOnRevokeWhenSupported` is a **capability testing requirement** for the gateway/agent; do not assume it exists automatically.
+- `expiresAt: configured-by-risk-owner` is an intentional placeholder reminding you to set an approved TTL. Do not copy this YAML into production.
+- `denyDirectOriginAccess` must be **realized by firewall/route/connector policies**, not merely toggled in a portal.
+- `requireUserAndObjectAuthorization` is a backend requirement, not a ZTNA feature automatically enforced on individual data records.
 
-### 19.1. Ví dụ quyết định không chứa secret
+### 19.1. Secret-free decision example
 
 ~~~json
 {
@@ -831,120 +831,120 @@ accessPolicy:
 }
 ~~~
 
-Đây là **dữ liệu minh họa**, không phải audit log thật. Không lưu raw access tokens, MFA proofs, device private keys hoặc session bearer IDs trong bản ghi quyết định.
+This is **illustrative data**, not a real audit log. Never store raw access tokens, MFA proofs, device private keys, or session bearer IDs in decision records.
 
-### 19.2. Quyết định thiếu dữ liệu nên xử lý thế nào?
+### 19.2. How should decisions handle missing data?
 
-| Thiếu tín hiệu | Tài nguyên ít nhạy cảm | Tài nguyên đặc quyền |
+| Missing signal | Low-sensitivity resource | Privileged resource |
 |---|---|---|
-| Không có device posture mới | Có thể yêu cầu remediation hoặc phiên giới hạn theo policy | Thường deny/require managed device theo rủi ro |
-| IdP tạm không phản hồi | Session có TTL còn hợp lệ có thể tiếp tục theo phê duyệt | Không cấp grant mới nếu không xác minh được |
-| Không có entitlement | Deny | Deny |
-| Chưa xác minh origin certificate | Không tạo đường nguy hiểm, báo lỗi cấu hình | Fail closed và cảnh báo |
-| Risk service trễ | Dùng chính sách xử lý signal freshness rõ | Không xem dữ liệu cũ là tình trạng tốt vô thời hạn |
+| No fresh device posture | May require remediation or limited session per policy | Typically deny/require managed device per risk |
+| IdP temporarily unresponsive | Valid TTL sessions may continue if approved | Do not issue new grants if unverifiable |
+| Missing entitlement | Deny | Deny |
+| Origin certificate unverified | Do not open unsafe path; report config error | Fail closed and alert |
+| Risk service delayed | Use explicit signal-freshness policy | Do not treat stale data as indefinitely healthy |
 
-Không có quy tắc một cỡ áp cho mọi tổ chức, nhưng **thiếu bằng chứng không được âm thầm biến thành allow mặc định** ở tài nguyên nhạy cảm.
+No one-size-fits-all rule applies to every organization, but **missing evidence must never silently become an implicit allow** for sensitive resources.
 
-## 20. Ma trận kiểm thử identity và session
+## 20. Identity and session test matrix
 
-Các trường hợp sau dùng **tài khoản, thiết bị và ứng dụng lab đã được chủ sở hữu cho phép**. Không thực hiện trên user production không có đồng ý hoặc cố tình chiếm đoạt session của người khác.
+The following cases use **owner-authorized lab accounts, devices, and applications**. Never execute them against production users without consent or attempt to hijack another person's session.
 
-| ID | Tình huống | Kết quả mong muốn | Chứng cứ |
+| ID | Scenario | Expected outcome | Evidence |
 |---|---|---|---|
-| P01 | User active, role đúng, MFA/posture đạt → orders portal | Cấp session vào đúng resource | IdP + PDP/PEP log, policy version |
-| N01 | User không được xác thực | Không tạo session tới protected app | AuthN deny, không có access grant |
-| N02 | User có SSO nhưng không có entitlement app | Deny theo resource | PDP deny reason, role mapping |
-| N03 | User có entitlement nhưng tài khoản disabled | Không cấp phiên mới | IdP/account state và PEP result |
-| N04 | User có role đúng nhưng posture không compliant | Deny/require remediation theo policy | MDM signal freshness + PDP action |
-| P02 | User cần step-up và hoàn thành MFA hợp lệ | Chỉ cấp phiên sau step-up | Assurance/time evidence |
-| N05 | Step-up bị hủy/hết hạn | Không cấp phiên | Session state + deny |
-| N06 | BYOD vào production admin | Deny nếu policy yêu cầu managed device | Device class/posture decision |
-| P03 | Nhà thầu còn hợp đồng → wiki được cấp | Allow riêng wiki | Contractor entitlement + grant |
-| N07 | Nhà thầu đã được vào wiki thử vào DB production | Deny resource khác | Resource-scoped policy |
-| N08 | User A được portal nhưng đọc order của user B | **Application AuthZ deny** | API/resource/tenant authorization |
-| N09 | Client tự gửi `X-User: admin` hoặc `X-Compliant: true` | Không nâng identity/quyền | PEP sanitization, authenticated principal |
-| P04 | Phiên hợp lệ trong TTL và risk bình thường | Duy trì theo policy, không ép login mỗi packet | Session lifecycle telemetry |
-| N10 | Phiên đã hết TTL/inactivity | Reauth/deny renewal theo policy | Expiry decision, PEP enforcement |
-| N11 | User bị disable khi đang có phiên WebSocket/SSH | Ngắt hoặc giới hạn trong độ trễ đã thiết kế | T0–T4 event-to-enforcement timeline |
-| N12 | Posture chuyển sang non-compliant giữa phiên | Reevaluate và deny/restrict/step-up | MDM event, PDP decision, PEP action |
-| N13 | Bearer token của app A gửi tới app B | Bị từ chối do `aud`/scope không đúng | Token validation reason |
-| N14 | JWT không hợp lệ signature/issuer/expiry | Bị từ chối | Resource server validation |
-| N15 | Token bị revoke khi còn thời hạn `exp` | Bị từ chối theo capability/latency đã cam kết | Introspection/events/denylist checks |
-| P05 | mTLS/service identity hợp lệ → API được phép | Allowed service session | Peer certificate/identity, policy |
-| N16 | Workload khác cùng trust domain nhưng không entitlement | Deny dù có certificate hợp lệ | Service AuthZ result |
-| N17 | Client bypass PEP bằng origin FQDN/IP/old VPN route | Bị firewall/private ingress chặn | Origin/network deny + app health control |
-| P06 | PEP kết nối origin hợp lệ với TLS peer validation | Kết nối thành công | Correct SNI/SAN/chain and connector path |
-| N18 | Origin cung cấp certificate sai hostname | TLS bị từ chối, không `verify=false` | TLS peer verification error |
-| N19 | IdP/PDP outage trong lab | Không cấp quyền mới trái policy; handling session cũ đúng TTL | Outage test + session metrics |
-| P07 | Break-glass được phê duyệt | Chỉ resource/time/action đã duyệt | JIT approval, special audit |
-| N20 | Break-glass hết hạn | Quyền được rút, không còn direct path | Revocation and gateway logs |
-| P08 | User đăng xuất đúng | App/IdP/ZTNA session end theo policy thực tế | Separate session-store checks |
-| N21 | Token/session data trong proxy logs | Không để lộ raw secrets | Redaction review |
-| N22 | Tenant A truy cập portal của tenant B | Deny ngoài phạm vi entitlement | PDP + app tenant check |
-| P09 | Policy canary thay đổi một resource | Quyền đúng không bị ảnh hưởng vùng khác | Decision IDs, config version, SLO |
-| N23 | Device mất kết nối MDM quá lâu | Xử lý signal freshness theo policy | Posture age + decision |
-| N24 | Một PEP khác vùng có policy cũ | Phát hiện drift và không mở đường trái policy | Gateway version / effective policy |
+| P01 | Active user, right role, valid MFA/posture → orders portal | Grant session to exact resource | IdP + PDP/PEP log, policy version |
+| N01 | Unauthenticated user | Do not create session to protected app | AuthN deny, no access grant |
+| N02 | User has SSO but lacks app entitlement | Deny by resource | PDP deny reason, role mapping |
+| N03 | User has entitlement but disabled account | Do not grant new session | IdP/account state and PEP result |
+| N04 | User has right role but non-compliant posture | Deny/require remediation per policy | MDM signal freshness + PDP action |
+| P02 | User requires step-up and completes valid MFA | Grant session only after step-up | Assurance/time evidence |
+| N05 | Step-up canceled/expired | Do not grant session | Session state + deny |
+| N06 | BYOD accessing production admin | Deny if policy requires managed device | Device class/posture decision |
+| P03 | Active-contract contractor → assigned wiki | Allow wiki only | Contractor entitlement + grant |
+| N07 | Wiki-authorized contractor attempts production DB | Deny other resource | Resource-scoped policy |
+| N08 | User A enters portal and reads User B's order | **Application AuthZ deny** | API/resource/tenant authorization |
+| N09 | Client sends `X-User: admin` or `X-Compliant: true` | Does not elevate identity/privileges | PEP sanitization, authenticated principal |
+| P04 | Valid session within TTL and normal risk | Maintain per policy, do not force login every packet | Session lifecycle telemetry |
+| N10 | Session exceeds TTL/inactivity | Reauth/deny renewal per policy | Expiry decision, PEP enforcement |
+| N11 | User disabled during active WebSocket/SSH session | Terminate or restrict within designed latency | T0–T4 event-to-enforcement timeline |
+| N12 | Posture becomes non-compliant mid-session | Re-evaluate and deny/restrict/step-up | MDM event, PDP decision, PEP action |
+| N13 | Bearer token for app A sent to app B | Rejected for wrong `aud`/scope | Token validation reason |
+| N14 | JWT with invalid signature/issuer/expiry | Rejected | Resource server validation |
+| N15 | Token revoked before `exp` | Rejected per committed capability/latency | Introspection/events/denylist checks |
+| P05 | Valid mTLS/service identity → permitted API | Allowed service session | Peer certificate/identity, policy |
+| N16 | Other workload in same trust domain without entitlement | Deny despite valid certificate | Service AuthZ result |
+| N17 | Client bypasses PEP via origin FQDN/IP/old VPN route | Blocked by firewall/private ingress | Origin/network deny + app health control |
+| P06 | PEP connects to valid origin with TLS peer validation | Connection succeeds | Correct SNI/SAN/chain and connector path |
+| N18 | Origin presents certificate with wrong hostname | TLS rejected; never `verify=false` | TLS peer verification error |
+| N19 | IdP/PDP outage in lab | Do not issue out-of-policy grants; handle existing sessions per TTL | Outage test + session metrics |
+| P07 | Approved break-glass | Only approved resource/time/action | JIT approval, special audit |
+| N20 | Break-glass expires | Rights withdrawn, no direct path left | Revocation and gateway logs |
+| P08 | User logs out properly | App/IdP/ZTNA sessions end per actual policy | Separate session-store checks |
+| N21 | Token/session data in proxy logs | No raw secrets exposed | Redaction review |
+| N22 | Tenant A accesses Tenant B's portal | Deny outside entitlement scope | PDP + app tenant check |
+| P09 | Policy canary changes one resource | Valid permissions unaffected elsewhere | Decision IDs, config version, SLO |
+| N23 | Device loses MDM connectivity too long | Signal freshness handled per policy | Posture age + decision |
+| N24 | Secondary-region PEP has stale policy | Drift detected; out-of-policy paths stay closed | Gateway version / effective policy |
 
-**Tính đúng của test phụ thuộc điểm kiểm tra.** Ví dụ:
+**Test validity depends on where it is checked.** For example:
 
-- HTTP `403` của **ứng dụng** không chứng minh PEP đã chặn phiên.
-- Timeout tới origin tắt không chứng minh firewall chặn direct access.
-- Login MFA thành công không chứng minh tenant/resource authorization đã đúng.
-- API token có signature hợp lệ không chứng minh token **dành cho API đó**.
-- Việc account disable không cho login mới không chứng minh **phiên TCP cũ đã bị ngắt**.
+- An **application** HTTP `403` does not prove the PEP blocked the session.
+- A timeout to a downed origin does not prove the firewall blocks direct access.
+- Successful MFA login does not prove tenant/resource authorization is right.
+- A valid API token signature does not prove the token is **intended for that API**.
+- Account disablement blocking new logins does not prove **existing TCP sessions were closed**.
 
-### 20.1. Cách chứng minh negative test
+### 20.1. How to prove a negative test
 
-Một negative test đáng tin phải có:
+A credible negative test must have:
 
-1. **Source đã biết:** user/device/workload test identity cụ thể, không dùng token của người khác.
-2. **Destination khỏe mạnh:** một principal hợp lệ vào được cùng app từ đường hợp lệ.
-3. **Policy rõ:** resource/action nào đáng lẽ deny, rule/decision ID nào chịu trách nhiệm.
-4. **Quan sát tại enforcement point:** PEP/IdP/backend/firewall ghi đúng lý do; không chỉ nhìn timeout.
-5. **Bằng chứng absence of bypass:** kiểm tra những đường ngoài PEP có liên quan theo phạm vi được phép.
+1. **Known source:** specific test user/device/workload identity, not someone else's token.
+2. **Healthy destination:** a valid principal can reach the same app via the valid path.
+3. **Explicit policy:** which resource/action should deny, which rule/decision ID is responsible.
+4. **Observation at enforcement point:** PEP/IdP/backend/firewall logs the right reason; never look only at timeouts.
+5. **Evidence of absence of bypass:** check relevant non-PEP paths within authorized scope.
 
-## 21. Quan sát và xác minh cấu hình bằng thao tác an toàn
+## 21. Safe read-only commands for inspecting and verifying configuration
 
-Lệnh quan sát chỉ nên chạy **trên endpoint và môi trường được phép**. Những ví dụ bên dưới không thay firewall, revoke account, ghi token hay mở cổng quản trị.
+Observation commands should be run **only on authorized endpoints and environments**. The examples below do not alter firewalls, revoke accounts, log tokens, or open management ports.
 
-### 21.1. Quan sát DNS và route tại máy khách Windows
+### 21.1. Inspecting DNS and routes on a Windows client
 
 ~~~powershell
-# Chỉ đọc: xem interface, DNS và route.
+# Read-only: view interfaces, DNS, and routes.
 Get-NetIPConfiguration
 Get-DnsClientServerAddress
 Get-NetRoute | Select-Object DestinationPrefix, NextHop, InterfaceAlias, RouteMetric
 
-# Địa chỉ ví dụ dùng TLD .test; chỉ có kết quả nếu lab cấu hình DNS.
+# Example addresses use the .test TLD; returns results only if lab DNS is configured.
 Resolve-DnsName -Name "admin.ops.example.test" -Type A
 Resolve-DnsName -Name "admin.ops.example.test" -Type AAAA
 ~~~
 
-**Giới hạn:** DNS/route không chứng minh user đã được xác minh hoặc PEP đã thực thi AuthZ. Một DNS resolver có thể trả private IP cho ứng dụng mà **kết nối vẫn bị PEP/firewall từ chối**, hoặc app có một origin path khác cần kiểm soát.
+**Limitation:** DNS/routes do not prove the user is verified or the PEP enforced AuthZ. A DNS resolver may return a private IP for an app while **connections are still denied by the PEP/firewall**, or the app may have another origin path needing control.
 
-### 21.2. Quan sát DNS/route ở Linux
+### 21.2. Inspecting DNS/routes on Linux
 
 ~~~bash
-# Chỉ đọc: địa chỉ, route và resolver đang được sử dụng.
+# Read-only: active addresses, routes, and resolvers.
 ip -br address
 ip -4 route show
 ip -6 route show
 ip rule show
 
-# Có thể không trả kết quả nếu lab chưa có record.
+# May return nothing if the lab has no record configured.
 getent ahostsv4 admin.ops.example.test
 getent ahostsv6 admin.ops.example.test
 
-# Chỉ khi hệ thống có systemd-resolved:
+# Only when the system runs systemd-resolved:
 resolvectl status
 ~~~
 
-Quan sát từ **máy khách thật đang cần truy cập** thay vì suy đường đi từ laptop của administrator; các VPN split-tunnel, per-process proxy, DNS-over-HTTPS và client agent có thể tạo sự khác biệt.
+Inspect from the **actual client needing access** rather than inferring paths from an administrator's laptop; VPN split-tunnels, per-process proxies, DNS-over-HTTPS, and client agents can create differences.
 
-### 21.3. Kiểm tra TLS của endpoint lab
+### 21.3. Checking TLS on a lab endpoint
 
 ~~~bash
-# Chỉ dùng với TLS server lab đã được phép kiểm tra và CA lab tin cậy.
+# Use only against an authorized lab TLS server and trusted lab CA.
 openssl s_client \
   -connect 127.0.0.1:8443 \
   -servername admin.ops.example.test \
@@ -954,138 +954,138 @@ openssl s_client \
   -brief
 ~~~
 
-Lệnh này chỉ kiểm tra **TLS peer identity tại endpoint tương ứng trong lab**; nó **không thực thi PDP, MFA, Device Posture hoặc API authorization**. Một kết quả TLS PASS không chứng minh ZTNA session được cấp đúng.
+This command checks only **TLS peer identity at that lab endpoint**; it **does not execute PDP, MFA, Device Posture, or API authorization**. A TLS PASS result does not prove a ZTNA session was granted properly.
 
-Không dùng `openssl`, `curl -k` hoặc cấu hình `verify=false` để làm yếu TLS validation trong lúc debug.
+Never use `openssl`, `curl -k`, or `verify=false` settings to weaken TLS validation while debugging.
 
-### 21.4. Những bằng chứng cần đọc ở hệ thống ZTNA
+### 21.4. Evidence to read from the ZTNA system
 
-Tùy nhà cung cấp và quyền được cấp, ưu tiên **read-only audit/console/API reports** cho:
+Depending on vendor and granted permissions, prefer **read-only audit/console/API reports** for:
 
 - IdP sign-in event: principal, authentication assurance, time, risk signals.
-- PDP effective policy: resource ID, decision và phiên bản rule.
+- PDP effective policy: resource ID, decision, and rule version.
 - PEP session table: session state, start/expiry, enforcement outcome, connector ID.
 - Device provider: device compliance assertion + timestamp.
-- Application: AuthN/AuthZ user/resource log và service response.
-- Network: origin firewall/connector flow và direct-path negative result.
+- Application: AuthN/AuthZ user/resource log and service response.
+- Network: origin firewall/connector flows and direct-path negative results.
 
-Không cố suy một lệnh CLI chung cho tất cả ZTNA vendors: **cấu trúc policy, tên trạng thái và audit APIs khác nhau**. Lưu evidence theo checklist riêng của sản phẩm và tránh truy xuất raw credentials.
+Do not try to guess one universal CLI command across all ZTNA vendors: **policy structures, state names, and audit APIs vary**. Record evidence against a product-specific checklist and avoid extracting raw credentials.
 
-## 22. Lộ trình triển khai xác minh identity trước phiên
+## 22. Roadmap for deploying pre-session identity verification
 
-### Bước 1 — Xác định tài sản và rủi ro
+### Step 1 — Identify assets and risks
 
-Lập inventory ứng dụng nội bộ, HTTPS apps, SSH/RDP hosts, database consoles, cloud services, admin paths và các giao thức legacy. Phân loại mức nhạy cảm, chủ sở hữu, users, devices, dependencies và nhu cầu availability. Không bắt đầu từ thao tác mở portal cho mọi user.
+Inventory internal apps, HTTPS apps, SSH/RDP hosts, database consoles, cloud services, admin paths, and legacy protocols. Classify sensitivity, owners, users, devices, dependencies, and availability needs. Do not start by opening a portal to every user.
 
-### Bước 2 — Vẽ đường mạng và tìm lối đi tắt
+### Step 2 — Map network paths and find shortcuts
 
-Đánh dấu DNS, IP, VPN, firewall, load balancer, cloud private endpoint, ZTNA connector, PEP và backend. Tìm đường trực tiếp tới origin, IPv6, legacy VPN routes, peering/Internet fallback và app-specific proxies. Quyết định **điểm bắt buộc thực thi PEP**.
+Mark DNS, IPs, VPNs, firewalls, load balancers, cloud private endpoints, ZTNA connectors, PEPs, and backends. Locate direct paths to origin, IPv6, legacy VPN routes, peering/Internet fallbacks, and app-specific proxies. Decide **mandatory PEP enforcement points**.
 
-### Bước 3 — Chuẩn hóa danh tính và entitlement
+### Step 3 — Standardize identities and entitlements
 
-Kết nối IdP/SSO, account lifecycle, groups/roles, MFA/passkeys, contractor status, service accounts, cloud identities và policies JIT/PAM. Review các group quá rộng và tài khoản dùng chung. Bảo đảm entitlement gắn **đúng resource/action**.
+Connect IdP/SSO, account lifecycle, groups/roles, MFA/passkeys, contractor status, service accounts, cloud identities, and JIT/PAM policies. Review overly broad groups and shared accounts. Ensure entitlements bind to **exact resources/actions**.
 
-### Bước 4 — Thiết kế posture và signal freshness
+### Step 4 — Design posture and signal freshness
 
-Xác định ai có nguồn attestation tin cậy, MDM/EDR check-in interval, điều kiện cho managed/BYOD, xử lý signal missing/offline và thời hạn hiệu lực. Không dùng client-provided header làm kết luận compliance.
+Identify trusted attestation sources, MDM/EDR check-in intervals, conditions for managed/BYOD, handling of missing/offline signals, and validity windows. Never rely on client-provided headers for compliance verdicts.
 
-### Bước 5 — Viết policy theo tài nguyên
+### Step 5 — Write resource-centric policies
 
-Mỗi rule ghi rõ `subject → resource → action`, authentication strength, posture, risk signals, TTL, idle timeout, step-up, revoke behavior và owner. Default deny khi không có entitlement; tránh allow cả mạng/subnet cho nhu cầu một ứng dụng.
+Each rule records `subject → resource → action`, authentication strength, posture, risk signals, TTL, idle timeout, step-up, revocation behavior, and owner. Default deny without entitlement; avoid allowing whole networks/subnets for a single application's needs.
 
-### Bước 6 — Khóa direct-origin access
+### Step 6 — Lock down direct-origin access
 
-Tạo private ingress/connector, giới hạn firewall/route, TLS verify và identity propagation; kiểm tra backend không tin raw headers. Không đổi DNS sang private IP rồi tưởng đã chặn public access: phải test **public direct path** từ nguồn không được phép.
+Create private ingresses/connectors, restrict firewalls/routes, enforce TLS verification and identity propagation; ensure the backend does not trust raw headers. Do not switch DNS to a private IP and assume public access is blocked: test the **public direct path** from an unauthorized source.
 
-### Bước 7 — Pilot và test cả quyền lẫn phiên đang mở
+### Step 7 — Pilot and test both permissions and active sessions
 
-Chọn nhóm users/devices, một app rủi ro thấp và một app có yêu cầu cao. Test MFA, role deny, posture fail, user disabled, session expiry, active WebSocket/SSH revoke, IdP outage, API AuthZ, direct origin, IPv4/IPv6 và nhiều PEP regions. Ghi **T0–T4** để đo revocation.
+Pick a subset of users/devices, one low-risk app, and one high-requirement app. Test MFA, role deny, posture fail, disabled user, session expiry, active WebSocket/SSH revocation, IdP outage, API AuthZ, direct origin, IPv4/IPv6, and multiple PEP regions. Record **T0–T4** to measure revocation.
 
-### Bước 8 — Rollout tăng dần và giám sát
+### Step 8 — Incremental rollout and monitoring
 
-Đo sign-in success, step-up rate, policy deny reasons, p95 login/access latency, user complaints, backend 403/5xx, connector health và những phiên còn ngoài ZTNA. Sửa policy hẹp đúng nguyên nhân thay vì bật allow-all.
+Measure sign-in success, step-up rate, policy deny reasons, p95 login/access latency, user complaints, backend 403/5xx, connector health, and sessions still outside ZTNA. Fix narrow policy root causes instead of enabling allow-all.
 
-### Bước 9 — Chuẩn bị break-glass và sự cố
+### Step 9 — Prepare break-glass and incident handling
 
-Các tài khoản/đường emergency access phải được **phê duyệt, kiểm toán, scope tối thiểu và hết hạn tự động**. Có runbook khi IdP/PEP/MDM down, user bị compromise, token bị lộ, connector bị chiếm quyền hoặc app bị direct-origin exposure.
+Emergency accounts/paths must be **approved, audited, minimal in scope, and auto-expiring**. Maintain runbooks for IdP/PEP/MDM outages, user compromise, token leaks, connector compromise, or direct-origin exposure.
 
-### Bước 10 — Rà soát liên tục
+### Step 10 — Continuous review
 
-Khi user đổi vai trò, app đổi hostname/IP, thêm nhà thầu, thêm cloud region, đổi token TTL hoặc thay IdP, phải cập nhật policy/trust mapping, session handling, negative tests và telemetry. Remove những exceptions đã hết mục đích.
+When users change roles, apps change hostnames/IPs, contractors are added, cloud regions expand, token TTLs change, or the IdP changes, update policy/trust mappings, session handling, negative tests, and telemetry. Remove exceptions that have served their purpose.
 
-## 23. Bài tập tình huống: đăng nhập hợp lệ nhưng phiên truy cập vẫn sai
+## 23. Case exercise: valid login yet access session is still wrong
 
-**Bối cảnh giả định:** doanh nghiệp có hai ứng dụng:
+**Hypothetical context:** an enterprise has two apps:
 
-- `orders.portal.example.test`: cổng xem đơn hàng cho nhân viên kinh doanh.
-- `admin.ops.example.test`: quản trị production, yêu cầu managed laptop và xác thực mạnh.
+- `orders.portal.example.test`: order viewing portal for sales staff.
+- `admin.ops.example.test`: production administration, requiring a managed laptop and strong authentication.
 
-Nhân viên Alice đăng nhập IdP bằng MFA lúc 09:00. Lúc 09:05 Alice vào Orders Portal. Lúc 09:30 laptop bị MDM đánh dấu `non-compliant`, nhưng Alice vẫn có cookie SSO hợp lệ đến 17:00. Lúc 09:40 Alice mở Admin Console và nhận được HTTP 200. Đồng thời một nhà thầu không có quyền admin vẫn kết nối được tới origin qua route VPN cũ, bỏ qua ZTNA.
+Employee Alice logs into the IdP with MFA at 09:00. At 09:05 Alice enters Orders Portal. At 09:30 her laptop is marked `non-compliant` by MDM, yet Alice still holds a valid SSO cookie until 17:00. At 09:40 Alice opens the Admin Console and receives HTTP 200. Meanwhile, a contractor without admin rights can still reach the origin directly via an old VPN route, bypassing ZTNA.
 
-### 23.1. Phân tích theo từng bước
+### 23.1. Step-by-step analysis
 
-| Sự kiện | Quyết định đáng lẽ cần kiểm chứng | Điều đang thiếu |
+| Event | Decision that should have been verified | What is missing |
 |---|---|---|
-| Alice đăng nhập IdP 09:00 | AuthN/MFA thành công | Chưa cấp mọi app entitlement |
-| Alice mở Orders Portal 09:05 | PDP kiểm tra quyền vào app và session grant | Cần app AuthZ theo order/tenant |
-| Laptop non-compliant 09:30 | MDM event → PDP → PEP re-evaluation | Có thể thiếu signal propagation/revoke |
-| Alice vào Admin Console 09:40 | Resource-specific auth freshness, posture, entitlement/JIT | Login SSO cũ không đủ chứng minh compliance |
-| Nhà thầu đi VPN route cũ | Origin firewall phải chặn bypass PEP | PEP không nằm trên mọi đường tới app |
+| Alice logs into IdP 09:00 | AuthN/MFA succeeded | Does not grant all app entitlements |
+| Alice opens Orders Portal 09:05 | PDP checks app entitlement and session grant | Needs app AuthZ by order/tenant |
+| Laptop non-compliant 09:30 | MDM event → PDP → PEP re-evaluation | May lack signal propagation/revocation |
+| Alice enters Admin Console 09:40 | Resource-specific auth freshness, posture, entitlement/JIT | Stale SSO login does not prove compliance |
+| Contractor takes old VPN route | Origin firewall must block PEP bypass | PEP is not on every path to the app |
 
-### 23.2. Câu hỏi
+### 23.2. Questions
 
-1. Vì sao **SSO session còn hạn** không đồng nghĩa Alice được phép vào Admin Console?
-2. Phân biệt **AuthN**, **ZTNA per-resource AuthZ** và **application transaction AuthZ** ở ví dụ.
-3. Nếu MDM event đến muộn, hệ thống có thể làm gì để giảm rủi ro?
-4. HTTP 200 chứng minh PEP và device posture đều đã chấp thuận hay chưa?
-5. Nếu Alice có phiên SSH đang mở vào production trước lúc non-compliant, cần test thêm gì?
-6. Làm thế nào ngăn nhà thầu gọi trực tiếp origin qua VPN route cũ?
-7. Tại sao chỉ chuyển DNS sang private IP chưa phải biện pháp chặn public/direct access?
-8. Đề xuất ít nhất bốn negative tests và ba positive tests, có bằng chứng cụ thể.
-9. Nếu IdP outage, xử lý phiên Admin Console cũ và cấp phiên mới theo policy nào?
-10. Khi một user rời tổ chức, quyền nào cần revoke ở **IdP, PDP/PEP, ứng dụng và tài khoản host/DB**?
+1. Why does a **still-valid SSO session** not mean Alice may enter the Admin Console?
+2. Distinguish **AuthN**, **ZTNA per-resource AuthZ**, and **application transaction AuthZ** in the example.
+3. If the MDM event arrives late, what can the system do to reduce risk?
+4. Does HTTP 200 prove both the PEP and device posture approved the request?
+5. If Alice already had an open SSH session to production before becoming non-compliant, what else must be tested?
+6. How can the contractor be prevented from calling the origin directly via the old VPN route?
+7. Why is switching DNS to a private IP insufficient to block public/direct access?
+8. Propose at least four negative tests and three positive tests with concrete evidence.
+9. During an IdP outage, what policy governs existing Admin Console sessions vs. issuing new ones?
+10. When a user leaves the organization, which rights must be revoked across **IdP, PDP/PEP, application, and host/DB accounts**?
 
-### 23.3. Gợi ý lời giải
+### 23.3. Suggested solutions
 
-- Cần **resource-specific policy** cho Admin Console: role admin/JIT, auth assurance đủ mới, managed device compliance và risk context; không suy từ một cookie SSO cũ.
-- MDM compliance signal cần có timestamp/freshness và trigger re-evaluation; nếu thiếu signal, áp chính sách degraded state thay vì "assume compliant forever".
-- HTTP 200 có thể là trang login, một phản hồi gateway, cache hoặc ứng dụng; không tự chứng minh **ai được allow vì sao**.
-- SSH/RDP/WebSocket là long-lived sessions: cần test actual connection termination, không chỉ deny reconnect.
-- Origin network chỉ được nhận kết nối từ connector/gateway được phê duyệt và phải có TLS/identity phù hợp; kiểm tra legacy VPN route, IPv6 và mọi listener.
-- App AuthZ vẫn phải kiểm tra quyền trên từng đơn hàng hoặc hành động quản trị; ZTNA chỉ hạn chế đường vào đúng resource.
-- Với IdP outage, không mở quyền mới trái policy; xử lý cached sessions dựa TTL và security tier, có runbook break-glass và audit.
-- Positive: nhân viên có quyền xem đúng Orders Portal; DBA được cấp JIT vào console từ managed laptop; ứng dụng hợp lệ truy cập tài nguyên cần thiết. Negative: nhà thầu qua VPN bypass bị deny; Alice non-compliant bị step-up/deny theo chính sách; user đã disable không renew; user của tenant khác bị app deny.
+- A **resource-specific policy** is needed for Admin Console: admin/JIT role, sufficiently fresh auth assurance, managed device compliance, and risk context; never infer from an old SSO cookie.
+- MDM compliance signals need timestamps/freshness and must trigger re-evaluation; if signals are missing, apply degraded-state policy rather than "assume compliant forever."
+- HTTP 200 could be a login page, a gateway response, a cache, or the app; it does not prove **who was allowed and why**.
+- SSH/RDP/WebSocket are long-lived sessions: test actual connection termination, not just denying reconnects.
+- The origin network must accept connections only from approved connectors/gateways with appropriate TLS/identity; check legacy VPN routes, IPv6, and all listeners.
+- App AuthZ must still check permissions on each order or admin action; ZTNA only restricts entry to the right resource.
+- During an IdP outage, never grant new out-of-policy rights; handle cached sessions by TTL and security tier, with a break-glass runbook and audit.
+- Positive: authorized employee views Orders Portal; DBA gets JIT access to console from managed laptop; valid app accesses needed resources. Negative: contractor via VPN bypass is denied; non-compliant Alice gets step-up/deny per policy; disabled user cannot renew; another tenant's user is denied by the app.
 
-## 24. Checklist xác minh identity trước mỗi phiên truy cập
+## 24. Checklist for verifying identity before every access session
 
-- [ ] Có inventory các ứng dụng, service, SSH/RDP/DB endpoints, độ nhạy dữ liệu và chủ sở hữu.
-- [ ] Phân biệt IdP login session, ZTNA access session, application session, TLS session và TCP connection.
-- [ ] Không hiểu "xác minh mỗi phiên" thành MFA mỗi packet hoặc mặc định MFA cho từng HTTP request.
-- [ ] Có nguồn danh tính IdP/workload đáng tin, kiểm tra account active và lifecycle.
-- [ ] Có xác thực mạnh phù hợp mức rủi ro (ưu tiên phishing-resistant MFA ở tài nguyên nhạy cảm).
-- [ ] Cấu hình OIDC/SAML/OAuth đúng: issuer, audience, signature, expiration, scopes, redirects và token handling.
-- [ ] Không dùng ID token sai mục đích thay access token hoặc tin JWT chỉ vì decode được payload.
-- [ ] Bảo vệ bearer tokens, cookies, refresh tokens, session IDs và client private keys.
-- [ ] Khi cần token binding/PoP, kiểm tra cả chứng cứ possession và support của client/resource server.
-- [ ] Quyền per-resource/per-action được đánh giá riêng trước cấp phiên, không chỉ dựa VPN IP/SSO login.
-- [ ] Policy áp least privilege cho user, nhà thầu, tài khoản đặc quyền và workload identities.
-- [ ] Device posture lấy từ MDM/EDR/attestation đáng tin, có timestamp/freshness và handling missing signals.
-- [ ] Có chính sách BYOD riêng, không mặc định cấp production admin access từ unmanaged device.
-- [ ] PDP/PEP/connector được bảo vệ bằng IAM/RBAC, TLS, audit, HA và change approvals.
-- [ ] PEP nằm trên mọi đường được phép tới protected app; origin IP/VPN/IPv6/public bypass bị chặn.
-- [ ] Origin certificate/hostname được xác minh đúng; không bỏ TLS verification khi đổi routing.
-- [ ] PEP không tin headers user/role/device tự gửi; app chỉ chấp nhận identity assertion được xác thực.
-- [ ] Session có TTL, idle timeout, resource scope, risk/assurance và policy version rõ.
-- [ ] Có chính sách re-evaluation khi renew, privilege change, risk/posture drift và IdP revoke events.
-- [ ] Đã kiểm thử revoke **phiên đang mở** (WebSocket/SSH/RDP/DB khi phù hợp), không chỉ new logins.
-- [ ] Đã đo độ trễ từ signal → PDP decision → PEP enforcement → backend denial.
-- [ ] Không hứa real-time revocation nếu gateway, token validation hoặc application session không hỗ trợ.
-- [ ] Ứng dụng tiếp tục user/tenant/object authorization theo mỗi hành động cần bảo vệ.
-- [ ] Có positive/negative tests theo account, role, device, origin bypass, token audience và session lifecycle.
-- [ ] Logs có identity/resource/decision/policy/session correlation nhưng không lộ token/cookie/PII.
-- [ ] Có degraded-mode policy rõ khi IdP, PDP, posture source hoặc connector unavailable.
-- [ ] Break-glass/JIT privileges có approval, scope nhỏ, TTL, audit và tự kết thúc.
-- [ ] Rollout theo canary, có rollback không mở lại toàn bộ subnet hoặc bỏ MFA/verification.
-- [ ] Rà soát entitlement, app catalog, device posture, policy drift và exceptions định kỳ.
+- [ ] Inventory of applications, services, SSH/RDP/DB endpoints, data sensitivity, and owners exists.
+- [ ] IdP login session, ZTNA access session, application session, TLS session, and TCP connection are distinguished.
+- [ ] "Verify every session" is not misinterpreted as MFA on every packet or mandatory MFA on every HTTP request.
+- [ ] Trusted IdP/workload identity source exists, checking active account status and lifecycle.
+- [ ] Risk-appropriate strong authentication is enforced (preferring phishing-resistant MFA on sensitive resources).
+- [ ] OIDC/SAML/OAuth configured properly: issuer, audience, signature, expiration, scopes, redirects, and token handling.
+- [ ] ID tokens are not misused as access tokens, nor are JWTs trusted merely because their payload decodes.
+- [ ] Bearer tokens, cookies, refresh tokens, session IDs, and client private keys are protected.
+- [ ] When token binding/PoP is required, both proof of possession and client/resource-server support are verified.
+- [ ] Per-resource/per-action permissions are evaluated separately before granting a session, not solely from VPN IP/SSO login.
+- [ ] Policies enforce least privilege for employees, contractors, privileged accounts, and workload identities.
+- [ ] Device posture comes from trusted MDM/EDR/attestation with timestamps/freshness and missing-signal handling.
+- [ ] Dedicated BYOD policy exists; production admin access is not implicitly granted from unmanaged devices.
+- [ ] PDP/PEP/connectors are protected with IAM/RBAC, TLS, audits, HA, and change approvals.
+- [ ] PEP sits on every permitted path to protected apps; origin IP/VPN/IPv6/public bypasses are blocked.
+- [ ] Origin certificates/hostnames are validated properly; TLS verification is never disabled when changing routing.
+- [ ] PEP does not trust self-asserted user/role/device headers; the app accepts only verified identity assertions.
+- [ ] Sessions have explicit TTL, idle timeout, resource scope, risk/assurance, and policy version.
+- [ ] Re-evaluation policies exist for renewal, privilege changes, risk/posture drift, and IdP revoke events.
+- [ ] Revocation of **active sessions** (WebSocket/SSH/RDP/DB as applicable) has been tested, not only new logins.
+- [ ] Latency from signal → PDP decision → PEP enforcement → backend denial has been measured.
+- [ ] Real-time revocation is not promised if the gateway, token validation, or application session does not support it.
+- [ ] Applications continue enforcing user/tenant/object authorization on every protected action.
+- [ ] Positive/negative tests exist for accounts, roles, devices, origin bypass, token audience, and session lifecycle.
+- [ ] Logs include identity/resource/decision/policy/session correlation without exposing tokens/cookies/PII.
+- [ ] Explicit degraded-mode policy exists when IdP, PDP, posture source, or connector is unavailable.
+- [ ] Break-glass/JIT privileges have approval, narrow scope, TTL, audit, and auto-expiration.
+- [ ] Canary rollout is used, with rollback that does not reopen entire subnets or disable MFA/verification.
+- [ ] Entitlements, app catalog, device posture, policy drift, and exceptions are reviewed periodically.
 
-**Ghi nhớ:** **Xác minh identity trước mỗi phiên truy cập** nghĩa là **không cấp đường đến một tài nguyên chỉ vì một chủ thể đã đăng nhập hoặc nằm trong mạng được tin trước đó**. ZTNA cần quyết định theo **identity đã xác minh, entitlement cho đúng tài nguyên, posture/ngữ cảnh đủ mới và policy có hiệu lực tại thời điểm cấp quyền**; tiếp tục quản lý **thời lượng, đánh giá lại và thu hồi** khi điều kiện thay đổi. Các lớp **TLS, firewall, segmentation, IAM, application authorization và audit** vẫn thiết yếu. Một phiên được cấp đúng lúc ban đầu nhưng không thể kiểm soát sau khi account, thiết bị hay rủi ro thay đổi **chưa đáp ứng mục tiêu Zero Trust một cách đầy đủ**.
+**Remember:** **Verifying identity before every access session** means **never granting a path to a resource merely because a subject previously logged in or sits inside a trusted network**. ZTNA must decide based on **verified identity, entitlement for the specific resource, sufficiently fresh posture/context, and active policy at grant time**; then continue managing **duration, re-evaluation, and revocation** as conditions change. **TLS, firewalls, segmentation, IAM, application authorization, and auditing** remain essential. A session granted properly at the start that cannot be controlled after account, device, or risk changes **does not fully meet Zero Trust goals**.

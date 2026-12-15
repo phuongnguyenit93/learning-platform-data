@@ -1,92 +1,92 @@
-# Salt và Argon2: tạo, lưu và xác minh password hash
+# Salt and Argon2: Creating, Storing, and Verifying Password Hashes
 
-## 1. Vai trò của salt trong Argon2
+## 1. The Role of Salt in Argon2
 
-**Argon2** là họ hàm dẫn xuất khóa từ mật khẩu được thiết kế để tăng chi phí của việc thử đoán mật khẩu. Trong hệ thống đăng nhập, biến thể **Argon2id** thường được ưu tiên vì kết hợp những đặc điểm của Argon2i và Argon2d. Mỗi lần tạo một password hash, Argon2 nhận **salt** làm đầu vào bên cạnh mật khẩu và các tham số thuật toán.
+**Argon2** is a family of password-based key derivation functions designed to raise the cost of guessing passwords. In authentication systems, the **Argon2id** variant is typically preferred because it combines characteristics of Argon2i and Argon2d. Every time a password hash is generated, Argon2 takes a **salt** as an input alongside the password and algorithm parameters.
 
-**Salt** là chuỗi byte ngẫu nhiên, được tạo mới cho **mỗi lần băm mật khẩu**, lưu cùng bản hash và dùng lại đúng giá trị đó khi xác minh. Salt không phải bí mật. Hai người dùng chọn cùng một mật khẩu vẫn có thể tạo ra hai Argon2id hash khác nhau vì salt độc lập.
+A **salt** is a random byte sequence generated freshly for **each password hash**, stored alongside the hash, and reused with that exact value during verification. Salt is not a secret. Two users choosing the exact same password will still generally produce two different Argon2id hashes because their salts are independent.
 
-Bài **“Salt và Argon2”** thuộc chương **Argon2** của module **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING**. Mục tiêu chung là lưu và xác minh mật khẩu an toàn trước dò đoán ngoại tuyến, phân biệt password hashing với mã hóa thông thường, so sánh Argon2id, bcrypt, scrypt, PBKDF2; thực hành dùng salt, chỉnh chi phí tính toán, nâng cấp hash và bảo vệ luồng đăng nhập. Bài này đi sâu vào cách **Argon2 thực sự tiếp nhận, lưu và sử dụng salt**.
+This lesson, **"Salt and Argon2,"** belongs to the **Argon2** chapter of the **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING** module. The overall goal is to store and verify passwords safely against offline guessing, distinguish password hashing from general-purpose encryption, compare Argon2id, bcrypt, scrypt, and PBKDF2, and practice using salts, tuning computational cost, upgrading hashes, and protecting the login flow. This lesson focuses specifically on how **Argon2 actually accepts, stores, and uses salts**.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao Argon2id cần salt ngẫu nhiên riêng thay vì salt cố định, username hoặc thời gian.
-- Đọc chuỗi hash Argon2id dạng PHC để nhận biết vị trí của salt và tham số `m`, `t`, `p`.
-- Sử dụng API `hash` và `verify` để thư viện quản lý salt đúng cách.
-- Biết thời điểm giữ nguyên salt khi xác minh và thời điểm sinh salt mới khi tạo hash thay thế.
-- Nhận diện giới hạn của salt: nó giảm khả năng dùng lại phép tính, nhưng không bù cho mật khẩu yếu hay tham số Argon2id quá thấp.
+- Explain why Argon2id needs a unique random salt rather than a fixed salt, username, or timestamp.
+- Read an Argon2id PHC hash string to identify the salt and `m`, `t`, `p` parameters.
+- Use `hash` and `verify` APIs so the library manages salts properly.
+- Know when to preserve the existing salt during verification and when to generate a new salt for replacement hashes.
+- Recognize the limits of salting: it reduces computation reuse, but does not compensate for weak passwords or overly low Argon2id parameters.
 
-## 2. Vì sao Argon2id cần salt riêng cho mỗi bản hash?
+## 2. Why Does Argon2id Need a Unique Salt for Every Hash?
 
-Một hàm băm có tính xác định: cùng đầu vào, thuật toán và tham số sẽ cho cùng đầu ra. Nếu mọi tài khoản đều được băm với cùng một salt, những người dùng có cùng mật khẩu vẫn có thể có hash giống nhau, và đối thủ có thể tận dụng cùng phép tính để kiểm tra nhiều tài khoản.
+A hash function is deterministic: identical inputs, algorithm, and parameters produce identical outputs. If every account were hashed with the same salt, users sharing the same password would still produce matching hashes, and an adversary could leverage the same computation to test multiple accounts at once.
 
-Argon2id dùng salt để phân biệt các phép băm:
+Argon2id uses salts to distinguish hashing operations:
 
 ```text
-Người dùng A:
-  mật khẩu = "demo-password"   salt = random_salt_A
-  hash_A   = Argon2id(mật khẩu, random_salt_A, m, t, p)
+User A:
+  password = "demo-password"   salt = random_salt_A
+  hash_A   = Argon2id(password, random_salt_A, m, t, p)
 
-Người dùng B:
-  mật khẩu = "demo-password"   salt = random_salt_B
-  hash_B   = Argon2id(mật khẩu, random_salt_B, m, t, p)
+User B:
+  password = "demo-password"   salt = random_salt_B
+  hash_B   = Argon2id(password, random_salt_B, m, t, p)
 
-Với salt_A khác salt_B, hash_A và hash_B thông thường khác nhau.
+When salt_A differs from salt_B, hash_A and hash_B normally differ.
 ```
 
-Các chuỗi chỉ phục vụ minh họa, không phải mật khẩu để sử dụng thực tế. Salt làm giảm lợi thế của *precomputation* (tính trước bảng kết quả) và khiến đối thủ phải thực hiện phép Argon2id tương ứng cho salt của từng bản ghi. Khi bảng xác thực bị đánh cắp, đối thủ thường đã biết cả salt lẫn hash. Họ vẫn có thể thử một mật khẩu ứng viên bằng cách chạy lại Argon2id với salt công khai ấy.
+These strings are illustrative only, not passwords for real use. Salting reduces the advantage of *precomputation* (precomputed lookup tables) and forces an adversary to run the corresponding Argon2id computation for each record's salt. When an authentication table is stolen, the adversary usually obtains both the salt and the hash. They can still test a candidate password by running Argon2id again with that public salt.
 
-| Tình huống | Salt cố định hoặc dùng chung | Salt ngẫu nhiên riêng |
+| Scenario | Static or shared salt | Unique random salt |
 | --- | --- | --- |
-| Hai tài khoản cùng mật khẩu | Có thể có cùng hash nếu các tham số cũng giống nhau. | Thường cho hash khác nhau. |
-| Một ứng viên được thử trên nhiều tài khoản | Có thể tận dụng phép tính KDF chung với cùng salt và tham số. | Phải tính riêng theo salt của bản ghi mục tiêu. |
-| Bảng kết quả tính sẵn cho salt đã biết | Có thể có giá trị với các tài khoản cùng salt. | Không áp dụng trực tiếp cho salt ngẫu nhiên khác. |
-| Một mật khẩu yếu như `123456` | Có thể bị đoán rất sớm. | **Vẫn có thể bị đoán rất sớm**; Argon2id chỉ tăng chi phí từng phép thử. |
+| Two accounts with the same password | May produce identical hashes if parameters also match. | Generally produce different hashes. |
+| One candidate tested across many accounts | Can reuse a shared KDF computation with the same salt and parameters. | Must compute separately for each target record's salt. |
+| Precomputed tables for a known salt | Can be valuable for accounts sharing that salt. | Cannot be applied directly to other random salts. |
+| A weak password like `123456` | Can be guessed very early. | **Can still be guessed very early**; Argon2id only raises the cost per attempt. |
 
-**Salt không cộng thêm entropy bí mật cho mật khẩu** khi đối thủ đã lấy được bản hash. Sức chống dò đoán còn phụ thuộc độ khó đoán của mật khẩu và chi phí của phép Argon2id.
+**Salt does not add secret entropy to the password** once an adversary has obtained the hash record. Guessing resistance still depends on password unpredictability and the Argon2id computation cost.
 
-## 3. Salt là một đầu vào của chính thuật toán Argon2
+## 3. Salt Is an Input to the Argon2 Algorithm Itself
 
-Argon2 không yêu cầu ứng dụng tự tạo chuỗi `salt || password` rồi đưa qua SHA-256. Salt là một **đầu vào được định nghĩa trong thuật toán**; triển khai Argon2 tiếp nhận salt, mật khẩu và cấu hình, sau đó xử lý chúng theo thiết kế của Argon2.
+Argon2 does not expect an application to manually build `salt || password` and pass it into SHA-256. Salt is a **first-class input defined in the algorithm**; an Argon2 implementation accepts the salt, password, and configuration, then processes them according to Argon2's design.
 
-Ở mức khái niệm:
+Conceptually:
 
 ```text
                   +-----------------+
-Mật khẩu -------->|                 |
-Salt ngẫu nhiên ->|    Argon2id     |----> Tag / derived hash
+Password -------->|                 |
+Random salt ----->|    Argon2id     |----> Tag / derived hash
 m, t, p --------->|                 |
                   +-----------------+
 ```
 
-Theo thiết kế Argon2, các dữ liệu như mật khẩu, salt, tham số, phiên bản và những đầu vào tùy chọn được đưa vào bước khởi tạo trước khi tính toán trên bộ nhớ. Argon2 còn định nghĩa các đầu vào tùy chọn cho bí mật bổ sung và dữ liệu liên kết, nhưng **không phải API cấp cao nào cũng hỗ trợ chúng**. Không tự giả định có thể truyền pepper bằng cách nối thêm chuỗi tùy ý vào salt.
+By Argon2's design, inputs such as password, salt, parameters, version, and optional inputs feed into the initialization step prior to memory computation. Argon2 also defines optional inputs for an extra secret and associated data, though **not all high-level APIs expose them**. Do not assume you can supply a pepper simply by concatenating an arbitrary string onto the salt.
 
-Ba tham số chi phí thường được thấy:
+Three commonly seen cost parameters:
 
-| Ký hiệu | Vai trò | Ví dụ minh họa |
+| Symbol | Role | Illustrative example |
 | --- | --- | --- |
-| `m` | Tổng ngân sách bộ nhớ làm việc của phép Argon2, thường tính bằng KiB. | `65536` KiB = 64 MiB. |
-| `t` | Số lượt xử lý, còn gọi time cost. | `3` lượt. |
-| `p` | Mức song song (số làn). | `1` làn. |
-| `salt` | Dữ liệu ngẫu nhiên riêng cho lần băm. | 16 byte ngẫu nhiên. |
+| `m` | Total working memory budget of an Argon2 execution, usually in KiB. | `65536` KiB = 64 MiB. |
+| `t` | Number of passes, also called time cost. | `3` passes. |
+| `p` | Parallelism (number of lanes). | `1` lane. |
+| `salt` | Unique random data for the hash operation. | 16 random bytes. |
 
-Giá trị salt không phải work factor: thay salt từ chuỗi ngẫu nhiên này sang chuỗi khác **không làm tăng trực tiếp** lượng CPU hoặc RAM của một phép Argon2id cùng tham số. Ngược lại, tăng `m` hoặc `t` có thể khiến mỗi phép thử đắt hơn, nhưng cũng tiêu tốn thêm tài nguyên máy chủ đăng nhập.
+The salt value is not a work factor: changing the salt from one random string to another **does not directly increase** the CPU or RAM of an Argon2id call with the same parameters. Conversely, increasing `m` or `t` makes each attempt costlier, though it also consumes more login-server resources.
 
-### Argon2i, Argon2d và Argon2id
+### Argon2i, Argon2d, and Argon2id
 
-- **Argon2d** có các truy cập bộ nhớ phụ thuộc dữ liệu, phù hợp một số mô hình chống tấn công bằng phần cứng nhưng cần xem xét nguy cơ kênh kề khi dùng với dữ liệu bí mật.
-- **Argon2i** có mẫu truy cập bộ nhớ độc lập dữ liệu, chú trọng giảm một số kiểu rò rỉ qua kênh kề.
-- **Argon2id** kết hợp hai đặc điểm và thường là lựa chọn cho password hashing trong ứng dụng đăng nhập.
+- **Argon2d** uses data-dependent memory accesses, fitting certain hardware-resistance models, though side-channel risks must be considered when processing secret data.
+- **Argon2i** uses data-independent memory access patterns, focusing on reducing certain side-channel leaks.
+- **Argon2id** combines both characteristics and is typically the choice for password hashing in login applications.
 
-Cả ba biến thể đều có cơ chế sử dụng salt. Việc thêm salt không tự chuyển Argon2d thành Argon2id; phải chọn đúng biến thể và thư viện khi triển khai.
+All three variants use salts in the same manner. Adding a salt does not turn Argon2d into Argon2id; you must explicitly select the proper variant and library during implementation.
 
-## 4. Tạo salt: nguồn ngẫu nhiên và độ dài
+## 4. Generating Salts: Randomness Source and Length
 
-Salt phải được tạo bằng **bộ sinh số ngẫu nhiên mật mã** (*cryptographically secure pseudorandom number generator*, CSPRNG). Khi dùng `argon2-cffi`, thư viện có thể tự tạo salt mỗi lần `PasswordHasher.hash` được gọi; cách này giảm nguy cơ vô tình dùng lại một salt do ứng dụng quản lý.
+Salts must be generated using a **cryptographically secure pseudorandom number generator** (CSPRNG). With `argon2-cffi`, the library automatically generates a salt each time `PasswordHasher.hash` is called; this reduces the risk of accidentally reusing an application-managed salt.
 
-RFC 9106 cho phép salt có độ dài tối thiểu **8 byte**; trong thiết kế password hashing mới, dùng **16 byte (128 bit) ngẫu nhiên** là một lựa chọn thực tế phổ biến và tạo xác suất va chạm rất nhỏ. Luôn tuân theo yêu cầu và giới hạn của thư viện đang sử dụng.
+RFC 9106 allows a minimum salt length of **8 bytes**; in modern password hashing designs, using **16 random bytes (128 bits)** is a common practical choice that yields a negligible collision probability. Always adhere to the requirements and bounds of the library in use.
 
-Nếu cần minh họa cách tạo byte ngẫu nhiên ở tầng ứng dụng:
+If demonstrating how to generate random bytes at the application layer:
 
 ```python
 import secrets
@@ -95,61 +95,61 @@ salt = secrets.token_bytes(16)
 assert len(salt) == 16
 ```
 
-Với API cấp cao đã tự sinh salt, **không cần tự tạo salt như đoạn mã trên**. Chỉ dùng chức năng sinh salt thủ công khi API hoặc định dạng tích hợp thực sự yêu cầu.
+With a high-level API that generates salts automatically, **you do not need to generate salts manually like the snippet above**. Use manual salt generation only when a specific API or integration format genuinely requires it.
 
-Những cách **không phù hợp** để tạo salt:
+**Unsuitable** ways to construct a salt:
 
-- Đặt salt là hằng số trong mã nguồn hoặc một biến cấu hình chung cho tất cả tài khoản.
-- Dùng email, username, user ID hay ngày sinh làm salt; đó là dữ liệu có thể đoán, thay đổi hoặc bị trùng.
-- Dùng timestamp, bộ đếm tuần tự hoặc `random.random()` thay CSPRNG.
-- Tạo một salt lúc khởi động dịch vụ rồi tái sử dụng cho mọi lượt đăng ký.
-- Sao chép salt của bản hash cũ khi tạo một bản hash mới chỉ để tiết kiệm công việc.
+- Hardcoding a constant salt in source code or a global configuration variable shared across all accounts.
+- Using email, username, user ID, or date of birth as a salt; those values are guessable, mutable, or non-unique.
+- Using a timestamp, sequential counter, or `random.random()` instead of a CSPRNG.
+- Generating one salt at service startup and reusing it for all registrations.
+- Copying the old hash's salt when creating a new hash merely to save work.
 
-### Salt có cần bí mật hay không?
+### Does Salt Need to Be Secret?
 
-**Không.** Salt có thể nằm ngay trong chuỗi hash lưu ở cơ sở dữ liệu. Giá trị bí mật cần giữ là **mật khẩu gốc**, không phải salt. Một **pepper** có thể được dùng như lớp bí mật bổ sung theo thiết kế riêng, nhưng phải được quản lý tách khỏi cơ sở dữ liệu hash và không thay thế được salt.
+**No.** The salt can sit directly inside the hash string stored in the database. The secret that must be protected is the **original password**, not the salt. A **pepper** can serve as an optional additional secret under a dedicated design, but it must be managed separately from the hash database and cannot replace a salt.
 
-Không vì salt công khai mà cho phép toàn bộ bảng xác thực bị truy cập tùy ý: lộ hash và salt vẫn mở đường cho dò đoán ngoại tuyến, nhất là khi người dùng chọn mật khẩu phổ biến hoặc hệ thống dùng cost thấp.
+Because salts are public does not mean the authentication table can be exposed freely: leaking hashes and salts still enables offline guessing, particularly when users pick common passwords or the system uses low costs.
 
-### Xác suất hai salt độc lập bị trùng
+### Probability of Two Independent Salts Colliding
 
-Nếu sinh độc lập `q` salt, mỗi salt gồm `b` bit ngẫu nhiên đồng đều, xác suất có ít nhất một cặp salt trùng nhau khi xác suất còn nhỏ có thể ước lượng:
+If `q` salts are generated independently, each consisting of `b` uniformly random bits, the probability of at least one matching pair of salts when the probability is small can be estimated as:
 
 \[
-P(\text{trùng salt}) \approx \frac{q(q-1)}{2^{b+1}}.
+P(\text{salt collision}) \approx \frac{q(q-1)}{2^{b+1}}.
 \]
 
-Với một tỷ lần tạo salt 128 bit độc lập, xác suất ước tính khoảng `1,47 × 10^-21`. Đây là phép tính theo mô hình nguồn ngẫu nhiên lý tưởng, **không phải bảo đảm CSPRNG thực tế không thể gặp lỗi**. Việc quan trọng hơn là dùng nguồn ngẫu nhiên mật mã đúng cách và tránh tái sử dụng salt có chủ đích.
+For one billion independent 128-bit salts, the estimated probability is roughly `1.47 × 10^-21`. This calculation assumes an ideal random source, **not a guarantee that an actual CSPRNG cannot malfunction**. More important is using a cryptographic random source correctly and avoiding deliberate salt reuse.
 
-## 5. Salt nằm ở đâu trong chuỗi hash Argon2id?
+## 5. Where Does the Salt Reside in an Argon2id Hash String?
 
-Nhiều thư viện lưu Argon2id hash dưới dạng **PHC string** tự mô tả, gồm tên thuật toán, phiên bản, các tham số chi phí, salt và kết quả băm:
+Many libraries store Argon2id hashes as self-describing **PHC strings** containing algorithm name, version, cost parameters, salt, and hash output:
 
 ```text
 $argon2id$v=19$m=65536,t=3,p=1$<salt_encoded>$<hash_encoded>
 ```
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| `argon2id` | Biến thể Argon2 đã dùng. |
-| `v=19` | Phiên bản Argon2 tương ứng với phiên bản `0x13`. |
-| `m=65536,t=3,p=1` | Tham số chi phí dùng khi tạo hash. |
-| `<salt_encoded>` | Salt dưới dạng văn bản đã mã hóa, thường theo kiểu Base64 không đệm của định dạng PHC. |
-| `<hash_encoded>` | Giá trị đầu ra dẫn xuất được mã hóa; không chứa mật khẩu gốc có thể giải mã. |
+| `argon2id` | Argon2 variant used. |
+| `v=19` | Argon2 version corresponding to version `0x13`. |
+| `m=65536,t=3,p=1` | Cost parameters used when creating the hash. |
+| `<salt_encoded>` | Encoded text representation of the salt, typically unpadded Base64 per the PHC format. |
+| `<hash_encoded>` | Encoded derived output value; contains no decryptable original password. |
 
-Đoạn trong `<...>` chỉ là ký hiệu giữ chỗ, không phải chuỗi hash dùng được. Một salt 16 byte khi mã hóa dạng Base64 không có dấu `=` thường chiếm **22 ký tự**. Độ dài chuỗi salt sau mã hóa không phải độ dài byte salt gốc.
+Items in `<...>` are placeholders, not usable hash strings. A 16-byte salt encoded in unpadded Base64 typically occupies **22 characters**. The length of the encoded salt string is not the raw byte length of the salt.
 
-Đặc biệt cần phân biệt:
+Be careful to distinguish:
 
-- **Salt 16 byte**: dữ liệu ngẫu nhiên tham gia phép tính Argon2id.
-- **Tag/hash 32 byte**: độ dài kết quả dẫn xuất được cấu hình, không phải độ dài salt.
-- **`m=65536` KiB**: ngân sách bộ nhớ làm việc trong lúc tính hash, không phải kích thước lưu trữ của chuỗi hash trong DB.
+- **16-byte salt**: random data participating in the Argon2id computation.
+- **32-byte tag/hash**: configured derived output length, not salt length.
+- **`m=65536` KiB**: working memory budget during hash computation, not the storage size of the hash string in the DB.
 
-Với thư viện cấp cao, hãy lưu **nguyên chuỗi PHC** do API tạo ra, tránh cắt hoặc tự tạo các đoạn không đúng định dạng. Khi cần phân tích log hoặc thống kê, có thể đọc metadata thuật toán/chi phí; không cần đưa salt và hash đầy đủ vào log.
+With high-level libraries, store the **entire PHC string** returned by the API, avoiding slicing or assembling malformed segments. For log analysis or metrics, you may inspect algorithm/cost metadata without placing full salts and hashes into logs.
 
-## 6. Thực hành với `argon2-cffi`: thư viện tự quản lý salt
+## 6. Practicing with `argon2-cffi`: Library-Managed Salts
 
-Ví dụ dưới đây dùng thư viện `argon2-cffi` và Argon2id. Các giá trị `m=64 MiB`, `t=3`, `p=1` chỉ để **minh họa**, cần được benchmark trên hệ thống thật trước khi vận hành.
+The example below uses `argon2-cffi` and Argon2id. The values `m=64 MiB`, `t=3`, `p=1` are **illustrative only** and must be benchmarked on a real system before production operation.
 
 ```python
 from argon2 import PasswordHasher, exceptions
@@ -160,8 +160,8 @@ hasher = PasswordHasher(
     time_cost=3,
     memory_cost=64 * 1024,  # KiB: 64 MiB
     parallelism=1,
-    hash_len=32,             # Độ dài derived hash
-    salt_len=16,             # Độ dài salt, thư viện tự tạo
+    hash_len=32,             # Derived hash length
+    salt_len=16,             # Salt length, auto-generated by library
 )
 
 
@@ -180,47 +180,47 @@ demo_password = "example-only-not-for-use"
 first_hash = create_password_hash(demo_password)
 second_hash = create_password_hash(demo_password)
 
-# Mỗi lần gọi hash() sinh salt riêng, nên chuỗi hash thông thường khác nhau.
+# Each hash() call generates its own salt, so hash strings normally differ.
 assert first_hash != second_hash
 assert verify_password(demo_password, first_hash)
 assert verify_password(demo_password, second_hash)
 assert not verify_password("incorrect-demo", first_hash)
 ```
 
-Ở ví dụ này:
+In this example:
 
-1. `create_password_hash` không truyền salt thủ công; `PasswordHasher.hash` tạo một salt ngẫu nhiên mới.
-2. `stored_hash` chứa salt cùng thuật toán và tham số đã dùng khi tạo.
-3. `verify` đọc salt và tham số từ `stored_hash`, sau đó kiểm tra mật khẩu vừa nhập.
-4. Hai hash của cùng một mật khẩu **thường khác nhau** do salt mới; `verify` vẫn nhận diện đúng mật khẩu của từng bản ghi.
+1. `create_password_hash` does not pass a salt manually; `PasswordHasher.hash` creates a fresh random salt.
+2. `stored_hash` embeds the salt alongside the algorithm and parameters used at creation.
+3. `verify` reads the salt and parameters from `stored_hash`, then checks the submitted password.
+4. Two hashes of the same password **normally differ** due to new salts; `verify` still recognizes the valid password for each record.
 
-Chỉ dùng mật khẩu thử trong môi trường học tập. Trong ứng dụng thật, đừng ghi mật khẩu, pepper, token đăng nhập hoặc bản hash đầy đủ vào log, tracing, analytics hay thông báo lỗi.
+Use test passwords only in learning environments. In real applications, never record passwords, peppers, login tokens, or full hashes in logs, tracing, analytics, or error messages.
 
-### Vì sao không hash lại với salt mới rồi so sánh chuỗi?
+### Why Not Rehash with a New Salt and Compare Strings?
 
-Ví dụ sai thường gặp:
+A common mistake:
 
 ```python
-# SAI: gọi hash() sinh salt mới, nên chuỗi này thường khác stored_hash.
+# WRONG: calling hash() generates a new salt, so this string normally differs from stored_hash.
 wrong_result = (hasher.hash(password_from_login) == stored_hash)
 ```
 
-Ngay cả khi người dùng nhập đúng mật khẩu, salt mới làm chuỗi hash khác nhau. Cách đúng là:
+Even when the user enters the right password, a fresh salt makes the hash strings differ. The right approach is:
 
 ```python
-# ĐÚNG: verify() đọc và sử dụng salt của stored_hash đã lưu.
+# RIGHT: verify() reads and uses the salt from stored_hash.
 password_is_correct = hasher.verify(stored_hash, password_from_login)
 ```
 
-Trong ứng dụng thật, gọi `verify` bên trong phần xử lý lỗi tương ứng như ví dụ trước, vì mật khẩu sai hoặc hash lỗi có thể khiến thư viện ném exception.
+In a real application, call `verify` inside appropriate error handling as shown earlier, because an incorrect password or malformed hash can raise an exception from the library.
 
-Không cần tự bóc Base64 salt rồi tự gọi `hash` với salt thủ công để kiểm tra: API `verify` đã thực hiện thao tác đó theo cấu trúc hợp lệ và cơ chế xác minh của thư viện.
+Never manually decode the Base64 salt and call `hash` with a manual salt just to check a match: the `verify` API already handles that using proper structure parsing and the library's verification mechanism.
 
-## 7. Thực hành ở mức thấp: khi nào cần truyền salt trực tiếp?
+## 7. Low-Level Practice: When Must You Pass a Salt Directly?
 
-Một số tích hợp chuyên dụng có thể cần API Argon2 mức thấp, ví dụ làm việc với định dạng dữ liệu hiện hữu hoặc giao thức dẫn xuất khóa được thiết kế riêng. API này cho phép truyền salt byte trực tiếp, nhưng phải tự chịu trách nhiệm về việc tạo, lưu, khớp tham số và xử lý dữ liệu.
+Some specialized integrations require the low-level Argon2 API, such as working with a legacy data format or a custom key derivation protocol. This API lets you pass salt bytes directly, while placing full responsibility on you for generation, storage, parameter matching, and data handling.
 
-Ví dụ giáo dục với `argon2.low_level.hash_secret_raw`:
+Educational example with `argon2.low_level.hash_secret_raw`:
 
 ```python
 import secrets
@@ -239,45 +239,45 @@ derived = hash_secret_raw(
     type=Type.ID,
 )
 
-# Lưu salt, tham số, biến thể, phiên bản và derived cùng một record.
-# derived chỉ là bytes; API này không tự tạo chuỗi PHC chứa salt.
+# Store salt, parameters, variant, version, and derived together in one record.
+# derived is raw bytes only; this API does not build a PHC string containing the salt.
 ```
 
-Nếu hệ thống tự lưu các trường riêng và sau này xác minh, phải dẫn xuất lại từ **salt cũ**, đúng `m/t/p`, phiên bản và cùng cách mã hóa mật khẩu, rồi so sánh với hàm so sánh an toàn như `hmac.compare_digest`. Tự xây dựng định dạng record làm tăng rủi ro mất metadata, nhập nhằng phiên bản hoặc vô tình lộ dữ liệu; với dịch vụ đăng nhập thông thường, **ưu tiên `PasswordHasher.hash` và `PasswordHasher.verify`**.
+If a system stores separate fields manually and verifies later, it must re-derive using the **old salt**, exact `m/t/p`, version, and exact password encoding, then compare using a constant-time comparison function such as `hmac.compare_digest`. Building custom record formats increases the risk of losing metadata, mixing up versions, or accidentally leaking data; for ordinary login services, **prefer `PasswordHasher.hash` and `PasswordHasher.verify`**.
 
-Đầu vào `secret` ở API mức thấp chỉ là tên tham số chứa dữ liệu mật khẩu để dẫn xuất; không tự đồng nhất nó với **pepper** hoặc khóa bí mật tùy chọn được mô tả trong đặc tả Argon2.
+The `secret` parameter in the low-level API is merely the parameter name for the password bytes being derived; do not conflate it with a **pepper** or the optional secret key described in the Argon2 specification.
 
-## 8. Vòng đời salt với Argon2id
+## 8. Salt Lifecycle with Argon2id
 
-Salt gắn với **một phiên bản của password hash**, không phải một tài khoản vĩnh viễn. Vì vậy mỗi lần thực sự tạo hash thay thế thì nên sinh salt mới.
+A salt belongs to **one instance of a password hash**, not permanently to an account. Therefore, whenever a genuine replacement hash is created, a new salt should be generated.
 
-| Sự kiện | Salt sử dụng | Giải thích |
+| Event | Salt used | Explanation |
 | --- | --- | --- |
-| Tạo tài khoản | **Salt ngẫu nhiên mới** | Tạo hash đầu tiên cho mật khẩu đã chọn. |
-| Đăng nhập và xác minh | **Salt cũ nằm trong hash đã lưu** | Phải dùng lại đúng salt và tham số để kiểm tra. |
-| Đổi mật khẩu | **Salt ngẫu nhiên mới** | Tạo hash cho mật khẩu mới, không tái sử dụng salt cũ. |
-| Đặt lại mật khẩu sau khôi phục | **Salt ngẫu nhiên mới** | Không dùng lại bản hash/salt của mật khẩu đã bị thay thế. |
-| Nâng memory/time cost của Argon2id | Verify bằng salt cũ; tạo hash mới bằng **salt mới** | Có thể rehash khi biết mật khẩu vừa được xác minh. |
-| Di chuyển từ bcrypt/PBKDF2/scrypt | Verify theo thuật toán cũ; tạo Argon2id hash với **salt mới** | Không chuyển trực tiếp từ hash cũ thành hash mới nếu không biết mật khẩu gốc. |
-| Khôi phục bản sao lưu hash | **Giữ nguyên salt tương ứng với hash** | Đổi riêng salt sẽ làm phép xác minh không còn khớp. |
+| Account creation | **New random salt** | Creates the initial hash for the chosen password. |
+| Login and verification | **Old salt inside the stored hash** | Must reuse the exact salt and parameters to check. |
+| Password change | **New random salt** | Creates a hash for the new password; never reuse the old salt. |
+| Password reset after recovery | **New random salt** | Never reuse the hash/salt of the replaced password. |
+| Raising Argon2id memory/time cost | Verify with old salt; create new hash with **new salt** | Can rehash once the newly entered password is verified. |
+| Migrating from bcrypt/PBKDF2/scrypt | Verify under legacy algorithm; create Argon2id hash with **new salt** | Cannot convert directly from old hash to new hash without the original password. |
+| Restoring a hash backup | **Keep the salt matching the hash** | Changing the salt alone breaks verification. |
 
-Sơ đồ triển khai:
+Implementation diagram:
 
 ```mermaid
 flowchart TD
-    A["Nhận mật khẩu đăng nhập qua TLS"] --> B["Đọc hash Argon2id đã lưu"]
-    B --> C["verify dùng salt và tham số cũ từ hash"]
-    C --> D{"Mật khẩu đúng?"}
-    D -- "Không" --> E["Trả lỗi chung, giới hạn thử và ghi sự kiện"]
-    D -- "Có" --> F{"Cần nâng cấp thuật toán hoặc tham số?"}
-    F -- "Không" --> I["Kiểm tra trạng thái tài khoản và MFA"]
-    F -- "Có" --> G["hash tạo salt mới và dùng tham số hiện hành"]
-    G --> H["Cập nhật có điều kiện theo hash cũ"]
+    A["Receive login password over TLS"] --> B["Read stored Argon2id hash"]
+    B --> C["verify using old salt and params from hash"]
+    C --> D{"Password correct?"}
+    D -- "No" --> E["Return generic error, throttle, and log event"]
+    D -- "Yes" --> F{"Upgrade algorithm or params needed?"}
+    F -- "No" --> I["Check account status and MFA"]
+    F -- "Yes" --> G["hash generates new salt and uses current params"]
+    G --> H["Conditional update keyed on old hash"]
     H --> I
-    I --> J["Chỉ tạo phiên khi hoàn tất mọi điều kiện"]
+    I --> J["Issue session only after all checks pass"]
 ```
 
-Khi hash đã cũ, có thể dựa vào `check_needs_rehash` của thư viện để nhận biết. Việc tạo hash mới cần có mật khẩu người dùng **vừa nhập và đã được xác minh đúng**; không thể tạo Argon2id hash tương đương của mật khẩu ban đầu chỉ từ một hash cũ.
+When a hash is outdated, the library's `check_needs_rehash` can detect it. Creating the new hash requires the password the user **just entered and verified successfully**; you cannot derive an equivalent Argon2id hash of the original password from an old hash alone.
 
 ```python
 from argon2 import PasswordHasher, exceptions
@@ -300,11 +300,11 @@ def verify_and_prepare_rehash(password: str, old_hash: str):
         return False, None
 
     if current_hasher.check_needs_rehash(old_hash):
-        return True, current_hasher.hash(password)  # Salt mới
+        return True, current_hasher.hash(password)  # New salt
     return True, None
 ```
 
-Ở tầng lưu trữ, tránh ghi đè một hash vừa được thay đổi bởi yêu cầu khác. Có thể dùng cập nhật có điều kiện:
+At the storage layer, avoid overwriting a hash just changed by another request. Use a conditional update:
 
 ```sql
 UPDATE user_accounts
@@ -313,73 +313,73 @@ WHERE user_id = :user_id
   AND password_hash = :old_hash;
 ```
 
-Nếu truy vấn cập nhật 0 dòng thì bản ghi có thể đã thay đổi; không tự ép ghi `new_hash` đè lên mật khẩu mới của người dùng. Việc xác minh mật khẩu thành công cũng **chưa đủ** để cấp phiên nếu tài khoản yêu cầu MFA hoặc các bước kiểm tra rủi ro bổ sung.
+If the query updates 0 rows, the record may have already changed; do not force `new_hash` over the user's newer password. Successful password verification is also **not sufficient** to issue a session if the account requires MFA or additional risk checks.
 
-## 9. Salt, work factor và pepper: ba lớp khác nhau
+## 9. Salt, Work Factor, and Pepper: Three Distinct Layers
 
-| Thành phần | Có cần bí mật? | Điều gì được giải quyết? | Điều gì không được giải quyết? |
+| Component | Needs to be secret? | What does it solve? | What does it NOT solve? |
 | --- | --- | --- | --- |
-| **Salt ngẫu nhiên riêng** | Không. | Hạn chế hash giống nhau và tính toán dùng lại giữa nhiều bản ghi. | Không ngăn thử đoán một mật khẩu yếu khi đã lộ salt và hash. |
-| **Memory/time cost của Argon2id** | Không. | Tăng lượng CPU/RAM và chi phí mỗi lần thử mật khẩu. | Không làm một mật khẩu rất phổ biến trở nên khó đoán. |
-| **Pepper được bảo vệ riêng** | Có. | Có thể tăng trở ngại khi chỉ cơ sở dữ liệu hash bị lộ, pepper còn bí mật. | Không thay thế salt hoặc password KDF; mất pepper gây vấn đề khôi phục/xoay vòng. |
-| **Mật khẩu dài, duy nhất** | Có. | Giảm xác suất trúng trong các lượt thử đầu và giảm rủi ro tái sử dụng. | Vẫn cần hash an toàn nếu dữ liệu bị lộ. |
+| **Unique random salt** | No. | Limits identical hashes and shared computation across records. | Does not prevent guessing a weak password once salt and hash leak. |
+| **Argon2id memory/time cost** | No. | Raises CPU/RAM and cost per password guess. | Does not make a very common password hard to guess. |
+| **Separately protected pepper** | Yes. | Can add an obstacle when only the hash DB leaks while the pepper stays secret. | Does not replace salt or password KDF; losing the pepper creates recovery/rotation issues. |
+| **Long, unique password** | Yes. | Lowers the chance of guessing early and reduces reuse risk. | Still needs secure hashing if data is exposed. |
 
-Không tự gọi pepper là salt “bí mật”, không lưu pepper ngay cạnh bảng hash. Một số thiết kế dùng HMAC có khóa theo quy trình được thẩm định để bổ sung bí mật, hoặc dùng tính năng của thư viện hỗ trợ đầu vào bí mật; cách triển khai cụ thể phải được đánh giá về bảo mật và xoay vòng khóa. API cấp cao `PasswordHasher` trong ví dụ không tự cung cấp một cơ chế pepper đầy đủ.
+Do not call a pepper a "secret salt," and do not store a pepper right next to the hash table. Some designs use a keyed HMAC under a vetted process to incorporate a secret, or use library features supporting a secret input; specific implementations must be evaluated for security and key rotation. The high-level `PasswordHasher` API in the examples does not automatically provide a full pepper mechanism.
 
-## 10. Sai lầm thường gặp
+## 10. Common Mistakes
 
-| Lỗi hoặc hiểu lầm | Hệ quả | Cách xử lý |
+| Mistake or misconception | Consequence | Fix |
 | --- | --- | --- |
-| Dùng cùng salt cho toàn bộ tài khoản Argon2id | Dễ nhận ra cùng mật khẩu và tận dụng phép thử giữa các bản ghi có cùng tham số. | Để thư viện sinh salt riêng ở từng lần `hash`. |
-| Sinh salt từ `username` hoặc `time()` | Giá trị dễ dự đoán, có thể bị trùng hoặc thay đổi. | Dùng CSPRNG; không dùng định danh làm nguồn salt. |
-| Hash lại mật khẩu đăng nhập rồi so hai chuỗi PHC | Salt mới làm hai chuỗi thường khác nhau dù mật khẩu đúng. | Dùng `verify(stored_hash, password)`. |
-| Cho rằng salt không được lưu trong database | Mất salt làm không thể xác minh hash một cách bình thường. | Lưu salt cùng hash theo PHC string hoặc record đầy đủ. |
-| Lưu salt mà bỏ `m,t,p` và phiên bản | Khó xác minh hash từ nhiều thế hệ tham số. | Giữ nguyên chuỗi PHC hoặc metadata có phiên bản. |
-| Tăng salt từ 16 lên 32 byte để “làm Argon2 mạnh gấp đôi” | Độ dài salt không tương đương work factor hay entropy của mật khẩu. | Ưu tiên salt đủ ngẫu nhiên, chọn cost theo benchmark và mô hình đe dọa. |
-| Dùng Argon2id với salt tốt nhưng mật khẩu `123456` | Mật khẩu vẫn có thể bị đoán ngay ở phép thử đầu tiên. | Kiểm tra mật khẩu yếu/đã lộ, hỗ trợ trình quản lý và MFA. |
-| Chuyển đổi hash cũ sang Argon2id bằng cách lấy hash cũ làm mật khẩu đầu vào | Thay đổi ngữ nghĩa xác minh; không tạo được hash của mật khẩu gốc. | Verify với thuật toán cũ rồi rehash mật khẩu thật khi đăng nhập thành công. |
-| Tin rằng tăng memory cost không ảnh hưởng hệ thống | Nhiều phép verify đồng thời có thể gây cạn RAM/CPU hoặc DoS. | Benchmark, giới hạn đồng thời, rate limit và giám sát tài nguyên. |
+| Using the same salt for all Argon2id accounts | Exposes matching passwords and enables sharing work across records with identical parameters. | Let the library generate a unique salt on every `hash` call. |
+| Deriving salt from `username` or `time()` | Predictable values that can collide or change. | Use a CSPRNG; never derive salts from identifiers. |
+| Rehashing the login password and comparing two PHC strings | A new salt makes strings differ even for valid passwords. | Use `verify(stored_hash, password)`. |
+| Believing salts must not be stored in the database | Losing the salt makes normal hash verification impossible. | Store the salt with the hash via a PHC string or full record. |
+| Storing salt without `m,t,p` and version | Hard to verify hashes across parameter generations. | Preserve the full PHC string or versioned metadata. |
+| Increasing salt from 16 to 32 bytes to "make Argon2 twice as strong" | Salt length does not equal work factor or password entropy. | Ensure sufficient randomness and choose cost via benchmarks and threat model. |
+| Using Argon2id and a good salt with password `123456` | The password can still be guessed on the very first attempt. | Block weak/leaked passwords, support password managers, and enforce MFA. |
+| Migrating legacy hashes to Argon2id by using the old hash as the input password | Changes verification semantics; fails to hash the original password. | Verify with the legacy algorithm, then rehash the real password on successful login. |
+| Assuming raising memory cost has no system impact | Many concurrent verifications can cause RAM/CPU exhaustion or DoS. | Benchmark, cap concurrency, rate limit, and monitor resources. |
 
-## 11. Bài tập tình huống
+## 11. Case-Study Exercises
 
-**Tình huống A — Hai hash khác nhau dù cùng mật khẩu.** Bạn gọi `PasswordHasher.hash("example-only")` hai lần và nhận được hai chuỗi PHC khác nhau.
+**Scenario A — Two different hashes for the same password.** You call `PasswordHasher.hash("example-only")` twice and get two different PHC strings.
 
-*Giải thích:* Thư viện sinh hai salt độc lập. Đây là hành vi mong đợi, không phải lỗi. Dùng `verify` cho từng hash để xác minh cùng mật khẩu.
+*Explanation:* The library generates two independent salts. This is expected behavior, not a bug. Use `verify` with each hash to verify the same password.
 
-**Tình huống B — Đăng nhập luôn thất bại sau refactor.** Code mới sinh salt ngẫu nhiên ở endpoint rồi gọi lại `hash` để so với chuỗi lưu.
+**Scenario B — Logins always fail after a refactor.** New code generates a random salt in the endpoint and calls `hash` again to compare against the stored string.
 
-*Giải thích:* Chạy Argon2 với salt mới sẽ tạo hash mới. Phải truyền chuỗi hash **đã lưu** vào `verify`, để thư viện lấy đúng salt và cost của bản ghi.
+*Explanation:* Running Argon2 with a new salt yields a new hash. You must pass the **stored** hash string into `verify`, so the library extracts the record's exact salt and cost.
 
-**Tình huống C — Muốn nâng `m` từ 32 MiB lên 64 MiB.** Nhiều tài khoản cũ còn có PHC string chứa `m=32768`.
+**Scenario C — Raising `m` from 32 MiB to 64 MiB.** Many old accounts still have PHC strings containing `m=32768`.
 
-*Giải thích:* Khi đăng nhập, verifier cần chấp nhận cấu hình cũ được cho phép, xác minh bằng salt cũ, sau đó tạo hash mới với `m=65536` và salt mới. Cần benchmark tác động RAM khi có nhiều yêu cầu và dùng cập nhật có điều kiện.
+*Explanation:* During login, the verifier must accept the allowed legacy configuration, verify using the old salt, and then create a new hash with `m=65536` and a new salt. Benchmark RAM impact under high concurrency and use conditional updates.
 
-**Tình huống D — Database xác thực bị lộ.** Từng bản ghi có salt riêng và Argon2id cost phù hợp; một số người dùng lại chọn mật khẩu rất phổ biến.
+**Scenario D — Authentication database leaked.** Every record has its own salt and appropriate Argon2id cost; some users chose very common passwords.
 
-*Giải thích:* Salt buộc đối thủ tính theo từng bản ghi, còn Argon2id làm phép thử đắt hơn. Nhưng mật khẩu dễ đoán vẫn có thể bị tìm thấy sớm. Tổ chức cần đánh giá phạm vi rò rỉ, quy trình thay mật khẩu, thu hồi phiên, thông báo và MFA theo rủi ro.
+*Explanation:* Salt forces the adversary to compute per record, and Argon2id makes each guess costlier. Yet guessable passwords can still be found early. The organization must assess breach scope, password reset procedures, session revocation, notifications, and risk-based MFA.
 
-### Checklist triển khai
+### Implementation Checklist
 
-- [ ] Dùng Argon2id từ thư viện password hashing được bảo trì, không tự ghép salt vào hàm hash thông thường.
-- [ ] Salt riêng được tạo bằng CSPRNG cho **từng lần tạo password hash**, thường dùng 16 byte.
-- [ ] Lưu nguyên chuỗi PHC hoặc đủ thuật toán/phiên bản/`m,t,p`/salt/hash.
-- [ ] Verify bằng hash cũ để dùng lại đúng salt đã lưu; không hash với salt mới rồi so chuỗi.
-- [ ] Khi đổi, khôi phục hoặc nâng cấp mật khẩu, tạo hash mới với **salt mới**.
-- [ ] Không nhầm độ dài salt, độ dài hash và memory cost; tham số chi phí phải được benchmark.
-- [ ] Cập nhật hash có điều kiện để tránh ghi đè thao tác đổi mật khẩu đồng thời.
-- [ ] Giới hạn KDF đồng thời, rate limit và kiểm soát lỗi đăng nhập; không log password/hash đầy đủ.
-- [ ] Duy trì khả năng verify hash cũ được phép trong giai đoạn chuyển đổi; chỉ cấp phiên sau khi đạt đầy đủ MFA/chính sách.
-- [ ] Có kế hoạch ứng phó nếu bản hash và salt bị lộ, vì salt công khai không ngăn offline guessing.
+- [ ] Use Argon2id from a maintained password hashing library; do not concatenate salts into a general-purpose hash yourself.
+- [ ] Generate a unique salt via a CSPRNG for **each password hash creation**, typically 16 bytes.
+- [ ] Store the full PHC string or complete algorithm/version/`m,t,p`/salt/hash metadata.
+- [ ] Verify using the old hash to reuse the exact stored salt; never hash with a new salt and compare strings.
+- [ ] On password change, recovery, or cost upgrade, create the new hash with a **new salt**.
+- [ ] Do not confuse salt length, hash length, and memory cost; cost parameters must be benchmarked.
+- [ ] Perform conditional hash updates to prevent overwriting concurrent password changes.
+- [ ] Cap concurrent KDFs, enforce rate limits, and handle login errors safely; never log passwords or full hashes.
+- [ ] Maintain verification support for allowed legacy hashes during migration; issue sessions only after MFA/policy checks pass.
+- [ ] Have a response plan if hashes and salts leak, because public salts do not prevent offline guessing.
 
-## 12. Ghi nhớ
+## 12. Key Takeaways
 
-Với **Argon2id**, salt là đầu vào **ngẫu nhiên, công khai và riêng cho từng bản hash**. Thư viện có thể tự tạo và mã hóa salt ngay trong chuỗi hash PHC. Khi tạo hash mới, cần salt mới; khi đăng nhập, phải dùng lại salt đã lưu thông qua API `verify`. Việc thay đổi cost hoặc thuật toán cần xác minh hash cũ trước rồi mới rehash mật khẩu gốc bằng salt mới.
+With **Argon2id**, salt is a **random, public input unique to each hash record**. Libraries can automatically generate and encode the salt directly inside the PHC hash string. When creating a new hash, a new salt is needed; on login, the stored salt must be reused via the `verify` API. Changing costs or algorithms requires verifying the old hash first and only then rehashing the original password with a fresh salt.
 
-Salt bảo vệ khỏi nhiều hình thức dùng chung phép thử giữa các tài khoản; **memory/time cost** tăng chi phí từng phép thử; mật khẩu dài, duy nhất, MFA và biện pháp bảo vệ luồng đăng nhập xử lý các rủi ro còn lại. Các lớp này cùng góp phần giảm thiểu thiệt hại khi cơ sở dữ liệu xác thực bị lộ.
+Salts defend against many forms of cross-account computation sharing; **memory/time costs** raise the expense of each attempt; and long, unique passwords, MFA, and login-flow protections address the remaining risks. Together, these layers reduce damage when an authentication database is exposed.
 
-### Tài liệu tham khảo
+### References
 
-- RFC 9106, [Argon2 Memory-Hard Function for Password Hashing and Proof-of-Work Applications](https://www.rfc-editor.org/rfc/rfc9106) — định nghĩa các đầu vào Argon2, yêu cầu salt và tham số `m,t,p`.
-- OWASP, [Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html) — khuyến nghị salt, Argon2id, pepper và nâng cấp hash.
-- [argon2-cffi documentation](https://argon2-cffi.readthedocs.io/) — API `PasswordHasher`, `verify` và `check_needs_rehash`.
-- NIST, [SP 800-63B: Digital Identity Guidelines](https://pages.nist.gov/800-63-4/sp800-63b.html) — các nguyên tắc lưu trữ và xác minh mật khẩu.
+- RFC 9106, [Argon2 Memory-Hard Function for Password Hashing and Proof-of-Work Applications](https://www.rfc-editor.org/rfc/rfc9106) — defines Argon2 inputs, salt requirements, and `m,t,p` parameters.
+- OWASP, [Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html) — recommendations on salts, Argon2id, pepper, and hash upgrading.
+- [argon2-cffi documentation](https://argon2-cffi.readthedocs.io/) — `PasswordHasher`, `verify`, and `check_needs_rehash` APIs.
+- NIST, [SP 800-63B: Digital Identity Guidelines](https://pages.nist.gov/800-63-4/sp800-63b.html) — principles for storing and verifying passwords.

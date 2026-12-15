@@ -1,146 +1,146 @@
 # Database console proxy
 
-## 1. Database console proxy là gì?
+## 1. What is a database console proxy?
 
-Database console proxy là một điểm trung gian cho truy cập tương tác tới database. Người dùng đi qua một console hoặc cổng truy cập, được xác thực và kiểm tra quyền, rồi hệ thống thiết lập kết nối tới database theo phạm vi đã được cấp.
+A database console proxy is an intermediary point for interactive access to a database. Users pass through a console or access gateway, are authenticated and authorized, and the system establishes a connection to the database within the granted scope.
 
-Console có thể là giao diện web hoặc một luồng cấp truy cập cho công cụ SQL trên máy người dùng. Proxy có thể hiểu giao thức database, kết thúc kết nối và tạo kết nối phía sau, hoặc chỉ chuyển tiếp dữ liệu. Kiến trúc thực tế quyết định hệ thống nhìn thấy và kiểm soát được gì.
+The console may be a web interface or an access-provisioning flow for SQL tools on the user's machine. The proxy may understand the database protocol, terminate the connection and open a backend connection, or merely forward data. Actual architecture determines what the system can see and control.
 
-Trong PAM, mục tiêu thường là:
+In PAM, typical objectives are:
 
-- Liên kết truy cập database với danh tính cá nhân.
-- Cấp quyền đúng mục đích và trong khoảng thời gian phù hợp.
-- Hạn chế phân phối credential quản trị cho người dùng.
-- Kiểm soát đích kết nối.
-- Ghi nhận hoạt động đủ để đối soát.
-- Thu hồi quyền và xử lý phiên khi công việc kết thúc.
+- Tie database access to individual identity.
+- Grant privileges for the right purpose and within an appropriate duration.
+- Limit distribution of administrative credentials to users.
+- Control connection targets.
+- Record sufficient activity for reconciliation.
+- Revoke privileges and handle sessions when work concludes.
 
-Các mục tiêu này là yêu cầu thiết kế, không phải tính năng mặc định của mọi proxy.
+These objectives are design requirements, not default features of every proxy.
 
-Một tunnel TCP chỉ nhìn thấy kết nối không tự trở thành bộ kiểm soát từng câu SQL. Một connection pooler cũng không tự có MFA, phê duyệt hay JIT chỉ vì nó nằm giữa client và database.
+A TCP tunnel that sees only connections does not automatically become a per-SQL-statement controller. Nor does a connection pooler automatically provide MFA, approvals, or JIT merely by sitting between client and database.
 
-Sau bài học, bạn có thể xác định ranh giới kiểm soát của một database console proxy, thiết kế ánh xạ danh tính và credential, và kiểm chứng cả sử dụng lẫn kết thúc đặc quyền.
+After this lesson, you can identify control boundaries of a database console proxy, design identity and credential mapping, and verify both usage and privilege termination.
 
-## 2. Phân biệt các kiểu trung gian
+## 2. Distinguish intermediary types
 
-| Kiểu thành phần | Năng lực điển hình | Cần kiểm chứng thêm khi dùng cho PAM |
+| Component type | Typical capability | Additional checks needed for PAM use |
 |---|---|---|
-| Bastion hoặc tunnel | Tạo đường mạng tới database | Danh tính database, phạm vi quyền, mức ghi nhận SQL |
-| Proxy giao thức database | Xử lý một phần giao thức kết nối | Những chế độ truy vấn, xác thực và mã hóa được hỗ trợ |
-| Console SQL trên web | Nhận thao tác người dùng rồi gọi database | Quyền backend, session, xuất dữ liệu và bảo vệ trình duyệt |
-| Connection pooler | Tái sử dụng kết nối phía database | Cách giữ hoặc tách ngữ cảnh của từng người |
-| Broker credential | Cấp credential cho client sử dụng | Đường truy cập trực tiếp và khả năng thu hồi phiên đã mở |
-| Cổng truy cập đặc quyền | Điều phối danh tính, phê duyệt và phiên | Mức tích hợp thực sự với database và các đường đi vòng |
+| Bastion or tunnel | Creates network path to database | Database identity, privilege scope, level of SQL capture |
+| Database protocol proxy | Processes part of connection protocol | Supported query, authentication, and encryption modes |
+| Web SQL console | Receives user actions and calls database | Backend privileges, sessions, data export, and browser protection |
+| Connection pooler | Reuses database-side connections | How each user's context is preserved or isolated |
+| Credential broker | Issues credentials for client use | Direct access paths and ability to revoke open sessions |
+| Privileged access gateway | Orchestrates identity, approval, and sessions | Actual database integration depth and bypass paths |
 
-Một sản phẩm có thể kết hợp nhiều kiểu. Điều quan trọng là mô tả đúng những chức năng đã cấu hình và kiểm thử.
+A product may combine multiple types. What matters is accurately describing the features configured and tested.
 
-### Ví dụ ranh giới quan sát
+### Example observation boundary
 
-Nếu TLS được thiết lập trực tiếp từ client tới database và proxy chỉ chuyển tiếp byte, proxy không có nội dung SQL rõ để phân tích. Nếu proxy kết thúc TLS, nó trở thành một điểm xử lý dữ liệu và credential nhạy cảm.
+If TLS is established directly from the client to the database and the proxy only forwards bytes, the proxy has no plaintext SQL content to inspect. If the proxy terminates TLS, it becomes a processing point for sensitive data and credentials.
 
-Hai lựa chọn tạo ra trách nhiệm khác nhau. Thiết kế cần xác định điểm nào xác minh danh tính, điểm nào thực thi quyền và điểm nào giữ bằng chứng.
+The two choices create different responsibilities. Design must specify which point verifies identity, which point enforces privileges, and which point retains evidence.
 
-## 3. Luồng truy cập đặc quyền
+## 3. Privileged access flow
 
-Một luồng minh họa gồm:
+An illustrative flow includes:
 
 ~~~mermaid
 sequenceDiagram
-    participant U as Người dùng
-    participant G as Cổng truy cập
-    participant P as Proxy phiên
-    participant V as Kho hoặc broker credential
+    participant U as User
+    participant G as Access gateway
+    participant P as Session proxy
+    participant V as Vault or credential broker
     participant D as Database
-    participant A as Hệ thống bằng chứng
+    participant A as Evidence system
 
-    U->>G: Yêu cầu truy cập gắn với tác vụ và đích
-    G->>G: Xác thực, kiểm tra quyền và phê duyệt
-    G->>P: Cho mở phiên có phạm vi và thời hạn
-    P->>V: Nhận credential hoặc danh tính backend
-    V-->>P: Bằng chứng truy cập được giới hạn
-    P->>D: Kết nối tới đích đã được duyệt
-    D-->>P: Kết quả xác thực và quyền database
-    P-->>U: Console hoặc kênh sử dụng được phép
-    P->>A: Sự kiện phiên và thao tác theo khả năng thực tế
-    G->>P: Hết hạn hoặc thu hồi
-    P->>D: Xử lý phiên backend theo chính sách
-    P->>A: Bằng chứng kết thúc và ngoại lệ
+    U->>G: Request access tied to task and target
+    G->>G: Authenticate, check authorization, and approve
+    G->>P: Permit opening scoped and time-bound session
+    P->>V: Obtain backend credential or identity
+    V-->>P: Scoped access proof
+    P->>D: Connect to approved target
+    D-->>P: Authentication result and database privileges
+    P-->>U: Permitted console or usage channel
+    P->>A: Session and operation events per actual capability
+    G->>P: Expiration or revocation
+    P->>D: Handle backend session per policy
+    P->>A: Termination evidence and exceptions
 ~~~
 
-Đây là kiến trúc khái niệm. Không yêu cầu mọi triển khai phải có từng thành phần độc lập.
+This is a conceptual architecture. It does not require every deployment to have each component separately.
 
-### Ba ranh giới quyền
+### Three privilege boundaries
 
-1. Quyền vào cổng và yêu cầu truy cập.
-2. Quyền dùng proxy để tới một database cụ thể.
-3. Quyền thực hiện thao tác bên trong database.
+1. Permission to enter the gateway and request access.
+2. Permission to use the proxy to reach a specific database.
+3. Permission to perform operations inside the database.
 
-Được phép mở console Orders không có nghĩa được đọc mọi schema hoặc tạo người dùng mới. Quyền ở database vẫn cần được thiết kế theo tác vụ.
+Being allowed to open the Orders console does not mean being permitted to read all schemas or create new users. Privileges inside the database still must be designed per task.
 
-## 4. Khai báo đích bằng định danh được quản lý
+## 4. Declaring targets via managed identifiers
 
-Một yêu cầu tốt nên chọn tài nguyên đã đăng ký, chẳng hạn orders-reporting-prod, thay vì cho người dùng nhập host, port và tài khoản backend tùy ý.
+A good request should select a registered resource, such as orders-reporting-prod, rather than letting users type arbitrary hosts, ports, and backend accounts.
 
-Hồ sơ tài nguyên có thể gồm:
+A resource record may contain:
 
-- Instance hoặc cụm database.
-- Môi trường và chủ sở hữu.
-- Engine và phiên bản liên quan.
-- Endpoint cùng cơ chế xác minh máy chủ.
-- Database hoặc catalog được phép.
-- Role hoặc danh tính có thể cấp.
-- Phạm vi dữ liệu.
-- Cấu hình ghi nhận và kế hoạch thu hồi.
-- Những đường truy cập trực tiếp còn được phép.
+- Database instance or cluster.
+- Environment and owner.
+- Relevant engine and version.
+- Endpoint along with server verification mechanism.
+- Permitted databases or catalogs.
+- Grantable roles or identities.
+- Data scope.
+- Logging configuration and revocation plan.
+- Direct access paths still permitted.
 
-Nếu cổng nhận địa chỉ tùy ý, nó có thể trở thành đường tới đích ngoài phạm vi hoặc làm credential bị đưa tới máy chủ không tin cậy. Cần kiểm tra đích từ phía hệ thống và bảo vệ cấu hình ánh xạ.
+If the gateway accepts arbitrary addresses, it can become a path to out-of-scope targets or cause credentials to be sent to untrusted hosts. Targets must be validated server-side and mapping configurations protected.
 
-### Phê duyệt gắn với đích và hành động
+### Binding approvals to target and action
 
-Yêu cầu:
+The request:
 
-> Cần xem dữ liệu đã che của Orders production để xác minh lỗi báo cáo, chỉ trong phạm vi tác vụ SUPPORT-EX-024.
+> Need to view masked Orders production data to verify a reporting bug, solely within task SUPPORT-EX-024.
 
-Có ích hơn yêu cầu:
+Is more useful than:
 
-> Cần mở SQL console.
+> Need to open SQL console.
 
-Phê duyệt cần liên kết chủ thể, tài nguyên, role, mục đích, thời hạn và điều kiện. Nếu đổi sang instance khác hoặc role mạnh hơn, không tái dùng dấu “đã duyệt” cho tập đầu vào mới mà không đánh giá lại.
+Approvals must bind subject, resource, role, purpose, duration, and conditions. If switching to another instance or a stronger role, do not reuse the "approved" mark for the new set of inputs without re-evaluating.
 
-## 5. Danh tính ở cổng và danh tính tại database
+## 5. Identity at the gateway and identity at the database
 
-### 5.1. Danh tính cá nhân ở phía trước
+### 5.1. Individual identity at the front
 
-Mỗi người nên xác thực bằng danh tính có thể quy trách nhiệm. Tài khoản console dùng chung khiến khó xác định ai đã mở và dùng phiên.
+Each person should authenticate with an attributable identity. Shared console accounts make it hard to determine who opened and used a session.
 
-Một phiên đặc quyền có thể cần:
+A privileged session may require:
 
-- Xác thực phù hợp rủi ro.
-- Xác thực lại khi bắt đầu tác vụ nhạy cảm.
-- Kiểm tra trạng thái nhân sự và nhóm.
-- Phê duyệt độc lập nếu cần.
-- Mã yêu cầu và lý do.
-- Thời gian hiệu lực.
-- Scope cụ thể.
+- Risk-appropriate authentication.
+- Re-authentication when starting sensitive tasks.
+- Personnel and group status checks.
+- Independent approval if required.
+- Request ID and justification.
+- Effective time window.
+- Specific scope.
 
-Chỉ có MFA không thay cho kiểm tra quyền database. Một người xác thực mạnh vẫn có thể không được phép sửa dữ liệu.
+MFA alone does not replace database privilege checks. Someone strongly authenticated may still not be allowed to modify data.
 
-### 5.2. Các mô hình danh tính backend
+### 5.2. Backend identity models
 
-| Mô hình | Ưu điểm có thể đạt | Trách nhiệm cần xử lý |
+| Model | Potential advantages | Responsibilities to address |
 |---|---|---|
-| Tài khoản database riêng cho từng người | Database có danh tính phân biệt trực tiếp | Cấp phát, quyền và thu hồi từng người |
-| Danh tính hoặc credential riêng cho từng phiên | Liên kết tốt với một lease truy cập | Tạo, kết thúc, đối soát và dọn hiện vật |
-| Danh tính trung gian rồi chuyển role có kiểm soát | Tách đăng nhập khỏi role tác vụ | Bảo vệ khả năng đổi role và ngữ cảnh phiên |
-| Tài khoản backend dùng chung | Tương thích một số hệ thống cũ | Bằng chứng ánh xạ ở proxy, phạm vi credential và nguy cơ quy trách nhiệm sai |
+| Dedicated database account per person | Database has directly distinguishable identities | Provisioning, privileges, and revocation per person |
+| Dedicated identity or credential per session | Correlates well with a single access lease | Creation, termination, reconciliation, and artifact cleanup |
+| Intermediate identity then controlled role switch | Separates login from task role | Protect role-switching capability and session context |
+| Shared backend account | Compatible with some legacy systems | Proxy mapping evidence, credential scope, and misattribution risk |
 
-Không mô hình nào tự giải quyết toàn bộ PAM. Lựa chọn phụ thuộc engine, proxy và khả năng vận hành.
+No single model solves all of PAM by itself. Selection depends on engine, proxy, and operational capability.
 
-Nếu database chỉ thấy cùng một backend account cho mọi người, cần một chuỗi bằng chứng đáng tin cậy ở proxy. Không mô tả database đã có danh tính cá nhân trực tiếp trong trường hợp đó.
+If the database sees only the same backend account for everyone, a trustworthy evidence chain at the proxy is required. Do not describe the database as having direct personal identities in that case.
 
-### 5.3. Ví dụ PostgreSQL: kiểm tra danh tính phiên
+### 5.3. PostgreSQL example: checking session identity
 
-Trong phiên thử nghiệm được phép:
+In an authorized test session:
 
 ~~~sql
 SELECT
@@ -150,150 +150,150 @@ SELECT
     pg_backend_pid();
 ~~~
 
-PostgreSQL phân biệt danh tính phiên và ngữ cảnh thực thi; các hàm trên hỗ trợ quan sát database cùng backend hiện tại. [PostgreSQL: Session Information Functions](https://www.postgresql.org/docs/current/functions-info.html).
+PostgreSQL distinguishes session identity and execution context; these functions assist observing the current database and backend. [PostgreSQL: Session Information Functions](https://www.postgresql.org/docs/current/functions-info.html).
 
-Nếu hệ thống dùng chuyển role, current_user có thể khác session_user. Quyền chuyển role phải được quản lý; SET ROLE là một thay đổi ngữ cảnh quyền có quy tắc riêng, không phải một nhãn audit tùy ý. [PostgreSQL: SET ROLE](https://www.postgresql.org/docs/current/sql-set-role.html).
+If the system uses role switching, current_user can differ from session_user. Role-switching privilege must be managed; SET ROLE is a privilege context change governed by rules, not an arbitrary audit label. [PostgreSQL: SET ROLE](https://www.postgresql.org/docs/current/sql-set-role.html).
 
-Kết quả truy vấn là một điểm quan sát. Nó chưa chứng minh người ở đầu console là ai nếu database account được chia sẻ.
+Query output is an observation point. It does not prove who is at the front of the console if the database account is shared.
 
-## 6. Credential backend và bảo vệ hai chặng kết nối
+## 6. Backend credentials and protecting both connection hops
 
-### 6.1. Proxy không nên phát credential quản trị dài hạn cho người dùng
+### 6.1. Proxy should not hand out long-lived administrative credentials to users
 
-Một mục tiêu thiết kế là để người dùng dùng phiên được kiểm soát mà không trực tiếp giữ bí mật backend rộng.
+A design goal is allowing users to use a controlled session without directly holding broad backend secrets.
 
-Có thể dùng:
+Options include:
 
-- Credential riêng theo người hoặc phiên.
-- Credential ngắn hạn do cơ chế được hỗ trợ cấp.
-- Certificate hoặc liên kết danh tính phù hợp nền tảng.
-- Credential lưu trong vault với quyền truy xuất hạn chế.
+- Dedicated credentials per person or session.
+- Short-lived credentials issued by a supported mechanism.
+- Platform-appropriate certificates or identity federation.
+- Vault-stored credentials with restricted retrieval permissions.
 
-Trong mỗi trường hợp cần xác định nguồn cấp, thời hạn, quyền, consumer và khả năng kết thúc hiệu lực.
+In each case, define issuance source, duration, privileges, consumers, and invalidation capability.
 
-Credential nằm trong vault vẫn có thể quá rộng. Nếu proxy lấy cùng một tài khoản quản trị cho mọi tác vụ, quyền backend chưa đạt least privilege chỉ nhờ việc người dùng không nhìn thấy mật khẩu.
+A credential inside a vault can still be too broad. If the proxy retrieves the same administrative account for every task, backend privileges do not achieve least privilege merely because the user does not see the password.
 
-### 6.2. Tách credential quản trị proxy khỏi credential kết nối tác vụ
+### 6.2. Separate proxy administrative credentials from task connection credentials
 
-Một thành phần tạo user tạm có thể cần quyền quản trị khác với phiên SQL của người dùng.
+A component that creates temporary users may need different administrative privileges than a user's SQL session.
 
-Không đưa cùng credential cấp phát mạnh vào mọi connection pool. Cần tách trách nhiệm, giới hạn scope và bảo vệ đường gọi thao tác quản trị.
+Do not place the same powerful provisioning credential into every connection pool. Separate responsibilities, restrict scope, and protect paths invoking administrative operations.
 
-Nếu kẻ điều khiển proxy có thể lấy mọi credential, proxy là một điểm đặc quyền cao. Cần quản lý người sửa cấu hình, mã, plugin, nguồn image, kho bí mật và điểm ghi bằng chứng của nó.
+If an actor controlling the proxy can extract all credentials, the proxy is a high-privilege point. Manage who can modify its configuration, code, plugins, image sources, secret store, and evidence destination.
 
-### 6.3. Bảo vệ cả client–proxy và proxy–database
+### 6.3. Protect both client–proxy and proxy–database
 
-Mã hóa một chặng không chứng minh chặng còn lại an toàn. Cần xác minh máy chủ đúng ở từng chặng theo cơ chế được dùng.
+Encrypting one hop does not prove the other hop is secure. Verify the right server at each hop using the mechanism in use.
 
-Với libpq, chế độ verify-full kiểm tra chuỗi tin cậy và tên máy chủ, trong khi chỉ có mã hóa không tương đương xác minh danh tính endpoint. [PostgreSQL: SSL Support](https://www.postgresql.org/docs/current/libpq-ssl.html).
+With libpq, verify-full mode checks the trust chain and hostname, whereas encryption alone does not equal endpoint identity verification. [PostgreSQL: SSL Support](https://www.postgresql.org/docs/current/libpq-ssl.html).
 
-Áp dụng vào kiến trúc:
+Applied to architecture:
 
-- Client phải tới đúng proxy được tin cậy.
-- Proxy phải kết nối đúng database đã đăng ký.
-- Trust và certificate cần có chủ sở hữu cùng vòng đời.
-- Không chấp nhận một lần kết nối sau khi tắt kiểm tra TLS làm bằng chứng cấu hình đã đúng.
+- Clients must reach the exact trusted proxy.
+- The proxy must connect to the exact registered database.
+- Trust stores and certificates need owners and lifecycles.
+- Do not accept a successful connection after disabling TLS verification as proof that configuration is correct.
 
-## 7. Quyền database vẫn là ranh giới quan trọng
+## 7. Database privileges remain an important boundary
 
-Một proxy có thể hỗ trợ chọn role, kiểm tra truy vấn hoặc điều phối phiên. Tuy nhiên, quyền trong engine cần bảo vệ dữ liệu ngay tại nơi thực thi.
+A proxy can help select roles, inspect queries, or orchestrate sessions. However, privileges inside the engine must protect data right at the point of execution.
 
-### Phân tách theo nhu cầu
+### Separation by need
 
-| Nhu cầu | Thiết kế quyền cần cân nhắc |
+| Need | Privilege design to consider |
 |---|---|
-| Xem lỗi báo cáo | Chỉ đọc tập dữ liệu hoặc view phù hợp |
-| Xác minh trạng thái vận hành | Đọc metadata cần thiết, không mặc định đọc mọi dữ liệu nghiệp vụ |
-| Sửa một lỗi dữ liệu | Tác vụ sửa cụ thể, có phê duyệt và bằng chứng kết quả |
-| Migration | Danh tính và cửa sổ tác vụ riêng |
-| Quản lý user hoặc role | Đặc quyền riêng, không gộp vào console hỗ trợ |
-| Kiểm toán | Đọc bằng chứng theo phạm vi, không sửa chính bằng chứng |
+| Investigate reporting bug | Read only appropriate dataset or view |
+| Verify operational status | Read needed metadata, do not read all business data by default |
+| Fix a data error | Specific repair task, with approval and outcome evidence |
+| Migration | Separate identity and task window |
+| Manage users or roles | Separate privilege, not bundled into support console |
+| Audit | Read evidence within scope, cannot alter evidence itself |
 
-Tên role “read-only” không mô tả đầy đủ rủi ro. Người đọc có thể tiếp cận dữ liệu nhạy cảm hoặc tải dữ liệu ra ngoài nếu scope quá rộng.
+The role name "read-only" does not fully describe risk. A reader can still access sensitive data or export data outward if scope is overly broad.
 
-Quyền sở hữu đối tượng, quyền qua role khác, hàm được cấp quyền và cơ chế chạy dưới danh tính mạnh cũng phải được xem xét trong engine cụ thể.
+Object ownership, privileges via other roles, granted functions, and mechanisms executing under strong identities must also be examined in the specific engine.
 
-### Kiểm soát theo nhãn SQL là chưa đủ
+### Control by SQL label is insufficient
 
-Một quy tắc cho phép mọi chuỗi bắt đầu bằng SELECT không mô tả đầy đủ ngữ nghĩa SQL, hàm, câu lệnh lồng hoặc tác động của đối tượng được gọi.
+A rule permitting any string starting with SELECT does not fully describe SQL semantics, functions, nested statements, or effects of invoked objects.
 
-Nếu proxy có bộ phân tích truy vấn, phải biết:
+If the proxy has a query parser, know:
 
-- Engine và dialect nào được hỗ trợ.
-- Các đường query nào được phân tích.
-- Tham số và prepared statement được xử lý ra sao.
-- Hành vi với nội dung không hiểu.
-- Có đường gọi nào đi ngoài bộ phân tích không.
-- Quyền tại database có giữ được giới hạn khi bộ lọc không đủ ngữ nghĩa không.
+- Which engines and dialects are supported.
+- Which query paths are parsed.
+- How parameters and prepared statements are handled.
+- Behavior on unrecognized content.
+- Whether any invocation path bypasses the parser.
+- Whether database privileges maintain boundaries when filters lack semantic depth.
 
-Một tác vụ JEA có thể được đóng gói thành thao tác được duyệt thay vì cho mở console SQL tự do. Cơ chế đóng gói vẫn cần kiểm soát tham số, đối tượng đích và quyền của mã thực thi.
+A JEA task can be packaged into an approved operation rather than offering an open SQL console. Packaging still requires controlling parameters, target objects, and execution code privileges.
 
-## 8. Proxy hiểu giao thức đến mức nào?
+## 8. How deeply does the proxy understand the protocol?
 
-PostgreSQL có nhiều luồng giao thức, gồm simple query, extended query và COPY. Hệ thống kiểm soát SQL cần xét đúng những đường được client sử dụng. [PostgreSQL: Frontend/Backend Message Flow](https://www.postgresql.org/docs/current/protocol-flow.html).
+PostgreSQL has multiple protocol flows, including simple query, extended query, and COPY. SQL control systems must examine the exact paths clients use. [PostgreSQL: Frontend/Backend Message Flow](https://www.postgresql.org/docs/current/protocol-flow.html).
 
-Từ đó cần một ma trận khả năng:
+From there, build a capability matrix:
 
-| Đường sử dụng | Cần xác nhận |
+| Usage path | Must confirm |
 |---|---|
-| SQL console web | Cổng thực thi và audit câu lệnh nào? |
-| Native client | Có cùng kiểm soát hay chỉ tạo tunnel? |
-| Prepared statement | Có liên kết được bước chuẩn bị, tham số và thực thi? |
-| Truy vấn nhiều statement | Chính sách áp dụng từng statement hay toàn request? |
-| Import hoặc export | Dữ liệu đi qua đâu, ai được phép và có bằng chứng nào? |
-| Metadata browser | Có truy cập schema ngoài nhu cầu qua tính năng khám phá không? |
-| Hủy truy vấn | Có điều khiển đúng request và đúng backend không? |
-| Tái kết nối | Có phải kiểm tra lại lease và danh tính không? |
+| Web SQL console | Which gateway executes and audits which statements? |
+| Native client | Same controls or merely creating a tunnel? |
+| Prepared statement | Can parse/prepare, parameters, and execution be linked? |
+| Multi-statement query | Does policy apply per statement or to whole request? |
+| Import or export | Where does data go, who is permitted, and what evidence exists? |
+| Metadata browser | Does discovery access schemas beyond need? |
+| Query cancellation | Controls the right request and right backend? |
+| Reconnect | Must lease and identity be re-verified? |
 
-Không đưa một tính năng chưa được kiểm thử vào cam kết kiểm soát chỉ vì giao diện có một lựa chọn tương tự.
+Do not include an untested feature in control commitments simply because the UI shows a similar option.
 
-Nếu chỉ kiểm soát cổng web nhưng cùng credential có thể dùng qua tunnel khác, cần ghi rõ giới hạn và xử lý đường còn lại.
+If only the web gateway is controlled while the same credential can be used through another tunnel, document that limitation and address remaining paths.
 
-## 9. Pooling và ngữ cảnh từng người dùng
+## 9. Pooling and per-user context
 
-Connection pooling có thể làm một phiên logic ở console không tương ứng một-một với connection tại database.
+Connection pooling can mean a logical session at the console does not correspond one-to-one with a connection at the database.
 
-Ví dụ cụ thể, PgBouncer phân biệt session pooling và transaction pooling; ở transaction pooling, connection phía server có thể được trả về pool khi transaction kết thúc, và các tính năng dựa trên trạng thái session có giới hạn tương thích. [PgBouncer: Features](https://www.pgbouncer.org/features.html).
+Specifically, PgBouncer distinguishes session pooling and transaction pooling; in transaction pooling, server-side connections can be returned to the pool when a transaction ends, and features relying on session state have compatibility limits. [PgBouncer: Features](https://www.pgbouncer.org/features.html).
 
-Không suy ra mọi proxy dùng cùng cách. Tuy nhiên, khi có pooling, thiết kế PAM cần trả lời:
+Do not assume every proxy works identically. However, whenever pooling exists, PAM design must answer:
 
-- Kết nối được tách theo database user hay dùng chung?
-- Một phiên logic có thể dùng nhiều backend không?
-- Một backend có thể phục vụ nhiều người nối tiếp không?
-- Role, cấu hình session và trạng thái transaction được xử lý thế nào?
-- Có thể hủy đúng tác vụ mà không tác động người dùng khác không?
-- Bằng chứng liên kết từng request với backend theo thời gian ra sao?
+- Are connections separated by database user or shared?
+- Can one logical session use multiple backends?
+- Can one backend serve multiple people sequentially?
+- How are roles, session settings, and transaction states handled?
+- Can a specific task be canceled without impacting other users?
+- How does evidence link each request to a backend over time?
 
-### Rủi ro từ trạng thái còn lại
+### Risk from leftover state
 
-Nếu hệ thống dùng cùng backend account rồi thay role hoặc tham số để biểu diễn người dùng, việc trả connection về pool phải bảo đảm trạng thái phù hợp trước khi cho người khác sử dụng.
+If the system uses the same backend account and changes roles or parameters to represent users, returning the connection to the pool must ensure appropriate state cleanup before another user uses it.
 
-Một bộ quy tắc reset không được kiểm chứng có thể tạo rò rỉ ngữ cảnh hoặc quyền. Nếu chế độ pooling không hỗ trợ mô hình session đang cần, nên đổi thiết kế thay vì giả định mọi lệnh SET sẽ được giữ đúng.
+An unverified reset rule set can cause context or privilege leakage. If a pooling mode does not support the needed session model, change the design rather than assuming all SET commands will persist properly.
 
-### Không dùng backend PID làm định danh duy nhất
+### Do not use backend PID as a unique identifier
 
-Một phiên console có thể được ánh xạ qua nhiều backend, và định danh tiến trình còn phụ thuộc instance cùng thời điểm.
+A console session can map across multiple backends, and process identifiers also depend on instance and timestamp.
 
-Cần mã phiên logic, instance database và dữ liệu liên kết theo thời gian. Khi cần kết thúc một backend, phải kiểm tra nó vẫn thuộc phiên cần xử lý, tránh điều khiển nhầm sau khi connection đã được tái sử dụng.
+You need logical session IDs, database instances, and time-series correlation data. When terminating a backend, verify it still belongs to the target session to avoid acting on the wrong user after connection reuse.
 
-## 10. JIT: quản lý quyền và phiên đang hoạt động
+## 10. JIT: managing privileges and active sessions
 
-Một lease truy cập nên gắn với người, mục đích, tài nguyên, role và thời hạn. Lease không chỉ là một bộ đếm trên giao diện.
+An access lease should bind to person, purpose, resource, role, and duration. A lease is not just a countdown timer in the UI.
 
-Cần phân biệt các mốc:
+Distinguish the milestones:
 
-1. Người dùng được phép yêu cầu truy cập.
-2. Yêu cầu đã được phê duyệt.
-3. Phiên được mở.
-4. Credential backend được cấp hoặc lấy từ kho.
-5. Connection database được thiết lập.
-6. Quyền tại database còn hiệu lực.
-7. Console đóng hoặc mất kết nối.
-8. Backend và khả năng tái kết nối đã được xử lý.
+1. User is permitted to request access.
+2. Request has been approved.
+3. Session is opened.
+4. Backend credential is issued or fetched from store.
+5. Database connection is established.
+6. Database privileges remain valid.
+7. Console closes or loses connection.
+8. Backend and reconnect capability are handled.
 
-Các mốc này có thể khác nhau. Thiết kế phải xác định việc gì xảy ra khi hết hạn trong lúc một transaction đang mở hoặc truy vấn dài đang chạy.
+These milestones can diverge. Design must specify what happens on expiration while an open transaction or long-running query is active.
 
-### Mô hình trạng thái minh họa
+### Illustrative state model
 
 ~~~text
 REQUESTED
@@ -304,246 +304,246 @@ REQUESTED
     -> CLOSED_VERIFIED
 ~~~
 
-Các trường hợp cần xử lý riêng:
+Cases requiring dedicated handling:
 
 ~~~text
 OPENING_FAILED
-    -> dọn credential hoặc connection tạo dở
+    -> clean up half-created credentials or connections
 
 REVOKING_INCOMPLETE
-    -> chặn cấp mới
-    -> tiếp tục đối soát backend
-    -> ghi ngoại lệ có chủ sở hữu
+    -> block new issuance
+    -> continue reconciling backends
+    -> record exception with owner
 ~~~
 
-Không đổi trạng thái thành CLOSED_VERIFIED chỉ vì tab trình duyệt đã biến mất.
+Do not transition state to CLOSED_VERIFIED merely because the browser tab disappeared.
 
-### Thời gian và điều kiện xác thực
+### Timing and authentication conditions
 
-Một người có phiên SSO dài có thể được cấp một lease database ngắn hơn. Hết lease database không nên tự mở lại bằng cookie SSO còn tồn tại nếu yêu cầu cần phê duyệt lại.
+Someone with a long SSO session may be granted a shorter database lease. Database lease expiration should not automatically reopen via the remaining SSO cookie if the request requires re-approval.
 
-Nếu người dùng được gia hạn, cần ghi nhận gia hạn có thẩm quyền với scope và thời hạn rõ ràng. Không để thao tác tự động retry âm thầm tạo một lease mới ngoài ý định.
+If a user is extended, record an authorized extension with explicit scope and duration. Do not allow automatic retries to silently create an unintended new lease.
 
-Đối với truy cập nền hoặc ứng dụng thường trực, nên dùng mô hình danh tính workload riêng thay vì giả một phiên console của con người.
+For background or always-on application access, use a dedicated workload identity model rather than simulating a human console session.
 
-## 11. Kết thúc phiên: đóng console chưa chắc đã đóng database
+## 11. Session termination: closing the console does not ensure closing the database
 
-Kế hoạch thu hồi phải xác định chính xác đối tượng cần xử lý:
+The revocation plan must pinpoint exact targets to handle:
 
-- Phiên đăng nhập ở cổng.
-- Lease truy cập database.
-- Connection client tới proxy.
-- Connection proxy tới database.
-- Credential hoặc quyền backend.
-- Truy vấn và transaction đang tồn tại.
-- Tác vụ bất đồng bộ hoặc credential được tạo trong phiên.
-- Đường truy cập trực tiếp khác.
+- Gateway login session.
+- Database access lease.
+- Client-to-proxy connection.
+- Proxy-to-database connection.
+- Backend credentials or privileges.
+- Existing queries and transactions.
+- Asynchronous tasks or credentials created during the session.
+- Other direct access paths.
 
-### Hủy truy vấn và kết thúc session là hai hành động khác nhau
+### Canceling a query and terminating a session are two different actions
 
-Trong PostgreSQL, pg_cancel_backend yêu cầu hủy truy vấn đang chạy, còn pg_terminate_backend xử lý session backend. Đây là các chức năng quản trị có kiểm tra quyền và tác động khác nhau. [PostgreSQL: Server Signaling Functions](https://www.postgresql.org/docs/current/functions-admin.html).
+In PostgreSQL, pg_cancel_backend requests canceling the running query, while pg_terminate_backend handles the backend session. These are administrative functions with different permission checks and impacts. [PostgreSQL: Server Signaling Functions](https://www.postgresql.org/docs/current/functions-admin.html).
 
-Vì vậy, một thiết kế “hết hạn thì cancel” chưa đủ để chứng minh người dùng không tiếp tục gửi truy vấn mới qua connection còn mở.
+Therefore, a "cancel on expiration" design is insufficient to prove the user cannot continue sending new queries over the still-open connection.
 
-Bài học không yêu cầu chạy lệnh kết thúc session trên hệ thống thật. Runbook vận hành phải chọn đúng backend và đánh giá tác động transaction trước khi thực hiện.
+This lesson does not ask you to run session-termination commands on a real system. Operational runbooks must select the right backend and assess transaction impact before executing.
 
-### Credential rotation không thay kiểm chứng phiên
+### Credential rotation does not replace session verification
 
-Thay credential để ngăn lần đăng nhập tiếp theo và xử lý connection đã xác thực là hai việc cần kiểm tra riêng.
+Changing credentials to block subsequent logins and handling already-authenticated connections are two things requiring separate verification.
 
-Khi proxy giữ pool, một frontend bị đóng có thể không đồng nghĩa backend được đóng. Backend có thể được tái sử dụng cho phiên khác nếu kiến trúc cho phép. Cần hiểu điều đó trước khi áp dụng chính sách “kill toàn bộ backend của user”.
+When the proxy holds a pool, a closed frontend may not mean the backend closed. The backend may be reused for another session if architecture allows. Understand that before applying a policy to "kill all backends of the user."
 
-Với backend account dùng chung, một thao tác thu hồi quá rộng có thể ảnh hưởng những người hoặc ứng dụng không thuộc sự cố.
+With a shared backend account, an overly broad revocation action can disrupt people or applications unrelated to the incident.
 
-### Transaction khi kết thúc phiên
+### Transactions at session termination
 
-Runbook cần quy định:
+Runbooks must specify:
 
-- Chặn nhận statement mới ở mốc nào.
-- Cho transaction hợp lệ kết thúc hay phải ngắt.
-- Hành động nào đã commit, hành động nào chưa.
-- Cách xử lý connection mất giữa lúc gửi hoặc nhận kết quả.
-- Cách phát hiện trạng thái chưa thể kết luận.
-- Điều kiện rollback hoặc xử lý bù.
+- At which point accepting new statements is blocked.
+- Whether valid transactions are allowed to finish or must be interrupted.
+- Which actions committed and which did not.
+- How connections dropped mid-send or mid-response are handled.
+- How inconclusive states are detected.
+- Conditions for rollback or compensation.
 
-Một thao tác đã commit không được hoàn tác chỉ vì console bị đóng sau đó. Khi client mất phản hồi đúng lúc commit, không được tự retry thao tác ghi nếu chưa đánh giá khả năng thực thi trùng.
+A committed operation is not undone just because the console closed afterward. When a client loses response right at commit time, do not automatically retry write operations without evaluating duplicate execution risk.
 
-## 12. Đối soát session tại database
+## 12. Reconciling sessions at the database
 
-Trong PostgreSQL, pg_stat_activity cung cấp dữ liệu về backend và trạng thái hoạt động, bao gồm thông tin kết nối, thời điểm và trạng thái transaction theo quyền quan sát. Nó không phải kho lịch sử audit đầy đủ. [PostgreSQL: Monitoring Database Activity](https://www.postgresql.org/docs/current/monitoring-stats.html).
+In PostgreSQL, pg_stat_activity provides data on backends and active state, including connection details, timestamps, and transaction state per observation permissions. It is not a complete audit history store. [PostgreSQL: Monitoring Database Activity](https://www.postgresql.org/docs/current/monitoring-stats.html).
 
-Một bộ điều khiển phiên có thể dùng nguồn quan sát phù hợp để trả lời:
+A session controller can use an appropriate observation source to answer:
 
-- Backend nào thuộc lease đang xử lý?
-- Backend bắt đầu khi nào và trên instance nào?
-- Nó đang chạy truy vấn hay chờ?
-- Có transaction đang mở không?
-- Backend còn tồn tại sau bước kết thúc không?
-- Connection đã được chuyển sang người khác qua pool chưa?
+- Which backends belong to the lease being handled?
+- When did the backend start and on which instance?
+- Is it running a query or idle?
+- Is there an open transaction?
+- Does the backend still exist after termination steps?
+- Has the connection moved to someone else via the pool?
 
-Chỉ thu thập thông tin cần thiết. Query text hoặc metadata vận hành có thể chứa dữ liệu nhạy cảm; quyền quan sát toàn hệ thống cũng là quyền cần kiểm soát.
+Collect only necessary information. Query text or operational metadata can contain sensitive data; system-wide observation privileges are also privileges requiring control.
 
-### Mã tương quan cần đáng tin cậy
+### Correlation IDs must be trustworthy
 
-Proxy có thể gắn mã tương quan vào metadata phiên hoặc sử dụng định danh riêng. Tuy nhiên, không tin một nhãn do client tự khai là bằng chứng người dùng.
+The proxy can attach correlation IDs to session metadata or use dedicated identifiers. However, do not trust a client-declared label as user evidence.
 
-Ví dụ, PostgreSQL cho phép ứng dụng đặt application_name và hỗ trợ ghi nó trong các đầu ra log phù hợp. Do đó, trường này hữu ích để liên kết nhưng không nên là căn cứ duy nhất chứng minh danh tính cá nhân. [PostgreSQL: Error Reporting and Logging](https://www.postgresql.org/docs/current/runtime-config-logging.html).
+For instance, PostgreSQL allows applications to set application_name and supports logging it in appropriate log outputs. Thus, this field helps correlation but should not be the sole basis proving individual identity. [PostgreSQL: Error Reporting and Logging](https://www.postgresql.org/docs/current/runtime-config-logging.html).
 
-Cần liên kết nhãn với một bản ghi phía hệ thống được bảo vệ: ai mở phiên, bằng quyết định quyền nào, backend nào được cấp và trong khoảng thời gian nào.
+Link labels with a protected server-side record: who opened the session, under which privilege decision, which backend was allocated, and during which interval.
 
-Nếu proxy không có khả năng tạo một liên kết đáng tin cậy tới database, phải ghi rõ giới hạn quy trách nhiệm thay vì coi một application_name có tên người là đủ.
+If the proxy cannot produce a reliable link to the database, document the attribution limitation rather than treating an application_name holding a person's name as sufficient.
 
-## 13. Audit: phân biệt thao tác gửi, thực thi và kết quả
+## 13. Audit: distinguish sent, executed, and outcome
 
-Một phiên có thể có nhiều lớp bằng chứng:
+A session can have multiple evidence layers:
 
-| Lớp | Có thể chứng minh | Không tự chứng minh |
+| Layer | Can prove | Does not by itself prove |
 |---|---|---|
-| Log đăng nhập cổng | Chủ thể đã xác thực vào cổng | Đã truy cập database nào |
-| Log mở phiên | Lease và đích được chọn | Quyền thực tế bên trong database |
-| Log request SQL | Statement hoặc thao tác được gửi qua điểm quan sát | Database đã thực thi và commit thành công |
-| Audit database | Hoạt động theo cơ chế audit của engine | Ai ở đầu console nếu backend account chia sẻ mà thiếu liên kết |
-| Ghi kết quả console | Nội dung người dùng nhận qua đường được ghi | Mọi dữ liệu đã đi qua các đường khác |
-| Log kết thúc | Các bước cleanup được yêu cầu | Mọi backend và credential tồn dư đã mất hiệu lực |
+| Gateway login log | Subject authenticated into gateway | Which database was accessed |
+| Session open log | Lease and chosen target | Effective privileges inside database |
+| SQL request log | Statements or operations sent through observation point | Database executed and committed successfully |
+| Database audit | Activity per engine audit mechanism | Who is at the console if backend account is shared without linkage |
+| Console output capture | Content user received via captured path | All data that went through other paths |
+| Termination log | Cleanup steps requested | All residual backends and credentials lost validity |
 
-Khả năng ghi nhận phụ thuộc sản phẩm, giao thức và cấu hình. Không quảng bá “ghi lại mọi hoạt động database” khi mới có lịch sử câu lệnh của một giao diện web.
+Capture capability depends on product, protocol, and configuration. Do not advertise "recording all database activity" when only command history of a web interface exists.
 
-### Thông tin nên liên kết
+### Information to link
 
-- Danh tính cá nhân đã xác minh.
-- Mã yêu cầu và phê duyệt.
-- Tài nguyên cùng môi trường.
-- Role được chọn và database principal thực tế.
-- Mã phiên logic.
-- Connection hoặc backend theo thời gian.
-- Thao tác, thời điểm và kết quả.
-- Trạng thái transaction nếu cần chứng minh tác động.
-- Cách kết thúc và các ngoại lệ.
+- Verified individual identity.
+- Request and approval IDs.
+- Resource and environment.
+- Selected role and actual database principal.
+- Logical session ID.
+- Connections or backends over time.
+- Operations, timestamps, and outcomes.
+- Transaction state when needed to prove impact.
+- Termination method and exceptions.
 
-Nếu kết quả chưa được xác nhận, trạng thái phải thể hiện điều đó. Một request đã được proxy chấp nhận không đồng nghĩa thay đổi đã được lưu vào database.
+If an outcome is unconfirmed, status must reflect that. A request accepted by the proxy does not mean changes were saved to the database.
 
-### Bảo vệ bằng chứng
+### Protecting evidence
 
-Người dùng phiên SQL không nên tùy ý sửa log của chính phiên đó. Quản trị proxy, quản trị database và người đọc audit có thể cần ranh giới trách nhiệm riêng.
+SQL session users should not be able to freely edit logs of that same session. Proxy administrators, database administrators, and audit readers may need separate responsibility boundaries.
 
-Bảo vệ cả:
+Protect all of:
 
-- Cấu hình bật hoặc tắt thu thập.
-- Đích xuất log.
-- Quyền xóa và sửa bản ghi.
-- Khóa bảo vệ dữ liệu audit.
-- Thời gian lưu giữ và quyền đọc.
-- Cách ghi nhận khi thu thập bị gián đoạn.
+- Collection enable/disable configuration.
+- Log export destinations.
+- Record deletion and modification permissions.
+- Audit data protection keys.
+- Retention periods and read permissions.
+- How collection interruptions are recorded.
 
-Việc dùng proxy có đặc quyền rộng không thay thế kiểm soát đối với người có quyền sửa chính proxy.
+Using a high-privilege proxy does not replace controls over who can modify the proxy itself.
 
-## 14. Truy vấn, kết quả và xuất dữ liệu đều có thể nhạy cảm
+## 14. Queries, results, and data exports can all be sensitive
 
-Console làm dữ liệu dễ tiếp cận hơn, nên quyền đọc và khả năng xuất phải được phân tích cùng nhau.
+Consoles make data easier to reach, so read privileges and export capabilities must be analyzed together.
 
-Một người chỉ được đọc vẫn có thể tải nhiều dữ liệu nếu scope cho phép. Chặn nút Export chưa chứng minh dữ liệu không thể được sao chép qua kết quả query hoặc native client.
+A read-only user can still download large amounts of data if scope permits. Blocking an Export button does not prove data cannot be copied via query results or native clients.
 
-### Những câu hỏi thiết kế
+### Design questions
 
-- Người dùng được xem những bảng, view và cột nào?
-- Có cần che hoặc tách dữ liệu nhạy cảm không?
-- Có giới hạn số hàng, dung lượng hay thời gian truy vấn không?
-- Các giới hạn này nằm ở giao diện, proxy hay engine?
-- Người dùng có đường thực thi khác để vượt giới hạn giao diện không?
-- File xuất được lưu ở đâu, ai đọc được và khi nào bị xóa?
-- Bộ nhớ cache của console có giữ kết quả sau khi lease hết hạn không?
-- Log SQL có chứa literal, tham số hoặc nội dung nghiệp vụ không?
-- Người đọc recording có được quyền xem dữ liệu tương đương người dùng gốc không?
+- Which tables, views, and columns can the user view?
+- Should sensitive data be masked or separated?
+- Are there row, size, or query duration limits?
+- Where do those limits reside: UI, proxy, or engine?
+- Does the user have another execution path bypassing UI limits?
+- Where are export files stored, who can read them, and when are they deleted?
+- Does console cache retain results after the lease expires?
+- Do SQL logs contain literals, parameters, or business content?
+- Are recording readers authorized to view data equivalent to the original user?
 
-Các câu hỏi là yêu cầu đánh giá, không khẳng định một sản phẩm đã có sẵn mọi kiểm soát.
+These questions are evaluation requirements, not assertions that a product already includes all controls.
 
-### Chọn mức ghi nhận theo nhu cầu
+### Choose capture depth by need
 
-Ghi nguyên vẹn kết quả có thể tạo thêm một kho dữ liệu nhạy cảm. Chỉ lưu hash cũng không tự đủ để chứng minh người dùng đã thấy nội dung gì.
+Capturing full results verbatim can create an additional sensitive data store. Storing only hashes is also insufficient to prove what content a user saw.
 
-Cần xác định mục tiêu: truy vết thao tác, xác nhận thay đổi hay điều tra xuất dữ liệu. Từ đó chọn metadata, SQL, tham số hoặc kết quả phù hợp và bảo vệ tương ứng.
+Define the objective: operation tracing, change confirmation, or exfiltration investigation. From there, choose appropriate metadata, SQL, parameters, or results and protect them accordingly.
 
-Không lưu mật khẩu, token hay credential backend trong URL, query log hoặc thông báo lỗi. Những chuỗi SQL chứa dữ liệu nhạy cảm cũng cần chính sách xử lý, không chỉ những trường có tên “password”.
+Do not store passwords, tokens, or backend credentials in URLs, query logs, or error messages. SQL strings containing sensitive data also need handling policies, not just fields named "password."
 
-## 15. Ngăn đường truy cập đi vòng
+## 15. Preventing bypass paths
 
-Một console được kiểm soát chỉ bảo vệ luồng đi qua nó. Cần đối soát các đường khác tới cùng database:
+A controlled console protects only flows passing through it. Reconcile other paths to the same database:
 
-- Endpoint trực tiếp.
-- VPN, bastion và tunnel khác.
-- Máy của quản trị viên.
-- Runner và job automation.
-- Credential trong cấu hình ứng dụng.
-- Công cụ sao lưu hoặc migration.
-- Replica và bản sao dữ liệu.
-- Giao diện quản trị của nền tảng hoặc dịch vụ cloud.
+- Direct endpoints.
+- VPNs, bastions, and other tunnels.
+- Administrator workstations.
+- Runners and automation jobs.
+- Credentials in application configuration.
+- Backup or migration tools.
+- Replicas and data copies.
+- Platform or cloud service administrative interfaces.
 
-Không phải mọi đường đều phải bị loại bỏ. Nhưng mỗi đường cần chủ sở hữu, mục đích, danh tính và kiểm soát tương ứng.
+Not every path must be eliminated. However, every path needs an owner, purpose, identity, and corresponding controls.
 
-### Kết hợp mạng và xác thực database
+### Combine network and database authentication
 
-Nếu yêu cầu là chỉ cho console tương tác qua proxy, cần giới hạn đường mạng và cơ chế chấp nhận credential phù hợp. Chỉ giấu mật khẩu trên giao diện không đủ nếu cùng credential đã được phân phối ở nơi khác.
+If the requirement is interactive console access only through the proxy, restrict network paths and appropriate credential acceptance mechanisms. Hiding passwords in the UI is insufficient if the same credential is distributed elsewhere.
 
-Phải bảo vệ cấu hình allowlist, endpoint và danh tính proxy. Nếu người dùng tùy ý thay đích hoặc lấy được backend credential, họ có thể không còn bị giới hạn bởi lease phía trước.
+Protect allowlist configuration, endpoints, and proxy identity. If users can freely change targets or obtain backend credentials, they may no longer be bound by front-end leases.
 
-### Break-glass cần một đường rõ ràng
+### Break-glass needs a clear path
 
-Khi proxy không hoạt động, có thể cần truy cập khẩn cấp. Đường này cần:
+When the proxy is unavailable, emergency access may be needed. This path needs:
 
-- Điều kiện và thẩm quyền sử dụng.
-- Danh tính có thể quy trách nhiệm.
-- Scope cùng thời hạn.
-- Bằng chứng riêng.
-- Đối soát thao tác và credential sau sự kiện.
+- Conditions and authority for use.
+- Attributable identity.
+- Scope and duration.
+- Separate evidence.
+- Post-event reconciliation of operations and credentials.
 
-Không để một tài khoản quản trị dùng chung trở thành luồng hàng ngày vì cổng chuẩn bất tiện.
+Do not let a shared administrative account become the daily workflow because the standard gateway is inconvenient.
 
-## 16. Độ sẵn sàng và lỗi từng phần
+## 16. Availability and partial failures
 
-Proxy trở thành một phụ thuộc của truy cập database. Thiết kế cần biết điều gì xảy ra khi một thành phần lỗi.
+The proxy becomes a dependency for database access. Design must know what happens when a component fails.
 
-| Thành phần lỗi | Quyết định cần có |
+| Failing component | Decision needed |
 |---|---|
-| Nguồn danh tính | Có được mở phiên mới khi không xác minh được chủ thể không? |
-| Dịch vụ phê duyệt | Yêu cầu nào có thể tiếp tục theo quyết định còn hợp lệ? |
-| Vault hoặc broker | Có cơ chế lấy credential hợp lệ khác đã được duyệt không? |
-| Bộ ghi bằng chứng | Có buffer được bảo vệ, giới hạn và tín hiệu xử lý không? |
-| Proxy worker | Ai theo dõi và xử lý backend mà worker đã mở? |
-| Database failover | Phiên mới có đi đúng đích và chịu lại điều kiện quyền không? |
-| Nguồn thời gian | Thời hạn lease được đánh giá thế nào? |
-| Mạng client | Có backend hoặc transaction tồn dư cần đối soát không? |
+| Identity source | Can new sessions open when the subject cannot be verified? |
+| Approval service | Which requests can continue under still-valid decisions? |
+| Vault or broker | Is there another approved mechanism to fetch valid credentials? |
+| Evidence writer | Is there a protected, bounded buffer and alerting signal? |
+| Proxy worker | Who tracks and handles backends opened by that worker? |
+| Database failover | Do new sessions reach the right target and re-undergo privilege checks? |
+| Time source | How are lease durations evaluated? |
+| Client network | Are there residual backends or transactions to reconcile? |
 
-Không nên mặc định bỏ qua kiểm tra bắt buộc để mọi yêu cầu tiếp tục. Nếu tổ chức có ngoại lệ về tính sẵn sàng, cần phạm vi và thẩm quyền đã xác định.
+Mandatory checks should not be bypassed by default to keep every request moving. If the organization permits availability exceptions, scope and authority must be defined.
 
-### Cleanup cần có chủ sở hữu bền vững
+### Cleanup needs durable ownership
 
-Nếu chỉ lưu trạng thái phiên trong bộ nhớ của một proxy worker, worker chết có thể làm mất thông tin cleanup.
+If session state is held only in the memory of one proxy worker, worker crashes can lose cleanup information.
 
-Một thiết kế có thể cần kho trạng thái lease, định danh worker, bộ đối soát và thao tác kết thúc có khả năng lặp an toàn.
+A design may need a lease state store, worker identifiers, reconcilers, and idempotent termination operations.
 
-Khi xử lý lặp, phải bảo đảm connection đích vẫn thuộc lease cũ. Không gửi thao tác kết thúc dựa trên một PID cũ mà không kiểm tra ngữ cảnh hiện tại.
+When retrying, ensure the target connection still belongs to the old lease. Do not send termination operations based on an old PID without checking current context.
 
-### Hành vi failover phải được kiểm thử
+### Failover behavior must be tested
 
-Người dùng không nên tự đổi sang một database hoặc role rộng hơn khi reconnect. Đích thay thế phải thuộc cùng hợp đồng truy cập hoặc được đánh giá lại.
+Users should not automatically switch to a broader database or role when reconnecting. Failover targets must belong to the same access contract or undergo re-evaluation.
 
-Đồng thời, một phiên web còn tồn tại không nên được hiểu là mọi connection mới phía sau đều được phép mở vô thời hạn.
+At the same time, an existing web session must not be treated as permission to open new backend connections indefinitely.
 
-## 17. Hồ sơ truy cập minh họa
+## 17. Illustrative access record
 
-Mẫu sau là hồ sơ điều phối, không phải cấu hình của một sản phẩm proxy cụ thể:
+The following sample is an orchestration record, not configuration of a specific proxy product:
 
 ~~~yaml
 database_console_access:
   request_reference: SUPPORT-EX-024
-  user_reference: "<danh tính cá nhân đã xác minh>"
+  user_reference: "<verified personal identity>"
   accountable_owner: team-orders
 
   target:
     resource_reference: orders-reporting-training
     database: orders
     environment: training
-    endpoint_reference: "<đích đã đăng ký>"
+    endpoint_reference: "<registered target>"
 
   authorization:
     task: inspect-masked-order-report
@@ -553,16 +553,16 @@ database_console_access:
 
   session:
     logical_session_reference: DBSESSION-EX-024
-    starts_at: "<thời điểm có múi giờ>"
-    ends_at: "<thời điểm có múi giờ>"
+    starts_at: "<timestamp with time zone>"
+    ends_at: "<timestamp with time zone>"
     reconnect_requires_active_lease: true
-    backend_identity_mode: "<cơ chế thực tế>"
-    pooling_mode_reference: "<cấu hình thực tế>"
+    backend_identity_mode: "<actual mechanism>"
+    pooling_mode_reference: "<actual configuration>"
 
   data_access:
-    object_scope_reference: "<tập đối tượng được duyệt>"
-    export_policy_reference: "<quy tắc xuất được thực thi>"
-    result_retention_reference: "<vòng đời kết quả>"
+    object_scope_reference: "<approved object set>"
+    export_policy_reference: "<enforced export rules>"
+    result_retention_reference: "<result lifecycle>"
 
   evidence:
     proxy_event_reference: EVID-PROXY-EX-024
@@ -576,168 +576,168 @@ database_console_access:
     residual_access_review_required: true
 ~~~
 
-Một trường trong hồ sơ không tự tạo kiểm soát. Ví dụ, reconnect_requires_active_lease cần được thực thi trên các đường mở connection, còn backend_verification_required cần một nguồn quan sát đủ quyền và đúng phạm vi.
+A field in the record does not by itself create enforcement. For example, reconnect_requires_active_lease must be enforced on connection-opening paths, while backend_verification_required needs an observation source with sufficient privileges and proper scope.
 
-## 18. Tình huống thực tế: console đóng nhưng truy vấn vẫn tồn tại
+## 18. Real-world scenario: console closes yet query persists
 
-### Bối cảnh
+### Context
 
-Mai được phép xem dữ liệu Orders đã che trong một khoảng truy cập ngắn. Console dùng proxy có pooling. Khi hết thời hạn, giao diện đăng xuất Mai.
+Mai is permitted to view masked Orders data for a short access window. The console uses a proxy with pooling. Upon expiration, the UI logs Mai out.
 
-Đội vận hành vẫn thấy một backend liên quan đang hoạt động. Log database ghi cùng tài khoản dùng chung cho nhiều người, nên chưa rõ backend đó còn thuộc Mai hay đã được pool tái sử dụng.
+Operations still sees a related backend active. Database logs record the same shared account used by multiple people, so it is unclear whether that backend still belongs to Mai or has already been reused by the pool.
 
-### Những điều chưa thể kết luận
+### What cannot yet be concluded
 
-- Tab đóng không chứng minh backend đã kết thúc.
-- Cùng database username không chứng minh cùng người.
-- PID từng được liên kết không chứng minh nó vẫn thuộc cùng lease.
-- Một câu SQL trong log chưa xác nhận transaction đã commit.
-- Lease hết hạn không chứng minh credential backend không còn dùng qua đường khác.
+- Tab closing does not prove the backend ended.
+- Same database username does not prove same person.
+- A previously linked PID does not prove it still belongs to the same lease.
+- An SQL statement in logs does not confirm the transaction committed.
+- Lease expiration does not prove the backend credential cannot still be used via another path.
 
-### Cách điều tra
+### How to investigate
 
-Đội đối chiếu mã phiên logic, instance, thời gian backend, ánh xạ pool và bản ghi request. Họ xác định connection hiện còn thuộc tác vụ nào trước khi xử lý.
+The team reconciles logical session IDs, instance, backend timestamps, pool mappings, and request records. They identify which task the connection currently belongs to before acting.
 
-Nếu nguồn ánh xạ không đủ, hồ sơ phải ghi nhận giới hạn quy trách nhiệm. Không kết thúc hàng loạt backend của tài khoản dùng chung chỉ để đạt một trạng thái giao diện.
+If mapping sources are insufficient, the record must note the attribution limitation. Do not terminate all backends of a shared account merely to achieve a clean UI state.
 
-### Cải thiện thiết kế
+### Design improvements
 
-- Ràng buộc lease với từng lần mở hoặc tái sử dụng connection.
-- Tách danh tính hoặc connection theo ranh giới phù hợp.
-- Ghi mapping theo transaction hoặc request nếu chế độ pooling yêu cầu.
-- Xác định hành vi khi hết hạn trong lúc transaction đang mở.
-- Có bộ đối soát backend sau khi frontend đóng.
-- Ghi trạng thái cleanup chưa hoàn tất và người chịu trách nhiệm.
-- Kiểm thử để không tác động phiên khác.
+- Bind leases to each connection open or reuse.
+- Separate identities or connections along appropriate boundaries.
+- Log mappings per transaction or request if the pooling mode requires it.
+- Define behavior on expiration while a transaction is open.
+- Provide a backend reconciler after frontend closure.
+- Record incomplete cleanup status and accountable owner.
+- Test so other sessions are unaffected.
 
-Kết quả mong muốn là kết luận có bằng chứng về cả quyền và trạng thái tại database, không chỉ một màn hình thông báo “session expired”.
+The desired result is a conclusion backed by evidence of both privileges and database state, not just a "session expired" screen notice.
 
-## 19. Ma trận kiểm thử trước khi đưa vào sử dụng
+## 19. Pre-production test matrix
 
-| Ca kiểm thử | Kết quả mong đợi |
+| Test case | Expected result |
 |---|---|
-| Người không có quyền yêu cầu mở Orders | Bị từ chối |
-| Người có quyền nhưng chưa có phê duyệt bắt buộc | Chưa mở phiên đặc quyền |
-| Đúng người, tài nguyên và role | Mở được phiên trong scope |
-| Đổi tài nguyên sau phê duyệt | Đánh giá lại hoặc từ chối theo chính sách |
-| Đọc view được duyệt | Thành công |
-| Đọc đối tượng ngoài scope | Bị từ chối tại lớp thực thi phù hợp |
-| Chuyển sang role quản trị ngoài nhu cầu | Bị từ chối |
-| Dùng native client | Chịu đúng hợp đồng và ghi nhận đã tuyên bố |
-| Prepared statement hoặc export | Được xử lý đúng khả năng đã kiểm chứng |
-| Đường trực tiếp ngoài proxy | Không vượt chính sách truy cập tương tác |
-| Credential backend được thay | Phiên mới dùng đúng credential; phiên cũ được xử lý riêng |
-| Lease hết hạn khi idle | Không nhận thêm tác vụ ngoài hạn; backend được xử lý đúng |
-| Lease hết hạn khi transaction mở | Thực hiện theo chính sách đã đánh giá |
-| Proxy worker dừng | Không để mất ownership cleanup |
-| Pool tái sử dụng backend | Không rò ngữ cảnh hoặc kết thúc nhầm người |
-| Nguồn audit bị gián đoạn | Có hành vi và cảnh báo theo chính sách |
-| Kết thúc phiên | Có bằng chứng cả frontend, quyền và backend trong scope |
-| Mất phản hồi sau thao tác ghi | Không tự suy là thất bại rồi retry thiếu kiểm soát |
+| Unauthorized user requests opening Orders | Denied |
+| Authorized user without required approval | Privileged session does not open |
+| Right person, resource, and role | Session opens within scope |
+| Change resource after approval | Re-evaluated or denied per policy |
+| Read approved view | Succeeds |
+| Read out-of-scope object | Denied at appropriate enforcement layer |
+| Switch to administrative role beyond need | Denied |
+| Use native client | Subject to declared contract and capture |
+| Prepared statement or export | Handled per verified capabilities |
+| Direct path outside proxy | Does not bypass interactive access policy |
+| Backend credential rotated | New sessions use right credential; old sessions handled separately |
+| Lease expires while idle | Accepts no new tasks past limit; backend handled properly |
+| Lease expires while transaction open | Executes per evaluated policy |
+| Proxy worker stops | Does not lose cleanup ownership |
+| Pool reuses backend | No context leakage or killing wrong user |
+| Audit source interrupted | Follows behavior and alerts per policy |
+| Terminate session | Evidence covers frontend, privileges, and scoped backends |
+| Lost response after write operation | Does not assume failure and retry without control |
 
-Thử trong môi trường và scope được phép. Các ca kiểm thử quyền nên chọn dữ liệu tổng hợp và thao tác ít tác động. Không cần truy cập dữ liệu production thật để chứng minh một giới hạn đã được cấu hình.
+Test in authorized environments and scopes. Privilege tests should use synthetic data and low-impact operations. Real production data need not be accessed to prove a restriction is configured.
 
-## 20. Những lỗi thường gặp
+## 20. Common mistakes
 
-### Đồng nhất tunnel với kiểm soát SQL
+### Equating a tunnel with SQL control
 
-Tunnel có thể quản lý đường kết nối nhưng chưa có khả năng hiểu từng thao tác database.
+A tunnel can manage connection paths yet lack the ability to understand individual database operations.
 
-### Dùng backend account quản trị cho mọi người
+### Using an administrative backend account for everyone
 
-Ẩn mật khẩu không làm giảm scope của tài khoản. Cần quyền tác vụ và bằng chứng ánh xạ phù hợp.
+Hiding passwords does not shrink account scope. Task-based privileges and proper mapping evidence are required.
 
-### Chỉ giới hạn ở giao diện
+### Restricting only in the UI
 
-API, native client hoặc đường truy cập khác có thể không chịu cùng điều kiện.
+APIs, native clients, or other access paths may not undergo the same conditions.
 
-### Tin application_name là danh tính cá nhân
+### Trusting application_name as individual identity
 
-Một nhãn tương quan cần đi cùng nguồn xác minh và mapping được bảo vệ.
+A correlation label must accompany verification sources and protected mappings.
 
-### Ghi mọi kết quả để “đủ audit”
+### Capturing all results to "ensure enough audit"
 
-Recording có thể tạo kho dữ liệu nhạy cảm mới. Cần mục tiêu, phạm vi và vòng đời rõ ràng.
+Recording can create a new sensitive data store. Clear goals, scope, and lifecycle are needed.
 
-### Chặn nút Export rồi coi đã chặn lấy dữ liệu
+### Blocking the Export button and thinking data extraction is blocked
 
-Kết quả query và các client khác cũng là đường đưa dữ liệu ra ngoài.
+Query results and other clients are also paths to move data outward.
 
-### Thay password rồi báo đã kết thúc mọi phiên
+### Changing password and reporting all sessions ended
 
-Phải kiểm tra connection đã xác thực và quyền tại các đường khác theo engine thực tế.
+Check already-authenticated connections and privileges on other paths according to the actual engine.
 
-### Hết hạn thì chỉ cancel truy vấn
+### Only canceling queries on expiration
 
-Cancel không đồng nghĩa kết thúc mọi khả năng gửi truy vấn tiếp theo.
+Cancel does not mean ending the ability to send subsequent queries.
 
-### Kill backend theo thông tin cũ
+### Killing backends using stale info
 
-Trong kiến trúc pooling, có thể tác động phiên không thuộc đối tượng cần thu hồi.
+In pooling architectures, this can impact sessions not targeted for revocation.
 
-### Bỏ qua trạng thái transaction
+### Ignoring transaction state
 
-Mất kết nối, hủy truy vấn và rollback hoặc commit là các kết quả khác nhau cần đối soát.
+Connection loss, query cancellation, and rollback or commit are distinct outcomes requiring reconciliation.
 
-## 21. Bài thực hành
+## 21. Practice exercise
 
-Thiết kế một console cho đội hỗ trợ xem dữ liệu báo cáo Orders đã che trong môi trường thử nghiệm.
+Design a console for a support team to view masked Orders reporting data in a test environment.
 
-Yêu cầu:
+Requirements:
 
-- Danh tính cá nhân ở phía trước.
-- Phê duyệt gắn với tài nguyên, role và thời hạn.
-- Người dùng không nhận credential backend quản trị.
-- Chỉ được đọc tập đối tượng đã duyệt.
-- Có thể giải thích ai làm gì qua chuỗi proxy–database.
-- Hết hạn phải có kế hoạch xử lý connection và transaction.
-- Có kiểm thử đường đi vòng và lỗi worker.
+- Individual identity at the front.
+- Approval tied to resource, role, and duration.
+- Users do not receive administrative backend credentials.
+- Only approved objects may be read.
+- Able to explain who did what across the proxy–database chain.
+- Expiration must have a plan for handling connections and transactions.
+- Bypass paths and worker failures are tested.
 
-Sản phẩm cần tạo:
+Deliverables to produce:
 
-1. Sơ đồ các điểm xác thực, phân quyền và ghi nhận.
-2. Bản mô tả danh tính frontend và backend.
-3. Hồ sơ tài nguyên cùng cơ chế xác minh endpoint.
-4. Ma trận role và scope dữ liệu.
-5. Chính sách lease, reconnect và kết thúc.
-6. Bản phân tích pooling, correlation và reset ngữ cảnh.
-7. Ma trận kiểm thử ca thành công, từ chối và thu hồi.
-8. Mẫu audit không chứa credential.
-9. Kế hoạch bảo vệ kết quả và file xuất.
-10. Phương án break-glass cùng điều kiện đối soát sau sử dụng.
+1. Diagram of authentication, authorization, and capture points.
+2. Description of frontend and backend identities.
+3. Resource profile with endpoint verification mechanism.
+4. Role and data scope matrix.
+5. Lease, reconnect, and termination policy.
+6. Pooling, correlation, and context-reset analysis.
+7. Test matrix for success, denial, and revocation cases.
+8. Audit template without credentials.
+9. Plan to protect query results and export files.
+10. Break-glass plan with post-use reconciliation conditions.
 
-Phương án đạt cần chỉ ra nơi thực thi từng yêu cầu. Nếu proxy chỉ ghi metadata kết nối, hãy mô tả đúng giới hạn đó và bổ sung bằng chứng tại database khi cần.
+A passing design identifies where each requirement is enforced. If the proxy logs only connection metadata, accurately describe that limitation and supplement with database-side evidence where needed.
 
-## 22. Câu hỏi tự kiểm tra
+## 22. Self-check questions
 
-**Một console có MFA đã đủ để người dùng chỉ đọc dữ liệu cần thiết chưa?**
+**Is a console with MFA sufficient to ensure users only read necessary data?**
 
-Chưa. Còn cần quyền database, scope dữ liệu và kiểm soát các đường sử dụng thực tế.
+No. Database privileges, data scope, and controls over actual usage paths are also needed.
 
-**Vì sao cần phân biệt danh tính frontend và backend?**
+**Why separate frontend and backend identities?**
 
-Vì database có thể chỉ thấy tài khoản trung gian; muốn quy trách nhiệm phải có ánh xạ đáng tin cậy tới người dùng.
+Because the database may see only an intermediate account; accountability requires trustworthy mapping back to the human user.
 
-**Connection pooler có tự là một cổng PAM không?**
+**Is a connection pooler automatically a PAM gateway?**
 
-Không. Phải có các cơ chế danh tính, quyết định quyền, vòng đời và bằng chứng phù hợp.
+No. Appropriate identity, authorization decision, lifecycle, and evidence mechanisms must exist.
 
-**Nếu proxy không kết thúc TLS, nó có tự phân tích SQL rõ được không?**
+**If a proxy does not terminate TLS, can it automatically inspect plaintext SQL?**
 
-Không thể mặc định. Khả năng quan sát phụ thuộc điểm kết thúc mã hóa và kiến trúc thực tế.
+Not by default. Observation capability depends on encryption termination points and actual architecture.
 
-**Đóng tab console chứng minh điều gì?**
+**What does closing a console tab prove?**
 
-Nó có thể chỉ chứng minh frontend đã đóng. Cần đối soát lease, backend và credential riêng.
+It may prove only that the frontend closed. Leases, backends, and credentials must be reconciled separately.
 
-**Một request SQL được proxy ghi nhận có chứng minh dữ liệu đã thay đổi không?**
+**Does an SQL request logged by the proxy prove data changed?**
 
-Chưa. Cần kết quả thực thi và trạng thái transaction hoặc bằng chứng phù hợp mục tiêu.
+Not yet. Execution result and transaction state or goal-appropriate evidence are needed.
 
-**Vì sao không nên dùng PID làm khóa đối soát duy nhất?**
+**Why should PID not be used as the sole reconciliation key?**
 
-Vì cần xét instance, thời gian và khả năng backend được pool tái sử dụng.
+Because instance, timestamp, and connection reuse by pools must be considered.
 
-**Điều gì quyết định một phiên đã kết thúc đầy đủ?**
+**What determines that a session has fully terminated?**
 
-Những tiêu chí về frontend, quyền, credential, backend và truy cập tồn dư đều được kiểm chứng trong phạm vi hợp đồng đã xác định.
+Criteria covering frontend, privileges, credentials, backends, and residual access are all verified within the defined contract scope.

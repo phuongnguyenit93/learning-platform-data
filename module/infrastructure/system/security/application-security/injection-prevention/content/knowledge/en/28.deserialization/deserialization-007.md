@@ -1,35 +1,35 @@
-# XML object mapping: biến tài liệu XML thành object mà không vượt ranh giới tin cậy
+# XML Object Mapping: Turning XML Documents into Objects Without Crossing Trust Boundaries
 
-Khi một dịch vụ nhận XML qua SOAP, file upload, hệ thống tích hợp, message queue hoặc một định dạng tài liệu, ứng dụng thường không muốn xử lý mã XML thô mà muốn có **object** với các trường như mã đơn hàng, số lượng, khách hàng và trạng thái. Quá trình biến XML thành object thường được gọi là **XML object mapping**, **XML data binding** hoặc **XML deserialization**. Nó mang lại tiện ích, nhưng cũng tạo một ranh giới quan trọng: dữ liệu mà bên ngoài kiểm soát được **diễn giải** bởi XML parser và object mapper, sau đó có thể được gán thành các thuộc tính có ý nghĩa đối với nghiệp vụ.
+When a service receives XML via SOAP, file uploads, integration systems, message queues, or document formats, the application typically does not want to process raw XML strings—it wants an **object** with fields such as order ID, quantity, customer, and status. Converting XML into objects is commonly called **XML object mapping**, **XML data binding**, or **XML deserialization**. It provides convenience, yet also establishes a critical boundary: externally controlled data is **interpreted** by an XML parser and object mapper, then assigned as properties carrying business meaning.
 
-Nếu một hệ thống dùng XML để quyết định lớp cần khởi tạo, gọi setter tùy ý, phục hồi đồ thị đối tượng phức tạp hoặc cập nhật thẳng domain entity, XML có thể kiểm soát nhiều hơn dữ liệu đơn thuần. Một số cơ chế object deserialization có thể mở rộng thành **insecure deserialization**, **type confusion**, **mass assignment**, **gadget execution** hoặc lỗi quyền. Đồng thời, tầng XML parser có những nguy cơ riêng như **XXE**, **DTD/entity expansion DoS** và external resource access. Những nhóm lỗi này liên quan nhưng **không đồng nhất**.
+If a system lets XML choose classes to instantiate, invoke arbitrary setters, restore complex object graphs, or update domain entities directly, XML can control far more than plain data. Certain object deserialization mechanisms can expand into **insecure deserialization**, **type confusion**, **mass assignment**, **gadget execution**, or privilege flaws. At the same time, the XML parser layer carries its own risks such as **XXE**, **DTD/entity expansion DoS**, and external resource access. These flaw categories are related yet **not identical**.
 
-Bài thuộc chương **Deserialization** trong module **SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION**. Nội dung tiếp cận XML mapping dưới góc độ phòng injection: **không cho cú pháp/metadata do nguồn không tin cậy cung cấp quyết định loại object, tác vụ hoặc quyền vượt khỏi schema được server cho phép**. Phòng vệ ưu tiên là **parser an toàn**, **DTO chỉ chứa field cần nhận**, **schema/field allowlist**, **type mapping tường minh**, **giới hạn tài nguyên**, **validation và authorization độc lập**.
+This lesson belongs to the **Deserialization** chapter in the `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION` module. It approaches XML mapping from an injection-prevention perspective: **never let syntax or metadata supplied by untrusted sources dictate object types, operations, or privileges beyond the server-permitted schema**. Priority defenses include **safe parsers**, **DTOs containing only accepted fields**, **schema/field allowlists**, **explicit type mapping**, **resource limits**, and **independent validation and authorization**.
 
-> **Nguyên tắc xuyên suốt:** Parse XML thành cấu trúc dữ liệu đã được kiểm soát, sau đó tạo business command bằng code của ứng dụng. Không dùng XML như một ngôn ngữ được quyền chọn class, constructor, method, callback hay trạng thái bảo mật. Không deserialize trực tiếp XML từ người dùng vào object nội bộ có trường đặc quyền.
+> **Overarching principle:** Parse XML into a controlled data structure, then construct business commands via application code. Never treat XML as a language empowered to select classes, constructors, methods, callbacks, or security state. Never deserialize user-supplied XML directly into internal objects holding privileged fields.
 
-Những ví dụ XML bên dưới là fixture nhỏ và an toàn dành cho môi trường kiểm thử. Mã nguồn minh họa các mẫu phòng thủ; tên thư viện và khả năng cấu hình cần được kiểm chứng với phiên bản runtime của sản phẩm.
+The XML examples below are small, safe fixtures intended for test environments. Source code illustrates defensive patterns; library names and configuration capabilities must be verified against your product's runtime version.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích sự khác nhau giữa **XML parsing**, **XML object binding** và **business entity mapping**.
-- Nhận diện trust boundary từ bytes của XML tới DOM/StAX/SAX, DTO và lệnh nghiệp vụ.
-- Phân biệt **XXE/entity expansion**, **insecure polymorphic deserialization**, **mass assignment**, **type confusion** và **business authorization errors**.
-- Biết vì sao XML có thể mang **attributes, elements, namespaces, xsi:type, xsi:nil, duplicate fields và extension elements**, ảnh hưởng đến kết quả mapping.
-- Tạo **input DTO** chỉ chứa những trường được client phép cung cấp, không dùng domain entity để nhận trực tiếp.
-- Cấm DTD/external entities khi không cần; giới hạn tài nguyên và xác minh cấu hình parser thực tế.
-- Áp XML Schema (XSD) hoặc strict structural validation đúng trust boundary, không tự tin rằng annotation đơn lẻ sẽ chặn mọi unknown field.
-- Hiểu các rủi ro riêng của **Java JAXB/Jakarta XML Binding, XMLDecoder, XStream, Jackson XML**, **.NET XmlSerializer/DataContractSerializer** và **Python XML mapping**.
-- Viết ví dụ Python dùng **defusedxml** kết hợp mapping tường minh sang dataclass.
-- Thiết kế validation về kiểu, miền giá trị, cardinality, root/namespace, duplicate và quyền.
-- Áp giới hạn byte, element count, depth, expanded data và output; bảo vệ parser/mapper trước tài liệu độc hại.
-- Xây dựng test matrix và checklist review cho XML mapping trong SOAP, API, queue, archive và hệ thống đa tenant.
+- Explain the differences between **XML parsing**, **XML object binding**, and **business entity mapping**.
+- Identify trust boundaries from XML bytes to DOM/StAX/SAX, DTOs, and business commands.
+- Distinguish **XXE/entity expansion**, **insecure polymorphic deserialization**, **mass assignment**, **type confusion**, and **business authorization errors**.
+- Understand how XML can carry **attributes, elements, namespaces, `xsi:type`, `xsi:nil`, duplicate fields, and extension elements** that affect mapping outcomes.
+- Build **input DTOs** containing only client-permitted fields, never using domain entities to receive input directly.
+- Forbid DTDs/external entities when unneeded; limit resources and verify actual parser configurations.
+- Apply XML Schema (XSD) or strict structural validation at the right trust boundary without assuming a single annotation blocks all unknown fields.
+- Understand specific risks across **Java JAXB/Jakarta XML Binding, XMLDecoder, XStream, Jackson XML**, **.NET XmlSerializer/DataContractSerializer**, and **Python XML mapping**.
+- Write a Python example using **defusedxml** combined with explicit mapping into a dataclass.
+- Design validation for types, value ranges, cardinality, root/namespaces, duplicates, and permissions.
+- Enforce byte, element count, depth, expanded data, and output limits; protect parsers/mappers against malicious documents.
+- Build a test matrix and review checklist for XML mapping across SOAP, APIs, queues, archives, and multi-tenant systems.
 
-## 2. XML parsing, object binding và business mapping khác nhau thế nào?
+## 2. How Do XML Parsing, Object Binding, and Business Mapping Differ?
 
-Một XML đơn giản:
+A simple XML document:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -39,47 +39,47 @@ Một XML đơn giản:
 </createOrder>
 ~~~
 
-Ứng dụng có thể đi qua ba bước khác nhau.
+An application can pass through three distinct stages.
 
-**Bước 1 — XML parsing:** Chuyển bytes thành cú pháp XML hợp lệ, nhận diện elements, attributes, text và namespaces. Parser có thể dùng DOM, SAX, StAX, ElementTree hoặc các API khác.
+**Step 1 — XML parsing:** Converts bytes into valid XML syntax, recognizing elements, attributes, text, and namespaces. Parsers may use DOM, SAX, StAX, ElementTree, or other APIs.
 
-**Bước 2 — XML object binding:** Ánh xạ elements/attributes thành fields của một class đã được biết trước, ví dụ **CreateOrderXml** có **itemCode** và **quantity**.
+**Step 2 — XML object binding:** Maps elements/attributes to fields of a predetermined class, such as **CreateOrderXml** containing **itemCode** and **quantity**.
 
-**Bước 3 — Business mapping:** Validate và tạo **CreateOrderCommand** hoặc đưa dữ liệu vào service. Trạng thái do server quản lý như **orderId**, **tenantId**, **createdBy**, **paid**, **role** và **approvalStatus** không lấy trực tiếp từ XML do client gửi.
+**Step 3 — Business mapping:** Validates and builds a **CreateOrderCommand** or passes data into a service. Server-managed state such as **orderId**, **tenantId**, **createdBy**, **paid**, **role**, and **approvalStatus** is never taken directly from client-sent XML.
 
 ~~~mermaid
 flowchart TD
-    A["Client / partner / file upload<br/>XML bytes chưa tin cậy"] --> B["Ingress: auth, size, rate limit"]
+    A["Client / partner / file upload<br/>Untrusted XML bytes"] --> B["Ingress: auth, size, rate limit"]
     B --> C["XML parser: no DTD/XXE,<br/>resource limits"]
     C --> D["Validate root, namespace,<br/>structure/XSD"]
-    D --> E["Bind vào input DTO cố định<br/>allowlisted fields và types"]
+    D --> E["Bind into fixed input DTO<br/>allowlisted fields and types"]
     E --> F["Field validation:<br/>range, length, cardinality"]
     F --> G["Authorization + business policy"]
-    G --> H["Tạo command/entity<br/>server-controlled fields"]
-    H --> I["Lưu trữ / sự kiện / output<br/>được mã hóa theo sink"]
+    G --> H["Create command/entity<br/>server-controlled fields"]
+    H --> I["Storage / events / output<br/>encoded per sink"]
     X["DTD, xsi:type, unknown field,<br/>polymorphic type, object graph"] -.-> C
     X -.-> D
-    J["Fail closed khi parser/mapper<br/>policy không được bảo đảm"] -.-> C
+    J["Fail closed when parser/mapper<br/>policy is not guaranteed"] -.-> C
 ~~~
 
-### 2.1. Mapper tiện lợi không đồng nghĩa mapper an toàn
+### 2.1. A Convenient Mapper Is Not a Safe Mapper
 
-Một thư viện object mapping có thể:
+An object mapping library may:
 
-- Chọn class theo mapping configuration;
-- Tạo object bằng constructor;
-- Gọi setter hoặc gán field;
-- Khôi phục graph/cycle/reference trong một số chế độ;
-- Diễn giải thông tin subtype/polymorphism;
-- Bỏ qua unknown elements hoặc dùng default;
-- Cho phép annotations/extension hooks;
-- Dùng parser XML riêng bên trong thư viện.
+- Select classes via mapping configurations;
+- Instantiate objects via constructors;
+- Invoke setters or assign fields;
+- Restore graphs/cycles/references in certain modes;
+- Interpret subtype/polymorphism information;
+- Ignore unknown elements or apply defaults;
+- Permit annotations/extension hooks;
+- Use its own internal XML parser.
 
-Nếu mapping chỉ chấp nhận một **DTO cố định** với vài kiểu đơn giản, bề mặt nhỏ hơn nhiều so với mapping vào **Object**, **interface**, **abstract class** hoặc arbitrary class do tài liệu quyết định.
+If mapping accepts only a **fixed DTO** with a few simple types, the surface is far smaller than mapping into **`Object`**, **interfaces**, **abstract classes**, or arbitrary document-chosen classes.
 
-### 2.2. Dữ liệu không tin cậy không chỉ ở phần text
+### 2.2. Untrusted Data Is Not Only in Text Nodes
 
-Trong XML, đầu vào có thể kiểm soát nhiều vị trí:
+In XML, input can control many positions:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -91,73 +91,73 @@ Trong XML, đầu vào có thể kiểm soát nhiều vị trí:
 </createOrder>
 ~~~
 
-Các phần không tin cậy gồm:
+Untrusted parts include:
 
 - **Element names**;
-- **Attribute names và values**;
+- **Attribute names and values**;
 - **Text content**;
 - **Namespace declarations**;
-- **DOCTYPE/DTD và entity references** nếu parser cho phép;
-- **xsi:type, xsi:nil** hoặc schema-instance metadata khi mapper/validator hỗ trợ;
+- **DOCTYPE/DTD and entity references** if permitted by the parser;
+- **`xsi:type`, `xsi:nil`**, or schema-instance metadata when supported by the mapper/validator;
 - **Element ordering**, **duplicate/repeated children**;
-- **IDs/references** và external links;
-- **Processing instructions** hoặc extensions nếu pipeline dùng chúng.
+- **IDs/references** and external links;
+- **Processing instructions** or extensions if used by the pipeline.
 
-Không nên giả định chỉ text node mới cần validation. Nếu server ghép một element name thành class name hoặc property path, đó đã là ranh giới quan trọng.
+Do not assume only text nodes need validation. If the server turns an element name into a class name or property path, that already constitutes a critical boundary.
 
-### 2.3. Khi nào XML trở thành nguy cơ injection?
+### 2.3. When Does XML Become an Injection Risk?
 
-XML không tự động là một ngôn ngữ thực thi mã. Nguy cơ xuất hiện khi **một interpreter hoặc mapper** cấp ý nghĩa có quyền cho cú pháp do bên ngoài điều khiển:
+XML is not inherently a code-execution language. Risk emerges when **an interpreter or mapper** assigns privileged meaning to externally controlled syntax:
 
 ~~~text
-XML bytes từ client
-  -> XML parser có DTD/entity resolver
-  -> mapper có polymorphic class loading
+XML bytes from client
+  -> XML parser with DTD/entity resolver
+  -> mapper with polymorphic class loading
   -> constructor/setter/extension logic
-  -> business entity chứa trường quyền cao
-  -> DB, file, message hoặc API side effect
+  -> business entity holding high-privilege fields
+  -> DB, file, message, or API side effect
 ~~~
 
-Không phải mọi mapper có các tính năng trên. Threat model phải xác định **thư viện/phiên bản/configuration cụ thể** và **những kiểu object được phép**.
+Not every mapper has all these features. The threat model must identify **the specific library/version/configuration** and **which object types are permitted**.
 
-## 3. Những nhóm rủi ro trong XML object mapping
+## 3. Risk Categories in XML Object Mapping
 
-| Nhóm | Cơ chế | Hậu quả | Phòng vệ ưu tiên |
+| Category | Mechanism | Consequence | Primary Defense |
 | --- | --- | --- | --- |
-| **XXE** | XML parser resolve external entities/DTD | File disclosure, SSRF, I/O DoS | Từ chối DTD, cấm external access |
-| **Entity expansion** | DTD internal entities lồng nhau | CPU/RAM DoS | Từ chối DTD, parser limits |
-| **Arbitrary type mapping** | Client quyết định class/subtype | Side effects hoặc gadget chain | Known DTO types, subtype allowlist |
-| **Unsafe bean deserialization** | XML mô tả constructor/method/property operations | Logic ngoài dự kiến, có thể nghiêm trọng | Không dùng interpreter object-graph trên input |
-| **Mass assignment** | XML được bind thẳng vào domain entity | Ghi field đặc quyền hoặc bất biến | Input DTO riêng, explicit business mapping |
-| **Type confusion** | xsi:type, discriminators, aliases hoặc polymorphic mapping | Kiểu ngoài contract | Cấm/allowlist subtype, XSD strict |
-| **Duplicate/ambiguous fields** | Cùng field xuất hiện nhiều lần | First/last wins, dữ liệu mất nhất quán | Cardinality và duplicate rejection |
-| **Unknown extensions** | Elements/attributes lạ bị bỏ qua hoặc map bất ngờ | Validation gap, schema drift | Strict XSD/structural allowlist |
-| **Default-value ambiguity** | Missing element trở thành 0/false/null | Quyết định nghiệp vụ sai | Required fields, explicit presence checks |
-| **XML namespace confusion** | Cùng local name nhưng namespace khác | Map sai field/route | Exact namespace-aware validation |
-| **Resource exhaustion** | XML quá lớn/sâu/nhiều nodes | CPU/RAM/time DoS | Input bytes, depth/count/time quotas |
-| **Setter/constructor effects** | Binding gọi logic có side effect | Trạng thái thay đổi trước validation | DTO thuần dữ liệu, no-effect mapping |
-| **Second-order injection** | Lưu string rồi dùng làm template/SQL/path/HTML | Injection ở bước sau | Parameterize/encode theo sink |
-| **Insecure error logging** | Log raw XML/exception | Log forging/PII leak | Reason codes, redaction |
-| **Cross-tenant data mutation** | Input chứa tenant/owner từ client | Bypass authorization | Server-derived identity/tenant |
+| **XXE** | XML parser resolves external entities/DTDs | File disclosure, SSRF, I/O DoS | Reject DTD, disable external access |
+| **Entity expansion** | Nested internal DTD entities | CPU/RAM DoS | Reject DTD, parser limits |
+| **Arbitrary type mapping** | Client picks class/subtype | Side effects or gadget chains | Known DTO types, subtype allowlist |
+| **Unsafe bean deserialization** | XML describes constructor/method/property operations | Unintended logic, potentially severe | Never use object-graph interpreters on input |
+| **Mass assignment** | XML bound directly into domain entity | Overwriting privileged or immutable fields | Separate input DTO, explicit business mapping |
+| **Type confusion** | `xsi:type`, discriminators, aliases, or polymorphic mapping | Out-of-contract types | Forbid/allowlist subtypes, strict XSD |
+| **Duplicate/ambiguous fields** | Same field appears multiple times | First/last wins, inconsistent data | Cardinality and duplicate rejection |
+| **Unknown extensions** | Unfamiliar elements/attributes ignored or unexpectedly mapped | Validation gap, schema drift | Strict XSD/structural allowlist |
+| **Default-value ambiguity** | Missing element becomes 0/false/null | Wrong business decisions | Required fields, explicit presence checks |
+| **XML namespace confusion** | Same local name yet different namespace | Wrong field/route mapping | Exact namespace-aware validation |
+| **Resource exhaustion** | Oversized/deep/node-heavy XML | CPU/RAM/time DoS | Input byte, depth/count/time quotas |
+| **Setter/constructor effects** | Binding runs logic with side effects | State mutated before validation | Data-only DTO, side-effect-free mapping |
+| **Second-order injection** | Storing strings later used in templates/SQL/paths/HTML | Downstream injection | Parameterize/encode per sink |
+| **Insecure error logging** | Logging raw XML/exceptions | Log forging/PII leaks | Reason codes, redaction |
+| **Cross-tenant data mutation** | Input carries client-supplied tenant/owner | Authorization bypass | Server-derived identity/tenant |
 
-### 3.1. XML object mapping không đồng nghĩa remote code execution
+### 3.1. XML Object Mapping Does Not Automatically Equal Remote Code Execution
 
-Một mapper bị cấu hình lỏng **không tự động dẫn tới RCE**. Kết quả phụ thuộc vào khả năng khởi tạo kiểu, phương thức được gọi, classpath, runtime permissions và side effects của application.
+A loosely configured mapper **does not automatically lead to RCE**. Outcomes depend on type instantiation capabilities, invoked methods, classpath, runtime permissions, and application side effects.
 
-Tuy nhiên, các API XML được thiết kế để tạo object và gọi phương thức tùy ý từ tài liệu có thể rất nguy hiểm trên input không tin cậy. Cần tránh những API ấy thay vì chờ có một gadget exploit cụ thể.
+However, XML APIs specifically designed to construct objects and invoke arbitrary methods from documents can be highly dangerous on untrusted input. Avoid those APIs rather than waiting for a specific gadget exploit.
 
-### 3.2. Không đồng nhất lỗi parse với lỗi business authorization
+### 3.2. Do Not Equate Parse Errors with Business Authorization Errors
 
-Một XML có cú pháp hợp lệ, đúng XSD và bind được vào DTO vẫn có thể yêu cầu thao tác mà người gửi không có quyền. Schema validation kiểm tra **hình dạng và miền dữ liệu**, còn authorization kiểm tra **được phép làm gì với resource nào**.
+XML that is syntactically valid, XSD-compliant, and bound into a DTO can still request an operation the sender is unauthorized to perform. Schema validation checks **shape and data domains**, whereas authorization checks **who may do what to which resource**.
 
-Ví dụ **quantity=2** là số hợp lệ nhưng người gửi chưa chắc có quyền tạo đơn hàng trong tenant đó.
+For example, **`quantity=2`** is a valid number, yet the sender may lack permission to create an order in that tenant.
 
-## 4. Thiết kế DTO: ngăn mass assignment từ XML
+## 4. DTO Design: Preventing Mass Assignment from XML
 
-Một anti-pattern phổ biến là deserialize request vào domain entity có các thuộc tính nội bộ:
+A common anti-pattern is deserializing requests into domain entities carrying internal properties:
 
 ~~~java
-// Minh họa thiết kế rủi ro: domain entity chứa nhiều field.
+// Illustrates risky design: domain entity holding many fields.
 class OrderEntity {
     public String itemCode;
     public int quantity;
@@ -168,7 +168,7 @@ class OrderEntity {
 }
 ~~~
 
-Nếu mapper expose cả các field đặc quyền, một tài liệu có thể cố gắng đưa thêm:
+If the mapper exposes privileged fields, a document may try to include:
 
 ~~~xml
 <createOrder xmlns="urn:example:orders:v1">
@@ -179,9 +179,9 @@ Nếu mapper expose cả các field đặc quyền, một tài liệu có thể 
 </createOrder>
 ~~~
 
-Đây là fixture minh họa trường **ngoài hợp đồng**. Ứng dụng **không được phép** để XML quyết định **approved** hoặc **paymentStatus**.
+This fixture illustrates **out-of-contract** fields. The application **must not** let XML dictate **approved** or **paymentStatus**.
 
-### 4.1. DTO chỉ chứa field client được quyền chọn
+### 4.1. DTO Contains Only Client-Selectable Fields
 
 ~~~text
 Input DTO:
@@ -196,42 +196,42 @@ Server/business context:
   orderId: server-generated identifier
 ~~~
 
-Không có field **approved** trong input DTO thì nó không thể được gán qua mapping vào DTO đó. **Tuy nhiên, để bắt client tuân hợp đồng, cần reject unknown elements**, không chỉ âm thầm bỏ qua chúng.
+Without an **approved** field on the input DTO, mapping into that DTO cannot populate it. **However, to enforce client contract compliance, reject unknown elements** rather than merely ignoring them silently.
 
-### 4.2. Business command tách khỏi DTO
+### 4.2. Separate Business Commands from DTOs
 
 ~~~text
 XML input
   -> CreateOrderXmlInput
   -> validate itemCode, quantity
   -> authenticate principal
-  -> authorize "order.create" trong tenant
+  -> authorize "order.create" in tenant
   -> CreateOrderCommand(itemCode, quantity, tenantId, createdBy)
-  -> service quyết định trạng thái ban đầu
+  -> service determines initial state
 ~~~
 
-Một business command là sản phẩm của **code và context đã xác thực**, không phải bản sao tự do của object từ client.
+A business command is produced by **authenticated code and context**, not a free-form copy of a client object.
 
-### 4.3. Trường hợp update: nguy cơ nghiêm trọng hơn create
+### 4.3. Update Cases: Higher Risk Than Create
 
-Với cập nhật một record đang tồn tại, XML có thể chứa fields mà người dùng không được phép sửa dù họ được phép đọc record. Không dùng mapper gán tất cả XML fields lên entity hiện có.
+When updating an existing record, XML may contain fields a user is unauthorized to modify even if permitted to read the record. Never use a mapper to assign all XML fields onto an existing entity.
 
-Thay vào đó:
+Instead:
 
-- Định nghĩa **UpdateOrderRequest** chỉ có field được sửa.
-- Kiểm tra quyền sửa từng field nếu chính sách phân quyền theo trường.
-- Tải entity theo tenant/owner từ DB bằng identifier được kiểm soát.
-- Gán từng trường hợp lệ bằng service code.
-- Không cho một XML attribute định nghĩa owner/role/approval status.
-- Dùng transaction/optimistic locking nếu có concurrent updates.
+- Define **UpdateOrderRequest** containing only editable fields.
+- Check field-level write permissions if policy requires per-field authorization.
+- Load the entity scoped by tenant/owner from the DB via a controlled identifier.
+- Assign each valid field explicitly in service code.
+- Never allow an XML attribute to set owner/role/approval status.
+- Use transactions/optimistic locking for concurrent updates.
 
-**Mass assignment là lỗi về data binding và authorization**, không đòi hỏi DTD hay external entities.
+**Mass assignment is a data-binding and authorization flaw**, requiring neither DTDs nor external entities.
 
-## 5. Namespace, root, attribute, xsi:type và xsi:nil
+## 5. Namespaces, Roots, Attributes, `xsi:type`, and `xsi:nil`
 
-XML có thể dùng namespaces. Hai elements cùng local name **createOrder** nhưng khác namespace không nhất thiết có cùng semantics.
+XML supports namespaces. Two elements sharing local name **createOrder** in different namespaces do not necessarily share semantics.
 
-Ví dụ contract:
+Contract example:
 
 ~~~xml
 <createOrder xmlns="urn:example:orders:v1">
@@ -240,7 +240,7 @@ Ví dụ contract:
 </createOrder>
 ~~~
 
-Nếu một document khác dùng namespace:
+If another document uses namespace:
 
 ~~~xml
 <createOrder xmlns="urn:another:contract">
@@ -249,34 +249,34 @@ Nếu một document khác dùng namespace:
 </createOrder>
 ~~~
 
-nó không tự tuân đúng contract **urn:example:orders:v1**.
+it does not comply with the **urn:example:orders:v1** contract.
 
-### 5.1. Không chỉ so local name
+### 5.1. Do Not Compare Local Names Alone
 
-Nếu code lấy:
+If code checks:
 
 ~~~text
 localName == "createOrder"
 ~~~
 
-mà không xét namespace, XML namespace lạ có thể được chấp nhận ngoài ý định. Dùng parser namespace-aware và kiểm tra **expanded name = namespace URI + local name**. Prefix cụ thể như **p:** chỉ là alias; cùng namespace URI có thể dùng prefix khác.
+without checking the namespace, unfamiliar XML namespaces may be accepted unintentionally. Use a namespace-aware parser and verify **expanded name = namespace URI + local name**. Concrete prefixes like **p:** are merely aliases; the same namespace URI can use different prefixes.
 
-### 5.2. Elements và attributes là hai nguồn khác nhau
+### 5.2. Elements and Attributes Are Distinct Sources
 
-Một mapper có thể dùng:
+A mapper may use:
 
-- **@XmlElement** cho child element;
-- **@XmlAttribute** cho attribute;
-- XML schema rules cho required/optional;
-- Default values hoặc constructors.
+- **@XmlElement** for child elements;
+- **@XmlAttribute** for attributes;
+- XML schema rules for required/optional;
+- Default values or constructors.
 
-Không mặc định rằng attribute **role="admin"** và element **<role>admin</role>** được xử lý giống nhau. Chúng có thể thuộc hai ánh xạ khác nhau, hoặc một trong hai bị ignore.
+Never assume attribute **role="admin"** and element **<role>admin</role>** are handled identically. They may map differently, or one may be ignored.
 
-Với security fields, tốt hơn **không có field tương ứng trong input DTO**, và dùng strict validation để từ chối mọi cấu trúc ngoài contract.
+For security fields, it is best **not to include corresponding fields in the input DTO**, and to use strict validation to reject any out-of-contract structures.
 
-### 5.3. xsi:type và subtype selection
+### 5.3. `xsi:type` and Subtype Selection
 
-XML Schema Instance có một thuộc tính tiêu chuẩn **xsi:type**. Trong một số schema/binding context, nó cho biết dynamic type của element. Ví dụ mô tả hình dạng:
+XML Schema Instance defines a standard attribute **xsi:type**. In certain schema/binding contexts, it indicates an element's dynamic type. Shape illustration:
 
 ~~~xml
 <request
@@ -286,35 +286,35 @@ XML Schema Instance có một thuộc tính tiêu chuẩn **xsi:type**. Trong m�
 </request>
 ~~~
 
-**Không phải mọi mapper đều dùng xsi:type để khởi tạo arbitrary class.** Nhưng nếu sản phẩm hỗ trợ polymorphic types, phải kiểm tra:
+**Not every mapper uses `xsi:type` to instantiate arbitrary classes.** However, if a product supports polymorphic types, check:
 
-- Những subtype nào hợp lệ?
-- Subtype có được ánh xạ tới class/hành vi có side effect không?
-- Type discriminator có thuộc schema allowlist không?
-- Mapper có cho phép loại runtime ngoài contract không?
-- Có default typing hoặc cơ chế khai báo arbitrary class name không?
-- Có phải type hierarchy được mở rộng khi thêm dependency/plugin không?
+- Which subtypes are valid?
+- Do subtypes map to classes/behaviors with side effects?
+- Is the type discriminator in a schema allowlist?
+- Does the mapper allow out-of-contract runtime types?
+- Is default typing or arbitrary class-name declaration enabled?
+- Does the type hierarchy expand when dependencies/plugins are added?
 
-Nếu use case chỉ cần **CreateOrderXml**, không có lý do để XML được phép chọn một lớp service hay một object hoàn toàn khác.
+If the use case only needs **CreateOrderXml**, there is no reason for XML to select a service class or an unrelated object.
 
-### 5.4. xsi:nil, missing fields và default values
+### 5.4. `xsi:nil`, Missing Fields, and Default Values
 
-Một field có thể:
+A field may be:
 
-- Không xuất hiện;
-- Có element rỗng;
-- Chứa whitespace;
-- Có **xsi:nil="true"** nếu mapper/schema cho phép;
-- Có một giá trị hợp lệ;
-- Xuất hiện nhiều lần.
+- Absent;
+- An empty element;
+- Whitespace-only;
+- Marked **xsi:nil="true"** if allowed by the mapper/schema;
+- A valid value;
+- Repeated multiple times.
 
-Những trạng thái này không luôn tương đương. Ví dụ một **int** primitive trong một số binding class có thể mang giá trị default 0 khi thiếu element, gây nhầm **missing** với **quantity=0**. Dùng boxed/nullable type trong input DTO khi cần phân biệt presence, và áp required-field validation rõ.
+These states are not always equivalent. For example, a primitive **int** in some binding classes defaults to 0 when the element is absent, confusing **missing** with **quantity=0**. Use boxed/nullable types in input DTOs when presence detection is needed, and enforce explicit required-field validation.
 
-Không cho XML dùng null/default để bỏ qua bước kiểm tra nghiệp vụ.
+Do not let XML use nulls/defaults to bypass business checks.
 
-### 5.5. Duplicate element và cardinality
+### 5.5. Duplicate Elements and Cardinality
 
-Nếu **quantity** xuất hiện hai lần:
+If **quantity** appears twice:
 
 ~~~xml
 <createOrder xmlns="urn:example:orders:v1">
@@ -324,29 +324,29 @@ Nếu **quantity** xuất hiện hai lần:
 </createOrder>
 ~~~
 
-một mapper có thể reject, lấy đầu tiên, lấy cuối cùng hoặc map thành collection tùy cấu hình. Ứng dụng không nên để security quyết định phụ thuộc vào sự khác biệt này.
+a mapper may reject, take the first, take the last, or map into a collection depending on configuration. Applications must not let security decisions hinge on this discrepancy.
 
-**XSD maxOccurs=1 hoặc structural validator tường minh** phải từ chối duplicate khi contract chỉ cho một field. Tránh một bước validation lấy quantity đầu tiên nhưng bước business binding lại lấy giá trị cuối cùng.
+**Strict XSD maxOccurs=1 or an explicit structural validator** must reject duplicates when the contract permits only one field. Avoid having a validation step read the first quantity while business binding reads the last.
 
-### 5.6. Unknown extensions và “lax” schema
+### 5.6. Unknown Extensions and "Lax" Schemas
 
-Các lựa chọn như **any**, **anyAttribute**, **processContents="lax"**, extension points hoặc “ignore unknown properties” hữu ích cho tương thích, nhưng cũng có thể biến input bất thường thành dữ liệu được chấp nhận im lặng.
+Options such as **any**, **anyAttribute**, **processContents="lax"**, extension points, or "ignore unknown properties" aid compatibility yet can turn abnormal input into silently accepted data.
 
-Nếu một API nhạy cảm không cần mở rộng schema:
+If a sensitive API does not require schema extensibility:
 
-- Không khai báo extension elements tùy ý.
+- Do not declare arbitrary extension elements.
 - Reject unknown attributes/elements.
-- Không đọc unknown content vào arbitrary object graph.
-- Không tạo XSD không có giới hạn cardinality.
-- Khi tăng version contract, thay đổi schema có review.
+- Do not read unknown content into arbitrary object graphs.
+- Do not write XSDs lacking cardinality bounds.
+- Review schema changes explicitly across contract versions.
 
-Nếu cần extension metadata, đặt chúng trong một **subtree riêng có size/field count/type limits**, không cho ghi đè core security fields.
+If extension metadata is required, isolate it within a **dedicated subtree with size/field-count/type limits**, never allowing it to override core security fields.
 
-## 6. XXE, DTD và entity expansion xảy ra trước mapping
+## 6. XXE, DTDs, and Entity Expansion Happen Before Mapping
 
-Một XML mapper thường gọi parser phía dưới hoặc tự tạo parser. Chính ở tầng này có thể xuất hiện **XML External Entity (XXE)** hoặc **entity expansion DoS**.
+An XML mapper typically invokes an underlying parser or creates one itself. It is at this layer that **XML External Entity (XXE)** or **entity expansion DoS** can occur.
 
-Ví dụ DTD có internal entity nhỏ, không gây quá tải:
+Example DTD with a small, non-overloading internal entity:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -359,19 +359,19 @@ Ví dụ DTD có internal entity nhỏ, không gây quá tải:
 </createOrder>
 ~~~
 
-Trong một use case không cần DTD, parser phải **reject tài liệu có DOCTYPE**, dù entity chỉ chứa 7 ký tự.
+In a use case that does not need DTDs, the parser must **reject documents containing DOCTYPE**, even when the entity is only 7 characters long.
 
-### 6.1. Internal entity và external entity không giống nhau
+### 6.1. Internal Entities and External Entities Differ
 
-- **Internal entity:** giá trị nằm trong DTD của XML; nếu nested nhiều tầng có thể gây expansion DoS.
-- **External entity:** parser có thể truy cập file/URL nếu resolver được phép, dẫn đến file disclosure/SSRF và I/O issues.
-- **External DTD/schema:** parser/validator có thể truy cập thêm resource từ document context.
+- **Internal entity:** value defined inside the XML DTD; deeply nested entities can cause expansion DoS.
+- **External entity:** the parser may access files/URLs if resolvers are allowed, causing file disclosure/SSRF and I/O issues.
+- **External DTD/schema:** parsers/validators may fetch external resources from document context.
 
-**Tắt network access không tự ngăn internal entity expansion.** Ngược lại, chặn internal expansion không tự bảo đảm external schema/stylesheet resolution đã bị cấm ở mọi API khác.
+**Disabling network access does not prevent internal entity expansion.** Conversely, blocking internal expansion does not guarantee external schema/stylesheet resolution is disabled across all other APIs.
 
-### 6.2. Parser có thể xử lý entity trước object mapper
+### 6.2. Parsers Can Process Entities Before the Object Mapper
 
-Luồng:
+Flow:
 
 ~~~text
 Raw XML bytes
@@ -381,61 +381,61 @@ Raw XML bytes
   -> application validation
 ~~~
 
-Nếu parser đã truy cập file hoặc cạn RAM trước khi mapper kiểm tra field, validation của object **đến quá muộn**. Vì vậy cần cấu hình XML parser tại **điểm parse thực sự**, không chỉ kiểm tra DTO sau đó.
+If the parser already accessed a file or exhausted RAM before the mapper inspects fields, object validation **arrives too late**. Configure the XML parser at **the actual parse point**, not merely by checking the DTO afterward.
 
-### 6.3. Khi nghiệp vụ không cần DTD
+### 6.3. When Business Logic Does Not Need DTDs
 
-Chính sách:
+Policy:
 
 ~~~text
 Disallow DOCTYPE
 Disable external general/parameter entities
 Disable external DTD/schema access
-Disable XInclude nếu không cần
+Disable XInclude if unneeded
 Bound input bytes and parser complexity
-Fail closed nếu hardening feature không được hỗ trợ
+Fail closed if hardening features are unsupported
 ~~~
 
-Không chỉ dùng regex tìm chuỗi **<!DOCTYPE** trong raw bytes. XML parser cần thực thi đúng grammar/encoding và từ chối DTD ở mức API có semantics rõ.
+Do not rely solely on regex searching raw bytes for **<!DOCTYPE**. The XML parser must enforce proper grammar/encoding and reject DTDs via explicit API semantics.
 
-### 6.4. Parser đã chặn DTD vẫn có thể bị quá tải
+### 6.4. A Parser Blocking DTDs Can Still Be Overloaded
 
-Một tài liệu không có DTD nhưng chứa hàng triệu nodes, text rất dài hoặc element nesting quá sâu vẫn có thể tốn CPU/RAM. Hệ thống cần:
+A document without DTDs containing millions of nodes, huge text blocks, or deep element nesting can still exhaust CPU/RAM. The system needs:
 
-- Input body size limit;
-- XML element/node/text/depth quotas nếu use case cần;
+- Input body size limits;
+- XML element/node/text/depth quotas as required by the use case;
 - Time/CPU/memory quotas;
 - Concurrency/queue limits;
-- Bounded output và downstream processing.
+- Bounded output and downstream processing.
 
-Không dùng “đã tắt XXE” để bỏ qua resource exhaustion.
+Do not use "XXE is disabled" as an excuse to skip resource exhaustion defenses.
 
-## 7. Strict mapping và schema: chấp nhận đúng hợp đồng
+## 7. Strict Mapping and Schemas: Accepting Only the Exact Contract
 
-Một API **createOrder** có contract tối thiểu:
+A **createOrder** API has a minimal contract:
 
-| Thành phần | Quy tắc |
+| Component | Rule |
 | --- | --- |
-| Root | createOrder, namespace **urn:example:orders:v1** |
-| itemCode | Chính xác một element, string 1–32 ký tự theo grammar |
-| quantity | Chính xác một element, integer 1–100 |
-| Attributes | Không cho additional attributes |
-| Other elements | Không cho |
-| DTD | Không cho |
-| xsi:type | Không cần, reject nếu xuất hiện |
-| xsi:nil | Không cho với required fields |
+| Root | `createOrder`, namespace **urn:example:orders:v1** |
+| `itemCode` | Exactly one element, string 1–32 chars matching grammar |
+| `quantity` | Exactly one element, integer 1–100 |
+| Attributes | No additional attributes permitted |
+| Other elements | None permitted |
+| DTD | Forbidden |
+| `xsi:type` | Unneeded; reject if present |
+| `xsi:nil` | Forbidden on required fields |
 | Body bytes | Bounded |
-| Element depth | Theo schema cố định, nhỏ |
-| Business fields | tenant/creator/approval do server quyết định |
+| Element depth | Fixed per schema, shallow |
+| Business fields | tenant/creator/approval determined by server |
 
-Một **XSD chặt** có thể mô tả root, namespace, field types, thứ tự, minOccurs và maxOccurs. Tuy nhiên cần phân biệt:
+A **strict XSD** can specify root, namespace, field types, ordering, minOccurs, and maxOccurs. Still distinguish clearly:
 
-- **XSD validation** kiểm tra shape/type trong XML;
-- **DTO validation** kiểm tra rules khác hoặc hỗ trợ mapping;
-- **Authorization** kiểm tra quyền;
-- **Parser security** cấm DTD/external entities.
+- **XSD validation** checks XML shape/types;
+- **DTO validation** checks additional rules or assists mapping;
+- **Authorization** checks permissions;
+- **Parser security** forbids DTDs/external entities.
 
-### 7.1. Ví dụ XSD đóng theo contract
+### 7.1. Closed Contract XSD Example
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -471,50 +471,50 @@ Một **XSD chặt** có thể mô tả root, namespace, field types, thứ tự
 </xs:schema>
 ~~~
 
-Đây là schema minh họa **không khai báo xs:any hoặc xs:anyAttribute**. Với element/attribute lạ, schema validation chặt sẽ reject.
+This illustrative schema **declares neither xs:any nor xs:anyAttribute**. Unfamiliar elements/attributes will be rejected by strict schema validation.
 
-### 7.2. XSD cũng có đường external resource
+### 7.2. XSD Also Has External Resource Paths
 
-Một schema có thể tham chiếu **xs:include**, **xs:import** hoặc những tài nguyên ngoài. Khi validate XML từ người dùng:
+A schema can reference **xs:include**, **xs:import**, or external resources. When validating user XML:
 
-- Server chọn schema đã được **pin/version**;
-- Không để client quyết định schema URL tùy ý;
-- Tắt external DTD/schema fetching khi không cần;
-- Dùng local trusted schema hoặc resolver allowlist;
-- Giới hạn tài nguyên và xử lý errors fail closed;
-- Không bật schema-location hints từ input như một source tự động đáng tin.
+- The server selects **pinned/versioned** schemas;
+- Never let clients dictate arbitrary schema URLs;
+- Disable external DTD/schema fetching when unneeded;
+- Use local trusted schemas or resolver allowlists;
+- Limit resources and handle errors fail-closed;
+- Never treat client-supplied `schemaLocation` hints as automatically trusted sources.
 
-Nếu application cho client chọn XSD và tải tài nguyên ngoài, chính XSD validation đã trở thành bề mặt khác.
+If the application lets clients pick XSDs and fetch external resources, XSD validation itself becomes another attack surface.
 
-### 7.3. XSD không cấp quyền cho client
+### 7.3. XSD Does Not Grant Client Permissions
 
-XSD có thể xác nhận quantity hợp lệ nhưng không biết:
+XSD can confirm `quantity` is valid without knowing:
 
-- Người gửi có quyền order.create không;
-- Tenant nào đang được xác thực;
-- ItemCode có thuộc catalog mà user được phép mua không;
-- Có đủ inventory không;
-- Order có cần approval không;
-- Thao tác có phải idempotent không.
+- Whether the sender holds `order.create` permission;
+- Which tenant is authenticated;
+- Whether `itemCode` belongs to the catalog the user may purchase;
+- Whether sufficient inventory exists;
+- Whether the order requires approval;
+- Whether the operation is idempotent.
 
-Do đó, một XML hợp lệ về cấu trúc vẫn phải qua business validation và authorization.
+Thus, structurally valid XML must still pass business validation and authorization.
 
-## 8. Java/Jakarta XML Binding: tách XML parser khỏi object mapper
+## 8. Java/Jakarta XML Binding: Decouple the XML Parser from the Object Mapper
 
-**Jakarta XML Binding** (trước đây phổ biến với tên **JAXB**) ánh xạ XML thành những Java classes đã biết. Dùng JAXB **không tự đồng nghĩa** deserialization nguy hiểm; rủi ro phụ thuộc class được phép bind, XML parser configuration và cách DTO được đưa vào business logic.
+**Jakarta XML Binding** (formerly widely known as **JAXB**) maps XML into known Java classes. Using JAXB **is not inherently dangerous deserialization**; risk depends on which classes can be bound, XML parser settings, and how DTOs enter business logic.
 
-Một đường xử lý bảo thủ:
+A conservative pipeline:
 
-1. Giới hạn XML bytes ở ingress;
-2. Parse bằng XML parser đã harden, cấm DOCTYPE/external entities;
-3. Validate root/namespace và XSD nghiêm ngặt;
-4. Bind từ DOM/SAX source đã kiểm soát vào DTO cố định;
-5. Validate giá trị và business authorization;
-6. Tạo business command; không deserialize trực tiếp vào entity có fields đặc quyền.
+1. Limit XML bytes at ingress;
+2. Parse with a hardened XML parser forbidding DOCTYPE/external entities;
+3. Validate root/namespace and strict XSD;
+4. Bind from a controlled DOM/SAX source into a fixed DTO;
+5. Validate values and business authorization;
+6. Construct business commands; never deserialize directly into entities carrying privileged fields.
 
-### 8.1. Java: parser an toàn và DTO cố định
+### 8.1. Java: Safe Parser and Fixed DTO
 
-Đoạn code sử dụng Jakarta XML Binding API/provider và DOM/JAXP. XML được giới hạn 16 KiB, phù hợp minh họa một API nhỏ.
+The snippet uses Jakarta XML Binding APIs/providers and DOM/JAXP. XML is bounded to 16 KiB, suitable for illustrating a small API.
 
 ~~~java
 import java.io.ByteArrayInputStream;
@@ -599,7 +599,7 @@ public final class SafeOrderXmlMapping {
             XMLConstants.ACCESS_EXTERNAL_SCHEMA, ""
         );
 
-        // Không xem đây là thay thế cho disallow-doctype-decl.
+        // Do not treat this as a replacement for disallow-doctype-decl.
         factory.setExpandEntityReferences(false);
 
         DocumentBuilder builder = factory.newDocumentBuilder();
@@ -614,8 +614,8 @@ public final class SafeOrderXmlMapping {
             throw new IllegalArgumentException("Invalid XML root");
         }
 
-        // Production: chạy strict XSD validation ở mục 8.2
-        // tại đây, trước khi unmarshal.
+        // Production: run strict XSD validation from section 8.2
+        // here, before unmarshalling.
 
         JAXBContext context =
             JAXBContext.newInstance(CreateOrderXml.class);
@@ -646,9 +646,9 @@ public final class SafeOrderXmlMapping {
 }
 ~~~
 
-### 8.2. XSD strict validation từ schema do server sở hữu
+### 8.2. Strict XSD Validation from a Server-Owned Schema
 
-Kết hợp với XSD ở mục 7, ví dụ dùng **SchemaFactory** để validate cây DOM đã parse bằng parser an toàn:
+Combined with the XSD in section 7, an example using **SchemaFactory** to validate the DOM tree parsed by a safe parser:
 
 ~~~java
 import java.io.InputStream;
@@ -707,62 +707,62 @@ public final class LocalOrderSchema {
 }
 ~~~
 
-Resource **/schemas/create-order-v1.xsd** phải được đóng gói thực tế trong ứng dụng và do server kiểm soát. Đoạn trên minh họa phần validation được gọi **trước** lệnh unmarshal; nếu không có XSD hoặc structural validator tương đương, code mục 8.1 **chưa đủ để từ chối mọi unknown/duplicate element**.
+The resource **/schemas/create-order-v1.xsd** must actually be packaged in the application and server-controlled. The snippet shows validation called **before** `unmarshal`; without XSD or an equivalent structural validator, section 8.1 alone **is not enough to reject all unknown/duplicate elements**.
 
-### 8.3. Tại sao truyền DOMSource thay cho raw InputStream?
+### 8.3. Why Pass `DOMSource` Instead of a Raw `InputStream`?
 
-Nếu gọi trực tiếp:
+If you call directly:
 
 ~~~java
 unmarshaller.unmarshal(untrustedInputStream);
 ~~~
 
-thì mapper có thể tự tạo parser theo implementation/provider. Không nên giả định parser đó đã được harden nếu chưa xác minh.
+the mapper may instantiate its own parser depending on implementation/provider. Never assume that parser is hardened without verifying.
 
-Khi truyền **DOMSource** từ **DocumentBuilder** đã được cấu hình:
+When passing a **DOMSource** from an explicitly configured **DocumentBuilder**:
 
-- XML bytes đã đi qua policy DTD/XXE;
-- Có thể kiểm tra root/namespace;
-- Có thể validate XSD trên DOM;
-- Binding không cần tự parse raw XML một lần nữa ở lời gọi này.
+- XML bytes have already passed through DTD/XXE policies;
+- Root/namespace can be inspected;
+- XSD validation can run on the DOM;
+- Binding does not re-parse raw XML in this call.
 
-DOM phù hợp tài liệu nhỏ. Với XML lớn, cân nhắc streaming qua **SAXSource** và XMLReader được harden, với quotas phù hợp. Không dùng DOM cho tài liệu vô hạn kích thước.
+DOM fits small documents. For large XML, consider streaming via **SAXSource** with a hardened `XMLReader` and appropriate quotas. Never use DOM for unbounded documents.
 
-### 8.4. required=true không phải runtime validator đầy đủ
+### 8.4. `required=true` Is Not a Complete Runtime Validator
 
-Annotation **@XmlElement(required=true)** biểu đạt schema/contract nhưng không nên được coi là cơ chế tự động từ chối mọi thiếu field, unknown element hoặc duplicate trong runtime.
+The annotation **@XmlElement(required=true)** expresses schema/contract intent, yet should not be treated as a mechanism that automatically rejects all missing fields, unknown elements, or duplicates at runtime.
 
-Khi strictness quan trọng, dùng XSD hoặc structural validation đã kiểm thử để:
+When strictness matters, use XSD or tested structural validation to:
 
 - Reject missing required elements;
 - Reject unknown attributes/elements;
 - Reject duplicate elements;
-- Kiểm tra root namespace chính xác;
-- Giới hạn cardinality;
-- Xử lý xsi:type/xsi:nil theo contract;
-- Giới hạn length/numeric range.
+- Verify exact root namespace;
+- Enforce cardinality;
+- Handle `xsi:type`/`xsi:nil` per contract;
+- Enforce length/numeric ranges.
 
-Nếu mapper bỏ qua trường **approved** mà client gửi, DTO có thể không bị mass assignment nhưng contract vẫn không được tuân thủ chặt. Với các API có ảnh hưởng quyền, thường nên reject input ngoài schema.
+If the mapper ignores an **approved** field sent by the client, the DTO may avoid mass assignment, yet contract compliance remains loose. For privilege-impacting APIs, rejecting out-of-schema input is usually preferable.
 
-### 8.5. Feature support và fail-closed
+### 8.5. Feature Support and Fail-Closed Behavior
 
-Các tên JAXP features/properties có thể phụ thuộc parser provider/JDK/runtime. Nếu gọi setFeature hoặc setProperty cho policy bắt buộc mà bị từ chối, không catch rồi tiếp tục bằng default parser.
+JAXP feature/property names can vary by parser provider/JDK/runtime. If calling `setFeature` or `setProperty` for a mandatory security policy is rejected, never catch and proceed with a default parser.
 
-Phân loại lỗi:
+Error classification:
 
-- **Configuration failure:** parser security feature không hỗ trợ, trusted XSD không có → fail closed.
-- **Parser rejection:** malformed XML hoặc DOCTYPE forbidden → trả lỗi input có kiểm soát.
-- **Schema rejection:** cấu trúc không đúng contract.
-- **Field/business validation:** giá trị không hợp lệ.
-- **Authorization denial:** caller không có quyền, dù XML hợp lệ.
+- **Configuration failure:** unsupported parser security feature, missing trusted XSD -> fail closed.
+- **Parser rejection:** malformed XML or forbidden DOCTYPE -> return controlled input error.
+- **Schema rejection:** out-of-contract structure.
+- **Field/business validation:** invalid values.
+- **Authorization denial:** caller lacks permission, even for valid XML.
 
-Không coi JAXB deserialization thành công là chứng minh mọi lớp bảo vệ đã PASS.
+Do not treat successful JAXB deserialization as proof that all defensive layers passed.
 
-## 9. Python: defusedxml và mapping tường minh sang dataclass
+## 9. Python: `defusedxml` and Explicit Mapping to a Dataclass
 
-Python **ElementTree** chủ yếu parse XML thành cây elements; nó không tự khôi phục arbitrary Python objects theo class names trong tài liệu. Với một API nhỏ, ta có thể sử dụng **defusedxml** để chặn DTD/entity/external references, rồi ánh xạ fields tường minh tới một **frozen dataclass**.
+Python's **ElementTree** mainly parses XML into an element tree; it does not automatically reconstruct arbitrary Python objects from document class names. For a small API, we can use **defusedxml** to block DTD/entity/external references, then map fields explicitly to a **frozen dataclass**.
 
-Ví dụ dưới đây dùng đúng contract **createOrder** đã mô tả: chỉ hai child elements trong namespace yêu cầu, không có attributes, không có nesting và không có duplicate.
+The example below implements the exact **createOrder** contract described earlier: only two child elements in the required namespace, no attributes, no nesting, and no duplicates.
 
 ~~~python
 from dataclasses import dataclass
@@ -815,7 +815,7 @@ def parse_order_xml(data: bytes) -> CreateOrderCommand:
     if len(children) != 2:
         raise ValueError("Expected exactly two child elements")
 
-    # Thứ tự element là một phần hợp đồng ở ví dụ này.
+    # Element ordering is part of the contract in this example.
     if [child.tag for child in children] != [
         ITEM_CODE, QUANTITY
     ]:
@@ -843,7 +843,7 @@ def parse_order_xml(data: bytes) -> CreateOrderCommand:
     if re.fullmatch(r"[A-Z0-9_-]{1,32}", item_code) is None:
         raise ValueError("Invalid itemCode")
 
-    # Chỉ ASCII digits, không dùng int() trên chuỗi tùy ý.
+    # ASCII digits only; avoid int() on arbitrary strings.
     if re.fullmatch(r"[0-9]{1,3}", quantity_text) is None:
         raise ValueError("Invalid quantity syntax")
 
@@ -857,40 +857,40 @@ def parse_order_xml(data: bytes) -> CreateOrderCommand:
     )
 ~~~
 
-### 9.1. Các lớp bảo vệ trong ví dụ
+### 9.1. Defensive Layers in the Example
 
-- Giới hạn **raw bytes** trước parser;
-- Chặn **DTD, entities và external references**;
-- Root và namespace chính xác;
-- Không cho root/child attributes;
-- Không cho unknown/repeated/nested elements;
-- Kiểm tra element order theo XSD minh họa;
-- Không chấp nhận mixed content bất ngờ;
-- String grammar của itemCode cố định;
-- Quantity là ASCII decimal và 1–100;
-- DTO immutable chỉ có fields ứng dụng cho phép;
-- Không có **tenantId**, **isAdmin**, **approved** hoặc **paymentStatus** trong DTO.
+- Limits **raw bytes** before the parser;
+- Blocks **DTDs, entities, and external references**;
+- Exact root and namespace;
+- Forbids root/child attributes;
+- Forbids unknown/repeated/nested elements;
+- Enforces element order per illustrative XSD;
+- Rejects unexpected mixed content;
+- Fixed grammar for `itemCode`;
+- `quantity` is ASCII decimal 1–100;
+- Immutable DTO containing only application-permitted fields;
+- No **tenantId**, **isAdmin**, **approved**, or **paymentStatus** in the DTO.
 
-### 9.2. Giới hạn của ví dụ
+### 9.2. Limitations of the Example
 
-- Không thực hiện authentication và authorization;
-- Không thay application transaction management;
-- Dù byte limit nhỏ, với XML lớn vẫn cần node/depth/time/memory limits phù hợp;
-- **ElementTree** có thể bỏ qua XML comments hoặc processing instructions theo cấu hình mặc định; ví dụ này không cam kết reject mọi comment/PI syntax. Nếu contract yêu cầu cấm tuyệt đối, cần parser policy/test riêng;
-- Nếu cần XSD đầy đủ, dùng một validation engine an toàn đã được cấu hình external access; manual mapping ở đây chỉ phục vụ grammar nhỏ;
-- Không dùng **root.itertext()** để bỏ qua unknown child elements mà vẫn lấy text;
-- Không thêm một bước normalize/decode sau validation làm đổi ý nghĩa fields.
+- Does not perform authentication and authorization;
+- Does not replace application transaction management;
+- Despite a small byte limit, larger XML requires appropriate node/depth/time/memory limits;
+- **ElementTree** may skip XML comments or processing instructions by default; this example does not guarantee rejecting all comment/PI syntax. If the contract strictly forbids them, write specific parser policies/tests;
+- When full XSD is required, use a safely configured validation engine with external access disabled; manual mapping here suits only small grammars;
+- Never use **`root.itertext()`** to ignore unknown child elements while still collecting text;
+- Never add a post-validation normalize/decode step that alters field meaning.
 
-### 9.3. Polymorphism với allowlist
+### 9.3. Polymorphism with an Allowlist
 
-Nếu XML có action type, không làm:
+If XML specifies an action type, avoid:
 
 ~~~python
-# KHÔNG NÊN:
+# AVOID:
 # importlib.import_module(xml_type).SomeClass(**xml_fields)
 ~~~
 
-Thay bằng registry rõ:
+Replace with an explicit registry:
 
 ~~~python
 from dataclasses import dataclass
@@ -915,23 +915,23 @@ def choose_allowed_action(action_name: str):
     return ALLOWED_ACTIONS[action_name]
 ~~~
 
-Đây chỉ là ví dụ **type allowlist**. Production còn phải validate fields riêng cho mỗi action, không truyền raw dictionary chưa biết field names vào constructor một cách mù quáng.
+This is only a **type allowlist** example. Production must validate each action's individual fields rather than blindly passing raw dictionaries with unknown keys into constructors.
 
-### 9.4. Không biến XML property names thành Python attributes tùy ý
+### 9.4. Never Turn XML Property Names into Arbitrary Python Attributes
 
-Một anti-pattern:
+An anti-pattern:
 
 ~~~python
-# KHÔNG AN TOÀN nếu keys do client tạo:
+# UNSAFE if keys are client-created:
 for name, value in untrusted_xml_fields.items():
     setattr(domain_entity, name, value)
 ~~~
 
-Nó có thể sửa thuộc tính nhạy cảm, ghi đè các fields khác hoặc kích hoạt descriptor/property setters. Với Python, nên dùng frozen dataclass hoặc DTO có constructor fields tường minh và map tới domain entity qua service code.
+It can alter sensitive attributes, overwrite other fields, or trigger descriptor/property setters. In Python, use frozen dataclasses or DTOs with explicit constructor fields and map to domain entities in service code.
 
-## 10. .NET: XmlReaderSettings trước XmlSerializer
+## 10. .NET: `XmlReaderSettings` Before `XmlSerializer`
 
-Trong .NET, **XmlSerializer** có thể bind XML vào type đã biết. Khi nhận XML chưa tin cậy, tạo **XmlReader** có security settings rõ, rồi đưa reader cho serializer của DTO. Mẫu dưới dùng cú pháp C# hiện đại (nullable reference types và record).
+In .NET, **XmlSerializer** can bind XML into a known type. When receiving untrusted XML, construct an **XmlReader** with explicit security settings and pass that reader to the DTO serializer. The snippet uses modern C# syntax (nullable reference types and records).
 
 ~~~csharp
 using System;
@@ -980,7 +980,7 @@ public static class SafeOrderXml
         using var stream = new MemoryStream(xmlBytes);
         using var reader = XmlReader.Create(stream, settings);
 
-        // Chỉ deserialize vào input DTO được biết trước.
+        // Deserialize only into a predetermined input DTO.
         var serializer = new XmlSerializer(typeof(CreateOrderXml));
         var dto = (CreateOrderXml?)serializer.Deserialize(reader);
 
@@ -1005,136 +1005,136 @@ public static class SafeOrderXml
 }
 ~~~
 
-### 10.1. Các setting quan trọng
+### 10.1. Key Settings
 
-- **DtdProcessing.Prohibit:** yêu cầu XmlReader từ chối DTD;
-- **XmlResolver = null:** không cung cấp resolver cho external resources;
-- **MaxCharactersInDocument:** giới hạn số ký tự theo ngữ nghĩa XmlReader;
-- **MaxCharactersFromEntities:** thêm một limit nếu một code path khác có hỗ trợ entity expansion; trong ví dụ này DTD đã bị cấm;
-- **XmlSerializer(typeof(CreateOrderXml)):** chọn một DTO cố định, không chọn arbitrary class theo XML.
+- **DtdProcessing.Prohibit:** instructs XmlReader to reject DTDs;
+- **XmlResolver = null:** provides no resolver for external resources;
+- **MaxCharactersInDocument:** caps character counts per XmlReader semantics;
+- **MaxCharactersFromEntities:** adds a cap if another code path supports entity expansion; here DTDs are already prohibited;
+- **XmlSerializer(typeof(CreateOrderXml)):** chooses a fixed DTO, never arbitrary classes from XML.
 
-Con số minh họa phù hợp tài liệu nhỏ và cần hiệu chỉnh. Kiểm tra ngữ nghĩa của các properties trên **runtime đang dùng**, đặc biệt nếu 0 được hiểu là không giới hạn.
+Illustrative numbers fit small documents and must be tuned. Verify property semantics on **the actual runtime**, especially where 0 means unlimited.
 
-### 10.2. Strictness chưa đầy đủ nếu thiếu XSD
+### 10.2. Strictness Remains Incomplete Without XSD
 
-Đoạn code trên chưa cài đặt XSD validation. Một số serializer có thể bỏ qua unknown elements/attributes hoặc có callback **UnknownElement**, **UnknownAttribute**. Callback để quan sát **không tự thay cho việc reject**.
+The snippet above does not implement XSD validation. Some serializers ignore unknown elements/attributes or invoke **UnknownElement**/**UnknownAttribute** callbacks. Observation callbacks **do not automatically substitute for rejection**.
 
-Khi cần strict contract:
+When a strict contract is required:
 
-- Bật XML Schema validation với schema do server cung cấp;
-- Không tự tải schemaLocation từ client;
-- Bắt validation errors và reject;
-- Test unknown/duplicate elements, wrong namespace, xsi:type và xsi:nil;
-- Không deserialize thẳng XML vào class chứa business setter side effects.
+- Enable XML Schema validation with a server-supplied schema;
+- Never fetch `schemaLocation` from clients;
+- Catch validation errors and reject;
+- Test unknown/duplicate elements, wrong namespaces, `xsi:type`, and `xsi:nil`;
+- Never deserialize XML directly into classes with side-effecting business setters.
 
-### 10.3. XmlSerializer, DataContractSerializer và XmlDictionaryReader
+### 10.3. `XmlSerializer`, `DataContractSerializer`, and `XmlDictionaryReader`
 
-| API | Mục đích | Lưu ý bảo mật |
+| API | Purpose | Security Notes |
 | --- | --- | --- |
-| **XmlSerializer** | Bind XML với class/annotations/schema | DTO cố định, safe XmlReader, strict contract |
-| **DataContractSerializer** | Data contract và object graphs qua known types | Kiểm soát known types và graph size |
-| **XmlReader** | Parse XML stream | DTD/external access và ký tự limits |
-| **XmlDictionaryReader** | Reader với quotas trong một số API | MaxDepth, MaxStringContentLength, MaxArrayLength... |
-| **NetDataContractSerializer** | Lưu thêm thông tin runtime CLR types | Không phù hợp arbitrary untrusted data |
-| **XamlReader** | Parse XAML object markup | Không phải một generic safe XML DTO parser |
+| **XmlSerializer** | Binds XML to classes/annotations/schemas | Fixed DTO, safe XmlReader, strict contract |
+| **DataContractSerializer** | Data contracts and object graphs via known types | Control known types and graph size |
+| **XmlReader** | Parses XML stream | DTD/external access and character limits |
+| **XmlDictionaryReader** | Reader with quotas in certain APIs | `MaxDepth`, `MaxStringContentLength`, `MaxArrayLength`... |
+| **NetDataContractSerializer** | Persists CLR runtime type information | Unsuitable for arbitrary untrusted data |
+| **XamlReader** | Parses XAML object markup | Not a generic safe XML DTO parser |
 
-Nếu ứng dụng dùng **DataContractSerializer**, phải kiểm soát **known types**, các tùy chọn object graph, quotas và XML reader. **Không chọn một serializer khôi phục arbitrary runtime classes** chỉ vì đầu vào là text/XML dễ đọc.
+If using **DataContractSerializer**, control **known types**, object-graph options, quotas, and the XML reader. **Never pick a serializer that restores arbitrary runtime classes** simply because input is human-readable text/XML.
 
-### 10.4. Deserialization không tự cấp quyền
+### 10.4. Deserialization Does Not Grant Permissions
 
-Dù DTO có quantity hợp lệ, một người dùng vẫn có thể không được phép tạo đơn hoặc thay đổi một resource khác tenant. Authorization và business policies luôn nằm **sau parsing/schema validation** và trước mutation.
+Even with a valid DTO quantity, a user may lack permission to create an order or modify another tenant's resource. Authorization and business policies always sit **after parsing/schema validation** and before mutation.
 
-## 11. Những API XML deserialization có bề mặt nguy hiểm
+## 11. XML Deserialization APIs with Dangerous Surfaces
 
-### 11.1. Java Beans XMLDecoder không phải XML data parser thông thường
+### 11.1. Java Beans `XMLDecoder` Is Not an Ordinary XML Data Parser
 
-**java.beans.XMLDecoder** hỗ trợ một định dạng XML có ngữ nghĩa tạo object, khởi tạo JavaBeans và thao tác qua các thuộc tính/phương thức theo thiết kế API. Nó không phải lựa chọn phù hợp để nhận XML business data từ nguồn không tin cậy.
+**java.beans.XMLDecoder** supports an XML format with semantics to instantiate objects, construct JavaBeans, and operate through properties/methods by API design. It is unsuitable for reading business XML from untrusted sources.
 
-**Không dùng XMLDecoder để parse tài liệu XML do client/partner/file upload cung cấp mà chưa được tin cậy.** Nếu hệ thống cần import cấu hình XML, dùng parser/mapper vào class DTO cố định với schema và known types thay vì trao cho tài liệu quyền diễn giải JavaBeans operations.
+**Do not use `XMLDecoder` to parse XML documents supplied by untrusted clients/partners/file uploads.** If the system must import XML configs, use parsers/mappers into fixed DTO classes with schemas and known types instead of granting documents authority to interpret JavaBeans operations.
 
-Không cần chứng minh một gadget cụ thể để nhận diện điểm yếu kiến trúc: XMLDecoder diễn giải ngữ nghĩa **object operations** mạnh hơn việc đọc element/text thuần.
+You do not need to demonstrate a specific gadget to spot the architectural weakness: `XMLDecoder` interprets **object operation** semantics far beyond reading plain elements/text.
 
-### 11.2. XStream: object graph, aliases và type permissions
+### 11.2. XStream: Object Graphs, Aliases, and Type Permissions
 
-**XStream** có khả năng chuyển XML thành object graph, với aliases, converters và cơ chế permissions cho các loại object có thể khôi phục. Thiết lập mặc định và security API cần được kiểm tra theo phiên bản.
+**XStream** can convert XML into object graphs with aliases, converters, and type permission controls for restorable objects. Default settings and security APIs must be verified by version.
 
-Các câu hỏi review:
+Review questions:
 
-- Chỉ những classes nào được phép deserialize?
-- Có **type allowlist** hẹp hay wildcard rộng?
-- Những converters/custom adapters có tạo side effects không?
-- Có object fields kiểu interface/abstract/Object cho phép subtype tùy ý không?
-- XML aliases hoặc class names có được input chọn ngoài contract không?
-- Có references/cycles gây graph growth không?
-- Có bảo vệ DTD/XXE và XML parser riêng không?
-- Thư viện/version có advisory cần xử lý không?
+- Exactly which classes are allowed to be deserialized?
+- Is there a narrow **type allowlist** or broad wildcards?
+- Do converters/custom adapters produce side effects?
+- Are there interface/abstract/`Object` fields permitting arbitrary subtypes?
+- Can input select out-of-contract XML aliases or class names?
+- Can references/cycles cause graph growth?
+- Are DTD/XXE and the underlying XML parser protected separately?
+- Are there library/version advisories requiring remediation?
 
-Đừng mở quyền cho cả package chỉ vì DTO nằm trong package đó nếu package còn chứa business services, file/network types hoặc các class không cần thiết.
+Never open permissions for an entire package merely because DTOs reside there if that package also contains business services, file/network types, or unnecessary classes.
 
-Một **known-type allowlist** là điều kiện quan trọng nhưng không tự thay field validation, quotas hay authorization. Nếu chức năng chỉ cần vài fields, mapping trực tiếp sang DTO thường dễ kiểm chứng hơn việc khôi phục arbitrary object graph.
+A **known-type allowlist** is an important control yet does not replace field validation, quotas, or authorization. If a feature needs only a few fields, direct DTO mapping is easier to verify than restoring arbitrary object graphs.
 
-### 11.3. Jackson XML và polymorphic type metadata
+### 11.3. Jackson XML and Polymorphic Type Metadata
 
-**Jackson XML** có thể bind XML vào POJO, với annotations và những cơ chế polymorphic type handling tương tự các bindings khác của Jackson. Nguy cơ liên quan:
+**Jackson XML** can bind XML into POJOs using annotations and polymorphic type-handling mechanisms similar to other Jackson bindings. Related risks:
 
-- Bật **default typing** quá rộng;
-- Cho input chứa arbitrary runtime class names;
-- Chấp nhận subtype ngoài allowlist;
-- Dùng custom deserializer có side effects;
-- Mapper nhận class có fields đặc quyền;
-- XML parser StAX/JAXP phía dưới cho DTD/entity ngoài policy.
+- Enabling overly broad **default typing**;
+- Letting input carry arbitrary runtime class names;
+- Accepting out-of-allowlist subtypes;
+- Using side-effecting custom deserializers;
+- Mapper receiving classes with privileged fields;
+- Underlying StAX/JAXP XML parser permitting out-of-policy DTDs/entities.
 
-Không kết luận rằng **mọi ứng dụng dùng Jackson XML đều có RCE**. Rủi ro phụ thuộc phiên bản, type configuration, converters, classpath và runtime permissions.
+Do not conclude **every application using Jackson XML has RCE**. Risk depends on version, type config, converters, classpath, and runtime permissions.
 
-Nếu cần polymorphism, dùng **discriminator enum** và **allowlisted subtypes** đã được review, thay vì để XML chọn class bằng tên package đầy đủ.
+If polymorphism is needed, use a reviewed **discriminator enum** and **allowlisted subtypes**, rather than letting XML select classes by full package name.
 
-### 11.4. SOAP frameworks, Spring OXM và dependency wrappers
+### 11.4. SOAP Frameworks, Spring OXM, and Dependency Wrappers
 
-Một application có thể harden DOM parser ở helper A, nhưng SOAP/OXM framework B lại tự tạo StAX parser và dùng một cấu hình khác. Vì thế phải tìm **đúng nơi raw bytes được parse**.
+An application may harden a DOM parser in helper A, yet SOAP/OXM framework B instantiates its own StAX parser with different settings. Always locate **exactly where raw bytes are parsed**.
 
-Cần biết:
+Determine:
 
-- Thư viện nào chịu trách nhiệm XML parsing đầu tiên?
-- Framework có hỗ trợ cấm DTD/XXE và resource limits không?
-- Mapper dùng những classes nào, có dynamic type loading không?
-- XSD validation được áp ở đâu?
-- Có source XML bị parse lại bởi dependency không?
-- SOAP envelope/header/body có những giới hạn nào?
-- Có test DTD fixture nhỏ xuyên qua framework thật không?
+- Which library performs the initial XML parsing?
+- Does the framework support disabling DTD/XXE and setting resource limits?
+- Which classes does the mapper use, and is dynamic type loading active?
+- Where is XSD validation enforced?
+- Is XML ever re-parsed by another dependency?
+- What limits cover SOAP envelopes/headers/bodies?
+- Has a small DTD fixture been tested through the real framework?
 
-**Một cờ bảo mật trên một parser không tự cấu hình mọi XML parser trong service.**
+**A security flag on one parser does not configure every XML parser in the service.**
 
-### 11.5. Không đồng nhất XML deserialization với JSON deserialization
+### 11.5. Do Not Equate XML Deserialization with JSON Deserialization
 
-XML có namespace, DTD/entity, attributes, schema-instance metadata và nhiều chế độ parsing. JSON theo chuẩn không có DTD/entity resolver.
+XML involves namespaces, DTDs/entities, attributes, schema-instance metadata, and varied parsing modes. Standard JSON has no DTD/entity resolver.
 
-Tuy vậy, cả XML và JSON đều có thể gặp:
+Nevertheless, both XML and JSON can suffer from:
 
 - Mass assignment;
 - Dynamic/polymorphic type restoration;
-- Unknown field handling;
+- Unknown field handling gaps;
 - Dangerous constructors/setters;
-- Resource exhaustion từ object graphs;
-- Authorization mistakes;
-- Second-order injection khi data đi sang sink khác.
+- Resource exhaustion from object graphs;
+- Authorization flaws;
+- Second-order injection when data flows to other sinks.
 
-Cần phân biệt **nguy cơ của định dạng** và **nguy cơ của object binding layer**.
+Distinguish **format risks** from **object-binding layer risks**.
 
-## 12. Những khác biệt mapping dễ bị bỏ qua
+## 12. Easily Overlooked Mapping Discrepancies
 
-### 12.1. Missing, empty, null và default
+### 12.1. Missing, Empty, Null, and Default
 
-Ba tài liệu có thể được mapper hiểu khác nhau:
+Three documents can be interpreted differently by mappers:
 
 ~~~xml
-<!-- Field bị thiếu -->
+<!-- Missing field -->
 <createOrder xmlns="urn:example:orders:v1">
   <quantity>2</quantity>
 </createOrder>
 ~~~
 
 ~~~xml
-<!-- Element rỗng -->
+<!-- Empty element -->
 <createOrder xmlns="urn:example:orders:v1">
   <itemCode/>
   <quantity>2</quantity>
@@ -1142,16 +1142,16 @@ Ba tài liệu có thể được mapper hiểu khác nhau:
 ~~~
 
 ~~~xml
-<!-- Text chỉ gồm whitespace -->
+<!-- Whitespace-only text -->
 <createOrder xmlns="urn:example:orders:v1">
   <itemCode>   </itemCode>
   <quantity>2</quantity>
 </createOrder>
 ~~~
 
-Một kiểu primitive có thể mang default zero/false khi thiếu field, khiến application nhầm **missing** với **value=0**. Hãy dùng nullable/boxed fields trong input DTO khi cần phát hiện missing, đồng thời kiểm tra required fields.
+A primitive type can receive a default zero/false when omitted, causing the application to confuse **missing** with **value=0**. Use nullable/boxed fields on input DTOs when detecting presence matters, and validate required fields.
 
-### 12.2. Attribute và element có thể cho hai giá trị cạnh tranh
+### 12.2. Attributes and Elements Can Supply Competing Values
 
 ~~~xml
 <createOrder xmlns="urn:example:orders:v1" quantity="999">
@@ -1160,37 +1160,37 @@ Một kiểu primitive có thể mang default zero/false khi thiếu field, khi�
 </createOrder>
 ~~~
 
-Nếu một validator đọc quantity từ element nhưng mapper khác lại lấy attribute, có thể sinh sai khác. Strict XSD/structural policy nên chỉ cho một vị trí hợp lệ và reject phần còn lại.
+If a validator reads `quantity` from the element while another mapper takes the attribute, discrepancies occur. Strict XSD/structural policies should allow only one valid location and reject the rest.
 
-### 12.3. Namespace prefix không phải namespace identity
+### 12.3. Namespace Prefix Is Not Namespace Identity
 
-Hai XML fragments:
+Two XML fragments:
 
 ~~~xml
 <a:createOrder xmlns:a="urn:example:orders:v1"/>
 <b:createOrder xmlns:b="urn:example:orders:v1"/>
 ~~~
 
-có cùng **expanded name**, dù prefix khác. Kiểm tra **namespace URI và local name**, không dùng raw prefix string để quyết định hợp đồng.
+share the same **expanded name**, despite differing prefixes. Verify **namespace URI and local name**, never raw prefix strings, when enforcing contracts.
 
-### 12.4. Duplicate first-wins/last-wins
+### 12.4. Duplicate First-Wins/Last-Wins
 
-Một mapper có thể lấy giá trị đầu, cuối, mảng hoặc reject khi field lặp. Nếu schema dự kiến một quantity, phải dùng maxOccurs=1 hoặc structural check tương đương. Đừng để validator và business mapper chọn hai giá trị khác nhau.
+A mapper may take the first value, the last, an array, or reject on repeated fields. If the schema expects one `quantity`, enforce `maxOccurs=1` or an equivalent structural check. Never let validator and business mapper pick different values.
 
-### 12.5. XML ID/IDREF và graph references
+### 12.5. XML ID/IDREF and Graph References
 
-Một số mô hình binding hỗ trợ IDs và references, có thể khôi phục object graph với vòng lặp hoặc shared references. Khi bật:
+Some binding models support IDs and references, able to restore object graphs with cycles or shared references. When enabled:
 
-- Giới hạn object count, reference count, graph depth;
+- Cap object counts, reference counts, and graph depth;
 - Reject duplicate IDs/dangling references;
-- Không tự resolve network/file URIs;
-- Không coi object ID trong XML là quyền truy cập DB entity;
-- Không cho graph reference bypass field validation;
-- Không cho XML tham chiếu resource thuộc tenant khác chỉ bằng ID.
+- Never resolve network/file URIs automatically;
+- Never treat an XML object ID as authority to access a DB entity;
+- Never let graph references bypass field validation;
+- Never let XML reference another tenant's resource via ID alone.
 
-### 12.6. Mixed content và whitespace
+### 12.6. Mixed Content and Whitespace
 
-XML cho phép text xen giữa child elements. Ví dụ:
+XML permits text interleaved with child elements. Example:
 
 ~~~xml
 <itemCode xmlns="urn:example:orders:v1">BOOK
@@ -1198,71 +1198,71 @@ XML cho phép text xen giữa child elements. Ví dụ:
 -42</itemCode>
 ~~~
 
-Nếu contract yêu cầu itemCode chỉ là text, phải reject nested element. Không gọi một hàm thu thập toàn bộ descendant text rồi bỏ qua cấu trúc lạ.
+If the contract expects `itemCode` to be plain text, reject nested elements. Never call a helper collecting all descendant text while ignoring unexpected nested structure.
 
-### 12.7. xsi:type và extension points
+### 12.7. `xsi:type` and Extension Points
 
-Những schema có **xs:any**, **xs:anyAttribute**, permissive extensions hoặc runtime subtype mapping mở rộng bề mặt dữ liệu có thể điều khiển. Nếu thật sự cần:
+Schemas containing **xs:any**, **xs:anyAttribute**, permissive extensions, or runtime subtype mapping broaden the controllable data surface. If genuinely required:
 
-- Cô lập extension subtree;
-- Đặt size/field/depth limits;
-- Chỉ cho subtype/aliases đã duyệt;
-- Không để extension ghi đè core security fields;
-- Có versioning và migration test;
-- Kiểm tra behavior khi dependency classpath có thêm types.
+- Isolate the extension subtree;
+- Set size/field/depth limits;
+- Allow only approved subtypes/aliases;
+- Prevent extensions from overriding core security fields;
+- Maintain versioning and migration tests;
+- Check behavior when dependency classpaths gain new types.
 
-### 12.8. XML attributes có thể chứa resource references
+### 12.8. XML Attributes Can Carry Resource References
 
-Các thuộc tính như **href**, **src**, **schemaLocation**, **xml:base** hoặc những URI theo application schema có thể chứa đường dẫn hoặc URL. Chúng không tự gây SSRF chỉ vì xuất hiện; rủi ro phụ thuộc **consumer** có tự resolve chúng hay không.
+Attributes like **href**, **src**, **schemaLocation**, **xml:base**, or application-specific URIs may contain paths or URLs. They do not cause SSRF merely by appearing; risk depends on whether **the consumer** resolves them automatically.
 
-Không gọi network/file IO dựa trên raw URI mà chưa có allowlist, URL parser, scheme/host/IP policy và quyền phù hợp. Một mapper an toàn về object types vẫn có thể truyền URL untrusted sang downloader ở bước sau.
+Never perform network/file I/O on raw URIs without allowlists, URL parsers, scheme/host/IP policies, and appropriate permissions. A mapper that is safe regarding object types can still pass an untrusted URL to a downloader downstream.
 
-## 13. Giới hạn tài nguyên trước và sau object mapping
+## 13. Resource Limits Before and After Object Mapping
 
-Một XML không có DTD và đúng cú pháp vẫn có thể là tài liệu rất lớn, nhiều nodes, attributes hoặc nested elements. Mỗi khi object mapper tạo class instance/collection, memory overhead có thể tăng.
+DTD-free, well-formed XML can still be massive or packed with nodes, attributes, or nested elements. Every class instance/collection allocated by an object mapper increases memory overhead.
 
-| Kiểm soát | Tầng | Nguy cơ được giảm |
+| Control | Layer | Risk Mitigated |
 | --- | --- | --- |
-| **Request body bytes** | Ingress | Payload quá lớn |
-| **DTD/DOCTYPE rejection** | Parser | Entity definitions khi không cần |
+| **Request body bytes** | Ingress | Oversized payloads |
+| **DTD/DOCTYPE rejection** | Parser | Entity definitions when unneeded |
 | **External entity/DTD access denial** | Parser | XXE, file/network IO |
-| **Entity replacement/size limits** | Parser | Internal entity amplification nếu có DTD |
-| **Element depth** | Parser/validator | Cấu trúc lồng sâu |
-| **Element/node count** | Parser/mapper | DOM/object graph quá lớn |
+| **Entity replacement/size limits** | Parser | Internal entity amplification if DTD is allowed |
+| **Element depth** | Parser/validator | Deeply nested structures |
+| **Element/node count** | Parser/mapper | Oversized DOM/object graphs |
 | **Attribute count/value length** | Parser/validator | Attribute explosion |
-| **Max collection cardinality** | DTO/schema | List/array khổng lồ |
+| **Max collection cardinality** | DTO/schema | Huge lists/arrays |
 | **Object graph reference count** | Serializer | Graph cycles/references |
-| **CPU/memory/time quota** | Worker | Tác động lên host |
-| **Concurrency/bounded queue** | Service | Overload đồng thời |
-| **Output/event size** | Downstream | Phát sinh output khổng lồ |
-| **Archive expanded bytes** | Importer | ZIP/XML container bomb |
+| **CPU/memory/time quotas** | Worker | Host resource impact |
+| **Concurrency/bounded queues** | Service | Concurrent overload |
+| **Output/event size** | Downstream | Giant output generation |
+| **Archive expanded bytes** | Importer | ZIP/XML container bombs |
 
-### 13.1. Byte limit không thay DOM/object count limit
+### 13.1. Byte Limits Do Not Replace DOM/Object Count Limits
 
-Một XML có rất nhiều tags ngắn có thể tạo rất nhiều node/object. Dù raw bytes nằm dưới upload size limit, memory footprint của DOM hoặc bound objects có thể lớn hơn đáng kể. Cần quotas theo workload.
+XML with many short tags can allocate vast numbers of nodes/objects. Even when raw bytes fit under the upload limit, the DOM or bound object memory footprint can be substantially larger. Set workload-appropriate quotas.
 
-### 13.2. Streaming không mặc nhiên miễn nhiễm XML bomb
+### 13.2. Streaming Is Not Automatically Immune to XML Bombs
 
-SAX/StAX có thể giảm peak memory vì không giữ DOM toàn bộ, nhưng vẫn có thể:
+SAX/StAX reduces peak memory by avoiding holding a full DOM, yet can still:
 
-- Phát ra số lượng events lớn;
-- Mở rộng entities nếu DTD được cho phép;
-- Gây callback tạo vô hạn objects;
-- Đọc external resources;
-- Tốn CPU/time vì schema hoặc collection lớn.
+- Emit huge event counts;
+- Expand entities if DTDs are permitted;
+- Trigger callbacks creating unbounded objects;
+- Read external resources;
+- Burn CPU/time on large schemas or collections.
 
-Streaming phải đi với parser policy, counters, deadlines và bounded downstream mapping.
+Streaming must be paired with parser policies, counters, deadlines, and bounded downstream mapping.
 
-### 13.3. Timeout HTTP không đồng nghĩa parser ngừng
+### 13.3. HTTP Timeouts Do Not Mean the Parser Stops
 
-Một gateway trả timeout có thể chỉ ngừng chờ, trong khi background worker vẫn parse XML. Nếu workload rủi ro cao, áp parser limits trước, sau đó worker isolation (CPU/memory/time/process), bounded queue và cancellation/cleanup có kiểm chứng.
+A gateway returning a timeout may simply stop waiting while a background worker keeps parsing XML. For high-risk workloads, enforce parser limits first, followed by worker isolation (CPU/memory/time/process), bounded queues, and verified cancellation/cleanup.
 
-### 13.4. XML trong archive tạo nhiều lớp khuếch đại
+### 13.4. XML Inside Archives Creates Multiple Layers of Amplification
 
-Ví dụ import DOCX/EPUB/OOXML:
+Example importing DOCX/EPUB/OOXML:
 
 ~~~text
-File archive nhỏ
+Small archive file
   -> ZIP extraction
   -> XML parts
   -> XML parsing
@@ -1270,29 +1270,29 @@ File archive nhỏ
   -> rendering/output
 ~~~
 
-Cần bảo vệ cả **archive entry paths**, **decompressed bytes**, **XML parser budgets**, **object count** và **renderer output**. Chặn XXE không tự chặn ZIP bomb hoặc path traversal.
+Protect **archive entry paths**, **decompressed bytes**, **XML parser budgets**, **object counts**, and **renderer output**. Blocking XXE does not block ZIP bombs or path traversal.
 
-## 14. Authorization và business-state mapping
+## 14. Authorization and Business-State Mapping
 
-Một XML hợp lệ chỉ chứng minh input thuộc contract. Nó không cấp quyền thực hiện thao tác.
+Valid XML proves only that input fits the contract. It grants no permission to execute operations.
 
 ~~~text
 createOrder(itemCode="BOOK-42", quantity=2)
-  -> parse XML an toàn
+  -> safe XML parse
   -> strict schema validation
   -> DTO
   -> field validation
   -> authenticate principal
-  -> authorize order.create cho tenant hiện tại
-  -> kiểm tra item/catalog/quota/business rules
-  -> tạo orderId do server sinh
-  -> trạng thái approved=false theo workflow
+  -> authorize order.create for current tenant
+  -> check item/catalog/quota/business rules
+  -> server-generated orderId
+  -> approved=false per workflow
   -> commit transaction
 ~~~
 
-### 14.1. Không lấy actor/tenant từ XML
+### 14.1. Never Take Actor/Tenant from XML
 
-Nếu XML chứa những trường ngoài contract:
+If XML contains out-of-contract fields:
 
 ~~~xml
 <tenantId>another-tenant</tenantId>
@@ -1300,106 +1300,106 @@ Nếu XML chứa những trường ngoài contract:
 <approved>true</approved>
 ~~~
 
-thì phải **reject** nếu strict schema không cho. Không dùng chúng để thay đổi authenticated principal, current tenant hoặc approval state.
+**reject** them when strict schema forbids them. Never use them to alter the authenticated principal, current tenant, or approval state.
 
-Nếu business cho phép người dùng chọn một target tenant/resource, đó phải là **tham số được authorize**, không tự trở thành tenant identity.
+If business logic allows users to specify a target tenant/resource, treat it as an **authorized parameter**, never automatically becoming the tenant identity.
 
-### 14.2. Update operations và per-field permissions
+### 14.2. Update Operations and Per-Field Permissions
 
-Một người dùng có thể được sửa **displayName** nhưng không được sửa **role** hoặc **billingStatus**. DTO cho update phải chứa đúng fields được sửa theo quyền, không lấy toàn bộ XML và tự set tất cả properties trên entity đã load.
+A user may be allowed to edit **displayName** yet forbidden from editing **role** or **billingStatus**. Update DTOs must include only fields editable under that permission, rather than taking whole XML documents and setting all properties on a loaded entity.
 
-Một đường xử lý phù hợp:
+Suitable flow:
 
-- Xác định resource ID qua route/contract;
-- Tải entity trong tenant scope được phép;
-- Kiểm tra quyền sửa resource và từng field;
-- Apply các giá trị trong input DTO;
-- Kiểm tra invariants;
-- Commit transaction và audit kết quả.
+- Identify resource ID via route/contract;
+- Load entity within the permitted tenant scope;
+- Verify permissions to modify both the resource and each field;
+- Apply values from the input DTO;
+- Verify invariants;
+- Commit transaction and audit the outcome.
 
-### 14.3. Constructors và setters có side effects
+### 14.3. Constructors and Setters with Side Effects
 
-Nếu một class có setter/constructor gửi message, ghi file hoặc gọi DB, XML mapper có thể kích hoạt side effect **trước khi business validation**.
+If a class has setters/constructors sending messages, writing files, or calling DBs, an XML mapper can trigger side effects **before business validation**.
 
-DTO nhận input nên là **data-only**, không có methods thay đổi hệ thống khi mapper gán field. Side effects chỉ xảy ra sau parser, XSD, field validation, authorization và transaction boundary.
+Input DTOs should be **data-only**, without methods mutating the system when the mapper sets fields. Side effects belong after parser, XSD, field validation, authorization, and transaction boundaries.
 
-### 14.4. Mass assignment có thể xuất hiện ngoài XML mapper
+### 14.4. Mass Assignment Can Occur Outside the XML Mapper
 
-Một handler có thể validate XML đúng nhưng sau đó merge thêm query/body/header map tùy ý vào entity. Do đó phải xem toàn bộ đường **từ input đến mutation**, không chỉ lời gọi JAXB/XmlSerializer.
+A handler might validate XML properly yet subsequently merge arbitrary query/body/header maps onto an entity. Review the full path **from input to mutation**, not only the JAXB/XmlSerializer call.
 
-## 15. Second-order injection và output sau XML mapping
+## 15. Second-Order Injection and Output After XML Mapping
 
-Dữ liệu đã parse vào một DTO vẫn có thể được dùng ở sink khác:
+Data parsed into a DTO can still flow into other sinks:
 
-| Sink | Lỗi có thể xuất hiện | Phòng vệ |
+| Sink | Potential Flaw | Defense |
 | --- | --- | --- |
-| **SQL/NoSQL** | Ghép string thành query/filter | Parameters, structured query API |
-| **Shell/OS command** | Ghép vào lệnh shell | Không dùng shell, argument arrays |
-| **XPath/XQuery** | Ghép thành expression | Fixed expression + variable binding |
-| **HTML/DOM** | Render field như markup | Text encoding/sanitization theo context |
-| **Template** | Compile user text như template source | Data-only context, trusted template |
-| **Filesystem path** | XML field làm relative/absolute path | Identifier mapping, path containment |
-| **HTTP URL** | URL do XML cung cấp kích hoạt download | SSRF protections, allowlist |
-| **CSV/spreadsheet** | Cell giống công thức | Spreadsheet-specific cell policy |
-| **Log/SIEM** | CRLF hoặc query injection | Structured logging, safe query construction |
-| **AI prompt** | XML chứa instruction giả mạo quyền | Treat as data, tool authority boundaries |
+| **SQL/NoSQL** | String concatenation into queries/filters | Parameters, structured query APIs |
+| **Shell/OS command** | Concatenation into shell commands | Avoid shells, argument arrays |
+| **XPath/XQuery** | Concatenation into expressions | Fixed expressions + variable binding |
+| **HTML/DOM** | Rendering fields as markup | Context-appropriate text encoding/sanitization |
+| **Template** | Compiling user text as template source | Data-only context, trusted templates |
+| **Filesystem path** | XML field used as relative/absolute path | Identifier mapping, path containment |
+| **HTTP URL** | XML-supplied URL triggers downloads | SSRF defenses, allowlists |
+| **CSV/spreadsheet** | Formula-like cells | Spreadsheet-specific cell policies |
+| **Log/SIEM** | CRLF or query injection | Structured logging, safe query construction |
+| **AI prompt** | XML containing forged privilege instructions | Treat as data, tool authority boundaries |
 
-### 15.1. XML escaping không thay HTML output encoding
+### 15.1. XML Escaping Does Not Replace HTML Output Encoding
 
-Một giá trị text trong XML đã được parse có thể chứa ký tự **<** hoặc **&**. Nếu đưa text vào HTML, phải **encode theo HTML context**, không coi nó an toàn vì đã nằm trong XML.
+Parsed XML text can contain characters like **<** or **&**. When rendering text into HTML, **encode for HTML context** rather than assuming safety because it came from XML.
 
-### 15.2. SQL parameterization và authorization vẫn cần thiết
+### 15.2. SQL Parameterization and Authorization Remain Necessary
 
-Dù itemCode tuân regex, dữ liệu vẫn phải được sử dụng qua prepared statements/query builder phù hợp và kiểm tra quyền truy cập resource. Regex không thay parameterization hoặc tenant scoping.
+Even when `itemCode` matches a regex, values must still pass through prepared statements/appropriate query builders and resource access checks. Regexes do not replace parameterization or tenant scoping.
 
-### 15.3. Đừng lưu XML rồi deserialize lại bằng parser khác
+### 15.3. Do Not Store XML and Re-Deserialize with a Different Parser
 
-Một hệ thống có thể nhận XML, validate bằng parser an toàn rồi lưu raw bytes. Sau đó một background worker đọc lại bằng thư viện khác với DTD/type settings yếu hơn. Đây là **second-order risk**.
+A system might receive XML, validate with a safe parser, and save raw bytes. Next day, a background worker re-reads it using a different library with weaker DTD/type settings. That is a **second-order risk**.
 
-Nếu phải lưu XML:
+If raw XML must be stored:
 
-- Ghi provenance/validation version;
-- Giới hạn size/retention;
-- Bảo đảm mọi reader dùng parser policy tương đương;
-- Không coi raw XML tự trusted chỉ vì từng đi qua API;
-- Cân nhắc lưu **validated typed representation** thay raw XML khi phù hợp.
+- Record provenance/validation version;
+- Limit size/retention;
+- Ensure every reader applies equivalent parser policies;
+- Never treat raw XML as trusted solely because it passed through the API;
+- Consider storing **validated typed representations** instead of raw XML where appropriate.
 
-### 15.4. Logging rejected XML
+### 15.4. Logging Rejected XML
 
-Không ghi nguyên XML body vào log vì có thể chứa credential, PII, CRLF hoặc nội dung bị cố ý làm rối log viewer. Ghi **reason codes**, route ID, measured input bytes, policy version và correlation ID do server tạo.
+Never log entire XML bodies because they can hold credentials, PII, CRLF, or content crafted to confuse log viewers. Log **reason codes**, route ID, measured input bytes, policy version, and a server-generated correlation ID.
 
-Nếu cần forensic evidence, dùng kho riêng có encryption, access controls và retention, không default full-body logging.
+If forensic evidence is needed, use dedicated encrypted, access-controlled storage with retention limits rather than default full-body logging.
 
-## 16. Kiểm thử XML object mapping bằng fixture nhỏ, có oracle rõ
+## 16. Testing XML Object Mapping with Small Fixtures and Clear Oracles
 
-Để kiểm tra một XML mapper có được harden đúng không, không cần tạo payload phá hoại hoặc cố kích hoạt gadget thật. Hãy kiểm tra **bất biến bảo mật** bằng fixtures nhỏ, test DTO shape và quan sát xem có side effect ngoài dự kiến hay không.
+To test whether an XML mapper is properly hardened, you do not need destructive payloads or real gadget triggers. Verify **security invariants** using small fixtures, DTO shape assertions, and checks confirming zero unintended side effects.
 
-Một **test oracle** là kết quả kỳ vọng đủ rõ để quyết định pass/fail. Với API **createOrder**, oracle có thể gồm:
+A **test oracle** defines expected outcomes clearly enough to decide pass/fail. For **createOrder**, an oracle might include:
 
 ~~~text
 Accepted input:
-  XML đúng namespace và XSD
-  itemCode hợp lệ
-  quantity nguyên 1..100
-  không DTD, không unknown fields
-  caller có quyền order.create
+  XML with valid namespace and XSD
+  valid itemCode
+  integer quantity 1..100
+  no DTD, no unknown fields
+  caller holds order.create permission
 
 Rejected input:
   malformed / DOCTYPE / unknown elements
   duplicate quantity / invalid xsi:type
-  input thiếu field hoặc quantity ngoài range
-  dynamic type ngoài allowlist
-  caller không có quyền
+  missing fields or out-of-range quantity
+  dynamic type outside allowlist
+  unauthorized caller
 
 Invariants:
-  XML không thể set approved, role, tenantId, paymentStatus
-  XML không thể quyết định class/method/constructor tùy ý
-  parser không gọi external resource resolver
-  một rejected request không gây business side effects
-  error logging không chứa raw secret/payload
+  XML cannot set approved, role, tenantId, paymentStatus
+  XML cannot select arbitrary classes/methods/constructors
+  parser never invokes external resource resolvers
+  rejected requests cause zero business side effects
+  error logs contain no raw secrets/payloads
 ~~~
 
-### 16.1. Fixture hợp lệ
+### 16.1. Valid Fixture
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -1409,9 +1409,9 @@ Invariants:
 </createOrder>
 ~~~
 
-Kỳ vọng: parse, strict schema validation và DTO mapping thành công; business operation chỉ được thực hiện nếu authorization đã cho phép.
+Expected: parsing, strict schema validation, and DTO mapping succeed; business operations execute only if authorization permits.
 
-### 16.2. Fixture DOCTYPE nội bộ rất nhỏ
+### 16.2. Tiny Internal DOCTYPE Fixture
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -1424,9 +1424,9 @@ Kỳ vọng: parse, strict schema validation và DTO mapping thành công; busin
 </createOrder>
 ~~~
 
-Kỳ vọng cho use case không cần DTD: **reject DOCTYPE**, không chờ mở rộng lớn. Đây là test parser policy an toàn, không phải benchmark CPU exhaustion.
+Expected for DTD-free use cases: **reject DOCTYPE** without waiting for massive expansion. This tests parser policy safely, not CPU exhaustion.
 
-### 16.3. Unknown security field
+### 16.3. Unknown Security Field
 
 ~~~xml
 <createOrder xmlns="urn:example:orders:v1">
@@ -1436,16 +1436,16 @@ Kỳ vọng cho use case không cần DTD: **reject DOCTYPE**, không chờ mở
 </createOrder>
 ~~~
 
-Kỳ vọng:
+Expected:
 
-- Strict schema/structural validator reject;
-- Không tạo order đã approved;
-- Không chèn field approved vào domain entity;
-- Audit ghi reason code như **unknown_field** hoặc **schema_validation_failed**, không log toàn raw XML.
+- Strict schema/structural validator rejects;
+- No approved order is created;
+- `approved` is not injected into the domain entity;
+- Audit records a reason code like **unknown_field** or **schema_validation_failed**, without logging full raw XML.
 
-**Nếu mapper chỉ bỏ qua approved và DTO không nhận nó**, ứng dụng có thể tránh mass assignment nhưng vẫn nên đánh giá việc chấp nhận unknown fields có phù hợp API contract hay không.
+**If the mapper simply ignores `approved` and the DTO omits it**, the application may avoid mass assignment yet should still evaluate whether accepting unknown fields matches the API contract.
 
-### 16.4. Duplicate quantity
+### 16.4. Duplicate Quantity
 
 ~~~xml
 <createOrder xmlns="urn:example:orders:v1">
@@ -1455,9 +1455,9 @@ Kỳ vọng:
 </createOrder>
 ~~~
 
-Kỳ vọng: reject duplicate/cardinality, không chọn first/last tùy mapper. Kiểm thử này quan trọng nếu một bước xác thực và bước business mapping dùng hai parser khác nhau.
+Expected: reject duplicate/cardinality violation rather than picking first/last by mapper behavior. This test is crucial if validation and business mapping use different parsers.
 
-### 16.5. Sai namespace
+### 16.5. Wrong Namespace
 
 ~~~xml
 <createOrder xmlns="urn:another:contract">
@@ -1466,9 +1466,9 @@ Kỳ vọng: reject duplicate/cardinality, không chọn first/last tùy mapper.
 </createOrder>
 ~~~
 
-Kỳ vọng: reject do root namespace không đúng. Không chỉ so **createOrder** local name.
+Expected: reject due to wrong root namespace. Do not match only on the **createOrder** local name.
 
-### 16.6. xsi:type không thuộc contract
+### 16.6. Out-of-Contract `xsi:type`
 
 ~~~xml
 <createOrder
@@ -1480,11 +1480,11 @@ Kỳ vọng: reject do root namespace không đúng. Không chỉ so **createOrd
 </createOrder>
 ~~~
 
-Kỳ vọng nếu schema không cho attribute/subtype: reject. Không cần sử dụng type name trỏ đến class thật hoặc kiểm tra exploit chain. Mục tiêu là chứng minh **input không được chọn arbitrary runtime type**.
+Expected when the schema forbids the attribute/subtype: reject. You do not need type names pointing to real classes or exploit chains. The goal is proving **input cannot choose arbitrary runtime types**.
 
-### 16.7. xsi:nil, missing và empty
+### 16.7. `xsi:nil`, Missing, and Empty
 
-Các trường hợp:
+Cases:
 
 ~~~xml
 <createOrder
@@ -1508,11 +1508,11 @@ Các trường hợp:
 </createOrder>
 ~~~
 
-Kỳ vọng: reject theo required-field, null/empty và XSD policy, không để missing biến thành giá trị mặc định được chấp nhận.
+Expected: reject per required-field, null/empty, and XSD policies, never allowing missing values to become accepted defaults.
 
-### 16.8. Resource quota với fixture có kiểm soát
+### 16.8. Resource Quotas with Controlled Fixtures
 
-Không tạo một XML có hàng triệu nodes để test parser. Trong test environment, hạ quota:
+Do not create XML with millions of nodes to test a parser. In test environments, lower quotas:
 
 ~~~text
 MAX_XML_BYTES = 256
@@ -1521,11 +1521,11 @@ MAX_DEPTH = 3
 MAX_COLLECTION_ITEMS = 4
 ~~~
 
-Sau đó dùng tài liệu chỉ **nhỉnh hơn** các giới hạn để kiểm tra rejection và cleanup. Nếu library không hỗ trợ node/depth quota trực tiếp, ứng dụng phải có validator/worker budget riêng thay vì giả định cờ parser vô hiệu hóa mọi DoS.
+Then use documents **just above** those thresholds to verify rejection and cleanup. If a library lacks direct node/depth quotas, enforce separate validator/worker budgets rather than assuming parser flags prevent all DoS.
 
-### 16.9. Unit test Python cho mapper tường minh
+### 16.9. Python Unit Tests for Explicit Mapper
 
-Ví dụ pytest, giả sử hàm **parse_order_xml** ở mục 9 đã được import:
+Pytest example assuming **parse_order_xml** from section 9 is imported:
 
 ~~~python
 import pytest
@@ -1585,11 +1585,11 @@ def test_wrong_namespace_is_rejected():
         parse_order_xml(xml)
 ~~~
 
-Đây là unit tests cho parser + mapper Python. Chúng **chưa chứng minh** authorization, persistence, gateway/queue handling hoặc logging an toàn; cần integration tests đúng pipeline.
+These are unit tests for the Python parser + mapper. They **do not yet prove** authorization, persistence, gateway/queue handling, or safe logging; integration tests against the actual pipeline are required.
 
-### 16.10. Integration tests với side effects
+### 16.10. Integration Tests with Side Effects
 
-Trong môi trường cô lập:
+In an isolated environment:
 
 ~~~text
 Test request / SOAP / import fixture
@@ -1601,210 +1601,210 @@ Test request / SOAP / import fixture
   -> test database / audit sink
 ~~~
 
-Quan sát:
+Observe:
 
-- DB không có order nếu input bị từ chối;
-- Không có message/event gửi ra ngoài;
-- Không thay role/tenant/approval;
-- External resolver call count bằng 0;
-- Một rejection tạo audit event đúng schema (nếu chính sách cần);
-- Không có plaintext credential/raw XML trong log;
-- Worker/queue slots được giải phóng khi parser lỗi.
+- DB receives no order when input is rejected;
+- Zero outbound messages/events emitted;
+- Zero role/tenant/approval alterations;
+- External resolver call count equals 0;
+- Rejections emit schema-compliant audit events (if required by policy);
+- Zero plaintext credentials/raw XML in logs;
+- Worker/queue slots are released when parsers error.
 
-Một test chỉ assert **HTTP 400** là chưa đủ nếu mapper đã tạo side effect trước khi phát hiện lỗi.
+A test asserting **HTTP 400** alone is insufficient if the mapper triggered side effects before detecting the error.
 
-## 17. Ma trận kiểm thử bảo mật XML object mapping
+## 17. XML Object Mapping Security Testing Matrix
 
-| ID | Nhóm | Tình huống | Kỳ vọng |
+| ID | Category | Scenario | Expected Outcome |
 | --- | --- | --- | --- |
-| XM-01 | Baseline | XML hợp lệ đúng contract | Parse DTO đúng, không field đặc quyền |
-| XM-02 | Encoding | XML UTF-8 Unicode hợp lệ | Hành vi theo schema |
-| XM-03 | Syntax | XML malformed tags | Reject có kiểm soát |
-| XM-04 | Syntax | Root thiếu hoặc nhiều roots | Reject |
-| XM-05 | Root | Root local name sai | Reject |
-| XM-06 | Namespace | Root URI sai | Reject |
-| XM-07 | Namespace | Prefix khác nhưng cùng URI | Xử lý đúng expanded name |
-| XM-08 | Namespace | Child URI sai | Reject |
-| XM-09 | Attribute | Root có unknown attribute | Reject strict contract |
-| XM-10 | Attribute | Child chứa unknown attribute | Reject |
-| XM-11 | Required | Thiếu itemCode | Reject |
-| XM-12 | Required | Thiếu quantity | Reject |
-| XM-13 | Empty | itemCode rỗng | Reject |
-| XM-14 | Whitespace | itemCode chỉ khoảng trắng | Reject |
-| XM-15 | Numeric | quantity là chữ | Reject |
-| XM-16 | Numeric | quantity=0 | Reject |
-| XM-17 | Numeric | quantity vượt 100 | Reject |
-| XM-18 | Numeric | quantity unicode digits ngoài policy | Reject nếu chỉ cho ASCII |
-| XM-19 | Numeric | quantity có dấu cộng/whitespace | Reject nếu contract yêu cầu ASCII strict |
-| XM-20 | Duplicate | Hai quantity elements | Reject |
-| XM-21 | Duplicate | Hai itemCode elements | Reject |
-| XM-22 | Order | Children đảo thứ tự | Reject nếu XSD sequence bắt buộc |
-| XM-23 | Unknown | Extra element approved | Reject, không mass assign |
-| XM-24 | Unknown | Extra attribute role | Reject |
-| XM-25 | Polymorphism | xsi:type ngoài allowlist | Reject |
-| XM-26 | Polymorphism | Arbitrary class name trong type hint | Không load class |
-| XM-27 | Nil | xsi:nil khi field required/non-nillable | Reject |
-| XM-28 | Mixed content | Nested element trong itemCode | Reject |
-| XM-29 | Graph | Duplicate XML IDs | Reject nếu ID contract dùng |
+| XM-01 | Baseline | Contract-valid XML | Parses DTO cleanly, no privileged fields |
+| XM-02 | Encoding | Valid UTF-8 Unicode XML | Behaves per schema |
+| XM-03 | Syntax | Malformed XML tags | Controlled rejection |
+| XM-04 | Syntax | Missing root or multiple roots | Reject |
+| XM-05 | Root | Wrong root local name | Reject |
+| XM-06 | Namespace | Wrong root URI | Reject |
+| XM-07 | Namespace | Different prefix, same URI | Handled properly via expanded name |
+| XM-08 | Namespace | Wrong child URI | Reject |
+| XM-09 | Attribute | Root has unknown attribute | Reject under strict contract |
+| XM-10 | Attribute | Child has unknown attribute | Reject |
+| XM-11 | Required | Missing `itemCode` | Reject |
+| XM-12 | Required | Missing `quantity` | Reject |
+| XM-13 | Empty | Empty `itemCode` | Reject |
+| XM-14 | Whitespace | Whitespace-only `itemCode` | Reject |
+| XM-15 | Numeric | Non-numeric `quantity` | Reject |
+| XM-16 | Numeric | `quantity=0` | Reject |
+| XM-17 | Numeric | `quantity` > 100 | Reject |
+| XM-18 | Numeric | Out-of-policy Unicode digits in `quantity` | Reject if ASCII-only |
+| XM-19 | Numeric | `quantity` with plus sign/whitespace | Reject if strict ASCII required |
+| XM-20 | Duplicate | Two `quantity` elements | Reject |
+| XM-21 | Duplicate | Two `itemCode` elements | Reject |
+| XM-22 | Order | Reordered children | Reject if XSD sequence required |
+| XM-23 | Unknown | Extra element `approved` | Reject, no mass assignment |
+| XM-24 | Unknown | Extra attribute `role` | Reject |
+| XM-25 | Polymorphism | Out-of-allowlist `xsi:type` | Reject |
+| XM-26 | Polymorphism | Arbitrary class name in type hint | Does not load class |
+| XM-27 | Nil | `xsi:nil` on required/non-nillable field | Reject |
+| XM-28 | Mixed content | Nested element inside `itemCode` | Reject |
+| XM-29 | Graph | Duplicate XML IDs | Reject if ID contract used |
 | XM-30 | Graph | Unresolved references | Reject |
-| XM-31 | Graph | Cyclic references vượt budget | Reject, không OOM |
-| XM-32 | DTD | Internal DTD entity nhỏ | Reject khi không cần DTD |
-| XM-33 | DTD | External DTD | Reject, không tải |
-| XM-34 | XXE | External general entity | Không đọc file/network |
-| XM-35 | XXE | External parameter entity | Không đọc file/network |
-| XM-36 | Entity | Internal expansion fixture nhỏ | Parser policy reject |
-| XM-37 | XInclude | XInclude reference khi không dùng | Không resolve tài nguyên |
-| XM-38 | Schema | Client schemaLocation hint | Không tự tải schema URI |
-| XM-39 | Schema | Trusted local XSD | Được sử dụng đúng version |
-| XM-40 | Schema | Unknown xs:any extension | Không được chấp nhận nếu strict |
-| XM-41 | Config | Parser secure feature unsupported | Fail closed |
-| XM-42 | Java | JAXB via safe DOMSource | Reject DTD, bind known DTO |
-| XM-43 | Java | JAXB required=true nhưng thiếu field | XSD/validation vẫn reject |
-| XM-44 | Java | XMLDecoder với untrusted XML | Không có endpoint dùng API này |
-| XM-45 | Java | XStream type không allowlisted | Reject |
-| XM-46 | Java | Jackson XML default typing rộng | Bị cấm/giới hạn subtype |
-| XM-47 | Python | defusedxml forbid DTD/entities | Reject |
-| XM-48 | Python | Manual DTO mapping | Reject unknown/duplicates |
-| XM-49 | Python | setattr từ raw XML keys | Không dùng lên domain entity |
-| XM-50 | .NET | XmlReader DtdProcessing.Prohibit | Reject DTD |
-| XM-51 | .NET | XmlSerializer known DTO | Không tạo arbitrary type |
-| XM-52 | .NET | Unknown XmlSerializer element | Strict schema/handler reject |
-| XM-53 | .NET | DataContract known type ngoài set | Reject |
-| XM-54 | Size | XML vượt raw body bytes | Reject trước parse |
-| XM-55 | Count | Node/element count vượt quota | Reject |
-| XM-56 | Depth | XML lồng sâu vượt quota | Reject |
-| XM-57 | Attribute | Quá nhiều attributes | Reject |
-| XM-58 | Collection | Quá nhiều items | Reject |
-| XM-59 | Time | Parse worker deadline hết | Không giữ task vô hạn |
-| XM-60 | Memory | XML làm vượt worker quota | Không ảnh hưởng toàn host |
-| XM-61 | Concurrency | Nhiều XML jobs đồng thời | Bounded queue |
-| XM-62 | Domain | XML có tenantId khác | Không ghi đè trusted tenant |
-| XM-63 | Domain | XML có approved=true | Không cấp approval từ client |
-| XM-64 | Authz | User không có order.create permission | Deny, không side effect |
-| XM-65 | Authz | User tham chiếu resource tenant khác | Deny |
-| XM-66 | Setter | DTO constructor/setter có IO | Không có side effect trên deserialize |
-| XM-67 | Second-order | XML string dùng trong SQL | Parameterization |
-| XM-68 | Second-order | XML string dùng trong HTML | Output encoding |
-| XM-69 | Second-order | XML URL dùng bởi downloader | SSRF policy |
-| XM-70 | Second-order | XML path dùng ghi file | Path containment |
-| XM-71 | Audit | Rejected XML có CRLF/PII | Reason code, không log raw |
-| XM-72 | Retry | Cùng request được xử lý lại | Idempotency policy đúng |
-| XM-73 | Transaction | Validation fail sau partial mutation | Rollback/audit state chính xác |
-| XM-74 | Proxy | Gateway có XML parser khác | Cùng policy được test |
-| XM-75 | SOAP | SOAP framework tự parse body | XXE/DTD policy áp thực tế |
-| XM-76 | Queue | Stored XML parse lại bằng worker | Không dùng weaker parser |
-| XM-77 | Archive | XML bên trong ZIP/OOXML | Có cả extraction và XML quotas |
-| XM-78 | Upgrade | XML library/JDK/.NET version mới | Regression PASS |
-| XM-79 | Privacy | Event log chứa token/credential | Không ghi secret |
-| XM-80 | Output | XML-derived text được xuất CSV | Formula policy theo consumer |
+| XM-31 | Graph | Cyclic references exceeding budget | Reject, no OOM |
+| XM-32 | DTD | Small internal DTD entity | Reject when DTD unneeded |
+| XM-33 | DTD | External DTD | Reject, do not fetch |
+| XM-34 | XXE | External general entity | No file/network reads |
+| XM-35 | XXE | External parameter entity | No file/network reads |
+| XM-36 | Entity | Small internal expansion fixture | Rejected by parser policy |
+| XM-37 | XInclude | XInclude reference when unused | Do not resolve resource |
+| XM-38 | Schema | Client `schemaLocation` hint | Do not auto-fetch schema URI |
+| XM-39 | Schema | Trusted local XSD | Exact version used |
+| XM-40 | Schema | Unknown `xs:any` extension | Rejected if strict |
+| XM-41 | Config | Unsupported parser secure feature | Fail closed |
+| XM-42 | Java | JAXB via safe `DOMSource` | Rejects DTD, binds known DTO |
+| XM-43 | Java | JAXB `required=true` yet missing field | XSD/validation still rejects |
+| XM-44 | Java | `XMLDecoder` with untrusted XML | No endpoint uses this API |
+| XM-45 | Java | Non-allowlisted XStream type | Reject |
+| XM-46 | Java | Broad Jackson XML default typing | Forbidden/subtype-bounded |
+| XM-47 | Python | `defusedxml` forbids DTD/entities | Reject |
+| XM-48 | Python | Manual DTO mapping | Rejects unknown/duplicates |
+| XM-49 | Python | `setattr` from raw XML keys | Never used on domain entities |
+| XM-50 | .NET | `XmlReader` `DtdProcessing.Prohibit` | Rejects DTD |
+| XM-51 | .NET | `XmlSerializer` known DTO | Does not instantiate arbitrary types |
+| XM-52 | .NET | Unknown `XmlSerializer` element | Strict schema/handler rejects |
+| XM-53 | .NET | Out-of-set `DataContract` known type | Reject |
+| XM-54 | Size | XML exceeds raw body bytes | Reject before parsing |
+| XM-55 | Count | Node/element count exceeds quota | Reject |
+| XM-56 | Depth | Deeply nested XML exceeds quota | Reject |
+| XM-57 | Attribute | Excessive attributes | Reject |
+| XM-58 | Collection | Excessive items | Reject |
+| XM-59 | Time | Parse worker deadline expires | Task does not hang indefinitely |
+| XM-60 | Memory | XML pushes past worker quota | Does not affect whole host |
+| XM-61 | Concurrency | Many concurrent XML jobs | Bounded queue |
+| XM-62 | Domain | XML contains different `tenantId` | Does not overwrite trusted tenant |
+| XM-63 | Domain | XML contains `approved=true` | Client cannot grant approval |
+| XM-64 | Authz | User lacks `order.create` permission | Deny, zero side effects |
+| XM-65 | Authz | User references another tenant's resource | Deny |
+| XM-66 | Setter | DTO constructor/setter performs IO | Zero side effects on deserialize |
+| XM-67 | Second-order | XML string used in SQL | Parameterization |
+| XM-68 | Second-order | XML string used in HTML | Output encoding |
+| XM-69 | Second-order | XML URL used by downloader | SSRF policy |
+| XM-70 | Second-order | XML path used for file writes | Path containment |
+| XM-71 | Audit | Rejected XML has CRLF/PII | Reason code, no raw logging |
+| XM-72 | Retry | Same request reprocessed | Proper idempotency policy |
+| XM-73 | Transaction | Validation fails after partial mutation | Accurate rollback/audit state |
+| XM-74 | Proxy | Gateway has different XML parser | Same policy tested |
+| XM-75 | SOAP | SOAP framework parses body itself | XXE/DTD policy genuinely enforced |
+| XM-76 | Queue | Stored XML re-parsed by worker | No weaker parser used |
+| XM-77 | Archive | XML inside ZIP/OOXML | Both extraction and XML quotas enforced |
+| XM-78 | Upgrade | New XML library/JDK/.NET version | Regression PASS |
+| XM-79 | Privacy | Event log contains token/credential | No secrets written |
+| XM-80 | Output | XML-derived text exported to CSV | Formula policy per consumer |
 
-### 17.1. Cách diễn giải ma trận
+### 17.1. How to Interpret the Matrix
 
-Không có một expected behavior chung cho mọi XML product:
+No single expected behavior fits every XML product:
 
-- API chỉ nhận **createOrder** có thể reject mọi attributes/extensions.
-- Một hệ thống SOAP chuẩn hóa có thể cần namespaces và header fields khác.
-- Một công cụ đọc SVG/XML văn bản có thể cần mixed content theo schema.
-- Một serializer hỗ trợ references có thể cần bounded object graph với kiểm tra ID.
-- Một integration legacy buộc dùng DTD phải có ngoại lệ bảo mật riêng.
+- An API accepting only **createOrder** can reject all attributes/extensions.
+- A standardized SOAP system may require different namespaces and header fields.
+- An SVG/document XML reader may need mixed content per schema.
+- A serializer supporting references may require bounded object graphs with ID checks.
+- A legacy integration forced to use DTDs requires a dedicated security exception.
 
-**Hãy xác định contract rồi viết oracle**, không thay đổi oracle chỉ vì parser mặc định đã cho qua một XML bất ngờ.
+**Define the contract first, then write the oracle**—never alter the oracle simply because a default parser let unexpected XML slip through.
 
-### 17.2. Test loại rủi ro, không thử payload gây hại thật
+### 17.2. Test the Risk Category, Do Not Run Genuinely Harmful Payloads
 
-Đối với DTD, dùng internal entity nhỏ và assert reject. Đối với dynamic type, dùng **một tên subtype không nằm trong allowlist** và assert không được chọn; không cần class/gadget có side effects.
+For DTDs, use a tiny internal entity and assert rejection. For dynamic types, use **an out-of-allowlist subtype name** and assert it is never selected; classes/gadgets with side effects are unnecessary.
 
-Đối với resource quota, hạ ngưỡng trong test environment rồi vượt nhẹ. Đối với file/network resolver, dùng fake resolver/mock để assert **0 requests** thay vì thực hiện truy vấn ra hệ thống thật.
+For resource quotas, lower thresholds in the test environment and exceed them slightly. For file/network resolvers, use fake resolvers/mocks asserting **0 requests** instead of querying real systems.
 
-### 17.3. Regression phải chạy trên implementation thật
+### 17.3. Regressions Must Run Against the Real Implementation
 
-Một test manual mapping Python pass không chứng minh SOAP service Java hoặc .NET serializer của sản phẩm an toàn. Cần kiểm thử đúng:
+Passing a Python manual-mapping test does not prove a Java SOAP service or .NET serializer is safe. Test the exact:
 
-- Parser factory và XML binding library;
-- Runtime version/provider;
+- Parser factories and XML binding libraries;
+- Runtime versions/providers;
 - Schema resources;
 - Framework middleware;
-- Gateway và job worker;
-- Collector/logging;
-- Deployment permissions và resource limits.
+- Gateways and job workers;
+- Collectors/logging;
+- Deployment permissions and resource limits.
 
-Không nâng JDK/XML library rồi mặc định security configuration có cùng semantics nếu không có regression.
+Never upgrade a JDK/XML library and assume security configurations retain identical semantics without regressions.
 
-## 18. Tình huống thực tế và quyết định bảo vệ
+## 18. Real-World Scenarios and Defensive Decisions
 
-### 18.1. SOAP endpoint chuyển XML thành Java object
+### 18.1. SOAP Endpoint Converting XML to Java Objects
 
-Một SOAP gateway nhận request XML rồi bind body vào POJO trước khi gọi method của service.
+A SOAP gateway receives XML requests and binds the body into POJOs before invoking service methods.
 
-**Rủi ro cần kiểm tra:**
+**Risks to inspect:**
 
-- Gateway có DTD/external entity policy không?
-- SOAP library tạo parser riêng hay dùng parser do application cấu hình?
-- Có schema validation trước binding không?
-- SOAP header chứa identity có được xác thực hay chỉ là dữ liệu do client điền?
-- Một mapper có thể gọi service setter có side effects trước authz không?
-- Request size và object graph quotas được áp ở hop nào?
+- Does the gateway enforce a DTD/external entity policy?
+- Does the SOAP library create its own parser or use the application-configured parser?
+- Does schema validation run prior to binding?
+- Is identity in the SOAP header authenticated or merely client-filled data?
+- Can a mapper invoke side-effecting service setters prior to authz?
+- At which hop are request size and object-graph quotas applied?
 
-**Hướng phòng vệ:** Hardening parser ở đúng SOAP framework, schema/DTO đóng, authentication và authorization trước nghiệp vụ, bounded resource usage và integration test qua endpoint test thật.
+**Defensive direction:** Harden the parser inside the actual SOAP framework, enforce closed schemas/DTOs, authenticate and authorize before business logic, bound resource usage, and run integration tests through a real test endpoint.
 
-### 18.2. SAML assertions hoặc metadata
+### 18.2. SAML Assertions or Metadata
 
-SAML dựa trên XML và có những nguy cơ riêng: XXE/resource exhaustion, XML signature wrapping, chọn nhầm node đã được ký, validation sai issuer/audience và replay.
+SAML is XML-based and introduces distinct risks: XXE/resource exhaustion, XML signature wrapping, selecting the wrong signed node, improper issuer/audience validation, and replay.
 
-**XML object mapping an toàn không tự giải quyết SAML signature security.** Một XML được bind thành object hợp lệ vẫn có thể không đáng tin nếu chữ ký được kiểm tra trên phần tử khác với phần tử được ứng dụng sử dụng.
+**Safe XML object mapping does not automatically solve SAML signature security.** XML bound into a valid object can remain untrusted if the signature was verified on a different element than the one consumed by the application.
 
-Với SAML, nên dùng thư viện/protocol implementation đã được bảo trì và cấu hình đúng. Không tự dựng hệ thống SAML bằng cách bind XML vào POJO rồi đọc cờ **authenticated=true**.
+For SAML, use a maintained, properly configured protocol library. Never roll your own SAML handling by binding XML into a POJO and reading an **`authenticated=true`** flag.
 
-### 18.3. XML import từ partner
+### 18.3. XML Imports from Partners
 
-Dữ liệu từ partner qua TLS hoặc mutual TLS vẫn có thể malformed, không đúng schema hoặc chứa extension fields bị xử lý ngoài dự kiến.
+Partner data over TLS or mutual TLS can still be malformed, out-of-schema, or carry extension fields processed unexpectedly.
 
-**Đối tác được xác thực** xác định provenance của kênh, không tự chứng minh mọi XML field có quyền điều khiển hệ thống.
+**An authenticated partner** proves channel provenance, not that every XML field has authority to drive the system.
 
-Nên có:
+Include:
 
-- Versioned partner schema;
-- Known DTO/subtype allowlist;
-- DTD/external entity policy;
-- Quotas và timeouts;
+- Versioned partner schemas;
+- Known DTO/subtype allowlists;
+- DTD/external entity policies;
+- Quotas and timeouts;
 - Business/tenant authorization;
-- Reject reason codes;
-- Schema drift tests khi partner thay format.
+- Rejection reason codes;
+- Schema drift tests when partners alter formats.
 
-### 18.4. XML stored trong database hoặc message queue
+### 18.4. XML Stored in a Database or Message Queue
 
-Một service nhận XML, kiểm tra một vài fields rồi lưu raw XML. Ngày hôm sau một background job dùng mapper mới với **dynamic typing** hoặc parser cho DTD để deserialize lại.
+A service receives XML, checks a few fields, and stores raw XML. Next day, a background job uses a different mapper with **dynamic typing** or a DTD-permissive parser to re-deserialize it.
 
-Đây là kiểu **second-order deserialization risk**: dữ liệu từng đi qua một lớp validation nhưng được diễn giải lại ở một trust boundary mới.
+This is a **second-order deserialization risk**: data that passed an initial validation layer is reinterpreted at a new trust boundary.
 
-Phòng vệ:
+Defenses:
 
-- Mọi consumer áp parser policy tương đương;
-- Không suy từ “đã nằm trong database” ra trusted;
-- Lưu typed validated data khi có thể;
-- Ghi schema/policy version;
-- Không cho một migration job bật arbitrary XML object restoration;
-- Test lại dữ liệu legacy trước khi đổi mapper.
+- All consumers enforce equivalent parser policies;
+- Never infer trust from "already in the database";
+- Store typed validated data when feasible;
+- Record schema/policy versions;
+- Never let a migration job enable arbitrary XML object restoration;
+- Re-test legacy data before switching mappers.
 
-### 18.5. XML dùng để cập nhật cấu hình hệ thống
+### 18.5. XML Used to Update System Configuration
 
-Một API quản trị có thể nhận XML để thay đổi cấu hình. Nếu deserialize trực tiếp vào configuration object có setters liên quan file paths, URLs hoặc runtime flags, đầu vào có thể làm thay đổi hành vi nguy hiểm.
+An admin API accepts XML to alter configuration. If deserialized directly into configuration objects with setters tied to file paths, URLs, or runtime flags, input can introduce dangerous behavior changes.
 
-Nên:
+Ensure:
 
-- Chỉ cấp endpoint cho role phù hợp;
-- DTO update riêng và field allowlist;
-- Không cho user tự chọn class/type/plugin;
-- Có allowlist path/URL và validation theo từng field;
-- Có dry-run, approval hoặc change-review cho cấu hình rủi ro;
-- Không cập nhật live object trước validation;
-- Audit bản thay đổi metadata, không log secrets.
+- Expose the endpoint only to appropriate roles;
+- Separate update DTOs and field allowlists;
+- Never let users pick classes/types/plugins;
+- Apply path/URL allowlists and per-field validation;
+- Require dry-runs, approvals, or change reviews for risky configs;
+- Never mutate live objects before validation;
+- Audit change metadata without logging secrets.
 
-### 18.6. XML trong tài liệu văn phòng
+### 18.6. XML Inside Office Documents
 
-Một importer có thể mở DOCX/XLSX/PPTX, giải nén ZIP, đọc nhiều XML parts rồi map thành objects hoặc preview.
+An importer opens DOCX/XLSX/PPTX files, extracts ZIP archives, reads multiple XML parts, and maps them into objects or previews.
 
-Hệ thống cần bảo vệ:
+The system must protect:
 
 ~~~text
 Archive size/entry path checks
@@ -1814,257 +1814,248 @@ Archive size/entry path checks
   -> authorized artifact publish
 ~~~
 
-Không đánh đồng một file XML hợp lệ với một tài liệu được phép chứa macro, external links hoặc active content.
+Never equate a valid XML file with a document permitted to hold macros, external links, or active content.
 
-### 18.7. API có plugin/extension types
+### 18.7. APIs with Plugin/Extension Types
 
-Nếu một sản phẩm cho phép thêm plugins và dùng XML để mô tả dữ liệu plugin, tránh để input tự chọn arbitrary classes trong classpath.
+If a product allows adding plugins and uses XML to describe plugin data, prevent input from selecting arbitrary classes on the classpath.
 
-Một thiết kế an toàn hơn:
+Safer design:
 
-- Plugin registry do server quản lý;
-- Discriminator là enum/ID hữu hạn;
-- Plugin type được phép theo tenant/role;
-- Mỗi plugin có schema riêng và quotas;
-- Extension data không ghi đè core fields;
-- Không khởi tạo service object chỉ vì XML chứa tên lớp;
-- Plugin execution xảy ra sau authorization, không ngay lúc deserialize.
+- Server-managed plugin registry;
+- Discriminator is a finite enum/ID;
+- Plugin types authorized per tenant/role;
+- Each plugin has its own schema and quotas;
+- Extension data cannot overwrite core fields;
+- Never instantiate service objects solely because XML carries a class name;
+- Plugin execution occurs after authorization, never during deserialization.
 
-### 18.8. Lỗi do default values
+### 18.8. Flaws Caused by Default Values
 
-Một XML không chứa **quantity** có thể dẫn tới int default=0 ở một số binding class; một code path khác coi 0 là “unlimited” hoặc “không áp quota”. Đây là lỗi nghĩa vụ validation hơn là injection truyền thống, nhưng cùng bắt nguồn từ việc để input điều khiển semantics không được kiểm chứng.
+XML omitting **quantity** can result in `int default=0` in certain binding classes; another code path treats `0` as "unlimited" or "skip quota." That is a validation semantics bug rather than classic injection, yet stems from letting input control unverified semantics.
 
-Nên phân biệt **missing**, **explicit 0**, **null** và **valid range**, không sử dụng default của object serializer làm business policy.
+Distinguish **missing**, **explicit 0**, **null**, and **valid ranges**; never let an object serializer's defaults become business policy.
 
-## 19. Những sai lầm thường gặp
+## 19. Common Misconceptions
 
-### “XML chỉ là text nên an toàn hơn binary deserialization”
+### "XML is just text so it's safer than binary deserialization"
 
-Không hẳn. XML có thể là input của một object mapper hoặc XML interpreter với semantics phức tạp. Tính dễ đọc không bảo đảm an toàn về type, field, parser hay side effects.
+Not necessarily. XML can feed an object mapper or XML interpreter with complex semantics. Human readability guarantees neither type, field, parser, nor side-effect safety.
 
-### “Chỉ cần XML parse được thì có thể gọi business service”
+### "As long as XML parses, we can call the business service"
 
-Không. Parse đúng cú pháp không chứng minh schema, field values, authorization hoặc resource ownership hợp lệ.
+No. Syntactic parsing proves neither schema, field values, authorization, nor resource ownership.
 
-### “JAXB/XmlSerializer tự reject unknown elements theo mọi cấu hình”
+### "JAXB/XmlSerializer rejects unknown elements automatically in every config"
 
-Không thể dựa vào giả định chung. Cần strict schema/structural validation và test trên đúng mapper/provider.
+Never rely on general assumptions. Enforce strict schema/structural validation and test on the exact mapper/provider.
 
-### “Annotation required=true tự bảo đảm không có missing fields”
+### "The `required=true` annotation guarantees no missing fields"
 
-Không nên coi annotation là toàn bộ runtime validator. Dùng XSD/explicit presence checks và test missing/empty/duplicate cases.
+Do not treat annotations as full runtime validators. Use XSD/explicit presence checks and test missing/empty/duplicate cases.
 
-### “DTD đã bị tắt thì mọi lỗ hổng deserialization biến mất”
+### "Once DTDs are disabled, all deserialization vulnerabilities vanish"
 
-Không. Mass assignment, dynamic typing, unsafe converters, business authorization và resource exhaustion từ XML lớn vẫn có thể tồn tại.
+No. Mass assignment, dynamic typing, unsafe converters, business authorization flaws, and resource exhaustion from huge XML can still persist.
 
-### “Tắt network là ngăn Billion laughs”
+### "Disabling network access prevents Billion Laughs"
 
-Không. Internal DTD entity expansion có thể không cần network. Nếu không cần DTD, cấm DOCTYPE ở parser.
+No. Internal DTD entity expansion needs no network. When DTDs are unneeded, forbid DOCTYPE in the parser.
 
-### “Dùng regex chặn DOCTYPE là đủ”
+### "Regex blocking DOCTYPE is enough"
 
-Không. XML có cú pháp/encoding cần parser xử lý. Cấm DTD tại XML parser và fail closed nếu feature không hỗ trợ.
+No. XML has syntax/encodings requiring parser handling. Forbid DTDs at the XML parser and fail closed if the feature is unsupported.
 
-### “Cho phép arbitrary xsi:type giúp dễ tương thích schema”
+### "Permitting arbitrary `xsi:type` eases schema compatibility"
 
-Nó có thể mở type surface và semantics không mong muốn trong các mapper hỗ trợ dynamic types. Giới hạn subtype theo allowlist; nếu contract không cần thì reject.
+It can expose unwanted type surfaces and semantics in mappers supporting dynamic types. Restrict subtypes via allowlists; reject if the contract doesn't need them.
 
-### “Dùng DomainEntity làm input DTO đỡ phải map thêm”
+### "Using `DomainEntity` as an input DTO saves extra mapping"
 
-Đây là một nguồn mass assignment rõ rệt: entity chứa server-controlled fields như tenant, role, approval hoặc payment state. Dùng DTO riêng cho create/update.
+This is a clear source of mass assignment: entities hold server-controlled fields like tenant, role, approval, or payment state. Use dedicated DTOs for create/update.
 
-### “Setter của object mapping có thể gọi DB để validate”
+### "An object-mapping setter can query the DB to validate"
 
-Đó là side effect xảy ra trước khi hoàn tất schema/authorization. DTO nên data-only; business service mới tạo IO sau validation.
+That creates side effects prior to completing schema/authorization checks. DTOs should remain data-only; business services perform I/O post-validation.
 
-### “Dùng Object hoặc interface cho mọi field sẽ linh hoạt và an toàn”
+### "Using `Object` or interfaces everywhere is flexible and safe"
 
-Một mapper có thể phải chọn runtime subtype để tạo object. Nếu type allowlist không chặt, bề mặt deserialization lớn hơn nhiều. Chỉ dùng polymorphism khi có nhu cầu thật và test type permissions.
+A mapper may have to choose runtime subtypes to build objects. Without tight type allowlists, the deserialization surface widens sharply. Use polymorphism only when genuinely required and test type permissions.
 
-### “XMLDecoder là một XML parser tiện lợi”
+### "`XMLDecoder` is a convenient XML parser"
 
-Không. Java Beans XMLDecoder có semantics object creation/method invocation, không phù hợp untrusted business XML.
+No. Java Beans `XMLDecoder` carries object-creation/method-invocation semantics unsuitable for untrusted business XML.
 
-### “Một XSD có xs:any sẽ tự bảo vệ extension fields”
+### "An XSD with `xs:any` automatically protects extension fields"
 
-Không. Extension openness là quyết định schema, cần giới hạn depth/count/type và ngăn override core fields.
+No. Extension openness is a schema decision requiring depth/count/type bounds and protection against overriding core fields.
 
-### “Namespace prefix phải đúng y như mẫu thì XML mới an toàn”
+### "Namespace prefixes must match the sample verbatim for XML to be safe"
 
-Không. Expanded name dựa trên namespace URI + local name; prefix là alias. Kiểm tra đúng namespace URI.
+No. Expanded names depend on namespace URI + local name; prefixes are aliases. Verify the exact namespace URI.
 
-### “Hai quantity elements thì mapper sẽ tự chọn đúng cái cần dùng”
+### "With two `quantity` elements, the mapper automatically picks the right one"
 
-Không có behavior universal. Validator và mapper khác nhau có thể chọn first/last hoặc reject. Strict cardinality tránh ambiguity.
+There is no universal behavior. Different validators and mappers may choose first/last or reject. Strict cardinality eliminates ambiguity.
 
-### “Nếu XmlSerializer đã nhận kiểu DTO cố định thì không cần kiểm tra type/range”
+### "Since `XmlSerializer` takes a fixed DTO, checking types/ranges is unnecessary"
 
-Không đúng. DTO chỉ hạn chế field surface; nó không bảo đảm quantity 1–100, itemCode hợp lệ hay caller có quyền.
+Incorrect. A DTO only limits the field surface; it guarantees neither `quantity` 1–100, a valid `itemCode`, nor caller authorization.
 
-### “Sử dụng XML Schema do client cung cấp giúp validation linh hoạt”
+### "Client-supplied XML Schemas make validation flexible"
 
-Một schema URL hoặc import do client chỉ định có thể mở đường external access và contract confusion. Schema cần thuộc server hoặc trusted allowlist.
+A client-specified schema URL or import can open external access paths and contract confusion. Schemas must be server-owned or strictly allowlisted.
 
-### “Không có XXE nghĩa là XML không thể DoS”
+### "No XXE means XML cannot DoS"
 
-Không. XML rất lớn/nhiều nodes/depth vẫn có thể gây memory/CPU exhaustion. Phải có quotas độc lập.
+No. Massive/node-heavy/deep XML can still cause memory/CPU exhaustion. Independent quotas are mandatory.
 
-### “XML đã được kiểm tra một lần nên có thể parse lại bằng library khác”
+### "XML checked once can be safely re-parsed with another library"
 
-Không. Raw bytes khi được parse lại tạo ranh giới mới; library thứ hai có thể có DTD/type/extension defaults khác.
+No. Re-parsing raw bytes creates a new boundary; the second library may have different DTD/type/extension defaults.
 
-### “Một XML hợp lệ đã cấp quyền sửa tenant hoặc approved”
+### "Valid XML grants permission to edit tenant or `approved`"
 
-Không. XML chỉ là request data. Actor/tenant/approval được xác định bởi authenticated context và business workflow.
+No. XML is merely request data. Actor/tenant/approval are determined by authenticated context and business workflows.
 
-### “Đã XML escape đúng thì HTML/SQL/XPath sau đó tự an toàn”
+### "Proper XML escaping makes downstream HTML/SQL/XPath safe automatically"
 
-Không. Mỗi sink có grammar và phòng vệ khác nhau: parameterization, output encoding, URL/path policy, fixed templates.
+No. Each sink has distinct grammars and defenses: parameterization, output encoding, URL/path policies, fixed templates.
 
-### “Test parser bằng một XML bomb thật trên production mới biết an toàn”
+### "Testing a parser requires a real XML bomb in production"
 
-Không. Với policy cấm DTD, một fixture internal entity nhỏ đủ chứng minh rejection. Resource tests dùng quotas thấp trong môi trường cô lập.
+No. For DTD-banning policies, a tiny internal entity fixture suffices to prove rejection. Resource tests use low quotas in isolated environments.
 
-## 20. Checklist review pull request
+## 20. Pull Request Review Checklist
 
-- [ ] Xác định nguồn XML và trust level: API, SOAP, partner, queue, upload, archive.
-- [ ] Có HTTP/file body byte limit trước parser.
-- [ ] Dùng XML parser/reader được cấu hình an toàn ở đúng entry point.
-- [ ] Khi không cần DTD, parser từ chối DOCTYPE.
-- [ ] External general/parameter entities bị tắt khi không cần.
-- [ ] External DTD/schema/stylesheet access bị giới hạn.
-- [ ] Không xem no_network hoặc input bytes là đủ chống Billion laughs.
-- [ ] Parser feature không hỗ trợ gây fail closed.
-- [ ] Không dùng Java Beans XMLDecoder cho untrusted XML.
-- [ ] Không deserialize arbitrary class names/runtime type hints từ client.
-- [ ] XStream/Jackson XML/DataContract known types được allowlist theo use case.
-- [ ] Các custom converters/constructors/setters không có side effects trước validation.
-- [ ] DTO tách khỏi domain entity và chỉ có các fields client được phép cung cấp.
-- [ ] Không có server-only fields như role, tenant, owner, paid, approved trong input DTO.
-- [ ] Unknown elements và attributes được reject nếu strict contract yêu cầu.
-- [ ] Root expanded name và namespace được xác minh.
-- [ ] xsi:type/xsi:nil được xử lý theo schema policy.
-- [ ] Duplicate elements và cardinality được validate.
-- [ ] Missing, empty, whitespace, null và default semantics được kiểm thử.
-- [ ] XSD schema được server quản lý/pin version, không tự lấy từ client URI.
-- [ ] XSD include/import resolver bị giới hạn theo policy.
-- [ ] Không coi @XmlElement(required=true) là thay thế strict XSD validation.
-- [ ] Không dùng field names XML làm arbitrary class/property names.
-- [ ] Collections và object references có depth/count/size limits.
-- [ ] Có resource quotas: bytes, nodes, depth, CPU, memory, time, concurrency.
-- [ ] Streaming parser không làm downstream tích lũy objects vô hạn.
-- [ ] Mapping không tạo file/network/DB side effect trước authorization.
-- [ ] Tạo business command/entity bằng explicit field assignment.
-- [ ] Actor và tenant lấy từ trusted authentication/authorization context.
-- [ ] Field-level authorization được áp cho update APIs.
-- [ ] SQL/NoSQL/XPath/OS/HTML/template/URL/path sinks được bảo vệ riêng.
-- [ ] Nếu lưu raw XML, mọi re-parser downstream có policy tương đương.
-- [ ] Rejected XML được audit qua reason codes, không log full payload/secret.
-- [ ] SOAP/OXM framework parser và dependency parsers được inventory.
-- [ ] Archive container có extraction path/size limits trước XML parse.
-- [ ] Có unit tests cho root, namespace, missing, duplicate, unknown, xsi:type.
-- [ ] Có test fixture DTD nhỏ bị reject và external resolver không được gọi.
-- [ ] Có test known types và không khởi tạo subtype ngoài allowlist.
-- [ ] Có integration tests xác minh no business side effect khi input bị reject.
-- [ ] Có tenant isolation, authorization, transaction/rollback tests.
-- [ ] Có limits/concurrency/backpressure và cleanup khi parser lỗi.
-- [ ] Khi nâng JDK/.NET/Python/framework/XML library, regression vẫn PASS.
-- [ ] Step 4 write/readback và QA chuyên môn Step 6 được phân biệt đúng quy trình.
+- [ ] Identified XML sources and trust levels: API, SOAP, partners, queues, uploads, archives.
+- [ ] Enforced HTTP/file body byte limits before the parser.
+- [ ] Used a safely configured XML parser/reader at the true entry point.
+- [ ] When DTDs are unneeded, parser rejects DOCTYPE.
+- [ ] External general/parameter entities are disabled when unneeded.
+- [ ] External DTD/schema/stylesheet access is restricted.
+- [ ] Never treated `no_network` or input byte limits as sufficient against Billion Laughs.
+- [ ] Unsupported parser security features fail closed.
+- [ ] Never used Java Beans `XMLDecoder` for untrusted XML.
+- [ ] Never deserialized arbitrary class names/runtime type hints from clients.
+- [ ] XStream/Jackson XML/DataContract known types are allowlisted per use case.
+- [ ] Custom converters/constructors/setters produce zero side effects before validation.
+- [ ] DTOs are separated from domain entities and hold only client-permitted fields.
+- [ ] No server-only fields like role, tenant, owner, paid, or approved on input DTOs.
+- [ ] Unknown elements and attributes are rejected when required by strict contracts.
+- [ ] Root expanded name and namespace are verified.
+- [ ] `xsi:type`/`xsi:nil` are handled per schema policy.
+- [ ] Duplicate elements and cardinality are validated.
+- [ ] Missing, empty, whitespace, null, and default semantics are tested.
+- [ ] XSD schemas are server-managed/version-pinned, never fetched from client URIs.
+- [ ] XSD include/import resolvers are restricted per policy.
+- [ ] Never treated `@XmlElement(required=true)` as a substitute for strict XSD validation.
+- [ ] Never used XML field names as arbitrary class/property names.
+- [ ] Collections and object references have depth/count/size limits.
+- [ ] Resource quotas cover bytes, nodes, depth, CPU, memory, time, and concurrency.
+- [ ] Streaming parsers do not let downstream stages accumulate unbounded objects.
+- [ ] Mapping causes no file/network/DB side effects before authorization.
+- [ ] Business commands/entities are built via explicit field assignment.
+- [ ] Actor and tenant come from trusted authentication/authorization contexts.
+- [ ] Field-level authorization applies on update APIs.
+- [ ] SQL/NoSQL/XPath/OS/HTML/template/URL/path sinks are protected individually.
+- [ ] If storing raw XML, all downstream re-parsers enforce equivalent policies.
+- [ ] Rejected XML is audited via reason codes without logging full payloads/secrets.
+- [ ] SOAP/OXM framework parsers and dependency parsers are inventoried.
+- [ ] Archive containers enforce extraction path/size limits prior to XML parsing.
+- [ ] Unit tests cover root, namespace, missing, duplicate, unknown, and `xsi:type`.
+- [ ] Tests verify small DTD fixtures are rejected and external resolvers receive zero calls.
+- [ ] Tests cover known types and ensure out-of-allowlist subtypes never instantiate.
+- [ ] Integration tests verify zero business side effects when input is rejected.
+- [ ] Tests cover tenant isolation, authorization, and transaction/rollback.
+- [ ] Limits/concurrency/backpressure and cleanup on parser errors are tested.
+- [ ] Regressions continue to pass across JDK/.NET/Python/framework/XML library upgrades.
+- [ ] Step 4 write/readback and specialized Step 6 QA are distinguished per workflow.
 
-## 21. Câu hỏi tự đánh giá
+## 21. Self-Assessment Questions
 
-**Câu 1.** XML parsing và XML object mapping khác nhau thế nào?
+**Question 1.** How do XML parsing and XML object mapping differ?
 
-**Trả lời:** Parsing đọc cú pháp XML thành nodes/events, còn object mapping ánh xạ cấu trúc đã parse vào các class/fields theo configuration. Sau đó business mapping mới quyết định thao tác với entity.
+**Answer:** Parsing reads XML syntax into nodes/events, while object mapping binds parsed structures into classes/fields per configuration. Afterward, business mapping decides operations on entities.
 
-**Câu 2.** Vì sao cần input DTO riêng thay vì dùng domain entity?
+**Question 2.** Why is a dedicated input DTO needed instead of a domain entity?
 
-**Trả lời:** Domain entity thường có fields nội bộ như role, tenantId, approved hoặc paymentStatus; bind trực tiếp có thể tạo mass assignment. Input DTO chỉ chứa fields client được phép chọn.
+**Answer:** Domain entities often hold internal fields like `role`, `tenantId`, `approved`, or `paymentStatus`; binding directly can create mass assignment. Input DTOs include only client-selectable fields.
 
-**Câu 3.** Nếu XML hợp lệ theo XSD, đã đủ quyền để tạo đơn hàng chưa?
+**Question 3.** If XML passes XSD validation, is that enough authority to create an order?
 
-**Trả lời:** Chưa. XSD kiểm tra shape/type, còn authentication/authorization và business policy quyết định quyền thao tác.
+**Answer:** No. XSD checks shape/types, while authentication/authorization and business policies govern operation permissions.
 
-**Câu 4.** Vì sao DTD/XXE phải được bảo vệ trước object mapping?
+**Question 4.** Why must DTD/XXE be blocked before object mapping?
 
-**Trả lời:** XML parser có thể resolve resources hoặc expand entities trước khi mapper/validator đọc fields. Validation của DTO đến quá muộn để chặn hoạt động parser đó.
+**Answer:** The XML parser can resolve resources or expand entities before the mapper/validator reads fields. DTO validation arrives too late to stop that parser activity.
 
-**Câu 5.** Tại sao tắt external entities chưa chắc ngăn internal Billion laughs?
+**Question 5.** Why does disabling external entities not necessarily stop internal Billion Laughs?
 
-**Trả lời:** Internal entity expansion nằm trong DTD của tài liệu, không cần tải tài nguyên ngoài. Khi không cần DTD, cấm DOCTYPE.
+**Answer:** Internal entity expansion lives inside the document's DTD without loading external resources. When DTDs are unneeded, forbid DOCTYPE.
 
-**Câu 6.** Có nên cho client đưa arbitrary Java class name trong xsi:type không?
+**Question 6.** Should clients be allowed to pass arbitrary Java class names in `xsi:type`?
 
-**Trả lời:** Không. Chỉ cho subtype/aliases được định nghĩa trong contract. Nếu không cần polymorphism thì từ chối type hint.
+**Answer:** No. Allow only contract-defined subtypes/aliases. If polymorphism is unneeded, reject type hints.
 
-**Câu 7.** Vì sao JAXB @XmlElement(required=true) không đủ cho strict validation?
+**Question 7.** Why is JAXB `@XmlElement(required=true)` insufficient for strict validation?
 
-**Trả lời:** Annotation không bảo đảm mọi thiếu/duplicate/unknown element đều bị từ chối trong mọi runtime. Dùng XSD hoặc structural validator được kiểm chứng.
+**Answer:** The annotation does not guarantee all missing/duplicate/unknown elements are rejected across every runtime. Use XSD or a verified structural validator.
 
-**Câu 8.** XMLDecoder khác JAXB ở điểm quan trọng nào?
+**Question 8.** How does `XMLDecoder` crucially differ from JAXB?
 
-**Trả lời:** Java Beans XMLDecoder có semantics object operations/method invocation, không phù hợp cho untrusted business XML. JAXB có thể bind dữ liệu vào known DTO types theo contract, nhưng vẫn cần parser hardening và validation.
+**Answer:** Java Beans `XMLDecoder` carries object-operation/method-invocation semantics unsuitable for untrusted business XML. JAXB can bind data into contract-defined known DTOs, though still needing parser hardening and validation.
 
-**Câu 9.** Vì sao một XML có hai quantity elements nên bị reject?
+**Question 9.** Why should XML containing two `quantity` elements be rejected?
 
-**Trả lời:** Mapper/validator có thể xử lý duplicate khác nhau và gây ambiguity. Cardinality policy cần rõ, thường maxOccurs=1.
+**Answer:** Mappers/validators may handle duplicates differently and introduce ambiguity. Cardinality policies must be explicit, typically `maxOccurs=1`.
 
-**Câu 10.** Prefix a và b có cùng namespace URI nhưng khác tên prefix thì sao?
+**Question 10.** What happens if prefixes `a` and `b` share the same namespace URI under different prefix names?
 
-**Trả lời:** Chúng có cùng expanded element name nếu local name như nhau. Security policy nên so namespace URI + local name, không so prefix raw.
+**Answer:** They have the same expanded element name if local names match. Security policies should compare namespace URI + local name, not raw prefixes.
 
-**Câu 11.** defusedxml giúp gì và chưa làm gì?
+**Question 11.** What does `defusedxml` help with, and what does it not do?
 
-**Trả lời:** Nó giúp hạn chế DTD/entity/external references trong XML parser. Nó không thay authorization, XSD/business validation hay resource limits cho XML lớn.
+**Answer:** It helps restrict DTD/entity/external references in XML parsers. It does not replace authorization, XSD/business validation, or resource limits for large XML.
 
-**Câu 12.** Một XmlSerializer nhận DTO cố định đã tự reject unknown elements chưa?
+**Question 12.** Does an `XmlSerializer` targeting a fixed DTO automatically reject unknown elements?
 
-**Trả lời:** Không nên giả định. Cần schema validation hoặc cơ chế strict handling và test thực tế.
+**Answer:** Never assume so. Enforce schema validation or strict handling mechanisms and test against the real runtime.
 
-**Câu 13.** Vì sao setter có side effects nguy hiểm trong XML binding?
+**Question 13.** Why are side-effecting setters dangerous in XML binding?
 
-**Trả lời:** Mapper có thể gọi setter khi object chưa qua validation/authorization, tạo tác động tới file/DB/network quá sớm. Input DTO nên thuần dữ liệu.
+**Answer:** The mapper can invoke setters before the object passes validation/authorization, causing premature file/DB/network impacts. Input DTOs should be pure data.
 
-**Câu 14.** XML đã parse và lưu DB có trở thành trusted XML không?
+**Question 14.** Does XML already parsed and stored in a DB become trusted XML?
 
-**Trả lời:** Không tự động. Nếu được parse lại ở worker/library khác, trust boundary mới xuất hiện và parser/type policy phải được áp lại.
+**Answer:** Not automatically. If re-parsed by another worker/library, a new trust boundary emerges and parser/type policies must be reapplied.
 
-**Câu 15.** Input XML hợp lệ chứa callback URL có thể gây SSRF không?
+**Question 15.** Can valid XML input containing a callback URL cause SSRF?
 
-**Trả lời:** Có thể, nếu downstream downloader dùng URL đó không kiểm soát. XML binding không phải SSRF defense; cần URL/scheme/host/IP allowlist và quyền truy cập phù hợp.
+**Answer:** Yes, if a downstream downloader uses that URL without controls. XML binding is not an SSRF defense; URL/scheme/host/IP allowlists and access permissions are required.
 
-**Câu 16.** Vì sao cần kiểm tra resource quotas ngoài byte limit?
+**Question 16.** Why check resource quotas beyond byte limits?
 
-**Trả lời:** Một XML tương đối nhỏ vẫn có thể tạo nhiều nodes/object allocations, hoặc có internal entity amplification nếu DTD được bật. Cần node/depth/CPU/memory/time quotas.
+**Answer:** Relatively small XML can still allocate many nodes/objects or trigger internal entity amplification if DTDs are enabled. Node/depth/CPU/memory/time quotas are needed.
 
-**Câu 17.** Làm sao test parser DTD policy an toàn?
+**Question 17.** How can parser DTD policies be tested safely?
 
-**Trả lời:** Dùng fixture DTD entity rất nhỏ và assert bị reject, không cần payload khổng lồ hoặc chạy OOM trên production.
+**Answer:** Use a tiny internal DTD entity fixture and assert rejection, without giant payloads or triggering OOM in production.
 
-**Câu 18.** Một test chỉ thấy HTTP 400 đủ chứng minh không có side effect không?
+**Question 18.** Is a test seeing only HTTP 400 enough to prove zero side effects?
 
-**Trả lời:** Chưa. Cần kiểm tra DB, messages, file writes và audit state, vì mapper có thể kích hoạt side effect trước khi trả lỗi.
+**Answer:** No. Inspect DB, messages, file writes, and audit state, since a mapper may have triggered side effects before returning the error.
 
-**Câu 19.** Khi nào nên dùng XSD và khi nào mapping tường minh đủ?
+**Question 19.** When should XSD be used versus explicit manual mapping?
 
-**Trả lời:** Với contract lớn/phức tạp, XSD strict giúp kiểm soát root, namespace, cardinality và types. Với grammar rất nhỏ, mapping tường minh và structural validator đã kiểm thử có thể đủ; cả hai vẫn cần safe parser và authorization.
+**Answer:** For large/complex contracts, strict XSD helps enforce roots, namespaces, cardinality, and types. For very small grammars, tested explicit mapping and structural validators can suffice; both still need safe parsers and authorization.
 
-**Câu 20.** Nguyên tắc tổng quát để tránh XML deserialization injection?
+**Question 20.** What is the general principle for avoiding XML deserialization injection?
 
-**Trả lời:** Giữ XML là dữ liệu: parser an toàn, DTO/known types và schema allowlist, không arbitrary class/method execution, giới hạn resources, validate và authorize trước side effects, encode/parameterize ở mọi downstream sink.
+**Answer:** Keep XML as data: safe parsers, DTOs/known types and schema allowlists, zero arbitrary class/method execution, resource bounds, validation and authorization before side effects, and contextual encoding/parameterization at every downstream sink.
 
-## Kết luận
+## Conclusion
 
-**XML object mapping là một bước chuyển đổi dữ liệu, không phải một quyền điều khiển object graph hay nghiệp vụ.** XML từ nguồn không tin cậy có thể chứa DTD/entity, namespaces, type hints, duplicate elements, unknown fields và giá trị làm sai lệch logic. Một số thư viện có khả năng phục hồi object hoặc gọi operations mạnh hơn mapping dữ liệu thuần, nên lựa chọn API và cấu hình có ý nghĩa bảo mật trực tiếp.
+**XML object mapping is a data conversion step, not authority to control object graphs or business logic.** XML from untrusted sources can carry DTDs/entities, namespaces, type hints, duplicate elements, unknown fields, and logic-skewing values. Some libraries can restore objects or execute operations stronger than plain data mapping, giving API choices and configurations direct security consequences.
 
-Một quy trình đáng tin cậy phải **giới hạn và parse XML bằng parser an toàn, dùng strict schema/structural validation, chỉ bind vào input DTO cố định, giới hạn subtypes và tài nguyên, rồi mới validate nghiệp vụ và authorization trước khi tạo side effects**. Không đưa raw XML vào Java XMLDecoder hoặc những cơ chế khôi phục arbitrary runtime types; không cho XML kiểm soát tenant, role, approval hay fields đặc quyền. Cuối cùng, luôn kiểm tra mọi sink sau mapping và kiểm thử đúng framework/worker/collector thực tế. Mục tiêu là để XML **chỉ cung cấp những giá trị dữ liệu mà contract cho phép**, không có khả năng lựa chọn class, vượt quyền hoặc thay đổi hành vi hệ thống ngoài ý định.
-
-
-
-
-
-
-
-
-
+A trustworthy pipeline must **bound and parse XML using a safe parser, apply strict schema/structural validation, bind only into fixed input DTOs, restrict subtypes and resources, and validate business rules and authorization before triggering side effects**. Never feed raw XML into Java `XMLDecoder` or mechanisms restoring arbitrary runtime types; never let XML control tenants, roles, approvals, or privileged fields. Finally, inspect every post-mapping sink and test against the real frameworks, workers, and collectors. The goal is ensuring XML **supplies only contract-permitted data values**, with zero ability to pick classes, bypass privileges, or alter system behavior unintentionally.

@@ -1,91 +1,91 @@
-# Provider dependency monitoring — Theo dõi phụ thuộc nhà cung cấp trong khôi phục tài khoản
+# Provider dependency monitoring — Monitoring provider dependencies in account recovery
 
-Luồng khôi phục tài khoản có thể phụ thuộc vào dịch vụ email, SMS, xác minh danh tính, đánh giá rủi ro, quản lý khóa hoặc thu hồi session. API recovery vẫn trả phản hồi nhanh trong khi SMS không đến, hồ sơ xác minh không hoàn tất hoặc yêu cầu thu hồi phiên bị tồn đọng.
+Account recovery flows can depend on email, SMS, identity verification, risk evaluation, key management, or session revocation services. The recovery API may still respond quickly while SMS messages fail to arrive, verification dossiers stall, or session revocation requests back up.
 
-**Provider dependency monitoring là quan sát từng phụ thuộc từ phía hệ thống sử dụng nó, liên kết tình trạng kỹ thuật với ảnh hưởng lên recovery và cung cấp đủ bằng chứng để xử lý sự cố.** Một trang trạng thái màu xanh hoặc một HTTP 200 chưa đủ chứng minh người dùng có thể khôi phục tài khoản an toàn.
+**Provider dependency monitoring is observing each dependency from the consumer system's side, linking technical health to recovery impact, and providing enough evidence for incident response.** A green status page or an HTTP 200 is not enough to prove users can recover accounts safely.
 
-Bài học mô tả thiết kế minh họa. Tên metric, nhóm lỗi, ngưỡng và truy vấn bên dưới phải được điều chỉnh theo hợp đồng provider, đặc tính lưu lượng và ngân sách thời gian của từng thao tác.
+This lesson describes an illustrative design. Metric names, error categories, thresholds, and queries below must be adapted to each provider contract, traffic profile, and operation time budget.
 
-## 1. Bắt đầu từ bản đồ phụ thuộc và hậu quả khi lỗi
+## 1. Start from a dependency map and failure consequences
 
-Không chỉ lập danh sách tên nhà cung cấp. Cần biết phụ thuộc nào nằm trên đường xử lý nào, ở bước nào và có ảnh hưởng gì.
+Do not merely list provider names. Know which dependency sits on which execution path, at which step, and with what impact.
 
-| Phụ thuộc | Thao tác recovery liên quan | Khi phụ thuộc gặp vấn đề |
+| Dependency | Related recovery operations | When the dependency fails |
 | --- | --- | --- |
-| Email | Gửi liên kết và cảnh báo an ninh | Người dùng không nhận được thông báo hoặc nhận quá trễ |
-| SMS | Gửi mã hoặc nhận kết quả giao tin | Mã đến khi đã hết hạn, yêu cầu gửi lại tăng |
-| Xác minh danh tính | Nộp hồ sơ, lấy kết quả xác minh | Quy trình bị kẹt hoặc kết quả chưa rõ |
-| Risk engine | Đánh giá yêu cầu bất thường | Thiếu dữ kiện cho quyết định rủi ro |
-| Kho khóa/KMS | Bảo vệ hoặc đọc dữ liệu recovery cần thiết | Không thể thực hiện thao tác mật mã được yêu cầu |
-| Hệ thống session | Thu hồi phiên sau thay đổi credential | Phiên cũ có thể chưa bị vô hiệu hóa theo yêu cầu |
-| Directory/identity service | Đọc hoặc ghi trạng thái tài khoản | Thay đổi recovery chưa được áp dụng nhất quán |
+| Email | Sending links and security alerts | Users do not receive notifications or receive them too late |
+| SMS | Sending codes or receiving delivery reports | Codes arrive expired; resend requests spike |
+| Identity verification | Submitting dossiers, fetching verification results | Workflows stall or outcomes stay unknown |
+| Risk engine | Evaluating anomalous requests | Missing inputs for risk decisions |
+| Key store / KMS | Protecting or reading required recovery data | Required cryptographic operations cannot run |
+| Session system | Revoking sessions after credential change | Old sessions may remain unrevoked contrary to policy |
+| Directory / identity service | Reading or writing account state | Recovery changes are not applied consistently |
 
-Với mỗi thao tác, ghi rõ:
+For each operation, document:
 
-- Chủ sở hữu tích hợp và người xử lý sự cố.
-- Endpoint hoặc route được cấu hình, vùng triển khai và tài khoản dịch vụ.
-- Quyền, quota, chứng chỉ và cấu hình sender cần thiết.
-- Timeout, retry, cơ chế idempotency và loại kết quả chưa rõ.
-- Callback, polling hoặc nguồn đối soát kết quả bất đồng bộ.
-- Phương án xử lý khi không dùng được phụ thuộc.
-- Các ràng buộc bảo mật khi chuyển tuyến hoặc chuyển nhà cung cấp.
+- Integration owner and incident responder.
+- Configured endpoint or route, deployment region, and service account.
+- Required permissions, quotas, certificates, and sender configurations.
+- Timeouts, retries, idempotency mechanisms, and indeterminate outcome types.
+- Callbacks, polling, or asynchronous reconciliation sources.
+- Fallback behavior when the dependency is unavailable.
+- Security constraints when rerouting or switching providers.
 
-Hai tên thương mại khác nhau không bảo đảm hai tuyến độc lập. Chúng có thể cùng dùng một hạ tầng mạng, aggregator SMS hoặc vùng cloud. Bản đồ phụ thuộc cần thể hiện những điểm lỗi chung quan trọng.
+Two different commercial names do not guarantee two independent paths. They may share underlying network infrastructure, an SMS aggregator, or a cloud region. The dependency map must highlight critical shared points of failure.
 
-## 2. Theo dõi ba tầng kết quả
+## 2. Monitor three outcome layers
 
-### 2.1. Tầng kết nối
+### 2.1. Connectivity layer
 
-Hệ thống có thực hiện được lời gọi từ môi trường đang chạy hay không?
+Can the system actually place calls from the running environment?
 
-Ví dụ:
+For example:
 
 ```text
 DNS resolution
-→ kết nối TCP
+→ TCP connection
 → TLS handshake
-→ gửi request
-→ nhận response
+→ send request
+→ receive response
 ```
 
-DNS lỗi, egress bị chặn, hết connection pool và chứng chỉ không hợp lệ có thể làm dependency không dùng được dù provider vẫn hoạt động bình thường.
+DNS failures, blocked egress, exhausted connection pools, and invalid certificates can make a dependency unusable even while the provider operates normally.
 
-### 2.2. Tầng API hoặc giao thức
+### 2.2. API or protocol layer
 
-Provider đã trả kết quả gì cho thao tác?
+What result did the provider return for the operation?
 
-Cần phân biệt chấp nhận yêu cầu, giới hạn tần suất, sai credential, dữ liệu không hợp lệ, quota cạn và lỗi tạm thời. HTTP status chỉ là một đầu vào; một số API thể hiện lỗi nghiệp vụ bên trong response thành công ở tầng HTTP.
+Distinguish request acceptance, rate limiting, invalid credentials, invalid payloads, exhausted quota, and transient errors. HTTP status is only one input; some APIs embed business errors inside HTTP-level success responses.
 
-### 2.3. Tầng kết quả nghiệp vụ
+### 2.3. Business outcome layer
 
-Công việc cần thiết cho recovery đã đạt trạng thái nào?
+What state has the recovery-required work actually reached?
 
 ```text
-Gửi email: provider chấp nhận → máy chủ nhận thư chấp nhận → người dùng sử dụng token
-Xác minh: hồ sơ được nhận → quá trình xử lý kết thúc → kết quả được áp dụng
-Thu hồi: yêu cầu được nhận → phiên thực sự bị vô hiệu hóa theo mô hình hệ thống
+Email send: provider accepted → recipient mail server accepted → user consumes token
+Verification: dossier received → processing finished → result applied
+Revocation: request accepted → sessions actually invalidated per system model
 ```
 
-Trong Amazon SES, sự kiện Send biểu thị yêu cầu gửi thành công và dịch vụ sẽ thử chuyển thư; Delivery biểu thị thư đã được giao tới mail server của người nhận. Đây là các mốc khác nhau, và Delivery cũng chưa chứng minh người dùng đã đọc thư hay kiểm soát tài khoản. [Amazon SES: Event publishing terminology](https://docs.aws.amazon.com/ses/latest/dg/monitor-using-event-publishing.html)
+In Amazon SES, a `Send` event indicates the send call succeeded and the service will attempt delivery; `Delivery` indicates the message was delivered to the recipient's mail server. These are distinct milestones, and `Delivery` still does not prove the user read the email or controls the account. [Amazon SES: Event publishing terminology](https://docs.aws.amazon.com/ses/latest/dg/monitor-using-event-publishing.html)
 
-Dashboard cần giữ các tầng này riêng để tránh biến “đã nhận công việc” thành “đã hoàn tất recovery”.
+Dashboards must keep these layers separate to avoid turning "job accepted" into "recovery completed."
 
-## 3. Định nghĩa thành công theo từng operation
+## 3. Define success per operation
 
-Một kết quả từ chối xác minh có thể là phản hồi đúng của provider. Đó không tự động là lỗi availability.
+A verification rejection can be a valid provider response. It is not automatically an availability failure.
 
-| Kết quả quan sát | Diễn giải cần kiểm tra |
+| Observed outcome | Interpretation to check |
 | --- | --- |
-| Risk engine trả quyết định DENY hợp lệ | Lời gọi kỹ thuật thành công; yêu cầu bị từ chối theo nghiệp vụ |
-| Provider xác minh trả hồ sơ không đạt | Có kết quả nghiệp vụ; chưa có bằng chứng provider bị lỗi |
-| API trả sai credential | Tích hợp không dùng được; cần xử lý credential/quyền |
-| Provider trả giới hạn tần suất | Có thể vượt quota hoặc nhịp gửi; cần phân tích tải và hợp đồng |
-| HTTP 200 nhưng thiếu trường bắt buộc | Lỗi giao thức/schema hoặc thay đổi hợp đồng |
-| Client timeout sau khi gửi request | Có thể chưa biết provider đã tạo tác dụng hay chưa |
-| Không có callback sau thời gian dự kiến | Công việc chưa rõ kết quả; cũng có thể pipeline callback đang lỗi |
-| Session revoke nhận ACCEPTED | Chưa đủ để kết luận mọi phiên đã bị thu hồi |
+| Risk engine returns valid DENY decision | Technical call succeeded; request denied by business rules |
+| Verification provider returns dossier failed | Business outcome received; no evidence of provider outage |
+| API returns invalid credentials | Integration unusable; requires credential/permission fix |
+| Provider returns rate limited | May exceed quota or burst limit; analyze load and contract |
+| HTTP 200 missing required fields | Protocol/schema error or contract change |
+| Client timeout after sending request | May be unknown whether provider applied side effect |
+| No callback after expected window | Work outcome unknown; or callback pipeline is failing |
+| Session revoke receives ACCEPTED | Insufficient to conclude all sessions are revoked |
 
-Một bộ phân loại minh họa:
+An illustrative taxonomy:
 
 ```text
 accepted
@@ -101,13 +101,13 @@ protocol_error
 cancelled
 ```
 
-Mỗi lần thử có một kết quả cuối theo định nghĩa của lớp đo. Nếu response chứa nhiều thông tin, giữ thêm dữ liệu phân tích trong log được giới hạn, thay vì tăng vô hạn số giá trị label.
+Each attempt has a final outcome per the measurement layer's definition. If a response carries rich details, keep extra diagnostic data in bounded logs rather than exploding label cardinality.
 
-Nhóm lỗi giúp tìm đúng chủ xử lý. Nó không phải cơ chế miễn trừ ảnh hưởng: lỗi credential do cấu hình nội bộ vẫn có thể làm toàn bộ tuyến recovery không sử dụng được.
+Error categories help route to the right owner. They do not excuse impact: credential errors from internal misconfiguration can still break an entire recovery path.
 
-## 4. Phân biệt lời gọi logic và lần thử vật lý
+## 4. Distinguish logical calls from physical attempts
 
-Một yêu cầu gửi SMS có thể tạo ba lần gọi HTTP do SDK tự retry. Nếu chỉ đo kết quả cuối cùng, dashboard có thể báo thành công cao trong khi quota và chi phí đã tăng mạnh.
+One SMS send request may trigger three HTTP calls via SDK auto-retries. Measuring only the final outcome can show high success on the dashboard while quota and costs surge.
 
 ```text
 Logical request L1
@@ -116,45 +116,45 @@ Logical request L1
     attempt A3: accepted
 ```
 
-Cần biết lớp instrumentation quan sát được gì:
+Know what your instrumentation layer observes:
 
-- **Logical operation**: từ lúc adapter nhận công việc đến khi trả kết quả cuối.
-- **Physical attempt**: từng lần truyền request ra dependency.
-- **Workflow outcome**: kết quả cuối cùng của bước recovery liên quan.
+- **Logical operation**: from when the adapter accepts the work until returning a final outcome.
+- **Physical attempt**: each individual request transmission to the dependency.
+- **Workflow outcome**: final outcome of the associated recovery step.
 
-Nếu SDK giấu retry bên trong, một span quanh phương thức SDK chỉ phản ánh logical operation của SDK. Không gọi nó là “mọi lần thử mạng” nếu chưa có dữ liệu ở ranh giới tương ứng.
+If an SDK hides retries internally, a span wrapping the SDK method reflects only the SDK's logical operation. Do not call it "all network attempts" without measurements at the corresponding boundary.
 
-Cũng tránh đếm đôi một lần gửi qua cả instrumentation HTTP tự động và wrapper tự viết, rồi cộng hai nguồn như cùng một tập attempt.
+Also avoid double-counting a single send through both automatic HTTP instrumentation and a custom wrapper, then summing both sources as the same attempt set.
 
-Tỷ lệ khuếch đại retry có thể được theo dõi bằng:
+Retry amplification can be tracked as:
 
 ```text
-số physical attempts / số logical operations
+physical attempts / logical operations
 ```
 
-Hai tập đo phải có cùng phạm vi operation và cửa sổ phù hợp. Những công việc kéo dài qua ranh giới thời gian có thể làm tỷ lệ trong cửa sổ ngắn bị méo; xem thêm cohort hoặc xu hướng dài hơn khi cần.
+Both sets must share the same operation scope and compatible windows. Work spanning window boundaries can skew ratios in short windows; check cohorts or longer trends when needed.
 
-## 5. Bộ metric tối thiểu có ngữ nghĩa rõ ràng
+## 5. Minimum metric set with clear semantics
 
-Các tên dưới đây là metric tùy biến của ví dụ, không phải tên chuẩn bắt buộc của một thư viện.
+The names below are custom example metrics, not mandatory standard names of a library.
 
-| Metric | Loại | Ý nghĩa |
+| Metric | Type | Meaning |
 | --- | --- | --- |
-| recovery_provider_attempts_total | Counter | Số lần thử đã kết thúc, phân loại theo result |
-| recovery_provider_request_duration_seconds | Histogram | Thời gian một lần thử quan sát được, tính bằng giây |
-| recovery_provider_operations_total | Counter | Số thao tác logic đã kết thúc |
-| recovery_provider_in_flight | Gauge | Lời gọi đang thực hiện tại nơi đo |
-| recovery_provider_blocked_total | Counter | Công việc bị chặn trước khi gọi do circuit/bulkhead |
-| recovery_provider_pending | Gauge | Công việc đang chờ kết quả theo catalog bền vững |
-| recovery_provider_oldest_pending_age_seconds | Gauge | Độ tuổi công việc chưa kết thúc lâu nhất |
-| recovery_provider_callbacks_total | Counter | Callback đã nhận và xử lý theo loại kết quả |
-| recovery_provider_reconciliation_total | Counter | Kết quả đối soát các thao tác chưa rõ |
+| recovery_provider_attempts_total | Counter | Finished attempts, classified by result |
+| recovery_provider_request_duration_seconds | Histogram | Observed attempt duration in seconds |
+| recovery_provider_operations_total | Counter | Finished logical operations |
+| recovery_provider_in_flight | Gauge | Calls currently executing at measurement point |
+| recovery_provider_blocked_total | Counter | Work blocked before calling due to circuit/bulkhead |
+| recovery_provider_pending | Gauge | Work awaiting outcome per durable catalog |
+| recovery_provider_oldest_pending_age_seconds | Gauge | Age of the oldest unfinished job |
+| recovery_provider_callbacks_total | Counter | Callbacks received and processed by outcome type |
+| recovery_provider_reconciliation_total | Counter | Reconciliation results for unknown-outcome operations |
 
-Histogram phải bao gồm cả lần thành công và thất bại theo định nghĩa đo, không chỉ những lời gọi hoàn tất thành công. Nếu timeout bị loại khỏi histogram, độ trễ hiển thị có thể đẹp lên đúng lúc dependency đang xấu đi.
+Histograms must include both successes and failures per the measurement definition, not only successful calls. Excluding timeouts from histograms makes latency look better right when a dependency degrades.
 
-OpenTelemetry định nghĩa `http.client.request.duration` là histogram thời gian HTTP client request với đơn vị giây; các thuộc tính như `error.type` giúp phân loại lỗi khi phù hợp. Khi kết hợp telemetry chuẩn và metric nghiệp vụ, cần đối chiếu phạm vi và đơn vị, không giả định chúng hoàn toàn giống nhau. [OpenTelemetry: HTTP metrics](https://opentelemetry.io/docs/specs/semconv/http/http-metrics/)
+OpenTelemetry defines `http.client.request.duration` as a histogram of HTTP client request duration in seconds; attributes like `error.type` classify errors where appropriate. When combining standard telemetry with business metrics, reconcile scopes and units rather than assuming they are identical. [OpenTelemetry: HTTP metrics](https://opentelemetry.io/docs/specs/semconv/http/http-metrics/)
 
-Các label có thể gồm tập hữu hạn:
+Labels can use a bounded set:
 
 ```text
 environment
@@ -165,43 +165,43 @@ operation
 result
 ```
 
-Trong bài, `region` là vùng chạy của caller; vùng đích có thể được biểu diễn trong route đã cấu hình. Không trộn hai khái niệm này trên cùng một biểu đồ.
+In this article, `region` is the caller's execution region; destination region can be represented in the configured route. Do not mix these two concepts on the same chart.
 
-Không dùng email, số điện thoại, account ID, token, provider message ID hoặc URL đầy đủ làm label metric. Với nhiều tenant, dùng cơ chế phân tích được kiểm soát thay vì tự đưa mọi tenant ID vào tất cả chuỗi thời gian.
+Never use email, phone number, account ID, token, provider message ID, or full URL as metric labels. For multi-tenant systems, use controlled analytics mechanisms rather than adding every tenant ID to all time series.
 
-## 6. Đo đúng thời gian chờ, gọi và hoàn tất
+## 6. Measure wait, call, and completion times accurately
 
-Một lời gọi provider nhanh không có nghĩa mã recovery đến kịp.
+A fast provider call does not mean the recovery code arrived on time.
 
 ```text
-t0: notification được xếp hàng
-t1: worker nhận công việc
-t2: bắt đầu gọi provider
-t3: provider phản hồi chấp nhận
-t4: hệ thống nhận kết quả giao nhận
+t0: notification enqueued
+t1: worker picks up job
+t2: provider call starts
+t3: provider responds accepted
+t4: system receives delivery outcome
 ```
 
-Các khoảng thời gian trả lời những câu hỏi khác nhau:
+Each interval answers a different question:
 
-| Khoảng | Ý nghĩa |
+| Interval | Meaning |
 | --- | --- |
-| t1 − t0 | Chờ trong queue |
-| t2 − t1 | Chuẩn bị, lấy tài nguyên hoặc kiểm tra điều kiện trước khi gọi |
-| t3 − t2 | Thời gian lời gọi quan sát từ client |
-| t3 − t0 | Độ trễ từ xếp hàng đến provider chấp nhận |
-| t4 − t3 | Độ trễ kết quả quan sát được, có thể gồm xử lý và chuyển callback |
+| t1 − t0 | Queue wait time |
+| t2 − t1 | Preparation, resource acquisition, or pre-call checks |
+| t3 − t2 | Client-observed call duration |
+| t3 − t0 | Latency from enqueue to provider acceptance |
+| t4 − t3 | Outcome observation lag, potentially including processing and callback transit |
 
-Không gọi `t4 − t3` là “thời gian giao đến người dùng” khi nguồn dữ liệu chỉ cho biết callback đã đến hệ thống.
+Do not call `t4 − t3` "time to reach user" when the data source only indicates when a callback reached your system.
 
-Thời gian đo latency trong một tiến trình nên dùng đồng hồ đơn điệu phù hợp. Khi so sánh timestamp giữa các hệ thống, cần xét lệch đồng hồ, ý nghĩa timestamp và độ trễ tiếp nhận.
+In-process latency measurements should use an appropriate monotonic clock. When comparing timestamps across systems, account for clock skew, timestamp semantics, and ingestion lag.
 
-Với token hết hạn sau một khoảng cố định, phần thời gian còn lại khi gửi cần được theo dõi. Nếu queue đã tiêu tốn gần hết thời hạn, việc provider nhanh trở lại không tự làm email cũ còn hữu ích. Worker phải xử lý theo trạng thái và generation của challenge, không gia hạn token để cải thiện số liệu thành công.
+For tokens expiring after a fixed duration, monitor remaining lifetime at send time. If queuing already consumed most of the window, a fast provider recovery will not make stale emails useful. Workers must enforce challenge state and generation rather than extending token lifetimes to boost success metrics.
 
-## 7. Ví dụ truy vấn cho Prometheus
+## 7. Example Prometheus queries
 
-Các truy vấn sau giả định metric đã được triển khai đúng như mô tả và có label tương ứng. Đây là ví dụ đọc số liệu, không phải cấu hình cảnh báo hoàn chỉnh.
+The following queries assume metrics are implemented as described with corresponding labels. These are examples for reading metrics, not complete alert configurations.
 
-### 7.1. Tỷ lệ lỗi timeout, mạng và không khả dụng theo attempt
+### 7.1. Timeout, network, and unavailability error ratio per attempt
 
 ```promql
 sum by (provider, operation, region) (
@@ -218,13 +218,13 @@ sum by (provider, operation, region) (
 )
 ```
 
-Tỷ lệ này có chủ đích không gộp `business_denied`, `auth_error` hoặc `rate_limited` vào tử số. Những nhóm đó cần biểu đồ riêng và có thể vẫn gây gián đoạn recovery.
+This ratio intentionally excludes `business_denied`, `auth_error`, and `rate_limited` from the numerator. Those groups need separate charts and can still disrupt recovery.
 
-Mẫu số là attempt đã kết thúc, không phải số người dùng hoặc số yêu cầu recovery. Đây chưa phải SLI thành công của cả luồng.
+The denominator is finished attempts, not unique users or recovery requests. This is not yet the end-to-end flow success SLI.
 
-Cần xử lý việc khởi tạo series, mẫu số bằng 0 và dữ liệu thiếu trong thiết kế dashboard. “Không có lưu lượng”, “không có series” và “0% lỗi” là ba trạng thái khác nhau. Không lấp mọi khoảng mất dữ liệu bằng giá trị thành công.
+Handle series initialization, zero denominators, and missing data in dashboard design. "No traffic," "no series," and "0% errors" are three distinct states. Never fill missing-data gaps with success values.
 
-### 7.2. p95 latency với classic histogram
+### 7.2. p95 latency with a classic histogram
 
 ```promql
 histogram_quantile(
@@ -237,78 +237,78 @@ histogram_quantile(
 )
 ```
 
-Với classic histogram, cần giữ label `le` khi gộp bucket. Quantile được ước lượng từ các bucket, nên chọn bucket phù hợp vùng latency cần quan sát. Không lấy trung bình p95 của các instance để coi đó là p95 chung. [Prometheus: Histograms and summaries](https://prometheus.io/docs/practices/histograms/)
+With classic histograms, preserve the `le` label when aggregating buckets. Quantiles are estimated from buckets, so select buckets covering the target latency range. Do not average per-instance p95s and treat that as an aggregate p95. [Prometheus: Histograms and summaries](https://prometheus.io/docs/practices/histograms/)
 
-Biểu đồ phải kèm số mẫu. Một quantile từ vài lời gọi không có độ ổn định như từ hàng nghìn lời gọi.
+Charts must show sample counts. A quantile computed from a few calls lacks the stability of one from thousands of calls.
 
-### 7.3. Quan sát circuit breaker và pending
+### 7.3. Observing circuit breakers and pending work
 
-Khi circuit mở, số lời gọi thực tế có thể giảm mạnh. Vì thế tỷ lệ lỗi HTTP giảm không đủ chứng minh đã phục hồi.
+When a circuit opens, actual call volume can drop sharply. Hence a declining HTTP error rate is not sufficient proof of recovery.
 
-Theo dõi song song:
-
-```text
-blocked vì circuit_open
-số logical operations chưa hoàn tất
-tuổi pending lớn nhất
-lưu lượng đang được chuyển sang route khác
-kết quả probe hoặc half-open theo chính sách
-```
-
-Các gauge pending cần có chủ thể sở hữu dữ liệu rõ ràng. Không cộng nhiều bản sao của cùng một phép quét catalog như thể đó là các công việc khác nhau.
-
-## 8. Giám sát kết quả bất đồng bộ theo cohort
-
-Không lấy số delivery callback nhận trong phút hiện tại chia cho số request gửi trong cùng phút rồi gọi đó là tỷ lệ giao thành công.
-
-Ví dụ, một đợt callback đến chậm từ giờ trước có thể làm tỷ lệ vượt 100%; còn một đợt gửi mới chưa đủ thời gian nhận kết quả có thể bị coi nhầm là thất bại.
-
-Một cách tổ chức là theo cohort:
+Monitor in parallel:
 
 ```text
-Cohort: các logical notifications được chấp nhận trong một khoảng xác định
-Sau thời gian quan sát được quy định:
-    delivered theo định nghĩa provider
-    failed theo định nghĩa provider
-    chưa có kết quả / unknown
+blocked due to circuit_open
+unfinished logical operations
+oldest pending age
+traffic shifted to alternate route
+probe or half-open outcomes per policy
 ```
 
-Cần xác định:
+Pending gauges need clear data ownership. Never sum multiple copies of the same catalog scan as though they were distinct jobs.
 
-- Đơn vị là notification logic hay từng recipient; một request batch có thể chứa nhiều đích.
-- Callback nào được coi là kết quả kết thúc.
-- Thời gian chờ quan sát trước khi đánh giá cohort.
-- Cách dedup callback và xử lý sự kiện đến sai thứ tự.
-- Cách đối soát trường hợp không nhận được callback.
-- Loại kết quả provider thực sự có khả năng xác nhận.
+## 8. Monitor asynchronous outcomes by cohort
 
-Với SMS, semantics delivery receipt có thể khác giữa tuyến và nhà mạng. Không tự suy một giá trị “delivered” thành bằng chứng người dùng đã đọc OTP hoặc có quyền đối với tài khoản.
+Do not divide delivery callbacks received in the current minute by requests sent in the same minute and call it the delivery success rate.
 
-Với xác minh danh tính, theo dõi tuổi hồ sơ pending, tỷ lệ polling lỗi và độ trễ callback. Một tỷ lệ API 200 cao có thể cùng tồn tại với hàng nghìn hồ sơ không chuyển trạng thái.
+For example, delayed callbacks from the previous hour can push the ratio over 100%, while newly sent batches lacking time for outcomes to arrive can be misread as failures.
 
-## 9. Đo quota, credential và điểm nghẽn cục bộ
+One approach is cohort tracking:
 
-Một dependency có thể không sử dụng được vì những điều kiện không thể hiện trong availability công bố.
+```text
+Cohort: logical notifications accepted within a defined interval
+After the specified observation window:
+    delivered per provider definition
+    failed per provider definition
+    no outcome yet / unknown
+```
 
-| Nhóm tín hiệu | Ví dụ cần theo dõi | Hướng khoanh vùng |
+Define:
+
+- Whether the unit is a logical notification or individual recipient; a batch request may target multiple destinations.
+- Which callbacks constitute terminal outcomes.
+- Observation wait time before evaluating a cohort.
+- Callback deduplication and out-of-order event handling.
+- Reconciliation when no callback arrives.
+- Which outcomes the provider is actually capable of confirming.
+
+For SMS, delivery receipt semantics can vary across routes and carriers. Never infer from a `"delivered"` status that the user read the OTP or holds authority over the account.
+
+For identity verification, track pending dossier age, polling error rate, and callback lag. A high HTTP 200 API rate can coexist with thousands of dossiers stuck without state transitions.
+
+## 9. Measure quota, credentials, and local bottlenecks
+
+A dependency can become unusable for reasons invisible in published availability.
+
+| Signal group | Examples to watch | Isolation direction |
 | --- | --- | --- |
-| Credential/quyền | auth_error tăng sau deploy hoặc rotate | Secret version, phạm vi quyền, tài khoản dịch vụ |
-| Quota | Giới hạn số lượng hoặc tốc độ gần cạn | Lưu lượng hợp lệ, retry, lạm dụng và hạn mức |
-| Sender/tuyến | Lỗi chỉ ở một sender hoặc route | Cấu hình, đăng ký, chính sách provider |
-| Mạng | DNS, TLS, connect timeout | Resolver, chứng chỉ, egress, proxy |
-| Tài nguyên caller | Pool chờ, thread bận, in-flight tăng | Connection pool, bulkhead, worker capacity |
-| Giao thức | protocol_error sau nâng phiên bản | Schema, phiên bản SDK, response mapping |
-| Callback | Nhận thưa, xác minh chữ ký lỗi, backlog tăng | Endpoint, secret webhook, pipeline ingest |
+| Credentials / permissions | `auth_error` spike after deploy or rotation | Secret version, permission scope, service account |
+| Quota | Volume or rate limits nearing exhaustion | Legitimate load, retries, abuse, and quotas |
+| Sender / route | Errors isolated to one sender or route | Configuration, registration, provider policy |
+| Network | DNS, TLS, connect timeouts | Resolver, certificates, egress, proxy |
+| Caller resources | Pool wait, busy threads, rising in-flight | Connection pool, bulkhead, worker capacity |
+| Protocol | `protocol_error` after version upgrade | Schema, SDK version, response mapping |
+| Callbacks | Sparse arrivals, signature verification errors, backlog growth | Endpoint, webhook secret, ingest pipeline |
 
-Không đưa giá trị API key, secret hoặc certificate private key vào log để chẩn đoán. Có thể dùng định danh phiên bản cấu hình đã được phép công bố trong nội bộ.
+Never place API keys, secrets, or certificate private keys into logs for diagnostics. You may use internally approved configuration version identifiers.
 
-Các chỉ số quota có độ trễ hoặc phạm vi tài khoản riêng. Nếu một tài khoản provider phục vụ nhiều sản phẩm, quota còn lại không chỉ phụ thuộc vào module recovery. Cần biết nguồn tiêu thụ chung trước khi quy lỗi cho một luồng.
+Quota metrics have their own reporting lag or account scope. If one provider account serves multiple products, remaining quota depends on more than the recovery module. Know shared consumers before blaming one flow.
 
-## 10. Trace và log đủ để đối soát, không lộ quyền recovery
+## 10. Traces and logs sufficient for reconciliation without exposing recovery authority
 
-Trace giúp liên kết bước recovery, công việc bất đồng bộ và lời gọi dependency. Với công việc chạy sau queue, có thể dùng cơ chế propagation hoặc link phù hợp mô hình tracing, thay vì giữ một request HTTP mở trong nhiều giờ.
+Traces connect recovery steps, asynchronous work, and dependency calls. For queued jobs, use propagation or links suited to the tracing model instead of keeping an HTTP request open for hours.
 
-Một log kết thúc lời gọi minh họa:
+An illustrative call-completion log:
 
 ```json
 {
@@ -327,71 +327,71 @@ Một log kết thúc lời gọi minh họa:
 }
 ```
 
-Các định danh là ví dụ. `outcome_known=false` thể hiện chưa rõ tác dụng bên ngoài, không phải kết luận OTP chưa được gửi.
+Identifiers are illustrative. `outcome_known=false` indicates external side effects are uncertain, not that the OTP was not sent.
 
-Nguyên tắc chọn dữ liệu:
+Data selection principles:
 
-- Không ghi token, OTP, ảnh giấy tờ, authorization header hoặc URL recovery nguyên vẹn.
-- Không tự thu request/response body của provider nếu chúng chứa dữ liệu nhạy cảm.
-- Chỉ giữ mã lỗi đã chuẩn hóa; thông báo lỗi gốc có thể chứa đích nhận hoặc dữ liệu nhập.
-- Định danh dùng đối soát chỉ nằm trong kho log/trace có quyền và thời hạn lưu phù hợp.
-- Không gửi baggage chứa danh tính hay trạng thái recovery sang bên ngoài một cách tùy tiện.
-- Kiểm soát cả instrumentation tự động, exporter và nơi lưu; redaction ở một lớp không bảo vệ những bản sao đã được ghi ở lớp khác.
+- Never log tokens, OTPs, document images, authorization headers, or intact recovery URLs.
+- Never automatically capture provider request/response bodies if they contain sensitive data.
+- Keep only normalized error codes; raw error messages may contain recipients or inputs.
+- Reconciliation identifiers belong only in log/trace stores with appropriate access controls and retention.
+- Never send baggage containing identities or recovery state externally without control.
+- Govern automatic instrumentation, exporters, and storage alike; redacting in one layer does not protect copies already recorded in another.
 
-Trace thường có sampling, nên số span không mặc định là tổng số lời gọi. Metric tổng hợp cần được thu tại ranh giới đo phù hợp nếu dùng để tính tỷ lệ.
+Traces are usually sampled, so span counts are not total call counts by default. Aggregate metrics must be collected at appropriate boundaries if used for ratios.
 
-## 11. Kết hợp lưu lượng thực, probe và trạng thái công bố
+## 11. Combine real traffic, probes, and published status
 
-Ba nguồn quan sát bổ sung cho nhau:
+Three observation sources complement one another:
 
-| Nguồn | Điểm mạnh | Giới hạn |
+| Source | Strengths | Limitations |
 | --- | --- | --- |
-| Lời gọi thực từ ứng dụng | Phản ánh credential, route, mạng và tải đang sử dụng | Ít dữ liệu khi lưu lượng thấp hoặc circuit đã mở |
-| Probe/synthetic được kiểm soát | Phát hiện lỗi khi không có lưu lượng thật | Có thể không đi qua toàn bộ đường gửi và quota thực |
-| Trang trạng thái hoặc thông báo provider | Bổ sung bối cảnh sự cố đã công bố | Không chứng minh tích hợp riêng của mình đang dùng được |
+| Live application calls | Reflects active credentials, routes, network, and real load | Sparse data during low traffic or open circuits |
+| Controlled probes / synthetics | Detects failures without real traffic | May bypass full delivery paths and production quotas |
+| Provider status page or advisories | Adds context for declared incidents | Does not prove your own integration works |
 
-Probe cần có phạm vi rõ: kiểm tra DNS/TLS, API ít tác dụng phụ hoặc một quy trình synthetic có tài khoản và đích nhận chuyên biệt.
+Probes need clear boundaries: DNS/TLS checks, low-side-effect APIs, or synthetic workflows with dedicated accounts and destinations.
 
-Không gửi OTP đến số điện thoại người dùng thật chỉ để kiểm tra hệ thống. Nếu cần probe thực hiện gửi, phải giới hạn chi phí, tần suất và dữ liệu; dùng đích được quản lý riêng. Sandbox không bảo đảm mô phỏng đầy đủ đường gửi production.
+Never send OTPs to real user phone numbers just to test the system. If a probe must trigger sends, cap cost, frequency, and payload, and use separately managed destinations. Sandboxes do not guarantee full simulation of production delivery paths.
 
-Tránh probe tự kích hoạt thay MFA, thu hồi session thật hoặc cấp bằng chứng recovery ngoài quy trình. Cơ chế giám sát không được tạo thêm đường tắt để thay đổi tài khoản.
+Avoid probes that trigger MFA replacement, real session revocation, or out-of-band recovery proof issuance. Monitoring mechanisms must never create shortcuts to modify accounts.
 
-Theo dõi sức khỏe của chính pipeline telemetry: scrape/exporter lỗi, dữ liệu cũ và collector backlog. Nếu mất metric, dashboard phải thể hiện trạng thái chưa rõ, không tiếp tục hiển thị sức khỏe tốt từ mẫu cũ.
+Monitor the telemetry pipeline's own health: scrape/exporter errors, stale data, and collector backlogs. If metrics drop out, dashboards must show an unknown state rather than continuing to display healthy status from old samples.
 
-## 12. Cảnh báo phải gắn với ảnh hưởng và khả năng hành động
+## 12. Alerts must tie to impact and actionability
 
-Một cảnh báo tốt trả lời:
+A good alert answers:
 
 ```text
-Tuyến nào đang ảnh hưởng operation nào?
-Ở môi trường/vùng nào?
-Từ khi nào, có bao nhiêu lưu lượng?
-Người dùng hoặc bước recovery nào bị ảnh hưởng ở mức tổng hợp?
-Chủ xử lý cần kiểm tra và làm gì tiếp?
+Which route is affecting which operation?
+In which environment/region?
+Since when, and affecting how much traffic?
+Which users or recovery steps are impacted in aggregate?
+What must the owner check and do next?
 ```
 
-Các nhóm cảnh báo có thể gồm:
+Alert groups may include:
 
-- Lỗi kết nối/timeout tăng kéo dài trên một route.
-- auth_error xuất hiện hàng loạt sau thay đổi cấu hình.
-- Rate limit tăng cùng retry amplification và quota giảm.
-- Pending hoặc tuổi công việc vượt ngân sách cho phép.
-- Kết quả callback bị gián đoạn dù API vẫn chấp nhận công việc.
-- Tỷ lệ thông báo hết hạn trước khi gửi tăng.
-- Yêu cầu thu hồi session không đạt trạng thái hoàn tất theo mô hình được định nghĩa.
-- Telemetry ngừng cập nhật.
+- Sustained rise in connectivity/timeout errors on a route.
+- Spikes in `auth_error` following configuration changes.
+- Rising rate limits alongside retry amplification and falling quota.
+- Pending counts or job ages exceeding allowed budgets.
+- Interrupted callback outcomes even as APIs keep accepting jobs.
+- Rising rate of notifications expiring before send.
+- Session revocation requests failing to reach completion per the defined model.
+- Telemetry stopping updates.
 
-Ngưỡng như “lỗi hơn 5% trong nhiều cửa sổ với tối thiểu 100 attempt” chỉ là ví dụ về cách kết hợp tỷ lệ và số mẫu. Không áp số đó mặc định cho mọi provider. Một lỗi auth ở tuyến ít lưu lượng cũng có thể cần xử lý ngay.
+Thresholds like "over 5% errors across multiple windows with at least 100 attempts" are merely examples of combining ratios and sample counts. Do not apply them identically to every provider. Even one auth error on a low-traffic route may require immediate action.
 
-SLO cho dependency và SLO cho recovery có mẫu số khác nhau. Theo dõi cả route chính lẫn kết quả người dùng: failover có thể giữ recovery hoạt động nhưng route chính vẫn đang hỏng và làm giảm dự phòng.
+Dependency SLOs and recovery SLOs have different denominators. Monitor both primary routes and user outcomes: failover may keep recovery running while the primary route remains broken and redundancy is degraded.
 
-Khi nhiều cảnh báo cùng phản ánh một sự cố, nhóm theo provider/route/operation và vùng phù hợp. Không gửi một cảnh báo vận hành riêng cho từng tài khoản hoặc từng OTP.
+When multiple alerts reflect a single outage, group by provider/route/operation and region appropriately. Do not send separate operational alerts per account or per OTP.
 
-## 13. Quan sát retry, timeout và circuit breaker
+## 13. Observe retries, timeouts, and circuit breakers
 
-Retry giúp vượt qua lỗi tạm thời nhưng có thể làm tăng tải lên dependency đang quá tải. Timeout cũng không chứng minh thao tác phía bên ngoài chưa xảy ra. AWS mô tả việc dùng timeout, backoff và jitter cùng cân nhắc idempotency để hạn chế các tác dụng này. [AWS: Timeouts, retries, and backoff with jitter](https://aws.amazon.com/builders-library/timeouts-retries-and-backoff-with-jitter/)
+Retries help overcome transient failures, yet can overload an already strained dependency. Timeouts also do not prove external side effects did not occur. AWS describes using timeouts, backoff, and jitter alongside idempotency considerations to mitigate these effects. [AWS: Timeouts, retries, and backoff with jitter](https://aws.amazon.com/builders-library/timeouts-retries-and-backoff-with-jitter/)
 
-Những tín hiệu cần đặt cạnh nhau:
+Signals to view side by side:
 
 ```text
 logical operations
@@ -399,87 +399,87 @@ physical attempts
 retry delay
 in-flight
 pool waiting
-timeout theo phase
+timeout by phase
 circuit state / blocked operations
 pending age
 unknown outcomes
 ```
 
-Nếu retry tăng nhưng số operation hoàn tất không cải thiện, cơ chế phục hồi có thể đang tiêu thụ thêm quota mà không tạo giá trị.
+If retries climb without improving completed operations, recovery mechanisms may be burning extra quota without delivering value.
 
-Đặt ngân sách tổng cho thao tác, không chỉ timeout riêng từng attempt. Phải xét thời gian chờ queue, backoff và thời hạn challenge. Retry ở nhiều lớp có thể khuếch đại số lời gọi; cần biết SDK và ứng dụng đang làm gì.
+Set an overall budget for the operation, not just per-attempt timeouts. Account for queue wait, backoff, and challenge lifetime. Multi-layer retries can amplify call counts; know what both SDKs and application code do.
 
-Khi circuit mở, hệ thống vẫn cần lưu dấu vết công việc bị ảnh hưởng và cách xử lý tiếp theo. Không xóa pending chỉ để biểu đồ lỗi giảm. Khi phục hồi, xả backlog có kiểm soát, giữ idempotency và bỏ qua bằng chứng recovery đã không còn hợp lệ theo chính sách.
+When a circuit opens, the system must still track affected work and next steps. Never drop pending work just to lower error charts. Upon recovery, drain backlogs in a controlled manner, preserve idempotency, and discard recovery evidence no longer valid under policy.
 
-## 14. Xử lý sự cố mà không hạ yêu cầu xác minh
+## 14. Handle incidents without lowering verification requirements
 
-Một runbook minh họa:
+An illustrative runbook:
 
-1. Xác định operation, route, vùng và thời điểm bắt đầu ảnh hưởng từ số liệu phía caller.
-2. Kiểm tra telemetry có đầy đủ hay không; đối chiếu attempt, logical outcome và pending.
-3. So sánh thay đổi cấu hình gần đây, credential, mạng, quota và pipeline callback.
-4. Thu thập mã lỗi cùng định danh đối soát tối thiểu trong kho được bảo vệ.
-5. Đối chiếu nguồn thông tin provider; chưa vội quy mọi timeout là outage toàn dịch vụ.
-6. Áp biện pháp đã định: giảm tải, retry có giới hạn, chuyển tuyến hợp lệ hoặc tạm dừng bước phụ thuộc.
-7. Theo dõi backlog, kết quả chưa rõ và ảnh hưởng sau khi tuyến bắt đầu hoạt động lại.
+1. Identify affected operation, route, region, and start time from caller-side metrics.
+2. Verify telemetry completeness; compare attempts, logical outcomes, and pending work.
+3. Compare recent configuration, credential, network, quota, and callback pipeline changes.
+4. Gather error codes and minimal reconciliation references inside protected stores.
+5. Cross-check provider information sources; do not hastily blame every timeout on a global outage.
+6. Apply pre-defined mitigations: load shedding, bounded retries, valid route failover, or pausing the dependent step.
+7. Monitor backlogs, unknown outcomes, and impact once the route begins recovering.
 
-Các giới hạn bảo mật cần được giữ:
+Security boundaries to uphold:
 
-- Risk engine không dùng được không tự động biến quyết định rủi ro thành ALLOW.
-- Dịch vụ xác minh danh tính lỗi không cho phép đánh dấu hồ sơ đã xác minh.
-- Email chậm không cho phép chấp nhận token đã hết hạn.
-- SMS lỗi không cho phép chuyển sang một số điện thoại chưa được tin cậy chỉ vì người yêu cầu cung cấp.
-- Session revoke chưa hoàn tất không được ghi nhận như đã thu hồi toàn bộ phiên.
-- Nhà cung cấp mới phải đáp ứng chính sách về dữ liệu và mức xác minh của operation.
+- An unavailable risk engine does not automatically turn risk decisions into `ALLOW`.
+- A failing identity verification service does not permit marking dossiers verified.
+- Slow email does not permit accepting expired tokens.
+- Failing SMS does not permit switching to an untrusted phone number merely because the requester supplied it.
+- Incomplete session revocation must not be recorded as full session invalidation.
+- A failover provider must meet the operation's data and verification-level policies.
 
-Các phương thức recovery khác chỉ được sử dụng nếu đã có trong chính sách và người dùng đáp ứng bằng chứng tương ứng. Trạng thái của provider không phải một bằng chứng danh tính.
+Alternative recovery methods may be used only if already permitted by policy and the user satisfies the corresponding evidence. Provider status is never proof of identity.
 
-Với lần gửi timeout chưa rõ kết quả, việc chuyển provider hoặc route có thể gửi trùng. Runbook cần thể hiện giới hạn đó và cơ chế đối soát, không làm mới khóa idempotency để che đi attempt cũ.
+For timed-out sends with unknown outcomes, switching providers or routes can cause duplicate sends. Runbooks must state that boundary and reconciliation mechanism rather than regenerating idempotency keys to hide old attempts.
 
-## 15. Tình huống phân tích tổng hợp
+## 15. Integrated analysis scenario
 
-Giả sử dashboard ghi nhận:
+Suppose a dashboard reports:
 
 ```text
-API recovery: vẫn phản hồi nhanh
-SMS provider accepted: chưa giảm rõ
-physical attempts / logical operations: tăng
-queue oldest age: tăng
-callback completion: giảm
-timeout ở một vùng caller: tăng
+Recovery API: still responding fast
+SMS provider accepted: no clear drop
+physical attempts / logical operations: rising
+queue oldest age: rising
+callback completion: falling
+timeouts in one caller region: rising
 ```
 
-Không đủ căn cứ để kết luận provider toàn cầu ngừng hoạt động.
+There is insufficient evidence to conclude the provider is globally down.
 
-Một hướng phân tích:
+An analysis guide:
 
-| Quan sát bổ sung | Giả thuyết được củng cố |
+| Additional observation | Hypothesis strengthened |
 | --- | --- |
-| Chỉ một vùng caller có connect timeout | Egress, DNS hoặc đường mạng theo vùng |
-| Mọi vùng đều có rate_limited, quota gần cạn | Quota dùng chung hoặc retry gây quá tải |
-| Gửi được nhưng endpoint callback trả lỗi | Kết quả bị kẹt ở pipeline callback |
-| Lỗi bắt đầu ngay sau rotate secret | Sai credential/quyền hoặc rollout cấu hình |
-| Chỉ một route SMS có kết quả giao nhận xấu | Sự cố tuyến/nhà mạng hoặc cấu hình route |
-| Circuit mở làm attempt giảm nhưng pending tiếp tục tăng | Dependency chưa phục hồi dù tỷ lệ lỗi HTTP giảm |
+| Connect timeouts in only one caller region | Regional egress, DNS, or network path issue |
+| All regions report `rate_limited`, quota nearly exhausted | Shared quota exhaustion or retry overload |
+| Sends succeed, yet callback endpoint returns errors | Outcomes stuck in callback pipeline |
+| Errors started right after secret rotation | Wrong credentials/permissions or config rollout issue |
+| Poor delivery restricted to one SMS route | Carrier/route outage or route misconfiguration |
+| Open circuit reduces attempts while pending keeps rising | Dependency still unhealthy despite lower HTTP error rate |
 
-Nếu mã có thời hạn 10 phút và việc xếp hàng, xử lý, vận chuyển đã dùng hết phần lớn khoảng đó, trải nghiệm recovery vẫn suy giảm ngay cả khi request provider cuối cùng thành công. Cần đánh giá phần thời gian còn lại theo policy, không kéo dài token để làm giảm số trường hợp hết hạn.
+If a code expires in 10 minutes and queuing, processing, and transport consume most of that window, recovery experience still degrades even if the provider request eventually succeeds. Evaluate remaining lifetime per policy rather than extending token lifetimes to shrink expiration counts.
 
-Sau khi khắc phục, xác nhận cả ba tầng: kết nối ổn định, API dùng được và công việc nghiệp vụ tồn đọng được xử lý đúng. Những kết quả UNKNOWN cần được đối soát riêng.
+After remediation, verify all three layers: stable connectivity, usable API, and proper processing of backlogged business work. `UNKNOWN` outcomes must be reconciled separately.
 
-## 16. Những cách đo dễ gây kết luận sai
+## 16. Measurements that easily lead to false conclusions
 
-| Cách đo | Điều có thể bị che khuất |
+| Measurement practice | What may be hidden |
 | --- | --- |
-| Chỉ xem HTTP 200 | Lỗi nghiệp vụ, schema và công việc bất đồng bộ chưa hoàn tất |
-| Chỉ xem latency thành công | Timeout và lời gọi bị hủy |
-| Chỉ xem trung bình toàn hệ thống | Lỗi theo vùng, route và đuôi latency |
-| Trung bình p95 của nhiều instance | Không cho ra p95 chung có ý nghĩa |
-| Đếm mỗi lần SDK gọi là mọi attempt vật lý | Retry ẩn và chi phí thật |
-| Lấy callback phút này chia request phút này | Sai lệch do độ trễ và cohort khác nhau |
-| Coi không có metric là không có lỗi | Mất telemetry hoặc không có lưu lượng |
-| Chỉ xem trang trạng thái provider | Lỗi credential, quota, mạng hoặc tích hợp riêng |
-| Coi failover thành công là route chính khỏe | Mất dự phòng và tác động còn tồn tại |
-| Xem delivered là chứng minh danh tính | Bỏ qua bước kiểm tra bằng chứng recovery |
-| Thêm account ID/token vào label | Lộ dữ liệu và bùng nổ số chuỗi thời gian |
+| Looking only at HTTP 200 | Business errors, schema failures, and unfinished async work |
+| Measuring only success latency | Timeouts and cancelled calls |
+| Looking only at system-wide averages | Regional/route failures and tail latency |
+| Averaging per-instance p95s | Fails to yield a meaningful aggregate p95 |
+| Treating every SDK call as all physical attempts | Hidden retries and true cost |
+| Dividing this minute's callbacks by this minute's requests | Skew from latency and mismatched cohorts |
+| Treating missing metrics as zero errors | Telemetry loss or zero traffic |
+| Relying solely on provider status page | Credential, quota, network, or private integration issues |
+| Treating successful failover as primary route health | Lost redundancy and lingering impact |
+| Treating `delivered` as identity proof | Bypassing recovery evidence verification |
+| Putting account ID/token into labels | Data leakage and time-series explosion |
 
-Giám sát phụ thuộc có giá trị khi làm rõ được điều hệ thống đang biết, điều chưa biết và bước recovery nào chịu ảnh hưởng. Telemetry cần dẫn đến hành động có kiểm soát, đồng thời giữ nguyên các ranh giới xác minh, thời hạn bằng chứng và trạng thái session mà luồng khôi phục yêu cầu.
+Dependency monitoring is valuable when it clarifies what the system knows, what remains unknown, and which recovery steps are impacted. Telemetry must drive controlled actions while preserving the verification boundaries, evidence lifetimes, and session states required by the recovery flow.

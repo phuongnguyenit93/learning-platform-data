@@ -1,40 +1,40 @@
-# Luồng xác minh từ dữ liệu đầu vào đến kết quả tin cậy
+# Verification Flow from Input Data to Trusted Result
 
-## 1. Mục tiêu của luồng xác minh JWT
+## 1. Objective of the JWT Verification Flow
 
-Trong bảo mật JSON Web Token (JWT), **nhận được một chuỗi token** không đồng nghĩa với **nhận được một danh tính đáng tin cậy**. Header và payload của token có thể được đọc trước khi xác minh chữ ký; tại thời điểm đó, mọi giá trị như người dùng, đơn vị phát hành, quyền truy cập hay thời điểm hết hạn đều chỉ là dữ liệu do phía gửi cung cấp.
+In JSON Web Token (JWT) security, **receiving a token string** is not synonymous with **receiving a trusted identity**. The header and payload of a token can be read before signature verification; at that point, every value such as the user, issuer, access permissions, or expiration time is merely data supplied by the sender.
 
-Luồng xác minh là chuỗi các quyết định chuyển một đầu vào chưa được tin cậy thành một kết quả có thể sử dụng trong hệ thống. Muốn chấp nhận JWT, bên nhận cần trả lời đồng thời những câu hỏi sau:
+The verification flow is the sequence of decisions that transforms an untrusted input into a result that can be used inside the system. To accept a JWT, the recipient needs to answer the following questions simultaneously:
 
-1. **Đúng loại dữ liệu không?** Token có đúng định dạng và loại token mà điểm tiếp nhận hỗ trợ không?
-2. **Có bằng chứng mật mã hợp lệ không?** Chữ ký JWS có được xác minh bằng khóa đáng tin cậy và thuật toán được phép không? Nếu dùng JWE, quá trình giải mã có hợp lệ và có đủ bằng chứng về nguồn phát hành theo hợp đồng không?
-3. **Các tuyên bố (claims) có phù hợp không?** Token do đúng issuer phát hành, dành cho đúng audience, còn hiệu lực và đáp ứng hợp đồng token không?
-4. **Có phù hợp với yêu cầu hiện tại không?** Token có đúng mục đích sử dụng, đúng ngữ cảnh người gọi và đáp ứng chính sách truy cập hoặc trạng thái thu hồi khi cần không?
+1. **Is it the right kind of data?** Does the token have the format and token type supported by the receiving endpoint?
+2. **Is there valid cryptographic proof?** Is the JWS signature verified with a trusted key and an allowed algorithm? If JWE is used, is the decryption valid and is there sufficient proof of the issuing source according to the contract?
+3. **Are the claims appropriate?** Was the token issued by the right issuer, intended for the right audience, still valid, and compliant with the token contract?
+4. **Is it appropriate for the current request?** Does the token match the intended purpose, caller context, and access policy or revocation status where required?
 
-Ba kết quả cần phân biệt:
+Three outcomes must be distinguished:
 
-- **Không hợp lệ (invalid):** Có lỗi ở định dạng, chữ ký, khóa, thuật toán, claims hoặc hợp đồng xác minh; phải từ chối.
-- **Hợp lệ về mặt token (validated):** Đã vượt qua tất cả kiểm tra JWT bắt buộc và có thể xây dựng ngữ cảnh danh tính/tuyên bố đáng tin cậy trong phạm vi chính sách đã chọn.
-- **Được phép thực hiện hành động (authorized):** Ngoài token hợp lệ, yêu cầu còn vượt qua các kiểm tra quyền đối với tài nguyên, hành động và trạng thái hệ thống. **Token hợp lệ không tự động đồng nghĩa có quyền truy cập.**
+- **Invalid:** There is an error in format, signature, key, algorithm, claims, or verification contract; it must be rejected.
+- **Validated (at the token level):** It has passed all mandatory JWT checks and can be used to construct a trusted identity/claims context within the selected policy scope.
+- **Authorized (permitted to perform the action):** In addition to a valid token, the request also passes permission checks for the resource, action, and system state. **A valid token does not automatically imply access permission.**
 
-Chương này tập trung vào quy trình xác minh JWT nói chung, độc lập với ngôn ngữ lập trình, framework hoặc thư viện cụ thể.
+This chapter focuses on the general JWT verification process, independent of any specific programming language, framework, or library.
 
-## 2. Xác lập hợp đồng tin cậy trước khi đọc token
+## 2. Establish the Trust Contract Before Reading the Token
 
-Điểm khởi đầu đúng không phải là hỏi token tự khai báo dùng thuật toán nào hay được phát hành bởi ai. **Bên nhận phải có sẵn một chính sách xác minh (validation policy) từ cấu hình đáng tin cậy.** Chính sách này thường được chọn dựa trên dịch vụ, endpoint, loại yêu cầu hoặc hợp đồng tích hợp.
+The right starting point is not asking the token what algorithm it declares or who issued it. **The recipient must already have a validation policy from trusted configuration.** This policy is typically selected based on the service, endpoint, request type, or integration contract.
 
-| Thành phần chính sách | Điều bên nhận cần quyết định trước |
+| Policy component | What the recipient must decide in advance |
 | --- | --- |
-| Loại token/serialization | Chấp nhận JWS Compact, JWE Compact hoặc một cấu hình JOSE cụ thể; có yêu cầu phân biệt access token và ID token không |
-| Issuer | Danh sách issuer tin cậy, cách so khớp chính xác với claim **iss** |
-| Audience | Định danh tài nguyên/dịch vụ phải xuất hiện trong claim **aud** |
-| Thuật toán | Danh sách thuật toán chữ ký hoặc mã hóa được phép cho từng loại token, không chọn theo ý token |
-| Nguồn khóa | Khóa tin cậy hoặc JWKS được gắn với issuer cụ thể; quy tắc chọn khóa theo **kid**, loại khóa và mục đích sử dụng |
-| Claims | Claims bắt buộc, cách kiểm tra kiểu dữ liệu và quan hệ giữa các claims |
-| Thời gian | Đồng hồ chuẩn, độ lệch được phép (clock skew), thời lượng sống tối đa và giới hạn tuổi token nếu có |
-| Bối cảnh | Token dùng cho API nào, tenant nào, loại người gọi nào; các yêu cầu về scope, quyền, thu hồi và chống phát lại |
+| Token type/serialization | Accept JWS Compact, JWE Compact, or a specific JOSE profile; whether distinguishing access tokens and ID tokens is required |
+| Issuer | List of trusted issuers, exact matching rules for the **iss** claim |
+| Audience | Resource/service identifier that must appear in the **aud** claim |
+| Algorithm | List of allowed signature or encryption algorithms per token type, not chosen at the token's discretion |
+| Key source | Trusted keys or JWKS bound to a specific issuer; rules for selecting keys by **kid**, key type, and key usage |
+| Claims | Required claims, data type validation, and relationships between claims |
+| Time | Reference clock, allowed clock skew, maximum lifetime, and token age limits if applicable |
+| Context | Which API, tenant, or caller type the token is for; requirements for scope, permissions, revocation, and anti-replay |
 
-Ví dụ một chính sách **minh họa** dành cho JWT access token có chữ ký:
+Example of an **illustrative** policy for a signed JWT access token:
 
 ~~~yaml
 representation: JWS Compact
@@ -48,151 +48,151 @@ clockSkewSeconds: 60
 maxTokenAgeSeconds: 900
 ~~~
 
-Đây là mô tả hợp đồng, không phải cú pháp cấu hình chuẩn áp dụng cho mọi hệ thống. Một hệ thống khác có thể chọn thuật toán, claims, loại token hoặc thời lượng khác theo tiêu chuẩn và mô hình đe dọa của mình. Chẳng hạn, **typ: at+jwt** là chỉ dấu loại token được sử dụng trong profile JWT access token của OAuth 2.0; không phải mọi JWT đều bắt buộc có giá trị này.
+This is a contract description, not a standard configuration syntax applicable to every system. Another system may choose different algorithms, claims, token types, or lifetimes according to its standards and threat model. For example, **typ: at+jwt** is the token type indicator used in the OAuth 2.0 JWT access token profile; not every JWT is required to have this value.
 
-Nếu hỗ trợ nhiều issuer, có thể dùng claim **iss** chưa xác minh **chỉ như gợi ý định tuyến** để chọn giữa các chính sách đã cấu hình sẵn, sau đó bắt buộc xác minh chữ ký và so khớp lại issuer. Không dùng **iss**, **jku**, **x5u** hay URL nằm trong token để tự động tạo nguồn tin cậy mới hoặc tải khóa từ địa chỉ tùy ý.
+If multiple issuers are supported, the unverified **iss** claim can be used **only as a routing hint** to select among preconfigured policies, followed by mandatory signature verification and re-matching of the issuer. Do not use **iss**, **jku**, **x5u**, or URLs inside the token to automatically create new trust sources or fetch keys from arbitrary addresses.
 
-## 3. Bản đồ luồng từ đầu vào đến quyết định
+## 3. Flow Map from Input to Decision
 
 ~~~mermaid
 flowchart TD
-    A["Nhận chuỗi token chưa tin cậy"] --> B["Chọn chính sách xác minh từ ngữ cảnh đáng tin cậy"]
-    B --> C{"Định dạng, kích thước và loại token phù hợp?"}
-    C -- "Không" --> X["Từ chối: token không hợp lệ"]
-    C -- "Có" --> D["Đọc cấu trúc JOSE có kiểm soát"]
-    D --> E{"Thuật toán, header và khóa thuộc chính sách tin cậy?"}
-    E -- "Không" --> X
-    E -- "Có" --> F["Xác minh mật mã bằng thư viện được kiểm chứng"]
-    F --> G{"Chữ ký hoặc bảo vệ mật mã hợp lệ?"}
-    G -- "Không" --> X
-    G -- "Có" --> H["Xác minh claims và ràng buộc thời gian"]
-    H --> I{"Issuer, audience, loại token, hiệu lực đều đúng?"}
-    I -- "Không" --> X
-    I -- "Có" --> J["Kiểm tra ngữ cảnh, thu hồi và phát lại nếu áp dụng"]
-    J --> K{"Token đáp ứng chính sách chấp nhận?"}
-    K -- "Không" --> X
-    K -- "Có" --> L["Tạo ngữ cảnh danh tính/claims đã xác minh"]
-    L --> M["Đánh giá quyền cho hành động và tài nguyên"]
-    M --> N{"Được phép truy cập?"}
-    N -- "Không" --> Y["Từ chối truy cập"]
-    N -- "Có" --> Z["Thực hiện yêu cầu"]
+    A["Receive untrusted token string"] --> B["Select validation policy from trusted context"]
+    B --> C{"Format, size, and token type appropriate?"}
+    C -- "No" --> X["Reject: invalid token"]
+    C -- "Yes" --> D["Parse JOSE structure in a controlled manner"]
+    D --> E{"Algorithm, header, and key belong to trusted policy?"}
+    E -- "No" --> X
+    E -- "Yes" --> F["Verify cryptographically using a vetted library"]
+    F --> G{"Signature or cryptographic protection valid?"}
+    G -- "No" --> X
+    G -- "Yes" --> H["Verify claims and time constraints"]
+    H --> I{"Issuer, audience, token type, and validity all correct?"}
+    I -- "No" --> X
+    I -- "Yes" --> J["Check context, revocation, and replay if applicable"]
+    J --> K{"Token satisfies acceptance policy?"}
+    K -- "No" --> X
+    K -- "Yes" --> L["Build verified identity/claims context"]
+    L --> M["Evaluate permissions for action and resource"]
+    M --> N{"Access permitted?"}
+    N -- "No" --> Y["Deny access"]
+    N -- "Yes" --> Z["Execute request"]
 ~~~
 
-Sơ đồ mô tả nhánh phổ biến là **JWT được ký dưới dạng JWS**. Với **JWE** (JWT được mã hóa), phải dùng luồng giải mã và xác thực bảo vệ mã hóa phù hợp trước khi đọc nội dung bên trong; nếu nội dung là JWS lồng nhau, tiếp tục xác minh chữ ký của JWS đó. Quy trình và thứ tự xử lý cụ thể phải tuân theo hợp đồng JOSE, không áp dụng nguyên xi bộ kiểm tra JWS ba thành phần cho JWE năm thành phần.
+The diagram depicts the common branch of a **signed JWT in JWS form**. For **JWE** (encrypted JWT), an appropriate decryption and cryptographic-protection authentication flow must be used before reading the inner content; if the content is a nested JWS, continue verifying the signature of that JWS. The specific procedure and processing order must follow the JOSE contract—do not apply a three-part JWS checker directly to a five-part JWE.
 
-## 4. Từng chặng của quá trình xác minh
+## 4. Each Stage of the Verification Process
 
-### 4.1. Tiếp nhận đầu vào và xác định ranh giới tin cậy
+### 4.1. Input Ingestion and Trust Boundary Identification
 
-Token có thể đến từ header **Authorization: Bearer**, cookie hoặc một cơ chế truyền được thỏa thuận trước. Bên nhận cần kiểm tra cơ chế truyền trước khi đụng đến nội dung JWT:
+A token may arrive via an **Authorization: Bearer** header, cookie, or pre-agreed transport mechanism. The recipient must inspect the transport mechanism before touching the JWT content:
 
-- Chỉ nhận token từ vị trí được phép theo hợp đồng; xử lý trường hợp thiếu, trùng lặp hoặc kết hợp nhiều nguồn token theo quy tắc rõ ràng.
-- Áp dụng giới hạn kích thước và thời gian xử lý để tránh đầu vào rất lớn gây cạn tài nguyên.
-- Bảo vệ kênh truyền, thông thường bằng TLS; tránh đưa bearer token vào URL vì dễ lọt vào lịch sử, log hoặc hệ thống phân tích.
-- Không ghi nguyên token, chữ ký, khóa hoặc claims nhạy cảm vào log. Nếu cần truy vết, ghi mã nguyên nhân lỗi, ID yêu cầu hoặc dấu định danh đã được xử lý an toàn.
+- Accept tokens only from locations permitted by the contract; handle missing, duplicate, or combined multiple token sources according to explicit rules.
+- Apply size and processing-time limits to prevent very large inputs from exhausting resources.
+- Protect the transport channel, typically with TLS; avoid placing bearer tokens in URLs because they easily leak into browser history, logs, or analytics systems.
+- Do not log raw tokens, signatures, keys, or sensitive claims. If tracing is needed, log safely handled reason codes, request IDs, or identifiers.
 
-Tại chặng này, token vẫn hoàn toàn **chưa đáng tin cậy**, kể cả khi có thể giải mã Base64URL và hiển thị payload dễ đọc.
+At this stage, the token is still completely **untrusted**, even if it can be Base64URL-decoded to display a readable payload.
 
-### 4.2. Kiểm tra hình thức và parse JOSE một cách nghiêm ngặt
+### 4.2. Strict Format Inspection and JOSE Parsing
 
-Một **JWS Compact** thông thường có ba thành phần, ngăn bởi dấu chấm:
+A typical **JWS Compact** has three parts separated by dots:
 
 ~~~text
 BASE64URL(protected-header).BASE64URL(payload).BASE64URL(signature)
 ~~~
 
-Một **JWE Compact** có năm thành phần. Việc đếm thành phần chỉ là kiểm tra cấu trúc sơ bộ; không chứng minh token hợp lệ. Đối với profile JWT Compact thông thường, bộ phân tích nên:
+A **JWE Compact** has five parts. Counting parts is only a preliminary structural check; it does not prove the token is valid. For a standard JWT Compact profile, the parser should:
 
-- Kiểm tra số thành phần, giới hạn độ dài, ký tự Base64URL, khả năng giải mã và cấu trúc JSON của header/payload khi được phép đọc.
-- Từ chối cấu trúc mơ hồ như tên thuộc tính JSON trùng lặp, kiểu dữ liệu sai hoặc các phần mở rộng JOSE không được hỗ trợ.
-- Hiểu và thực thi những tham số header quan trọng như **alg**, **kid**, **typ**, **crit** theo profile đã chọn; từ chối **crit** mà bên nhận không hiểu.
-- Không giả định mọi biến thể JWS đều có payload được mã hóa Base64URL theo cách mặc định: các mở rộng như **b64=false** cần được hỗ trợ rõ ràng hoặc bị từ chối theo hợp đồng.
+- Check the part count, length limits, Base64URL characters, decodability, and JSON structure of the header/payload when reading is permitted.
+- Reject ambiguous structures such as duplicate JSON member names, wrong data types, or unsupported JOSE extensions.
+- Understand and enforce critical header parameters such as **alg**, **kid**, **typ**, and **crit** according to the chosen profile; reject any **crit** parameter the recipient does not understand.
+- Do not assume every JWS variant has a Base64URL-encoded payload by default: extensions such as **b64=false** must be explicitly supported or rejected per contract.
 
-Header có thể nói **alg: RS256** hay **kid: key-7**, nhưng tại thời điểm này đó vẫn là dữ liệu chưa xác minh. Parse thành công không phải là xác minh chữ ký.
+The header may state **alg: RS256** or **kid: key-7**, but at this point that is still unverified data. Successful parsing is not signature verification.
 
-### 4.3. Ràng buộc thuật toán với nguồn khóa tin cậy
+### 4.3. Binding Algorithm to a Trusted Key Source
 
-Sau khi đọc header để xác định cách xử lý, bên nhận phải so sánh nó với chính sách đã có:
+After reading the header to determine how to process the token, the recipient must compare it against the existing policy:
 
-1. Thuật toán trong **alg** phải nằm trong allowlist áp dụng cho endpoint và issuer. Mặc định không chấp nhận **alg: none** đối với luồng yêu cầu JWT có chữ ký.
-2. Khóa xác minh phải đến từ cấu hình tin cậy, kho khóa hoặc **JWKS** đã được gắn trước với issuer. **kid** chỉ là định danh tra cứu *trong tập khóa đó*, không phải đường dẫn tệp hay địa chỉ tải khóa.
-3. Thuật toán, loại khóa và công dụng khóa phải tương thích: ví dụ không lấy khóa công khai RSA làm bí mật HMAC chỉ vì token yêu cầu **HS256**.
-4. Nếu không tìm được khóa phù hợp, có nhiều khóa mơ hồ, hoặc khóa không được phép dùng để xác minh chữ ký, phải từ chối. Có thể làm mới JWKS khi luân chuyển khóa theo cơ chế có giới hạn tần suất và chính sách cache an toàn.
+1. The algorithm in **alg** must be in the allowlist applicable to the endpoint and issuer. By default, do not accept **alg: none** for flows requiring a signed JWT.
+2. The verification key must come from trusted configuration, a key store, or a **JWKS** pre-bound to the issuer. **kid** is only a lookup identifier *within that key set*, not a file path or a key download address.
+3. The algorithm, key type, and key usage must be compatible: for instance, do not treat an RSA public key as an HMAC secret simply because the token requests **HS256**.
+4. If no suitable key can be found, multiple ambiguous keys match, or the key is not permitted for signature verification, reject the token. JWKS may be refreshed during key rotation using a rate-limited mechanism and safe caching policy.
 
-Với khóa bất đối xứng, bên phát hành ký bằng khóa riêng, bên nhận xác minh bằng khóa công khai được tin cậy. Với HMAC, bên ký và bên xác minh dùng chung bí mật; vì vậy việc phân phối và giới hạn người có quyền dùng bí mật quan trọng không kém bản thân thuật toán.
+With asymmetric keys, the issuer signs with the private key and the recipient verifies with the trusted public key. With HMAC, the signer and verifier share the same secret; therefore, distributing and restricting who can access the secret is just as important as the algorithm itself.
 
-Không tự động tin vào khóa được nhúng trong header (ví dụ **jwk**) hoặc tự đi theo URL **jku/x5u** do token chỉ định. Nếu một giao thức thực sự sử dụng những trường đó, phải có cơ chế ràng buộc và allowlist riêng để ngăn đánh tráo nguồn khóa hoặc truy cập mạng ngoài ý muốn.
+Do not automatically trust keys embedded in the header (for example **jwk**) or follow **jku/x5u** URLs specified by the token. If a protocol genuinely uses those fields, there must be dedicated binding and allowlist mechanisms to prevent key substitution or unintended network requests.
 
-### 4.4. Xác minh bằng chứng mật mã
+### 4.4. Verifying Cryptographic Proof
 
-Với JWS thông thường, bên nhận xác minh chữ ký trên **chính xác chuỗi dữ liệu đã được ký** theo chuẩn JWS, không xây dựng lại JSON rồi ký/so sánh trên phiên bản đã định dạng lại. Việc này nên giao cho thư viện JOSE/JWT đã được đánh giá và cập nhật.
+For standard JWS, the recipient verifies the signature over **the exact signed byte string** per the JWS specification, rather than reconstructing JSON and signing/comparing a reformatted version. This should be delegated to an audited and up-to-date JOSE/JWT library.
 
-Chữ ký hợp lệ chỉ chứng minh dữ liệu không bị thay đổi so với nội dung được ký bằng khóa xác minh tương ứng. Nó **chưa đủ** để kết luận JWT được phép dùng ở dịch vụ hiện tại: token ký bằng khóa hợp lệ nhưng sai issuer, audience, thời gian hoặc mục đích vẫn phải bị từ chối.
+A valid signature only proves that the data has not been altered relative to what was signed with the corresponding verification key. It is **not sufficient** to conclude the JWT is permitted for use at the current service: a token signed with a valid key but with the wrong issuer, audience, time, or purpose must still be rejected.
 
-Với JWE, bên nhận kiểm tra cơ chế bảo vệ mã hóa và giải mã bằng khóa/thuật toán được phép. Khả năng giải mã thành công hoặc thẻ xác thực mã hóa hợp lệ **không tự động chứng minh danh tính của issuer** trong mọi mô hình: bên nhận còn phải xem ai có thể tạo ra ciphertext hợp lệ và hợp đồng có yêu cầu chữ ký bên trong hay không. Nếu sử dụng nested JWT, xác minh lớp bên trong đúng thứ tự theo cấu trúc đã thỏa thuận.
+For JWE, the recipient verifies the encryption protection and decrypts using an allowed key/algorithm. Successful decryption or a valid encryption authentication tag **does not automatically prove the identity of the issuer** in all models: the recipient must also consider who can produce a valid ciphertext and whether the contract requires an inner signature. If a nested JWT is used, verify the inner layer in the proper order according to the agreed structure.
 
-### 4.5. Kiểm tra claims đã được bảo vệ
+### 4.5. Checking Protected Claims
 
-Chỉ sau khi xác minh bảo vệ mật mã thành công mới được dùng các claims làm cơ sở tin cậy. Các quy tắc điển hình:
+Only after cryptographic protection verification succeeds may claims be used as a basis of trust. Typical rules:
 
-| Claim/thuộc tính | Câu hỏi xác minh | Lỗi thường gặp |
+| Claim/attribute | Verification question | Common mistake |
 | --- | --- | --- |
-| **iss** | Có khớp chính xác issuer đã tin cậy không? | Chấp nhận một token chỉ vì issuer có tiền tố URL tương tự |
-| **aud** | Có chứa đúng định danh của dịch vụ nhận token không? | Nhận token được cấp cho API khác; không xử lý dạng chuỗi hoặc mảng đúng quy cách |
-| **exp** | Token còn thời hạn không? | Chỉ kiểm tra chữ ký mà bỏ qua hết hạn |
-| **nbf** | Đã tới thời điểm token được phép sử dụng chưa? | Chấp nhận token chưa có hiệu lực |
-| **iat** | Thời điểm phát hành hợp lý và có đáp ứng giới hạn tuổi token không? | Coi iat tự thân là bằng chứng token còn hiệu lực |
-| **sub** | Chủ thể có định dạng và ý nghĩa đúng với hợp đồng không? | Mặc định sub là người dùng cuối trong mọi loại token |
-| **typ**/loại token | Token có đúng loại dành cho endpoint không? | Đưa ID token vào API chỉ chấp nhận access token |
-| **jti**, **nonce**, scope, tenant... | Những ràng buộc bổ sung có phù hợp profile và yêu cầu không? | Áp một claim tùy chọn như tiêu chuẩn bắt buộc toàn cục |
+| **iss** | Does it exactly match the trusted issuer? | Accepting a token merely because the issuer has a similar URL prefix |
+| **aud** | Does it contain the exact identifier of the receiving service? | Accepting a token issued for another API; failing to handle string or array forms properly |
+| **exp** | Is the token still within its validity period? | Checking only the signature while ignoring expiration |
+| **nbf** | Has the time arrived when the token is permitted to be used? | Accepting a token that is not yet valid |
+| **iat** | Is the issuance time reasonable and within the maximum token age limit? | Treating iat itself as proof that the token is still valid |
+| **sub** | Does the subject have the right format and meaning per contract? | Assuming sub is always an end user in every token type |
+| **typ**/token type | Is the token the right type for the endpoint? | Sending an ID token to an API that only accepts access tokens |
+| **jti**, **nonce**, scope, tenant... | Do additional constraints match the profile and request? | Enforcing an optional claim as a global mandatory standard |
 
-**exp**, **nbf** và **iat** sử dụng giá trị **NumericDate** (số giây kể từ mốc Unix theo định nghĩa RFC 7519), không mặc định là mili giây. Không phải mọi claim trong bảng đều bắt buộc theo bản thân chuẩn JWT: **hợp đồng ứng dụng/profile** quyết định claim nào phải có. Khi đã quy định là bắt buộc, claim thiếu, sai kiểu hoặc không hợp lệ phải làm token bị từ chối.
+**exp**, **nbf**, and **iat** use **NumericDate** values (seconds since the Unix epoch as defined by RFC 7519), not milliseconds by default. Not every claim in the table is mandatory under the JWT specification itself: **the application/profile contract** determines which claims must be present. When specified as required, missing, mistyped, or invalid claims must cause the token to be rejected.
 
-Giả sử thời điểm hiện tại là **now** và hệ thống cho phép sai số đồng hồ **leeway**:
+Suppose the current time is **now** and the system permits clock skew **leeway**:
 
-- Không có sai số đồng hồ: từ chối khi **now ≥ exp** hoặc **now < nbf**.
-- Có leeway: chỉ nới lỏng ranh giới thời gian trong phạm vi hữu hạn đã cấu hình; không biến token hết hạn lâu thành token hợp lệ.
-- Nếu kiểm tra **iat**, từ chối thời điểm phát hành nằm quá xa trong tương lai; nếu có chính sách tuổi tối đa, kiểm tra **now − iat** với giới hạn ấy, ngay cả khi **exp** còn xa.
-- Có thể kiểm tra thêm **exp > iat**, thời lượng sống tối đa, thứ tự **nbf/exp** và các ràng buộc đặc thù của loại token.
+- Without clock skew: reject when **now ≥ exp** or **now < nbf**.
+- With leeway: relax time boundaries only within a configured finite range; do not turn a long-expired token into a valid one.
+- If checking **iat**, reject issuance times too far in the future; if a maximum age policy exists, check **now − iat** against that limit, even if **exp** is still far off.
+- Additional checks may include **exp > iat**, maximum lifetime, **nbf/exp** ordering, and token-type-specific constraints.
 
-Leeway nên nhỏ, đồng nhất và được giám sát. Đồng hồ hệ thống cần đồng bộ; không dùng clock skew lớn để che lỗi lệch giờ nghiêm trọng.
+Leeway should be small, consistent, and monitored. System clocks must be synchronized; do not use large clock skew to mask severe clock drift.
 
-### 4.6. Ràng buộc token với mục đích và ngữ cảnh yêu cầu
+### 4.6. Binding the Token to Purpose and Request Context
 
-Một token có chữ ký chính xác, đúng issuer và chưa hết hạn vẫn có thể không phù hợp với yêu cầu hiện tại.
+A token with a correct signature, right issuer, and unexpired lifetime may still be inappropriate for the current request.
 
-Ví dụ: issuer cấp một JWT có **aud = https://api.example.org/profile**. Token đó không được dùng để gọi **https://api.example.org/invoices**, dù hai API cùng tin issuer và cùng dùng một JWKS. Tương tự, ID token được cấp để client xác nhận quá trình đăng nhập không đương nhiên là access token dành cho API.
+For example, an issuer mints a JWT with **aud = https://api.example.org/profile**. That token must not be used to call **https://api.example.org/invoices**, even if both APIs trust the same issuer and use the same JWKS. Similarly, an ID token issued for a client to confirm login is not automatically an access token for an API.
 
-Để tránh **nhầm lẫn giữa các loại JWT (cross-JWT confusion)**, có thể kết hợp nhiều ranh giới độc lập: audience riêng, loại token/profile riêng, claims hoặc chính sách riêng, và khi phù hợp cả khóa ký riêng. Nếu hệ thống đa tenant, phải ràng buộc tenant được tin cậy với tài nguyên đang truy cập; không mặc định tenant trong token cho phép đọc mọi tài nguyên thuộc tenant ấy.
+To prevent **cross-JWT confusion**, multiple independent boundaries can be combined: distinct audiences, distinct token types/profiles, distinct claims or policies, and where appropriate, distinct signing keys. In a multi-tenant system, the trusted tenant must be bound to the resource being accessed; do not assume a tenant in the token grants read access to all resources of that tenant.
 
-Các yêu cầu thu hồi token, khóa tài khoản, vô hiệu phiên hoặc chống replay cũng nằm ở chặng này nếu mô hình bảo mật đòi hỏi. Chữ ký và **exp** không tự cung cấp khả năng thu hồi tức thời. Một **jti** duy nhất chỉ có ích cho chống phát lại nếu có cơ chế lưu/kiểm tra trạng thái sử dụng, thời hạn và xử lý đồng thời phù hợp.
+Requirements for token revocation, account lockouts, session invalidation, or anti-replay also belong in this stage if required by the security model. Signatures and **exp** do not by themselves provide immediate revocation. A unique **jti** is only useful for anti-replay if there is a mechanism to store/check usage state, expiration, and appropriate concurrency handling.
 
-Sau khi hoàn thành việc chấp nhận token, hệ thống mới đánh giá **quyền truy cập** theo tài nguyên, hành động, scope/role và dữ liệu nghiệp vụ hiện hành. Điều này giúp phân biệt rõ token không hợp lệ với token hợp lệ nhưng thiếu quyền.
+Only after completing token acceptance does the system evaluate **authorization** based on the resource, action, scope/role, and current business data. This clearly distinguishes an invalid token from a valid token lacking permission.
 
-### 4.7. Tạo kết quả đáng tin cậy hoặc từ chối an toàn
+### 4.7. Producing a Trusted Result or Failing Closed Safely
 
-Khi thành công, lớp xác minh nên trả về một cấu trúc có ý nghĩa rõ ràng, chẳng hạn:
+On success, the verification layer should return a structure with explicit meaning, such as:
 
 ~~~text
 ValidatedTokenContext {
-  issuer:          issuer đã khớp chính sách
-  subject:         chủ thể đã được xác minh theo hợp đồng
-  audience:        các tài nguyên mà token được cấp cho
-  tokenType:       loại token đã kiểm tra
-  issuedAt:        thời điểm phát hành đã kiểm tra
-  expiresAt:       thời điểm hết hạn đã kiểm tra
-  claims:          claims đã vượt qua xác minh mật mã
-  policyId:        chính sách xác minh đã được áp dụng
+  issuer:          issuer matched against policy
+  subject:         subject verified per contract
+  audience:        resources for which the token was issued
+  tokenType:       verified token type
+  issuedAt:        verified issuance time
+  expiresAt:       verified expiration time
+  claims:          claims that passed cryptographic verification
+  policyId:        applied validation policy
 }
 ~~~
 
-Các phần khác của ứng dụng nên nhận **kết quả đã xác minh**, tránh tự ý dùng một đối tượng payload thô được parse trước chữ ký. Nếu thất bại ở bất kỳ kiểm tra bắt buộc nào, luồng phải **fail closed**: không tạo danh tính mặc định, không bỏ qua lỗi JWKS và không tiếp tục bằng claims chưa xác minh.
+Other parts of the application should receive the **verified result**, avoiding arbitrary use of a raw payload object parsed before signature verification. If any mandatory check fails, the flow must **fail closed**: do not synthesize a default identity, do not ignore JWKS errors, and do not proceed with unverified claims.
 
-Với API dùng bearer token, phản hồi thực tế thường phân biệt **401 Unauthorized** khi thông tin xác thực không có hoặc không hợp lệ, và **403 Forbidden** khi danh tính/token đã được chấp nhận nhưng không đủ quyền. Chi tiết mã lỗi phải phù hợp giao thức API; phản hồi công khai không nên tiết lộ khóa, nội dung token hoặc nội tình kiểm tra mật mã. Log nội bộ có thể lưu mã lỗi an toàn phục vụ điều tra.
+For APIs using bearer tokens, practical responses typically distinguish **401 Unauthorized** when credentials are missing or invalid, and **403 Forbidden** when the identity/token was accepted but lacks sufficient permissions. Error code details must fit the API protocol; public responses should not disclose keys, token contents, or internal cryptographic check details. Internal logs may record safe error codes for investigation.
 
-## 5. Mã giả cho nhánh JWT có chữ ký
+## 5. Pseudocode for the Signed JWT Branch
 
-Mã giả sau mô tả thứ tự ra quyết định. Các thao tác parse và xác minh JWS phải được hiện thực bằng thư viện chuẩn, không tự viết thuật toán mật mã.
+The following pseudocode illustrates the decision order. JWS parsing and verification operations must be implemented using a standard library, never custom cryptographic algorithms.
 
 ~~~text
 function validateSignedAccessToken(rawToken, requestContext, now):
@@ -233,61 +233,61 @@ function handleRequest(request):
     return processRequest(request, tokenContext)
 ~~~
 
-Hàm **parseVerifiedClaims** biểu thị việc đọc payload **sau khi** đã xác minh chữ ký. Nếu thư viện trả về claims ngay khi parse, bên gọi vẫn phải xem chúng là chưa tin cậy cho tới khi mọi bước xác minh thành công. Hàm **tokenTimeChecksPass** phải kiểm tra chính xác các điều kiện thời gian, không chỉ kiểm tra claim có tồn tại.
+The **parseVerifiedClaims** function represents reading the payload **after** signature verification. If a library returns claims immediately upon parsing, the caller must still treat them as untrusted until all verification steps succeed. The **tokenTimeChecksPass** function must accurately check the time conditions, not merely check whether the claim exists.
 
-## 6. Ví dụ: một JWT được chấp nhận ở đâu?
+## 6. Example: Where Is a JWT Accepted?
 
-Giả sử dịch vụ hóa đơn chỉ nhận JWT access token do **https://identity.example.org/** phát hành, có audience **https://api.example.org/invoices**, thuật toán **RS256**, thời hạn tối đa 15 phút và scope **invoice:read** cho thao tác đọc hóa đơn.
+Suppose the invoices service only accepts JWT access tokens issued by **https://identity.example.org/**, with audience **https://api.example.org/invoices**, algorithm **RS256**, maximum lifetime 15 minutes, and scope **invoice:read** for reading invoices.
 
-| Đầu vào/tình huống | Kết quả mong đợi | Lý do |
+| Input/scenario | Expected outcome | Reason |
 | --- | --- | --- |
-| JWS hợp lệ, đúng issuer, audience, thời gian, loại token và scope | Chấp nhận token, sau đó kiểm tra quyền trên hóa đơn cụ thể | Các ranh giới chấp nhận đã được đáp ứng |
-| Chữ ký hợp lệ nhưng **aud** là API hồ sơ | Từ chối token | Token được cấp cho đối tượng nhận khác |
-| **alg: none** hoặc **HS256** trong khi chính sách chỉ cho **RS256** | Từ chối token | Không được hạ hoặc tự chuyển thuật toán |
-| **kid** tham chiếu khóa ngoài kho tin cậy | Từ chối token | Không có khóa xác minh đáng tin cậy |
-| Payload sửa **scope** sau khi phát hành | Từ chối token | Chữ ký không còn khớp |
-| Chữ ký hợp lệ nhưng **exp** đã hết hạn ngoài leeway | Từ chối token | Không còn hiệu lực thời gian |
-| ID token được gửi đến endpoint chỉ nhận access token | Từ chối token | Sai mục đích/loại token |
-| Token hợp lệ, có scope đọc nhưng gọi thao tác xóa hóa đơn | Từ chối hành động | Không đáp ứng chính sách quyền của thao tác |
-| Token hợp lệ nhưng **jti** đã sử dụng trong luồng chỉ cho phép dùng một lần | Từ chối theo chính sách chống replay | Tính hợp lệ mật mã không loại trừ phát lại |
+| Valid JWS, right issuer, audience, time, token type, and scope | Accept token, then check permission on the specific invoice | Acceptance boundaries are satisfied |
+| Valid signature, but **aud** is the profile API | Reject token | Token was issued for another recipient |
+| **alg: none** or **HS256** while policy only allows **RS256** | Reject token | Algorithm downgrade or arbitrary switching is disallowed |
+| **kid** references a key outside the trusted store | Reject token | No trusted verification key available |
+| Payload **scope** modified after issuance | Reject token | Signature no longer matches |
+| Valid signature, but **exp** expired beyond leeway | Reject token | No longer temporally valid |
+| ID token sent to an endpoint accepting only access tokens | Reject token | Wrong token purpose/type |
+| Valid token with read scope, but calling delete invoice action | Deny action | Does not satisfy action authorization policy |
+| Valid token, but **jti** already used in a single-use flow | Reject per anti-replay policy | Cryptographic validity does not prevent replay |
 
-Trường hợp cuối cùng cũng cho thấy **phạm vi kết luận** rất quan trọng: hệ thống có thể xác minh token thành công ở tầng mật mã nhưng vẫn chặn yêu cầu ở tầng ngữ cảnh hoặc quyền.
+The last case also illustrates that **conclusion scope** is critical: the system may verify a token successfully at the cryptographic layer yet still block the request at the context or authorization layer.
 
-## 7. Những lỗi thiết kế phổ biến cần tránh
+## 7. Common Design Mistakes to Avoid
 
-**Giải mã rồi tin ngay.** Nhiều công cụ có thể đọc payload JWT mà không cần khóa. Dùng kết quả giải mã để tạo session, chọn quyền hay quyết định tenant trước khi xác minh là mở cửa cho giả mạo claims.
+**Decoding and trusting immediately.** Many tools can read a JWT payload without a key. Using the decoded result to create a session, select permissions, or determine the tenant before verification opens the door to claims forgery.
 
-**Để token quyết định thuật toán hoặc nguồn khóa.** Tin hoàn toàn vào **alg**, **kid**, **jku** hoặc khóa nhúng trong token có thể dẫn đến nhầm lẫn thuật toán, đánh tráo khóa và yêu cầu mạng ngoài ý muốn. Mọi lựa chọn phải nằm trong chính sách được phép từ trước.
+**Letting the token decide the algorithm or key source.** Blindly trusting **alg**, **kid**, **jku**, or embedded keys in the token can lead to algorithm confusion, key substitution, and unintended network requests. Every choice must remain within a predefined allowed policy.
 
-**Kiểm tra chữ ký nhưng bỏ qua audience.** Chữ ký của issuer là điều kiện cần, nhưng một issuer có thể phát hành token cho nhiều client và API. Nếu bỏ qua **aud** hoặc loại token, dịch vụ dễ chấp nhận token dành cho bên khác.
+**Checking the signature but ignoring audience.** The issuer's signature is a necessary condition, but an issuer can mint tokens for multiple clients and APIs. Ignoring **aud** or token type makes a service vulnerable to accepting tokens meant for other parties.
 
-**Bỏ qua profile và kiểu dữ liệu claims.** Không nên so sánh một mảng audience như một chuỗi tùy tiện, diễn giải NumericDate là mili giây, hoặc dùng logic chuyển kiểu lỏng lẻo. Những sai khác parser có thể tạo ra kết quả xác minh không nhất quán giữa các dịch vụ.
+**Ignoring profile and claim data types.** Do not compare an audience array as an arbitrary string, interpret NumericDate as milliseconds, or rely on loose type coercion logic. Parser discrepancies can produce inconsistent verification results across services.
 
-**Nhầm token hợp lệ với quyền truy cập.** Scope, role hoặc nhóm ghi trong token có thể chưa đủ để truy cập một đối tượng nghiệp vụ cụ thể; quyền sở hữu, tenant, trạng thái tài khoản và quyết định cấp quyền hiện hành có thể phải được kiểm tra riêng.
+**Confusing a valid token with access permission.** Scopes, roles, or groups recorded in a token may be insufficient to access a specific business object; ownership, tenant, account status, and current authorization decisions may have to be checked separately.
 
-**Bỏ qua vòng đời khóa và token.** Khi đổi khóa ký, JWKS cache cần cơ chế cập nhật an toàn; khi cần chặn token trước hạn, phải có chiến lược thu hồi/phiên. Việc chỉ kiểm tra chữ ký và **exp** không giải quyết hết hai bài toán này.
+**Ignoring key and token lifecycles.** When rotating signing keys, the JWKS cache needs a safe update mechanism; when tokens must be blocked before expiration, a revocation/session strategy is required. Checking only signature and **exp** does not solve these two problems.
 
-## 8. Danh sách kiểm thử tối thiểu cho một bộ xác minh
+## 8. Minimum Test Checklist for a Verifier
 
-| Nhóm kiểm thử | Các trường hợp đáng kiểm tra |
+| Test group | Cases worth testing |
 | --- | --- |
-| Đầu vào | Thiếu token, token trùng nguồn, token quá dài, sai số thành phần, Base64URL/JSON không hợp lệ, thuộc tính JSON trùng |
-| JOSE và khóa | **alg: none**, thuật toán không cho phép, **kid** không tồn tại, khóa sai loại/sai issuer, **crit** không hỗ trợ, luân chuyển khóa |
-| Mật mã | Chữ ký sai, payload/header bị sửa, chữ ký ký bởi khóa không tin cậy, dữ liệu JWE bị thay đổi |
-| Claims và thời gian | Thiếu/sai kiểu claim bắt buộc, **iss** sai, **aud** sai, **exp** ở sát ranh giới, **nbf** ở tương lai, **iat** bất thường, vượt tuổi tối đa |
-| Ngữ cảnh | Dùng nhầm ID token/access token, sai tenant, sai scope, tài nguyên không được phép, token bị thu hồi, **jti** bị phát lại nếu áp dụng |
-| Vận hành | JWKS không sẵn sàng, cache hết hạn, hạn chế refresh khi **kid** lạ, sai lệch đồng hồ, phản hồi lỗi và log không lộ token |
+| Input | Missing token, duplicate token sources, oversized token, wrong part count, invalid Base64URL/JSON, duplicate JSON members |
+| JOSE and keys | **alg: none**, disallowed algorithm, nonexistent **kid**, wrong key type/issuer, unsupported **crit**, key rotation |
+| Cryptography | Invalid signature, tampered payload/header, signature signed by untrusted key, modified JWE data |
+| Claims and time | Missing/mistyped required claim, wrong **iss**, wrong **aud**, **exp** at boundary, **nbf** in future, abnormal **iat**, exceeded max age |
+| Context | Misused ID token/access token, wrong tenant, wrong scope, unauthorized resource, revoked token, replayed **jti** if applicable |
+| Operations | JWKS unavailable, expired cache, refresh throttling on unknown **kid**, clock skew, error responses and logs without token exposure |
 
-Các ca ở ranh giới **exp**, **nbf** cần được kiểm thử với đồng hồ cố định và nhiều mức leeway để tránh lỗi so sánh lớn hơn/nhỏ hơn. Đối với hệ thống nhiều dịch vụ, nên kiểm tra tính nhất quán của hợp đồng xác minh giữa các thành phần, đặc biệt với issuer, audience, thuật toán, loại token và đồng bộ giờ.
+Boundary cases for **exp** and **nbf** must be tested with a fixed clock and multiple leeway levels to avoid off-by-one/comparison-operator errors (`>` vs `>=`). For multi-service systems, verify consistency of the validation contract across components, especially regarding issuer, audience, algorithms, token type, and time synchronization.
 
-## 9. Nguyên tắc ghi nhớ và tài liệu chuẩn
+## 9. Core Principle and Standards References
 
-Một JWT chỉ nên trở thành dữ liệu tin cậy sau khi **chính sách xác minh đã được chọn từ nguồn tin cậy**, **bằng chứng mật mã đã được kiểm tra**, **claims phù hợp với bên nhận và thời điểm sử dụng**, rồi **các ràng buộc ngữ cảnh cần thiết đều đạt**. Xác minh token cung cấp một ngữ cảnh có căn cứ để đánh giá quyền; chính sách ủy quyền vẫn phải đưa ra quyết định cuối cho hành động cụ thể.
+A JWT should only become trusted data after **the validation policy has been selected from a trusted source**, **cryptographic proof has been checked**, **claims match the recipient and time of use**, and **all necessary context constraints pass**. Token verification provides a well-founded context for evaluating permissions; the authorization policy must still make the final decision for the specific action.
 
-Các tài liệu tiêu chuẩn liên quan để tra cứu chuyên sâu:
+Relevant standard documents for deeper reference:
 
-- **RFC 7519 — JSON Web Token (JWT):** định nghĩa JWT và các registered claim names như iss, sub, aud, exp, nbf, iat, jti.
-- **RFC 7515 — JSON Web Signature (JWS)** và **RFC 7517 — JSON Web Key (JWK):** biểu diễn chữ ký, header và biểu diễn khóa.
-- **RFC 7516 — JSON Web Encryption (JWE):** cách biểu diễn token mã hóa và xử lý nội dung được bảo vệ.
-- **RFC 8725 — JSON Web Token Best Current Practices:** lựa chọn thuật toán, bảo vệ nguồn khóa, xác thực audience/issuer và phòng nhầm lẫn giữa các loại JWT.
-- **RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens:** hợp đồng riêng khi JWT được sử dụng làm OAuth 2.0 access token.
+- **RFC 7519 — JSON Web Token (JWT):** defines JWT and registered claim names such as iss, sub, aud, exp, nbf, iat, and jti.
+- **RFC 7515 — JSON Web Signature (JWS)** and **RFC 7517 — JSON Web Key (JWK):** signature representation, headers, and key representation.
+- **RFC 7516 — JSON Web Encryption (JWE):** encrypted token representation and handling of protected content.
+- **RFC 8725 — JSON Web Token Best Current Practices:** algorithm selection, key source protection, audience/issuer validation, and preventing cross-JWT confusion.
+- **RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens:** specific contract when JWT is used as an OAuth 2.0 access token.

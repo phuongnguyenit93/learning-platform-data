@@ -1,148 +1,148 @@
-# Input encoding và injection
+# Input encoding and injection
 
-## 1. Encoding tác động đến cách hệ thống hiểu dữ liệu
+## 1. Encoding affects how systems interpret data
 
-Injection xảy ra khi dữ liệu ngoài biên tin cậy được một thành phần diễn giải thành chỉ thị hoặc cấu trúc ngoài ý muốn. Encoding liên quan trực tiếp đến rủi ro này vì một giá trị có thể đi qua nhiều dạng biểu diễn trước khi tới nơi được sử dụng.
+Injection occurs when data outside the trust boundary is interpreted by a component as unintended instructions or structure. Encoding relates directly to this risk because a value can pass through multiple representations before reaching where it is used.
 
-Ví dụ, một tên có dấu nháy đơn có thể được gửi trong JSON, lưu trong database rồi hiển thị trên HTML. Cùng giá trị nghiệp vụ đó đi qua các parser và serializer khác nhau. Mỗi lớp phải hiểu đúng vai trò của dữ liệu; không có một phép “encode input” duy nhất làm dữ liệu an toàn cho tất cả các lớp.
+For example, a name containing an apostrophe can be sent in JSON, stored in a database, and displayed in HTML. That same business value traverses different parsers and serializers. Each layer must recognize the proper role of the data; no single “encode input” step makes data safe for all layers.
 
-Trong thiết kế security requirements, cần trả lời ba câu hỏi tách biệt:
+In security requirements design, three separate questions must be answered:
 
-1. Dữ liệu được decode và parse theo hợp đồng nào?
-2. Giá trị sau các bước đó có hợp lệ với nghiệp vụ không?
-3. Khi giá trị đi vào SQL, HTML, URL hoặc một interpreter khác, cơ chế nào giữ nó ở vai trò dữ liệu?
+1. Under what contract is data decoded and parsed?
+2. Is the value after those steps valid for business logic?
+3. When the value enters SQL, HTML, URLs, or another interpreter, which mechanism keeps it in the role of data?
 
-Một chuỗi UTF-8 hợp lệ vẫn có thể bị nối vào SQL sai cách. Một chuỗi được HTML-encode vẫn không trở thành tên cột truy vấn được phép. Một giá trị đã URL-encode cũng không tự có quyền truy cập tài nguyên mà nó chỉ tới.
+A valid UTF-8 string can still be concatenated into SQL improperly. An HTML-encoded string still does not become a permitted query column name. A URL-encoded value also does not grant permission to access the resource it references.
 
-Mục tiêu của bài học là mô tả đúng quan hệ giữa input encoding và injection, từ đó viết yêu cầu bảo mật có vị trí thực thi và bằng chứng rõ ràng.
+The goal of this lesson is to accurately describe the relationship between input encoding and injection, enabling security requirements with clear enforcement points and evidence.
 
-## 2. Phân biệt các hoạt động thường bị gọi chung là “encode input”
+## 2. Distinguishing operations often lumped together as “encode input”
 
-| Hoạt động | Mục đích | Ví dụ | Không chứng minh điều gì? |
+| Activity | Purpose | Example | What it does NOT prove |
 | --- | --- | --- | --- |
-| Decode character encoding | Chuyển byte thành ký tự theo charset | UTF-8 thành String | Không chứng minh giá trị hợp lệ về nghiệp vụ |
-| Decode escape của giao thức | Diễn giải biểu diễn trong một cấu trúc | JSON escape hoặc percent-encoding ở thành phần URL | Không cấp quyền hoặc làm dữ liệu an toàn cho mọi sink |
-| Unicode normalization | Chọn biểu diễn theo chính sách của field | NFC cho tên hiển thị | Không thay thế bind parameter hoặc output encoding |
-| Input validation | Xác định giá trị thuộc miền được chấp nhận | Số lượng 1..1.000, lựa chọn trong enum | Không tự bảo vệ mọi interpreter phía sau |
-| Contextual encoding hoặc escaping | Biểu diễn dữ liệu trong ngữ cảnh đích | Xuất text trong HTML | Không có cùng hiệu lực ở một ngữ cảnh khác |
-| Parameterization | Tách dữ liệu khỏi cấu trúc lệnh | Bind giá trị trong prepared statement | Không cho phép cấu trúc SQL tùy ý hoặc bỏ qua authorization |
-| Sanitization theo định dạng | Loại hoặc điều chỉnh các cấu trúc không được phép trong nội dung chủ động | Một chính sách HTML rich text | Không biến nội dung thành an toàn cho mọi loại interpreter |
+| Character encoding decoding | Convert bytes to characters per charset | UTF-8 to String | Does not prove value is valid for business logic |
+| Protocol escape decoding | Interpret representations within a structure | JSON escapes or percent-encoding in URL components | Does not authorize or make data safe for every sink |
+| Unicode normalization | Select representation per field policy | NFC for display names | Does not replace bound parameters or output encoding |
+| Input validation | Determine whether value lies in accepted domain | Quantity 1..1,000, choice in enum | Does not automatically protect all downstream interpreters |
+| Contextual encoding or escaping | Represent data within target context | Outputting text in HTML | Does not carry the same effect in another context |
+| Parameterization | Separate data from command structure | Binding values in prepared statements | Does not allow arbitrary SQL structure or skip authorization |
+| Format-specific sanitization | Remove or adjust disallowed structures in active content | An HTML rich-text policy | Does not make content safe for all interpreter types |
 
-Base64 và percent-encoding là các cách biểu diễn, không phải mã hóa bí mật hay chứng minh dữ liệu đáng tin cậy. Một payload sau khi decode vẫn cần hợp đồng tương ứng với loại dữ liệu và mục đích sử dụng.
+Base64 and percent-encoding are representations, not cryptographic encryption or proof of trusted data. A decoded payload still requires a contract matching its data type and intended use.
 
-Không nên đặt tên một hàm là `makeSafe()` mà không nói rõ an toàn cho ngữ cảnh nào. Tên như vậy dễ khiến lớp tiếp theo dùng kết quả ở một sink khác và suy ra bảo đảm chưa từng được thực thi.
+Do not name a function `makeSafe()` without stating safe for which context. Such naming easily misleads subsequent layers into using the result at another sink and assuming unimplemented guarantees.
 
-## 3. Theo dõi một giá trị qua nhiều lớp
+## 3. Tracing a value across multiple layers
 
-Giả sử API nhận tiêu đề ghi chú có giá trị nghiệp vụ:
+Suppose an API receives a note title with the business value:
 
 ```text
 O'Connor & Sons
 ```
 
-Luồng xử lý mong muốn có thể là:
+The desired processing flow could be:
 
 ```mermaid
 flowchart TD
-    A[Byte của HTTP body] --> B[Decode UTF-8 theo chính sách lỗi]
-    B --> C[JSON parser xử lý cấu trúc và escape]
-    C --> D[Giá trị tiêu đề trong domain]
-    D --> E[Validation theo hợp đồng tiêu đề]
-    E --> F[Bind parameter trong truy vấn]
-    F --> G[Giá trị lưu trữ hoặc đọc lại]
-    G --> H[Encode tại điểm xuất HTML phù hợp]
-    H --> I[Browser hiển thị tiêu đề như dữ liệu]
+    A[HTTP body bytes] --> B[Decode UTF-8 per error policy]
+    B --> C[JSON parser handles structure and escapes]
+    C --> D[Title value in domain]
+    D --> E[Validation per title contract]
+    E --> F[Bind parameter in query]
+    F --> G[Stored or read-back value]
+    G --> H[Encode at appropriate HTML output site]
+    H --> I[Browser displays title as data]
 ```
 
-Không cần thay dấu nháy đơn bằng một chuỗi HTML trước khi truy vấn. Cũng không cần tự URL-decode tiêu đề ở repository nếu JSON adapter đã tạo giá trị nghiệp vụ đúng.
+Replacing the apostrophe with an HTML sequence before querying is unnecessary. Nor is manual URL-decoding of the title needed in the repository if the JSON adapter already produced the proper business value.
 
-Ở mỗi mũi tên cần xác định dữ liệu có thay đổi biểu diễn hay thay đổi ý nghĩa không. Nếu thành phần kiểm tra nhìn một giá trị nhưng thành phần sử dụng nhìn giá trị khác sau decode hoặc normalization, kiểm tra ban đầu có thể không bảo vệ đúng thao tác cuối.
+At each arrow, determine whether data changed representation or changed meaning. If the checking component sees one value while the using component sees a different value after decoding or normalization, initial checks may fail to protect the final operation.
 
-Giá trị lưu trữ thường là giá trị nghiệp vụ sau các bước chuyển đổi mà hợp đồng đã chọn, không nhất thiết là byte HTTP gốc. Việc giữ byte nguồn phục vụ chữ ký hoặc điều tra là một nhu cầu khác, có chính sách dữ liệu riêng.
+Stored values are typically business values after contract-selected conversions, not necessarily the raw HTTP bytes. Retaining source bytes for signatures or forensics is a separate need with its own data policy.
 
-## 4. Những lỗi thiết kế ở đầu vào có thể hỗ trợ injection
+## 4. Input-stage design flaws that enable injection
 
-### 4.1. Kiểm tra trước decode rồi sử dụng sau decode
+### 4.1. Checking before decoding then using after decoding
 
-Một gateway có thể kiểm tra chuỗi mã hóa, trong khi backend kiểm tra hoặc dùng chuỗi đã decode. Nếu hợp đồng không thống nhất, hai thành phần có thể đánh giá khác nhau về ký tự và cấu trúc thực sự được xử lý.
+A gateway might inspect an encoded string while the backend checks or uses the decoded string. If contracts diverge, the two components evaluate different characters and actual structures.
 
-Yêu cầu cần chỉ rõ lớp nào decode từng phần của giao thức. Validation nghiệp vụ phải dựa trên biểu diễn mà nghiệp vụ sử dụng. Các giới hạn kích thước và chi phí vẫn phải được áp dụng từ những bước sớm, trước khi tài nguyên bị tiêu thụ quá mức.
+Requirements must specify which layer decodes each part of the protocol. Business validation must operate on the representation used by business logic. Size and cost limits must still apply at early steps before excessive resources are consumed.
 
-### 4.2. Decode lặp không có hợp đồng
+### 4.2. Uncontracted repeated decoding
 
-Chuỗi `%25` có thể biểu diễn ký tự `%` trong percent-encoding. Nếu hệ thống tiếp tục decode mọi chuỗi còn có dấu `%`, một lượt sau có thể tạo ra giá trị khác với lượt trước.
+The sequence `%25` can represent the `%` character in percent-encoding. If the system keeps decoding any string still containing `%`, a later pass can yield a different value from the earlier pass.
 
-Không nên đặt quy tắc “decode đến khi không đổi nữa” cho dữ liệu tổng quát. Mỗi lớp biểu diễn phải được xử lý theo giao thức xác định, bởi thành phần có trách nhiệm. Nếu dữ liệu nghiệp vụ thật sự là một chuỗi chứa `%20`, không được tự biến nó thành dấu cách chỉ vì trông giống escape.
+Do not establish a rule to “decode until unchanged” for general data. Each representation layer must be handled per defined protocol, by the responsible component. If business data genuinely is a string containing `%20`, do not turn it into a space solely because it resembles an escape sequence.
 
-Một luồng có thể có nhiều bước decode hợp lệ, ví dụ decode body UTF-8 rồi parse JSON. Điều bị cấm là diễn giải lặp cùng một lớp ngoài hợp đồng, không phải cấm mọi luồng có hơn một phép chuyển đổi.
+A flow can validly include multiple decode steps, such as decoding UTF-8 body bytes then parsing JSON. What is forbidden is repeatedly interpreting the same layer outside contract, not forbidding flows with more than one transformation.
 
-### 4.3. Dùng decoder sai ngữ cảnh
+### 4.3. Using the wrong decoder for the context
 
-Một hàm decode form có thể xử lý `+` như dấu cách theo quy tắc form. Điều đó không làm nó trở thành decoder đúng cho mọi path, query component hoặc URL hoàn chỉnh.
+A form-decoding function may treat `+` as a space under form rules. That does not make it the right decoder for paths, query components, or complete URLs.
 
-Tương tự, HTML entity decoding không phải bước mặc định để chuẩn hóa mọi field API. Nếu field được định nghĩa là plain text, chuỗi `&#39;` có thể chỉ là văn bản mà người dùng muốn lưu. Decode thêm sẽ làm thay đổi giá trị nghiệp vụ.
+Similarly, HTML entity decoding is not a default normalization step for every API field. If a field is defined as plain text, the string `&#39;` might simply be text the user meant to store. Extra decoding alters the business value.
 
-### 4.4. Byte lỗi bị âm thầm thay thế
+### 4.4. Malformed bytes silently replaced
 
-Nếu decoder thay byte không hợp lệ bằng ký tự khác, dữ liệu được kiểm tra có thể không còn bảo toàn ý nghĩa của nguồn. Các thành phần khác dùng chính sách decode khác có thể tạo ra giá trị khác nữa.
+If a decoder substitutes invalid bytes with another character, validated data may no longer preserve the source's meaning. Other components using different decode policies can yield yet another value.
 
-Với đường vào yêu cầu bảo toàn, hợp đồng cần quy định charset, lỗi byte không hợp lệ và chính sách không đoán fallback tùy ý. Kiểm tra encoding phải diễn ra khi còn có byte nguồn; encode lại một String đã bị sửa không khôi phục được bằng chứng đó.
+For entry paths requiring preservation, contracts must specify charsets, invalid-byte handling, and a policy against arbitrary fallback guessing. Encoding validation must occur while source bytes remain available; re-encoding an already altered String cannot recover that evidence.
 
-### 4.5. Chuẩn hóa sau khi đã kiểm tra
+### 4.5. Normalizing after validation
 
-Một field có thể được kiểm tra bằng biểu diễn ban đầu nhưng được lưu hoặc dùng sau một bước đổi hoa thường, trim hoặc Unicode normalization. Khi phép biến đổi ảnh hưởng định danh hoặc miền giá trị, cần kiểm tra biểu diễn phù hợp sau biến đổi.
+A field may be validated in its initial representation yet stored or used after case-folding, trimming, or Unicode normalization. When transformations affect identifiers or value domains, validate the appropriate post-transformation representation.
 
-Normalization phải theo từng field. Không tự áp dụng lên token, dữ liệu được ký hoặc dữ liệu mà giao thức yêu cầu bảo toàn. Với chữ ký, thứ tự xác minh và canonicalization phải tuân theo chính giao thức, không được suy từ một quy tắc input chung.
+Normalization must be per-field. Never apply it automatically to tokens, signed data, or protocol-preserved data. For signatures, verification order and canonicalization must follow the protocol itself, never inferred from a generic input rule.
 
-## 5. Vì sao encode ngay khi nhận input thường là hợp đồng sai?
+## 5. Why encoding immediately on input is usually the wrong contract
 
-### 5.1. Dữ liệu có nhiều điểm sử dụng
+### 5.1. Data has multiple points of use
 
-Một tên khách hàng có thể dùng trong truy vấn, email text, trang HTML và file CSV. HTML-encode tên ngay khi nhận không bảo vệ các ngữ cảnh còn lại và có thể làm dữ liệu lưu trữ phụ thuộc vào một cách trình bày.
+A customer name might be used in queries, plain-text emails, HTML pages, and CSV files. HTML-encoding the name on input does not protect the remaining contexts and couples stored data to a single presentation format.
 
-Ví dụ, lưu `O&#39;Connor` thay vì giá trị tên ban đầu có thể khiến một API text trả entity ra cho người dùng. Một tầng hiển thị khác encode thêm có thể tạo ra biểu diễn lặp. Sau đó, một lập trình viên có thể decode để “sửa hiển thị” và vô tình thay đổi ranh giới an toàn ở nơi khác.
+For instance, storing `O&#39;Connor` instead of the original name can cause a plain-text API to return entities to users. Another display layer encoding again creates double-encoded output. Later, a developer might decode to “fix the display” and inadvertently shift security boundaries elsewhere.
 
-Đặc tả nên giữ giá trị nghiệp vụ theo chính sách lưu trữ đã chọn và áp dụng cơ chế bảo vệ tại điểm sử dụng. Nếu hệ thống lưu một artifact đã được serialize hoặc sanitize, cần ghi rõ loại artifact, provenance và ngữ cảnh được phép dùng, thay vì gọi nó là một String an toàn chung.
+Specifications should store business values per chosen storage policy and apply protection at the point of use. If the system stores a pre-serialized or sanitized artifact, document artifact type, provenance, and permitted usage contexts rather than calling it a generic safe String.
 
-### 5.2. Encode sai ngữ cảnh không giữ được ranh giới cú pháp
+### 5.2. Encoding for the wrong context fails to hold syntax boundaries
 
-HTML text encoding không tương đương với encoding cho JavaScript string. Percent-encoding một giá trị không tương đương với bind parameter cho SQL. Thay một dấu nháy bằng escape tự viết cũng không giải quyết được mọi chế độ parser hay cấu trúc lệnh.
+HTML text encoding is not equivalent to JavaScript string encoding. Percent-encoding a value is not equivalent to SQL parameter binding. Replacing quotes with hand-rolled escaping also fails to cover every parser mode or command structure.
 
-Điều cần bảo vệ là ngữ pháp của thành phần đích. Cơ chế ưu tiên thường là API tách dữ liệu khỏi cấu trúc, hoặc serializer và encoder chuyên biệt cho ngữ cảnh mà dữ liệu thực sự đi vào.
+What needs protection is the grammar of the target component. Preferred mechanisms are typically APIs separating data from structure, or serializers and encoders specialized for the exact context data enters.
 
-### 5.3. Nhiều lớp cần nhiều cơ chế có thứ tự rõ
+### 5.3. Multiple layers require multiple mechanisms in clear order
 
-Nếu một giá trị nằm trong một URL được đặt trong thuộc tính HTML, có ít nhất hai ngữ cảnh: cấu trúc URL và cú pháp thuộc tính HTML. Cần tạo URL bằng cơ chế hiểu thành phần, kiểm tra chính sách scheme và đích nếu liên quan, rồi serialize nó vào thuộc tính bằng cách phù hợp.
+If a value sits inside a URL placed inside an HTML attribute, at least two contexts apply: URL structure and HTML attribute syntax. Build the URL using component-aware mechanisms, check scheme and destination policies if relevant, then serialize it into the attribute appropriately.
 
-Điều đó khác với việc HTML-encode dữ liệu hai lần. Một thiết kế đúng có thể cần nhiều lớp serialization, nhưng mỗi lớp phải gắn với một cấu trúc cụ thể và thứ tự đã xác định.
+This differs from HTML-encoding data twice. A sound design may need multiple serialization layers, yet each layer must correspond to a concrete structure and defined order.
 
-Nếu dữ liệu sẽ được nhúng vào vùng script, việc chỉ serialize thành JSON chưa tự bảo đảm an toàn khi đặt nguyên văn vào HTML. Nên dùng cơ chế truyền dữ liệu và binding được framework thiết kế cho trường hợp đó, hoặc một kênh dữ liệu riêng với chính sách phù hợp.
+If data will be embedded in a script region, serializing to JSON alone does not guarantee safety when placed verbatim into HTML. Use framework-designed data-passing and binding mechanisms for that case, or a dedicated data channel with appropriate policy.
 
-## 6. Chọn kiểm soát theo điểm sử dụng
+## 6. Choosing controls per usage point
 
-| Điểm sử dụng | Cách giữ dữ liệu đúng vai trò | Yêu cầu còn lại |
+| Usage point | How to keep data in its proper role | Remaining requirements |
 | --- | --- | --- |
-| Giá trị trong SQL | Bind parameter qua API truy vấn phù hợp | Quyền, scope tenant, giới hạn dữ liệu và logic nghiệp vụ |
-| Tên cột hoặc chiều sắp xếp | Ánh xạ lựa chọn trong tập được phép sang cấu trúc do server định nghĩa | Không coi placeholder giá trị là placeholder tên cột |
-| HTML text hoặc thuộc tính | Encoder hoặc binding theo ngữ cảnh | Chính sách nội dung chủ động, URL và các vị trí đặc biệt |
-| DOM text | API gán dữ liệu như text | Không chuyển dữ liệu thành HTML hoặc script ở bước sau |
-| URL component | Builder hoặc serializer theo thành phần URL | Scheme, đích, scope và số lần decode theo giao thức |
-| Template engine | Source được kiểm soát, dữ liệu truyền qua model | Quyền engine, loader, giới hạn và đầu ra |
-| Lệnh hệ điều hành | Tránh shell khi không cần; dùng chương trình và argument có hợp đồng | Argument injection, quyền tiến trình và tài nguyên vẫn phải kiểm soát |
-| Log | Ghi field có cấu trúc, giới hạn và xử lý dữ liệu điều khiển phù hợp | Bí mật, dữ liệu cá nhân, retention và log volume |
-| File CSV được mở bằng spreadsheet | Serializer đúng và chính sách với dữ liệu có thể thành công thức | Quy tắc theo công cụ nhận, không chỉ CSV quoting |
+| Values in SQL | Bind parameters via proper query API | Permissions, tenant scope, data limits, and business logic |
+| Column names or sort direction | Map choices within permitted set to server-defined structure | Never treat value placeholders as column-name placeholders |
+| HTML text or attributes | Context-appropriate encoder or binding | Active content policies, URLs, and special slots |
+| DOM text | APIs assigning data as text | Do not turn data into HTML or script later |
+| URL components | Builders or serializers per URL component | Schemes, targets, scope, and protocol decode counts |
+| Template engines | Controlled source, data passed via model | Engine rights, loaders, limits, and outputs |
+| OS commands | Avoid shells when unneeded; use contracted programs and arguments | Argument injection, process privileges, and resources still require control |
+| Logs | Structured fields, limits, and proper control-data handling | Secrets, personal data, retention, and log volume |
+| CSV files opened in spreadsheets | Proper serializer and policy for formula-capable data | Rules suited to receiving tool, not just CSV quoting |
 
-Không có một hàm chung điền vào mọi hàng trong bảng. Mỗi điểm sử dụng có parser, quy tắc và quyền khác nhau.
+No single universal function fills every row in the table. Each usage point has different parsers, rules, and privileges.
 
-Với DOM, ví dụ gán text bằng một API như `textContent` giữ chuỗi ở vai trò text tại thao tác đó. Nếu sau đó một thành phần lại lấy chuỗi và gán vào một API parse HTML, cần đánh giá bước mới riêng.
+For the DOM, assigning text via an API like `textContent` keeps the string in the role of text at that operation. If a component later reads that string back and passes it to an HTML-parsing API, evaluate the new step separately.
 
-Với tiến trình hệ điều hành, tách argument khỏi shell giúp tránh một lớp diễn giải, nhưng một argument bắt đầu bằng tùy chọn vẫn có thể ảnh hưởng hành vi của chương trình đích. Yêu cầu phải mô tả đúng chương trình, lựa chọn được phép và quyền thực thi.
+For OS processes, separating arguments from shells avoids one interpretation layer, yet an option-prefixed argument can still alter the target program's behavior. Requirements must describe exact programs, permitted choices, and execution privileges.
 
-## 7. Minh họa Java: giữ tiêu đề là dữ liệu trong truy vấn
+## 7. Java illustration: keeping titles as data in queries
 
-Giả sử API tìm ghi chú theo tiêu đề chính xác. Hợp đồng quy định tiêu đề là plain text, được giữ nguyên giá trị sau parse, có từ 1 đến 200 Unicode code point và đã được kiểm tra tính hợp lệ Unicode tại boundary.
+Suppose an API searches notes by exact title. The contract states titles are plain text, preserved verbatim after parsing, 1 to 200 Unicode code points long, and validated for Unicode validity at the boundary.
 
-Repository không thực hiện thêm URL decode, HTML decode hoặc normalization. Giá trị tiêu đề được bind vào một câu truy vấn có cấu trúc cố định.
+The repository performs no additional URL decoding, HTML decoding, or normalization. The title value is bound into a fixed-structure query.
 
 ```java
 import java.sql.Connection;
@@ -200,122 +200,122 @@ public final class NoteRepository {
 }
 ```
 
-Các bảo đảm và giới hạn của ví dụ cần được hiểu chính xác:
+Guarantees and limits of the example must be read accurately:
 
-- `setString()` truyền tiêu đề như giá trị, không ghép tiêu đề vào cấu trúc SQL.
-- Dấu nháy đơn trong tên hợp lệ không cần bị loại khỏi dữ liệu để bảo vệ truy vấn này.
-- Các chuỗi `%27`, `&#39;` hoặc văn bản giống cú pháp được giữ như giá trị mà hợp đồng plain text đã nhận, không bị repository decode thêm.
-- Giới hạn 400 UTF-16 code unit là trần sớm tương thích với tối đa 200 code point hợp lệ; kiểm tra surrogate lẻ thuộc boundary đã nêu, không được tự suy ra từ `codePointCount()`.
-- `authorizedTenantId` phải đến từ scope có thẩm quyền do application service xác định. Tên tham số không tự chứng minh đã có authorization.
-- Ví dụ tập trung vào truyền giá trị truy vấn; một API thực tế còn cần giới hạn số kết quả, thời gian và quyền theo hợp đồng.
+- `setString()` passes the title as a value without concatenating it into SQL structure.
+- Single quotes in valid names do not need stripping to protect this query.
+- Strings like `%27`, `&#39;`, or syntax-like text are kept as values received by the plain-text contract, never decoded further by the repository.
+- The 400 UTF-16 code unit limit is an early cap compatible with at most 200 valid code points; checking lone surrogates belongs to the stated boundary rather than being inferred automatically from `codePointCount()`.
+- `authorizedTenantId` must come from an authoritative scope determined by the application service. Parameter names do not prove authorization occurred.
+- The example focuses on query value passing; a real API still needs result caps, timeouts, and permissions per contract.
 
-Kết quả so sánh tiêu đề còn phụ thuộc collation và chính sách so sánh của database. Nếu sản phẩm cần phân biệt hoa thường hoặc một cách đối chiếu Unicode cụ thể, phải đặc tả và cấu hình riêng. Parameterization bảo vệ ranh giới cấu trúc truy vấn, không tự quyết định ngữ nghĩa đối chiếu.
+Title matching results also depend on database collation and comparison policy. If the product requires case sensitivity or specific Unicode collation, specify and configure that separately. Parameterization protects the query structure boundary, without deciding collation semantics.
 
-### 7.1. Trường hợp tìm kiếm có wildcard
+### 7.1. Search with wildcards
 
-Nếu chuyển từ so sánh bằng sang `LIKE`, ký tự wildcard trong giá trị có thể thay đổi kết quả tìm kiếm theo ngữ nghĩa của toán tử. Bind parameter vẫn giữ dữ liệu khỏi cấu trúc SQL, nhưng không tự biến wildcard thành ký tự literal.
+If switching from equality to `LIKE`, wildcard characters in the value can change search results per operator semantics. Bound parameters still keep data out of SQL structure, yet do not turn wildcards into literal characters.
 
-Yêu cầu cần xác định người dùng được tìm theo mẫu hay theo văn bản literal. Nếu cần literal, cách xử lý wildcard và escape phải theo dialect, toán tử và cấu hình thực tế. Không đánh đồng “người dùng làm rộng kết quả tìm kiếm” với “đã thoát khỏi cấu trúc câu truy vấn”.
+Requirements must specify whether users search by pattern or literal text. If literal is needed, wildcard and escape handling must match the actual dialect, operator, and configuration. Do not equate “user broadened search results” with “escaped query statement structure.”
 
-### 7.2. Cấu trúc truy vấn động
+### 7.2. Dynamic query structures
 
-Không dùng `ORDER BY ?` rồi coi giá trị bind là tên cột động được kiểm soát. Nếu API hỗ trợ `sortBy`, ứng dụng phải ánh xạ các lựa chọn đã công bố như `createdAt` hoặc `title` sang những biểu thức SQL cố định.
+Do not use `ORDER BY ?` and treat bound values as controlled dynamic column names. If the API supports `sortBy`, the application must map published choices like `createdAt` or `title` to fixed SQL expressions.
 
-Giá trị dữ liệu và lựa chọn cấu trúc là hai hợp đồng khác nhau. Một đoạn SQL chỉ được đưa vào truy vấn khi nó đến từ cấu trúc do code hoặc một cơ chế xây truy vấn đáng tin kiểm soát, không phải từ chuỗi request chưa được giới hạn.
+Data values and structural choices are two distinct contracts. An SQL fragment may enter a query only when it comes from code-controlled structure or a trusted query-building mechanism, not from unbounded request strings.
 
-## 8. Lưu trữ không làm mất nguồn gốc không tin cậy
+## 8. Storage does not erase untrusted provenance
 
-Một giá trị đi qua validation và được lưu có thể được sử dụng trong ngữ cảnh khác sau này. Nếu một job nối tiêu đề đã lưu vào truy vấn hoặc compile nội dung đó thành template, rủi ro injection có thể xuất hiện ở lần sử dụng sau.
+A value passing validation and getting stored can be used in another context later. If a job concatenates a stored title into a query or compiles that content into a template, injection risk can appear on later use.
 
-Vì vậy, không nên đánh dấu một cột text là “safe” chỉ vì nó đã được ghi qua API chính. Bảo đảm của dữ liệu cần được mô tả cụ thể: đúng kiểu, đúng giới hạn, đã normalization theo chính sách nào; an toàn tại sink nào còn phụ thuộc cách dùng.
+Therefore, do not mark a text column “safe” merely because it was written through the main API. Data guarantees must be described concretely: right type, right limits, which normalization policy was applied; safety at a given sink still depends on how it is used.
 
-Các đường import, dữ liệu cũ và công cụ quản trị cũng phải được xem xét. Một lớp hiển thị hoặc repository không nên giả định mọi dữ liệu đọc ra đều đã đi qua đúng pipeline của phiên bản hiện tại.
+Import paths, legacy data, and admin tools must also be reviewed. A display layer or repository should not assume all read data traversed the current version's exact pipeline.
 
-Điều này không có nghĩa phải decode lại dữ liệu database. Cần giữ giá trị đúng vai trò và áp dụng kiểm soát của ngữ cảnh mới, thay vì tạo thêm một vòng diễn giải ngoài hợp đồng.
+This does not mean re-decoding database data. Keep values in their proper role and apply the new context's controls instead of adding an out-of-contract interpretation pass.
 
-## 9. Đặc tả các yêu cầu có thể truy vết
+## 9. Specifying traceable requirements
 
-Một bộ yêu cầu cho API tiêu đề có thể viết như sau:
+A requirement set for the title API can be written as follows:
 
 ```text
-SEC-ENC-INJ-01: HTTP adapter xác định charset và từ chối encoding sai theo hợp đồng.
-SEC-ENC-INJ-02: Escape JSON được xử lý bởi parser; lớp nghiệp vụ không decode thêm.
-SEC-ENC-INJ-03: Title có hợp đồng plain text, đơn vị độ dài và chính sách Unicode rõ ràng.
-SEC-ENC-INJ-04: Không HTML-encode title như một bước lưu dữ liệu nghiệp vụ mặc định.
-SEC-ENC-INJ-05: Giá trị title vào SQL qua bind parameter, không nối vào câu lệnh.
-SEC-ENC-INJ-06: Mọi lựa chọn cấu trúc truy vấn được ánh xạ từ tập khóa đã công bố.
-SEC-ENC-INJ-07: Title đọc lại được xuất theo đúng ngữ cảnh nhận của từng luồng.
-SEC-ENC-INJ-08: Không render hoặc parse lại title như chỉ thị trong một job phía sau.
-SEC-ENC-INJ-09: Scope tenant và quyền được xác định độc lập với encoding của title.
-SEC-ENC-INJ-10: Lỗi decode, validation hoặc truy vấn không tiết lộ dữ liệu nội bộ.
-SEC-ENC-INJ-11: Giới hạn tài nguyên được thực thi ở từng bước đọc, parse và sử dụng.
-SEC-ENC-INJ-12: Các đường HTTP, import và consumer giữ cùng bảo đảm khi dùng title.
+SEC-ENC-INJ-01: HTTP adapter specifies charset and rejects invalid encodings per contract.
+SEC-ENC-INJ-02: JSON escapes are handled by the parser; business layers perform no extra decoding.
+SEC-ENC-INJ-03: Title has explicit plain-text contract, length units, and Unicode policy.
+SEC-ENC-INJ-04: Do not HTML-encode titles as a default business data storage step.
+SEC-ENC-INJ-05: Title values enter SQL via bound parameters, never concatenated into statements.
+SEC-ENC-INJ-06: All query structure choices are mapped from a published key set.
+SEC-ENC-INJ-07: Read-back titles are output per the receiving context of each flow.
+SEC-ENC-INJ-08: Do not re-render or re-parse titles as directives in downstream jobs.
+SEC-ENC-INJ-09: Tenant scope and permissions are determined independently of title encoding.
+SEC-ENC-INJ-10: Decode, validation, or query errors do not disclose internal data.
+SEC-ENC-INJ-11: Resource limits are enforced at each read, parse, and usage step.
+SEC-ENC-INJ-12: HTTP, import, and consumer paths maintain identical guarantees when using titles.
 ```
 
-Mỗi yêu cầu nên có chủ sở hữu và bằng chứng phù hợp. HTTP adapter bảo vệ charset và parser; domain bảo vệ miền giá trị; repository bảo vệ truyền tham số; renderer bảo vệ đầu ra; application service bảo vệ quyền và scope.
+Each requirement should have an owner and matching evidence. The HTTP adapter protects charsets and parsers; domain protects value domains; repository protects parameter passing; renderer protects output; application service protects permissions and scope.
 
-Nếu chỉ ghi “input phải được encode trước khi xử lý”, các trách nhiệm này bị gộp lại và không thể xác minh hệ thống đã bảo vệ đúng interpreter nào.
+Writing only “input must be encoded before processing” merges these responsibilities and makes it impossible to verify which interpreter the system actually protected.
 
-## 10. Thiết kế tiêu chí kiểm thử
+## 10. Designing verification criteria
 
-Phần này mô tả bằng chứng cần có cho yêu cầu, không phải một vòng thực thi QA nội dung hoặc chạy bộ kiểm thử của dự án.
+This section describes evidence needed for requirements, not an executed QA round or project test-suite run.
 
-### 10.1. Kiểm thử đúng lớp biểu diễn
+### 10.1. Testing the right representation layer
 
-| Tình huống | Thuộc tính cần xác minh |
+| Situation | Property to verify |
 | --- | --- |
-| Tên có dấu, dấu nháy đơn và `&` hợp lệ | Giữ giá trị nghiệp vụ; không làm thay đổi cấu trúc truy vấn |
-| Chuỗi literal `%27` trong title | Không tự URL-decode tại repository |
-| Chuỗi literal `&#39;` trong title plain text | Không tự HTML-decode trong domain hoặc repository |
-| Cùng ký tự qua JSON trực tiếp và escape hợp lệ | Có cùng giá trị sau parse theo hợp đồng |
-| Byte UTF-8 sai | Từ chối tại decoder phù hợp, không âm thầm sửa rồi tiếp tục |
-| Biểu diễn vượt giới hạn byte hoặc code point | Bị chặn tại lớp và đơn vị đã công bố |
-| Giá trị có cú pháp giống template | Không bị compile lại ở các luồng dùng dữ liệu |
+| Names with accents, apostrophes, and valid `&` | Business value preserved; query structure unaltered |
+| Literal `%27` string in title | Not auto-URL-decoded in repository |
+| Literal `&#39;` string in plain-text title | Not auto-HTML-decoded in domain or repository |
+| Same character via direct JSON and valid escape | Identical post-parse value per contract |
+| Malformed UTF-8 bytes | Rejected at proper decoder, never silently repaired and continued |
+| Representation exceeding byte or code point limits | Blocked at published layer and unit |
+| Value containing template-like syntax | Not recompiled in data-consuming flows |
 
-Với các escape giống giao thức, kết quả mong đợi phụ thuộc field. Một field chứa URL có hợp đồng khác với title plain text. Kiểm thử phải theo hợp đồng đó, không dùng một kỳ vọng decode cho mọi chuỗi trong hệ thống.
+For protocol-like escapes, expected outcomes depend on the field. A URL field has a different contract from a plain-text title. Tests must follow that contract rather than applying one decode expectation across every string in the system.
 
-### 10.2. Kiểm thử tách dữ liệu và cấu trúc
+### 10.2. Testing data and structure separation
 
-Với SQL, cần bằng chứng rằng giá trị được bind và các lựa chọn cấu trúc không đến từ chuỗi tùy ý. Một unit test cho hàm xóa dấu nháy không chứng minh các repository khác đã không nối dữ liệu vào truy vấn.
+For SQL, evidence must show values are bound and structural selections do not come from arbitrary strings. A unit test on an apostrophe-stripping function does not prove other repositories refrain from concatenating data into queries.
 
-Các thử nghiệm tích hợp nên dùng dữ liệu kiểm soát và xác minh phạm vi kết quả, không chỉ kiểm tra truy vấn không ném exception. Với endpoint có scope tenant, dữ liệu có ký tự đặc biệt vẫn không được làm lộ ghi chú ngoài scope được phép.
+Integration tests should use controlled data and verify result scopes, not merely check that queries throw no exceptions. For tenant-scoped endpoints, data with special characters must still never leak notes outside permitted scope.
 
-Với output HTML, kiểm tra thuộc tính dữ liệu được hiển thị như text theo ngữ cảnh. Chuỗi đầu ra có thể khác byte dữ liệu nghiệp vụ vì được encode đúng; cần đánh giá hành vi hoặc cấu trúc thích hợp thay vì chỉ so sánh raw String.
+For HTML output, verify the property that data renders as text per context. Output bytes may differ from business data bytes due to proper encoding; evaluate behavior or structure appropriately rather than insisting on raw String comparison.
 
-### 10.3. Kiểm thử xuyên qua toàn pipeline
+### 10.3. End-to-end pipeline testing
 
-Gửi dữ liệu qua gateway và backend thực tế để phát hiện các khác biệt về decode, normalization hoặc tham số lặp. Việc gọi trực tiếp một method bằng String bỏ qua các lớp có thể đã làm thay đổi dữ liệu trước đó.
+Send data through real gateways and backends to detect discrepancies in decoding, normalization, or duplicate parameters. Calling a method directly with a String skips layers that could have transformed the data earlier.
 
-Kiểm tra cả tác vụ nền, export và preview dùng dữ liệu đã lưu. Đây là những nơi có thể decode hoặc diễn giải lại dữ liệu dù API nhận ban đầu đã xử lý đúng.
+Test background jobs, exports, and previews consuming stored data. These are places that can re-decode or re-interpret data even when the initial ingestion API handled it properly.
 
-Nếu cùng một field có nhiều sink, cần bằng chứng cho từng sink quan trọng. Một kiểm thử SQL injection thành công không chứng minh đầu ra HTML an toàn; một kiểm thử XSS thành công cũng không chứng minh một lệnh hệ điều hành đã tách argument đúng.
+If the same field feeds multiple sinks, evidence is needed for each critical sink. A successful SQL injection test does not prove HTML output is safe; a successful XSS test likewise does not prove an OS command split arguments properly.
 
-### 10.4. Kiểm thử lỗi và giới hạn tài nguyên
+### 10.4. Error and resource-limit testing
 
-Xác nhận dữ liệu lỗi không tạo tác động ngoài hợp đồng, không bị xử lý lại bằng một charset khác và không đi qua một nhánh fallback bỏ kiểm tra. Các lỗi cần có mã ổn định, không phản chiếu nguyên dữ liệu nhạy cảm hoặc stack trace.
+Verify invalid data produces no out-of-contract side effects, is not reprocessed under another charset, and does not take an unchecked fallback branch. Errors need stable codes without reflecting raw sensitive data or stack traces.
 
-Nếu hỗ trợ cấu trúc lồng, giải nén hoặc payload có encoding riêng, cần giới hạn kích thước, độ sâu và chi phí tại từng bước. Không chỉ giới hạn String cuối sau khi toàn bộ công việc đã diễn ra.
+If supporting nested structures, decompression, or encoded payloads, bound size, depth, and cost at each step. Do not bound only the final String after all work has occurred.
 
-## 11. Quan sát và quản trị các phép biến đổi
+## 11. Observability and governing transformations
 
-Một pipeline nên có tài liệu ngắn về đầu vào và đầu ra của từng lớp: byte nào được đọc, parser nào diễn giải, field nào normalize và sink nào serialize. Điều này giúp review thay đổi mà không phải suy đoán từ một chuỗi hàm tiện ích tên giống nhau.
+A pipeline should have brief documentation on inputs and outputs of each layer: which bytes are read, which parser interprets them, which fields are normalized, and which sinks serialize them. This supports change reviews without guessing across similarly named utility chains.
 
-Các thay đổi như thêm URL decode, đổi charset, normalize thêm field, đổi template engine hoặc chuyển nội dung sang một loại đầu ra mới phải được đánh giá theo ranh giới diễn giải. Một thay đổi “sửa hiển thị ký tự” có thể làm thay đổi giá trị nghiệp vụ hoặc mở thêm lượt parse.
+Changes such as adding URL decoding, switching charsets, normalizing additional fields, changing template engines, or routing content to a new output type must be reviewed against interpretation boundaries. A change to “fix character display” can alter business values or open another parsing pass.
 
-Log có thể ghi mã lỗi, lớp từ chối, route, loại sink và correlation ID khi phù hợp. Không nên đưa toàn bộ dữ liệu bị nghi ngờ vào log text không có cấu trúc, vì chính đường quan sát cũng có thể bị dữ liệu điều khiển làm sai định dạng hoặc làm đầy.
+Logs can record error codes, rejecting layer, route, sink type, and correlation ID where appropriate. Avoid dumping full suspect data into unstructured text logs, as the observability channel itself can be corrupted or flooded by control characters.
 
-Tránh lưu hai cột mang tên mơ hồ như `rawValue` và `safeValue` nếu không mô tả rõ chúng bảo đảm điều gì. Nếu cần lưu một bản trình bày đã serialize, phải ghi nhận loại ngữ cảnh, chính sách và cách tái tạo hoặc vô hiệu hóa khi chính sách thay đổi.
+Avoid storing two ambiguously named columns like `rawValue` and `safeValue` without explicitly documenting what they guarantee. If a pre-serialized representation must be stored, record context type, policy, and how to regenerate or invalidate when policy changes.
 
-## 12. Những yêu cầu cần viết rõ hơn
+## 12. Requirements needing clearer phrasing
 
-| Cách viết mơ hồ | Hướng đặc tả có thể kiểm chứng |
+| Vague phrasing | Verifiable specification direction |
 | --- | --- |
-| “Encode input để chống injection” | Nêu decoder ở đầu vào, validation giá trị và kiểm soát riêng tại từng sink |
-| “Decode nhiều lần để không bỏ sót dữ liệu” | Mỗi lớp biểu diễn có chủ sở hữu và hợp đồng xử lý xác định |
-| “Cấm dấu nháy để tránh SQL injection” | Bind giá trị; kiểm soát cấu trúc động; giữ dữ liệu nghiệp vụ hợp lệ |
-| “Dữ liệu đã HTML-encode nên dùng ở đâu cũng được” | Gắn encoder với ngữ cảnh đầu ra cụ thể và không suy ra bảo đảm cho sink khác |
-| “Dữ liệu từ database là dữ liệu an toàn” | Giữ thông tin bảo đảm của dữ liệu và kiểm soát khi đi vào ngữ cảnh mới |
-| “Prepared statement xử lý mọi phần SQL động” | Tách placeholder giá trị khỏi các lựa chọn cấu trúc cần ánh xạ |
-| “UTF-8 hợp lệ nghĩa là đầu vào không nguy hiểm” | Tách tính hợp lệ biểu diễn khỏi nghiệp vụ, quyền và cách diễn giải tại sink |
+| “Encode input to prevent injection” | Specify input decoders, value validation, and distinct controls at each sink |
+| “Decode multiple times to miss nothing” | Each representation layer has a defined owner and processing contract |
+| “Forbid quotes to avoid SQL injection” | Bind values; control dynamic structure; preserve valid business data |
+| “Data is HTML-encoded so usable anywhere” | Tie encoders to specific output contexts and never infer safety for other sinks |
+| “Data from database is safe” | Track data guarantees and control when entering new contexts |
+| “Prepared statements handle all dynamic SQL” | Separate value placeholders from structural choices requiring mappings |
+| “Valid UTF-8 means input is harmless” | Separate representation validity from business rules, permissions, and sink interpretation |
 
-Encoding là một phần của hợp đồng diễn giải dữ liệu. Yêu cầu chống injection có hiệu quả khi dữ liệu được hiểu nhất quán ở đầu vào, giữ đúng giá trị nghiệp vụ và được đưa vào từng điểm sử dụng bằng cơ chế tách dữ liệu khỏi chỉ thị phù hợp với ngữ cảnh đó.
+Encoding is part of the data-interpretation contract. Anti-injection requirements succeed when data is consistently understood on input, preserves its business value, and enters each point of use through mechanisms separating data from instructions suited to that context.

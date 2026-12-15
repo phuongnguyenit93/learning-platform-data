@@ -1,55 +1,55 @@
-# Giới hạn số lớp lồng nhau và kích thước token
+# Limiting Nesting Depth and Token Size
 
-> **Chương:** JWT lồng nhau  
-> **Phạm vi:** Security – JSON Web Token (JWT), thuộc module SECURITY_TOKEN_SECURITY_JWT. Nội dung áp dụng cho hệ thống sử dụng JWT/JOSE nói chung, không phụ thuộc ngôn ngữ lập trình hoặc framework.
+> **Chapter:** Nested JWTs  
+> **Scope:** Security – JSON Web Token (JWT), belonging to module SECURITY_TOKEN_SECURITY_JWT. Applicable to systems using JWT/JOSE in general, independent of programming language and framework.
 
-## 1. Vì sao Nested JWT cần giới hạn?
+## 1. Why Do Nested JWTs Need Limits?
 
-Nested JWT cho phép đặt một JWT bên trong payload của JWS hoặc plaintext của JWE. Cấu trúc này hữu ích khi cần kết hợp ký và mã hóa, nhưng mỗi lớp bổ sung đều làm tăng lượng dữ liệu và công việc xử lý.
+Nested JWT allows placing a JWT inside the payload of a JWS or the plaintext of a JWE. This structure is useful when signing and encryption must be combined, yet each added layer increases data volume and processing work.
 
-Một token có thể yêu cầu hệ thống:
+A single token may require the system to:
 
-- Phân tích thêm JOSE Header và cấu trúc serialization.
-- Tra cứu thêm khóa và kiểm tra thêm thuật toán.
-- Thực hiện thêm thao tác ký/xác minh hoặc giải mã/xác thực.
-- Cấp phát thêm bộ nhớ cho payload, plaintext và dữ liệu trung gian.
-- Tiếp tục xử lý các lớp JWT bên trong cho đến khi gặp Claims Set cuối cùng.
+- Parse additional JOSE Headers and serialization structures.
+- Perform additional key lookups and algorithm checks.
+- Execute additional sign/verify or decrypt/authenticate operations.
+- Allocate additional memory for payloads, plaintexts, and intermediate data.
+- Continue processing inner JWT layers until reaching the final Claims Set.
 
-Nếu không giới hạn độ sâu, kích thước và tài nguyên, một đầu vào lớn hoặc có nhiều lớp lồng có thể khiến parser, thư viện mật mã, gateway hoặc dịch vụ xác minh tiêu tốn CPU, bộ nhớ và thời gian quá mức. Kẻ tấn công có thể gửi nhiều token như vậy để gây suy giảm dịch vụ.
+Without limits on depth, size, and resources, a large input or deeply nested token can cause a parser, cryptographic library, gateway, or verification service to consume excessive CPU, memory, and time. An attacker can send many such tokens to cause service degradation.
 
-Hai giới hạn cần được thiết kế cùng nhau:
+Two limits must be designed together:
 
-1. **Maximum nesting depth:** số lớp JWS/JWE tối đa mà endpoint cho phép xử lý.
-2. **Maximum token size:** số byte tối đa của token, cùng các giới hạn kích thước cho header, payload/plaintext và dữ liệu sau giải nén nếu có.
+1. **Maximum nesting depth:** the maximum number of JWS/JWE layers the endpoint permits processing.
+2. **Maximum token size:** the maximum byte length of the token, along with size limits for headers, payload/plaintext, and decompressed data if applicable.
 
-Giới hạn không chỉ là cấu hình tiện ích. Chúng là một phần của hợp đồng đầu vào và chính sách chống cạn kiệt tài nguyên.
+Limits are not merely convenience settings. They are part of the input contract and resource exhaustion protection policy.
 
-## 2. RFC có quy định con số giới hạn chung không?
+## 2. Do RFCs Specify a Universal Limit?
 
-**Không có một con số byte hoặc số lớp nesting tối đa áp dụng cho mọi Nested JWT trong RFC 7519.** RFC 7519 định nghĩa JWT lồng nhau và cách tạo/xác minh; RFC 8725 yêu cầu xác minh mọi thao tác mật mã của JWT, gồm cả lớp ngoài và lớp trong. Việc đặt giới hạn cụ thể phụ thuộc vào profile và môi trường triển khai.
+**RFC 7519 does not prescribe a single maximum byte count or nesting depth applicable to every Nested JWT.** RFC 7519 defines nested JWTs and how to create/verify them; RFC 8725 requires verifying every cryptographic operation of a JWT, including both outer and inner layers. Setting specific limits depends on the profile and deployment environment.
 
-Vì vậy:
+Therefore:
 
-- Không nên nói rằng mọi JWT chỉ được lồng tối đa một, hai hoặc ba lớp theo một quy tắc chung của chuẩn.
-- Không nên lấy một con số kích thước tùy ý rồi coi đó là giới hạn do RFC quy định.
-- Mỗi endpoint phải xác định rõ cấu trúc nào được chấp nhận và đặt giới hạn đủ nhỏ để phù hợp với hạ tầng cùng ngân sách xử lý.
-- Nếu một giao thức hoặc profile chuyên biệt quy định ngưỡng chặt hơn, phải tuân thủ ngưỡng đó.
+- Do not claim that every JWT may only be nested up to one, two, or three layers as a universal standard rule.
+- Do not pick an arbitrary size number and treat it as an RFC-mandated limit.
+- Each endpoint must explicitly define which structures are accepted and set limits small enough to fit its infrastructure and processing budget.
+- If a specialized protocol or profile mandates stricter thresholds, those thresholds must be followed.
 
-Với một ứng dụng chỉ cần kết hợp đúng một chữ ký và một lớp mã hóa, hợp đồng thường chỉ cần **hai JOSE layers**. Đây là quyết định của profile ứng dụng, không phải giới hạn phổ quát của JWT.
+For an application needing only one signature and one encryption layer, the contract typically requires only **two JOSE layers**. This is an application-profile decision, not a universal JWT limit.
 
-## 3. Định nghĩa cách đếm độ sâu
+## 3. Defining How Depth Is Counted
 
-Để tránh lỗi lệch một đơn vị, cần thống nhất cách đếm trước khi cấu hình.
+To avoid off-by-one mistakes, agree on how depth is counted before configuring limits.
 
-Trong bài này, **một JOSE layer** là một đối tượng JWS hoặc JWE hoàn chỉnh biểu diễn một JWT.
+In this guide, **one JOSE layer** is one complete JWS or JWE object representing a JWT.
 
-- **Depth = 1:** JWT đơn lẻ, ví dụ `JWS(claims)` hoặc `JWE(claims)`.
-- **Depth = 2:** một JWT được bọc trong một JWT khác, ví dụ `JWE(JWS(claims))` hoặc `JWS(JWE(claims))`.
-- **Depth = 3:** có ba đối tượng JWS/JWE lồng nhau, ví dụ `JWE(JWS(JWE(claims)))`.
+- **Depth = 1:** a single JWT, e.g., `JWS(claims)` or `JWE(claims)`.
+- **Depth = 2:** one JWT wrapped inside another JWT, e.g., `JWE(JWS(claims))` or `JWS(JWE(claims))`.
+- **Depth = 3:** three nested JWS/JWE objects, e.g., `JWE(JWS(JWE(claims)))`.
 
-Depth được tính từ lớp ngoài cùng vào trong. Số lần chuyển từ một lớp sang JWT bên trong bằng số lớp trừ một.
+Depth is counted from the outermost layer inward. The number of transitions from one layer to an inner JWT equals the number of layers minus one.
 
-| Cấu trúc | Số JOSE layers | Độ sâu theo quy ước |
+| Structure | Number of JOSE Layers | Depth by Convention |
 |---|---:|---:|
 | `JWS(claims)` | 1 | 1 |
 | `JWE(claims)` | 1 | 1 |
@@ -58,310 +58,310 @@ Depth được tính từ lớp ngoài cùng vào trong. Số lần chuyển t�
 | `JWE(JWS(JWE(claims)))` | 3 | 3 |
 | `JWS(JWE(JWS(JWE(claims))))` | 4 | 4 |
 
-### 3.1. Dựa vào cty để nhận diện lớp tiếp theo
+### 3.1. Relying on cty to Identify the Next Layer
 
-Khi một JWT bao bọc một JWT khác, JOSE Header của lớp bao bọc phải có `cty: "JWT"`. Sau khi xác minh chữ ký JWS hoặc giải mã và xác thực JWE của lớp hiện tại, bên nhận kiểm tra nội dung thu được:
+When one JWT wraps another JWT, the wrapping layer's JOSE Header must have `cty: "JWT"`. After verifying the JWS signature or decrypting and authenticating the JWE of the current layer, the recipient inspects the resulting content:
 
-- Nếu `cty = "JWT"`, nội dung là một JWT khác và cần xử lý thêm một lớp.
-- Nếu không có `cty: "JWT"`, nội dung là dữ liệu cuối cùng theo profile, thường là Claims Set JSON.
-- Nếu header khai báo giá trị `cty` không được hỗ trợ hoặc cấu trúc không khớp hợp đồng, từ chối token.
+- If `cty = "JWT"`, the content is another JWT and requires processing one more layer.
+- If `cty: "JWT"` is absent, the content is the final data per profile, typically a JSON Claims Set.
+- If the header declares an unsupported `cty` value or the structure violates the contract, reject the token.
 
-Không được tin `cty` trước khi lớp hiện tại được xác thực. Header có thể được đọc sớm để kiểm tra định dạng và chọn cấu hình trong allowlist, nhưng vẫn là đầu vào chưa đáng tin.
+Do not trust `cty` before the current layer is authenticated. The header may be read early to check formatting and choose configuration from an allowlist, yet it remains untrusted input.
 
-### 3.2. Không đếm độ sâu bằng cách đếm dấu chấm
+### 3.2. Do Not Count Depth by Counting Dots
 
-JWT Compact Serialization có dấu chấm phân cách các phần của JWS/JWE. Tuy nhiên, payload của JWS được base64url-encode, còn plaintext của JWE được mã hóa thành ciphertext. JWT bên trong không nhất thiết xuất hiện dưới dạng văn bản có thể đọc được ở token ngoài.
+JWT Compact Serialization uses dots to separate the parts of a JWS/JWE. However, a JWS payload is base64url-encoded, and a JWE plaintext is encrypted into ciphertext. The inner JWT does not necessarily appear as readable text in the outer token.
 
-Do đó, không thể đếm dấu chấm trong chuỗi token để suy ra số lớp nesting. Phải xác minh và xử lý từng lớp theo cấu trúc được khai báo trong hợp đồng.
+Consequently, you cannot count dots in the token string to infer the nesting depth. You must verify and process each layer according to the structure declared in the contract.
 
-## 4. Kích thước token tăng như thế nào?
+## 4. How Does Token Size Grow?
 
-Nested JWT có thể lớn nhanh hơn dữ liệu Claims Set ban đầu vì mỗi lớp cần thêm header, chữ ký, thông tin quản lý khóa, IV, authentication tag hoặc dữ liệu serialization.
+Nested JWTs can grow significantly larger than the original Claims Set data because each layer adds a header, signature, key management data, IV, authentication tag, or serialization overhead.
 
-### 4.1. Base64url làm tăng kích thước
+### 4.1. Base64url Increases Size
 
-Với một chuỗi đầu vào có \(n\) byte, độ dài Base64url không padding xấp xỉ:
+For an input byte string of \(n\) bytes, the unpadded Base64url length is approximately:
 
 \[
 L_{\text{b64url}}(n) = \left\lceil \frac{4n}{3} \right\rceil
 \]
 
-Nghĩa là dữ liệu sau Base64url thường lớn hơn dữ liệu byte ban đầu khoảng một phần ba, chưa tính các phần bổ sung khác.
+This means Base64url-encoded data is typically about one-third larger than the raw bytes, before accounting for other added components.
 
-JWS Compact có dạng:
+JWS Compact has the form:
 
 ```text
 BASE64URL(protected_header).BASE64URL(payload).BASE64URL(signature)
 ```
 
-Nếu payload là một JWT bên trong, toàn bộ chuỗi JWT đó lại được Base64url-encode thành payload của JWS ngoài.
+If the payload is an inner JWT, that entire JWT string is Base64url-encoded again as the payload of the outer JWS.
 
-JWE Compact có dạng:
+JWE Compact has the form:
 
 ```text
 BASE64URL(protected_header).BASE64URL(encrypted_key).BASE64URL(iv).BASE64URL(ciphertext).BASE64URL(authentication_tag)
 ```
 
-Ciphertext chứa nội dung được mã hóa. Với một số thuật toán AEAD như GCM, ciphertext có độ dài bằng plaintext và authentication tag được đặt ở phần riêng; các thuật toán khác có thể có overhead hoặc padding khác.
+Ciphertext holds the encrypted content. For some AEAD algorithms like GCM, ciphertext has the same length as plaintext while the authentication tag sits in a separate part; other algorithms may introduce different overhead or padding.
 
-### 4.2. So sánh độ tăng theo từng cấu trúc
+### 4.2. Comparing Growth Across Structures
 
-**Ký rồi mã hóa — `JWE(JWS(claims))`:**
+**Sign-then-encrypt — `JWE(JWS(claims))`:**
 
-1. Claims Set được serialize thành JSON UTF-8.
-2. JWS tạo header và chữ ký, đồng thời Base64url-encode payload.
-3. Toàn bộ chuỗi JWS trở thành plaintext của JWE.
-4. JWE thêm header, encrypted key, IV và authentication tag; ciphertext tiếp tục được Base64url-encode.
+1. The Claims Set is serialized as UTF-8 JSON.
+2. JWS adds a header and signature, and Base64url-encodes the payload.
+3. The entire JWS string becomes the JWE plaintext.
+4. JWE adds a header, encrypted key, IV, and authentication tag; the ciphertext is Base64url-encoded as well.
 
-**Mã hóa rồi ký — `JWS(JWE(claims))`:**
+**Encrypt-then-sign — `JWS(JWE(claims))`:**
 
-1. Claims Set được mã hóa thành JWE.
-2. JWE thêm header, encrypted key, IV, ciphertext và authentication tag.
-3. Toàn bộ chuỗi JWE trở thành payload của JWS.
-4. JWS thêm header và chữ ký; payload JWE được Base64url-encode.
+1. The Claims Set is encrypted into a JWE.
+2. JWE adds a header, encrypted key, IV, ciphertext, and authentication tag.
+3. The entire JWE string becomes the JWS payload.
+4. JWS adds a header and signature; the JWE payload is Base64url-encoded.
 
-Vì vậy, mỗi lớp mới đều tạo overhead. Với nhiều lớp, phần dữ liệu đã được serialize ở lớp trong lại trở thành payload hoặc plaintext của lớp ngoài.
+Thus, every new layer adds overhead. With multiple layers, the serialized data from the inner layer becomes the payload or plaintext of the outer layer.
 
-### 4.3. Ước lượng kích thước trước khi chọn giới hạn
+### 4.3. Estimating Size Before Choosing Limits
 
-Khi tính budget, cần xét:
+When calculating the budget, account for:
 
-- Kích thước Claims Set sau serialize UTF-8.
-- Header JWS/JWE của từng lớp.
-- Kích thước chữ ký hoặc MAC.
-- Kích thước encrypted key/CEK theo thuật toán quản lý khóa.
-- IV và authentication tag của JWE.
-- Base64url expansion của từng phần.
-- Overhead của transport như tên header, tiền tố `Bearer `, cookie hoặc envelope của giao thức.
-- Overhead của các thành phần trung gian như API gateway, reverse proxy, WAF, message broker và storage.
+- Claims Set size after UTF-8 serialization.
+- JWS/JWE header of each layer.
+- Signature or MAC size.
+- Encrypted key/CEK size per the key management algorithm.
+- JWE IV and authentication tag.
+- Base64url expansion of each part.
+- Transport overhead such as header names, `Bearer ` prefix, cookies, or protocol envelopes.
+- Overhead of intermediaries such as API gateways, reverse proxies, WAFs, message brokers, and storage.
 
-Không dùng kích thước Claims Set làm đại diện cho kích thước Nested JWT cuối cùng. Cần đo token sau khi tạo đầy đủ tất cả các lớp bằng chính thuật toán và cấu hình được sử dụng ở production.
+Do not use the Claims Set size as a proxy for the final Nested JWT size. Measure the token after building all layers with the exact algorithms and configuration used in production.
 
-## 5. Các loại giới hạn nên có
+## 5. Types of Limits to Enforce
 
-Một giới hạn tổng cho chuỗi token là cần thiết, nhưng chưa đủ. Nên phân chia budget theo từng giai đoạn xử lý.
+A total limit on the token string is necessary, yet not sufficient. Budgets should be broken down across processing stages.
 
-| Giới hạn | Đơn vị | Mục đích |
+| Limit | Unit | Purpose |
 |---|---|---|
-| **Raw token size** | Byte | Chặn đầu vào quá lớn ngay khi nhận, trước khi Base64url decode hoặc chạy mật mã. |
-| **JOSE Header size** | Byte sau decode | Giới hạn dữ liệu header và số tham số cần phân tích. |
-| **Encoded part size** | Byte/ký tự | Ngăn một phần riêng lẻ quá lớn dù tổng token vẫn nằm trong giới hạn. |
-| **Decoded payload/plaintext size** | Byte | Giới hạn bộ nhớ cho nội dung thu được sau JWS/JWE. |
-| **Maximum JOSE layers** | Số lớp | Ngăn nesting quá sâu và giới hạn số thao tác mật mã. |
-| **Final Claims Set size** | Byte | Ngăn JSON claims quá lớn sau khi xử lý lớp cuối. |
-| **Decompressed output size** | Byte | Giới hạn dữ liệu sau giải nén nếu profile cho phép nén. |
-| **Processing time** | Millisecond/second | Giới hạn thời gian parse, tra khóa và thực hiện mật mã. |
-| **Key lookup count** | Số lần | Hạn chế tra cứu khóa lặp lại hoặc phát sinh nhiều truy cập mạng. |
-| **Concurrent validations** | Số tác vụ | Giới hạn lượng công việc xác minh chạy đồng thời. |
+| **Raw token size** | Bytes | Block oversized input immediately upon receipt, before Base64url decoding or running cryptography. |
+| **JOSE Header size** | Decoded bytes | Bound header data and the number of parameters to parse. |
+| **Encoded part size** | Bytes/characters | Prevent a single individual part from being oversized even if the total token is within bounds. |
+| **Decoded payload/plaintext size** | Bytes | Bound memory for content obtained after JWS/JWE processing. |
+| **Maximum JOSE layers** | Layer count | Prevent overly deep nesting and bound the number of cryptographic operations. |
+| **Final Claims Set size** | Bytes | Prevent oversized JSON claims after processing the final layer. |
+| **Decompressed output size** | Bytes | Bound decompressed data if the profile permits compression. |
+| **Processing time** | Milliseconds/seconds | Bound time spent parsing, looking up keys, and performing cryptography. |
+| **Key lookup count** | Count | Curb repeated key lookups or excessive network calls. |
+| **Concurrent validations** | Task count | Bound concurrent verification work. |
 
-Các giới hạn này có thể khác nhau giữa endpoint. Ví dụ, một endpoint nhận access token đơn giản có thể có budget nhỏ hơn endpoint nhận một cấu trúc Nested JWT được thiết kế để trao đổi dữ liệu nghiệp vụ.
+These limits can differ per endpoint. For example, an endpoint accepting a simple access token can have a smaller budget than an endpoint accepting a Nested JWT designed for exchanging business data.
 
-## 6. Chọn giới hạn theo toàn bộ đường truyền
+## 6. Choosing Limits Across the Entire Delivery Path
 
-Một token có thể đi qua nhiều thành phần trước khi tới nơi xác minh. Mỗi thành phần có giới hạn riêng.
+A token may traverse multiple components before reaching the validator. Each component has its own limits.
 
 ```mermaid
 flowchart LR
-    A["Client tạo token"] --> B["CDN / WAF"]
+    A["Client creates token"] --> B["CDN / WAF"]
     B --> C["Reverse proxy"]
     C --> D["API gateway"]
     D --> E["Application server"]
     E --> F["JWT validator"]
-    F --> G["KMS / HSM nếu cần"]
+    F --> G["KMS / HSM if needed"]
 ```
 
-Kích thước tối đa thực tế phải tương thích với **giới hạn nhỏ nhất trên đường đi**.
+The practical maximum size must be compatible with **the smallest limit along the path**.
 
-Ví dụ, nếu API gateway chỉ cho phép request header nhỏ hơn giới hạn của application server, token đặt trong `Authorization` header sẽ bị từ chối ở gateway trước khi ứng dụng có cơ hội xác minh. Ngược lại, nếu ứng dụng cho phép token rất lớn nhưng proxy không cho phép, cấu hình ứng dụng không có ý nghĩa đối với request thực tế.
+For instance, if an API gateway allows a smaller request header than the application server's limit, a token placed in the `Authorization` header will be rejected at the gateway before the application ever has a chance to validate it. Conversely, if the application allows huge tokens while a proxy does not, the application setting has no effect for real requests.
 
-### 6.1. Kiểm tra từng vị trí vận chuyển
+### 6.1. Checking Every Transport Location
 
-Cần xác định token được truyền ở đâu:
+Identify where the token is transmitted:
 
-- **HTTP Authorization header:** giới hạn kích thước header của CDN, proxy, gateway và server.
-- **Cookie:** giới hạn cookie của client, trình duyệt, proxy và server; đồng thời xét tổng kích thước header Cookie.
-- **HTTP request body:** giới hạn body của gateway và application server.
-- **Message broker hoặc queue:** giới hạn message, envelope và tổng kích thước batch.
-- **Database hoặc cache:** giới hạn kích thước trường, record và chi phí lưu trữ/replication.
-- **URL hoặc query string:** có thể gặp giới hạn URL và rủi ro token xuất hiện trong log, history, analytics hoặc referrer; tránh đặt bearer token trong URL nếu không có lý do giao thức đặc biệt.
+- **HTTP Authorization header:** header size limits of CDN, proxy, gateway, and server.
+- **Cookie:** cookie limits of client, browser, proxy, and server; also account for total Cookie header size.
+- **HTTP request body:** body limits of gateway and application server.
+- **Message broker or queue:** message, envelope, and total batch size limits.
+- **Database or cache:** field size, record limits, and storage/replication cost.
+- **URL or query string:** subject to URL limits and risks of tokens appearing in logs, history, analytics, or referrers; avoid placing bearer tokens in URLs absent a special protocol reason.
 
-Không có một giới hạn HTTP duy nhất áp dụng cho mọi proxy, server hoặc client. Phải kiểm tra cấu hình thực tế của các thành phần trong hệ thống.
+No single HTTP limit applies universally across every proxy, server, or client. Actual configurations of components in the system must be checked.
 
-### 6.2. Đặt ngưỡng tổng
+### 6.2. Setting the Overall Threshold
 
-Một cách thực hành:
+A practical approach:
 
-1. Xác định tất cả điểm truyền, lưu và xử lý token.
-2. Thu thập giới hạn thực tế của mỗi điểm.
-3. Chọn giới hạn token thấp hơn hoặc bằng giới hạn nhỏ nhất, có tính đến phần header/envelope.
-4. Đặt giới hạn raw token ở ingress và áp dụng lại ở application.
-5. Dành khoảng dự phòng cho thay đổi header, chữ ký, khóa và metadata trong tương lai.
-6. Kiểm thử với token có kích thước sát ngưỡng qua toàn bộ đường truyền.
+1. Identify all points that transmit, store, and process the token.
+2. Collect the actual limits of each point.
+3. Choose a token limit less than or equal to the smallest limit, accounting for headers/envelopes.
+4. Enforce the raw token limit at ingress and re-enforce it in the application.
+5. Leave headroom for future changes to headers, signatures, keys, and metadata.
+6. Test with near-threshold tokens across the entire path.
 
-Không đặt ngưỡng chỉ dựa trên khả năng của một thư viện JWT. Hệ thống phải xử lý được token từ lúc nhận cho đến khi kết thúc xác minh.
+Do not base thresholds solely on what a JWT library can handle. The system must handle the token from receipt through the end of verification.
 
-## 7. Giới hạn tài nguyên theo từng lớp
+## 7. Layer-by-Layer Resource Limits
 
-### 7.1. Kiểm tra raw token trước khi decode
+### 7.1. Checking the Raw Token Before Decoding
 
-Trước khi Base64url decode, parse JSON hoặc gọi thư viện mật mã:
+Before Base64url-decoding, parsing JSON, or invoking cryptographic libraries:
 
-- Đo kích thước token theo byte.
-- Từ chối nếu vượt giới hạn tổng.
-- Kiểm tra ký tự thuộc bảng Base64url và dấu phân cách theo định dạng được chấp nhận.
-- Giới hạn kích thước từng phần encoded.
-- Không tạo bản sao chuỗi hoặc buffer lớn không cần thiết.
+- Measure token size in bytes.
+- Reject if it exceeds the overall limit.
+- Verify characters belong to the Base64url alphabet and separators match the accepted format.
+- Limit the size of each encoded part.
+- Avoid creating unnecessary string copies or large buffers.
 
-Đây là bước rẻ hơn nhiều so với giải mã, xác minh chữ ký hoặc thực hiện key agreement.
+This step is far cheaper than decryption, signature verification, or key agreement.
 
-### 7.2. Giới hạn header và phần dữ liệu
+### 7.2. Limiting Headers and Data Parts
 
-Ở từng lớp:
+At each layer:
 
-- Giới hạn độ dài protected header sau decode.
-- Giới hạn số lượng tham số header.
-- Chỉ chấp nhận tham số và thuật toán theo profile.
-- Giới hạn kích thước payload JWS hoặc ciphertext JWE.
-- Giới hạn plaintext sau khi giải mã.
-- Giới hạn kích thước Claims Set cuối cùng.
-- Từ chối JSON có cấu trúc quá phức tạp hoặc vượt giới hạn parser nếu thư viện hỗ trợ cấu hình.
+- Limit the decoded protected header length.
+- Limit the number of header parameters.
+- Accept only parameters and algorithms matching the profile.
+- Limit the JWS payload or JWE ciphertext size.
+- Limit plaintext after decryption.
+- Limit the final Claims Set size.
+- Reject overly complex JSON or inputs exceeding parser limits if the library supports configuration.
 
-Header nhỏ nhưng chứa nhiều tham số, JSON lồng sâu hoặc giá trị bất thường vẫn có thể làm tăng chi phí parse. Vì vậy, giới hạn kích thước cần đi cùng giới hạn cấu trúc và chính sách tham số.
+A small header containing many parameters, deeply nested JSON, or unusual values can still raise parsing cost. Therefore, size limits should be paired with structural limits and parameter policies.
 
-### 7.3. Giới hạn độ sâu trước khi xử lý lớp tiếp theo
+### 7.3. Limiting Depth Before Processing the Next Layer
 
-Với quy ước depth tính số JOSE layers:
+Using the convention where depth counts JOSE layers:
 
-- Bắt đầu tại depth = 1 cho lớp ngoài.
-- Xác minh hoặc giải mã lớp hiện tại.
-- Nếu lớp đã xác thực khai báo `cty: "JWT"`, kiểm tra depth hiện tại đã đạt max chưa.
-- Nếu đã đạt, từ chối thay vì parse và xử lý lớp tiếp theo.
-- Nếu chưa đạt, tăng depth lên 1 và xử lý JWT bên trong theo hợp đồng.
-- Dừng khi đạt Claims Set cuối cùng theo profile.
+- Start at `depth = 1` for the outer layer.
+- Verify or decrypt the current layer.
+- If the authenticated layer declares `cty: "JWT"`, check whether `depth` has reached the maximum.
+- If reached, reject instead of parsing and processing the next layer.
+- If not reached, increment `depth` by 1 and process the inner JWT per the contract.
+- Stop upon reaching the final Claims Set per profile.
 
-Ví dụ, endpoint cho phép tối đa hai lớp. Token `JWE(JWS(claims))` có depth 2 và có thể tiếp tục đến Claims Set. Token `JWE(JWS(JWE(claims)))` có depth 3 nên bị từ chối khi lớp thứ hai cho biết còn một JWT bên trong.
+For example, suppose an endpoint permits at most two layers. The token `JWE(JWS(claims))` has depth 2 and can proceed to the Claims Set. The token `JWE(JWS(JWE(claims)))` has depth 3 and is rejected when the second layer indicates another JWT inside.
 
-### 7.4. Giới hạn thời gian và công việc mật mã
+### 7.4. Limiting Time and Cryptographic Work
 
-Mỗi lớp có thể yêu cầu một thao tác mật mã. Các thuật toán quản lý khóa, chữ ký, giải mã và tra khóa có chi phí khác nhau.
+Each layer can require a cryptographic operation. Key management, signature, decryption, and key-lookup algorithms have differing costs.
 
-Nên có:
+Consider enforcing:
 
-- Timeout cho toàn bộ quá trình xác minh một token.
-- Giới hạn số thao tác JWS/JWE tối đa theo depth.
-- Giới hạn số lần tra khóa hoặc gọi dịch vụ khóa từ xa.
-- Cache khóa công khai tin cậy có giới hạn và chính sách hết hạn rõ ràng.
-- Rate limit theo client, tenant hoặc nguồn gửi phù hợp.
-- Giới hạn số tác vụ xác minh đồng thời.
-- Giới hạn thời gian chờ HSM/KMS và số request đến dịch vụ đó.
+- A timeout for the entire verification process of a token.
+- A maximum number of JWS/JWE operations bound to depth.
+- A limit on key lookups or remote key-service calls.
+- Bounded caching of trusted public keys with clear expiration policies.
+- Rate limits per client, tenant, or sender as appropriate.
+- A limit on concurrent verification tasks.
+- HSM/KMS timeouts and request limits to those services.
 
-Không cho phép một token tự chỉ định URL tùy ý để hệ thống tải JWK hoặc chứng thư. Việc tra khóa phải đi qua nguồn tin cậy và allowlist được cấu hình sẵn.
+Never allow a token to specify an arbitrary URL for the system to fetch JWKs or certificates. Key lookups must go through configured trusted sources and allowlists.
 
-## 8. Nén và giới hạn dữ liệu sau giải nén
+## 8. Compression and Decompressed Output Limits
 
-JWE có thể sử dụng tham số `zip` để khai báo nén nội dung. Nén có thể làm token nhỏ hơn, nhưng cũng tạo rủi ro về rò rỉ độ dài và dữ liệu sau giải nén lớn hơn nhiều so với ciphertext.
+JWE can use the `zip` parameter to declare content compression. Compression can shrink a token, yet it also introduces length-leakage risks and the risk of decompressed data far exceeding the ciphertext size.
 
-[RFC 8725 §3.6](https://www.rfc-editor.org/rfc/rfc8725.html#section-3.6) khuyến nghị **không nén dữ liệu trước khi mã hóa**, vì dữ liệu nén có thể tiết lộ thông tin về plaintext.
+[RFC 8725 §3.6](https://www.rfc-editor.org/rfc/rfc8725.html#section-3.6) recommends **not compressing data before encryption**, because compressed data can leak information about the plaintext.
 
-Nếu một profile đặc biệt vẫn phải hỗ trợ nén:
+If a specialized profile must still support compression:
 
-1. Chỉ cho phép thuật toán nén được cấu hình rõ.
-2. Không tự động chấp nhận mọi giá trị `zip` trong header.
-3. Xác thực JWE thành công trước khi giải nén plaintext.
-4. Giới hạn kích thước dữ liệu sau giải nén.
-5. Giới hạn tỷ lệ mở rộng giữa đầu vào nén và đầu ra.
-6. Giới hạn CPU, bộ nhớ và thời gian giải nén.
-7. Từ chối dữ liệu nén hỏng, đầu ra vượt ngưỡng hoặc giải nén không kết thúc đúng hạn.
+1. Allow only explicitly configured compression algorithms.
+2. Do not automatically accept any `zip` value in the header.
+3. Successfully authenticate the JWE before decompressing the plaintext.
+4. Limit the decompressed output size.
+5. Limit the expansion ratio between compressed input and output.
+6. Bound CPU, memory, and time spent decompressing.
+7. Reject corrupted compressed data, output exceeding thresholds, or decompression failing to finish in time.
 
-Không chỉ kiểm tra kích thước ciphertext. Một dữ liệu nhỏ có thể tạo ra plaintext sau giải nén rất lớn.
+Do not check ciphertext size alone. A small input can expand into a very large plaintext after decompression.
 
-## 9. Thiết kế giới hạn cho hai kiểu Nested JWT
+## 9. Designing Limits for Both Nested JWT Patterns
 
-### 9.1. JWE(JWS(claims)) — ký rồi mã hóa
+### 9.1. JWE(JWS(claims)) — Sign-Then-Encrypt
 
 ```mermaid
 flowchart TD
-    A["Raw JWE token"] --> B["Kiểm tra tổng byte và JWE header"]
-    B --> C["Giải mã + xác thực JWE trong budget"]
-    C --> D["Kiểm tra kích thước JWS thu được"]
-    D --> E["Kiểm tra depth: lớp thứ hai"]
-    E --> F["Xác minh JWS"]
-    F --> G["Kiểm tra kích thước Claims Set"]
-    G --> H["Kiểm tra claims và quyền"]
+    A["Raw JWE token"] --> B["Check total bytes and JWE header"]
+    B --> C["Decrypt + authenticate JWE within budget"]
+    C --> D["Check resulting JWS size"]
+    D --> E["Check depth: second layer"]
+    E --> F["Verify JWS"]
+    F --> G["Check Claims Set size"]
+    G --> H["Validate claims and permissions"]
 ```
 
-Các budget cần xét:
+Budgets to consider:
 
-- Raw JWE ngoài.
-- Protected header, encrypted key, IV, ciphertext và tag.
-- Plaintext JWS sau khi xác thực JWE.
-- JWS bên trong và payload claims sau xác minh.
-- Tổng thời gian cho một thao tác giải mã và một thao tác xác minh.
+- Outer raw JWE.
+- Protected header, encrypted key, IV, ciphertext, and tag.
+- JWS plaintext after authenticating JWE.
+- Inner JWS and claims payload after verification.
+- Total time for one decryption operation and one verification operation.
 
-Nếu plaintext JWE vượt giới hạn kích thước JWS bên trong, từ chối ngay cả khi JWE ngoài hợp lệ.
+If the JWE plaintext exceeds the inner JWS size limit, reject even if the outer JWE is valid.
 
-### 9.2. JWS(JWE(claims)) — mã hóa rồi ký
+### 9.2. JWS(JWE(claims)) — Encrypt-Then-Sign
 
 ```mermaid
 flowchart TD
-    A["Raw JWS token"] --> B["Kiểm tra tổng byte và JWS header"]
-    B --> C["Xác minh chữ ký JWS trong budget"]
-    C --> D["Kiểm tra kích thước JWE thu được"]
-    D --> E["Kiểm tra depth: lớp thứ hai"]
-    E --> F["Giải mã + xác thực JWE"]
-    F --> G["Kiểm tra kích thước Claims Set"]
-    G --> H["Kiểm tra claims và quyền"]
+    A["Raw JWS token"] --> B["Check total bytes and JWS header"]
+    B --> C["Verify JWS signature within budget"]
+    C --> D["Check resulting JWE size"]
+    D --> E["Check depth: second layer"]
+    E --> F["Decrypt + authenticate JWE"]
+    F --> G["Check Claims Set size"]
+    G --> H["Validate claims and permissions"]
 ```
 
-Các budget cần xét:
+Budgets to consider:
 
-- Raw JWS ngoài.
-- Protected header, payload và chữ ký.
-- Payload JWE sau khi xác minh chữ ký.
-- Protected header, encrypted key, IV, ciphertext và tag của JWE.
-- Plaintext claims sau giải mã.
-- Tổng thời gian cho một thao tác xác minh và một thao tác giải mã.
+- Outer raw JWS.
+- Protected header, payload, and signature.
+- JWE payload after verifying signature.
+- JWE protected header, encrypted key, IV, ciphertext, and tag.
+- Claims plaintext after decryption.
+- Total time for one verification operation and one decryption operation.
 
-Với cấu trúc này, bên trung gian có thể xác minh chữ ký ngoài mà không giải mã. Tuy nhiên, bên nhận cuối vẫn phải giới hạn kích thước JWE và plaintext bên trong.
+With this structure, an intermediary can verify the outer signature without decrypting. However, the final recipient must still bound the size of the inner JWE and plaintext.
 
-## 10. Ví dụ xác định policy
+## 10. Example Policy Specification
 
-Giả sử API chỉ nhận một kiểu Nested JWT: `JWE(JWS(claims))`. Hợp đồng có thể biểu diễn như sau:
+Suppose an API accepts only one Nested JWT type: `JWE(JWS(claims))`. The contract can be expressed as follows:
 
-| Thuộc tính | Policy minh họa |
+| Property | Illustrative Policy |
 |---|---|
-| Cấu trúc | Chỉ nhận JWE Compact chứa một JWS Compact. |
+| Structure | Accepts only a JWE Compact containing a JWS Compact. |
 | Maximum JOSE layers | 2 |
-| JWE ngoài | Chỉ thuật toán `alg` và `enc` nằm trong allowlist. |
-| JWS trong | Chỉ thuật toán ký nằm trong allowlist. |
-| cty | JWE ngoài phải có `cty: "JWT"`; JWS trong chứa Claims Set cuối cùng. |
-| Raw token bytes | Ngưỡng do API chọn theo giới hạn nhỏ nhất trên đường truyền. |
-| JWE plaintext bytes | Không vượt budget dành cho JWS trong. |
-| JWS payload bytes | Không vượt budget dành cho Claims Set. |
-| Processing timeout | Có deadline cho toàn bộ quá trình xác minh. |
-| Key lookup | Chỉ tra trong kho khóa tin cậy; không tải URL tùy ý. |
-| Compression | Không chấp nhận nếu profile không có yêu cầu cụ thể. |
+| Outer JWE | Only `alg` and `enc` algorithms in the allowlist. |
+| Inner JWS | Only signing algorithms in the allowlist. |
+| cty | Outer JWE must have `cty: "JWT"`; inner JWS contains the final Claims Set. |
+| Raw token bytes | Threshold chosen by the API based on the smallest limit on the path. |
+| JWE plaintext bytes | Must not exceed the budget allocated for the inner JWS. |
+| JWS payload bytes | Must not exceed the budget allocated for the Claims Set. |
+| Processing timeout | Deadline for the entire verification process. |
+| Key lookup | Look up only in trusted key store; do not fetch arbitrary URLs. |
+| Compression | Reject unless specifically required by the profile. |
 
-Không điền một con số kích thước vào bảng nếu chưa kiểm tra giới hạn proxy, gateway, server, client và storage thực tế. Giá trị policy phải được đo, thử nghiệm và ghi nhận trong cấu hình vận hành.
+Do not fill in a concrete byte count in a policy table without checking actual proxy, gateway, server, client, and storage limits. Policy values must be measured, tested, and documented in operational configuration.
 
-### 10.1. Khi nào cần tăng giới hạn?
+### 10.1. When Should Limits Be Raised?
 
-Chỉ tăng khi có yêu cầu nghiệp vụ rõ ràng, ví dụ thêm một claim hoặc một lớp ký/mã hóa đã được thiết kế trong giao thức.
+Increase limits only when there is a clear business requirement, such as adding a claim or a protocol-designed signing/encryption layer.
 
-Trước khi tăng, cần xác định:
+Before increasing limits, determine:
 
-- Thành phần nào đang từ chối token?
-- Phần nào của token tăng kích thước?
-- Có thể giảm claims, bỏ dữ liệu trùng lặp hoặc dùng reference token không?
-- Có thực sự cần thêm một lớp nesting không?
-- Mọi thành phần trung gian có hỗ trợ kích thước mới không?
-- CPU, memory, latency và chi phí key service thay đổi thế nào?
+- Which component is rejecting the token?
+- Which part of the token grew in size?
+- Can claims be minimized, redundant data removed, or a reference token used?
+- Is an extra nesting layer truly necessary?
+- Do all intermediaries support the new size?
+- How do CPU, memory, latency, and key-service costs change?
 
-Không tăng giới hạn tổng chỉ để làm một token lỗi có thể đi qua. Cần xác định nguyên nhân và đánh giá toàn bộ budget.
+Do not increase the global limit merely to let a faulty token pass. Identify the root cause and evaluate the entire budget.
 
-## 11. Mã giả kiểm tra depth và size
+## 11. Pseudocode for Checking Depth and Size
 
-Mã giả sau dùng vòng lặp để duyệt từng lớp, tránh phụ thuộc vào đệ quy không giới hạn. Các con số nằm trong `policy`, không được lấy từ token.
+The following pseudocode uses a loop to traverse each layer, avoiding reliance on unbounded recursion. Numbers live in `policy`, never taken from the token.
 
 ```text
 function validate_nested_jwt(raw_token, policy):
@@ -406,7 +406,7 @@ function validate_nested_jwt(raw_token, policy):
         require(total_crypto_operations <= policy.max_crypto_operations)
         require(byte_length(message) <= policy.max_message_bytes)
 
-        # Chỉ sử dụng cty sau khi lớp hiện tại đã xác thực thành công.
+        # Only use cty after the current layer has authenticated successfully.
         if layer.header.cty == "JWT":
             if depth == policy.max_jose_layers:
                 reject("Maximum nesting depth exceeded")
@@ -427,93 +427,93 @@ function validate_nested_jwt(raw_token, policy):
         return claims
 ```
 
-Đây là mã giả về policy, không phải API của một thư viện cụ thể. Triển khai thực tế phải kiểm tra chính xác serialization của từng lớp, xác thực đầy đủ chữ ký hoặc authentication tag và xử lý đúng `cty` theo hợp đồng.
+This is policy pseudocode, not an API for a specific library. Real implementations must validate exact serialization of each layer, fully verify signatures or authentication tags, and handle `cty` per contract.
 
-Một số giới hạn phải được kiểm tra trước khi tạo buffer hoặc parse dữ liệu. Parser cần kiểm tra độ dài từng encoded part trước khi decode; thao tác xác minh/giải mã phải có giới hạn payload hoặc plaintext và không cấp phát vượt budget. Với JWE dùng authenticated encryption, không được đưa plaintext ra cho ứng dụng trước khi authentication tag được xác thực thành công. Nếu thư viện không hỗ trợ output cap hoặc bounded processing, cần dùng cơ chế bao quanh phù hợp hoặc chọn cách triển khai có kiểm soát bộ nhớ.
+Several limits must be checked before allocating buffers or parsing data. The parser needs to check each encoded part's length before decoding; verification/decryption operations must enforce payload or plaintext caps and not allocate beyond budget. For JWE using authenticated encryption, plaintext must never be exposed to the application before authentication tag verification succeeds. If a library lacks output caps or bounded processing, wrap it appropriately or pick a memory-bounded implementation.
 
-## 12. Các lỗi thường gặp
+## 12. Common Mistakes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Không giới hạn số lớp nesting. | Nhiều thao tác mật mã và parse có thể tiêu tốn CPU, memory hoặc stack. | Đặt `max_jose_layers` theo profile và từ chối lớp vượt ngưỡng. |
-| Đếm depth bằng số dấu chấm. | Không nhận diện đúng lớp bên trong vì payload có thể được Base64url-encode hoặc mã hóa. | Xử lý theo hợp đồng và `cty` sau khi xác minh từng lớp. |
-| Chỉ giới hạn kích thước Claims Set. | Token có thể đã quá lớn trước khi tới Claims Set do header, chữ ký, encrypted key và encoding. | Giới hạn raw token và từng phần/lớp. |
-| Chỉ giới hạn token ở application. | Proxy hoặc gateway có thể đã buffer hoặc từ chối request trước đó. | Đồng bộ giới hạn ở ingress, proxy, gateway và application. |
-| Chỉ giới hạn raw token, không giới hạn plaintext. | Nội dung giải mã hoặc giải nén có thể lớn hơn budget bộ nhớ. | Giới hạn decoded payload, plaintext và decompressed output. |
-| Kiểm tra size sau khi Base64url decode. | Parser đã có thể cấp phát bộ nhớ lớn trước khi từ chối. | Kiểm tra raw bytes và encoded-part length trước decode. |
-| Dùng đệ quy không giới hạn. | Có thể gây stack exhaustion hoặc lỗi do call depth. | Dùng vòng lặp có depth counter và giới hạn cứng. |
-| Tự động giải nén dữ liệu. | Có nguy cơ decompression bomb hoặc rò rỉ thông tin về plaintext. | Tránh nén trước mã hóa; nếu phải hỗ trợ, giới hạn output và expansion ratio. |
-| Cho phép token kích hoạt nhiều lần tra khóa từ xa. | Có thể gây SSRF, latency cao hoặc cạn tài nguyên dịch vụ khóa. | Chỉ tra trong trust store/JWKS endpoint đã cấu hình, cache và giới hạn số lần lookup. |
-| Không đặt deadline cho crypto. | Một request có thể chiếm worker quá lâu. | Deadline, rate limit và giới hạn concurrency. |
-| Tăng max size mà không thử toàn bộ đường truyền. | Request có thể vẫn bị chặn ở proxy, cookie hoặc broker. | Kiểm thử end-to-end với token sát ngưỡng. |
-| Log toàn bộ token khi vượt ngưỡng. | Log có thể lưu bearer token và dữ liệu nhạy cảm. | Log kích thước, lớp lỗi và correlation ID; không log nguyên token. |
+| Not limiting nesting depth. | Many cryptographic and parsing operations can exhaust CPU, memory, or stack. | Set `max_jose_layers` per profile and reject layers beyond the threshold. |
+| Counting depth by counting dots. | Fails to identify inner layers correctly because payloads can be Base64url-encoded or encrypted. | Process per contract and `cty` after authenticating each layer. |
+| Limiting only the Claims Set size. | The token can already be oversized before reaching Claims Set due to headers, signatures, encrypted keys, and encoding. | Limit the raw token and each part/layer. |
+| Limiting tokens only in the application. | Proxies or gateways may have already buffered or rejected requests earlier. | Synchronize limits across ingress, proxy, gateway, and application. |
+| Limiting only raw token size without limiting plaintext. | Decrypted or decompressed content can exceed memory budgets. | Limit decoded payloads, plaintexts, and decompressed output. |
+| Checking size after Base64url decoding. | The parser may already allocate large buffers before rejecting. | Check raw bytes and encoded-part lengths prior to decoding. |
+| Using unbounded recursion. | Can cause stack exhaustion or call-depth errors. | Use an iterative loop with a depth counter and hard cap. |
+| Automatically decompressing data. | Risks decompression bombs or plaintext information leaks. | Avoid compressing before encryption; if required, cap output and expansion ratio. |
+| Letting tokens trigger multiple remote key lookups. | Can cause SSRF, high latency, or key-service exhaustion. | Look up only in configured trust stores/JWKS endpoints, cache, and cap lookups. |
+| Setting no deadline for crypto. | A single request can tie up a worker for too long. | Deadlines, rate limits, and concurrency caps. |
+| Raising max size without testing the full path. | Requests may still be blocked at proxies, cookies, or brokers. | Test end-to-end with near-threshold tokens. |
+| Logging the full token when thresholds are exceeded. | Logs may store bearer tokens and sensitive data. | Log size, failing layer, and correlation ID; never log raw tokens. |
 
-## 13. Ma trận kiểm thử giới hạn
+## 13. Limit Testing Matrix
 
-| Trường hợp kiểm thử | Kết quả mong đợi |
+| Test Case | Expected Result |
 |---|---|
-| Token có kích thước nhỏ hơn giới hạn và đúng profile. | Tiếp tục xử lý. |
-| Token có kích thước đúng bằng giới hạn. | Xử lý theo quy tắc biên đã công bố; kiểm thử nhất quán ở mọi tầng. |
-| Token lớn hơn giới hạn một byte. | Từ chối trước decode hoặc crypto. |
-| Protected header vượt giới hạn. | Từ chối trước khi xử lý mật mã lớp đó. |
-| Một encoded part vượt giới hạn riêng. | Từ chối. |
-| Plaintext sau giải mã vượt budget. | Từ chối, không chuyển dữ liệu cho parser/ứng dụng. |
-| JWT có depth đúng bằng max. | Chấp nhận nếu cấu trúc kết thúc hợp lệ và mọi kiểm tra đạt. |
-| JWT có depth max + 1. | Từ chối trước khi xử lý lớp vượt ngưỡng. |
-| Header ở lớp max có `cty: "JWT"` báo còn lớp tiếp theo. | Từ chối vì vượt depth, không parse/verify lớp tiếp theo. |
-| Token có `cty` sai hoặc cấu trúc không khớp profile. | Từ chối. |
-| Nhiều lớp hợp lệ nhưng tổng crypto time vượt deadline. | Dừng và từ chối theo timeout policy. |
-| Token yêu cầu key lookup lặp lại vượt budget. | Từ chối hoặc dừng theo lookup limit. |
-| JWE nén có output vượt giới hạn giải nén. | Từ chối; không giữ output quá budget. |
-| Token đi qua proxy có giới hạn nhỏ hơn application. | Bị từ chối ở ingress; cấu hình cần được đồng bộ. |
-| Nhiều token lớn gửi đồng thời. | Rate/concurrency limit giữ dịch vụ trong budget. |
+| Token smaller than limit and matches profile. | Continue processing. |
+| Token size exactly equal to limit. | Process per published boundary rule; test consistently across all tiers. |
+| Token one byte over limit. | Reject before decoding or cryptography. |
+| Protected header exceeds limit. | Reject before cryptographic processing of that layer. |
+| One encoded part exceeds its individual limit. | Reject. |
+| Plaintext after decryption exceeds budget. | Reject; do not pass data to parser/application. |
+| JWT with depth equal to max. | Accept if terminating structure is valid and all checks pass. |
+| JWT with depth max + 1. | Reject before processing the layer beyond the threshold. |
+| Header at max depth has `cty: "JWT"` indicating another layer. | Reject for exceeding depth; do not parse/verify the next layer. |
+| Token has invalid `cty` or structure mismatched with profile. | Reject. |
+| Multiple valid layers, yet total crypto time exceeds deadline. | Stop and reject per timeout policy. |
+| Token triggers repeated key lookups exceeding budget. | Reject or stop per lookup limit. |
+| Compressed JWE produces output exceeding decompression limit. | Reject; do not retain over-budget output. |
+| Token passes through proxy with a smaller limit than the application. | Rejected at ingress; configurations must be aligned. |
+| Many large tokens sent concurrently. | Rate/concurrency limits keep the service within budget. |
 
-### 13.1. Kiểm thử boundary cho depth
+### 13.1. Boundary Testing for Depth
 
-Giả sử `max_jose_layers = 2`:
+Suppose `max_jose_layers = 2`:
 
-| Token | Depth thực tế | Kết quả |
+| Token | Actual Depth | Result |
 |---|---:|---|
-| `JWS(claims)` | 1 | Có thể chấp nhận nếu endpoint cho phép JWS đơn. |
-| `JWE(claims)` | 1 | Có thể chấp nhận nếu endpoint cho phép JWE đơn. |
-| `JWE(JWS(claims))` | 2 | Có thể chấp nhận nếu đúng profile. |
-| `JWS(JWE(claims))` | 2 | Có thể chấp nhận nếu đúng profile. |
-| `JWE(JWS(JWE(claims)))` | 3 | Từ chối. |
+| `JWS(claims)` | 1 | Acceptable if the endpoint permits single JWS. |
+| `JWE(claims)` | 1 | Acceptable if the endpoint permits single JWE. |
+| `JWE(JWS(claims))` | 2 | Acceptable if matching profile. |
+| `JWS(JWE(claims))` | 2 | Acceptable if matching profile. |
+| `JWE(JWS(JWE(claims)))` | 3 | Reject. |
 
-Nếu endpoint chỉ nhận đúng một cấu trúc, các JWT đơn lẻ vẫn bị từ chối dù depth thấp hơn max. **Max depth là giới hạn trên, không phải danh sách các cấu trúc được phép.**
+If the endpoint accepts only one specific structure, single JWTs are still rejected even though their depth is below max. **Max depth is an upper bound, not a list of allowed structures.**
 
-## 14. Checklist thiết kế trước khi đưa vào production
+## 14. Pre-Production Design Checklist
 
-- [ ] Đã định nghĩa cấu trúc JWS/JWE được phép cho từng endpoint.
-- [ ] Đã thống nhất cách đếm depth theo số JOSE layers.
-- [ ] Đã đặt max depth và từ chối lớp vượt ngưỡng.
-- [ ] Đã đặt raw token byte limit trước decode.
-- [ ] Đã đặt giới hạn header, encoded parts, payload/plaintext và Claims Set.
-- [ ] Đã tính overhead Base64url, chữ ký, encrypted key, IV và authentication tag.
-- [ ] Đã kiểm tra giới hạn ở CDN/WAF, proxy, gateway, server, broker và storage.
-- [ ] Đã giới hạn CPU, memory, thời gian, key lookup và concurrency.
-- [ ] Đã từ chối compression nếu không có nhu cầu; nếu có, giới hạn output sau giải nén.
-- [ ] Đã xác minh tất cả thao tác mật mã ở mọi lớp.
-- [ ] Đã có test cho đúng ngưỡng, vượt ngưỡng và max depth + 1.
-- [ ] Đã bảo đảm log không lưu nguyên token hoặc plaintext nhạy cảm.
+- [ ] Defined allowed JWS/JWE structures for each endpoint.
+- [ ] Standardized depth counting by number of JOSE layers.
+- [ ] Set max depth and rejected layers beyond the threshold.
+- [ ] Set raw token byte limit before decoding.
+- [ ] Set limits for headers, encoded parts, payload/plaintext, and Claims Set.
+- [ ] Accounted for Base64url, signature, encrypted key, IV, and authentication tag overhead.
+- [ ] Checked limits across CDN/WAF, proxy, gateway, server, broker, and storage.
+- [ ] Bounded CPU, memory, time, key lookups, and concurrency.
+- [ ] Rejected compression unless needed; if enabled, capped decompressed output.
+- [ ] Verified all cryptographic operations across all layers.
+- [ ] Included tests for at-threshold, over-threshold, and max depth + 1.
+- [ ] Ensured logs do not store raw tokens or sensitive plaintext.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-1. Vì sao không có một con số max nesting depth chung áp dụng cho mọi JWT?
-2. Trong bài này, depth = 1 và depth = 2 được định nghĩa như thế nào?
-3. Vì sao không thể đếm số lớp Nested JWT bằng cách đếm dấu chấm trong chuỗi Compact?
-4. Base64url làm kích thước một phần dữ liệu tăng khoảng bao nhiêu?
-5. Ngoài raw token size, cần giới hạn những dữ liệu nào sau decode hoặc decrypt?
-6. Tại sao cần kiểm tra kích thước trước Base64url decode và parse JSON?
-7. Nếu lớp ở depth tối đa có `cty: "JWT"`, validator phải làm gì?
-8. Vì sao giới hạn ở application phải tương thích với proxy, gateway, cookie và broker?
-9. Nén JWE có thể gây rủi ro nào và vì sao cần giới hạn output sau giải nén?
-10. Vì sao max depth chỉ là giới hạn trên, không thay thế hợp đồng cấu trúc được phép?
+1. Why is there no universal max nesting depth applicable to every JWT?
+2. In this guide, how are `depth = 1` and `depth = 2` defined?
+3. Why can Nested JWT layers not be counted by counting dots in a Compact string?
+4. Roughly how much does Base64url increase the size of a data part?
+5. Besides raw token size, what data must be bounded after decoding or decryption?
+6. Why must size be checked before Base64url decoding and JSON parsing?
+7. If the layer at maximum depth has `cty: "JWT"`, what must the validator do?
+8. Why must application limits be compatible with proxies, gateways, cookies, and brokers?
+9. What risks can JWE compression introduce, and why must decompressed output be limited?
+10. Why is max depth only an upper bound and not a replacement for the allowed-structure contract?
 
-## 16. Tài liệu tham khảo
+## 16. References
 
-- [RFC 7519 – JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519.html): định nghĩa Nested JWT, JWS/JWE Compact Serialization và quy trình tạo/xác minh JWT (§2, §3, §7).
-- [RFC 7515 – JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515.html): cấu trúc Compact Serialization, protected header và payload.
-- [RFC 7516 – JSON Web Encryption (JWE)](https://www.rfc-editor.org/rfc/rfc7516.html): cấu trúc Compact Serialization, ciphertext, IV, encrypted key, authentication tag và tham số nén `zip`.
-- [RFC 7518 – JSON Web Algorithms (JWA)](https://www.rfc-editor.org/rfc/rfc7518.html): thuật toán ký, quản lý khóa và mã hóa nội dung.
-- [RFC 8725 – JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725.html): xác minh mọi thao tác mật mã ở các lớp Nested JWT (§3.3), tránh nén đầu vào trước mã hóa (§3.6), kiểm tra issuer/audience và chống nhầm lẫn loại JWT.
+- [RFC 7519 – JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519.html): defines Nested JWT, JWS/JWE Compact Serialization, and JWT creation/verification workflows (§2, §3, §7).
+- [RFC 7515 – JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515.html): Compact Serialization structure, protected header, and payload.
+- [RFC 7516 – JSON Web Encryption (JWE)](https://www.rfc-editor.org/rfc/rfc7516.html): Compact Serialization structure, ciphertext, IV, encrypted key, authentication tag, and `zip` compression parameter.
+- [RFC 7518 – JSON Web Algorithms (JWA)](https://www.rfc-editor.org/rfc/rfc7518.html): signing, key management, and content encryption algorithms.
+- [RFC 8725 – JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725.html): verifying all cryptographic operations across Nested JWT layers (§3.3), avoiding input compression before encryption (§3.6), issuer/audience checks, and preventing JWT type confusion.

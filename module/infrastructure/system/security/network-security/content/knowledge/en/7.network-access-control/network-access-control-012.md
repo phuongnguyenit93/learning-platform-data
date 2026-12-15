@@ -1,147 +1,147 @@
-# Rule review và expiration trong Network Access Control
+# Rule Review and Expiration in Network Access Control
 
-## 1. Vì sao phải rà soát và đặt thời hạn cho quy tắc truy cập mạng?
+## 1. Why Must Network Access Rules Be Reviewed and Expired?
 
-**Network Access Control (NAC)** trả lời câu hỏi: **ai hoặc thiết bị/dịch vụ nào được kết nối đến tài nguyên nào, theo giao thức và điều kiện nào?** Cơ chế thực thi có thể nằm tại switch, hệ thống 802.1X/RADIUS, firewall, router ACL, VPN gateway, cloud security group, network security group, Kubernetes NetworkPolicy hoặc các điểm kiểm soát truy cập giữa những phân đoạn mạng.
+**Network Access Control (NAC)** answers: **which user, device, or service may connect to which resource, over which protocol, and under what conditions?** Enforcement mechanisms may live on switches, 802.1X/RADIUS systems, firewalls, router ACLs, VPN gateways, cloud security groups, network security groups, Kubernetes NetworkPolicy, or access controls between network segments.
 
-Mỗi quy tắc cho phép (*allow rule*) tạo ra một **đường kết nối được chấp thuận**; mỗi quy tắc chặn (*deny rule*) áp dụng một giới hạn. Một quy tắc đúng ở thời điểm triển khai có thể trở thành rủi ro khi ứng dụng đổi chủ, máy chủ được thay thế, địa chỉ IP được cấp lại, đối tác kết thúc hợp đồng hoặc nhu cầu hỗ trợ khẩn cấp đã qua.
+Every permit rule (*allow rule*) opens an **approved connection path**; every block rule (*deny rule*) applies a constraint. A rule accurate at deployment time can turn into risk when an application changes owners, servers are replaced, IP addresses are reassigned, a vendor contract ends, or an emergency support window passes.
 
-Vì vậy, hai hoạt động cần vận hành cùng nhau:
+Therefore, two practices must operate together:
 
-- **Rule review — rà soát quy tắc:** đánh giá định kỳ và theo sự kiện xem một quy tắc còn phục vụ mục đích kinh doanh hợp lệ, đúng phạm vi, đúng chủ sở hữu, đúng điều kiện bảo vệ và có bằng chứng phê duyệt hay không.
-- **Rule expiration — hết hạn quy tắc:** định nghĩa mốc kết thúc hiệu lực cho quyền truy cập có thời hạn, sau đó kích hoạt quy trình vô hiệu hóa/thu hồi có kiểm soát; gia hạn phải được đánh giá lại và ghi nhận rõ.
+- **Rule review:** periodic and event-driven evaluation of whether a rule still serves a valid business purpose, maintains tight scope, has an accountable owner, retains security safeguards, and has approval evidence.
+- **Rule expiration:** defining an end-of-validity timestamp for time-bounded access, then triggering a controlled deactivation/revocation workflow; renewals must be re-evaluated and explicitly logged.
 
-**Ví dụ:** nhóm triển khai cần cho phép máy chủ hỗ trợ của một nhà cung cấp truy cập cổng quản trị vào môi trường thử nghiệm trong 48 giờ. Nếu quy tắc được để vô thời hạn, sáu tháng sau nhà cung cấp không còn hợp đồng vẫn có thể có đường truy cập. Hệ thống nên ghi rõ mục đích, nguồn truy cập, đích, thời gian hết hạn, người chịu trách nhiệm và cách thu hồi.
+**Example:** a deployment team needs a vendor's support server to access an admin port in staging for 48 hours. If the rule has no expiration, six months later the vendor—no longer under contract—may still have an open path. The system should record purpose, source, destination, expiration, owner, and revocation mechanism.
 
-Trong quản trị bảo mật mạng, đây là phần duy trì **least privilege** (quyền tối thiểu) và **Zero Trust** (không tự tin cậy chỉ vì một kết nối nằm trong mạng nội bộ). Mục tiêu không phải giảm số lượng quy tắc bằng mọi giá, mà là **giảm những đường truy cập không còn cần thiết, quá rộng hoặc không kiểm soát được** trong khi vẫn giữ dịch vụ hợp lệ hoạt động.
+In network security governance, this sustains **least privilege** and **Zero Trust** (never trusting a connection merely because it is inside an internal network). The goal is not shrinking rule counts at any cost, but **eliminating unneeded, overly broad, or ungoverned access paths** while keeping legitimate services running.
 
-## 2. Những lớp và đối tượng nào cần đưa vào review?
+## 2. Which Layers and Objects Belong in a Review?
 
-Một danh sách “firewall rules” có thể chỉ là một phần rất nhỏ trong những chính sách đang tạo ra đường kết nối giữa các vùng mạng.
+A list of “firewall rules” may represent only a fraction of the policies creating paths between network zones.
 
-| Cơ chế | Đối tượng kiểm soát điển hình | Cần chú ý khi review |
+| Mechanism | Typical Controlled Objects | What to Watch During Review |
 |---|---|---|
-| Firewall truyền thống/NGFW | IP/CIDR, zone, port, protocol, application/user identity tùy thiết bị | thứ tự quy tắc, NAT, kết nối VPN, địa chỉ động, logging, policy shadowing |
-| Router/switch ACL | gói tin theo nguồn, đích, giao thức và chiều | vị trí áp dụng, hướng inbound/outbound, thứ tự match, implicit deny tùy nền tảng |
-| Cloud security group / NSG | kết nối đến VM, NIC, subnet hoặc workload | quyền hiệu lực từ nhiều nhóm/chính sách, stateful behavior, account/project/region |
-| Cloud network ACL và firewall policy | lưu lượng theo subnet/VPC và phân đoạn | ưu tiên/thứ tự, stateful hay stateless, allow/deny, phạm vi áp dụng |
-| VPN / ZTNA | người dùng hoặc nhóm truy cập ứng dụng/mạng qua gateway | danh tính, tư thế thiết bị, thời hạn hợp đồng, quyền đến subnet/dịch vụ |
-| 802.1X / NAC tại cổng mạng/Wi-Fi | cấp quyền cho người dùng hoặc thiết bị đã xác thực | VLAN/role được gán, nhóm thiết bị, ngoại lệ cho thiết bị không hỗ trợ 802.1X |
-| Kubernetes NetworkPolicy | ingress/egress giữa pod/namespace/IP block | policy chọn pod nào, allow kết hợp, plugin mạng có thực thi không, DNS egress |
-| Service mesh/microsegmentation | dịch vụ, workload identity, nhãn và luồng east–west | quy tắc động theo nhãn, danh tính máy, mTLS, khả năng theo dõi luồng |
+| Traditional firewall / NGFW | IP/CIDR, zone, port, protocol, app/user identity per device | Rule order, NAT, VPN links, dynamic IPs, logging, policy shadowing |
+| Router / switch ACL | Packets by source, destination, protocol, direction | Placement, inbound/outbound direction, match order, platform implicit deny |
+| Cloud security group / NSG | Connections to VM, NIC, subnet, or workload | Effective access across multiple groups/policies, stateful behavior, account/project/region |
+| Cloud network ACL & firewall policy | Subnet/VPC and segmentation traffic | Priority/order, stateful vs. stateless, allow/deny, attachment scope |
+| VPN / ZTNA | Users or groups reaching apps/networks via gateway | Identity, device posture, contract end dates, subnet/service access |
+| 802.1X / port/Wi-Fi NAC | Access for authenticated users or devices | Assigned VLAN/role, device groups, exceptions for non-802.1X devices |
+| Kubernetes NetworkPolicy | Ingress/egress across pods/namespaces/IP blocks | Which pods are selected, additive allows, CNI enforcement, DNS egress |
+| Service mesh / microsegmentation | Services, workload identities, labels, east–west flows | Dynamic label rules, machine identity, mTLS, flow visibility |
 
-**Một chính sách ở tầng mạng không thay thế xác thực ứng dụng và IAM.** Cho phép nguồn IP kết nối tới máy chủ DB chỉ giải quyết khả năng đến được cổng mạng; tài khoản DB, chứng chỉ TLS, quyền truy vấn và quản lý bí mật vẫn phải được kiểm soát riêng. Ngược lại, IAM mạnh không có nghĩa cổng quản trị nên mở cho toàn Internet.
+**A network-layer policy never replaces application authentication and IAM.** Letting a source IP reach a DB server only solves transport reachability to the port; DB accounts, TLS certificates, query rights, and secret management must still be governed independently. Conversely, strong IAM does not mean administrative ports should be exposed to the entire Internet.
 
-### 2.1. Không áp dụng cùng ngữ nghĩa cho mọi loại quy tắc
+### 2.1. Do Not Apply Identical Semantics to Every Rule Type
 
-Để đánh giá hiệu lực, trước tiên phải hiểu cơ chế của đúng nền tảng:
+To judge effective access, first understand your exact platform's mechanics:
 
-- **Firewall/ACL kiểu first-match:** quy tắc được xét theo thứ tự/ưu tiên; một quy tắc ở trên có thể làm quy tắc bên dưới không bao giờ được dùng (*shadowed rule*). Không thể đánh giá từng dòng độc lập khỏi thứ tự thực thi.
-- **AWS Security Group:** chủ yếu là các quy tắc **allow**, có trạng thái (*stateful*) và quyền được hợp nhất từ các security group gắn vào tài nguyên. Không có logic “deny ưu tiên trên” hay thứ tự đánh giá rule như firewall truyền thống.
-- **AWS Network ACL:** cho phép **allow và deny**, xử lý theo số thứ tự quy tắc; là cơ chế **stateless**, nên cần xét cả chiều đi và chiều về.
-- **Azure Network Security Group:** có quy tắc allow/deny, độ ưu tiên và trạng thái kết nối; phải xét kết hợp NSG ở subnet/NIC, các quy tắc mặc định và hành vi của traffic flow hiện có.
-- **Kubernetes NetworkPolicy tiêu chuẩn:** policy có tính **cộng gộp cho phép** đối với pod được chọn; thường không có quy tắc deny có ưu tiên như firewall truyền thống. Phải xét cả ingress và egress cùng khả năng thực thi của CNI.
-- **NAC 802.1X:** phạm vi truy cập có thể xuất phát từ quyết định xác thực qua RADIUS và role/VLAN được gán; việc hết hạn tài khoản hay ngoại lệ thiết bị có thể làm thay đổi quyền mạng mà không sửa một ACL IP nào.
+- **First-match firewalls/ACLs:** rules evaluate by order/priority; an upper rule can prevent a lower rule from ever firing (*shadowed rule*). Lines cannot be evaluated in isolation from execution order.
+- **AWS Security Groups:** primarily **allow** rules, **stateful**, with permissions unioned across all SGs attached to a resource. There is no “higher-priority deny” or sequential evaluation like traditional firewalls.
+- **AWS Network ACLs:** support **allow and deny**, processed by rule number, and are **stateless**, requiring inspection of both forward and return paths.
+- **Azure Network Security Groups:** have allow/deny rules, numeric priority, and connection state; evaluate combined subnet/NIC NSGs, default rules, and live flow behavior.
+- **Standard Kubernetes NetworkPolicy:** policies are **additive allows** for selected pods; there are generally no prioritized deny rules like traditional firewalls. Inspect both ingress and egress plus CNI enforcement.
+- **NAC 802.1X:** network access may derive from RADIUS auth decisions and assigned roles/VLANs; account expiry or device exceptions can alter network reachability without touching any IP ACL.
 
-Với sản phẩm có phiên bản, chính sách kế thừa hoặc extension riêng, nên xác minh hành vi theo tài liệu chính thức của nền tảng trước khi kết luận một rule vô hiệu, thừa hoặc sẽ bị chặn sau khi xóa.
+For versioned products, inherited policies, or vendor extensions, verify behavior against official platform docs before concluding a rule is dead, redundant, or safe to delete.
 
-## 3. Biểu diễn một quy tắc để có thể quản lý vòng đời
+## 3. Representing a Rule for Lifecycle Management
 
-Quy tắc mạng không nên chỉ tồn tại dưới dạng “allow 10.1.0.0/16 → 10.2.0.5:5432”. Để review và expiration có ý nghĩa, cần giữ **thông tin kỹ thuật lẫn ngữ cảnh nghiệp vụ**.
+A network rule should never exist solely as `allow 10.1.0.0/16 → 10.2.0.5:5432`. Meaningful review and expiration require storing **both technical fields and business context**.
 
-| Trường | Nội dung tối thiểu | Mục đích |
+| Field | Minimum Content | Purpose |
 |---|---|---|
-| `rule_id` / `policy_id` | ID duy nhất trên thiết bị/nền tảng; scope account/region/device | truy vết chính xác quy tắc cần xem xét |
-| `enforcement_point` | firewall, security group, router ACL, VPN policy, NAC role... | xác định nơi quy tắc có hiệu lực |
-| `source` và `destination` | IP/CIDR, zone, subnet, service identity hoặc nhóm động | biết ai được phép đi tới đâu |
-| `protocol_ports` | TCP/UDP/ICMP, port hoặc ứng dụng ở mức policy | nhận diện bề mặt truy cập |
-| `direction` / `action` / `priority` | ingress/egress, allow/deny, thứ tự nếu có | diễn giải rule đúng ngữ nghĩa |
-| `business_purpose` | dịch vụ nghiệp vụ và nhu cầu cụ thể | biết vì sao cần giữ |
-| `owner` và `approver` | người/nhóm vận hành, người chấp thuận | có nơi xác nhận và xử lý |
-| `ticket_reference` | change request hoặc hồ sơ ngoại lệ | truy lại căn cứ phê duyệt |
-| `created_at` / `expires_at` | thời điểm hiệu lực, mốc hết hạn UTC | quản lý tuổi thọ |
-| `last_reviewed_at` / `next_review_at` | lịch sử đánh giá và kỳ review tiếp | phát hiện thiếu review |
-| `evidence` | log, flow, trace, dependency map, chứng cứ nghiệp vụ | giải thích quyết định |
-| `state` | active, pending-review, scheduled-expiry, disabled, retired | vận hành vòng đời có kiểm soát |
+| `rule_id` / `policy_id` | Unique ID on device/platform; account/region/device scope | Trace the exact rule under review |
+| `enforcement_point` | Firewall, security group, router ACL, VPN policy, NAC role... | Identify where the rule takes effect |
+| `source` and `destination` | IP/CIDR, zone, subnet, service identity, or dynamic group | Know who can reach what |
+| `protocol_ports` | TCP/UDP/ICMP, ports, or policy-level apps | Identify access surface |
+| `direction` / `action` / `priority` | Ingress/egress, allow/deny, order if applicable | Interpret rule accurately |
+| `business_purpose` | Business service and concrete need | Know why it should remain |
+| `owner` and `approver` | Accountable person/team and approver | Know who confirms and acts |
+| `ticket_reference` | Change request or exception record | Trace approval basis |
+| `created_at` / `expires_at` | Effective start and UTC expiration timestamp | Govern lifetime |
+| `last_reviewed_at` / `next_review_at` | Review history and next review due date | Catch overdue reviews |
+| `evidence` | Logs, flows, traces, dependency maps, business proof | Justify decisions |
+| `state` | `active`, `pending-review`, `scheduled-expiry`, `disabled`, `retired` | Run a controlled lifecycle |
 
-Một số nền tảng không cho lưu đủ các trường trên trực tiếp trong đối tượng firewall. Khi đó có thể liên kết **ID quy tắc ↔ bản ghi trong CMDB/IaC/change-management**. Không dùng description tự do làm nguồn sự thật duy nhất về quyền sở hữu và thời hạn nếu trường đó dễ bị ghi đè hoặc không được kiểm soát.
+Some platforms cannot store all these fields directly on firewall objects. Link **rule ID ↔ CMDB/IaC/change-management records** in those cases. Never rely on free-text description fields as the sole source of truth for ownership and expiry if they are easily overwritten or unvalidated.
 
-**Nguyên tắc:** mỗi đường cho phép cần có **owner và lý do sử dụng**. Ngoại lệ thiếu owner hoặc không tìm được bằng chứng phê duyệt phải được đánh dấu kiểm tra, chứ không tự suy đoán rằng nó còn hợp lệ vì đang có lưu lượng.
+**Principle:** every permit path needs an **owner and business justification**. Exceptions missing owners or approval evidence must be flagged for investigation—never assumed valid merely because traffic flows through them.
 
-## 4. Phân loại quy tắc và chu kỳ review
+## 4. Rule Classification and Review Cadence
 
-Chu kỳ nên dựa trên **rủi ro, độ nhạy của đích, mức phơi lộ và tính tạm thời**. Không có một giá trị 30 hay 90 ngày phù hợp cho mọi tổ chức.
+Review cadence should match **risk, target sensitivity, exposure, and temporariness**. No single 30- or 90-day interval fits every organization.
 
-| Loại quy tắc | Ví dụ | Chính sách vòng đời minh họa |
+| Rule Category | Example | Illustrative Lifecycle Policy |
 |---|---|---|
-| Cấu hình nền có chủ đích | luồng giữa các dịch vụ production đã được thiết kế | không nhất thiết có ngày xóa; **bắt buộc review định kỳ và khi có thay đổi** |
-| Truy cập vận hành định kỳ | mạng quản trị → host management qua bastion/VPN | review theo quyền và owner, điều chỉnh khi nhân sự/thiết bị thay đổi |
-| Ngoại lệ triển khai ngắn hạn | IP đội dự án → endpoint staging trong 7 ngày | có `expires_at`, tự phát cảnh báo, hết hạn theo chính sách đã duyệt |
-| Quyền vendor/đối tác | VPN partner → API nội bộ tới hết hợp đồng | kiểm tra giới hạn hợp đồng, owner và kết thúc truy cập đúng hạn |
-| Quyền xử lý sự cố | hỗ trợ khẩn cấp vào cổng quản trị trong vài giờ | có TTL ngắn, phê duyệt khẩn cấp, hậu kiểm và thu hồi |
-| Quy tắc không rõ mục đích | allow rộng, không có owner/ticket | ưu tiên điều tra; giới hạn/thu hồi sau khi đánh giá tác động |
-| Quy tắc chặn bảo vệ | deny egress tới mạng độc hại hoặc vùng không được phép | review độ chính xác và phụ thuộc, **không tự xóa chỉ vì không có hit** |
+| Intentional baseline config | Designed production service-to-service flows | Need not carry a deletion date; **mandatory periodic and change-triggered review** |
+| Routine operational access | Management network → management hosts via bastion/VPN | Review by role and owner; adjust on staff/device changes |
+| Short-term deployment exception | Project team IP → staging endpoint for 7 days | Carries `expires_at`, auto-alerts, expires per approved policy |
+| Vendor / partner access | Partner VPN → internal API until contract end | Check contract bounds, owner, and timely termination |
+| Incident-response access | Emergency support to admin port for a few hours | Short TTL, emergency approval, post-event review, and revocation |
+| Unknown-purpose rule | Broad allow lacking owner/ticket | Prioritize investigation; narrow/revoke after impact check |
+| Protective block rule | Deny egress to malicious nets or forbidden zones | Review accuracy and dependencies; **never auto-delete just for zero hits** |
 
-**Ví dụ chính sách nội bộ, không phải thời hạn bắt buộc theo tiêu chuẩn:** quyền khẩn cấp có thể kết thúc sau 4 giờ; ngoại lệ dự án sau 7–30 ngày; các quy tắc production quan trọng review theo quý hoặc nửa năm. Tổ chức cần định nghĩa cụ thể mức rủi ro, vai trò phê duyệt và phương án khi owner không phản hồi.
+**Internal policy example, not a mandatory standard timeline:** emergency grants may expire in 4 hours; project exceptions in 7–30 days; critical production rules reviewed quarterly or semi-annually. Organizations must specify risk tiers, approver roles, and escalation when owners fail to respond.
 
-Sự kiện có thể buộc review sớm hơn lịch: thay đổi ứng dụng, dịch chuyển workload, đổi CIDR, kết thúc hợp đồng, sự cố bảo mật, nâng cấp firewall, thay đổi route/VPN, tạo VPC peering, phát hiện public endpoint mới hoặc thay đổi chính sách Zero Trust.
+Events that should trigger early review: application changes, workload migrations, CIDR renumbering, contract termination, security incidents, firewall upgrades, route/VPN changes, new VPC peering, newly exposed public endpoints, or Zero Trust policy shifts.
 
-## 5. Sơ đồ vòng đời của quy tắc truy cập
+## 5. Access Rule Lifecycle Diagram
 
-Một quy trình chuẩn nên bắt đầu ngay **khi đề xuất quyền**, không chờ đến kỳ kiểm kê đầu tiên mới tìm owner và lý do sử dụng.
+A sound workflow starts **at access proposal time**, not during the first audit hunting for an owner and reason.
 
 ```mermaid
 flowchart TD
-    A[Đề xuất yêu cầu truy cập] --> B[Đánh giá phạm vi và rủi ro]
-    B --> C{Được phê duyệt?}
-    C -->|Không| X[Đóng yêu cầu]
-    C -->|Có| D[Triển khai có ID, owner, ticket, lịch review / TTL]
-    D --> E[Đối chiếu cấu hình thực tế và giám sát]
-    E --> F{Đến kỳ review hoặc phát sinh thay đổi?}
-    F -->|Chưa| E
-    F -->|Có| G[Thu thập bằng chứng, hỏi owner và đánh giá lưu lượng]
-    G --> H{Quyền vẫn cần thiết và đủ hẹp?}
-    H -->|Có| I[Giữ / thu hẹp / đặt kỳ review tiếp]
-    H -->|Cần ngoại lệ thêm hạn| J[Đánh giá và phê duyệt gia hạn mới]
+    A[Propose access request] --> B[Assess scope and risk]
+    B --> C{Approved?}
+    C -->|No| X[Close request]
+    C -->|Yes| D[Deploy with ID, owner, ticket, review schedule / TTL]
+    D --> E[Reconcile live config and monitor]
+    E --> F{Review due or change event?}
+    F -->|Not yet| E
+    F -->|Yes| G[Collect evidence, ask owner, evaluate traffic]
+    G --> H{Still needed and tightly scoped?}
+    H -->|Yes| I[Retain / narrow / set next review]
+    H -->|Needs temporary extension| J[Review and approve new renewal]
     I --> E
     J --> D
-    H -->|Không hoặc đã hết hạn| K[Đánh giá tác động, change plan]
-    K --> L[Vô hiệu hóa hoặc thu hồi được kiểm soát]
-    L --> M[Xác minh luồng hợp lệ và ghi bằng chứng]
-    M --> N[Lưu lịch sử, đóng ticket]
+    H -->|No or expired| K[Impact assessment, change plan]
+    K --> L[Controlled disable or revocation]
+    L --> M[Verify valid flows and record evidence]
+    M --> N[Archive history, close ticket]
 ```
 
-Phải phân biệt các mốc:
+Distinguish these timestamps:
 
-- **`next_review_at`:** hạn **đánh giá lại**; đến hạn không tự có nghĩa kết nối phải bị cắt.
-- **`expires_at`:** hạn **của quyền được cấp có thời hạn**; hết hạn kích hoạt thực thi chính sách thu hồi hoặc quy trình ngoại lệ đã định.
-- **`last_hit_at`:** lần gần nhất hệ thống ghi nhận rule khớp với lưu lượng, nếu nền tảng có dữ liệu đủ tin cậy; không đồng nghĩa lần dùng hợp lệ cuối cùng.
-- **`disabled_at` và `removed_at`:** thời điểm tắt rule và thời điểm xóa hẳn; giữ tách biệt để đánh giá ảnh hưởng và phục hồi.
+- **`next_review_at`:** **re-evaluation** due date; passing it does not automatically sever traffic.
+- **`expires_at`:** **end date of time-bounded access**; passing it triggers policy revocation or defined exception handling.
+- **`last_hit_at`:** last time the system saw the rule match traffic, if reliable telemetry exists; not equal to the last *legitimate* use.
+- **`disabled_at` and `removed_at`:** when the rule was disabled vs. permanently deleted; keep separate for blast-radius checks and rollback.
 
-Trong trường hợp có nhu cầu nghiêm ngặt “quyền tạm thời hết hạn phải tự dừng”, cơ chế enforcement nên được thiết kế trước để **thực thi TTL tại nơi kiểm soát** hoặc qua automation đã phê duyệt, đồng thời có quy trình xử lý thất bại. Chỉ gửi email nhắc mà không thay đổi quyền sẽ không đạt mục tiêu tự thu hồi.
+Where strict “expired temporary access must automatically stop” rules apply, design enforcement up front to **enforce TTLs at the control point** or via approved automation, paired with failure-handling procedures. Sending reminder emails without changing permissions will not achieve automatic revocation.
 
-## 6. Thu thập danh mục và xác định phạm vi hiệu lực của rule
+## 6. Inventorying Rules and Determining Effective Scope
 
-Trước khi đánh giá, cần biết **policy nào đang được áp dụng thực sự**, không chỉ một bản export do nhóm vận hành lưu từ trước.
+Before reviewing, determine **which policies are actually enforced**, not merely an old snapshot exported by operations.
 
-### 6.1. Nguồn dữ liệu cần liên kết
+### 6.1. Data Sources to Correlate
 
-| Nguồn | Dữ liệu nhận được | Điều cần kiểm tra |
+| Source | Data Provided | What to Verify |
 |---|---|---|
-| Running config / cloud control-plane API | rule ID, action, source/destination, scope, status | quyền đọc, region/account, revision và phạm vi thật |
-| IaC / Git / policy-as-code | cấu hình mong muốn, lịch sử PR, người duyệt | có drift với cấu hình hiện hành không |
-| CMDB / service catalog | owner, môi trường, mức quan trọng, phụ thuộc | owner/tài sản có còn tồn tại không |
-| Change/ticketing | lý do cấp quyền, phê duyệt, TTL, lịch sử ngoại lệ | có đúng scope và thời hạn không |
-| Traffic/flow logs | metadata luồng đi qua các điểm kiểm soát | log có đầy đủ, sampling, NAT/aggregation thế nào |
-| Firewall rule counters | lần trùng khớp/byte cho rule, nếu hỗ trợ | counter có bị reset, đứng sau quy tắc khác, có log mọi hướng không |
-| DNS, discovery, asset inventory | tên dịch vụ, public/private endpoint, thay đổi IP | dữ liệu còn mới và mối liên kết có đúng không |
-| Identity & endpoint management | nhóm người dùng, tư thế thiết bị, vendor lifecycle | đối tượng có còn quyền hợp lệ không |
+| Running config / cloud control-plane API | Rule ID, action, source/destination, scope, status | Read permissions, region/account, revision, true scope |
+| IaC / Git / policy-as-code | Intended config, PR history, approvers | Drift against running configuration |
+| CMDB / service catalog | Owner, environment, criticality, dependencies | Whether owner/asset still exists |
+| Change / ticketing | Access justification, approvals, TTL, exception history | Whether scope and duration match |
+| Traffic / flow logs | Metadata on flows crossing checkpoints | Completeness, sampling, NAT/aggregation behavior |
+| Firewall rule counters | Match/byte counts per rule, if supported | Counter resets, shadowed rules, asymmetric coverage |
+| DNS, discovery, asset inventory | Service names, public/private endpoints, IP shifts | Freshness and mapping accuracy |
+| Identity & endpoint management | User groups, device posture, vendor lifecycle | Whether principals remain valid |
 
-**Quy tắc “không có hit trong 90 ngày” không tự chứng minh là không dùng.** Có thể đó là đường truyền dự phòng cho disaster recovery, endpoint chỉ hoạt động cuối quý, gói tin không đi qua điểm đo, log không bật hoặc counter vừa bị reset. Ngược lại, rule có nhiều hit cũng không tự chứng minh là **cần thiết**; lưu lượng có thể đến từ ứng dụng cũ, bot hoặc kết nối không được phê duyệt.
+**“Zero hits in 90 days” does not prove a rule is unused.** It might serve quarterly disaster recovery failover, end-of-quarter batch jobs, paths bypassing that sensor, disabled logging, or recently reset counters. Conversely, high hit counts do not prove a rule is **needed**; traffic could come from legacy apps, bots, or unapproved connections.
 
-### 6.2. Mô hình hóa đường đi thực tế
+### 6.2. Modeling the Actual Path
 
-Xét luồng truy cập của người dùng đến cơ sở dữ liệu:
+Consider user traffic reaching a database:
 
 ```text
 Internet client
@@ -157,71 +157,71 @@ Private database subnet
 Database authentication & authorization
 ```
 
-Xóa `rule A` có thể chặn toàn bộ ứng dụng, còn `rule B` hoặc `rule C` ảnh hưởng kết nối API→DB. Để kết luận rule “thừa”, phải xem cả **routing, NAT, nhiều firewall liên tiếp, policy khác, stateful connection, DNS và cơ chế xác thực**.
+Deleting `rule A` breaks the entire app, while `rule B` or `rule C` affects API→DB connectivity. Before calling a rule “redundant,” inspect **routing, NAT, sequential firewalls, overlapping policies, stateful connections, DNS, and authentication**.
 
-Với hạ tầng cloud, cần tính cả đường tới tài nguyên qua VPN, peering, transit gateway, private endpoint, IPv6 và kết nối liên vùng/liên account. Một security group không có `0.0.0.0/0` vẫn có thể nhận lưu lượng từ Internet qua load balancer công khai ở phía trước; ngược lại một rule allow rộng có thể không được Internet tới trực tiếp nếu không có đường route phù hợp.
+In cloud infrastructure, include paths via VPN, peering, transit gateways, private endpoints, IPv6, and cross-region/cross-account links. A security group without `0.0.0.0/0` can still receive Internet traffic via an upstream public load balancer; conversely, a broad allow rule may not be directly Internet-reachable if no route leads there.
 
-## 7. Checklist review từng rule
+## 7. Per-Rule Review Checklist
 
-Đánh giá một quy tắc theo **nhu cầu truy cập, đường đi, ngữ nghĩa thực thi, tài sản đích, phạm vi quyền và bằng chứng**.
+Evaluate each rule on **access need, network path, enforcement semantics, target asset, privilege scope, and evidence**.
 
-### 7.1. Mục đích và tính hợp lệ
+### 7.1. Purpose and Validity
 
-1. **Owner rõ ràng?** Người hoặc nhóm phụ trách có còn hoạt động, còn nhận trách nhiệm không?
-2. **Lý do hợp lệ?** Ticket còn mô tả hệ thống, dữ liệu, giao thức và nhu cầu thực tế không?
-3. **Ứng dụng còn tồn tại?** Đích hoặc nguồn đã chuyển cloud/account, xóa VM, đổi domain, kết thúc hợp đồng hay chưa?
-4. **Được phê duyệt đúng cấp?** Truy cập production, DB nhạy cảm hoặc mạng quản trị có quyền phê duyệt thích hợp không?
-5. **Có giới hạn thời gian?** Quy tắc tạm thời đã hết hạn, có được gia hạn theo quy trình hay bị giữ vô thời hạn?
+1. **Clear owner?** Is the accountable person or team still active and accepting ownership?
+2. **Valid justification?** Does the ticket describe the system, data, protocol, and real business need?
+3. **Application still live?** Has the target or source moved clouds/accounts, been decommissioned, changed domains, or ended contract?
+4. **Approved at the right level?** Does access to production, sensitive DBs, or management networks carry appropriate approval?
+5. **Time-bounded?** Have temporary rules expired, followed formal renewal, or lingered indefinitely?
 
-### 7.2. Tính tối thiểu của quyền truy cập
+### 7.2. Least Privilege
 
-Kiểm tra source, destination, protocol, port, action và identity:
+Inspect source, destination, protocol, port, action, and identity:
 
-- Có thể thu hẹp `0.0.0.0/0` hoặc `::/0` thành nhóm nguồn cụ thể hoặc đưa qua ZTNA/VPN/bastion có xác thực không?
-- Có cho phép cả `0–65535` port khi thực tế chỉ cần một hoặc hai cổng không?
-- Có mở **egress ra Internet** quá rộng trong khi ứng dụng chỉ cần đi đến các dịch vụ đã biết không?
-- CIDR quá rộng có bao trùm cả subnet không thuộc ứng dụng hoặc tenant khác không?
-- Có thể sử dụng service group, prefix list, nhãn workload, security group reference hoặc identity-based policy thay IP tĩnh khi nền tảng hỗ trợ không?
-- Có phân tách mạng quản trị, môi trường dev/staging/prod, vùng dữ liệu và mạng đối tác không?
+- Can `0.0.0.0/0` or `::/0` be narrowed to specific source groups or moved behind authenticated ZTNA/VPN/bastion?
+- Are all `0–65535` ports open when only one or two ports are actually required?
+- Is **Internet egress** wide open when the app only calls known services?
+- Does an overly wide CIDR cover unrelated subnets or other tenants?
+- Can service groups, prefix lists, workload labels, security group references, or identity-based policies replace static IPs where supported?
+- Are management networks, dev/staging/prod, data zones, and partner networks isolated?
 
-**Chú ý:** một số hệ thống cần egress cho DNS, đồng bộ thời gian, cập nhật hệ thống, điều khiển cloud hoặc dịch vụ nền tảng. Đừng thu hẹp theo suy đoán nếu chưa biết luồng phụ thuộc và cách truy cập qua private endpoint/proxy.
+**Note:** systems often need egress for DNS, time sync, OS updates, cloud control planes, or platform services. Do not tighten based on guesswork without checking dependency flows and private endpoints/proxies.
 
-### 7.3. Tính chính xác của hiệu lực và thay đổi
+### 7.3. Accuracy of Effective Behavior and Changes
 
-Tùy loại firewall và cách kết hợp policy, cần phát hiện:
+Depending on firewall type and policy composition, look for:
 
-| Vấn đề | Ví dụ khái quát | Cách review |
+| Issue | General Example | How to Review |
 |---|---|---|
-| **Overly permissive** | mọi nguồn đến cổng quản trị | thu hẹp nguồn/đích và thêm xác thực theo nhu cầu |
-| **Redundant** | hai rule cùng cấp một đường allow tương đương | xem ngữ nghĩa hợp nhất, route và owner trước khi gộp/xóa |
-| **Shadowed** | rule cụ thể sau rule bao phủ phía trên ở firewall first-match | kiểm tra thứ tự và action, không áp dụng máy móc cho AWS SG |
-| **Conflict** | rule allow và deny có phạm vi chồng lấn | xác định thứ tự, mức policy và hành vi thực tế |
-| **Orphan** | rule có owner/tài sản đã ngừng hoạt động | đối soát discovery, ticket và log trước khi thu hồi |
-| **Stale** | rule không còn đúng theo thiết kế hoặc quá hạn review | hỏi chủ dịch vụ, theo dõi bằng chứng và lập phương án xử lý |
-| **Expired exception** | quyền vendor/khẩn cấp vượt TTL | thực thi kế hoạch thu hồi hoặc phê duyệt mới trước hạn |
-| **Unlogged critical access** | luồng vào hệ thống nhạy cảm không có log phù hợp | bật telemetry hợp lý và đánh giá giới hạn quyền riêng tư |
+| **Overly permissive** | Any source to management port | Narrow source/dest and add authentication as needed |
+| **Redundant** | Two rules granting an identical allow path | Check union semantics, routes, and owners before merging/deleting |
+| **Shadowed** | Specific rule below a covering rule on first-match firewall | Check order and actions; do not apply blindly to AWS SGs |
+| **Conflict** | Allow and deny rules with overlapping scope | Identify priority, policy tier, and live behavior |
+| **Orphan** | Rule whose owner or asset was retired | Cross-check discovery, tickets, and logs before revoking |
+| **Stale** | Rule out of sync with design or overdue for review | Ask service owner, gather evidence, plan remediation |
+| **Expired exception** | Vendor/emergency access past TTL | Run revocation plan or secure fresh pre-expiry approval |
+| **Unlogged critical access** | Flows into sensitive systems lacking adequate logs | Enable appropriate telemetry and weigh privacy constraints |
 
-**“Không có deny rule” không luôn có nghĩa tài nguyên mở.** Nhiều hệ thống dùng implicit deny hoặc chỉ cho phép những luồng được rule cho qua. Phải hiểu default behavior và thứ tự áp dụng để tránh kết luận sai.
+**“No deny rule” does not mean a resource is open.** Many systems use implicit deny or allow-only models. Always understand default behavior and evaluation order to avoid wrong conclusions.
 
-## 8. Xây dựng quyết định giữ, sửa, gia hạn hoặc thu hồi
+## 8. Making Retain, Modify, Renew, or Revoke Decisions
 
-Kết quả review nên có quyết định dễ kiểm chứng:
+Review outcomes should yield auditable decisions:
 
-| Kết quả | Khi nào dùng | Đầu ra cần lưu |
+| Outcome | When to Use | Required Output |
 |---|---|---|
-| **Retain** — giữ | rule cần thiết, phạm vi hợp lệ, owner xác nhận | bằng chứng, lần review, hạn review tiếp |
-| **Narrow** — thu hẹp | nghiệp vụ vẫn cần nhưng nguồn, port, destination hoặc thời gian quá rộng | thiết kế scope mới, kế hoạch thay đổi và test |
-| **Replace** — thay thế | cần đổi IP-based allow sang identity/SG reference, VPN/ZTNA hoặc kiến trúc mới | rule mới, kiểm chứng đường đi, kế hoạch bỏ rule cũ |
-| **Renew** — gia hạn | quyền tạm thời vẫn cần và đã được phê duyệt lại | lý do, người duyệt, `expires_at` mới và điều kiện bù trừ |
-| **Disable** — vô hiệu hóa | không còn nhu cầu nhưng cần quan sát tác động trước khi xóa | change ID, giám sát, thời điểm hết thử nghiệm |
-| **Remove** — xóa | đã xác nhận không cần hoặc đã thay thế, hết giai đoạn quan sát | bằng chứng xóa, kết quả test, lịch sử cấu hình |
-| **Investigate** — điều tra | thiếu owner, thiếu log hoặc đường đi chưa rõ | người được giao, hạn trả lời, kiểm soát tạm thời |
+| **Retain** | Rule needed, tight scope, owner confirmed | Evidence, review record, next review date |
+| **Narrow** | Business need remains, yet source, port, dest, or duration is too broad | Redesigned scope, change plan, and tests |
+| **Replace** | Need to swap IP-based allow for identity/SG reference, VPN/ZTNA, or new architecture | New rule, path verification, old rule retirement plan |
+| **Renew** | Temporary access still needed and re-approved | Justification, approver, new `expires_at`, compensating controls |
+| **Disable** | No longer needed, yet impact observation wanted before deletion | Change ID, monitoring, trial end date |
+| **Remove** | Confirmed unneeded or replaced, post-observation | Removal evidence, test results, config history |
+| **Investigate** | Missing owner, missing logs, or unclear path | Assignee, response deadline, interim safeguards |
 
-**Đừng gắn trạng thái “approved” vĩnh viễn** chỉ vì một owner đã nhấp xác nhận trước đó. Việc phê duyệt cần dựa trên **phạm vi cụ thể và thời điểm cụ thể**, nhất là đối với quyền truy cập khẩn cấp hoặc bên thứ ba.
+**Never mark a rule “permanently approved”** just because an owner clicked confirm once. Approvals apply to **a specific scope at a specific point in time**, especially for emergency or third-party access.
 
-### Ví dụ đánh giá một rule
+### Example Rule Evaluation
 
-Giả sử firewall có rule:
+Suppose a firewall contains:
 
 ```text
 ID          FW-PARTNER-142
@@ -230,106 +230,106 @@ From        partner-vpn-zone
 To          app-prod-zone / 10.40.20.16
 Protocol    TCP
 Port        8443
-Purpose     Đối tác kiểm thử tích hợp trong tháng 6
+Purpose     Partner integration testing in June
 Owner       integration-team
 Created     2026-06-01
 Expires     2026-06-30
 ```
 
-Nếu review vào tháng 7 và hợp đồng đã kết thúc, owner xác nhận không còn kết nối, có change plan đã duyệt, kết quả phù hợp là **thu hồi**. Nếu đối tác vẫn sử dụng cổng này để hỗ trợ khách hàng theo hợp đồng mới, phải xem lại nhu cầu, nguồn VPN, xác thực, log và xin **gia hạn có hạn mới**. Quyết định không thể chỉ dựa vào việc rule còn có hit.
+During a July review, if the contract ended, the owner confirms no further connectivity, and an approved change plan exists, the right outcome is **revoke**. If the partner still uses this port to support customers under a new contract, re-evaluate the need, VPN source, authentication, logging, and file a **new time-bounded renewal**. Decisions cannot rest solely on whether the rule still records hits.
 
-## 9. Rule expiration: thiết kế thời hạn và tránh ngoại lệ “vĩnh viễn”
+## 9. Rule Expiration: Designing Timeouts and Avoiding “Permanent” Exceptions
 
-### 9.1. Phân biệt expiration với review due date
+### 9.1. Distinguishing Expiration From Review Due Date
 
-Đối với rule **tạm thời**, một mốc `expires_at` rõ ràng giúp tránh để ngoại lệ tồn tại lâu hơn nhu cầu được cấp. Đối với rule **nền tảng production**, thay vì tự xóa sau một thời hạn cứng, có thể dùng `next_review_at` và yêu cầu owner chứng minh tính cần thiết.
+For **temporary** rules, an explicit `expires_at` prevents exceptions from outliving their approved window. For **baseline production** rules, rather than auto-deleting on a hard date, use `next_review_at` and require owners to attest continued need.
 
-Sự khác biệt cần được thể hiện trong cả dữ liệu và tự động hóa:
+Represent the distinction cleanly in both data and automation:
 
 ```text
-expires_at      → Quyền tạm thời không còn được phê duyệt sau mốc này.
-next_review_at  → Cần đánh giá lại; không mặc nhiên làm mất hiệu lực.
+expires_at      → Temporary access is no longer approved past this point.
+next_review_at  → Re-evaluation required; does not automatically cut traffic.
 ```
 
-Không để “review quá hạn” tự chuyển thành “rule hết hiệu lực” khi chính sách chưa quy định như vậy. Việc này có thể gây gián đoạn production. Ngược lại, không để “rule tạm đã hết hạn” tiếp tục mở chỉ vì chưa ai đọc email.
+Never let “overdue review” silently become “rule deactivated” unless policy explicitly mandates it—doing so can cause production outages. Conversely, never leave “expired temporary rule” open just because nobody read an email.
 
-### 9.2. Trường dữ liệu về thời gian
+### 9.2. Time Data Fields
 
-Nên lưu thời điểm tuyệt đối theo UTC (ISO 8601) cùng ID và phiên bản của rule. Gắn thêm **nguồn tạo thời hạn**, người phê duyệt, reason và trạng thái automation. Đối với chính sách “đến cuối ngày” phải xác định múi giờ rõ ràng; ví dụ `2026-12-01T17:00:00Z` không giống “17:00 giờ Việt Nam”.
+Store absolute UTC timestamps (ISO 8601) alongside rule ID and version. Record **expiration creator**, approver, rationale, and automation status. For “end of day” policies, specify the exact timezone; for example, `2026-12-01T17:00:00Z` differs from “17:00 Vietnam time.”
 
-**Chu kỳ TTL chỉ là giới hạn trên của quyền**, không phải cam kết rằng hệ thống tự hủy không có lỗi. Cần cơ chế kiểm tra chênh lệch giữa trạng thái mong muốn và thực tế, retry có giới hạn, báo động khi thu hồi thất bại và chủ thể chịu trách nhiệm xử lý.
+**A TTL field is only an upper bound on authorization**, not a guarantee that the system self-destructs flawlessly. Build reconciliation comparing intended vs. live state, bounded retries, alerts on failed revocation, and clear human ownership for remediation.
 
-### 9.3. Quy trình trước và tại thời điểm hết hạn
+### 9.3. Workflow Before and At Expiration
 
-Một quy trình vận hành minh họa:
+An illustrative operational workflow:
 
-1. **Tạo rule:** xác nhận owner, business justification, source/destination, action, ticket, TTL, phương án rollback.
-2. **Nhắc trước hạn:** gửi thông báo cho owner vào thời gian phù hợp với độ nhạy của quyền, ví dụ 7 ngày và 1 ngày trước mốc với ngoại lệ dài; quyền rất ngắn có thể dùng nhắc sát hơn.
-3. **Đánh giá yêu cầu gia hạn:** owner giải thích vì sao còn cần, team an ninh xác minh scope và biện pháp bù trừ, cấp phê duyệt mới.
-4. **Đến hạn:** nếu không được gia hạn hợp lệ, bộ điều khiển hoặc quy trình thay đổi **vô hiệu hóa quyền theo chính sách được phê duyệt**. Nếu không thể thực thi tự động an toàn, phải có cơ chế xử lý được giao người phụ trách và theo dõi SLA.
-5. **Xác minh:** kiểm tra rule đã ngừng hiệu lực, không còn đường truy cập không được phê duyệt, log/metric không báo lỗi dịch vụ ngoài dự kiến.
-6. **Lưu lịch sử:** ghi thời điểm, actor/automation, bằng chứng và nguyên nhân nếu thất bại.
+1. **Create rule:** confirm owner, business justification, source/destination, action, ticket, TTL, and rollback plan.
+2. **Pre-expiry reminders:** notify the owner at intervals matching sensitivity—e.g., 7 days and 1 day prior for longer exceptions; tighter reminders for very short windows.
+3. **Evaluate renewal requests:** owner explains ongoing need, security verifies scope and compensating controls, obtain fresh approval.
+4. **At expiration:** absent valid renewal, the controller or change workflow **deactivates access per approved policy**. If safe automated enforcement is unavailable, assign a tracked human task with an SLA.
+5. **Verify:** confirm the rule stopped taking effect, no unapproved paths remain, and logs/metrics show no unexpected service errors.
+6. **Record history:** log timestamp, actor/automation, evidence, and failure reason if applicable.
 
-**Gia hạn không phải “sửa ngày cho xong”.** Lần gia hạn cần xem lại phạm vi truy cập, xác thực, owner và tính cần thiết, nhất là quyền cấp cho vendor, mạng quản trị hoặc dịch vụ public.
+**Renewal is not “just bump the timestamp.”** Every renewal must re-verify scope, authentication, owner, and business need—especially for vendor, management, or public-facing access.
 
-## 10. Thu hồi rule an toàn và cách xác minh tác động
+## 10. Revoking Rules Safely and Verifying Impact
 
-**Thu hồi quyền** có thể ảnh hưởng kết nối đang tồn tại, kết nối mới hoặc cả hai tùy nền tảng, cơ chế stateful, cache phiên và việc áp dụng policy. Vì vậy, không xem thao tác xóa một dòng config là đã hoàn tất.
+**Revoking access** can affect active connections, new connections, or both depending on platform, statefulness, session caches, and policy propagation. Therefore, never treat deleting one config line as “done.”
 
-### 10.1. Chuẩn bị change plan
+### 10.1. Preparing a Change Plan
 
-Trước thay đổi cần có:
+Before changing anything, confirm:
 
-- **Phạm vi chính xác:** rule ID, policy/device/account/region, đối tượng nguồn/đích, owner.
-- **Bằng chứng không còn cần:** CMDB, ticket hoàn tất, xác nhận owner, flow/log trong khoảng quan sát hợp lý và phân tích phụ thuộc.
-- **Mức tác động:** ứng dụng, người dùng, SLA/SLO, đường dự phòng, batch job, DR test, VPN hoặc tích hợp đối tác.
-- **Phương án xác minh:** lưu lượng nào phải tiếp tục được phép; luồng nào phải bị từ chối sau khi thu hồi.
-- **Kế hoạch rollback:** phiên bản cấu hình/điểm khôi phục, điều kiện rollback, người được quyền thực hiện và thời gian giám sát.
-- **Khung thay đổi:** giờ vận hành, quy trình change/emergency change phù hợp rủi ro.
+- **Exact scope:** rule ID, policy/device/account/region, source/destination objects, owner.
+- **Evidence no longer needed:** CMDB, closed tickets, owner sign-off, flow/log observation over a representative window, dependency analysis.
+- **Impact scope:** applications, users, SLA/SLO, backup paths, batch jobs, DR tests, VPNs, or partner integrations.
+- **Verification plan:** which flows must keep working; which flows must now be denied post-revocation.
+- **Rollback plan:** config snapshot/restore point, rollback triggers, authorized operator, monitoring window.
+- **Change window:** operational hours and normal/emergency change process matched to risk.
 
-### 10.2. Thực thi theo giai đoạn
+### 10.2. Phased Execution
 
-Đối với những nền tảng có khả năng và chính sách cho phép, có thể **vô hiệu hóa trước rồi mới xóa**:
+Where platforms and policies allow, **disable first before deleting**:
 
 ```mermaid
 flowchart LR
-    A[Baseline: kết nối & SLO] --> B[Backup/diff + change approval]
-    B --> C[Disable hoặc chặn theo chính sách]
-    C --> D[Kiểm tra kết nối mới và log]
-    D --> E{Ảnh hưởng không mong muốn?}
-    E -->|Có| F[Rollback và điều tra]
-    E -->|Không| G[Theo dõi đủ chu kỳ nghiệp vụ]
-    G --> H[Remove + xác minh + audit]
+    A[Baseline: connections & SLO] --> B[Backup/diff + change approval]
+    B --> C[Disable or block per policy]
+    C --> D[Test new connections and logs]
+    D --> E{Unintended impact?}
+    E -->|Yes| F[Rollback and investigate]
+    E -->|No| G[Monitor across business cycle]
+    G --> H[Remove + verify + audit]
 ```
 
-Không phải nền tảng nào cũng hỗ trợ `disable` riêng cho từng rule. Nếu không có, có thể chọn phương án **gỡ qua IaC có khả năng rollback**, thay đổi nhóm đính kèm hoặc giải pháp tương đương được phê duyệt. Tuyệt đối không dựng “deny all” tùy tiện để thay một lệnh vô hiệu hóa vì phạm vi có thể vượt xa rule cần thu hồi.
+Not every platform supports per-rule `disable`. Where unavailable, use **rollback-ready IaC removal**, attachment group updates, or equivalent approved workflows. Never slap on a broad “deny all” instead of disabling a single rule, as its blast radius far exceeds the targeted rule.
 
-Trong quá trình xác minh, kiểm tra **kết nối mới** bên cạnh phiên đã có sẵn. Một số firewall/state table vẫn giữ phiên hoạt động sau khi thay policy; việc curl một dịch vụ qua kết nối keep-alive không chứng minh rule mới đang chặn kết nối mới.
+During verification, test **new connections** alongside existing sessions. Some firewalls/state tables keep established sessions alive after policy updates; curling a service over a keep-alive connection does not prove the new rule blocks fresh connections.
 
-### 10.3. Khi nào không nên thu hồi ngay?
+### 10.3. When Not to Revoke Immediately
 
-Một rule không có traffic trong ba tháng nhưng phục vụ đường **khôi phục thảm họa theo quý**, đồng bộ chứng chỉ, backup tối, thiết bị IoT hiếm dùng hoặc công việc kết toán cuối năm có thể vẫn cần. Với các trường hợp đó, yêu cầu owner cung cấp **chu kỳ sử dụng kỳ vọng và test kế hoạch** trước khi thu hồi.
+A rule showing zero traffic for three months might serve **quarterly disaster recovery**, certificate syncing, nightly backups, rarely used IoT gear, or year-end accounting. For such cases, require the owner to document **expected usage cycles and test schedules** before revoking.
 
-Nếu rule đang tạo ra phơi lộ nghiêm trọng và bị phát hiện trong sự cố đang diễn ra, chính sách ứng phó khẩn cấp có thể cho phép thu hẹp/chặn ngay để giảm thiệt hại. Quyết định cần do đầu mối có thẩm quyền thực hiện, ghi nhận tác động và hậu kiểm.
+If a rule creates critical exposure discovered during an active incident, emergency response policies may authorize immediate narrowing/blocking to stop damage. That decision must be executed by authorized leads, documented with impact notes, and audited post-incident.
 
-## 11. Bằng chứng và phương pháp phân tích rule hiệu lực
+## 11. Evidence and Methods for Effective Rule Analysis
 
-### 11.1. Vì sao hit counter không đủ?
+### 11.1. Why Hit Counters Are Insufficient
 
-**Hit counter** thường đếm rule được match tại một enforcement point, không nhất thiết là toàn bộ giao dịch nghiệp vụ:
+**Hit counters** usually track rule matches at a single enforcement point, not end-to-end business transactions:
 
-- Log có thể tắt, lấy mẫu, bị giới hạn dung lượng hoặc không có dữ liệu cũ.
-- Counter có thể reset khi reboot, commit cấu hình, thay rule hoặc failover.
-- Một NAT/proxy chuyển nhiều client thành một nguồn; nguồn IP có thể không phản ánh user thực.
-- Rule dự phòng rất ít được dùng nhưng là thành phần của phương án phục hồi.
-- Một rule allow quá rộng có thể nhận lưu lượng không còn được phê duyệt; hit cao không biện minh cho quyền lớn.
-- Ở một số cloud, flow log được ghi theo interface/5-tuple mà **không có rule ID**; cần suy luận mapping cẩn thận.
+- Logging may be off, sampled, capacity-capped, or lack historical retention.
+- Counters reset on reboots, config commits, rule edits, or failovers.
+- NAT/proxies collapse many clients behind one IP; source IP may not reflect real users.
+- Backup rules rarely fire yet remain vital to recovery plans.
+- An overly broad allow rule attracts unapproved traffic; high hits never justify over-privilege.
+- On some clouds, flow logs record interface/5-tuples **without rule IDs**, requiring careful inference.
 
-**Cách làm:** kết hợp config snapshot, traffic/flow log, owner attestation, dependency map, ticket, DNS/service registry và test kết nối được phép. Mỗi nguồn có độ bao phủ riêng; ghi rõ khoảng quan sát và sự thiếu hụt.
+**Best practice:** combine config snapshots, traffic/flow logs, owner attestations, dependency maps, tickets, DNS/service registries, and authorized connectivity tests. Each source has blind spots; explicitly note observation windows and gaps.
 
-### 11.2. Phân tích quy tắc chồng lấn và hiệu lực
+### 11.2. Analyzing Overlapping Rules and Effective Policy
 
-Giả sử firewall **first-match** được cấu hình:
+Suppose a **first-match** firewall is configured:
 
 ```text
 Priority   Source          Destination      Port    Action
@@ -338,29 +338,29 @@ Priority   Source          Destination      Port    Action
 300        10.1.2.0/24     10.20.5.10       8443    allow
 ```
 
-Trong **mô hình giả định** mọi trường match khác đều giống nhau và priority 100 được xét trước, traffic từ `10.1.2.0/24` tới `10.20.5.10:443` đã bị rule 100 cho phép; rule 200 không còn cơ hội chặn traffic đó. Rule 300 dùng cổng khác nên không bị rule 100 che theo port.
+In a **hypothetical model** where all other match fields are equal and priority 100 evaluates first, traffic from `10.1.2.0/24` to `10.20.5.10:443` already hits rule 100; rule 200 never gets a chance to block it. Rule 300 uses a different port, so rule 100 does not shadow it by port.
 
-Đây là ví dụ về **shadowing do thứ tự**. Nếu cùng ba ý định chính sách được chuyển sang AWS Security Group, không thể bê nguyên bảng priority/deny sang vì SG không hoạt động theo mô hình đó. Reviewer cần phân tích **effective policy** trên đúng enforcement point.
+This illustrates **order-based shadowing**. If the same three policy intents move to AWS Security Groups, you cannot copy that priority/deny table verbatim because SGs do not operate that way. Reviewers must analyze **effective policy** on the exact enforcement point.
 
-### 11.3. Phạm vi nguồn và đích thực
+### 11.3. Effective Source and Destination Scope
 
-Đường kết nối phụ thuộc vào:
+Actual reachability depends on:
 
 ```text
-Identity/device posture (khi có)
+Identity/device posture (where present)
         + DNS / endpoint resolution
         + Routing / peering / VPN / NAT
         + Firewall & policy precedence
         + Ingress/egress controls
         + TLS / application authentication
-        = Mức truy cập có hiệu lực trong tình huống cụ thể
+        = Effective access level in a specific scenario
 ```
 
-Không nên dùng một công thức Boolean đơn giản cho mọi công nghệ: thứ tự stateful connection, default route, NAT và identity enforcement có thể làm thay đổi luồng. Nhưng cách nhìn chuỗi điều kiện này giúp người review không đánh giá rule như một bảng IP tách rời hạ tầng.
+Avoid reducing every technology to a simplistic Boolean formula: stateful connection order, default routes, NAT, and identity enforcement alter flows. Yet this chain perspective prevents reviewers from analyzing rules as an IP table isolated from infrastructure.
 
-## 12. Ví dụ bản ghi policy có thời hạn
+## 12. Example Time-Bounded Policy Record
 
-Mẫu YAML **minh họa dữ liệu quản trị**, không phải định dạng cấu hình có thể áp vào firewall/cloud trực tiếp:
+**Illustrative governance metadata** YAML—not a config format you can push straight to a firewall/cloud:
 
 ```yaml
 rule_id: NAC-TEMP-0012
@@ -379,7 +379,7 @@ service:
   ports: [8443]
 owner: platform-operations
 approver: security-change-approver
-business_purpose: "Bảo trì tích hợp đã lên lịch"
+business_purpose: "Scheduled integration maintenance"
 ticket_reference: "CHG-EXAMPLE-2026"
 created_at: "2026-11-27T00:00:00Z"
 expires_at: "2026-12-02T00:00:00Z"
@@ -392,24 +392,24 @@ evidence:
   - "approved-access-path"
 ```
 
-Ví dụ này dùng **nhóm truy cập VPN** và **nhóm dịch vụ** thay vì mở toàn bộ mạng nội bộ. Trong hệ thống thật, nếu firewall không hiểu tên nhóm ở dạng này thì controller/IaC phải ánh xạ sang đối tượng mà enforcement point hỗ trợ, và phải xử lý thay đổi thành viên nhóm.
+This example uses a **VPN access group** and **service group** instead of opening the entire internal network. In real systems, if the firewall cannot interpret group names directly, the controller/IaC must translate them into objects the enforcement point supports and track group membership changes.
 
-**Điều cần phân biệt:** thời điểm tạo, thời hạn quyền và lần review là ba dữ kiện riêng. `next_review_at` nằm trước `expires_at` để nhóm vận hành có thể xác minh nhu cầu gia hạn mà không để quyền gián đoạn ngoài dự tính.
+**Key distinction:** creation time, grant expiration, and review due date are three distinct fields. `next_review_at` sits ahead of `expires_at` so operations can verify renewal needs without causing unintended access drops.
 
-## 13. Tự động hóa: phát hiện rule sắp hết hạn và drift
+## 13. Automation: Detecting Expiring Rules and Drift
 
-Để mở rộng quy trình tới hàng nghìn quy tắc, tự động hóa nên được dùng trước tiên cho **đọc, phân loại, cảnh báo và tạo bằng chứng**. Thao tác thay đổi policy cần được giới hạn theo mức độ rủi ro và chính sách được phê duyệt.
+To scale across thousands of rules, use automation first for **reading, classifying, alerting, and generating evidence**. Policy mutations must remain gated by risk tier and approved workflows.
 
-### 13.1. Cơ chế đề xuất
+### 13.1. Recommended Pipeline
 
-1. **Thu thập cấu hình hiện hành** từ thiết bị/cloud API và trạng thái mong muốn từ IaC theo quyền đọc tối thiểu.
-2. **Chuẩn hóa** rule ID, scope, source/destination, protocol, action, thời hạn và owner.
-3. **Đối chiếu** với CMDB, ticket/change và chứng cứ duy trì nhu cầu.
-4. **Phát hiện drift:** rule có trong production nhưng không có trong Git/policy registry; rule bị sửa phạm vi hoặc không được cập nhật TTL; một grant đã hết hạn nhưng vẫn active.
-5. **Phân loại rủi ro:** mở rộng tới nguồn Internet, cổng quản trị, mạng dữ liệu nhạy cảm, quyền vendor, rule thiếu owner.
-6. **Giao review:** tạo nhiệm vụ cho owner, người duyệt và đội network/security; lưu bằng chứng cùng mốc thời gian.
-7. **Thực thi có kiểm soát:** thu hồi các rule đã hết hạn theo workflow đã được phê duyệt; xác minh trạng thái sau thay đổi và mở incident nếu thất bại.
-8. **Báo cáo:** coverage của review, số ngoại lệ quá hạn, thời gian thu hồi, false positive, số change gây gián đoạn.
+1. **Collect live config** from devices/cloud APIs and intended state from IaC using least-privilege read access.
+2. **Normalize** rule ID, scope, source/destination, protocol, action, expiration, and owner.
+3. **Reconcile** against CMDB, change tickets, and ongoing business evidence.
+4. **Detect drift:** rules in production absent from Git/policy registry; altered scopes or missing TTL updates; expired grants still active.
+5. **Risk-classify:** Internet exposure, management ports, sensitive data networks, vendor access, ownerless rules.
+6. **Assign reviews:** create tasks for owners, approvers, and network/security teams; store evidence with timestamps.
+7. **Controlled enforcement:** revoke expired rules via approved change workflows; verify post-change state and raise incidents on failure.
+8. **Report:** review coverage, overdue exceptions, revocation latency, false positives, and change-induced incidents.
 
 Pseudocode:
 
@@ -435,173 +435,173 @@ for rule in enumerate_effective_rules(approved_scopes):
         create_drift_alert(rule.id)
 ```
 
-**Pseudocode** này mô tả quyết định và phân nhánh; nó không là mã triển khai trực tiếp. Trong production phải xử lý quyền, concurrency, idempotency, lỗi API, race condition giữa gia hạn và job thu hồi, retry có giới hạn, audit và khả năng khôi phục. Trạng thái **“automation báo đã xóa” không đủ**: cần truy vấn lại enforcement point để xác nhận hiệu lực, đặc biệt với policy có propagation delay.
+This **pseudocode** illustrates branching decisions, not production-ready code. Live implementations must handle authorization, concurrency, idempotency, API errors, race conditions between renewals and expiry jobs, bounded retries, auditing, and recovery. **“Automation reported deleted” is never enough**: re-query the enforcement point to confirm effective state, especially where propagation delays exist.
 
-### 13.2. Thiết kế chống lỗi automation
+### 13.2. Guardrails Against Automation Failures
 
-Tránh các tình huống:
+Avoid these failure modes:
 
-- **Thu hồi dựa trên dữ liệu stale:** một renewal đã được duyệt nhưng bảng cache chưa cập nhật; cần kiểm tra phiên bản/trạng thái hiện hành trước thay đổi.
-- **Xóa nhầm vì thay đổi định danh:** ID rule đã được tái sử dụng hoặc chuyển account/region; dùng ID kết hợp scope và revision.
-- **Tự bật lại quyền do IaC:** rule bị xóa thủ công nhưng pipeline cấu hình lại tạo nó ở lần deploy tới; thay đổi phải cập nhật nguồn sự thật phù hợp.
-- **Batch xóa quá rộng:** một bug hoặc lỗi giờ hệ thống đánh dấu hàng nghìn rule hết hạn cùng lúc; áp dụng giới hạn thay đổi, canary, review và rate limit.
-- **Không biết thất bại:** API trả lỗi hoặc permission thiếu; phải ghi trạng thái `expiry_failed`, cảnh báo và không tuyên bố đã thu hồi.
-- **Xóa tài nguyên dự phòng:** automation không hiểu DR/đợt batch hiếm; rule có phụ thuộc theo mùa nên cần policy/owner ghi nhận rõ.
+- **Revoking on stale data:** a renewal was approved, yet a cached table missed it; verify current state/version before mutating.
+- **Wrong deletion due to ID reuse:** rule IDs recycled or colliding across accounts/regions; key by ID + scope + revision.
+- **IaC re-enabling deleted rules:** a rule removed manually gets recreated on the next pipeline run; update the true source of truth.
+- **Mass deletion blasts:** a bug or bad system clock flags thousands of rules expired at once; enforce change caps, canaries, reviews, and rate limits.
+- **Silent failures:** API errors or missing permissions; log `expiry_failed`, alert, and never claim revocation succeeded.
+- **Deleting backup rules:** automation misunderstands rare DR/batch flows; mark seasonal dependencies clearly with owners.
 
-Thiết kế hiệu quả nhất là **policy-as-code + thời hạn + người chịu trách nhiệm + xác minh sau triển khai**, kết hợp với giám sát thực tế và khả năng can thiệp khi có sự cố.
+The strongest design pairs **policy-as-code + expiration + accountable owners + post-deployment verification**, backed by live monitoring and human intervention capability.
 
-## 14. Rule review trên cloud, VPN và NAC ở các tình huống khác nhau
+## 14. Rule Review Across Cloud, VPN, and NAC Scenarios
 
-### 14.1. AWS security group, NACL và policy khác
+### 14.1. AWS Security Groups, NACLs, and Other Policies
 
-Một EC2 có thể chịu ảnh hưởng của security group ở ENI và network ACL ở subnet. Đối với SG, nếu nguồn `0.0.0.0/0` được allow tới TCP/22 thì cần kiểm tra có tuyến Internet tới resource hay không, dịch vụ có đang lắng nghe không, bastion/SSM hoặc cơ chế truy cập được phê duyệt, và nhu cầu thật.
+An EC2 instance may be governed by ENI security groups and subnet network ACLs. For an SG allowing `0.0.0.0/0` to TCP/22, check whether an Internet route reaches the resource, whether SSH is listening, whether bastion/SSM or approved access paths exist, and actual business need.
 
-AWS SG **không có khái niệm rule deny có thứ tự**. Nếu hai SG gắn cùng ENI, quyền allow phù hợp từ một SG vẫn có thể cho phép đường truy cập ngay cả khi SG còn lại không có rule đó. Xóa một allow ở một SG chưa chắc chặn kết nối nếu còn allow tương đương ở SG khác.
+AWS SGs **have no ordered deny rules**. When two SGs attach to the same ENI, a matching allow in one SG still permits access even if the other SG lacks it. Removing an allow from one SG will not block connections if an equivalent allow remains on another SG.
 
-AWS NACL lại có allow/deny theo số thứ tự và là **stateless**. Khi review cần xét cả đường trở về và port phù hợp cho phiên; không chuyển cấu hình SG sang NACL bằng cách sao chép nguyên các dòng.
+AWS NACLs have numbered allow/deny rules and are **stateless**. When reviewing, check return paths and session-appropriate ports; never copy SG configs verbatim into NACLs.
 
-### 14.2. Azure NSG và chính sách nền tảng
+### 14.2. Azure NSGs and Platform Policies
 
-Khi xem NSG cần xác định nó gắn vào subnet, NIC hoặc cả hai; thứ tự ưu tiên, rule mặc định và những policy mạng bổ sung ảnh hưởng đến lưu lượng. Quy tắc chỉ đọc `allow` cụ thể chưa cho biết **effective network path** nếu có load balancer, UDR, Azure Firewall hoặc private endpoint liên quan.
+When reviewing an NSG, verify whether it attaches to a subnet, NIC, or both; check priorities, default rules, and additional network policies affecting traffic. Reading one specific `allow` rule alone does not reveal the **effective network path** when load balancers, UDRs, Azure Firewall, or private endpoints sit in between.
 
-### 14.3. Google Cloud VPC firewall và workload identity
+### 14.3. Google Cloud VPC Firewalls and Workload Identity
 
-Trong Google Cloud cần xem **project, VPC, direction, priority, target/selector, source/destination, rules của hierarchical firewall policy nếu áp dụng**, và các yếu tố route/ingress của dịch vụ quản lý. Một rule phục vụ workload theo tag hoặc service account có thể bị ảnh hưởng khi workload đổi nhãn/danh tính dù policy không sửa.
+In Google Cloud, inspect **project, VPC, direction, priority, targets/selectors, source/destination, hierarchical firewall policies if used**, and managed-service routing/ingress rules. A rule targeting workloads by tag or service account can silently shift scope if workloads change labels/identities even without policy edits.
 
-### 14.4. VPN, ZTNA và truy cập đối tác
+### 14.4. VPN, ZTNA, and Partner Access
 
-Quyền từ VPN đến nhiều subnet dễ trở thành quyền tồn tại lâu dài. Review phải gắn **nhóm người dùng, thời hạn hợp đồng, xác thực nhiều yếu tố, độ tin cậy thiết bị, group membership và resource được phép**. Trong giải pháp ZTNA, một grant theo ứng dụng/identity có thể thay thế cấp quyền IP CIDR rộng cho toàn VPN.
+VPN privileges to multiple subnets easily linger for years. Reviews must check **user groups, contract end dates, MFA, device trust, group membership, and allowed resources**. In ZTNA solutions, per-app/identity grants can replace broad VPN IP CIDR access.
 
-Ngoài rule mạng, cần thu hồi **account, group membership, chứng chỉ và phiên truy cập** khi quyền hết hạn. Chỉ xóa firewall rule mà vẫn giữ access token hoặc group grant có thể tạo đường truy cập khác chưa bị phát hiện.
+Beyond network rules, revoke **accounts, group memberships, certificates, and active sessions** on expiration. Deleting only the firewall rule while leaving access tokens or group grants active can leave undiscovered alternate paths open.
 
-### 14.5. Mạng không dây và 802.1X/NAC
+### 14.5. Wireless Networks and 802.1X/NAC
 
-Thiết bị được gán VLAN hoặc role theo danh tính khi kết nối Wi-Fi/LAN. Quyền tạm thời của nhà thầu hoặc thiết bị thử nghiệm cần có TTL tương ứng tại hệ thống NAC/RADIUS/IdP. Khi hết hạn, hệ thống có thể không cập nhật ngay mọi phiên đang kết nối; phải hiểu **session timeout, reauthentication và cơ chế chấm dứt phiên** của nền tảng để xác minh thu hồi có hiệu lực.
+Devices receive VLANs or roles by identity when joining Wi-Fi/LAN. Temporary privileges for contractors or test devices need matching TTLs in NAC/RADIUS/IdP. Upon expiration, systems may not immediately update already-connected sessions; understand your platform's **session timeout, reauthentication, and disconnect mechanisms** to verify enforcement.
 
 ### 14.6. Kubernetes NetworkPolicy
 
-Kubernetes NetworkPolicy áp dụng cho pod được chọn theo label và direction. Một pod có thể được nhiều policy chọn, nên **xóa một allow policy không chắc chặn luồng** nếu một policy khác vẫn cấp phép. Một policy “default deny” thường được dựng bằng chính sách cô lập theo direction; hiệu lực còn phụ thuộc CNI hỗ trợ NetworkPolicy. Cần kiểm thử đường DNS và liên dịch vụ sau khi thay đổi, tránh làm mất kết nối thiết yếu của cluster.
+Kubernetes NetworkPolicy applies to pods selected by label and direction. Multiple policies can select one pod, so **deleting one allow policy may not block a flow** if another policy still permits it. A “default deny” setup relies on directional isolation; real enforcement depends on a NetworkPolicy-capable CNI. Test DNS and inter-service flows after edits so essential cluster connectivity is not severed.
 
-## 15. Chấm mức ưu tiên review theo rủi ro
+## 15. Risk-Based Review Prioritization
 
-Khi hàng chục nghìn rule cần đánh giá, có thể sàng lọc bằng các yếu tố:
+When tens of thousands of rules require review, triage using:
 
-- **Exposure (E):** nguồn Internet hoặc mạng đối tác rủi ro, đích public/private và khả năng tiếp cận hiệu lực.
-- **Criticality (C):** hệ thống đích quan trọng, dữ liệu nhạy cảm, ảnh hưởng đến nghiệp vụ.
-- **Breadth (B):** dải IP và cổng mở rộng, nhiều zone, nhiều danh tính.
-- **Control gap (G):** thiếu owner, không có TTL cho quyền tạm, thiếu giám sát, thiếu xác thực.
-- **Change sensitivity (S):** nguy cơ gây outage nếu sửa vội; yếu tố này dùng để chọn **phương thức thu hồi**, không đồng nhất với mức nguy hiểm của quyền.
+- **Exposure (E):** Internet sources or risky partner networks, public/private targets, and effective reachability.
+- **Criticality (C):** high-value target systems, sensitive data, business impact.
+- **Breadth (B):** wide IP ranges and ports, spanning many zones or identities.
+- **Control gap (G):** missing owner, no TTL on temporary access, missing monitoring, missing authentication.
+- **Change sensitivity (S):** outage risk from hasty edits; governs **how** you revoke, not how dangerous the privilege is.
 
-Ví dụ một mô hình **sàng lọc nội bộ minh họa**: chấm E, C, B, G từ 1–3 rồi tính `R = E × C × B × G`. Một rule nguồn Internet đến cổng quản trị, thiếu owner, đích nhạy cảm có điểm cao và nên được review sớm. Điểm số chỉ để **xếp thứ tự xử lý**, không là xác suất khai thác hay thang chuẩn có tính tuyến tính. Nếu hệ thống kinh doanh cực kỳ nhạy với downtime, cùng một rủi ro cao có thể cần quy trình thay đổi chặt hơn chứ không phải xóa tức thì.
+Example **illustrative internal triage model**: score E, C, B, G from 1–3 and compute `R = E × C × B × G`. An Internet-to-admin-port rule lacking an owner on a sensitive target scores high and enters early review. Scores only **prioritize queue order**; they are neither exploit probabilities nor linear risk scales. For ultra-downtime-sensitive business systems, high risk may demand a more careful change plan rather than instant deletion.
 
-| Ví dụ | Rủi ro truy cập | Rủi ro thay đổi | Hành động hợp lý |
+| Example | Access Risk | Change Risk | Reasonable Action |
 |---|---|---|---|
-| Allow Internet → SSH/RDP vào server production | cao | có thể cao | xác minh khẩn và thu hẹp thông qua bastion/ZTNA; quản lý change |
-| Rule vendor hết hạn cho lab tách biệt | trung bình | thường thấp hơn | thu hồi theo TTL và xác minh |
-| Rule DR hiếm dùng, có owner/ticket rõ | phụ thuộc hệ thống | cao nếu xóa sai | giữ trong chu kỳ review có kiểm chứng diễn tập |
-| Egress đến dịch vụ DNS/tạo chứng chỉ theo kiến trúc | phụ thuộc phạm vi | cao nếu xóa sai | đối chiếu phụ thuộc trước khi thu hẹp |
-| Rule không owner/không lý do trong DMZ | cần điều tra ưu tiên | chưa rõ | thu thập bằng chứng và quyết định theo tác động |
+| Allow Internet → SSH/RDP on prod server | High | Potentially high | Urgent verification and narrow via bastion/ZTNA; managed change |
+| Expired vendor rule for isolated lab | Medium | Usually lower | Revoke per TTL and verify |
+| Rarely used DR rule with clear owner/ticket | System-dependent | High if wrongly deleted | Retain in review cycle with drill verification |
+| Architectural egress to DNS/CA services | Scope-dependent | High if wrongly deleted | Cross-check dependencies before tightening |
+| Ownerless / unjustified rule in DMZ | Priority investigation | Unclear | Gather evidence and decide based on impact |
 
-Kết quả review tốt phải ghi **điều chưa biết**. “Không có evidence” là lý do để điều tra thêm; không tự động được xem là “đã an toàn” hoặc “không cần dùng”.
+Good review records explicitly note **unknowns**. “No evidence found” triggers deeper investigation—never automatic classification as “safe” or “unused.”
 
-## 16. Audit trail, báo cáo và chỉ số chất lượng
+## 16. Audit Trail, Reporting, and Quality Metrics
 
-Một chương trình review trưởng thành cần chứng minh **ai đã đánh giá, dựa trên bằng chứng nào, quyết định gì và policy thực tế thay đổi ra sao**.
+A mature review program proves **who reviewed, based on what evidence, what was decided, and how live policy changed**.
 
-### 16.1. Bằng chứng cho một chu kỳ review
+### 16.1. Evidence for a Review Cycle
 
-- Snapshot/diff cấu hình với rule ID và scope tại thời điểm review.
-- Owner, người phê duyệt, ticket và lý do nghiệp vụ.
-- Khoảng thời gian log/flow được xem, hạn chế dữ liệu và cách liên kết tới rule.
-- Đánh giá rủi ro, phương án thay thế/thu hẹp, tác động dự kiến.
-- Biên bản change, kiểm thử trước/sau, rollback nếu xảy ra, cấu hình sau thay đổi.
-- Mốc hết hạn mới hoặc lịch review tiếp; trường hợp ngoại lệ phải có cấp phê duyệt và điều kiện theo dõi.
+- Config snapshot/diff with rule IDs and scopes at review time.
+- Owner, approver, ticket, and business justification.
+- Observation window for logs/flows reviewed, data limits, and rule correlation.
+- Risk assessment, narrowing/replacement options, expected impact.
+- Change record, pre/post tests, rollback if triggered, post-change config.
+- New expiration or next review date; exceptions require designated approval and monitoring conditions.
 
-**Không đưa secrets, thông tin xác thực, khóa riêng hoặc thông tin nhận dạng không cần thiết vào ticket/log.** Danh sách policy có sơ đồ mạng nội bộ và endpoint nhạy cảm cần phân quyền truy cập phù hợp.
+**Never place secrets, credentials, private keys, or unnecessary PII in tickets/logs.** Policy inventories containing internal network maps and sensitive endpoints require appropriate access controls.
 
-### 16.2. Chỉ số theo dõi
+### 16.2. Metrics to Track
 
-| KPI | Định nghĩa gợi ý | Cảnh báo khi |
+| KPI | Suggested Definition | Alert When |
 |---|---|---|
-| Rule ownership coverage | % rule active có owner đã xác minh | tăng nhóm không xác định owner |
-| Review on-time rate | % rule đến kỳ được review đúng hạn | review trễ tập trung vào mạng nhạy cảm |
-| Expired active grants | số/quyền tạm hết hạn nhưng còn hiệu lực | có quyền không được thu hồi đúng SLA |
-| Mean time to revoke | thời gian từ hết hạn/xác nhận không còn cần đến khi ngừng hiệu lực | quy trình thu hồi quá chậm |
-| Overly broad rule count | số rule vượt chính sách phạm vi được phép, có bối cảnh | mở rộng do ngoại lệ mới |
-| Change-induced incidents | số sự cố có liên hệ với thay đổi rule | thiếu đánh giá tác động/test |
-| Drift detection time | thời gian nhận diện khác biệt giữa policy phê duyệt và hiện hành | quyền không được quản lý bằng nguồn sự thật |
-| False-positive review findings | tỷ lệ rule bị gắn nghi vấn nhưng đã có căn cứ rõ | logic phân loại/correlation cần cải thiện |
+| Rule ownership coverage | % of active rules with verified owner | Ownerless rules increase |
+| Review on-time rate | % of due rules reviewed on schedule | Overdue reviews cluster in sensitive zones |
+| Expired active grants | Count of expired temporary rules still active | Access not revoked within SLA |
+| Mean time to revoke | Time from expiry/confirmed retirement to deactivation | Revocation workflow is too slow |
+| Overly broad rule count | Rules exceeding permitted scope policy, with context | Broad exceptions expand |
+| Change-induced incidents | Incidents linked to rule changes | Missing impact assessment/testing |
+| Drift detection time | Time to detect divergence from approved policy | Access managed outside source of truth |
+| False-positive review findings | % of flagged rules later proven well-justified | Classification/correlation logic needs tuning |
 
-Không chỉ tối ưu “số rule bị xóa”. Một đội xóa hàng trăm rule gây gián đoạn nghiêm trọng không làm an ninh tốt lên. Cần đo cả **giảm phơi lộ không cần thiết và duy trì dịch vụ hợp lệ**.
+Do not optimize solely for “number of rules deleted.” A team deleting hundreds of rules and causing major outages has not improved security. Measure both **unnecessary exposure reduction and preservation of legitimate services**.
 
-## 17. Tình huống thực hành: quyền vendor hết hạn giữa hệ thống đang vận hành
+## 17. Practical Scenario: Vendor Access Expiring in Production
 
-**Bối cảnh:** một đối tác được cấp quyền VPN tới dịch vụ quản lý kho trong hai tuần. Firewall cho phép `vendor-vpn-zone → warehouse-api:8443`, kèm ticket và `expires_at`. Ngày hết hạn tới gần; lưu lượng vẫn xuất hiện đều mỗi ngày.
+**Context:** a partner received VPN access to an inventory management service for two weeks. The firewall allows `vendor-vpn-zone → warehouse-api:8443`, backed by a ticket and `expires_at`. Expiration approaches, yet daily traffic continues steadily.
 
-**Dữ kiện review:** hợp đồng hỗ trợ giai đoạn một đã kết thúc nhưng có một yêu cầu mới đang chờ duyệt. Hệ thống API còn chạy trong giờ kinh doanh; log tại firewall ghi nhận traffic từ gateway của đối tác, song không thể tự xác định request nào thuộc hợp đồng mới.
+**Review facts:** Phase 1 support contract ended, though a renewal request sits pending approval. The API runs during business hours; firewall logs show traffic from the partner gateway, yet cannot distinguish which requests belong to the new contract.
 
-**Cách xử lý:**
+**Handling:**
 
-1. Xác minh rule ID, scope, route, owner và nguồn VPN hiện tại; kiểm tra liệu nhóm vendor có đường vào khác hay không.
-2. Hỏi owner nghiệp vụ và đội vận hành xác nhận **công việc còn được phép** cùng thời gian cần thiết. Không xem log hit là căn cứ phê duyệt.
-3. Nếu cần gia hạn: tạo change/renewal với nguồn, đích, port, mục đích và **hạn mới ngắn, rõ ràng**, có người phê duyệt phù hợp.
-4. Nếu không có phê duyệt hợp lệ trước expiration: thực thi quy trình thu hồi đã duyệt tại firewall/VPN/NAC; kiểm tra cả việc tài khoản/nhóm vendor còn hiệu lực không.
-5. Sau thay đổi, kiểm tra request hợp lệ của khách hàng vẫn thành công và kết nối mới từ đối tác tới `warehouse-api:8443` bị từ chối theo chính sách. Lưu bản ghi audit và kết quả.
+1. Verify rule ID, scope, routes, owner, and current VPN source; check whether the vendor group has any other entry path.
+2. Confirm with the business owner and operations whether **work remains authorized** and for what duration. Never treat hit logs as approval.
+3. If extending: open a change/renewal specifying source, destination, port, purpose, and a **short, explicit new expiry** with proper approval.
+4. Absent valid approval before expiration: run the approved revocation workflow across firewall/VPN/NAC; verify whether vendor accounts/groups are also disabled.
+5. Post-change, verify legitimate customer requests still succeed and new partner connections to `warehouse-api:8443` are denied per policy. Save audit records and test outputs.
 
-**Bẫy thường gặp:** nhóm vận hành sửa thẳng `expires_at` nhưng không có renewal record; hoặc chỉ xóa rule firewall trong khi ZTNA gateway vẫn cấp truy cập theo policy khác. Do đó, phải kiểm tra **đường truy cập hiệu lực** xuyên các lớp chứ không chỉ trạng thái một dòng.
+**Common trap:** operations edits `expires_at` directly without a renewal record; or deletes the firewall rule while a ZTNA gateway still grants access via another policy. Therefore, check **effective access paths** across all layers, not just one line's status.
 
-### Biểu mẫu review ngắn gọn
+### Concise Review Form
 
-| Câu hỏi | Kết quả ví dụ |
+| Question | Example Outcome |
 |---|---|
-| Rule nào? | `FW-VENDOR-084` trên firewall vùng ứng dụng |
-| Quyền cấp? | VPN group của vendor → API quản lý kho, TCP/8443 |
-| Owner và mục đích? | đội vận hành kho, hỗ trợ hợp đồng kỳ một |
-| Khi nào hết hạn? | cuối kỳ hai tuần được duyệt |
-| Có được gia hạn? | chưa, yêu cầu mới đang chờ |
-| Bằng chứng sử dụng? | có log hit nhưng không chứng minh nhu cầu hợp lệ |
-| Quyết định tại hạn? | thực thi thu hồi theo policy, escalations nếu business phản đối |
-| Test sau thay đổi? | API nội bộ hoạt động; quyền vendor không còn truy cập |
+| Which rule? | `FW-VENDOR-084` on application-zone firewall |
+| Granted access? | Vendor VPN group → inventory API, TCP/8443 |
+| Owner and purpose? | Warehouse ops team, Phase 1 contract support |
+| When does it expire? | End of approved two-week window |
+| Renewed? | Not yet; new request pending |
+| Usage evidence? | Hit logs present, yet do not prove ongoing authorized need |
+| Decision at expiry? | Execute revocation per policy; escalate if business objects |
+| Post-change tests? | Internal API works; vendor access blocked |
 
-## 18. Các lỗi phổ biến và cách tránh
+## 18. Common Mistakes and How to Avoid Them
 
-1. **“Có hit nghĩa là nên giữ.”** Lưu lượng chỉ chứng minh có kết nối tại điểm ghi nhận, không chứng minh rule được phê duyệt.
-2. **“Không có hit thì xóa ngay.”** DR, batch hiếm, logging thiếu và failover có thể không xuất hiện trong khoảng nhìn.
-3. **“Review date và expiration là một.”** Review đánh giá lại; expiration là mốc giới hạn quyền tạm thời, cần hành động được định nghĩa rõ.
-4. **“Gia hạn chỉ cần đổi timestamp.”** Gia hạn phải xác nhận lại owner, mục đích, scope và thẩm quyền phê duyệt.
-5. **“Chỉ cần rà soát ingress.”** Egress rộng làm tăng đường ra ngoài, lộ dữ liệu và khả năng di chuyển giữa các dịch vụ.
-6. **“Một rule bị xóa thì đường đi đã bị chặn.”** Có thể còn allow ở enforcement point khác, SG khác, VPN/ZTNA policy khác hoặc phiên stateful đang tồn tại.
-7. **“Mọi firewall đều xét first-match.”** AWS SG, Kubernetes NetworkPolicy và các cơ chế khác có ngữ nghĩa hợp nhất khác nhau.
-8. **“Một file Excel là đủ.”** Dữ liệu cần liên kết cấu hình thực, native ID, owner, ticket, log và tự động phát hiện drift.
-9. **“Automation báo thành công thì chắc chắn đã thu hồi.”** Cần xác minh lại trạng thái trên control plane/thiết bị và đường kết nối được bảo vệ.
-10. **“Cứ giảm số rule là mạng an toàn hơn.”** Thay đổi thiếu phân tích có thể vô hiệu hóa bảo vệ quan trọng hoặc làm gián đoạn hệ thống.
+1. **“Hits mean keep it.”** Traffic proves connections occurred at the sensor, not that the rule remains approved.
+2. **“Zero hits means delete immediately.”** DR, rare batches, missing logs, and failover may miss the observation window.
+3. **“Review date and expiration are the same.”** Review triggers re-evaluation; expiration bounds temporary access and demands a defined cutoff action.
+4. **“Renewal just means changing the timestamp.”** Renewals must re-confirm owner, purpose, scope, and approval authority.
+5. **“Only review ingress.”** Broad egress increases outbound risk, data exfiltration, and cross-service pivoting.
+6. **“One rule deleted means the path is blocked.”** Allows may persist at another enforcement point, another SG, VPN/ZTNA policy, or live stateful sessions.
+7. **“All firewalls evaluate first-match.”** AWS SGs, Kubernetes NetworkPolicy, and others have distinct union/aggregation semantics.
+8. **“An Excel sheet is enough.”** Data must link live configs, native IDs, owners, tickets, logs, and automated drift detection.
+9. **“Automation reported success so revocation happened.”** Re-verify control-plane/device state and protected connection paths.
+10. **“Fewer rules always equals safer network.”** Unanalyzed deletions can disable protective blocks or break critical systems.
 
-## 19. Câu hỏi tự kiểm tra và bài tập
+## 19. Self-Check Questions and Exercises
 
-**Câu 1.** Vì sao một rule firewall không có hit trong 90 ngày chưa đủ chứng minh có thể xóa? Nêu ít nhất ba tình huống gây sai lệch.
+**Question 1.** Why is zero hits over 90 days insufficient to delete a firewall rule? Name at least three misleading scenarios.
 
-**Câu 2.** Phân biệt `next_review_at` và `expires_at`. Nêu loại rule thích hợp với mỗi mốc và hệ quả của việc nhầm chúng.
+**Question 2.** Distinguish `next_review_at` and `expires_at`. State which rule types suit each and the impact of confusing them.
 
-**Câu 3.** Một AWS EC2 gắn hai security group; SG thứ nhất mở cổng 443 cho một mạng, SG thứ hai cũng mở cổng đó cho mạng ấy. Điều gì có thể xảy ra nếu xóa allow ở SG thứ nhất? Vì sao?
+**Question 3.** An AWS EC2 instance attaches two security groups; SG1 opens port 443 to a network, and SG2 also opens that port to the same network. What happens if you remove the allow from SG1? Why?
 
-**Câu 4.** Một cổng quản trị production đang allow `0.0.0.0/0` và `::/0`. Thiết kế quy trình thu hẹp rule phù hợp với nhu cầu vendor mà vẫn duy trì hoạt động kinh doanh.
+**Question 4.** A production management port allows `0.0.0.0/0` and `::/0`. Design a process to narrow the rule for vendor needs while keeping business operations intact.
 
-**Câu 5.** Một rule hết hạn đã bị automation xóa trong Git, nhưng vẫn hiện trên firewall sau khi pipeline triển khai báo lỗi. Bạn sẽ báo cáo trạng thái nào và xác minh ra sao?
+**Question 5.** An expired rule was deleted in Git by automation, yet remains on the firewall after the deployment pipeline errored out. What status should you report and how do you verify?
 
-**Câu 6.** Quyền Wi-Fi của nhà thầu hết hạn tại NAC, nhưng thiết bị vẫn kết nối và được truy cập VLAN nội bộ. Có những cơ chế session/reauthentication nào cần kiểm tra?
+**Question 6.** A contractor's Wi-Fi access expired in NAC, yet the device remains connected and accesses the internal VLAN. Which session/reauthentication mechanisms must be inspected?
 
-**Bài tập thiết kế:** hệ thống bao gồm DMZ, cụm API, database nội bộ, VPN đối tác, AWS Security Group và Kubernetes NetworkPolicy. Hãy:
+**Design exercise:** a system spans a DMZ, API cluster, internal database, partner VPN, AWS Security Groups, and Kubernetes NetworkPolicy. Do the following:
 
-1. Lập một **danh mục 6–8 rule minh họa** với owner, ticket, source/destination, action, scope và thời hạn.
-2. Phân loại rule thành **permanent-with-review**, **temporary-with-expiration** và **needs-investigation**; giải thích căn cứ.
-3. Thiết kế quy trình **nhắc trước hạn, renewal, thu hồi, xác minh và rollback** cho rule tạm.
-4. Chỉ ra ít nhất hai tình huống có **nhiều lớp policy** khiến xóa một rule chưa đủ chặn đường truy cập.
-5. Đề xuất metrics và evidence để chứng minh cải thiện bảo mật mà vẫn giữ SLO ứng dụng.
+1. Create an **illustrative inventory of 6–8 rules** with owner, ticket, source/destination, action, scope, and timeframe.
+2. Classify rules into **permanent-with-review**, **temporary-with-expiration**, and **needs-investigation**; explain why.
+3. Design a workflow for **pre-expiry alerts, renewal, revocation, verification, and rollback** for temporary rules.
+4. Identify at least two **multi-layer policy** scenarios where deleting one rule fails to block the access path.
+5. Propose metrics and evidence proving improved security while preserving application SLOs.
 
-## 20. Tổng kết
+## 20. Summary
 
-**Rule review và expiration** là phần vận hành liên tục của **Network Access Control**: biến mỗi quyền truy cập thành một quyết định **có phạm vi, có owner, có lý do, có thời gian và có thể kiểm chứng**. Khi rà soát, cần hiểu đúng ngữ nghĩa của từng enforcement point, liên kết cấu hình với luồng thực tế và nhu cầu nghiệp vụ, phát hiện rule quá rộng hoặc thiếu owner, rồi giữ, thu hẹp, gia hạn hay thu hồi có kiểm soát.
+**Rule review and expiration** form the continuous operational loop of **Network Access Control**: turning every access right into a decision that is **scoped, owned, justified, time-bounded, and verifiable**. During reviews, understand each enforcement point's exact semantics, tie configs to live flows and business needs, catch overly broad or ownerless rules, and retain, narrow, renew, or revoke under change control.
 
-**Quyền tạm thời** cần có ngày hết hạn và cơ chế thực thi; **quyền nền tảng** cần có kỳ review và bằng chứng còn cần thiết. Thu hồi phải được xác minh qua cả cấu hình và kết nối thực tế, có rollback khi thay đổi gây gián đoạn. Cách làm này kết nối trực tiếp quản trị firewall/ACL, VPN, NAC, phân đoạn mạng, cloud, DNS, IDS/IPS và threat modeling thành một kiến trúc mạng an toàn có thể duy trì lâu dài.
+**Temporary access** requires expiration dates and active enforcement; **baseline access** requires review cycles and proof of ongoing need. Revocations must be verified across both configs and live connectivity, with rollback ready if disruption occurs. This practice ties firewall/ACL governance, VPN, NAC, segmentation, cloud, DNS, IDS/IPS, and threat modeling into a sustainable, secure network architecture.
 
-**Tài liệu tham khảo để đọc sâu:** NIST SP 800-41 Rev.1 (*Guidelines on Firewalls and Firewall Policy*); NIST SP 800-207 (*Zero Trust Architecture*); NIST SP 800-53 Rev.5 (nhóm kiểm soát AC, CM, AU và SC); CIS Controls v8 (nhất là Network Infrastructure Management, Access Control Management và Continuous Vulnerability Management); tài liệu chính thức về AWS Security Groups, AWS Network ACL, Azure NSG, Google Cloud VPC firewall và Kubernetes NetworkPolicy.
+**Further reading:** NIST SP 800-41 Rev.1 (*Guidelines on Firewalls and Firewall Policy*); NIST SP 800-207 (*Zero Trust Architecture*); NIST SP 800-53 Rev.5 (AC, CM, AU, and SC control families); CIS Controls v8 (especially Network Infrastructure Management, Access Control Management, and Continuous Vulnerability Management); official docs for AWS Security Groups, AWS Network ACLs, Azure NSGs, Google Cloud VPC firewalls, and Kubernetes NetworkPolicy.

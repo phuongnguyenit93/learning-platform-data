@@ -1,123 +1,123 @@
-# Độ trễ cập nhật khóa, quyền và trạng thái thu hồi giữa các vùng
+# Propagation Latency of Keys, Permissions, and Revocation State Across Regions
 
-## 1. Vì sao cùng một token có thể được chấp nhận ở vùng này nhưng bị từ chối ở vùng khác?
+## 1. Why can the same token be accepted in one region yet rejected in another?
 
-Trong hệ thống phân tán hoặc triển khai nhiều vùng địa lý, các thành phần xác minh JWT thường giữ bản sao dữ liệu cục bộ để giảm độ trễ và duy trì khả năng phục vụ. Những dữ liệu này có thể gồm JWKS, danh sách khóa bị thu hồi, trạng thái phiên, quyền hiện tại của người dùng và chính sách authorization.
+In distributed or multi-region deployments, JWT verification components typically maintain local copies of data to reduce latency and preserve availability. That data can include JWKS, revoked key lists, session states, current user permissions, and authorization policies.
 
-Khi dữ liệu thay đổi, cập nhật không nhất thiết xuất hiện đồng thời ở mọi vùng. Ví dụ:
+When data changes, updates do not necessarily appear simultaneously in every region. For example:
 
-- Issuer công bố public key mới ở vùng chính, nhưng verifier tại vùng khác vẫn giữ JWKS cache cũ.
-- Một khóa ký bị lộ và bị gỡ khỏi JWKS, nhưng một số verifier vẫn có public key đó trong cache.
-- Người dùng vừa bị thu hồi quyền quản trị, nhưng access token tự chứa vẫn mang claim quyền cũ.
-- Một phiên đăng nhập bị thu hồi ở một vùng, trong khi vùng khác chưa nhận được sự kiện thu hồi.
-- Một tài khoản bị vô hiệu hóa, nhưng cache authorization cục bộ vẫn trả về trạng thái trước đó.
+- The issuer publishes a new public key in the primary region, while verifiers in another region still hold an old JWKS cache.
+- A signing key is leaked and removed from JWKS, yet some verifiers still have that public key cached.
+- A user just had admin privileges revoked, yet self-contained access tokens still carry the old permission claims.
+- A login session is revoked in one region while another region has not yet received the revocation event.
+- An account is disabled, yet a local authorization cache still returns the previous state.
 
-Đây là vấn đề **độ trễ lan truyền trạng thái (state propagation delay)**. Trong khoảng thời gian dữ liệu chưa đồng nhất, các vùng có thể đưa ra quyết định khác nhau cho cùng một credential hoặc cùng một chủ thể.
+This is the **state propagation delay** problem. During the window while data is inconsistent, different regions may reach different decisions for the same credential or the same principal.
 
-Một JWT có chữ ký hợp lệ không chứng minh rằng khóa, tài khoản, quyền hoặc phiên vẫn còn được phép tại thời điểm request đến. Xác minh chữ ký và kiểm tra trạng thái hiện tại là hai việc khác nhau.
+A JWT with a valid signature does not prove that the key, account, permission, or session is still permitted when the request arrives. Verifying a signature and checking current state are two distinct operations.
 
-**Nguyên tắc:** thiết kế rõ dữ liệu nào được phép stale, stale tối đa bao lâu, cách lan truyền cập nhật và hành vi của từng vùng khi không thể xác định trạng thái mới nhất.
+**Principle:** explicitly design which data is allowed to be stale, the maximum tolerable staleness, how updates propagate, and each region's behavior when the latest state cannot be determined.
 
-## 2. Những loại trạng thái có thể bị trễ giữa các vùng
+## 2. Types of state that can lag across regions
 
-Không phải mọi dữ liệu bảo mật đều thay đổi cùng tốc độ hoặc có cùng hậu quả khi cập nhật chậm.
+Not all security data changes at the same rate or carries the same impact when updates arrive late.
 
-| Trạng thái | Ví dụ thay đổi | Hậu quả nếu vùng khác chưa cập nhật |
+| State | Example change | Consequence if another region has not updated |
 | --- | --- | --- |
-| **JWKS / public keys** | Thêm khóa mới hoặc gỡ khóa cũ | Token mới có thể bị từ chối; token dùng khóa bị lộ có thể vẫn được chấp nhận |
-| **Key revocation** | Đánh dấu một signing key bị compromise | Verifier chưa nhận thông tin vẫn xác minh token do khóa đó ký |
-| **User / account status** | Khóa tài khoản, xóa người dùng, đổi trạng thái rủi ro | Token cũ vẫn có thể được chấp nhận nếu chỉ kiểm tra chữ ký và exp |
-| **Permissions / roles** | Thu hồi quyền admin, đổi tenant hoặc scope | Token tự chứa có thể tiếp tục mang quyền cũ |
-| **Session / token revocation** | Logout, thu hồi refresh token hoặc token family | Vùng chưa nhận trạng thái có thể tiếp tục chấp nhận credential |
-| **Policy / authorization rules** | Thay đổi điều kiện phê duyệt hoặc giới hạn giao dịch | Cùng request có thể được quyết định khác nhau giữa các vùng |
-| **Replay state** | Ghi nhận jti đã dùng | Hai vùng có thể cùng chấp nhận assertion nếu replay store không nhất quán |
+| **JWKS / public keys** | Adding a new key or removing an old key | New tokens may be rejected; tokens signed with a leaked key may still be accepted |
+| **Key revocation** | Marking a signing key compromised | Verifiers without the update still accept tokens signed by that key |
+| **User / account status** | Locking an account, deleting a user, changing risk status | Old tokens may still be accepted if only signature and `exp` are checked |
+| **Permissions / roles** | Revoking admin role, changing tenant or scope | Self-contained tokens can keep carrying stale permissions |
+| **Session / token revocation** | Logout, revoking refresh tokens or token families | Regions lacking the state may continue accepting credentials |
+| **Policy / authorization rules** | Changing approval conditions or transaction limits | The same request may receive different decisions across regions |
+| **Replay state** | Recording a used `jti` | Two regions may both accept the same assertion if the replay store is inconsistent |
 
-Cần phân biệt **dữ liệu xác minh mật mã** với **dữ liệu authorization động**. Public key dùng để xác minh chữ ký có vòng đời và cơ chế phân phối riêng. Quyền truy cập, trạng thái tài khoản và thu hồi phiên thường cần phản ánh thay đổi nghiệp vụ nhanh hơn.
+Distinguish **cryptographic verification data** from **dynamic authorization data**. Public keys used for signature verification have their own lifecycle and distribution mechanisms. Access permissions, account status, and session revocation typically need to reflect business changes faster.
 
-## 3. Độ trễ lan truyền khác với thời hạn token
+## 3. Propagation delay differs from token lifetime
 
-Thời hạn JWT giới hạn khoảng thời gian token được chấp nhận theo claim thời gian. Nhưng thời hạn không tự đồng bộ trạng thái giữa các vùng.
+JWT expiration bounds how long a token is accepted based on time claims. However, expiration does not automatically synchronize state across regions.
 
-Giả sử access token có exp sau 30 phút. Sau 5 phút, quản trị viên thu hồi quyền của subject. Nếu verifier chỉ kiểm tra chữ ký, iss, aud và exp, token vẫn có thể được chấp nhận thêm 25 phút, dù quyền đã thay đổi.
+Suppose an access token has `exp` in 30 minutes. After 5 minutes, an administrator revokes the subject's permissions. If verifiers only check signature, `iss`, `aud`, and `exp`, the token can still be accepted for another 25 minutes even though permissions changed.
 
-Có ba khoảng thời gian khác nhau cần tính:
+There are three different time intervals to account for:
 
-1. **Token lifetime:** thời gian token được phép tồn tại theo exp và policy.
-2. **Propagation delay:** thời gian một thay đổi cần để đến mọi verifier hoặc vùng.
-3. **Cache staleness:** thời gian một thành phần có thể tiếp tục dùng dữ liệu cũ sau khi nguồn đã cập nhật.
+1. **Token lifetime:** how long a token is permitted to live per `exp` and policy.
+2. **Propagation delay:** how long it takes a change to reach all verifiers or regions.
+3. **Cache staleness:** how long a component can keep using stale data after the source updated.
 
-Một giới hạn an toàn phải xem xét cả ba. Ví dụ, nếu một vùng giữ cache quyền trong 2 phút và sự kiện thu hồi cần 30 giây để tới vùng đó, một request có thể vẫn dùng trạng thái cũ trong khoảng kết hợp tùy cách hệ thống làm mới cache. Không nên chỉ nhìn TTL mà bỏ qua độ trễ event delivery hoặc retry.
+A safe bound must account for all three. For example, if a region caches permissions for 2 minutes and a revocation event takes 30 seconds to reach that region, a request may still see stale state over the combined window depending on how the system refreshes caches. Never look only at TTL while ignoring event delivery latency or retries.
 
 ### Bounded staleness
 
-**Bounded staleness** là cam kết hoặc mục tiêu rằng dữ liệu cũ chỉ được dùng trong một khoảng tối đa đã định nghĩa. Thay vì nói “các vùng sẽ sớm đồng bộ”, hệ thống cần có ngân sách thời gian cụ thể cho từng loại trạng thái.
+**Bounded staleness** is a commitment or target that stale data may only be used within a defined maximum interval. Instead of saying "regions will sync eventually," the system needs a concrete time budget for each state category.
 
-Ví dụ minh họa:
+Illustrative examples:
 
-| Dữ liệu | Mức stale tối đa mục tiêu | Lý do |
+| Data | Target maximum staleness | Reason |
 | --- | --- | --- |
-| JWKS cho rotation định kỳ | Theo cache/rollout window đã kiểm soát | Cho phép pre-publish khóa mới và overlap |
-| Danh sách khóa compromise | Rất ngắn, có invalidation khẩn cấp | Giảm cửa sổ chấp nhận chữ ký giả mạo |
-| Quyền đọc ít rủi ro | Có thể vài phút nếu policy cho phép | Cân bằng độ sẵn sàng và độ mới |
-| Quyền quản trị hoặc thanh toán | Gần tức thời hoặc kiểm tra trạng thái trực tuyến | Hậu quả cao nếu quyền cũ tiếp tục được dùng |
-| Replay cache của one-time assertion | Nhất quán nguyên tử trên phạm vi chấp nhận | Tránh hai vùng cùng chấp nhận một assertion |
+| JWKS for scheduled rotation | Per controlled cache/rollout window | Allows pre-publishing new keys and overlap |
+| Compromised key list | Very short, with emergency invalidation | Reduces window of accepting forged signatures |
+| Low-risk read permissions | Potentially a few minutes if policy permits | Balances availability and freshness |
+| Admin or payment permissions | Near-instant or online state check | High impact if stale permissions continue working |
+| One-time assertion replay cache | Atomic consistency across acceptance scope | Prevents two regions from accepting the same assertion |
 
-Các con số cụ thể phải được xác định từ threat model, SLO, khả năng hạ tầng và hậu quả nghiệp vụ. Không có một TTL phù hợp cho mọi hệ thống.
+Concrete numbers must be derived from the threat model, SLOs, infrastructure capabilities, and business impact. No single TTL fits every system.
 
-## 4. JWKS propagation và độ trễ khi xoay vòng khóa
+## 4. JWKS propagation and latency during key rotation
 
-JWKS là tập hợp JWK mà verifier dùng để tìm public key phù hợp. Khi issuer thêm hoặc thay khóa, các verifier có thể nhận phiên bản mới ở những thời điểm khác nhau do cache, CDN, proxy và lịch refresh.
+JWKS is the set of JWKs that verifiers use to locate the right public key. When an issuer adds or replaces keys, verifiers may receive the new version at different times due to caches, CDNs, proxies, and refresh schedules.
 
-### Rotation định kỳ cần pre-publish
+### Scheduled rotation requires pre-publishing
 
-Với rotation bình thường, quy trình thường là:
+For normal rotation, the typical workflow is:
 
-1. Tạo khóa mới và công bố public JWK mới cùng public JWK cũ.
-2. Chờ JWKS mới lan truyền đến các vùng và verifier quan trọng.
-3. Chuyển issuer sang ký token mới bằng private key mới.
-4. Giữ public key cũ để xác minh token đã phát hành trước cutover.
-5. Chỉ gỡ public key cũ khi token cũ đã hết hạn và không còn nhu cầu hợp lệ cần xác minh.
+1. Generate a new key and publish the new public JWK alongside the old public JWK.
+2. Wait for the new JWKS to propagate to critical regions and verifiers.
+3. Switch the issuer to sign new tokens with the new private key.
+4. Keep the old public key to verify tokens issued before cutover.
+5. Remove the old public key only once old tokens have expired and no valid verification need remains.
 
-Nếu issuer ký bằng khóa mới trước khi verifier các vùng nhận được JWKS mới, token hợp lệ có thể bị từ chối vì unknown kid.
+If the issuer signs with the new key before regional verifiers receive the new JWKS, valid tokens may be rejected due to unknown `kid`.
 
-### JWKS cache tạo ra độ trễ có thể dự đoán
+### JWKS caches create predictable delay
 
-Verifier và proxy có thể sử dụng HTTP caching, ví dụ Cache-Control, ETag và conditional request. Cần biết:
+Verifiers and proxies may use HTTP caching, such as `Cache-Control`, `ETag`, and conditional requests. Know:
 
-- Cache lifetime thực tế ở từng hop.
-- Có proxy/CDN nào ghi đè cache directive hay không.
-- Verifier có refresh khi gặp kid chưa biết không.
-- Refresh có bị giới hạn tần suất và gộp request đồng thời không.
-- Có vùng nào chỉ tải JWKS lúc khởi động hay không.
-- Cache có thể bị giữ lâu hơn dự kiến khi endpoint JWKS lỗi hay không.
+- Effective cache lifetime at each hop.
+- Whether any proxy/CDN overrides cache directives.
+- Whether verifiers refresh upon seeing an unknown `kid`.
+- Whether refreshes are rate-limited and coalesced across concurrent requests.
+- Whether any region only loads JWKS at startup.
+- Whether caches can be held longer than expected when the JWKS endpoint errors.
 
-Khi gặp kid chưa biết, verifier có thể refresh JWKS từ URI đã cấu hình tin cậy rồi thử lại một lần có giới hạn. Không được tải khóa từ URL tùy ý trong token. Cần rate limit để attacker không thể gửi hàng loạt kid ngẫu nhiên và buộc verifier gọi JWKS liên tục.
+Upon encountering an unknown `kid`, a verifier can refresh JWKS from the trusted configured URI and retry once within limits. Never fetch keys from arbitrary URLs in tokens. Enforce rate limiting so attackers cannot send bursts of random `kid` values to force continuous JWKS calls.
 
-### Gỡ khóa cũ không đồng nghĩa thu hồi tức thời
+### Removing an old key does not mean immediate revocation
 
-Khi public key cũ bị xóa khỏi JWKS, verifier đã cache bản cũ có thể tiếp tục dùng nó cho đến khi cache hết hạn hoặc được invalidation. Vì vậy, xóa JWK khỏi endpoint là một thay đổi phân phối; nó không tự bảo đảm mọi vùng ngừng tin khóa tại cùng một thời điểm.
+When an old public key is deleted from JWKS, verifiers holding a cached copy may keep using it until their cache expires or is invalidated. Therefore, removing a JWK from an endpoint is a distribution change; it does not guarantee every region stops trusting the key simultaneously.
 
-Đối với rotation định kỳ, overlap được thiết kế để chấp nhận token cũ trong một khoảng có kiểm soát. Đối với khóa bị compromise, cần một đường thu hồi khẩn cấp có thể ghi đè cache bình thường.
+For scheduled rotation, overlap is designed to accept old tokens for a controlled window. For compromised keys, an emergency revocation path capable of overriding normal caches is required.
 
-## 5. Thu hồi khóa bị compromise cần đường lan truyền ưu tiên
+## 5. Revoking a compromised key requires a priority propagation path
 
-Nếu private signing key bị lộ, attacker có thể tạo token mới có chữ ký hợp lệ theo public key tương ứng. Tiếp tục chấp nhận key đó chỉ để tránh gián đoạn có thể cho phép attacker giả mạo danh tính hoặc quyền.
+If a private signing key is leaked, an attacker can forge new tokens with valid signatures under the corresponding public key. Continuing to accept that key merely to avoid disruption can allow attackers to spoof identities or permissions.
 
-Quy trình khẩn cấp cần phối hợp nhiều thành phần:
+Emergency procedures require coordinating multiple components:
 
-- Vô hiệu hóa quyền ký và quyền truy cập private key ở hệ thống phát hành.
-- Phát hành khóa thay thế theo quy trình khẩn cấp.
-- Đưa kid bị lộ vào danh sách từ chối hoặc trạng thái revoked được verifier kiểm tra.
-- Phát sự kiện invalidation tới các vùng, verifier, gateway và service liên quan.
-- Buộc làm mới JWKS hoặc cập nhật trust state theo kênh quản trị tin cậy.
-- Xác nhận từng vùng đã áp dụng trạng thái revoked trước khi kết thúc incident.
-- Đánh giá token được phát hành trong cửa sổ compromise và thực hiện thu hồi phiên hoặc xác thực lại khi cần.
+- Disable signing privileges and private key access in the issuing system.
+- Issue a replacement key under emergency procedures.
+- Place the compromised `kid` onto a deny list or revoked state checked by verifiers.
+- Emit invalidation events to relevant regions, verifiers, gateways, and services.
+- Force JWKS refreshes or update trust state over a trusted governance channel.
+- Confirm each region has applied the revoked state before closing the incident.
+- Assess tokens issued during the compromise window and revoke sessions or force re-authentication as needed.
 
-### Vì sao chỉ xóa JWK là chưa đủ?
+### Why is merely removing the JWK not enough?
 
-Một verifier có thể vẫn giữ public key trong cache. Nếu nó chỉ kiểm tra chữ ký bằng cache đó và không kiểm tra denylist hoặc key status mới, token giả mạo vẫn có thể được chấp nhận.
+A verifier might still hold the public key in cache. If it only checks signatures against that cache without checking a denylist or fresh key status, forged tokens can still be accepted.
 
-Một cơ chế khẩn cấp có thể là:
+An emergency mechanism might look like:
 
 ~~~text
 if token.kid in emergency_revoked_kids:
@@ -126,17 +126,17 @@ else:
     verify_signature_with_trusted_jwks
 ~~~
 
-Danh sách revoked phải đến từ control plane tin cậy, có xác thực, phiên bản và thời điểm hiệu lực rõ ràng. Không để token tự khai trạng thái khóa.
+The revoked list must come from a trusted control plane with authentication, versioning, and explicit effective timestamps. Never let a token self-assert key status.
 
-### Cân nhắc fail-closed trong incident
+### Considering fail-closed during incidents
 
-Nếu verifier không thể tải được trạng thái thu hồi mới nhất trong một incident đang diễn ra, hệ thống phải có policy xác định trước. Với endpoint quản trị, thanh toán hoặc dữ liệu nhạy cảm, có thể cần từ chối credential phụ thuộc khóa bị ảnh hưởng cho đến khi trạng thái được xác minh. Với dịch vụ ít rủi ro hơn, có thể áp dụng phương án availability có giới hạn và được phê duyệt trước.
+If a verifier cannot fetch the latest revocation state during an active incident, the system must follow a pre-defined policy. For admin, payment, or sensitive-data endpoints, credentials relying on the affected key may need rejection until state is verified. For lower-risk services, a bounded, pre-approved availability strategy can apply.
 
-Không nên tự động chuyển sang fail-open chỉ vì một vùng mất kết nối với control plane. Điều đó có thể biến lỗi đồng bộ thành cửa sổ chấp nhận token đã bị thu hồi.
+Do not automatically switch to fail-open simply because a region lost connectivity to the control plane. That can turn a synchronization failure into a window accepting revoked tokens.
 
-## 6. Quyền và vai trò thay đổi nhưng JWT tự chứa vẫn giữ claims cũ
+## 6. Permissions and roles change while self-contained JWTs retain stale claims
 
-JWT access token thường là snapshot claims tại thời điểm phát hành. Ví dụ token mang:
+A JWT access token is typically a snapshot of claims at issuance time. Example token:
 
 ~~~json
 {
@@ -148,24 +148,24 @@ JWT access token thường là snapshot claims tại thời điểm phát hành.
 }
 ~~~
 
-Sau khi token được phát hành, người dùng có thể bị gỡ role admin hoặc chuyển sang tenant khác. Payload đã ký không tự thay đổi theo cơ sở dữ liệu. Chữ ký vẫn hợp lệ cho đến khi token hết hạn hoặc một policy bổ sung từ chối nó.
+After the token is issued, the user may have their `admin` role removed or be moved to another tenant. The signed payload does not mutate automatically alongside the database. The signature remains valid until the token expires or an additional policy rejects it.
 
-Đây không hẳn là lỗi replication; ngay cả khi mọi vùng nhận cùng token, claim snapshot vẫn là dữ liệu cũ theo thiết kế. Muốn quyền thay đổi có hiệu lực nhanh, cần kết hợp token với trạng thái authorization động.
+This is not strictly a replication bug; even if every region sees the same token, snapshot claims remain stale by design. To make permission changes take effect rapidly, combine tokens with dynamic authorization state.
 
-### Các chiến lược phổ biến
+### Common strategies
 
-| Chiến lược | Cách hoạt động | Đánh đổi |
+| Strategy | How it works | Trade-offs |
 | --- | --- | --- |
-| Token lifetime ngắn | Quyền cũ tự hết hiệu lực khi token hết hạn | Giảm cửa sổ stale nhưng tăng tần suất cấp token |
-| Authorization lookup | Service tra cứu quyền hoặc trạng thái hiện tại | Cập nhật nhanh hơn nhưng thêm phụ thuộc mạng/cache |
-| Token introspection | Resource Server hỏi AS token còn active không | Tập trung trạng thái nhưng tăng latency và tải |
-| Subject/session version | Token mang version; service so sánh với version hiện tại | Có thể phát hiện token cũ bằng một lookup nhỏ |
-| Revocation/denylist | Đánh dấu token hoặc session bị thu hồi | Hiệu quả nếu trạng thái lan truyền đủ nhanh |
-| Sender-constrained token | Ràng buộc credential với khóa/chứng thư | Giảm rủi ro token bị đánh cắp; không tự cập nhật quyền |
+| Short token lifetime | Stale permissions naturally expire with the token | Shrinks stale window but increases token issuance rate |
+| Authorization lookup | Service looks up current permissions or status | Faster updates but adds network/cache dependencies |
+| Token introspection | Resource Server asks AS whether token is still active | Centralizes state but increases latency and load |
+| Subject/session version | Token carries version; service compares with current version | Detects stale tokens via a small lookup |
+| Revocation/denylist | Marks token or session as revoked | Effective if state propagates fast enough |
+| Sender-constrained token | Binds credential to key/certificate | Reduces theft risk; does not auto-update permissions |
 
-### Authorization version hoặc epoch
+### Authorization version or epoch
 
-Một hệ thống có thể lưu phiên bản authorization của subject hoặc session. Token mang phiên bản tại lúc phát hành:
+A system can store a subject's or session's authorization version. The token carries the version at issuance time:
 
 ~~~json
 {
@@ -175,49 +175,49 @@ Một hệ thống có thể lưu phiên bản authorization của subject hoặ
 }
 ~~~
 
-Khi quyền thay đổi, hệ thống tăng version hiện tại lên 43. Service kiểm tra version trong token với version hiện tại. Token có version 42 bị từ chối nếu policy yêu cầu khớp tuyệt đối.
+When permissions change, the system increments the current version to 43. Services compare the token's version with the current version. Tokens with version 42 are rejected if policy requires an exact match.
 
-Cách này chỉ hiệu quả nếu dữ liệu version được đọc từ nguồn đủ mới. Nếu mỗi vùng cache version cũ quá lâu, vấn đề propagation vẫn còn. Có thể dùng version cho một subject, tenant, client hoặc policy domain tùy cách quản lý.
+This approach works only if version data is read from a sufficiently fresh source. If each region caches old versions for too long, the propagation problem remains. Versions can be scoped to a subject, tenant, client, or policy domain depending on governance.
 
-Không nên tăng version cho mọi thay đổi nhỏ nếu gây invalidation quá rộng. Cần xác định phạm vi version và cách xử lý token đang được sử dụng.
+Avoid bumping versions for every minor change if it triggers overly broad invalidation. Define version scope and how in-flight tokens are handled.
 
-## 7. Thu hồi token, session và refresh token giữa các vùng
+## 7. Revoking tokens, sessions, and refresh tokens across regions
 
-Một số loại thu hồi cần được phân biệt:
+Several revocation types must be distinguished:
 
-- **Access-token revocation:** token hiện tại không còn được chấp nhận.
-- **Refresh-token revocation:** không cho phép dùng refresh token để cấp access token mới.
-- **Token-family revocation:** vô hiệu hóa cả nhóm token liên quan đến một phiên hoặc chuỗi refresh.
-- **Session revocation:** kết thúc phiên đăng nhập hoặc phiên thiết bị.
-- **Account disablement:** vô hiệu hóa danh tính hoặc ngăn mọi phiên mới.
-- **Key revocation:** ngừng tin cậy mọi token được ký bằng khóa bị thu hồi, trừ khi policy có ngoại lệ được xác định rõ.
+- **Access-token revocation:** the current token is no longer accepted.
+- **Refresh-token revocation:** disallowing use of the refresh token to obtain new access tokens.
+- **Token-family revocation:** invalidating the entire group of tokens linked to a session or refresh chain.
+- **Session revocation:** terminating a login session or device session.
+- **Account disablement:** disabling an identity or blocking all new sessions.
+- **Key revocation:** ceasing trust in all tokens signed by a revoked key, unless policy explicitly defines exceptions.
 
-RFC 7009 định nghĩa OAuth token revocation endpoint; RFC 7662 định nghĩa token introspection để resource server truy vấn trạng thái token. Các cơ chế này không tự quyết định replication topology của hệ thống. Tổ chức vẫn phải bảo đảm trạng thái thu hồi đến các vùng và được áp dụng theo SLA nội bộ.
+RFC 7009 defines the OAuth token revocation endpoint; RFC 7662 defines token introspection for resource servers to query token state. These mechanisms do not dictate the system's replication topology. Organizations must still ensure revocation state reaches regions and is enforced within internal SLAs.
 
-### Denylist theo jti hoặc token identifier
+### Denylist by jti or token identifier
 
-Một denylist có thể lưu định danh token bị thu hồi cho đến khi token không còn hiệu lực. Khóa bản ghi thường cần gắn với issuer và định danh token để tránh va chạm giữa các issuer.
+A denylist can store revoked token identifiers until the tokens expire. Record keys usually need to pair the issuer and token identifier to avoid cross-issuer collisions.
 
-Nếu chỉ lưu denylist ở một vùng, request đến vùng khác có thể chưa thấy trạng thái mới. Có thể dùng replication, event invalidation, hoặc tra cứu trung tâm cho các request nhạy cảm.
+If the denylist is stored only in one region, requests arriving in another region may not see the update yet. Use replication, event invalidation, or centralized lookup for sensitive requests.
 
-### Logout không tự làm JWT biến mất
+### Logout does not automatically make JWTs vanish
 
-Nếu access token tự chứa vẫn còn hạn và verifier không kiểm tra session/revocation state, thao tác logout ở một vùng không tự khiến mọi vùng từ chối token. Cần xác định logout có nghĩa là:
+If a self-contained access token remains unexpired and verifiers do not check session/revocation state, a logout in one region does not automatically cause all regions to reject the token. Define what logout means:
 
-- Chỉ xóa cookie/token ở client.
-- Thu hồi refresh token.
-- Thu hồi toàn bộ token family.
-- Thu hồi session trên mọi vùng.
-- Thêm access-token identifier vào denylist.
-- Tăng session/authz version.
+- Clearing client-side cookies/tokens only.
+- Revoking the refresh token.
+- Revoking the entire token family.
+- Revoking the session across all regions.
+- Adding the access-token identifier to a denylist.
+- Incrementing the session/authz version.
 
-Mỗi lựa chọn có độ trễ và chi phí khác nhau. UI hiển thị “đã đăng xuất” không chứng minh mọi Resource Server đã nhận trạng thái thu hồi.
+Each option has different latency and cost. A UI showing "logged out" does not prove every Resource Server has received the revocation state.
 
-## 8. Lan truyền thay đổi bằng event và invalidation
+## 8. Propagating changes via events and invalidation
 
-Một mô hình thường gặp là phát sự kiện khi khóa, quyền hoặc session thay đổi. Các consumer ở từng vùng nhận sự kiện và cập nhật cache cục bộ.
+A common pattern is emitting events when keys, permissions, or sessions change. Consumers in each region receive events and update local caches.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -230,79 +230,79 @@ Ví dụ:
 }
 ~~~
 
-Một event về thay đổi quyền có thể chứa subject hoặc authorization domain, version mới và thời điểm hiệu lực. Không nên đưa private key, access token hoặc dữ liệu nhạy cảm không cần thiết vào event.
+A permission-change event may carry the subject or authorization domain, new version, and effective timestamp. Never put private keys, access tokens, or unnecessary sensitive data into events.
 
-### Yêu cầu đối với event propagation
+### Requirements for event propagation
 
-- **Authenticated producer:** consumer xác minh event đến từ control plane hoặc producer được phép.
-- **Integrity:** event không thể bị sửa đổi trên đường truyền hoặc trong broker.
-- **Ordering/version:** consumer phát hiện event cũ, trùng hoặc đến sai thứ tự.
-- **Idempotency:** xử lý lại cùng event không làm trạng thái sai.
-- **Durability:** event không bị mất khi consumer tạm thời offline.
-- **Retry and dead-letter:** lỗi xử lý có cơ chế retry và cảnh báo.
-- **Acknowledgement:** chỉ xác nhận đã xử lý sau khi trạng thái được ghi bền vững.
-- **Reconciliation:** consumer định kỳ so sánh version hoặc snapshot với nguồn chuẩn.
+- **Authenticated producer:** consumers verify the event came from the control plane or an authorized producer.
+- **Integrity:** events cannot be modified in transit or inside the broker.
+- **Ordering/version:** consumers detect stale, duplicate, or out-of-order events.
+- **Idempotency:** reprocessing the same event does not corrupt state.
+- **Durability:** events are not lost when consumers are temporarily offline.
+- **Retry and dead-letter:** processing failures have retry and alerting mechanisms.
+- **Acknowledgement:** acknowledge completion only after state is durably persisted.
+- **Reconciliation:** consumers periodically compare versions or snapshots against the source of truth.
 
-Event invalidation có thể giảm độ trễ nhưng không nên là nguồn duy nhất bảo đảm trạng thái cuối cùng. Cần một cơ chế đối soát để phát hiện consumer bỏ lỡ event hoặc cache bị lệch.
+Event invalidation reduces latency, yet should not be the sole guarantee of eventual correctness. A reconciliation mechanism is needed to detect missed events or cache drift.
 
-### Version giúp xử lý event đến sai thứ tự
+### Versions handle out-of-order events
 
-Giả sử vùng A nhận version 12 rồi sau đó nhận event version 11 do retry hoặc mạng. Consumer không được ghi đè trạng thái mới bằng dữ liệu cũ. Chỉ áp dụng event nếu version mới hơn version đã lưu, hoặc dùng sequence/transaction có quy tắc tương đương.
+Suppose Region A receives version 12 and later receives event version 11 due to retries or network delays. The consumer must not overwrite newer state with older data. Apply events only if the version is newer than the stored version, or use sequences/transactions with equivalent rules.
 
-## 9. Control plane và data plane
+## 9. Control plane and data plane
 
-Trong hệ thống nhiều vùng, nên phân biệt:
+In multi-region systems, distinguish:
 
-- **Control plane:** nơi quản trị và phân phối thay đổi khóa, policy, quyền, trạng thái thu hồi và cấu hình tin cậy.
-- **Data plane:** nơi tiếp nhận request thực tế và xác minh token, kiểm tra quyền hoặc xử lý nghiệp vụ.
+- **Control plane:** where changes to keys, policies, permissions, revocation state, and trust configs are governed and distributed.
+- **Data plane:** where live requests arrive and tokens are verified, permissions checked, or business logic executed.
 
-Control plane có thể phát hành một trạng thái mới; data plane ở từng vùng cần xác nhận đã áp dụng trạng thái đó. Chỉ biết control plane đã ghi thành công không có nghĩa mọi verifier đã nhận cập nhật.
+The control plane can publish a new state; the data plane in each region must confirm it has applied that state. Knowing the control plane committed a write does not mean every verifier has received the update.
 
-Một trạng thái phân phối có thể gồm:
+A distribution status record might include:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| `state_version` | Phiên bản mới nhất của trạng thái |
-| `published_at` | Thời điểm control plane công bố |
-| `received_at` | Thời điểm vùng nhận dữ liệu |
-| `applied_at` | Thời điểm verifier thực sự áp dụng |
-| `source` | Nguồn phát hành trạng thái |
-| `effective_at` | Thời điểm chính sách bắt đầu có hiệu lực |
-| `checksum` | Kiểm tra tính nhất quán của snapshot nếu phù hợp |
+| `state_version` | Latest state version |
+| `published_at` | Timestamp when control plane published |
+| `received_at` | Timestamp when region received data |
+| `applied_at` | Timestamp when verifiers actually applied it |
+| `source` | State issuing source |
+| `effective_at` | Timestamp when policy takes effect |
+| `checksum` | Snapshot consistency check if applicable |
 
-Với thay đổi khẩn cấp, cần xác nhận `applied_at` ở từng vùng. Một dashboard chỉ hiển thị event đã publish là chưa đủ để chứng minh trạng thái đã có hiệu lực trên data plane.
+For emergency changes, confirm `applied_at` in every region. A dashboard showing only that an event was published is insufficient to prove state is live on the data plane.
 
-## 10. Multi-region: nhất quán mạnh hay nhất quán cuối cùng?
+## 10. Multi-region: strong consistency or eventual consistency?
 
-Các hệ thống nhiều vùng thường phải cân bằng latency, availability và consistency. Không phải mọi loại dữ liệu đều cần cùng một mô hình.
+Multi-region systems typically balance latency, availability, and consistency. Not every data category requires the same model.
 
-| Dữ liệu | Mô hình có thể phù hợp | Lý do |
+| Data | Potentially suitable model | Reason |
 | --- | --- | --- |
-| JWKS cho rotation định kỳ | Eventual consistency có overlap và cache bound | Có thể công bố khóa mới trước khi dùng |
-| Emergency key revocation | Strong coordination hoặc fast invalidation có xác nhận | Cần hạn chế nhanh việc chấp nhận khóa bị lộ |
-| Quyền đọc ít rủi ro | Bounded eventual consistency | Có thể chấp nhận độ trễ ngắn theo policy |
-| Quyền admin, chuyển tiền | Online check hoặc consistency mạnh hơn | Chi phí của stale authorization cao |
-| Replay cache one-time proof | Atomic shared state hoặc partitioning bảo đảm cùng key về một nơi | Hai vùng không được cùng chấp nhận một proof |
-| Audit events | Durable event stream và reconciliation | Không được mất lịch sử quyết định |
+| JWKS for scheduled rotation | Eventual consistency with overlap and bounded cache | New keys can be published before use |
+| Emergency key revocation | Strong coordination or fast confirmed invalidation | Must rapidly halt acceptance of leaked keys |
+| Low-risk read permissions | Bounded eventual consistency | Short lag can be tolerated per policy |
+| Admin permissions, funds transfers | Online check or stronger consistency | High cost of stale authorization |
+| One-time proof replay cache | Atomic shared state or partitioning routing same key to one place | Two regions must never accept the same proof |
+| Audit events | Durable event stream and reconciliation | Decision history must not be lost |
 
-Không nên tuyên bố toàn hệ thống “strongly consistent” nếu chỉ một kho dữ liệu có tính nhất quán mạnh. Cache tại gateway, CDN, service process và local replica vẫn có thể giữ trạng thái cũ.
+Never claim an entire system is "strongly consistent" merely because one datastore has strong consistency. Caches at gateways, CDNs, service processes, and local replicas can still retain stale state.
 
-### Khi các vùng bị partition
+### When regions are partitioned
 
-Nếu một vùng mất liên lạc với control plane hoặc kho trạng thái trung tâm, nó không thể biết chắc có thay đổi mới nào vừa xảy ra. Hành vi cần dựa trên risk tier:
+If a region loses connectivity with the control plane or central state store, it cannot be certain whether new changes just occurred. Behavior must follow risk tiers:
 
-- Với quyết định nhạy cảm, có thể từ chối hoặc yêu cầu kiểm tra trực tuyến khi không xác minh được trạng thái.
-- Với tác vụ ít rủi ro, có thể cho phép stale state trong một ngân sách thời gian đã định nghĩa.
-- Khi stale budget vượt ngưỡng, chuyển sang trạng thái hạn chế thay vì tiếp tục dùng cache vô thời hạn.
-- Ghi nhận rõ vùng nào đang hoạt động với trạng thái cũ và cảnh báo vận hành.
+- For sensitive decisions, reject or require online verification when state cannot be confirmed.
+- For lower-risk operations, allow stale state within a defined time budget.
+- When the stale budget is exceeded, transition to restricted mode instead of using caches indefinitely.
+- Clearly record which regions are operating with stale state and alert operations.
 
-Availability không nên được duy trì bằng cách âm thầm bỏ qua thu hồi hoặc authorization version.
+Availability should never be maintained by silently ignoring revocations or authorization versions.
 
-## 11. Thiết kế ngân sách độ trễ cho từng loại cập nhật
+## 11. Designing latency budgets for each update type
 
-Mỗi loại trạng thái cần có một ngân sách end-to-end, không chỉ một TTL cache.
+Every state type needs an end-to-end budget, not just a cache TTL.
 
-Ví dụ ngân sách cập nhật một thay đổi quyền:
+Example propagation budget for a permission change:
 
 ~~~text
 change_committed
@@ -313,7 +313,7 @@ change_committed
     -> next_authorization_check_uses_new_state
 ~~~
 
-Tổng thời gian có thể gồm:
+Total time may consist of:
 
 ~~~text
 propagationDelay =
@@ -324,137 +324,137 @@ propagationDelay =
     + requestVisibilityDelay
 ~~~
 
-Nếu hệ thống dùng polling thay vì event, cần cộng thêm khoảng polling và thời gian retry. Nếu một service có cache thứ cấp, cần tính cả TTL hoặc invalidation của cache đó.
+If the system uses polling instead of events, add the polling interval and retry time. If a service maintains a secondary cache, include that cache's TTL or invalidation delay as well.
 
-### Ví dụ ngân sách minh họa
+### Illustrative budget example
 
-Giả sử một thay đổi quyền cần có hiệu lực trong tối đa 60 giây:
+Suppose a permission change must take effect within at most 60 seconds:
 
-| Thành phần | Ngân sách ví dụ |
+| Component | Example budget |
 | --- | ---: |
-| Ghi trạng thái và publish event | 5 giây |
-| Broker giao đến các vùng | 10 giây |
-| Consumer áp dụng và invalidation | 10 giây |
-| Cache phụ hết hạn hoặc refresh | 20 giây |
-| Dự phòng và kiểm tra | 15 giây |
-| **Tổng** | **60 giây** |
+| Commit state and publish event | 5 seconds |
+| Broker delivery to regions | 10 seconds |
+| Consumer application and invalidation | 10 seconds |
+| Secondary cache expiry or refresh | 20 seconds |
+| Buffer and verification | 15 seconds |
+| **Total** | **60 seconds** |
 
-Nếu một thành phần vượt ngân sách, hệ thống cần cảnh báo và có hành vi hạn chế phù hợp. Các con số trên chỉ minh họa cách phân bổ; cần đo latency thực tế và đặt SLO phù hợp với rủi ro.
+If any component exceeds its budget, the system must alert and enter appropriate restricted behavior. These numbers merely illustrate budget allocation; measure actual latency and set SLOs aligned with risk.
 
-## 12. Quan sát propagation và phát hiện vùng stale
+## 12. Observing propagation and detecting stale regions
 
-Không thể quản lý độ trễ nếu hệ thống không đo được nó. Cần quan sát cả trạng thái control plane lẫn data plane.
+Latency cannot be managed if the system does not measure it. Monitor both control plane and data plane state.
 
-### Chỉ số nên thu thập
+### Metrics to collect
 
-- Thời gian từ lúc thay đổi được commit đến khi publish event.
-- Thời gian event tới từng vùng.
-- Thời gian consumer áp dụng và invalidation cache.
-- Version mới nhất tại control plane và version đang dùng tại từng vùng.
-- Tuổi của JWKS cache và thời điểm refresh thành công gần nhất.
-- Số request bị từ chối do unknown kid.
-- Số token bị từ chối do revoked kid, revoked jti hoặc authz version mismatch.
-- Tỷ lệ quyết định authorization khác nhau giữa các vùng.
-- Số lần verifier không thể truy cập control plane hoặc introspection endpoint.
-- Số vùng vượt stale budget.
+- Time from state commit to event publication.
+- Time for events to reach each region.
+- Time for consumers to apply updates and invalidate caches.
+- Latest version at the control plane vs. active version in each region.
+- Age of JWKS cache and timestamp of last successful refresh.
+- Number of requests rejected due to unknown `kid`.
+- Number of tokens rejected due to revoked `kid`, revoked `jti`, or authz version mismatch.
+- Rate of divergent authorization decisions across regions.
+- Number of times verifiers failed to reach the control plane or introspection endpoint.
+- Number of regions exceeding their stale budget.
 
-Không ghi nguyên access token, private key hoặc assertion vào metric/log. Có thể ghi issuer đã được chuẩn hóa, kid, state version, region, decision reason và timestamp theo chính sách bảo vệ dữ liệu.
+Never write raw access tokens, private keys, or assertions into metrics/logs. Normalized issuer, `kid`, state version, region, decision reason, and timestamps may be recorded per data protection policy.
 
-### Phân biệt event delivered và state applied
+### Distinguishing event delivered from state applied
 
-Một message broker báo event đã giao không chứng minh consumer đã cập nhật cache thành công. Cần theo dõi ít nhất:
+A message broker reporting an event delivered does not prove the consumer successfully updated its cache. Track at least:
 
-1. Event đã được publish.
-2. Event đã được consumer nhận.
-3. Trạng thái đã được ghi bền vững.
-4. Cache đã được invalidated hoặc thay thế.
-5. Request mới thực sự dùng version mới.
+1. Event published.
+2. Event received by consumer.
+3. State durably persisted.
+4. Cache invalidated or replaced.
+5. New requests actually using the new version.
 
-Đây là các mốc khác nhau và nên có telemetry tương ứng.
+These are distinct milestones and should have corresponding telemetry.
 
-## 13. Kiểm thử độ trễ và lỗi lan truyền
+## 13. Testing propagation latency and failures
 
-Kiểm thử không chỉ xác nhận đường đi thành công trong điều kiện bình thường. Cần mô phỏng vùng nhận cập nhật chậm, mất event hoặc giữ cache cũ.
+Testing must not only verify the happy path under normal conditions. Simulate regions receiving late updates, losing events, or holding stale caches.
 
-| Tình huống kiểm thử | Kết quả mong đợi |
+| Test scenario | Expected result |
 | --- | --- |
-| JWKS mới đã publish nhưng một vùng còn cache cũ | Token dùng key mới chỉ được phát hành sau pre-publish window hoặc verifier refresh có giới hạn |
-| Unknown kid xuất hiện đồng thời ở nhiều request | Refresh được gộp/rate limit, không tạo JWKS request storm |
-| Public key cũ bị gỡ khỏi JWKS nhưng verifier cache chưa hết hạn | Rotation bình thường vẫn xác minh token cũ trong overlap; incident compromise phải áp dụng revoked-kid state |
-| Sự kiện revoke bị giao trùng | Consumer xử lý idempotent, trạng thái không bị thay đổi sai |
-| Event version cũ đến sau version mới | Consumer bỏ qua event cũ |
-| Một vùng mất kết nối broker | Cảnh báo stale state, replay event hoặc reconcile khi kết nối phục hồi |
-| Quyền admin bị thu hồi | Quyết định nhạy cảm không tiếp tục dựa vào role cũ quá stale budget |
-| Logout ở vùng A, request đến vùng B | Hành vi phù hợp với SLA thu hồi đã công bố; không giả định logout tự đồng bộ |
-| Introspection endpoint không khả dụng | Thực hiện failure policy theo risk tier, không tự động tin token chưa kiểm tra |
-| Hai vùng nhận cùng one-time assertion đồng thời | Chỉ một vùng có thể ghi replay state thành công |
-| Clock lệch giữa các vùng | exp, nbf, iat được đánh giá theo clock policy đã thống nhất và có monitoring |
+| New JWKS published while one region holds stale cache | Tokens using new key issued only after pre-publish window or bounded verifier refresh |
+| Unknown `kid` appears simultaneously across many requests | Refreshes are coalesced/rate-limited; no JWKS request storm |
+| Old public key removed from JWKS while verifier cache unexpired | Normal rotation still verifies old tokens during overlap; compromise incidents enforce revoked-`kid` state |
+| Revoke event delivered twice | Consumer handles idempotently without corrupting state |
+| Older-version event arrives after newer version | Consumer ignores stale event |
+| A region loses broker connectivity | Alerts on stale state; replays events or reconciles when connectivity returns |
+| Admin privileges revoked | Sensitive decisions stop relying on old role beyond stale budget |
+| Logout in Region A, request arrives in Region B | Behavior matches published revocation SLA; never assume logout auto-syncs |
+| Introspection endpoint unavailable | Enforces risk-tier failure policy; never auto-trusts unchecked tokens |
+| Two regions receive the same one-time assertion concurrently | Only one region succeeds in recording replay state |
+| Clock skew between regions | `exp`, `nbf`, `iat` evaluated under agreed clock policy with monitoring |
 
-Có thể dùng fault injection để trì hoãn, đảo thứ tự, nhân đôi hoặc làm mất event. Mục tiêu là xác nhận hệ thống phát hiện stale state và phản ứng đúng, không chỉ kiểm tra happy path.
+Fault injection can be used to delay, reorder, duplicate, or drop events. The goal is confirming the system detects stale state and responds properly, not just testing the happy path.
 
-## 14. Các lỗi thường gặp
+## 14. Common mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Chỉ xóa key khỏi JWKS để thu hồi khẩn cấp | Verifier cache cũ vẫn có thể chấp nhận token | Có revoked-kid state và invalidation ưu tiên |
-| Dùng một TTL cho mọi loại cache | Quyền nhạy cảm stale quá lâu hoặc cache vô ích | Đặt stale budget theo loại dữ liệu và risk tier |
-| Cho rằng publish event nghĩa là mọi vùng đã cập nhật | Một số consumer có thể chưa nhận hoặc chưa áp dụng | Theo dõi applied version từng vùng |
-| Không có version/sequence cho event | Event cũ đến sau có thể ghi đè trạng thái mới | Dùng version và từ chối update cũ |
-| Dùng cache cục bộ cho replay protection đa vùng | Cùng assertion có thể được chấp nhận ở hai vùng | Dùng atomic shared replay state hoặc partitioning bảo đảm |
-| Dùng access token tự chứa để phản ánh quyền tức thời | Claim quyền cũ vẫn hợp lệ đến exp | Introspection, authz version, denylist hoặc lookup động |
-| Logout chỉ xóa cookie phía client | Token đã sao chép vẫn có thể được sử dụng | Thu hồi session/token theo policy |
-| Fail-open khi control plane mất kết nối | Token/key/quyền đã thu hồi có thể tiếp tục được chấp nhận | Fail policy theo risk tier và stale budget |
-| Không kiểm tra clock giữa các vùng | Sai lệch exp/nbf làm chấp nhận hoặc từ chối sai | Đồng bộ thời gian và giới hạn clock skew |
-| Chỉ đo broker delivery latency | Không biết cache đã áp dụng hay request đã thấy trạng thái mới | Đo tới applied state và decision path |
-| Không kiểm thử partition và event reorder | Lỗi chỉ xuất hiện khi sự cố thật xảy ra | Fault injection và reconciliation test |
+| Removing key from JWKS alone for emergency revocation | Verifiers with old caches keep accepting tokens | Maintain revoked-`kid` state and priority invalidation |
+| Using one TTL for all cache types | Sensitive permissions stay stale too long or caches are wasted | Set stale budgets per data type and risk tier |
+| Assuming event publication means all regions updated | Some consumers may not have received or applied it | Track applied version per region |
+| Lacking version/sequence on events | Late old events overwrite newer state | Use versions and reject older updates |
+| Using local caches for multi-region replay protection | Same assertion accepted in two regions | Use atomic shared replay state or deterministic partitioning |
+| Relying on self-contained access tokens for instant permission changes | Stale permission claims remain valid until `exp` | Introspection, authz version, denylist, or dynamic lookup |
+| Logout only clears client-side cookies | Copied tokens remain usable | Revoke sessions/tokens per policy |
+| Failing open when control plane disconnects | Revoked tokens/keys/permissions keep being accepted | Failure policies per risk tier and stale budget |
+| Ignoring clock drift across regions | `exp`/`nbf` mismatches cause false accepts or rejects | Time synchronization and bounded clock skew |
+| Measuring only broker delivery latency | Unknown if caches applied or requests see new state | Measure through applied state and decision path |
+| Failing to test partitions and event reordering | Bugs appear only during real outages | Fault injection and reconciliation tests |
 
-## 15. Checklist thiết kế propagation an toàn
+## 15. Safe propagation design checklist
 
-**Với khóa và JWKS**
+**For keys and JWKS**
 
-- Xác định cache TTL, nguồn JWKS tin cậy và lịch refresh ở từng vùng.
-- Pre-publish public key mới trước khi issuer bắt đầu ký bằng key đó.
-- Giữ public key cũ trong overlap theo maximum token lifetime và clock skew.
-- Có revoked-kid mechanism riêng cho key compromise.
-- Có refresh/invalidation khẩn cấp và xác nhận applied state ở từng vùng.
-- Rate limit unknown-kid refresh và không tải key từ URL do token kiểm soát.
+- Define cache TTL, trusted JWKS source, and refresh schedule per region.
+- Pre-publish new public keys before the issuer starts signing with them.
+- Retain old public keys during overlap covering maximum token lifetime and clock skew.
+- Maintain a dedicated revoked-`kid` mechanism for key compromises.
+- Support emergency refresh/invalidation and confirm applied state in every region.
+- Rate-limit unknown-`kid` refreshes and never fetch keys from token-controlled URLs.
 
-**Với quyền, tài khoản và session**
+**For permissions, accounts, and sessions**
 
-- Xác định claim nào là snapshot và claim nào phải tra cứu động.
-- Đặt stale budget theo mức rủi ro của hành động.
-- Dùng authorization version, introspection, denylist hoặc lookup khi cần thu hồi nhanh.
-- Phân biệt access token, refresh token, token family, session và account revocation.
-- Đảm bảo logout và account disablement có semantics rõ trên mọi vùng.
-- Không để token có quyền nhạy cảm tồn tại lâu hơn nhu cầu.
+- Identify which claims are snapshots and which require dynamic lookup.
+- Set stale budgets per action risk level.
+- Use authorization versions, introspection, denylists, or lookups when fast revocation is needed.
+- Distinguish access token, refresh token, token family, session, and account revocation.
+- Ensure logout and account disablement have clear semantics across all regions.
+- Never let tokens with sensitive permissions live longer than necessary.
 
-**Với event và multi-region**
+**For events and multi-region**
 
-- Xác thực producer, bảo vệ integrity và giới hạn quyền publish.
-- Dùng event ID, version/sequence và idempotent consumer.
-- Bảo đảm event durable, retry và dead-letter handling.
-- Có reconciliation để phát hiện event bị mất hoặc cache lệch.
-- Theo dõi published, received, applied và cache-invalidated time.
-- Định nghĩa hành vi khi partition hoặc stale budget bị vượt.
+- Authenticate producers, protect integrity, and restrict publish permissions.
+- Use event IDs, versions/sequences, and idempotent consumers.
+- Ensure event durability, retries, and dead-letter handling.
+- Maintain reconciliation to detect lost events or cache drift.
+- Track published, received, applied, and cache-invalidated timestamps.
+- Define behavior when partitioned or stale budgets are exceeded.
 
-**Với vận hành**
+**For operations**
 
-- Đặt SLO propagation cho từng loại trạng thái.
-- Cảnh báo theo region/version lag và stale age.
-- Kiểm thử delay, duplicate, reorder, lost event và concurrent request.
-- Chọn fail-open/fail-closed theo rủi ro và quyết định cần bảo vệ.
-- Không ghi token hoặc khóa bí mật vào log/metric.
-- Có runbook cho key compromise, mass revocation và authorization policy change.
+- Set propagation SLOs per state category.
+- Alert on region/version lag and stale age.
+- Test delays, duplicates, reordering, lost events, and concurrent requests.
+- Choose fail-open/fail-closed based on risk and the decision being protected.
+- Never log tokens or secret keys into logs/metrics.
+- Maintain runbooks for key compromise, mass revocation, and authorization policy changes.
 
-**Ghi nhớ:** Trong hệ thống nhiều vùng, chữ ký hợp lệ và token chưa hết hạn không bảo đảm khóa, quyền hoặc session vẫn được chấp nhận ở mọi nơi. JWKS cache, event delivery, authorization cache và replication tạo ra các cửa sổ stale khác nhau. Hãy đặt stale budget theo rủi ro, theo dõi version đã áp dụng tại từng vùng, dùng invalidation khẩn cấp cho khóa bị compromise và kiểm tra trạng thái authorization động cho hành động nhạy cảm. Eventual consistency có thể phù hợp với rotation định kỳ hoặc quyền ít rủi ro; thu hồi khóa, quyền quản trị và replay protection cần cơ chế mạnh hơn và hành vi rõ khi mất kết nối.
+**Takeaway:** In multi-region systems, a valid signature and an unexpired token do not guarantee that keys, permissions, or sessions remain accepted everywhere. JWKS caches, event delivery, authorization caches, and replication create varying staleness windows. Set risk-based stale budgets, track applied versions per region, use emergency invalidation for compromised keys, and check dynamic authorization state for sensitive actions. Eventual consistency may suit scheduled rotation or low-risk permissions; key revocation, admin privileges, and replay protection require stronger mechanisms and explicit behavior upon disconnect.
 
-### Tài liệu chuẩn để tra cứu
+### Reference standards
 
-- **RFC 7517 — JSON Web Key (JWK):** JWK, JWKS và thuộc tính khóa.
-- **RFC 7519 — JSON Web Token (JWT):** claims thời gian, issuer, audience và token identifier.
-- **RFC 8725 — JSON Web Token Best Current Practices:** xác minh JWT, thuật toán và khóa tin cậy.
-- **RFC 7009 — OAuth 2.0 Token Revocation:** thu hồi access token và refresh token.
-- **RFC 7662 — OAuth 2.0 Token Introspection:** truy vấn trạng thái token từ Authorization Server.
-- **RFC 9111 — HTTP Caching:** cache directives, freshness và revalidation áp dụng cho phân phối JWKS qua HTTP.
-- **RFC 8693 — OAuth 2.0 Token Exchange:** cấp token theo audience, actor và delegation giữa các service.
-- **RFC 9700 — Best Current Practice for OAuth 2.0 Security:** khuyến nghị giảm rủi ro token và bảo vệ authorization flow.
+- **RFC 7517 — JSON Web Key (JWK):** JWK, JWKS, and key attributes.
+- **RFC 7519 — JSON Web Token (JWT):** time claims, issuer, audience, and token identifiers.
+- **RFC 8725 — JSON Web Token Best Current Practices:** JWT verification, algorithms, and trusted keys.
+- **RFC 7009 — OAuth 2.0 Token Revocation:** revoking access tokens and refresh tokens.
+- **RFC 7662 — OAuth 2.0 Token Introspection:** querying token status from the Authorization Server.
+- **RFC 9111 — HTTP Caching:** cache directives, freshness, and revalidation applied to HTTP JWKS distribution.
+- **RFC 8693 — OAuth 2.0 Token Exchange:** issuing tokens by audience, actor, and delegation across services.
+- **RFC 9700 — Best Current Practice for OAuth 2.0 Security:** recommendations for reducing token risks and protecting authorization flows.

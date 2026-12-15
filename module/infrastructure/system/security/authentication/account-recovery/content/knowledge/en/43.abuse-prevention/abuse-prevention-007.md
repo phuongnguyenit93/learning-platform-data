@@ -1,113 +1,113 @@
 # Abuse response escalation
 
-Một đợt tăng yêu cầu khôi phục có thể xuất phát từ lỗi ứng dụng, người dùng retry, bot gửi thư hàng loạt hoặc một chiến dịch chiếm tài khoản. Các tình huống này có thể tạo tín hiệu giống nhau nhưng cần phản ứng khác nhau.
+A spike in recovery requests can stem from an application bug, user retries, a spam bot, or an account takeover campaign. These scenarios can generate similar signals yet require different responses.
 
-**Abuse response escalation** là việc nâng mức ứng phó khi bằng chứng, tác động hoặc độ khẩn cấp thay đổi: từ quan sát và giới hạn cục bộ tới điều tra thủ công hoặc xử lý sự cố. Mục tiêu là ngăn thiệt hại với phạm vi phù hợp, giữ đường khôi phục cho người hợp lệ và tránh để kẻ tấn công điều khiển phản ứng của hệ thống.
+**Abuse response escalation** is raising the response level when evidence, impact, or urgency changes: from observation and local throttling to manual investigation or incident response. The goal is to prevent damage at an appropriate scope, preserve a recovery path for legitimate users, and keep attackers from steering the system's reaction.
 
-Trong khôi phục tài khoản, phản ứng quá mạnh có thể gây hại trực tiếp. Nếu người chưa xác thực chỉ cần gửi nhiều request để hệ thống khóa đăng nhập hoặc thu hồi mọi session của nạn nhân, cơ chế phòng vệ đã trở thành một công cụ từ chối dịch vụ.
+In account recovery, an overly aggressive reaction can cause direct harm. If an unauthenticated caller can get the system to lock logins or revoke all of a victim's sessions simply by sending many requests, the defense mechanism has become a denial-of-service tool.
 
-## 1. Tách nghi ngờ, tác động và bằng chứng sở hữu
+## 1. Separate suspicion, impact, and proof of ownership
 
-Không nên dùng một nhãn “rủi ro cao” cho mọi quyết định. Cần phân biệt ít nhất ba câu hỏi:
+Do not apply a single "high risk" label to every decision. At least three questions must be distinguished:
 
-1. Có cơ sở đến đâu để cho rằng hành vi đang gây hại?
-2. Thiệt hại đang xảy ra hoặc có thể xảy ra nghiêm trọng đến mức nào?
-3. Người đang yêu cầu khôi phục đã cung cấp bằng chứng nào về quyền kiểm soát tài khoản?
+1. How well-founded is the belief that the behavior is harmful?
+2. How severe is the ongoing or potential damage?
+3. What proof of account control has the person requesting recovery provided?
 
-| Tín hiệu | Có thể hỗ trợ suy luận | Không tự chứng minh |
+| Signal | Can support the inference | Does not prove by itself |
 | --- | --- | --- |
-| Nhiều request từ một mạng | Nguồn đang tạo tải bất thường | Tài khoản mục tiêu đã bị chiếm |
-| Nhiều nguồn cùng nhắm một kênh nhận | Có chiến dịch gây ngập hoặc thử phân tán | Mọi session hiện tại đều thuộc kẻ tấn công |
-| Nhiều lần nhập mã sai | Có khả năng đoán bằng chứng | Người dùng không còn quyền truy cập hợp lệ |
-| Người dùng mất cookie hoặc đổi thiết bị | Ngữ cảnh chưa quen thuộc | Có hành vi độc hại |
-| Báo cáo thay MFA trái phép qua kênh đã xác minh | Có căn cứ điều tra chiếm đoạt | Mọi chi tiết trong báo cáo đều đã được xác nhận |
-| Bằng chứng về session bị đánh cắp | Có căn cứ cô lập session liên quan | Có thể bỏ qua xác minh trong giao dịch khôi phục khác |
+| Many requests from one network | The source is generating abnormal load | The target account has been compromised |
+| Many sources targeting one delivery channel | A flooding campaign or distributed probing is underway | All active sessions belong to an attacker |
+| Multiple wrong code entries | Possible evidence guessing | The user no longer holds legitimate access |
+| User lost cookies or switched devices | Unfamiliar context | Malicious behavior is occurring |
+| Report of unauthorized MFA change via verified channel | Grounds to investigate takeover | Every detail in the report is already confirmed |
+| Evidence of a stolen session | Grounds to isolate the affected session | Verification can be skipped in another recovery transaction |
 
-Một điểm số chống bot không phải bằng chứng sở hữu. Việc có nhiều cảnh báo cũng không làm một hồ sơ hỗ trợ tự trở thành “đã xác minh”.
+An anti-bot score is not proof of ownership. Having many alerts also does not turn a support case into "verified" automatically.
 
-Tách các câu hỏi trên giúp chọn biện pháp phù hợp. Gửi thư hàng loạt có thể cần giảm tác dụng phụ của kênh gửi; bằng chứng session bị chiếm có thể cần quy trình cô lập quyền truy cập.
+Separating these questions helps select the right measure. Bulk emailing may require curbing dispatch-channel side effects; evidence of a compromised session may require access isolation workflows.
 
-## 2. Xác định mục tiêu trước khi nâng mức
+## 2. Identify the target before escalating
 
-Mỗi quyết định nên nói rõ đang bảo vệ điều gì:
+Every decision should state clearly what it is protecting:
 
-- **Kênh nhận của người dùng:** giảm email, SMS hoặc cuộc gọi không mong muốn.
-- **Tài nguyên dịch vụ:** giữ queue, database, bộ xác minh và nhà cung cấp trong khả năng xử lý.
-- **Bằng chứng khôi phục:** hạn chế đoán, phát lại hoặc chuyển bằng chứng sang giao dịch khác.
-- **Quyền kiểm soát tài khoản:** chặn thay mật khẩu, MFA hoặc passkey trái phép.
-- **Khả năng khôi phục hợp lệ:** tránh để chủ tài khoản bị chặn cùng với lưu lượng gây hại.
+- **User's delivery channel:** reduce unwanted emails, SMS messages, or calls.
+- **Service resources:** keep queues, databases, verifiers, and providers within capacity.
+- **Recovery evidence:** curb guessing, replay, or transferring evidence across transactions.
+- **Account control:** block unauthorized password, MFA, or passkey changes.
+- **Legitimate recovery capability:** avoid blocking the account owner alongside harmful traffic.
 
-Không phải mọi mục tiêu đều cần thay đổi trạng thái tài khoản. Ví dụ, hạn chế gửi lại SMS không nhất thiết phải thu hồi session đang đăng nhập.
+Not every objective requires changing account state. For instance, throttling SMS resends does not necessarily require revoking signed-in sessions.
 
-OWASP khuyến nghị tránh thay đổi tài khoản, chẳng hạn khóa tài khoản, trước khi có token hợp lệ trong luồng quên mật khẩu. Đây là một điểm tựa quan trọng khi thiết kế phản ứng trước yêu cầu công khai. Xem [Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html).
+OWASP recommends avoiding account modifications, such as account lockouts, before a valid token is presented in forgot-password flows. This is a key anchor when designing responses to public requests. See [Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html).
 
-## 3. Một mô hình mức ứng phó minh họa
+## 3. An illustrative response-level model
 
-Bảng sau là mô hình thiết kế cho bài học, không phải thang mức bắt buộc của một tiêu chuẩn:
+The table below is a design model for this lesson, not a mandatory standard tiering scheme:
 
-| Mức | Tình huống phù hợp | Hành động có thể áp dụng | Điều cần bảo vệ |
+| Level | Appropriate situation | Applicable actions | What must be protected |
 | --- | --- | --- | --- |
-| Quan sát | Tín hiệu yếu, chưa thấy tác động đáng kể | Tổng hợp sự kiện, theo dõi xu hướng, tăng dữ liệu chẩn đoán được phép | Không gây thêm khó khăn chỉ vì một tín hiệu đơn lẻ |
-| Hạn chế cục bộ | Lạm dụng đã rõ ở nguồn, giao dịch hoặc tác dụng phụ | Giới hạn resend, gộp job, tăng yêu cầu tương tác hoặc dừng một giao dịch theo policy | Không mặc nhiên khóa toàn tài khoản |
-| Điều tra có chủ sở hữu | Nhiều tín hiệu liên quan, ảnh hưởng kéo dài hoặc cần phân biệt chiếm đoạt | Giao hồ sơ cho nhóm phụ trách, xem bằng chứng và quyết định có thẩm quyền | Giữ tiêu chuẩn xác minh và giới hạn quyền của nhân viên |
-| Ứng phó sự cố | Tác động rộng hoặc có bằng chứng nghiêm trọng cần phối hợp | Cô lập phạm vi bị ảnh hưởng, điều phối năng lực, xử lý credential hoặc session theo policy | Chỉ thực hiện thay đổi nhạy cảm với căn cứ và thẩm quyền phù hợp |
+| Observe | Weak signals, no significant impact seen yet | Aggregate events, track trends, increase permitted diagnostics | Do not add friction solely from a single isolated signal |
+| Local containment | Clear abuse on a source, transaction, or side effect | Limit resends, coalesce jobs, increase interaction checks, or halt one transaction per policy | Do not lock the entire account by default |
+| Owned investigation | Multiple correlated signals, prolonged impact, or takeover triage needed | Assign case to owning team, inspect evidence, make authorized decisions | Preserve verification standards and bound staff privileges |
+| Incident response | Broad impact or serious evidence requiring coordination | Isolate affected scope, coordinate capacity, handle credentials or sessions per policy | Perform sensitive changes only with proper grounds and authority |
 
-Các mức không phải một chuỗi buộc phải đi tuần tự. Một bằng chứng đáng tin về việc credential đang bị khai thác có thể cần chuyển trực tiếp sang quy trình sự cố. Ngược lại, hàng nghìn request bị từ chối mà không gây tác động không tự động đòi hỏi thu hồi session của hàng nghìn tài khoản.
+The levels are not a strictly sequential ladder. Credible evidence of active credential exploitation may require jumping straight to incident response. Conversely, thousands of rejected requests with no impact do not automatically warrant revoking sessions across thousands of accounts.
 
-Độ khẩn cấp cũng khác với mức tin cậy. Một đợt tiêu hao SMS rất nhanh có thể buộc hệ thống giảm gửi ngay để bảo vệ ngân sách, trong khi việc xác định ai đứng sau vẫn chưa rõ.
+Urgency also differs from confidence. A rapid SMS burn may force the system to cut sends immediately to protect budget while attribution of who is behind it remains unclear.
 
-NIST SP 800-61 Rev. 3 đặt ứng phó sự cố trong hoạt động quản lý rủi ro, bao gồm chuẩn bị, phát hiện, ứng phó và phục hồi. Mô hình mức của bài này là một cách cụ thể hóa cho luồng khôi phục, không phải phân loại do NIST quy định. Tham khảo [NIST SP 800-61 Rev. 3](https://csrc.nist.gov/pubs/sp/800/61/r3/final).
+NIST SP 800-61 Rev. 3 places incident response within risk management activities, covering preparation, detection, response, and recovery. This article's tier model is a concrete instantiation for recovery flows, not a NIST-prescribed taxonomy. Reference [NIST SP 800-61 Rev. 3](https://csrc.nist.gov/pubs/sp/800/61/r3/final).
 
-## 4. Chọn phạm vi nhỏ nhất đủ để giảm hại
+## 4. Choose the smallest scope sufficient to reduce harm
 
-Trước khi nâng phạm vi, cần xác định tín hiệu gắn với thực thể nào:
+Before widening scope, determine which entity the signal attaches to:
 
 ~~~text
-Một giao dịch
-    → một tác dụng phụ hoặc kênh gửi
-    → một nhóm nguồn hoặc một đích nhận
-    → một tenant hoặc phân vùng dịch vụ
-    → toàn bộ dịch vụ
+One transaction
+    → one side effect or dispatch channel
+    → a source group or a destination
+    → a tenant or service partition
+    → the entire service
 ~~~
 
-Đây là các lựa chọn phạm vi, không phải thứ tự bắt buộc.
+These are scope options, not a mandatory sequence.
 
-Ví dụ, nếu một nguồn đang thử mã trên một giao dịch, có thể dừng việc thử thêm trong giao dịch đó theo policy. Nếu nhiều nguồn làm ngập cùng một đích nhận, cần kiểm soát tổng số thông báo tới đích, thay vì chỉ chặn từng IP.
+For example, if one source is guessing codes on a transaction, further attempts in that transaction can be stopped per policy. If many sources flood the same destination, total notifications to that destination must be controlled rather than blocking only individual IPs.
 
-Khi nhà cung cấp SMS chậm trên diện rộng, tăng mức cảnh báo “tài khoản bị tấn công” cho mọi người dùng có thể sai. Trước hết cần phân biệt sự cố vận hành với lạm dụng và giới hạn việc retry gây khuếch đại.
+When an SMS provider suffers widespread slowdown, raising "account under attack" alerts for every user can be wrong. First distinguish operational incidents from abuse and limit amplifying retries.
 
-Phạm vi toàn dịch vụ chỉ nên được chọn khi tác động hoặc giới hạn tài nguyên thực sự cần tới nó. Kèm theo đó phải có chủ sở hữu quyết định, cách theo dõi ảnh hưởng và kế hoạch giảm phạm vi khi điều kiện cho phép.
+Service-wide scope should be chosen only when impact or resource limits genuinely demand it. It must carry a decision owner, impact monitoring, and a plan to narrow scope when conditions permit.
 
-## 5. Định nghĩa điều kiện nâng mức bằng dữ liệu có ngữ cảnh
+## 5. Define escalation conditions with contextual data
 
-Một điều kiện nâng mức nên kết hợp:
+An escalation condition should combine:
 
-- Loại hành vi và cửa sổ thời gian quan sát.
-- Độ mới, độ tin cậy và nguồn của tín hiệu.
-- Phạm vi thực thể bị ảnh hưởng.
-- Tác động thực tế như số lần gửi, độ trễ hoặc thay đổi trái phép.
-- Kết quả của biện pháp đang áp dụng.
-- Chất lượng dữ liệu và những điều chưa biết.
+- Behavior type and observation time window.
+- Freshness, reliability, and origin of signals.
+- Scope of affected entities.
+- Actual impact such as send counts, latency, or unauthorized changes.
+- Outcomes of active mitigations.
+- Data quality and known unknowns.
 
-Chỉ đếm số cảnh báo dễ tạo vòng lặp: một request sinh nhiều sự kiện, mỗi sự kiện lại làm mức nghiêm trọng tăng thêm. Cần chống trùng và liên kết sự kiện theo giao dịch hoặc chiến dịch, đồng thời vẫn giữ thông tin về các nguồn độc lập.
+Counting raw alerts easily creates feedback loops: one request generates multiple events, and each event pushes severity higher. Deduplicate and correlate events by transaction or campaign while retaining visibility into independent sources.
 
-Các mẫu điều kiện minh họa:
+Illustrative condition patterns:
 
-| Quan sát tổng hợp | Hướng ứng phó có thể phù hợp |
+| Combined observation | Potentially appropriate response |
 | --- | --- |
-| Lưu lượng bất thường nhưng số lần gửi và độ trễ vẫn được kiểm soát | Tiếp tục quan sát, xem hiệu quả giới hạn hiện tại |
-| Nhiều nguồn khiến số lần gửi thực tế vượt ngân sách của một kênh | Hạn chế tác dụng phụ và giao trách nhiệm điều tra |
-| Người dùng hợp lệ liên tục bị chặn sau một thay đổi policy | Điều tra chính sách hoặc vận hành, không tự kết luận có thêm tấn công |
-| Báo cáo đã xác minh kết hợp với dấu vết thay authenticator ngoài ý muốn | Chuyển quy trình điều tra chiếm đoạt tài khoản |
-| Lạm dụng làm queue hoặc nhà cung cấp gần cạn năng lực | Phối hợp ứng phó sự cố ở phạm vi tài nguyên bị ảnh hưởng |
+| Unusual traffic, but send count and latency remain controlled | Continue observing; evaluate effectiveness of current limits |
+| Multiple sources push actual dispatches past a channel budget | Curb side effects and assign investigation ownership |
+| Legitimate users repeatedly blocked after a policy change | Investigate policy or operations; do not assume additional attacks |
+| Verified report paired with traces of unintended authenticator change | Route to account takeover investigation workflow |
+| Abuse pushes queues or providers near capacity exhaustion | Coordinate incident response scoped to affected resources |
 
-Ngưỡng số cụ thể cần được sản phẩm xác định từ lưu lượng và mức chấp nhận rủi ro. Mức tin cậy của dữ liệu thấp không nên bị che bởi một con số điểm rủi ro trông có vẻ chính xác.
+Concrete numeric thresholds must be set by the product based on traffic and risk tolerance. Low data confidence should not be masked behind a deceptive-looking precise risk score.
 
-## 6. Ghi quyết định thành một đối tượng có thể theo dõi
+## 6. Record decisions as trackable objects
 
-Không nên chỉ lưu “đã nâng lên mức cao”. Một quyết định cần đủ thông tin để biết lý do, phạm vi và hiệu lực.
+Do not store merely "escalated to high." A decision needs enough information to show its rationale, scope, and validity.
 
-Mô hình khái niệm:
+Conceptual model:
 
 ~~~text
 AbuseResponseDecision
@@ -128,142 +128,142 @@ AbuseResponseDecision
   resultReference
 ~~~
 
-Ý nghĩa của một số trường:
+Meaning of key fields:
 
-**Evidence references:** trỏ tới dữ liệu nội bộ đã được bảo vệ, thay vì sao chép token hoặc toàn bộ phản hồi xác thực vào hồ sơ.
+**Evidence references:** point to protected internal data rather than copying tokens or full verification responses into the record.
 
-**Authority:** cho biết hành động thuộc policy tự động đã được phê duyệt hay một quyết định thủ công có thẩm quyền. Một công cụ chấm điểm không tự có quyền làm mọi thay đổi nhạy cảm.
+**Authority:** indicates whether the action comes from an approved automated policy or an authorized manual decision. A scoring engine does not implicitly hold authority to make arbitrary sensitive changes.
 
-**Owner:** xác định ai chịu trách nhiệm tiếp nhận, đánh giá và kết thúc biện pháp. Chuyển vào một queue không có người phụ trách không đồng nghĩa đã xử lý.
+**Owner:** identifies who is responsible for intake, evaluation, and closing the measure. Dropping into an unowned queue does not mean it has been handled.
 
-**Review và expiry:** quy định khi nào cần xem lại và giới hạn tồn tại của biện pháp tạm thời. Không phải mọi loại cô lập đều nên tự hết hạn; trường hợp credential đã xác định bị chiếm cần điều kiện phục hồi phù hợp.
+**Review and expiry:** specify when to review and the lifespan of temporary measures. Not every form of containment should auto-expire; confirmed compromised credentials require appropriate recovery conditions.
 
-**Application state:** phân biệt quyết định được đề xuất, đang thực hiện, đã áp dụng và thất bại. Gửi một lệnh vào queue chưa phải bằng chứng biện pháp đã có hiệu lực.
+**Application state:** distinguishes proposed, in-progress, applied, and failed decisions. Pushing a command into a queue is not proof the mitigation took effect.
 
-Trạng thái quyết định ứng phó nên được tách khỏi trạng thái xác minh chủ tài khoản. Nâng mức điều tra không được làm giao dịch tự chuyển sang “đủ quyền thay MFA”.
+Response decision state should be kept separate from account-owner verification state. Escalating an investigation must not automatically transition a transaction to "authorized to change MFA."
 
-## 7. Thực thi quyết định mà không tạo thay đổi lặp hoặc lỗi thời
+## 7. Enforce decisions without duplicate or stale mutations
 
-Trong hệ thống nhiều instance, cùng một chiến dịch có thể tạo nhiều quyết định gần như đồng thời. Ngoài việc chống trùng cảnh báo, cần bảo vệ hành động thực thi.
+In multi-instance systems, the same campaign can generate multiple decisions nearly simultaneously. Beyond deduplicating alerts, execution actions must be protected.
 
-Luồng minh họa:
+Illustrative flow:
 
 ~~~mermaid
 flowchart TD
-    A["Tổng hợp tín hiệu"] --> B["Đánh giá policy và tác động"]
-    B --> C["Tạo quyết định với phạm vi, thẩm quyền và phiên bản"]
-    C --> D["Kiểm tra trạng thái hiện tại"]
-    D --> E["Áp dụng hành động có kiểm soát đồng thời"]
-    E --> F["Ghi kết quả thực tế"]
-    F --> G["Theo dõi ảnh hưởng và thời điểm xem lại"]
-    G --> H["Giữ, sửa phạm vi hoặc kết thúc theo điều kiện"]
+    A["Aggregate signals"] --> B["Evaluate policy and impact"]
+    B --> C["Create decision with scope, authority, and version"]
+    C --> D["Check current state"]
+    D --> E["Apply action with concurrency control"]
+    E --> F["Record actual outcome"]
+    F --> G["Monitor impact and review time"]
+    G --> H["Hold, adjust scope, or end per conditions"]
 ~~~
 
-Các nguyên tắc thực thi trong thiết kế này:
+Execution principles in this design:
 
-- Dùng ID quyết định hoặc ID thao tác để tránh lặp cùng tác dụng phụ khi retry.
-- Kiểm tra phiên bản trạng thái trước khi áp dụng thay đổi đã được tạo từ dữ liệu cũ.
-- Không để một quyết định tự động đến trễ ghi đè một quyết định thủ công mới hơn.
-- Ghi nhận lỗi thực thi; không báo “đã cô lập” nếu lệnh chưa thành công.
-- Khi hết hạn, chỉ gỡ phần hạn chế do quyết định đó tạo ra, không xóa mọi hạn chế đang tồn tại.
+- Use decision IDs or operation IDs to avoid repeating the same side effect on retries.
+- Check state version before applying a change derived from stale data.
+- Never let a late-arriving automated decision overwrite a newer manual decision.
+- Record execution failures; do not report "isolated" if the command did not succeed.
+- On expiration, remove only the restriction created by that decision, not all active restrictions.
 
-Ví dụ, một bộ hẹn giờ muốn gỡ hạn chế gửi cũ phải xác nhận rằng nó vẫn đang sở hữu hạn chế tương ứng. Nếu nhân viên đã đặt một biện pháp khác có căn cứ mới, bộ hẹn giờ không được vô tình gỡ luôn biện pháp đó.
+For example, a timer trying to lift an old send throttle must verify that it still owns that restriction. If staff placed another measure based on newer evidence, the timer must not inadvertently wipe that measure too.
 
-Nếu hành động đi qua hệ thống bên ngoài, cần theo dõi kết quả và xử lý trạng thái chưa rõ. Không giả định timeout đồng nghĩa với hành động chưa xảy ra rồi lặp lại vô hạn.
+If actions traverse external systems, monitor outcomes and handle unknown states. Do not assume a timeout means the action did not happen and retry endlessly.
 
-## 8. Điều tra thủ công không được trở thành đường tắt
+## 8. Manual investigation must not become a shortcut
 
-Nâng mức sang con người có ích khi tín hiệu tự động chưa đủ để phân biệt lạm dụng, lỗi vận hành và nhu cầu khôi phục thật. Nhưng áp lực hỗ trợ cũng là một bề mặt bị khai thác.
+Escalating to humans helps when automated signals cannot distinguish abuse, operational bugs, and genuine recovery needs. Yet support pressure is also an attack surface.
 
-Một bàn giao có ích cần nêu:
+A useful handoff must state:
 
-- Tác động đã quan sát được và phạm vi bị ảnh hưởng.
-- Bằng chứng có sẵn, độ tin cậy và những điểm chưa xác nhận.
-- Biện pháp đã áp dụng cùng kết quả.
-- Trạng thái xác minh của người yêu cầu.
-- Quyết định tiếp theo cần người có thẩm quyền thực hiện.
-- Thời điểm xem lại và người chịu trách nhiệm.
+- Observed impact and affected scope.
+- Available evidence, confidence, and unconfirmed points.
+- Mitigations already applied and their results.
+- Verification status of the requester.
+- Next decision required from an authorized party.
+- Review time and responsible owner.
 
-Nhân viên không nên được yêu cầu đọc OTP, token khôi phục hoặc mã dự phòng trong hội thoại chỉ để “xác nhận nhanh”. Cần dùng quy trình tiếp nhận bằng chứng đã thiết kế, với quyền truy cập phù hợp.
+Staff should not be asked to read OTPs, recovery tokens, or backup codes in chat just to "confirm quickly." Use the designed evidence-intake workflow with appropriate access controls.
 
-Một hồ sơ có nhiều tin nhắn khẩn cấp không tự có ưu tiên bảo mật cao hơn. Nếu việc gây ngập ticket giúp được bỏ qua bước xác minh, escalation đã trở thành một cách hạ mức bảo đảm.
+A case with many urgent messages does not gain higher security priority. If flooding tickets allows skipping verification steps, escalation has become a way to downgrade assurance.
 
-Đối với thao tác nhạy cảm như thay kênh khôi phục hoặc gỡ MFA, quyền của nhân viên cần được giới hạn theo vai trò và policy. Khi sản phẩm quy định thêm người kiểm soát hoặc phê duyệt, quy trình điều tra phải giữ điều kiện đó.
+For sensitive actions like changing recovery channels or removing MFA, staff privileges must be bounded by role and policy. When a product requires an additional reviewer or approver, investigation workflows must preserve that requirement.
 
-## 9. Bảo vệ đường khôi phục của người hợp lệ
+## 9. Protect legitimate users' recovery paths
 
-Người thật vừa mất thiết bị thường thiếu cookie, lịch sử trình duyệt và khả năng trả lời challenge trên thiết bị cũ. Đây cũng là các tín hiệu có thể khiến hệ thống tự động nghi ngờ.
+Real users who just lost a device often lack cookies, browser history, and the ability to answer challenges on the old device. Those are also the exact signals that can make automated systems suspicious.
 
-Biện pháp ứng phó cần phân biệt giữa:
+Response measures must distinguish between:
 
-- Ngăn tạo thêm tác dụng phụ, như gửi hàng loạt SMS.
-- Ngăn thử bằng chứng không giới hạn.
-- Dừng một giao dịch có vấn đề.
-- Thay đổi quyền truy cập hoặc trạng thái tài khoản.
+- Preventing additional side effects, such as bulk SMS sending.
+- Preventing unlimited evidence guessing.
+- Halting a problematic transaction.
+- Changing account access permissions or state.
 
-Không được coi bốn hành động này là tương đương.
+These four actions must never be treated as equivalent.
 
-Khi hạn chế resend, người đang có bằng chứng hợp lệ vẫn nên có đường tiếp tục theo policy nếu điều kiện cho phép. Đường đó vẫn cần chống đoán, kiểm tra hết hạn và tiêu thụ bằng chứng đúng cách; nó không phải một ngoại lệ bỏ qua bảo mật.
+When throttling resends, someone holding valid evidence should still have a continuation path per policy if conditions allow. That path still requires guess protection, expiration checks, and proper evidence consumption; it is not a security-bypass exception.
 
-Hướng dẫn công khai cần cho biết bước tiếp theo có thể thực hiện. Ví dụ:
+Public guidance should state what next step can be taken. For example:
 
 ~~~text
-Chưa thể gửi thêm hướng dẫn vào lúc này.
-Nếu bạn đã nhận được hướng dẫn, hãy tiếp tục theo thông tin đó.
-Bạn cũng có thể dùng quy trình hỗ trợ chính thức.
+Additional instructions cannot be sent at this time.
+If you have already received instructions, please continue using them.
+You can also use the official support process.
 ~~~
 
-Thông báo phải phù hợp với ngữ cảnh mà người dùng được phép biết. Trên điểm vào chưa xác thực, tránh tiết lộ rằng một email cụ thể đang bị điều tra hoặc có tài khoản tồn tại.
+Messages must match the context the user is authorized to know. At unauthenticated entry points, avoid disclosing that a specific email is under investigation or that an account exists.
 
-Các kênh hỗ trợ thay thế cũng cần năng lực và kiểm soát lạm dụng. Chuyển toàn bộ lưu lượng bị chặn sang một queue thủ công không giới hạn chỉ tạo một điểm nghẽn mới.
+Alternative support channels also need capacity and abuse controls. Routing all blocked traffic into an unbounded manual queue merely creates a new bottleneck.
 
-## 10. Thông báo đúng mục đích và tránh khuếch đại
+## 10. Notify purposefully and avoid amplification
 
-Thông báo có thể phục vụ các mục đích khác nhau:
+Notifications can serve different purposes:
 
-| Loại thông báo | Mục đích | Yêu cầu thiết kế |
+| Notification type | Purpose | Design requirement |
 | --- | --- | --- |
-| Hướng dẫn cho người đang khôi phục | Giúp biết bước tiếp theo | Không lộ ngưỡng hoặc công thức phát hiện |
-| Cảnh báo bảo mật cho chủ tài khoản | Nhận biết và phản hồi thay đổi đáng ngờ | Dùng kênh đã thiết lập còn phù hợp với mức tin cậy |
-| Thông tin vận hành nội bộ | Điều phối ứng phó | Có chủ sở hữu, phạm vi và liên kết bằng chứng |
-| Thông tin về gián đoạn dịch vụ | Giải thích ảnh hưởng diện rộng | Không công khai danh sách tài khoản bị nhắm |
+| Guidance for person recovering | Clarify next steps | Do not leak thresholds or detection formulas |
+| Security alert for account owner | Detect and respond to suspicious changes | Use established channels still consistent with trust level |
+| Internal operational notice | Coordinate response | Include owner, scope, and evidence links |
+| Service disruption notice | Explain widespread impact | Do not publish lists of targeted accounts |
 
-Không gửi một email cảnh báo cho mỗi request bị chặn. Đợt lạm dụng có thể biến cơ chế cảnh báo thành một công cụ làm ngập thứ hai. Có thể gộp sự kiện tương tự và giới hạn tần suất theo policy.
+Do not send an alert email for every blocked request. An abuse wave can turn alerting mechanisms into a second flooding tool. Similar events can be aggregated and rate-limited per policy.
 
-Tuy nhiên, không nên gộp mù quáng đến mức mất thông báo về một thay đổi bảo mật quan trọng đã thực sự xảy ra. Cảnh báo thử thất bại và thông báo thay phương thức xác thực có ý nghĩa khác nhau.
+However, do not aggregate blindly to the point of losing notification of an important security change that actually occurred. Failed attempt alerts and authentication-method change notifications carry different meanings.
 
-Nếu kênh khôi phục có dấu hiệu bị chiếm, không mặc nhiên coi kênh đó là nơi an toàn để gửi mọi chỉ dẫn nhạy cảm. Việc chọn kênh cần dựa vào bằng chứng và chính sách của tình huống, không lấy địa chỉ mới do người đang gọi tự cung cấp làm nơi tin cậy.
+If a recovery channel shows signs of compromise, do not assume that channel is safe for sending all sensitive instructions. Channel selection must rely on situational evidence and policy, never treating a new address supplied by the caller as trusted.
 
-## 11. Hạ mức và phục hồi là một phần của quyết định
+## 11. De-escalation and recovery are part of the decision
 
-Một biện pháp tạm thời thiếu điều kiện kết thúc có thể giữ người dùng trong trạng thái bị hạn chế rất lâu sau khi lạm dụng đã dừng.
+A temporary measure lacking exit conditions can keep users restricted long after abuse has stopped.
 
-Trước khi áp dụng, cần xác định:
+Before applying, define:
 
-- Dấu hiệu nào cho phép giảm mức hoặc phạm vi.
-- Khoảng quan sát ổn định cần thiết theo policy.
-- Ai có quyền kết thúc biện pháp.
-- Những thay đổi nào có thể đảo ngược an toàn.
-- Trạng thái nào cần được xác minh lại trước khi khôi phục hoạt động.
+- Which signals allow lowering the level or narrowing scope.
+- The stable observation period required by policy.
+- Who has authority to terminate the measure.
+- Which changes can be safely reversed.
+- Which states must be re-verified before restoring operations.
 
-Có thể dùng điều kiện nâng và hạ khác nhau để tránh liên tục bật tắt quanh một ngưỡng. Đây là ý tưởng hysteresis: một dao động ngắn không làm hệ thống đổi chế độ nhiều lần.
+Different thresholds can be used for escalating and de-escalating to avoid flapping around a single cutoff. This is the concept of hysteresis: brief fluctuations do not repeatedly flip system modes.
 
-Hết thời hạn hạn chế gửi không có nghĩa credential đã xác định bị đánh cắp trở lại an toàn. Tương tự, lưu lượng giảm có thể là dấu hiệu bên gây hại tạm dừng, không phải bằng chứng chủ tài khoản đã được xác minh.
+Expiration of a send throttle does not mean credentials confirmed stolen are safe again. Likewise, dropping traffic may signal an attacker pausing, not proof the account owner was verified.
 
-Khi hạ mức, không tự khôi phục session đã thu hồi, token đã dùng hoặc phương thức xác thực đã bị loại vì bị chiếm. Phục hồi dịch vụ và khôi phục quyền kiểm soát tài khoản là các quyết định liên quan nhưng khác nhau.
+When de-escalating, do not automatically restore revoked sessions, consumed tokens, or authentication methods removed due to compromise. Restoring service and restoring account control are related but distinct decisions.
 
-Cần xem cả dấu hiệu tác dụng phụ: tỷ lệ người hợp lệ hoàn tất, số yêu cầu hỗ trợ, thời gian chờ và số thông báo thực sự được gửi. Lưu lượng giảm do mọi người đều bị chặn không phải kết quả tốt một cách mặc nhiên.
+Side-effect indicators must also be watched: legitimate user completion rates, support ticket counts, wait times, and actual notifications sent. Traffic dropping because everyone is blocked is not inherently a good outcome.
 
-## 12. Ví dụ: từ làm ngập email tới điều tra thay MFA
+## 12. Example: from email flooding to MFA-change investigation
 
-Linh mất điện thoại và bắt đầu khôi phục. Một đợt lưu lượng phân tán cùng lúc nhắm vào email của cô.
+Linh loses her phone and starts recovery. Simultaneously, distributed traffic targets her email.
 
-**Giai đoạn đầu:** hệ thống thấy số lần gửi tăng nhưng chưa có bằng chứng tài khoản bị chiếm. Biện pháp phù hợp là hạn chế tác dụng phụ của kênh gửi, chống trùng job và quan sát. Việc thu hồi mọi session của Linh chỉ dựa trên số request sẽ trao cho người ngoài quyền gây gián đoạn.
+**Early stage:** the system sees sends climbing without evidence of account compromise. Appropriate measures are curbing dispatch-channel side effects, deduplicating jobs, and observing. Revoking all of Linh's sessions based solely on request count would hand outsiders disruption power.
 
-**Khi tác động kéo dài:** nhóm phụ trách nhận hồ sơ có phạm vi rõ ràng, dữ liệu gửi thực tế và trạng thái policy. Họ xác định liệu giới hạn đang bị bỏ qua qua một endpoint khác hay nhà cung cấp đang retry bất thường. Đây vẫn chưa tự là bằng chứng ai đang kiểm soát tài khoản.
+**As impact persists:** the owning team receives a clearly scoped case, actual dispatch telemetry, and policy state. They determine whether limits are being bypassed via another endpoint or if a provider is retrying abnormally. This still does not prove who controls the account.
 
-**Khi xuất hiện bằng chứng mới:** Linh báo qua một kênh được xác minh rằng MFA đã bị thay trái phép, và dữ liệu hệ thống cho thấy thay đổi liên quan. Vụ việc chuyển sang quy trình điều tra chiếm đoạt. Người có thẩm quyền quyết định cô lập các quyền hoặc phương thức bị xác định có vấn đề theo policy, đồng thời giữ quy trình xác minh để khôi phục quyền cho Linh.
+**When new evidence emerges:** Linh reports via a verified channel that MFA was changed without authorization, and system data shows the corresponding change. The incident shifts to takeover investigation. Authorized personnel isolate compromised grants or methods per policy while preserving a verification workflow to restore Linh's access.
 
-**Khi kết thúc:** biện pháp hạn chế gửi được xem lại theo điều kiện của nó. Những credential đã bị xác định bị chiếm không được tự bật lại chỉ vì chiến dịch gửi email đã dừng. Hồ sơ ghi rõ hành động thực tế, phần còn chưa chắc chắn và chủ sở hữu công việc phục hồi.
+**At closure:** the send throttle is reviewed against its exit conditions. Credentials confirmed compromised are not automatically re-enabled just because the email campaign stopped. The record documents actual actions taken, remaining uncertainties, and the owner of recovery work.
 
-Điểm quyết định trong ví dụ là bằng chứng và tác động đã thay đổi, nên phạm vi ứng phó cũng thay đổi. Escalation bảo vệ luồng khôi phục khi mỗi bước đều có mục tiêu, thẩm quyền và điều kiện kết thúc, thay vì chỉ tăng độ nghiêm khắc theo số lượng cảnh báo.
+The turning point in the example is that evidence and impact changed, so response scope changed accordingly. Escalation protects the recovery flow when each step has an objective, authority, and exit condition, rather than merely ratcheting up severity based on alert counts.

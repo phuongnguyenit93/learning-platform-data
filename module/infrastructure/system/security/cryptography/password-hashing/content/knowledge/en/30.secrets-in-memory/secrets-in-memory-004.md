@@ -1,132 +1,132 @@
-# Memory clearing: giảm thời gian tồn tại của secret trong bộ nhớ
+# Memory Clearing: Reducing the Lifetime of Secrets in Memory
 
-## 1. Memory clearing là gì và giải quyết vấn đề nào?
+## 1. What is memory clearing and what problem does it solve?
 
-**Memory clearing** là quá trình chủ động làm mất hiệu lực hoặc ghi đè **nội dung bộ nhớ có chứa bí mật** khi ứng dụng không còn cần dùng chúng. Trong bảo mật, thao tác ghi đè có chủ đích thường được gọi là **zeroization**, **secure wipe** hoặc **explicit memory clearing**. Ví dụ: ghi các byte `0x00` vào vùng RAM chứa mật khẩu vừa nhận trước khi trả buffer ấy về cho bộ cấp phát bộ nhớ.
+**Memory clearing** is the process of actively invalidating or overwriting **memory contents that hold secrets** once the application no longer needs them. In security, intentional overwriting is commonly called **zeroization**, **secure wipe**, or **explicit memory clearing**. For example, writing `0x00` bytes over the RAM region holding a newly received password before returning that buffer to the memory allocator.
 
-Mục tiêu là **giảm thời gian và số vị trí mà secret còn có thể bị đọc**, từ đó giảm một phần nguy cơ khi đối thủ thu được heap dump, crash dump, vùng nhớ tái sử dụng, hoặc một lỗ hổng đọc bộ nhớ. Đây là **biện pháp giảm thiểu**, không phải phép bảo đảm mọi bản sao bí mật đều biến mất.
+The goal is to **reduce the duration and number of locations where a secret remains readable**, thereby lowering part of the risk if an adversary obtains a heap dump, crash dump, reused memory region, or exploits a memory-read vulnerability. This is a **mitigation control**, not a guarantee that all copies of the secret vanish.
 
-Bài **“Memory clearing”** thuộc chương **Secret và bộ nhớ** của module **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING**. Module tập trung vào lưu và xác minh mật khẩu an toàn trước dò đoán ngoại tuyến, phân biệt password hashing và mã hóa thông thường; so sánh Argon2id, bcrypt, scrypt, PBKDF2; thực hành salt, điều chỉnh chi phí, nâng cấp hash và bảo vệ đăng nhập. Trong ngữ cảnh đó, memory clearing giúp giới hạn thời gian tồn tại của **mật khẩu rõ, pepper, khóa HMAC, seed TOTP và recovery token** khi chúng đi qua bộ nhớ chương trình.
+The **“Memory clearing”** lesson belongs to the **Secrets and Memory** chapter of the **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING** module. The module focuses on storing and verifying passwords securely against offline guessing, distinguishing password hashing from general encryption; comparing Argon2id, bcrypt, scrypt, and PBKDF2; practicing salting, cost tuning, hash upgrades, and login protection. In that context, memory clearing helps limit the lifetime of **cleartext passwords, peppers, HMAC keys, TOTP seeds, and recovery tokens** as they pass through program memory.
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt **giải phóng bộ nhớ, bỏ tham chiếu, garbage collection** và **ghi đè secret có chủ đích**.
-- Giải thích threat model, điều zeroization làm được và những bản sao nó **không** kiểm soát được.
-- Tránh để compiler loại bỏ lệnh xóa; chọn primitive phù hợp như `sodium_memzero`, `explicit_bzero` hoặc API tương đương.
-- Hiểu các giới hạn khi làm việc với Python, Java, JavaScript, Rust và thư viện mật mã.
-- Thiết kế luồng nhận mật khẩu → KDF verify → xóa buffer tạm → quyết định phiên với giới hạn sống ngắn.
-- Kiểm thử hành vi xóa trên đường thành công, thất bại, exception và xử lý nhiều request đồng thời.
+- Distinguish **memory deallocation, dropping references, garbage collection**, and **intentional secret overwriting**.
+- Explain the threat model, what zeroization accomplishes, and which copies it does **not** control.
+- Avoid having the compiler optimize away clearing instructions; choose appropriate primitives such as `sodium_memzero`, `explicit_bzero`, or equivalent APIs.
+- Understand limitations when working with Python, Java, JavaScript, Rust, and cryptographic libraries.
+- Design the flow receive password → KDF verify → clear temporary buffers → session decision with short lifespans.
+- Test clearing behavior on success, failure, exception, and concurrent multi-request paths.
 
-## 2. Những loại secret nào xuất hiện trong RAM?
+## 2. What kinds of secrets appear in RAM?
 
-Một ứng dụng xác thực không chỉ giữ mật khẩu đang được gõ. Có nhiều loại bí mật và thời hạn tồn tại khác nhau:
+An authentication application holds more than just a password being typed. There are multiple secret types with different lifespans:
 
-| Dữ liệu | Ví dụ nơi xuất hiện | Mục đích | Đặc điểm xử lý |
+| Data | Example locations | Purpose | Handling characteristics |
 | --- | --- | --- | --- |
-| **Mật khẩu dạng rõ** | Request body, form handler, buffer trước KDF. | Kiểm tra password hash hoặc tạo hash mới. | Giảm thời gian tồn tại; tránh lưu/log/copy; wipe buffer kiểm soát được sau khi dùng. |
-| **Password KDF input trung gian** | Bytes UTF-8, buffer native, wrapper FFI. | Đầu vào của Argon2id/bcrypt/scrypt/PBKDF2. | Xác định thư viện có tạo bản sao và dọn vùng nhớ hay không. |
-| **Pepper / khóa HMAC** | Bộ nhớ của worker sau khi lấy từ KMS/secret manager. | Bảo vệ thêm verifier hoặc tạo token digest. | Quản lý vòng đời khóa, hạn quyền, rotation; không thể xóa khi còn cần xử lý request. |
-| **TOTP seed / authenticator secret** | Service MFA và cơ sở dữ liệu đã giải mã vào RAM. | Xác minh mã OTP. | Chỉ giải mã khi cần, giới hạn quyền và wipe các buffer điều khiển được. |
-| **Recovery/reset token** | Link reset, request body, transaction recovery. | Cho phép hành động khôi phục có giới hạn. | Scope/TTL/single-use, không ghi log, giảm số bản sao. |
-| **Session/access/refresh token** | Cookie parser, token signer, cache. | Duy trì phiên xác thực. | Không xem memory clearing là thay thế cho TTL, rotation và thu hồi token. |
-| **Salt và password hash record** | Record lưu trong database, verifier. | Xác minh mật khẩu bằng thông số đã lưu. | Salt **không cần bí mật**; hash record vẫn là dữ liệu nhạy cảm phải bảo vệ. |
+| **Cleartext password** | Request body, form handler, pre-KDF buffer. | Checking password hash or creating a new hash. | Minimize lifetime; avoid storing/logging/copying; wipe controllable buffers after use. |
+| **Intermediate password KDF input** | UTF-8 bytes, native buffer, FFI wrapper. | Input to Argon2id/bcrypt/scrypt/PBKDF2. | Determine whether the library copies and clears memory. |
+| **Pepper / HMAC key** | Worker memory after retrieval from KMS/secret manager. | Extra verifier protection or computing token digests. | Manage key lifecycle, restrict access, rotate; cannot wipe while still needed to serve requests. |
+| **TOTP seed / authenticator secret** | MFA service and database values decrypted into RAM. | Verifying OTP codes. | Decrypt only when needed, restrict privileges, and wipe controllable buffers. |
+| **Recovery/reset token** | Reset link, request body, recovery transaction. | Authorizing bounded recovery actions. | Scope/TTL/single-use, never log, reduce copies. |
+| **Session/access/refresh token** | Cookie parser, token signer, cache. | Maintaining authenticated sessions. | Never treat memory clearing as a replacement for TTL, rotation, and token revocation. |
+| **Salt and password hash record** | Record stored in database, verifier. | Verifying passwords using stored parameters. | Salt **need not be secret**; hash record remains sensitive data to protect. |
 
-**Một nguyên tắc phân loại:** không phải mọi byte xuất hiện gần password đều cần xử lý như nhau. Salt là giá trị công khai trong password hash record, nhưng **mật khẩu rõ và pepper** là bí mật. Việc “wipe mọi thứ” có thể làm phức tạp ứng dụng mà không cải thiện nhiều nếu đường log vẫn thu toàn bộ request.
+**A classification rule:** not every byte near a password needs identical treatment. Salt is a public value in a password hash record, whereas **cleartext passwords and peppers** are secrets. Trying to “wipe everything” can complicate the application without much benefit if logging pipelines still capture full requests.
 
-## 3. Mô hình đe dọa và phạm vi bảo vệ
+## 3. Threat model and protection scope
 
-Giả sử một dịch vụ vừa nhận password từ người dùng, thực hiện Argon2id verify rồi trả kết quả. Đối thủ có thể:
+Suppose a service just received a user's password, performed Argon2id verification, and returned the result. An adversary might:
 
-1. Khai thác lỗi **đọc vùng nhớ của một tiến trình** đang chạy.
-2. Tiếp cận **core dump hoặc heap snapshot** do một sự cố/đợt debug tạo ra.
-3. Lấy dữ liệu từ **swap, hibernation, crash-report infrastructure** hoặc môi trường ảo hóa được cấu hình không phù hợp.
-4. Lạm dụng **logging, tracing, serialization hoặc thông báo exception** để đọc secret trước cả khi memory clearing diễn ra.
-5. Có đặc quyền tương đương tài khoản dịch vụ và đọc **bộ nhớ đang sống**, kể cả khi ứng dụng chỉ giữ secret trong thời gian ngắn.
+1. Exploit a **memory-read bug** in a running process.
+2. Access a **core dump or heap snapshot** created by an incident or debug session.
+3. Extract data from **swap, hibernation, crash-report infrastructure**, or misconfigured virtualization environments.
+4. Abuse **logging, tracing, serialization, or exception messages** to read the secret even before memory clearing happens.
+5. Hold privileges equivalent to the service account and read **live memory**, even if the application retains the secret briefly.
 
-Đối với một số tình huống, giảm thời gian secret còn nằm trong bộ nhớ là hữu ích. Nhưng nếu đối thủ đã có quyền điều khiển tiến trình **đúng lúc mật khẩu đang được dùng**, zeroization sau đó **không thể làm kẻ tấn công quên những byte đã đọc được**.
+For some scenarios, shortening how long a secret stays in memory is useful. However, if an adversary already controls the process **right while the password is in use**, later zeroization **cannot make the attacker unsee bytes already read**.
 
 ```mermaid
 flowchart TD
-    A["TLS / request chứa password"] --> B["Framework parse body, tạo biến và buffer"]
-    B --> C["Application kiểm tra đầu vào"]
-    C --> D["KDF verifier sử dụng password"]
-    D --> E["Wipe buffer do application kiểm soát"]
-    E --> F["Giải phóng buffer / kết thúc request"]
-    B --> G["Có thể có copy ở string, parser, proxy"]
-    D --> H["Có thể có copy ở native library, FFI, registers"]
-    G --> I["Không được bảo đảm xóa bởi wipe tại E"]
+    A["TLS / request containing password"] --> B["Framework parses body, creates variables and buffers"]
+    B --> C["Application validates input"]
+    C --> D["KDF verifier uses password"]
+    D --> E["Wipe buffers controlled by application"]
+    E --> F["Free buffers / end request"]
+    B --> G["Possible copies in strings, parser, proxy"]
+    D --> H["Possible copies in native library, FFI, registers"]
+    G --> I["Not guaranteed erased by wipe at E"]
     H --> I
-    B --> J["Log, trace, dump, swap nếu cấu hình không an toàn"]
+    B --> J["Logs, traces, dumps, swap if misconfigured"]
     J --> I
 ```
 
-**Ranh giới quan trọng:** xóa một buffer **chỉ** xóa những byte cụ thể trong buffer ấy, tại thời điểm xóa và theo ngữ nghĩa bộ nhớ của môi trường. Nó không tự tìm được mọi bản sao trong process khác, RAM của proxy, register CPU, bộ đệm của runtime hoặc snapshot đã được ghi ra đĩa.
+**Critical boundary:** wiping a buffer **only** erases the specific bytes in that buffer, at the time of wiping, under the environment's memory semantics. It cannot hunt down every copy in other processes, proxy RAM, CPU registers, runtime caches, or snapshots already written to disk.
 
-### Memory clearing giúp gì?
+### What does memory clearing help with?
 
-- Giảm khả năng password còn trong vùng nhớ đã không còn sử dụng nhưng chưa bị ghi đè.
-- Hạn chế một số kiểu lộ thông tin qua vùng heap/stack tái sử dụng, core dump được tạo **sau** khi wipe.
-- Thể hiện một hợp đồng vòng đời rõ ràng: bí mật chỉ có mặt trong một scope có kiểm soát.
-- Bổ sung cho bảo vệ process, quản lý dump, hạn quyền và bảo mật thư viện.
+- Reduces the likelihood a password lingers in memory that is no longer used but not yet overwritten.
+- Mitigates certain information disclosures via reused heap/stack memory or core dumps captured **after** wiping.
+- Establishes an explicit lifecycle contract: the secret exists only within a controlled scope.
+- Complements process protections, dump management, least privilege, and library security.
 
-### Memory clearing không giải quyết gì?
+### What does memory clearing not solve?
 
-- Không loại bỏ một secret đã bị **in ra log, gửi telemetry hoặc gửi cho đối thủ**.
-- Không xóa được **bản sao immutable** ở nơi khác chỉ bằng wipe buffer hiện tại.
-- Không làm password hash trong database khó đoán hơn khi bị lộ; đó là vai trò của KDF, salt và work factor.
-- Không bảo vệ trước kẻ tấn công có khả năng đọc bộ nhớ **đúng lúc secret đang được xử lý**.
-- Không mặc nhiên xóa được dữ liệu đã xuất hiện trong swap, backup, core dump, snapshot hoặc thiết bị khác.
+- Does not remove a secret already **printed to logs, shipped to telemetry, or sent to an adversary**.
+- Does not erase **immutable copies** elsewhere just by wiping the current buffer.
+- Does not make leaked database password hashes harder to guess; that is the role of the KDF, salt, and work factor.
+- Does not defend against an attacker able to read memory **while the secret is actively being processed**.
+- Does not inherently remove data already written to swap, backups, core dumps, snapshots, or other devices.
 
-## 4. Bốn thao tác rất dễ bị nhầm
+## 4. Four operations very easily confused
 
-| Thao tác | Điều thường xảy ra | Có chứng minh secret đã bị ghi đè? |
+| Operation | What normally happens | Proves the secret was overwritten? |
 | --- | --- | --- |
-| `reference = null`, `del variable` | Bỏ tham chiếu; đối tượng có thể được giải phóng sau đó. | **Không**. Nội dung cũ có thể vẫn nằm trong vùng nhớ. |
-| `free(pointer)` / `delete object` | Trả quyền sở hữu bộ nhớ cho allocator hoặc runtime. | **Không** theo mặc định; buffer có thể được cấp lại. |
-| Garbage collection (GC) | Thu hồi đối tượng không còn truy cập được khi runtime quyết định. | **Không**; thời điểm không xác định, đôi khi tạo thêm bản sao khi di chuyển đối tượng. |
-| `memset(ptr, 0, n)` thông thường | Có ý định ghi zero vào buffer. | **Không chắc** nếu compiler thấy việc ghi không có tác dụng quan sát và tối ưu loại bỏ. |
-| **Explicit secure wipe** | Dùng primitive được thiết kế để không bị compiler loại bỏ thao tác ghi. | Có thể bảo đảm tốt hơn cho **vùng nhớ được chỉ định**, không cho mọi bản sao ngoài vùng đó. |
+| `reference = null`, `del variable` | Drops reference; object may be freed later. | **No**. Old contents may remain in memory. |
+| `free(pointer)` / `delete object` | Returns memory ownership to allocator or runtime. | **No** by default; buffer may simply be reallocated. |
+| Garbage collection (GC) | Reclaims unreachable objects when the runtime decides. | **No**; timing is nondeterministic, sometimes creates extra copies while moving objects. |
+| Plain `memset(ptr, 0, n)` | Intends to write zeros to buffer. | **Uncertain** if compiler sees the write has no observable effect and optimizes it away. |
+| **Explicit secure wipe** | Uses a primitive designed so the compiler does not eliminate the write. | Offers stronger assurance for the **specified region**, not copies outside it. |
 
-Ví dụ C dễ gặp:
+A common C example:
 
 ```c
-/* VÍ DỤ KHÔNG ĐÚNG ĐỂ BẢO ĐẢM ZEROIZATION */
+/* INCORRECT EXAMPLE FOR GUARANTEEING ZEROIZATION */
 void handle_secret(void) {
     char secret[64];
-    /* ... điền và sử dụng secret ... */
+    /* ... fill and use secret ... */
     memset(secret, 0, sizeof secret);
-    /* không còn đọc secret */
+    /* secret is never read again */
 }
 ```
 
-Nếu compiler xác định `secret` không được đọc sau lệnh `memset`, nó có thể coi thao tác ghi chỉ để xóa là **dead store** và bỏ đi. Đó là lý do không thể chỉ nhìn source code thấy `memset` rồi kết luận dữ liệu chắc chắn đã bị ghi đè.
+If the compiler determines `secret` is never read after `memset`, it can treat the clearing write as a **dead store** and eliminate it. That is why seeing `memset` in source code does not justify concluding the data was definitely overwritten.
 
-**Không dùng `volatile` tùy tiện rồi tự tin đã giải quyết vấn đề.** Compiler/ABI/platform có nhiều quy tắc khác nhau; nên chọn API wipe chuyên dụng đã được kiểm tra, thay vì tự chế mẹo bitwise, inline assembly hay một hàm băm của buffer.
+**Do not slap `volatile` around arbitrarily and assume the problem is solved.** Compilers/ABIs/platforms have varying rules; choose a vetted dedicated wipe API rather than homemade bitwise tricks, inline assembly, or hashing the buffer.
 
-## 5. Xóa secret trong ngôn ngữ native: C/C++
+## 5. Erasing secrets in native languages: C/C++
 
-### Chọn primitive được thiết kế để không bị loại bỏ
+### Choose a primitive designed not to be optimized away
 
-| API / thư viện | Ý nghĩa | Lưu ý |
+| API / library | Meaning | Notes |
 | --- | --- | --- |
-| `sodium_memzero(ptr, len)` của libsodium | Xóa buffer có mục đích bảo mật, hạn chế compiler tối ưu bỏ. | Chỉ dùng với con trỏ hợp lệ và đúng số byte; kiểm tra cách cấp phát/ownership. |
-| `explicit_bzero(ptr, len)` | API ghi zero có chủ đích trên một số hệ POSIX/BSD/Linux. | **Không** phải chuẩn C phổ quát; kiểm tra nền tảng/libc. |
-| `SecureZeroMemory(ptr, len)` (Windows) | Primitive xóa vùng nhớ được thiết kế tránh một số tối ưu loại bỏ. | Chỉ áp dụng vùng nhớ được chỉ định; không xử lý bản sao ngoài buffer. |
-| `memset_s` (nếu nền tảng hỗ trợ) | Hàm của tùy chọn Annex K, có ngữ nghĩa liên quan đến việc xóa bộ nhớ. | **Không** mặc định có ở mọi compiler/libc; kiểm tra kích thước và giá trị trả về. |
-| API quản lý secret của thư viện mật mã | Có thể kết hợp cấp phát vùng nhớ bảo vệ và xóa khi giải phóng. | Đọc tài liệu của đúng phiên bản thư viện; không suy đoán mọi hàm KDF đều tự wipe input. |
+| `sodium_memzero(ptr, len)` from libsodium | Security-oriented buffer clearing, preventing compiler elimination. | Use only with valid pointers and accurate byte counts; verify allocation/ownership. |
+| `explicit_bzero(ptr, len)` | Intentional zero-writing API on certain POSIX/BSD/Linux systems. | **Not** universal C standard; check platform/libc. |
+| `SecureZeroMemory(ptr, len)` (Windows) | Memory-clearing primitive designed to prevent certain dead-store optimizations. | Applies only to specified memory; does not address copies outside the buffer. |
+| `memset_s` (if platform supports) | Optional Annex K function with semantics tied to memory clearing. | **Not** available by default on all compilers/libc; check bounds and return value. |
+| Crypto library secret-management APIs | May combine guarded allocation and wiping on free. | Read documentation for your exact library version; do not assume every KDF wipes inputs itself. |
 
-**Lưu ý:** ngay cả các API wipe có bảo đảm chống tối ưu compiler vẫn không bảo đảm xóa **register**, bản sao trên stack khác, dữ liệu từng được swap, hay bản copy do thư viện khác tạo. Đây là giới hạn quan trọng được các tài liệu về `explicit_bzero` nêu rõ.
+**Note:** even wipe APIs protected against compiler elimination do not guarantee clearing **registers**, copies on other stack frames, previously swapped data, or copies created by other libraries. This is a key limitation explicitly noted in `explicit_bzero` documentation.
 
-### Ví dụ C với libsodium
+### C example with libsodium
 
-Đoạn mã minh họa buffer nhạy cảm do **caller** sở hữu. Nó không lấy password từ nguồn thực và không triển khai đăng nhập:
+This snippet shows a sensitive buffer owned by the **caller**. It neither reads passwords from real sources nor implements login:
 
 ```c
 #include <sodium.h>
 #include <stddef.h>
 #include <stdbool.h>
 
-/* Hàm ứng dụng giả định; không có triển khai trong ví dụ này. */
+/* Hypothetical application functions; unimplemented in this example. */
 extern bool load_secret_into(unsigned char *dst, size_t capacity);
 extern bool use_secret_safely(const unsigned char *src, size_t length);
 
@@ -138,7 +138,7 @@ bool run_one_sensitive_operation(void) {
     unsigned char secret[64] = {0};
     bool ok = false;
 
-    /* Nếu nạp thất bại, vẫn đi qua đường wipe. */
+    /* Even if loading fails, still go through the wipe path. */
     if (load_secret_into(secret, sizeof secret)) {
         ok = use_secret_safely(secret, sizeof secret);
     }
@@ -148,36 +148,36 @@ bool run_one_sensitive_operation(void) {
 }
 ```
 
-Ý tưởng cần nhớ:
+Key takeaways:
 
-1. Buffer phải có **quyền ghi** và `length` phải biểu thị đúng số byte đã cấp phát.
-2. Dù thao tác sử dụng secret thành công hay thất bại, đường kết thúc vẫn gọi `sodium_memzero`.
-3. Không có `return` sớm bỏ qua wipe; C++ có thể dùng RAII để dọn dẹp khi exception.
-4. `load_secret_into` và `use_secret_safely` là **interface giả định**, không phải hàm của libsodium. Trong production phải xác định secret được lấy từ đâu, có bản sao ở đâu và chiều dài secret thực sự.
-5. Ví dụ này dùng stack buffer, **không** bảo đảm những bản sao trong input source, callee, thư viện KDF hoặc register đã biến mất.
+1. The buffer must be **writable**, and `length` must reflect the exact allocated byte count.
+2. Whether the secret operation succeeds or fails, the exit path calls `sodium_memzero`.
+3. No early `return` bypasses wiping; C++ can use RAII to clean up on exceptions.
+4. `load_secret_into` and `use_secret_safely` are **hypothetical interfaces**, not libsodium functions. Production code must trace where secrets come from, where copies occur, and actual secret lengths.
+5. This example uses a stack buffer and **does not** guarantee that copies in the input source, callee, KDF library, or registers have vanished.
 
-### Bộ cấp phát và vùng nhớ có bảo vệ
+### Guarded allocators and protected memory
 
-Một số thư viện cung cấp **guarded/secure memory allocation**, như `sodium_malloc`/`sodium_free`. Các vùng nhớ bảo vệ có thể dùng guard page/canary và cố gắng giảm rủi ro lộ qua swap. Tuy nhiên:
+Some libraries provide **guarded/secure memory allocation**, such as `sodium_malloc`/`sodium_free`. Guarded regions can use guard pages/canaries and attempt to reduce swap exposure. However:
 
-- `mlock`/`VirtualLock` có thể thất bại do quyền, giới hạn bộ nhớ khóa và cấu hình OS.
-- Không phải mọi môi trường đều khóa trang thành công; kiểm tra **giá trị trả về** và quyết định rõ policy khi không thể khóa.
-- Khóa trang không ngăn đọc bởi tiến trình có đủ quyền hoặc lỗ hổng đọc memory cùng process.
-- Bộ cấp phát an toàn chỉ bảo vệ **buffer mà nó quản lý**; nếu ứng dụng gọi `strdup`, `std::string` hoặc copy sang thư viện khác, có thể tạo bản sao không được bảo vệ.
-- Một số API cấp phát bảo vệ sẽ wipe khi free theo hợp đồng thư viện, nhưng **không được suy rộng** rằng `free` thông thường có cùng tính chất.
+- `mlock`/`VirtualLock` can fail due to permissions, locked-memory limits, and OS settings.
+- Not every environment succeeds at locking pages; check **return values** and explicitly decide policy when locking fails.
+- Page locking does not stop reads by sufficiently privileged processes or same-process memory-read bugs.
+- A secure allocator protects only **the buffers it manages**; if the application calls `strdup`, `std::string`, or copies into another library, unprotected copies may arise.
+- Some guarded allocation APIs wipe on free per library contract, yet you **must not generalize** that standard `free` behaves similarly.
 
-Mục tiêu là hạn chế **tập bản sao và thời gian sống**, không phải gắn một nhãn “secure memory” rồi bỏ kiểm soát khác.
+The goal is limiting **the set of copies and lifetime**, rather than slapping on a “secure memory” label and neglecting other controls.
 
-## 6. Rust: ownership và zeroize
+## 6. Rust: ownership and `zeroize`
 
-Rust giúp quản lý quyền sở hữu vùng nhớ tốt hơn một số mô hình C/C++, nhưng **ownership không đồng nghĩa với secure erase**. Khi một `Vec<u8>` rời scope, bộ nhớ được giải phóng; nếu không có thao tác zeroization, các byte cũ không nhất thiết đã bị ghi đè.
+Rust manages memory ownership better than several C/C++ patterns, yet **ownership is not synonymous with secure erase**. When a `Vec<u8>` leaves scope, its memory is freed; without explicit zeroization, the old bytes are not necessarily overwritten.
 
-Crate `zeroize` cung cấp trait để xóa giá trị nhạy cảm. Kiểu `Zeroizing<T>` có thể áp dụng xóa khi rời scope theo cơ chế Drop.
+The `zeroize` crate provides a trait to clear sensitive values. The `Zeroizing<T>` type applies zeroization on scope exit via `Drop`.
 
 ```rust
 use zeroize::Zeroizing;
 
-// Hai hàm bên dưới là interface giả định của ứng dụng.
+// The two functions below are hypothetical application interfaces.
 fn acquire_secret_bytes() -> Result<Vec<u8>, Box<dyn std::error::Error>> {
     todo!("read through a controlled sensitive-input path")
 }
@@ -189,35 +189,35 @@ fn consume_secret(_secret: &[u8]) -> Result<(), Box<dyn std::error::Error>> {
 fn handle_secret() -> Result<(), Box<dyn std::error::Error>> {
     let secret = Zeroizing::new(acquire_secret_bytes()?);
     consume_secret(secret.as_slice())?;
-    Ok(()) // Zeroizing<T> thực hiện zeroization khi Drop.
+    Ok(()) // Zeroizing<T> performs zeroization on Drop.
 }
 ```
 
-**Đây là đoạn minh họa cơ chế scope/Drop**, không có implementation cho đầu vào/cryptographic operation. Trong ứng dụng thực:
+**This illustrates the scope/Drop mechanism**, without implementing input handling or cryptographic operations. In real applications:
 
-- Đánh giá chính xác kiểu nào hỗ trợ `Zeroize`, cách Drop hoạt động khi panic và các giới hạn trong trường hợp process bị terminate đột ngột.
-- Tránh vô tình tạo `String`/bản sao `Vec` không được wrap; các bản sao ấy không được `Zeroizing<T>` bên ngoài xóa.
-- Nếu thư viện nhận `&str`/FFI hoặc tạo copy ở phía native, wrapper không có quyền xóa vùng nhớ nội bộ.
-- Khi compiler có thể đưa dữ liệu vào register, `zeroize` vẫn không có nghĩa xóa mọi bản sao trong CPU/hệ điều hành.
-- Không để sensitive data xuất hiện trong `Debug`/`Display`, panic message, trace và log.
+- Evaluate precisely which types implement `Zeroize`, how `Drop` behaves on panic, and limits during abrupt process termination.
+- Avoid accidentally creating unwrapped `String` or `Vec` copies; those copies will not be cleared by an outer `Zeroizing<T>`.
+- If a library takes `&str`/FFI or creates native-side copies, the wrapper lacks authority to clear internal memory.
+- Since the compiler may hold data in registers, `zeroize` still does not mean clearing every trace in the CPU/OS.
+- Keep sensitive data out of `Debug`/`Display`, panic messages, traces, and logs.
 
-Crate/library cụ thể phải được kiểm tra theo **phiên bản đang dùng**, thay vì tuyên bố tất cả trường hợp có bảo đảm xóa tuyệt đối.
+Verify specific crates/libraries for the **exact version in use**, instead of claiming absolute erasure guarantees in all cases.
 
-## 7. Python: bytearray chỉ là giảm thiểu mức tốt nhất có thể
+## 7. Python: `bytearray` is only best-effort mitigation
 
-Trong Python, `str` và `bytes` là **immutable**. Một chuỗi password tạo bởi HTTP parser, `input()` hay thư viện web thường tồn tại trong bộ nhớ runtime mà ứng dụng **không thể ghi đè trực tiếp bằng cách sửa một biến**.
+In Python, `str` and `bytes` are **immutable**. A password string produced by an HTTP parser, `input()`, or web framework resides in runtime memory that the application **cannot overwrite directly by mutating a variable**.
 
-Ví dụ sai:
+Incorrect example:
 
 ```python
 password = "sensitive-demo-only"
-password = None   # Chỉ bỏ tham chiếu, không bảo đảm RAM được xóa.
+password = None   # Drops reference only; does not guarantee RAM is erased.
 
 raw = b"sensitive-demo-only"
-del raw           # Không bảo đảm byte cũ biến mất khỏi heap.
+del raw           # Does not guarantee old bytes vanish from the heap.
 ```
 
-Nếu bí mật thực sự được giữ **trong một buffer mutable** do code quản lý, có thể ghi đè buffer đó ở `finally`:
+If the secret is genuinely held **in a mutable buffer** managed by code, that buffer can be overwritten in `finally`:
 
 ```python
 import secrets
@@ -230,50 +230,50 @@ def best_effort_clear(buffer: bytearray) -> None:
 
 
 def demonstrate_limited_wipe() -> None:
-    # 32 byte giả lập secret sinh cho demo, không phải password của người dùng.
-    # secrets.token_bytes() tạo một immutable bytes tạm thời: đây là một
-    # ví dụ cho thấy wrapper Python KHÔNG kiểm soát tất cả bản sao.
+    # 32 simulated secret bytes generated for demo, not a user password.
+    # secrets.token_bytes() creates temporary immutable bytes: an example
+    # showing a Python wrapper does NOT control every copy.
     secret = bytearray(secrets.token_bytes(32))
     try:
         view = memoryview(secret)
-        # Trong ứng dụng thật, chuyển view tới một API đã được đánh giá
-        # và bảo đảm hành vi không giữ hoặc sao chép dữ liệu vượt scope.
+        # In a real app, pass view to an evaluated API guaranteed not to
+        # retain or copy data beyond scope.
         assert len(view) == 32
         view.release()
     finally:
         best_effort_clear(secret)
-        assert all(value == 0 for value in secret)  # Chỉ kiểm tra buffer này.
+        assert all(value == 0 for value in secret)  # Checks only this buffer.
 ```
 
-**Điểm quan trọng:**
+**Key points:**
 
-- `bytearray` cho phép ghi đè **vùng byte mà nó sở hữu**, nhưng Python và thư viện native có thể đã tạo bản sao tạm, object headers, vùng nhớ copy khi chuyển đổi kiểu hoặc giá trị trong register.
-- `bytes(secret)`, `secret.decode()`, `str(secret)`, `repr(secret)` có thể tạo bản sao immutable hoặc chuỗi chứa thông tin; tránh khi không cần thiết.
-- `memoryview` có thể cho phép truy cập vào cùng buffer mà không copy tại bước tạo view, nhưng thư viện nhận view vẫn có thể copy; cần đọc API contract.
-- Lệnh `assert` trong ví dụ chỉ kiểm tra **buffer do ứng dụng kiểm soát**. Nó không chứng minh không còn bản sao nào ở nơi khác.
-- Nếu cần bảo đảm mạnh về xóa vùng nhớ, cân nhắc thư viện native có API secure buffer và đánh giá FFI thực tế; bản thân Python không cung cấp một cam kết zeroization end-to-end cho mọi `str`/KDF input.
+- `bytearray` lets you overwrite the **byte region it owns**, yet Python and native libraries may have created temporary copies, object headers, conversion copies, or register values.
+- `bytes(secret)`, `secret.decode()`, `str(secret)`, and `repr(secret)` can produce immutable copies or informative strings; avoid them when unnecessary.
+- `memoryview` can grant access to the same buffer without copying at view creation, though the receiving library may still copy; read the API contract.
+- The `assert` in the example checks only **the application-controlled buffer**. It does not prove no copies remain elsewhere.
+- If strong memory-erasure assurances are required, consider native libraries with secure buffer APIs and real FFI audits; Python itself offers no end-to-end zeroization guarantee for arbitrary `str`/KDF inputs.
 
-### Với password KDF viết bằng Python
+### For password KDFs written in Python
 
-Đa số API KDF (ví dụ `argon2-cffi`, `hashlib.scrypt` hay wrapper PBKDF2) nhận `str` hoặc `bytes` và có thể phải chuyển dữ liệu qua biên Python/native. Vì vậy đừng tuyên bố:
+Most KDF APIs (such as `argon2-cffi`, `hashlib.scrypt`, or PBKDF2 wrappers) take `str` or `bytes` and may need to cross the Python/native boundary. Therefore, never claim:
 
-> “Gọi `del password` sau `verify()` nghĩa là password đã bị xóa khỏi RAM.”
+> “Calling `del password` after `verify()` means the password was erased from RAM.”
 
-Điều có thể cam kết hợp lý hơn là **giảm scope**, không log/password caching, hạn chế bản sao trước khi gọi verifier, wipe những mutable buffers mà mình sở hữu và dựa vào tài liệu/đánh giá của thư viện cho phần bộ nhớ nội bộ.
+What you can reasonably commit to is **narrowing scope**, no logging/password caching, limiting copies before calling the verifier, wiping owned mutable buffers, and relying on library documentation/audits for internal memory.
 
-## 8. Java, JavaScript và Node.js: hiểu phạm vi xóa
+## 8. Java, JavaScript, and Node.js: understanding erasure scope
 
-### Java: `char[]` so với `String`
+### Java: `char[]` versus `String`
 
-Một mật khẩu trong Java nếu được giữ dưới dạng `char[]` có thể được xóa bằng `Arrays.fill`. Ví dụ:
+A password in Java held as `char[]` can be cleared with `Arrays.fill`. Example:
 
 ```java
 import java.util.Arrays;
 
 class SecretScopeDemo {
     static void usePassword(char[] password) {
-        // Pseudocode: gọi verifier/encoder đã được đánh giá.
-        // Không tạo String(password) chỉ để tiện logging.
+        // Pseudocode: call an evaluated verifier/encoder.
+        // Never create String(password) just for convenient logging.
     }
 
     static void handle(char[] password) {
@@ -286,70 +286,70 @@ class SecretScopeDemo {
 }
 ```
 
-`String` là immutable và có thể được runtime giữ/copy theo cơ chế quản lý bộ nhớ. Nếu secret đã được chuyển sang `String`, **xóa `char[]` gốc không xóa `String`**. Tương tự, encoder, `ByteBuffer`, JNI hoặc thư viện hash có thể tạo thêm byte array tạm. `char[]` chỉ là **một cách giảm rủi ro** khi API cho phép kiểm soát buffer, không phải bảo đảm toàn hệ thống.
+`String` is immutable and may be retained/copied by the runtime's memory management. If a secret has already been converted to `String`, **clearing the original `char[]` does not clear the `String`**. Likewise, encoders, `ByteBuffer`, JNI, or hashing libraries may allocate temporary byte arrays. `char[]` is only **one risk-reduction measure** when APIs permit buffer control, not a system-wide guarantee.
 
 ### Browser: `Uint8Array.fill(0)`
 
 ```javascript
 const secretBytes = crypto.getRandomValues(new Uint8Array(32));
 try {
-  // Dùng với Web Crypto hoặc một API có hợp đồng xử lý bí mật rõ ràng.
-  // Không chuyển secretBytes thành chuỗi, log hay telemetry.
+  // Use with Web Crypto or an API with a clear secret-handling contract.
+  // Never convert secretBytes to a string, log, or telemetry.
 } finally {
   secretBytes.fill(0);
 }
 ```
 
-Lệnh `fill(0)` ghi vào chính `Uint8Array` đó; **không xóa** chuỗi mật khẩu đã nằm trong input field, state của framework, clipboard, Web Crypto internal buffers, extension hoặc các bản sao `ArrayBuffer` đã tạo. Trong web app, chống XSS, hạn third-party scripts và không ghi form vào session replay có thể **quan trọng hơn** việc xóa một mảng sau khi dùng.
+`fill(0)` writes to that `Uint8Array` itself; **it does not erase** password strings in input fields, framework state, the clipboard, Web Crypto internal buffers, extensions, or already-created `ArrayBuffer` copies. In web apps, preventing XSS, restricting third-party scripts, and excluding forms from session replay can be **more important** than clearing one array after use.
 
 ### Node.js: `Buffer.fill(0)`
 
 ```javascript
 import { randomBytes } from "node:crypto";
 
-const secret = randomBytes(32); // Token demo, không phải password thực.
+const secret = randomBytes(32); // Demo token, not a real password.
 try {
-  // Xử lý bằng một API có quyền sở hữu và copy semantics đã được kiểm tra.
+  // Process with an API whose ownership and copy semantics have been verified.
 } finally {
-  secret.fill(0); // Ghi zero vào Buffer này.
+  secret.fill(0); // Zeros this Buffer.
 }
 ```
 
-Đừng dùng `Buffer.allocUnsafe` để chứa secret trừ khi hiểu và kiểm soát rõ việc **khởi tạo toàn bộ vùng nhớ** trước khi sử dụng; vùng chưa khởi tạo có thể chứa dữ liệu cũ. `Buffer.from(...)`, `toString()`, chuyển sang JSON hoặc một số thao tác cắt/copy có thể tạo bản sao. Tính chất chia sẻ bộ nhớ của `slice`/`subarray` tùy kiểu/API và phiên bản, nên phải **kiểm tra thực tế**, không suy đoán rằng mọi view là một bản copy hoặc ngược lại.
+Never use `Buffer.allocUnsafe` to hold secrets unless you thoroughly understand and control **initializing the entire region** before use; uninitialized regions may contain leftover data. `Buffer.from(...)`, `toString()`, JSON conversion, or some slicing/copying operations can allocate copies. Memory-sharing behavior of `slice`/`subarray` depends on the type/API and version, so **verify empirically** rather than assuming every view is a copy or vice versa.
 
-**GC không phải công cụ xóa bí mật.** Với Java/JS/Python, coi wipe của mutable buffer là biện pháp best-effort, còn bảo vệ chính vẫn là **giữ dữ liệu ngắn, không tạo copy và không để đối thủ đọc được process**.
+**GC is not a secret-erasure tool.** For Java/JS/Python, treat wiping mutable buffers as best-effort, while primary defenses remain **keeping data short-lived, avoiding copies, and preventing adversaries from reading the process**.
 
-## 9. Bộ nhớ được khóa, swap, dump và snapshot
+## 9. Locked memory, swap, dumps, and snapshots
 
-Nhiều sự cố không xảy ra trực tiếp trong heap khi request còn sống:
+Many incidents do not occur directly in a live heap during a request:
 
-| Bề mặt | Secret có thể đi vào bằng cách nào? | Biện pháp giảm rủi ro |
+| Surface | How can a secret enter it? | Risk-reduction measures |
 | --- | --- | --- |
-| **Swap/pagefile** | Trang bộ nhớ bị chuyển từ RAM sang đĩa. | Đánh giá memory locking, mã hóa swap, cấu hình OS; không coi `mlock` luôn thành công. |
-| **Hibernation** | Hệ điều hành lưu trạng thái RAM xuống lưu trữ. | Đánh giá chính sách mã hóa đĩa/hibernate, môi trường triển khai và threat model. |
-| **Core dump/crash dump** | Runtime/OS tạo bản chụp khi lỗi. | Hạn quyền, tắt hoặc giới hạn dump ở process nhạy cảm khi phù hợp, bảo vệ retention. |
-| **Heap profiler/APM** | Công cụ quan sát thu object/stack/biến cục bộ. | Hạn chế capture payload/locals, phân quyền và lọc dữ liệu nhạy cảm. |
-| **VM/container snapshot** | Hạ tầng sao chép trạng thái máy. | Bảo vệ snapshot và khóa, giới hạn quyền quản trị, xóa đúng quy trình. |
-| **Clipboard/autofill** | Password được sao chép khỏi UI sang bộ nhớ ứng dụng khác. | Hướng dẫn password manager và xử lý clipboard phù hợp; không hứa clipboard luôn bị xóa. |
-| **Proxy/WAF/TLS termination** | Hệ thống trung gian xử lý plaintext sau giải mã TLS. | Giới hạn logging/body capture và quyền process ở mỗi điểm kết thúc TLS. |
+| **Swap/pagefile** | Memory pages moved from RAM to disk. | Evaluate memory locking, encrypted swap, OS config; do not assume `mlock` always succeeds. |
+| **Hibernation** | OS saves RAM state to storage. | Evaluate disk/hibernation encryption policies, deployment environment, and threat model. |
+| **Core dump/crash dump** | Runtime/OS creates snapshot on failure. | Restrict permissions, disable or constrain dumps on sensitive processes where appropriate, protect retention. |
+| **Heap profiler/APM** | Observability tools capture objects/stacks/local variables. | Restrict payload/locals capture, enforce permissions, and filter sensitive data. |
+| **VM/container snapshot** | Infrastructure copies machine state. | Protect snapshots and keys, restrict admin privileges, delete per procedure. |
+| **Clipboard/autofill** | Password copied from UI into another app's memory. | Guide password manager usage and appropriate clipboard handling; never promise the clipboard is always cleared. |
+| **Proxy/WAF/TLS termination** | Intermediary handles plaintext after TLS decryption. | Restrict logging/body capture and process permissions at every TLS termination point. |
 
-### Memory locking là gì?
+### What is memory locking?
 
-`mlock` (POSIX) hoặc `VirtualLock` (Windows) có thể yêu cầu hệ điều hành **giữ một vùng trang bộ nhớ trong RAM** thay vì swap trong những điều kiện nhất định. Điều này hữu ích khi một khóa dài hạn cần được giữ trong bộ nhớ.
+`mlock` (POSIX) or `VirtualLock` (Windows) can ask the OS to **keep a region of memory pages resident in RAM** instead of swapping under specific conditions. This is useful when a long-term key must stay in memory.
 
-Nhưng:
+However:
 
-- Không phải dịch vụ nào cũng có quyền hoặc memory-lock quota đủ lớn.
-- Khóa **quá nhiều bộ nhớ** có thể ảnh hưởng vận hành và tạo nguy cơ cạn RAM.
-- Không ngăn root/debugger có đủ quyền đọc process, cũng không thay thế bảo vệ core dumps.
-- Page locking không đồng nghĩa các bản sao trên stack, trong thư viện hoặc shared buffer cũng được khóa.
-- Khi unlock/free cần kiểm tra hợp đồng wipe của thư viện, không mặc định hệ điều hành sẽ xóa nội dung cho mình.
+- Not every service has sufficient privileges or memory-lock quota.
+- Locking **too much memory** can hurt operations and create RAM-exhaustion risks.
+- Does not stop root/debuggers with sufficient privileges from reading the process, nor replace core dump protections.
+- Page locking does not mean copies on the stack, in libraries, or in shared buffers are also locked.
+- On unlock/free, verify the library's wipe contract rather than assuming the OS clears contents for you.
 
-**Chính sách phù hợp là phân tầng:** đối với mật khẩu ngắn hạn của từng request, ưu tiên scope ngắn và không log; đối với pepper/private key giữ lâu hơn, có thể dùng secure allocation, cơ chế cô lập quy trình, memory lock và secret manager theo đánh giá rủi ro.
+**A layered policy fits best:** for short-lived per-request passwords, prioritize narrow scope and zero logging; for longer-lived peppers/private keys, use secure allocation, process isolation, memory locking, and a secret manager per risk assessment.
 
-## 10. Thiết kế vòng đời mật khẩu trong luồng đăng nhập
+## 10. Designing password lifecycles in the login flow
 
-Quy trình mật khẩu thường là nơi memory clearing dễ bị làm sai vì framework nhận **request body** trước khi ứng dụng kiểm soát biến:
+Password workflows are where memory clearing often goes wrong because frameworks ingest the **request body** before application code controls variables:
 
 ```text
 Browser/Client (password)
@@ -372,105 +372,105 @@ Password KDF verify (Argon2id / scrypt / bcrypt / PBKDF2)
 Password matched? -> MFA / account policy -> session decision
 ```
 
-### Các quyết định quan trọng
+### Critical decisions
 
-1. **Không lưu hoặc log request body** tại API gateway, reverse proxy, framework exception handler, APM hoặc error tracker.
-2. **Kiểm tra độ dài/định dạng trước KDF** để tránh dữ liệu cực lớn làm tăng tài nguyên; nhưng không tùy tiện `trim` hay sửa password, vì làm thay đổi bí mật.
-3. **Giới hạn số lượt KDF đang chạy** để giảm tải CPU/RAM. Argon2id và scrypt có memory cost cao; việc yêu cầu wipe không khiến KDF rẻ hơn.
-4. **Verify** với salt/algorithm/cost của password hash record; **không** tạo hash mới với salt mới để so trực tiếp.
-5. Nếu cần **rehash**, cần dùng password gốc vừa được xác minh **trước khi xóa** và tạo record có salt mới; cập nhật có điều kiện/CAS để tránh ghi đè thay đổi đồng thời.
-6. Trong mọi nhánh **password sai, đúng, record lỗi hoặc exception**, giải phóng/wipe các buffer ứng dụng sở hữu càng sớm càng phù hợp.
-7. **Mật khẩu đúng chưa phải phiên đầy đủ** khi MFA được yêu cầu. Không giữ plaintext password trong pending MFA hoặc session để dùng lại sau.
+1. **Never store or log request bodies** at the API gateway, reverse proxy, framework exception handler, APM, or error tracker.
+2. **Validate length/format before the KDF** to prevent huge payloads from spiking resources; never arbitrarily `trim` or modify passwords, as that changes the secret.
+3. **Cap concurrent KDF runs** to curb CPU/RAM load. Argon2id and scrypt carry high memory costs; demanding wipes does not make the KDF cheaper.
+4. **Verify** with the password hash record's salt/algorithm/cost; **never** generate a new hash with a new salt to compare directly.
+5. If **rehashing** is needed, use the freshly verified original password **before wiping it** to create a record with a new salt; update conditionally/CAS to avoid overwriting concurrent changes.
+6. Across all branches—**mismatch, match, record error, or exception**—release/wipe application-owned buffers as early as appropriate.
+7. **A correct password is not yet a full session** when MFA is required. Never stash plaintext passwords in pending MFA or session state for later reuse.
 
-### Một phương án quản lý vòng đời
+### A lifecycle management approach
 
 ```mermaid
 flowchart TD
-    A["Nhận password vào vùng ứng dụng kiểm soát"] --> B["Validate + chống capture/log"]
-    B --> C["KDF verify với record đã lưu"]
-    C --> D{"Password khớp?"}
-    D -- "Sai" --> E["Ghi metadata thất bại, không chứa secret"]
-    D -- "Đúng" --> F{"Cần rehash ngay theo policy?"}
-    F -- "Có" --> G["Tạo hash mới từ plaintext đang có, salt mới"]
-    F -- "Không" --> H["Không cần plaintext nữa"]
+    A["Receive password into application-controlled region"] --> B["Validate + block capture/logging"]
+    B --> C["KDF verify against stored record"]
+    C --> D{"Password matches?"}
+    D -- "No" --> E["Record failure metadata, secret-free"]
+    D -- "Yes" --> F{"Immediate rehash needed per policy?"}
+    F -- "Yes" --> G["Compute new hash from available plaintext, fresh salt"]
+    F -- "No" --> H["Plaintext no longer needed"]
     G --> H
-    E --> I["Wipe buffer do app sở hữu"]
+    E --> I["Wipe app-owned buffers"]
     H --> I
-    I --> J["Kết thúc password stage; MFA và quyết định cấp phiên"]
+    I --> J["End password stage; MFA and session decision"]
 ```
 
-Sơ đồ chỉ minh họa **ý định vòng đời**. Trong thực tế, biến kiểu `str` immutable, framework parser hoặc thư viện KDF có thể đã tạo bản sao, nên không thể tuyên bố sơ đồ bảo đảm xóa hết plaintext khỏi máy.
+This diagram illustrates **lifecycle intent**. In practice, immutable `str` variables, framework parsers, or KDF libraries may already have made copies, so you cannot claim the diagram guarantees erasing all plaintext from the machine.
 
-### KDF, salt và vùng nhớ nhạy cảm
+### KDFs, salts, and sensitive memory
 
-- **Argon2id** sử dụng lượng bộ nhớ làm việc theo `m`, số vòng `t`, độ song song `p`. Dữ liệu ở vùng scratch có thể phụ thuộc password; việc thư viện xử lý và wipe vùng nhớ nội bộ phải được đánh giá theo implementation/version, không suy từ việc dùng “memory-hard”.
-- **scrypt** cũng dùng bộ nhớ làm việc và tham số `N,r,p`; quản lý tài nguyên và vùng nhớ được tách khỏi memory clearing của password input.
-- **bcrypt** và **PBKDF2** có những buffer/encoding và hành vi thư viện riêng. Không tự sửa binary/string input khi cố xóa password.
-- **Salt** là giá trị độc lập, thường lưu cùng hash; không cần che giấu như plaintext password. **Pepper** là secret và cần vòng đời riêng, thường quản lý qua KMS/secret manager.
-- Work factor càng cao không có nghĩa mọi secret được giữ trong RAM lâu hơn một cách an toàn; cần **benchmark tải và ngân sách bộ nhớ** cùng với threat model.
+- **Argon2id** uses working memory per `m`, iterations `t`, and parallelism `p`. Data in the scratch area can depend on the password; whether the library handles and wipes internal memory must be evaluated by implementation/version rather than inferred from “memory-hard.”
+- **scrypt** likewise uses working memory and `N,r,p` parameters; resource and memory management are separate from clearing password inputs.
+- **bcrypt** and **PBKDF2** have their own buffers/encodings and library behaviors. Never manually mutate binary/string inputs improperly while trying to erase a password.
+- **Salt** is an independent value usually stored with the hash; it need not be hidden like a plaintext password. **Pepper** is a secret requiring its own lifecycle, usually managed via KMS/secret manager.
+- Higher work factors do not make holding secrets in RAM longer safe; perform **load benchmarking and memory budgeting** alongside your threat model.
 
-## 11. Memory clearing trong luồng đổi mật khẩu, recovery và MFA
+## 11. Memory clearing in password change, recovery, and MFA flows
 
-### Khi đổi mật khẩu
+### During password change
 
-Một request có thể chứa **mật khẩu hiện tại, mật khẩu mới, ô xác nhận**. Hệ thống có nguy cơ tạo **nhiều bản sao** khi validation:
+A single request may contain the **current password, new password, and confirmation field**. The system risks allocating **multiple copies** during validation:
 
-1. Chỉ nhận những trường thật sự cần thiết và giới hạn request body; không log DTO.
-2. Xác minh quyền đổi mật khẩu (reauthentication/MFA) theo chính sách.
-3. Kiểm tra password mới với blocklist/history bằng verifier phù hợp; tránh lưu lại ứng viên và không dùng SHA-256 nhanh phụ trợ gắn với user.
-4. Tạo password hash mới với KDF/cost hiện hành và salt mới.
-5. Commit phiên bản có điều kiện, áp dụng chính sách phiên, thông báo an toàn.
-6. Xóa các **mutable buffers kiểm soát được** của cả password cũ, password mới và confirmation trong đường `finally`; không hứa dọn hết những string immutable do framework tạo.
+1. Accept only genuinely needed fields and bound the request body; never log the DTO.
+2. Verify authorization to change the password (reauthentication/MFA) per policy.
+3. Check the new password against blocklists/history via appropriate verifiers; avoid retaining candidates and avoid auxiliary fast SHA-256 tied to the user.
+4. Generate the new password hash with current KDF/cost and a fresh salt.
+5. Commit conditionally with versioning, apply session policy, and notify securely.
+6. Clear **controllable mutable buffers** for old password, new password, and confirmation in `finally`; do not promise clearing framework-created immutable strings.
 
-Đặc biệt: nếu password mới được dùng cho **history check** và **hash mới**, đừng wipe **trước** khi cả hai thao tác hoàn tất; tránh phải lấy lại mật khẩu, copy thêm hoặc cache tạm trong session.
+Specifically: if the new password is used for both a **history check** and a **new hash**, do not wipe it **before** both operations finish; avoid having to re-fetch, duplicate, or temporarily cache it in the session.
 
-### Khi khôi phục tài khoản
+### During account recovery
 
-Recovery code, reset token và OTP là **bí mật xác thực**, cũng cần hạn chế bản sao. Nhưng khả năng chống chiếm tài khoản còn cần **entropy đủ, scope, TTL, tiêu thụ một lần và rate limit**. Wipe mã trong bộ nhớ không thể vô hiệu hóa một token bị lộ trong log hoặc bản chụp gửi cho bên thứ ba.
+Recovery codes, reset tokens, and OTPs are **authentication secrets** whose copies also need limiting. Yet preventing account takeover still depends on **sufficient entropy, scope, TTL, single-use consumption, and rate limiting**. Wiping a code in memory cannot invalidate a token already leaked in logs or a snapshot sent to a third party.
 
-### Khi xử lý MFA
+### During MFA handling
 
-TOTP seed hoặc khóa HMAC có thể phải được đưa vào RAM để verify. Với ứng dụng hỗ trợ FIDO2/WebAuthn, private key của authenticator **không nên xuất hiện trên server**; server chủ yếu giữ public key và xác minh assertion theo giao thức. Phân biệt rõ hai kiến trúc để tránh áp dụng sai phương án lưu/wipe một shared secret không tồn tại.
+A TOTP seed or HMAC key may need to enter RAM for verification. In applications supporting FIDO2/WebAuthn, the authenticator's private key **should never appear on the server**; the server primarily holds the public key and verifies assertions per the protocol. Clearly distinguish these two architectures so you do not misapply storage/wiping designs to a shared secret that does not exist.
 
-## 12. Điều gì xảy ra khi exception, timeout hoặc process chết?
+## 12. What happens on exceptions, timeouts, or process death?
 
-Tình huống thường gặp:
+Common situation:
 
 ```text
 receive secret -> call crypto library -> exception -> return 500
 ```
 
-Nếu wipe chỉ nằm sau dòng gọi thư viện, exception có thể bỏ qua thao tác xóa. Thiết kế cần dọn dẹp qua `finally`/defer/RAII/Drop:
+If wiping appears only after the library call, exceptions can skip cleanup. Designs must clean up via `finally`/defer/RAII/Drop:
 
-| Cơ chế | Ví dụ | Cần nhớ |
+| Mechanism | Example | Things to remember |
 | --- | --- | --- |
-| **C/C++** | Cleanup label, RAII/destructor dùng primitive secure wipe. | Tránh return sớm; xác định exception/longjmp và ownership. |
-| **Rust** | `Zeroizing<T>`/Drop theo hợp đồng crate. | Không tự bảo đảm khi process terminate hoặc secret đã bị copy. |
-| **Python** | `try ... finally` trên `bytearray`. | Không thể zeroize mọi `str`/immutable bytes do runtime giữ. |
-| **Java** | `try ... finally` + `Arrays.fill(char[], '\0')`. | Thư viện có thể tạo String/byte[] copy; GC không bảo đảm xóa. |
-| **JS/Node** | `try ... finally` + `Uint8Array.fill(0)`/`Buffer.fill(0)`. | Copy, string, engine heap và browser extension nằm ngoài buffer ấy. |
+| **C/C++** | Cleanup labels, RAII/destructors using secure wipe primitives. | Avoid early returns; account for exceptions/`longjmp` and ownership. |
+| **Rust** | `Zeroizing<T>`/Drop per crate contract. | Not guaranteed if process aborts/terminates or secret was copied. |
+| **Python** | `try ... finally` on `bytearray`. | Cannot zeroize arbitrary `str`/immutable bytes held by runtime. |
+| **Java** | `try ... finally` + `Arrays.fill(char[], '\0')`. | Libraries may allocate `String`/`byte[]` copies; GC does not guarantee erasure. |
+| **JS/Node** | `try ... finally` + `Uint8Array.fill(0)`/`Buffer.fill(0)`. | Copies, strings, engine heap, and browser extensions lie outside that buffer. |
 
-**Không có cleanup handler nào chắc chắn chạy** nếu process bị kill đột ngột, máy mất điện, kernel panic hoặc cơ chế terminate không unwind stack. Vì thế bảo vệ OS dump/swap, phân quyền và thời gian giữ secret thấp vẫn cần thiết.
+**No cleanup handler is guaranteed to run** if the process is killed abruptly, power fails, the kernel panics, or termination skips stack unwinding. That is why OS dump/swap protections, permissions, and short secret retention remain necessary.
 
-### Async và worker pool
+### Async and worker pools
 
-Trong xử lý bất đồng bộ, một secret có thể vô tình bị giữ lại qua:
+In asynchronous processing, a secret can inadvertently be retained through:
 
-- Closure/callback bắt giữ biến password.
-- Hàng đợi job chứa payload password dạng rõ.
-- Future/promise tồn tại lâu hơn request.
-- Retry middleware lưu toàn bộ request body.
-- Trace span, profiler hoặc công cụ hỗ trợ thu tham số hàm.
+- Closures/callbacks capturing the password variable.
+- Job queues containing cleartext password payloads.
+- Futures/promises outliving the request.
+- Retry middleware storing full request bodies.
+- Trace spans, profilers, or support tooling capturing function arguments.
 
-**Ưu tiên dùng secret trong scope hẹp** và tránh truyền qua hàng đợi phân tán; nếu bắt buộc, cần một thiết kế vận chuyển/lưu bí mật riêng với mã hóa, TTL, quyền truy cập và thu hồi, không coi memory clearing ở worker là đủ.
+**Prefer using secrets in narrow scopes** and avoid passing them through distributed queues; if unavoidable, build a dedicated secret transport/storage design with encryption, TTL, access control, and revocation rather than assuming worker-side memory clearing suffices.
 
-## 13. Kiểm thử và bằng chứng xác minh
+## 13. Testing and verification evidence
 
-Memory clearing khó kiểm thử hơn một phép biến đổi thông thường vì mục tiêu là **giảm hiện diện của dữ liệu nhạy cảm**, trong khi test chỉ quan sát được một phần bộ nhớ.
+Memory clearing is harder to test than ordinary transformations because the objective is **reducing the presence of sensitive data**, while tests observe only part of memory.
 
-### Unit test: kiểm tra đúng buffer đã được xóa
+### Unit tests: verify the exact buffer was cleared
 
-Với `bytearray` Python trong ví dụ:
+For Python `bytearray` in the examples:
 
 ```python
 import pytest
@@ -488,121 +488,121 @@ def test_best_effort_clear_rejects_immutable():
         best_effort_clear(b"DEMO-IMMUTABLE-INPUT")
 ```
 
-Các test này **không chứng minh** Python đã xóa mọi bản copy. Dòng `b"DEMO-NOT-A-REAL-SECRET"` trong source chỉ là canary giả phục vụ kiểm tra và bản literal ấy vẫn nằm trong chương trình; **không dùng dữ liệu người dùng thật** để tạo test vector.
+These tests **do not prove** Python erased every copy. The `b"DEMO-NOT-A-REAL-SECRET"` literal in source is just a fake canary for verification and that literal still sits in the program; **never use real user data** to construct test vectors.
 
-### Test tích hợp theo đường lỗi
+### Integration tests along failure paths
 
-| Kịch bản | Điều cần kiểm tra |
+| Scenario | What to verify |
 | --- | --- |
-| Password verify thành công | Buffer do ứng dụng sở hữu bị xóa sau lần sử dụng cuối. |
-| Password sai | Wipe diễn ra cả khi trả lỗi chung và cập nhật rate limit. |
-| KDF ném exception | `finally`/RAII/Drop vẫn dọn buffer có thể kiểm soát. |
-| Rehash được kích hoạt | Password còn đủ lâu cho rehash hợp lệ, sau đó bị wipe; không cache vào pending MFA. |
-| Request bị hủy/timeout | Không để coroutine/job giữ secret vô hạn; cleanup khi môi trường có hỗ trợ. |
-| Hai request đồng thời | Không dùng chung writable buffer khiến request này xóa secret của request kia. |
-| Debug logging/APM bật trên môi trường test | Không có canary secret trong log, trace, event payload hoặc crash report được phép kiểm tra. |
-| Dịch vụ tạo core/heap dump trong thử nghiệm kiểm soát | Tài liệu hóa dữ liệu có thể còn; kiểm tra quyền truy cập/dump policy. |
-| Token/pepper rotation | Những buffer/key cũ do process sở hữu được thu hồi/xóa theo khả năng; hệ thống không tiếp tục dùng khóa đã mất hiệu lực. |
+| Successful password verify | Application-owned buffer is cleared after last use. |
+| Wrong password | Wipe executes even when returning generic error and updating rate limits. |
+| KDF raises exception | `finally`/RAII/Drop still cleans controllable buffers. |
+| Rehash triggered | Password lives long enough for valid rehash, then is wiped; never cached in pending MFA. |
+| Request cancelled/timed out | Coroutines/jobs do not hold secrets indefinitely; cleanup runs where supported by environment. |
+| Two concurrent requests | Never share writable buffers so one request wipes another's secret. |
+| Debug logging/APM enabled in test env | No canary secret in logs, traces, event payloads, or authorized crash reports. |
+| Service creates core/heap dump in controlled test | Document what data may remain; verify access control/dump policy. |
+| Token/pepper rotation | Old process-owned buffers/keys are revoked/cleared as feasible; system stops using invalidated keys. |
 
-**Đừng thực hiện tìm kiếm password người dùng thật trong heap dump production** chỉ để chứng minh zeroization. Nếu buộc phải kiểm thử dump, hãy làm trên môi trường cô lập với secret giả, giới hạn người được truy cập và xử lý artifact như dữ liệu nhạy cảm.
+**Never search for real user passwords in production heap dumps** just to prove zeroization. If dump testing is mandatory, run it in an isolated environment with fake secrets, restrict access, and treat artifacts as sensitive data.
 
-### Những tuyên bố cần tránh khi báo cáo kiểm thử
+### Claims to avoid in test reports
 
-- “Đã gọi `free()` nên secret không còn trong RAM.”
-- “`del password` chứng minh Python xóa mật khẩu.”
-- “`sodium_memzero` bảo đảm mọi bản sao trên máy đã biến mất.”
-- “Không tìm thấy canary trong một heap dump nghĩa là không có bản sao nào khác.”
-- “Dùng Argon2id nên không cần quan tâm bộ nhớ chứa plaintext.”
+- “Called `free()`, so the secret is no longer in RAM.”
+- “`del password` proves Python erased the password.”
+- “`sodium_memzero` guarantees every copy on the machine disappeared.”
+- “No canary found in one heap dump means no other copies exist.”
+- “Using Argon2id means we don't need to worry about plaintext in memory.”
 
-Mô tả đúng hơn: **“Đã ghi đè thành công buffer X do ứng dụng kiểm soát theo API Y; đã hạn chế log/dump; các bản sao trong runtime, OS và thư viện khác vẫn thuộc phạm vi rủi ro còn lại.”**
+A more accurate statement: **“Successfully overwrote application-controlled buffer X via API Y; restricted logs/dumps; copies in the runtime, OS, and other libraries remain within residual risk.”**
 
-## 14. Sai lầm phổ biến
+## 14. Common mistakes
 
-| Sai lầm | Tác hại | Cách làm phù hợp |
+| Mistake | Harm | Appropriate practice |
 | --- | --- | --- |
-| Chỉ `del`/`free` đối tượng chứa password. | Nội dung có thể vẫn ở heap/stack. | Dùng secure wipe trên mutable buffer kiểm soát được trước khi free. |
-| Chỉ dùng `memset` rồi tin compiler sẽ giữ lệnh. | Lệnh có thể bị dead-store elimination. | Dùng API xóa có chủ đích, được kiểm tra cho compiler/platform. |
-| Dùng `volatile` tự chế như “đảm bảo tuyệt đối”. | Có thể không giải quyết register/copies và khác ABI. | Ưu tiên primitive của thư viện/nền tảng đã được đánh giá. |
-| Xóa một `bytearray`, nhưng trước đó tạo nhiều `str` và `bytes`. | Bản sao immutable vẫn tồn tại. | Giảm copy ngay từ input parser/API, hiểu giới hạn runtime. |
-| Wipe buffer **trước** khi thư viện KDF xong. | KDF đọc dữ liệu đã đổi; có thể verify sai hoặc race. | Ràng buộc lifetime, cleanup sau lần dùng cuối, không chia sẻ mutable buffer tùy tiện. |
-| Không wipe khi exception hoặc timeout. | Secret tồn tại lâu hơn dự kiến. | `finally`, RAII hoặc Drop, kiểm thử nhánh lỗi. |
-| Nghĩ GC là secure erase. | GC không có cam kết ghi đè và có thể tạo copy. | Dùng phạm vi sống ngắn, mutable buffers và primitive phù hợp khi có thể. |
-| Bật heap dump/APM ghi locals ở production không kiểm soát. | Secret có thể đi vào hệ thống lưu trữ lâu dài. | Giới hạn dump/payload capture, quyền truy cập và retention. |
-| Coi `mlock` là chặn được root hoặc attacker đã vào process. | Memory locking chủ yếu nhắm swap, không chống đọc trực tiếp. | Bảo vệ OS/process, phân quyền, tách vai trò và giảm thời gian sống. |
-| Quên kiểm tra lỗi `mlock`/`VirtualLock`. | Hệ thống tưởng secret đã được khóa trang trong khi không phải. | Xử lý return code và policy fail/degrade rõ ràng. |
-| Dùng chung buffer cho hai request để giảm copy. | Race, data corruption và lộ chéo tài khoản. | Ownership rõ, không chia sẻ secret mutable giữa request. |
-| Lưu pepper lâu trong biến global và nghĩ wipe password là đủ. | Khóa dài hạn có blast radius lớn khi process bị chiếm. | Secret manager, phân quyền, secure memory theo mức rủi ro và rotation. |
-| Ghi password mới vào session để rehash sau MFA. | Kéo dài plaintext, dễ lộ qua store/dump. | Rehash trong scope phù hợp hoặc thiết kế flow không giữ plaintext dài hạn. |
-| Cho rằng salt cần wipe như password. | Tốn công vào dữ liệu không bí mật, bỏ sót log chứa password. | Phân loại secret đúng; ưu tiên mật khẩu rõ, pepper, token và seed. |
-| Chỉ kiểm tra “buffer đã toàn zero” rồi kết luận không lộ. | Test không bao quát parser, thư viện, dump, swap. | Kết hợp kiểm thử API, threat model và kiểm soát vận hành. |
+| Only calling `del`/`free` on objects holding passwords. | Contents may still sit on the heap/stack. | Use secure wipe on controllable mutable buffers before freeing. |
+| Only using `memset` and trusting the compiler keeps it. | Instruction may be removed by dead-store elimination. | Use an intentional erase API tested for your compiler/platform. |
+| Rolling homemade `volatile` as an “absolute guarantee.” | May fail to address registers/copies and differs across ABIs. | Prefer vetted library/platform primitives. |
+| Wiping one `bytearray` after creating multiple `str` and `bytes`. | Immutable copies persist. | Cut copies right at input parsers/APIs; understand runtime limits. |
+| Wiping buffers **before** the KDF library finishes. | KDF reads mutated data; false mismatches or races. | Tie lifetime strictly, clean up after last use in `finally`, never share mutable buffers casually. |
+| Skipping wipe on exceptions or timeouts. | Secrets linger longer than expected. | `finally`, RAII, or `Drop`, tested on error branches. |
+| Thinking GC is secure erase. | GC offers no overwrite guarantee and can copy objects. | Use short scopes, mutable buffers, and proper primitives where possible. |
+| Enabling uncontrolled heap dumps/APM locals capture in prod. | Secrets can enter long-term storage systems. | Limit dump/payload capture, access control, and retention. |
+| Treating `mlock` as blocking root or in-process attackers. | Memory locking mainly targets swap, not direct memory reads. | Harden OS/process, enforce permissions, separate roles, shorten lifetimes. |
+| Forgetting to check `mlock`/`VirtualLock` errors. | System assumes pages are locked when they are not. | Handle return codes and explicit fail/degrade policies. |
+| Sharing one buffer across two requests to save copies. | Races, data corruption, and cross-account exposure. | Explicit ownership; never share mutable secrets across requests. |
+| Caching pepper forever in a global and thinking password wipes suffice. | Long-lived keys have huge blast radius on process compromise. | Secret manager, least privilege, secure memory per risk, and rotation. |
+| Writing new password to session to rehash after MFA. | Prolongs plaintext, easy leak via store/dump. | Rehash in appropriate scope or design flow without long-lived plaintext. |
+| Thinking salts need wiping like passwords. | Wastes effort on non-secret data while missing password logs. | Classify secrets properly; prioritize cleartext passwords, peppers, tokens, seeds. |
+| Checking only “buffer is all zeros” and concluding no leaks. | Test misses parsers, libraries, dumps, swap. | Combine API tests, threat modeling, and operational controls. |
 
-## 15. Tình huống thực hành
+## 15. Practical scenarios
 
-**Tình huống A — Dịch vụ C dùng `memset` sau Argon2id verify.** Nhóm phát triển cho rằng RAM chắc chắn đã được xóa vì code có dòng `memset(password, 0, len)`.
+**Scenario A — C service uses `memset` after Argon2id verify.** The dev team believes RAM is definitely cleared because the code calls `memset(password, 0, len)`.
 
-*Phân tích:* Compiler có thể loại thao tác ghi không còn được đọc. Dùng primitive như `sodium_memzero`, `explicit_bzero` hoặc API tương đương được hỗ trợ, và vẫn đánh giá bản sao trong framework/KDF.
+*Analysis:* The compiler may eliminate writes that are never read afterward. Use a supported primitive like `sodium_memzero`, `explicit_bzero`, or equivalent, and still audit framework/KDF copies.
 
-**Tình huống B — Python lưu password trong `str`, rồi gán `None`.** Code xử lý xong request và ghi “đã xóa mật khẩu”.
+**Scenario B — Python stores password in `str`, then assigns `None`.** Code finishes the request and logs “password erased.”
 
-*Phân tích:* Gán lại biến chỉ bỏ tham chiếu; `str` immutable và GC không có cam kết secure wipe. Giảm thời gian sống, tránh copy, không log, wipe buffer mutable nào do ứng dụng thực sự kiểm soát và ghi nhận rủi ro còn lại.
+*Analysis:* Reassigning only drops a reference; `str` is immutable and GC makes no secure-wipe promise. Shorten lifetimes, avoid copies, do not log, wipe any mutable buffers truly controlled by the app, and document residual risk.
 
-**Tình huống C — Node.js dùng `Buffer.fill(0)` nhưng đã gọi `toString()`.** Mật khẩu được convert thành chuỗi để đưa vào thư viện hashing rồi buffer gốc bị wipe.
+**Scenario C — Node.js uses `Buffer.fill(0)` after already calling `toString()`.** The password was converted to a string to pass into a hashing library, then the original buffer was wiped.
 
-*Phân tích:* Chuỗi có thể còn trong bộ nhớ JS engine. `Buffer.fill(0)` không xóa chuỗi. Cần đánh giá API hashing nhận dữ liệu kiểu nào, tránh chuyển đổi không cần thiết và không tuyên bố xóa tuyệt đối.
+*Analysis:* The string can remain in JS engine memory. `Buffer.fill(0)` does not clear strings. Check what input types the hashing API accepts, avoid unnecessary conversions, and never claim absolute erasure.
 
-**Tình huống D — Rehash chạy sau MFA bất đồng bộ.** Ứng dụng lưu mật khẩu rõ vào `pending_mfa` trong cache 10 phút để chờ MFA rồi mới rehash.
+**Scenario D — Rehash runs asynchronously after MFA.** The application stores cleartext password in `pending_mfa` in cache for 10 minutes waiting for MFA before rehashing.
 
-*Phân tích:* Điều này kéo dài và nhân bản bí mật, có nguy cơ lộ qua cache hoặc dump. Thiết kế lại vị trí rehash hoặc chỉ lưu trạng thái không nhạy cảm; không biến memory clearing tại request đầu thành giải pháp nếu plaintext còn trong cache.
+*Analysis:* This prolongs and duplicates the secret, risking leaks via cache or dumps. Redesign where rehashing happens or store only non-sensitive state; memory clearing on the first request is no cure if plaintext sits in cache.
 
-**Tình huống E — Cố mlock toàn bộ vùng Argon2id.** Dịch vụ khóa trang vài GiB RAM của nhiều request đồng thời và bắt đầu thiếu bộ nhớ.
+**Scenario E — Trying to `mlock` all Argon2id regions.** The service page-locks several GiB of RAM across concurrent requests and begins running out of memory.
 
-*Phân tích:* Memory-hardness của Argon2id và bảo vệ bí mật trong RAM là hai bài toán khác nhau. Không khóa toàn bộ bộ nhớ làm việc nếu không có cơ sở và ngân sách. Ưu tiên KDF concurrency limit, bảo vệ process/dump và chính sách secure memory cho secret thực sự cần thiết.
+*Analysis:* Argon2id memory-hardness and protecting secrets in RAM are two separate problems. Do not lock entire working memory regions without justification and budget. Prioritize KDF concurrency limits, process/dump protections, and secure-memory policies for secrets that truly need them.
 
-**Tình huống F — Heap profiler trên production thu local variables.** Một snapshot APM có chứa trường `password` từ request handler dù ứng dụng có `finally` wipe buffer.
+**Scenario F — Production heap profiler captures local variables.** An APM snapshot contains a `password` field from a request handler despite a `finally` buffer wipe.
 
-*Phân tích:* Snapshot được tạo **trước** khi wipe hoặc thu bản copy khác. Cần giới hạn payload/locals capture, quyền truy cập và thời hạn lưu; xem snapshot đã lộ như sự cố bí mật, không chỉ sửa code xóa RAM.
+*Analysis:* The snapshot ran **before** the wipe or captured another copy. Restrict payload/locals capture, access rights, and retention; treat the exposed snapshot as a secret incident rather than only patching RAM-wiping code.
 
-**Tình huống G — Pepper được giải mã vào global string.** Mọi worker giữ pepper trong biến chuỗi suốt vòng đời process; hệ thống chỉ tập trung xóa password ứng viên.
+**Scenario G — Pepper decrypted into a global string.** Every worker holds the pepper in a string variable for the entire process lifetime; the system focuses solely on wiping candidate passwords.
 
-*Phân tích:* Pepper là bí mật dài hạn, cần hạn chế quyền truy cập, secret manager/KMS, kế hoạch rotation và xem xét secure allocation/process isolation. Không thể đơn giản wipe pepper giữa mọi request nếu còn cần dùng, nhưng có thể quản lý phiên bản khóa, giảm số process giữ bí mật và xóa khi hết hiệu lực.
+*Analysis:* Pepper is a long-lived secret needing restricted access, secret manager/KMS, rotation planning, and consideration of secure allocation/process isolation. You cannot simply wipe the pepper between every request if it is still needed, but you can version keys, reduce how many processes hold the secret, and clear expired keys.
 
-**Tình huống H — Recovery token được tạo an toàn nhưng log đầy đủ URL.** Nhóm kỹ thuật xóa biến token ngay sau khi gửi email, trong khi reverse proxy đã log URL reset.
+**Scenario H — Recovery token generated securely, yet full URL logged.** Engineers wipe the token variable right after sending email, while the reverse proxy logged the reset URL.
 
-*Phân tích:* Xóa buffer không có tác dụng với bản sao đã vào log. Cần loại token khỏi query/access logs, giảm referrer leakage, giới hạn token TTL/single-use và ứng phó bằng thu hồi token đã lộ.
+*Analysis:* Wiping the buffer has no effect on copies already in logs. Strip tokens from query/access logs, reduce referrer leakage, enforce token TTL/single-use, and respond by revoking exposed tokens.
 
-### Checklist triển khai memory clearing
+### Memory-clearing implementation checklist
 
-- [ ] Xác định secret nào **thực sự nhạy cảm**: password rõ, pepper, private key, OTP seed, reset token và session token.
-- [ ] Vẽ luồng secret đi qua frontend, gateway, framework, ứng dụng, KDF/FFI và telemetry.
-- [ ] Giữ thời gian sống của secret ngắn nhất có thể; không cache password trong session, queue hoặc pending MFA.
-- [ ] Dùng writable buffer có ownership rõ ở nơi có thể; tránh tạo string/byte copy không cần thiết.
-- [ ] Với C/C++, dùng primitive explicit wipe được hỗ trợ, không chỉ `memset` thông thường.
-- [ ] Với Rust, dùng kiểu có zeroization khi Drop và kiểm tra bản sao/FFI.
-- [ ] Với Python/Java/JS, hiểu rằng wipe buffer mutable chỉ **giảm thiểu**, không bảo đảm xóa mọi bản sao immutable/GC.
-- [ ] Đảm bảo cleanup trên thành công, lỗi, timeout và exception khi runtime có thể chạy cleanup.
-- [ ] Không wipe trước lần dùng cuối, không dùng chung mutable secret buffer giữa các request.
-- [ ] Đánh giá mlock/VirtualLock, memory allocator, pagefile/swap, hibernation và giới hạn của chúng.
-- [ ] Kiểm soát core/heap dumps, debugger, APM, error tracker, logs và snapshot hạ tầng.
-- [ ] Đối với password KDF, verify theo hash/salt/cost cũ; rehash từ plaintext vừa xác minh trước khi xóa với salt mới.
-- [ ] Không coi zeroization là thay thế Argon2id/scrypt/bcrypt/PBKDF2, MFA, rate limit và bảo vệ cơ sở dữ liệu.
-- [ ] Kiểm thử buffer wipe, nhánh exception, FFI/copy semantics và canary secret trong log trên môi trường cô lập.
-- [ ] Báo cáo phạm vi bảo đảm trung thực: **đã xóa buffer nào, chưa kiểm soát bản sao nào, rủi ro còn lại là gì**.
+- [ ] Identify which secrets are **truly sensitive**: cleartext passwords, peppers, private keys, OTP seeds, reset tokens, and session tokens.
+- [ ] Map secret flows across frontend, gateway, framework, application, KDF/FFI, and telemetry.
+- [ ] Keep secret lifetimes as short as possible; never cache passwords in sessions, queues, or pending MFA.
+- [ ] Use writable buffers with clear ownership where feasible; avoid unnecessary string/byte copies.
+- [ ] In C/C++, use supported explicit wipe primitives, not just ordinary `memset`.
+- [ ] In Rust, use types that zeroize on `Drop` and check copies/FFI.
+- [ ] In Python/Java/JS, understand that wiping mutable buffers is only **mitigation**, not a guarantee against all immutable/GC copies.
+- [ ] Ensure cleanup runs on success, failure, timeout, and exception paths whenever the runtime can run cleanup.
+- [ ] Never wipe before last use; never share mutable secret buffers across requests.
+- [ ] Evaluate `mlock`/`VirtualLock`, memory allocators, pagefiles/swap, hibernation, and their limits.
+- [ ] Control core/heap dumps, debuggers, APM, error trackers, logs, and infrastructure snapshots.
+- [ ] For password KDFs, verify against old hash/salt/cost; rehash from newly verified plaintext before wiping using a fresh salt.
+- [ ] Never treat zeroization as a replacement for Argon2id/scrypt/bcrypt/PBKDF2, MFA, rate limits, and database protection.
+- [ ] Test buffer wipes, exception branches, FFI/copy semantics, and canary secrets in logs in an isolated environment.
+- [ ] Report assurance scope honestly: **which buffers were cleared, which copies remain uncontrolled, and what residual risks exist**.
 
-## 16. Ghi nhớ
+## 16. Summary
 
-**Memory clearing không phải là “gán biến bằng null” và cũng không bảo đảm mọi dấu vết của bí mật biến mất.** Zeroization đáng tin cậy hơn đòi hỏi **vùng nhớ có thể ghi, primitive không bị tối ưu compiler loại bỏ, ownership rõ ràng và cleanup ở mọi nhánh có thể kiểm soát**. Ngay cả khi đạt các điều kiện đó, bản sao trong string immutable, thư viện native, register, dump, swap hoặc process khác vẫn cần được đánh giá riêng.
+**Memory clearing is neither “setting a variable to null” nor a guarantee that every trace of a secret vanishes.** More reliable zeroization requires **writable memory, primitives not eliminated by compiler optimizations, explicit ownership, and cleanup across all controllable branches**. Even when those conditions are met, copies in immutable strings, native libraries, registers, dumps, swap, or other processes still require separate evaluation.
 
-Trong hệ thống mật khẩu, cách phòng thủ hiệu quả là **kết hợp nhiều lớp**: dùng password KDF phù hợp (Argon2id, scrypt, bcrypt, PBKDF2) với salt và chi phí đã benchmark; giữ plaintext password chỉ trong scope xác minh cần thiết; hạn chế copy, log và dump; wipe những buffer ứng dụng sở hữu; bảo vệ pepper/token/MFA secret theo vòng đời riêng; và duy trì rate limit, MFA, session security cùng quy trình khôi phục an toàn.
+In password systems, effective defense **combines multiple layers**: use an appropriate password KDF (Argon2id, scrypt, bcrypt, PBKDF2) with benchmarked salt and cost; hold plaintext passwords only within the necessary verification scope; limit copies, logs, and dumps; wipe application-owned buffers; protect peppers/tokens/MFA secrets under separate lifecycles; and maintain rate limits, MFA, session security, and secure recovery workflows.
 
-### Tài liệu tham khảo
+### References
 
-- OWASP, [Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html) — password KDF, salt, pepper và nâng cấp hash.
-- OWASP, [Secrets Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html) — vòng đời bí mật, hạn chế truy cập, logging và rotation.
-- OWASP, [Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html) — dữ liệu nhạy cảm không nên đưa vào log.
-- MITRE, [CWE-14: Compiler Removal of Code to Clear Buffers](https://cwe.mitre.org/data/definitions/14.html) — compiler tối ưu loại bỏ lệnh xóa.
-- MITRE, [CWE-244: Improper Clearing of Heap Memory Before Release](https://cwe.mitre.org/data/definitions/244.html) — nguy cơ khi giải phóng heap chứa bí mật.
-- Libsodium, [Secure memory](https://doc.libsodium.org/memory_management) — `sodium_memzero`, guarded allocation và memory locking.
-- Linux man-pages, [explicit_bzero(3)](https://man7.org/linux/man-pages/man3/bzero.3.html) — xóa buffer và những giới hạn đối với register/copy.
-- Rust, [zeroize crate](https://docs.rs/zeroize/latest/zeroize/) — zeroization và `Zeroizing<T>` theo scope.
-- Microsoft, [SecureZeroMemory](https://learn.microsoft.com/en-us/previous-versions/windows/desktop/legacy/aa366877(v=vs.85)) — ghi đè vùng nhớ trên Windows.
-- Python, [Memory management / Data model](https://docs.python.org/3/reference/datamodel.html) — ngữ nghĩa đối tượng và giới hạn kiểm soát vòng đời.
+- OWASP, [Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html) — password KDFs, salts, peppers, and hash upgrades.
+- OWASP, [Secrets Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html) — secret lifecycles, access restrictions, logging, and rotation.
+- OWASP, [Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html) — sensitive data that should never enter logs.
+- MITRE, [CWE-14: Compiler Removal of Code to Clear Buffers](https://cwe.mitre.org/data/definitions/14.html) — compiler optimization removing clearing instructions.
+- MITRE, [CWE-244: Improper Clearing of Heap Memory Before Release](https://cwe.mitre.org/data/definitions/244.html) — risks when freeing heaps holding secrets.
+- Libsodium, [Secure memory](https://doc.libsodium.org/memory_management) — `sodium_memzero`, guarded allocation, and memory locking.
+- Linux man-pages, [explicit_bzero(3)](https://man7.org/linux/man-pages/man3/bzero.3.html) — buffer clearing and limits regarding registers/copies.
+- Rust, [zeroize crate](https://docs.rs/zeroize/latest/zeroize/) — scoped zeroization and `Zeroizing<T>`.
+- Microsoft, [SecureZeroMemory](https://learn.microsoft.com/en-us/previous-versions/windows/desktop/legacy/aa366877(v=vs.85)) — overwriting memory regions on Windows.
+- Python, [Memory management / Data model](https://docs.python.org/3/reference/datamodel.html) — object semantics and lifecycle control limits.

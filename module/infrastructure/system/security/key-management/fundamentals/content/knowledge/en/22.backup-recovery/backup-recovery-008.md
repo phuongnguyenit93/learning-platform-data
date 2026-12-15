@@ -1,337 +1,337 @@
-# Không escrow signing key tùy tiện — Bảo vệ quyền ký và khả năng phục hồi
+# Do Not Escrow Signing Keys Arbitrarily — Protecting Signing Authority and Recoverability
 
-## 1. Escrow signing key là gì?
+## 1. What Is Escrowing a Signing Key?
 
-**Key escrow** là cơ chế một bên thứ ba, một nhóm quản trị hoặc một hệ thống phục hồi được giữ **bản sao khóa**, **vật liệu cho phép khôi phục khóa**, hoặc **khả năng khôi phục/quyền sử dụng khóa** theo một điều kiện đã định. Với private signing key, escrow có nghĩa là ngoài chủ thể hoặc dịch vụ được ủy quyền ký, còn có một bên có thể lấy lại hoặc kích hoạt khả năng ký bằng cùng key material.
+**Key escrow** is a mechanism where a third party, administrative group, or recovery system holds a **key copy**, **material enabling key reconstruction**, or **ability to restore/use a key** under predefined conditions. For a private signing key, escrow means that beyond the authorized signing principal or service, another party can retrieve or activate signing capability using the same key material.
 
-Ví dụ, một doanh nghiệp dùng **Ed25519 private key** để ký biên nhận thanh toán. Để “phòng trường hợp mất khóa”, đội vận hành export private key ra file, mã hóa file bằng password rồi gửi cho một nhóm quản trị giữ. Khi cần, nhóm này có thể khôi phục private key và ký biên nhận dưới cùng danh tính/key ID. Đây là một dạng escrow, dù file được mã hóa và không nằm trong ứng dụng chính.
+For example, a business uses an **Ed25519 private key** to sign payment receipts. "Just in case the key is lost," operations exports the private key to a file, encrypts it with a password, and hands it to an admin group. When needed, that group can restore the private key and sign receipts under the exact same identity/key ID. This is a form of escrow, even though the file is encrypted and kept outside the primary application.
 
-Vấn đề là **signing key đại diện cho quyền tạo chữ ký**, không chỉ là bí mật cần giữ để đọc dữ liệu cũ. Người có private key hoặc quyền gọi Sign có thể tạo thông điệp được bên nhận xem là đến từ signer đó, nếu relying party vẫn tin public key tương ứng. Vì vậy, escrow tùy tiện có thể tạo thêm một chủ thể có khả năng **mạo danh người ký, dịch vụ ký hoặc tổ chức phát hành**.
+The issue is that **a signing key represents authority to create signatures**, not merely a secret retained to read legacy data. Anyone holding the private key or Sign API privileges can create messages accepted by relying parties as originating from that signer, as long as relying parties still trust the corresponding public key. Consequently, arbitrary escrow creates additional principals capable of **impersonating the signer, signing service, or issuing organization**.
 
-Trong mô-đun **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS**, bài học thuộc chương **Backup và recovery**, nối quản lý khóa với KMS/HSM, chữ ký số, key lifecycle, kiểm soát truy cập, kiểm toán, khôi phục thảm họa và xử lý compromise.
+Within the **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS** module, this lesson belongs to the **Backup and recovery** chapter, linking key management with KMS/HSM, digital signatures, key lifecycle, access control, auditing, disaster recovery, and compromise handling.
 
-> **Nguyên tắc:** Không escrow private signing key chỉ vì quy trình backup của encryption key đang có escrow. Trước tiên phải chứng minh nhu cầu phục hồi đúng loại khóa, đánh giá rủi ro mạo danh, rồi chọn cơ chế phục hồi hẹp nhất có thể.
+> **Principle:** Never escrow a private signing key merely because encryption keys have escrow workflows. First prove recoverability requirements for that specific key type, assess impersonation risks, and pick the narrowest viable recovery mechanism.
 
-### 1.1. Escrow không chỉ là file chứa private key
+### 1.1. Escrow Is More Than a File Holding a Private Key
 
-Trong thực tế, “escrow” có thể mang nhiều hình thức:
+In practice, "escrow" takes many forms:
 
-- **Raw-key escrow:** Export private key dạng rõ hoặc một bản serialized có thể khôi phục.
-- **Encrypted private-key escrow:** Bản private key được mã hóa bằng password hoặc một wrapping key; người giữ escrow có thể khôi phục nếu có đủ quyền/vật liệu.
-- **HSM secure backup:** HSM tạo backup blob được bảo vệ trong backup domain của nhà sản xuất hoặc hệ thống HSM; không nhất thiết lộ raw private key cho ứng dụng.
-- **HSM replication/cluster:** Key được provision/replicate sang các HSM khác để duy trì khả năng ký khi một thiết bị hoặc vùng lỗi.
-- **Threshold/quorum recovery:** Nhiều người hoặc thiết bị cùng phê duyệt thao tác khôi phục, kích hoạt hoặc sử dụng khóa.
-- **Threshold/MPC signing:** Nhiều bên cùng tham gia tạo chữ ký theo giao thức mà không cần một bên khôi phục raw private key đầy đủ.
+- **Raw-key escrow:** Exporting a private key in plaintext or a restorable serialized format.
+- **Encrypted private-key escrow:** Private key encrypted with a password or wrapping key; escrow holders can restore it given sufficient rights/material.
+- **HSM secure backup:** HSM produces a backup blob protected inside the manufacturer's or HSM system's backup domain; does not necessarily expose raw private keys to applications.
+- **HSM replication/cluster:** Keys provisioned/replicated across HSMs to maintain signing availability if one device or region fails.
+- **Threshold/quorum recovery:** Multiple people or devices jointly approve restoration, activation, or usage of a key.
+- **Threshold/MPC signing:** Multiple parties collaborate in a signing protocol without any single party reconstructing the full raw private key.
 
-Những hình thức này **không tương đương nhau** về mặt bảo mật. HSM-native backup, replication và threshold signing có thể giữ key trong ranh giới phần cứng hoặc phân tán quyền; raw-key escrow tạo thêm bản sao bí mật có thể bị đánh cắp.
+These forms are **not security-equivalent**. HSM-native backups, replication, and threshold signing can keep keys inside hardware boundaries or distribute trust; raw-key escrow creates extra secret copies vulnerable to theft.
 
-### 1.2. Backup, replication, escrow và recovery khác nhau
+### 1.2. Backup, Replication, Escrow, and Recovery Differ
 
-| Khái niệm | Mục tiêu | Rủi ro cần đánh giá |
+| Concept | Objective | Risks to Evaluate |
 | --- | --- | --- |
-| **Backup** | Giữ khả năng khôi phục tài sản sau lỗi hoặc mất mát | Bản sao, quyền đọc, retention và nơi lưu |
-| **Replication** | Duy trì dịch vụ qua nhiều thiết bị/vùng | Nhiều điểm thực thi cùng quyền ký, đồng bộ state |
-| **Escrow** | Một bên/nhóm có thể khôi phục hoặc tiếp cận key theo điều kiện | Thêm chủ thể có khả năng ký hoặc mạo danh |
-| **Recovery** | Quy trình đưa dịch vụ/tài sản về trạng thái hoạt động | Xác thực yêu cầu, phê duyệt, integrity và audit |
-| **Key rotation** | Chuyển hoạt động mới sang key material mới | Consumer rollout, key version và lịch sử chữ ký |
-| **Key destruction** | Hủy vật liệu theo policy | Không làm mất dữ liệu/evidence còn cần; xác nhận bản sao |
+| **Backup** | Preserve recoverability of assets after failure or loss | Copies, read rights, retention, and storage locations |
+| **Replication** | Sustain service across devices/regions | Multiple execution points holding signing authority, state sync |
+| **Escrow** | Another party/group can recover or access keys conditionally | Adds principals capable of signing or impersonating |
+| **Recovery** | Process returning services/assets to operational state | Request authentication, approvals, integrity, auditing |
+| **Key rotation** | Transition new operations to fresh key material | Consumer rollout, key versions, signature history |
+| **Key destruction** | Destroy material per policy | Avoid losing needed data/evidence; verify all copies |
 
-Một backup không nhất thiết là escrow: ví dụ HSM backup blob chỉ có thể restore vào một HSM thuộc cùng security domain, với quorum và key-encryption key được kiểm soát. Nhưng nếu bên giữ backup có thể tự khôi phục private key và ký, **về quyền lực thực tế họ đang nắm một cơ chế escrow** và phải được threat-model như vậy.
+A backup is not necessarily escrow: e.g., an HSM backup blob restorable only into HSMs within the same security domain using controlled quorum and key-encryption keys. However, if backup holders can unilaterally restore the private key and sign, **in effective power they hold an escrow mechanism** and must be threat-modeled accordingly.
 
-## 2. Vì sao signing key khác decryption key?
+## 2. Why Do Signing Keys Differ from Decryption Keys?
 
-Một **decryption key** thường được giữ để giải mã ciphertext đã tạo trước đó. Nếu mất key duy nhất, tổ chức có thể không còn đọc được dữ liệu hợp lệ. Vì thế một số hệ thống có nhu cầu rõ ràng về backup/recovery hoặc escrow đối với **decryption keys**.
+A **decryption key** is typically retained to decrypt previously created ciphertext. Losing the sole key can permanently block reading valid data. Thus some systems have clear backup/recovery or escrow requirements for **decryption keys**.
 
-Một **signing key** lại cho phép tạo chữ ký mới dưới danh tính đã được gắn với public key. Nếu private signing key bị mất nhưng public key, certificate và bằng chứng chữ ký cũ còn được lưu, tổ chức thường vẫn có thể **Verify chữ ký lịch sử**. Tổ chức có thể tạo key pair mới và phát hành/đăng ký public key mới để ký trong tương lai.
+A **signing key**, by contrast, grants authority to issue new signatures under the identity bound to its public key. If a private signing key is lost while its public key, certificate, and old signature evidence remain preserved, organizations can generally still **verify historical signatures**. The organization can generate a new key pair and publish/register the new public key for future signing.
 
-| Câu hỏi | Decryption key | Signing key |
+| Question | Decryption Key | Signing Key |
 | --- | --- | --- |
-| Mất private/secret key gây hậu quả chính nào? | Có thể mất khả năng mở dữ liệu đã mã hóa | Mất khả năng tạo chữ ký mới bằng key/danh tính cũ |
-| Public key có giải quyết được việc khôi phục không? | Không đối với ciphertext được mã hóa bằng private recipient key | Public verification key vẫn có thể Verify chữ ký cũ |
-| Bản backup có thể làm gì? | Khôi phục khả năng đọc dữ liệu cũ | Khôi phục quyền tạo chữ ký mới dưới cùng danh tính/key |
-| Ai nắm backup có thể làm gì? | Có thể giải mã dữ liệu nếu có ciphertext và quyền phù hợp | Có thể ký giả mạo dưới key identity nếu khôi phục/được phép Sign |
-| Khi mất key, có thể thay key mới không? | Có thể, nhưng dữ liệu cũ cần re-encrypt khi còn đọc được | Có thể tạo key pair mới; cần cập nhật trust/consumers |
-| Cần giữ gì để Verify lịch sử? | Không áp dụng theo cùng cách | Public key, certificate/trust chain, signed bytes và evidence liên quan |
+| Primary consequence of losing private/secret key? | May lose ability to open encrypted data | Lose ability to create new signatures under old key/identity |
+| Does the public key solve recovery? | No for ciphertext encrypted to a private recipient key | Public verification keys can still Verify old signatures |
+| What does a backup enable? | Restores ability to read legacy data | Restores authority to create new signatures under the same identity/key |
+| What can someone holding the backup do? | Decrypt data if holding ciphertext and matching rights | Forge signatures under that key identity if restored/allowed to Sign |
+| When a key is lost, can a new key replace it? | Yes, though old data needs re-encryption while still readable | Yes, generate a new key pair; update trust/consumers |
+| What must be kept to Verify history? | Not applicable in the same way | Public key, certificate/trust chain, signed bytes, and related evidence |
 
-**Không thể áp dụng máy móc chính sách escrow của encryption key cho signing key.** Khả năng khôi phục dữ liệu và khả năng mạo danh người ký là hai mục tiêu khác nhau.
+**Never mechanically apply encryption-key escrow policies to signing keys.** Data recoverability and signer impersonation are fundamentally different goals.
 
-### 2.1. Mất signing key không đồng nghĩa mất chữ ký cũ
+### 2.1. Losing a Signing Key Does Not Lose Past Signatures
 
-Giả sử một dịch vụ đã ký 10 triệu biên nhận bằng **signer-v1**. Private key-v1 sau đó bị hủy có kiểm soát. Nếu tổ chức còn:
+Suppose a service signed 10 million receipts with **signer-v1**. Private key-v1 is later destroyed under controls. If the organization retains:
 
-- Public verification key-v1 hoặc certificate tương ứng.
-- Chữ ký và đúng bytes đã ký.
-- Thông tin issuer, thuật toán, key ID/version và policy.
-- Timestamp/revocation evidence khi yêu cầu.
+- Public verification key-v1 or corresponding certificate.
+- Signatures and exact signed bytes.
+- Issuer details, algorithm, key ID/version, and policy.
+- Timestamp/revocation evidence where required.
 
-thì bên xác minh vẫn có thể kiểm tra chữ ký về mặt toán học. Việc đánh giá chữ ký có đáng tin ở thời điểm phát hành còn phụ thuộc **key compromise, trust policy và bằng chứng thời gian**, nhưng không cần private key-v1 chỉ để Verify.
+verifiers can still mathematically validate those signatures. Evaluating whether a signature was trustworthy at issuance also depends on **key compromise, trust policies, and time evidence**, yet never requires private key-v1 solely to Verify.
 
-Nếu cần ký biên nhận mới, tổ chức có thể sinh **signer-v2**, đăng ký public-v2 và chuyển dịch vụ. Do đó, lý do “phải escrow private signer để không mất khả năng Verify lịch sử” là không đúng.
+To sign new receipts, the organization generates **signer-v2**, registers public-v2, and cuts over the service. Therefore, claiming "we must escrow private signers so we don't lose historical verification" is false.
 
-### 2.2. Escrow có thể phá vỡ ý nghĩa của attribution
+### 2.2. Escrow Can Undermine Attribution
 
-Với chữ ký số, private key thường được gắn với một **chủ thể chịu trách nhiệm**: cá nhân, tổ chức, CA, release pipeline hoặc dịch vụ. Nếu một bên khác có thể khôi phục và dùng cùng key:
+In digital signatures, private keys bind to an **accountable subject**: an individual, organization, CA, release pipeline, or service. If another party can recover and use the exact same key:
 
-- Chữ ký mới có thể được tạo mà không có sự tham gia của chủ thể ban đầu.
-- Khó phân biệt ai thực sự yêu cầu hoặc thực hiện việc ký nếu audit không đủ mạnh.
-- Chủ thể có thể phủ nhận chữ ký, trong khi bên giữ escrow cũng có khả năng tạo ra nó.
-- Quy trình pháp lý/tuân thủ có thể không chấp nhận mô hình custody đó cho loại chữ ký đang xét.
+- New signatures can be produced without the original subject's involvement.
+- Distinguishing who truly requested or executed signing becomes hard without strong auditing.
+- Subjects can repudiate signatures when escrow holders share capability to generate them.
+- Legal/compliance frameworks may disallow that custody model for the signature type involved.
 
-Escrow không tự động làm chữ ký mất hiệu lực về mặt toán học, nhưng có thể làm yếu **bằng chứng về quyền kiểm soát, attribution và non-repudiation**. Những kết luận pháp lý phải theo quy định và trust framework cụ thể.
+Escrow does not mathematically invalidate signatures, yet weakens **proof of exclusive control, attribution, and non-repudiation**. Legal conclusions depend on applicable regulations and specific trust frameworks.
 
-## 3. Rủi ro khi escrow signing key tùy tiện
+## 3. Risks of Arbitrary Signing Key Escrow
 
-### 3.1. Mở rộng số chủ thể có quyền mạo danh
+### 3.1. Expanding Who Can Impersonate
 
-Mỗi bản sao private key hoặc đường khôi phục có thể tạo thêm:
+Every private key copy or recovery path adds potential actors:
 
-- Người có thể lấy key material.
-- Người có thể phê duyệt restore.
-- Quản trị viên backup/HSM có thể kích hoạt key.
-- Hệ thống lưu bản sao có thể bị xâm nhập.
-- Quy trình khẩn cấp có thể bị lợi dụng hoặc giả mạo.
+- People able to extract key material.
+- People able to approve restores.
+- Backup/HSM admins able to activate keys.
+- Backup storage systems susceptible to breach.
+- Emergency procedures vulnerable to abuse or forgery.
 
-Nếu một signing key ban đầu chỉ được phép sử dụng bởi **Payments Signing Service**, việc đưa raw key vào kho escrow dùng chung làm mở rộng trust boundary sang các tài khoản và nhóm vận hành khác.
+If a signing key was originally usable solely by the **Payments Signing Service**, placing raw keys into a shared escrow vault expands the trust boundary to other accounts and operations teams.
 
-### 3.2. Escrow trở thành mục tiêu có giá trị cao
+### 3.2. Escrow Becomes a High-Value Target
 
-Attacker có thể không cần xâm nhập ứng dụng ký chính. Họ có thể nhắm tới:
+Attackers need not breach the primary signing app. They can target:
 
-- Backup repository hoặc object store chứa encrypted key blobs.
-- Password/wrapping key của file escrow.
-- Quorum members hoặc các thiết bị giữ recovery shares.
-- HSM backup domain và admin credentials.
-- Ticket/change-management process cho yêu cầu restore.
-- Máy trạm của người quản trị được phép tải hoặc kích hoạt backup.
+- Backup repositories or object stores holding encrypted key blobs.
+- Passwords/wrapping keys protecting escrow files.
+- Quorum members or hardware holding recovery shares.
+- HSM backup domains and admin credentials.
+- Ticket/change-management workflows for restore requests.
+- Admin workstations authorized to download or trigger backups.
 
-Một nơi lưu escrow chứa nhiều private signing keys có thể trở thành **điểm tập trung rủi ro**, khiến một sự cố ảnh hưởng nhiều issuer, tenant hoặc hệ thống.
+An escrow vault holding many private signing keys becomes a **concentration of risk**, letting one breach compromise multiple issuers, tenants, or systems.
 
-### 3.3. Có thể tạo chữ ký giả ngoài hệ thống kiểm soát
+### 3.3. Forged Signatures Outside Control Planes
 
-Nếu attacker lấy được raw private key, họ có thể ký bằng thư viện mật mã riêng mà không gọi KMS/HSM. Khi đó:
+If attackers obtain a raw private key, they can sign with their own cryptographic libraries without calling KMS/HSM. Then:
 
-- KMS audit không thấy những chữ ký được tạo ngoài HSM.
-- Rate limit và business authorization của signing service không còn bảo vệ các chữ ký đó.
-- Key ID/public key vẫn có thể Verify chữ ký giả về mặt toán học.
-- Rotation ở hệ thống chính không xóa bản raw key attacker đã sao chép.
+- KMS audits miss signatures produced outside the HSM.
+- Rate limits and business authorization in the signing service no longer protect those signatures.
+- Key IDs/public keys still Verify forged signatures mathematically.
+- Rotating keys in the primary system does not erase raw keys attackers already copied.
 
-Đây là một khác biệt quan trọng giữa **HSM Sign API abuse** và **raw private-key compromise**.
+This is a major difference between **HSM Sign API abuse** and **raw private-key compromise**.
 
-### 3.4. Tăng rủi ro nội gián và xung đột trách nhiệm
+### 3.4. Heightened Insider Risk and Privilege Conflicts
 
-Một nhân sự có quyền khôi phục escrow có thể có khả năng tạo chữ ký dưới danh nghĩa một dịch vụ hoặc cá nhân. Nếu người đó đồng thời có quyền:
+Personnel authorized to restore escrow may gain power to sign on behalf of services or individuals. If that person also holds permissions to:
 
-- Phê duyệt giao dịch.
-- Truy cập nội dung cần ký.
-- Khôi phục private key.
-- Xóa hoặc chỉnh sửa audit logs.
+- Approve transactions.
+- Access payloads to be signed.
+- Restore private keys.
+- Delete or edit audit logs.
 
-thì separation of duties bị phá vỡ. Không nên gom các quyền đó vào một role chỉ vì quy trình vận hành thuận tiện.
+separation of duties collapses. Never merge these permissions into one role merely for operational convenience.
 
-### 3.5. Backup cũ có thể tồn tại lâu hơn key policy
+### 3.5. Old Backups Outliving Key Policies
 
-Private signing key có thể được sao lưu vào:
+Private signing keys can get backed up into:
 
-- Snapshot định kỳ.
-- Archive/object version.
-- Bản sao ngoài site.
-- Backup catalog hoặc replication target.
-- Máy tính của nhân viên hoặc removable media.
+- Scheduled snapshots.
+- Archives/object versions.
+- Offsite copies.
+- Backup catalogs or replication targets.
+- Employee laptops or removable media.
 
-Nếu không có inventory và retention, tổ chức có thể nghĩ đã hủy key nhưng **bản escrow cũ vẫn có thể khôi phục**. Ngược lại, xóa backup không đúng quy trình có thể làm mất khả năng khôi phục của những key mà tổ chức thực sự cần.
+Without inventories and retention, organizations may believe a key was destroyed while **an old escrow copy remains restorable**. Conversely, improper backup deletion can wipe recoverability for keys genuinely needing it.
 
-### 3.6. Khó chứng minh ai đã ký
+### 3.6. Hard to Prove Who Signed
 
-Audit của HSM có thể chứng minh một operation Sign đã được gọi bởi principal cụ thể. Nhưng nếu private key được export và sử dụng bên ngoài:
+HSM audits can prove a Sign operation was invoked by a specific principal. However, once a private key is exported and used externally:
 
-- Không còn đầy đủ HSM operation logs cho những chữ ký ngoài.
-- Có thể không biết ai đã cầm bản key hoặc tạo chữ ký.
-- Timestamp do payload tự khai có thể bị giả.
-- Việc điều tra chữ ký lịch sử khó phân biệt signer hợp lệ và người giữ escrow.
+- HSM operation logs miss external signatures.
+- Unknown who held the key copy or generated the signature.
+- Self-reported payload timestamps can be spoofed.
+- Historical signature investigations struggle to separate legitimate signers from escrow holders.
 
-### 3.7. Escrow và compromise có thể tạo vòng lặp
+### 3.7. Escrow and Compromise Can Create Dangerous Loops
 
-Khi private signer bị nghi lộ, tổ chức cần containment và có thể phải revoke key. Nếu backup escrow không được kiểm soát, một nhóm có thể **restore chính key đã bị revoke** để duy trì dịch vụ. Điều này hồi sinh đường ký giả và làm mất hiệu lực quyết định containment.
+When a private signer is suspected exposed, the organization needs containment and likely key revocation. If backup escrow lacks controls, a team might **restore the very key that was revoked** to keep services running—resurrecting forged-signing paths and defeating containment.
 
-Mọi cơ chế backup/recovery phải tôn trọng **revocation state, incident tombstone và key lifecycle policy hiện hành**; không chỉ khôi phục bytes.
+All backup/recovery mechanisms must respect **current revocation state, incident tombstones, and active key lifecycle policies** rather than blindly restoring bytes.
 
-## 4. Những loại signing key cần chính sách khác nhau
+## 4. Signing Key Types Require Distinct Policies
 
-Không phải mọi private signing key đều có cùng giá trị, cách dùng và yêu cầu liên tục.
+Not every private signing key carries identical value, usage patterns, or continuity needs.
 
-| Loại signing key | Nhu cầu thường gặp | Định hướng backup/escrow |
+| Signing Key Type | Typical Need | Backup/Escrow Direction |
 | --- | --- | --- |
-| **Personal document signing key** | Gắn với một cá nhân, chữ ký có ý nghĩa attribution | Thường không escrow raw private key; chủ thể quản lý thiết bị/credential theo quy định |
-| **Qualified/electronic signature key** | Có thể chịu yêu cầu pháp lý và quy trình cấp phát đặc thù | Tuân theo trust service/provider và luật áp dụng; không tự tạo escrow ngoài mô hình được chứng nhận |
-| **Enterprise service signing key** | Ký JWT, receipt, webhook manifest hoặc message tự động | Ưu tiên HSM/KMS, HA/replication và controlled backup trong security domain |
-| **Code/release signing key** | Ký artifact/phần mềm được downstream tin | HSM hoặc signing service có approval; bảo vệ pipeline, provenance và release authorization |
-| **TLS server authentication key** | Xác thực server/mTLS endpoint | Có thể rekey/reissue certificate khi mất; HA cần theo kiến trúc HSM/secret management |
-| **Intermediate CA signing key** | Ký certificate cho một miền PKI | Backup/recovery rất nghiêm ngặt, HSM domain và quorum theo CPS/policy |
-| **Root CA signing key** | Trust anchor có blast radius rộng | Offline HSM, key ceremony, quorum, secure backup/recovery và kiểm toán đặc biệt |
-| **Ephemeral signing/session-related key** | Thời gian sống ngắn trong protocol | Không áp dụng escrow dài hạn tùy tiện; lifecycle theo giao thức |
+| **Personal document signing key** | Bound to an individual; carries attribution meaning | Usually never escrow raw private keys; subjects manage devices/credentials per rules |
+| **Qualified/electronic signature key** | Subject to legal mandates and specialized issuance | Follow trust service/provider and applicable law; never build unauthorized escrow |
+| **Enterprise service signing key** | Signs JWTs, receipts, webhook manifests, or automated messages | Prefer HSM/KMS, HA/replication, and controlled backups inside security domains |
+| **Code/release signing key** | Signs artifacts/software trusted downstream | HSM or signing service with approvals; protect pipeline, provenance, release auth |
+| **TLS server authentication key** | Authenticates server/mTLS endpoints | Rekey/reissue certificates on loss; HA per HSM/secret management architecture |
+| **Intermediate CA signing key** | Signs certificates for a PKI domain | Very strict backup/recovery, HSM domains, and quorum per CPS/policy |
+| **Root CA signing key** | Trust anchor with vast blast radius | Offline HSM, key ceremonies, quorum, dedicated secure backup/recovery and audits |
+| **Ephemeral signing/session-related key** | Short-lived within protocols | Never apply arbitrary long-term escrow; lifecycle matches protocol |
 
-### 4.1. Personal signing key
+### 4.1. Personal Signing Keys
 
-Nếu private key đại diện cho **chữ ký của một cá nhân**, việc tổ chức giữ bản escrow có thể cho phép tổ chức ký thay cá nhân. Với chữ ký cần thể hiện **sự kiểm soát riêng của người ký**, escrow raw private key có thể đi ngược mục đích và yêu cầu của trust framework.
+When a private key represents an **individual's signature**, corporate escrow allows the organization to sign on that person's behalf. For signatures demonstrating **sole signer control**, escrowing raw private keys conflicts with trust framework objectives.
 
-Nên phân biệt:
+Distinguish:
 
-- **Recovery của tài khoản/credential:** Khôi phục quyền truy cập vào dịch vụ hoặc thiết bị theo quy trình.
-- **Recovery của signing private key:** Khôi phục đúng key material để tiếp tục tạo chữ ký dưới cùng public key.
-- **Re-enrollment/re-key:** Tạo key pair mới và liên kết public key mới với danh tính sau xác minh.
+- **Account/credential recovery:** restoring access to services or devices per procedure.
+- **Signing private key recovery:** restoring exact key material to continue signing under the same public key.
+- **Re-enrollment/re-key:** generating a new key pair and binding the new public key to the identity after verification.
 
-Không biến quy trình khôi phục tài khoản thành một đường khôi phục private signing key mà người dùng không biết.
+Never turn account recovery workflows into hidden private signing key recovery paths.
 
-### 4.2. Enterprise service signing key
+### 4.2. Enterprise Service Signing Keys
 
-Một service signer có thể cần **availability cao**: nếu một HSM module hỏng, hệ thống vẫn cần ký message hợp lệ. Điều đó không mặc nhiên yêu cầu export raw private key ra file escrow. Có thể dùng:
+A service signer may require **high availability**: if one HSM module fails, the system must keep signing valid messages. That does not automatically necessitate exporting raw private keys into escrow files. Options include:
 
-- HSM cluster/replication được kiểm soát.
-- HSM-native backup/restore trong cùng security domain.
-- Nhiều signer instances cùng truy cập một key handle qua policy.
-- Threshold/MPC signing nếu yêu cầu kiến trúc phù hợp.
-- Key pair mới và trust rollout nếu mất key không thể phục hồi.
+- Controlled HSM clustering/replication.
+- HSM-native backup/restore within the same security domain.
+- Multiple signer instances accessing a key handle under policy.
+- Threshold/MPC signing if architecture warrants.
+- New key pairs and trust rollouts if unrecoverable key loss occurs.
 
-Chọn theo **RTO/RPO, threat model, provider capability và yêu cầu pháp lý**, không theo thói quen backup file.
+Choose based on **RTO/RPO, threat model, provider capabilities, and legal mandates**, not backup-file habits.
 
-### 4.3. CA root/intermediate key
+### 4.3. CA Root/Intermediate Keys
 
-CA key có thể cần kế hoạch backup/recovery rất nghiêm ngặt vì mất key có thể ảnh hưởng khả năng phát hành/chuyển tiếp trust. Tuy nhiên, chính vì **blast radius cực lớn**, việc escrow phải được quản lý như một key ceremony: offline storage, quorum, dual control, secure HSM backup, kiểm tra định kỳ và hồ sơ đầy đủ.
+CA keys may demand strict backup/recovery plans because key loss impairs issuing/propagating trust. Precisely because of **extreme blast radius**, escrow must run as a formal key ceremony: offline storage, quorum, dual control, secure HSM backups, periodic verification, and comprehensive records.
 
-Không áp dụng một chính sách “không bao giờ backup bất kỳ signing key nào”. Bài học là **không escrow tùy tiện**; những key đặc biệt có yêu cầu liên tục/trust phải có mô hình phục hồi được thiết kế và phê duyệt riêng.
+Do not adopt a blanket rule "never back up any signing key". The lesson is **do not escrow arbitrarily**; high-continuity trust keys require tailored, explicitly approved recovery models.
 
-## 5. Quyết định có cần backup hoặc escrow signing key không?
+## 5. Deciding Whether a Signing Key Needs Backup or Escrow
 
-Trước khi tạo bản sao private signing key, phải chứng minh **mất key sẽ gây hậu quả gì**, **có cách phục hồi nào ít rủi ro hơn**, và **ai có thể sử dụng key sau recovery**.
+Before duplicating any private signing key, prove **what losing the key breaks**, **which lower-risk recovery options exist**, and **who can use the key post-recovery**.
 
-### 5.1. Decision tree
+### 5.1. Decision Tree
 
 ~~~mermaid
 flowchart TD
-    A["Signing key cần continuity/DR?"] --> B{"Mất key có làm mất<br/>dữ liệu lịch sử không?"}
-    B -->|"Không; chỉ mất khả năng ký mới"| C["Có thể re-key và cập nhật<br/>public trust/consumers?"]
-    C -->|"Có"| D["Ưu tiên key pair mới,<br/>giữ public verification evidence"]
-    C -->|"Không"| E["Xác định dependency và<br/>RTO/RPO thực tế"]
-    B -->|"Có yêu cầu đặc thù"| E
-    E --> F{"Có thể dùng HSM HA,<br/>replication hoặc threshold signing?"}
-    F -->|"Có"| G["Thiết kế HA/backup trong<br/>security boundary"]
-    F -->|"Không"| H["Xem xét exception escrow<br/>với threat model và approvals"]
-    G --> I["Key ceremony, quorum,<br/>audit, restore tests"]
+    A["Signing key needs continuity/DR?"] --> B{"Does losing the key lose<br/>historical data?"}
+    B -->|"No; loses only new signing"| C["Can we re-key and update<br/>public trust/consumers?"]
+    C -->|"Yes"| D["Prefer new key pair,<br/>retain public verification evidence"]
+    C -->|"No"| E["Identify dependencies and<br/>real RTO/RPO"]
+    B -->|"Special requirement exists"| E
+    E --> F{"Can HSM HA,<br/>replication, or threshold signing work?"}
+    F -->|"Yes"| G["Design HA/backup inside<br/>security boundary"]
+    F -->|"No"| H["Evaluate escrow exception<br/>with threat model and approvals"]
+    G --> I["Key ceremony, quorum,<br/>audits, restore tests"]
     H --> I
-    D --> J["Phê duyệt policy và kiểm thử"]
+    D --> J["Approve policy and test"]
     I --> J
 ~~~
 
-### 5.2. Câu hỏi bắt buộc
+### 5.2. Mandatory Questions
 
-1. **Business requirement:** Cần tiếp tục ký dưới cùng key identity hay chỉ cần tiếp tục cung cấp dịch vụ ký?
-2. **Historical need:** Có thật sự cần private key cũ để Verify chữ ký không? Nếu không, giữ public key/evidence là đủ.
-3. **Recovery objective:** RTO/RPO nào cần đạt? Có thể chấp nhận sinh key pair mới và cập nhật consumers không?
-4. **Threat model:** Ai có thể lấy backup, recovery shares, wrapping key hoặc yêu cầu restore?
-5. **Custody:** Ai sở hữu, ai giữ, ai phê duyệt và ai thực hiện restore? Có separation of duties không?
-6. **HSM semantics:** Backup có thể restore ở đâu, bằng ai, vào thiết bị nào, có thể export raw key không?
-7. **Revocation:** Làm sao bảo đảm key bị revoke/compromised không thể được restore rồi Sign lại?
-8. **Evidence:** Có log mọi lần backup, restore, activation, Sign và policy changes không?
-9. **Retention:** Bản backup tồn tại bao lâu, được hủy khi nào và kiểm tra mọi bản sao ra sao?
-10. **Compliance:** Có quy định chữ ký cá nhân, CA, code signing hoặc trust service nào chi phối không?
+1. **Business requirement:** Must we continue signing under the exact same key identity or merely keep providing the signing service?
+2. **Historical need:** Is the old private key truly needed to Verify signatures? If not, keeping public keys/evidence suffices.
+3. **Recovery objective:** What RTO/RPO applies? Can consumers accept generating a new key pair and updating trust?
+4. **Threat model:** Who could grab backups, recovery shares, wrapping keys, or trigger restores?
+5. **Custody:** Who owns, holds, approves, and executes restores? Is separation of duties enforced?
+6. **HSM semantics:** Where, by whom, and onto which devices can backups restore? Can raw keys ever be exported?
+7. **Revocation:** How do we ensure revoked/compromised keys cannot be restored and used to Sign again?
+8. **Evidence:** Are all backups, restores, activations, Sign calls, and policy changes logged?
+9. **Retention:** How long do backups live, when are they destroyed, and how are all copies verified?
+10. **Compliance:** Do personal signature laws, CA rules, code-signing rules, or trust frameworks govern?
 
-### 5.3. Không nhầm continuity của service với continuity của key
+### 5.3. Never Confuse Service Continuity with Key Continuity
 
-Một service có thể cần sẵn sàng 99.99%, nhưng điều đó không tự có nghĩa **phải khôi phục đúng private key cũ**. Nếu downstream có thể tin public key v2 sau rollout, service có thể tạo signer-v2 và tiếp tục ký. Đây là **service continuity bằng re-key**.
+A service may demand 99.99% availability, which does not automatically mean **restoring the exact old private key**. If downstream verifiers accept public key v2 after a rollout, the service creates signer-v2 and continues signing. That is **service continuity via re-key**.
 
-Ngược lại, một CA root key hoặc một danh tính ký gắn với hợp đồng/thiết bị legacy có thể có yêu cầu giữ cùng public identity lâu dài. Khi đó cần đánh giá secure recovery, nhưng không được tự động biến nó thành một file private key dùng chung.
+Conversely, a CA root key or a signing identity hardcoded into contracts/legacy devices may mandate retaining the same public identity long-term. Evaluate secure recovery carefully without collapsing it into a shared private-key file.
 
-## 6. Các phương án thay escrow raw private key
+## 6. Alternatives to Raw Private Key Escrow
 
-### 6.1. HSM high availability và replication
+### 6.1. HSM High Availability and Replication
 
-Một cụm HSM có thể cho nhiều module thực hiện Sign bằng cùng logical key hoặc key được replicate theo cơ chế bảo vệ của nhà cung cấp. Mục tiêu là **khả năng sẵn sàng**, không phải tạo một bản raw private key cho ứng dụng.
+An HSM cluster lets multiple modules Sign using the same logical key or keys replicated via vendor protection mechanisms. The objective is **availability**, not creating a raw private key file for applications.
 
-Thiết kế cần xác minh:
+Verify:
 
-- Replication domain và key attributes được bảo toàn.
-- Chỉ HSM được phê duyệt mới nhận key.
-- Mỗi module có physical/security controls và admin roles phù hợp.
-- Một node bị compromise không tự cấp quyền truy cập mọi node.
-- Revocation/disable state và policy updates lan truyền.
-- Audit có thể phân biệt module, principal, operation và key version.
+- Replication domains and key attributes stay intact.
+- Only approved HSMs receive keys.
+- Each module enforces appropriate physical/security controls and admin roles.
+- Compromising one node does not grant access to all nodes.
+- Revocation/disable states and policy updates propagate.
+- Audits distinguish modules, principals, operations, and key versions.
 
-**Replication vẫn làm tăng số nơi có khả năng ký.** Vì vậy phải threat-model số HSM replicas và quyền admin, không xem HA là miễn phí về bảo mật.
+**Replication still multiplies places holding signing authority.** Threat-model HSM replica counts and admin permissions rather than assuming HA is security-free.
 
-### 6.2. HSM-native secure backup
+### 6.2. HSM-Native Secure Backup
 
-Một số HSM hỗ trợ export **backup object được wrap/đóng gói trong một backup domain**, chỉ có thể restore bởi HSM cùng domain hoặc theo quy trình quorum. Đây khác với export private key dạng PKCS#8/PEM ra file mà ứng dụng có thể mở.
+Some HSMs export **backup objects wrapped/packaged inside a backup domain**, restorable solely by HSMs sharing that domain under quorum workflows. This differs from exporting PKCS#8/PEM private keys that applications can open.
 
-Điều cần kiểm tra:
+Verify:
 
-1. Backup blob có được mã hóa bằng **backup key/domain key** được bảo vệ không?
-2. Ai có thể tạo backup, ai có thể restore và ai có thể thay đổi policy?
-3. Có cần quorum/dual control hay không?
-4. Restore có bắt buộc vào HSM được đăng ký và xác thực không?
-5. Key attributes như **non-extractable, sign-only, sensitive** có được giữ sau restore?
-6. Có thể restore vào môi trường staging/test hoặc account khác không?
-7. Backup có thể bị replay để khôi phục một key đã revoked không?
-8. Có log và evidence cho từng lần backup/restore không?
+1. Is the backup blob encrypted under a protected **backup key/domain key**?
+2. Who can create backups, restore them, and edit policies?
+3. Is quorum/dual control required?
+4. Is restoration restricted to registered, authenticated HSMs?
+5. Are key attributes like **non-extractable, sign-only, sensitive** preserved post-restore?
+6. Can backups restore into staging/test environments or other accounts?
+7. Can backups be replayed to resurrect a revoked key?
+8. Are logs and evidence emitted per backup/restore?
 
-Không suy từ nhãn “HSM backup” rằng **raw private key không thể bị lấy trong mọi tình huống**. Cần đọc semantics, configuration và threat model của provider cụ thể.
+Never assume from the label "HSM backup" that **raw private keys are impossible to extract in every situation**. Read semantics, configurations, and threat models of your exact provider.
 
-### 6.3. Threshold/quorum control
+### 6.3. Threshold/Quorum Controls
 
-**Quorum** có thể yêu cầu nhiều cá nhân/thiết bị cùng phê duyệt một hành động nhạy cảm như backup, restore, activate hoặc delete. Ví dụ **2-of-3 custodians** phải tham gia theo chính sách.
+**Quorum** requires multiple people/devices to approve sensitive actions such as backup, restore, activation, or deletion—e.g., **2-of-3 custodians** participating per policy.
 
-Quorum giúp giảm nguy cơ một cá nhân đơn lẻ tự khôi phục key, nhưng cần:
+Quorum reduces single-person key recovery risks, yet demands:
 
-- Danh tính custodian độc lập và xác thực mạnh.
-- Phân phối quyền ở các địa điểm/nhóm khác nhau.
-- Quy trình thay custodian khi nghỉ việc/mất thiết bị.
-- Chống collusion, phishing và coercion.
-- Audit ai đã tham gia và hành động nào được phê duyệt.
-- Diễn tập trường hợp một hoặc nhiều custodians không khả dụng.
+- Independent custodian identities and strong authentication.
+- Distribution across separate locations/teams.
+- Procedures for departing staff/lost devices.
+- Resistance to collusion, phishing, and coercion.
+- Auditing who participated and what was approved.
+- Rehearsing scenarios where one or more custodians are unavailable.
 
-**M-of-N không tự bảo đảm an toàn** nếu các shares nằm cùng một password manager, cùng một admin account hoặc cùng một laptop.
+**M-of-N does not guarantee security** if shares sit inside the same password manager, same admin account, or same laptop.
 
-### 6.4. Threshold/MPC signing
+### 6.4. Threshold/MPC Signing
 
-Trong một số kiến trúc, **threshold signature hoặc multi-party computation (MPC)** cho phép nhiều bên cùng tham gia tạo chữ ký mà không cần tái dựng private key hoàn chỉnh ở một nơi duy nhất.
+In some architectures, **threshold signatures or multi-party computation (MPC)** let multiple parties jointly compute signatures without reconstructing the full private key in one single location.
 
-Lợi ích có thể gồm:
+Potential benefits:
 
-- Không có một bản raw private key hoàn chỉnh để escrow theo cách truyền thống.
-- Yêu cầu nhiều bên/thiết bị cùng tham gia ký.
-- Phân tán trust và giảm phụ thuộc vào một HSM/host.
+- No complete raw private key exists for traditional escrow.
+- Requires multiple parties/devices to participate in signing.
+- Distributes trust and lowers dependence on one HSM/host.
 
-Nhưng threshold signing có **protocol, setup, share refresh, recovery và operational complexity** riêng. Nếu nhiều shares bị compromise hoặc coordinator bị lạm dụng, hệ thống vẫn có thể bị tấn công. Không tự xây protocol threshold/MPC hoặc chia private key bằng cách cắt chuỗi bytes.
+However, threshold signing carries distinct **protocols, setup, share refresh, recovery, and operational complexity**. Compromising enough shares or abusing coordinators still breaks security. Never invent threshold/MPC protocols or split private keys by slicing byte strings.
 
-### 6.5. Re-key thay vì restore cùng key
+### 6.5. Re-Key Instead of Restoring the Same Key
 
-Nếu key cũ bị mất nhưng public verification material vẫn có, một chiến lược thường đơn giản hơn là:
+If the old key is lost while public verification material survives, a simpler strategy is often:
 
-1. Sinh key pair mới trong HSM/KMS.
-2. Xác minh owner/issuer và đăng ký public key mới.
-3. Roll out trust/certificate/JWKS cho consumers.
-4. Chuyển Sign mới sang key-v2.
-5. Giữ public-v1 và evidence lịch sử theo retention.
-6. Ghi nhận key-v1 không còn khả năng ký mới.
+1. Generate a new key pair inside HSM/KMS.
+2. Verify owner/issuer and register the new public key.
+3. Roll out trust/certificates/JWKS to consumers.
+4. Shift new Sign operations to key-v2.
+5. Retain public-v1 and historical evidence per retention.
+6. Record key-v1 as permanently incapable of new signing.
 
-Chiến lược này phù hợp khi **không cần tiếp tục ký dưới cùng private key**. Nó có thể không phù hợp với một số CA/root trust, thiết bị offline hoặc giao thức legacy; khi đó phải có kế hoạch migration riêng.
+This fits whenever **continuing to sign under the exact same private key is unnecessary**. It may not fit certain CA/root trusts, offline devices, or legacy protocols, which require dedicated migration plans.
 
-## 7. Key ceremony và dual control khi có recovery
+## 7. Key Ceremonies and Dual Control During Recovery
 
-Nếu một signing key thật sự cần secure backup/recovery, phải coi thao tác đó là **key ceremony có thẩm quyền**, không phải một thao tác copy file của quản trị viên.
+If a signing key genuinely requires secure backup/recovery, treat operations as an **authorized key ceremony**, not a routine admin file copy.
 
-### 7.1. Các vai trò cần tách
+### 7.1. Roles to Separate
 
-| Vai trò | Trách nhiệm | Không nên mặc nhiên có |
+| Role | Responsibility | Should Not Have by Default |
 | --- | --- | --- |
-| **Key owner** | Xác định purpose, risk và business need | Quyền tự export/restore mọi key |
-| **Security/PKI authority** | Phê duyệt key profile, ceremony và trust implications | Quyền tự ký dữ liệu nghiệp vụ |
-| **HSM operator** | Thực hiện thao tác backup/restore theo runbook | Quyền đơn phương mở quorum |
-| **Custodians** | Giữ recovery components/approval factors | Toàn bộ components trong cùng một nơi |
-| **Auditor/witness** | Xác minh quy trình và hồ sơ | Raw key access không cần thiết |
-| **Application signer** | Gọi Sign theo IAM/business policy | Backup, export hoặc change key policy |
-| **Incident commander** | Quyết định containment/revocation khi sự cố | Tự bỏ qua dual control không có evidence |
+| **Key owner** | Defines purpose, risk, and business need | Authority to unilaterally export/restore all keys |
+| **Security/PKI authority** | Approves key profile, ceremony, and trust impacts | Authority to sign business payloads |
+| **HSM operator** | Runs backup/restore commands per runbook | Authority to unilaterally meet quorum |
+| **Custodians** | Hold recovery components/approval factors | All components stored in one place |
+| **Auditor/witness** | Verifies process and records | Unnecessary raw key access |
+| **Application signer** | Invokes Sign per IAM/business policy | Backup, export, or key policy modification |
+| **Incident commander** | Decides containment/revocation in incidents | Bypassing dual control without evidence |
 
-### 7.2. Quy trình ceremony minh họa
+### 7.2. Illustrative Ceremony Workflow
 
 ~~~mermaid
 sequenceDiagram
@@ -341,56 +341,56 @@ sequenceDiagram
     participant C2 as Custodian B
     participant H as HSM backup domain
     participant A as Auditor
-    O->>S: Yêu cầu backup/recovery + business rationale
+    O->>S: Request backup/recovery + business rationale
     S->>S: Review risk, purpose, retention, quorum
-    S-->>O: Approval có scope và expiry
-    C1->>H: Xác thực phần/quyền thứ nhất
-    C2->>H: Xác thực phần/quyền thứ hai
-    H->>H: Tạo secure backup object trong domain
+    S-->>O: Scoped and expiring approval
+    C1->>H: Authenticate first share/authority
+    C2->>H: Authenticate second share/authority
+    H->>H: Create secure backup object inside domain
     H-->>A: Audit reference, key ID/version, result
-    A->>A: Đối chiếu custody, policy và evidence
-    Note over O,H: Không export raw private key ra ứng dụng
+    A->>A: Reconcile custody, policy, and evidence
+    Note over O,H: Never export raw private key to applications
 ~~~
 
-### 7.3. Nội dung ceremony record
+### 7.3. Ceremony Record Contents
 
-Một hồ sơ cần ghi:
+Records should capture:
 
-- **Purpose và business justification** cho backup/restore.
-- Key ID/version, algorithm, key usage và HSM security domain.
-- Approvers, custodians, operator và witness.
-- Thiết bị/vùng backup, thời điểm UTC, procedure version.
-- Backup object reference và integrity metadata.
-- Quorum policy, expiration/retention và access restrictions.
-- Restore test result và key attributes sau restore.
-- Cách xử lý revocation/tombstone và destruction.
+- **Purpose and business justification** for backup/restore.
+- Key ID/version, algorithm, key usage, and HSM security domain.
+- Approvers, custodians, operators, and witnesses.
+- Backup device/region, UTC timestamp, procedure version.
+- Backup object reference and integrity metadata.
+- Quorum policy, expiration/retention, and access restrictions.
+- Restore test results and post-restore key attributes.
+- Handling of revocations/tombstones and destruction.
 
-Không ghi raw private key, HSM PIN, recovery secret hoặc shares vào biên bản. Các phần nhạy cảm phải ở đúng secure custody mechanism, không biến tài liệu ceremony thành bản escrow mới.
+Never write raw private keys, HSM PINs, recovery secrets, or shares into minutes. Sensitive parts belong solely inside secure custody mechanisms—do not turn ceremony documentation into a second escrow copy.
 
-## 8. Khi nào ngoại lệ escrow có thể được xem xét?
+## 8. When Can Escrow Exceptions Be Considered?
 
-Có những hệ thống mà **mất private signing key cũ** gây ảnh hưởng đặc biệt lớn: CA root/intermediate, hệ thống ký thiết bị offline, một số hệ thống công nghiệp/viễn thông hoặc nền tảng legacy không thể nhanh chóng cập nhật public trust. Trong trường hợp đó, secure backup/recovery có thể là yêu cầu hợp lệ.
+Certain systems suffer severe impact from **losing an old private signing key**: root/intermediate CAs, offline device signers, certain industrial/telecom systems, or legacy platforms unable to refresh public trust quickly. There, secure backup/recovery can be legitimate.
 
-Tuy nhiên, **“cần DR” không đủ để tự động cho phép raw private-key escrow**. Phải có lý do kinh doanh, threat model, phê duyệt và cơ chế hạn chế việc sử dụng khóa sau recovery.
+Nevertheless, **"needing DR" never automatically justifies raw private-key escrow**. Require business justification, threat modeling, approvals, and post-recovery key usage constraints.
 
-### 8.1. Điều kiện tối thiểu cho ngoại lệ
+### 8.1. Minimum Criteria for Exceptions
 
-Một exception proposal nên chứng minh:
+An exception proposal should demonstrate:
 
-1. **Business necessity:** Vì sao re-key và cập nhật public trust không đáp ứng RTO/RPO hoặc yêu cầu pháp lý/giao thức?
-2. **Key classification:** Đây là personal signer, service signer, code-signing key hay CA key? Ai chịu trách nhiệm về danh tính?
-3. **Least dangerous mechanism:** Vì sao HSM replication, HSM-native backup hoặc threshold signing không đủ?
-4. **Custody and quorum:** Ai giữ backup/recovery factors? Có cần nhiều người độc lập phê duyệt?
-5. **Use restriction:** Sau restore, key chỉ được dùng cho purpose/algorithm/operation nào?
-6. **Revocation awareness:** Làm sao ngăn restore một key đã bị compromised/revoked?
-7. **Audit and evidence:** Có thể chứng minh ai tạo, giữ, truy cập, restore và sử dụng key?
-8. **Retention/destruction:** Backup hết hạn khi nào, ai phê duyệt hủy và kiểm kê mọi replicas ra sao?
-9. **Recovery testing:** Restore được thử trong môi trường cô lập mà không tạo chữ ký production ngoài ý muốn?
-10. **Residual risk acceptance:** Người có thẩm quyền hiểu rằng thêm recovery path đồng nghĩa thêm trust boundary?
+1. **Business necessity:** Why do re-keying and updating public trust fail RTO/RPO or legal/protocol mandates?
+2. **Key classification:** Personal signer, service signer, code-signing key, or CA key? Who owns the identity?
+3. **Least dangerous mechanism:** Why are HSM replication, HSM-native backups, or threshold signing insufficient?
+4. **Custody and quorum:** Who holds backup/recovery factors? Are multiple independent approvers required?
+5. **Use restriction:** Post-restore, which exact purposes/algorithms/operations are permitted?
+6. **Revocation awareness:** How are compromised/revoked keys blocked from restoration and signing?
+7. **Auditing and evidence:** Can we prove who created, held, accessed, restored, and used the key?
+8. **Retention/destruction:** When do backups expire, who approves destruction, and how are all replicas inventoried?
+9. **Recovery testing:** Can restoration be tested inside isolated environments without emitting unintended production signatures?
+10. **Residual risk acceptance:** Do authorities understand adding a recovery path expands the trust boundary?
 
-### 8.2. Không dùng một ngoại lệ chung cho toàn bộ key inventory
+### 8.2. Never Grant One Blanket Exception Across the Entire Key Inventory
 
-Không nên có policy kiểu:
+Avoid policies like:
 
 ~~~yaml
 allPrivateKeys:
@@ -398,14 +398,14 @@ allPrivateKeys:
   escrow: shared-admin-vault
 ~~~
 
-Policy như vậy bỏ qua **key purpose, owner, tenant, environment và hậu quả mạo danh**. Cần exception riêng theo từng key class hoặc key resource, có expiry và review date.
+Such policies ignore **key purpose, owner, tenant, environment, and impersonation impact**. Scope exceptions per key class or key resource with expiration and review dates.
 
-### 8.3. Ngoại lệ phải có thời hạn và điều kiện chấm dứt
+### 8.3. Exceptions Must Carry Expiration and Termination Conditions
 
-Ví dụ:
+Example:
 
 ~~~yaml
-# Mẫu khái niệm, không phải cấu hình của KMS cụ thể.
+# Conceptual sample, not a specific KMS configuration.
 exceptionId: EXC-CA-ROOT-004
 keyRef: offline-root-ca-v2
 purpose: certificate-authority-signing
@@ -431,245 +431,245 @@ audit:
   alertOnRestore: true
 ~~~
 
-**Đây là ví dụ policy quản trị**, không khẳng định mọi HSM hỗ trợ những trường này. Các thuộc tính cần được ánh xạ vào cơ chế thực thi thực tế, runbook và hệ thống audit. Đặc biệt, trường signDisabledUntilApproval phải được thực thi tại HSM/authorization gateway, không chỉ nằm trong YAML.
+**This is a governance policy example**, not a claim every HSM implements these fields. Attributes must map onto real enforcement controls, runbooks, and auditing. Notably, `signDisabledUntilApproval` must be enforced inside the HSM/authorization gateway, not solely inside a YAML file.
 
-## 9. Quy trình backup signing key trong HSM
+## 9. Backing Up Signing Keys Inside HSMs
 
-Nếu đã phê duyệt backup, mục tiêu là **khôi phục trong đúng security boundary** mà không tạo một bản private key có thể dùng tùy tiện bên ngoài.
+Once backups are approved, the goal is **recovering inside the right security boundary** without creating an arbitrarily usable external private key copy.
 
-### 9.1. Trước khi backup
+### 9.1. Pre-Backup
 
-- Xác nhận **key owner, purpose, algorithm, key ID/version, HSM attributes và state**.
-- Kiểm tra private key có thật sự cần khôi phục cùng identity hay có thể re-key.
-- Xác định HSM backup domain, destination allowlist, quorum và custodian roles.
-- Kiểm tra key policy **Sign-only**, non-extractable/sensitive và IAM grants.
-- Có change/ceremony approval, retention, restore test plan và incident contact.
-- Xác nhận key chưa bị **revoked/compromised**; không backup một key đã mất tin cậy chỉ để giữ khả năng sử dụng.
+- Confirm **key owner, purpose, algorithm, key ID/version, HSM attributes, and state**.
+- Verify whether the private key genuinely needs recovery under the same identity or can re-key.
+- Identify HSM backup domain, destination allowlist, quorum, and custodian roles.
+- Check **Sign-only**, non-extractable/sensitive key policies, and IAM grants.
+- Secure change/ceremony approvals, retention, restore test plans, and incident contacts.
+- Confirm the key is not **revoked/compromised**; never back up an untrusted key just to maintain usability.
 
-### 9.2. Thực hiện backup
+### 9.2. Executing Backup
 
-1. Operator và custodians xác thực theo quy trình độc lập.
-2. HSM thực hiện **backup object operation** trong security domain đã phê duyệt.
-3. Ghi backup reference, HSM/module identity, key ID/version, thời gian UTC và kết quả.
-4. Lưu backup object trong kho bảo vệ phù hợp, tách quyền với ứng dụng ký.
-5. Bảo vệ metadata và inventory; không ghi raw key hoặc recovery secret vào logs.
-6. Đối chiếu attributes sau backup theo khả năng provider.
+1. Operators and custodians authenticate via independent workflows.
+2. HSM executes the **backup object operation** within the approved security domain.
+3. Log backup reference, HSM/module identity, key ID/version, UTC timestamp, and outcome.
+4. Store the backup object inside an appropriately protected repository with privileges separated from signing apps.
+5. Protect metadata and inventories; never log raw keys or recovery secrets.
+6. Reconcile attributes post-backup per provider capabilities.
 
-### 9.3. Bảo quản
+### 9.3. Storage
 
-- Lưu bản backup ở **vùng vật lý/logic tách biệt** với production HSM khi DR yêu cầu.
-- Dùng encryption/integrity và access controls theo backup domain.
-- Tách custodians, storage administrators và application signer.
-- Có cảnh báo truy cập, copy, export, restore hoặc thay đổi ACL.
-- Kiểm soát mọi bản sao và thời hạn retention.
-- Không để backup trong cùng account/role mà workload Sign có thể tự đọc/restore.
+- Store backups in a **physically/logically isolated area** separate from production HSMs when DR requires.
+- Apply encryption/integrity and access controls per backup domain.
+- Separate custodians, storage administrators, and application signers.
+- Alert on access, copying, export, restoration, or ACL changes.
+- Track all copies and retention periods.
+- Never place backups in accounts/roles where Sign workloads can read/restore them unilaterally.
 
-### 9.4. Restore test
+### 9.4. Restore Testing
 
-Restore test cần diễn ra trong **HSM/partition thử nghiệm được phê duyệt**, có cách ly với production issuer và relying parties. Kiểm tra:
+Restore tests should run inside an **approved test HSM/partition** isolated from production issuers and relying parties. Verify:
 
-1. Backup blob được xác thực và thuộc đúng domain.
-2. Restore cần đúng quorum/dual control.
-3. Key attributes/purpose và non-extractability được giữ.
-4. Private key không xuất thành file cho ứng dụng.
-5. Key không tự chuyển sang **ACTIVE/Sign-enabled** chỉ vì restore thành công.
-6. Chỉ một signer test được phép tạo signature thử nghiệm, và public test key không bị nhầm với production trust.
-7. Audit ghi đủ custodian, operator, destination HSM, key version và outcome.
-8. Key test được retire/destroy theo test plan sau khi hoàn tất.
+1. Backup blobs authenticate and belong to the right domain.
+2. Restoration enforces proper quorum/dual control.
+3. Key attributes/purpose and non-extractability persist.
+4. Private keys do not export into application files.
+5. Keys do not automatically become **ACTIVE/Sign-enabled** merely upon restore success.
+6. Only a test signer creates test signatures, and test public keys cannot be confused with production trust.
+7. Audits capture custodian, operator, destination HSM, key version, and outcome.
+8. Test keys are retired/destroyed per test plan upon completion.
 
-**Restore test thành công không phải phê duyệt dùng key trong production.** Cần một bước activation riêng và kiểm tra revocation/current policy.
+**Successful restore testing is not approval for production use.** Require a separate activation step checking revocation and current policy.
 
-## 10. Quy trình recovery trong thảm họa
+## 10. Disaster Recovery Workflows
 
-### 10.1. Phân loại tình huống
+### 10.1. Scenario Classification
 
-| Tình huống | Mục tiêu | Hướng xử lý |
+| Scenario | Objective | Response Direction |
 | --- | --- | --- |
-| **Một HSM node hỏng, key còn replica** | Duy trì Sign service | Failover sang HSM replica đã được phê duyệt; kiểm tra state/audit |
-| **Một vùng mất kết nối, HSM khác còn hoạt động** | Khôi phục dịch vụ ở region DR | Điều phối traffic và key access theo region policy |
-| **HSM cluster mất nhưng secure backup còn** | Phục hồi cùng key identity nếu được phép | Quorum restore vào HSM mới, kiểm tra attributes/revocation |
-| **Private signing key bị mất hoàn toàn, không có backup** | Tiếp tục ký mới | Re-key, phát public trust mới, giữ public evidence cũ |
-| **Private signing key bị compromise** | Ngăn ký giả | Revoke/disable key và trust; không restore key cũ để duy trì dịch vụ |
-| **Escrow custodians không khả dụng** | Khôi phục có kiểm soát | Dùng quorum/contingency đã thiết kế; không phá dual control tùy tiện |
-| **Backup blob bị hỏng** | Đánh giá khả năng phục hồi | Dùng replica/backup khác đã kiểm tra; nếu không có thì re-key |
-| **Certificate hết hạn nhưng private key an toàn** | Duy trì xác thực endpoint | Reissue/rekey theo PKI policy; certificate renewal không nhất thiết cần escrow |
+| **One HSM node fails, key replica remains** | Maintain Sign service | Fail over to approved HSM replica; inspect state/audits |
+| **One region disconnects, other HSMs operate** | Restore service in DR region | Route traffic and key access per regional policy |
+| **HSM cluster lost yet secure backup survives** | Recover same key identity if allowed | Quorum restore onto new HSM; verify attributes/revocation |
+| **Private signing key totally lost, no backup** | Resume new signing | Re-key, distribute new public trust, keep old public evidence |
+| **Private signing key compromised** | Stop forged signing | Revoke/disable key and trust; never restore old key for continuity |
+| **Escrow custodians unavailable** | Controlled recovery | Use pre-designed quorum/contingency; never break dual control ad-hoc |
+| **Backup blob corrupted** | Assess recoverability | Use other verified replica/backup; otherwise re-key |
+| **Certificate expired yet private key safe** | Maintain endpoint auth | Reissue/rekey per PKI policy; cert renewal rarely needs escrow |
 
-### 10.2. Phân biệt mất key và compromise key
+### 10.2. Distinguishing Key Loss from Key Compromise
 
-Đây là quyết định quan trọng nhất:
+This is the single most important decision:
 
-- **Lost/unavailable, chưa có dấu hiệu lộ:** Recovery từ backup có thể phù hợp nếu owner, custody và key state vẫn tin cậy.
-- **Compromised:** Không restore để tiếp tục ký bằng key đó; containment/revocation và key replacement là trọng tâm.
-- **Unknown:** Tạm suspend theo risk, bảo toàn evidence và điều tra. Không tự kết luận key an toàn chỉ vì backup vẫn dùng được.
+- **Lost/unavailable, no signs of exposure:** backup recovery may fit if owner, custody, and key state remain trusted.
+- **Compromised:** never restore to resume signing under that key; focus on containment/revocation and key replacement.
+- **Unknown:** suspend per risk, preserve evidence, and investigate. Never assume a key is safe merely because its backup works.
 
-Một backup có thể giúp **khôi phục khả năng hoạt động**, nhưng cũng có thể **khôi phục lại quyền của attacker** nếu key đã bị revoke hoặc compromise trước snapshot.
+A backup can **restore operational capability**, yet can also **restore attacker access** if the key was revoked or compromised prior to the snapshot.
 
-### 10.3. Quy trình DR activation
+### 10.3. DR Activation Workflow
 
 ~~~mermaid
 flowchart TD
-    A["DR declared / HSM unavailable"] --> B["Xác định lost vs unavailable vs compromised"]
-    B --> C{"Key còn được tin cậy?"}
-    C -->|"Không / compromised"| D["Không restore signer cũ<br/>revoke + create new key"]
-    C -->|"Có"| E{"Replica hoạt động?"}
-    E -->|"Có"| F["Failover HSM theo policy"]
-    E -->|"Không"| G["Secure backup restore<br/>với quorum/dual control"]
-    F --> H["Verify key state, attributes,<br/>IAM và audit"]
+    A["DR declared / HSM unavailable"] --> B["Determine lost vs unavailable vs compromised"]
+    B --> C{"Is key still trusted?"}
+    C -->|"No / compromised"| D["Do not restore old signer<br/>revoke + create new key"]
+    C -->|"Yes"| E{"Replica operational?"}
+    E -->|"Yes"| F["Fail over HSM per policy"]
+    E -->|"No"| G["Secure backup restore<br/>with quorum/dual control"]
+    F --> H["Verify key state, attributes,<br/>IAM and audit"]
     G --> H
-    D --> I["Register public key mới<br/>roll out trust/consumers"]
-    H --> J{"Activation được duyệt?"}
-    J -->|"Có"| K["Enable Sign theo scope"]
-    J -->|"Không"| L["Giữ Sign disabled,<br/>điều tra/khắc phục"]
-    I --> M["Verify new signer và service recovery"]
+    D --> I["Register new public key<br/>roll out trust/consumers"]
+    H --> J{"Activation approved?"}
+    J -->|"Yes"| K["Enable Sign within scope"]
+    J -->|"No"| L["Keep Sign disabled,<br/>investigate/remediate"]
+    I --> M["Verify new signer and service recovery"]
     K --> M
 ~~~
 
-### 10.4. RTO/RPO phải gắn với mô hình trust
+### 10.4. RTO/RPO Must Align with Trust Models
 
-**RTO** là thời gian mục tiêu để khôi phục dịch vụ; **RPO** là mức dữ liệu/trạng thái có thể chấp nhận mất. Với signing service, cần định nghĩa thêm:
+**RTO** is target recovery time for services; **RPO** is acceptable data/state loss. For signing services, additionally define:
 
-- Có thể **tạm ngừng ký** trong bao lâu?
-- Có thể dùng **key pair mới** và cập nhật consumers trong RTO không?
-- Có bao nhiêu relying parties offline hoặc cần certificate pinning?
-- Key version và audit state có thể đồng bộ đến mức nào?
-- Có chấp nhận **degraded mode** chỉ cho đọc/Verify mà không ký mới không?
+- How long can **signing pause**?
+- Can a **new key pair** roll out to consumers within RTO?
+- How many relying parties are offline or use certificate pinning?
+- How consistent are key versions and audit states?
+- Is a **degraded mode** allowing only reads/Verification without new signing acceptable?
 
-Không đạt RTO bằng cách đưa raw private key vào một vault ít kiểm soát hơn. Nếu availability thực sự đòi hỏi replication, phải xây security boundary tương xứng.
+Never achieve RTO by dumping raw private keys into a less-controlled vault. If availability truly demands replication, build a commensurate security boundary.
 
-## 11. Nếu buộc phải escrow: kiểm soát rủi ro như một đặc quyền cực nhạy cảm
+## 11. When Escrow Is Unavoidable: Treat Risk as an Ultra-Sensitive Privilege
 
-Trong ngoại lệ đã được phê duyệt, escrow phải được xem như **quyền có thể tạo chữ ký dưới một danh tính đáng tin**, không phải một tác vụ backup bình thường.
+Under approved exceptions, treat escrow as **authority to mint signatures under a trusted identity**, not a routine backup job.
 
-### 11.1. Nguyên tắc bảo vệ
+### 11.1. Protection Principles
 
-- **Purpose-bound:** Escrow chỉ áp dụng cho key ID/version và mục đích được duyệt; không áp dụng wildcard.
-- **No raw export by default:** Ưu tiên backup blob trong HSM security domain hoặc cơ chế threshold đã thẩm định.
-- **Quorum:** Không một custodian hoặc administrator đơn lẻ có thể restore/activate/sign.
-- **Separation of duties:** Người đề nghị, phê duyệt, thực hiện và kiểm toán là các vai trò tách biệt.
-- **Offline/isolated custody:** Bảo vệ bản backup và recovery factors khỏi account/role production.
-- **Short-lived activation:** Sau restore, Sign chỉ được bật trong scope/thời hạn cần thiết.
-- **Revocation-aware:** Backup không thể làm sống lại key đã revoked/compromised.
-- **Complete audit:** Mọi backup, copy, access, restore, activation, Sign, policy change và destruction đều có evidence.
-- **Periodic review:** Kiểm tra custodian, quyền, retention, provider semantics và restore tests.
+- **Purpose-bound:** escrow applies only to approved key IDs/versions and purposes; no wildcards.
+- **No raw export by default:** prefer backup blobs inside HSM security domains or vetted threshold schemes.
+- **Quorum:** no single custodian or administrator can restore/activate/sign.
+- **Separation of duties:** requesters, approvers, operators, and auditors are distinct roles.
+- **Offline/isolated custody:** isolate backups and recovery factors from production accounts/roles.
+- **Short-lived activation:** post-restore, Sign enables only for needed scope/duration.
+- **Revocation-aware:** backups cannot resurrect revoked/compromised keys.
+- **Complete auditing:** all backups, copies, accesses, restores, activations, Sign calls, policy edits, and destructions emit evidence.
+- **Periodic reviews:** audit custodians, rights, retention, provider semantics, and restore tests.
 
-### 11.2. Không cho phép escrow custodian tự ký nghiệp vụ
+### 11.2. Never Let Escrow Custodians Sign Business Payloads Directly
 
-Custodian có thể tham gia **quorum restore**, nhưng không mặc nhiên được cấp quyền ký mọi message. Sau restore, key nên:
+Custodians participate in **quorum restoration**, yet do not automatically receive permissions to sign messages. Post-restore, keys should:
 
-1. Được nạp vào HSM đã allowlist.
-2. Giữ nguyên key purpose/algorithm và Sign-only attributes.
-3. Ở trạng thái **disabled hoặc chưa được activation**.
-4. Chỉ được activation theo approval của owner/security authority.
-5. Chỉ được signer workload được duyệt gọi Sign.
-6. Có alert khi có lần Sign đầu tiên và mỗi lần sử dụng trong DR window.
+1. Load into allowlisted HSMs.
+2. Retain original key purpose/algorithm and Sign-only attributes.
+3. Start **disabled or unactivated**.
+4. Activate strictly upon owner/security authority approval.
+5. Allow Sign calls solely from approved signer workloads.
+6. Alert on the first Sign operation and each invocation during the DR window.
 
-Nếu HSM/provider không hỗ trợ tách quyền restore và Sign như mong muốn, phải ghi nhận hạn chế và chọn kiến trúc/biện pháp bù trừ khác; không giả định YAML policy có thể tạo ra tính năng không tồn tại.
+If the HSM/provider cannot separate restore and Sign rights as desired, document the gap and choose another architecture or compensating control; never assume YAML policies create nonexistent features.
 
-### 11.3. Custodian lifecycle
+### 11.3. Custodian Lifecycle
 
-Escrow có thể mất an toàn khi người giữ share rời tổ chức hoặc thiết bị bị mất. Quy trình phải có:
+Escrow degrades when share holders leave or lose hardware. Workflows require:
 
-- Xác thực danh tính và kiểm tra quyền custodian định kỳ.
-- Thu hồi quyền ngay khi đổi vai trò/nghỉ việc/mất thiết bị.
-- Thay thế share/factor theo cơ chế HSM/provider, không tự chia lại raw private key.
-- Đảm bảo quorum còn đủ sau khi một custodian bị thay.
-- Kiểm tra collusion risk và không để một quản trị viên kiểm soát danh sách custodian.
-- Diễn tập tình huống **một hoặc nhiều custodians unavailable**.
+- Periodic custodian identity verification and permission audits.
+- Immediate revocation upon role change/departure/device loss.
+- Replacing shares/factors via HSM/provider workflows without re-splitting raw private keys manually.
+- Ensuring quorum remains valid after replacing a custodian.
+- Evaluating collusion risks and preventing one admin from controlling the custodian roster.
+- Rehearsing **one or more custodians unavailable**.
 
-### 11.4. Backup không được override revocation
+### 11.4. Backups Must Never Override Revocation
 
-Khi key-v1 bị compromise và đã revoke, backup-v1 phải được đánh dấu **quarantined/invalid for recovery** theo control plane có thẩm quyền. Restore workflow cần kiểm tra:
+Once key-v1 is compromised and revoked, mark backup-v1 **quarantined/invalid for recovery** in the authoritative control plane. Restore workflows must check:
 
-- Key ID/version và revocation status.
+- Key ID/version and revocation status.
 - Incident/tombstone records.
-- HSM security domain, destination và current policy.
+- HSM security domain, destination, and current policy.
 - Approval scope/expiry.
-- Các grants/aliases cũ không được tự khôi phục.
+- Old grants/aliases are not automatically restored.
 
-Không dùng một bản backup snapshot cũ làm nguồn duy nhất quyết định key còn active. **Current trust state phải thắng trạng thái cũ trong backup.**
+Never let an old backup snapshot unilaterally dictate that a key is still active. **Current trust state must override historical backup state.**
 
-## 12. Nếu không escrow: kế hoạch phục hồi khi private signing key bị mất
+## 12. Without Escrow: Recovery Plan When a Private Signing Key Is Lost
 
-Đối với nhiều signing keys, phương án đơn giản và an toàn hơn là **không phục hồi private key cũ**, mà sinh key pair mới và cập nhật trust.
+For most signing keys, the simpler and safer choice is **not recovering the old private key**, instead generating a new key pair and updating trust.
 
-### 12.1. Quy trình re-key
+### 12.1. Re-Key Workflow
 
-1. Xác minh key cũ **mất/unavailable** chứ không phải bị compromise.
-2. Đăng ký sự kiện mất key và ngăn mọi bản backup/replica không rõ nguồn tự được dùng.
-3. Sinh **private/public pair mới** trong HSM/KMS hoặc thiết bị ký được phê duyệt.
-4. Thiết lập key purpose, algorithm, IAM grants và owner mới.
-5. Phát hành certificate/JWKS/trusted registry entry cho public key mới.
-6. Roll out verifier/partner/client theo kế hoạch và kiểm thử trước cutover.
-7. Chuyển Sign mới sang key-v2; ghi key ID/version trên artifacts.
-8. Giữ **public key-v1, certificate chain và evidence lịch sử** theo retention.
-9. Thu hồi trust v1 nếu có nguy cơ compromise; nếu chỉ mất private key, xử lý theo chính sách và thời hạn chữ ký.
-10. Đóng key-v1 ở trạng thái phù hợp, kiểm kê và hủy các artifacts không còn cần.
+1. Confirm the old key is **lost/unavailable** rather than compromised.
+2. Log the key-loss incident and block unverified backups/replicas from auto-activating.
+3. Generate a **new private/public pair** inside an approved HSM/KMS or signing device.
+4. Set key purpose, algorithm, IAM grants, and owner.
+5. Publish certificates/JWKS/trusted registry entries for the new public key.
+6. Roll out to verifiers/partners/clients per plan and test prior to cutover.
+7. Shift new Sign calls to key-v2; stamp key ID/version on artifacts.
+8. Retain **public key-v1, certificate chain, and historical evidence** per retention.
+9. Revoke trust in v1 if compromise risk exists; if strictly lost private key, handle per policy and signature lifetimes.
+10. Close key-v1 in an appropriate state, inventory and destroy unneeded artifacts.
 
-### 12.2. Chữ ký lịch sử không cần private key để xác minh
+### 12.2. Historical Signatures Need No Private Key for Verification
 
-Khi key-v1 không còn khả năng ký, public-v1 vẫn có thể dùng để **Verify chữ ký đã tạo trước đó**. Để đánh giá độ tin cậy lịch sử, có thể cần:
+Once key-v1 stops signing, public-v1 still **Verifies previously generated signatures**. Assessing historical trust may require:
 
-- Public key/certificate đúng issuer và purpose.
-- Certificate chain và trust policy có hiệu lực tại thời điểm liên quan.
-- CRL/OCSP hoặc revocation evidence khi áp dụng.
-- Timestamp token/long-term validation evidence nếu profile yêu cầu.
-- Original signed bytes, signature và algorithm parameters.
+- Public keys/certificates matching exact issuer and purpose.
+- Certificate chains and trust policies effective at the relevant time.
+- CRL/OCSP or revocation evidence where applicable.
+- Timestamp tokens/long-term validation evidence if profiles require.
+- Original signed bytes, signatures, and algorithm parameters.
 
-**Không giữ private signer chỉ để Verify chữ ký cũ.** Giữ private key cũ làm tăng quyền tạo chữ ký mới; public material và bằng chứng là phần phục vụ xác minh.
+**Never retain private signers solely to Verify old signatures.** Retaining old private keys expands new-signing exposure; public material and evidence serve verification.
 
-### 12.3. Nếu consumers không thể cập nhật public key nhanh
+### 12.3. When Consumers Cannot Update Public Keys Quickly
 
-Đây là một **compatibility constraint**, không tự động là lý do escrow:
+This is a **compatibility constraint**, not an automatic excuse for escrow:
 
-- Đánh giá certificate rollover, multiple trusted public keys hoặc versioned JWKS.
-- Dùng một giai đoạn chuyển đổi được phê duyệt nếu key cũ vẫn an toàn.
-- Thông báo và xác nhận với partner/clients.
-- Đặt deadline và đo consumer adoption.
-- Nếu private key bị compromise, không giữ trust v1 chỉ để tiện tương thích; xử lý emergency revocation.
+- Evaluate certificate rollover, multiple trusted public keys, or versioned JWKS.
+- Use an approved transition window if the old key remains safe.
+- Notify and coordinate with partners/clients.
+- Set deadlines and track consumer adoption.
+- If the private key is compromised, never maintain v1 trust merely for compatibility; execute emergency revocation.
 
-### 12.4. Nếu private key mất nhưng public identity bị pin cố định
+### 12.4. When Private Keys Are Lost Yet Public Identities Are Hard-Pinned
 
-Một số thiết bị/partner pin public key hoặc certificate fingerprint. Khi đó re-key có thể cần **re-enrollment, firmware update, out-of-band trust update hoặc migration protocol**. Đây là lý do cần lập kế hoạch continuity trước khi mất key; nó không biến việc raw private-key escrow thành lựa chọn mặc định.
+Some devices/partners pin public keys or certificate fingerprints. Re-keying may require **re-enrollment, firmware updates, out-of-band trust updates, or migration protocols**. This underscores why continuity must be planned before key loss; it does not turn raw private-key escrow into the default choice.
 
-## 13. Pháp lý, attribution và non-repudiation
+## 13. Legal, Attribution, and Non-Repudiation Implications
 
-Escrow signing key có thể ảnh hưởng tới **ai được xem là người ký**, **ai kiểm soát private key** và **bằng chứng nào chứng minh chữ ký được tạo hợp lệ**. Những câu hỏi này phụ thuộc loại chữ ký, jurisdiction, trust service provider, hợp đồng và chính sách của tổ chức.
+Escrowing signing keys can affect **who is legally deemed the signer**, **who controls the private key**, and **what evidence proves valid signature creation**. These questions depend on signature types, jurisdictions, trust service providers, contracts, and corporate policies.
 
-### 13.1. Chữ ký cá nhân và chữ ký tổ chức
+### 13.1. Individual vs. Organizational Signatures
 
-- Với **chữ ký cá nhân**, private key có thể phải nằm dưới quyền kiểm soát của chính người ký hoặc thiết bị/dịch vụ được quy định. Tổ chức escrow raw private key có thể xung đột với mục tiêu chứng minh sự kiểm soát cá nhân.
-- Với **chữ ký tổ chức**, tổ chức có thể là chủ thể ký và có thể cần cơ chế continuity; nhưng quyền ký phải gắn với **quy trình phê duyệt, người yêu cầu và service identity**, không phải mọi quản trị viên.
-- Với **CA signing key**, key ceremony, CPS, HSM và quorum thường có yêu cầu đặc biệt do phạm vi trust.
+- For **individual signatures**, private keys may need to remain under sole control of the signer or regulated device/service. Corporate raw-key escrow can clash with proving personal control.
+- For **organizational signatures**, the organization is the signing subject and may require continuity mechanisms; still, signing authority must bind to **approval workflows, requesters, and service identities**, not arbitrary administrators.
+- For **CA signing keys**, key ceremonies, CPS, HSMs, and quorum carry strict rules due to trust scope.
 
-Không khẳng định mọi luật đều cấm escrow hoặc mọi chữ ký có escrow đều vô hiệu. Cần đối chiếu **quy định áp dụng, tiêu chuẩn/trust framework và hồ sơ pháp lý** trước khi phê duyệt.
+Do not claim every law bans escrow or every escrowed signature is invalid. Cross-check **applicable laws, trust framework standards, and legal counsel** prior to approval.
 
-### 13.2. Escrow làm yếu non-repudiation như thế nào?
+### 13.2. How Escrow Weakens Non-Repudiation
 
-Non-repudiation không chỉ là tính chất toán học của thuật toán. Nó phụ thuộc **quản lý danh tính, kiểm soát private key, bằng chứng ký, timestamp, audit và quy định**.
+Non-repudiation is more than a mathematical property of algorithms. It relies on **identity management, private-key control, signing evidence, timestamps, auditing, and regulations**.
 
-Nếu một escrow custodian có thể khôi phục key và ký ngoài quy trình:
+If an escrow custodian can recover keys and sign out-of-band:
 
-- Một chữ ký hợp lệ có thể do nhiều chủ thể tiềm năng tạo ra.
-- HSM audit có thể không bao phủ chữ ký được tạo sau raw-key export.
-- Khó chứng minh người ký ban đầu thực sự kiểm soát key ở thời điểm ký.
-- Quy trình pháp lý có thể yêu cầu khai báo hoặc hạn chế việc tổ chức giữ key.
+- A valid signature could originate from multiple potential actors.
+- HSM audits may miss signatures created post raw-key export.
+- Proving the original signer genuinely controlled the key at signing time grows difficult.
+- Legal frameworks may mandate disclosing or restricting organizational custody.
 
-### 13.3. Bằng chứng cần lưu thay vì raw private key
+### 13.3. Evidence to Retain Instead of Raw Private Keys
 
-Đối với chữ ký lịch sử, ưu tiên giữ:
+For historical signatures, prefer preserving:
 
-- Original message/document bytes và signature.
-- Public verification key/certificate chain.
-- Key ID/version, algorithm và signature profile.
-- Certificate status/revocation evidence theo thời điểm.
-- Trusted timestamp và validation data nếu cần.
-- Audit event về signer principal, request ID, approval và result.
+- Original message/document bytes and signatures.
+- Public verification keys/certificate chains.
+- Key IDs/versions, algorithms, and signature profiles.
+- Point-in-time certificate status/revocation evidence.
+- Trusted timestamps and validation data if needed.
+- Audit events covering signer principal, request ID, approval, and outcome.
 
-Những dữ liệu này hỗ trợ kiểm tra **ai/đơn vị nào được hệ thống cho phép ký**, nhưng không tự bảo đảm kết luận pháp lý nếu quy trình custody không đáp ứng yêu cầu.
+This data supports verifying **who/which unit the system authorized to sign**, yet cannot guarantee legal conclusions if custody controls fell short.
 
-## 14. Java 17: mô hình policy quyết định backup signing key
+## 14. Java 17: Signing Key Backup Policy Decision Model
 
-Đoạn code sau minh họa cách **từ chối raw private-key export/escrow theo mặc định** và chỉ cho phép một số cơ chế HSM/threshold đã được phê duyệt. Nó không kết nối HSM thật và không tạo/serialize private key.
+The code below illustrates **denying raw private-key export/escrow by default** while permitting only approved HSM/threshold mechanisms. It connects to no real HSM and never generates/serializes private keys.
 
 ~~~java
 import java.time.Instant;
@@ -789,7 +789,7 @@ public final class SigningKeyBackupPolicyDemo {
 }
 ~~~
 
-Kết quả minh họa:
+Illustrative output:
 
 ~~~text
 Raw escrow: RAW_PRIVATE_KEY_ESCROW_DENIED_BY_DEFAULT
@@ -798,242 +798,241 @@ Revoked key: KEY_REVOKED_OR_STATUS_UNKNOWN
 CA root without CA approval: CA_ROOT_REQUIRES_CA_SPECIFIC_APPROVAL
 ~~~
 
-### 14.1. Giới hạn của policy demo
+### 14.1. Limitations of the Policy Demo
 
-1. **Enum và record không thực thi HSM attributes/IAM**; production phải cấu hình backend và kiểm thử operation thật.
-2. **sameSecurityDomain** là metadata đầu vào; caller không được tự khai giá trị true. Phải lấy từ registry/attestation đáng tin.
-3. **independentApprovals** không chứng minh approvers thực sự độc lập; cần IAM/identity và audit.
-4. **revocationCheckPassed** phải được xác minh từ control plane hiện hành, không lấy từ snapshot cũ.
-5. **Personal signing key** có thể có quy trình thiết bị/recovery được chứng nhận; demo từ chối mọi backup mode để nhấn mạnh cần policy riêng, không phải kết luận pháp lý chung.
-6. **CA root** có thể có quy trình secure backup đặc biệt; demo yêu cầu trường phê duyệt CA riêng ngoài approval thông thường.
-7. Chưa có retention, backup object integrity, custody transfer, restore tests, legal hold hoặc destruction workflow.
-8. Không có thao tác Export/Restore/Sign thực tế; code chỉ mô tả một policy gate.
+1. **Enums and records do not enforce HSM attributes/IAM**; production must configure backends and test real operations.
+2. **`sameSecurityDomain` is an input field**; callers must never self-assert true. Fetch from trusted registries/attestations.
+3. **`independentApprovals` does not prove true approver independence**; requires IAM/identity controls and auditing.
+4. **`revocationCheckPassed` must query the live control plane**, never stale snapshots.
+5. **Personal signing keys** may have certified device/recovery workflows; the demo denies all backup modes to stress needing a dedicated policy rather than making a universal legal claim.
+6. **CA root** may require specialized secure backup workflows; the demo enforces a distinct CA approval field beyond ordinary approvals.
+7. Lacks retention, backup object integrity, custody transfers, restore tests, legal holds, or destruction workflows.
+8. Performs no actual Export/Restore/Sign operations; code solely models a policy gate.
 
-### 14.2. Nguyên tắc triển khai
+### 14.2. Implementation Principle
 
-Không để client gửi explicitApproval=true, sameSecurityDomain=true hoặc revocationCheckPassed=true trong request rồi tin các trường đó. Chúng phải được lấy từ **approval service, HSM inventory, destination allowlist và revocation control plane** được xác thực. Nếu policy service không truy cập được, hành động backup/restore nhạy cảm nên **fail closed**.
+Never let clients pass `explicitApproval=true`, `sameSecurityDomain=true`, or `revocationCheckPassed=true` in requests and blindly trust them. Derive them from **authenticated approval services, HSM inventories, destination allowlists, and revocation control planes**. If the policy service is unreachable, sensitive backup/restore actions must **fail closed**.
 
-## 15. Case study: Payments Signing Service cần DR
+## 15. Case Study: Payments Signing Service Needs DR
 
-Một nền tảng thanh toán Java có:
+A Java payments platform operates:
 
-- **Payments API:** Xác thực giao dịch và kiểm tra quyền phê duyệt.
-- **Receipt Signing Service:** Ký biên nhận bằng Ed25519 private key trong HSM.
-- **HSM cluster:** Hai vùng triển khai, có cơ chế HA/replication theo security domain.
-- **Partner Gateway:** Verify biên nhận bằng public key từ trusted registry.
-- **Security/PKI:** Quản lý key purpose, IAM, rotation, revocation và audit.
-- **SRE/DR:** Đảm bảo RTO, failover và khôi phục.
+- **Payments API:** authenticates transactions and verifies approvals.
+- **Receipt Signing Service:** signs receipts with an Ed25519 private key inside an HSM.
+- **HSM cluster:** two deployment regions with HA/replication inside a security domain.
+- **Partner Gateway:** verifies receipts using public keys from a trusted registry.
+- **Security/PKI:** manages key purposes, IAM, rotation, revocation, and auditing.
+- **SRE/DR:** ensures RTO, failover, and recovery.
 
-### 15.1. Yêu cầu ban đầu
+### 15.1. Initial Proposal
 
-Đội vận hành đề xuất **export private key ra PKCS#8**, mã hóa bằng password và cất ở vault chung để “nếu HSM mất thì còn key ký tiếp”. Cách đề xuất này có các vấn đề:
+Operations proposed **exporting the private key to PKCS#8**, encrypting with a password, and storing it in a shared vault "so we still have a key to sign if the HSM fails." This proposal suffers major flaws:
 
-1. Vault chung mở rộng trust boundary khỏi HSM.
-2. Người có password/vault access có thể có raw private key và ký ngoài signing service.
-3. HSM audit không bao phủ chữ ký được tạo từ bản export.
-4. Một bản backup có thể bị copy, snapshot hoặc tồn tại ngoài retention.
-5. Không có cơ chế chắc chắn ngăn restore key đã revoked sau compromise.
+1. Shared vaults expand the trust boundary outside HSMs.
+2. Holders of passwords/vault access gain raw private keys and can sign outside the signing service.
+3. HSM audits miss signatures produced from exported copies.
+4. Backup copies can be duplicated, snapshotted, or persist beyond retention.
+5. No reliable enforcement prevents restoring a revoked key post-compromise.
 
-### 15.2. Thiết kế được chọn
+### 15.2. Chosen Design
 
-Sau khi đánh giá RTO, partner rollout và khả năng HSM, tổ chức chọn:
+After evaluating RTO, partner rollouts, and HSM features, the organization chose:
 
-- HSM replication giữa hai vùng trong **approved security domain**.
-- HSM-native backup blob được bảo vệ theo backup domain và quorum.
-- **Không export raw private key** ra file cho application/vault.
-- Signer workload có quyền Sign theo key ID/purpose; SRE không có quyền Sign tùy ý.
-- Custodian/operator chỉ tham gia backup/restore ceremony; không tự gửi payload ký.
-- Public key/certificate history được lưu riêng trong trusted registry.
-- Mọi DR restore phải kiểm tra **current revocation status** và cần activation approval.
+- HSM replication across both regions inside an **approved security domain**.
+- HSM-native backup blobs protected by a backup domain and quorum.
+- **Zero raw private key export** into files for applications/vaults.
+- Signer workloads hold Sign permissions by key ID/purpose; SREs hold no arbitrary Sign privileges.
+- Custodians/operators participate solely in backup/restore ceremonies; cannot submit signing payloads.
+- Public key/certificate history stored separately in a trusted registry.
+- Every DR restoration checks **current revocation status** and requires activation approval.
 
-### 15.3. Khi primary HSM hỏng
+### 15.3. When Primary HSM Fails
 
-1. SRE khai báo DR và xác định đây là **availability failure**, chưa có dấu hiệu compromise.
-2. IR/PKI kiểm tra key state và policy; xác nhận key vẫn được tin.
-3. Traffic chuyển sang HSM replica đã được phê duyệt.
-4. Signer xác thực bằng workload identity và tiếp tục Sign qua API.
-5. Audit ghi HSM module/region, principal, key ID/version và kết quả.
-6. Sau khi primary phục hồi, kiểm tra replication consistency, policy và logs.
+1. SRE declares DR and classifies it as an **availability failure**, showing no compromise indicators.
+2. IR/PKI checks key state and policy; confirms key remains trusted.
+3. Traffic shifts to the approved HSM replica.
+4. Signer authenticates via workload identity and resumes signing over API.
+5. Audits log HSM module/region, principal, key ID/version, and outcomes.
+6. Once primary recovers, verify replication consistency, policies, and logs.
 
-Không cần export private key ra filesystem chỉ vì một HSM node hỏng.
+No raw private key ever hits filesystems simply because an HSM node failed.
 
-### 15.4. Khi toàn bộ HSM cluster mất
+### 15.4. When the Entire HSM Cluster Is Lost
 
-Nếu secure backup còn và key chưa bị compromise, có thể tiến hành **quorum restore** vào HSM mới theo ceremony. Sau restore:
+If secure backups survive and the key was uncompromised, run **quorum restore** onto a fresh HSM per ceremony. Post-restore:
 
-- Kiểm tra key attributes và backup provenance.
-- Giữ key ở trạng thái chưa cho production Sign.
-- Xác nhận owner/security approval và current revocation state.
-- Kiểm tra public key fingerprint khớp key đã đăng ký.
-- Kích hoạt signer workload theo scope và ghi audit.
+- Inspect key attributes and backup provenance.
+- Keep the key disabled for production Sign initially.
+- Obtain owner/security approvals and confirm current revocation status.
+- Confirm the public key fingerprint matches the registered key.
+- Activate signer workloads within scope and audit.
 
-Nếu backup không phục hồi được, tổ chức có thể **re-key** và phối hợp partner cập nhật public key. Không tạo raw-key escrow mới chỉ để tránh một lần migration.
+If backups cannot restore, the organization **re-keys** and coordinates public key updates with partners. Never create raw-key escrow merely to avoid a one-time migration.
 
-### 15.5. Khi private signer bị compromise
+### 15.5. When the Private Signer Is Compromised
 
-Đây là tình huống khác hoàn toàn:
+This is an entirely different scenario:
 
-1. Chặn Sign bằng key-v1 và thu hồi grants/principals có liên quan.
-2. Đánh dấu backup-v1 **không đủ điều kiện recovery**.
-3. Không restore signer-v1 sang HSM DR để “khôi phục dịch vụ”.
-4. Tạo signer-v2 từ boundary sạch và đăng ký public-v2.
-5. Cập nhật partner trust/revocation và điều tra receipts đã ký.
-6. Giữ public-v1/evidence lịch sử theo policy, nhưng không giữ đường Sign-v1.
+1. Block Sign under key-v1 and revoke related grants/principals.
+2. Mark backup-v1 **ineligible for recovery**.
+3. Never restore signer-v1 to DR HSMs to "restore service".
+4. Generate signer-v2 inside a clean boundary and register public-v2.
+5. Update partner trust/revocation and investigate signed receipts.
+6. Retain public-v1/historical evidence per policy, keeping Sign-v1 paths dead.
 
-**Backup được tạo trước sự cố không làm key trở nên an toàn.** Recovery phải tôn trọng revocation và incident state mới nhất.
+**Pre-incident backups do not make a compromised key safe.** Recovery must obey current revocation and incident states.
 
-## 16. Case study: CA root signing key và secure backup
+## 16. Case Study: CA Root Signing Key and Secure Backup
 
-Một CA root key có thể ký intermediate CA certificates, tạo ra trust chain được nhiều hệ thống chấp nhận. **Mất root private key** có thể khiến CA không thể phát hành hoặc thực hiện một số hoạt động quản trị theo quy trình. Nhưng **lộ root private key** có thể cho attacker khả năng phát hành chứng chỉ giả trong phạm vi trust của CA.
+A CA root key signs intermediate CA certificates, anchoring trust chains accepted across numerous systems. **Losing the root private key** can block issuing or administrative CA duties per procedure. Yet **exposing the root private key** lets attackers forge certificates across the CA's entire trust scope.
 
-### 16.1. Vì sao CA root có nhu cầu đặc biệt?
+### 16.1. Why CA Roots Have Special Needs
 
-- Root CA thường được giữ **offline** hoặc trong môi trường kiểm soát chặt.
-- Việc thay root trust có thể cần cập nhật nhiều relying parties, thiết bị và hệ thống lâu đời.
-- Một số hoạt động certificate lifecycle cần continuity của trust anchor.
-- Root key có blast radius lớn nên mất khả năng phục hồi cũng có thể là rủi ro vận hành nghiêm trọng.
+- Root CAs typically stay **offline** or inside tightly controlled environments.
+- Replacing root trust requires updating numerous relying parties, devices, and legacy systems.
+- Certain certificate lifecycle operations need trust-anchor continuity.
+- Root keys hold massive blast radius, making lost recoverability a serious operational risk too.
 
-### 16.2. Secure backup không có nghĩa escrow tùy tiện
+### 16.2. Secure Backup Does Not Mean Arbitrary Escrow
 
-Một thiết kế có thể dùng:
+A sound design may employ:
 
-- HSM offline hoặc partition riêng.
-- HSM-native secure backup trong security domain được phê duyệt.
-- Custodian quorum/dual control và key ceremony có witness.
-- Vùng lưu backup tách biệt và kiểm soát vật lý.
-- Restore chỉ vào HSM allowlist, không export raw private key.
-- Audit/retention/restore tests và quy trình xử lý key compromise riêng.
+- Offline HSMs or dedicated partitions.
+- HSM-native secure backups inside approved security domains.
+- Custodian quorum/dual control and witnessed key ceremonies.
+- Isolated backup vaults with physical controls.
+- Restore limited strictly to allowlisted HSMs; zero raw private key exports.
+- Auditing/retention/restore testing and dedicated key-compromise playbooks.
 
-Các yêu cầu cụ thể phải theo **Certificate Practice Statement (CPS), policy của CA, trust framework và tiêu chuẩn áp dụng**. Không sao chép một mô hình CA root sang service signer thông thường.
+Exact requirements must comply with **Certificate Practice Statements (CPS), CA policies, trust frameworks, and applicable standards**. Never copy a root CA model onto ordinary service signers.
 
-### 16.3. Root key bị compromise
+### 16.3. Compromised Root Key
 
-Nếu root private key bị compromise, **không được khôi phục từ backup rồi tiếp tục phát hành certificate** như một sự cố phần cứng. Cần incident response về trust:
+If the root private key is compromised, **never restore from backup and keep issuing certificates** as though it were hardware failure. Execute trust incident response:
 
-- Dừng các hoạt động CA liên quan.
-- Đánh giá certificates/intermediates đã ký và relying parties.
-- Xử lý trust anchor mới, certificate revocation/rollover theo PKI governance.
-- Thông báo/đồng bộ với các bên tin CA theo quy định.
-- Quarantine/destroy các backup của root key cũ theo quyết định có thẩm quyền.
+- Halt related CA operations.
+- Assess signed certificates/intermediates and relying parties.
+- Execute new trust anchor rollout, certificate revocation/rollover per PKI governance.
+- Notify/coordinate with relying entities per regulations.
+- Quarantine/destroy backups of the old root key per authoritative decisions.
 
-**Secure backup hỗ trợ phục hồi khi mất/ hỏng thiết bị**, nhưng không được trở thành đường hồi sinh một CA key đã mất tin cậy.
+**Secure backups support hardware loss/failure recovery**, never resurrecting an untrusted CA key.
 
-## 17. Kiểm thử backup/recovery của signing key
+## 17. Testing Backup/Recovery of Signing Keys
 
-Một quy trình backup chỉ đáng tin khi có **bằng chứng restore được, quyền được giới hạn và revocation không bị bypass**.
+A backup workflow is trustworthy only with **proof of restorability, bounded permissions, and non-bypassable revocation**.
 
-### 17.1. Ma trận kiểm thử
+### 17.1. Test Matrix
 
-| Bài kiểm thử | Kết quả mong đợi |
+| Test Case | Expected Result |
 | --- | --- |
-| Application signer thử Export private key | Provider/IAM từ chối |
-| Custodian đơn lẻ yêu cầu restore | Quorum/dual control từ chối |
-| HSM backup blob đưa sang domain không được duyệt | Restore bị từ chối |
-| Restore backup vào HSM allowlist trong DR | Chỉ thành công sau ceremony/approval |
-| Key attributes sau restore | Sign-only/non-extractable/purpose giữ đúng theo provider |
-| Restore thành công nhưng chưa có activation approval | Sign vẫn disabled |
-| Key-v1 đã revoked, backup-v1 được yêu cầu restore | Workflow từ chối |
-| Key-v1 bị compromised trước snapshot | Backup không được dùng để khôi phục signer-v1 |
-| HSM node hỏng nhưng replica còn | Failover không cần raw key export |
-| Toàn cluster mất, backup hợp lệ | Quorum restore theo runbook |
-| Backup blob bị thay đổi | Integrity/provenance check phát hiện |
-| Một custodian nghỉ việc | Quyền bị thu hồi và quorum được tái cấu hình |
-| Hai người có cùng một admin credential | Test phát hiện không có độc lập thực sự; policy không chấp nhận |
-| DR signer ký message ngoài scope | Authorization từ chối và audit cảnh báo |
-| Sign operation từ HSM replica | Audit xác định được module/region/principal |
-| Backup hết retention | Destruction workflow xử lý mọi bản sao theo policy |
-| Restore snapshot cũ sau incident | Current revocation/tombstone ngăn key bị thu hồi sống lại |
-| Re-key sau mất key | Public-v2 được phân phối và consumers Verify thành công |
-| Verify chữ ký lịch sử sau private key destroy | Thành công khi public evidence và trust policy còn hợp lệ |
-| Chữ ký v1 sau compromise | Verifier áp dụng revocation/trust policy, không chỉ Verify toán học |
+| Application signer attempts raw private key Export | Provider/IAM denies |
+| Single custodian requests restore | Quorum/dual control denies |
+| HSM backup blob fed to unapproved domain | Restore rejected |
+| Restore backup into allowlisted DR HSM | Succeeds only after ceremony/approval |
+| Key attributes post-restore | Sign-only/non-exportable/purpose preserved per provider |
+| Restore succeeds without activation approval | Sign stays disabled |
+| Key-v1 revoked, backup-v1 restore requested | Workflow denies |
+| Key-v1 compromised pre-snapshot | Backup blocked from restoring signer-v1 |
+| HSM node fails while replica survives | Failover succeeds without raw key export |
+| Full cluster lost, valid backup exists | Quorum restore follows runbook |
+| Backup blob altered | Integrity/provenance checks catch it |
+| One custodian leaves | Rights revoked and quorum reconfigured |
+| Two people share one admin credential | Test flags lack of real independence; policy rejects |
+| DR signer signs out-of-scope message | Authorization denies and audit alerts |
+| Sign operation from HSM replica | Audit identifies module/region/principal |
+| Backup reaches end of retention | Destruction workflow processes all copies per policy |
+| Old snapshot restored post-incident | Current revocation/tombstone blocks revoked key resurrection |
+| Re-key after key loss | Public-v2 distributed and consumers Verify cleanly |
+| Verify historical signatures post private key destruction | Succeeds while public evidence and trust policy remain valid |
+| v1 signatures post-compromise | Verifiers enforce revocation/trust policy, not math Verify alone |
 
-### 17.2. Kiểm thử định kỳ
+### 17.2. Periodic Testing
 
-- **Backup creation test:** Chứng minh backup object được tạo đúng domain và custody.
-- **Restore drill:** Thực hiện trong môi trường cô lập, có quorum và audit.
-- **Failover test:** HSM replica có thể xử lý Sign theo policy khi node/vùng lỗi.
-- **Revocation test:** Backup cũ không khôi phục key đã revoked/compromised.
-- **Key attribute test:** Sign-only và non-exportability được giữ theo khả năng provider.
-- **Consumer test:** Public key/certificate và signature history vẫn được xác minh đúng.
-- **Custodian rotation drill:** Thay người giữ quyền mà không mất quorum hoặc tạo single point of failure.
-- **Destruction test/evidence review:** Bản backup hết hạn được xử lý, không còn replica ngoài inventory.
+- **Backup creation tests:** prove backup objects form inside exact domains and custody.
+- **Restore drills:** run in isolated environments with real quorum and auditing.
+- **Failover tests:** confirm HSM replicas handle Sign per policy during node/region failures.
+- **Revocation tests:** verify old backups cannot restore revoked/compromised keys.
+- **Key attribute tests:** confirm Sign-only and non-exportability persist per provider capabilities.
+- **Consumer tests:** verify public keys/certificates and signature history keep validating accurately.
+- **Custodian rotation drills:** swap holders without losing quorum or creating single points of failure.
+- **Destruction tests/evidence reviews:** verify expired backups are processed with no rogue replicas left outside inventory.
 
-Không thực hiện test Export raw private key trên production signer chỉ để chứng minh export bị chặn. Dùng test key hoặc negative operation được phê duyệt theo ranh giới provider.
+Never test Export raw private key on production signers just to prove export fails. Use test keys or approved negative operations within provider boundaries.
 
-## 18. Anti-patterns khi backup/escrow signing key
+## 18. Anti-Patterns in Signing Key Backup/Escrow
 
-| Sai lầm | Rủi ro | Cách làm đúng |
+| Mistake | Risk | Proper Practice |
 | --- | --- | --- |
-| **Áp dụng escrow của DEK/KEK cho private signer** | Mở thêm quyền mạo danh | Chính sách backup riêng theo key purpose |
-| **Export private key ra PKCS#8/PEM rồi đặt password** | Raw key có thể được dùng ngoài HSM | HSM-native backup/replication hoặc re-key |
-| **Gửi file backup qua email/chat** | Mất custody, khó kiểm soát bản sao | Approved secure backup domain và quorum |
-| **Một administrator vừa backup, restore, vừa Sign** | Single-person control và insider risk | Separation of duties, dual control |
-| **Mọi private keys dùng chung một escrow vault** | Blast radius tập trung | Tách theo owner, purpose, security domain |
-| **Cho custodian quyền Sign nghiệp vụ** | Recovery authority trở thành signing authority | Custodian chỉ tham gia ceremony |
-| **Restore tự động bật Sign** | Backup có thể bị lạm dụng ngay khi khôi phục | Restore disabled; activation approval riêng |
-| **Restore key đã revoked vì backup còn hợp lệ** | Hồi sinh key compromise | Kiểm tra current revocation/tombstone |
-| **Coi non-exportable là không cần audit** | API abuse vẫn có thể xảy ra | Audit Sign/restore/admin và content authorization |
-| **Giữ private signer chỉ để Verify lịch sử** | Thêm khả năng ký giả không cần thiết | Giữ public key/certificate/evidence |
-| **Coi certificate renewal là backup key** | Có thể không giữ được private material hoặc không đổi key | Tách reissue, rekey và backup |
-| **Dùng backup raw key cho personal signature** | Có thể phá attribution/kiểm soát cá nhân | Theo trust framework; re-enroll/re-key khi cần |
-| **Tạo bản sao trước khi kiểm tra key state** | Sao lưu key đã compromised/revoked | Preflight revocation và incident status |
-| **Không kiểm tra attributes sau restore** | Key có thể trở thành exportable hoặc usage rộng | Readback attributes và negative tests |
-| **Không kiểm tra backup retention** | Bản sao cũ tồn tại vô thời hạn | Inventory, review và destruction evidence |
-| **Không test custodian unavailable** | Recovery thất bại khi khẩn cấp | Quorum drills và custodian lifecycle |
-| **Dùng một quorum share trên nhiều thiết bị của cùng người** | Quorum giả, không độc lập | Independent custodians/devices/locations |
-| **Dùng backup làm phương án cho mọi outage** | Tăng quyền không cần thiết | HA/replication, failover và re-key |
-| **Không tách lost key và compromised key** | Restore key attacker có thể sử dụng | Phân loại sự cố trước khi recovery |
-| **Chỉ giữ raw key mà không giữ public trust history** | Không hỗ trợ Verify/attribution đúng cách | Lưu public keys, certificates, timestamps và audit |
+| **Applying DEK/KEK escrow to private signers** | Opens impersonation capabilities | Purpose-specific backup policies |
+| **Exporting private keys to PKCS#8/PEM with passwords** | Raw keys usable outside HSMs | HSM-native backups/replication or re-key |
+| **Sending backup files over email/chat** | Lost custody, uncontrolled copies | Approved secure backup domains and quorum |
+| **One admin backing up, restoring, and Signing** | Single-person control and insider risk | Separation of duties, dual control |
+| **All private keys sharing one escrow vault** | Concentrated blast radius | Separate by owner, purpose, security domain |
+| **Granting custodians business Sign rights** | Recovery authority becomes signing authority | Custodians participate solely in ceremonies |
+| **Restore auto-enables Sign** | Backups abused right upon restoration | Restore disabled; separate activation approval |
+| **Restoring revoked keys because backups are intact** | Resurrects compromised keys | Check current revocations/tombstones |
+| **Assuming non-exportable needs no audits** | API abuse remains possible | Audit Sign/restore/admin and content auth |
+| **Keeping private signers just to Verify history** | Unnecessary signature-forgery surface | Retain public keys/certificates/evidence |
+| **Treating certificate renewal as key backup** | May fail to retain private material or change keys | Separate reissue, rekey, and backup |
+| **Raw key backup for personal signatures** | Breaks personal attribution/control | Follow trust frameworks; re-enroll/re-key |
+| **Copying keys before checking key state** | Backs up already compromised/revoked keys | Preflight revocation and incident statuses |
+| **Skipping post-restore attribute checks** | Keys may turn exportable or overly permissive | Readback attributes and negative tests |
+| **Ignoring backup retention** | Old copies linger indefinitely | Inventories, reviews, destruction evidence |
+| **Not testing unavailable custodians** | Recovery stalls during emergencies | Quorum drills and custodian lifecycle |
+| **One quorum share across multiple devices of one person** | Fake quorum, zero independence | Independent custodians/devices/locations |
+| **Using backups for every outage** | Unneeded privilege escalation | HA/replication, failover, and re-key |
+| **Failing to separate lost vs. compromised keys** | Restores keys attackers hold | Classify incident prior to recovery |
+| **Keeping raw keys without public trust history** | Fails historical Verify/attribution properly | Store public keys, certificates, timestamps, audits |
 
-## 19. Checklist đánh giá “Không escrow signing key tùy tiện”
+## 19. Evaluation Checklist: "Do Not Escrow Signing Keys Arbitrarily"
 
-Trước khi duyệt backup/recovery design, hãy kiểm tra:
+Before approving a backup/recovery design, verify:
 
-1. **Key purpose:** Đây là personal, service, code-signing, TLS, intermediate CA hay root CA key?
-2. **Business need:** Cần khôi phục đúng key identity hay chỉ cần service tiếp tục ký?
-3. **Historical verification:** Public key/certificate/evidence đã đủ cho chữ ký cũ chưa?
-4. **Re-key option:** Có thể sinh key pair mới và cập nhật consumers không?
-5. **Escrow distinction:** Cơ chế đề xuất là raw escrow, encrypted copy, HSM backup, replication hay threshold signing?
-6. **Threat model:** Ai có thể lấy backup, restore, activate hoặc sử dụng key?
-7. **Blast radius:** Key có đại diện cho nhiều tenants, CA trust, release pipeline hoặc payment domain?
-8. **Attribution:** Escrow có ảnh hưởng quyền kiểm soát của người ký hoặc non-repudiation không?
-9. **Compliance:** Có CPS, trust service, quy định chữ ký điện tử hoặc hợp đồng chi phối?
-10. **Least-risk mechanism:** HSM HA/replication/native backup hoặc re-key có đủ không?
-11. **Non-exportability:** Raw private key có thể rời HSM không? Semantics được kiểm chứng ở đâu?
-12. **Backup domain:** Backup object chỉ restore trong security domain/destination allowlist?
-13. **Quorum:** Có bao nhiêu custodian độc lập và approval factors?
-14. **Separation of duties:** Owner, approver, operator, custodian và auditor có tách?
-15. **Custodian lifecycle:** Có quy trình thay người, mất thiết bị và revoke quyền?
-16. **Restore state:** Key sau restore có disabled cho đến activation approval?
-17. **Purpose preservation:** Sign-only/algorithm/key attributes có được giữ?
-18. **Revocation check:** Backup đã bị quarantine nếu key bị compromised/revoked?
-19. **Audit:** Có log backup, copy, restore, activation, Sign và destruction?
-20. **Offline custody:** Bản backup và recovery factors có tách khỏi production signer?
-21. **Retention:** Có expiry, review date và inventory mọi replicas?
-22. **DR objectives:** RTO/RPO có chứng minh cần cùng key hay re-key được?
-23. **Failover:** Có HSM replica hoặc DR region được test?
-24. **Restore drill:** Có diễn tập trong môi trường cô lập và quorum thật?
-25. **Negative tests:** Application không Export; custodian đơn lẻ không Restore/Sign?
-26. **Historical evidence:** Public key/certificate chain, signed bytes, timestamp và revocation evidence được giữ?
-27. **Incident handling:** Có phân biệt lost/unavailable với compromised?
-28. **Backup destruction:** Có kiểm soát mọi bản copy và bằng chứng hủy?
-29. **Exception governance:** Escrow exception có owner, expiry, approvers và residual-risk acceptance?
-30. **Independent review:** Security/PKI, data owner, audit và legal/compliance đã xem xét?
+1. **Key purpose:** Personal, service, code-signing, TLS, intermediate CA, or root CA key?
+2. **Business need:** Must the exact key identity continue, or just the signing service?
+3. **Historical verification:** Do public keys/certificates/evidence suffice for old signatures?
+4. **Re-key option:** Can we generate a new key pair and update consumers?
+5. **Escrow distinction:** Is the proposed mechanism raw escrow, encrypted copy, HSM backup, replication, or threshold signing?
+6. **Threat model:** Who could grab backups, restore, activate, or use the key?
+7. **Blast radius:** Does the key span multiple tenants, CA trust, release pipelines, or payment domains?
+8. **Attribution:** Does escrow impact signer control or non-repudiation?
+9. **Compliance:** Do CPS, trust services, e-signature regulations, or contracts govern?
+10. **Least-risk mechanism:** Do HSM HA/replication/native backups or re-keying suffice?
+11. **Non-exportability:** Can raw private keys leave the HSM? Where are semantics verified?
+12. **Backup domain:** Can backup objects restore strictly within security domains/destination allowlists?
+13. **Quorum:** How many independent custodians and approval factors?
+14. **Separation of duties:** Owner, approver, operator, custodian, and auditor separated?
+15. **Custodian lifecycle:** Procedures for turnover, lost hardware, and permission revocation?
+16. **Restore state:** Do restored keys stay disabled until activation approval?
+17. **Purpose preservation:** Sign-only/algorithm/key attributes preserved?
+18. **Revocation check:** Are backups quarantined when keys are compromised/revoked?
+19. **Auditing:** Logging across backup, copy, restore, activation, Sign, and destruction?
+20. **Offline custody:** Backups and recovery factors isolated from production signers?
+21. **Retention:** Expiry, review dates, and inventory of all replicas defined?
+22. **DR objectives:** Does RTO/RPO justify retaining the same key vs. re-keying?
+23. **Failover:** HSM replicas or DR regions tested?
+24. **Restore drills:** Rehearsed in isolated environments with real quorum?
+25. **Negative tests:** Apps denied Export; single custodians denied Restore/Sign?
+26. **Historical evidence:** Public keys/certificate chains, signed bytes, timestamps, and revocation evidence retained?
+27. **Incident handling:** Lost/unavailable distinguished from compromised?
+28. **Backup destruction:** All copies controlled with destruction evidence?
+29. **Exception governance:** Escrow exceptions carry owners, expiry, approvers, and residual-risk acceptance?
+30. **Independent review:** Reviewed by Security/PKI, data owners, audit, and legal/compliance?
 
-## 20. Ghi nhớ
+## 20. Key Takeaways
 
-- **Signing key là quyền tạo chữ ký dưới một danh tính**, vì vậy bản backup có thể trở thành một quyền mạo danh mới.
-- **Không áp dụng máy móc escrow của encryption key cho signing key.** Mất DEK/KEK có thể làm mất khả năng đọc dữ liệu cũ; mất private signer thường làm mất khả năng ký mới, trong khi public key vẫn có thể Verify chữ ký lịch sử.
-- **Backup, replication, escrow và recovery khác nhau.** HSM-native backup hoặc replication có thể giữ key trong security boundary, nhưng vẫn cần threat model số điểm có thể Sign.
-- **Không export raw private signing key ra file/vault chỉ để tiện DR.** Ưu tiên HSM HA/replication, secure backup trong HSM domain, threshold/MPC hoặc re-key tùy nhu cầu.
-- **Một escrow exception phải có business justification, key classification, quorum, dual control, separation of duties, retention, audit và expiry.**
-- **Custodian không mặc nhiên có quyền ký nghiệp vụ.** Restore, activation và Sign phải là các quyết định/quyền riêng.
-- **Backup không được override revocation.** Không khôi phục signer đã compromised/revoked chỉ vì backup được tạo trước sự cố.
-- **Nếu private signer bị mất nhưng chưa compromise**, có thể tạo key pair mới, cập nhật public trust và giữ public verification evidence cũ.
-- **Nếu private signer bị compromise**, phải containment/revoke, thay key và cập nhật relying parties; không restore key cũ để duy trì availability.
-- **CA root/intermediate keys có thể cần secure backup đặc biệt**, nhưng phải tuân theo CPS, HSM ceremony, quorum và trust governance.
-- **Forensics, non-repudiation và pháp lý phụ thuộc custody/audit/timestamp**, không chỉ thuật toán chữ ký.
-- **Kiểm thử backup/recovery phải chứng minh cả khả năng khôi phục lẫn khả năng từ chối**: raw export, single-person restore, restore key revoked và Sign ngoài scope.
+- **Signing keys grant authority to mint signatures under an identity**, making any backup a potential new impersonation privilege.
+- **Never mechanically copy encryption-key escrow rules onto signing keys.** Losing DEKs/KEKs breaks reading legacy data; losing private signers breaks creating new signatures while public keys keep verifying historical signatures.
+- **Backup, replication, escrow, and recovery differ.** HSM-native backups or replication keep keys inside security boundaries yet still require threat-modeling every node holding Sign privileges.
+- **Never export raw private signing keys into files/vaults for DR convenience.** Prefer HSM HA/replication, HSM-domain secure backups, threshold/MPC, or re-keying as needed.
+- **Escrow exceptions require business justification, key classification, quorum, dual control, separation of duties, retention, auditing, and expiration.**
+- **Custodians do not automatically gain business signing rights.** Restore, activation, and Sign must stay separate permissions/decisions.
+- **Backups must never override revocation.** Never restore compromised/revoked signers simply because pre-incident backups exist.
+- **If a private signer is lost yet uncompromised**, generate a new key pair, update public trust, and retain old public verification evidence.
+- **If a private signer is compromised**, contain/revoke, replace keys, and update relying parties; never restore the old key for availability.
+- **CA root/intermediate keys may require special secure backups**, strictly governed by CPS, HSM ceremonies, quorum, and trust rules.
+- **Forensics, non-repudiation, and legal compliance rely on custody/audits/timestamps**, not merely signature math.
+- **Backup/recovery tests must prove both recoverability and enforced denials**: raw exports, single-person restores, restoring revoked keys, and out-of-scope signing.
 
-Trước khi escrow một signing key, hãy trả lời ba câu hỏi: **“Nếu mất key, chúng ta có thực sự cần tiếp tục ký bằng đúng key identity này không?”, “Có thể đạt RTO bằng HSM replication, secure backup hoặc re-key mà không tạo raw private-key copy không?”, “Nếu recovery xảy ra, ai có thể khôi phục, ai được phép Sign và làm sao chứng minh key đã bị revoke không thể sống lại?”** Chỉ khi nhu cầu và rủi ro được chứng minh, ngoại lệ mới được phê duyệt bằng **policy, ceremony, quorum, audit và restore tests**.
-
+Before escrowing any signing key, answer three questions: **"If this key is lost, do we truly need to keep signing under this exact key identity?", "Can we meet RTO using HSM replication, secure backups, or re-keying without creating raw private-key copies?", "If recovery occurs, who can restore, who may Sign, and how do we ensure revoked keys stay dead?"** Only after proving both necessity and risk controls should exceptions win approval through **policies, ceremonies, quorum, auditing, and restore tests**.

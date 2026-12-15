@@ -1,56 +1,56 @@
-# Account linking — Liên kết tài khoản
+# Account Linking
 
-Một người có thể sở hữu tài khoản nội bộ của ứng dụng, tài khoản tại nhà cung cấp danh tính doanh nghiệp, tài khoản mạng xã hội và nhiều phương thức đăng nhập khác nhau. **Account linking** (liên kết tài khoản) là quá trình thiết lập mối quan hệ có kiểm chứng giữa những danh tính đó, để ứng dụng biết các lần xác thực khác nhau có thể dẫn tới **cùng một tài khoản ứng dụng**.
+A person may hold an internal application account, a corporate identity provider account, a social media account, and several different sign-in methods. **Account linking** is the process of establishing a verified relationship between those identities so the application knows different authentication events can lead to **the same application account**.
 
-Đây là một thao tác nhạy cảm: nếu liên kết nhầm danh tính của kẻ tấn công vào tài khoản nạn nhân, kẻ tấn công có thể đăng nhập bằng phương thức của mình mà không cần biết mật khẩu nạn nhân. Ngược lại, liên kết đúng giúp người dùng chuyển từ mật khẩu sang passkey hoặc đăng nhập doanh nghiệp, giữ được dữ liệu và giảm số lần phải tạo tài khoản mới.
+This is a sensitive operation: if an attacker's identity is mistakenly linked to a victim's account, the attacker can sign in using their own method without knowing the victim's password. Conversely, proper linking helps users transition from passwords to passkeys or enterprise sign-in, preserve data, and avoid having to create new accounts repeatedly.
 
-Bài thuộc chương **Account** của học phần **SECURITY_AUTHENTICATION_FUNDAMENTALS**. Nội dung nối kiến thức về credential, mật khẩu, MFA, passkey, chứng chỉ, token, phiên, liên kết danh tính và khôi phục tài khoản với mục tiêu chung: hiểu ranh giới tin cậy và thiết kế luồng xác thực chống phishing, replay và lạm dụng đăng nhập.
+This lesson belongs to the **Account** chapter of the **SECURITY_AUTHENTICATION_FUNDAMENTALS** course. Its content connects knowledge of credentials, passwords, MFA, passkeys, certificates, tokens, sessions, identity linking, and account recovery toward a shared goal: understanding trust boundaries and designing authentication flows resistant to phishing, replay, and sign-in abuse.
 
-## 1. Kết quả học tập
+## 1. Learning outcomes
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-- Giải thích sự khác nhau giữa **liên kết tài khoản**, **đăng nhập liên kết**, **gộp tài khoản** và **gắn thêm phương thức xác thực**.
-- Chỉ ra dữ liệu định danh nào đủ ổn định để lưu liên kết và vì sao **email trùng nhau không chứng minh hai tài khoản thuộc cùng một người**.
-- Thiết kế luồng liên kết yêu cầu bằng chứng hợp lệ ở cả phía tài khoản ứng dụng và phía nhà cung cấp danh tính.
-- Phòng tránh chiếm đoạt tài khoản qua callback, liên kết ngầm, nhầm nhà cung cấp, replay, session fixation, chiếm phiên và quy trình khôi phục.
-- Quy định cách phát hiện xung đột, hủy liên kết, thu hồi truy cập, kiểm toán và kiểm thử các trường hợp cạnh tranh.
+- Explain the difference between **account linking**, **federated login**, **account merging**, and **binding an additional authentication method**.
+- Identify which identity data is stable enough to store links and why **matching emails do not prove two accounts belong to the same person**.
+- Design a linking flow requiring valid evidence on both the application account side and the identity provider side.
+- Prevent account takeover via callbacks, implicit linking, provider mix-up, replay, session fixation, session hijacking, and recovery procedures.
+- Specify how to detect conflicts, unlink accounts, revoke access, audit, and test race conditions.
 
-## 2. Phân biệt các khái niệm dễ nhầm
+## 2. Distinguishing easily confused concepts
 
-| Khái niệm | Bản chất | Ví dụ |
+| Concept | Nature | Example |
 | --- | --- | --- |
-| **Account (tài khoản ứng dụng)** | Đối tượng nội bộ gắn với dữ liệu, quyền và vòng đời trong hệ thống | `user_id = u_1042` sở hữu hồ sơ, đơn hàng và quyền trong ứng dụng |
-| **External identity (danh tính bên ngoài)** | Danh tính được nhà cung cấp bên ngoài định danh và xác thực | Một `sub` do OpenID Provider phát hành |
-| **Federated login / SSO** | Đăng nhập dựa trên kết quả xác thực từ nhà cung cấp danh tính | Nhân viên dùng IdP của doanh nghiệp để vào SaaS |
-| **Account linking** | Ghi nhận một danh tính bên ngoài thuộc về một tài khoản ứng dụng cụ thể sau khi kiểm chứng | Liên kết `(issuer, subject)` với `u_1042` |
-| **Account merging** | Gộp dữ liệu, quyền hoặc lịch sử của hai tài khoản ứng dụng vốn đã tồn tại | Hợp nhất hai hồ sơ có hóa đơn và dữ liệu riêng |
-| **Authenticator binding** | Đăng ký thêm yếu tố/phương thức xác thực cho một tài khoản | Thêm passkey, khóa bảo mật hoặc phương thức MFA |
+| **Account (application account)** | Internal object attached to data, permissions, and lifecycle in the system | `user_id = u_1042` owns profile, orders, and in-app permissions |
+| **External identity** | Identity identified and authenticated by an external provider | A `sub` issued by an OpenID Provider |
+| **Federated login / SSO** | Sign-in based on authentication results from an identity provider | Employee uses corporate IdP to enter SaaS |
+| **Account linking** | Recording that an external identity belongs to a specific application account after verification | Linking `(issuer, subject)` with `u_1042` |
+| **Account merging** | Combining data, permissions, or history of two already-existing application accounts | Merging two profiles with separate invoices and data |
+| **Authenticator binding** | Enrolling an additional authentication factor/method for an account | Adding a passkey, security key, or MFA method |
 
-Các thao tác có thể xuất hiện cùng một màn hình nhưng có rủi ro và quy tắc khác nhau. Đăng nhập bằng IdP **không tự động** có nghĩa là có quyền liên kết với một tài khoản cũ. Liên kết hai danh tính **không tự động** cho phép gộp hai bộ dữ liệu; gộp tài khoản cần chính sách riêng về xung đột dữ liệu, quyền sở hữu và khả năng đảo ngược.
+These actions may appear on the same screen yet carry different risks and rules. Signing in via an IdP **does not automatically** grant permission to link to an older account. Linking two identities **does not automatically** permit merging two datasets; account merging requires dedicated policies on data conflicts, ownership, and reversibility.
 
-Đối với passkey, việc thêm một credential WebAuthn vào tài khoản thường là **authenticator binding**, không phải liên kết với một tài khoản mạng xã hội. Trong cả hai trường hợp, thao tác làm thay đổi ai có thể đăng nhập nên đều cần kiểm soát nhạy cảm.
+For passkeys, adding a WebAuthn credential to an account is typically **authenticator binding**, not linking to a social account. In both cases, operations that change who can sign in require sensitive controls.
 
-## 3. Mô hình danh tính: giữ tài khoản nội bộ làm điểm neo
+## 3. Identity model: keeping the internal account as the anchor
 
-Ứng dụng cần một định danh nội bộ ổn định, không phụ thuộc vào email hay nhà cung cấp đăng nhập. Ví dụ:
+Applications need a stable internal identifier independent of email or sign-in providers. For example:
 
 ```text
-Tài khoản ứng dụng: user_id = u_1042
-    ├── Mật khẩu nội bộ (nếu còn được hỗ trợ)
-    ├── Passkey đã đăng ký
+Application account: user_id = u_1042
+    ├── Internal password (if still supported)
+    ├── Registered passkey
     ├── External identity: issuer A + subject 8xQ...
     └── External identity: issuer B + subject 29P...
 
-Tổ chức/cấp quyền: kiểm tra riêng theo user_id và tenant_id
+Organization/authorization: checked separately by user_id and tenant_id
 ```
 
-Trong OpenID Connect (OIDC), cặp **`iss` (issuer) và `sub` (subject)** là định danh chính để nhận biết một chủ thể tại một nhà phát hành. `sub` chỉ có ý nghĩa trong phạm vi nhà phát hành đã được xác thực; hai IdP có thể phát hành cùng một chuỗi `sub` cho hai người khác nhau. Một số IdP dùng **pairwise subject**: cùng một người có thể nhận `sub` khác nhau ở các ứng dụng khác nhau. Vì vậy, không dùng `sub` một mình hoặc cố suy ra quan hệ giữa các ứng dụng bằng email.
+In OpenID Connect (OIDC), the **`iss` (issuer) and `sub` (subject)** pair is the primary identifier for recognizing a subject at an issuer. `sub` is meaningful only within the verified issuer's scope; two IdPs may issue the same `sub` string to two different people. Some IdPs use **pairwise subjects**: the same person can receive different `sub` values across different applications. Therefore, never use `sub` alone or try to infer cross-app relationships via email.
 
-Một bảng lưu liên kết tối giản có thể có dạng:
+A minimal table storing links might look like:
 
 ```sql
--- Minh họa cấu trúc, cần điều chỉnh kiểu dữ liệu theo hệ quản trị CSDL.
+-- Structural illustration; adjust data types per DBMS.
 CREATE TABLE external_identity_links (
     link_id          UUID PRIMARY KEY,
     user_id          UUID NOT NULL REFERENCES users(id),
@@ -64,130 +64,130 @@ CREATE TABLE external_identity_links (
 );
 ```
 
-`provider_key` dùng để tìm cấu hình IdP đáng tin cậy, còn `issuer + subject` là khóa định danh đã xác minh theo giao thức. Khi hệ thống sử dụng nhiều phạm vi client hoặc nhà cung cấp có quy tắc subject khác chuẩn, phải mô hình hóa phạm vi định danh đó một cách tường minh và giữ nguyên bất biến **một danh tính bên ngoài không bị gắn tùy tiện vào hai tài khoản nội bộ**. Ràng buộc ở CSDL giúp ngăn hai tiến trình liên kết đồng thời tạo trạng thái mâu thuẫn.
+`provider_key` is used to look up trusted IdP configuration, while `issuer + subject` is the protocol-verified identifier key. When a system uses multiple client scopes or providers with non-standard subject rules, model that identifier scope explicitly and preserve the invariant that **one external identity is never arbitrarily attached to two internal accounts**. Database constraints prevent two concurrent linking processes from creating contradictory state.
 
-### Vì sao không dùng email làm khóa liên kết?
+### Why not use email as the linking key?
 
-Email có thể đổi, bị thu hồi, cấp lại, dùng chung hoặc chưa được xác minh. Ngay cả claim `email_verified: true` chỉ phản ánh bằng chứng mà nhà cung cấp có về địa chỉ email theo chính sách của họ; nó không chứng minh một tài khoản cũ trong ứng dụng thuộc cùng chủ sở hữu. Hơn nữa, hai tổ chức có thể quản lý miền và tài khoản theo chính sách khác nhau.
+Emails can change, be revoked, be reassigned, be shared, or remain unverified. Even the claim `email_verified: true` only reflects the evidence the provider holds about the email address under their own policy; it does not prove an older application account belongs to the same owner. Moreover, two organizations may govern domains and accounts under different policies.
 
-**Phản ví dụ:** Alice có tài khoản ứng dụng `alice@example.com`. Một bên khác kiểm soát danh tính mới tại IdP có cùng email (do cấp lại hộp thư, cấu hình sai hoặc nhà cung cấp không kiểm chứng). Nếu ứng dụng tự động liên kết theo email, bên kia có thể đăng nhập vào tài khoản của Alice. Cách an toàn là yêu cầu chủ tài khoản ứng dụng **xác thực riêng** trước khi chấp nhận liên kết.
+**Counterexample:** Alice has an application account `alice@example.com`. Another party controls a new identity at an IdP with the same email (due to mailbox reassignment, misconfiguration, or an unverified provider). If the application auto-links by email, the other party can sign in to Alice's account. The safe approach is requiring the application account owner to **authenticate separately** before accepting the link.
 
-Tên hiển thị, tên đăng nhập, số điện thoại hay miền email cũng không phải thay thế mặc định cho cặp định danh ổn định của IdP. Có thể sử dụng chúng để **gợi ý** liên kết trong giao diện, nhưng không dùng làm bằng chứng độc lập.
+Display name, username, phone number, or email domain are likewise not default substitutes for an IdP's stable identifier pair. They may be used to **suggest** linking in the UI, but never as standalone proof.
 
-## 4. Các luồng liên kết thường gặp
+## 4. Common linking flows
 
-### 4.1. Người dùng đã đăng nhập muốn thêm một IdP
+### 4.1. Signed-in user wants to add an IdP
 
-Đây là luồng dễ kiểm soát nhất vì ứng dụng đã biết tài khoản nội bộ đích:
+This is the easiest flow to control because the application already knows the target internal account:
 
-1. Người dùng đăng nhập tài khoản ứng dụng, mở **Bảo mật → Phương thức đăng nhập → Liên kết**.
-2. Máy chủ kiểm tra phiên hiện tại, quyền thao tác và, khi rủi ro phù hợp, yêu cầu **xác thực lại/step-up** đủ mới. Ví dụ, mật khẩu đã kiểm chứng, passkey hoặc MFA thích hợp.
-3. Máy chủ tạo **giao dịch liên kết** có thời hạn, dùng một lần, gắn với `user_id`, phiên, IdP được chọn và ý định `LINK`; tạo các giá trị ngẫu nhiên cần thiết cho giao thức.
-4. Trình duyệt chuyển tới IdP qua luồng đăng nhập được hỗ trợ. Người dùng xác thực với **đúng tài khoản IdP** mà họ muốn liên kết.
-5. Callback được xác minh đầy đủ ở máy chủ. Dịch vụ lấy `issuer + subject` đã xác thực, kiểm tra danh tính này chưa liên kết với tài khoản khác.
-6. Nếu hợp lệ, dịch vụ lưu liên kết bằng giao dịch CSDL, ghi nhật ký kiểm toán và thông báo kết quả rõ ràng cho người dùng.
+1. User signs in to the application account and opens **Security → Sign-in methods → Link**.
+2. Server verifies current session, operation permission, and, where risk warrants, requires sufficiently recent **re-authentication/step-up**—such as a verified password, passkey, or appropriate MFA.
+3. Server creates a time-limited, single-use **linking transaction** bound to `user_id`, session, chosen IdP, and `LINK` intent; generates random protocol values required.
+4. Browser redirects to the IdP via a supported sign-in flow. User authenticates with **the exact IdP account** they want to link.
+5. Callback is fully verified server-side. Service extracts the verified `issuer + subject` and confirms this identity is not linked to another account.
+6. If valid, service saves the link in a DB transaction, writes an audit log, and clearly notifies the user of the outcome.
 
 ```mermaid
 sequenceDiagram
-    actor U as Người dùng
-    participant App as Ứng dụng
-    participant IdP as Nhà cung cấp danh tính
-    participant DB as CSDL
-    U->>App: Yêu cầu liên kết IdP trong phiên hiện tại
-    App->>App: Kiểm tra phiên và step-up nếu cần
-    App->>App: Lưu giao dịch LINK có state, PKCE, nonce, TTL
-    App-->>U: Chuyển tới IdP
-    U->>IdP: Xác thực danh tính bên ngoài
-    IdP-->>App: Callback có authorization code và state
-    App->>App: Xác minh giao dịch, token và danh tính
-    App->>DB: Lưu liên kết có ràng buộc duy nhất
-    DB-->>App: Thành công hoặc xung đột
-    App-->>U: Xác nhận kết quả và gửi thông báo
+    actor U as User
+    participant App as Application
+    participant IdP as Identity Provider
+    participant DB as Database
+    U->>App: Request to link IdP in current session
+    App->>App: Verify session and step-up if needed
+    App->>App: Save LINK transaction with state, PKCE, nonce, TTL
+    App-->>U: Redirect to IdP
+    U->>IdP: Authenticate external identity
+    IdP-->>App: Callback with authorization code and state
+    App->>App: Verify transaction, token, and identity
+    App->>DB: Store link with unique constraint
+    DB-->>App: Success or conflict
+    App-->>U: Confirm result and send notification
 ```
 
-Chỉ màn hình chọn IdP hoặc chỉ việc nhận callback thành công **chưa đủ** để ghi liên kết. Quyết định cuối cùng phải dựa trên cả phiên tài khoản đích đã được xác thực và bằng chứng hợp lệ từ IdP.
+Merely showing an IdP picker screen or receiving a successful callback **is insufficient** to record a link. The final decision must rely on both the authenticated target account session and valid proof from the IdP.
 
-### 4.2. Người dùng bắt đầu bằng nút “Đăng nhập với X”
+### 4.2. User starts from a “Sign in with X” button
 
-Sau khi người dùng xác thực với IdP, ứng dụng tra cứu cặp `issuer + subject`:
+After the user authenticates with the IdP, the application looks up the `issuer + subject` pair:
 
-- **Đã có liên kết:** đăng nhập vào đúng `user_id` được lưu, rồi tạo phiên ứng dụng theo chính sách.
-- **Chưa có liên kết, cho phép tạo mới:** chỉ tạo tài khoản mới nếu hành trình, chính sách đăng ký và bằng chứng cần thiết cho phép.
-- **Chưa có liên kết nhưng người dùng muốn dùng tài khoản ứng dụng hiện có:** yêu cầu họ đăng nhập và chứng minh quyền kiểm soát **tài khoản hiện có**, sau đó khởi tạo giao dịch liên kết riêng. Không liên kết ngầm vì email trùng.
-- **Danh tính đã được liên kết với tài khoản khác:** không gắn lại; cần luồng hỗ trợ/xử lý xung đột có kiểm chứng.
+- **Link exists:** sign in to the exact stored `user_id`, then create an application session per policy.
+- **No link yet, new account creation permitted:** create a new account only if the user journey, registration policy, and required evidence allow it.
+- **No link yet, user wants to use an existing app account:** require them to sign in and prove control of the **existing account**, then initiate a dedicated linking transaction. Do not silently link due to matching email.
+- **Identity already linked to another account:** do not reattach; require a verified conflict-resolution/support flow.
 
-Không dùng tham số do trình duyệt tự đưa lên như `user_id`, `email` hoặc `link=true` làm cơ sở chọn tài khoản đích. Máy chủ phải lưu **ý định đăng nhập hay liên kết** và ràng buộc nó với giao dịch từ trước khi chuyển hướng.
+Never use browser-supplied parameters like `user_id`, `email`, or `link=true` as the basis for picking the target account. The server must store the **login vs. link intent** and bind it to the transaction prior to redirection.
 
-### 4.3. Liên kết trong doanh nghiệp và môi trường nhiều tenant
+### 4.3. Linking in enterprises and multi-tenant environments
 
-Với SaaS phục vụ doanh nghiệp, có thể cần liên kết người dùng nội bộ với danh tính SSO của tổ chức:
+For B2B SaaS, internal users may need to link with an organization's SSO identity:
 
-- Xác minh cấu hình IdP thuộc đúng tổ chức, đối chiếu `issuer`, định danh người dùng và các ràng buộc tenant liên quan.
-- Phân biệt **xác thực** với **quyền tham gia tổ chức**: một IdP chứng thực Alice không tự cấp cho Alice quyền truy cập toàn bộ dữ liệu khách hàng.
-- Kiểm tra thành viên, vai trò và tài nguyên trên máy chủ theo `tenant_id` được xác định đáng tin cậy; không dựa vào miền email hoặc lựa chọn tenant từ phía trình duyệt.
-- Với provisioning/deprovisioning (ví dụ, qua SCIM hoặc đồng bộ riêng), xác định nguồn dữ liệu đáng tin, quy tắc khi người dùng nghỉ việc và thời gian thu hồi phiên/token.
+- Verify the IdP configuration belongs to the right organization, matching `issuer`, user identifier, and relevant tenant constraints.
+- Distinguish **authentication** from **organization membership**: an IdP authenticating Alice does not automatically grant Alice access to all customer data.
+- Check memberships, roles, and resources server-side under a reliably determined `tenant_id`; do not rely on email domains or browser-side tenant selection.
+- For provisioning/deprovisioning (e.g., via SCIM or dedicated sync), define authoritative data sources, offboarding rules, and session/token revocation timing.
 
-Nếu hai tenant có người dùng cùng email, hệ thống không được gộp dữ liệu hoặc quyền của họ chỉ dựa trên địa chỉ đó. Có thể dùng một `user_id` toàn cục với bảng thành viên tenant riêng, hoặc mô hình khác đã được thiết kế rõ ràng; bất biến quan trọng là **liên kết danh tính không vượt qua ranh giới phân quyền giữa tổ chức**.
+If two tenants have users with the same email, the system must not merge their data or permissions based solely on that address. You may use one global `user_id` with a separate tenant membership table, or another explicitly designed model; the key invariant is that **identity linking never crosses authorization boundaries between organizations**.
 
-## 5. Kiểm chứng callback và ranh giới tin cậy
+## 5. Callback verification and trust boundaries
 
-Với nhà cung cấp hỗ trợ **OIDC Authorization Code Flow**, một triển khai đáng tin cậy thường cần:
+For providers supporting **OIDC Authorization Code Flow**, a trustworthy implementation typically needs:
 
-| Kiểm soát | Vai trò |
+| Control | Role |
 | --- | --- |
-| `state` ngẫu nhiên, không đoán được, dùng một lần | Liên kết callback với giao dịch đã khởi tạo; ngăn login CSRF, link CSRF và xử lý nhầm giao dịch. |
-| PKCE (`code_verifier`, `code_challenge`) | Ràng buộc authorization code với lần yêu cầu ban đầu, hạn chế nguy cơ mã bị chặn và đổi trái phép. |
-| `nonce` khi sử dụng trong luồng OIDC | Ràng buộc ID token với yêu cầu xác thực liên quan, giảm nguy cơ token bị phát lại hoặc tráo. |
-| Kiểm tra `iss`, `aud`, chữ ký, `exp`, `iat` và các claim liên quan | Chỉ chấp nhận token hợp lệ, do đúng IdP phát hành và dành cho đúng ứng dụng; kiểm tra `azp`, `auth_time`, `acr` khi ngữ cảnh/giao thức yêu cầu. |
-| Gắn cấu hình IdP với giao dịch | Ngăn nhầm issuer, nhầm tenant, nhầm endpoint hoặc trộn phản hồi giữa nhiều nhà cung cấp. |
-| Redirect URI đăng ký chính xác; trao đổi code ở thành phần tin cậy | Tránh callback đến điểm nhận không đáng tin và không làm lộ bí mật/token. |
-| Phiên tài khoản đích còn hợp lệ và đúng giao dịch `LINK` | Không cho kẻ tấn công chọn tùy ý tài khoản nội bộ để liên kết. |
+| Unpredictable, single-use random `state` | Binds callback to initiated transaction; prevents login CSRF, link CSRF, and transaction confusion. |
+| PKCE (`code_verifier`, `code_challenge`) | Binds the authorization code to the initial request, mitigating code interception and unauthorized exchange. |
+| `nonce` when used in OIDC flows | Binds the ID token to the associated auth request, reducing token replay or substitution risk. |
+| Verify `iss`, `aud`, signature, `exp`, `iat`, and relevant claims | Accept only valid tokens issued by the right IdP for the right application; check `azp`, `auth_time`, `acr` when context/protocol requires. |
+| Pin IdP config to transaction | Prevents issuer confusion, tenant mix-up, endpoint confusion, or mixing responses across providers. |
+| Exact registered redirect URI; exchange code in trusted component | Avoids callbacks to untrusted endpoints and avoids leaking secrets/tokens. |
+| Valid target account session and exact `LINK` transaction | Prevents attackers from arbitrarily picking internal accounts to link. |
 
-Khi dùng cookie phiên, các yêu cầu thay đổi trạng thái cần bảo vệ CSRF; cookie nên có `Secure`, `HttpOnly` và thuộc tính `SameSite` thích hợp. Giao dịch liên kết không được chỉ dựa vào cookie mà thiếu kiểm tra `state` hay ý định được lưu ở máy chủ. Sau khi liên kết một yếu tố xác thực mới, có thể xoay phiên hoặc yêu cầu đánh giá lại các phiên hiện tại theo chính sách rủi ro.
+When using session cookies, state-changing requests need CSRF protection; cookies should have `Secure`, `HttpOnly`, and appropriate `SameSite` attributes. Linking transactions must never rely solely on cookies without `state` and server-stored intent checks. After linking a new authentication factor, consider rotating the session or re-evaluating existing sessions per risk policy.
 
-**Lưu ý về giao thức:** OAuth 2.0 chủ yếu giải quyết việc ủy quyền truy cập tài nguyên, không tự chứng minh danh tính người dùng. Nếu nhà cung cấp chỉ hỗ trợ OAuth mà không có ID token OIDC, ứng dụng phải sử dụng endpoint định danh và cơ chế xác minh đáng tin theo tài liệu nhà cung cấp; không coi access token bất kỳ là bằng chứng danh tính, cũng không tin thông tin profile do trình duyệt tự gửi.
+**Protocol note:** OAuth 2.0 primarily addresses delegated resource access, not proving user identity by itself. If a provider supports only OAuth without an OIDC ID token, the application must use the identity endpoint and trusted verification mechanisms per the provider's documentation; never treat an arbitrary access token as identity proof, nor trust browser-submitted profile info.
 
-### Ranh giới cần mô hình hóa
+### Boundaries to model
 
 ```text
-[Trình duyệt / thiết bị]
-    └─ yêu cầu liên kết, có thể bị điều khiển hoặc lừa qua phishing
-           │  (ranh giới không tin cậy)
+[Browser / device]
+    └─ linking request, potentially attacker-controlled or phished
+           │  (untrusted boundary)
            ▼
-[Máy chủ ứng dụng] ── giao dịch LINK/phiên nội bộ ──> [CSDL tài khoản]
+[Application server] ── internal LINK transaction/session ──> [Account DB]
            │
-           └─ OIDC code + token đã xác minh
-                      │  (ranh giới IdP bên ngoài)
+           └─ verified OIDC code + token
+                      │  (external IdP boundary)
                       ▼
-              [Nhà cung cấp danh tính]
+              [Identity Provider]
 ```
 
-Máy chủ ứng dụng chịu trách nhiệm quyết định **danh tính bên ngoài nào được liên kết tới tài khoản nội bộ nào**. IdP chịu trách nhiệm chứng thực danh tính bên ngoài theo chính sách của họ; kết quả IdP không mặc nhiên xác nhận người đang thao tác sở hữu một tài khoản ứng dụng cũ.
+The application server is responsible for deciding **which external identity links to which internal account**. The IdP is responsible for authenticating the external identity per its policy; the IdP's result does not inherently confirm the acting person owns an older application account.
 
-## 6. Quy tắc an toàn bắt buộc khi ghi liên kết
+## 6. Mandatory safety rules when persisting links
 
-Trước khi lưu, cần kiểm tra đồng thời:
+Before saving, verify all of the following simultaneously:
 
-1. **Tài khoản đích đúng:** `user_id` lấy từ phiên được xác thực và giao dịch đã lưu, không lấy từ query string hay email callback.
-2. **Ý định có chủ đích:** người dùng chủ động chọn liên kết đúng IdP; giao dịch có hạn dùng và chỉ được xử lý một lần.
-3. **Độ mới xác thực phù hợp:** tài khoản đích được xác thực lại khi cần, đặc biệt với tài khoản đặc quyền hoặc khi phiên cũ có nguy cơ bị chiếm.
-4. **Bằng chứng từ IdP hợp lệ:** chỉ dùng `issuer + subject` rút ra từ kết quả xác thực đã kiểm chứng.
-5. **Không có liên kết xung đột:** cùng một danh tính bên ngoài chưa thuộc tài khoản khác. Nếu trùng đúng tài khoản hiện tại, có thể trả về thành công theo kiểu idempotent.
-6. **Không vượt quyền:** liên kết một phương thức đăng nhập không làm thay đổi trực tiếp tenant, quyền quản trị, vai trò hoặc quyền sở hữu dữ liệu.
-7. **Thao tác nguyên tử:** kiểm tra và ghi liên kết trong giao dịch; dựa vào unique constraint để xử lý tranh chấp giữa các yêu cầu đồng thời.
+1. **Right target account:** `user_id` comes from the verified session and stored transaction, never from a query string or callback email.
+2. **Deliberate intent:** the user actively chose to link the specific IdP; the transaction is time-bound and processed only once.
+3. **Appropriate authentication freshness:** the target account is re-authenticated when required, especially for privileged accounts or when old sessions risk compromise.
+4. **Valid proof from IdP:** use only `issuer + subject` extracted from verified authentication results.
+5. **No conflicting link:** the same external identity does not already belong to another account. If it matches the current account, idempotent success may be returned.
+6. **No privilege escalation:** linking a sign-in method never directly alters tenant, admin rights, roles, or data ownership.
+7. **Atomic operation:** check and write the link inside a transaction; rely on unique constraints to resolve contention between concurrent requests.
 
-Ví dụ mã giả minh họa luồng callback; các hàm được nêu theo trách nhiệm, không phải thư viện cụ thể:
+Pseudocode illustrating the callback flow; functions are named by responsibility rather than a specific library:
 
 ```ts
 async function completeAccountLink(callback, requestSession) {
-  // Lấy giao dịch từ kho server-side, kiểm tra TTL và đánh dấu đã dùng.
+  // Fetch transaction from server-side store, check TTL, and mark consumed.
   const tx = await consumeLinkTransaction(callback.state);
   require(tx?.intent === "LINK");
   require(tx?.boundSession === requestSession.binding);
   require(tx?.targetUserId === requestSession.userId);
   require(await isRecentAuthentication(requestSession, tx.requiredAssurance));
 
-  // Trao đổi authorization code bằng PKCE và cấu hình IdP đã ghim trong tx.
+  // Exchange authorization code with PKCE and IdP config pinned in tx.
   const idToken = await exchangeAndValidateOidcCode({
     code: callback.code,
     providerConfig: tx.providerConfig,
@@ -210,111 +210,111 @@ async function completeAccountLink(callback, requestSession) {
         userId: tx.targetUserId,
         issuer: idToken.issuer,
         subject: idToken.subject
-      }); // UNIQUE(issuer, subject) ngăn race condition
+      }); // UNIQUE(issuer, subject) prevents race conditions
     }
     await db.recordSecurityEvent("ACCOUNT_LINKED", tx.targetUserId);
   });
 }
 ```
 
-Ở triển khai thực, cần kiểm tra callback lỗi từ IdP, đáp ứng chống **mix-up** khi tích hợp nhiều IdP, xác minh đúng quy tắc token của thư viện đã chọn, xử lý phiên được xoay sau step-up và chọn chính sách thông báo/thu hồi phiên. **Không ghi authorization code, access token, refresh token, ID token, mật khẩu, OTP hoặc giá trị `state` đầy đủ vào log.** Mã giả cũng chưa chứa phần rate limit và chính sách chống lạm dụng.
+In a real implementation, handle IdP error callbacks, defend against **mix-up** when integrating multiple IdPs, follow token validation rules of your chosen library, handle session rotation after step-up, and choose notification/session-revocation policies. **Never log authorization codes, access tokens, refresh tokens, ID tokens, passwords, OTPs, or full `state` values.** The pseudocode also omits rate limiting and anti-abuse policy.
 
-## 7. Xử lý xung đột và các tình huống khó
+## 7. Handling conflicts and edge cases
 
-| Tình huống | Cách xử lý phù hợp | Điều cần tránh |
+| Situation | Appropriate Handling | What to Avoid |
 | --- | --- | --- |
-| Danh tính ngoài chưa liên kết | Lưu khi cả hai phía đã xác thực và giao dịch hợp lệ | Tự tìm `user_id` bằng email |
-| Danh tính ngoài đã liên kết với chính tài khoản đích | Trả kết quả rõ ràng; thao tác lặp có thể idempotent, ghi nhận tùy chính sách | Sinh bản ghi trùng, tăng quyền hoặc tạo tài khoản mới |
-| Danh tính ngoài đã liên kết với tài khoản khác | Chặn liên kết; cung cấp quy trình giải quyết có xác minh sở hữu | “Chuyển” liên kết tự động hoặc gộp hai tài khoản |
-| Email nhà cung cấp thay đổi | Giữ nhận dạng theo khóa định danh đã được xác minh; cập nhật profile theo chính sách | Coi email mới là danh tính mới hoặc tự liên kết theo email |
-| Người dùng bỏ dở callback hoặc callback đến muộn | Hết hạn giao dịch; cho khởi tạo lại từ đầu | Chấp nhận state cũ hoặc mã đã sử dụng |
-| Hai trình duyệt gửi liên kết đồng thời | Dựa vào unique constraint và giao dịch nguyên tử; xử lý xung đột nhất quán | Chỉ kiểm tra “chưa tồn tại” trước khi ghi |
-| IdP bị ngắt kết nối hoặc bị cấu hình sai | Giữ bản ghi liên kết an toàn, thông báo lỗi, kiểm tra lại cấu hình | Bỏ qua xác minh chữ ký, issuer hoặc audience để “chạy tạm” |
-| Hai tài khoản ứng dụng đã có dữ liệu riêng | Khởi động quy trình **account merging** được thiết kế và phê duyệt riêng | Tự gộp dữ liệu và quyền chỉ vì liên kết được một IdP |
+| Unlinked external identity | Save once both sides are authenticated and transaction is valid | Looking up `user_id` by email automatically |
+| External identity already linked to the target account | Return clear outcome; repeat may be idempotent, log per policy | Creating duplicate rows, escalating privileges, or creating a new account |
+| External identity already linked to another account | Block linking; provide an ownership-verified resolution flow | Automatically “transferring” the link or merging two accounts |
+| Provider email changes | Keep recognition via verified identifier key; update profile per policy | Treating new email as a new identity or auto-linking by email |
+| User abandons callback or callback arrives late | Expire transaction; allow restarting from scratch | Accepting stale `state` or consumed codes |
+| Two browsers submit link concurrently | Rely on unique constraints and atomic transactions; handle conflicts consistently | Checking “not exists” only before writing |
+| IdP disconnected or misconfigured | Preserve link record safely, report error, re-verify configuration | Skipping signature, issuer, or audience checks as a “temporary workaround” |
+| Two app accounts already hold separate data | Start a dedicated, approved **account merging** flow | Merging data and permissions merely because an IdP was linked |
 
-Một lỗi nguy hiểm là “login trước rồi tự ghép với người dùng đang mở tab”. Trên thiết bị dùng chung hoặc trong kịch bản session swapping, người dùng có thể vô tình liên kết tài khoản IdP của người khác vào phiên ứng dụng đang mở. Giao diện cần hiển thị rõ **tài khoản nội bộ đích và danh tính nhà cung cấp sẽ liên kết**, yêu cầu xác nhận khi cần; máy chủ vẫn phải dùng dữ liệu đã xác thực thay vì nội dung hiển thị do trình duyệt cung cấp.
+A dangerous bug is “log in first, then auto-bind to whoever has the tab open.” On shared devices or in session-swapping scenarios, a user can accidentally link someone else's IdP account to the open app session. The UI should clearly display **both the target internal account and the provider identity being linked**, requiring confirmation when appropriate; the server must still rely on verified data rather than browser-rendered display content.
 
-## 8. Hủy liên kết, thu hồi và khôi phục tài khoản
+## 8. Unlinking, revocation, and account recovery
 
-**Unlinking** cũng là thao tác bảo mật. Một yêu cầu “xóa cách đăng nhập này” có thể gây khóa tài khoản hoặc làm mất khả năng truy vết, đặc biệt nếu tài khoản chỉ có một phương thức đăng nhập.
+**Unlinking** is also a security operation. A “remove this sign-in method” request can cause account lockout or loss of traceability, especially if the account has only one sign-in method.
 
-- Kiểm tra người yêu cầu đang có phiên hợp lệ, có quyền thao tác và đã xác thực đủ mới khi chính sách yêu cầu.
-- **Không cho hủy phương thức đăng nhập/khôi phục cuối cùng** nếu chưa thiết lập phương thức thay thế an toàn; với tài khoản chỉ dùng SSO doanh nghiệp, có thể cần quy trình quản trị riêng.
-- Nếu loại bỏ liên kết do nghi ngờ bị xâm nhập, xem xét thu hồi phiên ứng dụng, token hoặc credential liên quan và yêu cầu xác thực lại trên các thiết bị đang hoạt động. Thu hồi ở ứng dụng **không đồng nghĩa** đăng xuất khỏi IdP.
-- Ghi dấu vết ai, khi nào, từ phiên/thiết bị nào và liên kết nào đã thay đổi; thông báo qua kênh đã xác minh, đồng thời tránh làm lộ token hoặc thông tin nhạy cảm.
-- Khi người dùng mất quyền truy cập IdP, không cho bộ phận hỗ trợ bỏ qua mọi bước kiểm chứng. Khôi phục cần bằng chứng độc lập, quy trình chống giả mạo và cơ chế xử lý tranh chấp.
-- Với liên kết do tổ chức quản lý, việc nhân viên nghỉ việc hoặc bị khóa tại IdP có thể đòi thu hồi quyền ứng dụng và phiên hiện tại. Cần định nghĩa thời gian hiệu lực, chính sách kiểm tra lại, provisioning và sự kiện thu hồi.
+- Verify the requester holds a valid session, has operation permissions, and authenticated recently enough when policy requires.
+- **Disallow removing the last sign-in/recovery method** unless a safe replacement method is configured; for enterprise-SSO-only accounts, a dedicated administrative procedure may be required.
+- If removing a link due to suspected compromise, consider revoking app sessions, tokens, or related credentials and requiring re-authentication on active devices. Revoking at the app **does not equal** signing out of the IdP.
+- Keep an audit trail of who, when, from which session/device, and which link changed; notify via verified channels while avoiding leaking tokens or sensitive info.
+- When a user loses access to their IdP, do not let support bypass all verification steps. Recovery requires independent evidence, anti-impersonation procedures, and dispute resolution.
+- For org-managed links, an employee offboarding or being disabled at the IdP may require revoking app permissions and active sessions. Define lifetimes, re-check policies, provisioning, and revocation events.
 
-Có thể phân biệt **hủy liên kết đăng nhập** với **xóa tài khoản ứng dụng**: hủy liên kết chỉ xóa một con đường đăng nhập, không nên âm thầm xóa hồ sơ, hóa đơn, lịch sử hoặc quyền pháp lý liên quan. Dữ liệu cần được xử lý theo quy trình vòng đời tài khoản độc lập.
+Distinguish **unlinking a sign-in method** from **deleting an application account**: unlinking removes only one sign-in path and should not silently delete profiles, invoices, history, or legal entitlements. Data must be handled by an independent account lifecycle process.
 
-## 9. Mối đe dọa và biện pháp đối phó
+## 9. Threats and countermeasures
 
-| Mối đe dọa | Kịch bản | Biện pháp |
+| Threat | Scenario | Countermeasure |
 | --- | --- | --- |
-| **Email-based takeover** | Tài khoản ngoài có email trùng được tự gán vào tài khoản ứng dụng cũ | Yêu cầu xác thực tài khoản cũ; liên kết bằng định danh IdP ổn định |
-| **Link CSRF** | Kẻ tấn công khiến trình duyệt nạn nhân hoàn tất callback của danh tính kẻ tấn công | Giao dịch `LINK` server-side, `state` một lần, ràng buộc phiên và xác thực ý định |
-| **Authorization-code injection / replay** | Mã bị thay hoặc được sử dụng lại | PKCE, callback/redirect chính xác, code dùng một lần, kiểm tra giao dịch |
-| **Token substitution / issuer mix-up** | Ứng dụng nhận nhầm token từ IdP khác hoặc dành cho client khác | Ghím IdP theo giao dịch; kiểm tra chữ ký, `iss`, `aud`, nonce và các claim liên quan |
-| **Session hijacking** | Kẻ tấn công có cookie phiên cũ và thêm phương thức đăng nhập của mình | Step-up đủ mới, CSRF protection, cookie an toàn, theo dõi sự kiện nhạy cảm |
-| **Identity collision giữa tenant** | Hai người có email giống nhau hoặc cùng `sub` ở issuer khác nhau | Khóa định danh có issuer; phân quyền tenant riêng; không liên kết bằng email |
-| **Recovery/helpdesk bypass** | Gọi hỗ trợ yêu cầu chuyển liên kết do “mất thiết bị” | Xác minh độc lập, hạn chế quyền hỗ trợ, ghi log và thông báo |
-| **Race condition** | Hai yêu cầu cùng liên kết một danh tính ngoài tới hai tài khoản | Giao dịch CSDL, ràng buộc duy nhất, xử lý xung đột |
+| **Email-based takeover** | External account with matching email auto-binds to old app account | Require authentication of old account; link by stable IdP identifier |
+| **Link CSRF** | Attacker tricks victim's browser into completing callback for attacker's identity | Server-side `LINK` transaction, single-use `state`, session binding, and intent confirmation |
+| **Authorization-code injection / replay** | Code substituted or reused | PKCE, exact callback/redirect, single-use codes, transaction verification |
+| **Token substitution / issuer mix-up** | App accepts token from wrong IdP or meant for another client | Pin IdP per transaction; verify signature, `iss`, `aud`, nonce, and relevant claims |
+| **Session hijacking** | Attacker holds an old session cookie and adds their own sign-in method | Fresh step-up, CSRF protection, secure cookies, monitoring sensitive events |
+| **Cross-tenant identity collision** | Two people share an email or have same `sub` at different issuers | Key identifiers with issuer; isolate tenant permissions; never link by email |
+| **Recovery/helpdesk bypass** | Calling support to move link due to “lost device” | Independent verification, least-privilege support tools, logging, and alerts |
+| **Race condition** | Two requests link the same external identity to two accounts simultaneously | DB transactions, unique constraints, conflict handling |
 
-Các biện pháp này phải được kiểm chứng trên **hành vi máy chủ**, không chỉ qua việc nút “Liên kết” bị ẩn trong giao diện. Hạn chế tốc độ khởi tạo liên kết, thay đổi yếu tố, callback và khôi phục theo ngữ cảnh để giảm lạm dụng; giới hạn quá mạnh cũng có thể tạo cơ hội từ chối dịch vụ cho người dùng hợp lệ.
+These defenses must be verified on **server behavior**, not merely by hiding a “Link” button in the UI. Contextually rate-limit link initiation, factor changes, callbacks, and recovery to reduce abuse; overly aggressive limits can also create denial-of-service risks for legitimate users.
 
-## 10. Ví dụ thực tế: SaaS quản lý dự án có SSO
+## 10. Real-world example: project management SaaS with SSO
 
-Hệ thống quản lý dự án **WorkBoard** có người dùng `u_1042` đăng nhập bằng mật khẩu và MFA. Công ty của người dùng bắt đầu triển khai SSO qua IdP doanh nghiệp. Người dùng muốn tiếp tục thấy các dự án cũ khi đăng nhập bằng SSO.
+The project management system **WorkBoard** has user `u_1042` signing in with password and MFA. Their company rolls out SSO via a corporate IdP. The user wants to keep seeing their existing projects when signing in with SSO.
 
-### Luồng đúng
+### Correct flow
 
-1. Người dùng đăng nhập `u_1042` bằng phương thức hiện tại và đi tới trang bảo mật.
-2. Ứng dụng yêu cầu xác thực lại đủ mới, sau đó tạo giao dịch liên kết với IdP doanh nghiệp được cấu hình cho tổ chức.
-3. Người dùng xác thực với IdP. Máy chủ xác nhận token hợp lệ cho đúng client, đúng issuer và có subject `s_789`.
-4. Máy chủ kiểm tra `(issuer_doanh_nghiep, s_789)` chưa liên kết với tài khoản khác và lưu liên kết tới `u_1042`.
-5. Những lần sau, khi SSO trả về cùng cặp định danh đã kiểm chứng, ứng dụng xác thực người dùng vào `u_1042`. Quyền xem dự án vẫn được kiểm tra theo tổ chức và vai trò ở từng yêu cầu.
+1. User signs in to `u_1042` using their current method and opens the security page.
+2. Application requires recent re-authentication, then creates a linking transaction with the corporate IdP configured for the organization.
+3. User authenticates with the IdP. Server verifies a valid token for the right client, right issuer, and subject `s_789`.
+4. Server checks `(corporate_issuer, s_789)` is not linked to another account and saves the link to `u_1042`.
+5. Subsequently, whenever SSO returns the same verified identifier pair, the application authenticates the user as `u_1042`. Project view permissions are still checked by organization and role on every request.
 
-### Luồng sai
+### Flawed flow
 
-Ứng dụng nhận email `linh@company.example` từ SSO rồi tìm bất kỳ tài khoản nội bộ nào có cùng email để tự liên kết. Nếu email đó đã được cấp lại cho người mới hoặc IdP/ứng dụng có cấu hình không khớp, người mới có thể đăng nhập vào hồ sơ cũ. Đó là chiếm đoạt tài khoản phát sinh từ **đồng nhất email với quyền sở hữu danh tính**.
+The application receives email `linh@company.example` from SSO and searches for any internal account with the same email to auto-link. If that email was reassigned to a newcomer or the IdP/application is misconfigured, the newcomer can sign in to the old profile. That is an account takeover arising from **equating email with identity ownership**.
 
-### Mở rộng
+### Extension
 
-Giả sử `s_789` đã liên kết với `u_9876`, một tài khoản chứa dự án khác. Hệ thống phải từ chối liên kết mới và đưa người dùng qua quy trình xử lý xung đột/gộp dữ liệu được quản trị. Không chuyển liên kết sang `u_1042` chỉ vì họ đang đăng nhập, cũng không tự xóa `u_9876`.
+Suppose `s_789` is already linked to `u_9876`, an account holding other projects. The system must reject the new link and route the user through a governed conflict-resolution/data-merge workflow. Never transfer the link to `u_1042` just because they are currently signed in, nor automatically delete `u_9876`.
 
-## 11. Tiêu chí chấp nhận và kiểm thử
+## 11. Acceptance criteria and testing
 
-Một bộ kiểm thử hữu ích bao gồm cả thành công, thất bại và thao tác đồng thời:
+A useful test suite covers success, failure, and concurrent operations:
 
-| Trường hợp | Kết quả mong đợi |
+| Test Case | Expected Outcome |
 | --- | --- |
-| Phiên nội bộ hợp lệ, step-up đạt yêu cầu, OIDC trả về danh tính mới | Có đúng một liên kết tới tài khoản hiện tại; có sự kiện kiểm toán |
-| Trình duyệt chưa đăng nhập, gọi trực tiếp endpoint `LINK` | Không tạo liên kết; chuyển sang luồng xác thực tài khoản đích phù hợp |
-| Trùng email nhưng khác `issuer + subject` | Không tự liên kết hay gộp dữ liệu |
-| `state` sai, thiếu, hết hạn hoặc đã dùng | Callback bị từ chối, không thay đổi dữ liệu |
-| Mã authorization đã dùng hoặc PKCE không khớp | Không tạo liên kết; không phát sinh phiên mới ngoài chính sách |
-| ID token sai issuer, audience, chữ ký, nonce hoặc đã hết hạn | Từ chối liên kết |
-| Cùng danh tính ngoài đã liên kết với tài khoản khác | Từ chối có kiểm soát; không chuyển chủ sở hữu |
-| Hai yêu cầu đồng thời cố gắn cùng danh tính vào hai tài khoản | Tối đa một giao dịch thành công theo ràng buộc duy nhất |
-| Người dùng hủy liên kết cuối cùng khi không có đường khôi phục hợp lệ | Từ chối hoặc yêu cầu thiết lập phương thức thay thế |
-| Tài khoản bị thu hồi truy cập ở tenant A | Không thể truy cập tenant A bằng phiên/token trái với chính sách, dù vẫn có thể có danh tính hợp lệ ở tenant B |
-| Nhân viên hỗ trợ yêu cầu chuyển liên kết khi chưa có chứng cứ sở hữu | Không được thay đổi liên kết |
-| Người dùng hủy liên kết rồi đăng nhập lại bằng IdP đó | Ứng dụng không tự khôi phục liên kết cũ; thực hiện đăng nhập/tạo mới/khôi phục theo chính sách |
+| Valid internal session, step-up satisfied, OIDC returns new identity | Exactly one link to current account; audit event recorded |
+| Unauthenticated browser directly calls `LINK` endpoint | No link created; redirected to appropriate target-account auth flow |
+| Matching email but different `issuer + subject` | No auto-linking or data merging |
+| Wrong, missing, expired, or reused `state` | Callback rejected, no data modified |
+| Reused authorization code or PKCE mismatch | No link created; no unauthorized new session issued |
+| ID token with wrong issuer, audience, signature, nonce, or expired | Link rejected |
+| Same external identity already linked to another account | Controlled rejection; no ownership transfer |
+| Two concurrent requests try linking the same identity to two accounts | At most one transaction succeeds per unique constraint |
+| User unlinks final method without a valid recovery path | Rejected or requires setting up an alternative method |
+| Account has access revoked in tenant A | Cannot access tenant A with disallowed sessions/tokens, even if still holding valid identity in tenant B |
+| Support agent requests moving a link without ownership proof | Link must not be changed |
+| User unlinks and then signs in again with that IdP | App does not auto-restore old link; follows sign-in/create/recovery per policy |
 
-Các chỉ số vận hành nên theo dõi gồm: tỷ lệ hoàn tất liên kết theo IdP và thiết bị, số xung đột định danh, số yêu cầu hỗ trợ liên quan, tỷ lệ callback thất bại theo nguyên nhân, thời gian phát hiện và xử lý liên kết trái phép, số lần thay đổi yếu tố nhạy cảm và tỷ lệ tài khoản bị khóa ngoài ý muốn. Chỉ số phải phân biệt người dùng hợp lệ với lưu lượng tự động và không ghi nhận dữ liệu bí mật trong telemetry.
+Operational metrics to monitor include: link completion rate by IdP and device, identity conflict counts, related support ticket volume, callback failure rates by reason, time to detect and remediate unauthorized links, sensitive factor change counts, and accidental lockout rates. Metrics should separate legitimate users from automated traffic and never record secrets in telemetry.
 
-## 12. Bài tập tự kiểm tra
+## 12. Self-check exercise
 
-Một nền tảng thương mại điện tử có tài khoản nội bộ đăng ký bằng email. Nền tảng thêm nút “Đăng nhập bằng tài khoản doanh nghiệp”. Có ba tình huống:
+An e-commerce platform has internal accounts registered via email. The platform adds a “Sign in with corporate account” button. There are three scenarios:
 
-1. Người dùng đang đăng nhập và chủ động muốn liên kết tài khoản doanh nghiệp.
-2. Người dùng chưa đăng nhập, IdP trả về email trùng với tài khoản nội bộ có sẵn.
-3. Một `issuer + subject` đã gắn với tài khoản A nhưng người dùng đang đăng nhập tài khoản B và bấm liên kết.
+1. A signed-in user intentionally wants to link their corporate account.
+2. An unauthenticated user signs in, and the IdP returns an email matching an existing internal account.
+3. An `issuer + subject` is already linked to account A, yet the user is signed in to account B and clicks link.
 
-Hãy thiết kế cách xử lý cho từng tình huống: **bằng chứng phải kiểm tra ở hai phía**, dữ liệu lưu liên kết, các trường hợp bị từ chối và phản hồi người dùng. Sau đó bổ sung hai tình huống tấn công qua `state`/callback và một tình huống khi mất phương thức đăng nhập cuối cùng.
+Design the handling for each scenario: **evidence verified on both sides**, stored link data, rejection cases, and user feedback. Then add two attack scenarios via `state`/callback and one scenario involving loss of the final sign-in method.
 
-**Gợi ý đáp án:** (1) Yêu cầu phiên tài khoản nội bộ, step-up phù hợp và một lần xác thực IdP hợp lệ; lưu liên kết bằng `issuer + subject` sau kiểm tra xung đột. (2) Không tự liên kết theo email; yêu cầu chứng minh quyền sở hữu tài khoản nội bộ hoặc đi theo luồng tạo tài khoản mới đúng chính sách. (3) Từ chối liên kết vì đã thuộc A; dùng quy trình xử lý xung đột riêng. Với callback, phải kiểm tra giao dịch một lần, ràng buộc phiên và toàn bộ xác minh OIDC/PKCE thích hợp. Với phương thức cuối cùng, cần cơ chế thay thế hoặc khôi phục đáng tin trước khi cho hủy.
+**Suggested answers:** (1) Require an internal account session, appropriate step-up, and a valid IdP authentication; store link via `issuer + subject` after conflict checks. (2) Do not auto-link by email; require proving ownership of the internal account or follow the new-account creation flow per policy. (3) Reject linking because it already belongs to A; use a separate conflict-resolution flow. For callbacks, validate single-use transactions, session binding, and full appropriate OIDC/PKCE checks. For the final method, require a trusted replacement or recovery mechanism before allowing removal.
 
 ---
 
-**Ghi nhớ:** account linking là **quyết định thay đổi cách một người có thể chứng minh quyền kiểm soát tài khoản ứng dụng**. Chỉ liên kết sau khi đã chứng minh quyền với **tài khoản đích** và **danh tính bên ngoài**, lưu khóa định danh có phạm vi rõ ràng, chống replay/xung đột, và giữ phân quyền cùng vòng đời tài khoản ở các cơ chế kiểm tra riêng.
+**Key takeaway:** account linking is a **decision that alters how someone can prove control over an application account**. Link only after proving authority over both the **target account** and the **external identity**, store clearly scoped identifier keys, defend against replay and conflicts, and keep authorization and account lifecycle in separate verification mechanisms.

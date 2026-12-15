@@ -1,359 +1,359 @@
-# Implicit Flow và lý do cần đánh giá lại hệ thống cũ
+# Implicit Flow and Why Legacy Systems Must Be Re-Evaluated
 
-Implicit Flow xuất hiện trong nhiều ứng dụng web cũ vì cho phép nhận token trực tiếp từ authorization response, không cần bước đổi authorization code tại token endpoint. Khi một hệ thống tiếp tục chạy ổn định, đội vận hành dễ giữ nguyên luồng này mà không xem lại giả định bảo mật ban đầu.
+Implicit Flow appears in many legacy web applications because it allows receiving tokens directly from the authorization response without an authorization code exchange step at the token endpoint. When a system continues running stably, operations teams easily leave this flow in place without revisiting its initial security assumptions.
 
-Điểm cần đánh giá là **token được đưa qua front channel của trình duyệt, ai có thể quan sát hoặc xử lý nó và ứng dụng xác minh sự liên kết của response như thế nào**. Việc Keycloak vẫn hỗ trợ một lựa chọn cấu hình không tự chứng minh lựa chọn đó phù hợp với kiến trúc hiện tại.
+What must be evaluated is **that tokens travel through the browser front channel, who can observe or process them, and how the application verifies response binding**. The fact that Keycloak still supports a configuration option does not on its own prove that option fits the current architecture.
 
-Với ứng dụng trình duyệt có thể nâng cấp, hướng thiết kế cần ưu tiên xem xét là Authorization Code cùng PKCE S256, kết hợp client authentication khi client có khả năng giữ credential. Quyết định còn phải tính đến cách lưu token, XSS, phiên ứng dụng và những consumer cũ cần chuyển đổi.
+For browser applications that can be upgraded, the design direction to prioritize is Authorization Code with PKCE S256, combined with client authentication when the client can hold credentials. The decision must also account for token storage, XSS, application sessions, and legacy consumers needing migration.
 
-## 1. Nhận diện đúng loại luồng
+## 1. Identifying the Actual Flow Type
 
-Không chỉ đọc tên thư viện hoặc tên project. Cần quan sát `response_type` thực tế của authorization request và loại dữ liệu trở về callback.
+Do not merely read the library name or project name. Inspect the actual `response_type` of the authorization request and the type of data returning to the callback.
 
-| Response type | Phân loại | Dữ liệu đáng chú ý ở authorization response |
+| Response type | Classification | Notable data in authorization response |
 |---|---|---|
-| `code` | Authorization Code | Code để đổi token ở bước sau |
-| `id_token` | OIDC Implicit | ID token trực tiếp |
-| `id_token token` | OIDC Implicit | ID token và access token trực tiếp |
-| `token` | OAuth implicit | Access token trực tiếp; không tự tạo hợp đồng đăng nhập OIDC |
-| Các tổ hợp `code` với token | Hybrid | Có code nhưng vẫn có dữ liệu token qua front channel theo tổ hợp |
+| `code` | Authorization Code | Code to exchange for tokens in a subsequent step |
+| `id_token` | OIDC Implicit | ID token directly |
+| `id_token token` | OIDC Implicit | ID token and access token directly |
+| `token` | OAuth implicit | Access token directly; does not establish an OIDC login contract on its own |
+| Combinations of `code` with tokens | Hybrid | Has a code yet still passes token data via front channel per combination |
 
-Không coi một luồng có chữ `code` là tự động giống code flow thuần. Một hybrid response có thể vẫn đưa access token hoặc ID token qua trình duyệt ngay ở bước cấp phép.
+Do not assume a flow containing `code` automatically behaves like pure code flow. A hybrid response can still send an access token or ID token through the browser right at the authorization step.
 
-Tên luồng trên giao diện Keycloak hoặc trong thư viện có thể khác theo phiên bản. Giá trị request và response thực tế là bằng chứng quan trọng để phân loại.
+Flow names in the Keycloak UI or in libraries may vary across versions. Actual request and response values are the key evidence for classification.
 
-## 2. Implicit Flow đưa token đến ứng dụng như thế nào?
+## 2. How Does Implicit Flow Deliver Tokens to the Application?
 
-Ví dụ OIDC implicit request yêu cầu:
+Example OIDC implicit request parameters:
 
 ```text
 response_type=id_token token
 client_id=legacy-portal
 scope=openid
-state=<gia-tri-giao-dich>
-nonce=<nonce-cua-giao-dich>
+state=<transaction-value>
+nonce=<transaction-nonce>
 ```
 
-Đây chỉ là các tham số minh họa, không phải authorization request đầy đủ.
+These are illustrative parameters only, not a complete authorization request.
 
-Với cách trả fragment thường gặp, callback có thể có dạng:
+With the common fragment response mode, the callback may look like:
 
 ```text
 https://legacy.example.test/callback
   #access_token=<token>
   &id_token=<token>
   &token_type=Bearer
-  &expires_in=<thoi-han>
-  &state=<gia-tri>
+  &expires_in=<lifetime>
+  &state=<value>
 ```
 
-JavaScript tại callback đọc fragment, xử lý token và đưa ứng dụng vào trạng thái đăng nhập theo implementation.
+JavaScript on the callback reads the fragment, processes the tokens, and puts the application into a logged-in state per implementation.
 
 ```mermaid
 sequenceDiagram
-    participant B as Trình duyệt
-    participant L as Ứng dụng cũ
+    participant B as Browser
+    participant L as Legacy App
     participant K as Keycloak
     participant A as API
-    B->>K: Authorization request yêu cầu token trực tiếp
-    K->>K: Xác thực người dùng và điều kiện cấp phép
-    K-->>B: Authorization response mang token qua front channel
-    B->>L: Tải callback và xử lý dữ liệu trả về
-    L->>L: Xác minh response, quản lý token
-    L->>A: Gọi API bằng access token
-    A->>A: Xác minh token và phân quyền
+    B->>K: Authorization request asking for direct tokens
+    K->>K: Authenticate user and check authorization conditions
+    K-->>B: Authorization response carrying tokens via front channel
+    B->>L: Load callback and process returned data
+    L->>L: Verify response, manage tokens
+    L->>A: Call API with access token
+    A->>A: Verify token and authorize
 ```
 
-Không có bước code đổi token làm trung gian theo mô hình code flow thuần. Vì vậy, không thể thêm một tham số PKCE vào request implicit rồi coi kiến trúc đã được chuyển đổi.
+There is no intermediate code-exchange step as in pure code flow. Therefore, you cannot simply add a PKCE parameter to an implicit request and consider the architecture migrated.
 
-## 3. Vì sao luồng này từng được sử dụng?
+## 3. Why Was This Flow Used Previously?
 
-Các ứng dụng chạy hoàn toàn trong trình duyệt không giữ được shared secret tĩnh an toàn. Trong các thiết kế trước đây, việc nhận token trực tiếp giúp tránh yêu cầu browser thực hiện một bước trao đổi token mà hệ sinh thái và thư viện chưa hỗ trợ tốt theo cách mong muốn.
+Applications running entirely in the browser cannot safely hold a static shared secret. In earlier designs, receiving tokens directly avoided requiring the browser to perform a token-exchange step that the ecosystem and libraries did not yet support cleanly as desired.
 
-Các giả định đó cần được kiểm tra lại khi:
+Those assumptions must be revisited when:
 
-- Thư viện và server hỗ trợ code flow với PKCE phù hợp.
-- Hệ thống đã có backend/BFF có thể giữ token ở máy chủ.
-- Ứng dụng có thêm API hoặc dữ liệu nhạy cảm.
-- Token có nhiều role hoặc phạm vi rộng hơn trước.
-- Cách chạy silent renew phụ thuộc cookie/iframe không còn ổn định.
-- Frontend tải nhiều mã bên thứ ba hoặc có lịch sử XSS.
+- Libraries and servers support code flow with PKCE properly.
+- The system now has a backend/BFF able to keep tokens on the server.
+- The application has added more APIs or sensitive data.
+- Tokens carry broader roles or scopes than before.
+- Silent renew relying on cookies/iframes is no longer reliable.
+- The frontend loads more third-party scripts or has a history of XSS.
 
-Không cần chứng minh hệ thống đã bị khai thác mới bắt đầu rà soát. Một lựa chọn có lý do trong kiến trúc cũ có thể không còn là lựa chọn tốt cho nhu cầu hiện tại.
+You do not need proof that the system was already exploited before starting a review. A choice that made sense in an older architecture may no longer be a good choice for current needs.
 
-## 4. Rủi ro cốt lõi: token qua front channel
+## 4. Core Risk: Tokens Over the Front Channel
 
-Access token là bằng chứng truy cập. Khi đưa nó trực tiếp qua trình duyệt, phải đánh giá mọi thành phần có thể đọc, lưu hoặc xử lý dữ liệu đó.
+An access token is an access proof. When sending it directly through the browser, you must evaluate every component capable of reading, storing, or processing that data.
 
-Các bề mặt cần xem gồm:
+Surfaces to examine include:
 
-- JavaScript của callback và những script cùng trang.
-- Lịch sử/trạng thái điều hướng và công cụ quan sát phía client.
-- Mã theo dõi lỗi có thu thập toàn bộ URL.
-- Extension hoặc thành phần có quyền quan sát trình duyệt theo mô hình môi trường.
-- Cách ứng dụng lưu token sau khi nhận.
-- Domain callback và nội dung được phục vụ tại cùng origin.
+- Callback JavaScript and co-hosted scripts on the same page.
+- Navigation history/state and client-side observability tools.
+- Error-tracking code that captures full URLs.
+- Extensions or components permitted to observe the browser under the environment model.
+- How the application stores tokens after receiving them.
+- The callback domain and content served from the same origin.
 
-### Fragment không được gửi như query trong HTTP thông thường
+### Fragments are not sent like queries in normal HTTP
 
-Cần mô tả chính xác: fragment sau `#` không được trình duyệt gửi như một phần request HTTP thông thường đến server callback, và không trở thành fragment trong Referer thông thường.
+Be accurate here: a fragment after `#` is not sent by the browser as part of a normal HTTP request to the callback server, and does not become a fragment in normal Referer headers.
 
-Vì vậy, không nói rằng mọi implicit token trong fragment tự động nằm trong access log của web server. Nó có thể bị lộ qua JavaScript, telemetry thu thập URL đầy đủ hoặc cách xử lý riêng của ứng dụng.
+Therefore, do not claim that every implicit token in a fragment automatically lands in web server access logs. It can leak via JavaScript, telemetry capturing full URLs, or custom application handling.
 
-Nếu hệ thống cũ/tùy biến đặt token trong query, rủi ro log và truyền URL lại khác. Không chuyển token sang query như một cách sửa lỗi fragment.
+If a legacy/custom system places tokens in query parameters, URL logging and forwarding risks are different. Do not move tokens into query strings as a "fix" for fragments.
 
-Một response mode khác như form post, khi được hỗ trợ và dùng đúng, có thể giảm một số phơi lộ qua URL. Nó không tự tạo ra bước đổi code với PKCE hoặc loại bỏ mọi rủi ro của token qua browser.
+Another response mode such as form post, when supported and used properly, can reduce some URL exposure. It does not create a code exchange step with PKCE or eliminate all risks of tokens passing through the browser.
 
-## 5. Rủi ro response injection và nhầm ngữ cảnh
+## 5. Risks of Response Injection and Context Confusion
 
-Ứng dụng không chỉ cần biết token có chữ ký đúng. Nó phải biết response thuộc giao dịch đăng nhập mà nó đã bắt đầu và dành cho đúng client.
+An application needs more than knowing a token has a valid signature. It must know the response belongs to the login transaction it started and was intended for the right client.
 
-Nếu bỏ qua liên kết này, một response khác có thể bị đưa vào callback, gây nhầm danh tính hoặc trộn token không cùng ngữ cảnh.
+If this binding is skipped, another response can be injected into the callback, causing identity confusion or mixing tokens across contexts.
 
-Với OIDC implicit, cần xử lý đầy đủ theo giao thức và thư viện phù hợp, bao gồm:
+With OIDC implicit, full handling per appropriate protocol and library is required, including:
 
-- State và liên kết transaction theo thiết kế.
-- Nonce bắt buộc của luồng implicit và đối chiếu đúng giao dịch.
-- Chữ ký/thuật toán của ID token bằng nguồn khóa đã tin cậy.
-- Issuer, audience, thời hạn và các điều kiện liên quan.
-- Liên kết access token với ID token bằng kiểm tra hash như `at_hash` khi luồng yêu cầu.
-- Loại token và mục đích sử dụng đúng.
+- State and transaction binding per design.
+- Mandatory nonce of the implicit flow matched to the exact transaction.
+- ID token signature/algorithm using a trusted key source.
+- Issuer, audience, expiration, and related conditions.
+- Access token to ID token binding via hash checks such as `at_hash` when required by the flow.
+- Correct token type and intended usage.
 
-Không tự viết một parser lấy `sub` rồi coi người dùng đã đăng nhập. Không chấp nhận một ID token dành cho client khác chỉ vì cùng Keycloak ký.
+Do not hand-write a parser that extracts `sub` and treats the user as logged in. Do not accept an ID token meant for another client just because the same Keycloak signed it.
 
-### OAuth access token không tự là hợp đồng đăng nhập
+### An OAuth access token is not a login contract on its own
 
-Response `token` theo OAuth không có cùng ý nghĩa với một ID token OIDC đã được xác minh. Nếu ứng dụng cũ dùng bất kỳ access token giải mã được để tạo phiên đăng nhập, phải đánh giá lại cách xác định danh tính và bên nhận.
+An OAuth `token` response does not carry the same semantics as a verified OIDC ID token. If a legacy application uses any decodable access token to create a login session, re-evaluate how identity and recipients are determined.
 
-API vẫn kiểm tra access token theo issuer, audience, thời hạn, quyền và tài nguyên. Việc frontend coi người dùng đã đăng nhập không thay quyền quyết định của API.
+APIs still check access tokens for issuer, audience, expiration, permissions, and resources. The frontend considering a user logged in does not override the API's authorization decision.
 
-## 6. PKCE cải thiện phần nào khi chuyển sang code flow?
+## 6. What Does PKCE Improve When Moving to Code Flow?
 
-Trong code flow với PKCE, browser nhận một code ngắn hạn. Bên đổi code cần chứng minh sở hữu verifier tương ứng challenge của transaction.
+In code flow with PKCE, the browser receives a short-lived code. The party exchanging the code must prove possession of the verifier matching the transaction's challenge.
 
 ```text
 Authorization Code + PKCE:
-  front channel nhận code
-  token endpoint kiểm tra code, client và verifier
+  front channel receives code
+  token endpoint verifies code, client, and verifier
 
 Implicit:
-  front channel nhận token theo response type
-  không có bước đổi code tương ứng để verifier bảo vệ
+  front channel receives tokens per response type
+  no corresponding code-exchange step for a verifier to protect
 ```
 
-PKCE giúp chống những tình huống bên không có verifier cố đổi code bị chặn hoặc lấy được. Nó không làm access token không thể bị đánh cắp sau khi đã đến ứng dụng.
+PKCE helps defend against cases where a party lacking the verifier tries to exchange an intercepted or captured code. It does not make an access token unstealable after it arrives at the application.
 
-Hai giới hạn cần hiểu:
+Two limits to understand:
 
-1. Code flow với PKCE vẫn cần state/nonce và xác minh token theo luồng phù hợp.
-2. Nếu SPA nhận token và lưu trong môi trường JavaScript, XSS vẫn có thể tác động token hoặc hành động trong phiên.
+1. Code flow with PKCE still requires state/nonce and flow-appropriate token verification.
+2. If an SPA receives tokens and keeps them in the JavaScript environment, XSS can still affect tokens or perform actions within the session.
 
-Không quảng bá việc đổi response type như giải pháp cho mọi nguy cơ frontend. Nó là thay đổi quan trọng của luồng, đi cùng các kiểm soát khác.
+Do not promote changing `response_type` as a cure-all for every frontend threat. It is a major flow improvement that goes hand in hand with other controls.
 
-## 7. Public client không cần được biến thành confidential client
+## 7. Public Clients Do Not Need to Be Turned into Confidential Clients
 
-Một SPA có thể dùng Authorization Code với PKCE mà không có shared secret tĩnh trong browser.
+An SPA can use Authorization Code with PKCE without any static shared secret in the browser.
 
-Sai lầm thường gặp là cho rằng muốn bỏ implicit thì phải đưa client secret vào frontend. Secret trong bundle, file cấu hình được phân phối hoặc mã đã làm rối vẫn không được giữ kín trước người sử dụng.
+A common mistake is thinking that dropping implicit requires putting a client secret into the frontend. A secret in a bundle, distributed config file, or obfuscated code is still not kept secret from users.
 
-Nếu có backend/BFF thực hiện token exchange, backend có thể dùng credential máy chủ theo cấu hình. Khi đó phải xác định rõ:
+If a backend/BFF performs the token exchange, the backend can use server credentials per configuration. In that case, clearly define:
 
 ```text
-ai giữ PKCE verifier?
-ai gọi token endpoint?
-ai giữ access/refresh token?
-trình duyệt nhận token hay cookie phiên ứng dụng?
-API nào nhận token từ thành phần nào?
+who holds the PKCE verifier?
+who calls the token endpoint?
+who holds access/refresh tokens?
+does the browser receive tokens or an application session cookie?
+which APIs receive tokens from which component?
 ```
 
-Code flow không tự giữ token khỏi browser trong mọi kiến trúc. Điều đó phụ thuộc việc token request và lưu token nằm ở SPA hay backend.
+Code flow does not automatically keep tokens out of the browser in every architecture. That depends on whether the token request and token storage live in the SPA or a backend.
 
-BFF có thể giảm việc phân phối bearer token cho JavaScript, nhưng cần bảo vệ cookie, CSRF, phiên và API tương ứng. XSS vẫn có thể gây hành động dưới phiên theo khả năng của ứng dụng.
+A BFF can reduce distributing bearer tokens to JavaScript, but it requires protecting cookies, CSRF, sessions, and corresponding APIs. XSS can still trigger actions within the session up to the application's capabilities.
 
-## 8. Lưu token và phạm vi quyền cần được rà soát cùng lúc
+## 8. Token Storage and Permission Scope Must Be Reviewed Together
 
-Một migration luồng nhưng vẫn giữ token rộng quyền và tồn tại lâu có thể để lại phần lớn tác động của sự cố.
+Migrating the flow while keeping broad, long-lived tokens can leave most of the incident impact intact.
 
-Cần xem:
+Review:
 
-| Thành phần | Câu hỏi |
+| Component | Question |
 |---|---|
-| Role/scope | Client có nhận quyền ngoài nhiệm vụ không? |
-| Audience | Token có dành đúng API không? |
-| Thời hạn | Quyền cũ có thể tồn tại bao lâu khi token bị lấy hoặc quyền bị thu hồi? |
-| Lưu trữ | Token ở bộ nhớ, storage trình duyệt hay backend? |
-| XSS | Mã cùng origin và thư viện bên thứ ba được quản trị ra sao? |
-| Logout/thu hồi | Dừng phiên có tác động gì đến token đã phát hành? |
-| Telemetry | URL, fragment hoặc token có bị thu thập không? |
+| Roles/scopes | Does the client receive permissions beyond its job? |
+| Audience | Is the token targeted to the right API? |
+| Lifetime | How long can stale permissions survive if a token is taken or permissions revoked? |
+| Storage | Are tokens in memory, browser storage, or backend? |
+| XSS | How are same-origin code and third-party libraries governed? |
+| Logout/revocation | What effect does ending the session have on issued tokens? |
+| Telemetry | Are URLs, fragments, or tokens being collected? |
 
-LocalStorage và sessionStorage đều có thể bị JavaScript trong ngữ cảnh phù hợp đọc; khác biệt thời gian lưu không biến chúng thành nơi chống XSS. Lưu trong bộ nhớ giảm một số độ bền của dữ liệu nhưng không chống mọi mã độc đang chạy trong trang.
+Both `localStorage` and `sessionStorage` can be read by JavaScript in the same context; differing persistence durations do not make them XSS-proof. Keeping tokens in memory reduces some persistence, yet does not stop all malicious code running in the page.
 
-Không có một lựa chọn lưu trữ tự giải quyết toàn bộ bảo mật. Cần chọn kiến trúc theo yêu cầu và kiểm chứng những ranh giới thực tế.
+No single storage option solves security on its own. Choose the architecture to fit requirements and verify actual boundaries.
 
-## 9. Silent renew và phiên SSO
+## 9. Silent Renew and SSO Sessions
 
-Ứng dụng implicit thường cần cách lấy token mới vì không dựa vào refresh token như một luồng code được cấu hình tương ứng. Một cách cũ là gọi authorization endpoint không tương tác, đôi khi qua iframe với `prompt=none`.
+Implicit applications often need a way to obtain fresh tokens because they do not rely on refresh tokens like a suitably configured code flow. An older approach is calling the authorization endpoint non-interactively, sometimes through an iframe with `prompt=none`.
 
-Cách này phụ thuộc vào:
+This approach depends on:
 
-- Phiên SSO còn hiệu lực.
-- Cookie được gửi trong ngữ cảnh trình duyệt đó.
-- Frame policy cho phép kiến trúc nhúng tương ứng.
-- Authentication flow không yêu cầu tương tác mới.
-- Logic xử lý lỗi của thư viện.
+- An active SSO session.
+- Cookies being sent in that browser context.
+- Frame policy allowing that embedded architecture.
+- The authentication flow not requiring fresh interaction.
+- The library's error-handling logic.
 
-Chính sách cookie bên thứ ba hoặc hạn chế trình duyệt có thể làm luồng không tương tác thất bại dù Keycloak và credential vẫn đúng.
+Third-party cookie policies or browser restrictions can cause non-interactive flows to fail even when Keycloak and credentials are valid.
 
-Không chữa bằng cách mở Web Origins thành wildcard. CORS, frame policy và cookie là các lớp khác nhau. Không bỏ required action hoặc MFA chỉ để silent renew luôn thành công.
+Do not fix this by opening Web Origins to a wildcard. CORS, frame policy, and cookies are separate layers. Do not disable required actions or MFA just so silent renew always succeeds.
 
-Khi chuyển code flow, phải kiểm tra chiến lược làm mới token/phiên mới thay vì giữ nguyên giả định cũ. Refresh token, nếu được cấp, là một bằng chứng nhạy cảm cần bảo vệ và có vòng đời riêng.
+When migrating to code flow, verify the new token/session refresh strategy instead of preserving legacy assumptions. Refresh tokens, when issued, are sensitive evidence requiring protection and a dedicated lifecycle.
 
-## 10. Kiểm kê hệ thống cũ bằng bằng chứng thực tế
+## 10. Inventorying Legacy Systems with Real Evidence
 
-Một cuộc rà soát nên thu thập dữ liệu đã lọc, không sao chép token thật vào tài liệu.
+A review should collect filtered data without copying real tokens into documentation.
 
-### Đường đăng nhập
+### Login path
 
-- Client ID, realm và chủ sở hữu.
-- `response_type`, `response_mode`, scope thực tế.
-- Redirect URI và cách callback được phục vụ.
-- Thư viện/phiên bản và cấu hình flow.
-- State, nonce và các bước xác minh đang có.
+- Client ID, realm, and owner.
+- Actual `response_type`, `response_mode`, and scopes.
+- Redirect URIs and how the callback is served.
+- Library/version and flow configuration.
+- State, nonce, and existing verification checks.
 
-### Dữ liệu token
+### Token data
 
-- Token nào đi qua browser.
-- Audience và các quyền được phát hành.
-- Thời hạn, cách làm mới và cơ chế logout.
-- Nơi lưu token, proxy/gateway và hệ thống quan sát liên quan.
+- Which tokens pass through the browser.
+- Audience and issued permissions.
+- Lifetimes, refresh method, and logout mechanism.
+- Token storage locations, proxies/gateways, and related observability tools.
 
-### Consumer
+### Consumers
 
-- Các ứng dụng web, mobile hoặc phiên bản cũ dùng cùng client.
-- API chấp nhận loại token nào.
-- Có consumer đang nhầm ID token với access token không.
-- Những domain/callback còn thuộc quyền quản lý hay đã ngừng sử dụng.
+- Web apps, mobile apps, or older versions sharing the same client.
+- Which token types APIs accept.
+- Whether any consumer confuses ID tokens with access tokens.
+- Whether domains/callbacks are still under active ownership or decommissioned.
 
-Không dựa riêng vào access log server để kết luận không có token trong fragment, vì fragment không được gửi theo request HTTP thông thường. Cần quan sát browser và mã xử lý callback bằng cách bảo vệ dữ liệu nhạy cảm.
+Do not rely solely on server access logs to conclude no tokens are in fragments, since fragments are not sent on normal HTTP requests. Inspect the browser and callback handler while protecting sensitive data.
 
-## 11. Kế hoạch chuyển sang Authorization Code với PKCE
+## 11. Plan for Migrating to Authorization Code with PKCE
 
-### Bước 1: Xác định kiến trúc đích
+### Step 1: Define the target architecture
 
-Chọn SPA trao đổi trực tiếp hoặc backend/BFF dựa trên yêu cầu. Xác định nơi giữ verifier, credential, token và phiên ứng dụng.
+Choose direct SPA exchange or backend/BFF based on requirements. Define where the verifier, credentials, tokens, and application session live.
 
-### Bước 2: Chuẩn bị client và thư viện
+### Step 2: Prepare the client and library
 
-Cấu hình code flow/Standard Flow phù hợp, PKCE S256 theo hồ sơ và client authentication đúng loại client. Giới hạn redirect URI và scope theo nhu cầu.
+Configure the right code flow / Standard Flow, PKCE S256 per profile, and client authentication matching client type. Restrict redirect URIs and scopes to what is needed.
 
-Nếu SPA gọi token endpoint cross-origin, chuẩn bị Web Origins đúng. Backend gọi token endpoint không chịu CORS của browser.
+If the SPA calls the token endpoint cross-origin, configure Web Origins properly. A backend calling the token endpoint is not subject to browser CORS.
 
-### Bước 3: Cập nhật xử lý transaction và callback
+### Step 3: Update transaction and callback handling
 
-Callback cần nhận code, kiểm state/transaction và đổi code với verifier đúng. Sau đó xác minh ID token và thiết lập phiên theo thiết kế.
+The callback must receive the code, verify state/transaction, and exchange the code with the right verifier. Then verify the ID token and establish the session per design.
 
-Không để parser implicit cũ tiếp tục chấp nhận token từ fragment như một đường đăng nhập thay thế không được quản trị.
+Do not leave the old implicit parser accepting tokens from fragments as an ungoverned fallback login path.
 
-### Bước 4: Kiểm tra token và API
+### Step 4: Verify tokens and APIs
 
-So sánh claim/role/audience với hợp đồng ứng dụng, xử lý schema và những khác biệt của luồng. Kiểm tra cả trường hợp phải bị từ chối.
+Compare claims/roles/audiences against the application contract, handling schema and flow differences. Test cases that must be rejected too.
 
-### Bước 5: Triển khai có phạm vi và thời hạn chuyển tiếp
+### Step 5: Roll out with scope and a transition deadline
 
-Có thể dùng client mới hoặc thay cấu hình client hiện có theo kế hoạch. Mỗi cách có ảnh hưởng đến Client ID, role namespace, scope, audience, phiên và consumer.
+You can use a new client or update the existing client's configuration per plan. Each option affects Client ID, role namespaces, scopes, audiences, sessions, and consumers.
 
-Nếu cần giữ hai luồng tạm thời, ghi rõ consumer nào còn dùng implicit, thời hạn và chủ sở hữu migration. Không để trạng thái “tạm thời” trở thành mặc định vô hạn.
+If both flows must coexist temporarily, document which consumers still use implicit, the deadline, and the migration owner. Do not let "temporary" become the permanent default.
 
-### Bước 6: Tắt đường cũ và kiểm chứng
+### Step 6: Disable the old path and verify
 
-Sau khi consumer đã chuyển, tắt khả năng implicit tương ứng trong Keycloak và cấu hình liên quan. Thử một request implicit cũ để xác nhận bị từ chối theo kế hoạch.
+Once consumers have migrated, disable the corresponding implicit capability in Keycloak and related config. Send an old implicit request to confirm it is rejected as planned.
 
-Việc ứng dụng mới gửi `response_type=code` chưa đủ nếu client vẫn cho phép request implicit ngoài dự kiến. Phải dọn cả khả năng server và parser/consumer cũ.
+Having the new app send `response_type=code` is not enough if the client still allows unexpected implicit requests. Clean up both server capabilities and old parsers/consumers.
 
-## 12. Những điểm cần chú ý trong cấu hình Keycloak
+## 12. Details to Watch in Keycloak Configuration
 
-Một client có thể có các lựa chọn về Standard Flow, Implicit Flow và những capabilities khác tùy phiên bản giao diện.
+A client may expose options for Standard Flow, Implicit Flow, and other capabilities depending on UI version.
 
-Cần kiểm tra:
+Check:
 
-- Standard Flow phục vụ kiến trúc code mới đã được bật và kiểm chứng.
-- Implicit Flow có còn bật cho client nào và lý do gì.
-- Client Policies có thể thực thi những yêu cầu nào trong phiên bản đang dùng.
-- PKCE S256 được yêu cầu theo hồ sơ, không chỉ do frontend tự nguyện gửi.
-- Client authentication phù hợp public/confidential client.
-- Default/optional client scopes không mở rộng quyền ngoài kế hoạch.
-- Valid Redirect URIs và Web Origins đúng phạm vi riêng của từng cấu hình.
+- Standard Flow serving the new code architecture is enabled and verified.
+- Which clients still have Implicit Flow enabled and why.
+- Which requirements Client Policies can enforce in the active version.
+- PKCE S256 is required by profile, not merely sent voluntarily by the frontend.
+- Client authentication matches public/confidential client.
+- Default/optional client scopes do not expand permissions beyond plan.
+- Valid Redirect URIs and Web Origins match each configuration's own scope.
 
-Không bật Direct Access Grants hoặc gán secret frontend để thay cho việc sửa code flow. Không mở wildcard callback để làm phiên bản thư viện cũ tiếp tục chạy mà không đánh giá rủi ro.
+Do not enable Direct Access Grants or assign a frontend secret instead of fixing code flow. Do not open wildcard callbacks just to keep an old library version running without risk evaluation.
 
-Nếu policy bao phủ nhiều client, thử từng nhóm trước khi triển khai. Một yêu cầu dành cho browser không nhất thiết phù hợp worker hoặc client SAML.
+If a policy covers multiple clients, test per group before rollout. A requirement meant for browsers may not suit workers or SAML clients.
 
-## 13. Kiểm soát trong giai đoạn chưa chuyển đổi xong
+## 13. Controls While Migration Is Still Incomplete
 
-Nếu chưa thể loại bỏ implicit ngay, cần giới hạn thời gian và giữ những kiểm soát còn có thể thực hiện:
+If implicit cannot be removed immediately, time-box it and maintain feasible controls:
 
-- Xác minh response OIDC đầy đủ theo luồng, gồm nonce và hash liên quan.
-- Thu hẹp redirect URI, scope, role và audience.
-- Bảo vệ callback khỏi script không cần thiết và xử lý dữ liệu URL an toàn.
-- Không ghi token/fragment đầy đủ vào telemetry.
-- Kiểm soát XSS và các nguồn mã frontend.
-- Hiểu thời hạn token, chiến lược làm mới và thu hồi.
-- Theo dõi consumer còn dùng đường cũ và kế hoạch nâng cấp.
+- Fully verify OIDC responses per flow, including nonce and relevant hashes.
+- Narrow redirect URIs, scopes, roles, and audiences.
+- Protect the callback from unnecessary scripts and handle URL data safely.
+- Never record full tokens/fragments in telemetry.
+- Control XSS and frontend code sources.
+- Understand token lifetimes, refresh strategy, and revocation.
+- Track remaining consumers on the old path and upgrade schedules.
 
-Làm sạch fragment khỏi lịch sử sau xử lý có thể giảm một số phơi lộ về sau. Nó không bảo vệ dữ liệu khỏi mã đã có khả năng đọc fragment trước thời điểm làm sạch.
+Stripping the fragment from browser history after processing can reduce later exposure. It does not protect data from code already able to read the fragment before cleanup runs.
 
-Những biện pháp này giúp quản trị giai đoạn chuyển tiếp, không biến implicit thành code flow với PKCE. Ngoại lệ cần có trách nhiệm, phạm vi và tiêu chí kết thúc cụ thể.
+These measures help govern the transition period; they do not turn implicit into code flow with PKCE. Exceptions need accountability, scope, and concrete exit criteria.
 
-## 14. Token cũ và logout sau migration
+## 14. Old Tokens and Logout After Migration
 
-Tắt một response type chủ yếu chặn các lần cấp mới theo đường đó. Nó không tự sửa token đã phát hành hoặc mọi phiên ứng dụng đang tồn tại.
+Disabling a response type primarily blocks new issuances along that path. It does not automatically alter already-issued tokens or all existing application sessions.
 
-Cần đánh giá riêng:
+Evaluate separately:
 
 ```text
-ngừng phát hành qua implicit
-kết thúc phiên tại client/Keycloak theo nhu cầu
-hiệu lực access token cũ ở API
-refresh/session/cache mà consumer đang giữ
+stop issuance via implicit
+end client/Keycloak sessions as needed
+validity of old access tokens at APIs
+refresh/session/caches held by consumers
 ```
 
-API xác minh JWT cục bộ có thể tiếp tục chấp nhận token cũ còn hạn nếu không có cơ chế thu hồi bổ sung phù hợp. Vì vậy kế hoạch kết thúc implicit cần tính cả thời gian tồn tại của bằng chứng cũ.
+APIs verifying JWTs locally can keep accepting unexpired old tokens unless additional appropriate revocation mechanisms exist. Therefore, the plan to retire implicit must account for the remaining lifetime of old proofs.
 
-Nếu phát hiện token bị lộ, không chỉ đổi response type rồi kết luận sự cố đã được chặn. Cần điều tra phạm vi quyền, token/phiên liên quan và hành động tại API.
+If token exposure is discovered, do not just flip the response type and declare the incident contained. Investigate permission scope, related tokens/sessions, and API activity.
 
-## 15. Tình huống áp dụng
+## 15. Applied Scenario
 
-Một portal cũ dùng `response_type=id_token token`, lưu token trong trình duyệt và dùng iframe cho silent renew. Gần đây, ứng dụng có thêm chức năng xuất hóa đơn và telemetry bắt đầu thu thập URL đầy đủ ở phía client.
+A legacy portal uses `response_type=id_token token`, stores tokens in the browser, and uses an iframe for silent renew. Recently, the app added invoice export and telemetry began collecting full URLs client-side.
 
-Rà soát phát hiện ba vấn đề độc lập:
+A review uncovers three independent issues:
 
-1. Access token đi qua callback browser và có thể bị xử lý bởi mã telemetry.
-2. Token chứa quyền export dù đa số người dùng chỉ cần đọc trong phiên đó.
-3. Silent renew phụ thuộc cookie/iframe, gây lỗi không đồng đều giữa môi trường trình duyệt.
+1. Access tokens pass through the browser callback and can be processed by telemetry code.
+2. Tokens contain export permissions even though most users only need read access in that session.
+3. Silent renew relies on cookies/iframes, causing inconsistent failures across browser environments.
 
-Kế hoạch phù hợp cần chuyển luồng cùng thư viện, giới hạn role/scope, sửa cách thu thập dữ liệu và kiểm chứng cơ chế làm mới token. Chỉ đổi `response_type` không tự sửa telemetry hoặc quyền export rộng.
+A sound plan must migrate the flow with the library, restrict roles/scopes, fix data collection, and verify the token refresh mechanism. Changing `response_type` alone does not automatically fix telemetry or broad export permissions.
 
-Sau triển khai, đội nền tảng phải xác nhận code được đổi bằng verifier đúng, token đáp ứng hợp đồng, API từ chối hành động ngoài quyền và request implicit cũ không còn được chấp nhận ngoài ngoại lệ đã duyệt.
+Post-deployment, the platform team must confirm codes are exchanged with the right verifier, tokens meet the contract, APIs reject out-of-privilege actions, and old implicit requests are no longer accepted outside approved exceptions.
 
-## 16. Ma trận kiểm chứng đánh giá lại hệ thống cũ
+## 16. Legacy Re-Evaluation Verification Matrix
 
-| Trường hợp | Điều cần xác nhận |
+| Case | What to confirm |
 |---|---|
-| Quan sát authorization request thực tế | Phân loại đúng implicit, code hoặc hybrid |
-| Token nằm trong fragment | Không giả định có trong HTTP log; kiểm tra JavaScript/telemetry |
-| Response có nonce sai hoặc không khớp transaction | Không tạo phiên đăng nhập hợp lệ |
-| ID token sai issuer/audience | Bị từ chối dù chữ ký có thể hợp lệ ở nguồn khác |
-| Access token/ID token không được liên kết đúng theo luồng | Không bỏ qua kiểm tra hash bắt buộc |
-| API nhận ID token | Không dùng thay access token đúng mục đích |
-| Code flow mới thiếu/sai verifier | Bị từ chối khi PKCE được yêu cầu |
-| SPA sau migration | Không chứa client secret tĩnh |
-| Backend/BFF sau migration | Credential/token và cookie phiên được bảo vệ theo thiết kế |
-| Token mới quá nhiều role hoặc sai audience | Không coi migration luồng là hoàn tất |
-| Client vẫn bật implicit | Có lý do, phạm vi và thời hạn hoặc được tắt |
-| Request implicit cũ sau khi tắt | Bị từ chối theo kế hoạch |
-| Browser/consumer cũ chưa nâng cấp | Có hành vi xử lý và mốc kết thúc rõ ràng |
-| Token cũ sau khi tắt implicit | Hiệu lực được đánh giá riêng |
-| Silent renew/refresh/logout | Được kiểm chứng theo kiến trúc mới |
-| Audit và telemetry | Không chứa token hoặc dữ liệu callback nhạy cảm nguyên vẹn |
+| Observe actual authorization request | Correctly classified as implicit, code, or hybrid |
+| Token in fragment | Do not assume it appears in HTTP logs; check JavaScript/telemetry |
+| Response with wrong or mismatched transaction nonce | Does not create a valid login session |
+| ID token with wrong issuer/audience | Rejected even if signature could be valid elsewhere |
+| Access token / ID token not properly bound per flow | Mandatory hash checks are not skipped |
+| API receives ID token | Not accepted in place of proper access token |
+| New code flow missing/wrong verifier | Rejected when PKCE is required |
+| SPA after migration | Contains no static client secret |
+| Backend/BFF after migration | Credentials/tokens and session cookies protected per design |
+| New token has too many roles or wrong audience | Flow migration is not considered complete |
+| Client still has implicit enabled | Has justification, scope, and deadline, or is disabled |
+| Old implicit request after shutoff | Rejected per plan |
+| Un-upgraded old browsers/consumers | Have clear handling behavior and sunset date |
+| Old tokens after disabling implicit | Validity evaluated separately |
+| Silent renew/refresh/logout | Verified under the new architecture |
+| Audit and telemetry | Contain no raw tokens or sensitive callback data |
 
-Đánh giá lại implicit là xem lại toàn bộ cách ứng dụng nhận, xác minh, giữ và sử dụng bằng chứng đăng nhập. Luồng mới có giá trị khi giảm đúng rủi ro của đường cũ và được kết hợp với quyền tối thiểu, bảo vệ frontend cùng xác minh tại API.
+Re-evaluating implicit means reviewing the entire lifecycle of how the application receives, verifies, holds, and uses login evidence. The new flow delivers value when it genuinely mitigates the old path's risks and is paired with least privilege, frontend protection, and API verification.

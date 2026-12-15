@@ -1,184 +1,184 @@
 # Biometric unlock
 
-## 1. Biometric unlock là gì?
+## 1. What is biometric unlock?
 
-**Biometric unlock** là cơ chế dùng đặc điểm sinh học của chủ thiết bị, chẳng hạn dấu vân tay hoặc khuôn mặt, để cho phép mở khóa thiết bị, mở khóa ứng dụng hoặc sử dụng một credential được bảo vệ. Trên điện thoại hiện đại, ứng dụng thường gọi API sinh trắc học do hệ điều hành cung cấp. Hệ điều hành làm việc với cảm biến, vùng thực thi bảo mật và cơ chế xác minh của nền tảng.
+**Biometric unlock** is a mechanism that uses a device owner's biological traits, such as a fingerprint or face, to permit unlocking a device, unlocking an app, or using a protected credential. On modern phones, applications typically invoke biometric APIs provided by the operating system. The OS interacts with the sensor, secure execution environment, and platform verification mechanisms.
 
-Biometric unlock thường là một thao tác **xác minh cục bộ**. Dấu vân tay hoặc dữ liệu khuôn mặt được xử lý trong thiết bị; ứng dụng không cần và không nên thu thập template sinh trắc học. Server của ứng dụng thường không nhận dữ liệu sinh trắc học. Thay vào đó, kết quả xác minh cục bộ có thể mở khóa session cục bộ hoặc cho phép dùng một khóa mật mã được bảo vệ bởi hệ điều hành.
+Biometric unlock is normally a **local verification** operation. Fingerprint or facial data is processed inside the device; apps do not need and should not collect biometric templates. The app's server generally never receives biometric data. Instead, the local verification result can unlock a local session or authorize using an OS-protected cryptographic key.
 
-Điểm quan trọng là không đồng nhất việc mở khóa ứng dụng với việc xác thực danh tính từ xa. Nếu ứng dụng chỉ hiển thị màn hình sau khi Face ID/vân tay thành công, server chưa nhận được bằng chứng mật mã mới rằng người dùng vừa xác minh. Nếu ứng dụng dùng khóa riêng gắn với thiết bị và yêu cầu xác minh sinh trắc học trước khi ký challenge của server, server có thể xác minh chữ ký đó mà không cần nhận dữ liệu sinh trắc học.
+The key point is never to equate unlocking an app with authenticating an identity remotely. If an app merely reveals screens after Face ID/fingerprint succeeds, the server has received no fresh cryptographic proof that the user just verified. If the app uses a device-bound private key requiring biometric verification before signing a server challenge, the server can verify that signature without receiving biometric data.
 
-Trong module **SECURITY_AUTHENTICATION_FUNDAMENTALS**, biometric unlock kết nối authentication factor, device security, passkey, credential lifecycle, session và trust boundary. Thiết kế an toàn phải xác định chính xác sinh trắc học đang mở khóa điều gì, khóa nào được phép sử dụng, fallback nào được chấp nhận và điều gì xảy ra khi người dùng thêm/xóa biometric hoặc thay đổi thiết bị.
+In the **SECURITY_AUTHENTICATION_FUNDAMENTALS** module, biometric unlock connects authentication factors, device security, passkeys, credential lifecycle, sessions, and trust boundaries. Secure design must define exactly what biometrics unlock, which keys are authorized, which fallbacks are permitted, and what happens when users add/remove biometrics or switch devices.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt local biometric verification với remote authentication.
-- Giải thích vai trò của OS biometric framework, TEE và Secure Enclave.
-- Dùng Android BiometricPrompt/Keystore và iOS LocalAuthentication/Keychain theo đúng mục đích.
-- Bảo vệ cryptographic key bằng user authentication requirement.
-- Phân biệt biometric unlock, device passcode và passkey user verification.
-- Thiết kế fallback, lockout, enrollment change và recovery.
-- Đánh giá privacy, spoofing, rooted/jailbroken device và app lifecycle.
-- Kiểm thử cancel, fallback, biometric enrollment change, key invalidation và remote challenge.
+- Distinguish local biometric verification from remote authentication.
+- Explain the roles of the OS biometric framework, TEE, and Secure Enclave.
+- Use Android `BiometricPrompt`/Keystore and iOS `LocalAuthentication`/Keychain for their intended purposes.
+- Protect cryptographic keys with user authentication requirements.
+- Distinguish biometric unlock, device passcode, and passkey user verification.
+- Design fallbacks, lockout handling, enrollment changes, and recovery.
+- Evaluate privacy, spoofing, rooted/jailbroken devices, and app lifecycle.
+- Test cancellation, fallbacks, biometric enrollment changes, key invalidation, and remote challenges.
 
-## 2. Hai mô hình khác nhau: mở khóa cục bộ và xác thực từ xa
+## 2. Two distinct models: local unlock vs. remote authentication
 
-Cùng một giao diện yêu cầu Face ID hoặc vân tay có thể phục vụ hai mục đích bảo mật khác nhau.
+The exact same Face ID or fingerprint prompt UI can serve two very different security goals.
 
 ### 2.1. Local app unlock
 
-Ứng dụng yêu cầu hệ điều hành xác minh biometric. Nếu thành công, app mở một vùng dữ liệu cục bộ hoặc tiếp tục hiển thị session đã được bảo vệ.
+The app asks the OS to verify biometrics. If successful, the app unlocks a local data store or resumes displaying a protected session.
 
-Ví dụ:
-- Mở ứng dụng ngân hàng sau khi người dùng đã đăng nhập trước đó.
-- Mở màn hình chứa dữ liệu được mã hóa bằng khóa lưu trong Keychain/Keystore.
-- Mở khóa một refresh token cục bộ hoặc secret dùng trong phiên hiện tại.
-- Xác nhận người dùng hiện đang cầm thiết bị trước khi xem nội dung riêng tư.
+Examples:
+- Re-opening a banking app after the user already logged in earlier.
+- Unlocking a screen backed by data encrypted with a key in Keychain/Keystore.
+- Unlocking a local refresh token or secret used for the active session.
+- Confirming the user is currently holding the device before revealing private content.
 
-Trong mô hình này, server có thể không nhận request mới. Biometric result chỉ là tín hiệu cục bộ cho app. Nếu app tự đặt biến isAuthenticated=true sau khi callback thành công rồi cho phép gọi mọi API bằng token cũ, cần đánh giá thời hạn token, session và khả năng app state bị can thiệp.
+In this model, the server might not receive a new request. The biometric outcome is purely a local signal to the app. If the app simply sets `isAuthenticated=true` in the callback and lets API calls proceed with an old token, you must evaluate token lifetime, session state, and the risk of app state tampering.
 
-### 2.2. Remote authentication bằng proof-of-possession
+### 2.2. Remote authentication via proof-of-possession
 
-Nếu cần server xác minh rằng một thiết bị đã thực hiện user verification, ứng dụng có thể sử dụng private key được tạo và bảo vệ trong phần cứng hoặc keystore. Private key được cấu hình yêu cầu user authentication trước khi sử dụng.
+When the server needs proof that a device performed user verification, the app can use a private key generated and protected in hardware or a keystore. The private key is configured to require user authentication prior to use.
 
-Flow khái quát:
-1. Server tạo challenge ngẫu nhiên và gắn với account, session, action hoặc transaction.
-2. App yêu cầu biometric verification qua OS.
-3. Khi xác minh thành công, OS cho phép thao tác ký bằng private key đã được bảo vệ.
-4. App ký challenge hoặc dữ liệu transaction bằng private key.
-5. Server xác minh chữ ký bằng public key đã đăng ký, kiểm tra challenge chưa dùng, expiry, audience và transaction binding.
-6. Server đưa ra quyết định authentication/authorization theo policy.
+General flow:
+1. The server generates a random challenge bound to account, session, action, or transaction.
+2. The app requests biometric verification through the OS.
+3. Upon success, the OS authorizes signing with the protected private key.
+4. The app signs the challenge or transaction data with the private key.
+5. The server verifies the signature against the registered public key, checking challenge freshness, expiry, audience, and transaction binding.
+6. The server makes an authentication/authorization decision per policy.
 
-Server không cần biết người dùng dùng ngón tay nào hoặc khuôn mặt ra sao. Nó xác minh rằng thiết bị giữ private key đã tạo chữ ký hợp lệ; việc user verification được bảo vệ bởi nền tảng và thuộc tính key/attestation theo mô hình tin cậy đã chọn.
+The server never needs to know which finger or face the user presented. It verifies that the device holding the private key produced a valid signature; user verification is enforced by the platform and key/attestation properties under the chosen trust model.
 
 ~~~mermaid
 sequenceDiagram
-    participant U as Người dùng
+    participant U as User
     participant A as Mobile App
     participant OS as Biometric Framework / Secure Hardware
     participant S as Server
-    U->>A: Yêu cầu thao tác nhạy cảm
-    A->>S: Xin challenge
+    U->>A: Request sensitive operation
+    A->>S: Request challenge
     S-->>A: Nonce + transaction context
-    A->>OS: Yêu cầu biometric và dùng private key
-    OS->>U: Xác minh sinh trắc học
-    U->>OS: Hoàn tất xác minh
-    OS-->>A: Cho phép ký bằng key được bảo vệ
-    A->>S: Chữ ký + key reference + challenge
-    S->>S: Verify signature, freshness, binding và policy
-    S-->>A: Kết quả quyết định
+    A->>OS: Request biometrics and private key use
+    OS->>U: Biometric verification
+    U->>OS: Complete verification
+    OS-->>A: Authorize signing with protected key
+    A->>S: Signature + key reference + challenge
+    S->>S: Verify signature, freshness, binding, and policy
+    S-->>A: Decision result
 ~~~
 
-### 2.3. Bảng so sánh
+### 2.3. Comparison table
 
-| Đặc điểm | Local app unlock | Remote proof-of-possession |
+| Feature | Local app unlock | Remote proof-of-possession |
 | --- | --- | --- |
-| Mục tiêu | Mở khóa UI hoặc dữ liệu trên thiết bị | Chứng minh quyền kiểm soát key cho server |
-| Biometric data | Xử lý cục bộ bởi OS | Vẫn xử lý cục bộ bởi OS |
-| Bằng chứng gửi server | Có thể không có | Chữ ký trên challenge hoặc transaction |
-| Key | Có thể chỉ là key mã hóa local | Private key gắn với thiết bị và policy user verification |
-| Replay protection | Session/app state policy | Challenge one-time, expiry, transaction binding |
-| Assurance | Phụ thuộc cách app bảo vệ local state | Phụ thuộc key protection, enrollment và server validation |
+| Goal | Unlock UI or data on the device | Prove key control to the server |
+| Biometric data | Processed locally by OS | Still processed locally by OS |
+| Proof sent to server | Possibly none | Signature over challenge or transaction |
+| Key | Possibly just a local encryption key | Private key bound to device and user-verification policy |
+| Replay protection | Session/app state policy | Single-use challenge, expiry, transaction binding |
+| Assurance | Depends on how app protects local state | Depends on key protection, enrollment, and server validation |
 
-Không tuyên bố remote authentication chỉ vì app đã hiện hộp thoại sinh trắc học. Phải xác định server nhận được bằng chứng gì và bằng cách nào chứng minh bằng chứng đó gắn với principal.
+Never claim remote authentication simply because the app showed a biometric prompt. Always identify what proof the server receives and how that proof binds to the principal.
 
-## 3. Biometric factor và giới hạn của sinh trắc học
+## 3. Biometric factors and the limits of biometrics
 
-Sinh trắc học là đặc điểm vật lý hoặc hành vi có thể dùng để nhận diện/xác minh người. Trên điện thoại, phương thức thường gặp:
-- Vân tay.
-- Nhận diện khuôn mặt.
-- Một số nền tảng có thể hỗ trợ đặc điểm sinh học khác.
+Biometrics are physical or behavioral traits usable to identify/verify a person. Common mobile modalities:
+- Fingerprint.
+- Facial recognition.
+- Certain platforms may support additional biometric traits.
 
-Sinh trắc học có tính tiện dụng cao vì người dùng không cần nhớ secret. Tuy nhiên, nó khác password:
-- Người dùng không dễ thay đổi dấu vân tay hoặc khuôn mặt khi dữ liệu bị lộ.
-- Sensor và thuật toán có xác suất false accept/false reject.
-- Chất lượng xác minh phụ thuộc thiết bị, điều kiện cảm biến và policy nền tảng.
-- Biometric matching không tự chứng minh ý định cho từng giao dịch.
-- Không phải mọi phương thức sinh trắc học trên mọi thiết bị có cùng assurance.
+Biometrics offer high convenience since users need not memorize a secret. However, they differ from passwords:
+- Users cannot easily change fingerprints or faces if templates are exposed.
+- Sensors and algorithms have non-zero false accept and false reject rates.
+- Verification quality varies by device, sensor conditions, and platform policy.
+- Biometric matching does not by itself prove intent for a specific transaction.
+- Not every biometric modality on every device offers equal assurance.
 
-### 3.1. False Accept và False Reject
+### 3.1. False Accept and False Reject
 
-- **False Accept Rate (FAR):** xác suất hệ thống chấp nhận nhầm người không được phép.
-- **False Reject Rate (FRR):** xác suất hệ thống từ chối nhầm người hợp lệ.
+- **False Accept Rate (FAR):** probability that the system mistakenly accepts an unauthorized person.
+- **False Reject Rate (FRR):** probability that the system mistakenly rejects a legitimate user.
 
-Hai chỉ số chịu ảnh hưởng của cảm biến, thuật toán, môi trường và cấu hình. Nhà phát triển ứng dụng thường không tự đặt ngưỡng matching của hệ điều hành; họ chọn policy/API phù hợp và dựa trên assurance mà nền tảng công bố.
+Both metrics depend on sensors, algorithms, environment, and configuration. App developers generally do not tune OS matching thresholds; they select appropriate APIs/policies and rely on platform-documented assurance.
 
-Không so sánh trực tiếp các con số marketing giữa nhà sản xuất nếu điều kiện đo và định nghĩa khác nhau. Với ứng dụng nhạy cảm, cần dùng platform authenticator có security class phù hợp và yêu cầu key protection theo policy.
+Do not compare vendor marketing numbers directly when measurement conditions and definitions differ. For sensitive apps, use platform authenticators with an appropriate security class and require key protection per policy.
 
-### 3.2. Liveness và presentation attack
+### 3.2. Liveness and presentation attacks
 
-Attacker có thể thử đánh lừa cảm biến bằng ảnh, video, mặt nạ, bản sao vân tay hoặc vật thể giả. Cảm biến và hệ điều hành có thể dùng liveness detection, depth sensing hoặc các biện pháp chống presentation attack.
+Attackers may attempt to spoof sensors using photos, videos, masks, fingerprint molds, or artificial artifacts. Sensors and OSes may employ liveness detection, depth sensing, or presentation-attack countermeasures.
 
-Ứng dụng không nên tự thay thế cơ chế này bằng camera thường hoặc tự viết thuật toán nhận diện. Hãy dùng API hệ điều hành và đánh giá loại biometric/platform được chấp nhận cho mục đích. Không suy ra mức chống giả mạo giống nhau từ việc hai thiết bị đều có nút biometric.
+Apps should not replace these mechanisms with a plain camera feed or roll custom recognition algorithms. Use OS APIs and evaluate which biometric/platform classes are acceptable for the purpose. Never assume identical anti-spoofing strength just because two devices both have a biometric sensor.
 
-### 3.3. Biometric không phải secret có thể rotate
+### 3.3. Biometrics are not rotatable secrets
 
-Nếu password bị lộ, người dùng có thể đổi password. Nếu template sinh trắc học bị lộ, người dùng không thể dễ dàng thay dấu vân tay hoặc khuôn mặt. Do đó:
-- Không thu thập hoặc lưu template trong backend.
-- Không gửi ảnh vân tay/khuôn mặt tới server.
-- Không ghi dữ liệu sinh trắc học vào log hoặc analytics.
-- Để OS quản lý template và matching.
-- Dùng cryptographic key có thể revoke/rotate làm bằng chứng từ xa.
-- Cung cấp phương thức fallback/recovery khác khi biometric không dùng được.
+If a password leaks, the user can change it. If a biometric template leaks, the user cannot easily swap fingerprints or faces. Therefore:
+- Never collect or store templates on the backend.
+- Never send fingerprint/face images to the server.
+- Never log biometric data into logs or analytics.
+- Let the OS manage templates and matching.
+- Use revocable/rotatable cryptographic keys for remote proof.
+- Provide alternative fallback/recovery methods when biometrics cannot be used.
 
-## 4. Biometric matching nằm ở đâu?
+## 4. Where does biometric matching live?
 
-Trên thiết bị hiện đại, template và logic matching thường được quản lý bởi hệ điều hành và phần cứng bảo mật. Ứng dụng yêu cầu một policy; nền tảng trả kết quả thành công, thất bại, hủy hoặc yêu cầu fallback.
+On modern devices, templates and matching logic are typically managed by the OS and secure hardware. The app requests a policy; the platform returns success, failure, cancellation, or a fallback request.
 
-Các thành phần có thể gồm:
-- Sensor: thu thập tín hiệu vân tay/khuôn mặt.
-- OS biometric service: điều phối enrollment và authentication.
-- Trusted Execution Environment (TEE) hoặc Secure Enclave: xử lý hoặc bảo vệ dữ liệu/key theo nền tảng.
-- Keystore/Keychain: quản lý key và access control.
-- Application: yêu cầu xác minh và phản ứng với kết quả.
-- Backend: xác minh chữ ký/token nếu flow cần remote proof.
+Components may include:
+- Sensor: captures fingerprint/face signals.
+- OS biometric service: orchestrates enrollment and authentication.
+- Trusted Execution Environment (TEE) or Secure Enclave: processes or protects data/keys per platform.
+- Keystore/Keychain: manages keys and access control.
+- Application: requests verification and reacts to the outcome.
+- Backend: verifies signatures/tokens if the flow needs remote proof.
 
-Không phải mọi thiết bị đều có cùng kiến trúc phần cứng. App cần dựa trên capability và security level mà API công bố, không tự giả định mọi biometric đều được xử lý trong cùng loại secure hardware.
+Not every device shares the same hardware architecture. Apps must rely on API-reported capabilities and security levels rather than assuming all biometrics run in identical secure hardware.
 
-### 4.1. Template không được đưa vào app
+### 4.1. Templates must not enter the app
 
-Ứng dụng không nên đọc raw fingerprint image, face template hoặc dữ liệu matching nội bộ. API hệ điều hành chỉ cung cấp kết quả xác minh và/hoặc cho phép thao tác với key đã được bảo vệ.
+Applications should not read raw fingerprint images, face templates, or internal matching data. OS APIs expose only the verification outcome and/or permit operations on protected keys.
 
-Nếu một SDK yêu cầu upload ảnh khuôn mặt/vân tay để tự match, đó là một mô hình khác với platform biometric unlock và tạo ra rủi ro privacy, data protection và compliance lớn. Cần có cơ sở pháp lý, consent, security review và threat model riêng; không coi đó là cách triển khai mặc định.
+If an SDK demands uploading face/fingerprint images to match remotely, that is a completely different model from platform biometric unlock and creates severe privacy, data-protection, and compliance risks. It requires explicit legal basis, consent, security review, and a dedicated threat model; never treat it as the default pattern.
 
-### 4.2. User verification và user presence
+### 4.2. User verification vs. user presence
 
-User presence cho biết có thao tác hiện diện/xác nhận trên authenticator. User verification thể hiện authenticator đã xác minh người dùng theo cơ chế được hỗ trợ, ví dụ biometric hoặc PIN.
+User presence indicates a confirmation/presence gesture on the authenticator. User verification indicates the authenticator verified the user via a supported method such as biometrics or PIN.
 
-Hai khái niệm không đồng nghĩa. Với WebAuthn/passkey, server có thể kiểm tra cờ User Verified trong authenticator data nếu policy yêu cầu. Với app local unlock, callback thành công của OS chỉ có ý nghĩa trong phạm vi API/policy được gọi.
+The two concepts are not synonymous. In WebAuthn/passkeys, the server can inspect the User Verified flag in authenticator data if policy requires it. For local app unlock, an OS success callback carries meaning only within the scope of the invoked API/policy.
 
 ## 5. Android: BiometricPrompt
 
-Android cung cấp **BiometricPrompt** để ứng dụng yêu cầu hệ điều hành thực hiện biometric authentication. App không tự đọc template hoặc triển khai matching. Framework điều phối giao diện và kết quả từ các authenticator mà thiết bị hỗ trợ.
+Android provides **BiometricPrompt** for apps to request OS biometric authentication. The app never reads templates or runs matching. The framework orchestrates the prompt UI and results across supported device authenticators.
 
-Các lựa chọn thường gặp:
-- **BIOMETRIC_STRONG:** biometric đạt class mạnh theo phân loại Android.
-- **BIOMETRIC_WEAK:** biometric đạt class yếu hơn; phù hợp một số use case thuận tiện nhưng không tương đương strong.
-- **DEVICE_CREDENTIAL:** PIN, pattern hoặc password của thiết bị, tùy policy và API version.
+Common choices:
+- **BIOMETRIC_STRONG:** biometrics meeting Android's strong class criteria.
+- **BIOMETRIC_WEAK:** biometrics in a weaker class; suitable for certain convenience cases but not equivalent to strong.
+- **DEVICE_CREDENTIAL:** device PIN, pattern, or password, depending on policy and API version.
 
-Với thao tác mật mã nhạy cảm, dùng crypto-based authentication và yêu cầu authenticator phù hợp, thường là BIOMETRIC_STRONG khi key policy cần biometric mạnh. Không dùng BIOMETRIC_WEAK rồi giả định có cùng khả năng bảo vệ private key.
+For sensitive cryptographic operations, use crypto-based authentication and require suitable authenticators—typically `BIOMETRIC_STRONG` when key policy demands strong biometrics. Never select `BIOMETRIC_WEAK` and assume equivalent private key protection.
 
-### 5.1. BiometricPrompt cho local unlock
+### 5.1. BiometricPrompt for local unlock
 
-App tạo BiometricPrompt, cung cấp prompt text rõ ràng và nhận callback:
+The app builds a `BiometricPrompt`, supplies clear prompt text, and handles callbacks:
 - Authentication succeeded.
 - Authentication failed.
-- Authentication error hoặc lockout.
-- User canceled hoặc system canceled.
+- Authentication error or lockout.
+- User canceled or system canceled.
 
-Callback success không nên được dùng như một quyền tổng quát không giới hạn. Gắn kết quả với hành động cụ thể, thời gian ngắn và trạng thái app hiện tại. Khi app chuyển background hoặc session thay đổi, xử lý lại theo lifecycle policy.
+A success callback should not grant open-ended blanket permission. Bind the result to a specific action, short timeframe, and current app state. When the app backgrounds or the session changes, re-evaluate per lifecycle policy.
 
-### 5.2. CryptoObject và Android Keystore
+### 5.2. CryptoObject and Android Keystore
 
-Với remote proof hoặc mở khóa key mã hóa, app có thể tạo key trong Android Keystore và yêu cầu xác thực người dùng trước khi sử dụng. BiometricPrompt có thể gắn với CryptoObject chứa một thao tác mật mã như Cipher, Signature hoặc Mac.
+For remote proofs or unlocking encryption keys, the app can create an Android Keystore key requiring user authentication before use. `BiometricPrompt` can attach a `CryptoObject` wrapping a cryptographic operation such as `Cipher`, `Signature`, or `Mac`.
 
-Flow khái quát:
-1. Tạo key trong Android Keystore với yêu cầu user authentication.
-2. Cấu hình authenticator type và thời gian hiệu lực xác thực theo mục đích.
-3. Khi cần ký challenge, khởi tạo Signature bằng private key.
-4. Đưa Signature vào CryptoObject cho BiometricPrompt.
-5. Sau khi xác minh thành công, hoàn tất thao tác ký.
-6. Gửi signature lên server để xác minh public key và challenge.
+General flow:
+1. Generate a key in Android Keystore with user authentication required.
+2. Configure authenticator type and authentication validity duration per purpose.
+3. When signing a challenge, initialize `Signature` with the private key.
+4. Pass `Signature` inside `CryptoObject` to `BiometricPrompt`.
+5. After verification succeeds, complete the signing operation.
+6. Send the signature to the server to verify against the public key and challenge.
 
 ~~~text
 keyGen = AndroidKeyStoreKeyGenerator()
@@ -197,225 +197,225 @@ prompt.authenticate(promptInfo, cryptoObject)
 // sign the server challenge and submit the signature
 ~~~
 
-Đây là pseudocode minh họa, không phải mã Kotlin hoàn chỉnh. Cần tuân thủ API level, AndroidX/Platform API và các quy tắc cấu hình key của phiên bản Android mục tiêu.
+This is illustrative pseudocode, not complete Kotlin code. Follow the target Android version's API level, AndroidX/Platform APIs, and key configuration rules.
 
-### 5.3. Device credential fallback trên Android
+### 5.3. Device credential fallback on Android
 
-Nếu policy cho phép, BiometricPrompt có thể hỗ trợ device credential như PIN/pattern/password. Cần hiểu fallback này làm thay đổi assurance: thành công có thể đến từ device credential chứ không phải biometric.
+If permitted by policy, `BiometricPrompt` can support device credentials such as PIN/pattern/password. Understand that this fallback changes assurance: success may originate from a device credential rather than biometrics.
 
-Nếu business policy yêu cầu biometric specifically, không bật fallback device credential rồi báo server rằng user đã xác minh biometric. Nếu mục tiêu là user verification nói chung, có thể chấp nhận device credential nhưng phải ghi đúng authentication context.
+If business policy strictly requires biometrics, do not enable device credential fallback and then tell the server the user verified biometrically. If general user verification is the goal, device credentials may be acceptable provided the authentication context is recorded accurately.
 
-### 5.4. Biometric enrollment thay đổi và key invalidation
+### 5.4. Biometric enrollment changes and key invalidation
 
-Android Keystore có các tùy chọn để key bị vô hiệu khi biometric enrollment thay đổi, tùy cách key được tạo và cấu hình. Ví dụ, setInvalidatedByBiometricEnrollment(true) có thể làm key yêu cầu biometric bị invalidated khi enrollment biometric thay đổi theo semantics của API.
+Android Keystore provides options to invalidate keys when biometric enrollment changes, depending on how the key is created and configured. For instance, `setInvalidatedByBiometricEnrollment(true)` can invalidate biometric-bound keys when biometric enrollment changes per API semantics.
 
-Điều này hữu ích khi ứng dụng muốn bảo đảm chỉ tập biometric đã có tại thời điểm key được tạo mới có thể mở khóa key. Nếu người dùng thêm vân tay mới hoặc enrollment thay đổi, app có thể yêu cầu đăng ký lại credential/key theo quy trình xác minh.
+This is useful when an app wants to ensure only biometrics enrolled at key-creation time can unlock the key. If a user adds a new fingerprint or changes enrollment, the app can require re-enrolling the credential/key via a verified flow.
 
-Không bật invalidation mà không có recovery plan. Key bị invalidated có thể khiến dữ liệu được mã hóa bằng key đó không còn giải mã được. Cần phân biệt key bảo vệ dữ liệu có thể phục hồi với key dùng ký challenge có thể đăng ký lại.
+Never enable invalidation without a recovery plan. Invalidated keys can render data encrypted with that key permanently undecryptable. Distinguish keys protecting recoverable data from keys used to sign challenges that can simply be re-registered.
 
-### 5.5. StrongBox và hardware-backed key
+### 5.5. StrongBox and hardware-backed keys
 
-StrongBox Keymaster/KeyMint là môi trường bảo mật phần cứng riêng trên một số thiết bị. Keystore có thể báo key được hardware-backed hay không và có thể cung cấp security level. App cần kiểm tra capability theo API và policy; không mặc định thiết bị Android nào cũng có StrongBox.
+StrongBox Keymaster/KeyMint is a dedicated secure hardware environment on some devices. Keystore can report whether a key is hardware-backed and provide its security level. Apps must check capabilities via API and policy; never assume every Android device includes StrongBox.
 
-Nếu threat model yêu cầu hardware-backed key, có thể từ chối thiết bị không đáp ứng hoặc dùng assurance thấp hơn có kiểm soát. Không chỉ kiểm tra model name hoặc Android version để suy ra hardware protection.
+If the threat model demands hardware-backed keys, reject non-compliant devices or apply a controlled lower-assurance tier. Never infer hardware protection solely from device model names or Android version numbers.
 
 ## 6. iOS: LocalAuthentication
 
-iOS cung cấp **LocalAuthentication** để app yêu cầu hệ điều hành xác minh người dùng bằng Face ID hoặc Touch ID, tùy thiết bị. App dùng LAContext để đánh giá policy và nhận kết quả. App không đọc biometric template.
+iOS provides **LocalAuthentication** for apps to ask the OS to verify the user via Face ID or Touch ID, depending on hardware. The app uses `LAContext` to evaluate policies and receive results. The app never reads biometric templates.
 
-Các policy thường gặp:
-- **deviceOwnerAuthenticationWithBiometrics:** yêu cầu biometric.
-- **deviceOwnerAuthentication:** cho phép cơ chế xác minh chủ thiết bị, có thể bao gồm passcode fallback theo nền tảng.
+Common policies:
+- **deviceOwnerAuthenticationWithBiometrics:** requires biometrics.
+- **deviceOwnerAuthentication:** allows device owner verification, which may fall back to passcode per platform behavior.
 
-Chọn policy dựa trên mục tiêu. Nếu yêu cầu chính xác biometric, không thay bằng policy cho phép passcode rồi ghi nhận kết quả như biometric. Nếu chấp nhận user presence/owner authentication, mô tả policy và audit đúng.
+Choose the policy based on the goal. If biometrics are strictly required, do not substitute a passcode-allowing policy and log the result as biometric. If general user presence/owner authentication is acceptable, document the policy and audit accurately.
 
-### 6.1. LocalAuthentication cho local unlock
+### 6.1. LocalAuthentication for local unlock
 
-App tạo LAContext, kiểm tra khả năng evaluate policy rồi gọi evaluate. Kết quả có thể thành công, thất bại, user cancel, system cancel, biometric lockout hoặc không khả dụng.
+The app creates an `LAContext`, checks whether the policy can be evaluated, and invokes evaluation. Outcomes include success, failure, user cancel, system cancel, biometric lockout, or unavailability.
 
-Cần:
-- Xử lý mọi error code rõ ràng.
-- Không coi cancel là authentication failure của password.
-- Không mở khóa app nếu session đã hết hạn hoặc account đã bị revoke.
-- Không giữ state success vô thời hạn.
-- Hủy context và dọn dữ liệu tạm phù hợp.
-- Hiển thị fallback an toàn khi Face ID/Touch ID không khả dụng.
+Requirements:
+- Handle every error code explicitly.
+- Do not count cancellation as a password authentication failure.
+- Do not unlock the app if the session has expired or the account was revoked.
+- Do not keep success state indefinitely.
+- Invalidate contexts and clean up temporary data appropriately.
+- Display a safe fallback when Face ID/Touch ID is unavailable.
 
-### 6.2. Keychain và access control
+### 6.2. Keychain and access control
 
-Keychain có thể lưu key hoặc secret với access control yêu cầu user presence hoặc biometric. Một số access control flag thường dùng:
-- **biometryAny:** cho phép biometric được enrollment trên thiết bị theo semantics nền tảng.
-- **biometryCurrentSet:** ràng buộc với tập biometric hiện tại; enrollment thay đổi có thể làm item không còn truy cập được.
-- **userPresence:** yêu cầu user presence theo cơ chế được hệ điều hành hỗ trợ, có thể bao gồm passcode/biometric tùy policy.
+Keychain can store keys or secrets with access control requiring user presence or biometrics. Common access control flags:
+- **biometryAny:** allows any biometric enrolled on the device per platform semantics.
+- **biometryCurrentSet:** binds to the current biometric set; enrollment changes can render the item inaccessible.
+- **userPresence:** requires user presence via OS-supported mechanisms, potentially including passcode/biometrics per policy.
 
-Dùng Keychain access control để bảo vệ secret/key; không chỉ gọi LocalAuthentication rồi lưu một cờ boolean trong UserDefaults. Boolean đó có thể bị thay đổi nếu app state bị can thiệp.
+Use Keychain access control to protect secrets/keys; never simply invoke `LocalAuthentication` and save a boolean flag in `UserDefaults`. Such booleans can be tampered with if app state is manipulated.
 
 ### 6.3. Secure Enclave
 
-Secure Enclave là một subsystem bảo mật phần cứng trên các thiết bị Apple được hỗ trợ. Có thể tạo private key trong Secure Enclave và sử dụng Keychain access control để yêu cầu user authentication trước khi thao tác.
+Secure Enclave is a hardware security subsystem on supported Apple devices. Private keys can be generated inside Secure Enclave with Keychain access controls requiring user authentication prior to operations.
 
-Khi dùng cho remote proof:
-1. Tạo private key trong Secure Enclave theo cấu hình phù hợp.
-2. Đăng ký public key với server.
-3. Server tạo challenge ngẫu nhiên gắn với account và action.
-4. App yêu cầu thao tác ký với LAContext/Keychain access control.
-5. OS yêu cầu Face ID/Touch ID hoặc fallback theo policy.
-6. Key thực hiện ký challenge.
-7. Server xác minh chữ ký và trạng thái challenge.
+When used for remote proofs:
+1. Generate the private key in Secure Enclave with appropriate settings.
+2. Register the public key with the server.
+3. The server creates a random challenge bound to account and action.
+4. The app requests signing using `LAContext`/Keychain access control.
+5. The OS prompts for Face ID/Touch ID or fallback per policy.
+6. The key signs the challenge.
+7. The server verifies the signature and challenge status.
 
-Không gửi private key ra khỏi Secure Enclave. Việc có Secure Enclave không tự chứng minh mọi request đều được user verification; cần cấu hình access control và kiểm tra flow thực tế.
+Never export private keys from Secure Enclave. Having Secure Enclave does not automatically prove every request had user verification; configure access controls properly and verify actual flow behavior.
 
-### 6.4. BiometryCurrentSet và thay đổi enrollment
+### 6.4. BiometryCurrentSet and enrollment changes
 
-Access control ràng buộc với biometric set hiện tại có thể làm Keychain item không còn truy cập được khi người dùng thêm hoặc xóa biometric. Đây là một lựa chọn để phát hiện thay đổi enrollment và buộc app đăng ký lại key.
+Access controls bound to the current biometric set can make Keychain items inaccessible whenever a user adds or deletes a biometric. This is an option for detecting enrollment changes and forcing key re-registration.
 
-Cần thông báo rõ cho người dùng rằng thay đổi Face ID/Touch ID có thể yêu cầu xác minh lại hoặc đăng ký lại thiết bị. Không tự động hạ xuống một phương thức yếu hơn mà không có policy.
+Inform users clearly that changing Face ID/Touch ID may require re-verification or device re-enrollment. Never silently downgrade to a weaker method without policy approval.
 
-## 7. Biometric unlock và passkey
+## 7. Biometric unlock and passkeys
 
-Passkey dùng cặp khóa công khai/bí mật theo WebAuthn/FIDO. Biometric có thể là một phương thức user verification cục bộ để cho phép authenticator sử dụng private key. Server nhận assertion đã ký và xác minh challenge, origin, RP ID, credential và flags theo protocol.
+Passkeys use public/private key pairs under WebAuthn/FIDO. Biometrics can act as a local user verification method allowing the authenticator to use its private key. The server receives a signed assertion and verifies challenge, origin, RP ID, credential, and flags per protocol.
 
-Phân biệt:
-- Biometric unlock app: mở khóa giao diện/dữ liệu local.
-- Biometric-gated key: cho phép key thực hiện thao tác sau local verification.
-- Passkey: credential WebAuthn/FIDO được dùng để xác thực với relying party.
-- Biometric data: template được OS quản lý; không phải dữ liệu server cần nhận.
+Distinguish:
+- Biometric app unlock: unlocks local UI/data.
+- Biometric-gated key: allows a key to perform an operation after local verification.
+- Passkey: WebAuthn/FIDO credential used to authenticate to a relying party.
+- Biometric data: OS-managed templates; never data the server should receive.
 
-Một passkey có thể yêu cầu biometric, PIN hoặc phương thức user verification khác tùy authenticator. Vì vậy, server cần kiểm tra user verification flag và policy; không giả định mọi passkey assertion đều được xác minh bằng dấu vân tay hoặc khuôn mặt.
+A passkey may require biometrics, a PIN, or another user verification method depending on the authenticator. Therefore, the server must check the user-verified flag and policy; never assume every passkey assertion used a fingerprint or face.
 
-### 7.1. Synced passkeys và device-bound keys
+### 7.1. Synced passkeys vs. device-bound keys
 
-Passkey có thể được đồng bộ trong hệ sinh thái credential provider hoặc gắn với thiết bị/security key. Mô hình synced tăng khả năng khôi phục và dùng trên nhiều thiết bị; device-bound key có thể phù hợp yêu cầu thiết bị quản lý hoặc key không xuất được.
+Passkeys can sync through a credential provider ecosystem or remain bound to a device/security key. Synced models improve recovery and multi-device use; device-bound keys suit requirements for managed devices or non-exportable keys.
 
-Không giả định mọi passkey là hardware-bound hoặc mọi passkey đều yêu cầu biometric. Relying party cần dựa vào protocol flags, attestation policy nếu dùng và assurance profile đã xác định.
+Never assume all passkeys are hardware-bound or all passkeys require biometrics. Relying parties must depend on protocol flags, attestation policies (if used), and defined assurance profiles.
 
-### 7.2. Không tự xây protocol passkey
+### 7.2. Do not roll custom passkey protocols
 
-Dùng WebAuthn/FIDO library và platform credential API được duy trì. Không gửi kết quả boolean biometric từ app lên server rồi gọi đó là passkey. Remote authentication cần cryptographic assertion gắn challenge và RP/origin theo chuẩn.
+Use maintained WebAuthn/FIDO libraries and platform credential APIs. Never send a biometric boolean from the app to the server and call it a passkey. Remote authentication requires cryptographic assertions bound to challenges and RP/origin per standard.
 
-## 8. Fallback: device passcode, PIN và recovery
+## 8. Fallbacks: device passcode, PIN, and recovery
 
-Biometric có thể không hoạt động vì tay ướt, cảm biến lỗi, khuôn mặt thay đổi, ánh sáng, lockout hoặc người dùng tắt biometric. Ứng dụng cần fallback rõ ràng.
+Biometrics can fail due to wet fingers, sensor faults, facial changes, lighting, lockout, or the user disabling biometrics. Apps require explicit fallbacks.
 
-Các lựa chọn:
-- Device passcode/PIN qua OS authentication policy.
-- Password của tài khoản nếu policy cho phép.
-- Passkey hoặc security key khác.
-- Recovery flow có identity proofing phù hợp.
-- Support-assisted recovery có kiểm soát và audit.
+Options:
+- Device passcode/PIN via OS authentication policy.
+- Account password if policy permits.
+- Another passkey or security key.
+- Recovery flow with suitable identity proofing.
+- Controlled, audited support-assisted recovery.
 
-Fallback thường là điểm yếu nếu dễ bị lạm dụng. Không thiết kế biometric mạnh nhưng cho phép bypass bằng một PIN ứng dụng cố định, mã email yếu hoặc support override không xác minh.
+Fallbacks are often the weakest link if easily abused. Never pair strong biometrics with a bypass via a fixed in-app PIN, weak email code, or unverified support override.
 
-### 8.1. Phân biệt device credential và account credential
+### 8.1. Distinguishing device credentials from account credentials
 
-Device passcode bảo vệ thiết bị và có thể được OS dùng để mở khóa key. Account password xác thực với dịch vụ. Hai credential thuộc trust domain khác nhau.
+A device passcode protects the device and can be used by the OS to unlock keys. An account password authenticates to the service. Both belong to separate trust domains.
 
-Nếu app chấp nhận device credential, server không nên tự hiểu đó là account password hoặc một MFA factor độc lập đã được server xác minh. Cần mô tả rõ local policy và remote proof.
+If an app accepts device credentials, the server must not automatically treat that as an account password or an independent server-verified MFA factor. Clearly distinguish local policy from remote proof.
 
-### 8.2. Recovery khi biometric bị thay đổi
+### 8.2. Recovery when biometrics change
 
-Nếu key bị invalidated sau enrollment change:
-1. App phát hiện key không còn sử dụng được.
-2. App yêu cầu user xác minh qua recovery policy đã định nghĩa.
-3. Server đánh giá session, risk và proofing cần thiết.
-4. App tạo key mới và đăng ký public key mới.
-5. Server revoke key cũ và ghi audit.
-6. App thông báo thay đổi tới kênh đã xác minh.
+If a key is invalidated after an enrollment change:
+1. The app detects the key is no longer usable.
+2. The app asks the user to verify via the defined recovery policy.
+3. The server evaluates session, risk, and required proofing.
+4. The app generates a new key and registers the new public key.
+5. The server revokes the old key and logs an audit event.
+6. The app sends a change notification to a verified channel.
 
-Không cho phép chỉ cần mở app bằng một session cũ rồi đăng ký key mới và xóa key cũ nếu threat model yêu cầu xác minh độc lập.
+Do not allow simply opening the app with an old session to register a new key and delete the old one if the threat model requires independent verification.
 
-## 9. Lockout, rate limiting và session lifecycle
+## 9. Lockout, rate limiting, and session lifecycle
 
-OS thường quản lý số lần thử biometric và có thể yêu cầu device passcode sau nhiều lần thất bại. Ứng dụng cần xử lý trạng thái lockout theo API thay vì tự triển khai camera/fingerprint matching.
+The OS usually manages biometric attempt limits and may demand the device passcode after repeated failures. Apps must respect API lockout states rather than rolling custom camera/fingerprint matching.
 
-Nguyên tắc:
-- Tôn trọng lockout do OS trả về.
-- Không tạo vòng lặp prompt liên tục.
-- Có cooldown hoặc giới hạn app-level cho thao tác nhạy cảm.
-- Không ghi biometric failure thành password failure.
-- Phân biệt user cancel, sensor unavailable, not enrolled và lockout.
-- Không tự reset OS lockout bằng cách đổi screen hoặc tạo context mới.
-- Không mở session vô hạn sau một lần biometric thành công.
+Principles:
+- Respect OS-returned lockouts.
+- Avoid infinite prompt loops.
+- Enforce app-level cooldowns or limits for sensitive operations.
+- Never count biometric failures against password failure counters.
+- Distinguish user cancellation, sensor unavailable, not enrolled, and lockout.
+- Never try resetting OS lockouts by switching screens or creating new contexts.
+- Never keep sessions open indefinitely after a single biometric success.
 
-### 9.1. Session timeout
+### 9.1. Session timeouts
 
-Biometric unlock không nên biến session server thành session không hết hạn. App có thể giữ refresh token hoặc local session handle được bảo vệ; server vẫn áp dụng access token expiry, refresh policy, idle timeout, absolute timeout và revocation.
+Biometric unlock must not turn a server session into a non-expiring session. The app can hold a protected refresh token or local session handle; the server still enforces access token expiry, refresh policies, idle timeouts, absolute timeouts, and revocation.
 
-Khi user unlock local app, kiểm tra:
-- Account/session còn active.
-- Token chưa hết hạn hoặc có thể refresh theo policy.
-- Device/key chưa bị revoke.
-- App không ở trạng thái compromised hoặc recovery pending.
-- Hành động hiện tại có yêu cầu step-up từ server hay không.
+When the user unlocks the app locally, check:
+- Account/session remains active.
+- Tokens are unexpired or refreshable per policy.
+- Device/key has not been revoked.
+- App is not flagged compromised or pending recovery.
+- Whether the current action requires server step-up.
 
 ### 9.2. App lifecycle
 
-Khi app chuyển background, bị suspend, process bị kill hoặc thiết bị khóa, cần quyết định có khóa lại màn hình/dữ liệu không. Không dựa vào một biến in-memory tồn tại mãi. Khi quay lại foreground sau thời gian idle hoặc khi app state thay đổi, yêu cầu xác minh lại theo policy.
+When the app backgrounds, suspends, process-terminates, or the device locks, decide whether to re-lock screens/data. Never rely on a long-lived in-memory boolean. Upon returning to the foreground after idle time or state changes, require re-verification per policy.
 
-Không chụp màn hình hoặc log dữ liệu nhạy cảm trong quá trình biometric prompt. Dùng cơ chế bảo vệ nội dung preview theo nền tảng khi phù hợp.
+Never capture screenshots or log sensitive data during biometric prompts. Use platform preview-protection mechanisms where appropriate.
 
-## 10. Privacy và dữ liệu sinh trắc học
+## 10. Privacy and biometric data
 
-Biometric data là dữ liệu nhạy cảm. Ứng dụng nên tuân theo nguyên tắc data minimization:
-- Để OS quản lý enrollment và matching.
-- Không upload raw fingerprint, face image hoặc template.
-- Không lưu template trong database ứng dụng.
-- Không đưa biometric result chi tiết vào analytics.
-- Không log ảnh, sensor output hoặc credential.
-- Chỉ lưu trạng thái/capability tối thiểu cần cho UX.
-- Cung cấp privacy notice rõ ràng về mục đích dùng biometric.
-- Cho phép người dùng tắt biometric unlock và dùng phương thức khác.
+Biometric data is sensitive personal data. Apps should follow data minimization:
+- Let the OS handle enrollment and matching.
+- Never upload raw fingerprints, face images, or templates.
+- Never store templates in app databases.
+- Never send detailed biometric results to analytics.
+- Never log images, sensor output, or credentials.
+- Store only minimal state/capability flags needed for UX.
+- Provide clear privacy notices explaining how biometrics are used.
+- Let users disable biometric unlock and use another method.
 
-Server có thể lưu public key, credential ID, device registration, key status và thông tin audit phù hợp. Những dữ liệu này không phải biometric template nhưng vẫn cần bảo vệ và retention policy.
+Servers may store public keys, credential IDs, device registrations, key statuses, and appropriate audit records. These are not biometric templates, yet still require protection and retention policies.
 
-### 10.1. Consent và user control
+### 10.1. Consent and user control
 
-Người dùng cần hiểu biometric được dùng để mở khóa điều gì. Ví dụ, app có thể giải thích rằng Face ID chỉ mở khóa key trên thiết bị; dịch vụ không nhận ảnh khuôn mặt. Không dùng thông điệp mơ hồ khiến người dùng nghĩ họ đang gửi dữ liệu khuôn mặt lên server.
+Users should understand what biometrics unlock. For instance, an app can explain that Face ID only unlocks a key on the device and the service never receives facial images. Avoid vague wording that leads users to believe facial data is sent to the server.
 
-Nếu app không còn hỗ trợ hoặc user tắt biometric, cần xóa/revoke local key theo policy và chuyển sang fallback đã được thiết kế.
+If the app drops support or the user disables biometrics, delete/revoke local keys per policy and transition to the designed fallback.
 
 ## 11. Threat model
 
-| Mối đe dọa | Cách xảy ra | Kiểm soát |
+| Threat | How it occurs | Control |
 | --- | --- | --- |
-| **Biometric spoofing** | Ảnh, video, mặt nạ hoặc bản sao giả mạo sensor | OS biometric class, liveness/platform control và policy thiết bị |
-| **Local state bypass** | Attacker sửa boolean unlocked trong app | Key access control của OS, server-side proof và integrity |
-| **Key extraction** | Malware/root tìm cách lấy private key | Keystore/Secure Enclave, non-exportable key và hardware backing |
-| **Biometric enrollment change** | Attacker thêm biometric của họ vào thiết bị | Invalidate key theo current-set policy, re-enrollment và notification |
-| **Device theft** | Kẻ trộm thử mở khóa app | OS lockout, short session, device passcode và remote revoke |
-| **Fallback downgrade** | Attacker chọn recovery yếu hơn biometric | Recovery policy tương đương rủi ro, re-proofing và audit |
-| **Root/jailbreak** | Attacker có quyền cao can thiệp app/runtime | Device posture/risk, key protection và server validation |
-| **Prompt confusion** | User bị dụ xác nhận prompt không mong muốn | Prompt text rõ, bind với action và transaction |
-| **Replay signature** | Chữ ký challenge cũ được gửi lại | Nonce, expiry, one-time challenge và transaction binding |
-| **Session theft** | Token/session lộ dù app có biometric | Secure storage, token lifetime, revocation và TLS |
-| **Privacy leakage** | App/SDK thu thập ảnh hoặc template | OS-only matching, data minimization và SDK review |
-| **Biometric lockout DoS** | Attacker cố ý gây nhiều lần thất bại | OS-managed lockout, fallback an toàn và rate limit |
+| **Biometric spoofing** | Photo, video, mask, or mold fools sensor | OS biometric class, liveness/platform controls, device policy |
+| **Local state bypass** | Attacker modifies unlocked boolean in app | OS key access control, server-side proofs, integrity checks |
+| **Key extraction** | Malware/root attempts to extract private key | Keystore/Secure Enclave, non-exportable keys, hardware backing |
+| **Biometric enrollment change** | Attacker adds their biometric to the device | Invalidate keys via current-set policy, re-enrollment, notifications |
+| **Device theft** | Thief tries to unlock app | OS lockout, short sessions, device passcode, remote revocation |
+| **Fallback downgrade** | Attacker picks recovery weaker than biometrics | Risk-commensurate recovery policy, re-proofing, audit |
+| **Root/jailbreak** | Privileged attacker interferes with app/runtime | Device posture/risk, key protection, server validation |
+| **Prompt confusion** | User tricked into confirming an unwanted prompt | Clear prompt text bound to action and transaction |
+| **Signature replay** | Old challenge signature resubmitted | Nonce, expiry, single-use challenge, transaction binding |
+| **Session theft** | Token/session exposed despite biometrics | Secure storage, token lifetimes, revocation, TLS |
+| **Privacy leakage** | App/SDK collects images or templates | OS-only matching, data minimization, SDK audits |
+| **Biometric lockout DoS** | Attacker deliberately triggers repeated failures | OS-managed lockout, safe fallbacks, rate limits |
 
-### 11.1. Rooted và jailbroken device
+### 11.1. Rooted and jailbroken devices
 
-Root/jailbreak có thể làm suy yếu isolation, hook API, đọc memory hoặc can thiệp app. Detection không hoàn hảo và attacker có thể né. Không dùng root detection làm bằng chứng duy nhất cho authentication.
+Root/jailbreak can weaken isolation, hook APIs, read memory, or tamper with apps. Detection is imperfect and attackers can evade it. Never treat root detection as sole proof for authentication.
 
-Với thao tác nhạy cảm, có thể kết hợp device integrity/attestation theo nền tảng, hardware-backed key, short-lived token và risk policy. Server cần quyết định khi attestation thiếu hoặc thiết bị không đáp ứng yêu cầu.
+For sensitive actions, combine platform device integrity/attestation, hardware-backed keys, short-lived tokens, and risk policies. The server must decide how to handle missing attestation or non-compliant devices.
 
-### 11.2. Prompt phải gắn với hành động
+### 11.2. Prompts must bind to actions
 
-Nếu prompt chỉ ghi Authenticate, người dùng khó hiểu họ đang cho phép điều gì. Với thao tác nhạy cảm, UI cần hiển thị ngữ cảnh rõ như Xác nhận dùng passkey để ký đăng nhập hoặc Mở khóa khóa ký giao dịch. Nếu có thể, challenge phải ràng buộc amount, destination hoặc transaction ID để chữ ký không thể chuyển sang giao dịch khác.
+If a prompt merely reads "Authenticate," users cannot tell what they are authorizing. For sensitive actions, UI should state clear context like "Confirm using passkey to sign in" or "Unlock transaction signing key." Where possible, challenges should bind amount, destination, or transaction ID so a signature cannot be transplanted onto another transaction.
 
-## 12. Thiết kế local unlock an toàn
+## 12. Designing secure local unlock
 
-Một pattern local unlock có thể gồm:
-1. User đăng nhập từ xa bằng flow chính thức.
-2. App nhận session/token theo policy.
-3. App tạo hoặc lấy key mã hóa local được bảo vệ bởi biometric/device credential.
-4. App lưu token/secret ở Keychain/Keystore với access control phù hợp.
-5. Khi mở app, OS xác minh user trước khi cho dùng key.
-6. App kiểm tra session và token lifecycle.
-7. Nếu session hết hạn, app thực hiện refresh hoặc yêu cầu login lại.
-8. Nếu biometric enrollment thay đổi và key bị invalidated, app chạy recovery/re-enrollment.
+A local unlock pattern can work as follows:
+1. User signs in remotely via the official flow.
+2. App receives session/tokens per policy.
+3. App creates or retrieves a local encryption key protected by biometric/device credentials.
+4. App stores tokens/secrets in Keychain/Keystore with suitable access controls.
+5. On app open, OS verifies the user before allowing key usage.
+6. App checks session and token lifecycle.
+7. If expired, app refreshes or prompts for login again.
+8. If biometric enrollment changed and the key is invalidated, app runs recovery/re-enrollment.
 
-Không lưu access token trong plaintext chỉ vì màn hình đã được khóa bằng biometric. Khóa biometric cần bảo vệ chính secret/key mà app dùng, không chỉ bảo vệ UI.
+Never store access tokens in plaintext just because the screen is gated behind biometrics. Biometric gating must protect the secret/key the app uses, not merely hide the UI.
 
-### 12.1. Không dùng boolean làm khóa bảo mật
+### 12.1. Do not use booleans as security gates
 
 Anti-pattern:
 
@@ -427,120 +427,120 @@ if preferences.get("isUnlocked"):
     showSensitiveData()
 ~~~
 
-Giá trị boolean trong storage của app có thể bị sửa hoặc replay. Thay vào đó, bảo vệ key/data bằng OS access control và kiểm tra session/authorization độc lập.
+Booleans in app storage can be modified or replayed. Instead, protect keys/data via OS access controls and verify sessions/authorization independently.
 
 ### 12.2. Data encryption at rest
 
-Nếu app lưu dữ liệu nhạy cảm offline, dùng encryption key được bảo vệ bởi Keystore/Keychain. Có thể yêu cầu biometric hoặc device credential trước khi giải mã. Phân biệt:
-- Key mã hóa dữ liệu local.
-- Private key ký challenge cho server.
-- Access/refresh token dùng truy cập API.
-- Session cookie hoặc local session handle.
+If an app caches sensitive data offline, use an encryption key protected by Keystore/Keychain. Biometrics or device credentials can be required prior to decryption. Separate:
+- Keys encrypting local data.
+- Private keys signing server challenges.
+- Access/refresh tokens calling APIs.
+- Session cookies or local session handles.
 
-Không dùng một key cho mọi mục đích. Dùng key separation và metadata/purpose rõ ràng.
+Never reuse a single key across all purposes. Enforce key separation and explicit metadata/purpose labels.
 
-## 13. Thiết kế remote proof bằng biometric-gated key
+## 13. Designing remote proof with biometric-gated keys
 
-Nếu cần chứng minh người dùng vừa xác minh trên thiết bị, một private key có thể yêu cầu user authentication trước khi ký. Server đăng ký public key và phát challenge theo transaction.
+When proving the user recently verified on the device, a private key can require user authentication before signing. The server registers the public key and issues per-transaction challenges.
 
 ~~~mermaid
 flowchart TD
-    A[User bắt đầu action nhạy cảm] --> B[Server tạo challenge một lần]
-    B --> C[App nhận challenge + transaction context]
-    C --> D[OS yêu cầu biometric/user verification]
-    D --> E{Verification thành công?}
-    E -- Không --> X[Hủy hoặc fallback theo policy]
-    E -- Có --> F[OS cho phép dùng private key]
-    F --> G[Ký challenge và transaction digest]
-    G --> H[Server verify public key/signature]
-    H --> I{Nonce, expiry, binding và policy hợp lệ?}
-    I -- Không --> X
-    I -- Có --> J[Authorize action và audit]
+    A[User starts sensitive action] --> B[Server creates single-use challenge]
+    B --> C[App receives challenge + transaction context]
+    C --> D[OS requests biometric/user verification]
+    D --> E{Verification succeeded?}
+    E -- No --> X[Cancel or fallback per policy]
+    E -- Yes --> F[OS authorizes private key usage]
+    F --> G[Sign challenge and transaction digest]
+    G --> H[Server verifies public key/signature]
+    H --> I{Nonce, expiry, binding, and policy valid?}
+    I -- No --> X
+    I -- Yes --> J[Authorize action and audit]
 ~~~
 
-Server cần kiểm tra:
-- Challenge sinh ngẫu nhiên, gắn principal và transaction.
-- Challenge chưa dùng, chưa hết hạn và đúng audience.
-- Chữ ký hợp lệ với public key đã đăng ký.
-- Key chưa bị revoke hoặc thay thế.
-- Request gắn với đúng action/resource.
-- User verification property được bảo đảm bởi credential enrollment/profile đã tin cậy.
-- Authorization vẫn cho phép hành động.
+Server checks required:
+- Challenge is randomly generated, bound to principal and transaction.
+- Challenge is unused, unexpired, and matches intended audience.
+- Signature is valid for the registered public key.
+- Key has not been revoked or replaced.
+- Request corresponds to the exact action/resource.
+- User verification property is backed by trusted credential enrollment/profile.
+- Authorization still permits the action.
 
-Một chữ ký hợp lệ chỉ chứng minh private key đã được sử dụng. Để kết luận user verification đã diễn ra, server cần tin cậy cách key được provision, access control được cấu hình và evidence/attestation phù hợp. Không thể suy ra điều đó chỉ từ chữ ký ECDSA.
+A valid signature only proves the private key was used. To conclude that user verification occurred, the server must trust how the key was provisioned, how access control was configured, and matching evidence/attestation. This cannot be deduced from a raw ECDSA signature alone.
 
-### 13.1. Challenge không được tái sử dụng
+### 13.1. Never reuse challenges
 
-Server tạo nonce mới cho mỗi transaction, lưu trạng thái và consume atomically. Nếu client retry do timeout, cần phân biệt retry cùng transaction với request mới. Idempotency key ở tầng nghiệp vụ có thể giúp tránh lặp side effect; nonce vẫn cần ngăn replay challenge.
+The server generates a fresh nonce per transaction, persists state, and consumes it atomically. If a client retries due to timeout, distinguish retrying the same transaction from initiating a new request. Business-layer idempotency keys help prevent duplicate side effects; nonces still prevent challenge replay.
 
 ### 13.2. Transaction binding
 
-Với thanh toán, challenge nên gắn với amount, currency, destination, transaction ID và thời hạn. Nếu user xác nhận một giao dịch nhưng attacker thay body trước khi gửi, server phải phát hiện digest không khớp.
+For payments, challenges should bind amount, currency, destination, transaction ID, and expiration. If a user approves one transaction and an attacker alters the body before submission, the server must detect the digest mismatch.
 
-## 14. Fallback và recovery policy
+## 14. Fallback and recovery policies
 
-Biometric có thể mất khả dụng khi:
-- User xóa hoặc thêm biometric.
-- Sensor hỏng.
-- OS lockout.
-- Thiết bị reset hoặc đổi máy.
-- Key bị invalidated.
-- App bị cài lại.
-- User đổi device passcode hoặc security setting theo policy nền tảng.
+Biometrics can become unavailable when:
+- The user deletes or adds biometrics.
+- The sensor fails.
+- OS lockout triggers.
+- The device is reset or replaced.
+- Keys become invalidated.
+- The app is reinstalled.
+- The user modifies device passcode or security settings per platform policy.
 
-Recovery phải xác định lại quyền kiểm soát account hoặc đăng ký key mới theo mức rủi ro. Không để fallback yếu hơn trở thành đường bypass toàn bộ bảo vệ.
+Recovery must re-establish account control or register a new key proportionate to risk. Never allow a weaker fallback to bypass all protections.
 
-Một quy trình có thể:
-1. Phát hiện local key không dùng được.
-2. Giải thích nguyên nhân ở mức phù hợp.
-3. Yêu cầu login/recovery bằng credential khác đã đăng ký.
-4. Step-up hoặc identity proofing nếu cần.
-5. Revoke device key cũ trên server.
-6. Đăng ký key mới và xác minh public key.
-7. Thông báo thay đổi qua kênh đã xác minh.
-8. Ghi audit và cập nhật device inventory.
+A possible workflow:
+1. Detect that the local key is unusable.
+2. Explain the reason at an appropriate level of detail.
+3. Require login/recovery via another registered credential.
+4. Apply step-up or identity proofing if needed.
+5. Revoke the old device key on the server.
+6. Generate a new key and verify the new public key.
+7. Notify of the change via a verified channel.
+8. Log audit records and update device inventory.
 
-Không yêu cầu người dùng upload ảnh khuôn mặt/vân tay để khôi phục biometric nếu app chỉ dùng platform biometric. OS sẽ quản lý enrollment; app chỉ cần đăng ký lại key hoặc credential.
+Never ask users to upload face/fingerprint photos to restore biometrics if the app only uses platform biometrics. The OS manages enrollment; the app only needs to re-register keys or credentials.
 
-## 15. Monitoring, audit và user notification
+## 15. Monitoring, auditing, and user notifications
 
-Biometric unlock cục bộ không cần gửi từng kết quả matching về server. Tuy nhiên, các sự kiện credential/key lifecycle và remote proof có thể cần audit.
+Local biometric unlock need not report every matching result to the server. However, credential/key lifecycle events and remote proofs may require auditing.
 
-Có thể ghi:
+What to log:
 - Device/credential reference.
-- Key ID và public key fingerprint/reference.
-- Enrollment, activation, invalidation, rotation và revocation.
-- Remote challenge ID và transaction reference.
-- Kết quả signature verification.
-- Authentication context được khẳng định theo policy.
-- OS/platform capability ở mức cần thiết.
-- Thời điểm, app version và reason code.
+- Key ID and public key fingerprint/reference.
+- Enrollment, activation, invalidation, rotation, and revocation.
+- Remote challenge ID and transaction reference.
+- Signature verification outcome.
+- Asserted authentication context per policy.
+- Minimal necessary OS/platform capability info.
+- Timestamp, app version, and reason code.
 
-Không ghi:
-- Fingerprint/face template.
-- Ảnh camera hoặc raw sensor data.
-- Private key.
-- Access/refresh token thô.
-- Biometric secret hoặc dữ liệu nhạy cảm không cần thiết.
+What not to log:
+- Fingerprint/face templates.
+- Camera images or raw sensor data.
+- Private keys.
+- Raw access/refresh tokens.
+- Biometric secrets or unnecessary sensitive data.
 
-Thông báo người dùng khi có key mới được đăng ký, biometric enrollment change làm mất key, thiết bị bị revoke hoặc có remote authentication bất thường. Không gửi nội dung sinh trắc học trong thông báo.
+Notify users when new keys are registered, biometric enrollment changes invalidate keys, devices are revoked, or unusual remote authentications occur. Never include biometric content in notifications.
 
-## 16. Ví dụ: mở khóa ứng dụng ngân hàng
+## 16. Example: unlocking a banking app
 
-Một ứng dụng ngân hàng đã đăng nhập và muốn cho phép user mở lại app bằng Face ID. Ứng dụng lưu một key trong Keychain/Keystore, key chỉ được sử dụng sau local user verification.
+A banking app already signed in wants to let users re-open the app with Face ID. The app stores a key in Keychain/Keystore usable only after local user verification.
 
 Flow:
-1. User đăng nhập bằng OIDC/passkey hoặc phương thức tài khoản theo policy.
-2. App tạo key bảo vệ local token/session handle với access control phù hợp.
-3. App chuyển background và khóa màn hình chứa dữ liệu nhạy cảm.
-4. User quay lại app.
-5. App yêu cầu LocalAuthentication hoặc BiometricPrompt.
-6. OS xác minh Face ID/vân tay và cho phép dùng key.
-7. App lấy token/secret từ secure storage và kiểm tra expiry/revocation theo policy.
-8. Nếu token còn hợp lệ, app hiển thị dữ liệu được phép.
-9. Nếu token hết hạn, app refresh hoặc yêu cầu login lại.
-10. Nếu key bị invalidated do biometric enrollment change, app yêu cầu recovery/re-enrollment.
-11. Với chuyển tiền, app có thể yêu cầu remote challenge và ký transaction bằng key có user authentication requirement.
+1. User signs in via OIDC/passkey or account method per policy.
+2. App creates a key protecting local token/session handles with suitable access control.
+3. App enters the background and locks screens holding sensitive data.
+4. User returns to the app.
+5. App invokes `LocalAuthentication` or `BiometricPrompt`.
+6. OS verifies Face ID/fingerprint and authorizes key use.
+7. App retrieves tokens/secrets from secure storage and checks expiry/revocation per policy.
+8. If tokens remain valid, app displays permitted data.
+9. If tokens expired, app refreshes or prompts for login again.
+10. If key was invalidated by a biometric enrollment change, app triggers recovery/re-enrollment.
+11. For money transfers, app may require a remote challenge signed with a key enforcing user authentication.
 
 ~~~mermaid
 sequenceDiagram
@@ -548,106 +548,106 @@ sequenceDiagram
     participant App as Banking App
     participant OS as Secure OS / Key Store
     participant API as Banking API
-    U->>App: Mở lại ứng dụng
-    App->>OS: Yêu cầu biometric để dùng local key
+    U->>App: Re-open application
+    App->>OS: Request biometrics to use local key
     OS->>U: Face ID / fingerprint prompt
-    U->>OS: Xác minh
-    OS-->>App: Cho phép key operation
-    App->>OS: Lấy/decrypt local session material
-    App->>API: Request với access token còn hiệu lực
-    API->>API: Verify token và authorization
-    API-->>App: Dữ liệu theo quyền
-    App-->>U: Hiển thị màn hình
+    U->>OS: Verify
+    OS-->>App: Authorize key operation
+    App->>OS: Retrieve/decrypt local session material
+    App->>API: Request with valid access token
+    API->>API: Verify token and authorization
+    API-->>App: Authorized data
+    App-->>U: Display screen
 ~~~
 
-Nếu user chỉ mở app, biometric có thể là local unlock. Khi user chuyển tiền, app có thể cần thêm remote proof hoặc transaction confirmation. Không tự động coi local unlock vừa xảy ra là bằng chứng đủ mạnh cho mọi hành động.
+Merely opening the app can use local biometric unlock. Transferring funds may require remote proof or transaction confirmation. Never automatically treat a recent local unlock as sufficient proof for every subsequent action.
 
-## 17. Kiểm thử biometric unlock
+## 17. Testing biometric unlock
 
-| Test case | Kết quả mong đợi |
+| Test case | Expected result |
 | --- | --- |
-| Biometric enrolled và prompt thành công | Chỉ mở đúng resource/key theo policy |
-| User cancel | Không mở khóa; cho phép thử lại hoặc fallback an toàn |
-| Biometric mismatch | Không cấp key operation |
-| Sensor unavailable | Hiển thị fallback theo policy |
-| OS lockout | Tôn trọng lockout, không prompt loop |
-| Device credential fallback | Ghi đúng authentication context; không gọi nhầm là biometric |
-| Biometric chưa enrolled | Hướng dẫn enrollment hoặc fallback đã định nghĩa |
-| Biometric enrollment thay đổi | Key invalidation/re-enrollment hoạt động theo policy |
-| Key không hardware-backed khi yêu cầu hardware | Từ chối hoặc hạ assurance theo policy rõ |
-| App process bị kill | Không giữ boolean unlock có thể replay |
-| App chuyển background quá lâu | Khóa lại theo idle/session policy |
-| Access token hết hạn | Refresh hoặc yêu cầu login lại |
-| Account/session bị revoke | Không mở quyền chỉ vì biometric local thành công |
-| Root/jailbreak signal | Risk policy áp dụng; không dựa vào detection duy nhất |
-| Prompt bị hủy giữa chừng | Không ký challenge hoặc thực hiện side effect |
-| Server challenge hết hạn | Chữ ký không được chấp nhận |
-| Challenge bị replay | Từ chối do nonce đã consume |
-| Signature dùng key đã revoke | Từ chối |
-| Transaction body bị thay đổi | Digest/binding mismatch |
-| Key invalidated | Recovery/re-enrollment, không fallback ngầm |
-| Private key extraction attempt | Key không export được theo platform guarantee |
-| Biometric template inspection | App không có API hoặc lưu trữ template |
-| Analytics/log inspection | Không có biometric data, token hoặc private key |
-| iOS biometricCurrentSet change | Keychain item invalidated theo cấu hình |
-| Android invalidatedByBiometricEnrollment | Key invalidation xử lý theo cấu hình |
-| Multi-device enrollment | Mỗi device/key được quản lý và revoke riêng |
+| Biometric enrolled and prompt succeeds | Unlocks only the permitted resource/key per policy |
+| User cancels | Remains locked; allows retry or safe fallback |
+| Biometric mismatch | Key operation not granted |
+| Sensor unavailable | Displays policy-defined fallback |
+| OS lockout | Respects lockout, no prompt loop |
+| Device credential fallback | Logs exact auth context; never mislabeled as biometric |
+| Biometrics not enrolled | Guides user to enrollment or defined fallback |
+| Biometric enrollment changed | Key invalidation/re-enrollment works per policy |
+| Key not hardware-backed when hardware required | Rejects or downgrades assurance per explicit policy |
+| App process killed | Does not preserve replayable unlock boolean |
+| App backgrounded too long | Re-locks per idle/session policy |
+| Access token expired | Refreshes or requires re-login |
+| Account/session revoked | Does not grant access merely because local biometric succeeded |
+| Root/jailbreak signal | Risk policy applied; never relies solely on detection |
+| Prompt canceled mid-flow | Does not sign challenge or perform side effects |
+| Server challenge expired | Signature rejected |
+| Challenge replayed | Rejected due to consumed nonce |
+| Signature using revoked key | Rejected |
+| Transaction body altered | Digest/binding mismatch |
+| Key invalidated | Triggers recovery/re-enrollment, no silent fallback |
+| Private key extraction attempt | Key remains non-exportable per platform guarantee |
+| Biometric template inspection | App has no template API or template storage |
+| Analytics/log inspection | Contains no biometric data, tokens, or private keys |
+| iOS `biometryCurrentSet` change | Keychain item invalidated per configuration |
+| Android `invalidatedByBiometricEnrollment` | Key invalidation handled per configuration |
+| Multi-device enrollment | Each device/key managed and revoked independently |
 
-## 18. Checklist review
+## 18. Review checklist
 
-| Câu hỏi | Dấu hiệu thiết kế tốt |
+| Question | Sign of good design |
 | --- | --- |
-| Mục đích biometric được xác định? | Local unlock và remote authentication tách biệt |
-| App có thu thập template? | Không; OS quản lý matching |
-| Có dùng API hệ điều hành? | BiometricPrompt/LocalAuthentication |
-| Security level phù hợp? | Android strong hoặc platform capability theo risk |
-| Key có access control? | Keychain/Keystore yêu cầu user verification |
-| Remote proof có chữ ký? | Challenge, key binding và server validation |
-| Có phân biệt device credential fallback? | Authentication context chính xác |
-| Enrollment change có xử lý? | Key invalidation và re-enrollment |
-| Key có thể revoke? | Device inventory, key status và server revoke |
-| Session vẫn có expiry? | Local unlock không tạo session vô hạn |
-| Recovery có an toàn? | Proofing, step-up và notification |
-| App lifecycle được xử lý? | Background/idle/process death khóa lại |
-| Root/jailbreak được đánh giá? | Risk/attestation theo policy, không dựa một tín hiệu |
-| Prompt gắn với action? | User biết đang mở khóa hoặc ký điều gì |
-| Replay được ngăn? | Challenge one-time, expiry và transaction binding |
-| Privacy được bảo vệ? | Không log/upload biometric data |
-| Có test fallback và lockout? | Cancel, unavailable, enrollment change và recovery |
-| Có kiểm tra backend? | Token/session/authorization vẫn được xác minh |
+| Is the biometric goal defined? | Local unlock and remote authentication are separated |
+| Does the app collect templates? | No; OS manages matching |
+| Are OS APIs used? | `BiometricPrompt`/`LocalAuthentication` |
+| Is the security level appropriate? | Android strong or platform capability matched to risk |
+| Does the key have access control? | Keychain/Keystore enforces user verification |
+| Are remote proofs signed? | Challenges, key binding, and server validation |
+| Are device credential fallbacks distinguished? | Accurate authentication context |
+| Are enrollment changes handled? | Key invalidation and re-enrollment |
+| Can keys be revoked? | Device inventory, key status, and server revocation |
+| Do sessions still expire? | Local unlock does not create infinite sessions |
+| Is recovery secure? | Proofing, step-up, and notifications |
+| Is app lifecycle handled? | Re-locks on background/idle/process death |
+| Is root/jailbreak evaluated? | Risk/attestation per policy, never a single signal |
+| Are prompts bound to actions? | Users know what they are unlocking or signing |
+| Is replay prevented? | Single-use challenges, expiry, and transaction binding |
+| Is privacy protected? | No logging/uploading of biometric data |
+| Are fallbacks and lockouts tested? | Cancel, unavailable, enrollment change, and recovery |
+| Is the backend checked? | Tokens/sessions/authorization remain verified |
 
-### Tình huống tự kiểm tra
+### Self-check scenarios
 
-**Tình huống 1:** App gọi Face ID thành công rồi gửi một boolean biometricSuccess=true lên server. Server có thể coi đây là remote authentication mạnh không?
+**Scenario 1:** An app succeeds at Face ID and sends `biometricSuccess=true` to the server. Can the server treat this as strong remote authentication?
 
-**Trả lời:** Không. Boolean do app gửi không phải bằng chứng mật mã. Cần key được bảo vệ bởi OS, ký challenge và server xác minh public key cùng transaction.
+**Answer:** No. An app-sent boolean is not cryptographic proof. It requires an OS-protected key, challenge signing, and server verification of the public key and transaction.
 
-**Tình huống 2:** Server cần biết người dùng dùng ngón tay nào để xác minh?
+**Scenario 2:** Does the server need to know which finger the user scanned to verify?
 
-**Trả lời:** Không. Server thường chỉ cần xác minh chữ ký của key đã đăng ký. Template sinh trắc học được OS quản lý cục bộ.
+**Answer:** No. The server typically only verifies a signature from the registered key. Biometric templates are managed locally by the OS.
 
-**Tình huống 3:** Người dùng thêm một dấu vân tay mới. App có nên tiếp tục dùng key cũ mà không đánh giá không?
+**Scenario 3:** A user registers a new fingerprint. Should the app keep using the old key without evaluation?
 
-**Trả lời:** Phụ thuộc access control. Nếu key được ràng buộc với biometric set hiện tại, enrollment change có thể invalidated key; app cần recovery/re-enrollment theo policy.
+**Answer:** Depends on access control. If the key is bound to the current biometric set, enrollment changes can invalidate the key; the app needs recovery/re-enrollment per policy.
 
-**Tình huống 4:** Thiết bị Android chỉ hỗ trợ BIOMETRIC_WEAK nhưng ứng dụng yêu cầu key operation với biometric mạnh. Có nên âm thầm hạ xuống weak không?
+**Scenario 4:** An Android device supports only `BIOMETRIC_WEAK`, while the app requires strong biometrics for key operations. Should it silently fall back to weak?
 
-**Trả lời:** Không. Cần từ chối hoặc áp dụng fallback được policy cho phép, và ghi đúng assurance. Không tuyên bố mức bảo vệ mạnh hơn khả năng thiết bị.
+**Answer:** No. Reject or apply a policy-approved fallback and record the true assurance level. Never claim stronger protection than the device provides.
 
-**Tình huống 5:** User vừa mở khóa app bằng biometric. Có thể bỏ qua expiry của access token không?
+**Scenario 5:** The user just unlocked the app via biometrics. Can access token expiry be ignored?
 
-**Trả lời:** Không. Local unlock và token lifetime là hai lớp khác nhau. Server vẫn kiểm tra expiry, revocation và authorization.
+**Answer:** No. Local unlock and token lifetimes are separate layers. The server still checks expiry, revocation, and authorization.
 
-**Tình huống 6:** App dùng Secure Enclave để ký challenge. Chữ ký có tự chứng minh Face ID vừa được dùng không?
+**Scenario 6:** The app uses Secure Enclave to sign challenges. Does the signature automatically prove Face ID was just used?
 
-**Trả lời:** Không tự động. Key phải được cấu hình access control yêu cầu biometric/user verification và server cần tin cậy provisioning/evidence phù hợp. Chữ ký chỉ chứng minh private key đã được sử dụng.
+**Answer:** Not automatically. The key must be configured with access control requiring biometric/user verification, and the server must trust appropriate provisioning/evidence. A signature alone only proves the private key was used.
 
-**Tình huống 7:** User mất khả năng dùng Face ID. Có nên cho phép một email link chưa xác minh thay thế ngay lập tức không?
+**Scenario 7:** A user loses Face ID capability. Should an unverified email link replace it immediately?
 
-**Trả lời:** Không. Recovery phải có assurance phù hợp, kiểm tra account/session, revoke key cũ và thông báo qua kênh đã xác minh.
+**Answer:** No. Recovery must have suitable assurance, verify account/session, revoke the old key, and notify via a verified channel.
 
-## 19. Ghi nhớ
+## 19. Key takeaways
 
-**Biometric unlock thường là xác minh cục bộ do hệ điều hành và phần cứng thiết bị quản lý.** Ứng dụng không nên thu thập template sinh trắc học. Việc mở khóa UI hoặc dữ liệu local không tự trở thành bằng chứng xác thực từ xa; server vẫn cần token/session hợp lệ hoặc proof-of-possession được tạo bằng key bảo vệ bởi user verification.
+**Biometric unlock is normally local verification managed by the OS and device hardware.** Apps must not collect biometric templates. Unlocking local UI or data does not automatically become remote authentication proof; the server still needs valid tokens/sessions or a proof-of-possession produced by a key protected with user verification.
 
-Trên Android, dùng BiometricPrompt kết hợp Android Keystore/CryptoObject khi cần key operation. Trên iOS, dùng LocalAuthentication và Keychain/Secure Enclave access control. Phân biệt biometric với device credential fallback, xử lý lockout và enrollment change, bảo vệ session lifecycle, cung cấp recovery an toàn và không dựa vào boolean local. Với remote action, dùng challenge one-time, chữ ký và transaction binding; server xác minh public key, freshness, revocation và authorization. Privacy, key lifecycle và kiểm thử thiết bị thực là các phần thiết yếu của thiết kế.
+On Android, use `BiometricPrompt` with Android Keystore/`CryptoObject` when key operations are required. On iOS, use `LocalAuthentication` and Keychain/Secure Enclave access controls. Distinguish biometrics from device credential fallbacks, handle lockouts and enrollment changes, protect session lifecycles, provide secure recovery, and never rely on local booleans. For remote actions, use single-use challenges, signatures, and transaction binding; the server verifies public keys, freshness, revocation, and authorization. Privacy, key lifecycle, and physical device testing are essential parts of the design.

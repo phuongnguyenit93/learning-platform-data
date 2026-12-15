@@ -1,350 +1,350 @@
 # Unexpected public endpoint
 
-## Bối cảnh
+## Context
 
-Một endpoint bất ngờ xuất hiện trên Internet có thể là dấu hiệu tài sản mới được triển khai ngoài quy trình, cấu hình mạng bị mở rộng, dịch vụ thử nghiệm chưa được thu hồi hoặc một thay đổi hợp lệ chưa được cập nhật vào inventory. Endpoint có thể là cổng quản trị, API, dashboard, dịch vụ debug, storage, giao diện điều khiển cloud hoặc một hostname mới trỏ tới tài nguyên chưa rõ chủ sở hữu.
+An endpoint unexpectedly appearing on the Internet can be a sign of an asset deployed outside standard procedures, an expanded network configuration, a decommissioned-pending test service, or a legitimate change not yet updated in inventory. The endpoint may be an administrative port, API, dashboard, debug service, storage, cloud control interface, or a new hostname pointing to a resource with an unclear owner.
 
-Unexpected public endpoint là điểm truy cập có thể tiếp cận từ Internet nhưng không nằm trong trạng thái phơi lộ đã được tổ chức phê duyệt hoặc không có thông tin đầy đủ trong baseline. Việc phát hiện cần được xử lý như một sự kiện an ninh: xác minh endpoint và tài sản đích, đánh giá khả năng truy cập và dữ liệu, tìm owner, quyết định biện pháp giảm thiểu, bảo toàn bằng chứng và kiểm tra sau xử lý.
+An unexpected public endpoint is an access point reachable from the Internet that is not part of the organization's approved exposure state or lacks complete baseline information. Detection must be treated as a security event: verify the endpoint and target asset, assess reachability and data, identify the owner, decide on mitigation measures, preserve evidence, and re-verify after handling.
 
-Không phải endpoint công khai nào cũng là sự cố. Một website, API hoặc CDN có thể được thiết kế để phục vụ Internet. Điều bất thường nằm ở sự khác biệt giữa trạng thái quan sát được với kiến trúc, inventory, chính sách và mục đích đã phê duyệt. Ngược lại, endpoint không xuất hiện trong inventory không có nghĩa là nó vô hại. Một dịch vụ quản trị hoặc database bị mở nhầm có thể tạo đường tấn công trực tiếp tới tài sản quan trọng.
+Not every public endpoint is an incident. A website, API, or CDN may be designed to serve the Internet. The anomaly lies in the discrepancy between the observed state and the approved architecture, inventory, policy, and intent. Conversely, an endpoint missing from inventory does not mean it is harmless. An accidentally exposed administrative service or database can create a direct attack path to critical assets.
 
-Phản ứng cần nhanh nhưng có kiểm soát. Đóng nhầm endpoint có thể làm gián đoạn dịch vụ; trì hoãn xử lý endpoint nhạy cảm có thể kéo dài thời gian phơi lộ. Đội ứng phó phải kết hợp bằng chứng kỹ thuật, owner, mức quan trọng của tài sản và quyền quyết định thay đổi để chọn cách xử lý phù hợp.
+The response must be fast yet controlled. Shutting down the wrong endpoint can disrupt services; delaying action on a sensitive endpoint can prolong exposure. The response team must combine technical evidence, ownership, asset criticality, and change decision authority to choose the right course of action.
 
-## Kết quả cần đạt
+## Target outcomes
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Nhận diện và xác minh một endpoint công khai bất ngờ.
-- Phân biệt endpoint được phê duyệt với endpoint phát sinh ngoài baseline.
-- Xác định tài sản đích, owner, dịch vụ phụ thuộc và phạm vi phơi lộ.
-- Đánh giá rủi ro theo loại dịch vụ, xác thực, dữ liệu, quyền và dấu hiệu khai thác.
-- Lựa chọn containment an toàn, phối hợp thay đổi và bảo toàn bằng chứng.
-- Xác minh endpoint đã được xử lý và cập nhật inventory, baseline cùng quy trình quản lý thay đổi.
+- Identify and verify an unexpected public endpoint.
+- Distinguish approved endpoints from endpoints arising outside the baseline.
+- Identify target assets, owners, dependent services, and exposure scope.
+- Assess risk by service type, authentication, data, permissions, and exploitation indicators.
+- Choose safe containment, coordinate changes, and preserve evidence.
+- Verify the endpoint has been addressed and update inventory, baseline, and change management workflows.
 
-## 1. Endpoint công khai bất ngờ là gì?
+## 1. What is an unexpected public endpoint?
 
-Endpoint là điểm mà một client hoặc hệ thống khác có thể kết nối tới để sử dụng chức năng hoặc trao đổi dữ liệu. Trong phạm vi bề mặt tấn công, endpoint có thể được nhận diện bằng hostname, địa chỉ IP, cổng, giao thức, URL, route API hoặc định danh dịch vụ trên nền tảng cloud.
+An endpoint is a point to which a client or another system can connect to use a function or exchange data. Within the attack surface scope, an endpoint may be identified by hostname, IP address, port, protocol, URL, API route, or cloud service identifier.
 
-Một endpoint được xem là bất ngờ khi trạng thái phơi lộ quan sát được không khớp với trạng thái đã được phê duyệt. Ví dụ:
+An endpoint is considered unexpected when its observed exposure state does not match the approved state. Examples:
 
-- Một cổng quản trị cloud xuất hiện trên địa chỉ Internet dù thiết kế yêu cầu truy cập qua VPN hoặc bastion.
-- Một API thử nghiệm được triển khai trên hostname public và trả dữ liệu môi trường staging.
-- Một dashboard giám sát hoặc trang metrics cho phép truy cập từ mọi địa chỉ.
-- Một database, cache hoặc message broker lắng nghe trên IP public.
-- Một dịch vụ debug, profiling hoặc diagnostics được bật trong production.
-- Một load balancer mới nhận lưu lượng Internet nhưng chưa có owner trong service catalog.
-- Một hostname cũ vẫn phân giải tới tài nguyên cloud được tạo lại hoặc chuyển chủ.
-- Một endpoint của nhà cung cấp được công bố thông qua CNAME hoặc custom domain nhưng chưa được ghi nhận.
+- A cloud administrative port appears on an Internet address even though the design requires access via VPN or bastion.
+- A test API is deployed on a public hostname and returns staging environment data.
+- A monitoring dashboard or metrics page allows access from any address.
+- A database, cache, or message broker listens on a public IP.
+- A debug, profiling, or diagnostics service is enabled in production.
+- A new load balancer receives Internet traffic without an owner in the service catalog.
+- An old hostname still resolves to a recreated or reassigned cloud resource.
+- A vendor endpoint is published via a CNAME or custom domain without being recorded.
 
-Endpoint có thể là tài sản hợp lệ nhưng được cấu hình sai, tài sản thử nghiệm bị bỏ quên, tài sản do nhóm khác tạo hoặc tài nguyên không thuộc quyền quản lý của tổ chức. Phân loại đúng giúp chọn biện pháp phù hợp và tránh thay đổi nhầm dịch vụ.
+The endpoint may be a legitimate but misconfigured asset, a forgotten test asset, an asset created by another team, or a resource outside the organization's control. Accurate classification helps select appropriate measures and avoid changing the wrong service.
 
-## 2. Nguồn phát hiện và tín hiệu cảnh báo
+## 2. Detection sources and alert signals
 
-Endpoint bất ngờ có thể được phát hiện qua nhiều nguồn:
+Unexpected endpoints can be detected via multiple sources:
 
-| Nguồn | Tín hiệu | Việc cần đối chiếu |
+| Source | Signal | Items to cross-check |
 |---|---|---|
-| External attack surface monitoring | IP, cổng hoặc hostname mới phản hồi từ Internet | So sánh với baseline và danh sách tài sản được phép công khai |
-| Cloud audit log | Security group, firewall rule, load balancer hoặc public IP mới | Người tạo, ticket thay đổi, account và resource owner |
-| DNS monitoring | Bản ghi A/AAAA/CNAME/NS mới hoặc thay đổi đích | Zone, chủ sở hữu hostname và tài nguyên đích |
-| Network telemetry | Lưu lượng Internet tới dịch vụ chưa được đăng ký | Destination, port, protocol, nguồn và thời điểm bắt đầu |
-| Certificate transparency và certificate inventory | Hostname hoặc chứng thư mới | Domain ownership, service catalog và deployment record |
-| API gateway và service registry | Route hoặc listener mới | API owner, authentication policy và version |
-| Cloud configuration posture | Tài nguyên chuyển từ private sang public | Cấu hình trước/sau và nguyên nhân thay đổi |
-| Báo cáo người dùng hoặc đối tác | Giao diện lạ có thể truy cập từ Internet | URL, thời điểm, vị trí truy cập và bằng chứng người báo cáo |
+| External attack surface monitoring | New IP, port, or hostname responding from the Internet | Compare against baseline and list of approved public assets |
+| Cloud audit log | New security group, firewall rule, load balancer, or public IP | Creator, change ticket, account, and resource owner |
+| DNS monitoring | New A/AAAA/CNAME/NS record or changed target | Zone, hostname owner, and target resource |
+| Network telemetry | Internet traffic to an unregistered service | Destination, port, protocol, source, and start time |
+| Certificate transparency and certificate inventory | New hostname or certificate | Domain ownership, service catalog, and deployment records |
+| API gateway and service registry | New route or listener | API owner, authentication policy, and version |
+| Cloud configuration posture | Resource transitioned from private to public | Before/after configuration and cause of change |
+| User or partner reports | Unfamiliar interface reachable from the Internet | URL, timestamp, access location, and reporter evidence |
 
-Một tín hiệu đơn lẻ có thể là false positive. IP có thể thuộc CDN, reverse proxy hoặc nhà cung cấp; cổng có thể phản hồi nhưng không phải dịch vụ ứng dụng; hostname có thể đã được thay đổi có chủ đích. Xác minh bằng nhiều nguồn độc lập và thông tin có thẩm quyền trước khi kết luận.
+A single signal may be a false positive. An IP might belong to a CDN, reverse proxy, or vendor; a port might respond without an application service; a hostname might have been intentionally changed. Verify with multiple independent sources and authoritative records before concluding.
 
-## 3. Kích hoạt quy trình ứng phó
+## 3. Activating the response process
 
-Khi phát hiện endpoint bất ngờ, tạo incident hoặc security event theo quy trình nội bộ. Ghi lại thời điểm phát hiện, nguồn cảnh báo, endpoint, môi trường, mức tin cậy và người tiếp nhận. Không chờ tìm được owner mới bắt đầu ghi nhận.
+When an unexpected endpoint is detected, create an incident or security event per internal procedures. Record detection time, alert source, endpoint, environment, confidence level, and assignee. Do not wait until an owner is found before starting to document.
 
-Kích hoạt phản ứng khẩn cấp khi có một hoặc nhiều dấu hiệu:
+Trigger emergency response when one or more signs are present:
 
-- Endpoint quản trị, database, storage hoặc control plane có thể truy cập công khai ngoài thiết kế.
-- Không có xác thực, xác thực yếu hoặc quyền truy cập quá rộng.
-- Phản hồi chứa dữ liệu nhạy cảm, thông tin xác thực hoặc metadata nội bộ có giá trị.
-- Có dấu hiệu đăng nhập, truy cập dữ liệu, thay đổi cấu hình hoặc khai thác bất thường.
-- Endpoint nối tới tài sản trọng yếu hoặc tạo đường đi tới hệ thống khác.
-- Endpoint không có owner, không rõ mục đích và không thể xác minh nhanh.
+- An administrative, database, storage, or control plane endpoint is publicly accessible outside design.
+- Missing authentication, weak authentication, or overly broad access permissions.
+- Responses contain sensitive data, credentials, or valuable internal metadata.
+- Signs of anomalous logins, data access, configuration changes, or exploitation.
+- The endpoint connects to critical assets or creates a path to other systems.
+- The endpoint lacks an owner, has an unclear purpose, and cannot be quickly verified.
 
-Nếu chỉ là endpoint public đã được phê duyệt nhưng inventory chưa cập nhật, xử lý như sai lệch quản lý tài sản hoặc change record theo quy trình. Nếu chưa rõ, giữ trạng thái “đang xác minh” và dùng mức ưu tiên thận trọng dựa trên tác động tiềm tàng.
+If it is simply an approved public endpoint missing from inventory, handle it as an asset management or change record discrepancy per procedure. If unclear, maintain an "under verification" status and apply a conservative priority based on potential impact.
 
-## 4. Xác minh endpoint an toàn
+## 4. Safe endpoint verification
 
-Mục tiêu đầu tiên là xác nhận endpoint tồn tại, thuộc phạm vi và đang phơi lộ theo cách nào. Dùng nguồn discovery đã được phê duyệt và phép kiểm tra tối thiểu. Ghi lại:
+The first goal is to confirm the endpoint exists, is in scope, and how it is exposed. Use approved discovery sources and minimal checks. Record:
 
-1. Hostname hoặc IP, cổng, giao thức và URL nếu có.
-2. Thời điểm quan sát và nguồn mạng dùng để kiểm tra.
-3. Dịch vụ hoặc banner được nhận diện ở mức cần thiết.
-4. Hành vi kết nối: mở, đóng, timeout, redirect hoặc yêu cầu xác thực.
-5. Chứng thư TLS, DNS record và chuỗi CNAME liên quan.
-6. Bằng chứng cho biết endpoint có phản hồi từ Internet hay chỉ từ mạng thử nghiệm.
+1. Hostname or IP, port, protocol, and URL if available.
+2. Observation timestamp and network source used for verification.
+3. Service or banner identified to the necessary extent.
+4. Connection behavior: open, closed, timeout, redirect, or authentication prompt.
+5. TLS certificate, DNS records, and related CNAME chains.
+6. Evidence showing whether the endpoint responds from the Internet or only from a test network.
 
-Ưu tiên kiểm tra thụ động, DNS, cloud configuration, network rule và log. Nếu cần gửi request, dùng phương thức đọc, tốc độ thấp và đường dẫn đã biết trong phạm vi. Không thử đăng nhập bằng credential không thuộc quyền, không dò mật khẩu, không tải dữ liệu hàng loạt, không gửi payload khai thác và không mở rộng scan sang các IP lân cận.
+Prioritize passive checks, DNS, cloud configurations, network rules, and logs. If requests must be sent, use read-only methods, low rate, and known in-scope paths. Do not attempt logins with unauthorized credentials, brute-force passwords, bulk download data, send exploit payloads, or expand scans to neighboring IPs.
 
-Nếu endpoint phản hồi bằng dữ liệu nhạy cảm, chỉ lưu một mẫu tối thiểu đã che để chứng minh. Dừng truy cập sâu, thông báo incident lead và owner theo playbook. Không truy xuất thêm bản ghi hoặc tệp để ước lượng quy mô ảnh hưởng nếu chưa có kế hoạch điều tra được phê duyệt.
+If the endpoint responds with sensitive data, save only a minimal masked sample as proof. Stop deeper access and notify the incident lead and owner per playbook. Do not retrieve additional records or files to estimate impact scale without an approved investigation plan.
 
-## 5. Xác định tài sản đích và owner
+## 5. Identifying target asset and owner
 
-Endpoint có thể nằm sau nhiều lớp như CDN, WAF, load balancer, reverse proxy, API gateway hoặc NAT. Địa chỉ public không nhất thiết là máy chủ thực. Cần lần theo quan hệ để xác định dịch vụ và nhóm chịu trách nhiệm.
+An endpoint may sit behind multiple layers such as a CDN, WAF, load balancer, reverse proxy, API gateway, or NAT. The public address is not necessarily the actual server. Trace relationships to identify the service and accountable team.
 
-Nguồn tra cứu gồm:
+Lookup sources include:
 
-- CMDB, asset inventory và service catalog.
-- Cloud account, project, subscription, resource ID và tag.
-- DNS zone, registrar và hồ sơ cấp chứng thư.
-- Infrastructure as Code, pipeline và lịch sử triển khai.
-- Network flow log, firewall rule và load balancer configuration.
-- API catalog, repository, deployment manifest và container registry.
-- Ticket thay đổi, lịch bảo trì và danh sách nhà cung cấp.
+- CMDB, asset inventory, and service catalog.
+- Cloud account, project, subscription, resource ID, and tags.
+- DNS zones, registrars, and certificate issuance records.
+- Infrastructure as Code, pipelines, and deployment history.
+- Network flow logs, firewall rules, and load balancer configurations.
+- API catalogs, repositories, deployment manifests, and container registries.
+- Change tickets, maintenance schedules, and vendor lists.
 
-Ghi rõ owner kỹ thuật, owner dịch vụ, nhóm vận hành và bên có quyền phê duyệt thay đổi. Nếu tài sản không có owner, giao incident commander điều phối việc xác định người chịu trách nhiệm. Không để khoảng trống ownership làm trì hoãn containment khi rủi ro đang cao.
+Clearly note the technical owner, service owner, operations team, and change approver. If the asset has no owner, have the incident commander coordinate ownership assignment. Do not let an ownership gap delay containment when risk is high.
 
-## 6. Đánh giá mức phơi lộ và rủi ro
+## 6. Assessing exposure and risk
 
-Đánh giá theo bối cảnh, không chỉ dựa trên việc cổng đang mở. Các yếu tố quan trọng:
+Assess in context, not just based on an open port. Key factors:
 
-| Yếu tố | Câu hỏi đánh giá | Dấu hiệu cần ưu tiên |
+| Factor | Assessment question | Priority indicators |
 |---|---|---|
-| Loại dịch vụ | Endpoint phục vụ website, API, quản trị, database hay giao thức hạ tầng? | Control plane, database, remote administration hoặc dịch vụ nhạy cảm |
-| Khả năng tiếp cận | Có thể truy cập từ Internet rộng hay chỉ từ nguồn được giới hạn? | Mọi địa chỉ hoặc nguồn không xác định có thể kết nối |
-| Xác thực | Có yêu cầu danh tính mạnh và kiểm tra quyền ở server không? | Không xác thực, credential mặc định hoặc cơ chế yếu |
-| Dữ liệu | Có thể đọc hoặc sửa dữ liệu nào? | Dữ liệu cá nhân, tài chính, bí mật hoặc dữ liệu vận hành trọng yếu |
-| Quyền | Endpoint có cho phép quản trị hoặc gọi hành động nhạy cảm không? | Quyền đặc quyền, triển khai, thay đổi IAM hoặc truy cập nhiều tài sản |
-| Tình trạng khai thác | Có log hoặc telemetry cho thấy truy cập bất thường không? | Đăng nhập lạ, truy vấn dữ liệu, tạo tài khoản hoặc thay đổi cấu hình |
-| Độ quan trọng | Dịch vụ có ảnh hưởng tới quy trình kinh doanh trọng yếu không? | Production, hệ thống dùng chung hoặc thành phần nền tảng |
-| Thời gian phơi lộ | Endpoint đã tồn tại bao lâu và có thể bị quan sát từ khi nào? | Phơi lộ kéo dài, không có giám sát hoặc không rõ thời điểm bắt đầu |
+| Service type | Does the endpoint serve a website, API, admin, database, or infrastructure protocol? | Control plane, database, remote administration, or sensitive services |
+| Reachability | Is it reachable from the broad Internet or only restricted sources? | Any address or unidentified sources can connect |
+| Authentication | Does it require strong identity and server-side authorization checks? | No authentication, default credentials, or weak mechanisms |
+| Data | Which data can be read or modified? | Personal, financial, secret, or critical operational data |
+| Permissions | Does the endpoint allow administration or sensitive actions? | Privileged actions, deployment, IAM changes, or multi-asset access |
+| Exploitation status | Do logs or telemetry indicate anomalous access? | Unusual logins, data queries, account creation, or configuration changes |
+| Criticality | Does the service impact critical business processes? | Production, shared systems, or platform components |
+| Exposure duration | How long has the endpoint existed and when could it be observed? | Prolonged exposure, lack of monitoring, or unknown start time |
 
-Phân biệt “có thể truy cập” với “đã bị truy cập trái phép”. Một endpoint công khai có thể chưa có bằng chứng khai thác; điều đó không làm mất nhu cầu giảm phơi lộ. Ngược lại, không được tuyên bố đã rò rỉ dữ liệu chỉ dựa trên việc cổng mở nếu chưa có bằng chứng.
+Distinguish "reachable" from "unauthorized access occurred." A public endpoint may have no evidence of exploitation yet; that does not remove the need to reduce exposure. Conversely, do not declare a data breach solely from an open port without evidence.
 
-## 7. Bảo toàn bằng chứng và dựng dòng thời gian
+## 7. Preserving evidence and building a timeline
 
-Trước khi thay đổi cấu hình, lưu các bằng chứng có thể bị mất hoặc thay đổi:
+Before modifying configurations, save evidence that could be lost or altered:
 
-- Cảnh báo gốc, thời gian phát hiện và kết quả xác minh.
-- DNS record, certificate, endpoint metadata và cấu hình exposure hiện tại.
-- Security group, firewall, listener, route và resource policy liên quan.
-- Audit log tạo hoặc sửa tài nguyên, người thực hiện và nguồn truy cập.
-- Network flow log, WAF, reverse proxy, application và authentication log.
-- Deployment manifest, commit, pipeline run và ticket thay đổi liên quan.
-- Ảnh chụp hoặc bản export cấu hình theo quy trình bảo toàn chứng cứ.
+- Original alert, detection time, and verification results.
+- DNS records, certificates, endpoint metadata, and current exposure configuration.
+- Related security groups, firewalls, listeners, routes, and resource policies.
+- Audit logs of resource creation or modification, actor, and access source.
+- Network flow logs, WAF, reverse proxy, application, and authentication logs.
+- Deployment manifests, commits, pipeline runs, and related change tickets.
+- Configuration captures or exports per evidence preservation procedures.
 
-Ghi thời gian theo múi giờ thống nhất hoặc lưu cả UTC và múi giờ vận hành. Bảo đảm log được giữ nguyên theo cơ chế của hệ thống, giới hạn quyền truy cập và ghi nhận người thu thập. Không sao chép secret, token hoặc dữ liệu cá nhân vào ticket thông thường; dùng kho bằng chứng được phân quyền và tham chiếu bằng ID.
+Record timestamps in a consistent time zone or store both UTC and operational time zones. Ensure logs are preserved via system mechanisms, restrict access, and record the collector. Do not copy secrets, tokens, or personal data into regular tickets; use an access-controlled evidence store and reference by ID.
 
-Dựng dòng thời gian gồm: tài nguyên được tạo, rule public được thêm, DNS được cập nhật, endpoint bắt đầu phản hồi, cảnh báo xuất hiện, lần truy cập bất thường đầu tiên (nếu có), containment và xác minh sau thay đổi. Nếu không xác định được thời điểm bắt đầu, ghi rõ khoảng thời gian chưa biết.
+Build a timeline covering: resource creation, public rule addition, DNS update, endpoint first responding, alert appearance, first anomalous access (if any), containment, and post-change verification. If the start time cannot be determined, clearly document the unknown window.
 
-## 8. Chọn biện pháp containment
+## 8. Selecting containment measures
 
-Containment nhằm giảm khả năng tiếp cận trong khi bảo toàn khả năng điều tra và duy trì hoạt động cần thiết. Chọn biện pháp theo kiến trúc và mức độ khẩn cấp:
+Containment aims to reduce reachability while preserving investigative capability and maintaining required operations. Select measures based on architecture and urgency:
 
-| Biện pháp | Khi phù hợp | Điều cần kiểm tra |
+| Measure | When appropriate | Checks required |
 |---|---|---|
-| Thu hẹp firewall hoặc security group | Cần giới hạn nguồn truy cập ngay | Chỉ cho phép nguồn quản trị hoặc gateway đã phê duyệt; tránh khóa nhầm health check hợp lệ |
-| Tắt listener hoặc public IP | Endpoint không cần công khai và có thể ngừng an toàn | Owner xác nhận phụ thuộc, tác động và phương án khôi phục |
-| Đặt sau VPN, bastion hoặc access gateway | Dịch vụ cần truy cập quản trị từ xa | Gateway có MFA, logging và quyền phù hợp |
-| Chặn route tại WAF/API gateway | Cần giảm phơi lộ một route cụ thể | Policy áp dụng đúng hostname, method và path; không chặn chức năng hợp lệ khác |
-| Thu hồi hoặc giới hạn credential | Có dấu hiệu credential bị lộ hoặc quyền quá rộng | Xác định consumer, luân chuyển và kiểm tra hoạt động sau thay đổi |
-| Cô lập workload hoặc subnet | Có dấu hiệu khai thác hoặc truy cập trái phép | Giữ telemetry, xác định luồng cần thiết và phối hợp incident lead |
-| Gỡ DNS record | Hostname không còn cần thiết hoặc trỏ tới tài nguyên không kiểm soát | Kiểm tra owner, phụ thuộc, TTL và nguy cơ dangling DNS |
+| Narrow firewall or security group | Need to immediately restrict access sources | Allow only approved management sources or gateways; avoid breaking legitimate health checks |
+| Disable listener or public IP | Endpoint does not need to be public and can be safely stopped | Owner confirms dependencies, impact, and recovery plan |
+| Place behind VPN, bastion, or access gateway | Service requires remote administrative access | Gateway enforces MFA, logging, and appropriate permissions |
+| Block route at WAF/API gateway | Need to reduce exposure of a specific route | Policy applies to the right hostname, method, and path; does not block other valid functions |
+| Revoke or restrict credentials | Signs of exposed credentials or overly broad permissions | Identify consumers, rotate, and verify operations post-change |
+| Isolate workload or subnet | Signs of exploitation or unauthorized access | Preserve telemetry, identify required flows, and coordinate with incident lead |
+| Remove DNS record | Hostname is no longer needed or points to an uncontrolled resource | Verify owner, dependencies, TTL, and dangling DNS risks |
 
-Không chọn biện pháp chỉ vì thao tác nhanh. Ví dụ, xóa DNS không đóng được IP public nếu endpoint còn có thể truy cập trực tiếp; tắt load balancer có thể ảnh hưởng nhiều ứng dụng; chặn toàn bộ IP CDN có thể gây gián đoạn diện rộng. Xác định đúng lớp kiểm soát và xác minh kết quả từ góc nhìn bên ngoài.
+Do not choose a measure solely because it is fast to execute. For example, deleting DNS does not close a public IP if the endpoint remains directly reachable; disabling a load balancer may affect multiple applications; blocking all CDN IPs can cause widespread disruption. Identify the right control layer and verify results from an external perspective.
 
-Nếu có dấu hiệu khai thác đang diễn ra, incident commander có thể quyết định containment khẩn cấp theo quyền được giao. Ghi thời điểm, người phê duyệt hoặc cơ sở áp dụng quyền khẩn cấp, thay đổi đã thực hiện và tác động quan sát được.
+If signs indicate active exploitation, the incident commander may decide on emergency containment within delegated authority. Record timestamp, approver or basis for emergency authority, changes made, and observed impact.
 
-## 9. Quy trình ứng phó theo giai đoạn
+## 9. Phased response workflow
 
-### Giai đoạn 1: Tiếp nhận và phân loại
+### Phase 1: Intake and triage
 
-Tạo incident, ghi nguồn phát hiện, xác định endpoint và xác nhận mức độ tin cậy. Kiểm tra xem endpoint có nằm trong danh sách public đã phê duyệt không. Nếu không rõ, tạm phân loại là exposure cần xác minh và gán người điều phối.
+Create an incident, record the detection source, identify the endpoint, and confirm confidence level. Check whether the endpoint is on the approved public list. If unclear, provisionally classify it as exposure needing verification and assign a coordinator.
 
-### Giai đoạn 2: Xác minh và xác định phạm vi
+### Phase 2: Verification and scoping
 
-Đối chiếu DNS, cloud, network, service catalog và lịch sử thay đổi. Xác định dịch vụ đích, owner, dữ liệu, quyền, thời điểm phơi lộ và các endpoint liên quan. Thu thập bằng chứng trước khi thay đổi khi điều kiện cho phép.
+Cross-check DNS, cloud, network, service catalog, and change history. Identify target service, owner, data, permissions, exposure start time, and related endpoints. Collect evidence prior to changes when conditions allow.
 
-### Giai đoạn 3: Đánh giá rủi ro và quyết định
+### Phase 3: Risk assessment and decision
 
-Incident lead cùng owner đánh giá tác động, dấu hiệu khai thác, phụ thuộc và mức gián đoạn nếu containment. Chọn biện pháp theo mức rủi ro và ghi quyết định, người chịu trách nhiệm, thời hạn cùng điều kiện dừng.
+The incident lead and owner assess impact, exploitation signs, dependencies, and disruption level from containment. Select measures based on risk and record the decision, accountable owner, deadline, and stop conditions.
 
-### Giai đoạn 4: Containment và thông báo
+### Phase 4: Containment and notification
 
-Áp dụng giới hạn truy cập, tắt listener hoặc biện pháp phù hợp. Thông báo cho owner, vận hành, SOC và các bên liên quan theo mức độ. Nếu có khả năng ảnh hưởng dữ liệu hoặc khách hàng, chuyển thông tin tới các vai trò pháp chế, quyền riêng tư và truyền thông theo playbook.
+Apply access restrictions, disable listeners, or execute appropriate measures. Notify the owner, operations, SOC, and relevant stakeholders per severity. If data or customers may be affected, escalate to legal, privacy, and communications roles per playbook.
 
-### Giai đoạn 5: Điều tra và khắc phục gốc
+### Phase 5: Investigation and root cause remediation
 
-Phân tích log, audit trail, pipeline và cấu hình để xác định nguyên nhân: thay đổi thủ công, IaC sai, quyền quá rộng, tài sản không có owner, DNS cũ hay quy trình release thiếu kiểm tra. Sửa nguồn tạo cấu hình và xử lý credential hoặc dữ liệu nếu có bằng chứng bị ảnh hưởng.
+Analyze logs, audit trails, pipelines, and configurations to identify root causes: manual changes, flawed IaC, overly broad permissions, unowned assets, stale DNS, or release processes lacking checks. Fix the configuration source and address credentials or data if evidence shows impact.
 
-### Giai đoạn 6: Xác minh, phục hồi và đóng
+### Phase 6: Verification, recovery, and closure
 
-Kiểm tra endpoint từ Internet và các nguồn được phép, xác nhận chỉ còn exposure đã phê duyệt. Đảm bảo dịch vụ hợp lệ hoạt động, giám sát lỗi và cập nhật baseline, inventory, ticket cùng bài học sau sự cố.
+Test the endpoint from the Internet and authorized sources, confirming only approved exposure remains. Ensure legitimate services operate, monitor errors, and update baseline, inventory, tickets, and post-incident lessons.
 
 ```mermaid
 flowchart TD
-    A[Phát hiện endpoint public mới] --> B[Tạo incident và ghi bằng chứng]
-    B --> C[Đối chiếu baseline, DNS, cloud và network]
-    C --> D{Exposure đã được phê duyệt?}
-    D -- Có --> E[Cập nhật inventory hoặc change record]
-    D -- Chưa rõ / Không --> F[Xác định owner, dịch vụ và dữ liệu]
-    F --> G[Đánh giá xác thực, quyền và dấu hiệu khai thác]
-    G --> H{Rủi ro cần containment ngay?}
-    H -- Có --> I[Giới hạn truy cập hoặc cô lập có kiểm soát]
-    H -- Chưa --> J[Theo dõi và xác minh bổ sung]
-    I --> K[Điều tra nguyên nhân và khắc phục gốc]
+    A[Detect new public endpoint] --> B[Create incident and record evidence]
+    B --> C[Cross-check baseline, DNS, cloud, and network]
+    C --> D{Exposure approved?}
+    D -- Yes --> E[Update inventory or change record]
+    D -- Unclear / No --> F[Identify owner, service, and data]
+    F --> G[Assess auth, permissions, and exploit signs]
+    G --> H{Risk requires immediate containment?}
+    H -- Yes --> I[Restrict access or isolate under control]
+    H -- Not yet --> J[Monitor and verify further]
+    I --> K[Investigate root cause and remediate]
     J --> K
-    K --> L[Kiểm tra lại từ Internet]
-    L --> M[Cập nhật baseline, owner và bài học]
+    K --> L[Re-test from Internet]
+    L --> M[Update baseline, owner, and lessons]
     E --> M
 ```
 
-## 10. Phối hợp owner và truyền thông
+## 10. Owner coordination and communication
 
-Thông báo ban đầu cần đủ ngắn để người nhận hành động và đủ chính xác để tránh kết luận sai. Nêu:
+Initial notifications must be concise enough for action and accurate enough to avoid false conclusions. Include:
 
-- Mã incident, thời điểm và nguồn phát hiện.
-- Hostname/IP, cổng, giao thức, môi trường và tài sản đích đã xác minh.
-- Điều gì bất thường so với baseline hoặc thiết kế.
-- Mức phơi lộ và dữ liệu/chức năng có thể liên quan.
-- Dấu hiệu khai thác đã quan sát hoặc trạng thái “chưa có bằng chứng”.
-- Biện pháp tạm thời được đề nghị hoặc đã áp dụng.
-- Hành động cần owner xác nhận, thời hạn và đầu mối điều phối.
-- Liên kết tới bằng chứng trong kho có phân quyền.
+- Incident ID, timestamp, and detection source.
+- Verified hostname/IP, port, protocol, environment, and target asset.
+- What is anomalous compared to baseline or design.
+- Exposure level and potentially related data/functions.
+- Observed exploitation indicators or "no evidence yet" status.
+- Recommended or applied temporary measures.
+- Action required from the owner, deadline, and coordination contact.
+- Link to evidence in an access-controlled store.
 
-Không gửi địa chỉ endpoint nhạy cảm, dữ liệu khách hàng, token hoặc cấu hình chi tiết tới kênh rộng. Dùng kênh sự cố đã xác minh và tuân thủ phân loại thông tin. Nếu owner không phản hồi trong thời hạn, nâng cấp tới quản lý dịch vụ hoặc incident commander; không để thiếu phản hồi kéo dài exposure có rủi ro cao.
+Do not send sensitive endpoint addresses, customer data, tokens, or detailed configurations to broad channels. Use verified incident channels and adhere to data classification. If the owner does not respond by the deadline, escalate to service management or the incident commander; do not let a lack of response prolong high-risk exposure.
 
-## 11. Ví dụ: cổng quản trị cloud bị mở công khai
+## 11. Example: cloud administrative port exposed publicly
 
-Đội giám sát phát hiện một IP public mới trên cloud account production, cổng quản trị của một máy ảo phản hồi từ Internet. Baseline chỉ cho phép quản trị qua VPN và bastion. CMDB ghi máy ảo thuộc nhóm nền tảng nhưng không có ticket thay đổi tương ứng.
+Monitoring detects a new public IP in a production cloud account with a VM administrative port responding from the Internet. Baseline only permits administration via VPN and bastion. CMDB lists the VM under the platform team, but no matching change ticket exists.
 
-Đội ứng phó tạo incident, lưu cảnh báo, resource ID, security group, flow log và thời điểm quan sát. Họ xác minh IP thuộc account của tổ chức, đối chiếu tag và deployment manifest, rồi liên hệ owner. Owner xác nhận máy ảo được tạo trong một đợt xử lý sự cố nhưng rule tạm thời chưa được gỡ.
+The response team creates an incident, saving the alert, resource ID, security group, flow logs, and observation timestamp. They confirm the IP belongs to the organization's account, cross-check tags and deployment manifests, and contact the owner. The owner confirms the VM was created during an earlier incident response, and the temporary rule was never removed.
 
-Vì cổng quản trị không cần công khai, cloud operations thu hẹp rule về bastion và VPN đã phê duyệt. Đội ứng phó kiểm tra từ nguồn Internet bên ngoài rằng kết nối trực tiếp bị từ chối, đồng thời xác minh quản trị qua gateway vẫn hoạt động. Họ rà soát log để tìm kết nối không mong muốn trong thời gian phơi lộ; chưa có bằng chứng truy cập trái phép nên báo cáo ghi rõ giới hạn đó.
+Because the administrative port does not need public access, cloud operations narrows the rule to the approved bastion and VPN. The response team tests from an external Internet source to confirm direct connections are denied while verifying gateway administration still works. They review logs for unwanted connections during exposure; no unauthorized access evidence is found, so the report explicitly documents that limitation.
 
-Sau containment, nhóm nền tảng sửa module IaC, thêm policy ngăn cổng quản trị public và cập nhật checklist xử lý sự cố. Security team kiểm tra lại cấu hình, baseline và audit log, sau đó đóng incident khi có bằng chứng owner và kiểm thử xác nhận.
+After containment, the platform team fixes the IaC module, adds a policy blocking public administrative ports, and updates the incident checklist. Security re-checks configuration, baseline, and audit logs, then closes the incident once owner confirmation and test evidence are recorded.
 
-## 12. Xử lý khi endpoint thuộc nhà cung cấp hoặc chưa rõ chủ sở hữu
+## 12. Handling vendor-owned or unowned endpoints
 
-Nếu endpoint trỏ tới dịch vụ SaaS, CDN hoặc hạ tầng do nhà cung cấp vận hành, xác định quan hệ hợp đồng và account quản lý. Liên hệ đầu mối đã được phê duyệt, cung cấp bằng chứng tối thiểu và yêu cầu xác nhận trạng thái tài nguyên. Không thử chiếm, đăng ký lại hoặc thay đổi tài nguyên bên thứ ba để kiểm tra quyền kiểm soát.
+If the endpoint points to SaaS, CDN, or vendor-operated infrastructure, identify the contractual relationship and managing account. Contact the approved point of contact, provide minimal evidence, and request confirmation of resource status. Do not attempt to claim, re-register, or alter third-party resources to test control.
 
-Nếu chưa tìm được owner:
+If no owner can be found:
 
-- Giữ finding và bằng chứng trong incident, gắn nhãn owner unknown.
-- Tra cứu cloud account, DNS zone, certificate, repository và lịch sử thay đổi.
-- Hỏi nhóm quản trị nền tảng hoặc chủ sở hữu domain để xác định đường quản lý.
-- Đánh giá khả năng containment ở lớp tổ chức đang kiểm soát.
-- Nâng cấp theo mức rủi ro nếu endpoint nhạy cảm hoặc có thể truy cập dữ liệu.
-- Giao trách nhiệm xác định owner và hạn xử lý rõ ràng.
+- Keep the finding and evidence in the incident, labeled owner unknown.
+- Look up cloud accounts, DNS zones, certificates, repositories, and change history.
+- Ask platform administration teams or domain owners to determine management paths.
+- Assess containment feasibility at layers the organization controls.
+- Escalate per risk level if the endpoint is sensitive or can access data.
+- Assign clear responsibility and a deadline to establish ownership.
 
-Không coi endpoint không có owner là tài sản vô chủ được phép xóa. Cần xác minh quyền sở hữu và phụ thuộc trước khi thay đổi có thể ảnh hưởng dịch vụ.
+Do not treat an unowned endpoint as abandoned property free to delete. Ownership and dependencies must be verified before making changes that could affect services.
 
-## 13. Xác minh containment và phục hồi
+## 13. Verifying containment and recovery
 
-Sau containment, xác minh từ nhiều góc nhìn phù hợp:
+After containment, verify from multiple appropriate perspectives:
 
-1. Từ nguồn Internet bên ngoài, endpoint không còn truy cập được theo cách không được phép.
-2. Từ nguồn quản trị hợp lệ, dịch vụ vẫn hoạt động theo thiết kế.
-3. DNS, load balancer, firewall, security group và WAF phản ánh cấu hình mong muốn.
-4. Không còn route hoặc IP thay thế vô tình mở cùng dịch vụ.
-5. Không có bản ghi CNAME, wildcard hoặc listener khác tạo đường truy cập tương tự.
-6. Log không cho thấy endpoint tự xuất hiện lại sau pipeline hoặc autoscaling.
-7. Cảnh báo giám sát và policy kiểm soát drift đã được thiết lập.
+1. From an external Internet source, the endpoint is no longer reachable in unauthorized ways.
+2. From legitimate administrative sources, the service continues operating as designed.
+3. DNS, load balancer, firewall, security group, and WAF reflect the desired configuration.
+4. No alternative route or IP accidentally exposes the same service.
+5. No other CNAME, wildcard, or listener creates a similar access path.
+6. Logs show the endpoint does not reappear via pipelines or autoscaling.
+7. Monitoring alerts and drift control policies are configured.
 
-Nếu cần phục hồi endpoint public, phải có owner, mục đích, phê duyệt, cơ chế xác thực, giới hạn nguồn, giám sát và ngày rà soát. Chỉ mở lại sau khi các điều kiện chấp nhận được xác nhận. Không dùng việc dịch vụ hoạt động trở lại làm bằng chứng duy nhất rằng rủi ro đã được xử lý.
+If a public endpoint must be restored, it must have an owner, purpose, approval, authentication mechanism, source restrictions, monitoring, and review date. Reopen only after acceptance conditions are confirmed. Do not treat restored service availability as sole proof that risk has been addressed.
 
-## 14. Phân tích nguyên nhân gốc và ngăn tái diễn
+## 14. Root cause analysis and recurrence prevention
 
-Nguyên nhân thường gặp:
+Common causes:
 
-- Infrastructure as Code hoặc template có rule ingress quá rộng.
-- Nhóm phát triển tự tạo resource hoặc hostname ngoài quy trình đăng ký.
-- Cấu hình tạm thời trong xử lý sự cố không được hoàn nguyên.
-- Pipeline có quyền tạo listener hoặc public IP mà thiếu policy kiểm tra.
-- Asset inventory và service catalog không được cập nhật khi triển khai.
-- Tài khoản hoặc role có quyền quản trị mạng quá rộng.
-- Endpoint thử nghiệm, debug hoặc staging được đưa lên production.
-- DNS, CDN hoặc storage được cấu hình theo mặc định công khai.
-- Nhà cung cấp thay đổi định tuyến hoặc tài nguyên mà tổ chức không giám sát.
+- Infrastructure as Code or templates containing overly broad ingress rules.
+- Development teams creating resources or hostnames outside registration workflows.
+- Temporary incident response configurations not reverted.
+- Pipelines having permission to create listeners or public IPs without policy checks.
+- Asset inventory and service catalog not updated on deployment.
+- Accounts or roles having overly broad network administration permissions.
+- Test, debug, or staging endpoints promoted to production.
+- DNS, CDN, or storage configured with public defaults.
+- Vendors changing routing or resources without organizational monitoring.
 
-Biện pháp phòng ngừa cần xử lý nguồn tạo ra endpoint:
+Preventive measures must address the source creating endpoints:
 
-- Yêu cầu owner, mục đích, environment và exposure label khi tạo tài sản.
-- Áp dụng policy-as-code để chặn cổng quản trị và dịch vụ dữ liệu public ngoài ngoại lệ.
-- Kiểm tra security group, listener, public IP và storage policy trong pipeline.
-- Dùng quyền tối thiểu và tách quyền tạo tài nguyên với quyền phê duyệt exposure.
-- Tích hợp cloud inventory, DNS và API catalog vào baseline.
-- Cảnh báo theo sự kiện khi tài sản chuyển từ private sang public.
-- Yêu cầu ticket và thời hạn cho rule tạm thời.
-- Tự động rà soát hoặc thu hồi endpoint tạm sau khi hết vòng đời.
+- Require owner, purpose, environment, and exposure labels on asset creation.
+- Enforce policy-as-code to block public administrative ports and data services outside approved exceptions.
+- Check security groups, listeners, public IPs, and storage policies in pipelines.
+- Apply least privilege and separate resource creation permissions from exposure approval permissions.
+- Integrate cloud inventory, DNS, and API catalogs into the baseline.
+- Alert on events when an asset transitions from private to public.
+- Require tickets and expiration times for temporary rules.
+- Automatically review or decommission temporary endpoints at end of lifecycle.
 
-Không chỉ sửa thủ công resource đang bị phát hiện. Nếu nguồn IaC hoặc pipeline còn cấu hình sai, lần triển khai sau có thể mở endpoint trở lại.
+Do not merely manually patch the detected resource. If the IaC source or pipeline remains misconfigured, the next deployment can reopen the endpoint.
 
-## 15. Chỉ số theo dõi
+## 15. Tracking metrics
 
-Đánh giá hiệu quả phản ứng bằng các chỉ số:
+Evaluate response effectiveness using metrics:
 
-- Thời gian từ phát hiện tới xác minh endpoint.
-- Thời gian từ xác nhận exposure tới containment.
-- Số endpoint public mới không có owner hoặc không có change record.
-- Tỷ lệ endpoint public được gắn owner, mục đích và exposure classification.
-- Số endpoint nhạy cảm bị mở ngoài baseline.
-- Tỷ lệ incident có bằng chứng trước và sau containment.
-- Tỷ lệ xử lý được xác minh từ nguồn Internet và nguồn quản trị.
-- Số endpoint tái xuất hiện do IaC, pipeline hoặc drift.
-- Tỷ lệ policy-as-code chặn thành công cấu hình public không hợp lệ.
-- Số ngoại lệ public quá hạn hoặc không có ngày rà soát.
+- Time from detection to endpoint verification.
+- Time from exposure confirmation to containment.
+- Number of new public endpoints without an owner or change record.
+- Percentage of public endpoints tagged with owner, purpose, and exposure classification.
+- Number of sensitive endpoints exposed outside baseline.
+- Percentage of incidents with before- and after-containment evidence.
+- Percentage of remediations verified from Internet and management sources.
+- Number of endpoints recurring due to IaC, pipeline, or drift.
+- Percentage of invalid public configurations successfully blocked by policy-as-code.
+- Number of overdue public exceptions or exceptions without a review date.
 
-Không khuyến khích đóng incident nhanh bằng cách tắt dịch vụ mà không xác minh phụ thuộc. Theo dõi cả thời gian giảm phơi lộ, mức gián đoạn, tái xuất hiện và chất lượng cập nhật inventory.
+Discourage closing incidents quickly by shutting down services without verifying dependencies. Track exposure reduction time, disruption levels, recurrence, and inventory update quality.
 
-## 16. Sai lầm thường gặp
+## 16. Common mistakes
 
-**Coi mọi endpoint public là độc hại.** Có thể đó là dịch vụ được thiết kế công khai. Đối chiếu baseline, owner và mục đích trước khi kết luận.
+**Treating every public endpoint as malicious.** It may be a service designed to be public. Cross-check baseline, owner, and purpose before concluding.
 
-**Chỉ nhìn IP mà không lần theo tài sản đích.** IP có thể thuộc CDN hoặc load balancer dùng chung. Xác định hostname, listener, backend và owner.
+**Looking only at the IP without tracing the target asset.** The IP may belong to a shared CDN or load balancer. Identify hostname, listener, backend, and owner.
 
-**Đóng cổng ngay mà không đánh giá tác động.** Thay đổi có thể làm gián đoạn dịch vụ trọng yếu. Phối hợp owner và dùng biện pháp giới hạn phù hợp; với rủi ro khẩn cấp, thực hiện theo quyền ứng phó đã định nghĩa.
+**Closing ports immediately without assessing impact.** Changes can disrupt critical services. Coordinate with owners and use targeted restriction measures; for urgent risks, act under defined response authority.
 
-**Chỉ kiểm tra từ mạng nội bộ.** Một endpoint có thể bị chặn nội bộ nhưng vẫn mở từ Internet hoặc ngược lại. Xác minh từ góc nhìn bên ngoài phù hợp.
+**Testing only from the internal network.** An endpoint may be blocked internally yet open from the Internet, or vice versa. Verify from an appropriate external perspective.
 
-**Xóa DNS rồi coi là đã containment.** IP hoặc listener có thể vẫn truy cập trực tiếp. Kiểm tra lớp mạng và dịch vụ đích.
+**Deleting DNS and considering it contained.** The IP or listener may still be directly reachable. Check the network layer and target service.
 
-**Bỏ qua bằng chứng trước thay đổi.** Log hoặc cấu hình có thể bị mất khi resource bị xóa. Lưu bằng chứng cần thiết trước khi containment khi điều kiện cho phép.
+**Skipping pre-change evidence.** Logs or configurations may be lost when resources are deleted. Preserve necessary evidence prior to containment when conditions allow.
 
-**Không sửa IaC và quy trình.** Endpoint có thể tái xuất hiện sau lần deploy tiếp theo. Sửa nguồn cấu hình và thêm kiểm soát phòng ngừa.
+**Not fixing IaC and processes.** The endpoint may reappear after the next deploy. Fix the configuration source and add preventive controls.
 
-**Tuyên bố có xâm nhập khi chỉ thấy cổng mở.** Phân biệt exposure với bằng chứng khai thác; ghi rõ điều đã biết và chưa biết.
+**Declaring compromise solely from an open port.** Distinguish exposure from exploitation evidence; clearly record what is known and unknown.
 
-## 17. Checklist ứng phó endpoint public bất ngờ
+## 17. Unexpected public endpoint response checklist
 
-- [ ] Incident hoặc security event đã được tạo với thời điểm và nguồn phát hiện.
-- [ ] Hostname, IP, port, protocol và phạm vi đã được xác minh.
-- [ ] Endpoint đã được đối chiếu với baseline và danh sách public được phê duyệt.
-- [ ] Tài sản đích, owner, dịch vụ phụ thuộc và môi trường đã được xác định.
-- [ ] Xác thực, quyền, dữ liệu và dấu hiệu khai thác đã được đánh giá.
-- [ ] Bằng chứng cấu hình, DNS, audit log và network telemetry đã được bảo toàn.
-- [ ] Biện pháp containment có người chịu trách nhiệm và đánh giá tác động.
-- [ ] Owner và các bên liên quan đã được thông báo qua kênh phù hợp.
-- [ ] Endpoint đã được kiểm tra lại từ Internet sau containment.
-- [ ] Đường truy cập hợp lệ và chức năng kinh doanh đã được xác minh.
-- [ ] Nguyên nhân gốc, IaC, pipeline và quyền tạo tài nguyên đã được xử lý.
-- [ ] Inventory, baseline, ticket và cảnh báo drift đã được cập nhật.
-- [ ] Rủi ro còn lại, ngoại lệ và hành động theo dõi có owner cùng thời hạn.
+- [ ] Incident or security event created with timestamp and detection source.
+- [ ] Hostname, IP, port, protocol, and scope verified.
+- [ ] Endpoint cross-checked against baseline and approved public list.
+- [ ] Target asset, owner, dependent services, and environment identified.
+- [ ] Authentication, permissions, data, and exploitation signs assessed.
+- [ ] Configuration, DNS, audit log, and network telemetry evidence preserved.
+- [ ] Containment measure has an accountable owner and impact assessment.
+- [ ] Owner and stakeholders notified via appropriate channels.
+- [ ] Endpoint re-tested from the Internet after containment.
+- [ ] Legitimate access paths and business functions verified.
+- [ ] Root cause, IaC, pipeline, and resource creation permissions addressed.
+- [ ] Inventory, baseline, ticket, and drift alerts updated.
+- [ ] Residual risks, exceptions, and follow-up actions have owners and deadlines.
 
-## 18. Bài tập áp dụng
+## 18. Applied exercise
 
-Đội giám sát phát hiện một hostname `ops-preview.example.invalid` có cổng HTTPS công khai. Hostname không xuất hiện trong baseline. Chứng thư hợp lệ được cấp gần đây; DNS trỏ tới load balancer trong cloud production. Trang trả về màn hình đăng nhập và header cho thấy ứng dụng quản trị nội bộ. Cloud audit log ghi nhận listener được tạo hai ngày trước bởi một service account của pipeline. Chưa có bằng chứng đăng nhập thành công hoặc truy cập dữ liệu.
+Monitoring detects a hostname `ops-preview.example.invalid` with a public HTTPS port. The hostname does not appear in the baseline. A valid certificate was recently issued; DNS points to a load balancer in production cloud. The page returns a login screen, and headers indicate an internal administrative application. Cloud audit logs record the listener was created two days ago by a pipeline service account. There is no evidence yet of successful login or data access.
 
-Hãy xây dựng kế hoạch ứng phó:
+Build a response plan:
 
-1. Xác định các bằng chứng cần thu thập để xác minh hostname, load balancer, backend và service account.
-2. Nêu cách xác định owner và kiểm tra listener có được phê duyệt hay không.
-3. Đánh giá rủi ro dựa trên loại ứng dụng, exposure, xác thực và dữ liệu có thể truy cập.
-4. Đề xuất containment có kiểm soát, nêu tác động cần xác minh trước khi thay đổi.
-5. Xác định log và khoảng thời gian cần rà soát để tìm dấu hiệu truy cập bất thường.
-6. Viết tiêu chí kiểm tra từ Internet và từ đường quản trị hợp lệ sau containment.
-7. Tìm nguyên nhân gốc trong pipeline và đề xuất policy ngăn listener tương tự được tạo lại.
-8. Nêu thông tin cần cập nhật trong inventory, baseline và báo cáo incident.
+1. Identify the evidence to collect to verify the hostname, load balancer, backend, and service account.
+2. Describe how to identify the owner and check whether the listener was approved.
+3. Assess risk based on application type, exposure, authentication, and accessible data.
+4. Propose controlled containment, stating impacts to verify before making changes.
+5. Identify logs and time windows to review for signs of anomalous access.
+6. Write verification criteria from the Internet and legitimate management paths after containment.
+7. Find the root cause in the pipeline and propose a policy preventing similar listeners from being recreated.
+8. State information to update in inventory, baseline, and the incident report.
 
-Đầu ra cần có timeline, owner, mức ưu tiên, quyết định containment, bằng chứng, tiêu chí xác minh và hành động phòng ngừa. Không kết luận đã xảy ra xâm nhập khi dữ liệu hiện có chỉ xác nhận endpoint công khai bất ngờ.
+Outputs must include timeline, owner, priority, containment decision, evidence, verification criteria, and preventive actions. Do not conclude a breach occurred when available data only confirms an unexpected public endpoint.
 
-## Kết luận
+## Conclusion
 
-Endpoint public bất ngờ cần được xử lý bằng quy trình ứng phó có bằng chứng và owner rõ ràng. Xác minh điểm truy cập, lần theo tài sản đích, so sánh với baseline, đánh giá xác thực và dữ liệu, rồi chọn containment phù hợp với rủi ro cùng tác động vận hành. Sau khi kiểm tra lại từ Internet, xử lý nguyên nhân gốc trong IaC, pipeline và quản lý tài sản để endpoint không tái xuất hiện ngoài thiết kế.
+Unexpected public endpoints require a response process grounded in evidence and clear ownership. Verify the access point, trace the target asset, compare against baseline, evaluate authentication and data, and select containment proportional to risk and operational impact. After re-testing from the Internet, fix root causes in IaC, pipelines, and asset management so endpoints do not reappear outside design.

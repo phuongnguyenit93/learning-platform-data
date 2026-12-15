@@ -1,150 +1,150 @@
-# Đúng người: bảo đảm danh tính được xác minh và gắn với chủ thể hợp lệ trong IAM
+# Right Person: Ensuring Identities Are Verified and Bound to Valid Subjects in IAM
 
-Trong quản lý định danh và truy cập (Identity and Access Management – **IAM**), câu hỏi đầu tiên trước khi cấp bất kỳ quyền nào là: **“Hệ thống đang cấp quyền cho ai, và có đủ căn cứ để tin danh tính đó là đúng không?”** Đây là mục tiêu **đúng người**. Một hệ thống phân quyền chặt chẽ vẫn có thể bị xâm nhập nếu tài khoản được tạo nhầm, gán cho sai nhân sự, bị người khác chiếm quyền hoặc tiếp tục tồn tại sau khi chủ thể rời tổ chức.
+In Identity and Access Management (**IAM**), the very first question before granting any permission is: **"Who is the system granting access to, and is there sufficient basis to trust that this identity is accurate?"** This is the **right person** goal. Even a tightly configured authorization system can still be compromised if an account is created in error, assigned to the wrong person, hijacked by someone else, or left active after the subject leaves the organization.
 
-Trong phạm vi **quản lý vòng đời danh tính (Identity Lifecycle)**, “đúng người” không phải một lần kiểm tra giấy tờ khi tuyển dụng. Đó là chuỗi kiểm soát từ **xác minh chủ thể → tạo định danh số → liên kết tài khoản → xác thực khi sử dụng → cập nhật khi thay đổi → vô hiệu hóa khi không còn hợp lệ**. Chuỗi này thường được tổ chức thành mô hình **Joiner–Mover–Leaver (JML)**, kết hợp hệ thống nguồn nhân sự, nhà cung cấp danh tính (IdP), đăng nhập một lần (SSO), cấp phát tài khoản qua SCIM, chính sách RBAC/ABAC và kiểm toán.
+Within the scope of **Identity Lifecycle Management**, "right person" is not a one-time document check during hiring. It is a chain of controls spanning **subject verification → digital identity creation → account correlation → authentication at use → updates upon change → deactivation when no longer valid**. This chain is typically organized into the **Joiner–Mover–Leaver (JML)** model, combining the HR source system, Identity Provider (IdP), Single Sign-On (SSO), account provisioning via SCIM, RBAC/ABAC policies, and auditing.
 
-## 1. Học xong bài này, bạn cần hiểu gì?
+## 1. What Should You Understand After This Lesson?
 
-- Giải thích được “đúng người” là gì, khác gì với “đúng quyền” và “đúng thời điểm”.
-- Phân biệt **xác minh danh tính**, **định danh**, **xác thực** và **ủy quyền** trong một luồng truy cập.
-- Thiết kế cách liên kết một chủ thể thực với một định danh số ổn định, kể cả khi email, họ tên hoặc vai trò thay đổi.
-- Nhận ra các thời điểm phải kiểm tra lại tính hợp lệ của danh tính trong JML.
-- Đánh giá rủi ro của tài khoản mồ côi, tài khoản dùng chung, tài khoản đặc quyền và định danh phi con người.
-- Xác định chứng cứ kiểm toán và chỉ số để biết tổ chức có thực sự cấp quyền cho đúng chủ thể hay không.
+- Explain what "right person" means and how it differs from "right access" and "right time".
+- Distinguish **identity proofing**, **identification**, **authentication**, and **authorization** within an access flow.
+- Design how to bind a real subject to a stable digital identity, even when email, full name, or role changes.
+- Recognize the points in JML where identity validity must be re-verified.
+- Assess the risks of orphaned accounts, shared accounts, privileged accounts, and non-human identities.
+- Identify audit evidence and metrics to determine whether the organization is truly granting access to the right subjects.
 
-## 2. “Đúng người” thực sự có nghĩa là gì?
+## 2. What Does "Right Person" Actually Mean?
 
-Giả sử công ty có hệ thống quản lý tài chính. Một yêu cầu đăng nhập bằng tài khoản `lan.nguyen@example.org` thành công chưa chứng minh được người đang thao tác là Lan. Nó chỉ cho biết người hoặc thiết bị gửi yêu cầu đã vượt qua cơ chế xác thực của tài khoản đó. Để khẳng định **đúng người**, IAM phải nối được các mắt xích sau:
+Suppose a company operates a financial management system. A successful login request using the account `lan.nguyen@example.org` does not prove that the person operating it is Lan. It only indicates that the person or device sending the request passed the authentication mechanism for that account. To affirm **right person**, IAM must connect the following links:
 
-1. **Chủ thể tồn tại và có căn cứ hợp lệ**: Lan là nhân viên, nhà thầu hoặc đối tác đã được tổ chức xác nhận.
-2. **Định danh số thuộc đúng chủ thể**: hồ sơ nội bộ của Lan được liên kết duy nhất với một định danh ổn định trong IdP.
-3. **Tài khoản và phương thức xác thực được giao đúng người**: không gán nhầm tài khoản, thiết bị MFA hoặc phương thức khôi phục cho người khác.
-4. **Quan hệ vẫn còn hiệu lực**: Lan chưa nghỉ việc, hết hợp đồng hoặc bị đình chỉ cần khóa truy cập.
-5. **Hành động có thể truy vết**: biết chủ thể nào, tài khoản nào, bằng phiên đăng nhập nào đã thực hiện hành động.
+1. **The subject exists and has a valid basis**: Lan is an employee, contractor, or partner confirmed by the organization.
+2. **The digital identity belongs to the right subject**: Lan's internal record is uniquely linked to a stable identifier in the IdP.
+3. **Accounts and authentication methods are issued to the right person**: accounts, MFA devices, or recovery methods are not mistakenly assigned to someone else.
+4. **The relationship is still active**: Lan has not resigned, reached contract end, or been suspended requiring access lock.
+5. **Actions are traceable**: knowing which subject, which account, and which login session performed the action.
 
-Ba mục tiêu IAM thường đi cùng nhau nhưng kiểm tra những câu hỏi khác nhau:
+Three IAM goals often go together but check different questions:
 
-| Mục tiêu | Câu hỏi kiểm soát | Ví dụ lỗi |
+| Goal | Control Question | Failure Example |
 | --- | --- | --- |
-| **Đúng người** | Đây có phải chủ thể hợp lệ đang sở hữu danh tính số này không? | Tạo tài khoản cho nhầm nhân viên hoặc giữ tài khoản người đã nghỉ việc. |
-| **Đúng quyền** | Chủ thể đó được làm những hành động nào trên tài nguyên nào? | Nhân viên hỗ trợ có quyền duyệt thanh toán. |
-| **Đúng thời điểm** | Quyền và tài khoản còn hợp lệ ở thời điểm truy cập không? | Nhà thầu vẫn truy cập sau ngày kết thúc hợp đồng. |
+| **Right person** | Is this the valid subject who owns this digital identity? | Creating an account for the wrong employee or keeping an account for someone who left. |
+| **Right access** | Which actions on which resources is that subject allowed to perform? | A support staff member having permission to approve payments. |
+| **Right time** | Are the permissions and account still valid at the time of access? | A contractor still accessing systems after the contract end date. |
 
-Các mục tiêu liên quan mật thiết: kiểm soát **đúng người** cung cấp một `subject` đáng tin cậy để RBAC/ABAC áp dụng **đúng quyền**, còn dữ liệu trạng thái và thời hạn giúp duy trì **đúng thời điểm**. Việc đăng nhập thành công không thể tự thay thế những kiểm soát này.
+These goals are closely connected: **right person** controls provide a trustworthy `subject` for RBAC/ABAC to enforce **right access**, while status and validity-period data help maintain **right time**. A successful login cannot replace these controls on its own.
 
-## 3. Bốn khái niệm thường bị nhầm lẫn
+## 3. Four Frequently Confused Concepts
 
-| Khái niệm | Câu hỏi trả lời | Cơ chế điển hình |
+| Concept | Question Answered | Typical Mechanism |
 | --- | --- | --- |
-| **Identity proofing – xác minh chủ thể** | Người khai nhận danh tính có thực sự là chủ thể được tổ chức công nhận? | Đối chiếu quy trình tuyển dụng, xác nhận từ bên bảo trợ, kiểm tra tài liệu theo mức rủi ro. |
-| **Identification – định danh** | Hệ thống gọi và phân biệt chủ thể đó bằng mã nào? | `personId`, `workforceId`, `subjectId` không tái sử dụng. |
-| **Authentication – xác thực** | Người đang yêu cầu truy cập có kiểm soát phương thức xác thực gắn với tài khoản không? | Passkey, khóa bảo mật, MFA, xác thực liên kết qua IdP. |
-| **Authorization – ủy quyền** | Định danh đã xác thực được phép làm gì? | Role trong RBAC, chính sách thuộc tính ABAC, phê duyệt đặc quyền. |
+| **Identity proofing – subject verification** | Is the person claiming the identity genuinely the subject recognized by the organization? | Cross-checking hiring workflows, sponsor confirmation, risk-based document verification. |
+| **Identification** | By what identifier does the system name and distinguish that subject? | Non-reusable `personId`, `workforceId`, `subjectId`. |
+| **Authentication** | Does the party requesting access control the authentication factor bound to the account? | Passkey, security key, MFA, federated authentication via IdP. |
+| **Authorization** | What is an authenticated identity permitted to do? | Roles in RBAC, attribute policies in ABAC, privilege approvals. |
 
-Ví dụ: một nhân sự đã được xác minh đúng nhưng làm mất thiết bị MFA. Việc một người khác đăng nhập được vào tài khoản của họ là **lỗi kiểm soát xác thực**. Ngược lại, một tài khoản được bảo vệ bằng MFA mạnh nhưng được khởi tạo từ hồ sơ tuyển dụng giả là **lỗi xác minh danh tính**. Hai lỗi này cần các biện pháp khác nhau.
+Example: a staff member was properly verified but lost their MFA device. Another person logging into their account is an **authentication control failure**. Conversely, an account protected by strong MFA that was created from a fabricated hiring record is an **identity proofing failure**. These two failures require different mitigations.
 
-> **Nguyên tắc thiết kế:** Đừng coi email, tên hiển thị hoặc việc có phiên SSO là bằng chứng đầy đủ về danh tính. Email có thể đổi, bí danh có thể trùng, tài khoản có thể được tái sử dụng và phiên đăng nhập có thể bị chiếm đoạt.
+> **Design Principle:** Do not treat an email address, display name, or active SSO session as sufficient proof of identity. Emails can change, aliases can collide, accounts can be reused, and login sessions can be hijacked.
 
-## 4. Nguồn dữ liệu đáng tin cậy và cách gắn một người với một tài khoản
+## 4. Authoritative Data Sources and Binding a Person to an Account
 
-Trong doanh nghiệp, hệ thống quản lý nhân sự (HRIS) thường là **nguồn có thẩm quyền** cho trạng thái nhân viên, bộ phận, người quản lý và ngày bắt đầu/kết thúc làm việc. Với đối tác, nguồn có thẩm quyền có thể là hệ thống quản lý nhà thầu, hồ sơ hợp đồng hoặc một người bảo trợ đã được ủy quyền. **IdP** là nơi quản lý định danh và xác thực kỹ thuật; IdP không tự chứng minh rằng thông tin gốc từ HRIS đã đúng.
+In an enterprise, the Human Resource Information System (HRIS) is typically the **authoritative source** for employee status, department, manager, and start/end dates. For external partners, the authoritative source may be a contractor management system, contract records, or an authorized sponsor. The **IdP** is where identities and technical authentication are managed; the IdP does not independently prove that upstream HRIS information was accurate.
 
-Một bản ghi liên kết danh tính có thể được hình dung như sau:
+An identity correlation record can be modeled as follows:
 
 ```yaml
-personId: P-10482              # Mã chủ thể ổn định, không tái sử dụng
+personId: P-10482              # Stable, non-reusable subject identifier
 relationshipType: EMPLOYEE
 authoritativeSource: HRIS
 sourceRecordId: HR-00871
 employmentStatus: ACTIVE
 idpSubjectId: 7d6b9c21-3a10-48f5-a8f1-f4a2c9e61234
-primaryEmail: lan.nguyen@example.org # Thuộc tính có thể thay đổi
+primaryEmail: lan.nguyen@example.org # Mutable attribute
 managerPersonId: P-10310
 identityVerified: true
 ```
 
-Đây là **mô hình minh họa**; tên trường và quy trình xác minh phụ thuộc hệ thống thực tế. Những ràng buộc cốt lõi gồm:
+This is an **illustrative model**; field names and verification workflows depend on the actual system. Core constraints include:
 
-- **Mã chủ thể ổn định:** dùng khóa định danh riêng (`personId`, `subjectId`), tránh dùng email hoặc tên làm khóa chính. Không cấp lại mã cho người mới sau khi người cũ rời tổ chức.
-- **Liên kết có kiểm soát:** bản ghi HRIS/đối tác phải được ánh xạ đến đúng chủ thể IdP. Phát hiện và xử lý trường hợp một người có nhiều hồ sơ hoặc nhiều người cùng trỏ đến một tài khoản.
-- **Trạng thái có nguồn gốc:** biết hệ thống nào có thẩm quyền cập nhật `ACTIVE`, `SUSPENDED`, `TERMINATED`; tránh để nhiều ứng dụng tự ý xác lập trạng thái trái nhau.
-- **Thuộc tính có thời hạn và người chịu trách nhiệm:** đơn vị, vị trí, hợp đồng, người bảo trợ và ngày hết hạn phải được cập nhật khi thay đổi.
-- **Tối thiểu hóa dữ liệu:** chỉ chuyển cho ứng dụng thuộc tính thật sự cần dùng; thông tin xác minh nhạy cảm cần được bảo vệ và lưu theo chính sách, không đẩy bản sao giấy tờ vào mọi dịch vụ.
+- **Stable subject identifier:** use a dedicated identifier key (`personId`, `subjectId`), and avoid using email or name as the primary key. Never reassign an identifier to a new person after the previous holder leaves the organization.
+- **Controlled correlation:** the HRIS/partner record must map to the right IdP subject. Detect and resolve cases where one person has multiple records or multiple people point to a single account.
+- **Authoritative status:** know which system has authority to update `ACTIVE`, `SUSPENDED`, `TERMINATED`; avoid letting multiple applications independently set conflicting statuses.
+- **Time-bounded attributes with accountable owners:** organization unit, position, contract, sponsor, and expiration date must be updated when changes occur.
+- **Data minimization:** pass only the attributes an application genuinely needs; sensitive verification data must be protected and retained per policy rather than pushing copies of identity documents into every service.
 
-### Sơ đồ liên kết danh tính trong doanh nghiệp
+### Enterprise Identity Correlation Diagram
 
 ```mermaid
 flowchart LR
-    A[HRIS hoặc nguồn nhà thầu] -->|Trạng thái và thuộc tính được xác nhận| B[Quy trình JML]
-    B --> C[IdP: định danh ổn định]
-    C -->|SSO: chứng thực đăng nhập| D[Ứng dụng A]
-    C -->|SCIM hoặc API: cấp phát và thu hồi| D
-    C -->|SSO và provisioning| E[Ứng dụng B]
-    B --> F[Nhật ký và kiểm toán]
+    A[HRIS or contractor source] -->|Verified status and attributes| B[JML workflow]
+    B --> C[IdP: stable identifier]
+    C -->|SSO: login assertion| D[Application A]
+    C -->|SCIM or API: provisioning and deprovisioning| D
+    C -->|SSO and provisioning| E[Application B]
+    B --> F[Logging and auditing]
     C --> F
     D --> F
     E --> F
 ```
 
-**SSO** giúp ứng dụng tin vào quá trình đăng nhập tại IdP; **SCIM** (hoặc API provisioning tương đương) giúp tạo, đồng bộ thuộc tính, khóa tài khoản ở ứng dụng đích. Chúng bổ trợ cho nhau. Cấu hình SSO không bảo đảm tài khoản cục bộ đã bị xóa, phiên cũ đã hết hiệu lực hay API key riêng của ứng dụng đã được thu hồi.
+**SSO** enables an application to trust the login at the IdP; **SCIM** (or an equivalent provisioning API) creates accounts, syncs attributes, and disables accounts in target applications. They complement each other. Configuring SSO does not guarantee that local accounts have been deleted, old sessions have expired, or application-specific API keys have been revoked.
 
-## 5. Giữ đúng chủ thể trong ba giai đoạn Joiner–Mover–Leaver
+## 5. Keeping the Right Subject Across Joiner–Mover–Leaver
 
-### 5.1. Joiner: người mới gia nhập
+### 5.1. Joiner: Newcomer Joining the Organization
 
-Một quy trình Joiner an toàn bắt đầu từ **sự kiện được xác nhận**: nhân sự mới đã hoàn thành bước xác minh theo quy định hoặc nhà thầu được phê duyệt bởi bên bảo trợ. Từ đó IAM mới tạo định danh và cấp phát tài khoản.
+A secure Joiner workflow starts from a **confirmed event**: the new hire has completed required verification steps, or the contractor has been approved by a sponsor. Only then does IAM create the identity and provision accounts.
 
-Luồng tham khảo:
+Reference flow:
 
-1. HRIS hoặc nguồn có thẩm quyền phát sự kiện tạo quan hệ làm việc, kèm mã chủ thể, loại quan hệ và ngày bắt đầu.
-2. Quy trình xác nhận danh tính kiểm tra trạng thái phê duyệt, phát hiện hồ sơ trùng và xác nhận đơn vị/người quản lý.
-3. IAM tạo hoặc liên kết `subjectId` bất biến tại IdP, có trạng thái rõ ràng trước ngày bắt đầu.
-4. Người dùng nhận hướng dẫn kích hoạt qua **kênh đã được xác minh**; đăng ký passkey/MFA theo mức rủi ro. Kênh khôi phục cũng phải được kiểm chứng.
-5. Hệ thống cấp tài khoản ứng dụng và role khởi điểm theo chính sách, ghi nhận nguồn cấp, người phê duyệt nếu cần và dấu thời gian.
-6. Kiểm tra tài khoản đích, thông tin chủ sở hữu và kết quả kích hoạt; xử lý lỗi đồng bộ trước khi cho sử dụng chức năng nhạy cảm.
+1. HRIS or the authoritative source emits a work-relationship creation event, including subject ID, relationship type, and start date.
+2. The identity confirmation workflow checks approval status, detects duplicate records, and confirms department/manager.
+3. IAM creates or links an immutable `subjectId` in the IdP with an explicit status prior to the start date.
+4. The user receives activation instructions via a **verified channel** and enrolls a passkey/MFA according to risk level. Recovery channels must also be verified.
+5. The system provisions application accounts and baseline roles per policy, recording the provisioning source, approver if required, and timestamp.
+6. Verify the target account, owner metadata, and activation result; resolve sync errors before allowing access to sensitive functions.
 
-**Tình huống:** một ứng viên có email cá nhân giống với hồ sơ đã từng làm việc. Nếu hệ thống chỉ so khớp email, nó có thể liên kết nhầm vào định danh cũ. Nên dùng quy trình xác minh, mã hồ sơ được thẩm định và kiểm tra trùng trước khi nối hoặc tái kích hoạt một tài khoản. Chỉ tái kích hoạt khi quan hệ với **cùng chủ thể** đã được xác nhận; lịch sử quyền cũ vẫn cần đánh giá lại.
+**Scenario:** a candidate has a personal email identical to a former worker's record. If the system matches solely on email, it may wrongly link to the old identity. Use a verification workflow, vetted record IDs, and duplicate checks before linking or reactivating an account. Reactivate only when the relationship with the **same subject** has been confirmed; historical permissions must still be re-evaluated.
 
-### 5.2. Mover: chuyển vai trò, bộ phận hoặc đơn vị quản lý
+### 5.2. Mover: Changing Role, Department, or Reporting Unit
 
-Một người đổi chức danh có thể vẫn đăng nhập bằng tài khoản và MFA cũ. Vì thế, xét riêng mục tiêu **đúng người**, không nhất thiết phải tạo danh tính mới; cần **giữ nguyên liên kết chủ thể** nhưng cập nhật quan hệ và thuộc tính có thẩm quyền.
+A person changing job titles may still log in with the same account and MFA. Therefore, strictly from the **right person** perspective, creating a new identity is unnecessary; the system should **preserve the subject binding** while updating authoritative relationships and attributes.
 
-| Thay đổi | Việc cần thực hiện để duy trì đúng người |
+| Change | Action Required to Maintain Right Person |
 | --- | --- |
-| Đổi email hoặc họ tên | Cập nhật thuộc tính hiển thị; giữ `subjectId` ổn định, kiểm tra alias và tài khoản liên kết. |
-| Chuyển phòng ban | Nhận sự kiện từ HRIS, cập nhật đơn vị/người quản lý, kiểm tra lại quyền cũ theo role mới. |
-| Chuyển từ nhà thầu sang nhân viên | Xác minh quan hệ mới, xác định có phải cùng chủ thể, đối chiếu tài khoản cũ trước khi liên kết. |
-| Tạm nghỉ, đình chỉ hoặc thay đổi hợp đồng | Đánh giá chính sách vô hiệu hóa tạm thời, thời hạn và điều kiện khôi phục. |
+| Email or full name change | Update display attributes; keep `subjectId` stable, check aliases and linked accounts. |
+| Department transfer | Consume event from HRIS, update unit/manager, re-evaluate legacy access against the new role. |
+| Conversion from contractor to employee | Verify the new relationship, confirm it is the same subject, reconcile legacy accounts before linking. |
+| Leave of absence, suspension, or contract change | Evaluate temporary suspension policy, expiration, and reactivation conditions. |
 
-Sai sót phổ biến là ứng dụng đích vẫn lưu email cũ như một khóa liên kết, rồi tạo **tài khoản thứ hai** khi email thay đổi. Tài khoản cũ trở thành tài khoản mồ côi và có thể giữ quyền truy cập tồn dư. Do đó, hệ thống nên ưu tiên liên kết bằng mã chủ thể/tài khoản bất biến, đồng bộ thay đổi theo giao thức được hỗ trợ và đối soát kết quả ở ứng dụng đích.
+A common pitfall is a target application still storing the old email as its correlation key and creating a **second account** when the email changes. The old account becomes orphaned and may retain residual access. Systems should therefore prefer correlation via immutable subject/account identifiers, sync changes using supported protocols, and reconcile results in target applications.
 
-### 5.3. Leaver: quan hệ chấm dứt
+### 5.3. Leaver: Relationship Termination
 
-Khi một nhân viên nghỉ việc hoặc hợp đồng nhà thầu hết hạn, bằng chứng “đúng người” của mối quan hệ truy cập **không còn hiệu lực**. Quy trình Leaver phải xét đủ đường truy cập, kể cả những đường không phụ thuộc trực tiếp vào lần đăng nhập SSO mới.
+When an employee leaves or a contractor's agreement expires, the "right person" basis for the access relationship **is no longer valid**. The Leaver workflow must cover all access paths, including those not directly tied to a fresh SSO login.
 
-1. Nguồn có thẩm quyền cung cấp sự kiện chấm dứt, thời điểm hiệu lực và trường hợp cần khóa khẩn cấp.
-2. IdP vô hiệu hóa quyền đăng nhập theo chính sách; thu hồi hoặc chặn phiên, refresh token và phương thức xác thực khi nền tảng hỗ trợ.
-3. SCIM/API deprovisioning cập nhật trạng thái tài khoản ở từng ứng dụng; nếu ứng dụng không hỗ trợ thì có quy trình thủ công với người chịu trách nhiệm và hạn hoàn tất.
-4. Thu hồi quyền đặc quyền, token ứng dụng, API key cá nhân, quyền VPN, tài khoản cục bộ và các liên kết federated khác.
-5. Chuyển giao tài sản, dữ liệu và ownership hợp lệ theo chính sách lưu giữ; không để tài khoản cũ tiếp tục hoạt động để “giữ dữ liệu”.
-6. Đối soát kết quả, lưu bằng chứng và phát cảnh báo với hệ thống chưa xác nhận thu hồi.
+1. The authoritative source provides the termination event, effective timestamp, and any emergency lock requirement.
+2. The IdP disables login per policy and revokes or blocks sessions, refresh tokens, and authentication factors where supported by the platform.
+3. SCIM/API deprovisioning updates account status in each application; if an application lacks support, execute a manual workflow with an accountable owner and SLA deadline.
+4. Revoke privileged access, application tokens, personal API keys, VPN access, local accounts, and other federated links.
+5. Transfer assets, data, and valid ownership per retention policy; do not leave old accounts active simply to "preserve data".
+6. Reconcile results, retain evidence, and raise alerts for systems that have not confirmed revocation.
 
-**Lưu ý kỹ thuật:** đặt `active: false` qua SCIM có thể khóa tài khoản tại ứng dụng đích nhưng không đồng nghĩa mọi phiên cũ bị hủy ngay. Việc thu hồi phiên, token hoặc khóa API phụ thuộc khả năng riêng của ứng dụng. Cần có danh mục các kênh truy cập và kiểm tra trạng thái thực tế sau khi gửi lệnh.
+**Technical note:** setting `active: false` via SCIM may lock the account in the target application, but it does not automatically terminate all existing sessions immediately. Session, token, or API key revocation depends on each application's capabilities. Maintain an inventory of access channels and verify actual state after issuing commands.
 
-## 6. Các kiểm soát làm nên mục tiêu “đúng người”
+## 6. Controls That Deliver the "Right Person" Goal
 
-### 6.1. Xác minh danh tính theo rủi ro
+### 6.1. Risk-Based Identity Proofing
 
-Không phải mọi tài khoản đều đòi hỏi cùng một cách xác minh. Người dùng hệ thống công cộng, nhân sự nội bộ, quản trị viên sản xuất và đối tác truy cập dữ liệu nhạy cảm có các mức rủi ro khác nhau. Chính sách cần chỉ rõ **ai xác minh**, **dựa trên bằng chứng nào**, **khi nào phải xác minh lại**, và **cơ chế xử lý ngoại lệ**.
+Not every account requires the same verification method. Public system users, internal staff, production administrators, and partners accessing sensitive data carry different risk profiles. Policy must specify **who verifies**, **based on what evidence**, **when re-verification is required**, and **how exceptions are handled**.
 
-Ví dụ, khi nhân viên yêu cầu thay đổi thiết bị MFA vì mất điện thoại, quy trình hỗ trợ phải xác minh lại chủ thể qua kênh độc lập đã được thiết lập. Nếu chỉ kiểm tra thông tin dễ đoán hoặc chấp nhận email gửi từ tài khoản vừa bị xâm nhập, kẻ tấn công có thể chiếm danh tính số dù bước đăng ký ban đầu đã đúng.
+For example, when an employee requests an MFA device change due to a lost phone, the support workflow must re-verify the subject via an established independent channel. Checking only easily guessed information or accepting an email sent from a potentially compromised account allows an attacker to take over the digital identity even if initial onboarding was sound.
 
-### 6.2. Xác thực mạnh và ràng buộc phiên đăng nhập
+### 6.2. Strong Authentication and Session Binding
 
-IdP có thể áp dụng MFA, passkey, khóa bảo mật và chính sách truy cập có điều kiện dựa trên rủi ro. Ứng dụng cần xác thực token đúng issuer/audience, hiệu lực, chữ ký và định danh chủ thể (`sub` hoặc claim ổn định tương đương) trước khi tạo phiên ứng dụng. Trong môi trường nhiều tenant, cần ràng buộc thêm tenant và quan hệ của chủ thể với tenant mục tiêu.
+The IdP can enforce MFA, passkeys, security keys, and risk-based conditional access policies. Applications must validate the token's issuer/audience, validity period, signature, and subject identifier (`sub` or an equivalent stable claim) before creating an application session. In multi-tenant environments, also bind the tenant and the subject's membership in the target tenant.
 
-Một ví dụ **minh họa logic**, không phải mã thư viện cụ thể:
+A **logic illustration**, not specific library code:
 
 ```text
 onIncomingRequest(token, targetTenant):
@@ -161,50 +161,50 @@ onIncomingRequest(token, targetTenant):
     return authorize(subject.id, targetTenant, requestedAction)
 ```
 
-Điểm quan trọng là **ứng dụng xác định đúng chủ thể trước khi xét quyền**. `claims.subject` cần được hiểu trong phạm vi issuer phù hợp; một chuỗi `sub` trùng nhau từ hai IdP khác nhau không mặc nhiên chỉ cùng người. Không dùng một địa chỉ email người dùng tự khai trong request để thay thế định danh đã được xác thực.
+The key point is that **the application identifies the right subject before evaluating permissions**. `claims.subject` must be interpreted within the appropriate issuer scope; an identical `sub` string from two different IdPs does not automatically denote the same person. Never use a self-asserted email address in the request to replace the authenticated identity.
 
-### 6.3. Cấp phát và đồng bộ tài khoản nhất quán
+### 6.3. Consistent Account Provisioning and Synchronization
 
-SCIM cung cấp mô hình phổ biến để quản lý người dùng/nhóm trong các ứng dụng SaaS. Khi liên kết được thiết lập, quy trình có thể tạo tài khoản, cập nhật thuộc tính và vô hiệu hóa tài khoản bằng một kênh có kiểm soát. Tuy nhiên, cần thiết kế thêm:
+SCIM provides a common model for managing users and groups in SaaS applications. Once correlation is established, workflows can create accounts, update attributes, and disable accounts over a controlled channel. However, additional safeguards are needed:
 
-- **Idempotency:** cùng sự kiện HRIS gửi lại không được tạo thêm tài khoản khác.
-- **Xử lý thứ tự sự kiện:** sự kiện chuyển bộ phận cũ đến muộn không được ghi đè trạng thái nghỉ việc mới hơn.
-- **Đối soát:** định kỳ so nguồn có thẩm quyền, IdP và từng ứng dụng để phát hiện lệch trạng thái.
-- **Phản hồi lỗi:** ghi nhận yêu cầu thành công/thất bại, retry có giới hạn và chuyển ca xử lý khi không thể đồng bộ.
+- **Idempotency:** re-delivering the same HRIS event must not create duplicate accounts.
+- **Event ordering:** a delayed department-transfer event must not overwrite a newer termination status.
+- **Reconciliation:** periodically compare the authoritative source, IdP, and each target application to detect state drift.
+- **Error handling:** record request successes/failures, perform bounded retries, and escalate when synchronization fails.
 
-Ví dụ, bản cập nhật SCIM `active: false` là tín hiệu quản lý trạng thái; **chỉ sau khi ứng dụng đích xác nhận và kiểm tra hậu điều kiện** mới có cơ sở xem một bước thu hồi là hoàn tất.
+For example, a SCIM `active: false` update is a lifecycle state signal; **only after the target application confirms and post-conditions are verified** is there a basis to treat a revocation step as complete.
 
-### 6.4. RBAC và ABAC không thể sửa lỗi sai danh tính
+### 6.4. RBAC and ABAC Cannot Fix Identity Errors
 
-**RBAC** ánh xạ role như `EMPLOYEE`, `FINANCE_REVIEWER` đến tập quyền; **ABAC** xét thêm thuộc tính như bộ phận, tenant, loại quan hệ và trạng thái hợp đồng. Cả hai chỉ đáng tin khi thuộc tính và bản ghi danh tính có nguồn gốc rõ ràng, cập nhật đúng thời điểm.
+**RBAC** maps roles such as `EMPLOYEE` or `FINANCE_REVIEWER` to permission sets; **ABAC** evaluates attributes such as department, tenant, relationship type, and contract status. Both are trustworthy only when attributes and identity records have clear provenance and timely updates.
 
-Chẳng hạn, chính sách `department == 'Finance'` không có ý nghĩa nếu trường `department` được lấy từ profile do người dùng tự sửa. Giá trị đó phải được đồng bộ từ nguồn được ủy quyền. Khi chuyển bộ phận, RBAC/ABAC phải đánh giá lại các quyền phát sinh trước đó để giảm truy cập tồn dư.
+For instance, a policy `department == 'Finance'` is meaningless if the `department` field comes from a user-editable profile. That value must be synced from an authorized source. Upon department transfer, RBAC/ABAC must re-evaluate previously granted entitlements to eliminate residual access.
 
-## 7. Những nhóm danh tính dễ bị bỏ sót
+## 7. Identity Categories Commonly Overlooked
 
-| Nhóm | Rủi ro liên quan “đúng người” | Kiểm soát khuyến nghị |
+| Category | "Right Person" Risk | Recommended Control |
 | --- | --- | --- |
-| **Nhà thầu, đối tác** | Không có hồ sơ HRIS, hợp đồng hết hạn nhưng tài khoản còn sống. | Nguồn quản lý riêng, người bảo trợ, ngày hết hạn bắt buộc, rà soát định kỳ. |
-| **Tài khoản quản trị đặc quyền** | Khó nối hành động quản trị tới chủ thể và phê duyệt. | Liên kết tài khoản admin với danh tính cá nhân, MFA mạnh, cấp quyền có thời hạn và audit. |
-| **Tài khoản dùng chung** | Không thể xác định chính xác ai thực hiện thao tác. | Ưu tiên tài khoản cá nhân; nếu ngoại lệ bắt buộc, dùng kho bí mật và cơ chế ghi nhận người mượn/phiên sử dụng. |
-| **Tài khoản khẩn cấp (break-glass)** | Dùng vượt tình huống khẩn cấp, không có chủ thể chịu trách nhiệm. | Giới hạn người giữ quyền, cơ chế truy cập khẩn cấp được kiểm soát, cảnh báo và hậu kiểm. |
-| **Tài khoản dịch vụ, workload identity** | Không thuộc con người cụ thể; secret còn hoạt động sau khi đội phụ trách thay đổi. | Định danh cho từng workload, owner và hệ thống chịu trách nhiệm, secret/credential ngắn hạn khi phù hợp, vòng đời rõ ràng. |
+| **Contractors, partners** | No HRIS record; contracts expire while accounts remain active. | Dedicated management source, accountable sponsor, mandatory end date, periodic reviews. |
+| **Privileged admin accounts** | Difficult to tie admin actions back to an individual and approval. | Link admin accounts to personal identities, strong MFA, time-bound elevation, and auditing. |
+| **Shared accounts** | Impossible to determine exactly who performed an action. | Prefer personal accounts; if an unavoidable exception exists, use a secrets vault and checkout/session tracking. |
+| **Emergency (break-glass) accounts** | Used outside emergencies without an accountable subject. | Restrict custodians, controlled emergency access workflow, alerting, and post-incident audit. |
+| **Service accounts, workload identities** | Not tied to a specific human; secrets remain active after team changes. | Per-workload identity, accountable owner and system, short-lived credentials where appropriate, clear lifecycle. |
 
-Với **định danh phi con người** (non-human identity), câu hỏi tương đương không phải “người thật nào đang đăng nhập?” mà là **“workload hoặc dịch vụ nào được phép hoạt động, do ai sở hữu và còn cần thiết không?”** Ví dụ, job đồng bộ hóa chạy bằng service account cần được gắn với ứng dụng, môi trường triển khai và owner đang làm việc. Khi hệ thống ngừng hoạt động hoặc đổi owner, IAM phải rà soát hoặc thu hồi định danh đó.
+For **non-human identities**, the equivalent question is not "which human is logging in?" but **"which workload or service is permitted to operate, who owns it, and is it still needed?"** For instance, a sync job running under a service account must be bound to an application, deployment environment, and active owner. When the system is decommissioned or changes owners, IAM must review or revoke that identity.
 
-## 8. Ví dụ xuyên suốt: một nhân sự chuyển bộ phận rồi nghỉ việc
+## 8. End-to-End Example: An Employee Transfers Departments and Then Leaves
 
-Giả sử Minh vào công ty làm kỹ sư hỗ trợ, chuyển sang đội vận hành và sau đó nghỉ việc. Các hệ thống gồm HRIS, IdP, cổng VPN, Git và một ứng dụng SaaS quản lý công việc.
+Suppose Minh joins the company as a support engineer, transfers to the operations team, and later resigns. Systems involved include HRIS, IdP, VPN gateway, Git, and a work-management SaaS application.
 
-| Sự kiện | Bằng chứng nhận biết đúng chủ thể | Hành động IAM | Điểm cần kiểm tra |
+| Event | Evidence Identifying the Right Subject | IAM Action | Verification Point |
 | --- | --- | --- | --- |
-| **Ngày 1 – Joiner** | HRIS xác nhận hồ sơ `P-2107`, ngày bắt đầu và người quản lý. | Tạo `subjectId` tại IdP; đăng ký MFA; provision VPN, Git, SaaS theo chính sách. | Không trùng hồ sơ, tài khoản đích được liên kết về `P-2107`. |
-| **Tháng 4 – Mover** | HRIS đổi bộ phận và người quản lý của cùng `P-2107`. | Giữ định danh IdP; cập nhật nhóm/quyền; rà soát quyền cũ. | Không sinh tài khoản trùng; role hỗ trợ cũ đã được gỡ. |
-| **Tháng 10 – Leaver** | HRIS xác nhận thời điểm chấm dứt quan hệ. | Vô hiệu hóa IdP; ngắt phiên khi hỗ trợ; deprovision các ứng dụng; thu hồi token/khóa liên quan. | Không thể mở phiên mới; mọi ứng dụng xác nhận vô hiệu hóa; tài khoản/khóa tồn dư được xử lý. |
+| **Day 1 – Joiner** | HRIS confirms record `P-2107`, start date, and manager. | Create `subjectId` in IdP; enroll MFA; provision VPN, Git, SaaS per policy. | No duplicate records; target accounts linked back to `P-2107`. |
+| **Month 4 – Mover** | HRIS updates department and manager for the same `P-2107`. | Retain IdP identity; update groups/roles; review legacy entitlements. | No duplicate account created; old support role removed. |
+| **Month 10 – Leaver** | HRIS confirms relationship termination timestamp. | Disable IdP; terminate sessions where supported; deprovision apps; revoke related tokens/keys. | No new sessions possible; all apps confirm deactivation; residual accounts/keys handled. |
 
-Một lỗi đáng chú ý: SaaS đã bị khóa qua SCIM, nhưng Minh vẫn có một **personal access token** được phát hành trực tiếp tại Git. Chỉ nhìn trạng thái tài khoản IdP có thể dẫn đến kết luận sai rằng offboarding đã hoàn tất. Kiểm soát “đúng người” đòi hỏi đối soát từng đường truy cập và có người chịu trách nhiệm khắc phục phần tồn dư.
+A notable failure: SaaS access was disabled via SCIM, yet Minh still holds a **personal access token** issued directly in Git. Checking only the IdP account status can create the false conclusion that offboarding is complete. Enforcing "right person" requires reconciling every access path and assigning ownership to remediate leftovers.
 
-### Sự kiện và điều kiện xử lý mẫu
+### Sample Event and Processing Conditions
 
 ```json
 {
@@ -217,64 +217,64 @@ Một lỗi đáng chú ý: SaaS đã bị khóa qua SCIM, nhưng Minh vẫn có
 }
 ```
 
-Một bộ điều phối JML nên kiểm tra **nguồn phát sự kiện có thẩm quyền**, trạng thái mới có hợp lệ với trạng thái hiện tại không, `sourceVersion` có mới hơn dữ liệu đã xử lý không, và `eventId` đã được áp dụng chưa. Sau khi thực thi, nó ghi trạng thái từng hệ thống đích (`SUCCEEDED`, `FAILED`, `PENDING_MANUAL`) cùng bằng chứng. Các trường trên chỉ minh họa contract sự kiện, không phải chuẩn bắt buộc của HRIS hay SCIM.
+A JML orchestrator should verify the **authoritative event source**, whether the transition is valid from the current state, whether `sourceVersion` is newer than processed data, and whether `eventId` has already been applied. After execution, it records per-target status (`SUCCEEDED`, `FAILED`, `PENDING_MANUAL`) along with evidence. These fields merely illustrate an event contract, not a mandatory HRIS or SCIM standard.
 
-## 9. Làm sao kiểm chứng hệ thống đang bảo đảm “đúng người”?
+## 9. How to Verify the System Ensures "Right Person"?
 
-Không thể đo chất lượng chỉ bằng tỷ lệ đăng nhập SSO thành công. Một chương trình IAM trưởng thành cần có kiểm tra thường xuyên giữa nguồn dữ liệu, IdP và hệ thống đích.
+Quality cannot be measured solely by SSO login success rate. A mature IAM program requires regular verification across source data, IdP, and target systems.
 
-### 9.1. Câu hỏi khi kiểm toán
+### 9.1. Audit Questions
 
-1. Với một tài khoản bất kỳ, có truy ngược được **chủ thể duy nhất**, nguồn hồ sơ, loại quan hệ và owner không?
-2. Có bao nhiêu định danh IdP **không có bản ghi nguồn hợp lệ**, hoặc trỏ về hồ sơ đã ngừng hoạt động?
-3. Tài khoản có thể được tạo **ngoài luồng provisioning chuẩn** không? Nếu có, ai phê duyệt và khi nào sẽ đối soát?
-4. Khi đổi email, vai trò hoặc hợp đồng, hệ thống có sinh bản ghi trùng và giữ quyền cũ không?
-5. Khi offboarding, có bằng chứng từ **từng ứng dụng đích**, bao gồm phiên, token cá nhân và tài khoản cục bộ, không?
-6. Những ngoại lệ như tài khoản dùng chung, break-glass, service account có owner, mục đích, hạn sử dụng và lịch rà soát không?
+1. For any given account, can it be traced back to a **unique subject**, source record, relationship type, and owner?
+2. How many IdP identities **lack a valid source record**, or point to an inactive record?
+3. Can accounts be created **outside the standard provisioning flow**? If so, who approves them and when are they reconciled?
+4. When emails, roles, or contracts change, does the system generate duplicate records or retain old permissions?
+5. Upon offboarding, is there confirmation evidence from **every target application**, including sessions, personal tokens, and local accounts?
+6. Do exceptions such as shared, break-glass, and service accounts have an owner, purpose, expiration, and review schedule?
 
-### 9.2. Chỉ số vận hành hữu ích
+### 9.2. Useful Operational Metrics
 
-| Chỉ số | Cách hiểu | Mục đích |
+| Metric | Definition | Purpose |
 | --- | --- | --- |
-| **Tỷ lệ tài khoản có owner hợp lệ** | Tài khoản liên kết được với chủ thể hoặc owner đang hiệu lực / tổng tài khoản trong phạm vi. | Phát hiện tài khoản không rõ nguồn gốc. |
-| **Số định danh trùng/mồ côi** | Tài khoản bị trùng chủ thể hoặc không còn nguồn xác thực hợp lệ. | Đánh giá chất lượng identity correlation. |
-| **Thời gian khóa sau Leaver** | Khoảng từ thời điểm bắt buộc thu hồi đến thời điểm xác nhận khóa theo từng hệ thống. | Phát hiện cửa sổ truy cập tồn dư. |
-| **Tỷ lệ deprovision hoàn tất** | Số hệ thống đích xác nhận thu hồi / số hệ thống cần thu hồi cho sự kiện. | Đo độ bao phủ và độ tin cậy của offboarding. |
-| **Tỷ lệ tài khoản đặc quyền/phi con người được rà soát** | Số tài khoản được owner xác nhận trong kỳ / số tài khoản thuộc phạm vi rà soát. | Kiểm soát danh tính ngoài luồng nhân viên thông thường. |
+| **Accounts with valid owner rate** | Accounts linked to an active subject or owner / total in-scope accounts. | Detect accounts of unclear origin. |
+| **Duplicate/orphaned identity count** | Accounts duplicated per subject or lacking a valid authoritative source. | Assess identity correlation quality. |
+| **Leaver lock latency** | Elapsed time from mandatory revocation time to confirmed lock per system. | Detect residual access windows. |
+| **Deprovision completion rate** | Target systems confirming revocation / target systems requiring revocation per event. | Measure offboarding coverage and reliability. |
+| **Privileged/non-human account review rate** | Accounts attested by owners within period / total in-scope accounts. | Govern identities outside standard workforce flows. |
 
-Đặt mục tiêu phù hợp với mức rủi ro và khả năng hệ thống; không tự áp một con số chung cho mọi tổ chức. Quan trọng là định nghĩa **mốc bắt đầu, mốc xác nhận, phạm vi hệ thống và cách xử lý dữ liệu thiếu** để số đo không che giấu các trường hợp thất bại.
+Set targets aligned with risk appetite and system capability rather than applying a single universal number. Crucially, define the **start timestamp, confirmation timestamp, system scope, and handling of missing data** so metrics do not conceal failures.
 
-### 9.3. Nhật ký cần ghi những gì?
+### 9.3. What Should Logs Capture?
 
-Với sự kiện tạo, liên kết, thay đổi và thu hồi danh tính, nên lưu tối thiểu: `eventId`/correlation ID, subject ID, nguồn có thẩm quyền, người hoặc dịch vụ khởi phát, loại thao tác, thời điểm, ứng dụng đích, kết quả, lý do và mã yêu cầu/phê duyệt nếu cần. Không lưu token, mật khẩu, bí mật hoặc giấy tờ nhạy cảm trực tiếp trong log. Chính sách lưu giữ và truy cập log phải cân bằng yêu cầu kiểm toán với bảo vệ dữ liệu cá nhân.
+For identity creation, linking, modification, and revocation events, record at minimum: `eventId`/correlation ID, subject ID, authoritative source, initiating user or service, operation type, timestamp, target application, outcome, reason, and request/approval ID where applicable. Do not store tokens, passwords, secrets, or sensitive identity documents directly in logs. Log retention and access policies must balance audit requirements with personal data protection.
 
-## 10. Những lỗi thiết kế phổ biến và cách khắc phục
+## 10. Common Design Mistakes and Remediations
 
-| Sai lầm | Hệ quả | Cách cải thiện |
+| Mistake | Consequence | Improvement |
 | --- | --- | --- |
-| Dùng email làm ID duy nhất | Đổi email hoặc tái sử dụng địa chỉ dẫn đến gán nhầm tài khoản. | Dùng subject ID bất biến, ánh xạ có kiểm chứng tới email. |
-| Cấp tài khoản khi chưa có xác minh từ nguồn tin cậy | Tài khoản hợp lệ về kỹ thuật nhưng chủ thể không hợp lệ. | Đặt điều kiện proofing/phê duyệt trước provisioning. |
-| Coi đăng nhập SSO thành công là đủ | Bỏ sót sai liên kết tài khoản, trạng thái nghỉ việc và phiên/token cũ. | Kết hợp kiểm tra trạng thái và đối soát lifecycle ở ứng dụng đích. |
-| Không xử lý Mover | Quyền cũ tồn dư hoặc tài khoản bị tạo trùng. | Đồng bộ thuộc tính, rà soát quyền và xác minh liên kết sau mỗi sự kiện. |
-| Chỉ disable trong IdP khi Leaver | Tài khoản local, phiên SaaS hoặc API key còn dùng được. | Có danh mục hệ thống, quy trình thu hồi đa kênh, hậu kiểm. |
-| Không có owner cho service account | Không biết ai phải thu hồi khi workload ngừng chạy. | Gắn owner, purpose, thời hạn và quy trình đổi chủ sở hữu. |
+| Using email as the unique ID | Email changes or address reuse lead to misassigned accounts. | Use an immutable subject ID with verified mapping to email. |
+| Provisioning without authoritative verification | Technically valid account belonging to an invalid subject. | Require proofing/approval preconditions before provisioning. |
+| Treating successful SSO login as sufficient | Misses mislinked accounts, terminated status, and stale sessions/tokens. | Combine status checks with lifecycle reconciliation in target apps. |
+| Ignoring Mover events | Residual permissions or duplicate accounts created. | Sync attributes, review access, and verify bindings after each event. |
+| Disabling only in the IdP on Leaver | Local accounts, SaaS sessions, or API keys remain usable. | Maintain system inventory, multi-channel revocation, and post-checks. |
+| No owner for service accounts | Unclear who must revoke when a workload shuts down. | Assign owner, purpose, expiration, and ownership-transfer workflow. |
 
-## 11. Bài tập tự kiểm tra
+## 11. Self-Check Exercises
 
-**Tình huống A.** Một người đã nghỉ việc vẫn truy cập được ứng dụng nội bộ bằng một phiên cũ, dù IdP đánh dấu tài khoản `DISABLED`. Có thể kết luận quy trình Leaver đã đạt mục tiêu “đúng người” chưa?
+**Scenario A.** A former employee still accesses an internal application via an existing session even though the IdP marks their account `DISABLED`. Can we conclude the Leaver workflow achieved the "right person" goal?
 
-**Gợi ý:** Chưa. Trạng thái IdP chỉ xác minh một phần. Cần kiểm tra phiên, token, tài khoản tại ứng dụng đích, cơ chế logout/revocation và bằng chứng thu hồi thực tế.
+**Hint:** No. IdP status verifies only one layer. You must inspect sessions, tokens, accounts in the target application, logout/revocation mechanisms, and actual revocation evidence.
 
-**Tình huống B.** Một nhà thầu gia hạn hợp đồng, đồng thời đổi email công việc. Hệ thống provisioning tạo tài khoản mới theo email, giữ nguyên tài khoản cũ. Nguyên nhân gốc nào đáng điều tra?
+**Scenario B.** A contractor renews their contract and simultaneously changes their work email. The provisioning system creates a new account for the email while leaving the old account active. What root cause should be investigated?
 
-**Gợi ý:** Cơ chế đối sánh danh tính có thể dùng thuộc tính thay đổi được làm khóa; thiếu ánh xạ subject ID ổn định, cập nhật quan hệ và đối soát tài khoản trùng.
+**Hint:** Identity matching may rely on a mutable attribute as the key; there is a lack of stable subject ID mapping, relationship update handling, and duplicate account reconciliation.
 
-**Tình huống C.** Một dịch vụ tự động dùng API key có quyền đọc dữ liệu sản xuất. Owner ban đầu đã chuyển đội. Ai được xem là “đúng chủ thể” trong trường hợp này?
+**Scenario C.** An automated service uses an API key with read access to production data. The original owner has transferred teams. Who is considered the "right subject" in this case?
 
-**Gợi ý:** Chính workload/service identity là chủ thể kỹ thuật; tổ chức còn phải xác định được owner chịu trách nhiệm, mục đích sử dụng, phạm vi và trạng thái hoạt động. Khi đổi owner phải chuyển giao và rà soát credential/quyền.
+**Hint:** The workload/service identity itself is the technical subject; the organization must also track the accountable owner, purpose, scope, and operational status. When ownership changes, credentials and permissions must be handed over and reviewed.
 
-## 12. Ghi nhớ
+## 12. Key Takeaways
 
-**Đúng người là tính liên tục của một liên kết danh tính đáng tin cậy.** IAM phải biết chủ thể thực hay workload nào đứng sau mỗi tài khoản, nguồn nào xác nhận quan hệ đó, phương thức xác thực có gắn đúng chủ thể không, và quan hệ còn hiệu lực vào thời điểm sử dụng không.
+**Right person is the continuity of a trustworthy identity binding.** IAM must know which real human or workload stands behind each account, which source validates that relationship, whether the authentication method is bound to the right subject, and whether the relationship remains active at the time of use.
 
-Trong vòng đời Joiner–Mover–Leaver, **Joiner** thiết lập liên kết đúng, **Mover** giữ liên kết đúng khi thuộc tính và vai trò thay đổi, còn **Leaver** chấm dứt mọi đường truy cập khi quan hệ không còn hợp lệ. IdP, SSO, SCIM, RBAC/ABAC, kiểm toán và đối soát giúp thực thi mục tiêu này; mỗi công cụ chỉ giải quyết một phần và cần được phối hợp theo cùng một nguồn danh tính có thẩm quyền.
+Across the Joiner–Mover–Leaver lifecycle, **Joiner** establishes the right binding, **Mover** preserves the right binding as attributes and roles evolve, and **Leaver** terminates every access path when the relationship ends. IdP, SSO, SCIM, RBAC/ABAC, auditing, and reconciliation help enforce this goal; each tool solves one piece and must be coordinated against a single authoritative identity source.

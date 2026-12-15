@@ -1,56 +1,56 @@
-# Rà soát privacy IAM: Kiểm tra quyền riêng tư trong quản lý vòng đời danh tính
+# Privacy IAM review: Inspecting privacy in identity lifecycle management
 
-> **Chương:** Privacy và identity  
+> **Chapter:** Privacy and identity  
 > **Module:** `SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE`  
-> **Bối cảnh:** Quản lý vòng đời danh tính theo mô hình **Joiner–Mover–Leaver (JML)**, từ xác minh, tạo tài khoản và cấp quyền đến rà soát, thu hồi khi thay đổi vai trò. Bài học gắn với **Identity Provider (IdP), SSO, SCIM, RBAC/ABAC, tài khoản dịch vụ, kiểm toán** và việc giảm **quyền truy cập tồn dư**.  
-> **Mục tiêu:** Biết lập kế hoạch, thực hiện và chứng minh một cuộc **rà soát privacy IAM** dựa trên dữ liệu và bằng chứng kỹ thuật, nhận diện sai lệch, đánh giá rủi ro và xác minh hành động khắc phục.
+> **Context:** Identity lifecycle management under **Joiner–Mover–Leaver (JML)**, from proofing, account creation, and provisioning to reviews and revocation on role changes. This lesson links **Identity Provider (IdP), SSO, SCIM, RBAC/ABAC, service accounts, auditing**, and reducing **residual access**.  
+> **Objective:** Learn how to plan, execute, and evidence a **privacy IAM review** grounded in data and technical proof, spot discrepancies, assess risk, and verify remediation actions.
 
-## 1. Rà soát privacy IAM là gì?
+## 1. What is a privacy IAM review?
 
-**Rà soát privacy IAM** là hoạt động có tổ chức nhằm đánh giá liệu dữ liệu danh tính cá nhân có được **thu thập, chia sẻ, sử dụng, bảo vệ, lưu giữ và xử lý khi hết mục đích** theo chính sách, hợp đồng và nghĩa vụ áp dụng hay không. Đối tượng rà soát không chỉ là hồ sơ người dùng, mà còn gồm **đường đi của dữ liệu danh tính** và **quyền truy cập** có thể làm lộ hoặc khiến dữ liệu bị sử dụng sai.
+A **privacy IAM review** is a structured assessment checking whether personal identity data is **collected, shared, used, protected, retained, and handled upon purpose expiry** in line with policies, contracts, and applicable obligations. The review scope covers not only user profiles, but also **identity data flows** and **access permissions** that could expose or misuse data.
 
-Một cuộc rà soát điển hình cần trả lời:
+A typical review must answer:
 
-1. Hệ thống xử lý **những loại identity data nào**, của những nhóm chủ thể nào và để làm gì?
-2. Dữ liệu đến từ đâu, ứng dụng nào nhận, ai được xem và có được dùng cho mục đích khác không?
-3. Quy trình Joiner–Mover–Leaver có **tạo, sửa và thu hồi** đúng quyền, đúng thời điểm, đúng tài khoản không?
-4. IdP, token SSO, SCIM và policy RBAC/ABAC có truyền hoặc sử dụng **nhiều thuộc tính hơn cần thiết** không?
-5. Log, bản xuất, tài khoản dịch vụ, hệ thống đích và backup có giữ dữ liệu/credential quá mức không?
-6. Có bằng chứng kiểm tra và xác nhận khắc phục từng sai lệch không?
-7. Khi phát hiện sự cố hoặc yêu cầu quyền dữ liệu, tổ chức có đủ khả năng **tìm đúng người và xử lý đúng phạm vi** không?
+1. Which **types of identity data** does the system process, for which subject groups, and for what purposes?
+2. Where does data originate, which apps receive it, who can view it, and is it reused for other purposes?
+3. Does the Joiner–Mover–Leaver workflow **create, update, and revoke** the right permissions, at the right time, on the right accounts?
+4. Do the IdP, SSO tokens, SCIM, and RBAC/ABAC policies transmit or consume **more attributes than necessary**?
+5. Do logs, exports, service accounts, target systems, and backups retain excessive data or credentials?
+6. Is there inspection evidence and verified remediation for every discrepancy?
+7. When an incident or data-rights request occurs, can the organization **locate the right person and fulfill within proper scope**?
 
-Ví dụ: một ứng dụng quản lý công việc cần mã tài khoản và tên hiển thị. Nếu connector SCIM truyền thêm ngày sinh, số giấy tờ hoặc lý do nghỉ việc, đây là phát hiện cần đánh giá ngay cả khi chưa có dấu hiệu hacker truy cập. Một review chỉ kiểm tra “SSO hoạt động” sẽ bỏ sót rủi ro ấy.
+For example: a work-management app needs an account ID and display name. If a SCIM connector also sends birth date, ID document number, or termination reason, that is a finding needing evaluation even without signs of attacker access. A review checking only "SSO works" misses that risk.
 
-### 1.1. Privacy review khác những hoạt động gần nhau
+### 1.1. Privacy review differs from related activities
 
-| Hoạt động | Câu hỏi chính | Giao điểm với IAM |
+| Activity | Primary question | Intersection with IAM |
 |---|---|---|
-| **Access certification / access review** | Người này hiện có những quyền nào, còn cần không? | Kiểm tra quyền thừa và truy cập tồn dư |
-| **Security assessment** | Có lỗ hổng, sai cấu hình hoặc đường tấn công nào? | Credential, token, policy, session, audit |
-| **Privacy IAM review** | Dữ liệu danh tính có được xử lý đúng mục đích, người nhận, phạm vi, retention và quyền cá nhân không? | Toàn bộ JML, IdP, provisioning, log và bản sao |
-| **DPIA / đánh giá tác động bảo vệ dữ liệu** | Hoạt động xử lý dự kiến tạo rủi ro gì, có biện pháp nào? | Có thể cần trước thay đổi lớn, tùy luật áp dụng |
-| **Compliance audit** | Có đáp ứng các yêu cầu/chứng cứ theo khuôn khổ cụ thể? | Dùng nhiều bằng chứng từ privacy review |
-| **Incident response** | Khi rủi ro xảy ra, làm sao cô lập và khắc phục? | Review phát hiện khoảng trống, cung cấp đầu vào ứng phó |
+| **Access certification / access review** | What privileges does this person currently hold, and are they still needed? | Checks excess privileges and residual access |
+| **Security assessment** | What vulnerabilities, misconfigurations, or attack paths exist? | Credentials, tokens, policies, sessions, audits |
+| **Privacy IAM review** | Is identity data processed properly for purpose, recipients, scope, retention, and individual rights? | Entire JML, IdP, provisioning, logs, and replicas |
+| **DPIA / data protection impact assessment** | What risks does planned processing pose, and what safeguards exist? | May be required before major changes depending on applicable law |
+| **Compliance audit** | Are specific framework controls/evidence satisfied? | Consumes substantial evidence from privacy reviews |
+| **Incident response** | When harm happens, how do we contain and remediate? | Reviews reveal gaps and feed response readiness |
 
-Một cuộc access review thành công **chưa chứng minh** việc đồng bộ thuộc tính đã tối thiểu. Một hệ thống mã hóa dữ liệu tốt **chưa chứng minh** dữ liệu được dùng đúng mục đích. Cần kết hợp các phép kiểm tra có phạm vi riêng.
+A passing access review **does not prove** attribute syncing is minimized. Strong data encryption **does not prove** data is used within purpose. Distinctly scoped checks must work together.
 
-### 1.2. Đầu ra mong đợi
+### 1.2. Expected outputs
 
-Sau review, người chịu trách nhiệm phải có:
+Post-review, accountable owners must have:
 
-- Bản đồ dữ liệu và consumer theo loại danh tính, ứng dụng, tenant.
-- Danh mục mục đích và hợp đồng thuộc tính được duyệt.
-- Kết quả kiểm tra có **bằng chứng quan sát được**.
-- Danh sách phát hiện theo mức rủi ro, owner, thời hạn và hướng khắc phục.
-- Xác nhận các thay đổi đã được thực thi tại nguồn và hệ thống đích.
-- Các rủi ro còn lại được ghi rõ và người có thẩm quyền quyết định.
-- Lịch tái kiểm tra hoặc trigger khi hệ thống, luồng dữ liệu hay pháp lý thay đổi.
+- A map of data and consumers by identity type, application, and tenant.
+- Approved purpose catalog and attribute contracts.
+- Test results backed by **observable evidence**.
+- A findings list ranked by risk, with owners, deadlines, and remediation steps.
+- Confirmation that changes were enforced at sources and target systems.
+- Explicitly documented residual risks signed off by authorized decision-makers.
+- Re-inspection schedules or triggers when systems, data flows, or regulations change.
 
-Review không được coi là hoàn tất chỉ vì một bảng checklist được đánh dấu toàn bộ “Yes”.
+A review is never complete merely because a checklist has "Yes" ticked down every row.
 
-## 2. Xác định ranh giới: dữ liệu danh tính nào thuộc phạm vi?
+## 2. Defining boundaries: which identity data is in scope?
 
-Trong IAM, dữ liệu về một cá nhân tồn tại trên nhiều miền kỹ thuật. Một `personId` tại identity registry có thể liên kết tới account IdP, một tài khoản SAML, một SCIM User, tài khoản quản trị riêng, quyền cloud, lịch sử MFA và nhiều audit events.
+In IAM, an individual's data spans multiple technical domains. One `personId` in the identity registry can link to an IdP account, a SAML account, a SCIM User, separate admin accounts, cloud roles, MFA history, and numerous audit events.
 
 ```mermaid
 flowchart LR
@@ -59,7 +59,7 @@ flowchart LR
     CORE --> IDP["IdP / SSO<br/>claims, sessions"]
     CORE --> SCIM["SCIM provisioning<br/>User / Group"]
     CORE --> PDP["RBAC/ABAC policy engine"]
-    IDP --> APPS["SaaS và ứng dụng"]
+    IDP --> APPS["SaaS and applications"]
     SCIM --> APPS
     PDP --> APPS
     CORE --> AUD["Audit / monitoring"]
@@ -69,112 +69,112 @@ flowchart LR
     CORE --> MAP["Account mapping / reconciliation"]
 ```
 
-Mỗi mũi tên là một **luồng cần kiểm tra**: nguồn, dữ liệu, bên nhận, purpose, giao thức, quyền, độ mới, log và retention. Một sơ đồ chỉ nêu tên hệ thống mà không có **danh sách field và mục đích** chưa đủ cho privacy review.
+Every arrow is a **flow to inspect**: source, data, recipient, purpose, protocol, permissions, freshness, logs, and retention. A diagram naming systems without **field lists and purposes** is insufficient for a privacy review.
 
-### 2.1. Phân loại dữ liệu để rà soát
+### 2.1. Classifying data for inspection
 
-| Loại | Ví dụ | Rủi ro cần kiểm |
+| Type | Examples | Risks to check |
 |---|---|---|
-| Core identity | `personId`, tên, email, lifecycle state | Đúng người, không tái sử dụng ID, giới hạn bản sao |
-| Organizational attributes | `orgUnitId`, `managerId`, loại quan hệ | Nguồn chuẩn, độ mới, quyền sử dụng |
-| Identity proofing | Bằng chứng, kết quả xác minh, mức bảo đảm | Có cần bản gốc không, ai xem, lưu bao lâu |
-| Authentication | Password verifier, MFA enrollment, recovery metadata | Không lộ secret, reset có kiểm soát |
-| SSO/federation | OIDC claims, SAML attributes, `iss` + `sub` | Client-specific release, tránh liên kết chéo không cần |
-| SCIM | `id`, `externalId`, `userName`, `active`, groups | Thuộc tính đồng bộ vừa đủ, đúng tenant/đích |
-| Entitlements | Roles, groups, privileges, approval | Quyền quá rộng, quyền tồn dư, tính đúng của RBAC/ABAC |
-| Access activity | Login time, IP, device, session state | Theo dõi cá nhân, retention, mục đích giám sát |
-| Security/audit evidence | Decision, source version, outcome | Đủ truy vết nhưng không tạo kho PII thứ hai |
-| Service identities | Workload ID, owner person, client secret reference | Owner là cá nhân, secret và quyền workload |
-| Derived/analytics | MFA KPI, risk signal, score, pseudonym | Tái nhận diện, purpose drift, dữ liệu suy ra |
-| Copies | Cache, CSV, queue, backup, vendor export | Dữ liệu sót, quyền truy cập, không tuân retention |
+| Core identity | `personId`, name, email, lifecycle state | Right person, non-reusable IDs, replica limits |
+| Organizational attributes | `orgUnitId`, `managerId`, relationship type | Authoritative source, freshness, usage rights |
+| Identity proofing | Evidence, verification result, assurance level | Are originals needed, who views, how long kept |
+| Authentication | Password verifiers, MFA enrollment, recovery metadata | No secret leaks, controlled resets |
+| SSO/federation | OIDC claims, SAML attributes, `iss` + `sub` | Client-specific release, avoid unneeded cross-linking |
+| SCIM | `id`, `externalId`, `userName`, `active`, groups | Just-enough attribute sync, right tenant/target |
+| Entitlements | Roles, groups, privileges, approvals | Over-broad access, residual access, RBAC/ABAC accuracy |
+| Access activity | Login times, IPs, devices, session state | Individual tracking, retention, monitoring purpose |
+| Security/audit evidence | Decisions, source versions, outcomes | Adequate traceability without a second PII vault |
+| Service identities | Workload ID, human owner, client secret ref | Human owner PII, workload secrets and permissions |
+| Derived/analytics | MFA KPIs, risk signals, scores, pseudonyms | Re-identification, purpose drift, inferred data |
+| Copies | Caches, CSVs, queues, backups, vendor exports | Stale data, access controls, non-compliance with retention |
 
-**Dữ liệu cá nhân không chỉ là tên/email.** Một opaque subject ID, IP kết hợp thời gian hoặc danh sách entitlement có thể liên kết đến người thật nếu tổ chức hoặc bên nhận có phương tiện ánh xạ.
+**Personal data is not just names and emails.** An opaque subject ID, an IP paired with timestamps, or an entitlement list can link to a real person if the organization or recipient holds mapping means.
 
-### 2.2. Nhóm data subjects
+### 2.2. Data subject cohorts
 
-Kiểm tra ít nhất những nhóm thuộc phạm vi thực tế:
+Examine at least the cohorts in actual scope:
 
-- Nhân viên chính thức, thử việc, ứng viên hoặc Joiner chưa có account.
-- Nhà thầu, thực tập sinh, nhân viên đối tác, người dùng được mời.
-- Người đã chuyển vai trò, nghỉ việc, tái tuyển dụng.
-- Chủ sở hữu và người phê duyệt tài khoản dịch vụ.
-- Người liên quan trong log/approval: manager, reviewer, operator, khách hàng.
+- Regular employees, probationers, candidates, or Joiners lacking accounts yet.
+- Contractors, interns, partner staff, invited users.
+- Role-changers, leavers, rehires.
+- Service account owners and approvers.
+- People referenced in logs/approvals: managers, reviewers, operators, customers.
 
-Không chỉ lấy mẫu “nhân viên active” vì rủi ro lớn có thể nằm ở **Joiner bị hủy** hoặc **Leaver còn tài khoản**.
+Never sample only "active employees," because severe risks often hide in **canceled Joiners** or **Leavers with leftover accounts**.
 
-## 3. Căn cứ và tiêu chí review phải được định nghĩa rõ
+## 3. Review basis and criteria must be clearly defined
 
-Một privacy review không nên xuất phát từ câu “chúng ta tuân thủ GDPR hay chưa?” rồi áp ngẫu nhiên các checklist. Cần định nghĩa:
+A privacy review must not start with "are we GDPR-compliant?" and apply random checklists. Define:
 
-1. **Mục đích review:** cải thiện kiểm soát JML, chuẩn bị ra mắt SSO, đánh giá SaaS mới, rà soát định kỳ hoặc xử lý phát hiện.
-2. **Đơn vị chịu trách nhiệm:** tổ chức nào quyết định mục đích/phương tiện xử lý, hệ thống nào là processor/vendor theo ngữ cảnh áp dụng.
-3. **Khu vực pháp lý và hợp đồng:** luật, quy định, chính sách hoặc tiêu chuẩn nào thực sự có liên quan.
-4. **Nhóm subject và loại dữ liệu:** phạm vi xem xét cụ thể.
-5. **Dữ liệu cần bảo vệ đặc biệt:** proofing, sinh trắc, thông tin riêng tư, token, vai trò đặc quyền.
-6. **Bằng chứng chấp nhận:** cấu hình, record, event, log, kết quả đối soát, confirmation ở đích.
-7. **Giới hạn của review:** hệ thống chưa kết nối, log không lưu, vendor chưa phản hồi.
+1. **Review objective:** harden JML controls, prepare SSO launch, assess a new SaaS, periodic check, or remediate findings.
+2. **Accountable entities:** which organization decides processing purposes/means, which systems act as processors/vendors under applicable context.
+3. **Jurisdictions and contracts:** which laws, regulations, policies, or standards genuinely apply.
+4. **Subject cohorts and data types:** concrete review scope.
+5. **Specially protected data:** proofing, biometrics, private info, tokens, privileged roles.
+6. **Acceptable evidence:** configs, records, events, logs, reconciliation outputs, target confirmations.
+7. **Review limitations:** unconnected systems, unlogged events, unresponsive vendors.
 
-Các quyền dữ liệu cá nhân, nghĩa vụ thông báo, thời hạn lưu và yêu cầu DPIA **không giống nhau ở mọi khu vực**. Đội kỹ thuật cung cấp bằng chứng, còn người phụ trách privacy/pháp chế xác định và phê duyệt đánh giá theo quy định thực sự áp dụng. Bài học này cung cấp phương pháp kỹ thuật, không thay thế tư vấn pháp lý.
+Personal data rights, notification duties, retention periods, and DPIA requirements **differ across jurisdictions**. Engineering provides evidence, while privacy/legal owners determine and approve assessments under actually applicable rules. This lesson provides technical methodology, not legal advice.
 
-### 3.1. Phân biệt hai loại đánh giá
+### 3.1. Distinguish two types of assessment
 
-- **Design review:** thiết kế có chính sách field release, quyền, retention và runbook đúng chưa?
-- **Operating effectiveness review:** chính sách đó có **được áp dụng ngoài thực tế** và có chứng cứ không?
+- **Design review:** does the design have proper field-release policies, access controls, retention, and runbooks?
+- **Operating effectiveness review:** is that policy **enforced in reality** with evidence?
 
-Ví dụ một tài liệu ghi “Leaver phải thu hồi quyền trong thời gian nội bộ yêu cầu” là bằng chứng thiết kế. Nhưng phải đọc **thời điểm HRIS event, IdP disable và xác nhận từng SaaS** mới đánh giá được vận hành thực tế.
+For example, a doc stating "Leavers must lose access within an internal SLA" is design evidence. Inspecting **HRIS event timestamps, IdP disable times, and per-SaaS confirmations** evaluates actual operating effectiveness.
 
-## 4. Thời điểm và trigger rà soát
+## 4. Review timing and triggers
 
-Có thể tổ chức **định kỳ** kết hợp **theo sự kiện**. Không gán một chu kỳ tuyệt đối cho mọi dữ liệu; chọn lịch theo độ nhạy, thay đổi kỹ thuật và nghĩa vụ áp dụng.
+Combine **periodic reviews** with **event-driven reviews**. Avoid assigning one absolute cadence to all data; choose schedules by sensitivity, technical change, and applicable duties.
 
-| Trigger | Nguy cơ mới | Việc cần rà soát |
+| Trigger | New risk | What to review |
 |---|---|---|
-| Thêm IdP/SaaS/SCIM connector | Bên nhận và bản sao dữ liệu mới | Data contract, field mapping, retention, vendor |
-| Đổi schema HRIS hoặc custom attribute | Trường mới tự động được đồng bộ | Allowlist, mục đích, dữ liệu nhạy cảm |
-| Thêm OIDC/SAML client | Claim/NameID có thể bị chia sẻ rộng | Client-specific release, scope, issuer/sector |
-| Thay policy RBAC/ABAC | Quyền mới hoặc mở rộng | Nguồn thuộc tính, least privilege, SoD |
-| Nâng cấp recovery/MFA | Proofing/recovery data mới | Secret lifecycle, helpdesk, log |
-| Thay đổi quy trình JML | Event/hiệu lực/thu hồi có thể lệch | Joiner hủy, Mover, Leaver, rehire |
-| Sự cố hoặc near miss | Kiểm soát không đủ | Root cause, replay và verification |
-| Vendor thay hợp đồng/subprocessor | Mục đích, vùng lưu, bên nhận đổi | Transfer, retention, xử lý yêu cầu |
-| Triển khai analytics/AI | Tái sử dụng log/identity profile | Purpose limitation, anonymization, access |
-| Restore backup hoặc đổi DR | Khả năng hồi sinh quyền | Revocation replay và reconciliation |
-| Lỗi DSAR hoặc yêu cầu xóa | Identity resolution và nguồn dữ liệu thiếu | Discovery, scope, retention, export |
-| Đến hạn access/retention review | Quyền và dữ liệu có thể không còn cần | Access certification, deletion schedule |
+| Adding IdP/SaaS/SCIM connector | New recipient and data replicas | Data contract, field mapping, retention, vendor |
+| Changing HRIS schema or custom attributes | New fields auto-synced | Allowlists, purposes, sensitive data |
+| Adding OIDC/SAML client | Claims/NameID potentially over-shared | Client-specific release, scope, issuer/sector |
+| Changing RBAC/ABAC policies | New or expanded permissions | Attribute provenance, least privilege, SoD |
+| Upgrading recovery/MFA | New proofing/recovery data | Secret lifecycle, helpdesk, logs |
+| Changing JML workflows | Events/effective times/revocation may drift | Canceled Joiner, Mover, Leaver, rehire |
+| Incident or near miss | Insufficient controls | Root cause, replay, and verification |
+| Vendor changes contract/subprocessors | Purpose, storage region, recipients change | Transfers, retention, request handling |
+| Launching analytics/AI | Reusing logs/identity profiles | Purpose limitation, anonymization, access |
+| Backup restore or DR change | Risk of resurrecting privileges | Revocation replay and reconciliation |
+| DSAR or erasure failure | Missing identity resolution and sources | Discovery, scope, retention, exports |
+| Access/retention review due | Privileges and data may no longer be needed | Access certification, deletion schedule |
 
-**Nguyên tắc:** thêm một trường vào HRIS không nên tự động làm mọi SaaS nhận trường đó. Mọi thay đổi về data flow phải có điểm kiểm tra trước phát hành.
+**Principle:** adding a column in HRIS must never automatically push that field to every SaaS. Every data-flow change needs a pre-release checkpoint.
 
-## 5. Chuẩn bị kế hoạch và quyền hạn của đoàn rà soát
+## 5. Planning and scoping reviewers' own privileges
 
-Một nhóm thực hiện có thể gồm IAM engineer, IdP owner, HRIS owner, application/SaaS owner, SOC, privacy, legal/compliance và audit. Tùy quy mô, một người có thể kiêm vai trò nhưng phải tách rõ:
+A review team may include IAM engineers, IdP owners, HRIS owners, app/SaaS owners, SOC, privacy, legal/compliance, and audit. Depending on scale, one person can hold multiple roles, yet separate clearly:
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 |---|---|
-| Review lead | Scope, lịch, phương pháp, kiểm soát bằng chứng |
-| IAM/JML engineer | Desired/actual identity state, account mapping, event |
+| Review lead | Scope, schedule, methodology, evidence governance |
+| IAM/JML engineer | Desired/actual identity state, account mappings, events |
 | IdP/SSO owner | Claims, federation, MFA, sessions, recovery |
-| SCIM/application owner | Target fields, accounts, group membership, local access |
-| Privacy owner | Purpose, subject rights, data categories, impact |
-| Legal/compliance | Điều kiện pháp lý và ngoại lệ áp dụng |
-| SOC/audit | Log, incident evidence, privileged monitoring |
-| Service owner | Workload identities, secret, owner handoff |
-| Remediation owner | Khắc phục, xác nhận và đưa vào vận hành |
+| SCIM/application owner | Target fields, accounts, group memberships, local access |
+| Privacy owner | Purposes, subject rights, data categories, impacts |
+| Legal/compliance | Statutory criteria and applicable exceptions |
+| SOC/audit | Logs, incident evidence, privileged monitoring |
+| Service owner | Workload identities, secrets, owner handoffs |
+| Remediation owner | Fix, verify, and operationalize |
 
-### 5.1. Giới hạn quyền của chính người review
+### 5.1. Limiting reviewers' own access
 
-Một cuộc review quyền riêng tư **không nên tạo thêm sự cố quyền riêng tư**:
+A privacy review **must not create a new privacy incident**:
 
-- Dùng account riêng và truy cập theo scope/ticket/case khi kiểm tra.
-- Ưu tiên bản đọc có lọc, mã tham chiếu và thống kê; tránh full database export.
-- Không lấy plaintext token, recovery code, private key hoặc proofing document khi không thật sự cần.
-- Tách quyền xem cấu hình khỏi quyền thay đổi policy production.
-- Giới hạn nơi lưu evidence, thời hạn giữ và người có quyền export.
-- Ghi audit cho hành động đọc dữ liệu nhạy cảm của reviewer.
-- Khi cần dữ liệu thật để tái hiện, có phê duyệt và kiểm soát tương xứng.
+- Use dedicated accounts and scoped/ticket/case access during inspection.
+- Prefer filtered views, reference IDs, and stats; avoid full database exports.
+- Never pull plaintext tokens, recovery codes, private keys, or proofing scans unless strictly required.
+- Separate permission to read configs from permission to alter production policies.
+- Restrict where evidence sits, retention limits, and who may export.
+- Audit sensitive-data reads performed by reviewers.
+- When real data is required for reproduction, obtain approval and proportionate safeguards.
 
-Dữ liệu audit của reviewer cũng có thể là dữ liệu cá nhân; nó cần mục đích, quyền xem và retention riêng.
+Reviewer audit trails can themselves be personal data; they require dedicated purposes, read permissions, and retention.
 
-## 6. Phương pháp sáu pha: từ phạm vi tới đóng phát hiện
+## 6. Six-phase methodology: from scope to finding closure
 
 ```mermaid
 flowchart TD
@@ -184,53 +184,53 @@ flowchart TD
     T --> F["5. Findings<br/>risk, evidence, owners"]
     F --> R["6. Remediation + retest<br/>accept/reopen"]
     R --> M["Continuous monitoring"]
-    M -. "Trigger mới" .-> P
+    M -. "New trigger" .-> P
 ```
 
-### Pha 1: Plan
+### Phase 1: Plan
 
-Chốt hệ thống, nhóm identity, kỳ kiểm tra, căn cứ áp dụng, tiêu chí PASS/FAIL, quyền truy cập và các giới hạn. Ví dụ mục tiêu: kiểm tra liệu tất cả Leaver thuộc ba tenant trong kỳ đã được disable ở IdP và ứng dụng bắt buộc hay chưa.
+Lock systems, identity cohorts, review window, applicable criteria, PASS/FAIL standards, access rights, and limitations. Example goal: verify whether all Leavers across three tenants in the period were disabled in the IdP and mandatory apps.
 
-### Pha 2: Inventory
+### Phase 2: Inventory
 
-Lấy danh mục hệ thống và luồng dữ liệu: HRIS → IAM → IdP/SCIM → SaaS, cùng các nhánh log, data warehouse, vault, backup. Ghi ai quản lý, loại dữ liệu, purpose, retention và bên nhận.
+Catalog systems and data flows: HRIS → IAM → IdP/SCIM → SaaS, alongside logs, data warehouses, vaults, and backups. Record custodians, data categories, purposes, retention, and recipients.
 
-### Pha 3: Review thiết kế
+### Phase 3: Design review
 
-Kiểm tra policy, hồ sơ phê duyệt, data contract, client claim mappings, schema allowlist, quy trình DSAR, runbook sự cố, retention schedule và quan hệ vendor.
+Inspect policies, approval records, data contracts, client claim mappings, schema allowlists, DSAR workflows, incident runbooks, retention schedules, and vendor relationships.
 
-### Pha 4: Technical tests
+### Phase 4: Technical tests
 
-Thực hiện query chỉ đọc, xem cấu hình thật, so sánh desired/actual state và chạy **case dương, âm, lỗi, out-of-order** trong môi trường phù hợp. Không khẳng định PASS nếu chỉ thấy quy định trên giấy.
+Run read-only queries, inspect live configs, compare desired vs. actual state, and run **positive, negative, error, and out-of-order test cases** in appropriate environments. Never mark PASS based solely on paper policies.
 
-### Pha 5: Findings
+### Phase 5: Findings
 
-Ghi mỗi phát hiện với **điều kiện quan sát**, **tiêu chí không đạt**, **rủi ro**, **scope**, **evidence reference**, **owner**, **biện pháp giảm tạm** và **phương án sửa**.
+Document each finding with **observed condition**, **failed criterion**, **risk**, **scope**, **evidence reference**, **owner**, **temporary containment**, and **remediation plan**.
 
-### Pha 6: Retest và theo dõi
+### Phase 6: Retest and monitoring
 
-Sau khi sửa policy, connector hoặc quy trình, kiểm thử lại ở nguồn và đích; xác nhận không làm hỏng JML. Phát hiện còn rủi ro phải có người phê duyệt và ngày xem lại nếu được chấp nhận.
+After fixing policies, connectors, or workflows, retest at source and target; verify JML did not break. Residual risk findings must have an approving owner and review date if accepted.
 
-## 7. Lập data inventory có thể dùng để kiểm tra
+## 7. Building an inspectable data inventory
 
-Mỗi luồng dữ liệu nên được mô tả cụ thể:
+Each data flow should be described concretely:
 
-| Trường | Câu hỏi cần trả lời |
+| Field | Question to answer |
 |---|---|
-| `dataFlowId` | Luồng nào? Có version/owner không? |
-| `sourceSystem` | Hệ thống nào tạo và có thẩm quyền đối với field? |
-| `destinationSystem` | Ai nhận dữ liệu, thuộc tenant và vùng tin cậy nào? |
-| `subjectTypes` | Nhân viên, contractor, customer hay service owner? |
-| `fields` | Tên field, loại dữ liệu, phân loại nhạy cảm? |
-| `purposeId` | Được xử lý để làm gì, đã được duyệt chưa? |
-| `protocol` | OIDC, SAML, SCIM, API, event bus hoặc export? |
-| `accessPolicy` | Ai đọc/sửa/xuất được; quyền service là gì? |
-| `retentionPolicyRef` | Điểm bắt đầu giữ, thời hạn, xóa và backup? |
-| `downstreamProcessors` | Bên nhận có chuyển tiếp hoặc tạo bản sao không? |
-| `auditAndIncidentOwner` | Ai kiểm tra, phát hiện và phản hồi sự cố? |
-| `reviewedAt` | Khi nào kiểm tra gần nhất, trigger tái review? |
+| `dataFlowId` | Which flow? Does it have a version/owner? |
+| `sourceSystem` | Which system creates and holds authority over fields? |
+| `destinationSystem` | Who receives data, in which tenant and trust zone? |
+| `subjectTypes` | Employees, contractors, customers, or service owners? |
+| `fields` | Field names, data types, sensitivity classification? |
+| `purposeId` | Processed for what, and is it approved? |
+| `protocol` | OIDC, SAML, SCIM, API, event bus, or export? |
+| `accessPolicy` | Who can read/edit/export; what are service permissions? |
+| `retentionPolicyRef` | Retention trigger, duration, deletion, and backups? |
+| `downstreamProcessors` | Do recipients forward or create copies? |
+| `auditAndIncidentOwner` | Who inspects, detects, and responds to incidents? |
+| `reviewedAt` | When last checked, and re-review triggers? |
 
-### 7.1. Data contract minh họa
+### 7.1. Illustrative data contract
 
 ```yaml
 dataFlowId: hris-to-iam-provisioning-v2
@@ -243,13 +243,13 @@ subjectTypes:
   - contractor
 fields:
   - name: personId
-    reason: "Liên kết danh tính ổn định"
+    reason: "Stable identity linkage"
   - name: lifecycleState
-    reason: "Xác định account có còn đủ điều kiện"
+    reason: "Determine ongoing account eligibility"
   - name: effectiveAt
-    reason: "Áp đúng thời điểm JML"
+    reason: "Apply accurate JML timing"
   - name: orgUnitId
-    reason: "Tính quyền cơ sở theo policy"
+    reason: "Compute baseline access per policy"
 excludedByDefault:
   - personalHealthDetails
   - identityDocumentImage
@@ -262,182 +262,182 @@ reviewTriggers:
   - new-purpose
 ```
 
-Đây là **ví dụ schema nội bộ**, không phải format chuẩn của SCIM hay OIDC. Thời hạn lưu, căn cứ xử lý, phân loại nhạy cảm và quyền của chủ thể phải được liên kết tới chính sách thực tế.
+This is an **internal schema example**, not a standard SCIM or OIDC format. Retention limits, processing bases, sensitivity classes, and subject rights must link to actual policies.
 
-### 7.2. Bằng chứng của một flow
+### 7.2. Evidence for a flow
 
-Không chỉ lưu tài liệu mapping. Kiểm tra payload **đã được giới hạn/redact** hoặc log schema của một event thật trong môi trường phù hợp; so sánh các trường thực tế với allowlist. Nếu một trường mới không được cho phép, luồng phải không tự phát hành trường ấy.
+Do not store only mapping documentation. Inspect **restricted/redacted payloads** or schema logs of real events in an appropriate environment; compare actual fields against allowlists. If a new unapproved field appears, the flow must not release it automatically.
 
-## 8. Rà soát mục đích và tính cần thiết của từng field
+## 8. Reviewing purpose and necessity of every field
 
-Ba câu hỏi quan trọng:
+Three vital questions:
 
-1. **Thu thập để làm gì?** Có mục đích cụ thể và owner không?
-2. **Consumer có thật sự cần giá trị thô không?** Có thể thay bằng kết quả xác minh hoặc entitlement không?
-3. **Khi mục đích hết, dữ liệu và quyền xử lý thay đổi ra sao?**
+1. **Why collect it?** Is there a specific purpose and owner?
+2. **Does the consumer genuinely need raw values?** Can verification outcomes or entitlements replace them?
+3. **When the purpose ends, how do data and processing rights change?**
 
-| Dữ liệu gốc | Mục đích có thể hợp lệ | Dạng chia sẻ ít tiết lộ hơn khi đủ |
+| Raw data | Potentially valid purpose | Lower-disclosure share when sufficient |
 |---|---|---|
-| Ảnh giấy tờ | Proofing | `identityVerified` + mức bảo đảm và tham chiếu |
-| Ngày sinh | Kiểm tra điều kiện tuổi | `ageRequirementMet=true` từ nguồn tin cậy |
-| Chi tiết tổ chức | Cấp quyền app | Entitlement theo ứng dụng |
-| Thông tin quản lý | Định tuyến duyệt | `approverId` cần cho workflow |
-| Lịch sử đăng nhập chi tiết | Phát hiện bất thường | Thống kê tổng hợp khi chỉ báo cáo |
-| Lý do nghỉ việc | Hồ sơ HRIS chuyên trách | `lifecycleState=leaver` hoặc mức ưu tiên tác nghiệp |
-| Mọi group của người dùng | Phân quyền theo app | Chỉ group/claim thuộc client cụ thể |
+| Document scan | Proofing | `identityVerified` + assurance level and reference |
+| Date of birth | Age eligibility check | `ageRequirementMet=true` from trusted source |
+| Org details | App access provisioning | App-scoped entitlements |
+| Manager info | Approval routing | Specific `approverId` needed for workflow |
+| Detailed login history | Anomaly detection | Aggregated stats when only reporting |
+| Termination reason | Dedicated HRIS dossier | `lifecycleState=leaver` or operational priority level |
+| All user groups | Per-app authorization | Only groups/claims belonging to the specific client |
 
-**Derived attribute** vẫn có thể là dữ liệu cá nhân nếu liên kết được với một người. Ví dụ `identityVerified=true` không phải “ẩn danh”, chỉ là **giảm mức tiết lộ**.
+A **derived attribute** can still be personal data if linkable to a person. For example, `identityVerified=true` is not "anonymous"—merely **lower disclosure**.
 
-### 8.1. Kiểm tra sử dụng thứ cấp
+### 8.1. Inspecting secondary use
 
-Nếu security logs ban đầu dùng để phát hiện truy cập trái phép nhưng một bộ phận muốn dùng để đánh giá năng suất nhân viên, review cần ghi đây là **mục đích mới**. Không tự hợp thức hóa vì “đã có log”. Cần privacy/legal assessment về mục đích, căn cứ, tính tương thích, thông báo và tác động theo quy định áp dụng.
+If security logs originally collected to detect unauthorized access are requested by another unit to evaluate employee productivity, the review must flag this as a **new purpose**. Never legitimize it because "we already have the logs." Require privacy/legal evaluation of purpose, basis, compatibility, notice, and impact per applicable rules.
 
-## 9. Rà soát Joiner: từ proofing tới cấp quyền ban đầu
+## 9. Reviewing Joiner: from proofing to initial provisioning
 
-**Joiner** bắt đầu có thể từ lúc một người chưa có IdP account. Quy trình có thể chứa dữ liệu nhạy cảm hơn các giai đoạn sau vì phải xác minh danh tính.
+**Joiner** may begin before an individual holds an IdP account. The flow can handle more sensitive data than later stages because of identity proofing.
 
-### 9.1. Điểm kiểm soát
+### 9.1. Control points
 
-| Control | Cách kiểm tra | Bằng chứng |
+| Control | How to verify | Evidence |
 |---|---|---|
-| Nguồn danh tính chuẩn | `personId` xuất phát từ nguồn đã duyệt? | Source event, version, mapping |
-| Proofing phù hợp rủi ro | Dữ liệu thô có nằm ở kho riêng và chỉ cấp kết luận cần thiết? | Attribute contract, ACL, retention |
-| Chặn account trùng | Có cách phát hiện identity match không chắc chắn? | Joiner exception case |
-| Minimal provisioning | App chỉ nhận field cần thiết? | SCIM payload/schema allowlist |
-| Quyền mặc định | Có nhóm quá rộng hoặc admin grant mặc định không? | RBAC policy, generated entitlement |
-| MFA/recovery | Helpdesk có thể xem secret hoặc reset thiếu xác minh không? | Workflow, permission test |
-| Pre-provisioning | Nếu Joiner hủy, invitation/account có bị thu hồi không? | Cancel event, target confirmation |
-| Audit | Có link decision → target result không? | Correlation ID, outcome |
+| Authoritative identity source | Does `personId` originate from approved source? | Source event, version, mapping |
+| Risk-aligned proofing | Is raw data in a segregated store, releasing only needed results? | Attribute contract, ACLs, retention |
+| Duplicate account prevention | Is uncertain identity matching detected? | Joiner exception cases |
+| Minimal provisioning | Do apps receive only needed fields? | SCIM payload/schema allowlists |
+| Default privileges | Are there over-broad groups or default admin grants? | RBAC policy, generated entitlements |
+| MFA/recovery | Can helpdesk read secrets or reset lacking verification? | Workflow, permission tests |
+| Pre-provisioning | If Joiner cancels, are invitations/accounts revoked? | Cancel events, target confirmations |
+| Auditing | Are decisions linked to target outcomes? | Correlation IDs, outcomes |
 
-### 9.2. Kiểm thử âm quan trọng
+### 9.2. Key negative tests
 
-- Nhân sự chưa xác minh nhưng request tạo quyền đặc biệt: **từ chối** theo policy.
-- HRIS thêm field `nationalId`: **không xuất tự động** sang SaaS.
-- Joiner có email đã từng được dùng: **không nối nhầm** identity cũ.
-- Onboarding hủy: **không còn active account/credential** ở đích sau khi xử lý.
-- Client yêu cầu bản scan proofing không có mục đích: **không được cấp**.
+- Unverified employee requesting privileged access: **denied** per policy.
+- HRIS adds `nationalId`: **not auto-exported** to SaaS.
+- Joiner with a previously used email: **not mislinked** to old identity.
+- Canceled onboarding: **no active accounts/credentials** remain at targets post-processing.
+- Client requests proofing scans without purpose: **not granted**.
 
-Chỉ test “Joiner bình thường tạo account thành công” là chưa đủ cho privacy.
+Testing only "normal Joiner creates account successfully" is insufficient for privacy.
 
-## 10. Rà soát Mover: thay đổi vai trò phải thu hồi quyền cũ
+## 10. Reviewing Mover: role changes must revoke old privileges
 
-Khi nhân viên đổi phòng ban hoặc vai trò, rủi ro nổi bật là **privilege accumulation** và dữ liệu phân quyền lỗi thời.
+When employees change departments or roles, top risks are **privilege accumulation** and stale authorization data.
 
-Ví dụ nhân viên chuyển từ Support sang Finance:
+Example employee transferring from Support to Finance:
 
-| Thành phần | Trạng thái trước | Kỳ vọng sau Mover |
+| Component | Before state | Expected post-Mover |
 |---|---|---|
-| `orgUnitId` | `support` | `finance` đúng `effectiveAt` |
-| Nhóm Support | Đang hoạt động | Thu hồi nếu không còn mục đích |
-| Nhóm Finance | Không có | Cấp theo policy và approval |
-| SSO claim | Có role Support | Làm mới/giới hạn khi policy thay đổi |
-| SaaS local role | Có thể được cấp trực tiếp | Được rà soát, không để sót |
-| Lịch sử quyền | Ghi nhận role đã từng có | Giữ có kiểm soát, không làm quyền hiện tại |
+| `orgUnitId` | `support` | `finance` at exact `effectiveAt` |
+| Support group | Active | Revoked when purpose ends |
+| Finance group | Absent | Granted per policy and approval |
+| SSO claims | Held Support role | Refreshed/scoped when policy changes |
+| SaaS local roles | Possibly granted directly | Reviewed, none left lingering |
+| Entitlement history | Recorded past roles | Stored under control, never live privilege |
 
-### 10.1. Test cần làm
+### 10.1. Tests to run
 
-1. Lấy source event có version và ngày hiệu lực.
-2. Tính **desired entitlements** từ role/ABAC policy hiện hành.
-3. Đọc **actual entitlements** tại IdP, SaaS, cloud và quyền trực tiếp.
-4. So sánh theo từng tài nguyên, không chỉ group ID.
-5. Xử lý cache/token có claim cũ theo yêu cầu rủi ro.
-6. Kiểm tra quyền ngoại lệ bàn giao có owner, scope và expiry.
-7. Xác nhận ứng dụng không tiếp tục nhận thuộc tính tổ chức không cần.
-8. Kiểm tra bằng chứng các quyền cũ đã được thu hồi.
+1. Pull source event with version and effective date.
+2. Compute **desired entitlements** from active role/ABAC policies.
+3. Read **actual entitlements** at IdP, SaaS, cloud, and direct grants.
+4. Compare per resource, not solely by group ID.
+5. Handle caches/tokens carrying old claims per risk requirements.
+6. Verify handover exception access has owner, scope, and expiry.
+7. Confirm apps stop receiving unneeded organizational attributes.
+8. Verify evidence that old permissions were revoked.
 
-**Phát hiện mẫu:** hệ thống đã gỡ nhóm Support ở IdP nhưng SaaS còn local role `support-data-viewer`. Đây là dấu hiệu quyền tồn dư có thể tạo privacy risk, dù báo cáo IdP hiển thị đúng.
+**Sample finding:** the system removed the Support group in the IdP, yet the SaaS kept local role `support-data-viewer`. This indicates residual access creating privacy risk even though IdP reports look clean.
 
-## 11. Rà soát Leaver: thu hồi, đối soát và dữ liệu còn lại
+## 11. Reviewing Leaver: revocation, reconciliation, and residual data
 
-**Leaver** là phép thử quan trọng về tính đúng của IAM lifecycle. Một người có thể bị disable ở IdP nhưng vẫn còn API token, local account hoặc phiên ứng dụng.
+**Leaver** is the acid test of IAM lifecycle accuracy. Someone may be disabled in the IdP while retaining API tokens, local accounts, or app sessions.
 
-### 11.1. Những đường truy cập cần bao phủ
+### 11.1. Access paths to cover
 
-- IdP/SSO và session/refresh token.
-- Ứng dụng SCIM User/Group, quyền được cấp trực tiếp, local session.
-- VPN, SSH key, cloud role, repository PAT, secrets.
-- Tài khoản quản trị riêng của cùng người.
-- SaaS tenant phụ hoặc ứng dụng chưa có SCIM.
-- Thiết bị và dữ liệu offline theo chính sách tổ chức.
-- Service account dùng credential cá nhân của Leaver.
-- Account được khôi phục từ backup sau khi đã revoke.
+- IdP/SSO and sessions/refresh tokens.
+- SCIM User/Group apps, directly granted permissions, local sessions.
+- VPN, SSH keys, cloud roles, repository PATs, secrets.
+- Dedicated admin accounts of the same person.
+- Secondary SaaS tenants or non-SCIM apps.
+- Devices and offline data per organizational policy.
+- Service accounts using the Leaver's personal credentials.
+- Accounts restored from backups after revocation.
 
 ```mermaid
 flowchart TD
-    HR["HRIS: Leaver effective"] --> IAM["IAM: resolve personId và đích"]
-    IAM --> BLOCK["Chặn IdP và credential phù hợp"]
-    BLOCK --> TARGET["Disable/revoke từng ứng dụng"]
-    TARGET --> CONF{"Mọi đích đã xác nhận?"}
-    CONF -- "Chưa" --> EX["Exception, retry, owner, alert"]
+    HR["HRIS: Leaver effective"] --> IAM["IAM: resolve personId and targets"]
+    IAM --> BLOCK["Block IdP and appropriate credentials"]
+    BLOCK --> TARGET["Disable/revoke each application"]
+    TARGET --> CONF{"All targets confirmed?"}
+    CONF -- "No" --> EX["Exceptions, retry, owner, alert"]
     EX --> CONF
-    CONF -- "Rồi" --> REC["Reconciliation actual vs desired"]
-    REC --> RET["Giữ audit/mapping tối thiểu theo retention"]
-    RET --> END["Purge/restrict khi hết mục đích và nghĩa vụ giữ"]
+    CONF -- "Yes" --> REC["Reconcile actual vs desired"]
+    REC --> RET["Keep minimal audit/mappings per retention"]
+    RET --> END["Purge/restrict when purpose and duties end"]
 ```
 
-### 11.2. Cách đánh giá
+### 11.2. How to evaluate
 
-Không đánh dấu PASS chỉ vì đã gửi SCIM PATCH hoặc đã đặt `active=false` tại một điểm. Xác nhận **trạng thái đích**, session/credential và quyền trực tiếp theo khả năng hệ thống.
+Never mark PASS merely for sending a SCIM PATCH or setting `active=false` at one spot. Confirm **target state**, sessions/credentials, and direct rights per system capabilities.
 
-Nếu target không hỗ trợ đọc lại trạng thái hoặc không có log, ghi **limitation/unknown** và biện pháp bù; không biến “thiếu bằng chứng” thành “đã xác nhận”.
+If a target lacks read-back or logging, record **limitation/unknown** and compensating controls; never turn "missing evidence" into "confirmed."
 
-### 11.3. Review dữ liệu còn lại
+### 11.3. Reviewing remaining data
 
-Sau deprovision, hỏi:
+Post-deprovisioning, ask:
 
-- Mapping nào phải giữ để ngăn account bị tái kích hoạt hoặc để audit?
-- Bằng chứng proofing thô còn purpose không?
-- Log và app profile giữ bao lâu theo quy định và hợp đồng?
-- Tài khoản đã disable nhưng SaaS còn lưu bản sao nào?
-- Có quy trình ngăn backup restore làm sống quyền cũ?
-- Có kênh privacy access request cho cựu nhân viên mà không mở lại SSO không?
+- Which mappings must stay to prevent account reactivation or support audits?
+- Does raw proofing evidence retain any purpose?
+- How long are logs and app profiles kept per law and contract?
+- Account is disabled, yet what copies does the SaaS retain?
+- Are processes in place to prevent backup restores from reviving old privileges?
+- Is there a privacy access request channel for former staff without reopening SSO?
 
-**Thu hồi quyền** và **xóa dữ liệu** là hai mục tiêu độc lập; cần chứng minh cả hai theo thời điểm và phạm vi thích hợp.
+**Revoking access** and **erasing data** are independent goals; both require proof at appropriate times and scopes.
 
-## 12. Rà soát IdP, OIDC và SAML: giảm claim và liên kết chéo
+## 12. Reviewing IdP, OIDC, and SAML: minimizing claims and cross-linking
 
-IdP giữ nhiều thuộc tính, nhưng relying party không mặc nhiên có quyền nhận tất cả.
+The IdP holds many attributes, yet relying parties are not entitled to all of them by default.
 
-### 12.1. OIDC: ma trận client–claim
+### 12.1. OIDC: client–claim matrix
 
-| Client ví dụ | Nhu cầu | Claim được đánh giá |
+| Example client | Need | Evaluated claims |
 |---|---|---|
-| Internal docs | Xác thực và quyền đọc tài liệu | Claims giao thức bắt buộc và quyền có scope |
-| Notification app | Gửi email công việc | Subject và email khi cần |
-| Access review portal | Xác nhận reviewer | Subject, reviewer role, assignment |
-| Proofing service | Quy trình xác minh chuyên biệt | Trường theo hợp đồng riêng, không phát tán sang mọi client |
+| Internal docs | Auth and doc read rights | Mandatory protocol claims and scoped rights |
+| Notification app | Send work emails | Subject and email when needed |
+| Access review portal | Confirm reviewer | Subject, reviewer role, assignments |
+| Proofing service | Specialized verification workflow | Contract-specific fields; never broadcast to all clients |
 
-Khi review, xem:
+During review, check:
 
-- `iss`, `sub`, `aud`, `exp`, `iat` và các yêu cầu giao thức/luồng có đúng không?
-- Phát hành `email`, `name`, `groups`, `phone_number`, `address` có dựa trên nhu cầu từng client không?
-- Có đưa giấy tờ, sinh trắc, recovery code, thông tin đời tư vào JWT không?
-- Audience và scope có ngăn dùng token ở ứng dụng khác không?
-- Session, refresh token và revocation có phù hợp rủi ro không?
-- Có ghi token vào URL, gateway log, telemetry, ticket không?
+- Are `iss`, `sub`, `aud`, `exp`, `iat`, and protocol/flow rules accurate?
+- Is releasing `email`, `name`, `groups`, `phone_number`, or `address` based on per-client need?
+- Are documents, biometrics, recovery codes, or private details placed in JWTs?
+- Do audience and scope prevent cross-app token reuse?
+- Are sessions, refresh tokens, and revocations risk-appropriate?
+- Are tokens written to URLs, gateway logs, telemetry, or tickets?
 
-**JWT đã ký không bảo mật nội dung payload theo nghĩa mã hóa.** Không cho rằng token chứa PII được giữ kín chỉ vì signature hợp lệ.
+**Signed JWTs do not protect payload confidentiality via encryption.** Never assume PII inside tokens is hidden merely because the signature validates.
 
-### 12.2. Pairwise subject và SAML NameID
+### 12.2. Pairwise subjects and SAML NameID
 
-Nếu có nhu cầu giảm liên kết dữ liệu xuyên ứng dụng, xem xét subject identifier có scope. Trong OIDC, **pairwise subject identifier theo sector** giảm khả năng đối chiếu chéo; nó **không làm người dùng ẩn danh**, vì IdP vẫn biết mapping và relying party có thể nhận thông tin khác.
+Where reducing cross-app data correlation is needed, consider scoped subject identifiers. In OIDC, **sector-based pairwise subject identifiers** reduce cross-matching; they **do not anonymize users**, because the IdP still knows mappings and relying parties may receive other identifying details.
 
-Với SAML, kiểm tra `NameID`, attribute statement, mã nhận diện theo Service Provider và quyền lưu local profile. Một SAML assertion đã ký không tự đảm bảo mọi attribute được mã hóa.
+For SAML, inspect `NameID`, attribute statements, Service Provider-scoped identifiers, and local profile storage permissions. A signed SAML assertion does not automatically encrypt all attributes.
 
-### 12.3. Thử thay đổi thuộc tính
+### 12.3. Testing attribute changes
 
-Khi Mover đổi `orgUnitId` hoặc Leaver bị disable, app có còn dùng phiên/local claim cũ không? Review phải xem đường đồng bộ/session thực tế, không chỉ cấu hình token TTL.
+When Mover changes `orgUnitId` or Leaver disables an account, do apps keep using old sessions/local claims? Reviews must inspect actual sync/session paths, not solely token TTL configs.
 
-## 13. Rà soát SCIM: thuộc tính nào thực sự tới ứng dụng?
+## 13. Reviewing SCIM: which attributes actually reach apps?
 
-SCIM 2.0 cung cấp User/Group schema và protocol tạo, sửa, vô hiệu hóa. Trong SCIM:
+SCIM 2.0 provides User/Group schemas and protocols for create, update, and disable. In SCIM:
 
-- `id` là mã resource do service provider cấp.
-- `externalId` có thể do client cung cấp làm khóa liên kết.
-- `userName` là thuộc tính User bắt buộc trong Core Schema.
-- `active` được dùng phổ biến để biểu diễn trạng thái account.
+- `id` is the resource ID issued by the service provider.
+- `externalId` can be supplied by the client as a linking key.
+- `userName` is a required User attribute in the Core Schema.
+- `active` commonly represents account status.
 
-### 13.1. Ví dụ payload tối thiểu
+### 13.1. Minimal payload example
 
 ```http
 POST /scim/v2/Users HTTP/1.1
@@ -452,80 +452,80 @@ Authorization: Bearer <redacted>
 }
 ```
 
-Ví dụ chỉ phù hợp nếu ứng dụng chấp nhận username dạng alias. Một số ứng dụng yêu cầu email hoặc thuộc tính khác; yêu cầu đó cần được ghi rõ trong data contract, không mở mapping toàn bộ HRIS theo mặc định.
+This example works only if the app accepts alias-style usernames. Some apps require email or other attributes; document such requirements in the data contract rather than enabling full HRIS mappings by default.
 
-### 13.2. Bộ kiểm tra SCIM
+### 13.2. SCIM test suite
 
-| Kiểm tra | Pass khi |
+| Check | Passes when |
 |---|---|
-| Field allowlist | Chỉ field đã duyệt được gửi |
-| Tenant and account mapping | Một source identity trỏ đúng target account, không nhầm tenant |
-| Group scope | Chỉ nhóm cần cho app, không lộ toàn bộ directory |
-| Authentication secret | Không log provisioning bearer token |
-| Mover update | Thêm và **gỡ** group/quyền đúng |
-| Leaver deactivation | Target xác nhận trạng thái và đường truy cập liên quan |
-| Retry/idempotency | Không tạo duplicate accounts hoặc bật lại account cũ |
-| Out-of-order events | Source version/effective state chặn event cũ ghi đè |
-| Logging | Không ghi nguyên payload PII nếu không cần |
-| Vendor retention | Có kế hoạch giữ/xóa bản sao bên nhận |
+| Field allowlist | Only approved fields are sent |
+| Tenant and account mapping | Source identity points to exact target account, no tenant mix-up |
+| Group scope | Only app-needed groups, not the entire directory |
+| Authentication secret | Provisioning bearer tokens never logged |
+| Mover update | Accurately adds and **removes** groups/privileges |
+| Leaver deactivation | Target confirms status and related access paths |
+| Retry/idempotency | Never spawns duplicate accounts or re-enables old ones |
+| Out-of-order events | Source version/effective state stops stale events from overwriting |
+| Logging | Full PII payloads omitted when unnecessary |
+| Vendor retention | Plan exists for recipient copy retention/deletion |
 
-**Phép thử âm:** thêm cột mới vào HRIS, rồi xác nhận SCIM payload **không thay đổi** cho đến khi hợp đồng dữ liệu được duyệt cập nhật.
+**Negative test:** add a new column to HRIS, then confirm SCIM payloads **do not change** until the approved data contract is updated.
 
-## 14. Rà soát RBAC/ABAC và quyền đặc quyền dưới góc privacy
+## 14. Reviewing RBAC/ABAC and privileged access through a privacy lens
 
-Kiểm tra quyền đọc dữ liệu cá nhân, thay đổi identity attributes và **xuất dữ liệu** ở mọi lớp:
+Inspect privileges to read personal data, alter identity attributes, and **export data** across every layer:
 
-| Lớp | Câu hỏi |
+| Layer | Questions |
 |---|---|
-| HRIS/IAM database | Ai được đọc hồ sơ, role, lịch sử và export? |
-| IdP admin | Ai có thể thay MFA, recovery, claim, account status? |
-| Provisioning service | Có quyền ghi tất cả ứng dụng hay theo scope? |
-| SaaS app | Local admin hoặc direct grant có vượt policy IAM không? |
-| Policy decision point | Thuộc tính có nguồn có thẩm quyền và còn hiệu lực không? |
-| Helpdesk | Có đọc được proofing raw data/recovery secret không? |
-| Audit/SIEM | Có ai được query hành vi của mọi nhân viên không? |
-| Data warehouse | Có truy cập hồ sơ cá nhân ngoài mục đích báo cáo không? |
+| HRIS/IAM database | Who can read profiles, roles, history, and export? |
+| IdP admin | Who can alter MFA, recovery, claims, account status? |
+| Provisioning service | Can it write to every app or is it scoped? |
+| SaaS app | Can local admins or direct grants bypass IAM policies? |
+| Policy decision point | Do attributes come from authoritative sources and remain fresh? |
+| Helpdesk | Can they view raw proofing data or recovery secrets? |
+| Audit/SIEM | Can anyone query every employee's behavior? |
+| Data warehouse | Is personal profile access occurring outside reporting purposes? |
 
-### 14.1. ABAC dùng dữ liệu chính xác và tối thiểu
+### 14.1. ABAC using accurate, minimal data
 
 ```text
-permit(subject, action, resource, context) nếu:
+permit(subject, action, resource, context) if:
     subject.lifecycleState == "active"
-    AND subject.entitlements chứa "case-reviewer"
+    AND subject.entitlements contains "case-reviewer"
     AND subject.orgUnitId == resource.ownerOrgUnitId
     AND context.deviceCompliant == true
 ```
 
-Policy này không nhất thiết cần số giấy tờ, ngày sinh hoặc toàn bộ hồ sơ nhân sự. Nhưng `lifecycleState` và `orgUnitId` phải từ nguồn tin cậy và được cập nhật kịp thời.
+This policy does not need document IDs, birth dates, or full HR dossiers. Yet `lifecycleState` and `orgUnitId` must originate from trusted sources and stay current.
 
-### 14.2. Thử quyền âm và SoD
+### 14.2. Negative privilege and SoD tests
 
-- Người dùng thường có thể đọc bảng proofing evidence không?
-- Helpdesk có thể tự reset MFA và tự phê duyệt cho admin account không?
-- Reviewer có thể duyệt yêu cầu do chính mình tạo nếu policy cấm không?
-- Operator có thể mở dữ liệu của tenant khác bằng cách sửa `tenantId` không?
-- API có kiểm tra quyền backend hay chỉ ẩn nút giao diện?
-- Một client có thể giả `purposeId=security-monitoring` để lấy nhiều field hơn không?
-- Break-glass access có owner, expiry, lý do và audit không?
+- Can regular users read proofing evidence tables?
+- Can helpdesk reset MFA and self-approve for admin accounts?
+- Can reviewers approve requests they created themselves when policy forbids it?
+- Can operators open another tenant's data by swapping `tenantId`?
+- Do APIs enforce permissions on the backend rather than just hiding UI buttons?
+- Can a client spoof `purposeId=security-monitoring` to fetch extra fields?
+- Does break-glass access have an owner, expiry, reason, and audit?
 
-Purpose trong request **không được tin chỉ vì client tự khai**. Cần ràng buộc với workload/client identity và ngữ cảnh workflow được xác minh.
+Purposes inside requests **must never be trusted solely because clients declare them**. Bind them to verified workload/client identities and workflow contexts.
 
-## 15. Rà soát tài khoản dịch vụ và non-human identities
+## 15. Reviewing service accounts and non-human identities
 
-Service account và workload identity không phải con người, nhưng có thể xử lý lượng lớn dữ liệu cá nhân và có metadata owner là con người.
+Service accounts and workload identities are not humans, yet they can process huge volumes of personal data and carry human owner metadata.
 
-| Đối tượng | Điểm kiểm tra |
+| Item | Inspection points |
 |---|---|
 | Service identity registry | `serviceIdentityId`, purpose, owner team, environment |
-| Owner person | Khi owner là Leaver/Mover, có chuyển trách nhiệm không? |
-| API key/client secret | Có còn hiệu lực ngoài thời hạn cần, có bị log/repo lộ không? |
-| Workload federation | Issuer/audience/subject trust có quá rộng không? |
-| Entitlement | Có quyền `read-all-users` hoặc `global-admin` ngoài purpose không? |
-| Secret rotation | Có quy trình và test thu hồi key cũ không? |
-| Expiry/review | Có định kỳ rà soát owner, resource, policy? |
-| Decommission | Ngừng credential, quyền và xử lý metadata/bản sao thế nào? |
+| Owner person | When an owner is Leaver/Mover, is accountability transferred? |
+| API keys/client secrets | Valid past needed timeframes, or leaked in logs/repos? |
+| Workload federation | Are issuer/audience/subject trusts overly broad? |
+| Entitlements | Over-broad `read-all-users` or `global-admin` beyond purpose? |
+| Secret rotation | Are old-key revocation workflows defined and tested? |
+| Expiry/review | Periodic reviews of owners, resources, policies? |
+| Decommissioning | How are credentials, rights, and metadata/copies handled? |
 
-### 15.1. Một service registry record phù hợp
+### 15.1. Well-structured service registry record
 
 ```json
 {
@@ -539,47 +539,47 @@ Service account và workload identity không phải con người, nhưng có th�
 }
 ```
 
-Không có private key trong registry. Nếu cần lưu secret, dùng hệ thống chuyên trách với kiểm soát truy cập, rotation và audit. Đổi tên service account không làm giảm hiệu lực của credential đã lộ.
+No private keys sit in the registry. If secrets must be stored, use dedicated systems with access controls, rotation, and auditing. Renaming a service account does not reduce the validity of an exposed credential.
 
-### 15.2. Test liên hệ với Leaver
+### 15.2. Testing Leaver connections
 
-Nếu người tạo bot nghỉ việc, **không tự động xóa bot production** khi còn phụ thuộc nghiệp vụ; phải chuyển owner, rà soát secret và loại mọi PAT cá nhân khỏi workflow. Một service account không có owner sau nghỉ việc là phát hiện cần xử lý.
+If a bot's creator resigns, **never auto-delete production bots** while business dependencies remain; transfer ownership, review secrets, and strip personal PATs from workflows. An unowned service account post-departure is a finding requiring resolution.
 
-## 16. Rà soát proofing, MFA và account recovery
+## 16. Reviewing proofing, MFA, and account recovery
 
-Giai đoạn xác minh và khôi phục tài khoản xử lý dữ liệu có khả năng gây hại cao nếu lộ.
+Verification and recovery stages handle data capable of severe harm if leaked.
 
 ### 16.1. Proofing
 
-Kiểm tra:
- 
-- Có cần thu bằng chứng thô theo mức bảo đảm và mục đích không?
-- Bản gốc nằm ở kho nào, ai có quyền đọc và export?
-- IAM/IdP có chỉ nhận `proofingStatus`, `verifiedAt`, mức bảo đảm và reference khi đủ không?
-- Ảnh giấy tờ, liveness sample hoặc biometric template có bị sao chép vào log/ticket không?
-- Có retention, deletion, backup và hợp đồng với bên proofing không?
+Check:
 
-Một proofing result có thể đủ để kích hoạt account; **mọi SaaS không cần bản scan giấy tờ**.
+- Is collecting raw evidence required for the assurance level and purpose?
+- Where do originals live, and who can read and export?
+- Do IAM/IdP receive only `proofingStatus`, `verifiedAt`, assurance level, and reference when sufficient?
+- Are document images, liveness samples, or biometric templates copied into logs/tickets?
+- Are retention, deletion, backups, and proofing-vendor contracts in place?
 
-### 16.2. MFA và credential recovery
+A proofing outcome can suffice to activate accounts; **every SaaS does not need document scans**.
 
-| Thành phần | Rủi ro cần rà soát |
+### 16.2. MFA and credential recovery
+
+| Component | Risks to review |
 |---|---|
-| Password | Có lưu dưới dạng password verifier an toàn thay vì plaintext không? |
-| TOTP seed | Có ở kho bảo vệ, bị log/export hoặc người hỗ trợ đọc được không? |
-| Recovery code | Có đủ bảo vệ, giới hạn lần dùng và không hiện lại tùy tiện không? |
-| Passkey/WebAuthn | Ứng dụng có chỉ giữ public-key credential/metadata cần thiết không? |
-| Helpdesk reset | Có xác minh requester và kiểm soát social engineering không? |
-| Session | Logout, Leaver, incident có invalidate theo cơ chế đúng không? |
-| Secret store | Có truy cập theo scope, audit và lifecycle không? |
+| Passwords | Stored as secure password verifiers instead of plaintext? |
+| TOTP seeds | In protected stores, or leaked in logs/exports or readable by support? |
+| Recovery codes | Protected, single/limited-use, not arbitrarily re-displayed? |
+| Passkeys/WebAuthn | Does app store only needed public-key credentials/metadata? |
+| Helpdesk resets | Requester verification and social-engineering controls present? |
+| Sessions | Properly invalidated on logout, Leaver, or incident? |
+| Secret stores | Scoped access, auditing, and lifecycle enforced? |
 
-Đừng yêu cầu người dùng tải ảnh vân tay lên ứng dụng chỉ để “bật passkey”: thiết bị có thể xác thực người dùng cục bộ và ứng dụng xác minh chữ ký mật mã mà không nhận sinh trắc thô.
+Never demand users upload fingerprint scans to an app just to "enable passkeys": devices authenticate users locally while the app verifies cryptographic signatures without receiving raw biometrics.
 
-## 17. Rà soát log, audit, observability và export
+## 17. Reviewing logs, auditing, observability, and exports
 
-IAM cần audit để trả lời ai cấp quyền, khi nào, theo policy nào và đã thu hồi ra sao. Nhưng log có thể trở thành một **bản sao dữ liệu cá nhân không kiểm soát**.
+IAM needs audits to answer who granted access, when, under which policy, and how it was revoked. Yet logs can become an **uncontrolled replica of personal data**.
 
-### 17.1. Audit event tối thiểu
+### 17.1. Minimal audit event
 
 ```json
 {
@@ -596,214 +596,214 @@ IAM cần audit để trả lời ai cấp quyền, khi nào, theo policy nào v
 }
 ```
 
-Event này phục vụ truy vết nhưng không cần chứa giấy tờ, lý do nghỉ việc chi tiết, OTP hoặc bearer token. `subjectRef` vẫn có thể là dữ liệu cá nhân vì có mapping nội bộ.
+This event supports traceability without carrying IDs, detailed termination reasons, OTPs, or bearer tokens. `subjectRef` remains potential personal data because internal mappings exist.
 
-### 17.2. Nơi thường bỏ sót
+### 17.2. Commonly missed locations
 
-- Reverse proxy access logs và authorization headers.
-- Distributed tracing ghi nguyên HTTP request/response body.
-- Application error messages, debug dumps và crash reports.
-- Dead-letter queues chứa HRIS event hoặc SCIM payload.
-- Dashboard BI, CSV export, file đính kèm ticket và screenshot.
-- Backup/snapshot của log.
-- Dịch vụ third-party observability nhận dữ liệu ngoài contract.
+- Reverse proxy access logs and authorization headers.
+- Distributed tracing capturing full HTTP request/response bodies.
+- Application error messages, debug dumps, and crash reports.
+- Dead-letter queues holding HRIS events or SCIM payloads.
+- BI dashboards, CSV exports, ticket attachments, and screenshots.
+- Log backups/snapshots.
+- Third-party observability services receiving out-of-contract data.
 
-### 17.3. Các phép thử
+### 17.3. Tests
 
-1. Thực hiện một request thử dùng token giả và kiểm tra token có bị ghi vào log hay không.
-2. Gây lỗi validation SCIM, kiểm tra error log chỉ có mã field và request ID.
-3. Kiểm tra ai được truy vấn log theo subject/time range và export hàng loạt.
-4. Kiểm tra retention của log hoạt động, log an ninh và audit theo **purpose riêng**.
-5. Kiểm tra việc tra ngược pseudonym trong log có case/approval/audit không.
-6. Kiểm tra báo cáo tổng hợp có tiết lộ nhóm kích thước một không.
+1. Send a test request with a dummy token and verify the token never writes to logs.
+2. Trigger a SCIM validation error; confirm error logs record only field codes and request IDs.
+3. Verify who can query logs by subject/time range and run bulk exports.
+4. Inspect retention of operational logs, security logs, and audits by **distinct purpose**.
+5. Verify whether pseudonym reverse lookups in logs require cases/approvals/auditing.
+6. Check aggregated reports for size-one cohorts.
 
-Không đưa credential sản xuất thật vào bài test log; dùng giá trị không sử dụng được và môi trường có kiểm soát.
+Never feed real production credentials into log tests; use unusable dummy values in controlled environments.
 
-## 18. Rà soát retention, deletion và chống khôi phục quyền
+## 18. Reviewing retention, deletion, and anti-resurrection controls
 
-**Retention review** khác với kiểm tra account active. Khi một người rời tổ chức, tổ chức có thể phải thu hồi account ngay nhưng giữ một số audit evidence hợp lệ; ngược lại, không được giữ raw proofing evidence vô hạn chỉ vì audit vẫn cần một mã kết quả.
+A **retention review** differs from checking active accounts. When someone departs, the organization may need to revoke accounts immediately while retaining certain valid audit evidence; conversely, raw proofing evidence must not be kept indefinitely simply because audit keeps an outcome code.
 
-### 18.1. Bảng retention cần có
+### 18.1. Required retention table
 
-| Record | Trigger có thể dùng | Kết thúc |
+| Record | Usable trigger | End of life |
 |---|---|---|
-| Proofing evidence | Hoàn tất/hủy quy trình xác minh | Xóa hoặc giữ hạn chế theo quy định thực tế |
-| SCIM account mapping | Hoàn tất xác nhận deprovision ở mọi đích | Giữ tối thiểu rồi xử lý theo schedule |
-| Current entitlement | Role đổi, expiry, Leaver | Thu hồi khỏi policy thực thi |
-| Historical entitlement | Quyết định đã kết thúc | Giữ evidence theo mục đích và deadline |
-| Login/security events | Thời điểm event hoặc mốc theo policy | Xóa/tổng hợp/hạn chế khi hết mục đích |
-| Session/credential | Logout, expiry, revoke, incident | Vô hiệu và xóa vật liệu không cần |
-| Service registry | Workload bị decommission | Đóng owner/secret/rights, giữ chứng cứ có hạn |
-| DSAR export | Bản phản hồi đã bàn giao | Hủy hoặc hết hạn download theo policy |
-| Backups | Mốc snapshot/backup schedule | Hết hạn và kiểm soát restore |
-| Incident evidence | Đóng vụ việc hoặc nghĩa vụ giữ liên quan | Scoped hold và xử lý khi được phép |
+| Proofing evidence | Proofing workflow completed/canceled | Delete or restrict per actual rules |
+| SCIM account mapping | Deprovision confirmed across all targets | Keep minimally, then process per schedule |
+| Current entitlements | Role change, expiry, Leaver | Revoke from active enforcement policy |
+| Historical entitlements | Decision concluded | Keep evidence per purpose and deadline |
+| Login/security events | Event time or policy milestone | Delete/aggregate/restrict when purpose ends |
+| Sessions/credentials | Logout, expiry, revoke, incident | Invalidate and destroy unneeded material |
+| Service registry | Workload decommissioned | Close owner/secrets/rights; keep time-bound evidence |
+| DSAR exports | Response package delivered | Destroy or expire download per policy |
+| Backups | Snapshot/backup schedule milestone | Expire and govern restores |
+| Incident evidence | Case closure or related retention duties | Scoped holds and handle when permitted |
 
-Không tự gán thời hạn pháp lý cố định cho tất cả cột; phải có **policy owner và căn cứ**. Một record có thể chịu nhiều nghĩa vụ giữ; cần giải quyết xung đột qua privacy/legal owner.
+Never assign one fixed statutory period across all columns; require **policy owners and bases**. One record may fall under overlapping obligations; resolve conflicts through privacy/legal owners.
 
-### 18.2. Legal hold
+### 18.2. Legal holds
 
-Review kiểm tra legal hold có:
- 
-- Phạm vi dữ liệu cụ thể, lý do và người phê duyệt.
-- Thời điểm bắt đầu, mốc review và điều kiện dỡ hold.
-- Giới hạn quyền truy cập trong thời gian giữ.
-- Không dùng dữ liệu cho mục đích đã hết chỉ vì đang được giữ.
-- Không khôi phục quyền đăng nhập hoặc credential do hold.
+Reviews verify legal holds include:
 
-### 18.3. Backup và restore
+- Concrete data scope, rationale, and approver.
+- Start timestamp, review schedule, and lift criteria.
+- Restricted access during hold period.
+- Prohibition on reusing held data for expired purposes.
+- Prohibition on restoring logins or credentials due to a hold.
 
-Một bản restore cũ có thể làm sống `active=true`, group hoặc credential đã bị thu hồi. Trong buổi review cần **diễn tập hoặc xem evidence diễn tập**:
+### 18.3. Backups and restores
 
-1. Restore vào vùng cách ly khi phù hợp.
-2. Lấy source JML state và revocation ledger mới nhất.
-3. Áp lại các sự kiện thu hồi/xóa còn hiệu lực.
-4. Đối soát IdP và ứng dụng đích.
-5. Xác nhận không có quyền revoked hồi sinh trước khi đưa hệ thống phục vụ truy cập.
+An old restore can revive `active=true`, groups, or revoked credentials. During reviews, **rehearse or inspect drill evidence**:
 
-Một backup được mã hóa tốt không thay thế việc kiểm soát trạng thái quyền sau khi phục hồi.
+1. Restore into an isolated zone where appropriate.
+2. Pull the latest source JML state and revocation ledger.
+3. Reapply active revocation/deletion events.
+4. Reconcile IdP and target applications.
+5. Verify no revoked privileges resurrected before opening access.
 
-## 19. Rà soát pseudonymization, ẩn danh và dữ liệu phân tích
+Well-encrypted backups never replace checking privilege state post-restore.
 
-**Mã giả hóa** không đồng nghĩa **ẩn danh**. Opaque ID, pairwise subject hoặc hash email vẫn có thể liên kết với người thật qua mapping, thời gian, role hiếm hoặc nguồn ngoài.
+## 19. Reviewing pseudonymization, anonymization, and analytics data
 
-### 19.1. Review một dashboard IAM
+**Pseudonymization** is not **anonymization**. Opaque IDs, pairwise subjects, or email hashes can still link back to real people through mappings, timestamps, rare roles, or external sources.
 
-Ví dụ dashboard chỉ cần tỷ lệ MFA theo tháng. Cần hỏi:
+### 19.1. Reviewing an IAM dashboard
 
-- Có cần mang `personId` ra khỏi vùng tính toán không?
-- Có thể xuất `month`, `orgGroup`, `eligibleUsers`, `mfaUsers` thay cho record từng người không?
-- Nhóm quá nhỏ có thể tiết lộ một người không?
-- Bộ lọc và nhiều bản xuất có cho phép phép trừ để suy ra cá nhân không?
-- Có bản CSV, cache hoặc tracing chứa raw identity data không?
-- Ai được export và dữ liệu có được tái sử dụng cho mục đích khác không?
+Suppose a dashboard needs only monthly MFA adoption rates. Ask:
 
-### 19.2. Hash không làm email vô danh
+- Does `personId` need to leave the computation zone?
+- Can we output `month`, `orgGroup`, `eligibleUsers`, and `mfaUsers` instead of per-person records?
+- Could overly small cohorts reveal an individual?
+- Do filters and repeated exports allow differencing to deduce individuals?
+- Do CSVs, caches, or traces contain raw identity data?
+- Who can export, and is data reused for other purposes?
 
-`SHA256(email)` dễ bị đối chiếu theo dictionary do email có thể đoán. HMAC với khóa bí mật và scope có thể hỗ trợ **mã giả hóa** tốt hơn trong một số workflow, nhưng **không bảo đảm ẩn danh** và cần quản lý khóa, purpose, khả năng liên kết và retention.
+### 19.2. Hashing does not anonymize emails
 
-Nếu chỉ cần số liệu tổng hợp, tốt hơn là không xuất mã người dùng ngay từ đầu.
+`SHA256(email)` is vulnerable to dictionary matching because emails are guessable. HMAC with a secret key and scoping supports better **pseudonymization** in certain workflows, yet **does not guarantee anonymity** and requires key governance, purpose, linkability checks, and retention.
 
-## 20. Rà soát quyền của data subject và DSAR
+If only aggregated numbers are needed, never output user identifiers in the first place.
 
-Một cuộc review cần kiểm tra tổ chức có thể thực hiện yêu cầu liên quan đến dữ liệu một người theo **điều kiện luật áp dụng**, kể cả khi người đó chưa được cấp account hoặc đã Leaver.
+## 20. Reviewing data subject rights and DSARs
 
-### 20.1. Bản đồ quyền và khả năng xử lý
+A review must check whether the organization can fulfill individual data requests under **applicable legal criteria**, even before an account is issued or after Leaver.
 
-| Yêu cầu thường gặp | Kiểm tra IAM |
+### 20.1. Rights and capability map
+
+| Common request | IAM check |
 |---|---|
-| Truy cập dữ liệu | Có identity resolution theo `personId` và account mappings? |
-| Đính chính | Có biết nguồn HRIS/IdP nào có thẩm quyền? |
-| Xóa | Có phân biệt deactivate, delete, archive, retain theo nghĩa vụ? |
-| Hạn chế xử lý | Có ngăn dùng tiếp field cho purpose bị hạn chế? |
-| Rút đồng ý khi áp dụng | Có tắt luồng tùy chọn mà không làm mất kiểm soát bắt buộc? |
-| Được thông tin | Có danh sách mục đích, bên nhận, retention? |
-| Yêu cầu qua đại diện | Có kiểm tra thẩm quyền đại diện? |
-| Sau Leaver | Có kênh ngoài SSO và xác minh tương xứng? |
+| Data access | Is identity resolution by `personId` and account mappings working? |
+| Rectification | Are authoritative HRIS/IdP sources clearly known? |
+| Erasure | Are deactivate, delete, archive, and obligated retention distinguished? |
+| Restriction of processing | Can fields be blocked from restricted purposes? |
+| Withdrawal of consent where applicable | Can optional flows disable without dropping mandatory controls? |
+| Right to be informed | Are catalogs of purposes, recipients, and retention maintained? |
+| Requests via representative | Is representative authority verified? |
+| Post-Leaver | Do off-SSO channels and proportionate verification exist? |
 
-### 20.2. Kiểm tra chống tiết lộ sai người
+### 20.2. Testing against wrong-person disclosure
 
-Không tìm dữ liệu chỉ bằng email. Dùng identity graph có scope theo `iss`/`sub`, `applicationId`/`tenantId` và mốc thời gian. Review một tình huống **email đã được tái sử dụng** để chắc rằng bản xuất không trộn hai người.
+Never locate data solely by email. Use a scoped identity graph across `iss`/`sub`, `applicationId`/`tenantId`, and timeframes. Review a **recycled email** scenario to verify exports never merge two people.
 
-Bản phản hồi cần được rà soát thông tin người thứ ba, secret và các ngoại lệ hợp lệ. Không gửi thẳng toàn bộ log hoặc bảng RBAC chỉ vì một user có yêu cầu truy cập.
+Responses must be reviewed for third-party info, secrets, and valid exceptions. Never ship entire logs or RBAC tables simply because a user requested access.
 
-### 20.3. DSAR workflow cũng sinh dữ liệu
+### 20.3. DSAR workflows also generate data
 
-Thông tin người yêu cầu, bằng chứng xác minh, gói export và audit case cần retention riêng. Một gói export tổng hợp từ nhiều hệ thống có độ nhạy cao; cần kênh tải có xác thực, thời hạn truy cập và hạn chế lưu trữ.
+Requester info, verification evidence, export packages, and case audits require dedicated retention. Multi-system export packages are highly sensitive; enforce authenticated download channels, access expirations, and storage limits.
 
-## 21. Rà soát privacy incident readiness
+## 21. Reviewing privacy incident readiness
 
-Privacy review không chờ tới khi có sự cố. Cần kiểm tra khả năng:
- 
-- Phát hiện over-sharing từ IdP claim hoặc SCIM.
-- Cảnh báo quyền Leaver còn hiệu lực sau thời điểm phải thu hồi.
-- Phát hiện token hoặc secret bị ghi vào log/repository.
-- Xác định loại dữ liệu, subject và các đích có thể ảnh hưởng.
-- Cô lập account/token/connector/file sharing.
-- Giữ chứng cứ an toàn và truy vết thời điểm.
-- Phối hợp security, privacy, legal và nhà cung cấp.
-- Đánh giá nghĩa vụ thông báo theo luật/hợp đồng thực tế.
-- Phục hồi quyền đúng trạng thái sau remediation/restore.
+Privacy reviews do not wait for an incident. Check readiness to:
 
-### 21.1. Phân biệt incident và personal data breach
+- Detect over-sharing from IdP claims or SCIM.
+- Alert on Leaver permissions still valid past revocation time.
+- Detect tokens or secrets written into logs/repositories.
+- Identify affected data categories, subjects, and targets.
+- Contain accounts/tokens/connectors/file shares.
+- Preserve evidence safely and trace timelines.
+- Coordinate security, privacy, legal, and vendors.
+- Assess notification duties under actual laws/contracts.
+- Restore accurate privilege states post-remediation/restore.
 
-Không phải mọi cảnh báo IAM đều xác nhận dữ liệu cá nhân đã bị lộ. Nhưng một người có quyền truy cập tồn dư cần được điều tra vì có thể dẫn tới exposure. Review runbook phải phân biệt:
+### 21.1. Distinguishing incidents from personal data breaches
 
-- `suspected`: có tín hiệu bất thường.
-- `confirmed technical failure`: xác nhận lỗi quyền/provisioning.
-- `observed access`: có bằng chứng truy cập tài nguyên.
-- `confirmed disclosure`: có bằng chứng lộ dữ liệu theo phân loại.
-- `unknown impact`: không đủ telemetry để khẳng định.
+Not every IAM alert confirms personal data leaked. Yet a user holding residual access demands investigation because it can lead to exposure. Review runbooks must separate:
 
-Nghĩa vụ thông báo phải được xác định theo quy định áp dụng và rủi ro thực tế; **không tự áp một SLA pháp lý cho mọi khu vực**.
+- `suspected`: anomalous signal observed.
+- `confirmed technical failure`: privilege/provisioning bug confirmed.
+- `observed access`: evidence of resource access exists.
+- `confirmed disclosure`: evidence of data exposure per classification.
+- `unknown impact`: insufficient telemetry to confirm.
 
-## 22. Rà soát vendor, SaaS và bên xử lý dữ liệu
+Notification obligations must follow applicable rules and actual risk; **never apply one legal SLA across all regions**.
 
-Một SaaS có thể giữ profile, session, logs, analytics, backup và quyền local sau khi IAM đặt `active=false`.
+## 22. Reviewing vendors, SaaS, and data processors
 
-| Câu hỏi với vendor | Bằng chứng cần |
+A SaaS may retain profiles, sessions, logs, analytics, backups, and local permissions after IAM sets `active=false`.
+
+| Question for vendor | Required evidence |
 |---|---|
-| Vendor nhận field nào, để làm gì? | Data contract, SCIM/OIDC/SAML mapping |
-| Có subprocessor hoặc bên nhận khác? | Hợp đồng và công bố kỹ thuật |
-| Có xử lý dữ liệu ngoài mục đích dịch vụ? | Terms, data processing documentation |
-| Dữ liệu giữ ở đâu và bao lâu? | Retention/deletion policy |
-| Disable account có revoke session/API key không? | API behavior và test |
-| Có API xóa/profile export không? | Tài liệu và kết quả thử có kiểm soát |
-| Có thông tin owner của yêu cầu privacy? | Escalation contacts |
-| Khi xảy ra sự cố, vendor thông báo theo cơ chế nào? | Incident response agreement |
-| Xử lý backup và yêu cầu xóa ra sao? | Procedure, exception/confirmation |
-| Có khả năng audit access của support/vendor? | Report/quyền và log phù hợp |
+| Which fields does the vendor receive, and why? | Data contract, SCIM/OIDC/SAML mappings |
+| Any subprocessors or secondary recipients? | Contracts and technical disclosures |
+| Any processing outside service purpose? | Terms, data processing documentation |
+| Where is data stored and for how long? | Retention/deletion policy |
+| Does disabling an account revoke sessions/API keys? | API behavior and tests |
+| Are deletion/profile export APIs provided? | Docs and controlled test results |
+| Who owns privacy requests? | Escalation contacts |
+| How does the vendor notify on incidents? | Incident response agreement |
+| How are backups and deletion requests handled? | Procedures, exceptions/confirmations |
+| Can support/vendor access be audited? | Reports/permissions and appropriate logs |
 
-**Không mặc định** mọi vendor luôn là processor hoặc mọi thông tin tại SaaS thuộc cùng một chế độ pháp lý. Vai trò, trách nhiệm và mục đích có thể khác theo sản phẩm và thỏa thuận.
+**Never assume** every vendor is always a processor or all data in SaaS falls under one legal regime. Roles, responsibilities, and purposes vary by product and agreement.
 
-## 23. Lấy mẫu kiểm tra: đủ đại diện cho rủi ro
+## 23. Sampling for inspection: representative of risk
 
-Không nhất thiết xuất toàn bộ danh sách nhân sự để review. Một phương pháp lấy mẫu có thể kết hợp:
+You do not need to export the entire workforce roster to review. A sampling strategy can combine:
 
-- **Risk-based:** tài khoản đặc quyền, app chứa dữ liệu nhạy cảm, connector mới, đơn vị có turnover cao.
-- **Event-based:** một số Joiner, Mover, Leaver, rehire, contractor hết hạn và Joiner hủy.
-- **Random sampling:** chọn mẫu ngẫu nhiên trong phạm vi hợp lệ để phát hiện lỗi không dự đoán trước.
-- **Exception sampling:** trường hợp SCIM failed/retried, role granted manually, account orphan.
-- **Boundary testing:** tenant khác, role hiếm, group nhỏ, account bị đổi email.
-- **Negative testing:** field không được phép, purpose giả, user đã disable, source event đến trễ.
+- **Risk-based:** privileged accounts, apps holding sensitive data, new connectors, high-turnover units.
+- **Event-based:** selected Joiners, Movers, Leavers, rehires, expired contractors, canceled Joiners.
+- **Random sampling:** random selection within valid scope to catch unexpected defects.
+- **Exception sampling:** SCIM failures/retries, manually granted roles, orphaned accounts.
+- **Boundary testing:** other tenants, rare roles, small cohorts, accounts with changed emails.
+- **Negative testing:** disallowed fields, spoofed purposes, disabled users, late source events.
 
-### 23.1. Mẫu thực thi cho Leaver
+### 23.1. Execution sample for Leavers
 
-Với mỗi Leaver mẫu, thu thập **metadata tối thiểu**:
+For each sampled Leaver, collect **minimal metadata**:
 
-| Dữ liệu | Mục đích kiểm tra |
+| Data | Inspection purpose |
 |---|---|
-| `personId` (hoặc ref được bảo vệ) | Liên kết account |
-| `effectiveAt` và source event version | Mốc và trạng thái chuẩn |
-| `targetApplicationId`, `targetAccountId` | Những đích phải xử lý |
-| `commandIssuedAt` | IAM đã gửi gì khi nào |
-| `targetConfirmedAt` và trạng thái thực | Đã thu hồi thực tế chưa |
-| `sessionRevocationStatus` | Có đường phiên/credential tồn dư không |
-| `exceptionId` | Có lỗi hoặc ngoại lệ hợp lệ không |
-| `reviewEvidenceRef` | Truy vết kiểm thử mà không lưu hồ sơ thừa |
+| `personId` (or protected ref) | Account linkage |
+| `effectiveAt` and source event version | Authoritative milestone and state |
+| `targetApplicationId`, `targetAccountId` | Targets requiring handling |
+| `commandIssuedAt` | What IAM sent and when |
+| `targetConfirmedAt` and actual state | Actually revoked yet? |
+| `sessionRevocationStatus` | Any residual session/credential paths? |
+| `exceptionId` | Errors or valid exceptions? |
+| `reviewEvidenceRef` | Trace tests without storing excess dossiers |
 
-Khi thiếu xác nhận ở đích, đánh dấu **pending/unknown**, không gán PASS hoặc FAIL theo suy đoán. Nếu đã xác nhận quyền vẫn hoạt động, đây là finding cần xử lý và có thể kích hoạt triage sự cố theo rủi ro.
+When target confirmation is missing, mark **pending/unknown**—never guess PASS or FAIL. If active access is confirmed, log a finding and trigger incident triage per risk.
 
-### 23.2. Chú ý thiên lệch mẫu
+### 23.2. Watching for sampling bias
 
-Một sample nhỏ không thể chứng minh toàn bộ production luôn tuân thủ. Khi rủi ro cao hoặc kết quả có dấu hiệu lỗi hệ thống, cần mở rộng mẫu hoặc dùng kiểm tra tự động toàn bộ **metadata có giới hạn**, không tự kéo full PII.
+A small sample cannot prove all production is compliant. When risk is high or results hint at systemic errors, expand samples or run automated checks over **scoped metadata** without pulling full PII.
 
-## 24. Kiểm soát tự động: phép kiểm tra cụ thể
+## 24. Automated checks: concrete verification
 
-Các kiểm tra có thể được triển khai ở pipeline CI/CD, reconciliation job, cấu hình IdP, kiểm soát API và monitoring.
+Checks can run in CI/CD pipelines, reconciliation jobs, IdP configs, API controls, and monitoring.
 
-### 24.1. Các invariant cần kiểm tra
+### 24.1. Invariants to verify
 
-- Không consumer nào nhận thuộc tính ngoài allowlist theo purpose.
-- Không Leaver đã có hiệu lực nào còn target account active vượt điều kiện vận hành được duyệt.
-- Mover không còn nhóm cũ ngoài ngoại lệ được phê duyệt, có expiry.
-- Không service identity không owner tồn tại lâu ngoài quy tắc review.
-- Không log chứa credential/secret không được phép.
-- Không DSAR export được tải bởi requester chưa được xác minh.
-- Không dữ liệu vượt retention deadline mà không có căn cứ giữ.
-- Không tài khoản thuộc tenant A được nối với subject thuộc tenant B.
-- Không quá trình restore làm active lại account đã revoked.
+- No consumer receives attributes outside its purpose-bound allowlist.
+- No effective Leaver retains an active target account past approved operational windows.
+- Movers retain no old groups outside approved time-bound exceptions.
+- No ownerless service identity persists past review thresholds.
+- No logs contain unauthorized credentials/secrets.
+- No DSAR export is downloaded by an unverified requester.
+- No data sits past retention deadlines lacking a retention basis.
+- No account in tenant A links to a subject in tenant B.
+- No restore process reactivates revoked accounts.
 
-### 24.2. Java pseudocode: phát hiện quyền Leaver tồn dư
+### 24.2. Java pseudocode: detecting residual Leaver access
 
 ```java
 enum ReviewOutcome {
@@ -824,7 +824,7 @@ ReviewOutcome reviewLeaver(
     }
 
     if (!event.isLeaverEffectiveAt(now)) {
-        // Case này chưa đủ điều kiện cho kiểm tra "đã Leaver".
+        // This case is not yet eligible for "already Leaver" check.
         return ReviewOutcome.INCONCLUSIVE_SOURCE;
     }
 
@@ -842,11 +842,11 @@ ReviewOutcome reviewLeaver(
 }
 ```
 
-Đây là **pseudocode** diễn giải kết quả kiểm tra, không phải Java tự chạy. Thực tế phải xử lý source event đến trễ, thời gian đồng bộ được chính sách xác định, đa tenant, session ngoài IdP, credential không quan sát được, retry, công cụ phê duyệt ngoại lệ và quyền đọc metadata.
+This is **pseudocode** illustrating check results, not runnable Java. Production systems must address late source events, policy-defined sync windows, multi-tenancy, off-IdP sessions, unobservable credentials, retries, exception approval tools, and metadata read permissions.
 
-**ReviewOutcome.PASS không có nghĩa “dữ liệu đã xóa” hoặc “không hề có privacy incident”**; nó chỉ nói case được kiểm tra không có quyền tồn dư **theo các đích và bằng chứng được quan sát**.
+**`ReviewOutcome.PASS` does not mean "data was erased" or "zero privacy incidents occurred"**; it states only that the tested case showed no residual access **across observed targets and evidence**.
 
-### 24.3. Kiểm tra field release bằng allowlist
+### 24.3. Checking field releases via allowlist
 
 ```java
 Set<String> allowedFields = Set.of(
@@ -860,72 +860,72 @@ if (!allowedFields.containsAll(actualFields)) {
 }
 ```
 
-Ví dụ tập trung vào **field-level allowlist** ở object cấp cao. Trong hệ thống thực cần kiểm tra **nested attributes, SCIM extensions, schema version, giá trị field và nhóm**; không thể chỉ so tên khóa top-level rồi tuyên bố an toàn.
+This example focuses on a top-level **field-level allowlist**. Production systems must inspect **nested attributes, SCIM extensions, schema versions, field values, and groups**; comparing only top-level keys is never enough to declare safety.
 
-## 25. Review tại CI/CD và quy trình thay đổi
+## 25. Reviews in CI/CD and change management
 
-Một privacy guardrail có thể tích hợp vào change management:
+A privacy guardrail can integrate into change management:
 
 ```mermaid
 flowchart LR
-    CH["Đề xuất thay đổi IdP/SCIM/RBAC"] --> DIFF["Phân tích field, consumer, policy diff"]
-    DIFF --> RISK{"Luồng hoặc rủi ro thay đổi?"}
-    RISK -- "Không" --> TEST["Regression + negative tests"]
-    RISK -- "Có" --> PRI["Privacy/data owner review"]
+    CH["Proposed IdP/SCIM/RBAC change"] --> DIFF["Analyze field, consumer, policy diff"]
+    DIFF --> RISK{"Flows or risk changed?"}
+    RISK -- "No" --> TEST["Regression + negative tests"]
+    RISK -- "Yes" --> PRI["Privacy/data owner review"]
     PRI --> TEST
-    TEST --> GATE{"Kết quả đạt?"}
-    GATE -- "Không" --> FIX["Sửa và kiểm lại"]
+    TEST --> GATE{"Checks passed?"}
+    GATE -- "No" --> FIX["Fix and retest"]
     FIX --> TEST
-    GATE -- "Có" --> DEP["Triển khai có kiểm soát"]
-    DEP --> OBS["Quan sát và reconciliation"]
+    GATE -- "Yes" --> DEP["Controlled rollout"]
+    DEP --> OBS["Observe and reconcile"]
 ```
 
-Trigger bắt buộc review bổ sung có thể là:
+Mandatory triggers for supplemental review can include:
 
-- Field nhạy cảm mới trong HRIS hoặc directory.
-- App/client mới nhận nhiều claims hơn.
-- Scope permission của service identity mở rộng.
-- Thêm mục đích analytics sử dụng login logs.
-- Gia hạn retention hoặc thay nhà cung cấp.
-- Thay nguồn chuẩn của `lifecycleState` hoặc `orgUnitId`.
-- Thay quy trình deprovision, recovery hoặc access review.
+- New sensitive fields in HRIS or directories.
+- New apps/clients receiving expanded claims.
+- Expanded permission scopes for service identities.
+- New analytics purposes consuming login logs.
+- Extended retention or vendor changes.
+- Changing authoritative sources for `lifecycleState` or `orgUnitId`.
+- Changing deprovisioning, recovery, or access review workflows.
 
-“Không thay đổi code ứng dụng” chưa chắc là “không thay đổi privacy”: một cấu hình IdP mới có thể làm dữ liệu chảy sang nhiều hệ thống.
+"No application code changed" does not mean "no privacy change": a single IdP config tweak can push data to many systems.
 
-## 26. Chấm rủi ro phát hiện và ưu tiên xử lý
+## 26. Scoring finding risk and prioritizing remediation
 
-Một mô hình đơn giản để **ưu tiên nội bộ** là đánh giá:
+A straightforward model for **internal prioritization** evaluates:
 
-- **Impact:** loại dữ liệu, độ nhạy, số subject, khả năng tổn hại, quyền đặc quyền, hệ thống trọng yếu.
-- **Likelihood/exposure:** đường truy cập đang mở, tần suất, bên nhận, kiểm soát sẵn có.
-- **Persistence:** token còn dùng được, dữ liệu còn bản sao, thời gian tồn tại, khó thu hồi.
-- **Detectability/evidence:** có đủ log/đối soát không, hay gần như không biết phạm vi tác động.
-- **Regulatory/contractual implications:** yêu cầu đánh giá hoặc thông báo theo điều kiện áp dụng.
+- **Impact:** data type, sensitivity, subject count, harm potential, privileged access, critical systems.
+- **Likelihood/exposure:** open access paths, frequency, recipients, existing controls.
+- **Persistence:** still-usable tokens, remaining replicas, dwell time, difficulty of revocation.
+- **Detectability/evidence:** whether sufficient logs/reconciliation exist, or impact scope is nearly blind.
+- **Regulatory/contractual implications:** assessment or notification duties under applicable criteria.
 
-### 26.1. Ma trận minh họa
+### 26.1. Illustrative matrix
 
-| Finding | Impact dự kiến | Tính khẩn cấp | Lý do |
+| Finding | Expected impact | Urgency | Rationale |
 |---|---|---|---|
-| Refresh token đặc quyền lộ trong log | Rất cao | Xử lý ngay theo runbook | Có khả năng tiếp tục truy cập |
-| Leaver còn quyền đọc dữ liệu khách hàng | Cao | Xử lý khẩn và đánh giá sự cố | Quyền không còn mục đích và có thể bị sử dụng |
-| App nhận ngày sinh không cần thiết | Tùy phạm vi, có thể cao | Dừng over-sharing và điều tra | Dữ liệu tới bên nhận không cần |
-| Báo cáo nhóm nhỏ có thể tái nhận diện | Trung bình–cao tùy bối cảnh | Giới hạn công bố, sửa phép tổng hợp | Nguy cơ suy luận dữ liệu cá nhân |
-| Retention policy thiếu owner | Tăng theo dữ liệu và thời gian | Gán owner và rà soát thời hạn | Không thể giải thích vì sao còn lưu |
-| Access review không ghi target confirmation | Tùy quy mô | Bổ sung evidence và kiểm thử | Chưa chứng minh đã revoke |
+| Privileged refresh token leaked in logs | Very high | Handle immediately per runbook | Ongoing access potential |
+| Leaver retains read access to customer data | High | Urgent handling and incident triage | Privilege lacks purpose and may be used |
+| App receives unneeded birth date | Scope-dependent; potentially high | Halt over-sharing and investigate | Data reaching recipient lacking need |
+| Small-cohort report can re-identify | Medium–high per context | Restrict publication, fix aggregation | Individual data inference risk |
+| Retention policy lacks owner | Grows with data and time | Assign owner and review limits | Unable to justify continued retention |
+| Access review omits target confirmation | Scale-dependent | Add evidence and test | Revocation not yet proven |
 
-Đây là **ví dụ phân loại**, không phải kết luận cho hệ thống thực tế. Không tự coi số lượng account ít là rủi ro thấp nếu đối tượng có quyền đặc biệt hoặc dữ liệu rất nhạy cảm.
+These are **illustrative classifications**, not conclusions for a real system. Never assume low account counts equal low risk if subjects hold high privileges or highly sensitive data.
 
-### 26.2. Ghi risk acceptance
+### 26.2. Recording risk acceptance
 
-Nếu chưa thể sửa ngay, phải ghi: mô tả rủi ro, lý do chưa sửa, biện pháp bù, owner, ngày review và người có thẩm quyền chấp thuận. Chấp thuận rủi ro kỹ thuật **không xóa bỏ nghĩa vụ pháp lý**; nếu cần, privacy/legal owner phải đánh giá riêng.
+If immediate remediation is infeasible, document: risk description, reason unfixed, compensating controls, owner, review date, and authorized approver. Accepting technical risk **never waives legal obligations**; privacy/legal owners must assess separately where needed.
 
-## 27. Ghi finding: từ quan sát đến remediation có thể xác minh
+## 27. Writing findings: from observation to verifiable remediation
 
-Một finding tốt nên gồm các trường:
+A solid finding should contain these fields:
 
 ```yaml
 findingId: IAM-PRIV-024
-title: "SCIM connector phát hành trường không có purpose"
+title: "SCIM connector releases field lacking purpose"
 reviewScope:
   source: workforce-hris
   target: tasks-app
@@ -954,26 +954,26 @@ verification:
 status: remediation-in-progress
 ```
 
-Đây là **finding minh họa**, không phải kết quả kiểm tra của một hệ thống cụ thể. Không đưa họ tên, số giấy tờ hay raw token vào report để chứng minh vấn đề nếu mã tham chiếu và redacted evidence đủ.
+This is an **illustrative finding**, not an inspection result from a specific system. Never put full names, ID numbers, or raw tokens in reports to prove issues when reference IDs and redacted evidence suffice.
 
-### 27.1. Các tiêu chí đóng finding
+### 27.1. Finding closure criteria
 
-| Loại finding | Chứng cứ đóng |
+| Finding type | Closure evidence |
 |---|---|
-| Field over-sharing | Mapping đã sửa, payload test và đích không còn nhận field ngoài scope |
+| Field over-sharing | Fixed mapping, payload tests, target confirms out-of-scope fields stopped |
 | Leaver residual access | Target state, credential/session checks, reconciliation |
-| Mover stale permission | Quyền cũ bị gỡ, ngoại lệ hợp lệ đã có expiry |
-| Weak recovery flow | Test xác minh/approval; không reset được bằng thông tin dễ đoán |
-| Uncontrolled audit export | Scope RBAC/ABAC, export policy và test từ chối |
-| Retention quá hạn | Bản ghi đã được xử lý hoặc căn cứ giữ hợp lệ, xác nhận từng store |
-| Vendor gap | Hợp đồng/quy trình/confirmation được cập nhật và kiểm tra |
-| Re-identification risk | Dataset đã giảm chi tiết, test nhóm nhỏ và approval phát hành |
+| Mover stale permissions | Old access removed, valid exceptions carry expiry |
+| Weak recovery flow | Verification/approval tests; cannot reset with guessable info |
+| Uncontrolled audit export | RBAC/ABAC scope, export policy, and deny tests |
+| Overdue retention | Records processed or valid retention basis applied, per-store confirmation |
+| Vendor gap | Updated contract/procedure/confirmation verified |
+| Re-identification risk | Granularity reduced, small-cohort tests, release approval |
 
-**Chỉ sửa policy trên giấy không đủ:** phải kiểm tra thực tế với nguồn và đích theo phạm vi có thể quan sát.
+**Updating paper policies alone is insufficient:** verify in reality at sources and targets within observable scope.
 
-## 28. Mẫu báo cáo kết quả review
+## 28. Review report template
 
-Một báo cáo có thể có cấu trúc:
+A report can follow this structure:
 
 ```text
 Review ID:
@@ -1006,155 +1006,155 @@ Residual risk and approvals:
 Next review triggers:
 ```
 
-Báo cáo nên giải thích **phạm vi không được đánh giá** và mức tin cậy. Ví dụ “SaaS A không cung cấp read audit” là một **giới hạn**, không phải kết quả PASS cho câu hỏi “không ai truy cập dữ liệu”.
+Reports should explicitly explain **unassessed scopes** and confidence levels. For example, "SaaS A provides no read audit" is a **limitation**, not a PASS for "nobody accessed the data."
 
-## 29. Chỉ số giám sát sau review
+## 29. Post-review monitoring metrics
 
-| Metric | Câu hỏi giúp trả lời |
+| Metric | Question it helps answer |
 |---|---|
-| **JML reconciliation coverage** | Bao nhiêu hệ thống đích được đối soát với nguồn? |
-| **Leaver residual access count** | Còn bao nhiêu account/credential không hợp lệ được xác nhận? |
-| **Deprovision confirmation latency** | Bao lâu để từng đích xác nhận thu hồi? |
-| **Mover privilege accumulation findings** | Quyền cũ nào không bị gỡ hoặc thiếu expiry? |
-| **Unapproved attribute releases** | Claim/SCIM field nào vượt contract? |
-| **Privileged review overdue** | Tài khoản admin/service nào chưa được rà soát đúng lịch? |
-| **Secrets in logs** | Có thông tin xác thực bị ghi ở nơi không được phép? |
-| **Retention overdue without basis** | Có dữ liệu còn lưu quá deadline mà thiếu căn cứ? |
-| **DSAR identity-matching exceptions** | Có nguy cơ ghép sai người hoặc bỏ sót account không? |
-| **Vendor pending confirmations** | Bên nhận nào chưa xác nhận deactivate/delete/correction? |
-| **Re-identification access events** | Ai tra ngược mã giả, theo case/purpose nào? |
-| **Post-restore revoked access regressions** | Có quyền đã thu hồi bị phục hồi không? |
-| **Open high-risk privacy findings** | Tồn đọng gì và owner xử lý là ai? |
+| **JML reconciliation coverage** | How many target systems are reconciled against sources? |
+| **Leaver residual access count** | How many invalid accounts/credentials remain confirmed? |
+| **Deprovision confirmation latency** | How long until each target confirms revocation? |
+| **Mover privilege accumulation findings** | Which old privileges stayed unremoved or lacked expiries? |
+| **Unapproved attribute releases** | Which claims/SCIM fields exceeded contracts? |
+| **Privileged review overdue** | Which admin/service accounts missed scheduled reviews? |
+| **Secrets in logs** | Are credentials written in unauthorized places? |
+| **Retention overdue without basis** | Is data retained past deadlines lacking a basis? |
+| **DSAR identity-matching exceptions** | Is there risk of mislinking people or missing accounts? |
+| **Vendor pending confirmations** | Which recipients have not confirmed deactivate/delete/fix? |
+| **Re-identification access events** | Who reversed pseudonyms, under which case/purpose? |
+| **Post-restore revoked access regressions** | Did revoked privileges reappear after restores? |
+| **Open high-risk privacy findings** | What remains open and who owns remediation? |
 
-**Giải thích số liệu theo bối cảnh.** Ít findings không chắc tốt nếu ít hệ thống được kiểm tra; tăng số phát hiện có thể phản ánh giám sát tốt hơn. Theo dõi cả **coverage, chất lượng bằng chứng và hiệu quả khắc phục**.
+**Interpret metrics in context.** Few findings may not be good news if few systems were checked; rising findings can reflect better observability. Track **coverage, evidence quality, and remediation effectiveness** together.
 
-## 30. Bài thực hành: review một chuỗi JML và SaaS
+## 30. Practical exercise: reviewing a JML and SaaS chain
 
-Giả sử tổ chức dùng HRIS, IdP trung tâm, một SaaS có SCIM và một ứng dụng cũ có local account.
+Suppose an organization runs an HRIS, a central IdP, a SCIM-enabled SaaS, and a legacy app with local accounts.
 
-### 30.1. Bộ dữ liệu giả định
+### 30.1. Hypothetical dataset
 
-- **Joiner A:** tài khoản được tạo đúng, nhưng SCIM gửi thêm `dateOfBirth`.
-- **Mover B:** chuyển Support → Finance; IdP gỡ nhóm Support nhưng SaaS còn direct grant `support-reader`.
-- **Leaver C:** IdP đã khóa; SaaS SCIM báo `active=false` nhưng legacy app còn local account active.
-- **Service D:** bot đồng bộ báo cáo có `ownerPersonId` là người đã nghỉ; vẫn dùng PAT cá nhân.
-- **Analytics E:** dashboard MFA theo phòng ban có một nhóm chỉ một người.
+- **Joiner A:** account created accurately, yet SCIM also sent `dateOfBirth`.
+- **Mover B:** transferred Support → Finance; IdP removed Support group, yet SaaS kept direct grant `support-reader`.
+- **Leaver C:** IdP locked; SaaS SCIM reported `active=false`, yet legacy app keeps an active local account.
+- **Service D:** report-sync bot has `ownerPersonId` pointing to a departed employee; still uses a personal PAT.
+- **Analytics E:** departmental MFA dashboard has a cohort with only one person.
 
-### 30.2. Kế hoạch review
+### 30.2. Review plan
 
-| Trường hợp | Điều cần chứng minh | Phát hiện có thể nêu |
+| Case | What to prove | Potential finding |
 |---|---|---|
-| A | Field mapping đúng purpose, schema allowlist | Over-sharing thông tin cá nhân |
-| B | Desired = actual quyền sau Mover | Privilege accumulation ở SaaS |
-| C | Deprovision bao phủ cả local account | Residual access sau Leaver |
-| D | Workload có owner, credential chính thức | Secret và ownership không được quản lý |
-| E | Báo cáo không làm lộ thông tin cá nhân qua nhóm nhỏ | Re-identification risk |
+| A | Field mapping matches purpose and schema allowlist | Personal data over-sharing |
+| B | Desired = actual permissions post-Mover | Privilege accumulation in SaaS |
+| C | Deprovisioning covers local accounts too | Residual access post-Leaver |
+| D | Workload has formal owner and credentials | Unmanaged secrets and ownership |
+| E | Reports do not disclose individuals via small cohorts | Re-identification risk |
 
-### 30.3. Cách xử lý mẫu
+### 30.3. Sample remediation
 
-**A:** dừng phát hành `dateOfBirth`, hỏi ứng dụng về bản sao, sửa allowlist, kiểm thử schema thay đổi.
+**A:** stop releasing `dateOfBirth`, ask the app about replicas, fix allowlist, test schema changes.
 
-**B:** gỡ direct grant, kiểm tra access trong giai đoạn sai lệch, bổ sung reconciliation đọc từ SaaS và expiry cho exception bàn giao.
+**B:** remove direct grant, audit access during drift window, add SaaS readback reconciliation and handover-exception expiries.
 
-**C:** vô hiệu local account, thu hồi session/credential, kiểm tra log và lưu target confirmation; không tuyên bố deprovision hoàn tất chỉ theo IdP.
+**C:** disable local account, revoke sessions/credentials, inspect logs, and store target confirmation; never claim deprovisioning complete based on IdP alone.
 
-**D:** chuyển owner về nhóm phù hợp, revoke PAT cá nhân, sử dụng managed/workload identity khi nền tảng cho phép, giới hạn tài nguyên và review secret.
+**D:** transfer ownership to an appropriate team, revoke personal PAT, adopt managed/workload identity where supported, scope resources, and review secrets.
 
-**E:** gộp nhóm, suppression hoặc điều chỉnh cách công bố; đánh giá nguy cơ differencing giữa nhiều kỳ, giới hạn export.
+**E:** merge cohorts, suppress, or adjust publication format; assess multi-period differencing risks and restrict exports.
 
-### 30.4. Câu hỏi tự kiểm tra
+### 30.4. Self-check questions
 
-1. Vì sao xóa email nhưng vẫn giữ `dateOfBirth` và timestamp có thể chưa đủ để bảo vệ privacy?
-2. Một SCIM PATCH trả thành công có chứng minh user không thể đăng nhập bằng local session không?
-3. Tại sao `support-reader` còn trong SaaS dù IdP đã gỡ nhóm vẫn là finding?
-4. Có nên xóa account mapping ngay sau khi HRIS gửi Leaver để “giảm PII” không?
-5. Dùng email thay `personId` khi một người được tái tuyển dụng gây lỗi gì?
-6. Với service D, vì sao đổi tên bot không khắc phục được PAT cá nhân còn hoạt động?
-7. Khi thiếu log truy cập, review nên ghi “không có dữ liệu bị xem” hay “chưa xác định được”?
-8. Ai cần phê duyệt việc dùng login logs cho mục đích đánh giá năng suất?
+1. Why might deleting email while keeping `dateOfBirth` and timestamps still fall short of protecting privacy?
+2. Does a successful SCIM PATCH prove a user cannot log in with a local session?
+3. Why is `support-reader` remaining in SaaS after IdP group removal still a finding?
+4. Should account mappings be erased immediately after HRIS sends Leaver to "reduce PII"?
+5. What bug occurs if email replaces `personId` when someone is rehired?
+6. For Service D, why does renaming the bot fail to remediate the active personal PAT?
+7. When access logs are missing, should a review record "no data viewed" or "undetermined"?
+8. Who must approve reusing login logs for productivity scoring?
 
-Gợi ý: bắt đầu từ **dòng dữ liệu thực tế, nguồn có thẩm quyền, purpose và bằng chứng ở đích**; không thay kết luận điều tra bằng phỏng đoán.
+Hint: start from **actual data flows, authoritative sources, purposes, and target evidence**; never replace investigative facts with guesses.
 
-## 31. Những anti-pattern khi rà soát privacy IAM
+## 31. Anti-patterns in privacy IAM reviews
 
-**“Đã có access review thì không cần privacy review.”** Access review tập trung quyền; nó không tự kiểm tra purpose, field mapping, bản sao và retention.
+**"We already run access reviews, so no privacy review is needed."** Access reviews focus on entitlements; they do not automatically inspect purpose, field mappings, replicas, and retention.
 
-**“Check compliance bằng ảnh chụp policy rồi đánh dấu PASS.”** Cần kiểm tra hiệu lực vận hành, đặc biệt sai lệch tại SaaS và local accounts.
+**"Check compliance using policy screenshots and mark PASS."** Verify operating effectiveness, especially drift in SaaS and local accounts.
 
-**“Chỉ review người active.”** Leaver, contractor hết hạn, Joiner hủy và rehire có nguy cơ quyền tồn dư và ghép nhầm danh tính.
+**"Review only active employees."** Leavers, expired contractors, canceled Joiners, and rehires carry residual access and identity-mislinking risks.
 
-**“Có SSO là app không giữ dữ liệu.”** Local profile, session, SCIM mapping, log và backup có vòng đời riêng.
+**"With SSO, apps store no data."** Local profiles, sessions, SCIM mappings, logs, and backups have independent lifecycles.
 
-**“Gửi càng nhiều field càng giúp ứng dụng hoạt động.”** Dữ liệu ngoài mục đích mở rộng privacy risk và phạm vi lộ khi có sự cố.
+**"Sending more fields helps apps work better."** Out-of-purpose data widens privacy risk and incident blast radius.
 
-**“JWT ký số nên không cần xem claims.”** Signature không che payload; claim phải theo audience/consumer và dữ liệu tối thiểu.
+**"Signed JWTs need no claim inspection."** Signatures do not conceal payloads; claims must match audience/consumer and minimal data.
 
-**“SCIM `active=false` đồng nghĩa đã xóa mọi dữ liệu.”** Deactivation khác deletion, còn quyền, phiên, log và bản sao.
+**"SCIM `active=false` means all data was erased."** Deactivation differs from deletion; privileges, sessions, logs, and replicas persist.
 
-**“Có chức danh và role thì đương nhiên là dữ liệu công khai.”** Nhóm đặc quyền và thông tin tổ chức có thể giúp tái nhận diện hoặc bị lạm dụng.
+**"Job titles and roles are obviously public data."** Privileged groups and org details can aid re-identification or abuse.
 
-**“Hash email là đã ẩn danh.”** Hash có thể bị dò; mã giả vẫn liên kết tới người nếu còn mapping.
+**"Hashing emails makes them anonymous."** Hashes can be probed; pseudonyms still link to people while mappings remain.
 
-**“Log càng đầy đủ càng tốt.”** Full request/response có thể chứa token, giấy tờ hoặc PII không cần cho audit.
+**"More complete logs are always better."** Full requests/responses can embed tokens, documents, or PII unneeded for audits.
 
-**“Có legal hold là giữ mọi hồ sơ vĩnh viễn.”** Hold phải có phạm vi, căn cứ, owner và review; giữ dữ liệu không đồng nghĩa giữ quyền.
+**"A legal hold keeps every file forever."** Holds require scope, basis, owner, and review; keeping data never means keeping access rights.
 
-**“Hệ thống báo không thấy quyền thì chắc chắn đã revoke.”** Khi dữ liệu đích stale hoặc không đủ permission để đọc, phải ghi thiếu chứng cứ.
+**"System reports zero privileges, so revocation definitely succeeded."** When target data is stale or read permissions fail, record missing evidence.
 
-**“Review xong khi gửi danh sách findings.”** Cần remediation, retest, owner và bằng chứng đóng hoặc ghi nhận rủi ro tồn dư.
+**"Review ends when the findings list is emailed."** Require remediation, retesting, owners, and closure evidence or documented residual risk acceptance.
 
-**“Privacy review có quyền đọc tất cả vì mục đích kiểm toán.”** Bản thân việc kiểm tra phải tuân least privilege, purpose và retention.
+**"Privacy reviewers get read access to everything for audit purposes."** Reviews themselves must obey least privilege, purpose, and retention.
 
-## 32. Checklist tổng hợp trước khi ký kết quả rà soát
+## 32. Master checklist before signing off review results
 
-| Câu hỏi | Bằng chứng kiểm tra |
+| Question | Inspection evidence |
 |---|---|
-| Có phạm vi, mục đích, legal/policy owner? | Review charter và criteria |
-| Có inventory identity data theo subject, source, target? | Data flow map, data contract |
-| Có phân loại proofing, PII, credential, audit? | Classification và ACL |
-| Có field allowlist và purpose limitation? | Schema diff, release config |
-| Joiner có proofing tối thiểu và tạo account đúng người? | Source event, approval, SCIM target |
-| Joiner hủy có revoke invitation/account? | Cancellation test và confirmation |
-| Mover có thu hồi quyền/claim cũ? | Desired/actual diff, cache checks |
-| Quyền bàn giao có owner/expiry? | Exception/approval record |
-| Leaver có phủ IdP, SaaS, local, cloud, PAT? | Target inventory và reconciliation |
-| Có xác nhận thực tế từng đích? | Confirmation IDs, snapshot freshness |
-| Có xử lý restore và ngăn account hồi sinh? | DR test, revocation ledger |
-| OIDC/SAML release claims đúng client và sector? | Client matrix, token/assertion review |
-| JWT, token và secret không bị log? | Negative logging tests |
-| SCIM chỉ truyền field đúng schema/purpose? | Payload allowlist, field diff |
-| RBAC/ABAC dùng thuộc tính đúng nguồn, đúng phiên bản? | Policy test, source version |
-| Có SoD/least privilege và giới hạn admin export? | Negative tests, access logs |
-| Service accounts có owner và secret lifecycle? | Registry, key rotation, policy |
-| Proofing raw evidence có kho/retention riêng? | ACL, lifecycle policy |
-| Audit đủ giải thích nhưng không sao chép PII thừa? | Sample logs và retention |
-| Analytics có đánh giá tái nhận diện? | Small-group and release review |
-| DSAR có identity resolution và kênh Leaver? | Request case tests |
-| Có quy trình privacy incident và notification review? | Runbook, exercise evidence |
-| Vendor/SaaS có xử lý dữ liệu sau deactivate? | Contract và confirmation |
-| Có legal hold scope và deletion schedule? | Hold register, purge evidence |
-| Có ghi hạn chế và blind spots? | Review report, evidence gaps |
-| Finding có owner, risk, deadline và cách retest? | Remediation tracking |
-| Có xác nhận remediation bằng trạng thái thật? | Readback/target checks |
-| Có review access và retention của reviewer evidence? | Scoped access, cleanup |
-| Có trigger review lại khi app/field/purpose đổi? | Change management gate |
+| Are scope, purpose, and legal/policy owners defined? | Review charter and criteria |
+| Is identity data inventoried by subject, source, and target? | Data flow map, data contracts |
+| Are proofing, PII, credentials, and audits classified? | Classification and ACLs |
+| Are field allowlists and purpose limitation enforced? | Schema diffs, release configs |
+| Does Joiner enforce minimal proofing and accurate account creation? | Source events, approvals, SCIM targets |
+| Do canceled Joiners revoke invitations/accounts? | Cancellation tests and confirmations |
+| Does Mover revoke old privileges/claims? | Desired/actual diffs, cache checks |
+| Do handover exceptions carry owners/expiries? | Exception/approval records |
+| Does Leaver cover IdP, SaaS, local, cloud, PATs? | Target inventory and reconciliation |
+| Is actual state confirmed per target? | Confirmation IDs, snapshot freshness |
+| Are restores handled to prevent account resurrection? | DR tests, revocation ledger |
+| Do OIDC/SAML release claims fit client and sector? | Client matrix, token/assertion review |
+| Are JWTs, tokens, and secrets excluded from logs? | Negative logging tests |
+| Does SCIM transmit only schema/purpose-valid fields? | Payload allowlists, field diffs |
+| Do RBAC/ABAC use trustworthy, properly versioned attributes? | Policy tests, source versions |
+| Are SoD/least privilege and admin export limits enforced? | Negative tests, access logs |
+| Do service accounts have owners and secret lifecycles? | Registry, key rotation, policies |
+| Does raw proofing evidence have separate store/retention? | ACLs, lifecycle policies |
+| Do audits explain decisions without copying excess PII? | Sample logs and retention |
+| Is analytics assessed for re-identification? | Small-cohort and release reviews |
+| Does DSAR have identity resolution and Leaver channels? | Request case tests |
+| Are privacy incident and notification reviews ready? | Runbooks, drill evidence |
+| Do vendors/SaaS handle data post-deactivation? | Contracts and confirmations |
+| Are legal hold scopes and deletion schedules defined? | Hold register, purge evidence |
+| Are limitations and blind spots documented? | Review report, evidence gaps |
+| Do findings have owners, risk, deadlines, and retests? | Remediation tracking |
+| Is remediation verified via actual state? | Readbacks/target checks |
+| Are reviewer evidence access and retention reviewed? | Scoped access, cleanup |
+| Are re-reviews triggered on app/field/purpose shifts? | Change management gates |
 
-## 33. Ghi nhớ
+## 33. Takeaways
 
-**Rà soát privacy IAM** là phép kiểm tra có bằng chứng về cách **dữ liệu danh tính và quyền truy cập** được quản lý trên toàn bộ chuỗi hệ thống: HRIS, proofing, IAM core, **IdP/SSO, SCIM, RBAC/ABAC, ứng dụng đích, tài khoản dịch vụ, log, analytics và backup**. Mục tiêu không chỉ là chứng minh policy tồn tại, mà xác minh **chính sách được thực thi đúng và có thể đối soát**.
+A **privacy IAM review** is an evidence-backed inspection of how **identity data and access privileges** are governed across the entire system chain: HRIS, proofing, IAM core, **IdP/SSO, SCIM, RBAC/ABAC, target applications, service accounts, logs, analytics, and backups**. The goal is not merely proving policies exist on paper, but verifying **policies are accurately enforced and reconcilable**.
 
-Trong **Joiner**, xem dữ liệu có được thu thập và chia sẻ tối thiểu, account có đúng chủ thể và quyền có phù hợp không. Trong **Mover**, kiểm tra quyền cũ, claim lỗi thời và ngoại lệ bàn giao. Trong **Leaver**, kiểm tra mọi đường truy cập, target confirmation và cách giữ/xóa dữ liệu sau khi quyền đã thu hồi.
+In **Joiner**, check that data is collected and shared minimally, accounts match the right subjects, and privileges fit. In **Mover**, check old rights, stale claims, and handover exceptions. In **Leaver**, verify all access paths, target confirmations, and post-revocation data retention/deletion.
 
-Một cuộc review đáng tin cậy kết hợp **inventory, purpose và attribute contract, kỹ thuật kiểm thử dương/âm, sampling dựa trên rủi ro, phát hiện có evidence, remediation có owner, và retest tại đích**. Những câu trả lời “không biết” phải được ghi như khoảng trống cần xử lý, không được biến thành PASS.
+A trustworthy review combines **inventory, purpose and attribute contracts, positive/negative testing, risk-based sampling, evidence-backed findings, owned remediation, and target-level retesting**. "Unknown" answers must be recorded as gaps needing resolution, never converted into PASS.
 
-Câu hỏi cuối khi ký báo cáo là: **“Ta có chứng minh được đúng người có đúng quyền, chỉ đúng dữ liệu cần thiết được chia sẻ và lưu giữ, mọi quyền không còn hợp lệ đã bị thu hồi, và các rủi ro còn lại đều có người chịu trách nhiệm hay chưa?”**
+Final question when signing off a report: **"Have we proven the right people hold the right access, only genuinely needed data is shared and retained, all invalid privileges have been revoked, and every remaining risk has an accountable owner?"**
 
-### Tài liệu tham khảo
+### References
 
-- [NIST Privacy Framework](https://www.nist.gov/privacy-framework) — cách tiếp cận quản trị rủi ro quyền riêng tư và kiểm soát.
+- [NIST Privacy Framework](https://www.nist.gov/privacy-framework) — approach to governing privacy risk and controls.
 - [NIST Digital Identity Guidelines](https://pages.nist.gov/800-63-4/) — identity proofing, authentication, federation.
-- [NIST SP 800-53 Rev. 5](https://csrc.nist.gov/pubs/sp/800/53/r5/upd1/final) — danh mục kiểm soát bảo mật và quyền riêng tư, cần chọn lọc theo hệ thống áp dụng.
-- [IETF RFC 7643 — SCIM Core Schema](https://www.rfc-editor.org/rfc/rfc7643) và [RFC 7644 — SCIM Protocol](https://www.rfc-editor.org/rfc/rfc7644) — dữ liệu User/Group và provisioning/deprovisioning.
-- [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html) — ID token, subject, claims và federation.
-- [GDPR, Article 5](https://gdpr-info.eu/art-5-gdpr/) — ví dụ một khuôn khổ pháp lý diễn đạt mục đích, tối thiểu dữ liệu, storage limitation và accountability; cần kiểm tra phạm vi luật áp dụng.
-- [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html) và [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html) — nguyên tắc kiểm soát quyền truy cập và log an toàn.
+- [NIST SP 800-53 Rev. 5](https://csrc.nist.gov/pubs/sp/800/53/r5/upd1/final) — security and privacy control catalog, tailored per applicable system.
+- [IETF RFC 7643 — SCIM Core Schema](https://www.rfc-editor.org/rfc/rfc7643) and [RFC 7644 — SCIM Protocol](https://www.rfc-editor.org/rfc/rfc7644) — User/Group data and provisioning/deprovisioning.
+- [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html) — ID tokens, subjects, claims, and federation.
+- [GDPR, Article 5](https://gdpr-info.eu/art-5-gdpr/) — example of a legal framework expressing purpose limitation, data minimization, storage limitation, and accountability; verify applicable legal scope.
+- [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html) and [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html) — principles for access control and safe logging.

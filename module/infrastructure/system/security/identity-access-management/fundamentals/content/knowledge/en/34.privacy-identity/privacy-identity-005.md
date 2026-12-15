@@ -1,141 +1,141 @@
-# Attribute release policy
+# Attribute Release Policy
 
-## 1. Chính sách phát hành thuộc tính là gì?
+## 1. What Is an Attribute Release Policy?
 
-**Attribute release policy** là tập quy tắc quyết định một hệ thống IAM được cung cấp những thuộc tính danh tính nào cho một bên nhận, dưới dạng nào, trong mục đích và ngữ cảnh nào.
+An **attribute release policy** is the set of rules determining which identity attributes an IAM system may provide to a recipient, in what form, and for which purpose and context.
 
-Thuộc tính có thể gồm định danh chủ thể, tên hiển thị, email, ngôn ngữ, đơn vị, vai trò hoặc một kết quả đã dẫn xuất như “thuộc nhóm nhân viên đang hoạt động”. Chúng có thể xuất hiện trong thông điệp liên kết danh tính, token, phản hồi lấy thông tin người dùng hoặc API hồ sơ.
+Attributes can include subject identifier, display name, email, language, organizational unit, roles, or a derived result such as "belongs to active employees group." They can appear in identity federation messages, tokens, userinfo responses, or profile APIs.
 
-Một hệ thống có đủ dữ liệu để xác thực và quản lý danh tính không có nghĩa mọi ứng dụng liên kết đều cần nhận toàn bộ dữ liệu đó. Chính sách phát hành thuộc tính đặt một ranh giới giữa **dữ liệu hệ thống biết** và **dữ liệu một bên cụ thể được phép nhận**.
+Just because a system has enough data to authenticate and manage identities does not mean every integrated application needs to receive all of that data. An attribute release policy sets a boundary between **what the system knows** and **what a specific party is permitted to receive**.
 
-Ví dụ, cổng học tập có thể cần định danh ổn định trong phạm vi ứng dụng, tên hiển thị và ngôn ngữ. Nó không mặc nhiên cần ngày sinh, số điện thoại, địa chỉ nhà hoặc toàn bộ nhóm nội bộ chỉ để cho người dùng đăng nhập.
+For example, a learning portal may need a stable application-scoped identifier, display name, and language. It does not inherently need date of birth, phone number, home address, or all internal groups just to let a user sign in.
 
-Chính sách này thực hiện nguyên tắc ít quyền nhất đối với việc chia sẻ dữ liệu danh tính: đúng bên nhận, đúng tập thuộc tính, đúng mục đích và đủ điều kiện tại thời điểm phát hành.
+This policy applies the principle of least privilege to identity data sharing: the right recipient, the right attribute set, the right purpose, and satisfied conditions at the time of release.
 
-## 2. Phân biệt phát hành thuộc tính với các quyết định khác
+## 2. Distinguishing Attribute Release from Other Decisions
 
-| Quyết định | Câu hỏi chính | Quan hệ với việc phát hành thuộc tính |
+| Decision | Core Question | Relationship to Attribute Release |
 |---|---|---|
-| Authentication | Chủ thể đã đáp ứng điều kiện xác thực nào? | Cung cấp ngữ cảnh đáng tin cậy cho quyết định phát hành |
-| Attribute release | Bên nhận được biết dữ liệu danh tính nào? | Là phạm vi chính của bài học |
-| Authorization | Chủ thể được thực hiện hành động gì trên tài nguyên? | Có thể dùng thuộc tính đã được phát hành, nhưng vẫn phải đánh giá quyền |
-| Consent | Người dùng đã lựa chọn hoặc đồng ý điều gì trong phạm vi cho phép? | Có thể là một điều kiện; không thay thế mọi quy tắc khác |
-| Provisioning | Tài khoản và thuộc tính nào được tạo, cập nhật hoặc vô hiệu hóa ở hệ thống đích? | Là một đường truyền dữ liệu khác cần được quản trị riêng |
+| Authentication | Which authentication requirements has the subject met? | Provides trusted context for release decisions |
+| Attribute release | Which identity data is the recipient allowed to know? | The primary scope of this lesson |
+| Authorization | What action may the subject perform on a resource? | May use released attributes, yet still must evaluate permissions |
+| Consent | What has the user chosen or agreed to within permitted scope? | May be a condition; does not replace all other rules |
+| Provisioning | Which accounts and attributes are created, updated, or disabled in target systems? | A separate data channel requiring independent governance |
 
-Nếu một ứng dụng nhận `department=engineering`, điều đó không tự cấp cho nó quyền đọc mọi tài liệu kỹ thuật. Ứng dụng hoặc resource server vẫn phải áp dụng chính sách authorization tương ứng.
+If an application receives `department=engineering`, that does not automatically grant it permission to read all engineering documents. The application or resource server must still apply the corresponding authorization policy.
 
-Ngược lại, chỉ cần ứng dụng được đọc một thuộc tính đã là một quyết định chia sẻ dữ liệu. “Chưa dùng để cấp quyền” không phải lý do để gửi không giới hạn.
+Conversely, merely allowing an application to read an attribute is already a data-sharing decision. "Not used for granting permissions yet" is not a reason to send unbounded data.
 
-Việc cho phép SSO cũng không đồng nghĩa cho phép đồng bộ toàn bộ hồ sơ, và việc đã provision một vài thuộc tính không có nghĩa token phải chứa lại mọi thuộc tính đó.
+Permitting SSO also does not mean permitting full profile sync, and having provisioned a few attributes does not mean tokens must carry all of those attributes again.
 
-## 3. Mô hình các bên và các đường phát hành
+## 3. Model of Parties and Release Channels
 
-Trong mô hình đơn giản:
+In a simple model:
 
 ```text
-Nguồn thuộc tính có thẩm quyền
-    -> dịch vụ danh tính / điểm quyết định chính sách
-    -> lọc và biến đổi theo bên nhận, mục đích, ngữ cảnh
-    -> thông điệp, token hoặc phản hồi được bảo vệ
-    -> ứng dụng / dịch vụ nhận dữ liệu
+Authoritative attribute source
+    -> identity service / policy decision point
+    -> filter and transform by recipient, purpose, context
+    -> protected message, token, or response
+    -> receiving application / service
 ```
 
-Nguồn có thẩm quyền có thể là kho danh tính, hệ thống nhân sự hoặc dữ liệu đã được kiểm chứng theo quy trình. Không phải thuộc tính nào nằm trong cùng một hồ sơ cũng có cùng mức tin cậy hoặc chủ sở hữu nghiệp vụ.
+An authoritative source may be an identity store, HR system, or data verified through a workflow. Not every attribute sitting in the same profile carries the same trust level or business owner.
 
-Những đường phát hành thường gặp gồm:
+Common release channels include:
 
-- Thông điệp liên kết danh tính gửi tới ứng dụng.
-- ID token hoặc thông tin hồ sơ gửi cho client trong luồng phù hợp.
-- Access token mang các claim cần thiết cho resource server đích.
-- Phản hồi của endpoint lấy thông tin người dùng.
-- API hồ sơ hoặc directory query.
-- Provisioning và đồng bộ thuộc tính tới hệ thống đích.
+- Identity federation messages sent to an application.
+- ID tokens or profile info sent to a client in the appropriate flow.
+- Access tokens carrying claims required by the target resource server.
+- Userinfo endpoint responses.
+- Profile APIs or directory queries.
+- Provisioning and attribute sync to target systems.
 
-Phải quản trị nhất quán các đường liên quan. Lọc email khỏi token nhưng để cùng client lấy email qua endpoint hồ sơ với quyền rộng hơn vẫn có thể làm mất mục tiêu của chính sách.
+Related channels must be governed consistently. Filtering email out of a token while letting the same client fetch email through a more broadly authorized profile endpoint can still defeat the policy's goal.
 
-Điều này không có nghĩa mọi đường dùng cùng một tập claim. Mỗi loại thông điệp, token và API có bên nhận, hợp đồng và mục đích khác nhau; quyết định phải phù hợp với từng đường cụ thể.
+This does not mean every channel uses the exact same claim set. Each message type, token, and API has a distinct recipient, contract, and purpose; decisions must fit each specific channel.
 
-## 4. Những đầu vào của một quyết định phát hành
+## 4. Inputs to a Release Decision
 
-Một quyết định tốt cần đủ thông tin để phân biệt các trường hợp có bề ngoài giống nhau.
+A sound decision needs enough information to distinguish cases that look similar on the surface.
 
-| Nhóm đầu vào | Ví dụ | Điều cần kiểm soát |
+| Input Group | Examples | What Must Be Controlled |
 |---|---|---|
-| Bên nhận | Client, relying party, service provider hoặc resource đích đã đăng ký | Không lấy định danh do request tự khai làm bằng chứng duy nhất |
-| Chủ thể | Người dùng, workload, tenant hoặc tổ chức liên quan | Tránh nhầm tài khoản hoặc trộn ranh giới tenant |
-| Thuộc tính | Tên, kiểu dữ liệu, độ nhạy cảm, nguồn và độ mới | Chỉ phát hành giá trị có ý nghĩa và nguồn phù hợp |
-| Mục đích | Đăng nhập cổng học, hiển thị hồ sơ, nhận thông báo | Mục đích phải gắn với hợp đồng được duyệt |
-| Ngữ cảnh | Flow, môi trường, mức xác thực, trạng thái tài khoản | Chỉ tin các tín hiệu đã được kiểm chứng ở mức cần thiết |
-| Quyền và lựa chọn | Chính sách tổ chức, phê duyệt, lựa chọn của người dùng nếu áp dụng | Một điều kiện riêng lẻ không tự vượt mọi giới hạn |
-| Đường truyền dữ liệu | Loại token, API hoặc thông điệp | Đúng bên nhận, audience và hợp đồng dữ liệu |
+| Recipient | Registered client, relying party, service provider, or target resource | Do not take a self-asserted request identifier as sole proof |
+| Subject | User, workload, tenant, or relevant organization | Avoid mixing up accounts or crossing tenant boundaries |
+| Attribute | Name, data type, sensitivity, source, and freshness | Release only values with appropriate meaning and provenance |
+| Purpose | Learning portal login, profile display, receiving notifications | Purpose must tie to an approved contract |
+| Context | Flow, environment, authentication level, account status | Trust only signals verified to the required degree |
+| Authority and choice | Organizational policy, approvals, user choices if applicable | A single condition does not override all other limits |
+| Data channel | Token type, API, or message | Right recipient, audience, and data contract |
 
-Ví dụ, một client không được tự gửi `purpose=payroll` rồi được nhận thêm dữ liệu nhân sự. Mục đích đó phải được ràng buộc với client, chức năng và quyền truy cập đã được quản trị.
+For instance, a client must not be able to send `purpose=payroll` itself and receive extra HR data. That purpose must be bound to the client, feature, and governed access permissions.
 
-Tương tự, mức xác thực mạnh hơn có thể là điều kiện cần để phát một dữ liệu nhạy cảm, nhưng không tự làm bên nhận có nhu cầu hợp lệ đối với dữ liệu đó.
+Similarly, a stronger authentication level may be a necessary condition to release sensitive data, but it does not by itself give the recipient a valid need for that data.
 
-## 5. Thiết kế từ nhu cầu tối thiểu của bên nhận
+## 5. Designing from the Recipient's Minimal Need
 
-### 5.1. Lập hợp đồng thuộc tính
+### 5.1. Establishing an Attribute Contract
 
-Với mỗi ứng dụng hoặc nhóm bên nhận, nên xác định rõ:
+For each application or recipient group, define clearly:
 
-- Chức năng nào cần dữ liệu và vì sao.
-- Thuộc tính tối thiểu nào là bắt buộc cho chức năng đó.
-- Thuộc tính nào chỉ phục vụ tính năng tùy chọn.
-- Kiểu dữ liệu, nguồn, độ mới và ý nghĩa của từng thuộc tính.
-- Cách xử lý khi thiếu hoặc không được phép phát hành.
-- Ai phê duyệt thay đổi, ai sở hữu dữ liệu và ai vận hành tích hợp.
+- Which feature needs the data and why.
+- Which minimal attributes are required for that feature.
+- Which attributes serve only optional features.
+- Data type, source, freshness, and semantics of each attribute.
+- How missing or disallowed attributes are handled.
+- Who approves changes, who owns the data, and who operates the integration.
 
-Một bảng minh họa cho cổng học tập:
+An illustrative table for a learning portal:
 
-| Thuộc tính | Nhu cầu | Quyết định minh họa |
+| Attribute | Need | Illustrative Decision |
 |---|---|---|
-| Định danh chủ thể trong phạm vi ứng dụng | Liên kết đúng tài khoản | Bắt buộc theo hợp đồng định danh |
-| Tên hiển thị | Cá nhân hóa giao diện | Tùy chọn; có thể dùng tên hiển thị cục bộ |
-| Ngôn ngữ | Chọn giao diện | Tùy chọn; có giá trị mặc định phù hợp khi thiếu |
-| Email | Gửi thông báo theo tính năng đã duyệt | Chỉ phát hành nếu nhu cầu và điều kiện được đáp ứng |
-| Toàn bộ group nội bộ | Không cần cho đăng nhập cơ bản | Không phát hành |
-| Ngày sinh, địa chỉ nhà | Không phục vụ chức năng đã xác định | Không phát hành |
+| Application-scoped subject identifier | Correctly link account | Required per identity contract |
+| Display name | Personalize UI | Optional; local display name may be used |
+| Language | Select UI language | Optional; sensible default when missing |
+| Email | Send notifications per approved feature | Release only if need and conditions are satisfied |
+| All internal groups | Not needed for basic sign-in | Do not release |
+| Date of birth, home address | Serves no defined feature | Do not release |
 
-Không đánh dấu tất cả thuộc tính là bắt buộc chỉ để giảm số trường hợp ứng dụng phải xử lý. Thiết kế ứng dụng phải chấp nhận sự vắng mặt của những dữ liệu không thực sự cần thiết.
+Do not mark all attributes as required just to reduce the number of edge cases the application must handle. Application design must tolerate the absence of data that is not genuinely needed.
 
-### 5.2. Ưu tiên kết quả dẫn xuất khi đủ dùng
+### 5.2. Preferring Derived Results When Sufficient
 
-Nếu một chức năng chỉ cần biết “đủ điều kiện sử dụng dịch vụ”, có thể cân nhắc phát hành kết quả đã dẫn xuất thay vì toàn bộ dữ liệu nguồn, miễn là phép biến đổi và ý nghĩa kết quả được quản trị rõ ràng.
+If a feature only needs to know "eligible to use the service," consider releasing a derived result instead of the entire source data, provided the transformation and result semantics are clearly governed.
 
-Ví dụ, một ứng dụng chỉ cần biết người dùng có quyền sử dụng khóa học nội bộ có thể nhận một entitlement dành riêng cho ứng dụng. Gửi toàn bộ cây đơn vị, chức danh và nhóm tổ chức thường là phạm vi rộng hơn nhu cầu đó.
+For instance, an application that only needs to know whether a user may access internal courses can receive an application-specific entitlement. Sending the entire org tree, job titles, and organizational groups usually exceeds that need.
 
-Thuộc tính dẫn xuất vẫn có thể tiết lộ thông tin hoặc ảnh hưởng quyết định cấp quyền. Nó cần nguồn đáng tin, độ mới, chủ sở hữu, hợp đồng và cách xử lý lỗi; không tự trở thành dữ liệu vô hại chỉ vì đã được rút gọn.
+Derived attributes can still disclose information or influence authorization decisions. They require a trusted source, freshness, owner, contract, and error handling; they do not automatically become harmless merely because they are condensed.
 
-## 6. Quy tắc mặc định và thứ tự đánh giá
+## 6. Default Rules and Evaluation Order
 
-Một thiết kế thường bắt đầu từ **không phát hành thuộc tính chưa được cho phép rõ ràng cho bên nhận và đường truyền tương ứng**.
+A design typically starts from **do not release attributes not explicitly permitted for the corresponding recipient and channel**.
 
-Có thể mô hình hóa việc đánh giá như sau:
+Evaluation can be modeled as follows:
 
 ```text
-1. Xác minh bên nhận và ngữ cảnh của yêu cầu.
-2. Lấy hợp đồng thuộc tính đã duyệt cho bên nhận và loại thông điệp.
-3. Xác định tập ứng viên từ hợp đồng và yêu cầu hợp lệ.
-4. Áp dụng giới hạn theo chủ thể, tenant, mục đích và ngữ cảnh.
-5. Kiểm tra nguồn, độ mới và các điều kiện bổ sung.
-6. Tạo các giá trị được phép, bao gồm biến đổi đã phê duyệt.
-7. Kiểm tra yêu cầu bắt buộc của hợp đồng đầu ra.
-8. Phát hành tập đã lọc hoặc trả kết quả lỗi phù hợp.
-9. Ghi bằng chứng quyết định với dữ liệu tối thiểu cần thiết.
+1. Verify recipient and request context.
+2. Retrieve approved attribute contract for recipient and message type.
+3. Determine candidate set from contract and valid request.
+4. Apply restrictions by subject, tenant, purpose, and context.
+5. Check source, freshness, and additional conditions.
+6. Produce permitted values, including approved transformations.
+7. Check required fields of the output contract.
+8. Release filtered set or return appropriate error result.
+9. Record decision evidence with minimal required data.
 ```
 
-Tập ứng viên có thể bao gồm thuộc tính định danh bắt buộc theo hợp đồng, không chỉ những thuộc tính mà client liệt kê tùy chọn trong request. Cơ chế request không được mở rộng tập cho phép của bên nhận.
+The candidate set may include identifying attributes required by the contract, not only optional attributes listed by the client in the request. Request parameters must never expand the recipient's permitted set.
 
-Các quy tắc xung đột phải có ngữ nghĩa rõ ràng: ví dụ một quy tắc từ chối cụ thể có thể được thiết kế để ưu tiên hơn một quy tắc cho phép tổng quát. Đây là lựa chọn phải được khai báo và kiểm chứng trong hệ thống chính sách; không mặc định mọi policy engine đều xử lý giống nhau.
+Conflicting rules must have clear semantics: for example, a specific deny rule may be designed to take precedence over a general allow rule. This is a choice that must be declared and verified in the policy system; do not assume every policy engine resolves conflicts identically.
 
-Nếu thuộc tính bắt buộc không được phép phát hành hoặc nguồn không đủ tin cậy, không âm thầm dùng dữ liệu khác hay mở rộng quyền để luồng “chạy được”. Cần áp dụng cách thất bại đã xác định trong giao thức và hợp đồng tích hợp.
+If a required attribute is disallowed or its source is insufficiently trusted, do not silently fall back to other data or widen permissions just so the flow "keeps working." Apply the failure behavior defined in the protocol and integration contract.
 
-Với thuộc tính tùy chọn, có thể bỏ thuộc tính khi không đủ điều kiện và để tính năng tương ứng suy giảm theo thiết kế. Ứng dụng phải phân biệt thiếu dữ liệu với một giá trị nghiệp vụ như `false` hoặc chuỗi rỗng.
+For optional attributes, omit the attribute when conditions are not met and let the corresponding feature degrade as designed. Applications must distinguish missing data from business values like `false` or an empty string.
 
-## 7. Ví dụ chính sách cho một ứng dụng
+## 7. Example Policy for an Application
 
-Ví dụ sau là schema tự đặt để diễn giải thiết kế, không phải cấu hình có thể dùng trực tiếp cho một sản phẩm IAM:
+The following example uses an invented schema to explain design, not configuration ready for direct use in a specific IAM product:
 
 ```yaml
 policyId: learning-portal-attribute-release
@@ -168,115 +168,115 @@ audit:
   includeAttributeValues: false
 ```
 
-Những tên như `subjectConditionsSatisfied` đại diện cho điều kiện cần được định nghĩa cụ thể trong triển khai. Không dùng một nhãn mơ hồ thay cho quy tắc có thể kiểm chứng.
+Names such as `subjectConditionsSatisfied` represent conditions that must be concretely defined in implementation. Do not use a vague label in place of a verifiable rule.
 
-Trong tình huống email không đủ điều kiện, phản hồi minh họa có thể chỉ gồm:
+In a scenario where email does not meet conditions, an illustrative response might only contain:
 
 ```json
 {
   "subjectForRecipient": "lp-subject-example-7f3a",
-  "displayName": "Người học A",
+  "displayName": "Learner A",
   "preferredLanguage": "vi"
 }
 ```
 
-Ứng dụng vẫn có thể liên kết tài khoản bằng định danh được cấp trong đúng ngữ cảnh, hiển thị tên và dùng giao diện tiếng Việt. Tính năng thông báo email phải xử lý trường hợp không có email theo hợp đồng của nó.
+The application can still link the account using the issued identifier in the right context, display the name, and render the Vietnamese interface. The email notification feature must handle the absence of email per its contract.
 
-Nếu client xin thêm `fullDirectoryGroups`, hệ thống không phát hành chỉ vì thuộc tính tồn tại trong directory. Nếu một client chưa đăng ký sao chép cùng yêu cầu, nó cũng không được hưởng chính sách của `learning-portal`.
+If the client additionally requests `fullDirectoryGroups`, the system does not release it merely because the attribute exists in the directory. If an unregistered client copies the same request, it likewise does not inherit `learning-portal`'s policy.
 
-Thay đổi môi trường hoặc thêm đường API mới cần quyết định quản trị riêng phù hợp. Không tự cho production và development dùng chung quyền nhận thuộc tính nhạy cảm.
+Environment changes or adding new API paths require separate appropriate governance decisions. Do not automatically grant production and development the same permissions to receive sensitive attributes.
 
-## 8. Áp dụng trong token và liên kết danh tính
+## 8. Application in Tokens and Identity Federation
 
-### 8.1. Claim, scope và bên nhận
+### 8.1. Claims, Scopes, and Recipients
 
-Trong các tích hợp dựa trên token, scope và yêu cầu claim là những đầu vào của quá trình đánh giá, không phải bằng chứng rằng client được nhận mọi thuộc tính tương ứng.
+In token-based integrations, scopes and claim requests are inputs to evaluation, not proof that the client is entitled to receive all corresponding attributes.
 
-Ví dụ, một ứng dụng yêu cầu thông tin hồ sơ vẫn phải chịu giới hạn phát hành dành cho ứng dụng đó. Tập dữ liệu thực tế cần tuân theo giao thức, quyền đã được cấp và chính sách của nhà cung cấp danh tính.
+For example, an application requesting profile info is still subject to release restrictions designated for that application. The actual dataset must follow the protocol, granted permissions, and identity provider policies.
 
-Không dùng một cấu hình “mọi claim cho mọi client” chỉ để đơn giản hóa tích hợp. ID token, access token và phản hồi hồ sơ có mục đích, bên nhận và cách sử dụng khác nhau. Một claim cần cho resource server không mặc nhiên cần xuất hiện trong token dành cho client hoặc trong mọi phản hồi hồ sơ.
+Do not use an "all claims for all clients" configuration just to simplify integration. ID tokens, access tokens, and profile responses have distinct purposes, recipients, and uses. A claim needed by a resource server does not automatically belong in a client-facing token or in every profile response.
 
-Với thông điệp liên kết danh tính, mapping thuộc tính cũng phải được ràng buộc với bên nhận đã cấu hình và xác minh. Không phát hành dựa trên một địa chỉ đích hoặc tên service provider do đầu vào chưa được kiểm chứng cung cấp.
+With identity federation messages, attribute mappings must also be bound to configured and verified recipients. Do not release based on a destination URL or service provider name supplied by unverified input.
 
-### 8.2. Chữ ký không tạo ra tính bí mật
+### 8.2. Signatures Do Not Create Confidentiality
 
-Chữ ký bảo vệ tính toàn vẹn và hỗ trợ kiểm chứng nguồn theo cơ chế được sử dụng; nó không tự làm nội dung claim trở nên bí mật đối với mọi bên cầm token.
+Signatures protect integrity and support source verification per the mechanism used; they do not automatically make claim contents secret from any party holding the token.
 
-Một token có chữ ký vẫn có thể chứa dữ liệu mà bên nhận hoặc người có được token đọc được, tùy định dạng và cơ chế bảo vệ. Mã hóa đường truyền cũng không ngăn bên nhận hợp lệ đọc hoặc lưu lại nội dung sau khi nhận.
+A signed token can still contain data readable by the recipient or anyone obtaining the token, depending on format and protection mechanisms. Transport encryption also does not prevent a legitimate recipient from reading or storing contents after receipt.
 
-Vì vậy, cần giảm dữ liệu trước khi phát hành. Không đưa thông tin nhạy cảm không cần thiết vào token rồi coi chữ ký hoặc HTTPS là lý do đủ để bỏ qua ranh giới chia sẻ.
+Therefore, minimize data before issuance. Do not put unnecessary sensitive information into tokens and then treat signatures or HTTPS as sufficient reason to bypass sharing boundaries.
 
-### 8.3. Nhất quán giữa các đường truy cập
+### 8.3. Consistency Across Access Channels
 
-Kiểm tra cả token, phản hồi hồ sơ, provisioning, API directory và các kênh liên quan mà cùng bên nhận có thể sử dụng. Mỗi đường có hợp đồng riêng nhưng phải giữ các giới hạn chia sẻ đã được xác định.
+Inspect tokens, profile responses, provisioning, directory APIs, and related channels that the same recipient can use. Each channel has its own contract yet must preserve the established sharing boundaries.
 
-Nếu email bị giới hạn ở một đường, cần xem bên nhận có thể lấy lại nó qua một quyền API rộng hơn hay không. Việc cần sửa có thể là quyền API, mapping hoặc hợp đồng tích hợp, không chỉ một bộ lọc claim.
+If email is restricted on one channel, check whether the recipient can still fetch it via a broader API permission. What needs fixing may be an API permission, mapping, or integration contract, not merely a claim filter.
 
-## 9. Định danh theo bên nhận và nguy cơ liên kết chéo
+## 9. Recipient-Scoped Identifiers and Cross-Correlation Risk
 
-Một định danh toàn cục dùng ở nhiều ứng dụng làm việc nối dữ liệu giữa các bên dễ hơn. Khi phù hợp với thiết kế giao thức và nhu cầu liên kết, có thể dùng định danh khác nhau theo bên nhận hoặc một nhóm bên nhận được quản trị.
+A global identifier used across multiple applications makes joining data across parties easier. When compatible with protocol design and linking needs, distinct identifiers can be used per recipient or per governed group of recipients.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```text
-Cùng một tài khoản trong nguồn danh tính
-    -> cổng học tập: subject LP-A1
-    -> hệ thống đặt phòng: subject MR-B8
+Same account in identity source
+    -> learning portal: subject LP-A1
+    -> room booking system: subject MR-B8
 ```
 
-Các giá trị chỉ là ví dụ, không mô tả thuật toán tạo định danh. Triển khai cần bảo đảm tính ổn định, đúng phạm vi, tránh gán lại gây nhầm tài khoản và có quy trình migration khi thay đổi cấu hình.
+These values are illustrative only and do not describe an identifier generation algorithm. Implementations must ensure stability, proper scoping, avoid reassignments that confuse accounts, and establish migration procedures when configuration changes.
 
-Việc dùng định danh theo bên nhận có thể giảm khả năng liên kết trực tiếp, nhưng không bảo đảm ẩn danh. Nếu cả hai bên vẫn nhận cùng email hoặc những tổ hợp thuộc tính đủ đặc trưng, chúng vẫn có thể liên kết dữ liệu.
+Using recipient-scoped identifiers can reduce direct linkability, but does not guarantee anonymity. If both sides still receive the same email or sufficiently distinctive combinations of attributes, they can still correlate data.
 
-Băm email rồi dùng kết quả như một định danh chung cũng không tự đạt mục tiêu này. Dữ liệu đầu vào có thể dễ đoán, và một giá trị chung vẫn cho phép nối dữ liệu giữa các ứng dụng.
+Hashing email and using the result as a shared identifier also fails to achieve this goal on its own. Input data can be guessable, and a shared value still enables joining data across applications.
 
-Định danh cần được diễn giải trong ngữ cảnh nguồn phát hành và phạm vi tương ứng. Không dùng một tên hiển thị, email có thể thay đổi hoặc định danh ngoài ngữ cảnh như bằng chứng duy nhất để nối hai tài khoản.
+Identifiers must be interpreted in the context of their issuer and corresponding scope. Do not use a display name, changeable email, or out-of-context identifier as sole proof to link two accounts.
 
-## 10. Consent, mục đích và thuộc tính bắt buộc
+## 10. Consent, Purpose, and Required Attributes
 
-Một số luồng chia sẻ có thể có lựa chọn của người dùng. Nếu áp dụng, giao diện cần giải thích bên nhận, mục đích và nhóm dữ liệu theo ngôn ngữ dễ hiểu, đồng thời phản ánh đúng quyết định kỹ thuật.
+Some sharing flows may involve user choices. Where applicable, the UI should explain the recipient, purpose, and data categories in clear language while accurately reflecting technical decisions.
 
-Lựa chọn của người dùng không được làm client vượt tập thuộc tính mà tổ chức cho phép nhận. Ngược lại, việc client có trong danh sách được phép cũng không tự đáp ứng mọi điều kiện liên quan đến chủ thể và mục đích.
+User choices must not allow a client to exceed the attribute set the organization permits it to receive. Conversely, a client being on an allowlist does not automatically satisfy conditions related to the subject and purpose.
 
-Không coi một lần đăng nhập thành công là sự đồng ý không giới hạn cho mọi chia sẻ về sau. Cần quản trị phạm vi, trạng thái và thay đổi lựa chọn theo cơ chế của hệ thống.
+Do not treat a single successful login as unlimited consent for all future sharing. Manage scope, status, and choice changes via system mechanisms.
 
-Với thuộc tính được gọi là bắt buộc, phải kiểm tra tính bắt buộc ở cấp chức năng. Nếu chỉ tính năng gửi thông báo cần email thì có thể thiết kế để thiếu email chỉ ảnh hưởng tính năng đó, thay vì buộc toàn bộ chức năng đăng nhập phải nhận email.
+For attributes labeled as required, check necessity at the feature level. If only the notification feature needs email, design so that lacking email affects only that feature rather than forcing the entire login flow to receive email.
 
-Nếu một chức năng thực sự không thể thực hiện khi thiếu dữ liệu cần thiết, hệ thống cần thể hiện rõ giới hạn và trả kết quả phù hợp. Không dùng thông báo mơ hồ để che việc ứng dụng đang yêu cầu quá nhiều dữ liệu.
+If a feature genuinely cannot execute without necessary data, the system should clearly indicate the limitation and return an appropriate result. Do not use vague messages to hide that an application is demanding excessive data.
 
-Mục đích cũng phải được kiểm soát sau khi chia sẻ. Chính sách phát hành chỉ quyết định thời điểm đưa dữ liệu ra; nó không tự bảo đảm bên nhận sẽ lưu, sử dụng và chia sẻ tiếp đúng mục đích. Những nghĩa vụ này cần được thể hiện trong quản trị ứng dụng và các kiểm soát ở bên nhận.
+Purpose must also be controlled after sharing. Release policy governs only the moment data leaves; it does not by itself ensure the recipient stores, uses, and onward-shares properly for the intended purpose. Those obligations must be reflected in application governance and recipient-side controls.
 
-## 11. Nguồn dữ liệu, độ mới và vòng đời quyền
+## 11. Data Provenance, Freshness, and Permission Lifecycle
 
-### 11.1. Thuộc tính đúng phải đến từ nguồn phù hợp
+### 11.1. Accurate Attributes Must Come from Appropriate Sources
 
-Một trường do người dùng tự nhập không nên được dùng như thuộc tính đáng tin để cấp quyền quan trọng nếu chưa có quy trình kiểm chứng tương ứng. Cần ghi rõ nguồn nào sở hữu từng thuộc tính và hệ thống nào được phép cập nhật nó.
+A self-entered user field should not be used as a trusted attribute for granting critical permissions without an appropriate verification workflow. Clearly document which source owns each attribute and which systems are allowed to update it.
 
-Các giá trị như email đã được kiểm chứng, trạng thái làm việc hoặc vai trò cần giữ đúng ngữ nghĩa. Việc một địa chỉ từng được kiểm chứng không tự chứng minh mọi thông tin danh tính khác hoặc quyền sở hữu địa chỉ ở mọi thời điểm trong tương lai.
+Values such as verified email, employment status, or roles must preserve exact semantics. That an address was once verified does not automatically prove every other identity detail or ownership of that address at every point in the future.
 
-Khi nhiều nguồn mâu thuẫn, chính sách phải có thứ tự ưu tiên hoặc cách thất bại rõ ràng. Không tùy tiện lấy giá trị có vẻ đầy đủ nhất chỉ để hoàn tất phản hồi.
+When multiple sources conflict, policy must define a precedence order or an explicit failure mode. Do not arbitrarily pick whichever value looks most complete just to finish a response.
 
-### 11.2. Cache và token tạo ra độ trễ của thay đổi
+### 11.2. Caches and Tokens Introduce Change Lag
 
-Một token hoặc thông điệp có thể phản ánh snapshot của thuộc tính tại thời điểm phát hành. Sau khi nhân viên chuyển bộ phận hoặc bị thu hồi vai trò, bản đã được phát hành có thể vẫn tồn tại ở client, cache hoặc resource server.
+A token or message may reflect a snapshot of attributes at issuance time. After an employee transfers departments or has a role revoked, already-issued artifacts may persist in clients, caches, or resource servers.
 
-Vì vậy, thay policy không đồng nghĩa dữ liệu đã chia sẻ lập tức biến mất. Cần xác định thời hạn token, cache, cơ chế cập nhật, kiểm tra trạng thái hoặc thu hồi được hỗ trợ và khả năng xử lý tại bên nhận.
+Therefore, changing a policy does not mean previously shared data vanishes instantly. Define token lifetimes, caching, update mechanisms, supported status checks or revocation, and recipient-side handling capabilities.
 
-Thuộc tính dùng cho quyết định nhạy cảm cần độ mới phù hợp. Việc phát hành tối thiểu vẫn không khắc phục được một claim cấp quyền đã quá cũ.
+Attributes used for sensitive decisions require appropriate freshness. Minimal issuance still cannot compensate for an authorization claim that is too stale.
 
-### 11.3. Người dùng và workload có hợp đồng khác nhau
+### 11.3. Users and Workloads Have Different Contracts
 
-Workload thường cần định danh dịch vụ, phạm vi sử dụng và những thuộc tính phục vụ authorization cho chính nó. Không sao chép hồ sơ người sở hữu workload, email cá nhân hoặc toàn bộ nhóm của người tạo vào token dịch vụ theo mặc định.
+Workloads typically need a service identifier, usage scope, and attributes serving authorization for the workload itself. Do not copy the workload owner's profile, personal email, or all creator groups into service tokens by default.
 
-Nếu workload hành động thay người dùng, cần mô hình hóa sự ủy quyền và các chủ thể liên quan theo cơ chế của hệ thống. Không gộp danh tính workload với danh tính con người chỉ vì chúng cùng xuất hiện trong một quy trình.
+If a workload acts on behalf of a user, model delegation and the involved principals according to the system's mechanisms. Do not merge workload identity with human identity merely because both appear in the same workflow.
 
-## 12. Audit quyết định mà không nhân bản dữ liệu nhạy cảm
+## 12. Auditing Decisions Without Duplicating Sensitive Data
 
-Bản ghi audit có thể lưu định danh chính sách, phiên bản, bên nhận, loại đường truyền, thời gian, nhóm thuộc tính được cho phép hoặc từ chối và mã lý do phù hợp.
+Audit records can store policy identifier, version, recipient, channel type, timestamp, permitted or denied attribute groups, and appropriate reason codes.
 
-Việc điều tra thường cần biết **đã phát hành loại dữ liệu gì, theo chính sách nào và cho ai**, không nhất thiết cần lưu lại toàn bộ giá trị của từng thuộc tính trong log phổ thông.
+Investigations typically need to know **what categories of data were released, under which policy, and to whom**—they do not necessarily need the full value of every attribute saved in general logs.
 
-Một bản ghi minh họa:
+An illustrative record:
 
 ```text
 policy=learning-portal-attribute-release
@@ -289,33 +289,33 @@ reason=email_conditions_not_satisfied
 decision=partial_release_optional_attribute_omitted
 ```
 
-Đây là ví dụ về ý nghĩa audit, không phải định dạng bắt buộc. Những tham chiếu tới chủ thể hoặc giao dịch, nếu cần, phải nằm trong cơ chế được phân quyền và có giới hạn dữ liệu thích hợp.
+This illustrates audit semantics, not a mandatory format. References to subjects or transactions, if needed, must sit within authorized mechanisms with appropriate data restrictions.
 
-Không log toàn bộ token, header xác thực, mật khẩu, secret hoặc response body chỉ để chứng minh bộ lọc đã chạy. Quyền xem audit, sửa policy và phê duyệt thay đổi cũng cần được quản trị; người có thể sửa chính sách có thể làm thay đổi ranh giới chia sẻ dữ liệu.
+Do not log entire tokens, authorization headers, passwords, secrets, or response bodies just to prove the filter ran. Permissions to view audits, edit policies, and approve changes must also be governed; someone able to modify policies can alter data-sharing boundaries.
 
-## 13. Quản lý thay đổi và các tình huống kiểm chứng
+## 13. Change Management and Verification Scenarios
 
-Một thay đổi thêm claim có thể tác động đến quyền riêng tư, kích thước token, hợp đồng ứng dụng và quyết định authorization. Cần có phiên bản, người chịu trách nhiệm, lý do nghiệp vụ, phạm vi triển khai và cách khôi phục phù hợp.
+A change that adds a claim can affect privacy, token size, application contracts, and authorization decisions. Version control, an accountable owner, business justification, rollout scope, and appropriate rollback plans are required.
 
-Kiểm chứng cả trường hợp được phép và những ranh giới phải từ chối:
+Verify both permitted cases and boundaries that must be denied:
 
-| Tình huống | Kết quả cần kiểm chứng |
+| Scenario | Outcome to Verify |
 |---|---|
-| Client hợp lệ chỉ cần định danh và ngôn ngữ | Chỉ có các thuộc tính trong hợp đồng được đáp ứng điều kiện |
-| Client yêu cầu thêm dữ liệu không có trong danh sách | Không mở rộng quyền phát hành theo request |
-| Client chưa đăng ký hoặc không xác minh được | Không dùng chính sách của client khác |
-| Thuộc tính tùy chọn không được phép chia sẻ | Bị bỏ đúng cách; ứng dụng xử lý theo hợp đồng |
-| Thiếu thuộc tính bắt buộc hoặc nguồn không đáng tin | Không phát hành một kết quả giả đầy đủ |
-| Subject và recipient thuộc tenant không được phép kết nối | Ranh giới tenant được bảo toàn |
-| Một điều kiện cho phép và một điều kiện từ chối cùng khớp | Kết quả theo đúng ngữ nghĩa kết hợp chính sách đã công bố |
-| API hồ sơ hoặc provisioning có đường lấy dữ liệu khác | Không vô tình vượt giới hạn chia sẻ qua đường phụ |
-| Email hoặc tên hiển thị thay đổi | Không nối nhầm tài khoản chỉ dựa trên thuộc tính có thể đổi |
-| Hai ứng dụng dùng định danh theo bên nhận | Tính ổn định và phạm vi giữ đúng hợp đồng |
-| Vai trò hoặc trạng thái chủ thể vừa thay đổi | Độ mới, cache và vòng đời token được xử lý theo thiết kế |
-| Policy mới bị cấu hình lỗi hoặc không tải được | Không fallback sang phát hành tất cả thuộc tính |
-| Audit và telemetry được bật | Không chứa credential hoặc bản sao dữ liệu nhạy cảm không cần thiết |
-| Workload yêu cầu token | Không tự kèm hồ sơ cá nhân của người sở hữu |
+| Valid client needs only identifier and language | Only contract attributes whose conditions are met |
+| Client requests extra data not on allowlist | Release permissions do not expand per request |
+| Unregistered or unverified client | Does not fall back to another client's policy |
+| Optional attribute not permitted to share | Properly omitted; application handles per contract |
+| Missing required attribute or untrusted source | Does not issue a falsely complete result |
+| Subject and recipient belong to tenants disallowed from connecting | Tenant boundaries preserved |
+| Both an allow condition and a deny condition match | Result follows declared policy combination semantics |
+| Profile API or provisioning has another data retrieval path | Does not inadvertently bypass sharing limits via side channel |
+| Email or display name changes | Does not mis-link accounts based solely on mutable attributes |
+| Two applications use recipient-scoped identifiers | Stability and scoping maintain contract |
+| Subject role or status just changed | Freshness, caching, and token lifecycle handled per design |
+| New policy misconfigured or fails to load | Does not fall back to releasing all attributes |
+| Audit and telemetry enabled | No credentials or unnecessary sensitive data copies appear |
+| Workload requests token | Does not automatically include owner's personal profile |
 
-Có thể kiểm chứng bằng dữ liệu tổng hợp thay cho hồ sơ thật khi phù hợp. Đánh giá kết quả ở cả nơi phát hành và nơi nhận: một phản hồi tối thiểu vẫn cần ứng dụng nhận sử dụng đúng, không tự suy ra quyền hoặc đi tìm lại dữ liệu bị giới hạn qua một kênh khác.
+Synthetic data can be used for verification instead of real profiles where appropriate. Evaluate outcomes at both issuer and recipient: a minimal response still requires the receiving application to use it properly without inferring permissions or fetching restricted data through another channel.
 
-Attribute release policy biến nhu cầu “ứng dụng cần biết ai đang truy cập” thành một hợp đồng chia sẻ danh tính có giới hạn. Hợp đồng đó phải chỉ rõ bên nhận, dữ liệu, mục đích, điều kiện, nguồn và vòng đời, để hệ thống IAM hỗ trợ xác thực và cấp quyền mà không phát hành hồ sơ rộng hơn nhu cầu đã được xác định.
+An attribute release policy turns "the application needs to know who is accessing" into a bounded identity-sharing contract. That contract must specify recipients, data, purposes, conditions, sources, and lifecycles so the IAM system supports authentication and authorization without releasing a broader profile than the established need.

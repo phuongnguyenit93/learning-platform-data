@@ -1,60 +1,60 @@
-# Kiểm thử tải đăng nhập, làm mới và quản trị
+# Load Testing Login, Refresh, and Administration
 
-Một cụm Keycloak có thể hiển thị trang đăng nhập nhanh nhưng vẫn nghẽn khi nhiều ứng dụng refresh token cùng lúc hoặc khi tác vụ quản trị tạo hàng loạt người dùng. Kiểm thử tải cần mô phỏng đúng luồng, đúng dữ liệu và đúng trạng thái phiên để xác định năng lực phục vụ, điểm suy giảm và khả năng phục hồi.
+A Keycloak cluster may render the login page quickly yet still bottleneck when many applications refresh tokens concurrently or when administrative jobs create batches of users. Load testing must simulate accurate flows, data, and session states to establish serving capacity, degradation points, and recoverability.
 
-Trong chương **HA và hiệu năng**, bài này xây dựng phương pháp kiểm thử ba nhóm workload: đăng nhập, làm mới token và quản trị. Nội dung áp dụng cho nền tảng quản lý danh tính tập trung Keycloak nói chung, không đi vào lập trình Java hay Spring.
+Within the **HA and Performance** chapter, this lesson builds a testing methodology for three workload groups: login, token refresh, and administration. The content applies to Keycloak as a centralized identity management platform in general, without delving into Java or Spring programming.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Chuyển mục tiêu tải thành các kịch bản danh tính có thể đo và kiểm chứng.
-- Phân biệt số user, số phiên, tốc độ bắt đầu luồng và HTTP request/giây.
-- Thiết kế dữ liệu và token riêng cho từng người dùng ảo.
-- Đo đúng đăng nhập thành công, refresh thành công và thao tác quản trị đúng kết quả.
-- Chọn mô hình phát tải, pha thử và tiêu chí dừng phù hợp.
-- Liên hệ lỗi/độ trễ với CPU, database, cache, pool, proxy và hệ thống liên kết.
+- Translate load targets into measurable and verifiable identity scenarios.
+- Distinguish user counts, session counts, flow arrival rates, and HTTP requests/second.
+- Design per-virtual-user data and tokens cleanly.
+- Measure login success, refresh success, and accurate admin operation outcomes properly.
+- Choose appropriate load generation models, test phases, and stop criteria.
+- Correlate errors/latency to CPU, database, caches, pools, proxies, and linked systems.
 
-Không có một con số request/giây đại diện cho mọi deployment. Kết quả chỉ có ý nghĩa khi đi cùng phiên bản, artifact, cấu hình bảo mật, topology, dữ liệu và mix workload đã dùng.
+No single requests/second number represents every deployment. Results carry meaning only alongside the version, artifacts, security configuration, topology, dataset, and workload mix used.
 
-## 2. Xác định câu hỏi trước khi chạy
+## 2. Define Questions Before Running
 
-Một phép thử cần trả lời câu hỏi cụ thể, chẳng hạn:
+A test needs to answer specific questions, such as:
 
-- Cụm có đáp ứng giờ cao điểm với mức lỗi và độ trễ đã thống nhất không?
-- Khi mất một node, năng lực còn lại có đủ cho tải mục tiêu không?
-- Refresh token có gây tải database vượt ngân sách không?
-- Tác vụ quản trị hàng loạt có ảnh hưởng đăng nhập ngoài mức cho phép không?
-- Sau một đợt quá tải, queue và latency có trở về bình thường không?
+- Does the cluster handle peak hours within agreed error and latency limits?
+- When one node is lost, is remaining capacity sufficient for target load?
+- Do refresh tokens drive database load over budget?
+- Do bulk admin operations degrade logins beyond acceptable bounds?
+- After an overload wave, do queues and latency return to normal?
 
-Ghi rõ điều kiện chấp nhận theo từng luồng. Ví dụ một tổ chức có thể yêu cầu p95 riêng cho login, refresh và admin operation, cùng giới hạn lỗi bất ngờ. Các ngưỡng đó là mục tiêu nội bộ dựa trên nhu cầu, không phải mặc định Keycloak.
+Specify acceptance criteria per flow. For instance, an organization might require separate p95 targets for login, refresh, and admin operations, alongside unexpected-error caps. Those thresholds are internal targets based on needs, not Keycloak defaults.
 
-### Đơn vị đo phải rõ
+### Units of Measurement Must Be Clear
 
-| Đơn vị | Ý nghĩa |
+| Unit | Meaning |
 |---|---|
-| User trong dataset | Số tài khoản có thể dùng cho phép thử |
-| Phiên đang tồn tại | Trạng thái session cần được hệ thống giữ/phục vụ |
-| Người dùng ảo đang hoạt động | Các tác nhân hiện đang thực hiện hoặc chờ trong kịch bản |
-| Login bắt đầu/giây | Tốc độ đưa luồng đăng nhập mới vào hệ thống |
-| Login thành công/giây | Tốc độ hoàn tất đúng cả luồng theo điều kiện kiểm tra |
-| HTTP request/giây | Tổng request, có thể nhiều request cho một login |
-| Refresh/giây | Số lần làm mới token, không bằng số lần đăng nhập |
-| Admin operation/giây | Đơn vị nghiệp vụ quản trị đã định nghĩa, có thể gồm nhiều API call |
+| Users in dataset | Accounts available for the test |
+| Active existing sessions | Session state the system must retain/serve |
+| Active virtual users | Actors currently executing or waiting in a scenario |
+| Logins started/second | Rate at which new login flows enter the system |
+| Successful logins/second | Rate completing the entire flow under verification checks |
+| HTTP requests/second | Total requests, potentially many per single login |
+| Refreshes/second | Token refresh operations, distinct from login counts |
+| Admin operations/second | Defined admin business units, potentially spanning multiple API calls |
 
-50.000 người dùng trong database không có nghĩa 50.000 người đăng nhập đồng thời. Một lần đăng nhập nhiều bước cũng không tương đương một POST đến token endpoint.
+50,000 users in the database does not mean 50,000 concurrent logins. A multi-step login also does not equate to a single POST to the token endpoint.
 
-## 3. Xây dựng ba workload riêng rồi kiểm tra tải trộn
+## 3. Build Three Separate Workloads, Then Test Mixed Load
 
-| Workload | Mục đích | Nguồn lực thường cần quan sát |
+| Workload | Purpose | Resources Typically Watched |
 |---|---|---|
-| Đăng nhập | Năng lực thực hiện luồng xác thực và cấp token | CPU kiểm tra credential, database/cache, luồng HTTP, IdP/LDAP nếu có |
-| Refresh | Năng lực phục vụ phiên và làm mới token lâu dài | Dữ liệu session, database/cache, pool, token processing |
-| Quản trị | Năng lực đọc/ghi cấu hình và dữ liệu danh tính | Database, transaction, invalidation, permission checks, pagination |
+| Login | Capacity to run authentication flows and issue tokens | Credential-check CPU, database/cache, HTTP paths, IdP/LDAP if present |
+| Refresh | Capacity to serve sessions and long-lived token renewal | Session data, database/cache, pools, token processing |
+| Administration | Capacity to read/write configuration and identity data | Database, transactions, invalidation, permission checks, pagination |
 
-Thử từng workload giúp xác định nút thắt. Thử trộn cho thấy chúng cạnh tranh như thế nào. Một hệ thống đạt mục tiêu khi chỉ refresh có thể suy giảm khi đồng thời có login bằng mật khẩu và đồng bộ user.
+Testing each workload isolates bottlenecks. Mixed testing reveals how they compete. A system meeting targets under refresh alone can degrade when password logins and user sync run concurrently.
 
-Mẫu khai báo kế hoạch dưới đây chỉ là **hợp đồng thử nghiệm**, không phải file cấu hình của một công cụ cụ thể:
+The plan declaration below is solely a **test contract**, not a config file for a specific tool:
 
 ```yaml
 workload:
@@ -71,68 +71,68 @@ workload:
     target_operations_per_second: 2
 ```
 
-Các số chỉ minh họa. Chu kỳ refresh 300 giây phải phù hợp token/session policy của bài thử; nó không tự được suy ra từ một thời hạn mặc định.
+Numbers are illustrative. The 300-second refresh cycle must match the test's token/session policy; it is not derived automatically from a default lifespan.
 
-## 4. Chuẩn bị môi trường và dataset đại diện
+## 4. Prepare a Representative Environment and Dataset
 
-Môi trường cần giống production ở những đặc điểm ảnh hưởng hành vi: phiên bản, build options, provider/theme, authentication flow, password policy, TLS/proxy, database engine, cache mode và topology.
+The environment must match production on traits affecting behavior: version, build options, providers/themes, authentication flows, password policies, TLS/proxies, database engine, cache mode, and topology.
 
-| Nhóm dữ liệu | Đặc điểm nên mô phỏng |
+| Data Group | Characteristics to Simulate |
 |---|---|
-| Realm/tenant | Số lượng và mức phân bố tải |
-| User | Số tài khoản, thuộc tính, loại credential, federation nếu dùng |
-| Role/group | Số lượng, quan hệ composite và membership đại diện |
-| Client/scope/mapper | Capability, kích thước token và mapper đang dùng |
-| Session | Online/offline theo nhu cầu, độ tuổi và số client session |
-| Tích hợp ngoài | IdP, LDAP, SMTP với độ trễ và giới hạn đã biết |
+| Realm/tenant | Count and load distribution |
+| Users | Account count, attributes, credential types, federation if used |
+| Roles/groups | Counts, composite relationships, and representative memberships |
+| Clients/scopes/mappers | Capabilities, token sizes, and active mappers |
+| Sessions | Online/offline per demand, age, and client session counts |
+| External integrations | IdP, LDAP, SMTP with known latency and limits |
 
-Không chỉ lặp trên một user và một client rồi coi đó là tải của hàng chục nghìn người. Cache rất nóng, tranh chấp cùng dữ liệu và chính sách giới hạn session có thể làm workload khác hẳn thực tế.
+Do not loop on a single user and single client and treat that as load from tens of thousands of users. Ultra-hot caches, lock contention on the same row, and session-limit policies can make the workload behave totally differently from reality.
 
-Sử dụng dữ liệu tổng hợp, credential thử riêng và endpoint ngoài được quản trị. Không gửi email, SMS hoặc xác thực tới hệ thống production của đối tác ngoài một kế hoạch được phép và có giới hạn rõ.
+Use synthetic data, dedicated test credentials, and controlled external endpoints. Never send emails, SMS, or authentications to external partner production systems outside an authorized, tightly bounded plan.
 
-### Tách chuẩn bị dữ liệu khỏi pha đo
+### Separate Data Preparation from the Measurement Phase
 
-Tạo user, hash password, client và session ban đầu có thể tiêu tốn nhiều tài nguyên. Nếu mục tiêu đang là đo steady-state refresh, không trộn toàn bộ chi phí tạo dataset vào cửa sổ đo mà không ghi nhận.
+Creating initial users, hashing passwords, clients, and sessions can consume heavy resources. If the goal is measuring steady-state refresh, do not mix dataset creation costs into the measurement window unrecorded.
 
-Ngược lại, nếu cần đo first-login hoặc provisioning, chi phí đó là một phần workload và phải được giữ. Ghi rõ điều kiện cache nóng/lạnh để kết quả có thể so sánh.
+Conversely, if measuring first-login or provisioning, that cost is part of the workload and must stay in scope. Record warm/cold cache conditions so results are comparable.
 
-Keycloak Benchmark có dataset provider cho môi trường thử. Tài liệu cảnh báo không cài provider này trên production vì endpoint tạo/xóa dữ liệu không được bảo vệ theo cơ chế dùng cho vận hành thông thường. [Keycloak Benchmark — Dataset Guide](https://www.keycloak.org/keycloak-benchmark/dataset-guide/latest/).
+Keycloak Benchmark includes a dataset provider for test environments. Documentation warns against installing this provider in production because data creation/deletion endpoints are not protected like standard operational endpoints. [Keycloak Benchmark — Dataset Guide](https://www.keycloak.org/keycloak-benchmark/dataset-guide/latest/).
 
-## 5. Kịch bản đăng nhập phải hoàn tất đúng luồng
+## 5. Login Scenarios Must Complete Full Protocol Flows
 
-Với ứng dụng dùng Authorization Code, một kịch bản có thể gồm:
+For applications using Authorization Code, a scenario may cover:
 
 ```text
-Tạo state, nonce và PKCE theo client/luồng
-    → mở authorization endpoint
-    → xử lý cookie và các bước đăng nhập cần thiết
-    → nhận callback đúng redirect URI
-    → kiểm tra state và lấy code một lần
-    → đổi code tại token endpoint
-    → kiểm tra token và kết quả danh tính mong đợi
+Generate state, nonce, and PKCE per client/flow
+    → open authorization endpoint
+    → handle cookies and required login steps
+    → receive callback matching redirect URI
+    → validate state and extract single-use code
+    → exchange code at token endpoint
+    → validate token and expected identity claims
 ```
 
-Công cụ cần giữ cookie và tham số chống giả mạo riêng cho từng tác nhân. Không hard-code code, state hoặc action URL của một lần đăng nhập rồi phát lại cho mọi user.
+Tools must maintain separate cookies and anti-forgery parameters per actor. Never hardcode a code, state, or action URL from one login and replay it across all users.
 
-### HTTP `200` chưa đủ là login thành công
+### HTTP `200` Alone Does Not Mean Login Succeeded
 
-Trang báo sai mật khẩu hoặc một trang đăng nhập mới có thể vẫn trả `200`. Cần kiểm tra callback, kết quả đổi code và nội dung token theo mục tiêu, chẳng hạn issuer/audience cần thiết, user thử và role/claim được mong đợi.
+A wrong-password page or a fresh login prompt can still return `200`. Verify the callback, code exchange outcome, and token contents per target, such as expected issuer/audience, test user, and expected roles/claims.
 
-Tách thời gian máy chủ xử lý khỏi think time của người dùng. Một người dừng 20 giây để nhập OTP là thời gian của luồng trải nghiệm, nhưng không thể quy toàn bộ 20 giây thành độ trễ xử lý request của Keycloak.
+Separate server processing time from user think time. A user pausing 20 seconds to enter an OTP is part of the experience flow, yet you cannot attribute all 20 seconds to Keycloak request latency.
 
-### Đúng kiểu đăng nhập đang triển khai
+### Match the Deployed Login Style
 
-Không thay browser Authorization Code bằng một grant đơn giản khác chỉ để dễ viết script rồi gọi đó là benchmark cùng luồng. Nếu hệ thống dùng PKCE, MFA, WebAuthn hoặc broker, ghi rõ phần nào được mô phỏng và phần nào chưa được công cụ tự động hóa.
+Do not swap browser Authorization Code for a simpler grant just to script easily and call it a benchmark of the same flow. If the system uses PKCE, MFA, WebAuthn, or brokering, document which parts are simulated and which are not automated by the tool.
 
-Một mock IdP giúp cô lập tải Keycloak, nhưng không đo khả năng phục vụ của IdP thật. Có thể cần hai phép thử: cô lập thành phần và end-to-end với giới hạn của các bên liên quan.
+A mock IdP isolates Keycloak load, yet it does not measure the real IdP's serving capacity. Two tests may be needed: component isolation and end-to-end within stakeholder limits.
 
-Không giảm độ mạnh password hashing hoặc bỏ kiểm tra bảo mật để đạt throughput cao hơn mà vẫn trình bày như cấu hình production. Với bad-login test, dùng kịch bản riêng và hiểu hành vi brute-force protection thay vì tắt nó tùy tiện.
+Do not weaken password hashing strength or drop security checks for higher throughput while presenting it as production config. For bad-login tests, use a separate scenario and understand brute-force protection behavior rather than disabling it arbitrarily.
 
-## 6. Refresh token là workload có trạng thái
+## 6. Token Refresh Is a Stateful Workload
 
-Kịch bản refresh cần bắt đầu từ phiên hợp lệ hoặc bộ dữ liệu phiên được chuẩn bị đúng. Mỗi tác nhân giữ token và trạng thái của chính mình.
+Refresh scenarios must start from valid sessions or properly prepared session datasets. Each actor tracks its own tokens and state.
 
-Mã giả:
+Pseudocode:
 
 ```text
 session = login_or_obtain_test_session()
@@ -150,216 +150,216 @@ while scenario_is_running:
         follow the configured protocol contract
 ```
 
-Nếu cấu hình cấp refresh token mới, phải cập nhật giá trị trong bộ nhớ cho lần sau. Không để nhiều tác nhân dùng chung một refresh token hoặc tự tạo refresh song song trên cùng phiên trừ khi mục tiêu là kiểm tra chính tình huống cạnh tranh đó.
+If configuration issues a new refresh token, update the in-memory value for the next iteration. Never share one refresh token across multiple actors or fire parallel refreshes on the same session unless testing that specific race condition.
 
-### Pacing theo hành vi client
+### Pacing by Client Behavior
 
-Với `S` phiên hoạt động, mỗi phiên refresh một lần trong chu kỳ thực tế `T` giây và được phân tán đều:
-
-```text
-Refresh trung bình mỗi giây ≈ S / T
-```
-
-Ví dụ 30.000 phiên, chu kỳ 300 giây:
+With `S` active sessions, each refreshing once per realistic period `T` seconds evenly staggered:
 
 ```text
-30000 / 300 = 100 refresh/giây
+Average refreshes per second ≈ S / T
 ```
 
-`T` phải là chu kỳ client thực sự chọn, phù hợp thời hạn access token và session. Đặt mọi tác nhân refresh cùng một thời điểm tạo burst khác với workload đã phân tán. Cả hai có thể cần thử, nhưng phải gắn tên và mục tiêu riêng.
+Example of 30,000 sessions on a 300-second cycle:
 
-### Phân loại lỗi đúng
+```text
+30000 / 300 = 100 refreshes/second
+```
 
-`invalid_grant` có thể do token hết hạn, token bị dùng sai, session đã logout, reuse/rotation policy hoặc lỗi trong script. Không gộp mọi lỗi này vào “máy chủ quá tải”.
+`T` must reflect the interval clients actually use, consistent with access token and session lifetimes. Having all actors refresh simultaneously produces a burst distinct from staggered steady load. Both may need testing, under distinct names and goals.
 
-Nếu request timeout sau khi server có thể đã xử lý, thử lại với token cũ có thể mang ngữ nghĩa khác. Mô phỏng retry giống client thực tế và ghi nhận trạng thái không chắc chắn, thay vì retry đến khi xanh rồi bỏ qua các lần lỗi.
+### Classify Errors Properly
 
-Keycloak Benchmark có kịch bản Authorization Code hỗ trợ refresh lặp theo chu kỳ và số lần được cấu hình; cần kiểm tra phiên bản công cụ cùng cách quản lý kết nối. [Keycloak Benchmark — AuthorizationCode scenario](https://www.keycloak.org/keycloak-benchmark/benchmark-guide/latest/scenario/authorization-code).
+`invalid_grant` can stem from expired tokens, misused tokens, logged-out sessions, reuse/rotation policies, or script bugs. Do not lump all of these under "server overloaded."
 
-## 7. Quản trị cần định nghĩa operation và kiểm tra side effect
+If a request times out after the server may have processed it, retrying with the old token can carry different semantics. Simulate realistic client retries and record indeterminate outcomes rather than retrying until green and discarding errors.
 
-“Admin API load” có thể là nhiều việc rất khác:
+Keycloak Benchmark provides an Authorization Code scenario supporting repeated refreshes at configured intervals and counts; check tool version and connection management behavior. [Keycloak Benchmark — AuthorizationCode scenario](https://www.keycloak.org/keycloak-benchmark/benchmark-guide/latest/scenario/authorization-code).
 
-| Operation | Điều cần xác nhận |
+## 7. Administration Requires Defining Operations and Checking Side Effects
+
+"Admin API load" can encompass very different tasks:
+
+| Operation | What to Confirm |
 |---|---|
-| List/search user | Pagination, bộ lọc, số bản ghi và kích thước response |
-| Đọc client/role | Đúng tài nguyên, quyền và cache state |
-| Tạo user/client | Tạo đúng một tài nguyên, định danh duy nhất, không bỏ sót lỗi |
-| Cập nhật thuộc tính hoặc quyền | Đọc lại và kiểm tra thay đổi thực sự có hiệu lực |
-| Thêm/xóa group membership | Quan hệ đúng, không tác động user ngoài bài thử |
-| Xóa tài nguyên thử | Chỉ xóa tài nguyên do run sở hữu và xác nhận kết quả |
+| List/search users | Pagination, filters, record counts, and response sizes |
+| Read client/role | Right resource, permissions, and cache state |
+| Create user/client | Exactly one resource created, unique ID, no missed errors |
+| Update attribute or permission | Re-read and verify the change actually took effect |
+| Add/remove group membership | Accurate relationships, no unintended users touched |
+| Delete test resources | Delete only resources owned by the run and confirm deletion |
 
-Một operation nghiệp vụ có thể gồm nhiều API call. Báo cáo cả operation/giây lẫn request/giây để không so sánh nhầm.
+One business operation may span multiple API calls. Report both operations/second and requests/second to avoid apples-to-oranges comparisons.
 
-Dùng danh tính automation riêng có quyền phù hợp, tách với tài khoản cá nhân. Không cấp full admin cho mọi tác nhân chỉ để tránh xử lý lỗi permission trong kịch bản.
+Use a dedicated automation identity with least-privilege permissions, separate from personal accounts. Do not grant full admin to every actor merely to avoid handling permission errors in scripts.
 
-### Dữ liệu thử phải có quyền sở hữu rõ
+### Test Data Must Have Clear Ownership
 
-Tên tài nguyên có thể mang prefix và run ID để tra cứu, nhưng công cụ cleanup vẫn cần danh sách định danh đã tạo và phạm vi được phép. Không xóa mọi user có tên gần giống một prefix chung trong môi trường dùng chung.
+Resource names can include prefixes and run IDs for lookup, yet cleanup tools still need explicit lists of created IDs and allowed scope. Do not delete all users matching a generic prefix in a shared environment.
 
-Tạo/xóa lặp trên cùng một tên có thể tạo contention và hành vi khác provisioning hàng nghìn user mới. Ngược lại, chỉ tạo mà không xóa làm dataset tăng dần và ảnh hưởng kết quả theo thời gian. Chọn mô hình theo mục tiêu và ghi nhận sự tăng dữ liệu.
+Repeatedly creating/deleting the same name causes contention and behaves differently from provisioning thousands of new users. Conversely, creating without cleanup grows the dataset over time and alters results. Pick the model matching the goal and record data growth.
 
-Cleanup có thể chạy ngoài pha đo nếu không thuộc mục tiêu. Nếu benchmark là “create-and-delete”, cả hai phần là workload và cần được đo riêng cùng tổng operation.
+Cleanup can run outside the measurement phase if excluded from goals. If the benchmark is "create-and-delete," both parts are workload and should be measured individually alongside total operations.
 
-Keycloak Benchmark có các scenario quản trị như tạo/xóa user, client hoặc role. Chọn scenario theo hành vi cần đo, không suy ra mọi CRUD đều có cùng chi phí. [Keycloak Benchmark — Scenario overview](https://www.keycloak.org/keycloak-benchmark/benchmark-guide/latest/scenario-overview).
+Keycloak Benchmark offers admin scenarios such as creating/deleting users, clients, or roles. Pick scenarios matching target behaviors rather than assuming all CRUD operations cost the same. [Keycloak Benchmark — Scenario overview](https://www.keycloak.org/keycloak-benchmark/benchmark-guide/latest/scenario-overview).
 
-## 8. Chọn mô hình phát tải phù hợp
+## 8. Choose an Appropriate Load Generation Model
 
-### Closed model
+### Closed Model
 
-Một số tác nhân cố định thực hiện thao tác, chờ hoàn tất, nghỉ theo pacing rồi lặp lại. Khi server chậm, mỗi vòng kéo dài và tốc độ phát mới tự giảm.
+A fixed number of actors perform an operation, wait for completion, pause per pacing, and repeat. When the server slows down, each loop stretches and new-arrival rates drop automatically.
 
-Mô hình này phù hợp cho những câu hỏi như “một nhóm người dùng đồng thời trải nghiệm thế nào”, nhưng có thể che tải chưa được phát nếu mục tiêu là giữ một tốc độ arrival cố định.
+This model suits questions like "what does a fixed group of concurrent users experience," yet can under-deliver target load when the goal is holding a constant arrival rate.
 
-### Open/arrival-rate model
+### Open/Arrival-Rate Model
 
-Luồng mới được lên lịch theo tốc độ xác định, tương đối độc lập với tốc độ hoàn tất. Cần đủ tài nguyên generator để tạo các tác nhân đang đồng thời chờ.
+New flows are scheduled at a defined rate, relatively independent of completion rate. Sufficient generator resources are needed to sustain concurrently waiting actors.
 
-Sự khác biệt liên quan đến coordinated omission: trong closed model, server chậm có thể khiến công cụ giảm số lần đưa công việc mới vào, làm kết quả có vẻ nhẹ hơn tải đầu vào dự kiến. [Grafana k6 — Open and closed models](https://grafana.com/docs/k6/latest/using-k6/scenarios/concepts/open-vs-closed/).
+The distinction relates to coordinated omission: in a closed model, a slow server makes the tool inject less new work, making results look lighter than intended input load. [Grafana k6 — Open and closed models](https://grafana.com/docs/k6/latest/using-k6/scenarios/concepts/open-vs-closed/).
 
-| Câu hỏi | Mô hình cần cân nhắc |
+| Question | Model to Consider |
 |---|---|
-| Có 2.000 user cùng sử dụng với think time | Closed model với hành vi user được mô tả |
-| Giữ 50 login mới mỗi giây bất chấp độ trễ | Arrival-rate model và đủ tác nhân dự phòng |
-| Phiên refresh theo lịch riêng | Tác nhân có trạng thái, pacing và lịch phân tán |
-| Tác vụ đồng bộ tạo user theo tốc độ đã biết | Arrival-rate hoặc batch model phản ánh hệ thống nguồn |
+| 2,000 concurrent users with think time | Closed model reflecting described user behavior |
+| Sustain 50 new logins/second regardless of latency | Arrival-rate model with adequate spare actors |
+| Sessions refreshing on individual schedules | Stateful actors with pacing and staggered schedules |
+| Sync job creating users at a known rate | Arrival-rate or batch model reflecting source system |
 
-Mỗi mô hình cần báo số operation được lên lịch, thực sự bắt đầu, hoàn tất và bị bỏ vì generator thiếu khả năng. Không coi operation chưa phát được là một lần thành công của hệ thống.
+Every model must report scheduled, actually started, completed, and generator-dropped operations. Never count unstarted operations as successes.
 
-## 9. Load generator cũng có thể là nút thắt
+## 9. The Load Generator Can Also Be a Bottleneck
 
-Cần theo dõi CPU, bộ nhớ, băng thông, socket, DNS, TLS và file descriptor của máy phát tải. Generator gần hết tài nguyên có thể tạo latency ở phía client hoặc không đạt tốc độ mục tiêu, dù Keycloak còn dung lượng.
+Monitor CPU, memory, bandwidth, sockets, DNS, TLS, and file descriptors on generator machines. Resource-starved generators can add client-side latency or miss target rates even when Keycloak has spare capacity.
 
-Những yếu tố cần giữ và ghi rõ:
+Factors to keep steady and document:
 
-- Vị trí mạng và độ trễ từ generator đến proxy/Keycloak.
-- Số generator, cách chia user/session và tránh dùng trùng token.
-- Chính sách reuse HTTP connection, keep-alive và TLS handshake.
-- Phần tài nguyên tĩnh được tải trong browser/protocol scenario.
-- Đồng bộ thời gian và khoảng đo giữa các thành phần.
-- Phiên bản script, công cụ và những tham số có ảnh hưởng workload.
+- Network location and latency from generators to proxy/Keycloak.
+- Generator count, user/session sharding, and avoiding duplicate token use.
+- HTTP connection reuse, keep-alive, and TLS handshake policies.
+- Static assets fetched in browser/protocol scenarios.
+- Clock synchronization and measurement intervals across components.
+- Script version, tool version, and workload-affecting parameters.
 
-Không dùng cùng một connection kéo dài cho toàn bộ bài thử nếu client thật thường mở kết nối mới; cũng không đóng mọi connection chỉ để tạo thêm tải nếu client thật dùng reuse. Keycloak Benchmark cho phép điều chỉnh hành vi kết nối của refresh; cần chọn theo kịch bản cần mô phỏng. [Keycloak Benchmark — Benchmark configuration](https://www.keycloak.org/keycloak-benchmark/benchmark-guide/latest/configuration).
+Do not reuse one persistent connection for the entire test if real clients open new ones; nor close every connection to inflate load if real clients reuse them. Keycloak Benchmark lets you tune refresh connection behavior; align it with the simulated scenario. [Keycloak Benchmark — Benchmark configuration](https://www.keycloak.org/keycloak-benchmark/benchmark-guide/latest/configuration).
 
-Tải chỉ một user qua một cookie jar cũng không mô phỏng hàng nghìn trình duyệt. Mỗi tác nhân cần dữ liệu, cookie và state phù hợp.
+Driving load for one user through a single cookie jar also does not simulate thousands of browsers. Each actor needs appropriate data, cookies, and state.
 
-## 10. Chạy theo các pha có mục tiêu
+## 10. Run Purposeful Test Phases
 
-| Pha | Mục đích | Cần quan sát |
+| Phase | Purpose | What to Observe |
 |---|---|---|
-| Smoke | Xác nhận script, dữ liệu, quyền và kiểm tra kết quả | Không có lỗi logic trước khi tăng tải |
-| Warm-up | Làm ổn định những thành phần theo mục tiêu cache nóng | Cache, pool, startup và độ trễ ban đầu |
-| Steady state | Kiểm tra tải mục tiêu trong khoảng đủ quan sát | Throughput thành công, percentile, tài nguyên |
-| Ramp/step | Tìm điểm bắt đầu suy giảm | Queue, pool wait, latency và lỗi tăng |
-| Burst | Kiểm tra đợt tải ngắn hoặc refresh đồng loạt | Load shedding và thời gian trở về bình thường |
-| Soak | Kiểm tra qua nhiều chu kỳ token/session | Memory, connection churn, dữ liệu tăng và lỗi theo thời gian |
-| Failure/recovery | Mất node hoặc phụ thuộc chậm trong lab | Dung lượng còn lại, lỗi tạm và phục hồi |
+| Smoke | Verify scripts, data, permissions, and assertions | Zero logic bugs before ramping load |
+| Warm-up | Stabilize components per warm-cache targets | Caches, pools, startup, and initial latency |
+| Steady state | Test target load over an adequate window | Successful throughput, percentiles, resources |
+| Ramp/step | Find onset of degradation | Rising queues, pool waits, latency, and errors |
+| Burst | Test short spikes or synchronized refreshes | Load shedding and return-to-normal time |
+| Soak | Test across multiple token/session cycles | Memory, connection churn, data growth, errors over time |
+| Failure/recovery | Node loss or slow dependencies in lab | Remaining capacity, transient errors, and recovery |
 
-Thời lượng phụ thuộc câu hỏi và chu kỳ cần bao phủ. Một bài refresh chạy ngắn hơn chu kỳ refresh của phần lớn phiên không kiểm tra được hành vi dài hạn đó. Một bài soak cũng cần đủ dài để thấy tác vụ định kỳ hoặc giới hạn thời gian liên quan.
+Duration depends on the question and cycles to cover. A refresh run shorter than most sessions' refresh period fails to test that long-term behavior. A soak test must also run long enough to catch periodic jobs or relevant time bounds.
 
-Ghi cửa sổ warm-up và measurement riêng. Không loại bỏ giai đoạn lỗi chỉ để percentile đẹp; nếu loại một pha khỏi thống kê steady state, vẫn báo kết quả pha đó.
+Record warm-up and measurement windows separately. Do not strip out bad intervals just to make percentiles look good; if a phase is excluded from steady-state stats, still report that phase's results.
 
-### Tiêu chí dừng
+### Stop Criteria
 
-Đặt trước điều kiện dừng như database đạt giới hạn nguy hiểm, memory/queue tăng không kiểm soát, lỗi vượt ngưỡng đã định hoặc dữ liệu thử tác động ngoài phạm vi. Khi dừng, vẫn thu thập bằng chứng và ghi rõ pha/tải cuối đạt được.
+Pre-define stop conditions such as database hitting danger thresholds, unbounded memory/queue growth, errors crossing set limits, or test data leaking out of scope. Upon stopping, still collect evidence and record the last achieved phase/load.
 
-## 11. Đo đúng thành công và độ trễ
+## 11. Measure Success and Latency Accurately
 
-Mỗi scenario cần một định nghĩa thành công có ý nghĩa nghiệp vụ:
+Each scenario needs a business-meaningful definition of success:
 
-| Scenario | Ví dụ điều kiện thành công |
+| Scenario | Example Success Criteria |
 |---|---|
-| Login | Đúng callback/state, đổi code thành công, token và danh tính đúng |
-| Refresh | Có access token hợp lệ theo cấu hình; vòng đời refresh token được xử lý đúng |
-| Tạo user | API thành công và tài nguyên đọc lại đúng thuộc tính cần thiết |
-| Gán role | Quan hệ được lưu, kết quả quyền phù hợp phép kiểm tra đã chọn |
-| Search | Kết quả và pagination phù hợp dữ liệu thử, không chỉ body không rỗng |
+| Login | Valid callback/state, code exchanged, accurate tokens and identity |
+| Refresh | Valid access token per config; refresh token lifecycle handled properly |
+| Create user | API succeeds and reading back the resource shows required attributes |
+| Assign role | Relationship persisted; permission check reflects expected access |
+| Search | Results and pagination match test data, not just non-empty body |
 
-Tách các nhóm số liệu:
+Separate metric buckets:
 
-- Operation được lên lịch, bắt đầu và hoàn tất.
-- Thành công hợp lệ và lỗi bất ngờ.
-- Lỗi chủ đích trong negative scenario.
-- Timeout hoặc request bị ngắt mà chưa xác định kết quả.
-- Operation bị generator bỏ hoặc không phát được.
+- Scheduled, started, and completed operations.
+- Valid successes and unexpected errors.
+- Intentional errors in negative scenarios.
+- Timeouts or aborted requests with indeterminate outcomes.
+- Operations dropped or unlaunched by the generator.
 
-Đo p50/p95/p99 theo từng scenario và theo từng pha, cùng số mẫu. Một percentile tổng trộn login nhiều bước với refresh nhanh có thể che vấn đề của từng nhóm.
+Measure p50/p95/p99 per scenario and per phase alongside sample counts. One combined percentile mixing multi-step logins with fast refreshes hides per-group problems.
 
-Đối với timeout, không chỉ báo percentile của các request thành công. Nếu bỏ mọi timeout khỏi kết quả rồi chỉ vẽ thời gian còn lại, báo cáo sẽ đánh giá thấp mức suy giảm.
+For timeouts, do not report percentiles only over succeeded requests. Dropping all timeouts and plotting remaining durations understates degradation.
 
-## 12. Liên hệ kết quả với quan sát phía hệ thống
+## 12. Correlate Results with System Observations
 
-| Lớp | Tín hiệu hữu ích |
+| Layer | Useful Signals |
 |---|---|
-| Keycloak từng instance | CPU, memory, queue, tỷ lệ lỗi, thời gian xử lý và restart |
-| Database/pool | Active/idle/pending, wait, query/transaction latency, lock và I/O |
-| Cache/cluster | Miss, remote operation, state transfer, membership và network |
-| Outgoing HTTP/LDAP | Connect/read/pool wait, độ trễ và lỗi theo phụ thuộc |
-| Proxy/load balancer | Queue, backend distribution, timeout, TLS và load shedding |
-| Generator | Actual arrival rate, tác nhân chờ, dropped operations và tài nguyên |
+| Per-instance Keycloak | CPU, memory, queues, error rates, processing time, and restarts |
+| Database/pools | Active/idle/pending, waits, query/transaction latency, locks, and I/O |
+| Cache/cluster | Misses, remote operations, state transfers, membership, and network |
+| Outgoing HTTP/LDAP | Connect/read/pool waits, latency, and errors by dependency |
+| Proxy/load balancer | Queues, backend distribution, timeouts, TLS, and load shedding |
+| Generator | Actual arrival rate, waiting actors, dropped operations, and resources |
 
-Một số giả thuyết cần đối chiếu:
+Hypotheses to cross-check:
 
-- Login chậm cùng CPU cao nhưng DB ít bận: kiểm tra chi phí credential và tài nguyên compute.
-- Refresh chậm cùng DB pool wait: kiểm tra dữ liệu session, query và ngân sách connection.
-- Admin write làm login xấu đi: kiểm tra transaction/lock, invalidation và cạnh tranh nguồn lực.
-- Chỉ một node chậm: kiểm tra phân bố tải, affinity, network hoặc resource limit riêng.
-- Target rate không đạt nhưng server còn nhàn: kiểm tra generator và mô hình phát tải.
+- Slow login with high CPU yet light DB: check credential cost and compute resources.
+- Slow refresh with DB pool waits: check session data, queries, and connection budgets.
+- Admin writes degrading login: check transactions/locks, invalidation, and resource contention.
+- Single slow node: check load distribution, affinity, network, or per-node resource limits.
+- Target rate missed while server idle: check generators and load generation model.
 
-Không tăng pool hoặc thread theo phản xạ chỉ vì có timeout. Xác định lớp đang chờ và khả năng xử lý của phụ thuộc trước khi thay.
+Do not reflexively raise pools or threads just because timeouts occur. Identify the waiting layer and dependency capacity before changing settings.
 
-Health `UP` không chứng minh đạt SLO. Metrics scrape thành công cũng không chứng minh luồng login đúng. Kết hợp health, metrics và kết quả kiểm tra nghiệp vụ của generator.
+Health `UP` does not prove SLO compliance. Successful metrics scraping also does not prove login flows are correct. Combine health, metrics, and generator functional verification.
 
-## 13. Công cụ và giới hạn bảo mật
+## 13. Tools and Security Boundaries
 
-Keycloak Benchmark cung cấp kịch bản và công cụ hỗ trợ benchmark có thể tái lập. Cần chọn release công cụ phù hợp với Keycloak; tài liệu phân biệt binary theo release với nhánh phát triển phục vụ nightly. [Keycloak Benchmark — Overview and compatibility](https://www.keycloak.org/keycloak-benchmark/).
+Keycloak Benchmark offers scenarios and tools for reproducible benchmarking. Pick the tool release matching Keycloak; documentation separates released binaries from nightly development branches. [Keycloak Benchmark — Overview and compatibility](https://www.keycloak.org/keycloak-benchmark/).
 
-Cũng có thể dùng công cụ phát tải khác nếu nó mô phỏng đúng giao thức và quản lý trạng thái. Tên công cụ không thay cho việc xác nhận luồng, arrival rate và kết quả.
+Other load tools work too if they simulate protocols and state management accurately. Tool names do not substitute for verifying flows, arrival rates, and outcomes.
 
-Các yêu cầu dữ liệu và quyền cần giữ:
+Data and permission requirements to maintain:
 
-- Dùng credential thử và danh tính admin tự động có phạm vi rõ.
-- Không log password, client secret, token, cookie hoặc response nhạy cảm.
-- Kiểm soát tính năng log HTTP khi lỗi, vì nó có thể chứa dữ liệu xác thực.
-- Bảo vệ dataset, report, trace và artifact theo dữ liệu thực tế.
-- Tách nơi phát tải khỏi quyền thay đổi cấu hình ngoài bài thử.
-- Không đưa provider tạo dữ liệu không được bảo vệ vào production.
+- Use test credentials and narrowly scoped automation admin identities.
+- Never log passwords, client secrets, tokens, cookies, or sensitive responses.
+- Control HTTP error logging features, as they may capture authentication data.
+- Protect datasets, reports, traces, and artifacts at production-equivalent sensitivity.
+- Separate load generation from permissions to alter configs outside the test.
+- Never deploy unprotected data-generation providers into production.
 
-Nếu công cụ chỉ nhận credential bằng CLI, đánh giá cách bảo vệ runner, process listing và log theo môi trường. Không chép secret production vào lệnh ví dụ hoặc repository để tiện tái chạy.
+If tools take credentials via CLI, assess how runners, process listings, and logs are protected in the environment. Never paste production secrets into example commands or repositories for convenience.
 
-## 14. Báo cáo để người khác tái lập và đánh giá
+## 14. Report for Reproducibility and Review
 
-Một báo cáo nên có:
+A report should include:
 
-| Nội dung | Chi tiết cần ghi |
+| Section | Details to Record |
 |---|---|
-| Mục tiêu và điều kiện chấp nhận | Luồng, mức tải, latency/error và kịch bản chịu lỗi |
-| Deployment | Version/digest, feature, số node, CPU/RAM, database/cache/proxy |
-| Dataset | Số realm/user/client/role/session và phân bố |
-| Kịch bản | Trình tự, pacing, retry, cookie/token handling và connection reuse |
-| Phát tải | Mô hình, tốc độ đặt, tốc độ thực, generator và vị trí mạng |
-| Kết quả | Thành công/giây, lỗi theo loại, percentile và số mẫu từng pha |
-| Quan sát | Các tín hiệu nguồn lực và thời điểm thay đổi trạng thái |
-| Giới hạn | Luồng chưa mô phỏng, mock bên ngoài, dữ liệu nhỏ hoặc khác biệt môi trường |
-| Artifact | Revision script, cấu hình không nhạy cảm và ID run |
+| Goals and acceptance criteria | Flows, load levels, latency/error targets, and fault scenarios |
+| Deployment | Version/digest, features, node count, CPU/RAM, database/cache/proxy |
+| Dataset | Realm/user/client/role/session counts and distributions |
+| Scenarios | Sequences, pacing, retries, cookie/token handling, and connection reuse |
+| Load generation | Model, target rate, actual rate, generators, and network placement |
+| Results | Successes/second, errors by type, percentiles, and sample counts per phase |
+| Observations | Resource signals and timestamps of state transitions |
+| Limitations | Unsimulated flows, external mocks, small datasets, or environment differences |
+| Artifacts | Script revisions, non-sensitive configs, and run IDs |
 
-Không trình bày số “RPS tối đa” mà thiếu tỷ lệ lỗi, loại operation và điều kiện tải. Một hệ thống từ chối phần lớn request rất nhanh có thể tạo số response/giây lớn nhưng không đạt năng lực phục vụ hợp lệ.
+Never report "max RPS" without error rates, operation types, and load conditions. A system rejecting most requests instantaneously can post huge responses/second while delivering zero valid capacity.
 
-So sánh trước/sau chỉ có ý nghĩa khi các khác biệt được kiểm soát. Nếu đổi password policy, số mapper hoặc kích thước dataset, cần ghi rõ đó không còn là cùng workload.
+Before/after comparisons hold meaning only when differences are controlled. If password policy, mapper count, or dataset size changed, note clearly that it is no longer the same workload.
 
-## 15. Quy trình thực hành có thể lặp lại
+## 15. Repeatable Execution Procedure
 
-Một vòng kiểm thử hoàn chỉnh có thể gồm:
+A complete test cycle can follow:
 
-1. Xác định mục tiêu riêng cho login, refresh và admin operation.
-2. Tạo môi trường/dataset tổng hợp, khóa revision artifact và script.
-3. Chạy smoke để xác nhận mọi bước và kiểm tra kết quả đều đúng.
-4. Đo từng workload, rồi chạy mix gần thực tế.
-5. Tăng tải có kiểm soát để tìm điểm suy giảm và xác nhận load shedding.
-6. Chạy đủ chu kỳ token/session và thử trạng thái lỗi trong lab.
-7. Kiểm tra generator không phải nút thắt, phân loại mọi loại lỗi.
-8. Điều chỉnh một nhóm tham số có giả thuyết rõ và chạy lại theo điều kiện tương đương.
-9. Báo cáo bằng chứng, giới hạn và mức tải được chấp nhận.
-10. Cleanup đúng tài nguyên của run, bảo vệ report và thu hồi credential không còn dùng.
+1. Define separate targets for login, refresh, and admin operations.
+2. Build synthetic environment/dataset, pinning artifact and script revisions.
+3. Run smoke tests to confirm every step and assertion works.
+4. Measure each workload individually, then run a realistic mix.
+5. Ramp load systematically to find degradation and confirm load shedding.
+6. Run across adequate token/session cycles and test fault states in lab.
+7. Verify generators are not the bottleneck; classify all error types.
+8. Tune one parameter group with a clear hypothesis and re-run under equivalent conditions.
+9. Report evidence, limitations, and accepted load levels.
+10. Clean up run resources properly, secure reports, and revoke unused credentials.
 
-Kiểm thử tải có giá trị khi chứng minh được cả khả năng phục vụ và tính đúng của giao thức. Đăng nhập, refresh và quản trị có đặc tính nguồn lực khác nhau; mô phỏng đúng từng luồng và đo chúng trong cùng bức tranh giúp xác định dung lượng, giới hạn và cách phục hồi thực tế của Keycloak.
+Load testing adds value when it proves both serving capacity and protocol correctness. Login, refresh, and administration carry distinct resource profiles; simulating each flow accurately and measuring them together establishes Keycloak's true capacity, limits, and recovery behavior.

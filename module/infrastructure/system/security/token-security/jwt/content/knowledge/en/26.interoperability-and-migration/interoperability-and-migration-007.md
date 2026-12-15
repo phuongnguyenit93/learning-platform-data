@@ -1,139 +1,139 @@
-# Thay issuer, audience hoặc loại token với các bên sử dụng đang hoạt động
+# Changing Issuer, Audience, or Token Type with Active Consumers
 
-## 1. Vì sao thay đổi token contract là một cuộc di trú hệ thống?
+## 1. Why Is Changing the Token Contract a System-Wide Migration?
 
-Một hệ thống JWT thường có nhiều issuer, API gateway, resource server, ứng dụng web/mobile, service nội bộ, đối tác tích hợp và worker xử lý nền. Mỗi thành phần có thể phát hành, nhận, cache hoặc xác minh token theo một hợp đồng đã tồn tại nhiều năm.
+A JWT ecosystem typically spans multiple issuers, API gateways, resource servers, web/mobile apps, internal services, partner integrations, and background workers. Each component may issue, receive, cache, or verify tokens under a contract that has existed for years.
 
-Khi thay issuer, audience hoặc loại token, chỉ sửa cấu hình ở authorization server là chưa đủ. Trong một khoảng thời gian, hệ thống có thể đồng thời tồn tại token mới do issuer mới phát hành và token cũ vẫn còn hạn, resource identifier mới và identifier cũ, access token theo profile mới và token theo profile cũ, consumer đã nâng cấp và consumer chưa thể cập nhật ngay, cùng cache JWKS/discovery/introspection ở nhiều phiên bản.
+When changing the issuer, audience, or token type, updating configuration at the authorization server alone is insufficient. During a transition period, the system may simultaneously hold new tokens from the new issuer and unexpired old tokens, new and old resource identifiers, access tokens under the new profile and tokens under the legacy profile, upgraded consumers and consumers that cannot update immediately, plus JWKS/discovery/introspection caches across multiple versions.
 
-Nếu di trú thiếu kế hoạch, kết quả có thể là outage diện rộng, xác thực nhầm loại token, từ chối người dùng hợp lệ hoặc mở rộng trust để tạm thời tương thích rồi quên thu hẹp lại.
+An unplanned migration can cause widespread outages, accept the wrong token type, reject legitimate users, or expand trust for temporary compatibility and never tighten it again.
 
-Bài này trình bày cách thay đổi **issuer**, **audience** hoặc **token type/profile** khi các bên sử dụng đang hoạt động. Mục tiêu là giữ dịch vụ liên tục trong khi vẫn duy trì ranh giới tin cậy, khả năng thu hồi và kiểm soát quyền. Nội dung áp dụng chung cho OAuth 2.0, OpenID Connect, JWT/JWS và hệ thống phân tán; không phụ thuộc Java hay framework.
+This article explains how to change **issuer**, **audience**, or **token type/profile** while consumers remain active. The goal is continuous service availability while preserving trust boundaries, revocation capability, and authorization controls. The content applies broadly to OAuth 2.0, OpenID Connect, JWT/JWS, and distributed systems, independent of Java or any framework.
 
-## 2. Phân biệt ba thay đổi thường bị gộp chung
+## 2. Distinguishing Three Changes That Are Often Conflated
 
-### 2.1. Thay issuer
+### 2.1. Changing the Issuer
 
-Issuer (iss) xác định thực thể phát hành token. Resource server dùng issuer để chọn trust configuration, khóa xác minh, metadata, policy và đôi khi cả namespace subject.
+The issuer (`iss`) identifies the entity that issued the token. Resource servers use `iss` to select trust configuration, verification keys, metadata, policies, and sometimes the subject namespace.
 
-Thay issuer có thể xảy ra khi di chuyển identity provider, hợp nhất authorization server, thay domain hoặc issuer identifier, chuyển sang nhà cung cấp identity khác, hoặc tách issuer theo môi trường/tenant/miền bảo mật.
+Issuer changes occur when migrating identity providers, consolidating authorization servers, changing domains or issuer identifiers, switching identity vendors, or splitting issuers by environment/tenant/security domain.
 
-Issuer là định danh trong hợp đồng token. Thay hostname, URL hoặc dấu slash cuối có thể tạo issuer khác về mặt so sánh chính xác. Không tự chuẩn hóa chuỗi issuer theo suy đoán.
+The issuer is an exact identifier in the token contract. Changing hostname, URL, or trailing slash produces a distinct issuer under exact comparison. Never normalize issuer strings speculatively.
 
-### 2.2. Thay audience
+### 2.2. Changing the Audience
 
-Audience (aud) xác định recipient mà token hướng tới. Với access token, audience thường đại diện API/resource server hoặc resource identifier.
+The audience (`aud`) identifies the intended recipient of the token. For access tokens, audience typically represents an API/resource server or resource identifier.
 
-Thay audience có thể xảy ra khi đổi tên/canonicalize resource URI, chia một API thành nhiều resource server, di chuyển API sang domain mới, thay audience alias bằng định danh resource chuẩn hoặc tách quyền giữa các dịch vụ trước đây dùng chung audience.
+Audience changes occur when renaming or canonicalizing resource URIs, splitting one API into multiple resource servers, moving an API to a new domain, replacing audience aliases with canonical resource identifiers, or separating privileges among services that previously shared an audience.
 
-Audience là ranh giới người nhận. Nếu resource server chấp nhận audience quá rộng, token có thể bị sử dụng ở nơi không được dự định.
+Audience defines the recipient boundary. If a resource server accepts an overly broad audience, tokens can be used where they were never intended.
 
-### 2.3. Thay token type hoặc profile
+### 2.3. Changing the Token Type or Profile
 
-Token type/profile xác định token đại diện điều gì và phải được xác minh theo quy tắc nào. Những thay đổi thường gặp:
+The token type/profile defines what the token represents and which validation rules apply. Common changes include:
 
-- Chuyển từ JWT access token tùy biến sang profile JWT access token theo RFC 9068.
-- Bổ sung hoặc thay đổi JOSE header typ.
-- Chuẩn hóa claims như client_id, scope, jti, iss, aud.
-- Phân biệt access token, ID Token và refresh token.
-- Chuyển từ JWT sang opaque access token.
-- Thay custom claim token_use bằng profile chuẩn hoặc ngược lại.
+- Migrating from a custom JWT access token to the RFC 9068 JWT access token profile.
+- Adding or changing the JOSE header `typ`.
+- Standardizing claims such as `client_id`, `scope`, `jti`, `iss`, `aud`.
+- Distinguishing access tokens, ID Tokens, and refresh tokens.
+- Migrating between JWTs and opaque access tokens.
+- Replacing a custom `token_use` claim with a standard profile or vice versa.
 
-Một token có chữ ký hợp lệ chưa chắc là đúng loại token cho endpoint. Resource server phải kiểm tra token profile và mục đích sử dụng.
+A token with a valid signature is not automatically the right token type for an endpoint. Resource servers must verify both token profile and intended use.
 
-### 2.4. Ba thay đổi độc lập nhưng có thể diễn ra cùng lúc
+### 2.4. Three Independent Changes That May Happen Together
 
-| Thuộc tính | Câu hỏi | Kiểm tra chính |
+| Attribute | Question | Primary check |
 | --- | --- | --- |
-| iss | Ai phát hành token? | Exact issuer trust, discovery, JWKS |
-| aud | Token dành cho resource nào? | Audience match theo resource |
-| Token type/profile | Token này là loại credential nào? | typ, claims bắt buộc, endpoint context, validation rules |
+| `iss` | Who issued the token? | Exact issuer trust, discovery, JWKS |
+| `aud` | Which resource is the token for? | Audience match per resource |
+| Token type/profile | Which credential kind is this token? | `typ`, required claims, endpoint context, validation rules |
 
-Thay một thuộc tính không tự động làm hai thuộc tính còn lại thay đổi. Kế hoạch di trú cần ghi rõ từng chiều thay đổi, consumer chịu ảnh hưởng và thời điểm bắt đầu/kết thúc.
+Changing one attribute does not automatically alter the other two. A migration plan must document each dimension of change, affected consumers, and start/end dates.
 
-## 3. Nguyên tắc bất biến trong suốt quá trình di trú
+## 3. Invariants Throughout the Migration
 
-### 3.1. Không làm yếu xác minh để giữ tương thích
+### 3.1. Never Weaken Verification to Preserve Compatibility
 
-Không bỏ kiểm tra issuer, chấp nhận mọi audience hoặc wildcard rộng, chấp nhận bất kỳ token có chữ ký hợp lệ, dùng ID Token thay access token, bỏ qua token type/profile, tải JWKS từ URL tùy ý trong token, hoặc giữ trust cũ vô thời hạn vì còn consumer chưa nâng cấp.
+Never disable issuer validation, accept every audience or broad wildcards, accept any validly signed token, accept ID Tokens in place of access tokens, ignore token type/profile, fetch JWKS from arbitrary URLs in tokens, or preserve legacy trust indefinitely because some consumers have not upgraded.
 
-Compatibility phải có danh sách issuer, audience và profile được phép, thời hạn, consumer cụ thể và tiêu chí gỡ bỏ.
+Compatibility must specify an explicit list of permitted issuers, audiences, and profiles, a deadline, specific consumers, and retirement criteria.
 
-### 3.2. Không sửa claims của token đã ký
+### 3.2. Never Modify Claims Inside a Signed Token
 
-Không thay iss, aud, typ hoặc claims bên trong JWT đã ký rồi tiếp tục dùng chữ ký cũ. Chữ ký bảo vệ header/payload; mọi thay đổi nội dung làm chữ ký không còn hợp lệ.
+Never rewrite `iss`, `aud`, `typ`, or claims inside a signed JWT and reuse the old signature. The signature covers header and payload; any modification invalidates the signature.
 
-Nếu cần token mới với issuer, audience hoặc profile khác, hãy để issuer tin cậy phát hành token mới, hoặc dùng cơ chế token exchange/ủy quyền được thiết kế rõ ràng.
+If a token with a different issuer, audience, or profile is needed, have a trusted issuer mint a new token, or use an explicitly designed token exchange/delegation mechanism.
 
-### 3.3. Không nhầm tương thích với tin cậy
+### 3.3. Never Confuse Compatibility with Trust
 
-Consumer có thể hỗ trợ hai phiên bản contract trong một khoảng thời gian, nhưng phải xác minh từng phiên bản theo trust policy riêng. Parse được token không đồng nghĩa được phép chấp nhận token.
+A consumer may support two contract versions for a bounded period, but must validate each version under its own trust policy. Being able to parse a token does not mean being permitted to accept it.
 
-### 3.4. Giữ nguyên least privilege
+### 3.4. Preserve Least Privilege
 
-Trong thời gian di trú, không thêm audience chỉ để tránh lỗi consumer chưa cập nhật, không cấp scope lớn hơn cho token cũ, không dùng chung signing key hoặc client credential cho nhiều trust domain nếu làm mờ nguồn phát hành, không kéo dài token lifetime chỉ để có thêm thời gian di trú và không để consumer cũ tiếp tục nhận quyền mà contract mới đã loại bỏ.
+During migration, never add audiences solely to avoid errors on un-updated consumers, never grant broader scopes to legacy tokens, never share signing keys or client credentials across trust domains in ways that blur provenance, never lengthen token lifetimes just to buy migration time, and never let legacy consumers continue granting privileges removed by the new contract.
 
-### 3.5. Có thời điểm kết thúc
+### 3.5. Always Have an End Date
 
-Mỗi compatibility window phải có ngày bắt đầu, ngày kết thúc dự kiến, điều kiện gia hạn có phê duyệt, metric chứng minh consumer đã chuyển đổi, người chịu trách nhiệm consumer còn sót và hành động sau khi hết hạn.
+Every compatibility window must specify a start date, planned end date, approved extension criteria, metrics proving consumer cutover, an accountable owner for remaining consumers, and actions upon expiration.
 
-Không có end date thì giai đoạn tạm thời dễ trở thành cấu hình vĩnh viễn.
+Without an end date, temporary compatibility tends to become permanent configuration.
 
-## 4. Lập inventory trước khi thay đổi
+## 4. Inventory Before Making Changes
 
-### 4.1. Liệt kê tất cả issuer và consumer
+### 4.1. Enumerate All Issuers and Consumers
 
-Trước khi sửa token contract, lập danh sách:
+Before altering the token contract, inventory:
 
-- Authorization server/issuer hiện tại và issuer dự kiến.
-- JWKS URI và discovery metadata.
-- API gateway, reverse proxy và resource server.
-- Web app, mobile app, desktop client.
-- Đối tác bên ngoài.
-- Worker, scheduler, queue consumer và batch job.
-- Hệ thống analytics, audit hoặc gateway policy có đọc claims.
-- Cache, introspection service và token exchange client.
+- Current and target authorization servers/issuers.
+- JWKS URIs and discovery metadata.
+- API gateways, reverse proxies, and resource servers.
+- Web apps, mobile apps, and desktop clients.
+- External partners.
+- Workers, schedulers, queue consumers, and batch jobs.
+- Analytics, audit, or gateway policy engines that inspect claims.
+- Caches, introspection services, and token exchange clients.
 
-Không chỉ tìm nơi gọi API. Consumer có thể nằm trong job ít chạy, thiết bị offline, ứng dụng cũ hoặc đối tác chỉ gửi request theo chu kỳ.
+Do not inspect only active API callers. Consumers can hide in infrequently run jobs, offline devices, legacy apps, or partners sending periodic requests.
 
-### 4.2. Tạo consumer contract matrix
+### 4.2. Build a Consumer Contract Matrix
 
-| Consumer | Issuer hiện tại | Audience hiện tại | Token profile | Khả năng nâng cấp | Owner |
+| Consumer | Current issuer | Current audience | Token profile | Upgrade cadence | Owner |
 | --- | --- | --- | --- | --- | --- |
-| Web application | issuer-A | web-api | legacy access JWT | Triển khai nhanh | Web team |
-| Mobile app | issuer-A | mobile-api | legacy access JWT | Phụ thuộc phát hành app | Mobile team |
-| Order service | issuer-A | orders-api | legacy access JWT | Triển khai độc lập | Order team |
-| Partner gateway | issuer-A | partner-api | custom JWT | Cần phối hợp đối tác | Partner owner |
-| Background worker | issuer-A | jobs-api | legacy access JWT | Có thể triển khai theo lịch | Platform team |
+| Web application | issuer-A | web-api | legacy access JWT | Fast deployment | Web team |
+| Mobile app | issuer-A | mobile-api | legacy access JWT | Depends on app release | Mobile team |
+| Order service | issuer-A | orders-api | legacy access JWT | Independent deploy | Order team |
+| Partner gateway | issuer-A | partner-api | custom JWT | Requires partner coordination | Partner owner |
+| Background worker | issuer-A | jobs-api | legacy access JWT | Scheduled deploy | Platform team |
 
-Đây là ví dụ. Inventory thực tế phải được xác minh bằng cấu hình, traffic, log đã redact, repository và xác nhận từ owner. Không suy ra rằng không có traffic nghĩa là không còn consumer.
+This is an example. The real inventory must be verified against configuration, traffic, redacted logs, repositories, and owner sign-off. Never assume zero observed traffic means zero consumers.
 
-### 4.3. Thu thập token contract hiện tại
+### 4.3. Capture the Current Token Contract
 
-Ghi nhận issuer exact string, audience exact values và kiểu dữ liệu (string hay array), JOSE header alg/kid/typ/cty, claims bắt buộc và custom claims, quy tắc sub/tenant/scope/role, token lifetime, refresh policy và revocation behavior, JWKS cache/refresh policy, quy tắc lỗi HTTP/OAuth, clock skew và yêu cầu đồng bộ thời gian.
+Record exact issuer strings, exact audience values and data types (string vs. array), JOSE headers (`alg`/`kid`/`typ`/`cty`), required and custom claims, `sub`/`tenant`/`scope`/`role` rules, token lifetimes, refresh policy and revocation behavior, JWKS cache/refresh policy, HTTP/OAuth error rules, clock skew, and time synchronization requirements.
 
-Không thu thập hoặc lưu raw bearer token trong tài liệu inventory. Dùng token fixture đã tạo riêng hoặc claims đã redact.
+Never collect or store raw bearer tokens in inventory documents. Use generated test fixtures or redacted claims.
 
-### 4.4. Xác định dependency ẩn
+### 4.4. Identify Hidden Dependencies
 
-Consumer có thể phụ thuộc vào chi tiết ngoài contract chính thức:
+Consumers may depend on details outside the formal contract:
 
-- So sánh issuer bằng chuỗi hard-code.
-- Đọc aud theo giả định luôn là string.
-- Giả định sub luôn là email.
-- Giả định role là array hoặc string cụ thể.
-- Dùng custom claim token_use.
-- Chỉ chấp nhận một PEM label hoặc một thuật toán.
-- Cache metadata/JWKS lâu hơn dự kiến.
-- Dùng ID Token như bearer token vì trước đây issuer phát hành cùng audience.
+- Comparing `iss` against hardcoded strings.
+- Reading `aud` assuming it is always a string.
+- Assuming `sub` is always an email address.
+- Assuming `role` is a specific array or string format.
+- Relying on a custom `token_use` claim.
+- Accepting only one PEM label or one algorithm.
+- Caching metadata/JWKS longer than expected.
+- Using an ID Token as a bearer token because the issuer previously shared the same audience.
 
-Di trú cần kiểm thử những hành vi thực tế này, sau đó chuẩn hóa contract.
+Migration testing must cover these real-world behaviors and then normalize the contract.
 
-## 5. Thiết kế token contract đích
+## 5. Designing the Target Token Contract
 
-### 5.1. Định nghĩa bằng tài liệu và test vector
+### 5.1. Define with Specifications and Test Vectors
 
-Trước khi phát hành token mới, tạo contract có version hoặc profile ID rõ ràng. Ví dụ:
+Before issuing new tokens, create a contract with an explicit version or profile ID. Example:
 
 ~~~yaml
 profile: access-token-v2
@@ -154,50 +154,50 @@ algorithms:
   - ES256
 ~~~
 
-Đây là ví dụ tài liệu contract, không phải cấu hình dùng trực tiếp cho mọi hệ thống. Các claim và thuật toán phải phù hợp RFC/profile, threat model và năng lực consumer.
+This is an illustrative contract document, not a copy-paste config for every system. Claims and algorithms must align with RFCs/profiles, your threat model, and consumer capabilities.
 
-### 5.2. Chọn issuer identifier ổn định
+### 5.2. Choose a Stable Issuer Identifier
 
-Issuer mới cần exact identifier được công bố trước, HTTPS và domain thuộc quyền kiểm soát của tổ chức, metadata/discovery nhất quán, JWKS URI có trust chain rõ ràng, chính sách key rotation/incident response và quy tắc subject migration/account linking.
+The new issuer needs a pre-published exact identifier, HTTPS on an organization-controlled domain, consistent metadata/discovery, a JWKS URI with a clear trust chain, key rotation/incident response policies, and subject migration/account-linking rules.
 
-Không đổi issuer theo từng lần triển khai hoặc hostname tạm thời. Nếu domain phải thay đổi, xem đó là migration có kế hoạch với thời gian overlap và trust removal rõ ràng.
+Never change the issuer per deployment or use temporary hostnames. If a domain must change, treat it as a planned migration with explicit overlap and trust removal.
 
-### 5.3. Chọn audience theo resource boundary
+### 5.3. Choose Audience Along Resource Boundaries
 
-Audience mới phải phản ánh resource nhận token. Ưu tiên identifier ổn định, duy nhất và có ý nghĩa theo contract.
+The new audience should reflect the receiving resource. Prefer identifiers that are stable, unique, and meaningful under the contract.
 
-Tránh audience chung chung như api, internal, backend nếu nhiều resource có quyền và trust boundary khác nhau. Không thêm audience mới vào token chỉ vì consumer cũ cần tiếp tục hoạt động; cân nhắc token exchange hoặc phát hành token riêng theo resource.
+Avoid generic audiences like `api`, `internal`, or `backend` when multiple resources have distinct permissions and trust boundaries. Never add a new audience to tokens merely to keep legacy consumers working; consider token exchange or issuing separate per-resource tokens.
 
-### 5.4. Định nghĩa token type/profile
+### 5.4. Define Token Type/Profile
 
-Với JWT access token theo RFC 9068, JOSE header typ dùng giá trị at+jwt; resource server phải xác minh token theo profile access token và các claims bắt buộc.
+For JWT access tokens per RFC 9068, JOSE header `typ` uses `at+jwt`; resource servers must validate tokens per the access token profile and mandatory claims.
 
-Phân biệt:
+Distinguish:
 
-- **Access token**: credential gửi tới resource server để truy cập resource.
-- **ID Token**: assertion trong OpenID Connect dành cho client, mô tả authentication event và subject; audience thường là client ID.
-- **Refresh token**: credential dùng tại token endpoint để yêu cầu access token mới; không gửi tới resource server.
-- **Logout/session token hoặc assertion riêng**: chỉ dùng theo contract chuyên biệt.
+- **Access token**: credential sent to a resource server to access a resource.
+- **ID Token**: OpenID Connect assertion for the client describing the authentication event and subject; audience is typically the client ID.
+- **Refresh token**: credential used at the token endpoint to request new access tokens; never sent to resource servers.
+- **Logout/session token or custom assertion**: used only under a dedicated contract.
 
-Không chấp nhận ID Token làm access token chỉ vì cả hai đều là JWT và cùng có sub.
+Never accept an ID Token as an access token merely because both are JWTs and both contain `sub`.
 
-### 5.5. Claims và subject mapping
+### 5.5. Claims and Subject Mapping
 
-Nếu issuer mới dùng subject identifier khác, cần xác định có giữ nguyên sub hay tạo identifier mới, subject unique trong phạm vi issuer nào, có cần account-linking table không, consumer có dùng sub làm database key không, dữ liệu audit lịch sử liên kết subject cũ/mới ra sao và có nguy cơ gán nhầm subject mới cho tài khoản cũ không.
+If the new issuer uses different subject identifiers, decide whether to preserve `sub` or mint new identifiers, which issuer namespace `sub` is unique within, whether an account-linking table is needed, whether consumers use `sub` as a database key, how historical audit data maps old/new subjects, and whether a new subject could collide with an existing account.
 
-Không giả định sub giống nhau giữa hai issuer. Subject thường chỉ có ý nghĩa trong namespace của issuer; cặp (iss, sub) mới là định danh đáng tin cậy hơn cho nhiều hệ thống.
+Never assume `sub` is identical across two issuers. Subject values are usually meaningful only within an issuer's namespace; the pair `(iss, sub)` is a far more reliable identifier in many systems.
 
-## 6. Thay issuer khi consumer vẫn đang hoạt động
+## 6. Changing the Issuer While Consumers Are Active
 
-### 6.1. Vì sao đổi issuer không chỉ là đổi URL
+### 6.1. Why Changing Issuer Is Not Just Changing a URL
 
-Resource server thường dùng iss để chọn cấu hình xác minh. Nếu issuer đổi, có thể đồng thời thay discovery metadata/JWKS URI, signing key/kid, namespace của sub, chính sách token lifetime, claims/token profile và cơ chế revocation/introspection.
+Resource servers typically use `iss` to select verification config. Changing the issuer can simultaneously change discovery metadata/JWKS URI, signing keys/`kid`, `sub` namespace, token lifetime policy, claims/token profile, and revocation/introspection mechanisms.
 
-Consumer cũ có thể hard-code issuer cũ hoặc chỉ có một issuer trong allowlist.
+Legacy consumers may hardcode the old issuer or permit only a single issuer in their allowlist.
 
-### 6.2. Hai issuer trong giai đoạn chuyển tiếp
+### 6.2. Two Issuers During the Transition Window
 
-Một consumer có thể tạm thời tin cả issuer cũ và mới nếu cả hai được cấu hình rõ ràng:
+A consumer can temporarily trust both the old and new issuers when both are configured explicitly:
 
 ~~~text
 Trusted issuer set during migration:
@@ -212,62 +212,62 @@ Trusted issuer set during migration:
     audience = https://api.example.net/orders
 ~~~
 
-Khi nhận token, verifier xác định issuer theo exact value, chọn đúng trust configuration, xác minh bằng key của issuer đó và áp dụng profile tương ứng.
+Upon receiving a token, the verifier identifies the issuer by exact value, selects the corresponding trust configuration, verifies using that issuer's keys, and applies the matching profile.
 
-Không thử key của issuer A nếu token khai issuer B rồi chữ ký thất bại. Không dùng cùng một cache JWKS chỉ dựa trên kid.
+Never try issuer A's keys when a token declares issuer B and verification fails. Never share a single JWKS cache keyed solely by `kid`.
 
-### 6.3. Staged issuer migration
+### 6.3. Staged Issuer Migration
 
-Trình tự khuyến nghị:
+Recommended sequence:
 
-1. **Chuẩn bị issuer mới**: hoàn tất domain, metadata, JWKS, key management, monitoring và policy.
-2. **Công bố trust config**: triển khai cấu hình issuer mới cho consumer, nhưng chưa buộc mọi traffic chuyển ngay.
-3. **Kiểm thử token mới**: phát hành fixture và xác minh ở mọi loại consumer.
-4. **Triển khai consumer hỗ trợ hai issuer**: chỉ hai issuer cụ thể, profile/audience tương ứng và end date rõ ràng.
-5. **Canary phát hành token mới**: chuyển một nhóm client hoặc traffic nhỏ sang issuer mới.
-6. **Quan sát**: theo dõi success rate, issuer mismatch, unknown kid, invalid audience và lỗi authorization.
-7. **Mở rộng phát hành**: chuyển dần client và service sang issuer mới.
-8. **Drain token cũ**: ngừng phát hành token mới từ issuer cũ; chờ token cũ hết hạn hoặc revoke theo policy.
-9. **Gỡ trust cũ**: chỉ sau khi mọi consumer đã chuyển và không còn token cũ hợp lệ cần được chấp nhận.
-10. **Xác nhận decommission**: kiểm tra traffic, scheduled job, partner và cache trước khi đóng issuer cũ.
+1. **Prepare the new issuer**: finalize domain, metadata, JWKS, key management, monitoring, and policies.
+2. **Publish trust config**: deploy the new issuer config to consumers without forcing all traffic to switch immediately.
+3. **Test new tokens**: issue test fixtures and verify across all consumer types.
+4. **Deploy dual-issuer consumers**: allow only the two specific issuers, their matching profiles/audiences, and an explicit end date.
+5. **Canary new token issuance**: move a small group of clients or traffic to the new issuer.
+6. **Observe**: monitor success rates, issuer mismatches, unknown `kid`, invalid audience, and authorization errors.
+7. **Expand issuance**: gradually migrate clients and services to the new issuer.
+8. **Drain old tokens**: stop minting new tokens from the old issuer; wait for old tokens to expire or revoke per policy.
+9. **Remove legacy trust**: only after all consumers have migrated and no valid legacy tokens remain to be accepted.
+10. **Verify decommission**: audit traffic, scheduled jobs, partners, and caches before shutting down the old issuer.
 
-### 6.4. Không re-sign token cũ bằng issuer mới một cách âm thầm
+### 6.4. Never Silently Re-Sign Old Tokens with the New Issuer
 
-Issuer mới không nên chỉ lấy claims từ token cũ rồi ký lại mà không xác minh nguồn, quyền và subject mapping. Nếu cần chuyển đổi token, dùng token exchange hoặc một migration service có policy:
+The new issuer must not take claims from an old token and re-sign them without verifying origin, permissions, and subject mapping. When token conversion is needed, use token exchange or a policy-enforced migration service:
 
-- Xác minh token nguồn đầy đủ.
-- Kiểm tra issuer/audience/profile nguồn.
-- Xác minh client được phép exchange.
-- Xác định subject mapping đáng tin.
-- Giảm scope theo resource đích.
-- Phát hành token mới với issuer/audience/profile đích.
-- Ghi audit quan hệ giữa token nguồn và token mới mà không lưu raw token.
+- Fully verify the source token.
+- Validate source issuer/audience/profile.
+- Verify the client is authorized to exchange.
+- Resolve trusted subject mapping.
+- Downscope permissions for the target resource.
+- Issue the new token with target issuer/audience/profile.
+- Audit the link between source and target tokens without logging raw tokens.
 
-Token exchange theo RFC 8693 là một lựa chọn khi mô hình OAuth và authorization server hỗ trợ.
+OAuth 2.0 Token Exchange per RFC 8693 is one option when the OAuth model and authorization server support it.
 
-### 6.5. Subject migration và account linking
+### 6.5. Subject Migration and Account Linking
 
-Nếu issuer mới cấp sub khác, không ánh xạ bằng email đơn thuần nếu email có thể đổi, tái sử dụng hoặc không được xác minh đồng nhất.
+If the new issuer mints different `sub` values, never link accounts by email address alone if emails can change, be recycled, or lack uniform verification.
 
-Dùng một quy trình liên kết danh tính có bằng chứng: identifier cũ trong namespace issuer cũ, identifier mới trong namespace issuer mới, account-linking record được bảo vệ, bằng chứng kiểm soát cả hai identity hoặc quy trình quản trị đã phê duyệt, audit ai/luồng nào tạo liên kết và quy trình xử lý collision/duplicate/account recovery.
+Use an evidence-backed identity linking process: old identifier in old issuer namespace, new identifier in new issuer namespace, protected account-linking record, proof of control over both identities or an approved administrative workflow, audit trail of who/which flow created the link, and procedures for handling collisions, duplicates, and account recovery.
 
-Không tự động gộp hai tài khoản chỉ vì sub, email hoặc display name trùng nhau.
+Never automatically merge two accounts just because `sub`, email, or display name matches.
 
-## 7. Thay audience khi resource server vẫn đang phục vụ traffic
+## 7. Changing the Audience While Resource Servers Are Serving Traffic
 
-### 7.1. Audience phải được xác minh chính xác
+### 7.1. Audience Must Be Validated Exactly
 
-JWT aud có thể là một string hoặc một array of strings. Verifier phải xử lý theo chuẩn và policy:
+JWT `aud` may be a string or an array of strings. Verifiers must handle it per standard and policy:
 
-- Token audience string phải khớp resource identifier được cấu hình.
-- Nếu là array, resource server phải nằm trong tập audience được phép.
-- Không chấp nhận audience rỗng hoặc thiếu nếu profile yêu cầu.
-- Không so khớp bằng substring, prefix hoặc wildcard không có policy.
-- Không coi audience của gateway là audience của mọi downstream service.
+- A string `aud` must match the configured resource identifier.
+- For an array, the resource server must appear in the permitted audience set.
+- Reject empty or missing audiences when required by profile.
+- Never match by substring, prefix, or unapproved wildcards.
+- Never treat a gateway's audience as the audience for every downstream service.
 
-### 7.2. Audience migration có thể mở rộng hoặc thu hẹp quyền nhận
+### 7.2. Audience Migration Can Broaden or Narrow Acceptance
 
-Ví dụ:
+Example:
 
 ~~~text
 Old:
@@ -277,250 +277,250 @@ Target:
   aud = "https://api.example.net/orders"
 ~~~
 
-Nếu trước đây nhiều service cùng chấp nhận api, thay đổi này là cơ hội tách trust boundary. Không giữ audience chung vô thời hạn vì consumer cũ chưa sửa cấu hình.
+If multiple services previously shared `api`, this migration is the opportunity to separate trust boundaries. Never preserve the shared audience indefinitely just because legacy consumers have not updated config.
 
-### 7.3. Cách chuyển tiếp
+### 7.3. Transition Options
 
-**Phương án A — Consumer hỗ trợ old/new audience có giới hạn.** Trong thời gian chuyển đổi, resource server chấp nhận chính xác audience cũ và audience mới theo issuer/profile được phép. Có end date và metric phân biệt từng audience.
+**Option A — Consumer accepts bounded old/new audiences.** During transition, the resource server accepts exact old and new audiences under allowed issuers/profiles, with an end date and metrics split by audience.
 
-**Phương án B — Issuer phát hành token riêng theo audience.** Client/service nhận token dành cho resource cụ thể. Cách này giảm blast radius và phù hợp khi resource có quyền khác nhau.
+**Option B — Issuer issues separate per-audience tokens.** Clients/services receive tokens scoped to specific resources. This reduces blast radius and fits when resources have distinct privileges.
 
-**Phương án C — Token exchange.** Upstream đổi token nguồn thành token có audience đích. Authorization server kiểm tra client, subject, actor và quyền trước khi phát hành.
+**Option C — Token exchange.** An upstream component exchanges the source token for a token carrying the target audience. The authorization server validates client, subject, actor, and permissions before issuing.
 
-**Phương án D — Resource alias có thời hạn.** Chỉ dùng khi alias có semantics rõ ràng và mỗi resource xác minh alias thuộc chính nó. Không tạo alias chung khiến nhiều API cùng nhận token.
+**Option D — Time-bounded resource alias.** Use only when the alias has clear semantics and each resource verifies the alias belongs strictly to itself. Never create a shared alias allowing multiple APIs to accept the same token.
 
-### 7.4. Cẩn trọng với multi-audience token
+### 7.4. Caution with Multi-Audience Tokens
 
-Một token có aud=[old-api,new-api] có thể giúp tương thích trong thời gian ngắn, nhưng mọi recipient trong danh sách đều có thể nhận token đó.
+A token with `aud=[old-api,new-api]` can ease short-term compatibility, but every recipient in the list can accept that token.
 
-Trước khi dùng, xác nhận cả hai resource thuộc cùng trust boundary, scope phù hợp cho cả hai, nơi token bị lộ có thể bị phát lại, thời gian kết thúc và không dùng multi-audience để che giấu việc resource đang bị tách.
+Before using this approach, confirm both resources share the same trust boundary, scopes are appropriate for both, evaluate where a leaked token could be replayed, set an end date, and never use multi-audience tokens to mask an ongoing resource split.
 
-Nếu hai API có quyền khác nhau, phát hành token riêng thường an toàn hơn.
+If two APIs carry different privileges, issuing separate tokens is usually safer.
 
-### 7.5. Không sửa aud trong token đã phát hành
+### 7.5. Never Edit `aud` Inside an Already-Issued Token
 
-Không thêm audience vào payload token cũ hoặc thay audience trong gateway. Nếu token được cấp cho audience cũ, resource mới phải từ chối nó trừ khi một contract migration được thiết kế trước và issuer phát hành token mới phù hợp.
+Never append an audience to an old token's payload or rewrite `aud` inside a gateway. If a token was issued for the old audience, the new resource must reject it unless a pre-designed migration contract issues a fresh suitable token.
 
-## 8. Thay token type hoặc profile
+## 8. Changing Token Type or Profile
 
-### 8.1. Vì sao chỉ kiểm tra chữ ký là chưa đủ?
+### 8.1. Why Checking Only the Signature Is Insufficient
 
-Một ID Token có thể được ký bởi issuer đáng tin và có chữ ký hợp lệ. Nhưng nó được phát hành cho OIDC client, không phải mặc nhiên dành cho API. Nếu API chỉ kiểm tra chữ ký và sub, ID Token có thể bị sử dụng nhầm làm access token.
+An ID Token can be signed by a trusted issuer with a valid signature. Yet it was issued for an OIDC client, not inherently for an API. If an API checks only signature and `sub`, an ID Token can be misused as an access token.
 
-Resource server phải kiểm tra issuer/audience, token type/profile, claims bắt buộc, thời gian/token status, scope/permission và sender constraint nếu áp dụng.
+Resource servers must check issuer/audience, token type/profile, required claims, time/token status, scope/permissions, and sender constraints where applicable.
 
-### 8.2. Chuẩn hóa JWT access token profile
+### 8.2. Standardizing the JWT Access Token Profile
 
-RFC 9068 định nghĩa JWT Profile cho OAuth 2.0 Access Tokens. Với profile này, protected header typ dùng at+jwt; các claim như iss, sub, aud, exp, iat, jti, client_id và scope/authorization data được xử lý theo quy tắc profile.
+RFC 9068 defines the JWT Profile for OAuth 2.0 Access Tokens. Under this profile, protected header `typ` uses `at+jwt`; claims such as `iss`, `sub`, `aud`, `exp`, `iat`, `jti`, `client_id`, and `scope`/authorization data follow profile rules.
 
-Khi chuyển từ custom JWT sang RFC 9068:
+When migrating from a custom JWT to RFC 9068:
 
-1. Liệt kê claims custom đang được consumer sử dụng.
-2. Mapping chúng sang registered/standard claims nếu semantics thực sự tương đương.
-3. Không đổi tên claim mà không đổi semantics và validation.
-4. Cập nhật consumer để xác minh typ và profile.
-5. Giữ một adapter cho profile cũ trong compatibility window.
-6. Phát hành token mới với profile đích.
-7. Đo lượng token cũ còn được sử dụng.
-8. Gỡ adapter cũ sau khi token cũ hết hạn và consumer đã chuyển.
+1. Inventory custom claims currently used by consumers.
+2. Map them to registered/standard claims only when semantics truly match.
+3. Do not rename claims without aligning semantics and validation.
+4. Update consumers to validate `typ` and the profile.
+5. Keep an adapter for the legacy profile during the compatibility window.
+6. Issue new tokens under the target profile.
+7. Measure remaining legacy token usage.
+8. Remove the legacy adapter once old tokens expire and consumers have migrated.
 
-### 8.3. typ không thay thế mọi kiểm tra
+### 8.3. `typ` Does Not Replace Other Checks
 
-typ là một tín hiệu profile trong JOSE header. Verifier vẫn cần xác minh issuer, audience, chữ ký, thuật toán, claims bắt buộc và token context.
+`typ` is a profile signal in the JOSE header. Verifiers must still validate issuer, audience, signature, algorithm, required claims, and token context.
 
-Không chấp nhận mọi token chỉ vì typ=at+jwt. Không coi typ do token tự khai là bằng chứng độc lập; nó chỉ có ý nghĩa sau khi toàn bộ token được xác minh theo trust configuration.
+Never accept a token merely because `typ=at+jwt`. Never treat a self-asserted `typ` as standalone proof; it is meaningful only after verifying the entire token against trust configuration.
 
-### 8.4. Phân biệt ID Token và Access Token
+### 8.4. Distinguishing ID Token and Access Token
 
-| Thuộc tính | OIDC ID Token | OAuth Access Token |
+| Attribute | OIDC ID Token | OAuth Access Token |
 | --- | --- | --- |
-| Mục đích | Client xác minh kết quả authentication | Resource server kiểm soát truy cập API |
-| Audience | Thường là client ID | Resource/API đích |
-| Consumer chính | OIDC client | Resource server |
-| Claims | Authentication context như auth_time, nonce khi áp dụng | Authorization context như scope/permission |
-| Gửi tới API | Không mặc định | Có |
-| Validation | Theo OpenID Connect Core | Theo OAuth access-token profile |
+| Purpose | Client verifies authentication outcome | Resource server enforces API access control |
+| Audience | Typically client ID | Target resource/API |
+| Primary consumer | OIDC client | Resource server |
+| Claims | Authentication context such as `auth_time`, `nonce` when applicable | Authorization context such as `scope`/permissions |
+| Sent to API | Not by default | Yes |
+| Validation | Per OpenID Connect Core | Per OAuth access-token profile |
 
-Không chuyển ID Token thành access token chỉ bằng cách thêm scope hoặc đổi header typ.
+Never turn an ID Token into an access token simply by adding `scope` or changing header `typ`.
 
-### 8.5. Custom token_use hoặc token_type claim
+### 8.5. Custom `token_use` or `token_type` Claims
 
-Một hệ thống có thể dùng claim riêng như token_use=access hoặc token_type=refresh. Nếu đang di trú, định nghĩa chính xác giá trị và semantics, chỉ chấp nhận claim trong issuer/profile đã xác thực, tránh để custom claim mâu thuẫn với JOSE typ, từ chối token có profile không khớp endpoint và đặt thời hạn kết thúc cho legacy claim.
+A system may use a custom claim like `token_use=access` or `token_type=refresh`. When migrating, define exact values and semantics, accept the claim only within a validated issuer/profile, prevent custom claims from contradicting JOSE `typ`, reject tokens whose profile mismatches the endpoint, and set a sunset date for legacy claims.
 
-Không dùng tên claim giống chuẩn nhưng gán semantics khác.
+Never reuse a standard-looking claim name with different semantics.
 
-### 8.6. Chuyển JWT sang opaque access token
+### 8.6. Migrating Between JWT and Opaque Access Tokens
 
-Opaque token không tự chứa claims có thể đọc cục bộ. Resource server thường cần introspection hoặc cơ chế tra cứu trạng thái.
+Opaque tokens do not contain locally readable claims. Resource servers usually need introspection or a state lookup mechanism.
 
-Di trú cần hỗ trợ parser/validator theo token format được contract xác định, chọn đúng validation path theo endpoint/client/issuer policy, cấu hình introspection endpoint và client authentication, xác định cache TTL và hành vi khi introspection unavailable, bảo vệ introspection response và không log token, có kế hoạch revoke/timeout/availability.
+Migration requires supporting the parser/validator for the contract-defined token format, routing to the right validation path per endpoint/client/issuer policy, configuring the introspection endpoint and client authentication, setting cache TTL and unavailability behavior, protecting introspection responses and avoiding token logging, and planning revocation/timeouts/availability.
 
-Không đoán token là JWT hay opaque bằng cách thử parser rồi fallback rộng. Dùng cấu hình client/resource hoặc token profile đã biết. Nếu token không khớp format được phép, reject.
+Never guess whether a token is JWT or opaque by trying one parser and falling back broadly. Use client/resource configuration or known token profiles. Reject tokens that do not match an allowed format.
 
-## 9. Kết hợp nhiều thay đổi mà không tạo khoảng mơ hồ
+## 9. Combining Multiple Changes Without Creating Ambiguity
 
-### 9.1. Lập ma trận nguồn-đích
+### 9.1. Build a Source-Target Matrix
 
-Nếu cùng lúc thay issuer, audience và profile, xác định rõ các tổ hợp được phép:
+If changing issuer, audience, and profile at the same time, enumerate permitted combinations explicitly:
 
-| Issuer | Audience | Profile | Trạng thái |
+| Issuer | Audience | Profile | Status |
 | --- | --- | --- | --- |
-| issuer-A | orders-api | legacy-v1 | Chỉ chấp nhận trong thời gian drain |
-| issuer-B | orders-api | legacy-v1 | Không chấp nhận nếu chưa có migration contract |
-| issuer-A | new-orders-uri | access-v2 | Không chấp nhận nếu chưa được phát hành/kiểm thử |
-| issuer-B | new-orders-uri | access-v2 | Target contract |
+| `issuer-A` | `orders-api` | `legacy-v1` | Accepted only during drain window |
+| `issuer-B` | `orders-api` | `legacy-v1` | Rejected unless a migration contract exists |
+| `issuer-A` | `new-orders-uri` | `access-v2` | Rejected unless issued and tested |
+| `issuer-B` | `new-orders-uri` | `access-v2` | Target contract |
 
-Không tạo ma trận chấp nhận kiểu issuer A hoặc B, audience cũ hoặc mới, profile bất kỳ. Mỗi tổ hợp phải có lý do và validation rules riêng.
+Never create a wildcard acceptance matrix allowing issuer A or B, old or new audience, and any profile. Every valid combination must have a clear rationale and dedicated validation rules.
 
-### 9.2. Ưu tiên tách migration dimension
+### 9.2. Prefer Separating Migration Dimensions
 
-Nếu khả thi, thay từng chiều theo giai đoạn:
+When feasible, change one dimension per stage:
 
-1. Chuẩn hóa consumer validation và inventory.
-2. Chuyển token profile trong khi issuer/audience giữ nguyên.
-3. Chuyển audience theo resource.
-4. Chuyển issuer.
-5. Gỡ các contract cũ.
+1. Standardize consumer validation and inventory.
+2. Migrate token profile while keeping issuer/audience fixed.
+3. Migrate audience per resource.
+4. Migrate issuer.
+5. Retire legacy contracts.
 
-Thứ tự có thể thay đổi theo dependency, nhưng tránh thay ba chiều trong cùng một lần nếu không có test matrix đầy đủ. Tách dimension giúp xác định nguyên nhân khi có lỗi.
+Ordering may adjust based on dependencies, but avoid changing all three dimensions at once without an exhaustive test matrix. Separating dimensions simplifies root-cause analysis when failures occur.
 
-### 9.3. Nếu bắt buộc thay đồng thời
+### 9.3. When Simultaneous Changes Are Unavoidable
 
-Khi có yêu cầu deadline hoặc nhà cung cấp mới buộc thay đồng thời, định nghĩa rõ từng tuple issuer/audience/profile, cấu hình từng tuple như một trust profile độc lập, tạo test vector cho mọi tuple được phép, triển khai consumer trước issuer, dùng canary và rollback theo tuple, theo dõi traffic riêng cho từng tuple và không cho phép tổ hợp chưa được định nghĩa.
+When deadlines or vendor switches force simultaneous changes, explicitly define each `(issuer, audience, profile)` tuple, configure each tuple as an independent trust profile, create test vectors for every allowed tuple, deploy consumers before issuers, canary and roll back per tuple, monitor traffic separately per tuple, and reject undefined combinations.
 
-## 10. Rollout theo giai đoạn
+## 10. Phased Rollout
 
-### 10.1. Giai đoạn 0 — Khám phá và baseline
+### 10.1. Phase 0 — Discovery and Baseline
 
-Thu thập consumer inventory, traffic baseline, error rate, token lifetime, cache age và owner. Định nghĩa mục tiêu, end date, rollback trigger và security invariants.
+Collect consumer inventory, traffic baselines, error rates, token lifetimes, cache ages, and owners. Define objectives, end date, rollback triggers, and security invariants.
 
-### 10.2. Giai đoạn 1 — Chuẩn bị issuer và contract mới
+### 10.2. Phase 1 — Prepare the New Issuer and Contract
 
-Issuer mới phải sẵn sàng trước khi consumer chuyển: metadata/JWKS truy cập được, TLS/domain hợp lệ, signing key được quản lý an toàn, token profile và claims được tài liệu hóa, audience resource được xác định, revocation/incident response hoạt động và test vector được phát hành cho consumer.
+The new issuer must be ready before consumers migrate: metadata/JWKS reachable, valid TLS/domain, securely managed signing keys, documented token profile and claims, defined resource audiences, operational revocation/incident response, and test vectors distributed to consumers.
 
-### 10.3. Giai đoạn 2 — Consumer hỗ trợ contract mới
+### 10.3. Phase 2 — Consumers Support the New Contract
 
-Triển khai verifier mới trước. Trong giai đoạn tương thích, consumer chỉ chấp nhận old/new tuple được liệt kê. Kiểm thử bằng token fixture và staging issuer.
+Deploy updated verifiers first. During compatibility, consumers accept only the listed old/new tuples. Validate using token fixtures and staging issuers.
 
-Consumer cần có telemetry để phân biệt token cũ và token mới nhưng không log raw token.
+Consumers need telemetry distinguishing old vs. new tokens without logging raw tokens.
 
-### 10.4. Giai đoạn 3 — Canary issuance
+### 10.4. Phase 3 — Canary Issuance
 
-Chuyển một nhóm client, tenant hoặc traffic nhỏ sang token mới. Giữ tỷ lệ canary đủ nhỏ để rollback được nhưng đủ lớn để kiểm tra consumer đa dạng.
+Shift a small group of clients, tenants, or traffic to the new tokens. Keep the canary small enough to roll back cleanly yet broad enough to exercise diverse consumers.
 
-Theo dõi issuer mismatch, invalid audience, wrong token type/profile, signature/key lookup failure, introspection/JWKS dependency failure, authorization denied sau authentication và tỷ lệ refresh/token exchange.
+Monitor issuer mismatches, invalid audience, wrong token type/profile, signature/key lookup failures, introspection/JWKS dependency failures, post-authentication authorization denials, and refresh/token exchange rates.
 
-### 10.5. Giai đoạn 4 — Mở rộng
+### 10.5. Phase 4 — Expansion
 
-Chỉ mở rộng khi consumer trọng yếu đã xác minh token mới, không có lỗi bảo mật hoặc tăng 401/403 bất thường, JWKS/discovery propagation ổn định, partner/mobile rollout có tiến độ xác nhận và rollback path đã được thử.
+Expand only when critical consumers verify new tokens cleanly, no security errors or unexpected 401/403 spikes appear, JWKS/discovery propagation is stable, mobile/partner rollouts show confirmed progress, and the rollback path has been tested.
 
-Mở rộng theo nhóm consumer, không chuyển tất cả cùng lúc nếu dependency không đồng đều.
+Expand by consumer cohort rather than flipping everything at once when dependencies are uneven.
 
-### 10.6. Giai đoạn 5 — Drain token cũ
+### 10.6. Phase 5 — Drain Legacy Tokens
 
-Ngừng phát hành token mới theo contract cũ. Token cũ còn hiệu lực có thể được chấp nhận tới exp nếu policy cho phép và chưa bị revoke.
+Stop issuing new tokens under the old contract. Unexpired old tokens may still be accepted until `exp` if policy permits and they are not revoked.
 
-Thời gian drain phải tính maximum access token lifetime, clock skew, refresh token lifetime và khả năng mint access token mới, client retry/backoff, job/queue có thể giữ token, mobile/partner có thể hoạt động offline và cache/propagation delay.
+Drain duration must account for maximum access token lifetime, clock skew, refresh token lifetime and ability to mint old tokens, client retries/backoff, queued jobs holding tokens, offline mobile/partner devices, and cache/propagation delays.
 
-Refresh token là một điểm đặc biệt: nếu vẫn có thể dùng refresh token cũ để nhận access token theo issuer/profile cũ, việc ngừng access token issuance chưa hoàn tất. Cần revoke/retire refresh family hoặc buộc refresh flow chuyển sang issuer/profile mới theo kế hoạch.
+Refresh tokens require special care: if old refresh tokens can still mint access tokens under the old issuer/profile, legacy issuance has not stopped. Revoke/retire old refresh families or migrate refresh flows to the new issuer/profile per plan.
 
-### 10.7. Giai đoạn 6 — Decommission
+### 10.7. Phase 6 — Decommission
 
-Chỉ gỡ issuer/audience/profile cũ sau khi không còn token cũ hợp lệ cần được chấp nhận, không còn consumer active dùng contract cũ, không còn refresh session có thể phát hành token cũ, partner đã xác nhận chuyển đổi hoặc integration cũ đã bị disable, background job/queue đã được xử lý, metric/audit không còn hoạt động legacy trong cửa sổ quan sát đã định và runbook/cấu hình đã xóa trust cũ.
+Remove old issuer/audience/profile trust only once no valid legacy tokens remain to be accepted, no active consumers rely on the legacy contract, no refresh session can mint legacy tokens, partners have confirmed cutover or old integrations are disabled, queued jobs have drained, metrics/audits show zero legacy activity over the defined observation window, and runbooks/configs have removed legacy trust.
 
-Không chỉ dựa vào việc traffic 24 giờ qua bằng 0 nếu token lifetime hoặc lịch job dài hơn 24 giờ.
+Do not rely solely on 24 hours of zero traffic if token lifetimes or job schedules exceed 24 hours.
 
-## 11. Rollback an toàn
+## 11. Safe Rollback
 
-### 11.1. Rollback consumer và rollback issuer khác nhau
+### 11.1. Consumer Rollback and Issuer Rollback Differ
 
-Nếu consumer mới gặp lỗi, có thể rollback phiên bản consumer nhưng phải bảo đảm phiên bản cũ không nhận token mới. Nếu issuer đã bắt đầu phát hành token mới, rollback consumer đơn thuần có thể gây outage.
+If a new consumer fails, you can roll back the consumer version only if you ensure the old version will not receive new tokens. If the issuer has already started emitting new tokens, rolling back consumers alone can cause an outage.
 
-Rollback plan phải xác định có thể quay lại phát hành token cũ không, key cũ còn an toàn và được giữ không, consumer cũ còn trust issuer cũ không, token mới đã phát hành còn hiệu lực bao lâu, có cần revoke token/session mới không và audience/profile mới có bị disable ngay hay drain.
+The rollback plan must establish whether legacy issuance can resume, whether old keys remain secure and retained, whether old consumers still trust the old issuer, how long already-issued new tokens remain valid, whether new tokens/sessions must be revoked, and whether the new audience/profile should be disabled immediately or drained.
 
-### 11.2. Không rollback bằng cách mở rộng trust vô hạn
+### 11.2. Never Roll Back by Widening Trust Indefinitely
 
-Khi gặp lỗi, không tạm thời chấp nhận mọi issuer/audience hoặc bỏ validation. Dùng rollback tuple đã kiểm thử, giới hạn consumer/traffic và có end date.
+When errors occur, never temporarily accept any issuer/audience or disable validation. Use pre-tested rollback tuples scoped to specific consumers/traffic with an end date.
 
-### 11.3. Khi issuer cũ đã decommission
+### 11.3. Once the Old Issuer Is Decommissioned
 
-Nếu issuer cũ đã bị tắt hoặc private key đã hủy, rollback có thể không còn khả thi. Trước decommission, phải quyết định thời điểm irreversibility và có phương án khôi phục bằng issuer mới.
+If the old issuer has been shut down or its private keys destroyed, rollback may be impossible. Before decommissioning, explicitly decide the point of irreversibility and establish recovery procedures using the new issuer.
 
-Không giữ private key cũ sống vô thời hạn chỉ để có thể rollback; cân bằng khả năng phục hồi với rủi ro key compromise.
+Never keep old private keys alive indefinitely just in case of rollback; balance recoverability against key compromise risk.
 
-## 12. Consumer hoạt động lâu dài và không thể cập nhật ngay
+## 12. Long-Lived Consumers That Cannot Update Immediately
 
-### 12.1. Mobile application
+### 12.1. Mobile Applications
 
-Mobile app có thể không được cập nhật ngay vì người dùng chưa cài bản mới, store review/rollout theo phần trăm, thiết bị cũ không còn được hỗ trợ hoặc app có thể offline nhiều ngày.
+Mobile apps may lag due to users not updating, app store review/staged rollouts, unsupported older devices, or multi-day offline periods.
 
-Thiết kế minimum supported version/deadline, remote configuration có xác thực nếu cần điều khiển rollout, không để token cũ sống lâu chỉ để hỗ trợ app cũ, có upgrade/re-auth flow rõ ràng, sau deadline reject client/profile cũ theo policy và theo dõi version client mà không đưa dữ liệu nhạy cảm vào token.
+Establish a minimum supported version/deadline, authenticated remote config if rollout control is needed, avoid lengthening token lifetimes just for old apps, provide a clear upgrade/re-auth flow, reject legacy clients/profiles after the deadline per policy, and track client versions without embedding sensitive data in tokens.
 
-### 12.2. Partner integration
+### 12.2. Partner Integrations
 
-Đối tác có thể có chu kỳ triển khai và phê duyệt riêng. Cần cung cấp contract mới và test vectors, JWKS/discovery endpoint, ngày bắt đầu nhận token mới, ngày ngừng nhận token cũ, hướng dẫn error handling, kênh liên hệ sự cố và sandbox.
+Partners often have separate deployment and approval cycles. Provide the new contract and test vectors, JWKS/discovery endpoints, start date for accepting new tokens, end date for legacy tokens, error-handling guidance, incident contacts, and a sandbox.
 
-Không để partner tự chọn issuer hoặc audience tùy ý. Mỗi partner/client cần trust profile và quyền cụ thể.
+Never allow partners to pick arbitrary issuers or audiences. Each partner/client needs an explicit trust profile and scoped permissions.
 
-### 12.3. Background worker và queue
+### 12.3. Background Workers and Queues
 
-Worker có thể xử lý message cũ sau khi API đã chuyển issuer. Không lưu bearer token dài hạn trong message để worker dùng lại.
+Workers may process old messages after an API switches issuers. Never store long-lived bearer tokens inside queued messages for replay by workers.
 
-Worker nên xác thực workload identity, đọc business context tối thiểu, lấy credential mới theo audience/profile hiện hành, dùng delegation assertion đã được bảo vệ nếu cần giữ subject, đánh giá lại quyền ở thời điểm thực thi theo policy và xử lý message hết hạn/contract version cũ.
+Workers should authenticate via workload identity, read minimal business context, obtain fresh credentials for the current audience/profile, use protected delegation assertions if subject propagation is required, re-evaluate authorization at execution time under current policy, and handle expired messages or legacy contract versions.
 
-Dead-letter queue và retry topic phải có retention và migration plan; không replay payload cũ mà bỏ qua authorization hiện tại.
+Dead-letter queues and retry topics must have retention and migration plans; never replay stale payloads while bypassing current authorization.
 
-### 12.4. Consumer không thể nâng cấp
+### 12.4. Consumers That Cannot Upgrade
 
-Nếu consumer không thể hỗ trợ contract mới, các lựa chọn là adapter/gateway migration có scope hẹp và end date, token exchange tại boundary được tin cậy, phiên bản API riêng có deadline decommission, hoặc disable integration và yêu cầu nâng cấp.
+If a consumer cannot support the new contract, options are a narrowly scoped gateway/adapter with a firm end date, token exchange at a trusted boundary, a separate API version with a decommission deadline, or disabling the integration and requiring upgrade.
 
-Adapter không được biến token cũ thành quyền rộng hơn. Nó phải xác minh token nguồn, kiểm tra client/resource, tạo token mới có scope tối thiểu và audit chuyển đổi.
+An adapter must never escalate an old token into broader permissions. It must verify the source token, validate client/resource, mint a least-privilege new token, and audit the translation.
 
-## 13. JWKS, discovery và cache trong quá trình đổi issuer
+## 13. JWKS, Discovery, and Caching During Issuer Migration
 
-### 13.1. Pre-publish metadata
+### 13.1. Pre-Publish Metadata
 
-Trước khi phát hành token từ issuer mới, xác nhận discovery metadata đúng issuer exact string, jwks_uri trỏ đúng endpoint thuộc trust domain, TLS certificate và DNS hợp lệ, JWKS có public key tương ứng kid sẽ dùng, cache/CDN có thể lấy dữ liệu mới và không có private key material trong JWKS.
+Before issuing tokens from the new issuer, verify discovery metadata contains the exact issuer string, `jwks_uri` points to the right endpoint in the trust domain, TLS certificates and DNS are valid, JWKS includes the public key for the upcoming `kid`, caches/CDNs serve fresh data, and no private key material exists in JWKS.
 
-### 13.2. Key overlap không thay thế issuer overlap
+### 13.2. Key Overlap Does Not Replace Issuer Overlap
 
-Hai issuer có thể dùng key material giống nhau nhưng vẫn là hai trust identity khác nhau. Ngược lại, một issuer có thể rotation nhiều key. Không suy ra issuer chỉ từ kid hoặc key thumbprint.
+Two issuers might share key material yet remain distinct trust identities. Conversely, one issuer may rotate multiple keys. Never infer issuer solely from `kid` or key thumbprint.
 
-Issuer selection phải diễn ra theo trust configuration; key selection diễn ra trong namespace issuer tương ứng.
+Issuer selection must come from trust configuration; key selection happens inside that issuer's namespace.
 
-### 13.3. Cache cũ và unknown kid
+### 13.3. Stale Caches and Unknown `kid`
 
-Consumer có thể nhận token issuer mới nhưng JWKS cache chưa có key mới. Cần refresh có kiểm soát khi unknown kid, single-flight, timeout, rate limit và fail-closed. Không dùng JWKS URI từ token chưa xác minh.
+A consumer may receive a token from the new issuer before its JWKS cache contains the new key. Implement controlled refresh on unknown `kid` with single-flight coalescing, timeouts, rate limits, and fail-closed behavior. Never use a JWKS URI taken from an unverified token.
 
-### 13.4. Cache metadata không được tồn tại lâu hơn migration policy
+### 13.4. Metadata Caches Must Not Outlive Migration Policy
 
-Discovery/JWKS cache TTL ảnh hưởng tốc độ chuyển đổi và decommission. Đặt giới hạn stale, có invalidation path và theo dõi cache age. Trong emergency issuer/key compromise, stale-if-error không được tiếp tục tin key đã bị thu hồi.
+Discovery/JWKS cache TTLs affect cutover and decommission speed. Cap staleness, provide an invalidation path, and monitor cache age. In an emergency issuer/key compromise, `stale-if-error` must never continue trusting a revoked key.
 
-## 14. Quy tắc xử lý lỗi
+## 14. Error-Handling Rules
 
-### 14.1. Phân biệt authentication và dependency failure
+### 14.1. Distinguishing Authentication Failures from Dependency Failures
 
-| Tình huống | Kết quả xác minh | Cách biểu diễn thường gặp |
+| Situation | Verification outcome | Common representation |
 | --- | --- | --- |
-| Issuer không nằm trong trust allowlist | Token không được tin | 401 invalid_token |
-| Issuer được tin nhưng chữ ký sai | Token không hợp lệ | 401 invalid_token |
-| Audience không khớp resource | Token không dành cho API | 401 invalid_token |
-| Token type/profile không đúng | Sai loại credential | 401 invalid_token |
-| JWKS không truy cập được và không có key dùng được | Không thể xác minh | 503 hoặc lỗi dependency theo contract |
-| Token hợp lệ nhưng thiếu scope | Đã xác thực, không đủ quyền | 403 insufficient_scope hoặc policy error |
-| Introspection endpoint lỗi | Không xác định trạng thái opaque token | Fail closed, dependency unavailable |
+| Issuer not in trust allowlist | Untrusted token | `401 invalid_token` |
+| Trusted issuer but invalid signature | Invalid token | `401 invalid_token` |
+| Audience does not match resource | Token not intended for API | `401 invalid_token` |
+| Wrong token type/profile | Wrong credential type | `401 invalid_token` |
+| JWKS unreachable and no usable key | Cannot verify | `503` or dependency error per contract |
+| Valid token missing required scope | Authenticated, insufficient privileges | `403 insufficient_scope` or policy error |
+| Introspection endpoint failure | Cannot determine opaque token state | Fail closed, dependency unavailable |
 
-Mã HTTP/OAuth cụ thể phải theo API contract và RFC áp dụng. Điều quan trọng là không chuyển dependency failure thành allow.
+Exact HTTP/OAuth codes must follow the API contract and relevant RFCs. Crucially, never turn a dependency failure into an allow decision.
 
-### 14.2. Không tiết lộ thông tin trust nội bộ
+### 14.2. Never Expose Internal Trust Details
 
-Response client không nên chứa JWKS URI nội bộ, hostname/network topology, chi tiết key identifier nhạy cảm, stack trace, raw token hoặc claims nhạy cảm.
+Client responses should not disclose internal JWKS URIs, hostnames/network topology, sensitive key identifier details, stack traces, raw tokens, or sensitive claims.
 
-Ghi log server với mã lỗi và correlation ID đã redact.
+Log server-side with error codes and redacted correlation IDs.
 
-## 15. Pseudocode xác minh trong migration window
+## 15. Verification Pseudocode During the Migration Window
 
-### 15.1. Chọn trust profile theo issuer exact
+### 15.1. Selecting Trust Profile by Exact Issuer
 
 ~~~text
 function authenticateAccessToken(token, resource):
@@ -562,9 +562,9 @@ function authenticateAccessToken(token, resource):
     return AUTHENTICATED
 ~~~
 
-Đoạn mã là pseudocode minh họa. Việc parse iss trước chữ ký chỉ dùng để chọn trong registry đã cấu hình; mọi quyết định tin cậy phải chờ chữ ký và claims được xác minh. Không dùng issuer chưa xác minh để tạo cấu hình hoặc thực hiện network fetch tùy ý.
+This snippet is illustrative pseudocode. Reading `iss` before signature verification is strictly for lookup in a pre-configured registry; every trust decision waits until signature and claims are verified. Never use an unverified issuer to dynamically construct configuration or perform arbitrary network fetches.
 
-### 15.2. Không dùng fallback token type
+### 15.2. Never Fall Back Across Token Types
 
 ~~~text
 function validateEndpointCredential(token, endpoint):
@@ -577,180 +577,180 @@ function validateEndpointCredential(token, endpoint):
     return validateUsingExactProfile(token, tokenProfile)
 ~~~
 
-Không thử lần lượt ID Token validator, access-token validator, refresh-token validator rồi chấp nhận validator nào thành công. Endpoint phải biết loại credential được phép.
+Never try an ID Token validator, access-token validator, and refresh-token validator sequentially and accept whichever succeeds. Each endpoint must know which credential type is permitted.
 
-## 16. Ma trận kiểm thử issuer migration
+## 16. Issuer Migration Test Matrix
 
-| ID | Kịch bản | Kết quả mong đợi |
+| ID | Scenario | Expected outcome |
 | --- | --- | --- |
-| IS-01 | Token issuer cũ, consumer còn trong migration window | Chấp nhận nếu tuple cũ vẫn được phép và token hợp lệ |
-| IS-02 | Token issuer mới, consumer đã hỗ trợ | Chấp nhận theo JWKS/profile mới |
-| IS-03 | Issuer lạ không nằm trong registry | Reject |
-| IS-04 | Issuer A nhưng dùng key của issuer B | Reject |
-| IS-05 | iss khác một dấu slash hoặc hostname | Reject nếu exact issuer không khớp |
-| IS-06 | Issuer mới chưa có JWKS key tương ứng | Fail closed; dependency/unknown-key path |
-| IS-07 | Subject cũ và mới được mapping sai | Test phát hiện account collision |
-| IS-08 | Issuer cũ đã hết migration window | Reject token cũ |
-| IS-09 | Refresh token cũ tiếp tục mint token cũ | Phát hiện và chặn theo retirement policy |
-| IS-10 | Token exchange từ issuer cũ sang mới | Chỉ cấp nếu subject, client, resource và scope được phép |
+| IS-01 | Legacy-issuer token while consumer is in migration window | Accept if legacy tuple is still permitted and token is valid |
+| IS-02 | New-issuer token on updated consumer | Accept under new JWKS/profile |
+| IS-03 | Unknown issuer not in registry | Reject |
+| IS-04 | Issuer A token signed with issuer B key | Reject |
+| IS-05 | `iss` differs by trailing slash or hostname | Reject if exact issuer does not match |
+| IS-06 | New issuer lacks corresponding JWKS key | Fail closed; dependency/unknown-key path |
+| IS-07 | Old and new subjects mapped improperly | Test catches account collision |
+| IS-08 | Legacy issuer past migration window | Reject old token |
+| IS-09 | Old refresh token keeps minting old tokens | Detect and block per retirement policy |
+| IS-10 | Token exchange from old issuer to new issuer | Issue only if subject, client, resource, and scope are permitted |
 
-## 17. Ma trận kiểm thử audience migration
+## 17. Audience Migration Test Matrix
 
-| ID | Kịch bản | Kết quả mong đợi |
+| ID | Scenario | Expected outcome |
 | --- | --- | --- |
-| AU-01 | Audience mới khớp resource | Accept nếu các kiểm tra khác hợp lệ |
-| AU-02 | Chỉ có audience cũ trong thời gian tương thích | Accept chỉ khi resource được cấu hình cho tuple cũ |
-| AU-03 | Audience không khớp | Reject |
-| AU-04 | Audience là array có resource hiện tại | Accept theo profile và policy |
-| AU-05 | Audience array chứa nhiều resource không cùng trust boundary | Reject hoặc không phát hành theo policy |
-| AU-06 | Audience có prefix giống resource nhưng không exact match | Reject |
-| AU-07 | Token audience gateway gửi trực tiếp tới downstream | Reject nếu downstream không phải audience |
-| AU-08 | Token cũ được sửa aud mà không ký lại | Chữ ký fail |
-| AU-09 | Token mới có audience mới nhưng scope cũ quá rộng | Reject authorization |
-| AU-10 | Hết migration window nhưng audience cũ vẫn được dùng | Reject và cảnh báo consumer còn sót |
+| AU-01 | New audience matches resource | Accept if all other checks pass |
+| AU-02 | Only old audience during compatibility window | Accept only if resource permits legacy tuple |
+| AU-03 | Audience mismatch | Reject |
+| AU-04 | Audience is array containing current resource | Accept per profile and policy |
+| AU-05 | Audience array contains multiple resources across trust boundaries | Reject or refuse to issue per policy |
+| AU-06 | Audience shares prefix with resource without exact match | Reject |
+| AU-07 | Gateway-audience token sent directly to downstream | Reject if downstream is not in audience |
+| AU-08 | Old token has `aud` modified without re-signing | Signature fails |
+| AU-09 | New token has new audience but overly broad legacy scopes | Reject authorization |
+| AU-10 | Past migration window with legacy audience still sent | Reject and alert on remaining consumer |
 
-## 18. Ma trận kiểm thử token type/profile migration
+## 18. Token Type/Profile Migration Test Matrix
 
-| ID | Kịch bản | Kết quả mong đợi |
+| ID | Scenario | Expected outcome |
 | --- | --- | --- |
-| TP-01 | Access token profile mới với typ đúng | Accept nếu claims và signature hợp lệ |
-| TP-02 | ID Token gửi tới resource server | Reject |
-| TP-03 | Refresh token gửi tới API | Reject |
-| TP-04 | Token có chữ ký hợp lệ nhưng typ sai | Reject |
-| TP-05 | Token thiếu claim bắt buộc của profile mới | Reject |
-| TP-06 | Custom legacy profile trong migration window | Chỉ accept theo cấu hình legacy cụ thể |
-| TP-07 | Legacy profile sau deadline | Reject |
-| TP-08 | JWT access token chuyển sang opaque | Dùng đúng introspection path |
-| TP-09 | Opaque token bị gửi tới endpoint chỉ chấp nhận JWT | Reject |
-| TP-10 | Introspection unavailable | Fail closed, không coi token là active |
-| TP-11 | Token có custom token_use mâu thuẫn typ | Reject |
-| TP-12 | ID Token có aud là client ID nhưng API mong resource URI | Reject |
+| TP-01 | New access token profile with valid `typ` | Accept if claims and signature are valid |
+| TP-02 | ID Token sent to resource server | Reject |
+| TP-03 | Refresh token sent to API | Reject |
+| TP-04 | Validly signed token with wrong `typ` | Reject |
+| TP-05 | Token missing required claim of new profile | Reject |
+| TP-06 | Legacy custom profile inside migration window | Accept only under explicit legacy configuration |
+| TP-07 | Legacy profile after deadline | Reject |
+| TP-08 | JWT access token migrated to opaque | Route through introspection path |
+| TP-09 | Opaque token sent to JWT-only endpoint | Reject |
+| TP-10 | Introspection unavailable | Fail closed, never treat token as active |
+| TP-11 | Token with custom `token_use` conflicting with `typ` | Reject |
+| TP-12 | ID Token with client ID `aud` where API expects resource URI | Reject |
 
-## 19. Ma trận rollout, rollback và consumer còn hoạt động
+## 19. Rollout, Rollback, and Active Consumer Test Matrix
 
-| ID | Kịch bản | Kết quả mong đợi |
+| ID | Scenario | Expected outcome |
 | --- | --- | --- |
-| RO-01 | Consumer mới triển khai trước issuer mới | Vẫn xử lý contract cũ, sẵn sàng nhận contract mới |
-| RO-02 | Canary issuer mới | Chỉ nhóm được chọn nhận token mới |
-| RO-03 | Tăng tỷ lệ canary khi lỗi vượt ngưỡng | Rollout dừng và kích hoạt rollback đã định |
-| RO-04 | Rollback consumer sau khi token mới đã phát hành | Consumer cũ không nhận token mới; issuer/traffic được điều phối theo rollback plan |
-| RO-05 | Mobile app cũ còn hoạt động | Có minimum version/deadline hoặc compatibility path hữu hạn |
-| RO-06 | Partner chưa chuyển đổi | Theo dõi owner/deadline; không mở trust toàn cục |
-| RO-07 | Worker xử lý message cũ | Lấy credential hiện hành và kiểm tra authorization |
-| RO-08 | Refresh token cũ còn khả năng mint legacy token | Revoke/retire hoặc migrate refresh family |
-| RO-09 | Traffic legacy bằng 0 nhưng token cũ chưa hết hạn | Chưa decommission chỉ dựa trên traffic |
-| RO-10 | Hết compatibility window | Gỡ trust cũ và xác minh request cũ bị reject |
+| RO-01 | New consumers deployed before new issuer | Continue serving old contract, ready for new contract |
+| RO-02 | New issuer canary | Only selected cohort receives new tokens |
+| RO-03 | Error rate exceeds threshold during canary | Rollout halts and triggers defined rollback |
+| RO-04 | Consumer rollback after new tokens issued | Old consumers do not receive new tokens; issuer/traffic coordinated per rollback plan |
+| RO-05 | Legacy mobile app still active | Enforces minimum version/deadline or bounded compatibility path |
+| RO-06 | Partner has not migrated | Tracked by owner/deadline; no global trust expansion |
+| RO-07 | Worker processes legacy message | Obtains current credentials and enforces current authorization |
+| RO-08 | Old refresh token can still mint legacy tokens | Revoke/retire or migrate refresh family |
+| RO-09 | Legacy traffic hits zero while old tokens remain unexpired | Do not decommission based on traffic alone |
+| RO-10 | Compatibility window ends | Remove legacy trust and confirm old requests are rejected |
 
-## 20. Quan sát và tiêu chí hoàn tất
+## 20. Observability and Completion Criteria
 
 ### 20.1. Metrics
 
-Theo dõi request count theo issuer/profile/audience đã chuẩn hóa, tỷ lệ authentication success/failure theo từng tuple, issuer mismatch/unknown issuer, invalid audience, wrong token type/profile, unknown kid/JWKS refresh/cache age, introspection success/failure/latency, refresh token grant theo client/issuer, token exchange success/failure theo target resource, authorization denied sau authentication và traffic của consumer/client version cũ.
+Monitor request counts by normalized issuer/profile/audience, authentication success/failure rates per tuple, issuer mismatch/unknown issuer, invalid audience, wrong token type/profile, unknown `kid`/JWKS refresh/cache age, introspection success/failure/latency, refresh token grants per client/issuer, token exchange success/failure by target resource, post-authentication authorization denials, and traffic from legacy consumer/client versions.
 
-Không dùng raw token, email, subject hoặc kid tùy ý làm metric label không giới hạn. Điều này có thể gây rò rỉ dữ liệu hoặc cardinality explosion.
+Never use raw tokens, emails, subjects, or unbounded `kid` values as metric labels. That causes data leaks or cardinality explosions.
 
-### 20.2. Log và audit
+### 20.2. Logging and Audit
 
-Có thể ghi issuer đã chuẩn hóa, profile ID, audience/resource ID, client ID đã được xác minh, kết quả validation, nhóm lỗi và correlation ID.
+You may log normalized issuer, profile ID, audience/resource ID, verified client ID, validation outcome, error category, and correlation ID.
 
-Không ghi raw bearer token, refresh token, private key, toàn bộ claims cá nhân hoặc secret. Log cần có access control và retention policy.
+Never log raw bearer tokens, refresh tokens, private keys, full personal claims, or secrets. Logs require access control and retention policies.
 
-### 20.3. Tiêu chí dừng rollout
+### 20.3. Rollout Halt Criteria
 
-Tạm dừng mở rộng nếu authentication failure tăng vượt ngưỡng, consumer trọng yếu không xác minh được token mới, có token bị chấp nhận sai issuer/audience/type, JWKS/discovery/introspection không ổn định, subject mapping gây collision/truy cập nhầm tài khoản, refresh token cũ tiếp tục phát hành token ngoài dự kiến hoặc không thể rollback theo kế hoạch.
+Pause expansion if authentication failures cross thresholds, critical consumers fail to verify new tokens, tokens are accepted with wrong issuer/audience/type, JWKS/discovery/introspection becomes unstable, subject mapping causes collisions/cross-account access, legacy refresh tokens keep minting unexpected tokens, or rollback cannot execute per plan.
 
-### 20.4. Tiêu chí decommission
+### 20.4. Decommission Criteria
 
-Chỉ kết thúc khi không còn issuance theo contract cũ, không còn refresh session có thể tạo token cũ, consumer active đã chuyển hoặc bị disable, partner/mobile/worker đã được xử lý, token cũ đã hết hạn hoặc bị revoke theo policy, legacy tuple bị reject ở mọi resource server, cấu hình cũ/trust anchor/secret không còn được sử dụng và audit/runbook phản ánh trạng thái cuối.
+Finish only when legacy-contract issuance has ceased, no refresh session can mint legacy tokens, active consumers have migrated or been disabled, partners/mobile/workers are accounted for, old tokens have expired or been revoked per policy, legacy tuples are rejected on every resource server, old configs/trust anchors/secrets are no longer used, and audits/runbooks reflect the final state.
 
-## 21. Lỗi thường gặp và cách xử lý
+## 21. Common Mistakes and Resolutions
 
-| Lỗi | Nguyên nhân | Hậu quả | Cách xử lý |
+| Mistake | Cause | Consequence | Resolution |
 | --- | --- | --- | --- |
-| Đổi issuer chỉ ở issuer server | Quên consumer | API từ chối token mới | Consumer-first rollout và trust registry |
-| Chấp nhận mọi issuer | Muốn tương thích nhanh | Token từ issuer lạ được tin | Exact allowlist và deadline |
-| Gộp JWKS cache giữa issuer | Chỉ dùng kid để lookup | Chọn nhầm key | Namespace theo issuer |
-| Sửa iss trong token cũ | Nghĩ claims có thể rewrite | Chữ ký không hợp lệ | Phát hành token mới hoặc exchange |
-| Thêm audience chung | Tránh lỗi consumer | Mở rộng recipient và blast radius | Audience riêng theo resource |
-| Chấp nhận substring audience | So sánh tiện lợi | Resource không dự định có thể nhận token | Exact matching |
-| Dùng ID Token gọi API | Nhầm JWT với access token | Sai token semantics | Validate đúng token profile |
-| Bỏ qua typ | Chỉ xác minh signature | Token sai loại được chấp nhận | Kiểm tra profile và endpoint context |
-| Cho refresh token cũ tồn tại mãi | Chỉ drain access token | Legacy issuance tiếp tục | Retire/revoke refresh family |
-| Không tính mobile/partner | Chỉ nhìn deployment nội bộ | Consumer cũ gây outage muộn | Inventory và deadline |
-| Rollback bằng trust rộng | Thiếu rollback design | Security downgrade | Rollback theo tuple đã kiểm thử |
-| Decommission khi traffic thấp | Bỏ qua token/job dài hạn | Consumer cũ hỏng hoặc trust bị gỡ quá sớm | Xét max lifetime, job cadence và owner |
-| Mapping subject bằng email | Giả định email bất biến | Account collision | Account-linking có bằng chứng |
-| Chuyển đồng thời mọi dimension | Không tách nguyên nhân | Khó debug và rollback | Staged migration hoặc tuple matrix |
+| Changing issuer only on auth server | Forgot consumers | APIs reject new tokens | Consumer-first rollout and trust registry |
+| Accepting all issuers | Seeking quick compatibility | Untrusted issuers accepted | Exact allowlist and deadline |
+| Sharing JWKS cache across issuers | Keying cache only by `kid` | Wrong key selected | Namespace by issuer |
+| Rewriting `iss` in old tokens | Assuming claims are mutable | Signature becomes invalid | Issue fresh token or exchange |
+| Adding generic audience | Avoiding consumer errors | Broadens recipients and blast radius | Per-resource audiences |
+| Substring audience matching | Convenient comparison | Unintended resources accept token | Exact matching |
+| Using ID Token to call API | Confusing JWT with access token | Broken token semantics | Validate exact token profile |
+| Ignoring `typ` | Verifying signature only | Wrong token type accepted | Validate profile and endpoint context |
+| Letting old refresh tokens live forever | Draining only access tokens | Legacy issuance continues | Retire/revoke refresh families |
+| Ignoring mobile/partners | Looking only at internal deploys | Late outages on legacy clients | Inventory and deadlines |
+| Rolling back via broad trust | Missing rollback design | Security downgrade | Roll back using tested tuples |
+| Decommissioning on low traffic | Ignoring long-lived tokens/jobs | Legacy consumers break or trust removed early | Account for max lifetime, job cadence, and owners |
+| Mapping subjects by email | Assuming email is immutable | Account collisions | Evidence-backed account linking |
+| Changing all dimensions at once | Not isolating causes | Hard to debug and roll back | Staged migration or tuple matrix |
 
-## 22. Checklist di trú
+## 22. Migration Checklist
 
-### 22.1. Inventory và contract
+### 22.1. Inventory and Contract
 
-- [ ] Đã liệt kê issuer, consumer, resource server và partner.
-- [ ] Đã ghi nhận issuer exact string, audience, token type/profile và claims.
-- [ ] Đã xác định consumer có hard-code claim hoặc issuer không.
-- [ ] Đã xác định maximum token/refresh lifetime và cache TTL.
-- [ ] Đã có owner cho mọi consumer còn hoạt động.
-- [ ] Đã có target contract và test vectors.
+- [ ] Enumerated issuers, consumers, resource servers, and partners.
+- [ ] Recorded exact issuer strings, audiences, token types/profiles, and claims.
+- [ ] Checked whether consumers hardcode claims or issuers.
+- [ ] Determined maximum token/refresh lifetimes and cache TTLs.
+- [ ] Assigned owners for every active consumer.
+- [ ] Produced target contract and test vectors.
 
-### 22.2. Trust và validation
+### 22.2. Trust and Validation
 
-- [ ] Issuer mới nằm trong trust registry rõ ràng.
-- [ ] JWKS/discovery endpoint được cấu hình tin cậy.
-- [ ] Cache key được namespace theo issuer.
-- [ ] Audience được so khớp theo resource.
-- [ ] Token type/profile được kiểm tra.
-- [ ] ID Token và refresh token không được dùng làm access token.
-- [ ] Không có fallback validation rộng.
-- [ ] Subject mapping/account linking được kiểm soát.
+- [ ] New issuer registered explicitly in trust registry.
+- [ ] JWKS/discovery endpoints configured over trusted channels.
+- [ ] Key caches namespaced by issuer.
+- [ ] Audience matched per resource.
+- [ ] Token type/profile enforced.
+- [ ] ID Tokens and refresh tokens disallowed as access tokens.
+- [ ] No broad validation fallbacks.
+- [ ] Subject mapping/account linking controlled.
 
 ### 22.3. Rollout
 
-- [ ] Consumer được triển khai trước khi phát hành token mới.
-- [ ] Compatibility window có ngày kết thúc.
-- [ ] Canary có metric và rollback trigger.
-- [ ] Mobile, partner, worker và queue được tính đến.
-- [ ] Refresh token cũ không tiếp tục mint legacy token ngoài kế hoạch.
-- [ ] Rollback đã được thử trong môi trường đại diện.
+- [ ] Consumers deployed before issuing new tokens.
+- [ ] Compatibility window has an end date.
+- [ ] Canary has metrics and rollback triggers.
+- [ ] Mobile, partners, workers, and queues accounted for.
+- [ ] Old refresh tokens prevented from unexpectedly minting legacy tokens.
+- [ ] Rollback tested in a representative environment.
 
 ### 22.4. Decommission
 
-- [ ] Legacy issuance đã dừng.
-- [ ] Token cũ hết hạn hoặc đã revoke.
-- [ ] Không còn consumer active dùng contract cũ.
-- [ ] Legacy tuple bị reject.
-- [ ] JWKS/discovery/trust config cũ được gỡ đúng thời điểm.
-- [ ] Secrets và key cũ được xử lý theo key lifecycle.
-- [ ] Audit, dashboard và runbook đã cập nhật.
+- [ ] Legacy issuance stopped.
+- [ ] Old tokens expired or revoked.
+- [ ] No active consumers rely on the old contract.
+- [ ] Legacy tuples rejected.
+- [ ] Old JWKS/discovery/trust config removed on schedule.
+- [ ] Old secrets and keys retired per key lifecycle.
+- [ ] Audits, dashboards, and runbooks updated.
 
-## 23. Câu hỏi tự kiểm tra
+## 23. Self-Check Questions
 
-1. Issuer, audience và token type/profile khác nhau như thế nào?
-2. Vì sao thay issuer có thể ảnh hưởng đến namespace của subject?
-3. Tại sao không thể sửa iss hoặc aud trong JWT đã ký?
-4. Vì sao resource server cần trust registry cho nhiều issuer?
-5. Khi nào có thể chấp nhận old/new audience trong migration window?
-6. Vì sao multi-audience token có thể làm tăng blast radius?
-7. ID Token khác access token ở audience và consumer như thế nào?
-8. RFC 9068 sử dụng typ nào cho JWT access token?
-9. Vì sao không nên thử nhiều validator rồi chấp nhận validator nào thành công?
-10. Token exchange giúp migration issuer/audience ra sao?
-11. Vì sao refresh token cần được tính trong giai đoạn drain?
-12. Cần xử lý mobile app và partner chậm nâng cấp như thế nào?
-13. Rollback consumer sau khi issuer đã phát hành token mới có rủi ro gì?
-14. Những điều kiện nào phải đạt trước khi decommission issuer cũ?
+1. How do issuer, audience, and token type/profile differ?
+2. Why can changing the issuer affect the subject namespace?
+3. Why cannot `iss` or `aud` be modified inside a signed JWT?
+4. Why does a resource server need a multi-issuer trust registry?
+5. When is accepting old/new audiences permissible during a migration window?
+6. Why can multi-audience tokens increase blast radius?
+7. How do ID Tokens and access tokens differ in audience and primary consumer?
+8. Which `typ` value does RFC 9068 use for JWT access tokens?
+9. Why should you not try multiple validators and accept whichever succeeds?
+10. How does token exchange help with issuer/audience migration?
+11. Why must refresh tokens be accounted for during the drain phase?
+12. How should slow-upgrading mobile apps and partners be handled?
+13. What risks arise when rolling back consumers after the issuer has emitted new tokens?
+14. What conditions must be met before decommissioning the old issuer?
 
-## 24. Tiêu chuẩn và tài liệu tham khảo
+## 24. Standards and References
 
-- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519), claims iss, sub, aud, exp và cấu trúc JWT.
-- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725), issuer/audience validation, token substitution và phân tách loại JWT.
-- [RFC 9068 — JSON Web Token (JWT) Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068), profile access token và JOSE typ=at+jwt.
-- [RFC 8414 — OAuth 2.0 Authorization Server Metadata](https://www.rfc-editor.org/rfc/rfc8414), metadata và jwks_uri.
-- [RFC 8707 — Resource Indicators for OAuth 2.0](https://www.rfc-editor.org/rfc/rfc8707), resource/audience trong yêu cầu cấp token.
-- [RFC 8693 — OAuth 2.0 Token Exchange](https://www.rfc-editor.org/rfc/rfc8693), chuyển đổi token theo subject, actor và resource đích.
-- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662), kiểm tra trạng thái opaque access token.
-- [RFC 7009 — OAuth 2.0 Token Revocation](https://www.rfc-editor.org/rfc/rfc7009), thu hồi access token và refresh token.
-- [RFC 6749 — The OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749), token endpoint, access token và refresh token.
-- [RFC 6750 — The OAuth 2.0 Authorization Framework: Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750), cách sử dụng bearer access token và lỗi xác thực.
-- [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html), ID Token, audience/client và validation.
-- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700), bảo vệ OAuth flows và token handling.
+- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519), `iss`, `sub`, `aud`, `exp` claims and JWT structure.
+- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725), issuer/audience validation, token substitution, and JWT type separation.
+- [RFC 9068 — JSON Web Token (JWT) Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068), access token profile and JOSE `typ=at+jwt`.
+- [RFC 8414 — OAuth 2.0 Authorization Server Metadata](https://www.rfc-editor.org/rfc/rfc8414), metadata and `jwks_uri`.
+- [RFC 8707 — Resource Indicators for OAuth 2.0](https://www.rfc-editor.org/rfc/rfc8707), resource/audience in token requests.
+- [RFC 8693 — OAuth 2.0 Token Exchange](https://www.rfc-editor.org/rfc/rfc8693), token exchange across subject, actor, and target resource.
+- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662), checking opaque access token state.
+- [RFC 7009 — OAuth 2.0 Token Revocation](https://www.rfc-editor.org/rfc/rfc7009), revoking access tokens and refresh tokens.
+- [RFC 6749 — The OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749), token endpoint, access tokens, and refresh tokens.
+- [RFC 6750 — The OAuth 2.0 Authorization Framework: Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750), bearer access token usage and authentication errors.
+- [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html), ID Tokens, audience/client, and validation.
+- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700), securing OAuth flows and token handling.

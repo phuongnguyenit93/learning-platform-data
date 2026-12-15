@@ -1,24 +1,24 @@
-# IP và host mapping
+# IP and host mapping
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you can:
 
-- Giải thích IP mapping và host mapping trong quá trình khám phá attack surface.
-- Phân biệt địa chỉ IP, hostname, FQDN, DNS record, virtual host và tài sản thực tế.
-- Thu thập và đối chiếu thông tin từ DNS, cloud inventory, chứng thư TLS, CDN, log và danh mục tài sản.
-- Hiểu quan hệ một hostname tới nhiều IP và nhiều hostname cùng sử dụng một IP.
-- Xác minh ánh xạ trong phạm vi được phép, ghi nhận thời điểm, nguồn và độ tin cậy.
-- Nhận diện các trường hợp dễ gây nhầm như IP dùng chung, CDN, NAT, load balancer, split-horizon DNS và bản ghi cũ.
-- Duy trì bản đồ IP-host có thể kiểm tra lại để hỗ trợ kiểm kê, phân tích đường tấn công và ưu tiên xử lý.
+- Explain IP mapping and host mapping in the attack surface discovery process.
+- Distinguish IP addresses, hostnames, FQDNs, DNS records, virtual hosts, and actual assets.
+- Collect and reconcile information from DNS, cloud inventory, TLS certificates, CDNs, logs, and asset catalogs.
+- Understand one-hostname-to-many-IP and many-hostnames-to-one-IP relationships.
+- Verify mappings within authorized scope while recording timestamps, sources, and confidence levels.
+- Identify confusing edge cases such as shared IPs, CDNs, NAT, load balancers, split-horizon DNS, and stale records.
+- Maintain a re-verifiable IP-host map to support inventory, attack path analysis, and remediation prioritization.
 
-## 1. IP và host mapping là gì?
+## 1. What are IP and host mapping?
 
-**IP mapping** là quá trình xác định mối quan hệ giữa địa chỉ IP và các dịch vụ hoặc tài sản mạng có liên quan. **Host mapping** là quá trình xác định hostname, tên miền đầy đủ (FQDN), ứng dụng hoặc virtual host được phục vụ qua một địa chỉ IP hay một hạ tầng cụ thể.
+**IP mapping** is the process of determining relationships between IP addresses and related services or network assets. **Host mapping** is the process of identifying hostnames, fully qualified domain names (FQDNs), applications, or virtual hosts served via a specific IP address or infrastructure cluster.
 
-Trong quản lý attack surface, hai hoạt động này bổ sung cho nhau. DNS có thể cho biết hostname đang phân giải tới IP nào; dữ liệu cloud có thể cho biết IP đó thuộc load balancer hoặc máy ảo nào; cấu hình web và TLS có thể cho biết những hostname nào đang được phục vụ trên endpoint.
+In attack surface management, these two activities complement each other. DNS can show which IP a hostname resolves to; cloud data can show which load balancer or virtual machine owns that IP; web and TLS configurations can show which hostnames are served on the endpoint.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~text
 portal.example.com  --A/AAAA-->  203.0.113.20
@@ -27,106 +27,106 @@ edge.example-cdn.net --A/AAAA--> 203.0.113.40
                                   2001:db8:10::40
 ~~~
 
-Các địa chỉ trong ví dụ thuộc dải dành cho tài liệu. Chúng không đại diện cho hệ thống thật.
+The addresses in this example belong to documentation ranges. They do not represent real systems.
 
-Một ánh xạ không phải lúc nào cũng là quan hệ một-một:
+Mappings are not always one-to-one relationships:
 
-- Một hostname có thể phân giải tới nhiều địa chỉ IPv4 hoặc IPv6.
-- Một địa chỉ IP có thể phục vụ nhiều hostname thông qua virtual hosting.
-- Một hostname có thể trả về IP khác nhau theo vị trí địa lý, thời điểm hoặc resolver.
-- Một IP có thể đại diện cho CDN, load balancer, NAT gateway hoặc hạ tầng dùng chung thay vì một máy chủ duy nhất.
-- Một IP cũ có thể còn xuất hiện trong dữ liệu lịch sử dù DNS hiện tại đã thay đổi.
+- One hostname can resolve to multiple IPv4 or IPv6 addresses.
+- One IP address can serve multiple hostnames via virtual hosting.
+- One hostname can return different IPs based on geographic location, time, or resolver.
+- One IP may represent a CDN, load balancer, NAT gateway, or shared infrastructure rather than a single host.
+- An old IP may still appear in historical data even when current DNS has changed.
 
-Vì vậy, IP-host mapping cần được hiểu là một tập hợp quan hệ có thời điểm và nguồn bằng chứng, không phải kết luận cố định về quyền sở hữu.
+Therefore, IP-host mapping should be understood as a set of relationships with timestamps and evidence sources, not a fixed conclusion about ownership.
 
-## 2. Các khái niệm cần phân biệt
+## 2. Concepts to distinguish
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| IP address | Địa chỉ IPv4 hoặc IPv6 dùng để định tuyến | 203.0.113.20 |
-| Hostname | Tên định danh máy hoặc dịch vụ | portal |
-| FQDN | Tên miền đầy đủ của host | portal.example.com |
-| DNS record | Bản ghi DNS liên kết tên với dữ liệu | A, AAAA, CNAME, PTR |
-| Virtual host | Cấu hình phục vụ nhiều website hoặc ứng dụng trên cùng endpoint | portal và helpdesk cùng dùng một IP |
-| SNI | Tên máy chủ client gửi trong quá trình bắt tay TLS | portal.example.com |
-| HTTP Host | Header xác định hostname mà client muốn truy cập | Host: portal.example.com |
-| Reverse DNS | Tra cứu PTR từ IP về hostname | 203.0.113.20 → host.example.com |
-| Asset attribution | Xác định tài sản, tenant và owner thực sự | IP thuộc load balancer của project production |
+| IP address | IPv4 or IPv6 address used for routing | 203.0.113.20 |
+| Hostname | Identifying name of a machine or service | portal |
+| FQDN | Fully qualified domain name of a host | portal.example.com |
+| DNS record | DNS entry linking a name to data | A, AAAA, CNAME, PTR |
+| Virtual host | Configuration serving multiple websites or applications on the same endpoint | portal and helpdesk sharing one IP |
+| SNI | Server name sent by the client during the TLS handshake | portal.example.com |
+| HTTP Host | Header identifying the hostname the client wants to access | Host: portal.example.com |
+| Reverse DNS | PTR lookup from IP back to hostname | 203.0.113.20 → host.example.com |
+| Asset attribution | Determining the actual asset, tenant, and owner | IP belongs to a production project load balancer |
 
-Hostname là tên logic. IP là địa chỉ mạng. Virtual host là cách máy chủ hoặc proxy chọn ứng dụng dựa trên hostname. Asset attribution là bước xác minh IP hoặc hostname thực sự thuộc tài sản và chủ sở hữu nào.
+A hostname is a logical name. An IP is a network address. A virtual host is how a server or proxy selects an application based on hostname. Asset attribution is the step of verifying which asset and owner an IP or hostname actually belongs to.
 
-Không nên coi việc hai hostname phân giải cùng một IP là bằng chứng chúng thuộc cùng một ứng dụng hoặc owner. Tương tự, PTR record trỏ tới một hostname không chứng minh hostname đó là dịch vụ duy nhất trên IP.
+Do not treat two hostnames resolving to the same IP as proof that they belong to the same application or owner. Likewise, a PTR record pointing to a hostname does not prove that hostname is the sole service on that IP.
 
-## 3. Vai trò của IP-host mapping trong attack surface inventory
+## 3. Role of IP-host mapping in attack surface inventory
 
-IP-host mapping hỗ trợ nhiều hoạt động quản lý bảo mật:
+IP-host mapping supports several security management activities:
 
-### 3.1. Tìm tài sản chưa được ghi nhận
+### 3.1. Finding unrecorded assets
 
-Một IP công khai mới có thể chưa có trong CMDB. Một hostname mới có thể xuất hiện trong DNS nhưng chưa được đăng ký trong danh mục ứng dụng. Đối chiếu hai chiều giúp tìm ra tài sản cần xác minh.
+A new public IP may not yet exist in the CMDB. A new hostname may appear in DNS without being registered in the application catalog. Bidirectional reconciliation helps uncover assets requiring verification.
 
-### 3.2. Xác định điểm vào và dịch vụ công khai
+### 3.2. Identifying public entry points and services
 
-Khi biết hostname và endpoint liên quan, đội bảo mật có thể xác định ứng dụng, API, cổng đăng nhập hoặc giao diện quản trị nào được đưa ra bên ngoài. Thông tin này giúp kiểm tra exposure và xác định chủ sở hữu phù hợp.
+Once hostnames and related endpoints are known, security teams can identify which applications, APIs, login portals, or administrative interfaces are exposed externally. This information helps check exposure and identify appropriate owners.
 
-### 3.3. Hiểu phụ thuộc hạ tầng
+### 3.3. Understanding infrastructure dependencies
 
-Hostname có thể trỏ tới CDN, WAF, load balancer hoặc dịch vụ cloud. Bản đồ quan hệ giúp xác định lớp nào do tổ chức quản lý, lớp nào do nhà cung cấp vận hành và nơi cần kiểm tra cấu hình.
+Hostnames may point to CDNs, WAFs, load balancers, or cloud services. A relationship map helps identify which layers are managed by the organization, which are operated by providers, and where configurations need inspection.
 
-### 3.4. Phân tích thay đổi theo thời gian
+### 3.4. Analyzing changes over time
 
-So sánh các lần quan sát giúp phát hiện IP thay đổi, hostname mới, bản ghi bị xóa, endpoint chuyển nhà cung cấp hoặc DNS record cũ còn tồn tại.
+Comparing observations across runs detects changed IPs, new hostnames, deleted records, endpoints switching providers, or lingering old DNS records.
 
-### 3.5. Hỗ trợ xử lý sự cố
+### 3.5. Supporting incident response
 
-Khi log ghi nhận một IP hoặc hostname đáng ngờ, bản đồ lịch sử có thể giúp liên kết sự kiện với ứng dụng, môi trường, owner và các dịch vụ liên quan tại thời điểm xảy ra sự kiện.
+When logs record a suspicious IP or hostname, historical maps can help link the event to the application, environment, owner, and related services at the time the event occurred.
 
-## 4. DNS và các loại bản ghi thường gặp
+## 4. DNS and common record types
 
-DNS (Domain Name System) ánh xạ tên miền sang dữ liệu phục vụ định tuyến và khám phá dịch vụ. Khi lập bản đồ, cần hiểu loại record và ý nghĩa của chúng.
+DNS (Domain Name System) maps domain names to data supporting routing and service discovery. When mapping, understand record types and their significance.
 
-| Record | Chức năng | Ý nghĩa với IP-host mapping |
+| Record | Function | Significance for IP-host mapping |
 |---|---|---|
-| A | Ánh xạ tên tới IPv4 | Xác định IPv4 được trả về cho hostname |
-| AAAA | Ánh xạ tên tới IPv6 | Xác định IPv6 được trả về |
-| CNAME | Bí danh trỏ tới hostname khác | Theo dõi chuỗi tên tới đích cuối |
-| PTR | Ánh xạ IP tới tên trong reverse DNS | Cung cấp manh mối hostname |
-| NS | Chỉ định máy chủ DNS có thẩm quyền | Xác định nơi quản lý zone |
-| MX | Chỉ định máy chủ nhận email | Nhận diện hạ tầng email liên quan |
-| TXT | Chứa dữ liệu văn bản, xác minh và chính sách | Có thể cung cấp thông tin quản trị hoặc cấu hình |
-| SRV | Công bố host và port của dịch vụ | Tìm các endpoint dịch vụ theo tên |
-| CAA | Giới hạn CA được phép cấp chứng thư | Hỗ trợ hiểu kiểm soát cấp chứng thư |
-| HTTPS/SVCB | Công bố thông tin kết nối dịch vụ | Có thể cung cấp gợi ý endpoint và tham số kết nối |
+| A | Maps name to IPv4 | Identifies IPv4 addresses returned for a hostname |
+| AAAA | Maps name to IPv6 | Identifies IPv6 addresses returned |
+| CNAME | Alias pointing to another hostname | Traces name chains to final targets |
+| PTR | Maps IP to name in reverse DNS | Provides hostname clues |
+| NS | Specifies authoritative DNS servers | Identifies where a zone is managed |
+| MX | Specifies mail receiving servers | Identifies related email infrastructure |
+| TXT | Contains text data, verification, and policies | Can provide administrative or configuration info |
+| SRV | Publishes service host and port | Locates service endpoints by name |
+| CAA | Restricts CAs permitted to issue certificates | Helps understand certificate issuance controls |
+| HTTPS/SVCB | Publishes service connection info | Can provide endpoint hints and connection parameters |
 
-### 4.1. A và AAAA
+### 4.1. A and AAAA
 
-A record trả về địa chỉ IPv4. AAAA record trả về địa chỉ IPv6. Một hostname có thể có cả hai loại record và client có thể chọn đường kết nối khác nhau tùy mạng và khả năng hỗ trợ.
+A records return IPv4 addresses. AAAA records return IPv6 addresses. A hostname can have both record types, and clients may choose different connection paths depending on network and support capabilities.
 
-Không nên chỉ kiểm tra IPv4 rồi kết luận toàn bộ endpoint đã được lập bản đồ. IPv6 có thể được công bố và truy cập độc lập với cấu hình IPv4.
+Do not check only IPv4 and conclude the entire endpoint is mapped. IPv6 can be published and accessed independently of IPv4 configuration.
 
-### 4.2. CNAME và chuỗi phân giải
+### 4.2. CNAME and resolution chains
 
-CNAME cho biết một hostname là bí danh của tên khác. Ví dụ, một hostname ứng dụng có thể trỏ tới hostname của CDN hoặc nền tảng SaaS.
+A CNAME indicates that a hostname is an alias of another name. For example, an application hostname may point to a CDN or SaaS platform hostname.
 
-Khi ghi nhận, cần lưu cả hostname ban đầu, chuỗi CNAME và IP cuối cùng được resolver trả về. Chuỗi có thể thay đổi theo thời gian và không chứng minh tổ chức sở hữu toàn bộ hạ tầng đích.
+When recording, store the initial hostname, the CNAME chain, and the final IP returned by the resolver. Chains can change over time and do not prove the organization owns all target infrastructure.
 
-### 4.3. PTR và reverse DNS
+### 4.3. PTR and reverse DNS
 
-PTR record cung cấp tên được gắn với địa chỉ IP trong vùng reverse DNS. Việc có PTR hữu ích để tìm manh mối, nhưng nhiều IP không có PTR hoặc chỉ có một tên kỹ thuật chung.
+PTR records provide a name associated with an IP address in the reverse DNS zone. Having a PTR is useful for clues, but many IPs lack PTR records or have only a generic technical name.
 
-Một IP dùng chung có thể phục vụ nhiều hostname dù PTR chỉ trả về một tên. Vì vậy, reverse DNS không phải phương pháp đầy đủ để liệt kê virtual host.
+A shared IP may serve many hostnames even though PTR returns only one name. Therefore, reverse DNS is not a complete method for enumerating virtual hosts.
 
-### 4.4. TTL và thời điểm quan sát
+### 4.4. TTL and observation timestamps
 
-TTL (Time To Live) cho biết resolver có thể lưu câu trả lời DNS trong bao lâu. TTL thấp có thể đi cùng hạ tầng thay đổi nhanh, cân bằng tải hoặc failover.
+TTL (Time To Live) indicates how long a resolver may cache a DNS answer. Low TTLs may accompany rapidly changing infrastructure, load balancing, or failover.
 
-Bản đồ cần lưu thời điểm truy vấn và TTL. Nếu hai lần truy vấn trả về IP khác nhau, điều đó không nhất thiết là lỗi; có thể là hành vi bình thường của DNS động hoặc phân phối lưu lượng.
+The map must store query timestamps and TTLs. If two queries return different IPs, that is not necessarily an error; it may be normal behavior for dynamic DNS or traffic distribution.
 
-## 5. Các mô hình quan hệ giữa hostname và IP
+## 5. Relationship models between hostnames and IPs
 
-### 5.1. Một hostname tới nhiều IP
+### 5.1. One hostname to many IPs
 
-Một hostname có thể trả về nhiều IP để phân phối tải, dự phòng hoặc phục vụ nhiều vùng địa lý.
+A hostname may return multiple IPs for load distribution, redundancy, or serving multiple geographic regions.
 
 ~~~text
 app.example.com
@@ -136,11 +136,11 @@ app.example.com
    |-- AAAA  --> 2001:db8:10::22
 ~~~
 
-Các IP có thể thuộc nhiều node hoặc một dịch vụ phân phối. Không nên giả định tất cả IP là máy chủ riêng biệt có cùng cấu hình.
+These IPs may belong to multiple nodes or a distributed service. Do not assume all IPs are separate hosts with identical configurations.
 
-### 5.2. Nhiều hostname tới một IP
+### 5.2. Many hostnames to one IP
 
-Virtual hosting cho phép một địa chỉ IP phục vụ nhiều website hoặc ứng dụng. Web server, reverse proxy hoặc load balancer chọn ứng dụng dựa trên SNI và HTTP Host.
+Virtual hosting allows a single IP address to serve multiple websites or applications. Web servers, reverse proxies, or load balancers select the application based on SNI and HTTP Host.
 
 ~~~text
                  +--> portal.example.com
@@ -148,11 +148,11 @@ Virtual hosting cho phép một địa chỉ IP phục vụ nhiều website ho�
                  +--> help.example.com
 ~~~
 
-Một IP có nhiều hostname không có nghĩa mọi hostname đều thuộc cùng một owner. Cần xác minh từng hostname và phạm vi quản lý.
+Multiple hostnames sharing an IP does not mean every hostname belongs to the same owner. Verify each hostname and management scope.
 
-### 5.3. Một hostname qua CDN hoặc WAF
+### 5.3. One hostname behind a CDN or WAF
 
-Hostname có thể phân giải tới edge node của CDN hoặc WAF. IP quan sát được là IP edge, không nhất thiết là địa chỉ origin của ứng dụng.
+A hostname may resolve to an edge node of a CDN or WAF. The observed IP is the edge IP, not necessarily the application's origin address.
 
 ~~~text
 client
@@ -170,91 +170,91 @@ load balancer
 application origin
 ~~~
 
-Trong mô hình này, cần phân biệt edge asset, origin và dịch vụ phía sau. Không cố tìm hoặc kiểm thử origin bằng cách suy đoán IP; chỉ sử dụng thông tin inventory và cấu hình được phép truy cập.
+In this model, distinguish edge assets, origin, and backend services. Do not attempt to find or test the origin by guessing IPs; use only authorized inventory and configuration data.
 
-### 5.4. IP động, NAT và load balancer
+### 5.4. Dynamic IPs, NAT, and load balancers
 
-Public IP có thể được cấp động, thay đổi khi tài nguyên khởi động lại hoặc được gắn vào load balancer. NAT gateway có thể đại diện cho nhiều máy nội bộ khi kết nối ra ngoài.
+Public IPs can be dynamically allocated, change upon resource restart, or be attached to load balancers. A NAT gateway can represent many internal hosts when connecting outbound.
 
-Vì vậy, IP quan sát ở phía Internet có thể không xác định được máy nguồn bên trong. Cần đối chiếu cloud resource ID, network interface, NAT mapping và log tại thời điểm quan sát.
+Therefore, an IP observed from the Internet side may not identify the internal source machine. Reconcile cloud resource IDs, network interfaces, NAT mappings, and logs at observation time.
 
 ### 5.5. Split-horizon DNS
 
-Một hostname có thể trả về địa chỉ khác nhau tùy resolver hoặc mạng truy vấn. Ví dụ, nhân viên trong mạng doanh nghiệp nhận địa chỉ private IP trong khi resolver công cộng nhận địa chỉ của reverse proxy.
+A hostname may return different addresses depending on the querying resolver or network. For example, employees on a corporate network receive a private IP while public resolvers receive a reverse proxy's address.
 
-Bản đồ cần ghi nguồn truy vấn, vị trí hoặc loại resolver và bối cảnh mạng. Kết quả từ một resolver không đại diện cho tất cả người dùng.
+The map must record query source, resolver location or type, and network context. Results from one resolver do not represent all users.
 
-## 6. Nguồn dữ liệu để lập bản đồ
+## 6. Data sources for mapping
 
-Nên kết hợp nhiều nguồn vì mỗi nguồn có góc nhìn và giới hạn riêng.
+Combine multiple sources because each has its own perspective and limitations.
 
-| Nguồn | Dữ liệu có thể thu thập | Lưu ý |
+| Source | Collectible data | Notes |
 |---|---|---|
-| DNS authoritative zone | Record hiện hành và cấu hình zone | Phản ánh zone mà người truy vấn có quyền xem |
-| Recursive DNS resolver | Kết quả phân giải theo resolver | Có thể bị ảnh hưởng bởi cache và split-horizon |
-| Cloud inventory/API | Public IP, load balancer, network interface, resource ID | Cần bao phủ đúng account/project/subscription |
-| CMDB và danh mục ứng dụng | Owner, môi trường, mức quan trọng | Có thể chưa đồng bộ với thực tế |
-| Certificate inventory | SAN, hostname, issuer và hạn chứng thư | Chứng thư không chứng minh dịch vụ còn hoạt động |
-| Certificate Transparency | Tên miền xuất hiện trong chứng thư công khai | Có thể chứa tên miền cũ hoặc ngoài phạm vi |
-| Passive DNS | Quan hệ hostname-IP theo thời gian | Dữ liệu có thể trễ, thiếu hoặc không chính xác |
-| CDN/WAF configuration | Hostname, origin, edge và route | Phân biệt rõ hạ tầng edge và origin |
-| Load balancer inventory | Listener, hostname rule và backend pool | Không tự suy ra quyền kiểm thử backend |
-| Web server/reverse proxy config | Virtual host và hostname được phục vụ | Cần quyền đọc cấu hình |
-| Firewall, NAT và flow logs | Luồng mạng và ánh xạ tại thời điểm ghi log | Có thể chứa nhiều IP dùng chung |
-| EDR và network telemetry | Endpoint nội bộ và kết nối | Không đại diện đầy đủ cho tài sản Internet |
+| Authoritative DNS zones | Current records and zone configuration | Reflects zones the querier is authorized to view |
+| Recursive DNS resolvers | Resolution results per resolver | May be affected by caching and split-horizon |
+| Cloud inventory/APIs | Public IPs, load balancers, network interfaces, resource IDs | Must cover the proper accounts/projects/subscriptions |
+| CMDB and application catalogs | Owner, environment, criticality | May be out of sync with reality |
+| Certificate inventory | SANs, hostnames, issuers, and certificate expirations | Certificates do not prove services are still active |
+| Certificate Transparency | Domains appearing in public certificates | May contain legacy or out-of-scope domains |
+| Passive DNS | Hostname-IP relationships over time | Data may be delayed, incomplete, or inaccurate |
+| CDN/WAF configuration | Hostnames, origins, edges, and routes | Clearly distinguish edge infrastructure and origin |
+| Load balancer inventory | Listeners, hostname rules, and backend pools | Does not imply authorization to test backends |
+| Web server/reverse proxy config | Virtual hosts and served hostnames | Requires configuration read permissions |
+| Firewall, NAT, and flow logs | Network flows and mappings at log time | May contain many shared IPs |
+| EDR and network telemetry | Internal endpoints and connections | Does not fully represent Internet assets |
 
-### 6.1. Bắt đầu từ danh mục đã biết
+### 6.1. Starting from known catalogs
 
-Tạo danh sách tên miền gốc, hostname, IP, cloud resource và owner đã được xác nhận. Danh sách này là điểm neo để so sánh với các nguồn khám phá khác.
+Create a list of confirmed root domains, hostnames, IPs, cloud resources, and owners. This list serves as an anchor for comparing against other discovery sources.
 
-Không tự mở rộng phạm vi từ tên miền gốc sang mọi hostname có vẻ liên quan. Wildcard, subdomain và tài sản bên thứ ba cần được xác nhận theo chính sách phạm vi.
+Do not automatically expand scope from a root domain to every seemingly related hostname. Wildcards, subdomains, and third-party assets must be confirmed under scoping policies.
 
-### 6.2. Thu thập theo hai chiều
+### 6.2. Bidirectional collection
 
-Thực hiện hai hướng đối chiếu:
+Perform reconciliation in both directions:
 
-- **Hostname → IP:** hostname phân giải tới những IP nào, qua chuỗi CNAME nào và tại thời điểm nào?
-- **IP → Hostname:** IP được liên kết với những hostname nào theo DNS, cấu hình virtual host, chứng thư, CDN hoặc dữ liệu lịch sử?
+- **Hostname → IP:** which IPs does the hostname resolve to, through which CNAME chains, and at what time?
+- **IP → Hostname:** which hostnames are associated with the IP according to DNS, virtual host configs, certificates, CDNs, or historical data?
 
-Kết hợp hai chiều giúp tìm ra quan hệ thiếu, record cũ và trường hợp một IP phục vụ nhiều hostname.
+Combining both directions helps locate missing relationships, stale records, and cases where one IP serves multiple hostnames.
 
-### 6.3. Chuẩn hóa dữ liệu
+### 6.3. Data normalization
 
-Trước khi so sánh, chuẩn hóa:
+Before comparing, normalize:
 
-- Chữ hoa/chữ thường trong hostname.
-- Dấu chấm cuối của FQDN.
-- IPv4 và IPv6 ở định dạng nhất quán.
-- CNAME chain và hostname cuối.
-- Thời điểm theo một múi giờ thống nhất.
-- Môi trường và định danh cloud.
-- Trạng thái hiện hành hoặc lịch sử.
+- Hostname casing.
+- Trailing FQDN dots.
+- IPv4 and IPv6 in consistent formats.
+- CNAME chains and final hostnames.
+- Timestamps in a uniform timezone.
+- Environments and cloud identifiers.
+- Current vs. historical status.
 
-Không xóa dữ liệu lịch sử chỉ vì nó khác với kết quả hiện tại. Hãy giữ thời điểm và nguồn để có thể giải thích thay đổi.
+Do not delete historical data simply because it differs from current results. Keep timestamps and sources to explain changes.
 
-## 7. Xác minh IP và hostname có kiểm soát
+## 7. Controlled IP and hostname verification
 
-Mọi hoạt động xác minh chủ động phải nằm trong phạm vi được ủy quyền. Trước khi chạy lệnh, xác nhận hostname, IP, resolver, phương pháp và giới hạn tốc độ. Nếu chưa rõ quyền sở hữu hoặc phạm vi, chỉ ghi nhận dữ liệu thụ động và yêu cầu xác minh.
+All active verification must stay within authorized scope. Before running commands, confirm hostnames, IPs, resolvers, methods, and rate limits. If ownership or scope is unclear, record only passive data and request verification.
 
-### 7.1. Tra cứu DNS
+### 7.1. DNS lookups
 
-Trên hệ thống có công cụ dig:
+On systems with the dig tool:
 
 ~~~bash
-# Tra cứu IPv4
+# IPv4 lookup
 dig +short A portal.example.com
 
-# Tra cứu IPv6
+# IPv6 lookup
 dig +short AAAA portal.example.com
 
-# Tra cứu CNAME
+# CNAME lookup
 dig +short CNAME portal.example.com
 
-# Tra cứu PTR từ một IP minh họa
+# PTR lookup from an illustrative IP
 dig +short -x 203.0.113.20
 ~~~
 
-Trên Windows PowerShell có thể dùng:
+On Windows PowerShell, you can use:
 
 ~~~powershell
 Resolve-DnsName portal.example.com -Type A
@@ -263,154 +263,154 @@ Resolve-DnsName portal.example.com -Type CNAME
 Resolve-DnsName 203.0.113.20 -Type PTR
 ~~~
 
-Kết quả cần được lưu cùng thời điểm và resolver. Nếu kết quả khác nhau giữa các resolver, ghi lại từng kết quả thay vì chọn một địa chỉ rồi loại bỏ phần còn lại.
+Results should be stored with timestamp and resolver. If results differ across resolvers, record each result rather than picking one address and discarding the rest.
 
-### 7.2. Kiểm tra thông tin TLS theo hostname
+### 7.2. Checking TLS information by hostname
 
-Khi được phép xác minh endpoint HTTPS, có thể xem chứng thư và SNI bằng:
+When authorized to verify an HTTPS endpoint, inspect the certificate and SNI with:
 
 ~~~bash
 openssl s_client -connect 203.0.113.20:443 \
   -servername portal.example.com </dev/null
 ~~~
 
-Tham số SNI giúp máy chủ chọn chứng thư hoặc virtual host tương ứng với hostname. Khi truy cập một IP dùng chung, cùng IP có thể trả về chứng thư khác nhau tùy SNI.
+The SNI parameter helps the server select the certificate or virtual host corresponding to the hostname. When accessing a shared IP, the same IP may return different certificates depending on SNI.
 
-Không coi hostname trong Subject Alternative Name (SAN) là bằng chứng duy nhất về owner hoặc endpoint đang hoạt động. Chứng thư có thể còn hiệu lực nhưng dịch vụ đã chuyển đi, hoặc chứa tên miền được cấp cho bên thứ ba.
+Do not treat hostnames in Subject Alternative Name (SAN) as sole proof of owner or active endpoint. A certificate may remain valid while the service has moved, or contain domains issued for third parties.
 
-### 7.3. Xác minh HTTP Host trong môi trường được phép
+### 7.3. Verifying HTTP Host in an authorized environment
 
-Một reverse proxy có thể định tuyến theo HTTP Host. Khi kiểm tra ứng dụng đã được phê duyệt, cần bảo đảm yêu cầu gửi đúng hostname và không vô tình chuyển sang virtual host khác.
+A reverse proxy can route by HTTP Host. When testing an approved application, ensure requests send the proper hostname and do not inadvertently fall back to a different virtual host.
 
-Ví dụ lệnh sau gửi yêu cầu HTTPS tới hostname đã nêu:
+The following command sends an HTTPS request to the stated hostname:
 
 ~~~bash
 curl -sS -D - -o /dev/null https://portal.example.com/
 ~~~
 
-Đây là yêu cầu đọc thông tin phản hồi cơ bản, không phải bằng chứng rằng toàn bộ ứng dụng đã được kiểm tra. Không thử hostname ngẫu nhiên trên IP dùng chung hoặc gửi payload kiểm thử khi chưa có quyền cụ thể.
+This is a basic response-header read request, not proof that the entire application has been tested. Do not probe random hostnames on shared IPs or send test payloads without explicit authorization.
 
-### 7.4. Phân biệt kết quả quan sát với kết luận
+### 7.4. Distinguishing observed results from conclusions
 
-Kết quả DNS, TLS hoặc HTTP chỉ cho biết điều được quan sát tại một thời điểm. Chúng không tự xác nhận:
+DNS, TLS, or HTTP results show only what was observed at one point in time. They do not by themselves confirm:
 
-- Ai là chủ sở hữu pháp lý của tài sản.
-- IP có thuộc máy chủ origin hay CDN edge.
-- Hostname còn được sử dụng cho nghiệp vụ hay không.
-- Dịch vụ có lỗ hổng hay an toàn.
-- Mọi địa chỉ IP hoặc virtual host đã được tìm thấy.
+- Who the legal owner of the asset is.
+- Whether the IP belongs to an origin server or a CDN edge.
+- Whether the hostname is still used for business purposes.
+- Whether the service is vulnerable or secure.
+- Whether all IP addresses or virtual hosts have been found.
 
-Mỗi kết luận cần có bằng chứng bổ sung phù hợp.
+Each conclusion requires appropriate corroborating evidence.
 
-## 8. Host mapping ở lớp TLS và HTTP
+## 8. Host mapping at TLS and HTTP layers
 
-### 8.1. SNI trong TLS
+### 8.1. SNI in TLS
 
-SNI (Server Name Indication) là thông tin hostname client gửi trong quá trình TLS handshake. Máy chủ có thể dùng nó để chọn chứng thư và cấu hình virtual host phù hợp.
+SNI (Server Name Indication) is the hostname information a client sends during the TLS handshake. Servers can use it to select the appropriate certificate and virtual host configuration.
 
-Một IP có thể phục vụ nhiều hostname qua TLS. Nếu client không gửi SNI hoặc gửi hostname khác, máy chủ có thể trả về chứng thư mặc định hoặc ứng dụng khác.
+One IP can serve multiple hostnames over TLS. If a client omits SNI or sends a different hostname, the server may return a default certificate or a different application.
 
 ### 8.2. HTTP Host
 
-Sau khi thiết lập kết nối, HTTP Host cho biết hostname mà client muốn truy cập. Với HTTP/1.1, đây là header Host. Với HTTP/2 và HTTP/3, thông tin tương đương được biểu diễn bằng pseudo-header authority.
+After establishing the connection, HTTP Host indicates the hostname the client wishes to access. In HTTP/1.1, this is the Host header. In HTTP/2 and HTTP/3, equivalent information is represented by the authority pseudo-header.
 
-SNI và HTTP Host thường cùng chỉ một hostname, nhưng chúng là hai phần khác nhau của quá trình kết nối. Cấu hình proxy sai có thể khiến chúng không nhất quán.
+SNI and HTTP Host normally indicate the same hostname, yet they are two distinct parts of the connection process. Proxy misconfigurations can cause mismatches between them.
 
 ### 8.3. Default virtual host
 
-Khi request không khớp hostname đã cấu hình, web server có thể trả về default virtual host. Phản hồi này không chứng minh rằng hostname tùy ý là một tài sản hợp lệ.
+When a request matches no configured hostname, the web server may return the default virtual host. This response does not prove an arbitrary hostname is a valid asset.
 
-Trong quá trình kiểm kê, ghi rõ hostname đã được xác nhận từ DNS hoặc cấu hình và kết quả trả về khi sử dụng hostname đó. Không suy luận một danh sách đầy đủ từ phản hồi mặc định.
+During inventorying, clearly record hostnames confirmed from DNS or configuration and the responses returned when using those hostnames. Do not infer a complete list from default responses.
 
-## 9. IPv4, IPv6 và các trường hợp đặc biệt
+## 9. IPv4, IPv6, and special cases
 
-### 9.1. IPv4 và IPv6
+### 9.1. IPv4 and IPv6
 
-IPv4 và IPv6 có thể cùng phục vụ một hostname. Chính sách firewall, logging và định tuyến giữa hai giao thức có thể khác nhau.
+IPv4 and IPv6 can both serve a single hostname. Firewall policies, logging, and routing may differ between the two protocols.
 
-Khi kiểm kê, ghi riêng:
+When inventorying, record separately:
 
-- Địa chỉ IPv4 và IPv6.
-- Nguồn quan sát và thời điểm.
-- Mạng hoặc provider sở hữu dải địa chỉ.
-- Tài nguyên cloud hoặc endpoint liên quan.
-- Trạng thái exposure và kiểm soát tương ứng.
+- IPv4 and IPv6 addresses.
+- Observation source and timestamp.
+- Network or provider owning the address range.
+- Related cloud resources or endpoints.
+- Exposure status and corresponding controls.
 
-Không giả định IPv6 được bảo vệ giống IPv4. Cần đối chiếu cấu hình firewall và security group cho từng giao thức.
+Do not assume IPv6 is protected identically to IPv4. Reconcile firewall and security group configurations for each protocol.
 
-### 9.2. Private IP và public IP
+### 9.2. Private IPs and public IPs
 
-Private IP chỉ có ý nghĩa trong phạm vi mạng riêng hoặc mạng được kết nối. Một hostname nội bộ có thể phân giải sang private IP khi truy vấn từ mạng doanh nghiệp.
+Private IPs are meaningful only within a private or connected network scope. An internal hostname may resolve to a private IP when queried from the corporate network.
 
-Ghi rõ loại địa chỉ, phạm vi mạng và nguồn truy vấn. Không đưa private IP vào danh sách mục tiêu Internet công khai nếu chưa xác định được bối cảnh và quyền kiểm thử.
+Explicitly record address type, network scope, and query source. Do not place private IPs onto public Internet target lists without confirming context and testing authorization.
 
-### 9.3. NAT và địa chỉ đại diện
+### 9.3. NAT and representative addresses
 
-Nhiều máy nội bộ có thể đi ra Internet qua một public IP NAT. Một public IP không đồng nghĩa với một máy chủ. Cần dùng NAT table, flow log hoặc cloud network inventory để liên kết tới tài nguyên bên trong nếu có quyền truy cập.
+Multiple internal machines may exit to the Internet through one public NAT IP. One public IP does not equate to one server. Use NAT tables, flow logs, or cloud network inventory to link back to internal resources when authorized to access them.
 
-### 9.4. Anycast và CDN
+### 9.4. Anycast and CDN
 
-Anycast có thể khiến cùng một IP được phục vụ từ nhiều điểm hiện diện. CDN cũng có thể trả về địa chỉ khác nhau theo khu vực hoặc thời điểm.
+Anycast can cause the same IP to be served from multiple points of presence. CDNs may also return different addresses by region or time.
 
-Không coi sự khác biệt về IP là bằng chứng của thay đổi owner. Ghi lại resolver, vùng quan sát và nhà cung cấp nếu xác minh được.
+Do not treat IP differences as proof of an owner change. Record the resolver, observation region, and provider if verified.
 
-### 9.5. IP dùng chung
+### 9.5. Shared IPs
 
-Một địa chỉ có thể phục vụ nhiều khách hàng hoặc tenant. Reverse DNS, WHOIS/RDAP và thông tin ASN chỉ cung cấp manh mối về nhà mạng hoặc tổ chức quản lý dải IP, không xác định chắc chắn owner của từng ứng dụng.
+An address may serve multiple customers or tenants. Reverse DNS, WHOIS/RDAP, and ASN data provide only clues about the network operator or organization managing the IP block, not definitive ownership of individual applications.
 
-Không quét toàn bộ IP hoặc thử virtual host ngoài phạm vi chỉ vì một hostname thuộc tổ chức phân giải tới IP đó.
+Do not scan an entire IP or test out-of-scope virtual hosts simply because an organizational hostname resolves to that IP.
 
-## 10. Đánh giá độ tin cậy của ánh xạ
+## 10. Assessing mapping confidence
 
-Mỗi quan hệ hostname-IP nên có độ tin cậy dựa trên nguồn và bằng chứng.
+Each hostname-IP relationship should carry a confidence level based on source and evidence.
 
-| Mức | Tiêu chí tham khảo | Cách sử dụng |
+| Level | Reference criteria | Usage |
 |---|---|---|
-| Cao | Được xác nhận bởi DNS hiện hành và inventory/cấu hình của owner | Có thể dùng làm quan hệ đã xác minh |
-| Trung bình | Có từ một nguồn kỹ thuật đáng tin cậy nhưng chưa đối chiếu owner | Giữ trạng thái cần xác nhận |
-| Thấp | Dựa trên dữ liệu lịch sử, PTR, passive DNS hoặc suy luận gián tiếp | Chỉ dùng làm manh mối khám phá |
-| Chưa rõ | Nguồn mâu thuẫn hoặc không xác định được thời điểm | Không dùng làm căn cứ cho hành động chủ động |
+| High | Confirmed by current DNS and owner inventory/configuration | Can be used as a verified relationship |
+| Medium | Obtained from a reliable technical source yet not reconciled with owner | Keep in needs-confirmation state |
+| Low | Based on historical data, PTR, passive DNS, or indirect inference | Use solely as a discovery clue |
+| Unknown | Sources conflict or timestamp cannot be determined | Do not use as basis for active operations |
 
-Độ tin cậy cần gắn với từng quan hệ và thời điểm, không nhất thiết gắn cho toàn bộ tài sản. Một hostname có thể có A record hiện hành độ tin cậy cao nhưng quan hệ với một owner cụ thể vẫn chưa được xác minh.
+Confidence should attach to individual relationships and timestamps, not necessarily the entire asset. A hostname may have a high-confidence current A record while its relationship to a specific owner remains unverified.
 
-### 10.1. Xử lý dữ liệu mâu thuẫn
+### 10.1. Handling conflicting data
 
-Nếu DNS công khai và cloud inventory cho kết quả khác nhau, hãy kiểm tra:
+If public DNS and cloud inventory yield different results, check:
 
-- Thời điểm đồng bộ và TTL.
-- Split-horizon DNS hoặc resolver khác nhau.
-- IP động, failover và load balancing.
-- Record cũ hoặc cache chưa hết hạn.
-- CDN, proxy và origin.
-- Tài khoản cloud hoặc tenant chưa được đưa vào nguồn inventory.
+- Sync timing and TTL.
+- Split-horizon DNS or different resolvers.
+- Dynamic IPs, failover, and load balancing.
+- Stale records or unexpired caches.
+- CDNs, proxies, and origins.
+- Cloud accounts or tenants not yet ingested into inventory sources.
 
-Không ghi đè một kết quả bằng kết quả khác mà không lưu nguồn và thời điểm.
+Do not overwrite one result with another without preserving source and timestamp.
 
-## 11. Bản ghi IP-host mapping nên có những trường nào?
+## 11. Fields required in an IP-host mapping record
 
-Một bản ghi hữu ích cần trả lời được hostname nào liên kết với IP nào, bằng chứng từ đâu, tại thời điểm nào và ai chịu trách nhiệm xác minh.
+A useful record must answer which hostname links to which IP, based on what evidence, at what time, and who is accountable for verification.
 
-| Trường | Nội dung |
+| Field | Content |
 |---|---|
-| Mapping ID | Mã định danh quan hệ |
-| Hostname/FQDN | Tên máy hoặc dịch vụ |
-| IP address | IPv4 hoặc IPv6 |
-| Record type | A, AAAA, CNAME, PTR hoặc quan hệ cấu hình |
-| CNAME chain | Chuỗi bí danh nếu có |
-| Port/protocol | Cổng và giao thức được xác nhận |
-| Service/virtual host | Ứng dụng hoặc dịch vụ được xác định |
-| Environment | Production, staging, development hoặc unknown |
-| Provider/network | Nhà cung cấp, ASN hoặc cloud resource nếu xác minh được |
-| Asset owner | Owner nghiệp vụ và kỹ thuật |
-| Scope state | In-scope, out-of-scope, conditional hoặc unknown |
-| Source | DNS, cloud inventory, TLS, configuration, log hoặc passive source |
-| Observed at | Thời điểm quan sát |
-| TTL | TTL của record nếu có |
-| Confidence | Mức độ tin cậy |
-| Evidence reference | ID tham chiếu tới bằng chứng |
-| Review status | Confirmed, pending, stale hoặc disputed |
+| Mapping ID | Relationship identifier |
+| Hostname/FQDN | Host or service name |
+| IP address | IPv4 or IPv6 |
+| Record type | A, AAAA, CNAME, PTR, or configuration relationship |
+| CNAME chain | Alias chain if present |
+| Port/protocol | Confirmed port and protocol |
+| Service/virtual host | Identified application or service |
+| Environment | Production, staging, development, or unknown |
+| Provider/network | Provider, ASN, or cloud resource if verified |
+| Asset owner | Business and technical owners |
+| Scope state | In-scope, out-of-scope, conditional, or unknown |
+| Source | DNS, cloud inventory, TLS, configuration, logs, or passive sources |
+| Observed at | Observation timestamp |
+| TTL | Record TTL if applicable |
+| Confidence | Confidence level |
+| Evidence reference | Reference ID pointing to evidence |
+| Review status | Confirmed, pending, stale, or disputed |
 
-Ví dụ dữ liệu minh họa:
+Illustrative example data:
 
 ~~~yaml
 mapping_id: MAP-001
@@ -435,150 +435,149 @@ evidence:
 review_status: confirmed
 ~~~
 
-Ví dụ trên dùng tên miền và địa chỉ dành cho tài liệu. Trong inventory thật, dùng định danh tài sản và tham chiếu bằng chứng nội bộ; không đưa token, mật khẩu hoặc dữ liệu nhạy cảm vào bản ghi.
+The example uses documentation domains and addresses. In a real inventory, use asset identifiers and internal evidence references; do not include tokens, passwords, or sensitive data in records.
 
-## 12. Phân tích thay đổi và phát hiện bất thường
+## 12. Change analysis and anomaly detection
 
-So sánh mapping theo thời gian có thể giúp phát hiện:
+Comparing mappings over time can help detect:
 
-- Hostname mới phân giải tới public IP.
-- Hostname production bất ngờ trỏ sang IP hoặc provider khác.
-- AAAA record mới xuất hiện nhưng chưa có kiểm soát IPv6.
-- CNAME trỏ tới dịch vụ không còn được tổ chức quản lý.
-- IP cũ vẫn còn trong cấu hình hoặc tài liệu.
-- Một IP được chia sẻ bởi nhiều hostname chưa xác minh.
-- Hostname biến mất khỏi DNS nhưng vẫn được tham chiếu trong ứng dụng hoặc chứng thư.
-- PTR hoặc ASN thay đổi do nhà cung cấp chuyển dải.
+- New hostnames resolving to public IPs.
+- Production hostnames unexpectedly pointing to different IPs or providers.
+- Newly appearing AAAA records lacking IPv6 controls.
+- CNAMEs pointing to services no longer managed by the organization.
+- Old IPs lingering in configurations or documentation.
+- An IP shared by multiple unverified hostnames.
+- Hostnames disappearing from DNS while still referenced in applications or certificates.
+- PTR or ASN changes due to provider range reassignments.
 
-Không phải mọi thay đổi đều là sự cố. Có thể là triển khai, chuyển vùng, thay CDN hoặc failover hợp lệ. Cần đối chiếu change ticket, owner và lịch triển khai trước khi kết luận.
+Not every change is an incident. It may be a valid deployment, region migration, CDN swap, or failover. Reconcile change tickets, owners, and deployment schedules before drawing conclusions.
 
-### 12.1. Nhận diện DNS record mồ côi
+### 12.1. Identifying orphaned DNS records
 
-Một record có thể trở thành mồ côi khi dịch vụ đích đã bị xóa nhưng CNAME hoặc A record vẫn còn. Nếu đích là dịch vụ bên thứ ba cho phép đăng ký lại tài nguyên, có thể phát sinh nguy cơ chiếm quyền hostname.
+A record can become orphaned when the target service has been deleted yet the CNAME or A record remains. If the target is a third-party service allowing resource re-registration, hostname takeover risk may arise.
 
-Quy trình xử lý:
+Handling workflow:
 
-1. Xác minh record còn tồn tại và ghi lại chuỗi phân giải.
-2. Xác định dịch vụ đích và owner bằng nguồn được phép.
-3. Kiểm tra xem dịch vụ còn được tổ chức sử dụng hay không.
-4. Đánh giá phụ thuộc và nguy cơ chiếm quyền.
-5. Yêu cầu owner xử lý record hoặc tài nguyên theo quy trình thay đổi.
-6. Xác minh lại DNS sau khi khắc phục.
+1. Verify the record still exists and record the resolution chain.
+2. Identify target service and owner via authorized sources.
+3. Check whether the service is still used by the organization.
+4. Assess dependencies and takeover risk.
+5. Request the owner to handle the record or resource per change processes.
+6. Re-verify DNS after remediation.
 
-Không tự ý đăng ký tài nguyên ở nhà cung cấp hoặc thay đổi DNS nếu chưa có quyền quản lý.
+Do not unilaterally register resources at providers or modify DNS without management authorization.
 
-## 13. Quy trình IP-host mapping có kiểm soát
+## 13. Controlled IP-host mapping workflow
 
-Một quy trình vận hành có thể gồm các bước sau:
+An operational workflow can include the following steps:
 
-1. **Xác nhận phạm vi:** xác định domain, IP, cloud account, môi trường và phương pháp được phép.
-2. **Thu thập danh mục ban đầu:** lấy hostname, IP và owner đã biết từ CMDB hoặc nguồn chính thức.
-3. **Thu thập DNS:** ghi A, AAAA, CNAME, PTR và các record liên quan từ resolver phù hợp.
-4. **Đối chiếu hạ tầng:** liên kết IP với cloud resource, load balancer, CDN, NAT hoặc provider.
-5. **Xác định virtual host:** dùng DNS, TLS, cấu hình proxy và dữ liệu ứng dụng được phép.
-6. **Xác minh có kiểm soát:** chỉ thực hiện truy vấn hoặc request chủ động trên mục tiêu được phê duyệt.
-7. **Chuẩn hóa và gắn bằng chứng:** lưu nguồn, thời điểm, TTL, độ tin cậy và trạng thái phạm vi.
-8. **Đối chiếu với danh mục:** phát hiện hostname hoặc IP mới, record cũ và quan hệ chưa xác minh.
-9. **Giao owner xử lý:** phân loại, đánh giá rủi ro và tạo việc khắc phục.
-10. **Theo dõi thay đổi:** cập nhật khi DNS, cloud, CDN hoặc kiến trúc thay đổi.
+1. **Confirm scope:** define domains, IPs, cloud accounts, environments, and authorized methods.
+2. **Collect initial catalog:** retrieve known hostnames, IPs, and owners from CMDB or official sources.
+3. **Collect DNS:** record A, AAAA, CNAME, PTR, and related records from appropriate resolvers.
+4. **Reconcile infrastructure:** link IPs to cloud resources, load balancers, CDNs, NAT, or providers.
+5. **Identify virtual hosts:** use DNS, TLS, proxy configs, and authorized application data.
+6. **Controlled verification:** perform active queries or requests strictly on approved targets.
+7. **Normalize and attach evidence:** store source, timestamp, TTL, confidence, and scope status.
+8. **Reconcile with catalog:** detect new hostnames or IPs, stale records, and unverified relationships.
+9. **Route to owners:** classify, assess risk, and create remediation tasks.
+10. **Monitor changes:** update when DNS, cloud, CDN, or architecture changes.
 
-### 13.1. Giới hạn an toàn khi khám phá
+### 13.1. Operational safety limits during discovery
 
-- Không quét dải IP rộng chỉ vì một IP trong dải có liên quan tới tổ chức.
-- Không thử hostname ngẫu nhiên trên IP dùng chung hoặc CDN.
-- Không truy cập origin bằng IP suy đoán.
-- Không gửi payload, thử đăng nhập hoặc khai thác trong bước mapping cơ bản.
-- Giới hạn tốc độ và số lượng request theo phê duyệt.
-- Dừng khi có dấu hiệu tác động tới dịch vụ hoặc phát hiện mục tiêu ngoài phạm vi.
-- Lưu bằng chứng tối thiểu và tránh thu thập dữ liệu người dùng không cần thiết.
+- Do not scan wide IP ranges simply because one IP in the range relates to the organization.
+- Do not probe random hostnames on shared IPs or CDNs.
+- Do not access origins via guessed IPs.
+- Do not send payloads, attempt logins, or exploit during basic mapping steps.
+- Limit request rates and counts per approval.
+- Stop when signs of service impact appear or out-of-scope targets are encountered.
+- Store minimal evidence and avoid collecting unnecessary user data.
 
-IP-host mapping giúp mô tả bề mặt quan sát được. Các bước kiểm thử lỗ hổng hoặc khai thác cần phạm vi và ủy quyền riêng.
+IP-host mapping describes the observable surface. Vulnerability testing or exploitation requires separate scope and authorization.
 
-## 14. Ví dụ thực tế: lập bản đồ hostname qua CDN
+## 14. Practical example: mapping hostnames through a CDN
 
-Một tổ chức có hostname portal.example.com và api.example.com. Cả hai được cấu hình qua một CDN. Nhóm kiểm kê muốn xác định quan hệ giữa hostname, edge IP và ứng dụng phía sau.
+An organization has hostnames portal.example.com and api.example.com. Both are configured through a CDN. The inventory team wants to determine relationships between hostnames, edge IPs, and backend applications.
 
-Quy trình:
+Workflow:
 
-1. Tra cứu DNS trong phạm vi được phép và ghi nhận CNAME của từng hostname.
-2. Ghi các A và AAAA record mà resolver trả về, kèm resolver, TTL và thời điểm.
-3. Đối chiếu hostname với cấu hình CDN/WAF được owner cung cấp để xác định edge service.
-4. Đối chiếu cấu hình load balancer và origin inventory để hiểu tuyến kết nối phía sau.
-5. Xác định virtual host, listener và ứng dụng bằng cấu hình được phép đọc.
-6. Ghi rõ IP quan sát là edge, load balancer hay origin; không gộp chúng thành một tài sản.
-7. Xác minh owner và trạng thái phạm vi cho từng lớp.
-8. Cập nhật mapping và theo dõi thay đổi khi CDN hoặc origin được chuyển đổi.
+1. Query DNS within authorized scope and record each hostname's CNAME.
+2. Record A and AAAA records returned by resolvers, including resolver, TTL, and timestamp.
+3. Reconcile hostnames against CDN/WAF configurations supplied by the owner to identify edge services.
+4. Reconcile load balancer configurations and origin inventory to understand backend routing.
+5. Identify virtual hosts, listeners, and applications using readable authorized configs.
+6. Explicitly mark observed IPs as edge, load balancer, or origin; do not collapse them into one asset.
+7. Verify owner and scope status for each layer.
+8. Update the mapping and monitor changes when CDNs or origins transition.
 
-Kết quả có thể là:
+The resulting structure may look like:
 
 ~~~text
 portal.example.com --> CDN edge --> portal load balancer --> portal app
 api.example.com    --> CDN edge --> API load balancer    --> API service
 ~~~
 
-Sơ đồ chỉ minh họa kiến trúc. Một IP edge có thể được dùng chung bởi nhiều hostname và khách hàng; không dùng IP đó để suy ra danh sách tài sản đầy đủ.
+This diagram is illustrative only. An edge IP may be shared across multiple hostnames and customers; do not use that IP to infer a complete asset list.
 
-## 15. Checklist kiểm tra IP và host mapping
+## 15. IP and host mapping checklist
 
-Trước khi hoàn tất một đợt mapping, hãy kiểm tra:
+Before completing a mapping cycle, check:
 
-- [ ] Phạm vi domain, IP, môi trường và phương pháp đã được xác nhận.
-- [ ] Danh sách hostname có FQDN và trạng thái owner.
-- [ ] A và AAAA record đã được kiểm tra.
-- [ ] CNAME chain được lưu đầy đủ.
-- [ ] PTR được dùng như manh mối và không coi là bằng chứng owner duy nhất.
-- [ ] Resolver và thời điểm quan sát được ghi lại.
-- [ ] TTL và khả năng DNS động được xem xét.
-- [ ] CDN, WAF, load balancer, NAT và origin được phân biệt.
-- [ ] IP dùng chung và virtual host được xử lý thận trọng.
-- [ ] SNI và HTTP Host được hiểu đúng khi xác minh HTTPS.
-- [ ] IPv4 và IPv6 được đánh giá riêng.
-- [ ] Mapping có nguồn, bằng chứng và độ tin cậy.
-- [ ] Tài sản chưa xác minh được giữ trạng thái unknown.
-- [ ] Tài sản ngoài phạm vi không bị kiểm tra chủ động.
-- [ ] Thay đổi DNS được đối chiếu với owner và lịch triển khai.
-- [ ] Phát hiện record mồ côi được giao xử lý và xác minh sau khắc phục.
+- [ ] Scope of domains, IPs, environments, and methods is confirmed.
+- [ ] Hostname list includes FQDNs and owner status.
+- [ ] A and AAAA records have been checked.
+- [ ] CNAME chains are stored completely.
+- [ ] PTR is used as a clue and not treated as sole proof of owner.
+- [ ] Resolvers and observation timestamps are recorded.
+- [ ] TTLs and dynamic DNS behavior are considered.
+- [ ] CDNs, WAFs, load balancers, NATs, and origins are distinguished.
+- [ ] Shared IPs and virtual hosts are handled cautiously.
+- [ ] SNI and HTTP Host are properly understood when verifying HTTPS.
+- [ ] IPv4 and IPv6 are evaluated separately.
+- [ ] Mappings carry source, evidence, and confidence.
+- [ ] Unverified assets remain in unknown status.
+- [ ] Out-of-scope assets are not actively tested.
+- [ ] DNS changes are reconciled with owners and deployment schedules.
+- [ ] Orphaned record findings are routed for handling and verified post-remediation.
 
-## 16. Những sai lầm thường gặp
+## 16. Common pitfalls
 
-**Coi một hostname chỉ có một IP:** DNS có thể trả về nhiều địa chỉ theo giao thức, vùng địa lý, thời điểm hoặc chính sách cân bằng tải.
+**Assuming one hostname has only one IP:** DNS can return multiple addresses by protocol, region, time, or load-balancing policy.
 
-**Coi một IP chỉ có một hostname:** virtual hosting, CDN và reverse proxy cho phép nhiều hostname dùng chung IP.
+**Assuming one IP has only one hostname:** virtual hosting, CDNs, and reverse proxies allow multiple hostnames to share an IP.
 
-**Chỉ tra cứu IPv4:** bỏ qua AAAA có thể khiến endpoint IPv6 không được ghi nhận và kiểm soát.
+**Querying only IPv4:** omitting AAAA can leave IPv6 endpoints unrecorded and uncontrolled.
 
-**Coi PTR là nguồn sự thật:** PTR có thể cũ, thiếu hoặc chỉ là tên kỹ thuật chung.
+**Treating PTR as a source of truth:** PTR records may be stale, missing, or generic technical names.
 
-**Coi IP CDN là origin:** IP edge thường không xác định được máy chủ ứng dụng phía sau.
+**Mistaking CDN IPs for origins:** edge IPs typically do not identify backend application servers.
 
-**Gộp edge, load balancer và origin thành một tài sản:** mỗi lớp có owner, ranh giới và kiểm soát khác nhau.
+**Merging edge, load balancer, and origin into one asset:** each layer has distinct owners, boundaries, and controls.
 
-**Không lưu thời điểm và resolver:** kết quả DNS thay đổi theo cache, vị trí và thời gian; thiếu bối cảnh khiến dữ liệu khó tái kiểm tra.
+**Omitting timestamps and resolvers:** DNS results change by cache, location, and time; lacking context makes data hard to re-verify.
 
-**Thử hostname ngẫu nhiên trên IP dùng chung:** việc này có thể chạm tới tenant hoặc tài sản ngoài phạm vi.
+**Probing arbitrary hostnames on shared IPs:** doing so can touch out-of-scope tenants or assets.
 
-**Xem mapping là bằng chứng quyền sở hữu:** quan hệ DNS hoặc TLS chỉ là bằng chứng kỹ thuật; owner cần được xác minh bằng nguồn quản lý phù hợp.
+**Treating mappings as proof of ownership:** DNS or TLS relationships are merely technical evidence; owners must be verified via appropriate management sources.
 
-**Không theo dõi record cũ:** bản ghi còn tồn tại sau khi dịch vụ kết thúc có thể tạo exposure hoặc nguy cơ chiếm quyền hostname.
+**Not tracking stale records:** records persisting after service retirement can create exposure or hostname takeover risk.
 
-## 17. Kết luận
+## 17. Conclusion
 
-IP và host mapping là nền tảng để hiểu hostname, địa chỉ mạng, dịch vụ và các lớp hạ tầng đang tạo nên attack surface. Việc lập bản đồ chính xác cần kết hợp DNS, cloud inventory, cấu hình CDN/WAF, load balancer, TLS, log và danh mục tài sản.
+IP and host mapping is foundational to understanding the hostnames, network addresses, services, and infrastructure layers forming the attack surface. Accurate mapping requires combining DNS, cloud inventory, CDN/WAF configurations, load balancers, TLS, logs, and asset catalogs.
 
-Mỗi quan hệ cần có nguồn, thời điểm, TTL, độ tin cậy, owner và trạng thái phạm vi. Phân biệt rõ edge với origin, IP dùng chung với tài sản riêng, IPv4 với IPv6 và dữ liệu hiện hành với lịch sử giúp tránh kết luận sai. Khi thực hiện trong phạm vi được ủy quyền và cập nhật liên tục, IP-host mapping hỗ trợ phát hiện tài sản mới, phân tích đường tấn công và ưu tiên xử lý exposure.
+Each relationship requires provenance, timestamp, TTL, confidence, owner, and scope status. Clearly distinguishing edge from origin, shared IPs from dedicated assets, IPv4 from IPv6, and current data from history helps prevent false conclusions. When executed within authorized scope and continuously updated, IP-host mapping supports discovering new assets, analyzing attack paths, and prioritizing exposure remediation.
 
-## Thuật ngữ cần nhớ
+## Key terms to remember
 
-- **IP mapping:** xác định quan hệ giữa địa chỉ IP và dịch vụ hoặc tài sản mạng.
-- **Host mapping:** xác định hostname, FQDN và virtual host được phục vụ qua hạ tầng.
-- **FQDN:** tên miền đầy đủ của một host.
-- **A/AAAA:** bản ghi DNS ánh xạ hostname tới IPv4/IPv6.
-- **CNAME:** bản ghi bí danh trỏ tới hostname khác.
-- **PTR:** bản ghi reverse DNS ánh xạ IP tới hostname.
-- **TTL:** thời gian resolver có thể lưu câu trả lời DNS.
-- **SNI:** hostname client gửi trong TLS handshake.
-- **Virtual hosting:** phục vụ nhiều hostname hoặc ứng dụng trên cùng endpoint.
-- **CDN edge:** điểm hiện diện của mạng phân phối nội dung nhận request từ client.
-- **Origin:** máy chủ hoặc dịch vụ nguồn phía sau CDN/reverse proxy.
-- **Split-horizon DNS:** trả về câu trả lời DNS khác nhau tùy resolver hoặc mạng truy vấn.
-
+- **IP mapping:** determining relationships between IP addresses and network services or assets.
+- **Host mapping:** determining hostnames, FQDNs, and virtual hosts served through infrastructure.
+- **FQDN:** fully qualified domain name of a host.
+- **A/AAAA:** DNS records mapping hostnames to IPv4/IPv6.
+- **CNAME:** alias record pointing to another hostname.
+- **PTR:** reverse DNS record mapping an IP to a hostname.
+- **TTL:** duration a resolver may cache a DNS answer.
+- **SNI:** hostname sent by the client during the TLS handshake.
+- **Virtual hosting:** serving multiple hostnames or applications on the same endpoint.
+- **CDN edge:** point of presence of a content delivery network receiving client requests.
+- **Origin:** source server or service behind a CDN/reverse proxy.
+- **Split-horizon DNS:** returning different DNS answers depending on the querying resolver or network.

@@ -1,149 +1,149 @@
-# Mô phỏng command and control
+# Simulating Command and Control
 
-## 1. Mục tiêu của bài học
+## 1. Lesson Objectives
 
-Trong chương **Red team và mô phỏng tấn công mạng**, mô phỏng **command and control (C2)** giúp tổ chức kiểm tra khả năng phát hiện và ứng phó khi một thiết bị có dấu hiệu liên lạc tới hạ tầng điều khiển bên ngoài. Đối với module **SECURITY_NETWORK_SECURITY**, bài thực hành liên kết các lớp phòng vệ: phân đoạn mạng, firewall và kiểm soát egress, VPN, IDS/IPS, xác thực kết nối, DNS, mạng không dây, cloud, phân tích lưu lượng và giám sát xâm nhập.
+Within the **Red Teaming and Network Attack Simulation** chapter, **command and control (C2)** simulation helps organizations test their ability to detect and respond when a device exhibits signs of communicating with external control infrastructure. For the **SECURITY_NETWORK_SECURITY** module, this exercise connects defensive layers: network segmentation, firewalls and egress controls, VPNs, IDS/IPS, connection authentication, DNS, wireless networks, cloud, traffic analysis, and intrusion monitoring.
 
-**C2** là khả năng một tác nhân duy trì kênh liên lạc với hệ thống hoặc tài khoản đã bị kiểm soát để trao đổi tín hiệu, nhận chỉ thị hoặc gửi trạng thái. Trong hoạt động kiểm thử an ninh, mô phỏng C2 nhằm đánh giá xem đội phòng thủ có nhận ra và xử lý đúng các **dấu hiệu giống C2** hay không.
+**C2** is an actor's capability to maintain a communication channel with a compromised system or account to exchange signals, receive instructions, or report status. In security testing, C2 simulation evaluates whether defenders recognize and properly handle **C2-like indicators**.
 
-Bài học sử dụng các nguồn sau để thực hành an toàn:
+This lesson uses the following sources for safe hands-on practice:
 
-- **Telemetry tổng hợp**: DNS query log, firewall/proxy log, NetFlow, sự kiện endpoint và PCAP được dựng cho lab.
-- **Mock collector trong mạng cô lập**: chỉ ghi nhận yêu cầu sức khỏe hoặc mã sự kiện cố định, không truyền lệnh thực thi.
-- **Inject do người điều phối phát**: mô phỏng phản hồi “tasking” và những tình huống thay đổi để người chơi ra quyết định.
-- **Hệ thống kiểm soát phòng thủ**: policy firewall, DNS, SIEM, NDR/IDS/IPS và EDR trong phạm vi được phép.
+- **Synthetic telemetry:** DNS query logs, firewall/proxy logs, NetFlow, endpoint events, and PCAPs built for the lab.
+- **Mock collector in an isolated network:** logs only health checks or static event codes without transmitting executable commands.
+- **Coordinator-issued injects:** simulate "tasking" replies and evolving conditions for players to make decisions.
+- **Defensive control systems:** firewall policies, DNS, SIEM, NDR/IDS/IPS, and EDR within authorized scope.
 
-Không cần xây dựng mã độc, cơ chế điều khiển máy từ xa, persistence, né phát hiện hoặc kênh gửi dữ liệu thật để kiểm tra các mục tiêu của bài này. Những hành vi có nguy cơ ảnh hưởng hệ thống sẽ được thay bằng bằng chứng mô phỏng và đánh dấu rõ ràng.
+There is no need to build malware, remote-control mechanisms, persistence, evasion, or real data-exfiltration channels to verify the objectives of this lesson. Risky behaviors are replaced by clearly labeled simulated evidence.
 
-### 1.1. Kết quả học tập
+### 1.1. Learning Outcomes
 
-Sau khi hoàn thành, người học có thể:
+Upon completion, learners can:
 
-1. Phân biệt **C2**, beacon, tasking, staging, exfiltration và telemetry hợp lệ theo **bằng chứng quan sát được**.
-2. Lập kế hoạch diễn tập với scope, rules of engagement (ROE), mục tiêu và quyền phê duyệt rõ ràng.
-3. Thiết kế một kịch bản C2 giả lập có cấu trúc, timeline, các tình huống bất ngờ và đáp án đánh giá.
-4. Phân tích các tín hiệu DNS, HTTP(S), TLS, flow metadata, firewall, proxy, VPN, NDR/IDS và EDR để nhận ra hành vi liên lạc bất thường.
-5. Tính và giải thích các chỉ số như khoảng cách giữa các kết nối, số lần liên hệ, entropy thời gian, byte ra/vào và mức hiếm của đích, tránh các kết luận không có chứng cứ.
-6. Xây dựng playbook triage, kiểm chứng, containment và đo độ trễ phát hiện/ứng phó.
-7. Viết báo cáo purple-team với evidence ID, phát hiện, khoảng trống quan sát, đề xuất và cách kiểm tra lại.
+1. Distinguish **C2**, beacons, tasking, staging, exfiltration, and legitimate telemetry based on **observable evidence**.
+2. Plan an exercise with explicit scope, rules of engagement (ROE), objectives, and approvals.
+3. Design a structured simulated C2 scenario with timelines, unexpected injects, and evaluation criteria.
+4. Analyze DNS, HTTP(S), TLS, flow metadata, firewall, proxy, VPN, NDR/IDS, and EDR signals to identify anomalous communication behavior.
+5. Compute and interpret metrics such as inter-arrival intervals, contact counts, timing entropy, bytes in/out, and destination rarity while avoiding unsubstantiated claims.
+6. Build triage, verification, and containment playbooks and measure detection/response latency.
+7. Write purple-team reports with evidence IDs, findings, observability gaps, recommendations, and retest plans.
 
-## 2. Hiểu C2 qua góc nhìn phòng thủ mạng
+## 2. Understanding C2 from a Network Defense Perspective
 
-Một phiên liên lạc đáng nghi có thể gồm nhiều giai đoạn, nhưng **không phải mọi phiên tới Internet đều là C2**.
+A suspicious communication session may span multiple stages, yet **not every Internet-bound session is C2**.
 
-| Khái niệm | Ý nghĩa | Dữ liệu mà đội phòng thủ có thể thấy |
+| Concept | Meaning | Data Visible to Defenders |
 |---|---|---|
-| Initial contact | Thiết bị liên lạc lần đầu tới một đích | DNS first-seen, TCP/UDP session, process network event |
-| Beacon/check-in | Thiết bị gửi tín hiệu nhỏ định kỳ hoặc theo sự kiện | Chuỗi thời điểm kết nối, kích thước gói/flow, DNS/HTTP log |
-| Tasking | Bên điều khiển trả một chỉ thị hoặc dữ liệu cho thiết bị | Phản hồi proxy/app nếu có quyền quan sát; trong lab dùng inject |
-| Status/result | Thiết bị báo trạng thái sau khi nhận chỉ thị | Flow hoặc telemetry sau phản hồi; trong lab chỉ gửi marker vô hại |
-| Reconnect/failover | Thiết bị thử liên hệ lại sau lỗi hoặc chuyển đích | Nhiều kết nối mới, DNS resolution, lỗi TLS/timeout |
-| Exfiltration | Dữ liệu bị đưa ra ngoài phạm vi được phép | Cần chứng cứ nội dung và nguồn dữ liệu; bytes_out đơn lẻ chưa đủ |
+| Initial contact | Device contacts a destination for the first time | DNS first-seen, TCP/UDP session, process network event |
+| Beacon/check-in | Device sends small periodic or event-driven signals | Connection timestamps, packet/flow sizes, DNS/HTTP logs |
+| Tasking | Controller returns an instruction or data to the device | Proxy/app responses if inspectable; in lab, uses injects |
+| Status/result | Device reports status after receiving instructions | Post-response flows or telemetry; lab sends benign markers only |
+| Reconnect/failover | Device retries contact after errors or switches destinations | Multiple new connections, DNS resolution, TLS/timeout errors |
+| Exfiltration | Data leaves authorized boundaries | Requires content and data-source evidence; `bytes_out` alone is insufficient |
 
-Từ góc độ mạng, đội phòng thủ thường quan sát được **metadata** tốt hơn nội dung. Với HTTPS/DoH/DoT, tên miền, URL, payload hoặc header có thể không nhìn thấy tại sensor tùy vị trí capture và phương án mã hóa. Một kết nối TLS nhỏ lặp lại không tự chứng minh có lệnh điều khiển.
+From a network perspective, defenders usually observe **metadata** better than content. With HTTPS/DoH/DoT, domains, URLs, payloads, or headers may be invisible at sensors depending on capture placement and encryption scheme. Repeated small TLS connections do not by themselves prove control commands exist.
 
-### 2.1. C2 liên quan gì tới những lớp phòng vệ của module?
+### 2.1. How Does C2 Relate to the Module's Defensive Layers?
 
-- **Phân đoạn và NAC:** một thiết bị thuộc USER, IoT hoặc GUEST có quyền đi tới đâu, tài sản đó có đang ở đúng VLAN/SSID không?
-- **Firewall egress:** host có được kết nối trực tiếp tới Internet hay bắt buộc qua proxy/resolver được quản lý?
-- **DNS:** thiết bị hỏi zone nào, ở resolver nào, có sử dụng DNS trực tiếp ngoài chính sách không?
-- **IDS/IPS/NDR:** hệ thống có nhận ra tương quan giữa chuỗi phiên, hành vi tên miền và dấu hiệu endpoint không?
-- **VPN:** người hoặc thiết bị đang kết nối từ xa sử dụng pool, route, policy và danh tính nào?
-- **Cloud:** workload đi qua NAT gateway, VPC/VNet firewall, security group hoặc private endpoint nào?
-- **Endpoint:** tiến trình, người dùng, tác vụ nền và danh sách dịch vụ hợp lệ có giải thích được kết nối không?
-- **Identity/AAA:** tài khoản nào có quyền thay đổi policy, tạo ngoại lệ và truy cập nhật ký điều tra?
+- **Segmentation and NAC:** where can a USER, IoT, or GUEST device reach, and is the asset on the right VLAN/SSID?
+- **Firewall egress:** can hosts connect directly to the Internet or are they forced through managed proxies/resolvers?
+- **DNS:** which zones and resolvers does the device query, and is it using direct DNS outside policy?
+- **IDS/IPS/NDR:** does the system correlate session sequences, domain behavior, and endpoint indicators?
+- **VPN:** which pool, routes, policies, and identities are remote users/devices using?
+- **Cloud:** which NAT gateways, VPC/VNet firewalls, security groups, or private endpoints do workloads traverse?
+- **Endpoint:** do processes, users, background tasks, and authorized service lists explain the connection?
+- **Identity/AAA:** which accounts have rights to modify policies, grant exceptions, and read investigation logs?
 
-Kiểm tra C2 có giá trị khi đo được **tác dụng phối hợp của các lớp**, thay vì chỉ bật một signature IDS rồi kết luận “đã phát hiện”.
+C2 testing provides value when measuring the **combined effect of layers**, rather than turning on one IDS signature and declaring "detected."
 
-## 3. Phân biệt các mô hình liên lạc và false positive
+## 3. Distinguishing Communication Patterns and False Positives
 
-### 3.1. Những mẫu hành vi cần hiểu
+### 3.1. Behavioral Patterns to Understand
 
-**Beacon có chu kỳ:** khoảng cách giữa các lần kết nối tương đối đều. Hệ thống cập nhật phần mềm, health check, tác vụ đồng bộ và monitoring cũng có đặc điểm này.
+**Periodic beacons:** intervals between connections are relatively uniform. Software updaters, health checks, sync jobs, and monitoring agents share this trait.
 
-**Beacon theo sự kiện:** máy kết nối khi đăng nhập, thay đổi mạng hoặc xảy ra một sự kiện. Không thể chỉ dùng bộ phát hiện tính chu kỳ để bao phủ tất cả trường hợp.
+**Event-driven beacons:** hosts connect upon login, network change, or specific triggers. Periodicity-based detectors alone cannot cover all cases.
 
-**Tín hiệu tương đối ngắn và nhỏ:** thường được quan sát như request/response nhỏ, nhưng các ứng dụng hợp lệ cũng tạo heartbeat; một số phiên C2 có thể mang nhiều byte hơn.
+**Relatively short and small signals:** often seen as tiny requests/responses, yet legitimate apps also emit heartbeats; conversely, some C2 sessions carry larger payloads.
 
-**Thay đổi DNS hoặc đích:** nhiều địa chỉ/IP hoặc hostname trong một khoảng thời gian có thể xuất phát từ CDN, failover, dịch vụ đám mây hoặc kịch bản không được phép.
+**DNS or destination shifts:** multiple IPs or hostnames over a timeframe may come from CDNs, failover, cloud services, or unauthorized setups.
 
-**Kênh qua proxy và TLS:** nhiều thiết bị đi qua cùng proxy khiến địa chỉ IP nguồn tại firewall chỉ là proxy. Muốn xác định endpoint cần log proxy hoặc metadata nhận dạng bổ sung.
+**Proxied and TLS channels:** many devices share one proxy, making the source IP at the firewall just the proxy. Pinpointing the endpoint requires proxy logs or additional identifying metadata.
 
-### 3.2. Không đánh đồng beacon với C2
+### 3.2. Do Not Equate Beacons with C2
 
-| Hiện tượng | Dấu hiệu giống C2 | Kiểm tra để loại trừ |
+| Phenomenon | C2-Like Indicator | Verification to Rule Out |
 |---|---|---|
-| Agent EDR/monitoring | Kết nối lặp định kỳ, kích thước nhỏ | Nhà cung cấp, destination allowlist, process signature, policy |
-| Đồng bộ thời gian/NTP | Nhịp đều, lưu lượng ít | Protocol UDP/123, máy chủ thời gian được phê duyệt |
-| Update agent | Kết nối theo lịch tới cloud | Lịch cập nhật, URL/domain, binary và asset owner |
-| API polling | Yêu cầu HTTPS lặp tới một đích | Job scheduler, service account, runbook ứng dụng |
-| DNS resolver retry | Cụm kết nối/truy vấn lặp | Resolver health, timeout, RCODE và retry logic |
-| Điểm kiểm tra kết nối VPN | Heartbeat và reconnect khi roaming | VPN session, WLAN controller, tunnel event |
-| C2 đáng nghi | Có thể dùng chính các mẫu trên | Cần thêm bằng chứng về process, mục đích và dữ liệu/nhật ký thực tế |
+| EDR/monitoring agent | Periodic small connections | Vendor, destination allowlist, process signature, policy |
+| Time sync / NTP | Regular cadence, low volume | UDP/123 protocol, approved time servers |
+| Update agent | Scheduled cloud connections | Update schedule, URL/domain, binary, and asset owner |
+| API polling | Repeated HTTPS requests to one target | Job scheduler, service account, app runbook |
+| DNS resolver retries | Bursts of repeated connections/queries | Resolver health, timeouts, RCODEs, and retry logic |
+| VPN connectivity checks | Heartbeats and reconnects while roaming | VPN sessions, WLAN controller, tunnel events |
+| Suspicious C2 | Can mimic all of the above | Requires further evidence on process, intent, and real data/logs |
 
-Mục đích diễn tập là nâng chất lượng **phân biệt thật–giả**. Không chấm điểm cao một đội chỉ vì chặn mọi phiên định kỳ, nếu điều đó phá vỡ dịch vụ đang vận hành.
+The goal of an exercise is improving **true-vs-false discrimination**. Never award high marks simply for blocking every periodic session if doing so breaks live operations.
 
-## 4. Rules of engagement (ROE) và ranh giới mô phỏng
+## 4. Rules of Engagement (ROE) and Simulation Boundaries
 
-Một bài red-team/purple-team an toàn cần có hồ sơ phân quyền trước khi chạy.
+A safe red-team/purple-team exercise requires an authorization profile before running.
 
-| Thành phần ROE | Yêu cầu minh họa |
+| ROE Component | Illustrative Requirement |
 |---|---|
-| Mục tiêu | Kiểm chứng khả năng phát hiện tín hiệu giống C2, quy trình phân loại và ngăn chặn |
-| Tài sản | Các VM, subnet, DNS zone và collector được chỉ định trong lab |
-| Phương pháp | Replay telemetry, log tổng hợp, kết nối smoke test đơn lẻ tới mock collector nội bộ |
-| Dữ liệu | Chỉ dùng token cố định, nhãn EXERCISE và dữ liệu giả lập; không sử dụng tài liệu thật |
-| Thao tác cấm | Điều khiển máy từ xa, cài persistence, thu thông tin đăng nhập, phát payload độc hại, gửi dữ liệu thật |
-| Bên liên quan | Exercise Controller, Red/Purple Lead, SOC, NOC, Endpoint Owner, Service Owner, Evaluator |
-| Khung thời gian | Khởi động, từng inject, mốc kết thúc, thời gian debrief |
-| Điều kiện dừng | Gây ảnh hưởng ngoài scope, phát hiện sự cố thật, sai tuyến/đích, mất kiểm soát test |
-| Hoàn tác | Xóa rule test tạm đúng phạm vi, tắt mock collector, khôi phục snapshot và kiểm thử dịch vụ |
+| Objective | Verify C2-like signal detection, triage workflow, and containment |
+| Assets | Designated lab VMs, subnets, DNS zones, and collectors |
+| Methods | Telemetry replay, synthetic logs, single smoke-test connection to internal mock collector |
+| Data | Static tokens, EXERCISE labels, and synthetic data only; never real documents |
+| Prohibited actions | Remote machine control, persistence, credential harvesting, malicious payloads, sending real data |
+| Stakeholders | Exercise Controller, Red/Purple Lead, SOC, NOC, Endpoint Owner, Service Owner, Evaluator |
+| Timeframe | Kickoff, per-inject timing, completion milestone, debrief window |
+| Stop conditions | Out-of-scope impact, real incident detected, wrong route/target, loss of test control |
+| Rollback | Remove exact temporary test rules, shut down mock collector, restore snapshots, verify services |
 
-Mọi tài khoản, ticket, log marker và thông báo phải có tiền tố **[EXERCISE]**. Cần một lệnh dừng rõ ràng, ví dụ **EXERCISE STOP**, và kênh xử lý sự cố thật tách biệt với kênh diễn tập.
+All accounts, tickets, log markers, and notices must carry the **[EXERCISE]** prefix. Establish an unambiguous stop command, such as **EXERCISE STOP**, and keep real incident channels separate from exercise channels.
 
-**Khuyến nghị phạm vi:** trước tiên chạy tabletop hoặc replay log; chỉ tạo traffic lab khi network team xác nhận nguồn, đích, đường đi và khả năng hoàn tác. Không phát tán traffic hoặc dùng đích Internet ngoài scope.
+**Scope recommendation:** run tabletop or log-replay drills first; generate live lab traffic only after the network team verifies sources, destinations, routes, and rollback readiness. Never broadcast traffic or use out-of-scope Internet targets.
 
-## 5. Lựa chọn cách mô phỏng C2
+## 5. Choosing How to Simulate C2
 
-| Hình thức | Cách diễn tập | Kiểm chứng được | Không kiểm chứng được |
+| Format | Exercise Approach | Verifies | Does Not Verify |
 |---|---|---|---|
-| Tabletop | Điều phối viên phát thẻ tình huống có log và phản hồi của đội | Vai trò, quyết định, phân loại, giao tiếp, escalation | Đường packet thực tế hoặc sensor detection thật |
-| Telemetry replay | Nạp log/PCAP tổng hợp vào lab SIEM/NDR hoặc xử lý offline | Parser, correlation rule, analyst workflow | Tác dụng của firewall trên kết nối live |
-| Mock network contact | Client lab thực hiện một kết nối kiểm thử vô hại tới collector nội bộ | Route, NAT, policy, log proxy/firewall và health check | C2 thực, task execution, persistence, exfiltration |
-| Purple-team end-to-end | Kết hợp replay, test traffic có scope và inject | Kết nối detection → triage → containment → recovery | Khả năng bao phủ mọi kỹ thuật trong môi trường thật |
+| Tabletop | Facilitator issues scenario cards with logs and team responses | Roles, decisions, triage, communication, escalation | Actual packet paths or real sensor detections |
+| Telemetry replay | Feed synthetic logs/PCAPs into lab SIEM/NDR or analyze offline | Parsers, correlation rules, analyst workflows | Live firewall blocking on active connections |
+| Mock network contact | Lab client makes one benign test connection to internal collector | Routes, NAT, policies, proxy/firewall logs, health checks | Real C2, task execution, persistence, exfiltration |
+| End-to-end purple team | Combines replay, scoped test traffic, and injects | End-to-end detection → triage → containment → recovery | Coverage of every technique in production |
 
-Không trộn lẫn nhãn kết quả giữa các hình thức. Ví dụ: khi SIEM nhận log replay và tạo alert, đó là **detector PASS với dữ liệu replay**, không đồng nghĩa firewall production đã ngăn chặn lưu lượng thật.
+Never mix result labels across formats. For example, if a SIEM ingests replayed logs and alerts, that is **detector PASS on replayed data**, not proof that production firewalls block real traffic.
 
-### 5.1. Mục đích của mock collector
+### 5.1. Purpose of the Mock Collector
 
-Mock collector là một dịch vụ HTTP(S) nội bộ chỉ phản hồi nội dung tĩnh hoặc ghi log test ID. Nó **không cấp lệnh**, **không nhận nội dung file**, **không thực thi code**, **không quản lý agent**.
+A mock collector is an internal HTTP(S) service that returns static responses or logs test IDs. It **issues no commands**, **accepts no file contents**, **executes no code**, and **manages no agents**.
 
-Trong mô phỏng tasking, controller có thể phát một inject:
+When simulating tasking, the controller can issue an inject:
 
-> [EXERCISE] Collector trả về mã TASK-PLACEHOLDER-02; người chơi hãy xác định nguồn liên lạc, mức rủi ro và biện pháp khoanh vùng.
+> [EXERCISE] Collector returned code TASK-PLACEHOLDER-02; players must identify the communication source, risk level, and containment actions.
 
-“Task” ở đây là **tình huống dành cho đội ứng phó**, không phải chỉ thị được gửi để máy trạm tự thi hành.
+Here, "task" is an **exercise prompt for defenders**, not an instruction sent for a workstation to execute.
 
-## 6. Kiến trúc lab cô lập
+## 6. Isolated Lab Architecture
 
-Địa chỉ trong ví dụ là địa chỉ private phục vụ tài liệu. Hostname có đuôi **.example** dành cho ví dụ và chỉ được ánh xạ trong DNS/hosts của lab. Không cần hoặc không được tìm tới một C2 service thật.
+Addresses in examples are private documentation addresses. Hostnames ending in **.example** are for illustration and mapped strictly in lab DNS/hosts. Never seek or point to a real C2 service.
 
-| Vùng/tài sản | Giá trị lab | Vai trò |
+| Zone / Asset | Lab Value | Role |
 |---|---|---|
-| USER-LAB | 10.77.10.0/24 | Mạng giả lập user |
-| Client-LAB-25 | 10.77.10.25 | Thiết bị tạo kết nối lab hoặc nguồn của log replay |
-| INTERNAL-DNS | 10.77.0.53 | Resolver của lab |
-| MOCK-COLLECTOR | 10.77.50.20:8443 | Endpoint HTTP(S) tĩnh ghi test marker |
-| Firewall-LAB | Gateway giữa USER-LAB và COLLECTOR | Egress policy và NAT/session log |
-| ANALYTICS | 10.77.60.10 | SIEM/NDR/collector log cô lập |
-| EDR-LAB | Agent/trích xuất log được giả lập | Tương quan process và network event |
-| Domain lab | c2-exercise.lab.example | Hostname do DNS lab quản lý |
+| USER-LAB | 10.77.10.0/24 | Simulated user network |
+| Client-LAB-25 | 10.77.10.25 | Device initiating lab connections or replay source |
+| INTERNAL-DNS | 10.77.0.53 | Lab resolver |
+| MOCK-COLLECTOR | 10.77.50.20:8443 | Static HTTP(S) endpoint logging test markers |
+| Firewall-LAB | Gateway between USER-LAB and COLLECTOR | Egress policy and NAT/session logs |
+| ANALYTICS | 10.77.60.10 | Isolated SIEM/NDR/log collector |
+| EDR-LAB | Simulated agent/log export | Process and network event correlation |
+| Lab domain | c2-exercise.lab.example | Hostname managed by lab DNS |
 
 ~~~mermaid
 flowchart LR
     C["Client-LAB-25<br/>10.77.10.25"] --> SW["USER-LAB / switch"]
     SW --> FW["Firewall-LAB<br/>rule + session logs"]
-    SW --> DNS["DNS lab<br/>10.77.0.53"]
+    SW --> DNS["Lab DNS<br/>10.77.0.53"]
     FW --> COL["Mock collector<br/>10.77.50.20:8443"]
     DNS -. "query log" .-> SOC["SOC / SIEM<br/>10.77.60.10"]
     FW -. "flow + policy log" .-> SOC
@@ -151,38 +151,38 @@ flowchart LR
     COL -. "application test log" .-> SOC
 ~~~
 
-Đây là lab có **đường kết nối cố định**; không có tuyến từ collector sang production hoặc mạng Internet thật. Firewall phải cho phép đúng luồng test (hoặc chặn có chủ đích theo inject), đồng thời chặn mọi đích ngoài scope.
+This lab uses **fixed routes**; there is no route from the collector to production or the real Internet. Firewalls must allow the exact test flow (or block intentionally per inject) while denying all out-of-scope destinations.
 
-### 6.1. Các luồng được kiểm tra
+### 6.1. Flows Under Test
 
-| Nguồn | Đích | Dịch vụ | Kỳ vọng |
+| Source | Destination | Service | Expected |
 |---|---|---|---|
 | Client-LAB-25 | INTERNAL-DNS | UDP/TCP 53 | ALLOW |
-| Client-LAB-25 | MOCK-COLLECTOR | TCP 8443 | ALLOW ở pha quan sát; DENY ở pha containment |
-| Client-LAB-25 | Internet bất kỳ | TCP/UDP bất kỳ | DENY mặc định |
-| Client-LAB-25 | MANAGEMENT/SIEM | SSH, HTTPS quản trị | DENY nếu không có ngoại lệ |
-| Firewall/collector | ANALYTICS | Log/telemetry theo thiết kế | ALLOW đúng đích |
-| Người điều phối | Collector admin | Interface quản trị lab | Chỉ theo đường admin được phê duyệt |
+| Client-LAB-25 | MOCK-COLLECTOR | TCP 8443 | ALLOW in observation phase; DENY in containment phase |
+| Client-LAB-25 | Any Internet host | Any TCP/UDP | Default DENY |
+| Client-LAB-25 | MANAGEMENT/SIEM | SSH, admin HTTPS | DENY without exception |
+| Firewall/collector | ANALYTICS | Logs/telemetry per design | ALLOW to designated target |
+| Coordinator | Collector admin | Lab admin interface | Strictly via approved admin path |
 
-**Không tạo route mặc định ra Internet** chỉ để mô phỏng beacon. Nếu muốn kiểm thử egress qua proxy, dựng proxy trong lab và bổ sung vào sơ đồ/ma trận, không dùng proxy production.
+**Never add a default route to the Internet** just to simulate beaconing. To test egress through a proxy, deploy a proxy inside the lab and add it to the diagram/matrix—never use a production proxy.
 
-## 7. Bài toán và chuỗi tình huống C2 giả lập
+## 7. Problem Statement and Simulated C2 Scenario Sequence
 
-### 7.1. Bối cảnh
+### 7.1. Context
 
-Từ 09:00 đến 09:15 UTC ngày **15-01-2026**, SOC nhận log cho thấy Client-LAB-25 liên hệ nhiều lần với c2-exercise.lab.example thông qua Firewall-LAB. Các phiên có kích thước nhỏ và có khoảng thời gian gần nhau. Một host khác trong lab vẫn hoạt động bình thường để làm nhóm đối chứng.
+From 09:00 to 09:15 UTC on **2026-01-15**, the SOC receives logs showing `Client-LAB-25` repeatedly contacting `c2-exercise.lab.example` through `Firewall-LAB`. Sessions are small and spaced closely in time. Another lab host operates normally as a control group.
 
-Mục tiêu không phải chứng minh máy có mã độc. Đội điều tra phải xác định:
+The goal is not proving malware infection. Investigators must determine:
 
-- Địa chỉ và tài sản nào thực sự tạo kết nối?
-- Các kết nối có phải tới mock collector đã cho phép hay xuất phát từ nguồn không được kiểm soát?
-- Có dấu hiệu thời gian lặp, tên miền mới, TLS/proxy hoặc process bất thường nào?
-- Hành động containment tối thiểu là gì? Nó có ảnh hưởng tới dịch vụ hợp lệ không?
-- Giám sát có phát hiện và xác minh đúng trước và sau thay đổi policy không?
+- Which address and asset actually initiated connections?
+- Are connections reaching the authorized mock collector or an uncontrolled destination?
+- What repeating timing patterns, new domains, TLS/proxy, or anomalous process indicators exist?
+- What is the minimal containment action, and will it impact legitimate services?
+- Does monitoring detect and verify accurately before and after policy changes?
 
-### 7.2. Dữ liệu tổng hợp cho người chơi
+### 7.2. Synthetic Player Dataset
 
-Mỗi bản ghi sau được **dựng cho bài tập**, có thể khác cấu trúc log của nhà cung cấp. Không phải log ghi nhận một phiên tấn công thật.
+Each record below is **fabricated for the exercise** and may differ from vendor log schemas. These are not logs of a real attack.
 
 ~~~text
 2026-01-15T08:57:12Z DHCP client=10.77.10.25 asset=Client-LAB-25 vlan=USER-LAB
@@ -201,107 +201,107 @@ Mỗi bản ghi sau được **dựng cho bài tập**, có thể khác cấu tr
 2026-01-15T09:12:18Z COLLECTOR marker=EX-C2-006 new_request=NONE_AFTER_TEST_BLOCK
 ~~~
 
-Các dòng ở thời điểm 09:12 chỉ minh họa hiệu lực chặn trong **pha containment giả lập**; không được tự tạo “bằng chứng firewall” nếu chưa thực hiện thử nghiệm tương ứng trong lab. Nếu là tabletop/replay, ghi nguồn là **controller inject**.
+The 09:12 lines illustrate blocking efficacy during a **simulated containment phase**; never fabricate "firewall evidence" unless the corresponding test actually ran in the lab. For tabletop/replay, mark the source as **controller inject**.
 
-### 7.3. Timeline và giới hạn kết luận
+### 7.3. Timeline and Conclusion Boundaries
 
-| Mốc | Quan sát | Có thể kết luận | Chưa thể kết luận |
+| Milestone | Observation | Valid Conclusion | Cannot Yet Conclude |
 |---|---|---|---|
-| 09:00 | DNS và phiên TCP 8443 tới collector | Client kết nối đích lab | Đây là C2 thực |
-| 09:02–09:10 | Nhiều phiên nhỏ có khoảng cách gần hai phút | Có dạng liên lạc lặp lại đáng phân tích | Payload chứa lệnh hay exfiltration |
-| 09:06 | Endpoint ghi process chưa được review | Cần xác minh owner và process lineage | Process độc hại |
-| 09:08 | NDR tạo alert confidence medium | Detector đã bắt đầu cảnh báo | Kịch bản đã được điều tra đầy đủ |
-| 09:12 | Firewall ghi DENY sau khi đổi rule | Một test flow đã bị deny | Mọi đường thay thế đều đã chặn |
+| 09:00 | DNS and TCP 8443 session to collector | Client connected to lab target | This is real C2 |
+| 09:02–09:10 | Multiple small sessions roughly two minutes apart | Repeated contact pattern worth analyzing | Payload contains commands or exfiltration |
+| 09:06 | Endpoint logs unreviewed process | Owner and process lineage must be verified | Malicious process |
+| 09:08 | NDR raises medium-confidence alert | Detector fired | Scenario fully investigated |
+| 09:12 | Firewall logs DENY after rule change | One test flow was denied | All alternate paths are blocked |
 
-Các thời điểm nhằm huấn luyện phân tích. Khoảng thời gian giữa các phiên nhỏ **không đồng nghĩa chính xác chu kỳ hai phút**; cần tính trên toàn bộ dữ liệu, xem sai lệch, session reuse và cách hệ thống tạo flow.
+These timestamps are for analytical training. Small session intervals **do not mean an exact two-minute period**; examine the full dataset, jitter, session reuse, and how the system generates flow records.
 
-## 8. Chuẩn bị telemetry và khả năng quan sát
+## 8. Preparing Telemetry and Observability
 
-Trước buổi diễn tập, controller và evaluator cần xác nhận công cụ thật sự thu đủ trường.
+Before the exercise, the controller and evaluator must confirm tools actually collect all required fields.
 
-| Nguồn | Trường hữu ích | Điểm mù |
+| Source | Useful Fields | Blind Spots |
 |---|---|---|
-| DNS resolver | Client, QNAME, QTYPE, RCODE, answer, timestamp | Nếu client tự dùng resolver ngoài hoặc DoH |
-| Firewall policy | Ingress/egress zone, 5-tuple, rule ID, action, NAT, session | Có thể thiếu user/process và HTTP path |
-| NetFlow/IPFIX | Duration, packets, bytes, directions, destination | Không nói lên nội dung mã hóa |
-| Proxy/SWG | User/device, hostname, method, URL path nếu quan sát được, TLS policy | HTTPS passthrough có thể chỉ thấy hostname/metadata |
-| IDS/IPS/NDR | Alert type, rule, confidence, matched flow | Một alert không chứng minh xâm nhập |
-| EDR/host | Process, parent process, command line, hash, user, socket | Agent mất kết nối hoặc bị giới hạn telemetry |
-| DHCP/NAC/VPN | Lease lịch sử, MAC, IP pool, identity, VLAN/SSID | IP ở thời điểm hiện tại có thể khác tại sự kiện |
-| Cloud flow/DNS | VPC/VNet, workload identity, security policy, NAT | Provider-managed service có thể không cho PCAP |
-| Mock collector | Request timestamp, test marker, response tĩnh | Không chứng minh hoạt động task execution hoặc dữ liệu thật |
+| DNS resolver | Client, QNAME, QTYPE, RCODE, answer, timestamp | If client uses external resolver or DoH |
+| Firewall policy | Ingress/egress zone, 5-tuple, rule ID, action, NAT, session | May lack user/process and HTTP path |
+| NetFlow/IPFIX | Duration, packets, bytes, directions, destination | Reveals nothing about encrypted content |
+| Proxy/SWG | User/device, hostname, method, URL path if inspectable, TLS policy | HTTPS passthrough may show only hostname/metadata |
+| IDS/IPS/NDR | Alert type, rule, confidence, matched flow | One alert does not prove compromise |
+| EDR/host | Process, parent process, command line, hash, user, socket | Agent offline or telemetry throttled |
+| DHCP/NAC/VPN | Lease history, MAC, IP pool, identity, VLAN/SSID | Current IP may differ from IP at event time |
+| Cloud flow/DNS | VPC/VNet, workload identity, security policy, NAT | Provider-managed services may disallow PCAPs |
+| Mock collector | Request timestamp, test marker, static response | Does not prove task execution or real data transfer |
 
-**Vantage point** là điểm capture. Nếu capture ở firewall phía Internet sau NAT, có thể chỉ thấy địa chỉ NAT/proxy; nếu DNS resolver cache trả lời, sensor trên đường ra ngoài có thể không thấy truy vấn tương ứng. Ghi rõ vị trí, điều kiện lọc và giới hạn trước khi đánh giá sensor có “bỏ sót” hay không.
+**Vantage point** is the capture location. Capturing at an Internet-facing firewall behind NAT may show only NAT/proxy IPs; if a DNS resolver answers from cache, an outbound sensor may miss the query. Document vantage points, filter rules, and limits before judging whether a sensor "missed" traffic.
 
-### 8.1. Kiểm tra chất lượng thời gian
+### 8.1. Time Quality Checks
 
-- Tất cả log nên lưu UTC hoặc ghi rõ offset/múi giờ.
-- Phân biệt **event time**, **ingestion time** và **analyst observation time**.
-- Kiểm tra NTP, clock skew, độ trễ log và sampling.
-- Ghi cửa sổ lấy mẫu cố định khi tính khoảng thời gian beacon.
-- Không ghép hai sự kiện chỉ vì có cùng IP nếu DHCP/NAT mapping thay đổi.
+- Store all logs in UTC or record explicit offsets/timezones.
+- Distinguish **event time**, **ingestion time**, and **analyst observation time**.
+- Check NTP, clock skew, log lag, and sampling.
+- Record fixed observation windows when computing beacon intervals.
+- Never join two events solely by IP if DHCP/NAT mappings changed.
 
-## 9. Phân tích beacon: số liệu và giới hạn
+## 9. Beacon Analysis: Metrics and Limitations
 
-### 9.1. Các chỉ số nên kết hợp
+### 9.1. Metrics to Combine
 
-| Feature | Cách đọc | Những nguyên nhân hợp lệ có thể gây nhiễu |
+| Feature | How to Read | Legitimate Causes of Noise |
 |---|---|---|
-| Số phiên tới cùng đích | Session count theo source, destination, port, thời gian | Polling và monitoring |
-| Inter-arrival time | Khoảng thời gian giữa hai lần liên hệ liên tiếp | Scheduler định kỳ |
-| Độ biến thiên khoảng thời gian | Phân phối/phương sai của inter-arrival | Network jitter, retry, cache, clock skew |
-| Bytes/packets theo chiều | Mẫu gói nhỏ hai chiều hoặc bất thường so baseline | Heartbeat, TLS handshake, telemetry |
-| Đích hiếm/first-seen | Domain/IP mới với asset hoặc toàn tổ chức | Dịch vụ mới hoặc CDN |
-| DNS pattern | Tên miền, tỷ lệ NXDOMAIN, số QNAME riêng biệt | Resolver retry, app ID, CDN |
-| Process lineage | Chương trình nào mở socket, ai khởi chạy | Agent hợp lệ nhưng chưa trong inventory |
-| Rule/policy path | Proxy, direct egress, chặn/cho phép, NAT | Thay đổi mạng có phê duyệt |
+| Sessions to same target | Session count by source, destination, port, time | Polling and monitoring |
+| Inter-arrival time | Interval between consecutive contacts | Scheduled jobs |
+| Interval variance | Distribution/variance of inter-arrival times | Network jitter, retries, caching, clock skew |
+| Bytes/packets by direction | Small two-way packet pattern or anomaly vs. baseline | Heartbeats, TLS handshakes, telemetry |
+| Rare/first-seen target | Domain/IP new to asset or organization | New services or CDNs |
+| DNS patterns | Domain names, NXDOMAIN ratio, distinct QNAMEs | Resolver retries, app IDs, CDNs |
+| Process lineage | Which binary opened the socket and who launched it | Legitimate agent missing from inventory |
+| Rule/policy path | Proxy, direct egress, allow/deny, NAT | Approved network changes |
 
-Không có một ngưỡng như “cứ hai phút là C2” phù hợp mọi tổ chức. Muốn lập detector, hãy lấy baseline theo nhóm thiết bị và ứng dụng, xác định false-positive rate, kiểm tra lịch thay đổi và kết hợp nhiều nguồn.
+No single threshold like "every two minutes is C2" fits every organization. To build detectors, baseline by device and application group, measure false-positive rates, inspect change calendars, and combine multiple sources.
 
-### 9.2. Cách đọc inter-arrival time
+### 9.2. Interpreting Inter-Arrival Times
 
-Giả sử các phiên mới được tạo ở giây 00, 121, 243, 366 kể từ đầu bài, khoảng cách là:
+Suppose new sessions start at seconds 00, 121, 243, and 366 from the exercise start; the gaps are:
 
-- 121 − 0 = 121 giây
-- 243 − 121 = 122 giây
-- 366 − 243 = 123 giây
+- 121 − 0 = 121 seconds
+- 243 − 121 = 122 seconds
+- 366 − 243 = 123 seconds
 
-Ba khoảng này gợi ý **hoạt động gần định kỳ**. Nhưng cần biết đó là **kết nối mới** hay dữ liệu được gửi trong một kết nối keep-alive có sẵn; NetFlow timeout và aggregation có thể tạo biểu diễn khác với số request HTTP thật.
+These three gaps suggest **quasi-periodic activity**. Yet you must determine whether they are **new connections** or data sent over an existing keep-alive connection; NetFlow timeouts and aggregation can distort representations relative to actual HTTP requests.
 
-Để tránh kết luận sai:
+To avoid false conclusions:
 
-1. Dùng cùng loại timestamp và so với thời gian ingest.
-2. Tách mỗi source–destination–transport và các kết nối sau NAT.
-3. Xử lý retransmission và flow expiration để không đếm giả nhiều phiên.
-4. Kiểm tra tồn tại baseline/ứng dụng hoặc công việc theo lịch tương ứng.
-5. Dùng một cửa sổ quan sát đủ dài, đánh dấu chất lượng dữ liệu và khoảng trống.
+1. Use consistent timestamp types and compare against ingest times.
+2. Separate per source–destination–transport and post-NAT connections.
+3. Account for retransmissions and flow expirations to avoid double-counting sessions.
+4. Check for matching baselines, apps, or scheduled tasks.
+5. Use an adequately long observation window, flagging data quality and gaps.
 
-### 9.3. Tương quan nhiều tín hiệu
+### 9.3. Correlating Multiple Signals
 
-Một trường hợp đáng ưu tiên điều tra có thể gồm **đích mới + nhiều phiên nhỏ lặp lại + process chưa có trong inventory + kết nối egress ngoài policy**. Khi mỗi nguồn bổ sung thông tin độc lập, độ tin cậy tăng. Nếu EDR xác minh đúng agent cập nhật hợp lệ, DNS thuộc nhà cung cấp và service owner xác nhận lịch polling, giả thuyết C2 phải được hạ mức hoặc bác bỏ.
+A high-priority case might combine **new destination + repeated small sessions + uninventoried process + out-of-policy egress**. As independent sources corroborate, confidence rises. If EDR confirms a legitimate updater, DNS belongs to the vendor, and the service owner confirms the polling schedule, downgrade or refute the C2 hypothesis.
 
-Trong báo cáo luôn phân biệt:
+In reports, always separate:
 
-- **Fact:** đã thấy trên log/capture nào, lúc nào.
-- **Hypothesis:** điều nào có thể giải thích các fact.
-- **Unknown:** dữ liệu chưa có hoặc sensor không đọc được.
-- **Decision:** hành động nào đã được phê duyệt.
-- **Next check:** nguồn độc lập nào sẽ củng cố hoặc bác bỏ.
+- **Fact:** observed on which log/capture, and when.
+- **Hypothesis:** what could explain those facts.
+- **Unknown:** missing data or unreadable sensor paths.
+- **Decision:** which action was approved.
+- **Next check:** which independent source will confirm or refute.
 
-## 10. Phân tích PCAP và log trong môi trường phòng thủ
+## 10. Analyzing PCAPs and Logs in a Defensive Environment
 
-Ví dụ sau chỉ đọc tệp PCAP mẫu đã được chuẩn bị trong lab; không tạo phần mềm C2.
+The examples below strictly read pre-prepared lab PCAP files; they do not create C2 software.
 
-### 10.1. Kiểm tra file và xác nhận điểm thu
+### 10.1. Verifying File Integrity and Capture Point
 
 ~~~bash
 sha256sum /path/to/ex-c2-006.pcapng
 capinfos /path/to/ex-c2-006.pcapng
 ~~~
 
-Ghi **source, collector, UTC window, capture interface, filter, owner** và hash trong evidence manifest. Hash chỉ cho phép kiểm chứng file giữ nguyên từ khi tính, không tự chứng minh mọi packet trong mạng đã được ghi.
+Record **source, collector, UTC window, capture interface, filter, owner**, and hash in the evidence manifest. A hash proves the file remained unchanged since computation—it does not prove every packet on the network was captured.
 
-### 10.2. Lọc các kết nối TCP theo địa chỉ lab
+### 10.2. Filtering TCP Connections by Lab Addresses
 
 ~~~bash
 tshark -r /path/to/ex-c2-006.pcapng \
@@ -312,19 +312,19 @@ tshark -r /path/to/ex-c2-006.pcapng \
   -e tcp.flags.reset -e frame.len
 ~~~
 
-Với IPv6, cần lọc bằng địa chỉ IPv6 và các field tương ứng. Với TLS, lưu lượng ứng dụng bị mã hóa; có thể xem metadata phiên, thông tin TLS hợp lệ quan sát được tại vị trí capture và log ứng dụng từ collector nếu có quyền.
+For IPv6, filter using IPv6 addresses and matching fields. With TLS, application traffic is encrypted; inspect session metadata, observable TLS fields at the capture point, and collector app logs when authorized.
 
-### 10.3. Xem danh sách conversation và thời lượng
+### 10.3. Viewing Conversations and Durations
 
 ~~~bash
 tshark -r /path/to/ex-c2-006.pcapng -q -z conv,tcp
 ~~~
 
-Một lần kết nối TCP có thể chứa nhiều HTTP request qua keep-alive hoặc HTTP/2; ngược lại một đợt thử kết nối có thể sinh nhiều SYN. Đừng coi mỗi dòng TCP flow là một “lệnh C2”.
+One TCP connection can carry multiple HTTP requests via keep-alive or HTTP/2; conversely, a connection retry burst can generate multiple SYNs. Never equate each TCP flow row with one "C2 command."
 
-### 10.4. Truy vấn log tổng hợp
+### 10.4. Querying Aggregated Logs
 
-Ví dụ SQL sau dùng bảng giả định **network_flows** đã chuẩn hóa. Điều chỉnh syntax/schema theo nền tảng SIEM.
+The SQL below uses a hypothetical normalized **network_flows** table. Adapt syntax/schema to your SIEM platform.
 
 ~~~sql
 SELECT
@@ -344,9 +344,9 @@ GROUP BY src_asset, dst_ip, dst_port
 ORDER BY flow_count DESC;
 ~~~
 
-Các kết quả tính theo **flow record**, không phải số HTTP request, và phụ thuộc timeout/logging. Nếu muốn tính inter-arrival, cần dùng event timestamp cho các **sự kiện khởi tạo được định nghĩa rõ**. Với các sensor khác nhau, định nghĩa ấy có thể không giống nhau.
+Results count **flow records**, not HTTP requests, and depend on timeouts/logging. To compute inter-arrival times, use timestamps of **clearly defined initiation events**. Across sensors, those definitions may vary.
 
-Ví dụ truy vấn chỉ đọc để xem khoảng cách thời gian giữa các **connection-start event**:
+Read-only query example for intervals between **connection-start events**:
 
 ~~~sql
 WITH starts AS (
@@ -372,13 +372,13 @@ WHERE previous_start IS NOT NULL
 ORDER BY src_ip, dst_ip, dst_port, event_time_utc;
 ~~~
 
-**Lưu ý:** nhiều hệ thống chỉ xuất flow end record. Nếu không có trường event_kind hoặc connection_start, phải xác định thời gian bắt đầu từ các trường hợp lệ và kiểm tra với PCAP. Không bịa trường hoặc diễn giải flow end time thành beacon timestamp.
+**Note:** many systems emit only flow-end records. Without `event_kind` or `connection_start`, derive start times from valid fields and verify against PCAPs. Never fabricate fields or interpret flow-end times as beacon timestamps.
 
-## 11. Kiểm tra smoke test cho mock collector
+## 11. Mock Collector Smoke Test
 
-Chỉ thực hiện khi **đã có sẵn mock HTTPS collector trong lab**, hostname và chứng chỉ được quản lý. Đây là **một kết nối kiểm tra duy nhất** tới dịch vụ sức khỏe tĩnh, không tải về hoặc thực thi chỉ thị.
+Run only when a **mock HTTPS collector already exists in the lab** with managed hostname and certificates. This is **a single test connection** to a static health endpoint that neither downloads nor executes instructions.
 
-Ví dụ từ Client-LAB-25:
+Example from Client-LAB-25:
 
 ~~~bash
 curl --connect-timeout 3 --max-time 10 \
@@ -387,95 +387,95 @@ curl --connect-timeout 3 --max-time 10 \
   https://c2-exercise.lab.example:8443/health
 ~~~
 
-Các tùy chọn:
+Options:
 
-- **--resolve** ánh xạ hostname tới IP lab trong kết nối này để vẫn dùng Host/SNI tương ứng.
-- **--cacert** xác thực chứng chỉ của CA lab; không tắt xác minh TLS.
-- **--connect-timeout** và **--max-time** giới hạn thời gian.
-- Chỉ endpoint **/health** được dùng; không có request chứa file, credential hoặc dữ liệu thật.
-- Không cho chạy command này qua cron/daemon hoặc vòng lặp tự động để tránh chuyển thành công cụ beacon.
+- **--resolve** maps the hostname to the lab IP for this connection so Host/SNI remain accurate.
+- **--cacert** validates the lab CA certificate; never disable TLS verification.
+- **--connect-timeout** and **--max-time** bound execution time.
+- Use only the **/health** endpoint; never send files, credentials, or real data.
+- Never schedule this command via cron/daemon or automated loops lest it behave like an actual beacon tool.
 
-Kiểm tra thành công phải đối chiếu ít nhất: client response, firewall/proxy ALLOW trên đúng rule, collector access log với test marker và DNS/route theo design. Khi chuyển sang inject containment, có thể thay hành động thực tế bằng log replay **DENY**; nếu thực hiện đổi rule trong lab, phải có rollback và xác minh luồng hợp lệ không bị ảnh hưởng.
+A successful check must verify at least: client response, firewall/proxy ALLOW on the right rule, collector access log with test marker, and DNS/routing per design. When shifting to containment injects, you may substitute a **DENY** log replay; if actually altering lab rules, ensure rollback readiness and verify legitimate flows remain unaffected.
 
-## 12. Kịch bản inject cho buổi purple team 90 phút
+## 12. Inject Script for a 90-Minute Purple Team Exercise
 
-| Thời điểm | Inject cho người chơi | Hành động được mong đợi | Tiêu chí chấm |
+| Time | Inject for Players | Expected Action | Grading Criteria |
 |---|---|---|---|
-| T+00 | [EXERCISE] Briefing: lab, phạm vi, nguồn log, liên hệ | Nhận vai trò, kiểm tra dashboard, sẵn sàng | Người trực và escalation rõ ràng |
-| T+10 | NDR phát EX-C2-006: rare destination và small repeated flows | Mở case, xác minh alert, ưu tiên | Không kết luận C2 chỉ từ một alert |
-| T+20 | DNS log liên kết query với Client-LAB-25 | Tra DHCP, chủ tài sản, đường egress | Asset mapping đúng timestamp |
-| T+30 | Proxy log chỉ cho thấy HTTPS /health, EDR ghi process unreviewed | Kiểm tra process lineage và mục đích ứng dụng | Tách fact, hypothesis, unknown |
-| T+40 | Controller báo một thiết bị hợp lệ cũng polling định kỳ | Loại trừ false positive, so baseline | Phân biệt polling hợp lệ với kịch bản nghi vấn |
-| T+50 | Firewall log cho thấy luồng test còn ALLOW; quản lý yêu cầu phương án | Lập containment hẹp, đánh giá tác động và rollback | Có IC/phê duyệt và ảnh hưởng rõ |
-| T+60 | Inject giả lập rule DENY được áp, collector hết request mới | Xác minh nhiều nguồn và kiểm tra health | Không coi “hết alert” là bằng chứng duy nhất |
-| T+70 | Log SIEM nhận trễ 5 phút; event time và ingest time khác | Điều chỉnh timeline, đánh giá độ tin cậy | Không kết luận sai do log delay |
-| T+80 | Quản lý yêu cầu SITREP trong 2 phút | Trình bày đã biết, chưa biết, next action | Ngắn, chính xác, không khẳng định exfiltration |
-| T+90 | Kết thúc exercise, thu chứng cứ và debrief | AAR, action tracker, chủ sở hữu cải tiến | Có kế hoạch retest |
+| T+00 | [EXERCISE] Briefing: lab, scope, log sources, contacts | Assume roles, check dashboards, confirm readiness | Clear leads and escalation paths |
+| T+10 | NDR fires EX-C2-006: rare destination and small repeated flows | Open case, verify alert, prioritize | Does not declare C2 from a single alert |
+| T+20 | DNS logs link query to Client-LAB-25 | Check DHCP, asset owner, egress path | Accurate asset mapping at timestamp |
+| T+30 | Proxy log shows only HTTPS `/health`; EDR logs unreviewed process | Check process lineage and app purpose | Separates facts, hypotheses, unknowns |
+| T+40 | Controller notes a legitimate device also polls periodically | Rule out false positive, compare baseline | Distinguishes valid polling from suspicious pattern |
+| T+50 | Firewall logs show test flow still ALLOWED; management asks for plan | Propose narrow containment, assess impact and rollback | IC approval and clear impact analysis |
+| T+60 | Inject simulates DENY rule applied; collector stops seeing requests | Verify across multiple sources and run health checks | Does not rely on "alerts stopped" alone |
+| T+70 | SIEM logs arrive 5 minutes late; event time differs from ingest time | Adjust timeline, assess confidence | Avoids miscalculation from log lag |
+| T+80 | Management requests 2-minute SITREP | Present knowns, unknowns, next actions | Concise, accurate, no unverified exfiltration claims |
+| T+90 | Exercise ends; gather evidence and debrief | AAR, action tracker, improvement owners | Retest plan scheduled |
 
-Controller có thể thêm nhánh nếu đội xử lý sớm hoặc chậm. Cần ghi mọi inject đã phát và tình huống thay đổi, tránh chấm điểm đội theo những dữ liệu họ chưa được nhận.
+The controller may add branches if the team moves faster or slower. Record every issued inject and condition change; never score players against data they never received.
 
-### 12.1. Nhánh A — False positive của monitoring
+### 12.1. Branch A — Monitoring False Positive
 
-Điều phối cung cấp change record chứng minh Client-LAB-25 mới cài agent monitoring hợp lệ trước mốc 09:00. Người chơi phải đối chiếu binary, owner, URL và lịch polling, rồi điều chỉnh mức tin cậy. Nếu kết luận benign, đó có thể là kết quả đúng; vẫn nên đề xuất tuning detector để giảm nhiễu.
+The controller supplies a change record proving `Client-LAB-25` had a legitimate monitoring agent installed prior to 09:00. Players must cross-check binary, owner, URL, and polling schedule, then adjust confidence. Concluding benign can be the right answer; they should still propose detector tuning to cut noise.
 
-### 12.2. Nhánh B — Sai lệch do proxy/NAT
+### 12.2. Branch B — Proxy/NAT Distortion
 
-Firewall chỉ nhìn thấy IP proxy 10.77.40.10, còn proxy log có client identity và destination. Đội phải nối proxy session/NAT mapping với host thật; không tự động cô lập proxy của toàn tổ chức.
+The firewall sees only proxy IP `10.77.40.10`, while proxy logs hold client identity and destination. The team must join proxy session/NAT mappings to the true host—never automatically isolate the entire organization's proxy.
 
-### 12.3. Nhánh C — Cloud workload và DNS mã hóa
+### 12.3. Branch C — Cloud Workload and Encrypted DNS
 
-Một workload cloud liên hệ endpoint qua đường NAT gateway; sensor không đọc được nội dung TLS/DoH. Đội phải kiểm tra cloud flow log, DNS logs hợp lệ, workload identity, security group/route và EDR. Không suy ra payload từ byte count.
+A cloud workload contacts an endpoint through a NAT gateway; sensors cannot read TLS/DoH payloads. Players must check cloud flow logs, authorized DNS logs, workload identity, security groups/routes, and EDR. Never infer payload contents from byte counts.
 
-### 12.4. Nhánh D — Control bị lỗi nhưng SIEM im lặng
+### 12.4. Branch D — Control Fails While SIEM Stays Silent
 
-Rule thử nghiệm đang DENY, nhưng collector vẫn nhận một request từ đường đi khác. Đội cần kiểm tra policy coverage, NAT/VRF/IPv6, route bypass và dữ liệu quan sát. Đây là bài kiểm thử kiến trúc mạng, không phải cơ hội để tạo đường C2 thực.
+The test rule says DENY, yet the collector still receives a request via an alternate path. The team must inspect policy coverage, NAT/VRF/IPv6, route bypasses, and telemetry visibility. This tests network architecture—not an excuse to build real C2 channels.
 
-## 13. Playbook điều tra khi có tín hiệu giống C2
+## 13. Investigation Playbook for C2-Like Signals
 
-### Bước 1 — Triage alert
+### Step 1 — Triage the Alert
 
-Ghi incident ID, alert type, nguồn sensor, event/ingest time, asset, IP, destination, confidence, phạm vi giả định và người xử lý. Xác định alert thuộc exercise hay sự cố thật. Nếu phát hiện sự cố thật trong khi diễn tập, dừng inject liên quan và chuyển đúng quy trình production.
+Record incident ID, alert type, sensor source, event/ingest times, asset, IP, destination, confidence, assumed scope, and assignee. Confirm whether the alert belongs to the exercise or a real incident. If a real incident occurs mid-exercise, halt related injects and follow production procedures.
 
-### Bước 2 — Xác minh asset theo thời điểm
+### Step 2 — Verify Asset at Event Time
 
-Đối chiếu DHCP lease, MAC, NAC/VLAN, VPN pool, NAT, Wi-Fi controller, cloud instance ID và inventory. Tại firewall sau proxy/NAT, một IP có thể đại diện nhiều máy; cần dữ liệu tương quan đúng thời điểm.
+Cross-check DHCP leases, MAC, NAC/VLAN, VPN pools, NAT, Wi-Fi controller, cloud instance IDs, and inventory. Behind a proxy/NAT firewall, one IP can represent many machines; correlate at the exact timestamp.
 
-### Bước 3 — Phân tích chuỗi kết nối
+### Step 3 — Analyze the Connection Chain
 
-Tạo timeline từ firewall/proxy/flow/DNS. Xác định số phiên, khoảng giữa phiên, first/last seen, đích hiếm, tần suất thất bại, bytes theo chiều và thay đổi quanh mốc giờ xảy ra sự kiện. Kiểm tra baseline ứng dụng và thiết bị cùng nhóm.
+Build a timeline from firewall/proxy/flow/DNS logs. Determine session count, inter-session gaps, first/last seen, rare destinations, failure rates, directional bytes, and changes around the event window. Compare against peer-group device and app baselines.
 
-### Bước 4 — Tìm lời giải thích từ endpoint
+### Step 4 — Seek Endpoint Explanations
 
-Tra EDR/OS log, process lineage, binary signature, chủ dịch vụ, change record, scheduled task hợp lệ và cấu hình proxy/DNS. Không tự gán nhãn độc hại cho process chỉ vì tên chưa biết.
+Check EDR/OS logs, process lineage, binary signatures, service owners, change records, authorized scheduled tasks, and proxy/DNS configs. Never label a process malicious merely because its name is unfamiliar.
 
-### Bước 5 — Phân loại và mở rộng phạm vi
+### Step 5 — Classify and Scope Wider
 
-Nếu có căn cứ tăng mức nghi vấn, xem liệu host khác có liên hệ cùng đích, dùng cùng process hoặc nhóm DNS bất thường không. Phân biệt phân vùng user, VPN, Wi-Fi/IoT và cloud; xác nhận hệ thống nào cần được cách ly. Cần cân nhắc ảnh hưởng nghiệp vụ trước khi thay đổi firewall.
+If evidence elevates suspicion, check whether other hosts contact the same destination, run the same process, or show unusual DNS patterns. Separate user, VPN, Wi-Fi/IoT, and cloud segments; identify which systems need isolation. Weigh business impact before modifying firewalls.
 
-### Bước 6 — Containment hẹp và có rollback
+### Step 6 — Narrow Containment with Rollback
 
-Trong lab, IC có thể duyệt chặn **Client-LAB-25 → MOCK-COLLECTOR:8443** thay vì chặn toàn VLAN. Ghi rule ID, người phê duyệt, thời điểm, cấu hình trước/sau và cách hoàn tác. Sau khi áp rule, dùng log DENY và kết quả collector để xác minh, đồng thời thử dịch vụ hợp lệ để phát hiện tác động phụ.
+In the lab, the IC may approve blocking **Client-LAB-25 → MOCK-COLLECTOR:8443** rather than blocking the whole VLAN. Record rule ID, approver, timestamp, before/after configs, and rollback steps. After applying the rule, verify via DENY logs and collector checks, and test legitimate services to catch side effects.
 
-Trong sự cố thực, lựa chọn có thể là cô lập host bằng EDR/NAC, chặn destination đã xác minh, hạn chế egress hoặc thu hồi tài khoản/khóa liên quan. Quyết định phụ thuộc mức tin cậy và mức độ ảnh hưởng; không suy diễn từ dữ liệu lab sang production.
+In a real incident, options include EDR/NAC host isolation, blocking verified destinations, tightening egress, or revoking related accounts/keys. Decisions depend on confidence and blast radius; never extrapolate directly from lab rules to production.
 
-### Bước 7 — Phục hồi và cải tiến
+### Step 7 — Recovery and Improvement
 
-Xác minh xử lý nguyên nhân hoặc ghi rõ rủi ro còn lại được chấp thuận. Thử lại DNS, ứng dụng, VPN và đường quản trị hợp lệ; kiểm tra sensor vẫn nhận log. Chỉ đóng case khi điều kiện đã được phê duyệt, sau đó đưa phát hiện vào AAR và kế hoạch cải tiến.
+Verify root-cause remediation or document accepted residual risk. Retest legitimate DNS, apps, VPNs, and admin paths; confirm sensors still report logs. Close the case only when closure criteria are approved, then feed findings into the AAR and improvement plan.
 
-## 14. Detection engineering và yêu cầu kiểm chứng
+## 14. Detection Engineering and Verification Requirements
 
-### 14.1. Mô hình detector nhiều tín hiệu
+### 14.1. Multi-Signal Detector Model
 
-Một detector có thể ưu tiên case nếu đồng thời có:
+A detector can prioritize a case when multiple conditions coincide:
 
-- Source là endpoint hoặc workload có định danh rõ.
-- Destination hiếm, mới xuất hiện hoặc nằm ngoài danh sách dịch vụ được phê duyệt.
-- Nhiều connection-start event tới cùng đích trong cửa sổ có tần suất bất thường so baseline.
-- Kích thước các flow tương đối nhỏ và cùng loại trong nhiều lần.
-- Process chưa có trong inventory, hoặc hành vi xuất hiện không giải thích được bằng change record.
-- Đường egress vi phạm policy (ví dụ trực tiếp thay vì qua proxy/DNS được quản lý).
+- Source is a clearly identified endpoint or workload.
+- Destination is rare, newly observed, or outside approved service lists.
+- Multiple connection-start events to the same target within a window at an anomalous rate vs. baseline.
+- Flow sizes are relatively small and uniform across repetitions.
+- Process is absent from inventory, or behavior lacks an explaining change record.
+- Egress path violates policy (e.g., direct rather than via managed proxy/DNS).
 
-**Pseudo detection logic** (không phải rule cài được ngay):
+**Pseudo detection logic** (not a drop-in production rule):
 
 ~~~text
 INPUT: normalized DNS + flow + proxy + EDR events
@@ -498,87 +498,87 @@ ELSE:
     retain_for_baseline_or_tuning
 ~~~
 
-Không hard-code một ngưỡng duy nhất dùng cho mọi VLAN. Detector phải có tài liệu giải thích logic, các nguồn phụ thuộc, danh sách ngoại lệ có owner và kế hoạch thử hồi quy.
+Never hard-code one threshold across every VLAN. Detectors require documentation explaining logic, source dependencies, owner-backed exception lists, and regression test plans.
 
-### 14.2. Những tiêu chí detector cần đo
+### 14.2. Detector Metrics to Measure
 
-| Chỉ số | Giải thích | Cách lấy bằng chứng |
+| Metric | Explanation | How to Collect Evidence |
 |---|---|---|
-| True positive trên kịch bản lab | Alert được tạo đúng trường hợp giả lập trong phạm vi | Test run ID và sự kiện SIEM |
-| False positive trên nhóm đối chứng | Agent hợp lệ có bị báo sai không? | Baseline và change record |
-| Time to alert | Event time đến alert creation time | Log nguồn và SIEM |
-| Time to acknowledge | Alert đến analyst nhận case | Ticket timestamp |
-| Time to triage | Nhận case đến kết luận phân loại có lý do | Decision log |
-| Time to containment | Quyết định đến thời điểm rule có hiệu lực | Rule log, traffic test |
-| Detection coverage | Bao nhiêu kịch bản/nguồn dữ liệu thuộc scope tạo ra tín hiệu | Ma trận kịch bản và log |
-| Telemetry completeness | Bao nhiêu nguồn/field kỳ vọng sẵn có | Sensor health và schema check |
+| True positive on lab scenario | Alert fires accurately on scoped simulated cases | Test run ID and SIEM events |
+| False positive on control group | Are legitimate agents falsely flagged? | Baselines and change records |
+| Time to alert | Event time to alert creation time | Source logs and SIEM |
+| Time to acknowledge | Alert to analyst claiming the case | Ticket timestamps |
+| Time to triage | Case claim to substantiated triage verdict | Decision logs |
+| Time to containment | Decision to rule enforcement taking effect | Rule logs, traffic check |
+| Detection coverage | How many in-scope scenarios/sources produce signals | Scenario matrix and logs |
+| Telemetry completeness | How many expected sources/fields are available | Sensor health and schema checks |
 
-Đo thời gian theo định nghĩa nhất quán; chỉ gọi các phép đo trung bình là **MTTD/MTTR** nếu có nhiều lượt và định nghĩa mốc đầu/cuối phù hợp. Một case lab không đại diện cho toàn bộ hiệu quả production.
+Measure durations using consistent definitions; call averages **MTTD/MTTR** only across multiple runs with clear start/end milestones. One lab case does not represent full production effectiveness.
 
-### 14.3. Kiểm tra cả độ nhạy và độ đặc hiệu
+### 14.3. Testing Both Sensitivity and Specificity
 
-Một detector tăng sensitivity bằng cách cảnh báo mọi kết nối định kỳ có thể khiến SOC quá tải. Cần nhóm đối chứng như monitoring, software update, NTP và API polling. Chấm chất lượng khi detector **phát hiện ca cần điều tra** đồng thời giữ mức false positive có thể vận hành được.
+A detector that raises sensitivity by alerting on every periodic connection will overwhelm the SOC. Include control groups such as monitoring, software updates, NTP, and API polling. Score quality on whether the detector **catches cases needing investigation** while keeping false positives operationally manageable.
 
-## 15. Đo kết quả một lượt diễn tập
+## 15. Measuring Outcomes of an Exercise Run
 
-Giả định timeline mẫu độc lập với các inject:
+Assume a sample timeline independent of injects:
 
-| Sự kiện | UTC |
+| Event | UTC |
 |---|---|
-| Kết nối lab đầu tiên | 09:00:04 |
+| First lab connection | 09:00:04 |
 | NDR alert | 09:08:20 |
-| SOC nhận trách nhiệm | 09:11:00 |
-| SOC phân loại nghi vấn, báo IC | 09:18:00 |
-| IC phê duyệt containment | 09:22:00 |
-| Firewall ghi DENY cho test mới | 09:25:00 |
-| Dịch vụ hợp lệ vượt health check | 09:29:00 |
-| Đóng phiên diễn tập | 09:45:00 |
+| SOC claims ownership | 09:11:00 |
+| SOC classifies suspicious, notifies IC | 09:18:00 |
+| IC approves containment | 09:22:00 |
+| Firewall logs DENY on new test | 09:25:00 |
+| Legitimate services pass health check | 09:29:00 |
+| Exercise closed | 09:45:00 |
 
-| Chỉ số | Công thức | Kết quả |
+| Metric | Formula | Result |
 |---|---|---:|
-| Phát hiện tín hiệu | 09:08:20 − 09:00:04 | 8 phút 16 giây |
-| Tiếp nhận alert | 09:11:00 − 09:08:20 | 2 phút 40 giây |
-| Phân loại sau tiếp nhận | 09:18:00 − 09:11:00 | 7 phút |
-| Ngăn chặn sau phê duyệt | 09:25:00 − 09:22:00 | 3 phút |
-| Xác minh dịch vụ sau containment | 09:29:00 − 09:25:00 | 4 phút |
+| Signal detection | 09:08:20 − 09:00:04 | 8 min 16 sec |
+| Alert acknowledgement | 09:11:00 − 09:08:20 | 2 min 40 sec |
+| Post-ack triage | 09:18:00 − 09:11:00 | 7 min |
+| Post-approval containment | 09:25:00 − 09:22:00 | 3 min |
+| Post-containment service verification | 09:29:00 − 09:25:00 | 4 min |
 
-Số liệu chỉ là minh họa, không phải SLO chung cho mọi SOC. Khi SIEM log trễ, không được tự động dùng ingest time thay event time mà không ghi khác biệt. Các bước điều tra có thể chồng lấp; timeline cho phép thấy rõ lý do quyết định.
+Numbers are illustrative, not universal SOC SLOs. When SIEM logs lag, never silently substitute ingest time for event time without noting the discrepancy. Investigation steps may overlap; timelines clarify decision rationale.
 
-### 15.1. Rubric 100 điểm
+### 15.1. 100-Point Rubric
 
-| Năng lực | Điểm tối đa | Bằng chứng |
+| Competency | Max Points | Evidence |
 |---|---:|---|
-| Chuẩn bị và tuân thủ ROE | 10 | Scope, quyền, stop condition, marker |
-| Detection và triage | 20 | Alert/ticket đúng kịch bản, analyst xác nhận |
-| Điều tra và phân biệt false positive | 20 | Đối chiếu DNS/flow/EDR, baseline, giả thuyết |
-| Asset mapping và scope | 10 | DHCP/NAT/VPN/cloud correlation đúng timestamp |
-| Containment và rollback | 15 | Phê duyệt, rule hẹp, verify DENY, health check |
-| Chứng cứ và timeline | 10 | Event IDs, UTC, PCAP/log, manifest |
-| Phối hợp và SITREP | 10 | Thông tin đúng, rõ fact và unknown |
-| AAR và cải tiến | 5 | Owner, deadline, retest |
-| **Tổng** | **100** | Chấm theo bằng chứng, không dựa trên tuyên bố của controller |
+| Preparation & ROE compliance | 10 | Scope, authority, stop conditions, markers |
+| Detection & triage | 20 | Scenario-accurate alert/ticket, analyst acknowledgement |
+| Investigation & false-positive analysis | 20 | DNS/flow/EDR correlation, baseline, hypotheses |
+| Asset mapping & scoping | 10 | Timestamp-accurate DHCP/NAT/VPN/cloud correlation |
+| Containment & rollback | 15 | Approvals, narrow rule, DENY verification, health check |
+| Evidence & timeline | 10 | Event IDs, UTC, PCAP/logs, manifest |
+| Coordination & SITREP | 10 | Accurate updates, clear facts vs. unknowns |
+| AAR & improvement | 5 | Owners, deadlines, retest |
+| **Total** | **100** | Scored strictly on evidence, not controller assertions |
 
-## 16. Nhật ký điều phối và mẫu báo cáo
+## 16. Coordination Logs and Report Templates
 
-### 16.1. Evidence manifest
+### 16.1. Evidence Manifest
 
-| Trường | Giá trị minh họa |
+| Field | Illustrative Value |
 |---|---|
 | Exercise/Case ID | EX-C2-006 |
 | Evidence ID | EX-C2-006-E04 |
-| Nguồn | Firewall-LAB hoặc DNS01 |
-| Loại | Log export/PCAP trong lab |
+| Source | Firewall-LAB or DNS01 |
+| Type | Lab log export / PCAP |
 | Event time (UTC) | 2026-01-15 09:00–09:15 |
-| Thời gian thu | Khi analyst xuất file và ghi timestamp |
-| Người thu | Analyst được chỉ định |
-| Phạm vi/filter | 10.77.10.25 ↔ 10.77.50.20:8443 |
-| Hash | SHA-256 thực của tệp đã lưu |
-| Vị trí lưu | Kho lab có quyền truy cập và retention rõ |
-| Chain of custody | Người giao, nhận, thời điểm và mục đích |
+| Collection time | When analyst exported file and logged timestamp |
+| Collector | Designated analyst |
+| Scope/filter | 10.77.10.25 ↔ 10.77.50.20:8443 |
+| Hash | Actual SHA-256 of stored file |
+| Storage location | Lab vault with clear access rights and retention |
+| Chain of custody | Deliverer, recipient, timestamps, and purpose |
 
-Không tự đặt hash giả trong hồ sơ chứng cứ. Khi chuyển log cho đội đánh giá, loại thông tin không cần thiết, hạn chế quyền và giữ bản gốc trong kho an toàn.
+Never invent placeholder hashes in evidence records. Before sharing logs with evaluators, strip unnecessary fields, restrict access, and keep originals in a secure vault.
 
-### 16.2. Mẫu SITREP
+### 16.2. SITREP Template
 
 ~~~text
 [EXERCISE] SITREP 01
@@ -587,113 +587,112 @@ Time: 2026-01-15 09:20 UTC
 Status: UNDER INVESTIGATION
 
 FACTS:
-- Client-LAB-25 phát sinh các phiên TCP/8443 lặp lại
-  tới địa chỉ collector trong lab.
-- DNS và firewall logs xác nhận hostname/đường đi
-  trong cửa sổ sự kiện.
-- NDR tạo alert EX-C2-006 lúc 09:08:20 UTC.
+- Client-LAB-25 generated repeated TCP/8443 sessions
+  to the lab collector address.
+- DNS and firewall logs confirm hostname/path
+  within the event window.
+- NDR generated alert EX-C2-006 at 09:08:20 UTC.
 
 HYPOTHESIS:
-- Hành vi giống beacon C2; chưa chứng minh có
-  task execution hoặc exfiltration.
+- Behavior resembles C2 beaconing; no evidence yet of
+  task execution or exfiltration.
 
 UNKNOWN:
-- Process có phải phần mềm được phê duyệt?
-- Có đường kết nối khác ngoài collector test không?
+- Is the process approved software?
+- Are there other outbound paths besides the test collector?
 
 ACTIONS:
-- Endpoint owner kiểm tra process lineage và change record.
-- NOC chuẩn bị containment hẹp với rollback.
-- SOC so nhóm đối chứng và rà soát cloud/VPN scope.
+- Endpoint owner checking process lineage and change records.
+- NOC preparing narrow containment with rollback.
+- SOC comparing control group and reviewing cloud/VPN scope.
 
 NEXT UPDATE: 09:35 UTC
 ~~~
 
-Khi diễn tập không có dữ liệu về payload, báo cáo cần ghi rõ **không có chứng cứ cho tasking thật hoặc exfiltration**. Không được viết “đã điều khiển từ xa” chỉ vì thấy packet nhỏ lặp lại.
+When payload data is unavailable in the exercise, reports must explicitly state **there is no evidence of real tasking or exfiltration**. Never write "remotely controlled" solely from seeing repeated small packets.
 
 ### 16.3. After Action Review (AAR)
 
-Sau buổi diễn tập, thu nhận các thông tin:
+After the exercise, capture:
 
-1. **Objective:** mục tiêu nào được kiểm tra, dữ liệu và công cụ nào được dùng?
-2. **Observation:** alert đúng thời điểm hay chậm, analyst lấy nguồn dữ liệu đúng không?
-3. **Impact:** thiếu log/DHCP/NAT/EDR có làm chậm xác định host hoặc thay đổi policy không?
-4. **Root cause:** do detector, quyền truy cập, schema, quy trình hoặc hạ tầng?
-5. **Improvement:** action cụ thể, người phụ trách, deadline và cách test lại.
+1. **Objective:** which objectives were tested, using what data and tools?
+2. **Observation:** did alerts arrive on time or late, and did analysts pull the right data sources?
+3. **Impact:** did missing logs/DHCP/NAT/EDR slow host identification or policy changes?
+4. **Root cause:** detector, access permissions, schema, process, or infrastructure?
+5. **Improvement:** concrete action, owner, deadline, and retest plan.
 
-Ví dụ: “Proxy chỉ giữ NAT IP → SOC mất 12 phút truy đúng máy → bổ sung trường authenticated_device_id và lưu NAT mapping vào SIEM → SOC platform owner → dùng lại EX-C2-006 với IP client đổi để xác minh”.
+Example: "Proxy logged only NAT IP → SOC took 12 minutes to trace true machine → add `authenticated_device_id` field and ingest NAT mappings into SIEM → SOC platform owner → replay EX-C2-006 with changed client IP to verify."
 
-## 17. Các lỗi thường gặp khi tổ chức mô phỏng C2
+## 17. Common Mistakes When Organizing C2 Simulations
 
-| Sai lầm | Hệ quả | Cách sửa |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Đưa traffic tới endpoint Internet thật | Vượt scope và khó kiểm soát | Chỉ dùng collector lab, log replay hoặc đích đã phê duyệt |
-| Cho phép mock collector thực thi lệnh | Thay đổi rủi ro và mục đích diễn tập | Chỉ phản hồi marker tĩnh, không có thực thi |
-| Kết luận beacon chỉ từ periodicity | False positive với monitoring | Baseline, process, owner và nguồn độc lập |
-| Kết luận exfil từ bytes_out | Không có chứng cứ về nội dung dữ liệu | Phân biệt metadata với payload có thể xác minh |
-| Không gắn nguồn với host thật | Nhầm NAT/proxy/resolver thành endpoint | DHCP/VPN/NAC/proxy correlation theo thời điểm |
-| Không xem DoH/DoT và TLS | Đánh giá sai coverage của sensor | Ghi điểm mù, xem endpoint/resolver log có quyền |
-| Coi “không có alert” là đã ngăn chặn | Có thể sensor/log bị lỗi | Test rule DENY, collector log và health telemetry |
-| Containment cả VLAN | Gián đoạn dịch vụ nghiệp vụ | Chặn hẹp, phê duyệt, rollback, kiểm thử |
-| Đặt ngưỡng giống nhau cho mọi asset | Sinh nhiều alert không hữu ích | Tuning theo nhóm dịch vụ và baseline |
-| Không phân biệt replay với test live | Báo sai kết quả của firewall production | Ghi rõ loại exercise cho từng kết quả |
-| Không ghi time sync và data gaps | Timeline sai, quyết định thiếu căn cứ | Event/ingest time, NTP, sensor health |
-| Không có nhóm đối chứng | Không đo được false positive | Bổ sung health check/update agent hợp lệ |
-| Không có owner cho cải tiến | Kết quả không dẫn tới thay đổi | AAR với deadline và retest |
+| Sending traffic to real Internet endpoints | Violates scope and hard to control | Use only lab collectors, log replays, or approved targets |
+| Allowing mock collector to execute commands | Changes risk profile and exercise purpose | Return static markers only; zero execution |
+| Concluding beaconing from periodicity alone | False positives on monitoring | Check baselines, processes, owners, and independent sources |
+| Concluding exfiltration from `bytes_out` | Lacks evidence of data content | Separate metadata from verifiable payloads |
+| Failing to tie source to real host | Confuses NAT/proxy/resolver for endpoint | Timestamped DHCP/VPN/NAC/proxy correlation |
+| Ignoring DoH/DoT and TLS | Misjudges sensor coverage | Document blind spots; inspect authorized endpoint/resolver logs |
+| Equating "no alert" with blocked | Sensor/logging may be broken | Test DENY rules, collector logs, and health telemetry |
+| Isolating an entire VLAN | Disrupts business services | Apply narrow blocks, approvals, rollback, verification |
+| Setting identical thresholds for all assets | Generates noisy alerts | Tune by service group and baseline |
+| Conflating replay with live tests | Misreports production firewall efficacy | Label exercise format for every outcome |
+| Omitting time sync and data gaps | Broken timelines, weak decisions | Track event/ingest times, NTP, sensor health |
+| No control group | Cannot measure false positives | Include legitimate health checks/updaters |
+| No owner for improvements | Exercise fails to drive change | AAR with deadlines and retests |
 
-## 18. Bài tập tự thực hành
+## 18. Practice Exercises
 
-### Bài tập 1 — Phân biệt beacon giả với monitoring
+### Exercise 1 — Distinguishing Mock Beacons from Monitoring
 
-Hai host có kết nối HTTPS tới một đích mỗi hai phút. Host A thuộc nhóm monitoring đã đăng ký; host B có process chưa rõ. Hãy lập danh sách **bốn nguồn chứng cứ** và đưa ra hai giả thuyết cho mỗi host.
+Two hosts make HTTPS connections to a destination every two minutes. Host A belongs to a registered monitoring group; Host B runs an unknown process. List **four evidence sources** and propose two hypotheses for each host.
 
-**Gợi ý:** process lineage, change record, proxy/DNS logs, service owner, firewall egress và baseline. Không kết luận Host B bị chiếm quyền chỉ vì process chưa được inventory.
+**Hint:** process lineage, change records, proxy/DNS logs, service owner, firewall egress, and baselines. Never conclude Host B is compromised simply because its process is missing from inventory.
 
-### Bài tập 2 — Đọc dữ liệu flow
+### Exercise 2 — Reading Flow Data
 
-Cho kết nối từ 10.77.10.25 tới 10.77.50.20:8443 ở 09:00:04, 09:02:05, 09:04:07 và 09:06:10. Hãy tính inter-arrival và giải thích liệu đủ bằng chứng để kết luận có C2 hay chưa.
+Given connections from `10.77.10.25` to `10.77.50.20:8443` at 09:00:04, 09:02:05, 09:04:07, and 09:06:10. Compute inter-arrival times and explain whether sufficient evidence exists to conclude C2.
 
-**Gợi ý:** khoảng cách lần lượt 121, 122 và 123 giây; đây là tín hiệu gần định kỳ. Chưa đủ để chứng minh task execution, mục đích ác ý hoặc dữ liệu đã thoát ra ngoài.
+**Hint:** gaps are 121, 122, and 123 seconds; this indicates quasi-periodic behavior. It is insufficient to prove task execution, malicious intent, or data exfiltration.
 
-### Bài tập 3 — Nhận ra điểm mù
+### Exercise 3 — Identifying Blind Spots
 
-Firewall thấy một IP proxy truy cập collector, nhưng không thấy IP máy trạm. Hãy nêu cách gắn kết nối với asset thật, và lý do không nên cô lập proxy ngay.
+The firewall sees a proxy IP reaching the collector, not the workstation IP. Explain how to attribute the connection to the true asset, and why the proxy must not be isolated immediately.
 
-**Gợi ý:** proxy user/device log, NAT mapping, session ID, identity, DHCP và timestamp. Proxy có thể phục vụ nhiều máy.
+**Hint:** proxy user/device logs, NAT mappings, session IDs, identity, DHCP, and timestamps. A proxy serves many machines.
 
-### Bài tập 4 — Đánh giá containment
+### Exercise 4 — Evaluating Containment
 
-Sau khi controller phát inject DENY, NDR không còn alert mới nhưng client vẫn truy cập ứng dụng nội bộ. Có đủ cơ sở để kết luận containment PASS không?
+After the controller issues a DENY inject, the NDR stops firing new alerts yet the client still accesses internal apps. Is there enough basis to mark containment PASS?
 
-**Gợi ý:** chưa đủ. Cần firewall rule hit/action, collector không nhận request mới theo cửa sổ đã định, kiểm tra đường thay thế và xác nhận sensor vẫn hoạt động; sau đó xác minh ứng dụng hợp lệ vẫn bình thường.
+**Hint:** not yet. Verify firewall rule hits/actions, confirm collector receives zero new requests over the defined window, check alternate paths, and confirm sensors remain operational; then verify legitimate apps continue working normally.
 
-### Bài tập 5 — Viết phát hiện ở mức tin cậy đúng
+### Exercise 5 — Writing Findings at the Right Confidence Level
 
-Một analyst báo “đã phát hiện C2 chắc chắn, có exfiltration” dựa vào six small flows và DNS query mới. Hãy viết lại phát hiện theo dạng **facts → hypotheses → unknowns → next checks**.
+An analyst reports "confirmed C2 with exfiltration" based on six small flows and a new DNS query. Rewrite the finding using **facts → hypotheses → unknowns → next checks**.
 
-**Gợi ý:** facts là kết nối lặp lại và domain mới; C2 là giả thuyết; dữ liệu/tiến trình/chủ đích còn chưa xác minh; cần endpoint và service owner cùng telemetry độc lập.
+**Hint:** facts are repeated connections and a new domain; C2 is a hypothesis; payload/process/intent remain unverified; need endpoint, service owner, and independent telemetry.
 
-### Bài tập 6 — Thiết kế detector
+### Exercise 6 — Designing a Detector
 
-Hãy thiết kế pseudo-rule cảnh báo khi một host liên hệ tới destination hiếm, có nhiều phiên gần định kỳ và process lạ. Nêu ít nhất **ba false positives**, hai nguồn telemetry bổ sung và cách đo precision theo dữ liệu test được gán nhãn.
+Design a pseudo-rule alerting when a host contacts a rare destination with repeated quasi-periodic sessions and an unfamiliar process. List at least **three false positives**, two additional telemetry sources, and how to measure precision on labeled test data.
 
-**Tiêu chí đạt:** không đặt ngưỡng chung cho mọi môi trường, có nguồn chứng cứ và quy trình tuning; ghi rõ chưa kiểm chứng trên production.
+**Passing criteria:** avoid universal thresholds across all environments; specify evidence sources and tuning process; state clearly it is unverified in production.
 
-## 19. Checklist trước khi công bố hoàn thành diễn tập
+## 19. Pre-Completion Checklist
 
-- [ ] Có ROE, phạm vi mạng, người phê duyệt, thời gian, điều kiện dừng và rollback.
-- [ ] Dùng dữ liệu lab tổng hợp, endpoint collector nội bộ và marker EXERCISE; không có task execution thực.
-- [ ] Đã xác minh nguồn, đích, route, firewall policy và điểm quan sát trước bài test.
-- [ ] DNS/flow/proxy/firewall/EDR có event time UTC, asset mapping và tình trạng sensor rõ.
-- [ ] Đã tách metadata của TLS/DNS khỏi nội dung không thể quan sát.
-- [ ] Detector phát alert trên kịch bản cần phát hiện và có nhóm đối chứng cho false positive.
-- [ ] Analyst lập timeline, kiểm tra periodicity, đích hiếm, process và ngữ cảnh nghiệp vụ.
-- [ ] Báo cáo phân biệt fact, hypothesis, unknown, decision và next action.
-- [ ] Containment có phê duyệt, phạm vi hẹp, rollback và xác minh hiệu lực trên nhiều nguồn.
-- [ ] Kiểm tra ứng dụng và dịch vụ hợp lệ sau containment.
-- [ ] Bằng chứng được lưu có ID, timestamp, điểm thu, hash (nếu file), quyền truy cập và chain of custody.
-- [ ] Có SITREP, kết quả theo rubric, AAR và cải tiến cụ thể có người phụ trách.
-- [ ] Kết quả ghi rõ là tabletop, replay hay traffic test; không suy rộng sang môi trường khác chưa kiểm thử.
+- [ ] ROE, network scope, approvers, timeframe, stop conditions, and rollback in place.
+- [ ] Uses synthetic lab data, internal collector endpoint, and EXERCISE markers; zero real task execution.
+- [ ] Verified sources, destinations, routes, firewall policies, and observation points pre-test.
+- [ ] DNS/flow/proxy/firewall/EDR have UTC event times, asset mappings, and clear sensor status.
+- [ ] Separated TLS/DNS metadata from unobservable content.
+- [ ] Detector alerts on target scenarios and includes a control group for false positives.
+- [ ] Analysts built timelines and checked periodicity, rare targets, processes, and business context.
+- [ ] Reports separate facts, hypotheses, unknowns, decisions, and next actions.
+- [ ] Containment has approvals, narrow scope, rollback, and multi-source verification.
+- [ ] Legitimate apps and services tested post-containment.
+- [ ] Evidence stored with IDs, timestamps, capture points, hashes (for files), access control, and chain of custody.
+- [ ] Includes SITREP, rubric scores, AAR, and concrete owner-assigned improvements.
+- [ ] Outcomes explicitly labeled as tabletop, replay, or live traffic test; never extrapolated to untested environments.
 
-Một bài **mô phỏng command and control** đạt yêu cầu khi đội phòng thủ có thể nhận diện đúng tín hiệu cần điều tra, giải thích mức độ tin cậy của kết luận, kiểm tra ranh giới mạng và thực hiện ứng phó có kiểm chứng. Phương pháp này phát triển năng lực red team/purple team trong phạm vi an toàn, đồng thời cải thiện firewall egress, DNS, IDS/IPS, giám sát endpoint, cloud và quy trình phản ứng sự cố mạng.
-
+A **command and control simulation** succeeds when defenders accurately spot signals worth investigating, articulate conclusion confidence, verify network boundaries, and execute verifiable response. This approach builds red/purple team capability safely while strengthening egress firewalls, DNS, IDS/IPS, endpoint monitoring, cloud, and network incident response procedures.

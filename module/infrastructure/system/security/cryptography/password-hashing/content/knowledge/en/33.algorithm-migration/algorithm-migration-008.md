@@ -1,65 +1,65 @@
-# Đóng định dạng cũ khi migration thuật toán password hashing
+# Closing Old Formats During Password Hashing Algorithm Migration
 
-## 1. “Đóng định dạng cũ” nghĩa là gì?
+## 1. What Does "Closing Old Formats" Mean?
 
-Khi một hệ thống nâng cấp cách lưu mật khẩu từ **MD5/SHA-1 trực tiếp, PBKDF2 hoặc bcrypt đời cũ** sang một phương án hiện hành như **Argon2id** (hoặc thuật toán khác được tổ chức phê duyệt), thường có một khoảng thời gian nhiều **định dạng password verifier** cùng tồn tại. Hệ thống cần đọc được bản cũ để xác minh người dùng, nhưng mọi mật khẩu mới phải được ghi bằng chuẩn mới. Vấn đề khó xuất hiện ở bước cuối: **khi nào có thể dừng chấp nhận định dạng cũ mà không gây mất truy cập, không làm mất dữ liệu và không mở lại lỗ hổng?**
+When a system upgrades password storage from **direct MD5/SHA-1, PBKDF2, or older bcrypt** to a current approach such as **Argon2id** (or another organization-approved algorithm), multiple **password verifier formats** usually coexist for a period. The system must read old formats to verify users while writing all new passwords under the new standard. The hard problem arrives at the final step: **when can you stop accepting old formats without losing access, losing data, or reopening vulnerabilities?**
 
-Đây chính là chủ đề **“Đóng định dạng cũ”** thuộc chương **Migration thuật toán** trong module **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING**. Mục tiêu của module là lưu và xác minh mật khẩu an toàn trước **dò đoán ngoại tuyến**, phân biệt password hashing với mã hóa, so sánh **Argon2id, bcrypt, scrypt, PBKDF2**, sử dụng salt, điều chỉnh chi phí, nâng cấp hash và bảo vệ luồng đăng nhập.
+This is the topic **"Closing Old Formats"** in the **Algorithm Migration** chapter of the **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING** module. The module aims to store and verify passwords securely against **offline guessing**, distinguish password hashing from encryption, compare **Argon2id, bcrypt, scrypt, and PBKDF2**, use salts, tune costs, upgrade hashes, and protect login flows.
 
-**Đóng định dạng cũ** (*retiring/decommissioning a legacy verifier format*) là tập hợp những thay đổi có kiểm soát để:
+**Closing an old format** (*retiring/decommissioning a legacy verifier format*) is the controlled set of changes to:
 
-1. **Không còn tạo** verifier mới theo thuật toán/format legacy ở bất kỳ luồng ghi nào.
-2. **Không còn chấp nhận xác minh đăng nhập** bằng định dạng legacy sau mốc đóng, trừ một cơ chế chuyển tiếp đã được phê duyệt rõ ràng.
-3. Xử lý những tài khoản **chưa được di trú**, đặc biệt là tài khoản lâu không đăng nhập, bằng recovery/reset hoặc kế hoạch khác được phê duyệt.
-4. **Loại bỏ code path, dependency và cấu hình hỗ trợ legacy** theo một rollout có bằng chứng.
-5. Kiểm soát vật liệu legacy còn trong **password history, backup, bản sao, snapshot, hệ thống phân tích và log**, không tuyên bố đã xóa sạch nếu chưa thực sự được chứng minh.
+1. **Stop creating** new verifiers in the legacy algorithm/format across every write path.
+2. **Stop accepting login verification** under the legacy format after a cutoff milestone, except under an explicitly approved transition mechanism.
+3. Handle **unmigrated accounts**, especially long-inactive accounts, via recovery/reset or another approved plan.
+4. **Remove legacy code paths, dependencies, and configurations** through an evidence-backed rollout.
+5. Control legacy artifacts remaining in **password history, backups, replicas, snapshots, analytics systems, and logs**, never claiming complete removal without proof.
 
-> **Tách hai quyết định:** “Không tạo hash cũ nữa” có thể thực hiện **trước** “không verify hash cũ nữa”. Và “không còn verify hash cũ trong login” **không đồng nghĩa** mọi dấu vết verifier cũ đã biến mất khỏi lưu trữ hoặc bản sao lưu.
+> **Separate two decisions:** "Stop creating old hashes" can happen **before** "stop verifying old hashes." And "stop verifying old hashes on login" **does not mean** every trace of old verifiers has vanished from storage or backups.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **định dạng verifier**, **thuật toán KDF**, **version**, **work factor**, **chính sách chấp nhận** và **dữ liệu legacy còn tồn**.
-- Thiết kế giai đoạn **dual-reader/single-writer**: đọc bản cũ có kiểm soát nhưng chỉ ghi định dạng đích.
-- Định nghĩa tiêu chí sẵn sàng đóng legacy dựa trên **số lượng bản ghi, mức độ sử dụng, kế hoạch recovery và bằng chứng triển khai**.
-- Xử lý tài khoản không đăng nhập lâu mà **không biết mật khẩu rõ**, không được “nâng cost” bằng cách sửa hoặc băm lại verifier cũ.
-- Xây **gate verify theo chính sách server-side**: quyết định `VERIFY_CURRENT/VERIFY_LEGACY/RESET_REQUIRED/INVALID_VERIFIER` trước khi chạy KDF, sau đó tách kết quả `MATCH/MISMATCH/ERROR`.
-- Thực hiện rehash có **version/CAS**, tránh khôi phục mật khẩu cũ do race với đổi/reset mật khẩu.
-- Lập kế hoạch rollback, giám sát, retention và ứng phó sau mốc đóng mà **không tự động downgrade bảo mật**.
-- Thiết kế checklist, bài kiểm thử và bài tập kiểm chứng giai đoạn đóng.
+- Distinguish **verifier format**, **KDF algorithm**, **version**, **work factor**, **acceptance policy**, and **residual legacy data**.
+- Design a **dual-reader/single-writer** phase: controlled reading of old formats while writing solely the target format.
+- Define readiness criteria for closing legacy based on **record counts, usage levels, recovery plans, and deployment evidence**.
+- Handle long-inactive accounts **without plaintext passwords**, avoiding "upgrading costs" by editing or re-hashing old verifiers.
+- Build a **server-side policy verification gate**: deciding `VERIFY_CURRENT/VERIFY_LEGACY/RESET_REQUIRED/INVALID_VERIFIER` before invoking KDFs, then separating `MATCH/MISMATCH/ERROR`.
+- Execute **versioned/CAS** rehashing to prevent restoring old passwords via races with password changes/resets.
+- Plan rollbacks, monitoring, retention, and post-cutoff incident handling **without silently downgrading security**.
+- Design checklists, test suites, and verification exercises for the closure phase.
 
-## 2. “Format” và “algorithm” không phải là một
+## 2. "Format" and "Algorithm" Are Not the Same
 
-**Algorithm** xác định phép tính để tạo/verify mật khẩu: Argon2id, bcrypt, scrypt hoặc PBKDF2-HMAC-SHA-256. **Format** xác định cách một verifier được mã hóa và lưu trữ: prefix, version, salt, cost, digest, cách encode và đôi khi metadata key/pepper.
+**Algorithm** defines the calculation creating/verifying passwords: Argon2id, bcrypt, scrypt, or PBKDF2-HMAC-SHA-256. **Format** defines how a verifier is encoded and stored: prefix, version, salt, cost, digest, encoding scheme, and sometimes key/pepper metadata.
 
-Ví dụ:
+Examples:
 
-| Bản ghi | Thuật toán | Dữ liệu để verify | Điều cần chú ý khi đóng |
+| Record | Algorithm | Data Needed to Verify | What to Watch When Closing |
 | --- | --- | --- | --- |
-| `$argon2id$v=19$m=...,t=...,p=...$...` | Argon2id | PHC chứa version, `m/t/p`, salt và digest | Format/param được phép phải có giới hạn tài nguyên |
-| `$2b$12$...` | bcrypt | Cost và salt nhúng trong chuỗi | Các prefix và hành vi legacy với **72 byte** đầu vào |
-| `pbkdf2_sha256$iterations$salt$key` | PBKDF2-HMAC-SHA-256 | PRF, iterations, salt và derived key | Chuỗi minh họa riêng, không phải một format chung cho mọi thư viện |
-| `scrypt$N$r$p$salt$key` | scrypt | `N/r/p`, salt, key và encoding | Có thể nhiều phiên bản record khác nhau cùng thuật toán |
-| `sha1_hex_without_salt` | SHA-1 trực tiếp | Fast digest | **Không phù hợp** để lưu password verifier mới |
+| `$argon2id$v=19$m=...,t=...,p=...$...` | Argon2id | PHC containing version, `m/t/p`, salt, and digest | Permitted formats/params need resource bounds |
+| `$2b$12$...` | bcrypt | Cost and salt embedded in string | Prefixes and legacy **72-byte** input behavior |
+| `pbkdf2_sha256$iterations$salt$key` | PBKDF2-HMAC-SHA-256 | PRF, iterations, salt, and derived key | Illustrative custom string, not a universal cross-library format |
+| `scrypt$N$r$p$salt$key` | scrypt | `N/r/p`, salt, key, and encoding | Multiple record versions may share the same algorithm |
+| `sha1_hex_without_salt` | Direct SHA-1 | Fast digest | **Unsuitable** for storing new password verifiers |
 
-Các chuỗi ở bảng là **ví dụ cấu trúc**, không phải tất cả đều là verifier parse được nguyên văn. Một ứng dụng có thể có **hai định dạng legacy khác nhau dùng cùng PBKDF2**, ví dụ một định dạng dùng salt hex, một dùng Base64, hoặc một định dạng lưu iterations ở cột tách biệt. Khi “đóng định dạng cũ”, phải biết chính xác **format ID/version** chứ không chỉ nhóm thuật toán.
+Strings in the table are **structural examples**; not all are verbatim parseable verifiers. One application might hold **two different legacy formats both using PBKDF2**, e.g., one with hex salts and another with Base64 salts, or one storing iterations in a separate column. When "closing an old format," know the exact **format ID/version**, not just the algorithm family.
 
-### 2.1. Những khác biệt thường bị bỏ sót
+### 2.1. Often-Overlooked Differences
 
-- **Nâng cost trong cùng thuật toán:** PBKDF2 100.000 iterations → 600.000 iterations hoặc Argon2id thay `m/t/p`. Đây là **migration chính sách tham số**, có thể vẫn cùng format.
-- **Thay thuật toán:** bcrypt → Argon2id. Đây là **migration thuật toán** và thường đổi format.
-- **Đổi cách mã hóa/verifier wrapper:** PBKDF2 salt hex → PBKDF2 salt Base64; thêm version field; di trú từ chuỗi tùy biến sang PHC. Thuật toán có thể không đổi nhưng parser cũ vẫn cần đóng.
-- **Đổi pepper/key version:** có thể ảnh hưởng khả năng verify dù thuật toán và encoded string không đổi; cần kế hoạch key rotation riêng.
-- **Đổi xử lý mật khẩu đầu vào:** UTF-8, Unicode normalization, legacy bcrypt 72-byte hoặc pre-hash. Nếu migration không giữ đúng hợp đồng cũ khi verify, người dùng có thể không đăng nhập được dù nhập đúng mật khẩu.
+- **Raising cost within the same algorithm:** PBKDF2 100,000 iterations → 600,000 iterations, or Argon2id changing `m/t/p`. This is a **parameter policy migration**, potentially keeping the same format.
+- **Swapping algorithms:** bcrypt → Argon2id. This is an **algorithm migration** and usually changes format.
+- **Changing encoding/verifier wrappers:** PBKDF2 hex salt → PBKDF2 Base64 salt; adding a version field; migrating custom strings to PHC. The algorithm may stay identical while the old parser still needs closing.
+- **Changing pepper/key versions:** can affect verification even when algorithm and encoded string stay identical; needs a dedicated key rotation plan.
+- **Changing password input processing:** UTF-8, Unicode normalization, legacy 72-byte bcrypt, or pre-hashing. If migration breaks the old contract during verification, valid users can be locked out despite right passwords.
 
-**Đóng định dạng** là **một quyết định chấp nhận và vòng đời lưu trữ**, không phải phép biến đổi byte trực tiếp giữa hai chuỗi hash.
+**Closing a format** is an **acceptance and storage-lifecycle decision**, not a direct byte transformation between two hash strings.
 
-## 3. Vì sao không thể chuyển hàng loạt hash cũ thành hash mới?
+## 3. Why Can't Old Hashes Be Bulk-Converted Into New Hashes?
 
-Một verifier như `bcrypt(password, salt, cost)` hoặc `PBKDF2(password, salt, iterations)` là **kết quả một chiều**. Từ đó hệ thống **không có mật khẩu rõ** để tạo `Argon2id(password, fresh_salt, new_cost)`.
+A verifier like `bcrypt(password, salt, cost)` or `PBKDF2(password, salt, iterations)` is a **one-way result**. From it, the system **has no plaintext password** to compute `Argon2id(password, fresh_salt, new_cost)`.
 
-Không được viết:
+Never write:
 
 ```text
 new_hash = Argon2id(old_bcrypt_hash)
@@ -67,98 +67,98 @@ new_hash = Argon2id(old_pbkdf2_digest)
 new_hash = edit(old_phc_string, "m=65536,t=3,p=1")
 ```
 
-Các cách trên **không tạo một Argon2id verifier của mật khẩu gốc**. Chúng tạo verifier của *chuỗi hash cũ* hoặc làm hỏng metadata. Nếu muốn làm một thiết kế hash nhiều lớp đặc thù, cần ghi rõ protocol và threat model riêng; **không coi nó là di trú chuẩn từ bcrypt/PBKDF2 sang Argon2id**.
+These **do not produce an Argon2id verifier of the original password**. They verify the *old hash string* or corrupt metadata. If building a custom multi-layer hashing design, document its own protocol and threat model; **never treat it as standard migration from bcrypt/PBKDF2 to Argon2id**.
 
-### 3.1. Ba cách có thể đưa tài khoản về chuẩn mới
+### 3.1. Three Ways to Bring Accounts to the New Standard
 
-1. **Rehash-on-login:** người dùng cung cấp mật khẩu đúng; verifier legacy được thư viện cũ xác minh với salt/cost đã lưu; ứng dụng tạo verifier **mới từ mật khẩu rõ vừa xác minh** và ghi có điều kiện.
-2. **Đổi/reset mật khẩu:** sau khi chứng minh quyền đổi/reset theo quy trình an toàn, người dùng chọn mật khẩu mới; ứng dụng tạo verifier mới bằng thuật toán hiện hành và salt mới, đồng thời xử lý reset token/session đúng transaction.
-3. **Chuyển cơ chế xác thực:** tài khoản có thể dùng passkey/SSO hoặc phương thức đã được tổ chức chấp nhận. Khi bỏ password login cho tài khoản đó, có thể đóng verifier legacy theo mô hình **disable password credential**, không giả vờ đã rehash mật khẩu không có trong bộ nhớ.
+1. **Rehash-on-login:** user supplies valid password; legacy verifier checks it using stored salt/cost; app creates a **new verifier from the verified plaintext** and writes conditionally.
+2. **Password change/reset:** after securely proving authority to change/reset, user sets a new password; app creates a new verifier using current algorithm and fresh salt while handling reset tokens/sessions transactionally.
+3. **Authentication method shift:** accounts may adopt passkeys/SSO or other organization-approved methods. When retiring password login for an account, close the legacy verifier via a **disable password credential** model rather than pretending to rehash a password absent from memory.
 
-Nếu tài khoản **không hoạt động nhiều năm**, không có cách an toàn phổ quát để tự rehash từ verifier lưu trữ. Hệ thống phải giữ legacy verifier tới thời hạn chuyển tiếp hoặc **đưa tài khoản vào quy trình khôi phục được phê duyệt** trước khi cho dùng password login tiếp.
+For accounts **inactive for years**, no universal safe way exists to auto-rehash from stored verifiers. The system must keep legacy verifiers until the transition deadline or **route accounts through an approved recovery flow** before allowing further password logins.
 
-### 3.2. Password history cũng có bản cũ
+### 3.2. Password History Also Holds Old Formats
 
-Một tài khoản có thể đã có **current verifier Argon2id** nhưng `password_history` vẫn chứa bcrypt/PBKDF2 legacy. Tắt mã xác minh legacy trong **login** khác với việc bỏ logic **kiểm tra password reuse** với verifier lịch sử. Cần quyết định riêng:
+An account might already hold a **current Argon2id verifier** while `password_history` still contains legacy bcrypt/PBKDF2 entries. Disabling legacy verification in **login** differs from dropping **password reuse checks** against historical verifiers. Make an explicit choice:
 
-- Giữ một adapter legacy có quyền dùng **chỉ cho password-history check** trong thời gian retention;
-- Kết thúc retention của history cũ theo chính sách và chấp nhận giới hạn kiểm tra reuse;
-- Hoặc thiết kế recovery/migration khác được phê duyệt.
+- Retain a legacy adapter authorized **strictly for password-history checks** during the retention window;
+- Expire old history per policy and accept the reduced reuse-check window;
+- Or design another approved recovery/migration path.
 
-Không được để lỗi `unsupported history verifier` biến thành “mật khẩu mới không trùng lịch sử”, vì như vậy có thể làm sai chính sách reuse. Ngược lại, giữ mã cũ vô hạn chỉ để đọc các verifier lịch sử quá hạn cũng làm tăng bề mặt legacy.
+Never let an `unsupported history verifier` error turn into "new password doesn't match history," as that silently weakens reuse enforcement. Conversely, keeping old code forever solely to read expired history records needlessly preserves legacy surface.
 
-## 4. Tách hai điểm đóng: không ghi mới và không xác minh nữa
+## 4. Separating Two Closure Points: No New Writes vs. No More Verifications
 
-Một mẫu migration an toàn là **dual-reader/single-writer** trong giai đoạn chuyển tiếp:
+A safe migration pattern uses **dual-reader/single-writer** during transition:
 
 ```text
-Giai đoạn chuyển tiếp
----------------------
+Transition phase
+----------------
 READ / VERIFY:
-    Argon2id hiện hành  -> được phép
-    bcrypt/PBKDF2 cũ    -> được phép theo legacy allowlist và cost bounds
-    format không biết   -> lỗi có kiểm soát
+    Current Argon2id    -> allowed
+    Old bcrypt/PBKDF2   -> allowed per legacy allowlist and cost bounds
+    Unknown format      -> controlled error
 
-WRITE / HASH mới:
-    Chỉ Argon2id theo chính sách hiện hành, salt mới
+WRITE / NEW HASH:
+    Only Argon2id under current policy, fresh salt
 ```
 
-Ở mốc đóng:
+At closure:
 
 ```text
-Giai đoạn đóng
+Closure phase
 -------------
 READ / VERIFY:
-    Argon2id hiện hành  -> được phép
-    bcrypt/PBKDF2 cũ    -> KHÔNG được dùng để login; recovery/reset
-    format không biết   -> lỗi có kiểm soát
+    Current Argon2id    -> allowed
+    Old bcrypt/PBKDF2   -> NOT allowed for login; route to recovery/reset
+    Unknown format      -> controlled error
 
-WRITE / HASH mới:
-    Chỉ Argon2id theo chính sách hiện hành, salt mới
+WRITE / NEW HASH:
+    Only Argon2id under current policy, fresh salt
 ```
 
-**Chú ý:** tên Argon2id ở đây là ví dụ đích phổ biến; nếu hệ thống có yêu cầu tuân thủ hoặc hạ tầng khác, thuật toán đích có thể là **scrypt hoặc PBKDF2 được phê duyệt**, với salt/cost tương ứng. Cơ chế đóng format cũ **không phụ thuộc duy nhất vào Argon2id**.
+**Note:** Argon2id is used here as a common target example; where compliance or infrastructure dictates, the target algorithm may be **approved scrypt or PBKDF2** with matching salt/cost. Old-format closure mechanics **do not depend exclusively on Argon2id**.
 
-### 4.1. Không được phụ thuộc vào cờ do client cung cấp
+### 4.1. Never Rely on Client-Supplied Flags
 
-Client không được gửi `allow_legacy=true`, `algorithm=sha1`, `skip_migration=true` hoặc một prefix “đặc biệt” để mở bộ xác minh cũ. Quyết định chấp nhận được lấy từ:
+Clients must never send `allow_legacy=true`, `algorithm=sha1`, `skip_migration=true`, or a "special" prefix to unlock old verifiers. Acceptance decisions come from:
 
-- **Verifier/format ID** đang lưu ở storage do server quản lý;
-- **Chính sách rollout phiên bản** tại auth service;
-- **Trạng thái credential** của tài khoản và deadline di trú;
-- **Quy trình recovery đã chứng minh quyền**.
+- **Verifier/format ID** in server-managed storage;
+- **Release rollout policy** at the auth service;
+- **Account credential state** and migration deadline;
+- **Recovery workflows with proven authority**.
 
-Cả hiện tượng “user tự thêm prefix vào password để ép legacy mode” lẫn “HTTP request chỉ định thuật toán verify” đều phải bị chặn.
+Both "user adding a prefix to password to force legacy mode" and "HTTP request specifying verification algorithm" must be blocked.
 
-## 5. Inventory: chỉ đóng khi biết còn gì đang được sử dụng
+## 5. Inventory: Close Only When You Know What Is Still in Use
 
-Việc đầu tiên không phải xóa code bcrypt hay parser PBKDF2, mà là **đo số lượng verifier còn phụ thuộc vào mỗi format**.
+The first step is not deleting bcrypt code or PBKDF2 parsers—it is **measuring how many verifiers still depend on each format**.
 
-| Loại dữ liệu | Câu hỏi cần trả lời | Cách thu an toàn |
+| Data Category | Questions to Answer | Safe Collection Method |
 | --- | --- | --- |
-| **Current password verifier** | Bao nhiêu tài khoản còn format cũ? Bao nhiêu tài khoản đang active? | Aggregate theo format ID/version từ DB đã phân quyền |
-| **Password history** | Bao nhiêu bản cũ cần verify để chống reuse? Thời hạn giữ? | Aggregate theo format + retention policy |
-| **Reset/password change** | Có luồng nào còn **ghi** verifier cũ không? | Telemetry nội bộ `hash_created_format` và test tích hợp |
-| **Import/onboarding** | Worker batch, admin tool hoặc hệ thống cũ còn tạo hash legacy không? | Kiểm thử tất cả đường ghi và code version đang chạy |
-| **Backup/replica/snapshot** | Có những bản sao nào chứa verifier legacy? | Inventory metadata backup và retention; không quét raw secrets ra báo cáo |
-| **Dịch vụ phụ thuộc** | Có service hoặc cron job vẫn gọi verifier cũ? | Dependency inventory, tracing event cho format family |
-| **Tài khoản không hoạt động** | Ai chưa có cơ hội rehash-on-login? | Age bucket, số lượng và kênh recovery đã kiểm chứng |
-| **Pepper/key version** | Format cũ phụ thuộc khóa nào? Có thể gỡ key khi nào? | Metadata version và runbook KMS, không xuất key material |
+| **Current password verifier** | How many accounts still hold old formats? How many are active? | Aggregate by format ID/version from permissioned DB |
+| **Password history** | How many old entries need reuse checking? What is retention? | Aggregate by format + retention policy |
+| **Reset/password change** | Do any flows still **write** old verifiers? | Internal `hash_created_format` telemetry + integration tests |
+| **Import/onboarding** | Do batch workers, admin tools, or old systems still create legacy hashes? | Test all write paths and running code versions |
+| **Backups/replicas/snapshots** | Which copies still hold legacy verifiers? | Inventory backup metadata and retention; never dump raw secrets |
+| **Dependent services** | Do any services or cron jobs still call old verifiers? | Dependency inventory, tracing events per format family |
+| **Inactive accounts** | Who missed rehash-on-login? | Age buckets, counts, and verified recovery channels |
+| **Pepper/key versions** | Which keys do old formats depend on? When can keys retire? | Version metadata and KMS runbooks; never export key material |
 
-### 5.1. SQL đếm theo format — chỉ dùng cho môi trường được cấp phép
+### 5.1. SQL Format Counts — Only in Authorized Environments
 
-Schema minh họa giả định có cột `verifier_format` được cập nhật nhất quán:
+Illustrative schema assuming a consistently updated `verifier_format` column:
 
 ```sql
--- Mẫu aggregate; thay bảng/cột theo schema thật.
+-- Sample aggregate; adapt tables/columns to real schema.
 SELECT verifier_format, COUNT(*) AS accounts
 FROM users
 WHERE password_login_enabled = TRUE
 GROUP BY verifier_format
 ORDER BY verifier_format;
 
--- Phân loại không hoạt động; timestamp và định nghĩa active
--- phải được phê duyệt, không xuất account ID trong báo cáo.
+-- Inactivity breakdown; timestamps and active definitions
+-- must be approved; never export account IDs in reports.
 SELECT verifier_format,
        CASE
            WHEN last_successful_password_login_at IS NULL THEN 'never'
@@ -176,141 +176,141 @@ GROUP BY verifier_format,
          END;
 ```
 
-Đây là **truy vấn ví dụ**, không có mục đích chạy lên production trực tiếp. `last_successful_password_login_at` khác `last_login_at` nếu hệ thống có SSO/passkeys; tài khoản lâu không đăng nhập bằng mật khẩu **không nhất thiết là inactive**. Ngoài ra, record `password_login_enabled=false` có thể vẫn chứa verifier legacy tồn tại trong DB/backup nhưng không còn được dùng cho login: cần **đếm riêng bề mặt lưu trữ**.
+These are **illustrative queries**, not meant to run directly on production. `last_successful_password_login_at` differs from `last_login_at` if SSO/passkeys exist; accounts without recent password logins **are not necessarily inactive**. Additionally, `password_login_enabled=false` records may still hold legacy verifiers in DBs/backups despite no longer serving logins: **count storage exposure separately**.
 
-### 5.2. Không chỉ nhìn vào traffic gần đây
+### 5.2. Do Not Look Only at Recent Traffic
 
-Nếu 30 ngày không có một request verify bcrypt thành công, điều đó **không chứng minh** không còn tài khoản bcrypt. Có thể:
+Seeing zero successful bcrypt verifications for 30 days **does not prove** zero bcrypt accounts remain. Reasons include:
 
-- Người dùng ít đăng nhập hoặc đang nghỉ dài hạn;
-- Một account có password login bị vô hiệu hóa tạm;
-- Worker batch chưa chạy hoặc một vùng triển khai chưa nhận phiên bản mới;
-- Login theo SSO/passkey che khuất credential mật khẩu cũ;
-- Mã code legacy vẫn có trong bản image dự phòng hoặc hệ thống DR.
+- Infrequent users or extended absences;
+- Accounts with password login temporarily disabled;
+- Batch workers that haven't run or deployment regions still on old builds;
+- SSO/passkey logins masking old local password credentials;
+- Legacy code surviving inside standby images or DR environments.
 
-Để đóng, cần kết hợp **inventory dữ liệu, lượng sử dụng, khả năng recovery, trạng thái deployment và tiêu chí rủi ro**. **Không dùng mỗi log không có sự kiện** làm bằng chứng duy nhất.
+To close safely, combine **data inventory, usage metrics, recovery readiness, deployment state, and risk criteria**. **Never rely solely on the absence of log events** as proof.
 
-## 6. Định nghĩa trạng thái migration rõ ràng
+## 6. Defining Explicit Migration States
 
-Một state machine giúp tránh việc các nhóm vận hành hiểu khác nhau về “đã migrate”.
+A state machine prevents ops teams from interpreting "migrated" differently.
 
-| Trạng thái | Ghi mới | Verify login legacy | Dữ liệu legacy còn | Mục tiêu |
+| State | New Writes | Legacy Login Verify | Legacy Data Remaining | Goal |
 | --- | --- | --- | --- | --- |
-| `LEGACY_ACTIVE` | Có thể còn cũ | Có | Có | Chỉ dùng khi chưa bắt đầu; cần chấm dứt sớm |
-| `NEW_WRITES_ONLY` | **Chỉ định dạng mới** | Có theo allowlist | Có | Đóng mọi đường ghi legacy |
-| `DRAINING_LEGACY` | Chỉ định dạng mới | Có, tạm thời, có deadline | Giảm dần | Rehash-on-login, đổi/reset, xử lý dormant |
-| `CUTOFF_ENFORCED` | Chỉ định dạng mới | **Không cho login legacy** | Có thể còn | Redirect về verified recovery/reset |
-| `FORMAT_CLOSED` | Chỉ định dạng mới | Không; code/flag cũ được gỡ | Có thể còn trong backup/history | Đóng code path + giám sát |
-| `RETENTION_COMPLETE` | Chỉ định dạng mới | Không | Đã xử lý dữ liệu theo retention | Xác nhận phạm vi xóa/backup, không suy đoán |
+| `LEGACY_ACTIVE` | May still write old | Yes | Yes | Initial pre-start state only; end promptly |
+| `NEW_WRITES_ONLY` | **New format only** | Yes per allowlist | Yes | Close all legacy write paths |
+| `DRAINING_LEGACY` | New format only | Yes, temporary, time-bound | Declining | Rehash-on-login, change/reset, handle dormant |
+| `CUTOFF_ENFORCED` | New format only | **No legacy login** | May remain | Redirect to verified recovery/reset |
+| `FORMAT_CLOSED` | New format only | No; old code/flags removed | May remain in backups/history | Close code paths + monitor |
+| `RETENTION_COMPLETE` | New format only | No | Data handled per retention | Confirm deletion/backup bounds; never guess |
 
-**CUTOFF_ENFORCED khác FORMAT_CLOSED.** Có thể dừng việc chấp nhận legacy ở policy gate nhưng vẫn cần một phiên bản code có parser/telemetry để phân loại và hướng người dùng tới recovery. Khi không còn phụ thuộc hợp lệ, mới gỡ hoàn toàn thư viện/adapter cũ. **FORMAT_CLOSED cũng khác RETENTION_COMPLETE** vì backup không nhất thiết đã hết hạn.
+**`CUTOFF_ENFORCED` differs from `FORMAT_CLOSED`.** You can halt legacy acceptance at the policy gate while keeping a release with parsers/telemetry to classify records and route users to recovery. Remove old libraries/adapters completely only once zero valid dependencies remain. **`FORMAT_CLOSED` also differs from `RETENTION_COMPLETE`** since backups may not yet have expired.
 
-### 6.1. Sơ đồ vòng đời
+### 6.1. Lifecycle Diagram
 
 ```mermaid
 flowchart TD
-    A["Kiểm kê format/cost/usage và đặt target"] --> B["Đóng tất cả đường GHI legacy"]
+    A["Inventory format/cost/usage and set target"] --> B["Close all legacy WRITE paths"]
     B --> C["Dual-reader / single-writer"]
-    C --> D["Rehash-on-login sau MATCH; CAS"]
-    D --> E["Đổi/reset có quyền; xử lý dormant accounts"]
-    E --> F{"Đạt tiêu chí cutoff?"}
-    F -- "Chưa" --> G["Đo lại coverage, sửa writer/reader, recovery"]
+    C --> D["Rehash-on-login after MATCH; CAS"]
+    D --> E["Authorized change/reset; handle dormant accounts"]
+    E --> F{"Cutoff criteria met?"}
+    F -- "Not yet" --> G["Remeasure coverage, fix writers/readers, recovery"]
     G --> E
-    F -- "Có" --> H["CUTOFF: legacy password login bị từ chối"]
-    H --> I["Canary, metrics, kiểm thử recovery/DR"]
-    I --> J{"Bất thường?"}
-    J -- "Có" --> K["Dừng rollout/khôi phục service an toàn, không downgrade âm thầm"]
+    F -- "Yes" --> H["CUTOFF: legacy password logins rejected"]
+    H --> I["Canary, metrics, recovery/DR tests"]
+    I --> J{"Anomalies?"}
+    J -- "Yes" --> K["Halt rollout/restore service safely, no silent downgrade"]
     K --> I
-    J -- "Không" --> L["Gỡ legacy adapter, dependency, key theo điều kiện"]
-    L --> M["Xử lý history, backups và retention"]
+    J -- "No" --> L["Remove legacy adapters, dependencies, keys conditionally"]
+    L --> M["Handle history, backups, and retention"]
 ```
 
-### 6.2. “Đã đóng” phải được mô tả bằng bằng chứng
+### 6.2. "Closed" Must Be Stated with Evidence
 
-Một tuyên bố kiểm soát được:
+An auditable statement:
 
-> “Từ phiên bản triển khai X, tất cả password verifier mới là Argon2id policy P. Kể từ cutoff C, login không chạy bcrypt/PBKDF2 legacy; tài khoản chưa chuyển được yêu cầu xác minh recovery. Legacy code và những khóa chỉ phục vụ login cũ đã được gỡ ở release Y. Verifier cũ trong backup còn giữ đến thời hạn retention R.”
+> "Since deployment version X, all new password verifiers use Argon2id policy P. Since cutoff C, logins do not run legacy bcrypt/PBKDF2; unmigrated accounts require verified recovery. Legacy code and keys serving only old logins were removed in release Y. Old verifiers in backups are retained until retention expiration R."
 
-Câu này tốt hơn “đã xóa hết bcrypt” khi thực tế chỉ tắt một flag ở một service hoặc vẫn còn bản sao dữ liệu ở backup.
+This beats claiming "all bcrypt was deleted" when in reality a flag was toggled on one service or copies remain in backups.
 
-## 7. Chốt định dạng đích và chính sách chấp nhận
+## 7. Locking the Target Format and Acceptance Policy
 
-Định dạng mới cần đủ thông tin để **verify chính xác khi policy thay đổi lần nữa**:
+The new format must store sufficient information to **verify accurately when policy changes next**:
 
-- **Thuật toán/variant và version**, ví dụ Argon2id version 19.
-- **Salt độc lập**, đủ ngẫu nhiên, duy trì trong encoded verifier.
-- **Tham số cost**: Argon2id `m/t/p`, bcrypt cost, scrypt `N/r/p`, PBKDF2 PRF/iterations.
-- **Digest/derived key** và encoding được thư viện hỗ trợ.
-- **Policy version** hoặc metadata migration cần thiết nếu hệ thống có nhiều giai đoạn.
-- **Pepper/key version** nếu scheme dùng secret bên ngoài; không lưu key material cùng verifier.
+- **Algorithm/variant and version**, e.g., Argon2id version 19.
+- **Independent salt**, sufficiently random, preserved inside the encoded verifier.
+- **Cost parameters**: Argon2id `m/t/p`, bcrypt cost, scrypt `N/r/p`, PBKDF2 PRF/iterations.
+- **Digest/derived key** and library-supported encoding.
+- **Policy version** or migration metadata if the system spans multiple phases.
+- **Pepper/key version** if using external secrets; never store key material alongside verifiers.
 
-Không hard-code số cost từ tài liệu như cấu hình bảo đảm an toàn cho mọi hạ tầng. Ví dụ Argon2id với `m=65536 KiB, t=3, p=1` là cấu hình minh họa cho phép hiểu bản ghi; lựa chọn production cần theo khuyến cáo được duyệt, benchmark **p95/p99 và RAM/concurrency**, đặc biệt với login volume cao.
+Never hard-code doc cost numbers as guaranteed safe across every infrastructure. Argon2id `m=65536 KiB, t=3, p=1` is an illustrative record format example; production choices require approved guidance and **p95/p99 and RAM/concurrency** benchmarks, especially under high login volume.
 
-### 7.1. Khi policy mới thay đổi trong quá trình đóng
+### 7.1. When the New Policy Changes Mid-Closure
 
-Nếu tổ chức đã chuyển bcrypt → Argon2id nhưng lại tăng `m/t/p` trước cutoff, cần phân biệt:
+If an organization already moved bcrypt → Argon2id yet bumps `m/t/p` before cutoff, separate:
 
-- **Định dạng đã mới** nhưng **cost chưa đạt**: có thể tiếp tục `check_needs_rehash` trong cùng Argon2id.
-- **Định dạng cũ**: còn phụ thuộc verifier legacy.
-- **Verifier lỗi/không parse được**: không tự xem như “cũ” rồi chạy fallback yếu.
+- **New format** with **insufficient cost**: continue `check_needs_rehash` within Argon2id.
+- **Old format**: still relies on legacy verifiers.
+- **Corrupt/unparseable verifier**: never treat as "old" and run a weak fallback.
 
-Quá nhiều thay đổi đồng thời làm khó debug. Nên có **policy version rõ ràng**, rollout/metrics theo từng thay đổi và phương án khôi phục. Không dùng cost của **policy mới** để verify verifier cũ; thư viện cần đọc **cost đã lưu**.
+Too many simultaneous changes hinder debugging. Keep **explicit policy versions**, per-change rollouts/metrics, and recovery plans. Never apply the **new policy's** cost to verify an old verifier; libraries must read the **stored cost**.
 
-## 8. Dual-reader/single-writer an toàn ở giai đoạn draining
+## 8. Safe Dual-Reader/Single-Writer During Draining
 
-**Bất biến 1:** tất cả luồng ghi credential — đăng ký, đổi/reset, admin-recovery, batch/import, flow từ hệ thống cũ — phải sinh **format hiện hành**, không còn writer legacy.
+**Invariant 1:** all credential write paths—signup, change/reset, admin recovery, batch/import, legacy system flows—must emit the **current format**, with zero legacy writers left.
 
-**Bất biến 2:** khi còn verify legacy trong thời gian chuyển tiếp, chỉ cho phép **algorithm và format ID thuộc allowlist**, kèm kiểm tra cost/length/encoding. Không cho client chọn thuật toán.
+**Invariant 2:** while legacy verification remains active during transition, permit only **allowlisted algorithms and format IDs** with cost/length/encoding checks. Never let clients pick algorithms.
 
-**Bất biến 3:** **rehash-on-login** chỉ chạy sau khi `verify` với verifier cũ thực sự khớp. Không được sinh salt mới rồi so hai encoded hash và không được băm lại bản hash cũ.
+**Invariant 3:** **rehash-on-login** runs only after `verify` against the old verifier truly matches. Never generate a fresh salt to compare two encoded hashes, and never re-hash the old hash.
 
-**Bất biến 4:** khi phiên bản credential đã đổi, rehash nền **không được ghi đè** mật khẩu mới với verifier từ mật khẩu cũ.
+**Invariant 4:** when credential version changes, background/login rehashing **must never overwrite** a new password with a verifier from the old password.
 
-**Bất biến 5:** `verify` khớp mới là **một yếu tố**; MFA/step-up, account policy và session issuance vẫn cần hoàn tất. Rehash không phải bằng chứng login thành công.
+**Invariant 5:** a matching `verify` is **just one factor**; MFA/step-up, account policies, and session issuance must still complete. Rehashing does not prove login succeeded.
 
-### 8.1. Luồng request minh họa
+### 8.1. Illustrative Request Flow
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
+    participant U as User
     participant S as Auth service
     participant DB as Credential store
-    U->>S: Password candidate qua HTTPS
+    U->>S: Password candidate over HTTPS
     Note over S: Early throttling + KDF concurrency gate
-    S->>DB: Lấy verifier + credential_version
-    DB-->>S: Snapshot có format ID
-    alt Format hiện hành
-        Note over S: Verify Argon2id với cost/salt đã lưu
-    else Format legacy còn trong allowlist chuyển tiếp
-        Note over S: Verify legacy đúng scheme với cost bounds
+    S->>DB: Fetch verifier + credential_version
+    DB-->>S: Snapshot with format ID
+    alt Current format
+        Note over S: Verify Argon2id using stored cost/salt
+    else Legacy format in transition allowlist
+        Note over S: Verify exact legacy scheme with cost bounds
         opt Candidate MATCH
-            Note over S: Hash mới từ candidate + salt mới
-            S->>DB: CAS theo credential_version/snapshot
-            DB-->>S: Updated hoặc conflict
+            Note over S: New hash from candidate + fresh salt
+            S->>DB: CAS on credential_version/snapshot
+            DB-->>S: Updated or conflict
         end
-    else Format đã đóng / không hỗ trợ
-        Note over S: Không verify legacy password; recovery theo policy
+    else Closed / unsupported format
+        Note over S: Do not verify legacy password; recovery per policy
     end
-    Note over S: MFA/policy và session; không báo success sớm
-    S-->>U: Kết quả công khai an toàn
+    Note over S: MFA/policy and session; never report success early
+    S-->>U: Safe public result
 ```
 
-### 8.2. Những trường hợp verifier legacy đặc biệt
+### 8.2. Special Legacy Verifier Cases
 
-| Legacy format | Vấn đề di trú | Cách xử lý khi còn trong thời gian cho phép |
+| Legacy Format | Migration Issue | Handling While Permitted |
 | --- | --- | --- |
-| **bcrypt** `$2a$/$2b$` | Cost và phiên bản; một số thư viện cũ chỉ dùng 72 byte | Dùng `checkpw` theo contract phiên bản cũ; không truncate tùy tiện |
-| **PBKDF2** | PRF, iterations, salt/dklen và encoding khác nhau | Dẫn xuất đúng tham số record, dùng phép so digest an toàn |
-| **scrypt** | `N/r/p`, memory, format record riêng | Validate bounds trước KDF; dùng đúng tham số cũ |
-| **Fast SHA-1/MD5 trực tiếp** | Dò đoán offline rất nhanh, có thể thiếu salt | Chỉ hỗ trợ chuyển tiếp ngắn nếu được phê duyệt, ưu tiên reset và đóng sớm |
-| **Argon2id cost thấp** | Thuật toán đúng nhưng cost policy cũ | `verify` theo stored params, rehash sau match |
-| **Pepper phiên bản cũ** | Cần key cũ đúng scheme | KMS/version kiểm soát, không bỏ pepper khi lỗi |
+| **bcrypt** `$2a$/$2b$` | Cost and version; older libraries use only 72 bytes | Use `checkpw` matching old version contract; never truncate arbitrarily |
+| **PBKDF2** | PRF, iterations, salt/dklen, and encodings vary | Derive with exact record params; use constant-time digest comparison |
+| **scrypt** | `N/r/p`, memory, custom record formats | Validate bounds before KDF; use exact old parameters |
+| **Direct fast SHA-1/MD5** | Very fast offline guessing; possibly unsalted | Short transition only if approved; prioritize reset and early closure |
+| **Low-cost Argon2id** | Right algorithm, old policy cost | `verify` with stored params; rehash after match |
+| **Old pepper version** | Needs exact old key for scheme | Controlled KMS/version lookup; never omit pepper on error |
 
-Trong các tình huống legacy rất yếu, việc tiếp tục hỗ trợ verify có thể là **nguy cơ được chấp nhận tạm thời**; có hệ thống nên yêu cầu reset ngay thay vì kéo dài giai đoạn draining. Tiêu chí này cần quyết định theo **mức độ rủi ro và nghĩa vụ an toàn**, không vì mục tiêu tỉ lệ migration đẹp.
+In very weak legacy cases, continuing verification is a **temporary accepted risk**; some systems should require immediate resets instead of prolonging draining. Base this on **risk severity and security duties**, not on chasing pretty migration percentages.
 
-## 9. Mã Python minh họa: cổng chấp nhận định dạng theo trạng thái
+## 9. Illustrative Python Code: State-Based Format Acceptance Gate
 
-Ví dụ dưới đây **không thực hiện password KDF**, mà xây một **policy gate** trước khi gọi thư viện `verify`. Nó giúp phân biệt `format` hiện hành, legacy chỉ được phép ở giai đoạn chuyển tiếp, format đã đóng và metadata lỗi. Trong hệ thống thật phải có parser tin cậy cho encoded verifier, kiểm tra resource bounds và quản lý quyền đọc DB.
+The snippet below **does not execute password KDFs**; instead it implements a **policy gate** ahead of calling a `verify` library. It distinguishes current `format`, transition-only legacy, closed formats, and invalid metadata. Production systems require trusted parsers for encoded verifiers, resource bound checks, and DB read controls.
 
 ```python
 from dataclasses import dataclass
@@ -331,7 +331,7 @@ class GateDecision(str, Enum):
 
 @dataclass(frozen=True)
 class VerifierRecord:
-    # Các trường lấy từ DB do server quản lý, KHÔNG lấy từ client.
+    # Fields fetched from server-managed DB, NEVER from client.
     format_id: str
     encoded_verifier: str
     credential_version: int
@@ -362,7 +362,7 @@ def decide_verifier_gate(
         return GateDecision.INVALID_VERIFIER
 
     if record.format_id == CURRENT_FORMAT:
-        # Chưa verify ở đây: chỉ quyết định có thể dùng current adapter.
+        # Does not verify here: decides only if current adapter may run.
         if not record.encoded_verifier.startswith("$argon2id$v=19$"):
             return GateDecision.INVALID_VERIFIER
         return GateDecision.VERIFY_CURRENT
@@ -375,16 +375,16 @@ def decide_verifier_gate(
     return GateDecision.INVALID_VERIFIER
 ```
 
-**Điều quan trọng về ranh giới của code:**
+**Important boundaries of this code:**
 
-1. `VERIFY_CURRENT` chỉ có nghĩa là **được phép gọi** Argon2id verifier; chưa có bất kỳ kết luận mật khẩu khớp.
-2. `VERIFY_LEGACY` chỉ có trong `TRANSITION`; production cần giới hạn ai được gọi, thời hạn policy, strict parser và cost bounds.
-3. `RESET_REQUIRED` **không phải mismatch**: tài khoản cần một recovery flow đã xác minh, không bị mở lại verifier cũ.
-4. `INVALID_VERIFIER` không được tự động cho đăng nhập hoặc cho bypass; cần điều tra/đường hỗ trợ theo quyền.
-5. `startswith` và giới hạn độ dài trong ví dụ **không đủ thay parser KDF**: chưa xác minh Base64, salt, digest, `m/t/p`, bcrypt cost, PBKDF2 iterations hoặc scheme pepper.
-6. Các string `format_id` là **metadata minh họa**; hệ thống thật cần ghi định dạng chính xác, kể cả legacy pre-hash và Unicode normalization nếu có.
+1. `VERIFY_CURRENT` means only **permitted to invoke** the Argon2id verifier; zero conclusion on password match yet.
+2. `VERIFY_LEGACY` occurs only in `TRANSITION`; production must limit who may invoke it, policy deadlines, strict parsers, and cost bounds.
+3. `RESET_REQUIRED` **is not a mismatch**: the account requires a verified recovery flow, not reopening the old verifier.
+4. `INVALID_VERIFIER` must never auto-login or bypass; route to investigation/authorized support.
+5. `startswith` and length bounds here **do not replace a KDF parser**: Base64, salt, digest, `m/t/p`, bcrypt cost, PBKDF2 iterations, or pepper schemes are not yet validated.
+6. `format_id` strings are **illustrative metadata**; real systems must record exact formats, including legacy prehashing and Unicode normalization where applicable.
 
-### 9.1. Unit test chỉ đánh giá policy, không dùng mật khẩu thật
+### 9.1. Unit Tests Evaluating Policy Only, Without Real Passwords
 
 ```python
 current = VerifierRecord(
@@ -420,12 +420,12 @@ assert decide_verifier_gate(
 ) == GateDecision.INVALID_VERIFIER
 ```
 
-Chuỗi `EXAMPLE_PLACEHOLDER_NOT_A_HASH` cố tình **không hợp lệ**. Test trên chỉ kiểm tra logic policy gate, **không được dùng để chứng minh việc verify KDF hoặc parser đã an toàn**. Kiểm thử Argon2id/bcrypt/PBKDF2/scrypt thực phải dùng những **verifier giả được sinh bởi thư viện thật** và mẫu legacy được tổ chức phê duyệt.
+`EXAMPLE_PLACEHOLDER_NOT_A_HASH` is intentionally **invalid**. These tests check policy-gate logic only and **must not be used to prove KDF verification or parser safety**. Real Argon2id/bcrypt/PBKDF2/scrypt tests must use **synthetic verifiers generated by real libraries** and organization-approved legacy samples.
 
-### 9.2. Mã giả ghép gate, verifier và recovery
+### 9.2. Pseudocode Combining Gate, Verifiers, and Recovery
 
 ```text
-PSEUDOCODE — không phải endpoint hoàn chỉnh:
+PSEUDOCODE — not a complete endpoint:
 
 flow  = load_authorized_login_flow(request)
 check_early_rate_limit_and_kdf_capacity(flow)
@@ -446,8 +446,8 @@ elif decision == VERIFY_LEGACY:
         record.format_id, record.encoded_verifier, request.password
     )
 elif decision == RESET_REQUIRED:
-    # Không verify legacy, không tiết lộ account/format với
-    # những chủ thể chưa được xác minh.
+    # Never verify legacy; never leak account/format to
+    # unverified callers.
     register_recovery_requirement_for_authorized_flow(flow)
     return generic_login_failure_with_safe_recovery_options()
 else:
@@ -469,29 +469,29 @@ if decision == VERIFY_LEGACY:
         replacement=replacement,
     )
     if not changed:
-        # Có thể đã đổi/reset mật khẩu đồng thời.
+        # Password may have changed/reset concurrently.
         return revalidate_current_credential_state_safely()
 
 continue_with_mfa_account_policy_and_session_commit()
 ```
 
-**Đừng trả cho người lạ thông báo “tài khoản này vẫn dùng bcrypt”.** Việc phân loại format/recovery là dữ liệu nội bộ; công khai loại KDF hoặc sự tồn tại của tài khoản có thể dẫn tới **account enumeration** và leak thông tin security posture. Người dùng hợp lệ có thể được hướng dẫn reset qua kênh đã chứng minh quyền mà không tiết lộ dữ liệu không được phép.
+**Never tell strangers "this account still uses bcrypt."** Format/recovery classification is internal data; exposing KDF type or account existence leads to **account enumeration** and leaks security posture. Legitimate users can be guided to reset over verified channels without disclosing unauthorized details.
 
-## 10. Rehash-on-login phải có giao dịch và chính sách xung đột
+## 10. Rehash-on-Login Requires Transactions and Conflict Policies
 
-Giả sử:
+Suppose:
 
-1. A đăng nhập với mật khẩu legacy và đã verify thành công.
-2. A tạo hash mới theo Argon2id nhưng chưa ghi DB.
-3. B reset mật khẩu theo token hợp lệ, ghi current verifier mới.
-4. A cố ghi lại verifier từ mật khẩu **cũ**.
+1. A logs in with legacy password and verifies successfully.
+2. A computes a new Argon2id hash without writing DB yet.
+3. B resets the password via valid token, writing a new current verifier.
+4. A tries writing the verifier from the **old** password.
 
-Nếu A dùng `UPDATE users SET password_hash = :replacement` không có điều kiện, hệ thống có thể **làm sống lại mật khẩu cũ** sau khi B đã reset.
+If A executes an unconditional `UPDATE users SET password_hash = :replacement`, the system can **resurrect the old password** after B's reset.
 
-### 10.1. Dùng credential_version/CAS
+### 10.1. Using `credential_version`/CAS
 
 ```sql
--- Pseudocode SQL minh họa; việc tạo hash đã ở application layer.
+-- Illustrative SQL pseudocode; hash creation occurred in application layer.
 UPDATE users
 SET password_hash = :new_argon2id_verifier,
     verifier_format = 'argon2id-phc-v19',
@@ -500,417 +500,417 @@ WHERE id = :account_id
   AND credential_version = :observed_credential_version
   AND verifier_format = :observed_format;
 
--- Chỉ 1 row updated => migration CAS thành công.
--- 0 row updated => có xung đột hoặc thay đổi credential;
--- không ghi đè, tải lại và áp dụng quyết định session theo policy.
+-- Only 1 row updated => migration CAS succeeded.
+-- 0 rows updated => conflict or credential changed;
+-- never overwrite; reload and apply session decision per policy.
 ```
 
-Để bảo đảm tính nhất quán, cập nhật **format ID và verifier trong cùng transaction**. Nếu bảng password history, reset token hoặc audit/outbox nằm trong transaction khác, cần thiết kế **atomicity/reconciliation** tương ứng.
+For consistency, update **format ID and verifier in the same transaction**. If password history, reset tokens, or audit/outbox tables sit in separate transactions, design matching **atomicity/reconciliation**.
 
-### 10.2. Rehash nên xảy ra vào thời điểm nào?
+### 10.2. When Should Rehashing Happen?
 
-Có thể rehash **ngay sau verify thành công** hoặc gắn vào flow login phù hợp, nhưng phải quản lý:
+Rehashing can run **right after verification succeeds** or attach to an appropriate login step, while managing:
 
-- Chi phí **hai lần KDF** (verify cũ + hash mới), memory peak, timeout và lượng request đồng thời.
-- Không làm lệch logic MFA/step-up: **password matched không phải session issued**.
-- Không rehash liên tục nếu CAS fail; có thể giới hạn retry hoặc xử lý theo job/session policy.
-- Không đưa **mật khẩu rõ** vào queue/bus để “rehash bất đồng bộ lúc rảnh” vì sẽ tạo nơi lưu secret mới.
-- Không thay verifier cũ nếu kết quả verify **MISMATCH/ERROR** hoặc quyền truy cập đã bị thu hồi.
-- Nếu trạng thái credential thay đổi khi flow đang chạy, **revalidate** trước khi cấp session.
+- The cost of **two KDFs** (old verify + new hash), memory peaks, timeouts, and concurrent volume.
+- Never skewing MFA/step-up logic: **password matched is not session issued**.
+- Never endlessly retrying rehash on CAS failure; cap retries or handle via session/policy rules.
+- Never pushing **plaintext passwords** into queues/buses to "rehash asynchronously when idle," which creates a new secret store.
+- Never replacing the old verifier if verification yields **MISMATCH/ERROR** or access was revoked.
+- If credential state changed mid-flow, **revalidate** before issuing a session.
 
-Nếu muốn tận dụng deferred processing, chỉ truyền **metadata không chứa plaintext**; thực tế rehash từ password rõ phải hoàn tất khi giá trị đang được giữ hợp lệ trong một phạm vi tin cậy.
+For deferred workflows, pass **metadata without plaintext**; actual rehashing from plaintext must complete while the value stays validly within a single trusted scope.
 
-## 11. Tài khoản chưa đăng nhập: kế hoạch recovery thay vì ép rehash giả
+## 11. Un-Logged-In Accounts: Recovery Plans Instead of Fake Rehashes
 
-**Dormant accounts** là nguyên nhân chính khiến tỉ lệ migration không tự đạt 100% bằng rehash-on-login.
+**Dormant accounts** are the primary reason rehash-on-login never reaches 100% on its own.
 
-| Nhóm | Rủi ro | Hướng xử lý có thể phê duyệt |
+| Group | Risk | Approvable Handling |
 | --- | --- | --- |
-| Tài khoản ít đăng nhập nhưng có email recovery đã xác minh | Legacy hash nằm lâu | Gửi thông báo hướng dẫn an toàn, yêu cầu reset khi quay lại |
-| Tài khoản mất quyền truy cập email/số điện thoại | Có thể bị khóa ngoài sau cutoff | Quy trình account recovery có assurance phù hợp, không chỉ dựa thông tin công khai |
-| Tài khoản có passkey/SSO | Password credential có thể không cần nữa | Có thể **tắt phương thức password login**, sau khi xác nhận không ảnh hưởng recovery |
-| Tài khoản máy/service legacy | Có thể không dùng form tương tác | Di trú credential machine theo phương thức riêng (service identity/API keys), không gửi mật khẩu plaintext qua email |
-| Tài khoản bị khóa/tạm ngưng | Chưa thể rehash-on-login | Giữ chính sách suspension, cho recovery chỉ khi đủ quyền |
-| Tài khoản không có kênh recovery đáng tin | Mốc cutoff gây mất truy cập | Quyết định rủi ro/UX/pháp lý, có hỗ trợ đặc thù nếu phù hợp |
+| Infrequent users with verified recovery email | Legacy hash lingers | Send safe guidance notice; require reset upon return |
+| Users who lost access to email/phone | May get locked out post-cutoff | Account recovery with commensurate assurance, not public personal info |
+| Accounts with passkey/SSO | Password credential may be unnecessary | Can **disable password login**, after confirming no recovery impact |
+| Legacy machine/service accounts | May not use interactive forms | Migrate machine credentials via dedicated mechanisms (service identities/API keys), never email plaintext passwords |
+| Locked/suspended accounts | Cannot rehash-on-login yet | Preserve suspension; allow recovery only when authorized |
+| Accounts lacking reliable recovery channels | Cutoff causes loss of access | Risk/UX/legal decision; specialized support where appropriate |
 
-**Không gửi mật khẩu tạm thời bằng email dạng rõ** như cách di trú hàng loạt. Hãy dùng **reset token CSPRNG, TTL, single-use, HTTPS và chống enumeration**, sau đó cho người dùng đặt mật khẩu mới đã kiểm tra policy và lưu bằng KDF hiện hành.
+**Never email plaintext temporary passwords** for mass migration. Use **CSPRNG reset tokens, TTL, single-use, HTTPS, and anti-enumeration**, letting users pick policy-checked new passwords stored via the current KDF.
 
-### 11.1. Recovery không được thành đường tắt yếu
+### 11.1. Recovery Must Not Become a Weak Shortcut
 
-Việc đóng legacy không nên khiến tổ chức thay phương pháp an toàn bằng “xác minh qua ngày sinh/họ tên” hoặc một OTP không được bảo vệ. Cơ chế recovery có thể bị kẻ tấn công nhắm tới vì là **đường thay thế cho đăng nhập**.
+Closing legacy formats must not lead an organization to replace secure verification with "verify via date of birth/full name" or unprotected OTPs. Attackers target recovery mechanisms because they are **an alternate path to login**.
 
-- Kiểm soát số lần yêu cầu reset, tốc độ gửi mã/email và thử token;
-- Chỉ dùng **kênh recovery đã được xác minh** và chính sách step-up khi cần;
-- Không tiết lộ tài khoản tồn tại trong phản hồi công khai;
-- Không consume reset token trước khi password mới đạt policy và transaction commit thành công;
-- Thu hồi phiên cũ, phát thông báo sau commit và audit an toàn;
-- Hỗ trợ trường hợp người dùng không còn kênh recovery bằng quy trình được đánh giá rủi ro, không bypass legacy verifier.
+- Rate-limit reset requests, code/email sends, and token attempts;
+- Use only **verified recovery channels** and step-up policies where warranted;
+- Never disclose account existence in public responses;
+- Never consume reset tokens before the new password passes policy and the transaction commits;
+- Revoke old sessions, emit post-commit alerts, and audit safely;
+- Support users missing recovery channels via risk-assessed workflows rather than bypassing legacy verifiers.
 
-### 11.2. Tỷ lệ hoàn thành không phải chỉ tiêu duy nhất
+### 11.2. Completion Percentage Is Not the Only Criterion
 
-Mức `legacy_count = 0` là một tín hiệu rất mạnh **nếu truy vấn bao phủ toàn bộ credential stores đang active và consistency đã được chứng minh**. Nhưng nếu cutoff dự kiến khi vẫn còn bản ghi cũ, phải có **quyết định được phê duyệt**: những account đó chuyển sang `RESET_REQUIRED`, được thông báo và có đường recovery hỗ trợ.
+`legacy_count = 0` is a very strong signal **if queries cover every active credential store and consistency is proven**. Yet if cutoff arrives with old records remaining, document an **approved decision**: move those accounts to `RESET_REQUIRED`, notify them, and maintain recovery support.
 
-Không âm thầm xem `legacy_count > 0` thành “migration thất bại nên cho login cũ mãi mãi”. Và không báo “100% đã di trú” nếu thực chất chỉ **100% request gần đây** đã dùng format mới.
+Never silently turn `legacy_count > 0` into "migration failed so keep old logins forever." And never report "100% migrated" when only **100% of recent requests** used the new format.
 
-## 12. Checklist readiness trước mốc cutoff
+## 12. Pre-Cutoff Readiness Checklist
 
-### 12.1. Bằng chứng về dữ liệu và code
+### 12.1. Data and Code Evidence
 
-1. **Mọi writer** đã được xác nhận chỉ tạo verifier đích: registration, password change/reset, admin tools, import jobs, worker cũ và DR deployment.
-2. **Inventory đầy đủ** current credential theo format/version/cost và tình trạng password login. Không dựa hoàn toàn vào chỉ số traffic.
-3. **Những account còn legacy** có đường recovery rõ ràng, số lượng/nhóm rủi ro và phê duyệt.
-4. **Password history** đã có quyết định riêng về legacy verify và retention.
-5. **Algorithm allowlist** có thể tắt legacy mà không ảnh hưởng Argon2id/current hoặc MFA/session.
-6. **Cost bounds** được kiểm tra trước KDF, không để verifier cũ với tham số vô lý gây DoS.
-7. **Format parser** không nhầm unrecognized/malformed thành legacy được phép.
-8. **Kế hoạch rollback** không mặc định bật lại thuật toán không an toàn.
+1. **Every writer** confirmed to create only the target verifier: signup, password change/reset, admin tools, import jobs, old workers, and DR deployments.
+2. **Complete inventory** of current credentials by format/version/cost and password-login status. Do not rely solely on traffic metrics.
+3. **Accounts still on legacy** have clear recovery paths, counts/risk tiers, and approvals.
+4. **Password history** has explicit decisions on legacy verification and retention.
+5. **Algorithm allowlist** can disable legacy without breaking Argon2id/current, MFA, or sessions.
+6. **Cost bounds** enforced before KDFs so old verifiers with absurd parameters cannot cause DoS.
+7. **Format parsers** never confuse unrecognized/malformed values with permitted legacy.
+8. **Rollback plans** do not default to re-enabling insecure algorithms.
 
-### 12.2. Bằng chứng về vận hành
+### 12.2. Operational Evidence
 
-1. SLO đăng nhập, KDF p50/p95/p99, memory peak và tỉ lệ lỗi theo format đã được đo.
-2. Telemetry phân biệt `legacy_verify_attempt`, `legacy_verify_success`, `rehash_cas_success`, `legacy_cutoff_denied`, `recovery_started/completed`.
-3. Canary/feature rollout có khả năng **dừng triển khai** khi thấy lỗi tăng; không cần public toggles cho legacy.
-4. Kênh hỗ trợ/khôi phục đủ năng lực xử lý nhóm người dùng không hoạt động.
-5. Đã kiểm thử multi-region, replica lag, failover, deploy rollback và phiên bản app cũ.
-6. Báo cáo tác động bảo mật và quyền riêng tư, retention backup, khóa pepper/KMS và phụ thuộc bên thứ ba.
+1. Login SLOs, KDF p50/p95/p99, peak memory, and error rates measured per format.
+2. Telemetry distinguishes `legacy_verify_attempt`, `legacy_verify_success`, `rehash_cas_success`, `legacy_cutoff_denied`, and `recovery_started/completed`.
+3. Canary/feature rollouts can **halt deployment** on error spikes without needing public legacy toggles.
+4. Support/recovery channels have capacity for returning inactive users.
+5. Tested multi-region, replica lag, failover, deploy rollbacks, and older app versions.
+6. Reviewed security/privacy impact, backup retention, pepper/KMS keys, and third-party dependencies.
 
-### 12.3. Bảng quyết định go/no-go minh họa
+### 12.3. Illustrative Go/No-Go Decision Matrix
 
-| Câu hỏi | Go khi | No-go khi |
+| Question | Go When | No-Go When |
 | --- | --- | --- |
-| Còn writer legacy không? | **Không**, có bằng chứng ở mọi đường ghi | Có job hoặc phiên bản app còn ghi cũ |
-| Còn current legacy không? | **Không** hoặc còn với recovery đã phê duyệt và được hỗ trợ | Không biết còn bao nhiêu hoặc không có đường recovery |
-| Đã kiểm soát history chưa? | Có policy riêng và adapter/retention rõ ràng | Tắt login adapter làm history check lặng lẽ bỏ qua |
-| Đã thử trên DR/region khác chưa? | Có test cho image/config đang chạy thực tế | Chỉ test ở một pod staging |
-| Rollback có làm yếu auth không? | Có kế hoạch bảo đảm cutoff/fail-closed | Kế hoạch dựa trên bật lại SHA-1/MD5 vô thời hạn |
-| Người dùng có bị lộ account status không? | Error/recovery response phù hợp chống enumeration | Response hiển thị algorithm/format hoặc account tồn tại |
-| Có đủ observability không? | Có số đếm, latency, lỗi không chứa secret | Chỉ dựa vào log đầy đủ password/hash |
+| Any legacy writers left? | **No**, proven across every write path | Any job or app version still writes old formats |
+| Any current legacy left? | **No**, or remaining covered by approved, supported recovery | Unknown count or missing recovery path |
+| Is history controlled? | Explicit policy and adapter/retention ready | Disabling login adapter silently skips history checks |
+| Tested on DR/other regions? | Tested against actual running images/configs | Tested only on a single staging pod |
+| Does rollback weaken auth? | Plan preserves cutoff/fail-closed | Plan relies on re-enabling SHA-1/MD5 indefinitely |
+| Are account statuses leaked? | Error/recovery responses resist enumeration | Responses disclose algorithm/format or account existence |
+| Sufficient observability? | Counts, latency, errors without secrets | Relies on logging full passwords/hashes |
 
-**Go/no-go phải là quyết định của chủ sở hữu rủi ro được phân quyền**, có bằng chứng và thời điểm cụ thể. Các bảng là khuôn tham khảo, không tự động phê duyệt cho production.
+**Go/no-go must be signed off by authorized risk owners** with concrete evidence and timestamps. Tables are reference frameworks, not automatic production approval.
 
-## 13. Runbook rollout: đóng theo pha, không tắt tất cả trong một lần
+## 13. Rollout Runbook: Close in Phases, Never Flip Everything Off at Once
 
-### Pha A — Chuẩn hóa và khóa đường ghi legacy
+### Phase A — Standardize and Lock Legacy Write Paths
 
-- Chốt scheme/format đích và policy version, chuẩn hóa thư viện được duyệt.
-- Đưa mọi luồng tạo hash về **single writer**; kiểm thử cả luồng phụ như import, reset/admin recovery.
-- Thêm metric format **trên thao tác ghi thành công**, không đo chỉ từ code branch được gọi.
-- Gắn cảnh báo nếu phát hiện **new legacy writes**. Mọi phát sinh mới sau mốc khóa writer là regression.
+- Lock target scheme/format and policy version; standardize approved libraries.
+- Consolidate all hash creation to a **single writer**; test secondary paths like imports and reset/admin recovery.
+- Emit format metrics **on successful writes**, not just code branches entered.
+- Alert on any **new legacy writes**; any occurrence after writer lock is a regression.
 
-### Pha B — Dẫn lưu tài khoản legacy
+### Phase B — Drain Legacy Accounts
 
-- Verify legacy **chỉ trong allowlist có kiểm soát**, với deadline và cost bounds.
-- Sau MATCH tạo verifier hiện hành, salt mới, ghi CAS với `credential_version`.
-- Cho reset/đổi mật khẩu sử dụng hoàn toàn scheme mới.
-- Giữ MFA, rate limit, account enumeration protection, giới hạn KDF pool.
-- Đo account coverage và phân loại dormant; không chỉ đo tổng số lần verify.
+- Verify legacy **only within a controlled allowlist**, with deadlines and cost bounds.
+- After MATCH, create current verifier with fresh salt, CAS-updating `credential_version`.
+- Route all resets and password changes exclusively to the new scheme.
+- Keep MFA, rate limits, anti-enumeration, and KDF pool caps active.
+- Measure account coverage and categorize dormant accounts; don't measure verify counts alone.
 
-### Pha C — Đối thoại với nhóm chưa di trú
+### Phase C — Communicate with Unmigrated Cohorts
 
-- Chuẩn bị kênh recovery chính thức; hướng dẫn người dùng **không gửi mật khẩu cho support**.
-- Với một số loại tài khoản, cân nhắc passkey/SSO thay password login theo policy.
-- Đảm bảo người dùng đã được thông tin về cutoff một cách an toàn, không tiết lộ account status qua API public.
-- Đánh giá tải cao dự kiến của reset, email/OTP provider và hỗ trợ khi nhiều người quay lại cùng lúc.
+- Prepare official recovery channels; instruct users **never to send passwords to support**.
+- For suitable account types, consider passkeys/SSO replacing password logins per policy.
+- Safely notify users of the cutoff without leaking account status on public APIs.
+- Model expected peak load on resets, email/OTP providers, and support when users return together.
 
-### Pha D — Bật cutoff gate có kiểm soát
+### Phase D — Enable Cutoff Gate Under Control
 
-- Triển khai policy từ **server**, theo canary/nhóm có điều kiện được phê duyệt.
-- Login bằng định dạng hiện hành vẫn hoạt động; legacy được chuyển về **recovery**, không được verify.
-- Giám sát lỗi đăng nhập, `legacy_cutoff_denied`, recovery completion, support tickets và KDF resource.
-- Nếu có incident, dừng rollout và xử lý theo kế hoạch; **không mở lại legacy bằng client flag**.
+- Deploy policy from the **server**, across approved canaries/cohorts.
+- Current-format logins proceed normally; legacy redirects to **recovery** without verifying.
+- Watch login failures, `legacy_cutoff_denied`, recovery completions, support tickets, and KDF resources.
+- On incident, pause rollout and respond per plan; **never reopen legacy via client flags**.
 
-### Pha E — Gỡ legacy code và kiểm soát tồn dư
+### Phase E — Remove Legacy Code and Control Residuals
 
-- Khi không còn dependency được phép, loại bỏ legacy adapter khỏi login, dependency và cấu hình chỉ phục vụ xác minh cũ.
-- Tách quyết định gỡ **history verifier**, khóa pepper đời cũ và phương thức recovery theo nhu cầu/retention thực.
-- Quét **đường ghi chưa đóng** bằng kiểm thử hồi quy; kiểm tra image/rollout/region/DR.
-- Áp dụng quy trình dữ liệu/backup retention; đánh giá việc còn giữ legacy verifier nhưng **không còn active**.
-- Bổ sung regression test để **không tái xuất legacy format** trong bản release sau.
+- Once zero permitted dependencies remain, remove legacy adapters, dependencies, and verify-only configs from login.
+- Decouple retiring **history verifiers**, old pepper keys, and recovery methods based on real retention needs.
+- Scan for **unclosed write paths** via regression tests; inspect images, rollouts, regions, and DR.
+- Enforce data/backup retention workflows; assess any **inactive** legacy verifiers remaining in storage.
+- Add regression tests ensuring **legacy formats never reappear** in future releases.
 
-### 13.1. Đừng cắt library quá sớm
+### 13.1. Do Not Remove the Library Too Early
 
-Nếu chỉ **xóa thư viện bcrypt** khi database còn nhiều account bcrypt và chưa có recovery, ứng dụng có thể trả lỗi hàng loạt. Tốt hơn là trước hết **đóng chính sách chấp nhận**, đo tác động và bảo đảm recovery; khi vận hành ổn mới gỡ code phụ thuộc. **Gỡ thư viện** còn cần chú ý các tính năng khác như password-history check có thể đang dùng adapter bcrypt.
+Simply **deleting the bcrypt library** while the DB still holds many bcrypt accounts without recovery causes mass errors. First **close acceptance policy**, measure impact, and guarantee recovery; remove dependent code only once operations stabilize. **Library removal** must also check other consumers like password-history checks that might use the bcrypt adapter.
 
-## 14. Rollback và feature flags: tránh sống lại đường yếu
+## 14. Rollbacks and Feature Flags: Avoid Reviving Weak Paths
 
-Một kế hoạch triển khai tốt cần đường lui, nhưng **không phải rollback nào cũng hợp lệ về bảo mật**.
+Good rollout plans need escape hatches, yet **not every rollback is security-valid**.
 
-### 14.1. Những loại rollback khác nhau
+### 14.1. Different Types of Rollbacks
 
-| Hành động | Có thể chấp nhận khi | Rủi ro |
+| Action | Acceptable When | Risk |
 | --- | --- | --- |
-| Rollback UI/recovery wizard bị lỗi | Không đổi chính sách server-side, chỉ sửa UX | Người dùng có thể cần hỗ trợ tạm thời |
-| Rollback parser/current verifier adapter lỗi | Phiên bản quay lại vẫn **chặn legacy** và verify current đúng | Mất tương thích với format mới nếu code cũ quá cũ |
-| Tạm dừng rollout cutoff thêm vùng | Chưa áp cutoff ở vùng đó, được phê duyệt và có kiểm soát | Kéo dài giai đoạn có legacy verify |
-| **Bật lại MD5/SHA-1/bcrypt yếu** sau cutoff | Chỉ khi có đánh giá ngoại lệ nghiêm ngặt theo chính sách tổ chức, không mặc định | **Downgrade** và kéo dài bề mặt tấn công |
-| Phục hồi snapshot DB cũ | Chỉ với kiểm soát version/credential, rollback và reconciliation được duyệt | Có thể **phục hồi hash cũ, reset token cũ hoặc quyền truy cập đã thu hồi** |
+| Roll back buggy UI/recovery wizard | Server policy stays unchanged; fixes UX only | Users may need temporary support |
+| Roll back buggy parser/current verifier adapter | Revert target still **blocks legacy** and verifies current properly | Loses compatibility if revert binary is too old |
+| Pause cutoff rollout to additional regions | Cutoff not yet active there; approved and controlled | Extends legacy-verify window |
+| **Re-enable weak MD5/SHA-1/bcrypt** post-cutoff | Only under strict org exception review, never by default | **Downgrade** and extended attack surface |
+| Restore old DB snapshot | Only with approved version/credential reconciliation | Can **restore old hashes, old reset tokens, or revoked access** |
 
-**Điều cấm:** Nếu user đã đổi/reset mật khẩu, khôi phục database snapshot rồi vô tình khiến **mật khẩu cũ lại hợp lệ** là vi phạm quan trọng. Phương án DR phải xét credential version, revoked tokens, session state và dữ liệu mới hơn snapshot.
+**Prohibition:** If users changed/reset passwords, restoring a DB snapshot that inadvertently makes **old passwords valid again** is a major breach. DR plans must account for credential versions, revoked tokens, session states, and post-snapshot mutations.
 
-### 14.2. Đóng bằng policy version bất biến theo mốc
+### 14.2. Close via Immutable Milestone Policy Versions
 
-Để tránh một admin vô tình bật `allow_legacy=true` trên production, có thể thiết kế:
+To stop an admin from accidentally flipping `allow_legacy=true` in production:
 
-- **Policy version** được kiểm soát, phê duyệt, triển khai theo IaC hoặc quy trình change management.
-- Thời điểm cutoff ghi rõ trong tài liệu/runbook và hiện trong audit cấu hình.
-- Rule không cho cấu hình lùi về trạng thái chấp nhận weak format nếu thiếu **quy trình ngoại lệ**.
-- CI/QA kiểm thử format legacy bị từ chối sau mốc đóng, kể cả khi feature flag hoặc cấu hình lỗi.
-- Bất kỳ ngoại lệ nào phải có scope, TTL, giám sát và kế hoạch loại bỏ; **không được client tự kích hoạt**.
+- Deploy controlled, approved **policy versions** via IaC or change management.
+- Document cutoff timestamps in runbooks and reflect them in configuration audits.
+- Disallow config regressions back to weak formats without an **exception workflow**.
+- CI/QA tests enforce legacy rejection post-cutoff, even under misconfigured feature flags.
+- Any exception must carry scope, TTL, monitoring, and a removal plan; **never client-triggerable**.
 
-Mục tiêu là giữ **rollback vận hành** nhưng tránh **rollback bảo mật** như một thói quen.
+The goal is preserving **operational rollback** while breaking the habit of **security rollback**.
 
-## 15. Backup, password history, dữ liệu phân tán và vòng đời lưu trữ
+## 15. Backups, Password History, Distributed Data, and Storage Lifecycles
 
-Sau khi tắt legacy login, những bản sao cũ có thể còn trong:
+After disabling legacy login, old copies may persist in:
 
-- Backup theo lịch hoặc snapshot bất biến;
-- Database replica lâu chưa đồng bộ, CDC/event store hoặc môi trường DR;
-- Export phục vụ support hoặc analytics;
-- Password history theo retention;
-- Cache/queue và log vô tình ghi encoded verifier;
-- Artifact kiểm thử, dump hoặc bản copy thủ công.
+- Scheduled backups or immutable snapshots;
+- Lagging DB replicas, CDC/event stores, or DR environments;
+- Support or analytics exports;
+- Password history within retention;
+- Caches/queues and logs that accidentally recorded encoded verifiers;
+- Test artifacts, dumps, or manual copies.
 
-**Không nên hứa “đã xóa hoàn toàn verifier cũ” nếu chưa có inventory những vị trí này**. Đồng thời, không nên dùng việc còn backup cũ làm lý do mở lại verifier legacy trong login.
+**Never promise "old verifiers are completely erased" without inventorying these locations.** Equally, never cite old backups as an excuse to reopen legacy verifiers for login.
 
-### 15.1. Legacy verifier trong backup có nguy cơ gì?
+### 15.1. What Risk Do Legacy Verifiers in Backups Pose?
 
-Nếu backup bị lấy cắp, đối phương có thể tiến hành **dò đoán ngoại tuyến** ngay cả khi hệ thống production không còn dùng hash cũ. Một verifier SHA-1/MD5 trực tiếp hoặc PBKDF2/bcrypt cost thấp có thể bị thử nhanh hơn target Argon2id. Nếu mật khẩu cũ vẫn được dùng ở dịch vụ khác, nguy cơ **credential stuffing** còn tồn tại.
+If backups are stolen, adversaries can run **offline guessing** even when production no longer uses old hashes. Direct SHA-1/MD5 or low-cost PBKDF2/bcrypt can be cracked far faster than target Argon2id. If users reuse old passwords elsewhere, **credential stuffing** risk persists.
 
-Giảm rủi ro bằng:
+Mitigate by:
 
-1. Quyền truy cập tối thiểu, mã hóa backup, audit download và retention phù hợp.
-2. Xóa/expire bản sao theo lịch được phê duyệt; không can thiệp làm hỏng nghĩa vụ bảo tồn dữ liệu nếu có.
-3. Không restore backup cũ thành production mà **bật lại format cũ** không kiểm soát.
-4. Có quy trình khôi phục **password reset/credential-state reconciliation** sau restore nếu dữ liệu bị lùi thời điểm.
-5. Xử lý incident tùy mức độ lộ vật liệu legacy; không coi “định dạng đã đóng” là hết nguy cơ dữ liệu cũ.
+1. Least-privilege access, encrypted backups, download audits, and tight retention.
+2. Expiring/purging copies on approved schedules without violating legal data-preservation duties.
+3. Never restoring old backups into production in a way that **re-enables old formats** unchecked.
+4. Running post-restore **password reset/credential-state reconciliation** if data rolled back in time.
+5. Handling incidents according to legacy exposure severity; "format closed" does not erase old-data risk.
 
-### 15.2. Password history và chính sách chống reuse
+### 15.2. Password History and Reuse Policies
 
-Với `HISTORY_LIMIT=N`, chính sách có thể yêu cầu so mật khẩu mới với current và N verifier đã dùng trước đó. Nếu history còn format cũ mà bạn gỡ adapter, **không được âm thầm bỏ bước verify**.
+With `HISTORY_LIMIT=N`, policy may compare new passwords against the current and N previous verifiers. If history holds old formats and you strip the adapter, **never silently skip the check**.
 
-Các lựa chọn phải được quyết định rõ:
+Make explicit choices:
 
-- Duy trì một **history-only legacy verifier** giới hạn theo retention, không thể gọi từ login và có resource bounds;
-- Kết thúc giữ history legacy theo chính sách đã phê duyệt và xác nhận phạm vi bảo vệ reuse giảm đi;
-- Thiết kế bước xác minh/recovery khác.
+- Keep a **history-only legacy verifier** bounded by retention, unreachable from login, with resource bounds;
+- Expire legacy history under an approved policy acknowledging reduced reuse coverage;
+- Or design an alternative verification/recovery step.
 
-Cần kiểm thử rằng **login đã đóng** không thể gọi adapter history như một đường vòng để xác minh mật khẩu trực tuyến.
+Test that **closed login** cannot invoke the history adapter as a side door for online password guessing.
 
-### 15.3. Bản sao “chỉ để rollback” có thể thành nợ bảo mật
+### 15.3. Copies Kept "Just to Roll Back" Become Security Debt
 
-Nếu cố giữ thư viện/secret/DB snapshot cũ vô thời hạn “để khi cần bật lại”, hệ thống vẫn duy trì bề mặt yếu và tăng chi phí rà soát bảo mật. Hãy đặt **ngày loại bỏ cụ thể**, người phụ trách và bằng chứng đã gỡ; nếu phải giữ lâu theo quy định, giảm quyền và cô lập bản sao.
+Keeping old libraries/secrets/DB snapshots indefinitely "in case we need to re-enable them" sustains weak surfaces and audit burden. Set **explicit retirement dates**, accountable owners, and removal evidence; where regulations require long retention, restrict privileges and isolate copies.
 
-## 16. Monitoring và audit sau mốc đóng
+## 16. Post-Cutoff Monitoring and Auditing
 
-Một chương trình migration không kết thúc ở deploy cuối; cần **phát hiện đường cũ quay lại**.
+Migration programs don't end on the last deploy; you must **catch old paths returning**.
 
-| Metric/event gợi ý | Mục đích | Không ghi |
+| Suggested Metric / Event | Purpose | Never Record |
 | --- | --- | --- |
-| `credential.verifier_format.inventory` | Tổng current records theo format/version và activity bucket | Verifier raw, password, email trong label |
-| `credential.hash_created` | Phát hiện bất kỳ **writer legacy** nào sau policy mới | Hash mới, salt, pepper |
-| `auth.password.legacy_verify_attempt` | Đo phụ thuộc legacy khi còn transition | Mật khẩu/encoded hash |
-| `auth.password.rehash_completed` | Đo số account đã chuyển sau MATCH | Candidate hoặc kết quả trung gian KDF |
-| `auth.password.rehash_conflict` | Phát hiện CAS/race | Raw candidate, reset token |
-| `auth.password.legacy_cutoff_denied` | Đo account bị chặn vì format đã đóng | Tiết lộ format/account ra client |
-| `auth.recovery.started/completed` | Đánh giá UX/sẵn sàng sau cutoff | OTP/token và dữ liệu nhạy cảm |
-| `deployment.legacy_adapter_present` | Theo dõi container image/runtime còn chứa code cũ | Config secret/credential |
+| `credential.verifier_format.inventory` | Total current records by format/version and activity bucket | Raw verifiers, passwords, emails in labels |
+| `credential.hash_created` | Detect any **legacy writer** after new policy | New hashes, salts, peppers |
+| `auth.password.legacy_verify_attempt` | Measure legacy dependency during transition | Passwords / encoded hashes |
+| `auth.password.rehash_completed` | Count accounts upgraded after MATCH | Candidates or intermediate KDF outputs |
+| `auth.password.rehash_conflict` | Spot CAS/races | Raw candidates, reset tokens |
+| `auth.password.legacy_cutoff_denied` | Count accounts blocked due to closed format | Exposing format/account to clients |
+| `auth.recovery.started/completed` | Evaluate post-cutoff UX/readiness | OTPs/tokens and sensitive fields |
+| `deployment.legacy_adapter_present` | Track container images/runtimes still carrying old code | Config secrets/credentials |
 
-**Metrics có labels là nơi dễ rò dữ liệu** nếu đưa `user_id`, `email`, `password`, verifier hoặc `pepper_version` nhạy cảm vào mọi series. Dùng nhóm format/policy và aggregate, kết hợp event audit có quyền đọc riêng khi cần điều tra.
+**Labeled metrics are frequent leak vectors** if sensitive `user_id`, `email`, `password`, verifier, or `pepper_version` values enter time series. Use format/policy groups and aggregates, backed by restricted-access audit events for investigations.
 
-### 16.1. Alert quan trọng
+### 16.1. Key Alerts
 
-- **Legacy writer detected after cutoff of writes:** cần xử lý như regression nghiêm trọng.
-- **Unexpected legacy verify after reader cutoff:** có thể code path/region/instance chưa được đóng.
-- **Unknown verifier format tăng:** có thể migration parser lỗi hoặc storage bị ghi sai.
-- **Password reset completion giảm/abandonment tăng:** nhóm dormant chưa có recovery khả dụng.
-- **Rehash CAS conflict tăng:** có race hoặc thay đổi credential đồng thời bất thường.
-- **KDF p99/RAM tăng:** verify + rehash trong draining làm vượt ngân sách resource.
-- **DR deploy/recovery cho phép format cũ:** hệ thống backup/rollback đã làm sống lại legacy.
+- **Legacy writer detected after write cutoff:** treat as a critical regression.
+- **Unexpected legacy verify after reader cutoff:** an unclosed code path, region, or instance may remain.
+- **Unknown verifier format spike:** possible migration parser bug or bad storage write.
+- **Password reset completion drops / abandonment spikes:** dormant cohorts lack workable recovery.
+- **Rehash CAS conflict spike:** abnormal races or concurrent credential mutations.
+- **KDF p99/RAM spike:** draining verify + rehash exceeding resource budgets.
+- **DR deploy/recovery permits old formats:** backups/rollbacks resurrected legacy.
 
-**Không tự coi mọi event legacy là tấn công.** Nó có thể bắt nguồn từ account không hoạt động, dữ liệu chưa được di trú hoặc một deployment cũ; cần điều tra đúng ngữ cảnh.
+**Do not treat every legacy event as an attack.** It may stem from inactive accounts, unmigrated data, or a stale deployment; investigate in context.
 
-## 17. Kiểm thử hồi quy sau khi đóng định dạng
+## 17. Post-Closure Regression Testing
 
-### 17.1. Ma trận kiểm thử chức năng
+### 17.1. Functional Test Matrix
 
-| Test | Khi còn TRANSITION | Sau CUTOFF |
+| Test | During TRANSITION | Post-CUTOFF |
 | --- | --- | --- |
-| Current Argon2id password đúng | Verify + MFA/policy | **Vẫn được** verify + MFA/policy |
-| Current Argon2id password sai | Mismatch | Mismatch |
-| Legacy bcrypt/PBKDF2 đúng | Có thể verify, rehash theo allowlist | **Không được verify để login**, điều hướng recovery an toàn |
-| Legacy bcrypt/PBKDF2 sai | Mismatch theo policy | Không chạy legacy KDF; không lộ format |
-| Unknown/malformed hash | Internal error và recovery | Internal error và recovery, không fallback |
-| Account không tồn tại | Phản hồi chung, kiểm soát timing | Phản hồi chung, kiểm soát timing |
-| Account có legacy, reset hợp lệ | Mật khẩu mới tạo target verifier | Mật khẩu mới tạo target verifier |
-| Password đổi trong lúc rehash | CAS conflict, không ghi đè | Vẫn bảo vệ version/credential |
-| MFA thất bại sau MATCH | Không cấp session | Không cấp session |
-| Legacy writer từ job/import cũ | **Test phải chặn ngay** | Test phải chặn ngay |
-| Password history legacy | Policy reuse rõ ràng | Không được bypass reuse âm thầm |
-| Restore backup hoặc DR | Đúng format policy được phê duyệt | Không tái mở legacy verify |
+| Current Argon2id right password | Verify + MFA/policy | **Still** verifies + MFA/policy |
+| Current Argon2id wrong password | Mismatch | Mismatch |
+| Legacy bcrypt/PBKDF2 right password | Verifies, rehashes per allowlist | **Not verified for login**; routed to safe recovery |
+| Legacy bcrypt/PBKDF2 wrong password | Mismatch per policy | No legacy KDF run; no format leak |
+| Unknown/malformed hash | Internal error and recovery | Internal error and recovery; no fallback |
+| Nonexistent account | Generic response, timing controls | Generic response, timing controls |
+| Legacy account, valid reset | New password creates target verifier | New password creates target verifier |
+| Password changed mid-rehash | CAS conflict, no overwrite | Version/credential still protected |
+| MFA failed after MATCH | No session issued | No session issued |
+| Legacy writer from old job/import | **Test must block immediately** | Test must block immediately |
+| Legacy password history | Explicit reuse policy | Never silently bypass reuse |
+| Backup restore or DR | Approved format policy | Never reopens legacy verification |
 
-### 17.2. Kiểm thử abuse và tài nguyên
+### 17.2. Abuse and Resource Tests
 
-- Chuỗi PHC có `m/t/p` cực lớn, PBKDF2 iterations vô lý, bcrypt cost không trong allowlist hoặc scrypt `N/r/p` quá cao: **không chạy KDF** trước khi giới hạn cost/format.
-- Tài khoản không tồn tại và tài khoản còn legacy sau cutoff: thông báo công khai không cho đối phương khẳng định account tồn tại hay format đang dùng.
-- Một client gửi `algorithm=md5`, `allow_legacy=true` hoặc header bất thường: **không thay đổi server policy**.
-- Hàng trăm login đồng thời và rehash-on-login trong transition: rate limiting, queue/backpressure và memory/CPU không bị cạn.
-- Reset token đã dùng, quá hạn hoặc bị phát lại: không tạo verifier mới và không ghi history sai.
-- Account có legacy pepper/KMS outage: không bỏ pepper, không coi lỗi thành mismatch.
-- Ngôn ngữ/Unicode khác nhau và bcrypt legacy với trên 72 byte: có test theo behavior đã lưu, không tự cắt/normalize.
-- Multi-region/CDN/cache/config cũ: policy cutoff áp dụng đồng nhất và không có node nào chấp nhận hash legacy.
+- PHC strings with huge `m/t/p`, absurd PBKDF2 iterations, non-allowlisted bcrypt cost, or oversized scrypt `N/r/p`: **never run KDF** before bounding cost/format.
+- Nonexistent accounts vs. post-cutoff legacy accounts: public messages never let adversaries distinguish existence or format.
+- Client sending `algorithm=md5`, `allow_legacy=true`, or odd headers: **never alters server policy**.
+- Hundreds of concurrent logins and rehash-on-logins during transition: rate limits, queues/backpressure, and memory/CPU do not exhaust.
+- Used, expired, or replayed reset tokens: create no new verifier and write no bad history.
+- Accounts hitting legacy pepper/KMS outages: never omit pepper or treat errors as mismatch.
+- Different languages/Unicode and legacy bcrypt over 72 bytes: tested against stored behavior, no arbitrary truncation/normalization.
+- Multi-region/CDN/caches/stale configs: cutoff policy applies uniformly with zero nodes accepting legacy hashes.
 
-### 17.3. Kiểm thử “không có code path legacy”
+### 17.3. Testing "Zero Legacy Code Paths"
 
-Sau khi gỡ library/adapter, test nên xác nhận:
+After removing legacy libraries/adapters, tests should confirm:
 
-1. Build/artifact production không còn dependency hoặc đường gọi legacy **cho login**.
-2. Các luồng password history (nếu còn adapter riêng) không gọi được qua login.
-3. Tất cả image/region/DR đã triển khai chính sách phù hợp; phiên bản cũ không được quay lại vô tình.
-4. Không có writer nào tạo legacy string, kể cả công cụ hỗ trợ/batch.
-5. Policy gate chặn legacy record và hướng đến recovery; không crash hoặc trả raw format.
-6. Các bản backup cũ có quy trình restore an toàn; không khiến mật khẩu đã đổi trở lại hợp lệ.
+1. Production builds/artifacts contain zero legacy dependencies or call paths **for login**.
+2. Password history paths (if keeping a dedicated adapter) cannot be invoked via login.
+3. All images/regions/DR enforce current policy; old versions cannot accidentally return.
+4. No writers emit legacy strings, including support/batch tools.
+5. Policy gates block legacy records and route to recovery without crashing or leaking raw formats.
+6. Old backups follow safe restore processes so changed passwords never reactivate.
 
-## 18. Các lỗi thiết kế thường gặp
+## 18. Common Design Mistakes
 
-| Sai lầm | Vì sao nguy hiểm? | Cách làm đúng |
+| Mistake | Why It Is Dangerous | Right Approach |
 | --- | --- | --- |
-| “Đã tạo Argon2id cho user mới, vậy đóng bcrypt ngay.” | Người dùng cũ chưa di trú có thể mất truy cập | Inventory, draining, recovery, cutoff có kiểm soát |
-| “Chỉ nhìn 7 ngày không có login bcrypt.” | Tài khoản dormant vẫn còn hash cũ | Aggregate current records, history và backup |
-| “Rehash hàng loạt bằng `Argon2id(bcrypt_hash)`.” | Không phải verifier của mật khẩu gốc | Rehash sau MATCH hoặc reset hợp lệ |
-| “Tắt writer bằng frontend flag.” | API/worker khác vẫn có thể ghi cũ | Khóa **mọi server-side writer** và test |
-| “Algorithm client gửi được dùng để chọn verifier.” | Có thể ép downgrade hoặc mở oracle | Dispatch từ trusted storage và allowlist |
-| “Format lỗi thì thử SHA-1/MD5 cho chắc.” | Fallback làm sống lại đường yếu | Internal error/recovery, không thử thuật toán ngoài policy |
-| “Tắt login legacy là đã xóa hash khỏi backup.” | Backup/history vẫn có vật liệu dò offline | Retention/inventory/restore controls riêng |
-| “Gỡ bcrypt adapter thì reuse history vẫn tự hoạt động.” | Có thể bỏ qua kiểm tra với hash cũ | History-only plan hoặc retention được duyệt |
-| “Mọi account chưa migrate đều phải reset bằng câu hỏi bảo mật.” | Recovery yếu mở đường chiếm tài khoản | Kênh xác minh và risk-based recovery phù hợp |
-| “Rehash thành công thì phát session ngay.” | Bỏ MFA/account policy | Session chỉ sau mọi yếu tố và commit |
-| “Rehash không cần version lock.” | Race có thể phục hồi mật khẩu cũ | CAS/recheck theo credential_version |
-| “Cần rollback thì bật legacy verify mãi mãi.” | Tiếp tục bề mặt yếu vô hạn | Rollback vận hành, không downgrade mặc định |
-| “Restore DB cũ không cần làm gì thêm.” | Password cũ/reset token cũ có thể sống lại | DR/credential-state reconciliation |
-| “Count legacy=0 tức dữ liệu cũ biến mất.” | Các bản history, backup và copy còn | Tách active login khỏi retention |
-| “Chỉ tăng Argon2id cost là xong migration.” | Vẫn có format/parser/legacy dependencies | Đánh giá reader, writer, dữ liệu, recovery và rollout |
-| “Log verifier đầy đủ để rà soát migration.” | Tạo kho password hash dễ bị thử offline | Audit format/version/aggregate, không lưu raw hash |
-| “Mọi thuật toán đích đều phải là Argon2id ở mọi nơi.” | Có môi trường đặc thù/tuân thủ | Dùng thuật toán được phê duyệt theo threat model |
+| "Argon2id is enabled for new users, so kill bcrypt now." | Unmigrated users lose access | Inventory, draining, recovery, controlled cutoff |
+| "Only checked 7 days with zero bcrypt logins." | Dormant accounts still hold old hashes | Aggregate current records, history, and backups |
+| "Bulk rehash via `Argon2id(bcrypt_hash)`." | Not a verifier of the original password | Rehash after MATCH or valid reset |
+| "Disable writer via frontend flag." | Other APIs/workers can still write old formats | Lock **every server-side writer** and test |
+| "Client-sent algorithm selects verifier." | Forces downgrades or opens oracles | Dispatch from trusted storage and allowlist |
+| "Format error? Try SHA-1/MD5 just in case." | Fallback revives weak paths | Internal error/recovery; never try off-policy algorithms |
+| "Closing legacy login erased hashes from backups." | Backups/history still yield offline cracking material | Separate retention/inventory/restore controls |
+| "Removing bcrypt adapter keeps history reuse working." | May silently skip checks on old hashes | History-only plan or approved retention |
+| "All unmigrated accounts reset via security questions." | Weak recovery enables account takeover | Verified channels and risk-based recovery |
+| "Rehash succeeded so issue session immediately." | Skips MFA/account policies | Session only after all factors and commit |
+| "Rehash needs no version lock." | Races can resurrect old passwords | CAS/recheck on `credential_version` |
+| "Need rollback? Leave legacy verify on forever." | Sustains weak surface indefinitely | Operational rollback, no default downgrades |
+| "Restore old DB snapshot with no extra steps." | Old passwords/reset tokens can revive | DR/credential-state reconciliation |
+| "Legacy count=0 means old data is gone." | History, backups, and copies remain | Separate active login from retention |
+| "Just raising Argon2id cost completes migration." | Legacy format/parser/dependencies persist | Address readers, writers, data, recovery, and rollout |
+| "Log full verifiers to audit migration." | Creates an offline-crackable hash hoard | Audit format/version/aggregates; never store raw hashes |
+| "Every target everywhere must be Argon2id." | Specialized/compliance environments exist | Use policy-approved algorithm matching threat model |
 
-## 19. Bài tập tình huống và lời giải
+## 19. Case Scenarios and Solutions
 
-### Bài 1 — Dừng ghi trước hay dừng đọc trước?
+### Exercise 1 — Stop Writing First or Stop Reading First?
 
-**Đề:** Hệ thống còn 15% account dùng bcrypt. Nhóm muốn xóa bcrypt verifier ngay nhưng ứng dụng đăng ký mới vẫn tạo bcrypt ở một job import. Thứ tự đúng?
+**Prompt:** 15% of accounts still use bcrypt. The team wants to delete bcrypt verifiers immediately, while new signups in an import job still write bcrypt. Correct order?
 
-**Lời giải:** Đầu tiên phải đóng **mọi đường ghi legacy**; sau đó cho phép reader cũ có kiểm soát trong giai đoạn draining, rehash/reset và đo coverage; chỉ đóng reader khi có cutoff/recovery phù hợp. Nếu writer còn tạo bcrypt, legacy count sẽ tiếp tục tăng và migration không thể hoàn tất.
+**Solution:** Close **all legacy write paths** first; then keep old readers under control during draining, rehash/reset, and measure coverage; close readers only once cutoff/recovery is ready. If writers still emit bcrypt, legacy counts keep climbing and migration never ends.
 
-### Bài 2 — Hai hash giống mật khẩu nhưng khác salt
+### Exercise 2 — Two Hashes of the Same Password Differ by Salt
 
-**Đề:** Người dùng nhập đúng mật khẩu cũ; ứng dụng `Argon2id(candidate)` rồi so với bcrypt string trong DB. Vì sao luôn sai?
+**Prompt:** User enters valid old password; app computes `Argon2id(candidate)` and compares it to the DB's bcrypt string. Why does it always fail?
 
-**Lời giải:** Không cùng thuật toán, salt và format. Verify candidate bằng **bcrypt verifier cũ và metadata cũ**; nếu MATCH, tạo một **Argon2id verifier mới từ candidate** với salt/cost mới, update CAS.
+**Solution:** Different algorithm, salt, and format. Verify candidate with the **old bcrypt verifier and metadata**; on MATCH, compute a **new Argon2id verifier from the candidate** using fresh salt/cost and CAS-update.
 
-### Bài 3 — Tài khoản dormant
+### Exercise 3 — Dormant Accounts
 
-**Đề:** Sau 90 ngày không có lượt verify PBKDF2, DB vẫn chứa hàng chục nghìn PBKDF2 current verifiers. Có thể tuyên bố migration 100% không?
+**Prompt:** After 90 days with zero PBKDF2 verifications, the DB still holds tens of thousands of current PBKDF2 verifiers. Can you claim 100% migration?
 
-**Lời giải:** **Không.** Chỉ có bằng chứng không có traffic trong cửa sổ quan sát. Phải kiểm kê DB current records, phân loại dormant và chuẩn bị recovery/reset hoặc phương án khác; nếu cutoff trong khi còn legacy, ghi rõ những account **chưa di trú**.
+**Solution:** **No.** You proved only zero traffic during the observation window. Inventory current DB records, classify dormant accounts, and prepare recovery/resets or alternatives; if cutting off with legacy remaining, report explicitly how many accounts are **unmigrated**.
 
-### Bài 4 — Đóng login nhưng history còn bcrypt
+### Exercise 4 — Login Closed Yet History Still Holds bcrypt
 
-**Đề:** Current tất cả account đã là Argon2id nhưng password history còn bcrypt. Xóa mọi hàm bcrypt, khi đổi mật khẩu hệ thống catch lỗi và xem là không trùng. Vấn đề?
+**Prompt:** All current accounts use Argon2id, yet password history contains bcrypt. Removing all bcrypt functions, the password-change handler catches errors and treats them as non-matching. What is wrong?
 
-**Lời giải:** Chính sách chống reuse có thể bị **bypass**. Cần quyết định history-only legacy adapter có giới hạn, hoặc retention được duyệt với tác động policy rõ; không biến unsupported history thành mismatch.
+**Solution:** Reuse policy can be **bypassed**. Decide on a bounded history-only legacy adapter or approved retention with documented policy impact; never turn unsupported history into a mismatch.
 
-### Bài 5 — Race với password reset
+### Exercise 5 — Race with Password Reset
 
-**Đề:** Request A verify bcrypt rồi chuẩn bị ghi Argon2id. Request B reset mật khẩu thành công trước. A ghi đè mật khẩu cũ lên DB. Cần thay đổi gì?
+**Prompt:** Request A verifies bcrypt and prepares to write Argon2id. Request B completes a password reset first. A overwrites DB with the old password. What needs to change?
 
-**Lời giải:** Thêm `credential_version/CAS` hoặc điều kiện so snapshot; nếu version thay đổi thì **không ghi** và revalidate policy/session. Không để rehash cũ phục hồi password vừa bị reset.
+**Solution:** Add `credential_version`/CAS or snapshot checks; if version changed, **do not write** and revalidate policy/session. Never let old rehashes restore reset passwords.
 
-### Bài 6 — Rollback sau cutoff
+### Exercise 6 — Post-Cutoff Rollback
 
-**Đề:** Sau cutoff, một bug UI khiến một số người không thấy trang recovery. Nhóm đề xuất bật lại SHA-1 login cho mọi người trong một tuần. Có nên không?
+**Prompt:** Post-cutoff, a UI bug hides the recovery page for some users. The team proposes re-enabling SHA-1 login globally for a week. Should they?
 
-**Lời giải:** Không phải lựa chọn mặc định. Ưu tiên sửa/rollback **UI và recovery flow** trong khi **server vẫn chặn SHA-1**. Mọi ngoại lệ mở lại định dạng yếu (nếu tổ chức thậm chí cho phép) phải có đánh giá rủi ro, scope và thời hạn, không để một flag công khai bật rộng.
+**Solution:** Not as a default choice. Prioritize fixing/rolling back the **UI and recovery flow** while the **server still blocks SHA-1**. Any exception reopening weak formats (if even permitted by org policy) needs risk assessment, tight scope, and expiration—never a broad public flag.
 
-### Bài 7 — Restore backup cũ
+### Exercise 7 — Restoring Old Backups
 
-**Đề:** DR restore snapshot trước ngày đổi mật khẩu, khiến verifier cũ trở lại trong DB. Tại sao nguy hiểm ngay cả khi algorithm vẫn là Argon2id?
+**Prompt:** DR restores a snapshot predating a password change, returning an old verifier to the DB. Why is this dangerous even though the algorithm is still Argon2id?
 
-**Lời giải:** Vấn đề là **credential state rollback**, không chỉ thuật toán. Mật khẩu đã bị thay đổi/thu hồi có thể sống lại; reset token hoặc session state cũng có thể bị lùi. Cần reconciliation, policy xác thực lại/reset và bảo vệ phiên theo plan DR.
+**Solution:** The flaw is **credential state rollback**, not just algorithm. Changed or revoked passwords can revive; reset tokens or session state may also revert. Apply reconciliation, reauth/reset policies, and session guards per DR plan.
 
-### Bài 8 — Format cũ với cost bất thường
+### Exercise 8 — Old Format with Abnormal Cost
 
-**Đề:** DB có PBKDF2 record lưu iterations lớn bất thường. Có nên verify để xem mật khẩu đúng rồi mới quyết định cutoff?
+**Prompt:** The DB contains a PBKDF2 record declaring unusually huge iterations. Should we verify to see if the password matches before deciding cutoff?
 
-**Lời giải:** Không nếu vượt **resource bounds** được phê duyệt. Validate format/cost **trước** KDF; đưa record vào error/recovery theo policy. Không để metadata khiến service bị DoS.
+**Solution:** Not if it exceeds approved **resource bounds**. Validate format/cost **before** KDF; route the record to error/recovery per policy. Never let metadata DoS the service.
 
-### Bài 9 — Legacy pepper key
+### Exercise 9 — Legacy Pepper Key
 
-**Đề:** Phần lớn account đã chuyển, nhưng một số credential legacy phụ thuộc pepper version `K0`. Đội muốn xóa `K0` ngay để “đóng định dạng”. Cần cân nhắc gì?
+**Prompt:** Most accounts migrated, yet some legacy credentials depend on pepper version `K0`. The team wants to delete `K0` immediately to "close the format." Considerations?
 
-**Lời giải:** Xóa `K0` khiến những credential còn dùng key đó **không verify được**, và history/backup có thể còn phụ thuộc. Cần inventory theo scheme/key version, cutoff/recovery, retention và kế hoạch rotation, không xóa hoặc giữ key mãi mà không đánh giá.
+**Solution:** Deleting `K0` makes remaining dependent credentials **unverifiable**, and history/backups may still depend on it. Inventory by scheme/key version, plan cutoff/recovery, retention, and rotation rather than deleting or keeping keys indefinitely without review.
 
-### Bài 10 — Chỉ đo successful logins
+### Exercise 10 — Measuring Only Successful Logins
 
-**Đề:** Dashboard `legacy_successful_logins=0` trong 30 ngày nhưng error count `unsupported_format` tăng. Có đủ điều kiện gỡ parser không?
+**Prompt:** Dashboard shows `legacy_successful_logins=0` for 30 days while `unsupported_format` errors rise. Safe to remove the parser?
 
-**Lời giải:** Chưa. Error tăng có thể là sự cố parsing, account dormant quay lại hoặc drift triển khai. Cần đối chiếu inventory DB, error category, coverage, recovery và phiên bản code thực tế; thành công bằng 0 không chứng minh reader không cần.
+**Solution:** Not yet. Rising errors could indicate parser bugs, returning dormant accounts, or deployment drift. Reconcile DB inventory, error categories, coverage, recovery, and running code versions; zero successes do not prove the reader is unneeded.
 
-### Bài 11 — Unknown format
+### Exercise 11 — Unknown Format
 
-**Đề:** Một record có prefix không biết. Adapter thử lần lượt MD5, SHA-1, PBKDF2 rồi bcrypt để “cứu user”. Hậu quả?
+**Prompt:** A record has an unknown prefix. The adapter sequentially tries MD5, SHA-1, PBKDF2, and bcrypt to "help the user." Consequence?
 
-**Lời giải:** Có thể tạo **fallback downgrade**, bỏ qua phân loại format và tăng bề mặt thử nghiệm. Chỉ dispatch theo metadata/format thuộc allowlist và scheme được xác nhận; unknown => internal error/recovery, không thử bừa.
+**Solution:** Can trigger **fallback downgrades**, bypass format classification, and widen the trial surface. Dispatch strictly from allowlisted metadata/formats and verified schemes; unknown => internal error/recovery, never blind guessing.
 
-### Bài 12 — Mốc cutoff nhưng chưa migrate 100%
+### Exercise 12 — Cutoff Reached Before 100% Migration
 
-**Đề:** Một tổ chức phải tắt verifier SHA-1 trực tiếp vào ngày C vì rủi ro, nhưng 0,3% tài khoản chưa quay lại. Có nên giữ SHA-1 login đến khi đạt 100%?
+**Prompt:** An organization must disable direct SHA-1 verifiers on date C due to risk, yet 0.3% of accounts haven't returned. Keep SHA-1 login open until 100%?
 
-**Lời giải:** Không nhất thiết, nhất là với format yếu. Sau khi đánh giá tác động và chuẩn bị kênh khôi phục đủ an toàn, có thể **CUTOFF_ENFORCED**: không cho SHA-1 login, tài khoản còn lại phải reset/khôi phục. Báo cáo chính xác “đã đóng reader, còn n account cần recovery”, không gọi đó là đã rehash tất cả.
+**Solution:** Not necessarily, especially for weak formats. After impact assessment and preparing secure recovery channels, enforce **`CUTOFF_ENFORCED`**: block SHA-1 logins and require remaining accounts to reset/recover. Report accurately "reader closed; *n* accounts require recovery," never claiming all rehashed.
 
-### Bài 13 — DR image cũ
+### Exercise 13 — Stale DR Image
 
-**Đề:** Production chính đã đóng bcrypt nhưng một cụm DR còn image trước migration, vẫn cho login bcrypt. Hệ thống “đã đóng định dạng cũ” chưa?
+**Prompt:** Primary production closed bcrypt, yet a DR cluster runs a pre-migration image still allowing bcrypt logins. Has the system "closed the old format"?
 
-**Lời giải:** Chưa trọn vẹn. Phải kiểm soát **mọi vùng triển khai có thể nhận traffic**, gồm DR/failover, worker batch, rollout rollback; xác minh cutoff gate, image version và policy trên từng vùng được phép hoạt động.
+**Solution:** Not completely. Control **every deployment zone able to receive traffic**, including DR/failover, batch workers, and rollout rollbacks; verify cutoff gates, image versions, and policies on every active zone.
 
-### Bài 14 — Phân loại verifier trong telemetry
+### Exercise 14 — Classifying Verifiers in Telemetry
 
-**Đề:** Muốn đo còn bao nhiêu bcrypt/PBKDF2, engineer đề xuất gửi toàn bộ `password_hash` và `email` vào analytics. Có cần không?
+**Prompt:** To count remaining bcrypt/PBKDF2 records, an engineer suggests shipping full `password_hash` and `email` to analytics. Necessary?
 
-**Lời giải:** **Không.** Aggregate `format_id`, policy version, activity bucket và count ở hệ thống được phân quyền; telemetry không lưu plaintext, verifier, salt/pepper hay dữ liệu định danh thừa.
+**Solution:** **No.** Aggregate `format_id`, policy version, activity bucket, and counts inside a permissioned system; telemetry must never store plaintext, verifiers, salts/peppers, or unnecessary identifiers.
 
-## 20. Checklist triển khai và tiêu chí hoàn thành
+## 20. Implementation Checklist and Completion Criteria
 
-- [ ] Đã liệt kê đầy đủ **algorithm, format/version, cost, encoding, pepper scheme** của mọi verifier đang dùng.
-- [ ] Đã thống nhất **định dạng đích** và chính sách salt/cost, có benchmark CPU/RAM và giới hạn concurrent KDF.
-- [ ] Tất cả luồng **ghi mới** chỉ dùng target format; có alert cho bất kỳ legacy writer nào.
-- [ ] Có inventory **current credential** theo format, không chỉ success log hoặc traffic ngắn hạn.
-- [ ] Có inventory **password history**, backup/replica/DR và key version còn phụ thuộc legacy.
-- [ ] Trong transition, legacy verifier chỉ được gọi từ adapter **allowlist, cost-bounded, server-side**, không từ flags của client.
-- [ ] Có trạng thái `MATCH`, `MISMATCH`, `INVALID_VERIFIER`, `RESET_REQUIRED` riêng về mặt nội bộ.
-- [ ] Rehash chỉ sau MATCH với mật khẩu rõ vừa chứng minh đúng; **salt mới, policy mới**, không hash hash cũ.
-- [ ] Rehash dùng **CAS/credential_version** tránh hồi sinh mật khẩu cũ sau đổi/reset đồng thời.
-- [ ] Không coi KDF match là login succeeded trước MFA/account policy/session commit.
-- [ ] Dormant accounts có kế hoạch recovery với token CSPRNG/TTL/single-use và chống account enumeration.
-- [ ] Sau cutoff, **legacy password login không được verify**; account còn legacy nhận đường recovery theo chính sách.
-- [ ] Không bỏ qua password reuse policy nếu history verifier cũ không còn được hỗ trợ.
-- [ ] Rollback/deploy/DR không tự kích hoạt lại SHA-1/MD5/bcrypt yếu hoặc phục hồi credential đã thu hồi.
-- [ ] Đã kiểm soát feature flag, quyền thay policy, thời điểm cutoff và quy trình ngoại lệ có scope/TTL nếu có.
-- [ ] Code/dependency legacy được gỡ sau khi không còn use case được phép; các reader history riêng được cô lập.
-- [ ] Backup/retention được kiểm soát: mã hóa, quyền truy cập, lịch hết hạn, restore policy và bằng chứng xóa khi áp dụng.
-- [ ] Metrics/audit chỉ lưu format/policy/outcome aggregate; không log password, verifier, pepper, OTP, reset/session token.
-- [ ] Kiểm thử login current đúng/sai, legacy sau cutoff, unknown format, invalid cost, dormant recovery, concurrency và rollback.
-- [ ] Có runbook go/no-go, canary, alert, escalation và người phê duyệt cuối cùng; có bằng chứng closure trên mọi region/image.
-- [ ] Báo cáo tiến độ phân biệt rõ **không ghi legacy**, **không verify legacy**, **không còn current legacy**, **không còn legacy data lưu trữ**.
+- [ ] Cataloged **algorithm, format/version, cost, encoding, and pepper scheme** of all active verifiers.
+- [ ] Agreed on **target format** and salt/cost policy, with CPU/RAM benchmarks and concurrent KDF caps.
+- [ ] All **new write** paths emit only target format; alerts trigger on any legacy writer.
+- [ ] Inventoried **current credentials** by format, not merely success logs or short-term traffic.
+- [ ] Inventoried **password history**, backups/replicas/DR, and key versions still tied to legacy.
+- [ ] During transition, legacy verifiers run only from **allowlisted, cost-bounded, server-side** adapters, never client flags.
+- [ ] Separated internal `MATCH`, `MISMATCH`, `INVALID_VERIFIER`, and `RESET_REQUIRED` states.
+- [ ] Rehash runs only after MATCH with verified plaintext; **fresh salt, new policy**, never hashing old hashes.
+- [ ] Rehash uses **CAS/`credential_version`** preventing old-password resurrection after concurrent changes/resets.
+- [ ] Never treats KDF match as login success prior to MFA/account policy/session commit.
+- [ ] Dormant accounts have recovery plans with CSPRNG/TTL/single-use tokens and anti-enumeration.
+- [ ] Post-cutoff, **legacy password logins are not verified**; remaining legacy accounts route to policy recovery.
+- [ ] Password reuse policies are never bypassed when old history verifiers retire.
+- [ ] Rollbacks/deploys/DR never auto-reactivate weak SHA-1/MD5/bcrypt or restore revoked credentials.
+- [ ] Controlled feature flags, policy permissions, cutoff dates, and scoped/TTL exception workflows.
+- [ ] Removed legacy code/dependencies once zero permitted use cases remain; isolated any separate history readers.
+- [ ] Controlled backups/retention: encryption, access rights, expiration schedules, restore policies, and purge evidence where applicable.
+- [ ] Metrics/audits record only format/policy/outcome aggregates; never log passwords, verifiers, peppers, OTPs, or reset/session tokens.
+- [ ] Tested positive/negative current logins, post-cutoff legacy, unknown formats, invalid costs, dormant recovery, concurrency, and rollbacks.
+- [ ] Maintained go/no-go runbooks, canaries, alerts, escalations, and final sign-off; verified closure evidence across all regions/images.
+- [ ] Progress reports clearly separate **no legacy writes**, **no legacy verifications**, **no current legacy records**, and **no retained legacy data**.
 
-**Tiêu chí hoàn thành:** Bạn thiết kế được cách **đóng định dạng password verifier cũ** mà không đánh đồng “đã dùng hash mới cho tài khoản mới” với “đã kết thúc migration”: khóa writer cũ, dùng dual-reader/single-writer trong thời gian chuyển tiếp, rehash-on-login an toàn với CAS hoặc cho reset đáng tin cậy, xử lý tài khoản không hoạt động, chốt cutoff gate, gỡ reader/dependency khi đủ bằng chứng, duy trì bảo vệ password history/backup/DR và **không cho downgrade hay account enumeration** trong giai đoạn đóng.
+**Completion criteria:** You can design how to **close old password verifier formats** without confusing "new users get new hashes" with "migration is done": lock old writers, run dual-reader/single-writer during transition, perform safe CAS rehash-on-login or trusted resets, handle inactive accounts, enforce cutoff gates, strip readers/dependencies with evidence, protect password history/backups/DR, and **prevent downgrades or account enumeration** throughout closure.
 
-### Tài liệu tham khảo
+### References
 
-- [OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html): Argon2id, bcrypt, scrypt, PBKDF2, salt/cost, pepper và nâng cấp verifier.
-- [OWASP Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html): bảo vệ đăng nhập, reauthentication, lỗi trung tính và chống enumeration.
-- [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html): reset token, TTL, single-use, chống abuse và khôi phục an toàn.
-- [OWASP Credential Stuffing Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Credential_Stuffing_Prevention_Cheat_Sheet.html): bảo vệ khi mật khẩu bị tái sử dụng hoặc đã lộ.
-- [NIST SP 800-63B — Authentication and Lifecycle Management](https://pages.nist.gov/800-63-4/sp800-63b.html): yêu cầu xác thực/password verifier và quy tắc đối phó bí mật bị lộ.
-- [argon2-cffi — PasswordHasher API](https://argon2-cffi.readthedocs.io/en/stable/api.html): `hash`, `verify`, `check_needs_rehash` và migration cost.
-- [Python hashlib](https://docs.python.org/3/library/hashlib.html): `pbkdf2_hmac` và `scrypt` (tham số verify đúng record).
-- [pyca/bcrypt](https://github.com/pyca/bcrypt): xác minh legacy bcrypt và tương thích phiên bản.
+- [OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html): Argon2id, bcrypt, scrypt, PBKDF2, salt/cost, pepper, and verifier upgrades.
+- [OWASP Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html): protecting login, reauthentication, neutral errors, and anti-enumeration.
+- [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html): reset tokens, TTL, single-use, anti-abuse, and safe recovery.
+- [OWASP Credential Stuffing Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Credential_Stuffing_Prevention_Cheat_Sheet.html): defending against reused or leaked passwords.
+- [NIST SP 800-63B — Authentication and Lifecycle Management](https://pages.nist.gov/800-63-4/sp800-63b.html): authentication/password verifier requirements and handling exposed secrets.
+- [argon2-cffi — PasswordHasher API](https://argon2-cffi.readthedocs.io/en/stable/api.html): `hash`, `verify`, `check_needs_rehash`, and migration costs.
+- [Python hashlib](https://docs.python.org/3/library/hashlib.html): `pbkdf2_hmac` and `scrypt` (verifying with exact record parameters).
+- [pyca/bcrypt](https://github.com/pyca/bcrypt): legacy bcrypt verification and version compatibility.

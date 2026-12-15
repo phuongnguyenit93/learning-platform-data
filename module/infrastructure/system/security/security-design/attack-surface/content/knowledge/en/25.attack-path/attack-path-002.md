@@ -1,88 +1,88 @@
 # Chained weakness
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích chained weakness và phân biệt một lỗ hổng đơn lẻ với chuỗi điểm yếu tạo thành đường tấn công.
-- Xác định điều kiện tiền đề, bước chuyển tiếp, trust boundary và mục tiêu trong một attack path.
-- Mô hình hóa các điểm yếu bằng attack graph, data flow và privilege flow.
-- Phân tích cách một điểm yếu về input, identity, network, configuration hoặc monitoring kết hợp với điểm yếu khác.
-- Đánh giá reachability, exploitability, blast radius và tác động tổng hợp của chuỗi.
-- Thu thập evidence để xác nhận hoặc bác bỏ một chuỗi giả định.
-- Ưu tiên biện pháp phòng ngừa theo khả năng phá vỡ các cạnh quan trọng của attack path.
-- Thiết kế segmentation, least privilege, validation, isolation, monitoring và response để hạn chế lateral movement.
-- Kiểm thử chained weakness trong phạm vi được phê duyệt mà không gây tác động ngoài dự kiến.
-- Theo dõi thay đổi khiến một chuỗi trước đây không khả thi trở thành khả thi.
+- Explain chained weaknesses and distinguish a single vulnerability from a sequence of weaknesses forming an attack path.
+- Identify preconditions, transition steps, trust boundaries, and targets in an attack path.
+- Model weaknesses using attack graphs, data flows, and privilege flows.
+- Analyze how an input, identity, network, configuration, or monitoring weakness combines with another weakness.
+- Evaluate reachability, exploitability, blast radius, and cumulative impact of a chain.
+- Collect evidence to confirm or disprove a hypothesized chain.
+- Prioritize preventive measures based on their ability to break critical edges of an attack path.
+- Design segmentation, least privilege, validation, isolation, monitoring, and response to limit lateral movement.
+- Test chained weaknesses within an approved scope without causing unintended impact.
+- Track changes that turn a previously infeasible chain into a feasible one.
 
-## 1. Chained weakness là gì?
+## 1. What is a chained weakness?
 
-**Chained weakness** là tình huống nhiều điểm yếu, cấu hình sai hoặc kiểm soát thiếu kết hợp với nhau để tạo thành một đường tấn công có thể dẫn tới tác động lớn hơn từng điểm riêng lẻ. Mỗi điểm có thể chỉ tạo điều kiện hạn chế, nhưng khi được nối theo đúng thứ tự, attacker có thể vượt qua nhiều trust boundary, tăng quyền, di chuyển ngang hoặc tiếp cận tài sản nhạy cảm.
+A **chained weakness** is a situation where multiple weaknesses, misconfigurations, or missing controls combine to form an attack path that can lead to greater impact than any individual point alone. Each point may only create a limited condition, but when chained in the right order, an attacker can cross multiple trust boundaries, escalate privileges, move laterally, or access sensitive assets.
 
-Ví dụ, một dịch vụ có endpoint fetch URL chỉ cho phép truy cập từ mạng nội bộ. Riêng việc fetch URL có thể được xem là chức năng hợp lệ. Nhưng nếu endpoint không hạn chế destination, workload có quyền truy cập metadata service, credential trả về có scope rộng và storage account cho phép đọc dữ liệu nhạy cảm, các điểm yếu có thể kết hợp thành một attack path từ request bên ngoài tới dữ liệu nội bộ.
+For example, a service has a URL-fetch endpoint restricted to internal network access. URL fetching alone might be considered legitimate functionality. However, if the endpoint does not restrict destinations, the workload can access the metadata service, the returned credentials have broad scope, and the storage account permits reading sensitive data, these weaknesses can combine into an attack path from an external request to internal data.
 
-Chained weakness thuộc phạm vi **attack path** vì đánh giá bảo mật cần xem attacker có thể đi từ vị trí ban đầu tới mục tiêu bằng cách kết hợp những điều kiện nào. Việc chỉ đếm CVE hoặc lỗi cấu hình riêng lẻ có thể bỏ sót rủi ro tổng hợp.
+Chained weaknesses belong to the **attack path** domain because security evaluation must examine how an attacker can progress from an initial position to a target by combining conditions. Counting individual CVEs or misconfigurations in isolation can miss cumulative risk.
 
-### 1.1. Weakness, vulnerability và attack path
+### 1.1. Weakness, vulnerability, and attack path
 
-- **Weakness:** điểm yếu trong thiết kế, triển khai, cấu hình, vận hành hoặc kiểm soát.
-- **Vulnerability:** điểm yếu có thể bị khai thác trong một sản phẩm hoặc hệ thống cụ thể.
-- **Attack path:** chuỗi bước hoặc quan hệ cho phép đi từ điểm khởi đầu tới tài sản hoặc mục tiêu.
-- **Chained weakness:** nhiều weakness liên kết thành một path có ý nghĩa bảo mật.
-- **Impact:** hậu quả nếu path được thực hiện, như lộ dữ liệu, thay đổi quyền, gián đoạn hoặc chiếm quyền.
+- **Weakness:** a flaw in design, implementation, configuration, operations, or controls.
+- **Vulnerability:** a weakness that can be exploited in a specific product or system.
+- **Attack path:** a sequence of steps or relationships enabling movement from a starting point to an asset or goal.
+- **Chained weakness:** multiple weaknesses linked into a security-relevant path.
+- **Impact:** the consequence if the path is executed, such as data exposure, privilege modification, disruption, or takeover.
 
-Một attack path có thể gồm vulnerability đã biết, misconfiguration, quyền quá rộng, thiếu segmentation, trust assumption và thao tác vận hành. Không phải mọi mắt xích đều là CVE.
+An attack path can include known vulnerabilities, misconfigurations, excessive permissions, missing segmentation, trust assumptions, and operational actions. Not every link in the chain is a CVE.
 
-### 1.2. Vì sao điểm yếu riêng lẻ có thể bị đánh giá thấp?
+### 1.2. Why can individual weaknesses be underestimated?
 
-Một lỗi có thể bị phân loại mức thấp vì cần có một điều kiện khác trước đó. Một service account có quyền rộng có thể chưa tạo rủi ro lớn nếu không có đường gọi nó từ vùng không tin cậy. Một endpoint có thể không nguy hiểm nếu destination được allowlist. Nhưng khi các điều kiện này cùng xuất hiện, tác động của toàn chuỗi có thể tăng mạnh.
+A flaw might be rated low severity because it requires another preceding condition. A service account with broad permissions might not pose major risk if there is no path calling it from an untrusted zone. An endpoint might not be dangerous if destinations are allowlisted. Yet when these conditions appear together, the impact of the entire chain can increase sharply.
 
-### 1.3. Chuỗi là giả thuyết cần kiểm chứng
+### 1.3. A chain is a hypothesis that needs verification
 
-Một sơ đồ có thể mô tả đường đi có vẻ hợp lý nhưng không chứng minh đường đó khả thi. Cần kiểm tra điều kiện, quyền, network route, policy và hành vi runtime. Ghi rõ mắt xích đã xác nhận, mắt xích suy luận và dữ kiện còn thiếu.
+A diagram may depict a plausible path, but it does not prove that the path is feasible. You must check conditions, permissions, network routes, policies, and runtime behavior. Explicitly record confirmed links, inferred links, and missing facts.
 
-## 2. Một weakness đơn lẻ và chuỗi weakness
+## 2. Single weakness vs. chained weakness
 
-Một weakness đơn lẻ thường được phân tích theo nguyên nhân, điều kiện khai thác và tác động trực tiếp. Chained weakness cần phân tích thêm quan hệ giữa các weakness.
+A single weakness is usually analyzed by root cause, exploitation conditions, and direct impact. A chained weakness additionally requires analyzing the relationships between weaknesses.
 
-| Góc nhìn | Weakness đơn lẻ | Chained weakness |
+| Perspective | Single weakness | Chained weakness |
 |---|---|---|
-| Đơn vị phân tích | Một lỗi hoặc control gap | Nhiều node và edge liên kết |
-| Điều kiện | Preconditions của một lỗi | Điều kiện của từng bước và toàn chuỗi |
-| Quyền | Quyền tại một thành phần | Quyền thay đổi qua các boundary |
-| Exposure | Exposure của một asset | Reachability từ điểm đầu tới mục tiêu |
-| Impact | Hậu quả trực tiếp | Tác động tích lũy và blast radius |
-| Remediation | Sửa lỗi tại một nơi | Phá một hoặc nhiều cạnh trọng yếu |
-| Verification | Retest một control | Retest đường đi end-to-end |
+| Unit of analysis | One flaw or control gap | Multiple linked nodes and edges |
+| Conditions | Preconditions of one flaw | Conditions of each step and the full chain |
+| Privileges | Privileges at one component | Privileges changing across boundaries |
+| Exposure | Exposure of one asset | Reachability from start to target |
+| Impact | Direct consequence | Cumulative impact and blast radius |
+| Remediation | Fix flaw in one place | Break one or more critical edges |
+| Verification | Retest one control | Retest the path end-to-end |
 
-### 2.1. Ví dụ đơn giản
+### 2.1. Simple example
 
-- Một API thiếu kiểm tra ownership cho phép user đọc resource cùng tenant khác.
-- Một service nội bộ có quyền đọc dữ liệu của nhiều tenant.
-- API gọi service nội bộ bằng identity rộng mà không truyền caller scope.
+- An API lacks ownership checks, allowing a user to read resources of another user in the same tenant.
+- An internal service has permission to read data across multiple tenants.
+- The API calls the internal service using a broad identity without forwarding caller scope.
 
-Khi ba điều kiện kết hợp, một lỗi kiểm tra ownership ở lớp ngoài có thể trở thành đường đọc dữ liệu xuyên tenant thông qua quyền của service. Việc đánh giá từng component riêng có thể không thể hiện đầy đủ tác động.
+When these three conditions combine, an outer-layer ownership check flaw can become a cross-tenant data access path through the service's privileges. Evaluating each component separately may fail to show the full impact.
 
-### 2.2. Không cộng điểm một cách máy móc
+### 2.2. Do not mechanically sum scores
 
-Không nên cộng CVSS của các weakness để tạo ra một “điểm chain”. Cần mô tả quan hệ nhân quả, khả năng tiếp cận, xác suất điều kiện xảy ra và tác động cuối. Một mắt xích không thể thực hiện có thể làm toàn path không khả thi; một mắt xích có nhiều đường thay thế có thể khiến path vẫn tồn tại dù đã sửa một lỗi.
+Do not add CVSS scores of weaknesses to produce a "chain score." Describe causal relationships, reachability, likelihood of conditions occurring, and final impact. An infeasible link can render the entire path infeasible; a link with multiple alternative routes can keep the path viable even after fixing one flaw.
 
-## 3. Cấu trúc của một attack chain
+## 3. Structure of an attack chain
 
-Một chain thường gồm điểm khởi đầu, điều kiện tiền đề, các bước chuyển tiếp, boundary và mục tiêu.
+A chain typically consists of a starting point, preconditions, transition steps, boundaries, and a target.
 
-### 3.1. Các thành phần
+### 3.1. Components
 
-- **Entry condition:** vị trí hoặc khả năng ban đầu của attacker, như truy cập Internet, tài khoản user hoặc quyền trong một workload.
-- **Precondition:** điều kiện cần có để bước kế tiếp xảy ra.
-- **Weakness node:** vulnerability, misconfiguration, trust assumption hoặc control gap.
-- **Transition edge:** quan hệ cho phép di chuyển từ node này sang node khác.
-- **Privilege change:** thay đổi principal, role, token hoặc quyền hiệu lực.
-- **Boundary crossing:** vượt qua ranh giới network, tenant, account hoặc privilege.
-- **Target:** tài sản, dữ liệu hoặc chức năng mà attacker muốn tác động.
-- **Impact:** hậu quả cuối cùng và phạm vi ảnh hưởng.
+- **Entry condition:** initial position or capability of the attacker, such as Internet access, a user account, or foothold inside a workload.
+- **Precondition:** condition required for the next step to occur.
+- **Weakness node:** vulnerability, misconfiguration, trust assumption, or control gap.
+- **Transition edge:** relationship enabling movement from one node to another.
+- **Privilege change:** change in principal, role, token, or effective permissions.
+- **Boundary crossing:** crossing a network, tenant, account, or privilege boundary.
+- **Target:** asset, data, or capability the attacker wants to affect.
+- **Impact:** final consequence and scope of effect.
 
-### 3.2. Ví dụ mô hình
+### 3.2. Model example
 
 ~~~text
 External request
@@ -106,237 +106,237 @@ Sensitive storage accessible
 Data disclosure
 ~~~
 
-Sơ đồ chỉ là giả thuyết phân tích. Mỗi cạnh phải được chứng minh bằng cấu hình, identity, route, policy hoặc test trong phạm vi được phép.
+The diagram is only an analytical hypothesis. Every edge must be proven via configuration, identity, routes, policies, or testing within an approved scope.
 
-### 3.3. Điều kiện AND và OR
+### 3.3. AND and OR conditions
 
-Một path có thể cần nhiều điều kiện đồng thời (AND), ví dụ endpoint phải public, SSRF phải tới được metadata và role phải có quyền đọc storage. Cũng có thể có nhiều lựa chọn thay thế (OR), ví dụ attacker có thể vào cùng service qua API hoặc qua worker message. Ghi rõ logic điều kiện để tránh đánh giá sai xác suất.
+A path may require multiple simultaneous conditions (AND), for instance the endpoint must be public, SSRF must reach metadata, and the role must have storage read permissions. There can also be multiple alternatives (OR), such as reaching the same service via an API or via a worker message. Clearly document condition logic to avoid misjudging probability.
 
-### 3.4. Path và attack tree
+### 3.4. Paths and attack trees
 
-Attack tree bắt đầu từ mục tiêu và chia nhỏ các cách đạt mục tiêu. Attack graph mô tả node, edge và quan hệ giữa nhiều tài sản. Hai cách có thể bổ trợ nhau: tree giúp khám phá mục tiêu, graph giúp liên kết tài sản và quyền thực tế.
+An attack tree starts from the goal and decomposes ways to achieve it. An attack graph describes nodes, edges, and relationships across multiple assets. Both can complement each other: trees help explore goals, while graphs help link real assets and permissions.
 
-## 4. Inventory tài sản và weakness liên quan
+## 4. Inventorying assets and related weaknesses
 
-Không thể dựng chain đáng tin nếu thiếu inventory asset, identity và luồng dữ liệu.
+A reliable chain cannot be constructed without an inventory of assets, identities, and data flows.
 
-### 4.1. Nhóm tài sản
+### 4.1. Asset groups
 
-- Public endpoint, web application và API.
-- Internal service, worker và message consumer.
-- Identity provider, workload identity và service account.
-- Network segment, gateway, proxy và private endpoint.
-- Database, object storage, cache, queue và backup.
-- Build pipeline, secret store, registry và deployment controller.
-- Admin plane, management API và support tooling.
-- External integration, partner service và SaaS.
+- Public endpoints, web applications, and APIs.
+- Internal services, workers, and message consumers.
+- Identity providers, workload identities, and service accounts.
+- Network segments, gateways, proxies, and private endpoints.
+- Databases, object storage, caches, queues, and backups.
+- Build pipelines, secret stores, registries, and deployment controllers.
+- Admin planes, management APIs, and support tooling.
+- External integrations, partner services, and SaaS.
 
-### 4.2. Weakness cần liên kết
+### 4.2. Weaknesses to link
 
-- Input validation yếu hoặc parser dễ tổn thương.
-- Authentication, authorization hoặc session control thiếu.
-- Role, permission hoặc service identity quá rộng.
-- Network egress hoặc segmentation chưa chặt.
-- Secret exposure, credential reuse hoặc token audience sai.
-- Trust relationship không giới hạn.
-- Debug interface hoặc management endpoint bị expose.
-- Logging, alert hoặc response không đủ.
-- Backup, cache hoặc temporary copy có quyền rộng.
-- Quy trình approval hoặc change control bị bỏ qua.
+- Weak input validation or vulnerable parsers.
+- Missing authentication, authorization, or session controls.
+- Overly broad roles, permissions, or service identities.
+- Loose network egress or segmentation.
+- Secret exposure, credential reuse, or wrong token audience.
+- Unbounded trust relationships.
+- Exposed debug interfaces or management endpoints.
+- Insufficient logging, alerting, or response.
+- Overly permissive backups, caches, or temporary copies.
+- Bypassed approval or change-control workflows.
 
-### 4.3. Context của asset
+### 4.3. Asset context
 
-Với mỗi asset, ghi owner, environment, exposure, data classification, principal, dependency, network zone, business criticality và control hiện có. Một service test và một production control plane có thể có cùng loại weakness nhưng impact rất khác nhau.
+For each asset, record owner, environment, exposure, data classification, principal, dependencies, network zone, business criticality, and existing controls. A test service and a production control plane can share the same weakness type yet have vastly different impacts.
 
-### 4.4. Nguồn dữ liệu
+### 4.4. Data sources
 
-Kết hợp inventory, cloud configuration, identity policy, route map, SBOM, vulnerability scanner, network flow, deployment manifest và runtime telemetry. Không coi một nguồn đơn lẻ là đầy đủ hoặc luôn mới nhất.
+Combine inventories, cloud configurations, identity policies, route maps, SBOMs, vulnerability scanners, network flows, deployment manifests, and runtime telemetry. Do not treat any single source as complete or always up to date.
 
-## 5. Trust boundary và điều kiện chuyển tiếp
+## 5. Trust boundaries and transition conditions
 
-Một attack chain thường trở nên nguy hiểm khi dữ liệu hoặc quyền vượt qua boundary mà không được kiểm tra lại.
+An attack chain often becomes dangerous when data or privileges cross a boundary without being re-verified.
 
-### 5.1. Boundary thường gặp
+### 5.1. Common boundaries
 
-- Internet sang public application.
-- Public application sang internal service.
-- User identity sang service identity.
-- Tenant A sang tenant B.
-- Workload account sang cloud control plane.
-- Build environment sang artifact registry.
-- Production data sang analytics hoặc vendor.
-- Application zone sang management network.
+- Internet to public application.
+- Public application to internal service.
+- User identity to service identity.
+- Tenant A to tenant B.
+- Workload account to cloud control plane.
+- Build environment to artifact registry.
+- Production data to analytics or vendor.
+- Application zone to management network.
 
-### 5.2. Edge cần chứng minh
+### 5.2. Edges to prove
 
-Mỗi edge nên ghi:
+Each edge should document:
 
-- Source principal hoặc vị trí.
+- Source principal or location.
 - Destination asset.
-- Protocol và route.
-- Authentication và authorization.
-- Data hoặc capability được chuyển.
-- Điều kiện cấu hình cần thiết.
-- Evidence và thời điểm kiểm tra.
-- Control có thể chặn edge.
+- Protocol and route.
+- Authentication and authorization.
+- Data or capability transferred.
+- Required configuration conditions.
+- Evidence and verification timestamp.
+- Controls capable of blocking the edge.
 
-### 5.3. Trust không truyền tự động
+### 5.3. Trust does not propagate automatically
 
-Một service đã xác thực caller không có nghĩa downstream được phép tin mọi dữ liệu hoặc quyền. Caller context cần được giữ hoặc chuyển qua delegation hợp lệ. Destination phải kiểm tra scope của action và resource.
+A service having authenticated a caller does not mean downstream services may trust all data or privileges. Caller context must be preserved or transferred through valid delegation. The destination must enforce action and resource scopes.
 
-### 5.4. Boundary crossing và privilege amplification
+### 5.4. Boundary crossing and privilege amplification
 
-Khi một service dùng quyền mạnh hơn caller, chain có thể khuếch đại privilege. Phân tích xem quyền được cấp theo caller, theo job hay theo service account. Nếu downstream chỉ thấy service principal chung, cần cơ chế giữ actor context và policy delegation.
+When a service uses stronger privileges than the caller, the chain can amplify privilege. Analyze whether permissions are evaluated by caller, by job, or by service account. If downstream only sees a shared service principal, mechanisms are needed to preserve actor context and policy delegation.
 
-## 6. Reachability và precondition
+## 6. Reachability and preconditions
 
-Một weakness chỉ góp phần vào chain nếu attacker có thể đạt tới nó trong điều kiện thực tế.
+A weakness only contributes to a chain if an attacker can reach it under real conditions.
 
 ### 6.1. Reachability
 
-Đánh giá network path, route, authentication, feature flag, runtime state và input source. Một port mở trong cấu hình không chứng minh nó có thể truy cập từ Internet nếu network ACL hoặc gateway chặn; ngược lại, route private có thể truy cập được từ workload bị compromise.
+Assess network paths, routes, authentication, feature flags, runtime state, and input sources. An open port in configuration does not prove Internet reachability if a network ACL or gateway blocks it; conversely, a private route may be reachable from a compromised workload.
 
 ### 6.2. Preconditions
 
-Ví dụ:
+Examples:
 
-- Attacker cần tài khoản user hợp lệ.
-- Endpoint phải được bật trong production.
-- Một feature hoặc parser phải được sử dụng.
-- Workload cần quyền truy cập metadata hoặc storage.
-- Credential phải còn hiệu lực.
-- Destination phải cho phép principal đó.
-- Một operator cần thực hiện thao tác hoặc approval bị lạm dụng.
+- The attacker needs a valid user account.
+- The endpoint must be enabled in production.
+- A specific feature or parser must be in use.
+- The workload needs access to metadata or storage.
+- The credential must still be valid.
+- The destination must allow that principal.
+- An operator must perform an action or an approval must be abused.
 
-### 6.3. Preconditions có thể thay đổi
+### 6.3. Preconditions can change
 
-Feature flag, deployment, role assignment, firewall, DNS, route và vendor integration có thể thay đổi. Một path không khả thi hôm nay có thể xuất hiện sau một release hoặc thay đổi cấu hình.
+Feature flags, deployments, role assignments, firewalls, DNS, routes, and vendor integrations can change. A path that is infeasible today may emerge after a release or configuration change.
 
-### 6.4. Không nhầm khả năng với bằng chứng
+### 6.4. Do not confuse possibility with evidence
 
-Ghi trạng thái từng điều kiện: confirmed, inferred, unknown hoặc disproven. Không gán “confirmed” chỉ vì một tool báo finding hoặc một sơ đồ kiến trúc cho thấy kết nối có thể tồn tại.
+Record the status of each condition: confirmed, inferred, unknown, or disproved. Do not mark something "confirmed" merely because a scanner reported a finding or an architecture diagram shows a connection could exist.
 
-## 7. Identity và privilege chaining
+## 7. Identity and privilege chaining
 
-Identity thường là mắt xích giúp attacker chuyển từ một foothold giới hạn sang tài sản có quyền cao hơn.
+Identity is often the link that lets an attacker move from a limited foothold to higher-privilege assets.
 
-### 7.1. Principal transition
+### 7.1. Principal transitions
 
-Một chain có thể đi qua:
+A chain may pass through:
 
-- User token tới API.
-- API tới service account.
-- Service account tới cloud role.
-- Cloud role tới storage hoặc secret manager.
-- Operator session tới management API.
-- CI identity tới registry hoặc deployment controller.
+- User token to API.
+- API to service account.
+- Service account to cloud role.
+- Cloud role to storage or secret manager.
+- Operator session to management API.
+- CI identity to registry or deployment controller.
 
-Mỗi transition cần xác định identity được xác minh và quyền được cấp.
+Each transition requires identifying the verified identity and the granted permissions.
 
 ### 7.2. Over-permission
 
-Một service account có quyền rộng làm tăng tác động khi bất kỳ input hoặc service nào có thể kích hoạt nó. Quyền nên giới hạn theo resource, action, tenant, environment và thời gian.
+A broad service account increases impact when any input or service can trigger it. Permissions should be restricted by resource, action, tenant, environment, and time.
 
 ### 7.3. Token confusion
 
-Token có thể bị chấp nhận sai audience, issuer hoặc scope. Không chuyển tiếp token nguyên bản qua mọi service. Dùng token exchange hoặc delegation có giới hạn khi cần giữ user context.
+Tokens may be accepted with the wrong audience, issuer, or scope. Do not forward raw tokens across every service. Use token exchange or scoped delegation when user context must be preserved.
 
 ### 7.4. Credential exposure
 
-Secret trong log, environment, metadata, file tạm hoặc build artifact có thể tạo bước chuyển sang identity khác. Khi đánh giá chain, xác định credential nào có thể được đọc bởi process và credential đó thực sự cấp quyền gì.
+Secrets in logs, environments, metadata, temporary files, or build artifacts can create a transition to another identity. When assessing a chain, determine which credentials a process can read and what those credentials actually authorize.
 
-### 7.5. Break the identity chain
+### 7.5. Breaking the identity chain
 
-- Dùng workload identity riêng.
-- Giới hạn scope và lifetime.
-- Tách role theo service và task.
-- Yêu cầu audience cụ thể.
-- Kiểm tra delegated authorization tại destination.
-- Rotate/revoke credential khi có dấu hiệu compromise.
-- Audit grant, assume-role và token exchange.
+- Use dedicated workload identities.
+- Limit scope and lifetime.
+- Separate roles by service and task.
+- Require specific audiences.
+- Enforce delegated authorization at the destination.
+- Rotate/revoke credentials upon signs of compromise.
+- Audit grants, role assumptions, and token exchanges.
 
-## 8. Network pivot và lateral movement
+## 8. Network pivots and lateral movement
 
-Sau khi có foothold, attacker có thể tìm cách truy cập service hoặc network segment khác.
+After gaining a foothold, an attacker may look for ways to reach other services or network segments.
 
-### 8.1. Network pivot
+### 8.1. Network pivots
 
-Một workload có thể có nhiều interface hoặc route: public ingress, internal API, database subnet và cloud metadata. Nếu workload bị kiểm soát, các kết nối hợp lệ của nó có thể trở thành đường đi tiếp theo.
+A workload may have multiple interfaces or routes: public ingress, internal APIs, database subnets, and cloud metadata. If the workload is controlled, its legitimate connections can become subsequent steps in the path.
 
 ### 8.2. Segmentation
 
-Tách public, application, data, management và build zone. Chỉ cho phép flow cần thiết theo source, destination, protocol và identity. Kiểm tra cả ingress lẫn egress.
+Separate public, application, data, management, and build zones. Allow only necessary flows by source, destination, protocol, and identity. Inspect both ingress and egress.
 
 ### 8.3. Egress control
 
-Allowlist destination, hạn chế unrestricted Internet và chặn metadata/control endpoint không cần thiết. Kiểm soát DNS, proxy, redirect và private IP access đối với chức năng fetch URL.
+Allowlist destinations, restrict unrestricted Internet access, and block unnecessary metadata/control endpoints. Control DNS, proxies, redirects, and private IP access for URL-fetching features.
 
 ### 8.4. East-west traffic
 
-Traffic giữa service cần authentication, authorization và policy. Không giả định traffic trong cluster hoặc VPC là an toàn. Theo dõi service-to-service access bất thường và destination mới.
+Service-to-service traffic requires authentication, authorization, and policy. Do not assume traffic inside a cluster or VPC is safe. Monitor anomalous service-to-service access and new destinations.
 
-### 8.5. Break the network chain
+### 8.5. Breaking the network chain
 
-Một firewall rule, private endpoint hoặc service mesh policy có thể cắt edge. Tuy nhiên, cần kiểm tra đường thay thế qua proxy, alternate interface, legacy route và account peering.
+A firewall rule, private endpoint, or service mesh policy can sever an edge. However, check for alternative paths through proxies, alternate interfaces, legacy routes, and account peering.
 
-## 9. Data flow và control chaining
+## 9. Data flow and control chaining
 
-Một chuỗi weakness có thể đưa dữ liệu qua nhiều parser, storage và consumer.
+A chain of weaknesses can carry data through multiple parsers, stores, and consumers.
 
-### 9.1. Data path
+### 9.1. Data paths
 
-Ví dụ: file upload → object storage → event notification → parser worker → internal API → database. Mỗi bước có thể thay đổi format, identity, tenant context hoặc quyền.
+For example: file upload → object storage → event notification → parser worker → internal API → database. Each step may change format, identity, tenant context, or permissions.
 
-### 9.2. Control gap
+### 9.2. Control gaps
 
-- Upload kiểm tra extension nhưng worker không kiểm tra content.
-- Event được xác thực nhưng consumer tin tenant ID trong payload.
-- Parser chạy trong worker có quyền truy cập database rộng.
-- Internal API chỉ kiểm tra service identity, không kiểm tra delegated scope.
-- Database query được tạo từ field không được validate.
-- Log ghi raw payload và tạo thêm bản sao nhạy cảm.
+- Upload checks file extension, but the worker does not check content.
+- Event is authenticated, but the consumer trusts a tenant ID inside the payload.
+- Parser runs in a worker with broad database access.
+- Internal API checks only service identity, not delegated scope.
+- Database query is constructed from unvalidated fields.
+- Logs record raw payloads, creating additional sensitive copies.
 
 ### 9.3. End-to-end validation
 
-Mỗi consumer cần xác minh contract, provenance và authorization. Không coi validation ở source là bảo đảm cho mọi sink sau nhiều bước transform.
+Each consumer must verify contracts, provenance, and authorization. Do not treat validation at the source as a guarantee for every sink after multiple transformation steps.
 
 ### 9.4. Data lineage
 
-Gắn correlation ID, source ID, transformation version và destination. Khi một mắt xích bị compromise, lineage giúp xác định dữ liệu đã đi tới đâu và bản sao nào cần xử lý.
+Attach correlation ID, source ID, transformation version, and destination. When one link is compromised, lineage helps identify where data went and which copies need remediation.
 
-## 10. Control dependency và failure mode
+## 10. Control dependencies and failure modes
 
-Một chuỗi có thể phụ thuộc vào nhiều control cùng hoạt động.
+A chain may rely on multiple controls working together.
 
-### 10.1. Preventive control
+### 10.1. Preventive controls
 
-Ngăn một bước xảy ra: authentication, authorization, validation, segmentation, egress policy, sandbox hoặc deny-by-default.
+Prevent a step from occurring: authentication, authorization, validation, segmentation, egress policy, sandboxing, or deny-by-default.
 
-### 10.2. Detective control
+### 10.2. Detective controls
 
-Phát hiện bước đang diễn ra: audit, anomaly detection, network flow alert, identity event, file scan hoặc runtime telemetry.
+Detect a step in progress: audits, anomaly detection, network flow alerts, identity events, file scanning, or runtime telemetry.
 
-### 10.3. Responsive control
+### 10.3. Responsive controls
 
-Giảm tác động sau khi phát hiện: revoke token, isolate workload, disable route, quarantine data, rotate key hoặc rollback release.
+Reduce impact after detection: revoke tokens, isolate workloads, disable routes, quarantine data, rotate keys, or roll back releases.
 
 ### 10.4. Common-mode failure
 
-Nhiều control có thể phụ thuộc cùng identity provider, policy engine, DNS hoặc administrator. Nếu dependency chung bị compromise hoặc unavailable, nhiều lớp kiểm soát có thể thất bại cùng lúc. Đánh giá độc lập và failure domain của control.
+Multiple controls may depend on the same identity provider, policy engine, DNS, or administrator. If the shared dependency is compromised or unavailable, multiple control layers can fail simultaneously. Evaluate control independence and failure domains.
 
-### 10.5. Control không phải cạnh vĩnh viễn
+### 10.5. Controls are not permanent edges
 
-Một control có thể bị bypass bởi alternate route, exception, misconfiguration hoặc drift. Ghi owner, evidence, test date và điều kiện hiệu lực cho mỗi control.
+A control can be bypassed via alternate routes, exceptions, misconfigurations, or drift. Record owner, evidence, test date, and validity conditions for each control.
 
-## 11. Attack graph và cách biểu diễn
+## 11. Attack graphs and representation
 
-Attack graph giúp thể hiện quan hệ giữa asset, weakness, identity, boundary và mục tiêu.
+An attack graph helps visualize relationships among assets, weaknesses, identities, boundaries, and targets.
 
-### 11.1. Node và edge
+### 11.1. Nodes and edges
 
-Node có thể đại diện cho principal, asset, vulnerability, trust boundary hoặc target. Edge biểu diễn quan hệ như can-call, can-read, can-write, can-assume, can-route, can-decrypt hoặc can-trigger.
+Nodes can represent principals, assets, vulnerabilities, trust boundaries, or targets. Edges represent relationships such as can-call, can-read, can-write, can-assume, can-route, can-decrypt, or can-trigger.
 
-### 11.2. Ví dụ graph
+### 11.2. Graph example
 
 ~~~text
 [External user]
@@ -365,302 +365,302 @@ Node có thể đại diện cho principal, asset, vulnerability, trust boundary
 [Confidential dataset]
 ~~~
 
-Graph cần kèm điều kiện, scope và evidence. Không thể hiện một edge chỉ vì hai asset có kết nối mạng; cần xác định principal và action được phép.
+The graph must include conditions, scope, and evidence. Do not draw an edge merely because two assets have network connectivity; specify the principal and permitted actions.
 
-### 11.3. Attack graph có điều kiện
+### 11.3. Conditional attack graphs
 
-Dùng AND/OR node hoặc annotation để biểu diễn nhiều điều kiện. Ví dụ path chỉ khả thi khi endpoint public, SSRF filter bị bypass, metadata credential được cấp và role có quyền đọc dataset. Nếu một điều kiện không đúng, path cần được đánh dấu không khả thi trong phạm vi hiện tại.
+Use AND/OR nodes or annotations to represent multiple conditions. For example, a path is feasible only if the endpoint is public, the SSRF filter is bypassed, metadata credentials are issued, and the role has permission to read the dataset. If any condition does not hold, mark the path infeasible within the current scope.
 
-### 11.4. Graph thay đổi theo thời gian
+### 11.4. Graphs change over time
 
-Gắn timestamp hoặc version cho node/edge. Khi role, route, image, policy hoặc exposure thay đổi, cập nhật graph. Một graph cũ không nên được dùng làm bằng chứng trạng thái hiện tại.
+Attach timestamps or versions to nodes/edges. When roles, routes, images, policies, or exposure change, update the graph. A stale graph should not be used as evidence of current state.
 
-## 12. Đánh giá rủi ro của toàn chuỗi
+## 12. Evaluating risk of the entire chain
 
-Đánh giá chain dựa trên khả năng đi tới mục tiêu và tác động tổng hợp.
+Evaluate a chain based on the likelihood of reaching the target and the cumulative impact.
 
-### 12.1. Các yếu tố chính
+### 12.1. Key factors
 
-- Entry exposure và attacker capability.
-- Số lượng và độ khó của precondition.
-- Reachability từng node và edge.
-- Exploitability và độ tin cậy của evidence.
-- Privilege gained tại từng bước.
-- Sensitivity và criticality của target.
-- Blast radius theo tenant, account, region và service.
-- Khả năng phát hiện và thời gian response.
-- Đường thay thế nếu một edge bị chặn.
-- Chi phí và thời gian để khôi phục.
+- Entry exposure and attacker capability.
+- Number and difficulty of preconditions.
+- Reachability of each node and edge.
+- Exploitability and reliability of evidence.
+- Privilege gained at each step.
+- Target sensitivity and criticality.
+- Blast radius across tenants, accounts, regions, and services.
+- Detection capability and response time.
+- Alternative paths if one edge is blocked.
+- Cost and time to recover.
 
-### 12.2. Đánh giá định tính
+### 12.2. Qualitative assessment
 
-Có thể phân loại chain theo mức thấp, trung bình, cao hoặc nghiêm trọng với rationale. Một chain có public entry, exploit đã biết, identity privilege rộng và target nhạy cảm thường cần ưu tiên cao. Một chain cần nhiều điều kiện không tồn tại và có control đã kiểm chứng có thể được xếp thấp hơn.
+Chains can be classified as low, medium, high, or critical with a rationale. A chain with public entry, a known exploit, broad identity privileges, and a sensitive target usually warrants high priority. A chain requiring multiple nonexistent conditions with verified controls may rank lower.
 
-### 12.3. Không nhân hoặc cộng điểm tùy tiện
+### 12.3. Do not multiply or add scores arbitrarily
 
-Các điểm CVSS, EPSS hoặc risk score của từng node không thể cộng trực tiếp thành score của chain. Chúng là tín hiệu đầu vào. Ghi rõ giả định, uncertainty và lý do xếp hạng.
+Node-level CVSS, EPSS, or risk scores cannot simply be summed into a chain score. They are input signals. Explicitly document assumptions, uncertainty, and rating rationale.
 
 ### 12.4. Path criticality
 
-Một edge có thể là single point of failure cho chain. Nếu edge đó có nhiều alternative path, sửa một control có thể không giảm risk đáng kể. Ưu tiên các control cắt được nhiều path hoặc bảo vệ target khỏi nhiều nguồn.
+An edge can be a single point of failure for a chain. If that edge has multiple alternative paths, fixing one control may not significantly reduce risk. Prioritize controls that sever multiple paths or protect the target from multiple sources.
 
-## 13. Discovery và phân tích chained weakness
+## 13. Discovery and analysis of chained weaknesses
 
-Phân tích cần kết hợp kỹ thuật, cấu hình và ngữ cảnh vận hành.
+Analysis must combine technical, configuration, and operational context.
 
-### 13.1. Nguồn discovery
+### 13.1. Discovery sources
 
-- Vulnerability scanner và SCA.
-- Cloud posture/configuration assessment.
-- Identity entitlement và permission analysis.
-- Network flow log và service map.
-- API inventory và route discovery.
-- Data flow diagram và threat model.
-- Container image, SBOM và runtime inventory.
-- Audit log, alert và incident history.
-- Penetration test và red team evidence trong phạm vi được phép.
+- Vulnerability scanners and SCA.
+- Cloud posture/configuration assessments.
+- Identity entitlement and permission analysis.
+- Network flow logs and service maps.
+- API inventories and route discovery.
+- Data flow diagrams and threat models.
+- Container images, SBOMs, and runtime inventories.
+- Audit logs, alerts, and incident history.
+- Penetration tests and red team evidence within approved scope.
 
-### 13.2. Correlate finding
+### 13.2. Correlating findings
 
-Liên kết finding theo asset, identity, network route, data flow và target. Ví dụ một finding SSRF cần kết hợp với metadata access, workload role và storage permission để đánh giá path.
+Link findings by asset, identity, network route, data flow, and target. For example, an SSRF finding must be combined with metadata access, workload roles, and storage permissions to evaluate the path.
 
 ### 13.3. Manual validation
 
-Xác minh cấu hình thực tế, policy evaluation, token scope, network route và handler behavior. Scanner có thể phát hiện từng node nhưng không hiểu toàn bộ điều kiện chain.
+Verify actual configurations, policy evaluation, token scopes, network routes, and handler behavior. Scanners can detect individual nodes, but do not understand full chain conditions.
 
-### 13.4. Ghi confidence
+### 13.4. Recording confidence
 
-- Confirmed: có evidence trực tiếp và tái lập trong phạm vi.
-- Strongly supported: các điều kiện được chứng minh, còn một bước chưa thể test trực tiếp.
-- Hypothesis: dựa trên kiến trúc hoặc finding nhưng thiếu evidence.
-- Disproven: có bằng chứng điều kiện không tồn tại hoặc control chặn path.
+- Confirmed: supported by direct evidence and reproducible within scope.
+- Strongly supported: conditions are proven, with one step not yet directly testable.
+- Hypothesis: based on architecture or findings, but lacking evidence.
+- Disproved: evidence shows a condition does not exist or a control blocks the path.
 
-Không gộp hypothesis vào confirmed finding.
+Do not merge hypotheses into confirmed findings.
 
-## 14. Ưu tiên phá vỡ chuỗi
+## 14. Prioritizing chain disruption
 
-Không phải lúc nào cũng cần sửa mọi weakness cùng lúc. Mục tiêu là loại bỏ hoặc giảm các cạnh làm chain khả thi và bảo vệ target.
+It is not always necessary to fix every weakness simultaneously. The goal is to eliminate or reduce edges that make the chain feasible and to protect the target.
 
-### 14.1. Breakpoint
+### 14.1. Breakpoints
 
-Breakpoint là node hoặc edge mà khi được sửa, path không còn đi tới mục tiêu theo điều kiện hiện tại. Ví dụ:
+A breakpoint is a node or edge that, once fixed, prevents the path from reaching the target under current conditions. Examples:
 
-- Giới hạn URL fetch tới destination allowlist.
-- Chặn workload truy cập metadata endpoint.
-- Thu hẹp role để không đọc dataset nhạy cảm.
-- Yêu cầu delegated authorization tại destination.
-- Tách parser khỏi service có quyền cao.
-- Thêm approval cho cross-tenant export.
+- Restrict URL fetch to an allowlist of destinations.
+- Block workload access to the metadata endpoint.
+- Narrow the role so it cannot read the sensitive dataset.
+- Require delegated authorization at the destination.
+- Isolate the parser from high-privilege services.
+- Add approval for cross-tenant exports.
 
 ### 14.2. Defense in depth
 
-Một chain quan trọng nên có nhiều lớp kiểm soát độc lập: input validation, identity, authorization, segmentation, resource policy, monitoring và response. Không phụ thuộc một WAF hoặc một firewall rule duy nhất.
+A critical chain should have multiple independent control layers: input validation, identity, authorization, segmentation, resource policies, monitoring, and response. Do not rely on a single WAF or firewall rule.
 
-### 14.3. Least privilege và blast-radius reduction
+### 14.3. Least privilege and blast-radius reduction
 
-Giảm quyền của workload, tách tenant, giới hạn data scope và giảm thời gian sống của credential. Ngay cả khi một node bị compromise, attacker không nên có quyền truy cập toàn bộ hệ thống.
+Reduce workload privileges, isolate tenants, restrict data scopes, and shorten credential lifetimes. Even if one node is compromised, the attacker should not gain access to the entire system.
 
-### 14.4. Remediation theo dependency
+### 14.4. Dependency-driven remediation
 
-Sửa theo thứ tự có thể giảm risk sớm: cắt đường vào, thu hồi quyền rộng, cô lập target, sau đó xử lý root cause và thay đổi dài hạn. Đừng chỉ vá node đầu nếu path còn đường khác.
+Remediate in an order that reduces risk early: cut entry paths, revoke broad permissions, isolate targets, then address root causes and long-term architectural changes. Do not patch only the first node if other paths remain.
 
 ### 14.5. Verify after fix
 
-Sau khi sửa, kiểm tra lại graph và các alternative path. Một control mới có thể tạo false confidence nếu edge khác vẫn tồn tại.
+After fixing, re-check the graph and alternative paths. A new control can create false confidence if another edge still exists.
 
-## 15. Kiểm soát preventive để cắt chain
+## 15. Preventive controls to break chains
 
-### 15.1. Input và parser
+### 15.1. Inputs and parsers
 
-- Schema validation và business validation phía server.
-- Canonicalization nhất quán.
-- Parameterized query và output encoding theo context.
-- Parser isolation, size/depth/time limit.
-- Không deserialize type tùy ý.
-- File quarantine và content verification.
+- Server-side schema validation and business validation.
+- Consistent canonicalization.
+- Parameterized queries and context-aware output encoding.
+- Parser isolation and size/depth/time limits.
+- Avoid deserializing arbitrary types.
+- File quarantine and content verification.
 
-### 15.2. Identity và authorization
+### 15.2. Identity and authorization
 
-- MFA/step-up cho thao tác đặc quyền.
-- Workload identity riêng và token audience cụ thể.
-- RBAC/ABAC theo action, resource và tenant.
-- Delegation có scope, expiry và actor context.
-- Không dùng shared administrator credential.
-- Revalidate permission tại destination.
+- MFA/step-up for privileged operations.
+- Dedicated workload identities and specific token audiences.
+- RBAC/ABAC by action, resource, and tenant.
+- Scoped, expiring delegation with actor context.
+- No shared administrator credentials.
+- Revalidate permissions at the destination.
 
-### 15.3. Network và platform
+### 15.3. Network and platform
 
-- Segmentation giữa public, application, data và management.
-- Egress allowlist và metadata endpoint protection.
-- Private endpoint và mTLS khi phù hợp.
-- Harden worker/container và non-root execution.
-- Hạn chế host mount, privileged mode và control socket.
-- Bảo vệ cloud account trust và resource policy.
+- Segmentation between public, application, data, and management zones.
+- Egress allowlists and metadata endpoint protection.
+- Private endpoints and mTLS where appropriate.
+- Hardened workers/containers and non-root execution.
+- Restrict host mounts, privileged mode, and control sockets.
+- Protect cloud account trust and resource policies.
 
-### 15.4. Data và secret
+### 15.4. Data and secrets
 
 - Encryption in transit/at rest.
-- Key scope và rotation.
-- Data minimization và classification propagation.
-- Không ghi secret vào log hoặc artifact.
-- Giới hạn backup, cache và temporary copy.
-- Audit export, decrypt và cross-tenant transfer.
+- Key scoping and rotation.
+- Data minimization and classification propagation.
+- Do not write secrets into logs or artifacts.
+- Restrict backups, caches, and temporary copies.
+- Audit exports, decryptions, and cross-tenant transfers.
 
-## 16. Detective và responsive control
+## 16. Detective and responsive controls
 
-Một chain có thể không bị ngăn hoàn toàn; detection và response giúp hạn chế thời gian và tác động.
+A chain might not be completely prevented; detection and response help limit dwell time and impact.
 
-### 16.1. Detection signal
+### 16.1. Detection signals
 
-- Một principal truy cập nhiều asset không liên quan.
-- Service gọi metadata hoặc management endpoint ngoài baseline.
-- Token exchange hoặc assume-role bất thường.
-- Egress tới destination mới.
-- Nhiều denied authorization trước một lần thành công.
-- Data export hoặc query volume tăng đột biến.
-- Parser crash, worker restart hoặc unusual child process.
-- Secret access ngoài build/deploy window.
-- Policy, role hoặc network rule thay đổi bất thường.
+- A principal accessing multiple unrelated assets.
+- A service calling metadata or management endpoints outside baseline.
+- Unusual token exchanges or role assumptions.
+- Egress to new destinations.
+- Multiple denied authorization attempts followed by a success.
+- Sudden spikes in data export or query volume.
+- Parser crashes, worker restarts, or unusual child processes.
+- Secret access outside build/deploy windows.
+- Unusual changes to policies, roles, or network rules.
 
 ### 16.2. Correlation
 
-Liên kết request ID, actor, workload identity, trace ID, job ID và resource ID. Một alert riêng lẻ có thể không đáng kể; chuỗi sự kiện theo thời gian có thể cho thấy privilege transition.
+Link request IDs, actors, workload identities, trace IDs, job IDs, and resource IDs. A single alert might be insignificant; a sequence of events over time can reveal a privilege transition.
 
-### 16.3. Response action
+### 16.3. Response actions
 
-Chuẩn bị runbook để revoke token, disable route, block egress, isolate workload, quarantine data, rotate key và preserve evidence. Xác định ai có quyền thực hiện và cách tránh làm mất dữ liệu điều tra.
+Prepare runbooks to revoke tokens, disable routes, block egress, isolate workloads, quarantine data, rotate keys, and preserve evidence. Define who is authorized to execute them and how to avoid destroying investigative data.
 
 ### 16.4. Detection coverage
 
-Đo thời gian từ bước đầu tới alert và response. Nếu log chỉ tồn tại ở từng service mà không có correlation, tổ chức có thể không nhìn thấy chuỗi. Kiểm tra cả nguồn log, clock synchronization, retention và quyền sửa log.
+Measure time from the first step to alert and response. If logs only exist within individual services without correlation, the organization may not see the chain. Verify log sources, clock synchronization, retention, and log modification permissions.
 
-## 17. Temporal chain, race condition và configuration drift
+## 17. Temporal chains, race conditions, and configuration drift
 
-Một số chain chỉ khả thi trong một khoảng thời gian hoặc khi các trạng thái thay đổi không đồng bộ.
+Some chains are only feasible within a time window or when states change asynchronously.
 
 ### 17.1. Time-of-check to time-of-use
 
-Quyền có thể được kiểm tra lúc tạo job nhưng bị thu hồi trước khi worker thực thi. Hoặc resource được authorize rồi owner thay đổi trước khi update. Xác định thời điểm policy có hiệu lực và revalidate tại thao tác nhạy cảm.
+Permissions may be checked at job creation time but revoked before the worker executes. Or a resource may be authorized and then change ownership before an update. Determine when policies take effect and revalidate at sensitive operations.
 
-### 17.2. Stale token và stale cache
+### 17.2. Stale tokens and stale caches
 
-Token, cache hoặc permission snapshot có thể tồn tại sau khi role bị thu hồi. Giới hạn lifetime, hỗ trợ revocation và invalidation. Không để stale authorization kéo dài chain.
+Tokens, caches, or permission snapshots may persist after a role is revoked. Limit lifetimes, support revocation and invalidation, and do not let stale authorization prolong a chain.
 
 ### 17.3. Configuration drift
 
-Firewall, route, role, feature flag hoặc storage policy có thể thay đổi sau assessment. Dùng configuration monitoring, drift detection và periodic graph refresh.
+Firewalls, routes, roles, feature flags, or storage policies can change after an assessment. Use configuration monitoring, drift detection, and periodic graph refreshes.
 
-### 17.4. Race và concurrent action
+### 17.4. Races and concurrent actions
 
-Nhiều request hoặc job có thể cùng khai thác trạng thái trung gian. Dùng atomic operation, transaction, idempotency và locking phù hợp. Kiểm tra state transition ở service boundary.
+Multiple requests or jobs can exploit intermediate states concurrently. Use atomic operations, transactions, idempotency, and appropriate locking. Check state transitions at service boundaries.
 
-### 17.5. Temporary exception
+### 17.5. Temporary exceptions
 
-Một exception tạm thời có thể mở lại path đã bị chặn. Gắn expiry, owner, scope và alert; tự động re-evaluate khi hết hạn hoặc policy thay đổi.
+A temporary exception can reopen a blocked path. Attach an expiry, owner, scope, and alert; automatically re-evaluate upon expiration or policy changes.
 
-## 18. Kiểm thử chained weakness có phạm vi
+## 18. Scoped testing of chained weaknesses
 
-Kiểm thử cần xác định entry point, asset, identity, boundary, target, environment và giới hạn tác động. Không thực hiện lateral movement, truy cập dữ liệu thật hoặc thay đổi production ngoài phạm vi phê duyệt.
+Testing must define entry points, assets, identities, boundaries, targets, environments, and impact limits. Do not perform lateral movement, access real data, or modify production outside the approved scope.
 
-### 18.1. Phương pháp kiểm thử
+### 18.1. Testing approach
 
-1. Chọn chain giả định từ finding hoặc threat model.
-2. Ghi từng node, edge, precondition và target.
-3. Xác minh inventory, identity, route và policy.
-4. Dùng test account, test resource và dữ liệu giả.
-5. Kiểm tra từng edge riêng lẻ trong phạm vi.
-6. Kiểm tra control breakpoint có chặn transition không.
-7. Dùng log/trace xác nhận đường đi thực tế.
-8. Dừng khi đạt giới hạn hoặc xuất hiện tác động ngoài dự kiến.
-9. Retest sau remediation và tìm alternative path.
-10. Ghi evidence, confidence và residual risk.
+1. Select a hypothesized chain from findings or a threat model.
+2. Document each node, edge, precondition, and target.
+3. Verify inventory, identities, routes, and policies.
+4. Use test accounts, test resources, and synthetic data.
+5. Test each edge individually within scope.
+6. Verify whether breakpoint controls block the transition.
+7. Use logs/traces to confirm the actual path.
+8. Stop if limits are reached or unexpected impact occurs.
+9. Retest after remediation and search for alternative paths.
+10. Document evidence, confidence, and residual risk.
 
-### 18.2. Ma trận test
+### 18.2. Test matrix
 
-| Nhóm | Trường hợp cần xác minh | Kết quả mong đợi |
+| Category | Case to verify | Expected result |
 |---|---|---|
-| Entry | Input từ vị trí không được phép | Bị chặn tại boundary |
-| Preconditions | Một điều kiện cần của chain bị loại bỏ | Path không tiếp tục |
-| Identity | Service token sai audience/scope | Destination từ chối |
-| Privilege | Workload chỉ có quyền cần thiết | Không đọc/ghi target ngoài scope |
-| Network | Egress tới metadata/private target ngoài policy | Bị chặn |
-| Tenant | Context bị thay đổi giữa service | Không cross-tenant |
-| Parser | Input bất thường đi qua parser | Worker cô lập và giới hạn tài nguyên |
-| Data | Transform loại bỏ security metadata | Contract/policy phát hiện |
-| Alternative path | Legacy route hoặc proxy bypass | Không tồn tại đường thay thế |
-| Detection | Chuỗi event thử nghiệm được tạo | SIEM/alert liên kết đúng |
-| Response | Token hoặc workload bị revoke/isolate | Chain bị dừng và evidence được giữ |
-| Drift | Policy thay đổi ngoài baseline | Alert và graph update |
-| Recovery | Control được khôi phục | Retest path và xác minh residual risk |
+| Entry | Input from an unauthorized location | Blocked at boundary |
+| Preconditions | One required chain condition is removed | Path does not continue |
+| Identity | Service token with wrong audience/scope | Destination rejects |
+| Privilege | Workload has only necessary permissions | Cannot read/write out-of-scope targets |
+| Network | Egress to metadata/private target outside policy | Blocked |
+| Tenant | Context modified between services | No cross-tenant access |
+| Parser | Malformed input passes through parser | Worker isolated with resource limits |
+| Data | Transform strips security metadata | Contract/policy detects it |
+| Alternative path | Legacy route or proxy bypass | No alternative path exists |
+| Detection | Synthetic test event sequence generated | SIEM/alerts correlate accurately |
+| Response | Token or workload revoked/isolated | Chain halted and evidence preserved |
+| Drift | Policy modified outside baseline | Alert and graph update |
+| Recovery | Controls restored | Path retested and residual risk verified |
 
-### 18.3. Kiểm thử sau thay đổi
+### 18.3. Testing after changes
 
-Đánh giá lại khi:
+Re-evaluate when:
 
-- Thêm hoặc thay public entry point.
-- Thay service identity, role, token audience hoặc trust policy.
-- Thay network route, peering, egress hoặc segmentation.
-- Thay data flow, parser, storage hoặc consumer.
-- Thay base image, dependency hoặc build pipeline.
-- Thay API gateway, middleware hoặc authorization engine.
-- Thêm tenant, region, cloud account hoặc vendor.
-- Thay monitoring, log pipeline hoặc incident response.
-- Có CVE mới, exploit evidence hoặc incident liên quan.
-- Có exception hoặc configuration drift.
+- Adding or changing public entry points.
+- Changing service identities, roles, token audiences, or trust policies.
+- Changing network routes, peering, egress, or segmentation.
+- Changing data flows, parsers, storage, or consumers.
+- Changing base images, dependencies, or build pipelines.
+- Changing API gateways, middleware, or authorization engines.
+- Adding tenants, regions, cloud accounts, or vendors.
+- Changing monitoring, log pipelines, or incident response.
+- New CVEs, exploit evidence, or related incidents emerge.
+- Exceptions or configuration drift occur.
 
-Mỗi finding cần gắn chain ID, node/edge, evidence, confidence, impact, breakpoint, owner, remediation và kết quả retest.
+Each finding must record chain ID, nodes/edges, evidence, confidence, impact, breakpoint, owner, remediation, and retest result.
 
-## 19. Incident response khi chain được xác nhận
+## 19. Incident response when a chain is confirmed
 
-Khi có dấu hiệu một chuỗi weakness đang bị khai thác, xử lý cả entry, identity, pivot và target.
+When there are signs that a weakness chain is being exploited, address the entry, identity, pivot, and target.
 
-### 19.1. Xác định phạm vi
+### 19.1. Scoping
 
-- Entry point và thời điểm đầu tiên.
-- Các node/edge đã được sử dụng.
-- Principal, token, service account và role liên quan.
-- Network path, destination và region.
-- Asset, tenant và dữ liệu bị truy cập.
-- Secret, key và session có thể bị lộ.
-- Alternative path và persistence.
-- Log/evidence có thể bị thay đổi hoặc xóa.
+- Initial entry point and earliest timestamp.
+- Nodes/edges that were traversed.
+- Involved principals, tokens, service accounts, and roles.
+- Network paths, destinations, and regions.
+- Assets, tenants, and data accessed.
+- Secrets, keys, and sessions potentially exposed.
+- Alternative paths and persistence.
+- Logs/evidence that may have been altered or deleted.
 
-### 19.2. Các bước ứng phó
+### 19.2. Response steps
 
-1. Kích hoạt incident process và xác định incident owner.
-2. Dừng hoặc hạn chế entry point có liên quan.
-3. Revoke token, credential và trust relationship bị ảnh hưởng.
-4. Thu hẹp role, network route và egress.
-5. Isolate workload hoặc segment nếu cần.
-6. Preserve logs, traces, snapshots và audit evidence.
-7. Xác định dữ liệu đã đọc, sửa, export hoặc xóa.
-8. Kiểm tra persistence, account change và downstream access.
-9. Patch root cause và các weakness hỗ trợ chain.
-10. Rebuild/redeploy artifact sạch nếu có nguy cơ compromise.
-11. Rotate secret/key và xác minh consumer đã nhận credential mới.
-12. Retest toàn chain và alternative path.
-13. Cập nhật attack graph, inventory và detection rule.
-14. Thực hiện post-incident review và theo dõi remediation.
+1. Activate the incident process and assign an incident owner.
+2. Halt or restrict the involved entry point.
+3. Revoke affected tokens, credentials, and trust relationships.
+4. Narrow roles, network routes, and egress.
+5. Isolate workloads or segments if necessary.
+6. Preserve logs, traces, snapshots, and audit evidence.
+7. Determine what data was read, modified, exported, or deleted.
+8. Check for persistence, account changes, and downstream access.
+9. Patch the root cause and supporting weaknesses in the chain.
+10. Rebuild/redeploy clean artifacts if compromise is suspected.
+11. Rotate secrets/keys and verify consumers receive new credentials.
+12. Retest the full chain and alternative paths.
+13. Update attack graphs, inventories, and detection rules.
+14. Conduct a post-incident review and track remediation.
 
-### 19.3. Khôi phục không chỉ là đóng entry point
+### 19.3. Recovery is not just closing the entry point
 
-Nếu attacker đã lấy được token hoặc tạo credential mới, đóng endpoint ban đầu không chấm dứt quyền truy cập. Phải rà soát identity, downstream permission, persistence và bản sao dữ liệu.
+If an attacker already obtained a token or created new credentials, closing the initial endpoint does not terminate access. You must review identities, downstream permissions, persistence, and data copies.
 
-## 20. Ví dụ: SSRF kết hợp workload identity và storage permission
+## 20. Example: SSRF combined with workload identity and storage permissions
 
-Một ứng dụng có chức năng lấy nội dung từ URL do user cung cấp. Workload chạy trong cloud và có identity để đọc một số object phục vụ nghiệp vụ.
+An application has a feature that fetches content from a user-supplied URL. The workload runs in the cloud and has an identity to read some objects for business functionality.
 
-### 20.1. Các weakness riêng lẻ
+### 20.1. Individual weaknesses
 
-- URL fetch không có destination allowlist đầy đủ.
-- Workload có thể kết nối tới metadata endpoint.
-- Identity của workload có quyền đọc nhiều object hơn chức năng cần.
-- Storage policy không giới hạn prefix hoặc tenant.
-- Egress log không được liên kết với request ID.
+- URL fetch lacks a complete destination allowlist.
+- Workload can connect to the metadata endpoint.
+- Workload identity has read permissions on more objects than required.
+- Storage policy does not restrict prefixes or tenants.
+- Egress logs are not correlated with request IDs.
 
-Từng finding cần được đánh giá theo điều kiện thực tế. Khi kết hợp, chúng có thể tạo đường từ request bên ngoài tới credential của workload và tài nguyên storage.
+Each finding must be evaluated against real conditions. Combined, they can create a path from an external request to workload credentials and storage resources.
 
-### 20.2. Attack path giả định
+### 20.2. Hypothesized attack path
 
 ~~~text
 External user request
@@ -684,35 +684,35 @@ Broad storage permission
 Sensitive object data
 ~~~
 
-Không thực hiện truy cập metadata hoặc dữ liệu thật để chứng minh path. Có thể xác minh bằng cấu hình, policy simulation, test identity và destination giả lập trong môi trường được phép.
+Do not access real metadata or real data to prove the path. Verify via configuration, policy simulation, test identities, and simulated destinations in an approved environment.
 
-### 20.3. Cách phá chuỗi
+### 20.3. How to break the chain
 
-- Allowlist scheme, host và port; kiểm tra redirect và DNS resolution.
-- Chặn metadata endpoint từ workload không cần truy cập.
-- Dùng workload identity có scope hẹp và thời hạn phù hợp.
-- Giới hạn storage permission theo bucket/prefix/action cần thiết.
-- Tách identity theo service và tenant.
-- Correlate request, egress, identity và storage audit.
-- Kiểm thử rằng từng breakpoint chặn transition.
+- Allowlist scheme, host, and port; check redirects and DNS resolution.
+- Block metadata endpoint access from workloads that do not need it.
+- Use workload identities with narrow scope and appropriate lifetimes.
+- Restrict storage permissions by required bucket/prefix/action.
+- Separate identities by service and tenant.
+- Correlate request, egress, identity, and storage audit logs.
+- Test that each breakpoint blocks its transition.
 
-### 20.4. Xác minh sau remediation
+### 20.4. Verification after remediation
 
-Kiểm tra endpoint chỉ fetch destination được duyệt; workload không thể truy cập metadata ngoài policy; identity không đọc được object ngoài scope; storage audit liên kết được principal và request; không có alternative route qua proxy hoặc worker khác.
+Verify the endpoint only fetches approved destinations; the workload cannot access metadata outside policy; the identity cannot read out-of-scope objects; storage audits link principals and requests; and no alternative routes exist via proxies or other workers.
 
-## 21. Ví dụ: file upload kết hợp parser và worker có quyền rộng
+## 21. Example: file upload combined with parser and over-privileged worker
 
-Một ứng dụng cho phép upload tài liệu. File được lưu trong object storage, event kích hoạt parser worker và worker gọi internal document service để ghi kết quả.
+An application allows document uploads. Files are stored in object storage, an event triggers a parser worker, and the worker calls an internal document service to write results.
 
-### 21.1. Các weakness riêng lẻ
+### 21.1. Individual weaknesses
 
-- Upload validation chỉ dựa vào extension.
-- Parser xử lý archive/document phức tạp trong process có nhiều quyền.
-- Worker dùng service account đọc được nhiều tenant.
-- Internal document service tin tenant ID trong message.
-- Queue consumer không có idempotency và audit đầy đủ.
+- Upload validation relies only on file extension.
+- Parser processes complex archives/documents inside a high-privilege process.
+- Worker uses a service account that can read multiple tenants.
+- Internal document service trusts the tenant ID inside the message.
+- Queue consumer lacks idempotency and complete auditing.
 
-### 21.2. Chuỗi tác động
+### 21.2. Impact chain
 
 ~~~text
 Untrusted file
@@ -736,64 +736,63 @@ Internal document API
 Cross-tenant data access
 ~~~
 
-Mục tiêu của phân tích là xác định parser exposure, quyền worker và tenant authorization có kết hợp tạo path hay không. Không cần gửi file exploit hoặc truy cập tenant thật để đánh giá.
+The goal of analysis is to determine whether parser exposure, worker permissions, and tenant authorization combine to form a path. It is not necessary to send exploit files or access real tenants to evaluate it.
 
-### 21.3. Cách phá chuỗi
+### 21.3. How to break the chain
 
-- Kiểm tra content signature, schema và file size.
-- Quarantine file và scan trước khi xử lý.
-- Chạy parser trong sandbox, non-root, egress hạn chế và resource limit.
-- Tách worker identity theo job và tenant.
-- Destination kiểm tra tenant/resource scope độc lập.
-- Dùng event ID, idempotency và audit per-item.
-- Giới hạn queue ACL và quyền redrive.
-- Alert khi worker gọi tenant/resource ngoài baseline.
+- Verify content signatures, schemas, and file sizes.
+- Quarantine and scan files before processing.
+- Run the parser in a sandbox, non-root, with restricted egress and resource limits.
+- Scope worker identities per job and tenant.
+- Have the destination independently check tenant/resource scope.
+- Use event IDs, idempotency, and per-item auditing.
+- Restrict queue ACLs and redrive permissions.
+- Alert when workers access tenants/resources outside baseline.
 
-## 22. Sai lầm thường gặp
+## 22. Common mistakes
 
-- **Đánh giá từng finding riêng lẻ:** bỏ qua tác động tổng hợp của nhiều weakness.
-- **Giả định mọi sơ đồ là attack path khả thi:** không xác minh precondition và edge.
-- **Cộng CVSS để tạo chain score:** bỏ qua quan hệ nhân quả và context.
-- **Chỉ tìm CVE:** bỏ sót permission, network, process và operational weakness.
-- **Tin network nội bộ:** workload bị compromise có thể dùng east-west path.
-- **Không giữ caller identity:** service account mạnh có thể trở thành confused deputy.
-- **Chỉ vá entry point:** token hoặc alternative path vẫn còn.
-- **Chỉ sửa một edge:** đường thay thế có thể tiếp tục dẫn tới target.
-- **Không kiểm tra target permission:** attacker có thể đã có quyền rộng từ trước.
-- **Bỏ qua stale token/cache:** quyền đã thu hồi vẫn có thể được dùng trong thời gian dài.
-- **Không đánh dấu uncertainty:** giả thuyết bị trình bày như evidence đã xác nhận.
-- **Không liên kết log:** không thể tái dựng chuỗi sự kiện xuyên service.
-- **Không đánh giá common-mode failure:** nhiều control có thể cùng phụ thuộc một identity hoặc policy service.
-- **Không retest sau remediation:** không biết path đã bị cắt hay chưa.
-- **Không cập nhật graph:** thay đổi route, role hoặc deployment khiến assessment lỗi thời.
+- **Evaluating findings in isolation:** overlooking the combined impact of multiple weaknesses.
+- **Assuming every diagram is a feasible attack path:** failing to verify preconditions and edges.
+- **Adding CVSS scores to make a chain score:** ignoring causality and context.
+- **Looking only for CVEs:** missing permission, network, process, and operational weaknesses.
+- **Trusting internal networks:** compromised workloads can use east-west paths.
+- **Failing to preserve caller identity:** strong service accounts can become confused deputies.
+- **Patching only the entry point:** tokens or alternative paths may remain.
+- **Fixing only one edge:** alternative routes may still lead to the target.
+- **Ignoring target permissions:** attackers might already have broad permissions directly.
+- **Overlooking stale tokens/caches:** revoked permissions may remain usable for an extended period.
+- **Failing to mark uncertainty:** presenting hypotheses as confirmed evidence.
+- **Not correlating logs:** inability to reconstruct an event sequence across services.
+- **Ignoring common-mode failure:** multiple controls may depend on the same identity or policy service.
+- **Not retesting after remediation:** not knowing whether the path was actually severed.
+- **Not updating the graph:** route, role, or deployment changes make assessments obsolete.
 
-## 23. Checklist rà soát Chained weakness
+## 23. Chained weakness review checklist
 
-- [ ] Xác định entry condition, target và impact của chain.
-- [ ] Liệt kê node weakness, asset, identity và trust boundary.
-- [ ] Mô tả từng edge bằng principal, action, route và precondition.
-- [ ] Phân biệt confirmed, inferred, unknown và disproven evidence.
-- [ ] Kiểm tra reachability từ entry tới từng node.
-- [ ] Xác định privilege transition và delegated identity.
-- [ ] Kiểm tra service account, token audience, scope và credential exposure.
-- [ ] Đánh giá network pivot, egress, segmentation và alternate route.
-- [ ] Theo dõi data flow, tenant context và provenance xuyên service.
-- [ ] Kiểm tra parser, input, storage và downstream sink.
-- [ ] Xác định control dependency và common-mode failure.
-- [ ] Đánh giá blast radius theo asset, tenant, account và region.
-- [ ] Ghi rõ giả định, uncertainty và evidence timestamp.
-- [ ] Ưu tiên breakpoint cắt nhiều path hoặc giảm privilege/impact.
-- [ ] Áp dụng least privilege, isolation và deny-by-default.
-- [ ] Có detection cho identity transition, egress và data access bất thường.
-- [ ] Có runbook revoke, isolate, block, preserve evidence và recover.
-- [ ] Kiểm thử chain trong phạm vi phê duyệt bằng account/resource thử nghiệm.
-- [ ] Kiểm tra alternative path sau remediation.
-- [ ] Theo dõi configuration drift, token expiry và exception.
-- [ ] Cập nhật attack graph khi asset, route, role hoặc policy thay đổi.
-- [ ] Gắn finding với owner, deadline, remediation và retest evidence.
-- [ ] Kiểm thử lại toàn chain sau khi sửa các weakness quan trọng.
+- [ ] Identify entry conditions, target, and impact of the chain.
+- [ ] List weakness nodes, assets, identities, and trust boundaries.
+- [ ] Describe each edge with principal, action, route, and preconditions.
+- [ ] Distinguish confirmed, inferred, unknown, and disproved evidence.
+- [ ] Verify reachability from entry to each node.
+- [ ] Identify privilege transitions and delegated identities.
+- [ ] Check service accounts, token audiences, scopes, and credential exposure.
+- [ ] Assess network pivots, egress, segmentation, and alternate routes.
+- [ ] Track data flows, tenant context, and provenance across services.
+- [ ] Check parsers, inputs, storage, and downstream sinks.
+- [ ] Identify control dependencies and common-mode failures.
+- [ ] Assess blast radius across assets, tenants, accounts, and regions.
+- [ ] Document assumptions, uncertainty, and evidence timestamps.
+- [ ] Prioritize breakpoints that sever multiple paths or reduce privilege/impact.
+- [ ] Apply least privilege, isolation, and deny-by-default.
+- [ ] Have detection for anomalous identity transitions, egress, and data access.
+- [ ] Have runbooks to revoke, isolate, block, preserve evidence, and recover.
+- [ ] Test the chain within approved scope using test accounts/resources.
+- [ ] Check alternative paths after remediation.
+- [ ] Monitor configuration drift, token expiry, and exceptions.
+- [ ] Update the attack graph when assets, routes, roles, or policies change.
+- [ ] Link findings to owners, deadlines, remediations, and retest evidence.
+- [ ] Retest the full chain after fixing critical weaknesses.
 
-## Kết luận
+## Conclusion
 
-Chained weakness cho thấy rủi ro thực tế thường hình thành từ quan hệ giữa nhiều điểm yếu thay vì một lỗi đơn lẻ. Phân tích cần mô hình hóa entry condition, precondition, node, edge, identity transition, trust boundary và target; đồng thời xác minh reachability bằng evidence. Ưu tiên remediation theo khả năng phá vỡ các cạnh trọng yếu, thu hẹp quyền và giảm blast radius, sau đó retest cả đường thay thế. Inventory, attack graph, lineage, audit và monitoring phải được cập nhật khi cấu hình hoặc môi trường thay đổi. Khi tổ chức nhìn thấy toàn chuỗi và kiểm soát được từng lần vượt boundary, các weakness nhỏ khó kết hợp thành một đường tấn công có tác động lớn.
-
+Chained weaknesses show that real-world risk often arises from relationships between multiple flaws rather than a single bug. Analysis must model entry conditions, preconditions, nodes, edges, identity transitions, trust boundaries, and targets, while verifying reachability with evidence. Prioritize remediation by ability to break critical edges, narrow permissions, and reduce blast radius, then retest alternative paths as well. Inventories, attack graphs, lineage, audits, and monitoring must be updated whenever configurations or environments change. When an organization sees the full chain and controls every boundary crossing, small weaknesses are far less likely to combine into a high-impact attack path.

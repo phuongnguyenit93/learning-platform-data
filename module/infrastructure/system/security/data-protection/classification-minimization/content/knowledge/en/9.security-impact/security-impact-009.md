@@ -1,265 +1,265 @@
-# Legal impact: Tác động pháp lý của việc xử lý và bảo vệ dữ liệu
+# Legal impact: Legal consequences of processing and protecting data
 
-Một sự cố dữ liệu không chỉ là vấn đề kỹ thuật. Khi API làm lộ hồ sơ khách hàng, log lưu thông tin nhạy cảm ngoài dự kiến hoặc bản sao dữ liệu vẫn tồn tại sau thời hạn cần thiết, tổ chức có thể phải đối mặt với các **nghĩa vụ, tranh chấp, chi phí khắc phục và hậu quả pháp lý**. Ngược lại, không phải mọi cảnh báo bảo mật đều đương nhiên đồng nghĩa với một hành vi vi phạm pháp luật: phải xác minh sự kiện, phạm vi, quy định áp dụng và trách nhiệm của từng bên.
+A data incident is not merely a technical matter. When an API leaks customer profiles, logs retain sensitive information unexpectedly, or data copies persist beyond their necessary retention period, an organization may face **obligations, disputes, remediation costs, and legal consequences**. Conversely, not every security alert automatically constitutes a legal violation: the event, scope, applicable rules, and each party's responsibilities must be verified.
 
-Đó là nội dung của **legal impact** (tác động pháp lý) trong chương **Tác động bảo mật** thuộc module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**. Module hướng dẫn thiết kế chính sách phân loại và tối thiểu hóa dữ liệu từ kiểm kê, gắn nhãn nhạy cảm đến xác định mục đích sử dụng và phạm vi chia sẻ, đồng thời thực hành masking, hạn chế thu thập, retention, xóa dữ liệu và bảo vệ log, bản sao, dữ liệu kiểm thử trong suốt vòng đời.
+That is the focus of **legal impact** in the **Security Impact** chapter of the **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION** module. The module guides designing data classification and minimization policies from inventory and sensitivity labeling to defining processing purposes and sharing scopes, while practicing masking, collection limits, retention, deletion, and protection of logs, copies, and test data throughout the lifecycle.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Giải thích tác động pháp lý khác với tác động bảo mật kỹ thuật, rủi ro tuân thủ và kết luận có vi phạm.
-- Xác định những nhóm nghĩa vụ có thể bị ảnh hưởng khi dữ liệu được thu thập, xử lý, chia sẻ, lưu giữ hoặc xóa không phù hợp.
-- Liên kết **data asset, mục đích, phân loại, data flow, nguồn thu thập và bản sao** với đánh giá tác động pháp lý.
-- Xây dựng hồ sơ đánh giá có sự kiện, bằng chứng, bên liên quan, mức độ không chắc chắn, hành động xử lý và người ra quyết định.
-- Phối hợp security owner, data owner, privacy/legal, engineering và nhóm ứng phó sự cố mà không nhầm lẫn thẩm quyền.
-- Thiết kế kiểm soát và kiểm thử giúp giảm nguy cơ phát sinh tác động pháp lý ngay từ đầu.
+- Explain how legal impact differs from technical security impact, compliance risk, and a legal violation finding.
+- Identify obligation categories that may be affected when data is collected, processed, shared, retained, or deleted improperly.
+- Link **data assets, purposes, classification, data flows, collection sources, and copies** to legal impact assessment.
+- Produce an assessment record capturing events, evidence, stakeholders, uncertainty levels, remediation actions, and decision-makers.
+- Coordinate security owners, data owners, privacy/legal, engineering, and incident response teams without blurring authority boundaries.
+- Design controls and tests that lower the risk of legal impact from the outset.
 
-> **Giới hạn của bài:** Các ví dụ chỉ minh họa cách đánh giá và thiết kế hệ thống. Nghĩa vụ thông báo, thời hạn lưu, chế tài, điều kiện xử lý hay chuyển dữ liệu phụ thuộc pháp luật, ngành, hợp đồng và địa bàn có hiệu lực. Không dùng bài học để tự kết luận một hành vi vi phạm, áp dụng mức phạt hoặc ấn định thời hạn pháp lý cho trường hợp thực tế; cần sự xác nhận của người có chuyên môn và thẩm quyền phù hợp.
+> **Scope limitation of this lesson:** Examples only illustrate how to assess and design systems. Notification duties, retention periods, penalties, and processing or data-transfer conditions depend on applicable laws, industry rules, contracts, and jurisdictions. Do not use this lesson to conclude a violation occurred, calculate fines, or set statutory deadlines for a live case; confirmation from qualified specialists and authorities is required.
 
-## 1. Legal impact là gì?
+## 1. What is legal impact?
 
-**Legal impact** trong bảo vệ dữ liệu là những hậu quả hoặc nghĩa vụ pháp lý có thể phát sinh từ **cách dữ liệu được thu thập, truy cập, sử dụng, chia sẻ, bảo vệ, lưu giữ, xóa** hoặc từ một sự cố liên quan tới dữ liệu. Hậu quả có thể gồm việc phải xác minh và xử lý một sự kiện, đáp ứng yêu cầu của chủ thể hoặc đối tác, giải quyết tranh chấp, thực hiện biện pháp khắc phục, chịu chế tài hoặc trách nhiệm khác nếu hành vi vi phạm được xác định.
+**Legal impact** in data protection refers to legal consequences or obligations that may arise from **how data is collected, accessed, used, shared, protected, retained, or deleted**, or from a data-related incident. Consequences can include having to investigate and remediate an event, respond to data subject or partner requests, resolve disputes, execute corrective measures, or bear penalties or other liability if a violation is established.
 
-Một điểm rất quan trọng: **tác động pháp lý tiềm tàng không đồng nghĩa với kết luận đã xảy ra vi phạm**. Quyết định phải dựa trên sự kiện được chứng minh, điều kiện xử lý đang áp dụng, phạm vi nghĩa vụ và đánh giá của bên có thẩm quyền.
+A crucial point: **potential legal impact does not equate to a finding that a violation occurred**. Determinations must rest on proven facts, applicable processing conditions, obligation scope, and evaluation by qualified authorities.
 
-### 1.1. Phân biệt các khái niệm
+### 1.1. Distinguishing key concepts
 
-| Khái niệm | Câu hỏi trọng tâm | Ví dụ |
+| Concept | Core question | Example |
 |---|---|---|
-| **Security impact** | Sự cố ảnh hưởng tới tính bí mật, toàn vẹn, sẵn sàng thế nào? | Token bị lộ có thể cấp quyền truy cập trái phép |
-| **Privacy/data protection impact** | Cá nhân và dữ liệu của họ có thể bị tác động ra sao? | Lộ lịch sử giao dịch khiến thông tin riêng tư bị tiết lộ |
-| **Compliance risk** | Có khả năng không đáp ứng nghĩa vụ hoặc kiểm soát yêu cầu? | Log không có retention phù hợp dù chính sách yêu cầu |
-| **Legal impact** | Những nghĩa vụ, trách nhiệm, tranh chấp hoặc hệ quả pháp lý nào có thể phát sinh? | Phải đánh giá nghĩa vụ thông báo, khắc phục và trách nhiệm hợp đồng |
-| **Legal conclusion** | Theo quy định cụ thể, hành vi có cấu thành vi phạm và hậu quả nào? | Phải do bộ phận/pháp nhân có thẩm quyền xác định trong bối cảnh thực tế |
+| **Security impact** | How does the event affect confidentiality, integrity, and availability? | Exposed token can grant unauthorized access |
+| **Privacy/data protection impact** | How might individuals and their data be affected? | Leaked transaction history exposes private details |
+| **Compliance risk** | Is there a risk of failing required obligations or controls? | Logs lack required retention despite policy mandates |
+| **Legal impact** | Which legal obligations, liabilities, disputes, or legal consequences could arise? | Must evaluate notice duties, remediation, and contractual liability |
+| **Legal conclusion** | Under specific law, does conduct constitute a breach and trigger penalties? | Must be determined by qualified legal/authority in concrete context |
 
-Tác động pháp lý có thể xuất hiện **ngay cả khi không có cuộc tấn công mạng**. Chẳng hạn, hệ thống thu thập nhiều trường dữ liệu không cần thiết, chia sẻ với bên nhận ngoài mục đích đã duyệt hoặc không hoàn thành yêu cầu xóa hợp lệ có thể tạo rủi ro về nghĩa vụ xử lý dữ liệu.
+Legal impact can emerge **even without a cyberattack**. For instance, collecting unnecessary fields, sharing with recipients outside approved purposes, or failing to complete valid deletion requests can create data-handling obligation risks.
 
-Tương tự, một sai sót kỹ thuật được phát hiện sớm và chặn trước khi dữ liệu bị truy cập ngoài quyền vẫn cần ghi nhận và đánh giá, nhưng tác động thực tế có thể khác một sự cố đã xác nhận có dữ liệu bị xuất ra ngoài.
+Similarly, a technical flaw caught early and blocked before unauthorized access occurs still warrants logging and review, yet actual impact differs from an incident confirmed to have exfiltrated data.
 
-## 2. Những nguồn nghĩa vụ cần xét trong một đánh giá
+## 2. Sources of obligations to check in an assessment
 
-Không có một danh mục luật duy nhất dùng được cho mọi hệ thống. Security owner và data owner cần phối hợp với bộ phận phụ trách pháp lý/quyền riêng tư để xác định **quy định và cam kết thực sự áp dụng**.
+No single legal checklist fits every system. Security owners and data owners must collaborate with legal/privacy teams to identify **which rules and commitments actually apply**.
 
-| Nhóm nguồn | Ví dụ vấn đề phải kiểm tra | Điều cần làm rõ |
+| Source group | Examples of issues to check | Clarifications needed |
 |---|---|---|
-| Quy định về dữ liệu cá nhân và quyền riêng tư | Điều kiện thu thập, minh bạch mục đích, quyền của chủ thể, bảo vệ dữ liệu | Đối tượng nào, dữ liệu nào, vai trò nào, nơi nào áp dụng? |
-| Quy định an toàn thông tin/an ninh mạng | Kiểm soát an ninh, ứng phó sự cố, nghĩa vụ báo cáo trong phạm vi quy định | Hệ thống và tổ chức có thuộc đối tượng điều chỉnh không? |
-| Quy định ngành | Tài chính, y tế, viễn thông hoặc những lĩnh vực có quy tắc chuyên biệt | Có yêu cầu riêng về bảo mật, bảo toàn chứng cứ, lưu giữ hoặc chia sẻ? |
-| Hợp đồng và thỏa thuận xử lý dữ liệu | Giới hạn mục đích, bên nhận, bảo mật, thông báo sự cố, xử lý sau hợp đồng | Bên nào cam kết thực hiện, tiêu chuẩn và thời điểm nào? |
-| Quy định về hồ sơ/giao dịch và chứng cứ | Nghĩa vụ lưu giữ tối thiểu, khả năng truy xuất, legal hold | Có dữ liệu bắt buộc phải giữ trong một khoảng xác định? |
-| Nghĩa vụ đối với người dùng/đối tác | Thông tin đã công bố, quyền yêu cầu, điều kiện chia sẻ | Cam kết nào đã được đưa ra và có chứng cứ thực hiện không? |
-| Quy định/chính sách về chuyển dữ liệu giữa các phạm vi | Truyền tới bên nhận hoặc địa bàn khác | Có điều kiện bổ sung về vai trò, quốc gia hoặc nhà cung cấp? |
+| Personal data and privacy regulations | Collection conditions, purpose transparency, subject rights, data safeguards | Which subjects, data, roles, and jurisdictions apply? |
+| Information security / cybersecurity laws | Security controls, incident response, reporting duties within scope | Are the system and organization covered entities? |
+| Sector-specific rules | Finance, healthcare, telecom, or specialized industries | Are there special secrecy, evidence-preservation, retention, or sharing rules? |
+| Contracts and data processing agreements | Purpose limits, recipients, security, breach notice, post-contract handling | Which party committed to what standard and timeline? |
+| Recordkeeping / transaction / evidence laws | Minimum retention duties, traceability, legal holds | Must certain records be kept for a specified window? |
+| Commitments to users/partners | Published notices, request rights, sharing terms | What promises were made, and is there compliance evidence? |
+| Cross-boundary data transfer policies/rules | Transfers to other recipients or jurisdictions | Are extra conditions required for roles, countries, or vendors? |
 
-Các loại nguồn có thể cùng lúc điều chỉnh một data asset. Ví dụ dữ liệu tài khoản được thu trong ứng dụng tiêu dùng, truyền tới dịch vụ hỗ trợ và sao lưu ở hạ tầng khác: ngoài yêu cầu bảo vệ dữ liệu cá nhân, hợp đồng với nhà cung cấp và chính sách lưu trữ nội bộ cũng có thể liên quan.
+Multiple sources can govern one data asset simultaneously. For example, account data collected in a consumer app, sent to a support service, and backed up in another region may involve personal-data laws, vendor contracts, and internal retention policies alike.
 
-**Không áp dụng một thời hạn thông báo, thời hạn retention hay mức phạt chung** cho mọi tổ chức. Đó là kết quả của phân tích pháp lý theo nơi áp dụng và từng tình huống, không được suy ra chỉ từ mức độ phân loại của dữ liệu.
+**Never apply one generic notification deadline, retention period, or penalty amount** across all organizations. Those derive from legal analysis per jurisdiction and scenario, never merely from a data classification label.
 
-### 2.1. Trách nhiệm phụ thuộc vai trò thực tế
+### 2.1. Accountability depends on actual roles
 
-Trong nhiều cơ chế quản trị dữ liệu, cần làm rõ tổ chức **quyết định mục đích và phương tiện xử lý**, chỉ **xử lý theo chỉ dẫn của bên khác**, hay đóng vai trò khác theo quy định áp dụng. Tên gọi, ranh giới và nghĩa vụ đi kèm không hoàn toàn đồng nhất giữa các khu vực pháp lý.
+In many data governance frameworks, you must clarify whether the organization **determines purposes and means of processing**, **processes solely on another party's instructions**, or holds another role under applicable law. Terminology, boundaries, and accompanying duties vary across jurisdictions.
 
-Về kỹ thuật, quan hệ với nhà cung cấp thường cần trả lời: ai là người quyết định mục đích, ai vận hành dữ liệu, bên nào có thể truy cập bản rõ, dữ liệu có chuyển tới hệ thống phụ hay không, ai chịu trách nhiệm thông báo sự cố và xóa bản sao khi kết thúc hợp đồng.
+Technically, vendor relationships usually require answering: who decides purpose, who operates the data, who can read plaintext, whether data flows to sub-processors, who handles breach notices, and how copies are deleted when contracts end.
 
-Không mặc định rằng việc dùng dịch vụ đám mây hoặc thuê nhà thầu làm chuyển toàn bộ trách nhiệm sang nhà cung cấp.
+Never assume using cloud services or contractors transfers all liability to the vendor.
 
-## 3. Những dạng tác động pháp lý có thể phát sinh
+## 3. Types of legal impact that can arise
 
-Tác động pháp lý không chỉ là “bị phạt”. Trong quá trình đánh giá, nên phân biệt **khả năng phát sinh nghĩa vụ**, **hậu quả được xác nhận** và **tác động gián tiếp**.
+Legal impact is more than “getting fined.” During assessments, separate **potential triggered obligations**, **confirmed consequences**, and **indirect effects**.
 
-| Loại tác động | Tình huống minh họa | Bằng chứng/việc cần xác minh |
+| Impact type | Illustrative scenario | Evidence/items to verify |
 |---|---|---|
-| **Yêu cầu khắc phục, hạn chế hoặc dừng xử lý** | Luồng thu thập chưa có điều kiện đầy đủ | Phạm vi hoạt động, mục đích, nguồn và căn cứ áp dụng |
-| **Nghĩa vụ thông báo/báo cáo** | Dữ liệu có khả năng bị bên không có quyền truy cập | Mức xác thực sự cố, đối tượng bị ảnh hưởng, vai trò và thời điểm |
-| **Yêu cầu cung cấp thông tin và giải trình** | Cơ quan có thẩm quyền hoặc bên liên quan yêu cầu chứng cứ | Audit, hồ sơ chính sách, quyết định và nhật ký xử lý |
-| **Trách nhiệm hợp đồng** | Nhà cung cấp xử lý dữ liệu ngoài điều khoản cho phép | Hợp đồng, phạm vi giao dữ liệu, chứng cứ vi phạm và hậu quả |
-| **Khiếu nại/tranh chấp/bồi thường** | Cá nhân hoặc đối tác cho rằng việc xử lý gây thiệt hại | Hành vi, thiệt hại, quan hệ nhân quả và cơ chế áp dụng |
-| **Chế tài hoặc biện pháp quản lý** | Cơ quan có thẩm quyền xác định một hành vi vi phạm | Quy định, phạm vi trách nhiệm, quyết định của cơ quan có thẩm quyền |
-| **Nghĩa vụ bảo toàn/chứng cứ** | Có tranh chấp hoặc cuộc điều tra liên quan bản ghi | Phạm vi dữ liệu phải giữ, legal hold, người có thẩm quyền |
-| **Chi phí tuân thủ và kiểm toán** | Phải rà soát tất cả bản sao và tăng kiểm soát | Phạm vi hệ thống, nhân sự, công cụ, thời gian và điều kiện khắc phục |
+| **Orders to remediate, restrict, or halt processing** | Collection flow lacks sufficient legal basis | Activity scope, purpose, origin, and applicable basis |
+| **Notification/reporting duties** | Data potentially accessed by unauthorized parties | Incident verification, affected subjects, roles, and timestamps |
+| **Inquiries and accountability demands** | Authorities or stakeholders request evidence | Audits, policy records, decisions, and processing logs |
+| **Contractual liability** | Vendor handles data outside permitted terms | Contracts, data transfer scope, breach evidence, and harm |
+| **Complaints/disputes/claims** | Individuals or partners allege processing caused harm | Conduct, damages, causation, and applicable mechanisms |
+| **Sanctions or regulatory actions** | Competent authority establishes a violation | Rules, liability scope, and formal authority decision |
+| **Preservation/evidence duties** | Dispute or investigation touches records | Scope of data to preserve, legal holds, authorized leads |
+| **Compliance and audit expenses** | Must inspect all copies and tighten controls | System scope, staffing, tooling, timeline, remediation conditions |
 
-Các ảnh hưởng như mất uy tín, gián đoạn kinh doanh hay mất khách hàng có thể **đi cùng** tác động pháp lý, nhưng không tự động là trách nhiệm pháp lý. Nên ghi thành các chiều khác nhau trong hồ sơ rủi ro để tránh cộng gộp hoặc khẳng định vượt bằng chứng.
+Effects such as reputational loss, business disruption, or churn may **accompany** legal impact without automatically constituting legal liability. Record them as separate dimensions in risk registers to avoid double-counting or claiming beyond evidence.
 
-## 4. Legal impact trên toàn bộ vòng đời dữ liệu
+## 4. Legal impact across the entire data lifecycle
 
-Mỗi giai đoạn tạo những kịch bản rủi ro khác nhau. Đánh giá phải đi theo data flow thực tế thay vì chỉ nhìn một database.
+Each stage creates distinct risk scenarios. Assessments must follow real data flows rather than inspecting a single database.
 
 ```mermaid
 flowchart TD
-    A["Xác định mục đích và điều kiện xử lý"] --> B["Thu thập dữ liệu tối thiểu"]
-    B --> C["Phân loại, ghi nguồn và lưu dữ liệu"]
-    C --> D["Truy cập, dùng lại và chia sẻ"]
-    D --> E["Log, cache, ETL, backup và bản sao"]
-    E --> F["Kết thúc mục đích / phát sinh yêu cầu xóa"]
-    F --> G["Xử lý retention và ngoại lệ hợp lệ"]
-    G --> H["Xóa, giảm định danh hoặc giữ theo nghĩa vụ"]
-    H --> I["Kiểm chứng, audit và rà soát"]
-    C -. "Sự cố hoặc sai lệch" .-> J["Đánh giá security + legal impact"]
-    D -. "Sự cố hoặc sai lệch" .-> J
-    E -. "Sự cố hoặc sai lệch" .-> J
-    G -. "Sai retention" .-> J
-    J --> K["Cô lập, xác minh, phối hợp trách nhiệm"]
+    A["Define purpose and processing conditions"] --> B["Collect minimal data"]
+    B --> C["Classify, record lineage, and store data"]
+    C --> D["Access, reuse, and share"]
+    D --> E["Logs, caches, ETL, backups, and copies"]
+    E --> F["Purpose ends / deletion request arrives"]
+    F --> G["Handle retention and valid exceptions"]
+    G --> H["Delete, de-identify, or retain per obligation"]
+    H --> I["Verify, audit, and review"]
+    C -. "Incident or deviation" .-> J["Assess security + legal impact"]
+    D -. "Incident or deviation" .-> J
+    E -. "Incident or deviation" .-> J
+    G -. "Flawed retention" .-> J
+    J --> K["Isolate, verify, coordinate responsibilities"]
 ```
 
-### 4.1. Thu thập quá mức hoặc thiếu mục đích cụ thể
+### 4.1. Over-collection or missing specific purpose
 
-Ví dụ một biểu mẫu chỉ cần email để gửi thông báo nhưng vẫn yêu cầu ngày sinh, địa chỉ chi tiết và giấy tờ định danh. Ngay cả khi những trường đó chưa bị lộ, tổ chức cần đánh giá khả năng **thu thập không cần thiết hoặc không phù hợp phạm vi đã xác định**.
+Suppose a form needs only an email to send alerts yet asks for date of birth, street address, and ID documents. Even without a breach, the organization must assess **unnecessary collection or misalignment with defined scope**.
 
-Biện pháp giảm thiểu: liên kết `field + purpose`, kiểm tra schema ở API, chặn trường dư và rà soát các SDK thu thập ngầm định. Nếu loại bỏ trường khỏi form, phải kiểm tra dữ liệu cũ trong database, log và bản sao thay vì coi việc sửa giao diện là đủ.
+Mitigations: bind `field + purpose`, enforce API schema checks, block excess fields, and audit SDKs collecting data silently. When dropping a form field, also check legacy data in databases, logs, and copies instead of stopping at UI edits.
 
-### 4.2. Sử dụng sai mục đích và chia sẻ vượt phạm vi
+### 4.2. Purpose misuse and out-of-scope sharing
 
-Email dùng để xác nhận đơn hàng không mặc nhiên được phép dùng để tạo danh sách tiếp thị hoặc chuyển cho nhà quảng cáo. Việc có quyền SQL hay sở hữu bản CSV **không chứng minh đã có quyền xử lý cho mục đích mới**.
+Emails collected for order confirmation are not automatically licensed for marketing lists or ad partners. Holding SQL access or possessing a CSV **does not establish authority to process for a new purpose**.
 
-Trước khi sử dụng tiếp, cần đánh giá sự tương thích giữa mục đích ban đầu và mục đích dự kiến, điều kiện xử lý, nhóm người nhận và khả năng áp dụng giảm dữ liệu hoặc masking. Nếu chưa có kết quả hợp lệ, luồng mới phải bị chặn hoặc tạm dừng.
+Before reusing data, assess compatibility between original and proposed purposes, processing conditions, recipients, and whether data reduction or masking applies. Until valid clearance exists, block or pause the new flow.
 
-### 4.3. Phân loại và phân quyền không đầy đủ
+### 4.3. Incomplete classification and authorization
 
-Một trường nhạy cảm bị gắn nhãn `INTERNAL` thay vì mức bảo vệ thích hợp có thể dẫn tới việc nhiều tài khoản được truy cập hoặc xuất dữ liệu hơn dự kiến. Nhãn không chính xác tạo ra rủi ro kỹ thuật và có thể ảnh hưởng việc đáp ứng các nghĩa vụ bảo vệ dữ liệu.
+A sensitive field tagged `INTERNAL` instead of an appropriate protection tier can let more accounts access or export it than intended. Wrong labels create technical risk and can undermine data-protection obligations.
 
-Cần kiểm tra hậu quả khi dữ liệu bị lộ, nguồn phân loại, cơ chế truyền nhãn qua pipeline và biện pháp kiểm soát thực thi. **Lỗi phân loại không tự động đồng nghĩa vi phạm pháp luật**; việc kết luận phụ thuộc nghĩa vụ bảo vệ và tác động thực tế.
+Examine disclosure consequences, classification provenance, label propagation across pipelines, and enforcement controls. **A labeling mistake does not automatically equal a legal violation**; conclusions depend on protection duties and actual impact.
 
-### 4.4. Log, backup, export và dữ liệu kiểm thử
+### 4.4. Logs, backups, exports, and test data
 
-Dữ liệu có thể đã được che trong giao diện chính nhưng vẫn xuất hiện nguyên bản ở:
+Data masked in the main UI can still appear verbatim in:
 
-- Request/response log, trace, crash report, hệ thống APM.
-- File tạm và CSV gửi qua email hoặc kho lưu trữ.
-- Message broker, dead-letter queue, cache và search index.
-- Bản backup, snapshot, phiên bản cũ của object storage.
-- Môi trường staging, test, notebook phân tích và artifact CI.
+- Request/response logs, traces, crash reports, APM tools.
+- Temp files and CSVs sent over email or stored in buckets.
+- Message brokers, dead-letter queues, caches, and search indexes.
+- Backups, snapshots, old object-storage versions.
+- Staging, tests, analytics notebooks, and CI artifacts.
 
-Nếu một bên không có quyền tiếp cận dữ liệu ở những nơi đó, cần đánh giá sự kiện và nghĩa vụ liên quan **trên từng bản sao**, không chỉ trên hệ thống chính.
+If unauthorized parties can reach data in those places, assess the event and obligations **for each copy**, not solely the primary system.
 
-### 4.5. Retention quá dài, xóa thiếu hoặc xóa quá sớm
+### 4.5. Over-retention, incomplete deletion, or premature deletion
 
-Lưu quá lâu có thể trái với chính sách và nghĩa vụ giới hạn thời gian; xóa không đúng quy trình có thể làm không đáp ứng yêu cầu xóa. Nhưng **xóa quá sớm** cũng có thể ảnh hưởng nghĩa vụ giữ hồ sơ, bảo toàn chứng cứ hoặc tranh chấp đang diễn ra.
+Keeping data too long can violate policies and time-limitation duties; faulty deletion can leave subject deletion requests unfulfilled. Yet **premature deletion** can also breach recordkeeping, evidence-preservation, or active dispute duties.
 
-Do đó, thiết kế retention phải gắn mục đích, mốc tính thời gian, nghĩa vụ/ngoại lệ có căn cứ, phạm vi hệ thống, người phê duyệt và bằng chứng thực hiện. Không tự động “xóa mọi thứ ngay” để né rủi ro pháp lý.
+Thus, retention design must tie together purpose, clock triggers, valid obligations/exceptions, system scope, approvers, and execution evidence. Never auto-“delete everything immediately” to dodge legal risk.
 
-## 5. Đánh giá legal impact cần những dữ liệu nào?
+## 5. What data does a legal impact assessment need?
 
-Một hồ sơ đánh giá có thể bắt đầu bằng các câu hỏi sau:
+An assessment record can start with the following questions:
 
-| Nhóm | Câu hỏi | Ví dụ bằng chứng |
+| Area | Question | Example evidence |
 |---|---|---|
-| **Sự kiện** | Điều gì đã xảy ra, lúc nào, trạng thái đã xác minh hay mới nghi ngờ? | Timeline từ hệ thống và người xử lý |
-| **Tài sản** | Dữ liệu nào liên quan, phân loại và độ nhạy cảm? | Data inventory, schema, classification |
-| **Chủ thể/phạm vi** | Bao nhiêu đối tượng hoặc bản ghi có thể bị ảnh hưởng? | Số lượng ước lượng kèm nguồn và độ tin cậy |
-| **Nguồn và mục đích** | Dữ liệu thu từ đâu, để làm gì, có mục đích xử lý tiếp không? | Data map, purpose registry |
-| **Cách tiếp cận hoặc tiết lộ** | Ai có thể đọc, tải xuống hoặc thay đổi dữ liệu? | Access log, quyền, lưu lượng, audit |
-| **Hệ thống/bên nhận** | Những điểm nào giữ bản sao hoặc đã tiếp nhận? | Lineage, event, export registry, vendor map |
-| **Điều kiện áp dụng** | Nghĩa vụ nào có thể liên quan và cần người nào xác nhận? | Hợp đồng, hồ sơ điều kiện xử lý, quyết định pháp lý |
-| **Khắc phục** | Đã cô lập, thu hồi, vá hoặc xóa những gì? | Ticket, kết quả test và task trạng thái |
-| **Nghĩa vụ tiếp theo** | Có cần đánh giá thông báo, bảo toàn, phản hồi yêu cầu? | Ý kiến privacy/legal và quyết định có thời điểm |
-| **Khoảng chưa chắc chắn** | Điều gì chưa có bằng chứng, ai chịu trách nhiệm tìm? | Giả thuyết và nhiệm vụ điều tra |
+| **Event** | What happened, when, and is it verified or suspected? | Timelines from systems and handlers |
+| **Asset** | Which data is involved, classification, and sensitivity? | Data inventory, schema, classification |
+| **Subjects/scope** | How many people or records may be affected? | Estimated counts with source and confidence |
+| **Source and purpose** | Where was data collected, for what purpose, any onward uses? | Data map, purpose registry |
+| **Access or exposure** | Who could read, download, or modify the data? | Access logs, permissions, traffic, audits |
+| **Systems/recipients** | Which locations hold copies or received data? | Lineage, events, export registry, vendor map |
+| **Applicable terms** | Which obligations may apply and who confirms them? | Contracts, processing-basis records, legal determinations |
+| **Remediation** | What was isolated, revoked, patched, or deleted? | Tickets, test outputs, task statuses |
+| **Follow-up duties** | Must notification, preservation, or request responses be evaluated? | Privacy/legal advice and timestamped decisions |
+| **Uncertainties** | What lacks evidence, and who owns finding it? | Hypotheses and investigation tasks |
 
-Hồ sơ phải phân biệt **“được biết”**, **“đang nghi ngờ”**, **“đã loại trừ”** và **“chưa có dữ liệu”**. Ví dụ, phát hiện một bucket có cấu hình quyền rộng là sự kiện khác với việc đã xác nhận người ngoài tải dữ liệu. Cần giữ rõ hai trạng thái thay vì ghi chung “bị lộ”.
+Records must separate **“known,”** **“suspected,”** **“ruled out,”** and **“no data yet.”** For instance, finding an overly permissive bucket differs from confirming external downloads occurred. Keep those two states distinct rather than stamping everything “breached.”
 
-### 5.1. Đánh giá tác động theo nhiều chiều
+### 5.1. Multi-dimensional impact assessment
 
-Một ma trận quản trị đơn giản có thể xét ba chiều:
+A simple governance matrix can examine three dimensions:
 
-1. **Mức nhạy cảm và quy mô:** loại dữ liệu, khả năng nhận diện, số lượng bản ghi, nguồn và đối tượng có thể ảnh hưởng.
-2. **Tình trạng truy cập/sử dụng:** chỉ có lỗi cấu hình, có thể truy cập, đã xác nhận truy cập, đã tải xuống, đã dùng sai hay chưa rõ.
-3. **Nghĩa vụ có thể được kích hoạt:** yêu cầu bảo vệ, thông báo, quyền chủ thể, hợp đồng, điều kiện chuyển hoặc lưu giữ.
+1. **Sensitivity and scale:** data type, identifiability, record count, source, and potentially affected groups.
+2. **Access/usage status:** misconfiguration only, accessible, confirmed access, downloaded, misused, or unknown.
+3. **Potentially triggered obligations:** security, notification, subject rights, contracts, transfer terms, or retention mandates.
 
-Có thể thêm **độ tin cậy của bằng chứng** và **khả năng khắc phục**. Ví dụ, phát hiện một quyền sai nhưng chưa thấy truy cập có mức không chắc chắn khác với bản export đã được tải về bởi người không có quyền.
+Add **evidence confidence** and **remediability**. For example, an erroneous permission with no observed reads carries different uncertainty from an export confirmed downloaded by an unauthorized party.
 
-Không quy đổi thành công thức “nhiều điểm = chắc chắn vi phạm” hoặc tự suy ra mức phạt. Đánh giá rủi ro hỗ trợ ưu tiên xử lý; **kết luận pháp lý** cần căn cứ và người có thẩm quyền.
+Never convert this into “high score = definite violation” or invent penalty figures. Risk ratings guide triage priority; **legal conclusions** require evidence and qualified authority.
 
-## 6. Phân vai trách nhiệm khi phát sinh legal impact
+## 6. Dividing accountability when legal impact arises
 
-Để tránh chậm trễ hoặc ghi nhận sai, cần phân tách rõ vai trò xử lý sự cố, ra quyết định nghiệp vụ và đánh giá pháp lý.
+To prevent delays or misreporting, clearly separate incident response, business decisions, and legal evaluation.
 
-| Vai trò | Trách nhiệm chính | Ranh giới |
+| Role | Primary responsibilities | Boundary |
 |---|---|---|
-| **Incident commander / đầu mối ứng phó** | Điều phối sự kiện, ưu tiên cô lập, tạo timeline, phân công nhiệm vụ | Không tự suy ra mức phạt hoặc nghĩa vụ pháp lý |
-| **Security owner / security team** | Xác minh lỗ hổng, quyền, đường dữ liệu, tác động CIA và khắc phục kỹ thuật | Không thay cơ quan pháp lý kết luận vi phạm |
-| **Data owner** | Xác định asset, mục đích, người nhận, mức độ cần thiết, retention và chủ thể bị tác động | Không tự xác nhận mọi điều kiện pháp lý |
-| **Privacy/legal/compliance** | Xác định luật/hợp đồng áp dụng, các ngưỡng và nghĩa vụ, nội dung thông báo, hướng xử lý tranh chấp | Cần dựa trên sự kiện kỹ thuật có chứng cứ |
-| **Engineering / operations** | Chặn luồng, thu hồi quyền/credential, sửa lỗi, khôi phục, kiểm thử xóa và giám sát | Không được tự xóa bằng chứng hoặc vượt chính sách |
-| **Communications/support** | Chuẩn bị thông tin nhất quán và kênh phản hồi theo phê duyệt | Không công bố nhận định chưa được xác minh |
+| **Incident commander / response lead** | Coordinate event, prioritize containment, build timeline, assign tasks | Does not infer fines or legal duties independently |
+| **Security owner / security team** | Verify vulnerabilities, permissions, data paths, CIA impacts, technical fixes | Does not replace legal authorities in finding violations |
+| **Data owner** | Define assets, purposes, recipients, necessity, retention, affected subjects | Does not unilaterally certify all legal conditions |
+| **Privacy/legal/compliance** | Determine applicable laws/contracts, thresholds and duties, notice content, dispute strategy | Relies on evidence-backed technical facts |
+| **Engineering / operations** | Block flows, revoke permissions/credentials, patch bugs, restore, test deletion, monitor | Must not delete evidence unilaterally or bypass policy |
+| **Communications/support** | Prepare consistent messaging and response channels per approval | Must not publish unverified claims |
 
-Một sự kiện có thể cần phối hợp nhiều nhóm **ngay từ lúc nghi ngờ**, vì một số nghĩa vụ có giới hạn thời gian được tính từ những mốc khác nhau theo quy định cụ thể. Nhóm kỹ thuật không nên tự chờ “điều tra xong toàn bộ” mới thông báo tới đầu mối nội bộ có trách nhiệm đánh giá nghĩa vụ.
+An event may require cross-team coordination **at the suspicion stage**, because certain statutory clocks start from specific milestones under applicable law. Engineering should not wait until “the whole investigation is 100% finished” before alerting internal leads responsible for evaluating duties.
 
-### 6.1. RACI minh họa
+### 6.1. Illustrative RACI
 
-Trong bảng này, `R` là người thực hiện, `A` là người chịu trách nhiệm quyết định, `C` là người được tham vấn và `I` là người được thông báo. Đây chỉ là mẫu nội bộ cần điều chỉnh.
+Here `R` = Responsible, `A` = Accountable, `C` = Consulted, and `I` = Informed. This is an internal template requiring tailoring.
 
-| Hoạt động | Security | Data owner | Privacy/legal | Engineering |
+| Activity | Security | Data owner | Privacy/legal | Engineering |
 |---|---|---|---|---|
-| Phát hiện, xác minh truy cập bất thường | A/R | C | I | R |
-| Phân loại dữ liệu và phạm vi bản sao | C | A | C | R |
-| Xác định nghĩa vụ thông báo và mốc cần tuân thủ | C | C | A/R | I |
-| Khoanh vùng, thu hồi quyền, vá lỗi | A/C | I | C | R |
-| Quyết định phạm vi retention/ngoại lệ | C | A | C | R |
-| Chuẩn bị chứng cứ cho đánh giá | A/C | C | C | R |
-| Phê duyệt nội dung thông báo pháp lý | C | C | A/R | I |
+| Detect, verify anomalous access | A/R | C | I | R |
+| Classify data and scope copies | C | A | C | R |
+| Determine notice duties and required milestones | C | C | A/R | I |
+| Contain, revoke privileges, patch bug | A/C | I | C | R |
+| Decide retention/exception scope | C | A | C | R |
+| Prepare evidence for assessment | A/C | C | C | R |
+| Approve legal notice contents | C | C | A/R | I |
 
-Tùy cấu trúc tổ chức, có thể có thêm risk owner và lãnh đạo được ủy quyền. Không sử dụng RACI để cho phép một vai trò chấp nhận rủi ro **không thể được miễn trừ** theo nghĩa vụ áp dụng.
+Depending on org structure, risk owners and executive delegates may join. Never use a RACI to let any role accept a risk that **cannot legally be waived** under applicable rules.
 
-## 7. Quy trình đánh giá và ứng phó khi có sự kiện dữ liệu
+## 7. Assessment and response workflow on a data event
 
 ```mermaid
 flowchart TD
-    A["Phát hiện tín hiệu sự cố hoặc sai lệch chính sách"] --> B["Tạo event ID, ghi thời điểm và sự kiện đã biết"]
-    B --> C["Khoanh vùng dữ liệu, người nhận và đường truy cập"]
-    C --> D["Cô lập/giảm nguy cơ và bảo toàn chứng cứ cần thiết"]
-    D --> E["Security xác minh phạm vi và tác động kỹ thuật"]
-    E --> F["Data owner xác nhận mục đích, phân loại, bản sao"]
-    F --> G["Privacy/legal xác định nghĩa vụ áp dụng"]
-    G --> H{"Đủ thông tin để quyết định?"}
-    H -- "Chưa" --> I["Điều tra bổ sung, cập nhật độ tin cậy"]
+    A["Detect incident signal or policy deviation"] --> B["Create event ID, record timestamps and known facts"]
+    B --> C["Scope data, recipients, and access paths"]
+    C --> D["Contain/reduce risk and preserve needed evidence"]
+    D --> E["Security verifies scope and technical impact"]
+    E --> F["Data owner confirms purpose, classification, copies"]
+    F --> G["Privacy/legal determines applicable obligations"]
+    G --> H{"Enough info to decide?"}
+    H -- "Not yet" --> I["Investigate further, update confidence"]
     I --> G
-    H -- "Có" --> J["Quyết định khắc phục, thông báo, bảo toàn"]
-    J --> K["Thực thi, ghi bằng chứng, theo dõi bên nhận"]
-    K --> L["Kiểm chứng, kết thúc và cải tiến kiểm soát"]
+    H -- "Yes" --> J["Decide remediation, notices, preservation"]
+    J --> K["Execute, record evidence, track recipients"]
+    K --> L["Verify, close, and improve controls"]
 ```
 
-Quy trình có thể **chạy song song** ở nhiều bước. Ví dụ, cô lập đường xuất dữ liệu và đánh giá nghĩa vụ thông báo có thể diễn ra cùng lúc. Khi có nguy cơ tiếp diễn, cần thực hiện biện pháp giảm rủi ro hợp lệ mà không chờ kết luận về chế tài.
+Steps can **run in parallel**. For instance, locking down a data export path and assessing notice duties can proceed simultaneously. Whenever ongoing exposure exists, apply valid risk-reduction steps without waiting for sanction rulings.
 
-### Bước 1. Phân biệt dấu hiệu, sự kiện và sự cố đã xác minh
+### Step 1. Distinguish signals, events, and confirmed incidents
 
-Ví dụ: hệ thống alert rằng endpoint xuất dữ liệu bị gọi bất thường. Tại thời điểm đầu, có thể chưa biết tài khoản gọi có quyền hợp lệ hay payload có dữ liệu cá nhân hay không. Tạo incident ID, bảo toàn log tối thiểu cần thiết và ghi các giả thuyết đang chờ xác minh.
+For example, an alert fires showing an export endpoint receiving unusual calls. Initially it may be unknown whether the caller held valid privileges or payloads held personal data. Assign an incident ID, preserve minimum needed logs, and list hypotheses awaiting verification.
 
-### Bước 2. Khoanh vùng theo data map
+### Step 2. Scope via the data map
 
-Tra cứu asset ID, trường nhạy cảm, mục đích ban đầu, dữ liệu dẫn xuất, nhóm người dùng, phiên bản schema và các đường chia sẻ. Nếu chỉ khảo sát database mà quên export object storage hoặc message broker, đánh giá phạm vi có thể sai đáng kể.
+Look up asset IDs, sensitive fields, original purpose, derived datasets, user groups, schema versions, and sharing paths. Checking only the database while missing export object storage or message brokers can badly skew scope estimates.
 
-### Bước 3. Giảm thiểu tác động và bảo toàn chứng cứ
+### Step 3. Mitigate impact and preserve evidence
 
-Ví dụ cô lập quyền truy cập sai, tắt một luồng export, xoay credential bị lộ nếu phù hợp, hạn chế truy cập dữ liệu đang rủi ro. Đồng thời giữ chứng cứ theo quy trình được phê duyệt. Không tự ý xóa log hoặc toàn bộ file liên quan nếu chúng cần cho điều tra hay nghĩa vụ bảo toàn.
+Examples include revoking wrong access, disabling an export flow, rotating exposed credentials if warranted, and restricting at-risk data. Simultaneously retain evidence per approved procedures. Never delete logs or files wholesale if needed for investigation or preservation duties.
 
-### Bước 4. Xác định nghĩa vụ cùng người có thẩm quyền
+### Step 4. Determine obligations with qualified authorities
 
-Privacy/legal cần biết tính chất dữ liệu, đối tượng, các mốc thời gian, phạm vi truy cập, bên nhận, biện pháp đang có và độ tin cậy của bằng chứng. Từ đó xác định luật/hợp đồng nào có thể áp dụng, nghĩa vụ nào được kích hoạt và ai phê duyệt hành động.
+Privacy/legal needs data nature, affected subjects, timestamps, access scope, recipients, existing safeguards, and evidence confidence. From there, they determine which laws/contracts may apply, which duties trigger, and who approves actions.
 
-### Bước 5. Xử lý downstream và người nhận
+### Step 5. Handle downstream systems and recipients
 
-Một thao tác xóa trên bảng gốc không tự động xử lý mọi bản CSV đã xuất hoặc hệ thống bên nhận. Cần xác định quyền kiểm soát và khả năng yêu cầu khắc phục của tổ chức; phối hợp theo hợp đồng và kênh đã quy định, lưu bằng chứng phản hồi.
+Deleting from a source table does not automatically clean already exported CSVs or recipient systems. Establish organizational control and remediation rights; coordinate via contractual channels and retain response evidence.
 
-### Bước 6. Xác minh kết quả và cập nhật chính sách
+### Step 6. Verify outcomes and update policies
 
-Sau khi xử lý, kiểm thử lại quyền, masking, đường export, log, retention và xóa. Bổ sung metadata còn thiếu, chỉnh nguồn thu thập thừa và xây cơ chế cảnh báo để không tái diễn.
+After remediation, retest permissions, masking, export paths, logs, retention, and deletion. Fill metadata gaps, remove excess collection points, and build alerts to prevent recurrence.
 
-## 8. Quản lý chứng cứ và sự không chắc chắn
+## 8. Managing evidence and uncertainty
 
-Một hồ sơ sự cố phục vụ đánh giá pháp lý cần **tính nhất quán, truy vết và sự bảo vệ**. Không nên ghi nhận kết luận chắc chắn khi mới có cảnh báo tự động.
+An incident record serving legal evaluation needs **consistency, traceability, and protection**. Avoid recording definitive conclusions based solely on automated alerts.
 
-Các nguyên tắc:
+Principles:
 
-- **Timestamp rõ mốc và múi giờ:** phân biệt lúc xảy ra, lúc phát hiện, lúc xác minh, lúc thông báo cho đầu mối và lúc khắc phục; dùng đồng hồ được đồng bộ.
-- **Nguồn chứng cứ:** nêu hệ thống tạo log, truy vấn, snapshot cấu hình, người thu thập, thời gian, phiên bản và phương pháp kiểm chứng.
-- **Giới hạn sao chép:** chỉ giữ bằng chứng thật sự cần thiết; tránh tập hợp thêm toàn bộ dữ liệu nhạy cảm trong ticket, chat hoặc công cụ công khai.
-- **Toàn vẹn và quyền truy cập:** quản lý người truy cập, phiên bản, nơi lưu; khi thích hợp dùng cơ chế kiểm tra toàn vẹn và lịch sử thao tác.
-- **Bản gốc và bản làm việc:** bảo tồn bản gốc theo quy trình, dùng bản hạn chế dữ liệu cho phân tích thường xuyên.
-- **Chuỗi bàn giao chứng cứ:** với tình huống có thể yêu cầu, ghi rõ ai tiếp nhận, xử lý, chuyển giao và vì sao; không tự áp dụng một định dạng “chain of custody” duy nhất cho mọi hoàn cảnh.
-- **Hạn chế lưu giữ:** bảo toàn chứng cứ theo nghĩa vụ có căn cứ, không dùng “phục vụ điều tra” để giữ không giới hạn mọi dữ liệu từ mọi hệ thống.
+- **Clear timestamps and timezones:** distinguish occurrence, detection, verification, internal escalation, and remediation times; use synchronized clocks.
+- **Evidence provenance:** document log-producing systems, queries, config snapshots, collectors, timestamps, versions, and verification methods.
+- **Minimize duplication:** keep only truly necessary evidence; avoid dumping raw sensitive records into tickets, chats, or broad tools.
+- **Integrity and access control:** govern viewers, versions, and storage; apply integrity checks and access audit trails where appropriate.
+- **Originals and working copies:** preserve originals per procedure, using minimized copies for routine analysis.
+- **Chain of custody:** where situations may require it, log who received, handled, transferred, and why; avoid enforcing one rigid “chain of custody” format where inapplicable.
+- **Bounded retention:** preserve evidence per substantiated duties; never cite “investigation” to keep all data from every system indefinitely.
 
-Ví dụ ghi nhận có thể là: “Ngày T phát hiện cấu hình bucket cho phép truy cập ngoài phạm vi; đã đóng quyền tại T+15 phút; chưa có bằng chứng xác nhận dữ liệu đã được tải xuống; đang kiểm tra log truy cập và các bên nhận trong khoảng thời gian liên quan”. Cách ghi này chính xác hơn việc công bố “toàn bộ dữ liệu đã bị đánh cắp” khi chưa có chứng cứ.
+Example phrasing: “On Day T, a bucket configuration permitting out-of-scope access was detected; permissions were closed at T+15 minutes; no evidence confirms data was downloaded; checking access logs and recipients across the relevant window.” This is far more accurate than announcing “all data was stolen” without proof.
 
-## 9. Mẫu hồ sơ đánh giá legal impact
+## 9. Sample legal impact assessment record
 
-Đây là ví dụ một **hồ sơ nội bộ giả định** để hỗ trợ phối hợp. Trạng thái `under_assessment` không phải kết luận pháp lý.
+Below is a **hypothetical internal record** to support coordination. `under_assessment` is not a legal conclusion.
 
 ```yaml
 assessment_id: LEGAL-IMPACT-EXAMPLE-009
@@ -269,13 +269,13 @@ assessment_state: under_assessment
 event:
   detected_at: "2026-11-30T03:20:00Z"
   observed_at: "2026-11-30T03:10:00Z"
-  summary: "Đường export báo cáo có khả năng trả trường liên hệ ngoài phạm vi"
+  summary: "Report export path may return contact fields out of scope"
   verified_facts:
-    - "Export endpoint đã trả về một tệp ở môi trường production"
-    - "Tệp có cột contact_email mà báo cáo không cần"
+    - "Export endpoint returned a file in production"
+    - "File included contact_email column unnecessary for report"
   uncertainties:
-    - "Chưa xác minh đầy đủ người đã tải và số lần tải"
-    - "Chưa xác định toàn bộ bản sao downstream"
+    - "Full list of downloaders and download counts not yet verified"
+    - "All downstream copies not yet identified"
 
 data_scope:
   source_asset: commerce/order-reports
@@ -302,11 +302,11 @@ responsibilities:
   engineering_owner: reporting-platform
 
 actions:
-  - description: "Tạm chặn export chứa trường ngoài phạm vi"
+  - description: "Temporarily block export containing out-of-scope fields"
     status: completed
-  - description: "Xác minh log download và bản sao"
+  - description: "Verify download logs and copies"
     status: in_progress
-  - description: "Đánh giá nghĩa vụ theo phạm vi thực tế"
+  - description: "Assess obligations against actual scope"
     status: pending_legal_review
 
 evidence_refs:
@@ -320,100 +320,100 @@ decision:
   next_review_trigger: evidence_update
 ```
 
-Những URL trong phần `evidence_refs` chỉ là **định danh minh họa**, không phải đường dẫn truy cập thật. Trong hồ sơ production, dùng hệ thống lưu chứng cứ được kiểm soát và tránh nhúng email hay nội dung khách hàng trực tiếp vào YAML.
+URLs in `evidence_refs` are **illustrative identifiers**, not real access paths. In production records, use controlled evidence stores and avoid embedding customer emails or contents directly in YAML.
 
-Điểm quan trọng là **thừa nhận dữ liệu chưa biết**. Không viết `notice_required: false` chỉ vì điều tra chưa kết thúc; cũng không mặc định `true` trước khi xác định các điều kiện theo bối cảnh áp dụng.
+Crucially, **acknowledge unknown data**. Never write `notice_required: false` merely because investigation is unfinished; equally, do not assume `true` before verifying conditions in context.
 
-## 10. Liên kết legal impact với phân loại và tối thiểu hóa
+## 10. Linking legal impact with classification and minimization
 
-Legal impact có thể giảm khi tổ chức **không thu thập hoặc không duy trì** dữ liệu không còn cần thiết. Nếu một dữ liệu không được thu thập, nó cũng không thể bị lộ từ kho dữ liệu của tổ chức; tuy nhiên cần xác minh dữ liệu không đi vào log hoặc luồng phụ khác.
+Legal impact drops when organizations **do not collect or keep** unneeded data. Data never collected cannot leak from the organization's stores; still, verify it does not enter logs or side channels.
 
-| Kiểm soát | Rủi ro được giảm | Bằng chứng thực hiện |
+| Control | Risk reduced | Implementation evidence |
 |---|---|---|
-| **Field minimization** | Thu thập thừa, phạm vi sự cố lớn | Schema chỉ nhận trường được duyệt, test từ chối field dư |
-| **Purpose limitation** | Dùng lại ngoài mục đích | Purpose registry, review dùng lại, runtime policy |
-| **Classification + access control** | Lộ dữ liệu nhạy cảm do quyền quá rộng | Nhãn, chính sách, negative tests, audit |
-| **Masking/giảm định danh** | Lộ giá trị gốc qua báo cáo hoặc môi trường phụ | Kết quả thử và đánh giá khả năng tái nhận diện |
-| **Hạn chế export và recipient** | Chia sẻ thiếu kiểm soát hoặc nhân bản dữ liệu | Phê duyệt, đối chiếu hợp đồng, danh sách người nhận |
-| **Retention và purge** | Giữ dữ liệu quá lâu hoặc không thực hiện xóa | Job status, độ trễ xóa, kiểm chứng downstream |
-| **Bảo vệ log và backup** | Lộ dữ liệu qua đường phụ | Redaction tests, quyền truy cập, chu kỳ backup |
-| **Dữ liệu kiểm thử giả lập** | Sao chép production không cần thiết | Thiết kế môi trường, test không chứa dữ liệu thật |
-| **Kiểm soát thay đổi** | Tăng rủi ro khi thêm field, SDK, vendor | Gate review và kiểm chứng pipeline |
+| **Field minimization** | Over-collection, large incident scope | Schemas accept only approved fields; tests reject extras |
+| **Purpose limitation** | Out-of-purpose reuse | Purpose registry, reuse reviews, runtime policies |
+| **Classification + access control** | Sensitive leaks via overly broad permissions | Labels, policies, negative tests, audits |
+| **Masking/de-identification** | Raw exposure via reports or secondary envs | Test outputs and re-identification reviews |
+| **Export and recipient limits** | Uncontrolled sharing or data duplication | Approvals, contract alignment, recipient lists |
+| **Retention and purge** | Over-retention or missed deletions | Job statuses, deletion lag, downstream verification |
+| **Log and backup protection** | Leaks through secondary paths | Redaction tests, access rights, backup cycles |
+| **Synthetic test data** | Unnecessary production cloning | Environment design, tests free of real data |
+| **Change control** | Risk creep when adding fields, SDKs, vendors | Gate reviews and pipeline verification |
 
-Tuy nhiên, giảm rủi ro **không thay thế việc đáp ứng nghĩa vụ**. Một trường được masking vẫn có thể nằm trong phạm vi dữ liệu cá nhân nếu còn khả năng tái nhận diện; một báo cáo tổng hợp có nhóm quá nhỏ vẫn có thể bộc lộ thông tin cá nhân. Các kết luận cần dựa trên đánh giá thực tế.
+Yet risk reduction **does not replace meeting obligations**. Masked fields can still fall within personal data scope if re-identifiable; aggregated reports with tiny groups can still reveal individuals. Conclusions must rest on concrete evaluation.
 
-### 10.1. Thời hạn lưu: vừa quá dài vừa quá ngắn đều có hậu quả
+### 10.1. Retention periods: both too long and too short carry consequences
 
-Một chính sách retention cân bằng ít nhất ba yếu tố:
+A balanced retention policy weighs at least three factors:
 
-1. **Mục đích thực tế:** dữ liệu còn cần cho chức năng nào?
-2. **Nghĩa vụ áp dụng:** hồ sơ nào cần giữ tối thiểu hoặc đến thời điểm xác định?
-3. **Điều kiện kết thúc và ngoại lệ:** yêu cầu xóa hợp lệ, legal hold, tranh chấp, sao lưu có thời hạn và quy trình restore.
+1. **Actual purpose:** which functions still need the data?
+2. **Applicable obligations:** which records require minimum retention or holding until a set date?
+3. **End conditions and exceptions:** valid deletion requests, legal holds, disputes, timed backups, and restore workflows.
 
-Ví dụ tài liệu giao dịch có thể phải được giữ theo nghĩa vụ cụ thể, trong khi bản sao email gửi thông báo không cần cùng thời hạn. Cần tách chúng thành các asset/mục đích khác nhau thay vì giữ toàn bộ hồ sơ với thời hạn dài nhất.
+For example, transaction records may require retention under specific obligations, whereas notification email copies do not need the same window. Split them into separate assets/purposes instead of holding the entire record under the longest limit.
 
-## 11. Tình huống thực hành: CSV báo cáo chứa email khách hàng
+## 11. Practical scenario: report CSV containing customer emails
 
-**Bối cảnh:** Một hệ thống bán hàng có dashboard thống kê số đơn hàng theo tháng. Sau một lần nâng cấp, endpoint export CSV vô tình thêm cột `customer_email`. File được tải bởi tài khoản thuộc nhà cung cấp BI. Về mặt nghiệp vụ, báo cáo chỉ cần tháng và số đơn; nhà cung cấp không có nhu cầu nhận email.
+**Context:** A commerce system has a dashboard tracking monthly order counts. After an upgrade, the CSV export endpoint accidentally adds column `customer_email`. The file is downloaded by an account belonging to a BI vendor. Business-wise, the report needs only month and order count; the vendor has no need for emails.
 
-### 11.1. Xác minh sự kiện, không nhảy ngay tới kết luận
+### 11.1. Verify facts; do not jump to conclusions
 
-Các câu hỏi ban đầu:
+Initial questions:
 
-- Schema trước và sau cập nhật là gì? Có thực sự xuất email hay chỉ hiển thị tên cột?
-- Vai trò nào gọi endpoint, có xác thực hợp lệ không? Đường truy cập nào, tệp được lưu ở đâu?
-- Đã xác nhận bao nhiêu bản ghi có dữ liệu, số tệp tạo ra, ai có thể tiếp cận?
-- Có log, cache, link tải tạm hoặc bản sao BI lưu giá trị đó không?
-- Email là dữ liệu thuộc nhóm nào và được thu cho mục đích ban đầu nào?
-- Hợp đồng với nhà cung cấp và điều kiện xử lý/chi sẻ nào đang áp dụng?
-- Có sự cố bảo mật, sai phạm vi chia sẻ hoặc những nghĩa vụ pháp lý nào **cần được đánh giá**?
+- What were the schemas pre- and post-update? Did it actually export emails or just an empty header?
+- Which role called the endpoint, was it validly authenticated? Which access path and where are files stored?
+- How many populated records, generated files, and potential viewers are confirmed?
+- Do logs, caches, temporary download links, or BI copies hold those values?
+- Which data category is email and what was its original collection purpose?
+- Which vendor contracts and processing/sharing terms apply?
+- Which security incidents, out-of-scope sharing, or legal obligations **need assessment**?
 
-Dù chưa biết có bên ngoài tổ chức tải file hay không, engineering vẫn có thể **ngừng xuất cột không cần thiết** và security có thể hạn chế quyền tải. Đồng thời ghi nhận timeline và bảo toàn chứng cứ liên quan theo quy trình.
+Even before confirming external downloads, engineering can **stop exporting the unneeded column** and security can restrict download privileges, while logging the timeline and preserving relevant evidence per procedure.
 
-### 11.2. Phân loại tác động
+### 11.2. Impact categorization
 
-| Chiều | Nhận định ban đầu | Ai xác nhận |
+| Dimension | Initial assessment | Who confirms |
 |---|---|---|
-| Security | Cột nhạy cảm bị đưa vào đường export không cần thiết | Security + engineering |
-| Privacy | Có khả năng chia sẻ thông tin liên hệ ngoài mục đích báo cáo | Data owner + privacy |
-| Legal | Có thể liên quan giới hạn mục đích, điều kiện chia sẻ, hợp đồng và nghĩa vụ thông báo | Privacy/legal |
-| Operational | Cần sửa schema, kiểm tra file cũ, nơi nhận và đường tải | Engineering + operations |
-| Retention | Bản CSV tồn tại bao lâu, xóa và kiểm chứng được ở đâu? | Data owner + technical owner |
+| Security | Sensitive column entered unnecessary export path | Security + engineering |
+| Privacy | Potential contact sharing outside reporting purpose | Data owner + privacy |
+| Legal | May touch purpose limits, sharing terms, contracts, and notice duties | Privacy/legal |
+| Operational | Must fix schema, check old files, recipients, and download paths | Engineering + operations |
+| Retention | How long do CSVs persist, where to delete and verify? | Data owner + technical owner |
 
-Chưa có đủ thông tin thì **không kết luận** đã phải thông báo hoặc đã chịu một chế tài cụ thể. Kết quả là danh sách vấn đề cần được kiểm tra và quản lý theo thời điểm.
+Without sufficient data, **do not conclude** notification is mandatory or sanctions apply. Output a list of items to verify and track with timestamps.
 
-### 11.3. Các bước khắc phục và xác minh
+### 11.3. Remediation and verification steps
 
-1. Tạm ngừng chức năng export sai phạm vi hoặc chặn trường `customer_email` ở tầng server.
-2. Đối chiếu lịch sử tạo file, quyền, bản tải xuống và các nơi nhận.
-3. Phối hợp bên nhận qua kênh đã quy định, yêu cầu xử lý dữ liệu và lưu chứng cứ phản hồi nếu phù hợp.
-4. Privacy/legal xem nghĩa vụ áp dụng và quyết định yêu cầu thông báo, xử lý quyền hoặc các bước pháp lý khác.
-5. Engineering bổ sung contract test đảm bảo CSV chỉ có `month` và `order_count`.
-6. Kiểm tra file tạm, bucket, cache, logs, BI và chính sách retention; xử lý các bản sao theo phạm vi đã được phê duyệt.
-7. Ghi kết quả, nguyên nhân gốc và kiểm soát phòng ngừa tái diễn.
+1. Pause the over-scoped export or strip `customer_email` server-side.
+2. Reconcile file generation history, permissions, downloads, and recipients.
+3. Coordinate with the recipient via designated channels, requesting data handling and keeping response evidence if applicable.
+4. Privacy/legal checks applicable obligations and decides on notices, rights handling, or other legal steps.
+5. Engineering adds contract tests ensuring CSVs contain only `month` and `order_count`.
+6. Check temp files, buckets, caches, logs, BI, and retention policies; handle copies per approved scope.
+7. Document outcomes, root cause, and recurrence-prevention controls.
 
-**Bài học:** Việc tránh export email ngay từ đầu là kiểm soát tối thiểu hóa hiệu quả hơn việc tìm và xóa tất cả bản sao sau khi file đã được chia sẻ.
+**Lesson:** Avoiding exporting emails upfront is a far more effective minimization safeguard than hunting down and deleting copies after sharing.
 
-## 12. Tình huống bổ sung: yêu cầu xóa gặp bản backup cũ
+## 12. Additional scenario: deletion request meets old backups
 
-Giả sử khách hàng yêu cầu xóa một số dữ liệu đã hết mục đích. Hệ thống chính hoàn tất xóa, nhưng backup bất biến còn chứa bản ghi trong một chu kỳ đã được thiết kế.
+Suppose a customer requests deletion of data whose purpose ended. The primary system finishes deleting, while immutable backups retain the record within their designed cycle.
 
-Nhóm xử lý phải làm rõ:
+Handlers must clarify:
 
-- Nghĩa vụ xóa áp dụng cho loại dữ liệu, thời điểm và hệ thống nào?
-- Có nghĩa vụ lưu khác hoặc legal hold hợp lệ ngăn một phần thao tác không?
-- Backup được mã hóa và hạn chế truy cập thế nào? Chu kỳ tồn tại và ngày hết hạn?
-- Có thể xóa chọn lọc an toàn không, hoặc cần dùng vòng quay backup đã được phê duyệt?
-- Khi restore, cơ chế nào áp dụng lại các lệnh xóa trước khi dữ liệu được đưa vào phục vụ?
-- Kết quả nào được phản hồi cho người yêu cầu; thông tin nào phải chính xác, không hứa quá khả năng kiểm chứng?
+- Which data types, timestamps, and systems are covered by the deletion obligation?
+- Do other retention duties or valid legal holds block part of the action?
+- How are backups encrypted and access-restricted? What are their lifecycle and expiry dates?
+- Is safe selective deletion feasible, or must approved backup rotation govern?
+- Upon restore, which mechanism reapplies deletions before returning data to service?
+- What response goes to the requester—staying accurate without promising beyond verification capability?
 
-**Không nói “đã xóa vĩnh viễn khỏi mọi hệ thống”** nếu các bản sao còn có khả năng khôi phục. Nhưng cũng không khẳng định mọi backup bắt buộc phải bị xóa tức thì: yêu cầu phụ thuộc các quy định và điều kiện áp dụng. Cần xử lý bằng chính sách rõ ràng, hạn chế truy cập, kế hoạch hết hạn và đánh giá từ người có thẩm quyền.
+**Do not state “permanently deleted from all systems”** if recoverable copies still exist. Equally, do not assert every backup must be wiped instantly: requirements depend on applicable laws and conditions. Govern via explicit policies, restricted access, expiry schedules, and qualified review.
 
-## 13. Đưa nghĩa vụ và tác động vào cổng kiểm soát kỹ thuật
+## 13. Embedding obligations and impacts into technical policy gates
 
-Một data policy có thể mô tả mục đích, nơi nhận, phân loại và điều kiện được phê duyệt. Ở những luồng có rủi ro cao, một gateway hoặc service có thể kiểm tra các điều kiện đó trước khi xuất dữ liệu.
+A data policy can encode approved purposes, recipients, classifications, and conditions. On high-risk flows, a gateway or service can enforce these checks prior to exporting data.
 
-Pseudocode chỉ mang tính minh họa:
+Illustrative pseudocode only:
 
 ```text
 authorizeSensitiveDataExport(actor, request, destination):
@@ -451,76 +451,76 @@ authorizeSensitiveDataExport(actor, request, destination):
     auditMetadataOnly(actor.id, asset.id, purpose.id, "export_allowed")
 ```
 
-Điều kiện `processingConditions.satisfied` phải được triển khai dựa trên **chính sách đã được người có thẩm quyền xác nhận**, không để người gọi tự khai “hợp lệ” trong request. Một `purpose_id` hay `legal_basis_id` là metadata hỗ trợ kiểm soát, **không tự tạo quyền truy cập**.
+`processingConditions.satisfied` must enforce **policy verified by qualified authorities**, never trusting a caller's self-declared “valid” flag in the request. A `purpose_id` or `legal_basis_id` is supporting control metadata, **not an authorization grant by itself**.
 
-Thiết kế production còn cần xét thất bại phân tán, việc xuất file thành công một phần, khả năng thu hồi link tải, xử lý secret, transaction, quyền theo bản ghi, kiểm tra nội dung sau biến đổi và cơ chế ngăn retry tạo bản sao không quản lý.
+Production design must also address distributed failures, partial file exports, revocable download links, secret handling, transactions, record-level access, post-transform content checks, and preventing retries from creating ungoverned copies.
 
-## 14. Kiểm thử kiểm soát và khả năng đánh giá legal impact
+## 14. Testing controls and legal impact assessment readiness
 
-Cần kiểm thử cả **phòng ngừa** lẫn **khả năng điều tra có chứng cứ**.
+Test both **prevention** and **evidence-backed investigation readiness**.
 
-| Kiểm thử | Thao tác | Kết quả mong đợi |
+| Test | Action | Expected result |
 |---|---|---|
-| Thu thập thừa | Gửi một field nhạy cảm ngoài schema đã phê duyệt | Server từ chối hoặc xử lý theo policy an toàn; không ghi vào log |
-| Sai mục đích | Dùng dữ liệu giao dịch cho request quảng cáo không được duyệt | Không cấp dữ liệu; ghi quyết định bằng metadata |
-| Xuất vượt phạm vi | Yêu cầu thêm email trong báo cáo số đơn | Từ chối hoặc loại bỏ có kiểm soát, không tạo file chứa email |
-| Người nhận không được phép | Đổi đích sang một vendor ngoài danh sách | Không gửi dữ liệu |
-| Quyền cấu hình sai | Tài khoản không phù hợp truy cập bucket/export | Bị chặn; có bằng chứng kiểm tra quyền |
-| Log nhạy cảm | Kích hoạt lỗi API với dữ liệu giả lập | Log/trace không chứa payload nhạy cảm |
-| Bản sao test | Dựng staging bằng pipeline dữ liệu thử | Không tạo bản sao production trái phạm vi |
-| Retention | Bản ghi và bản export tới hạn xóa | Có task, retry, kiểm chứng ở downstream |
-| Backup restore | Khôi phục backup có dữ liệu đã xóa | Tái áp dụng chính sách xóa trước khi mở lại truy cập |
-| Đánh giá sự cố | Mô phỏng bucket có quyền rộng nhưng chưa có tải xuống | Hồ sơ phân biệt cấu hình sai với truy cập đã xác nhận |
-| Bằng chứng | Thu thập log thử nghiệm và chuyển giữa nhóm | Có nguồn, thời điểm, quyền và lịch sử thao tác |
-| Nghĩa vụ thông báo | Mô phỏng tình huống cần legal review | Có escalation, người quyết định, mốc và trạng thái chưa xác minh |
+| Over-collection | Submit a sensitive field outside approved schema | Server rejects or handles per safe policy; not logged |
+| Wrong purpose | Use transaction data in an unapproved marketing request | Data denied; decision recorded via metadata |
+| Over-scoped export | Request adding email to order-count report | Denied or stripped under control; no email file created |
+| Unauthorized recipient | Switch destination to an unlisted vendor | No data transmitted |
+| Misconfigured access | Unqualified account accesses bucket/export | Blocked; permission-test evidence recorded |
+| Sensitive logs | Trigger API error with synthetic test data | Logs/traces contain no sensitive payloads |
+| Test copies | Provision staging via test-data pipeline | No out-of-scope production copies created |
+| Retention | Records and exports hit deletion expiry | Tasks, retries, and downstream verification run |
+| Backup restore | Restore backup containing deleted records | Deletion policy reapplied before reopening access |
+| Incident assessment | Simulate overly broad bucket with no downloads | Record distinguishes misconfiguration from confirmed access |
+| Evidence | Collect test logs and hand off across teams | Provenance, timestamps, permissions, and action history intact |
+| Notice obligations | Simulate event needing legal review | Escalation, decision-maker, milestones, and unverified state tracked |
 
-Những kiểm thử này phải sử dụng dữ liệu giả lập hoặc dữ liệu được kiểm soát; tránh tạo sự cố thật hoặc tăng phạm vi thu thập chỉ để kiểm tra.
+Run tests with synthetic or controlled data; never stage real incidents or expand collection merely to test.
 
-### 14.1. Chỉ số quản trị hữu ích
+### 14.1. Useful governance metrics
 
-- Tỷ lệ data asset có **purpose, owner, classification, retention** đã xác minh.
-- Số luồng chia sẻ ra ngoài không có mapping người nhận hoặc đánh giá điều kiện.
-- Số field bị phát hiện thu thập thừa so với schema đã duyệt.
-- Tỷ lệ yêu cầu xóa hoàn tất đúng chính sách và số bản sao chưa kiểm chứng.
-- Thời gian từ phát hiện sự kiện dữ liệu đến khi security và privacy/legal cùng nhận được thông tin.
-- Tỷ lệ incident có timeline, bằng chứng và mức độ không chắc chắn được ghi.
-- Số nhà cung cấp có luồng dữ liệu nhưng chưa xác định trách nhiệm thông báo/xóa.
-- Số ngoại lệ retention hoặc legal hold quá hạn rà soát.
-- Tỷ lệ diễn tập sự cố có kết quả nghĩa vụ, biện pháp khắc phục và hậu kiểm được lưu.
+- Percentage of data assets with verified **purpose, owner, classification, and retention**.
+- External sharing flows lacking recipient mapping or condition review.
+- Fields caught over-collected relative to approved schemas.
+- Policy-compliant deletion completion rate and unverified copy count.
+- Time from data-event detection until both security and privacy/legal receive notice.
+- Share of incidents recording timelines, evidence, and uncertainty levels.
+- Vendors with data flows lacking defined notice/deletion responsibilities.
+- Overdue retention exceptions or legal hold reviews.
+- Share of incident drills archiving obligation determinations, remediation steps, and post-checks.
 
-Không đánh giá chất lượng chỉ bằng số vụ “không có vi phạm”, vì số liệu đó có thể phản ánh **thiếu phát hiện, thiếu phân loại hoặc thiếu báo cáo nội bộ**, chứ không nhất thiết là ít rủi ro.
+Never measure quality solely by “zero violations reported,” as that can indicate **blind spots in detection, classification, or internal reporting**, rather than low risk.
 
-## 15. Sai lầm thường gặp
+## 15. Common mistakes
 
-1. **Đồng nhất sự cố kỹ thuật với kết luận vi phạm pháp luật.** Thiếu xác minh sự kiện, quy định, phạm vi và người có thẩm quyền.
-2. **Chỉ quan tâm mức phạt.** Bỏ qua nghĩa vụ khắc phục, thông báo, hợp đồng, quyền của chủ thể và bảo toàn chứng cứ.
-3. **Áp dụng thời hạn thông báo chung cho mọi nước và tổ chức.** Thời hạn và mốc kích hoạt phải được xác nhận theo quy định có hiệu lực.
-4. **Xóa dữ liệu hoặc log ngay khi có sự cố.** Có thể làm mất bằng chứng cần thiết hoặc ảnh hưởng nghĩa vụ bảo toàn; cần phối hợp đúng quy trình.
-5. **Giữ mọi dữ liệu vô thời hạn để “phòng tranh chấp”.** Phải có căn cứ giữ, phạm vi và thời hạn được rà soát.
-6. **Chỉ kiểm tra database nguồn.** Bỏ sót bản export, cache, log, BI, vendor, backup, DLQ hoặc môi trường test.
-7. **Không phân biệt dữ liệu có thể truy cập với dữ liệu đã bị tải về.** Dẫn tới báo cáo vượt bằng chứng hoặc đánh giá thiếu.
-8. **Cho rằng mã hóa hay masking tự bảo đảm hợp lệ.** Nghĩa vụ mục đích, quyền chia sẻ và retention vẫn cần đánh giá.
-9. **Giao mọi câu hỏi pháp lý cho kỹ sư bảo mật.** Security có thể xác minh tác động kỹ thuật, nhưng không tự thay người đánh giá nghĩa vụ.
-10. **Không biết ai chịu trách nhiệm khi dùng nhà cung cấp.** Hợp đồng và vai trò xử lý phải được làm rõ trước khi có sự cố.
-11. **Ghi toàn bộ dữ liệu bị ảnh hưởng vào ticket điều tra.** Có thể tạo thêm một kho dữ liệu nhạy cảm không kiểm soát.
-12. **Đánh giá rủi ro bằng điểm số máy móc.** Không có công thức thay thế nghĩa vụ bắt buộc hoặc kết luận dựa trên chứng cứ.
-13. **Không rà soát sau khi đã khắc phục.** Lỗi cùng nguyên nhân có thể còn trong endpoint khác hoặc bản sao chưa được quản lý.
+1. **Equating a technical incident with a legal breach conclusion.** Ignores verification of facts, law, scope, and qualified authority.
+2. **Focusing solely on fines.** Overlooks remediation, notifications, contracts, subject rights, and evidence preservation.
+3. **Applying one breach-notice deadline across all countries and organizations.** Deadlines and triggers must be verified under applicable law.
+4. **Deleting data or logs immediately during an incident.** Can destroy needed evidence or breach preservation duties; follow coordinated workflows.
+5. **Keeping all data forever “in case of disputes.”** Retention requires valid basis, scope, and reviewed duration.
+6. **Checking only the source database.** Misses exports, caches, logs, BI, vendors, backups, DLQs, or test environments.
+7. **Failing to separate accessible data from downloaded data.** Causes overclaiming in reports or under-scoping assessments.
+8. **Assuming encryption or masking guarantees compliance.** Purpose, sharing permissions, and retention duties still require assessment.
+9. **Delegating all legal questions to security engineers.** Security verifies technical impact, not authoritative legal duties.
+10. **Not knowing vendor responsibilities upfront.** Contracts and processing roles must be clear before incidents happen.
+11. **Pasting all affected personal data into investigation tickets.** Creates another uncontrolled sensitive datastore.
+12. **Scoring risk with mechanical formulas.** No formula replaces mandatory obligations or evidence-based conclusions.
+13. **Failing to review post-remediation.** The same root cause may linger in other endpoints or unmanaged copies.
 
-## 16. Bài tập áp dụng
+## 16. Applied exercise
 
-**Bối cảnh:** Một nền tảng đặt lịch thu tên, email, thời gian đặt hẹn và ghi chú tự do để xác nhận lịch. Ứng dụng có API, database, dịch vụ thông báo, kho phân tích, log, backup và staging. Trong một đợt thay đổi, SDK ghi thêm nội dung ghi chú vào log; một nhóm báo cáo cũng xuất CSV có email cho một đối tác. Gần đây phát hiện bucket CSV có cấu hình quyền rộng. Chưa xác nhận có người lạ tải file.
+**Context:** A booking platform collects name, email, appointment time, and free-text notes to confirm appointments. The stack includes an API, database, notification service, analytics warehouse, logs, backups, and staging. During a change, an SDK begins logging note contents; a reporting team also exports CSVs with emails to a partner. Recently, the CSV bucket was found to have overly broad permissions. Unknown whether unauthorized people downloaded files.
 
-Hãy đóng vai nhóm đánh giá tác động và thực hiện:
+Act as the impact assessment team and complete the following:
 
-1. Liệt kê **sự kiện đã biết**, **điều nghi ngờ** và **thông tin còn thiếu**; không tự kết luận dữ liệu đã bị đánh cắp.
-2. Tạo danh sách asset, loại dữ liệu, nhãn phân loại, nguồn thu thập, mục đích và các nơi có bản sao có thể liên quan.
-3. Chỉ ra các nhóm nghĩa vụ có thể cần privacy/legal kiểm tra, gồm mục đích, chia sẻ, hợp đồng, bảo vệ, retention, thông báo và quyền dữ liệu.
-4. Phân biệt tác động kỹ thuật, quyền riêng tư, pháp lý tiềm tàng, vận hành và uy tín. Đề xuất bằng chứng dùng cho từng chiều.
-5. Xác định thứ tự ưu tiên cô lập log/bucket, thu thập bằng chứng, liên hệ đối tác, sửa pipeline và kiểm thử hậu kiểm mà không phá hủy chứng cứ cần thiết.
-6. Ghi người chịu trách nhiệm cho từng hành động: security owner, data owner, engineering, privacy/legal và đầu mối ứng phó.
-7. Viết một hồ sơ YAML rút gọn có `assessment_state`, `verified_facts`, `uncertainties`, `candidate_impact`, `actions` và `decision`.
-8. Đề xuất tối thiểu năm kiểm thử phòng ngừa tái diễn: field minimization, redaction log, quyền bucket, ngăn export email, kiểm tra retention và xử lý sau backup restore.
+1. List **known facts**, **suspected items**, and **missing information**; do not claim data was stolen.
+2. Build an inventory of assets, data types, classification labels, collection origins, purposes, and relevant copy locations.
+3. Identify obligation categories privacy/legal may need to review: purpose, sharing, contracts, safeguards, retention, notification, and data rights.
+4. Separate technical, privacy, potential legal, operational, and reputational impacts; propose evidence for each.
+5. Prioritize containing logs/buckets, gathering evidence, contacting the partner, fixing pipelines, and post-checks without destroying needed evidence.
+6. Assign owners for each action: security owner, data owner, engineering, privacy/legal, and incident commander.
+7. Draft a concise YAML record with `assessment_state`, `verified_facts`, `uncertainties`, `candidate_impact`, `actions`, and `decision`.
+8. Propose at least five anti-recurrence tests: field minimization, log redaction, bucket permissions, blocking email exports, retention checks, and post-backup-restore handling.
 
-**Gợi ý hướng giải:** Cần chặn việc ghi ghi chú tự do vào log và giới hạn quyền bucket/export; đồng thời giữ timeline và bằng chứng liên quan đúng quy trình. Không có xác nhận tải xuống thì ghi “chưa xác minh truy cập”, không ghi “không có truy cập” nếu chưa đủ dữ liệu. Privacy/legal phải đánh giá luật và hợp đồng có hiệu lực, xác định có nghĩa vụ thông báo hay không, mốc thời gian và đối tượng nhận thông báo. Data owner đánh giá mục đích và trường tối thiểu; engineering thực thi thay đổi và kiểm thử; security xác định phạm vi sự cố và các bản sao. Mọi kết luận cuối cùng phải cập nhật theo bằng chứng mới.
+**Solution guidance:** Block logging free-text notes and tighten bucket/export permissions while preserving timelines and relevant evidence per procedure. Lacking download confirmation, write “access unverified” rather than “no access” without sufficient logs. Privacy/legal must assess applicable laws and contracts, determining notice obligations, timelines, and recipients. Data owners verify purpose and minimum fields; engineering builds changes and tests; security scopes the incident and copies. Update final conclusions as new evidence arrives.
 
-**Ghi nhớ:** *Legal impact* là chiều tác động phát sinh từ các nghĩa vụ và trách nhiệm liên quan đến việc xử lý hoặc bảo vệ dữ liệu. Đánh giá tốt không suy đoán vi phạm hay chế tài; nó **xác minh sự kiện, xác định dữ liệu và phạm vi, liên kết nghĩa vụ áp dụng với người có thẩm quyền và theo dõi biện pháp khắc phục bằng chứng cứ**. Việc tối thiểu hóa thu thập, dùng đúng mục đích, phân loại, masking, hạn chế chia sẻ, retention, xóa cùng bảo vệ log, backup và test giúp giảm nguy cơ ngay trong thiết kế hệ thống.
+**Remember:** *Legal impact* captures consequences arising from obligations and liabilities tied to processing or protecting data. Good assessments never guess violations or penalties; they **verify facts, scope data and copies, connect applicable duties to qualified authorities, and track remediation with evidence**. Collection minimization, purpose limitation, classification, masking, bounded sharing, retention, deletion, and protecting logs, backups, and tests cut risks right in system design.

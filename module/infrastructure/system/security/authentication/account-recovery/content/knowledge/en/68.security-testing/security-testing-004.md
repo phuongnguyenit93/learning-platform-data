@@ -1,54 +1,54 @@
 # Rate limit security test
 
-## 1. Kiểm thử giới hạn phải chứng minh điều gì?
+## 1. What must rate-limit testing prove?
 
-Trong module `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, rate limit bảo vệ các điểm có thể bị lạm dụng khi người dùng mất mật khẩu, MFA, passkey hoặc thiết bị xác thực. Những điểm đó gồm khởi tạo recovery, gửi lại thông báo, thử mã xác minh, tạo hồ sơ hỗ trợ và thực hiện thao tác nhạy cảm sau xác minh.
+In the `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY` module, rate limits protect abuse-prone points when users lose a password, MFA, passkey, or authenticator device. Those points include recovery initiation, notification resends, verification code attempts, support case creation, and sensitive post-verification operations.
 
-Một test gửi nhiều request rồi thấy HTTP 429 chưa đủ. Hệ thống có thể trả lỗi nhưng đã gửi SMS, đã gọi nhà cung cấp xác minh có tính phí hoặc đã cho một số request đồng thời thay đổi credential. Cũng có thể limiter hoạt động đúng trên một instance nhưng mỗi instance lại cấp một ngân sách độc lập.
+A test that sends many requests and sees HTTP 429 is not enough. The system might return an error after already sending an SMS, calling a billed verification provider, or allowing several concurrent requests to mutate credentials. Or a limiter may work correctly on one instance while each instance grants an independent budget.
 
-Mục tiêu của bài là thiết kế kiểm thử chứng minh ba điều: hành động nhạy cảm không vượt ngân sách được phép; phạm vi ngân sách không bị thay đổi bằng dữ liệu không đáng tin; người dùng hợp lệ còn đường khôi phục phù hợp sau khi giới hạn có hiệu lực.
+This lesson aims to design tests proving three things: sensitive actions do not exceed the allowed budget; budget scope cannot be altered via untrusted data; and legitimate users retain an appropriate recovery path after limits take effect.
 
-OWASP khuyến nghị chống yêu cầu quên mật khẩu tự động quá mức, giữ phản hồi nhất quán giữa tài khoản tồn tại và không tồn tại, đồng thời tránh khóa tài khoản chỉ vì yêu cầu quên mật khẩu. Đây là các yêu cầu cần xem xét cùng nhau khi thiết kế phép thử. [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html).
+OWASP recommends defending against excessive automated forgot-password requests, keeping responses consistent between existing and non-existent accounts, and avoiding locking accounts merely due to forgot-password requests. These requirements must be evaluated together when designing tests. [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html).
 
-Các endpoint, cấu hình và API Java trong bài là ví dụ cho test harness, không khẳng định dự án đã có những lớp hoặc route đó. Các ngưỡng nhỏ được chọn để dễ kiểm tra; phải lấy ngưỡng thực tế từ policy của môi trường cần đánh giá.
+The endpoints, configurations, and Java APIs in this lesson are test harness examples, not assertions that the project already contains those classes or routes. Small thresholds are chosen for ease of testing; real thresholds must come from the target environment's policy.
 
-## 2. Phân biệt những loại ngân sách khác nhau
+## 2. Distinguish different budget types
 
-Rate limit theo thời gian, ngân sách đoán mã và giới hạn số thao tác đang chạy không có cùng ý nghĩa.
+Time-based rate limits, code-guessing budgets, and concurrency limits do not mean the same thing.
 
-| Loại kiểm soát | Điều được giới hạn | Khi nào có thể cấp lại quyền thử? |
-| --- | --- | --- |
-| Giới hạn khởi tạo | Số yêu cầu recovery theo subject hoặc nguồn | Khi thuật toán và cửa sổ thời gian cho phép |
-| Giới hạn delivery | Số thông báo được tạo hoặc gửi | Theo ngân sách delivery và quy tắc gửi lại |
-| Ngân sách thử challenge | Số lần kiểm tra bằng chứng/mã của challenge | Theo vòng đời challenge; không mặc định phục hồi mỗi phút |
-| Giới hạn đồng thời | Số công việc xác minh đang thực hiện | Khi công việc kết thúc hoặc lease hết hiệu lực theo thiết kế |
-| Giới hạn chi phí | Chi phí provider theo tenant hoặc hệ thống | Theo kỳ ngân sách và cơ chế vận hành |
-| Giới hạn hỗ trợ thủ công | Số thao tác của nhân viên hoặc trên subject | Theo policy hỗ trợ và phân quyền |
+| Control type | What is limited | When can attempt rights be replenished? |
+|---|---|---|
+| Initiation limit | Recovery requests per subject or source | When algorithm and time window allow |
+| Delivery limit | Notifications generated or sent | Per delivery budget and resend rules |
+| Challenge attempt budget | Proof/code verification checks for a challenge | Per challenge lifecycle; not automatically reset every minute |
+| Concurrency limit | Verification jobs currently in flight | When job finishes or lease expires per design |
+| Cost limit | Provider cost per tenant or system | Per budget period and operational mechanisms |
+| Manual support limit | Actions by staff or on a subject | Per support policy and authorization |
 
-Ví dụ, một challenge cho phép tối đa năm lần thử sai trong cả vòng đời. Chờ hết cửa sổ một phút của limiter IP không được tự cấp thêm năm lần đoán cho challenge đó. Ngược lại, cạn ngân sách gửi email không nhất thiết phải cấm người dùng sử dụng token còn hợp lệ đã nhận trước đó.
+For example, a challenge allows at most five wrong attempts over its entire lifetime. Waiting out a one-minute IP limiter window must not automatically grant five more guesses on that challenge. Conversely, exhausting the email-delivery budget does not necessarily forbid a user from redeeming a valid token already received earlier.
 
-Với passkey, không có một “mã PIN recovery” chung để đoán qua backend trong mọi thiết kế. Phải kiểm tra đúng bằng chứng thay thế mà luồng recovery sử dụng; không giả lập mất passkey bằng cách tiếp tục xác thực với private key đã được coi là mất.
+For passkeys, there is no universal "recovery PIN" to guess against the backend in every design. You must test the actual fallback evidence used by the recovery flow; do not simulate a lost passkey by continuing to authenticate with the private key already assumed lost.
 
-### 2.1. Xác định đơn vị bị tính phí
+### 2.1. Identify the billed unit
 
-Một request có thể dẫn đến nhiều công việc: tra cứu account, tạo challenge, ghi outbox và gọi provider. Cần ghi rõ giới hạn bảo vệ đơn vị nào.
+A single request can trigger multiple pieces of work: account lookup, challenge creation, outbox writes, and provider calls. Explicitly state which unit the limit protects.
 
-Nếu ngân sách là “không quá năm lần tạo ý định gửi trong mười phút”, test đếm các ý định đã commit. Nếu ngân sách là “không quá năm lần gọi provider”, phải quan sát adapter gọi provider, kể cả retry. Không thay hai đại lượng này cho nhau.
+If the budget is "at most five send-intent creations in ten minutes," tests count committed intents. If the budget is "at most five provider calls," observe the provider-calling adapter, including retries. Do not substitute these two metrics for one another.
 
-Tương tự, một HTTP request có thể thử nhiều mã nếu API nhận một danh sách. Giới hạn request không tự giới hạn số lần kiểm tra bí mật; API phải từ chối batch không được hỗ trợ hoặc tính đúng số phép thử theo hợp đồng.
+Similarly, one HTTP request could test multiple codes if the API accepts a list. A request limit does not automatically cap secret-checking attempts; the API must reject unsupported batches or charge the exact number of attempts per contract.
 
-### 2.2. Quyết định bộ đếm tăng ở điểm nào
+### 2.2. Decide where the counter increments
 
-Đối với ngân sách chống đoán, thiết kế cần xử lý cả các lần kiểm tra đang chạy. Nếu chỉ tăng số lần sai sau khi trả kết quả, nhiều request đồng thời có thể cùng thấy còn lượt và thực hiện kiểm tra. Một phương án là đặt chỗ cho lượt thử trước khi kiểm tra rồi hoàn tất kết quả theo policy; phương án khác là tuần tự hóa trên challenge.
+For anti-guessing budgets, the design must account for in-flight checks. If failure counts increment only after returning results, concurrent requests can all see remaining quota and perform checks. One approach reserves an attempt slot before checking and finalizes according to policy; another serializes on the challenge.
 
-Test phải đo số phép kiểm tra thực sự bắt đầu, không chỉ đọc bộ đếm cuối. Ngoài ra phải làm rõ request sai cú pháp, request lặp lại, lỗi provider và timeout có tiêu tốn ngân sách hay không. Không tự giả định mọi lỗi đều được hoàn lượt.
+Tests must measure the number of checks actually started, not merely read the final counter. Furthermore, clarify whether malformed requests, duplicate requests, provider errors, and timeouts consume budget. Do not automatically assume every error refunds a slot.
 
-## 3. Viết hợp đồng trước khi sinh tải
+## 3. Write the contract before generating load
 
-Một hợp đồng kiểm thử có thể được mô tả như sau:
+A test contract can be described as follows:
 
 ```yaml
-# Dữ liệu minh họa cho test, không phải cấu hình production đề xuất.
+# Illustrative test data, not a recommended production configuration.
 policyVersion: recovery-test-v1
 startRecovery:
   algorithm: fixed_window
@@ -65,39 +65,39 @@ storeFailure:
   allowSensitiveActionWithoutBudgetDecision: false
 ```
 
-Phần `revealSubjectThrottle: false` có nghĩa caller chưa xác thực không nhận thông tin riêng cho biết subject đang bị giới hạn. Nó không cấm hệ thống trả 429 cho giới hạn nguồn đã được thiết kế độc lập với việc account tồn tại.
+`revealSubjectThrottle: false` means an unauthenticated caller receives no dedicated signal disclosing that the subject is throttled. It does not forbid returning 429 for source-based limits designed independently of account existence.
 
-Với một fixed window có ngân sách `L`, nếu tất cả request dùng cùng khóa và rơi vào cùng cửa sổ:
+For a fixed window with budget `L`, if all requests use the same key and land in the same window:
 
 ```text
-Số quyết định ALLOW đã cấp trong cửa sổ <= L.
+Number of ALLOW decisions issued in the window <= L.
 
-Nếu có ít nhất L request hợp lệ,
-kho đếm không lỗi, không có policy khác chặn,
-và test chỉ gọi riêng primitive admission:
-    số ALLOW = L.
+If there are at least L valid requests,
+the counting store has no errors, no other policy blocks,
+and the test invokes only the admission primitive:
+    number of ALLOW = L.
 ```
 
-Ở test endpoint, không ép số lần đổi credential bằng `L`. Các điều kiện token dùng một lần, challenge hết hạn hoặc xác minh thất bại có thể làm số thành công thấp hơn. Bất biến của limiter là không vượt ngân sách; bất biến của nghiệp vụ được kiểm tra riêng.
+In endpoint tests, do not assert that credential-change count equals `L`. Single-use tokens, challenge expiration, or failed verifications can make the success count lower. The limiter's invariant is never exceeding the budget; business invariants are tested separately.
 
-### 3.1. Oracle gồm cả quyết định và tác động
+### 3.1. Oracle covering both decisions and effects
 
-Oracle là căn cứ xác định kết quả đúng. Nên thu thập ít nhất hai lớp quan sát.
+An oracle is the ground truth determining correctness. Collect at least two observation layers.
 
-| Lớp | Quan sát cần thiết | Lỗi dễ bị bỏ sót nếu thiếu |
-| --- | --- | --- |
-| Admission | ALLOW, THROTTLE, UNAVAILABLE; scope và policy version | Timeout bị gộp thành từ chối thông thường |
-| Delivery | Outbox intent, lần gọi provider, trạng thái retry | Trả lỗi nhưng vẫn gửi thông báo |
-| Xác minh | Số lần validator thực sự được gọi | Nhiều request vượt ngân sách đoán mã |
-| Credential | Phiên bản mật khẩu, MFA/passkey được đăng ký hoặc thu hồi | Request bị chặn vẫn có tác động |
-| Session | Session mới, refresh token, bước thu hồi theo policy | Quyền truy cập được tạo dù bị chặn |
-| Quan sát vận hành | Audit có kiểm soát, metric, độ trễ, queue | Cơ chế chặn tự làm cạn tài nguyên |
+| Layer | Required observations | Bugs easily missed if omitted |
+|---|---|---|
+| Admission | ALLOW, THROTTLE, UNAVAILABLE; scope and policy version | Timeouts lumped into normal rejections |
+| Delivery | Outbox intents, provider calls, retry states | Returned an error yet still sent notification |
+| Verification | Actual validator invocation count | Multiple requests exceeded guessing budget |
+| Credential | Password version, enrolled or revoked MFA/passkeys | Blocked requests still caused mutations |
+| Session | New sessions, refresh tokens, revocation steps per policy | Access created despite being blocked |
+| Operational observability | Controlled audits, metrics, latency, queues | Blocking mechanism itself exhausts resources |
 
-Request bị chặn vẫn có thể tạo audit hoặc tăng bộ đếm chống lạm dụng. Phát biểu “không có side effect” cần giới hạn vào những tác động nhạy cảm bị cấm, thay vì cấm mọi ghi nhận.
+Blocked requests may still emit audits or increment anti-abuse counters. Statements like "no side effects" should be scoped to prohibited sensitive effects rather than forbidding all recording.
 
-## 4. Kiểm thử khóa giới hạn và ranh giới tin cậy
+## 4. Test limit keys and trust boundaries
 
-Khóa quyết định request nào chia sẻ ngân sách. Một biểu diễn khái niệm:
+The key determines which requests share a budget. A conceptual representation:
 
 ```text
 subjectScope = environment | tenant | purpose | canonicalSubject
@@ -105,103 +105,103 @@ sourceScope  = environment | resolvedClientSource | operationFamily
 challengeScope = environment | tenant | serverBoundChallengeId
 ```
 
-Không phải mọi ngân sách đều có cùng cấu trúc. Ngân sách subject thường cần tách tenant; ngân sách hạ tầng toàn cục có thể chủ ý dùng chung. Test phải phân biệt “chia sẻ đúng mục đích” với “đụng khóa ngoài ý muốn”.
+Not every budget has the same structure. Subject budgets typically require tenant isolation; global infrastructure budgets may intentionally be shared. Tests must distinguish "intentional sharing" from "unintended key collisions."
 
-### 4.1. Những trường không được giao cho client quyết định
+### 4.1. Fields that must never be left to client control
 
-Tenant phải được xác định theo ngữ cảnh định tuyến và xác thực hợp lệ. Purpose của hành động lấy từ operation phía server, không tin một field tùy ý trong body. Challenge ID phải gắn với subject và tenant đã được server xác nhận.
+Tenant must be determined from routing context and valid authentication. Action purpose comes from the server-side operation rather than trusting an arbitrary body field. Challenge IDs must be bound to the server-confirmed subject and tenant.
 
-Caller không được tự thay ngân sách bằng cách gửi `policyVersion`, `risk=low`, `verified=true` hoặc một request ID mới. Những field này có thể tồn tại vì mục đích khác, nhưng không được trở thành bằng chứng cấp quota.
+Callers must not alter budgets by sending `policyVersion`, `risk=low`, `verified=true`, or a fresh request ID. Those fields may exist for other reasons, but must never serve as quota-granting proof.
 
-Đối với client IP sau reverse proxy, tạo test ở cả đường đi qua proxy được tin cậy và kết nối trực tiếp. Header `X-Forwarded-For` hay `Forwarded` từ peer không được tin cậy không nên tự biến thành danh tính nguồn có quyền chọn ngân sách. Không chỉ kiểm tra một hàm parse header bằng unit test.
+For client IPs behind a reverse proxy, test both trusted-proxy paths and direct connections. `X-Forwarded-For` or `Forwarded` headers from untrusted peers must not turn into a source identity able to pick budgets. Do not rely solely on unit-testing a header-parsing helper.
 
-### 4.2. Chuẩn hóa định danh phải theo quy tắc thật
+### 4.2. Identifier normalization must follow real rules
 
-Dùng các biến thể được hệ thống coi là cùng một subject: khoảng trắng ngoài được phép, alias nội bộ đã được xác nhận, hoặc chữ hoa/thường nếu quy tắc định danh có quy định tương ứng. Các biến thể đó phải cùng chịu ngân sách subject.
+Use variants the system treats as the same subject: allowed leading/trailing whitespace, confirmed internal aliases, or letter casing if identifier rules specify them. Those variants must share the same subject budget.
 
-Không tự áp dụng quy tắc bỏ dấu chấm hay bỏ phần sau dấu cộng cho mọi email. Đây có thể là những địa chỉ khác nhau ở nhà cung cấp khác. Việc test cần chứng minh là limiter dùng cùng phép định danh với recovery, không phải limiter tự sáng tạo phép hợp nhất account.
+Do not universally apply dot-stripping or plus-address stripping to every email. Those may be distinct addresses at other providers. What the test must prove is that the limiter uses the exact same identification rules as recovery, rather than inventing its own account-merging rules.
 
-Với định danh không tồn tại, vẫn cần một cách tính chi phí và phản hồi được thiết kế nhất quán. Đừng chỉ sinh khóa sau khi account được tìm thấy rồi để đường không tồn tại hoàn toàn khác về thời gian, bộ đếm hoặc header.
+For non-existent identifiers, consistent cost accounting and responses are still required. Do not generate a key only after finding an account, leaving the non-existent path completely different in timing, counters, or headers.
 
-### 4.3. Ma trận khóa
+### 4.3. Key matrix
 
-| Thay đổi giữa các request | Kỳ vọng cần chốt trước |
-| --- | --- |
-| Cùng subject, thay nguồn mạng | Ngân sách subject tiếp tục có hiệu lực |
-| Cùng nguồn, nhiều subject | Ngân sách nguồn hoặc tổng chi phí có hiệu lực theo policy |
-| Cùng local account ID, hai tenant | Ngân sách subject tách đúng tenant |
-| Hai route phục vụ cùng một thao tác | Không vô tình cấp hai ngân sách độc lập |
-| Password recovery và MFA recovery | Tách hoặc chia sẻ theo purpose đã thiết kế |
-| Mỗi lần tạo challenge mới | Không tự làm mới mọi ngân sách chống đoán |
-| Thay request ID, cookie chưa xác thực | Không tạo quyền cấp quota mới |
-| Thay header nguồn từ peer không tin cậy | Không đổi danh tính nguồn đã được server xác định |
+| Change across requests | Pre-determined expectation |
+|---|---|
+| Same subject, different network source | Subject budget remains enforced |
+| Same source, multiple subjects | Source budget or total cost budget applies per policy |
+| Same local account ID, two tenants | Subject budgets stay properly tenant-isolated |
+| Two routes serving the same operation | Does not accidentally grant two independent budgets |
+| Password recovery and MFA recovery | Isolated or shared per designed purpose |
+| Each time a new challenge is created | Does not automatically refresh all anti-guessing budgets |
+| Change request ID, unauthenticated cookie | Grants no fresh quota authority |
+| Change source header from untrusted peer | Does not alter server-resolved source identity |
 
-## 5. Test tuần tự tại ngưỡng
+## 5. Sequential testing at the threshold
 
-Với fixture `L = 5`, cửa sổ mười phút và thời gian được giữ trong cùng cửa sổ, thực hiện ba nhóm: trước ngưỡng, đúng ngưỡng và sau ngưỡng.
+With fixture `L = 5`, a ten-minute window, and time held within the same window, exercise three groups: below threshold, at threshold, and past threshold.
 
 ```text
-Request 1..5: primitive admission trả ALLOW.
-Request 6:    trả THROTTLE.
-Request 7:    vẫn THROTTLE khi chưa có điều kiện cấp lại ngân sách.
+Requests 1..5: admission primitive returns ALLOW.
+Request 6:     returns THROTTLE.
+Request 7:     still THROTTLE while no replenishment condition holds.
 
-Quan sát:
-- Chỉ các admission được phép mới đi tới tác động cần bảo vệ.
-- Request bị chặn không đổi credential hay tạo recovery session.
-- Tác động delivery không vượt đơn vị ngân sách đã công bố.
+Observations:
+- Only admitted requests reach the protected effect.
+- Blocked requests neither change credentials nor create recovery sessions.
+- Delivery effects do not exceed the published budget unit.
 ```
 
-Mỗi request phải hợp lệ ở các điều kiện khác để bài test thực sự chạm limiter. Nếu cả sáu request đều sai schema và bị validation từ chối, sáu HTTP 400 không chứng minh giới hạn hoạt động.
+Each request must be valid in all other respects so the test actually reaches the limiter. If all six requests fail schema validation and get rejected, six HTTP 400s do not prove rate limiting works.
 
-Tách hai test: một test cho primitive admission với các input hợp lệ, và một test qua endpoint để chứng minh middleware hoặc service thực sự gọi primitive trước tác động nhạy cảm.
+Separate two tests: one for the admission primitive with valid inputs, and one through the endpoint proving middleware or service code invokes the primitive before sensitive effects.
 
-Nếu public endpoint luôn trả thông điệp chung, không dùng public response để đếm ALLOW. Dùng quan sát nội bộ của test harness và outbox/provider giả; các quan sát đó không được mở thành API debug công khai.
+If public endpoints always return a generic message, do not use the public response to count ALLOWs. Use internal test harness observations and the fake outbox/provider; those observations must not be exposed as public debug APIs.
 
-## 6. Biên thời gian và thuật toán giới hạn
+## 6. Time boundaries and limiting algorithms
 
 ### 6.1. Fixed window
 
-Giả sử cửa sổ là `[10:00:00Z, 10:10:00Z)`. Test cần bao phủ một thời điểm trước biên, đúng biên và sau biên. Chọn độ phân giải được implementation và storage hỗ trợ; đừng giả định nanosecond trong Java còn nguyên sau khi ghi database.
+Suppose the window is `[10:00:00Z, 10:10:00Z)`. Tests must cover a timestamp before the boundary, right on the boundary, and after the boundary. Choose a resolution supported by both implementation and storage; do not assume Java nanoseconds survive database persistence intact.
 
-Fixed window có thể cho phép một nhóm request ở cuối cửa sổ và nhóm khác ngay đầu cửa sổ kế tiếp. Điều này có thể đúng thuật toán nhưng không đáp ứng yêu cầu “không quá năm lần trong bất kỳ mười phút liên tiếp nào”. Khi đó phát hiện cần ghi là policy chọn thuật toán chưa phù hợp, không mặc định coi việc reset tại biên là lỗi lập trình.
+Fixed windows can allow a burst at the end of one window and another immediately at the start of the next. That may be algorithmically accurate while failing a requirement of "no more than five times in any rolling ten minutes." In that case, record the finding as an inappropriate algorithm choice by policy rather than assuming boundary resets are coding bugs.
 
-### 6.2. Sliding window và token bucket
+### 6.2. Sliding window and token bucket
 
-Với sliding window, tạo hai cụm request nằm sát biên của một cửa sổ cố định để kiểm tra ngân sách không bị cấp lại toàn bộ chỉ vì đổi phút. Cần xác định implementation là sliding log chính xác hay phép xấp xỉ có sai số.
+For sliding windows, place two bursts straddling a fixed-window boundary to confirm the budget does not fully reset merely because the minute rolled over. Determine whether the implementation is an exact sliding log or an approximation with bounded error.
 
-Với token bucket, test dung lượng burst ban đầu, tốc độ nạp lại, cách xử lý token phân số và mức trần khi để rỗi lâu. Trong khoảng thời gian `Δt`, với dung lượng `B` và tốc độ nạp `r`, số admission tiêu tốn một token không được vượt ngân sách ban đầu cộng lượng nạp được phép; tính kỳ vọng cụ thể theo quy tắc làm tròn và trạng thái ban đầu.
+For token buckets, test initial burst capacity, refill rate, fractional token handling, and the ceiling after prolonged idleness. Over interval `Δt`, with capacity `B` and refill rate `r`, admissions consuming one token must not exceed initial budget plus allowed refill; calculate exact expectations based on rounding rules and initial state.
 
-Không dùng oracle fixed window cho token bucket. Một token được nạp lại trước khi “hết mười phút” có thể là hành vi đúng của bucket.
+Do not apply a fixed-window oracle to a token bucket. A token refilling before "ten full minutes elapse" may be exact bucket behavior.
 
-### 6.3. Cửa sổ không được kéo dài ngoài hợp đồng
+### 6.3. Windows must not extend beyond contract
 
-Nếu request bị chặn không được gia hạn thời gian chặn, hãy gửi thêm request bị chặn trong khoảng chờ và xác nhận thời điểm mở lại không bị dời vô hạn. Nếu policy chủ ý dùng backoff tăng dần, test phải bao phủ mức trần và điều kiện khôi phục khả dụng.
+If blocked requests must not extend lockouts, send additional blocked requests during the wait period and verify the unlock timestamp is not pushed out indefinitely. If policy intentionally uses exponential backoff, tests must cover the cap and recovery conditions.
 
-Đối với thử mã challenge, hết TTL của một khóa rate limit phụ không được làm biến mất bộ đếm thử đã gắn với vòng đời challenge. Thử gửi lại mã hoặc tạo request mới để xác nhận ngân sách ở cấp subject vẫn được áp dụng.
+For challenge code attempts, TTL expiration of a secondary rate-limit key must not erase the attempt counter bound to the challenge's lifecycle. Try resending a code or creating a new request to confirm subject-level budgets remain enforced.
 
-### 6.4. Kiểm soát đúng nguồn thời gian
+### 6.4. Control the right time source
 
-`Clock.fixed(...)` chỉ điều khiển nơi thực sự đọc clock đó. Nó không tự thay clock của Redis, database, gateway hoặc provider. Một integration test dùng TTL native phải quan sát thời gian của kho thật, dùng cửa sổ kiểm thử ngắn với dung sai hợp lý, hoặc dùng cơ chế điều khiển thời gian được môi trường test hỗ trợ.
+`Clock.fixed(...)` only controls code that actually reads that clock. It does not automatically change clocks in Redis, databases, gateways, or providers. An integration test using native TTLs must observe the real store's time, use short test windows with reasonable tolerances, or use a time-control mechanism supported by the test environment.
 
-Không thêm header công khai cho client đặt thời gian hiện tại. Tránh `sleep` dài làm căn cứ duy nhất; ưu tiên điểm đồng bộ và polling có deadline cho điều kiện quan sát được.
+Do not add a public header letting clients set current time. Avoid relying solely on long `sleep` calls; prefer synchronization points and bounded-deadline polling for observable conditions.
 
-## 7. Request đồng thời và nhiều instance
+## 7. Concurrent requests and multiple instances
 
-Một lỗi phổ biến là tách “đọc số lượt” và “tăng số lượt” thành hai bước không bảo vệ chung. Hai request cùng đọc giá trị bốn rồi cùng được cho phép dù ngân sách là năm.
+A common bug separates "read count" and "increment count" into two unprotected steps. Two requests both read four and both get admitted despite a budget of five.
 
-Kiểm thử cần tạo va chạm có chủ đích:
+Tests must create deliberate contention:
 
-1. Khởi tạo scope mới với ngân sách năm lượt.
-2. Chuẩn bị nhiều tác vụ, giữ chúng ở cùng một barrier.
-3. Mở barrier để cùng gọi admission trong một cửa sổ.
-4. Thu thập mọi kết quả, kể cả exception và timeout.
-5. Đếm ALLOW và đối chiếu tác động thực tế.
+1. Initialize a fresh scope with a budget of five.
+2. Prepare multiple tasks and hold them at a single barrier.
+3. Open the barrier to call admission concurrently within one window.
+4. Collect all results, including exceptions and timeouts.
+5. Count ALLOWs and reconcile against actual effects.
 
-Với limiter có cam kết quyết định chính xác và môi trường không có lỗi, test primitive có thể yêu cầu đúng năm ALLOW. Nếu hệ thống công bố sai số do cơ chế phân tán, phép thử phải dùng giới hạn sai số cụ thể đã được duyệt; không tự thêm một mức dung sai để test qua.
+For limiters promising exact decisions in an error-free environment, primitive tests can require exactly five ALLOWs. If the system publishes an error bound due to distributed mechanisms, tests must use the specific approved error bound; never invent a tolerance just to make tests pass.
 
-### 7.1. Mẫu hợp đồng kiểm thử Java
+### 7.1. Java contract test template
 
-Đoạn dưới minh họa JUnit 5 cho primitive, với adapter `fixture` do test suite cung cấp. Đây không phải implementation limiter và chưa đủ để chạy độc lập. Fixture phải tạo scope biệt lập, nối tới chính primitive cần kiểm tra, giữ các lần gọi trong cùng cửa sổ và không phát sinh admission phụ.
+The snippet below illustrates JUnit 5 for the primitive, with a `fixture` adapter provided by the test suite. This is not a limiter implementation and is not standalone. The fixture must create an isolated scope, connect to the real primitive under test, keep calls within the same window, and generate no extra admissions.
 
 ```java
 import java.util.ArrayList;
@@ -222,10 +222,10 @@ abstract class AdmissionContract {
     record Scope(String tenant, String purpose, String subjectRef) {}
 
     interface Fixture extends AutoCloseable {
-        // Tạo ngân sách mới; không reset namespace của test khác.
+        // Create a fresh budget; do not reset other tests' namespaces.
         Scope freshScope(int capacity);
 
-        // Gọi primitive đang được đánh giá, không gọi oracle thay thế.
+        // Call the primitive under evaluation, not a stand-in oracle.
         Outcome admit(Scope scope);
 
         @Override
@@ -292,108 +292,108 @@ abstract class AdmissionContract {
 }
 ```
 
-Barrier có cùng số worker thực thi với số tác vụ chờ; nếu pool chỉ có vài thread nhưng chờ toàn bộ 24 tác vụ báo sẵn sàng trước khi mở barrier, test có thể tự deadlock. Deadline trong ví dụ là giới hạn cho môi trường test, không phải cấu hình timeout production.
+The barrier uses as many executor workers as waiting tasks; if a pool only has a few threads yet waits for all 24 tasks to report ready before releasing the barrier, the test will deadlock itself. Deadlines in the example are limits for the test environment, not production timeout configurations.
 
-Không bỏ qua future bị lỗi rồi chỉ đếm các kết quả còn lại. Nếu 20 request timeout và bốn request ALLOW, kết quả chưa chứng minh hệ thống đáp ứng đúng ngưỡng hoặc giữ được khả dụng.
+Do not ignore failed futures and count only the remaining results. If 20 requests time out and four ALLOW, that does not prove the system meets the threshold or maintains availability.
 
-### 7.2. Vượt qua ranh giới process
+### 7.2. Crossing process boundaries
 
-Chạy cùng kịch bản với request được phân phối qua ít nhất hai instance sử dụng cùng policy và kho ngân sách. Chứng minh qua log/trace test rằng cả hai instance đều nhận request; sticky session có thể khiến bài test trông phân tán nhưng thực chất chỉ gọi một process.
+Run the same scenario with requests distributed across at least two instances using the same policy and budget store. Prove via test logs/traces that both instances handled requests; sticky sessions can make a test look distributed while actually hitting a single process.
 
-Thử tiếp sau khi restart một instance. Nếu quota thuộc subject trong cửa sổ vẫn còn hiệu lực, restart không được tự cấp ngân sách mới. Với limiter có phần cache cục bộ, cần đánh giá rõ cách đồng bộ và sai số đã cam kết.
+Continue testing after restarting an instance. If a subject's quota within the window is still active, a restart must not automatically grant fresh budget. For limiters using local caching, clearly evaluate synchronization and committed error bounds.
 
-Một unit test dùng `synchronized` trên object Java chỉ chứng minh tính tuần tự hóa của object đó. Nó không chứng minh admission giữa nhiều JVM, vùng triển khai hoặc shard.
+A unit test using `synchronized` on a Java object only proves serialization within that object. It does not prove admission across multiple JVMs, deployment zones, or shards.
 
-## 8. Kho đếm, TTL và lỗi không rõ kết quả
+## 8. Counting stores, TTLs, and ambiguous errors
 
-Nếu dùng Redis, tính nguyên tử của từng lệnh không có nghĩa chuỗi lệnh từ ứng dụng nguyên tử. Tài liệu `INCR` nêu tình huống tăng bộ đếm nhưng không gắn hạn khi client ngắt giữa `INCR` và `EXPIRE`, và minh họa cách gom thao tác bằng script. Hãy kiểm tra đúng cơ chế mà hệ thống đang triển khai. [Redis INCR](https://redis.io/docs/latest/commands/incr/).
+When using Redis, atomicity of individual commands does not mean a sequence of application commands is atomic. The `INCR` documentation highlights incrementing a counter without setting expiration if the client disconnects between `INCR` and `EXPIRE`, and illustrates combining operations in a script. Verify the exact mechanism your system deploys. [Redis INCR](https://redis.io/docs/latest/commands/incr/).
 
-Các bài test cần quan tâm đến trạng thái trung gian và vòng đời:
+Tests must pay attention to intermediate states and lifecycles:
 
-| Tình huống tạo lỗi | Kết quả cần kiểm tra theo hợp đồng |
-| --- | --- |
-| Process chết giữa cập nhật và đặt hạn | Không để một khóa chặn vĩnh viễn hoặc mất kiểm soát quota |
-| Request bị chặn liên tục | TTL chỉ đổi nếu policy cho phép đổi |
-| Kho trả timeout sau khi đã nhận thao tác | Hệ thống xử lý kết quả chưa rõ một cách xác định |
-| Kho không truy cập được | Không tự coi việc thiếu quyết định là ALLOW |
-| Replica chậm hoặc failover | Quota và sai số nằm trong cam kết thực tế |
-| Key bị eviction | Hành vi mất ngân sách được phát hiện và xử lý theo thiết kế |
-| Nhiều quota được kiểm tra lần lượt | Tác động trừ lượt từng scope khớp policy |
-| Lỗi script hoặc kiểu dữ liệu không hợp lệ | Không âm thầm bỏ qua kiểm soát |
+| Fault injected | Outcome to verify per contract |
+|---|---|
+| Process dies between increment and setting TTL | Does not leave a key permanently blocked or lose quota control |
+| Continuously blocked requests | TTL changes only if policy permits |
+| Store times out after accepting operation | System handles ambiguous outcome deterministically |
+| Store unreachable | Does not treat missing decision as ALLOW |
+| Lagging replica or failover | Quota and error margin stay within actual commitments |
+| Key eviction | Budget-loss behavior is detected and handled per design |
+| Multiple quotas checked sequentially | Deduction effects across scopes match policy |
+| Script error or invalid data type | Does not silently bypass control |
 
-Đừng giả định transaction/script của một kho bao phủ cả database credential hoặc provider bên ngoài. Admission và tác động nhạy cảm có thể cần reservation, outbox hoặc cơ chế idempotency riêng; test phải quan sát đường kết nối đó.
+Do not assume a transaction/script in one store spans the credential database or external providers. Admission and sensitive effects may require separate reservations, outboxes, or idempotency mechanisms; tests must observe that connecting path.
 
-### 8.1. Không đồng nhất timeout với chưa tính lượt
+### 8.1. Do not equate timeouts with uncharged attempts
 
-Server có thể đã tăng bộ đếm nhưng phản hồi bị mất. Retry mù có thể trừ hai lần, còn hoàn lượt mù có thể làm thiếu số lượt thực đã dùng. Tạo fault injection ở cả hai vị trí: trước khi kho xử lý và sau khi kho xử lý nhưng trước khi client nhận kết quả.
+The server may have already incremented the counter while the response was lost. Blind retries can deduct twice, whereas blind refunds can undercount actually spent attempts. Inject faults at both points: before the store processes and after the store processes but before the client receives the result.
 
-Nếu dùng idempotency, hợp đồng phải xác định khóa gắn với operation, subject, tenant và payload nào. Cùng một khóa không được cho phép đổi sang mã đoán khác rồi dùng lại quyết định cũ. Có thể vẫn tính chi phí request ở một ngân sách bảo vệ hạ tầng dù tác động nghiệp vụ được khử trùng lặp.
+If idempotency is used, the contract must specify which operation, subject, tenant, and payload the key binds to. The same key must not allow switching to a different guess code while reusing the old decision. Request cost may still be charged against an infrastructure protection budget even if business effects are deduplicated.
 
-### 8.2. Chế độ suy giảm có giới hạn
+### 8.2. Bounded degraded modes
 
-Đối với hành động thay mật khẩu, reset MFA hoặc cấp recovery session, không cho phép tiếp tục chỉ vì không đọc được ngân sách, trừ khi có cơ chế thay thế đã được thiết kế và kiểm chứng. Nếu có limiter cục bộ dự phòng, test phải dùng chính giới hạn suy giảm đó và phân tích tổng ngân sách qua nhiều instance.
+For changing passwords, resetting MFA, or issuing recovery sessions, do not allow proceeding merely because budgets could not be read, unless an evaluated and verified fallback mechanism exists. If a local fallback limiter exists, tests must exercise that degraded limit and analyze the aggregate budget across instances.
 
-Không ép mọi lỗi kho thành 429. Request bị throttle và request chưa thể quyết định do dependency lỗi là hai tình trạng vận hành khác nhau. Public response có thể che chi tiết, nhưng metric và test oracle cần phân biệt.
+Do not force every store error into 429. Throttled requests and indeterminate requests caused by dependency failures are two different operational states. Public responses may hide details, but metrics and test oracles must distinguish them.
 
-## 9. Kiểm thử đường vòng và vòng đời recovery
+## 9. Testing bypass paths and the recovery lifecycle
 
-### 9.1. Khởi tạo, gửi lại và cấp challenge mới
+### 9.1. Initiation, resends, and issuing new challenges
 
-Sau khi cạn ngân sách subject, thử các đường khởi tạo tương đương mà hệ thống công khai: phiên bản API còn hỗ trợ, giao diện web/mobile và đường gửi lại. Mục tiêu là xác nhận các đường cùng ý nghĩa đi qua kiểm soát chung phù hợp.
+Once a subject's budget is exhausted, try equivalent initiation paths exposed by the system: supported API versions, web/mobile UIs, and resend paths. The goal is to confirm semantically equivalent paths pass through the appropriate shared controls.
 
-Tạo challenge mới không được vô tình loại bỏ mọi giới hạn trên subject. Tuy nhiên, không áp đặt rằng mọi challenge trong cả đời account phải chia sẻ một bộ đếm sai không bao giờ được reset. Chính sách cần nêu vòng đời và điều kiện cấp lại quyền thử dựa trên bằng chứng phù hợp.
+Creating a new challenge must not accidentally clear all limits on the subject. However, do not insist that every challenge over an account's lifetime shares a single never-reset failure counter. Policies must specify lifecycles and conditions for replenishing attempt rights based on proper evidence.
 
-Resend cần được kiểm tra ở cả hai mặt: có bị tính ngân sách gửi đúng không, và có thay đổi ngân sách đoán mã hoặc làm token cũ mất hiệu lực như policy đã công bố không.
+Resends must be checked on both sides: whether they properly count against delivery budgets, and whether they alter guessing budgets or invalidate old tokens per published policy.
 
-### 9.2. Mã đúng ở thời điểm hết lượt
+### 9.2. Valid code when attempts are exhausted
 
-Khi challenge đã hết ngân sách thử, gửi một mã đúng được tạo từ fixture và xác minh hành vi theo policy. Không mặc định mã đúng phải luôn được chấp nhận: nếu đã hết quyền thực hiện phép kiểm tra, hệ thống có thể yêu cầu một luồng xác minh khác.
+Once a challenge exhausts its attempt budget, submit a valid code generated from the fixture and verify behavior against policy. Do not assume a valid code must always be accepted: if verification rights are exhausted, the system may require a different verification flow.
 
-Đồng thời, việc cạn ngân sách khởi tạo không nên tự động phá token đã cấp hợp lệ nếu policy không yêu cầu như vậy. Kiểm tra hai ngân sách độc lập để tránh biến kiểm soát chống spam thành khả năng hủy recovery của nạn nhân.
+At the same time, exhausting initiation budgets should not automatically destroy validly issued existing tokens if policy does not require it. Test the two budgets independently to avoid turning anti-spam controls into a victim recovery-cancellation vector.
 
-### 9.3. Tác động sau xác minh
+### 9.3. Post-verification effects
 
-Với request bị chặn tại bước nhạy cảm, xác minh không có password version mới, không đăng ký passkey/MFA mới, không cấp session có quyền đầy đủ và không thực hiện các thay đổi session ngoài policy.
+For requests blocked at sensitive steps, verify no new password version, no newly registered passkey/MFA, no full-privilege session issued, and no out-of-policy session changes.
 
-Một recovery thành công hợp lệ vẫn phải tiêu thụ token và xử lý session theo thiết kế. Rate limit không thay thế xác minh danh tính, token dùng một lần hoặc kiểm tra purpose; một request nằm trong quota vẫn có thể phải bị từ chối.
+A valid successful recovery must still consume the token and handle sessions per design. Rate limits do not replace identity verification, single-use tokens, or purpose checks; a request within quota may still need to be rejected.
 
-### 9.4. Luồng hỗ trợ thủ công
+### 9.4. Manual support flows
 
-Nếu nhân viên có đường khôi phục riêng, test quyền của actor, phạm vi tenant và ngân sách tác động trên subject. Đừng chỉ kiểm tra limiter của API công khai rồi mặc định đường hỗ trợ cũng được bảo vệ.
+If staff have dedicated recovery paths, test actor permissions, tenant scope, and impact budgets on the subject. Do not test only the public API limiter and assume support paths are protected too.
 
-Trường hợp có override được phê duyệt cần bằng chứng quyền, lý do và audit phù hợp. Thêm một field `support=true` từ caller không được tự tạo quyền override.
+Approved overrides require authorization proof, justification, and proper auditing. Adding a `support=true` field from the caller must not grant override authority.
 
-## 10. Enumeration và khả dụng của người dùng hợp lệ
+## 10. Enumeration and availability for legitimate users
 
-Limiter có thể làm lộ sự tồn tại của account nếu chỉ account thật mới chuyển sang trạng thái khác. So sánh hai subject tổng hợp, một tồn tại và một không tồn tại, với lịch sử request tương đương.
+A limiter can leak account existence if only real accounts transition to a different state. Compare two synthetic subjects, one existing and one non-existent, with equivalent request histories.
 
-Cần so sánh status, cấu trúc body, header, cookie và những dấu hiệu công khai khác. Đối với thời gian phản hồi, lặp lại mẫu trong môi trường kiểm soát, báo phân bố và độ nhiễu; vài request có độ trễ gần nhau không chứng minh đã loại bỏ mọi kênh thời gian.
+Compare status codes, body structures, headers, cookies, and other public signals. For response timing, repeat samples in a controlled environment, reporting distributions and noise; a few requests with close latencies do not prove all timing channels are eliminated.
 
-Ví dụ public message có thể tiếp tục là:
+An example public message may remain:
 
 ```text
-Nếu thông tin phù hợp, hướng dẫn khôi phục sẽ được gửi qua kênh đã đăng ký.
+If the details match, recovery instructions will be sent through the registered channel.
 ```
 
-Hành vi delivery nội bộ vẫn phải được giới hạn. Một thông điệp chung không có tác dụng chống spam nếu mọi request đều tạo SMS thật.
+Internal delivery behavior must still be throttled. A generic message offers no spam defense if every request still triggers a real SMS.
 
-### 10.1. Không biến giới hạn recovery thành khóa đăng nhập
+### 10.1. Do not turn recovery limits into login lockouts
 
-Trong môi trường test, dùng một actor gây cạn ngân sách khởi tạo trên tài khoản mẫu, rồi kiểm tra chủ tài khoản vẫn đăng nhập được bằng credential hợp lệ nếu không có lý do độc lập để khóa. Kiểm tra session hợp lệ hiện có và những phương án recovery thay thế được policy cho phép.
+In the test environment, have an actor exhaust the initiation budget on a sample account, then verify the account owner can still log in with valid credentials unless an independent reason requires locking. Check existing valid sessions and policy-permitted alternative recovery options.
 
-Một mạng NAT có nhiều người dùng hợp lệ. Tạo nhóm người dùng khác nhau cùng một nguồn để đo ảnh hưởng của giới hạn nguồn. Mục tiêu không phải miễn mọi request cùng IP, mà chứng minh việc kết hợp nguồn, subject và rủi ro giữ được mức khả dụng đã định.
+A NAT network hosts many legitimate users. Generate a group of distinct users from the same source to measure source-limit impact. The goal is not exempting all same-IP requests, but proving the combination of source, subject, and risk preserves designed availability.
 
-### 10.2. Không để request bị chặn giữ khóa quá lâu
+### 10.2. Do not let blocked requests hold locks too long
 
-Kiểm tra request bị chặn có giữ database lock, chiếm connection hoặc gọi provider trước khi trả kết quả hay không. Backoff thực hiện bằng cách giữ thread ngủ cho từng request có thể làm hệ thống cạn worker.
+Check whether blocked requests hold database locks, occupy connections, or call providers before returning. Implementing backoff by sleeping request threads can exhaust system workers.
 
-Nếu hệ thống dùng queue, phân biệt “đã nhận để xử lý” và “đã cấp quyền thực hiện”. Khi worker thực thi muộn, quyền và các điều kiện thời hạn phải được kiểm tra ở những điểm mà thiết kế yêu cầu; một quyết định cũ không mặc định cho phép mọi retry tương lai.
+If the system uses queues, distinguish "accepted for processing" from "authorized to execute." When a worker executes later, permissions and expiration conditions must be checked where the design requires; an old admission decision does not implicitly authorize every future retry.
 
-## 11. HTTP 429 và hướng dẫn thử lại
+## 11. HTTP 429 and retry guidance
 
-RFC 6585 định nghĩa 429 cho tình trạng quá nhiều request trong khoảng thời gian và cho phép dùng `Retry-After`; RFC không quy định hệ thống phải nhận diện người dùng hoặc đếm request theo khóa nào. Do đó, đúng status không chứng minh đúng scope. [RFC 6585 §4](https://www.rfc-editor.org/rfc/rfc6585.html#section-4).
+RFC 6585 defines 429 for too many requests within a time period and allows `Retry-After`; the RFC does not prescribe how a system identifies users or which key counts requests. Thus, the right status code does not prove the right scope. [RFC 6585 §4](https://www.rfc-editor.org/rfc/rfc6585.html#section-4).
 
-Ví dụ khi policy công khai cho phép trả 429:
+Example when public policy allows returning 429:
 
 ```http
 HTTP/1.1 429 Too Many Requests
@@ -401,87 +401,87 @@ Content-Type: application/json
 Cache-Control: no-store
 Retry-After: 60
 
-{"code":"RECOVERY_TEMPORARILY_LIMITED","message":"Vui lòng thử lại sau."}
+{"code":"RECOVERY_TEMPORARILY_LIMITED","message":"Please try again later."}
 ```
 
-`Retry-After` có thể biểu diễn bằng HTTP-date hoặc số giây chờ không âm. Test parser và giá trị theo dạng hệ thống đã chọn, kể cả biên làm tròn. [RFC 9110 §10.2.3](https://www.rfc-editor.org/rfc/rfc9110.html#section-10.2.3).
+`Retry-After` may be expressed as an HTTP-date or a non-negative integer of seconds to wait. Test the parser and values according to the system's chosen format, including rounding boundaries. [RFC 9110 §10.2.3](https://www.rfc-editor.org/rfc/rfc9110.html#section-10.2.3).
 
-Thời gian chờ công khai không được trở thành kênh tiết lộ lịch sử quota riêng của subject trái với hợp đồng chống enumeration. Nếu có nhiều quota, test xem thời điểm được công bố có phản ánh đúng giới hạn cần chờ và có yêu cầu thêm điều kiện nào khác không.
+Public wait times must not become a channel leaking a subject's private quota history contrary to the anti-enumeration contract. If multiple quotas exist, test whether the published timestamp reflects the true limiting wait and whether additional conditions apply.
 
-`Retry-After` không phải lời hứa rằng request tiếp theo chắc chắn thành công: người khác có thể tiếp tục sử dụng ngân sách, bằng chứng có thể hết hạn hoặc dependency có thể lỗi. Client cần hiển thị trạng thái phù hợp thay vì tự động retry dồn dập.
+`Retry-After` is not a promise that the next request is guaranteed to succeed: others may continue consuming budget, evidence may expire, or dependencies may fail. Clients should display an appropriate status rather than aggressively auto-retrying.
 
-Kiểm tra qua gateway và proxy để xác nhận phản hồi chặn không bị cache rồi áp cho caller khác. RFC 6585 không cho cache lưu phản hồi 429; chỉ kiểm tra header ở controller chưa chứng minh được hành vi toàn đường đi. [RFC 6585 §4](https://www.rfc-editor.org/rfc/rfc6585.html#section-4).
+Test through gateways and proxies to confirm block responses are not cached and served to other callers. RFC 6585 forbids caches from storing 429 responses; checking headers at the controller alone does not prove end-to-end path behavior. [RFC 6585 §4](https://www.rfc-editor.org/rfc/rfc6585.html#section-4).
 
-## 12. Ma trận kiểm thử có thể đưa vào suite
+## 12. Test matrix for inclusion in the suite
 
-| ID | Thiết lập và thao tác | Điều kiện đạt |
-| --- | --- | --- |
-| RL-01 | Gọi primitive tuần tự với L lượt và lượt L+1 | Ngưỡng chính xác, request thừa không được admission |
-| RL-02 | Gọi endpoint khi subject đã cạn ngân sách | Không có tác động nhạy cảm bị cấm |
-| RL-03 | Nhiều nguồn cùng subject | Ngân sách subject không bị phân mảnh |
-| RL-04 | Nhiều subject cùng nguồn | Ngân sách nguồn/tổng chi phí áp dụng đúng |
-| RL-05 | Hai tenant trùng local ID | Không đụng khóa subject ngoài thiết kế |
-| RL-06 | Biến thể định danh hợp lệ và header giả | Khóa dựa trên định danh, nguồn đáng tin |
-| RL-07 | Gửi ở trước/đúng/sau biên thời gian | Khớp đúng thuật toán, độ phân giải và policy |
-| RL-08 | Request bị chặn tiếp tục đến | Không gia hạn cửa sổ ngoài hợp đồng |
-| RL-09 | Nhiều request mở cùng barrier | ALLOW và số phép kiểm tra không vượt ngân sách |
-| RL-10 | Phân phối qua nhiều instance, rồi restart | Giữ phạm vi quota và sai số đã cam kết |
-| RL-11 | Resend và tạo challenge mới | Không reset ngoài ý muốn ngân sách chống đoán |
-| RL-12 | Store timeout trước/sau áp dụng | Xử lý unknown outcome đúng; không cấp quyền mù |
-| RL-13 | Delivery retry hoặc queue phát lại | Không tạo tác động trùng ngoài hợp đồng |
-| RL-14 | Account tồn tại/không tồn tại | Không khác biệt công khai trái yêu cầu |
-| RL-15 | Nạn nhân có credential hợp lệ sau khi bị spam | Khả dụng đúng policy, không bị khóa do recovery spam |
-| RL-16 | Request nhạy cảm bị throttle | Credential/session giữ đúng bất biến |
-| RL-17 | Hết chu kỳ hoặc hoàn tất recovery | Dọn trạng thái và cấp lại quota theo vòng đời |
-| RL-18 | Định danh ngẫu nhiên số lượng có kiểm soát | Số khóa, bộ nhớ, log và chi phí nằm trong giới hạn môi trường |
+| ID | Setup and operation | Pass criteria |
+|---|---|---|
+| RL-01 | Call primitive sequentially for L and L+1 attempts | Exact threshold, excess requests are not admitted |
+| RL-02 | Call endpoint after subject budget exhausted | No prohibited sensitive effects occur |
+| RL-03 | Multiple sources, same subject | Subject budget is not fragmented |
+| RL-04 | Multiple subjects, same source | Source/total cost budget applies properly |
+| RL-05 | Two tenants sharing a local ID | No unintended subject-key collisions |
+| RL-06 | Valid identifier variants and spoofed headers | Keys derive from canonical identifier and trusted source |
+| RL-07 | Send before/at/after time boundary | Matches exact algorithm, resolution, and policy |
+| RL-08 | Blocked requests keep arriving | Window is not extended beyond contract |
+| RL-09 | Concurrent requests released at same barrier | ALLOWs and verification checks stay within budget |
+| RL-10 | Distribute across instances, then restart | Preserves quota scope and committed error bounds |
+| RL-11 | Resend and create new challenge | Does not unintentionally reset anti-guessing budgets |
+| RL-12 | Store timeout before/after applying | Handles unknown outcome properly; no blind authorization |
+| RL-13 | Delivery retry or queue redelivery | Produces no duplicate effects beyond contract |
+| RL-14 | Existing vs. non-existent account | No forbidden public discrepancies |
+| RL-15 | Victim with valid credentials after spam | Availability matches policy, not locked due to recovery spam |
+| RL-16 | Throttled sensitive request | Credential/session invariants hold |
+| RL-17 | Cycle ends or recovery completes | State cleaned and quota replenished per lifecycle |
+| RL-18 | Controlled volume of random identifiers | Key count, memory, logs, and cost stay within environment bounds |
 
-Các test không nhất thiết đều chạy ở cùng một tầng. Unit test phù hợp với phép tạo khóa và tính biên; integration test phù hợp với atomicity, TTL và fault injection; test xuyên hệ thống phù hợp với proxy, nhiều instance, queue và delivery.
+Not all tests need to run at the same layer. Unit tests suit key generation and boundary math; integration tests suit atomicity, TTLs, and fault injection; end-to-end system tests suit proxies, multiple instances, queues, and delivery.
 
-## 13. Tổ chức dữ liệu và quan sát để test đáng tin
+## 13. Organizing data and observability for trustworthy tests
 
-Mỗi test nên có namespace hoặc run ID riêng. Chỉ cleanup những khóa và bản ghi thuộc test đó; không xóa cả kho dùng chung để làm số đếm trở về không. Account, token, mã và provider đều dùng dữ liệu tổng hợp hoặc sandbox.
+Each test should have its own namespace or run ID. Clean up only keys and records belonging to that test; never wipe the entire shared store to zero out counters. Accounts, tokens, codes, and providers all use synthetic data or sandboxes.
 
-Metric tổng của một môi trường dùng chung thường không đủ để làm oracle chính xác vì request từ test khác cũng đóng góp. Nên có event test được gắn correlation ID hoặc truy vấn các bản ghi thuộc namespace của ca đang chạy. Correlation ID không phải khóa cấp quota và không được dùng làm cách vượt giới hạn.
+Aggregate metrics of a shared environment are rarely enough for an accurate oracle because requests from other tests contribute. Emit test events tagged with correlation IDs or query records belonging to the running case's namespace. Correlation IDs are not quota-granting keys and must not serve as a way to bypass limits.
 
-Trong log và report, lưu case ID, policy version, instance, loại scope và kết quả admission. Không ghi raw token, OTP, mật khẩu, session cookie hoặc toàn bộ định danh cá nhân. Nếu cần một giá trị giả danh để đối chiếu, dùng cơ chế và phạm vi truy cập đã được thiết kế; không coi hash không khóa của email phổ biến là biện pháp che danh tính chắc chắn.
+In logs and reports, record case ID, policy version, instance, scope type, and admission outcome. Never record raw tokens, OTPs, passwords, session cookies, or full personal identifiers. If a pseudonymized value is needed for correlation, use a designed mechanism and access scope; do not treat an unkeyed hash of a common email as reliable identity masking.
 
-Cũng cần kiểm tra cardinality: nếu mỗi định danh chưa tồn tại tạo một khóa không có hạn hoặc mỗi request bị chặn tạo một metric label mới, chính limiter có thể làm cạn bộ nhớ. Bài test nên dùng số lượng hữu hạn đã định và quan sát cơ chế hết hạn, giới hạn dung lượng hoặc cơ chế bảo vệ tương ứng.
+Also check cardinality: if every non-existent identifier creates an unbounded key or every blocked request creates a new metric label, the limiter itself can exhaust memory. Tests should use a bounded finite quantity and observe expiration, capacity caps, or corresponding safeguards.
 
-Chạy test đồng thời nhiều lần có ích để tăng khả năng bắt lỗi lịch thực thi, nhưng không thay thế việc tạo điểm va chạm rõ ràng. Một trăm lần PASS khi các request thực tế được gửi tuần tự chưa chứng minh đã đánh giá race condition.
+Running concurrency tests repeatedly helps increase odds of catching scheduling bugs, yet does not replace creating an explicit contention point. One hundred passes when requests actually ran sequentially do not prove race conditions were evaluated.
 
-## 14. Đọc và báo cáo kết quả
+## 14. Reading and reporting results
 
-Một báo cáo có ích cần đủ dữ liệu để người khác hiểu điều đã được chứng minh:
+A useful report provides enough data for others to understand what was proven:
 
 ```text
 CASE: RL-09
 POLICY: recovery-test-v1
-TARGET: primitive admission, một scope subject
-SETUP: capacity=5; cửa sổ còn hiệu lực; namespace biệt lập
-TRAFFIC: 24 caller mở cùng barrier
-TOPOLOGY: 2 application instance, cùng kho ngân sách
+TARGET: admission primitive, single subject scope
+SETUP: capacity=5; active window; isolated namespace
+TRAFFIC: 24 callers released at same barrier
+TOPOLOGY: 2 application instances, shared budget store
 OBSERVED: allow=5; throttle=19; unavailable=0
-SIDE_EFFECT_CHECK: chỉ 5 tác vụ được admission đi tới test sink
+SIDE_EFFECT_CHECK: only 5 admitted tasks reached test sink
 TIMEOUT_OR_EXCEPTION: 0
-RESULT: PASS cho bất biến admission trong cấu hình được kiểm tra
+RESULT: PASS for admission invariant in tested configuration
 ```
 
-Không ghi kết quả theo mẫu nếu chưa thực sự chạy test. Khi một test minh họa mới được viết hoặc mới kiểm tra ở một instance, báo rõ phạm vi đó. PASS của primitive không tự trở thành PASS cho endpoint, multi-region hoặc hành vi provider.
+Do not fill out template results if the test has not actually been executed. When an illustrative test is newly written or checked only on one instance, state that scope clearly. A primitive PASS does not automatically translate into a PASS for endpoints, multi-region setups, or provider behavior.
 
-Ví dụ một lỗi cần mô tả cụ thể: “Với quota năm lượt trên subject, 24 request qua hai instance tạo tám delivery intent trong cùng cửa sổ; HTTP vẫn trả thông điệp chung.” Cách ghi này xác định tác động và điều kiện tái hiện rõ hơn “rate limit bị bypass”.
+An example bug requiring specific description: "With a five-attempt subject quota, 24 requests across two instances created eight delivery intents in the same window; HTTP still returned the generic message." This phrasing clarifies impact and reproduction conditions far better than "rate limit bypassed."
 
-Sau khi sửa implementation, chạy lại ca tái hiện và các ca lân cận có liên quan: ngưỡng tuần tự, cạnh tranh, hết hạn, lỗi kho và khả dụng của người dùng hợp lệ. Các yêu cầu ngoài phạm vi test đã chạy cần được giữ là chưa được chứng minh.
+After fixing the implementation, rerun the reproduction case and neighboring related cases: sequential threshold, concurrency, expiration, store failure, and legitimate user availability. Requirements outside the executed test scope must remain marked as unproven.
 
-## 15. Bài tập thực hành
+## 15. Practice exercises
 
-**Tình huống A — Đúng 429 nhưng vẫn gửi SMS.** API gọi provider rồi mới hỏi limiter. Hãy viết oracle đếm số lần gọi provider và số intent đã commit. Xác định vị trí tạo lỗi, thứ tự admission cần được bảo vệ và cách chứng minh request bị chặn không còn tạo delivery mới.
+**Scenario A — Proper 429 yet SMS still sent.** The API calls the provider before consulting the limiter. Write an oracle counting provider calls and committed intents. Identify where the bug originates, the admission ordering that must be protected, and how to prove blocked requests no longer trigger new deliveries.
 
-**Tình huống B — Mỗi instance đều “đúng”.** Hai instance có bộ đếm riêng, mỗi bộ cho năm lượt trên cùng subject. Thiết kế test có routing xác nhận được, nêu kết quả tối đa quan sát trong mô hình đó và chỉ ra bất biến quota toàn hệ thống bị vi phạm.
+**Scenario B — Every instance is "correct."** Two instances keep separate counters, each granting five attempts on the same subject. Design a test with verifiable routing, state the maximum observable result under that model, and pinpoint which system-wide quota invariant is violated.
 
-**Tình huống C — Resend làm mới quyền đoán.** Một challenge có năm lần thử sai, nhưng resend xóa bộ đếm thử. Thiết kế chuỗi thử sai, resend và thử tiếp; phân biệt ngân sách của challenge với ngân sách subject và delivery để chọn điều kiện đạt đúng policy.
+**Scenario C — Resend refreshes guessing rights.** A challenge has five wrong attempts, yet resending clears the attempt counter. Design a sequence of wrong guesses, resend, and further guesses; distinguish the challenge budget from subject and delivery budgets to choose pass conditions matching policy.
 
-**Tình huống D — Kho đã tăng, client không biết.** Tạo timeout sau khi kho áp dụng admission. So sánh retry có idempotency với retry dùng request ID mới. Nêu dữ liệu nào cần quan sát để tránh vừa trừ lặp vừa hoàn lượt sai.
+**Scenario D — Store incremented, client unaware.** Inject a timeout after the store applies admission. Compare retries with idempotency against retries using a new request ID. State what data must be observed to avoid both double-charging and improper refunds.
 
-**Tình huống E — Nạn nhân bị chặn khôi phục.** Caller chưa xác thực làm cạn ngân sách khởi tạo. Kiểm tra đường đăng nhập bằng credential hiện có, sử dụng token hợp lệ đã cấp và phương án recovery thay thế theo policy. Xác định điều gì là chặn thao tác hợp lý và điều gì là khóa tài khoản ngoài yêu cầu.
+**Scenario E — Victim blocked from recovering.** An unauthenticated caller exhausts the initiation budget. Test the login path with existing credentials, redeeming an already issued valid token, and alternative recovery options per policy. Distinguish reasonable operation throttling from unintended account lockout.
 
-Một bộ kiểm thử đạt mục tiêu khi gắn được mỗi ngân sách với ranh giới tin cậy, thuật toán thời gian, điểm quyết định và tác động cần bảo vệ. Kết quả quan trọng là số hành động thực sự được cấp quyền và trạng thái tài khoản sau đó, cùng bằng chứng người dùng hợp lệ vẫn có hành vi đúng theo thiết kế.
+A test suite achieves its objective when it ties each budget to trust boundaries, time algorithms, decision points, and protected effects. What matters is the count of actually authorized actions and subsequent account state, alongside evidence that legitimate users still experience designed behavior.

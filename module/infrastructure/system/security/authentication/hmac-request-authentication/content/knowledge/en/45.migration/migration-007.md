@@ -1,126 +1,126 @@
-# Đối soát request khi migration xác thực HTTP HMAC
+# Request Reconciliation During HTTP HMAC Authentication Migration
 
-## 1. Bài toán: chuyển đổi thành công không chỉ là “không còn lỗi 401”
+## 1. Problem: Successful Migration Means More Than "Zero 401 Errors"
 
-Module `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION` thiết kế xác thực HTTP request bằng **HMAC với shared secret**, ký một **canonical request** từ HTTP method, URI/query, header và/hoặc body theo hợp đồng. Bên nhận chọn key ứng viên, kiểm chữ ký, chống phát lại bằng timestamp/nonce, theo dõi key rotation, xử lý proxy/gateway và tách **authentication** khỏi **authorization**.
+The `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION` module designs HTTP request authentication via **HMAC with a shared secret**, signing a **canonical request** built from the HTTP method, URI/query, headers, and/or body per contract. The receiver selects candidate keys, checks the signature, enforces timestamp/nonce anti-replay, tracks key rotation, handles proxies/gateways, and separates **authentication** from **authorization**.
 
-Khi chuyển từ một cơ chế xác thực cũ sang HMAC, chuyển canonicalization v1 sang v2, bổ sung thuật toán mới hoặc đổi vị trí verify từ backend ra gateway, request có thể bị xử lý khác nhau dù mã HTTP cuối cùng giống nhau. Ví dụ:
+When migrating from a legacy auth scheme to HMAC, upgrading canonicalization from v1 to v2, adding algorithms, or moving verification from backend to gateway, requests can be processed differently even when final HTTP status codes match. For instance:
 
-- Backend cũ cho phép request dùng key A; verifier mới trả 401 vì canonical path sau reverse proxy khác với path client đã ký.
-- Cả hai đều trả 200, nhưng hệ thống mới gán nhầm principal hoặc tenant, mở ra lỗi **cross-tenant authorization**.
-- Gateway retry một POST đã được backend xử lý; request thứ hai bị replay guard từ chối nhưng nghiệp vụ đã có một side effect, còn phía caller chỉ thấy timeout.
-- Log cho biết 10.000 request hợp lệ, nhưng 100 request không xuất hiện trong báo cáo do event đến muộn hoặc bị lấy mẫu.
-- Một bản thử nghiệm *shadow* dùng chung nonce store với verifier thật; lần kiểm thử thứ hai tự tiêu thụ nonce rồi làm request hợp lệ bị từ chối.
+- The old backend accepts a request using key A; the new verifier returns 401 because the post-reverse-proxy canonical path differs from the path the client signed.
+- Both return 200, yet the new system assigns the wrong principal or tenant, introducing a **cross-tenant authorization** flaw.
+- A gateway retries a POST already processed by the backend; the second attempt is blocked by the replay guard while business logic already executed one side effect, leaving the caller seeing only a timeout.
+- Logs report 10,000 valid requests, yet 100 are missing from reconciliation reports due to late or sampled events.
+- A *shadow* evaluator shares the live nonce store with the real verifier; the second evaluation consumes the nonce and causes legitimate requests to fail.
 
-**Đối soát request** (*request reconciliation*) là hoạt động **ghép, kiểm và giải thích các bằng chứng** từ client, gateway, verifier, authorization và nghiệp vụ để xác định sự khác biệt giữa hành vi **trước/sau migration** là mong đợi, không thể so sánh hay là lỗi cần khắc phục.
+**Request reconciliation** is the discipline of **correlating, checking, and explaining evidence** across clients, gateways, verifiers, authorization, and business execution to determine whether behavioral differences **before and after migration** are expected, non-comparable, or bugs requiring remediation.
 
-Bài thuộc chương **Migration**, chủ đề trực tiếp **“Đối soát request”**. Sau bài học, người học có thể:
+This lesson belongs to the **Migration** chapter, focusing directly on **request reconciliation**. Upon completing it, learners will be able to:
 
-1. Xây tập baseline và xác định đơn vị đối soát cho HTTP HMAC, không đánh đồng HTTP request với một thao tác nghiệp vụ.
-2. Phân biệt **canonical bytes**, signature validity, policy acceptance, anti-replay, authorization và side effects.
-3. Thiết kế **shadow verification chỉ đọc**, không tiêu thụ nonce, không tạo `Authentication` và không tác động đường chạy thật.
-4. Xây event schema, correlation ID đáng tin, join keys, trạng thái đối soát và cửa sổ xử lý dữ liệu đến muộn.
-5. Dùng golden vectors, Java/JUnit, Spring MVC và WebFlux để kiểm tương thích có chủ đích.
-6. Đọc báo cáo sai lệch, đặt quality gates cho canary/rollout và rollback mà không hạ mức bảo mật.
-7. Bảo vệ secret, raw canonical request, nonce, chữ ký, PII và dữ liệu tenant trong log/metrics.
+1. Establish baselines and define reconciliation units for HTTP HMAC without equating an HTTP request to a business operation.
+2. Distinguish **canonical bytes**, signature validity, policy acceptance, anti-replay, authorization, and side effects.
+3. Design **read-only shadow verification** that consumes zero nonces, creates no `Authentication`, and leaves the live path untouched.
+4. Design event schemas, trusted correlation IDs, join keys, reconciliation states, and late-arriving data windows.
+5. Use golden vectors, Java/JUnit, Spring MVC, and WebFlux to validate intentional compatibility.
+6. Interpret divergence reports, set canary/rollout quality gates, and roll back without lowering security.
+7. Protect secrets, raw canonical requests, nonces, signatures, PII, and tenant identifiers in logs and metrics.
 
-> Trong bài, `legacy` là đường xác thực đang phục vụ traffic, còn `candidate` là đường mới cần đánh giá. Đây là **vai trò triển khai**, không mặc định legacy kém an toàn hoặc candidate luôn đúng. Các phiên bản, route, key và ngưỡng vận hành đều là ví dụ; phải gắn với hợp đồng HMAC và policy của từng dự án.
+> In this lesson, `legacy` refers to the path currently serving production traffic, and `candidate` refers to the new path under evaluation. These are **deployment roles**, not assumptions that legacy is insecure or candidate is bug-free. Versions, routes, keys, and thresholds are examples and must be bound to your project's HMAC contract and policy.
 
-## 2. Đối soát cái gì: sáu lớp kết quả không thể gộp thành một
+## 2. What to Reconcile: Six Outcome Layers That Cannot Be Collapsed Into One
 
-### 2.1. Từng lớp có ý nghĩa và nguồn sự thật riêng
+### 2.1. Each layer has its own meaning and source of truth
 
-| Lớp | Câu hỏi đối soát | Nguồn bằng chứng |
+| Layer | Reconciliation question | Source of evidence |
 | --- | --- | --- |
-| **Ingress/routing** | Request nào thực sự đi qua gateway và tới backend nào? | Edge log đáng tin, routing/trace ID |
-| **Canonicalization** | Những **bytes được ký** có đúng hợp đồng ở mỗi phiên bản không? | Golden fixtures, canonicalizer output ở test environment |
-| **HMAC/key policy** | Chữ ký có khớp với key được phép dùng tại thời điểm verify? | Verifier reason code, key/client policy revision |
-| **Freshness/replay** | Timestamp còn hợp lệ, nonce đã được dùng chưa? | Clock/policy và atomic nonce reservation outcome |
-| **Authorization** | Verified principal có quyền đối với tenant, route, resource không? | Authorization decision/audit |
-| **Business/response** | Có tạo đúng số side effects, trả đúng outcome và gửi response thành công? | Idempotency/transaction log, response delivery telemetry |
+| **Ingress/routing** | Which requests actually traversed the gateway and reached which backend? | Trusted edge logs, routing/trace IDs |
+| **Canonicalization** | Did the **signed bytes** match each version's contract? | Golden fixtures, canonicalizer output in test environments |
+| **HMAC/key policy** | Did the signature match an allowed key at verification time? | Verifier reason codes, key/client policy revisions |
+| **Freshness/replay** | Was the timestamp valid and the nonce unused? | Clock/policy and atomic nonce reservation outcomes |
+| **Authorization** | Did the verified principal hold permission for the tenant, route, and resource? | Authorization decisions/audits |
+| **Business/response** | Were the exact expected side effects created and responses delivered? | Idempotency/transaction logs, response delivery telemetry |
 
-Một kết quả `200` hoặc `401` không chứa đủ thông tin để kết luận sáu lớp giống nhau. Đặc biệt, **401** có thể do thiếu chữ ký, MAC sai, key bị revoke, timestamp quá hạn hoặc nonce replay; **403** thường là authorization denied sau khi xác thực hợp lệ, nhưng cũng có thể do gateway/WAF chặn trước backend. Cần giữ **stage + reason code nội bộ** để giải thích.
+A `200` or `401` status alone cannot prove all six layers agree. In particular, **`401`** can result from missing signature, bad MAC, revoked key, expired timestamp, or nonce replay; **`403`** usually means authorization denied post-auth, though a gateway/WAF can also block pre-backend. Retain **stage + internal reason code** to explain every outcome.
 
-### 2.2. Không nên dùng signature làm ID để ghép request
+### 2.2. Never use the signature as a join ID
 
-Một HMAC signature là credential-derived artifact, không phải correlation ID:
+An HMAC signature is a credential-derived artifact, not a correlation ID:
 
-- Hai request có canonical bytes giống nhau và cùng key có thể cho cùng MAC.
-- Request được ký lại với nonce/timestamp mới sẽ có MAC khác dù là cùng thao tác nghiệp vụ.
-- Raw signature là dữ liệu nhạy cảm; log nó có thể hỗ trợ phát lại nếu request chưa hết freshness.
-- Đổi thuật toán/canonical version sẽ khiến signature khác dù cùng logical command.
+- Two requests with identical canonical bytes and keys can yield identical MACs.
+- A re-signed request with a fresh nonce/timestamp has a different MAC despite identical business intent.
+- Raw signatures are sensitive; logging them can enable replay while requests remain within the freshness window.
+- Changing algorithm or canonical version changes the signature for the same logical command.
 
-Hãy dùng **request correlation ID do trusted ingress tạo**, một `operationId`/`idempotencyKey` có quy tắc tin cậy riêng cho nghiệp vụ và **định danh sự kiện độc lập** cho quá trình đối soát.
+Use a **trusted ingress-generated request correlation ID**, a trusted business `operationId`/`idempotencyKey`, and **unique event IDs** for reconciliation.
 
-### 2.3. Định nghĩa đơn vị đối soát
+### 2.3. Defining reconciliation units
 
 ```text
 Request attempt:
-  Một lần HTTP được ingress nhận và xử lý qua security pipeline.
+  One HTTP invocation received by ingress and processed through the security pipeline.
 
 Signed request:
-  Tập method, target, signed headers, raw body và signature
-  được ràng buộc bởi HMAC contract.
+  The method, target, signed headers, raw body, and signature
+  bound by the HMAC contract.
 
 Logical business operation:
-  Một nghiệp vụ (ví dụ tạo đơn hàng) có thể được client retry
-  bằng nhiều signed requests khác nhau.
+  A single business action (e.g., create order) that a client may retry
+  across multiple distinct signed requests.
 
 Reconciliation event:
-  Một bằng chứng từ một stage của một request attempt;
-  việc vận chuyển event có thể giao ít nhất một lần.
+  One piece of evidence emitted by one stage of one request attempt;
+  event transport may use at-least-once delivery.
 ```
 
-Một POST bị caller retry có thể tạo **hai request attempts**, một hoặc hai signatures, nhưng vẫn phải tạo **tối đa một logical operation** nếu API có idempotency contract phù hợp. Đối soát chỉ bằng số lượng POST thành công sẽ bỏ qua sự phân biệt này.
+A caller-retried POST can produce **two request attempts**, one or two signatures, and still **at most one logical operation** when an idempotency contract is enforced. Reconciling only by successful POST counts misses this distinction.
 
-## 3. Thiết lập migration contract trước khi thu thập dữ liệu
+## 3. Establish the Migration Contract Before Collecting Data
 
-### 3.1. Inventory những trục có thể thay đổi
+### 3.1. Inventory axes that may change
 
-| Trục | Legacy | Candidate | Điều cần cố định/đối soát |
+| Axis | Legacy | Candidate | What to pin/reconcile |
 | --- | --- | --- | --- |
-| Điểm verify | Backend Spring MVC | Gateway hoặc Spring WebFlux | Ai là bên có thẩm quyền tạo Authentication? |
-| Canonical version | `HMAC-V1` | `HMAC-V2` | Raw path/query, signed headers, body bytes, LF và encoding |
-| HMAC algorithm | HMAC-SHA256 | HMAC-SHA512 (nếu cần) | Algorithm allowlist, output length, alg binding |
-| Key version | `key-A1` RETIRING | `key-A2` ACTIVE | Mapping owner/tenant/allowed algorithm, rotation overlap |
-| Timestamp | ISO-8601 UTC | ISO-8601 UTC/epoch theo contract | Precision, skew và signed field |
-| Nonce scope | Verified client | Verified client | Atomicity và TTL xuyên version/key |
-| Authorization | Service policy cũ | Policy engine mới | Principal/authorities/tenant mapping |
-| Gateway | HTTP/1.1 path rewrite | HTTP/2, header normalization | Representation được ký tại điểm verify |
+| Verify point | Backend Spring MVC | Gateway or Spring WebFlux | Who holds authority to create `Authentication`? |
+| Canonical version | `HMAC-V1` | `HMAC-V2` | Raw path/query, signed headers, body bytes, LF, and encoding |
+| HMAC algorithm | HMAC-SHA256 | HMAC-SHA512 (if needed) | Algorithm allowlist, output length, algorithm binding |
+| Key version | `key-A1` RETIRING | `key-A2` ACTIVE | Owner/tenant/allowed-algorithm mapping, rotation overlap |
+| Timestamp | ISO-8601 UTC | ISO-8601 UTC/epoch per contract | Precision, skew, and signed fields |
+| Nonce scope | Verified client | Verified client | Atomicity and TTL across versions/keys |
+| Authorization | Old service policy | New policy engine | Principal/authorities/tenant mapping |
+| Gateway | HTTP/1.1 path rewrite | HTTP/2, header normalization | Signed representation at verification point |
 
-Nếu dự án chuyển cùng lúc cả key, canonicalization và điểm verify, khi thấy 401 tăng lên sẽ khó biết nguyên nhân. Nên **tách từng trục** hoặc tạo các cohort có mục đích rõ ràng để quy trách nhiệm chính xác.
+If keys, canonicalization, and verification location all change simultaneously, a `401` spike is hard to root-cause. **Separate axes** or isolate cohorts cleanly so accountability is unambiguous.
 
-### 3.2. Define support matrix và expected difference
+### 3.2. Define support matrix and expected deltas
 
 ```text
 MigrationProfile LEGACY_V1:
-  acceptedUntil       : cutoff timestamp có approval
+  acceptedUntil       : approved cutoff timestamp
   canonicalVersion    : HMAC-V1
-  keyFamily           : key A1 trong overlap được phép
-  routeScope          : một tập route legacy xác định
+  keyFamily           : key A1 within allowed overlap
+  routeScope          : defined legacy route set
 
 MigrationProfile CANDIDATE_V2:
-  activationCondition : key/policy + client SDK đã sẵn sàng
+  activationCondition : key/policy + client SDK ready
   canonicalVersion    : HMAC-V2
   keyFamily           : key A2 ACTIVE
   requiredSignedFields: tenant, timestamp, nonce, method, target, body
 ```
 
-Một sai khác có thể là **mong đợi**: request v1 được legacy chấp nhận nhưng candidate v2-only được thiết kế để từ chối **sau cutoff**. Tuy nhiên, sai khác chỉ được đánh dấu `EXPECTED_POLICY_CHANGE` khi đã có **migration rule cụ thể, thời điểm hiệu lực và approval**, không được đánh dấu như vậy cho mọi 401/403 mới.
+A divergence can be **expected**: a v1 request accepted by legacy is intentionally rejected by v2-only candidate **after cutoff**. However, mark a divergence `EXPECTED_POLICY_DELTA` only when backed by a **specific migration rule, effective time, and approval**—never apply it blanket-style to every new 401/403.
 
-### 3.3. Security invariants cần giữ trong cả migration
+### 3.3. Security invariants across the entire migration
 
-1. Không có đường **fail open** khi HMAC/key metadata/nonce store không cho kết luận.
-2. Không thử nhiều key/algorithm/canonicalization versions “cho tới khi MAC khớp” để cứu request.
-3. Identity/authorities luôn đến từ registry/policy tin cậy, không từ header client tự khai báo.
-4. Mỗi request được kiểm timestamp và **atomic nonce reservation** ở **một điểm có thẩm quyền**.
-5. Client/key đã revoke không được mở lại chỉ vì rollback hay gateway/cache stale ngoài policy.
-6. Candidate/shadow không được tự cấp `Authentication` hoặc quyền truy cập.
-7. Business idempotency vẫn hoạt động khi client retry sau timeout hoặc thay đổi key/version.
+1. Zero **fail-open** paths when HMAC, key metadata, or nonce stores are inconclusive.
+2. Never try multiple keys, algorithms, or canonicalizations "until a MAC matches" to rescue requests.
+3. Identity/authorities always come from trusted registries/policies, never client-declared headers.
+4. Every request checks timestamp and performs **atomic nonce reservation** at **one authoritative point**.
+5. Revoked clients/keys are never reopened by rollbacks or stale gateway/caches outside policy.
+6. Candidate/shadow never grants `Authentication` or access rights.
+7. Business idempotency still holds across client retries after timeouts or key/version upgrades.
 
-**Không đạt invariant bảo mật thì dừng migration**, kể cả tỷ lệ HTTP 200 và latency nhìn có vẻ tốt.
+**Violating any security invariant halts migration**, even when HTTP 200 rates and latencies look healthy.
 
-## 4. Kiến trúc đối soát: nguồn sự thật, shadow và event pipeline
+## 4. Reconciliation Architecture: Source of Truth, Shadow, and Event Pipeline
 
 ```mermaid
 flowchart LR
@@ -145,64 +145,64 @@ flowchart LR
     P --> Q["Mismatch classification + dashboards"]
 ```
 
-Trong mô hình trên:
+In this architecture:
 
-- **Active verifier** là thành phần duy nhất có thẩm quyền quyết định request được chấp nhận hay không.
-- **Shadow candidate** chỉ quan sát theo khả năng giao thức cho phép. Nó không được ghi nonce, tạo principal, thay `SecurityContext` hay gọi controller.
-- **Reconciliation processor** ghép events và đánh giá sai khác theo một contract đã version hóa.
-- **Business event** giúp kiểm số side effects thay vì chỉ kiểm authentication.
+- **Active verifier** is the sole authority deciding whether a request is accepted.
+- **Shadow candidate** only observes within protocol limits. It never writes nonces, builds principals, mutates `SecurityContext`, or invokes controllers.
+- **Reconciliation processor** joins events and evaluates divergences against a versioned contract.
+- **Business events** verify side-effect counts rather than relying solely on authentication logs.
 
-### 4.1. Khi nào không thể shadow-verify độc lập?
+### 4.1. When can shadow not verify independently?
 
-Một giới hạn rất quan trọng: **signature HMAC-V1 thường không hợp lệ với canonical bytes HMAC-V2**. Nếu request của client chỉ chứa chữ ký v1, candidate v2 **không có đủ chứng cứ** để kết luận “v2 verifier hoạt động sai” khi HMAC-V2 từ chối nó.
+A critical boundary: **an HMAC-V1 signature is normally invalid against HMAC-V2 canonical bytes**. If a client sends only a v1 signature, the v2 candidate **lacks evidence** to conclude "the v2 verifier is broken" simply because HMAC-V2 rejects it.
 
-Có ba chiến lược:
+Three strategies:
 
-| Chiến lược | Có thể so gì? | Không thể suy ra gì? |
+| Strategy | What can be compared? | What cannot be inferred? |
 | --- | --- | --- |
-| **Golden request fixtures** | V1/v2 canonical bytes và MAC với expected độc lập | Chưa chứng minh behavior trên traffic runtime |
-| **Canary client ký đúng v2** | Candidate end-to-end với traffic được tạo theo v2 contract | Không tự phản ánh mọi legacy consumer |
-| **Controlled dual-sign pilot** | Hai signature được tạo độc lập theo hai hợp đồng đã định | Không được mặc định cho phép hai đường verify nhận quyền |
-| **Passive legacy observation** | Volume, routing, parse errors, key policy, metadata đủ an toàn | Không thể khẳng định v2 signature hợp lệ nếu thiếu v2 signature |
+| **Golden request fixtures** | V1/v2 canonical bytes and MACs against independent expecteds | Does not prove live runtime behavior |
+| **Canary client signing valid v2** | Candidate end-to-end with traffic built per v2 contract | Does not automatically reflect all legacy consumers |
+| **Controlled dual-sign pilot** | Two signatures computed independently per two contracts | Must not imply two live auth-granting paths |
+| **Passive legacy observation** | Volume, routing, parse errors, key policy, metadata safety | Cannot confirm v2 signature validity without a v2 signature |
 
-Trong **dual-sign pilot**, nếu một request mang đồng thời signature v1/v2, các signature phải được quy định **tách biệt, versioned, ràng buộc identity và signed fields**, chống thay thế, duplicate và downgrade. Chỉ **một** đường active được trao quyền; shadow signature còn lại không được mở thêm một đường authn. Dual signing có rủi ro, cần security review và thường chỉ nên dùng trong test/canary có kiểm soát.
+In a **dual-sign pilot**, when a request carries both v1 and v2 signatures, both must be specified as **distinct, versioned, identity-bound, and field-bound**, guarding against substitution, duplicates, and downgrades. Only **one** active path grants access; the shadow signature opens no extra authn path. Dual signing carries risk, needs security review, and belongs primarily in controlled tests/canaries.
 
-### 4.2. Đừng so sánh những thứ không cùng tầng
+### 4.2. Never compare apples to oranges across layers
 
-Sai:
-
-```text
-Active HMAC-V1: AUTHENTICATED
-Shadow HMAC-V2 trên cùng MAC V1: SIGNATURE_INVALID
-=> Kết luận candidate bug
-```
-
-Đúng:
+Wrong:
 
 ```text
 Active HMAC-V1: AUTHENTICATED
-Shadow HMAC-V2: NOT_APPLICABLE (thiếu v2-signed credential)
-=> Chỉ so các stage tương thích, và kiểm v2 bằng fixture/canary v2.
+Shadow HMAC-V2 on same V1 MAC: SIGNATURE_INVALID
+=> Conclude candidate bug
 ```
 
-Tương tự, shadow không gọi nonce store để reserve thử lần hai; lần thứ hai sẽ bị chặn bởi **replay do chính cơ chế shadow tạo ra**, không phản ánh client thực.
+Right:
 
-## 5. Xác định correlation và truy vết một request
+```text
+Active HMAC-V1: AUTHENTICATED
+Shadow HMAC-V2: NOT_APPLICABLE (lacks v2-signed credential)
+=> Compare only compatible stages, and test v2 via v2 fixtures/canaries.
+```
 
-### 5.1. ID ở từng ranh giới
+Likewise, shadow must not call the nonce store to attempt a second reservation; the second attempt fails due to **self-inflicted replay**, revealing nothing about real clients.
 
-| ID | Cách tạo | Dùng vào mục đích gì? | Không được nhầm với |
+## 5. Establishing Correlation and Tracing One Request
+
+### 5.1. Identifiers at each boundary
+
+| ID | How generated | Purpose | Do not confuse with |
 | --- | --- | --- | --- |
-| `trustedRequestId` | Gateway hoặc server đáng tin, bảo đảm không bị client overwrite | Ghép stages của một attempt | Nonce hoặc signature |
-| `eventId` | Producer sinh duy nhất cho một security/business event | Dedup event delivery | Request ID |
-| `traceId` | Distributed tracing có policy tin cậy | Theo luồng nhiều service/hop | Danh tính xác thực |
-| `trustedClientRef` | Key registry sau khi xác minh MAC/key mapping | Phân tích outcome theo client ở audit bảo vệ | `X-Client-Id` chưa xác thực |
-| `businessOperationRef` | Nghiệp vụ/transaction khi đã được chấp nhận | Đối soát side effects và idempotency | HTTP attempt |
-| `nonce` | Client tạo và đưa vào signed bytes | Anti-replay | Correlation key để log |
+| `trustedRequestId` | Trusted gateway or server, protected from client overwrite | Join stages of a single attempt | Nonce or signature |
+| `eventId` | Unique per security/business event by producer | Deduplicate event delivery | Request ID |
+| `traceId` | Distributed tracing under trust policy | Follow multi-service/hop flow | Authenticated identity |
+| `trustedClientRef` | Key registry after MAC/key validation | Per-client audit analytics | Unverified `X-Client-Id` |
+| `businessOperationRef` | Business/transaction ID once accepted | Reconcile side effects and idempotency | HTTP attempt |
+| `nonce` | Client-generated and included in signed bytes | Anti-replay | Logging correlation key |
 
-Nếu client gửi `X-Request-Id`, ingress phải validate/strip/overwrite hoặc tạo một **server-generated ID** rõ ràng. Không đặt toàn bộ niềm tin vào một giá trị do caller tự tạo vì attacker có thể tạo collision hoặc làm nhiễu báo cáo.
+If clients send `X-Request-Id`, ingress must validate/strip/overwrite it or generate an explicit **server-generated ID**. Never blindly trust caller-supplied IDs, as attackers can force collisions or pollute reports.
 
-### 5.2. Một request qua các hop
+### 5.2. One request across hops
 
 ```mermaid
 sequenceDiagram
@@ -211,58 +211,58 @@ sequenceDiagram
     participant V as HMAC verifier
     participant R as Reconciliation
     participant B as Business service
-    C->>G: POST signed (keyId, timestamp, nonce, MAC)
-    G->>G: Sinh trustedRequestId = r-123
-    G->>V: Forward theo signed-target contract + r-123
+    C->>G: Signed POST (keyId, timestamp, nonce, MAC)
+    G->>G: Generate trustedRequestId = r-123
+    G->>V: Forward per signed-target contract + r-123
     V->>V: Key/MAC/client/freshness/nonce
-    V-->>R: Event authn (r-123, outcome, policy revision)
-    V->>B: Chỉ khi authenticated và authorized
-    B-->>R: Event business (r-123, operationRef, result)
+    V-->>R: Authn event (r-123, outcome, policy revision)
+    V->>B: Only if authenticated and authorized
+    B-->>R: Business event (r-123, operationRef, result)
     V-->>G: HTTP response
     G-->>R: Edge response delivery event
-    G-->>C: Response hoặc lỗi transport
+    G-->>C: Response or transport error
 ```
 
-Response 200 do backend tạo nhưng **không được gateway chuyển đến caller** là một outcome khác với “handler chưa xử lý”. Trường hợp này thường dẫn đến retry; đối soát phải nối **attempts** với một **business operation** qua cơ chế idempotency.
+A backend-generated 200 that **the gateway failed to deliver to the caller** differs from "handler never ran." That scenario triggers retries; reconciliation must link **attempts** to one **business operation** via idempotency.
 
-### 5.3. Đối soát không cần lưu raw signature
+### 5.3. Reconciling without storing raw signatures
 
-Không log:
+Never log:
 
 ```text
 sharedSecret
 X-Hmac-Signature / expected signature
 raw nonce
 full canonical request
-raw signed body có dữ liệu nhạy cảm
-client-supplied raw tenant/ID trong metric labels
+raw signed body containing sensitive data
+client-supplied raw tenant/ID in metric labels
 ```
 
-Khi cần đối chiếu canonical representations trong **test fixture**, có thể lưu bytes expected vì dữ liệu đều giả. Trong production, nếu cần một fingerprint để phân loại mismatch, cân nhắc **HMAC telemetry key riêng**, domain-separated, với key rotation/retention/quyền truy cập riêng và chỉ trên dữ liệu đã được duyệt. **Hash SHA-256 công khai của canonical request có entropy thấp có thể làm lộ thông tin** qua đoán dictionary; không mặc định an toàn chỉ vì đã hash. Fingerprint không thay thế bằng chứng byte-level từ test environment.
+When comparing canonical representations in **test fixtures**, expected bytes can be stored because all data is synthetic. In production, if a fingerprint is needed to group mismatches, consider a **dedicated HMAC telemetry key**, domain-separated, with its own rotation, retention, and ACLs, applied only to approved non-sensitive metadata. **Public SHA-256 hashes of low-entropy canonical requests can leak data** via dictionary guessing; hashing alone is not automatically safe. Fingerprints never replace byte-level evidence from test environments.
 
-## 6. Golden vectors: đối soát canonical bytes theo hợp đồng
+## 6. Golden Vectors: Reconciling Canonical Bytes by Contract
 
-### 6.1. Bắt đầu từ một known-answer test
+### 6.1. Start from a known-answer test
 
-Đối với HMAC-SHA256, bộ test RFC 4231 cho case 1 dùng key byte `0x0b` lặp 20 lần và ASCII message `Hi There`:
+For HMAC-SHA256, RFC 4231 test case 1 uses key byte `0x0b` repeated 20 times and ASCII message `Hi There`:
 
 ```text
 HMAC-SHA256:
 b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7
 ```
 
-Vector này kiểm **primitive HMAC**, không kiểm canonicalization của HTTP. Bước kế tiếp cần fixture gồm:
+This vector tests the **HMAC primitive**, not HTTP canonicalization. Next, build fixtures covering:
 
-- Method HTTP, raw target/path/query, signed headers và raw body bytes chính xác.
-- Cách biểu diễn header name/value, signed header order.
-- UTF-8 hoặc byte encoding, dấu `LF`/`CRLF` và trailing newline.
-- Body digest algorithm, cách encode digest và MAC.
-- `keyId`, algorithm/protocol version, timestamp, nonce được ký.
-- Expected canonical bytes và expected MAC **đã được tính/duyệt độc lập**.
+- Exact HTTP method, raw target/path/query, signed headers, and raw body bytes.
+- Header name/value representation and signed header order.
+- UTF-8 or byte encoding, `LF`/`CRLF`, and trailing newline rules.
+- Body digest algorithm and digest/MAC encodings.
+- Signed `keyId`, algorithm/protocol version, timestamp, and nonce.
+- **Independently computed/approved** expected canonical bytes and expected MAC.
 
-### 6.2. Hai phiên bản không nhất thiết có canonical bytes bằng nhau
+### 6.2. Two versions do not need identical canonical bytes
 
-Ví dụ v1 chỉ ký:
+For example, v1 signs only:
 
 ```text
 HMAC-V1
@@ -275,7 +275,7 @@ x-hmac-timestamp:2026-11-28T00:00:00Z
 <sha256-body-hex>
 ```
 
-V2 bổ sung signed tenant, domain separator và một quy tắc query normalization **đã công bố**:
+V2 adds signed tenant, domain separator, and a **published** query normalization rule:
 
 ```text
 HMAC-V2
@@ -290,129 +290,129 @@ x-tenant-id:t1
 <sha256-body-hex>
 ```
 
-Hai đoạn là **sơ đồ format**, `<sha256-body-hex>` chỉ là placeholder; chưa phải test vectors với expected MAC. Khác bytes là **mong đợi** vì hai giao thức khác nhau. Test đúng phải so:
+Both snippets are **format schemas**, with `<sha256-body-hex>` as placeholder—not yet complete test vectors with expected MACs. Differing bytes are **expected** because the two protocols differ. Proper tests assert:
 
 ```text
 actualCanonicalV1 == approvedGoldenCanonicalV1
 actualCanonicalV2 == approvedGoldenCanonicalV2
 ```
 
-không phải:
+not:
 
 ```text
 actualCanonicalV1 == actualCanonicalV2
 ```
 
-Nếu v2 thay query sort, phải đặc tả cách xử lý repeated query params, empty values, `+`/`%20`, percent encoding case và Unicode. Không tự dùng `Map<String,String>` rồi làm mất duplicate values.
+If v2 changes query sorting, specify repeated query params, empty values, `+`/`%20`, percent-encoding case, and Unicode handling. Never coerce into `Map<String,String>` and drop duplicate values.
 
-### 6.3. Mutation test giúp tìm nguyên nhân mismatch
+### 6.3. Mutation tests isolate mismatch causes
 
-| Đầu vào thay đổi | Bằng chứng cần kiểm |
+| Mutated input | Evidence to check |
 | --- | --- |
-| `POST` → `PUT` | Method thuộc signed bytes thì MAC cũ phải sai |
-| Raw path thêm slash | V1/v2 dùng chính xác target của contract |
-| Query order thay đổi | V1 raw query vs v2 normalization theo rule |
-| `Content-Type` có thêm charset | Signed header canonicalization khác hay không |
-| JSON body đổi field order | Nếu hash raw bytes, body digest phải khác |
-| Header name casing qua HTTP/2 | Tên field canonical lowercase nếu contract yêu cầu |
-| Timestamp/nonce đổi | Signature cũ không còn khớp |
-| Header HMAC duplicate | Edge/verifier reject theo single-value policy |
-| Protocol version bị sửa | Reject khi MAC/version binding không khớp |
+| `POST` → `PUT` | If method is signed, old MAC must fail |
+| Extra slash in raw path | V1/v2 use exact contract target |
+| Query order changed | V1 raw query vs v2 rule-based normalization |
+| `Content-Type` gains charset | Whether signed header canonicalization differs |
+| JSON body field order changed | When hashing raw bytes, body digest must differ |
+| Header name casing over HTTP/2 | Canonical names lowercased if contract requires |
+| Timestamp/nonce changed | Old signature no longer matches |
+| Duplicate HMAC headers | Edge/verifier rejects per single-value policy |
+| Protocol version altered | Rejected when MAC/version binding mismatches |
 
-Lỗi canonicalization tại gateway có thể gây **false reject**. Không “sửa” bằng cách tắt kiểm method/path/body; phải xác định representation đáng tin và tạo golden fixture từ chính contract đó.
+Gateway canonicalization bugs can cause **false rejects**. Never "fix" them by dropping method/path/body checks; identify the trusted representation and generate golden fixtures from that exact contract.
 
-## 7. Shadow verification: quan sát mà không tạo tác dụng phụ
+## 7. Shadow Verification: Observing Without Side Effects
 
-### 7.1. Shadow verification cần những giới hạn nào?
+### 7.1. What limits must shadow verification obey?
 
-**Một candidate verifier ở shadow mode không được:**
+**A candidate verifier in shadow mode must never:**
 
-1. Gọi `nonceStore.reserve(...)` trên namespace production của active verifier.
-2. Gọi controller/service hoặc tạo business transaction.
-3. Cài `Authentication`/`SecurityContext`/`ReactiveSecurityContextHolder` cho request thật.
-4. Thay đổi HTTP response, status, body hoặc routing của request thật.
-5. Tự chọn fallback key/algorithm để làm tăng tỷ lệ “pass”.
-6. Ghi raw shared secret, signature, nonce hoặc body vào event/log.
-7. Khi gặp lỗi shadow, khiến request thật mất availability ngoài chính sách thử nghiệm đã duyệt.
+1. Call `nonceStore.reserve(...)` in the active verifier's production namespace.
+2. Invoke controllers/services or create business transactions.
+3. Populate `Authentication`/`SecurityContext`/`ReactiveSecurityContextHolder` for the real request.
+4. Alter the real request's HTTP response, status, body, or routing.
+5. Pick fallback keys/algorithms to inflate pass rates.
+6. Write raw shared secrets, signatures, nonces, or bodies to events/logs.
+7. Cause real traffic to lose availability on shadow errors outside approved experiment policy.
 
-Shadow có thể thực hiện **parse, canonicalization, key metadata/policy lookup và HMAC comparison** trên snapshot trong memory có giới hạn. Nhưng nếu kiểm replay cần store có mutation, **không thể chạy đầy đủ anti-replay giống active với cùng nonce**. Tách phép kiểm như sau:
+Shadow may run **parsing, canonicalization, key metadata/policy lookup, and HMAC comparison** over a bounded in-memory snapshot. However, because replay checking mutates state, **full live anti-replay parity cannot run against the same nonce**. Split checks as follows:
 
-| Kiểm tra | Active path | Shadow path |
+| Check | Active path | Shadow path |
 | --- | --- | --- |
-| Parse signed fields | Có | Có, read-only |
-| Canonicalize | Có | Có, read-only |
-| Resolve key/client policy | Có, nguồn được phê duyệt | Read-only với policy revision xác định |
-| HMAC comparison | Có | Có, nếu có credential/signature hợp lệ cho profile đó |
-| Timestamp check | Có | Có thể dùng cùng trusted time snapshot, không làm thay clock |
-| **Reserve nonce** | **Có**, một lần tại điểm có thẩm quyền | **Không** dùng production namespace |
-| Create Authentication | Có sau tất cả điều kiện | **Không** |
-| Authorization side effect | Sau authn, theo policy | Chỉ dry-run nếu engine hỗ trợ read-only thực sự |
-| Business write | Có theo quyền/idempotency | **Không** |
+| Parse signed fields | Yes | Yes, read-only |
+| Canonicalize | Yes | Yes, read-only |
+| Resolve key/client policy | Yes, approved source | Read-only at pinned policy revision |
+| HMAC comparison | Yes | Yes, if matching credential/signature exists |
+| Timestamp check | Yes | Uses shared trusted time snapshot; never mutates clock |
+| **Reserve nonce** | **Yes**, once at authoritative point | **Never** touches production namespace |
+| Create Authentication | Yes, after all checks pass | **No** |
+| Authorization side effects | Post-authn, per policy | Dry-run only if engine is truly read-only |
+| Business writes | Yes, per authz/idempotency | **No** |
 
-Nếu muốn kiểm một candidate replay guard thực sự, dùng **synthetic requests trong staging** hoặc một **replay store tách biệt** có cùng semantics và kiểm cả concurrent/failover. Một lời gọi `nonceStore.contains(...)` read-only không nguyên tử **không chứng minh** rằng candidate sẽ reserve đúng; phải đánh dấu `NOT_EVALUATED` hoặc `REUSED_ACTIVE_DECISION` theo mục đích.
+To truly test a candidate replay guard, use **synthetic requests in staging** or an **isolated replay store** with identical semantics, testing concurrency and failover. A read-only non-atomic `nonceStore.contains(...)` call **does not prove** the candidate reserves safely; mark that stage `NOT_EVALUATED` or `REUSED_ACTIVE_DECISION` as appropriate.
 
-### 7.2. Thu thập dữ liệu cho shadow có thể ảnh hưởng bảo mật
+### 7.2. Data collection for shadow can introduce security risks
 
-Để verify HMAC, shadow có thể cần raw body bytes, signed headers, signature và key material trong runtime. Đây là **dữ liệu nhạy cảm**, dù không được log. Giới hạn:
+To verify HMAC, shadow may temporarily handle raw body bytes, signed headers, signatures, and key material in memory. Even unlogged, these remain **sensitive data**. Bounds:
 
-- Request body size và thời gian giữ bytes ở bộ nhớ.
-- Executor/concurrency/queue size cho shadow; khi hết ngân sách thì **bỏ mẫu quan sát**, không block request thật và báo `OBSERVATION_DROPPED`.
-- Không queue raw body/credential vào message bus hoặc persistent store.
-- Không dùng long-lived object cache cho `HttpServletRequest`, `DataBuffer` hay `ServerWebExchange`.
-- Có chính sách quyền secret provider, timeout và cancellation riêng cho shadow.
-- Với data nhạy cảm, dùng **test-only synthetic traffic** thay vì mirror production payload nếu chính sách không cho phép.
+- Cap request body size and memory retention duration.
+- Cap shadow executor concurrency/queue size; when exhausted, **drop observations** without blocking real requests and increment `OBSERVATION_DROPPED`.
+- Never enqueue raw bodies/credentials onto message buses or persistent stores.
+- Never retain long-lived references to `HttpServletRequest`, `DataBuffer`, or `ServerWebExchange`.
+- Enforce dedicated least-privilege secret provider permissions, timeouts, and cancellation for shadow.
+- For sensitive payloads, prefer **test-only synthetic traffic** over mirroring production payloads if policy forbids mirroring.
 
-Chỉ phát reconciliation event đã **giảm dữ liệu** sau khi shadow hoàn thành; event không chứa canonical bytes, body hoặc signature.
+Emit only **data-minimized** reconciliation events after shadow completes; events must omit canonical bytes, bodies, and signatures.
 
-### 7.3. Khi shadow failure là một kết quả hợp lệ
+### 7.3. When shadow failures are valid outcomes
 
 ```text
 Shadow outcome:
-  PASS                  : Đã kiểm thành công những stage được phép
-  REJECT                : Đã kiểm và từ chối theo reason code nội bộ
-  NOT_APPLICABLE        : Chưa có signature/contract phù hợp để kiểm
-  NOT_EVALUATED         : Stage cần state mutation hoặc dữ liệu không có
-  OBSERVATION_ERROR     : Shadow dependency/timeout lỗi
-  OBSERVATION_DROPPED   : Budget/queue/sampling policy chủ động bỏ
+  PASS                  : All permitted stages evaluated and succeeded
+  REJECT                : Evaluated and rejected with internal reason code
+  NOT_APPLICABLE        : Missing matching signature/contract to test
+  NOT_EVALUATED         : Stage requires state mutation or unavailable data
+  OBSERVATION_ERROR     : Shadow dependency/timeout failed
+  OBSERVATION_DROPPED   : Intentionally shed due to budget/queue/sampling policy
 ```
 
-Không cộng `NOT_APPLICABLE` hoặc `OBSERVATION_DROPPED` vào tổng “matched”. Đó là **coverage gap** cần được công bố trong dashboard.
+Never count `NOT_APPLICABLE` or `OBSERVATION_DROPPED` in the "matched" total. They represent **coverage gaps** that dashboards must surface transparently.
 
-## 8. Phân loại sai lệch và quy tắc so sánh
+## 8. Divergence Classification and Comparison Rules
 
-### 8.1. Chỉ so những decision có cùng phạm vi
+### 8.1. Compare only decisions at the same scope
 
-Một event không nên chỉ có `accepted=true/false`. Cần biết:
+An event needs more than `accepted=true/false`. Capture:
 
 ```text
 stage = CRYPTO_AND_KEY_POLICY
 profile = HMAC-V2 / HS256 / policy revision 42
 credentialPresent = true
-verifiedPrincipalRef = opaque reference (nếu MAC pass)
+verifiedPrincipalRef = opaque reference (only if MAC passed)
 decision = ACCEPT | REJECT | ERROR | NOT_EVALUATED
-reason = enum hữu hạn
+reason = bounded enum
 ```
 
-Nếu active event đã bao gồm replay/authorization nhưng shadow chỉ làm crypto/key check, **không so hai decision như thể cùng một tầng**. Có thể tách active observation thành `ACTIVE_CRYPTO_DECISION` và `ACTIVE_FINAL_AUTHN_DECISION`; đối chiếu shadow ở stage tương đương.
+If the active event covers replay/authorization while shadow covers only crypto/key checks, **do not compare those two decisions as the same layer**. Split active observations into `ACTIVE_CRYPTO_DECISION` and `ACTIVE_FINAL_AUTHN_DECISION`, matching shadow to its equivalent stage.
 
 ### 8.2. Outcome classification
 
-| Nhóm | Ví dụ | Xử lý |
+| Class | Example | Action |
 | --- | --- | --- |
-| `MATCH_ACCEPT` | Hai implementation cùng accept **cùng profile/stage** và cùng verified client | Chứng cứ tương thích; vẫn kiểm nonce/authz bên active |
-| `MATCH_REJECT` | Cả hai từ chối đúng một fixture không hợp lệ cùng stage | Theo dõi distribution lý do, không coi là chứng cứ độc lập của mọi check |
-| `EXPECTED_POLICY_DELTA` | V1 bị cấm sau cutoff theo rule đã phê duyệt | Báo rõ rule ID, thời gian, cohort |
-| `UNEXPECTED_NEW_REJECT` | Active chấp nhận một fixture hợp lệ, candidate từ chối | Có thể gây outage sau cutover |
-| `UNEXPECTED_NEW_ACCEPT` | Active từ chối request nguy hiểm, candidate chấp nhận | **Ưu tiên bảo mật**; chặn promotion |
-| `IDENTITY_OR_SCOPE_MISMATCH` | Cùng MAC pass nhưng principal/tenant/grants khác | **Ưu tiên bảo mật**; kiểm cross-tenant/authorization |
-| `NOT_COMPARABLE` | Client v1 không cung cấp chữ ký v2 | Không tính vào pass/fail, tăng coverage gap |
-| `OBSERVATION_ERROR` | Shadow bị timeout, thiếu event hoặc policy revision không khớp | Điều tra instrumentation/dependency, không suy từ 200 |
-| `INCOMPLETE_EVIDENCE` | Thiếu gateway event hoặc event đến muộn | Chờ watermark / điều tra data loss |
-| `DUPLICATE_SIDE_EFFECT` | Hai attempts tạo hai transaction trái idempotency | Ưu tiên nghiệp vụ/bảo mật |
+| `MATCH_ACCEPT` | Both accept at **same profile/stage** with same verified client | Compatibility evidence; active still handles nonce/authz |
+| `MATCH_REJECT` | Both reject an invalid fixture at the same stage | Track reason distributions; not independent proof of every check |
+| `EXPECTED_POLICY_DELTA` | V1 rejected post-cutoff per approved rule | Report explicit rule ID, time, cohort |
+| `UNEXPECTED_NEW_REJECT` | Active accepts valid fixture, candidate rejects | Potential outage on cutover |
+| `UNEXPECTED_NEW_ACCEPT` | Active rejects dangerous request, candidate accepts | **Top security priority**; block promotion |
+| `IDENTITY_OR_SCOPE_MISMATCH` | Both pass MAC yet principal/tenant/grants differ | **Top security priority**; check cross-tenant/authz |
+| `NOT_COMPARABLE` | V1 client did not send v2 signature | Exclude from pass/fail; increases coverage gap |
+| `OBSERVATION_ERROR` | Shadow timeout, missing event, or policy revision mismatch | Debug instrumentation/dependency; do not infer from 200 |
+| `INCOMPLETE_EVIDENCE` | Missing gateway event or late arrival | Wait for watermark / investigate data loss |
+| `DUPLICATE_SIDE_EFFECT` | Two attempts created two transactions violating idempotency | Business/security priority |
 
-**Sai khác cho phép** chỉ được nhận diện bằng **rule đã phê duyệt**, không dùng một tập điều kiện quá rộng như “mọi request HS256 legacy có thể khác nên bỏ qua”.
+**Allowed deltas** must be matched only against **approved rules**, never broad wildcards like "any legacy HS256 request might differ, ignore."
 
-### 8.3. Phân loại lý do theo stage
+### 8.3. Reason classification by stage
 
 ```text
 PARSE:
@@ -433,13 +433,13 @@ INFRA:
   SHADOW_TIMEOUT, EVENT_DELIVERY_DELAYED
 ```
 
-Những reason codes trên là **ví dụ enum nội bộ**, không phải API response công khai. Một lỗi `KEY_REGISTRY_UNAVAILABLE` là lỗi dependency và **phải fail closed**; không map nó thành `SIGNATURE_INVALID` rồi che mất nguồn sai lệch khi migration.
+These reason codes are **illustrative internal enums**, not public API responses. A `KEY_REGISTRY_UNAVAILABLE` error is a dependency failure that **must fail closed**; never map it to `SIGNATURE_INVALID` and obscure migration diagnostics.
 
-## 9. Java: mô hình đối soát thuần, không đụng SecurityContext
+## 9. Java: Pure Reconciliation Model Isolated from SecurityContext
 
-Để tránh shadow can thiệp request thật, logic phân loại nên nằm ở một **pure component** xử lý những observations đã được tạo từ các bộ kiểm hợp lệ.
+To keep shadow from touching live requests, keep classification in a **pure component** operating solely on emitted observations.
 
-### 9.1. Model stage và observations
+### 9.1. Stage and observation models
 
 ```java
 enum ProbeStage {
@@ -475,9 +475,9 @@ enum ReconciliationClass {
 }
 ```
 
-`verifiedClientRef` chỉ được điền từ registry **sau khi signature verification thành công**. Trong implementation thật, có thể thêm `verifiedTenantRef` hoặc normalized authorities để so trong memory; không ghi những giá trị này ra metrics labels. `policyRevision` giúp phát hiện hai đường verify đang dùng policy khác thời điểm.
+`verifiedClientRef` is populated from the registry **only after signature verification passes**. Real implementations may also compare `verifiedTenantRef` or normalized authorities in memory without exporting them as metric labels. `policyRevision` catches cases where the two paths read policies from different points in time.
 
-### 9.2. Reconciler có kiểm comparability và expected rule
+### 9.2. Reconciler checking comparability and expected rules
 
 ```java
 import java.util.Objects;
@@ -529,8 +529,8 @@ final class HmacObservationReconciler {
 
         if (active.decision() == ProbeDecision.REJECT &&
             candidate.decision() == ProbeDecision.ACCEPT) {
-            // Safety-first: mọi new-accept cần security review riêng,
-            // không được che bởi một cờ expected-delta quá rộng.
+            // Safety-first: every new-accept needs dedicated security review,
+            // never masked by a broad expected-delta flag.
             return ReconciliationClass.UNEXPECTED_NEW_ACCEPT;
         }
         if (approvedPolicyDelta) {
@@ -541,43 +541,43 @@ final class HmacObservationReconciler {
 }
 ```
 
-Đoạn code là **mô hình phân loại**, không phải bằng chứng toàn hệ thống an toàn. Trong thực tế:
+This code is a **classification model**, not full-system safety proof. In practice:
 
-- `approvedPolicyDelta` không được lấy từ request input, mà tra bằng **migration rule ID đã version hóa và phê duyệt**, trong phạm vi endpoint/client/time cụ thể.
-- `equivalentContractStage` phải do test/migration planner quyết định, không phải cứ hai status HTTP giống nhau là true.
-- Không nên trả `MATCH_REJECT` nếu hai nhánh reject vì **lý do trái ngược** mà policy yêu cầu reason equality; hãy tách `REJECT_REASON_MISMATCH` khi cần độ phân giải cao.
-- Cần so **principal, tenant, authorities và key policy scope** theo tập trường đã định, không chỉ `verifiedClientRef`.
-- Trong ví dụ safety-first này, một candidate `ACCEPT` khi active `REJECT` luôn là `UNEXPECTED_NEW_ACCEPT` để bắt buộc security review riêng, kể cả khi có migration rule; không cho cờ `approvedPolicyDelta` rộng vô tình che nhận sai. Nếu hệ thống thật cần mở quyền có chủ đích, phải đánh giá/cho phép ở một workflow approval có ranh giới cụ thể trước khi kết luận chấp nhận mới là an toàn.
+- `approvedPolicyDelta` must never come from request input; look it up by **versioned, approved migration rule ID** scoped to endpoint/client/time.
+- `equivalentContractStage` must be set by test/migration planners, not assumed true merely from identical HTTP statuses.
+- Do not return `MATCH_REJECT` when both branches reject for **conflicting reasons** where policy requires reason equality; split out `REJECT_REASON_MISMATCH` if finer resolution is needed.
+- Compare **principal, tenant, authorities, and key policy scope** across all defined fields, not just `verifiedClientRef`.
+- In this safety-first example, candidate `ACCEPT` when active `REJECT` always classifies as `UNEXPECTED_NEW_ACCEPT` to mandate security review even if a migration rule exists, preventing overly broad `approvedPolicyDelta` flags from masking bad accepts. If a real system intentionally expands access, govern it through a bounded approval workflow before treating new accepts as safe.
 
-### 9.3. Không ghi request secrets vào đối tượng event
+### 9.3. Never store request secrets in event objects
 
-Trong Java, `ProbeObservation` là kết quả **đã lược dữ liệu nhạy cảm**, không chứa shared secret, key bytes, signature, nonce hoặc raw body. API shadow có thể cần các bytes đó **chỉ trong phạm vi bộ nhớ tạm thời** để thực hiện verify, rồi hủy tham chiếu đúng vòng đời request. Không giả định `byte[]` bị xóa bảo đảm sau GC; giới hạn scope, tránh heap dumps và tuân thủ secret-handling policy.
+In Java, `ProbeObservation` is a **sanitized summary**, holding no shared secrets, key bytes, signatures, nonces, or raw bodies. Shadow APIs may access those bytes **strictly in transient memory** during verification and release references with the request lifecycle. Do not assume GC immediately scrubs `byte[]`; minimize scope, prevent heap dumps, and follow secret-handling policies.
 
-## 10. Spring MVC: tích hợp quan sát mà không thay đường xác thực
+## 10. Spring MVC: Integrating Observation Without Altering Authentication
 
-### 10.1. Lớp nào chịu trách nhiệm?
+### 10.1. Which layer holds responsibility?
 
-Một ứng dụng Spring Security MVC thường có `OncePerRequestFilter`/`AuthenticationFilter` và một `HmacRequestVerifier`. Trong migration:
+A Spring Security MVC app typically has a `OncePerRequestFilter`/`AuthenticationFilter` and an `HmacRequestVerifier`. During migration:
 
-1. Active verifier vẫn là **nguồn quyết định** tạo `Authentication`.
-2. Đối soát nhận **kết quả active** sau khi filter thực thi, có correlation ID do ingress tạo.
-3. Nếu chạy shadow crypto, tách một **read-only verifier** với key policy/nonce semantics rõ, có budget và không gọi `filterChain.doFilter`.
-4. Lỗi observation phải được ghi là `OBSERVATION_ERROR`, không tự chuyển active authn thành accept/reject khác.
-5. Khi key registry hoặc nonce store **của active** lỗi, vẫn fail closed theo policy; không nhờ shadow “cứu” request bằng kết quả ở môi trường khác.
+1. Active verifier remains the **sole authority** producing `Authentication`.
+2. Reconciliation consumes the **active outcome** after the filter executes, keyed by ingress correlation ID.
+3. For shadow crypto, isolate a **read-only verifier** with clear key-policy/nonce semantics, bounded budgets, and no `filterChain.doFilter` call.
+4. Observation failures emit `OBSERVATION_ERROR` and never flip active authn accept/reject outcomes.
+5. When **active** key registries or nonce stores fail, still fail closed per policy; never "rescue" requests using shadow outcomes from another environment.
 
-### 10.2. Ví dụ code tách active decision khỏi telemetry
+### 10.2. Example separating active decision from telemetry
 
 ```java
-// Pseudocode trong application service: các interface do ứng dụng
-// tự định nghĩa, KHÔNG phải API có sẵn của Spring Security.
+// Application-service pseudocode: interfaces are app-defined,
+// NOT built-in Spring Security APIs.
 final class HmacAuthnMigrationFacade {
     private final ActiveHmacAuthenticator active;
     private final ReconciliationObserver observer;
 
     Authentication authenticate(RequestSnapshot request) {
         AuthnAttempt attempt = active.authenticate(request);
-        // active.authenticate phải thực hiện đầy đủ MAC, client/key policy,
-        // timestamp và atomic nonce reservation; lỗi của active fail closed.
+        // active.authenticate must perform full MAC, client/key policy,
+        // timestamp, and atomic nonce reservation; active errors fail closed.
 
         observer.tryRecordNonBlocking(
             attempt.reducedObservation(request.trustedRequestId())
@@ -588,28 +588,28 @@ final class HmacAuthnMigrationFacade {
 }
 ```
 
-Đây là fragment về **luồng tích hợp**, không phải snippet compile độc lập. `ReconciliationObserver` chỉ nhận event đã redacted, không chứa raw signed request hay secret; việc ghi telemetry không thay decision. **Trường hợp active từ chối/lỗi** cũng cần ghi event ở ranh giới xử lý exception của authentication filter, không chỉ happy path như fragment trên. `tryRecordNonBlocking` phải thực sự bounded; việc publish lỗi không được khiến caller được xác thực khi active chưa pass.
+This fragment shows **integration flow**, not a standalone compilable snippet. `ReconciliationObserver` accepts only redacted events free of raw signed requests or secrets; recording telemetry never alters decisions. **Active rejections/failures** must also emit events at the authentication filter's exception boundary, not only the happy path shown above. `tryRecordNonBlocking` must be genuinely bounded; publish errors must never authenticate callers when active fails.
 
-Nếu muốn thực hiện candidate HMAC computation với raw bytes trong same process, làm việc đó trong một thành phần riêng có **budget/timeouts và fallback sang NOT_EVALUATED**, không ghi raw body vào queue persistent. Không dùng `@Async` mặc định với executor không giới hạn hay giữ nguyên `HttpServletRequest` qua request lifetime.
+To run candidate HMAC computation over raw bytes in-process, isolate it in a dedicated component with **budgets/timeouts and fallback to `NOT_EVALUATED`**, never writing raw bodies to persistent queues. Never use unbounded default `@Async` executors or retain `HttpServletRequest` past the request lifetime.
 
-### 10.3. Filter order và exception boundary
+### 10.3. Filter ordering and exception boundaries
 
-Một custom filter chạy trước `ExceptionTranslationFilter` cần xử lý `AuthenticationException` từ **bước authenticate** ở ranh giới phù hợp. Không bọc cả `filterChain.doFilter` rồi chuyển mọi lỗi downstream thành `INVALID_SIGNATURE`; hành vi đó sẽ làm **sai số liệu đối soát** và HTTP status.
+A custom filter running before `ExceptionTranslationFilter` must handle `AuthenticationException` from the **authenticate step** at the right boundary. Never wrap `filterChain.doFilter` and turn every downstream error into `INVALID_SIGNATURE`; that corrupts **reconciliation metrics** and HTTP statuses.
 
-Sau khi authentication thành công, Spring Security/ứng dụng vẫn phải kiểm `GrantedAuthority`/tenant/resource. Một response 403 do authorization denied **không phải** một HMAC verification failure; đối soát nên có event `AUTHZ_DENIED` độc lập.
+After authentication succeeds, Spring Security/the app still checks `GrantedAuthority`/tenant/resource. A `403` from authorization denial **is not** an HMAC verification failure; emit an independent `AUTHZ_DENIED` event for reconciliation.
 
-### 10.4. Body buffering và raw URI
+### 10.4. Body buffering and raw URI
 
-Khi body là signed field, verifier phải hash **raw body bytes thực nhận**; không deserialize JSON rồi serialize lại để “làm cho v1/v2 giống nhau”. Với Servlet, `InputStream` có tính tiêu thụ: cần request wrapper được thiết kế an toàn, giới hạn payload, kiểm controller vẫn đọc đủ bytes. Với raw URI/query, proxy rewrite và URL decoding có thể khiến `request.getRequestURI()` khác target client đã ký. Chọn canonical target theo **hợp đồng đã version hóa** và trusted gateway metadata.
+When the body is signed, the verifier must hash the **exact received raw body bytes**; never deserialize JSON and re-serialize it to "make v1/v2 match." In Servlet, `InputStream` is single-consume: use a safe bounded request wrapper and confirm controllers still read full bytes. For raw URI/query, proxy rewrites and URL decoding can make `request.getRequestURI()` differ from what the client signed. Select the canonical target per **versioned contract** and trusted gateway metadata.
 
-## 11. Spring WebFlux: đối soát trong reactive pipeline
+## 11. Spring WebFlux: Reconciliation in the Reactive Pipeline
 
-Trong WebFlux, `SecurityWebFilterChain` và `ReactiveSecurityContextHolder` truyền principal qua **Reactor Context**, không qua ThreadLocal `SecurityContextHolder` của MVC.
+In WebFlux, `SecurityWebFilterChain` and `ReactiveSecurityContextHolder` pass the principal via **Reactor Context**, not MVC's ThreadLocal `SecurityContextHolder`.
 
-### 11.1. Cần tách observation và verification
+### 11.1. Separate observation and verification
 
 ```java
-// Pseudocode: verifier chỉ tạo kết quả khi key/MAC/freshness/nonce PASS.
+// Pseudocode: verifier emits result only when key/MAC/freshness/nonce PASS.
 return reactiveActiveAuthenticator.authenticate(exchange)
     .flatMap(activeResult ->
         reactiveObservationSink.recordBestEffort(
@@ -627,34 +627,34 @@ return reactiveActiveAuthenticator.authenticate(exchange)
     );
 ```
 
-Ví dụ chỉ biểu đạt **mối quan hệ luồng**; `recordBestEffort(...)` phải có **timeout, budget và cơ chế không chặn active request** khi production cho phép telemetry best-effort. Trong biểu thức trên, `recordBestEffort` vẫn nằm trên **critical path** trước `chain.filter`, nên **không dùng nguyên xi nếu sink có network I/O/latency khó kiểm soát**. Một triển khai tốt hơn là đưa **event đã redacted** vào một queue **in-memory bounded** không blocking, có thống kê dropped events và worker riêng; không gọi `subscribe()` tùy tiện trên một `Mono` chứa raw body/secret.
+This shows **flow relationships**; `recordBestEffort(...)` needs **timeouts, budgets, and non-blocking guarantees** where production permits best-effort telemetry. Above, `recordBestEffort` still sits on the **critical path** before `chain.filter`, so **do not use it verbatim if the sink involves unpredictable network I/O**. Better: push the **redacted event** onto a non-blocking **bounded in-memory queue** with dropped-event counters and a dedicated worker; never call arbitrary `subscribe()` on a `Mono` holding raw bodies or secrets.
 
-### 11.2. Những lỗi WebFlux dễ làm số liệu đối soát sai
+### 11.2. WebFlux pitfalls that skew reconciliation counts
 
-- `Flux<DataBuffer>` bị subscribe hai lần rồi body thứ hai không còn bytes.
-- Một candidate shadow tự gọi `nonceStore.reserve(...)` nên lần verify thật bị từ chối.
-- Một nhánh `retryWhen` lặp lại cả active verification/nonce reservation.
-- `Context` bị mất sau thread hop, làm log gắn principal của request khác hoặc thiếu trace ID.
-- Dùng blocking key registry API trên Netty event loop tạo latency/timeout không liên quan HMAC contract.
-- Event gửi sau khi response hoàn tất nhưng dùng `ServerWebExchange` đã hết vòng đời.
+- Subscribing twice to `Flux<DataBuffer>`, leaving the second reader empty.
+- Shadow candidate calling `nonceStore.reserve(...)`, causing real verification to fail.
+- `retryWhen` accidentally retrying active verification/nonce reservation.
+- Losing Reactor `Context` across thread hops, tagging logs with another request's principal or missing trace IDs.
+- Calling blocking key-registry APIs on Netty event loops, creating non-HMAC latency/timeouts.
+- Emitting events post-response while referencing an already-disposed `ServerWebExchange`.
 
-Giải pháp: **chỉ một active verification**, buffer/replay body có giới hạn, giữ observation ở dạng immutable/redacted, bọc timeout và kiểm event delivery độc lập với security decision. Test client cancellation và retry cùng nonce; không hoàn tác reservation chỉ vì caller disconnect.
+Fix: **exactly one active verification**, bounded body buffering/replay, immutable/redacted observations, explicit timeouts, and decoupling event delivery from security decisions. Test client cancellation and retries with identical nonces; never undo nonce reservations just because the caller disconnected.
 
-### 11.3. Candidate không được thay Reactor Context
+### 11.3. Candidate must never alter Reactor Context
 
-Một shadow pipeline chỉ được xuất **observation**, không được gọi:
+A shadow pipeline may emit only **observations**, never calling:
 
 ```java
 ReactiveSecurityContextHolder.withAuthentication(shadowAuthentication)
 ```
 
-cho đường request thật. Nếu candidate vô tình đổi principal, test có thể thấy cả hai đều trả 200 nhưng resource của tenant khác được truy cập. Điều này là **identity mismatch/security regression**, không phải lỗi telemetry.
+on the live request path. If candidate accidentally swaps principals, tests might see 200 on both paths while another tenant's resource is accessed—an **identity mismatch/security regression**, not a telemetry bug.
 
-## 12. Đối soát qua gateway, reverse proxy và nhiều version HTTP
+## 12. Reconciling Across Gateways, Reverse Proxies, and HTTP Versions
 
-### 12.1. Chọn điểm nhìn canonical target
+### 12.1. Pick the canonical target perspective
 
-Giả sử:
+Suppose:
 
 ```text
 Client signs:  /public/orders?tenant=t1&include=items
@@ -662,66 +662,66 @@ Gateway maps:  /internal/orders?tenant=t1&include=items
 Backend sees:  /internal/orders?tenant=t1&include=items
 ```
 
-Nếu legacy verify tại gateway với **external target**, candidate verify tại backend với **internal target**, việc tính MAC trên hai path sẽ khác. Đối soát phải xác định **hợp đồng ký ở từng hop**, không chỉ so `request.getRequestURI()`.
+If legacy verifies at the gateway over the **external target** while candidate verifies at the backend over the **internal target**, path MACs will diverge. Reconciliation must specify the **signing contract at each hop**, rather than comparing `request.getRequestURI()` blindly.
 
-| Kịch bản | Lớp cần so |
+| Scenario | Layer to compare |
 | --- | --- |
-| Gateway rewrite public → internal path | Signed target source và trusted mapping |
+| Gateway rewrites public → internal path | Signed target source and trusted mapping |
 | HTTP/2 lowercase field names | Canonical header name normalization |
-| `Content-Type` thêm `charset` | Signed header value contract |
-| Duplicate signature/key/timestamp header | Strict single-value policy trên mọi hop |
+| `Content-Type` gains `charset` | Signed header value contract |
+| Duplicate signature/key/timestamp headers | Strict single-value policy at every hop |
 | Query reordered/percent re-encoded | Raw target vs versioned canonical sort |
-| Body decompress/re-serialize | Raw body digest tại điểm verify |
-| Gateway verify rồi truyền identity | Authenticated gateway assertion, not client header |
-| Retry sau upstream timeout | Request attempts vs logical operation/idempotency |
+| Body decompressed/re-serialized | Raw body digest at verification point |
+| Gateway verifies and forwards identity | Authenticated gateway assertion, not client header |
+| Retry after upstream timeout | Request attempts vs logical operation/idempotency |
 
-### 12.2. Không tin `X-Verified-Client` từ internet
+### 12.2. Never trust `X-Verified-Client` from the Internet
 
-Nếu gateway xác minh HMAC và chuyển `X-Verified-Client` đến backend, backend chỉ được tin nó qua một **kênh gateway→backend đã xác thực** (ví dụ mTLS và route/network controls), cùng chính sách strip/overwrite inbound headers. Một request client tự mang `X-Verified-Client: admin` không được phép tạo principal dù backend chưa verify signature.
+If the gateway verifies HMAC and forwards `X-Verified-Client` to the backend, the backend must trust it only over an **authenticated gateway→backend channel** (such as mTLS plus route/network controls), paired with inbound header stripping/overwriting. A client injecting `X-Verified-Client: admin` must never gain a principal when the backend skips signature verification.
 
-Trong migration có lúc **cả gateway và backend cùng verify**, cần tránh **double nonce reservation** trên cùng namespace. Chọn một bên có thẩm quyền tiêu thụ nonce, hoặc thiết kế **hop-specific signatures/nonce namespaces** được security review; không đơn giản “bỏ qua nonce error ở backend”.
+When **both gateway and backend verify** during migration, prevent **double nonce reservation** in the same namespace. Designate one authoritative nonce consumer, or use security-reviewed **hop-specific signatures/nonce namespaces**—never simply "ignore nonce errors at the backend."
 
-### 12.3. Kiểm đường bypass thật
+### 12.3. Check real bypass paths
 
-Canary đi qua gateway không đủ nếu production còn đường direct-to-backend hoặc ingress phụ. Đối soát phải xác định các điểm có thể tạo Authentication và kiểm synthetic requests qua từng tuyến trong phạm vi được phép. Không kết luận route an toàn từ một HTTP 403 của WAF nếu backend bypass vẫn có thể cho qua.
+Canaries passing through the gateway are insufficient if production still allows direct-to-backend routes or secondary ingresses. Reconciliation must identify all points capable of creating `Authentication` and send synthetic probes across every allowed path. Never infer route security from a WAF `403` if direct backend bypasses still accept requests.
 
-## 13. Key rotation, algorithm agility và client revocation
+## 13. Key Rotation, Algorithm Agility, and Client Revocation
 
-### 13.1. Các lý do mismatch có thể đồng thời xuất hiện
+### 13.1. Concurrent mismatch causes
 
-Một key mới ở `ACTIVE` nhưng một verifier node đang cache metadata cũ có thể trả `KEY_NOT_FOUND`; một client dùng `HMAC-V2` nhưng một gateway chưa chuyển sẽ trả `UNSUPPORTED_VERSION`. Những lỗi này khác nhau và cần được ghi theo **source policy revision**.
+When a new key is `ACTIVE` but one verifier node caches stale metadata, it returns `KEY_NOT_FOUND`; when a client sends `HMAC-V2` to an unupgraded gateway, it gets `UNSUPPORTED_VERSION`. These differ and must be tagged by **source policy revision**.
 
-| Tình huống | Legacy | Candidate | Phân loại |
+| Scenario | Legacy | Candidate | Classification |
 | --- | --- | --- | --- |
-| Key A1 RETIRING còn trong overlap | Accept nếu policy còn cho phép | Accept nếu migration hỗ trợ | Match hoặc policy delta đã duyệt |
-| Key A2 ACTIVE nhưng node chưa biết | Có thể reject | Accept | `POLICY_PROPAGATION_LAG` / chưa so nếu revision khác |
-| Key A1 đã REVOKED | Reject | Reject | Bảo đảm key lifecycle |
-| Client đã REVOKED nhưng key A2 vẫn ACTIVE trong cache | Reject | **Không được accept** | Candidate accept = security regression |
-| Algorithm HS256 bị cấm sau cutoff | Reject | Reject | Expected policy decision |
-| HMAC-V2 signed tenant thiếu | Không dùng v1 trên endpoint cần tenant integrity | Reject | Security policy gate |
+| Key A1 RETIRING within overlap | Accepts if policy permits | Accepts if migration supports | Match or approved policy delta |
+| Key A2 ACTIVE, node unaware | May reject | Accepts | `POLICY_PROPAGATION_LAG` / non-comparable across differing revisions |
+| Key A1 REVOKED | Rejects | Rejects | Key lifecycle intact |
+| Client REVOKED, key A2 still ACTIVE in cache | Rejects | **Must not accept** | Candidate accept = security regression |
+| HS256 algorithm banned after cutoff | Rejects | Rejects | Expected policy decision |
+| HMAC-V2 signed tenant missing | Do not use v1 on tenant-integrity endpoints | Rejects | Security policy gate |
 
-Đừng so “hai phiên bản verifier chấp nhận cùng key ID” nếu các bên đang trỏ vào **khác key registry/policy revision** và nghĩ đó là lỗi crypto. Trước tiên ghép revision, timestamp hiệu lực, cache freshness và key owner từ nguồn tin cậy.
+Never compare "whether both verifiers accept the same key ID" across **different key registry/policy revisions** and treat it as a crypto bug. Reconcile revisions, effective timestamps, cache freshness, and key owners from a trusted source first.
 
-### 13.2. Algorithm header và protocol version là untrusted selector
+### 13.2. Algorithm header and protocol version are untrusted selectors
 
-Không để caller điều khiển `Mac.getInstance(...)` bằng raw `X-Hmac-Alg`; phải dùng allowlist và bắt chặt vào signed bytes/policy. Verifier không được thử `HS512` rồi fallback `HS256` khi MAC sai. Đối soát có thể ghi reason `ALGORITHM_NOT_ALLOWED`, nhưng response công khai không cần liệt kê thuật toán/key đang được bật.
+Never let callers drive `Mac.getInstance(...)` via raw `X-Hmac-Alg`; use an allowlist bound tightly to signed bytes and policy. Verifiers must never try `HS512` and fall back to `HS256` on MAC failure. Reconciliation may log `ALGORITHM_NOT_ALLOWED`, while public responses must not enumerate active algorithms or keys.
 
-### 13.3. Propagation test theo region/instance
+### 13.3. Regional/instance propagation test
 
-Một kế hoạch:
+Plan:
 
-1. Làm nóng cache key A1 ACTIVE tại gateway và hai backend test instances.
-2. Control plane commit revoke A1 với revision N+1.
-3. Cố ý làm chậm event ở một node trong lab.
-4. Gửi synthetic signed requests bằng key test thuộc A1 tới từng điểm verify.
-5. So kết quả với **revocation freshness guarantee** đã công bố; node chưa đủ mới phải refresh/fail closed/bị loại traffic.
-6. Cho một old cache load hoàn thành sau invalidation để phát hiện race.
+1. Warm key A1 `ACTIVE` caches at the gateway and two test backend instances.
+2. Control plane commits A1 revocation at revision N+1.
+3. Intentionally delay event delivery to one lab node.
+4. Send synthetic requests signed with A1's test key to each verification point.
+5. Compare outcomes against the published **revocation freshness guarantee**; lagging nodes must refresh, fail closed, or drop out of rotation.
+6. Allow an old cache load to finish after invalidation to catch stale-write races.
 
-**TTL cache không phải bảo đảm thu hồi tức thời**. Nếu migration yêu cầu tính nhất quán cao hơn, cần authoritative check, policy barrier/ack hoặc fencing có mô hình lỗi rõ ràng; không chỉ tăng TTL để cải thiện hit ratio.
+**Cache TTL is not an instant revocation guarantee.** When stricter consistency is required, use authoritative lookups, policy barriers/acks, or fencing with explicit failure models—never just raise TTLs for higher hit ratios.
 
-## 14. Replay, retry và idempotency trong đối soát
+## 14. Replay, Retries, and Idempotency in Reconciliation
 
-### 14.1. Cùng request được gửi hai lần không có nghĩa cùng kết quả
+### 14.1. Same request sent twice does not mean identical outcomes
 
 ```mermaid
 sequenceDiagram
@@ -744,31 +744,31 @@ sequenceDiagram
     A-->>G: Replay rejected
 ```
 
-Đối soát cần ghi:
+Reconciliation must record:
 
-- Attempt r-1 đã authenticated, được phép, tạo order O-1.
-- Attempt r-2 bị chặn vì `NONCE_REPLAY`; không tạo thêm order.
-- Client có thể chưa biết kết quả r-1 vì transport failure.
+- Attempt r-1 authenticated, authorized, and created order O-1.
+- Attempt r-2 blocked as `NONCE_REPLAY`; zero extra orders created.
+- The client may not have observed r-1's outcome due to transport loss.
 
-Đây có thể là **hành vi đúng** của replay protection, không phải regression vì “hai attempts có status khác nhau”.
+This is **correct behavior** for replay protection, not a regression just because "two attempts returned different statuses."
 
-### 14.2. Retry bằng chữ ký mới
+### 14.2. Retrying with a fresh signature
 
-Client có thể tạo **nonce/timestamp mới, signature mới** nhưng giữ cùng `Idempotency-Key` theo API contract. Khi đó replay guard cho phép request mới được authenticated, còn **business idempotency layer** quyết định trả lại kết quả O-1 thay vì tạo O-2.
+Clients can generate a **fresh nonce/timestamp and signature** while preserving `Idempotency-Key` per the API contract. The replay guard allows the fresh request to authenticate, and the **business idempotency layer** returns O-1 instead of creating O-2.
 
-Không dùng nonce như idempotency key nghiệp vụ: nonce là một lần dùng ở tầng credential, còn idempotency key có thể đại diện một logical command được retry bằng nhiều credentials hợp lệ.
+Never treat a nonce as a business idempotency key: a nonce is single-use at the credential layer, whereas an idempotency key represents a logical command retried across valid credentials.
 
-### 14.3. Đừng đồng bộ kết quả shadow bằng cách reserve thêm nonce
+### 14.3. Never synchronize shadow by reserving another nonce
 
-Nếu active đã reserve nonce N, shadow dùng cùng store sẽ nhận `ALREADY_EXISTS` — đây là **lỗi phép đo**. Nếu shadow reserve trước active, nó còn có thể khiến active từ chối request hợp lệ. Do đó **shadow không có independent live replay verdict** trong cùng production namespace; test replay riêng trên store cô lập hoặc ghi nhận `NOT_EVALUATED`.
+If active already reserved nonce N, shadow hitting the same store receives `ALREADY_EXISTS`—a **measurement error**. If shadow reserves before active, it causes active to reject valid requests. Hence, **shadow has no independent live replay verdict** inside the production namespace; test replay on an isolated store or emit `NOT_EVALUATED`.
 
-### 14.4. Kiểm tác vụ đang thực thi khi cutover
+### 14.4. Check in-flight jobs across cutover
 
-Một request được xác thực trước khi đổi key/thu hồi client có thể còn xử lý sau cutover. Nếu nghiệp vụ cần bảo đảm “không phát sinh mutation sau thời điểm revoke”, phải có **credential epoch fencing** hoặc authoritative check tại transaction/job execution, không chỉ security filter. Đối soát gồm cả event commit/queue processing theo trusted operation ID và policy revision tương ứng.
+A request authenticated before key rotation or client revocation might still execute post-cutover. If business rules require "no mutations after revocation time," enforce **credential epoch fencing** or authoritative checks at transaction/job execution rather than solely in the security filter. Reconcile commit/queue events by trusted operation ID and policy revision.
 
-## 15. Event schema và pipeline xử lý dữ liệu đến muộn
+## 15. Event Schema and Late-Arriving Data Pipeline
 
-### 15.1. Ví dụ event giảm dữ liệu nhạy cảm
+### 15.1. Example data-minimized event
 
 ```json
 {
@@ -788,35 +788,35 @@ Một request được xác thực trước khi đổi key/thu hồi client có 
 }
 ```
 
-Đây là schema **minh họa**. Không thêm `signature`, `nonce`, `rawBody`, `canonicalRequest`, raw `keyId` hoặc client-provided arbitrary labels. Khi có `trustedClientRef` phục vụ audit, chỉ điền từ kết quả verify đáng tin, dùng storage có giới hạn quyền và retention.
+This schema is **illustrative**. Omit `signature`, `nonce`, `rawBody`, `canonicalRequest`, raw `keyId`, or arbitrary client labels. Include `trustedClientRef` for audits only from verified outputs inside ACL- and retention-controlled storage.
 
-### 15.2. Event delivery thường có duplicate và disorder
+### 15.2. Event delivery commonly has duplicates and disorder
 
 ```text
 Ingress event  r-1          arrives 08:00:01
 Active authn   r-1          arrives 08:00:02
 Business event r-1          arrives 08:00:04
-Shadow event   r-1          arrives 08:00:07 (trễ)
+Shadow event   r-1          arrives 08:00:07 (late)
 Active authn   r-1 (retry delivery) arrives 08:00:08
 ```
 
-Đối soát không được đếm `Active authn r-1` hai lần vì event được gửi trùng. Dùng `eventId` và stream partition/key phù hợp để deduplicate. Khi dữ liệu đến muộn, dùng **event-time window/watermark** có policy; trước khi window đóng, kết quả là `PENDING` thay vì `MISSING_SHADOW` vĩnh viễn.
+Reconciliation must never double-count `Active authn r-1` on redelivery. Deduplicate by `eventId` and partition key. For late events, enforce a policy-defined **event-time window/watermark**; before the window closes, classify as `PENDING` instead of permanently marking `MISSING_SHADOW`.
 
-### 15.3. Không coi missing event là 401
+### 15.3. Never treat missing events as 401s
 
-Một số lý do không có shadow event:
+Reasons a shadow event may be absent:
 
-- Request không được lấy mẫu vì sampling/cost budget.
-- Candidate không nhận chữ ký đúng protocol → `NOT_APPLICABLE`.
+- Request unsampled due to sampling/cost budget.
+- Candidate lacked protocol-matching signature → `NOT_APPLICABLE`.
 - Shadow queue full → `OBSERVATION_DROPPED`.
-- Một hop lỗi telemetry, event gửi muộn hoặc bị mất.
-- Request bị gateway/WAF chặn trước backend.
+- Telemetry failure, delay, or drop at a hop.
+- Request blocked by gateway/WAF before backend.
 
-Mỗi trường hợp có phân loại riêng. **Lỗi observability không phải bằng chứng xác thực đã từ chối**; ngược lại, coverage thấp nghĩa là chưa có đủ bằng chứng để cutover.
+Each requires its own classification. **Observability loss is not proof of authentication rejection**; conversely, low coverage means insufficient evidence for cutover.
 
-### 15.4. Đảm bảo tính đầy đủ của số lượng
+### 15.4. Ensuring volume accounting completeness
 
-Một báo cáo theo cohort nên phân tách:
+A cohort report should break down counts cleanly:
 
 ```text
 trusted ingress received attempts
@@ -830,29 +830,29 @@ trusted ingress received attempts
   └─ observations pending / not sampled / missing
 ```
 
-Tổng số theo stage chỉ so được sau khi đã làm rõ **sampling, request retries, duplicated event delivery, timeouts và điểm đo**. Không lấy số `Controller 201` để suy ra tổng `HMAC attempts`.
+Stage totals are comparable only after accounting for **sampling, request retries, duplicate event deliveries, timeouts, and measurement points**. Never infer total `HMAC attempts` from `Controller 201` counts.
 
-## 16. Metrics, dashboards và ngưỡng chất lượng rollout
+## 16. Metrics, Dashboards, and Rollout Quality Thresholds
 
-### 16.1. SLI cơ bản
+### 16.1. Core SLIs
 
-| SLI | Công thức/định nghĩa | Lưu ý |
+| SLI | Formula/definition | Notes |
 | --- | --- | --- |
-| **Observation coverage** | Comparable observations / eligible sampled attempts | Không tính `NOT_APPLICABLE` là matched |
-| **Crypto mismatch rate** | Unexpected crypto/key-policy deltas / comparable crypto probes | Cần cùng stage/profile/policy revision |
-| **Unsafe acceptance count** | Candidate accepts khi active/policy đáng tin reject | Mức ưu tiên bảo mật cao nhất |
-| **Unexpected reject rate** | Candidate rejects approved valid cases / comparable cases | Gợi ý outage khi cutover |
-| **Principal/scope parity** | Số request cùng verified identity/scope / comparable accepted requests | Không log raw identity trong labels |
-| **Authz difference rate** | Sự khác biệt quyền theo fixture/cohort | 403 khác 401 |
-| **Duplicate side effects** | Logical operations có nhiều commits trái idempotency | Cần nghiệp vụ/audit |
-| **Policy revision lag** | Độ trễ node áp revision mới | Liên quan revoke/key rotation |
-| **Shadow dropped/error rate** | Observations dropped/errors / eligible observations | Coverage/instrumentation health |
+| **Observation coverage** | Comparable observations / eligible sampled attempts | Never count `NOT_APPLICABLE` as matched |
+| **Crypto mismatch rate** | Unexpected crypto/key-policy deltas / comparable crypto probes | Requires same stage/profile/policy revision |
+| **Unsafe acceptance count** | Candidate accepts when trusted active/policy rejects | Highest security priority |
+| **Unexpected reject rate** | Candidate rejects approved valid cases / comparable cases | Signals cutover outage risk |
+| **Principal/scope parity** | Requests with identical verified identity/scope / comparable accepted requests | Never log raw identities in labels |
+| **Authz difference rate** | Permission differences on fixtures/cohorts | 403 differs from 401 |
+| **Duplicate side effects** | Logical operations with multiple commits violating idempotency | Requires business/audit correlation |
+| **Policy revision lag** | Delay for nodes to apply new revisions | Critical for revocation/key rotation |
+| **Shadow dropped/error rate** | Dropped/errored observations / eligible observations | Coverage and instrumentation health |
 
-Các ngưỡng như `0 unexpected candidate accept` đối với negative security vectors thường là **gate cứng**; tỷ lệ sai khác cho phép ở non-security aspects phải được tổ chức phê duyệt theo SLO, traffic volume và rủi ro. Không tự ấn định ngưỡng production khi chưa có baseline.
+Thresholds like `0 unexpected candidate accept` on negative security vectors are typically **hard gates**; permissible non-security deltas require organizational sign-off based on SLOs, volume, and risk. Never lock production thresholds without baselines.
 
-### 16.2. Ví dụ metric names và PromQL
+### 16.2. Example metric names and PromQL
 
-Ứng dụng có thể phát:
+An application might emit:
 
 ```text
 hmac_migration_observations_total{profile,stage,outcome}
@@ -863,9 +863,9 @@ hmac_migration_policy_revision_applied{region,component}
 hmac_migration_business_duplicate_total{operation_type}
 ```
 
-Những tên trên là **minh họa**, không phải metric mặc định của Spring/Micrometer. `profile`, `stage`, `classification`, `route_id` phải là **enum/allowlist hữu hạn từ server**, không dùng key ID, client ID, nonce, signature, raw path/query hoặc request ID làm Prometheus label.
+These names are **illustrative**, not built-in Spring/Micrometer meters. `profile`, `stage`, `classification`, and `route_id` must be **server-bounded enums/allowlists**—never key IDs, client IDs, nonces, signatures, raw paths/queries, or request IDs as Prometheus labels.
 
-Nếu đã tạo counter `hmac_migration_comparisons_total`:
+Assuming `hmac_migration_comparisons_total` exists:
 
 ```promql
 sum(rate(hmac_migration_comparisons_total{
@@ -880,87 +880,87 @@ clamp_min(
 )
 ```
 
-Mẫu PromQL này chỉ minh họa **unexpected reject ratio trên các comparison đã phân loại**. Dashboard production phải tách **comparable denominator** rõ ràng, tránh cộng `NOT_COMPARABLE` và `OBSERVATION_ERROR` như thể chúng là kiểm tra thành công. Đối với security mismatch hiếm nhưng nghiêm trọng, đừng chỉ dựa tỷ lệ trung bình 5 phút: một sự kiện đáng tin vẫn có thể yêu cầu rollback.
+This PromQL illustrates the **unexpected reject ratio across classified comparisons**. Production dashboards must isolate the **comparable denominator**, avoiding adding `NOT_COMPARABLE` and `OBSERVATION_ERROR` as if they were passing checks. For rare but severe security mismatches, never rely solely on 5-minute averages: a single credible event can mandate rollback.
 
-### 16.3. Những biểu đồ nên có khi canary
+### 16.3. Charts to include during canaries
 
-- Attempts theo route/cohort và protocol version.
-- Active authn accept/reject/error và shadow applicable/NA/drop.
-- Mismatch classification theo từng security stage.
-- Policy revision/refresh age ở từng gateway/verifier region.
-- Nonce replay và nonce store error (không ghi raw nonce).
-- 401 vs 403 vs dependency 5xx với nguồn gateway/backend rõ.
-- Idempotency duplicates và business side effect count.
-- P50/P95/P99 của verification, key lookup và request end-to-end.
+- Attempts by route/cohort and protocol version.
+- Active authn accept/reject/error alongside shadow applicable/NA/dropped.
+- Mismatch classifications by security stage.
+- Policy revision/refresh age across gateways and verifier regions.
+- Nonce replays and nonce store errors (without logging raw nonces).
+- `401` vs `403` vs dependency `5xx` with clear gateway/backend attribution.
+- Idempotency duplicates and business side-effect counts.
+- p50/p95/p99 latencies for verification, key lookup, and end-to-end requests.
 
-Không dùng chart “overall match = 100%” nếu phần lớn request bị đánh dấu `NOT_APPLICABLE`; biểu đồ coverage phải nằm cạnh kết quả parity.
+Never display an "overall match = 100%" chart if most requests were `NOT_APPLICABLE`; always place coverage charts right beside parity results.
 
-## 17. Test plan: từ golden vectors đến traffic canary
+## 17. Test Plan: From Golden Vectors to Canary Traffic
 
-### 17.1. Môi trường test phải đủ tách biệt
+### 17.1. Test environments must be properly isolated
 
-Một harness tối thiểu có:
+A minimal harness includes:
 
 ```text
 Client A: key-A1 (RETIRING), key-A2 (ACTIVE)
 Client B: key-B1 (ACTIVE)
-Client C: REVOKED (các key bị ràng buộc client state)
+Client C: REVOKED (keys bound to client state)
 
-2 verifier instances + 1 gateway test
+2 verifier instances + 1 test gateway
 shared atomic nonce store
-key registry có policy revision
-Clock.fixed trong unit/integration
+key registry with policy revisions
+Clock.fixed in unit/integration tests
 test-only shared secrets
-golden canonical bytes + HMAC expected
+golden canonical bytes + expected HMACs
 business idempotency fixture
 ```
 
-**Không lấy production shared secrets** để tạo shadow fixtures. Có thể quan sát metadata tổng hợp trên traffic thật theo security/privacy policy, còn những phép kiểm byte-level đầy đủ với secret/body nên ưu tiên môi trường test có dữ liệu giả.
+**Never use production shared secrets** to build shadow fixtures. Observe aggregate metadata on live traffic within security/privacy policy, and run full byte-level checks using synthetic data in test environments.
 
-### 17.2. Ma trận đối soát
+### 17.2. Reconciliation matrix
 
-| ID | Tình huống | Expected reconciliation |
+| ID | Scenario | Expected reconciliation |
 | --- | --- | --- |
-| MIG-01 | V1 fixture chuẩn, key ACTIVE | Legacy outcome khớp golden V1 |
-| MIG-02 | V2 fixture chuẩn, key ACTIVE | Candidate outcome khớp golden V2 |
-| MIG-03 | V1 request không có V2 signature | `NOT_COMPARABLE`, không gán candidate fail |
-| MIG-04 | Controlled dual-sign canary với hai MAC đúng | Crypto parity theo hai expected fixtures, chỉ một authn authoritative |
-| MIG-05 | Method thay, giữ signature | Reject tại đúng stage |
-| MIG-06 | Raw query bị reorder qua gateway | Theo contract version; không bỏ ký query |
-| MIG-07 | HTTP/2 lowercase header names | Tên canonical khớp contract |
-| MIG-08 | Duplicate `X-Hmac-Key-Id` hoặc signature | Strict rejection ở edge/verifier |
-| MIG-09 | Raw body JSON đổi field order | Nếu ký raw body, signature cũ fail |
-| MIG-10 | V2 thêm signed tenant, caller thay tenant | Reject, không cross-tenant principal |
-| MIG-11 | Client A quyền thấp gọi resource tenant B | 403/404 theo authz policy, không coi HMAC fail |
-| MIG-12 | Key A1 RETIRING trong overlap | Accept/reject theo key policy đang hiệu lực |
-| MIG-13 | Key A1 REVOKED, cache node stale | Fail closed hoặc không accept ngoài guarantee |
-| MIG-14 | Client C REVOKED nhưng key metadata ACTIVE | Không có Authentication |
-| MIG-15 | Algorithm HS256 bị cấm, MAC đúng | Reject theo algorithm policy, không fallback |
-| MIG-16 | Unknown/duplicate protocol version | Reject, không đoán legacy default |
-| MIG-17 | Timestamp quá hạn | 401, không bị nhầm signature invalid |
-| MIG-18 | Nonce N được active reserve rồi shadow chạy | Shadow **không reserve lại N** |
-| MIG-19 | Same nonce N trên hai active instances | Tối đa một reservation thành công |
-| MIG-20 | Nonce store timeout | Active fail closed; shadow không rescue |
-| MIG-21 | Key registry timeout | Active fail closed; error riêng |
-| MIG-22 | Gateway retry signed POST đã reserve | Replay rejected, không có side effect thứ hai |
-| MIG-23 | Retry nghiệp vụ với nonce mới, idempotency key cũ | Một logical operation, nhiều HTTP attempts |
-| MIG-24 | Business commit thành công, response mất ở proxy | Không báo “request chưa xử lý”; ghi transport uncertainty |
-| MIG-25 | Shadow queue full | Active không đổi, `OBSERVATION_DROPPED` tăng |
-| MIG-26 | Shadow thiếu V2 credential | `NOT_APPLICABLE`, không tính “match” |
-| MIG-27 | Active/client identity khác shadow dù cùng accept | `IDENTITY_OR_SCOPE_MISMATCH`, chặn promotion |
-| MIG-28 | Event delivery duplicate/out-of-order | Dedup bằng eventId, watermark đúng |
-| MIG-29 | Client key rotation làm policy revision lệch | `NOT_COMPARABLE`/propagation lag, không quy kết crypto |
-| MIG-30 | Route alias/trailing slash bỏ qua filter | Security regression, không coi là parity |
-| MIG-31 | Gateway tự gửi `X-Verified-Client` hoặc caller giả mạo | Trust boundary được kiểm, không bypass |
-| MIG-32 | 401/403 đổi chỗ sau deploy | Phân biệt authn vs authz với reason và side effect |
-| MIG-33 | Client disconnect khi request đã commit | Nghiệp vụ/audit vẫn ghi kết quả, retry theo idempotency |
-| MIG-34 | Rollback sau client/key revoke | Không tái chấp nhận revoked key/client hoặc alg đã cấm |
-| MIG-35 | Telemetry chứa sentinel secret/nonce/body | Không log/export dữ liệu nhạy cảm |
-| MIG-36 | In-flight job vượt thời điểm revoke | Đánh giá theo business fencing guarantee |
+| MIG-01 | Valid V1 fixture, key ACTIVE | Legacy outcome matches golden V1 |
+| MIG-02 | Valid V2 fixture, key ACTIVE | Candidate outcome matches golden V2 |
+| MIG-03 | V1 request lacking V2 signature | `NOT_COMPARABLE`, never logged as candidate failure |
+| MIG-04 | Controlled dual-sign canary with both MACs valid | Crypto parity against both expected fixtures; single authoritative authn |
+| MIG-05 | Method changed, signature kept | Rejected at the right stage |
+| MIG-06 | Raw query reordered by gateway | Matches contract version; never drops query signing |
+| MIG-07 | HTTP/2 lowercase header names | Canonical names match contract |
+| MIG-08 | Duplicate `X-Hmac-Key-Id` or signature | Strict rejection at edge/verifier |
+| MIG-09 | Raw JSON body field order changed | Old signature fails when hashing raw body |
+| MIG-10 | V2 adds signed tenant, caller alters tenant | Rejected, no cross-tenant principal |
+| MIG-11 | Low-privilege Client A calls Tenant B resource | `403`/`404` per authz policy, not classified as HMAC failure |
+| MIG-12 | Key A1 RETIRING within overlap | Accepted/rejected per active key policy |
+| MIG-13 | Key A1 REVOKED, stale node cache | Fails closed or rejects within guarantee |
+| MIG-14 | Client C REVOKED while key metadata ACTIVE | No `Authentication` created |
+| MIG-15 | HS256 algorithm banned, MAC valid | Rejected by algorithm policy, no fallback |
+| MIG-16 | Unknown/duplicate protocol version | Rejected, never guesses legacy default |
+| MIG-17 | Expired timestamp | `401`, never confused with invalid signature |
+| MIG-18 | Nonce N reserved by active then shadow runs | Shadow **never re-reserves N** |
+| MIG-19 | Same nonce N across two active instances | At most one reservation succeeds |
+| MIG-20 | Nonce store timeout | Active fails closed; shadow never rescues |
+| MIG-21 | Key registry timeout | Active fails closed; distinct error |
+| MIG-22 | Gateway retries already-reserved signed POST | Replay rejected, zero second side effects |
+| MIG-23 | Business retry with fresh nonce, old idempotency key | One logical operation, multiple HTTP attempts |
+| MIG-24 | Business commit succeeds, response lost at proxy | Do not report "unprocessed"; record transport uncertainty |
+| MIG-25 | Shadow queue full | Active unchanged, `OBSERVATION_DROPPED` increments |
+| MIG-26 | Shadow missing V2 credential | `NOT_APPLICABLE`, not counted as "match" |
+| MIG-27 | Active/client identity differs from shadow despite both accepting | `IDENTITY_OR_SCOPE_MISMATCH`, blocks promotion |
+| MIG-28 | Duplicate/out-of-order event delivery | Deduplicated by `eventId`, watermark honored |
+| MIG-29 | Client key rotation causes policy revision skew | `NOT_COMPARABLE`/propagation lag, not blamed on crypto |
+| MIG-30 | Route alias/trailing slash bypasses filter | Security regression, never treated as parity |
+| MIG-31 | Spoofed `X-Verified-Client` from gateway or caller | Trust boundary enforced, no bypass |
+| MIG-32 | `401`/`403` swapped after deploy | Distinguish authn vs authz via reasons and side effects |
+| MIG-33 | Client disconnects after request commits | Business/audit records outcome; retries obey idempotency |
+| MIG-34 | Rollback after client/key revocation | Revoked keys/clients and banned algorithms stay rejected |
+| MIG-35 | Telemetry contains sentinel secret/nonce/body | Zero sensitive data logged/exported |
+| MIG-36 | In-flight job finishes after revocation time | Evaluated against business fencing guarantee |
 
-Một suite chỉ kiểm “MIG-01 PASS và MIG-02 PASS” chưa chứng minh an toàn migration. Đặc biệt **MIG-18**, **MIG-27**, **MIG-34** và **MIG-36** là những điểm dễ bỏ sót khi tập trung vào việc giảm 401.
+A suite passing only "MIG-01 PASS and MIG-02 PASS" does not prove migration safety. Especially **MIG-18**, **MIG-27**, **MIG-34**, and **MIG-36** are frequently missed when teams focus solely on lowering `401`s.
 
-### 17.3. JUnit 5 test pure classifier
+### 17.3. JUnit 5 test for pure classifier
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -1038,126 +1038,126 @@ class HmacObservationReconcilerTest {
 }
 ```
 
-Đây là test cho classifier **thuần**, không phải test Spring Security hoặc HMAC. Test cần được bổ sung bằng request thật qua `MockMvc`/`WebTestClient`/gateway và **golden vectors**; không suy rằng test classifier PASS nghĩa signature, nonce hoặc quyền đã đúng.
+This tests the **pure** classifier, not Spring Security or HMAC. Complement it with real requests through `MockMvc`/`WebTestClient`/gateways and **golden vectors**; passing classifier tests alone does not prove signatures, nonces, or permissions work.
 
-## 18. Quy trình canary, đối soát và cutover
+## 18. Canary, Reconciliation, and Cutover Process
 
-### 18.1. Giai đoạn 0: Baseline và audit
+### 18.1. Phase 0: Baseline and audit
 
-1. Ghi lại hợp đồng ký hiện hành, những route/method bắt buộc HMAC, danh sách consumer/key versions được hỗ trợ.
-2. Xây golden vectors và các known-failure cases độc lập.
-3. Xác định source of truth cho key/client policy, nonce store, authorization và business idempotency.
-4. Đánh dấu những biến đổi do gateway thực hiện đối với signed fields.
-5. Thiết lập trusted correlation IDs, event schemas, redaction, sampling policy và event-delivery monitoring.
-6. Chốt **go/no-go gates** cùng người phụ trách an toàn và nghiệp vụ.
+1. Document current signing contracts, routes/methods requiring HMAC, and supported consumers/key versions.
+2. Build independent golden vectors and known-failure cases.
+3. Identify sources of truth for key/client policy, nonce store, authorization, and business idempotency.
+4. Catalog gateway transformations applied to signed fields.
+5. Configure trusted correlation IDs, event schemas, redaction, sampling policy, and event-delivery monitoring.
+6. Finalize **go/no-go gates** with security and business owners.
 
-### 18.2. Giai đoạn 1: Read-only observation
+### 18.2. Phase 1: Read-only observation
 
-- Bật shadow **chỉ đọc** hoặc passive metrics theo policy.
-- Trên traffic v1 không có v2 signature, đánh dấu đúng `NOT_APPLICABLE`; không yêu cầu v2 verify v1 MAC.
-- Kiểm sample bias, dropped observations, policy revision alignment và event latency.
-- Đối soát canonical bytes bằng **synthetic fixtures**, không bằng cách log raw production payload.
-- Kiểm nhiều gateway/region và route aliases để tránh blind spots.
+- Enable **read-only** shadow or passive metrics per policy.
+- For v1 traffic lacking v2 signatures, mark `NOT_APPLICABLE`; never ask v2 to verify v1 MACs.
+- Audit sample bias, dropped observations, policy revision alignment, and event latency.
+- Reconcile canonical bytes using **synthetic fixtures**, never by logging raw production payloads.
+- Check multiple gateways/regions and route aliases to eliminate blind spots.
 
-### 18.3. Giai đoạn 2: Canary có ký đúng candidate
+### 18.3. Phase 2: Canary signing valid candidate requests
 
-1. Chọn một số client/tenant test hoặc cohort được duyệt.
-2. SDK gửi request **đúng candidate signature contract**.
-3. Chỉ một verifier là active, anti-replay reservation chỉ xảy ra một lần.
-4. Theo dõi HMAC authn, authz, replay, key policy, business idempotency, latency và response delivery.
-5. Kiểm **canary rollback** không mở lại key/client/protocol đã bị cấm.
+1. Select test clients/tenants or an approved cohort.
+2. SDK sends requests following the **exact candidate signature contract**.
+3. Only one verifier is active; anti-replay reservation executes once.
+4. Monitor HMAC authn, authz, replay, key policy, business idempotency, latency, and response delivery.
+5. Verify **canary rollback** never reopens banned keys, clients, or protocols.
 
-Đối với state-changing APIs, không mirror request production đến một business handler khác để “so kết quả”: nó có thể thực hiện lệnh hai lần. Nếu cần so tính toán nghiệp vụ, dùng **read-only pure function** hoặc database/staging snapshot cô lập.
+For state-changing APIs, never mirror production requests to another business handler to "compare outputs": that executes the command twice. To compare business computations, use **read-only pure functions** or isolated staging/database snapshots.
 
-### 18.4. Giai đoạn 3: Ramp-up và cutoff
+### 18.4. Phase 3: Ramp-up and cutoff
 
-- Tăng traffic có kiểm soát từng cohort, route, region và gateway.
-- Xác nhận no unexpected accept/no principal-scope mismatch; những sai khác đã duyệt có rule ID rõ.
-- Đo coverage/lag và kiểm node nào còn key-policy/canonical version cũ.
-- Chỉ sau khi đạt gating và approval mới chuyển đường candidate thành active.
-- Loại legacy theo deadline; giữ regression tests chứng minh **legacy không còn được chấp nhận** tại endpoint đã cutoff.
-- Tiếp tục theo dõi hậu cutover vì một số lỗi chỉ xuất hiện khi TTL cache, nonce expiry hoặc key rotation trùng thời điểm.
+- Increase traffic gradually by cohort, route, region, and gateway.
+- Confirm zero unexpected accepts and zero principal/scope mismatches; approved deltas carry explicit rule IDs.
+- Track coverage/lag and catch nodes holding stale key-policy or canonical versions.
+- Promote the candidate path to active only after passing gates and approvals.
+- Retire legacy by deadline; maintain regression tests proving **legacy is rejected** at cut-over endpoints.
+- Keep monitoring post-cutover, as subtle issues surface only when cache TTLs, nonce expiry, and key rotation intersect.
 
-### 18.5. Quyết định rollback
+### 18.5. Rollback decisions
 
-**Rollback code** không tự cho phép rollback **security policy**. Nếu key đã REVOKED, client đã SUSPENDED/REVOKED hoặc algorithm v1 đã bị cấm do rủi ro, không bật lại chỉ để giảm 401. Khi không có đường an toàn để phục vụ request, chọn **fail closed/giảm chức năng có kiểm soát** và xử lý incident.
+**Code rollback** does not authorize **security policy rollback**. If keys are `REVOKED`, clients `SUSPENDED`/`REVOKED`, or v1 algorithms banned due to risk, never re-enable them just to lower `401`s. When no safe serving path exists, choose **fail closed/controlled degradation** and run incident response.
 
-Một rollback plan nên nêu rõ traffic cohorts, authoritative verifier, namespace nonce, state/epoch của key, migration protocol cutoff và các bước xác nhận sau rollback.
+A rollback plan should specify traffic cohorts, the authoritative verifier, nonce namespaces, key state/epochs, migration protocol cutoffs, and post-rollback verification steps.
 
-## 19. Triage sai lệch và incident playbook
+## 19. Divergence Triage and Incident Playbook
 
-### 19.1. Khi tỷ lệ candidate reject tăng
+### 19.1. When candidate reject rate spikes
 
 ```text
 Signal:
-  UNEXPECTED_NEW_REJECT tăng tại POST_INTERNAL_ORDERS.
+  UNEXPECTED_NEW_REJECT rises on POST_INTERNAL_ORDERS.
 
 Triage:
-  1. Kiểm denominator: comparable hay NOT_APPLICABLE nhiều?
-  2. So gateway profile, HTTP version và canonical target source.
-  3. So actual vs golden canonical bytes trong test fixture.
-  4. Kiểm key/client/policy revision và clock skew.
-  5. Kiểm nonce store: shadow có vô tình reserve không?
-  6. Tách authn 401, authz 403, dependency 5xx, edge reject.
+  1. Check denominator: comparable vs high NOT_APPLICABLE?
+  2. Compare gateway profile, HTTP version, and canonical target source.
+  3. Compare actual vs golden canonical bytes in a test fixture.
+  4. Check key/client/policy revisions and clock skew.
+  5. Check nonce store: did shadow accidentally reserve?
+  6. Separate authn 401, authz 403, dependency 5xx, and edge rejects.
 
 Contain:
-  7. Dừng tăng canary; không tắt HMAC/timestamp/nonce.
-  8. Giữ active verifier an toàn; thu hẹp shadow nếu quá tải.
-  9. Sửa canonicalization/version/gateway mapping theo contract.
+  7. Pause canary expansion; never disable HMAC/timestamp/nonce.
+  8. Keep active verifier safe; throttle shadow if overloaded.
+  9. Fix canonicalization/version/gateway mapping per contract.
 
 Verify:
-  10. Chạy golden vectors, negative tests, proxy và replay tests.
-  11. Kiểm lại event coverage và policy revision alignment.
+  10. Run golden vectors, negative tests, proxy, and replay tests.
+  11. Re-verify event coverage and policy revision alignment.
 ```
 
-### 19.2. Khi candidate chấp nhận request active/policy từ chối
+### 19.2. When candidate accepts requests active/policy rejects
 
-Đây là loại mismatch **nguy hiểm hơn false reject**. Ngay cả một sự kiện có evidence đáng tin cần được triage ưu tiên:
+This mismatch is **far more dangerous than false rejects**. Even a single credible event requires priority triage:
 
-1. Chặn promotion/cutover và đánh dấu security gate failed.
-2. Giữ nguyên raw credential khỏi log; dùng test fixture tái hiện trong lab.
-3. Xác minh có phải candidate bỏ signed field, tin header giả, fallback algorithm/key hay nhầm tenant/authority không.
-4. Kiểm route matcher/filter order và bypass qua gateway/direct backend.
-5. Kiểm key/client revoke freshness và policy revision tại node accept.
-6. Thêm regression test cho lớp lỗi; xác minh lại sau remediation và review.
+1. Block promotion/cutover and mark the security gate failed.
+2. Keep raw credentials out of logs; reproduce in a lab using test fixtures.
+3. Check whether candidate dropped a signed field, trusted spoofed headers, fell back across algorithms/keys, or misbound tenant/authority.
+4. Inspect route matchers, filter ordering, and gateway/direct-backend bypasses.
+5. Check key/client revocation freshness and policy revision on the accepting node.
+6. Add a regression test for the bug class; re-verify after remediation and review.
 
-Đừng gán toàn bộ `UNEXPECTED_NEW_ACCEPT` thành `EXPECTED_POLICY_DELTA` bằng rule rộng. Nếu thực sự thay policy cho phép một hành động mới, phải có approval và kiểm security implications ở đúng route/client/time.
+Never sweep `UNEXPECTED_NEW_ACCEPT` under `EXPECTED_POLICY_DELTA` using a broad rule. Any intentional policy change permitting a new action requires explicit approval and security review scoped to route/client/time.
 
-### 19.3. Khi số business side effects không khớp
+### 19.3. When business side-effect counts diverge
 
-Kiểm thứ tự:
+Check in order:
 
-- Có phải **hai HTTP attempts** nhưng chỉ một business operation không?
-- Request đầu đã commit nhưng response mất rồi caller retry?
-- Retry có ký lại nonce/timestamp và dùng idempotency key đúng?
-- Gateway/load balancer có retry POST không an toàn?
-- Nonce store có thể làm mất reservation do failover/eviction?
-- Hai instances có cùng đọc idempotency record rồi tạo mutation do thiếu transaction/unique constraint?
-- Job async đã được enqueue trước client revoke rồi hoàn thành sau cutoff?
+- Were there **two HTTP attempts** for one business operation?
+- Did the first request commit, lose its response, and trigger a caller retry?
+- Did the retry re-sign nonce/timestamp while keeping the right idempotency key?
+- Did a gateway/load balancer unsafely retry a POST?
+- Did the nonce store lose reservations on failover/eviction?
+- Did two instances read the idempotency record concurrently and double-mutate due to missing transactions/unique constraints?
+- Was an async job enqueued before client revocation and completed after cutoff?
 
-Không chỉ so HTTP 2xx; dùng transaction-level audit, uniqueness/idempotency record và counter side effects của hệ thống.
+Do not compare only HTTP `2xx` counts; inspect transaction-level audits, uniqueness/idempotency records, and system side-effect counters.
 
-## 20. Checklist triển khai đối soát request
+## 20. Request Reconciliation Implementation Checklist
 
-1. **Phân định đơn vị:** HTTP attempt, signed request, business operation, audit event — không dùng signature làm ID.
-2. **Chốt migration contract:** Method, raw URI/query, signed headers/body, canonicalization version, algorithm, key state và policy revision.
-3. **Cố định baseline:** Golden canonical bytes và HMAC expected độc lập với implementation.
-4. **Lập ma trận tương thích:** Supported vs unsupported profiles, expected policy deltas có approval/deadline.
-5. **Chỉ một active verifier:** Shadow read-only, không ghi nonce, không tạo Authentication hoặc business side effect.
-6. **Không so quyết định không cùng tầng:** Crypto/key, freshness, replay, authorization và business outcome là các stage riêng.
-7. **Đánh dấu không so sánh được:** V1 signature không mặc nhiên dùng để verify V2; `NOT_APPLICABLE` không tính là match.
-8. **Giữ trust boundary:** Correlation ID do ingress đáng tin tạo, principal từ registry sau MAC, forwarded assertions có bảo vệ.
-9. **Không log dữ liệu ký nhạy cảm:** Secret, raw MAC, nonce, raw body, full canonical request và identifiers có cardinality lớn.
-10. **Đối soát end-to-end:** Ingress→authn→authz→business→response, side effects và retry/idempotency.
-11. **Bảo toàn replay:** Atomic reserve nonce đúng một lần, scope client/key theo policy, không reset khi rotate/cutover.
-12. **Kiểm key lifecycle:** STAGED/ACTIVE/RETIRING/REVOKED và client-level revocation, cache freshness trên mọi instance.
-13. **Kiểm gateway thật:** HTTP/1.1/HTTP/2, path rewrite, duplicate headers, Content-Type, body transformations, route bypass.
-14. **Theo dõi coverage:** Sampling, dropped shadow observations, late/duplicate audit events và policy revision drift.
-15. **Phân loại mismatch hữu ích:** Expected delta khác unexpected accept/reject, identity/scope mismatch và observation error.
-16. **Kiểm 401/403/5xx đúng nghĩa:** HMAC authn, authorization và dependency error không gộp làm một.
-17. **Dùng test harness:** Java/JUnit, `MockMvc`, `WebTestClient`, Redis/nonce store đa instance, controlled fault injection.
-18. **Giới hạn shadow:** Bounded CPU/memory/queue, không giữ raw credential quá request lifetime, có dropped counter.
-19. **Gate canary theo security:** Không promote khi còn unexpected accept, principal mismatch, replay/bypass hoặc coverage không đủ.
-20. **Rollback không downgrade:** Không tái chấp nhận key/client/algorithm đã bị cấm, không tắt HMAC để giải quyết false reject.
+1. **Separate units:** HTTP attempt, signed request, business operation, audit event—never use signatures as IDs.
+2. **Lock migration contract:** method, raw URI/query, signed headers/body, canonicalization version, algorithm, key state, and policy revision.
+3. **Pin baseline:** implementation-independent golden canonical bytes and expected HMACs.
+4. **Build support matrix:** supported vs unsupported profiles, approved/time-bounded expected policy deltas.
+5. **Single active verifier:** read-only shadow writes no nonces, creates no `Authentication`, and causes zero business side effects.
+6. **Compare same layers only:** crypto/key, freshness, replay, authorization, and business outcomes are distinct stages.
+7. **Flag non-comparable traffic:** V1 signatures do not verify V2; `NOT_APPLICABLE` never counts as a match.
+8. **Preserve trust boundaries:** correlation IDs from trusted ingress, principals from registry after MAC, protected forwarded assertions.
+9. **Never log sensitive signing data:** secrets, raw MACs, nonces, raw bodies, full canonical requests, and high-cardinality IDs.
+10. **Reconcile end-to-end:** ingress→authn→authz→business→response, side effects, and retry/idempotency.
+11. **Preserve anti-replay:** atomic once-only nonce reservation, policy-defined client/key scope, no resets during rotation/cutover.
+12. **Test key lifecycle:** `STAGED`/`ACTIVE`/`RETIRING`/`REVOKED` plus client-level revocation and cache freshness across all instances.
+13. **Test real gateways:** HTTP/1.1/HTTP/2, path rewrites, duplicate headers, `Content-Type`, body transforms, route bypasses.
+14. **Monitor coverage:** sampling, dropped shadow observations, late/duplicate audit events, and policy revision drift.
+15. **Classify mismatches cleanly:** distinguish expected deltas from unexpected accepts/rejects, identity/scope mismatches, and observation errors.
+16. **Verify 401/403/5xx accuracy:** never lump HMAC authn, authorization, and dependency failures together.
+17. **Use layered test harnesses:** Java/JUnit, `MockMvc`, `WebTestClient`, multi-instance Redis/nonce stores, controlled fault injection.
+18. **Bound shadow:** cap CPU/memory/queues, drop raw credentials after request lifetime, track dropped counters.
+19. **Gate canaries on security:** block promotion on any unexpected accept, principal mismatch, replay/bypass, or insufficient coverage.
+20. **Roll back without downgrading:** never re-accept banned keys/clients/algorithms, and never disable HMAC to cure false rejects.
 
-**Điểm cần nhớ:** **Đối soát request** trong migration HMAC không phải chỉ so mã HTTP hay tính tỷ lệ signature match. Phải biết **request nào đi qua đâu, bytes nào được ký, key và policy nào được dùng, nonce có được tiêu thụ một lần, principal/authority có đúng và nghiệp vụ có bị thực hiện trùng không**. So sánh phải cùng tầng và cùng hợp đồng; khi thiếu dữ liệu phải đánh dấu không thể so sánh thay vì đoán. Giữ một **đường xác thực có thẩm quyền**, shadow chỉ đọc, audit giảm dữ liệu nhạy cảm và gates an toàn là nền tảng để cutover mà không tạo lỗ hổng mới.
+**Key takeaway:** **Request reconciliation** in HMAC migration is not merely diffing HTTP status codes or computing signature match rates. You must know **which route each request traversed, which bytes were signed, which key and policy applied, whether the nonce was consumed once, whether principal/authorities matched, and whether business logic executed once**. Compare only equivalent layers under the same contract, and mark missing evidence non-comparable instead of guessing. Keeping **one authoritative authentication path**, read-only shadow, data-minimized audits, and strict security gates lets you cut over without opening new vulnerabilities.

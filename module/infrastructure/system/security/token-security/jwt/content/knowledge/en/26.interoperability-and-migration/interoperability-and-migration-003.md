@@ -1,53 +1,53 @@
-# Biểu diễn khóa PEM, DER, JWK và lỗi chuyển đổi
+# Key Representations: PEM, DER, JWK, and Conversion Pitfalls
 
-## 1. Vì sao cùng một khóa có nhiều cách biểu diễn?
+## 1. Why Does the Same Key Have Multiple Representations?
 
-Một cặp khóa mật mã có thể được lưu, trao đổi và sử dụng dưới nhiều định dạng. Công cụ hệ điều hành, thư viện mật mã, hệ thống quản lý khóa, certificate authority và thư viện JOSE/JWT không phải lúc nào cũng dùng cùng một định dạng đầu vào.
+A cryptographic key pair can be stored, exchanged, and used in many formats. Operating system tools, cryptographic libraries, key management systems, certificate authorities, and JOSE/JWT libraries do not always accept the same input format.
 
-Các tên thường gặp:
+Common names:
 
-- **PEM**: dạng văn bản có nhãn BEGIN/END và phần nội dung Base64.
-- **DER**: cách mã hóa ASN.1 dạng nhị phân.
-- **PKCS#1**: cấu trúc ASN.1 dành cho khóa RSA.
-- **PKCS#8**: cấu trúc đóng gói private key theo cách tổng quát.
-- **SEC1**: cấu trúc private key cho elliptic curve.
-- **SubjectPublicKeyInfo (SPKI)**: cấu trúc ASN.1 đóng gói public key cùng thông tin thuật toán.
-- **X.509 certificate**: chứng thư chứa public key và các thông tin xác thực certificate.
-- **JWK**: biểu diễn khóa dưới dạng JSON dành cho JOSE.
+- **PEM**: textual form with `BEGIN`/`END` labels and Base64-encoded content.
+- **DER**: binary ASN.1 encoding.
+- **PKCS#1**: ASN.1 structure dedicated to RSA keys.
+- **PKCS#8**: generic wrapper structure for private keys.
+- **SEC1**: private key structure for elliptic curves.
+- **SubjectPublicKeyInfo (SPKI)**: ASN.1 structure wrapping a public key together with algorithm information.
+- **X.509 certificate**: certificate containing a public key and certificate verification information.
+- **JWK**: JSON representation of a key for JOSE.
 
-Một file có đuôi .pem không nói đủ cấu trúc bên trong. PEM có thể chứa RSA PKCS#1, PKCS#8, SPKI, EC private key hoặc certificate. Tương tự, file .der chỉ cho biết dữ liệu nhị phân; nó không nói dữ liệu đó là private key, public key, certificate hay chữ ký.
+A file with a `.pem` extension does not sufficiently identify its internal structure. A PEM file can contain RSA PKCS#1, PKCS#8, SPKI, an EC private key, or a certificate. Similarly, a `.der` file only indicates binary data; it does not tell you whether the data is a private key, public key, certificate, or signature.
 
-Chuyển đổi sai cấu trúc có thể gây lỗi parse, chọn nhầm khóa, mất tham số, thay đổi ý nghĩa byte hoặc làm lộ private key. Với JWT, một lỗi tinh vi khác là chuyển chữ ký ECDSA DER sang JWS mà không đổi sang dạng JOSE quy định.
+Converting the wrong structure can cause parse errors, selecting the wrong key, losing parameters, altering byte meaning, or leaking a private key. With JWT, another subtle mistake is placing an ECDSA DER signature into JWS without converting it to the JOSE-specified format.
 
-Bài thuộc chương **Liên thông và di trú** của module **Security - JSON Web Token (JWT)**. Nội dung áp dụng chung cho JOSE/JWT, PKI và các hệ thống mật mã; không phụ thuộc Java hay framework.
+This article belongs to the **Interoperability and Migration** chapter of the **Security - JSON Web Token (JWT)** module. The content applies generally to JOSE/JWT, PKI, and cryptographic systems, independent of Java or any specific framework.
 
-## 2. Phân biệt PEM, DER và ASN.1
+## 2. Distinguishing PEM, DER, and ASN.1
 
-### 2.1. ASN.1 mô tả cấu trúc dữ liệu
+### 2.1. ASN.1 Describes Data Structures
 
-ASN.1 là ngôn ngữ mô tả cấu trúc dữ liệu có kiểu, ví dụ INTEGER, OBJECT IDENTIFIER, BIT STRING, OCTET STRING, SEQUENCE và các trường có thể tùy chọn.
+ASN.1 is a language for describing typed data structures, such as `INTEGER`, `OBJECT IDENTIFIER`, `BIT STRING`, `OCTET STRING`, `SEQUENCE`, and optional fields.
 
-Một public key không chỉ là một chuỗi byte. Cấu trúc của nó còn cho biết thuật toán hoặc loại khóa, tham số thuật toán như curve OID, thành phần public key và cấu trúc bao ngoài mà giao thức mong đợi.
+A public key is not just a byte string. Its structure also conveys the algorithm or key type, algorithm parameters such as the curve OID, the public key components, and the outer wrapper expected by a protocol.
 
-ASN.1 mô tả cấu trúc; nó không tự quyết định dữ liệu được tin cậy hay không. Việc parse thành công không chứng minh khóa thuộc issuer đáng tin.
+ASN.1 describes structure; it does not determine whether the data is trustworthy. Successful parsing does not prove a key belongs to a trusted issuer.
 
-### 2.2. DER là encoding nhị phân
+### 2.2. DER Is Binary Encoding
 
-DER (Distinguished Encoding Rules) là một tập quy tắc mã hóa ASN.1 theo dạng xác định, có tính canonical. Một cấu trúc ASN.1 có thể có nhiều cách biểu diễn theo BER, nhưng DER đặt ra quy tắc chặt hơn để có biểu diễn duy nhất cho cùng giá trị.
+DER (Distinguished Encoding Rules) is a set of rules for encoding ASN.1 in a deterministic, canonical form. An ASN.1 structure can have multiple representations under BER, whereas DER enforces stricter rules to produce a unique representation for the same value.
 
-Đặc điểm thường gặp:
+Common characteristics:
 
-- Dữ liệu ở dạng nhị phân.
-- Có tag, length và value theo ASN.1.
-- Độ dài được mã hóa theo quy tắc DER.
-- Không dùng indefinite length như BER.
-- INTEGER và các kiểu khác phải có biểu diễn canonical.
+- Data is binary.
+- Uses ASN.1 tag, length, and value.
+- Lengths are encoded per DER rules.
+- Indefinite lengths (as in BER) are forbidden.
+- `INTEGER` and other types must use canonical encoding.
 
-DER thường được dùng làm nội dung nhị phân bên trong PEM.
+DER is commonly used as the binary content inside PEM.
 
-### 2.3. PEM là textual armor
+### 2.3. PEM Is Textual Armor
 
-PEM là cách biểu diễn văn bản cho các cấu trúc nhị phân, thường bằng cách Base64-encode DER rồi đặt giữa dòng nhãn:
+PEM is a textual representation for binary structures, typically created by Base64-encoding DER and placing it between header/footer label lines:
 
 ~~~text
 -----BEGIN PUBLIC KEY-----
@@ -55,9 +55,9 @@ BASE64_ENCODED_DER_DATA
 -----END PUBLIC KEY-----
 ~~~
 
-Phần BEGIN/END cho biết loại cấu trúc được đóng gói. Phần Base64 chứa bytes của cấu trúc đó. PEM không thay đổi thuật toán hoặc giá trị khóa; nó là lớp biểu diễn để dễ lưu trong file cấu hình, truyền qua hệ thống văn bản và đọc bằng công cụ.
+The `BEGIN`/`END` lines indicate the wrapped structure type. The Base64 block contains the bytes of that structure. PEM does not alter the algorithm or key values; it is a presentation layer for storing in config files, transmitting over text-based systems, and inspecting with tools.
 
-### 2.4. Quan hệ giữa ba khái niệm
+### 2.4. Relationship Among the Three Concepts
 
 ~~~text
 Logical key
@@ -73,68 +73,68 @@ DER binary encoding
     +---- parse as binary -------------> DER file
 ~~~
 
-PEM và DER không phải hai thuật toán khóa. Chuyển PEM sang DER thường chỉ bỏ lớp textual armor và giải Base64, nhưng parser vẫn phải kiểm tra nhãn và cấu trúc ASN.1 mong đợi.
+PEM and DER are not two key algorithms. Converting PEM to DER usually only strips the textual armor and decodes Base64, but the parser must still verify the label and expected ASN.1 structure.
 
-### 2.5. Không phải mọi chuỗi Base64 đều là PEM hợp lệ
+### 2.5. Not Every Base64 String Is Valid PEM
 
-Một chuỗi Base64 có thể chứa dữ liệu bất kỳ. Nếu decode thành công, điều đó không chứng minh dữ liệu là DER hợp lệ hoặc là loại key cần dùng.
+A Base64 string can hold arbitrary bytes. Decoding successfully does not prove the bytes are valid DER or the required key type.
 
-Quy trình parse phải xác định nhãn PEM, kiểu ASN.1 dự kiến, thuật toán và tham số, các thành phần bắt buộc, cũng như dữ liệu thừa hoặc cấu trúc mơ hồ ngoài policy.
+The parsing workflow must verify the PEM label, expected ASN.1 type, algorithm and parameters, mandatory components, and reject trailing data or ambiguous structures outside policy.
 
-## 3. Các PEM label thường gặp và cấu trúc tương ứng
+## 3. Common PEM Labels and Corresponding Structures
 
-### 3.1. Bảng nhận diện nhanh
+### 3.1. Quick Identification Table
 
-| PEM label | Cấu trúc thường tương ứng | Ý nghĩa |
+| PEM label | Typical structure | Meaning |
 | --- | --- | --- |
-| BEGIN PUBLIC KEY | SubjectPublicKeyInfo (SPKI) | Public key tổng quát cùng AlgorithmIdentifier |
-| BEGIN RSA PUBLIC KEY | PKCS#1 RSAPublicKey | Public key RSA gồm modulus và public exponent |
-| BEGIN PRIVATE KEY | PKCS#8 PrivateKeyInfo / OneAsymmetricKey | Private key đóng gói tổng quát |
-| BEGIN ENCRYPTED PRIVATE KEY | PKCS#8 EncryptedPrivateKeyInfo | Private key PKCS#8 được mã hóa bằng password-based encryption |
-| BEGIN RSA PRIVATE KEY | PKCS#1 RSAPrivateKey | Private key RSA truyền thống |
-| BEGIN EC PRIVATE KEY | SEC1 ECPrivateKey | Private key elliptic curve |
-| BEGIN CERTIFICATE | X.509 Certificate | Chứng thư số, trong đó có SPKI |
-| BEGIN CERTIFICATE REQUEST | PKCS#10 CSR | Yêu cầu cấp chứng thư |
+| `BEGIN PUBLIC KEY` | SubjectPublicKeyInfo (SPKI) | Generic public key with `AlgorithmIdentifier` |
+| `BEGIN RSA PUBLIC KEY` | PKCS#1 `RSAPublicKey` | RSA public key containing modulus and public exponent |
+| `BEGIN PRIVATE KEY` | PKCS#8 `PrivateKeyInfo` / `OneAsymmetricKey` | Generically wrapped private key |
+| `BEGIN ENCRYPTED PRIVATE KEY` | PKCS#8 `EncryptedPrivateKeyInfo` | PKCS#8 private key encrypted with password-based encryption |
+| `BEGIN RSA PRIVATE KEY` | PKCS#1 `RSAPrivateKey` | Traditional RSA private key |
+| `BEGIN EC PRIVATE KEY` | SEC1 `ECPrivateKey` | Elliptic curve private key |
+| `BEGIN CERTIFICATE` | X.509 Certificate | Digital certificate containing SPKI |
+| `BEGIN CERTIFICATE REQUEST` | PKCS#10 CSR | Certificate signing request |
 
-Label là dấu hiệu quan trọng nhưng không thay thế việc parse và kiểm tra nội dung. Không nên đổi chữ RSA trong label thành PUBLIC KEY bằng thao tác sửa text.
+The label is an important indicator, not a substitute for parsing and validating the content. Never change `RSA` in a label to `PUBLIC KEY` by editing text.
 
-### 3.2. PUBLIC KEY và RSA PUBLIC KEY khác nhau
+### 3.2. `PUBLIC KEY` and `RSA PUBLIC KEY` Differ
 
-BEGIN PUBLIC KEY thường chứa SPKI. SPKI có AlgorithmIdentifier xác định thuật toán và tham số, cùng BIT STRING chứa public key theo định dạng của thuật toán.
+`BEGIN PUBLIC KEY` typically contains SPKI. SPKI has an `AlgorithmIdentifier` specifying the algorithm and parameters, plus a `BIT STRING` containing the algorithm-specific public key.
 
-BEGIN RSA PUBLIC KEY chứa cấu trúc PKCS#1 RSAPublicKey, về cơ bản gồm modulus n và public exponent e. Nó không có lớp AlgorithmIdentifier SPKI bao ngoài.
+`BEGIN RSA PUBLIC KEY` contains the PKCS#1 `RSAPublicKey` structure, essentially modulus `n` and public exponent `e`. It lacks the outer SPKI `AlgorithmIdentifier` wrapper.
 
-Hai cấu trúc có thể đại diện cùng một RSA public key nhưng byte DER khác nhau. Một parser chỉ chấp nhận SPKI có thể từ chối PKCS#1 trực tiếp.
+The two structures can represent the same RSA public key yet have different DER bytes. A parser accepting only SPKI will reject raw PKCS#1.
 
-### 3.3. PRIVATE KEY và RSA PRIVATE KEY khác nhau
+### 3.3. `PRIVATE KEY` and `RSA PRIVATE KEY` Differ
 
-BEGIN PRIVATE KEY thường là PKCS#8. Cấu trúc này đóng gói version, AlgorithmIdentifier, private key bytes theo thuật toán và các trường tùy chọn theo phiên bản/format.
+`BEGIN PRIVATE KEY` is typically PKCS#8. This structure wraps version, `AlgorithmIdentifier`, algorithm-specific private key bytes, and optional fields depending on version/format.
 
-BEGIN RSA PRIVATE KEY thường là PKCS#1, chứa các thành phần RSA trực tiếp như n, e, d, p, q và tham số CRT.
+`BEGIN RSA PRIVATE KEY` is typically PKCS#1, containing the RSA components directly such as `n`, `e`, `d`, `p`, `q`, and CRT parameters.
 
-PKCS#8 có thể mang nhiều loại private key khác nhau; PKCS#1 là cấu trúc riêng cho RSA.
+PKCS#8 can carry many kinds of private keys; PKCS#1 is specific to RSA.
 
-### 3.4. EC PRIVATE KEY và PRIVATE KEY khác nhau
+### 3.4. `EC PRIVATE KEY` and `PRIVATE KEY` Differ
 
-BEGIN EC PRIVATE KEY thường chứa SEC1 ECPrivateKey. Nó có private scalar và có thể có curve parameters hoặc public point.
+`BEGIN EC PRIVATE KEY` typically contains SEC1 `ECPrivateKey`. It has the private scalar and may include curve parameters or the public point.
 
-BEGIN PRIVATE KEY với EC thường là PKCS#8 bao quanh EC private key và AlgorithmIdentifier. Một số công cụ hoặc thư viện chỉ chấp nhận PKCS#8; một số công cụ hỗ trợ cả SEC1.
+`BEGIN PRIVATE KEY` for EC is typically PKCS#8 wrapping the EC private key and `AlgorithmIdentifier`. Some tools or libraries accept only PKCS#8; others support SEC1 as well.
 
-Không thể đổi label SEC1 thành PKCS#8 mà không thực hiện chuyển đổi cấu trúc thực sự.
+You cannot change a SEC1 label to PKCS#8 without performing an actual structural conversion.
 
-### 3.5. ENCRYPTED PRIVATE KEY
+### 3.5. `ENCRYPTED PRIVATE KEY`
 
-BEGIN ENCRYPTED PRIVATE KEY thường chứa PKCS#8 EncryptedPrivateKeyInfo. Dữ liệu private key được mã hóa và cần passphrase cùng thuật toán KDF/cipher tương ứng để giải mã.
+`BEGIN ENCRYPTED PRIVATE KEY` typically contains PKCS#8 `EncryptedPrivateKeyInfo`. The private key data is encrypted and requires a passphrase along with the matching KDF/cipher algorithm to decrypt.
 
-Một PEM truyền thống có thể dùng các header riêng như Proc-Type hoặc DEK-Info để biểu diễn dạng mã hóa cũ. Đây không phải cùng cấu trúc với PKCS#8 EncryptedPrivateKeyInfo.
+Traditional PEM may use separate headers like `Proc-Type` or `DEK-Info` to represent legacy encryption. This is not the same structure as PKCS#8 `EncryptedPrivateKeyInfo`.
 
-Không xóa header mã hóa hoặc đổi label để “giải mã” file. Cần dùng parser hiểu đúng format và passphrase.
+Do not delete encryption headers or rewrite labels to "decrypt" a file. Use a parser that understands the exact format and passphrase.
 
-## 4. Các cấu trúc ASN.1 quan trọng
+## 4. Important ASN.1 Structures
 
 ### 4.1. SubjectPublicKeyInfo
 
-SPKI là cấu trúc phổ biến cho public key:
+SPKI is the common structure for public keys:
 
 ~~~text
 SubjectPublicKeyInfo ::= SEQUENCE {
@@ -143,11 +143,11 @@ SubjectPublicKeyInfo ::= SEQUENCE {
 }
 ~~~
 
-Trường AlgorithmIdentifier cho biết loại khóa và có thể chứa tham số như curve. BIT STRING chứa phần public key theo định dạng thuật toán.
+`AlgorithmIdentifier` specifies the key type and may contain parameters such as the curve. `BIT STRING` holds the public key formatted per the algorithm.
 
-SPKI thường được dùng trong PEM label BEGIN PUBLIC KEY và trường public key của X.509 certificate.
+SPKI is commonly used with the PEM label `BEGIN PUBLIC KEY` and in the public key field of an X.509 certificate.
 
-### 4.2. PKCS#1 RSA public key
+### 4.2. PKCS#1 RSA Public Key
 
 ~~~text
 RSAPublicKey ::= SEQUENCE {
@@ -156,11 +156,11 @@ RSAPublicKey ::= SEQUENCE {
 }
 ~~~
 
-Trong JWK RSA, hai giá trị này trở thành n và e. ASN.1 INTEGER là số nguyên có dấu theo biểu diễn two's complement; JWK Base64urlUInt là biểu diễn unsigned big-endian. Việc chuyển đổi phải xử lý byte sign-padding chính xác.
+In an RSA JWK, these two values become `n` and `e`. An ASN.1 `INTEGER` is a signed two's-complement integer; JWK `Base64urlUInt` is an unsigned big-endian representation. Conversion must handle the sign-padding byte properly.
 
-### 4.3. PKCS#1 RSA private key
+### 4.3. PKCS#1 RSA Private Key
 
-PKCS#1 RSA private key có các thành phần:
+A PKCS#1 RSA private key contains:
 
 ~~~text
 RSAPrivateKey ::= SEQUENCE {
@@ -177,25 +177,25 @@ RSAPrivateKey ::= SEQUENCE {
 }
 ~~~
 
-Mapping thường dùng sang RSA private JWK:
+Common mapping to RSA private JWK:
 
 | PKCS#1 | RSA JWK |
 | --- | --- |
-| modulus | n |
-| publicExponent | e |
-| privateExponent | d |
-| prime1 | p |
-| prime2 | q |
-| exponent1 | dp |
-| exponent2 | dq |
-| coefficient | qi |
-| otherPrimeInfos | oth nếu triển khai hỗ trợ |
+| modulus | `n` |
+| publicExponent | `e` |
+| privateExponent | `d` |
+| prime1 | `p` |
+| prime2 | `q` |
+| exponent1 | `dp` |
+| exponent2 | `dq` |
+| coefficient | `qi` |
+| otherPrimeInfos | `oth` if supported by implementation |
 
-qi trong JWK là inverse của q modulo p. Không tự hoán đổi p và q mà quên tính lại CRT parameters. Nếu key là multi-prime RSA, phải xử lý oth theo chuẩn và kiểm tra thư viện đích có hỗ trợ hay không.
+`qi` in JWK is the inverse of `q` modulo `p`. Never swap `p` and `q` without recomputing the CRT parameters. If the key is multi-prime RSA, handle `oth` per standard and verify whether the target library supports it.
 
-### 4.4. PKCS#8 private key
+### 4.4. PKCS#8 Private Key
 
-PKCS#8 đặt private key thuật toán cụ thể trong một wrapper tổng quát:
+PKCS#8 places an algorithm-specific private key inside a generic wrapper:
 
 ~~~text
 PrivateKeyInfo / OneAsymmetricKey
@@ -205,11 +205,11 @@ PrivateKeyInfo / OneAsymmetricKey
     attributes? / publicKey?
 ~~~
 
-Wrapper cho biết thuật toán; trường privateKey chứa encoding riêng của thuật toán đó. Vì vậy, parse PKCS#8 cần tiếp tục parse cấu trúc private key bên trong, không được xem toàn bộ OCTET STRING là raw scalar.
+The wrapper specifies the algorithm; the `privateKey` field contains that algorithm's specific encoding. Thus, parsing PKCS#8 requires parsing the inner private key structure rather than treating the entire `OCTET STRING` as a raw scalar.
 
-### 4.5. SEC1 EC private key
+### 4.5. SEC1 EC Private Key
 
-SEC1 ECPrivateKey có private scalar và có thể chứa parameters/public key:
+SEC1 `ECPrivateKey` holds the private scalar and may contain parameters/public key:
 
 ~~~text
 ECPrivateKey ::= SEQUENCE {
@@ -220,15 +220,15 @@ ECPrivateKey ::= SEQUENCE {
 }
 ~~~
 
-Private scalar là giá trị số theo curve. Public point có thể được mã hóa theo point format. Khi chuyển sang EC JWK, cần biết curve, độ dài field và cách biểu diễn tọa độ.
+The private scalar is an integer over the curve. The public point may be encoded according to point format rules. Converting to an EC JWK requires knowing the curve, field length, and coordinate representation.
 
-## 5. JWK và JWKS
+## 5. JWK and JWKS
 
-### 5.1. JWK là gì?
+### 5.1. What Is a JWK?
 
-JSON Web Key (JWK) là đối tượng JSON biểu diễn một khóa. Một JWK có trường kty xác định loại khóa và các trường thành phần phù hợp với loại đó.
+JSON Web Key (JWK) is a JSON object representing a key. A JWK has a `kty` field identifying the key type and component fields appropriate to that type.
 
-Ví dụ RSA public JWK:
+RSA public JWK example:
 
 ~~~json
 {
@@ -241,9 +241,9 @@ Ví dụ RSA public JWK:
 }
 ~~~
 
-### 5.2. JWKS là gì?
+### 5.2. What Is a JWKS?
 
-JWK Set là JSON object có trường keys chứa một mảng JWK:
+A JWK Set is a JSON object with a `keys` field containing an array of JWKs:
 
 ~~~json
 {
@@ -260,39 +260,39 @@ JWK Set là JSON object có trường keys chứa một mảng JWK:
 }
 ~~~
 
-JWKS là container cho nhiều JWK; nó không phải một định dạng mã hóa private key độc lập. Endpoint JWKS công khai thường chỉ xuất public key, không được chứa private key material.
+JWKS is a container for multiple JWKs; it is not an encrypted standalone private key format. A public JWKS endpoint normally serves only public keys and must never contain private key material.
 
-### 5.3. Các trường metadata
+### 5.3. Metadata Fields
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| kty | Key Type, ví dụ RSA, EC, OKP, oct |
-| kid | Key ID để chọn khóa |
-| use | Mục đích sử dụng, ví dụ sig hoặc enc |
-| key_ops | Các thao tác được phép, ví dụ verify |
-| alg | Thuật toán JOSE gắn với khóa nếu được khai báo |
-| x5c | Chuỗi X.509 certificate dạng Base64 DER |
-| x5t | Thumbprint SHA-1 của certificate, Base64URL |
-| x5t#S256 | Thumbprint SHA-256 của certificate, Base64URL |
-| x5u | URI trỏ tới certificate chain |
+| `kty` | Key Type, e.g., `RSA`, `EC`, `OKP`, `oct` |
+| `kid` | Key ID for selecting a key |
+| `use` | Intended usage, e.g., `sig` or `enc` |
+| `key_ops` | Allowed operations, e.g., `verify` |
+| `alg` | JOSE algorithm associated with the key if declared |
+| `x5c` | X.509 certificate chain as Base64 DER |
+| `x5t` | SHA-1 certificate thumbprint, Base64URL |
+| `x5t#S256` | SHA-256 certificate thumbprint, Base64URL |
+| `x5u` | URI pointing to a certificate chain |
 
-Nếu cả use và key_ops cùng xuất hiện, chúng phải nhất quán. Không coi kid, use hoặc alg là bằng chứng chữ ký hợp lệ; verifier vẫn phải kiểm tra policy và cryptographic operation.
+If both `use` and `key_ops` appear, they must be consistent. Do not treat `kid`, `use`, or `alg` as proof of a valid signature; the verifier must still enforce policy and cryptographic operations.
 
-### 5.4. JWK public và private
+### 5.4. Public vs. Private JWK
 
-Một RSA public JWK chỉ cần kty, n, e cùng metadata phù hợp. RSA private JWK có thêm d, p, q, dp, dq, qi và có thể oth.
+An RSA public JWK needs only `kty`, `n`, `e`, plus appropriate metadata. An RSA private JWK adds `d`, `p`, `q`, `dp`, `dq`, `qi`, and optionally `oth`.
 
-Một EC public JWK có kty, crv, x, y. EC private JWK có thêm d.
+An EC public JWK has `kty`, `crv`, `x`, `y`. An EC private JWK adds `d`.
 
-OKP public JWK có kty=OKP, crv và x; private JWK có thêm d.
+An OKP public JWK has `kty=OKP`, `crv`, and `x`; a private JWK adds `d`.
 
-JWK kty=oct chứa symmetric key trong trường k. Đây là secret key, tuyệt đối không xuất bản trên JWKS endpoint công khai.
+A `kty=oct` JWK holds a symmetric key in `k`. This is a secret key and must never be published on a public JWKS endpoint.
 
-## 6. Mapping RSA key sang JWK
+## 6. Mapping RSA Keys to JWK
 
-### 6.1. RSA public key
+### 6.1. RSA Public Key
 
-RSA public key gồm modulus n và public exponent e. JWK biểu diễn hai giá trị bằng Base64URL-encoded unsigned integer:
+An RSA public key consists of modulus `n` and public exponent `e`. JWK represents both values as Base64URL-encoded unsigned integers:
 
 ~~~json
 {
@@ -302,20 +302,20 @@ RSA public key gồm modulus n và public exponent e. JWK biểu diễn hai giá
 }
 ~~~
 
-AQAB thường biểu diễn số 65537. Không được coi mọi RSA key đều có exponent này; phải lấy giá trị thực từ key.
+`AQAB` commonly represents `65537`. Do not assume every RSA key uses this exponent; always extract the actual value from the key.
 
-### 6.2. Base64urlUInt
+### 6.2. `Base64urlUInt`
 
-RFC 7518 định nghĩa Base64urlUInt cho các số nguyên dương của JWK:
+RFC 7518 defines `Base64urlUInt` for positive integers in JWK:
 
-1. Biểu diễn số dưới dạng unsigned big-endian octet string.
-2. Dùng biểu diễn tối thiểu, không có leading zero octet thừa.
-3. Dùng Base64URL encode.
-4. Bỏ padding = theo quy tắc Base64URL.
+1. Represent the number as an unsigned big-endian octet string.
+2. Use the minimum representation, with no extra leading zero octets.
+3. Base64URL-encode it.
+4. Omit `=` padding per Base64URL rules.
 
-ASN.1 INTEGER lại là signed two's complement. Nếu byte cao nhất của một số dương có bit cao bằng 1, DER thêm byte 00 ở đầu để giữ dấu dương.
+ASN.1 `INTEGER`, on the other hand, is signed two's complement. If the most significant bit of a positive integer's top byte is 1, DER prepends a `00` byte to keep the sign positive.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ~~~text
 DER INTEGER content:
@@ -327,11 +327,11 @@ JWK Base64urlUInt input:
      A4 21 ...
 ~~~
 
-Chỉ bỏ byte 00 đầu khi parser xác định đó là byte sign-padding của INTEGER dương. Không cắt byte theo phỏng đoán hoặc xóa tất cả leading zero mà không xét kiểu dữ liệu.
+Only strip the leading `00` byte when the parser determines it is the sign-padding byte of a positive `INTEGER`. Never trim bytes by guesswork or delete all leading zeros without checking the data type.
 
-### 6.3. RSA private key
+### 6.3. RSA Private Key
 
-Mapping các thành phần:
+Component mapping:
 
 ~~~text
 PKCS#1 modulus          -> JWK n
@@ -344,26 +344,26 @@ PKCS#1 exponent2        -> JWK dq
 PKCS#1 coefficient      -> JWK qi
 ~~~
 
-Mỗi số nguyên được chuyển theo Base64urlUInt. Không Base64URL encode nguyên file DER hoặc OCTET STRING PKCS#8 rồi gán vào trường d.
+Each integer is converted via `Base64urlUInt`. Never Base64URL-encode an entire DER file or PKCS#8 `OCTET STRING` and assign it to `d`.
 
-### 6.4. Kiểm tra tính nhất quán RSA
+### 6.4. Checking RSA Consistency
 
-Sau khi chuyển đổi:
+After conversion:
 
-- Kiểm tra n = p × q với RSA hai prime.
-- Kiểm tra d, e và các tham số CRT thỏa quan hệ toán học.
-- Kiểm tra dp và dq tương ứng với private exponent modulo p-1 và q-1.
-- Kiểm tra qi đúng theo định nghĩa JWK/RFC.
-- Tạo public key từ private key và so sánh n, e.
-- Thử sign/verify bằng một test vector độc lập.
+- Check `n = p × q` for two-prime RSA.
+- Check that `d`, `e`, and CRT parameters satisfy the mathematical relations.
+- Check that `dp` and `dq` correspond to the private exponent modulo `p-1` and `q-1`.
+- Check that `qi` matches the JWK/RFC definition.
+- Derive the public key from the private key and compare `n`, `e`.
+- Test sign/verify with an independent test vector.
 
-Không tự sửa tham số sai bằng cách chỉ đổi thứ tự p và q mà không tính lại các giá trị liên quan.
+Do not attempt to fix invalid parameters simply by swapping `p` and `q` without recalculating related values.
 
-## 7. Mapping EC key sang JWK
+## 7. Mapping EC Keys to JWK
 
-### 7.1. EC public key
+### 7.1. EC Public Key
 
-EC public key gồm curve và điểm public Q = (x, y). EC JWK dùng:
+An EC public key consists of a curve and a public point `Q = (x, y)`. EC JWK uses:
 
 ~~~json
 {
@@ -374,52 +374,52 @@ EC public key gồm curve và điểm public Q = (x, y). EC JWK dùng:
 }
 ~~~
 
-### 7.2. Curve name và OID
+### 7.2. Curve Name and OID
 
-Trong SPKI hoặc SEC1, curve có thể được biểu diễn bằng OID. JWK dùng tên curve JOSE, ví dụ:
+In SPKI or SEC1, the curve may be represented by an OID. JWK uses JOSE curve names, for example:
 
-| JWK crv | Curve |
+| JWK `crv` | Curve |
 | --- | --- |
-| P-256 | NIST P-256 / secp256r1 |
-| P-384 | NIST P-384 / secp384r1 |
-| P-521 | NIST P-521 / secp521r1 |
+| `P-256` | NIST P-256 / secp256r1 |
+| `P-384` | NIST P-384 / secp384r1 |
+| `P-521` | NIST P-521 / secp521r1 |
 
-Không nhầm P-256 với một chuỗi OID hoặc tên curve tùy thư viện. Cần mapping rõ ràng và xác nhận đúng curve.
+Do not confuse `P-256` with an OID string or a library-specific curve name. Maintain an explicit mapping and verify the exact curve.
 
-### 7.3. Độ dài tọa độ cố định
+### 7.3. Fixed Coordinate Lengths
 
-x và y trong EC JWK là octet string có độ dài theo field size của curve:
+`x` and `y` in an EC JWK are octet strings sized to the curve's field size:
 
-| Curve | Độ dài x | Độ dài y |
+| Curve | `x` length | `y` length |
 | --- | ---: | ---: |
-| P-256 | 32 byte | 32 byte |
-| P-384 | 48 byte | 48 byte |
-| P-521 | 66 byte | 66 byte |
+| P-256 | 32 bytes | 32 bytes |
+| P-384 | 48 bytes | 48 bytes |
+| P-521 | 66 bytes | 66 bytes |
 
-Nếu số nguyên tọa độ ngắn hơn chiều dài yêu cầu, phải left-pad bằng byte 00 để đủ chiều dài. Không loại bỏ zero đầu của tọa độ như cách xử lý Base64urlUInt RSA.
+If a coordinate integer is shorter than the required length, left-pad it with `00` bytes to reach full length. Do not strip leading zeros from coordinates the way RSA `Base64urlUInt` does.
 
-Đây là khác biệt quan trọng:
+This is a critical distinction:
 
-- RSA n, e, d là Base64urlUInt với biểu diễn unsigned tối thiểu.
-- EC x, y, d dùng độ dài octet theo curve/field, có padding phù hợp.
+- RSA `n`, `e`, `d` are `Base64urlUInt` with minimal unsigned representation.
+- EC `x`, `y`, `d` use curve/field octet length with appropriate padding.
 
-### 7.4. EC private scalar
+### 7.4. EC Private Scalar
 
-EC JWK private key có trường d. Giá trị này phải được mã hóa theo độ dài phù hợp của curve và nằm trong miền scalar hợp lệ. Không lấy toàn bộ SEC1 DER hoặc PKCS#8 privateKey OCTET STRING làm d.
+An EC JWK private key has a `d` field. This value must be encoded at the curve's required length and lie within the valid scalar range. Never use the entire SEC1 DER or PKCS#8 `privateKey` `OCTET STRING` as `d`.
 
-Public point x, y phải tương ứng với private scalar d trên đúng curve. Nếu private structure không có public point, có thể cần derive public point bằng phép toán elliptic curve từ private scalar và curve.
+The public point `(x, y)` must correspond to private scalar `d` on the exact curve. If the private structure lacks the public point, derive the public point via elliptic curve point multiplication from the private scalar and curve.
 
-### 7.5. EC point trong SPKI
+### 7.5. EC Point in SPKI
 
-Public point thường được đặt trong BIT STRING theo point encoding, ví dụ uncompressed point bắt đầu bằng byte 04, tiếp theo là x và y. Byte 04 là tag của uncompressed point, không thuộc riêng tọa độ x hoặc y.
+The public point is typically placed inside a `BIT STRING` using point encoding—for example, an uncompressed point starts with byte `04`, followed by `x` and `y`. Byte `04` is the uncompressed-point tag and does not belong to either `x` or `y`.
 
-Không cắt chuỗi byte theo độ dài đoán mò. Hãy parse SPKI, xác định curve và point format, kiểm tra point hợp lệ trên curve rồi mới xuất x, y.
+Do not slice byte strings by guessed lengths. Parse SPKI, determine the curve and point format, validate that the point lies on the curve, and only then extract `x`, `y`.
 
-## 8. Mapping OKP và symmetric key
+## 8. Mapping OKP and Symmetric Keys
 
 ### 8.1. OKP
 
-JWK dùng kty=OKP cho các octet key pair như Ed25519:
+JWK uses `kty=OKP` for octet key pairs such as `Ed25519`:
 
 ~~~json
 {
@@ -429,7 +429,7 @@ JWK dùng kty=OKP cho các octet key pair như Ed25519:
 }
 ~~~
 
-Private JWK có thêm trường d:
+A private JWK adds `d`:
 
 ~~~json
 {
@@ -440,17 +440,17 @@ Private JWK có thêm trường d:
 }
 ~~~
 
-Với Ed25519, public key raw thường dài 32 byte và private seed theo định nghĩa JOSE cũng có độ dài 32 byte. Cấu trúc PKCS#8 có ASN.1 wrapper quanh key bytes; không copy toàn bộ DER hoặc wrapper bytes vào d.
+For `Ed25519`, the raw public key is typically 32 bytes and the private seed per JOSE is also 32 bytes. The PKCS#8 structure has an ASN.1 wrapper around the key bytes; never copy the full DER or wrapper bytes into `d`.
 
-### 8.2. Không nhầm Ed25519 với X25519
+### 8.2. Do Not Confuse `Ed25519` with `X25519`
 
-Ed25519 dùng cho chữ ký số; X25519 dùng cho key agreement. Cả hai có thể xuất hiện dưới dạng OKP nhưng crv và mục đích khác nhau.
+`Ed25519` is for digital signatures; `X25519` is for key agreement. Both can appear as `OKP`, but their `crv` and purpose differ.
 
-Không dùng public key X25519 để xác minh EdDSA hoặc dùng private key Ed25519 cho key agreement chỉ vì cùng thuộc họ Curve25519.
+Never use an `X25519` public key to verify EdDSA or an `Ed25519` private key for key agreement merely because both belong to the Curve25519 family.
 
 ### 8.3. Symmetric JWK
 
-JWK kty=oct dùng trường k để chứa raw symmetric key bytes:
+A `kty=oct` JWK uses the `k` field for raw symmetric key bytes:
 
 ~~~json
 {
@@ -460,100 +460,100 @@ JWK kty=oct dùng trường k để chứa raw symmetric key bytes:
 }
 ~~~
 
-Đây là secret. Không đưa JWK oct vào JWKS public. Không log, không gửi cho client không được phép và không lưu trong repository. Với HMAC, các bên xác minh cũng có khả năng ký vì cùng sở hữu secret; điều này khác với public-key signature.
+This is a secret. Never put `oct` JWKs into a public JWKS. Never log them, send them to unauthorized clients, or store them in a repository. With HMAC, verifying parties also gain signing capability because they share the secret; this differs from public-key signatures.
 
-## 9. Certificate X.509, SPKI và x5c
+## 9. X.509 Certificates, SPKI, and `x5c`
 
-### 9.1. Certificate không phải public key thuần
+### 9.1. A Certificate Is Not a Raw Public Key
 
-X.509 certificate chứa issuer và subject, validity period, serial number, SubjectPublicKeyInfo, extensions như Key Usage/Extended Key Usage/Basic Constraints và chữ ký của CA hoặc issuer certificate.
+An X.509 certificate contains issuer and subject, validity period, serial number, `SubjectPublicKeyInfo`, extensions such as Key Usage/Extended Key Usage/Basic Constraints, and a signature from the CA or issuer certificate.
 
-Public key nằm bên trong certificate, nhưng certificate còn mang các assertion về danh tính và trust chain. Trích public key từ certificate không đồng nghĩa đã xác minh certificate chain.
+The public key sits inside the certificate, but the certificate also carries identity assertions and a trust chain. Extracting the public key from a certificate does not equate to verifying the certificate chain.
 
-### 9.2. BEGIN CERTIFICATE
+### 9.2. `BEGIN CERTIFICATE`
 
-PEM label BEGIN CERTIFICATE thường chứa DER-encoded X.509 certificate. Không parse certificate như thể nó là SPKI hoặc PKCS#1 public key.
+The PEM label `BEGIN CERTIFICATE` normally contains a DER-encoded X.509 certificate. Do not parse a certificate as if it were SPKI or a PKCS#1 public key.
 
-Muốn lấy public key, cần parse certificate rồi trích SPKI. Đồng thời, nếu nghiệp vụ dựa vào certificate trust, phải xác minh chain, validity, revocation, name constraints và Key Usage theo policy.
+To obtain the public key, parse the certificate and extract SPKI. At the same time, if the business logic relies on certificate trust, validate the chain, validity, revocation, name constraints, and Key Usage per policy.
 
-### 9.3. JWK x5c
+### 9.3. JWK `x5c`
 
-Trường x5c trong JWK là một mảng certificate được mã hóa Base64 chuẩn, mỗi phần tử chứa DER certificate. Nó không dùng Base64URL encoding giống các trường n, e, x, y.
+The `x5c` field in JWK is an array of standard Base64-encoded certificates, where each element contains a DER certificate. It does not use Base64URL encoding like `n`, `e`, `x`, `y`.
 
-Điều cần nhớ:
+Key points:
 
-- x5c chứa certificate, không phải raw public key.
-- Certificate đầu tiên phải tương ứng với public key trong JWK theo profile áp dụng.
-- Certificate chain phải được xác minh riêng nếu hệ thống dựa vào PKI trust.
-- x5t và x5t#S256 là thumbprint của certificate, không phải JWK thumbprint.
+- `x5c` contains certificates, not raw public keys.
+- The first certificate must correspond to the public key in the JWK per the applicable profile.
+- The certificate chain must be verified separately if the system relies on PKI trust.
+- `x5t` and `x5t#S256` are certificate thumbprints, not JWK thumbprints.
 
-Không chuyển x5c sang n bằng cách Base64 decode. Phải parse certificate và lấy public key từ SPKI.
+Never convert `x5c` to `n` by merely Base64-decoding it. Parse the certificate and extract the public key from SPKI.
 
 ### 9.4. Certificate Key Usage
 
-Nếu public key đến từ certificate, kiểm tra Key Usage/Extended Key Usage theo mục đích. Certificate dành cho key encipherment hoặc client authentication không tự động phù hợp để ký JWT. Cần đối chiếu với policy issuer và token profile.
+If a public key comes from a certificate, verify Key Usage/Extended Key Usage against the intended purpose. A certificate issued for key encipherment or client authentication is not automatically suitable for JWT signing. Cross-check against issuer policy and the token profile.
 
-## 10. JWK thumbprint và kid
+## 10. JWK Thumbprint and `kid`
 
-### 10.1. JWK thumbprint
+### 10.1. JWK Thumbprint
 
-RFC 7638 định nghĩa cách tạo thumbprint từ tập thành viên JWK tối thiểu cần thiết cho từng loại khóa. Các thành viên được canonicalize theo thứ tự và quy tắc xác định, sau đó hash.
+RFC 7638 defines how to compute a thumbprint from the minimal set of JWK members required for each key type. The members are canonicalized in deterministic order and format, then hashed.
 
-Ví dụ, RSA thumbprint dùng các thành viên e, kty, n; EC dùng crv, kty, x, y; OKP dùng crv, kty, x.
+For example, an RSA thumbprint uses `e`, `kty`, `n`; EC uses `crv`, `kty`, `x`, `y`; OKP uses `crv`, `kty`, `x`.
 
-Không hash toàn bộ JSON text tùy ý rồi gọi đó là JWK thumbprint. Thứ tự thuộc tính, whitespace hoặc metadata có thể khác nhưng khóa vẫn giống nhau.
+Do not hash arbitrary JSON text and call it a JWK thumbprint. Member order, whitespace, or metadata can vary even for the exact same key.
 
-### 10.2. kid không nhất thiết là thumbprint
+### 10.2. `kid` Is Not Necessarily a Thumbprint
 
-kid là identifier do issuer chọn. Nó có thể được tạo từ thumbprint, nhưng không bắt buộc. Một issuer có thể dùng UUID, version hoặc ID quản lý khóa.
+`kid` is an identifier chosen by the issuer. It may be derived from a thumbprint, but is not required to be. An issuer may use a UUID, version, or key management ID.
 
-Nếu dùng thumbprint làm kid, dùng thuật toán hash và canonicalization đúng RFC, namespace theo issuer nếu cần, không tái sử dụng identifier cho key material khác và đảm bảo mọi producer/verifier tính giống nhau.
+If using a thumbprint as `kid`, use the RFC-compliant hash algorithm and canonicalization, namespace by issuer if needed, never reuse an identifier for different key material, and ensure all producers and verifiers compute it identically.
 
-### 10.3. Thumbprint không chứng minh nguồn gốc
+### 10.3. Thumbprints Do Not Prove Origin
 
-Thumbprint giúp nhận diện một public key một cách xác định. Nó không chứng minh key thuộc issuer đáng tin hoặc certificate chain hợp lệ.
+A thumbprint deterministically identifies a public key. It does not prove that the key belongs to a trusted issuer or has a valid certificate chain.
 
-Trust vẫn đến từ issuer configuration, JWKS URI đáng tin, TLS, signature verification và policy.
+Trust still comes from issuer configuration, trusted JWKS URI, TLS, signature verification, and policy.
 
-## 11. Base64, Base64URL và các lỗi byte thường gặp
+## 11. Base64, Base64URL, and Common Byte Pitfalls
 
-### 11.1. Base64 và Base64URL khác nhau
+### 11.1. Base64 and Base64URL Differ
 
-Base64URL thay hai ký tự:
+Base64URL replaces two characters:
 
 | Base64 | Base64URL |
 | --- | --- |
-| + | - |
-| / | _ |
+| `+` | `-` |
+| `/` | `_` |
 
-JOSE thường bỏ padding = trong Base64URL. PEM thường dùng Base64 chuẩn với padding theo quy tắc textual encoding.
+JOSE typically omits `=` padding in Base64URL. PEM typically uses standard Base64 with padding per textual encoding rules.
 
-Không dùng decoder Base64 chuẩn cho JWK field hoặc JWS compact segment mà không xử lý đúng Base64URL. Ngược lại, không dùng Base64URL decoder để parse PEM content nếu parser mong đợi Base64 chuẩn.
+Do not use a standard Base64 decoder on JWK fields or JWS compact segments without handling Base64URL properly. Conversely, do not use a Base64URL decoder to parse PEM content if the parser expects standard Base64.
 
-### 11.2. Padding và độ dài
+### 11.2. Padding and Length
 
-Base64 chuẩn có thể có = padding. Base64URL trong JOSE thường được biểu diễn không padding. Decoder cần xử lý theo format và từ chối encoding sai quy tắc.
+Standard Base64 may have `=` padding. Base64URL in JOSE is normally represented unpadded. Decoders must enforce format rules and reject malformed encodings.
 
-Không tự thêm/bỏ padding bằng chuỗi thao tác không kiểm tra độ dài. Một decoder quá dễ dãi có thể che giấu dữ liệu bị cắt hoặc lỗi truyền tải.
+Never blindly add or strip padding without validating length. An overly permissive decoder can mask truncated data or transmission corruption.
 
-### 11.3. Leading zero không giống nhau ở mọi kiểu
+### 11.3. Leading Zeros Differ Across Types
 
-- ASN.1 INTEGER dương có thể có sign-padding 00.
-- RSA JWK Base64urlUInt dùng biểu diễn unsigned tối thiểu.
-- EC coordinate cần độ dài cố định và có thể phải giữ/pad zero ở đầu.
-- Raw Ed25519 key có độ dài cố định theo thuật toán.
+- Positive ASN.1 `INTEGER`s may have a `00` sign-padding byte.
+- RSA JWK `Base64urlUInt` uses minimal unsigned representation.
+- EC coordinates require fixed length and may need leading zeros preserved/padded.
+- Raw `Ed25519` keys have fixed algorithm-defined length.
 
-Một hàm trim leading zero dùng chung cho mọi loại key có thể làm hỏng EC coordinate hoặc raw key.
+A shared leading-zero trimming helper used across all key types can corrupt EC coordinates or raw keys.
 
-### 11.4. Không nhầm DER bytes với Base64 text
+### 11.4. Do Not Confuse DER Bytes with Base64 Text
 
-Một file PEM là text; DER là binary. Nếu Base64 encode toàn bộ file PEM, kết quả là Base64 của các ký tự BEGIN/END và nội dung Base64, không phải DER key. JWK field phải nhận đúng key component bytes, không phải file container.
+A PEM file is text; DER is binary. If you Base64-encode an entire PEM file, the result is Base64 of the `BEGIN`/`END` lines and the Base64 text, not a DER key. JWK fields must receive the exact key component bytes, not the file container.
 
-## 12. Chữ ký ECDSA DER và chữ ký JWS
+## 12. ECDSA DER Signatures vs. JWS Signatures
 
-### 12.1. Đây là lỗi liên thông rất phổ biến
+### 12.1. A Very Common Interoperability Failure
 
-Nhiều API mật mã trả chữ ký ECDSA ở dạng ASN.1 DER:
+Many cryptographic APIs return ECDSA signatures in ASN.1 DER format:
 
 ~~~text
 SEQUENCE {
@@ -562,29 +562,29 @@ SEQUENCE {
 }
 ~~~
 
-Trong khi JWS theo RFC 7515 và RFC 7518 yêu cầu ECDSA signature ở dạng raw fixed-width:
+Meanwhile, JWS per RFC 7515 and RFC 7518 requires ECDSA signatures in raw fixed-width format:
 
 ~~~text
 R || S
 ~~~
 
-Hai định dạng chứa cùng giá trị toán học r và s, nhưng byte representation khác nhau. Không thể đặt trực tiếp chữ ký DER vào JWS signature segment.
+The two formats carry the same mathematical values `r` and `s`, but their byte representations differ. You cannot place a DER signature directly into a JWS signature segment.
 
-### 12.2. Độ dài JOSE signature
+### 12.2. JOSE Signature Lengths
 
-| JWS algorithm | Curve | Độ dài R | Độ dài S | Tổng chữ ký |
+| JWS algorithm | Curve | R length | S length | Total signature |
 | --- | --- | ---: | ---: | ---: |
-| ES256 | P-256 | 32 byte | 32 byte | 64 byte |
-| ES384 | P-384 | 48 byte | 48 byte | 96 byte |
-| ES512 | P-521 | 66 byte | 66 byte | 132 byte |
+| ES256 | P-256 | 32 bytes | 32 bytes | 64 bytes |
+| ES384 | P-384 | 48 bytes | 48 bytes | 96 bytes |
+| ES512 | P-521 | 66 bytes | 66 bytes | 132 bytes |
 
-Độ dài là cố định theo curve, không theo độ dài INTEGER DER thực tế.
+Lengths are fixed per curve, not determined by the actual DER `INTEGER` length.
 
-### 12.3. DER INTEGER có thể thêm byte 00
+### 12.3. DER `INTEGER` May Add a `00` Byte
 
-Trong DER, INTEGER là signed. Nếu bit cao nhất của số dương bằng 1, một byte 00 được thêm để biểu diễn số dương.
+In DER, `INTEGER` is signed. If the top bit of a positive integer's first byte is 1, a `00` byte is prepended to keep the value positive.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~text
 DER INTEGER r:
@@ -596,204 +596,204 @@ JOSE R:
   A8 ... (left-padded after valid integer parsing)
 ~~~
 
-Quy trình chuyển DER sang JOSE:
+Procedure to convert DER to JOSE:
 
-1. Parse DER SEQUENCE.
-2. Xác nhận có đúng hai INTEGER dương r và s.
-3. Xác nhận 1 <= r,s < curve_order.
-4. Chuyển mỗi số sang unsigned big-endian.
-5. Bỏ sign-padding theo quy tắc ASN.1 parser.
-6. Left-pad mỗi giá trị tới độ dài cố định của curve.
-7. Nối R và S.
+1. Parse the DER `SEQUENCE`.
+2. Require exactly two positive `INTEGER`s `r` and `s`.
+3. Require `1 <= r,s < curve_order`.
+4. Convert each number to unsigned big-endian.
+5. Strip sign-padding per ASN.1 parser rules.
+6. Left-pad each value to the curve's fixed width.
+7. Concatenate `R` and `S`.
 
-Không cắt byte đầu hoặc cuối tùy tiện. Không chấp nhận INTEGER âm, giá trị ngoài miền hoặc DER không canonical.
+Do not slice leading or trailing bytes arbitrarily. Reject negative `INTEGER`s, out-of-range values, and non-canonical DER.
 
-### 12.4. Chuyển JOSE R||S về DER
+### 12.4. Converting JOSE `R||S` Back to DER
 
-Khi thư viện verify ECDSA chỉ nhận DER:
+When an ECDSA verification library accepts only DER:
 
-1. Base64URL-decode JWS signature segment.
-2. Kiểm tra tổng độ dài đúng với curve.
-3. Tách hai nửa R và S có độ dài cố định.
-4. Parse mỗi nửa thành unsigned integer.
-5. Kiểm tra miền 1..n-1.
-6. Mã hóa mỗi giá trị thành ASN.1 positive INTEGER theo DER, thêm sign-padding khi cần.
-7. Đóng gói thành DER SEQUENCE.
-8. Đưa DER signature vào API verify.
+1. Base64URL-decode the JWS signature segment.
+2. Verify the total length matches the curve.
+3. Split into fixed-width `R` and `S` halves.
+4. Parse each half as an unsigned integer.
+5. Verify range `1..n-1`.
+6. Encode each value as a canonical ASN.1 DER positive `INTEGER`, adding sign-padding when needed.
+7. Wrap in a DER `SEQUENCE`.
+8. Pass the DER signature to the verify API.
 
-Đây là chuyển đổi encoding, không phải thay đổi chữ ký toán học.
+This is an encoding conversion, not a change to the mathematical signature.
 
-### 12.5. RSA và EdDSA không dùng dạng ECDSA DER
+### 12.5. RSA and EdDSA Do Not Use ECDSA DER Format
 
-JWS RSA signature segment chứa raw RSA signature octets với độ dài theo modulus. Không bọc nó vào ASN.1 ECDSA SEQUENCE.
+A JWS RSA signature segment contains raw RSA signature octets of modulus length. Never wrap it in an ASN.1 ECDSA `SEQUENCE`.
 
-Ed25519 signature là raw signature bytes theo thuật toán EdDSA, thường dài 64 byte. Không chuyển thành cặp INTEGER DER.
+An `Ed25519` signature is raw signature bytes per EdDSA, typically 64 bytes. Never convert it into a pair of DER `INTEGER`s.
 
-Phải biết thuật toán JWS trước khi chọn signature encoding adapter.
+Always identify the JWS algorithm before selecting a signature encoding adapter.
 
-## 13. Các lỗi chuyển đổi thường gặp
+## 13. Common Conversion Mistakes
 
-| Lỗi | Nguyên nhân | Triệu chứng |
+| Mistake | Cause | Symptom |
 | --- | --- | --- |
-| Đưa PKCS#1 vào parser chỉ nhận SPKI | Nhầm RSA PUBLIC KEY với PUBLIC KEY | Parse error hoặc thiếu algorithm identifier |
-| Đổi PEM label bằng sửa text | Không chuyển cấu trúc ASN.1 | ASN.1 parse failure |
-| Đưa DER private key vào JWK d | Nhầm container với key component | Key import fail hoặc key sai |
-| Dùng Base64 thay Base64URL | Nhầm alphabet/padding | Decode fail hoặc bytes khác |
-| Không xử lý RSA INTEGER sign byte | Nhầm signed ASN.1 với unsigned JWK | Modulus/exponent sai |
-| Trim zero của EC coordinate | Dùng quy tắc RSA cho EC | Public point sai hoặc import fail |
-| Không xác định curve | Mất OID/parameters | Coordinate không khớp độ dài hoặc sai curve |
-| Đưa EC DER signature thẳng vào JWS | Nhầm DER SEQUENCE với R||S | Signature verify fail |
-| Đưa JWS R||S vào API chỉ nhận DER | Thiếu adapter | ASN.1 decode error |
-| Dùng Ed25519 key như X25519 | Nhầm mục đích curve | Operation không tương thích |
-| Đưa certificate DER vào trường n | Nhầm certificate với public key | JWK sai cấu trúc |
-| Đưa x5c Base64 vào Base64URL decoder | Nhầm encoding | Certificate bytes sai |
-| Công bố private JWK | Không phân biệt public/private members | Lộ khả năng ký hoặc giải mã |
-| Không kiểm tra cặp public/private | Chỉ kiểm tra parse | Verify fail dù import thành công |
-| Mất metadata thuật toán | Chỉ chuyển key bytes | Algorithm/profile mismatch |
+| Feeding PKCS#1 into an SPKI-only parser | Confusing `RSA PUBLIC KEY` with `PUBLIC KEY` | Parse error or missing algorithm identifier |
+| Changing PEM labels by text editing | Not converting ASN.1 structure | ASN.1 parse failure |
+| Putting DER private key into JWK `d` | Confusing container with key component | Key import failure or wrong key |
+| Using Base64 instead of Base64URL | Mixing up alphabets/padding | Decode failure or wrong bytes |
+| Ignoring RSA `INTEGER` sign byte | Confusing signed ASN.1 with unsigned JWK | Wrong modulus/exponent |
+| Trimming zeros from EC coordinates | Applying RSA rule to EC | Wrong public point or import failure |
+| Missing curve identification | Lost OID/parameters | Coordinate length mismatch or wrong curve |
+| Putting EC DER signature directly into JWS | Confusing DER `SEQUENCE` with `R\|\|S` | Signature verification failure |
+| Feeding JWS `R\|\|S` into DER-only API | Missing adapter | ASN.1 decode error |
+| Using `Ed25519` key as `X25519` | Confusing curve purposes | Incompatible operation |
+| Putting certificate DER into `n` | Confusing certificate with public key | Malformed JWK structure |
+| Passing `x5c` Base64 to Base64URL decoder | Confusing encodings | Corrupted certificate bytes |
+| Publishing private JWK | Not separating public/private members | Exposes signing or decryption capability |
+| Not verifying public/private pair match | Only checking parse success | Verification fails despite successful import |
+| Losing algorithm metadata | Converting only key bytes | Algorithm/profile mismatch |
 
-## 14. Chuyển đổi bằng OpenSSL
+## 14. Converting with OpenSSL
 
-### 14.1. Xác định loại file trước
+### 14.1. Identify the File Type First
 
-Có thể kiểm tra PEM label bằng cách đọc phần đầu file. Sau đó dùng lệnh phù hợp để parse cấu trúc. Không dựa vào extension .pem, .key, .pub hoặc .der để đoán loại dữ liệu.
+Check the PEM label by inspecting the top of the file. Then use the appropriate command to parse the structure. Never rely on `.pem`, `.key`, `.pub`, or `.der` extensions to guess the data type.
 
-### 14.2. Export public key dạng SPKI PEM
+### 14.2. Export Public Key as SPKI PEM
 
-Từ private key:
+From a private key:
 
 ~~~bash
 openssl pkey -in private-key.pem -pubout -out public-key.pem
 ~~~
 
-Lệnh pubout xuất public key. Output thông thường dùng SPKI với PEM label BEGIN PUBLIC KEY.
+The `-pubout` flag outputs the public key. The standard output uses SPKI with the PEM label `BEGIN PUBLIC KEY`.
 
-### 14.3. Chuyển SPKI PEM sang DER
+### 14.3. Convert SPKI PEM to DER
 
 ~~~bash
 openssl pkey -pubin -in public-key.pem -outform DER -out public-key.der
 ~~~
 
-### 14.4. Chuyển SPKI DER sang PEM
+### 14.4. Convert SPKI DER to PEM
 
 ~~~bash
 openssl pkey -pubin -inform DER -in public-key.der -pubout -out public-key.pem
 ~~~
 
-### 14.5. Chuyển private key sang PKCS#8 DER
+### 14.5. Convert Private Key to PKCS#8 DER
 
-Với private key đầu vào được OpenSSL hỗ trợ:
+For an input private key supported by OpenSSL:
 
 ~~~bash
 openssl pkcs8 -topk8 -nocrypt -in private-key.pem -outform DER -out private-pkcs8.der
 ~~~
 
-Tùy chọn nocrypt tạo PKCS#8 không mã hóa. File output vẫn là private key nhạy cảm; bảo vệ quyền file và nơi lưu trữ.
+The `-nocrypt` option creates an unencrypted PKCS#8 file. The output file remains a sensitive private key; protect file permissions and storage locations.
 
-Để tạo PKCS#8 PEM được mã hóa, dùng tùy chọn mã hóa và passphrase theo policy của môi trường. Không đặt passphrase trực tiếp trong command line hoặc shell history.
+To create an encrypted PKCS#8 PEM, use encryption flags and passphrases per environment policy. Never place passphrases directly on the command line or in shell history.
 
-### 14.6. Đọc PKCS#8 DER thành PEM
+### 14.6. Convert PKCS#8 DER to PEM
 
 ~~~bash
 openssl pkcs8 -inform DER -in private-pkcs8.der -nocrypt -out private-pkcs8.pem
 ~~~
 
-Nếu file được mã hóa, cần cung cấp passphrase theo cơ chế an toàn mà OpenSSL hỗ trợ.
+If the file is encrypted, supply the passphrase through a secure mechanism supported by OpenSSL.
 
-### 14.7. Chuyển RSA private key PKCS#1 sang PKCS#8
+### 14.7. Convert PKCS#1 RSA Private Key to PKCS#8
 
 ~~~bash
 openssl pkcs8 -topk8 -in rsa-private-pkcs1.pem -nocrypt -out rsa-private-pkcs8.pem
 ~~~
 
-### 14.8. Xuất RSA private key dạng truyền thống PKCS#1
+### 14.8. Export RSA Private Key in Traditional PKCS#1 Format
 
 ~~~bash
 openssl rsa -in rsa-private-pkcs8.pem -traditional -out rsa-private-pkcs1.pem
 ~~~
 
-Lệnh chỉ áp dụng cho RSA. Không dùng openssl rsa để chuyển EC hoặc OKP key.
+This command applies only to RSA. Do not use `openssl rsa` to convert EC or OKP keys.
 
-### 14.9. Trích public key từ certificate
+### 14.9. Extract Public Key from a Certificate
 
 ~~~bash
 openssl x509 -in certificate.pem -pubkey -noout -out public-key.pem
 ~~~
 
-Lệnh trích SPKI public key. Nó không tự xác minh certificate chain, hostname, validity hoặc revocation.
+This command extracts the SPKI public key. It does not validate the certificate chain, hostname, validity, or revocation.
 
-### 14.10. Kiểm tra cấu trúc DER
+### 14.10. Inspect DER Structure
 
 ~~~bash
 openssl asn1parse -inform DER -in public-key.der -i
 ~~~
 
-Lệnh giúp xem cấu trúc ASN.1. Không dùng output này như bằng chứng key thuộc issuer tin cậy.
+This command helps inspect the ASN.1 structure. Do not treat its output as proof that the key belongs to a trusted issuer.
 
-### 14.11. Kiểm tra key
+### 14.11. Check Key Consistency
 
 ~~~bash
 openssl pkey -in private-key.pem -check -noout
 openssl pkey -pubin -in public-key.pem -pubcheck -noout
 ~~~
 
-Tùy phiên bản OpenSSL và loại key, một số tùy chọn có thể khác. Hãy kiểm tra help của phiên bản đang dùng và chạy trong môi trường test trước khi áp dụng vào pipeline.
+Depending on the OpenSSL version and key type, some flags may vary. Check the help output for your version and test in a non-production environment before putting commands into pipelines.
 
-### 14.12. OpenSSL không biến mọi key thành JWK bằng đổi format
+### 14.12. OpenSSL Does Not Turn Every Key into JWK by Format Conversion Alone
 
-Các lệnh trên xử lý PEM/DER và cấu trúc khóa. Để tạo JWK/JWKS, cần parser JOSE hoặc công cụ được kiểm chứng hiểu đúng thuật toán và mapping RFC. Không tự lấy output text rồi cắt chuỗi để tạo JSON key.
+The commands above handle PEM/DER and key structures. To generate JWK/JWKS, use a verified JOSE parser or tool that understands the exact RFC algorithms and mappings. Never slice text output manually to construct JSON keys.
 
-## 15. Quy trình chuyển đổi an toàn
+## 15. Safe Conversion Workflow
 
-### 15.1. Bước 1: nhận diện nguồn
+### 15.1. Step 1: Identify the Source
 
-Ghi nhận PEM label hoặc loại DER dự kiến, thuật toán và loại key, curve/key size, private hay public, có mã hóa hay không, nguồn phát hành và mục đích sử dụng, key ID hiện tại và token profile liên quan.
+Record the PEM label or expected DER type, algorithm and key type, curve/key size, private vs. public, encryption status, issuing source and intended usage, current key ID, and related token profile.
 
-Nếu không xác định được cấu trúc, dừng chuyển đổi và xác minh nguồn. Không thử hàng loạt parser trên dữ liệu production không rõ nguồn.
+If the structure cannot be determined, halt conversion and verify the source. Never try parsers sequentially on untrusted or unidentified production data.
 
-### 15.2. Bước 2: parse nghiêm ngặt
+### 15.2. Step 2: Strict Parsing
 
-Parser phải xác nhận cấu trúc ASN.1, thuật toán, tham số và thành phần bắt buộc. Từ chối PEM label không phù hợp với nội dung, Base64 lỗi, DER không canonical hoặc bị cắt, dữ liệu thừa ngoài cấu trúc cho phép, key size/curve ngoài policy, private key thiếu tham số bắt buộc và certificate/key material không hợp lệ.
+The parser must validate the ASN.1 structure, algorithm, parameters, and mandatory components. Reject mismatched PEM labels, malformed Base64, non-canonical or truncated DER, trailing data outside allowed structures, out-of-policy key sizes/curves, private keys missing required parameters, and invalid certificate/key material.
 
-### 15.3. Bước 3: chuẩn hóa public key
+### 15.3. Step 3: Normalize the Public Key
 
-Trích public key ở dạng SPKI hoặc key object đã parse. Kiểm tra thuật toán và tham số. Nếu chuyển sang JWK, tạo public members đúng loại key.
+Extract the public key as SPKI or a parsed key object. Verify the algorithm and parameters. If converting to JWK, emit the public members matching the key type.
 
-Không đưa private members vào JWKS public. Nếu cần private JWK cho một hệ thống nội bộ, lưu trong secret vault/KMS và áp dụng quyền truy cập nghiêm ngặt.
+Never include private members in a public JWKS. If a private JWK is needed by an internal system, store it in a secret vault/KMS with strict access controls.
 
-### 15.4. Bước 4: xác minh tính tương đương
+### 15.4. Step 4: Verify Equivalence
 
-Sau khi chuyển đổi:
+After conversion:
 
-1. Import key ở định dạng đích.
-2. Xuất lại public key theo một định dạng chuẩn.
-3. So sánh key material hoặc JWK thumbprint theo RFC.
-4. Kiểm tra thuật toán và curve/key size.
-5. Thử sign/verify bằng test vector độc lập.
-6. Kiểm tra các bên triển khai khác nhau cho cùng kết quả.
+1. Import the key in the target format.
+2. Re-export the public key in a canonical format.
+3. Compare key material or RFC JWK thumbprint.
+4. Verify algorithm and curve/key size.
+5. Test sign/verify using an independent test vector.
+6. Confirm different implementations produce identical results.
 
-Không chỉ so sánh file bytes vì PEM wrapping, DER container hoặc metadata có thể khác dù cùng logical key.
+Do not compare raw file bytes alone, because PEM wrapping, DER containers, or metadata can differ for the same logical key.
 
-### 15.5. Bước 5: bảo vệ private key trong quá trình chuyển
+### 15.5. Step 5: Protect Private Keys During Conversion
 
-- Thực hiện trong môi trường có kiểm soát.
-- Hạn chế quyền đọc file input/output.
-- Không ghi private key vào log, terminal transcript, ticket hoặc chat.
-- Không đặt passphrase trong command line.
-- Xóa file tạm theo policy và kiểm soát snapshot/backup.
-- Ưu tiên HSM/KMS/secret manager cho private key production.
-- Chỉ phân phối public key qua JWKS hoặc kênh đã xác thực.
+- Perform conversions in a controlled environment.
+- Restrict read permissions on input/output files.
+- Never write private keys into logs, terminal transcripts, tickets, or chat.
+- Never pass passphrases on the command line.
+- Delete temporary files per policy and audit snapshots/backups.
+- Prefer HSM/KMS/secret managers for production private keys.
+- Distribute public keys only via JWKS or authenticated channels.
 
-### 15.6. Bước 6: di trú và rotation
+### 15.6. Step 6: Migration and Rotation
 
-Nếu chuyển định dạng mà không đổi key material, kid và trust metadata cần được quản lý nhất quán. Nếu đồng thời thay key material, dùng kid mới và thực hiện rotation có overlap theo policy.
+If changing formats without changing key material, `kid` and trust metadata must remain consistent. If replacing key material at the same time, assign a new `kid` and perform rotation with an overlap window per policy.
 
-Không tái sử dụng kid cho một key khác chỉ vì file mới có cùng tên.
+Never reuse a `kid` for a different key merely because the new file shares the same filename.
 
-## 16. PEM/DER/JWK trong quy trình phát hành và xác minh JWT
+## 16. PEM/DER/JWK in the JWT Issuance and Verification Workflow
 
 ### 16.1. Issuer
 
-Issuer có thể giữ private key trong KMS/HSM hoặc key store bảo vệ. Thư viện ký có thể nhận key object hoặc một định dạng private key được hỗ trợ, sau đó tạo JWS compact token.
+The issuer may keep the private key in a KMS/HSM or protected key store. The signing library accepts a key object or a supported private key format and generates a JWS compact token.
 
 ~~~text
 Private key (protected)
@@ -813,47 +813,47 @@ JWK public representation
 JWKS endpoint
 ~~~
 
-Không đưa private key vào JWKS công khai. Không cần công bố private PEM hoặc private JWK cho resource server.
+Never put private keys in a public JWKS. Never expose private PEM or private JWK to resource servers.
 
-### 16.2. Resource server
+### 16.2. Resource Server
 
-Resource server tải JWKS từ issuer đã tin cậy, parse public JWK, chọn key theo kid và xác minh chữ ký. Key format chuyển đổi phải giữ đúng thuật toán và key material.
+The resource server fetches JWKS from a trusted issuer, parses public JWKs, selects keys by `kid`, and verifies signatures. Format conversions must preserve the exact algorithm and key material.
 
-Nếu thư viện chỉ nhận PEM/DER, có thể chuyển public JWK thành key object rồi xuất SPKI PEM/DER hoặc dùng API import JWK. Không được tạo PEM bằng cách Base64URL decode trường n rồi thêm label PUBLIC KEY; RSA SPKI còn cần ASN.1 wrapper và AlgorithmIdentifier.
+If a library only accepts PEM/DER, convert the public JWK into a key object and export SPKI PEM/DER, or use a JWK import API. Never build a PEM by Base64URL-decoding `n` and adding a `PUBLIC KEY` label; RSA SPKI also requires the ASN.1 wrapper and `AlgorithmIdentifier`.
 
-### 16.3. Các lớp dữ liệu cần phân biệt
+### 16.3. Data Layers to Distinguish
 
-| Lớp | Ví dụ | Vai trò |
+| Layer | Example | Role |
 | --- | --- | --- |
-| Key material | RSA n/e/d hoặc EC d/x/y | Giá trị mật mã |
-| ASN.1 structure | PKCS#1, PKCS#8, SPKI, SEC1 | Cấu trúc đóng gói key |
-| Encoding | DER | Mã hóa ASN.1 thành bytes |
+| Key material | RSA `n`/`e`/`d` or EC `d`/`x`/`y` | Cryptographic values |
+| ASN.1 structure | PKCS#1, PKCS#8, SPKI, SEC1 | Key packaging structure |
+| Encoding | DER | Encodes ASN.1 into bytes |
 | Textual armor | PEM | Base64 + label |
-| JOSE representation | JWK/JWKS | JSON representation cho key |
-| Signature representation | JWS signature segment | Byte format do thuật toán JOSE quy định |
+| JOSE representation | JWK/JWKS | JSON representation for keys |
+| Signature representation | JWS signature segment | Byte format defined by JOSE algorithm |
 
-Một lỗi liên thông thường xảy ra khi nhầm một lớp với lớp khác, ví dụ lấy toàn bộ DER container làm key material hoặc dùng chữ ký DER thay chữ ký JWS raw.
+Interoperability errors commonly arise from confusing one layer with another—such as treating an entire DER container as key material or using a DER signature instead of a raw JWS signature.
 
-## 17. Kiểm thử tương thích giữa các thư viện và nền tảng
+## 17. Cross-Library and Cross-Platform Compatibility Testing
 
-### 17.1. Kiểm thử import/export
+### 17.1. Import/Export Testing
 
-Với mỗi loại key cần hỗ trợ:
+For every supported key type:
 
 - Import PEM PKCS#8.
-- Import RSA PKCS#1 nếu profile yêu cầu.
-- Import EC SEC1 nếu profile yêu cầu.
+- Import RSA PKCS#1 if required by profile.
+- Import EC SEC1 if required by profile.
 - Import SPKI public key.
-- Parse X.509 certificate và trích SPKI.
+- Parse X.509 certificate and extract SPKI.
 - Parse JWK/JWKS.
-- Export lại JWK hoặc SPKI.
-- So sánh public key thumbprint.
+- Re-export JWK or SPKI.
+- Compare public key thumbprints.
 
-Ghi rõ format nào là bắt buộc và format nào chỉ hỗ trợ để tương thích legacy.
+Document which formats are mandatory and which are supported solely for legacy compatibility.
 
-### 17.2. Kiểm thử sign/verify cross-format
+### 17.2. Cross-Format Sign/Verify Testing
 
-Tạo key test một lần, export qua các format và dùng nhiều implementation:
+Generate a test key once, export it across formats, and test with multiple implementations:
 
 ~~~text
 Key fixture
@@ -876,143 +876,143 @@ Key fixture
       Implementation C verifies
 ~~~
 
-Kiểm tra cả chiều ngược lại: token được ký bởi implementation B phải được A/C xác minh. Dùng message và test vectors cố định để kết quả có thể tái lập.
+Also test the reverse direction: tokens signed by implementation B must verify in A and C. Use fixed messages and test vectors so results are reproducible.
 
-### 17.3. Kiểm thử ECDSA đặc biệt
+### 17.3. Specific ECDSA Testing
 
-Với ES256/ES384/ES512:
+For `ES256`/`ES384`/`ES512`:
 
-- Chữ ký DER từ crypto API phải được chuyển sang R||S trước khi tạo JWS.
-- Chữ ký JWS R||S phải được chuyển sang DER nếu API verify yêu cầu DER.
-- Kiểm tra độ dài chính xác 64/96/132 byte.
-- Kiểm tra trường hợp INTEGER DER có sign-padding.
-- Kiểm tra trường hợp R hoặc S cần left-padding.
-- Từ chối signature length sai hoặc scalar ngoài miền.
+- DER signatures from cryptographic APIs must be converted to `R||S` before creating JWS.
+- JWS `R||S` signatures must be converted to DER if the verify API requires DER.
+- Verify exact lengths of 64/96/132 bytes.
+- Test cases where DER `INTEGER`s have sign-padding.
+- Test cases where `R` or `S` requires left-padding.
+- Reject invalid signature lengths or out-of-range scalars.
 
-### 17.4. Kiểm thử sai định dạng
+### 17.4. Malformed Format Testing
 
-Tạo fixture lỗi:
+Create negative fixtures:
 
-- PEM label đúng nhưng Base64 hỏng.
-- PEM label không khớp ASN.1 structure.
-- DER bị cắt hoặc có trailing bytes.
-- PKCS#1 đưa vào parser SPKI.
-- PKCS#8 encrypted với passphrase sai.
-- RSA JWK có leading zero sai quy tắc.
-- EC coordinate thiếu padding hoặc sai độ dài.
-- Curve OID không hỗ trợ.
-- Ed25519 và X25519 bị tráo.
-- JWK public chứa private fields ngoài policy.
-- x5c dùng nhầm Base64URL.
-- ECDSA DER signature được đặt trực tiếp vào JWS.
+- Correct PEM label with corrupted Base64.
+- PEM label mismatching the ASN.1 structure.
+- Truncated DER or DER with trailing bytes.
+- PKCS#1 passed to an SPKI parser.
+- Encrypted PKCS#8 with wrong passphrase.
+- RSA JWK with invalid leading zeros.
+- EC coordinates missing padding or wrong length.
+- Unsupported curve OID.
+- `Ed25519` and `X25519` swapped.
+- Public JWK containing private fields against policy.
+- `x5c` mistakenly encoded with Base64URL.
+- ECDSA DER signature placed directly in JWS.
 
-Kết quả mong đợi là reject rõ ràng, không fallback sang parse lỏng lẻo hoặc tự sửa dữ liệu không có căn cứ.
+The expected outcome is explicit rejection, never falling back to permissive parsing or silently mutating unverified data.
 
-## 18. Ma trận tương thích định dạng
+## 18. Format Compatibility Matrix
 
-| Nguồn | Đích | Điều kiện quan trọng |
+| Source | Target | Critical conditions |
 | --- | --- | --- |
-| RSA PKCS#1 private PEM | PKCS#8 private PEM | Giữ đúng n/e/d/p/q và CRT parameters |
-| RSA PKCS#8 DER | RSA private key object | Parse wrapper và inner key structure |
-| RSA SPKI DER | RSA public JWK | Parse AlgorithmIdentifier, lấy n/e, Base64urlUInt |
-| RSA PKCS#1 public DER | SPKI DER | Thêm wrapper AlgorithmIdentifier đúng |
-| EC SEC1 PEM | EC JWK | Xác định curve, scalar d, point x/y |
-| EC SPKI DER | EC JWK | Parse curve OID và public point |
-| Ed25519 PKCS#8 | OKP JWK | Lấy đúng seed/public raw bytes, không dùng wrapper DER |
-| X.509 certificate | Public JWK | Trích SPKI; kiểm tra certificate trust riêng |
-| JWK RSA public | SPKI PEM | Tạo ASN.1 SPKI wrapper, không chỉ Base64 decode n |
-| JWK EC public | SPKI DER | Tạo AlgorithmIdentifier và EC point encoding |
-| JWS ECDSA R||S | Crypto API DER | Parse fixed-width halves và encode ASN.1 DER |
-| Crypto API ECDSA DER | JWS R||S | Parse INTEGERs, validate range, left-pad và concatenate |
+| RSA PKCS#1 private PEM | PKCS#8 private PEM | Preserve exact `n`/`e`/`d`/`p`/`q` and CRT parameters |
+| RSA PKCS#8 DER | RSA private key object | Parse wrapper and inner key structure |
+| RSA SPKI DER | RSA public JWK | Parse `AlgorithmIdentifier`, extract `n`/`e`, `Base64urlUInt` |
+| RSA PKCS#1 public DER | SPKI DER | Add exact `AlgorithmIdentifier` wrapper |
+| EC SEC1 PEM | EC JWK | Identify curve, scalar `d`, point `x`/`y` |
+| EC SPKI DER | EC JWK | Parse curve OID and public point |
+| Ed25519 PKCS#8 | OKP JWK | Extract raw seed/public bytes, not DER wrapper |
+| X.509 certificate | Public JWK | Extract SPKI; validate certificate trust separately |
+| JWK RSA public | SPKI PEM | Construct ASN.1 SPKI wrapper, not just Base64-decode `n` |
+| JWK EC public | SPKI DER | Construct `AlgorithmIdentifier` and EC point encoding |
+| JWS ECDSA `R\|\|S` | Crypto API DER | Parse fixed-width halves and encode ASN.1 DER |
+| Crypto API ECDSA DER | JWS `R\|\|S` | Parse `INTEGER`s, validate range, left-pad, and concatenate |
 
-## 19. Lỗi thường gặp và cách xử lý
+## 19. Common Errors and Resolutions
 
-| Lỗi | Nguyên nhân | Cách xử lý |
+| Error | Cause | Resolution |
 | --- | --- | --- |
-| Dựa vào extension file | .pem/.der không chỉ cấu trúc | Kiểm tra label và parse ASN.1 |
-| Đổi label bằng sửa text | Không chuyển cấu trúc | Dùng converter hiểu PKCS format |
-| Nhầm SPKI và PKCS#1 | Hai ASN.1 wrapper khác nhau | Xác định parser yêu cầu loại nào |
-| Nhầm PKCS#8 và PKCS#1 | Wrapper tổng quát so với RSA-specific | Chuyển đổi cấu trúc rõ ràng |
-| Nhầm SEC1 và PKCS#8 | EC private format khác nhau | Parse đúng curve/AlgorithmIdentifier |
-| Decode Base64 nhưng không validate DER | Chỉ kiểm tra lớp encoding | Parse ASN.1 và kiểm tra cấu trúc |
-| Dùng Base64URL cho PEM | Nhầm hai alphabet | Chọn decoder theo format |
-| Cắt byte zero đầu tùy tiện | Không hiểu INTEGER/coordinate | Dùng quy tắc riêng cho từng key type |
-| Đưa certificate làm public key | Nhầm X.509 và SPKI | Trích SPKI từ certificate |
-| Đưa private JWK vào JWKS public | Không lọc private members | Chỉ publish public projection |
-| Đưa JWK raw fields thành PEM trực tiếp | Thiếu ASN.1 wrapper | Dùng key importer/exporter chuẩn |
-| ECDSA signature không verify | DER và R||S bị tráo | Chuyển encoding đúng RFC |
-| Private key không khớp public | Chuyển sai component | Derive và so sánh public key |
-| Mất curve/algorithm metadata | Chỉ lưu bytes | Bảo toàn AlgorithmIdentifier/profile |
-| Chuyển key mà đổi kid không chủ đích | Metadata không nhất quán | Quản lý kid theo key material và issuer |
+| Relying on file extensions | `.pem`/`.der` do not specify structure | Check label and parse ASN.1 |
+| Editing PEM label text | Does not convert structure | Use a converter supporting PKCS formats |
+| Confusing SPKI and PKCS#1 | Different ASN.1 wrappers | Determine which wrapper the parser requires |
+| Confusing PKCS#8 and PKCS#1 | Generic wrapper vs. RSA-specific | Convert structures explicitly |
+| Confusing SEC1 and PKCS#8 | Different EC private formats | Parse exact curve/`AlgorithmIdentifier` |
+| Decoding Base64 without validating DER | Only checks encoding layer | Parse ASN.1 and validate structure |
+| Using Base64URL for PEM | Confusing two alphabets | Choose decoder matching the format |
+| Arbitrarily stripping leading zeros | Misunderstanding `INTEGER`/coordinates | Apply rules specific to each key type |
+| Passing certificate as public key | Confusing X.509 and SPKI | Extract SPKI from certificate |
+| Putting private JWK in public JWKS | Not filtering private members | Publish only public projection |
+| Turning raw JWK fields directly into PEM | Missing ASN.1 wrapper | Use standard key importer/exporter |
+| ECDSA signature fails verification | DER and `R\|\|S` swapped | Convert encoding per RFC |
+| Private key does not match public key | Wrong component converted | Derive and compare public key |
+| Lost curve/algorithm metadata | Only raw bytes saved | Preserve `AlgorithmIdentifier`/profile |
+| Unintended `kid` change on conversion | Inconsistent metadata | Manage `kid` by key material and issuer |
 
-## 20. Checklist di trú PEM/DER/JWK
+## 20. PEM/DER/JWK Migration Checklist
 
-### 20.1. Nhận diện
+### 20.1. Identification
 
-- [ ] Đã xác định chính xác PEM label hoặc DER structure.
-- [ ] Đã xác định thuật toán, key type, curve/key size.
-- [ ] Đã phân biệt private key, public key và certificate.
-- [ ] Đã xác định key có mã hóa hay không.
-- [ ] Đã xác định thư viện đích yêu cầu SPKI, PKCS#1, PKCS#8 hay JWK.
+- [ ] Accurately identified PEM label or DER structure.
+- [ ] Identified algorithm, key type, and curve/key size.
+- [ ] Distinguished private key, public key, and certificate.
+- [ ] Determined whether the key is encrypted.
+- [ ] Confirmed whether target libraries require SPKI, PKCS#1, PKCS#8, or JWK.
 
-### 20.2. Chuyển đổi
+### 20.2. Conversion
 
-- [ ] ASN.1 được parse nghiêm ngặt.
-- [ ] RSA Base64urlUInt được encode đúng.
-- [ ] EC coordinate có độ dài/padding đúng.
-- [ ] Curve OID được mapping đúng sang JWK crv.
-- [ ] OKP Ed25519 không bị nhầm X25519.
-- [ ] JWK private members không bị đưa vào public JWKS.
-- [ ] x5c dùng Base64 DER, không dùng Base64URL.
-- [ ] ECDSA DER signature được chuyển thành JWS R||S và ngược lại khi cần.
-- [ ] Public key sau chuyển đổi khớp key nguồn.
+- [ ] ASN.1 parsed strictly.
+- [ ] RSA `Base64urlUInt` encoded properly.
+- [ ] EC coordinates have exact length and padding.
+- [ ] Curve OID mapped accurately to JWK `crv`.
+- [ ] OKP `Ed25519` not confused with `X25519`.
+- [ ] Private JWK members excluded from public JWKS.
+- [ ] `x5c` uses Base64 DER, not Base64URL.
+- [ ] ECDSA DER signatures converted to JWS `R||S` and vice versa when required.
+- [ ] Converted public key matches source key.
 
-### 20.3. Bảo vệ
+### 20.3. Protection
 
-- [ ] Private key không xuất hiện trong log, ticket hoặc repository.
-- [ ] File tạm có quyền truy cập hạn chế.
-- [ ] Passphrase không nằm trong command line hoặc shell history.
-- [ ] Private key production ở KMS/HSM/secret storage phù hợp.
-- [ ] JWKS public chỉ chứa public key.
-- [ ] Có kế hoạch rotation và quản lý kid.
+- [ ] Private keys never appear in logs, tickets, or repositories.
+- [ ] Temporary files have restricted permissions.
+- [ ] Passphrases never appear in command lines or shell history.
+- [ ] Production private keys reside in KMS/HSM/appropriate secret storage.
+- [ ] Public JWKS contains only public keys.
+- [ ] Rotation and `kid` management plan is in place.
 
-### 20.4. Tương thích
+### 20.4. Compatibility
 
-- [ ] Sign/verify cross-implementation thành công.
-- [ ] Test vectors được lưu để tái lập.
-- [ ] Các lỗi format bị reject rõ ràng.
-- [ ] Certificate chain được kiểm tra riêng nếu sử dụng x5c.
-- [ ] Tài liệu format đầu vào/đầu ra của từng hệ thống đã được ghi nhận.
+- [ ] Cross-implementation sign/verify succeeds.
+- [ ] Test vectors stored for reproducibility.
+- [ ] Format errors rejected cleanly.
+- [ ] Certificate chain verified separately if `x5c` is used.
+- [ ] Input/output formats documented for every system.
 
-## 21. Câu hỏi tự kiểm tra
+## 21. Self-Check Questions
 
-1. PEM và DER khác nhau ở lớp nào?
-2. Vì sao file có đuôi .pem chưa đủ để xác định cấu trúc key?
-3. BEGIN PUBLIC KEY khác BEGIN RSA PUBLIC KEY như thế nào?
-4. PKCS#1, PKCS#8 và SEC1 dùng cho những cấu trúc nào?
-5. Vì sao ASN.1 INTEGER dương có thể bắt đầu bằng byte 00?
-6. RSA JWK n khác EC JWK x ở quy tắc padding ra sao?
-7. Vì sao không thể lấy toàn bộ PKCS#8 DER làm JWK d?
-8. JWK x5c dùng Base64 hay Base64URL?
-9. JWK thumbprint khác kid như thế nào?
-10. Vì sao ECDSA DER signature không thể đặt trực tiếp vào JWS?
-11. ES256, ES384 và ES512 có độ dài chữ ký JOSE bao nhiêu?
-12. Vì sao Ed25519 và X25519 không thể dùng thay nhau?
-13. Khi trích public key từ X.509 certificate, còn phải xác minh điều gì?
-14. Những bước nào cần thực hiện để chứng minh key không thay đổi sau chuyển đổi?
+1. At what layer do PEM and DER differ?
+2. Why is a `.pem` file extension insufficient to identify a key's structure?
+3. How does `BEGIN PUBLIC KEY` differ from `BEGIN RSA PUBLIC KEY`?
+4. Which structures do PKCS#1, PKCS#8, and SEC1 represent?
+5. Why can a positive ASN.1 `INTEGER` start with a `00` byte?
+6. How does RSA JWK `n` differ from EC JWK `x` regarding padding rules?
+7. Why can you not take the entire PKCS#8 DER as JWK `d`?
+8. Does JWK `x5c` use Base64 or Base64URL?
+9. How does a JWK thumbprint differ from `kid`?
+10. Why cannot an ECDSA DER signature be placed directly into a JWS?
+11. What are the JOSE signature lengths for `ES256`, `ES384`, and `ES512`?
+12. Why cannot `Ed25519` and `X25519` be used interchangeably?
+13. After extracting a public key from an X.509 certificate, what else must be verified?
+14. What steps are needed to prove a key did not change after conversion?
 
-## 22. Tiêu chuẩn và tài liệu tham khảo
+## 22. Standards and References
 
-- [RFC 7468 — Textual Encodings of PKIX, PKCS, and CMS Structures](https://www.rfc-editor.org/rfc/rfc7468), textual encoding và PEM labels.
-- [RFC 5208 — PKCS #8: Private-Key Information Syntax Specification](https://www.rfc-editor.org/rfc/rfc5208), cấu trúc PrivateKeyInfo.
-- [RFC 5958 — Asymmetric Key Packages](https://www.rfc-editor.org/rfc/rfc5958), OneAsymmetricKey và cập nhật định dạng private key package.
-- [RFC 8017 — PKCS #1: RSA Cryptography Specifications](https://www.rfc-editor.org/rfc/rfc8017), RSA public/private key structures và thuật toán RSA.
-- [RFC 5480 — Elliptic Curve Cryptography Subject Public Key Information](https://www.rfc-editor.org/rfc/rfc5480), EC SPKI và curve identifiers.
+- [RFC 7468 — Textual Encodings of PKIX, PKCS, and CMS Structures](https://www.rfc-editor.org/rfc/rfc7468), textual encoding and PEM labels.
+- [RFC 5208 — PKCS #8: Private-Key Information Syntax Specification](https://www.rfc-editor.org/rfc/rfc5208), `PrivateKeyInfo` structure.
+- [RFC 5958 — Asymmetric Key Packages](https://www.rfc-editor.org/rfc/rfc5958), `OneAsymmetricKey` and updated private key package format.
+- [RFC 8017 — PKCS #1: RSA Cryptography Specifications](https://www.rfc-editor.org/rfc/rfc8017), RSA public/private key structures and RSA algorithms.
+- [RFC 5480 — Elliptic Curve Cryptography Subject Public Key Information](https://www.rfc-editor.org/rfc/rfc5480), EC SPKI and curve identifiers.
 - [RFC 5915 — Elliptic Curve Private Key Structure](https://www.rfc-editor.org/rfc/rfc5915), SEC1 EC private key encoding.
-- [RFC 7515 — JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515), JWS compact serialization và signature representation.
-- [RFC 7517 — JSON Web Key (JWK)](https://www.rfc-editor.org/rfc/rfc7517), JWK/JWKS và key metadata.
-- [RFC 7518 — JSON Web Algorithms (JWA)](https://www.rfc-editor.org/rfc/rfc7518), Base64urlUInt, RSA/EC JWK và ECDSA JOSE signature format.
+- [RFC 7515 — JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515), JWS compact serialization and signature representation.
+- [RFC 7517 — JSON Web Key (JWK)](https://www.rfc-editor.org/rfc/rfc7517), JWK/JWKS and key metadata.
+- [RFC 7518 — JSON Web Algorithms (JWA)](https://www.rfc-editor.org/rfc/rfc7518), `Base64urlUInt`, RSA/EC JWK, and ECDSA JOSE signature format.
 - [RFC 7638 — JSON Web Key (JWK) Thumbprint](https://www.rfc-editor.org/rfc/rfc7638), canonical JWK thumbprint.
-- [RFC 8037 — CFRG Elliptic Curve Diffie-Hellman and Signatures in JOSE](https://www.rfc-editor.org/rfc/rfc8037), OKP, EdDSA và X25519 trong JOSE.
-- [RFC 5280 — Internet X.509 Public Key Infrastructure Certificate and CRL Profile](https://www.rfc-editor.org/rfc/rfc5280), X.509 certificate và certificate path validation.
-- [OpenSSL Documentation](https://docs.openssl.org/), công cụ parse, kiểm tra và chuyển đổi key format.
+- [RFC 8037 — CFRG Elliptic Curve Diffie-Hellman and Signatures in JOSE](https://www.rfc-editor.org/rfc/rfc8037), OKP, EdDSA, and X25519 in JOSE.
+- [RFC 5280 — Internet X.509 Public Key Infrastructure Certificate and CRL Profile](https://www.rfc-editor.org/rfc/rfc5280), X.509 certificates and certificate path validation.
+- [OpenSSL Documentation](https://docs.openssl.org/), tools for parsing, checking, and converting key formats.

@@ -1,432 +1,432 @@
-# Đồng bộ đầy đủ, đồng bộ thay đổi và lịch thực hiện
+# Full Sync, Changed Users Sync, and Scheduling
 
-Khi dùng LDAP hoặc Active Directory làm nguồn người dùng, Keycloak cần nhìn thấy những thay đổi của thư mục trong thời gian phù hợp với yêu cầu đăng nhập và phân quyền. Một tài khoản mới cần được nhận diện, email có thể thay đổi, nhân viên có thể chuyển bộ phận và tài khoản nghỉ việc phải bị xử lý đúng chính sách.
+When using LDAP or Active Directory as a user source, Keycloak needs to see directory changes within timeframes aligned with login and authorization requirements. New accounts must be recognized, emails can change, employees transfer departments, and departing accounts must be handled per policy.
 
-Đồng bộ đầy đủ và đồng bộ thay đổi là hai công cụ phục vụ việc duy trì dữ liệu federation. Chúng có phạm vi và giới hạn khác nhau. Lập lịch hợp lý đòi hỏi hiểu dữ liệu nào được sao chép, thay đổi nào được phát hiện và những cơ chế nào vẫn cần thiết để thu hồi quyền truy cập.
+Full sync and changed users sync are two tools for maintaining federation data. They have different scopes and limitations. Proper scheduling requires understanding what data is copied, which changes are detected, and what mechanisms remain necessary to revoke access.
 
-Bài học tập trung vào đồng bộ người dùng từ thư mục vào Keycloak, cách tổ chức lịch chạy và vận hành trong hệ thống quản lý danh tính tập trung. Nội dung áp dụng độc lập với ngôn ngữ hay framework của các ứng dụng sử dụng Keycloak.
+This lesson focuses on syncing users from directories into Keycloak, organizing schedules, and operating in centralized identity management systems. The content applies independently of the language or framework of applications using Keycloak.
 
-## 1. Đồng bộ giải quyết vấn đề nào?
+## 1. What Problem Does Synchronization Solve?
 
-Giả sử LDAP là nguồn dữ liệu gốc cho tài khoản nhân viên. Keycloak dùng thông tin đó để cung cấp đăng nhập tập trung cho nhiều ứng dụng.
+Suppose LDAP is the authoritative source for employee accounts. Keycloak uses that information to provide centralized login for multiple applications.
 
-Khi bật import người dùng, Keycloak có thể giữ một bản ghi cục bộ gắn với federation provider cùng những thuộc tính được mapper cho phép. Bản ghi này giúp Keycloak quản lý danh tính trong realm, nhưng tạo ra nhu cầu làm mới dữ liệu khi thư mục thay đổi.
+When user import is enabled, Keycloak can keep a local record linked to the federation provider along with attributes permitted by mappers. This record lets Keycloak manage identities in the realm, while creating a need to refresh data when the directory changes.
 
-Có thể gặp ba thời điểm tiếp cận dữ liệu:
+Data access can occur at three points in time:
 
-- **Theo nhu cầu:** Keycloak tìm hoặc nhập người dùng khi có một thao tác như đăng nhập hoặc truy vấn người dùng.
-- **Theo lệnh quản trị:** người vận hành yêu cầu một lần đồng bộ.
-- **Theo lịch:** provider thực hiện đồng bộ định kỳ theo cấu hình.
+- **On demand:** Keycloak searches or imports a user during an operation such as login or user lookup.
+- **By admin command:** an operator triggers a manual sync run.
+- **On schedule:** the provider executes periodic sync per configuration.
 
-Đồng bộ định kỳ giúp giảm phụ thuộc vào việc người dùng phải tự đăng nhập để xuất hiện hoặc được cập nhật trong Keycloak. Nó cũng tạo một quy trình có thể quan sát và kiểm tra thay vì chỉ chờ hành vi truy cập phát sinh.
+Periodic sync reduces dependence on users logging in themselves to appear or be updated in Keycloak. It also establishes an observable, auditable process instead of waiting passively for access events.
 
-Tuy vậy, một bản ghi đã được import không đồng nghĩa Keycloak đã có bản sao mật khẩu để xác thực độc lập với thư mục. Với cấu hình LDAP xác thực mật khẩu thông thường, thư mục vẫn tham gia kiểm tra thông tin xác thực. Không dùng full sync như một phương án bảo đảm đăng nhập ngoại tuyến khi LDAP ngừng hoạt động.
+However, an imported record does not mean Keycloak holds a password copy to authenticate independently of the directory. In standard LDAP password authentication setups, the directory still participates in credential verification. Never use full sync as a strategy to guarantee offline login when LDAP goes down.
 
-## 2. Những thành phần quyết định kết quả đồng bộ
+## 2. Components That Determine Sync Results
 
-Kết quả không chỉ phụ thuộc vào lựa chọn full hay changed. Một lần chạy là sự kết hợp của nhiều thành phần:
+Results do not depend solely on choosing full vs. changed sync. Each run combines multiple components:
 
 ```mermaid
 flowchart LR
-    A[Phạm vi DN và bộ lọc] --> Q[Truy vấn LDAP]
-    B[Quyền của bind account] --> Q
-    C[Điều kiện full hoặc changed] --> Q
-    Q --> R[Đối tượng LDAP tìm thấy]
-    R --> M[Mapper và định danh ổn định]
-    M --> K[Bản ghi liên kết trong Keycloak]
-    K --> V[Bộ nhớ đệm và dữ liệu được sử dụng]
+    A[DN Scope and Filters] --> Q[LDAP Query]
+    B[Bind Account Permissions] --> Q
+    C[Full or Changed Condition] --> Q
+    Q --> R[Matched LDAP Objects]
+    R --> M[Mappers and Stable Identifier]
+    M --> K[Linked Records in Keycloak]
+    K --> V[Cache and Consumed Data]
 ```
 
-Để giải thích một tài khoản không xuất hiện, cần trả lời:
+To explain why an account is missing, answer:
 
-1. Tài khoản có thuộc base DN và search scope không?
-2. Nó có khớp bộ lọc người dùng không?
-3. Bind account có thể tìm đối tượng và đọc thuộc tính cần thiết không?
-4. Nó có thỏa điều kiện thời gian của changed sync không?
-5. Thuộc tính định danh có được ánh xạ đúng không?
-6. Có xung đột tên đăng nhập, email hoặc ràng buộc khác trong realm không?
-7. Mapper có bỏ qua, chỉ đọc, biến đổi hoặc giới hạn thuộc tính không?
-8. Giao diện hoặc ứng dụng có đang nhìn dữ liệu cũ từ cache hay token không?
+1. Is the account within the base DN and search scope?
+2. Does it match the user search filter?
+3. Can the bind account locate the object and read required attributes?
+4. Does it satisfy the timestamp condition of changed sync?
+5. Is the identifier attribute mapped properly?
+6. Are there username, email, or other constraint conflicts in the realm?
+7. Do mappers skip, read-only, transform, or restrict attributes?
+8. Is the UI or application viewing stale data from cache or tokens?
 
-Full sync không thể khắc phục mọi lỗi trong các lớp này. Nếu tài khoản bị bộ lọc loại bỏ hoặc ACL che khuất, chạy full nhiều lần vẫn không làm nó xuất hiện.
+Full sync cannot fix bugs in these layers. If an account is excluded by a filter or hidden by ACLs, running full sync repeatedly still will not make it appear.
 
-## 3. Đồng bộ đầy đủ là gì?
+## 3. What Is Full Sync?
 
-**Đồng bộ đầy đủ**, hay full sync, truy vấn tập người dùng thuộc phạm vi cấu hình của provider thay vì chỉ chọn những đối tượng có dấu thời gian thay đổi gần đây.
+**Full sync** queries the set of users within the provider's configured scope rather than selecting only objects with recent modification timestamps.
 
-Trong phạm vi đó, provider có thể nhập các người dùng chưa được import và cập nhật những bản ghi đã liên kết theo cơ chế, mapper và chế độ chỉnh sửa được cấu hình.
+Within that scope, the provider can import unimported users and update linked records according to its configured mechanism, mappers, and edit mode.
 
-“Đầy đủ” cần được hiểu đúng:
+"Full" must be understood accurately:
 
-- Đầy đủ đối với base DN, search scope và bộ lọc hiện tại.
-- Chỉ gồm đối tượng mà danh tính kết nối được phép nhìn thấy.
-- Chỉ đưa vào hoặc xử lý dữ liệu thuộc cơ chế của provider và mapper.
-- Không có nghĩa sao chép mọi thuộc tính, mật khẩu, quyền quản trị hoặc toàn bộ cây thư mục.
+- Full relative to the current base DN, search scope, and filter.
+- Includes only objects the bind identity is permitted to see.
+- Ingests or processes only data covered by the provider and mappers.
+- Does not mean copying every attribute, password, admin right, or the entire directory tree.
 
-### 3.1. Khi nào nên dùng full sync?
+### 3.1. When Should Full Sync Be Used?
 
-Những tình huống điển hình gồm:
+Typical situations include:
 
-- Khởi tạo tập người dùng trước khi đưa realm vào sử dụng.
-- Đối soát định kỳ để giảm nguy cơ bỏ sót cập nhật.
-- Khôi phục sự nhất quán sau một khoảng gián đoạn dài.
-- Kiểm tra lại dữ liệu sau thay đổi mapper hoặc cấu hình có ảnh hưởng đến các bản ghi cũ.
-- Xử lý sau khi changed sync có lỗi hoặc nghi ngờ cơ chế dấu thời gian không bao phủ đầy đủ.
+- Initializing the user population before opening a realm to service.
+- Periodic reconciliation to reduce the risk of missed updates.
+- Restoring consistency after a prolonged outage.
+- Re-evaluating data after mapper or config changes affecting older records.
+- Recovering after changed sync fails or when timestamp mechanisms are suspected of missing changes.
 
-Không phải mọi thay đổi cấu hình đều được giải quyết chỉ bằng full sync. Đổi thuộc tính định danh ổn định, thay federation provider hoặc thay ranh giới người dùng có thể cần kế hoạch di chuyển riêng để bảo toàn liên kết và dữ liệu cục bộ.
+Not every config change is solved by full sync alone. Changing the stable identifier attribute, replacing the federation provider, or shifting user boundaries may require dedicated migration plans to preserve links and local data.
 
-### 3.2. Chi phí của full sync
+### 3.2. Costs of Full Sync
 
-Chi phí có thể đến từ:
+Costs can stem from:
 
-- Đọc nhiều đối tượng và nhiều thuộc tính từ LDAP.
-- Truy vấn bổ sung của mapper, đặc biệt khi xử lý nhóm.
-- Tạo hoặc cập nhật bản ghi trong cơ sở dữ liệu Keycloak.
-- Thay đổi cache, cạnh tranh tài nguyên và gia tăng ghi log.
-- Độ trễ mạng giữa các vùng hoặc trung tâm dữ liệu.
+- Reading many objects and attributes from LDAP.
+- Extra mapper queries, especially when processing groups.
+- Creating or updating records in the Keycloak database.
+- Cache churn, resource contention, and increased logging.
+- Network latency across regions or data centers.
 
-Một tập người dùng lớn thường được đọc qua nhiều trang và xử lý thành nhiều đợt. Đây không phải ảnh chụp nguyên tử của cả thư mục tại một thời điểm duy nhất. Trong khi chạy, thư mục vẫn có thể thay đổi.
+Large user populations are typically read across multiple pages and processed in batches. This is not an atomic snapshot of the entire directory at a single instant. While running, the directory may continue changing.
 
-Cũng không nên mặc định toàn bộ full sync nằm trong một giao dịch có thể hoàn tác cùng lúc. Một số người dùng có thể cập nhật thành công trước khi các bản ghi khác gặp lỗi. Báo cáo cuối cùng và kiểm tra sau chạy là một phần bắt buộc của vận hành.
+Nor should you assume an entire full sync sits inside one all-or-nothing rollback transaction. Some users may update successfully before other records hit errors. Final reports and post-run checks are mandatory parts of operations.
 
-## 4. Đồng bộ thay đổi là gì?
+## 4. What Is Changed Users Sync?
 
-**Đồng bộ thay đổi**, hay changed users sync, dùng thông tin về những lần chạy trước để giới hạn truy vấn vào các đối tượng được xem là mới tạo hoặc đã thay đổi kể từ một mốc thời gian.
+**Changed users sync** uses info from previous runs to restrict queries to objects considered newly created or modified since a timestamp checkpoint.
 
-Với LDAP, việc phát hiện thường dựa trên các thuộc tính thời gian mà thư mục và provider sử dụng, chẳng hạn thời điểm tạo hoặc sửa đối tượng. Tên thuộc tính và cách truy vấn phải phù hợp với loại thư mục, cấu hình và phiên bản thực tế.
+With LDAP, detection typically relies on timestamp attributes used by the directory and provider, such as object creation or modification times. Attribute names and query syntax must match the directory type, configuration, and actual version.
 
-Có thể minh họa như sau:
+This can be illustrated as:
 
 ```text
-T0: Mốc đồng bộ được ghi nhận
-T1: Người dùng A đổi email
-T2: Người dùng B được tạo
-T3: Chạy changed sync
+T0: Sync checkpoint recorded
+T1: User A changes email
+T2: User B is created
+T3: Changed sync runs
 
-Truy vấn hướng tới những đối tượng có thời gian liên quan sau mốc T0.
-A và B là các ứng viên được xử lý nếu còn thuộc phạm vi truy vấn.
+Query targets objects with relevant timestamps after T0.
+A and B are candidate records processed if still within query scope.
 ```
 
-Đây là mô hình khái niệm. Không nên suy ra chính xác điều kiện so sánh, thời điểm lưu mốc hoặc cách cập nhật mốc khi lỗi nếu chưa kiểm tra triển khai tương ứng.
+This is a conceptual model. Do not deduce exact comparison operators, checkpoint save timing, or checkpoint update behavior on errors without checking the corresponding implementation.
 
-### 4.1. Changed sync không phải luồng sự kiện đầy đủ
+### 4.1. Changed Sync Is Not a Full Event Stream
 
-Changed sync không nên được xem như một hệ thống CDC có nhật ký bền vững về mọi sự kiện thư mục. Một truy vấn theo dấu thời gian thường trả về trạng thái hiện tại của các đối tượng phù hợp, không phải toàn bộ lịch sử trước đó.
+Changed sync must not be viewed as a CDC system with a durable log of every directory event. A timestamp query typically returns the current state of matching objects, not their full prior history.
 
-Nếu một tài khoản đổi email ba lần giữa hai lần chạy, Keycloak có thể chỉ nhận giá trị hiện tại. Điều đó phù hợp với mục tiêu đồng bộ trạng thái nhưng không thể thay thế audit log của thư mục.
+If an account changes email three times between two runs, Keycloak may receive only the latest value. That suits state synchronization goals, but cannot replace directory audit logs.
 
-Changed sync cũng không phải cơ chế đẩy tức thời. Thời gian nhìn thấy thay đổi phụ thuộc lịch chạy, thời lượng xử lý, sự sẵn sàng của thư mục và các lớp lưu dữ liệu sau đó.
+Changed sync is also not an instant push mechanism. Time to visibility depends on schedule cadence, run duration, directory availability, and downstream data storage layers.
 
-### 4.2. Lợi ích và điều kiện sử dụng
+### 4.2. Benefits and Conditions for Use
 
-Changed sync thường giảm lượng dữ liệu quét so với full sync khi chỉ một phần nhỏ người dùng thay đổi trong mỗi chu kỳ. Lợi ích đó phụ thuộc việc truy vấn dấu thời gian được thư mục xử lý hiệu quả.
+Changed sync usually scans far less data than full sync when only a small fraction of users change per cycle. That benefit relies on the directory processing timestamp queries efficiently.
 
-Để sử dụng có ý nghĩa, cần xác nhận:
+To use it meaningfully, confirm:
 
-- Thuộc tính thời gian tồn tại và có thể đọc hoặc dùng trong bộ lọc cần thiết.
-- Các thay đổi quan trọng thực sự làm cập nhật dấu thời gian được truy vấn.
-- Mốc đồng bộ và thời gian của hệ thống không bị diễn giải sai.
-- Dữ liệu trả về không bị giới hạn hoặc cắt bớt ngoài dự kiến.
-- Các lần chạy lỗi được phát hiện và có phương án xử lý bản ghi còn thiếu.
+- Timestamp attributes exist and are readable or usable in required filters.
+- Important changes actually update the queried timestamp.
+- Sync checkpoints and system clocks are not misinterpreted.
+- Returned results are not unexpectedly capped or truncated.
+- Failed runs are detected with plans to recover missed records.
 
-Không tự chỉnh mốc lần đồng bộ cuối trong cơ sở dữ liệu như một thủ thuật vận hành thông thường. Thay đổi mốc không đúng có thể bỏ qua dữ liệu hoặc tạo ra khối lượng truy vấn lớn ngoài dự kiến.
+Do not manually edit the last-sync timestamp in the database as a routine operational trick. Improperly altering checkpoints can skip data or trigger unexpectedly massive query loads.
 
-## 5. So sánh full sync và changed sync
+## 5. Comparing Full Sync and Changed Sync
 
-| Khía cạnh | Full sync | Changed sync |
+| Aspect | Full Sync | Changed Sync |
 |---|---|---|
-| Cách chọn người dùng | Tất cả người dùng trong phạm vi truy vấn | Người dùng phù hợp điều kiện thay đổi từ mốc được dùng |
-| Mục tiêu nổi bật | Khởi tạo và đối soát rộng | Cập nhật thường xuyên với tập ứng viên nhỏ hơn |
-| Khối lượng điển hình | Lớn hơn khi thư mục lớn | Nhỏ hơn khi tỷ lệ thay đổi thấp |
-| Phụ thuộc dấu thời gian | Không dùng dấu thời gian để giới hạn toàn bộ tập như changed sync | Có phụ thuộc vào cơ chế phát hiện thay đổi |
-| Xử lý thay đổi mapper | Có thể quét lại các bản ghi cũ để áp dụng xử lý tương ứng | Có thể bỏ qua bản ghi không đổi ở LDAP |
-| Đảm bảo phát hiện tài khoản bị xóa | Không nên mặc định có bảo đảm đó | Thường không thấy đối tượng đã biến mất chỉ qua truy vấn thời gian |
-| Thay thế thu hồi phiên hoặc token | Không | Không |
+| User selection | All users within query scope | Users matching change conditions since checkpoint |
+| Primary purpose | Initialization and broad reconciliation | Frequent updates over a smaller candidate set |
+| Typical volume | Larger on large directories | Smaller when change rate is low |
+| Timestamp dependency | Does not use timestamps to restrict the whole set like changed sync | Depends on change detection mechanism |
+| Handling mapper changes | Can re-scan old records to apply updated handling | May skip records unchanged in LDAP |
+| Guarantee detecting deleted accounts | Should not assume that guarantee | Usually cannot see vanished objects via timestamp queries alone |
+| Replaces session or token revocation | No | No |
 
-Hai chế độ bổ sung cho nhau. Changed sync phục vụ cập nhật ngắn hạn; full sync có thể đóng vai trò đối soát định kỳ. Không có một tỷ lệ lịch chạy phù hợp cho mọi thư mục.
+The two modes complement each other. Changed sync handles short-term updates; full sync can act as periodic reconciliation. No single schedule ratio fits every directory.
 
-## 6. Những thay đổi dễ bị hiểu sai hoặc bỏ sót
+## 6. Changes Easily Misunderstood or Missed
 
-### 6.1. Xóa người dùng khỏi thư mục
+### 6.1. Deleting Users from the Directory
 
-Nếu một đối tượng bị xóa, truy vấn những người dùng hiện còn tồn tại với thời gian sửa gần đây có thể không trả về gì về đối tượng đó.
+If an object is deleted, querying currently existing users with recent modification times may return nothing for that object.
 
-Vì thế, không suy ra rằng chạy changed sync sẽ tự xóa bản ghi tương ứng trong Keycloak. Cũng không nên mặc định full sync là phép so sánh hai tập rồi xóa tất cả bản ghi không còn xuất hiện.
+Thus, do not infer that running changed sync automatically deletes corresponding records in Keycloak. Nor assume full sync compares two sets and deletes every record no longer appearing.
 
-Hành vi khi người dùng LDAP không còn tồn tại còn phụ thuộc cơ chế xác minh người dùng đã import, cấu hình provider, cách truy cập và phiên bản. Cần xây dựng quy trình vòng đời riêng nếu yêu cầu phải vô hiệu hóa hoặc xử lý bản ghi trong một thời hạn xác định.
+Behavior when an LDAP user ceases to exist depends on imported-user validation mechanisms, provider config, access paths, and version. Build dedicated lifecycle workflows if records must be disabled or handled within a fixed deadline.
 
-### 6.2. Chuyển người dùng ra khỏi phạm vi truy vấn
+### 6.2. Moving Users Out of Query Scope
 
-Một nhân viên có thể bị chuyển sang OU khác hoặc không còn khớp bộ lọc. Đối với truy vấn hiện tại, tài khoản đó trở nên không nhìn thấy, dù vẫn còn tồn tại trong thư mục.
+An employee might move to another OU or stop matching the filter. To the current query, that account becomes invisible even though it still exists in the directory.
 
-Điều này khác với một bản cập nhật bình thường trên đối tượng vẫn khớp bộ lọc. Cần kiểm thử riêng các trường hợp đổi OU, đổi loại nhân sự và thay bộ lọc người dùng.
+This differs from a normal update on an object still matching the filter. Test OU moves, staff type changes, and user filter changes separately.
 
-### 6.3. Thay đổi nhóm
+### 6.3. Group Changes
 
-Trong nhiều mô hình LDAP, thêm một thành viên là thay đổi trên **đối tượng nhóm**. Dấu thời gian của đối tượng người dùng không nhất thiết được cập nhật theo cách changed users sync đang kiểm tra.
+In many LDAP models, adding a member modifies the **group object**. The user object's timestamp is not necessarily updated in the way changed users sync checks.
 
-Do đó, không dùng kết quả “không có người dùng thay đổi” để kết luận nhóm và quyền truy cập đã được đồng bộ.
+Therefore, do not use "zero changed users" to conclude groups and access rights are in sync.
 
-Việc đọc nhóm, nhập nhóm và cập nhật thành viên phụ thuộc group mapper cùng chế độ của nó. Một số dữ liệu được đọc khi truy cập, một số có thể cần thao tác đồng bộ mapper riêng. Lịch đồng bộ người dùng và cơ chế đồng bộ nhóm phải được thiết kế, kiểm thử theo đúng cấu hình thực tế.
+Reading groups, importing groups, and updating memberships depend on the group mapper and its mode. Some data is read on access; some may need separate mapper sync actions. User sync schedules and group sync mechanisms must be designed and tested per actual configuration.
 
-### 6.4. Đổi mapper nhưng LDAP không đổi
+### 6.4. Changing Mappers Without LDAP Changing
 
-Giả sử trước đây không ánh xạ mã phòng ban. Hôm nay quản trị viên thêm mapper cho thuộc tính đó, còn dữ liệu LDAP đã có từ lâu và không vừa thay đổi.
+Suppose department codes were previously unmapped. Today an administrator adds a mapper for that attribute, while LDAP data is old and did not just change.
 
-Changed sync có thể không chọn những người dùng cũ để xử lý vì dấu thời gian của họ không đổi. Full sync là một công cụ để quét lại tập người dùng, nhưng vẫn phải kiểm tra quy tắc mapper, giá trị cục bộ và chế độ cập nhật để xác nhận kết quả mong muốn.
+Changed sync may skip older users because their timestamps did not change. Full sync is a tool to re-scan the user set, though you must still verify mapper rules, local values, and update modes to confirm intended outcomes.
 
-### 6.5. Đổi tên và định danh
+### 6.5. Renames and Identifiers
 
-Tên đăng nhập và DN có thể thay đổi. Liên kết federation cần dựa vào cấu hình định danh ổn định phù hợp, thay vì giả định rằng tên hoặc vị trí trong cây thư mục luôn bất biến.
+Usernames and DNs can change. Federation links must rely on appropriate stable identifier settings rather than assuming names or tree positions remain immutable.
 
-Khi đổi tên hoặc di chuyển tài khoản, kiểm tra cả:
+When renaming or moving accounts, verify:
 
-- Bản ghi cũ có tiếp tục được nhận diện là cùng một người dùng không?
-- Có phát sinh bản ghi trùng hoặc lỗi xung đột không?
-- Dữ liệu gắn với tài khoản trong Keycloak có được giữ đúng không?
+- Is the old record still recognized as the same user?
+- Do duplicate records or collision errors occur?
+- Is account-bound data in Keycloak properly preserved?
 
-Full sync không thay thế kế hoạch di chuyển định danh khi thay đổi nền tảng hoặc thuộc tính liên kết.
+Full sync does not replace an identity migration plan when changing platforms or link attributes.
 
-### 6.6. Lỗi trên một phần dữ liệu
+### 6.6. Partial Data Errors
 
-Một lần chạy có thể có người dùng thành công và người dùng thất bại. Nếu chỉ nhìn thời điểm lần chạy cuối, vận hành có thể bỏ qua những bản ghi bị lỗi.
+A run can have both successful users and failed users. Looking only at the last run timestamp can hide failed records from operations.
 
-Không giả định lần changed sync kế tiếp sẽ tự động thử lại chính xác mọi bản ghi thất bại. Điều này còn phụ thuộc cách quản lý mốc và trạng thái của triển khai. Cần lưu kết quả, sửa nguyên nhân và chọn cách thử lại hoặc full sync có kiểm soát khi cần.
+Do not assume the next changed sync automatically retries all failed records accurately. That depends on how checkpoints and state are managed by the implementation. Log results, fix root causes, and choose controlled retries or full sync when needed.
 
-## 7. Thiết lập lịch chạy từ yêu cầu về độ trễ
+## 7. Building Schedules from Latency Requirements
 
-Lịch đồng bộ nên xuất phát từ câu hỏi: sau khi nguồn thay đổi, dữ liệu nào cần xuất hiện ở Keycloak trong bao lâu?
+Sync schedules should derive from one question: after the source changes, which data must appear in Keycloak within what timeframe?
 
-Ví dụ yêu cầu có thể gồm:
+Example requirements:
 
-| Loại thay đổi | Yêu cầu minh họa | Cơ chế cần đánh giá |
+| Change Type | Illustrative Requirement | Mechanisms to Evaluate |
 |---|---|---|
-| Tạo người dùng mới | Có thể đăng nhập trong vòng vài phút | Tra cứu theo nhu cầu và changed sync |
-| Đổi email hoặc tên hiển thị | Được cập nhật trong ngày | Changed sync và cache |
-| Rút nhóm có quyền cao | Bị hạn chế truy cập nhanh | Đồng bộ nhóm, role mapping, cache, phiên và token |
-| Nhân viên nghỉ việc | Không được đăng nhập mới và xử lý phiên theo chính sách | Vô hiệu hóa nguồn, cơ chế xác thực, quy trình Keycloak và ứng dụng |
-| Đối soát tổng thể | Phát hiện sai lệch định kỳ | Full sync và kiểm tra kết quả |
+| Create new user | Can log in within minutes | On-demand lookup and changed sync |
+| Change email or display name | Updated within the day | Changed sync and cache |
+| Revoke high-privilege group | Access restricted rapidly | Group sync, role mapping, cache, sessions, and tokens |
+| Employee offboarding | Blocked from new logins and sessions handled per policy | Source disable, auth mechanisms, Keycloak and app workflows |
+| Overall reconciliation | Detect drift periodically | Full sync and result checks |
 
-Nếu chu kỳ changed sync là `P` và một lần chạy hoàn tất trong `D`, thì trong điều kiện lịch chạy đúng, không có hàng đợi và thay đổi được truy vấn phát hiện, độ trễ cập nhật có thể tiến gần `P + D`.
+If changed sync period is `P` and one run finishes in `D`, then under punctual scheduling, no queuing, and query-detectable changes, update latency can approach `P + D`.
 
-Đây là ước lượng để lập kế hoạch, không phải cam kết của hệ thống. Lỗi mạng, dữ liệu, cơ sở dữ liệu hoặc một lần chạy bị chậm sẽ làm giới hạn này không còn đúng.
+This is a planning estimate, not a system SLA. Network, data, or database errors, or a slow run, will break that bound.
 
-Độ trễ để **ứng dụng áp dụng quyền mới** còn có thể bao gồm cache và thời gian sống của thông tin xác thực đang được sử dụng. Không gộp tất cả các loại độ trễ thành một con số “chu kỳ LDAP”.
+Latency for **applications to enforce new permissions** can also include caches and lifespans of credentials in use. Do not collapse all latency types into a single "LDAP interval" number.
 
-### 7.1. Ví dụ lịch minh họa
+### 7.1. Illustrative Schedule Example
 
-Một tổ chức có 30.000 người dùng, mỗi giờ chỉ một phần nhỏ thay đổi, có thể thử nghiệm:
+An organization with 30,000 users where only a small fraction changes hourly might test:
 
-- Changed sync mỗi 10 phút.
-- Full sync vào một khung giờ ít tải mỗi tuần.
-- Đối soát nhóm theo cơ chế mapper đã lựa chọn.
-- Quy trình riêng cho thu hồi quyền khẩn cấp.
+- Changed sync every 10 minutes.
+- Full sync during a low-traffic window weekly.
+- Group reconciliation per chosen mapper mechanism.
+- Dedicated workflow for emergency privilege revocation.
 
-Các giá trị này chỉ là điểm xuất phát cho thử nghiệm. Phải đo thời lượng thật, tải LDAP, tải cơ sở dữ liệu và độ trễ nghiệp vụ trước khi chốt lịch.
+These values are only a starting point for testing. Measure real duration, LDAP load, database load, and business latency before locking schedules.
 
-Nếu một lần changed sync mất 14 phút thì chu kỳ 10 phút là dấu hiệu phải xem xét lại. Cần kiểm tra hiệu năng và cơ chế chống chạy chồng, không đơn giản giảm chu kỳ xuống thấp hơn để mong dữ liệu mới hơn.
+If one changed sync takes 14 minutes, a 10-minute period is a signal to re-evaluate. Check performance and overlap prevention rather than simply lowering the period hoping for fresher data.
 
-### 7.2. Đơn vị thời gian và múi giờ
+### 7.2. Time Units and Time Zones
 
-Cấu hình LDAP provider thường có các tùy chọn cho periodic full sync và periodic changed users sync, kèm khoảng thời gian. Cần đọc đúng đơn vị mà giao diện hoặc API của phiên bản sử dụng yêu cầu; không nhập số phút vào trường tính bằng giây.
+LDAP provider configs typically offer options for periodic full sync and periodic changed users sync with interval values. Read the exact unit required by the UI or API of your version; do not enter minutes into a seconds field.
 
-Một khoảng chạy định kỳ không nhất thiết là biểu thức cron hoặc cam kết “chạy đúng 02:00 mỗi ngày”. Nếu nghiệp vụ yêu cầu khung giờ cụ thể, hãy xác định scheduler đang dùng có đáp ứng cách lập lịch đó không.
+A periodic interval is not necessarily a cron expression or a promise to "run at exact 02:00 daily." If the business requires specific time windows, determine whether the scheduler in use supports that style of scheduling.
 
-Với scheduler bên ngoài, ghi rõ múi giờ và xử lý chuyển đổi giờ tại khu vực liên quan. Các mốc dùng để quan sát nên có múi giờ hoặc lưu thống nhất theo UTC để đối chiếu log giữa Keycloak và thư mục.
+With external schedulers, specify time zones explicitly and handle daylight saving shifts where relevant. Observability timestamps should carry time zones or standardize on UTC to correlate logs between Keycloak and directories.
 
-## 8. Scheduler tích hợp và scheduler bên ngoài
+## 8. Built-In Scheduler vs. External Scheduler
 
-### 8.1. Dùng lịch tích hợp của provider
+### 8.1. Using the Provider's Built-In Schedule
 
-Lịch tích hợp giúp tập trung cấu hình ở provider và thường đủ cho chu kỳ đơn giản. Người vận hành cần kiểm tra:
+Built-in scheduling centralizes config at the provider and often suffices for simple intervals. Operators should verify:
 
-- Hai loại periodic sync được bật hoặc tắt đúng chủ đích.
-- Chu kỳ được lưu đúng đơn vị.
-- Thời điểm thực tế tác vụ bắt đầu và hoàn tất.
-- Hành vi sau restart, failover hoặc thay cấu hình.
-- Việc điều phối trong cụm tương ứng với cấu hình và phiên bản triển khai.
+- Both periodic sync types are intentionally enabled or disabled.
+- Intervals are saved in the right units.
+- Actual task start and completion times.
+- Behavior after restarts, failovers, or config edits.
+- Cluster coordination matching the deployment version and configuration.
 
-Không suy luận rằng mỗi node phải tự chạy một bản đồng bộ, cũng không mặc định mọi kiểu triển khai đều ngăn được tất cả lần gọi trùng. Phải xác nhận cơ chế thực tế và quan sát kết quả ở môi trường thử.
+Do not assume every node must run its own copy of sync, nor assume every deployment mode prevents all duplicate triggers. Confirm actual mechanics and observe results in a test environment.
 
-### 8.2. Dùng scheduler bên ngoài
+### 8.2. Using an External Scheduler
 
-Scheduler bên ngoài hữu ích khi cần khung giờ nghiệp vụ, trình tự phụ thuộc hoặc quy trình thông báo tập trung. Cách kích hoạt nên dựa trên API quản trị được phiên bản hỗ trợ.
+External schedulers help when business windows, dependency ordering, or centralized alerting are needed. Triggering should rely on admin APIs supported by the version.
 
-Thiết kế này cần giải quyết thêm:
+This design must also address:
 
-- Danh tính gọi API có quyền tối thiểu cần thiết.
-- Lưu trữ và luân chuyển credential quản trị.
-- Timeout của tác vụ và timeout của lời gọi API.
-- Chống lặp, chống chạy chồng và xử lý kết quả không rõ ràng.
-- Phân biệt yêu cầu đã được nhận với tác vụ thực sự hoàn tất.
-- Theo dõi trạng thái nếu scheduler bị restart.
+- Least-privilege identity calling the API.
+- Storage and rotation of administrative credentials.
+- Task timeouts and API call timeouts.
+- Deduplication, overlap prevention, and handling ambiguous outcomes.
+- Distinguishing request acknowledgment from actual task completion.
+- State tracking if the scheduler restarts.
 
-Không đưa token quản trị vào log hoặc cấu hình công khai. Việc lập lịch đồng bộ không đòi hỏi phát hành một credential quản trị toàn quyền cho mọi hệ thống vận hành.
+Do not log admin tokens or put them in public configs. Scheduling sync does not require handing full realm-admin credentials to every operational system.
 
-### 8.3. Chỉ định một nguồn điều phối chính
+### 8.3. Designate One Primary Orchestrator
 
-Bật lịch tích hợp, thêm cron ngoài rồi cho phép nhiều người chạy thủ công cùng lúc khiến khó giải thích tải và kết quả.
+Enabling the built-in schedule, adding an external cron, and letting multiple operators trigger manual runs concurrently makes load and results hard to explain.
 
-Nên xác định một nguồn điều phối chính cho mỗi tác vụ. Khi chạy thủ công trong xử lý sự cố, ghi rõ tác vụ nào đang hoạt động và cách tránh xung đột với lịch định kỳ.
+Designate a single primary orchestrator per task. When running manually during troubleshooting, note which task is active and how to avoid colliding with periodic schedules.
 
-Một lần gọi API timeout không chứng minh tác vụ đã bị hủy. Trước khi gọi lại, cần kiểm tra trạng thái vận hành và log phù hợp để tránh kích hoạt thêm công việc giống nhau.
+An API call timing out does not prove the task was canceled. Before re-triggering, inspect operational state and relevant logs to avoid starting duplicate work.
 
-## 9. Lập kế hoạch hiệu năng và tránh ảnh hưởng đăng nhập
+## 9. Planning Performance and Avoiding Login Impact
 
-Đồng bộ là công việc nền nhưng có thể sử dụng cùng tài nguyên với đăng nhập trực tuyến.
+Sync is background work, yet it can share resources with live logins.
 
-Các chỉ số cần đo gồm:
+Metrics to measure include:
 
-| Nhóm tài nguyên | Chỉ số có ích |
+| Resource Group | Useful Metrics |
 |---|---|
-| LDAP hoặc Active Directory | Độ trễ truy vấn, số kết nối, giới hạn kết quả, tải bộ điều khiển miền hoặc máy chủ |
-| Keycloak | Thời lượng sync, CPU, bộ nhớ, pool kết nối, tỷ lệ lỗi đăng nhập |
-| Cơ sở dữ liệu | Độ trễ ghi, khóa, kết nối, tải I/O |
-| Mạng | Độ trễ, timeout, lỗi TLS và kết nối |
-| Dữ liệu | Số được thêm, cập nhật, thất bại và sai lệch so với dự kiến |
+| LDAP or Active Directory | Query latency, connection count, result size limits, domain controller or server load |
+| Keycloak | Sync duration, CPU, memory, connection pool, login failure rate |
+| Database | Write latency, locks, connections, I/O load |
+| Network | Latency, timeouts, TLS and connection errors |
+| Data | Added, updated, failed counts, and variance from expectations |
 
-Có thể tối ưu bằng cách:
+Optimize by:
 
-- Giới hạn phạm vi và thuộc tính theo nhu cầu thực tế.
-- Dùng phân trang được provider và thư mục hỗ trợ; kiểm thử với tập dữ liệu vượt kích thước một trang.
-- Xem lại truy vấn, chỉ mục và giới hạn máy chủ cùng quản trị thư mục.
-- Tránh xếp full sync trùng sao lưu lớn hoặc các tác vụ đồng bộ khác.
-- Phân tán lịch giữa các provider hoặc realm dùng chung thư mục.
-- Đo chi phí của mapper nhóm và truy vấn bổ sung trước khi tăng tần suất.
+- Limiting scope and attributes to actual needs.
+- Using pagination supported by provider and directory; test datasets larger than one page.
+- Reviewing queries, indexes, and server limits with directory admins.
+- Avoiding scheduling full sync alongside heavy backups or other sync jobs.
+- Staggering schedules across providers or realms sharing one directory.
+- Measuring group mapper and supplemental query costs before increasing frequency.
 
-Không tăng giới hạn máy chủ hoặc quyền bind account một cách rộng rãi chỉ để làm tác vụ hết lỗi. Giới hạn kích thước, phân trang và lỗi quyền là những nguyên nhân khác nhau, cần được xử lý riêng.
+Do not broadly raise server limits or bind account rights just to make a job stop failing. Size limits, pagination, and permission errors are distinct causes needing separate fixes.
 
-Nếu tỷ lệ thay đổi quá lớn, changed sync cũng có thể gần với full sync về khối lượng. Tên tác vụ không đảm bảo chi phí nhỏ.
+If the change rate is huge, changed sync can approach full sync in volume. The job name does not guarantee low cost.
 
-## 10. Quy trình triển khai lịch đồng bộ
+## 10. Sync Schedule Rollout Workflow
 
-### Bước 1: Chốt phạm vi dữ liệu
+### Step 1: Lock Data Scope
 
-Ghi nhận realm, provider, nhánh người dùng, bộ lọc, mapper, cấu hình import và định danh ổn định. Xác định thư mục có phải nguồn gốc cho từng thuộc tính hay Keycloak đang giữ một số giá trị cục bộ.
+Record realm, provider, user branch, filters, mappers, import config, and stable identifier. Clarify whether the directory is authoritative for each attribute or Keycloak holds some local values.
 
-Bước này giúp tránh việc “cập nhật dữ liệu” vô tình ghi đè giá trị vốn được quản lý ở nơi khác.
+This step avoids "data updates" accidentally overwriting values governed elsewhere.
 
-### Bước 2: Chuẩn bị tập kiểm thử đại diện
+### Step 2: Prepare a Representative Test Set
 
-Tạo hoặc chọn dữ liệu thử đã được cho phép, gồm:
+Create or select authorized test data, including:
 
-- Người dùng mới chưa import.
-- Người dùng đã import với một thuộc tính vừa thay đổi.
-- Người dùng không có thay đổi.
-- Thành viên nhóm vừa được thêm hoặc rút.
-- Tài khoản bị vô hiệu hóa.
-- Tài khoản được di chuyển ra ngoài phạm vi.
-- Một tình huống xung đột dữ liệu để kiểm tra cách báo lỗi.
+- A new unimported user.
+- An imported user with a recently modified attribute.
+- An unchanged user.
+- A recently added or removed group member.
+- A disabled account.
+- An account moved out of scope.
+- A data collision scenario to verify error reporting.
 
-Không dùng tài khoản sản xuất thật để thử những thao tác phá vỡ vòng đời như xóa hoặc thay định danh.
+Do not use real production accounts to test destructive lifecycle actions like deletion or identifier changes.
 
-### Bước 3: Chạy đồng bộ có kiểm soát
+### Step 3: Run Controlled Syncs
 
-Thực hiện một lần full sync trên phạm vi thử. Đọc báo cáo và kiểm tra bản ghi thật trong Keycloak, thay vì chỉ nhìn thông báo hoàn tất.
+Execute one full sync on the test scope. Inspect the report and actual records in Keycloak rather than just viewing a completion message.
 
-Sau đó thay đổi dữ liệu ở nguồn và chạy changed sync. Ghi lại thời gian thay đổi, thời gian bắt đầu, thời gian kết thúc và kết quả mong đợi.
+Next, alter source data and run changed sync. Log change time, start time, end time, and expected outcomes.
 
-### Bước 4: Kiểm tra nhóm và quyền riêng
+### Step 4: Verify Groups and Permissions Separately
 
-Thay đổi thành viên nhóm rồi kiểm tra dữ liệu nhóm, role được ánh xạ và token mới. Nếu thay đổi chưa hiện ra, xác định đúng mapper và cơ chế tải dữ liệu trước khi kết luận user sync bị lỗi.
+Alter group membership, then check group data, mapped roles, and new tokens. If changes do not appear, isolate the mapper and data-loading mechanism before concluding user sync is broken.
 
-### Bước 5: Thử lỗi có giới hạn
+### Step 5: Run Bounded Failure Tests
 
-Trong môi trường phù hợp, kiểm tra khi LDAP không sẵn sàng hoặc khi một bản ghi không hợp lệ. Xác nhận có thể phân biệt:
+In an appropriate environment, test when LDAP is unavailable or a record is invalid. Confirm you can distinguish:
 
-- Tác vụ không bắt đầu được.
-- Tác vụ thất bại toàn bộ.
-- Tác vụ hoàn tất với một số người dùng thất bại.
-- Tác vụ hoàn tất nhưng không thấy dữ liệu mong đợi.
+- Task failed to start.
+- Task failed completely.
+- Task completed with partial user failures.
+- Task completed without expected data appearing.
 
-### Bước 6: Bật lịch và quan sát
+### Step 6: Enable Schedule and Observe
 
-Chọn chu kỳ dựa trên thời lượng đã đo. Quan sát nhiều vòng để xác nhận lịch thực tế, không có chạy chồng ngoài dự kiến và tải đăng nhập vẫn đáp ứng yêu cầu.
+Choose an interval based on measured duration. Observe several cycles to confirm actual schedule execution, zero unintended overlaps, and login load staying within requirements.
 
-### Bước 7: Lưu runbook vận hành
+### Step 7: Document the Operational Runbook
 
-Runbook nên nêu ai được chạy thủ công, khi nào cần full sync, cách xử lý lỗi một phần và cách phối hợp với quản trị thư mục. Không lưu bind credential hoặc token trong runbook.
+The runbook should specify who can run manual triggers, when full sync is required, how partial errors are handled, and how to coordinate with directory admins. Never store bind credentials or tokens in the runbook.
 
-## 11. Đọc kết quả và đặt cảnh báo
+## 11. Reading Results and Setting Alerts
 
-Một lần đồng bộ cần được đánh giá bằng dữ liệu quan sát được. Các trường trong báo cáo phụ thuộc API và phiên bản, nhưng về mặt vận hành nên ghi nhận:
+A sync run must be evaluated using observable data. Report fields depend on API and version, but operationally you should record:
 
 ```text
 Realm: workforce
 Provider: directory-employees
-Loại chạy: changed users sync
-Bắt đầu: 2026-11-30T01:00:00Z
-Kết thúc: 2026-11-30T01:00:24Z
-Người dùng thêm: 6
-Người dùng cập nhật: 18
-Người dùng thất bại: 1
-Kết luận vận hành: cần xử lý bản ghi lỗi; chưa xem là cập nhật hoàn chỉnh
+Run type: changed users sync
+Started: 2026-11-30T01:00:00Z
+Finished: 2026-11-30T01:00:24Z
+Users added: 6
+Users updated: 18
+Users failed: 1
+Operational conclusion: failed record needs attention; do not consider update complete
 ```
 
-Đây là mẫu ghi nhận khái niệm, không phải cấu trúc JSON chuẩn để gửi vào Keycloak.
+This is a conceptual record template, not a standard JSON payload to send to Keycloak.
 
-Các cảnh báo hữu ích gồm:
+Useful alerts include:
 
-- Không có lần chạy thành công trong khoảng thời gian cho phép.
-- Số người dùng thất bại lớn hơn ngưỡng được chấp nhận.
-- Thời lượng tăng mạnh hoặc gần vượt chu kỳ.
-- Full sync trả về số lượng thấp bất thường so với phạm vi đã biết.
-- Nhiều lần changed sync liên tiếp không cập nhật dù có thay đổi thử đã được xác nhận.
-- Tỷ lệ lỗi hoặc độ trễ đăng nhập tăng trong lúc đồng bộ.
+- No successful run within the permitted window.
+- Failed user count exceeds acceptable threshold.
+- Duration spikes sharply or nears the schedule interval.
+- Full sync returns abnormally low counts compared to known scope.
+- Consecutive changed syncs perform zero updates despite confirmed test changes.
+- Login error rate or latency rises during sync runs.
 
-Không dùng riêng số “0 người dùng thay đổi” để báo lỗi hoặc báo khỏe. Kết quả đó có thể hoàn toàn đúng, hoặc có thể do sai mốc, sai filter, thiếu quyền hay dữ liệu nguồn không cập nhật dấu thời gian.
+Do not rely solely on "0 users changed" to signal an error or healthy status. That result can be completely valid, or stem from a bad checkpoint, bad filter, missing permissions, or source data not updating timestamps.
 
-Việc kiểm tra bằng một tài khoản thử được cập nhật có kiểm soát giúp xác minh toàn bộ đường đi khi cần. Tần suất và cách thực hiện phải phù hợp quy trình vận hành, tránh tạo thay đổi không cần thiết trên tài khoản thật.
+Testing with a controlled test-account update helps verify the whole path when needed. Frequency and execution must fit operational workflows, avoiding unnecessary edits on real accounts.
 
-## 12. Xử lý sự cố theo hiện tượng
+## 12. Troubleshooting by Symptom
 
-| Hiện tượng | Khả năng cần kiểm tra | Bước xác minh phù hợp |
+| Symptom | Possibilities to Check | Appropriate Verification Step |
 |---|---|---|
-| Full sync không nhập đủ người dùng | DN, filter, quyền, phân trang, giới hạn máy chủ | Truy vấn cùng danh tính bind và cùng phạm vi |
-| Changed sync bỏ sót đổi email | Thuộc tính thời gian, mốc sync, mapper hoặc lỗi bản ghi | Đối chiếu đối tượng LDAP và kết quả full trên tập thử |
-| Đổi nhóm nhưng quyền không đổi | Thay đổi nằm ở đối tượng nhóm, chế độ mapper, cache hoặc token | Kiểm tra nhóm và token mới độc lập với user sync |
-| Sync có lỗi xung đột tên | Tài khoản cục bộ, nhiều provider hoặc ánh xạ tên không duy nhất | Xác định nguồn sở hữu và liên kết trước khi sửa |
-| Sau restart có lần chạy ngoài dự kiến | Cách scheduler khởi tạo, lịch ngoài và lịch tích hợp | Kiểm tra dòng thời gian của các bộ điều phối |
-| API timeout nhưng dữ liệu vẫn thay đổi | Lời gọi hết thời gian trong khi tác vụ còn xử lý | Kiểm tra tiến trình thực tế trước khi kích hoạt lại |
-| Người bị xóa vẫn còn bản ghi | Giới hạn của phát hiện xóa và cơ chế xác minh người dùng import | Thực hiện quy trình vòng đời, không giả định full sẽ xóa |
-| Sync xong nhưng token vẫn có role cũ | Token đã phát hành, phiên ứng dụng hoặc cache | Kiểm tra bằng token mới và cơ chế thu hồi phù hợp |
+| Full sync imports too few users | DN, filter, permissions, pagination, server limits | Query with the same bind identity and scope |
+| Changed sync misses email changes | Timestamp attribute, sync checkpoint, mapper, or record error | Compare LDAP object and full sync results on test subset |
+| Group changed but permissions did not | Change lives on group object, mapper mode, cache, or token | Check groups and fresh tokens independently of user sync |
+| Sync reports name collision errors | Local accounts, multiple providers, or non-unique name mapping | Identify owning source and links before fixing |
+| Unexpected run occurs after restart | Scheduler initialization, external schedule, and built-in schedule | Inspect timeline of all orchestrators |
+| API times out yet data still changes | Call timed out while job kept running | Check actual progress before re-triggering |
+| Deleted user still has a record | Deletion detection limits and imported-user validation mechanism | Execute lifecycle workflow; do not assume full deletes |
+| Sync finished yet token holds old roles | Already-issued token, app session, or cache | Test with new token and proper revocation mechanisms |
 
-Khi khắc phục lỗi, tránh xóa rồi import lại người dùng hàng loạt như một phản xạ mặc định. Danh tính Keycloak có thể đang gắn với phiên, role cục bộ, liên kết tài khoản và dữ liệu ứng dụng. Xóa tạo lại có thể làm đổi định danh hoặc mất liên kết ngay cả khi tên đăng nhập giữ nguyên.
+When resolving bugs, avoid bulk deleting and re-importing users as a reflex. Keycloak identities may be tied to sessions, local roles, account links, and application data. Deleting and recreating can alter IDs or break links even if usernames remain unchanged.
 
-Nếu thay đổi cấu hình gây kết quả sai, khôi phục cấu hình không nhất thiết hoàn tác mọi bản ghi đã được cập nhật. Phương án phục hồi phải xét đến dữ liệu, không chỉ xét một nút bật tắt của lịch chạy.
+If a config change produces bad results, reverting config does not necessarily undo already-updated records. Recovery plans must address data, not merely toggle a schedule switch.
 
-## 13. Đồng bộ và thu hồi quyền là hai phần của một quy trình
+## 13. Sync and Access Revocation Are Two Parts of One Process
 
-Ví dụ một người dùng đã nhận access token có role quản trị ứng dụng. Sau đó, nhóm tương ứng bị rút trong LDAP.
+Suppose a user received an access token carrying an application admin role. Later, the corresponding group is removed in LDAP.
 
-Để quyền mới được áp dụng, có thể cần đi qua nhiều bước:
+For the new permissions to take effect, multiple steps may be needed:
 
 ```text
-Thư mục thay đổi
-  → cơ chế đọc hoặc đồng bộ nhóm nhận biết
-  → dữ liệu và ánh xạ quyền trong Keycloak được cập nhật
-  → thông tin xác thực mới phản ánh quyền hiện tại
-  → ứng dụng áp dụng dữ liệu quyền mới
+Directory changes
+  → group read or sync mechanism detects change
+  → permission data and mappings in Keycloak update
+  → new credentials reflect current permissions
+  → application enforces new permission data
 ```
 
-Một access token đã phát hành có thể tiếp tục chứa claim cũ đến khi hết hiệu lực. Ứng dụng còn có thể duy trì phiên riêng hoặc cache quyền của mình. Vì vậy, đồng bộ thành công chưa chứng minh quyền đã bị thu hồi ngay ở mọi ứng dụng.
+An already-issued access token can continue holding old claims until expiration. Applications may also retain separate sessions or their own permission caches. Thus, a successful sync does not prove permissions are revoked immediately across all applications.
 
-Với thay đổi nhạy cảm, thiết kế cần quy định riêng việc xử lý phiên, token, cache và hành vi kiểm tra quyền của dịch vụ. Biện pháp phải phù hợp giao thức, loại token và khả năng của ứng dụng.
+For sensitive changes, designs must explicitly define handling of sessions, tokens, caches, and service authorization checks. Controls must fit the protocol, token type, and application capabilities.
 
-Tương tự, vô hiệu hóa người dùng ở LDAP và xóa bản ghi ở Keycloak là hai thao tác khác nhau. Yêu cầu an ninh nên mô tả hành vi cần đạt, chẳng hạn không được đăng nhập mới trong một thời hạn và phải xử lý các phiên hiện tại ra sao, rồi mới chọn cơ chế thực hiện.
+Similarly, disabling a user in LDAP and deleting a record in Keycloak are two different operations. Security requirements should state desired behavior—such as blocking new logins within a deadline and how existing sessions are handled—before selecting implementation mechanisms.
 
-## 14. Bài tập xây dựng lịch vận hành
+## 14. Operational Scheduling Exercise
 
-Một doanh nghiệp có 80.000 tài khoản. Full sync hiện mất 45 phút; changed sync thông thường mất 2 phút nhưng có thể tăng lên 12 phút vào ngày điều chuyển nhân sự. Email cần cập nhật trong một giờ. Rút quyền đặc biệt phải có hiệu lực trong vài phút. Các ứng dụng dùng access token còn hiệu lực sau khi được phát hành.
+An enterprise has 80,000 accounts. Full sync currently takes 45 minutes; typical changed sync takes 2 minutes but can climb to 12 minutes on staff-transfer days. Emails must update within one hour. Revoking special privileges must take effect within minutes. Applications consume access tokens that remain valid after issuance.
 
-Hãy thiết kế đề xuất với các nội dung:
+Draft a proposal covering:
 
-1. Lịch changed sync và full sync, cùng cơ sở chọn chu kỳ.
-2. Cách tránh nhiều tác vụ cùng đánh vào một thư mục khi có nhiều realm.
-3. Cơ chế phát hiện changed sync vượt thời lượng hoặc có lỗi một phần.
-4. Phương án riêng để nhận biết thay đổi nhóm.
-5. Cách xử lý token và phiên khi thu hồi quyền đặc biệt.
-6. Bộ kiểm thử cho đổi email, thêm người dùng, đổi OU, xóa tài khoản và rút nhóm.
-7. Quy trình phục hồi khi một lần full sync làm cập nhật sai dữ liệu do mapper cấu hình nhầm.
+1. Changed sync and full sync schedules, with justification for each interval.
+2. How to prevent multiple jobs from hitting the same directory across multiple realms.
+3. Mechanisms to detect changed syncs exceeding duration limits or suffering partial errors.
+4. A dedicated approach for detecting group changes.
+5. How tokens and sessions are handled during special privilege revocation.
+6. A test suite for email edits, adding users, OU moves, account deletions, and group removals.
+7. A recovery procedure when a full sync corrupts data due to a misconfigured mapper.
 
-Một phương án đạt yêu cầu phải giải thích được sự khác biệt giữa dữ liệu đã đồng bộ, lần đăng nhập mới và quyền mà một phiên ứng dụng đang sử dụng. Lịch chạy chỉ là một thành phần; tính đúng đắn còn phụ thuộc phạm vi truy vấn, mapper, vòng đời tài khoản và cách hệ thống sử dụng dữ liệu sau đồng bộ.
+A passing proposal explains the difference between synced data, fresh logins, and permissions actively used by an application session. Scheduling is only one component; correctness also depends on query scope, mappers, account lifecycles, and how downstream systems consume data after sync.

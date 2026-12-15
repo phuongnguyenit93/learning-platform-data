@@ -1,179 +1,179 @@
 # Social proof selection
 
-## 1. Chọn đúng bằng chứng xã hội cho đúng câu hỏi
+## 1. Choosing the right social proof for the right question
 
-Trong khôi phục tài khoản, **social proof** là thông tin hoặc lời xác nhận dựa trên quan hệ giữa người yêu cầu và những người khác. Ví dụ: một người liên hệ khôi phục đã được đăng ký từ trước xác nhận yêu cầu, hoặc một người có vai trò phù hợp cung cấp thông tin về danh tính của người yêu cầu.
+In account recovery, **social proof** is information or confirmation based on the relationship between the requester and other people. For example: a pre-registered recovery contact confirms a request, or a person with an appropriate role provides information about the requester's identity.
 
-**Social proof selection** là quá trình chọn loại bằng chứng và người cung cấp phù hợp với chính sách. Nó cần trả lời: ai được xác nhận, họ xác nhận điều gì, vì sao lời xác nhận có giá trị và điều kiện nào vẫn phải đạt trước khi cho phép khôi phục?
+**Social proof selection** is the process of choosing the type of evidence and providers that match policy. It must answer: who gets to confirm, what are they confirming, why does their confirmation carry value, and what conditions must still be met before recovery is permitted?
 
-Một tài khoản có nhiều bạn bè, nhiều người theo dõi hoặc nhiều ảnh được gắn thẻ không tự có bằng chứng quyền sở hữu mạnh. Những dấu hiệu đó có thể công khai, bị sao chép hoặc được tạo bởi các tài khoản cùng một người kiểm soát.
+An account with many friends, many followers, or many tagged photos does not automatically possess strong proof of ownership. Those signals can be public, copied, or created by accounts controlled by the same person.
 
-Ví dụ, người dùng mất điện thoại chứa MFA. Hệ thống cho phép hai người liên hệ khôi phục đã thiết lập trước đó tham gia một yêu cầu. Nếu người gửi được tự nhập hai địa chỉ email mới rồi nhận xác nhận từ chúng, cơ chế không còn dựa trên quan hệ tin cậy đã có. Nó chỉ chứng minh người gửi có thể tìm được hai tài khoản sẵn sàng trả lời.
+For example, a user loses a phone containing MFA. The system allows two previously established recovery contacts to participate in a request. If the submitter is allowed to enter two new email addresses and then receive confirmations from them, the mechanism no longer relies on an existing trust relationship. It only proves the submitter can find two accounts willing to reply.
 
-OWASP nêu việc nhờ một người dùng đáng tin cậy xác nhận như một phương án có thể xem xét khi khôi phục MFA, đồng thời nhấn mạnh phương án phù hợp phụ thuộc bối cảnh ứng dụng. Đây không phải sự bảo đảm rằng mọi lời xác nhận từ người quen đều đủ an toàn. [OWASP — Resetting MFA](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html#resetting-mfa)
+OWASP mentions asking a trusted user to confirm as an option that may be considered for MFA recovery, while emphasizing that the right approach depends on the application context. This is not a guarantee that every confirmation from an acquaintance is sufficiently secure. [OWASP — Resetting MFA](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html#resetting-mfa)
 
-Bài học này tập trung vào cách lựa chọn nguồn social proof khi người dùng mất mật khẩu, MFA, passkey hoặc thiết bị xác thực. Các chính sách và ví dụ bên dưới là thiết kế minh họa, không phải một ngưỡng chung áp dụng cho mọi dịch vụ.
+This lesson focuses on selecting social proof sources when a user loses a password, MFA, passkey, or authentication device. The policies and examples below are illustrative designs, not a universal threshold applicable to every service.
 
-## 2. Phân biệt dấu hiệu quan hệ với thẩm quyền khôi phục
+## 2. Distinguishing relationship signals from recovery authority
 
-Có thể nhìn social proof thành ba lớp:
+Social proof can be viewed in three layers:
 
-| Lớp | Ví dụ | Giá trị có thể có | Giới hạn |
+| Layer | Examples | Potential value | Limitations |
 | --- | --- | --- | --- |
-| Dấu hiệu quan hệ | Có kết nối trên mạng xã hội, từng trao đổi tin nhắn | Hỗ trợ hiểu ngữ cảnh | Không chứng minh quan hệ còn tin cậy hoặc tài khoản chưa bị chiếm |
-| Lời xác nhận về người yêu cầu | Một người quen xác nhận họ biết người này | Hỗ trợ một nhận định cụ thể về danh tính hoặc hoàn cảnh | Không tự tạo quyền quản trị tài khoản |
-| Vai trò recovery được thiết lập | Một contact đã chấp nhận vai trò hỗ trợ khôi phục từ trước | Có thể tham gia đúng hành động được chính sách cho phép | Vẫn cần kiểm chứng contact, nội dung xác nhận và ngữ cảnh hiện hành |
+| Relationship signal | Social network connection, past message exchanges | Helps understand context | Does not prove the relationship remains trustworthy or that the account is uncompromised |
+| Statement about the requester | An acquaintance confirms they know this person | Supports a specific assessment about identity or circumstances | Does not automatically grant account administrative authority |
+| Established recovery role | A contact has accepted a recovery assistance role in advance | Can participate in the exact action permitted by policy | Still requires verifying the contact, confirmation content, and current context |
 
-Các lớp không được tự nâng cấp cho nhau. Người có mặt trong danh bạ không mặc nhiên là recovery contact. Recovery contact cũng không mặc nhiên được đọc dữ liệu, nhận mật khẩu hoặc đăng nhập thay chủ tài khoản.
+Layers must not automatically promote one another. Being present in an address book does not implicitly make someone a recovery contact. Nor is a recovery contact implicitly allowed to read data, receive passwords, or sign in on behalf of the account owner.
 
-Cần phân biệt thêm:
+Further distinctions are needed:
 
-- **Xác thực người xác nhận:** hệ thống có biết ai đang gửi phản hồi không?
-- **Thẩm quyền của người xác nhận:** người đó có được tham gia yêu cầu này không?
-- **Giá trị của nội dung:** họ có đủ cơ sở để xác nhận điều đang được hỏi không?
-- **Quyết định khôi phục:** tập bằng chứng có đủ cho đúng hành động trên đúng tài khoản không?
+- **Verifier authentication:** does the system know who is sending the response?
+- **Verifier authority:** is that person permitted to participate in this request?
+- **Value of the content:** do they have sufficient basis to confirm what is being asked?
+- **Recovery decision:** is the set of evidence sufficient for the right action on the right account?
 
-Một người đăng nhập thành công vào tài khoản của họ chỉ giải quyết câu hỏi thứ nhất. Nó không tự chứng minh ba câu hỏi còn lại.
+Someone successfully signing into their own account only resolves the first question. It does not automatically prove the remaining three.
 
-## 3. Xác định mô hình trước khi chọn người
+## 3. Determine the model before selecting people
 
-### 3.1. Recovery contact đã đăng ký từ trước
+### 3.1. Pre-registered recovery contact
 
-Trong mô hình này, chủ tài khoản thiết lập người hỗ trợ khi còn có khả năng xác thực hợp lệ. Người được mời hiểu và chấp nhận vai trò. Hệ thống giữ quan hệ đó với phạm vi rõ ràng.
+In this model, the account owner sets up a helper while still able to authenticate validly. The invited person understands and accepts the role. The system maintains that relationship with a clear scope.
 
-Một ví dụ sản phẩm là recovery contact trong Google Account: một người đáng tin có thể hỗ trợ khi chủ tài khoản không đăng nhập được, và việc thêm contact có quy trình mời, chấp nhận hoặc từ chối. Các điều kiện cụ thể thuộc chính sách của sản phẩm đó. [Google Account Help — Recovery contacts](https://support.google.com/accounts/answer/16590793?hl=en)
+A product example is a recovery contact in a Google Account: a trusted person can help when the account owner cannot sign in, and adding a contact involves an invitation, acceptance, or decline process. Specific conditions belong to that product's policy. [Google Account Help — Recovery contacts](https://support.google.com/accounts/answer/16590793?hl=en)
 
-Khi thiết kế dịch vụ riêng, cần quyết định:
+When designing a custom service, you must decide:
 
-1. Chủ tài khoản phải xác thực ra sao khi thêm hoặc thay contact?
-2. Contact có cần chấp nhận và chứng minh kiểm soát tài khoản của họ không?
-3. Vai trò bắt đầu có hiệu lực khi nào?
-4. Vai trò hỗ trợ những hành động nào?
-5. Khi bị thu hồi, những yêu cầu đang mở được xử lý ra sao?
+1. How must the account owner authenticate when adding or replacing a contact?
+2. Does the contact need to accept and prove control of their account?
+3. When does the role take effect?
+4. Which actions does the role support?
+5. When revoked, how are open requests handled?
 
-Danh sách mới thay đổi ngay trước sự cố có thể cần thời gian chờ hoặc đánh giá thêm theo chính sách. Một session đang tồn tại không đủ để coi việc thêm contact mới là an toàn trong mọi tình huống.
+A list newly modified right before an incident may require a waiting period or additional policy evaluation. An existing session is not enough to treat adding a new contact as safe in all situations.
 
-### 3.2. Người giới thiệu trong quy trình xác minh danh tính
+### 3.2. Referee in an identity proofing process
 
-Một người giới thiệu có thể cung cấp thông tin về danh tính, thuộc tính hoặc hoàn cảnh của người yêu cầu. Đây là một mô hình khác với việc đã được chủ tài khoản ủy nhiệm hỗ trợ recovery.
+A referee can provide information about the requester's identity, attributes, or circumstances. This is a different model from having been delegated by the account owner to assist with recovery.
 
-NIST SP 800-63A-4 có yêu cầu riêng đối với applicant references, bao gồm chính sách sử dụng, việc xác minh người giới thiệu và ghi nhận vai trò của họ. Các yêu cầu đó thuộc quy trình identity proofing; không được tự diễn giải thành quyền đặt lại một tài khoản bất kỳ. [NIST — Requirements for Applicant References](https://pages.nist.gov/800-63-4/sp800-63a/ial-general/#requirements-for-applicant-references)
+NIST SP 800-63A-4 has specific requirements for applicant references, including usage policies, verifying the referee, and recording their role. Those requirements belong to the identity proofing process; they must not be interpreted as authority to reset any arbitrary account. [NIST — Requirements for Applicant References](https://pages.nist.gov/800-63-4/sp800-63a/ial-general/#requirements-for-applicant-references)
 
-Nếu dịch vụ chấp nhận người giới thiệu được cung cấp trong lúc recovery, họ cần đi qua quy trình riêng phù hợp. Không nhập họ vào danh sách đã ủy nhiệm từ trước rồi coi hai mô hình là tương đương.
+If a service accepts referees provided during recovery, they must go through an appropriate separate process. Do not insert them into a pre-delegated list and treat the two models as equivalent.
 
-### 3.3. Vai trò trong tổ chức
+### 3.3. Organizational roles
 
-Trong ứng dụng doanh nghiệp, quản trị viên được ủy quyền có thể có quyền xử lý tài khoản thuộc tổ chức. Quyền đó đến từ chính sách và phân quyền của tổ chức, không chỉ từ việc họ biết nhân viên.
+In enterprise applications, delegated administrators may have authority to handle accounts belonging to the organization. That authority comes from the organization's policies and authorization, not merely from knowing the employee.
 
-Một quản lý xác nhận “đây là nhân viên của tôi” chưa chắc có quyền bỏ MFA cho người đó. Quyền quản trị tài khoản công việc cũng không mở rộng sang tài khoản cá nhân của nhân viên.
+A manager confirming "this is my employee" does not necessarily have the right to remove MFA for that person. Work account administrative authority also does not extend to an employee's personal account.
 
-Trước khi chọn nguồn social proof, phải xác định tài khoản và hành động thuộc mô hình nào.
+Before selecting social proof sources, it is necessary to determine which model the account and action belong to.
 
-## 4. Đặt điều kiện bắt buộc trước khi xếp hạng
+## 4. Enforce mandatory conditions before ranking
 
-Một lỗi phổ biến là chọn người theo tổng điểm: quen lâu, tương tác nhiều, trả lời nhanh. Tổng điểm có thể che mất một điều kiện bắt buộc như contact chưa từng được chấp nhận hoặc không có thẩm quyền cho hành động đang yêu cầu.
+A common mistake is choosing people by total score: known for a long time, frequent interaction, fast responses. A total score can obscure a mandatory condition, such as the contact never having accepted or lacking authority for the requested action.
 
-Nên tách thành hai bước:
-
-```text
-Tập ứng viên
-    ↓
-Lọc theo điều kiện bắt buộc
-    ↓
-Tập đủ điều kiện
-    ↓
-Chọn tổ hợp đáp ứng chính sách
-    ↓
-Ưu tiên khả năng liên lạc và trải nghiệm trong các tổ hợp hợp lệ
-```
-
-Các điều kiện có thể cần kiểm tra:
-
-| Nhóm điều kiện | Câu hỏi thiết kế |
-| --- | --- |
-| Nguồn gốc quan hệ | Quan hệ được thiết lập từ khi nào và bởi thao tác nào? |
-| Trạng thái vai trò | Đã chấp nhận, đang chờ, bị thu hồi hay hết hiệu lực? |
-| Danh tính kỹ thuật | Có định danh nội bộ ổn định, hay chỉ có tên và ảnh đại diện? |
-| Phạm vi | Contact có được hỗ trợ hành động và loại tài khoản này không? |
-| Khả năng xác thực | Contact có thể thực hiện bước xác thực được yêu cầu không? |
-| Dấu hiệu bị chiếm | Tài khoản contact có đang bị hạn chế hoặc có rủi ro cần xử lý không? |
-| Độc lập | Nhiều contact có cùng nguồn kiểm soát hoặc cùng điểm thất bại không? |
-| Đồng thuận và an toàn | Người tham gia có còn muốn và có thể hỗ trợ một cách an toàn không? |
-
-Chỉ sau khi đáp ứng điều kiện bắt buộc mới cân nhắc yếu tố như thời gian phản hồi dự kiến. Một người trả lời nhanh không thể bù cho việc không có thẩm quyền.
-
-Không cần thu thập vô hạn lịch sử quan hệ để lấp mọi ô trong bảng. Chính sách phải xác định bằng chứng tối thiểu cần dùng và cách xử lý phần chưa biết.
-
-## 5. Đếm nguồn độc lập, không chỉ đếm tài khoản
-
-### 5.1. Nhiều địa chỉ không chắc là nhiều người
-
-Các trường hợp làm phép đếm sai gồm:
-
-- Hai địa chỉ chỉ là bí danh của cùng một hộp thư.
-- Một người kiểm soát nhiều tài khoản được chọn.
-- Nhiều tài khoản contact cùng dùng một tài khoản khôi phục đã bị chiếm.
-- Các phản hồi được chuyển tiếp về cùng một người quyết định.
-- Hai contact thực sự khác nhau nhưng đang chịu cùng một áp lực hoặc cùng thông đồng.
-
-Tài khoản do một người tạo để giả nhiều người thường được gọi là tài khoản Sybil. Việc có các định danh khác nhau không đủ để chứng minh có các bên độc lập.
-
-### 5.2. Tìm điểm thất bại chung theo mô hình đe dọa
-
-Giả sử A và B đều có tài khoản riêng nhưng cùng khôi phục qua một hộp thư gia đình. Nếu hộp thư đó bị chiếm, một sự cố có thể ảnh hưởng cả A lẫn B.
-
-Ngược lại, hai contact cùng dùng một nhà cung cấp email lớn chưa đủ để kết luận chúng cùng bị một người kiểm soát. Chọn theo tên miền email đơn thuần có thể tạo cảm giác độc lập giả hoặc loại nhầm ứng viên.
-
-Cần xem **nguồn kiểm soát chung có liên quan**, không dùng một dấu hiệu tiện đo làm kết luận tuyệt đối.
-
-Một mô hình minh họa có thể nhóm các contact theo điểm thất bại đã biết:
+It should be split into two steps:
 
 ```text
-Nhóm kiểm soát G1: A và B cùng phụ thuộc một hộp thư khôi phục
-Nhóm kiểm soát G2: C có phương thức riêng, chưa biết phụ thuộc G1
-
-Đếm phản hồi:
-- A + B: hai tài khoản, nhưng cùng một nhóm rủi ro đã biết.
-- A + C: hai tài khoản thuộc hai nhóm theo thông tin hiện có.
+Candidate set
+    ↓
+Filter by mandatory conditions
+    ↓
+Eligible set
+    ↓
+Select combinations satisfying policy
+    ↓
+Prioritize reachability and experience among valid combinations
 ```
 
-“Chưa biết phụ thuộc” không đồng nghĩa đã chứng minh độc lập hoàn toàn. Hệ thống cần ghi nhận giới hạn và không đưa ra mức bảo đảm vượt dữ liệu mình có.
+Conditions that may need checking:
 
-### 5.3. Không biến việc kiểm tra độc lập thành giám sát quan hệ
-
-Thu thập toàn bộ danh bạ, tin nhắn hoặc mạng quan hệ để chấm điểm có thể gây hại riêng tư và vẫn không phát hiện được mọi thông đồng.
-
-Ưu tiên các căn cứ có mục đích rõ ràng: vai trò đã thiết lập, định danh được kiểm chứng, trạng thái tài khoản và điểm phụ thuộc đã biết. Khi không đủ căn cứ cho tổ hợp yêu cầu, có thể cần đường recovery khác thay vì thu thập thêm đời tư.
-
-## 6. Chọn ngưỡng và tổ hợp theo rủi ro
-
-Một chính sách có thể yêu cầu `k` xác nhận trong `n` contact đủ điều kiện. Hai đại lượng cần được hiểu riêng:
-
-- `n` là số contact trong phạm vi được chính sách cho phép xét.
-- `k` là số xác nhận hợp lệ cần có, kèm các ràng buộc khác.
-- Số phản hồi nhận được không tự bằng số xác nhận hợp lệ.
-- Điều kiện về vai trò, độc lập, thời hạn và rủi ro vẫn phải đạt.
-
-Ví dụ giả định: một dịch vụ cho phép **hai trong ba** contact đã đăng ký, với ít nhất hai nhóm kiểm soát đủ điều kiện theo chính sách.
-
-| Kết quả | Diễn giải |
+| Condition group | Design question |
 | --- | --- |
-| Hai contact hợp lệ từ hai nhóm phù hợp đồng ý | Có thể đạt phần điều kiện social proof; chưa tự cấp quyền recovery |
-| Hai contact đồng ý nhưng cùng thuộc một nhóm bị chính sách hạn chế | Chưa đạt yêu cầu về tổ hợp |
-| Một contact đồng ý, một contact không phản hồi | Chưa đủ xác nhận; không tự giảm ngưỡng |
-| Một contact đã bị thu hồi vẫn gửi phản hồi | Không dùng phản hồi đó cho quyết định hiện hành |
-| Một contact báo yêu cầu giả mạo | Xử lý theo quy tắc tranh chấp hoặc rủi ro; không chỉ lấy số “đồng ý” lấn át |
-| Không còn tổ hợp đáp ứng điều kiện | Chuyển phương án khác hoặc giữ yêu cầu theo chính sách |
+| Relationship origin | When and by what operation was the relationship established? |
+| Role status | Accepted, pending, revoked, or expired? |
+| Technical identity | Is there a stable internal identifier, or only a name and avatar? |
+| Scope | Is the contact allowed to assist with this action and account type? |
+| Authentication capability | Can the contact perform the required authentication step? |
+| Compromise indicators | Is the contact's account currently restricted or presenting risk to address? |
+| Independence | Do multiple contacts share a control source or common point of failure? |
+| Consent and safety | Is the participant still willing and able to assist safely? |
 
-Ngưỡng hai trong ba không phải cấu hình mặc định được khuyến nghị cho mọi hệ thống. Nó cũng không chống được trường hợp hai contact thông đồng hoặc cùng bị chiếm. Khi chọn ngưỡng, cần xét năng lực đối thủ và hậu quả của hành động.
+Only after mandatory conditions are met should factors like expected response time be considered. Someone who replies quickly cannot compensate for lacking authority.
 
-Không đặt ngưỡng theo số người đang online rồi gọi đó là mức bảo đảm tương đương. Nếu một contact không thể tham gia, có thể chọn người khác trong tập đã đủ điều kiện theo quy trình, nhưng không tự thêm một người mới do bên yêu cầu vừa giới thiệu.
+There is no need to collect unbounded relationship history to fill every cell in a table. Policy must define the minimum evidence required and how to handle unknowns.
 
-**Từ chối xác nhận**, **không thể xác nhận**, **không phản hồi** và **báo nghi giả mạo** cần là các kết quả khác nhau. Chính sách phải quy định tác động của từng kết quả.
+## 5. Count independent sources, not just accounts
 
-## 7. Thuật toán lựa chọn cần giữ các ràng buộc
+### 5.1. Multiple addresses do not guarantee multiple people
 
-Mã giả sau minh họa bước chọn contact trong mô hình đăng ký trước. Nó chưa xác thực contact, chưa thu thập lời xác nhận và chưa cấp quyền khôi phục.
+Cases that distort counting include:
+
+- Two addresses are merely aliases of the same mailbox.
+- One person controls multiple selected accounts.
+- Multiple contact accounts share a single compromised recovery mailbox.
+- Responses are forwarded to the same decision-maker.
+- Two genuinely different contacts are under the same coercion or colluding together.
+
+Accounts created by one person to impersonate multiple people are often called Sybil accounts. Having different identifiers is insufficient to prove independent parties.
+
+### 5.2. Find common points of failure per threat model
+
+Suppose A and B both have separate accounts but both recover through a shared family mailbox. If that mailbox is compromised, a single incident can affect both A and B.
+
+Conversely, two contacts using the same major email provider is not enough to conclude they are controlled by one person. Selecting purely by email domain can create a false sense of independence or wrongly exclude candidates.
+
+What matters is **relevant shared sources of control**, rather than using a convenient metric as an absolute conclusion.
+
+An illustrative model can group contacts by known points of failure:
+
+```text
+Control group G1: A and B both depend on one recovery mailbox
+Control group G2: C has a separate method, no known dependency on G1
+
+Counting responses:
+- A + B: two accounts, but the same known risk group.
+- A + C: two accounts belonging to two groups based on available information.
+```
+
+"No known dependency" is not synonymous with proven complete independence. The system must record limitations and not claim assurance levels beyond the data it has.
+
+### 5.3. Do not turn independence checks into relationship surveillance
+
+Collecting entire address books, messages, or relationship graphs for scoring can harm privacy and still fail to detect all collusion.
+
+Prefer bases with a clear purpose: established role, verified identifier, account status, and known dependency points. When there is insufficient basis for a required combination, another recovery path may be needed rather than collecting more private life details.
+
+## 6. Choose thresholds and combinations according to risk
+
+A policy may require `k` confirmations out of `n` eligible contacts. Two quantities must be understood separately:
+
+- `n` is the number of contacts within the scope permitted by policy for consideration.
+- `k` is the number of valid confirmations required, along with other constraints.
+- The number of responses received does not automatically equal the number of valid confirmations.
+- Conditions on role, independence, expiration, and risk must still hold.
+
+Hypothetical example: a service allows **two out of three** registered contacts, with at least two control groups eligible under policy.
+
+| Outcome | Interpretation |
+| --- | --- |
+| Two valid contacts from two suitable groups agree | May satisfy the social proof condition; does not automatically grant recovery privilege |
+| Two contacts agree but belong to the same policy-restricted group | Does not satisfy combination requirement |
+| One contact agrees, one contact does not respond | Insufficient confirmations; do not automatically lower the threshold |
+| A revoked contact still sends a response | Do not use that response for the current decision |
+| One contact reports a fraudulent request | Handle under dispute or risk rules; do not simply let "agree" votes outnumber it |
+| No combination satisfies the conditions | Switch to another option or hold the request per policy |
+
+A two-out-of-three threshold is not a recommended default configuration for every system. Nor does it protect against two contacts colluding or being jointly compromised. When choosing a threshold, adversary capabilities and action consequences must be considered.
+
+Do not set thresholds based on the number of people currently online and call that an equivalent assurance level. If a contact cannot participate, another person in the already-eligible set may be chosen according to process, but do not automatically add a new person just introduced by the requester.
+
+**Declining to confirm**, **being unable to confirm**, **not responding**, and **reporting suspected fraud** must be distinct outcomes. Policy must specify the impact of each outcome.
+
+## 7. Selection algorithms must preserve constraints
+
+The following pseudocode illustrates the contact selection step in a pre-registration model. It does not authenticate contacts, collect confirmations, or grant recovery authority yet.
 
 ```text
 function selectSocialProofPlan(case, requestedAction):
@@ -217,31 +217,31 @@ function selectSocialProofPlan(case, requestedAction):
     )
 ```
 
-Điểm quan trọng:
+Key points:
 
-1. Danh sách có thẩm quyền được nạp từ phía máy chủ; tên hoặc email tự khai không tạo vai trò.
-2. Lọc điều kiện bắt buộc diễn ra trước khi tối ưu khả năng phản hồi.
-3. Tổ hợp được xét theo ràng buộc, không chỉ lấy vài người có điểm cao nhất.
-4. Không tìm được tổ hợp không có nghĩa người dùng là kẻ gian.
-5. Kế hoạch được đề xuất chưa cho phép gửi yêu cầu hoặc dùng phản hồi một cách không kiểm soát.
+1. The authoritative list is loaded server-side; self-declared names or emails do not create roles.
+2. Mandatory condition filtering occurs before optimizing for response likelihood.
+3. Combinations are evaluated against constraints, rather than simply picking the highest-scoring individuals.
+4. Failing to find a combination does not mean the user is a fraudster.
+5. A proposed plan does not yet authorize sending requests or using responses without control.
 
-Trước khi kích hoạt kế hoạch, hệ thống phải kiểm tra lại phiên bản và trạng thái để tránh thay đổi đồng thời. Nếu thay tổ hợp trong lúc xử lý, cần quản lý phiên bản kế hoạch và hiệu lực các lời mời, phản hồi liên quan. Không âm thầm trộn xác nhận của nhiều kế hoạch khác nhau.
+Before activating the plan, the system must re-check versions and state to avoid concurrent modifications. If changing the combination during processing, the plan version and the validity of related invitations and responses must be managed. Do not silently mix confirmations across different plans.
 
-## 8. Lời xác nhận phải có phạm vi cụ thể
+## 8. Confirmations must have a specific scope
 
-Chọn đúng người chưa đủ nếu họ không biết mình đang xác nhận điều gì.
+Choosing the right person is not enough if they do not know what they are confirming.
 
-Một lời mời nên cho người tham gia hiểu ở mức tối thiểu cần thiết:
+An invitation should let the participant understand at the minimum necessary level:
 
-- Tài khoản hoặc người mà họ đã nhận vai trò hỗ trợ.
-- Yêu cầu hiện tại có phải một sự kiện mới không.
-- Hành động đang được xét, chẳng hạn khôi phục quyền thiết lập yếu tố xác thực.
-- Cách xác nhận, từ chối, báo không chắc hoặc báo nghi giả mạo.
-- Giới hạn vai trò: họ không nhận quyền đăng nhập hay đọc dữ liệu của chủ tài khoản.
+- The account or person for whom they accepted the assistance role.
+- Whether the current request is a new event.
+- The action under consideration, such as restoring the ability to set up an authentication factor.
+- How to confirm, decline, report uncertainty, or report suspected fraud.
+- Role limits: they do not receive permission to sign in or read the account owner's data.
 
-Không hỏi chung chung “Bạn có biết người này không?” rồi dùng câu trả lời để cho phép bỏ MFA. Biết một người và xác nhận một yêu cầu cụ thể có ý nghĩa khác nhau.
+Do not ask vaguely "Do you know this person?" and then use the answer to allow bypassing MFA. Knowing someone and confirming a specific request have different meanings.
 
-Trong thiết kế minh họa, phản hồi được ràng buộc với:
+In the illustrative design, the response is bound to:
 
 ```text
 caseId
@@ -255,98 +255,98 @@ expiresAt
 decision
 ```
 
-Kết quả cần đến từ luồng xác thực và xác nhận được hệ thống kiểm chứng. Một ảnh chụp tin nhắn hoặc trường `approved: true` do phía yêu cầu gửi không tương đương phản hồi đã xác thực.
+The result must come from a system-verified authentication and confirmation flow. A message screenshot or an `approved: true` field sent by the requester is not equivalent to a verified response.
 
-Mỗi contact chỉ được tính theo vai trò và quyết định hợp lệ hiện hành. Callback trùng, gửi lại hoặc tải lại trang không làm tăng số người xác nhận. Phản hồi hết hạn hoặc thuộc yêu cầu khác không được chuyển sang sử dụng.
+Each contact is only counted according to their currently valid role and decision. Duplicate callbacks, resends, or page reloads do not increase the number of confirmers. Expired responses or those belonging to another request must not be carried over for use.
 
-Người tham gia không nên được yêu cầu gửi mật khẩu, OTP đăng nhập cá nhân hay mã khôi phục tài khoản của họ cho bên yêu cầu. Nếu có bước đối chiếu mã để nhận biết đúng sự kiện, phải phân biệt rõ mã ngữ cảnh với bí mật cấp quyền; không dạy người dùng chuyển tiếp mọi mã nhận được.
+Participants should not be asked to send their own passwords, personal sign-in OTPs, or account recovery codes to the requester. If there is a code-matching step to recognize the right event, context codes must be clearly distinguished from privilege-granting secrets; do not teach users to forward every code they receive.
 
-## 9. Ví dụ lựa chọn một tổ hợp
+## 9. Example of selecting a combination
 
-Giả sử tài khoản đã thiết lập các contact từ trước. Chính sách minh họa yêu cầu hai xác nhận hợp lệ, thuộc hai nhóm kiểm soát phù hợp.
+Suppose the account has pre-established contacts. The illustrative policy requires two valid confirmations belonging to two suitable control groups.
 
-| Ứng viên | Trạng thái | Điều cần xem xét | Kết quả lựa chọn |
+| Candidate | Status | What needs to be considered | Selection outcome |
 | --- | --- | --- | --- |
-| A | Đã chấp nhận, đúng phạm vi | Có điểm phụ thuộc chung với B | Có thể chọn nếu tổ hợp đáp ứng chính sách |
-| B | Đã chấp nhận, đúng phạm vi | Cùng phụ thuộc hộp thư khôi phục với A | Không coi A và B là hai nhóm độc lập |
-| C | Đã chấp nhận, đúng phạm vi | Có phương thức riêng theo thông tin đang có | Có thể tham gia tổ hợp với A hoặc B |
-| D | Được thêm ngay trước yêu cầu, chưa đạt điều kiện kích hoạt | Vai trò chưa có hiệu lực cho recovery này | Chưa đủ điều kiện |
-| E | Là quản lý công việc của người dùng | Không có vai trò recovery trên tài khoản cá nhân | Không đủ điều kiện trong mô hình này |
+| A | Accepted, right scope | Shares a dependency point with B | Can be selected if the combination satisfies policy |
+| B | Accepted, right scope | Shares recovery mailbox dependency with A | Do not treat A and B as two independent groups |
+| C | Accepted, right scope | Has a separate method per available information | Can join a combination with A or B |
+| D | Added right before the request, activation conditions not met | Role not yet active for this recovery | Not eligible |
+| E | User's work manager | Has no recovery role on the personal account | Not eligible in this model |
 
-Trong ví dụ, chọn A và B chỉ vì họ trả lời nhanh là sai điều kiện về nhóm. Chọn A và C có thể phù hợp hơn **nếu các điều kiện còn lại đều đạt**.
+In the example, choosing A and B just because they reply quickly violates the group condition. Choosing A and C may be more appropriate **if all remaining conditions are met**.
 
-Nếu A không thể hỗ trợ, hệ thống có thể xét B và C nếu chính sách cho phép và việc thay kế hoạch được quản lý đúng. Không thay A bằng D chỉ để đủ số, cũng không dùng chức danh của E để tạo quyền chưa từng được cấp.
+If A cannot assist, the system may consider B and C if policy permits and the plan change is properly managed. Do not replace A with D just to meet the count, nor use E's job title to create authority never granted.
 
-Nếu C sau đó báo tài khoản của mình có thể đã bị chiếm, cần đánh giá lại tổ hợp và hiệu lực phản hồi. Kết quả được tính trước đó không được giữ chỉ vì hệ thống đã gần hoàn tất.
+If C subsequently reports that their account may have been compromised, the combination and response validity must be re-evaluated. Previously counted results must not be retained merely because the system is close to completion.
 
-Ví dụ cho thấy việc lựa chọn là một quyết định có vòng đời. Nó phụ thuộc dữ liệu hiện hành và phải được kiểm tra lại tại điểm dùng kết quả.
+The example shows that selection is a decision with a lifecycle. It depends on current data and must be re-checked at the point the result is used.
 
-## 10. Chống lạm dụng mà vẫn có đường cho người dùng thật
+## 10. Abuse prevention while keeping a path for real users
 
-### 10.1. Không tự suy ra người tin cậy từ mức độ nổi tiếng
+### 10.1. Do not infer trusted people from popularity
 
-Số bạn bè, tuổi tài khoản, lượt tương tác hay dấu xác minh trên nền tảng khác có thể bị hiểu sai hoặc không liên quan đến quyền recovery.
+Friend count, account age, engagement metrics, or verification badges on other platforms can be misinterpreted or irrelevant to recovery authority.
 
-Nếu dùng chúng làm tín hiệu hỗ trợ, cần ghi rõ độ tin cậy và giới hạn. Không chuyển một điểm xã hội cao thành quyền bỏ qua điều kiện vai trò hoặc bằng chứng bắt buộc.
+If used as supporting signals, their reliability and limitations must be clearly documented. Do not turn a high social score into permission to bypass role conditions or mandatory evidence.
 
-### 10.2. Tính đến phishing, thông đồng và ép buộc
+### 10.2. Account for phishing, collusion, and coercion
 
-Contact có thể bị thuyết phục xác nhận một yêu cầu giả, hoặc tài khoản của họ đã bị chiếm. Giao diện cần hỗ trợ họ nhận ra đúng sự kiện và chủ động báo không chắc.
+A contact may be persuaded to confirm a fake request, or their account may be compromised. The interface must help them recognize the exact event and proactively report uncertainty.
 
-Không tạo áp lực kiểu “xác nhận ngay để bạn của bạn không mất tài khoản”. Cho phép từ chối hoặc ngừng tham gia, đồng thời hạn chế việc gửi đi gửi lại gây mệt mỏi.
+Do not create pressure like "confirm immediately so your friend doesn't lose their account". Allow declining or stepping down, while limiting repeated sends that cause fatigue.
 
-Với rủi ro ép buộc, việc bắt buộc phải chọn người thân hoặc cùng nhà có thể không an toàn. Chủ tài khoản cần có quyền chọn quan hệ phù hợp khi thiết lập, và dịch vụ nên có phương án khác cho người không có mạng hỗ trợ an toàn.
+Regarding coercion risks, forcing users to pick family members or household members may be unsafe. Account owners must be allowed to choose appropriate relationships during setup, and the service should have alternative options for people without a safe support network.
 
-Không phản hồi khác nhau đến mức để người yêu cầu suy ra chi tiết ai đã báo nghi giả mạo nếu thông tin đó có thể gây hại cho người xác nhận.
+Do not return visibly different responses to the point that the requester can infer specifically who reported suspected fraud if that information could harm the confirmer.
 
-### 10.3. Hạn chế dò danh sách và làm phiền contact
+### 10.3. Limit roster enumeration and pestering contacts
 
-Danh sách contact có thể tiết lộ quan hệ riêng tư. Không trả toàn bộ danh sách và thông tin liên hệ cho bất kỳ ai nhập đúng username.
+Contact lists can reveal private relationships. Do not return the entire list and contact details to anyone who enters a valid username.
 
-Lời mời cần có giới hạn tần suất, thời hạn và phạm vi. Gửi yêu cầu nhiều lần không làm tăng độ tin cậy, và mở ticket mới không nên tự làm mất lịch sử lạm dụng liên quan.
+Invitations need rate limits, expiration, and scope. Sending requests repeatedly does not increase trustworthiness, and opening a new ticket should not automatically clear relevant abuse history.
 
-Việc hạn chế yêu cầu recovery cũng không nên tự khóa đăng nhập hợp lệ của chủ tài khoản. Nếu không, người ngoài có thể cố tình kích hoạt nhiều yêu cầu để gây từ chối dịch vụ.
+Limiting recovery requests should also not automatically lock out the account owner's legitimate sign-ins. Otherwise, an outsider could deliberately trigger multiple requests to cause denial of service.
 
-### 10.4. Không đủ contact không đồng nghĩa không đủ tư cách dùng dịch vụ
+### 10.4. Insufficient contacts does not mean ineligible to use the service
 
-Người ít quan hệ xã hội, vừa chuyển nơi sống hoặc có quan hệ không an toàn có thể không có contact phù hợp.
+People with few social ties, who recently relocated, or who are in unsafe relationships may lack suitable contacts.
 
-Thiết kế nên đưa ra đường khôi phục khác được chấp nhận, nếu dịch vụ hỗ trợ, thay vì buộc họ cung cấp một người không đáng tin. Không giảm ngưỡng bảo vệ theo từng trường hợp chỉ để mọi hồ sơ đều hoàn tất.
+The design should offer an acceptable alternative recovery path, if supported by the service, rather than forcing them to provide an untrustworthy person. Do not lower protection thresholds case-by-case just so every case can complete.
 
-## 11. Kết quả lựa chọn chưa phải quyền truy cập
+## 11. Selection output is not access privilege yet
 
-Luồng tổng thể có thể được mô tả như sau:
+The overall flow can be described as follows:
 
 ```mermaid
 flowchart TD
-    A[Xác định mô hình và hành động recovery] --> B[Lọc nguồn hoặc contact đủ điều kiện]
-    B --> C{Có tổ hợp đáp ứng chính sách?}
-    C -->|Không| D[Đường khác hoặc giữ yêu cầu theo chính sách]
-    C -->|Có| E[Kích hoạt kế hoạch và thu thập phản hồi có phạm vi]
-    E --> F[Kiểm chứng phản hồi và điều kiện hiện hành]
-    F --> G{Đạt điều kiện social proof?}
-    G -->|Chưa đạt| D
-    G -->|Đạt| H[Đánh giá các điều kiện recovery còn lại]
-    H --> I[Chỉ khi đủ điều kiện mới cấp quyền giới hạn]
+    A[Determine recovery model and action] --> B[Filter eligible sources or contacts]
+    B --> C{Combination satisfies policy?}
+    C -->|No| D[Alternative path or hold request per policy]
+    C -->|Yes| E[Activate plan and collect scoped responses]
+    E --> F[Verify responses and current conditions]
+    F --> G{Social proof conditions met?}
+    G -->|Not met| D
+    G -->|Met| H[Evaluate remaining recovery conditions]
+    H --> I[Only when all conditions are met, issue limited grant]
 ```
 
-Sau khi đạt phần social proof, hệ thống vẫn cần bảo đảm:
+After satisfying the social proof portion, the system still must ensure:
 
-- Yêu cầu thuộc đúng tài khoản và chưa bị hủy hoặc hết hạn.
-- Hành động được phép nằm trong phạm vi chính sách.
-- Danh sách vai trò, kế hoạch lựa chọn và các phản hồi còn hiệu lực.
-- Các kiểm tra rủi ro hoặc bằng chứng khác mà phương án recovery yêu cầu đã đạt.
-- Bước cấp quyền chống sử dụng lại và cập nhật đồng thời.
+- The request belongs to the right account and has not been cancelled or expired.
+- The permitted action is within policy scope.
+- The role roster, selection plan, and responses remain valid.
+- Risk checks or other evidence required by the recovery method have passed.
+- The grant-issuance step resists replay and concurrent updates.
 
-Nếu dùng token tiếp tục recovery, token phải có mục đích, thời hạn và điều kiện tiêu thụ rõ ràng. Một token đặt lại mật khẩu không tự cho phép đổi email, bỏ mọi MFA hoặc đăng ký passkey tùy ý.
+If using a recovery continuation token, the token must have a clear purpose, expiration, and consumption conditions. A password reset token does not automatically permit changing the email, removing all MFA, or arbitrarily registering a passkey.
 
-Contact không nhận session của chủ tài khoản. Người yêu cầu cũng không tự có session đầy đủ chỉ vì đủ số phản hồi. Việc thiết lập yếu tố mới, xử lý session cũ và gửi thông báo bảo mật diễn ra theo chính sách của hành động thực sự được thực hiện.
+Contacts do not receive the account owner's session. Nor does the requester automatically get a full session simply because enough responses were collected. Setting up new factors, handling old sessions, and sending security notifications proceed according to the policy of the action actually performed.
 
-Không thu hồi tất cả session chỉ vì một yêu cầu chưa được xác minh hoặc một contact không trả lời. Cần tránh biến cơ chế bảo vệ thành công cụ phá quyền truy cập của người dùng thật.
+Do not revoke all sessions simply because of an unverified request or a contact not replying. Avoid turning protective mechanisms into tools for disrupting a genuine user's access.
 
-## 12. Bảo toàn căn cứ quyết định và giảm dữ liệu nhạy cảm
+## 12. Preserving decision rationale and minimizing sensitive data
 
-Để giải thích một lựa chọn, hệ thống có thể cần giữ:
+To explain a selection, the system may need to retain:
 
 ```text
 caseRef
@@ -361,12 +361,12 @@ createdAt
 expiresAt
 ```
 
-Bản ghi phản hồi là phần riêng, liên kết với kế hoạch và contact tương ứng. Dữ liệu cần đủ để biết vì sao một người được chọn, vì sao một phản hồi được tính và chính sách nào đã áp dụng.
+Response records are a separate part, linked to the corresponding plan and contact. Data must be sufficient to know why someone was selected, why a response was counted, and which policy was applied.
 
-Không cần lưu toàn bộ tin nhắn, danh bạ hoặc các câu chuyện đời tư để chứng minh có một quan hệ. Tên, thông tin liên hệ, lời xác nhận và tham chiếu quan hệ vẫn cần kiểm soát truy cập và thời hạn lưu giữ phù hợp.
+There is no need to store full messages, address books, or personal stories to prove a relationship exists. Names, contact info, confirmations, and relationship references still require appropriate access controls and retention periods.
 
-Khi thay hoặc thu hồi contact, cần cập nhật trạng thái và xử lý bằng chứng đang chờ theo chính sách. Không để lời mời cũ tiếp tục tạo xác nhận cho vai trò đã hết hiệu lực.
+When replacing or revoking a contact, status must be updated and pending evidence handled according to policy. Do not let old invitations continue generating confirmations for a role that is no longer valid.
 
-Lựa chọn social proof an toàn bắt đầu từ phạm vi và thẩm quyền. Người phù hợp là người đủ điều kiện cho nhận định cụ thể trong mô hình recovery đã thiết kế, chứ không đơn giản là người quen lâu, phản hồi nhanh hoặc có nhiều kết nối.
+Secure social proof selection starts with scope and authority. The right person is someone eligible for the specific assessment in the designed recovery model, not simply someone known for a long time, quick to respond, or having many connections.
 
-Một tổ hợp có giá trị cần giữ được nguồn gốc vai trò, hạn chế điểm thất bại chung và có lời xác nhận gắn với đúng sự kiện. Khi không có tổ hợp đáp ứng yêu cầu, hệ thống cần dùng quy trình khác đã được chấp nhận thay vì tự làm yếu điều kiện để đủ số người xác nhận.
+A valuable combination must preserve role provenance, limit common points of failure, and carry confirmations bound to the exact event. When no combination meets requirements, the system must use another approved process rather than weakening conditions just to get enough confirmers.

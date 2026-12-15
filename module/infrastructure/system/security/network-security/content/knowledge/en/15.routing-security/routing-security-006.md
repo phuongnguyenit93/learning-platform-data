@@ -1,124 +1,124 @@
-# Prefix filtering: kiểm soát các tuyến mạng được học và quảng bá
+# Prefix Filtering: Controlling Learned and Advertised Routes
 
-Một doanh nghiệp kết nối với nhà cung cấp Internet bằng BGP. Doanh nghiệp được phép quảng bá `203.0.113.0/24`, nhưng do lỗi cấu hình, router của họ gửi thêm `0.0.0.0/0` hoặc một dải thuộc mạng khác. Nếu phía nhà cung cấp tin mọi thông tin nhận được, lỗi đó có thể làm thay đổi đường đi của lượng lớn lưu lượng, gây gián đoạn dịch vụ hoặc góp phần tạo nên **route leak**. Ngược lại, nếu doanh nghiệp nhận nhầm những route không mong muốn từ upstream, một phần traffic nội bộ có thể đi sai hướng.
+An enterprise connects to an Internet service provider over BGP. The enterprise is authorized to advertise `203.0.113.0/24`, yet a misconfiguration causes its router to also send `0.0.0.0/0` or another network's block. If the provider trusts everything received, that mistake can divert huge volumes of traffic, disrupt services, or trigger a **route leak**. Conversely, if the enterprise accidentally accepts unwanted routes from upstream, internal traffic may flow the wrong way.
 
-**Prefix filtering** là kỹ thuật đặt chính sách **cho phép hoặc từ chối các tiền tố địa chỉ mạng (network prefixes)** trong quá trình trao đổi hoặc đưa tuyến vào bảng định tuyến. Đặc biệt trong BGP, prefix filtering giúp trả lời:
+**Prefix filtering** is the technique of setting policies to **permit or deny network address prefixes** during route exchange or routing-table insertion. Especially in BGP, prefix filtering answers:
 
-- Từ một neighbor, chúng ta **chấp nhận học** những mạng nào?
-- Chúng ta **được phép quảng bá** những mạng nào ra neighbor ấy?
-- Mức độ cụ thể của route, ví dụ `/24`, `/25` hay `/32`, có phù hợp với chính sách không?
-- Nếu neighbor gửi bất ngờ một default route, bảng địa chỉ quá rộng hoặc một tuyến thuộc mạng không được ủy quyền thì phải xử lý thế nào?
+- From a neighbor, which networks do we **accept learning**?
+- Which networks are we **permitted to advertise** to that neighbor?
+- Does route specificity—such as `/24`, `/25`, or `/32`—comply with policy?
+- How should we respond if a neighbor unexpectedly sends a default route, an overly broad block, or an unauthorized prefix?
 
-Trong module **SECURITY_NETWORK_SECURITY**, prefix filtering là một lớp phòng vệ của **Routing security**, bổ sung cho phân đoạn VLAN/VRF, firewall, VPN, IDS/IPS, DNS và giám sát mạng. Nó giới hạn **thông tin định tuyến được tin cậy và lan truyền**, chứ không trực tiếp kiểm tra nội dung HTTP hay xác thực người dùng như WAF/IAM.
+In **SECURITY_NETWORK_SECURITY**, prefix filtering is a defensive layer of **Routing security**, complementing VLAN/VRF segmentation, firewalls, VPNs, IDS/IPS, DNS, and network monitoring. It restricts **trusted and propagated routing information**, rather than directly inspecting HTTP payloads or authenticating users like WAF/IAM.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Đọc IPv4/IPv6 prefix, phân biệt route prefix với địa chỉ host và packet filtering.
-2. Diễn giải đúng cơ chế match prefix-list với `ge`, `le`, độ dài prefix và điều kiện `deny`.
-3. Thiết kế lọc **inbound/import** và **outbound/export** cho BGP neighbor theo vai trò customer, provider, peer.
-4. Hiểu vì sao prefix filtering giúp giảm rủi ro route leak/hijack nhưng **không thay** RPKI origin validation, AS-path policy và xác thực phiên BGP.
-5. Thiết kế chính sách có điểm an toàn khi deploy: danh sách prefix được ủy quyền, thay đổi có kiểm soát, giám sát route count, kiểm thử trước/sau và rollback.
-6. Phân tích sự cố **mất route**, **mất connectivity**, **bị từ chối route** hoặc **quảng bá nhầm** dựa trên bằng chứng từ RIB, BGP table và route policy.
+1. Read IPv4/IPv6 prefixes and distinguish route prefixes from host addresses and packet filtering.
+2. Correctly interpret prefix-list matching with `ge`, `le`, prefix lengths, and `deny` clauses.
+3. Design **inbound/import** and **outbound/export** filtering for BGP neighbors by customer, provider, and peer roles.
+4. Understand why prefix filtering curbs route leaks/hijacks yet **does not replace** RPKI origin validation, AS-path policies, or BGP session authentication.
+5. Design policies with safe deployment guardrails: authorized prefix lists, controlled changes, route-count monitoring, pre/post tests, and rollback.
+6. Troubleshoot **missing routes**, **lost connectivity**, **rejected routes**, or **accidental advertisements** using RIB, BGP table, and route-policy evidence.
 
-> **Địa chỉ minh họa:** `192.0.2.0/24`, `198.51.100.0/24`, `203.0.113.0/24` và `2001:db8::/32` là dải dùng cho tài liệu, không phải prefix định tuyến Internet công cộng. Các số AS `65000–65534` trong ví dụ là private ASN. Không dùng các ví dụ này làm cấu hình BGP production.
+> **Illustrative addresses:** `192.0.2.0/24`, `198.51.100.0/24`, `203.0.113.0/24`, and `2001:db8::/32` are documentation ranges, not public Internet routes. ASNs `65000–65534` in examples are private ASNs. Never use these examples as production BGP configurations.
 
-## 1. Prefix filtering là gì?
+## 1. What Is Prefix Filtering?
 
-Trong routing, **prefix** biểu diễn một tập địa chỉ bằng địa chỉ mạng và số bit prefix. Một route có thể mang tiền tố `10.20.0.0/16`, `203.0.113.0/24` hoặc `2001:db8:1200::/48`. Prefix filtering kiểm tra **route được quảng bá/nhận** có phù hợp với chính sách hay không.
+In routing, a **prefix** represents a block of addresses via network address and prefix bit length. A route might carry `10.20.0.0/16`, `203.0.113.0/24`, or `2001:db8:1200::/48`. Prefix filtering checks whether **advertised/received routes** conform to policy.
 
-Ví dụ:
+Example:
 
 ```text
 Neighbor customer AS65010
     |
     | BGP UPDATE:
-    |   203.0.113.0/24      (được đăng ký trong ví dụ)
-    |   198.51.100.0/24     (không được ủy quyền)
-    |   0.0.0.0/0           (default route ngoài ý định)
+    |   203.0.113.0/24      (registered in example)
+    |   198.51.100.0/24     (unauthorized)
+    |   0.0.0.0/0           (unintended default route)
     v
 Router provider AS65000
     |
     +-- Prefix-list IN:
           ALLOW 203.0.113.0/24
-          DENY  những prefix còn lại
+          DENY  all remaining prefixes
 ```
 
-Với prefix filtering **inbound**, router có thể ngăn route không phù hợp được chấp nhận theo policy tại điểm nhập. Với prefix filtering **outbound**, router hạn chế những route mà nó quảng bá cho neighbor. **Mỗi chiều phải được xem xét riêng**.
+With **inbound** prefix filtering, a router prevents non-compliant routes from being accepted at ingress per policy. With **outbound** prefix filtering, a router restricts which routes it advertises to a neighbor. **Each direction must be evaluated separately**.
 
-### 1.1. Prefix filtering khác packet filtering
+### 1.1. Prefix Filtering vs Packet Filtering
 
-| Tiêu chí | Routing prefix filtering | Firewall/packet filtering |
+| Criterion | Routing Prefix Filtering | Firewall/Packet Filtering |
 |---|---|---|
-| Đối tượng được xét | **Thông tin tuyến**: network prefix trong RIB/BGP UPDATE hoặc route policy | **Gói tin/luồng** mang địa chỉ nguồn–đích, protocol/port, state |
-| Mục tiêu | Quyết định route nào được học/quảng bá/sử dụng theo điểm triển khai | Quyết định traffic nào được phép qua một ranh giới |
-| Hành động điển hình | Accept/reject route; có thể sửa thuộc tính trong policy | Allow/drop/reject/log packet hoặc session |
-| Ví dụ | Chỉ nhận route `203.0.113.0/24` từ customer | Chỉ cho `10.20.10.0/24` vào API TCP/443 |
-| Không giải quyết trực tiếp | Ai đang dùng IP, ứng dụng nào được phép đăng nhập | Route giữa các AS có được quảng bá đúng hay không |
+| Target inspected | **Route info**: network prefixes in RIB/BGP UPDATEs or route policies | **Packets/flows** carrying source–destination IPs, protocols/ports, state |
+| Goal | Decide which routes are learned/advertised/used at the enforcement point | Decide which traffic may cross a boundary |
+| Typical action | Accept/reject route; optionally modify attributes in policy | Allow/drop/reject/log packet or session |
+| Example | Accept only `203.0.113.0/24` from customer | Allow `10.20.10.0/24` to API TCP/443 |
+| Does not directly solve | Who uses an IP or which app login is allowed | Whether inter-AS routes are properly advertised |
 
-Một số thiết bị cho phép dùng cấu trúc prefix-list trong cả policy định tuyến lẫn lọc packet. **Ngữ nghĩa bảo mật phụ thuộc vào nơi gắn policy**; cú pháp trông giống nhau không đồng nghĩa có hiệu lực ở cùng tầng mạng.
+Some platforms let you reuse prefix-list structures in both routing policies and packet filters. **Security semantics depend on where the policy is attached**; similar syntax never guarantees enforcement at the same network layer.
 
-### 1.2. Prefix, subnet và route
+### 1.2. Prefixes, Subnets, and Routes
 
-Giả sử:
+Suppose:
 
 ```text
-10.20.0.0/16       bao phủ địa chỉ từ 10.20.0.0 đến 10.20.255.255
-10.20.10.0/24      nằm bên trong 10.20.0.0/16
-10.20.10.128/25    nằm bên trong 10.20.10.0/24
-10.20.10.50/32     là một prefix host-route IPv4
+10.20.0.0/16       covers addresses from 10.20.0.0 to 10.20.255.255
+10.20.10.0/24      resides inside 10.20.0.0/16
+10.20.10.128/25    resides inside 10.20.10.0/24
+10.20.10.50/32     is an IPv4 host-route prefix
 ```
 
-Một prefix được gọi là **more-specific** khi có độ dài prefix lớn hơn và nằm trong phạm vi của prefix rộng hơn, ví dụ `/25` nằm trong `/24`. **Less-specific** ngược lại, ví dụ `/16` bao phủ `/24`.
+A prefix is **more-specific** when it has a longer prefix length and falls within a broader prefix, e.g., `/25` inside `/24`. **Less-specific** is the reverse, e.g., `/16` covering `/24`.
 
-Trong bảng chuyển tiếp, router thường chọn tuyến theo **Longest Prefix Match** trong số các tuyến có thể sử dụng. Vì thế, nếu route `/25` xuất hiện bên cạnh `/24`, lưu lượng tới địa chỉ trong `/25` có thể đi theo next hop của `/25`, bất kể `/24` vẫn còn tồn tại. Đây là một lý do more-specific advertisement cần được kiểm soát.
+In the forwarding table, routers normally select paths via **Longest Prefix Match** among usable routes. Thus, if a `/25` route appears alongside a `/24`, traffic to `/25` addresses can follow the `/25` next hop even while the `/24` still exists. This is one reason more-specific advertisements require strict control.
 
-**Lọc một `/24` không tự nói gì về `/25`** nếu chưa hiểu cú pháp match và chính sách độ dài cụ thể.
+**Filtering a `/24` says nothing automatically about `/25`** unless you understand matching syntax and length-specificity rules.
 
-## 2. Những khái niệm định tuyến phải nắm trước khi lọc
+## 2. Routing Concepts Needed Before Filtering
 
-### 2.1. Control plane, RIB và FIB
+### 2.1. Control Plane, RIB, and FIB
 
-| Thành phần | Vai trò | Câu hỏi vận hành |
+| Component | Role | Operational Question |
 |---|---|---|
-| **Control plane** | Học, quảng bá và chọn đường qua các giao thức như BGP/OSPF | Neighbor gửi những route nào? |
-| **BGP Adj-RIB-In / Received routes** | Các tuyến nhận từ neighbor theo khả năng và cách biểu diễn của nền tảng | Route có tới router chưa, bị import policy từ chối ở đâu? |
-| **Loc-RIB / BGP best path** | Các tuyến BGP được xét/chọn theo thuật toán và policy | Route có được chọn best path không? |
-| **Global/VRF routing table (RIB)** | Những tuyến được chọn theo giao thức và quản trị, có thể gồm route từ nguồn khác | Prefix có được cài làm route khả dụng? |
-| **Forwarding table (FIB)** | Dữ liệu phục vụ chuyển tiếp packet thực tế | Traffic có thể được forward qua next hop nào? |
+| **Control plane** | Learns, advertises, and selects paths via protocols like BGP/OSPF | Which routes did the neighbor send? |
+| **BGP Adj-RIB-In / Received routes** | Routes received from a neighbor per platform capability and representation | Did the route reach the router, and where did import policy reject it? |
+| **Loc-RIB / BGP best path** | BGP routes evaluated/selected per algorithm and policy | Was the route chosen as best path? |
+| **Global/VRF routing table (RIB)** | Routes chosen by protocol and admin preference, possibly from other sources | Was the prefix installed as a usable route? |
+| **Forwarding table (FIB)** | Data driving actual packet forwarding | Which next hop can forward traffic? |
 
-Tên bảng, vị trí trước/sau policy và khả năng lưu route bị từ chối khác nhau theo router/vendor. Một route **được phép bởi prefix-list** vẫn có thể **không trở thành best path**, không được cài vào FIB hoặc bị một chính sách khác từ chối.
+Table names, pre/post-policy positions, and visibility of rejected routes vary across routers/vendors. A route **permitted by a prefix-list** may still **fail to become best path**, miss FIB installation, or be rejected by another policy.
 
-### 2.2. BGP peering và quyền tin cậy
+### 2.2. BGP Peering and Trust Boundaries
 
-BGP (Border Gateway Protocol) dùng để trao đổi reachability giữa các hệ thống tự trị (**AS**) hoặc trong nội bộ AS. Một eBGP neighbor có thể là:
+BGP (Border Gateway Protocol) exchanges reachability between Autonomous Systems (**ASes**) or inside an AS. An eBGP neighbor may be:
 
-- **Customer/downstream:** đơn vị kết nối qua mạng của bạn và thường được phép quảng bá những prefix thuộc chính họ hoặc khách hàng được ủy quyền.
-- **Upstream/transit provider:** nhà mạng cung cấp khả năng đi tới các vùng Internet khác.
-- **Settlement-free/paid peer:** mạng ngang hàng trao đổi một tập route theo thỏa thuận.
+- **Customer/downstream:** entity connecting through your network, normally permitted to announce prefixes belonging to itself or authorized sub-customers.
+- **Upstream/transit provider:** carrier providing reachability to the rest of the Internet.
+- **Settlement-free/paid peer:** lateral network exchanging an agreed route set.
 
-Đây là mô tả phổ biến, **không thay hợp đồng và routing policy thực tế**. Có thể tồn tại mô hình nhiều tầng, route server tại IXP, hybrid transit, private peering, customer-of-customer và các ràng buộc kỹ thuật bổ sung.
+These are common descriptions, **not replacements for real contracts and routing policies**. Multi-tier models, IXP route servers, hybrid transit, private peering, customers-of-customers, and technical constraints may exist.
 
-**BGP neighbor session Established không chứng minh route exchange an toàn.** Một phiên BGP có thể được thiết lập thành công rồi học/quảng bá những prefix không được phép nếu chính sách sai.
+**An Established BGP neighbor session does not prove safe route exchange.** A session can establish cleanly and promptly learn/advertise unauthorized prefixes if policies are faulty.
 
-### 2.3. Inbound và outbound là tương đối với router đang cấu hình
+### 2.3. Inbound and Outbound Are Relative to the Configured Router
 
 ```text
 Customer AS65010                 Provider AS65000                Transit AS65020
       |                                 |                               |
       |--- advertise prefix ---------->|                               |
-      |       IN ở provider            |---- advertise ------------->  |
-      |                                |        OUT ở provider          |
+      |       IN at provider           |---- advertise ------------->  |
+      |                                |        OUT at provider        |
       |<-- receive routes -------------|<---- receive routes ----------|
-      |       OUT ở provider           |         IN ở provider          |
+      |       OUT at provider          |         IN at provider        |
 ```
 
-Khi đọc policy `in`/`out`, phải hỏi **đang ở router nào, neighbor nào và address family nào?** Policy inbound của nhà cung cấp trên customer-facing neighbor là policy outbound từ góc nhìn customer; hai bên nên phối hợp nhưng **không được dựa vào phía đối tác làm thay phần kiểm soát của mình**.
+When reading `in`/`out` policies, always ask **which router, which neighbor, and which address family?** The provider's inbound policy on a customer-facing neighbor corresponds to the customer's outbound direction; both sides should coordinate, yet **never rely on your partner to enforce your own controls for you**.
 
-## 3. Cơ chế match của IP prefix-list
+## 3. IP Prefix-List Matching Mechanics
 
-Một prefix-list thường chứa các entry có thứ tự, mỗi entry diễn tả network/prefix được xem xét, khoảng độ dài prefix được chấp nhận và hành động permit/deny.
+A prefix-list normally contains ordered entries, each defining a candidate network/prefix, accepted prefix-length range, and permit/deny action.
 
-Ví dụ cú pháp kiểu Cisco IOS/FRRouting:
+Cisco IOS/FRRouting-style syntax example:
 
 ```text
 ip prefix-list PL-EXAMPLE seq 10 permit 10.20.0.0/16
@@ -126,123 +126,123 @@ ip prefix-list PL-EXAMPLE seq 20 permit 10.30.0.0/16 ge 24 le 24
 ip prefix-list PL-EXAMPLE seq 100 deny 0.0.0.0/0 le 32
 ```
 
-Giải thích:
+Explanation:
 
-1. `seq 10 permit 10.20.0.0/16` chỉ khớp **chính xác** route `10.20.0.0/16` khi không có `ge`/`le`.
-2. `seq 20 permit 10.30.0.0/16 ge 24 le 24` khớp những prefix `/24` **nằm trong** `10.30.0.0/16`, không khớp `/16`, `/23` hay `/25`.
-3. `seq 100 deny 0.0.0.0/0 le 32` là rule bao phủ toàn bộ IPv4 prefixes trong ví dụ; sau những permit ở trên, những route còn lại bị deny. Nhiều prefix-list có **implicit deny** nếu không khớp entry nào; cần biết semantics của nền tảng.
+1. `seq 10 permit 10.20.0.0/16` matches **exact** route `10.20.0.0/16` when neither `ge` nor `le` is present.
+2. `seq 20 permit 10.30.0.0/16 ge 24 le 24` matches `/24` prefixes **inside** `10.30.0.0/16`—not `/16`, `/23`, or `/25`.
+3. `seq 100 deny 0.0.0.0/0 le 32` acts as a catch-all covering all IPv4 prefixes in the example; after the permits above, remaining routes are denied. Many prefix-lists enforce an **implicit deny** if no entry matches; know your platform's semantics.
 
-**Cẩn thận:** nếu đặt rule `deny 0.0.0.0/0 le 32` **đầu tiên** trong danh sách được xử lý theo thứ tự, nó sẽ chặn toàn bộ IPv4 route trước khi tới các allow rule phía dưới.
+**Warning:** placing `deny 0.0.0.0/0 le 32` **first** in a sequential list blocks every IPv4 route before reaching permit rules below.
 
-### 3.1. Base prefix, `ge` và `le`
+### 3.1. Base Prefix, `ge`, and `le`
 
-- **Base prefix** giới hạn vùng địa chỉ mà route candidate phải nằm trong.
-- **`ge N`** đặt độ dài prefix **tối thiểu** được chấp nhận.
-- **`le M`** đặt độ dài prefix **tối đa** được chấp nhận.
-- Số bit prefix phải nằm trong giới hạn của address family (IPv4 `0–32`, IPv6 `0–128`).
+- **Base prefix** bounds the address block within which the candidate route must fall.
+- **`ge N`** sets the **minimum** accepted prefix length.
+- **`le M`** sets the **maximum** accepted prefix length.
+- Prefix bit counts must fall within the address family range (IPv4 `0–32`, IPv6 `0–128`).
 
-Ví dụ:
+Examples:
 
 | Entry | `10.20.0.0/16` | `10.20.10.0/24` | `10.20.10.128/25` | `10.21.10.0/24` |
 |---|---|---|---|---|
-| `permit 10.20.0.0/16` | Match | Không | Không | Không |
-| `permit 10.20.0.0/16 le 24` | Match | Match | Không | Không |
-| `permit 10.20.0.0/16 ge 24 le 24` | Không | Match | Không | Không |
-| `permit 10.20.0.0/16 ge 24 le 28` | Không | Match | Match | Không |
+| `permit 10.20.0.0/16` | Match | No | No | No |
+| `permit 10.20.0.0/16 le 24` | Match | Match | No | No |
+| `permit 10.20.0.0/16 ge 24 le 24` | No | Match | No | No |
+| `permit 10.20.0.0/16 ge 24 le 28` | No | Match | Match | No |
 
-Tất cả các dòng trên đều phải **thỏa điều kiện thuộc base prefix**; một `/24` nằm ngoài `10.20.0.0/16` không khớp dù có độ dài `/24`.
+Every row above still requires **falling inside the base prefix**; a `/24` outside `10.20.0.0/16` never matches despite having length `/24`.
 
-### 3.2. Exact prefix và more-specifics
+### 3.2. Exact Prefixes and More-Specifics
 
-Đây là khác biệt rất thường gây lỗi:
+This difference frequently causes mistakes:
 
 ```text
 permit 203.0.113.0/24
 ```
 
-Thông thường chỉ cho phép đúng route `203.0.113.0/24`.
+Typically allows only the exact `203.0.113.0/24` route.
 
 ```text
 permit 203.0.113.0/24 le 25
 ```
 
-Có thể cho phép route `/24` và các more-specific `/25` bên trong phạm vi `/24`.
+Allows the `/24` route plus `/25` more-specifics inside that `/24`.
 
-Nếu chỉ muốn `/25` bên trong `/24` nhưng **không cho `/24`**, dùng điều kiện độ dài tương ứng:
+If you want only `/25`s inside `/24` and **not `/24` itself**, specify matching length bounds:
 
 ```text
 permit 203.0.113.0/24 ge 25 le 25
 ```
 
-Độ dài được phép **phải dựa vào danh sách prefix thực sự được ủy quyền**, không mở more-specific chỉ vì kỹ thuật cho phép. Một route `/25` được permit ở router không có nghĩa mọi mạng ngoài Internet sẽ nhận và sử dụng nó; các mạng khác có thể có chính sách chấp nhận độ dài khác.
+Permitted lengths **must come from genuinely authorized prefix records**, never widening to more-specifics just because syntax allows it. A `/25` permitted on your router does not guarantee external Internet networks will accept or use it; other networks enforce their own length policies.
 
-### 3.3. Catch-all và default route
+### 3.3. Catch-All and Default Route
 
 ```text
-0.0.0.0/0            # Chỉ prefix default route IPv4 nếu match exact
-0.0.0.0/0 le 32      # Có thể khớp toàn bộ IPv4 prefixes
-::/0                 # Chỉ default route IPv6 nếu match exact
-::/0 le 128          # Có thể khớp toàn bộ IPv6 prefixes
+0.0.0.0/0            # Exact IPv4 default route prefix only
+0.0.0.0/0 le 32      # Matches all IPv4 prefixes
+::/0                 # Exact IPv6 default route only
+::/0 le 128          # Matches all IPv6 prefixes
 ```
 
-Trong prefix-list, entry `deny 0.0.0.0/0` **không đồng nghĩa** `deny toàn bộ IPv4`: nó chỉ deny **route default** nếu không có điều kiện mở rộng. Nhầm `0.0.0.0/0` trong ngữ cảnh **packet ACL** với ngữ nghĩa prefix-list có thể dẫn tới policy không mong muốn.
+In a prefix-list, `deny 0.0.0.0/0` **does not mean** `deny all IPv4`: it denies only the **default route** absent length modifiers. Confusing `0.0.0.0/0` in a **packet ACL** with prefix-list semantics produces unintended policies.
 
-### 3.4. IPv6 prefix-list
+### 3.4. IPv6 Prefix-Lists
 
-IPv6 cần được kiểm soát riêng theo address family và syntax của vendor:
+IPv6 requires separate controls per address family and vendor syntax:
 
 ```text
 ipv6 prefix-list PL-CUSTOMER6 seq 10 permit 2001:db8:1200::/48
 ipv6 prefix-list PL-CUSTOMER6 seq 100 deny ::/0 le 128
 ```
 
-Một entry IPv4 không tự bảo vệ các IPv6 NLRI; khi một neighbor dùng cả IPv4 và IPv6, cần triển khai chính sách **cả hai address families**. Ví dụ prefix IPv6 trong bài chỉ dành cho lab/tài liệu và không được phép quảng bá ngoài Internet.
+An IPv4 entry offers zero protection for IPv6 NLRI; when a neighbor runs both IPv4 and IPv6, deploy policies across **both address families**. The IPv6 prefix here is strictly for lab/documentation use and must never be advertised externally.
 
-## 4. Hai phía phải có chính sách: import và export
+## 4. Both Sides Need Policies: Import and Export
 
-### 4.1. Inbound/import prefix filtering
+### 4.1. Inbound/Import Prefix Filtering
 
-Với nhà cung cấp nhận route từ customer:
+For a provider receiving routes from a customer:
 
 ```text
 CUSTOMER AS65010 → PROVIDER AS65000
-Thông tin được ủy quyền:
+Authorized info:
     IPv4 203.0.113.0/24
     IPv6 2001:db8:1200::/48
 
-Policy ở provider:
-    IN: chỉ accept các prefix được ủy quyền với prefix length cho phép
+Provider policy:
+    IN: accept only authorized prefixes with permitted prefix lengths
 ```
 
-Nếu customer vô tình quảng bá default route hoặc prefix của AS khác, **provider nên từ chối** tại import policy. Nếu customer có downstream riêng, danh sách phải được xây dựng từ quyền ủy quyền và chính sách khách hàng, không đơn giản giả định chỉ một AS được gắn một prefix duy nhất.
+If the customer accidentally advertises a default route or another AS's prefix, the **provider should reject it** at import policy. If the customer has its own downstream networks, lists must derive from authorizations and customer policies rather than blindly assuming one AS maps to a single prefix.
 
-### 4.2. Outbound/export prefix filtering
+### 4.2. Outbound/Export Prefix Filtering
 
-Customer nên **chủ động lọc những route gửi ra**:
+Customers should **actively filter outbound routes**:
 
 ```text
 CUSTOMER AS65010 → PROVIDER AS65000
-Policy ở customer:
-    OUT: chỉ gửi 203.0.113.0/24 và 2001:db8:1200::/48
+Customer policy:
+    OUT: send only 203.0.113.0/24 and 2001:db8:1200::/48
 ```
 
-Điều này ngăn router customer vô ý quảng bá mạng nội bộ, route nhận từ ISP khác hoặc default route ngoài ý định. **Import và export cùng cần kiểm soát**, vì không thể bảo đảm tất cả neighbor khác sẽ cấu hình đúng.
+This stops the customer router from leaking internal networks, routes learned from another ISP, or unintended defaults. **Both import and export need controls**, as you can never rely on every neighbor configuring theirs cleanly.
 
-### 4.3. Export policy theo vai trò neighbor
+### 4.3. Export Policy by Neighbor Role
 
-| Quan hệ | Nguyên tắc thường gặp | Rủi ro nếu không lọc |
+| Relationship | Common Principle | Risk Without Filtering |
 |---|---|---|
-| Customer → Provider | Chỉ prefix khách hàng được ủy quyền; hạn chế quảng bá route học từ upstream/peer khác | Route leak, nguồn quảng bá không hợp lệ |
-| Provider → Customer | Thường cung cấp default route hoặc tập route theo thỏa thuận; route export được kiểm soát | Bị đẩy tuyến không mong muốn, route count quá lớn |
-| Peer ↔ Peer | Thường chỉ route thuộc mạng mình và khách hàng của mình theo thỏa thuận | Rò rỉ transit route giữa hai peer |
-| Provider → Provider | Không quảng bá route upstream/peer sang một upstream khác trừ khi chính sách transit cho phép | Vi phạm kinh tế định tuyến, route leak quy mô rộng |
-| iBGP/VRF nội bộ | Đưa/tái phân phối những route cần thiết tới đúng VRF/site | Chảy tuyến giữa các vùng tin cậy, blackhole |
+| Customer → Provider | Only authorized customer prefixes; restrict re-advertising upstream/peer routes | Route leaks, unauthorized originations |
+| Provider → Customer | Usually default route or agreed route set; controlled exports | Unwanted route pushes, excessive route counts |
+| Peer ↔ Peer | Usually own network and own customers' routes per agreement | Transit-route leaks between two peers |
+| Provider → Provider | Never export upstream/peer routes to another upstream unless transit policy authorizes | Violates routing economics, wide-scale route leaks |
+| Internal iBGP/VRF | Import/redistribute only needed routes to target VRFs/sites | Cross-zone route leaks, blackholes |
 
-Đây là **mô hình routing policy phổ biến**, không phải định luật tuyệt đối áp dụng cho mọi mạng. Cần căn cứ hợp đồng transit, loại dịch vụ, thiết kế AS topology và những ngoại lệ được phê duyệt.
+This is a **common routing policy model**, not an absolute law for every network. Base decisions on transit contracts, service types, AS topology, and approved exceptions.
 
-## 5. Thiết kế một policy cho mạng giả lập
+## 5. Designing a Policy for a Simulated Network
 
-Xét mô hình:
+Consider the topology:
 
 ```mermaid
 flowchart LR
@@ -251,43 +251,43 @@ flowchart LR
     P --- X["Peer<br/>AS65030"]
 ```
 
-Provider cần:
+The provider must:
 
-1. Chỉ nhận các prefix **được customer ủy quyền** trên session customer-facing.
-2. Không để customer đưa vào default route hoặc những route không thuộc danh sách.
-3. Xuất sang transit/peer các route được phép xuất theo quan hệ hợp đồng, không biến bất kỳ route vừa học được nào thành route hợp lệ cho Internet.
-4. Kiểm soát lượng route bất thường và điều tra khi customer thay đổi prefix.
-5. Áp dụng policy IPv4 và IPv6 **độc lập**, theo các address families đang được kích hoạt.
+1. Accept only **customer-authorized** prefixes on the customer-facing session.
+2. Block the customer from injecting default routes or unlisted routes.
+3. Export to transit/peers only routes permitted by contract, never blindly turning every newly learned route into a valid Internet export.
+4. Bound abnormal route counts and investigate whenever the customer modifies prefixes.
+5. Apply IPv4 and IPv6 policies **independently** across enabled address families.
 
-### 5.1. Bảng chính sách trước khi viết lệnh
+### 5.1. Policy Matrix Before Writing Commands
 
-| Neighbor | Direction | AFI/SAFI | Tập route cho phép | Hành vi route khác |
+| Neighbor | Direction | AFI/SAFI | Permitted Route Set | Behavior for Other Routes |
 |---|---|---|---|---|
-| Customer AS65010 | IN | IPv4 unicast | Chính xác `203.0.113.0/24` | Deny, ghi nhận bất thường |
-| Customer AS65010 | IN | IPv6 unicast | Chính xác `2001:db8:1200::/48` | Deny |
-| Customer AS65010 | OUT | IPv4 unicast | Default route **nếu thỏa thuận** và có điều kiện cung cấp đúng | Không quảng bá các route khác |
-| Transit AS65020 | OUT | IPv4/IPv6 | Tập prefix hợp lệ được phép transit/export | Deny các route học từ nguồn không được phép |
-| Peer AS65030 | OUT | IPv4/IPv6 | Tập prefix thuộc mạng/khách hàng được phép quảng bá tới peer | Không quảng bá những route học từ provider/peer khác |
+| Customer AS65010 | IN | IPv4 unicast | Exact `203.0.113.0/24` | Deny, log anomaly |
+| Customer AS65010 | IN | IPv6 unicast | Exact `2001:db8:1200::/48` | Deny |
+| Customer AS65010 | OUT | IPv4 unicast | Default route **if agreed** and origination conditions met | Do not advertise other routes |
+| Transit AS65020 | OUT | IPv4/IPv6 | Valid prefixes authorized for transit/export | Deny routes learned from unauthorized sources |
+| Peer AS65030 | OUT | IPv4/IPv6 | Own/customer prefixes permitted to peer | Never export routes learned from other providers/peers |
 
-**Giả định minh họa:** Provider thực sự đã kiểm chứng customer được phép quảng bá hai prefix trên. Trong vận hành thật, bằng chứng có thể gồm hợp đồng, thông tin khách hàng, IRR/route object, ROA/RPKI và xác minh thủ công; một nguồn đơn lẻ không bảo đảm toàn bộ quyền transit.
+**Illustrative assumption:** the provider verified the customer's authority for those two prefixes. In production, evidence can include contracts, customer records, IRR/route objects, ROA/RPKI, and manual verification; no single source proves complete transit rights.
 
-### 5.2. Prefix allowlist hẹp và được kiểm soát
+### 5.2. Narrow, Controlled Prefix Allowlists
 
-Khi chưa có nhu cầu more-specific rõ ràng, **exact prefix match** thường dễ hiểu và kiểm toán. Nếu customer cần announce `/24` lẫn `/25`, phải đánh giá:
+Absent an explicit need for more-specifics, **exact prefix matching** is easiest to understand and audit. If a customer truly needs to announce `/24` and `/25`, evaluate:
 
-- Những `/25` nào thực sự thuộc quyền quản lý và cần được quảng bá?
-- Nhà mạng/peer khác có chấp nhận độ dài đó không?
-- RPKI `maxLength` và IRR route objects có phù hợp không?
-- Việc tách route có gây thay đổi longest-prefix-match hoặc không đối xứng traffic không?
-- Có cần duy trì aggregate `/24` để giảm rủi ro mất reachability ở những nơi lọc prefix dài không?
+- Which `/25`s are genuinely owned and needed?
+- Do carriers/peers accept that length?
+- Do RPKI `maxLength` and IRR route objects align?
+- Does splitting routes alter longest-prefix-match or cause asymmetric traffic?
+- Must the `/24` aggregate remain announced to avoid blackholes where long prefixes are filtered?
 
-**Tránh mặc định mở `le 32` cho một IPv4 aggregate** hoặc `le 128` cho IPv6 aggregate nếu không có nhu cầu cụ thể. Điều đó có thể tạo nhiều route ngoài ý định, tăng bảng định tuyến và mở rộng diện bị tác động.
+**Avoid setting `le 32` by default on an IPv4 aggregate** or `le 128` on an IPv6 aggregate without clear need. Doing so invites unintended routes, bloats tables, and widens impact surfaces.
 
-## 6. Ví dụ cấu hình prefix-list và route-map kiểu FRRouting
+## 6. FRRouting-Style Prefix-List and Route-Map Example
 
-Đây là **cấu hình minh họa cho một router thử nghiệm**, dùng cú pháp có nét chung với FRRouting/Cisco-style CLI. Không áp trực tiếp vào production: cú pháp/đặc điểm route filtering khác nhau theo hệ điều hành router, version, peer-group, VRF và address-family. IP/AS trong ví dụ là địa chỉ và số AS dành cho tài liệu.
+This is an **illustrative config for a test router**, using FRRouting/Cisco-style CLI syntax. Never apply directly to production: route-filtering syntax and behavior vary by router OS, version, peer-group, VRF, and address family. IPs/ASNs here are documentation values.
 
-### 6.1. Danh sách prefix được phép từ customer
+### 6.1. Allowed Prefix List from Customer
 
 ```text
 ip prefix-list PL-FROM-CUST-V4 seq 10 permit 203.0.113.0/24
@@ -297,9 +297,9 @@ ipv6 prefix-list PL-FROM-CUST-V6 seq 10 permit 2001:db8:1200::/48
 ipv6 prefix-list PL-FROM-CUST-V6 seq 100 deny ::/0 le 128
 ```
 
-Những lệnh `deny all` cuối là **tường minh cho mục đích học**, nhiều prefix-list cũng có implicit deny. Chúng không có ý nghĩa “chặn mọi packet”, mà từ chối **route không match phần allow** khi được dùng làm bộ lọc tuyến.
+The trailing `deny all` statements are **explicit for teaching**, as many prefix-lists enforce an implicit deny. They do not mean "block all packets"—they reject **routes failing the allow rules** when evaluated as a route filter.
 
-### 6.2. Route-map inbound theo address family
+### 6.2. Inbound Route-Maps per Address Family
 
 ```text
 route-map RM-CUSTOMER4-IN permit 10
@@ -313,13 +313,13 @@ route-map RM-CUSTOMER6-IN permit 10
 route-map RM-CUSTOMER6-IN deny 100
 ```
 
-Ý tưởng:
+Concept:
 
-- Route-map entry `permit 10` chỉ chấp nhận những route match prefix-list tương ứng.
-- Các route còn lại bị từ chối bởi entry deny cuối hoặc cơ chế implicit deny theo hệ thống.
-- Nếu còn những route-map khác hoặc policy chain khác, phải xem **hiệu lực tổng thể** chứ không suy từ một stanza.
+- `permit 10` accepts only routes matching the corresponding prefix-list.
+- All other routes hit the trailing deny clause or system implicit deny.
+- If additional route-maps or policy chains apply, evaluate the **net effective policy** rather than one stanza alone.
 
-### 6.3. Gắn vào BGP neighbor ở chiều inbound
+### 6.3. Attaching Inbound to the BGP Neighbor
 
 ```text
 router bgp 65000
@@ -337,18 +337,18 @@ router bgp 65000
  exit-address-family
 ```
 
-Điểm kiểm soát được thể hiện là **provider router AS65000, inbound từ customer AS65010**. Trong mô hình này, hai neighbor địa chỉ IPv4/IPv6 là các phiên minh họa. Một phiên BGP có thể thương lượng nhiều address families; hãy cấu hình theo thiết kế thực tế, không giả định luôn cần hai session vật lý/logical riêng.
+The enforcement point shown is **provider router AS65000, inbound from customer AS65010**. The two IPv4/IPv6 neighbor addresses represent illustrative sessions. One BGP session can also negotiate multiple address families; configure per real architecture rather than assuming two physical/logical sessions are always required.
 
-Các lệnh trên chỉ minh họa **import filter**, không hoàn chỉnh cho hoạt động Internet:
+These commands demonstrate only **import filtering**, not a complete Internet deployment:
 
-- Chưa có BGP transport/routing đến neighbor, update-source, TTL, xác thực, route reflector/VRF hay điều kiện thiết lập session tùy môi trường.
-- Chưa có route export sang transit/peer hoặc default originate cho customer.
-- Chưa áp AS-path/origin validation, max-prefix, logging và giám sát.
-- BGP session `Established` không chứng minh prefix xuất hiện trong FIB; cần kiểm tra best-path selection và next hop.
+- Missing BGP transport/routing to neighbors, update-source, TTL, authentication, route-reflector/VRF, or environment-specific session options.
+- Missing route exports to transit/peers or default origination to customers.
+- Missing AS-path/origin validation, max-prefix, logging, and monitoring.
+- A BGP session showing `Established` does not prove prefixes appear in the FIB; verify best-path selection and next hops.
 
-### 6.4. Ví dụ outbound: chỉ xuất đúng tập đã định nghĩa
+### 6.4. Outbound Example: Exporting Only the Defined Set
 
-Ở phía **customer AS65010**, một ý tưởng là:
+On the **customer AS65010** side, one approach is:
 
 ```text
 ip prefix-list PL-MY-EXPORT4 seq 10 permit 203.0.113.0/24
@@ -361,81 +361,81 @@ route-map RM-MY6-OUT permit 10
  match ipv6 address prefix-list PL-MY-EXPORT6
 ```
 
-Sau đó **gắn route-map theo `out`** cho neighbor và address family tương ứng của customer router. Trong cấu hình thực tế, phải xác minh route nguồn đã có trong BGP theo điều kiện originate và policy, đường next hop tồn tại, prefix có được phép quảng bá và có phù hợp RPKI/IRR hay không.
+Then **attach the `out` route-map** under the matching neighbor and address family on the customer router. In real configs, verify the source route exists in BGP per origination rules/policies, the next hop is valid, the prefix is authorized, and RPKI/IRR records match.
 
-**Một prefix-list `permit` không tự tạo route để quảng bá.** Ví dụ `permit 0.0.0.0/0` chỉ cho phép xuất một default route nếu router thực sự có một default route thích hợp/đã được originate theo điều kiện của nền tảng; nó không bảo đảm default route sẽ xuất hiện.
+**A prefix-list `permit` does not originate a route by itself.** For instance, `permit 0.0.0.0/0` only allows exporting a default route if the router actually holds/originates a valid default route per platform rules; it never conjures one up.
 
-### 6.5. Vì sao `permit any` ở export là nguy hiểm?
+### 6.5. Why Is `permit any` on Export Dangerous?
 
-Ví dụ:
+Example:
 
 ```text
 ip prefix-list PL-ANY seq 10 permit 0.0.0.0/0 le 32
 ```
 
-Nếu được sử dụng ở outbound policy không có ràng buộc bổ sung, nó có thể cho phép **mọi IPv4 route mà phần còn lại của BGP export pipeline cho phép**. Khi router có thêm một upstream hoặc nhận nhiều route nội bộ, phạm vi xuất có thể mở rộng ngoài dự kiến. Cần lọc theo prefix được quyền quảng bá, quan hệ neighbor và các thuộc tính BGP phù hợp.
+Used in an outbound policy without additional constraints, it can permit **every IPv4 route passed by the rest of the BGP export pipeline**. As soon as the router adds another upstream or learns internal routes, export scope expands unpredictably. Filter strictly by authorized prefixes, neighbor relationships, and BGP attributes.
 
-## 7. Cách tránh route leak và prefix hijacking
+## 7. Preventing Route Leaks and Prefix Hijacking
 
-### 7.1. Route leak
+### 7.1. Route Leak
 
-**Route leak** là việc lan truyền thông tin định tuyến theo cách vi phạm chính sách định tuyến mong đợi, ví dụ mạng ở giữa vô tình quảng bá một tập route học từ provider/peer tới provider/peer khác không có quan hệ transit phù hợp.
-
-```text
-Provider A ---- Customer/AS trung gian ---- Provider B
-                      |
-       Nhận route từ Provider A rồi quảng bá ra Provider B
-       dù không được phép cung cấp transit theo chính sách
-```
-
-**Export filtering** là một lớp bảo vệ quan trọng: AS trung gian không nên xuất các route học từ provider/peer tới neighbor không phù hợp. **Import filtering** của phía nhận cũng hữu ích, nhưng không thể chỉ dựa vào filtering prefix vì một leak có thể chứa nhiều route vốn là prefix hợp lệ trên Internet. Cần bổ sung **AS-path/community/role-aware policy**, kết hợp các cơ chế chống leak như **BGP Roles/OTC (Only-to-Customer)** khi hệ thống hỗ trợ và được triển khai phù hợp.
-
-### 7.2. Prefix hijacking và more-specific hijack
-
-Một prefix hijack xảy ra khi route cho một mạng được quảng bá sai hoặc không được ủy quyền; tùy đường truyền và chính sách nhận, traffic có thể bị chuyển hướng, mất kết nối hoặc chỉ bị ảnh hưởng ở một phần Internet.
-
-Ví dụ:
+A **route leak** is route propagation violating expected routing policy—e.g., an intermediate network accidentally exporting routes learned from one provider/peer to another provider/peer lacking a transit relationship.
 
 ```text
-AS hợp lệ:      203.0.113.0/24  → next hop A
-AS không hợp lệ:203.0.113.128/25 → next hop B
+Provider A ---- Intermediate AS / Customer ---- Provider B
+                          |
+       Learns routes from Provider A and advertises to Provider B
+       despite having no policy permission to provide transit
 ```
 
-Vì router thường dùng longest prefix match, `/25` có thể được ưu tiên cho một nửa mạng ở những nơi **chấp nhận route `/25`**. Trên Internet công cộng, nhiều mạng áp chính sách giới hạn độ dài prefix, vì vậy không được khẳng định `/25` chắc chắn được lan truyền toàn cầu.
+**Export filtering** is a vital guard: the intermediate AS must not export provider/peer-learned routes to improper neighbors. **Import filtering** by receivers helps too, yet cannot rely solely on prefix filtering because leaked routes often carry genuine Internet prefixes. Add **AS-path/community/role-aware policies** alongside leak-prevention controls like **BGP Roles/OTC (Only-to-Customer)** where supported and deployed.
 
-Prefix filtering theo danh sách ủy quyền và độ dài tối đa có thể ngăn những route sai trong **phạm vi session/policy được triển khai**. Nó không đảm bảo toàn Internet đều có filter chính xác, nên phải kết hợp các biện pháp xác thực nguồn gốc và giám sát.
+### 7.2. Prefix Hijacking and More-Specific Hijacks
 
-### 7.3. Aggregation và deaggregation
+A prefix hijack happens when a network's route is advertised erroneously or without authority; depending on propagation and receiver policies, traffic can be diverted, blackholed, or affected across part of the Internet.
 
-Một doanh nghiệp sở hữu `203.0.113.0/24` có thể muốn quảng bá aggregate `/24`; trong một số hệ thống, đội vận hành muốn chia more-specific để điều phối lưu lượng. Việc **deaggregation**:
+Example:
 
-- Tăng số route trong bảng định tuyến.
-- Có thể thay đổi đường đi do longest-prefix-match.
-- Cần phù hợp chính sách độ dài của ISP/peer.
-- Phải đối chiếu ROA `maxLength`, IRR và các giới hạn của hệ thống.
-- Có thể không hoạt động toàn Internet nếu prefix bị lọc do quá cụ thể.
+```text
+Valid AS:        203.0.113.0/24     → next hop A
+Unauthorized AS: 203.0.113.128/25   → next hop B
+```
 
-Chọn **minimum necessary announcements** để hạn chế độ phức tạp. Nhiều mạng công cộng sử dụng ngưỡng chấp nhận phổ biến như IPv4 `/24` cho nhiều kịch bản và IPv6 `/48` ở một số chính sách, nhưng đây **không phải giới hạn bắt buộc của BGP**; từng provider có chính sách cụ thể và ngoại lệ.
+Because routers usually apply longest prefix match, `/25` can win for half the block wherever **the `/25` route is accepted**. On the public Internet, many networks cap accepted prefix lengths, so never claim `/25` is guaranteed to propagate worldwide.
 
-## 8. Prefix filtering khác RPKI/ROV và IRR như thế nào?
+Prefix filtering built on authorized lists and max lengths blocks bad routes **within the scope of deployed sessions/policies**. Because it cannot enforce filters across the entire Internet, pair it with origin validation and monitoring.
 
-### 8.1. Prefix allowlist từ dữ liệu ủy quyền
+### 7.3. Aggregation and Deaggregation
 
-Prefix filtering trả lời: “**Chính sách nội bộ có cho phép nhận/quảng bá prefix này trên session này không?**” Danh sách chính sách có thể được xây dựng bằng hợp đồng, dữ liệu được chủ sở hữu cung cấp, inventory IPAM và các nguồn xác minh phù hợp.
+An enterprise holding `203.0.113.0/24` may wish to advertise the `/24` aggregate; sometimes ops splits out more-specifics for traffic steering. **Deaggregation**:
 
-Nếu allowlist sai hoặc quá cũ, một route hợp lệ có thể bị chặn hoặc một route không được phép có thể lọt vào. Vì thế danh sách cần có owner, nguồn chứng cứ, quy trình cập nhật và giám sát.
+- Increases routing-table size.
+- Can shift paths via longest-prefix match.
+- Must satisfy ISP/peer length policies.
+- Must align with ROA `maxLength`, IRR, and system caps.
+- May fail globally if networks drop overly specific prefixes.
+
+Favor **minimum necessary announcements** to curb complexity. Many public networks apply common norms such as IPv4 `/24` and IPv6 `/48`, yet these are **not mandatory BGP limits**; each carrier keeps specific rules and exceptions.
+
+## 8. How Prefix Filtering Differs from RPKI/ROV and IRR
+
+### 8.1. Prefix Allowlists from Authorization Data
+
+Prefix filtering asks: "**Does local policy allow receiving/advertising this prefix on this session?**" Allowlists can draw from contracts, owner-provided data, IPAM inventories, and verification records.
+
+If an allowlist goes stale or wrong, valid routes get blocked or unauthorized ones slip through. Every list needs an owner, evidence source, update workflow, and monitoring.
 
 ### 8.2. RPKI Route Origin Validation
 
-**Resource Public Key Infrastructure (RPKI)** hỗ trợ xác thực quyền quảng bá **origin AS** cho một prefix qua **Route Origin Authorization (ROA)**. Khi router thực hiện **Route Origin Validation (ROV)**, một BGP route có thể được phân loại theo trạng thái phổ biến:
+**Resource Public Key Infrastructure (RPKI)** supports validating **origin AS** announcement rights for prefixes via **Route Origin Authorizations (ROAs)**. When routers perform **Route Origin Validation (ROV)**, BGP routes classify into common states:
 
-| Trạng thái | Ý nghĩa khái quát |
+| State | High-Level Meaning |
 |---|---|
-| **Valid** | Có ROA phù hợp phủ route, với origin AS và độ dài prefix thỏa điều kiện. |
-| **Invalid** | Có dữ liệu ROA liên quan nhưng không có ROA nào cho phép kết hợp prefix length/origin AS của route. |
-| **NotFound** | Không tìm thấy ROA thích hợp để xác định tính hợp lệ origin theo dữ liệu validation đang có. |
+| **Valid** | Matching covering ROA exists with satisfying origin AS and prefix length. |
+| **Invalid** | Covering ROA data exists, yet none permits the route's prefix-length/origin-AS combination. |
+| **NotFound** | No suitable ROA found to judge origin validity from current validation data. |
 
-Ví dụ một ROA:
+Example ROA:
 
 ```text
 Prefix:      203.0.113.0/24
@@ -443,24 +443,24 @@ Origin AS:   65010
 MaxLength:   24
 ```
 
-Trong tình huống giả lập, nếu BGP route origin là AS65010 với `/24`, nó phù hợp về origin và độ dài. Nếu quảng bá `203.0.113.0/25` với origin AS65010, route đó sẽ không được ROA có `MaxLength=24` cho phép, dù `/25` nằm trong `/24`. Nếu `/24` xuất hiện với origin AS khác, nó cũng không khớp ROA ấy, trừ trường hợp có ROA phù hợp khác.
+In this synthetic scenario, a BGP route with origin AS65010 and `/24` matches origin and length. Advertising `203.0.113.0/25` with origin AS65010 fails a `MaxLength=24` ROA even though `/25` sits inside `/24`. A `/24` with any other origin AS also fails unless another matching ROA exists.
 
-ROV **không xác thực toàn bộ AS_PATH** và không bảo đảm route hợp lệ không bị route leak qua trung gian. Một route `Valid` có thể được truyền tới neighbor **không đúng chính sách kinh tế/quan hệ AS**. RPKI cũng không thay ACL/firewall.
+ROV **does not verify the full AS_PATH** and cannot prevent valid-origin routes from leaking via intermediaries. A `Valid` route can still be sent to a neighbor **violating AS business relationships**. Nor does RPKI replace ACLs/firewalls.
 
-### 8.3. IRR route objects
+### 8.3. IRR Route Objects
 
-**Internet Routing Registry (IRR)** có thể cung cấp dữ liệu `route`/`route6`, AS-SET và thông tin policy để xây dựng prefix filters. Một số nhà mạng dùng IRR làm nguồn tạo allowlist khách hàng.
+The **Internet Routing Registry (IRR)** holds `route`/`route6` objects, AS-SETs, and policy hints used by many carriers to generate customer allowlists.
 
-Hạn chế cần nhận biết:
+Limitations to recognize:
 
-- Dữ liệu IRR có thể thiếu, stale, không đồng nhất giữa registry.
-- Cơ chế xác minh quyền của dữ liệu khác nhau theo nguồn.
-- Một AS-SET có thể chứa nhiều thành viên, phát triển lớn và chứa entry không mong đợi.
-- Một route object không phải bằng chứng mật mã rằng route hiện tại có origin đúng.
+- IRR data can be incomplete, stale, or inconsistent across registries.
+- Authorization checks vary by registry source.
+- An AS-SET can include many members, balloon in size, and hold unexpected entries.
+- A route object is not cryptographic proof that a live route's origin is valid.
 
-**Không tự động coi mọi prefix do một AS-SET trả ra là được phép** mà không có quy trình xác minh owner, phạm vi và nguồn dữ liệu tin cậy.
+**Never blindly treat every prefix expanded from an AS-SET as authorized** without verifying ownership, scope, and source trust.
 
-### 8.4. Kết hợp nhiều lớp để xác minh
+### 8.4. Combining Layers to Verify
 
 ```text
 Customer sends BGP route
@@ -472,7 +472,7 @@ Session/neighbor identity & route exchange controls
 Prefix allowlist + prefix length + neighbor role
            |
            v
-RPKI/ROV + AS_PATH/community/OTC policy (khi hỗ trợ)
+RPKI/ROV + AS_PATH/community/OTC policy (when supported)
            |
            v
 Route selection & next-hop reachability
@@ -481,46 +481,46 @@ Route selection & next-hop reachability
 Monitoring and incident response
 ```
 
-Đây là **pipeline logic**, thứ tự thực thi và chính sách deny cụ thể phụ thuộc nền tảng. Không suy rằng một router luôn kiểm tra RPKI sau prefix-list theo đúng thứ tự sơ đồ.
+This is a **logical pipeline**; exact execution order and deny behavior depend on the platform. Never assume every router checks RPKI strictly after prefix-lists in diagram order.
 
-## 9. Bogon filtering, martian prefixes và default route
+## 9. Bogon Filtering, Martian Prefixes, and Default Routes
 
-### 9.1. Những loại prefix cần đặc biệt chú ý
+### 9.1. Prefix Categories Requiring Special Care
 
-Trên một số **Internet-facing eBGP sessions**, nhiều mạng chủ động từ chối các route thuộc dải không dùng cho định tuyến công cộng hoặc không phù hợp với vị trí của neighbor, ví dụ một số dải private, link-local, loopback, documentation và prefix được dành riêng.
+On **Internet-facing eBGP sessions**, networks actively reject blocks unsuitable for public routing or inappropriate for that neighbor—such as private, link-local, loopback, documentation, and reserved ranges.
 
-| Ví dụ IPv4/IPv6 | Mục đích chung | Lưu ý về filtering |
+| IPv4/IPv6 Example | General Purpose | Filtering Notes |
 |---|---|---|
-| `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16` | IPv4 private | Không nên quảng bá ra Internet công cộng theo thiết kế thông thường; có thể **hợp lệ bên trong mạng/VPN/VRF riêng**. |
-| `127.0.0.0/8` | IPv4 loopback | Không phải route Internet public thông thường. |
-| `169.254.0.0/16` | IPv4 link-local | Không dành cho routing giữa mạng thông thường. |
-| `192.0.2.0/24`, `198.51.100.0/24`, `203.0.113.0/24` | Documentation IPv4 | Chỉ dùng trong ví dụ, không quảng bá Internet. |
-| `2001:db8::/32` | Documentation IPv6 | Chỉ dùng trong ví dụ, không quảng bá Internet. |
-| `fc00::/7` | IPv6 Unique Local Address | Có thể dùng trong mạng riêng/VRF; không phải prefix Internet công cộng. |
-| `fe80::/10` | IPv6 link-local | Không dùng làm prefix Internet. |
-| `0.0.0.0/0`, `::/0` | Default route | Có thể hợp lệ theo hợp đồng/thiết kế; phải quyết định rõ chiều và neighbor. |
+| `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16` | IPv4 private | Never advertise to public Internet by design; **valid inside private networks/VPNs/VRFs**. |
+| `127.0.0.0/8` | IPv4 loopback | Not a valid public Internet route. |
+| `169.254.0.0/16` | IPv4 link-local | Not for normal inter-network routing. |
+| `192.0.2.0/24`, `198.51.100.0/24`, `203.0.113.0/24` | IPv4 documentation | Examples only; never advertise to Internet. |
+| `2001:db8::/32` | IPv6 documentation | Examples only; never advertise to Internet. |
+| `fc00::/7` | IPv6 Unique Local Address | Valid in private networks/VRFs; not a public Internet prefix. |
+| `fe80::/10` | IPv6 link-local | Never used as an Internet prefix. |
+| `0.0.0.0/0`, `::/0` | Default route | May be valid per contract/design; explicitly bound direction and neighbor. |
 
-**Bogon list không phải tập hợp hằng số bất biến.** Trạng thái phân bổ địa chỉ thay đổi; phải duy trì từ nguồn registry và policy đáng tin, phân biệt **unallocated**, **reserved**, **special-purpose** và **private**. Một prefix private là bất thường nếu nhận từ public transit nhưng có thể rất bình thường trong VRF doanh nghiệp.
+**Bogon lists are not immutable constants.** Allocation status changes over time; maintain lists from trusted registries and policies while separating **unallocated**, **reserved**, **special-purpose**, and **private** ranges. A private prefix is anomalous from public transit yet completely normal in an enterprise VRF.
 
-### 9.2. Default route có thể hữu ích nhưng phải được phép rõ
+### 9.2. Default Routes Can Be Useful When Explicitly Authorized
 
-Một customer có thể cố ý nhận default `0.0.0.0/0` từ ISP thay vì full Internet routes. Nhưng một ISP **không nên mặc nhiên chấp nhận default từ bất kỳ customer nào**, vì điều đó có thể đưa traffic vào nơi không dự kiến.
+A customer might intentionally accept `0.0.0.0/0` from its ISP instead of full Internet tables. Conversely, an ISP should **never blindly accept a default route from any customer**, as it can pull traffic into unexpected paths.
 
-Khi cho phép default route, xác định:
+When permitting a default route, verify:
 
-- Neighbor và address-family nào được phép quảng bá/nhận.
-- Route default do ai originate, có điều kiện health/reachability hay không.
-- Có nhiều default path, preference và failover rule nào.
-- Khi default route mất, hệ thống có tiếp tục còn đường dự phòng không.
-- Logging và cảnh báo khi default bất ngờ xuất hiện hoặc biến mất.
+- Which neighbors and address families may advertise/receive it.
+- Who originates the default route, and whether health/reachability tracking applies.
+- Whether multiple default paths, preferences, and failover rules exist.
+- Whether backup connectivity holds if the default route disappears.
+- Logging and alerting whenever a default unexpectedly appears or vanishes.
 
-## 10. Prefix filtering trong mạng nội bộ, OSPF và redistribution
+## 10. Prefix Filtering in Internal Networks, OSPF, and Redistribution
 
-Prefix filtering không chỉ dùng cho eBGP Internet. Nó còn có thể giới hạn tuyến **giữa VRF**, khi **redistribute** từ static/connected vào routing protocol hoặc trong những tình huống route import/export khác.
+Prefix filtering is not limited to Internet eBGP. It can restrict routes **between VRFs**, during **redistribution** from static/connected into routing protocols, or at other route import/export boundaries.
 
-### 10.1. Redistribution và những rủi ro
+### 10.1. Redistribution and Its Risks
 
-Giả sử một router có:
+Suppose a router has:
 
 ```text
 Connected:  10.20.10.0/24 (CORP)
@@ -529,96 +529,96 @@ Connected:  10.20.50.0/24 (MGMT)
 Static:     0.0.0.0/0     (upstream)
 ```
 
-Nếu dùng `redistribute connected` hoặc `redistribute static` mà không có chính sách đúng, router có thể vô tình quảng bá mạng GUEST, MGMT hoặc default route sang miền định tuyến không nên biết các tuyến đó. Một route-map/prefix filter ở điểm redistribute có thể giới hạn các prefix được đưa vào giao thức.
+Running `redistribute connected` or `redistribute static` without tight policy can leak GUEST, MGMT, or default routes into domains that should never learn them. A route-map/prefix filter at redistribution restricts which prefixes enter the protocol.
 
-**Không lấy route được quảng bá làm bằng chứng rằng lưu lượng thực tế được phép.** Một route tới vùng MGMT trong RIB làm tăng reachability ở control plane, nhưng firewall/ACL vẫn có thể chặn packet; ngược lại quảng bá nhầm route đã là lỗi thiết kế dù hiện tại firewall chưa bị vượt qua.
+**Do not treat an advertised route as proof live traffic is allowed.** A route to MGMT in the RIB widens control-plane reachability while firewalls/ACLs can still block packets; conversely, leaking the wrong route is already a design flaw even if firewalls currently hold.
 
-### 10.2. OSPF có điểm đặc thù quan trọng
+### 10.2. OSPF Has Crucial Differences
 
-OSPF là **link-state routing protocol**. Trong một area, các router thường cần cơ sở dữ liệu link-state nhất quán để tính SPF. Vì vậy, một cấu hình “lọc OSPF route từ từng neighbor” **không hoạt động giống eBGP inbound prefix filtering**.
+OSPF is a **link-state routing protocol**. Within an area, routers require a consistent link-state database to compute SPF. Consequently, "filtering OSPF routes per neighbor" **does not work like eBGP inbound prefix filtering**.
 
-Tùy nền tảng:
+Depending on platform:
 
-- Có thể lọc route **khi đưa vào local routing table** mà không ngăn một LSA lan trong area.
-- Có thể kiểm soát **route redistribution** tại ASBR hoặc **summary/inter-area routes** tại ABR theo cơ chế hỗ trợ.
-- Có thể dùng summarization, stub/NSSA area và thiết kế topology để giới hạn một số dạng thông tin định tuyến.
+- You may filter routes **entering the local routing table** without stopping an LSA from flooding across the area.
+- You may filter **route redistribution** at ASBRs or **summary/inter-area routes** at ABRs per supported mechanics.
+- You can use summarization, stub/NSSA areas, and topology design to limit certain routing details.
 
-Nếu mục tiêu là **không quảng bá một prefix qua ranh giới area/VRF**, phải xác định đúng **điểm ABR/ASBR/VRF import/export**, loại LSA và hành vi của implementation. Đừng giả định `distribute-list in` trên OSPF sẽ ngăn neighbor khác nhìn thấy LSA đã được flood.
+If the goal is **blocking a prefix from crossing an area/VRF boundary**, target the proper **ABR/ASBR/VRF import/export point**, LSA type, and platform behavior. Never assume OSPF `distribute-list in` stops other neighbors from seeing flooded LSAs.
 
-### 10.3. VRF và route leaking có kiểm soát
+### 10.3. Controlled VRF Route Leaking
 
-VRF tách routing tables. Khi cần chia sẻ một số dịch vụ như DNS hoặc monitoring giữa VRF, có thể dùng route-target import/export, route policies và các cơ chế leak route phù hợp.
+VRFs isolate routing tables. To share services like DNS or monitoring across VRFs, teams use route-target import/export, route policies, and controlled leak mechanics.
 
-Một prefix filter ở **điểm import/export** giúp giới hạn các mạng có thể xuất hiện bên kia ranh giới VRF. Tuy nhiên:
+A prefix filter at the **import/export boundary** constrains which networks appear across the VRF divide. Yet:
 
-- Route leaking không tự cho phép toàn bộ packet nếu firewall chặn.
-- Một rule firewall không tự tạo route nếu VRF không có đường.
-- Một prefix được phép import vẫn có thể mất route do next-hop, policy ưu tiên hoặc RIB/FIB mismatch.
+- Route leaking does not permit packets if firewalls block them.
+- A firewall rule does not create connectivity if the VRF lacks a route.
+- An imported prefix can still fail due to next-hop, priority policy, or RIB/FIB mismatches.
 
-## 11. Prefix filtering không thay uRPF và chống giả mạo địa chỉ nguồn
+## 11. Prefix Filtering Does Not Replace uRPF and Anti-Spoofing
 
-Một số người nhầm **prefix filtering ở BGP** với lọc nguồn packet. Hai vấn đề khác nhau:
+Some engineers confuse **BGP prefix filtering** with packet source filtering. They solve two distinct problems:
 
-1. BGP prefix filtering hỏi “có tin route `X/Y` do neighbor quảng bá không?”.
-2. **Source address validation** hỏi “packet đi vào interface này có **source IP** hợp lệ theo topology/policy không?”.
+1. BGP prefix filtering asks "should we trust route `X/Y` advertised by this neighbor?"
+2. **Source address validation** asks "does a packet arriving on this interface carry a valid **source IP** per topology/policy?"
 
-Các biện pháp chống IP spoofing gồm **ingress ACL theo source**, **uRPF (Unicast Reverse Path Forwarding)** khi phù hợp, hoặc các cơ chế kiểu BCP 38/84. uRPF thường kiểm tra reverse path/source reachability theo chế độ strict/loose hoặc biến thể sản phẩm:
+Anti-IP-spoofing defenses include **source-based ingress ACLs**, **uRPF (Unicast Reverse Path Forwarding)** where suitable, or BCP 38/84 controls. uRPF checks reverse-path/source reachability in strict/loose modes or vendor variants:
 
-- **Strict uRPF** có thể hiệu quả ở nơi đường về tương ứng interface nhận, nhưng có nguy cơ drop traffic hợp lệ trong môi trường **asymmetric routing**.
-- **Loose uRPF** kiểm tra tồn tại route khả dụng tới nguồn theo tiêu chí thiết bị, nhưng có thể kém hiệu quả hơn strict và không nên xem là bảo đảm chống spoofing tuyệt đối.
-- **ACL theo nguồn** có thể phù hợp customer edge khi biết rõ dải IP được cấp, nhưng phải duy trì khi topology/assignment thay đổi.
+- **Strict uRPF** works well where return paths match ingress interfaces, yet risks dropping valid traffic under **asymmetric routing**.
+- **Loose uRPF** checks whether any usable route exists toward the source per device rules, offering weaker anti-spoofing guarantees than strict mode.
+- **Source ACLs** fit customer edges with well-known IP allocations, requiring maintenance whenever assignments change.
 
-**Không kết luận đã chống giả mạo nguồn chỉ vì inbound BGP prefix-list rất chặt.** Một neighbor có thể gửi packet với source IP giả trên data plane mà không cần gửi một BGP route sai tương ứng.
+**Never assume strict inbound BGP prefix-lists stop source IP spoofing.** A neighbor can transmit packets with spoofed source IPs on the data plane without ever sending a matching bad BGP route.
 
-## 12. Vận hành an toàn: thay đổi filter mà không làm mất kết nối
+## 12. Safe Operations: Changing Filters Without Breaking Connectivity
 
-Thay prefix-list ở edge router có thể ảnh hưởng reachability của nhiều hệ thống. Trong môi trường có nhiều session, việc cập nhật chính sách không đồng bộ còn có thể tạo đường đi bất đối xứng hoặc làm route “rụng” giữa các site.
+Editing prefix-lists on edge routers can impact reachability across many systems. With multiple sessions, uncoordinated updates can cause asymmetric paths or drop routes between sites.
 
-### 12.1. Quy trình thay đổi
+### 12.1. Change Workflow
 
-1. **Xác định neighbor, AS, AFI/SAFI, VRF và chiều** cần cập nhật.
-2. **Xác minh nguồn prefix ủy quyền**: owner, hợp đồng, IPAM, IRR/ROA và các ngoại lệ có kiểm soát.
-3. **Đọc policy hiệu lực trước thay đổi**: prefix-list, route-map/route-policy, peer-group và các rule có thể che lẫn nhau.
-4. **Ước lượng tác động:** route count hiện tại, prefix quan trọng, default route, more-specific, expected reachability và dependency.
-5. **Kiểm tra cấu hình trên môi trường thử nghiệm** hoặc tính năng dry-run/preview được vendor hỗ trợ, không dùng câu lệnh chưa chắc ngữ nghĩa trên production.
-6. **Triển khai có rollback và out-of-band management**; có kế hoạch khôi phục nếu router không còn route tới hệ thống quản trị.
-7. **Làm mới/áp policy theo thủ tục vendor hỗ trợ**, quan sát route changes và traffic; route-refresh/soft reset có hành vi khác nhau tùy nền tảng.
-8. **So trước/sau** các tập prefix received/accepted/advertised, RIB/FIB, route count và chất lượng dịch vụ.
-9. **Theo dõi sau thay đổi**: sự xuất hiện của route bất ngờ, BGP flaps, prefix withdrawals, latency và lưu lượng lệch tuyến.
-10. **Ghi audit**: ai thay, lý do, ticket, danh sách prefix, thời điểm, log và kết quả rollback nếu có.
+1. **Identify exact neighbor, AS, AFI/SAFI, VRF, and direction** to modify.
+2. **Verify authorized prefix source**: owner, contract, IPAM, IRR/ROA, and controlled exceptions.
+3. **Read effective current policy**: prefix-lists, route-maps/route-policies, peer-groups, and shadowing rules.
+4. **Estimate blast radius:** current route counts, critical prefixes, default route, more-specifics, expected reachability, and dependencies.
+5. **Validate in staging/lab** or vendor dry-run/preview tools; never run unfamiliar commands directly in prod.
+6. **Deploy with rollback and out-of-band management**; ensure recovery access if the router loses routes to management hosts.
+7. **Apply/refresh policy per vendor procedure**, watching route changes and traffic; route-refresh/soft reset behaves differently per platform.
+8. **Compare pre/post** received/accepted/advertised prefix sets, RIB/FIB, route counts, and service health.
+9. **Monitor post-change** for unexpected routes, BGP flaps, withdrawals, latency, and skewed traffic.
+10. **Log audit record**: who changed it, why, ticket, prefix list, timestamp, logs, and rollback outcome if used.
 
-### 12.2. Biện pháp phòng ngừa bổ trợ
+### 12.2. Complementary Safeguards
 
-| Biện pháp | Giúp bảo vệ | Không thay thế được |
+| Measure | Helps Protect Against | Cannot Replace |
 |---|---|---|
-| **Prefix allowlist** | Route được nhận/xuất theo tập ủy quyền | Kiểm chứng toàn bộ AS path và packet source |
-| **Prefix length policy** | More-specific ngoài ý định, route explosion | Quyền origin AS |
-| **RPKI ROV** | Route origin không hợp lệ theo ROA | Route leak có origin hợp lệ |
-| **IRR policy** | Tham chiếu dữ liệu prefix/AS do nhà mạng/khách hàng khai báo | Xác thực mật mã và kiểm tra vận hành liên tục |
-| **AS-path/role/community policy** | Kiểm soát đường đi và ranh giới quan hệ BGP | Chất lượng dữ liệu gốc về prefix |
-| **Max-prefix** | Giới hạn số route từ neighbor khi tăng bất thường | Chính sách route nào thực sự được phép |
-| **BGP session protection** | Giảm nguy cơ session giả/thiết lập trái phép theo thiết kế | Đúng sai của route đã được neighbor hợp lệ quảng bá |
-| **uRPF/source ACL** | Giảm IP spoofing trên data plane | Route leak/hijack trên control plane |
-| **Monitoring / route collectors** | Phát hiện quảng bá lạ và vấn đề reachability | Chính sách từ chối route tự động |
+| **Prefix allowlist** | Unauthorized received/exported routes | Full AS-path validation and packet source checks |
+| **Prefix length policy** | Unintended more-specifics, route explosion | Origin AS authority |
+| **RPKI ROV** | Origin-invalid routes per ROA | Origin-valid route leaks |
+| **IRR policy** | Cross-referencing carrier/customer-declared prefixes/ASes | Cryptographic proof and continuous ops checks |
+| **AS-path/role/community policy** | Path and BGP relationship bounds | Accurate underlying prefix ownership data |
+| **Max-prefix** | Sudden abnormal route floods from neighbors | Policy defining which routes are actually valid |
+| **BGP session protection** | Rogue/spoofed sessions per design | Correctness of routes sent by a valid peer |
+| **uRPF/source ACL** | Data-plane IP spoofing | Control-plane route leaks/hijacks |
+| **Monitoring / route collectors** | Detecting odd announcements and reachability faults | Automated inline route rejection policies |
 
-**Max-prefix không phải “thuốc chữa” route leak**: ngưỡng quá thấp có thể khiến session bị đóng hoặc bị bảo vệ theo cách làm mất toàn bộ route hợp lệ; ngưỡng quá cao có thể không giúp phát hiện kịp thời. Chọn ngưỡng theo role, lịch sử và khả năng dự phòng, đồng thời hiểu hành động của vendor khi vượt ngưỡng.
+**Max-prefix is not a "cure" for route leaks**: an overly tight cap can tear down sessions or drop valid routes; an overly loose cap misses early warnings. Tune per role, history, and headroom, and verify vendor breach behavior.
 
-## 13. Quan sát và kiểm chứng prefix filtering
+## 13. Observing and Verifying Prefix Filtering
 
-### 13.1. Bốn câu hỏi khác nhau
+### 13.1. Four Distinct Questions
 
-Khi một prefix không có trong bảng định tuyến, cần tách:
+When a prefix is missing from the routing table, separate:
 
-1. **Neighbor có gửi route không?**
-2. **Inbound policy có chấp nhận route không?**
-3. **BGP có chọn nó là best path và next hop có thể reach được không?**
-4. **Route có được cài vào RIB/FIB và có được phép xuất cho neighbor khác không?**
+1. **Did the neighbor send the route?**
+2. **Did inbound policy accept the route?**
+3. **Did BGP pick it as best path, and is the next hop reachable?**
+4. **Was the route installed in RIB/FIB and permitted for export to other neighbors?**
 
-Đừng chỉ đọc một lệnh `show ip route` rồi kết luận customer không quảng bá route. Nó có thể đã được nhận nhưng bị filter, không phải best path, có next hop không hợp lệ hoặc thua route từ nguồn khác.
+Never run a single `show ip route` and conclude the customer isn't advertising the prefix. It may have arrived and been dropped by filters, lost best-path selection, failed next-hop resolution, or lost to another route source.
 
-### 13.2. Lệnh kiểm tra thường gặp trong FRRouting
+### 13.2. Common Verification Commands in FRRouting
 
-Ví dụ dưới đây được viết theo **phong cách FRRouting/vtysh**, tên command thực tế có thể thay đổi theo version:
+Examples below follow **FRRouting/vtysh style**; exact command names vary across versions:
 
 ```text
 show bgp summary
@@ -637,117 +637,117 @@ show ip route
 show ipv6 route
 ```
 
-Các lệnh hiển thị **received routes** hoặc route bị policy từ chối có thể cần cấu hình/lưu Adj-RIB-In, route-refresh hoặc quyền phù hợp; không phải router nào cũng hiển thị được bản gốc của mọi UPDATE đã bị lọc. Kết quả `advertised-routes` phải được diễn giải cùng policy và trạng thái phiên/AFI-SAFI.
+Viewing **received routes** or policy-rejected routes may require Adj-RIB-In retention, route-refresh, or proper privileges; not every router stores rejected UPDATE originals. Interpret `advertised-routes` alongside active policies and session/AFI-SAFI state.
 
-Với Cisco IOS, Junos, IOS XR, Arista EOS hoặc các sản phẩm khác, cú pháp tương tự về **mục tiêu kiểm tra** nhưng không nhất thiết cùng lệnh. Cần dùng tài liệu vendor/version đang triển khai để tránh làm sai thay đổi production.
+On Cisco IOS, Junos, IOS XR, Arista EOS, or others, verification goals match even when syntax differs. Consult exact vendor/version docs before editing production.
 
-### 13.3. Mẫu bằng chứng cho một prefix bị drop
+### 13.3. Sample Evidence Record for a Dropped Prefix
 
-| Trường | Ví dụ minh họa |
+| Field | Illustrative Example |
 |---|---|
-| Thời điểm | `2026-11-28T08:30:00Z` |
+| Timestamp | `2026-11-28T08:30:00Z` |
 | Neighbor | Customer AS65010, `192.0.2.2` |
 | AFI/SAFI | IPv4 unicast |
 | Prefix | `198.51.100.0/24` |
-| Nhận được? | Có BGP UPDATE theo log/collector |
+| Received? | Yes, BGP UPDATE in logs/collector |
 | Policy | `RM-CUSTOMER4-IN`, `PL-FROM-CUST-V4` |
-| Kết quả | Deny — không nằm trong authorized allowlist |
-| RPKI state | Chưa xác minh, không suy từ prefix-list |
-| Tác động | Prefix không được import qua session này |
-| Hành động | Đối chiếu owner/contract, liên hệ customer nếu là thay đổi hợp lệ |
+| Outcome | Deny — missing from authorized allowlist |
+| RPKI state | Unverified, do not infer from prefix-list |
+| Impact | Prefix not imported over this session |
+| Action | Check owner/contract; contact customer if valid change |
 
-Một route bị từ chối **có thể là một thay đổi hợp lệ chưa được cập nhật vào allowlist**, không nhất thiết là hành vi ác ý. Đội vận hành nên ghi nhận nguồn bằng chứng và quy trình phê duyệt thay vì tự động thêm permit cho mọi route đang bị drop.
+A rejected route **may simply be a valid unrecorded change**, not necessarily malicious activity. Verify evidence sources and approvals instead of blindly adding permits for dropped routes.
 
-### 13.4. BGP update telemetry và giám sát
+### 13.4. BGP Update Telemetry and Monitoring
 
-Có thể dùng các nguồn như:
+Useful sources include:
 
-- Router logs và telemetry: session state, route count, updates/withdrawals, policy counters khi được hỗ trợ.
-- BGP monitoring/BMP hoặc route collectors ở vị trí phù hợp: những prefix được quan sát, trạng thái trước/sau policy theo khả năng cung cấp dữ liệu.
-- RPKI validation/ROA state từ hệ thống được quản lý.
-- IRR/route registry và inventory ủy quyền để đối chiếu thay đổi.
-- Network flow/NDR, DNS, ứng dụng và synthetic monitoring để thấy **tác động đến traffic** chứ không chỉ biến động route.
+- Router logs/telemetry: session state, route counts, updates/withdrawals, policy counters where supported.
+- BGP monitoring/BMP or route collectors at key locations: observed prefixes, pre/post-policy views as available.
+- RPKI validation/ROA state from managed validators.
+- IRR/route registries and authorization inventories to verify changes.
+- Network flow/NDR, DNS, apps, and synthetic monitors to measure **traffic impact**, not route churn alone.
 
-Một alert “route count giảm” không chứng minh mất toàn bộ Internet; có thể là withdrawal theo thiết kế, aggregation hoặc một neighbor chuyển sang default-only. Cần so với trạng thái mong đợi và ảnh hưởng thực tế.
+A "route count drop" alert never proves total Internet loss; it may reflect planned withdrawals, aggregation, or switching a neighbor to default-only. Compare against expected state and real impact.
 
-## 14. Troubleshooting: khi filter chặn đúng hoặc chặn nhầm
+## 14. Troubleshooting: When Filters Block Properly or Wrongly
 
-### 14.1. Một customer thông báo prefix mới nhưng Internet không tới
+### 14.1. Customer Announces New Prefix Yet Internet Cannot Reach It
 
-**Dấu hiệu:** Customer mới được cấp prefix khác hoặc mở rộng mạng; BGP session vẫn Established nhưng provider không thấy route trong bảng accepted.
+**Symptom:** Customer receives a new prefix or expands; BGP session stays Established, yet provider sees nothing in accepted routes.
 
-**Giả thuyết:** Customer chưa quảng bá, import prefix-list chưa cập nhật, prefix length không được phép, RPKI invalid, policy neighbor sai AFI/SAFI hoặc next hop không reach.
+**Hypotheses:** Customer isn't originating it, inbound prefix-list lacks updates, prefix length disallowed, RPKI invalid, wrong AFI/SAFI policy, or unreachable next hop.
 
-**Kiểm chứng:** Xem prefix **outbound phía customer**, UPDATE nhận ở provider nếu có dữ liệu, policy match, RPKI state, best path và bảng route. Chỉ cập nhật allowlist khi đã xác nhận quyền sử dụng prefix và các điều kiện liên quan; không đổi ngay thành `permit any`.
+**Verification:** Check **outbound** on customer, inbound UPDATEs at provider if logged, policy hits, RPKI state, best path, and route table. Update allowlist only after confirming prefix rights and prerequisites; never switch to `permit any`.
 
-### 14.2. Route leak do thiếu outbound filter
+### 14.2. Route Leak from Missing Outbound Filter
 
-**Dấu hiệu:** Router AS trung gian vừa thêm một ISP, BGP export tới peer bắt đầu chứa hàng loạt route học từ ISP trước.
+**Symptom:** Intermediate AS router adds a new ISP, and exports to peers suddenly fill with routes learned from the earlier ISP.
 
-**Giả thuyết:** Policy export bị thiếu, peer-group áp nhầm hoặc route-map cho phép toàn bộ BGP table.
+**Hypotheses:** Missing export policy, misapplied peer-group, or route-map permitting the full BGP table.
 
-**Kiểm chứng:** Kiểm tra advertised-routes, AS_PATH, communities/role policy và thay đổi gần đây. Giảm phạm vi export theo thỏa thuận, kiểm tra tác động và phối hợp với neighbor/IR team nếu đã ảnh hưởng bên ngoài.
+**Verification:** Check advertised-routes, AS_PATH, communities/role policies, and recent edits. Narrow export scope to contracts, gauge impact, and coordinate with neighbors/IR teams if leaked externally.
 
-### 14.3. Chặn nhầm default route của customer
+### 14.3. Accidentally Blocking a Customer's Default Route
 
-**Dấu hiệu:** Customer trước đây nhận default từ ISP; sau khi thay outbound prefix-list của ISP, customer mất đường Internet dù BGP session vẫn Established.
+**Symptom:** Customer previously learned default from ISP; after an ISP outbound prefix-list change, customer loses Internet despite BGP staying Established.
 
-**Giả thuyết:** `0.0.0.0/0` không được export, route không được originate theo điều kiện, hoặc khách có policy inbound chặn default.
+**Hypotheses:** `0.0.0.0/0` dropped from export, origination condition unmet, or customer inbound filter blocking default.
 
-**Kiểm chứng:** Outbound policy và advertised-routes của ISP, received routes tại customer, `0.0.0.0/0` trong RIB, next-hop reachability. Chỉ thêm allow cho default khi phù hợp hợp đồng và có đường dự phòng/rollback.
+**Verification:** ISP outbound policy and advertised-routes, customer received routes, `0.0.0.0/0` in RIB, next-hop reachability. Permit default only per contract with backup/rollback ready.
 
-### 14.4. Route có trong BGP nhưng không có trong routing table
+### 14.4. Route in BGP Table Yet Missing from Routing Table
 
-**Dấu hiệu:** `show bgp` hiển thị route, nhưng `show ip route` không có tuyến tương ứng.
+**Symptom:** `show bgp` displays the route, yet `show ip route` omits it.
 
-**Giả thuyết:** Route không phải best path, next hop unreachable, có route được ưu tiên từ nguồn khác, chính sách cài route hoặc trạng thái RIB/FIB hạn chế.
+**Hypotheses:** Not best path, unreachable next hop, better administrative distance from another protocol, route-install policy, or RIB/FIB limits.
 
-**Kiểm chứng:** BGP attributes, best path, next hop, route selection, table theo VRF, hardware forwarding. Nếu inbound prefix-list đã permit route thì không nên tiếp tục sửa filter một cách mù quáng.
+**Verification:** BGP attributes, best path, next hop, route selection, per-VRF tables, hardware forwarding. If inbound prefix-list already permitted the route, stop blindly tweaking the filter.
 
-### 14.5. IPv4 ổn, IPv6 không có route
+### 14.5. IPv4 Works, IPv6 Lacks Routes
 
-**Dấu hiệu:** Customer IPv4 route được nhận, IPv6 prefix hợp lệ lại mất sau triển khai.
+**Symptom:** Customer IPv4 routes import cleanly while valid IPv6 prefixes vanish post-deploy.
 
-**Giả thuyết:** Chưa activate IPv6 unicast AFI/SAFI, thiếu IPv6 prefix-list/route-map, session IPv6 chưa hoạt động, next hop IPv6 lỗi hoặc RPKI/length policy khác.
+**Hypotheses:** IPv6 unicast AFI/SAFI unactivated, missing IPv6 prefix-list/route-map, IPv6 session down, broken IPv6 next hop, or differing RPKI/length policies.
 
-**Kiểm chứng:** Neighbor AFI/SAFI, IPv6 prefix-list, received/accepted/advertised IPv6 routes, ICMPv6 reachability và next hop theo topology. Không suy rằng IPv4 permit kéo theo IPv6.
+**Verification:** Neighbor AFI/SAFI, IPv6 prefix-lists, received/accepted/advertised IPv6 routes, ICMPv6 reachability, and topology next hops. Never assume IPv4 permits cover IPv6.
 
-### 14.6. More-specific route biến mất ở một số mạng
+### 14.6. More-Specific Route Vanishes on Certain Networks
 
-**Dấu hiệu:** `/24` vẫn reach được nhưng prefix `/25` phục vụ traffic engineering chỉ có mặt ở vài route collectors.
+**Symptom:** `/24` remains reachable while traffic-engineering `/25` appears at only a few route collectors.
 
-**Giả thuyết:** Một số peer/provider lọc route quá cụ thể, chính sách `le`, max-prefix, ROA `maxLength` hoặc IRR chưa phù hợp.
+**Hypotheses:** Peers/providers filtering overly specific routes, `le` rules, max-prefix, ROA `maxLength`, or stale IRR.
 
-**Kiểm chứng:** Tra quyết định tại từng neighbor, RPKI origin validation, prefix length policy và quan sát trên nhiều collectors. Không coi việc một upstream accept `/25` là chứng cứ mọi AS trên Internet đều thấy route.
+**Verification:** Check per-neighbor decisions, RPKI origin validation, prefix-length policies, and multiple collectors. One upstream accepting `/25` never proves the entire Internet sees it.
 
-### 14.7. OSPF route vẫn xuất hiện trong LSDB dù đã filter
+### 14.7. OSPF Route Stays in LSDB Despite Filtering
 
-**Dấu hiệu:** Router cấu hình distribute-list nhưng LSA liên quan vẫn xuất hiện ở một số thiết bị cùng area.
+**Symptom:** Router has a distribute-list configured, yet matching LSAs still appear on devices in the same area.
 
-**Giải thích:** OSPF duy trì link-state database bằng flooding; local routing-table filtering không nhất thiết chặn LSA distribution. Cần xác định mục tiêu là **không cài route tại một router** hay **không để thông tin đi qua ABR/ASBR**, rồi chọn đúng tính năng/điểm áp dụng.
+**Explanation:** OSPF maintains its link-state database via flooding; local routing-table filtering does not necessarily block LSA distribution. Clarify whether the goal is **skipping local route install** or **blocking propagation across ABRs/ASBRs**, then pick the proper feature/point.
 
-### 14.8. Bảng tổng hợp
+### 14.8. Summary Table
 
-| Triệu chứng | Cần kiểm tra | Tránh suy luận sai |
+| Symptom | What to Check | Pitfall to Avoid |
 |---|---|---|
-Neighbor Established, không thấy route | Received routes, import filter, AFI/SAFI, origin | BGP Established không có nghĩa route đã được nhận. |
-| Route received nhưng chưa accepted | Prefix-list/route-map, length policy, ROV | Không tự allow all khi chưa xác minh quyền. |
-| Route accepted nhưng không có FIB | Best path, next-hop, VRF, RIB install | Không quy mọi lỗi reachability cho prefix-list. |
-| Prefix được quảng bá ra peer sai | Export policy, peer-group, community/role | Import filter không sửa export nhầm. |
-| Chỉ lỗi IPv6 | IPv6 AFI/SAFI, next hop, IPv6 prefix filter | IPv4 policy không bảo vệ IPv6. |
-| Route collector không thấy more-specific | Remote policy, maxLength, filtering prefix quá dài | Một kết quả collector không đại diện toàn Internet. |
-| Mất Internet sau thay policy | Default route, route-count, next-hop, traffic path | Giữ đường rollback/out-of-band khi thay đổi. |
+| Neighbor Established, no routes seen | Received routes, import filter, AFI/SAFI, origin | BGP Established never proves routes were received. |
+| Route received yet not accepted | Prefix-list/route-map, length policy, ROV | Never allow-all without verifying rights. |
+| Route accepted yet missing from FIB | Best path, next hop, VRF, RIB install | Don't blame prefix-lists for every reachability fault. |
+| Prefix exported to wrong peer | Export policy, peer-group, community/role | Import filters never fix bad exports. |
+| Only IPv6 fails | IPv6 AFI/SAFI, next hop, IPv6 prefix filter | IPv4 policies do not protect IPv6. |
+| Collector misses more-specific | Remote policy, maxLength, long-prefix filtering | One collector never represents the whole Internet. |
+| Internet lost after policy edit | Default route, route counts, next hops, traffic paths | Keep rollback and out-of-band access during edits. |
 
-## 15. Kiểm thử và triển khai trong lab
+## 15. Lab Testing and Rollout
 
-### 15.1. Mô hình bài tập
+### 15.1. Exercise Topology
 
-Trong lab có ba router giả lập:
+Three simulated lab routers:
 
 ```text
 R1 / Customer AS65010
        |
-       | eBGP (IPv4 và/hoặc IPv6)
+       | eBGP (IPv4 and/or IPv6)
        |
 R2 / Provider AS65000
        |
@@ -756,34 +756,34 @@ R2 / Provider AS65000
 R3 / Transit AS65020
 ```
 
-Mục tiêu là để R2 **chỉ import một prefix được ủy quyền từ R1**, không cho R1 truyền default route hoặc một prefix khác. Đây là tình huống thực hành trên router giả lập/được phép, **không được quảng bá các dải tài liệu ra Internet thật**.
+Goal: make R2 **import only the authorized prefix from R1**, blocking R1 from passing a default route or unauthorized prefixes. This runs strictly on authorized/simulated routers—**never announce documentation ranges to the live Internet**.
 
-### 15.2. Bài test có kỳ vọng rõ ràng
+### 15.2. Test Cases with Explicit Expectations
 
-| Trường hợp | Route R1 quảng bá | Kỳ vọng của R2 |
+| Case | Route Advertised by R1 | R2 Expectation |
 |---|---|---|
-| Positive test | `203.0.113.0/24` | Permit, sau đó xét BGP best-path/next-hop. |
-| Unexpected prefix | `198.51.100.0/24` | Deny inbound theo allowlist. |
-| Default route | `0.0.0.0/0` | Deny inbound trên customer session. |
-| Unexpected more-specific | `203.0.113.128/25` | Deny nếu chính sách chỉ permit exact `/24`. |
-| IPv6 positive test | `2001:db8:1200::/48` | Permit khi AFI/SAFI và filter IPv6 hoạt động. |
-| IPv6 unexpected | `2001:db8:1201::/48` | Deny theo IPv6 allowlist. |
+| Positive test | `203.0.113.0/24` | Permit, then evaluate BGP best-path/next-hop. |
+| Unexpected prefix | `198.51.100.0/24` | Deny inbound per allowlist. |
+| Default route | `0.0.0.0/0` | Deny inbound on customer session. |
+| Unexpected more-specific | `203.0.113.128/25` | Deny if policy allows exact `/24` only. |
+| IPv6 positive test | `2001:db8:1200::/48` | Permit once IPv6 AFI/SAFI and filter are active. |
+| IPv6 unexpected | `2001:db8:1201::/48` | Deny per IPv6 allowlist. |
 
-Điều cần chứng minh: **route không được phép không trở thành route được R2 chấp nhận qua session thử nghiệm**, và prefix được phép có thể tiếp tục được xử lý theo BGP. Việc một route được permit không tự khẳng định traffic đến endpoint đã thành công.
+Prove that **unauthorized routes never become accepted routes on R2 over the test session**, while authorized prefixes continue through BGP processing. Permitting a route still does not prove endpoint traffic succeeds.
 
-### 15.3. Trình tự kiểm chứng an toàn
+### 15.3. Safe Verification Sequence
 
-1. Xác nhận topology, ASN, link addresses, AFI/SAFI, routing reachability của neighbor.
-2. Ghi trạng thái BGP ban đầu và tập received/accepted/advertised routes trước khi bật filter.
-3. Cấu hình prefix-list/route-map chính xác trên R2, kiểm tra thứ tự và implicit deny.
-4. Gắn policy `in` đúng neighbor và address family; áp dụng theo thủ tục router hỗ trợ.
-5. Quảng bá từng prefix thử nghiệm từ R1 **trong lab**; kiểm tra permit/deny mong đợi tại R2.
-6. Kiểm tra outbound policy từ R2 sang R3; chỉ cho phép những route thực sự được phép xuất theo vai trò.
-7. Đối chiếu BGP best path, route tables, next hops; thực hiện phép thử reachability khi có data-plane lab phù hợp.
-8. Thử một thay đổi prefix hợp lệ có phê duyệt: cập nhật allowlist và quan sát hội tụ.
-9. Khôi phục trạng thái ban đầu, ghi kết quả và điều chỉnh runbook.
+1. Confirm topology, ASNs, link addresses, AFI/SAFI, and neighbor reachability.
+2. Record initial BGP state and received/accepted/advertised routes before enabling filters.
+3. Configure exact prefix-lists/route-maps on R2, verifying order and implicit deny.
+4. Attach `in` policies to the right neighbor and address family; apply per vendor procedure.
+5. Originate each test prefix from R1 **in lab**; check expected permit/deny on R2.
+6. Check outbound policy from R2 to R3; allow only routes authorized by role.
+7. Compare BGP best path, route tables, next hops; run reachability checks if data-plane lab exists.
+8. Test an approved prefix addition: update allowlist and watch convergence.
+9. Restore baseline state, save results, and refine the runbook.
 
-### 15.4. Mẫu biên bản
+### 15.4. Report Template
 
 ```text
 Test case: BGP customer import filter
@@ -805,68 +805,68 @@ Result: PASS / FAIL / INCONCLUSIVE
 Reviewer: ...
 ```
 
-Nếu không có cách quan sát chính xác route bị từ chối, ghi **INCONCLUSIVE** cho phần chưa có bằng chứng thay vì tự tuyên bố kiểm thử thành công.
+If unable to directly observe rejected routes, record **INCONCLUSIVE** for the unverified portion rather than falsely marking a pass.
 
-## 16. Tình huống phỏng vấn và suy luận
+## 16. Interview Scenarios and Reasoning
 
-**Câu 1.** Một prefix-list chỉ có `permit 10.20.0.0/16`. Route `10.20.10.0/24` có match không?
+**Q1.** A prefix-list contains only `permit 10.20.0.0/16`. Does route `10.20.10.0/24` match?
 
-**Gợi ý:** Không trong ngữ nghĩa exact prefix-list thông thường. Muốn cho `/24` bên trong `/16` cần rule có `ge 24 le 24` hoặc liệt kê những `/24` cụ thể được ủy quyền.
+**Hint:** Not under standard exact prefix-list matching. To allow `/24` inside `/16`, use `ge 24 le 24` or explicitly list authorized `/24` prefixes.
 
-**Câu 2.** Khác biệt giữa `deny 0.0.0.0/0` và `deny 0.0.0.0/0 le 32` trong IPv4 prefix-list?
+**Q2.** What is the difference between `deny 0.0.0.0/0` and `deny 0.0.0.0/0 le 32` in an IPv4 prefix-list?
 
-**Gợi ý:** Entry đầu chỉ deny **default prefix chính xác**; entry sau có thể deny mọi IPv4 prefix. Đây là route prefix matching, không phải một firewall rule cho packet.
+**Hint:** The first denies only the **exact default prefix**; the second matches and denies all IPv4 prefixes. This is route-prefix matching, not a packet firewall rule.
 
-**Câu 3.** Vì sao một ISP nên có cả inbound prefix filter với customer và yêu cầu customer dùng outbound filter?
+**Q3.** Why should an ISP enforce an inbound prefix filter on a customer while still asking the customer to run an outbound filter?
 
-**Gợi ý:** Defense in depth. Customer chủ động không làm rò route, ISP không tin mọi advertisement. Mỗi bên kiểm soát phần routing của mình, giảm rủi ro lỗi cấu hình hoặc thông tin sai.
+**Hint:** Defense in depth. The customer avoids leaking routes proactively, and the ISP never blindly trusts advertisements. Each controls its own side, reducing misconfigurations and bad data.
 
-**Câu 4.** RPKI cho route trạng thái `Valid`. Có thể chắc chắn route không phải route leak không?
+**Q4.** RPKI scores a route `Valid`. Can you be sure it is not a route leak?
 
-**Gợi ý:** Không. ROV kiểm tra **origin AS/độ dài prefix** theo ROA, không chứng thực toàn bộ đường AS_PATH hoặc quan hệ giữa các neighbor. Cần export policy và các cơ chế chống leak khác.
+**Hint:** No. ROV validates **origin AS/prefix length** per ROA, not the full AS_PATH or neighbor relationships. Export policies and leak-prevention controls remain necessary.
 
-**Câu 5.** Router đã permit một route từ customer nhưng không thấy trong FIB. Cần điều tra ở đâu?
+**Q5.** The router permitted a customer's route, yet it's missing from the FIB. Where do you investigate?
 
-**Gợi ý:** BGP best-path, next-hop reachability, lựa chọn RIB, route từ protocol khác, VRF và khả năng cài FIB — không mặc định prefix-list đang chặn.
+**Hint:** BGP best-path, next-hop reachability, RIB selection, routes from other protocols, VRFs, and FIB install—never assume the prefix-list blocked it.
 
-**Câu 6.** Một ứng dụng trong VLAN khách bị chặn vào database. Có phải prefix filtering BGP đã bảo vệ ứng dụng không?
+**Q6.** An app in a guest VLAN is blocked from reaching the database. Did BGP prefix filtering protect the app?
 
-**Gợi ý:** Có thể là ACL/firewall/network policy đang chặn packet. Prefix filtering điều khiển **tuyến**, không trực tiếp xác thực ứng dụng hay lọc TCP theo port. Cần biết điểm enforce thực tế.
+**Hint:** Likely an ACL/firewall/network policy blocked packets. Prefix filtering controls **routes**, not app authentication or TCP port filtering. Identify the real enforcement point.
 
-**Câu 7.** Chặn IPv4 `0.0.0.0/0 le 32` ở import BGP có bảo vệ IPv6 không?
+**Q7.** Does blocking IPv4 `0.0.0.0/0 le 32` on BGP import protect IPv6?
 
-**Gợi ý:** Không. IPv6 cần prefix-list và chính sách trong IPv6 address family riêng.
+**Hint:** No. IPv6 needs separate prefix-lists and policies under its own address family.
 
-**Câu 8.** Vì sao prefix-list cho OSPF không nhất thiết ngăn LSA lan trong một area?
+**Q8.** Why doesn't an OSPF prefix-list automatically prevent LSAs from flooding inside an area?
 
-**Gợi ý:** OSPF là link-state; local RIB filtering có thể chỉ ảnh hưởng route install, trong khi LSDB vẫn flood. Muốn giới hạn quảng bá inter-area/external, phải dùng cơ chế đúng tại ABR/ASBR/redistribution theo triển khai.
+**Hint:** OSPF is link-state; local RIB filtering may affect only route installation while the LSDB continues flooding. To curb inter-area/external spread, configure the proper ABR/ASBR/redistribution controls per implementation.
 
-**Câu 9.** uRPF có thay được import filter BGP không?
+**Q9.** Can uRPF replace BGP import filters?
 
-**Gợi ý:** Không. uRPF kiểm tra **source IP packet trên data plane** dựa theo reverse path/policy; BGP import filter kiểm tra route advertisements trên control plane.
+**Hint:** No. uRPF validates **data-plane packet source IPs** against reverse paths/policy; BGP import filters inspect control-plane route advertisements.
 
-**Câu 10.** Khách hàng muốn thêm một `/25` vào Internet nhưng ROA chỉ cho `/24`. Bạn làm gì?
+**Q10.** A customer wants to announce a `/25` onto the Internet, yet their ROA covers only `/24`. What should you do?
 
-**Gợi ý:** Xác minh quyền quản lý prefix, khả năng chấp nhận more-specific của upstream/Internet, RPKI maxLength và IRR/policy. Không đơn giản nới `le 32`; phải cập nhật cả hồ sơ ủy quyền và xác minh reachability sau deploy.
+**Hint:** Verify prefix authority, upstream/Internet more-specific acceptance, RPKI maxLength, and IRR/policies. Never simply relax to `le 32`; update authorization records and re-verify reachability post-deploy.
 
-## 17. Checklist prefix filtering trong routing security
+## 17. Prefix Filtering Checklist in Routing Security
 
-- [ ] Đã xác định router/VRF, neighbor, remote AS, AFI/SAFI và chiều policy `in`/`out`.
-- [ ] Danh sách prefix nguồn được ủy quyền có owner, bằng chứng, ngày cập nhật và quy trình phê duyệt.
-- [ ] Prefix-list dùng exact match khi phù hợp; `ge`/`le` có giới hạn tối thiểu cần thiết.
-- [ ] Không nhầm `0.0.0.0/0` exact với catch-all `0.0.0.0/0 le 32`, và tương tự với IPv6.
-- [ ] Có inbound import filter trên các quan hệ phù hợp, nhất là customer-facing neighbor.
-- [ ] Có outbound export filter theo quan hệ customer/provider/peer, không vô tình cung cấp transit.
-- [ ] Có cơ chế kiểm soát default route, aggregation và more-specific routes theo thỏa thuận.
-- [ ] IPv4 và IPv6 được bảo vệ bằng policy riêng theo address family thực sự kích hoạt.
-- [ ] Bogon/special-use prefix policy phù hợp môi trường public/private; dữ liệu được cập nhật, không áp blind vào VPN/VRF nội bộ.
-- [ ] RPKI/ROV, IRR, AS-path/community và BGP role/OTC được xem xét khi nền tảng hỗ trợ.
-- [ ] Có giám sát route count/max-prefix, session health, route updates/withdrawals và hoạt động bất thường.
-- [ ] Kiểm tra prefix accepted/advertised, BGP best path, RIB/FIB và next-hop; không đánh đồng route permit với reachability.
-- [ ] Phân biệt routing prefix filtering với source-address validation, uRPF và firewall/ACL.
-- [ ] Với OSPF, redistribution và VRF, đã áp filter tại đúng ABR/ASBR/import-export boundary thay vì giả định giống eBGP.
-- [ ] Thay đổi được review, có staged rollout, out-of-band management, kiểm chứng trước/sau và rollback.
-- [ ] Có kịch bản lab cho route hợp lệ, route không được ủy quyền, default route, more-specific và IPv6.
-- [ ] Log/cảnh báo được liên kết với thay đổi hạ tầng, IPAM, RPKI và các chỉ số dịch vụ để xử lý sự cố.
+- [ ] Identified router/VRF, neighbor, remote AS, AFI/SAFI, and `in`/`out` policy direction.
+- [ ] Authorized prefix source list has owners, evidence, update dates, and approval workflow.
+- [ ] Prefix-lists use exact match where appropriate; `ge`/`le` keep minimal bounds needed.
+- [ ] Exact `0.0.0.0/0` is never confused with catch-all `0.0.0.0/0 le 32`, same for IPv6.
+- [ ] Inbound import filters apply on relevant relationships, especially customer-facing sessions.
+- [ ] Outbound export filters enforce customer/provider/peer roles without accidental transit.
+- [ ] Default routes, aggregation, and more-specifics follow agreed controls.
+- [ ] IPv4 and IPv6 are protected by separate policies matching active address families.
+- [ ] Bogon/special-use prefix policies match public vs private context; kept current and never applied blindly to internal VPNs/VRFs.
+- [ ] RPKI/ROV, IRR, AS-path/community, and BGP role/OTC evaluated where supported.
+- [ ] Monitoring tracks route counts/max-prefix, session health, updates/withdrawals, and anomalies.
+- [ ] Accepted/advertised prefixes, BGP best path, RIB/FIB, and next hops are checked; never equate permitted route with reachability.
+- [ ] Clearly distinguish routing prefix filtering from source-address validation, uRPF, and firewalls/ACLs.
+- [ ] For OSPF, redistribution, and VRFs, filters sit at proper ABR/ASBR/import-export boundaries rather than assuming eBGP behavior.
+- [ ] Changes undergo review, staged rollout, out-of-band mgmt safety, pre/post checks, and rollback.
+- [ ] Lab tests cover valid routes, unauthorized routes, default routes, more-specifics, and IPv6.
+- [ ] Logs/alerts correlate with infrastructure edits, IPAM, RPKI, and service metrics for triage.
 
-**Ghi nhớ:** **Prefix filtering kiểm soát niềm tin đối với thông tin định tuyến**: một router nên học và quảng bá **đúng những prefix mà neighbor được quyền trao đổi**, với độ dài prefix phù hợp và theo đúng quan hệ mạng. Nó giảm nguy cơ route leak, prefix hijack và lỗi điều hành, nhưng không phải giải pháp đơn độc. Một kiến trúc routing an toàn cần phối hợp **import/export policy, kiểm chứng origin, bảo vệ phiên BGP, giám sát, xác thực nguồn packet, phân đoạn và firewall**, đồng thời luôn kiểm tra kết quả trên cả control plane lẫn data plane.
+**Remember:** **prefix filtering governs trust in routing information**: a router should learn and advertise **only prefixes a neighbor is authorized to exchange**, at matching prefix lengths and per network relationships. It reduces route leaks, prefix hijacks, and operator mistakes, yet is never a standalone solution. Secure routing architectures coordinate **import/export policies, origin validation, BGP session protection, monitoring, packet source validation, segmentation, and firewalls**, always verifying results across both control plane and data plane.

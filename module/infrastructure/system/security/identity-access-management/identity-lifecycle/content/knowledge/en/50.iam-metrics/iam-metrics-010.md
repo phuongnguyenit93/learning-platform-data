@@ -1,260 +1,260 @@
-# Xu hướng rủi ro IAM: đo lường thay đổi theo thời gian và ưu tiên hành động
+# IAM Risk Trends: Measuring Changes Over Time and Prioritizing Action
 
-**Xu hướng rủi ro IAM** (*IAM risk trends*) là cách theo dõi **mức độ, tần suất và thời gian tồn tại của những trạng thái truy cập có rủi ro** qua nhiều thời điểm, thay vì chỉ xem một con số tại ngày báo cáo. Mục tiêu là nhận biết rủi ro đang tăng hay giảm, hệ thống hoặc nhóm danh tính nào bị ảnh hưởng, thay đổi có phản ánh thực chất hay chỉ do cách thu thập dữ liệu, và biện pháp nào cần được ưu tiên.
+**IAM risk trends** track the **severity, frequency, and duration of risky access states** across multiple points in time, rather than looking at a single number on a reporting date. The goal is to recognize whether risk is rising or falling, which systems or identity groups are affected, whether changes reflect substance or merely data collection methods, and which measures should be prioritized.
 
-Trong chương **IAM metrics** của mô-đun `SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE`, dữ liệu rủi ro phải được hiểu trong **vòng đời danh tính Joiner–Mover–Leaver (JML)**: xác minh danh tính, tạo account, cấp quyền, thay đổi vai trò, rà soát, thu hồi và kết thúc quyền truy cập. Các tín hiệu có thể đến từ **Identity Provider (IdP)**, **Single Sign-On (SSO)**, **System for Cross-domain Identity Management (SCIM)**, các chính sách **RBAC/ABAC**, ứng dụng đích, account cục bộ, tài khoản dịch vụ và nhật ký kiểm toán.
+Within the **IAM metrics** chapter of the `SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE` module, risk data must be understood within the **Joiner–Mover–Leaver (JML) identity lifecycle**: identity verification, account creation, permission grants, role changes, reviews, revocation, and access termination. Signals may come from the **Identity Provider (IdP)**, **Single Sign-On (SSO)**, **System for Cross-domain Identity Management (SCIM)**, **RBAC/ABAC** policies, target applications, local accounts, service accounts, and audit logs.
 
-Bài này hướng dẫn định nghĩa nhóm chỉ số rủi ro, chuẩn hóa cách đếm, xây dựng chuỗi thời gian, so sánh đúng mẫu số và độ bao phủ, tìm nguyên nhân thay đổi, dùng SQL tổng hợp xu hướng và chuyển kết quả thành hành động giảm **quyền truy cập tồn dư** (*residual access*).
+This lesson guides defining risk metric groups, standardizing counts, constructing time series, comparing with proper denominators and coverage, finding root causes of changes, using SQL to aggregate trends, and turning results into actions that reduce **residual access**.
 
-## 1. Vì sao cần xem xu hướng thay vì một ảnh chụp?
+## 1. Why examine trends instead of a single snapshot?
 
-Một dashboard ghi **35 account mồ côi** tại cuối tháng chưa đủ trả lời tình hình đang tốt hay xấu:
+A dashboard showing **35 orphan accounts** at month-end is insufficient to tell whether things are good or bad:
 
-- Tháng trước có 70 hay chỉ có 10 account mồ côi?
-- Tổng số account đang quản lý là 2.000 hay 200.000?
-- Việc kiểm kê có vừa bổ sung thêm các ứng dụng legacy?
-- Các account được phát hiện là **confirmed orphan** hay mới chỉ **chưa ánh xạ được owner**?
-- Bao nhiêu account có quyền quản trị, còn token hoạt động hoặc đã quá hạn thu hồi?
-- Những vấn đề được khắc phục trong tháng có bị tái xuất hiện ở tháng sau?
+- Did last month have 70 or only 10 orphan accounts?
+- Is the total managed account count 2,000 or 200,000?
+- Did inventorying just add legacy applications?
+- Are detected accounts **confirmed orphans** or merely **not yet mapped to an owner**?
+- How many accounts hold admin permissions, active tokens, or are past revocation deadlines?
+- Did issues remediated this month reappear the next month?
 
-**Xu hướng rủi ro** đặt các câu hỏi đó trên một trục thời gian. Nó giúp phân biệt **tồn lượng rủi ro** (*stock*: số quyền thừa đang tồn tại), **phát sinh mới** (*inflow*: số case mới phát hiện) và **được xử lý** (*outflow*: số case đã thu hồi hoặc khắc phục có bằng chứng).
+**Risk trends** place those questions on a timeline. They help distinguish **risk stock** (existing excessive permissions), **new inflow** (newly detected cases), and **outflow** (cases revoked or remediated with evidence).
 
-Ví dụ, 20 quyền thừa đã được xử lý trong tháng nhưng 30 quyền thừa khác phát sinh. Nếu không có điều chỉnh phạm vi hay phân loại, tồn lượng có thể **tăng 10**; báo cáo chỉ ghi “đã xử lý 20 quyền” sẽ tạo ấn tượng sai.
+For example, 20 excessive permissions were remediated during the month yet 30 new ones arose. Without scope or classification changes, stock may **increase by 10**; a report stating only "20 permissions remediated" creates a false impression.
 
-Cần nhớ **chỉ số đại diện rủi ro không đồng nghĩa xác suất xảy ra sự cố**. Tỷ lệ account mồ côi cao là tín hiệu kiểm soát vòng đời yếu, nhưng không tự chứng minh account đã bị khai thác. Sự kiện đăng nhập bất thường cũng không mặc nhiên là xâm nhập thành công.
+Remember that **risk indicator metrics do not equate to incident probability**. A high orphan account rate signals weak lifecycle controls, yet does not prove an account was exploited. Anomalous login events also do not automatically indicate a successful compromise.
 
-## 2. Bản đồ nhóm rủi ro trong IAM lifecycle
+## 2. Map of risk categories in the IAM lifecycle
 
-Các nguồn rủi ro cần theo dõi không chỉ là người dùng con người. Một chương trình tốt bao quát **human identity**, **non-human identity (NHI)**, người dùng bên thứ ba, quyền đặc quyền và khả năng truy cập thực tế ở ứng dụng đích.
+Risk sources to monitor are not limited to human users. A sound program covers **human identities**, **non-human identities (NHIs)**, third-party users, privileged access, and actual access capabilities at target applications.
 
-| Nhóm rủi ro | Dấu hiệu cần theo dõi | Liên hệ vòng đời |
+| Risk category | Signals to track | Lifecycle connection |
 |---|---|---|
-| **Identity không được quản lý tốt** | Identity trùng, nguồn chủ thể mâu thuẫn, tài khoản không gắn owner | Joiner, chuyển hợp đồng, đồng bộ IdP |
-| **Account mồ côi** | Account còn truy cập nhưng đã xác nhận thiếu owner/chủ thể hợp lệ | Joiner sai mapping, Mover đổi hệ thống, Leaver bỏ sót |
-| **Quyền thừa và privilege creep** | Entitlement vượt vai trò, quyền cũ tồn tại sau Mover, cấp quyền quản trị quá rộng | Joiner và Mover; RBAC/ABAC |
-| **Thu hồi trễ hoặc không đủ** | Leaver quá hạn chưa disable; token, session, account local còn truy cập | Mover và Leaver; deprovisioning |
-| **Access review không đầy đủ** | Quyền không được rà soát, reviewer thiếu thẩm quyền, quyết định revoke chưa thực thi | Kiểm toán định kỳ hoặc theo sự kiện |
-| **Đặc quyền lâu dài** | Admin trực tiếp, quyền không có expiry, tài khoản break-glass không kiểm soát | PAM, Just-in-Time, truy cập khẩn cấp |
-| **Tài khoản dịch vụ/workload** | Service account không owner, API key tồn tại dài, cloud role quá rộng | NHI lifecycle, xoay vòng credential |
-| **Người dùng bên thứ ba** | Sponsor hết hiệu lực, hợp đồng đã hết nhưng account còn active | Joiner/Leaver của contractor và guest |
-| **Thất bại tích hợp IAM** | Lỗi SCIM, lệch trạng thái IdP–app, thiếu dữ liệu inventory | Mọi giai đoạn JML |
-| **Dấu hiệu lạm dụng truy cập** | Đăng nhập bất thường, thay đổi quyền ngoài quy trình, sử dụng quyền nhạy cảm bất thường | Giám sát xác thực và truy cập |
+| **Poorly governed identities** | Duplicate identities, conflicting subject sources, accounts lacking owners | Joiner, contract conversions, IdP sync |
+| **Orphan accounts** | Accessible accounts confirmed to lack valid owners/subjects | Joiner mapping errors, Mover system switches, missed Leavers |
+| **Excessive permissions and privilege creep** | Entitlements exceeding roles, old permissions persisting after Mover, overly broad admin grants | Joiner and Mover; RBAC/ABAC |
+| **Late or incomplete revocation** | Overdue Leavers not disabled; tokens, sessions, local accounts still accessible | Mover and Leaver; deprovisioning |
+| **Incomplete access reviews** | Unreviewed permissions, reviewers lacking authority, unexecuted revoke decisions | Periodic or event-driven audits |
+| **Standing privileges** | Direct admins, permissions without expiration, ungoverned break-glass accounts | PAM, Just-in-Time, emergency access |
+| **Service/workload accounts** | Ownerless service accounts, long-lived API keys, overly broad cloud roles | NHI lifecycle, credential rotation |
+| **Third-party users** | Expired sponsors, ended contracts with accounts still active | Contractor and guest Joiner/Leaver |
+| **IAM integration failures** | SCIM errors, IdP–app state drift, missing inventory data | All JML phases |
+| **Access abuse signals** | Anomalous logins, out-of-band permission changes, unusual sensitive-access usage | Authentication and access monitoring |
 
-Không nên trộn mọi tín hiệu vào một “điểm rủi ro tổng” khi chưa chuẩn hóa, phân tích tác động và có chính sách trọng số được phê duyệt. Một account mồ côi có quyền xóa backup production có thể quan trọng hơn hàng chục account chỉ đọc ở môi trường thử nghiệm.
+Do not blend all signals into a single "composite risk score" before normalizing, analyzing impact, and approving a weighting policy. One orphan account with production backup-deletion rights can matter more than dozens of read-only accounts in test environments.
 
-## 3. Định nghĩa chính xác từng chỉ số trước khi vẽ đồ thị
+## 3. Define each metric precisely before plotting charts
 
-**Định nghĩa nhất quán** là điều kiện đầu tiên để so sánh xu hướng. Ví dụ, “số quyền thừa” tháng này đếm theo từng role, tháng sau đếm theo quyền hiệu lực sẽ không so sánh trực tiếp được.
+**Consistent definitions** are the first requirement for comparing trends. For example, "excessive permissions" counted per role this month and per effective permission next month cannot be compared directly.
 
-Bộ KPI tham khảo:
+Reference KPI suite:
 
-| KPI | Đơn vị đếm và tử số | Mẫu số / cách diễn giải | Xu hướng mong muốn |
+| KPI | Counting unit and numerator | Denominator / interpretation | Desired trend |
 |---|---|---|---|
-| **Confirmed orphan accounts** | Số account **duy nhất**, còn khả năng truy cập và đã xác nhận không có owner hợp lệ | Tổng account đang có khả năng truy cập trong phạm vi; báo cả số tuyệt đối | Giảm |
-| **Confirmed excessive permissions** | Số quyền hiệu lực đã xác nhận vượt cơ sở được phép | Quyền hiệu lực **đã được đánh giá**; kèm độ bao phủ đánh giá | Giảm |
-| **Residual access after Leaver** | Số account/quyền vẫn truy cập sau thời điểm phải thu hồi | Có thể đo tỷ lệ trên toàn bộ nghĩa vụ Leaver **đã đến hạn**; giữ định nghĩa đơn vị | Giảm |
-| **On-time deprovisioning rate** | Nghĩa vụ thu hồi đã đến hạn được xác minh hoàn tất không trễ | Tổng nghĩa vụ hợp lệ đã đến hạn, **kể cả còn mở quá hạn** | Tăng |
-| **On-time provisioning rate** | Yêu cầu cấp đúng quyền trước deadline | Tổng yêu cầu hợp lệ đến hạn, kể cả quá hạn còn mở | Tăng |
-| **Access review completion** | Review item có quyết định cuối hợp lệ | Item thuộc scope chốt của campaign | Tăng |
-| **Access review coverage** | Đối tượng bắt buộc review đã được đưa vào review hợp lệ | Toàn bộ đối tượng chính sách yêu cầu rà soát | Tăng |
-| **Remediation overdue count** | Case đã xác nhận rủi ro, quá hạn mà chưa có bằng chứng xử lý | Số tuyệt đối theo mức rủi ro và hệ thống; có thể thêm tỷ lệ trên case đến hạn | Giảm |
-| **Privileged standing access count** | Account/identity có đặc quyền thường trực trong phạm vi | Cần phân loại quyền được phép, ngoại lệ, loại tài nguyên | Giảm ở nhóm không cần thiết |
-| **NHI without valid owner** | NHI hoạt động không có owner hợp lệ | Tổng NHI hoạt động được kiểm kê | Giảm |
-| **Connector reconciliation mismatch** | Account/quyền đích không khớp trạng thái dự kiến sau cửa sổ đồng bộ | Tổng account/quyền có nghĩa vụ đối soát | Giảm |
+| **Confirmed orphan accounts** | **Unique** accessible accounts confirmed lacking a valid owner | Total in-scope accessible accounts; report absolute counts too | Down |
+| **Confirmed excessive permissions** | Confirmed effective permissions exceeding authorized baseline | **Assessed** effective permissions; include assessment coverage | Down |
+| **Residual access after Leaver** | Accounts/permissions still accessible past required revocation time | Can measure rate over **due** Leaver obligations; keep unit fixed | Down |
+| **On-time deprovisioning rate** | Due revocation obligations verified complete without delay | Total eligible due obligations, **including overdue open** | Up |
+| **On-time provisioning rate** | Requests granted right permissions on or before deadline | Total eligible due requests, including overdue open | Up |
+| **Access review completion** | Review items with valid final decisions | Items in frozen campaign scope | Up |
+| **Access review coverage** | Mandatory review subjects/items included in valid reviews | All entities required by policy to be reviewed | Up |
+| **Remediation overdue count** | Confirmed risk cases past due without remediation evidence | Absolute count by risk tier and system; can add rate over due cases | Down |
+| **Privileged standing access count** | Accounts/identities holding standing privileges in scope | Classify authorized permissions, exceptions, resource types | Down where unnecessary |
+| **NHIs without valid owner** | Active NHIs lacking a valid owner | Total inventoried active NHIs | Down |
+| **Connector reconciliation mismatch** | Target accounts/permissions mismatching expected state after sync window | Total accounts/permissions subject to reconciliation | Down |
 
-**Đúng đơn vị đếm quan trọng hơn nhiều chữ số sau dấu phẩy.** Một identity có thể có năm account, một account có nhiều role, và một entitlement có thể được cấp qua hai group. Tổ chức phải công bố đang đếm **identity**, **account**, **quyền hiệu lực**, **đường cấp quyền** hay **nghĩa vụ**.
+**Getting the counting unit right matters far more than decimal places.** One identity can have five accounts, one account can have multiple roles, and one entitlement can be granted via two groups. Organizations must publish whether they count **identities**, **accounts**, **effective permissions**, **grant paths**, or **obligations**.
 
-Các chỉ số tốc độ như **p50/p95 thời gian cấp quyền**, **p50/p95 thời gian thu hồi** và **tuổi của backlog quá hạn** cần đặt cạnh tỷ lệ đúng hạn. Chỉ lấy phân vị của những request đã hoàn tất sẽ bỏ sót các trường hợp còn mở quá lâu.
+Speed metrics like **p50/p95 provisioning time**, **p50/p95 revocation time**, and **overdue backlog age** should sit alongside on-time rates. Taking percentiles solely of completed requests omits cases stuck open too long.
 
-### Phân biệt kết quả kiểm soát và tín hiệu dẫn dắt
+### Distinguishing control outcomes from leading signals
 
-- **Chỉ số dẫn dắt (leading indicators):** độ bao phủ inventory, độ đầy đủ owner, độ trễ đồng bộ SCIM, tỷ lệ access review đúng hạn, số ngoại lệ sắp hết hạn. Những chỉ số này cảnh báo điều kiện dễ tạo rủi ro.
-- **Chỉ số kết quả (lagging indicators):** quyền còn hiệu lực sau Leaver, đặc quyền thừa được xác nhận, sự cố sử dụng account không hợp lệ, số nghĩa vụ quá hạn đã gây phơi bày. Chúng cho biết hậu quả hoặc trạng thái đã xuất hiện.
+- **Leading indicators:** inventory coverage, owner completeness, SCIM sync latency, on-time access review rate, expiring exceptions count. These warn of conditions likely to create risk.
+- **Lagging indicators:** permissions still effective after Leaver, confirmed excessive privileges, invalid-account usage incidents, overdue obligations causing exposure. These show consequences or states that have already materialized.
 
-Hai nhóm nên được xem cùng nhau. Tỷ lệ hoàn tất access review tăng không bảo đảm quyền tồn dư giảm nếu các quyết định “Revoke” không được SCIM/ứng dụng thực thi.
+Both groups should be viewed together. Rising access review completion rates do not guarantee residual access drops if "Revoke" decisions are not executed by SCIM/applications.
 
-## 4. Mẫu số, coverage và phân loại: ba nguồn gây sai lệch lớn
+## 4. Denominators, coverage, and classification: three major sources of distortion
 
-### 4.1. Số tuyệt đối có thể tăng dù tỷ lệ giảm
+### 4.1. Absolute counts can rise even as rates fall
 
-Tổng account tăng khi tổ chức mở rộng, kể cả các kiểm soát đang tốt lên. So sánh **orphan count** mà không có mẫu số dễ gây kết luận sai.
+Total accounts grow as the organization expands, even while controls improve. Comparing **orphan counts** without denominators easily misleads conclusions.
 
-Ví dụ:
+Example:
 
-| Kỳ | Account đang có khả năng truy cập | Confirmed orphan | Tỷ lệ orphan |
+| Period | Accessible accounts | Confirmed orphans | Orphan rate |
 |---|---:|---:|---:|
-| Tháng 7 | 4.000 | 48 | 1,20% |
-| Tháng 8 | 4.200 | 42 | 1,00% |
-| Tháng 9 | 4.500 | 36 | 0,80% |
+| July | 4,000 | 48 | 1.20% |
+| August | 4,200 | 42 | 1.00% |
+| September | 4,500 | 36 | 0.80% |
 
-Số tuyệt đối giảm từ 48 xuống 36; tỷ lệ cũng giảm từ 1,20% xuống 0,80%. Mức giảm tỷ lệ từ tháng 7 đến tháng 9 là **0,40 điểm phần trăm**, không phải “giảm 0,40%” theo nghĩa tương đối. Mức giảm tương đối của tỷ lệ là \((0,80-1,20)/1,20 \times 100\% \approx -33,33\%\).
+Absolute count fell from 48 to 36; the rate also fell from 1.20% to 0.80%. The rate drop from July to September is **0.40 percentage points**, not a "0.40% drop" in relative terms. The relative decrease in the rate is \((0.80-1.20)/1.20 \times 100\% \approx -33.33\%\).
 
-### 4.2. Coverage tăng có thể làm số phát hiện tăng
+### 4.2. Rising coverage can increase detection counts
 
-Giả sử tháng 7 hệ thống chỉ kiểm kê 60% ứng dụng bắt buộc và phát hiện 20 account mồ côi; tháng 8 coverage lên 95% và phát hiện 45. **Không thể tự kết luận mức rủi ro thực tế đã tăng hơn gấp đôi.** Có thể tháng 8 chỉ nhìn thấy những account đã tồn tại từ trước nhưng trước đó bị bỏ sót.
+Suppose in July the system inventoried only 60% of mandatory apps and detected 20 orphan accounts; in August coverage rose to 95% and detected 45. **You cannot conclude actual risk more than doubled.** August may simply have surfaced pre-existing accounts previously missed.
 
-Cần phân biệt:
+Distinguish:
 
-- **Discovery coverage:** tỷ lệ hệ thống/account thuộc phạm vi đã thực sự được kiểm kê.
-- **Assessment coverage:** tỷ lệ account/quyền thu thập được đã được đánh giá đủ bằng chứng.
-- **Data freshness:** thời gian từ lần thu thập/đối soát cuối tới thời điểm báo cáo.
-- **Unknown/pending:** đối tượng chưa xác minh được chủ thể, quyền hoặc owner.
+- **Discovery coverage:** percentage of in-scope systems/accounts actually inventoried.
+- **Assessment coverage:** percentage of collected accounts/permissions assessed with sufficient evidence.
+- **Data freshness:** elapsed time from last collection/reconciliation to reporting time.
+- **Unknown/pending:** entities whose subject, permissions, or owner are not yet verified.
 
-**Không xem pending là an toàn, cũng không mặc nhiên gọi tất cả pending là vi phạm đã xác nhận.** Số confirmed thấp cùng backlog chưa đánh giá rất lớn là tình trạng cần hành động, không phải dấu hiệu rủi ro thấp.
+**Do not treat pending as safe, nor automatically label all pending items as confirmed violations.** Low confirmed counts alongside a huge unassessed backlog is a situation requiring action, not a sign of low risk.
 
-### 4.3. Chính sách đổi thì chuỗi có thể bị đứt
+### 4.3. Policy changes can break the time series
 
-Nếu giữa hai kỳ tổ chức thay định nghĩa *privileged access*, đổi cách tính ABAC, thay quy tắc ngoại lệ hoặc thêm một tenant, chuỗi thời gian có thể xuất hiện **điểm gãy phương pháp** (*methodology break*).
+If between two periods the organization changes the definition of *privileged access*, alters ABAC calculation, modifies exception rules, or adds a tenant, the time series can exhibit a **methodology break**.
 
-Phải lưu **metric_definition_version**, danh mục hệ thống, scope, quy tắc phân loại và thời điểm áp dụng. Khi thay đổi đáng kể, có thể tính lại lịch sử bằng quy tắc mới từ dữ liệu gốc hoặc vẽ hai chuỗi có chú thích. Không nối các giá trị bằng nhau về tên nhưng khác nghĩa rồi diễn giải như một xu hướng liên tục.
+Store `metric_definition_version`, system catalog, scope, classification rules, and effective dates. When significant changes occur, recompute history with the new rules from raw data or plot two annotated series. Never connect values sharing a name yet differing in meaning and interpret them as a continuous trend.
 
-## 5. Kiến trúc dữ liệu đo xu hướng IAM
+## 5. Data architecture for measuring IAM trends
 
-Để phát hiện rủi ro qua thời gian, cần liên kết các sự kiện vòng đời và quyền ở ứng dụng thực tế, không chỉ tài khoản IdP.
+To detect risk over time, link lifecycle events and permissions in actual applications, not only IdP accounts.
 
 ```mermaid
 flowchart TD
-    A[HRIS / đối tác / service inventory] --> E[Chuẩn hóa identity, owner và trạng thái JML]
+    A[HRIS / partners / service inventory] --> E[Normalize identity, owner, and JML state]
     B[IdP / SSO / federation] --> E
-    C[SCIM / API / provisioning và revocation logs] --> F[Chuẩn hóa account, target và event]
-    D[Ứng dụng đích / cloud / local accounts] --> F
-    G[RBAC / ABAC / access review / ngoại lệ] --> H[Phân giải quyền hiệu lực và căn cứ truy cập]
-    E --> I[Đối soát identity-account-permission]
+    C[SCIM / API / provisioning and revocation logs] --> F[Normalize accounts, targets, and events]
+    D[Target apps / cloud / local accounts] --> F
+    G[RBAC / ABAC / access reviews / exceptions] --> H[Resolve effective permissions and access basis]
+    E --> I[Reconcile identity-account-permission]
     F --> I
     H --> I
-    I --> J[Phân loại rủi ro, owner, severity và bằng chứng]
-    J --> K[(Event log bất biến + snapshot as-of)]
-    K --> L[Time series theo đơn vị, kỳ và segment]
-    L --> M[Dashboard, cảnh báo, root cause và remediation]
-    M --> N[Xác minh thu hồi / giảm quyền tại đích]
+    I --> J[Classify risk, owner, severity, and evidence]
+    J --> K[(Immutable event log + as-of snapshots)]
+    K --> L[Time series by unit, period, and segment]
+    L --> M[Dashboards, alerts, root cause, and remediation]
+    M --> N[Verify revocation / privilege reduction at target]
     N --> K
 ```
 
-Luồng này chỉ là sơ đồ logic; nhiều bước có thể xử lý bất đồng bộ. Với SCIM/API, phản hồi thành công đôi khi chỉ cho biết hệ thống đã **nhận lệnh**, không chứng minh quyền đích đã thay đổi. Để đo rủi ro còn lại, cần **readback hoặc kiểm chứng hiệu lực quyền** ở hệ thống đích.
+This flow is only a logical diagram; many steps may run asynchronously. With SCIM/APIs, a success response sometimes indicates only that the system **accepted the command**, not that target permissions changed. Measuring remaining risk requires **readback or verifying effective permissions** at the target system.
 
-### Event, snapshot và state
+### Events, snapshots, and state
 
-Ba lớp dữ liệu có vai trò khác nhau:
+Three data layers serve different roles:
 
-| Lớp | Nội dung | Câu hỏi trả lời |
+| Layer | Contents | Question answered |
 |---|---|---|
-| **Event log** | Sự kiện Joiner, Mover, Leaver, yêu cầu cấp/thu hồi, quyết định access review, connector retry, xác minh quyền | Chuyện gì đã diễn ra và lúc nào? |
-| **Snapshot state** | Trạng thái account, entitlement, owner, ngoại lệ, deadline, mức rủi ro **tại thời điểm \(t\)** | Rủi ro đang tồn tại bao nhiêu tại ngày chốt? |
-| **Metric fact/time series** | Các giá trị đã tính theo kỳ, segment, định nghĩa, mẫu số, coverage | Xu hướng qua tháng/quý và những nhóm biến động thế nào? |
+| **Event log** | Joiner, Mover, Leaver events, grant/revoke requests, access review decisions, connector retries, permission verifications | What happened and when? |
+| **Snapshot state** | Account, entitlement, owner, exception, deadline, and risk-tier states **at time \(t\)** | How much risk exists on cutoff date? |
+| **Metric fact / time series** | Computed values by period, segment, definition, denominator, coverage | How do trends move across months/quarters and which segments shift? |
 
-**Không trộn sự kiện và trạng thái.** Một account mồ côi tồn tại qua 30 ngày có thể có 30 snapshot nhưng chỉ **một account** trong ảnh chụp cuối tháng. Một connector retry năm lần không tạo năm nghĩa vụ. Ngược lại, nếu đo *risk exposure days*, 30 ngày tồn tại lại là điều cần tính. Mỗi KPI phải công bố **đơn vị thời gian và đơn vị quan sát**.
+**Do not mix events and states.** An orphan account existing across 30 days may appear in 30 daily snapshots yet is still **one account** in the month-end snapshot. A connector retrying five times does not create five obligations. Conversely, when measuring *risk exposure days*, 30 days of existence is exactly what must be summed. Every KPI must publish **time unit and observation unit**.
 
-### Các trường dữ liệu tối thiểu
+### Minimum data fields
 
-Một bản ghi KPI theo kỳ nên lưu:
+A periodic KPI record should store:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `metric_code`, `metric_definition_version` | Tên chỉ số và phiên bản công thức/phạm vi |
-| `period_start`, `period_end`, `snapshot_at` | Khoảng báo cáo và thời điểm chốt |
-| `unit_type`, `segment_key` | Account, permission, obligation, review item; nhóm theo tenant, app, risk tier… |
-| `numerator`, `denominator`, `value` | Tử số, mẫu số, tỷ lệ hoặc số tuyệt đối được tính |
-| `discovery_coverage_pct`, `assessment_coverage_pct` | Chất lượng bao phủ và phần đã đánh giá |
-| `source_count`, `source_freshness_at` | Độ đầy đủ và độ mới của dữ liệu |
-| `risk_tier`, `policy_version`, `scope_version` | Ngữ cảnh, mức rủi ro và điều kiện so sánh |
-| `generated_at`, `data_cutoff_at`, `quality_status` | Lần xử lý, giới hạn sự kiện và trạng thái kiểm tra |
-| `evidence_ref`, `owner_team` | Truy vết bằng chứng và đơn vị chịu trách nhiệm |
+| `metric_code`, `metric_definition_version` | Metric name and formula/scope version |
+| `period_start`, `period_end`, `snapshot_at` | Reporting interval and cutoff timestamp |
+| `unit_type`, `segment_key` | Account, permission, obligation, review item; sliced by tenant, app, risk tier, etc. |
+| `numerator`, `denominator`, `value` | Numerator, denominator, computed ratio or absolute count |
+| `discovery_coverage_pct`, `assessment_coverage_pct` | Discovery coverage quality and assessed share |
+| `source_count`, `source_freshness_at` | Data completeness and freshness |
+| `risk_tier`, `policy_version`, `scope_version` | Context, risk tier, and comparability conditions |
+| `generated_at`, `data_cutoff_at`, `quality_status` | Processing run, event cutoff, and validation status |
+| `evidence_ref`, `owner_team` | Evidence traceability and accountable team |
 
-Nên lưu timestamp ở UTC hoặc kiểu có offset, cộng với timezone sử dụng khi hiển thị kỳ. Với cohort theo ngày đến hạn, dùng ranh giới **bao gồm đầu kỳ, không bao gồm cuối kỳ** để tránh đếm một nghĩa vụ vào hai tháng.
+Store timestamps in UTC or with offsets, plus the time zone used when rendering periods. For due-date cohorts, use **inclusive start, exclusive end** boundaries to prevent counting one obligation in two months.
 
-## 6. Công thức theo dõi biến động và tốc độ giảm rủi ro
+## 6. Formulas for tracking changes and risk-reduction velocity
 
-Giả sử \(X_t\) là giá trị cùng một KPI, cùng đơn vị, cùng định nghĩa, tại kỳ \(t\).
+Suppose \(X_t\) is the value of the same KPI, same unit, same definition, in period \(t\).
 
-**Thay đổi tuyệt đối:**
+**Absolute change:**
 
 \[
 \Delta_t = X_t-X_{t-1}
 \]
 
-**Thay đổi tương đối (%):**
+**Relative change (%):**
 
 \[
 \text{Relative change}_t =
 \frac{X_t-X_{t-1}}{X_{t-1}}\times100\%
 \]
 
-Nếu \(X_{t-1}=0\), **không tính phần trăm thay đổi** bằng cách chia cho 0; báo “N/A / xuất hiện mới” và nêu số tuyệt đối.
+If \(X_{t-1}=0\), **do not compute percentage change** by dividing by 0; report "N/A / newly emerged" and state the absolute number.
 
-Với một **tỷ lệ phần trăm**, cần phân biệt:
+For a **percentage rate**, distinguish:
 
-- **Điểm phần trăm** (*percentage points — pp*): tỷ lệ tháng này trừ tỷ lệ tháng trước.
-- **Phần trăm thay đổi tương đối**: chênh lệch tỷ lệ chia cho tỷ lệ trước đó.
+- **Percentage points (pp):** this month's rate minus last month's rate.
+- **Relative percentage change:** rate difference divided by prior rate.
 
-Ví dụ, tỷ lệ deprovisioning đúng hạn tăng từ **92% lên 97%** là tăng **5 điểm phần trăm**, tương đương tăng tương đối khoảng **5,43%** so với tỷ lệ 92%. Tăng đúng hạn thường là kết quả tốt; cùng công thức tăng số quyền thừa thường là kết quả xấu. Cần gắn **chiều tốt/xấu** với mỗi metric thay vì chỉ tô màu dựa vào dấu `+` hoặc `-`.
+For instance, on-time deprovisioning rising from **92% to 97%** is a **5 percentage point** increase, equivalent to a relative increase of roughly **5.43%** over 92%. Rising on-time rates are typically good; using the same formula, rising excessive permission counts are bad. Attach a **good/bad direction** to every metric rather than coloring purely by `+` or `-` signs.
 
-### Trung bình trượt để giảm nhiễu
+### Moving averages to smooth noise
 
-Với số liệu biến động theo tháng, một **trung bình trượt 3 tháng** có thể mô tả xu hướng mượt hơn:
+For monthly fluctuating metrics, a **3-month moving average** can depict a smoother trend:
 
 \[
 MA_3(t)=\frac{X_t+X_{t-1}+X_{t-2}}{3}
 \]
 
-Chỉ nên dùng khi có đủ dữ liệu, cùng quy tắc và các kỳ tương đương; không coi giá trị trung bình trượt là thay thế hoàn toàn cho dữ liệu gốc. Khi công bố, nêu cửa sổ tính và cách xử lý kỳ thiếu dữ liệu.
+Use only with sufficient data, identical rules, and comparable periods; never treat moving averages as a complete replacement for raw data. When publishing, state the calculation window and how missing-data periods are handled.
 
-Đối với quyền quản trị hoặc tài khoản Leaver có rủi ro cao, **một ca vượt ngưỡng nghiêm trọng vẫn cần xử lý**, cho dù trung bình trượt toàn hệ thống đẹp.
+For admin privileges or high-risk Leaver accounts, **a single severe threshold breach still demands action**, even if the system-wide moving average looks good.
 
-### Dòng vào, dòng ra và tồn lượng rủi ro
+### Inflow, outflow, and risk stock
 
-Nếu cùng một loại **case duy nhất** được ghi nhận ổn định và không có thay đổi phạm vi:
+If the same **unique case** type is recorded consistently with no scope changes:
 
 \[
 B_{\mathrm{end}} =
 B_{\mathrm{start}}+N_{\mathrm{new}}-N_{\mathrm{remediated}}
 \]
 
-Trong đó \(B\) là backlog rủi ro chưa xử lý. Công thức này chỉ chính xác nếu các sự kiện **mở mới**, **đóng đã xác minh**, **mở lại** và **tái phân loại** được xử lý nhất quán.
+Where \(B\) is the unresolved risk backlog. This formula holds accurately only if **newly opened**, **verified closed**, **reopened**, and **reclassified** events are handled consistently.
 
-Ví dụ, đầu tháng có 60 ca quá hạn, phát sinh 25 ca mới, xử lý xác minh 30 ca và không có ngoại lệ/điều chỉnh: cuối tháng còn **55 ca**. Số ca được xử lý (30) lớn hơn số ca phát sinh (25), nên backlog giảm 5. Nếu tồn lượng không khớp phép cân bằng, phải điều tra các case mất nguồn, trùng khóa, đổi scope hoặc thay phân loại.
+For example, starting the month with 60 overdue cases, 25 new cases arise, 30 cases are verified remediated, and no exceptions/adjustments occur: month-end leaves **55 cases**. Remediated cases (30) exceed new cases (25), so backlog shrinks by 5. If stock fails to balance, investigate missing-source cases, key collisions, scope shifts, or reclassifications.
 
-## 7. Phân tích ví dụ: nhiều chỉ số cùng lúc cho kết luận khác nhau
+## 7. Analyzing an example: multiple metrics yielding different conclusions
 
-Giả sử một tổ chức theo dõi ba tháng liên tiếp với **định nghĩa và coverage tương đối ổn định**:
+Suppose an organization tracks three consecutive months with **relatively stable definitions and coverage**:
 
-| Chỉ số | Tháng 7 | Tháng 8 | Tháng 9 | Diễn giải |
+| Metric | July | August | September | Interpretation |
 |---|---:|---:|---:|---|
-| Account hoạt động trong scope | 4.000 | 4.200 | 4.500 | Quy mô hệ thống tăng |
-| Confirmed orphan | 48 | 42 | 36 | Giảm về số lượng |
-| Tỷ lệ orphan | 1,20% | 1,00% | 0,80% | Giảm đều |
-| Access review coverage | 80% | 90% | 95% | Kiểm soát phạm vi tốt hơn |
-| On-time deprovisioning | 92% | 95% | 97% | Thu hồi đúng hạn tăng |
-| p95 thời gian thu hồi đã hoàn tất (phút) | 60 | 42 | 35 | Nhóm ca chậm có vẻ cải thiện |
-| Residual-access-after-Leaver còn mở tại cuối tháng | 12 | 11 | 14 | **Tăng trở lại** ở tháng 9 |
-| NHI không có owner hợp lệ | 3 | 5 | 9 | **Xu hướng xấu đi** |
+| Active in-scope accounts | 4,000 | 4,200 | 4,500 | System scale grew |
+| Confirmed orphans | 48 | 42 | 36 | Decreased in count |
+| Orphan rate | 1.20% | 1.00% | 0.80% | Decreased steadily |
+| Access review coverage | 80% | 90% | 95% | Better scope control |
+| On-time deprovisioning | 92% | 95% | 97% | On-time revocation rose |
+| Completed revocation p95 time (minutes) | 60 | 42 | 35 | Slow tail appears improved |
+| Residual-access-after-Leaver open at month-end | 12 | 11 | 14 | **Rebounded** in September |
+| NHIs without valid owner | 3 | 5 | 9 | **Worsening trend** |
 
-Nhìn tổng thể, **một số kiểm soát đang tốt hơn**: account orphan giảm, coverage review tăng, on-time deprovisioning tăng. Tuy nhiên, **14 ca residual access sau Leaver** và **9 NHI thiếu owner** ở tháng 9 là tín hiệu phải điều tra, không thể kết luận toàn bộ rủi ro IAM đã giảm.
+Overall, **several controls are improving**: orphan accounts fell, review coverage rose, and on-time deprovisioning rose. However, **14 residual-access-after-Leaver cases** and **9 ownerless NHIs** in September are signals requiring investigation; one cannot conclude overall IAM risk decreased.
 
-Đặc biệt, p95 thời gian thu hồi chỉ xét các ca **đã hoàn tất**. Nếu số ca còn mở tăng, p95 giảm có thể chỉ phản ánh những ca dễ xử lý đã hoàn thành trong khi nhóm khó vẫn chờ. Cần đối chiếu **tuổi backlog, quyền còn hiệu lực và mức rủi ro**.
+In particular, revocation p95 considers only **completed** cases. If open cases rise, falling p95 may simply reflect easy cases finishing while hard ones wait. Reconcile against **backlog age, remaining effective permissions, and risk level**.
 
-### Một giả thuyết cần kiểm tra
+### A hypothesis to test
 
-Giả sử tháng 9 tổ chức tích hợp thêm ứng dụng SaaS mới và tự động hóa SCIM. Việc tích hợp có thể giúp **các target đã hỗ trợ SCIM hoàn tất nhanh hơn**, trong khi các Leaver còn mở tập trung ở ứng dụng legacy không có API. NHI thiếu owner cũng có thể đến từ workload được tạo mới nhưng service inventory chưa cập nhật.
+Suppose in September the organization integrated new SaaS apps and SCIM automation. Integration may have helped **SCIM-supported targets finish faster**, while open Leavers clustered in legacy apps lacking APIs. Ownerless NHIs may also stem from newly created workloads before the service inventory updated.
 
-Đây chỉ là **giả thuyết**, không phải kết luận từ bảng số liệu. Cần kiểm tra log, danh sách target, thay đổi phạm vi, thời điểm on-call, nhóm owner và bằng chứng quyền thực sự còn hiệu lực.
+This is only a **hypothesis**, not a conclusion from the data table. Inspect logs, target lists, scope changes, on-call windows, owner groups, and evidence of permissions still remaining effective.
 
-### Tại sao không nên xây một điểm tổng duy nhất ngay?
+### Why not build a single composite score right away?
 
-Giả sử cho phép các chỉ số tốt bù trừ chỉ số xấu bằng một điểm cộng trừ tùy ý. Tỷ lệ review tốt có thể “bù” cho một API key production không owner và vẫn hoạt động sau khi workload bị bỏ. Về quản trị, một số tín hiệu nghiêm trọng phải là **điều kiện cảnh báo độc lập**, không được bị che bởi giá trị trung bình.
+Suppose good metrics are allowed to offset bad metrics via arbitrary +/- points. A good review rate could "compensate" for an ownerless production API key still active after its workload was abandoned. In governance, certain severe signals must act as **independent alert conditions**, never masked by an average.
 
-Chỉ xây *composite IAM risk score* khi tổ chức đã xác định **mô hình rủi ro, trọng số, nguồn bằng chứng, phương pháp chuẩn hóa, cách xử lý dữ liệu thiếu và ngưỡng escalation**. Công bố rõ điểm là công cụ **ưu tiên**, không phải xác suất sự cố được chứng minh bằng thống kê nếu chưa có hiệu chuẩn.
+Build a *composite IAM risk score* only once the organization defines **risk model, weights, evidence sources, normalization method, missing-data handling, and escalation thresholds**. Explicitly disclose that a score is a **prioritization** tool, not a statistically calibrated incident probability.
 
-## 8. SQL PostgreSQL: từ snapshot KPI đến xu hướng tháng
+## 8. PostgreSQL SQL: from KPI snapshots to monthly trends
 
-Giả sử có bảng `iam_risk_monthly_fact`, mỗi hàng đại diện cho một **metric, segment, tháng và phiên bản định nghĩa** duy nhất. Các trường minh họa:
+Suppose there is an `iam_risk_monthly_fact` table where each row represents a unique **metric, segment, month, and definition version**. Illustrative fields:
 
-- `month_start` (DATE, ngày đầu tháng), `metric_code`, `segment_key`.
+- `month_start` (DATE, first day of month), `metric_code`, `segment_key`.
 - `metric_definition_version`, `numerator`, `denominator`.
 - `discovery_coverage_pct`, `quality_status`.
-- `denominator` được chuẩn hóa theo đúng metric, không gộp account với obligation.
-- Các metric trong ví dụ tính tỷ lệ: `orphan_account_rate`, `excess_permission_rate`, `on_time_deprovision_rate`.
+- `denominator` normalized per metric, never mixing accounts with obligations.
+- Example rate metrics: `orphan_account_rate`, `excess_permission_rate`, `on_time_deprovision_rate`.
 
-Truy vấn lấy **tháng 7–9/2026**, tính tỷ lệ, chênh lệch **điểm phần trăm**, biến động tương đối và trung bình trượt. Nó chỉ so sánh những tháng có **cùng phiên bản định nghĩa** và một segment nhất quán:
+The query pulls **July–September 2026**, computes rates, **percentage point** differences, relative changes, and moving averages. It compares only months sharing **the same definition version** and a consistent segment:
 
 ```sql
 WITH monthly AS (
@@ -319,227 +319,227 @@ FROM trend
 ORDER BY metric_code, month_start;
 ```
 
-**Điều cần lưu ý khi áp dụng:**
+**Notes when applying:**
 
-1. `LAG` so sánh với **dòng trước đó có trong bảng**, không nhất thiết là **tháng liền trước theo lịch** nếu dữ liệu tháng nào đó thiếu. Để phát hiện tháng thiếu, cần sinh lịch tháng chuẩn, đối chiếu và đánh dấu `missing data` thay vì mặc định so liên tiếp.
-2. `moving_avg_pct` ở tháng đầu chỉ dựa trên một giá trị, tháng thứ hai dựa trên hai; nếu mục tiêu là **MA3 có đủ ba tháng**, phải ẩn giá trị cho đến khi đủ ba quan sát hợp lệ.
-3. Chỉ số `on_time_deprovision_rate` có chiều tốt là **tăng**, còn `orphan_account_rate` và `excess_permission_rate` có chiều tốt là **giảm**. Không thể dùng một điều kiện `rate_pct > previous_rate_pct` để báo xấu/tốt cho mọi metric.
-4. Tỷ lệ chênh lệch có thể bị đánh lừa khi `denominator` đổi mạnh hoặc discovery coverage thấp. Dashboard phải hiển thị **numerator, denominator, coverage, quality_status** cạnh đường xu hướng.
-5. Tính từ bảng fact đã được kiểm tra. **SQL tổng hợp không thay thế việc xác minh** account mồ côi, quyền hiệu lực hoặc bằng chứng thu hồi tại target.
+1. `LAG` compares against **the previous row present in the table**, not necessarily the **calendar previous month** if a month's data is missing. To detect missing months, generate a canonical month calendar, left-join, and mark `missing data` rather than blindly comparing consecutive rows.
+2. `moving_avg_pct` in month one uses only one value, and month two uses two; if the goal is a **true 3-month MA3**, suppress the value until three valid observations exist.
+3. `on_time_deprovision_rate` has a good direction of **up**, whereas `orphan_account_rate` and `excess_permission_rate` have a good direction of **down**. You cannot use one condition `rate_pct > previous_rate_pct` to flag good/bad for all metrics.
+4. Change rates can be misleading when `denominator` shifts sharply or discovery coverage is low. Dashboards must display **numerator, denominator, coverage, and quality_status** beside trend lines.
+5. Compute from validated fact tables. **Aggregation SQL does not replace verifying** orphan accounts, effective permissions, or target revocation evidence.
 
-### Từ log tới snapshot: vì sao phải giữ dữ liệu lịch sử?
+### From logs to snapshots: why preserve historical data?
 
-Nếu dashboard tháng 7 được tính lại vào tháng 11 chỉ bằng bảng account **hiện tại**, các account đã thu hồi trong tháng 8 sẽ biến mất khỏi bức tranh tháng 7. Số liệu lịch sử sẽ thay đổi vì thông tin hiện tại, không phải vì tháng 7 thực sự khác.
+If July's dashboard is recomputed in November using only a *current* account table, accounts revoked in August vanish from July's picture. Historical numbers change due to present information, not because July was actually different.
 
-Cách làm đáng tin là:
+Reliable approaches:
 
-- Lưu snapshot bất biến ở thời điểm chốt, cùng **định nghĩa chỉ số, scope, nguồn và evidence**; hoặc
-- Dựng trạng thái *as-of* từ event log có version, sử dụng sự kiện có hiệu lực vào thời điểm cần tái lập.
+- Store immutable snapshots at cutoff times alongside **metric definitions, scope, sources, and evidence**; or
+- Reconstruct *as-of* state from versioned event logs, using events effective at the point in time being reproduced.
 
-Dữ liệu đến muộn có thể cần **backfill**. Khi điều chỉnh số lịch sử vì thiếu nguồn hoặc sai phân loại, lưu phiên bản công bố và lý do hiệu chỉnh; không âm thầm sửa dashboard kiểm toán.
+Late-arriving data may require **backfills**. When adjusting historical figures due to missing sources or misclassification, record publication versions and correction rationales; never silently edit an audit dashboard.
 
-## 9. Tính rủi ro theo thời gian tồn tại, không chỉ số lượng
+## 9. Measuring risk by exposure duration, not only counts
 
-Một quyền truy cập không hợp lệ tồn tại 3 phút có ý nghĩa vận hành khác quyền vẫn tồn tại 30 ngày. Do đó, bên cạnh **count tại snapshot**, có thể đo **exposure duration**.
+An invalid permission existing for 3 minutes has different operational significance from one persisting for 30 days. Hence, alongside **snapshot counts**, measure **exposure duration**.
 
-Với case rủi ro \(i\):
+For risk case \(i\):
 
-- `risk_started_at`: thời điểm quyền trở nên không hợp lệ hoặc bắt đầu phơi bày theo định nghĩa.
-- `risk_ended_at`: thời điểm xác minh đã loại bỏ khả năng truy cập không hợp lệ.
-- `snapshot_at`: mốc chốt cho những case còn mở.
+- `risk_started_at`: time the permission became invalid or exposure started per definition.
+- `risk_ended_at`: time verification confirmed invalid access capability was removed.
+- `snapshot_at`: cutoff milestone for still-open cases.
 
-Thời lượng tồn tại được quan sát:
+Observed exposure duration:
 
 \[
 D_i =
 \begin{cases}
 t_{\mathrm{ended},i}-t_{\mathrm{started},i},
- & \text{nếu đã kết thúc và xác minh};\\
+ & \text{if ended and verified};\\
 t_{\mathrm{snapshot}}-t_{\mathrm{started},i},
- & \text{nếu còn mở}.
+ & \text{if still open}.
 \end{cases}
 \]
 
-Đây là **thời lượng phơi bày quan sát được hoặc thời gian đến khi xác minh** tùy chất lượng timestamp. Nếu `risk_started_at` chỉ là thời điểm phát hiện chứ không phải thời điểm rủi ro xuất hiện, số đo sẽ **thấp hơn thời lượng thực có thể đã tồn tại**; cần ghi rõ.
+This is **observed exposure duration or time to verification** depending on timestamp quality. If `risk_started_at` is only detection time rather than when the risk actually arose, the measure will be **shorter than true potential duration**; state this explicitly.
 
-Để đo **account-days of exposure** trong một tháng, tích phân số account còn rủi ro qua từng ngày hoặc cộng **thời lượng giao với tháng** của từng account chia cho 24 giờ. Không dùng tổng thời lượng toàn vòng đời của case để gán hết cho tháng nó được đóng.
+To measure **account-days of exposure** in a month, integrate daily risky account counts or sum each account's **duration intersecting the month** divided by 24 hours. Never assign a case's entire lifecycle duration solely to the month it closed.
 
-Ví dụ một account mồ côi tồn tại từ 28/7 đến 04/8 (giả sử chặn quyền đúng 00:00 ngày 04/8 theo UTC+7) đóng góp **4 ngày** cho tháng 7 (28, 29, 30, 31) và **3 ngày** cho tháng 8 (1, 2, 3). Phép đo giúp xác định tồn lượng rủi ro thay đổi nhanh hay chỉ dịch chuyển giữa các kỳ.
+For example, an orphan account existing from July 28 to August 4 (assuming access blocked right at 00:00 August 4 UTC+7) contributes **4 days** to July (28, 29, 30, 31) and **3 days** to August (1, 2, 3). This measurement helps determine whether risk stock is turning over quickly or lingering across periods.
 
-Đặc biệt, nếu sự kiện chặn quyền bị ghi muộn so với hiệu lực thực, hãy lưu **mốc quyền không còn sử dụng được** và **mốc được xác minh** tách biệt. Không tự backdate dựa trên lệnh SCIM đã gửi nếu không có bằng chứng target.
+Notably, if access-blocking events are logged late relative to actual effect, store **when access became unusable** separately from **when verified**. Never backdate based on sent SCIM commands without target evidence.
 
-## 10. Phân tích theo từng giai đoạn JML và hệ thống
+## 10. Analyzing by JML stage and system
 
-### Joiner: ngăn rủi ro từ lúc cấp phát
+### Joiner: preventing risk from provisioning time
 
-Các tín hiệu cần theo dõi:
+Signals to watch:
 
-- Quyền admin được cấp mặc định thay vì role tối thiểu.
-- Tài khoản được tạo trước khi xác minh danh tính/quan hệ lao động.
-- Account tạo trùng vì ánh xạ SCIM `externalId` hoặc source identity sai.
-- MFA/điều kiện SSO chưa được áp dụng cho quyền nhạy cảm.
-- Ngoại lệ onboarding không có thời hạn.
+- Admin rights granted by default instead of least-privilege roles.
+- Accounts created before verifying identity/employment relationship.
+- Duplicate accounts created from faulty SCIM `externalId` or source identity mapping.
+- MFA/SSO conditions not enforced for sensitive permissions.
+- Onboarding exceptions lacking expiration dates.
 
-Xu hướng **provisioning đúng hạn tăng** chưa đủ tốt nếu **quyền thừa mới phát sinh** cũng tăng. Đánh giá kết hợp tốc độ và **correct-permission rate**; đối soát RBAC/ABAC tại hệ thống đích.
+An upward trend in **on-time provisioning** is insufficient if **newly arising excessive permissions** also rise. Evaluate speed alongside **correct-permission rate**; reconcile RBAC/ABAC at target systems.
 
-### Mover: phòng ngừa tích lũy quyền theo thời gian
+### Mover: preventing privilege creep over time
 
-Một người chuyển vai trò có thể nhận entitlement mới nhưng vẫn giữ quyền vai trò cũ. Dấu hiệu xu hướng gồm:
+A person transferring roles may receive new entitlements while keeping old-role permissions. Trend signals include:
 
-- Tỷ lệ Mover có ít nhất một quyền cũ còn hiệu lực sau deadline.
-- Số quyền thừa mới phát sinh từ sự kiện Mover.
-- Tuổi của các quyền cũ quá hạn thu hồi.
-- Số xung đột **Segregation of Duties (SoD)** sau chuyển vai trò.
+- Share of Movers with at least one old permission still effective past deadline.
+- Newly arisen excessive permissions originating from Mover events.
+- Age of old permissions overdue for revocation.
+- Number of **Segregation of Duties (SoD)** conflicts after role transfers.
 
-**Ví dụ:** Mover từ mua hàng sang kiểm toán có quyền mới để rà soát đơn hàng, nhưng quyền tạo nhà cung cấp của bộ phận cũ vẫn hiệu lực. Nếu số trường hợp như vậy tăng qua ba tháng, cần điều tra mapping role, các ứng dụng không hỗ trợ revoke tự động và quy trình ngoại lệ chuyển giao công việc.
+**Example:** A Mover from Procurement to Audit gains new rights to review purchase orders, yet vendor-creation rights from the old department remain effective. If such cases rise across three months, investigate role mappings, apps lacking automated revocation, and handover exception workflows.
 
-### Leaver: đo tốc độ chặn và quyền tồn dư
+### Leaver: measuring blocking speed and residual access
 
-Sự kiện Leaver cần **nguồn thời điểm hiệu lực** đáng tin và quy tắc thu hồi tương ứng. Theo dõi:
+Leaver events require a reliable **effective-timestamp source** and corresponding revocation rules. Track:
 
-- Tỷ lệ deprovisioning đúng hạn theo **nghĩa vụ đã đến hạn**.
-- Số account/entitlement còn truy cập được sau deadline.
-- p50/p95 thời gian từ thời điểm phải thu hồi đến khi có bằng chứng.
-- Số ca có IdP disabled nhưng account đích vẫn active hoặc token vẫn được ứng dụng chấp nhận.
+- On-time deprovisioning rate over **due obligations**.
+- Number of accounts/entitlements still accessible past deadline.
+- p50/p95 time from required revocation milestone to verification evidence.
+- Cases where IdP is disabled yet target account stays active or tokens remain accepted by the app.
 
-**Không mặc định IdP disabled = Leaver đã an toàn.** SSO có thể chặn đăng nhập mới nhưng token tự chứa còn hạn, account local hay API key có thể sử dụng độc lập. Phải dựa trên khả năng truy cập thực tế của hệ thống đích.
+**Do not assume IdP disabled = safe Leaver.** SSO may block new logins while unexpired self-contained tokens, local accounts, or API keys work independently. Base conclusions on actual access capability at target systems.
 
-### Tài khoản dịch vụ và đối tác
+### Service accounts and partners
 
-Với NHI, cần đo xu hướng service principal không owner, secret chưa có chính sách quay vòng, quyền cloud wildcard, workload đã ngừng chạy nhưng credential còn hiệu lực. Thời gian tạo service account có thể ngắn nhờ tự động hóa, nhưng **không có owner** làm giảm khả năng thu hồi khi dịch vụ kết thúc.
+For NHIs, trend ownerless service principals, secrets lacking rotation policies, wildcard cloud permissions, and decommissioned workloads with still-valid credentials. Service account creation may be fast via automation, yet **lacking an owner** undermines revocation when the service ends.
 
-Với đối tác/guest, căn cứ hợp lệ là hợp đồng, sponsor và thời hạn truy cập. Chỉ số “người dùng vẫn active sau khi hợp đồng hết hạn” nên tách rõ khỏi “guest chưa ánh xạ employee ID”, vì guest không nhất thiết có bản ghi HRIS như nhân viên.
+For partners/guests, valid basis rests on contracts, sponsors, and access expiration. "Users still active after contract expiration" should be separated from "guests lacking mapped employee IDs," since guests do not necessarily have employee-style HRIS records.
 
-## 11. Phân tích nguyên nhân biến động: đừng nhầm tương quan với nguyên nhân
+## 11. Root-cause analysis of fluctuations: never confuse correlation with causation
 
-Khi một chỉ số rủi ro tăng, cần khảo sát **cơ chế thay đổi** trước khi khẳng định quy trình kém đi.
+When a risk metric rises, examine the **mechanism of change** before claiming processes degraded.
 
-| Hiện tượng trên dashboard | Giả thuyết hợp lý | Bằng chứng cần kiểm tra |
+| Dashboard symptom | Plausible hypotheses | Evidence to inspect |
 |---|---|---|
-| Orphan account count tăng đột ngột | Thêm ứng dụng vào inventory; connector tạo account trùng; owner thực sự mất | Số nguồn được quét, mapping, `account_key`, lịch triển khai |
-| Quyền thừa tăng sau Mover hàng loạt | Gỡ role cũ bị lỗi hoặc quy tắc baseline thay đổi | HRIS Mover events, effective permissions, version RBAC/ABAC |
-| On-time deprovisioning tăng nhưng residual access cũng tăng | Ca dễ xử lý xong nhanh, ca legacy còn mở; coverage mở rộng | Target breakdown, overdue backlog, dữ liệu token/local account |
-| p95 thu hồi giảm mạnh | Tự động hóa hiệu quả hoặc các ca chậm chưa được đóng | Số lượng sample, open age, kết quả xác minh tại đích |
-| Access review completion = 100% | Quy trình tốt hoặc người duyệt chọn Retain hàng loạt không xem xét | Coverage, decision distribution, mẫu QA, remediation |
-| NHI without owner tăng | Workload mới được tạo, service registry chậm cập nhật | CI/CD, cloud IAM, owner registry, thời điểm tạo workload |
-| Sự kiện SSO bất thường tăng | Lạm dụng truy cập hoặc rule phát hiện mới, thay log source | Rule version, traffic volume, false positive và xác minh sự cố |
-| Số vi phạm giảm về 0 khi nguồn im lặng | Collector/connector hỏng, chưa có event mới | Data freshness, heartbeat, số hệ thống/tenant gửi dữ liệu |
+| Orphan account count spikes | Apps added to inventory; connector created duplicate accounts; owner genuinely lost | Scanned source counts, mappings, `account_key`, deployment schedules |
+| Excessive permissions rise after bulk Mover | Old-role removal failed or baseline rules changed | HRIS Mover events, effective permissions, RBAC/ABAC versions |
+| On-time deprovisioning rises while residual access also rises | Easy cases close fast while legacy cases stay open; coverage expanded | Target breakdowns, overdue backlog, token/local account data |
+| Revocation p95 drops sharply | Automation worked or slow cases remain unclosed | Sample counts, open age, target verification results |
+| Access review completion = 100% | Good process or reviewers bulk-selected Retain without inspecting | Coverage, decision distribution, QA sampling, remediation |
+| NHIs without owner rise | New workloads created, service registry slow to update | CI/CD, cloud IAM, owner registry, workload creation timestamps |
+| Anomalous SSO events spike | Access abuse or new detection rule, log source change | Rule versions, traffic volume, false positives, incident verification |
+| Violations drop to 0 when source goes silent | Collector/connector broke, no new events arriving | Data freshness, heartbeats, count of reporting systems/tenants |
 
-Một số kỹ thuật hữu ích:
+Useful techniques:
 
-1. **So sánh theo segment:** tenant, ứng dụng đích, loại identity, quyền đặc quyền, đơn vị nghiệp vụ, risk tier và connector.
-2. **Đánh dấu thời điểm thay đổi hệ thống:** roll-out IdP, SCIM, policy RBAC, dự án di trú, thay rule phát hiện.
-3. **Đối soát dân số mẫu:** số identity/account, số yêu cầu đã đến hạn, số mục review và coverage.
-4. **Theo dõi cohort:** ví dụ nhóm Leaver có thời điểm hiệu lực trong tháng, nhóm Mover đã đến deadline, thay vì trộn ticket phát sinh theo tháng với ticket đóng theo tháng.
-5. **Kiểm tra chuỗi sự kiện thực:** sample một số case, đọc trạng thái ứng dụng đích và bằng chứng để xác minh dashboard.
+1. **Compare by segment:** tenant, target app, identity type, privileged access, business unit, risk tier, and connector.
+2. **Annotate system change timestamps:** IdP rollouts, SCIM deployments, RBAC policy updates, migration projects, detection rule edits.
+3. **Reconcile sample populations:** identity/account counts, due request counts, review item counts, and coverage.
+4. **Track cohorts:** e.g., Leavers effective in the month or Movers past deadline, rather than mixing tickets opened in a month with tickets closed in that month.
+5. **Audit real event chains:** sample cases and inspect target system states and evidence to verify dashboards.
 
-Nếu muốn xác định một thay đổi **gây ra** giảm rủi ro, có thể so sánh nhóm chịu tác động và không chịu tác động khi có điều kiện tương đương, kiểm soát biến ngoại lai, hoặc triển khai thử nghiệm có giám sát. Một đường xu hướng giảm sau khi cài SCIM **không tự chứng minh** mọi giảm sút là do SCIM.
+To establish that a change **caused** risk reduction, compare affected and unaffected groups under comparable conditions, control confounding variables, or run monitored pilots. A downward trend line after installing SCIM **does not by itself prove** all reductions came from SCIM.
 
-## 12. Dashboard, cảnh báo và quản trị chương trình IAM
+## 12. Dashboards, alerting, and IAM program governance
 
-Một dashboard phục vụ vận hành và kiểm toán nên có bốn tầng.
+An operational and audit dashboard should have four layers.
 
-**Tầng tổng quan:** số account/quyền có rủi ro tại snapshot, tỷ lệ theo phạm vi, các chỉ số đúng hạn, trạng thái nguồn dữ liệu và thời điểm chốt. Mỗi thẻ chỉ số phải ghi **định nghĩa, đơn vị, chiều tốt/xấu và phiên bản chính sách**.
+**Overview layer:** risky accounts/permissions at snapshot, in-scope ratios, on-time metrics, data source health, and cutoff timestamp. Every metric card must state **definition, unit, good/bad direction, and policy version**.
 
-**Tầng xu hướng:** biểu đồ ngày/tuần/tháng theo cùng định nghĩa, hiển thị số tuyệt đối và tỷ lệ, độ bao phủ, số mẫu và các mốc thay đổi hệ thống. Đánh dấu các tháng thiếu dữ liệu thay vì nối đường liền như không có vấn đề.
+**Trend layer:** daily/weekly/monthly charts under identical definitions, showing absolute counts and rates, coverage, sample sizes, and system change markers. Flag missing-data months instead of drawing unbroken lines as if nothing happened.
 
-**Tầng phân tích:** lọc theo JML, ứng dụng, tenant, loại identity, owner, quyền quản trị, loại credential, connector và risk tier. Có thể xem riêng backlog chưa xử lý, các ca đã mở lại và những quyền thừa tái phát.
+**Diagnostic layer:** filter by JML, application, tenant, identity type, owner, admin privilege, credential type, connector, and risk tier. Allow inspecting open backlog, reopened cases, and recurring excessive permissions separately.
 
-**Tầng hành động:** case owner, deadline, mức rủi ro, trạng thái remediation, bằng chứng đóng case, tác vụ escalation và lần đối soát tiếp theo.
+**Action layer:** case owner, deadline, risk level, remediation status, case-closure evidence, escalation tasks, and next reconciliation date.
 
-### Ngưỡng và cảnh báo
+### Thresholds and alerts
 
-Cảnh báo có thể dựa trên:
+Alerts can be based on:
 
-- **Ngưỡng tuyệt đối:** một trường hợp Leaver có quyền đặc quyền vẫn truy cập sau deadline có thể đủ điều kiện cảnh báo nghiêm trọng.
-- **Ngưỡng tỷ lệ:** tỷ lệ NHI không owner hoặc quyền thừa đã đánh giá vượt mục tiêu nội bộ.
-- **Độ lệch xu hướng:** tăng liên tiếp qua nhiều kỳ hoặc tăng bất thường so với mức nền có cùng coverage.
-- **Chất lượng dữ liệu:** connector ngừng gửi dữ liệu, snapshot quá cũ, nhiều quyền chưa thể phân loại, mốc SLA bị thiếu.
+- **Absolute thresholds:** one Leaver case holding privileged access past deadline may warrant a critical alert.
+- **Rate thresholds:** ownerless NHI rate or assessed excessive-permission rate exceeding internal targets.
+- **Trend deviations:** consecutive multi-period increases or abnormal spikes against baselines at equal coverage.
+- **Data quality:** connectors stop sending data, snapshots stale, many permissions unclassifiable, SLA timestamps missing.
 
-Ngưỡng, khoảng lấy mẫu và mức ưu tiên phải dựa trên đánh giá rủi ro thực tế, không có một mức 95% hay 99% áp dụng cho mọi loại IAM metric. Đừng dùng cảnh báo xu hướng để thay thế xử lý một sự kiện nghiêm trọng đã được xác minh.
+Thresholds, sampling intervals, and priorities must stem from actual risk assessments; there is no universal 95% or 99% figure fitting every IAM metric. Never use trend alerts as a substitute for acting on a verified critical incident.
 
-### Trách nhiệm và kiểm toán
+### Accountability and auditing
 
-- **IAM/Security** sở hữu định nghĩa, chính sách, giải thích rủi ro và kiểm soát chất lượng.
-- **HR/đối tác** chịu trách nhiệm nguồn sự kiện JML và thời điểm hiệu lực.
-- **Application/data owner** xác nhận căn cứ truy cập, quyền hiệu lực và remediation.
-- **Service owner** chịu trách nhiệm NHI, credential và dependency.
-- **Đội vận hành/connector** xử lý độ trễ SCIM/API, lỗi đồng bộ và đối soát trạng thái đích.
-- **Kiểm toán** dùng snapshot, event log, thay đổi định nghĩa và bằng chứng kiểm tra để tái lập kết luận.
+- **IAM/Security** owns definitions, policies, risk interpretation, and quality controls.
+- **HR/Partners** own JML source events and effective timestamps.
+- **Application/data owners** verify access basis, effective permissions, and remediation.
+- **Service owners** are accountable for NHIs, credentials, and dependencies.
+- **Operations/connector teams** handle SCIM/API latency, sync errors, and target state reconciliation.
+- **Auditors** use snapshots, event logs, definition changes, and inspection evidence to reproduce conclusions.
 
-Thông tin chi tiết về identity, entitlement, đường truy cập và quyền đặc quyền có thể nhạy cảm. Dashboard tổng hợp nên hạn chế dữ liệu cá nhân; drill-down tới case và log cần **RBAC/ABAC**, lưu vết truy cập và chính sách lưu giữ. Việc lưu bằng chứng thu hồi không đòi hỏi công khai token, mật khẩu hay secret trong báo cáo.
+Details on identities, entitlements, access paths, and privileged rights can be sensitive. Aggregate dashboards should minimize personal data; drill-downs to cases and logs need **RBAC/ABAC**, access logging, and retention policies. Retaining revocation evidence does not require exposing tokens, passwords, or secrets in reports.
 
-## 13. Quy trình điều tra một xu hướng rủi ro tăng
+## 13. Workflow for investigating a rising risk trend
 
-Ví dụ, **tỷ lệ account orphan đã xác nhận** tăng từ 0,6% lên 1,1% trong hai kỳ. Một runbook ngắn:
+For example, the **confirmed orphan account rate** rises from 0.6% to 1.1% over two periods. A short runbook:
 
-1. **Xác minh KPI:** cùng khóa account, cùng định nghĩa orphan, cùng trạng thái `access_active`, cùng thời điểm chốt và scope? Nếu không, làm rõ điểm gãy phương pháp.
-2. **Xác minh dữ liệu:** kiểm tra connector heartbeat, số account inventory, mapping identity–account, số candidate/pending và coverage.
-3. **Phân nhóm:** account human/NHI/guest, target application, tenant, mức đặc quyền, phòng ban hoặc service owner.
-4. **Kiểm tra nguyên nhân:** sự kiện Leaver chưa xử lý, thay đổi SCIM `externalId`, tài khoản local mới, application migration, service owner đã nghỉ.
-5. **Ưu tiên rủi ro:** account còn quyền admin production, credential Internet-exposed, token dài hạn hoặc không có MFA/owner được xử lý trước.
-6. **Thực thi remediation:** tìm owner hợp lệ, sửa mapping có bằng chứng, hoặc chặn/thu hồi quyền theo runbook được phê duyệt.
-7. **Xác minh tại target:** readback trạng thái, kiểm tra grant path và token/session thích hợp; không đóng vì ticket hay API báo thành công.
-8. **Theo dõi hiệu quả:** số confirmed orphan còn lại, backlog quá hạn, thời gian xử lý, recurrence, coverage và phạm vi mới mở rộng.
-9. **Rà soát kiểm toán:** giữ kết luận, thời điểm, owner, evidence và phiên bản dashboard có thể tái lập.
+1. **Verify KPI:** same account keys, same orphan definition, same `access_active` state, same cutoff timestamp and scope? If not, clarify methodology breaks.
+2. **Verify data:** check connector heartbeats, inventory account counts, identity–account mappings, candidate/pending counts, and coverage.
+3. **Segment:** human/NHI/guest accounts, target application, tenant, privilege level, department, or service owner.
+4. **Inspect root causes:** unprocessed Leaver events, SCIM `externalId` changes, new local accounts, application migrations, departed service owners.
+5. **Prioritize risk:** handle accounts with production admin rights, Internet-exposed credentials, long-lived tokens, or missing MFA/owners first.
+6. **Execute remediation:** identify valid owners, fix mappings with evidence, or block/revoke access per approved runbooks.
+7. **Verify at target:** read back state, inspect grant paths and applicable tokens/sessions; do not close merely because a ticket or API reported success.
+8. **Track effectiveness:** remaining confirmed orphans, overdue backlog, handling time, recurrence, coverage, and newly expanded scope.
+9. **Audit review:** preserve conclusions, timestamps, owners, evidence, and reproducible dashboard versions.
 
-Cách làm tương tự áp dụng cho **quyền thừa**, **Leaver residual access**, **access review chưa hoàn tất** và **service account thiếu chủ sở hữu**, nhưng phải dùng **đơn vị và điều kiện nghiệm thu riêng** cho từng nhóm.
+The same approach applies to **excessive permissions**, **Leaver residual access**, **incomplete access reviews**, and **ownerless service accounts**, using **dedicated units and acceptance criteria** for each category.
 
-## 14. Những sai lầm thường gặp
+## 14. Common mistakes
 
-1. **So sánh số account tuyệt đối mà bỏ qua mẫu số:** tổ chức lớn hơn không tự động đồng nghĩa kiểm soát kém hơn.
-2. **Coi mọi số tăng là xấu:** tỷ lệ review coverage hay thu hồi đúng hạn tăng thường là tốt.
-3. **Xem candidate chưa đối soát như confirmed risk:** thiếu bằng chứng có thể làm false positive tăng; cần công bố nhóm pending.
-4. **Xem số confirmed thấp là an toàn khi coverage thấp:** các ứng dụng chưa thu thập có thể chứa phần rủi ro lớn.
-5. **Đổi metric giữa kỳ mà không lưu version:** biến động do phương pháp bị diễn giải thành xu hướng.
-6. **Trộn identity với account, role với entitlement và ca JML với task:** không thể cộng so sánh đơn vị khác nhau.
-7. **Chỉ xem trạng thái IdP hoặc SSO:** bỏ qua account local, token đã phát, policy cloud hoặc ứng dụng không đồng bộ.
-8. **Coi `SCIM success` là đã thu hồi:** phản hồi API chưa đủ chứng minh quyền đích hết hiệu lực.
-9. **Bỏ ca quá hạn còn mở khỏi on-time rate:** tỷ lệ được thổi phồng vì chỉ đo những ca đã xong.
-10. **Chỉ xem mean/p95 của ca đóng:** nhóm khó xử lý có thể đang mắc kẹt trong backlog.
-11. **Chỉ vẽ đường xu hướng tổng:** các ca quyền đặc quyền hoặc Leaver nghiêm trọng bị chìm trong trung bình.
-12. **Bỏ qua NHI, đối tác và credential:** xu hướng có thể tốt ở employee account nhưng xấu ở workload.
-13. **Lấy sự kiện cảnh báo làm bằng chứng sự cố:** rule mới hoặc log volume tăng có thể làm cảnh báo tăng mà không có xâm nhập.
-14. **Tạo điểm rủi ro tổng tùy ý:** số có vẻ chính xác nhưng không chứng minh mức độ ảnh hưởng hay xác suất.
-15. **Đóng case trên ticket, không kiểm tra hệ thống đích:** rủi ro thực tế vẫn còn mặc dù remediation dashboard ghi xanh.
-16. **Không lưu snapshot/as-of, audit trail và backfill:** báo cáo lịch sử thay đổi âm thầm, khó kiểm toán.
-17. **Bỏ qua thời gian tồn tại rủi ro:** hai kỳ cùng có 10 account orphan nhưng một kỳ quyền tồn tại vài phút, kỳ còn lại kéo dài nhiều tuần.
-18. **Không tách trạng thái chính sách và thực thi:** quyết định Revoke trong access review chưa phải bằng chứng đã thu hồi.
+1. **Comparing absolute account counts while ignoring denominators:** larger organizations do not automatically imply weaker controls.
+2. **Treating every rising number as bad:** rising review coverage or on-time revocation rates are usually good.
+3. **Treating unreconciled candidates as confirmed risk:** lacking evidence inflates false positives; publish pending buckets.
+4. **Treating low confirmed counts as safe when coverage is low:** uncollected applications may harbor major risk.
+5. **Changing metrics mid-period without versioning:** methodology shifts get misinterpreted as trends.
+6. **Mixing identities with accounts, roles with entitlements, and JML cases with tasks:** different units cannot be added or compared.
+7. **Checking only IdP or SSO state:** misses local accounts, issued tokens, cloud policies, or unsynced applications.
+8. **Treating `SCIM success` as revoked:** API responses do not suffice to prove target permissions ceased.
+9. **Dropping overdue open cases from on-time rates:** inflates rates by measuring only completed cases.
+10. **Looking only at mean/p95 of closed cases:** hard cases may be stuck in backlog.
+11. **Plotting only aggregate trend lines:** critical privileged or Leaver cases get buried in averages.
+12. **Ignoring NHIs, partners, and credentials:** trends may look good for employee accounts yet poor for workloads.
+13. **Treating alert events as incident proof:** new rules or log volume increases can raise alerts without intrusion.
+14. **Creating arbitrary composite risk scores:** numbers look precise yet prove neither impact severity nor probability.
+15. **Closing cases on tickets without checking target systems:** real risk persists even when remediation dashboards show green.
+16. **Not preserving snapshots/as-of state, audit trails, and backfills:** historical reports shift silently and become hard to audit.
+17. **Ignoring risk exposure duration:** two periods both having 10 orphan accounts differ if one lasts minutes and the other lasts weeks.
+18. **Failing to separate policy status from execution:** a Revoke decision in an access review is not proof of revocation.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-check questions
 
-**Câu 1.** Tháng trước có 40 confirmed orphan trên 2.000 account hoạt động; tháng này có 45 trên 3.000 account. Số tuyệt đối tăng hay giảm, tỷ lệ thay đổi thế nào?
+**Question 1.** Last month there were 40 confirmed orphans out of 2,000 active accounts; this month there are 45 out of 3,000 accounts. Did the absolute count rise or fall, and how did the rate change?
 
-**Đáp án:** Số tuyệt đối **tăng 5**, nhưng tỷ lệ giảm từ **2% xuống 1,5%**, tức giảm **0,5 điểm phần trăm**. Cần kiểm tra coverage và sự khác biệt scope trước khi kết luận rủi ro cải thiện.
+**Answer:** Absolute count **rose by 5**, while the rate fell from **2% to 1.5%**, a decrease of **0.5 percentage points**. Check coverage and scope differences before concluding risk improved.
 
-**Câu 2.** Tỷ lệ on-time deprovisioning tăng từ 90% lên 96%. Đây là tăng mấy điểm phần trăm và tăng tương đối khoảng bao nhiêu?
+**Question 2.** The on-time deprovisioning rate rose from 90% to 96%. How many percentage points is that, and roughly what relative increase?
 
-**Đáp án:** Tăng **6 điểm phần trăm**; tăng tương đối \((96-90)/90 \times100\%\approx 6,67\%\).
+**Answer:** An increase of **6 percentage points**; relative increase \((96-90)/90 \times 100\%\approx 6.67\%\).
 
-**Câu 3.** Công cụ mới mở rộng inventory từ 50% lên 95% ứng dụng bắt buộc, khiến confirmed orphan count tăng từ 15 lên 40. Có thể kết luận quy trình cấp phát/thu hồi đã xấu đi không?
+**Question 3.** A new tool expands inventory from 50% to 95% of mandatory apps, causing confirmed orphan count to rise from 15 to 40. Can we conclude provisioning/revocation processes degraded?
 
-**Đáp án:** **Chưa thể.** Khả năng phát hiện thay đổi mạnh. Cần so sánh trên cùng scope, đối soát account mới được quan sát và xem số case phát sinh thực sự, backlog, thời điểm tồn tại.
+**Answer:** **Not yet.** Detection capability changed sharply. Compare on the same scope, reconcile newly observed accounts, and examine actual newly created cases, backlog, and exposure timing.
 
-**Câu 4.** Một đơn vị có p95 thời gian thu hồi giảm từ 80 xuống 30 phút, nhưng số Leaver quá hạn còn mở tăng từ 2 lên 12. Kết luận phù hợp là gì?
+**Question 4.** A unit sees revocation p95 drop from 80 to 30 minutes, yet overdue open Leavers rise from 2 to 12. What is the appropriate conclusion?
 
-**Đáp án:** Nhóm **đã hoàn tất** có p95 tốt hơn, nhưng tồn đọng quá hạn tăng, nên **không thể khẳng định rủi ro tổng giảm**. Cần điều tra các target/ca chưa xử lý và khả năng truy cập thực tế.
+**Answer:** The **completed** group has a better p95, yet overdue backlog grew, so **overall risk reduction cannot be claimed**. Investigate unhandled targets/cases and actual access capability.
 
-**Câu 5.** Một account có quyền thừa được cấp qua hai group, tồn tại qua 15 snapshot ngày liên tiếp. Nếu KPI là “số quyền hiệu lực thừa duy nhất cuối tháng”, đếm bao nhiêu? Nếu KPI là “quyền-ngày tồn tại rủi ro” trong 15 ngày, đếm bao nhiêu?
+**Question 5.** An account holds an excessive permission granted via two groups across 15 consecutive daily snapshots. For the KPI "unique excessive effective permissions at month-end," how many are counted? For "excessive permission-days of exposure" over the 15 days, how many?
 
-**Đáp án:** Cuối tháng đếm **1 bộ quyền hiệu lực** nếu vẫn tồn tại tại thời điểm chốt và cùng identity/resource/action/scope; phép đo quyền-ngày tương ứng **15 quyền-ngày** nếu tồn tại đủ mỗi ngày. Không đếm 2 chỉ vì có hai grant path.
+**Answer:** Month-end counts **1 effective permission tuple** if still present at cutoff with the same identity/resource/action/scope; permission-days measures **15 permission-days** if present every day. Never count 2 merely due to two grant paths.
 
-**Câu 6.** Một service account không có `employee_id` nhưng có owner dịch vụ, policy và phê duyệt hợp lệ. Có nên đưa vào số NHI không owner?
+**Question 6.** A service account lacks an `employee_id` yet has a service owner, policy, and valid approval. Should it be counted under ownerless NHIs?
 
-**Đáp án:** **Không.** NHI có mô hình chủ sở hữu khác human identity. Cần dựa vào registry owner, phạm vi và vòng đời được phê duyệt.
+**Answer:** **No.** NHIs follow a different ownership model from human identities. Rely on owner registries, approved scope, and lifecycle.
 
-**Câu 7.** Access review completion đạt 100%, nhưng có 25 quyết định Revoke chưa được thực hiện ở ứng dụng đích. KPI nào phải phản ánh tồn đọng này?
+**Question 7.** Access review completion hits 100%, yet 25 Revoke decisions remain unexecuted in target applications. Which KPI must reflect this backlog?
 
-**Đáp án:** **Remediation backlog/overdue, remediation completion hoặc on-time rate**, và kiểm tra quyền hiệu lực còn tồn tại. Completion 100% chỉ chứng minh quyết định review đã được ghi hợp lệ.
+**Answer:** **Remediation backlog/overdue, remediation completion, or on-time rate**, plus checking remaining effective permissions. 100% completion proves only that review decisions were validly recorded.
 
-**Câu 8.** Chỉ số orphan từ 10 giảm về 0 ngay khi hệ thống nguồn của một ứng dụng legacy ngừng gửi dữ liệu. Đó là cải thiện chắc chắn?
+**Question 8.** The orphan metric drops from 10 to 0 right when a legacy application's source system stops sending data. Is that a confirmed improvement?
 
-**Đáp án:** **Không.** Phải kiểm tra source freshness, inventory coverage và số account còn tồn tại. KPI thiếu dữ liệu không được diễn giải như rủi ro đã biến mất.
+**Answer:** **No.** Check source freshness, inventory coverage, and remaining accounts. Missing-data KPIs must never be interpreted as vanished risk.
 
-## Ghi nhớ
+## Key takeaways
 
-**Xu hướng rủi ro IAM** là câu chuyện của **đúng đơn vị đếm + cùng định nghĩa + mẫu số phù hợp + dữ liệu có độ bao phủ + chuỗi thời gian có thể tái lập**. Hãy xem cả **số tuyệt đối, tỷ lệ, thời lượng phơi bày, ca mới phát sinh, backlog và remediation đã xác minh**. Một KPI cải thiện không có nghĩa mọi rủi ro đều giảm: quyền thừa khi Mover, tài khoản còn truy cập sau Leaver, token/session ngoài SSO, account dịch vụ thiếu owner hoặc các ứng dụng ngoài SCIM có thể tạo điểm mù. Đo lường có giá trị khi nó dẫn tới hành động **thu hồi đúng quyền, chặn truy cập thực tế, lưu bằng chứng kiểm toán và giảm quyền truy cập tồn dư** trong toàn bộ vòng đời danh tính.
+**IAM risk trends** come down to **right counting unit + consistent definition + appropriate denominator + covered data + reproducible time series**. Examine **absolute counts, rates, exposure duration, new inflow, backlog, and verified remediation** together. One improving KPI does not mean all risks fell: Mover excessive permissions, accounts accessible after Leaver, non-SSO tokens/sessions, ownerless service accounts, or non-SCIM applications can create blind spots. Measurement creates value when it drives action to **revoke the right permissions, block actual access, preserve audit evidence, and reduce residual access** across the entire identity lifecycle.

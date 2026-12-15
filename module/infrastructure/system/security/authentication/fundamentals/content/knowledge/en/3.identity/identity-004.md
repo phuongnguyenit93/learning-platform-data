@@ -1,132 +1,132 @@
-# Bằng chứng danh tính
+# Identity evidence
 
-## 1. Bằng chứng danh tính trả lời câu hỏi nào?
+## 1. What question does identity evidence answer?
 
-**Bằng chứng danh tính** (*identity evidence*) là tài liệu, dữ kiện, xác nhận hoặc tín hiệu có thể dùng để hỗ trợ một tuyên bố về danh tính. Ví dụ: giấy tờ do cơ quan có thẩm quyền cấp, bản ghi trong nguồn dữ liệu được tin cậy, chứng nhận danh tính số, hoặc xác nhận quyền kiểm soát một địa chỉ email hay tên miền. Giá trị của bằng chứng phụ thuộc vào **điều cụ thể mà nó chứng minh**, nguồn cấp, cách kiểm tra và cách gắn nó với chủ thể đang tương tác.
+**Identity evidence** is a document, record, confirmation, or signal that can be used to support a claim about an identity. Examples include government-issued documents, records in a trusted database, digital identity attestations, or confirmation of control over an email address or domain name. The value of evidence depends on **exactly what it proves**, its issuing source, how it is checked, and how it is bound to the interacting subject.
 
-Trong module **SECURITY_AUTHENTICATION_FUNDAMENTALS**, bằng chứng danh tính là mắt xích nối phần *Identity* với credential, mật khẩu, MFA, passkey, chứng chỉ, phiên và token. Để thiết kế luồng xác thực an toàn, cần phân biệt ba câu hỏi:
+In the **SECURITY_AUTHENTICATION_FUNDAMENTALS** module, identity evidence bridges *Identity* with credentials, passwords, MFA, passkeys, certificates, sessions, and tokens. To design secure authentication flows, three questions must be separated:
 
-| Câu hỏi | Quá trình | Kết quả cần đạt |
+| Question | Process | Desired outcome |
 | --- | --- | --- |
-| “Người hoặc tổ chức này là ai, và các thuộc tính khai báo có cơ sở nào?” | **Identity proofing**: thiết lập, kiểm chứng danh tính | Hồ sơ danh tính với các thuộc tính và mức tin cậy phù hợp |
-| “Chủ thể đang đăng nhập có kiểm soát credential đã được gắn với hồ sơ đó không?” | **Authentication**: xác thực bằng mật khẩu, MFA, passkey, khóa, chứng chỉ… | Sự kiện xác thực và principal được nhận diện |
-| “Principal này được phép làm gì với tài nguyên cụ thể?” | **Authorization**: kiểm tra chính sách và quyền | Quyết định cho phép hoặc từ chối thao tác |
+| "Who is this person or organization, and what supports the claimed attributes?" | **Identity proofing**: establishing and verifying identity | Identity profile with appropriate attributes and trust level |
+| "Does the logging-in subject control the credential already bound to that profile?" | **Authentication**: verifying via password, MFA, passkey, key, certificate… | Authentication event and recognized principal |
+| "What is this principal permitted to do with a specific resource?" | **Authorization**: checking policies and permissions | Decision to permit or deny the operation |
 
-Một hệ thống có thể xác thực rất mạnh bằng passkey nhưng **không hề biết tên pháp lý** của người dùng nếu tài khoản được tạo ẩn danh. Ngược lại, hồ sơ đăng ký có ảnh chụp giấy tờ tùy thân không chứng minh rằng người đang đăng nhập **hiện tại** là chủ thể được ghi trên giấy tờ đó. Hai trường hợp cần các loại kiểm chứng khác nhau.
+A system can authenticate very strongly with passkeys yet **have no knowledge of the user's legal name** if the account was created pseudonymously. Conversely, a registration profile holding an ID photo does not prove that the person logging in **right now** is the subject shown on that document. The two cases require different kinds of verification.
 
-> Nguyên tắc: bằng chứng danh tính chỉ có ý nghĩa trong **phạm vi tuyên bố đã được kiểm chứng**. “Kiểm soát hộp thư” không đồng nghĩa “là người có tên trong giấy tờ”; “chứng chỉ còn hiệu lực” không đồng nghĩa “có mọi quyền truy cập”.
+> Principle: identity evidence is only meaningful within the **scope of the verified claim**. "Controlling a mailbox" does not mean "being the person named on a document"; "holding a valid certificate" does not mean "having all access permissions."
 
-## 2. Phân biệt claim, evidence, credential và principal
+## 2. Distinguishing claim, evidence, credential, and principal
 
-Một hệ thống thường đi từ lời khai ban đầu đến danh tính được sử dụng trong ứng dụng:
+A system typically progresses from an initial statement to an identity used in the application:
 
-1. **Claim (tuyên bố):** “Tôi là Nguyễn A”, “tôi sở hữu tên miền example.test”, hoặc “tôi thuộc tổ chức X”.
-2. **Evidence (bằng chứng):** giấy tờ, bản ghi, xác nhận từ nguồn tin cậy hoặc cơ chế kiểm soát một tài nguyên hỗ trợ claim đó.
-3. **Proofing/verification (kiểm chứng):** đánh giá bằng chứng có thật, hợp lệ, còn thích hợp và có liên quan đến người/thiết bị đang yêu cầu hay không.
-4. **Identity record và principal:** ứng dụng thiết lập một định danh nội bộ, chẳng hạn subject ID bất biến trong phạm vi hệ thống; các thuộc tính đã kiểm chứng gắn với bản ghi này.
-5. **Credential:** mật khẩu, khóa passkey, khóa riêng, yếu tố MFA… được đăng ký và gắn với principal để dùng cho lần xác thực tiếp theo.
+1. **Claim:** "I am Nguyen A," "I own the domain `example.test`," or "I belong to organization X."
+2. **Evidence:** documents, records, confirmations from trusted sources, or mechanisms proving control over a resource that supports the claim.
+3. **Proofing/verification:** assessing whether the evidence is genuine, valid, still current, and connected to the requesting person/device.
+4. **Identity record and principal:** the application establishes an internal identifier, such as a system-immutable subject ID; verified attributes are attached to this record.
+5. **Credential:** password, passkey key, private key, MFA factor… registered and bound to the principal for future authentication.
 
-| Thuật ngữ | Ví dụ | Không nên suy diễn |
+| Term | Example | What NOT to infer |
 | --- | --- | --- |
-| Identifier | User ID nội bộ, email, số tài khoản, subject ID của IdP | Identifier tự nó là bằng chứng người dùng sở hữu danh tính |
-| Self-asserted attribute | Họ tên người dùng tự nhập | Dữ liệu đã được cơ quan có thẩm quyền xác nhận |
-| Identity evidence | Giấy tờ hợp lệ, xác nhận từ nguồn đăng ký, bằng chứng kiểm soát tên miền | Mọi thuộc tính trong bằng chứng đều đúng mãi mãi |
-| Authenticator / credential | Passkey, mật khẩu, khóa riêng gắn với tài khoản | Credential tự chứng minh tên pháp lý của người đang dùng |
-| Authentication assertion | Xác nhận từ IdP rằng một subject vừa đăng nhập | Ứng dụng được phép bỏ qua kiểm tra issuer, audience và ngữ cảnh |
-| Principal | Định danh ứng dụng dùng sau khi xác thực thành công | Principal đương nhiên có quyền với mọi tài nguyên |
+| Identifier | Internal user ID, email, account number, IdP subject ID | That the identifier itself proves the user owns the identity |
+| Self-asserted attribute | Full name entered by the user | That the data has been confirmed by an authoritative party |
+| Identity evidence | Valid ID document, registry confirmation, proof of domain control | That every attribute in the evidence remains true forever |
+| Authenticator / credential | Passkey, password, private key bound to account | That the credential itself proves the legal name of the user |
+| Authentication assertion | Confirmation from an IdP that a subject just logged in | That the app may skip checking issuer, audience, and context |
+| Principal | Identifier used by the app after successful authentication | That the principal inherently has access to every resource |
 
-**Ví dụ:** Người dùng đăng ký bằng email rồi nhấp liên kết xác minh. Hệ thống có bằng chứng rằng người dùng *đã có khả năng truy cập hộp thư trong thời điểm xác minh*. Điều đó chưa chứng minh họ tên, tuổi, địa chỉ cư trú hoặc tư cách đại diện công ty. Nếu ứng dụng chỉ là diễn đàn, độ tin cậy đó có thể đủ; nếu cung cấp dịch vụ tài chính chịu quy định, yêu cầu bằng chứng sẽ khác.
+**Example:** A user signs up with an email and clicks a verification link. The system has evidence that the user *could access the mailbox at the time of verification*. That does not prove their full name, age, residential address, or company representative status. If the app is just a forum, that level of trust may suffice; if it provides regulated financial services, evidence requirements will differ.
 
-## 3. Các nhóm bằng chứng thường gặp
+## 3. Common groups of evidence
 
-Không có một loại bằng chứng “mạnh nhất” cho mọi tuyên bố. Việc chọn loại nào phụ thuộc thuộc tính cần thiết lập, nguồn tin cậy và rủi ro của thao tác.
+There is no single "strongest" evidence type for all claims. Selection depends on the attributes to establish, trusted sources, and operation risk.
 
-| Nhóm bằng chứng | Ví dụ | Tuyên bố thường hỗ trợ | Giới hạn, điểm cần kiểm tra |
+| Evidence group | Examples | Claims typically supported | Limits and checks required |
 | --- | --- | --- | --- |
-| Giấy tờ do bên có thẩm quyền cấp | Căn cước, hộ chiếu, giấy phép phù hợp | Tên, ngày sinh, một số thuộc tính pháp lý | Giả mạo/chỉnh sửa; giấy tờ thật nhưng bị đánh cắp; hết hạn; dữ liệu không khớp |
-| Bản ghi hoặc xác nhận từ nguồn đáng tin | Cơ sở dữ liệu đăng ký, nhà cung cấp dịch vụ có thẩm quyền | Thuộc tính hiện hành, tư cách pháp lý | Quyền truy cập, độ cập nhật, phạm vi xác nhận, độ chính xác của bản ghi |
-| Bằng chứng kiểm soát kênh liên lạc | Email link, OTP gửi điện thoại | Khả năng kiểm soát email/số điện thoại trong một thời điểm | Chuyển tiếp, chiếm đoạt hộp thư, SIM swap; không chứng minh danh tính pháp lý |
-| Bằng chứng kiểm soát tài nguyên số | Thử thách DNS cho tên miền, chứng minh kiểm soát tài khoản nguồn | Quyền kiểm soát tài nguyên theo giao thức | Quyền kiểm soát có thể thay đổi; tài khoản bị xâm nhập; phải chống replay |
-| Chứng chỉ / xác nhận có chữ ký số | Chứng chỉ X.509, credential số từ issuer được tin | Các thuộc tính được issuer chứng nhận, quyền kiểm soát khóa tương ứng | Trust anchor, chain, thu hồi, thời hạn, subject mapping và phạm vi sử dụng |
-| Liên kết danh tính qua IdP | OIDC ID token, SAML assertion được xác minh | IdP khẳng định subject và thuộc tính theo hợp đồng tin cậy | Không phải mọi claim đều được proofing cùng mức; cần xác minh giao thức và issuer |
-| Tín hiệu hỗ trợ chống gian lận | Lịch sử thiết bị, tốc độ yêu cầu, IP, hành vi đáng ngờ | Ngữ cảnh và đánh giá rủi ro | Có thể sai lệch; không tự đủ để khẳng định danh tính một người |
+| Authoritative-issued documents | National ID, passport, appropriate license | Name, date of birth, certain legal attributes | Forgery/tampering; genuine document stolen; expiration; data mismatch |
+| Records or confirmations from trusted sources | Registry databases, authoritative service providers | Current attributes, legal status | Access rights, freshness, confirmation scope, record accuracy |
+| Communication channel control evidence | Email link, phone-delivered OTP | Ability to control email/phone at a point in time | Forwarding, mailbox takeover, SIM swap; does not prove legal identity |
+| Digital resource control evidence | DNS challenge for domain, proof of source-account control | Protocol-defined control of a resource | Control can change; compromised account; must prevent replay |
+| Digitally signed certificates / attestations | X.509 certificate, digital credential from trusted issuer | Issuer-attested attributes, control of corresponding key | Trust anchor, chain, revocation, expiration, subject mapping, and usage scope |
+| Federated identity via IdP | Verified OIDC ID token, SAML assertion | IdP asserts subject and attributes under trust contract | Not all claims are proofed equally; must verify protocol and issuer |
+| Fraud-prevention supporting signals | Device history, request velocity, IP, suspicious behavior | Context and risk scoring | Can be inaccurate; insufficient alone to assert a person's identity |
 
-Có hai phân biệt thường bị bỏ qua:
+Two distinctions are frequently overlooked:
 
-- **Nguồn cấp khác với người cung cấp:** ảnh chụp một giấy tờ “do cơ quan nhà nước cấp” nhưng do người dùng tự tải lên vẫn cần kiểm tra tính xác thực của tài liệu và liên hệ của nó với người gửi. Chỉ nhìn tên cơ quan in trên ảnh chưa đủ.
-- **Bằng chứng thuộc tính khác với bằng chứng sở hữu:** chứng minh một địa chỉ email đang được kiểm soát giúp xác nhận kênh liên lạc; chứng minh một con người là chủ sở hữu pháp lý của tài khoản có thể cần quy trình khác.
+- **Issuing source vs. presenter:** an image of a "government-issued document" uploaded by a user still requires verifying document authenticity and its link to the submitter. Reading the agency name printed on an image is not enough.
+- **Attribute evidence vs. ownership evidence:** proving control of an email confirms a communication channel; proving a human is the legal owner of an account may require a different workflow.
 
-Trong hệ thống hiện đại, các tín hiệu bổ trợ có thể hỗ trợ đánh giá gian lận nhưng không nên âm thầm biến thành định danh pháp lý đáng tin cậy.
+In modern systems, supporting signals can assist fraud assessment, yet should never silently turn into trusted legal identification.
 
-## 4. Đánh giá chất lượng bằng chứng theo từng chiều
+## 4. Evaluating evidence quality across dimensions
 
-“Có tài liệu” không đồng nghĩa “đã kiểm chứng”. Một thiết kế tốt cần ghi nhận bằng chứng đáp ứng **tuyên bố nào** và đã qua những phép kiểm tra nào.
+"Having a document" does not mean "verified." Good design records **which claim** the evidence supports and which checks it has passed.
 
-### 4.1. Nguồn gốc, tính xác thực và tính toàn vẹn
+### 4.1. Provenance, authenticity, and integrity
 
-- **Provenance (nguồn gốc):** ai phát hành bằng chứng, qua kênh nào, bên xác minh có lý do gì để tin nguồn đó?
-- **Authenticity (tính xác thực):** có dấu hiệu giả mạo, làm lại, nhân bản, hoặc nguồn phát hành không hợp lệ hay không?
-- **Integrity (tính toàn vẹn):** bằng chứng có bị sửa đổi sau khi phát hành không? Chữ ký số hợp lệ có thể giúp kiểm tra tính toàn vẹn và nguồn ký, nhưng chỉ khi khóa công khai và chuỗi tin cậy được xác minh đúng.
-- **Validity (hiệu lực):** tài liệu có còn hạn, bị thu hồi, thay thế hoặc không còn phù hợp với mục đích sử dụng?
+- **Provenance:** who issued the evidence, through what channel, and why should the verifier trust that source?
+- **Authenticity:** are there signs of forgery, alteration, cloning, or an invalid issuing source?
+- **Integrity:** was the evidence modified after issuance? A valid digital signature can verify integrity and signer provenance, provided the public key and trust chain are properly verified.
+- **Validity:** is the document unexpired, unrevoked, not superseded, and still fit for the intended purpose?
 
-Ví dụ, chứng chỉ TLS được ký hợp lệ chỉ hữu ích khi ứng dụng còn kiểm tra danh tính mong đợi, thời hạn, chuỗi tin cậy, trường mục đích sử dụng và trạng thái thu hồi nếu chính sách yêu cầu.
+For example, a validly signed TLS certificate is only useful when the application also checks expected identity, validity period, trust chain, key usage fields, and revocation status if policy requires.
 
-### 4.2. Ràng buộc bằng chứng với đúng chủ thể
+### 4.2. Binding evidence to the right subject
 
-Tài liệu **có thật** và người đang nộp tài liệu **là người có quyền dùng nó** là hai mệnh đề khác nhau. Trong identity proofing của con người, việc đối chiếu dữ liệu, ảnh chân dung, xác minh trực tiếp hoặc quy trình từ xa được thiết kế thích hợp có thể giúp đánh giá ràng buộc này. Tuy nhiên, nhận diện sinh trắc có sai số; việc dùng ảnh, video hoặc liveness cũng có thể bị tấn công bằng giả mạo và deepfake.
+Whether a document **is genuine** and whether the person submitting it **is authorized to use it** are two different propositions. In human identity proofing, matching data, portrait photos, in-person checks, or well-designed remote flows can help evaluate this binding. However, biometric recognition has error rates; photos, videos, or liveness checks can also be attacked with spoofing and deepfakes.
 
-Với danh tính máy/dịch vụ, ràng buộc thường là **chứng minh quyền kiểm soát private key** gắn với certificate/credential, rồi ánh xạ khóa hoặc subject sang dịch vụ được quản lý. Không được coi một certificate xuất hiện trong request nhưng chưa có bằng chứng sở hữu khóa là đã xác thực.
+For machine/service identities, binding typically means **proving control of the private key** paired with a certificate/credential, then mapping the key or subject to a managed service. Never treat a certificate appearing in a request without proof of key possession as authenticated.
 
-### 4.3. Độ mới, khả năng bị thu hồi và mức phù hợp
+### 4.3. Freshness, revocability, and fitness for purpose
 
-Một bằng chứng có thể đúng ở thời điểm cấp nhưng không còn đúng ở thời điểm dùng: tên miền đã chuyển chủ, nhân viên đã rời tổ chức, chứng chỉ đã bị thu hồi, số điện thoại đã chuyển sang người khác. Vì thế cần phân biệt:
+Evidence can be accurate at issuance yet no longer true at time of use: a domain changed owners, an employee left an organization, a certificate was revoked, or a phone number was transferred to someone else. Therefore, distinguish:
 
-- **Issued at:** lúc bằng chứng được phát hành.
-- **Verified at:** lúc hệ thống thực sự kiểm tra nó.
-- **Expires at / refresh by:** lúc bằng chứng, thuộc tính hoặc kết quả xác minh cần được xem xét lại.
-- **Revocation status:** trạng thái thu hồi khi cơ chế hỗ trợ.
-- **Permitted use:** phạm vi bên nhận và mục đích mà bằng chứng có giá trị.
+- **Issued at:** when the evidence was issued.
+- **Verified at:** when the system actually checked it.
+- **Expires at / refresh by:** when the evidence, attribute, or verification result must be revisited.
+- **Revocation status:** revocation state when supported by the mechanism.
+- **Permitted use:** scope of relying parties and purposes for which the evidence is valid.
 
-Đừng đặt quy tắc “bằng chứng cũ hơn N ngày thì sai” cho mọi loại bằng chứng; tuổi, rủi ro và yêu cầu quy định khác nhau theo thuộc tính và hệ thống. Độ mới của **identity proofing** cũng không đồng nhất với thời gian xác thực gần nhất của một session.
+Do not set a blanket rule like "evidence older than N days is invalid" across all evidence types; age, risk, and regulatory requirements vary by attribute and system. Freshness of **identity proofing** is also distinct from the most recent authentication time of a session.
 
-### 4.4. Tính độc lập và khả năng kiểm tra lại
+### 4.4. Independence and auditability
 
-Hai nguồn có vẻ khác nhau có thể cùng sao chép một dữ liệu sai ban đầu. Ví dụ, hai trang web dùng lại thông tin do một người tự khai không tạo thành hai bằng chứng độc lập. Khi thiết kế mức đảm bảo cao, cần quan tâm nguồn gốc thật sự, cách xác minh và khả năng kiểm tra lại từng kết luận, đồng thời chỉ thu thập dữ liệu thực sự cần thiết.
+Two seemingly distinct sources may both copy the same flawed initial record. For instance, two websites reusing self-reported data from one individual do not constitute two independent pieces of evidence. When designing high-assurance workflows, examine true provenance, verification methods, and auditability of each conclusion while collecting only necessary data.
 
-## 5. Quy trình từ bằng chứng đến hồ sơ danh tính
+## 5. Workflow from evidence to identity profile
 
-Một quy trình identity proofing thường có các bước sau. Việc đặt tên là **mô hình thiết kế tham khảo**, không phải yêu cầu mỗi sản phẩm phải triển khai nguyên xi:
+An identity proofing workflow commonly includes the following steps. The naming is a **reference design model**, not a requirement that every product implement it verbatim:
 
-1. **Xác định claim cần chứng minh:** ví dụ “người dùng đủ 18 tuổi” hay “dịch vụ kiểm soát hostname cụ thể”. Tránh thu thập toàn bộ hồ sơ khi chỉ cần xác nhận một thuộc tính.
-2. **Identity resolution:** phân giải, đối chiếu để hạn chế tạo bản ghi trùng hoặc gắn nhầm người. Cần xét rủi ro cả **false match** (gộp nhầm) lẫn **false non-match** (tách nhầm).
-3. **Thu thập evidence theo kênh an toàn:** chỉ định loại bằng chứng được chấp nhận, thông báo rõ mục đích, bảo vệ truyền nhận và hạn chế sao chép.
-4. **Evidence validation:** kiểm tra tính xác thực, toàn vẹn, hợp lệ và nguồn cấp.
-5. **Identity verification:** kiểm tra bằng chứng liên hệ với đúng chủ thể đang yêu cầu và claim cần xác nhận.
-6. **Ra quyết định:** chấp nhận, yêu cầu bằng chứng bổ sung, chuyển kiểm tra thủ công hoặc từ chối theo chính sách và mức rủi ro.
-7. **Tạo/cập nhật identity record:** gắn thuộc tính, trạng thái và nguồn xác nhận vào định danh nội bộ; ghi nhận thời điểm, kết quả, phiên bản chính sách.
-8. **Đăng ký credential và quản lý vòng đời:** liên kết passkey, mật khẩu/MFA hoặc cơ chế thích hợp với principal; xác minh lại khi có thay đổi nhạy cảm, phát hiện rủi ro hoặc hết thời gian tin cậy.
+1. **Identify the claim to prove:** e.g., "user is at least 18 years old" or "service controls a specific hostname." Avoid collecting a whole dossier when only one attribute needs confirmation.
+2. **Identity resolution:** resolve and match to prevent duplicate records or mis-attaching to the wrong person. Account for both **false match** (wrongly merging) and **false non-match** (wrongly splitting) risks.
+3. **Collect evidence over a secure channel:** specify accepted evidence types, clearly state purpose, protect transit, and restrict copying.
+4. **Evidence validation:** check authenticity, integrity, validity, and issuing source.
+5. **Identity verification:** check that the evidence connects to the exact requesting subject and target claim.
+6. **Make a decision:** accept, request additional evidence, escalate to manual review, or reject per policy and risk level.
+7. **Create/update identity record:** attach attributes, status, and confirmation source to the internal identifier; record timestamp, outcome, and policy version.
+8. **Credential registration and lifecycle management:** bind passkey, password/MFA, or suitable mechanism to the principal; re-verify on sensitive changes, detected risk, or trust expiration.
 
 ~~~mermaid
 flowchart TD
-    A[Claim danh tính cần chứng minh] --> B[Chọn evidence theo rủi ro]
-    B --> C[Thu thập và kiểm tra kênh]
-    C --> D[Validation: nguồn, toàn vẹn, hiệu lực]
-    D --> E{Evidence hợp lệ?}
-    E -- Không --> R[Từ chối hoặc yêu cầu bổ sung]
-    E -- Có --> F[Verification: gắn đúng chủ thể]
-    F --> G{Đủ tin cậy cho mục đích?}
-    G -- Chưa --> H[Kiểm tra thêm hoặc review thủ công]
-    G -- Có --> I[Identity record + provenance]
-    I --> J[Đăng ký/binding credential]
-    J --> K[Xác thực về sau bằng credential]
-    K --> L[Session/token + kiểm tra authorization]
+    A[Identity claim to prove] --> B[Select evidence based on risk]
+    B --> C[Collect and secure channel]
+    C --> D[Validation: source, integrity, validity]
+    D --> E{Evidence valid?}
+    E -- No --> R[Reject or request more]
+    E -- Yes --> F[Verification: bind to right subject]
+    F --> G{Trusted enough for purpose?}
+    G -- Not yet --> H[Further checks or manual review]
+    G -- Yes --> I[Identity record + provenance]
+    I --> J[Credential registration/binding]
+    J --> K[Subsequent authentication via credential]
+    K --> L[Session/token + authorization check]
 ~~~
 
-**Điểm quyết định quan trọng:** bằng chứng có thể đã qua validation nhưng verification vẫn thất bại. Một hộ chiếu thật bị người khác đánh cắp không làm người cầm hộ chiếu tự động trở thành chủ thể của hồ sơ.
+**Critical decision point:** evidence can pass validation while verification still fails. A genuine passport stolen by someone else does not automatically make the bearer the subject of the profile.
 
-## 6. Mô hình dữ liệu: lưu kết luận và nguồn xác minh
+## 6. Data model: storing conclusions and verification sources
 
-Một hệ thống nên tách **bằng chứng thô**, **kết quả kiểm tra**, **thuộc tính đã xác minh** và **credential xác thực**. Ví dụ TypeScript dưới đây chỉ mô tả **hợp đồng nội bộ**, không phải API hoặc định dạng chuẩn:
+A system should separate **raw evidence**, **verification results**, **verified attributes**, and **authentication credentials**. The TypeScript example below describes an **internal contract** only, not a standard API or format:
 
 ~~~ts
 type EvidenceKind =
@@ -137,9 +137,9 @@ type EvidenceKind =
   | "issuer_attestation";
 
 type EvidenceResult = {
-  evidenceId: string; // Mã tham chiếu, không chứa dữ liệu giấy tờ
+  evidenceId: string; // Reference ID, does not contain document data
   kind: EvidenceKind;
-  claim: string; // Ví dụ: "control:domain:example.test"
+  claim: string; // Example: "control:domain:example.test"
   issuerOrSource: string;
   validatedAt: string;
   boundToSubjectAt?: string;
@@ -150,14 +150,14 @@ type EvidenceResult = {
 };
 
 type IdentityRecord = {
-  subjectId: string; // Định danh nội bộ ổn định trong phạm vi hệ thống
+  subjectId: string; // Stable internal identifier within system scope
   verifiedAttributes: Record<string, unknown>;
   evidenceReferences: string[];
   identityProofingStatus: "unverified" | "partial" | "verified";
 };
 ~~~
 
-Ví dụ, dữ liệu kết luận có thể được lưu như sau:
+For example, concluded data might be stored as follows:
 
 ~~~json
 {
@@ -170,102 +170,102 @@ Ví dụ, dữ liệu kết luận có thể được lưu như sau:
 }
 ~~~
 
-Trong ví dụ này, **partial** chỉ biểu thị rằng ứng dụng đã kiểm chứng một phần thuộc tính theo **chính sách nội bộ**. Nó không phải mức assurance chuẩn hóa và tuyệt đối không được diễn giải thành “đã xác minh danh tính pháp lý”.
+In this example, **`partial`** merely indicates that the application verified a subset of attributes under **internal policy**. It is not a standardized assurance level and must never be interpreted as "legally identity-proofed."
 
-Lưu ý thiết kế:
+Design notes:
 
-- Chỉ đặt **kết quả và tham chiếu** trong hồ sơ nghiệp vụ khi có thể; tài liệu/ảnh hoặc dữ liệu sinh trắc cần khu vực lưu trữ riêng với kiểm soát truy cập chặt chẽ, thời hạn giữ và chính sách xóa.
-- Không lưu mật khẩu, private key, OTP hoặc mã khôi phục dưới dạng bằng chứng danh tính; chúng thuộc cơ chế xác thực và quản lý bí mật.
-- Bản ghi cần biết **claim nào** được xác minh, **bởi nguồn nào**, **theo chính sách nào**, **vào thời điểm nào** và **còn hiệu lực không**, thay vì chỉ có cờ boolean như “verified”.
-- Trạng thái xác minh không tự cấp quyền quản trị. Hệ thống authorization vẫn phải xét principal, resource, action và policy tại thời điểm yêu cầu.
+- Store only **outcomes and references** in business profiles whenever possible; raw documents/images or biometric data require separate storage with strict access controls, retention periods, and deletion policies.
+- Never store passwords, private keys, OTPs, or recovery codes as identity evidence; those belong to authentication and secret management.
+- Records must indicate **which claim** was verified, **by which source**, **under which policy**, **at what time**, and **whether it remains valid**, instead of a bare boolean like `"verified"`.
+- Verification status does not automatically grant administrative rights. Authorization must still evaluate principal, resource, action, and policy at request time.
 
-## 7. Phân biệt mức đảm bảo danh tính với mức đảm bảo xác thực
+## 7. Distinguishing identity assurance from authentication assurance
 
-Các khung như **NIST SP 800-63** phân biệt nhóm yêu cầu liên quan đến kiểm chứng danh tính (*identity proofing / identity assurance*) và nhóm yêu cầu liên quan đến xác thực (*authentication assurance*). Đơn vị triển khai cần xem phiên bản tiêu chuẩn và quy định áp dụng, thay vì tự gán nhãn bảo đảm cho một giao thức hay tài liệu.
+Frameworks such as **NIST SP 800-63** distinguish requirements for identity proofing (*identity assurance*) from requirements for authentication (*authentication assurance*). Implementers should consult the applicable standard version and regulations rather than arbitrarily assigning assurance labels to a protocol or document.
 
-Một số tình huống giúp thấy rõ sự độc lập này:
+Several scenarios illustrate this independence:
 
-| Tình huống | Điều đã biết về danh tính | Điều đã biết về lần đăng nhập |
+| Scenario | What is known about identity | What is known about the login event |
 | --- | --- | --- |
-| Tài khoản diễn đàn ẩn danh dùng passkey | Chỉ biết định danh nội bộ; có thể chưa có họ tên thật | Có bằng chứng quyền kiểm soát khóa gắn với account; passkey hỗ trợ chống phishing |
-| Hồ sơ khách hàng đã được identity proofing kỹ nhưng đăng nhập bằng mật khẩu yếu | Đã xác minh một tập thuộc tính danh tính theo chính sách | Lần xác thực hiện tại có thể chưa đạt yêu cầu bảo vệ tài khoản |
-| Người dùng vào ứng dụng bằng SSO OIDC | Có assertion về subject và các claim IdP cung cấp | Phụ thuộc phương thức, thời điểm xác thực và chính sách IdP; ứng dụng phải xác minh token |
-| Dịch vụ dùng mTLS với chứng chỉ hợp lệ | Danh tính workload/chủ thể được ánh xạ qua hệ PKI | Bên kia đã chứng minh quyền kiểm soát khóa tương ứng trong handshake, nếu kiểm tra đúng |
+| Anonymous forum account using passkey | Only internal identifier known; legal name may be absent | Evidence of control over key bound to account; passkey aids phishing resistance |
+| Thoroughly identity-proofed customer profile logging in with weak password | Set of identity attributes verified per policy | Current authentication event may fall short of account protection needs |
+| User enters application via OIDC SSO | Assertion about subject and IdP-provided claims | Depends on method, auth time, and IdP policy; app must verify token |
+| Service using mTLS with valid certificate | Workload/subject identity mapped via PKI | Peer proved control of corresponding key in handshake, if properly checked |
 
-**Passkey:** WebAuthn giúp relying party xác minh rằng thiết bị/authenticator kiểm soát khóa riêng đã đăng ký, cùng sự ràng buộc với RP ID, origin, challenge và các cờ theo chính sách. Điều này giúp chống phishing và replay của thử thách, nhưng **không tự chứng minh tên, ngày sinh hoặc tư cách pháp lý**.
+**Passkey:** WebAuthn lets a relying party verify that a device/authenticator controls a registered private key, along with bindings to RP ID, origin, challenge, and policy flags. This defends against phishing and challenge replay, yet **does not inherently prove name, date of birth, or legal status**.
 
-**ID token:** OIDC ID token là assertion từ issuer đến client, cần kiểm tra chữ ký, issuer, audience, thời hạn và ràng buộc phiên/yêu cầu như nonce khi áp dụng. Claim email được đánh dấu verified trong một hệ IdP thường chỉ có ý nghĩa về **cách IdP xác minh email theo hợp đồng của IdP**. Không tự nâng nó thành chứng nhận pháp lý hoặc dùng ID token như access token cho API.
+**ID token:** an OIDC ID token is an assertion from issuer to client, requiring verification of signature, issuer, audience, expiration, and session/request bindings like nonce when applicable. An email claim marked verified in an IdP usually only reflects **how the IdP verified the email under its contract**. Do not elevate it into legal certification or use an ID token as an API access token.
 
-**Chứng chỉ:** X.509 có thể chứa danh tính hoặc thuộc tính theo PKI, nhưng chỉ khi hệ thống tin đúng CA, xác minh chain, key usage, thời hạn, thu hồi và ánh xạ subject phù hợp. Một chứng chỉ không mặc nhiên xác lập quyền truy cập đến tài nguyên cụ thể.
+**Certificates:** X.509 certificates can carry identity or attributes under PKI, yet only when the system trusts the right CA, checks the chain, key usage, validity period, revocation, and appropriate subject mapping. A certificate does not automatically grant access to a specific resource.
 
-**MFA:** Thêm OTP hoặc yếu tố sinh trắc vào lần đăng nhập có thể nâng độ chắc chắn về kiểm soát credential theo chính sách, nhưng không tự làm tăng độ tin cậy của thuộc tính danh tính vốn chưa được kiểm chứng.
+**MFA:** adding an OTP or biometric factor to login increases confidence in credential control per policy, yet does not retroactively increase trust in unverified identity attributes.
 
-## 8. Ba kịch bản thiết kế thực tế
+## 8. Three practical design scenarios
 
-### 8.1. Đăng ký tài khoản học tập với email
+### 8.1. Learning account registration with email
 
-**Mục tiêu:** xác lập tài khoản duy nhất và có kênh liên lạc kiểm soát được.
+**Goal:** establish a unique account with a controlled contact channel.
 
-1. Người dùng nhập email và yêu cầu đăng ký.
-2. Server tạo thử thách ngẫu nhiên, một lần, có thời hạn; gửi qua email, áp dụng giới hạn yêu cầu.
-3. Người dùng xác nhận thử thách trong ngữ cảnh flow đã được ràng buộc; server tiêu thụ thử thách để chống replay.
-4. Hệ thống đánh dấu **email được xác minh tại thời điểm T**, cấp subject ID nội bộ và cho đăng ký passkey hoặc phương thức đăng nhập.
-5. Nếu người dùng đổi email, hệ thống yêu cầu kiểm tra lại email mới và có thể xác thực lại phiên cũ theo mức rủi ro.
+1. User enters email and requests registration.
+2. Server generates a random, single-use, time-limited challenge; sends it via email with rate limiting applied.
+3. User confirms the challenge within the bound flow context; server consumes the challenge to prevent replay.
+4. System marks **email verified at time T**, issues an internal subject ID, and allows registering a passkey or login method.
+5. If the user changes email, the system requires re-verifying the new email and may re-authenticate old sessions based on risk.
 
-**Kết luận đúng:** người dùng chứng minh đã kiểm soát mailbox vào thời điểm xác minh. Không nên hiện trạng thái “Đã xác minh danh tính pháp lý” chỉ nhờ email.
+**Accurate conclusion:** the user proved control of the mailbox at verification time. Do not display "Legal identity verified" based solely on email.
 
-### 8.2. Nền tảng phải kiểm chứng thuộc tính pháp lý
+### 8.2. Platform requiring legal attribute proofing
 
-**Mục tiêu:** ví dụ phải xác nhận tên và tuổi theo chính sách nghiệp vụ hoặc yêu cầu pháp luật áp dụng.
+**Goal:** e.g., must verify name and age per business policy or applicable regulation.
 
-- Hệ thống chọn nguồn chứng cứ phù hợp: giấy tờ hoặc cơ sở dữ liệu/nhà cung cấp xác minh được chấp nhận.
-- Kiểm tra tài liệu và nguồn cấp, đồng thời xác minh người cung cấp có liên hệ hợp lệ với danh tính đó.
-- Xử lý trường hợp hồ sơ không khớp hoặc nghi gian lận bằng bước bổ sung/kiểm tra thủ công, cùng quy trình khiếu nại có thể kiểm soát.
-- Chỉ lưu các thuộc tính cần thiết (ví dụ kết quả “đủ tuổi” nếu đó là điều nghiệp vụ cần), provenance, thời điểm kiểm chứng và kết quả; bảo vệ/xóa dữ liệu gốc theo quy định và thời hạn áp dụng.
-- Sau khi proofing, người dùng vẫn phải đăng ký credential và xác thực cho các lần truy cập tiếp theo.
+- System selects suitable evidence sources: documents or accepted verification databases/providers.
+- Validates the document and issuing source, while verifying the presenter has a legitimate link to that identity.
+- Handles mismatches or suspected fraud with additional checks/manual review, alongside an auditable appeals process.
+- Stores only required attributes (e.g., an "of age" result if that is what the business needs), provenance, verification time, and outcome; protects/deletes raw source data per applicable rules and retention limits.
+- After proofing, the user still registers credentials and authenticates on subsequent visits.
 
-**Rủi ro nổi bật:** giấy tờ giả, giấy tờ thật bị đánh cắp, ghép mặt, deepfake, sai sót đối chiếu và nhân viên xử lý nhầm. Không một tín hiệu đơn lẻ nào bảo đảm loại bỏ hết các rủi ro này.
+**Notable risks:** forged documents, stolen genuine documents, face swapping, deepfakes, matching errors, and staff mistakes. No single signal eliminates all these risks.
 
-### 8.3. Định danh dịch vụ nội bộ bằng mTLS
+### 8.3. Internal service identification with mTLS
 
-**Mục tiêu:** service A chỉ chấp nhận kết nối từ service B đã đăng ký.
+**Goal:** service A accepts connections only from registered service B.
 
-1. Hạ tầng cấp chứng chỉ phù hợp cho workload B qua một quy trình cấp phát có xác thực.
-2. A hoặc gateway kiểm tra chain, validity, mục đích sử dụng, tên workload mong đợi, thu hồi theo thiết kế và chứng minh sở hữu private key trong TLS.
-3. Subject/SAN đã được xác minh được ánh xạ tới principal nội bộ, ví dụ “inventory-reader”.
-4. Authorization kiểm tra principal đó có được gọi endpoint và tài nguyên cụ thể hay không.
-5. Khi B rời cụm hoặc bị thay thế, hệ thống cần quản lý vòng đời chứng chỉ và quyền liên quan.
+1. Infrastructure issues an appropriate certificate to workload B via an authenticated issuance flow.
+2. A or its gateway verifies chain, validity, key usage, expected workload name, revocation per design, and proof of private key possession in TLS.
+3. Verified Subject/SAN is mapped to an internal principal, e.g., `"inventory-reader"`.
+4. Authorization checks whether that principal may call the specific endpoint and resource.
+5. When B leaves the cluster or is replaced, the system must manage certificate lifecycle and associated permissions.
 
-Chứng chỉ ở đây là bằng chứng về danh tính workload trong hệ PKI được tin cậy; không phải chứng cứ về danh tính pháp lý của một nhân viên vận hành B.
+Here, the certificate is evidence of workload identity within a trusted PKI; it is not evidence of the legal identity of an engineer operating B.
 
-## 9. Threat model: bằng chứng có thể bị tấn công thế nào?
+## 9. Threat model: how can evidence be attacked?
 
-| Mối đe dọa | Tình huống | Kiểm soát cần cân nhắc |
+| Threat | Scenario | Controls to consider |
 | --- | --- | --- |
-| Giả mạo hoặc sửa bằng chứng | Ảnh giấy tờ chỉnh sửa; metadata bị can thiệp | Kiểm tra nguồn và tính toàn vẹn; xác minh với hệ thống phát hành khi có cơ sở và quyền |
-| Dùng bằng chứng thật của người khác | Tài liệu đánh cắp, dữ liệu rò rỉ | Quy trình ràng buộc đúng người với evidence; kiểm tra rủi ro, xử lý sai khác |
-| Replay | Dùng lại email link, OTP, response WebAuthn, đoạn video cũ | Nonce/challenge có hạn, gắn phiên/giao dịch, tiêu thụ một lần khi cần |
-| Phishing hoặc chiếm đoạt kênh | Kẻ xấu kiểm soát mailbox/OTP hoặc trang IdP giả | Passkey/WebAuthn khi phù hợp, xác minh origin/issuer, cảnh báo thay đổi thông tin |
-| Giả mạo xác nhận liên kết | Ghép account nội bộ với tài khoản IdP có email trùng | Ràng buộc theo cặp issuer + subject và quy trình linking có xác thực/đồng ý |
-| Tự khai gian thuộc tính | Người dùng sửa tuổi hoặc vai trò trong request | Chỉ tin dữ liệu đã kiểm chứng từ bên có thẩm quyền, không tin giá trị client gửi |
-| Deepfake hoặc giả sinh trắc | Video/ảnh giả vượt kiểm tra nhận diện | Nhiều lớp kiểm tra, đánh giá sai số, review thủ công, cập nhật phòng thủ |
-| Nguồn tin cậy bị xâm nhập hoặc lỗi | IdP phát sai claim, CA cấp sai chứng chỉ | Giới hạn trust anchor, kiểm toán nguồn, chính sách thu hồi và phản ứng sự cố |
-| Lạm dụng quy trình phục hồi | Dùng email reset hoặc recovery yếu để chiếm tài khoản proofed | Chính sách recovery tương xứng, step-up, thông báo và thu hồi phiên |
+| Forging or altering evidence | Edited ID image; tampered metadata | Verify source and integrity; validate against issuing system when authorized |
+| Using someone else's real evidence | Stolen documents, leaked data | Workflow binding the right person to the evidence; risk checks, mismatch handling |
+| Replay | Reusing email link, OTP, WebAuthn response, or old video clip | Expiring nonce/challenge, session/transaction binding, single-use consumption |
+| Phishing or channel hijack | Attacker controls mailbox/OTP or fake IdP page | Passkey/WebAuthn where suitable, verify origin/issuer, alert on info changes |
+| Forging link confirmation | Attaching internal account to an IdP account with matching email | Bind by issuer + subject pair and require authenticated/consented linking flow |
+| Self-asserting false attributes | User edits age or role in request | Trust only verified data from authoritative sources, never client-sent values |
+| Deepfake or biometric spoofing | Fake video/photo bypassing recognition check | Layered checks, error-rate evaluation, manual review, updated defenses |
+| Compromised or faulty trust source | IdP issues wrong claim, CA mis-issues certificate | Limit trust anchors, audit sources, revocation policies, and incident response |
+| Abusing recovery flows | Using email reset or weak recovery to take over a proofed account | Commensurate recovery policy, step-up, alerts, and session revocation |
 
-Tấn công không chỉ nhằm đánh cắp bằng chứng. Một đối thủ có thể lợi dụng các **đường vòng**, ví dụ đăng ký lại passkey, đổi email, tự ghép danh tính liên kết hoặc khôi phục tài khoản bằng phương thức yếu hơn luồng đăng nhập thông thường.
+Attacks do not solely target stealing evidence. An adversary may exploit **bypasses**, such as re-registering a passkey, changing an email, self-attaching a federated identity, or recovering an account through a method weaker than standard login.
 
-## 10. Liên kết danh tính và khôi phục tài khoản
+## 10. Identity linking and account recovery
 
-Trong federation, ứng dụng có thể gặp hai assertion cùng email nhưng với **issuer khác nhau**. Hai assertion đó không tự động chỉ cùng một người. Khóa liên kết an toàn thường cần cặp **issuer + subject** đã kiểm chứng; liên kết với tài khoản nội bộ phải dựa vào một quy trình phù hợp, chẳng hạn người dùng đã đăng nhập tài khoản hiện có và xác thực thêm khi cần.
+In federation, an application may encounter two assertions with the same email yet **different issuers**. Those two assertions do not automatically refer to the same person. Safe linking keys typically require a verified **issuer + subject** pair; linking to an internal account must rely on a proper workflow, such as the user already being signed into the existing account and re-authenticating when needed.
 
-Ví dụ sai về tư duy:
+Flawed reasoning example:
 
 ~~~text
 if idp.email == existingAccount.email:
     attachNewIdentity(existingAccount)
 ~~~
 
-Tư duy phù hợp hơn là:
+Better reasoning:
 
 ~~~text
 validateFederationAssertion()
@@ -279,53 +279,53 @@ if linkingRequested:
     recordAuditEvent()
 ~~~
 
-Đây là **pseudocode**, không phải mã triển khai hoàn chỉnh. Cách liên kết và yêu cầu bảo vệ cụ thể phụ thuộc mô hình đe dọa.
+This is **pseudocode**, not complete implementation code. Specific linking mechanisms and safeguards depend on the threat model.
 
-Với khôi phục tài khoản, một email reset hoặc mã khôi phục chứng minh **quyền điều khiển một kênh/phương thức khôi phục**, không nhất thiết đạt cùng mức chắc chắn với lần identity proofing ban đầu. Trước khi cho phép thay đổi credential quan trọng, hệ thống cần xét rủi ro chiếm đoạt tài khoản và bảo vệ tương xứng: giới hạn thử, challenge một lần, thời hạn ngắn, thông báo qua kênh cũ nếu khả thi, luân chuyển/thu hồi phiên và token, cùng review thủ công cho trường hợp nhạy cảm.
+For account recovery, a password reset email or recovery code proves **control of a recovery channel/method**, not necessarily the same level of certainty as initial identity proofing. Before allowing changes to critical credentials, the system must weigh account-takeover risk and protect accordingly: attempt limits, single-use challenges, short expiration, notifications via old channels where feasible, session/token rotation/revocation, and manual review for sensitive cases.
 
-Nếu có sự kiện nghi gian lận hoặc thay đổi thuộc tính quan trọng (đổi tên pháp lý, thay tư cách tổ chức), ứng dụng cũng cần quy tắc **re-proofing** hoặc xác minh lại từng claim. Không nên xem việc đã được proofing một lần là đủ cho toàn bộ vòng đời danh tính.
+If suspected fraud occurs or key attributes change (legal name change, organizational status change), the application also needs **re-proofing** or claim re-verification rules. Proofing once at registration should not be assumed valid for the entire identity lifecycle.
 
-## 11. Quyền riêng tư và trách nhiệm vận hành
+## 11. Privacy and operational responsibility
 
-Bằng chứng danh tính có thể bao gồm dữ liệu nhạy cảm: số giấy tờ, địa chỉ, ảnh khuôn mặt, ngày sinh. Kiểm chứng danh tính tốt phải đồng thời quản lý nguy cơ lộ lọt và dùng sai dữ liệu.
+Identity evidence may include sensitive data: document numbers, addresses, facial images, dates of birth. Sound identity proofing must simultaneously manage leakage and misuse risks.
 
-1. **Tối thiểu hóa:** chỉ xin thuộc tính cần cho quyết định. Nếu chỉ cần điều kiện “trên 18 tuổi”, cân nhắc lưu kết quả xác nhận thay vì toàn bộ ảnh giấy tờ khi hợp pháp và phù hợp mục đích.
-2. **Mục đích và minh bạch:** thông báo rõ lý do thu thập, bên xử lý và cách sử dụng; có cơ sở xử lý dữ liệu phù hợp quy định áp dụng.
-3. **Bảo vệ dữ liệu:** mã hóa khi truyền và lưu, phân quyền, ghi audit truy cập, giới hạn truy xuất của nhân viên và nhà cung cấp.
-4. **Vòng đời dữ liệu:** đặt thời hạn giữ, cơ chế xóa hoặc ẩn danh khi thích hợp; không kéo dài thời hạn lưu dữ liệu gốc chỉ vì dễ debug.
-5. **Chống rò rỉ qua vận hành:** không đưa ảnh giấy tờ, OTP, passkey assertion, ID token thô hoặc thuộc tính nhạy cảm vào log, URL, thông báo lỗi hay công cụ phân tích.
-6. **Quy trình xử lý ngoại lệ:** có cơ chế sửa sai, kiểm tra thủ công và đánh giá tỷ lệ nhận nhầm/từ chối nhầm; hạn chế phân biệt đối xử do chất lượng dữ liệu hoặc thuật toán.
-7. **Giảm tin cậy bên thứ ba không cần thiết:** nếu thuê nhà cung cấp proofing, cần biết họ xác minh claim gì, phương pháp và giới hạn nào; không tự nâng nhãn “verified” của họ thành mức đảm bảo cao nhất.
+1. **Minimization:** request only attributes required for the decision. If only `"over 18"` is needed, consider storing the confirmation result rather than full ID images when lawful and fit for purpose.
+2. **Purpose and transparency:** clearly communicate why data is collected, who processes it, and how it is used; ensure an appropriate lawful processing basis.
+3. **Data protection:** encrypt in transit and at rest, enforce access controls, audit access, and restrict staff and vendor retrieval.
+4. **Data lifecycle:** set retention limits, deletion, or anonymization mechanisms as appropriate; do not extend raw data retention just for debugging convenience.
+5. **Prevent operational leaks:** never place ID images, OTPs, passkey assertions, raw ID tokens, or sensitive attributes into logs, URLs, error messages, or analytics tools.
+6. **Exception handling:** provide error correction, manual review, and false-match/false-rejection monitoring; mitigate discrimination arising from data quality or algorithmic bias.
+7. **Avoid unnecessary third-party trust:** when engaging a proofing vendor, understand which claims they verify, their methods, and their limits; do not automatically treat their `"verified"` label as maximum assurance.
 
-Những cơ chế hỗ trợ **tiết lộ có chọn lọc** trong hệ credential số có thể giúp chứng minh một thuộc tính mà không cần tiết lộ toàn bộ hồ sơ. Tuy nhiên, chữ ký, freshness, trạng thái thu hồi, holder binding và sự chấp nhận của verifier vẫn phải được kiểm tra; định dạng “verifiable” không tự bảo đảm nội dung đúng hoặc bên phát hành đáng tin.
+Mechanisms supporting **selective disclosure** in digital credentials can help prove an attribute without revealing an entire dossier. Even then, signatures, freshness, revocation status, holder binding, and verifier acceptance must still be checked; a `"verifiable"` format does not by itself guarantee truthful content or a trustworthy issuer.
 
-## 12. Checklist kiểm tra thiết kế bằng chứng danh tính
+## 12. Checklist for reviewing identity evidence design
 
-| Câu hỏi khi review | Dấu hiệu thiết kế đúng |
+| Review question | Sign of proper design |
 | --- | --- |
-| Hệ thống muốn xác minh **claim cụ thể** nào? | Mỗi yêu cầu evidence gắn với mục đích, không thu thập thừa |
-| Evidence hỗ trợ chính xác điều gì? | Không suy từ “email verified” sang “họ tên verified” |
-| Ai phát hành và vì sao nguồn đó đáng tin? | Issuer/provenance và phạm vi tin cậy được mô tả rõ |
-| Evidence có thật, toàn vẹn, còn hạn không? | Validation bao gồm hiệu lực, chữ ký/nguồn và trạng thái thu hồi khi cần |
-| Đã gắn bằng chứng với đúng chủ thể chưa? | Có bước verification/holder binding riêng |
-| Bằng chứng có thể bị dùng lại hoặc giả mạo không? | Challenge gắn flow, có TTL và chống replay theo giao thức |
-| Kết quả được lưu thế nào? | Có kết luận theo claim, nguồn, thời điểm, policy; dữ liệu gốc được giới hạn |
-| Khi IdP, email hoặc tài khoản thay đổi thì sao? | Có chính sách account linking, re-proofing, recovery và thu hồi |
-| Mức proofing có bị nhầm với mức authentication? | Hồ sơ danh tính và phiên/MFA được đánh giá theo hai cơ chế riêng |
-| Có xử lý false match, false rejection và gian lận? | Có đường review, sửa sai và audit an toàn |
-| Bên nhận có thể tin assertion/token đến mức nào? | Xác minh issuer, audience, signature, thời hạn, ngữ cảnh và quyền |
-| Quyền riêng tư đã được kiểm soát chưa? | Tối thiểu hóa, bảo vệ, giới hạn lưu giữ, phân quyền và cơ sở xử lý |
+| Which **specific claim** does the system want to verify? | Every evidence request ties to a purpose, with no over-collection |
+| What exactly does the evidence support? | Does not infer "legal name verified" from "email verified" |
+| Who issued it and why is that source trusted? | Issuer/provenance and trust scope are clearly documented |
+| Is the evidence genuine, intact, and unexpired? | Validation covers validity, signature/source, and revocation status where needed |
+| Is the evidence bound to the right subject? | Dedicated verification/holder-binding step exists |
+| Can the evidence be reused or forged? | Flow-bound challenge with TTL and protocol-level anti-replay |
+| How is the outcome stored? | Conclusion recorded per claim, source, time, policy; raw data restricted |
+| What happens when IdP, email, or account changes? | Policies exist for account linking, re-proofing, recovery, and revocation |
+| Is proofing level confused with authentication level? | Identity profile and session/MFA are evaluated via two separate mechanisms |
+| Are false matches, false rejections, and fraud handled? | Safe review path, correction flow, and auditing exist |
+| How far can a receiver trust assertions/tokens? | Verify issuer, audience, signature, expiration, context, and permissions |
+| Is privacy properly controlled? | Minimization, protection, retention limits, access control, and processing basis |
 
-### Ba câu hỏi luyện tập
+### Three practice questions
 
-**Tình huống A:** Một người đăng nhập bằng passkey và thay đổi trường “họ tên” trong trang hồ sơ. Hệ thống có thể tuyên bố họ tên đã được kiểm chứng không? **Không**, trừ khi có quy trình identity proofing độc lập xác nhận thuộc tính ấy. Passkey chỉ giúp xác thực quyền kiểm soát khóa của tài khoản.
+**Scenario A:** A user logs in with a passkey and edits the "full name" field on their profile page. Can the system declare the full name verified? **No**, unless an independent identity proofing process confirms that attribute. A passkey only authenticates control of the account's key.
 
-**Tình huống B:** Hai IdP gửi về cùng email và đều cho biết người dùng đã đăng nhập thành công. Có được tự gộp hai subject không? **Không**. Cần xác thực assertion của từng issuer, kiểm tra subject và áp dụng flow liên kết danh tính được cho phép.
+**Scenario B:** Two IdPs return the same email and both report the user logged in successfully. Should the two subjects be merged automatically? **No.** Each issuer's assertion must be verified, subjects checked, and an authorized identity-linking flow applied.
 
-**Tình huống C:** Một chứng chỉ client hợp lệ được gửi qua request, nhưng ứng dụng chưa xác minh private key và chưa kiểm tra subject có thuộc workload dự kiến không. Có nên gán principal nội bộ và quyền đọc dữ liệu? **Không**. Chưa đủ bằng chứng ràng buộc cũng như chưa có kết luận authorization.
+**Scenario C:** A valid client certificate is sent in a request, yet the application has not verified the private key or checked whether the subject belongs to the expected workload. Should an internal principal and read permissions be assigned? **No.** Neither binding evidence nor an authorization decision has been established.
 
-## 13. Ghi nhớ
+## 13. Key takeaways
 
-**Bằng chứng danh tính** là cơ sở để đánh giá một **tuyên bố về chủ thể hoặc thuộc tính**. Muốn tin kết luận, cần biết nguồn phát hành, phạm vi, tính xác thực, hiệu lực, khả năng bị giả mạo và cách bằng chứng gắn với đúng chủ thể. Một hồ sơ có thể được proofing tốt nhưng vẫn cần authentication mạnh cho mỗi lần truy cập; một lần authentication mạnh không tự tạo ra thuộc tính danh tính chưa được kiểm chứng.
+**Identity evidence** is the basis for evaluating a **claim about a subject or attribute**. To trust a conclusion, you must know the issuing source, scope, authenticity, validity, forgery resistance, and how the evidence binds to the right subject. A profile may be thoroughly proofed yet still require strong authentication on every access; conversely, strong authentication does not create unverified identity attributes.
 
-Khi thiết kế luồng thực tế, hãy diễn đạt chính xác: **“Đã xác minh claim nào, bằng evidence nào, từ nguồn nào, lúc nào, đối với subject nào, cho mục đích nào?”** Sau đó mới quyết định credential, MFA, passkey, chứng chỉ, token, session, liên kết danh tính và khôi phục tài khoản cần bảo đảm điều gì để chống phishing, replay và lạm dụng đăng nhập.
+When designing real-world flows, articulate precisely: **"Which claim was verified, by what evidence, from which source, when, for which subject, and for what purpose?"** Only then decide what credentials, MFA, passkeys, certificates, tokens, sessions, identity linking, and account recovery must guarantee to defend against phishing, replay, and login abuse.

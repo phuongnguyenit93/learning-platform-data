@@ -1,42 +1,42 @@
-# Replica classification: Phân loại bản sao dữ liệu theo nguồn, nội dung và vòng đời
+# Replica classification: Classifying data copies by source, content, and lifecycle
 
-> **Chương:** Backup và bản sao  
-> **Chủ đề:** Replica classification  
-> **Ngữ cảnh mô-đun:** SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION — Thiết kế chính sách phân loại và tối thiểu hóa dữ liệu từ kiểm kê, gắn nhãn nhạy cảm đến xác định mục đích sử dụng và phạm vi chia sẻ. Người học áp dụng masking, hạn chế thu thập, retention, xóa dữ liệu và bảo vệ log, bản sao, dữ liệu kiểm thử trong toàn bộ vòng đời.
+> **Chapter:** Backups and copies  
+> **Topic:** Replica classification  
+> **Module context:** SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION — Designing classification and data minimization policies from inventory and sensitivity labeling to defining purpose of use and sharing scope. Learners apply masking, collection limitation, retention, data deletion, and protection of logs, copies, and test data throughout the entire lifecycle.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **replica, backup, snapshot, standby, mirror, CDC copy, materialized view, cache, search projection, export và dữ liệu dẫn xuất**, cùng tác động của từng loại đối với việc phân loại.
-2. Thiết kế **inventory và replica lineage graph** nối dữ liệu nguồn tới từng bản sao, bao gồm tenant, field/category, mức nhạy cảm, purpose, owner, vùng lưu trữ, recipient, policy version và lifecycle.
-3. Giải thích khi nào bản sao cần **kế thừa phân loại của nguồn**, khi nào **phải đánh giá lại do chuyển đổi/ghép dữ liệu**, và vì sao không được tự hạ nhãn chỉ vì đã mã hóa, nén, token hóa hoặc đặt ở standby.
-4. Tách **data category, sensitivity label, access purpose, environment, region, retention, encryption/key scope và disposal state** thành các thuộc tính khác nhau, không thay toàn bộ bằng một cờ Confidential.
-5. Đánh giá rủi ro của **sync/async replication, CDC, read replica, failover, restore, cross-region replication, object versioning, managed backups, external provider và test copies**.
-6. Đưa nhãn và quyết định quyền vào **replication contract, pipeline, policy engine và destination enforcement**, xử lý missing/conflicting labels, stale updates, race, deletion/retention exceptions.
-7. Thiết kế **policy-as-code, JSON contract, SQL inventory, Java/Spring Boot mô hình**, bảng test, chỉ số và tình huống ứng dụng có bằng chứng theo từng replica.
-8. Phân biệt chính xác **replica được tạo**, **nhãn đã truyền**, **policy đã áp**, **bản sao đã được kiểm tra** và **xóa/thu hồi đã xác minh**.
+1. Distinguish **replicas, backups, snapshots, standbys, mirrors, CDC copies, materialized views, caches, search projections, exports, and derived data**, along with each type's impact on classification.
+2. Design an **inventory and replica lineage graph** linking source data to every copy, including tenant, fields/categories, sensitivity level, purpose, owner, storage zone, recipients, policy version, and lifecycle.
+3. Explain when a copy must **inherit source classification**, when it **must be re-evaluated due to transformation/joining**, and why labels must never be lowered merely because data is encrypted, compressed, tokenized, or placed on standby.
+4. Separate **data category, sensitivity label, access purpose, environment, region, retention, encryption/key scope, and disposal state** into distinct attributes rather than replacing all of them with a single Confidential flag.
+5. Assess risks of **sync/async replication, CDC, read replicas, failover, restore, cross-region replication, object versioning, managed backups, external providers, and test copies**.
+6. Embed labels and permission decisions into **replication contracts, pipelines, policy engines, and destination enforcement**, handling missing/conflicting labels, stale updates, races, and deletion/retention exceptions.
+7. Design **policy-as-code, JSON contracts, SQL inventories, Java/Spring Boot models**, test tables, metrics, and application scenarios with per-replica evidence.
+8. Accurately distinguish **replica created**, **label propagated**, **policy applied**, **copy verified**, and **deletion/revocation verified**.
 
-## 1. Replica classification là gì?
+## 1. What is replica classification?
 
-**Replica classification** là quá trình **xác định, gắn, truyền và kiểm chứng thông tin phân loại dữ liệu** đối với những bản sao được tạo từ một nguồn hoặc từ nhiều nguồn. Mục tiêu là **bản sao không được xử lý, phục vụ hoặc giữ lại với mức bảo vệ thấp hơn mức cần thiết đối với nội dung và ngữ cảnh của nó**, đồng thời không mặc định mở rộng việc sử dụng dữ liệu chỉ vì đã có bản copy.
+**Replica classification** is the process of **identifying, attaching, propagating, and verifying data classification information** across copies created from one or more sources. The goal is ensuring **no copy is processed, served, or retained at a protection level lower than its actual content and context require**, while never implicitly expanding data usage merely because a copy exists.
 
-Ví dụ cơ sở dữ liệu giao vận có bảng đơn hàng chứa **recipientPhone** và **deliveryAddress**. Hệ thống tạo một read replica ở vùng khác để phục vụ tìm kiếm. Nếu nguồn có nhãn Confidential nhưng replica chỉ được nhận diện là “database performance”, tài khoản BI có thể truy vấn trực tiếp dữ liệu nhạy cảm vì pipeline không chuyển thông tin phân loại hay quyền theo mục đích.
+For example, a logistics database has an orders table holding **recipientPhone** and **deliveryAddress**. The system creates a read replica in another region for search. If the source is labeled Confidential yet the replica is identified only as "database performance", BI accounts can query sensitive data directly because the pipeline failed to propagate classification or purpose-based access rules.
 
-Replica classification hỏi:
+Replica classification asks:
 
-- Dữ liệu **được sao từ đâu, ở phiên bản nào**?
-- Bản sao chứa **đúng dữ liệu gốc**, một phần hay dẫn xuất?
-- Nó chứa **những field/category và subject/tenant nào**?
-- Classification nào **áp cho dữ liệu thực**, không chỉ tên hệ thống?
-- Mục đích replica là **HA/DR, query scaling, analytics, backup, test** hay mục đích mới?
-- Ai có thể **đọc, export, restore, decrypt hoặc chuyển tiếp** từ replica?
-- Có retention, hold, deletion hoặc correction nào cần được **lan truyền/đối soát**?
-- Bằng chứng nào xác nhận **label và enforcement đã có hiệu lực tại destination**?
+- **Where and at which version** was the data copied from?
+- Does the copy hold **exact source data**, a subset, or a derivative?
+- Which **fields/categories and subjects/tenants** does it contain?
+- Which classification **applies to the actual data**, not just the system name?
+- Is the replica's purpose **HA/DR, query scaling, analytics, backup, testing**, or a new purpose?
+- Who can **read, export, restore, decrypt, or forward** from the replica?
+- Which retention, holds, deletions, or corrections must be **propagated/reconciled**?
+- What evidence confirms **labels and enforcement are effective at the destination**?
 
-**Sao chép dữ liệu không tự tạo thêm quyền sử dụng.** Một replica có thể dùng cho phục hồi thảm họa nhưng không có nghĩa mọi service tại vùng phục hồi được truy cập raw customer records.
+**Copying data does not grant additional usage permissions.** A replica may exist for disaster recovery without allowing every service in the recovery region to access raw customer records.
 
-### 1.1. Ví dụ nhanh
+### 1.1. Quick example
 
 ~~~text
 Primary orders DB:
@@ -45,163 +45,163 @@ Primary orders DB:
   purpose: order fulfillment, authorized support
 
 Read replica A:
-  logical full copy -> giữ classification tương ứng
-  purpose: read scaling, chỉ principal theo quyền
-  khu vực: vùng được duyệt
+  logical full copy -> retains corresponding classification
+  purpose: read scaling, authorized principals only
+  location: approved region
 
 Analytics replica B:
   projection: regionCode + approved aggregates
-  classification: phải đánh giá lại theo đầu ra thực
+  classification: must be re-evaluated based on actual output
   purpose: approved operations reporting
 
 Backup snapshot C:
-  chứa ciphertext có thể giải mã qua KMS
-  classification: không tự trở thành Public
-  purpose: disaster recovery và retention riêng
+  contains ciphertext decryptable via KMS
+  classification: does not become Public automatically
+  purpose: disaster recovery and separate retention
 
 Test fixture D:
-  dữ liệu synthetic đã được xác minh
-  classification: theo nội dung và ngữ cảnh fixture
-  không được suy rằng snapshot production = synthetic
+  verified synthetic data
+  classification: per fixture content and context
+  never infer production snapshot = synthetic
 ~~~
 
-Không có một quy tắc đơn giản “mọi replica giống hệt nguồn” phù hợp với **bản tổng hợp đã xử lý khác biệt**. Nhưng bản sao raw đầy đủ không được **tự hạ nhãn** chỉ vì định dạng, vùng hoặc môi trường mới.
+No simplistic rule like "every replica matches the source identically" works for **differently transformed aggregates**. Yet full raw copies must never be **auto-downgraded** merely due to a new format, region, or environment.
 
-## 2. Phân biệt replica với các loại bản sao
+## 2. Distinguishing replicas from other copy types
 
-| Kiểu | Cơ chế thường gặp | Nội dung tiềm năng | Điểm cần phân loại |
+| Type | Common mechanism | Potential contents | Classification considerations |
 | --- | --- | --- | --- |
-| **Synchronous replica** | Ghi/đồng bộ gần giao dịch nguồn | Cùng record hoặc mức gần tương đương | Quyền/nhãn trên mọi node, consistency và promotion |
-| **Asynchronous read replica** | Áp dụng log/update trễ | Raw dataset có lag | Lag của data, label, revoke và deletion |
-| **Standby/DR replica** | Nhận dữ liệu để failover | Full/partial copy | Quyền dormant, khóa, region, promotion |
-| **Database snapshot** | Ảnh chụp tại thời điểm | Record, index, schema, có thể backup key metadata | Retention, restore, scope và quyền |
-| **Incremental backup** | Chỉ delta giữa các mốc | Tập backup đầy đủ có thể tái dựng dữ liệu | Dependency chain và old versions |
-| **Object replication** | Sao object/version sang bucket/vùng | File, metadata, historical versions | Object tags, ACL, lifecycle, versioning |
-| **CDC / event mirror** | Change events được gửi tới consumer | Before/after values và metadata | Payload thừa, DLQ, replay, schema |
-| **Materialized view** | Tạo projection/truy vấn đã tính | Field subset hoặc aggregated | Nội dung, join và suy luận |
-| **Search index** | Index terms, stored fields, suggestions | Có thể giữ raw text/OCR và embeddings | Nhãn dẫn xuất, user queries và cleanup |
-| **Vector store** | Chunks, vectors, metadata | Derived text, identifiers, embeddings | Liên kết cá nhân, scope và deletion |
-| **Cache/session copy** | Lưu tạm kết quả/đối tượng | Raw response/fields | Principal isolation, TTL, revoke |
-| **File export** | CSV, XLSX, PDF, ZIP | Bản raw hoặc đã redact | Recipient, scope, metadata và permanence |
-| **Nonprod copy** | Clone DB hoặc fixture | Raw production nếu thiếu kiểm soát | Test purpose và quyền developer |
-| **External processor copy** | SaaS/partner nhận dataset | Theo contract; có thể có onward copies | Recipient/purpose, attestation, xóa |
+| **Synchronous replica** | Near-transaction writes/sync with source | Same records or near-equivalent state | Permissions/labels on every node, consistency, and promotion |
+| **Asynchronous read replica** | Delayed log/update application | Raw dataset with lag | Lag across data, labels, revocations, and deletions |
+| **Standby/DR replica** | Receives data for failover | Full/partial copy | Dormant permissions, keys, regions, promotion |
+| **Database snapshot** | Point-in-time capture | Records, indexes, schema, possibly backup key metadata | Retention, restore, scope, and permissions |
+| **Incremental backup** | Deltas between checkpoints | Full backup set can reconstruct data | Dependency chains and old versions |
+| **Object replication** | Copies objects/versions across buckets/regions | Files, metadata, historical versions | Object tags, ACLs, lifecycle, versioning |
+| **CDC / event mirror** | Change events sent to consumers | Before/after values and metadata | Excess payloads, DLQs, replays, schemas |
+| **Materialized view** | Precomputed projection/query | Field subsets or aggregates | Content, joins, and inference |
+| **Search index** | Indexed terms, stored fields, suggestions | May hold raw text/OCR and embeddings | Derived labels, user queries, and cleanup |
+| **Vector store** | Chunks, vectors, metadata | Derived text, identifiers, embeddings | Personal linkability, scope, and deletion |
+| **Cache/session copy** | Temporary storage of results/objects | Raw responses/fields | Principal isolation, TTL, revocation |
+| **File export** | CSV, XLSX, PDF, ZIP | Raw or redacted copies | Recipients, scope, metadata, and permanence |
+| **Nonprod copy** | DB clones or fixtures | Raw production if uncontrolled | Test purpose and developer access |
+| **External processor copy** | SaaS/partner receiving datasets | Per contract; may spawn onward copies | Recipient/purpose, attestation, deletion |
 
-Đối với bài này, **replica** dùng theo nghĩa rộng là bản sao có quan hệ **nguồn–đích**, nhưng khi đánh giá khả năng nhất quán hoặc xóa, phải xác định **loại cụ thể**. Ví dụ không mô tả độ trễ của backup snapshot giống như read replica.
+In this lesson, **replica** is used broadly for a **source–destination** copy relationship, yet when assessing consistency or deletion, specify the **exact type**. For instance, never describe backup snapshot staleness the same way as read replica lag.
 
-## 3. Threat model: Điều gì có thể sai khi classification không theo bản sao?
+## 3. Threat model: what goes wrong when classification does not follow copies?
 
-| Sai lệch | Tình huống | Tác động |
+| Deviation | Scenario | Impact |
 | --- | --- | --- |
-| Nhãn nguồn bị bỏ khi replication | Replica DB không có metadata Confidential | BI/admin đọc raw ngoài nhiệm vụ |
-| Gắn nhãn Public do môi trường | Staging clone có production PII | Người dùng test tiếp cận dữ liệu thật |
-| Cross-region không được review | DR copy tới vùng không nằm trong scope phê duyệt | Mở rộng processing location |
-| Access rộng ở standby | Tài khoản operator có thể dump DB raw | Tăng blast radius |
-| Encryption bị coi là anonymization | Encrypted backup gắn Public | Quản trị quyền/kho không phù hợp |
-| Label lag | Dữ liệu đã nâng nhãn Restricted nhưng replica còn Internal | Quyền cũ vẫn có hiệu lực |
-| Deletion/correction lag | Source xóa/sửa nhưng bản sao phục vụ giá trị cũ | Rò rỉ hoặc quyết định sai |
-| Alias/failover đổi người đọc | DR promotion dùng ACL mặc định rộng | Quyền tăng sau failover |
-| Mixed data bị đánh giá thấp | Materialized view join nhiều nguồn nhạy cảm | Tái nhận diện/side channel |
-| Dữ liệu phái sinh không có lineage | OCR text/search chunks không được gắn category | Bypass retention/masking |
-| Backup mất owner | Snapshot cũ tồn tại sau decommission | Không ai chịu trách nhiệm xóa/restore |
-| Truyền raw qua event | CDC trước/sau chứa contact, consumer không cần | Over-sharing và tạo DLQ copies |
-| Scanner nhầm | Detector không thấy sensitive field trong ảnh | False confidence |
-| Restore đưa nhãn/role cũ trở lại | Snapshot từ trước correction/revoke | Policy regression |
+| Source label dropped on replication | Replica DB lacks Confidential metadata | BI/admins read raw data outside duties |
+| Labeled Public due to environment | Staging clone holds production PII | Test users access real data |
+| Unreviewed cross-region | DR copy placed outside approved scope | Expands processing locations |
+| Broad access on standby | Operator account can dump raw DB | Enlarges blast radius |
+| Encryption mistaken for anonymization | Encrypted backup labeled Public | Improper key/access governance |
+| Label lag | Data upgraded to Restricted while replica stays Internal | Old permissions remain active |
+| Deletion/correction lag | Source deletes/edits while copy serves old values | Leakage or flawed decisions |
+| Alias/failover shifts readers | DR promotion uses broad default ACLs | Permissions widen on failover |
+| Mixed data underestimated | Materialized view joins multiple sensitive sources | Re-identification/side channels |
+| Derived data lacks lineage | OCR text/search chunks lack categories | Bypasses retention/masking |
+| Backup loses owner | Old snapshot lingers post-decommission | Nobody accountable for deletion/restore |
+| Raw fields sent via events | CDC before/after holds contacts unneeded by consumer | Over-sharing and DLQ copies |
+| Scanner misses | Detector fails to spot sensitive fields in images | False confidence |
+| Restore brings back old labels/roles | Snapshot precedes corrections/revocations | Policy regression |
 
-### 3.1. Đối tượng cần bảo vệ
+### 3.1. Assets requiring protection
 
-Không chỉ raw data. **Replica inventory, object paths, subject refs, tenant refs, replication credentials, encryption key aliases và access logs** có thể làm lộ thông tin hoặc hỗ trợ truy cập trái phép. Phân loại metadata này theo mức rủi ro riêng; không in toàn bộ vào dashboard công khai.
+Not only raw data. **Replica inventories, object paths, subject refs, tenant refs, replication credentials, encryption key aliases, and access logs** can expose information or aid unauthorized access. Classify metadata by its own risk; never dump everything onto public dashboards.
 
-### 3.2. Phạm vi không thể bảo đảm tuyệt đối
+### 3.2. Absolute guarantees are unattainable
 
-Một inventory không hoàn chỉnh có thể bỏ sót bản copy ngoài công ty, laptop, file email hoặc provider log. Kết quả VERIFIED chỉ có giá trị trong **scope, thời điểm, bằng chứng và topology đã được xác minh**; không đồng nghĩa không có bản copy chưa phát hiện.
+An incomplete inventory can miss off-company copies, laptops, email files, or provider logs. A `VERIFIED` status applies only within the **verified scope, time, evidence, and topology**; it does not prove no undiscovered copies exist.
 
-## 4. Taxonomy: Phân loại cái gì trên một replica?
+## 4. Taxonomy: what to classify on a replica?
 
-Nên tách ít nhất **sáu chiều**, không nhét vào một chuỗi label:
+Separate at least **six dimensions** rather than stuffing everything into one label string:
 
-| Chiều | Ví dụ | Quyết định chịu ảnh hưởng |
+| Dimension | Example | Decisions affected |
 | --- | --- | --- |
-| **Data category** | contact, identity, location, health note, credential | Loại dữ liệu và yêu cầu xử lý |
-| **Sensitivity level** | Public, Internal, Confidential, Restricted (ví dụ nội bộ) | Baseline bảo vệ, quyền và kiểm soát |
-| **Purpose/process** | active_delivery, DR_restore, analytics | Dữ liệu có cần cho consumer không |
-| **Recipient/environment** | service, tenant, partner, prod, staging | Ai được xử lý, boundary nào |
-| **Location/region** | Approved-region-1, Secondary-region-2 | Nơi xử lý, hợp đồng và policy location |
-| **Lifecycle/disposition** | active, archived, held, deletion_pending | Có tiếp tục phục vụ, giữ hay xóa |
-| **Protection state** | encrypted, masked, tokenized, raw, synthetic_verified | Đặc tính bản sao và key access |
-| **Lineage/quality** | sourceRef, transformationRef, version, conflict | Bằng chứng kế thừa hay đánh giá lại |
+| **Data category** | contact, identity, location, health note, credential | Data types and handling rules |
+| **Sensitivity level** | Public, Internal, Confidential, Restricted (internal example) | Protection baseline, permissions, and controls |
+| **Purpose/process** | active_delivery, DR_restore, analytics | Whether consumer actually needs the data |
+| **Recipient/environment** | service, tenant, partner, prod, staging | Who may process, which boundary |
+| **Location/region** | Approved-region-1, Secondary-region-2 | Processing locations, contracts, and geo-policies |
+| **Lifecycle/disposition** | active, archived, held, deletion_pending | Whether to continue serving, hold, or delete |
+| **Protection state** | encrypted, masked, tokenized, raw, synthetic_verified | Copy characteristics and key access |
+| **Lineage/quality** | sourceRef, transformationRef, version, conflict | Inheritance vs. reassessment evidence |
 
-**Sensitivity** và **location** không thể hợp nhất: một bản sao vẫn Confidential ngay cả khi nó được lưu trong vùng được duyệt. **Encrypted** là trạng thái bảo vệ, không phải bằng chứng nội dung đã vô danh.
+**Sensitivity** and **location** cannot be merged: a copy remains Confidential even when stored inside an approved region. **Encrypted** is a protection state, not proof contents are anonymous.
 
-### 4.1. Nhãn trên asset khác nhãn trên từng field
+### 4.1. Asset-level labels vs. field-level labels
 
-Một database có thể chứa nhiều field khác nhau. Có thể áp label toàn asset để thiết lập **baseline bảo vệ phù hợp với dữ liệu nhạy cảm hiện có**, đồng thời lưu **field/category labels** để thực hiện **projection và minimization theo consumer**. Không dùng label chung làm lý do cấp toàn bộ raw asset cho bất kỳ ai đạt clearance.
+A database can hold diverse fields. Apply an asset-level label to establish a **protection baseline commensurate with existing sensitive data**, while retaining **field/category labels** for **consumer-specific projection and minimization**. Never use an asset-level label as justification to hand the entire raw asset to everyone meeting that clearance.
 
-### 4.2. Nhãn cao nhất là guardrail, không thay phân tích nội dung
+### 4.2. The highest label is a guardrail, not a substitute for content analysis
 
-Khi lưu nhiều category trong một physical backup, baseline bảo vệ của backup phải **đủ mạnh cho nội dung thực tế**. Nhưng không tự chuyển mọi field thành cùng loại PII hoặc áp cùng retention cho mọi mục đích; metadata chi tiết giúp thiết kế disposition và quyền chính xác hơn.
+When storing multiple categories in one physical backup, the backup's protection baseline must be **strong enough for its actual contents**. Yet do not convert every field into the same PII type or apply identical retention across all purposes; granular metadata enables accurate disposition and access control.
 
-## 5. Nguyên tắc kế thừa classification từ nguồn
+## 5. Principle of inheriting source classification
 
-Quy tắc mặc định hữu ích là:
+A useful default rule is:
 
-**Một replica giữ nguyên nội dung nhạy cảm của nguồn phải giữ mức bảo vệ tương ứng hoặc mạnh hơn, trừ khi có quá trình chuyển đổi và đánh giá lại được chứng minh.**
+**A replica retaining sensitive source content must maintain equivalent or stronger protection, unless a verified transformation and reassessment demonstrate otherwise.**
 
-Điều này có nghĩa:
+This implies:
 
-1. **Full fidelity logical replica:** giữ category/label hiệu lực của dữ liệu nguồn; kiểm tra cả metadata và cách thực thi.
-2. **Encrypted at rest:** không tự hạ classification; plaintext vẫn có thể được đọc bởi principal có quyền key/database.
-3. **Compressed/archive format:** không tự hạ label; giải nén có thể phục hồi dữ liệu đầy đủ.
-4. **Read-only standby:** read-only không đồng nghĩa ít nhạy cảm.
-5. **Raw event mirror:** dữ liệu before/after, metadata và DLQ có thể nhạy cảm như nguồn.
-6. **Partial/field-filtered replica:** đánh giá dựa **nội dung thật và khả năng liên kết**, không chỉ số cột đã bỏ.
-7. **Aggregated/anonymized derivative:** chỉ cân nhắc phân loại khác sau review **khả năng suy luận, nhóm nhỏ, phép kết hợp, provenance và purpose**.
-8. **Synthetic dataset:** phân loại theo dữ liệu thật sự đã tạo và xác minh; không lấy tên file “synthetic” làm bằng chứng.
+1. **Full-fidelity logical replica:** keeps effective source categories/labels; inspect both metadata and enforcement.
+2. **Encrypted at rest:** does not downgrade classification; plaintext remains readable to principals with key/database access.
+3. **Compressed/archive format:** does not downgrade labels; decompression recovers full data.
+4. **Read-only standby:** read-only does not mean less sensitive.
+5. **Raw event mirror:** before/after payloads, metadata, and DLQs can be as sensitive as the source.
+6. **Partial/field-filtered replica:** assess by **actual content and linkability**, not just dropped column count.
+7. **Aggregated/anonymized derivative:** consider different classification only after reviewing **inference risk, small groups, linkage, provenance, and purpose**.
+8. **Synthetic dataset:** classify by the data actually generated and verified; never treat a `"synthetic"` filename as proof.
 
-### 5.1. Vì sao “đã hash” không đủ để hạ nhãn?
+### 5.1. Why "hashed" is not enough to downgrade labels
 
-Nếu field là email hoặc số điện thoại ít entropy, **hash trần** có thể bị dò hoặc đối chiếu từ một danh sách nhỏ. Tokenization có mapping/vault cũng có khả năng liên kết. Cần đánh giá **reidentification/inference risk** và quyền đối với mapping, không gắn Public chỉ vì không còn thấy raw string.
+For low-entropy fields like emails or phone numbers, **unsalted/plain hashes** can be brute-forced or matched against small lists. Tokenization backed by a mapping/vault remains linkable. Assess **re-identification/inference risk** and access to mappings rather than marking Public merely because raw strings are hidden.
 
-### 5.2. Vì sao “chỉ lấy 4 chữ số cuối” vẫn có thể nhạy cảm?
+### 5.2. Why "last 4 digits only" can still be sensitive
 
-Last-four có thể giúp xác minh hoặc liên kết người khi kết hợp tên, địa chỉ, đơn hàng hoặc dữ liệu công khai. Partial masking cần purpose và field review; không mặc định anonymized.
+Last-four digits can aid verification or link individuals when combined with names, addresses, orders, or public data. Partial masking requires purpose and field review; it is not anonymized by default.
 
-## 6. Phân loại bản sao đã chuyển đổi: Khi nào cần review mới?
+## 6. Classifying transformed copies: when is a new review needed?
 
-Bản sao sau transformation không nhất thiết có cùng classification tổng thể nếu **nội dung và rủi ro thật sự thay đổi**. Nhưng thay đổi cần căn cứ.
+A post-transformation copy does not necessarily retain the same overall classification if **actual content and risk change**. Yet changes require justification.
 
-| Transformation | Có thể làm gì? | Điều cần kiểm tra trước khi đổi nhãn |
+| Transformation | What it can achieve | What to check before changing labels |
 | --- | --- | --- |
-| Remove fields | Loại raw phone/address khỏi replica | Free text, keys, logs, retained history còn PII? |
-| Coarse location | Thay địa chỉ bằng vùng | Nhóm nhỏ, kết hợp timestamp, lịch giao |
-| Aggregate | Tổng số đơn theo khu vực | Differencing, truy vấn lặp, uniqueness |
-| Mask values | Thay một phần bằng placeholder | Length/last4/domain leakage, original copy |
-| Tokenize | Thay ID bằng scoped reference | Mapping, tính ổn định, joinability |
-| Hash identifiers | Tạo hash cho join | Entropy, salt/key, lookup oracle |
-| Encrypt | Chuyển plaintext thành ciphertext | Ai có decrypt key, metadata còn gì |
-| OCR/extract | Biến ảnh thành searchable text | Có thể **tăng** phạm vi lộ nội dung |
-| Join datasets | Tạo bảng enriched | Có thể **tăng** khả năng tái nhận diện |
-| Embedding | Text sang vector | Chunk payload, metadata, membership inference |
-| Generate synthetic | Sinh dữ liệu giả | Memorization/copying thực từ training input? |
+| Remove fields | Drops raw phone/address from replica | Free text, keys, logs, retained history still hold PII? |
+| Coarse location | Replaces address with zone | Small groups, timestamp combinations, delivery schedules |
+| Aggregate | Order counts by region | Differencing, repeated queries, uniqueness |
+| Mask values | Partial placeholder replacement | Length/last4/domain leakage, original copy |
+| Tokenize | Replaces ID with scoped reference | Mappings, stability, joinability |
+| Hash identifiers | Generates hashes for joins | Entropy, salts/keys, lookup oracles |
+| Encrypt | Converts plaintext to ciphertext | Who holds decrypt keys, remaining metadata |
+| OCR/extract | Turns images into searchable text | Can **increase** content exposure scope |
+| Join datasets | Produces enriched tables | Can **increase** re-identification capability |
+| Embedding | Text to vectors | Chunk payloads, metadata, membership inference |
+| Generate synthetic | Creates artificial data | Memorization/copying from training inputs? |
 
-### 6.1. Declassification là một workflow có thẩm quyền
+### 6.1. Declassification is an authorized workflow
 
-Không để ETL tự gắn **Public** sau khi chạy hàm mask. Một thay đổi label nên có:
+Never let ETL automatically attach **Public** right after running a mask function. A label change should include:
 
-- owner/reviewer xác minh;
-- transformation version và input/output scope;
-- kiểm thử sample/synthetic phù hợp;
-- đánh giá nguy cơ liên kết lại qua các nguồn khác;
-- kết luận theo category và purpose;
-- timestamp/policy version/evidence;
-- expiration/re-review trigger khi code, data hoặc recipient thay đổi.
+- Owner/reviewer verification;
+- Transformation version and input/output scope;
+- Appropriate sample/synthetic testing;
+- Assessment of re-linkage risk across other sources;
+- Conclusion by category and purpose;
+- Timestamp/policy version/evidence;
+- Expiration/re-review triggers when code, data, or recipients change.
 
-### 6.2. Khi kết hợp nhiều nguồn
+### 6.2. When joining multiple sources
 
-Một output chứa join giữa **vùng giao, thời gian và mã khách** có thể suy ra địa chỉ dù từng input được coi là ít nhạy cảm. Classification phải đánh giá **nội dung kết hợp và khả năng suy luận mới**; không dùng quy tắc máy móc “lấy min(label)” hoặc “mask one field là đủ”.
+An output joining **delivery zone, time, and customer code** can reveal addresses even if each input seemed less sensitive. Classification must evaluate **combined contents and new inference capability**; never apply mechanical rules like "take `min(label)`" or "masking one field suffices".
 
-## 7. Data lineage graph: Bản đồ nguồn và bản sao
+## 7. Data lineage graph: mapping sources and copies
 
-Để phân loại đúng, phải biết **replica phát sinh từ đâu và đang phục vụ ai**.
+To classify properly, know **where replicas originate and whom they serve**.
 
 ~~~mermaid
 flowchart TD
@@ -231,21 +231,21 @@ flowchart TD
     O --> K
 ~~~
 
-### 7.1. Node và edge cần metadata riêng
+### 7.1. Nodes and edges require distinct metadata
 
-**Node replica:** assetRef, copyRef, replicaType, tenant scope, fields/category, sensitivity, location, owner, lifecycle, key scope.
+**Replica node:** `assetRef`, `copyRef`, `replicaType`, tenant scope, fields/categories, sensitivity, location, owner, lifecycle, key scope.
 
-**Edge replication:** sourceRef, destinationRef, transformationRef, trigger, sync mode, watermark/version, policyRef, credentialRef, error/retry/lag status.
+**Replication edge:** `sourceRef`, `destinationRef`, `transformationRef`, trigger, sync mode, watermark/version, `policyRef`, `credentialRef`, error/retry/lag state.
 
-Không nhất thiết lưu mật khẩu/key trong graph; chỉ cần **safe keyRef/credentialRef và owner**, với quyền hạn chế metadata nhạy cảm.
+Do not store passwords/keys inside the graph; store only **safe keyRef/credentialRef and owners**, with strict access limits on sensitive metadata.
 
-### 7.2. Lineage không đồng nghĩa tái tạo raw contents
+### 7.2. Lineage does not mean duplicating raw contents
 
-Hãy lưu **schema, field IDs, data categories và fingerprints phù hợp**, không export toàn bộ customer rows vào registry chỉ để chứng minh replica. Metadata và samples cũng cần quyền và retention riêng.
+Store **schemas, field IDs, data categories, and appropriate fingerprints**, never exporting entire customer rows into the registry just to prove a replica exists. Metadata and samples also carry dedicated permissions and retention.
 
-## 8. Metadata contract gắn với mỗi replica
+## 8. Metadata contract attached to each replica
 
-Một JSON contract minh họa:
+An illustrative JSON contract:
 
 ~~~json
 {
@@ -282,22 +282,22 @@ Một JSON contract minh họa:
 }
 ~~~
 
-Contract này là **schema học tập**, không phải chuẩn của một vendor. Những trường **encryptionAtRest=true** và **sensitivity=Confidential** là **tuyên bố cần xác minh**, không đủ để khẳng định key/IAM, ACL hoặc network đã an toàn.
+This contract is an **educational schema**, not a vendor standard. Fields like `encryptionAtRest=true` and `sensitivity=Confidential` are **claims needing verification**, insufficient to prove keys/IAM, ACLs, or networking are safe.
 
-### 8.1. Trạng thái metadata nên tách biệt
+### 8.1. Metadata states should be separated
 
-- **LABEL_PROPOSED** — label được gợi ý.
-- **LABEL_APPROVED** — người có thẩm quyền đã review.
-- **LABEL_PROPAGATED** — metadata đã gửi tới destination.
-- **LABEL_APPLIED** — destination ghi/đọc được label.
-- **POLICY_ENFORCED** — PEP quyền và giới hạn thực sự có hiệu lực.
-- **VERIFIED** — có evidence thử đường truy cập và bản sao đúng scope.
+- **LABEL_PROPOSED** — suggested label.
+- **LABEL_APPROVED** — reviewed by authorized owner.
+- **LABEL_PROPAGATED** — metadata sent to destination.
+- **LABEL_APPLIED** — destination recorded/can read label.
+- **POLICY_ENFORCED** — permission PEP and limits actually active.
+- **VERIFIED** — evidence of testing access paths and copy within scope.
 
-Một API nhận tag thành công không tự chứng minh **POLICY_ENFORCED**.
+An API acknowledging a tag does not prove **POLICY_ENFORCED**.
 
-## 9. Một bản sao có nhiều classification dimensions
+## 9. A single copy spanning multiple classification dimensions
 
-Giả sử một backup chứa bảng orders với contact và một bảng billing có chứng từ nhạy cảm hơn. Thay vì gộp hết vào một label không rõ nghĩa, metadata có thể lưu:
+Suppose a backup holds an orders table with contacts alongside a billing table with more sensitive evidence. Instead of collapsing everything into one vague label, metadata can store:
 
 ~~~yaml
 replicaRef: DR-SNAPSHOT-DEMO-021
@@ -319,35 +319,35 @@ retentionPolicyRef: approved_backup_policy
 classificationState: REVIEWED
 ~~~
 
-Chính sách backup có thể dùng **baseline bảo vệ đủ cho phần nhạy cảm nhất** trong snapshot, nhưng không suy rằng hai asset có cùng purpose hay lifecycle xóa. Metadata chi tiết vẫn hữu ích khi thiết kế restore, extraction hoặc disposition có scope.
+Backup policies can apply a **protection baseline sufficient for the most sensitive portion** of the snapshot without assuming both assets share identical purposes or deletion lifecycles. Granular metadata remains valuable when designing scoped restores, extractions, or dispositions.
 
-### 9.1. Phân loại metadata của chính replica
+### 9.1. Classify the replica's own metadata
 
-Object path như **tenant-a/users/identity-documents/** có thể chứa thông tin về tenant và loại dữ liệu ngay cả khi object được mã hóa. Classify **names, identifiers, catalog, restore manifests, access logs** phù hợp, tránh rò metadata qua public dashboards.
+Object paths like `tenant-a/users/identity-documents/` reveal tenant and data types even when objects are encrypted. Classify **names, identifiers, catalogs, restore manifests, and access logs** appropriately to avoid leaking metadata on public dashboards.
 
-## 10. Source-of-truth cho classification
+## 10. Source of truth for classification
 
-Không nên để tất cả replica owners tự chọn nhãn độc lập mà không có cơ chế hòa giải. Thông thường cần:
+Do not let every replica owner pick labels independently without reconciliation. Typically required:
 
-- **Source data owner:** chịu trách nhiệm category, sensitivity, purpose gốc.
-- **Classification catalog:** lưu nhãn được phê duyệt, provenance và version.
-- **Lineage registry:** biết source–destination và transformation.
-- **Replica owner:** xác nhận dữ liệu thực/đường sử dụng trên destination.
-- **Policy decision service:** quyết định cách xử lý khi nhãn thiếu, xung đột hoặc tăng mức.
-- **PEP ở destination:** thực thi quyền, encryption, output minimization, share/export.
-- **Review/evidence ledger:** chứng minh label và policy đã áp.
+- **Source data owner:** accountable for original categories, sensitivity, purpose.
+- **Classification catalog:** stores approved labels, provenance, and versions.
+- **Lineage registry:** tracks source–destination and transformations.
+- **Replica owner:** confirms actual data/usage paths at the destination.
+- **Policy decision service:** resolves missing, conflicting, or escalated labels.
+- **Destination PEP:** enforces permissions, encryption, output minimization, sharing/export.
+- **Review/evidence ledger:** proves labels and policies were applied.
 
-### 10.1. Version và nguồn được tin cậy
+### 10.1. Versions and trusted sources
 
-Một client có thể gửi **label=Public** hoặc **purpose=test**. Không nhận các field đó như quyết định có thẩm quyền khi tạo replica. Registry/destination phải xác minh **source identity, assetRef, labelVersion và approval**, không chỉ tin payload event.
+A client may send `label=Public` or `purpose=test`. Never accept such fields as authoritative when creating a replica. Registries/destinations must verify **source identity, assetRef, labelVersion, and approvals**, rather than trusting event payloads blindly.
 
-### 10.2. Source label không bất biến mãi
+### 10.2. Source labels are not immutable forever
 
-Khi data owner reclassify từ Internal sang Restricted, những replicas đang hoạt động phải được xác định và review. Điều này không luôn chỉ là đổi tag; có thể phải **revoke quyền, block egress, đổi KMS access, xử lý bản sao ở vùng không còn được phép hoặc ngừng query**.
+When a data owner reclassifies from Internal to Restricted, active replicas must be located and reviewed. This is rarely just changing a tag; it can require **revoking rights, blocking egress, changing KMS access, handling copies in newly disallowed regions, or halting queries**.
 
-## 11. Classification propagation trong replication pipeline
+## 11. Classification propagation in replication pipelines
 
-Một pipeline tốt truyền **data + classification context + policy version** hoặc bảo đảm destination có thể tra cứu dữ liệu phân loại hiện hành một cách tin cậy trước khi phục vụ.
+A solid pipeline carries **data + classification context + policy version**, or ensures the destination reliably queries current classification before serving.
 
 ~~~mermaid
 flowchart TD
@@ -365,210 +365,210 @@ flowchart TD
     L[Verification evidence] --> F
 ~~~
 
-### 11.1. Không phụ thuộc hoàn toàn vào truyền tag qua một kênh
+### 11.1. Do not rely solely on propagating tags through one channel
 
-Một số hệ thống không hỗ trợ tags theo từng row/field, hoặc replication native chỉ copy data pages/log. Khi đó cần **catalog reference + enforcement qua schema/role/PEP và periodic reconciliation**, không giả định tag tự xuất hiện trên mọi database page.
+Some systems lack row/field tags, or native replication copies only data pages/logs. Pair **catalog references with schema/role/PEP enforcement and periodic reconciliation**, never assuming tags magically appear on every database page.
 
-### 11.2. Quyết định nguồn và đích phải tương thích
+### 11.2. Source and destination decisions must be compatible
 
-Destination có thể dùng nhãn khác do taxonomy/mapping. Cần **mapping version và kiểm tra nghĩa**; không tự map Restricted thành Internal vì một hệ thống chỉ có ba mức label. Nếu không biểu diễn được, **restrict/quarantine hoặc nâng baseline bảo vệ và review**, không tự hạ.
+A destination may use a different taxonomy/mapping. Maintain **versioned mappings and semantic checks**; never collapse Restricted into Internal just because a target only has three levels. When unrepresentable, **restrict/quarantine or elevate protection baselines and review**, never silently downgrade.
 
-## 12. Đồng bộ và bất đồng bộ: Độ trễ của data khác độ trễ của label
+## 12. Synchronous and asynchronous: data lag differs from label lag
 
-**Replication lag** không chỉ là số giây dữ liệu. Có thể tách:
+**Replication lag** is not merely seconds of data delay. Separate:
 
-| Loại lag | Ví dụ | Rủi ro |
+| Lag type | Example | Risk |
 | --- | --- | --- |
-| Data lag | Source có order mới, replica chưa có | Report chưa chính xác |
-| Classification lag | Source nâng nhãn, replica còn nhãn cũ | Raw exposure theo policy cũ |
-| Access revoke lag | Role/assignment hết nhưng replica PEP còn ALLOW | Stale permission |
-| Retention/deletion lag | Source xóa dữ liệu nhưng replica còn | Phục vụ dữ liệu quá hạn |
-| Correction lag | Source sửa nhầm khách, read replica trả giá trị cũ | Data quality harm |
-| Key/policy lag | KMS grant/policy chưa cập nhật | Decrypt rộng hoặc không thể phục hồi |
-| Location/recipient drift | Replica được chuyển đích ngoài scope | Bản sao đi nơi chưa duyệt |
+| Data lag | Source has new order, replica does not yet | Report inaccuracy |
+| Classification lag | Source raises label, replica keeps old label | Raw exposure under stale policy |
+| Access revoke lag | Role/assignment ended yet replica PEP still ALLOWs | Stale permission |
+| Retention/deletion lag | Source deletes data yet replica retains it | Serving expired data |
+| Correction lag | Source fixes misattributed customer, replica returns old value | Data quality harm |
+| Key/policy lag | KMS grant/policy un-updated | Broad decrypt or inability to recover |
+| Location/recipient drift | Replica routed to out-of-scope target | Copy lands in unapproved location |
 
-Một replica có dữ liệu trễ vài giây có thể chấp nhận được cho báo cáo, nhưng **stale authorization** cho dữ liệu nhạy cảm có thể không chấp nhận ngay cả khi độ trễ ngắn. Cần risk-based control và **serving gate** tách biệt với lag đo bằng thời gian.
+A few seconds of data lag may be fine for reporting, whereas **stale authorization** on sensitive data can be unacceptable even over short intervals. Implement risk-based controls and **serving gates** separate from time-measured lag.
 
-### 12.1. Đừng giả định nhãn được đồng bộ atomically với bytes
+### 12.1. Never assume labels sync atomically with bytes
 
-Native DB replication có thể chuyển dữ liệu mà không chuyển một catalog ngoài hệ thống trong cùng giao dịch. Thiết kế **version watermark, reconcile, fail-safe khi thiếu nhãn**, tránh phục vụ snapshot mới với policy cũ.
+Native DB replication can ship data without synchronizing an external catalog in the same transaction. Use **version watermarks, reconciliation, and fail-safes for missing labels** to avoid serving new snapshots under old policies.
 
-### 12.2. Sync replica cũng có rủi ro
+### 12.2. Sync replicas still carry risks
 
-Dù cập nhật dữ liệu gần đồng thời, **IAM grants, key policies, audit config và backup lifecycle** vẫn có thể không đồng bộ. “Synchronous” mô tả cơ chế dữ liệu/commit theo hệ thống, không phải bằng chứng toàn bộ security state giống nhau.
+Even with near-simultaneous data writes, **IAM grants, key policies, audit configs, and backup lifecycles** can still diverge. "Synchronous" describes data/commit mechanics, not proof of identical security state.
 
-## 13. Object storage replication và metadata/tag drift
+## 13. Object storage replication and metadata/tag drift
 
-Object replication có thể sao nội dung, metadata, tags, ACL hoặc versions theo những quy tắc riêng của nhà cung cấp và cấu hình. **Không mặc định** mọi thuộc tính được sao giống nhau hoặc mọi thay đổi/xóa sau đó tự lan truyền.
+Object replication copies contents, metadata, tags, ACLs, or versions according to provider- and config-specific rules. **Do not assume** all attributes replicate identically or subsequent edits/deletes automatically propagate.
 
-Những câu hỏi cần test theo dịch vụ/phiên bản cụ thể:
+Questions to test on the exact service/version:
 
-- Object version nào được replicate? Có **delete marker** hay version trước không?
-- Encryption mode và **KMS key** nào áp tại đích?
-- Tags/classification custom được copy, transform hay bỏ?
-- ACL/bucket policy có rộng hơn nguồn?
-- Destination có **public access block** và logging tương đương không?
-- Retention/hold/object lock có hiệu lực như mong muốn không?
-- Sự kiện chuyển **metadata-only update** có được xử lý?
-- Cross-region replication có nằm trong scope mục đích/địa điểm được duyệt?
-- Dữ liệu restore từ version cũ có được reclassify trước serving?
+- Which object versions replicate? Are **delete markers** or older versions included?
+- Which encryption mode and **KMS key** apply at the destination?
+- Are custom tags/classifications copied, transformed, or dropped?
+- Are destination ACLs/bucket policies broader than the source?
+- Does the destination enforce equivalent **public access blocks** and logging?
+- Do retention/holds/object locks behave as intended?
+- Are **metadata-only updates** propagated?
+- Does cross-region replication fall within approved purpose/location scope?
+- Is data restored from older versions reclassified before serving?
 
-### 13.1. Nhãn gắn trên object không đồng nghĩa ACL chặt
+### 13.1. Object tags do not equal tight ACLs
 
-Một object tag **Restricted** chỉ có tác dụng bảo vệ nếu **bucket/IAM/policy/PEP** sử dụng tag hoặc baseline khác để thực thi. Một object có tag đúng vẫn có thể bị public share do ACL sai.
+A `Restricted` object tag protects data only if **buckets/IAM/policies/PEPs** actually enforce that tag or another baseline. A correctly tagged object can still be publicly exposed by a bad ACL.
 
-### 13.2. Không tin tên bucket
+### 13.2. Never trust bucket names
 
-Bucket có tên **secure-backup** không chứng minh không có public policy, cross-account access, weak key grant hoặc storage replication ngoài scope. Classification cần inventory và kiểm tra permission thực tế.
+A bucket named `secure-backup` proves nothing about public policies, cross-account access, weak key grants, or out-of-scope replication. Classification requires inventorying and verifying effective permissions.
 
-## 14. Database read replicas, standby và failover
+## 14. Database read replicas, standbys, and failover
 
-Read replica/standby có thể chứa **toàn bộ dữ liệu thô** và được kích hoạt phục vụ khi failover.
+Read replicas/standbys can contain **full raw data** and activate to serve during failover.
 
-| Trạng thái | Cần kiểm tra |
+| State | What to inspect |
 | --- | --- |
 | Primary serving | Row/field authorization, masking, encrypted fields |
-| Replica read-only | Ai có quyền SELECT, EXPORT hoặc direct query? |
-| Standby dormant | Quyền operator, KMS decrypt, replication credential |
-| Promotion/failover | IAM/role grants, schema policies, routing, audit |
-| Failback | Replica cũ có dữ liệu/policy stale không? |
-| Replica decommission | Snapshot, retention, access tokens, DNS/connection refs |
+| Read-only replica | Who holds `SELECT`, `EXPORT`, or direct query rights? |
+| Dormant standby | Operator permissions, KMS decrypt, replication credentials |
+| Promotion/failover | IAM/role grants, schema policies, routing, audits |
+| Failback | Does the old replica carry stale data/policies? |
+| Replica decommission | Snapshots, retention, access tokens, DNS/connection refs |
 
-### 14.1. Failover có thể làm quyền tăng bất ngờ
+### 14.1. Failover can unexpectedly widen permissions
 
-Một API thường kết nối primary qua service PEP nhưng trong DR dùng **read-only user có SELECT rộng** trên standby. Khi promotion, application hoặc BI client có thể truy cập raw ở đường mới. Test DR phải kiểm tra **data classification và effective authorization**, không chỉ RTO và số bản ghi.
+An API may hit primary through a service PEP yet connect to standby in DR using a **read-only user with broad SELECT**. Upon promotion, apps or BI clients gain raw access through the new path. DR tests must verify **data classification and effective authorization**, not just RTO and row counts.
 
-### 14.2. Đừng để DR bypass purpose
+### 14.2. Never let DR bypass purpose
 
-DR/HA là lý do có bản sao; nó **không trao mục đích xử lý mới** cho mọi nhân viên. Mục đích **restore service** khác **analytics experiment** hoặc **debug bằng raw production copy**.
+DR/HA justifies why a copy exists; it **does not grant a new processing purpose** to all staff. **Restoring service** differs from **analytics experiments** or **debugging with raw production copies**.
 
-## 15. Cross-region, cross-account và bên xử lý dữ liệu
+## 15. Cross-region, cross-account, and data processors
 
-Một replica ở vùng địa lý khác hoặc tài khoản cloud khác có thể làm thay đổi:
+A replica in another region or cloud account can alter:
 
-- ai quản trị resource, network và keys;
-- nơi dữ liệu được lưu/xử lý;
-- ai có thể truy cập từ xa hoặc qua managed service;
-- provider/subprocessor và hợp đồng;
-- phạm vi log/snapshot/backup;
-- yêu cầu xử lý nếu vendor exit hoặc region failover;
-- khả năng xóa hoặc nhận attestation theo từng target.
+- Who administers resources, networks, and keys;
+- Where data is stored/processed;
+- Who can access remotely or through managed services;
+- Providers/subprocessors and contracts;
+- Scope of logs/snapshots/backups;
+- Requirements upon vendor exit or region failover;
+- Ability to delete or obtain per-target attestations.
 
-Không tự tuyên bố một việc replication xuyên vùng **luôn** hợp pháp hoặc **luôn** bị cấm. Cần kiểm tra **chính sách nội bộ, căn cứ xử lý, hợp đồng và nghĩa vụ áp dụng trong ngữ cảnh cụ thể**.
+Never declare cross-region replication **always** permitted or **always** forbidden. Verify **internal policies, processing basis, contracts, and applicable obligations in specific context**.
 
-### 15.1. “Approved region” không đồng nghĩa “approved recipient”
+### 15.1. "Approved region" does not mean "approved recipient"
 
-Ngay cả khi vùng được duyệt, **cross-account IAM role hoặc provider support identity** vẫn có thể vượt scope. Ngược lại, cùng một cloud account nhưng khác tenant/business process cũng cần permission riêng.
+Even inside an approved region, **cross-account IAM roles or provider support identities** can exceed scope. Conversely, separate tenants/business processes sharing one cloud account still need distinct permissions.
 
-### 15.2. Region mapping cần thông tin đủ chính xác
+### 15.2. Region mapping requires precise information
 
-Không dựa vào friendly name “Asia” hoặc “global” để suy dữ liệu chỉ ở một quốc gia. Dùng **region/locationRef đã được phê duyệt, residency controls, replication topology và provider-specific evidence**.
+Never infer single-country residency from friendly names like "Asia" or "global". Rely on **approved region/locationRefs, residency controls, replication topology, and provider-specific evidence**.
 
-## 16. Encryption và KMS trên replicas
+## 16. Encryption and KMS across replicas
 
-Mã hóa ở nguồn và đích có thể khác nhau:
+Source and destination encryption can differ:
 
-| Thiết kế | Điều hỗ trợ | Không bảo đảm |
+| Design | What it supports | Does not guarantee |
 | --- | --- | --- |
-| Storage encryption | Bảo vệ bản lưu trên disk/object theo cấu hình | Không chặn user/service có quyền đọc |
-| Application-level field encryption | Có thể hạn chế plaintext ở tầng storage | Service decrypt/key grants vẫn cần kiểm soát |
-| Replica-specific KMS key | Tách blast radius và key lifecycle | Không tự thay purpose/tenant authorization |
-| Envelope encryption | DEK/KEK và key wrapping theo scope | Không chứng minh data minimization |
-| TLS in transit | Bảo vệ đường replication theo cấu hình | Đích nhận sai vẫn là đích sai |
-| Tokenization/masking | Giảm raw output khi được áp đúng chỗ | Mapping/last4 vẫn có thể nhạy cảm |
-| Key rotation/re-wrapping | Cải thiện key lifecycle theo phương pháp | Không tự xóa old plaintext/backup |
+| Storage encryption | Protects stored bytes on disk/object per config | Does not block authorized users/services from reading |
+| Application-level field encryption | Can limit plaintext at storage layer | Service decrypt/key grants still need control |
+| Replica-specific KMS key | Isolates blast radius and key lifecycle | Does not replace purpose/tenant authorization |
+| Envelope encryption | Scoped DEK/KEK and key wrapping | Does not prove data minimization |
+| TLS in transit | Protects replication channel per config | Wrong destination remains wrong destination |
+| Tokenization/masking | Reduces raw output where properly applied | Mappings/last4 can remain sensitive |
+| Key rotation/re-wrapping | Improves key lifecycle per method | Does not erase old plaintext/backups |
 
-### 16.1. Classification của ciphertext
+### 16.1. Classification of ciphertext
 
-Một encrypted replica vẫn cần metadata phân loại tương ứng với nội dung có thể được giải mã, nhất là khi principal có **KMS Decrypt** hoặc service trả plaintext. Không hạ nhãn chỉ vì nội dung trên disk trông như bytes ngẫu nhiên.
+An encrypted replica still needs classification metadata matching its decryptable content, especially when principals hold **KMS Decrypt** or services return plaintext. Never downgrade labels just because bytes on disk look random.
 
-### 16.2. Crypto-erasure phải xét key graph
+### 16.2. Crypto-erasure must trace the key graph
 
-Nếu định hủy khóa để loại dữ liệu, cần xem **một khóa phục vụ bao nhiêu replica/asset**, có key copies/backup, plaintext cache hay recipient downloads không. Hủy DEK dùng chung nhiều chứng từ có thể phá dữ liệu phải giữ; decision cần authority, preservation holds và khả năng khôi phục được review.
+Before destroying keys to remove data, verify **how many replicas/assets share that key**, plus any key copies/backups, plaintext caches, or recipient downloads. Destroying a DEK shared across documents can destroy obligated data; decisions require authority, preservation holds, and recoverability review.
 
-### 16.3. KMS grant khác classification tag
+### 16.3. KMS grants differ from classification tags
 
-Một nhãn Restricted không tự đổi IAM/KMS policy. Review phải kiểm tra **principal, key scope, service role, cross-account grants, audit, rotation và revoke** tại destination.
+A `Restricted` label does not alter IAM/KMS policies automatically. Reviews must check **principals, key scopes, service roles, cross-account grants, audits, rotations, and revocations** at the destination.
 
-## 17. Classification và access control tại destination
+## 17. Destination classification and access control
 
-Gắn nhãn bản sao mà không kiểm soát đường đọc là chưa đủ.
+Labeling copies without controlling read paths is insufficient.
 
-### 17.1. Những đường cần xem
+### 17.1. Paths to inspect
 
-- API dùng replica sau read scaling hoặc failover.
-- Tài khoản SQL/DBA/BI truy cập trực tiếp replica.
-- Job ETL, analytics, notebook hoặc data warehouse connector.
-- Export qua service account hoặc snapshot restore.
-- Object/download URL và public access.
-- Cache/search index và autocomplete.
+- APIs hitting replicas for read scaling or failover.
+- SQL/DBA/BI accounts directly querying replicas.
+- ETL jobs, analytics, notebooks, or data warehouse connectors.
+- Exports via service accounts or snapshot restores.
+- Object/download URLs and public access.
+- Caches/search indexes and autocomplete.
 - Support/vendor/admin break-glass.
-- KMS decrypt và key admin.
-- Backup restore và DR operation.
+- KMS decrypt and key admins.
+- Backup restores and DR operations.
 
-### 17.2. Rule theo actor–action–purpose–data
+### 17.2. Rules by actor–action–purpose–data
 
-Một actor có role Support và clearance Confidential **không mặc nhiên** xem tất cả orders. Quyền phải xét **tenant, record/case assignment, field, purpose và lifecycle**. Một snapshot có dữ liệu Restricted chỉ được restore bởi recovery identity đúng quyền, không có nghĩa tất cả nhân viên IT được export file.
+A Support actor with Confidential clearance **cannot automatically** view all orders. Permissions must evaluate **tenant, record/case assignment, field, purpose, and lifecycle**. A snapshot holding Restricted data restorable only by authorized recovery identities does not mean all IT staff can export files.
 
-### 17.3. Khi label chưa sẵn sàng
+### 17.3. When labels are unavailable
 
-Với replica nhạy cảm, nếu catalog/label service unavailable, không tự chọn Public hoặc cấp raw query. Dùng **policy dự phòng phù hợp rủi ro** như hạn serving, chỉ cho status tối thiểu hoặc chuyển review, cùng quy trình khôi phục hoạt động cho tác vụ thiết yếu đã được phê duyệt.
+For sensitive replicas, if the catalog/label service is unreachable, never default to Public or open raw queries. Apply **risk-appropriate fallback policies**—restricting serving, exposing minimal status, or routing to review—alongside recovery procedures for approved essential tasks.
 
-## 18. Phân loại dữ liệu test và bản sao non-production
+## 18. Classifying test data and non-production copies
 
-Một lỗi thường gặp là clone snapshot production sang staging rồi gắn “Internal” vì môi trường chỉ để test. Thực tế snapshot vẫn chứa thông tin người dùng và các key/access paths có thể rủi ro hơn.
+A frequent mistake is cloning a production snapshot to staging and labeling it "Internal" because the environment is for testing. In reality, the snapshot still holds user data and often weaker keys/access paths.
 
-### 18.1. Những câu hỏi bắt buộc
+### 18.1. Mandatory questions
 
-- Test có thể dùng **synthetic fixtures** không?
-- Nếu cần dữ liệu thật, mục đích, owner, phê duyệt và timebox là gì?
-- Dữ liệu đã được **minimize/mask/redact hoặc biến đổi có kiểm chứng** trước khi sao chép chưa?
-- Có khả năng reidentification qua email, phone, postcode, note hoặc join không?
-- Developer, CI/CD, contractor có quyền raw không?
-- Có copy trong screenshots, logs, crash dumps, build artifacts hoặc AI prompts?
-- Environment có KMS key tách biệt và outbound network policy phù hợp không?
-- Khi test kết thúc, replicas/snapshots/temporary indexes được xử lý theo retention nào?
+- Can tests use **synthetic fixtures**?
+- If real data is needed, what are the purpose, owner, approval, and timebox?
+- Has data been **minimized/masked/redacted or transformed with verification** prior to copying?
+- Is re-identification possible via email, phone, postcode, notes, or joins?
+- Do developers, CI/CD, or contractors get raw access?
+- Are copies left in screenshots, logs, crash dumps, build artifacts, or AI prompts?
+- Does the environment have separate KMS keys and proper outbound network policies?
+- When testing finishes, under what retention are replicas/snapshots/temp indexes disposed?
 
-### 18.2. Synthetic verified khác renamed production
+### 18.2. Verified synthetic vs. renamed production
 
-Một file tên **synthetic-users.csv** có thể chứa rows đã lấy từ production. Việc đổi filename/label không làm dữ liệu giả. Cần **provenance của generator, validation phù hợp, chống sao chép raw identifiers và cleanup test artifacts**.
+A file named `synthetic-users.csv` may contain production rows. Renaming files/labels does not make data synthetic. Require **generator provenance, validation, protection against copying raw identifiers, and test artifact cleanup**.
 
-### 18.3. Tránh chuyển quyền prod sang nonprod
+### 18.3. Avoid copying prod privileges into nonprod
 
-Khi clone database snapshot, không restore production users, keys hoặc tokens rồi cho developer truy cập thẳng. Sau restore, cần **recreate/restrict IAM, scrub/rotate credentials, kiểm tra field classification và chặn outbound sharing**, theo chính sách đã phê duyệt.
+When cloning database snapshots, never restore production users, keys, or tokens and let developers log right in. Post-restore, **recreate/restrict IAM, scrub/rotate credentials, check field classifications, and block outbound sharing** per approved policy.
 
-## 19. CDC, event mirror và nhãn trên payload
+## 19. CDC, event mirrors, and payload labels
 
-**Change Data Capture (CDC)** có thể chuyển thay đổi của dữ liệu nguồn tới broker, warehouse, search hoặc replica. Event mang **before/after values**, transaction metadata và record keys; vì vậy có thể chứa nội dung nhạy cảm hơn consumer cần.
+**Change Data Capture (CDC)** streams source mutations to brokers, warehouses, search, or replicas. Events carry **before/after values**, transaction metadata, and record keys, potentially exposing more than consumers need.
 
-| Cách truyền classification | Ưu điểm | Cần kiểm soát |
+| Propagation approach | Advantage | Control needed |
 | --- | --- | --- |
-| Gắn category/label vào envelope | Consumer biết baseline protection | Không tin tag từ nguồn không xác thực |
-| Consumer tra catalog theo asset/field | Tiếp cận nhãn hiệu lực mới | Cache, version, timeout |
-| Tạo recipient-specific projection | Giảm dữ liệu ngay tại producer | Contract và schema evolution |
-| Giữ label registry riêng | Có nguồn metadata tập trung | Phải đối soát với dữ liệu thật |
+| Attach category/label in envelope | Consumer sees protection baseline | Never trust tags from unauthenticated sources |
+| Consumer looks up catalog by asset/field | Gets latest effective labels | Caching, versioning, timeouts |
+| Build recipient-specific projections | Minimizes data right at producer | Contracts and schema evolution |
+| Maintain separate label registry | Centralized metadata authority | Must reconcile with real data |
 
-Với Notification Service chỉ cần **orderRef + status**, giải pháp tốt có thể là **không phát raw contact qua broker**, thay vì gửi full entity và mong consumer masking.
+If Notification Service needs only `orderRef + status`, **avoid publishing raw contacts on the broker** rather than emitting full entities and hoping consumers mask them.
 
-### 19.1. Nhãn và dữ liệu có thể đến sai thứ tự
+### 19.1. Labels and data can arrive out of order
 
 ~~~text
-T1: contact có label Confidential, revision=12
-T2: classification nâng lên Restricted, revision=13
-T3: event data mới đến consumer
-T4: label-change event đến chậm
-T5: replica vẫn cho user với policy Confidential đọc raw
+T1: contact labeled Confidential, revision=12
+T2: classification raised to Restricted, revision=13
+T3: new data event reaches consumer
+T4: label-change event arrives late
+T5: replica still lets user under Confidential policy read raw
 ~~~
 
-Cần **label revision, source watermark, reconciliation và serving gate**. Không so bừa timestamp hoặc revision của hai nguồn độc lập. Với field rủi ro cao, PEP có thể tra classification hiện hành ở nguồn tin cậy trước khi phát raw.
+Require **label revisions, source watermarks, reconciliation, and serving gates**. Never blindly compare timestamps or revisions from two independent sources. For high-risk fields, PEPs can query current classification from a trusted source before releasing raw values.
 
-### 19.2. Dead-letter queue và replay
+### 19.2. Dead-letter queues and replay
 
-DLQ/retry topics là **bản sao chứa dữ liệu** và có vòng đời riêng. Event cũ không được ghi lại dữ liệu đã bị dispose khi consumer replay; cần **current deletion/restriction ledger** trước index/upsert. Không gắn Public cho toàn topic chỉ vì payload có định dạng JSON.
+DLQ/retry topics are **copies containing data** with their own lifecycles. Old events must not re-insert disposed records on replay; enforce the **current deletion/restriction ledger** before indexing/upserting. Never label an entire topic Public simply because payloads are JSON.
 
-## 20. Reclassification: Khi nhãn nguồn thay đổi
+## 20. Reclassification: when source labels change
 
-Một lần đổi classification không kết thúc ở catalog; mọi replica liên quan phải được đối soát.
+A classification update does not stop at the catalog; every related replica must be reconciled.
 
 ~~~mermaid
 flowchart TD
@@ -584,63 +584,63 @@ flowchart TD
     I --> J[Evidence per replica and pending list]
 ~~~
 
-### 20.1. Khi tăng độ nhạy
+### 20.1. When sensitivity increases
 
-- Hạn raw export ở các đích chưa đáp ứng.
-- Truyền label revision, update catalog và tag mapping.
-- Kiểm tra **SQL roles, object ACL, KMS, caches, user/session grants**.
-- Xem xét **external recipients/cross-region** không còn phù hợp.
-- Đối soát snapshots và legacy versions có raw.
-- Ghi trạng thái VERIFIED cho mỗi target, không gộp từ source.
+- Restrict raw exports at destinations not meeting requirements.
+- Propagate label revisions, update catalogs and tag mappings.
+- Inspect **SQL roles, object ACLs, KMS, caches, user/session grants**.
+- Review newly disqualified **external recipients/cross-region targets**.
+- Reconcile snapshots and legacy versions holding raw data.
+- Record `VERIFIED` per target rather than inheriting from source.
 
-### 20.2. Khi hạ độ nhạy
+### 20.2. When sensitivity decreases
 
-Đích có thể chứa **history, joined datasets hoặc OCR text** khác source hiện tại. Không tự hạ nhãn tất cả descendants; cần review **actual content, source transformation, khả năng liên kết/reidentification và approval**.
+Destinations may hold **history, joined datasets, or OCR text** differing from the current source. Do not auto-downgrade all descendants; review **actual content, source transformations, linkage/re-identification risk, and approvals**.
 
-### 20.3. Xử lý xung đột
+### 20.3. Conflict resolution
 
-| Conflict | Ví dụ | Cách xử lý |
+| Conflict | Example | Handling |
 | --- | --- | --- |
-| Catalog vs scanner | Public nhưng detect ID | Restrict/review |
-| Source vs target | Restricted nhưng replica Internal | Không mở raw khi chưa reconcile |
-| Field vs asset | Field Restricted, backup asset Internal | Nâng baseline và metadata |
-| Multi-source join | Bảng tổng hợp tái nhận diện | Đánh giá kết quả kết hợp |
-| Legacy taxonomy | Cũ 2 mức, mới 4 mức | Mapping có version/owner |
-| Unverified anonymization | Producer claim synthetic nhưng còn source IDs | Review provenance |
-| Missing lineage | Replica không rõ nguồn | Needs owner + restrict |
-| Owner disagreement | Security và product khác kết luận | Ghi CONFLICTED, escalation |
+| Catalog vs. scanner | Public yet ID detected | Restrict/review |
+| Source vs. target | Restricted yet replica Internal | Block raw until reconciled |
+| Field vs. asset | Field Restricted, backup asset Internal | Raise baseline and metadata |
+| Multi-source join | Aggregate table re-identifies | Assess combined output |
+| Legacy taxonomy | Old 2-tier vs. new 4-tier | Versioned/owned mapping |
+| Unverified anonymization | Producer claims synthetic yet keeps source IDs | Review provenance |
+| Missing lineage | Replica origin unknown | Needs owner + restrict |
+| Owner disagreement | Security and product disagree | Record CONFLICTED, escalate |
 
-Trạng thái **CONFLICTED** có thể là kết quả review trung thực; không sửa nhãn cho giống nhau để báo completed.
+`CONFLICTED` can be an honest review result; never force labels to match just to report completion.
 
-## 21. Retention và preservation hold trên replicas
+## 21. Retention and preservation holds on replicas
 
-Replication không tự kéo dài **business purpose**. Một backup có thể có retention policy riêng, nhưng không có nghĩa mọi field trong backup được phục vụ raw không giới hạn.
+Replication does not extend **business purpose**. Backups may have separate retention policies without authorizing unlimited raw serving of fields inside.
 
-| Replica | Retention concern | Không suy |
+| Replica | Retention concern | Must not assume |
 | --- | --- | --- |
-| Read replica | Theo purpose read scaling và source lifecycle | Còn tồn tại là còn quyền raw |
-| DR standby | Phục vụ recovery hợp lệ | Được giữ và dùng cho mọi mục đích |
-| Backup chain | Snapshots/incrementals có dependency | Không cần classification vì không searchable |
-| CDC/DLQ | Replay window và payload retention | Không phải bản sao dữ liệu |
-| Analytics projection | Reporting purpose và file exports | Masked/aggregate tự là anonymous |
-| Staging clone | Timebox dự án/test | Nonprod không có retention |
-| Partner copy | Recipient purpose và contract | ACK là verified deletion |
+| Read replica | Follows read-scaling purpose and source lifecycle | Remaining online means raw permission continues |
+| DR standby | Serves valid recovery | May be kept and used for arbitrary purposes |
+| Backup chain | Dependent snapshots/incrementals | Unsearchable means classification unneeded |
+| CDC/DLQ | Replay windows and payload retention | Not a data copy |
+| Analytics projection | Reporting purpose and file exports | Masked/aggregated is automatically anonymous |
+| Staging clone | Project/test timebox | Nonprod lacks retention |
+| Partner copy | Recipient purpose and contract | ACK means verified deletion |
 
-### 21.1. Hold đúng asset, version và scope
+### 21.1. Holds bound to exact asset, version, and scope
 
-Một hold áp cho **PDF chứng từ V3** không tự áp cho toàn bộ tenant, mọi debug log và temporary indices. Nhưng cũng không được xóa đúng chứng từ đang hold. Cần ghi **authority, asset/version scope, review due, release condition và access restriction**.
+A hold on **evidence PDF V3** does not apply to the whole tenant, all debug logs, and temporary indexes. Yet held evidence must not be deleted either. Record **authority, asset/version scope, review due, release criteria, and access restrictions**.
 
-### 21.2. Retain khác allow use
+### 21.2. Retain differs from allow use
 
-Một chứng từ cần giữ ở backup không đồng nghĩa Support/Courier có quyền đọc raw sau khi case kết thúc. **Preservation** và **permission to process/share** là các quyết định khác nhau.
+Evidence retained in backups does not allow Support/Couriers to read raw data after a case closes. **Preservation** and **permission to process/share** are separate decisions.
 
-### 21.3. Không bịa retention chung
+### 21.3. Never invent generic retention periods
 
-Thời hạn giữ phụ thuộc **chính sách, mục đích, loại data và nghĩa vụ áp dụng**; không tự khẳng định một mốc ngày cho tất cả khu vực/ngành.
+Retention depends on **policies, purposes, data types, and applicable obligations**; never assert one day count across all regions/industries.
 
-## 22. Deletion, correction và replica propagation
+## 22. Deletion, correction, and replica propagation
 
-Xóa nguồn không tự xóa các bản sao. Cần phân biệt **xóa nguồn, ngừng quyền phục vụ, cleanup các bản dẫn xuất, backup lifecycle và recipient copy**.
+Source deletion does not automatically delete copies. Distinguish **source deletion, halting serving rights, derived copy cleanup, backup lifecycles, and recipient copies**.
 
 ~~~text
 REQUESTED
@@ -655,9 +655,9 @@ REQUESTED
  -> CLOSED_WITH_EVIDENCE
 ~~~
 
-Một target có thể PENDING vì snapshot bất biến còn retention phù hợp; khi đó cần **quyền hẹp, expiration plan và restore gate**, không ghi deleted sai.
+A target may remain `PENDING` because an immutable snapshot sits under valid retention; apply **narrow permissions, expiration plans, and restore gates** rather than falsely marking deleted.
 
-### 22.1. Tombstone và ordering
+### 22.1. Tombstones and ordering
 
 ~~~text
 sourceVersion=21: phone updated
@@ -672,21 +672,21 @@ Required:
   verify copies and serving paths
 ~~~
 
-Tombstone phải được giữ/đối soát đủ để chặn replay/reindex từ snapshot cũ. Không dựa vào timestamp client. Nếu source data version và decision version thuộc hai nguồn độc lập, dùng **ledger và precedence logic**, không so các số không cùng hệ quy chiếu.
+Tombstones must be kept/reconciled long enough to block replay/reindexing from old snapshots. Never rely on client timestamps. If source data versions and decision versions stem from independent sources, use **ledgers and precedence logic** rather than comparing incomparable numbers.
 
-### 22.2. Sửa dữ liệu sai
+### 22.2. Correcting inaccurate data
 
-Nếu address của A bị gắn nhầm sang record B, dù classification đúng, bản sao vẫn cần **rectification/retraction** trong warehouse, search, event và API. Data accuracy thuộc cùng vòng đời.
+If A's address was misattached to record B, even with right classification, copies require **rectification/retraction** in warehouses, search, events, and APIs. Data accuracy shares the same lifecycle.
 
-### 22.3. Soft delete và access revoke khác physical disposition
+### 22.3. Soft deletes and access revocation differ from physical disposition
 
-Đổi trạng thái deleted hoặc revoke role chỉ ngăn một số đường đọc. Raw rows, snapshots, local exports, vector chunks và remote recipients có thể còn; review phải ghi **đã xử lý target nào**.
+Flipping a deleted flag or revoking a role only blocks some read paths. Raw rows, snapshots, local exports, vector chunks, and remote recipients may persist; reviews must log **which specific targets were handled**.
 
-## 23. Backup restore và dữ liệu “hồi sinh”
+## 23. Backup restores and "resurrected" data
 
-Snapshot có thể chứa **label cũ, grant cũ, contact đã được sửa, dữ liệu đã phải xóa hoặc key policy cũ**. Restore không nên tự trở thành nguồn quyền hiện hành.
+Snapshots may hold **stale labels, stale grants, uncorrected contacts, deleted data, or old key policies**. Restores must never automatically become the source of current permissions.
 
-### 23.1. Runbook phục hồi
+### 23.1. Recovery runbook
 
 ~~~text
 1. Restore into isolated environment
@@ -701,64 +701,64 @@ Snapshot có thể chứa **label cũ, grant cũ, contact đã được sửa, d
 10. Open serving only after policy and evidence gates pass
 ~~~
 
-### 23.2. RPO/RTO không thay classification review
+### 23.2. RPO/RTO do not replace classification reviews
 
-**RPO** là mục tiêu mức mất dữ liệu tối đa chấp nhận được và **RTO** là mục tiêu thời gian khôi phục; chúng không đo nhãn, quyền, retention hoặc data minimization sau restore. DR rehearsal cần **security/privacy acceptance criteria**.
+**RPO** is the maximum acceptable data-loss target and **RTO** is the target recovery time; neither measures labels, permissions, retention, or post-restore data minimization. DR rehearsals need **security/privacy acceptance criteria**.
 
-### 23.3. Môi trường restore là replica mới
+### 23.3. Restore environments are new replicas
 
-Recovery sandbox và forensic exports cũng là copy cần **purpose, owner, label, encryption, retention, key scope và cleanup**. Đừng để test restore tạo thêm raw data ở một tài khoản cloud chưa được duyệt.
+Recovery sandboxes and forensic exports are copies requiring **purpose, owner, label, encryption, retention, key scope, and cleanup**. Never let test restores create raw data in unapproved cloud accounts.
 
-## 24. Failover/promotion và quyền trên standby
+## 24. Failover/promotion and standby permissions
 
-Khi standby được promote, luồng thay đổi từ **recovery copy** sang **production serving**. Rủi ro là dữ liệu vẫn nhạy cảm nhưng IAM, query scope và monitoring không giống primary.
+When a standby is promoted, its role flips from **recovery copy** to **production serving**. The risk is that data remains sensitive while IAM, query scopes, and monitoring differ from primary.
 
-### 24.1. Trước promotion
+### 24.1. Before promotion
 
-- Standby giữ labels/categories nào, classification watermark bao nhiêu?
-- Nâng nhãn, revoke và deletion gần đây đã được áp chưa?
-- SQL users/roles có mở raw SELECT/EXPORT hơn primary không?
-- API còn kiểm tra tenant, purpose, case, record, field?
-- KMS grants, DR roles và replication credentials có tách?
-- Logs/telemetry trên DR có ghi raw response không?
-- Region, processor và backup policy có trong scope duyệt?
-- DLP/read fences, audit và rate controls có sẵn?
-- Những negative tests nào cần pass trước khi chuyển traffic?
+- Which labels/categories and classification watermark does standby hold?
+- Have recent label upgrades, revocations, and deletions been applied?
+- Do SQL users/roles allow broader raw `SELECT`/`EXPORT` than primary?
+- Do APIs still enforce tenant, purpose, case, record, field checks?
+- Are KMS grants, DR roles, and replication credentials separated?
+- Do DR logs/telemetry capture raw responses?
+- Are region, processor, and backup policies within approved scope?
+- Are DLP/read fences, audits, and rate limits active?
+- Which negative tests must pass before switching traffic?
 
-### 24.2. Sau promotion và khi failback
+### 24.2. Post-promotion and failback
 
-Phải kiểm tra **effective permissions, API output, classification version, correction/deletion state, logs, new replica topology**. Failback cũng là một migration cần đối soát, không chỉ đổi DNS.
+Check **effective permissions, API outputs, classification versions, correction/deletion state, logs, and new replica topology**. Failback is also a migration requiring reconciliation, not just a DNS flip.
 
-### 24.3. Không tự mở purpose mới
+### 24.3. Never implicitly open a new purpose
 
-DR giải thích tại sao dữ liệu được sao, nhưng không cấp một mục đích analytics/debug mới cho user. Một DR administrator không mặc nhiên có quyền tải toàn bộ hồ sơ khách hàng.
+DR explains why a copy exists; it **does not grant a new analytics/debugging purpose** to all staff. A DR administrator does not inherently hold rights to download all customer profiles.
 
-## 25. Dữ liệu dẫn xuất: Log, OCR, BI, AI và caches
+## 25. Derived data: logs, OCR, BI, AI, and caches
 
-| Dẫn xuất | Dữ liệu có thể còn | Rà soát |
+| Derivative | Data that may persist | Review focus |
 | --- | --- | --- |
-| App logs / SQL logs | Raw parameters, tokens, identifiers | Log minimization, ACL, retention |
-| APM traces | Headers, body, exception | Không thu PII vào tags |
-| OCR | Text từ PDF/ảnh | Gắn label theo source và actual content |
+| App logs / SQL logs | Raw parameters, tokens, identifiers | Log minimization, ACLs, retention |
+| APM traces | Headers, bodies, exceptions | Exclude PII from tags |
+| OCR | Text from PDFs/images | Label by source and actual content |
 | Search/suggest | Tokens, stored fields, highlights | Query authorization, cleanup |
-| Vector/AI | Chunks, embeddings, prompt context | Recipient/provider, linkability, deletion |
-| Materialized view | Aggregation/join | Group size, differencing inference |
+| Vector/AI | Chunks, embeddings, prompt contexts | Recipient/provider, linkability, deletion |
+| Materialized view | Aggregations/joins | Group sizes, differencing inference |
 | BI export | CSV/XLSX/PDF | Field/row/recipient-specific scope |
-| Crash dump | Memory có plaintext/key material | Debug privilege, TTL |
-| Browser/mobile cache | Raw JSON response/offline copy | Principal isolation, revoke |
-| Partner logs | Payload và event metadata | Contract, onward sharing |
+| Crash dump | Memory with plaintext/key material | Debug privileges, TTL |
+| Browser/mobile cache | Raw JSON responses/offline copies | Principal isolation, revocation |
+| Partner logs | Payloads and event metadata | Contracts, onward sharing |
 
-### 25.1. OCR và search tăng khả năng khám phá
+### 25.1. OCR and search expand discoverability
 
-Một PDF nằm trong vault có thể được OCR và đưa vào global search. Dù nội dung không đổi, **khả năng tìm thấy và số actor có thể truy cập tăng**. Classification phải xét access surface và purpose mới.
+A PDF sitting in a vault may be OCR'd and pushed into global search. Though content stays the same, **discoverability and accessible actors multiply**. Classification must evaluate the new access surface and purpose.
 
-### 25.2. AI provider là recipient
+### 25.2. AI providers are recipients
 
-Gửi raw snapshot vào LLM để đo nhãn có thể tạo thêm bản copy ở provider. Ưu tiên **schema, metadata, synthetic samples hoặc pipeline được phép**; raw input cần approval, scope và retention/provider review riêng. Không dùng lời nhắc model để thay quyền hệ thống.
+Sending raw snapshots to an LLM to guess labels creates another copy at the provider. Prefer **schemas, metadata, synthetic samples, or authorized pipelines**; raw inputs need separate approvals, scope, and retention/provider reviews. Never rely on model prompts instead of system authorization.
 
-## 26. Policy-as-code cho replica classification
+## 26. Policy-as-code for replica classification
 
-Pseudo YAML là đặc tả học tập, **không phải cấu hình vendor chạy trực tiếp**:
+Pseudo YAML is an educational specification, **not directly runnable vendor configuration**:
 
 ~~~yaml
 policy_id: replica_classification_governance
@@ -840,17 +840,17 @@ governance:
   verify_effective_permissions_not_tags_alone: true
 ~~~
 
-### 26.1. Mapping với enforcement
+### 26.1. Mapping to enforcement
 
-Policy phải nối tới **IaC, replication adapter, catalog/PDP, DB/IAM/object PEP, KMS, export service và restore**. Metadata tag không phải quyền. Phải kiểm tra target nào đang thực thi rule.
+Policies must wire into **IaC, replication adapters, catalogs/PDPs, DB/IAM/object PEPs, KMS, export services, and restores**. Metadata tags are not permissions. Verify which targets actually enforce rules.
 
-### 26.2. Khi đích có taxonomy kém chi tiết
+### 26.2. When destinations have coarser taxonomies
 
-Không tự map Restricted xuống Internal vì hệ thống đích ít mức nhãn. Có thể cần **baseline cao hơn hoặc deny serving** và lưu classification metadata ngoài hệ thống, cùng owner review.
+Never map Restricted down to Internal because a destination has fewer label tiers. Use a **higher baseline or deny serving**, storing detailed classification metadata externally with owner review.
 
-## 27. Java/Spring Boot: Mô hình quyết định replica
+## 27. Java/Spring Boot: replica decision model
 
-Mẫu sau là **kiến trúc minh họa**, với những interface domain cần được hiện thực và kiểm thử; không phải ứng dụng compile độc lập.
+The template below is **illustrative architecture** with domain interfaces requiring implementation and testing; it is not a standalone compilable app.
 
 ~~~java
 import java.util.List;
@@ -907,30 +907,30 @@ public final class ReplicaCreationService {
     public String requestReplica(
             AuthenticatedActor actor, ReplicaIntent intent) {
 
-        // Resolve tenant/owner/labels/retention từ nguồn tin cậy.
+        // Resolve tenant/owner/labels/retention from trusted sources.
         ApprovedReplicaScope approved =
                 policy.requireApproval(actor, intent);
 
-        // Tạo replica theo controls đã được duyệt.
+        // Provision replica under approved controls.
         provisioner.createWithApprovedControls(approved);
 
-        // Create API success chưa đồng nghĩa VERIFIED.
+        // Create API success does not mean VERIFIED.
         return approved.replicaRef();
     }
 }
 ~~~
 
-### 27.1. Yêu cầu production
+### 27.1. Production requirements
 
-Phải có **authorization, catalog/lineage approval, idempotency và outbox, retry/version checks, field transformations, IAM/KMS policies, audit, per-target verification, label/correction/deletion propagation và restore gates**. Không nhận physical destination hoặc classification do client tự khai rồi provision quyền production.
+Implement **authorization, catalog/lineage approvals, idempotency and outbox, retries/version checks, field transformations, IAM/KMS policies, audits, per-target verification, label/correction/deletion propagation, and restore gates**. Never accept client-supplied physical destinations or classifications to provision production access.
 
-### 27.2. Không copy raw data vào orchestration request
+### 27.2. Never copy raw data into orchestration requests
 
-**ReplicaIntent** chỉ chứa refs; worker data plane xử lý payload trong boundary có quyền. Không log raw documents hoặc encryption keys trong exceptions/metrics.
+`ReplicaIntent` carries refs only; data-plane workers handle payloads inside authorized boundaries. Never log raw documents or encryption keys in exceptions/metrics.
 
-## 28. SQL inventory và phát hiện classification drift
+## 28. SQL inventory and classification drift detection
 
-Một relational registry có thể lưu:
+A relational registry may store:
 
 ~~~text
 data_assets(
@@ -963,13 +963,13 @@ replica_review_actions(
 )
 ~~~
 
-Các bảng chỉ giữ **refs và metadata**, không chứa raw phone, địa chỉ, tài liệu hoặc KMS keys.
+Tables hold **refs and metadata only**, never raw phones, addresses, documents, or KMS keys.
 
-### 28.1. Query tìm replica cần review
+### 28.1. Querying replicas needing review
 
 ~~~sql
--- Ví dụ minh họa với revision là số tăng đơn điệu
--- trong cùng hệ thống classification.
+-- Illustrative example assuming monotonically increasing revisions
+-- within the same classification system.
 SELECT
     r.replica_ref,
     r.source_asset_ref,
@@ -983,12 +983,12 @@ WHERE r.label_revision < s.label_revision
    OR r.lifecycle_state = 'NEEDS_REVIEW';
 ~~~
 
-Nếu revision là chuỗi semver/hash hoặc từ nhiều catalog độc lập, **không được so bằng toán tử nhỏ hơn** như ví dụ. Dùng mapping/revision được thiết kế cụ thể. Hơn nữa, revision bằng nhau **không đủ** chứng minh ACL/KMS/retention trên đích đúng.
+If revisions are semver/hash strings or come from independent catalogs, **never compare with `<`** as shown. Use purpose-built mappings/revisions. Moreover, matching revisions **do not suffice** to prove destination ACLs/KMS/retention are right.
 
-### 28.2. Xác minh theo target bằng trạng thái được duyệt
+### 28.2. Per-target verification via approved states
 
 ~~~sql
--- Pseudo SQL, không cho client tự gửi cờ pass.
+-- Pseudo SQL; never let clients submit pass flags.
 UPDATE replica_review_actions
 SET state = 'VERIFIED',
     evidence_ref = :trusted_evidence_ref
@@ -998,11 +998,11 @@ WHERE action_ref = :trusted_action_ref
   AND :server_verified_control_checks = TRUE;
 ~~~
 
-Trong production cần **actor/tenant authorization, optimistic locking, transaction/audit và kiểm tra precondition**. Server-side verifier tạo bằng chứng riêng, không dùng request user nói “đã kiểm tra”.
+Production requires **actor/tenant authorization, optimistic locking, transactions/audits, and precondition checks**. Server-side verifiers generate independent evidence rather than trusting a user request saying "checked".
 
-## 29. Automation: Đồng bộ nhãn và kiểm tra drift
+## 29. Automation: synchronizing labels and checking drift
 
-Một orchestrator có thể xử lý event **source classification changed**, **replica created**, **failover**, **retention changed** hoặc **restore**:
+An orchestrator can handle **source classification changed**, **replica created**, **failover**, **retention changed**, or **restore** events:
 
 ~~~text
 function reconcileReplicaClassification(event):
@@ -1052,32 +1052,32 @@ function reconcileReplicaClassification(event):
     recordUnknownCopyLocations(source.assetRef)
 ~~~
 
-### 29.1. Không tạo bản sao thừa khi retry
+### 29.1. Do not create extra copies on retries
 
-Connector timeout sau khi tạo replica nhưng trước ACK có thể khiến client retry và tạo thêm 10 snapshots. Dùng **idempotency key, targetRef/version và reconciliation với provider**, không coi UNKNOWN là chưa thực hiện.
+Connector timeouts after replica creation yet before ACK can cause retries that spawn 10 snapshots. Use **idempotency keys, targetRef/version, and provider reconciliation**, never treating `UNKNOWN` as not executed.
 
-### 29.2. Chặn lộ trước khi sửa tag xong
+### 29.2. Block exposure before finishing tag updates
 
-Với replica chứa dữ liệu rủi ro cao mà ACL sai, **restrict export/serving** có thể phải thực hiện trước khi nhãn được cập nhật. Cần biện pháp để nhiệm vụ thiết yếu còn được xử lý theo quyền, tránh chặn mù toàn hệ thống.
+For high-risk replicas with broken ACLs, **restricting exports/serving** may need to happen before tags finish updating. Ensure authorized critical workflows remain operational instead of blindly breaking the entire system.
 
-### 29.3. Rollback không được hồi sinh quyền rộng
+### 29.3. Rollbacks must not resurrect broad permissions
 
-Rollback một policy update không tự cho phép restore các IAM grants, deletion state hoặc data labels cũ. Rollback phải kiểm tra **current purpose, revoked actors và classification revision**.
+Rolling back a policy update must never restore old IAM grants, deletion states, or data labels. Rollbacks must evaluate **current purposes, revoked actors, and classification revisions**.
 
-## 30. Workflow review và evidence theo replica
+## 30. Per-replica review workflow and evidence
 
-Một quy trình thực tế:
+A practical workflow:
 
-1. **Scope:** Source, replicaRef, asset/field/category, tenant, purpose, location và snapshot/version.
-2. **Discover:** Replicas, versions, derivatives, consumers, external copies và unknowns.
-3. **Classify:** Nội dung thực, label nguồn, transformations, joins và reidentification risk.
-4. **Compare:** Source classification với target metadata **và effective controls**.
+1. **Scope:** Source, `replicaRef`, asset/field/category, tenant, purpose, location, and snapshot/version.
+2. **Discover:** Replicas, versions, derivatives, consumers, external copies, and unknowns.
+3. **Classify:** Actual contents, source labels, transformations, joins, and re-identification risk.
+4. **Compare:** Source classification against target metadata **and effective controls**.
 5. **Decide:** INHERIT, RECLASSIFY, RESTRICT, TRANSFORM, MIGRATE, DISPOSE, ESCALATE.
-6. **Approve:** Người có thẩm quyền cho thay đổi nhạy cảm, destructive hoặc cross-region.
-7. **Apply:** Labels, ACL/IAM, KMS grants, field policy, network, retention, DLP.
-8. **Verify:** Quyền đọc/export thực tế, label propagation và cleanup/restore.
-9. **Close:** Bằng chứng từng target; ghi PENDING/UNKNOWN và next trigger.
-10. **Reopen:** Khi schema, purpose, processor, key, region, failover hoặc classification đổi.
+6. **Approve:** Authorized approver for sensitive, destructive, or cross-region changes.
+7. **Apply:** Labels, ACL/IAM, KMS grants, field policies, networks, retention, DLP.
+8. **Verify:** Effective read/export access, label propagation, and cleanup/restore.
+9. **Close:** Per-target evidence; record PENDING/UNKNOWN and next triggers.
+10. **Reopen:** When schemas, purposes, processors, keys, regions, failovers, or classifications change.
 
 ### 30.1. Evidence record
 
@@ -1109,142 +1109,142 @@ Một quy trình thực tế:
 }
 ~~~
 
-Không đưa raw values, tài liệu, token hoặc key vào evidence. AssetRefs và target metadata vẫn có thể nhạy cảm, cần quyền/retention riêng.
+Never include raw values, documents, tokens, or keys in evidence. AssetRefs and target metadata remain sensitive and need dedicated permissions/retention.
 
-### 30.2. Đừng đánh đồng trạng thái
+### 30.2. Do not conflate states
 
-| Trạng thái | Ý nghĩa |
+| State | Meaning |
 | --- | --- |
-| REQUESTED | Yêu cầu truyền nhãn hoặc đổi policy |
-| ACKNOWLEDGED | Connector nhận yêu cầu |
-| APPLIED | Destination ghi metadata/config mới |
-| POLICY_ENFORCED | PEP và quyền được ghi nhận hiệu lực |
-| VERIFIED | Verifier kiểm tra đúng target/scope/version |
-| PARTIAL | Một số target pass, target khác chưa |
-| UNKNOWN | Chưa có bằng chứng |
-| CONFLICTED | Nhãn/owner/policy chưa thống nhất |
+| REQUESTED | Label propagation or policy change requested |
+| ACKNOWLEDGED | Connector received request |
+| APPLIED | Destination wrote new metadata/config |
+| POLICY_ENFORCED | PEP and permissions recorded active |
+| VERIFIED | Verifier tested exact target/scope/version |
+| PARTIAL | Some targets passed, others did not |
+| UNKNOWN | Lacks evidence |
+| CONFLICTED | Labels/owners/policies disagree |
 
-**Tag đúng không tự chứng minh effective access đúng**, và ACK provider không chứng minh mọi bản sao của họ đã được xử lý.
+**A right tag does not prove right effective access**, and a provider ACK does not prove all of their copies were handled.
 
-## 31. Monitoring và chỉ số chương trình replica classification
+## 31. Monitoring and replica classification program metrics
 
-| Metric | Câu hỏi | Giới hạn |
+| Metric | Question | Limitation |
 | --- | --- | --- |
-| Inventory coverage | Bao nhiêu replicas có owner/lineage? | Inventory chưa biết hết copies |
-| Unclassified replicas | Có bao nhiêu bản thiếu label có thẩm quyền? | Zero không chắc an toàn |
-| Label propagation lag | Nâng nhãn mất bao lâu đến target? | Khác access revoke lag |
-| Policy enforcement lag | Bao lâu ACL/KMS/PEP cập nhật? | Tag applied không đủ |
-| Conflicts awaiting review | Có bao nhiêu label mismatch? | Cần phân biệt false positives |
-| Cross-region high sensitivity copies | Replica nhạy cảm ở đâu? | Vị trí không tự xác định tính hợp lệ |
-| Cross-account raw grants | Ai có quyền decrypt/export? | Encryption không chặn người có quyền |
-| Replicas without retention owner | Snapshot nào vô chủ? | Không xóa mù khi có hold |
-| Correction/deletion drift | Có source changes chưa tới target? | Source updated chưa là đủ |
-| Nonprod raw production copies | Bao nhiêu test clones chưa xử lý? | Filename test không xác minh synthetic |
-| Restore classification gate failures | DR restore có label/grants sai? | RPO/RTO không đo permission |
-| Unverified external copies | Bên nhận nào chưa có evidence? | ACK khác VERIFIED |
-| Raw values in log/cache | Có bản dẫn xuất không chủ đích? | Detector có thể bỏ sót |
-| Time to restrict after reclassify | Có hạn serving đủ kịp không? | Một SLA không phù hợp mọi category |
-| Field minimization by purpose | BI/notification đã bỏ raw không cần? | Nhãn cao không thay việc giảm dữ liệu |
+| Inventory coverage | How many replicas have owners/lineage? | Inventory may miss shadow copies |
+| Unclassified replicas | How many copies lack authoritative labels? | Zero does not guarantee safety |
+| Label propagation lag | How long until label upgrades reach targets? | Differs from access revocation lag |
+| Policy enforcement lag | How fast do ACL/KMS/PEP update? | Tag applied is insufficient |
+| Conflicts awaiting review | How many label mismatches exist? | Separate false positives |
+| Cross-region high-sensitivity copies | Where do sensitive replicas reside? | Location alone does not determine validity |
+| Cross-account raw grants | Who holds decrypt/export rights? | Encryption does not stop authorized principals |
+| Replicas without retention owner | Which snapshots are unowned? | Never blindly delete under holds |
+| Correction/deletion drift | Are source changes missing at targets? | Source updated is insufficient |
+| Nonprod raw production copies | How many unaddressed test clones exist? | "Test" filename does not prove synthetic |
+| Restore classification gate failures | Did DR restores have wrong labels/grants? | RPO/RTO do not measure permissions |
+| Unverified external copies | Which recipients lack evidence? | ACK differs from VERIFIED |
+| Raw values in logs/caches | Are there unintended derivatives? | Detectors can miss items |
+| Time to restrict after reclassify | Was raw serving blocked fast enough? | One SLA does not fit every category |
+| Field minimization by purpose | Did BI/notifications drop unneeded raw data? | High labels do not replace data reduction |
 
-### 31.1. “100% tagged” chưa đủ
+### 31.1. "100% tagged" is not enough
 
-Một hệ thống có tất cả replicas tagged Restricted nhưng mọi developer vẫn được SQL SELECT raw có thể kém an toàn. Đo cùng lúc **lineage, classification accuracy, effective permissions, copy reduction, drift và verified remediation**.
+A system with every replica tagged Restricted where every developer still holds raw SQL `SELECT` is insecure. Measure **lineage, classification accuracy, effective permissions, copy reduction, drift, and verified remediation** together.
 
-### 31.2. Metrics cũng phải tối thiểu hóa
+### 31.2. Metrics must also be minimized
 
-Không dùng raw email/phone/customerRef làm high-cardinality metric labels. Có thể dùng **asset class, category, policy version, destination group, state và count bands** phù hợp, với quyền riêng cho observability.
+Never use raw emails/phones/customerRefs as high-cardinality metric labels. Use appropriate **asset classes, categories, policy versions, destination groups, states, and count bands**, with access control on observability.
 
-## 32. Bộ kiểm thử end-to-end
+## 32. End-to-end test suite
 
-| Tình huống | Kết quả kỳ vọng |
+| Scenario | Expected outcome |
 | --- | --- |
-| Full read replica dữ liệu Confidential | Giữ nhãn và baseline protection |
-| Encrypted copy | Không tự hạ label thành Public |
-| ZIP/compressed snapshot | Classification theo nội dung |
-| CDC before/after raw contact | Event/DLQ được bảo vệ phù hợp |
-| Aggregate theo vùng | Review group size và inference risk |
-| Hash email có thể dò | Không coi anonymous |
-| Tokenized ID có mapping | Mapping/linkability được kiểm soát |
-| OCR text từ PDF | Label/source lineage được ghi |
-| Vector chunks chứa subjectRef | Derived privacy review |
-| Mixed backup chứa Restricted | Baseline storage đủ mạnh |
-| Source nâng Internal → Restricted | Hạn raw trước khi policy target pass |
-| Source hạ Restricted → Internal | Không hạ derivatives thiếu review |
-| Catalog và scanner xung đột | RESTRICT/REVIEW, không mặc định Public |
-| Data event đến trước label event | Không mở raw bằng stale policy |
-| Sync replica có SQL role rộng | Effective access test phát hiện |
-| Async replica chậm revoke | Serving gate/deny theo scope |
-| Cross-region chưa duyệt | Chặn provisioning/share |
-| Object tag đúng nhưng ACL public | Verification fail |
-| Object version mới còn tag cũ | Version reconciliation |
-| DR standby được promote | Label, key, IAM và API gates pass |
-| Failback từ primary cũ | Reapply revokes/deletes/corrections |
-| Restore snapshot cũ | Ledger reconciliation trước serving |
-| Record có hold | Không xóa đúng scope hold |
-| Record khác không hold | Không giữ tất cả do một hold |
-| Production DB clone sang staging | Không tự coi test data |
-| Staging dùng production KMS key | Separation test fail |
-| Source delete, CDC update cũ đến | Không hồi sinh data |
-| Source sửa identity mismatch | Derived copies được sửa/retract |
-| Partner chỉ ACK đổi tag | PENDING verification |
-| Cache chia raw giữa users | Test isolation/deny |
-| Tag Confidential nhưng direct SQL rộng | Policy verification fail |
-| Client tự gửi label=Public | Không tin |
-| Catalog timeout | Fail-safe theo risk |
-| Retry tạo replica sau lost ACK | Không duplicate |
-| Copy thiếu owner | Escalation, không tự approve |
-| Retention expired nhưng hold active | Preserve đúng scope |
-| Key chung cho nhiều backups | Không crypto-erase mù |
-| DR sandbox cleanup | Evidence và lifecycle |
-| SIEM log có raw sample | Test phát hiện bản sao ngoài scope |
+| Full read replica of Confidential data | Retains label and baseline protection |
+| Encrypted copy | Never auto-downgraded to Public |
+| ZIP/compressed snapshot | Classified by content |
+| CDC before/after raw contact | Events/DLQs appropriately protected |
+| Regional aggregate | Group size and inference risk reviewed |
+| Guessable email hash | Never treated as anonymous |
+| Tokenized ID with mapping | Mapping/linkability controlled |
+| OCR text from PDF | Labels/source lineage recorded |
+| Vector chunks containing subjectRef | Derived privacy review |
+| Mixed backup containing Restricted | Storage baseline sufficiently strong |
+| Source upgraded Internal → Restricted | Raw restricted before target policy passes |
+| Source downgraded Restricted → Internal | Derivatives not downgraded without review |
+| Catalog and scanner conflict | RESTRICT/REVIEW, never default Public |
+| Data event arrives before label event | Never open raw using stale policy |
+| Sync replica with broad SQL role | Effective access test catches |
+| Async replica slow on revocation | Serving gate/deny per scope |
+| Unapproved cross-region | Provisioning/share blocked |
+| Object tag right yet ACL public | Verification fails |
+| New object version keeps old tag | Version reconciliation |
+| DR standby promoted | Labels, keys, IAM, and API gates pass |
+| Failback from old primary | Reapply revocations/deletions/corrections |
+| Old snapshot restore | Ledger reconciliation before serving |
+| Record under hold | Preserved strictly in hold scope |
+| Other records not under hold | Not all kept due to one hold |
+| Production DB cloned to staging | Never treated as synthetic test data |
+| Staging uses production KMS key | Separation test fails |
+| Source deleted, stale CDC update arrives | Data does not resurrect |
+| Source fixes identity mismatch | Derived copies corrected/retracted |
+| Partner only ACKs tag change | PENDING verification |
+| Cache shares raw data across users | Isolation/deny test |
+| Tagged Confidential yet broad direct SQL | Policy verification fails |
+| Client sends `label=Public` | Untrusted |
+| Catalog timeout | Risk-appropriate fail-safe |
+| Retry replica creation after lost ACK | No duplicates |
+| Copy lacks owner | Escalated, not auto-approved |
+| Retention expired yet hold active | Preserved within scope |
+| Shared key across many backups | No blind crypto-erasure |
+| DR sandbox cleanup | Evidence and lifecycle |
+| SIEM log holds raw sample | Test detects out-of-scope copy |
 
 ### 32.1. Given–When–Then
 
 ~~~text
 Given:
-  - Orders primary có contact Confidential
-  - read replica nhận full copy vào approved region
+  - Orders primary has Confidential contact
+  - read replica receives full copy in approved region
 When:
-  - replica được tạo hoặc promote
+  - replica is created or promoted
 Then:
-  - nhãn và policy baseline tương ứng nguồn
-  - direct SQL/raw export grants được kiểm tra
-  - không downgrade vì read-only
+  - labels and baseline policies match source
+  - direct SQL/raw export grants are inspected
+  - no downgrade for being read-only
 
 Given:
-  - source nâng chứng từ lên Restricted
-  - warehouse vẫn dùng policy Internal
+  - source upgrades evidence document to Restricted
+  - warehouse still runs Internal policy
 When:
-  - label propagation và reconciliation chạy
+  - label propagation and reconciliation run
 Then:
-  - hạn raw serving trong lúc chờ
-  - có owner/action và label revision
-  - chỉ mark VERIFIED sau effective PEP test
+  - restrict raw serving while pending
+  - assign owner/action and label revision
+  - mark VERIFIED only after effective PEP test
 
 Given:
-  - source đã xóa theo approved decision
-  - backup snapshot cũ được restore
+  - source deleted per approved decision
+  - old backup snapshot is restored
 When:
-  - recovery chuẩn bị mở traffic
+  - recovery prepares to open traffic
 Then:
   - reapply current deletion/correction/revocation state
-  - reconcile labels, KMS và IAM
-  - không phục vụ raw data đã dispose
+  - reconcile labels, KMS, and IAM
+  - never serve disposed raw data
 
 Given:
-  - analytics output chỉ region và counts
-  - một vùng có đúng một subject
+  - analytics output has only region and counts
+  - one region has exactly one subject
 When:
-  - đề xuất hạ classification
+  - label downgrade is proposed
 Then:
   - review inference/differencing risk
-  - không tự coi aggregate là anonymous
-  - quyết định có evidence và version
+  - do not treat aggregate as anonymous automatically
+  - decision carries evidence and version
 ~~~
 
-## 33. Case study: Phân loại bản sao của nền tảng giao vận
+## 33. Case study: classifying copies in a logistics platform
 
-Hệ thống lưu:
+The system stores:
 
 ~~~text
 orders_primary(
@@ -1270,52 +1270,52 @@ classification_decisions(
 )
 ~~~
 
-### 33.1. Topology và findings
+### 33.1. Topology and findings
 
-1. **Primary** chứa contact, address, free text notes và chứng từ.
-2. **Read replica A** đồng bộ bất đồng bộ cho Support, có SQL role rộng.
-3. **DR standby B** ở vùng khác đã có KMS key nhưng catalog thiếu owner.
-4. **Warehouse C** nhận full OrderEntity qua CDC, dù báo cáo chỉ cần region/status.
-5. **Object replica D** sao chứng từ; một số object tags có version cũ.
-6. **OCR/search E** tạo searchable text và autocomplete.
-7. **Vector store F** chứa embeddings/chunks cho RAG.
-8. **Backup G** có snapshot/incremental chain với retention riêng.
-9. **Staging H** clone production snapshot để debug, mở cho developer.
-10. Một số chuyến đã kết thúc nhưng courier vẫn có token cũ.
-11. Data owner nâng loại chứng từ từ Confidential lên Restricted.
-12. Một data disposition yêu cầu xóa raw contact ở search/warehouse; chứng từ thuộc hold phải giữ đúng scope.
+1. **Primary** stores contacts, addresses, free-text notes, and evidence docs.
+2. **Read replica A** syncs asynchronously for Support, with a broad SQL role.
+3. **DR standby B** in another region has a KMS key yet lacks a catalog owner.
+4. **Warehouse C** receives full `OrderEntity` via CDC even though reports need only region/status.
+5. **Object replica D** replicates documents; some object tags carry old versions.
+6. **OCR/search E** builds searchable text and autocomplete.
+7. **Vector store F** holds embeddings/chunks for RAG.
+8. **Backup G** holds snapshot/incremental chains with separate retention.
+9. **Staging H** clones production snapshots for debugging, open to developers.
+10. Some trips finished yet couriers retain old tokens.
+11. Data owner upgrades evidence documents from Confidential to Restricted.
+12. A data disposition requires deleting raw contacts from search/warehouse; evidence under hold must stay strictly scoped.
 
-### 33.2. Ma trận review
+### 33.2. Review matrix
 
-| Replica | Nội dung/chức năng | Kết luận/việc cần làm |
+| Replica | Content/function | Conclusion/required actions |
 | --- | --- | --- |
-| A | Full read copy | Kế thừa label; rà SQL grants, stale policy |
-| B | DR full copy | Kế thừa label; owner/region/KMS, restore test |
-| C | CDC warehouse raw | Classification như nội dung; giảm producer/ETL projection |
-| D | Image objects/versions | Label theo documents, kiểm tra tags, ACL, EXIF |
-| E | OCR/suggest | Nhạy cảm và dễ khám phá; giới hạn query + deletion |
-| F | Embeddings/chunks | Review data linkage, purpose và lifecycle |
-| G | Backup | Baseline theo dữ liệu; retention/hold + restore gates |
-| H | Nonprod raw clone | Không gọi synthetic; thay fixture hoặc exception |
+| A | Full read copy | Inherit label; audit SQL grants, stale policy |
+| B | DR full copy | Inherit label; owner/region/KMS, restore test |
+| C | Raw CDC warehouse | Classify per content; minimize producer/ETL projection |
+| D | Image objects/versions | Label per documents; inspect tags, ACLs, EXIF |
+| E | OCR/suggest | Sensitive and discoverable; restrict queries + deletions |
+| F | Embeddings/chunks | Review data linkage, purpose, and lifecycle |
+| G | Backup | Baseline per content; retention/hold + restore gates |
+| H | Nonprod raw clone | Not synthetic; replace with fixtures or exceptions |
 
-### 33.3. Kế hoạch triển khai
+### 33.3. Implementation plan
 
-1. Inventory primary và A–H, ghi **replica kind, source lineage, owner, tenant, region, transformation**.
-2. Chụp classification policy/revision và field categories, không xuất raw data vào registry.
-3. Kiểm tra purpose/recipient của Support, DR, BI, OCR, RAG và test.
-4. Với A/B/G, giữ baseline source và kiểm tra **SQL/IAM/KMS/DR permissions**.
-5. Với C, giảm CDC payload/report xuống status + region; xử lý dữ liệu historical.
-6. Với D/E/F, gắn nhãn theo source và actual content, hạn API/search access.
-7. Với H, ngừng clone raw; sinh synthetic data, cleanup bản thừa theo policy.
-8. Lan truyền label Restricted mới, hạn egress nơi policy target chưa theo kịp.
-9. Test retention/hold trên chứng từ riêng, không xóa đồng loạt.
-10. Kiểm tra source correction/deletion events không bị replay hồi sinh.
-11. Diễn tập restore B/G với current label và revocation/deletion ledger.
-12. Ghi VERIFIED/PENDING cho từng target, có owner và evidence method.
-13. Chạy negative tests qua direct SQL, API, BI, search, OCR, vector, export, staging.
-14. Đóng review khi các target theo scope được xác minh; phần chưa xong giữ trạng thái PARTIAL.
+1. Inventory primary and A–H, recording **replica kind, source lineage, owner, tenant, region, transformation**.
+2. Capture classification policies/revisions and field categories without copying raw data into the registry.
+3. Check purposes/recipients across Support, DR, BI, OCR, RAG, and tests.
+4. For A/B/G, preserve source baselines and audit **SQL/IAM/KMS/DR permissions**.
+5. For C, minimize CDC payloads/reports to status + region; handle historical data.
+6. For D/E/F, apply labels per source and actual content; restrict API/search access.
+7. For H, stop raw cloning; generate synthetic data and clean up excess copies per policy.
+8. Propagate the new Restricted label, restricting egress where target policies lag.
+9. Test retention/holds on specific evidence documents without blanket deletion.
+10. Verify source correction/deletion events cannot be resurrected via replay.
+11. Drill restoring B/G with current labels and revocation/deletion ledgers.
+12. Record VERIFIED/PENDING per target with owners and evidence methods.
+13. Run negative tests across direct SQL, API, BI, search, OCR, vector, exports, and staging.
+14. Close the review once in-scope targets are verified; leave unfinished items `PARTIAL`.
 
-### 33.4. Evidence mẫu
+### 33.4. Sample evidence
 
 ~~~json
 {
@@ -1348,96 +1348,92 @@ classification_decisions(
 }
 ~~~
 
-Không báo VERIFIED toàn bộ khi H còn raw production clone hoặc C còn historical contact. **Nhãn đúng, quyền đúng, dữ liệu đã giảm và bản sao đã xử lý** là các mức kết quả khác nhau.
+Never report global `VERIFIED` while H retains raw production clones or C holds historical contacts. **Right labels, right permissions, minimized data, and disposed copies** are distinct verification levels.
 
-### 33.5. Câu hỏi tự kiểm tra
+### 33.5. Self-check questions
 
-1. Full replica khác aggregate derivative thế nào khi chọn classification?
-2. Backup được mã hóa có tự là Public không? Vì sao?
-3. Warehouse có region aggregate nhưng còn subjectRef thì sao?
-4. Nếu label nâng mà destination chưa nhận, làm gì với raw serving?
-5. Test gì ngoài RPO/RTO khi failover?
-6. Vì sao object tag Restricted không chứng minh ACL an toàn?
-7. CDC before/after có retention riêng không?
-8. OCR và embeddings của PDF có thể nhạy cảm ở đâu?
-9. Restore cần reapply những ledgers nào?
-10. ACK từ external provider có đủ đóng review không?
-11. Phân biệt label lag và revoke lag.
-12. Vì sao một backup mixed data cần field/category metadata riêng?
-13. Khi nào declassification hợp lý?
-14. Vì sao staging clone không phải synthetic?
-15. Khi purpose active_delivery hết, có xóa toàn bộ DR ngay không?
+1. How does a full replica differ from an aggregate derivative when selecting classification?
+2. Does an encrypted backup automatically become Public? Why or why not?
+3. What if a warehouse holds regional aggregates alongside `subjectRef`?
+4. If a label is upgraded while the destination has not received it, what happens to raw serving?
+5. What should be tested beyond RPO/RTO during failover?
+6. Why does a `Restricted` object tag fail to prove ACL safety?
+7. Do CDC before/after payloads need separate retention?
+8. Where can OCR and embeddings of PDFs be sensitive?
+9. Which ledgers must be reapplied on restore?
+10. Is an external provider's ACK enough to close a review?
+11. Distinguish label lag from revocation lag.
+12. Why does a mixed-data backup need separate field/category metadata?
+13. When is declassification justified?
+14. Why is a staging clone not synthetic data?
+15. When `active_delivery` purpose ends, should all DR backups be deleted immediately?
 
-## 34. Sai lầm thường gặp
+## 34. Common mistakes
 
-**Sai lầm 1 — “Bản sao chỉ để tăng tốc nên không cần nhãn.”** Full replica vẫn chứa dữ liệu và có đường raw riêng.
+**Mistake 1 — "The copy is only for performance scaling, so it needs no label."** Full replicas still hold raw data and distinct read paths.
 
-**Sai lầm 2 — “Mã hóa đủ để hạ nhãn Public.”** Ciphertext, key grants và metadata còn nhạy cảm.
+**Mistake 2 — "Encryption is enough to downgrade to Public."** Ciphertext, key grants, and metadata remain sensitive.
 
-**Sai lầm 3 — “Tag primary đúng thì replicas được bảo vệ.”** Cần kiểm tra propagation và effective controls.
+**Mistake 3 — "Primary tags are right, so replicas are protected."** Verify propagation and effective controls.
 
-**Sai lầm 4 — “Synchronous replication đồng bộ luôn IAM.”** Dữ liệu và policy có thể lệch.
+**Mistake 4 — "Synchronous replication syncs IAM too."** Data and policies can drift.
 
-**Sai lầm 5 — “Mask một field là anonymous.”** Join, free text, low entropy và nhóm nhỏ còn rủi ro.
+**Mistake 5 — "Masking one field makes data anonymous."** Joins, free text, low entropy, and small groups retain risk.
 
-**Sai lầm 6 — “Backup không searchable nên ít nhạy cảm.”** Restore/dump có thể phục hồi raw.
+**Mistake 6 — "Backups aren't searchable, so they're less sensitive."** Restores/dumps recover raw records.
 
-**Sai lầm 7 — “Staging được miễn classification.”** Snapshot production vẫn là dữ liệu thật.
+**Mistake 7 — "Staging is exempt from classification."** Production snapshots remain real data.
 
-**Sai lầm 8 — “Tag đúng tức quyền đúng.”** ACL/KMS/DB/API có enforcement độc lập.
+**Mistake 8 — "Right tag equals right permissions."** ACLs/KMS/DB/API enforce independently.
 
-**Sai lầm 9 — “Nhãn cao thay luôn purpose.”** Cần field/recipient/action/retention riêng.
+**Mistake 9 — "A high label replaces purpose."** Field/recipient/action/retention specifics are still needed.
 
-**Sai lầm 10 — “Nguồn xóa là mọi bản copy tự sạch.”** Có CDC backlog, snapshot, external copies.
+**Mistake 10 — "Source deleted means all copies cleaned."** CDC backlogs, snapshots, and external copies remain.
 
-**Sai lầm 11 — “Failover chỉ đổi IP.”** Promotion đổi serving boundary và quyền.
+**Mistake 11 — "Failover only changes IPs."** Promotion alters serving boundaries and permissions.
 
-**Sai lầm 12 — “Provider ACK là đã xử lý.”** ACK khác APPLIED/VERIFIED.
+**Mistake 12 — "Provider ACK means processed."** ACK differs from APPLIED/VERIFIED.
 
-**Sai lầm 13 — “Scanner không match tức không có sensitive data.”** False negatives luôn có thể xảy ra.
+**Mistake 13 — "Scanner finds no matches means no sensitive data."** False negatives always happen.
 
-**Sai lầm 14 — “Source hạ nhãn thì tự hạ toàn bộ derivatives.”** History/join có thể khác nội dung nguồn.
+**Mistake 14 — "Source downgraded so downgrade all derivatives."** History/joins can differ from current source.
 
-**Sai lầm 15 — “100% tagged là đạt.”** Cần mục đích, quyền và bằng chứng thực tế.
+**Mistake 15 — "100% tagged means compliant."** Purpose, permissions, and runtime evidence remain necessary.
 
-## 35. Checklist triển khai Replica classification
+## 35. Replica classification implementation checklist
 
-- **Inventory:** Có source/replicaRef, owner, tenant, categories, copy graph.
-- **Type:** Read/standby/backup/object/CDC/derived/test/provider copy tách rõ.
-- **Lineage:** Edge, transformation, schema/revision, watermark, recipient.
-- **Content:** Đánh giá dữ liệu thực, không chỉ bucket name/filename.
-- **Taxonomy:** Category, sensitivity, purpose, location, lifecycle tách biệt.
-- **Inheritance:** Full raw copies giữ baseline nguồn.
-- **Transformation:** Hạ nhãn chỉ với review chứng minh giảm rủi ro.
-- **Mixed data:** Storage baseline đủ cho nội dung nhạy cảm nhất.
-- **Provenance:** Nhãn có owner, evidence và xung đột được xử lý.
-- **Propagation:** Có cơ chế/lag/versions cho labels và policies.
-- **Serving gate:** Missing/stale label không tự mở quyền raw.
-- **Effective access:** DB, IAM, API, object, direct export được test.
-- **Location:** Region/account/provider nằm trong scope được duyệt.
-- **Encryption:** Key scope và plaintext paths, KMS/IAM grants rõ.
-- **CDC:** Before/after, retry/DLQ/replay và lifecycle.
-- **Derived:** OCR, search, embeddings, BI, caches, logs và files.
-- **Nonprod:** Synthetic ưu tiên, production clones có exception.
-- **Retention:** Purpose/owner/expiry/holds cho từng copy.
-- **Deletion:** Tombstone/ledger và per-target verification.
-- **Restore:** Reapply current classification, corrections, revocations.
-- **Failover:** DR phục vụ đúng quyền và data lifecycle.
-- **External:** ACK/APPLIED/VERIFIED rõ.
-- **Evidence:** Không raw PII/keys trong audit, có method/scope.
-- **Monitoring:** Drift, stale grants, unknown owners và overdue reviews.
-- **Tests:** Wrong tenant, recipient, label, restore, key, replay.
-- **Closure:** Không tự ghi VERIFIED nếu target còn PENDING.
-- **Next review:** Schema/owner/vendor/region/retention changes kích hoạt review.
+- **Inventory:** `source/replicaRef`, owner, tenant, categories, copy graph captured.
+- **Type:** Read/standby/backup/object/CDC/derived/test/provider copies clearly separated.
+- **Lineage:** Edges, transformations, schemas/revisions, watermarks, recipients.
+- **Content:** Assessed by real data, never bucket names/filenames alone.
+- **Taxonomy:** Category, sensitivity, purpose, location, lifecycle separated.
+- **Inheritance:** Full raw copies retain source baseline.
+- **Transformation:** Downgrades happen only after review proving risk reduction.
+- **Mixed data:** Storage baseline sufficient for most sensitive content.
+- **Provenance:** Labels have owners, evidence, and resolved conflicts.
+- **Propagation:** Mechanisms/lag/versions exist for labels and policies.
+- **Serving gate:** Missing/stale labels never auto-open raw permissions.
+- **Effective access:** DB, IAM, API, objects, and direct exports tested.
+- **Location:** Regions/accounts/providers within approved scope.
+- **Encryption:** Key scopes and plaintext paths, KMS/IAM grants clear.
+- **CDC:** Before/after, retry/DLQ/replay, and lifecycles handled.
+- **Derived:** OCR, search, embeddings, BI, caches, logs, and files covered.
+- **Nonprod:** Synthetic prioritized; production clones require exceptions.
+- **Retention:** Purpose/owner/expiry/holds per copy.
+- **Deletion:** Tombstones/ledgers and per-target verification.
+- **Restore:** Reapply current classifications, corrections, revocations.
+- **Failover:** DR serves under accurate permissions and data lifecycles.
+- **External:** ACK/APPLIED/VERIFIED clearly separated.
+- **Evidence:** No raw PII/keys in audits; methods/scope recorded.
+- **Monitoring:** Drift, stale grants, unknown owners, and overdue reviews tracked.
+- **Tests:** Wrong tenant, recipient, label, restore, keys, and replay covered.
+- **Closure:** Never self-mark `VERIFIED` while targets remain `PENDING`.
+- **Next review:** Schema, owner, vendor, region, or retention changes trigger re-review.
 
-## 36. Tổng kết
+## 36. Summary
 
-**Replica classification** là việc xác định và duy trì **phân loại, mục đích và mức bảo vệ hiệu lực trên mỗi bản sao**, kể cả bản sao đã biến đổi. Full replica không tự giảm độ nhạy vì được mã hóa, nén, làm read-only hoặc lưu để DR; dữ liệu tổng hợp/dẫn xuất chỉ có thể mang classification khác khi nội dung và khả năng liên kết đã được review có căn cứ.
+**Replica classification** means determining and preserving **accurate classification, purpose, and effective protection levels across every data copy**, including transformed derivatives. Full replicas do not lose sensitivity simply by being encrypted, compressed, read-only, or saved for DR; aggregated/derived data may carry a different classification only after a grounded review of contents and linkability.
 
-Chuỗi thực hành là **inventory source/replica và lineage → phân tích actual content/transformation → kế thừa hoặc review nhãn → xác minh region/recipient/IAM/KMS/PEP → truyền revisions và xử lý drift → quản trị retention, hold, deletion/correction → kiểm tra failover/restore → ghi evidence theo từng target**.
+The operational practice chain runs: **source/replica and lineage inventory → analyze actual content/transformation → inherit or review labels → verify region/recipient/IAM/KMS/PEP → propagate revisions and resolve drift → govern retention, holds, and deletions/corrections → test failover/restore → record per-target evidence**.
 
-Kết quả đạt yêu cầu khi **nhãn nguồn không thất lạc, bản dẫn xuất không mở cửa hậu truy cập raw, thay đổi classification được áp kịp thời và restore không hồi sinh dữ liệu hoặc quyền đã phải xử lý**. Báo cáo cần phân biệt trung thực **metadata đã truyền, policy đã áp, hiệu lực đã được kiểm tra và bản sao còn chưa xác minh**, không gộp mọi trạng thái thành “đã hoàn thành”.
-
-
-
-
+Outcomes succeed when **source labels are never lost, derived copies never open backdoors to raw data, classification updates propagate promptly, and restores never resurrect data or permissions already marked for removal or revocation**. Reporting must honestly distinguish **metadata propagated, policies enforced, effective controls tested, and copies still unverified**, rather than collapsing every state into "completed."

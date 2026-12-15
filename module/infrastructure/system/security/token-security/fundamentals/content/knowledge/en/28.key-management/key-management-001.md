@@ -1,76 +1,76 @@
-# Tạo signing key
+# Generating a signing key
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích **signing key** dùng để làm gì khi Authorization Server (AS) ký JWT/JWS, phân biệt **khóa ký**, **khóa xác minh**, **khóa mã hóa** và **secret dùng cho MAC**.
-- Chọn mô hình **HMAC/HS256** hoặc **chữ ký số bất đối xứng RS256/PS256/ES256/EdDSA** theo trust boundary, policy mật mã và khả năng hỗ trợ của hệ thống.
-- Hiểu lý do phải tạo khóa bằng **cryptographically secure random number generator (CSPRNG)** hoặc dịch vụ sinh khóa trong **HSM/KMS**, thay vì dùng password, timestamp, UUID hoặc pseudo-random generator không phù hợp.
-- Tạo khóa thử nghiệm cho HMAC-SHA256, RSA, EC P-256 và Ed25519 bằng Java JCA, đồng thời biết giới hạn của ví dụ local so với sản xuất.
-- Lập kế hoạch **key size/curve, key usage, alg allowlist, key ID (kid), issuer binding, activation time, expiry/retirement và rotation**.
-- Biết chỉ công bố **public key** dưới dạng JWKS cho RS; không làm lộ private key hoặc symmetric HMAC secret.
-- Thiết kế provisioning/backup/restore, phân quyền người vận hành, auditing và **least privilege** cho thao tác tạo và dùng khóa.
-- Kiểm thử token ký bằng khóa mới, key lookup qua trusted JWKS, lỗi signature và cross-token/cross-issuer confusion.
-- Mô tả cách phản ứng khi khóa ký bị lộ, việc key rotation ảnh hưởng tới JWT còn hạn và các rủi ro cache JWKS.
-- Sử dụng bảng so sánh, Mermaid, Java và checklist để triển khai quy trình tạo signing key cho token bảo mật.
+- Explain what a **signing key** is used for when an Authorization Server (AS) signs a JWT/JWS, and distinguish between a **signing key**, a **verification key**, an **encryption key**, and a **MAC secret**.
+- Choose between **HMAC/HS256** or **asymmetric digital signatures RS256/PS256/ES256/EdDSA** based on trust boundaries, cryptographic policy, and system support.
+- Understand why keys must be generated using a **cryptographically secure random number generator (CSPRNG)** or a key-generation service in an **HSM/KMS**, rather than using passwords, timestamps, UUIDs, or unsuitable pseudo-random generators.
+- Generate test keys for HMAC-SHA256, RSA, EC P-256, and Ed25519 using Java JCA, while understanding the limitations of local examples compared to production.
+- Plan **key size/curve, key usage, alg allowlist, key ID (kid), issuer binding, activation time, expiry/retirement, and rotation**.
+- Know to publish only the **public key** as a JWKS for RS; never expose the private key or symmetric HMAC secret.
+- Design provisioning/backup/restore, operator authorization, auditing, and **least privilege** for key generation and usage operations.
+- Test tokens signed with a new key, key lookup via trusted JWKS, signature errors, and cross-token/cross-issuer confusion.
+- Describe how to respond when a signing key is compromised, how key rotation affects unexpired JWTs, and JWKS caching risks.
+- Use comparison tables, Mermaid diagrams, Java code, and checklists to implement a signing key generation workflow for token security.
 
-## 1. Signing key nằm ở đâu trong hệ thống token?
+## 1. Where does the signing key sit in a token system?
 
-Một **signing key** là vật liệu mật mã mà thực thể có thẩm quyền sử dụng để tạo **authentication tag hoặc digital signature** cho token. Trong OAuth 2.0/OIDC, Authorization Server hoặc OpenID Provider thường phát JWT/JWS chứa claims như issuer, audience, subject, scope và thời hạn.
+A **signing key** is cryptographic material used by an authorized entity to create an **authentication tag or digital signature** for a token. In OAuth 2.0/OIDC, an Authorization Server or OpenID Provider typically issues a JWT/JWS containing claims such as issuer, audience, subject, scope, and expiration.
 
 ~~~text
-AS kiểm grant và chính sách cấp quyền
-    -> AS tạo JWS protected header và payload
-    -> Signing service sử dụng signing key tạo chữ ký
-    -> AS trả signed access token/ID token đúng profile
-    -> Client đưa access token tới Resource Server
-    -> Resource Server kiểm chữ ký bằng verification key đáng tin
-    -> Resource Server kiểm issuer, audience, exp, scope và permission
+AS checks grant and authorization policy
+    -> AS constructs JWS protected header and payload
+    -> Signing service uses signing key to create signature
+    -> AS returns signed access token/ID token matching profile
+    -> Client presents access token to Resource Server
+    -> Resource Server verifies signature using trusted verification key
+    -> Resource Server checks issuer, audience, exp, scope, and permission
 ~~~
 
-**Chữ ký đúng không tự chứng minh token được phép sử dụng tại mọi API.** Nó bảo vệ nội dung đã ký theo khóa đáng tin. Resource Server vẫn phải kiểm quyền của token trên tài nguyên cụ thể.
+**A valid signature alone does not prove a token is permitted for every API.** It protects the signed content under a trusted key. The Resource Server must still verify the token's permissions on the specific resource.
 
-### Phân biệt các loại khóa
+### Distinguishing key types
 
-| Loại vật liệu | Mục đích | Có nên công khai? |
+| Material Type | Purpose | Should it be public? |
 | --- | --- | --- |
-| **HMAC signing secret** | Ký/verify JWS HS256 bằng MAC đối xứng. | **Không**; mọi bên biết secret đều có thể tạo tag. |
-| **Asymmetric signing private key** | Tạo chữ ký JWS RS256, PS256, ES256 hoặc EdDSA. | **Không**; phải bảo vệ chặt. |
-| **Asymmetric public verification key** | RS xác minh chữ ký của AS. | Có thể công bố qua **JWKS đáng tin**, vì đây là public key. |
-| **Encryption private/decryption key** | Giải mã JWE/TLS hoặc dữ liệu khác theo profile. | Không; mục đích riêng, không mặc định là signing key. |
-| **Certificate/mTLS key** | Xác thực kết nối hoặc sender-constrained token. | Private key không công khai; không tự thay signing key của AS. |
-| **HMAC logging key** | Tạo fingerprint cho audit/telemetry. | Không; nên tách khỏi signing secret. |
+| **HMAC signing secret** | Signs/verifies JWS HS256 using a symmetric MAC. | **No**; any party knowing the secret can forge a tag. |
+| **Asymmetric signing private key** | Creates JWS RS256, PS256, ES256, or EdDSA signatures. | **No**; must be strictly protected. |
+| **Asymmetric public verification key** | RS verifies the AS's signature. | Can be published via a **trusted JWKS**, as it is a public key. |
+| **Encryption private/decryption key** | Decrypts JWE/TLS or other data per profile. | No; separate purpose, not a signing key by default. |
+| **Certificate/mTLS key** | Authenticates connections or sender-constrained tokens. | Private key is not public; does not replace the AS signing key. |
+| **HMAC logging key** | Creates fingerprints for audit/telemetry. | No; should be separated from the signing secret. |
 
-Trong chương này, **“Tạo signing key”** có nghĩa tạo đúng vật liệu mật mã, gắn nó với **issuer/purpose/alg/trust model** và chuẩn bị vòng đời sử dụng an toàn. Việc sinh bytes ngẫu nhiên chỉ là bước đầu.
+In this chapter, **“Generating a signing key”** means generating the proper cryptographic material, binding it to an **issuer/purpose/alg/trust model**, and preparing a secure usage lifecycle. Generating random bytes is only the first step.
 
-## 2. Trước khi tạo: chọn trust model
+## 2. Before generating: choose the trust model
 
-Một hệ thống có thể có:
+A system might have:
 
 - AS: identity.example.test.
 - OAuth client: dashboard-web.
 - Resource Servers: Orders API, Payments API, Reports API.
 - OpenID Connect Relying Party: Dashboard.
 
-Câu hỏi kiến trúc quan trọng là **ai cần quyền ký token, và ai chỉ cần quyền xác minh?**
+The critical architectural question is **who needs permission to sign tokens, and who only needs permission to verify them?**
 
-### Hai kiểu chính
+### Two main models
 
-**Kiểu A — HS256 (HMAC):** AS và những bên xác minh được cấp **cùng một secret**.
+**Model A — HS256 (HMAC):** The AS and verifying parties are provisioned with the **same secret**.
 
 ~~~mermaid
 flowchart TD
-    AS["Authorization Server giữ secret K"] -->|"HS256 JWT"| C["OAuth Client"]
-    C --> O["Orders API có K để verify"]
-    C --> P["Payments API có K để verify"]
-    C --> R["Reports API có K để verify"]
-    O -.->|"Bên biết K cũng có thể tạo HMAC hợp lệ"| P
+    AS["Authorization Server holds secret K"] -->|"HS256 JWT"| C["OAuth Client"]
+    C --> O["Orders API has K to verify"]
+    C --> P["Payments API has K to verify"]
+    C --> R["Reports API has K to verify"]
+    O -.->|"Any party knowing K can also create a valid HMAC"| P
 ~~~
 
-**Hệ quả:** một Resource Server sở hữu secret để verify cũng **có khả năng tạo token HS256**. Đây là ranh giới tin cậy cần cân nhắc, không nhất thiết là điểm yếu của thuật toán HMAC.
+**Consequence:** a Resource Server possessing the secret to verify is also **capable of forging HS256 tokens**. This is a trust boundary to consider, not necessarily a weakness of the HMAC algorithm itself.
 
-**Kiểu B — chữ ký bất đối xứng:** AS giữ **private key**; các RS chỉ giữ **public verification key**.
+**Model B — Asymmetric signatures:** The AS holds the **private key**; RSs only hold the **public verification key**.
 
 ~~~mermaid
 flowchart TD
@@ -83,48 +83,48 @@ flowchart TD
     JWKS --> R
 ~~~
 
-**Hệ quả:** RS có thể xác minh token mà không sở hữu signing private key. Đây thường là mô hình phù hợp khi có nhiều RS hoặc các miền tin cậy khác nhau.
+**Consequence:** an RS can verify tokens without possessing the signing private key. This is usually the right model when there are multiple RSs or distinct trust domains.
 
-### Bảng lựa chọn
+### Selection table
 
-| Tiêu chí | HMAC/HS256 | Asymmetric signing |
+| Criterion | HMAC/HS256 | Asymmetric signing |
 | --- | --- | --- |
-| **Vật liệu tạo chữ ký** | Shared secret. | Private signing key. |
-| **Vật liệu cần tại RS** | Chính shared secret đó. | Public verification key. |
-| **RS có thể tự tạo token hợp lệ không?** | Có thể, nếu biết secret K. | Không, khi chỉ biết public key và private key an toàn. |
-| **Phân phối khóa** | Phải phân phối bí mật an toàn tới từng verifier. | Có thể phân phối public key qua JWKS. |
-| **Ảnh hưởng khi RS bị lộ verification material** | Có thể bị lộ signing secret. | Public key lộ không tự cho quyền ký. |
-| **Độ phức tạp vận hành** | Secret rotation/replication và ACL. | Private key custody, JWKS, kid và rotation. |
-| **Phù hợp nhiều RS** | Cần đánh giá trust domain rất cẩn thận. | Thường thuận lợi hơn về phân quyền ký/xác minh. |
+| **Signing material** | Shared secret. | Private signing key. |
+| **Material needed at RS** | That exact shared secret. | Public verification key. |
+| **Can RS mint valid tokens itself?** | Yes, if it knows secret K. | No, when it only knows the public key and the private key is secure. |
+| **Key distribution** | Must distribute the secret securely to each verifier. | Can distribute the public key via JWKS. |
+| **Impact if RS verification material leaks** | Signing secret may be exposed. | Public key exposure does not grant signing capability. |
+| **Operational complexity** | Secret rotation/replication and ACLs. | Private key custody, JWKS, kid, and rotation. |
+| **Fit for multiple RSs** | Requires very careful trust domain evaluation. | Usually more favorable for separating signing/verification privileges. |
 
-**Không chọn HS256 chỉ vì ví dụ JWT library mặc định sinh secret ngắn.** Cũng không chọn RSA hoặc ECDSA chỉ vì “càng phức tạp càng an toàn”; phải căn cứ vào profile, vận hành, key custody và chính sách mật mã.
+**Do not choose HS256 just because a JWT library example defaults to generating a short secret.** Nor should you choose RSA or ECDSA just because “more complex means more secure”; base the choice on profile, operations, key custody, and cryptographic policy.
 
-## 3. Phân biệt tạo khóa, ký token và xác minh
+## 3. Distinguishing key generation, token signing, and verification
 
-Ba hoạt động có trách nhiệm khác nhau:
+The three activities have different responsibilities:
 
 ~~~text
 KEY GENERATION:
-    sinh key material đủ entropy
-    gắn issuer/purpose/algorithm
-    lưu an toàn, đặt metadata/lifecycle
+    generate key material with sufficient entropy
+    bind issuer/purpose/algorithm
+    store securely, set metadata/lifecycle
 
 TOKEN SIGNING:
-    kiểm grant/client/resource/scope
-    tạo protected header + claims
-    dùng signing key được phép và đang active
+    check grant/client/resource/scope
+    construct protected header + claims
+    use an authorized and active signing key
 
 TOKEN VERIFICATION:
-    chọn trusted issuer/key/algorithm
+    select trusted issuer/key/algorithm
     verify JWS signature
-    kiểm token type/aud/exp/scope/permission
+    check token type/aud/exp/scope/permission
 ~~~
 
-**Tạo khóa không phải mint access token.** Một admin có quyền tạo signing key chưa chắc được phép cấp cho client quyền payments:approve. Ngược lại, signing service có private key nhưng không hiểu đầy đủ nghiệp vụ cần bị hạn chế **ai được yêu cầu nó ký dữ liệu nào**.
+**Generating a key is not minting an access token.** An admin authorized to generate a signing key is not necessarily authorized to grant a client `payments:approve`. Conversely, a signing service that holds a private key without full business context must be restricted on **who may ask it to sign which data**.
 
-### Signing input quan trọng hơn JSON minh họa
+### Signing input matters more than illustrative JSON
 
-Với JWS Compact thông thường:
+For standard JWS Compact:
 
 ~~~text
 signingInput =
@@ -133,56 +133,56 @@ signingInput =
     + BASE64URL(payloadBytes)
 ~~~
 
-Chữ ký được tạo trên **bytes theo JWS profile**; không thể chỉ SHA256(payload JSON) rồi coi đó là JWT đã ký. Thư viện JOSE nên đảm nhiệm serialization và mật mã.
+The signature is computed over **bytes per the JWS profile**; you cannot simply compute SHA256(payload JSON) and treat that as a signed JWT. A JOSE library should handle serialization and cryptography.
 
-## 4. Chọn thuật toán signing key
+## 4. Choosing a signing key algorithm
 
-Trong JSON Web Algorithms (JWA), một số lựa chọn phổ biến:
+In JSON Web Algorithms (JWA), common choices include:
 
-| JWS alg | Cơ chế | Vật liệu khóa | Điều kiện cơ bản |
+| JWS alg | Mechanism | Key Material | Basic Requirements |
 | --- | --- | --- | --- |
-| **HS256** | HMAC với SHA-256. | Secret ngẫu nhiên, tối thiểu **256 bit** theo JWA. | Verifier nào biết secret cũng có thể tạo tag. |
-| **RS256** | RSASSA-PKCS1-v1_5 với SHA-256. | Cặp RSA private/public key. | RSA modulus theo JWA ít nhất **2048 bit**; chọn mức lớn hơn nếu policy yêu cầu. |
-| **PS256** | RSA-PSS với SHA-256. | Cặp RSA private/public key. | PSS parameters tuân JWA; không nhầm RS256. |
-| **ES256** | ECDSA P-256 với SHA-256. | EC P-256 private/public key. | Curve và JWS signature encoding đúng profile. |
-| **ES384** | ECDSA P-384 với SHA-384. | EC P-384. | Chọn khi profile/requirements cần. |
-| **EdDSA** | Edwards-curve signature, ví dụ Ed25519 theo profile. | Ed25519 private/public key. | Java/JOSE/HSM/RS phải hỗ trợ. |
+| **HS256** | HMAC with SHA-256. | Random secret, minimum **256 bits** per JWA. | Any verifier knowing the secret can also create a tag. |
+| **RS256** | RSASSA-PKCS1-v1_5 with SHA-256. | RSA private/public key pair. | RSA modulus per JWA at least **2048 bits**; choose larger if policy requires. |
+| **PS256** | RSA-PSS with SHA-256. | RSA private/public key pair. | PSS parameters comply with JWA; do not confuse with RS256. |
+| **ES256** | ECDSA P-256 with SHA-256. | EC P-256 private/public key. | Curve and JWS signature encoding match profile. |
+| **ES384** | ECDSA P-384 with SHA-384. | EC P-384. | Choose when profile/requirements need it. |
+| **EdDSA** | Edwards-curve signature, e.g., Ed25519 per profile. | Ed25519 private/public key. | Java/JOSE/HSM/RS must support it. |
 
-### Một vài lựa chọn thực tế
+### Practical considerations
 
-- **RS256** tương thích với nhiều hệ sinh thái JWT/JWKS, nhưng sử dụng PKCS#1 v1.5 signature scheme.
-- **PS256** dùng RSA-PSS; cần cùng tham số hash, MGF1 và salt length đúng chuẩn JWA khi ký/xác minh.
-- **ES256** có chữ ký ngắn hơn RSA trong nhiều trường hợp, nhưng key/curve, nonce khi ký và JOSE encoding phải được xử lý đúng.
-- **Ed25519/EdDSA** có những ưu điểm thực thi nhất định, nhưng phải xác nhận tất cả components hỗ trợ.
-- **HS256** có thể hợp lý trong một trust domain nhỏ, với key dài, ngẫu nhiên và được bảo vệ, nhưng tạo rủi ro nếu phân phối secret ký cho nhiều verifiers.
+- **RS256** is compatible with many JWT/JWKS ecosystems, though it uses the PKCS#1 v1.5 signature scheme.
+- **PS256** uses RSA-PSS; requires the exact hash, MGF1, and salt length parameters per JWA when signing/verifying.
+- **ES256** produces shorter signatures than RSA in many cases, but the key/curve, signing nonce, and JOSE encoding must be handled properly.
+- **Ed25519/EdDSA** has certain execution advantages, but you must confirm all components support it.
+- **HS256** can make sense within a small trust domain with a long, random, protected key, but introduces risk if the signing secret is distributed to many verifiers.
 
-**Không có thuật toán nào được phép chấp nhận chỉ vì JWT header tự khai alg đó.** AS ký theo một cấu hình khóa/thuật toán đã phê duyệt; RS verify theo allowlist và key type tương ứng.
+**No algorithm may be accepted solely because the JWT header self-declares that `alg`.** The AS signs according to an approved key/algorithm configuration; the RS verifies against an allowlist and matching key type.
 
-### Key size phải theo profile và security policy
+### Key size must follow profile and security policy
 
-Ví dụ định hướng:
+Indicative examples:
 
-- HS256: tối thiểu **32 bytes secret ngẫu nhiên** để có 256 bit key, theo yêu cầu JWA; không dùng câu passphrase con người.
-- RSA: JWA quy định key size tối thiểu 2048 bit cho các thuật toán RSA được nêu. Trong nhiều thiết kế mới, **3072 bit** là lựa chọn khi chính sách muốn mức khoảng 128-bit classical security và chấp nhận chi phí tăng; phải kiểm FIPS/NIST và policy tổ chức hiện hành.
-- ES256: dùng **P-256/secp256r1**, không thay bằng curve tùy ý có cùng số bit.
-- Ed25519: dùng scheme/curve Ed25519, không tự lấy 256 bit bất kỳ làm JWK riêng nếu thư viện chưa xác định key format.
+- HS256: minimum **32 bytes of random secret** for a 256-bit key, per JWA requirements; do not use human passphrases.
+- RSA: JWA specifies a minimum 2048-bit key size for the listed RSA algorithms. In many newer designs, **3072 bits** is chosen when policy targets roughly 128-bit classical security and accepts the higher cost; check current FIPS/NIST and organizational policies.
+- ES256: use **P-256/secp256r1**, do not substitute an arbitrary curve with the same bit count.
+- Ed25519: use the Ed25519 scheme/curve, do not take arbitrary 256 bits as a custom JWK if the library has not defined the key format.
 
-**Độ dài khóa không phải tiêu chí duy nhất**: entropy, thuật toán, tham số, private key custody, algorithm agility và khả năng cập nhật trust trên RS đều quan trọng.
+**Key length is not the only criterion**: entropy, algorithm, parameters, private key custody, algorithm agility, and the ability to update trust on RSs all matter.
 
-## 5. CSPRNG và entropy: nguồn gốc của khóa
+## 5. CSPRNG and entropy: the origin of keys
 
-**CSPRNG (Cryptographically Secure Pseudorandom Number Generator)** là nguồn ngẫu nhiên được thiết kế cho bảo mật, khác bộ sinh số ngẫu nhiên dùng trong mô phỏng hoặc trò chơi.
+A **CSPRNG (Cryptographically Secure Pseudorandom Number Generator)** is a randomness source designed for security, unlike random number generators used in simulations or games.
 
-Sai:
+Wrong:
 
 ~~~java
-// KHÔNG làm: dự đoán được, không dùng để tạo signing secret.
+// DO NOT do this: predictable, never use to generate a signing secret.
 java.util.Random random = new java.util.Random(12345L);
 byte[] key = new byte[32];
 random.nextBytes(key);
 ~~~
 
-Sai về kiến trúc:
+Architecturally wrong:
 
 ~~~text
 key = SHA256("company-name" + currentTimestamp)
@@ -191,20 +191,20 @@ key = UTF8("my-super-secret")
 key = SHA256(adminPassword)
 ~~~
 
-- Timestamp, tên công ty và password có entropy thấp/dự đoán được.
-- UUID tạo bởi cơ chế không được xác định đúng có thể không đủ độ dài/entropy yêu cầu của signing key.
-- Hash một input dễ đoán **không biến nó thành bí mật có entropy cao**.
-- Không dùng seed cố định để tạo signing keys lặp lại giữa các môi trường.
+- Timestamps, company names, and passwords have low/predictable entropy.
+- A UUID generated by an unspecified mechanism may lack the length/entropy required for a signing key.
+- Hashing a predictable input **does not turn it into a high-entropy secret**.
+- Do not use a fixed seed to reproducibly generate signing keys across environments.
 
-### Nguồn ngẫu nhiên phù hợp
+### Appropriate sources of randomness
 
-- **HSM/KMS key-generation API** theo môi trường và chính sách tổ chức.
-- **Java SecureRandom** hoặc **KeyGenerator/KeyPairGenerator** sử dụng provider an toàn, được hệ điều hành/provider seed đúng.
-- **OS cryptographic RNG** qua thư viện đáng tin.
+- **HSM/KMS key-generation API** per environment and organizational policy.
+- **Java SecureRandom** or **KeyGenerator/KeyPairGenerator** using a secure provider properly seeded by the OS/provider.
+- **OS cryptographic RNG** via a trusted library.
 
-Không tự viết PRNG/entropy mixing. Không truyền seed cố định chỉ để “tái lập” khóa; khóa production phải **không thể dự đoán từ build artifact hoặc cấu hình**.
+Do not write your own PRNG/entropy mixing. Do not pass a fixed seed just to “reproduce” a key; production keys must be **unpredictable from build artifacts or configuration**.
 
-### Lưu ý với SecureRandom trong Java
+### Notes on SecureRandom in Java
 
 ~~~java
 import java.security.SecureRandom;
@@ -215,126 +215,126 @@ byte[] demoSecret = new byte[32];
 rng.nextBytes(demoSecret);
 ~~~
 
-Mã sử dụng API đúng mục đích nhưng **không có nghĩa mọi provider/runtime và môi trường là tương đương**. Với yêu cầu FIPS/HSM, tuân theo provider và cơ chế entropy đã được phê duyệt. Không tự hardcode seed để thay entropy.
+The code uses the API for its intended purpose, but **does not mean every provider/runtime and environment is equivalent**. For FIPS/HSM requirements, follow the approved provider and entropy mechanism. Do not hardcode a seed to replace entropy.
 
-**Không in giá trị demoSecret ra console**. Trong ví dụ giáo dục, có thể kiểm độ dài/thuật toán mà không tiết lộ key bytes.
+**Do not print `demoSecret` to the console.** In educational examples, you can check length/algorithm without disclosing key bytes.
 
-## 6. Thiết kế bản ghi signing key trước khi phát hành
+## 6. Designing the signing key record before issuance
 
-Signing key không chỉ là private key bytes; cần metadata và quản trị vòng đời.
+A signing key is not just private key bytes; it needs metadata and lifecycle governance.
 
-| Trường quản trị | Ví dụ | Vai trò |
+| Governance Field | Example | Role |
 | --- | --- | --- |
-| **issuer_id** | https://identity.example.test | Ràng khóa với issuer đáng tin. |
-| **key_id / kid** | as-jws-2026-11-a | Chọn key trong trust set của issuer. |
-| **algorithm** | PS256 | Định nghĩa alg được phép ký/verify. |
-| **key_type / curve** | RSA / EC P-256 | Ngăn nhầm loại khóa với thuật toán. |
-| **purpose** | oauth-access-token-signing | Không dùng chéo làm TLS/JWE/log key. |
-| **environment** | prod | Tránh dùng chung key giữa dev/staging/prod. |
-| **state** | PREPARED, ACTIVE, VERIFY_ONLY, RETIRED | Quản lý phát hành/kiểm và rotation. |
-| **activation_at** | mốc triển khai đã phê duyệt | Khi nào bắt đầu ký. |
-| **stop_signing_at** | mốc ngừng ký | Khi nào không phát token mới bằng khóa này. |
-| **last_token_expiry_bound** | theo TTL AT/ID token | Xác định thời gian cần tiếp tục verify nếu không compromise. |
-| **owner / approvals** | nhóm Identity Platform | Trách nhiệm thao tác và audit. |
-| **key handle** | tham chiếu KMS/HSM | Định danh khóa, không phải raw private key. |
-| **verification distribution** | trusted JWKS URI | Cách RS nhận public verification key. |
+| **issuer_id** | https://identity.example.test | Binds the key to a trusted issuer. |
+| **key_id / kid** | as-jws-2026-11-a | Selects the key within the issuer's trust set. |
+| **algorithm** | PS256 | Defines the permitted signing/verification alg. |
+| **key_type / curve** | RSA / EC P-256 | Prevents key-type/algorithm mismatch. |
+| **purpose** | oauth-access-token-signing | Prevents cross-use as TLS/JWE/log key. |
+| **environment** | prod | Avoids sharing keys across dev/staging/prod. |
+| **state** | PREPARED, ACTIVE, VERIFY_ONLY, RETIRED | Manages issuance/verification and rotation. |
+| **activation_at** | approved rollout timestamp | When signing begins. |
+| **stop_signing_at** | stop-signing timestamp | When no new tokens may be issued with this key. |
+| **last_token_expiry_bound** | based on AT/ID token TTL | Determines how long verification continues if not compromised. |
+| **owner / approvals** | Identity Platform team | Operational accountability and audit. |
+| **key handle** | KMS/HSM reference | Key identifier, not the raw private key. |
+| **verification distribution** | trusted JWKS URI | How RSs obtain the public verification key. |
 
-**kid không phải secret**, có thể xuất hiện trong JWS protected header và public JWKS. Nhưng kid cũng **không phải trust anchor**: RS phải biết issuer/JWKS/key purpose từ nguồn được cấu hình đáng tin.
+**`kid` is not a secret**; it can appear in the JWS protected header and public JWKS. Nor is `kid` a **trust anchor**: the RS must know the issuer/JWKS/key purpose from a trusted configured source.
 
-### Key ID phải duy nhất trong trust set
+### Key ID must be unique within the trust set
 
-Một issuer có thể dùng:
+An issuer can use:
 
 ~~~text
 kid = as-access-2026-11-a
 kid = as-access-2027-03-b
 ~~~
 
-Không cần kid duy nhất toàn thế giới; phải tránh mơ hồ trong một issuer/key set và profile. Đừng tái sử dụng kid cho key material khác trong thời gian RS có thể cache/nhận token với kid cũ.
+`kid` does not need to be globally unique across the world; ambiguity must be avoided within an issuer/key set and profile. Never reuse a `kid` for different key material while RSs may still cache or receive tokens with the old `kid`.
 
-## 7. Key lifecycle: chuẩn bị từ lúc sinh
+## 7. Key lifecycle: plan from generation
 
 ~~~mermaid
 flowchart TD
-    A["PLAN / chọn issuer, alg, purpose, key policy"] --> B["GENERATE trong HSM/KMS hoặc provider an toàn"]
-    B --> C["REGISTER metadata, kid và audit"]
-    C --> D["PREPARED / public key sẵn sàng"]
-    D --> E["ACTIVATE để ký token mới"]
-    E --> F["VERIFY_ONLY / ngừng ký nhưng còn token cũ"]
-    F --> G["RETIRED / loại khỏi trust set sau TTL"]
-    G --> H["DESTROY / xóa key material theo policy"]
+    A["PLAN / choose issuer, alg, purpose, key policy"] --> B["GENERATE in HSM/KMS or secure provider"]
+    B --> C["REGISTER metadata, kid, and audit"]
+    C --> D["PREPARED / public key ready"]
+    D --> E["ACTIVATE to sign new tokens"]
+    E --> F["VERIFY_ONLY / stop signing but old tokens remain"]
+    F --> G["RETIRED / remove from trust set after TTL"]
+    G --> H["DESTROY / delete key material per policy"]
 
     E --> I{"Private key compromised?"}
-    I -->|Có| J["EMERGENCY DISABLE và loại trust khẩn"]
-    J --> K["Phát key sạch, ứng phó incident, kiểm RS"]
+    I -->|Yes| J["EMERGENCY DISABLE and revoke trust urgently"]
+    J --> K["Issue clean key, respond to incident, check RS"]
 ~~~
 
-Các trạng thái là mô hình nội bộ, không phải enum chuẩn trong JWA. Hệ thống cần quy định rõ **khi nào key bắt đầu ký** và **khi nào RS còn được phép verify**.
+These states are an internal model, not a standard enum in JWA. The system must clearly define **when a key begins signing** and **when RSs are still permitted to verify with it**.
 
-### Hai mốc không trùng nhau
+### Two milestones that do not coincide
 
 ~~~text
 Signing activation:
-    AS bắt đầu dùng private K-new ký token.
+    AS starts using private K-new to sign tokens.
 
 Verification readiness:
-    RS đã có public K-new và sẵn sàng verify.
+    RS already has public K-new and is ready to verify.
 ~~~
 
-Nếu AS bắt đầu ký trước khi RS nhận public key mới, request API có thể thất bại với unknown kid. Vì vậy quy trình thường cần **pre-publish verification key** hoặc cơ chế refresh JWKS an toàn.
+If the AS starts signing before RSs receive the new public key, API requests can fail with `unknown kid`. Therefore, the workflow typically requires **pre-publishing the verification key** or a safe JWKS refresh mechanism.
 
-### Retire không phải xóa private key tùy tiện
+### Retiring does not mean arbitrarily deleting the private key
 
-Key có thể cần được giữ hạn chế phục vụ rollback hợp lệ, audit hoặc compliance theo policy. Tuy nhiên, **kéo dài trust với key đã bị compromise là nguy hiểm**. Quy trình key destruction phải phân biệt:
+A key may need limited retention for valid rollback, audit, or compliance per policy. However, **prolonging trust in a compromised key is dangerous**. Key destruction procedures must distinguish:
 
-- Key không còn dùng nhưng **không bị lộ**, có thể giữ verify-only public key tới khi token cũ hết hạn.
-- Key **bị xâm phạm**, cần emergency stop/disable trust và phân tích ảnh hưởng.
-- Private key backups/historical copies phải được quản lý cả khi key production đã rotate.
+- A key no longer used for signing that is **not compromised** can keep its verify-only public key until old tokens expire.
+- A **compromised** key requires emergency stop/disable trust and impact analysis.
+- Private key backups/historical copies must be managed even after the production key has rotated.
 
-## 8. Signing key và token type/purpose separation
+## 8. Signing keys and token type/purpose separation
 
-Một AS có thể phát:
+An AS can issue:
 
-- JWT **access token** cho RS.
-- OIDC **ID token** cho Relying Party/client.
-- **Client assertion** nếu AS/client sử dụng JWT cho client authentication.
-- **Logout token** hoặc một loại JWT sự kiện theo profile.
-- Internal service assertions nếu hệ thống riêng có hợp đồng.
+- JWT **access tokens** for RSs.
+- OIDC **ID tokens** for Relying Parties/clients.
+- **Client assertions** if the AS/client uses JWTs for client authentication.
+- **Logout tokens** or other event JWTs per profile.
+- Internal service assertions if a specific system has that contract.
 
-**Không mặc định dùng cùng key cho mọi token type** chỉ vì tiện cấu hình.
+**Do not default to using the same key for every token type** just for configuration convenience.
 
-### Khi nhiều token types dùng cùng signing key
+### When multiple token types share a signing key
 
-Có thể triển khai hợp lệ theo profile nhưng tăng yêu cầu phân biệt token:
+This can be validly deployed per profile, but increases the requirement to distinguish tokens:
 
 ~~~text
 Access token:
     typ = at+jwt
     aud = orders-api
-    required claims theo access token profile
+    required claims per access token profile
 
 ID token:
     aud = dashboard-web
-    required claims và OIDC validation riêng
+    required claims and separate OIDC validation
 ~~~
 
-Nếu RS chỉ kiểm chữ ký và issuer mà không kiểm token type/audience, một **ID token** có thể bị nhận sai như access token (cross-JWT confusion).
+If an RS only checks signature and issuer without checking token type/audience, an **ID token** could be mistakenly accepted as an access token (cross-JWT confusion).
 
-Các biện pháp phòng:
+Mitigations:
 
-- Validator riêng cho từng purpose.
-- Token type/profile và audience không thể nhầm.
-- Key separation theo purpose khi phù hợp risk/kiến trúc.
-- Không cấp signing capability của AS cho RS hoặc RP.
-- Không coi ký đúng claims là quyền trên tài nguyên.
+- Separate validators per purpose.
+- Unambiguous token type/profile and audience.
+- Key separation by purpose when appropriate for risk/architecture.
+- Do not grant AS signing capability to RSs or RPs.
+- Do not treat validly signed claims as permission on a resource.
 
-**Tạo signing key mới không tự giải quyết token substitution** nếu verifier vẫn chấp nhận mọi JWT cùng issuer.
+**Generating a new signing key does not automatically solve token substitution** if the verifier still accepts any JWT from the same issuer.
 
-## 9. Tạo khóa HMAC-SHA256 cho HS256
+## 9. Generating an HMAC-SHA256 key for HS256
 
-Với JWS **HS256**, khóa là một secret đối xứng. Chuẩn JWA yêu cầu khóa có ít nhất **256 bit** cho HS256.
+For JWS **HS256**, the key is a symmetric secret. The JWA standard requires a key of at least **256 bits** for HS256.
 
-### Java JCA: sinh secret ngẫu nhiên
+### Java JCA: generating a random secret
 
 ~~~java
 import java.security.SecureRandom;
@@ -346,11 +346,11 @@ import javax.crypto.spec.SecretKeySpec;
 public final class HmacSigningKeyDemo {
 
     public static void main(String[] args) throws Exception {
-        // 32 bytes = 256 bits, phù hợp mức tối thiểu HS256.
+        // 32 bytes = 256 bits, meets the HS256 minimum.
         byte[] secret = new byte[32];
         new SecureRandom().nextBytes(secret);
 
-        // Demo: chứng minh secret dùng được với HmacSHA256.
+        // Demo: prove the secret works with HmacSHA256.
         Mac mac = Mac.getInstance("HmacSHA256");
         mac.init(new SecretKeySpec(secret, "HmacSHA256"));
 
@@ -363,18 +363,18 @@ public final class HmacSigningKeyDemo {
         System.out.println("HMAC tag bytes: " + tag.length);
         System.out.println("Secret bytes: " + secret.length);
 
-        // Best-effort cleanup cho mảng này.
+        // Best-effort cleanup for these arrays.
         Arrays.fill(secret, (byte) 0);
         Arrays.fill(tag, (byte) 0);
     }
 }
 ~~~
 
-Ví dụ này **không tạo JWT** và không in secret. Key được tạo trong JVM chỉ phù hợp cho thử nghiệm/giải thích. Với production, lựa chọn key generation/secret storage nên gắn với KMS/HSM/secret management theo chính sách.
+This example **does not create a JWT** and does not print the secret. A key generated in the JVM is only suitable for testing/demonstration. For production, key generation/secret storage choices should tie into KMS/HSM/secret management per policy.
 
-### Tại sao không dùng random password?
+### Why not use a random password?
 
-Không:
+Do not:
 
 ~~~text
 HMAC secret = "password123"
@@ -382,26 +382,26 @@ HMAC secret = sha256("company-production")
 HMAC secret = "2026-11-23" + deploymentRegion
 ~~~
 
-Hashing một chuỗi dự đoán được **không tạo ra entropy mới**. Người tấn công có thể thử offline những giá trị dễ đoán khi có JWT HS256.
+Hashing a predictable string **does not create new entropy**. Attackers can brute-force predictable values offline once they obtain an HS256 JWT.
 
-### Lưu và phân phối secret HS256
+### Storing and distributing HS256 secrets
 
-Đối với HS256:
+For HS256:
 
-- Secret phải được bảo vệ **ở AS và mọi verifier dùng secret**.
-- Dùng secret manager/HSM hoặc cơ chế phù hợp; tránh đưa secret vào Git, CI logs, container image, config samples hoặc URL.
-- Key rotation cần đồng bộ AS và những RS được phép verify.
-- Không xuất secret sang dịch vụ không cần signing power.
-- Phân tách secret theo issuer/environment/purpose; đừng chia một key giữa dev và production.
-- Khi có nhiều RS, cân nhắc chữ ký số bất đối xứng để giảm số nơi lưu vật liệu có thể ký.
+- The secret must be protected **at the AS and at every verifier using the secret**.
+- Use a secret manager/HSM or appropriate mechanism; avoid putting secrets into Git, CI logs, container images, config samples, or URLs.
+- Key rotation requires coordinating the AS and authorized RS verifiers.
+- Do not export the secret to services that do not need signing power.
+- Separate secrets by issuer/environment/purpose; never share a key between dev and production.
+- When there are multiple RSs, consider asymmetric digital signatures to reduce the number of places storing signing-capable material.
 
-**JWK loại oct chứa symmetric key material là bí mật. Không bao giờ công khai JWK oct có trường k trong JWKS public.**
+**An `oct` JWK containing symmetric key material is a secret. Never publish an `oct` JWK with a `k` field in a public JWKS.**
 
-## 10. Tạo cặp khóa RSA cho RS256 hoặc PS256
+## 10. Generating an RSA key pair for RS256 or PS256
 
-Với chữ ký RSA, AS cần **private key** để ký và RS cần **public key** để verify.
+With RSA signatures, the AS needs the **private key** to sign and RSs need the **public key** to verify.
 
-### Java JCA: sinh RSA key pair
+### Java JCA: generating an RSA key pair
 
 ~~~java
 import java.security.KeyPair;
@@ -415,8 +415,8 @@ public final class RsaSigningKeyGenerationDemo {
         KeyPairGenerator generator =
                 KeyPairGenerator.getInstance("RSA");
 
-        // Ví dụ 3072-bit theo mục tiêu thiết kế.
-        // Trong production, key có thể được tạo trong HSM/KMS.
+        // 3072-bit example per design target.
+        // In production, keys may be generated inside an HSM/KMS.
         generator.initialize(3072, new SecureRandom());
 
         KeyPair pair = generator.generateKeyPair();
@@ -433,20 +433,20 @@ public final class RsaSigningKeyGenerationDemo {
                 + publicKey.getPublicExponent()
         );
 
-        // KHÔNG in hoặc xuất pair.getPrivate().
-        // KHÔNG đặt private key trong public JWKS.
-        // Dùng JCA Signature hoặc JOSE library để ký.
+        // DO NOT print or export pair.getPrivate().
+        // DO NOT put the private key in a public JWKS.
+        // Use JCA Signature or a JOSE library to sign.
     }
 }
 ~~~
 
-**RSA 3072-bit chỉ là ví dụ lựa chọn mức khóa.** Kích thước và lifecycle phải theo profile, mức bảo mật, compliance và khả năng phần cứng. Với RS/PS algorithm trong JOSE, JWA quy định RSA modulus ít nhất 2048 bit; tổ chức có thể yêu cầu lớn hơn.
+**RSA 3072-bit is only an example key-strength choice.** Size and lifecycle must follow profile, security level, compliance, and hardware capabilities. For RS/PS algorithms in JOSE, JWA specifies an RSA modulus of at least 2048 bits; organizations may require larger.
 
-### RSA key pair không gắn chết vào một alg
+### An RSA key pair is not hardcoded to a single alg
 
-Một RSA private key về mặt cấu trúc có thể được dùng bởi nhiều signature schemes, nhưng **đó không phải lý do cho phép một token tự chọn RS256 hoặc PS256 tùy ý**.
+Structurally, an RSA private key can be used by multiple signature schemes, but **that is no reason to allow a token to arbitrarily pick RS256 or PS256**.
 
-Từ lúc provisioning, hãy gắn:
+From provisioning time, bind:
 
 ~~~text
 key_id:
@@ -462,25 +462,25 @@ issuer:
     https://identity.example.test
 ~~~
 
-Signing service phải kiểm thuật toán được phép cho key. RS phải chọn **verification algorithm phù hợp profile**, không “thử mọi RSA algorithm cho tới khi pass”.
+The signing service must enforce the permitted algorithm for the key. The RS must choose the **verification algorithm matching the profile**, not “try every RSA algorithm until one passes”.
 
-### Tại sao không dùng RSA 1024-bit?
+### Why not use 1024-bit RSA?
 
-RSA 1024-bit không đáp ứng mức tối thiểu JWA cho RSA signing JWT và không thích hợp cho thiết kế mới. Đừng lấy các đoạn mã demo cũ dùng 1024-bit hoặc seed cố định rồi đưa vào production.
+1024-bit RSA does not meet the JWA minimum for RSA JWT signing and is unsuitable for new designs. Do not take old demo snippets using 1024-bit or fixed seeds and put them into production.
 
-### Không in private key thành PEM trong logs
+### Do not print private keys as PEM in logs
 
-Mã demo thường có:
+Demo code often includes:
 
 ~~~text
 printBase64(pair.getPrivate().getEncoded())
 ~~~
 
-**Không làm trong production**: private key có thể bị copy vào terminal history, CI logs, support tickets và monitoring. Nếu HSM cung cấp **non-exportable private key**, không cố xuất key chỉ để dễ triển khai JWKS.
+**Never do this in production**: the private key can be copied into terminal history, CI logs, support tickets, and monitoring. If an HSM provides a **non-exportable private key**, do not try to export the key just to simplify JWKS deployment.
 
-## 11. Tạo cặp khóa EC P-256 cho ES256
+## 11. Generating an EC P-256 key pair for ES256
 
-**ES256** dùng ECDSA trên **P-256/secp256r1** với SHA-256 theo JWA. Tạo đúng curve quan trọng hơn chỉ chọn kích thước 256.
+**ES256** uses ECDSA on **P-256/secp256r1** with SHA-256 per JWA. Generating the right curve matters more than just picking size 256.
 
 ### Java JCA: EC P-256 key pair
 
@@ -515,29 +515,29 @@ public final class EcP256SigningKeyGenerationDemo {
                         .getFieldSize()
         );
 
-        // Không print private key.
-        // Chữ ký JWS ES256 cần JOSE encoding r || s,
-        // không copy ASN.1 DER signature thẳng vào JWS.
+        // Do not print private key.
+        // JWS ES256 signature needs JOSE r || s encoding,
+        // do not copy an ASN.1 DER signature straight into JWS.
     }
 }
 ~~~
 
-### ECDSA cần nonce ký an toàn
+### ECDSA requires a secure signing nonce
 
-- ECDSA signature generation dùng giá trị nonce/k; dùng lại hoặc sinh yếu có thể làm lộ private key.
-- Dùng JCA provider/HSM/JOSE library đáng tin, không tự chọn k hoặc sửa tham số ngẫu nhiên.
-- Chữ ký ECDSA của một số JCA providers có thể được trả ở dạng **ASN.1 DER**, còn JWS ES256 dùng **R || S** kích thước cố định theo JWA.
-- Đừng tự lưu bytes chữ ký ECDSA vào JWT compact mà không hiểu encoding; để JOSE library xử lý.
+- ECDSA signature generation uses a nonce/k value; reuse or weak generation can leak the private key.
+- Use a trusted JCA provider/HSM/JOSE library; never choose k yourself or alter random parameters.
+- ECDSA signatures from some JCA providers may be returned in **ASN.1 DER** format, whereas JWS ES256 uses fixed-size **R || S** per JWA.
+- Do not manually stuff ECDSA signature bytes into a compact JWT without understanding the encoding; let a JOSE library handle it.
 
-### ES256 không tự tương đương Ed25519
+### ES256 is not automatically equivalent to Ed25519
 
-P-256 ECDSA và Ed25519 là các thuật toán/curve khác nhau. Không tạo P-256 key rồi khai **alg=EdDSA**, cũng không xem public key chỉ có 256 bit là bất kỳ EC key nào đều dùng được.
+P-256 ECDSA and Ed25519 are different algorithms/curves. Do not generate a P-256 key and declare **alg=EdDSA**, nor assume that because a public key has 256 bits, any EC key will work.
 
-## 12. Tạo cặp khóa Ed25519 khi profile hỗ trợ
+## 12. Generating an Ed25519 key pair when supported by the profile
 
-Ed25519 là signature scheme thuộc nhóm Edwards-curve; trong JOSE truyền thống thường gắn với **EdDSA** theo RFC 8037, tùy thư viện/profile.
+Ed25519 is a signature scheme in the Edwards-curve family; in traditional JOSE it is typically associated with **EdDSA** per RFC 8037, depending on library/profile.
 
-Ví dụ Java JCA trên runtime hỗ trợ (như các bản JDK hiện đại):
+Java JCA example on a supporting runtime (such as modern JDK versions):
 
 ~~~java
 import java.security.KeyPair;
@@ -571,65 +571,65 @@ public final class Ed25519KeyGenerationDemo {
 
         System.out.println("Ed25519 self-test: PASS");
 
-        // Không log hoặc xuất private key.
-        // Đoạn này chưa phải JWS signing input/compact token.
+        // Do not log or export private key.
+        // This snippet is not yet a JWS signing input/compact token.
     }
 }
 ~~~
 
-Đây chỉ là **local signing self-test**, chưa tạo JWT/JWS hay kid/JWKS. Trước khi chọn Ed25519, phải xác minh:
+This is only a **local signing self-test**, not yet creating a JWT/JWS or kid/JWKS. Before choosing Ed25519, verify:
 
-- JDK/provider và JOSE libraries ở AS/RS hỗ trợ key type và alg theo profile.
-- HSM/KMS có thực sự hỗ trợ sinh và ký Ed25519 hay không.
-- Algorithm đã được phép theo compliance/security policy.
-- Cách biểu diễn public JWK (ví dụ OKP với crv=Ed25519) được mọi RS hiểu.
-- Cơ chế rotation, backup, test và emergency disable tương thích.
+- JDK/providers and JOSE libraries at AS/RS support the key type and alg per profile.
+- The HSM/KMS actually supports generating and signing with Ed25519.
+- The algorithm is approved by compliance/security policy.
+- Public JWK representation (e.g., OKP with crv=Ed25519) is understood by all RSs.
+- Rotation, backup, testing, and emergency disable mechanisms are compatible.
 
-Không tự chuyển đổi Ed25519 key bytes thành RSA/EC JWK để “tương thích tạm thời”.
+Do not manually convert Ed25519 key bytes into an RSA/EC JWK for “temporary compatibility”.
 
-## 13. Local JCA key khác HSM/KMS non-exportable key
+## 13. Local JCA keys differ from HSM/KMS non-exportable keys
 
-Các ví dụ Java ở trên tạo private key trong **bộ nhớ tiến trình**. Điều đó có ích để học nhưng chưa đạt yêu cầu quản trị khóa của nhiều hệ thống production.
+The Java examples above generate private keys in **process memory**. That is useful for learning, but does not meet key governance requirements of many production systems.
 
-### Khác nhau về nơi lưu private key
+### Differences in where the private key is stored
 
-| Mô hình | Private key xuất hiện ở đâu? | Điều cần lưu ý |
+| Model | Where does the private key appear? | What to watch out for |
 | --- | --- | --- |
-| **Java KeyPairGenerator local** | Trong JVM/process memory. | Có thể xuất qua getEncoded tùy provider; rủi ro memory dump/backups/logging. |
-| **Encrypted key file/KeyStore** | Trên filesystem/secret store được bảo vệ. | Cần khóa bảo vệ, quyền đọc, backup/restore, rotation. |
-| **KMS managed signing key** | Trong dịch vụ quản lý khóa theo provider. | Quyền gọi Sign, key policy, algorithm, availability, audit. |
-| **HSM non-exportable key** | Trong security boundary của HSM. | Key generation/sign API, ACL/roles, HSM backup/domain và khả năng phục hồi. |
+| **Local Java KeyPairGenerator** | In JVM/process memory. | Can be exported via getEncoded depending on provider; risk of memory dumps/backups/logging. |
+| **Encrypted key file/KeyStore** | On filesystem/protected secret store. | Requires protection password, read permissions, backup/restore, rotation. |
+| **KMS managed signing key** | Inside the provider's key management service. | Sign permission, key policy, algorithm, availability, audit. |
+| **HSM non-exportable key** | Within the HSM's security boundary. | Key generation/sign API, ACLs/roles, HSM backup/domain, and recoverability. |
 
-**Non-exportable không có nghĩa không thể lạm dụng.** Nếu attacker chiếm quyền gọi KMS Sign, họ có thể khiến signing service ký dữ liệu không hợp lệ dù key bytes không bị lấy ra.
+**Non-exportable does not mean impossible to abuse.** If an attacker compromises the permission to call KMS Sign, they can make the signing service sign invalid data even though the key bytes are never extracted.
 
-### Cần tách các quyền
+### Permissions must be separated
 
-- Quyền **GenerateKey/CreateKey**: ai được tạo signing key mới?
-- Quyền **Activate**: ai được đưa key vào signer production?
-- Quyền **Sign**: service nào được yêu cầu tạo chữ ký bằng key?
-- Quyền **GetPublicKey/JWKS Publish**: hệ thống nào được lấy public key?
-- Quyền **Disable/Rotate**: ai được ngừng ký hoặc rút trust?
-- Quyền **Delete/Destroy/Backup/Restore**: ai được xử lý key material và recover?
+- **GenerateKey/CreateKey** permission: who may create a new signing key?
+- **Activate** permission: who may promote a key into the production signer?
+- **Sign** permission: which service may request signatures using the key?
+- **GetPublicKey/JWKS Publish** permission: which system may retrieve the public key?
+- **Disable/Rotate** permission: who may stop signing or withdraw trust?
+- **Delete/Destroy/Backup/Restore** permission: who may handle key material and recovery?
 
-Có thể dùng **dual control/approval** cho activate, export (nếu policy cho phép), destroy và key compromise response. Quản trị theo **least privilege, JIT elevation và audit**.
+**Dual control/approval** can be used for activate, export (if policy permits), destroy, and key compromise response. Govern via **least privilege, JIT elevation, and audit**.
 
-### Phân tách quyền AS và KMS
+### Separating AS and KMS privileges
 
 ~~~mermaid
 flowchart LR
     A["Grant/Policy Engine"] -->|"Authorized signing request"| S["AS Signing Service"]
-    S -->|"Sign với key handle + allowed algorithm"| K["HSM / KMS"]
+    S -->|"Sign with key handle + allowed algorithm"| K["HSM / KMS"]
     K -->|"Signature bytes"| S
     S -->|"Signed JWT"| C["OAuth Client"]
-    P["Operations Admin"] -->|"Create/disable theo approval"| K
+    P["Operations Admin"] -->|"Create/disable per approval"| K
     J["Public JWKS Service"] -->|"Get public key only"| K
 ~~~
 
-Signing service phải kiểm issuer, audience, token type, scope và grants **trước** khi yêu cầu KMS ký signing input. KMS thường chỉ bảo đảm key/alg/ACL của thao tác cryptographic Sign, không tự biết token có nên cấp cho client không.
+The signing service must check issuer, audience, token type, scope, and grants **before** asking the KMS to sign the signing input. The KMS usually only enforces the key/alg/ACL of the cryptographic Sign operation, without knowing whether a token should be issued to the client.
 
-## 14. Quy trình tạo khóa trong HSM/KMS
+## 14. Key generation workflow in an HSM/KMS
 
-Một quy trình minh họa ở mức trừu tượng:
+An abstract illustrative workflow:
 
 ~~~text
 1. Choose:
@@ -670,35 +670,35 @@ Một quy trình minh họa ở mức trừu tượng:
        issuance logs, JWKS cache, signature/unknown-kid metrics
 ~~~
 
-Đây là **pseudocode không phụ thuộc vendor**, không phải câu lệnh KMS/HSM cụ thể. API, mức độ exportable, backup/restore, service identity và thuật toán phụ thuộc nhà cung cấp.
+This is **vendor-agnostic pseudocode**, not specific KMS/HSM commands. APIs, exportability levels, backup/restore, service identity, and algorithms depend on the provider.
 
-### Key handle không phải private key
+### A key handle is not a private key
 
-Một giá trị như:
+A value such as:
 
 ~~~text
 key_handle = kms://identity-prod/signing/ps256-key-v3
 ~~~
 
-là **tham chiếu** do triển khai định nghĩa. Nó không nên cho phép người bất kỳ ký JWT chỉ bằng việc biết chuỗi handle. Quyền gọi KMS Sign vẫn cần authenticated service identity, authorization policy và audit.
+is an implementation-defined **reference**. It must not allow anyone to sign a JWT merely by knowing the handle string. Calling KMS Sign still requires an authenticated service identity, authorization policy, and audit.
 
-### Sign API thường nhận message hoặc digest
+### Sign APIs typically accept a message or digest
 
-Các KMS providers khác nhau có thể yêu cầu:
+Different KMS providers may require:
 
-- **RAW message bytes** để KMS tự hash và ký.
-- **Digest bytes** đã được caller hash trước.
-- **Signature algorithm ID** và key version.
+- **RAW message bytes** for the KMS to hash and sign itself.
+- **Digest bytes** pre-hashed by the caller.
+- **Signature algorithm ID** and key version.
 
-Không gửi SHA-256 digest cho API đang đợi raw message nếu nó sẽ hash một lần nữa; cũng không gửi raw message cho chế độ đã chọn là digest. Cả hai có thể dẫn đến chữ ký không đúng signing input/profile.
+Do not send a SHA-256 digest to an API expecting a raw message if it will hash it again; nor send a raw message when digest mode is selected. Both can produce a signature that fails against the signing input/profile.
 
-**Đặc biệt với JWS ES256**: kiểm cách KMS biểu diễn ECDSA signature và chuyển đổi DER ↔ JOSE R||S bằng thư viện có kiểm chứng.
+**Especially for JWS ES256**: verify how the KMS formats the ECDSA signature and convert DER ↔ JOSE R||S using a verified library.
 
-## 15. Public JWKS: cái gì được phép công bố?
+## 15. Public JWKS: what is allowed to be published?
 
-**JSON Web Key Set (JWKS)** là tập các JWK. Với asymmetric signing, JWKS công khai cho RS có thể chứa **public verification parameters**.
+**JSON Web Key Set (JWKS)** is a set of JWKs. For asymmetric signing, the public JWKS for RSs may contain **public verification parameters**.
 
-Ví dụ JWKS **mang giá trị placeholder không đủ để verify thật**:
+Example JWKS **containing placeholder values insufficient for real verification**:
 
 ~~~json
 {
@@ -715,26 +715,26 @@ Ví dụ JWKS **mang giá trị placeholder không đủ để verify thật**:
 }
 ~~~
 
-**Không paste nguyên ví dụ này vào production**: trường n chỉ là placeholder, không phải modulus RSA hợp lệ. Public JWK thật phải được xuất **từ public key tương ứng với private signing key**.
+**Do not paste this example directly into production**: the `n` field is only a placeholder, not a valid RSA modulus. A real public JWK must be exported **from the public key corresponding to the private signing key**.
 
-### Các trường JWK thường gặp
+### Common JWK fields
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| **kty** | Loại key: RSA, EC, OKP hoặc oct theo profile. |
-| **kid** | Key identifier, giúp RS tra trong trusted key set. |
-| **use** | Mục đích dùng khóa: sig (signature) hoặc enc (encryption), khi được khai. |
-| **key_ops** | Tập thao tác như sign/verify khi được khai; cần nhất quán với use. |
-| **alg** | Thuật toán dùng cho key theo policy/profile. |
-| **n, e** | Public modulus và exponent của RSA JWK. |
-| **crv, x, y** | Curve và public point cho EC JWK. |
-| **crv, x** | Curve và public key bytes cho OKP JWK như Ed25519. |
-| **d** | **Private key component** trong nhiều JWK bất đối xứng; không xuất ở public JWKS. |
-| **k** | **Symmetric key material** của oct JWK; không xuất ở public JWKS. |
+| **kty** | Key type: RSA, EC, OKP, or oct per profile. |
+| **kid** | Key identifier, helping RS look up in the trusted key set. |
+| **use** | Key usage: sig (signature) or enc (encryption), when declared. |
+| **key_ops** | Set of operations such as sign/verify when declared; must be consistent with use. |
+| **alg** | Algorithm intended for the key per policy/profile. |
+| **n, e** | Public modulus and exponent of an RSA JWK. |
+| **crv, x, y** | Curve and public point for an EC JWK. |
+| **crv, x** | Curve and public key bytes for an OKP JWK such as Ed25519. |
+| **d** | **Private key component** in many asymmetric JWKs; never publish in a public JWKS. |
+| **k** | **Symmetric key material** of an oct JWK; never publish in a public JWKS. |
 
-Các cấu trúc chi tiết theo RFC 7517/7518/8037. Không trộn RSA public parameters với EC/OKP keys, hoặc gắn alg không phù hợp loại key.
+Detailed structures follow RFC 7517/7518/8037. Do not mix RSA public parameters with EC/OKP keys, or attach an `alg` incompatible with the key type.
 
-### Ví dụ EC public JWK
+### Example EC public JWK
 
 ~~~json
 {
@@ -748,11 +748,11 @@ Các cấu trúc chi tiết theo RFC 7517/7518/8037. Không trộn RSA public pa
 }
 ~~~
 
-x/y ở đây là placeholder, không phải tọa độ elliptic curve hợp lệ. Private scalar **d** không xuất hiện.
+`x`/`y` here are placeholders, not valid elliptic curve coordinates. The private scalar **d** does not appear.
 
-### Tuyệt đối không đưa private fields lên public JWKS
+### Never include private fields in a public JWKS
 
-Nguy hiểm:
+Dangerous:
 
 ~~~json
 {
@@ -762,22 +762,22 @@ Nguy hiểm:
 }
 ~~~
 
-Với RSA, các private CRT parameters khác ngoài d như p/q/dp/dq/qi cũng phải được bảo vệ. Với symmetric **oct**, trường **k** là secret. Có một endpoint JWKS public vô tình chứa private fields là **sự cố lộ signing key**, không phải chỉ là một bug định dạng.
+For RSA, private CRT parameters other than `d` such as `p`/`q`/`dp`/`dq`/`qi` must also be protected. For symmetric **oct**, the **k** field is a secret. A public JWKS endpoint accidentally containing private fields is a **signing key exposure incident**, not just a formatting bug.
 
-### JWKS không xác nhận token được phép dùng ở mọi API
+### JWKS does not confirm a token is allowed at every API
 
-RS lấy public key đúng issuer từ JWKS, verify signature rồi vẫn phải kiểm:
+After fetching the right issuer's public key from JWKS and verifying the signature, the RS must still check:
 
 - JWT token type/profile.
-- iss, aud, exp/nbf, scope/client_id/sub theo profile.
-- permission trên resource/tenant.
-- revocation policy và sender proof nếu có.
+- `iss`, `aud`, `exp`/`nbf`, `scope`/`client_id`/`sub` per profile.
+- Resource/tenant permissions.
+- Revocation policy and sender proof if applicable.
 
-**Public key là phương tiện kiểm chữ ký, không là giấy phép chung cho mọi token có chữ ký đúng.**
+**A public key is a means to verify a signature, not a blanket permit for any validly signed token.**
 
-## 16. kid, key selection và issuer binding
+## 16. kid, key selection, and issuer binding
 
-Một JWS header có thể có:
+A JWS header may contain:
 
 ~~~json
 {
@@ -787,24 +787,24 @@ Một JWS header có thể có:
 }
 ~~~
 
-RS dùng kid để **chọn trong trust set đã cấu hình cho issuer**, chứ không tin header như authority về khóa.
+The RS uses `kid` to **select from a trust set already configured for the issuer**, rather than trusting the header as an authority about the key.
 
-### Key selection an toàn
+### Safe key selection
 
 ~~~text
 trustedIssuer = https://identity.example.test
 
-1. Parse token theo JWT/JWS profile.
-2. Kiểm header structure, allowed alg/key type.
-3. Tra kid trong JWKS/key registry thuộc trustedIssuer.
+1. Parse token per JWT/JWS profile.
+2. Check header structure, allowed alg/key type.
+3. Look up kid in JWKS/key registry belonging to trustedIssuer.
 4. Verify signature.
-5. Kiểm iss đúng trustedIssuer.
-6. Kiểm aud/type/time/scope/permission.
+5. Check iss matches trustedIssuer.
+6. Check aud/type/time/scope/permission.
 ~~~
 
-**Lưu ý:** issuer claim trong token ban đầu cũng chưa được tin. Khi RS chấp nhận nhiều issuer, nó cần trusted issuer selection/validation được thiết kế đúng, không gửi token hoặc chọn remote keys từ các header tùy ý.
+**Note:** the issuer claim in the token is initially untrusted too. When an RS accepts multiple issuers, it needs properly designed trusted issuer selection/validation, never sending tokens or fetching remote keys from arbitrary headers.
 
-### Rủi ro kid trùng
+### Duplicate kid risk
 
 ~~~text
 Issuer A:
@@ -814,11 +814,11 @@ Issuer B:
     kid = key-1
 ~~~
 
-Hai key IDs trùng không phải vi phạm toàn cục. Nhưng **RS không được lấy key Issuer B để xác minh token dự kiến do Issuer A cấp**. Key lookup phải ràng với issuer.
+Two colliding key IDs are not a global violation. However, **an RS must never pick Issuer B's key to verify a token expected from Issuer A**. Key lookup must be bound to the issuer.
 
-### Rủi ro jku/x5u/jwk header injection
+### jku/x5u/jwk header injection risk
 
-Không dùng một URL do JWT tự nêu để tải khóa verify nếu URL đó ngoài trust policy. Attacker có thể đặt:
+Do not use a URL self-declared by the JWT to fetch verification keys if that URL is outside trust policy. An attacker can set:
 
 ~~~json
 {
@@ -828,55 +828,55 @@ Không dùng một URL do JWT tự nêu để tải khóa verify nếu URL đó 
 }
 ~~~
 
-Nếu RS tin public key từ đó, attacker có thể ký JWT bằng private key của mình rồi làm API nhận nhầm. Các header jwk/x5u/x5c cũng cần chính sách tin cậy chặt, không được tự override trusted issuer JWKS.
+If the RS trusts the public key from there, the attacker can sign a JWT with their own private key and trick the API into accepting it. The `jwk`/`x5u`/`x5c` headers also require strict trust policies and must never silently override the trusted issuer JWKS.
 
-### kid không phải đường dẫn file/SQL
+### kid is not a file path or SQL query
 
-Sai:
+Wrong:
 
 ~~~text
 readFile("/keys/" + jwt.header.kid)
 sqlQuery("SELECT key FROM keys WHERE kid='" + jwt.header.kid + "'")
 ~~~
 
-Có thể tạo path traversal/SQL injection/key confusion. Dùng trusted key map, parameterized query khi cần và giới hạn header size/format. Unknown kid xử lý **fail closed** hoặc refresh JWKS có giới hạn từ trusted URI, không tự đổi issuer.
+This can create path traversal/SQL injection/key confusion. Use a trusted key map, parameterized queries when needed, and bound header size/format. Handle unknown `kid` **fail closed** or with a rate-limited JWKS refresh from the trusted URI, never changing the issuer.
 
-## 17. Kiểm thử signing key trước khi activation
+## 17. Testing a signing key before activation
 
-Một key vừa sinh không nên được đưa ngay vào production mà không kiểm **ký → phân phối public key → xác minh**.
+A newly generated key should not be promoted straight to production without testing **sign → publish public key → verify**.
 
-### Ma trận self-test
+### Self-test matrix
 
-| Test | Điều chứng minh |
+| Test | What it proves |
 | --- | --- |
-| **Public/private match** | Signature tạo bằng private key được public key tương ứng verify. |
-| **Wrong public key** | Chữ ký không verify bằng key của issuer/key version khác. |
-| **Wrong alg** | Không dùng cùng key với thuật toán ngoài policy. |
-| **Tampered payload** | Sửa một byte của JWS signing input khiến verify fail. |
-| **Tampered header** | Sửa protected header khiến verify fail. |
-| **JWKS public only** | Không chứa d, k hay RSA CRT private fields. |
-| **Unknown kid** | RS không chấp nhận key không thuộc trusted set. |
-| **Correct issuer** | RS verify token trong đúng issuer trust context. |
-| **Wrong issuer/audience** | Chữ ký hợp lệ vẫn bị token validator từ chối. |
-| **Expired token** | Token exp cũ bị từ chối. |
-| **Wrong type** | ID token không được dùng thay access token. |
-| **Signing disabled key** | AS không mint token mới khi key ở verify-only/disabled. |
-| **RS readiness** | Mọi RS cần thiết đã tải public key và verify trước activation. |
-| **Audit** | Có record ai tạo/duyệt/kích hoạt, key handle, alg, kid. |
+| **Public/private match** | A signature created by the private key is verified by the corresponding public key. |
+| **Wrong public key** | Signature does not verify with a key from another issuer/key version. |
+| **Wrong alg** | The same key cannot be used with an algorithm outside policy. |
+| **Tampered payload** | Modifying one byte of the JWS signing input causes verification to fail. |
+| **Tampered header** | Modifying the protected header causes verification to fail. |
+| **JWKS public only** | Does not contain `d`, `k`, or RSA CRT private fields. |
+| **Unknown kid** | RS rejects keys not in the trusted set. |
+| **Correct issuer** | RS verifies tokens within the right issuer trust context. |
+| **Wrong issuer/audience** | A valid signature is still rejected by the token validator. |
+| **Expired token** | A token with a past `exp` is rejected. |
+| **Wrong type** | An ID token cannot be used in place of an access token. |
+| **Signing disabled key** | AS does not mint new tokens when a key is in verify-only/disabled state. |
+| **RS readiness** | All required RSs have fetched the public key and verified before activation. |
+| **Audit** | Records exist for who created/approved/activated, key handle, alg, kid. |
 
-**Tự ký và tự verify bằng cùng thư viện chưa chứng minh tích hợp thành công**: cần thử từ một RS sử dụng **public JWKS và decoder thật** theo policy.
+**Signing and verifying with the same library locally does not prove successful integration**: test from a separate RS using a **real public JWKS and decoder** per policy.
 
-### Không đưa private key vào bài test end-to-end ở RS
+### Do not put the private key in RS end-to-end tests
 
-Một test RS nên nhận **public key/JWKS** và JWT thử được ký bởi signing service test. Nếu một bài test phải copy production private key sang RS mới chạy được, thiết kế đang phá trust boundary.
+An RS test should receive the **public key/JWKS** and a test JWT signed by a test signing service. If a test has to copy a production private key over to the RS to run, the design is breaking the trust boundary.
 
-## 18. Signing service: ai được sử dụng khóa vừa tạo?
+## 18. Signing service: who is allowed to use the newly generated key?
 
-**Sinh private signing key an toàn không có nghĩa token issuance đã an toàn.** HSM/KMS có thể bảo đảm private key không xuất ra ngoài, nhưng một dịch vụ có quyền gọi Sign tùy ý vẫn có thể tạo JWT giả nếu nó không kiểm chính sách.
+**Generating a private signing key securely does not mean token issuance is secure.** An HSM/KMS can ensure the private key never leaves, but a service allowed to call `Sign` arbitrarily can still mint forged JWTs if it does not enforce policy.
 
-### Thiết kế sai
+### Flawed design
 
-Không cho client Internet gửi bất kỳ claims nào tới một signing endpoint rồi để server ký:
+Do not allow Internet clients to send arbitrary claims to a signing endpoint and have the server sign them:
 
 ~~~http
 POST /internal/sign-jwt HTTP/1.1
@@ -890,9 +890,9 @@ Content-Type: application/json
 }
 ~~~
 
-Nếu bất kỳ caller nào gửi claims này cũng được ký, **key non-exportable không thay việc kiểm grant, scope, audience và client authorization**.
+If any caller sending these claims gets them signed, **a non-exportable key does not replace checking grants, scope, audience, and client authorization**.
 
-### Pipeline có phân quyền
+### Authorized pipeline
 
 ~~~text
 OAuth Client
@@ -905,34 +905,34 @@ OAuth Client
     -> return signed token
 ~~~
 
-| Thực thể | Quyền phù hợp |
+| Entity | Appropriate Permissions |
 | --- | --- |
-| **AS Token Service** | Sign với key ACTIVE thuộc issuer/purpose đã đăng ký. |
-| **Orders/Payments RS** | GetPublicKey/verify, không có Sign permission. |
-| **Key Administrator** | Generate/Register/Activate theo approval, không mặc định mint token. |
-| **Deployment Operator** | Deploy/observe, không được đọc raw private key. |
-| **Security Responder** | Emergency Disable theo incident policy và audit. |
-| **Untrusted Client** | Xin token theo OAuth flow, không gọi internal signing API. |
+| **AS Token Service** | Sign with the ACTIVE key of the registered issuer/purpose. |
+| **Orders/Payments RS** | GetPublicKey/verify, no Sign permission. |
+| **Key Administrator** | Generate/Register/Activate per approval, does not mint tokens by default. |
+| **Deployment Operator** | Deploy/observe, cannot read raw private key. |
+| **Security Responder** | Emergency Disable per incident policy and audit. |
+| **Untrusted Client** | Request tokens via OAuth flow, never call internal signing APIs. |
 
-### Kiểm soát signing service
+### Signing service controls
 
-- Service identity hoặc IAM role riêng cho Sign, không phát một API key chung cho mọi workload.
+- Dedicated service identity or IAM role for Sign, do not hand out a shared API key to all workloads.
 - Rate limits/quotas, request-level audit, sign-count anomaly detection.
-- Không cho caller chỉ định issuer/kid/key handle tùy ý để vượt policy.
-- Signature algorithm phải ràng với key type, không tự dùng giá trị alg do token header gửi.
-- Khi key disabled, không fallback sang key đã compromised.
-- Không log full signing input chứa PII, client credentials hoặc token raw.
-- KMS signing key không tự đánh giá business policy; **AS phải kiểm trước khi ký**.
+- Do not allow callers to specify arbitrary issuer/kid/key handle to bypass policy.
+- Signature algorithm must be bound to key type, never use an `alg` value supplied by an untrusted token header.
+- When a key is disabled, do not fall back to a compromised key.
+- Do not log full signing inputs containing PII, client credentials, or raw tokens.
+- A KMS signing key does not evaluate business policy itself; **the AS must validate before signing**.
 
-## 19. Kích hoạt khóa và xác nhận RS readiness
+## 19. Key activation and confirming RS readiness
 
-Các mốc cần phân biệt:
+Milestones to distinguish:
 
 ~~~text
-T_generate: Private K-new được tạo an toàn.
-T_publish: Public K-new đã có trong trusted JWKS.
-T_ready: Required RS đã verify được test JWT bằng K-new.
-T_activate: AS bắt đầu ký JWT thật bằng K-new.
+T_generate: Private K-new is generated securely.
+T_publish: Public K-new is present in trusted JWKS.
+T_ready: Required RSs have verified a test JWT using K-new.
+T_activate: AS starts signing real JWTs with K-new.
 ~~~
 
 ~~~mermaid
@@ -943,35 +943,35 @@ sequenceDiagram
     participant JWKS as Trusted JWKS
     participant RS as Resource Server
 
-    OPS->>KMS: Generate K-new theo approved policy
-    KMS-->>OPS: Key handle và public key
+    OPS->>KMS: Generate K-new per approved policy
+    KMS-->>OPS: Key handle and public key
     OPS->>AS: Register kid, alg, issuer, PREPARED
     AS->>JWKS: Pre-publish public K-new
     RS->>JWKS: Refresh trusted issuer key set
-    RS->>RS: Validate JWK và verify test JWT
-    OPS->>AS: Activate K-new sau readiness checks
-    AS->>KMS: Sign token mới bằng K-new
+    RS->>RS: Validate JWK and verify test JWT
+    OPS->>AS: Activate K-new after readiness checks
+    AS->>KMS: Sign new token with K-new
     KMS-->>AS: Signature
     AS-->>RS: Signed token
     RS->>RS: Verify + claims + permission
 ~~~
 
-**Một khóa sinh thành công nhưng public JWKS chưa đến RS sẽ gây lỗi unknown kid** khi AS ký token mới.
+**A successfully generated key whose public JWKS has not yet reached RSs will cause `unknown kid` errors** once the AS signs new tokens.
 
-### Checklist activation
+### Activation checklist
 
-1. Key sinh đúng algorithm/size/curve và đúng provider/HSM policy.
-2. Private key không xuất hiện ở public JWKS/logs/build artifacts.
-3. Metadata issuer, purpose, kid, alg, owner, state và activation schedule được ghi.
-4. AS Sign permission chỉ cấp cho trusted signing service.
-5. Public key được công bố qua JWKS của issuer đúng.
-6. Các RS cần thiết có thể tải/verify public key K-new theo trusted metadata.
-7. Tampered payload/header, wrong key, wrong alg, wrong issuer/audience đều bị từ chối.
-8. Có rollback plan, metrics, change ID và approval/audit.
+1. Key generated with the right algorithm/size/curve and provider/HSM policy.
+2. Private key does not appear in public JWKS/logs/build artifacts.
+3. Metadata for issuer, purpose, kid, alg, owner, state, and activation schedule is recorded.
+4. AS Sign permission is granted only to the trusted signing service.
+5. Public key is published via the right issuer's JWKS.
+6. Required RSs can fetch/verify K-new's public key via trusted metadata.
+7. Tampered payload/header, wrong key, wrong alg, and wrong issuer/audience are all rejected.
+8. Rollback plan, metrics, change ID, and approval/audit are in place.
 
-Nếu activation thất bại, **không tắt signature validation**. Có thể tạm ngừng ký bằng K-new hoặc dùng K-old chỉ khi K-old còn an toàn và policy cho phép.
+If activation fails, **do not turn off signature validation**. Pause signing with K-new or use K-old only if K-old is still safe and policy permits.
 
-## 20. Rotation: sinh khóa phải có kế hoạch thay khóa
+## 20. Rotation: key generation must include a replacement plan
 
 ~~~text
 PREPARE:
@@ -981,21 +981,21 @@ PUBLISH:
     Pre-publish K-new public verification key.
 
 ACTIVATE:
-    AS ký JWT mới bằng K-new.
+    AS signs new JWTs with K-new.
 
 VERIFY_ONLY:
-    K-old không ký mới, public K-old có thể dùng verify
-    các JWT còn hạn nếu key chưa bị compromised.
+    K-old does not sign new tokens; public K-old can be used to verify
+    unexpired JWTs if the key has not been compromised.
 
 RETIRE:
-    Loại K-old khỏi trusted RS key set theo TTL/policy.
+    Remove K-old from trusted RS key set per TTL/policy.
 ~~~
 
-### Vì sao giữ public key cũ?
+### Why retain the old public key?
 
-Token được AS ký bằng K-old có thể vẫn còn hạn. Nếu K-old không bị lộ, RS cần public K-old cho đến khi token cuối cùng được phát bởi khóa đó hết hạn theo profile.
+Tokens signed by the AS with K-old may still be unexpired. If K-old is not compromised, RSs need public K-old until the last token issued under that key expires per profile.
 
-Công thức lập kế hoạch khái niệm:
+Conceptual planning formula:
 
 ~~~text
 retireAfter >=
@@ -1005,36 +1005,36 @@ retireAfter >=
     + keyDistributionMargin
 ~~~
 
-Đây là **mô hình nội bộ**, không phải công thức RFC bất biến. Nếu private K-old bị xâm phạm, phải **rút trust khẩn cấp**, không chờ TTL.
+This is an **internal model**, not an immutable RFC formula. If private K-old is compromised, **withdraw trust urgently**, do not wait for TTL.
 
-### Không quên JWKS cache
+### Do not forget JWKS caching
 
-Một RS có thể cache key lâu hơn dự kiến. Việc AS xóa K-old khỏi JWKS **chưa chứng minh RS đã loại key khỏi trust**. Dùng metrics, readiness probes và negative tests để xác nhận.
+An RS may cache keys longer than expected. The AS removing K-old from JWKS **does not prove RSs have dropped the key from trust**. Use metrics, readiness probes, and negative tests to confirm.
 
-## 21. Backup, restore và khả năng sẵn sàng
+## 21. Backup, restore, and availability
 
-Khi KMS/HSM không khả dụng, AS có thể không ký được JWT mới, ngay cả khi các RS vẫn verify token cũ.
+When the KMS/HSM is unavailable, the AS may be unable to sign new JWTs, even while RSs continue verifying old tokens.
 
-| Vấn đề | Câu hỏi vận hành |
+| Aspect | Operational Question |
 | --- | --- |
-| **RTO/RPO** | Có thể ngừng phát token bao lâu? Metadata/audit có bị mất? |
-| **Durability** | Key state sống qua restart/region outage không? |
-| **Key backup** | Provider có hỗ trợ wrapped backup/non-exportable replication không? |
-| **Restore approval** | Ai có quyền restore/import/activate key? |
-| **JWKS consistency** | Sau failover public key nào cần được RS tin? |
-| **Incident state** | Có vô tình restore key đã bị compromised không? |
+| **RTO/RPO** | How long can token issuance pause? Can metadata/audit be lost? |
+| **Durability** | Does key state survive restarts/region outages? |
+| **Key backup** | Does the provider support wrapped backups/non-exportable replication? |
+| **Restore approval** | Who has permission to restore/import/activate keys? |
+| **JWKS consistency** | After failover, which public keys must RSs trust? |
+| **Incident state** | Could a compromised key be accidentally restored? |
 
-**Không backup private key bằng cách copy plaintext PEM vào source repo hoặc shared storage**. Nếu HSM dùng non-exportable keys, không thiết kế DR dựa vào việc xuất raw private key trái policy.
+**Do not back up private keys by copying plaintext PEMs into source repos or shared storage.** If an HSM uses non-exportable keys, do not design DR around exporting raw private keys against policy.
 
-Nếu DR tạo key mới, JWT ký bằng K-old **không tự verify bằng K-new**. Phải tính tới token re-issuance, trusted key rollover và session/client effects.
+If DR generates a new key, JWTs signed by K-old **will not verify under K-new**. Account for token re-issuance, trusted key rollover, and session/client impacts.
 
-### Non-exportable không bảo đảm không thể bị lạm dụng
+### Non-exportable does not guarantee immunity from misuse
 
-Nếu attacker có quyền gọi KMS Sign, họ có thể tạo signature hợp lệ mà không lấy được private bytes. Bảo vệ cả **key custody** và **authorization để sử dụng key**.
+If an attacker gains permission to call KMS Sign, they can generate valid signatures without extracting private bytes. Protect both **key custody** and **authorization to use the key**.
 
-## 22. Tách khóa theo mục đích và trust domain
+## 22. Separating keys by purpose and trust domain
 
-Các mục đích có thể cần key material độc lập:
+Purposes that may require independent key material:
 
 ~~~text
 oauth-access-token-signing
@@ -1046,37 +1046,37 @@ tls-server-private-key
 data-encryption
 ~~~
 
-Dùng chung HS256 secret cho nhiều RS khiến mọi nơi có signing capability. Dùng cùng key cho dev và prod tăng rủi ro cross-environment confusion. Dùng private OAuth key làm TLS key làm lẫn các vòng đời và policy.
+Sharing an HS256 secret across multiple RSs gives every one of them signing capability. Using the same key for dev and prod increases cross-environment confusion risk. Using an OAuth private key as a TLS key mixes lifecycles and policies.
 
-**Đặt hai tên key khác nhau nhưng dùng cùng raw key bytes không tạo key separation thực sự.** Nên sinh độc lập. Nếu có kiến trúc dẫn xuất subkeys, cần KDF chuẩn như HKDF với label/context đúng và root key được bảo vệ, không tự nối chuỗi rồi hash.
+**Giving two keys different names while using the same raw key bytes does not create real key separation.** Generate independently. If an architecture derives subkeys, use a standard KDF such as HKDF with proper labels/context and a protected root key, never ad-hoc string concatenation and hashing.
 
-JWK field use=sig hoặc key_ops=sign/verify chỉ là **metadata**; enforcement thực sự phải ở AS, KMS/HSM và RS.
+JWK fields `use=sig` or `key_ops=sign/verify` are only **metadata**; real enforcement must happen at the AS, KMS/HSM, and RS.
 
-## 23. Incident: signing key bị lộ
+## 23. Incident: signing key exposure
 
-### HS256 secret bị lộ
+### Compromised HS256 secret
 
-Bất kỳ ai có secret có thể forge HMAC cho token. Cần disable/rotate secret cũ ở AS và mọi verifier, rà soát token giả, cùng kiểm issuer/audience/permission và dữ liệu đã truy cập.
+Anyone with the secret can forge HMACs for tokens. Disable/rotate the old secret at the AS and every verifier, hunt for forged tokens, and check issuers/audiences/permissions and accessed data.
 
-**Chỉ tạo K-new nhưng RS vẫn tin K-old là chưa containment.**
+**Simply generating K-new while RSs still trust K-old is not containment.**
 
-### Private signing key bị lộ
+### Compromised private signing key
 
-Attacker có thể tự tạo JWT mới với sub/scope/exp/jti bất kỳ theo parser profile nếu các RS còn tin K-old.
+An attacker can mint new JWTs with arbitrary `sub`/`scope`/`exp`/`jti` matching the parser profile if RSs still trust K-old.
 
-1. Dừng signing bằng K-old.
-2. Sinh K-new trong HSM/KMS môi trường sạch.
-3. Công bố public K-new và triển khai signing mới.
-4. **Loại K-old khỏi trusted RS key sets**, kể cả JWKS cache, gateway, edge và replicas.
-5. Cấp lại token hợp lệ nếu cần, chấp nhận việc revoke key có thể ảnh hưởng nhiều user.
-6. Điều tra request bất thường, token giả, root cause và các bản backup/private copies.
-7. Đo enforcement SLO; chỉ báo xong khi các RS quan trọng thực sự từ chối K-old.
+1. Stop signing with K-old.
+2. Generate K-new in a clean HSM/KMS environment.
+3. Publish public K-new and roll out the new signer.
+4. **Remove K-old from trusted RS key sets**, including JWKS caches, gateways, edge, and replicas.
+5. Re-issue valid tokens if needed, accepting that revoking the key may impact many users.
+6. Investigate anomalous requests, forged tokens, root cause, and backups/private copies.
+7. Measure enforcement SLO; only declare complete when critical RSs actually reject K-old.
 
-**Denylist jti đã biết không đủ** nếu attacker nắm private key, vì họ có thể tạo jti mới. Cần rút **trust anchor**.
+**A denylist of known `jti`s is not enough** if the attacker holds the private key, since they can mint new `jti`s. Withdraw the **trust anchor**.
 
-## 24. Monitoring và audit key lifecycle
+## 24. Monitoring and auditing the key lifecycle
 
-Metrics/events gợi ý:
+Suggested metrics/events:
 
 ~~~text
 SIGNING_KEY_GENERATED
@@ -1096,16 +1096,16 @@ JWKS_REFRESH_FAILURE
 JWKS_CACHE_STALE
 ~~~
 
-Theo dõi:
+Monitor:
 
-- Unknown kid/invalid signature rate sau key activation.
-- Sign operation latency, volume, error rate và callers.
-- Token còn được ký bằng K-old sau mốc stop-signing.
-- Số RS chưa refresh K-new hoặc chưa rút K-old compromised.
-- Administrative actions thiếu approval/ngoài change window.
+- Unknown kid/invalid signature rates after key activation.
+- Sign operation latency, volume, error rate, and callers.
+- Tokens still signed by K-old past the stop-signing milestone.
+- Number of RSs that have not refreshed K-new or have not removed compromised K-old.
+- Administrative actions lacking approval/outside change windows.
 - Signing key misuse, unusual token TTL/scope/audience.
 
-### Audit không được làm lộ key
+### Auditing must not leak keys
 
 ~~~text
 timestamp
@@ -1118,11 +1118,11 @@ approval_reference
 result / error_code
 ~~~
 
-Không log private key, HMAC secret, raw JWT/RT, client secret hoặc full signing input nhạy cảm. Nếu raw key xuất hiện trong logs, xử lý như **credential exposure incident**.
+Do not log private keys, HMAC secrets, raw JWTs/RTs, client secrets, or sensitive full signing inputs. If a raw key appears in logs, treat it as a **credential exposure incident**.
 
-## 25. Kiểm khóa mới bằng Java: sign rồi verify
+## 25. Verifying a new key in Java: sign then verify
 
-Sau khi tạo cặp khóa, một **local self-test** giúp phát hiện key pair không tương ứng hoặc provider không hỗ trợ algorithm. Ví dụ sau dùng **RSA-PSS** với SHA-256 và tham số salt length 32 bytes (phù hợp nhóm tham số PS256 trong JOSE).
+After generating a key pair, a **local self-test** helps detect mismatched key pairs or providers not supporting the algorithm. The example below uses **RSA-PSS** with SHA-256 and a 32-byte salt length (matching the PS256 parameter set in JOSE).
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -1142,7 +1142,7 @@ public final class RsaPssSigningSelfTest {
 
         KeyPair pair = keys.generateKeyPair();
 
-        // Dữ liệu demo, không phải JWS signing input thực tế.
+        // Demo data, not an actual JWS signing input.
         byte[] message =
                 "new-signing-key-self-test".getBytes(
                         StandardCharsets.UTF_8);
@@ -1187,139 +1187,139 @@ public final class RsaPssSigningSelfTest {
 }
 ~~~
 
-**Đây không phải code phát token PS256 production.** JWT ký một **JWS signing input** được định nghĩa chuẩn, với header/payload/encoding đúng JOSE. Cần dùng JOSE library để phát token, còn HSM/KMS signing API phải được nối theo đúng chế độ raw/digest và cách biểu diễn chữ ký.
+**This is not production PS256 token-issuance code.** A JWT signs a standardized **JWS signing input**, with JOSE-compliant header/payload/encoding. Use a JOSE library to issue tokens, and wire the HSM/KMS signing API per the exact raw/digest mode and signature representation.
 
-### Bản self-test cần thêm những gì?
+### What else should the self-test cover?
 
-- **Wrong public key** không được verify signature.
-- **Wrong algorithm** bị từ chối theo signer/verifier policy.
-- **JOSE token** từ AS được một RS riêng verify qua trusted public JWKS.
-- **Wrong issuer, wrong audience, wrong token type** bị từ chối dù signature đúng.
-- **Expired/nbf/scope thiếu** bị từ chối theo token validation policy.
-- **Disabled key** không thể ký JWT mới qua signing service.
-- **Public JWKS** không có private fields.
-- **Concurrent activation/rotation** không gây unknown kid hoặc fallback sang trust ngoài allowlist.
+- **Wrong public key** must not verify the signature.
+- **Wrong algorithm** is rejected per signer/verifier policy.
+- **JOSE token** from the AS is verified by a separate RS via a trusted public JWKS.
+- **Wrong issuer, wrong audience, wrong token type** are rejected even when the signature is valid.
+- **Expired/nbf/missing scope** are rejected per token validation policy.
+- **Disabled key** cannot sign new JWTs through the signing service.
+- **Public JWKS** has no private fields.
+- **Concurrent activation/rotation** does not cause `unknown kid` or fallback to trust outside the allowlist.
 
-Self-test local chỉ là một tầng. **End-to-end test phải dùng các components và cấu hình issuer/RS thực tế** trong môi trường được phép, không copy private signing key sang Resource Server.
+A local self-test is only one layer. **End-to-end tests must use real issuer/RS components and configurations** in an authorized environment, without copying the private signing key to the Resource Server.
 
-## 26. Các tình huống thiết kế thường gặp
+## 26. Common design scenarios
 
-### Case A — Startup tạo lại RSA key mỗi lần chạy
+### Case A — Startup regenerates the RSA key on every run
 
-Một AS service có code tự sinh RSA key pair mới mỗi lần container khởi động. Các JWT đã phát trước restart dùng K-old, còn JWKS sau restart chỉ chứa K-new.
+An AS service has code that generates a new RSA key pair every time the container starts. JWTs issued before a restart used K-old, while the JWKS after restart only contains K-new.
 
-**Hậu quả:** RS có thể không còn verify được JWT cũ, user gặp 401 dù token chưa hết hạn. Nếu nhiều AS replicas tạo khóa riêng, cùng một issuer có thể phát token với kid/key material không đồng nhất.
+**Consequence:** RSs can no longer verify old JWTs; users receive 401 even though their tokens have not expired. If multiple AS replicas generate their own keys, the same issuer may issue tokens with inconsistent `kid`/key material.
 
-**Cách thiết kế đúng:**
+**Proper design:**
 
-1. Tạo signing key qua **quy trình quản lý khóa tập trung**.
-2. Lưu key handle/state và public key trong registry tin cậy, không phụ thuộc lifecycle container.
-3. Các AS replicas dùng signing key/version theo cùng control-plane state.
-4. Prepublish JWKS và rotation có kế hoạch.
-5. Khi restart hoặc scale, không tự tạo key mới nếu chưa có một key-generation operation được duyệt.
+1. Generate signing keys through a **centralized key management process**.
+2. Store the key handle/state and public key in a trusted registry, independent of container lifecycle.
+3. AS replicas use the signing key/version per shared control-plane state.
+4. Pre-publish JWKS and plan rotations.
+5. On restart or scaling, never auto-generate a new key without an approved key-generation operation.
 
-### Case B — Hai môi trường dùng cùng HS256 secret
+### Case B — Two environments share the same HS256 secret
 
-Staging và Production dùng cùng một HMAC key do copy cấu hình. Staging bị lộ config, attacker có thể giả token HS256 nếu production verifier dùng cùng key và policy issuer/audience lỏng.
+Staging and Production share the same HMAC key due to copied configuration. Staging leaks its config, allowing an attacker to forge HS256 tokens if the production verifier uses the same key and has loose issuer/audience policies.
 
-**Bài học:** sinh key độc lập theo environment, issuer và purpose; không dựa chỉ vào biến APP_ENV trong claims để tạo tách biệt mật mã. Production RS phải kiểm issuer/aud/type chặt và không chấp nhận JWT staging.
+**Lesson:** generate keys independently per environment, issuer, and purpose; do not rely solely on an `APP_ENV` variable inside claims for cryptographic isolation. Production RSs must strictly check `iss`/`aud`/`typ` and reject staging JWTs.
 
-### Case C — JWKS vô tình chứa private d
+### Case C — JWKS accidentally includes private `d`
 
-Một pipeline tự serialize full RSA JWK vào endpoint public JWKS và xuất trường d hoặc private CRT fields.
+A pipeline serializes the full RSA JWK into the public JWKS endpoint, exposing `d` or private CRT fields.
 
-**Mức độ:** đây là **lộ private signing key**, không phải một lỗi hiển thị thông thường.
+**Severity:** this is a **private signing key leak**, not a minor formatting bug.
 
-**Phản ứng:** khóa/rotate key, rút public trust với key đã lộ, điều tra bản sao JWKS trong caches/CDN/logs và áp incident playbook. Chỉ xóa field d khỏi response sau khi khóa đã lộ **không đủ**.
+**Response:** disable/rotate the key, withdraw public trust for the leaked key, investigate copies of the JWKS in caches/CDNs/logs, and execute the incident playbook. Merely removing `d` from the response after exposure **is not enough**.
 
-### Case D — Ký token mới trước khi RS biết kid
+### Case D — Signing new tokens before RSs know the `kid`
 
-AS chuyển sang K-new; RS đang cache JWKS chỉ có K-old. JWT mới có kid K-new và bị từ chối.
+The AS switches to K-new; RSs cache a JWKS containing only K-old. New JWTs carry `kid` K-new and get rejected.
 
-**Cách sửa:** prepublish K-new, xác minh các RS đã hỗ trợ key/alg mới trước activation; refresh JWKS từ URI tin cậy và có throttling. Không lấy jku bất kỳ từ token để bỏ lỗi unknown kid.
+**Fix:** pre-publish K-new, verify RSs support the new key/alg before activation; refresh JWKS from the trusted URI with throttling. Never read an arbitrary `jku` from the token to bypass `unknown kid` errors.
 
-### Case E — KMS non-exportable nhưng signing API mở quá rộng
+### Case E — Non-exportable KMS key, but signing API is too open
 
-Private key không thể export, nhưng internal signing API cho một service yếu quyền được phép ký claims tùy ý. Attacker chiếm service đó và yêu cầu ký JWT có scope admin.
+The private key cannot be exported, yet an internal signing API allows a low-privilege service to sign arbitrary claims. An attacker compromises that service and requests a signed JWT with admin scope.
 
-**Bài học:** non-exportable chỉ bảo vệ **key material**, không bảo vệ mọi **signing operations**. Cần hạn chế caller, key purpose, TTL/scope/audience, issuance approvals và audit.
+**Lesson:** non-exportable only protects **key material**, not all **signing operations**. Restrict callers, key purpose, TTL/scope/audience, issuance approvals, and audit.
 
-### Case F — Dùng public RSA key như HMAC secret
+### Case F — Using an RSA public key as an HMAC secret
 
-Một JWT verifier cho phép cả HS256 và RS256, chọn alg từ header, dùng cùng key bytes cho hai cách verify. Attacker dùng public key (không bí mật) để tạo HMAC tag trên token giả.
+A JWT verifier allows both HS256 and RS256, picks `alg` from the header, and uses the same key bytes for both verification paths. An attacker uses the (non-secret) public key to compute an HMAC tag on a forged token.
 
-**Kết quả đúng:** verifier phải có allowlist và key-type binding; RS256-only endpoint **từ chối token HS256** dù HMAC dùng public key bytes có tag tương ứng.
+**Correct behavior:** the verifier must enforce an allowlist and key-type binding; an RS256-only endpoint **rejects HS256 tokens** even if an HMAC tag computed using the public key bytes matches.
 
-### Case G — K-new được tạo trong HSM nhưng thuật toán chưa được RS hỗ trợ
+### Case G — K-new generated in HSM, but algorithm not yet supported by RS
 
-AS chọn Ed25519, trong khi một số RS dùng JOSE library chưa hiểu OKP/EdDSA JWK. Token mới nhận 401.
+The AS chooses Ed25519, while some RSs run a JOSE library that does not yet understand OKP/EdDSA JWKs. New tokens receive 401.
 
-**Cách làm:** test compatibility **trước activation**, hoặc chọn algorithm được cả AS/RS và compliance policy hỗ trợ. Không tự chuyển public Ed25519 key sang EC P-256 hay bỏ signature validation để “tương thích”.
+**Proper approach:** test compatibility **before activation**, or choose an algorithm supported by AS/RS and compliance policy. Never convert a public Ed25519 key into EC P-256 or skip signature validation for “compatibility”.
 
-### Case H — Signing key compromise và JWKS cache
+### Case H — Signing key compromise and JWKS caching
 
-Attacker có private K-old. AS rotate sang K-new và gỡ K-old khỏi JWKS, nhưng nhiều RS vẫn cache public K-old.
+An attacker obtains private K-old. The AS rotates to K-new and removes K-old from JWKS, but many RSs still cache public K-old.
 
-**Rủi ro:** attacker vẫn có thể ký JWT giả được các RS đó chấp nhận.
+**Risk:** the attacker can still mint forged JWTs accepted by those RSs.
 
-**Cách xử lý:** emergency trust removal, cache invalidation, kiểm từng RS/edge/replica, đo SLO và audit. Không chỉ nhìn trạng thái KMS DisableKey rồi tuyên bố đã ngăn forge.
+**Remediation:** emergency trust removal, cache invalidation, check every RS/edge/replica, measure SLO, and audit. Do not merely look at KMS `DisableKey` status and declare forgery prevented.
 
-## 27. Negative tests cho quy trình tạo signing key
+## 27. Negative tests for the signing key generation workflow
 
-| Test | Tình huống | Kỳ vọng |
+| Test | Scenario | Expected Outcome |
 | --- | --- | --- |
-| **HS256 256-bit secret** | Tạo 32 bytes bằng CSPRNG. | Key đáp ứng tối thiểu HS256 theo JWA. |
-| **HMAC secret ngắn** | 8 bytes hoặc passphrase. | Bị policy từ chối. |
-| **Fixed-seed RNG** | Dùng deterministic seed dễ đoán cho production key. | Security review/test từ chối. |
-| **Same key after restart** | AS khởi động lại. | Không tự rotate/mint key ngoài change process. |
-| **Two replicas** | Hai AS instances cùng issuer. | Ký bằng key/version được registry đồng bộ. |
-| **RSA key quá ngắn** | 1024-bit RSA cho RS256. | Từ chối theo JWA/policy. |
-| **RSA wrong alg** | Key PS256 được dùng ký RS256 trái policy. | Signer từ chối. |
-| **RSA private/public match** | Sign với private K-new, verify với public K-new. | Thành công. |
-| **RSA wrong public key** | Verify bằng K-other. | Thất bại. |
-| **RSA payload tamper** | Sửa signing input sau ký. | Verify thất bại. |
-| **PSS wrong salt/hash params** | Parameters lệch profile PS256. | Verify thất bại. |
-| **EC wrong curve** | Key P-384 dùng cho ES256. | Bị từ chối theo alg/curve policy. |
-| **ECDSA bad nonce** | Provider/test harness dùng nonce cố định. | Không chấp nhận implementation yếu. |
-| **ECDSA bad JOSE encoding** | Dùng raw DER signature trong ES256 JWS. | Decoder từ chối. |
-| **Ed25519 unsupported** | RS/JOSE library không hiểu EdDSA. | Không activate trước readiness; không bỏ verify. |
-| **KMS unauthorized Generate** | Caller không có GenerateKey permission. | Access denied, audit. |
-| **KMS unauthorized Sign** | RS cố gọi Sign. | Bị từ chối. |
-| **KMS signing service overgrant** | Untrusted caller yêu cầu ký scope admin. | Sign bị chặn bởi issuance policy. |
-| **KMS unavailable** | Sign timeout/throttle. | Không fallback ký bằng compromised key. |
-| **Public JWKS only** | Export public RSA/EC/OKP fields. | Không có private d, p, q, dp, dq, qi hoặc symmetric k. |
-| **Symmetric JWK leak** | JWK oct có k xuất ra public endpoint. | Fail build/deploy security gate; incident nếu đã xuất. |
-| **Unknown kid** | Token nêu kid không thuộc trusted JWKS. | RS từ chối/refresh trusted JWKS có giới hạn. |
-| **kid duplicate** | Hai keys cùng issuer/key set trùng kid. | Registry từ chối mơ hồ. |
-| **kid reused** | Key mới dùng kid cũ còn trong cache. | Không activate cấu hình gây nhầm key. |
-| **Same kid across issuers** | Issuer A và B cùng kid. | RS không dùng key sai issuer. |
-| **Untrusted jku** | JWT chỉ tới JWKS attacker. | RS không tải/tin key đó. |
-| **Embedded private JWK** | Header/endpoint chứa private material. | Từ chối và báo sự cố. |
-| **alg=none** | JWT không chữ ký. | RS từ chối. |
-| **HS/RS confusion** | HS256 tag được tạo từ public RSA key bytes. | RS256-only verifier từ chối. |
-| **Wrong key use** | Encryption key được dùng để ký. | Signer từ chối theo policy. |
-| **Wrong environment** | Key staging ký token prod. | Production RS từ chối. |
-| **Wrong token type** | ID token đưa đến Orders API. | RS từ chối type/aud. |
-| **Wrong issuer** | JWT ký bởi issuer khác. | RS từ chối. |
-| **Wrong audience** | JWT Payments tới Orders. | RS từ chối dù chữ ký đúng. |
-| **Expired token** | exp trong quá khứ. | RS từ chối. |
-| **Missing scope** | AT không có orders:read. | RS từ chối endpoint. |
-| **Cross-tenant** | Token hợp lệ nhưng tài nguyên sai tenant. | RS từ chối permission. |
-| **K-new prepublish** | K-new vào JWKS trước activation. | RS verify được canary token. |
-| **Unknown key after activation** | Một RS chưa refresh JWKS. | Rollout phát hiện, không giảm bảo mật. |
-| **Old key verify-only** | AS bị yêu cầu ký bằng K-old. | Từ chối Sign; RS có thể verify token cũ hợp lệ. |
-| **Compromised key disabled** | K-old bị lộ. | Mọi RS bắt buộc rút trust đúng SLO. |
-| **JWKS cache stale** | RS còn tin K-old compromised. | Test phát hiện fail containment. |
-| **Backup restore compromised** | DR thử phục hồi K-old đã bị đánh dấu compromised. | Bị ngăn theo policy. |
-| **Private key in logs** | Debug ghi private PEM. | Security gate phát hiện, xử lý lộ key. |
-| **Secret in CI config** | HMAC key bị commit vào repo. | Secret scanning phát hiện, rotate. |
-| **Audit missing approval** | Admin activate key trái policy. | Bị chặn và audit. |
-| **Key deletion without review** | Xóa key còn JWT chưa hết hạn. | Bị chặn hoặc yêu cầu approval theo policy. |
-| **Repeated activation request** | Retry idempotency. | Không tạo nhiều key versions trái ý định. |
-| **Signer algorithm fallback** | PS256 Sign fail, service thử RS256 tùy tiện. | Bị chặn, không tự đổi alg. |
-| **Signing burst** | Caller sign số lượng bất thường. | Rate limit/alert; không lộ private key. |
+| **HS256 256-bit secret** | Generate 32 bytes via CSPRNG. | Key meets HS256 minimum per JWA. |
+| **Short HMAC secret** | 8 bytes or a passphrase. | Rejected by policy. |
+| **Fixed-seed RNG** | Use predictable deterministic seed for production key. | Rejected by security review/test. |
+| **Same key after restart** | AS restarts. | Does not auto-rotate/mint keys outside change process. |
+| **Two replicas** | Two AS instances for the same issuer. | Sign with the registry-synchronized key/version. |
+| **RSA key too short** | 1024-bit RSA for RS256. | Rejected per JWA/policy. |
+| **RSA wrong alg** | PS256 key used to sign RS256 against policy. | Signer rejects. |
+| **RSA private/public match** | Sign with private K-new, verify with public K-new. | Succeeds. |
+| **RSA wrong public key** | Verify with K-other. | Fails. |
+| **RSA payload tamper** | Modify signing input after signing. | Verification fails. |
+| **PSS wrong salt/hash params** | Parameters deviate from PS256 profile. | Verification fails. |
+| **EC wrong curve** | P-384 key used for ES256. | Rejected per alg/curve policy. |
+| **ECDSA bad nonce** | Provider/test harness uses a fixed nonce. | Weak implementation rejected. |
+| **ECDSA bad JOSE encoding** | Raw DER signature used in ES256 JWS. | Decoder rejects. |
+| **Ed25519 unsupported** | RS/JOSE library does not understand EdDSA. | Do not activate before readiness; do not skip verify. |
+| **KMS unauthorized Generate** | Caller lacks GenerateKey permission. | Access denied, audited. |
+| **KMS unauthorized Sign** | RS attempts to call Sign. | Denied. |
+| **KMS signing service overgrant** | Untrusted caller requests signing admin scope. | Sign blocked by issuance policy. |
+| **KMS unavailable** | Sign timeout/throttle. | Do not fall back to signing with compromised key. |
+| **Public JWKS only** | Export public RSA/EC/OKP fields. | No private `d`, `p`, `q`, `dp`, `dq`, `qi`, or symmetric `k`. |
+| **Symmetric JWK leak** | `oct` JWK with `k` exposed on public endpoint. | Fail build/deploy security gate; incident if already exposed. |
+| **Unknown kid** | Token presents kid not in trusted JWKS. | RS rejects/performs bounded refresh of trusted JWKS. |
+| **kid duplicate** | Two keys in same issuer/key set share a kid. | Registry rejects ambiguity. |
+| **kid reused** | New key uses an old kid still in cache. | Do not activate config causing key confusion. |
+| **Same kid across issuers** | Issuer A and B share kid. | RS never uses the wrong issuer's key. |
+| **Untrusted jku** | JWT points to attacker JWKS. | RS does not fetch/trust that key. |
+| **Embedded private JWK** | Header/endpoint contains private material. | Reject and trigger incident. |
+| **alg=none** | Unsigned JWT. | RS rejects. |
+| **HS/RS confusion** | HS256 tag computed from RSA public key bytes. | RS256-only verifier rejects. |
+| **Wrong key use** | Encryption key used to sign. | Signer rejects per policy. |
+| **Wrong environment** | Staging key signs prod token. | Production RS rejects. |
+| **Wrong token type** | ID token presented to Orders API. | RS rejects type/aud. |
+| **Wrong issuer** | JWT signed by another issuer. | RS rejects. |
+| **Wrong audience** | Payments JWT sent to Orders. | RS rejects despite valid signature. |
+| **Expired token** | `exp` in the past. | RS rejects. |
+| **Missing scope** | AT lacks `orders:read`. | RS denies endpoint. |
+| **Cross-tenant** | Valid token but resource belongs to another tenant. | RS denies permission. |
+| **K-new prepublish** | K-new in JWKS before activation. | RS verifies canary token. |
+| **Unknown key after activation** | An RS has not refreshed JWKS. | Caught by rollout, without weakening security. |
+| **Old key verify-only** | AS requested to sign with K-old. | Sign rejected; RS can verify valid old tokens. |
+| **Compromised key disabled** | K-old exposed. | All RSs forced to withdraw trust within SLO. |
+| **JWKS cache stale** | RS still trusts compromised K-old. | Test detects containment failure. |
+| **Backup restore compromised** | DR attempts to restore K-old marked compromised. | Blocked per policy. |
+| **Private key in logs** | Debug logs private PEM. | Security gate detects, triggers key exposure handling. |
+| **Secret in CI config** | HMAC key committed to repo. | Secret scanning detects, rotate. |
+| **Audit missing approval** | Admin activates key violating policy. | Blocked and audited. |
+| **Key deletion without review** | Deleting a key with unexpired JWTs. | Blocked or requires approval per policy. |
+| **Repeated activation request** | Retry idempotency. | Does not create unintended multiple key versions. |
+| **Signer algorithm fallback** | PS256 Sign fails, service arbitrarily tries RS256. | Blocked, never auto-switch alg. |
+| **Signing burst** | Caller signs abnormal volume. | Rate limit/alert; private key not exposed. |
 
-### Bộ test nhỏ bắt buộc
+### Minimal required test suite
 
 ~~~text
 A. Sign with private K-new -> verify with public K-new: PASS.
@@ -1330,54 +1330,54 @@ E. Disable signing key -> AS cannot mint using it.
 F. Publish only public JWK; reject leaked private JWK.
 ~~~
 
-## 28. Checklist production cho bài “Tạo signing key”
+## 28. Production checklist for “Generating a signing key”
 
-1. **Issuer:** Key thuộc issuer và trust domain nào?
-2. **Purpose:** Có mục đích cụ thể như AT, ID token, client assertion không?
-3. **Trust model:** Ai ký, ai verify? Có cần private/public separation?
-4. **Algorithm:** HS256, RS256, PS256, ES256 hoặc EdDSA được profile/policy cho phép?
-5. **Key strength:** HMAC secret, RSA modulus hoặc EC curve đáp ứng yêu cầu?
-6. **Entropy:** Sinh từ CSPRNG/HSM/KMS, không dùng seed cố định/password/timestamp?
-7. **Environment:** Không dùng chung key giữa staging và production khi policy yêu cầu tách?
-8. **Key custody:** Private key/non-exportable secret được giữ trong boundary an toàn?
-9. **No export:** Có ngăn private material xuất ra debug, logs, build artifact, JWKS?
-10. **Access control:** AS signing service mới có quyền Sign? RS chỉ lấy public key?
-11. **MFA/JIT/approval:** Key administrators có bước phê duyệt phù hợp rủi ro?
-12. **Metadata:** Key được đăng ký issuer, kid, alg, kty, use, purpose, owner, state?
-13. **kid uniqueness:** Không trùng mơ hồ trong issuer key set, không reuse tùy tiện?
-14. **JWKS:** Chỉ công bố public parameters, không chứa d/k/private CRT fields?
-15. **Trusted JWKS:** RS tải từ issuer đã cấu hình, không tin jku/jwk bất kỳ?
-16. **Key type binding:** Không dùng HS256 secret làm RSA public verification key hoặc ngược lại?
-17. **Algorithm allowlist:** alg=none và thuật toán ngoài policy bị từ chối?
-18. **Self-test:** Sign/verify với private/public match và tampering fail?
-19. **End-to-end:** RS verify qua JWKS thật, không cần copy private key?
-20. **Claims:** Token vẫn bị kiểm issuer, audience, exp, type, scope và permission?
-21. **Token separation:** ID/AT/assertion/logout validators không bị trộn?
-22. **Activation:** Đã prepublish public key và kiểm RS readiness?
-23. **Rotation:** Có mốc stop-signing, verify-only, retirement theo TTL?
-24. **Compromise:** Có emergency disable và rút trust khỏi JWKS caches/RS?
-25. **Backups:** Có DR/recovery theo key custody policy, không backup plaintext?
-26. **Disabled key:** Signing service không mint token bằng key không còn ACTIVE?
-27. **Observability:** Có metrics unknown kid, invalid signature, KMS errors, activation lag?
-28. **Audit:** Có actor, approver, key handle, action, time và outcome mà không log secret?
-29. **Rate limits:** KMS Sign không bị lạm dụng bởi service bị chiếm?
-30. **Key separation:** Không tái sử dụng signing key cho webhook, logging, TLS hoặc encryption vô tội vạ?
-31. **SLO:** Có thể xác nhận mọi RS đã trust K-new hoặc rút K-old theo yêu cầu?
-32. **Negative tests:** Đã test key confusion, jku, wrong alg, wrong issuer/aud, cache stale và compromise?
+1. **Issuer:** Which issuer and trust domain does the key belong to?
+2. **Purpose:** Does it have a specific purpose such as AT, ID token, or client assertion?
+3. **Trust model:** Who signs, who verifies? Is private/public separation needed?
+4. **Algorithm:** Is HS256, RS256, PS256, ES256, or EdDSA permitted by profile/policy?
+5. **Key strength:** Does the HMAC secret, RSA modulus, or EC curve meet requirements?
+6. **Entropy:** Generated from CSPRNG/HSM/KMS, not fixed seeds/passwords/timestamps?
+7. **Environment:** No sharing keys between staging and production when policy requires separation?
+8. **Key custody:** Is the private key/non-exportable secret held inside a secure boundary?
+9. **No export:** Is private material prevented from leaking into debug output, logs, build artifacts, or JWKS?
+10. **Access control:** Does only the AS signing service have Sign permission, and RSs only fetch public keys?
+11. **MFA/JIT/approval:** Do key administrators have risk-appropriate approval steps?
+12. **Metadata:** Is the key registered with issuer, kid, alg, kty, use, purpose, owner, and state?
+13. **kid uniqueness:** No ambiguous collisions within the issuer key set, no arbitrary reuse?
+14. **JWKS:** Publishes only public parameters, no `d`/`k`/private CRT fields?
+15. **Trusted JWKS:** Do RSs load from configured issuers without trusting arbitrary `jku`/`jwk`?
+16. **Key type binding:** No using an HS256 secret as an RSA public verification key or vice versa?
+17. **Algorithm allowlist:** Are `alg=none` and out-of-policy algorithms rejected?
+18. **Self-test:** Sign/verify passes with matching private/public and fails on tampering?
+19. **End-to-end:** Does RS verify via real JWKS without copying the private key?
+20. **Claims:** Are tokens still checked for issuer, audience, exp, type, scope, and permission?
+21. **Token separation:** Are ID/AT/assertion/logout validators kept separate?
+22. **Activation:** Is the public key pre-published and RS readiness verified?
+23. **Rotation:** Are stop-signing, verify-only, and retirement milestones defined by TTL?
+24. **Compromise:** Is there an emergency disable and trust withdrawal from JWKS caches/RSs?
+25. **Backups:** Is DR/recovery aligned with key custody policy without plaintext backups?
+26. **Disabled key:** Does the signing service refuse to mint tokens with non-ACTIVE keys?
+27. **Observability:** Are there metrics for `unknown kid`, `invalid signature`, KMS errors, and activation lag?
+28. **Audit:** Are actor, approver, key handle, action, time, and outcome logged without secrets?
+29. **Rate limits:** Is KMS Sign protected from abuse by a compromised service?
+30. **Key separation:** Is the signing key not arbitrarily reused for webhooks, logging, TLS, or encryption?
+31. **SLO:** Can you confirm all RSs trust K-new or have withdrawn K-old per requirements?
+32. **Negative tests:** Have key confusion, jku, wrong alg, wrong issuer/aud, stale cache, and compromise been tested?
 
-## Kết luận
+## Conclusion
 
-**Tạo signing key** là một quyết định kiến trúc về **nguồn entropy, thuật toán, trách nhiệm ký, phạm vi tin cậy và vòng đời**, không chỉ là gọi KeyPairGenerator hoặc tạo một secret 32 bytes.
+**Generating a signing key** is an architectural decision about **entropy sources, algorithms, signing responsibilities, trust boundaries, and lifecycle**, not merely calling `KeyPairGenerator` or creating a 32-byte secret.
 
-- Với **HS256**, cần HMAC secret ngẫu nhiên đủ mạnh và phải hiểu **mọi verifier biết secret đều có thể tạo MAC hợp lệ**.
-- Với **RS256/PS256/ES256/EdDSA**, cần tạo đúng key pair/curve trong provider được phê duyệt, giữ **private key** tại Authorization Server/HSM/KMS và công bố **public verification key** qua JWKS đáng tin.
-- Một key vừa tạo phải có **issuer, kid, alg, purpose, activation state, ownership và rotation plan**. Chỉ activate sau khi RS sẵn sàng xác minh chữ ký.
-- Signing API phải được **ủy quyền và kiểm soát**; key không xuất được vẫn có thể bị lạm dụng để ký claims sai khi AS bị compromise.
-- **Chữ ký hợp lệ chỉ là một bước**: RS vẫn phải kiểm token type, issuer, audience, thời hạn, scope, principal, revocation và business permission.
+- With **HS256**, you need a sufficiently strong random HMAC secret and must understand that **any verifier knowing the secret can also create a valid MAC**.
+- With **RS256/PS256/ES256/EdDSA**, you must generate the proper key pair/curve in an approved provider, keep the **private key** at the Authorization Server/HSM/KMS, and publish the **public verification key** via a trusted JWKS.
+- A newly generated key must have **issuer, kid, alg, purpose, activation state, ownership, and a rotation plan**. Only activate after RSs are ready to verify signatures.
+- The signing API must be **authorized and controlled**; a non-exportable key can still be abused to sign wrong claims if the AS is compromised.
+- **A valid signature is only one step**: RSs must still check token type, issuer, audience, expiration, scope, principal, revocation, and business permissions.
 
-Một hệ thống token an toàn phải coi signing key như **gốc tin cậy có vòng đời đầy đủ**: sinh đúng, bảo vệ, công bố public key đúng, giới hạn quyền ký, giám sát, rotation, backup/restore và xử lý khẩn khi khóa bị lộ.
+A secure token system must treat signing keys as **trust roots with a complete lifecycle**: generate properly, protect, publish public keys accurately, restrict signing permissions, monitor, rotate, back up/restore, and respond urgently upon compromise.
 
-### Tài liệu tham khảo
+### References
 
 - [RFC 7515 — JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515)
 - [RFC 7517 — JSON Web Key (JWK)](https://www.rfc-editor.org/rfc/rfc7517)
@@ -1396,7 +1396,3 @@ Một hệ thống token an toàn phải coi signing key như **gốc tin cậy 
 - [OWASP Key Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Key_Management_Cheat_Sheet.html)
 - [OWASP JSON Web Token Cheat Sheet for Java](https://cheatsheetseries.owasp.org/cheatsheets/JSON_Web_Token_for_Java_Cheat_Sheet.html)
 - [OWASP Cryptographic Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cryptographic_Storage_Cheat_Sheet.html)
-
-
-
-

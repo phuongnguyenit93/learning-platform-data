@@ -1,113 +1,113 @@
-# Tài khoản đám mây (Cloud account)
+# Cloud Account
 
-Cloud account là một ranh giới quản trị quan trọng trong nền tảng đám mây. Tùy nhà cung cấp, đơn vị này có thể được gọi là account, subscription, project hoặc được tổ chức dưới một tenant và organization. Nó xác định phạm vi quản lý tài nguyên, danh tính, policy, quota, billing metadata, audit log và các quan hệ tin cậy. Một cloud account được cấu hình sai có thể làm lộ nhiều workload, cho phép truy cập chéo môi trường hoặc khiến tổ chức mất khả năng kiểm soát tài nguyên và chi phí.
+A cloud account is a critical administrative boundary in a cloud platform. Depending on the provider, this unit may be called an account, subscription, project, or organized under a tenant and organization. It defines the scope for managing resources, identities, policies, quotas, billing metadata, audit logs, and trust relationships. A misconfigured cloud account can expose multiple workloads, allow cross-environment access, or cause an organization to lose control over resources and costs.
 
-Không nên xem cloud account chỉ là nơi gom máy ảo và database. Account còn là lớp phân vùng bảo mật: ai có thể quản trị, workload nào được triển khai, policy nào được kế thừa, tài nguyên nào được tạo, log được gửi đi đâu và account có thể tin cậy account khác như thế nào. Cách tổ chức account ảnh hưởng trực tiếp tới phạm vi ảnh hưởng khi một credential hoặc workload bị xâm nhập.
+A cloud account should not be viewed merely as a container for virtual machines and databases. An account is also a security partitioning layer: who can administer it, which workloads can be deployed, which policies are inherited, which resources can be created, where logs are sent, and how an account can trust other accounts. How accounts are structured directly affects the blast radius when a credential or workload is compromised.
 
-Bài học này tập trung vào cách kiểm kê, phân loại và quản trị cloud account ở cấp tổ chức. Nội dung bao gồm account hierarchy, ownership, isolation boundary, quyền quản trị cấp cao, federation, cross-account trust, guardrails, logging, lifecycle, multi-cloud governance và kiểm thử có phạm vi. Các cấu hình chi tiết của project, IAM role, security group, object storage hoặc từng dịch vụ sẽ được rà soát ở các chủ đề chuyên biệt.
+This lesson focuses on how to inventory, classify, and govern cloud accounts at the organizational level. Topics include account hierarchy, ownership, isolation boundaries, high-privilege administrative access, federation, cross-account trust, guardrails, logging, lifecycle, multi-cloud governance, and scoped testing. Detailed configurations for projects, IAM roles, security groups, object storage, or individual services are covered in dedicated topics.
 
-## 1. Cloud account là gì?
+## 1. What is a cloud account?
 
-Cloud account là đơn vị logic do nhà cung cấp đám mây quản lý, dùng để tổ chức và kiểm soát tài nguyên. Tên gọi và mô hình phân cấp khác nhau giữa các nền tảng:
+A cloud account is a logical unit managed by a cloud provider, used to organize and control resources. Naming and hierarchy models differ across platforms:
 
-| Nền tảng | Đơn vị thường gặp | Cấp tổ chức phía trên |
+| Platform | Common unit | Higher organizational level |
 |---|---|---|
-| AWS | AWS account | AWS Organization và organizational unit |
-| Microsoft Azure | Subscription | Microsoft Entra tenant và management group |
-| Google Cloud | Project | Organization và folder |
-| Nền tảng khác | Account, project hoặc subscription | Tenant, organization hoặc management hierarchy |
+| AWS | AWS account | AWS Organization and organizational unit |
+| Microsoft Azure | Subscription | Microsoft Entra tenant and management group |
+| Google Cloud | Project | Organization and folder |
+| Other platforms | Account, project, or subscription | Tenant, organization, or management hierarchy |
 
-Các đơn vị này có điểm tương đồng nhưng không hoàn toàn tương đương. Ví dụ, tenant của một nền tảng có thể chứa nhiều subscription; organization của nền tảng khác có thể chứa nhiều folder và project. Khi xây dựng inventory, cần ghi đúng loại đối tượng theo provider thay vì ép mọi thứ vào một tên gọi duy nhất.
+These units share similarities but are not strictly equivalent. For example, a tenant on one platform can contain multiple subscriptions; an organization on another platform can contain multiple folders and projects. When building an inventory, record the exact provider-specific object type rather than forcing everything into a single name.
 
-Cloud account thường chứa hoặc liên kết với:
+A cloud account typically contains or is associated with:
 
-- Compute: VM, container, Kubernetes cluster và serverless workload.
-- Network: VPC/VNet, subnet, route, firewall và public endpoint.
-- Storage: object bucket, disk, file share và backup.
-- Data service: managed database, cache, warehouse và queue.
-- Identity: principal, role, policy, federation và service identity.
-- Security service: key management, secret store, posture management và audit.
-- Billing: cost center, invoice mapping, budget và quota.
-- Governance: tags, organization policy, resource policy và deployment guardrail.
+- Compute: VMs, containers, Kubernetes clusters, and serverless workloads.
+- Network: VPC/VNet, subnets, routes, firewalls, and public endpoints.
+- Storage: object buckets, disks, file shares, and backups.
+- Data services: managed databases, caches, warehouses, and queues.
+- Identity: principals, roles, policies, federation, and service identities.
+- Security services: key management, secret stores, posture management, and audit.
+- Billing: cost centers, invoice mapping, budgets, and quotas.
+- Governance: tags, organization policies, resource policies, and deployment guardrails.
 
-Account là phạm vi quản trị có ý nghĩa, nhưng không phải lúc nào cũng là ranh giới cô lập tuyệt đối. Một số dịch vụ, network, identity hoặc resource policy có thể tạo quan hệ giữa các account. Cần đánh giá cả quyền kế thừa, trust relationship và đường truy cập liên account.
+An account is a meaningful administrative scope, though it is not always an absolute isolation boundary. Some services, networks, identities, or resource policies can establish relationships across accounts. Both inherited permissions, trust relationships, and inter-account access paths must be evaluated.
 
-## 2. Cloud account trong bề mặt tấn công
+## 2. Cloud accounts in the attack surface
 
-Một account tạo ra nhiều điểm kiểm soát và cũng có thể tạo ra đường tấn công nếu bị cấu hình sai.
+An account creates multiple control points and can also create attack paths if misconfigured.
 
-Các tình huống thường gặp:
+Common scenarios:
 
-- Account không có owner hoặc thông tin liên hệ đã lỗi thời.
-- Nhiều môi trường production và development dùng chung account.
-- Quyền quản trị cấp cao được cấp cho quá nhiều người hoặc workload.
-- Root hoặc emergency credential không được bảo vệ.
-- Account không gửi audit log tới nơi lưu trữ độc lập.
-- Chính sách tổ chức không chặn dịch vụ hoặc region ngoài chuẩn.
-- Cross-account trust cho phép principal ngoài dự kiến truy cập.
-- Account cũ vẫn còn public resource hoặc credential hoạt động.
-- Billing owner và security owner không rõ trách nhiệm.
-- Tổ chức không phát hiện account mới được tạo ngoài quy trình.
+- Accounts with no owner or outdated contact information.
+- Multiple production and development environments sharing the same account.
+- High-privilege administrative permissions granted to too many people or workloads.
+- Unprotected root or emergency credentials.
+- Accounts not forwarding audit logs to an independent storage location.
+- Organization policies failing to block non-standard services or regions.
+- Cross-account trusts allowing unintended principals to access resources.
+- Legacy accounts still holding public resources or active credentials.
+- Unclear responsibilities between billing owners and security owners.
+- Organizations failing to detect new accounts created outside standard processes.
 
-Rủi ro có thể lan rộng theo nhiều hướng. Một principal có quyền quản trị account có thể tạo workload, thay đổi network, đọc secret hoặc sửa logging. Một account bị chiếm quyền có thể trở thành bàn đạp sang account khác nếu trust policy hoặc shared service quá rộng.
+Risk can propagate in multiple directions. A principal with account administration permissions can create workloads, alter networks, read secrets, or modify logging. A compromised account can become a stepping stone to other accounts if trust policies or shared services are overly broad.
 
-## 3. Lập inventory cloud account
+## 3. Building a cloud account inventory
 
-Inventory phải phản ánh cả account đang hoạt động, account mới tạo, account tạm thời và account đã ngừng nhưng chưa đóng hoàn toàn.
+The inventory must reflect active accounts, newly created accounts, temporary accounts, and accounts that are decommissioned but not yet fully closed.
 
-### 3.1. Nguồn phát hiện
+### 3.1. Discovery sources
 
-Kết hợp các nguồn:
+Combine the following sources:
 
-- Organization hoặc tenant management API.
-- Cloud asset inventory và resource graph.
-- Billing console và invoice export.
-- Identity provider và federation configuration.
-- Cloud control plane audit log.
-- Landing zone và account vending system.
-- Infrastructure-as-code repository.
-- CMDB và service catalog.
-- Contract, procurement và nhà cung cấp quản lý cloud.
-- Backup, security monitoring và incident platform.
+- Organization or tenant management APIs.
+- Cloud asset inventories and resource graphs.
+- Billing consoles and invoice exports.
+- Identity providers and federation configurations.
+- Cloud control plane audit logs.
+- Landing zones and account vending systems.
+- Infrastructure-as-code repositories.
+- CMDBs and service catalogs.
+- Contracts, procurement, and cloud managed service providers.
+- Backup, security monitoring, and incident platforms.
 
-Đối chiếu danh sách account từ organization với billing, deployment và security tooling. Account không xuất hiện trong inventory trung tâm cần được xác minh owner và nguồn tạo.
+Reconcile the account list from the organization against billing, deployment, and security tooling. Accounts absent from the central inventory must have their owner and creation source verified.
 
-### 3.2. Trường thông tin cần ghi
+### 3.2. Fields to record
 
-| Trường | Nội dung |
+| Field | Content |
 |---|---|
-| Account ID | ID duy nhất do provider cấp |
-| Account name | Tên theo quy ước tổ chức |
-| Provider | Nhà cung cấp cloud |
-| Tenant / organization | Tenant hoặc organization quản lý |
-| Parent / OU / folder | Vị trí trong hierarchy |
-| Environment | Production, staging, development, sandbox hoặc security |
-| Business owner | Nhóm chịu trách nhiệm nghiệp vụ |
-| Technical owner | Nhóm vận hành tài nguyên |
-| Security contact | Nhóm nhận cảnh báo bảo mật |
-| Billing owner | Cost center và người chịu trách nhiệm chi phí |
-| Data classification | Mức nhạy cảm của dữ liệu dự kiến |
-| Allowed regions | Region được phép sử dụng |
-| Network connectivity | Kết nối tới account hoặc mạng khác |
-| Identity model | Federation, native identity và break-glass |
-| Logging destination | Nơi lưu audit log |
-| Guardrail profile | Policy cấp tổ chức được áp dụng |
-| Lifecycle state | Requested, active, restricted, closing hoặc closed |
-| Creation / review date | Ngày tạo và lần rà soát gần nhất |
+| Account ID | Unique ID assigned by the provider |
+| Account name | Name following organizational conventions |
+| Provider | Cloud provider |
+| Tenant / organization | Managing tenant or organization |
+| Parent / OU / folder | Position in the hierarchy |
+| Environment | Production, staging, development, sandbox, or security |
+| Business owner | Team responsible for business purpose |
+| Technical owner | Team operating the resources |
+| Security contact | Team receiving security alerts |
+| Billing owner | Cost center and person responsible for costs |
+| Data classification | Expected sensitivity level of the data |
+| Allowed regions | Approved regions for use |
+| Network connectivity | Connections to other accounts or networks |
+| Identity model | Federation, native identities, and break-glass |
+| Logging destination | Audit log storage location |
+| Guardrail profile | Applied organization-level policies |
+| Lifecycle state | Requested, active, restricted, closing, or closed |
+| Creation / review date | Creation date and most recent review |
 
-Không ghi access key, password, recovery code hoặc private key vào inventory. Lưu tham chiếu tới secret manager hoặc quy trình quản lý credential.
+Do not record access keys, passwords, recovery codes, or private keys in the inventory. Store references to the secret manager or credential management process.
 
-### 3.3. Phát hiện account ngoài quy trình
+### 3.3. Detecting out-of-process accounts
 
-Tìm account được tạo trực tiếp qua console, API, reseller hoặc nhà cung cấp nhưng không đi qua account vending. Đối chiếu timestamp tạo, creator principal, parent hierarchy, billing owner và resource đầu tiên được triển khai.
+Identify accounts created directly via console, API, reseller, or provider without going through account vending. Cross-check creation timestamp, creator principal, parent hierarchy, billing owner, and the first deployed resources.
 
-Account mới chưa có owner không nên tự động được xem là vô hại. Đưa vào trạng thái cần xác minh, hạn chế quyền tạo tài nguyên nhạy cảm và thông báo nhóm quản trị theo quy trình.
+New accounts without an owner should not automatically be treated as benign. Place them in a verification-required state, restrict permissions to create sensitive resources, and notify the governance team per procedure.
 
-## 4. Thiết kế account hierarchy
+## 4. Designing the account hierarchy
 
-Hierarchy giúp tổ chức policy, quyền quản trị, logging và trách nhiệm theo nhóm. Thiết kế cần đủ đơn giản để vận hành và đủ rõ để phân tách mức tin cậy.
+A hierarchy helps organize policies, administrative permissions, logging, and responsibilities by team. The design should be simple enough to operate and clear enough to separate trust levels.
 
-Một mô hình tham khảo:
+A reference model:
 
 ~~~mermaid
 flowchart TD
@@ -124,284 +124,284 @@ flowchart TD
     D --> D2[Testing]
 ~~~
 
-Các nhóm thường gặp:
+Common groups:
 
-- **Management / governance:** quản lý organization, policy và account lifecycle.
-- **Security:** security tooling, detection, incident response và delegated administration.
-- **Log archive:** lưu audit log tập trung với quyền ghi và đọc được phân tách.
-- **Shared network:** hub network, DNS, connectivity và egress controls.
-- **Production:** workload phục vụ người dùng hoặc xử lý dữ liệu thật.
-- **Non-production:** development, test và staging.
-- **Sandbox:** thử nghiệm giới hạn với dữ liệu và quota phù hợp.
+- **Management / governance:** manages the organization, policies, and account lifecycle.
+- **Security:** security tooling, detection, incident response, and delegated administration.
+- **Log archive:** stores centralized audit logs with separated read and write permissions.
+- **Shared network:** hub networks, DNS, connectivity, and egress controls.
+- **Production:** user-facing workloads or workloads processing real data.
+- **Non-production:** development, test, and staging.
+- **Sandbox:** bounded experimentation with appropriate data and quotas.
 
-Không nhất thiết phải tạo một account cho mọi ứng dụng nhỏ. Chọn ranh giới theo blast radius, dữ liệu, owner, vòng đời, compliance, network dependency và mức độ đặc quyền.
+It is not always necessary to create a separate account for every small application. Choose boundaries based on blast radius, data, owner, lifecycle, compliance, network dependencies, and privilege level.
 
-## 5. Chọn ranh giới account theo rủi ro
+## 5. Choosing account boundaries by risk
 
-Account boundary hữu ích khi cần phân tách quyền quản trị, dữ liệu hoặc phạm vi ảnh hưởng.
+Account boundaries are useful when separating administrative privileges, data, or blast radius.
 
-Nên cân nhắc tách account khi:
+Consider separating accounts when:
 
-- Workload có mức nhạy cảm dữ liệu khác nhau.
-- Nhóm vận hành hoặc owner khác nhau.
-- Production cần tách khỏi non-production.
-- Một workload cần quyền quản trị hoặc network đặc biệt.
-- Có yêu cầu residency, compliance hoặc audit khác nhau.
-- Shared service có mức tin cậy cao cần được kiểm soát riêng.
-- Cần giới hạn blast radius khi workload bị xâm nhập.
-- Một môi trường thử nghiệm có thể chạy mã hoặc dependency không tin cậy.
+- Workloads have different data sensitivity levels.
+- Operating teams or owners differ.
+- Production needs to be separated from non-production.
+- A workload requires special administrative privileges or networking.
+- Different residency, compliance, or audit requirements apply.
+- High-trust shared services need independent controls.
+- Limiting blast radius when a workload is compromised is needed.
+- An experimental environment may run untrusted code or dependencies.
 
-Không tạo ranh giới chỉ theo sơ đồ phòng ban nếu workload vẫn cần chia sẻ quyền quản trị quá rộng. Cũng không gom nhiều hệ thống không liên quan vào một account chỉ để giảm chi phí quản lý. Cần đánh giá chi phí vận hành, giới hạn quota, shared networking và khả năng quan sát.
+Do not draw boundaries strictly along an organizational chart if workloads still need overly broad shared administrative permissions. Likewise, do not lump unrelated systems into one account merely to reduce management overhead. Evaluate operational cost, quota limits, shared networking, and observability.
 
-## 6. Tách production, non-production và sandbox
+## 6. Separating production, non-production, and sandbox
 
-Production thường chứa dữ liệu và workload có tác động trực tiếp tới khách hàng. Non-production có thể chứa bản sao dữ liệu, credential hoặc cấu hình tương tự production. Sandbox có thể chạy thử nghiệm và mã không tin cậy.
+Production typically holds data and workloads with direct customer impact. Non-production may contain copies of data, credentials, or configurations similar to production. Sandboxes may run experiments and untrusted code.
 
-Nguyên tắc:
+Principles:
 
-- Dùng account riêng cho production và non-production khi mức rủi ro yêu cầu.
-- Không dùng credential production trong development hoặc sandbox.
-- Không sao chép dữ liệu thật sang môi trường thử nghiệm nếu chưa được bảo vệ hoặc làm giả danh.
-- Tách network, role và secret theo account.
-- Giới hạn khả năng deploy từ non-production sang production.
-- Yêu cầu approval và pipeline đáng tin cho thay đổi production.
-- Đặt quota và budget riêng cho sandbox.
-- Có thời hạn cho account thử nghiệm.
-- Tự động xóa tài nguyên và đóng account hết hạn sau khi xác minh dependency.
+- Use separate accounts for production and non-production when risk requires it.
+- Do not use production credentials in development or sandbox environments.
+- Do not copy real data to testing environments unless protected or anonymized.
+- Separate networks, roles, and secrets per account.
+- Restrict the ability to deploy from non-production to production.
+- Require approvals and trusted pipelines for production changes.
+- Set separate quotas and budgets for sandboxes.
+- Enforce expiration dates for experimental accounts.
+- Automatically delete resources and close expired accounts after verifying dependencies.
 
-Một account staging có thể vẫn nhạy cảm nếu chứa dữ liệu thật hoặc kết nối tới production. Phân loại theo dữ liệu và quyền thực tế, không chỉ theo tên môi trường.
+A staging account can still be sensitive if it holds real data or connects to production. Classify by actual data and permissions, not just by environment name.
 
-## 7. Management account và quyền cấp tổ chức
+## 7. Management account and organization-level privileges
 
-Management account hoặc tenant-level administrator thường có khả năng quản lý account con, billing, policy và cấu hình tổ chức. Đây là danh tính có ảnh hưởng rất lớn và cần được bảo vệ đặc biệt.
+The management account or tenant-level administrator typically can manage child accounts, billing, policies, and organization configurations. This is a very high-impact identity and requires special protection.
 
-Nguyên tắc:
+Principles:
 
-- Giảm số lượng người và workload có quyền quản trị organization.
-- Không dùng management account cho workload ứng dụng thông thường.
-- Dùng danh tính cá nhân có federation và MFA mạnh.
-- Tách quyền billing, security administration và organization administration khi nền tảng hỗ trợ.
-- Dùng quyền tạm thời hoặc just-in-time cho thao tác nhạy cảm.
-- Ghi audit mọi thay đổi hierarchy, policy và account membership.
-- Bảo vệ recovery channel và thông tin liên hệ.
-- Duy trì quy trình emergency access có phê duyệt và kiểm tra sau sử dụng.
+- Minimize the number of people and workloads with organization administration privileges.
+- Do not use the management account for routine application workloads.
+- Use individual identities with federation and strong MFA.
+- Separate billing, security administration, and organization administration permissions where the platform supports it.
+- Use temporary or just-in-time permissions for sensitive operations.
+- Audit all changes to hierarchy, policies, and account membership.
+- Protect recovery channels and contact information.
+- Maintain an emergency access process with approval and post-use review.
 
-Không dùng management account như một account ứng dụng tiện lợi. Nếu account quản trị cấp cao bị chiếm quyền, attacker có thể tác động tới nhiều account con cùng lúc.
+Do not treat the management account as a convenient application account. If a high-level administrative account is compromised, an attacker can affect multiple child accounts simultaneously.
 
-## 8. Root user và break-glass access
+## 8. Root user and break-glass access
 
-Một số cloud provider có root user hoặc tài khoản gốc với quyền không thể giới hạn hoàn toàn bằng policy thông thường. Các nền tảng khác có tenant emergency administrator hoặc cơ chế khôi phục tương đương.
+Some cloud providers have a root user or root account with privileges that cannot be fully restricted by standard policies. Other platforms have a tenant emergency administrator or equivalent recovery mechanism.
 
-Yêu cầu quản trị:
+Governance requirements:
 
-- Xác định account nào có root hoặc emergency principal.
-- Dùng credential mạnh và MFA phù hợp.
-- Không dùng root cho công việc hàng ngày.
-- Bảo vệ recovery email, phone và hardware factor.
-- Lưu thông tin khôi phục trong quy trình được kiểm soát.
-- Tách người giữ credential và người phê duyệt sử dụng khi phù hợp.
-- Cảnh báo mọi lần đăng nhập hoặc thay đổi nhạy cảm.
-- Kiểm tra định kỳ khả năng recovery mà không tiết lộ secret.
-- Thu hồi hoặc thay thế credential khi người giữ thay đổi vai trò.
-- Ghi lại lý do, thời gian, hành động và kết quả sau mỗi lần break-glass.
+- Identify which accounts have root or emergency principals.
+- Use strong credentials and appropriate MFA.
+- Do not use root for daily tasks.
+- Protect recovery emails, phones, and hardware factors.
+- Store recovery information under a controlled process.
+- Separate credential custodians from usage approvers where appropriate.
+- Alert on every login or sensitive change.
+- Periodically test recovery capability without exposing secrets.
+- Revoke or replace credentials when custodians change roles.
+- Record the reason, time, actions, and outcome after every break-glass event.
 
-Break-glass không nên là tài khoản dùng chung không có audit. Cần có quy trình xác minh danh tính, thời hạn, giám sát và hậu kiểm.
+Break-glass access should not be an unaudited shared account. A process for identity verification, time bounds, monitoring, and post-incident review is required.
 
-## 9. Identity federation và truy cập account
+## 9. Identity federation and account access
 
-Người dùng quản trị cloud nên truy cập bằng danh tính tổ chức thông qua identity provider và federation khi nền tảng hỗ trợ. Cách này giúp tập trung lifecycle, MFA, conditional access và thu hồi khi nhân sự thay đổi.
+Cloud administrative users should access via organizational identities through an identity provider and federation when the platform supports it. This centralizes lifecycle, MFA, conditional access, and revocation upon personnel changes.
 
-Thiết kế cần xác định:
+Design must determine:
 
-- IdP nào là nguồn danh tính có thẩm quyền?
-- Account hoặc tenant nào tin cậy issuer đó?
-- Subject, audience và claim nào được chấp nhận?
-- Ai được phép assume role hoặc impersonate principal?
-- Quyền nào được cấp sau federation?
-- Session duration và điều kiện tái xác thực ra sao?
-- Có kiểm soát device posture hoặc network context không?
-- Làm thế nào thu hồi session khi user bị khóa?
-- Audit log có liên kết được danh tính IdP với principal cloud không?
+- Which IdP is the authoritative identity source?
+- Which accounts or tenants trust that issuer?
+- Which subjects, audiences, and claims are accepted?
+- Who is allowed to assume roles or impersonate principals?
+- What permissions are granted post-federation?
+- What are the session duration and re-authentication conditions?
+- Are device posture or network context controls enforced?
+- How are sessions revoked when a user is locked?
+- Can audit logs correlate the IdP identity with the cloud principal?
 
-Không dùng một trust condition quá rộng cho toàn bộ repository, tenant hoặc organization. Ràng buộc federation theo group, workload, account và nhiệm vụ cụ thể. Chi tiết role và permission được quản lý ở lớp IAM chuyên biệt.
+Do not use an overly broad trust condition across an entire repository, tenant, or organization. Constrain federation by specific group, workload, account, and duty. Role and permission details are managed at the dedicated IAM layer.
 
-## 10. Cross-account trust và shared service
+## 10. Cross-account trust and shared services
 
-Account thường cần truy cập tài nguyên ở account khác, ví dụ workload đọc secret, ghi log, lấy image hoặc dùng shared network. Quan hệ này tạo đường truy cập vượt qua ranh giới account.
+Accounts often need to access resources in other accounts, such as workloads reading secrets, writing logs, pulling images, or using a shared network. These relationships create access paths crossing account boundaries.
 
-Lập inventory cho mỗi trust relationship:
+Inventory each trust relationship:
 
-| Trường | Nội dung |
+| Field | Content |
 |---|---|
-| Source account | Account khởi tạo truy cập |
-| Target account | Account cung cấp tài nguyên |
-| Principal | User, role hoặc workload identity |
-| Trust mechanism | Assume role, federation, resource policy hoặc service link |
-| Resource scope | Tài nguyên đích |
-| Allowed action | Hành động được phép |
-| Condition | External ID, organization, source identity hoặc context |
-| Owner | Nhóm quản lý hai đầu |
-| Expiry / review | Thời hạn và lịch rà soát |
+| Source account | Account initiating access |
+| Target account | Account providing resources |
+| Principal | User, role, or workload identity |
+| Trust mechanism | Assume role, federation, resource policy, or service link |
+| Resource scope | Target resources |
+| Allowed action | Permitted actions |
+| Condition | External ID, organization, source identity, or context |
+| Owner | Managing teams on both ends |
+| Expiry / review | Expiration and review schedule |
 
-Nguyên tắc:
+Principles:
 
-- Chỉ tin cậy account và principal được xác định.
-- Giới hạn resource và action.
-- Dùng external ID hoặc điều kiện chống confused deputy khi phù hợp với dịch vụ.
-- Không cấp quyền truy cập toàn organization nếu chỉ cần một account.
-- Ghi nhận cả quyền ở phía principal và resource policy.
-- Theo dõi thay đổi trust và quyền delegation.
-- Thu hồi trust khi workload hoặc tích hợp kết thúc.
+- Only trust explicitly identified accounts and principals.
+- Restrict resources and actions.
+- Use an external ID or anti-confused-deputy conditions where appropriate for the service.
+- Do not grant organization-wide access when only one account needs it.
+- Record permissions on both the principal side and the resource policy side.
+- Monitor trust and delegation changes.
+- Revoke trusts when workloads or integrations end.
 
-Shared network, log archive, security tooling và artifact registry cần có mô hình trust riêng. Không để shared service trở thành đường truy cập ngang không kiểm soát giữa các account.
+Shared networks, log archives, security tooling, and artifact registries need their own trust models. Do not let shared services become uncontrolled lateral access paths between accounts.
 
-## 11. Organization policy và guardrails
+## 11. Organization policies and guardrails
 
-Guardrail là policy hoặc cơ chế ở cấp tổ chức nhằm giới hạn cấu hình mà account con được phép tạo. Tên và hành vi khác nhau theo provider, ví dụ service control policy, organization policy, management group policy hoặc policy constraint.
+Guardrails are organization-level policies or mechanisms that restrict the configurations child accounts are allowed to create. Names and behaviors vary by provider, such as service control policies, organization policies, management group policies, or policy constraints.
 
-Guardrail có thể kiểm soát:
+Guardrails can control:
 
-- Region hoặc location được phép.
-- Dịch vụ không được bật.
-- Public IP hoặc public endpoint theo chuẩn.
-- Vô hiệu hóa audit log hoặc security service.
-- Tạo key dài hạn hoặc thay đổi identity policy.
-- Resource encryption và key selection.
-- Network configuration và peering.
-- Public storage hoặc resource sharing.
-- Tag bắt buộc và owner metadata.
-- Account rời khỏi organization hoặc đổi hierarchy.
+- Allowed regions or locations.
+- Services that must not be enabled.
+- Public IPs or public endpoints per standard.
+- Disabling audit logs or security services.
+- Creating long-lived keys or modifying identity policies.
+- Resource encryption and key selection.
+- Network configuration and peering.
+- Public storage or resource sharing.
+- Mandatory tags and owner metadata.
+- Accounts leaving the organization or changing hierarchy.
 
-Cần phân biệt deny guardrail, policy inheritance và permission grant. Một organization policy có thể chặn một hành động nhưng không tự cấp quyền cho principal. Cũng cần kiểm tra exception và principal có khả năng thay đổi policy.
+Distinguish between deny guardrails, policy inheritance, and permission grants. An organization policy can block an action without itself granting permissions to a principal. Also inspect exceptions and which principals can modify policies.
 
-Guardrail phải được thử nghiệm trong môi trường phù hợp. Policy quá rộng có thể chặn hoạt động hợp lệ hoặc khiến đội vận hành tìm cách bypass bằng account khác.
+Guardrails must be tested in an appropriate environment. Overly broad policies can block legitimate operations or cause operations teams to work around them using other accounts.
 
-## 12. Landing zone và account vending
+## 12. Landing zone and account vending
 
-Landing zone là nền tảng cấu hình ban đầu để account mới được tạo với các guardrail, logging, identity, network và security baseline đã xác định. Account vending là quy trình cấp account theo mẫu và metadata chuẩn.
+A landing zone is the initial configuration baseline so new accounts are created with defined guardrails, logging, identity, network, and security baselines. Account vending is the process of provisioning accounts using standardized templates and metadata.
 
-Một quy trình tốt gồm:
+A sound process includes:
 
-1. Yêu cầu account với mục đích, owner, môi trường và data classification.
-2. Phê duyệt bởi owner và nhóm quản trị theo mức rủi ro.
-3. Tạo account dưới đúng organization, OU hoặc folder.
-4. Áp dụng baseline policy và guardrail.
-5. Cấu hình identity federation và emergency access.
-6. Kết nối audit log và security monitoring.
-7. Thiết lập network và shared service theo mẫu.
-8. Gán budget, quota, tag và contact.
-9. Kiểm tra posture trước khi cho phép triển khai workload.
-10. Đưa account vào inventory và service catalog.
+1. Requesting an account with purpose, owner, environment, and data classification.
+2. Approval by owners and governance teams based on risk level.
+3. Creating the account under the proper organization, OU, or folder.
+4. Applying baseline policies and guardrails.
+5. Configuring identity federation and emergency access.
+6. Connecting audit logs and security monitoring.
+7. Establishing networks and shared services per template.
+8. Assigning budget, quota, tags, and contacts.
+9. Verifying posture before allowing workload deployment.
+10. Adding the account to the inventory and service catalog.
 
-Account không nên được xem là sẵn sàng chỉ vì API tạo account trả thành công. Cần xác minh baseline và log hoạt động trước khi đưa dữ liệu hoặc workload vào.
+An account should not be considered ready merely because the account creation API returned success. Verify that baselines and logs are active before introducing data or workloads.
 
-## 13. Ownership và trách nhiệm
+## 13. Ownership and responsibilities
 
-Mỗi account cần có owner cụ thể. Không nên chỉ gán tên cá nhân vì thay đổi nhân sự có thể khiến account mất người chịu trách nhiệm.
+Every account needs a specific owner. Do not assign only an individual's name because personnel changes can leave the account unowned.
 
-Các vai trò thường gồm:
+Typical roles include:
 
-- **Business owner:** xác nhận mục đích, dữ liệu và mức độ quan trọng.
-- **Technical owner:** quản lý workload, triển khai và vận hành.
-- **Account custodian:** quản lý cấu hình account và metadata.
-- **Security owner:** giám sát posture, finding và incident.
-- **Billing owner:** theo dõi chi phí, budget và chargeback.
-- **Organization administrator:** quản lý hierarchy và guardrail.
-- **Approver:** phê duyệt quyền hoặc ngoại lệ nhạy cảm.
+- **Business owner:** confirms purpose, data, and criticality.
+- **Technical owner:** manages workloads, deployment, and operations.
+- **Account custodian:** manages account configuration and metadata.
+- **Security owner:** monitors posture, findings, and incidents.
+- **Billing owner:** tracks costs, budgets, and chargebacks.
+- **Organization administrator:** manages hierarchy and guardrails.
+- **Approver:** approves sensitive permissions or exceptions.
 
-Một nhóm có thể đảm nhiệm nhiều vai trò, nhưng cần phân biệt người yêu cầu, người phê duyệt và người thực hiện với các thao tác có tác động cao. Account cần có group owner thay thế khi cá nhân rời tổ chức.
+One team may cover multiple roles, but separate requester, approver, and executor for high-impact operations. Accounts must have a backup group owner when an individual leaves the organization.
 
-## 14. Billing, quota và cost governance
+## 14. Billing, quotas, and cost governance
 
-Billing không phải ranh giới bảo mật, nhưng là một phần quan trọng của quản trị account. Chi phí bất thường có thể là dấu hiệu resource bị lạm dụng, cryptomining, workload không được quản lý hoặc cấu hình sai.
+Billing is not a security boundary, but it is an important part of account governance. Unusual costs can indicate resource abuse, cryptomining, unmanaged workloads, or misconfigurations.
 
-Cần:
+Requirements:
 
-- Gắn account với cost center và owner.
-- Đặt budget và cảnh báo theo account hoặc môi trường.
-- Theo dõi quota và service limit.
-- Cảnh báo resource hoặc region mới bất thường.
-- Phân tích tăng chi phí theo service và thời điểm.
-- Giới hạn quyền tạo tài nguyên tốn kém.
-- Đặt quota sandbox và account thử nghiệm.
-- Kiểm tra chi phí sau incident hoặc thay đổi exposure.
-- Không để billing alert là tín hiệu duy nhất của sự cố.
+- Associate accounts with cost centers and owners.
+- Set budgets and alerts per account or environment.
+- Monitor quotas and service limits.
+- Alert on unusual new resources or regions.
+- Analyze cost spikes by service and time.
+- Restrict permissions to create expensive resources.
+- Set quotas for sandboxes and experimental accounts.
+- Check costs after an incident or exposure change.
+- Do not let billing alerts be the sole signal of an incident.
 
-Account có thể được gom chung trong một billing profile nhưng vẫn cần tách biệt về security boundary. Ngược lại, tách invoice không tự động tạo ra isolation.
+Accounts can be grouped under one billing profile while still needing separate security boundaries. Conversely, separating invoices does not automatically create isolation.
 
-## 15. Logging và audit tập trung
+## 15. Centralized logging and auditing
 
-Audit log của cloud account cần được gửi tới nơi lưu trữ có kiểm soát độc lập với account phát sinh log. Nếu principal có quyền quản trị account cũng có thể xóa log tại chỗ, khả năng điều tra sẽ bị suy giảm.
+Cloud account audit logs must be sent to storage controlled independently from the account generating the logs. If a principal with account admin permissions can also delete logs locally, investigative capability is degraded.
 
-Thiết kế nên:
+The design should:
 
-- Thu thập control plane audit event từ mọi account.
-- Bao phủ hoạt động đăng nhập, API call, policy change và resource change.
-- Gửi log tới log archive account hoặc nền tảng tập trung.
-- Tách quyền ghi, đọc, retention và xóa log.
-- Bật log cho region và service được sử dụng.
-- Bảo vệ log bằng encryption và access policy.
-- Theo dõi account ngừng gửi log.
-- Đồng bộ thời gian và account ID để tương quan sự kiện.
-- Kiểm tra khả năng truy vấn và phục hồi log.
-- Giữ bằng chứng khi account bị đóng.
+- Collect control plane audit events from every account.
+- Cover sign-ins, API calls, policy changes, and resource changes.
+- Send logs to a log archive account or centralized platform.
+- Separate permissions for writing, reading, retention, and deleting logs.
+- Enable logging for all regions and services in use.
+- Protect logs with encryption and access policies.
+- Monitor for accounts that stop sending logs.
+- Synchronize time and account IDs for event correlation.
+- Test log querying and recovery capabilities.
+- Preserve evidence when an account is closed.
 
-Không chỉ bật log mặc định rồi giả định đã đủ. Xác minh loại event, vùng, retention, delivery failure và quyền sửa cấu hình.
+Do not merely turn on default logging and assume it is sufficient. Verify event types, regions, retention, delivery failures, and permissions to alter configuration.
 
-## 16. Security service và delegated administration
+## 16. Security services and delegated administration
 
-Các dịch vụ security tập trung có thể quản lý finding, posture, threat detection, vulnerability và policy trên nhiều account. Delegated administrator cho phép một account chuyên trách quản lý dịch vụ mà không dùng management account cho mọi tác vụ.
+Centralized security services can manage findings, posture, threat detection, vulnerabilities, and policies across multiple accounts. Delegated administration allows a dedicated account to manage services without using the management account for every task.
 
-Rà soát:
+Review:
 
-- Account nào là delegated administrator?
-- Quyền quản trị được cấp cho những account thành viên nào?
-- Có thể đăng ký hoặc gỡ account khỏi dịch vụ tập trung bởi ai?
-- Finding có được tổng hợp từ mọi region và account không?
-- Account mới có tự động được onboard không?
-- Account bị đóng có còn subscription hoặc role trust không?
-- Security service có thể đọc resource hoặc metadata nào?
-- Log và finding được lưu ở đâu, ai có thể xóa?
+- Which account is the delegated administrator?
+- Which member accounts are granted administrative visibility?
+- Who can enroll or remove an account from centralized services?
+- Are findings aggregated across all regions and accounts?
+- Are new accounts automatically onboarded?
+- Do closed accounts still have active subscriptions or role trusts?
+- Which resources or metadata can the security service read?
+- Where are logs and findings stored, and who can delete them?
 
-Security account cũng cần được bảo vệ như tài sản đặc quyền. Nếu account này bị chiếm, attacker có thể làm suy yếu detection hoặc thay đổi cấu hình nhiều account.
+The security account itself must be protected as a privileged asset. If this account is compromised, an attacker could weaken detection or alter configurations across multiple accounts.
 
-## 17. Network connectivity giữa các account
+## 17. Inter-account network connectivity
 
-Kết nối giữa account có thể được tạo qua VPC/VNet peering, transit gateway, hub-and-spoke, VPN, private endpoint, service endpoint hoặc public internet. Những kết nối này tạo đường truy cập east-west.
+Connectivity between accounts can be established via VPC/VNet peering, transit gateways, hub-and-spoke, VPNs, private endpoints, service endpoints, or the public Internet. These connections create east-west access paths.
 
-Lập bản đồ:
+Map out:
 
-- Account nguồn và đích.
-- Network, subnet và route.
-- Protocol, port và service được phép.
-- DNS resolution và private zone.
-- Firewall, network policy và egress.
-- Shared network account hoặc hub.
-- Owner và mục đích kết nối.
-- Logging và thời hạn ngoại lệ.
+- Source and destination accounts.
+- Networks, subnets, and routes.
+- Allowed protocols, ports, and services.
+- DNS resolution and private zones.
+- Firewalls, network policies, and egress.
+- Shared network accounts or hubs.
+- Owners and connection purposes.
+- Logging and exception expiration dates.
 
-Không giả định private connectivity là đáng tin tuyệt đối. Workload trong account nguồn có thể bị xâm nhập; chỉ cho phép kết nối tới dịch vụ và port cần thiết, xác thực ở lớp ứng dụng và theo dõi truy cập.
+Do not assume private connectivity is unconditionally trusted. Workloads in a source account can be compromised; allow connections only to necessary services and ports, authenticate at the application layer, and monitor access.
 
-## 18. Resource sharing và dịch vụ dùng chung
+## 18. Resource sharing and shared services
 
-Một số cloud service cho phép chia sẻ image, snapshot, key, dataset, secret, artifact, network hoặc resource giữa các account. Cần inventory cả chiều chia sẻ và quyền nhận.
+Some cloud services allow sharing images, snapshots, keys, datasets, secrets, artifacts, networks, or resources between accounts. Inventory both the sharing side and receiving permissions.
 
-Câu hỏi rà soát:
+Review questions:
 
-- Ai có thể chia sẻ resource ra ngoài organization?
-- Có chia sẻ public hoặc cross-tenant không?
-- Recipient được xác định theo account ID, group hay wildcard?
-- Resource có chứa dữ liệu nhạy cảm hoặc credential không?
-- Sharing có tự hết hạn không?
-- Khi account rời organization, quyền chia sẻ được thu hồi ra sao?
-- Audit log ghi nhận create, accept và revoke không?
-- Có resource được chia sẻ nhưng không còn consumer?
+- Who can share resources outside the organization?
+- Is there any public or cross-tenant sharing?
+- Are recipients specified by account ID, group, or wildcard?
+- Do shared resources contain sensitive data or credentials?
+- Does sharing automatically expire?
+- When an account leaves the organization, how are sharing permissions revoked?
+- Do audit logs record creation, acceptance, and revocation?
+- Are there shared resources with no remaining consumers?
 
-Resource policy và identity policy có thể cùng quyết định quyền. Kiểm tra effective access ở cả phía owner lẫn recipient.
+Resource policies and identity policies can jointly determine permissions. Check effective access on both the owner and recipient sides.
 
 ## 19. Account lifecycle
 
-Cloud account cần được quản lý từ yêu cầu đến khi đóng. Account không còn workload vẫn có thể giữ credential, trust, DNS, public endpoint, backup hoặc dữ liệu.
+Cloud accounts must be managed from request through closure. An account with no active workloads can still hold credentials, trusts, DNS, public endpoints, backups, or data.
 
 ~~~mermaid
 stateDiagram-v2
@@ -417,57 +417,57 @@ stateDiagram-v2
     Closed --> [*]
 ~~~
 
-### 19.1. Tạo account
+### 19.1. Account creation
 
-Xác định mục đích, owner, môi trường, data classification, region, network dependency, guardrail và billing. Tạo qua quy trình chuẩn và xác minh baseline trước khi triển khai workload.
+Define purpose, owner, environment, data classification, region, network dependencies, guardrails, and billing. Create via standardized processes and verify baselines before deploying workloads.
 
-### 19.2. Rà soát định kỳ
+### 19.2. Periodic review
 
-Rà soát owner, hierarchy, quyền quản trị, trust relationship, public exposure, log delivery, resource sharing, budget và ngoại lệ. Account có dữ liệu nhạy cảm hoặc quyền cao cần chu kỳ rà soát phù hợp với rủi ro.
+Review owners, hierarchy, administrative privileges, trust relationships, public exposure, log delivery, resource sharing, budgets, and exceptions. Accounts with sensitive data or high privileges need a review cadence matched to their risk.
 
-### 19.3. Hạn chế account
+### 19.3. Restricting an account
 
-Khi nghi ngờ compromise hoặc vi phạm policy, có thể chuyển account sang trạng thái restricted theo playbook: giới hạn credential, egress hoặc provisioning, giữ logging và duy trì khả năng điều tra. Cần xác định tác động nghiệp vụ và quy trình phê duyệt trước khi chặn tài nguyên trọng yếu.
+When compromise or policy violation is suspected, an account can be transitioned to a restricted state per playbook: restricting credentials, egress, or provisioning while preserving logging and investigative capability. Determine business impact and approval procedures before blocking critical resources.
 
-### 19.4. Đóng account
+### 19.4. Closing an account
 
-Trước khi đóng:
+Before closing:
 
-1. Xác định owner và workload còn hoạt động.
-2. Kiểm kê dữ liệu, backup, snapshot và retention.
-3. Xác định DNS, certificate, network link và resource sharing.
-4. Thu hồi user, key, role trust và federation.
-5. Chuyển hoặc lưu log theo chính sách.
-6. Xử lý billing, contract và quota.
-7. Xóa resource theo quy trình được phê duyệt.
-8. Xác minh không còn public endpoint hoặc credential.
-9. Đóng account qua organization control.
-10. Cập nhật inventory và bằng chứng hoàn tất.
+1. Identify owners and remaining active workloads.
+2. Inventory data, backups, snapshots, and retention requirements.
+3. Identify DNS, certificates, network links, and resource sharing.
+4. Revoke users, keys, role trusts, and federation.
+5. Migrate or archive logs per policy.
+6. Settle billing, contracts, and quotas.
+7. Delete resources following an approved procedure.
+8. Verify no public endpoints or credentials remain.
+9. Close the account via organization controls.
+10. Update the inventory and completion evidence.
 
-Không đóng account chỉ vì không thấy compute đang chạy. Có thể còn object storage, database, backup, DNS hoặc trust relationship.
+Do not close an account simply because no compute instances are running. Object storage, databases, backups, DNS, or trust relationships may still exist.
 
-## 20. Multi-cloud và mô hình quản trị thống nhất
+## 20. Multi-cloud and unified governance model
 
-Tổ chức dùng nhiều provider cần một mô hình quản trị chung nhưng không nên giả định các khái niệm provider tương đương hoàn toàn.
+Organizations using multiple providers need a common governance model without assuming provider concepts are strictly equivalent.
 
-Chuẩn hóa các thuộc tính:
+Standardize attributes:
 
-- Provider và account identifier.
-- Organization hoặc tenant parent.
-- Environment và data classification.
-- Owner và contact.
-- Identity source và emergency access.
+- Provider and account identifier.
+- Parent organization or tenant.
+- Environment and data classification.
+- Owner and contact.
+- Identity source and emergency access.
 - Network connectivity.
 - Audit log destination.
 - Guardrail profile.
-- Billing owner và budget.
-- Lifecycle state và review date.
+- Billing owner and budget.
+- Lifecycle state and review date.
 
-Dùng một schema inventory chung và giữ metadata riêng của provider khi cần. Ánh xạ policy theo mục tiêu bảo mật, không chỉ theo tên tính năng. Ví dụ, yêu cầu "production không public database endpoint" cần được triển khai và kiểm tra theo cách riêng trên từng provider.
+Use a common inventory schema while retaining provider-specific metadata as needed. Map policies by security objective, not merely by feature name. For example, a requirement that "production has no public database endpoints" must be implemented and verified in provider-specific ways on each platform.
 
-## 21. Đường tấn công liên account
+## 21. Inter-account attack paths
 
-Cloud account có thể tham gia vào chuỗi tấn công nhiều bước. Ví dụ:
+Cloud accounts can participate in multi-step attack chains. For example:
 
 ~~~mermaid
 flowchart LR
@@ -482,147 +482,146 @@ flowchart LR
     L -. records .-> E
 ~~~
 
-Các đường cần xem xét:
+Paths to examine:
 
-- Danh tính non-production có quyền đọc secret production.
-- Account workload có thể assume role ở shared service account.
-- Shared network cho phép truy cập quá rộng tới backend.
-- Artifact hoặc image không đáng tin được triển khai sang production.
-- Delegated administrator có quyền thay đổi policy nhiều account.
-- Management account hoặc emergency identity bị chiếm.
-- Account bị xâm nhập có thể tắt log hoặc security monitoring.
-- Account cũ còn trust sau khi workload đã ngừng.
+- Non-production identities with permission to read production secrets.
+- Workload accounts able to assume roles in shared service accounts.
+- Shared networks allowing overly broad backend access.
+- Untrusted artifacts or images deployed into production.
+- Delegated administrators with permissions to modify policies across multiple accounts.
+- Compromised management accounts or emergency identities.
+- Compromised accounts able to disable logging or security monitoring.
+- Legacy accounts retaining trusts after workloads were decommissioned.
 
-Đánh giá từng cạnh bằng policy, trust configuration, network rule và audit evidence. Không suy luận rằng có thể đi từ account A sang account B chỉ vì hai account cùng organization.
+Evaluate each edge using policies, trust configurations, network rules, and audit evidence. Do not infer that movement from account A to account B is possible simply because both belong to the same organization.
 
-## 22. Kiểm thử cloud account có phạm vi
+## 22. Scoped cloud account testing
 
-Kiểm thử cần xác minh account inventory, guardrail, trust và logging mà không tạo thay đổi ngoài phạm vi.
+Testing must verify account inventory, guardrails, trusts, and logging without introducing out-of-scope changes.
 
-### 22.1. Ma trận kiểm thử
+### 22.1. Testing matrix
 
-| Trường hợp | Kiểm tra | Kết quả mong đợi |
+| Case | Check | Expected outcome |
 |---|---|---|
-| Account inventory | Đối chiếu organization, billing và CMDB | Không có account không owner |
-| Hierarchy | Xác minh parent và OU/folder | Account ở đúng vùng policy |
-| Management access | Rà soát principal cấp cao | Chỉ nhóm được phê duyệt có quyền |
-| Root / break-glass | Kiểm tra trạng thái MFA và quy trình recovery | Credential được bảo vệ và có audit |
-| Federation | Xác minh issuer, subject và audience | Chỉ danh tính dự kiến nhận quyền |
-| Cross-account trust | Đọc policy và kiểm tra principal được phép | Trust hẹp theo account và nhiệm vụ |
-| Guardrail | Kiểm tra policy ở môi trường thử nghiệm | Hành động bị cấm được chặn |
-| Audit log | Xác minh event tới log archive | Log đầy đủ và không thể bị account nguồn xóa |
-| Network link | Đối chiếu route và rule | Chỉ dependency được phép kết nối |
-| Lifecycle | Kiểm tra account thử nghiệm hết hạn | Thu hồi và đóng theo quy trình |
-| Billing | Kiểm tra budget và alert | Owner nhận cảnh báo đúng |
-| New account | Tạo qua sandbox quy trình | Baseline được áp dụng trước workload |
+| Account inventory | Reconcile organization, billing, and CMDB | No unowned accounts |
+| Hierarchy | Verify parent and OU/folder | Account resides in correct policy zone |
+| Management access | Review high-privilege principals | Only approved groups hold access |
+| Root / break-glass | Inspect MFA status and recovery procedure | Credentials protected and audited |
+| Federation | Verify issuer, subject, and audience | Only intended identities receive access |
+| Cross-account trust | Read policies and verify allowed principals | Trust narrowed by account and task |
+| Guardrails | Test policies in test environment | Prohibited actions are blocked |
+| Audit logs | Verify events reach log archive | Logs are complete and cannot be deleted by source account |
+| Network links | Reconcile routes and rules | Only approved dependencies connect |
+| Lifecycle | Inspect expired experimental accounts | Revoked and closed per process |
+| Billing | Inspect budgets and alerts | Owners receive accurate alerts |
+| New account | Provision via sandbox process | Baseline applied before workloads |
 
-### 22.2. Phương pháp kiểm tra
+### 22.2. Testing methodology
 
-- Ưu tiên read-only inventory và policy review.
-- Dùng test account hoặc environment do tổ chức kiểm soát.
-- Dùng principal thử nghiệm với quyền tối thiểu.
-- Kiểm tra policy bằng simulator hoặc dry-run nếu provider hỗ trợ.
-- Không thử tắt log hoặc xóa guardrail trên production.
-- Xác minh bằng audit event và cấu hình thực tế.
-- Ghi account ID, principal, thời điểm và policy version.
-- Dừng khi phát hiện quyền hoặc dữ liệu ngoài phạm vi.
+- Prioritize read-only inventory and policy review.
+- Use organization-controlled test accounts or environments.
+- Use test principals with least privilege.
+- Evaluate policies with a simulator or dry-run if supported by the provider.
+- Do not attempt to disable logging or remove guardrails in production.
+- Verify via audit events and actual configurations.
+- Record account ID, principal, timestamp, and policy version.
+- Stop if out-of-scope permissions or data are discovered.
 
-### 22.3. Giới hạn an toàn
+### 22.3. Safety boundaries
 
-- Không dùng root credential thật trong kiểm thử thông thường.
-- Không tạo public resource hoặc mở network rule trên production để chứng minh exposure.
-- Không đọc dữ liệu khách hàng ngoài phạm vi.
-- Không xóa account, key, backup hoặc log trong hoạt động rà soát.
-- Không thay đổi organization policy nếu chưa có change approval.
-- Dùng account giả lập và dữ liệu thử nghiệm.
-- Bảo vệ output kiểm thử vì account ID và topology cũng có thể nhạy cảm.
+- Do not use real root credentials in routine testing.
+- Do not create public resources or open network rules in production to prove exposure.
+- Do not read out-of-scope customer data.
+- Do not delete accounts, keys, backups, or logs during review activities.
+- Do not modify organization policies without change approval.
+- Use mock accounts and test data.
+- Protect test outputs because account IDs and topology can also be sensitive.
 
-## 23. Logging, chỉ số và cảnh báo
+## 23. Logging, metrics, and alerting
 
-Một chương trình quản trị account cần theo dõi cả trạng thái hiện tại và thay đổi theo thời gian.
+An account governance program must monitor both current state and changes over time.
 
-Chỉ số có thể gồm:
+Metrics may include:
 
-- Tỷ lệ account có business owner và technical owner.
-- Số account ngoài hierarchy hoặc không qua vending.
-- Số account production dùng chung với non-production.
-- Số principal có quyền quản trị organization.
-- Số cross-account trust không có owner hoặc review date.
-- Tỷ lệ account gửi audit log đầy đủ.
-- Số account thiếu guardrail hoặc security baseline.
-- Số emergency access event và kết quả hậu kiểm.
-- Số account hết hạn nhưng chưa đóng.
-- Số public resource hoặc network exposure finding.
-- Số ngoại lệ quá hạn.
-- Chi phí bất thường theo account và service.
+- Percentage of accounts with business owners and technical owners.
+- Number of accounts outside the hierarchy or not provisioned via vending.
+- Number of production accounts shared with non-production.
+- Number of principals with organization administrative privileges.
+- Number of cross-account trusts without owners or review dates.
+- Percentage of accounts delivering complete audit logs.
+- Number of accounts missing guardrails or security baselines.
+- Number of emergency access events and post-incident review results.
+- Number of expired accounts not yet closed.
+- Number of public resource or network exposure findings.
+- Number of overdue exceptions.
+- Cost anomalies by account and service.
 
-Cảnh báo cần gắn với owner và hành động xử lý. Ví dụ, account mới được tạo ngoài quy trình cần được xác minh; log ngừng gửi cần tạo cảnh báo; thay đổi organization policy cần có audit và review.
+Alerts must be tied to owners and remediation actions. For example, newly created out-of-process accounts must be verified; log delivery stoppage must trigger an alert; organization policy changes must be audited and reviewed.
 
-Không dùng một chỉ số duy nhất để kết luận account an toàn. Account có owner và guardrail vẫn có thể chứa resource public hoặc IAM policy quá rộng.
+Do not rely on a single metric to conclude an account is secure. An account with an owner and guardrails can still contain public resources or overly broad IAM policies.
 
-## 24. Sai lầm thường gặp
+## 24. Common mistakes
 
-**Dùng một account cho mọi môi trường.** Sự cố ở development có thể ảnh hưởng production. Tách account theo mức tin cậy và dữ liệu.
+**Using one account for all environments.** An incident in development can affect production. Separate accounts by trust level and data.
 
-**Tạo account mà không có owner.** Finding, billing và incident không có người xử lý. Gắn group owner và contact từ đầu.
+**Creating accounts without an owner.** Findings, billing, and incidents have no responsible party. Assign group owners and contacts from the start.
 
-**Dùng management account cho workload.** Quyền của workload có thể lan tới toàn organization. Giữ management account cho governance.
+**Using the management account for workloads.** Workload permissions can propagate across the entire organization. Reserve the management account for governance.
 
-**Coi account là ranh giới cô lập tuyệt đối.** Cross-account trust, shared network và resource policy tạo đường truy cập. Kiểm kê quan hệ giữa các account.
+**Treating an account as an absolute isolation boundary.** Cross-account trusts, shared networks, and resource policies create access paths. Inventory inter-account relationships.
 
-**Chỉ bật logging trong account nguồn.** Principal quản trị account có thể làm suy yếu log tại chỗ. Gửi log tới archive độc lập.
+**Enabling logging only within the source account.** Account administrative principals can tamper with local logs. Ship logs to an independent archive.
 
-**Cho phép tạo account thủ công không kiểm soát.** Account ngoài inventory có thể thiếu guardrail và monitoring. Dùng account vending và phát hiện drift.
+**Allowing uncontrolled manual account creation.** Out-of-inventory accounts may lack guardrails and monitoring. Use account vending and drift detection.
 
-**Dùng chung root hoặc break-glass credential.** Khó truy vết và thu hồi. Bảo vệ emergency access theo quy trình có audit.
+**Sharing root or break-glass credentials.** Difficult to trace and revoke. Protect emergency access under an audited process.
 
-**Tin billing boundary là security boundary.** Gom invoice không tạo isolation. Thiết kế account và policy riêng theo rủi ro.
+**Believing a billing boundary is a security boundary.** Grouping invoices does not create isolation. Design separate accounts and policies by risk.
 
-**Không rà soát account đã ngừng.** Credential, backup, DNS và trust có thể còn tồn tại. Dùng lifecycle và retirement checklist.
+**Not reviewing decommissioned accounts.** Credentials, backups, DNS, and trusts may persist. Use a lifecycle and retirement checklist.
 
-**Áp dụng cùng policy cho mọi account.** Sandbox, production và security account có nhu cầu khác nhau. Dùng profile phù hợp nhưng giữ baseline bắt buộc.
+**Applying the exact same policy to every account.** Sandboxes, production, and security accounts have different needs. Use appropriate profiles while keeping mandatory baselines.
 
-## 25. Checklist rà soát cloud account
+## 25. Cloud account review checklist
 
-- [ ] Đã kiểm kê account, subscription hoặc project trong mọi organization và tenant.
-- [ ] Mỗi account có ID, provider, parent và environment.
-- [ ] Business owner, technical owner, security contact và billing owner đã rõ.
-- [ ] Production, non-production và sandbox được phân tách theo rủi ro.
-- [ ] Account hierarchy và landing zone được tài liệu hóa.
-- [ ] Management account không chạy workload ứng dụng thông thường.
-- [ ] Root và break-glass access có MFA, recovery control và audit.
-- [ ] Federation dùng issuer, subject và audience được giới hạn.
-- [ ] Cross-account trust có owner, scope và review date.
-- [ ] Guardrail cấp tổ chức được áp dụng và kiểm thử.
-- [ ] Account mới đi qua account vending hoặc quy trình phê duyệt.
-- [ ] Audit log được gửi tới nơi lưu trữ độc lập.
-- [ ] Security delegated administration có phạm vi rõ ràng.
-- [ ] Network connectivity giữa account được inventory.
-- [ ] Resource sharing được giới hạn và rà soát.
-- [ ] Budget, quota và alert gắn với owner.
-- [ ] Account lifecycle có trạng thái và điều kiện đóng.
-- [ ] Account ngoài quy trình được phát hiện và điều tra.
-- [ ] Có kiểm thử read-only và bằng chứng guardrail.
-- [ ] Thay đổi hierarchy, identity, trust hoặc logging kích hoạt review.
+- [ ] Inventoried accounts, subscriptions, or projects across all organizations and tenants.
+- [ ] Every account has an ID, provider, parent, and environment.
+- [ ] Business owner, technical owner, security contact, and billing owner are clear.
+- [ ] Production, non-production, and sandbox are separated according to risk.
+- [ ] Account hierarchy and landing zone are documented.
+- [ ] Management account does not run routine application workloads.
+- [ ] Root and break-glass access have MFA, recovery controls, and auditing.
+- [ ] Federation uses restricted issuers, subjects, and audiences.
+- [ ] Cross-account trusts have owners, scopes, and review dates.
+- [ ] Organization-level guardrails are applied and tested.
+- [ ] New accounts go through account vending or an approval process.
+- [ ] Audit logs are shipped to an independent storage location.
+- [ ] Security delegated administration has a clear scope.
+- [ ] Inter-account network connectivity is inventoried.
+- [ ] Resource sharing is restricted and reviewed.
+- [ ] Budgets, quotas, and alerts are tied to owners.
+- [ ] Account lifecycle defines states and closure criteria.
+- [ ] Out-of-process accounts are detected and investigated.
+- [ ] Read-only testing and guardrail evidence exist.
+- [ ] Changes to hierarchy, identity, trust, or logging trigger a review.
 
-## 26. Đầu ra cần có
+## 26. Expected deliverables
 
-Một hoạt động rà soát cloud account nên tạo ra:
+A cloud account review should produce:
 
-1. **Cloud account inventory:** ID, provider, hierarchy, environment, owner, data classification và lifecycle.
-2. **Account hierarchy map:** organization, tenant, management group, OU, folder và account.
-3. **Isolation decision record:** lý do tách hoặc gom account theo blast radius và dependency.
-4. **Ownership matrix:** business, technical, security, billing và organization owner.
-5. **Privileged access register:** management access, root, emergency principal và recovery control.
-6. **Trust relationship map:** federation, cross-account access và shared service.
-7. **Guardrail baseline:** policy bắt buộc, exception và cách xác minh.
-8. **Landing zone record:** account vending, logging, network, identity và security onboarding.
-9. **Audit and monitoring plan:** event coverage, log archive, alert và owner.
-10. **Lifecycle register:** requested, active, restricted, closing và closed.
-11. **Test evidence:** account, principal, policy, thời điểm và kết quả.
-12. **Remediation backlog:** account mồ côi, trust rộng, log thiếu, guardrail gap và account ngoài quy trình.
+1. **Cloud account inventory:** ID, provider, hierarchy, environment, owner, data classification, and lifecycle.
+2. **Account hierarchy map:** organization, tenant, management groups, OUs, folders, and accounts.
+3. **Isolation decision record:** rationale for separating or grouping accounts based on blast radius and dependencies.
+4. **Ownership matrix:** business, technical, security, billing, and organization owners.
+5. **Privileged access register:** management access, root, emergency principals, and recovery controls.
+6. **Trust relationship map:** federation, cross-account access, and shared services.
+7. **Guardrail baseline:** mandatory policies, exceptions, and verification methods.
+8. **Landing zone record:** account vending, logging, network, identity, and security onboarding.
+9. **Audit and monitoring plan:** event coverage, log archive, alerts, and owners.
+10. **Lifecycle register:** requested, active, restricted, closing, and closed.
+11. **Test evidence:** account, principal, policy, timestamp, and outcome.
+12. **Remediation backlog:** orphan accounts, broad trusts, missing logs, guardrail gaps, and out-of-process accounts.
 
-Các đầu ra phải liên kết account với workload, danh tính, network, dữ liệu, owner và policy. Khi tổ chức thêm provider hoặc account mới, nhóm có thể áp dụng cùng mục tiêu governance và xác minh những khác biệt riêng của nền tảng.
+Deliverables must link accounts to workloads, identities, networks, data, owners, and policies. As the organization adds new providers or accounts, the team can apply the same governance objectives while verifying platform-specific differences.
 
-Cloud account là một trong những lớp nền tảng quyết định phạm vi ảnh hưởng của sự cố trên cloud. Khi account được phân vùng theo rủi ro, có owner rõ ràng, quyền quản trị được bảo vệ, trust được giới hạn, guardrail và audit log được áp dụng nhất quán, tổ chức có thể quản lý cloud ở quy mô lớn mà vẫn kiểm soát được các đường truy cập và thay đổi quan trọng.
-
+The cloud account is one of the foundational layers determining the blast radius of a cloud incident. When accounts are partitioned by risk, have clear ownership, protect administrative privileges, constrain trusts, and consistently enforce guardrails and audit logging, an organization can operate cloud at scale while maintaining control over critical access paths and changes.

@@ -1,113 +1,113 @@
-# Environment trong mô hình phân quyền
+# Environment in Authorization Models
 
-**Environment** (môi trường/ngữ cảnh môi trường) là tập hợp các điều kiện tại thời điểm một yêu cầu truy cập được đánh giá: **khi nào** yêu cầu xảy ra, phiên đăng nhập đang có mức bảo đảm nào, yêu cầu đi qua kênh mạng đáng tin cậy hay không, hệ thống có đang trong giai đoạn hạn chế thao tác hay không, v.v. Các điều kiện này có thể khiến hai yêu cầu của **cùng một người**, với **cùng một quyền** và **cùng một tài nguyên**, nhận kết quả cấp quyền khác nhau.
+**Environment** (environmental context) is the set of conditions at the moment an access request is evaluated: **when** the request occurs, what assurance level the login session currently has, whether the request traverses a trusted network channel, whether the system is currently in an operation-restricted period, and so on. These conditions can cause two requests from **the same person**, with **the same permission** and **the same resource**, to receive different authorization decisions.
 
-Đây là thành phần của **mô hình nền tảng** trong module `SECURITY_AUTHORIZATION_FUNDAMENTALS`. Khi học phân quyền theo **chủ thể (subject) – hành động (action) – tài nguyên (resource) – ngữ cảnh (context)**, Environment giúp trả lời phần “**trong hoàn cảnh nào** được phép thực hiện hành động?”. Nó đặc biệt hữu ích trong **ABAC** (Attribute-Based Access Control), thường kết hợp với **RBAC**, quyền theo đối tượng và ranh giới tenant. Bài học cũng kết nối quyết định với thực thi ở server, quản trị chính sách, kiểm toán và kiểm thử truy cập.
+This is a component of the **foundational model** in the `SECURITY_AUTHORIZATION_FUNDAMENTALS` module. When learning authorization via **subject – action – resource – context**, Environment helps answer the question “**under what circumstances** is the action allowed?”. It is particularly useful in **ABAC** (Attribute-Based Access Control), often combined with **RBAC**, object-level permissions, and tenant boundaries. This lesson also connects the decision to server-side enforcement, policy governance, auditing, and access testing.
 
-> **Lưu ý thuật ngữ:** Environment trong bài này **không phải** biến môi trường của hệ điều hành, file `.env`, môi trường `dev/staging/prod` hay bộ cấu hình triển khai. Đây là các **thuộc tính ngữ cảnh dùng khi ra quyết định authorization**. Cấu hình triển khai có thể là nguồn của một chính sách, nhưng không đồng nghĩa với dữ liệu Environment của từng yêu cầu.
+> **Terminology note:** Environment in this lesson is **not** operating system environment variables, `.env` files, `dev/staging/prod` environments, or deployment configurations. It refers to **contextual attributes used when making an authorization decision**. Deployment configuration may be the source of a policy, but it is not synonymous with per-request Environment data.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Định nghĩa Environment và đặt nó đúng vị trí trong mô hình `subject – action – resource – environment`.
-2. Phân biệt thuộc tính của **chủ thể/tài nguyên** với **điều kiện môi trường**; nhận diện nguồn dữ liệu đáng tin cậy và thời hạn hiệu lực của mỗi điều kiện.
-3. Đọc, viết và giải thích chính sách ABAC có điều kiện về thời gian, xác thực tăng cường, độ tin cậy của mạng và trạng thái vận hành.
-4. Thực thi kiểm tra môi trường **phía server**, xử lý trường hợp thiếu dữ liệu theo hướng an toàn, ghi audit và kiểm thử điều kiện biên.
+1. Define Environment and place it accurately within the `subject – action – resource – environment` model.
+2. Distinguish **subject/resource** attributes from **environmental conditions**; identify trusted data sources and the validity window of each condition.
+3. Read, write, and explain ABAC policies containing conditions on time, step-up authentication, network assurance, and operational state.
+4. Enforce environment checks **server-side**, handle missing data fail-closed, write audit logs, and test boundary conditions.
 
-## 2. Environment nằm ở đâu trong quyết định cấp quyền?
+## 2. Where Does Environment Fit in an Authorization Decision?
 
-Một cách mô hình hóa quyết định là:
+One way to model a decision is:
 
 ```text
 decision = evaluate(subject, action, resource, environment, policy)
 decision ∈ {ALLOW, DENY}
 ```
 
-| Thành phần | Câu hỏi | Ví dụ khi phê duyệt hóa đơn |
+| Component | Question | Example for Invoice Approval |
 | --- | --- | --- |
-| **Subject** | Ai đang thao tác? | Lan, tài khoản đang hoạt động, là người duyệt của tenant `T1` |
-| **Action** | Muốn làm gì? | `invoice:approve` |
-| **Resource** | Thao tác với đối tượng nào? | Hóa đơn `INV-17`, thuộc `T1`, trạng thái `pending`, do Minh tạo |
-| **Environment** | Những điều kiện nào đang đúng **tại thời điểm yêu cầu**? | 10:30 theo giờ Việt Nam, trong ngày làm việc, phiên vừa xác thực MFA, kết nối được xác minh là mạng quản lý, hệ thống không đóng băng phê duyệt |
-| **Policy** | Quy tắc nào quyết định cho phép/từ chối? | Đúng tenant, có permission duyệt, không tự duyệt, hóa đơn chờ duyệt; yêu cầu phải thỏa điều kiện môi trường |
+| **Subject** | Who is acting? | Lan, active account, an approver of tenant `T1` |
+| **Action** | What do they want to do? | `invoice:approve` |
+| **Resource** | Which object are they acting on? | Invoice `INV-17`, belongs to `T1`, status `pending`, created by Minh |
+| **Environment** | Which conditions are true **at request time**? | 10:30 Vietnam time, on a business day, session recently verified with MFA, connection verified as a managed network, system not in approval freeze |
+| **Policy** | Which rules decide allow/deny? | Matching tenant, holds approve permission, no self-approval, invoice pending; request must satisfy environmental conditions |
 
-Một permission như `invoice:approve` thường được cấp thông qua role `approver`. Nhưng permission chỉ cho biết **khả năng hành động được gán**. Một lượt phê duyệt có được thực hiện hay không còn phụ thuộc vào **đối tượng đang xét** và **điều kiện hiện tại**.
+A permission such as `invoice:approve` is typically granted through the `approver` role. However, a permission only states **an assigned capability to act**. Whether an approval can actually proceed also depends on **the target object** and **current conditions**.
 
 ```mermaid
 flowchart TD
-    A[Client gửi yêu cầu] --> B[Server xác thực chủ thể]
-    B --> C[Thu thập subject, action, resource]
-    C --> D[Thu thập Environment tin cậy]
-    D --> E[Đánh giá policy]
-    E --> F{Quyết định}
-    F -->|ALLOW| G[Server thực thi thao tác]
-    F -->|DENY| H[Server từ chối]
-    E --> I[Ghi thông tin quyết định để audit]
+    A[Client sends request] --> B[Server authenticates subject]
+    B --> C[Collect subject, action, resource]
+    C --> D[Collect trusted Environment]
+    D --> E[Evaluate policy]
+    E --> F{Decision}
+    F -->|ALLOW| G[Server executes operation]
+    F -->|DENY| H[Server denies]
+    E --> I[Record decision details for audit]
 ```
 
-**Authentication** trả lời “đang là ai?”, **permission** mô tả quyền được cấp, còn **authorization** đánh giá **toàn bộ yêu cầu** rồi trả quyết định. Environment là **một nhóm đầu vào** cho authorization, không phải một cơ chế xác thực độc lập.
+**Authentication** answers “who is it?”, **permission** describes a granted capability, and **authorization** evaluates **the entire request** and returns a decision. Environment is **one category of inputs** to authorization, not an independent authentication mechanism.
 
-### Ranh giới giữa Environment và các nhóm thuộc tính khác
+### Boundary Between Environment and Other Attribute Groups
 
-Không phải mọi dữ liệu xuất hiện trong điều kiện `if` đều nên gọi là Environment:
+Not every piece of data appearing in an `if` condition should be called Environment:
 
-| Dữ liệu | Phân loại thông dụng | Lý do |
+| Data | Common Classification | Reason |
 | --- | --- | --- |
-| `subject.role = approver` | Thuộc tính **subject** | Mô tả vai trò của chủ thể |
-| `subject.tenantId = T1` | Thuộc tính **subject** | Mô tả tenant mà chủ thể đang được xác nhận là thành viên |
-| `invoice.tenantId = T1` | Thuộc tính **resource** | Mô tả tenant sở hữu hóa đơn |
-| `invoice.status = pending` | Thuộc tính **resource** | Trạng thái của chính hóa đơn |
-| `environment.currentTime` | **Environment** | Thời điểm đánh giá |
-| `environment.networkAssurance` | **Environment** | Mức tin cậy của kênh truy cập hiện tại |
-| `environment.sessionMfaVerifiedAt` | **Environment/ngữ cảnh phiên** | Thời điểm phiên hiện tại hoàn tất xác thực tăng cường |
-| `environment.approvalFreeze` | **Environment/trạng thái vận hành** | Quy định tạm thời về khả năng thực hiện thao tác |
+| `subject.role = approver` | **Subject** attribute | Describes the subject's role |
+| `subject.tenantId = T1` | **Subject** attribute | Describes the tenant the subject is verified as a member of |
+| `invoice.tenantId = T1` | **Resource** attribute | Describes the tenant owning the invoice |
+| `invoice.status = pending` | **Resource** attribute | State of the invoice itself |
+| `environment.currentTime` | **Environment** | Time of evaluation |
+| `environment.networkAssurance` | **Environment** | Trust level of the current access channel |
+| `environment.sessionMfaVerifiedAt` | **Environment / session context** | Timestamp when the current session completed step-up authentication |
+| `environment.approvalFreeze` | **Environment / operational state** | Temporary rule governing whether the action can proceed |
 
-Cách chia có thể khác tùy thiết kế policy engine: có hệ thống xếp các thuộc tính của phiên vào subject, hoặc xếp trạng thái vận hành vào resource/policy. Điều quan trọng là **định nghĩa nhất quán, rõ nguồn cung cấp và mức độ tin cậy**, chứ không phụ thuộc tuyệt đối vào tên trường.
+The exact grouping may vary depending on policy engine design: some systems place session attributes under subject, or operational state under resource/policy. What matters is **defining attributes consistently, with clear provenance and trust levels**, rather than relying rigidly on field names.
 
-## 3. Những loại thuộc tính Environment thường gặp
+## 3. Common Types of Environment Attributes
 
-| Nhóm | Ví dụ sử dụng trong policy | Nguồn dữ liệu phù hợp | Cần chú ý |
+| Category | Example Policy Usage | Suitable Data Source | Things to Watch For |
 | --- | --- | --- | --- |
-| **Thời gian** | Chỉ duyệt trong giờ làm việc; quyền tạm thời chưa hết hạn | Đồng hồ server được đồng bộ, hệ thống lịch đáng tin cậy | Múi giờ, giờ mùa hè, chênh lệch đồng hồ, mốc biên |
-| **Kênh mạng** | Thao tác nhạy cảm chỉ qua kênh đã được xác minh | Reverse proxy/gateway cấu hình tin cậy, kết quả kiểm tra kết nối | `X-Forwarded-For` do client tự gửi có thể giả mạo nếu proxy cấu hình sai; IP riêng không đủ chứng minh người dùng an toàn |
-| **Phiên/xác thực tăng cường** | Yêu cầu MFA mới xác minh trong 10 phút gần nhất | Session server hoặc claim từ IdP đã được xác minh | MFA đã bật trên tài khoản khác với MFA **đã hoàn tất cho phiên này**; kiểm tra thời hạn và khả năng bị thu hồi |
-| **Trạng thái vận hành** | Tạm dừng duyệt khi hệ thống đang đóng kỳ kế toán hoặc xử lý sự cố | Dịch vụ/chính sách vận hành có quyền cập nhật | Phân biệt “không đóng băng” với “không đọc được trạng thái đóng băng” |
-| **Mức rủi ro** | Giao dịch bất thường cần xác minh bổ sung | Bộ đánh giá rủi ro có kiểm soát, dữ liệu chống gian lận | Điểm rủi ro có độ trễ và sai số; cần giới hạn mức độ tin tưởng |
-| **Thiết bị và vị trí** | Chỉ cho phép từ thiết bị quản lý hoặc yêu cầu xác minh lại khi vị trí bất thường | Attestation/MDM có xác minh; tín hiệu vị trí có đánh giá độ tin cậy | GPS/IP tự khai hoặc suy đoán địa lý dễ sai, khó dùng làm bằng chứng duy nhất |
+| **Time** | Approve only during business hours; temporary grants not yet expired | Synchronized server clock, trusted calendar service | Time zones, daylight saving time, clock skew, boundary timestamps |
+| **Network channel** | Sensitive actions only over a verified channel | Trusted reverse proxy/gateway configuration, connection check results | Client-sent `X-Forwarded-For` can be spoofed if the proxy is misconfigured; an internal IP alone does not prove the user is safe |
+| **Session / step-up auth** | Require MFA verified within the last 10 minutes | Server-side session store or verified IdP claims | MFA enabled on the account is different from MFA **completed for this session**; check expiration and revocation |
+| **Operational state** | Pause approvals during accounting period close or incident response | Authorized operational state/policy service | Distinguish “not frozen” from “unable to read freeze status” |
+| **Risk level** | Unusual transactions require additional verification | Controlled risk engine, anti-fraud signals | Risk scores have latency and error margins; bound how much trust they carry |
+| **Device and location** | Allow only from managed devices or require re-verification on anomalous location | Verified attestation/MDM; location signals with confidence scoring | Self-reported GPS/IP or geolocation guesses are error-prone and weak as sole evidence |
 
-**Environment thường thay đổi nhanh hơn permission.** Lan có thể giữ role `approver` trong nhiều tháng, nhưng phiên MFA chỉ có hiệu lực trong một khoảng thời gian ngắn; mạng truy cập hoặc trạng thái bảo trì cũng có thể đổi ngay trong một phiên.
+**Environment typically changes faster than permissions.** Lan may hold the `approver` role for months, whereas an MFA session is valid only for a short window; the access network or maintenance state can also change within a single session.
 
-Vì vậy, mô hình môi trường tốt cần trả lời ba câu hỏi cho **mỗi thuộc tính**: **ai cung cấp**, **được cập nhật khi nào** và **làm gì nếu thiếu hoặc không còn tin cậy**.
+Therefore, a sound environment model must answer three questions for **each attribute**: **who provides it**, **when it is updated**, and **what to do if it is missing or no longer trusted**.
 
-## 4. Tình huống thực tế: cùng permission, kết quả khác nhau
+## 4. Practical Scenario: Same Permission, Different Outcomes
 
-Giả sử công ty triển khai chính sách phê duyệt hóa đơn:
+Suppose a company enforces an invoice approval policy:
 
-1. Người dùng phải đang hoạt động, có permission `invoice:approve` **trong tenant của hóa đơn**.
-2. Hóa đơn phải ở trạng thái `pending`, và người duyệt **không phải người tạo** hóa đơn.
-3. Chỉ duyệt từ **09:00 đến trước 18:00, thứ Hai–thứ Sáu**, theo múi giờ `Asia/Ho_Chi_Minh`.
-4. Kênh mạng hiện tại phải được server xác định là `managed`.
-5. Phiên phải hoàn tất xác thực MFA tăng cường **không quá 10 phút trước thời điểm duyệt**.
-6. Trạng thái vận hành phải xác nhận rõ ràng rằng **không có lệnh đóng băng phê duyệt**.
+1. The user must be active and hold the `invoice:approve` permission **in the invoice's tenant**.
+2. The invoice must be in `pending` status, and the approver **must not be the creator** of the invoice.
+3. Approvals are allowed only from **09:00 to before 18:00, Monday–Friday**, in the `Asia/Ho_Chi_Minh` time zone.
+4. The current network channel must be determined by the server as `managed`.
+5. The session must have completed step-up MFA verification **no more than 10 minutes before the approval time**.
+6. Operational state must explicitly confirm that **no approval freeze is active**.
 
-Đây là **chính sách minh họa** để thấy cách Environment tham gia quyết định. Giờ làm việc, điều kiện mạng và thời hạn MFA cần được điều chỉnh theo nghiệp vụ và mô hình rủi ro của hệ thống thực tế.
+This is an **illustrative policy** showing how Environment participates in decisions. Business hours, network requirements, and MFA lifetimes should be tuned to the business rules and threat model of the real system.
 
-| Yêu cầu của Lan (đều có permission `invoice:approve`) | Điều kiện khác nhau | Quyết định |
+| Lan's Request (all holding `invoice:approve`) | Varying Condition | Decision |
 | --- | --- | --- |
-| 10:30 thứ Ba, mạng quản lý, MFA cách 3 phút, không đóng băng, hóa đơn `pending` cùng tenant do Minh tạo | Đáp ứng tất cả | **ALLOW** |
-| 20:30 thứ Ba, các yếu tố khác đạt | Ngoài giờ được duyệt | **DENY** |
-| 10:30 thứ Ba, đang dùng mạng `external` | Mức tin cậy mạng không đạt | **DENY** |
-| 10:30, mạng quản lý, MFA cách 20 phút | MFA đã quá thời hạn | **DENY** |
-| 10:30, không xác định được trạng thái đóng băng | Thiếu dữ liệu bắt buộc | **DENY** |
-| 10:30, mọi điều kiện môi trường đạt, nhưng hóa đơn thuộc `T2` | Sai ranh giới tenant (thuộc tính chủ thể/tài nguyên) | **DENY** |
-| 10:30, mọi điều kiện môi trường đạt, nhưng hóa đơn do chính Lan tạo | Vi phạm tách biệt nhiệm vụ | **DENY** |
+| Tuesday 10:30, managed network, MFA 3 minutes ago, no freeze, `pending` invoice in same tenant created by Minh | All conditions satisfied | **ALLOW** |
+| Tuesday 20:30, all other factors satisfied | Outside approval hours | **DENY** |
+| Tuesday 10:30, using `external` network | Network assurance insufficient | **DENY** |
+| 10:30, managed network, MFA 20 minutes ago | MFA expired | **DENY** |
+| 10:30, freeze status cannot be determined | Missing required data | **DENY** |
+| 10:30, all environmental conditions satisfied, but invoice belongs to `T2` | Tenant boundary mismatch (subject/resource attribute) | **DENY** |
+| 10:30, all environmental conditions satisfied, but invoice was created by Lan herself | Separation of duties violation | **DENY** |
 
-Ví dụ thể hiện chính xác vai trò của Environment: **permission vẫn giữ nguyên**, còn kết quả thay đổi theo thời gian, kênh truy cập, trạng thái phiên và vận hành. Đồng thời, Environment **không thay thế** các kiểm tra quyền theo đối tượng và tenant.
+This example demonstrates the exact role of Environment: **the permission remains unchanged**, while the outcome changes with time, access channel, session state, and operational status. At the same time, Environment **does not replace** object-level and tenant-boundary checks.
 
-## 5. Viết policy kết hợp RBAC và ABAC
+## 5. Writing Policies Combining RBAC and ABAC
 
-RBAC có thể gán permission `invoice:approve` cho role `approver` trong tenant. ABAC bổ sung điều kiện theo tài nguyên và Environment:
+RBAC can assign the `invoice:approve` permission to the `approver` role within a tenant. ABAC adds conditions on resource and Environment:
 
 ```text
 ALLOW invoice:approve WHEN
@@ -125,13 +125,13 @@ ALLOW invoice:approve WHEN
 OTHERWISE DENY
 ```
 
-Trong policy này, các điều kiện kết hợp bằng phép **AND**: một điều kiện bắt buộc không đạt thì không cho phép. Nếu thuộc tính môi trường không có hoặc không được xác minh, giá trị cần được xử lý là **UNKNOWN** và thường dẫn đến **DENY** đối với thao tác nhạy cảm, thay vì mặc nhiên coi là trạng thái an toàn.
+In this policy, conditions are combined using **AND**: if any required condition fails, access is not granted. If an environment attribute is absent or unverified, its value must be treated as **UNKNOWN** and should normally result in **DENY** for sensitive operations, rather than defaulting to a safe state.
 
-**Không nên biến mọi vấn đề thành role mới.** Tạo các role như `approver-office-hours`, `approver-mfa`, `approver-vpn` dễ làm số role tăng không kiểm soát và gây khó khi các điều kiện thay đổi. Dùng role/permission để quản lý **năng lực được cấp**, còn Environment để quản lý **điều kiện áp dụng tại thời điểm truy cập**.
+**Do not turn every condition into a new role.** Creating roles like `approver-office-hours`, `approver-mfa`, and `approver-vpn` causes role explosion and makes changes painful. Use roles/permissions to manage **granted capabilities**, and Environment to manage **conditions enforced at access time**.
 
-## 6. Thực thi tại server bằng TypeScript
+## 6. Server-Side Enforcement in TypeScript
 
-Ví dụ sau thể hiện hàm quyết định có thể kiểm thử độc lập. Giả định server đã xác minh `subject` từ phiên, đã tải `invoice` từ cơ sở dữ liệu và đã dựng `environment` từ **nguồn tin cậy**, không lấy nguyên vẹn các thuộc tính này từ body/header tùy ý của client.
+The following example shows an independently testable decision function. It assumes the server has already verified `subject` from the session, loaded `invoice` from the database, and constructed `environment` from **trusted sources**, rather than taking these attributes directly from arbitrary client request bodies or headers.
 
 ```ts
 type Subject = {
@@ -149,10 +149,10 @@ type Invoice = {
 };
 
 type Environment = {
-  nowUtc: Date; // Server lấy từ đồng hồ tin cậy
+  nowUtc: Date; // Server reads from a trusted clock
   networkAssurance: "managed" | "external" | "unknown";
-  mfaVerifiedAtUtc: Date | null; // Đã xác minh từ phiên/IdP
-  approvalFreeze: boolean | null; // null = không xác định
+  mfaVerifiedAtUtc: Date | null; // Verified from session/IdP
+  approvalFreeze: boolean | null; // null = unknown
 };
 
 type Decision =
@@ -206,7 +206,7 @@ function authorizeInvoiceApproval(
 }
 ```
 
-Ví dụ sử dụng:
+Usage example:
 
 ```ts
 const lan: Subject = {
@@ -219,7 +219,7 @@ const invoice: Invoice = {
 };
 
 const env: Environment = {
-  nowUtc: new Date("2026-11-24T03:30:00Z"), // 10:30 tại Việt Nam, thứ Ba
+  nowUtc: new Date("2026-11-24T03:30:00Z"), // 10:30 in Vietnam, Tuesday
   networkAssurance: "managed",
   mfaVerifiedAtUtc: new Date("2026-11-24T03:27:00Z"),
   approvalFreeze: false,
@@ -235,64 +235,64 @@ authorizeInvoiceApproval(lan, invoice, {
 // { effect: "DENY", reason: "MFA_EXPIRED_OR_INVALID" }
 ```
 
-Ví dụ chủ động dùng múi giờ IANA `Asia/Ho_Chi_Minh` thay vì giả định mọi người dùng đều ở UTC. Phân tích theo **giờ địa phương của policy** vẫn dựa trên dấu thời gian UTC từ server; nếu hệ thống phục vụ nhiều khu vực, cần chọn múi giờ theo chính sách được quản lý chính thức. Khi cần kiểm tra từng phút/giây, ngày nghỉ lễ hoặc lịch làm việc đặc biệt, nên dùng dịch vụ lịch hoặc thư viện thời gian phù hợp; hàm trên chỉ hiện thực hóa chính sách minh họa theo giờ nguyên.
+This example intentionally uses the IANA time zone `Asia/Ho_Chi_Minh` instead of assuming all users are in UTC. Evaluating against **the policy's local time** still starts from a server UTC timestamp; if the system serves multiple regions, the time zone must be selected according to an officially governed policy. When minute/second precision, public holidays, or custom schedules are needed, use a calendar service or a proper date-time library; the function above only implements the illustrative whole-hour policy.
 
-### Dựng Environment đúng chỗ
+### Building Environment in the Right Place
 
-Trong xử lý API, dữ liệu Environment có thể được dựng theo một luồng như sau:
+During API handling, Environment data can be assembled in a flow like this:
 
 ```text
-1. Xác thực request -> principal từ token/session đã được xác minh.
-2. Tải resource theo ID với giới hạn tenant từ principal.
-3. Lấy thời gian hiện tại từ server.
-4. Lấy mức tin cậy mạng từ gateway/proxy được cấu hình tin cậy.
-5. Lấy thời điểm MFA gần nhất từ phiên/IdP đã kiểm chứng.
-6. Lấy trạng thái đóng băng từ nguồn chính sách vận hành.
-7. Gọi authorizeInvoiceApproval(...).
-8. Nếu ALLOW, thực thi thao tác với bảo vệ giao dịch phù hợp;
-   nếu DENY, từ chối và ghi audit.
+1. Authenticate request -> principal from verified token/session.
+2. Load resource by ID scoped to the principal's tenant.
+3. Read current time from the server.
+4. Read network assurance from a trusted gateway/proxy configuration.
+5. Read latest MFA timestamp from verified session/IdP.
+6. Read freeze state from the operational policy source.
+7. Call authorizeInvoiceApproval(...).
+8. If ALLOW, execute the operation with appropriate transaction protection;
+   if DENY, reject and write an audit entry.
 ```
 
-Client có thể gửi yêu cầu và một số bằng chứng đã được ký/xác minh, nhưng **không được tự quyết định** `networkAssurance = managed`, `approvalFreeze = false`, hoặc `mfaVerifiedAtUtc = now`. Tương tự, không tin `tenantId` và `role` tự khai trong request. Nếu không truy vấn được dữ liệu quan trọng, điểm kiểm tra quyền nên trả **DENY** hoặc lỗi không cho thực thi tùy giao thức; không tự suy diễn là `false`, `trusted` hay “đã đủ MFA”.
+A client may send requests and certain signed/verified evidence, but **must never self-assert** `networkAssurance = managed`, `approvalFreeze = false`, or `mfaVerifiedAtUtc = now`. Likewise, do not trust client-asserted `tenantId` or `role` in the request. If critical data cannot be retrieved, the enforcement point should return **DENY** or an error blocking execution depending on the protocol; never infer `false`, `trusted`, or “MFA satisfied”.
 
-**Lưu ý về tính đồng thời:** quyết định `ALLOW` có thể trở nên lỗi thời nếu hóa đơn bị duyệt bởi luồng khác, tài khoản bị thu hồi quyền hoặc chính sách đóng băng thay đổi trước khi ghi. Với thao tác ghi, nên dùng transaction, cập nhật có điều kiện `status = pending`, kiểm tra phiên bản và tái đánh giá các điều kiện bắt buộc ở ranh giới thực thi phù hợp. Việc tách hàm policy khỏi handler làm kiểm thử dễ hơn nhưng **không tự giải quyết** vấn đề race condition.
+**Concurrency note:** an `ALLOW` decision can become stale if the invoice is approved by another flow, the account's permissions are revoked, or the freeze policy changes before the write commits. For write operations, use transactions, conditional updates (`status = pending`), version checks, and re-evaluate required conditions at the appropriate execution boundary. Extracting the policy function from the handler makes testing easier, but **does not by itself solve** race conditions.
 
-## 7. Độ tin cậy, tính mới và lỗi của thuộc tính môi trường
+## 7. Trustworthiness, Freshness, and Failures of Environment Attributes
 
-Một giá trị Environment chỉ có ích khi biết **nó có đúng, còn hiệu lực và được ai xác nhận**.
+An Environment value is only useful when we know **it is accurate, still valid, and attested by whom**.
 
-### 7.1. Không tin dữ liệu client tự khai
+### 7.1. Do Not Trust Client-Asserted Data
 
-Ví dụ không an toàn:
+Unsafe example:
 
 ```ts
-// KHÔNG AN TOÀN: client tự khai các điều kiện cấp quyền.
+// UNSAFE: client self-asserts authorization conditions.
 const trusted = req.body.networkAssurance === "managed";
 const inWorkingHours = req.body.localHour >= 9 && req.body.localHour < 18;
 if (trusted && inWorkingHours) approveInvoice();
 ```
 
-Kẻ gọi API có thể sửa body, giả IP hoặc gửi header thời gian tùy ý. Quyết định phải dựa trên **nguồn do server tin cậy và kiểm chứng**. Với reverse proxy, chỉ đọc header chuyển tiếp khi đường đi qua proxy tin cậy và cấu hình loại bỏ header giả do client đưa vào. **IP hoặc vị trí địa lý đơn lẻ không xác thực danh tính/thiết bị** và không nên là cơ sở duy nhất cho quyền quan trọng.
+An API caller can tamper with the body, spoof IP headers, or send arbitrary time headers. Decisions must rely on **server-trusted and verified sources**. With reverse proxies, read forwarded headers only when traffic arrives through a trusted proxy configured to strip client-injected spoofed headers. **An IP address or geolocation alone does not authenticate identity or device** and should not serve as the sole basis for critical permissions.
 
-### 7.2. Xác định thời hạn hiệu lực và cách xử lý UNKNOWN
+### 7.2. Define Validity Windows and Handle UNKNOWN
 
-Một số nguyên tắc:
+Key principles:
 
-- **Thời gian:** đồng bộ đồng hồ server, lưu dấu thời gian chuẩn UTC, đánh giá trong múi giờ policy; kiểm thử đúng các mốc `09:00`, `18:00` và bước qua ngày.
-- **MFA:** phân biệt MFA được cấu hình sẵn với MFA thực sự đã hoàn tất trong phiên; từ chối mốc thời gian tương lai hoặc ngoài cửa sổ hiệu lực, xử lý trường hợp phiên bị thu hồi.
-- **Tín hiệu mạng/thiết bị:** gắn mức tin cậy với nguồn xác minh; có trạng thái `unknown`, không biến thông tin thiếu thành “tin cậy”.
-- **Đóng băng/khẩn cấp:** nếu dịch vụ trạng thái không phản hồi, không được coi “chưa nhận thông báo” là “không có lệnh đóng băng”.
-- **Bộ nhớ đệm:** chính sách phải quy định TTL, invalidation và các hành động cần kiểm tra lại theo thời điểm. Một kết quả authorization đã cache không mặc nhiên áp dụng cho lượt truy cập mới.
+- **Time:** synchronize server clocks, store timestamps in UTC, evaluate in the policy's time zone; test exact boundaries such as `09:00`, `18:00`, and day rollovers.
+- **MFA:** distinguish MFA configured on an account from MFA actually completed in the current session; reject future timestamps or timestamps outside the validity window, and handle session revocation.
+- **Network/device signals:** bind assurance levels to their verification source; include an `unknown` state and never turn missing information into “trusted”.
+- **Freeze/emergency state:** if the status service does not respond, do not treat “no notification received” as “no freeze active”.
+- **Caching:** policy must define TTL, invalidation, and actions requiring point-in-time re-evaluation. A cached authorization decision does not automatically apply to subsequent requests.
 
-**Fail closed / deny by default** thích hợp cho các kiểm tra bảo mật bắt buộc. Trong một hệ thống lớn, thiếu dữ liệu cũng có thể trả về kết quả nội bộ **INDETERMINATE/ERROR** để phân biệt lỗi đánh giá với vi phạm chính sách; điều kiện quan trọng là **không thực thi hành động** khi chưa có quyết định cho phép hợp lệ.
+**Fail closed / deny by default** is appropriate for mandatory security checks. In larger systems, missing data may also return an internal **INDETERMINATE/ERROR** outcome to distinguish evaluation failures from policy violations; the critical requirement is **never executing the action** without a valid allow decision.
 
-### 7.3. Chính sách linh hoạt nhưng cần quản trị
+### 7.3. Flexible Policies Still Need Governance
 
-Cửa sổ thời gian, thời hạn MFA và mức tin cậy mạng nên được mô tả thành policy có phiên bản, chủ thể sở hữu và quy trình thay đổi. Không nên sao chép các điều kiện khác nhau vào nhiều endpoint vì sẽ dẫn đến phân quyền không nhất quán. Đối với đường truy cập khẩn cấp (**break-glass**), nếu nghiệp vụ thực sự cần, phải xây dựng **chính sách riêng** với phạm vi hẹp, thời hạn ngắn, xác thực mạnh và audit/cảnh báo; không bỏ qua Environment bằng cách sửa dữ liệu đầu vào cho phù hợp.
+Time windows, MFA lifetimes, and network assurance levels should be expressed as versioned policies with clear ownership and a change-review process. Avoid duplicating varying conditions across multiple endpoints, which causes inconsistent authorization. For emergency access (**break-glass**), if genuinely required by business operations, build a **dedicated policy** with narrow scope, short lifetime, strong authentication, and auditing/alerting; never bypass Environment checks by fabricating input values to make them pass.
 
-## 8. Kiểm toán quyết định có Environment
+## 8. Auditing Decisions Involving Environment
 
-Khi ghi nhận quyết định, nên lưu **đủ thông tin để giải thích** vì sao yêu cầu được phép hoặc từ chối, đồng thời tránh ghi bí mật phiên, token và dữ liệu cá nhân không cần thiết. Ví dụ:
+When recording decisions, store **enough context to explain** why a request was allowed or denied, while avoiding session secrets, tokens, and unnecessary personal data. Example:
 
 ```json
 {
@@ -312,42 +312,42 @@ Khi ghi nhận quyết định, nên lưu **đủ thông tin để giải thích
 }
 ```
 
-Trong môi trường sản xuất, event audit nên được tạo từ **đầu vào đã xác minh của server**, có kiểm soát quyền đọc và thời gian lưu trữ. Không phải mọi lần từ chối đều cần log đầy đủ thông tin nhạy cảm; log nên đáp ứng mục tiêu điều tra, phát hiện truy cập bất thường và tuân thủ chính sách bảo vệ dữ liệu.
+In production, audit events should be generated from **server-verified inputs**, with access controls and retention policies. Not every denial needs to log full sensitive details; logs should support investigation, anomaly detection, and compliance with data protection policies.
 
-## 9. Kiểm thử quyết định theo Environment
+## 9. Testing Environment-Aware Decisions
 
-Để kiểm thử, cố định chủ thể `lan`, hóa đơn `INV-17` ở trạng thái `pending`, cùng tenant `T1`, do người khác tạo, và có permission `invoice:approve`. Thay đổi **một điều kiện** mỗi lần, rồi kiểm thử kết hợp các điều kiện:
+To test, fix the subject `lan`, invoice `INV-17` in `pending` status, same tenant `T1`, created by someone else, with permission `invoice:approve`. Vary **one condition** at a time, then test combinations of conditions:
 
-| Ca kiểm thử | Điều kiện thay đổi | Kỳ vọng |
+| Test Case | Changed Condition | Expected Outcome |
 | --- | --- | --- |
-| Đường đi được phép | 10:30 thứ Ba, `managed`, MFA cách 3 phút, không đóng băng | `ALLOW` |
-| Trước giờ mở | 08:59 thứ Ba | `DENY` |
-| Đúng giờ mở | 09:00 thứ Ba | `ALLOW` nếu các điều kiện khác đạt |
-| Đúng giờ đóng | 18:00 thứ Ba | `DENY` |
-| Cuối tuần | 10:30 Chủ nhật | `DENY` |
-| Ngoài mạng được xác minh | `external` | `DENY` |
-| Không biết trạng thái mạng | `unknown` | `DENY` |
-| Chưa hoàn tất MFA | `mfaVerifiedAtUtc = null` | `DENY` |
-| MFA vừa đủ hạn | MFA cách đúng 10 phút | `ALLOW` nếu các điều kiện khác đạt |
-| MFA quá hạn | MFA cách 10 phút 1 giây | `DENY` |
-| Timestamp MFA bất hợp lý | Thời điểm MFA ở tương lai so với server | `DENY` |
-| Trạng thái đóng băng | `approvalFreeze = true` | `DENY` |
-| Không lấy được trạng thái đóng băng | `approvalFreeze = null` | `DENY` |
-| Quyền bị thu hồi | Không còn `invoice:approve` | `DENY` dù Environment đạt |
-| Sai tenant hoặc tự duyệt | Tài nguyên ở tenant khác hoặc `createdBy = lan` | `DENY` dù Environment đạt |
+| Allowed path | Tuesday 10:30, `managed`, MFA 3 minutes ago, no freeze | `ALLOW` |
+| Before opening hour | Tuesday 08:59 | `DENY` |
+| Exact opening hour | Tuesday 09:00 | `ALLOW` if other conditions pass |
+| Exact closing hour | Tuesday 18:00 | `DENY` |
+| Weekend | Sunday 10:30 | `DENY` |
+| Outside verified network | `external` | `DENY` |
+| Unknown network state | `unknown` | `DENY` |
+| MFA not completed | `mfaVerifiedAtUtc = null` | `DENY` |
+| MFA at exact limit | MFA exactly 10 minutes ago | `ALLOW` if other conditions pass |
+| MFA expired | MFA 10 minutes 1 second ago | `DENY` |
+| Invalid MFA timestamp | MFA timestamp in the future relative to server | `DENY` |
+| Freeze active | `approvalFreeze = true` | `DENY` |
+| Freeze status unavailable | `approvalFreeze = null` | `DENY` |
+| Permission revoked | No longer holds `invoice:approve` | `DENY` even if Environment passes |
+| Wrong tenant or self-approval | Resource in another tenant or `createdBy = lan` | `DENY` even if Environment passes |
 
-Ngoài unit test hàm policy, **integration test** cần gọi endpoint thật để kiểm tra rằng mọi đường vào đều dựng Environment từ nguồn tin cậy. Hãy thử giả mạo header `X-Forwarded-For`, gửi `networkAssurance: "managed"` trong request body, sửa timestamp MFA từ client hoặc gọi API trực tiếp khi UI ẩn nút. Kỳ vọng server vẫn từ chối nếu điều kiện xác minh thực sự không đạt.
+Beyond policy unit tests, **integration tests** must hit real endpoints to verify that every entry point constructs Environment from trusted sources. Attempt spoofing the `X-Forwarded-For` header, sending `networkAssurance: "managed"` in the request body, modifying the MFA timestamp from the client, or calling the API directly when the UI hides the button. The server must still deny whenever verified conditions are not genuinely satisfied.
 
-### Bài tập áp dụng
+### Applied Exercise
 
-Lan có role `approver` ở `T1`. Lúc 10:00 thứ Ba, Lan có phiên MFA hợp lệ và dùng mạng quản lý, nhưng hệ thống đang đóng băng duyệt. Lúc 10:10, lệnh đóng băng được gỡ, nhưng MFA gần nhất của Lan đã cách 13 phút. Đến 10:11, Lan thực hiện MFA mới và gửi lại yêu cầu cho hóa đơn đang chờ duyệt do Minh tạo. Theo chính sách ở mục 4, hệ thống nên trả kết quả gì cho từng lượt?
+Lan holds the `approver` role in `T1`. At 10:00 Tuesday, Lan has a valid MFA session and is on a managed network, but the system has an approval freeze active. At 10:10, the freeze is lifted, but Lan's most recent MFA is now 13 minutes old. At 10:11, Lan completes a fresh MFA and re-submits the request for a pending invoice created by Minh. Under the policy in Section 4, what should the system return for each attempt?
 
-**Đáp án:** Lượt 10:00 **DENY** do đóng băng; lượt 10:10 **DENY** do MFA quá hạn; lượt 10:11 **ALLOW** nếu các điều kiện khác vẫn đúng. Quyền `invoice:approve` không đổi trong cả ba lượt, nhưng **Environment thay đổi theo thời gian**.
+**Answer:** 10:00 attempt **DENY** due to approval freeze; 10:10 attempt **DENY** due to expired MFA; 10:11 attempt **ALLOW** provided other conditions still hold. The `invoice:approve` permission did not change across all three attempts, yet **Environment changed over time**.
 
-## 10. Ghi nhớ
+## 10. Key Takeaways
 
-- **Environment** là các điều kiện **tại thời điểm yêu cầu**, như thời gian, trạng thái phiên, kênh kết nối, rủi ro và trạng thái vận hành.
-- **Subject, action, resource, environment** cùng tham gia quyết định authorization theo policy. Environment không thay thế permission, quyền theo đối tượng hay ranh giới tenant.
-- **RBAC** cấp bộ quyền nền; **ABAC** có thể áp điều kiện Environment để giới hạn khi nào quyền đó được thực hiện.
-- Dữ liệu Environment dùng để cho phép truy cập phải được **server kiểm chứng**, có nguồn, độ tin cậy và thời hạn hiệu lực rõ ràng.
-- Với điều kiện bảo mật bắt buộc, **UNKNOWN không được mặc nhiên xem là an toàn**. Hãy thực thi quyết định ở server, kiểm thử mốc thời gian và tín hiệu bị giả mạo, ghi audit phù hợp và quản lý phiên bản policy.
+- **Environment** consists of **request-time** conditions such as time, session state, connection channel, risk, and operational status.
+- **Subject, action, resource, environment** together drive authorization decisions under a policy. Environment does not replace permissions, object-level checks, or tenant boundaries.
+- **RBAC** grants baseline capabilities; **ABAC** can apply Environment conditions to constrain when those capabilities may be exercised.
+- Environment data used to grant access must be **server-verified**, with explicit provenance, trust level, and validity windows.
+- For mandatory security conditions, **UNKNOWN must never be treated as safe**. Enforce decisions server-side, test time boundaries and spoofed signals, audit appropriately, and version your policies.

@@ -1,156 +1,156 @@
-# Accessible document capture — Thu nhận giấy tờ có khả năng tiếp cận
+# Accessible document capture
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and scope
 
-Trong module `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, khôi phục tài khoản là quá trình giúp người dùng lấy lại quyền truy cập khi mất mật khẩu, MFA, passkey hoặc thiết bị xác thực. Một số trường hợp cần xác minh danh tính bằng giấy tờ. Khi đó, giao diện thu nhận giấy tờ phải cho phép người dùng hoàn thành bằng bàn phím, trình đọc màn hình, thao tác cảm ứng hoặc phương thức hỗ trợ phù hợp.
+In the `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY` module, account recovery is the process that helps users regain access when they lose their password, MFA, passkey, or authentication device. Some cases require identity verification via documents. When that occurs, the document capture UI must allow users to complete it via keyboard, screen reader, touch interaction, or an appropriate assisted method.
 
-**Accessible document capture** là thiết kế toàn bộ bước chuẩn bị, chụp hoặc chọn tệp, kiểm tra chất lượng, gửi và nhận phản hồi sao cho người có nhu cầu tiếp cận khác nhau có thể sử dụng. Chỉ thêm nút “Tải giấy tờ” chưa giải quyết được việc người dùng không nhìn thấy khung camera, không giữ được thiết bị ổn định hoặc không thể hoàn thành trước bộ đếm thời gian.
+**Accessible document capture** covers designing the entire process—preparation, taking a photo or choosing a file, quality checking, submitting, and receiving feedback—so people with diverse accessibility needs can use it. Simply adding an "Upload document" button does not solve problems for users who cannot see the camera frame, cannot hold a device steady, or cannot finish before a countdown expires.
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-- Xác định khi nào giấy tờ có ích cho khôi phục tài khoản và khi nào thu thập giấy tờ không đủ cơ sở.
-- Thiết kế đường đi thay thế cho người không thể sử dụng camera hoặc một thao tác xác minh cụ thể.
-- Tách lỗi thu nhận, lỗi chất lượng, kết quả xác minh và quyết định khôi phục.
-- Kết hợp khả năng tiếp cận với quyền upload giới hạn, bảo vệ dữ liệu và kiểm soát phiên.
+- Determine when documents are useful for account recovery and when collecting documents lacks sufficient basis.
+- Design alternative paths for users who cannot use a camera or a specific verification gesture.
+- Separate capture errors, quality errors, verification results, and recovery decisions.
+- Combine accessibility with scoped upload permissions, data protection, and session controls.
 
-Bài tập trung vào giấy tờ phục vụ khôi phục tài khoản. Selfie, đối sánh khuôn mặt hoặc kiểm tra hiện diện, nếu có, là những bước xác minh riêng cần đánh giá độc lập; chúng không tự nhiên trở nên tiếp cận được chỉ vì phần tải giấy tờ hoạt động tốt.
+This lesson focuses on documents used for account recovery. Selfies, face matching, or liveness checks, if present, are separate verification steps requiring independent evaluation; they do not automatically become accessible just because document upload works well.
 
-## 2. Trước khi yêu cầu giấy tờ: cần chứng minh điều gì?
+## 2. Before requesting a document: what must be proven?
 
-Giả sử một người báo mất điện thoại chứa ứng dụng MFA. Họ vẫn còn một passkey trên máy tính đã đăng ký hoặc mã khôi phục chưa dùng. Một thiết kế hợp lý nên đánh giá các phương án đó trước khi yêu cầu ảnh căn cước.
+Suppose someone reports losing the phone containing their MFA app. They still have a passkey on a registered computer or unused recovery codes. A sound design should evaluate those options before asking for an ID photo.
 
-Giấy tờ là dữ liệu nhạy cảm, đồng thời tạo thêm yêu cầu về thiết bị và kỹ năng. Vì vậy, hệ thống cần trả lời ba câu hỏi:
+Documents are sensitive data and also introduce device and skill requirements. Therefore, the system needs to answer three questions:
 
-1. Có căn cứ nào liên kết danh tính trên giấy tờ với tài khoản đang yêu cầu khôi phục?
-2. Bằng chứng này đóng góp gì cho quyết định, bên cạnh khả năng kiểm soát kênh liên lạc và các tín hiệu rủi ro?
-3. Người không thể dùng cách thu nhận mặc định có phương án nào đạt mức bảo đảm cần thiết?
+1. Is there any basis linking the identity on the document to the account requesting recovery?
+2. What does this evidence contribute to the decision alongside communication channel control and risk signals?
+3. What option reaching the required assurance level exists for someone who cannot use the default capture method?
 
-Ví dụ, nếu tài khoản được tạo bằng biệt danh và chưa từng xác minh tên thật, ảnh một giấy tờ hợp lệ không đủ để chứng minh quyền sở hữu tài khoản đó. Tên giống thông tin công khai cũng không giải quyết được vấn đề này.
+For example, if an account was created under a pseudonym and never verified a real name, a photo of a valid document is insufficient to prove ownership of that account. A name matching public profile info does not solve this issue either.
 
-Cần phân biệt:
+Distinguish between:
 
-| Kết quả | Điều có thể kết luận | Điều chưa thể kết luận |
+| Result | What can be concluded | What cannot yet be concluded |
 |---|---|---|
-| Tệp tải lên thành công | Máy chủ đã nhận một tệp trong hồ sơ được phép | Giấy tờ thật hoặc người gửi là chủ tài khoản |
-| Chất lượng đạt yêu cầu | Ảnh đủ dùng cho bước xử lý tiếp theo | Nội dung đúng hoặc không bị chỉnh sửa |
-| Giấy tờ qua kiểm tra | Bằng chứng đáp ứng các kiểm tra đã áp dụng | Một mình bằng chứng đủ để bỏ MFA |
-| Hồ sơ được phê duyệt | Chính sách khôi phục cho phép bước tiếp theo | Mọi phiên cũ và thiết bị cũ đều còn đáng tin |
+| File uploaded successfully | The server received a file for a permitted case | The document is genuine or the sender is the account owner |
+| Quality meets requirements | The image is usable for the next processing step | The content is accurate or unaltered |
+| Document passed checks | The evidence met the applied checks | This evidence alone suffices to bypass MFA |
+| Case approved | Recovery policy permits the next step | All old sessions and old devices remain trustworthy |
 
-Nguyên tắc thiết kế của bài là: thay đổi cách người dùng cung cấp bằng chứng phải đi cùng đánh giá mức bảo đảm của cách mới. Nhu cầu hỗ trợ không phải dấu hiệu gian lận, và hỗ trợ cũng không phải quyền bỏ qua kiểm tra danh tính.
+The design principle of this lesson is: changing how users supply evidence must go hand in hand with assessing the assurance level of the new method. A need for assistance is not a sign of fraud, and assistance is not permission to skip identity checks.
 
-## 3. Những rào cản cần nhận diện
+## 3. Barriers to identify
 
-Không nên đồng nhất accessibility với việc “đọc được chữ”. Thu nhận giấy tờ kết hợp đọc hướng dẫn, điều khiển thiết bị, thao tác vật lý và xử lý thông báo.
+Accessibility should not be equated with "text is readable." Document capture combines reading instructions, operating a device, physical manipulation, and handling notifications.
 
-| Tình huống sử dụng | Rào cản thường gặp | Cách thiết kế đề xuất |
+| Usage scenario | Common barrier | Recommended design approach |
 |---|---|---|
-| Người dùng trình đọc màn hình | Khung căn chỉnh chỉ thể hiện bằng hình | Hướng dẫn bằng chữ và trạng thái có thể được công bố |
-| Người có thị lực thấp | Chữ nhỏ, nút chìm vào nền, hướng dẫn mất khi phóng to | Bố cục co giãn, tương phản phù hợp, focus dễ nhận biết |
-| Người run tay hoặc hạn chế vận động | Phải giữ máy đúng vị trí rồi chạm nút nhỏ | Cho dùng ảnh quét, giá đỡ và nút chụp dễ thao tác |
-| Người điều khiển bằng bàn phím hoặc switch | Crop hoặc xoay ảnh chỉ có kéo thả | Có nút xoay và lựa chọn thay ảnh; không bắt buộc kéo thả |
-| Người gặp khó khăn nhận thức | Nhiều yêu cầu cùng lúc, lỗi mơ hồ | Chia bước, ngôn ngữ cụ thể, giữ hướng dẫn cạnh thao tác |
-| Người không nghe được âm báo | Chỉ dùng tiếng bíp để báo đã chụp | Có trạng thái bằng chữ tương ứng |
-| Người có thiết bị cũ hoặc mạng yếu | Chỉ cho camera trực tiếp, phải tải lại toàn bộ | Có tải tệp và phục hồi thao tác theo chính sách |
-| Người dùng máy công cộng | Ảnh được lưu lại hoặc hồ sơ tự mở khi quay lại | Giảm dấu vết cục bộ và yêu cầu quyền truy cập phù hợp |
+| Screen reader user | Alignment frame shown only visually | Text instructions and announceable status |
+| Low-vision user | Small text, low-contrast buttons, instructions lost when zoomed | Responsive layout, adequate contrast, clearly visible focus |
+| User with hand tremors or motor limitations | Must hold device steady in exact position and tap a small button | Allow scanned images, device stands, and easy-to-activate shutter buttons |
+| Keyboard or switch control user | Cropping or rotating images only via drag-and-drop | Provide rotate buttons and file replacement options; never require drag-and-drop |
+| User with cognitive difficulties | Multiple simultaneous demands, vague errors | Break into steps, concrete language, keep instructions beside controls |
+| User who cannot hear audio cues | Using only a beep to signal photo capture | Provide equivalent text status |
+| User with older device or poor network | Live camera only, must re-upload everything from scratch | Allow file upload and resume interaction per policy |
+| User on a public computer | Photos saved locally or case reopens automatically upon return | Minimize local traces and enforce appropriate access controls |
 
-Bảng này phục vụ thiết kế đường đi, không phải danh sách thuộc tính để suy đoán khuyết tật. Không cần yêu cầu người dùng khai báo chẩn đoán y tế để được chọn “Tải tệp có sẵn”.
+This table serves path design, not as a list of attributes for inferring disability. Users should not have to disclose a medical diagnosis to select "Upload existing file."
 
-## 4. Một hành trình thu nhận có thể sử dụng được
+## 4. A usable capture journey
 
-### 4.1. Giải thích trước khi mở camera
+### 4.1. Explain before opening the camera
 
-Trước khi yêu cầu quyền camera hoặc chọn tệp, màn hình nên cho biết:
+Before requesting camera permission or file selection, the screen should explain:
 
-- Vì sao hồ sơ này cần giấy tờ và giấy tờ sẽ được dùng ở bước nào.
-- Loại giấy tờ, mặt giấy tờ hoặc trang nào được chấp nhận.
-- Định dạng và giới hạn kích thước mà hệ thống thực sự hỗ trợ.
-- Cách chọn phương thức khác hoặc yêu cầu hỗ trợ.
-- Thông tin về bên xử lý, thời hạn lưu giữ và cách hủy hồ sơ theo chính sách áp dụng.
+- Why this case requires a document and at which step it will be used.
+- Which document types, sides, or pages are accepted.
+- Formats and size limits the system actually supports.
+- How to choose another method or request assistance.
+- Information on processors, retention periods, and how to cancel the case per applicable policy.
 
-Không yêu cầu mặt sau “cho đủ bộ” nếu quy trình chỉ cần mặt trước. Nếu cho phép che một số thông tin không cần thiết, phải nói rõ phần nào được che và phần nào phải giữ; không để người dùng tự đoán rồi bị từ chối sau khi đã gửi.
+Do not demand the back side "just to be complete" if the workflow only needs the front side. If redacting unnecessary details is permitted, state clearly which parts may be covered and which must remain visible; do not leave users guessing and then reject after submission.
 
-Thông tin riêng tư có thể trình bày theo lớp: phần giải thích ngắn cạnh thao tác và liên kết đến nội dung đầy đủ. Liên kết không được là cách duy nhất để biết hệ thống đang yêu cầu dữ liệu gì.
+Privacy information can be presented in layers: a short explanation next to the control and a link to full details. A link must not be the only way to find out what data the system is requesting.
 
-### 4.2. Cung cấp lựa chọn trước khi người dùng thất bại
+### 4.2. Provide choices before the user fails
 
-Có thể cung cấp “Chụp bằng camera”, “Chọn ảnh hoặc bản quét” và “Tôi cần cách xác minh khác”. Mỗi lựa chọn chỉ xuất hiện khi backend và quy trình nghiệp vụ có hỗ trợ.
+You can provide "Take photo with camera," "Choose photo or scan," and "I need another verification method." Each option should appear only when the backend and business workflow support it.
 
-Cho phép ảnh có sẵn là một quyết định về bằng chứng, không chỉ là cải tiến giao diện. Nếu chính sách yêu cầu thu nhận trực tiếp để đáp ứng mục tiêu chống phát lại cụ thể, bản quét cũ không tự động tương đương. Khi đó cần một đường đi thay thế được thẩm định, chẳng hạn phiên hỗ trợ có kiểm soát hoặc bằng chứng khác đã được chính sách chấp nhận.
+Allowing existing images is an evidence decision, not just a UI improvement. If policy requires live capture to meet specific anti-replay goals, an old scan is not automatically equivalent. In that case, an evaluated alternative path is needed, such as a controlled assisted session or another policy-accepted form of evidence.
 
-Người dùng không nên phải chụp thất bại nhiều lần mới nhìn thấy lựa chọn hỗ trợ. Các lỗi căn chỉnh liên tiếp có thể cho thấy cách tương tác không phù hợp, chứ không chứng minh người đang thao tác có ý đồ xấu.
+Users should not have to fail capture multiple times before seeing assistance options. Repeated alignment failures may indicate an unsuitable interaction method rather than malicious intent from the user.
 
-### 4.3. Chia bước theo quyết định của người dùng
+### 4.3. Break steps around user decisions
 
-Một hành trình ví dụ:
+An example journey:
 
-1. Chọn phương án khôi phục và nhận hồ sơ có quyền hạn giới hạn.
-2. Đọc yêu cầu giấy tờ; chọn cách thu nhận.
-3. Cung cấp đúng mặt hoặc trang được yêu cầu.
-4. Xem lại, thay ảnh hoặc yêu cầu hỗ trợ.
-5. Chủ động xác nhận gửi.
-6. Nhận xác nhận đã tiếp nhận và cách theo dõi.
-7. Chờ quyết định xác minh; sau đó thực hiện bước khôi phục được phép.
+1. Select a recovery option and receive a case with limited permissions.
+2. Read document requirements; choose capture method.
+3. Provide the required side or page.
+4. Review, replace image, or request assistance.
+5. Explicitly confirm submission.
+6. Receive submission acknowledgment and tracking instructions.
+7. Wait for verification decision; then execute permitted recovery step.
 
-Trạng thái “Bước 2/4: Cung cấp mặt trước” giúp định hướng, nhưng không nên hứa số bước cố định nếu hồ sơ có thể cần đánh giá bổ sung. Có thể nói rõ “Có thể cần thêm một bước kiểm tra tùy kết quả”.
+A status like "Step 2 of 4: Provide front side" helps orientation, though you should not promise a fixed step count if the case may need additional review. You can clarify: "An extra review step may be needed depending on results."
 
-## 5. Hướng dẫn chụp và phản hồi chất lượng
+## 5. Capture instructions and quality feedback
 
-Hướng dẫn cần mô tả hành động có thể thực hiện:
+Instructions should describe actionable steps:
 
-> Đặt giấy tờ trên mặt phẳng. Đưa toàn bộ bốn góc vào ảnh. Tránh ánh sáng phản chiếu che phần chữ. Bạn có thể chọn ảnh có sẵn nếu khó giữ camera ổn định.
+> Place the document on a flat surface. Keep all four corners inside the image. Avoid glare covering the text. You can choose an existing image if holding the camera steady is difficult.
 
-Nếu dùng hình minh họa, cung cấp nội dung chữ tương đương cho yêu cầu chính. Không đặt một đoạn hướng dẫn dài bên trong ảnh rồi dùng alt ngắn “Hướng dẫn chụp”.
+If using illustrations, provide text equivalents for key requirements. Do not place a long paragraph of instructions inside an image with short alt text like "Capture guide."
 
-Phản hồi nên phân biệt mức độ và bước tiếp theo:
+Feedback should distinguish severity and next steps:
 
-| Phản hồi khó sử dụng | Phản hồi đề xuất |
+| Hard-to-use feedback | Recommended feedback |
 |---|---|
-| “Ảnh không hợp lệ” | “Ảnh bị cắt mất mép dưới. Hãy chụp lại toàn bộ giấy tờ hoặc chọn ảnh khác.” |
-| “Quality score: 0.31” | “Phần chữ chưa đủ rõ để xử lý. Hãy thử đặt máy trên điểm tựa.” |
-| Viền đỏ, không có chữ | “Có ánh sáng phản chiếu ở giữa ảnh. Thử đổi góc chiếu sáng.” |
-| “OCR failed” | “Hệ thống chưa đọc được ảnh. Bạn có thể thay ảnh hoặc chọn bước hỗ trợ.” |
-| “Lỗi” sau khi upload | “Chưa xác nhận được máy chủ đã nhận tệp. Hãy kiểm tra trạng thái trước khi gửi lại.” |
+| "Invalid image" | "Bottom edge of the document is cut off. Retake with the entire document visible or choose another image." |
+| "Quality score: 0.31" | "Text is not clear enough to process. Try resting the device on a support." |
+| Red border, no text | "Glare detected in the center of the image. Try changing the lighting angle." |
+| "OCR failed" | "The system could not read the image. You can replace the image or choose an assistance step." |
+| "Error" after upload | "Could not confirm the server received the file. Check status before resubmitting." |
 
-Đây là lỗi thu nhận mà người dùng có thể sửa. Những kết luận chống gian lận khác cần phản hồi theo chính sách để tránh lộ tiêu chí kiểm tra hoặc thông tin của tài khoản.
+These are capture errors the user can fix. Other anti-fraud conclusions require policy-aligned responses to avoid exposing check criteria or account information.
 
-Một số điểm triển khai quan trọng:
+Key implementation points:
 
-- Có nút chụp chủ động; tự chụp, nếu được cung cấp, cần tránh tạo tình huống người dùng không biết ảnh đã được lấy.
-- Cho xem lại và thay ảnh trước khi gửi. Nếu SDK gửi ảnh để đánh giá ngay khi chụp, giải thích điều đó trước thao tác.
-- Với hướng dẫn camera liên tục, công bố thay đổi có ý nghĩa, không đọc lại hàng chục lần mỗi giây.
-- Bổ sung chữ cho tín hiệu màu, âm thanh hoặc rung. Người dùng có thể cần tắt âm thanh ở nơi công cộng.
-- Nếu có xoay hoặc cắt ảnh, cung cấp thao tác bằng nút hoặc bàn phím tương đương; không ép người dùng vẽ chính xác khung bằng chuột.
-- Không tự động làm đẹp hoặc tăng nét theo cách có thể làm biến đổi đặc điểm cần kiểm tra. Bước xử lý ảnh phải được đánh giá với pipeline xác minh.
+- Provide an explicit capture button; auto-capture, if offered, must avoid leaving users unaware that a photo was taken.
+- Allow reviewing and replacing the image before submitting. If an SDK uploads images for evaluation immediately upon capture, explain that before the action.
+- For continuous camera guidance, announce meaningful changes rather than speaking dozens of times per second.
+- Supplement color, sound, or vibration cues with text. Users may need sound muted in public places.
+- If rotating or cropping is offered, provide equivalent button or keyboard controls; do not force users to draw an exact frame with a mouse.
+- Do not automatically beautify or sharpen images in ways that alter features requiring inspection. Image processing steps must be evaluated alongside the verification pipeline.
 
-OCR chỉ tạo dữ liệu trích xuất, có thể sai với dấu tiếng Việt, ký tự gần giống hoặc giấy tờ bị mờ. Nếu cần người dùng kiểm tra trường trích xuất, cho họ đọc và sửa theo quy trình. Sửa dữ liệu nhập không được biến thành việc hệ thống coi nội dung sửa là bằng chứng đã được xác thực.
+OCR only produces extracted data and can misread Vietnamese diacritics, look-alike characters, or blurry documents. If users need to check extracted fields, let them read and edit them per workflow. Editing extracted input must not make the system treat the edited content as already-verified evidence.
 
-## 6. Ví dụ giao diện HTML có ngữ nghĩa rõ ràng
+## 6. Example HTML interface with clear semantics
 
-Ví dụ sau minh họa bước **chọn tệp và xác nhận gửi** cho một hồ sơ đã được phép sử dụng phương thức này. Giới hạn 8 MiB là cấu hình minh họa, cần đồng bộ với máy chủ.
+The example below illustrates the **file selection and submit confirmation** step for a case already permitted to use this method. The 8 MiB limit is an illustrative configuration that must stay synchronized with the server.
 
 ```html
 <section aria-labelledby="capture-title">
-  <h1 id="capture-title">Cung cấp mặt trước giấy tờ</h1>
+  <h1 id="capture-title">Provide front side of document</h1>
 
   <p id="capture-purpose">
-    Tệp được dùng để xét yêu cầu khôi phục của bạn.
-    Gửi tệp chưa đồng nghĩa yêu cầu đã được phê duyệt.
+    The file is used to review your recovery request.
+    Submitting a file does not mean the request has been approved.
   </p>
 
   <form action="/recovery/document-capture"
         method="post"
         enctype="multipart/form-data">
-    <!-- Máy chủ chèn giá trị bảo vệ CSRF phù hợp với phiên hiện tại. -->
+    <!-- Server inserts CSRF protection value bound to the current session. -->
 
     <fieldset>
-      <legend>Chọn tệp mặt trước</legend>
+      <legend>Select front-side file</legend>
 
       <p id="file-help">
-        Chấp nhận JPEG, PNG hoặc PDF, tối đa 8 MiB.
-        Cần thấy toàn bộ giấy tờ và đọc được phần chữ.
+        Accepts JPEG, PNG, or PDF, up to 8 MiB.
+        The full document must be visible and text must be readable.
       </p>
 
-      <label for="document-file">Ảnh hoặc bản quét mặt trước</label>
+      <label for="document-file">Front-side photo or scan</label>
       <input id="document-file"
              name="document"
              type="file"
@@ -163,206 +163,206 @@ Ví dụ sau minh họa bước **chọn tệp và xác nhận gửi** cho một
 
     <p id="upload-status" role="status" aria-atomic="true"></p>
 
-    <button type="submit">Gửi tệp để xét hồ sơ</button>
+    <button type="submit">Submit file for case review</button>
 
     <p>
       <a href="/recovery/alternative">
-        Tôi cần cách cung cấp bằng chứng khác
+        I need another way to provide evidence
       </a>
     </p>
   </form>
 </section>
 ```
 
-Input file có nhãn được liên kết trực tiếp. Hướng dẫn hiển thị trước thao tác; nút gửi diễn đạt đúng ý nghĩa nghiệp vụ. `accept` hỗ trợ lựa chọn tệp trên giao diện, không phải kiểm tra bảo mật. Khả năng mở camera từ bộ chọn tệp phụ thuộc thiết bị và trình duyệt; ví dụ này không bảo đảm có chế độ chụp trực tiếp.
+The file input has a directly associated label. Instructions appear before the control; the submit button expresses the actual business meaning. `accept` assists file selection in the UI and is not a security check. Whether the file picker can open a camera depends on the device and browser; this example does not guarantee live capture mode.
 
-Các URL là đường dẫn minh họa. Máy chủ phải lấy hồ sơ và quyền thao tác từ ngữ cảnh đã được xác thực hoặc phiên khôi phục giới hạn, kiểm tra CSRF khi phù hợp và xử lý lỗi. Đoạn HTML không triển khai những phần đó, cũng chưa triển khai thông báo tải lên bất đồng bộ.
+The URLs are illustrative paths. The server must obtain the case and operation permissions from an authenticated context or limited recovery session, validate CSRF when appropriate, and handle errors. This HTML snippet does not implement those parts, nor does it implement asynchronous upload announcements.
 
-Khi bổ sung JavaScript hoặc phản hồi từ máy chủ, cần giữ một giao ước rõ:
+When adding JavaScript or server responses, maintain a clear contract:
 
-- Lỗi của tệp được ghi vào `document-error`, bỏ `hidden` và đặt `aria-invalid="true"` trên input.
-- Khi lỗi đã được xử lý, xóa trạng thái invalid và cập nhật thông báo tương ứng.
-- Thành công hoặc chuyển bước phải có nội dung chữ; không chỉ thay biểu tượng.
-- Khi gửi bất đồng bộ, cập nhật vùng status tại các mốc như bắt đầu gửi và đã tiếp nhận. Không cần công bố từng phần trăm.
-- Với nhiều lỗi sau submit, có thể tạo phần tổng hợp với liên kết tới các trường; lựa chọn thông báo và quản lý focus cần được thử bằng công nghệ trợ năng.
+- File errors are written to `document-error`, `hidden` is removed, and `aria-invalid="true"` is set on the input.
+- When the error is resolved, clear the invalid state and update announcements accordingly.
+- Success or step transitions must have text content; do not change icons alone.
+- When uploading asynchronously, update the status region at milestones such as upload started and received. Announcing every single percentage point is unnecessary.
+- For multiple errors after submission, you can build a summary linking to fields; announcement choices and focus management must be tested with assistive technologies.
 
-W3C WAI hướng dẫn thông báo kết quả, mô tả lỗi và cách sửa, đồng thời liên kết lỗi với trường liên quan. Các kỹ thuật thông báo nên được chọn phù hợp cách trang cập nhật, thay vì áp dụng mọi kiểu cảnh báo cùng lúc. Xem [User Notifications](https://www.w3.org/WAI/tutorials/forms/notifications/).
+W3C WAI guides announcing results, describing errors and fixes, and linking errors to related fields. Notification techniques should be chosen to fit how the page updates, rather than applying every alert style simultaneously. See [User Notifications](https://www.w3.org/WAI/tutorials/forms/notifications/).
 
-Cần kiểm tra thực tế rằng style của sản phẩm không che focus, cắt mất nhãn hoặc khiến nội dung tràn khi phóng to. Một ví dụ HTML có ngữ nghĩa tốt vẫn có thể bị làm hỏng bởi CSS hoặc component bọc ngoài.
+Verify in practice that product styling does not obscure focus, clip labels, or cause content overflow when zoomed. Well-structured semantic HTML can still be broken by CSS or wrapper components.
 
-## 7. Thời gian hoàn thành và quyền truy cập ngắn hạn
+## 7. Completion time and short-lived access grants
 
-Người dùng có thể cần thời gian lấy giấy tờ, nhờ hỗ trợ đặt camera hoặc đọc hướng dẫn bằng trình đọc màn hình. Nếu quyền upload hết hạn quá sớm, việc chụp lại nhiều lần làm tăng áp lực và có thể khiến họ chuyển sang gửi ảnh qua kênh không phù hợp.
+Users may need time to fetch a document, get help positioning a camera, or read instructions with a screen reader. If upload authorization expires too early, repeated capture attempts increase pressure and may drive them to send photos over inappropriate channels.
 
-Thiết kế nên tách ba khái niệm:
+Designs should separate three concepts:
 
-| Loại thời gian | Mục đích | Cách xử lý đề xuất |
+| Time type | Purpose | Recommended handling |
 |---|---|---|
-| Thời gian thao tác trên màn hình | Cho người dùng đọc, chọn và xem lại | Hạn chế việc bắt đầu lại chỉ vì thao tác chậm |
-| Hạn của quyền upload | Giới hạn khả năng sử dụng credential upload | Cấp lại sau kiểm tra ngữ cảnh và chính sách |
-| Thời hạn hồ sơ | Giới hạn vòng đời yêu cầu khôi phục | Có thông báo, đường đi tiếp tục hoặc khởi tạo lại an toàn |
+| On-screen interaction time | Let users read, select, and review | Avoid restarting from scratch simply due to slow interaction |
+| Upload grant lifetime | Limit usability of upload credentials | Re-issue after context and policy checks |
+| Case lifetime | Limit lifecycle of the recovery request | Provide notices and safe continuation or re-initialization paths |
 
-Không giả định mọi timeout “vì bảo mật” đều được miễn yêu cầu accessibility. WCAG 2.2 SC 2.2.1 nêu các phương án tắt, điều chỉnh hoặc gia hạn giới hạn thời gian và các ngoại lệ cụ thể; phương án gia hạn có yêu cầu định lượng về cảnh báo và số lần. Cần đánh giá chính tiêu chí, không coi một nút “Thêm thời gian” là đủ để tuyên bố đáp ứng. Xem [Timing Adjustable](https://www.w3.org/WAI/WCAG22/Understanding/timing-adjustable.html).
+Do not assume every timeout "for security" is exempt from accessibility requirements. WCAG 2.2 SC 2.2.1 outlines options to turn off, adjust, or extend time limits and specific exceptions; the extension option has quantitative requirements for warnings and repetitions. Evaluate the criterion itself rather than treating an "Add time" button as sufficient to claim compliance. See [Timing Adjustable](https://www.w3.org/WAI/WCAG22/Understanding/timing-adjustable.html).
 
-Một cách thiết kế ứng dụng:
+One application design approach:
 
-1. Cho chuẩn bị và xem lại ảnh trước khi cấp quyền gửi có hạn ngắn.
-2. Khi người dùng xác nhận gửi, máy chủ đánh giá phiên khôi phục và cấp quyền cho đúng thao tác.
-3. Nếu quyền hết hạn, giữ trạng thái giao diện trong phạm vi an toàn và hướng dẫn cấp lại; không âm thầm đổi sang credential không hết hạn.
-4. Việc cấp lại tuân thủ hạn hồ sơ, giới hạn lạm dụng và các kiểm tra hiện hành.
-5. Khi phiên không còn hợp lệ, giải thích bước cần làm tiếp theo và tránh hiển thị lại giấy tờ cho người không có quyền.
+1. Allow preparing and reviewing the image before issuing a short-lived upload grant.
+2. When the user confirms submission, the server evaluates the recovery session and grants permission for that specific operation.
+3. If the grant expires, preserve UI state within safe bounds and guide re-issuance; do not silently switch to non-expiring credentials.
+4. Re-issuance complies with case limits, abuse limits, and active checks.
+5. When the session is no longer valid, explain the next required step and avoid redisplaying documents to unauthorized parties.
 
-Nếu giữ ảnh trong bộ nhớ trình duyệt để người dùng thử lại, cần nói rõ hành vi và giải phóng khi hủy hoặc rời luồng theo thiết kế. Không mặc định lưu ảnh giấy tờ vào localStorage, cơ sở dữ liệu cục bộ hay cache của ứng dụng để giải quyết timeout.
+If keeping the image in browser memory so users can retry, state that behavior clearly and release it upon cancellation or leaving the flow per design. Do not store document images in `localStorage`, local databases, or application caches by default to work around timeouts.
 
-## 8. Mô hình trạng thái: gửi thành công chưa phải khôi phục thành công
+## 8. State model: upload success is not recovery success
 
-Sơ đồ sau là một mô hình minh họa cho dịch vụ. Mỗi chuyển trạng thái phải được backend kiểm tra; giao diện chỉ phản ánh kết quả.
+The following diagram is an illustrative model for the service. Every state transition must be validated by the backend; the UI only reflects outcomes.
 
 ```mermaid
 stateDiagram-v2
     [*] --> Preparing
-    Preparing --> Received: Có quyền upload và nhận đủ tệp
-    Received --> Processing: Tệp qua cổng kiểm tra
-    Received --> NeedsReplacement: Tệp không dùng được
-    Processing --> NeedsReplacement: Cần ảnh khác
-    NeedsReplacement --> Received: Người dùng gửi lại theo quyền hợp lệ
-    Processing --> UnderReview: Có đủ đầu vào để đánh giá
-    UnderReview --> Approved: Đáp ứng chính sách khôi phục
-    UnderReview --> Declined: Không đáp ứng chính sách
-    Approved --> RecoveryAuthorized: Cấp quyền cho bước khôi phục cụ thể
-    RecoveryAuthorized --> Completed: Hoàn tất bước được phép
-    Preparing --> Cancelled: Hủy hồ sơ
-    UnderReview --> Cancelled: Hủy hồ sơ
+    Preparing --> Received: Valid upload grant and complete file received
+    Received --> Processing: File passed gate checks
+    Received --> NeedsReplacement: File unusable
+    Processing --> NeedsReplacement: Different image needed
+    NeedsReplacement --> Received: User resubmits under valid grant
+    Processing --> UnderReview: Sufficient inputs for evaluation
+    UnderReview --> Approved: Meets recovery policy
+    UnderReview --> Declined: Does not meet policy
+    Approved --> RecoveryAuthorized: Grant permission for specific recovery step
+    RecoveryAuthorized --> Completed: Permitted step completed
+    Preparing --> Cancelled: Case cancelled
+    UnderReview --> Cancelled: Case cancelled
 ```
 
-Mô hình triển khai còn cần xử lý hết hạn, thu hồi và lỗi xử lý nền ở các trạng thái phù hợp. Một callback đến muộn không được làm hồ sơ đã hủy hoặc hết hạn quay lại `Approved`.
+An implementation model must also handle expiration, revocation, and background processing errors in the appropriate states. A late callback must not move a cancelled or expired case back to `Approved`.
 
-Cần tách hai loại phản hồi:
+Separate two types of feedback:
 
-- **Thu nhận:** “Đã nhận tệp, hồ sơ đang được xử lý.”
-- **Quyết định:** “Bạn có thể tiếp tục bước khôi phục” hoặc thông báo không chấp thuận theo chính sách.
+- **Intake:** "File received, case is being processed."
+- **Decision:** "You can continue the recovery step" or a policy-aligned rejection notice.
 
-Người dùng cần biết có phải thao tác nữa hay không, nhưng không cần thấy điểm chống gian lận hoặc toàn bộ tiêu chí nội bộ. Màn hình theo dõi chỉ tiết lộ thông tin tương ứng với quyền của phiên đang dùng.
+Users need to know whether further action is required from them, without seeing anti-fraud scores or all internal criteria. Tracking screens disclose only information corresponding to the active session's permissions.
 
-Khi người dùng bấm gửi lại vì mất mạng, hệ thống nên có cơ chế tránh tạo nhiều bằng chứng hoặc nhiều quyết định cho cùng thao tác. Có thể dùng khóa idempotency gắn với hồ sơ và lần gửi. Khóa này phục vụ chống thực thi trùng, không thay thế xác thực hoặc quyền upload.
+When a user clicks resend due to network loss, the system should have a mechanism to avoid creating multiple evidence records or multiple decisions for the same operation. An idempotency key bound to the case and submission attempt can be used. This key prevents duplicate execution and does not replace authentication or upload authorization.
 
-## 9. Ranh giới bảo mật của bước thu nhận
+## 9. Security boundaries of the capture step
 
-### 9.1. Quyền gửi tệp chỉ cho phép gửi tệp
+### 9.1. File upload permission grants only file upload
 
-Phiên khôi phục là ngữ cảnh hạn chế. Quyền upload cần gắn với hồ sơ, mục đích, loại bằng chứng và trạng thái được phép; không thể dùng nó để xem toàn bộ tài khoản, đổi email hoặc vô hiệu hóa MFA.
+A recovery session is a restricted context. Upload grants should be bound to the case, purpose, evidence type, and permitted state; they cannot be used to view the full account, change email, or disable MFA.
 
-Nếu thiết kế dùng token một lần, máy chủ cần kiểm tra hạn, scope và trạng thái chưa tiêu thụ, rồi xử lý tiêu thụ nguyên tử. Mất phản hồi không nên khiến hệ thống chấp nhận token đã dùng như token mới; có thể trả lại kết quả của thao tác cũ khi ngữ cảnh và cơ chế idempotency hợp lệ.
+If using single-use tokens, the server must check expiration, scope, and unconsumed state, then consume atomically. Lost responses should not lead the system to accept an already-used token as a new one; the previous operation's result can be returned when the context and idempotency mechanism are valid.
 
-Trường hợp dùng URL ký sẵn cũng cần xem đúng khả năng của nền tảng lưu trữ. URL có hạn không mặc nhiên là URL chỉ dùng một lần; yêu cầu một lần phải được thực thi ở lớp thiết kế phù hợp.
+When using presigned URLs, examine the storage platform's actual capabilities. An expiring URL is not inherently a single-use URL; single-use requirements must be enforced at the appropriate design layer.
 
-### 9.2. Tệp vẫn là đầu vào không đáng tin
+### 9.2. Files remain untrusted input
 
-Máy chủ cần giới hạn định dạng và kích thước, kiểm tra kiểu nội dung thực, dùng tên lưu trữ do hệ thống sinh, lưu ở vùng riêng và kiểm soát quyền đọc. Thành phần xử lý ảnh hoặc PDF cần giới hạn tài nguyên và cô lập phù hợp. Kiểm tra chống mã độc, nếu áp dụng, bổ sung chứ không thay thế các lớp kiểm soát khác. Đây là các hướng bảo vệ được mô tả trong [OWASP File Upload Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/File_Upload_Cheat_Sheet.html).
+The server must restrict formats and sizes, verify actual content types, use system-generated storage names, store in isolated areas, and control read permissions. Components processing images or PDFs require resource limits and proper isolation. Malware scanning, where applied, supplements rather than replaces other control layers. These protections are described in the [OWASP File Upload Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/File_Upload_Cheat_Sheet.html).
 
-Với hồ sơ khôi phục, còn cần chú ý mối quan hệ giữa tệp và hồ sơ:
+For recovery cases, also pay attention to the relationship between files and cases:
 
-- Không cho thay tệp đã được duyệt mà vẫn giữ nguyên kết quả duyệt cũ.
-- Mỗi phiên bản bằng chứng cần có định danh nội bộ để quyết định tham chiếu đúng phiên bản.
-- Chỉ chấp nhận callback của nhà cung cấp sau khi xác thực nguồn và kiểm tra hồ sơ, phiên bản, trạng thái.
-- Không tin dữ liệu `qualityPassed` hay `identityVerified` do trình duyệt gửi lên.
-- Không dùng ảnh giấy tờ làm tài nguyên công khai để tiện hiển thị preview.
+- Do not allow replacing an approved file while keeping the old approval result.
+- Each evidence version needs an internal identifier so decisions reference the exact version.
+- Only accept provider callbacks after authenticating the source and verifying the case, version, and state.
+- Do not trust `qualityPassed` or `identityVerified` flags sent by the browser.
+- Do not make document images public resources for convenient preview display.
 
-### 9.3. Bảo vệ nội dung và dấu vết
+### 9.3. Protecting content and traces
 
-Ảnh gốc, bản xem trước, dữ liệu OCR và kết quả đánh giá có thể tồn tại ở nhiều nơi. Thiết kế vòng đời cần xác định nơi nào lưu bản nào, ai được đọc và khi nào được xóa.
+Original images, previews, OCR data, and evaluation results may exist in multiple places. Lifecycle design must specify where each copy lives, who can read it, and when it is deleted.
 
-Với trang thu nhận giấy tờ, nên loại trừ nội dung nhạy cảm khỏi ghi lại phiên sử dụng, analytics và công cụ chẩn đoán không cần thiết. Log nghiệp vụ có thể ghi mã hồ sơ nội bộ, loại sự kiện và mã lỗi; không ghi toàn bộ giấy tờ, token hoặc nội dung OCR.
+On document capture pages, exclude sensitive content from session replay, analytics, and unnecessary diagnostic tools. Business logs can record internal case IDs, event types, and error codes; do not log full documents, tokens, or OCR text.
 
-Nếu cần chuẩn hóa ảnh hoặc xử lý metadata, phải xác định bản nào được dùng cho quyết định và liệu có cần bản gốc trong thời gian xét duyệt. Không tự ý biến đổi bằng chứng rồi bỏ bản cần thiết cho kiểm tra. Đồng thời, việc giữ bản gốc “phòng khi cần” phải có lý do và thời hạn cụ thể.
+If image normalization or metadata stripping is needed, determine which version is used for decisions and whether the original is needed during review. Do not arbitrarily alter evidence and discard the copy needed for inspection. Likewise, retaining originals "just in case" must have a specific rationale and retention limit.
 
-Chính sách xóa cần bao quát cả thumbnail, bản tạm, dữ liệu trích xuất và bản sao tại nhà cung cấp trong phạm vi kiểm soát. Việc hết hạn credential upload không có nghĩa ảnh đã được xóa khỏi nơi lưu trữ.
+Deletion policies must cover thumbnails, temporary files, extracted data, and copies at providers within control. Expiring upload credentials does not mean the image has been deleted from storage.
 
-## 10. Đường đi hỗ trợ có mức bảo đảm phù hợp
+## 10. Assistance paths with appropriate assurance
 
-“Tôi cần trợ giúp” nên mở ra một quy trình rõ ràng: người dùng sẽ làm gì, hỗ trợ qua kênh nào và bằng chứng nào có thể được chấp nhận. Một số trường hợp có thể dùng kênh văn bản, phiên hỗ trợ theo lịch hoặc bằng chứng thay thế đã được phê duyệt.
+"I need help" should open a clear workflow: what the user will do, which channel provides support, and what evidence can be accepted. Some cases can use text channels, scheduled support sessions, or approved alternative evidence.
 
-Không nên coi gọi điện là lựa chọn chung cho mọi người. Người khiếm thính, người khó nói hoặc người đang ở môi trường không riêng tư có thể cần hình thức khác. Tương tự, video trực tiếp không giải quyết mọi khó khăn về camera và thao tác vật lý.
+Voice calls should not be treated as a universal option for everyone. Users who are deaf, have speech difficulties, or are in non-private environments may need other formats. Likewise, live video does not solve all camera and physical manipulation barriers.
 
-Có thể cho người tin cậy hỗ trợ đặt giấy tờ hoặc điều chỉnh máy, nhưng phải giữ ranh giới:
+Trusted companions may help position a document or adjust a device, provided boundaries are maintained:
 
-- Người hỗ trợ không cần biết mật khẩu, mã khôi phục hoặc mã xác thực của chủ tài khoản.
-- Hỗ trợ vật lý không được coi là ủy quyền quản lý tài khoản.
-- Nhân viên xử lý theo hồ sơ và quyền hạn được cấp, không tự bỏ bước vì thấy người dùng gặp khó khăn.
-- Bất kỳ thay đổi nào về phương thức bằng chứng đều có căn cứ chính sách và dấu vết quyết định.
+- Companions do not need to know the account owner's password, recovery codes, or verification codes.
+- Physical assistance must not be treated as account management delegation.
+- Staff process cases according to case records and granted authority, without skipping steps out of sympathy for user difficulties.
+- Any change in evidence method must have a policy basis and decision audit trail.
 
-Nếu một phương thức tự động không thể dùng, đội ngũ cần có cơ chế xem xét thay thế. “Đánh giá thủ công” chỉ có ý nghĩa khi reviewer có tiêu chí, công cụ tiếp cận được và khả năng đưa ra kết quả có kiểm soát; không phải một hộp thư nhận ảnh không giới hạn.
+If an automated method is unusable, the team needs an alternative review mechanism. "Manual review" is only meaningful when reviewers have criteria, accessible tools, and controlled ways to record outcomes—not an unbounded inbox receiving photos.
 
-W3C giải thích SC 3.3.8 bao gồm trường hợp dùng thông tin thay thế để khôi phục tài khoản và yêu cầu đường đi không phụ thuộc vào kiểm tra chức năng nhận thức theo các điều kiện của tiêu chí. Điều này không có nghĩa giấy tờ luôn bắt buộc, cũng không chứng nhận mọi luồng chụp giấy tờ là tiếp cận được. Xem [Accessible Authentication (Minimum)](https://www.w3.org/WAI/WCAG22/Understanding/accessible-authentication-minimum.html).
+W3C explains that SC 3.3.8 includes using alternative information for account recovery and requires paths that do not depend on cognitive function tests under the criterion's conditions. This neither makes documents mandatory nor certifies that every document capture flow is accessible. See [Accessible Authentication (Minimum)](https://www.w3.org/WAI/WCAG22/Understanding/accessible-authentication-minimum.html).
 
-## 11. Tình huống thực tế
+## 11. Real-world scenario
 
-Một người dùng mất điện thoại chứa MFA và không còn mã khôi phục. Tài khoản đã được liên kết với danh tính qua quy trình trước đó. Sau đánh giá ban đầu, hệ thống cho phép mở hồ sơ xác minh bổ sung.
+A user lost their phone containing MFA and has no recovery codes left. Their account was previously linked to a verified identity. After initial evaluation, the system permits opening an additional verification case.
 
-Người dùng có hạn chế vận động nên không thể giữ camera và căn giấy tờ cùng lúc. Thiết kế chỉ có khung tự chụp liên tục báo “Di chuyển vào giữa” khiến họ bị mắc kẹt. Sau vài lần, người dùng có thể nghĩ cần gửi ảnh qua email cho hỗ trợ, làm giấy tờ đi ra khỏi luồng kiểm soát.
+The user has motor impairments and cannot hold a camera steady while aligning the document simultaneously. A design offering only an auto-capture frame repeating "Move to center" leaves them stuck. After several tries, the user may think they should email the photo to support, taking the document outside controlled channels.
 
-Một phương án được thiết kế lại:
+A redesigned approach:
 
-1. Ngay từ đầu, màn hình nêu các cách thu nhận được chính sách cho phép.
-2. Người dùng chọn bản quét từ máy tính thay vì chụp trực tiếp; đây là phương thức đã được phê duyệt cho loại hồ sơ này.
-3. Hệ thống báo lỗi cụ thể khi tệp quá lớn và giữ người dùng ở đúng bước.
-4. Sau khi gửi, màn hình xác nhận tiếp nhận, cho biết hồ sơ đang chờ đánh giá và cách theo dõi.
-5. Bộ phận xét duyệt kiểm tra bằng chứng theo cùng chính sách, bổ sung đánh giá khi cần.
-6. Khi được chấp thuận, dịch vụ cấp quyền riêng cho bước đăng ký lại yếu tố xác thực.
+1. From the outset, the screen states the capture methods permitted by policy.
+2. The user chooses a scan from their computer instead of live capture; this method is already approved for this case type.
+3. The system reports a specific error when the file is too large and keeps the user on the right step.
+4. After submission, the screen confirms receipt, indicates the case is awaiting review, and explains how to track it.
+5. Reviewers inspect the evidence under the same policy, adding review steps when needed.
+6. Upon approval, the service issues a separate grant for the step to re-register authentication factors.
 
-Chọn bản quét không được tính là điểm rủi ro chỉ vì đó là lựa chọn tiếp cận. Tuy nhiên, dịch vụ vẫn có thể đánh giá thuộc tính bằng chứng và bối cảnh của hồ sơ theo mô hình đã được kiểm chứng.
+Choosing a scan is not scored as a risk factor simply because it is an accessibility choice. However, the service can still evaluate evidence properties and case context under a validated model.
 
-Sau phê duyệt, hệ thống còn phải áp dụng chính sách thông báo, thu hồi phiên hoặc yếu tố bị mất, đăng ký phương thức mới và tiêu thụ quyền khôi phục. Hoàn thành thu nhận giấy tờ không tự động thực hiện những việc đó.
+After approval, the system must still apply notification policies, revoke lost sessions or factors, register new methods, and consume the recovery grant. Completing document capture does not automatically perform those actions.
 
-Nếu tài khoản trong ví dụ chưa từng được liên kết với danh tính xác minh, bước 2 không thể tự giải quyết thiếu căn cứ liên kết. Đội ngũ cần phương án bằng chứng khác phù hợp hoặc kết luận không đủ điều kiện khôi phục, thay vì yêu cầu thêm nhiều ảnh giấy tờ.
+If the account in the example had never been linked to a verified identity, step 2 cannot solve the missing link basis on its own. The team needs another appropriate evidence option or must conclude the account is ineligible for recovery, rather than requesting more document photos.
 
-## 12. Những lựa chọn dễ gây lỗi thiết kế
+## 12. Choices prone to design defects
 
-| Lựa chọn | Hệ quả | Hướng điều chỉnh |
+| Choice | Consequence | Corrective direction |
 |---|---|---|
-| Chỉ có camera trực tiếp | Loại trừ người không thể điều khiển camera | Thiết kế phương thức thay thế đáp ứng mục tiêu bằng chứng |
-| Bắt buộc kéo thả để crop | Không thể hoàn thành bằng một số công nghệ trợ năng | Có điều khiển tương đương hoặc thay ảnh |
-| Gộp lỗi OCR với nghi ngờ giả mạo | Người dùng không biết sửa gì, khó đo chất lượng hệ thống | Tách phân loại nội bộ và phản hồi thích hợp |
-| Bắt đầu lại toàn bộ khi credential upload hết hạn | Tăng gánh nặng cho người thao tác chậm | Tách thời gian chuẩn bị và quyền gửi |
-| Lưu ảnh vào cache để “khỏi mất” | Có thể để lại giấy tờ trên thiết bị dùng chung | Thiết kế tiếp tục hồ sơ có kiểm soát |
-| Tự động bỏ MFA ngay sau upload | Tệp được nhận trở thành lối chiếm tài khoản | Chỉ cấp quyền sau quyết định chính sách riêng |
-| Gửi ảnh sang hộp thư hỗ trợ tùy ý | Khó kiểm soát quyền đọc và thời hạn lưu | Dùng kênh hỗ trợ tích hợp với hồ sơ |
-| Thu thêm giấy tờ khi có lỗi thao tác | Tăng thu thập dữ liệu mà chưa tăng căn cứ | Sửa đường thu nhận và đánh giá lại nhu cầu bằng chứng |
+| Live camera only | Excludes users unable to operate a camera | Design alternative methods meeting the evidence goal |
+| Mandatory drag-and-drop to crop | Cannot be completed with some assistive technologies | Provide equivalent controls or image replacement |
+| Conflating OCR errors with suspected forgery | Users do not know what to fix; hard to measure system quality | Separate internal classification and appropriate feedback |
+| Restarting everything when upload credentials expire | Increases burden on slower interactions | Separate preparation time and submission grants |
+| Caching photos "so they aren't lost" | May leave documents on shared devices | Design controlled case resumption |
+| Auto-removing MFA right after upload | Accepted file becomes an account takeover vector | Grant permissions only after a separate policy decision |
+| Sending photos to arbitrary support inboxes | Hard to control read access and retention limits | Use a support channel integrated with the case |
+| Collecting extra documents on interaction errors | Increases data collection without increasing basis | Fix the capture path and re-evaluate evidence needs |
 
-## 13. Tiêu chí nghiệm thu cho một luồng thực tế
+## 13. Acceptance criteria for a real-world flow
 
-Đây là các tình huống kiểm tra sản phẩm, dùng để đánh giá một triển khai cụ thể:
+These are product test scenarios used to evaluate a specific implementation:
 
-| Nhóm | Tình huống | Kết quả cần quan sát |
+| Category | Scenario | Observable outcome required |
 |---|---|---|
-| Bàn phím | Đi hết bước chọn, xem lại, thay và gửi tệp | Không mắc kẹt; thao tác và focus có thể theo dõi |
-| Trình đọc màn hình | Chọn tệp sai định dạng rồi sửa | Biết trường nào lỗi, cách sửa và kết quả mới |
-| Bố cục | Phóng to hoặc dùng màn hình hẹp | Hướng dẫn, nút và thông báo vẫn có thể đọc, thao tác |
-| Camera | Từ chối quyền hoặc không có camera | Có đường đi tiếp theo rõ ràng theo chính sách |
-| Vận động | Không thể thực hiện kéo thả hoặc giữ máy | Có cách tương tác hoặc quy trình thay thế đã được duyệt |
-| Thời gian | Quyền gửi hết hạn trong lúc chuẩn bị | Biết cách tiếp tục; máy chủ vẫn kiểm tra quyền mới |
-| Mạng | Mất phản hồi sau khi gửi | Xác định trạng thái, tránh tạo kết quả trùng |
-| Phân quyền | Dùng credential của hồ sơ A cho hồ sơ B | Máy chủ từ chối |
-| Tính toàn vẹn | Thay bằng chứng sau khi có kết quả | Kết quả cũ không phê duyệt phiên bản mới |
-| Vòng đời | Callback đến sau khi hồ sơ hủy | Hồ sơ không được khôi phục ngoài chính sách |
-| Riêng tư | Kiểm tra telemetry, preview và bản tạm | Không có bản sao không được dự kiến hoặc quyền đọc công khai |
-| Khôi phục | Chỉ hoàn tất upload, chưa có quyết định | Không được đổi yếu tố xác thực hoặc nhận phiên đăng nhập đầy đủ |
+| Keyboard | Complete selecting, reviewing, replacing, and submitting a file | No traps; actions and focus remain trackable |
+| Screen reader | Select an unsupported file format then fix it | Knows which field erred, how to fix it, and the new result |
+| Layout | Zoom in or use a narrow viewport | Instructions, buttons, and messages remain readable and operable |
+| Camera | Permission denied or no camera available | Clear continuation path per policy |
+| Motor | Unable to drag-and-drop or hold device steady | Equivalent interaction or approved alternative workflow exists |
+| Timing | Upload grant expires during preparation | Knows how to continue; server still checks new grant |
+| Network | Response lost after submission | Determines status, avoids duplicate results |
+| Authorization | Use case A's credentials for case B | Server rejects |
+| Integrity | Replace evidence after a result exists | Old result does not approve the new version |
+| Lifecycle | Callback arrives after case is cancelled | Case is not restored outside policy |
+| Privacy | Inspect telemetry, previews, and temporary copies | No unintended copies or public read access |
+| Recovery | Only upload finished, no decision yet | Cannot change authentication factors or receive full login session |
 
-Công cụ kiểm tra tự động có thể phát hiện một số lỗi nhãn hoặc cấu trúc, nhưng không chứng minh rằng người dùng có thể chụp giấy tờ, hiểu phản hồi hay vượt qua một SDK của bên thứ ba. Cần thử các đường đi thực tế bằng công nghệ trợ năng và với người sử dụng phù hợp.
+Automated testing tools can catch some label or structure defects, yet cannot prove users can photograph documents, understand feedback, or get past a third-party SDK. Real paths must be tested with assistive technologies and appropriate users.
 
-Khi theo dõi vận hành, nên tách tỷ lệ lỗi kỹ thuật, lỗi chất lượng ảnh, từ bỏ và kết quả xét duyệt. Có thể so sánh theo phương thức thu nhận hoặc loại thiết bị nếu có căn cứ thu thập phù hợp. Không suy diễn tình trạng khuyết tật từ việc chọn hỗ trợ, và không đưa suy diễn đó vào điểm rủi ro.
+When monitoring operations, separate technical error rates, image quality error rates, abandonment, and review outcomes. You can compare by capture method or device type if appropriate collection bases exist. Do not infer disability status from choosing assistance, and do not feed that inference into risk scores.
 
-## 14. Bài tập áp dụng
+## 14. Applied exercise
 
-Thiết kế một màn hình thu nhận giấy tờ cho người mất toàn bộ thiết bị MFA. Giả định dịch vụ đã có căn cứ liên kết danh tính với tài khoản và chính sách cho phép cả camera lẫn bản quét.
+Design a document capture screen for someone who lost all MFA devices. Assume the service already has an identity link to the account and policy permits both camera capture and scans.
 
-Hãy mô tả:
+Describe:
 
-1. Hướng dẫn trước thao tác và cách người dùng chọn phương thức.
-2. Thông báo cho ba trường hợp: ảnh bị cắt, tệp không được hỗ trợ, chưa xác nhận được kết quả gửi.
-3. Cách hết hạn quyền upload mà không tự động làm mất mọi tiến độ.
-4. Quyền của phiên khôi phục trước và sau quyết định xét duyệt.
-5. Đường đi cho người không thể sử dụng cả hai phương thức thu nhận hiện có.
-6. Cách bảo đảm ảnh được duyệt chính là ảnh mà quyết định khôi phục tham chiếu.
+1. Pre-action instructions and how the user selects a method.
+2. Messages for three cases: cropped image, unsupported file, unconfirmed submission result.
+3. How upload grants expire without automatically losing all progress.
+4. Recovery session permissions before and after the review decision.
+5. A path for someone who cannot use either available capture method.
+6. How to ensure the approved image is the exact image referenced by the recovery decision.
 
-Một lời giải có cơ sở cần cho thấy người dùng có thể tiếp tục bằng phương thức phù hợp, máy chủ vẫn kiểm soát bằng chứng và không cấp quyền đổi yếu tố xác thực chỉ dựa trên việc tải tệp thành công.
+A well-founded solution must show that users can continue via an appropriate method, the server remains in control of evidence, and permission to change authentication factors is never granted solely because a file upload succeeded.

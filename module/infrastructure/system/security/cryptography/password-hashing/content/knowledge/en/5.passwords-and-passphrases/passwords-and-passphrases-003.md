@@ -1,183 +1,183 @@
-# Độ dài tối đa của mật khẩu và passphrase
+# Maximum length of passwords and passphrases
 
-**Chương:** Mật khẩu và passphrase  
-**Chủ đề:** Độ dài tối đa  
-**Phạm vi module:** `SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING` — lưu và xác minh mật khẩu an toàn trước nguy cơ dò đoán ngoại tuyến; phân biệt password hashing với mã hóa; lựa chọn Argon2id, bcrypt, scrypt, PBKDF2, sử dụng salt, điều chỉnh chi phí và bảo vệ luồng đăng nhập.
+**Chapter:** Passwords and passphrases  
+**Topic:** Maximum length  
+**Module scope:** `SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING` — storing and verifying passwords securely against offline guessing threats; distinguishing password hashing from encryption; choosing Argon2id, bcrypt, scrypt, PBKDF2, using salts, tuning costs, and protecting the login flow.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích tại sao ứng dụng cần **chấp nhận mật khẩu và passphrase đủ dài** nhưng vẫn phải có giới hạn tài nguyên hợp lý.
-2. Phân biệt giới hạn theo **ký tự người dùng nhìn thấy**, **Unicode code point**, **UTF-8 byte** và giới hạn nội tại của thư viện hash.
-3. Nhận diện rủi ro **bcrypt thường chỉ xử lý tối đa 72 byte đầu vào**, đặc biệt với mật khẩu Unicode và việc âm thầm cắt chuỗi.
-4. Thiết kế chính sách độ dài đồng nhất từ giao diện, API, khâu chuẩn hóa, password hashing đến kiểm tra lúc đăng nhập.
-5. Áp dụng giới hạn đầu vào để giảm nguy cơ cạn tài nguyên mà không làm yếu khả năng chống đoán mật khẩu trực tuyến hoặc ngoại tuyến.
+1. Explain why applications must **accept sufficiently long passwords and passphrases** while still enforcing reasonable resource limits.
+2. Distinguish limits by **user-perceived characters**, **Unicode code points**, **UTF-8 bytes**, and internal hashing library limits.
+3. Recognize the risk that **bcrypt typically processes at most 72 bytes of input**, especially with Unicode passwords and silent string truncation.
+4. Design a consistent length policy from the UI, API, normalization step, and password hashing through login verification.
+5. Apply input limits to reduce resource exhaustion risk without weakening resistance to online or offline password guessing.
 
-## 1. “Độ dài tối đa” giải quyết vấn đề gì?
+## 1. What problem does "maximum length" solve?
 
-Một mật khẩu là chuỗi bí mật do người dùng cung cấp để chứng minh danh tính. **Passphrase** thường là mật khẩu gồm nhiều từ hoặc một cụm dài, được chọn để dễ nhớ hơn chuỗi ký tự ngẫu nhiên. Trong cả hai trường hợp, ứng dụng không nên đặt trần độ dài quá thấp khiến người dùng không thể dùng trình quản lý mật khẩu, chuỗi bí mật được sinh ngẫu nhiên hoặc passphrase đủ dài.
+A password is a secret string provided by the user to prove identity. A **passphrase** is typically a password consisting of multiple words or a long phrase, chosen to be easier to remember than a random character string. In either case, applications must not set a length ceiling so low that users cannot use password managers, randomly generated secrets, or adequately long passphrases.
 
-Giới hạn tối đa phục vụ **hai mục tiêu cần cân bằng**:
+A maximum limit serves **two goals that must be balanced**:
 
-- **Trải nghiệm và an toàn tài khoản:** không vô cớ từ chối mật khẩu dài. Một giới hạn như 12, 16 hoặc 20 ký tự có thể khiến người dùng phải rút ngắn passphrase hoặc thay đổi mật khẩu do trình quản lý sinh ra.
-- **An toàn vận hành:** không cho phép yêu cầu đăng ký, đăng nhập hoặc đổi mật khẩu chứa chuỗi dài hàng megabyte làm tốn bộ nhớ, CPU, băng thông, tài nguyên chuẩn hóa Unicode, ghi log hoặc thực hiện password KDF.
+- **Usability and account security:** do not arbitrarily reject long passwords. A limit such as 12, 16, or 20 characters can force users to shorten passphrases or alter password-manager-generated passwords.
+- **Operational safety:** do not allow registration, login, or password-change requests carrying megabyte-long strings that consume excessive memory, CPU, bandwidth, Unicode normalization resources, logging, or password KDF work.
 
-Điều này khác với **độ dài tối thiểu**, dùng để ngăn mật khẩu quá ngắn. Một hệ thống có thể yêu cầu tối thiểu phù hợp với phương thức đăng nhập và đồng thời chấp nhận mật khẩu có độ dài tới hàng trăm ký tự. Không nên nhầm câu “chấp nhận tối đa 256 ký tự” với “người dùng nên đặt mật khẩu dài 256 ký tự”.
+This differs from **minimum length**, which prevents overly short passwords. A system can require a minimum suited to its authentication method while accepting passwords hundreds of characters long. Do not confuse "accepts up to 256 characters" with "users should set a 256-character password."
 
-**Mốc tham khảo:** NIST SP 800-63B quy định hệ thống xác minh mật khẩu phải cho phép độ dài tối đa được hỗ trợ **ít nhất 64 ký tự**. Đây là yêu cầu về *khả năng chấp nhận* mật khẩu dài, không phải yêu cầu mọi mật khẩu phải dài 64 ký tự. Trong thực tế có thể chọn giới hạn rộng hơn, ví dụ **256 Unicode code point**, sau khi kiểm tra khả năng đáp ứng của các lớp hệ thống. Số 256 ở đây chỉ là một ví dụ chính sách triển khai, không phải giới hạn bắt buộc của NIST hay của Argon2id.
+**Reference baseline:** NIST SP 800-63B specifies that password verifiers must permit a supported maximum length of **at least 64 characters**. This is a requirement on the verifier's *ability to accept* long passwords, not a requirement that every password be 64 characters long. In practice, a wider limit such as **256 Unicode code points** may be chosen after verifying the capacity of system layers. Here, 256 is purely an implementation policy example, not a mandatory NIST or Argon2id limit.
 
-## 2. Vì sao giới hạn quá ngắn làm giảm bảo mật?
+## 2. Why do overly short limits reduce security?
 
-Giả sử sản phẩm A chỉ chấp nhận tối đa 16 ký tự, còn sản phẩm B chấp nhận 256 ký tự. Một người dùng muốn dùng passphrase gồm nhiều từ ngẫu nhiên và ký tự phân cách có thể bị buộc phải rút ngắn hoặc đặt lại theo một mẫu kém an toàn ở sản phẩm A.
+Suppose product A accepts at most 16 characters, while product B accepts 256 characters. A user wanting to use a passphrase made of multiple random words and separators may be forced to shorten it or switch to a less secure pattern on product A.
 
-Kẻ tấn công dò đoán ngoại tuyến không cần biết mật khẩu gốc: sau khi có bảng hash, họ có thể thử các mật khẩu ứng viên và đối chiếu bằng cùng thuật toán, salt và tham số. Password hashing bằng **Argon2id, scrypt, bcrypt hoặc PBKDF2** làm mỗi phép thử tốn chi phí, nhưng không bảo đảm rằng một mật khẩu dễ đoán sẽ không bị tìm ra. Mật khẩu dài và được tạo ngẫu nhiên giúp tăng số lượng ứng viên cần thử nếu kẻ tấn công không có cách suy đoán tốt hơn.
+An offline guessing attacker does not need to know the original password: once they hold the hash table, they can test candidate passwords using the same algorithm, salt, and parameters. Password hashing with **Argon2id, scrypt, bcrypt, or PBKDF2** makes each guess costly, but does not guarantee a predictable password will not be found. Long, randomly generated passwords expand the candidate space an attacker must search if they have no better guessing strategy.
 
-Tuy vậy, **độ dài không đồng nghĩa độ ngẫu nhiên**:
+However, **length does not equal randomness**:
 
-| Mật khẩu/passphrase minh họa | Vấn đề hoặc lợi thế | Nhận xét |
+| Illustrative password/passphrase | Issue or advantage | Notes |
 | --- | --- | --- |
-| `1234567890123456` | 16 chữ số có quy luật dễ đoán | Đủ dài theo một số chính sách nhưng có thể nằm trong danh sách thử phổ biến |
-| `MatKhauCongTy2026!` | Có cấu trúc theo tên/ngữ cảnh và năm | Dài hơn không đồng nghĩa có entropy cao |
-| Cụm nổi tiếng từ bài hát, câu trích dẫn | Có thể xuất hiện nguyên văn trong từ điển dò đoán | Không nên dùng làm passphrase chỉ vì dễ nhớ |
-| Nhiều từ **được chọn ngẫu nhiên và độc lập** | Khó dự đoán hơn khi chọn từ tập đủ lớn | Phù hợp cho passphrase nếu quy trình sinh thực sự ngẫu nhiên |
-| Chuỗi ngẫu nhiên từ trình quản lý mật khẩu | Khó đoán và dễ dùng mật khẩu riêng cho mỗi dịch vụ | Không nên giới hạn khiến người dùng phải cắt chuỗi |
+| `1234567890123456` | 16 digits with an easily predictable pattern | Long enough under some policies, yet likely in common guessing lists |
+| `MatKhauCongTy2026!` | Structured around a name/context and year | Longer does not mean high entropy |
+| Famous phrase from song lyrics or quotes | May appear verbatim in guessing dictionaries | Should not be used as a passphrase merely for memorability |
+| Multiple **randomly and independently chosen** words | Harder to predict when drawn from a sufficiently large set | Suitable for passphrases if the generation process is genuinely random |
+| Random string from a password manager | Hard to guess and easy to keep unique per service | Should not be restricted in ways that force truncation |
 
-Ví dụ, passphrase `bongden-maytroi-caugiay-lathom` chỉ là **chuỗi minh họa**, không phải mật khẩu khuyến nghị sử dụng thật. Sức mạnh phụ thuộc vào cách các từ được chọn và khả năng dự đoán của kẻ tấn công, không chỉ phụ thuộc vào số từ hoặc số ký tự.
+For example, the passphrase `bongden-maytroi-caugiay-lathom` is purely an **illustrative string**, not a recommended real password. Strength depends on how words are chosen and the attacker's ability to predict them, not solely on word or character count.
 
-## 3. “Một ký tự” nghĩa là gì?
+## 3. What does "one character" mean?
 
-Độ dài mật khẩu dễ sai khi ứng dụng chấp nhận Unicode. Ít nhất có bốn cách đếm khác nhau:
+Password length is prone to bugs when an application accepts Unicode. There are at least four different ways to count:
 
-| Đơn vị | Ý nghĩa | Lưu ý |
+| Unit | Meaning | Notes |
 | --- | --- | --- |
-| **Ký tự người dùng nhìn thấy (grapheme cluster)** | Một đơn vị hiển thị như một chữ có dấu hoặc một emoji kết hợp | Có thể gồm nhiều Unicode code point |
-| **Unicode code point** | Đơn vị mã Unicode, ví dụ `U+1F512` | Python `len(str)` thường đếm theo code point; một grapheme có thể nhiều code point |
-| **UTF-16 code unit** | Đơn vị của chuỗi JavaScript và thuộc tính HTML `maxlength` | Một emoji ngoài BMP thường chiếm hai code unit |
-| **UTF-8 byte** | Số byte thực tế khi mã hóa chuỗi trước khi đưa vào thư viện | ASCII thường 1 byte; nhiều chữ có dấu/emoji dùng nhiều byte |
+| **User-perceived character (grapheme cluster)** | A display unit such as an accented letter or combined emoji | May consist of multiple Unicode code points |
+| **Unicode code point** | A Unicode code unit value, e.g., `U+1F512` | Python `len(str)` counts code points; one grapheme may have multiple code points |
+| **UTF-16 code unit** | String unit in JavaScript and the HTML `maxlength` attribute | An emoji outside the BMP typically takes two code units |
+| **UTF-8 byte** | Actual byte count after encoding before passing to a library | ASCII is typically 1 byte; many accented letters/emoji use multiple bytes |
 
-Ví dụ giả định đầu vào được biểu diễn theo Unicode chuẩn:
+Example assuming input is represented in standard Unicode:
 
-| Giá trị | Code point | UTF-8 byte | Ghi chú |
+| Value | Code points | UTF-8 bytes | Notes |
 | --- | ---: | ---: | --- |
-| `A` | 1 | 1 | Ký tự ASCII |
-| `á` ở dạng dựng sẵn (NFC) | 1 | 2 | Một chữ nhìn thấy |
-| `a` + dấu sắc kết hợp (NFD) | 2 | 3 | Nhìn giống `á` nhưng dữ liệu khác nếu chưa chuẩn hóa |
-| `🔒` | 1 | 4 | Thường được JavaScript biểu diễn bằng hai UTF-16 code unit |
-| `🔒🔒🔒` | 3 | 12 | Ba ký hiệu hiển thị |
+| `A` | 1 | 1 | ASCII character |
+| `á` in precomposed form (NFC) | 1 | 2 | One visible letter |
+| `a` + combining acute accent (NFD) | 2 | 3 | Looks like `á`, but underlying data differs if unnormalized |
+| `🔒` | 1 | 4 | Typically represented in JavaScript as two UTF-16 code units |
+| `🔒🔒🔒` | 3 | 12 | Three visible symbols |
 
-Đây là lý do giới hạn **72 byte** của một số cách triển khai bcrypt không tương đương với **72 ký tự**. Một mật khẩu có thể chỉ khoảng 20–30 ký tự Unicode nhưng đã vượt 72 byte. Ngược lại, chuỗi 72 ký tự ASCII thường có đúng 72 byte nếu không bị biến đổi.
+This is why the **72-byte** limit of some bcrypt implementations is not equivalent to **72 characters**. A password can be only around 20–30 Unicode characters yet exceed 72 bytes. Conversely, a 72-character ASCII string is normally exactly 72 bytes if untransformed.
 
-**Quy tắc triển khai:** ghi rõ chính sách theo đơn vị nào; dùng cùng một cách giải thích khi đăng ký, đổi mật khẩu, đăng nhập và ở mọi client. Nếu dùng giới hạn Unicode code point, tránh chỉ dựa vào `String.length` trong JavaScript vì giá trị đó đếm UTF-16 code unit.
+**Implementation rule:** document explicitly which unit the policy uses; apply the exact same interpretation across registration, password change, login, and all clients. If using a Unicode code-point limit, avoid relying solely on JavaScript `String.length`, since it counts UTF-16 code units.
 
-## 4. Chọn giới hạn tối đa như thế nào?
+## 4. How should you choose a maximum limit?
 
-Một chính sách thực tiễn có thể được xây dựng theo các bước:
+A practical policy can be built in the following steps:
 
-1. **Chấp nhận ít nhất 64 ký tự** theo yêu cầu tham khảo của NIST đối với password verifier. Nếu có thể, chọn mức cao hơn như 128 hoặc 256 Unicode code point để hỗ trợ passphrase dài và mật khẩu do trình quản lý sinh.
-2. **Định nghĩa đơn vị đếm rõ ràng.** Chẳng hạn: “Tối đa 256 Unicode code point sau chuẩn hóa NFC”; đồng thời thiết kế thông báo lỗi đơn giản cho người dùng.
-3. **Xác định kích thước byte thực tế.** UTF-8 có thể cần tối đa 4 byte cho một Unicode code point hợp lệ; nếu chấp nhận 256 code point, giới hạn 1.024 byte sau mã hóa đủ bao phủ mọi giá trị hợp lệ của độ dài đó.
-4. **Giới hạn kích thước request** ở gateway/API để tránh nhận body khổng lồ, nhưng bảo đảm không vô tình từ chối các mật khẩu hợp lệ do JSON encoding và metadata của request.
-5. **Kiểm tra giới hạn thư viện KDF** trước khi áp dụng chính sách. Đặc biệt, quy tắc “chấp nhận 256 ký tự” sẽ không an toàn nếu thư viện bcrypt âm thầm chỉ dùng 72 byte đầu.
-6. **Đo tải với input ở ranh giới chính sách** và giới hạn concurrency của password hashing để giảm rủi ro từ các request được gửi đồng thời.
+1. **Accept at least 64 characters** per the NIST reference requirement for password verifiers. When feasible, choose a higher cap such as 128 or 256 Unicode code points to support long passphrases and manager-generated passwords.
+2. **Define the counting unit clearly.** For instance: "At most 256 Unicode code points after NFC normalization"; simultaneously craft a simple user-facing error message.
+3. **Determine the actual byte size.** UTF-8 can require up to 4 bytes for a valid Unicode code point; if accepting 256 code points, a post-encoding limit of 1,024 bytes covers any valid string of that length.
+4. **Limit request size** at the gateway/API to avoid receiving huge bodies, while ensuring valid passwords are not accidentally rejected due to JSON encoding and request metadata.
+5. **Check KDF library limits** before enforcing the policy. In particular, a "accept 256 characters" rule is unsafe if a bcrypt library silently uses only the first 72 bytes.
+6. **Load-test with boundary inputs** and cap password-hashing concurrency to reduce risk from concurrent requests.
 
-Ví dụ chính sách nội bộ dưới đây có thể dùng làm điểm xuất phát để thảo luận:
+The internal policy example below can serve as a starting point for discussion:
 
 ```text
 Password/passphrase input
-  - tối đa 256 Unicode code point (sau NFC, nếu có NFC)
-  - tối đa 1.024 UTF-8 byte (sau NFC)
-  - từ chối rõ ràng nếu vượt ngưỡng
-  - không tự cắt, trim hoặc chuyển chữ hoa/thường
-  - hỗ trợ copy/paste và password manager
-  - hạn mức HTTP request riêng ở gateway/API
-  - KDF mặc định: Argon2id, điều chỉnh chi phí theo benchmark thực tế
+  - at most 256 Unicode code points (after NFC, if NFC is used)
+  - at most 1,024 UTF-8 bytes (after NFC)
+  - reject explicitly if threshold exceeded
+  - never auto-truncate, trim, or change letter case
+  - support copy/paste and password managers
+  - separate HTTP request limit at gateway/API
+  - default KDF: Argon2id, cost tuned via real benchmarks
 ```
 
-Giới hạn byte trong ví dụ nhất quán với giới hạn 256 code point, do một code point Unicode hợp lệ mã hóa UTF-8 tối đa 4 byte. Nếu tổ chức chọn mức byte **thấp hơn**, cần giải thích rằng một số mật khẩu Unicode có thể bị từ chối dù vẫn nằm trong giới hạn số ký tự. Không để giao diện quảng bá “256 ký tự” trong khi server thực tế chỉ chấp nhận một phần đáng kể của các chuỗi Unicode dài như vậy.
+The byte limit in the example aligns with the 256-code-point limit, because a valid Unicode code point encodes to at most 4 UTF-8 bytes. If an organization chooses a **lower** byte cap, explain that some Unicode passwords may be rejected even within the character limit. Do not let the UI advertise "256 characters" when the server effectively rejects a sizable portion of such long Unicode strings.
 
-## 5. Bcrypt và giới hạn 72 byte: rủi ro âm thầm cắt mật khẩu
+## 5. Bcrypt and the 72-byte limit: the risk of silent password truncation
 
-Nhiều triển khai bcrypt truyền thống **chỉ xem xét tối đa 72 byte đầu của mật khẩu**. Tùy thư viện và phiên bản, đầu vào dài hơn có thể bị từ chối bằng lỗi hoặc bị cắt âm thầm. Không được giả định mọi thư viện bcrypt xử lý đầu vào dài giống nhau.
+Many traditional bcrypt implementations **inspect at most the first 72 bytes of a password**. Depending on library and version, longer inputs may fail with an error or be silently truncated. Never assume all bcrypt libraries handle long inputs identically.
 
-Hậu quả nghiêm trọng của việc cắt âm thầm:
+Serious consequences of silent truncation:
 
-- Khi hai chuỗi chỉ khác nhau ở **phần sau byte thứ 72**, chúng có thể được coi là cùng mật khẩu trong một triển khai bị cắt ở byte 72.
-- Giao diện có thể hiển thị thông báo “Mật khẩu dài 100 ký tự đã lưu thành công” trong khi thực tế phần cuối không tham gia xác minh.
-- Người dùng tưởng bổ sung phần cuối sẽ tăng độ khó đoán, nhưng hệ thống không dùng phần đó.
-- Cắt theo byte có thể rơi vào giữa chuỗi UTF-8 nhiều byte; hành vi phụ thuộc cách thư viện nhận và xử lý dữ liệu.
+- When two strings differ only **after the 72nd byte**, they can be treated as the same password in an implementation that truncates at byte 72.
+- The UI may display "100-character password saved successfully" while the trailing portion never participates in verification.
+- Users assume adding extra characters at the end increases unpredictability, yet the system ignores that part.
+- Byte-level truncation can cut through the middle of a multi-byte UTF-8 sequence; behavior depends on how the library ingests and processes data.
 
-Ví dụ minh họa rủi ro, **không phải mật khẩu để sử dụng thực tế**:
+Example illustrating the risk, **not a password for real use**:
 
 ```text
-P1 = "A" lặp 72 lần + "alpha"
-P2 = "A" lặp 72 lần + "beta"
+P1 = "A" repeated 72 times + "alpha"
+P2 = "A" repeated 72 times + "beta"
 
-Nếu thư viện chỉ xét 72 byte đầu của input:
+If the library only inspects the first 72 bytes of input:
   effective_input(P1) == effective_input(P2)
 
-Nếu thư viện kiểm tra độ dài và từ chối >72 byte:
-  cả hai input phải bị từ chối rõ ràng, không được cho là đã lưu toàn bộ.
+If the library checks length and rejects >72 bytes:
+  both inputs must be rejected explicitly, rather than claiming the full string was saved.
 ```
 
-Tương tự, 20 ký hiệu `🔒` sẽ chiếm khoảng **80 byte UTF-8** dù có 20 Unicode code point. Một chính sách “cho phép 64 ký tự Unicode” có thể đã vượt ngưỡng bcrypt nếu không tính tới byte thực tế.
+Similarly, 20 `🔒` symbols occupy around **80 UTF-8 bytes** despite being 20 Unicode code points. A policy "allowing 64 Unicode characters" can already exceed bcrypt's threshold if actual byte size is ignored.
 
-### Nên làm gì?
+### What should you do?
 
-**Với hệ thống mới:** ưu tiên Argon2id khi nền tảng và thư viện hỗ trợ; scrypt là lựa chọn memory-hard khác. Các thuật toán này vẫn cần giới hạn input và benchmark phù hợp, nhưng tránh ngưỡng đầu vào 72 byte đặc trưng của nhiều triển khai bcrypt.
+**For new systems:** prefer Argon2id when platform and libraries support it; scrypt is another memory-hard choice. These algorithms still need input bounds and proper benchmarking, but avoid the 72-byte input threshold characteristic of many bcrypt implementations.
 
-**Với hệ thống đang dùng bcrypt:** đánh giá phiên bản thư viện và dữ liệu hiện có, kiểm thử đầu vào dài hơn 72 byte. Có thể cần một trong các chiến lược sau:
+**For systems currently using bcrypt:** audit library versions and existing data, and test inputs longer than 72 bytes. One of the following strategies may be needed:
 
-- Chuyển sang Argon2id bằng cơ chế xác minh hash cũ và **rehash sau lần đăng nhập thành công** khi có mật khẩu gốc.
-- Nếu vẫn phải dùng bcrypt, chỉ áp dụng **phương án tiền xử lý được thiết kế và đánh giá phù hợp** với hệ thống, có định dạng hash versioned, xác minh tương thích, xử lý an toàn mọi trường hợp byte/NUL và quản lý bí mật nếu có pepper. Không tùy tiện gọi `bcrypt(SHA256(password))` bằng dữ liệu nhị phân hoặc tự nghĩ ra một công thức.
-- Nếu chưa hỗ trợ được mật khẩu dài theo yêu cầu, coi đó là **giới hạn cần khắc phục**, không tuyên bố hỗ trợ độ dài mà hệ thống thực tế không xác minh đầy đủ.
+- Migrate to Argon2id by verifying legacy hashes and **rehashing upon successful login** when the plaintext password is available.
+- If bcrypt must remain in use, apply only a **properly designed and evaluated preprocessing scheme** for the system, with a versioned hash format, compatible verification, safe handling of all bytes/NUL cases, and secret management if peppering is used. Never arbitrarily run `bcrypt(SHA256(password))` on raw binary data or invent an ad-hoc formula.
+- If long passwords cannot yet be supported as required, treat it as a **limitation to remediate**; do not claim support for lengths the system does not actually verify in full.
 
-Đặc biệt, không “sửa” bằng cách cắt mật khẩu xuống 72 byte trong UI hoặc backend mà vẫn báo đăng ký thành công. Hành vi này khiến người dùng hiểu sai về bí mật đang bảo vệ tài khoản.
+Above all, do not "fix" it by truncating passwords to 72 bytes in the UI or backend while still reporting registration success. That misleads users about the secret protecting their account.
 
-## 6. Password hashing, salt và chi phí tính toán có quan hệ gì với độ dài?
+## 6. How do password hashing, salts, and computational cost relate to length?
 
-Password hashing khác với mã hóa hai chiều:
+Password hashing differs from two-way encryption:
 
-- **Mã hóa** cho phép khôi phục bản rõ khi có khóa thích hợp.
-- **Password hashing** dùng hàm dẫn xuất chuyên dụng tạo bộ xác minh một chiều, thường lưu kèm **salt ngẫu nhiên riêng cho từng mật khẩu** và thông tin thuật toán/chi phí.
+- **Encryption** allows recovering the plaintext when holding the appropriate key.
+- **Password hashing** uses a dedicated derivation function to produce a one-way verifier, usually stored with a **unique random salt per password** and algorithm/cost information.
 
-Khi xác minh, máy chủ chạy ứng viên qua đúng KDF với các tham số và salt liên quan rồi kiểm tra kết quả bằng API của thư viện. Bản ghi hash có thể có độ dài được xác định bởi thuật toán và định dạng lưu, **không phải bằng số ký tự mật khẩu người dùng nhập**.
+At verification, the server runs the candidate through the exact KDF with the associated parameters and salt, then checks the result via the library API. The hash record can have a length determined by the algorithm and storage format, **not by the character count of the user's password**.
 
-Ví dụ, mã lưu Argon2id thường chứa tên thuật toán, phiên bản, tham số bộ nhớ/thời gian/song song, salt và giá trị dẫn xuất. Một passphrase 100 ký tự **không bắt buộc** dẫn đến chuỗi hash dài hơn 10 lần so với mật khẩu 10 ký tự. Do đó không nên đặt một giới hạn tối đa thấp chỉ vì nhầm tưởng phải lưu toàn bộ mật khẩu trong một cột DB.
+For example, an Argon2id stored string typically encodes the algorithm name, version, memory/time/parallelism parameters, salt, and derived output. A 100-character passphrase **does not necessarily** produce a hash string 10 times longer than a 10-character password. Therefore, do not set a low maximum length out of a misconception that the entire password must fit in a DB column.
 
-| Thành phần | Tác động tới brute force | Tác động tới độ dài tối đa |
+| Component | Impact on brute force | Impact on maximum length |
 | --- | --- | --- |
-| Mật khẩu/passphrase khó đoán | Tăng số ứng viên phải thử trong mô hình phù hợp | Chính sách phải cho phép người dùng nhập chuỗi đủ dài |
-| Salt riêng cho mỗi bản ghi | Chống tái sử dụng tính toán trước và làm lộ mật khẩu trùng nhau | Salt không quyết định số ký tự tối đa có thể chấp nhận |
-| Argon2id/scrypt | Tạo chi phí thời gian và bộ nhớ mỗi lần thử | Cần giới hạn tài nguyên, nhưng không có lý do đặt trần thấp như 16 ký tự |
-| bcrypt | Làm chậm mỗi lần thử nhờ work factor | Nhiều triển khai có ngưỡng 72 **byte**, phải xử lý rõ ràng |
-| PBKDF2 | Tăng chi phí theo số vòng lặp | Kiểm tra giới hạn của API, mã hóa đầu vào và thư viện cụ thể |
-| Rate limit/MFA/passkey | Giảm hiệu quả tấn công qua endpoint online | Không thay thế kiểm tra đầy đủ chuỗi mật khẩu và KDF an toàn |
+| Unpredictable password/passphrase | Increases candidates to test under a sound model | Policy must let users enter sufficiently long strings |
+| Unique salt per record | Prevents reusing precomputed work and exposing matching passwords | Salt does not dictate the maximum accepted character count |
+| Argon2id/scrypt | Imposes time and memory cost per attempt | Needs resource caps, yet gives no reason for a low ceiling like 16 characters |
+| bcrypt | Slows each attempt via work factor | Many implementations have a 72-**byte** limit that must be handled explicitly |
+| PBKDF2 | Raises cost via iteration count | Check limits of the specific API, input encoding, and library |
+| Rate limit/MFA/passkeys | Reduces attack effectiveness via online endpoints | Does not replace full password verification and a secure KDF |
 
-**Lưu ý hiệu năng:** thuật toán KDF có chi phí cấu hình tương đối ổn định theo tham số, nhưng tiếp nhận và xử lý chuỗi đầu vào khổng lồ vẫn có thể tốn tài nguyên ở bước giải mã JSON, chuyển Unicode, chuẩn hóa, cấp phát bộ nhớ hoặc truyền qua các lớp hệ thống. Đây là lý do cần **một giới hạn tối đa rộng nhưng hữu hạn** cùng kiểm soát số yêu cầu đồng thời.
+**Performance note:** KDF cost is relatively stable per its configured parameters, yet receiving and handling huge input strings still consumes resources during JSON decoding, Unicode conversion, normalization, memory allocation, and passing across system layers. This is why a **broad yet finite maximum limit** combined with concurrency controls is required.
 
-## 7. Chuẩn hóa Unicode: chính sách phải ổn định giữa đăng ký và đăng nhập
+## 7. Unicode normalization: policy must remain stable between registration and login
 
-Hai chuỗi nhìn giống nhau trên màn hình có thể có biểu diễn Unicode khác nhau. Ví dụ `á` có thể là ký tự dựng sẵn hoặc kết hợp chữ `a` với dấu sắc. Nếu ứng dụng hash chuỗi ở dạng này lúc đăng ký nhưng gửi dạng khác khi đăng nhập, kết quả verify có thể thất bại.
+Two strings that look identical on screen can have different Unicode representations. For example, `á` can be a precomposed character or a combining sequence of `a` plus an acute accent. If the app hashes one form at registration but submits the other at login, verification can fail.
 
-Một phương án là sử dụng **chuẩn hóa NFC** nhất quán trước khi hash và verify. Tuy nhiên, quy tắc này phải được thiết kế theo yêu cầu của sản phẩm và áp dụng **ngay từ đầu** hoặc có kế hoạch tương thích cho credential đã lưu. Không tự ý thay đổi chính sách chuẩn hóa giữa hai phiên bản mà không tính tới người dùng cũ.
+One approach is applying **NFC normalization** consistently before hashing and verifying. However, this rule must be designed to product requirements and applied **from the outset** or accompanied by a compatibility plan for stored credentials. Never arbitrarily change normalization policies between releases without accounting for existing users.
 
-Đặc biệt:
+Specifically:
 
-- Không tự `trim()` khoảng trắng ở đầu/cuối. Khoảng trắng có thể là phần hợp lệ của mật khẩu.
-- Không tự chuyển mọi ký tự về chữ thường hoặc bỏ dấu.
-- Không tự thay đổi Unicode theo kiểu “đơn giản hóa cho tiện”; các phép chuẩn hóa như NFKC có thể làm một số ký tự tương đương theo cách người dùng không mong muốn.
-- Nếu áp dụng NFC, thực hiện **giống hệt** ở các luồng tạo mật khẩu, đổi mật khẩu, đăng nhập, nâng cấp hash và reset mật khẩu.
-- Nếu đang chuyển chính sách cũ sang mới, có thể cần lưu **phiên bản quy tắc xử lý đầu vào** cho từng bộ xác minh, xác minh theo chính sách cũ rồi tạo hash mới sau khi xác minh thành công.
+- Never auto-`trim()` leading or trailing spaces. Spaces can be a valid part of the password.
+- Never automatically lowercase all characters or strip diacritics.
+- Never transform Unicode arbitrarily to "simplify for convenience"; compatibility normalizations like NFKC can collapse distinct characters in ways users do not expect.
+- If applying NFC, perform it **identically** across password creation, change, login, hash upgrade, and password reset flows.
+- When migrating an old policy to a new one, you may need to store an **input-processing rule version** per verifier, verify under the old policy, and generate a new hash once verification succeeds.
 
-Cách đếm độ dài cũng cần được thực hiện trên **giá trị đầu vào đã được xác định sẽ đưa vào password KDF**, vì đó mới là chuỗi mà hệ thống thực sự kiểm tra.
+Length counting must also run on **the exact input value that will be fed to the password KDF**, because that is the string the system actually verifies.
 
-## 8. Ví dụ Python: kiểm tra độ dài trước Argon2id
+## 8. Python example: length checks before Argon2id
 
-Đoạn mã sau minh họa một chính sách **tối đa 256 Unicode code point và 1.024 byte UTF-8 sau chuẩn hóa NFC**. Đây là chính sách ví dụ để hiểu cách bảo vệ đầu vào; giá trị chính thức cần thống nhất với sản phẩm và kiểm thử hiệu năng.
+The snippet below illustrates a policy of **at most 256 Unicode code points and 1,024 UTF-8 bytes after NFC normalization**. This is an illustrative policy showing how to guard inputs; production values must be aligned with product requirements and load testing.
 
 ```python
-# Cài thư viện trong môi trường dự án:
+# Install library in the project environment:
 # python -m pip install argon2-cffi
 
 import unicodedata
@@ -188,7 +188,7 @@ from argon2.exceptions import InvalidHashError, VerificationError
 MAX_CODEPOINTS = 256
 MAX_UTF8_BYTES = 1024
 
-# Các tham số minh họa; benchmark và chọn theo hướng dẫn hiện hành.
+# Illustrative parameters; benchmark and select per current guidance.
 password_hasher = PasswordHasher(
     type=Type.ID,
     time_cost=3,
@@ -200,23 +200,23 @@ password_hasher = PasswordHasher(
 
 def prepare_password(value: str) -> str:
     if not isinstance(value, str):
-        raise ValueError("Mật khẩu không hợp lệ.")
+        raise ValueError("Invalid password.")
 
-    # Giữ nguyên khoảng trắng đầu/cuối; không tự đổi chữ hoa/thường.
+    # Preserve leading/trailing spaces; never alter letter case.
     normalized = unicodedata.normalize("NFC", value)
     utf8_length = len(normalized.encode("utf-8"))
 
     if len(normalized) > MAX_CODEPOINTS:
-        raise ValueError("Mật khẩu vượt quá độ dài cho phép.")
+        raise ValueError("Password exceeds the allowed length.")
 
     if utf8_length > MAX_UTF8_BYTES:
-        raise ValueError("Mật khẩu vượt quá kích thước cho phép.")
+        raise ValueError("Password exceeds the allowed size.")
 
     return normalized
 
 def create_password_hash(raw_password: str) -> str:
     password = prepare_password(raw_password)
-    # Thư viện tạo salt ngẫu nhiên và nhúng tham số vào chuỗi hash.
+    # The library generates a random salt and embeds parameters in the hash string.
     return password_hasher.hash(password)
 
 def verify_password(raw_password: str, stored_hash: str) -> bool:
@@ -227,157 +227,157 @@ def verify_password(raw_password: str, stored_hash: str) -> bool:
         return False
 ```
 
-Các điểm cần xem xét khi đưa ví dụ vào sản phẩm:
+Points to consider when moving this example toward production:
 
-1. **Kiểm tra độ dài tối thiểu** theo chính sách xác thực thực tế trong luồng tạo/đổi mật khẩu; ví dụ chỉ tập trung vào giới hạn tối đa.
-2. **Hạn chế kích thước HTTP body** và giải mã JSON ở gateway/server trước khi cấp phát quá nhiều tài nguyên; hàm trên chỉ kiểm tra khi đã có đối tượng `str`.
-3. **Giới hạn tốc độ và số phép KDF đồng thời** ở endpoint đăng nhập để tránh kẻ tấn công gửi nhiều request hợp lệ nhưng tốn CPU/bộ nhớ.
-4. **Không ghi mật khẩu vào log** kể cả khi bị từ chối vì quá dài.
-5. **Không dùng hàm này nguyên xi để xác minh hash cũ** nếu tài khoản được tạo bằng quy tắc chuẩn hóa hoặc giới hạn độ dài khác; phải có logic tương thích theo phiên bản.
-6. **Dùng API verify của thư viện**, không tự so sánh hai chuỗi hash hoặc cố giải mã hash thành mật khẩu gốc.
+1. **Check minimum length** per the actual authentication policy during creation/change flows; this example focuses only on the upper bound.
+2. **Bound HTTP body size** and JSON decoding at the gateway/server before allocating excessive resources; the function above only checks once a `str` object exists.
+3. **Apply rate limiting and cap concurrent KDF calls** on the login endpoint so attackers cannot send bursts of valid-length requests to exhaust CPU/memory.
+4. **Never log passwords**, even when rejected for being too long.
+5. **Do not apply this function verbatim to verify legacy hashes** if accounts were created under different normalization rules or length bounds; implement versioned compatibility logic.
+6. **Use the library's verify API**, rather than comparing two hash strings manually or attempting to decrypt hashes back to plaintext.
 
-Ví dụ có giới hạn 256 code point nên kiểm soát bộ nhớ/chi phí đầu vào ở mức hữu hạn, trong khi vẫn chấp nhận những passphrase dài vượt đáng kể mốc 64 ký tự.
+With a 256-code-point cap, input memory and processing costs remain bounded while still accepting passphrases well beyond the 64-character mark.
 
-## 9. Giao diện, API, thư viện và DB phải thống nhất
+## 9. UI, API, library, and DB must align
 
-Lỗi độ dài tối đa thường xuất hiện do các tầng áp đặt **giới hạn khác nhau**. Ví dụ UI cho nhập 256 ký tự, API chỉ cho 128 byte, thư viện bcrypt cắt tại 72 byte, còn client mobile chỉ gửi 64 ký tự do một component cũ. Kết quả là mật khẩu có thể được lưu và kiểm tra theo những chuỗi khác nhau.
+Maximum-length bugs often arise when layers enforce **different limits**. For instance, the UI allows 256 characters, the API allows only 128 bytes, bcrypt truncates at 72 bytes, and a mobile client sends only 64 characters due to a legacy widget. As a result, passwords are stored and checked as different strings.
 
 ```mermaid
 flowchart TD
-    A["Người dùng nhập mật khẩu hoặc passphrase"] --> B["UI hỗ trợ paste/autofill; hiển thị chính sách chính xác"]
-    B --> C["Gateway giới hạn request body"]
-    C --> D["API giải mã, chuẩn hóa Unicode nhất quán"]
-    D --> E{"Input nằm trong giới hạn đã công bố?"}
-    E -->|Không| F["Từ chối rõ ràng; không cắt; không ghi secret vào log"]
-    E -->|Có| G["KDF hỗ trợ đầy đủ độ dài này"]
-    G --> H["Lưu hash + salt + tham số; không lưu plaintext"]
-    H --> I["Verify cùng chính sách khi đăng nhập"]
+    A["User enters password or passphrase"] --> B["UI supports paste/autofill; displays accurate policy"]
+    B --> C["Gateway limits request body"]
+    C --> D["API decodes and normalizes Unicode consistently"]
+    D --> E{"Input within published limits?"}
+    E -->|No| F["Reject explicitly; do not truncate; never log secret"]
+    E -->|Yes| G["KDF fully supports this length"]
+    G --> H["Store hash + salt + parameters; never store plaintext"]
+    H --> I["Verify with same policy on login"]
 ```
 
-| Tầng | Việc cần kiểm tra | Lỗi thường gặp |
+| Layer | What to verify | Common mistakes |
 | --- | --- | --- |
-| UI web | Thông điệp độ dài, copy/paste, password manager, Unicode | `maxlength` trong HTML giới hạn theo UTF-16 code unit và có thể từ chối emoji sớm hơn dự kiến |
-| Mobile | Thuộc tính input, giới hạn ký tự/byte và hành vi xử lý bàn phím | Client âm thầm cắt mật khẩu trước khi gọi API |
-| Gateway | Giới hạn body phù hợp định dạng JSON, TLS, kích thước request | Body bị chặn dù mật khẩu nằm trong chính sách vì escape/metadata làm tăng số byte |
-| Backend | Chuẩn hóa, đếm đúng đơn vị, reject rõ ràng, kiểm tra cùng chính sách | Đăng ký nhận chuỗi dài nhưng đăng nhập cắt khác |
-| KDF | Giới hạn input, chi phí, mã hóa byte, phiên bản thư viện | bcrypt bỏ qua phần sau 72 byte |
-| DB | Độ dài cột chứa **chuỗi hash đã mã hóa** và các tham số | Dùng `VARCHAR(64)` không đủ cho chuỗi hash có metadata, hoặc lưu plaintext |
-| Migration | Kiểm tra hash cũ theo đúng thuật toán/chính sách cũ | Đổi quy tắc mới làm nhiều người dùng không thể đăng nhập |
+| Web UI | Length messaging, copy/paste, password managers, Unicode | HTML `maxlength` counts UTF-16 code units and may reject emoji prematurely |
+| Mobile | Input attributes, character/byte caps, keyboard handling | Client silently truncates passwords before calling the API |
+| Gateway | Body limits accommodating JSON, TLS, request size | Body blocked despite valid password because escaping/metadata inflates byte count |
+| Backend | Normalization, correct unit counting, explicit rejection, consistent rules | Registration accepts long strings while login truncates differently |
+| KDF | Input limits, cost, byte encoding, library version | bcrypt ignores input past 72 bytes |
+| DB | Column length for **encoded hash string** and parameters | Using `VARCHAR(64)` too small for metadata-rich hashes, or storing plaintext |
+| Migration | Verify legacy hashes under exact legacy algorithm/policy | Switching rules locks many users out |
 
-Lưu ý với giao diện web: `<input type="password" maxlength="256">` có thể giới hạn theo **UTF-16 code unit**, khác với chính sách 256 Unicode code point. Nếu cần thực thi chính xác quy tắc code point, hãy kiểm tra bằng phương thức phù hợp ở client để hỗ trợ người dùng, và coi **kiểm tra ở backend** là nguồn quyết định cuối cùng.
+Note for web UIs: `<input type="password" maxlength="256">` can enforce limits in **UTF-16 code units**, differing from a 256-Unicode-code-point policy. If you need exact code-point enforcement, check with an appropriate client-side helper for user feedback, and treat **backend validation** as the authoritative source of truth.
 
-## 10. Tại sao không chấp nhận độ dài vô hạn?
+## 10. Why not allow unlimited length?
 
-“Không hạn chế độ dài mật khẩu” nghe có vẻ thân thiện nhưng có thể tạo bề mặt từ chối dịch vụ khi một endpoint thực hiện hash mật khẩu tốn CPU/bộ nhớ.
+"No password length limit" sounds user-friendly, yet creates a denial-of-service surface when an endpoint runs CPU/memory-heavy password hashing.
 
-Một request đăng nhập có thể gây chi phí ở nhiều nơi:
+A single login request incurs costs at multiple points:
 
-- Nhận dữ liệu qua mạng, giữ body trong bộ nhớ, parse JSON và tạo chuỗi.
-- Chuẩn hóa Unicode, mã hóa UTF-8, sao chép buffer.
-- Tra DB, gọi password KDF và quản lý hàng đợi xác minh.
-- Tạo log/trace sai cách khiến hệ thống quan sát bị ngập dữ liệu.
+- Receiving network data, buffering the body in memory, parsing JSON, and allocating strings.
+- Normalizing Unicode, UTF-8 encoding, and copying buffers.
+- Querying the DB, invoking the password KDF, and managing verification queues.
+- Faulty logging/tracing that floods observability pipelines.
 
-Nếu endpoint xác minh mật khẩu Argon2id sử dụng khoảng 64 MiB trong một phép gọi, chỉ riêng **50 phép xác minh đồng thời** đã có thể tiêu thụ khoảng **3,2 GiB** bộ nhớ cho KDF, chưa tính overhead. Chi phí chủ yếu đến từ cấu hình và concurrency; input hàng megabyte có thể cộng thêm chi phí xử lý dữ liệu. Do vậy cần **giới hạn đầu vào và quản lý concurrency**, không chỉ một trong hai.
+If a password verification endpoint uses about 64 MiB per Argon2id invocation, just **50 concurrent verifications** consume roughly **3.2 GiB** of memory for the KDF alone, excluding overhead. Cost comes primarily from configuration and concurrency; megabyte-scale inputs add data-handling overhead on top. Hence both **input bounds and concurrency management** are needed, not just one of the two.
 
-Một thiết kế tốt có thể:
+A sound design can:
 
-- Chặn request body vượt ngưỡng hợp lý trước khi parse.
-- Chặn độ dài/kích thước mật khẩu trước khi vào password KDF.
-- Giới hạn tốc độ theo tài khoản, nguồn và dấu hiệu rủi ro; áp dụng MFA hoặc passkey nếu phù hợp.
-- Giới hạn số tác vụ hash/verify đang chạy, thiết lập timeout và hàng đợi có giới hạn.
-- Đo p95/p99 độ trễ khi nhiều request xác minh xảy ra cùng lúc.
+- Reject request bodies exceeding a reasonable threshold before parsing.
+- Enforce password length/size limits before entering the password KDF.
+- Rate-limit by account, source, and risk signals; apply MFA or passkeys where suitable.
+- Cap active hash/verify tasks, configure timeouts, and use bounded queues.
+- Measure p95/p99 latency when many verification requests arrive simultaneously.
 
-Không nên dùng “bắt đầu hash chuỗi rất dài rồi xem có lỗi không” làm cách duy nhất để kiểm tra giới hạn. Việc phòng brute force online là nhiệm vụ của **luồng đăng nhập**, còn khả năng chống dò đoán offline phụ thuộc chủ yếu vào **password KDF và chất lượng mật khẩu** sau khi bảng hash bị lộ.
+Do not use "start hashing a huge string and see if it errors" as the sole way to enforce limits. Defending against online brute force is the job of the **login flow**, while offline cracking resistance depends primarily on the **password KDF and password quality** once the hash table is leaked.
 
-## 11. Ví dụ JavaScript: phân biệt code point và UTF-16 length
+## 11. JavaScript example: distinguishing code points from UTF-16 length
 
-Đoạn ví dụ này minh họa vì sao kiểm tra `password.length` có thể không tương đương số Unicode code point:
+This snippet demonstrates why checking `password.length` may not match the number of Unicode code points:
 
 ```javascript
 const password = "🔒".repeat(30);
 
-console.log(password.length);         // 60 UTF-16 code unit
-console.log([...password].length);    // 30 Unicode code point
-console.log(new TextEncoder().encode(password).length); // 120 byte UTF-8
+console.log(password.length);         // 60 UTF-16 code units
+console.log([...password].length);    // 30 Unicode code points
+console.log(new TextEncoder().encode(password).length); // 120 UTF-8 bytes
 ```
 
-Nếu ứng dụng dùng chính sách 256 Unicode code point, frontend có thể dùng bộ đếm phù hợp để **hiển thị thông tin**; backend vẫn phải kiểm tra lại. Việc sử dụng `[...password]` tiện trong ví dụ nhỏ nhưng sẽ cấp phát thêm bộ nhớ theo đầu vào; với dữ liệu có nguy cơ rất lớn, nên giới hạn kích thước ở tầng giao nhận trước rồi mới xử lý chuỗi.
+If an application uses a 256-Unicode-code-point policy, the frontend can use an appropriate counter for **informational display**; the backend must still validate independently. Using `[...password]` is convenient for small examples yet allocates memory proportional to input; for potentially huge payloads, bound payload size at the transport layer before string processing.
 
-Đừng dựa vào đếm ký tự để bảo đảm người dùng đang nhập bí mật đủ mạnh. Một chuỗi lặp lại 100 emoji vẫn có thể dễ đoán; một passphrase gồm các từ được chọn độc lập ngẫu nhiên có thể tốt hơn dù ngắn hơn.
+Do not rely on character counts to guarantee users enter strong secrets. A string repeating 100 emoji can still be easy to guess; a passphrase of independently and randomly chosen words can be stronger despite being shorter.
 
-## 12. Những quyết định sai và cách sửa
+## 12. Flawed decisions and how to fix them
 
-| Thiết kế sai | Rủi ro | Hướng sửa |
+| Flawed design | Risk | Remediation |
 | --- | --- | --- |
-| Giới hạn 16 ký tự vì “DB không đủ chỗ” | Người dùng không sử dụng được passphrase dài; hiểu sai cách lưu password hash | Lưu chuỗi hash đúng định dạng và nâng giới hạn input phù hợp |
-| Chấp nhận 100 ký tự nhưng âm thầm lấy 72 byte đầu cho bcrypt | Phần cuối không tham gia xác thực | Kiểm tra thư viện, chuyển sang KDF phù hợp hoặc migration có kiểm soát |
-| Đếm `String.length` trên web, đếm UTF-8 byte trên server mà không giải thích | Mật khẩu Unicode bị từ chối không nhất quán | Công bố đơn vị đếm và thống nhất kiểm tra trên mọi tầng |
-| Tự `trim()` passphrase vì cho rằng khoảng trắng là thừa | Biến đổi mật khẩu bí mật mà người dùng không biết | Giữ nguyên khoảng trắng; chỉ chuẩn hóa theo chính sách đã thiết kế |
-| Cho phép body không giới hạn vì hash có độ dài cố định | Rủi ro cạn CPU/bộ nhớ/băng thông ở lớp trước KDF | Giới hạn body, độ dài input, tốc độ và concurrency |
-| Thay đổi normalization mà không versioning | Hash cũ có thể không xác minh được | Giữ phiên bản xử lý cũ cho verify và migrate sau xác thực thành công |
-| Đăng nhập từ chối mật khẩu dài hơn lúc đăng ký | Người dùng bị khóa khỏi tài khoản | Dùng chung quy tắc xử lý/giới hạn và kiểm thử hồi quy |
-| Đăng ký thành công dù input đã bị cắt | Người dùng tưởng toàn bộ mật khẩu được lưu | Từ chối rõ ràng nếu vượt giới hạn; không cắt âm thầm |
+| 16-character limit because "DB lacks space" | Users cannot use long passphrases; misconception about how password hashes are stored | Store properly formatted hash strings and raise input limits appropriately |
+| Accepting 100 characters while silently passing the first 72 bytes to bcrypt | The trailing part does not participate in verification | Check library behavior, migrate to an appropriate KDF, or run a controlled migration |
+| Counting `String.length` on web and UTF-8 bytes on server without explanation | Unicode passwords rejected inconsistently | Publish the counting unit and unify validation across all layers |
+| Auto-`trim()`ming passphrases assuming spaces are accidental | Mutates the user's secret without their knowledge | Preserve spaces; normalize only per the designed policy |
+| Allowing unlimited bodies because hashes are fixed-length | Risk of CPU/memory/bandwidth exhaustion before the KDF | Bound request bodies, input length, request rate, and concurrency |
+| Changing normalization without versioning | Legacy hashes may fail to verify | Retain old processing version for verification and migrate after successful auth |
+| Login rejects passwords longer than registration allowed | Users locked out of accounts | Share processing/limit rules and add regression tests |
+| Registration succeeds despite truncated input | Users believe their full password was saved | Reject explicitly if limits are exceeded; never silently truncate |
 
-## 13. Kiểm thử ranh giới và tính tương thích
+## 13. Boundary and compatibility testing
 
-Giả định chính sách minh họa hỗ trợ tối đa **256 Unicode code point sau NFC** và **1.024 UTF-8 byte**. Các tình huống nên kiểm thử:
+Assume the illustrative policy supports up to **256 Unicode code points after NFC** and **1,024 UTF-8 bytes**. Scenarios to test:
 
-| Input hoặc tình huống | Kỳ vọng |
+| Input or scenario | Expected outcome |
 | --- | --- |
-| 64 ký tự ASCII hợp lệ | Chấp nhận nếu thỏa các quy tắc khác |
-| 256 ký tự ASCII hợp lệ | Chấp nhận |
-| 257 ký tự ASCII | Từ chối rõ ràng ở đăng ký/đổi mật khẩu |
-| 256 emoji đơn (mỗi emoji 1 code point, 4 byte) | Chấp nhận về **độ dài** nếu giới hạn là 256 code point và 1.024 byte |
-| 257 emoji đơn | Từ chối vì vượt 256 code point |
-| Một chữ có dấu dạng NFC và dạng kết hợp NFD | Xác minh nhất quán theo chính sách chuẩn hóa đã công bố |
-| Chuỗi có khoảng trắng ở đầu, cuối hoặc giữa | Không bị `trim` âm thầm |
-| 72 byte và 73 byte khi còn dùng bcrypt | Có kiểm thử rõ hành vi thư viện, không để âm thầm mất dữ liệu |
-| Mật khẩu chứa ký tự đa byte, dài 100 byte nhưng ít hơn 64 code point | Chấp nhận nếu chính sách cho phép và KDF xử lý đầy đủ |
-| Request body hàng megabyte | Chặn theo hạn mức tài nguyên trước các thao tác tốn kém |
-| Hai mật khẩu chỉ khác sau byte 72 | Với KDF/cấu hình hỗ trợ mật khẩu dài, phải được phân biệt |
-| Đăng ký qua web, đăng nhập qua mobile | Cùng mật khẩu được xử lý giống nhau |
-| Tài khoản có hash và policy phiên bản cũ | Verify theo đúng quy tắc cũ, migration an toàn khi đăng nhập |
-| Nhiều request hợp lệ đồng thời ở độ dài tối đa | Độ trễ và bộ nhớ trong ngân sách, không dễ gây DoS |
+| 64 valid ASCII characters | Accepted if other rules pass |
+| 256 valid ASCII characters | Accepted |
+| 257 ASCII characters | Explicitly rejected at registration/password change |
+| 256 single-code-point emoji (4 bytes each) | Accepted for **length** if limits are 256 code points and 1,024 bytes |
+| 257 single-code-point emoji | Rejected for exceeding 256 code points |
+| Precomposed NFC letter and decomposed NFD letter | Verified consistently under the published normalization policy |
+| String with leading, trailing, or internal spaces | Never silently `trim`med |
+| 72 bytes and 73 bytes while legacy bcrypt is still used | Explicit tests of library behavior; no silent data loss |
+| Multi-byte password, 100 bytes long but fewer than 64 code points | Accepted if policy allows and the KDF processes the full input |
+| Megabyte-sized request body | Blocked by resource quotas prior to expensive operations |
+| Two passwords differing only after byte 72 | Distinguished properly under a KDF/configuration supporting long passwords |
+| Registered on web, logged in on mobile | Identical password handled identically |
+| Account with legacy hash and policy version | Verified under exact legacy rules; safely migrated at login |
+| Many concurrent valid requests at maximum length | Latency and memory stay within budget, resisting easy DoS |
 
-Các phép thử nên dùng **chuỗi giả lập** hoặc giá trị tạo ngẫu nhiên trong môi trường kiểm thử. Không đưa mật khẩu thực vào log, báo cáo lỗi hoặc dữ liệu kiểm thử chia sẻ rộng rãi.
+Tests should use **synthetic strings** or randomly generated test values. Never place real passwords in logs, bug reports, or widely shared test fixtures.
 
-### Kiểm thử riêng cho bcrypt legacy
+### Specific testing for legacy bcrypt
 
-Một kiểm thử hồi quy quan trọng là tạo hai mật khẩu khác nhau ở phần sau 72 byte đầu và xác định thư viện hiện tại có từ chối hay nhầm là một mật khẩu hay không. Kết quả phụ thuộc phiên bản bcrypt; **không giả định** thư viện luôn âm thầm cắt. Với môi trường có dữ liệu legacy, việc đổi chính sách không được vô tình làm người dùng hiện tại mất khả năng đăng nhập. Khi nâng cấp, cần lưu định dạng hash cũ và xử lý xác minh theo thông tin đã thực sự dùng lúc tạo bản ghi.
+An essential regression test is creating two passwords that differ only after the first 72 bytes and checking whether the current library rejects them or treats them as identical. Behavior depends on the bcrypt version; **never assume** the library always silently truncates. In environments with legacy data, changing policies must not accidentally lock out existing users. During upgrades, store the legacy hash format and verify according to what was actually used when creating the record.
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-check questions
 
-**Câu 1.** “NIST yêu cầu độ dài tối đa ít nhất 64 ký tự” có nghĩa người dùng phải tạo mật khẩu dài tối thiểu 64 ký tự không?
+**Question 1.** Does "NIST requires a maximum length of at least 64 characters" mean users must create passwords at least 64 characters long?
 
-**Trả lời:** Không. Đó là khả năng mà hệ thống xác minh phải **cho phép chấp nhận**, không phải quy định mọi người dùng phải nhập đủ 64 ký tự. Độ dài tối thiểu là chính sách khác.
+**Answer:** No. That is the capacity a verifier must **permit and accept**, not a mandate that every user enter 64 characters. Minimum length is a separate policy rule.
 
-**Câu 2.** Vì sao 30 emoji có thể vượt 72 byte nhưng vẫn ít hơn 72 ký tự theo Unicode code point?
+**Question 2.** Why can 30 emoji exceed 72 bytes while still being fewer than 72 characters by Unicode code points?
 
-**Trả lời:** Một emoji đơn thường mã hóa thành 4 byte UTF-8, nên 30 emoji chiếm khoảng 120 byte dù có 30 Unicode code point.
+**Answer:** A single emoji typically encodes to 4 UTF-8 bytes, so 30 emoji occupy around 120 bytes despite having 30 Unicode code points.
 
-**Câu 3.** Tại sao không cắt mật khẩu dài xuống 72 byte trước khi gọi bcrypt để “tránh lỗi”?
+**Question 3.** Why shouldn't you truncate long passwords down to 72 bytes before calling bcrypt to "avoid errors"?
 
-**Trả lời:** Việc cắt làm phần còn lại không tham gia xác minh và có thể khiến hai mật khẩu khác nhau được coi như nhau. Cần quy tắc minh bạch hoặc chuyển sang KDF hỗ trợ đầy đủ độ dài đã công bố.
+**Answer:** Truncation excludes the remainder from verification and can cause two distinct passwords to be treated as equal. Either enforce a transparent limit or migrate to a KDF that supports the full advertised length.
 
-**Câu 4.** Argon2id tạo hash có độ dài tương đối ổn định có nghĩa API nên cho phép người dùng gửi mật khẩu 100 MB không?
+**Question 4.** Since Argon2id produces hashes of relatively fixed length, should the API allow users to submit 100 MB passwords?
 
-**Trả lời:** Không. Input quá lớn vẫn gây chi phí mạng, cấp phát, giải mã, chuẩn hóa và bộ nhớ; request dài còn tạo điều kiện gây cạn tài nguyên. Cần giới hạn hợp lý và quản lý KDF concurrency.
+**Answer:** No. Huge inputs still impose network, allocation, decoding, normalization, and memory overhead; oversized requests create resource-exhaustion risk. Reasonable bounds and KDF concurrency controls are necessary.
 
-**Câu 5.** Vì sao chuẩn hóa NFC chỉ ở luồng đăng ký mà không ở đăng nhập là sai?
+**Question 5.** Why is applying NFC normalization only in registration and not in login wrong?
 
-**Trả lời:** Hai cách biểu diễn Unicode nhìn giống nhau có thể tạo chuỗi byte khác nhau, khiến verify thất bại. Chính sách xử lý đầu vào phải nhất quán và có chiến lược tương thích cho hash cũ.
+**Answer:** Two visually identical Unicode representations can yield different byte sequences, causing verification to fail. Input handling policies must be consistent and include a compatibility strategy for legacy hashes.
 
-**Câu 6.** Một passphrase dài được ghép từ câu nói nổi tiếng có chắc an toàn hơn mật khẩu ngẫu nhiên ngắn hơn không?
+**Question 6.** Is a long passphrase taken from a famous quote definitely safer than a shorter random password?
 
-**Trả lời:** Không. Kẻ tấn công có thể thử câu nói nổi tiếng sớm nhờ từ điển và quy luật. Độ dài nên đi cùng tính khó đoán, tính duy nhất và password hashing thích hợp.
+**Answer:** No. Attackers can try famous quotes early using dictionaries and rules. Length should be paired with unpredictability, uniqueness, and proper password hashing.
 
-## Kết luận
+## Conclusion
 
-Một hệ thống password hashing an toàn nên **cho phép mật khẩu và passphrase đủ dài**, đồng thời **từ chối có chủ đích các đầu vào vượt giới hạn tài nguyên**. Hãy tách bạch Unicode code point với UTF-8 byte, xử lý rõ giới hạn 72 byte thường gặp ở bcrypt, tuyệt đối tránh cắt mật khẩu âm thầm và bảo đảm frontend, backend, KDF và các luồng xác thực áp dụng cùng chính sách. Kết hợp mật khẩu khó đoán, salt riêng, Argon2id hoặc KDF phù hợp, tham số chi phí đã đo tải và cơ chế phòng brute force ở luồng đăng nhập.
+A secure password hashing system should **allow sufficiently long passwords and passphrases**, while **deliberately rejecting inputs that exceed resource bounds**. Separate Unicode code points from UTF-8 bytes, explicitly handle the 72-byte limit common in bcrypt, strictly avoid silent password truncation, and ensure the frontend, backend, KDF, and authentication flows enforce the same policy. Combine unpredictable passwords, unique salts, Argon2id or a suitable KDF, load-tested cost parameters, and brute-force defenses on the login flow.
 
-## Tài liệu tham khảo
+## References
 
-- [NIST SP 800-63B — Digital Identity Guidelines: Authentication and Authenticator Management](https://pages.nist.gov/800-63-4/sp800-63b.html) — chính sách mật khẩu, độ dài và cách xử lý đầu vào.
-- [OWASP Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html) — hướng dẫn xác thực, password length, kiểm soát brute force.
-- [OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html) — Argon2id, bcrypt, scrypt, PBKDF2, salt và tham số chi phí.
-- [RFC 9106 — Argon2 Memory-Hard Function](https://www.rfc-editor.org/rfc/rfc9106) — đặc tính kỹ thuật và tham số Argon2.
+- [NIST SP 800-63B — Digital Identity Guidelines: Authentication and Authenticator Management](https://pages.nist.gov/800-63-4/sp800-63b.html) — password policies, length, and input handling.
+- [OWASP Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html) — authentication guidance, password length, and brute-force controls.
+- [OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html) — Argon2id, bcrypt, scrypt, PBKDF2, salts, and cost parameters.
+- [RFC 9106 — Argon2 Memory-Hard Function](https://www.rfc-editor.org/rfc/rfc9106) — Argon2 technical specification and parameters.

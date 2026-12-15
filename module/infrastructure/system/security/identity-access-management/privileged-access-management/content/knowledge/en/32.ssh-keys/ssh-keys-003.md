@@ -1,197 +1,197 @@
 # SSH certificate authority
 
-## Mục tiêu và tình huống sử dụng
+## Objectives and use case
 
-Trong hệ thống quản lý truy cập đặc quyền (PAM), SSH certificate authority (SSH CA) là bên ký chứng chỉ để gắn một public key với danh tính, phạm vi truy cập và khoảng thời gian được phép sử dụng. Thay vì chép public key của từng quản trị viên lên hàng trăm máy, đội vận hành phân phối public key của CA đến những nơi cần xác minh chứng chỉ.
+In a Privileged Access Management (PAM) system, an SSH certificate authority (SSH CA) is the signing party that binds a public key to an identity, an access scope, and a permitted validity period. Instead of copying each administrator's public key onto hundreds of hosts, operations teams distribute the CA's public key to the places that need to verify certificates.
 
-Bài thuộc chương **SSH và key**, tập trung vào cách đưa SSH CA vào quy trình kiểm kê quyền, least privilege, cấp quyền vừa đúng lúc (JIT), giám sát và lưu bằng chứng. Sau bài học, người học có thể:
+This lesson belongs to the **SSH and keys** chapter and focuses on integrating an SSH CA into privilege inventory, least privilege, Just-in-Time (JIT) access, monitoring, and evidence retention workflows. After this lesson, learners will be able to:
 
-- Phân biệt user certificate, host certificate và khóa của CA.
-- Thiết kế principal để kiểm soát tài khoản và nhóm máy được truy cập.
-- Thực hiện một luồng cấp chứng chỉ ngắn hạn trong phòng lab.
-- Giải thích vai trò của thu hồi, bảo vệ CA, đồng bộ thời gian và kiểm toán.
-- Nhận diện những giới hạn mà chứng chỉ SSH không tự giải quyết.
+- Distinguish user certificates, host certificates, and CA keys.
+- Design principals to control accessible accounts and host groups.
+- Execute a short-lived certificate issuance flow in a lab environment.
+- Explain the roles of revocation, CA protection, time synchronization, and auditing.
+- Identify limitations that SSH certificates do not automatically solve.
 
-Tình huống xuyên suốt: Alice cần vào `app01.prod.example.internal` để điều tra sự cố theo ticket `INC-2041`. Quyền được cấp trong khoảng 30 phút, phải đi qua đường truy cập đã quản lý và không được biến thành quyền root thường trực. Các tên miền, địa chỉ IP và số serial trong bài là dữ liệu minh họa.
+Running scenario: Alice needs to access `app01.prod.example.internal` to investigate an incident under ticket `INC-2041`. Access is granted for roughly 30 minutes, must go through a managed access path, and must not turn into standing root privileges. All domain names, IP addresses, and serial numbers in this lesson are illustrative data.
 
-## 1. Từ public key phân tán đến điểm tin cậy có quản lý
+## 1. From distributed public keys to a managed trust point
 
-Với mô hình public key truyền thống, mỗi tài khoản đích thường có danh sách khóa được phép trong `authorized_keys`. Khi một người chuyển bộ phận, mất thiết bị hoặc kết thúc hợp đồng, tổ chức phải tìm và gỡ khóa khỏi mọi máy có liên quan. Một mục bị bỏ sót có thể duy trì quyền truy cập rất lâu.
+In the traditional public key model, each target account typically maintains a list of permitted keys in `authorized_keys`. When someone transfers teams, loses a device, or ends a contract, the organization must find and remove their key from every relevant host. A single missed entry can preserve access for a very long time.
 
-SSH CA chuyển phần lớn quyết định cấp chứng chỉ vào một dịch vụ tập trung. Máy đích vẫn thực hiện kiểm tra và áp dụng chính sách tại chỗ; nó không chuyển toàn bộ trách nhiệm phân quyền cho CA.
+An SSH CA shifts most certificate issuance decisions into a centralized service. Target hosts still perform local checks and policy enforcement; they do not transfer all authorization responsibility to the CA.
 
-| Thành phần | Vai trò | Vật liệu cần bảo vệ hoặc quản lý |
+| Component | Role | Material to protect or manage |
 | --- | --- | --- |
-| Khóa cá nhân của người dùng | Chứng minh người kết nối giữ private key tương ứng | Private key, passphrase hoặc thiết bị giữ khóa |
-| User certificate | Mang thông tin đã ký cho việc xác thực người dùng | Principal, hạn dùng, serial, key ID, hạn chế |
-| User CA | Ký user certificate theo quyết định cấp quyền | Private key CA và chính sách cho phép ký |
-| Host certificate | Giúp client xác thực danh tính máy chủ | Tên host, hạn dùng và public key của host |
-| Host CA | Ký chứng chỉ cho máy chủ đã được kiểm chứng | Private key CA và quy trình đăng ký host |
-| Chính sách trên máy đích | Quyết định certificate được vào tài khoản nào | CA tin cậy, ánh xạ principal, quyền hệ điều hành |
+| User's personal key | Proves the connecting party holds the corresponding private key | Private key, passphrase, or key storage device |
+| User certificate | Carries signed information for user authentication | Principals, validity period, serial, key ID, restrictions |
+| User CA | Signs user certificates according to authorization decisions | CA private key and signing authorization policy |
+| Host certificate | Helps clients verify server identity | Hostname, validity period, and host public key |
+| Host CA | Signs certificates for verified hosts | CA private key and host enrollment process |
+| Target host policy | Decides which account a certificate may access | Trusted CA, principal mapping, OS permissions |
 
-OpenSSH sử dụng định dạng chứng chỉ riêng, khác X.509 của hệ thống TLS. User certificate và host certificate phục vụ hai chiều xác thực khác nhau. [Tài liệu chứng chỉ của OpenSSH](https://man.openbsd.org/ssh-keygen#CERTIFICATES).
+OpenSSH uses its own certificate format, distinct from X.509 used in TLS systems. User certificates and host certificates serve two different authentication directions. [OpenSSH certificates documentation](https://man.openbsd.org/ssh-keygen#CERTIFICATES).
 
-Việc triển khai CA không tự xóa các đường truy cập cũ. Nếu raw public key, mật khẩu hoặc một cơ chế xác thực khác vẫn được chấp nhận, người dùng có thể đi theo đường đó mà không cần xin certificate mới. Vì vậy, kế hoạch chuyển đổi phải kiểm kê cả đường truy cập chính và ngoại lệ.
+Deploying a CA does not automatically remove legacy access paths. If raw public keys, passwords, or another authentication mechanism are still accepted, users may take those paths without requesting a new certificate. Therefore, a migration plan must inventory both primary access paths and exceptions.
 
-## 2. Chứng chỉ công khai không thay thế private key
+## 2. Public certificates do not replace private keys
 
-Một certificate SSH chứa public key được chứng nhận cùng dữ liệu do CA ký. Client vẫn phải chứng minh đang giữ private key tương ứng khi xác thực. Chỉ lấy được file `-cert.pub` không đủ để đăng nhập.
+An SSH certificate contains a certified public key along with data signed by the CA. The client must still prove possession of the corresponding private key during authentication. Obtaining only the `-cert.pub` file is not enough to log in.
 
-Có ba loại private key cần phân biệt:
+Three types of private keys must be distinguished:
 
-1. **Private key của người dùng:** nằm ở thiết bị người dùng hoặc phương tiện giữ khóa được quản lý.
-2. **Private host key:** nằm trên máy chủ, dùng để chứng minh máy chủ giữ khóa được chứng nhận.
-3. **Private key CA:** chỉ dùng cho hoạt động ký; không phân phối đến máy người dùng hay máy chủ thông thường.
+1. **User private key:** resides on the user's device or in a managed key storage medium.
+2. **Host private key:** resides on the server, used to prove the server holds the certified key.
+3. **CA private key:** used solely for signing operations; never distributed to user workstations or ordinary servers.
 
-Điểm thứ ba là ranh giới đặc quyền quan trọng. Lộ một khóa người dùng ảnh hưởng đến các quyền mà khóa đó có thể sử dụng. Lộ khóa CA có thể cho phép kẻ giữ khóa tạo ra chứng chỉ mới trong toàn bộ phạm vi đang tin CA đó.
+The third point is a critical privilege boundary. Compromise of a user key affects the privileges that key can exercise. Compromise of a CA key can allow whoever holds it to mint new certificates across the entire scope trusting that CA.
 
-Certificate không phải bí mật tương đương private key nhưng vẫn chứa dữ liệu nhạy cảm về tổ chức: tên người, vai trò, ticket hoặc tên host. Chỉ ghi thông tin cần thiết và tránh đưa token, mật khẩu, nội dung sự cố hay dữ liệu cá nhân không cần thiết vào key ID.
+A certificate is not a secret equivalent to a private key, yet it still contains sensitive organizational metadata: user names, roles, tickets, or hostnames. Record only necessary information and avoid placing tokens, passwords, incident details, or unnecessary personal data into the key ID.
 
-## 3. User CA và Host CA giải quyết hai câu hỏi khác nhau
+## 3. User CA and Host CA solve two different questions
 
-### 3.1. User CA: ai được truy cập?
+### 3.1. User CA: who is permitted to access?
 
-Máy chủ giữ public key của User CA. Khi Alice trình certificate, máy chủ kiểm tra chứng chỉ và đối chiếu chính sách tài khoản đích.
+The server holds the User CA's public key. When Alice presents a certificate, the server verifies the certificate and checks the target account's policy.
 
-Ví dụ quyết định truy cập cần trả lời:
+Example access decisions that must be answered:
 
-- CA ký có nằm trong tập được máy chủ tin cậy không?
-- Chứng chỉ có đúng loại user và còn hiệu lực không?
-- Public key trong chứng chỉ có khớp với bằng chứng giữ private key không?
-- Principal có được chấp nhận cho tài khoản đích không?
-- Chứng chỉ hoặc khóa có bị thu hồi không?
-- Điều kiện nguồn kết nối và cấu hình máy chủ có cho phép không?
+- Is the signing CA in the set trusted by the server?
+- Is the certificate of the correct user type and currently valid?
+- Does the public key in the certificate match proof of holding the private key?
+- Is the principal accepted for the target account?
+- Has the certificate or key been revoked?
+- Do connection source conditions and server configuration allow access?
 
-Danh sách trên mô tả các điều kiện phải thỏa, không phải cam kết về thứ tự kiểm tra nội bộ của OpenSSH.
+The list above describes conditions that must hold, not a guarantee of OpenSSH's internal evaluation order.
 
-### 3.2. Host CA: đang kết nối đúng máy nào?
+### 3.2. Host CA: which server are we connecting to?
 
-Client giữ public key của Host CA và phạm vi tên máy được tin. Máy chủ trình host certificate tương ứng với private host key mà nó đang giữ.
+The client holds the Host CA's public key and the trusted hostname scope. The server presents a host certificate corresponding to the private host key it holds.
 
-Nếu client gọi `app01.prod.example.internal` thì cấu hình tin cậy và tên trong certificate phải phù hợp với tên được client xác minh. Việc ký certificate cho một host đòi hỏi quy trình chứng minh quyền đăng ký tên đó; chỉ nhận một public key rồi ký theo hostname người gửi yêu cầu là chưa đủ.
+If the client calls `app01.prod.example.internal`, the trust configuration and the names inside the certificate must match the name verified by the client. Signing a certificate for a host requires a process proving authority to register that name; simply taking a public key and signing whatever hostname the requester asks for is insufficient.
 
-Host CA hữu ích khi máy chủ được tạo lại thường xuyên: public host key có thể thay đổi nhưng client tiếp tục tin vào CA đã được phân phối qua kênh quản lý. Điều này chỉ an toàn khi quy trình ký host kiểm soát chặt việc cấp tên.
+A Host CA is useful when hosts are frequently rebuilt: public host keys may change while clients continue trusting the CA distributed through a managed channel. This is only safe when the host signing workflow tightly controls name issuance.
 
-### 3.3. Tách miền tin cậy
+### 3.3. Separating trust domains
 
-Một thiết kế PAM nên cân nhắc các CA riêng cho:
+A PAM design should consider separate CAs for:
 
-- User và host.
-- Production và môi trường thử nghiệm.
-- Con người và workload tự động khi yêu cầu kiểm soát khác nhau.
-- Miền hạ tầng có mức ảnh hưởng hoặc chủ sở hữu khác nhau.
+- Users and hosts.
+- Production and non-production environments.
+- Humans and automated workloads when control requirements differ.
+- Infrastructure domains with different impact levels or owners.
 
-Đây là quyết định về phạm vi ảnh hưởng, không phải yêu cầu mỗi máy cần một CA. Quá nhiều CA cũng làm tăng chi phí phân phối, xoay khóa và phục hồi.
+This is a blast-radius decision, not a requirement that every host needs its own CA. Too many CAs also increase the cost of distribution, rotation, and recovery.
 
-Không giả định có thể xây chuỗi root/intermediate giống TLS rồi đưa root cho mọi máy là xong. Mô hình chứng chỉ OpenSSH thông thường xác minh với khóa CA được cấu hình tin cậy trực tiếp. Thiết kế phải chỉ rõ khóa ký nào thực sự có mặt trong trust store của bên xác minh.
+Do not assume you can build a root/intermediate chain like TLS and simply push a root to every host. The OpenSSH certificate model typically verifies directly against configured trusted CA keys. The design must specify which signing keys are actually present in the verifier's trust store.
 
-## 4. Principal là ràng buộc truy cập, không phải nhãn trang trí
+## 4. Principals are access constraints, not decorative labels
 
-Principal là tên được CA đưa vào certificate. Đối với user certificate, principal có thể là danh tính cá nhân hoặc một tên vai trò được chính sách phía máy chủ ánh xạ đến tài khoản đích.
+A principal is a name placed into the certificate by the CA. For a user certificate, a principal can be an individual identity or a role name mapped by server-side policy to a target account.
 
-Ví dụ:
+Examples:
 
-| Principal | Ý nghĩa trong thiết kế minh họa |
+| Principal | Meaning in illustrative design |
 | --- | --- |
-| `alice@example.internal` | Danh tính cá nhân Alice |
-| `prod-app-incident` | Vai trò ứng phó sự cố trên nhóm máy ứng dụng production |
-| `stage-app-maintenance` | Vai trò bảo trì trong staging |
-| `backup-export` | Vai trò dành cho một tác vụ tự động được giới hạn |
+| `alice@example.internal` | Alice's individual identity |
+| `prod-app-incident` | Incident response role on the production application host group |
+| `stage-app-maintenance` | Maintenance role in staging |
+| `backup-export` | Role dedicated to a restricted automated task |
 
-Tên vai trò không tự tạo ra giới hạn hệ điều hành. Nếu `prod-app-incident` được ánh xạ đến tài khoản có `sudo ALL` thì certificate vẫn dẫn đến quyền rất lớn. Least privilege cần được thực thi bằng tài khoản, nhóm, sudo policy, lệnh được phép và đường truy cập.
+A role name does not create OS-level restrictions by itself. If `prod-app-incident` maps to an account with `sudo ALL`, the certificate still leads to vast privileges. Least privilege must be enforced via accounts, groups, sudo policies, allowed commands, and access paths.
 
-Trong mô hình sử dụng `TrustedUserCAKeys`, `AuthorizedPrincipalsFile` có thể xác định những principal được chấp nhận cho từng tài khoản. Nếu không dùng cơ chế ánh xạ đó, mặc định liên quan đến tên tài khoản đăng nhập; không nên đoán ánh xạ từ key ID. [Cấu hình principal trong sshd_config](https://man.openbsd.org/sshd_config#AuthorizedPrincipalsFile).
+In a model using `TrustedUserCAKeys`, `AuthorizedPrincipalsFile` can define which principals are accepted for each account. Without such mapping mechanisms, defaults tie to the login account name; you should not guess mappings from the key ID. [Principal configuration in sshd_config](https://man.openbsd.org/sshd_config#AuthorizedPrincipalsFile).
 
-### 4.1. Tách danh tính, vai trò và tài khoản đích
+### 4.1. Separating identity, role, and target account
 
-Giả sử:
+Suppose:
 
 ~~~text
-Danh tính IdP: alice@example.internal
-Vai trò được phê duyệt: prod-app-incident
-Tài khoản Linux đích: alice
+IdP identity: alice@example.internal
+Approved role: prod-app-incident
+Target Linux account: alice
 Ticket: INC-2041
 ~~~
 
-Một certificate mang principal `prod-app-incident` có thể được phép vào tài khoản `alice` nếu chính sách cho tài khoản này chấp nhận principal đó. Điều này cũng có nghĩa là bất kỳ người nào có certificate cùng principal đều có thể vượt qua phần kiểm tra principal cho tài khoản ấy, trừ khi có ràng buộc bổ sung.
+A certificate carrying the `prod-app-incident` principal may access the `alice` account if policy for that account accepts that principal. This also means anyone holding a certificate with that same principal could pass the principal check for that account unless additional constraints exist.
 
-Vì vậy, không được coi role principal dùng chung là đủ để bảo đảm chỉ Alice vào được tài khoản `alice`. Thiết kế cần lựa chọn rõ:
+Therefore, a shared role principal must not be treated as sufficient to ensure only Alice can access the `alice` account. The design must make a clear choice:
 
-- Dùng principal cá nhân cho tài khoản cá nhân, còn vai trò được quyết định bằng phạm vi cấp chứng chỉ và chính sách máy đích.
-- Dùng principal kết hợp như `alice:prod-app-incident` và ánh xạ chính xác.
-- Dùng cơ chế quyết định động có kiểm tra cả danh tính, tài khoản đích và tài nguyên.
+- Use individual principals for individual accounts, while roles are governed by certificate issuance scope and target host policies.
+- Use composite principals such as `alice:prod-app-incident` with exact mapping.
+- Use a dynamic decision mechanism that checks identity, target account, and target resource together.
 
-Phòng lab trong bài chọn principal kết hợp để biểu diễn rõ ràng quan hệ này. Production có thể chọn cách khác nhưng phải chứng minh được kiểm thử âm: Bob có cùng vai trò vẫn không tự đăng nhập vào tài khoản Alice.
+The lab in this lesson chooses a composite principal to clearly represent this relationship. Production may choose another approach, but must prove via negative testing that Bob holding the same role cannot log into Alice's account.
 
-### 4.2. Key ID không phải trường phân quyền mặc định
+### 4.2. Key ID is not a default authorization field
 
-Key ID phục vụ truy vết và có thể hỗ trợ quy trình thu hồi. Đặt key ID thành `root` không làm certificate tự có quyền root; ngược lại, key ID mang tên Alice không ngăn certificate có principal quá rộng.
+The key ID serves traceability and can support revocation workflows. Setting the key ID to `root` does not grant the certificate root privileges; conversely, a key ID carrying Alice's name does not prevent a certificate from holding overly broad principals.
 
-Một quy ước minh họa:
+An illustrative convention:
 
 ~~~text
 subject=alice;role=prod-app-incident;ticket=INC-2041;request=req-7842
 ~~~
 
-Dịch vụ ký phải tự dựng key ID và principal từ dữ liệu đã xác thực. Không chuyển nguyên yêu cầu do client tự khai thành nội dung được ký.
+The signing service must construct the key ID and principals from authenticated data. Never pass client-supplied claims verbatim into the signed content.
 
-## 5. Luồng cấp chứng chỉ trong PAM
+## 5. Certificate issuance flow in PAM
 
 ~~~mermaid
 sequenceDiagram
-    participant U as Alice và thiết bị giữ khóa
-    participant P as Cổng PAM
-    participant D as IdP và bộ quyết định quyền
-    participant C as Dịch vụ ký User CA
-    participant H as Máy đích
-    participant A as Kho bằng chứng
-    U->>P: Yêu cầu truy cập, public key, ticket
-    P->>D: Xác thực, MFA, kiểm tra quyền và tài nguyên
-    D-->>P: Cho phép với phạm vi và hạn dùng
-    P->>C: Yêu cầu ký đã chuẩn hóa
-    C-->>U: User certificate ngắn hạn
-    C->>A: Serial, key ID, fingerprint, quyết định
-    U->>H: Kết nối bằng private key và certificate
-    H->>H: Kiểm tra CA, principal và chính sách
-    H->>A: Kết quả xác thực và dữ liệu phiên
+    participant U as Alice and key device
+    participant P as PAM portal
+    participant D as IdP and policy engine
+    participant C as User CA signing service
+    participant H as Target host
+    participant A as Evidence store
+    U->>P: Access request, public key, ticket
+    P->>D: Authenticate, MFA, check permissions and resource
+    D-->>P: Allow with scope and validity period
+    P->>C: Normalized signing request
+    C-->>U: Short-lived user certificate
+    C->>A: Serial, key ID, fingerprint, decision
+    U->>H: Connect with private key and certificate
+    H->>H: Verify CA, principal, and policy
+    H->>A: Authentication result and session data
 ~~~
 
-Đây là kiến trúc minh họa cho module PAM; các thông điệp cụ thể phụ thuộc sản phẩm triển khai.
+This is an illustrative architecture for the PAM module; specific messages depend on the implemented product.
 
-Những ràng buộc cần có ở biên dịch vụ ký:
+Constraints required at the signing service boundary:
 
-- Xác thực người yêu cầu và mức bảo đảm phiên đăng nhập.
-- Kiểm tra quyền hiện tại thay vì chỉ dựa vào việc người đó từng được cấp trước đây.
-- Ràng buộc public key với yêu cầu và kiểm tra bằng chứng giữ khóa khi đăng ký.
-- Ánh xạ tài nguyên được yêu cầu thành principal nằm trong allowlist.
-- Áp giới hạn thời gian tối đa ở phía server.
-- Gán serial duy nhất trong phạm vi CA và ghi lại fingerprint của CA.
-- Ghi nhận người phê duyệt hoặc policy tự động đã ra quyết định.
-- Từ chối yêu cầu thiếu dữ liệu kiểm soát bắt buộc.
+- Authenticate the requester and verify login session assurance level.
+- Check current authorization rather than relying solely on past grants.
+- Bind the public key to the request and verify proof of possession during enrollment.
+- Map the requested resource to principals on an allowlist.
+- Enforce maximum validity bounds on the server side.
+- Assign a unique serial within the CA scope and log the CA fingerprint.
+- Record the approver or automated policy that made the decision.
+- Reject requests missing mandatory control metadata.
 
-MFA ở cổng cấp chứng chỉ chứng minh một bước xác thực khi cấp. Nó không có nghĩa mọi kết nối SSH tiếp theo đều hỏi MFA lại. Nếu cần xác thực mới cho từng phiên, chính sách và hạ tầng phải được thiết kế để đáp ứng yêu cầu đó.
+MFA at the certificate issuance portal proves an authentication step at issuance time. It does not mean every subsequent SSH connection prompts for MFA again. If fresh authentication per session is required, policies and infrastructure must be designed to satisfy that requirement.
 
-## 6. Phòng lab: cấp user certificate ngắn hạn
+## 6. Lab: issuing a short-lived user certificate
 
-### 6.1. Phân vai và điều kiện
+### 6.1. Role separation and prerequisites
 
-Các lệnh trong phần này là hướng dẫn cho một lab Linux có OpenSSH, không phải lệnh cần chạy trên máy đang lưu bài học.
+Commands in this section are instructions for a Linux lab with OpenSSH, not commands to run on the machine storing this lesson.
 
-Dùng ba vai trò tách biệt:
+Use three separate roles:
 
-| Nơi thực hiện | Dữ liệu giữ tại đó |
+| Execution location | Data held there |
 | --- | --- |
-| Máy ký lab | Private User CA và public key cần ký |
-| Máy trạm Alice | Private key Alice và certificate được cấp |
-| Máy đích app01 | Public User CA và chính sách principal |
+| Lab signing host | Private User CA and public key to sign |
+| Alice's workstation | Alice's private key and issued certificate |
+| Target host app01 | Public User CA and principal policy |
 
-Tài khoản Linux `alice` trên app01 phải đã được cấp phát theo quy trình quản lý tài khoản. Certificate không tự tạo tài khoản. Bài lab không cấp sudo; nếu cần sudo cho một nhiệm vụ, phải thêm chính sách riêng có phạm vi tương ứng.
+The Linux account `alice` on app01 must already be provisioned via account management workflows. Certificates do not create accounts automatically. This lab does not grant sudo; if sudo is needed for a task, a separate appropriately scoped policy must be added.
 
-Kiểm tra phiên bản, tính năng hỗ trợ và cấu hình thực tế trên hệ điều hành đang dùng. Đường dẫn binary `sshd`, tên dịch vụ và vị trí log có thể khác giữa các bản phân phối.
+Check actual versions, supported features, and configuration on the operating system in use. The `sshd` binary path, service name, and log locations may vary across distributions.
 
-### 6.2. Tạo CA riêng cho lab
+### 6.2. Create a dedicated CA for the lab
 
-Trên máy ký, trong một thư mục lab mới chưa có khóa cùng tên:
+On the signing host, in a new lab directory with no conflicting key names:
 
 ~~~bash
 umask 077
@@ -199,29 +199,29 @@ ssh-keygen -t ed25519 -f ./user_ca_lab -C "pam-user-ca-lab"
 ssh-keygen -lf ./user_ca_lab.pub
 ~~~
 
-Nhập passphrase khi công cụ hỏi. Hai file được tạo có vai trò khác nhau:
+Enter a passphrase when prompted by the tool. The two generated files have different roles:
 
-- `user_ca_lab` là private key CA, chỉ ở máy ký.
-- `user_ca_lab.pub` là public key CA, có thể phân phối đến máy đích.
+- `user_ca_lab` is the CA private key, kept only on the signing host.
+- `user_ca_lab.pub` is the CA public key, which can be distributed to target hosts.
 
-Tạo riêng CA production qua quy trình bảo vệ khóa của tổ chức. Không lấy khóa lab để đưa vào môi trường thật. Việc dùng file private key trong ví dụ chỉ nhằm làm rõ cơ chế ký; hệ thống vận hành cần kiểm soát truy cập dịch vụ ký và phương tiện giữ khóa phù hợp.
+Create a separate production CA through the organization's key protection workflow. Never take lab keys into a real environment. Using a private key file in this example only illustrates the signing mechanism; operational systems require access controls on the signing service and appropriate key custody.
 
-### 6.3. Alice tạo khóa truy cập
+### 6.3. Alice creates an access key
 
-Trên máy trạm Alice, chọn một tên file mới:
+On Alice's workstation, choose a new filename:
 
 ~~~bash
 ssh-keygen -t ed25519 -f ~/.ssh/pam_alice_lab -C "alice-pam-lab"
 ssh-keygen -lf ~/.ssh/pam_alice_lab.pub
 ~~~
 
-Alice giữ `~/.ssh/pam_alice_lab` và gửi **chỉ public key** `pam_alice_lab.pub` đến kênh đăng ký đã xác thực. Trong lab, public key này được đặt tại `./requests/alice/pam_alice_lab.pub` trên máy ký.
+Alice keeps `~/.ssh/pam_alice_lab` and sends **only the public key** `pam_alice_lab.pub` to an authenticated enrollment channel. In the lab, this public key is placed at `./requests/alice/pam_alice_lab.pub` on the signing host.
 
-Kênh đăng ký phải giữ được quan hệ giữa Alice, fingerprint public key và yêu cầu truy cập. Nếu kẻ khác thay public key trong lúc đăng ký, certificate có thể được cấp cho khóa không thuộc Alice dù mọi phép ký sau đó đều đúng.
+The enrollment channel must preserve the binding between Alice, the public key fingerprint, and the access request. If someone swaps the public key during enrollment, a certificate can be issued for a key not belonging to Alice even though all subsequent cryptographic checks succeed.
 
-### 6.4. Ký với principal và thời gian cụ thể
+### 6.4. Sign with explicit principals and validity window
 
-Trên máy ký:
+On the signing host:
 
 ~~~bash
 ssh-keygen \
@@ -238,19 +238,19 @@ ssh-keygen \
 ssh-keygen -L -f ./requests/alice/pam_alice_lab-cert.pub
 ~~~
 
-Trong ví dụ, chứng chỉ bắt đầu sớm hơn thời điểm ký một phút và hết hạn sau thời điểm ký 30 phút. Khoảng lùi đầu kỳ chỉ là dung sai nhỏ cho lab; thời gian thực tế phải do chính sách quy định và các hệ thống phải đồng bộ đồng hồ.
+In the example, the certificate starts one minute before signing time and expires 30 minutes after signing time. The small backdated start margin is just a minor lab tolerance; real validity windows must be defined by policy and systems must synchronize clocks.
 
-`192.0.2.25` đại diện cho nguồn kết nối mà app01 thực sự nhìn thấy. Nếu đi qua bastion hoặc NAT, địa chỉ đó có thể khác IP máy Alice. Không sao chép nguyên địa chỉ minh họa rồi kỳ vọng kết nối hoạt động.
+`192.0.2.25` represents the connection source actually observed by app01. If traversing a bastion or NAT, that address may differ from Alice's workstation IP. Do not copy the illustrative address verbatim and expect the connection to work.
 
-Nhóm tùy chọn `-O` trong ví dụ bỏ các quyền mở rộng mặc định rồi cho phép PTY; giới hạn địa chỉ nguồn được đặt riêng. Không có tùy chọn force-command nên certificate này vẫn có thể dẫn đến shell của tài khoản đích nếu máy chủ cho phép. Ý nghĩa các cờ ký và cách xem certificate được mô tả trong [ssh-keygen](https://man.openbsd.org/ssh-keygen).
+The `-O` options in the example clear default extensions and then permit PTY; the source address restriction is applied separately. Because there is no force-command option, this certificate can still lead to a shell on the target account if the server permits it. Signing flags and certificate inspection are documented in [ssh-keygen](https://man.openbsd.org/ssh-keygen).
 
-Kết quả là `pam_alice_lab-cert.pub`. Chuyển certificate này về máy Alice qua kênh quản lý. Không chuyển private key CA hoặc private key Alice giữa các vai trò.
+The output is `pam_alice_lab-cert.pub`. Transfer this certificate back to Alice's workstation via a managed channel. Never transfer the CA private key or Alice's private key across roles.
 
-### 6.5. Cấu hình tin cậy trên app01
+### 6.5. Configure trust on app01
 
-Phân phối `user_ca_lab.pub` tới app01 bằng kênh cấu hình đã xác thực. Trước khi cài, so sánh fingerprint với giá trị lấy từ nguồn quản lý độc lập.
+Distribute `user_ca_lab.pub` to app01 using an authenticated configuration channel. Before installing, compare the fingerprint against the value retrieved from an independent management source.
 
-Ví dụ, file đã nhận nằm ở `/tmp/user_ca_lab.pub`:
+For example, if the received file is at `/tmp/user_ca_lab.pub`:
 
 ~~~bash
 ssh-keygen -lf /tmp/user_ca_lab.pub
@@ -262,15 +262,15 @@ sudo install -d -o root -g root -m 0755 \
   /etc/ssh/auth_principals
 ~~~
 
-Tạo file `/etc/ssh/auth_principals/alice` bằng công cụ quản lý cấu hình hoặc trình soạn thảo được phép. Nội dung đúng một principal:
+Create `/etc/ssh/auth_principals/alice` using configuration management or an authorized editor. Its content contains the exact single principal:
 
 ~~~text
 alice:prod-app-incident
 ~~~
 
-File này và thư mục chứa phải thuộc root, không cho Alice sửa. Một tài khoản tự thêm principal cho chính nó sẽ phá vỡ ranh giới giữa người sử dụng quyền và người cấp quyền.
+This file and its containing directory must be owned by root and not writable by Alice. Allowing an account to add principals for itself breaks the boundary between the privilege consumer and the privilege granter.
 
-Trong cấu hình `sshd` của máy đích lab, đặt ở phạm vi global phù hợp:
+In the lab target host's `sshd` configuration, place in an appropriate global scope:
 
 ~~~text
 PubkeyAuthentication yes
@@ -280,9 +280,9 @@ PermitRootLogin no
 LogLevel VERBOSE
 ~~~
 
-Các dòng trên minh họa điểm cấu hình, không phải toàn bộ một file `sshd_config` hoàn chỉnh. Kiểm tra các `Include`, giá trị đã có và khối `Match` để biết cấu hình nào thực sự được áp dụng. Với nhiều tùy chọn, việc thêm một dòng ở cuối không thay thế giá trị đã được đọc trước đó.
+The lines above illustrate configuration points, not a complete `sshd_config` file. Check `Include` statements, existing values, and `Match` blocks to determine which configuration actually takes effect. For many options, appending a line at the end does not override an earlier value.
 
-Sau khi cấu hình:
+After configuring:
 
 ~~~bash
 sudo /usr/sbin/sshd -t
@@ -291,13 +291,13 @@ sudo /usr/sbin/sshd -T \
   -C user=alice,host=alice-client.example.internal,addr=192.0.2.25
 ~~~
 
-Chỉ reload dịch vụ sau khi kiểm tra thành công, theo tên dịch vụ của hệ điều hành. Giữ một phiên quản trị hợp lệ và đường phục hồi đã thử trong lúc thay đổi cơ chế xác thực.
+Only reload the service after tests succeed, using the OS service name. Keep a valid administrative session and a tested recovery path open while changing authentication settings.
 
-Cấu hình này chưa tắt mọi đường xác thực khác. Khi chuyển sang mô hình chỉ dùng certificate, cần đánh giá `AuthorizedKeysFile`, `AuthorizedKeysCommand`, mật khẩu, keyboard-interactive, các phương thức khác và ngoại lệ liên quan. Ví dụ `AuthorizedKeysFile none` chỉ xử lý một nguồn raw public key, không chứng minh toàn bộ hệ thống đã chuyển sang certificate.
+This configuration does not disable all other authentication paths. When transitioning to a certificate-only model, evaluate `AuthorizedKeysFile`, `AuthorizedKeysCommand`, passwords, keyboard-interactive, other methods, and related exceptions. For example, `AuthorizedKeysFile none` only addresses one raw public key source; it does not prove the entire system has migrated to certificates.
 
-### 6.6. Alice thử kết nối
+### 6.6. Alice tests the connection
 
-Trên máy Alice, đặt certificate đã nhận tại `~/.ssh/pam_alice_lab-cert.pub` rồi kiểm tra:
+On Alice's machine, place the received certificate at `~/.ssh/pam_alice_lab-cert.pub` and inspect it:
 
 ~~~bash
 ssh-keygen -L -f ~/.ssh/pam_alice_lab-cert.pub
@@ -309,17 +309,17 @@ ssh \
   alice@app01.prod.example.internal
 ~~~
 
-Client vẫn phải xác thực host. Trong lab, dùng một host key đã xác minh hoặc triển khai Host CA theo phần tiếp theo. Không bỏ kiểm tra danh tính máy chủ để giải quyết lỗi đăng nhập.
+The client must still authenticate the host. In the lab, use a verified host key or deploy a Host CA as shown in the next section. Never disable server identity verification to resolve login errors.
 
-Sau kết nối, đối chiếu log xác thực trên app01 với bản ghi cấp chứng chỉ. Một kết nối thành công chỉ chứng minh bài kiểm tra đó thành công; chưa chứng minh các đường truy cập ngoài chính sách đã bị chặn.
+After connecting, reconcile authentication logs on app01 with certificate issuance records. A single successful connection only proves that test passed; it does not prove out-of-policy access paths are blocked.
 
-## 7. Bổ sung Host CA
+## 7. Adding a Host CA
 
-### 7.1. Đăng ký public host key
+### 7.1. Enroll the public host key
 
-Tạo một cặp khóa CA riêng cho host trên máy ký Host CA. Trên app01, lấy public key tương ứng với host key đang dùng; không đưa private host key ra khỏi máy chỉ để xin ký.
+Create a separate CA key pair for hosts on the Host CA signing host. On app01, obtain the public key corresponding to the host key in use; never move the private host key off the machine just to request signing.
 
-Trong ví dụ, public host key đã được chuyển đến máy ký tại `./requests/app01/ssh_host_ed25519_key.pub`. Quy trình cấp phải xác thực app01 và quyền sử dụng hostname trước khi ký.
+In the example, the public host key has been transferred to the signing host at `./requests/app01/ssh_host_ed25519_key.pub`. The issuance workflow must authenticate app01 and verify authority to use the hostname before signing.
 
 ~~~bash
 ssh-keygen \
@@ -332,30 +332,30 @@ ssh-keygen \
   ./requests/app01/ssh_host_ed25519_key.pub
 ~~~
 
-`host_ca_lab` là khóa CA riêng đã được tạo và bảo vệ trước đó. Hạn 24 giờ chỉ là lựa chọn minh họa; chu kỳ gia hạn host phải tính cả khả năng phục hồi khi dịch vụ ký gián đoạn.
+`host_ca_lab` is the separate CA key created and protected earlier. The 24-hour validity is purely illustrative; host renewal cycles must account for resilience during signing service interruptions.
 
-Phân phối certificate về app01 và cấu hình cặp tương ứng:
+Distribute the certificate back to app01 and configure the matching pair:
 
 ~~~text
 HostKey /etc/ssh/ssh_host_ed25519_key
 HostCertificate /etc/ssh/ssh_host_ed25519_key-cert.pub
 ~~~
 
-Kiểm tra cấu hình và reload có kiểm soát như khi cấu hình user certificate.
+Validate configuration and perform a controlled reload just as when configuring user certificates.
 
-### 7.2. Phân phối điểm tin cậy cho client
+### 7.2. Distribute trust points to clients
 
-Trên máy Alice, file known_hosts được quản lý có thể chứa một dòng dạng:
+On Alice's machine, a managed `known_hosts` file may contain a line such as:
 
 ~~~text
 @cert-authority app01.prod.example.internal ssh-ed25519 <BASE64_PUBLIC_HOST_CA> host-ca-lab
 ~~~
 
-Thay `<BASE64_PUBLIC_HOST_CA>` bằng phần public key thực của **Host CA**, không phải public host key của app01. Placeholder trên không phải dòng cấu hình có thể dùng trực tiếp.
+Replace `<BASE64_PUBLIC_HOST_CA>` with the actual public key of the **Host CA**, not app01's public host key. The placeholder above is not a usable configuration line as written.
 
-Marker `@cert-authority` biểu thị CA được tin để kiểm tra host certificate trong phạm vi tên được khai báo. [Định dạng known_hosts của OpenSSH](https://man.openbsd.org/sshd#SSH_KNOWN_HOSTS_FILE_FORMAT).
+The `@cert-authority` marker denotes a CA trusted to verify host certificates within the declared hostname scope. [OpenSSH known_hosts format](https://man.openbsd.org/sshd#SSH_KNOWN_HOSTS_FILE_FORMAT).
 
-Có thể quản lý tập tin riêng và cấu hình client cho lab:
+You can manage a dedicated file and client configuration for the lab:
 
 ~~~text
 Host app01.prod.example.internal
@@ -363,62 +363,62 @@ Host app01.prod.example.internal
     UserKnownHostsFile ~/.ssh/known_hosts_pam_lab
 ~~~
 
-Cần hiểu cả file tin cậy riêng lẫn file tin cậy toàn hệ thống mà client sử dụng. Nếu vẫn có raw host key hợp lệ được tin qua đường khác, một lần kết nối thành công không nhất thiết chứng minh host certificate đã được dùng; xem thông tin chẩn đoán của client để xác nhận.
+Understand both private trust files and system-wide trust files used by the client. If a valid raw host key is still trusted through another path, a successful connection does not necessarily prove the host certificate was used; check client diagnostics to confirm.
 
-Khi kết nối bằng alias, IP hoặc cổng khác, phải kiểm tra cách client xác định tên host và đối chiếu certificate. Không giải quyết sai tên bằng cách tắt kiểm tra host. Trong triển khai quy mô lớn, tránh mở rộng mẫu tin cậy đến mọi hostname nếu nhu cầu chỉ là một nhóm máy nhỏ.
+When connecting via aliases, IPs, or non-default ports, verify how the client determines the hostname and matches certificates. Do not fix name mismatches by disabling host checks. In large deployments, avoid widening trust patterns to all hostnames when only a small group of hosts is needed.
 
-## 8. JIT không đồng nghĩa với chấm dứt phiên đúng hạn
+## 8. JIT does not mean automatic timely session termination
 
-Certificate ngắn hạn giới hạn cửa sổ có thể dùng để xác thực. Nó không tự bảo đảm một phiên đã mở sẽ bị ngắt ngay khi hết hạn.
+Short-lived certificates bound the window during which authentication can occur. They do not automatically ensure an already-open session is disconnected when the certificate expires.
 
-Ví dụ:
+Example:
 
 ~~~text
-10:00  Certificate được cấp, hết hạn 10:30.
-10:25  Alice mở phiên SSH thành công.
-10:30  Certificate hết hạn.
-10:40  Phiên đã mở có thể vẫn tiếp tục nếu không có kiểm soát khác.
+10:00  Certificate issued, expires at 10:30.
+10:25  Alice successfully opens an SSH session.
+10:30  Certificate expires.
+10:40  The open session may still continue if no other controls exist.
 ~~~
 
-Nếu yêu cầu nghiệp vụ là “chỉ được thao tác đến 10:30”, hệ thống phải bổ sung kiểm soát vòng đời phiên: giới hạn thời lượng tại gateway, quản lý phiên tập trung hoặc cơ chế chấm dứt phù hợp với môi trường.
+If the business requirement is “operations permitted only until 10:30”, the system must add session lifecycle controls: gateway duration limits, centralized session management, or termination mechanisms appropriate for the environment.
 
-Tương tự, xóa quyền tại IdP và dừng cấp chứng chỉ mới không nhất thiết vô hiệu hóa certificate còn hạn đã được phát. Thiết kế JIT cần mô tả riêng ba thời điểm:
+Similarly, removing permissions in the IdP and stopping new certificate issuance does not necessarily invalidate valid certificates already issued. A JIT design must separately specify three points in time:
 
-1. Khi nào không được xin quyền mới nữa.
-2. Khi nào credential đã cấp không còn được chấp nhận cho kết nối mới.
-3. Khi nào phiên hiện hữu thực sự kết thúc.
+1. When new access requests can no longer be made.
+2. When issued credentials are no longer accepted for new connections.
+3. When existing sessions actually terminate.
 
-Có thể biểu diễn chính sách mong muốn như sau:
+The desired policy can be expressed as:
 
 ~~~text
 valid_before = min(
-    thời điểm cấp + TTL tối đa của vai trò,
-    thời điểm kết thúc phê duyệt,
-    thời điểm kết thúc ca hoặc hợp đồng
+    issuance_time + max_role_TTL,
+    approval_end_time,
+    shift_or_contract_end_time
 )
 ~~~
 
-Công thức này là ví dụ thiết kế chính sách của dịch vụ ký, không phải cú pháp cấu hình OpenSSH.
+This formula is a signing-service policy design example, not OpenSSH configuration syntax.
 
-Với kết nối multiplexing, một kết nối SSH còn tồn tại cũng cần được tính vào mô hình phiên. Muốn kiểm thử việc hết hạn hoặc thu hồi, hãy tạo kết nối độc lập thay vì vô tình dùng lại kết nối đã xác thực trước đó.
+With multiplexed connections, an existing SSH connection must also be accounted for in the session model. To test expiration or revocation, open an independent connection rather than accidentally reusing a previously authenticated connection.
 
-## 9. Thu hồi và ứng phó sự cố
+## 9. Revocation and incident response
 
-### 9.1. Chọn đúng đối tượng thu hồi
+### 9.1. Choose the right revocation target
 
-| Sự kiện | Hướng xử lý cần đánh giá |
+| Event | Response direction to evaluate |
 | --- | --- |
-| Cấp sai một certificate | Thu hồi certificate đó và sửa nguyên nhân cấp sai |
-| Lộ private key người dùng | Thu hồi khóa, xử lý certificate liên quan và đăng ký khóa mới |
-| Lộ private host key | Thay host key, cấp lại certificate, cập nhật thu hồi phía client |
-| Lộ private key CA | Loại CA khỏi điểm tin cậy hoặc thu hồi CA theo thiết kế, thay khóa và điều tra |
-| Người dùng bị chấm dứt quyền | Dừng cấp mới, xử lý credential còn hạn và phiên hiện hữu |
+| A single certificate mis-issued | Revoke that certificate and fix the root cause of mis-issuance |
+| User private key compromised | Revoke the key, address related certificates, and enroll a new key |
+| Host private key compromised | Replace host key, reissue certificate, update client-side revocation |
+| CA private key compromised | Remove CA from trust points or revoke CA per design, rotate keys, and investigate |
+| User access terminated | Stop new issuance, handle still-valid credentials and active sessions |
 
-Không coi thu hồi một serial là tương đương thu hồi mọi certificate được cấp cho cùng public key. Phải chọn phạm vi phù hợp với sự cố.
+Do not treat revoking one serial as equivalent to revoking every certificate issued for the same public key. Choose a scope matching the incident.
 
-### 9.2. Minh họa KRL cho user certificate
+### 9.2. KRL illustration for user certificates
 
-OpenSSH hỗ trợ Key Revocation List (KRL). Ví dụ dưới đây tạo một KRL lab mới chứa certificate cần thu hồi, tại máy quản lý thu hồi:
+OpenSSH supports Key Revocation Lists (KRLs). The example below creates a new lab KRL containing the certificate to revoke on the revocation management host:
 
 ~~~bash
 ssh-keygen -k \
@@ -430,165 +430,165 @@ ssh-keygen -Q \
   ./requests/alice/pam_alice_lab-cert.pub
 ~~~
 
-Truy vấn có thể trả mã khác không khi certificate bị thu hồi hoặc có lỗi; phải đọc kết quả cụ thể, không gom mọi mã khác không thành “thu hồi thành công”. Để bổ sung vào KRL hiện hữu, dùng chế độ cập nhật `-u` thay vì tạo lại và làm mất các mục cũ. [Quản lý KRL bằng ssh-keygen](https://man.openbsd.org/ssh-keygen#KEY_REVOCATION_LISTS).
+Querying can return a non-zero exit code when a certificate is revoked or when an error occurs; inspect the specific output rather than lumping every non-zero code into “revoked successfully”. To append to an existing KRL, use update mode `-u` rather than recreating and losing prior entries. [Managing KRLs with ssh-keygen](https://man.openbsd.org/ssh-keygen#KEY_REVOCATION_LISTS).
 
-Phân phối KRL đã kiểm tra đến máy đích trước khi tham chiếu nó trong cấu hình:
+Distribute the verified KRL to target hosts before referencing it in configuration:
 
 ~~~text
 RevokedKeys /etc/ssh/user-revoked.krl
 ~~~
 
-KRL không tự đi đến các máy. Pipeline phân phối cần biết phiên bản mong muốn, máy nào đã nhận, máy nào lỗi và độ trễ cập nhật. Một máy lâu không đồng bộ có thể vẫn chấp nhận credential mà nơi khác đã thu hồi.
+KRLs do not propagate to hosts automatically. The distribution pipeline must know the desired version, which hosts received it, which failed, and update latency. A host that has not synced for a long time may still accept credentials revoked elsewhere.
 
-Nếu file `RevokedKeys` không đọc được, OpenSSH có thể từ chối xác thực bằng public key. Cần kiểm tra quyền file và cách triển khai trước khi bật cấu hình này trên diện rộng. [Tùy chọn RevokedKeys](https://man.openbsd.org/sshd_config#RevokedKeys).
+If the `RevokedKeys` file is unreadable, OpenSSH may reject public key authentication. Check file permissions and deployment methods before enabling this directive broadly. [RevokedKeys option](https://man.openbsd.org/sshd_config#RevokedKeys).
 
-Thu hồi user certificate tại `sshd` không thay thế cơ chế thu hồi host certificate ở client. Mỗi chiều xác thực có nơi kiểm tra riêng.
+Revoking user certificates at `sshd` does not replace host certificate revocation mechanisms on clients. Each authentication direction has its own enforcement point.
 
-### 9.3. Xử lý khi CA bị nghi lộ
+### 9.3. Handling suspected CA compromise
 
-Quy trình ứng phó nên có sẵn:
+An incident response workflow should be prepared in advance:
 
-1. Chặn yêu cầu ký mới và cô lập thành phần có liên quan.
-2. Xác định CA fingerprint, miền tin cậy và khoảng thời gian có thể bị ảnh hưởng.
-3. Triển khai thay đổi trust store hoặc thông tin thu hồi đến bên xác minh.
-4. Cấp lại credential bằng CA sạch cho những đối tượng được xác minh lại.
-5. Xử lý phiên đang hoạt động theo mức độ sự cố.
-6. Đối chiếu nhật ký ký với certificate thực tế được quan sát.
-7. Lưu bằng chứng, khôi phục dịch vụ và sửa nguyên nhân.
+1. Block new signing requests and isolate affected components.
+2. Identify the CA fingerprint, trust domain, and potentially affected time window.
+3. Deploy trust store updates or revocation data to verifiers.
+4. Reissue credentials using a clean CA for re-verified subjects.
+5. Handle active sessions according to incident severity.
+6. Reconcile signing logs against certificates observed in practice.
+7. Retain evidence, restore service, and fix root cause.
 
-Nếu kẻ tấn công đã lấy được private key CA, chỉ dừng dịch vụ ký hợp lệ là chưa đủ: khóa bị lấy vẫn có thể được dùng để ký ở nơi khác. Phản ứng phải tác động đến điểm tin cậy ở phía xác minh.
+If an attacker obtained the CA private key, simply stopping the legitimate signing service is insufficient: the stolen key can still be used to sign elsewhere. Response must alter trust points on the verifier side.
 
-## 10. Bảo vệ dịch vụ ký và xoay CA
+## 10. Protecting the signing service and rotating the CA
 
-### 10.1. Phân tách khả năng vận hành và khả năng cấp quyền
+### 10.1. Separate operational duties from authorization duties
 
-Tài khoản vận hành máy ký không nên mặc nhiên được tự cấp mọi principal. Cần tách các quyền:
+Accounts operating the signing machine should not automatically be able to grant themselves arbitrary principals. Separate these privileges:
 
-- Sửa chính sách cấp chứng chỉ.
-- Phê duyệt yêu cầu đặc quyền.
-- Gọi API ký trong phạm vi được giao.
-- Quản lý khóa CA hoặc thiết bị giữ khóa.
-- Đọc nhật ký và bằng chứng.
-- Phân phối CA public key, principal policy và KRL.
+- Modifying certificate issuance policies.
+- Approving privileged requests.
+- Calling the signing API within an assigned scope.
+- Managing CA keys or key custody devices.
+- Reading logs and evidence.
+- Distributing CA public keys, principal policies, and KRLs.
 
-Phương tiện giữ khóa như HSM hoặc cơ chế ký phần cứng có thể giảm khả năng xuất private key. Tuy nhiên, nếu ứng dụng bị chiếm và vẫn có quyền yêu cầu ký tùy ý, kẻ tấn công có thể lạm dụng quyền ký mà không cần xuất khóa. Chính sách và việc bảo vệ API vẫn cần thiết.
+Key custody mechanisms such as HSMs or hardware signing modules can reduce the chance of extracting the private key. However, if the application is compromised and retains permission to request arbitrary signatures, an attacker can abuse signing authority without extracting the key. Policy enforcement and API protection remain essential.
 
-Tổ chức cũng phải có phương án backup hoặc khôi phục khóa được kiểm soát. Backup CA có khả năng ký là một tài sản đặc quyền, không phải bản sao vô hại.
+The organization must also have a controlled backup or key recovery plan. A CA backup capable of signing is a privileged asset, not a harmless copy.
 
-### 10.2. Xoay khóa có khoảng chuyển tiếp hữu hạn
+### 10.2. Rotating keys with a bounded transition window
 
-Một kế hoạch xoay CA thông thường gồm:
+A typical CA rotation plan includes:
 
-1. Tạo CA mới và xác minh fingerprint qua quy trình quản lý.
-2. Phân phối public key mới vào tập tin cậy của đúng miền.
-3. Xác nhận độ phủ và kiểm thử bằng certificate mới.
-4. Chuyển dịch vụ ký sang CA mới.
-5. Chờ certificate cũ hết hạn hoặc xử lý thu hồi theo yêu cầu.
-6. Gỡ CA cũ và xác minh không còn điểm tin cậy ngoài dự kiến.
+1. Create the new CA and verify its fingerprint through a governance workflow.
+2. Distribute the new public key to the trust store of the right domain.
+3. Confirm rollout coverage and test with new certificates.
+4. Switch the signing service to the new CA.
+5. Wait for old certificates to expire or revoke as required.
+6. Remove the old CA and verify no unintended trust points remain.
 
-Khoảng chồng lấn làm giảm nguy cơ gián đoạn nhưng đồng thời duy trì hai điểm tin cậy. Phải có người chịu trách nhiệm và hạn gỡ CA cũ. Khi CA cũ bị lộ, không áp dụng máy móc lịch chuyển tiếp của một lần xoay khóa thông thường.
+An overlap period reduces disruption risk while temporarily maintaining two trust points. There must be an accountable owner and a deadline to remove the old CA. When the old CA is compromised, do not mechanically apply the transition schedule of a routine rotation.
 
-## 11. Nhật ký và bằng chứng kiểm toán
+## 11. Logs and audit evidence
 
-Bằng chứng cần nối được quyết định cấp quyền với hoạt động xác thực và phiên thao tác.
+Evidence must link authorization decisions to authentication events and session activities.
 
-| Nguồn | Dữ liệu nên ghi nhận | Câu hỏi được trả lời |
+| Source | Data to record | Question answered |
 | --- | --- | --- |
-| Cổng PAM/IdP | Danh tính, mức xác thực, request ID | Ai đã yêu cầu? |
-| Bộ quyết định quyền | Vai trò, tài nguyên, phê duyệt, phiên bản policy | Vì sao yêu cầu được cho phép? |
-| Dịch vụ ký | CA fingerprint, serial, key ID, public key fingerprint, principal, hạn dùng | Credential nào đã được cấp? |
-| Máy đích/gateway | Host, tài khoản đích, nguồn kết nối, kết quả xác thực, dữ liệu certificate có sẵn | Credential đã được dùng ở đâu? |
-| Hệ thống quản lý phiên | Session ID, thời điểm bắt đầu/kết thúc, bản ghi thao tác theo chính sách | Phiên đã làm gì và kéo dài bao lâu? |
-| Pipeline cấu hình | Phiên bản trust store, KRL, principal policy, kết quả triển khai | Quyết định chặn đã đến máy nào? |
+| PAM/IdP portal | Identity, authentication level, request ID | Who made the request? |
+| Authorization engine | Role, resource, approver, policy version | Why was the request permitted? |
+| Signing service | CA fingerprint, serial, key ID, public key fingerprint, principal, validity | Which credential was issued? |
+| Target host/gateway | Host, target account, connection source, auth result, available cert fields | Where was the credential used? |
+| Session management system | Session ID, start/end times, action records per policy | What did the session do and how long did it last? |
+| Configuration pipeline | Trust store version, KRL, principal policy, rollout results | Which hosts received the block decision? |
 
-Định dạng và độ chi tiết log của máy đích thay đổi theo phiên bản, mức log và bản phân phối. Không giả định chỉ đặt `LogLevel VERBOSE` là đã có session recording hoặc đầy đủ mọi trường trong bảng. Cần thử một kết nối thực tế và xem dữ liệu được ghi nhận.
+Log formats and detail on target hosts vary by version, log level, and distribution. Do not assume setting `LogLevel VERBOSE` alone provides session recording or every field in the table. Run a real test connection and inspect what is actually logged.
 
-Trong kho bằng chứng, định danh certificate nên gắn với **CA fingerprint và serial**, không chỉ serial riêng lẻ. Key ID có thể lặp do lỗi vận hành hoặc quy ước; request ID phải được kiểm soát để có thể đối chiếu.
+In the evidence store, certificate identifiers should tie to **CA fingerprint and serial**, not serial alone. Key IDs may collide due to operational mistakes or conventions; request IDs must be controlled to support reconciliation.
 
-Không ghi private key hay passphrase vào log. Bản ghi terminal và lệnh cũng có thể chứa dữ liệu nhạy cảm, vì vậy quyền đọc, thời gian lưu và tính toàn vẹn của bằng chứng cần được quản lý.
+Do not log private keys or passphrases. Terminal recordings and command logs can also contain sensitive data, so read permissions, retention periods, and evidence integrity must be managed.
 
-## 12. Kiểm thử trước khi triển khai rộng
+## 12. Testing before broad rollout
 
-Một kế hoạch thử nghiệm phải gồm cả trường hợp được phép và bị từ chối. Các kiểm thử dưới đây là yêu cầu thực hành cho lab, chưa phải kết quả đã chạy.
+A test plan must include both permitted and denied cases. The tests below are practical lab requirements, not already-executed results.
 
-| Trường hợp | Kết quả mong đợi |
+| Case | Expected outcome |
 | --- | --- |
-| Alice, CA đúng, principal đúng, thời gian đúng, nguồn đúng | Kết nối mới được chấp nhận |
-| Certificate do CA không được tin ký | Bị từ chối |
-| Principal khác principal được chấp nhận | Bị từ chối |
-| Bob có role tương tự nhưng principal cá nhân khác | Không vào được tài khoản Alice |
-| Certificate đã hết hạn hoặc chưa đến hạn | Kết nối mới bị từ chối |
-| Nguồn kết nối không phù hợp điều kiện source-address | Bị từ chối |
-| Certificate/khóa nằm trong KRL đã phân phối | Kết nối mới bị từ chối |
-| Alice xin certificate cho tài nguyên ngoài quyền | Dịch vụ ký từ chối trước khi ký |
-| Client gọi tên host không được chứng nhận | Không xác thực được host bằng certificate đó |
-| Certificate hết hạn khi phiên đã mở | Quan sát và xác nhận cơ chế giới hạn phiên riêng |
-| Đường raw key cũ vẫn còn | Phát hiện được để xử lý theo kế hoạch chuyển đổi |
-| Một máy chưa nhận phiên bản KRL mới | Hệ thống phát hiện sai lệch và cảnh báo |
+| Alice, valid CA, valid principal, valid time, valid source | New connection accepted |
+| Certificate signed by untrusted CA | Rejected |
+| Principal differing from accepted principal | Rejected |
+| Bob with similar role but different individual principal | Cannot access Alice's account |
+| Expired or not-yet-valid certificate | New connection rejected |
+| Connection source not matching source-address constraint | Rejected |
+| Certificate/key present in distributed KRL | New connection rejected |
+| Alice requests certificate for out-of-scope resource | Signing service rejects before signing |
+| Client connects to uncertified hostname | Host authentication fails with that certificate |
+| Certificate expires while session is already open | Observe and confirm separate session limit mechanism |
+| Legacy raw key path still exists | Detected for remediation per migration plan |
+| A host has not received the new KRL version | System detects drift and alerts |
 
-Với kiểm thử âm, cần bảo đảm client không âm thầm chuyển sang một phương thức xác thực khác rồi khiến kết quả trông như certificate vẫn hợp lệ. Với kiểm thử hết hạn và thu hồi, tạo kết nối SSH mới độc lập.
+For negative tests, ensure the client does not silently fall back to another authentication method and make it look as though the certificate remained valid. For expiration and revocation tests, open a fresh independent SSH connection.
 
-### Chẩn đoán có thứ tự
+### Ordered troubleshooting
 
-Khi gặp `Permission denied (publickey)`, lần lượt đối chiếu:
+When encountering `Permission denied (publickey)`, check in order:
 
-1. Client có trình đúng certificate cùng private key tương ứng không?
-2. Có đang dùng nhầm identity trong agent hoặc kết nối tái sử dụng không?
-3. CA fingerprint trên máy đích có đúng với CA ký không?
-4. Loại certificate, hạn dùng và đồng hồ các máy có hợp lệ không?
-5. Principal có phù hợp tài khoản đích và policy thực tế không?
-6. Source-address có khớp nguồn mà server quan sát không?
-7. KRL và các giới hạn tài khoản có chặn không?
-8. Cấu hình hiệu lực của `sshd` có khác dự kiến do Include/Match không?
+1. Is the client presenting the right certificate together with its matching private key?
+2. Is the wrong identity in the agent or a reused connection being used?
+3. Does the CA fingerprint on the target host match the signing CA?
+4. Are certificate type, validity period, and host clocks valid?
+5. Does the principal match the target account and effective policy?
+6. Does source-address match the source observed by the server?
+7. Are KRLs or account restrictions blocking login?
+8. Does `sshd`'s effective configuration differ from expectations due to Include/Match?
 
-Dùng `ssh -vvv` cho một lần chẩn đoán cần thiết và log phía server để tìm bằng chứng. Dữ liệu chẩn đoán có thể chứa tên host, tài khoản và metadata nên phải được xử lý phù hợp trước khi chia sẻ.
+Use `ssh -vvv` for a single diagnostic attempt alongside server logs to gather evidence. Diagnostic output can contain hostnames, accounts, and metadata, so handle it appropriately before sharing.
 
-## 13. Những ngộ nhận dễ dẫn đến cấp quyền quá rộng
+## 13. Misconceptions that lead to overly broad access
 
-### “Có certificate thì không cần quản lý authorized_keys nữa”
+### “With certificates, we no longer need to manage authorized_keys”
 
-Certificate chỉ là một đường xác thực. Khóa cũ còn được tin có thể bỏ qua bước xin cấp mới. Kế hoạch chuyển đổi phải có thời hạn và bằng chứng loại bỏ hoặc phê duyệt ngoại lệ.
+Certificates are only one authentication path. Old keys still trusted can bypass the certificate request step. Migration plans must include deadlines and evidence of removal or approved exceptions.
 
-### “Principal ghi read-only thì tài khoản chỉ được đọc”
+### “The principal says read-only, so the account can only read”
 
-Tên principal là chuỗi định danh để đối chiếu. Muốn read-only cần kiểm soát thực tế tại tài khoản, filesystem, lệnh, sudo hoặc ứng dụng. Một shell có đủ quyền vẫn có thể làm nhiều hơn ý nghĩa tên principal.
+A principal name is an identifier string for matching. Achieving read-only requires actual controls on the account, filesystem, commands, sudo, or application. A shell with sufficient privileges can still do far more than the principal name suggests.
 
-### “Tắt forwarding là chặn được mọi đường chuyển tiếp dữ liệu”
+### “Disabling forwarding blocks all data tunneling paths”
 
-Giới hạn forwarding của SSH làm giảm các khả năng do giao thức cung cấp, nhưng một người có shell và công cụ mạng vẫn có thể tạo cách chuyển tiếp khác. Cần xét cả quyền thực thi lệnh và chính sách mạng, không chỉ các extension trong certificate.
+SSH forwarding restrictions reduce protocol-provided capabilities, yet someone with a shell and network tools can still build other forwarding channels. Evaluate command execution privileges and network policies, not just certificate extensions.
 
-### “Certificate 15 phút nghĩa là quyền đặc biệt chỉ tồn tại 15 phút”
+### “A 15-minute certificate means privileges only exist for 15 minutes”
 
-Một phiên đã mở, tiến trình nền hoặc quyền tồn tại trong hệ điều hành cần được xử lý riêng. Phải phân biệt hạn credential và hạn phiên.
+Open sessions, background processes, or persistent OS-level changes must be handled separately. Distinguish credential lifetime from session lifetime.
 
-### “CA không cấp mới nữa là mọi truy cập đã bị chặn”
+### “The CA stopped issuing new certificates, so all access is blocked”
 
-Certificate còn hạn vẫn có thể được xác minh tại máy đích mà không gọi lại dịch vụ ký. Cần cơ chế thu hồi, cập nhật policy hoặc chấm dứt phiên tùy yêu cầu.
+Unexpired certificates can still be verified on target hosts without calling back to the signing service. Revocation mechanisms, policy updates, or session termination are needed depending on requirements.
 
-### “Ký host nào cũng được vì client đã tin CA”
+### “Signing any host is fine because clients trust the CA”
 
-Chính việc client tin CA làm cho sai sót cấp tên host nguy hiểm. Quy trình đăng ký host và phân vùng miền tin cậy là phần bắt buộc của thiết kế.
+The fact that clients trust the CA is precisely what makes host naming mistakes dangerous. Host enrollment workflows and trust domain segmentation are mandatory parts of the design.
 
-## 14. Bài tập vận dụng
+## 14. Applied exercise
 
-Thiết kế luồng cấp quyền cho Alice để điều tra `app01.prod.example.internal` trong 30 phút theo ticket `INC-2041`. Không cấp quyền root trực tiếp và phải truy ngược được người yêu cầu.
+Design an authorization flow for Alice to investigate `app01.prod.example.internal` for 30 minutes under ticket `INC-2041`. Do not grant direct root privileges, and ensure traceability back to the requester.
 
-Sản phẩm bài tập gồm:
+Exercise deliverables include:
 
-1. Sơ đồ nơi giữ private key người dùng, User CA, Host CA và các public key được phân phối.
-2. Quy tắc principal chứng minh Bob không thể dùng certificate của Bob để vào tài khoản Alice.
-3. Chính sách xác định TTL, điều kiện cấp lại và hành vi khi cổng PAM ngừng hoạt động.
-4. Mẫu bản ghi cấp chứng chỉ chứa CA fingerprint, serial, request ID và principal.
-5. Kịch bản thu hồi khi máy Alice bị mất.
-6. Kịch bản kết thúc phiên khi phê duyệt hết hạn.
-7. Bằng chứng của ít nhất một kiểm thử thành công và ba kiểm thử bị từ chối.
+1. A diagram showing where user private keys, User CA, Host CA, and distributed public keys reside.
+2. Principal rules proving Bob cannot use Bob's certificate to access Alice's account.
+3. Policy defining TTL, re-issuance conditions, and behavior when the PAM portal is down.
+4. Sample certificate issuance record containing CA fingerprint, serial, request ID, and principal.
+5. Revocation playbook if Alice's workstation is lost.
+6. Session termination playbook when approval expires.
+7. Evidence of at least one passing test and three denied tests.
 
-Một đáp án tốt phải mô tả được cả lúc cấp quyền và lúc kết thúc quyền. Nếu chỉ trình bày lệnh ký certificate mà chưa xác định ai được ký, ai tin CA, principal được ánh xạ thế nào và cách kiểm tra thu hồi thì thiết kế PAM vẫn còn thiếu.
+A good answer must describe both granting access and ending access. Presenting only certificate signing commands without defining who may sign, who trusts the CA, how principals map, and how revocation is verified leaves the PAM design incomplete.
 
-## 15. Điểm cần ghi nhớ
+## 15. Key takeaways
 
-SSH CA giúp quản lý việc tin cậy và phát hành credential có hạn dùng ở quy mô lớn. Giá trị của nó trong PAM xuất hiện khi quyết định ký gắn với danh tính đã xác thực, phạm vi công việc, tài nguyên và bằng chứng phê duyệt.
+An SSH CA helps manage trust and short-lived credential issuance at scale. Its value in PAM emerges when signing decisions bind to authenticated identities, task scope, target resources, and approval evidence.
 
-User certificate xác thực người dùng; host certificate xác thực máy chủ. Private key CA là tài sản đặc quyền có phạm vi ảnh hưởng lớn. Principal và hạn dùng cần được kiểm soát ở dịch vụ ký rồi được thực thi cùng chính sách trên máy đích.
+User certificates authenticate users; host certificates authenticate servers. CA private keys are privileged assets with wide blast radius. Principals and validity windows must be controlled at the signing service and enforced alongside target host policies.
 
-Một hệ thống hoàn chỉnh còn phải quản lý các đường truy cập cũ, giới hạn quyền sau đăng nhập, phân phối thu hồi, vòng đời phiên và dấu vết kiểm toán. Certificate hợp lệ là một điều kiện để truy cập, không phải bằng chứng rằng toàn bộ hoạt động sau đó đã đúng quyền.
+A complete system must also manage legacy access paths, post-login privilege limits, revocation distribution, session lifecycles, and audit trails. A valid certificate is one prerequisite for access, not proof that all subsequent activity stayed within authorized privileges.

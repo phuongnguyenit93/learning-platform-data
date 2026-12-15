@@ -1,175 +1,175 @@
-# Ma trận RACI trong Security Assurance: phân định vai trò và trách nhiệm
+# RACI Matrix in Security Assurance: Delineating Roles and Responsibilities
 
-## 1. Vì sao Security Assurance cần ma trận RACI?
+## 1. Why Does Security Assurance Need a RACI Matrix?
 
-Một chương trình bảo mật có thể định nghĩa mục tiêu rõ ràng, có security controls, kiểm thử và báo cáo audit, nhưng vẫn thất bại nếu không ai chịu trách nhiệm cuối cùng khi phát hiện rủi ro. Chẳng hạn, nhóm kỹ thuật cho rằng bộ phận bảo mật sẽ phê duyệt việc đưa hệ thống lên production; bộ phận bảo mật cho rằng product owner phải chấp nhận phần rủi ro còn lại; đội kiểm thử đã báo lỗi nhưng không biết ai có quyền dừng phát hành.
+A security program may define clear objectives, deploy security controls, run tests, and produce audit reports, yet still fail if nobody holds ultimate accountability when a risk surfaces. For example, engineering assumes security approves production releases; security assumes the product owner must accept residual risk; QA reports a bug without knowing who holds authority to halt a release.
 
-**Ma trận RACI** là công cụ xác định ai **thực hiện**, ai **chịu trách nhiệm giải trình cuối cùng**, ai cần được **tham vấn** và ai cần được **thông báo** cho từng hoạt động hoặc quyết định. RACI giúp biến các lời hứa “security là trách nhiệm chung” thành trách nhiệm cụ thể, có người ra quyết định, bằng chứng hoàn thành và cơ chế chuyển cấp.
+A **RACI matrix** defines who **executes**, who holds **ultimate accountability**, who must be **consulted**, and who needs to be **informed** for each activity or decision. RACI turns promises like “security is a shared responsibility” into concrete accountability with clear decision-makers, completion evidence, and escalation paths.
 
-Trong chương **Vai trò và trách nhiệm** của module **SECURITY_SECURITY_ASSURANCE**, RACI phục vụ mục tiêu học tập xuyên suốt: **xây dựng cách đánh giá có bằng chứng rằng hệ thống đáp ứng mục tiêu bảo mật**, từ phân tích rủi ro, yêu cầu, thiết kế và vận hành security controls cho đến kiểm thử, audit và khắc phục phát hiện. Phân công RACI phải hỗ trợ vòng lặp security assurance liên tục trong phát triển và vận hành, thay vì chỉ là bảng tên đặt trong tài liệu dự án.
+In the **Roles and Responsibilities** chapter of the **SECURITY_SECURITY_ASSURANCE** module, RACI serves the overarching learning goal: **building an evidence-based approach to assess whether systems meet security objectives**, spanning risk analysis, requirements, security control design and operation, testing, audits, and finding remediation. RACI assignments must support a continuous security assurance loop in development and operations, rather than sitting as a static name table inside a project doc.
 
-**Sau bài học, người học có thể:**
+**After this lesson, learners will be able to:**
 
-1. Phân biệt chính xác bốn ký hiệu R, A, C, I và nhận biết các cách dùng sai.
-2. Thiết kế ma trận RACI cho chuỗi công việc security assurance, từ quản trị rủi ro đến kiểm thử, xử lý phát hiện và rà soát lãnh đạo.
-3. Phân định người sở hữu rủi ro, người triển khai kiểm soát, người xác minh và người phê duyệt; tránh xung đột lợi ích.
-4. Gắn trách nhiệm với tiêu chí chấp nhận và bằng chứng cụ thể để audit được.
-5. Xử lý ngoại lệ, thay đổi tổ chức, thuê ngoài và tình huống rủi ro vượt thẩm quyền.
+1. Accurately distinguish the four letters R, A, C, I and spot common misuses.
+2. Design a RACI matrix for the security assurance workflow, from risk governance through testing, finding resolution, and leadership review.
+3. Delineate risk owners, control implementers, verifiers, and approvers; avoid conflicts of interest.
+4. Tie responsibilities to acceptance criteria and concrete evidence so activities are auditable.
+5. Handle exceptions, organizational changes, outsourcing, and risks exceeding delegated authority.
 
-## 2. Hiểu đúng R, A, C, I
+## 2. Understanding R, A, C, I Properly
 
-| Ký hiệu | Tên tiếng Anh | Ý nghĩa thực tế | Câu hỏi kiểm tra |
+| Letter | Full Term | Practical Meaning | Verification Question |
 | --- | --- | --- | --- |
-| **R** | **Responsible** | Cá nhân hoặc nhóm trực tiếp thực hiện công việc, tạo ra kết quả hoặc bằng chứng được giao. | Ai thực sự phân tích, thiết kế, triển khai, kiểm thử hoặc xử lý? |
-| **A** | **Accountable** | Chủ thể chịu trách nhiệm giải trình cuối cùng về kết quả của **một hoạt động/quyết định**, có quyền xác nhận hoàn thành hoặc quyết định trong phạm vi được ủy quyền. | Ai phải trả lời nếu kết quả sai hoặc không hoàn thành? |
-| **C** | **Consulted** | Bên có chuyên môn hoặc lợi ích liên quan được hỏi ý kiến **trước** khi quyết định hay thực hiện bước cần thiết; trao đổi hai chiều. | Ai phải góp ý trước khi chốt vì thông tin của họ có thể thay đổi quyết định? |
-| **I** | **Informed** | Bên cần nhận thông tin phù hợp về tiến độ, thay đổi hoặc kết quả; trao đổi chủ yếu một chiều. | Ai cần biết kết quả để thực hiện trách nhiệm của họ? |
+| **R** | **Responsible** | Person or team directly performing the work, producing the assigned deliverable or evidence. | Who actually analyzes, designs, implements, tests, or remediates? |
+| **A** | **Accountable** | Entity bearing ultimate accountability for the outcome of **an activity/decision**, holding sign-off or decision authority within delegated scope. | Who must answer if the outcome is wrong or incomplete? |
+| **C** | **Consulted** | Party with domain expertise or relevant stakes asked for input **before** finalizing a decision or key step; two-way communication. | Who must weigh in beforehand because their input could change the decision? |
+| **I** | **Informed** | Party needing timely updates on progress, changes, or outcomes; primarily one-way communication. | Who needs to know the outcome to carry out their duties? |
 
-### 2.1. Phân biệt Responsible và Accountable
+### 2.1. Distinguishing Responsible from Accountable
 
-Ví dụ, kỹ sư sửa một lỗi phân quyền tại API (**R**), trong khi trưởng nhóm engineering chịu trách nhiệm bảo đảm giải pháp đã được triển khai và đáp ứng cam kết của nhóm (**A**). Security có thể được tham vấn về thiết kế (**C**); product owner được thông báo về tiến độ (**I**) nếu quyết định nghiệp vụ đã được xác định từ trước.
+For instance, an engineer fixes an API authorization bug (**R**), while the engineering lead is accountable for ensuring the solution was implemented and meets team commitments (**A**). Security may be consulted on design (**C**); the product owner is informed of progress (**I**) if business decisions were already settled.
 
-Ở một **hoạt động khác**, product owner có thể là **A** đối với việc quyết định chấp nhận phần rủi ro còn lại và cho phép phát hành trong thẩm quyền, còn trưởng nhóm engineering là **R** đối với việc chuẩn bị phương án và điều kiện phát hành. Việc trưởng nhóm engineering là A của hoạt động *triển khai* không tự trao cho họ quyền *chấp nhận rủi ro kinh doanh*.
+In a **different activity**, the product owner may be **A** for deciding to accept residual risk and authorize release within authority, while the engineering lead is **R** for preparing rollout options and release conditions. Being A for *implementation* does not automatically grant the engineering lead authority to *accept business risk*.
 
-Trong bài này dùng các quy tắc thiết kế RACI sau:
+This lesson applies these RACI design rules:
 
-- **Mỗi hàng có đúng một A** để tránh mơ hồ về trách nhiệm cuối cùng; nếu hai bộ phận đều muốn là A, nên tách công việc thành hai quyết định có đầu ra rõ ràng.
-- **Mỗi hàng có ít nhất một R** để chắc chắn có người thực hiện. Có thể có nhiều R khi công việc thật sự cần phối hợp.
-- **A và R có thể ở cùng một vai trò** (ghi `A/R`) đối với hoạt động nhỏ; khi rủi ro cao, cần xét tách người thực hiện và người phê duyệt/xác minh.
-- **A phải có thẩm quyền tương ứng** với quyết định và nguồn lực; không gán A chỉ vì người đó là người dễ liên hệ nhất.
-- **C và I chỉ xuất hiện khi cần thiết**; tham vấn mọi người ở mọi bước có thể làm tắc quyết định mà không tăng bảo đảm.
+- **Every row has exactly one A** to avoid ambiguity over ultimate accountability; if two units both want to be A, split the task into two decisions with clear outputs.
+- **Every row has at least one R** so execution is assured. Multiple R's are fine when work truly requires collaboration.
+- **A and R may sit in the same role** (written `A/R`) for small tasks; for high-risk tasks, evaluate separating execution from approval/verification.
+- **A must hold matching authority** over decisions and resources; never assign A merely because someone is easiest to reach.
+- **Include C and I only where needed**; consulting everyone at every step creates bottlenecks without adding assurance.
 
-Các nguyên tắc trên là quy ước thiết kế để ma trận dễ kiểm soát. Tổ chức có thể sử dụng biến thể khác, nhưng phải quy định rõ ý nghĩa, cách phê duyệt và đường chuyển cấp.
+These principles are design conventions keeping matrices controllable. Organizations may adopt variants, provided meanings, approval rules, and escalation paths are explicitly defined.
 
-### 2.2. RACI không phải RBAC hay sơ đồ tổ chức
+### 2.2. RACI Is Not RBAC or an Org Chart
 
-**RACI là ma trận trách nhiệm đối với quy trình và quyết định.** **RBAC (Role-Based Access Control)** là mô hình cấp quyền kỹ thuật trong ứng dụng hoặc hạ tầng.
+**RACI is a responsibility matrix for processes and decisions.** **RBAC (Role-Based Access Control)** is a technical permission model inside applications or infrastructure.
 
-Một kỹ sư được đánh dấu **R** cho việc kiểm tra cấu hình production không có nghĩa họ tự động có quyền đọc mọi dữ liệu khách hàng. Ngược lại, một người có quyền kỹ thuật trong IAM không đương nhiên là **A** cho rủi ro do hệ thống gây ra. Quyền thực cấp phải tuân thủ chính sách truy cập, nguyên tắc tối thiểu cần thiết và phân tách nhiệm vụ.
+Marking an engineer **R** for verifying production configuration does not mean they automatically gain read access to all customer data. Conversely, holding technical admin rights in IAM does not make someone **A** for risks caused by the system. Actual granted permissions must respect access policies, least privilege, and segregation of duties.
 
-Tương tự, RACI ghi theo **vai trò/chức năng** để ổn định khi đổi nhân sự. Mỗi vai trò vẫn phải ánh xạ đến **người hoặc nhóm thực tế có thể liên hệ**, nhất là khi xử lý sự cố ngoài giờ.
+Similarly, RACI records **functional roles** for stability across staff changes. Each role still must map to **real reachable individuals or groups**, especially during after-hours incidents.
 
-## 3. Xác lập phạm vi và các vai trò trước khi lập bảng
+## 3. Defining Scope and Roles Before Building the Table
 
-Giả sử một doanh nghiệp vận hành **nền tảng SaaS quản lý hồ sơ nhân sự đa tenant**, có API, cơ sở dữ liệu, tệp xuất, hệ thống audit log và backup. Các yêu cầu cốt lõi gồm:
+Suppose an enterprise operates a **multi-tenant HR SaaS platform** with APIs, a database, file exports, audit logs, and backups. Core requirements include:
 
-- **Tính bí mật:** người thuộc tenant A không được xem hồ sơ tenant B; trường lương chỉ hiện với người được phép.
-- **Tính toàn vẹn:** thay đổi tài khoản nhận lương cần đúng quyền và quy trình phê duyệt.
-- **Tính sẵn sàng:** các dịch vụ quan trọng cần mức khôi phục được phê duyệt từ nhu cầu kinh doanh.
-- **Truy vết:** hoạt động thay đổi hoặc truy cập nhạy cảm phải có bằng chứng đủ tin cậy để điều tra, nhưng log không được tạo thêm đường lộ dữ liệu.
+- **Confidentiality:** tenant A users cannot view tenant B records; salary fields appear only to authorized users.
+- **Integrity:** payroll bank account edits require proper permissions and approval workflows.
+- **Availability:** critical services need recovery levels approved from business needs.
+- **Traceability:** sensitive edits or accesses require reliable investigation evidence, without logs creating new data leaks.
 
-Trong bối cảnh này, ta dùng bảy **vai trò chức năng** (tên gọi của tổ chức thực tế có thể khác):
+In this context, we use seven **functional roles** (actual company titles may vary):
 
-| Viết tắt | Vai trò | Thẩm quyền và phạm vi chính |
+| Abbreviation | Role | Authority and Primary Scope |
 | --- | --- | --- |
-| **LD** | Lãnh đạo có thẩm quyền / ban điều hành | Phê duyệt khẩu vị rủi ro, định hướng, nguồn lực và ngoại lệ được chuyển cấp vượt phạm vi sản phẩm. |
-| **PO** | Product owner / business risk owner | Sở hữu mục tiêu nghiệp vụ, tác động đối với khách hàng và quyết định xử lý rủi ro thuộc phạm vi được giao. |
-| **SEC** | Security lead / chức năng Security-GRC | Xác lập phương pháp, hỗ trợ đánh giá rủi ro, yêu cầu bảo mật, đối chiếu kiểm soát với bằng chứng và tổng hợp phát hiện. |
-| **ENG** | Engineering lead và nhóm phát triển | Thiết kế, triển khai và duy trì các kiểm soát trong ứng dụng; chịu trách nhiệm kỹ thuật đối với thay đổi. |
-| **QA** | Security testing / QA độc lập với việc viết thay đổi khi phù hợp | Thiết kế, chạy, kiểm tra lại các ca kiểm thử và lưu bằng chứng xác minh hành vi. |
-| **OPS** | SRE/SOC/vận hành | Vận hành giám sát, hạ tầng, cấu hình runtime, sự cố, backup và diễn tập khôi phục. |
-| **AUD** | Kiểm toán nội bộ hoặc chức năng đánh giá độc lập | Đánh giá theo phạm vi, tiêu chí, bằng chứng; đưa ra phát hiện và theo dõi khuyến nghị theo nhiệm vụ kiểm toán. |
+| **LD** | Authorized Leadership / Executive Management | Approves risk appetite, direction, resources, and exceptions escalated beyond product scope. |
+| **PO** | Product Owner / Business Risk Owner | Owns business objectives, customer impact, and risk treatment decisions within delegated scope. |
+| **SEC** | Security Lead / Security-GRC Function | Establishes methods, supports risk assessments, security requirements, reconciles controls with evidence, and aggregates findings. |
+| **ENG** | Engineering Lead and Development Team | Designs, implements, and maintains application controls; holds technical accountability for changes. |
+| **QA** | Security Testing / QA (independent from code authoring where appropriate) | Designs, executes, retests test cases, and stores behavioral verification evidence. |
+| **OPS** | SRE / SOC / Operations | Operates monitoring, infrastructure, runtime configs, incidents, backups, and recovery drills. |
+| **AUD** | Internal Audit or Independent Assessment Function | Evaluates against scope, criteria, and evidence; issues findings and tracks recommendations per audit mandate. |
 
-**Lưu ý:** đây là các vai trò minh họa cho bài học, không phải một cơ cấu nhân sự bắt buộc. Trong tổ chức nhỏ, một người có thể giữ nhiều chức năng nhưng phải **bù đắp xung đột lợi ích bằng kiểm tra hoặc phê duyệt độc lập**. Ví dụ, người vừa viết code vừa tự xác nhận đóng một lỗi nghiêm trọng mà không có review khác là một điểm yếu assurance.
+**Note:** these are illustrative roles for learning, not a mandatory staffing chart. In small organizations, one person may hold several functions yet must **offset conflicts of interest with independent checks or approvals**. For example, the same person writing code and self-verifying closure of a critical flaw without another review is an assurance weakness.
 
-Trước khi gán RACI, cần xác định rõ **ranh giới quy trình**: rà soát yêu cầu, lập mô hình rủi ro, thiết kế kiểm soát, phát triển, kiểm thử, phê duyệt phát hành, giám sát vận hành, audit, khắc phục và rà soát quản trị. Ma trận chỉ hữu ích nếu các hàng nêu **hoạt động hoặc quyết định có đầu ra kiểm tra được**, thay vì những cụm quá rộng như “bảo mật hệ thống”.
+Before assigning RACI, clarify **process boundaries**: requirements review, threat modeling, control design, development, testing, release approval, operational monitoring, audit, remediation, and governance review. A matrix is useful only if rows state **activities or decisions with inspectable outputs**, rather than overly broad phrases like “manage system security.”
 
-## 4. Ma trận RACI mẫu cho vòng đời Security Assurance
+## 4. Sample RACI Matrix for the Security Assurance Lifecycle
 
-Trong bảng này:
+In this table:
 
-- `A/R` nghĩa là cùng một vai trò vừa chịu trách nhiệm cuối cùng vừa trực tiếp thực hiện; đó vẫn chỉ là **một A**.
-- `—` nghĩa là không có phân công RACI bắt buộc trong hoạt động ấy; các thông báo khác có thể thực hiện qua quy trình chung.
-- “Rủi ro thuộc thẩm quyền sản phẩm” và “ngoại lệ vượt thẩm quyền” được tách thành **hai hàng** để rõ cấp quyết định.
+- `A/R` means the same role holds ultimate accountability and directly executes; that still counts as **one A**.
+- `—` means no mandatory RACI assignment in that activity; other notifications may flow via general workflows.
+- “Risks within product authority” and “exceptions exceeding authority” are split into **two rows** to clarify decision tiers.
 
-| Hoạt động / quyết định | LD | PO | SEC | ENG | QA | OPS | AUD |
+| Activity / Decision | LD | PO | SEC | ENG | QA | OPS | AUD |
 | --- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **01. Phê duyệt khẩu vị rủi ro và giới hạn chấp nhận** | **A** | C | **R** | I | I | C | I |
-| **02. Kiểm kê tài sản, phân loại dữ liệu** | I | **A** | C | **R** | I | R | I |
-| **03. Threat modeling, đánh giá kịch bản rủi ro** | I | **A** | **R** | R | C | C | I |
-| **04. Phê duyệt yêu cầu bảo mật có thể kiểm thử** | I | **A** | **R** | C | C | C | I |
-| **05. Thiết kế security controls và ánh xạ yêu cầu** | I | C | **R** | **A** | C | R | I |
-| **06. Triển khai kiểm soát ứng dụng và hạ tầng** | I | I | C | **A/R** | C | R | I |
-| **07. Thiết kế/chạy kiểm thử bảo mật theo yêu cầu** | I | I | C | R | **A/R** | C | I |
-| **08. Đối chiếu bằng chứng, ghi nhận finding** | I | C | **A** | C | **R** | R | I |
-| **09. Quyết định phương án xử lý rủi ro thuộc thẩm quyền sản phẩm** | C | **A** | **R** | R | C | C | I |
-| **10. Khắc phục lỗi kiểm soát đã phát hiện** | I | I | C | **A/R** | C | R | I |
-| **11. Retest và xác minh kỹ thuật việc khắc phục** | I | I | C | R | **A/R** | C | I |
-| **12. Quyết định phát hành trong phạm vi thẩm quyền** | I | **A** | C | **R** | C | C | I |
-| **13. Giám sát kiểm soát và phản ứng vận hành thường ngày** | I | I | C | R | I | **A/R** | I |
-| **14. Thực hiện cuộc kiểm toán độc lập theo kế hoạch** | I | C | C | C | C | C | **A/R** |
-| **15. Rà soát quản trị, điều chỉnh ưu tiên/nguồn lực** | **A** | **R** | **R** | C | C | C | C |
-| **16. Quyết định ngoại lệ vượt thẩm quyền sản phẩm** | **A** | **R** | **R** | C | C | C | I |
+| **01. Approve risk appetite and acceptance thresholds** | **A** | C | **R** | I | I | C | I |
+| **02. Inventory assets, classify data** | I | **A** | C | **R** | I | R | I |
+| **03. Threat modeling, risk scenario assessment** | I | **A** | **R** | R | C | C | I |
+| **04. Approve testable security requirements** | I | **A** | **R** | C | C | C | I |
+| **05. Design security controls and map requirements** | I | C | **R** | **A** | C | R | I |
+| **06. Implement application and infrastructure controls** | I | I | C | **A/R** | C | R | I |
+| **07. Design/run security tests per requirements** | I | I | C | R | **A/R** | C | I |
+| **08. Reconcile evidence, log findings** | I | C | **A** | C | **R** | R | I |
+| **09. Decide risk treatment within product authority** | C | **A** | **R** | R | C | C | I |
+| **10. Remediate discovered control defects** | I | I | C | **A/R** | C | R | I |
+| **11. Retest and technically verify remediation** | I | I | C | R | **A/R** | C | I |
+| **12. Release decision within delegated authority** | I | **A** | C | **R** | C | C | I |
+| **13. Monitor controls and daily operational response** | I | I | C | R | I | **A/R** | I |
+| **14. Conduct planned independent audit** | I | C | C | C | C | C | **A/R** |
+| **15. Governance review, adjust priorities/resources** | **A** | **R** | **R** | C | C | C | C |
+| **16. Decide exceptions exceeding product authority** | **A** | **R** | **R** | C | C | C | I |
 
-### 4.1. Cách đọc một số hàng quan trọng
+### 4.1. How to Read Key Rows
 
-**Hàng 03 – Threat modeling và đánh giá rủi ro:** PO là A vì chịu trách nhiệm về tác động kinh doanh của phạm vi sản phẩm; SEC và ENG là R vì cùng xây dựng kịch bản, kiểm tra đường dữ liệu, điểm yếu và các kiểm soát hiện có. QA và OPS góp ý các trường hợp có thể kiểm thử và các nguy cơ vận hành. Việc chấm điểm và chủ sở hữu rủi ro cụ thể phải được ghi trong **risk register**, không chỉ suy từ bảng RACI.
+**Row 03 – Threat modeling and risk assessment:** PO is A because they own business impact within product scope; SEC and ENG are R because they jointly craft scenarios, check data paths, weaknesses, and existing controls. QA and OPS advise on testable cases and operational threats. Concrete scoring and specific risk owners must live in the **risk register**, not merely inferred from RACI.
 
-**Hàng 05 và 06 – Thiết kế, triển khai controls:** ENG là A cho đầu ra kỹ thuật; SEC đưa ra hoặc kiểm tra yêu cầu bảo mật, OPS tham gia các thành phần hạ tầng/runtime. Sự phân công này không khiến ENG trở thành người có quyền chấp nhận rủi ro kinh doanh còn lại.
+**Rows 05 and 06 – Control design and implementation:** ENG is A for technical outputs; SEC supplies or checks security requirements, OPS handles infra/runtime parts. This assignment does not grant ENG authority to accept residual business risk.
 
-**Hàng 07 và 11 – Kiểm thử và retest:** QA là A/R của chất lượng và kết quả hoạt động kiểm thử; ENG cung cấp bản sửa, dữ liệu kỹ thuật và phối hợp tái hiện. **QA xác minh hành vi** không đồng nghĩa với **PO chấp nhận rủi ro** hoặc **LD phê duyệt ngoại lệ**.
+**Rows 07 and 11 – Testing and retesting:** QA is A/R for test activity quality and outputs; ENG supplies fixes, technical data, and helps reproduce. **QA verifying behavior** does not equate to **PO accepting risk** or **LD approving exceptions**.
 
-**Hàng 08 – Ghi nhận phát hiện:** SEC là A đối với chất lượng hồ sơ finding và trạng thái đánh giá assurance; QA/OPS cung cấp bằng chứng hoặc thực hiện xác minh. Không được đóng finding chỉ vì một người đã chuyển ticket sang “Done”.
+**Row 08 – Logging findings:** SEC is A for finding record quality and assurance evaluation status; QA/OPS supply evidence or verify. Never close a finding simply because someone moved a ticket to “Done.”
 
-**Hàng 12 – Phát hành:** PO quyết định dựa trên bằng chứng, mức rủi ro và thẩm quyền; ENG chuẩn bị bản phát hành và phương án triển khai. Nếu phát hiện vi phạm một nghĩa vụ bắt buộc hoặc rủi ro vượt ngưỡng, **phải kích hoạt quy trình chuyển cấp**, không coi chữ A của PO là quyền bỏ qua mọi giới hạn.
+**Row 12 – Release:** PO decides based on evidence, risk level, and authority; ENG prepares the release and rollout plan. If a mandatory obligation is breached or risk exceeds thresholds, **escalation must trigger** rather than treating PO's A as license to bypass all limits.
 
-**Hàng 14 – Kiểm toán:** AUD là A/R đối với việc thực hiện cuộc audit và phát hành kết luận kiểm toán, với sự độc lập cần thiết đối với các kiểm soát được đánh giá. Đó **không phải** là việc chuyển trách nhiệm vận hành hoặc sở hữu rủi ro của tổ chức sang auditor.
+**Row 14 – Audit:** AUD is A/R for executing the audit and issuing audit conclusions, maintaining needed independence from evaluated controls. That **does not** shift operational or risk ownership from the organization onto the auditor.
 
-### 4.2. Không có ma trận RACI “chuẩn” dùng nguyên xi cho mọi công ty
+### 4.2. No Single “Standard” RACI Fits Every Company Verbatim
 
-Mẫu trên là **đề xuất học tập**. Một tổ chức có thể đặt A của thiết kế kiểm soát tại security architecture, hoặc A của kiểm thử tại một test lead độc lập; nhóm sản phẩm khác có thể tách data owner và risk owner. Điều bắt buộc về mặt quản trị là **định nghĩa rõ thẩm quyền và cơ chế giải trình**, không phải giữ nguyên ký hiệu từ ví dụ.
+The matrix above is a **learning proposal**. One company may place control design A under security architecture, or test A under an independent test lead; other product teams may separate data owner and risk owner. What is mandatory for governance is **explicitly defining authority and accountability**, not copying letters verbatim from an example.
 
-Nếu một hàng chứa hai A do hai cấp quản trị khác nhau, hãy tách các quyết định. Ví dụ “phê duyệt triển khai” và “chấp nhận ngoại lệ vượt ngưỡng” cần hai tiêu chí và hai người ra quyết định phù hợp. Nếu một tổ chức quy định các cấp đồng phê duyệt, phải diễn tả quy tắc đó **ngoài** RACI bằng cơ chế phê duyệt rõ ràng, tránh đánh đồng hai vai trò A trong cùng một hàng.
+If a row looks like it needs two A's across two governance levels, split the decisions. For example, “approve deployment” and “accept above-threshold exception” require two distinct criteria and decision-makers. When co-approvals exist by policy, express that rule **outside** RACI via clear approval workflows rather than putting two A's in one row.
 
-## 5. Nối RACI với bằng chứng Security Assurance
+## 5. Connecting RACI to Security Assurance Evidence
 
-RACI xác định **ai** chịu trách nhiệm; assurance còn cần biết **đã chứng minh điều gì, bằng cách nào và trên bản triển khai nào**. Mỗi hoạt động chính nên có một “hợp đồng đầu ra” bao gồm tiêu chí chấp nhận và chứng cứ:
+RACI defines **who** is accountable; assurance also asks **what was proven, how, and on which deployment**. Each key activity should have an “output contract” covering acceptance criteria and evidence:
 
-| Hoạt động | Đầu ra tối thiểu | Bằng chứng/tiêu chí hoàn tất | Người đưa ra kết luận theo RACI |
+| Activity | Minimum Output | Completion Evidence / Criteria | Accountable Decision-Maker per RACI |
 | --- | --- | --- | --- |
-| Kiểm kê và phân loại | Danh sách tài sản, chủ sở hữu, mức nhạy cảm và luồng dữ liệu | Kiểm kê có thời điểm/phiên bản; các tài sản trọng yếu được đối chiếu với hệ thống thực | PO (A), ENG/OPS (R) |
-| Đánh giá rủi ro | Risk register: tài sản, kịch bản, tác động, khả năng, kiểm soát hiện có | Ghi giả định, mức tin cậy, bằng chứng và người sở hữu từng rủi ro | PO (A), SEC/ENG (R) |
-| Yêu cầu bảo mật | Danh sách yêu cầu đo được, liên kết rủi ro | Có tiêu chí pass/fail, API/luồng dữ liệu áp dụng, người phê duyệt | PO (A), SEC (R) |
-| Thiết kế/triển khai controls | Thiết kế, policy, code, cấu hình, thay đổi được review | Liên kết yêu cầu đến commit/IaC và môi trường; review quyền tối thiểu | ENG (A), ENG/OPS (R) |
-| Kiểm thử | Test case, dữ liệu thử, kết quả pass/fail | Báo cáo theo build, thời gian, môi trường; ca âm về truy cập sai vai trò/tenant | QA (A/R) |
-| Đánh giá finding | Finding ID, mức độ, ảnh hưởng, hướng xử lý | Bằng chứng tái hiện an toàn; liên kết rủi ro/yêu cầu/control | SEC (A), QA/OPS (R) |
-| Khắc phục và retest | Bản sửa và kết quả xác minh | Test tái hiện lỗi ban đầu không còn thất bại, kiểm tra regression và nơi triển khai | ENG (A của fix), QA (A của retest) |
-| Quyết định phát hành/rủi ro | Biên bản/record phê duyệt, ngoại lệ nếu có | Kết quả test, finding mở, rủi ro còn lại, thẩm quyền và điều kiện quyết định | PO hoặc LD theo cấp quyết định (A) |
-| Audit/rà soát quản trị | Audit report, biên bản quyết định, action | Tiêu chí đánh giá, evidence ref, người phê duyệt, người thực hiện, hạn và xác minh đóng | AUD hoặc LD tương ứng (A) |
+| Inventory & classification | Asset list, owners, sensitivity, and data flows | Timestamped/versioned inventory; critical assets reconciled against live systems | PO (A), ENG/OPS (R) |
+| Risk assessment | Risk register: assets, scenarios, impact, likelihood, existing controls | Assumptions, confidence level, evidence, and risk owner per risk | PO (A), SEC/ENG (R) |
+| Security requirements | Measurable requirements list linked to risks | Pass/fail criteria, applicable APIs/data flows, approver | PO (A), SEC (R) |
+| Control design / implementation | Design, policies, code, configs, reviewed changes | Trace requirements to commit/IaC and environment; least-privilege reviews | ENG (A), ENG/OPS (R) |
+| Testing | Test cases, test data, pass/fail results | Report tied to build, timestamp, environment; negative role/tenant cases | QA (A/R) |
+| Finding evaluation | Finding ID, severity, impact, treatment direction | Safe reproduction evidence; linked risk/requirement/control | SEC (A), QA/OPS (R) |
+| Remediation & retest | Patch and verification results | Original failing test passes, regression checked, deployment verified | ENG (A for fix), QA (A for retest) |
+| Release / risk decision | Approval record/minutes, exceptions if any | Test results, open findings, residual risk, decision authority, and conditions | PO or LD per decision tier (A) |
+| Audit / governance review | Audit report, decision minutes, actions | Evaluation criteria, evidence refs, approvers, executors, due dates, closure checks | AUD or respective LD (A) |
 
-### 5.1. Một chuỗi truy vết cụ thể
+### 5.1. A Concrete Traceability Chain
 
-Xét yêu cầu “Người dùng tenant A không được xem hồ sơ tenant B”:
+Consider the requirement “Tenant A users must not view tenant B records”:
 
 ```mermaid
 flowchart TD
-    R["Rủi ro R-01: lộ hồ sơ giữa các tenant"] --> REQ["Yêu cầu SEC-REQ-01: phân quyền mỗi tài nguyên"]
-    REQ --> C["Control: API lọc tenant và kiểm tra quyền đối tượng"]
-    C --> T["Test: token tenant A yêu cầu hồ sơ tenant B"]
-    T --> E["Bằng chứng: báo cáo CI, build, response đã che dữ liệu"]
-    E --> D{"Test đạt?"}
-    D -->|"Đạt"| G["QA xác minh; PO dùng kết quả khi quyết định phát hành"]
-    D -->|"Không đạt"| F["SEC ghi finding; ENG sửa; QA retest"]
+    R["Risk R-01: cross-tenant record exposure"] --> REQ["Requirement SEC-REQ-01: per-resource authorization"]
+    REQ --> C["Control: API filters tenant and checks object permissions"]
+    C --> T["Test: tenant A token requests tenant B record"]
+    T --> E["Evidence: CI report, build, masked response"]
+    E --> D{"Test passed?"}
+    D -->|"Pass"| G["QA verifies; PO uses result in release decision"]
+    D -->|"Fail"| F["SEC logs finding; ENG fixes; QA retests"]
     F --> T
 ```
 
-Ở mỗi điểm, RACI trả lời câu hỏi khác nhau: **SEC** chuẩn bị yêu cầu và đối chiếu chứng cứ, **ENG** triển khai kiểm soát, **QA** thực hiện và xác minh ca kiểm thử, **PO** quyết định trong thẩm quyền sau khi xem phần rủi ro còn lại. Nếu thiếu quyền quyết định ở bước cuối, chuỗi bằng chứng chưa tạo thành một kết luận quản trị có trách nhiệm.
+At each step, RACI answers different questions: **SEC** prepares requirements and reconciles evidence, **ENG** implements controls, **QA** executes and verifies test cases, and **PO** decides within authority after reviewing residual risk. Without decision authority at the final step, the evidence chain does not yield an accountable governance conclusion.
 
-### 5.2. Metadata nên có trong hồ sơ bằng chứng
+### 5.2. Metadata to Capture in Evidence Records
 
-- **Yêu cầu và rủi ro liên quan:** `requirement_id`, `risk_id`, `control_id`.
-- **Người thực hiện và trách nhiệm:** vai trò R/A được ánh xạ đến người/nhóm thật ở thời điểm thực hiện.
-- **Ngữ cảnh kiểm tra:** commit/build, môi trường, cấu hình, tenant thử nghiệm, thời điểm.
-- **Đầu ra:** kết quả mong đợi, kết quả thực tế, phạm vi chưa bao phủ, finding nếu có.
-- **Phê duyệt/xác minh:** vai trò có thẩm quyền, thời gian, quyết định và bằng chứng đóng.
-- **Tính an toàn:** không đưa token thật, mật khẩu, khóa hoặc dữ liệu cá nhân đầy đủ vào report, ticket hay log.
+- **Linked requirements and risks:** `requirement_id`, `risk_id`, `control_id`.
+- **Actors and accountability:** R/A roles mapped to real people/teams at execution time.
+- **Verification context:** commit/build, environment, config, test tenants, timestamp.
+- **Outputs:** expected result, actual result, uncovered scope, findings if any.
+- **Approval / verification:** authorized role, timestamp, decision, and closure evidence.
+- **Safety:** never include live tokens, passwords, keys, or full personal data in reports, tickets, or logs.
 
-Ví dụ mẫu record để gắn trách nhiệm với một hoạt động, **không phải cấu hình IAM cấp quyền cho hệ thống**:
+Sample record binding accountability to an activity, **not an IAM system permission config**:
 
 ```yaml
 activity_id: SEC-ACT-TEST-017
-title: "Kiểm thử phân quyền API xuất hồ sơ"
-scope: "API /exports của SaaS đa tenant"
+title: "Authorization testing for profile export API"
+scope: "Multi-tenant SaaS /exports API"
 requirement_refs:
   - SEC-REQ-01
 risk_refs:
@@ -185,224 +185,224 @@ raci:
   informed_roles:
     - PO
 acceptance_criteria:
-  - "Token tenant A không đọc được dữ liệu tenant B"
-  - "Phản hồi và log không tiết lộ nội dung thuộc tenant khác"
+  - "Tenant A token cannot read tenant B data"
+  - "Responses and logs do not leak other tenants' content"
 evidence_required:
-  - "Test report gắn build, môi trường, thời gian"
-  - "Kết quả test âm và trường hợp người dùng hợp lệ"
+  - "Test report bound to build, environment, timestamp"
+  - "Negative test results and valid user cases"
 status: "Pending verification"
 ```
 
-Record trên giúp hệ thống ticket hoặc test management truy nguyên trách nhiệm. Khi triển khai thật cần lưu **người được chỉ định**, hạn và tham chiếu bằng chứng trong hệ thống có phân quyền; chỉ định tên vai trò mà không có đầu mối thực tế sẽ khiến quá trình chuyển giao dễ bị tắc.
+This record lets ticketing or test management tools trace accountability. In real use, capture **named individuals**, due dates, and evidence links inside access-controlled tools; listing role names without real contacts stalls handovers.
 
-## 6. Tình huống thực tế: lỗi BOLA trong endpoint xuất dữ liệu
+## 6. Real-World Scenario: BOLA Bug in a Data Export Endpoint
 
-Một bản phát hành mới cho phép HR tải danh sách hồ sơ nhân sự dưới dạng CSV. QA dùng token của tenant A và yêu cầu endpoint xuất dữ liệu tenant B bằng cách thay ID. Server trả về dữ liệu của tenant B. Đây là tình huống **Broken Object-Level Authorization (BOLA)**: dữ liệu bị tiết lộ do kiểm tra quyền trên tài nguyên không đầy đủ.
+A new release lets HR download staff profile lists as CSV. QA uses a tenant A token and calls the export endpoint for tenant B data by swapping the ID. The server returns tenant B's data. This is **Broken Object-Level Authorization (BOLA)**: data is exposed due to missing per-resource permission checks.
 
-### 6.1. Phân công theo từng quyết định
+### 6.1. Assignment per Decision
 
-| Bước và kết quả cần đạt | R | A | C | I |
+| Step and Desired Output | R | A | C | I |
 | --- | --- | --- | --- | --- |
-| **1. Ghi nhận finding** với dữ liệu giả định và bằng chứng tái hiện | QA | SEC | ENG, OPS | PO |
-| **2. Đánh giá tác động, mức rủi ro và phạm vi ảnh hưởng** | SEC, ENG | PO | OPS, QA | LD khi vượt ngưỡng |
-| **3. Quyết định tạm giới hạn tính năng xuất** trong phạm vi sản phẩm | ENG, OPS | PO | SEC, QA | LD khi cần |
-| **4. Sửa kiểm tra tenant/authorization ở backend** | ENG, OPS | Engineering lead (ENG) | SEC, QA | PO |
-| **5. Retest với nhiều tenant, vai trò và đường xuất khác** | QA, ENG | QA lead (QA) | SEC, OPS | PO |
-| **6. Đánh giá điều kiện phát hành** sau retest và xử lý phần rủi ro còn lại | ENG | PO | SEC, QA, OPS | LD |
-| **7. Phê duyệt ngoại lệ nếu mức rủi ro vượt thẩm quyền PO** | PO, SEC | LD | ENG, QA, OPS | Các bên liên quan theo chính sách |
+| **1. Log finding** with synthetic data and reproduction evidence | QA | SEC | ENG, OPS | PO |
+| **2. Assess impact, risk level, and blast radius** | SEC, ENG | PO | OPS, QA | LD when exceeding threshold |
+| **3. Decide temporary export restriction** within product scope | ENG, OPS | PO | SEC, QA | LD as needed |
+| **4. Fix backend tenant/authorization check** | ENG, OPS | Engineering lead (ENG) | SEC, QA | PO |
+| **5. Retest across tenants, roles, and other export paths** | QA, ENG | QA lead (QA) | SEC, OPS | PO |
+| **6. Evaluate release conditions** post-retest and address residual risk | ENG | PO | SEC, QA, OPS | LD |
+| **7. Approve exception if risk exceeds PO authority** | PO, SEC | LD | ENG, QA, OPS | Stakeholders per policy |
 
-Trong bảng tình huống, các tên “Engineering lead” và “QA lead” chỉ làm rõ người đóng vai **A** trong nhóm ENG/QA; khi dùng thật cần ghi người nắm quyền cụ thể. Bước 7 **không cho phép** hợp thức hóa việc không tuân thủ nghĩa vụ bắt buộc; nếu không có thẩm quyền hoặc chưa đủ điều kiện, phải chuyển cấp/giới hạn hoặc dừng hoạt động liên quan.
+In this scenario table, “Engineering lead” and “QA lead” clarify who acts as **A** inside ENG/QA; in live use, specify named incumbents. Step 7 **never permits** legitimizing non-compliance with mandatory obligations; if authority or conditions are missing, escalate/restrict or halt the feature.
 
-### 6.2. Trình tự làm việc có thể kiểm chứng
+### 6.2. Verifiable Execution Sequence
 
-1. **QA tái hiện an toàn:** dùng hai tenant thử nghiệm, ghi request/response đã che dữ liệu, thời điểm và build; không đưa hồ sơ khách hàng thật vào ticket.
-2. **SEC chuẩn hóa finding:** liên kết với yêu cầu phân quyền, mức độ, đường bị ảnh hưởng; kiểm tra xem còn đường đọc tương tự hay không.
-3. **PO cùng SEC, ENG đánh giá nguy cơ:** xác định số tenant có thể bị ảnh hưởng, khả năng khai thác, phạm vi quyền và có dấu hiệu truy cập trái phép thực tế không. Nếu có dấu hiệu sự cố, kích hoạt quy trình ứng phó riêng ngay.
-4. **PO quyết định giảm phơi nhiễm:** có thể tạm tắt export, hạn chế phạm vi bằng tính năng quản lý hoặc kiểm soát khác đã được xác minh; lập hạn xử lý.
-5. **ENG sửa nguyên nhân gốc:** lấy tenant và quyền từ ngữ cảnh danh tính đã xác minh; kiểm tra đối tượng trên backend cho mọi đường đọc và xuất.
-6. **QA xác minh:** test sai tenant, thiếu quyền, dữ liệu theo trường, kết quả trả lỗi, API danh sách, tệp và regression; giữ bằng chứng theo build triển khai.
-7. **SEC cập nhật kết luận assurance:** đối chiếu kết quả test với yêu cầu, ghi rủi ro còn lại; **PO** quyết định phát hành trong thẩm quyền và **LD** xử lý nếu cần chuyển cấp.
+1. **QA reproduces safely:** use two test tenants, capture masked request/response, timestamp, and build; never put real customer records into tickets.
+2. **SEC normalizes finding:** link to authorization requirement, severity, affected path; check whether similar read paths share the flaw.
+3. **PO with SEC, ENG assesses threat:** estimate potentially exposed tenants, exploitability, permission scope, and signs of live exploitation. If incident indicators appear, activate incident response immediately.
+4. **PO decides exposure reduction:** may temporarily disable exports, restrict scope via admin controls, or apply another verified control; set fix deadline.
+5. **ENG fixes root cause:** derive tenant and permissions from verified identity context; enforce object checks in backend across all read and export paths.
+6. **QA verifies:** test wrong tenant, missing permissions, field-level data, error outputs, list APIs, files, and regressions; store evidence by deployed build.
+7. **SEC updates assurance conclusion:** reconcile test results against requirements, note residual risk; **PO** decides release within authority and **LD** handles escalations if required.
 
-Nếu các vai trò không được xác định trước, nhóm QA có thể tưởng rằng việc ghi ticket đã hoàn tất trách nhiệm; ENG có thể sửa nhưng bỏ sót endpoint khác; PO có thể không biết tính năng đang làm lộ dữ liệu. RACI phải giúp từng bước có người chủ trì, hành động và điều kiện hoàn tất.
+Without predefined roles, QA might assume logging a ticket finishes their duty; ENG might patch one endpoint while missing another; PO might not know a feature is leaking data. RACI ensures every step has a lead, action, and completion criteria.
 
-### 6.3. Quyền ra quyết định và sự độc lập
+### 6.3. Decision Authority and Independence
 
-Một số ranh giới quan trọng:
+Important boundaries:
 
-- **ENG xác nhận việc triển khai** nhưng không tự chấp nhận phần rủi ro kinh doanh còn lại nếu không được ủy quyền.
-- **QA xác minh việc sửa** dựa trên test, không thay PO ra quyết định về phát hành hay ngoại lệ.
-- **SEC phản biện mức rủi ro và tính phù hợp của bằng chứng**, có thể yêu cầu chuyển cấp theo chính sách; chức năng tư vấn không tự động trở thành chủ sở hữu mọi rủi ro.
-- **AUD đưa ra kết luận kiểm toán độc lập** theo nhiệm vụ, không kiêm tác giả và người tự kiểm toán kiểm soát mà họ xây dựng.
-- **LD đưa ra quyết định vượt thẩm quyền sản phẩm**; quy trình khẩn phải xác định người thay thế/ủy quyền khi LD vắng mặt để tránh bỏ mặc rủi ro.
+- **ENG confirms implementation** without unilaterally accepting residual business risk if un-delegated.
+- **QA verifies the fix** based on tests, without deciding releases or exceptions on PO's behalf.
+- **SEC challenges risk levels and evidence adequacy**, able to require escalation per policy; advisory teams do not automatically become owners of all risks.
+- **AUD issues independent audit conclusions** per mandate, never acting as author and self-auditor of controls they built.
+- **LD makes decisions exceeding product authority**; emergency procedures must identify backups/delegates when LD is unavailable to avoid leaving risks unaddressed.
 
-## 7. Tự xây dựng ma trận RACI cho một hệ thống
+## 7. Building a RACI Matrix for Your Own System
 
-### Bước 1: Chọn quy trình và kết quả đầu ra
+### Step 1: Select Processes and Outputs
 
-Xác định các giai đoạn có thể truy vết, ví dụ: phân loại dữ liệu, threat model, yêu cầu bảo mật, thiết kế control, review code/IaC, test, phê duyệt, vận hành, audit, xử lý finding, diễn tập phục hồi và rà soát quản trị. Viết mỗi hàng ở mức **một việc/đơn vị quyết định có đầu ra**.
+Define traceable stages, e.g., data classification, threat modeling, security requirements, control design, code/IaC review, testing, approvals, operations, audits, finding remediation, recovery drills, and governance reviews. Write each row at the granularity of **one task/decision with an output**.
 
-Thay vì ghi “Quản lý security” (quá rộng), ghi “phê duyệt yêu cầu C-01 cho API xuất dữ liệu”, “chạy test truy cập chéo tenant trước phát hành” hoặc “quyết định chấp nhận rủi ro còn lại của finding F-07”.
+Instead of writing “Manage security” (too broad), write “approve requirement C-01 for data export API,” “run cross-tenant access tests prior to release,” or “decide residual risk acceptance for finding F-07.”
 
-### Bước 2: Xác lập người có thẩm quyền làm A
+### Step 2: Establish Authorized Individuals as A
 
-Đối chiếu quy chế, mục tiêu nghiệp vụ, trách nhiệm rủi ro và quyền quyết định. Nếu A không có đủ thẩm quyền cấp nguồn lực, chấp nhận rủi ro hoặc phê duyệt phát hành, cần thay A hoặc ghi rõ đường chuyển cấp. Không dùng RACI để tự tạo quyền ngoài chính sách hiện hành.
+Cross-check charters, business objectives, risk accountability, and decision authority. If A lacks authority to allocate resources, accept risk, or approve releases, change A or define escalation paths. Never use RACI to invent powers outside existing policies.
 
-### Bước 3: Gán R có đủ năng lực thực hiện
+### Step 3: Assign Capable R's
 
-Kiểm tra người/nhóm R có kỹ năng, công cụ, quyền truy cập phù hợp và năng lực thực thi trong thời hạn hay không. Một vai trò được gán R nhưng không có đường lấy dữ liệu kiểm thử hoặc quyền mở môi trường cần thiết có thể dẫn tới công việc “có người nhận nhưng không làm được”.
+Verify whether R individuals/teams have skills, tooling, right access, and capacity within deadlines. A role marked R without access to test data or needed environments creates “assigned on paper, undone in practice.”
 
-### Bước 4: Chỉ định C và I theo nhu cầu thật
+### Step 4: Designate C and I by Real Need
 
-Xác định ai cần cung cấp chuyên môn **trước** quyết định (C) và ai cần biết kết quả **sau** quyết định (I). Với quyết định phát hành, SEC và QA thường là C vì có thể thay đổi nhận định rủi ro; nhóm vận hành có thể vừa C trước khi triển khai vừa R của công tác rollout. Đừng đánh dấu toàn bộ tổ chức là C.
+Identify who needs to provide expertise **before** decisions (C) and who needs results **after** decisions (I). For releases, SEC and QA are typically C since they can alter risk posture; operations may be both C pre-deploy and R for rollout. Do not mark the entire organization as C.
 
-### Bước 5: Kiểm tra tách nhiệm vụ và các điểm giao nhau
+### Step 5: Verify Segregation of Duties and Handoffs
 
-Rà soát những nơi người triển khai, người chấp nhận rủi ro và người kiểm chứng là một người. Khi không đủ nhân lực để tách vai trò, bổ sung review, bằng chứng kiểm tra có thể tái lập, phê duyệt của cấp khác hoặc đánh giá độc lập đối với phần rủi ro trọng yếu.
+Inspect where implementer, risk acceptor, and verifier collapse into one person. When staff constraints prevent full separation, add peer reviews, reproducible verification evidence, higher-tier approval, or independent evaluation for material risks.
 
-### Bước 6: Đối chiếu ma trận với quy trình thực tế
+### Step 6: Stress-Test Matrix Against Real Workflows
 
-Thực hiện một buổi mô phỏng: “Phát hiện lỗ hổng nghiêm trọng trước giờ phát hành thì ai ghi nhận, ai dừng/giới hạn chức năng, ai sửa, ai xác minh, ai phê duyệt?” Nếu phải hỏi ngoài bảng để xác định người quyết định chính, cần điều chỉnh hàng RACI hoặc quy trình chuyển cấp.
+Run a tabletop simulation: “A critical flaw surfaces right before launch—who logs it, who pauses/limits the feature, who fixes, who verifies, who approves?” If people must look outside the table to identify the primary decision-maker, adjust the RACI row or escalation path.
 
-### Bước 7: Phê duyệt, phổ biến và duy trì
+### Step 7: Approve, Communicate, and Maintain
 
-Người có thẩm quyền phê duyệt phiên bản RACI; liên kết nó đến hệ thống quản lý công việc, playbook sự cố, kế hoạch test, lịch audit và sổ quyết định. Phải có **ngày hiệu lực, owner của ma trận, lịch rà soát và lịch sử thay đổi**. Cập nhật khi thay cơ cấu, thuê nhà cung cấp, thêm hệ thống, đổi mức rủi ro hoặc khi một sự cố cho thấy lỗ hổng trách nhiệm.
+Authorized leadership approves the RACI version; link it to ticketing workflows, incident playbooks, test plans, audit schedules, and decision registers. Include **effective date, matrix owner, review schedule, and change log**. Update upon org changes, new vendors, added systems, shifted risk tiers, or when an incident exposes accountability gaps.
 
-## 8. Kết hợp RACI với hoạt động phát triển và vận hành liên tục
+## 8. Combining RACI with Continuous Development and Operations
 
-### 8.1. Ở giai đoạn yêu cầu và thiết kế
+### 8.1. During Requirements and Design
 
-PO xác định tác động nghiệp vụ và chịu trách nhiệm về mục tiêu; SEC chuyển rủi ro thành yêu cầu có thể kiểm thử; ENG chọn kiến trúc và kiểm soát; QA góp ý cách đo hành vi; OPS phản biện khả năng vận hành. Đầu ra cần lưu **risk ID → requirement ID → control ID** và người duyệt, để mọi thay đổi sau này không làm đứt mối liên kết.
+PO defines business impact and owns objectives; SEC turns risks into testable requirements; ENG selects architecture and controls; QA advises on behavioral testing; OPS challenges operability. Outputs must store **risk ID → requirement ID → control ID** and approvers so future edits never break traceability.
 
-### 8.2. Trong pull request và pipeline
+### 8.2. In Pull Requests and Pipelines
 
-RACI cho một thay đổi bảo mật có thể được hiện thực bằng các cổng quy trình:
+RACI for a security change can map to workflow gates:
 
-- Kỹ sư **R** tạo commit và mô tả yêu cầu bảo mật đã xử lý.
-- Engineering lead hoặc người review có thẩm quyền theo quy trình là **A** của chất lượng triển khai.
-- QA/Security testing **A/R** của xác minh theo test plan, có thể tham vấn SEC đối với kịch bản mới.
-- PO **A** của quyết định phát hành trong thẩm quyền, dựa trên bằng chứng test và danh sách rủi ro còn lại.
+- Engineer **R** creates the commit and describes addressed security requirements.
+- Engineering lead or authorized reviewer per process is **A** for implementation quality.
+- QA/Security testing is **A/R** for test-plan verification, consulting SEC on novel scenarios.
+- PO is **A** for release decisions within authority, based on test evidence and residual risks.
 
-CI/CD có thể cung cấp báo cáo và cảnh báo tự động, nhưng một “check màu xanh” chưa thay người có thẩm quyền chấp nhận rủi ro trong trường hợp ngoại lệ. Tương tự, người review code không mặc nhiên chịu toàn bộ trách nhiệm phát hành của product owner.
+CI/CD supplies automated reports and alerts, yet a “green check” never replaces authorized risk acceptance for exceptions. Likewise, code reviewers do not automatically assume the product owner's full release accountability.
 
-### 8.3. Khi trực vận hành và ứng phó sự cố
+### 8.3. During On-Call Operations and Incident Response
 
-Với sự cố bảo mật đang diễn ra, phải xác định **incident commander** hoặc vai trò chỉ huy theo quy trình ứng phó, người thực hiện cô lập/khắc phục và người ra quyết định kinh doanh cần thiết. Ma trận RACI tổng quát có thể dẫn chiếu sang **playbook sự cố**; playbook nên quy định người thay thế ngoài giờ, cách gọi chuyển cấp, khả năng dừng hệ thống/thu hồi khóa và cách lưu chứng cứ.
+For active security incidents, designate an **incident commander** or response lead per IR workflow, containment/remediation executors, and required business decision-makers. General RACI matrices can point to **incident playbooks**; playbooks must specify after-hours backups, escalation contacts, authority to isolate systems/revoke keys, and evidence preservation.
 
-RACI ở giai đoạn bình thường không được làm chậm hành động khẩn cấp. Nếu quy trình đã ủy quyền cho đội trực hạn chế một thành phần nhằm ngăn sự cố lan rộng, quyền đó phải được ghi và dùng ngay theo điều kiện đã duyệt, đồng thời thông báo cho chủ sở hữu rủi ro.
+Peacetime RACI must never slow emergency containment. If procedures pre-authorize on-call teams to throttle a component to stop spread, that authority must be documented and exercised immediately within approved conditions while notifying risk owners.
 
-### 8.4. Với nhà cung cấp bên ngoài
+### 8.4. With External Vendors
 
-Hợp đồng dịch vụ không làm toàn bộ trách nhiệm an toàn chuyển sang nhà cung cấp. Ví dụ:
+Service contracts do not transfer all security governance duties to vendors. Example:
 
-| Công việc | Chủ sở hữu dịch vụ | Nhà cung cấp | Security/GRC |
+| Task | Service Owner | Vendor | Security / GRC |
 | --- | :---: | :---: | :---: |
-| Xác định yêu cầu bảo mật dữ liệu gửi sang nhà cung cấp | **A** | C | **R** |
-| Triển khai kiểm soát đã cam kết tại dịch vụ của nhà cung cấp | **A** về bảo đảm đáp ứng hợp đồng | **R** | C |
-| Thu thập/đánh giá bằng chứng nhà cung cấp đáp ứng yêu cầu | **A** | **R** cung cấp evidence | **R** đánh giá |
-| Quyết định xử lý rủi ro còn lại trong phạm vi đã được ủy quyền | **A** | C | **R** |
+| Define security requirements for data sent to vendor | **A** | C | **R** |
+| Implement committed controls inside vendor's service | **A** for assuring contract fulfillment | **R** | C |
+| Collect / evaluate evidence vendor meets requirements | **A** | **R** supplies evidence | **R** evaluates |
+| Decide residual risk treatment within delegated scope | **A** | C | **R** |
 
-Bảng này mô tả **trách nhiệm phía tổ chức khách hàng đối với bảo đảm và hợp đồng**. Nhà cung cấp vẫn phải chịu trách nhiệm đối với hoạt động hoặc nghĩa vụ do hợp đồng quy định; không nên dùng ký hiệu RACI để thay thế điều khoản trách nhiệm pháp lý. Khi cần mô tả trách nhiệm nội bộ riêng của nhà cung cấp, lập ma trận tương ứng theo phạm vi của họ.
+This table describes **customer-side accountability for assurance and contract oversight**. The vendor remains obligated for activities or duties defined by contract; RACI notation should not replace legal liability clauses. When detailing a vendor's internal duties, build a separate matrix scoped to them.
 
-## 9. Kiểm tra chất lượng và những lỗi RACI thường gặp
+## 9. Quality Checks and Common RACI Pitfalls
 
-### 9.1. Các câu hỏi kiểm tra nhanh
+### 9.1. Quick Quality Audit Questions
 
-| Kiểm tra | Dấu hiệu ma trận tốt | Dấu hiệu cần sửa |
+| Check | Sign of a Good Matrix | Sign Needing Fixes |
 | --- | --- | --- |
-| **Số người A** | Mỗi hàng có đúng một A đủ thẩm quyền. | Không có A hoặc nhiều A không giải thích được ai chốt. |
-| **Người R** | Có ít nhất một R với năng lực và đầu ra rõ ràng. | Chỉ có A và các bên I; công việc không ai thực hiện. |
-| **Độ lớn hoạt động** | Mỗi hàng có tiêu chí hoàn tất/đầu ra. | Hàng “security” hoặc “vận hành” chung chung. |
-| **Ranh giới phê duyệt** | Phân biệt kỹ thuật, xác minh, release và risk acceptance. | Người sửa lỗi tự ý chấp nhận rủi ro hoặc phát hành ngoài thẩm quyền. |
-| **Tham vấn/thông báo** | C/I có lý do và thời điểm giao tiếp cụ thể. | Mọi vai trò đều C, hoặc bên chịu tác động không được biết. |
-| **Độc lập và phân tách nhiệm vụ** | Người kiểm chứng đủ độc lập với công việc tạo ra kết quả khi cần. | Người triển khai tự tuyên bố hoàn tất một rủi ro lớn, không có test. |
-| **Tính khả thi** | Vai trò có người phụ trách, người thay thế, quyền và nguồn lực. | Tên chức năng không có đầu mối thực tế hoặc thiếu quyền. |
-| **Bằng chứng** | Có yêu cầu, kiểm soát, test, bằng chứng và người xác minh. | Chỉ ghi tên vai trò nhưng không biết đã đáp ứng mục tiêu chưa. |
-| **Thay đổi và chuyển cấp** | Có phiên bản, người duyệt, trigger rà soát và escalation. | RACI trở nên lỗi thời ngay khi đội nhóm hoặc hệ thống đổi. |
+| **Count of A's** | Every row has exactly one sufficiently authorized A. | Missing A or multiple A's obscuring who decides. |
+| **Presence of R** | At least one R with clear capacity and output. | Only A and I's; nobody executes the work. |
+| **Task granularity** | Every row has completion criteria / output. | Generic rows like “security” or “operations.” |
+| **Approval boundaries** | Separates engineering, verification, release, and risk acceptance. | Fixer self-accepts risk or releases out of authority. |
+| **Consulted / Informed** | C/I have specific rationale and timing. | Every role is C, or impacted teams stay uninformed. |
+| **Independence & SoD** | Verifiers are suitably independent from producers when needed. | Implementer self-declares major risk closed without tests. |
+| **Feasibility** | Roles map to named owners, backups, access, and resources. | Functional titles lack real contacts or needed privileges. |
+| **Evidence** | Links requirements, controls, tests, evidence, and verifiers. | Lists roles without knowing whether goals were met. |
+| **Change & escalation** | Versioned, approved, with review triggers and escalation. | RACI becomes obsolete as soon as teams or systems shift. |
 
-### 9.2. Tình huống thiếu A
+### 9.2. Missing A Scenario
 
-Ví dụ bảng phân công công việc “Retest lỗi phân quyền: ENG=R, QA=R, SEC=C, PO=I” thiếu **A**. Nếu test không chạy hoặc không đáng tin cậy, các bên có thể đổ trách nhiệm qua lại. Cần chọn QA lead làm A của **hoạt động xác minh**, ghi tiêu chí test đạt và rõ người phê duyệt quyết định phát hành ở hoạt động riêng.
+Example assignment: “Retest authorization bug: ENG=R, QA=R, SEC=C, PO=I” lacks an **A**. If tests fail to run or prove unreliable, teams can shift blame. Designate the QA lead as A for the **verification activity**, define passing test criteria, and specify the release approver in a separate decision activity.
 
-### 9.3. Tình huống nhiều A
+### 9.3. Multiple A's Scenario
 
-Ví dụ “Đóng finding và cho phép release: SEC=A, ENG=A, PO=A”. Đây là ba quyết định bị trộn:
+Example: “Close finding and approve release: SEC=A, ENG=A, PO=A.” Three decisions are conflated:
 
-1. **ENG** là A đối với chất lượng và triển khai bản sửa.
-2. **QA hoặc vai trò xác minh đã được chỉ định** là A đối với retest và evidence kỹ thuật.
-3. **PO hoặc cấp có thẩm quyền cao hơn** là A đối với quyết định release/risk acceptance.
+1. **ENG** is A for fix quality and deployment.
+2. **QA or designated verifier** is A for retesting and technical evidence.
+3. **PO or higher authority** is A for release/risk acceptance decisions.
 
-SEC có thể là A đối với việc quản lý finding và kết luận kiểm soát đã đủ bằng chứng theo quy trình GRC. Tách hàng theo **đầu ra và quyền quyết định** giúp tránh “ai cũng phê duyệt” nhưng không ai thực sự chịu trách nhiệm cuối cùng.
+SEC may be A for managing the finding record and concluding whether control evidence suffices per GRC workflows. Splitting rows by **output and decision authority** prevents “everyone approves” while nobody is truly accountable.
 
-### 9.4. Tình huống A không có quyền
+### 9.4. Unempowered A Scenario
 
-Một QA lead được gán A cho “chấp nhận rủi ro lộ dữ liệu khách hàng”. Dù QA hiểu kết quả test, họ có thể không có thẩm quyền chấp nhận tác động kinh doanh, hợp đồng hay pháp lý. Cần chuyển A về chủ sở hữu rủi ro được ủy quyền và xác định cấp phê duyệt khi vượt ngưỡng; QA giữ A cho chất lượng hoạt động kiểm thử và C cho quyết định dựa trên test.
+A QA lead is assigned A for “accepting customer data exposure risk.” While QA understands test results, they may lack authority to accept business, contractual, or legal impacts. Move A to the delegated risk owner and define higher-tier approvers above thresholds; QA stays A for test quality and C on test-informed decisions.
 
-### 9.5. Tình huống RACI chỉ tồn tại trên giấy
+### 9.5. Paper-Only RACI Scenario
 
-Một ma trận lưu trên wiki nhưng ticket không có owner, pipeline không có người xác minh, và không ai chịu trách nhiệm xem các phát hiện quá hạn. Khắc phục bằng cách gắn hoạt động RACI với workflow thực tế: trường `owner`/`approver`/`verifier` trong ticket, điều kiện trước phát hành, lịch rà soát rủi ro và đường chuyển cấp.
+A matrix sits on a wiki while tickets lack owners, pipelines lack verifiers, and nobody tracks overdue findings. Fix by embedding RACI into live tooling: `owner`/`approver`/`verifier` ticket fields, pre-release gates, risk review cadences, and escalation paths.
 
-## 10. Đánh giá hiệu quả sử dụng RACI
+## 10. Measuring RACI Effectiveness
 
-Đừng chỉ đo “tỷ lệ hàng đã điền đủ bốn ký hiệu”. Chất lượng phân công cần được chứng minh bằng kết quả vận hành:
+Do not measure just “% of rows with all four letters filled.” Assignment quality must be substantiated by operational outcomes:
 
-| Chỉ số gợi ý | Phép đo minh họa | Cách hiểu và giới hạn |
+| Suggested Metric | Illustrative Measurement | Interpretation and Limits |
 | --- | --- | --- |
-| **Hồ sơ finding có chủ sở hữu** | Finding mở có owner R và A hợp lệ / tổng finding mở | Không đo được chất lượng sửa; cần đối chiếu tình trạng quá hạn và kết quả retest. |
-| **Quyết định rủi ro đúng thẩm quyền** | Quyết định được phê duyệt đúng cấp / số quyết định thuộc phạm vi kiểm tra | Cần đánh giá cả quyết định bị thiếu hoặc không được ghi. |
-| **Action khắc phục xác minh đóng** | Action đến hạn có evidence retest được chấp thuận / action đến hạn | Không tính “đã merge” như đủ bằng chứng. |
-| **Thời gian chuyển cấp** | Thời gian từ khi rủi ro vượt ngưỡng đến lúc người có thẩm quyền nhận và quyết định | Không nên tối ưu tốc độ bằng cách bỏ bước đánh giá cần thiết. |
-| **Trách nhiệm khi thay đổi** | Các thay đổi tổ chức/hệ thống trọng yếu đã cập nhật RACI / tổng thay đổi thuộc phạm vi | Kiểm tra các thay đổi có thật trong hệ thống thay vì chỉ đếm thông báo. |
-| **Phát hiện lặp do giao diện trách nhiệm** | Số vấn đề tái diễn có nguyên nhân “không rõ owner/đầu mối” | Cần phân tích nguyên nhân gốc; không thể kết luận chỉ từ số ticket. |
+| **Findings with valid owners** | Open findings with valid R and A / total open findings | Does not measure fix quality; cross-check overdue status and retests. |
+| **Risk decisions at right authority** | Decisions approved at proper tier / total in-scope decisions | Must check for unrecorded or bypassed decisions. |
+| **Verified remediation closures** | Due actions with approved retest evidence / total due actions | Never count “merged” as sufficient evidence. |
+| **Escalation turnaround** | Time from threshold breach to receipt and decision by authority | Never optimize speed by skipping needed assessment. |
+| **Accountability on change** | Material org/system changes updating RACI / total in-scope changes | Inspect real system changes rather than counting announcements. |
+| **Recurring handoff failures** | Repeat issues caused by “unclear owner/contact” | Requires root-cause analysis; cannot conclude from ticket counts alone. |
 
-Mỗi chỉ số cần ghi **mẫu số, nguồn dữ liệu, kỳ đánh giá, chủ sở hữu và giới hạn**. Nếu tỷ lệ đóng finding tăng vì đổi trạng thái ticket mà không có retest, đó là sự cải thiện số liệu bề ngoài chứ không phải cải thiện security assurance.
+Each metric must document **denominator, data source, review period, owner, and limitations**. If finding closure rates jump solely via status flips without retests, that is superficial metric inflation rather than improved security assurance.
 
-## 11. Bài tập thực hành: lập RACI cho một nền tảng thanh toán
+## 11. Applied Exercise: Building RACI for a Payment Platform
 
-Một nền tảng xử lý thanh toán đang triển khai tính năng thay đổi tài khoản thụ hưởng. Các đội tham gia gồm lãnh đạo phụ trách rủi ro, product owner, security, backend, QA, SRE và kiểm toán nội bộ. Hệ thống có yêu cầu: người không được phép không thể sửa tài khoản nhận tiền, mọi thay đổi cần lưu audit, và quyết định phát hành phải xét các phát hiện bảo mật còn mở.
+A payment platform is launching a feature to update beneficiary bank accounts. Participating teams include risk leadership, product owner, security, backend, QA, SRE, and internal audit. System requirements: unauthorized users cannot modify payout accounts, all edits require audit logs, and release decisions must weigh open security findings.
 
-Đội thử nghiệm phát hiện ba vấn đề:
+Testers uncover three issues:
 
-- Một vai trò hỗ trợ khách hàng có thể gọi API thay đổi tài khoản dù không được cấp quyền.
-- Tác vụ cập nhật có audit log nhưng không ghi danh tính chủ thể thực hiện.
-- Kịch bản khôi phục sau sự cố cơ sở dữ liệu mới được thiết kế, chưa thử nghiệm.
+- A customer support role can call the account-update API despite lacking authorization.
+- The update job emits audit logs without recording the executing principal's identity.
+- The database disaster recovery playbook is newly drafted but untested.
 
-**Hãy thực hiện:**
+**Tasks:**
 
-1. Lập danh sách các hoạt động từ xác lập yêu cầu, threat modeling, triển khai, test, release, vận hành đến audit. Mỗi hoạt động phải có đầu ra kiểm tra được.
-2. Lập ma trận RACI với ít nhất bảy vai trò và mười hoạt động; mỗi hàng có đúng một A và ít nhất một R. Giải thích nếu một vai trò kiêm A/R.
-3. Chọn ai là **A của việc sửa API**, **A của retest**, **A của quyết định phát hành**, **A của quyết định chấp nhận rủi ro vượt ngưỡng**, và vì sao các hoạt động đó cần tách.
-4. Viết ba bản ghi công việc gắn `risk_id`, `requirement_id`, vai trò R/A, điều kiện hoàn tất, bằng chứng phải lưu và người xác minh.
-5. Mô phỏng ngày trước release: QA báo test chưa đạt, ENG muốn phát hành, PO muốn giữ cam kết thời gian. Áp dụng ma trận để nêu ai được quyết định, các ngưỡng chuyển cấp và biện pháp giảm rủi ro.
-6. Giả định chức năng log được giao cho nhà cung cấp: xác định việc nào nhà cung cấp chịu R và trách nhiệm bảo đảm nào vẫn thuộc tổ chức.
-7. Xác định các sự kiện cần cập nhật ma trận sau phát hành, chẳng hạn thay trưởng nhóm, thêm dịch vụ hoặc thay đổi quy trình cấp quyền.
+1. List activities from requirements definition, threat modeling, implementation, testing, release, operations, through audit. Each activity must have an inspectable output.
+2. Build a RACI matrix with at least seven roles and ten activities; each row has exactly one A and at least one R. Explain any A/R combinations.
+3. Specify who is **A for fixing the API**, **A for retesting**, **A for the release decision**, and **A for accepting above-threshold risk**, and why these decisions must stay separate.
+4. Draft three work records linking `risk_id`, `requirement_id`, R/A roles, completion criteria, required evidence, and verifier.
+5. Simulate the day before launch: QA reports failing tests, ENG wants to ship, PO wants to hold the timeline commitment. Apply the matrix to state who decides, escalation thresholds, and risk-reduction options.
+6. Suppose logging is outsourced to a vendor: specify which tasks the vendor holds R for and which assurance duties stay with the organization.
+7. Identify post-release events requiring matrix updates, such as lead changes, added services, or altered provisioning workflows.
 
-**Tiêu chí tự đánh giá:** người không tham gia dự án vẫn xác định được ai thực hiện, ai chịu trách nhiệm cuối cùng, ai cần tham vấn và thông báo cho mỗi hoạt động; khi có lỗi, có người ra quyết định đúng thẩm quyền, bằng chứng retest và đường chuyển cấp cụ thể. RACI phải giúp hoàn thành mục tiêu bảo mật thực tế, chứ không chỉ đủ ô trong bảng.
+**Self-assessment criteria:** someone outside the project can immediately identify who executes, who is ultimately accountable, who is consulted, and who is informed per activity; when bugs arise, authorized decision-makers, retest evidence, and concrete escalation paths exist. RACI must achieve real security goals rather than merely filling table cells.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-Check Questions
 
-**1. Một hàng RACI có thể có hai người Responsible không?**  
-Có. Nhiều R có thể cùng tạo ra đầu ra, nhưng cần phân rõ phần việc để không bỏ sót. Nên có đúng một A theo quy tắc thiết kế trong bài để chịu trách nhiệm cuối cùng cho kết quả.
+**1. Can one RACI row have two Responsible parties?**  
+Yes. Multiple R's can co-produce an output, yet subtasks must be clearly split to prevent gaps. There should be exactly one A per this lesson's design rules to hold ultimate accountability for the outcome.
 
-**2. Có thể ghi cùng một người A/R không?**  
-Có khi người đó vừa thực hiện vừa có quyền giải trình cuối cùng. Với công việc nhạy cảm, cần cân nhắc phân tách nhiệm vụ hoặc có xác minh độc lập.
+**2. Can one person be marked A/R?**  
+Yes, when the same person both executes and holds ultimate accountability. For sensitive tasks, consider segregation of duties or independent verification.
 
-**3. Nếu QA là A cho việc chạy test, QA có được quyền chấp nhận mọi rủi ro và cho phép phát hành không?**  
-Không. A của hoạt động kiểm thử chỉ áp dụng cho chất lượng/đầu ra của kiểm thử. Chấp nhận rủi ro và quyết định phát hành là những hoạt động khác, phải thuộc người được ủy quyền.
+**3. If QA is A for running tests, can QA accept all risks and approve releases?**  
+No. Test activity A applies only to test quality/outputs. Risk acceptance and release decisions are distinct activities belonging to delegated authorities.
 
-**4. RACI đã ghi OPS=R cho việc khôi phục; điều đó có đủ chứng minh hệ thống có khả năng khôi phục không?**  
-Không. Cần mục tiêu khôi phục đã được phê duyệt và bằng chứng diễn tập trong điều kiện phù hợp. RACI cho biết ai thực hiện và giải trình việc kiểm tra.
+**4. RACI assigns OPS=R for recovery; does that prove the system is recoverable?**  
+No. Approved recovery targets and drill evidence under suitable conditions are needed. RACI states who executes and accounts for testing.
 
-**5. Có thể dùng RACI thay cho các quyền IAM/RBAC không?**  
-Không. RACI quy định trách nhiệm quy trình, IAM/RBAC thực thi quyền truy cập kỹ thuật. Cần bảo đảm hai cơ chế nhất quán nhưng không đồng nhất.
+**5. Can RACI replace IAM/RBAC permissions?**  
+No. RACI governs process accountability; IAM/RBAC enforces technical access rights. Ensure both align without conflating them.
 
-**6. Nếu nhà cung cấp làm hầu hết công việc kỹ thuật, tổ chức có hết trách nhiệm quản trị bảo mật không?**  
-Không. Trách nhiệm hợp đồng của nhà cung cấp phải được quy định riêng; tổ chức vẫn cần chỉ rõ người chịu trách nhiệm đánh giá sự phù hợp, bằng chứng và rủi ro trong phạm vi của mình.
+**6. If a vendor performs most technical work, does the organization lose security governance responsibility?**  
+No. Vendor contractual duties must be specified separately; the organization must still designate who owns compliance assessment, evidence review, and internal risk.
 
-**7. Khi nào phải cập nhật RACI?**  
-Khi đổi cấu trúc tổ chức, phân cấp quyền, hệ thống, nhà cung cấp, luồng xử lý, mức rủi ro, hoặc khi sự cố/audit cho thấy trách nhiệm không rõ. Cần lưu phiên bản và truyền đạt thay đổi đến các bên liên quan.
+**7. When must RACI be updated?**  
+Upon org changes, authority shifts, new systems, new vendors, altered workflows, shifted risk tiers, or when incidents/audits reveal unclear accountability. Version updates and communicate changes to stakeholders.
 
-## 13. Ghi nhớ
+## 13. Key Takeaways
 
-**Ma trận RACI biến vai trò và trách nhiệm thành cơ chế giải trình cụ thể:** R thực hiện, A chịu trách nhiệm cuối cùng cho hoạt động/quyết định, C được tham vấn trước khi cần và I được thông báo. Một RACI tốt phải phản ánh đúng thẩm quyền, bảo đảm mỗi đầu ra có người thực hiện và người chịu trách nhiệm, đồng thời tách các quyết định kỹ thuật, kiểm chứng và chấp nhận rủi ro.
+**A RACI matrix converts roles and responsibilities into concrete accountability:** R executes, A bears ultimate accountability for the activity/decision, C is consulted beforehand as needed, and I is informed. A good RACI reflects actual authority, ensures every output has an executor and accountable owner, and separates technical, verification, and risk-acceptance decisions.
 
-Trong **SECURITY_SECURITY_ASSURANCE**, giá trị của RACI được chứng minh khi mỗi rủi ro và yêu cầu đều có người sở hữu, mỗi control có người triển khai, mỗi test/audit có người kiểm chứng, mỗi finding có người khắc phục và mỗi quyết định về rủi ro còn lại có người chịu trách nhiệm đúng cấp. Kết nối RACI với **bằng chứng, điều kiện hoàn tất, quy trình chuyển cấp và hoạt động rà soát liên tục** mới giúp tổ chức đánh giá được liệu hệ thống thực sự đáp ứng mục tiêu bảo mật hay chưa.
+In **SECURITY_SECURITY_ASSURANCE**, RACI proves its worth when every risk and requirement has an owner, every control has an implementer, every test/audit has a verifier, every finding has a remediator, and every residual risk decision sits at the right leadership tier. Connecting RACI to **evidence, completion criteria, escalation workflows, and continuous reviews** is what enables an organization to evaluate whether systems truly meet security objectives.

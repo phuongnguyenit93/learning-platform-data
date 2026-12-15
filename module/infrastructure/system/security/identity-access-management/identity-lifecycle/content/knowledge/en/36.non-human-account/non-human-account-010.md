@@ -1,243 +1,243 @@
-# Xóa account không dùng trong quản trị Non-human account và IAM Identity Lifecycle
+# Deleting Unused Accounts in Non-human Account Governance and IAM Identity Lifecycle
 
-**Xóa account không dùng** là hoạt động nhận diện, kiểm chứng, ngừng cấp quyền và loại bỏ có kiểm soát những **non-human account (NHA)** không còn mục đích hợp lệ. Các account này thường phục vụ service, automation, tích hợp hệ thống, bot, job batch, CI/CD hoặc thiết bị. Mục tiêu an ninh là **chấm dứt khả năng truy cập không còn cần thiết**, trong khi bảo đảm không vô tình làm ngừng một workload còn hoạt động.
+**Deleting unused accounts** is the activity of identifying, verifying, de-authorizing, and removing in a controlled manner those **non-human accounts (NHAs)** that no longer have a valid purpose. These accounts typically serve services, automation, system integrations, bots, batch jobs, CI/CD, or devices. The security objective is to **terminate access that is no longer needed** while ensuring an active workload is not inadvertently disrupted.
 
-Ví dụ: một pipeline triển khai cũ đã được thay bằng GitOps, nhưng service account `legacy-deployer` vẫn có quyền deploy production và một API key chưa hết hạn. Nếu chỉ xóa pipeline, account và key có thể tiếp tục bị sử dụng. Nếu chỉ xóa account ngay mà không kiểm tra consumer, một job dự phòng hiếm chạy có thể lỗi khi cần khôi phục. Do đó, “không dùng” phải được **chứng minh bằng nhiều nguồn**, và “xóa” phải là **bước cuối của một quá trình deprovisioning có kiểm chứng**, không phải thao tác dọn danh sách đơn giản.
+For example, a legacy deployment pipeline was replaced by GitOps, yet the service account `legacy-deployer` still holds production deploy permissions and an unexpired API key. Deleting only the pipeline leaves the account and key usable. Conversely, deleting the account immediately without checking consumers could break a rarely executed recovery job when needed. Therefore, "unused" must be **proven across multiple sources**, and "deletion" must be the **final step of a verified deprovisioning process**, not a simple list-cleanup action.
 
-Trong **Identity and Access Management (IAM)** theo vòng đời **Joiner–Mover–Leaver (JML)**, non-human account có vòng đời tương tự: tạo khi workload xuất hiện, điều chỉnh khi nhiệm vụ/owner thay đổi, và thu hồi khi workload kết thúc. Bài học kết nối **IdP, SSO, SCIM, RBAC/ABAC, quản lý service/machine identity, credential, audit và account reconciliation** để giảm quyền truy cập tồn dư.
+In **Identity and Access Management (IAM)** under the **Joiner–Mover–Leaver (JML)** lifecycle, non-human accounts follow a parallel lifecycle: created when a workload appears, adjusted when its purpose or owner changes, and revoked when the workload ends. This lesson connects **IdP, SSO, SCIM, RBAC/ABAC, service/machine identity management, credentials, auditing, and account reconciliation** to reduce residual access.
 
-## 1. Non-human account nào có thể cần xóa?
+## 1. Which non-human accounts might need to be deleted?
 
-Non-human account không chỉ là username có tiền tố `svc-`. Các đối tượng có thể nằm trong nhiều hệ thống:
+Non-human accounts are not limited to usernames prefixed with `svc-`. Objects may reside across many systems:
 
-| Dạng account | Ví dụ | Quyền hoặc đường truy cập tồn dư |
+| Account Type | Example | Residual Permissions or Access Paths |
 | --- | --- | --- |
-| **Directory service account** | Account chạy scheduled task | Password, SPN, group membership |
-| **Cloud service principal** | Identity của ứng dụng đám mây | Role assignment và client credential |
-| **OAuth client** | Client dùng `client_credentials` | Secret, certificate, scope, token |
-| **Managed identity** | Identity gắn với VM/app | Resource role và policy binding |
-| **Workload federation** | CI job đổi assertion lấy cloud token | Issuer/subject/audience trust |
-| **Kubernetes ServiceAccount** | Pod gọi API | RBAC binding và token |
-| **Database technical user** | Tài khoản ETL | Database grant và session |
-| **API key identity** | Tích hợp đối tác cũ | Key còn được gateway chấp nhận |
-| **Bot/automation account** | RPA xử lý ticket | Application role và credential |
-| **Device/machine identity** | Thiết bị có certificate | Cert, trust và quyền hệ thống |
+| **Directory service account** | Account running scheduled tasks | Password, SPN, group membership |
+| **Cloud service principal** | Cloud application identity | Role assignments and client credentials |
+| **OAuth client** | Client using `client_credentials` | Secret, certificate, scopes, tokens |
+| **Managed identity** | Identity attached to a VM/app | Resource roles and policy bindings |
+| **Workload federation** | CI job exchanging assertions for cloud tokens | Issuer/subject/audience trust |
+| **Kubernetes ServiceAccount** | Pod calling APIs | RBAC bindings and tokens |
+| **Database technical user** | ETL account | Database grants and sessions |
+| **API key identity** | Legacy partner integration | Key still accepted by gateway |
+| **Bot/automation account** | RPA handling tickets | Application roles and credentials |
+| **Device/machine identity** | Device holding a certificate | Certificate, trust, and system rights |
 
-Một account có thể dùng nhiều credential và một workload có thể dùng nhiều account. **Chỉ xóa một username trong IdP không đồng nghĩa mọi đường machine-to-machine đã mất hiệu lực**.
+One account may hold multiple credentials, and one workload may use multiple accounts. **Deleting a single username in an IdP does not mean every machine-to-machine path has been invalidated.**
 
-## 2. “Không dùng” khác “không có đăng nhập gần đây”
+## 2. "Unused" is different from "no recent logins"
 
-Các trạng thái dễ bị nhầm lẫn:
+Commonly confused states:
 
-| Trạng thái | Ý nghĩa | Cách xử lý phù hợp |
+| State | Meaning | Appropriate Handling |
 | --- | --- | --- |
-| **Unused** | Có căn cứ xác nhận không còn consumer hoặc nhiệm vụ | Đưa vào retirement có kiểm soát |
-| **Inactive** | Không thấy sử dụng trong một khoảng quan sát | Điều tra; chưa đủ để xóa |
-| **Orphan** | Không xác định được owner/mục đích | Điều tra ưu tiên và đặt deadline |
-| **Dormant** | Ít kích hoạt theo thiết kế | Xác minh runbook và lịch sử nhiệm vụ |
-| **Disabled** | Account bị chặn ở một nơi quản trị | Kiểm tra các đường khác còn hoạt động |
-| **Deprecated** | Đã có phương án thay thế | Xác nhận cutover và loại credential cũ |
-| **Compromised** | Bị nghi chiếm credential | Thu hồi khẩn cấp theo incident |
-| **Retired** | Vòng đời ngừng sử dụng đã hoàn tất | Lưu metadata và bằng chứng theo policy |
+| **Unused** | Confirmed on solid grounds to have no remaining consumer or purpose | Place into controlled retirement |
+| **Inactive** | No usage observed over an observation window | Investigate; insufficient on its own to delete |
+| **Orphan** | No identifiable owner or purpose | Priority investigation with a deadline |
+| **Dormant** | Triggered infrequently by design | Verify runbooks and task schedule |
+| **Disabled** | Account blocked at one administrative layer | Check other paths that may still work |
+| **Deprecated** | A replacement already exists | Confirm cutover and remove old credentials |
+| **Compromised** | Credentials suspected stolen | Emergency revocation per incident response |
+| **Retired** | End-of-life process completed | Retain metadata and evidence per policy |
 
-Ví dụ một **break-glass account** có thể không đăng nhập suốt nhiều tháng nhưng vẫn cần để khôi phục IdP. Tương tự, job xuất báo cáo cuối năm có thể không chạy hàng tuần. **Không tự động xóa account chỉ vì `lastLogin` hoặc `lastUsed` cũ**.
+For instance, a **break-glass account** may not log in for months yet remain critical for IdP recovery. Similarly, a year-end reporting job may not run weekly. **Never automatically delete accounts solely because `lastLogin` or `lastUsed` is old.**
 
-## 3. Vì sao xóa account không dùng lại quan trọng?
+## 3. Why is deleting unused accounts important?
 
-Những NHA tồn dư có thể trở thành mục tiêu bị chiếm đoạt:
+Residual NHAs can become compromise targets:
 
-1. **Credential tồn tại lâu:** secret khó xoay hoặc bị sao chép ngoài vault.
-2. **Quyền quá rộng:** account cũ giữ role admin dù nhiệm vụ đã kết thúc.
-3. **Không có owner:** không ai nhận cảnh báo hoặc phê duyệt thu hồi.
-4. **Ít được giám sát:** hoạt động bất thường có thể không bị điều tra.
-5. **Tích hợp đã hết hợp đồng:** API key vẫn truy cập dữ liệu của tổ chức.
-6. **Rủi ro cross-tenant:** client cũ còn trust binding hoặc quyền dự án khác.
-7. **Vi phạm SoD:** bot có thể tạo và duyệt cùng giao dịch nếu role chồng lấn.
-8. **Phục hồi quyền không mong muốn:** IaC/connector tái tạo role đã xóa.
-9. **Gây rối khi audit:** rất khó chứng minh ai quản lý quyền đã không còn cần.
+1. **Long-lived credentials:** secrets are hard to rotate or have been copied outside the vault.
+2. **Overly broad permissions:** old accounts retain admin roles long after their task ended.
+3. **No owner:** no one receives alerts or approves revocation.
+4. **Low monitoring:** anomalous activity may go uninvestigated.
+5. **Expired partner integrations:** API keys continue accessing organizational data.
+6. **Cross-tenant risk:** legacy clients retain trust bindings or access to other projects.
+7. **SoD violations:** bots can create and approve the same transaction if roles overlap.
+8. **Unintended privilege restoration:** IaC/connectors recreate deleted roles.
+9. **Audit confusion:** difficulty proving who governs unneeded permissions.
 
-Tuy nhiên, **xóa thiếu kiểm tra cũng gây rủi ro availability**: database job, backup, disaster recovery hoặc một consumer không được ghi nhận có thể dừng hoạt động. Vì vậy mục tiêu là **giảm rủi ro truy cập mà không phá hủy phụ thuộc hợp lệ**.
+However, **deleting without verification also introduces availability risk**: database jobs, backups, disaster recovery, or undocumented consumers may stop working. Thus the goal is **reducing access risk without breaking legitimate dependencies**.
 
-## 4. Xây dựng tiêu chí nhận diện account có thể retire
+## 4. Defining criteria to identify retireable accounts
 
-Một bộ tiêu chí kết hợp nhiều tín hiệu:
+A multi-signal criteria set:
 
-- **Business purpose:** workload/dự án/hợp đồng đã kết thúc hay chưa?
-- **Owner attestation:** owner hiện hành xác nhận không còn nhu cầu?
-- **Deployment inventory:** còn VM, pod, job, cron, runner hoặc service liên quan không?
-- **Observed activity:** issuer, resource server, gateway và database còn thấy sử dụng?
-- **Credential usage:** có key/certificate nào đang được dùng, kể cả credential phụ?
-- **Dependencies:** ứng dụng khác có tiêu thụ account hoặc secret chung không?
-- **Change history:** đã chuyển sang identity mới, managed identity hay federation chưa?
-- **Data retention/compliance:** có ràng buộc giữ bằng chứng, tài khoản hoặc cấu hình không?
-- **Recovery requirements:** account có vai trò khôi phục khẩn cấp hoặc batch theo chu kỳ dài không?
-- **Risk indicators:** role privileged, external trust hoặc secret nghi bị lộ?
+- **Business purpose:** has the workload/project/contract ended?
+- **Owner attestation:** does the current owner confirm it is no longer needed?
+- **Deployment inventory:** do related VMs, pods, jobs, crons, runners, or services still exist?
+- **Observed activity:** do issuers, resource servers, gateways, and databases show usage?
+- **Credential usage:** are any keys/certificates still used, including secondary credentials?
+- **Dependencies:** do other applications consume the shared account or secret?
+- **Change history:** has it migrated to a new identity, managed identity, or federation?
+- **Data retention/compliance:** are there obligations to preserve evidence, accounts, or configurations?
+- **Recovery requirements:** does the account serve emergency recovery or long-cycle batches?
+- **Risk indicators:** privileged roles, external trusts, or suspected secret exposure?
 
-Không nên dùng một quy tắc như “không login 90 ngày thì xóa” cho tất cả. Khoảng thời gian quan sát cần được quyết định theo **chu kỳ chạy của workload, mức rủi ro và chính sách tổ chức**.
+Do not apply a blanket rule such as "delete after 90 days of no login" to all accounts. Observation windows must align with **workload cadence, risk level, and organizational policy**.
 
-## 5. Inventory và owner: điều kiện tiên quyết
+## 5. Inventory and owner: prerequisites
 
-Trước khi delete, cần có record đủ để liên kết tài khoản với mục đích và quyền thực tế:
+Before deletion, an adequate record is required to link the account to its actual purpose and permissions:
 
-| Trường | Ví dụ | Tại sao cần? |
+| Field | Example | Why Needed? |
 | --- | --- | --- |
-| `nonHumanAccountId` | `nha-legacy-deployer-01` | Khóa ổn định |
-| `principalId` | `spn-74` | Định danh tại issuer |
-| `issuer` | `cloud-iam-prod` | Nơi vô hiệu credential |
-| `workloadId` | `legacy-ci-deploy` | Consumer chính |
-| `businessOwnerId` | `EMP-110` | Quyết định nhu cầu |
-| `technicalOwnerTeam` | `platform-ci` | Thực hiện cutover |
-| `environment/tenant` | `production/tenant-a` | Tránh xóa nhầm |
-| `credentialRefs` | `vault://refs/key-74` | Liệt kê đường xác thực |
-| `entitlements` | `deploy.production` | Kiểm tra quyền còn tồn dư |
-| `dependencies` | `release-runner` | Đánh giá blast radius |
-| `lastObservedUse` | Timestamp có nguồn | Tín hiệu hỗ trợ |
-| `retirementDecision` | `approved-for-retire` | Bằng chứng thẩm quyền |
+| `nonHumanAccountId` | `nha-legacy-deployer-01` | Stable key |
+| `principalId` | `spn-74` | Identifier at the issuer |
+| `issuer` | `cloud-iam-prod` | Where credentials are invalidated |
+| `workloadId` | `legacy-ci-deploy` | Primary consumer |
+| `businessOwnerId` | `EMP-110` | Decides business need |
+| `technicalOwnerTeam` | `platform-ci` | Executes cutover |
+| `environment/tenant` | `production/tenant-a` | Prevents accidental cross-env deletion |
+| `credentialRefs` | `vault://refs/key-74` | Lists authentication paths |
+| `entitlements` | `deploy.production` | Checks residual permissions |
+| `dependencies` | `release-runner` | Evaluates blast radius |
+| `lastObservedUse` | Sourced timestamp | Supporting signal |
+| `retirementDecision` | `approved-for-retire` | Evidence of authority |
 
-Các trường là **schema minh họa**, không phải chuẩn SCIM bắt buộc. Chỉ lưu **credential reference hoặc fingerprint không nhạy cảm**, tuyệt đối không đưa plaintext password, token, private key hoặc API key vào catalog.
+These fields are an **illustrative schema**, not a mandatory SCIM standard. Store only **credential references or non-sensitive fingerprints**; never place plaintext passwords, tokens, private keys, or API keys in the catalog.
 
-Nếu owner đã **Mover/Leaver**, phải tìm owner mới hoặc người chịu trách nhiệm theo quy trình thay thế. Không đồng nhất **người tạo account** với **người có thẩm quyền xác nhận xóa account**.
+If the owner has undergone **Mover/Leaver**, find a new owner or designated delegate via the replacement process. Do not equate **the account creator** with **the person authorized to confirm account deletion**.
 
-## 6. Sơ đồ luồng xóa account không dùng
+## 6. Flow diagram for deleting unused accounts
 
 ```mermaid
 flowchart TD
-    A[Phát hiện NHA nghi không dùng] --> B[Correlate principal, workload và owner]
-    B --> C[Kiểm tra hoạt động, credential, role, phụ thuộc]
-    C --> D{Thực sự hết nhu cầu?}
-    D -->|Chưa chắc| E[Investigate, owner, deadline]
-    D -->|Có| F[Phê duyệt retirement theo rủi ro]
-    F --> G{Có dấu hiệu credential bị chiếm?}
-    G -->|Có| H[Chặn truy cập khẩn cấp theo incident]
-    G -->|Không| I[Lập kế hoạch cutover/stop consumer]
-    H --> J[Revoke key, token path, trust và entitlement]
+    A[Detect suspected unused NHA] --> B[Correlate principal, workload, and owner]
+    B --> C[Check activity, credentials, roles, dependencies]
+    C --> D{Truly no longer needed?}
+    D -->|Uncertain| E[Investigate, owner, deadline]
+    D -->|Yes| F[Approve retirement by risk]
+    F --> G{Signs of credential compromise?}
+    G -->|Yes| H[Block access urgently per incident]
+    G -->|No| I[Plan cutover/stop consumers]
+    H --> J[Revoke keys, token paths, trusts, and entitlements]
     I --> J
-    J --> K[Disable/suspend principal nếu hỗ trợ]
-    K --> L[Readback và negative authorization test]
-    L --> M{Đã mất quyền, không ảnh hưởng dịch vụ hợp lệ?}
-    M -->|Không| N[Remediate / rollback có kiểm soát]
-    M -->|Có| O[Delete/decommission theo policy]
-    O --> P[Cập nhật inventory, audit, theo dõi tái cấp]
+    J --> K[Disable/suspend principal if supported]
+    K --> L[Readback and negative authorization test]
+    L --> M{Access lost without breaking valid services?}
+    M -->|No| N[Remediate / controlled rollback]
+    M -->|Yes| O[Delete/decommission per policy]
+    O --> P[Update inventory, audit, monitor re-provisioning]
 ```
 
-Trong sự cố bảo mật, thứ tự có thể thay đổi để **chặn credential trước khi phân tích đầy đủ phụ thuộc**. Nhưng với kế hoạch dọn account thông thường, cần hạn chế nguy cơ gián đoạn bằng kiểm tra và cutover.
+During a security incident, the sequence may shift to **block credentials before completing full dependency analysis**. For routine account cleanup, however, minimize outage risk through checks and cutover.
 
-## 7. Disable, revoke, delete: ba việc không giống nhau
+## 7. Disable, revoke, delete: three distinct actions
 
-| Hoạt động | Đối tượng | Giá trị bảo mật | Điểm cần kiểm chứng |
+| Action | Target | Security Value | What Must Be Verified |
 | --- | --- | --- | --- |
-| **Disable** | Account/principal | Có thể ngăn phiên hoặc xác thực mới | Token/key cũ còn được chấp nhận không? |
-| **Revoke credential** | API key, secret, certificate, trust | Chặn đường chứng thực hoặc xin token mới | Có credential phụ/bản sao khác không? |
-| **Revoke entitlement** | Role, group, ACL, policy binding | Mất quyền trên tài nguyên | Quyền kế thừa/cache còn không? |
-| **Revoke session/token** | Phiên hoặc token đã phát | Hạn chế quyền sử dụng tiếp | Nền tảng có hỗ trợ vô hiệu tức thời không? |
-| **Delete** | Bản ghi identity/principal | Kết thúc quản lý đối tượng | Có side effect, khóa tham chiếu hoặc tái tạo không? |
-| **Archive metadata** | Inventory/audit | Giữ bằng chứng sau retirement | Không chứa secret hoặc dữ liệu không cần |
+| **Disable** | Account/principal | May prevent new sessions or authentication | Are old tokens/keys still accepted? |
+| **Revoke credential** | API key, secret, certificate, trust | Blocks authentication or obtaining new tokens | Are there secondary credentials/other copies? |
+| **Revoke entitlement** | Role, group, ACL, policy binding | Removes permissions on resources | Do inherited/cached rights remain? |
+| **Revoke session/token** | Issued sessions or tokens | Limits continued usage | Does the platform support immediate invalidation? |
+| **Delete** | Identity/principal record | Ends object lifecycle management | Are there side effects, foreign keys, or recreation? |
+| **Archive metadata** | Inventory/audit | Preserves evidence post-retirement | Contains no secrets or unneeded data |
 
-**Xóa record trong secret manager chưa chắc vô hiệu credential đã sao chép**; cần thực hiện revoke tại **issuer hoặc hệ thống đích**. Tương tự, xóa user/group qua SCIM không bảo đảm mọi phiên ứng dụng và khóa cục bộ biến mất.
+**Deleting a record in a secret manager does not necessarily invalidate copied credentials**; revocation must happen at the **issuer or target system**. Similarly, deleting a user/group via SCIM does not guarantee all app sessions and local keys disappear.
 
-## 8. Khảo sát phụ thuộc trước khi delete
+## 8. Surveying dependencies before deleting
 
-Một NHA có thể được chia sẻ bởi nhiều consumer. Để không gây outage, hãy rà soát:
+One NHA may be shared by multiple consumers. To avoid outages, review:
 
-- **Ứng dụng:** microservice, job, batch, RPA và scheduled task.
-- **Hạ tầng:** VM, container, pod, cluster, namespace, thiết bị.
-- **CI/CD:** runner, deployment pipeline, environment secret và IaC.
-- **Dữ liệu:** database user, storage bucket, queue, report API.
-- **Đối tác:** contract và integration client sử dụng key.
-- **Dự phòng:** job phục hồi, backup, disaster recovery, break-glass.
-- **Khóa và chứng chỉ:** key versions, certificates, trust chains.
-- **Người vận hành:** vault custodian, owner, nhóm phê duyệt hoặc on-call.
+- **Applications:** microservices, jobs, batches, RPA, and scheduled tasks.
+- **Infrastructure:** VMs, containers, pods, clusters, namespaces, devices.
+- **CI/CD:** runners, deployment pipelines, environment secrets, and IaC.
+- **Data:** database users, storage buckets, queues, report APIs.
+- **Partners:** contracts and integration clients using keys.
+- **Recovery:** recovery jobs, backups, disaster recovery, break-glass.
+- **Keys and certificates:** key versions, certificates, trust chains.
+- **Operators:** vault custodians, owners, approval groups, or on-call teams.
 
-Ví dụ tài khoản `db-automation` được tạo cho job A nhưng nhiều năm sau job B cũng dùng chung. Chỉ thấy job A retired không đủ để delete account; cần xác định các consumer còn hoạt động rồi **tách identity hoặc chuyển dần sang cơ chế mới**.
+For example, account `db-automation` was created for job A, but years later job B also shares it. Observing that job A retired is insufficient to delete the account; active consumers must be identified so you can **split identities or migrate gradually to a new mechanism**.
 
-## 9. Quy trình Planned retirement chi tiết
+## 9. Detailed planned retirement process
 
-Khi xác nhận account không còn cần và không có sự cố chiếm quyền:
+Once confirmed the account is no longer needed and there is no compromise incident:
 
-1. **Mở yêu cầu retirement:** ghi account ID, tenant, mục đích, owner và lý do.
-2. **Xác minh owner:** người duyệt đang active, đủ thẩm quyền, không xung đột SoD.
-3. **Phân tích effective permission:** role trực tiếp/kế thừa, group, ACL, trust và credential.
-4. **Tìm consumer:** từ deployment, config, gateway, secret manager và log.
-5. **Xác nhận lịch workload:** không nhầm job hiếm chạy với account bỏ.
-6. **Lập cutover:** chuyển consumer hợp lệ sang identity/credential khác nếu cần.
-7. **Đặt giai đoạn quan sát:** theo chính sách và tần suất sử dụng thực tế.
-8. **Ngừng nguồn phát sinh truy cập:** tắt job cũ hoặc cập nhật cấu hình.
-9. **Revoke credential và entitlement:** thực hiện ở issuer/nguồn quyền đúng.
-10. **Disable principal:** dùng khi nền tảng hỗ trợ, quan sát lỗi phụ thuộc.
-11. **Xác minh không còn truy cập:** issuer, API, ứng dụng, token/session và database.
-12. **Delete principal khi phù hợp:** tránh giữ account hoạt động không có nhiệm vụ.
-13. **Sửa IaC/GitOps:** ngăn tạo lại account hoặc role.
-14. **Lưu audit:** quyết định, bằng chứng, sai lệch và kết quả.
-15. **Theo dõi sau delete:** alert nếu principal/key cũ được dùng hoặc tài nguyên tái xuất hiện.
+1. **Open a retirement request:** record account ID, tenant, purpose, owner, and rationale.
+2. **Verify owner:** approver is active, authorized, and has no SoD conflict.
+3. **Analyze effective permissions:** direct/inherited roles, groups, ACLs, trusts, and credentials.
+4. **Locate consumers:** from deployments, configs, gateways, secret managers, and logs.
+5. **Confirm workload schedule:** do not mistake a rarely running job for an abandoned account.
+6. **Plan cutover:** migrate valid consumers to another identity/credential if needed.
+7. **Set an observation period:** aligned with policy and actual usage cadence.
+8. **Stop access-generating sources:** turn off old jobs or update configurations.
+9. **Revoke credentials and entitlements:** execute at the authoritative issuer/permission sources.
+10. **Disable principal:** apply when supported by the platform; monitor dependency errors.
+11. **Verify no remaining access:** issuer, APIs, applications, tokens/sessions, and databases.
+12. **Delete principal when appropriate:** avoid leaving active accounts with no purpose.
+13. **Update IaC/GitOps:** prevent re-creating the account or roles.
+14. **Record audit:** decision, evidence, discrepancies, and outcomes.
+15. **Post-deletion monitoring:** alert if the old principal/key is used or the resource reappears.
 
-Với nền tảng không cho disable trước delete, cần dùng phương án phù hợp và kiểm tra kỹ kế hoạch thay đổi. **Không coi trạng thái Deleted trong một dashboard là bằng chứng duy nhất của việc thu hồi quyền thực tế**.
+On platforms that do not support disable-before-delete, use an appropriate approach and thoroughly check the change plan. **Do not treat a "Deleted" status in a single dashboard as the sole proof of actual access revocation.**
 
-## 10. Thu hồi khẩn cấp khi account nghi bị lộ
+## 10. Emergency revocation when compromise is suspected
 
-Nếu NHA có credential bị lộ hoặc hành vi đáng ngờ, không nên trì hoãn chặn quyền để chờ kết thúc kỳ quan sát thông thường.
+If an NHA has an exposed credential or suspicious behavior, do not delay blocking access until a routine observation window ends.
 
-Một quy trình ứng cứu nên:
+A response workflow should:
 
-- Kích hoạt incident với **owner, phạm vi tài nguyên và mức nghiêm trọng**.
-- Xác định credential có thể bị lộ, token path và quyền của principal.
-- Chặn phát token mới hoặc revoke credential tại issuer theo khả năng nền tảng.
-- Xử lý access token/session còn hạn và quyền tại resource server.
-- Cô lập workload hoặc giảm role khi cần để hạn chế thiệt hại.
-- Cung cấp identity/credential thay thế theo chính sách nếu dịch vụ cần duy trì.
-- Kiểm tra log cho hoạt động bất thường và dấu hiệu nâng quyền.
-- Tìm secret trong image, repo, runner, log hoặc bản sao cấu hình.
-- Ghi rõ khoảng thời gian token cũ có thể còn hiệu lực.
-- Thực hiện hậu kiểm, rotation và reconciliation sau sự cố.
+- Trigger an incident with **owner, resource scope, and severity**.
+- Identify potentially exposed credentials, token paths, and principal permissions.
+- Block new token issuance or revoke credentials at the issuer per platform capabilities.
+- Address still-valid access tokens/sessions and permissions at resource servers.
+- Isolate workloads or reduce roles when needed to contain damage.
+- Provide a replacement identity/credential per policy if service continuity is required.
+- Inspect logs for anomalous activity and signs of privilege escalation.
+- Search for secrets in images, repos, runners, logs, or config copies.
+- Document the window during which old tokens may remain valid.
+- Perform post-incident review, rotation, and reconciliation.
 
-**Xóa secret khỏi repository không thu hồi bản secret đã bị sao chép**, còn đổi client secret không nhất thiết vô hiệu mọi access token đã cấp. Đây là lý do cần quản lý theo cả credential và authorization runtime.
+**Deleting a secret from a repository does not revoke already-copied secrets**, and rotating a client secret does not necessarily invalidate all issued access tokens. This is why management must cover both credentials and authorization runtime.
 
-## 11. OAuth client, API key và service principal
+## 11. OAuth clients, API keys, and service principals
 
-Một OAuth client dùng `client_credentials` có thể sở hữu nhiều client secret hoặc certificate. Khi retire cần:
+An OAuth client using `client_credentials` may own multiple client secrets or certificates. Upon retirement:
 
-| Đối tượng | Hành động | Bằng chứng |
+| Object | Action | Evidence |
 | --- | --- | --- |
-| OAuth client registration | Disable/delete theo khả năng nhà cung cấp | Issuer không còn chấp nhận client |
-| Client secret/certificate | Revoke tất cả credential không còn cần | Không cấp token mới |
-| Access token cũ | Revoke/introspect hoặc quản lý TTL và policy đích | API từ chối khi quyền mất hiệu lực |
-| Role/scopes | Gỡ grants ở authorization server và tài nguyên | Effective access giảm đúng |
-| Federated trust | Xóa subject/audience/issuer binding | Không exchange assertion lấy token |
-| Vault/CI secret | Gỡ reference sau khi key bị chặn tại nguồn | Không còn deployment dùng secret |
-| Audit | Gắn incident/change ID | Dấu vết truy xuất, revoke và validation |
+| OAuth client registration | Disable/delete per provider capability | Issuer no longer accepts client |
+| Client secrets/certificates | Revoke all unneeded credentials | No new tokens issued |
+| Old access tokens | Revoke/introspect or manage TTL and target policy | API denies once permissions lose effect |
+| Roles/scopes | Remove grants at authorization server and resources | Effective access decreases properly |
+| Federated trust | Delete subject/audience/issuer bindings | Cannot exchange assertions for tokens |
+| Vault/CI secrets | Remove references after keys are blocked at source | No deployments use the secret |
+| Audit | Attach incident/change ID | Trace of lookup, revocation, and validation |
 
-**Không nhầm ID token OIDC với access token cho API.** OAuth client máy–máy thường dùng access token có audience/scope phù hợp; cần xác minh resource server có ngừng chấp nhận hành động cũ hay chưa.
+**Do not confuse OIDC ID tokens with API access tokens.** Machine-to-machine OAuth clients typically use access tokens with appropriate audience/scopes; verify that resource servers no longer accept old actions.
 
-## 12. Managed identity và workload federation
+## 12. Managed identities and workload federation
 
-Với **managed identity**, không nhất thiết tồn tại static secret để xóa. Các việc cần kiểm tra gồm:
+With **managed identities**, there may be no static secret to delete. Items to verify include:
 
-- Identity association còn gắn với resource/runtime nào?
-- Role assignment ở cloud/resource còn hiệu lực không?
-- Có policy inherited từ account/subscription/project không?
-- Có cache token hoặc session ứng dụng còn dùng identity?
-- Deletion của workload có tự xóa principal/role không, hay phải thu hồi riêng?
+- Which resources/runtimes still have the identity association attached?
+- Are cloud/resource role assignments still active?
+- Are there policies inherited from the account/subscription/project?
+- Do token caches or app sessions still use the identity?
+- Does deleting the workload automatically delete the principal/roles, or must they be revoked separately?
 
-Với **workload identity federation**, việc bỏ secret lâu dài là cải tiến, nhưng có thể vẫn tồn tại **trust binding** cho issuer/subject/audience cũ. Nếu repo, cluster hoặc môi trường đã retired mà trust vẫn cho exchange token mới, đó là đường truy cập tồn dư.
+With **workload identity federation**, removing long-lived secrets is an improvement, yet **trust bindings** for old issuers/subjects/audiences may still remain. If a repo, cluster, or environment has retired while trust still permits exchanging new tokens, that is a residual access path.
 
-**Thu hồi workload federation không chỉ xóa file cấu hình CI**: phải kiểm chứng quyền cấp token tại authorization server và role của principal đích.
+**Revoking workload federation means more than deleting a CI config file**: you must verify token issuance permissions at the authorization server and roles on the target principal.
 
-## 13. Kubernetes và database account không dùng
+## 13. Unused Kubernetes and database accounts
 
 ### Kubernetes ServiceAccount
 
-Một ServiceAccount có thể còn tồn tại dù Deployment đã xóa. Cần kiểm tra namespace, pod/job sử dụng, RoleBinding/ClusterRoleBinding, token và quyền API. Nếu gỡ một account gắn với nhiều workload, phải phân tích tác động.
+A ServiceAccount may remain even after a Deployment is deleted. Check the namespace, consuming pods/jobs, RoleBindings/ClusterRoleBindings, tokens, and API permissions. If removing an account shared by multiple workloads, perform an impact analysis.
 
-**ServiceAccount token với thời hạn/cơ chế phát khác nhau có hành vi revoke khác nhau**. Không suy rằng xóa ServiceAccount hoặc pod luôn lập tức vô hiệu mọi token đã phát trong mọi cấu hình. Dùng khả năng nền tảng và readback/test phù hợp.
+**ServiceAccount tokens with different lifetimes/issuance mechanisms have different revocation behaviors.** Do not assume deleting a ServiceAccount or pod immediately invalidates all issued tokens in every configuration. Use platform capabilities and appropriate readback/tests.
 
 ### Database technical account
 
-Database user có thể giữ grant `SELECT`, `INSERT` hoặc `ADMIN`, và có session/connection pool còn hoạt động. Trước khi drop user cần xác định consumer, scheduler, stored procedure hoặc credential được nhúng. Khi revoke, kiểm tra **session hiện hữu, quyền kế thừa qua role và kết nối mới**, theo database cụ thể.
+A database user may retain `SELECT`, `INSERT`, or `ADMIN` grants and active sessions/connection pools. Before dropping the user, identify consumers, schedulers, stored procedures, or embedded credentials. Upon revocation, check **existing sessions, role-inherited privileges, and new connections**, according to the specific database.
 
-Việc thay tài khoản database có thể ảnh hưởng job báo cáo hiếm chạy. Đừng đồng nhất **không thấy query gần đây** với **không còn consumer**.
+Replacing a database account can impact rarely run reporting jobs. Do not equate **seeing no recent queries** with **having no remaining consumers**.
 
-## 14. RBAC, ABAC và quyền truy cập hiệu lực
+## 14. RBAC, ABAC, and effective access rights
 
-Một NHA có thể nhận quyền từ nhiều nơi:
+An NHA can receive permissions from multiple sources:
 
 ```text
 Observed effective access
@@ -250,91 +250,91 @@ Observed effective access
   <- Access token scope and cached session context
 ```
 
-Ví dụ account cũ mất role `bucket-writer` trực tiếp nhưng còn `storage-admin` cấp ở project cha. Chỉ xem role trực tiếp sẽ báo sai rằng quyền đã thu hồi.
+For example, an old account loses its direct `bucket-writer` role yet retains `storage-admin` granted at the parent project. Checking only direct roles will falsely report that access was revoked.
 
-Để đánh giá đúng, cần đọc **effective permission theo resource và ngữ cảnh**, không coi phép trừ hai danh sách tên role luôn phản ánh authorization thực tế. Với ABAC, policy có thể dựa trên tenant, môi trường, workload subject hoặc classification của dữ liệu.
+To evaluate accurately, read **effective permissions by resource and context**, rather than assuming subtracting two role-name lists always reflects actual authorization. With ABAC, policies may depend on tenant, environment, workload subject, or data classification.
 
-## 15. IdP, SSO, SCIM và giới hạn của deprovisioning
+## 15. IdP, SSO, SCIM, and limits of deprovisioning
 
-| Thành phần | Có thể hỗ trợ | Không thể giả định |
+| Component | Can Support | Cannot Assume |
 | --- | --- | --- |
-| **IdP/Active Directory** | Disable account kỹ thuật, gỡ group/SPN | Chứa mọi OAuth client hoặc cloud principal |
-| **SSO/OIDC/SAML** | Liên kết xác thực ở ứng dụng hỗ trợ | Chấm dứt tất cả RP session khi account bị xóa |
-| **SCIM** | Deprovision User/Group khi target hỗ trợ | Revoke mọi token, cert, secret và role local |
-| **Cloud IAM** | Xóa principal và role binding | Credential đã phát đều mất hiệu lực tức thời |
-| **Secrets manager** | Quản lý key version, secret và truy xuất | Xóa bản lưu cũng vô hiệu bản sao ngoài vault |
-| **Application/database** | Drop account, revoke grant, đóng session | Quyền chỉ tồn tại ở IdP |
-| **IGA/JML** | Tính desired state, approval, review | Không cần readback từ đích |
-| **Audit/reconciliation** | So sánh và phát hiện quyền tồn dư | Thay thế authorization runtime |
+| **IdP/Active Directory** | Disabling technical accounts, removing groups/SPNs | Contains all OAuth clients or cloud principals |
+| **SSO/OIDC/SAML** | Authentication linkage in supported apps | Terminates all RP sessions when account is deleted |
+| **SCIM** | Deprovisioning Users/Groups where target supports | Revokes all tokens, certs, secrets, and local roles |
+| **Cloud IAM** | Deleting principals and role bindings | Issued credentials invalidate immediately |
+| **Secrets manager** | Managing key versions, secrets, and retrieval | Deleting stored copy invalidates copies outside vault |
+| **Application/database** | Dropping accounts, revoking grants, closing sessions | Permissions exist only at the IdP |
+| **IGA/JML** | Computing desired state, approvals, reviews | Eliminates need for target readback |
+| **Audit/reconciliation** | Comparing and detecting residual access | Replaces runtime authorization |
 
-**SCIM `active=false` là một thao tác quản lý account theo hỗ trợ của hệ thống đích, không phải cam kết mọi API key và JWT tự chứa bị thu hồi.**
+**SCIM `active=false` is an account-management operation per target system support, not a guarantee that all API keys and self-contained JWTs are revoked.**
 
-## 16. Human JML và Machine JML
+## 16. Human JML and Machine JML
 
 ### Joiner
 
-Khi một workload mới được triển khai, account phải được đăng ký với **owner, purpose, tài nguyên, môi trường, scope, credential lifecycle và điều kiện retire**. Quyết định cấp quyền ban đầu nên hạn chế theo least privilege và có readback.
+When a new workload deploys, the account must be registered with **owner, purpose, resources, environment, scope, credential lifecycle, and retirement conditions**. Initial permission grants should follow least privilege with readback.
 
 ### Mover
 
-Machine Mover là đổi chức năng, dự án, tenant, môi trường hoặc owner. IAM cần tính lại quyền và ngăn việc **chỉ thêm role mới, để nguyên role cũ**. Human Mover của người từng giữ secret cũng cần gỡ quyền cá nhân vào vault, CI/CD và credential.
+Machine Mover means changing function, project, tenant, environment, or owner. IAM must recompute permissions and prevent **adding new roles while leaving old roles intact**. Human Mover of someone who held secrets also requires removing personal access to vaults, CI/CD, and credentials.
 
 ### Leaver
 
-Machine Leaver là ngừng workload hoặc kết thúc quan hệ tích hợp. Thực hiện revoke và delete có kiểm chứng. Human Leaver của kỹ sư tạo account **không mặc nhiên đồng nghĩa workload đã ngừng**: cần chuyển owner và đánh giá secret họ từng biết, thay vì xóa mù account sản xuất.
+Machine Leaver means stopping a workload or ending an integration relationship. Perform verified revocation and deletion. Human Leaver of the engineer who created the account **does not automatically mean the workload has stopped**: transfer ownership and assess secrets they knew, rather than blindly deleting a production account.
 
-## 17. Partner account không dùng và hợp đồng đã kết thúc
+## 17. Unused partner accounts and ended contracts
 
-Một integration của đối tác thường có API key/OAuth client/cert riêng, không phụ thuộc hoàn toàn vào nhân viên đăng nhập SSO. Khi hợp đồng hết hạn:
+A partner integration typically has dedicated API keys/OAuth clients/certificates that do not rely solely on employees logging into SSO. When a contract expires:
 
-1. Kiểm tra partner ID, contract ID, sponsor và tenant/resource được cấp.
-2. Xác định mọi client, credential, principal và quyền liên quan.
-3. Xác nhận dữ liệu/consumer nào còn nằm trong nghĩa vụ chuyển tiếp hợp lệ.
-4. Chặn token mới, thu hồi key và trust không còn căn cứ.
-5. Gỡ role/ACL, kiểm chứng API từ chối truy cập ngoài thỏa thuận.
-6. Retire account và cập nhật inventory, lưu evidence phù hợp.
+1. Check partner ID, contract ID, sponsor, and granted tenants/resources.
+2. Identify all related clients, credentials, principals, and permissions.
+3. Confirm which data/consumers remain within valid transition obligations.
+4. Block new tokens; revoke unjustified keys and trusts.
+5. Remove roles/ACLs; verify APIs deny access outside the agreement.
+6. Retire the account, update inventory, and retain appropriate evidence.
 
-**Partner IdP vẫn xác thực nhân viên của họ không đồng nghĩa integration của họ vẫn được quyền truy cập tài nguyên doanh nghiệp**. Phải quản lý authorization theo hợp đồng và vòng đời machine identity độc lập.
+**A partner IdP still authenticating their employees does not mean their integration retains access to enterprise resources.** Authorization must be managed independently per contract and machine identity lifecycle.
 
-## 18. IaC/GitOps và nguy cơ account tự xuất hiện lại
+## 18. IaC/GitOps and risk of accounts reappearing
 
-Một lỗi phổ biến là xóa service principal thủ công nhưng **Terraform, GitOps hoặc automation quản lý trạng thái** vẫn khai báo principal/role đó. Khi chạy lại pipeline, quyền có thể được tái cấp.
+A common error is manually deleting a service principal while **Terraform, GitOps, or state-management automation** still declares that principal/role. On the next pipeline run, permissions can be re-provisioned.
 
-Quy trình cần:
+The workflow needs to:
 
-- Xác định account thuộc tài nguyên **declaratively managed** hay không.
-- Sửa manifest/state cấu hình theo change approval.
-- Bảo đảm không có job bootstrap hoặc connector retry tái tạo credential.
-- Dùng version/generation và idempotency để tránh thực thi grant cũ.
-- Kiểm tra drift sau mỗi đợt deploy hoặc reconciliation.
-- Tạo cảnh báo nếu account/key đã retired được sử dụng hoặc xuất hiện lại.
+- Identify whether the account is a **declaratively managed** resource.
+- Update configuration manifests/state under change approval.
+- Ensure no bootstrap jobs or connector retries recreate credentials.
+- Use version/generation and idempotency to avoid executing stale grants.
+- Check for drift after every deployment or reconciliation run.
+- Alert if a retired account/key is used or reappears.
 
-**Delete ở target mà không sửa authoritative desired state không phải xóa bền vững.** Cần chặn quyền được cấp lại từ nguồn cấu hình.
+**Deleting at the target without updating the authoritative desired state is not durable deletion.** Prevent permissions from being re-granted from the configuration source.
 
-## 19. Race condition giữa revoke và provisioning
+## 19. Race conditions between revocation and provisioning
 
-Xét tình huống:
+Consider this scenario:
 
-- Lúc T0, chủ ứng dụng xác nhận một account không còn dùng.
-- T1, IAM đưa lệnh revoke vào queue.
-- T2, pipeline triển khai phiên bản cũ thực hiện grant lại.
-- T3, connector trả “success” cho lệnh revoke nhưng resource server vẫn nhận token hợp lệ.
+- At T0, the application owner confirms an account is unused.
+- T1, IAM queues a revoke command.
+- T2, an older pipeline deployment re-applies the grant.
+- T3, the connector returns "success" for revoke while the resource server still accepts a valid token.
 
-Để giải quyết:
+To resolve this:
 
-1. **Gắn quyết định với account/resource ID và version**.
-2. Kiểm tra lifecycle state trước khi chấp nhận grant mới.
-3. Ngăn các event cũ đảo ngược quyết định retirement.
-4. Xử lý duplicate event và retry idempotent.
-5. Sửa nguồn IAM/IaC trước hoặc đồng thời với lệnh tại target.
-6. Đọc lại trạng thái đích và kiểm tra API deny thực tế.
-7. Giữ alert theo dõi đường credential cũ trong khoảng rủi ro còn lại.
+1. **Bind decisions to account/resource ID and version**.
+2. Check lifecycle state before accepting new grants.
+3. Prevent stale events from reversing retirement decisions.
+4. Handle duplicate events and idempotent retries.
+5. Update IAM/IaC sources before or alongside target commands.
+6. Read back target state and test actual API denial.
+7. Maintain alerts watching old credential paths during the residual risk window.
 
-**Không đóng ticket chỉ dựa vào HTTP 200/204 từ connector** nếu vẫn còn đường thực thi quyền.
+**Do not close tickets based solely on HTTP 200/204 from a connector** if execution paths remain open.
 
-## 20. Readback và negative authorization test
+## 20. Readback and negative authorization tests
 
-Một mô hình logic:
+A logical model:
 
 ```text
 desired_account_state = RETIRED
@@ -350,113 +350,113 @@ else:
     record_verified_revoke()
 ```
 
-Đây là **giả mã**, không phải chương trình có thể dùng nguyên trạng. Một số hệ thống vẫn lưu identity metadata sau khi revoke; do đó trạng thái principal tồn tại không tự đồng nghĩa account còn có quyền. Cần kiểm tra **khả năng xác thực và authorization thực tế**, theo phạm vi mà tổ chức yêu cầu.
+This is **pseudocode**, not production-ready code. Some systems retain identity metadata after revocation; thus, principal existence alone does not prove remaining permissions. Check **actual authentication capability and authorization** within the scope required by the organization.
 
-| Bài kiểm thử | Kết quả mong muốn |
+| Test Case | Expected Result |
 | --- | --- |
-| Key cũ yêu cầu token mới | Không được chấp nhận |
-| Federated subject cũ đổi assertion lấy token | Bị từ chối sau revoke trust |
-| Access token cũ gọi API | Bị từ chối theo thời gian và cơ chế thu hồi thiết kế |
-| Role grant trực tiếp đã gỡ | Không còn thao tác trong phạm vi quyền đó |
-| Role kế thừa từ group/project | Phát hiện nếu vẫn cho truy cập |
-| Database technical user cố kết nối mới | Không còn được phép |
-| Pipeline cũ tái chạy | Không khôi phục account/credential trái policy |
-| Workload mới sau cutover | Vẫn thực hiện đúng tác vụ được duyệt |
-| Owner Leaver thử lấy secret | Không còn quyền truy xuất |
-| Cross-tenant request bằng identity cũ | Không vượt phạm vi tenant |
-| SaaS local role còn sau SCIM delete | Reconciliation phát hiện |
-| JWT tự chứa còn hạn | Theo dõi giới hạn kỹ thuật/TTL, không báo revoke tức thời sai |
+| Old key requests new token | Rejected |
+| Old federated subject exchanges assertion for token | Denied after trust revocation |
+| Old access token calls API | Denied per designed lifetime and revocation mechanism |
+| Direct role grant removed | Operations within that scope fail |
+| Role inherited from group/project | Detected if access persists |
+| Database technical user attempts new connection | No longer permitted |
+| Old pipeline reruns | Does not restore account/credentials against policy |
+| New workload post-cutover | Continues performing approved tasks |
+| Leaver owner attempts secret retrieval | No longer has read access |
+| Cross-tenant request using old identity | Cannot cross tenant boundary |
+| SaaS local role remains after SCIM delete | Detected by reconciliation |
+| Unexpired self-contained JWT | Track technical/TTL limits; do not falsely claim instant revoke |
 
-Nếu không thể vô hiệu token đã phát ngay, phải ghi rõ **cửa sổ tồn dư** và biện pháp giảm rủi ro, thay vì ghi “mọi quyền đã thu hồi ngay lập tức”.
+If issued tokens cannot be invalidated immediately, explicitly document the **residual window** and mitigating controls rather than reporting "all permissions revoked immediately."
 
-## 21. Quyết định Keep, Migrate, Disable hay Delete
+## 21. Deciding Keep, Migrate, Disable, or Delete
 
-| Quyết định | Điều kiện | Công việc |
+| Decision | Condition | Work Required |
 | --- | --- | --- |
-| **Keep** | Account còn purpose hợp lệ | Owner xác nhận, giới hạn scope và đặt review |
-| **Reduce** | Account còn dùng nhưng quyền quá rộng | Revoke entitlement thừa, readback |
-| **Migrate** | Có identity/credential mới tốt hơn | Cutover, giảm overlap, revoke đường cũ |
-| **Disable** | Tạm đình chỉ hoặc kiểm tra phụ thuộc | Chặn quyền phù hợp, giám sát |
-| **Revoke** | Quyền/credential không còn căn cứ | Chặn issuer, token path và ACL |
-| **Delete** | Đã dừng phụ thuộc và hoàn tất revoke | Xóa principal, lưu metadata kiểm toán |
-| **Investigate** | Chưa xác định owner/consumer | Phân công owner, SLA, kiểm soát tạm |
-| **Emergency block** | Nghi ngờ credential bị chiếm | Chặn ngay theo incident runbook |
+| **Keep** | Account retains valid purpose | Owner attests, narrow scope, and schedule review |
+| **Reduce** | Account still used but overprivileged | Revoke excess entitlements, readback |
+| **Migrate** | Better identity/credential available | Cutover, limit overlap, revoke old path |
+| **Disable** | Temporary suspension or dependency check | Block appropriate rights, monitor |
+| **Revoke** | Permissions/credentials lack justification | Block issuer, token paths, and ACLs |
+| **Delete** | Dependencies stopped and revocation complete | Remove principal, retain audit metadata |
+| **Investigate** | Owner/consumers unknown | Assign owner, SLA, interim controls |
+| **Emergency block** | Suspected credential compromise | Block immediately per incident runbook |
 
-**Không phải mọi account không hoạt động đều phải xóa ngay**. Tài khoản recovery, batch hiếm chạy hoặc tài khoản giữ theo yêu cầu đặc biệt cần có căn cứ rõ ràng, owner và kiểm soát bổ sung.
+**Not every inactive account should be deleted immediately.** Recovery accounts, infrequent batch accounts, or specially retained accounts require clear justification, an owner, and compensating controls.
 
-## 22. Kiểm toán và bảo quản bằng chứng
+## 22. Auditing and preserving evidence
 
-Bản ghi retirement nên thể hiện:
+A retirement record should capture:
 
-- Account ID, principal ID, issuer, tenant, resource và môi trường.
-- Owner, technical contact và người phê duyệt.
-- Business justification và lý do không còn nhu cầu.
-- Timestamp discovery, decision, disable, revoke và delete.
-- Danh sách credential/reference đã xử lý, **không lưu bí mật thô**.
-- Role, group, ACL, trust và API scope thay đổi.
-- Kết quả connector/issuer và readback tại đích.
-- Kiểm thử authorization bị từ chối, bao gồm giới hạn token TTL.
-- Tác động tới workload còn chạy và xác nhận cutover.
-- IaC/GitOps đã cập nhật và không tái cấp.
-- Incident/exception còn mở, owner và deadline khắc phục.
+- Account ID, principal ID, issuer, tenant, resource, and environment.
+- Owner, technical contact, and approver.
+- Business justification and reason why the need ended.
+- Timestamps for discovery, decision, disable, revoke, and delete.
+- List of credentials/references processed, **without storing raw secrets**.
+- Changed roles, groups, ACLs, trusts, and API scopes.
+- Connector/issuer results and target readback.
+- Denied authorization tests, including token TTL limits.
+- Impact on active workloads and cutover confirmation.
+- IaC/GitOps updates and absence of re-provisioning.
+- Open incidents/exceptions, remediation owners, and deadlines.
 
-Audit phải được bảo vệ tính toàn vẹn, quyền truy cập và thời hạn lưu theo chính sách. Không xóa bằng chứng cần cho điều tra chỉ vì principal đã bị delete.
+Audit logs must be protected for integrity, access control, and retention per policy. Do not delete evidence needed for investigation just because the principal was deleted.
 
-## 23. Chỉ số chất lượng dọn tài khoản phi con người
+## 23. Metrics for non-human account cleanup quality
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| **Dormant account count** | Số NHA không có hoạt động quan sát trong ngưỡng đã định |
-| **Ownerless NHA count** | Tài khoản chưa xác định được owner hợp lệ |
-| **Confirmed unused count** | Tài khoản được owner/dependency review xác nhận không còn dùng |
-| **Deprovision completion rate** | Tỷ lệ yêu cầu có thao tác revoke/delete hoàn thành |
-| **Verified revoke rate** | Tỷ lệ thực sự mất quyền tại đích |
-| **Time to deny** | Độ trễ từ quyết định thu hồi đến API từ chối |
-| **Credential residue** | Key/secret/cert còn hiệu lực sau retirement |
-| **Re-provision incidents** | Identity/role bị tái tạo bởi automation |
-| **Retirement outage incidents** | Gián đoạn do xóa khi còn consumer hợp lệ |
-| **Partner integration leftovers** | Credential tồn tại sau kết thúc hợp đồng |
-| **Mover/Leaver access drift** | Quyền cũ của workload/owner còn tồn dư |
-| **Exception overdue** | Account nghi không dùng nhưng chưa có quyết định đúng hạn |
+| **Dormant account count** | Number of NHAs with no observed activity over a set threshold |
+| **Ownerless NHA count** | Accounts lacking an identified valid owner |
+| **Confirmed unused count** | Accounts confirmed unneeded by owner/dependency review |
+| **Deprovision completion rate** | Share of requests with completed revoke/delete operations |
+| **Verified revoke rate** | Share actually losing access at targets |
+| **Time to deny** | Latency from revocation decision to API denial |
+| **Credential residue** | Keys/secrets/certs remaining valid post-retirement |
+| **Re-provision incidents** | Identities/roles recreated by automation |
+| **Retirement outage incidents** | Outages caused by deleting while valid consumers remained |
+| **Partner integration leftovers** | Credentials persisting after contract termination |
+| **Mover/Leaver access drift** | Old workload/owner permissions remaining |
+| **Exception overdue** | Suspected unused accounts lacking timely decisions |
 
-Một đợt dọn xóa được nhiều account không nhất thiết thành công nếu làm hỏng production hoặc vẫn để lại token và role hiệu lực. **Cần cân bằng verified revocation, rủi ro và tác động vận hành**.
+A cleanup wave deleting many accounts is not a success if it breaks production or leaves valid tokens and roles active. **Balance verified revocation, risk, and operational impact.**
 
-## 24. Checklist trước khi xóa
+## 24. Pre-deletion checklist
 
-- [ ] Account có ID đúng, issuer, tenant và environment.
-- [ ] Đã xác định owner hoặc người được giao xử lý thay thế.
-- [ ] Có bằng chứng workload/purpose không còn hợp lệ.
-- [ ] Không dựa duy nhất vào `lastLogin` hoặc `lastUsed`.
-- [ ] Đã rà soát các job, consumer và phụ thuộc dự phòng.
-- [ ] Đã xác định tất cả key, certificate, token path và trust binding.
-- [ ] Đã xem role/group/ACL trực tiếp, kế thừa và ABAC policy.
-- [ ] Có approval hoặc thẩm quyền incident phù hợp.
-- [ ] Đã chuẩn bị cutover hoặc dừng nguồn sử dụng một cách có kiểm soát.
-- [ ] Credential cũ đã bị chặn tại issuer, không chỉ xóa ở vault.
-- [ ] Quyền tại ứng dụng/database/API đã bị gỡ và readback.
-- [ ] Session/access token cũ đã được xử lý theo nền tảng.
-- [ ] Đã sửa IaC/GitOps/connector để tránh tái tạo account.
-- [ ] Đã xác minh các workload hợp lệ khác vẫn hoạt động.
-- [ ] Đã thực hiện negative authorization test khi cần.
-- [ ] Có audit, exception, deadline và người chịu trách nhiệm còn tồn.
-- [ ] Đã cập nhật inventory sang retired/deleted mà vẫn giữ metadata cần thiết.
+- [ ] Account has accurate ID, issuer, tenant, and environment.
+- [ ] Owner or designated delegate has been identified.
+- [ ] Evidence confirms workload/purpose is no longer valid.
+- [ ] Decision does not rely solely on `lastLogin` or `lastUsed`.
+- [ ] All jobs, consumers, and backup dependencies have been surveyed.
+- [ ] All keys, certificates, token paths, and trust bindings are identified.
+- [ ] Direct, inherited roles/groups/ACLs and ABAC policies are reviewed.
+- [ ] Appropriate approval or incident authority is obtained.
+- [ ] Cutover or controlled shutdown of consuming sources is prepared.
+- [ ] Old credentials are blocked at the issuer, not only deleted from the vault.
+- [ ] Permissions at applications/databases/APIs are removed and read back.
+- [ ] Old sessions/access tokens are handled per platform capability.
+- [ ] IaC/GitOps/connectors are updated to prevent account recreation.
+- [ ] Other valid workloads are verified to keep operating.
+- [ ] Negative authorization tests are run where needed.
+- [ ] Audits, exceptions, deadlines, and owners for remaining items exist.
+- [ ] Inventory is updated to retired/deleted while preserving required metadata.
 
-## 25. Câu hỏi tự kiểm tra
+## 25. Self-Check Questions
 
-**Tình huống A:** Account chạy job cuối năm không đăng nhập suốt 10 tháng. Có thể xóa ngay vì không dùng? **Không.** Cần xem lịch tác vụ, owner và nhu cầu khôi phục.
+**Scenario A:** An account running a year-end job has not logged in for 10 months. Can it be deleted immediately as unused? **No.** Check task schedules, owner, and recovery needs.
 
-**Tình huống B:** Service account cũ bị xóa khỏi IdP nhưng một API key ở gateway còn hiệu lực. Đã thu hồi thành công chưa? **Chưa.** Cần chặn đường credential tại nơi chấp nhận key và kiểm chứng.
+**Scenario B:** An old service account was deleted from the IdP, yet an API key at the gateway remains valid. Is revocation successful? **No.** Block the credential path where the key is accepted and verify.
 
-**Tình huống C:** Nhân viên tạo NHA đã nghỉ việc nhưng dịch vụ vẫn chạy. Có nên xóa NHA ngay? **Không mặc nhiên.** Chuyển owner, thu hồi quyền cá nhân và đánh giá workload riêng.
+**Scenario C:** The employee who created an NHA has left, while the service still runs. Should the NHA be deleted immediately? **Not automatically.** Transfer ownership, revoke personal permissions, and evaluate the workload separately.
 
-**Tình huống D:** Terraform định nghĩa một service principal; kỹ sư xóa principal trực tiếp trên cloud. Có thể xảy ra gì? **IaC tái tạo principal/role** ở lần apply sau; cần sửa desired state.
+**Scenario D:** Terraform defines a service principal; an engineer deletes the principal directly in the cloud. What might happen? **IaC recreates the principal/role** on the next apply; the desired state must be updated.
 
-**Tình huống E:** Đã gỡ direct role nhưng NHA vẫn hưởng admin qua project cha. Điều gì còn thiếu? **Đối soát effective entitlement** và gỡ đường cấp quyền kế thừa.
+**Scenario E:** A direct role was removed, yet the NHA retains admin via a parent project. What is missing? **Effective entitlement reconciliation** and removal of inherited grant paths.
 
-**Tình huống F:** OAuth client secret đã revoke, nhưng JWT cũ vẫn được API chấp nhận. Có thể đóng verified revoke không? **Chưa đủ**, cần kiểm tra token TTL, resource-side authorization và cửa sổ tồn dư.
+**Scenario F:** An OAuth client secret was revoked, yet old JWTs are still accepted by the API. Can verified revoke be closed? **Not yet**; check token TTL, resource-side authorization, and the residual window.
 
-**Tình huống G:** Một account được nhiều ứng dụng chia sẻ. Owner của ứng dụng A xác nhận không dùng nữa. Có thể delete ngay? **Không.** Phải xác nhận các consumer còn lại và xây dựng cutover phù hợp.
+**Scenario G:** An account is shared by multiple applications. The owner of app A confirms it is no longer needed. Can it be deleted now? **No.** Confirm remaining consumers and establish a proper cutover.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Xóa non-human account không dùng** không phải thao tác xóa tên tài khoản, mà là **chấm dứt toàn bộ đường xác thực và quyền truy cập không còn căn cứ** sau khi đã xác định owner, workload, credential và phụ thuộc vận hành. Cần phân biệt **inactive, orphan, disabled, revoked và retired**; thực hiện **inventory → owner attestation → dependency review → cutover/disable → revoke → readback/deny test → delete → audit**, với thứ tự linh hoạt khi có incident. Trong **Joiner–Mover–Leaver**, phải quản lý riêng vòng đời workload và người sở hữu, phối hợp **IdP/SSO, SCIM, RBAC/ABAC, service/machine identity, credential governance và reconciliation** để **xóa được quyền truy cập tồn dư mà không làm gián đoạn dịch vụ vẫn hợp lệ**.
+**Deleting unused non-human accounts** is not simply removing an account name, but **terminating all unjustified authentication and access paths** after identifying the owner, workload, credentials, and operational dependencies. Distinguish **inactive, orphan, disabled, revoked, and retired**; execute **inventory → owner attestation → dependency review → cutover/disable → revoke → readback/deny test → delete → audit**, flexing order during incidents. Within **Joiner–Mover–Leaver**, manage workload and owner lifecycles separately, coordinating **IdP/SSO, SCIM, RBAC/ABAC, service/machine identity, credential governance, and reconciliation** to **eliminate residual access without disrupting still-valid services**.

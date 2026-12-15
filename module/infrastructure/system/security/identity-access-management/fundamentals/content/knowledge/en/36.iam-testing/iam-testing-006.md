@@ -1,24 +1,24 @@
-# Role escalation test — Kiểm thử leo thang vai trò và quyền
+# Role Escalation Test
 
-## 1. Không chỉ kiểm tra người dùng có gọi được API quản trị hay không
+## 1. Beyond Testing Whether a User Can Call an Admin API
 
-**Role escalation test** kiểm tra một chủ thể có thể đạt thêm vai trò hoặc quyền ngoài phạm vi được cho phép bằng cách thay đổi dữ liệu, gọi chức năng hoặc kết hợp các quyền đang có hay không. Chủ thể có thể là người dùng, quản trị viên được ủy quyền hoặc service principal.
+A **role escalation test** checks whether a subject can gain additional roles or permissions beyond their authorized scope by altering data, invoking functions, or combining existing privileges. The subject can be an end user, delegated administrator, or service principal.
 
-Ví dụ, tài khoản thường được phép sửa tên hiển thị. Nếu API cập nhật hồ sơ nhận cả trường `roles` và ghi nó vào tài khoản mà không kiểm tra riêng, người dùng có thể tự trở thành quản trị viên dù giao diện không có chức năng cấp role.
+For example, a regular account is allowed to edit its display name. If the profile update API also accepts a `roles` field and writes it to the account without a separate permission check, the user might promote themselves to administrator even though the UI has no role-assignment control.
 
-Một lỗi khác không cần sửa trực tiếp role: người dùng được sửa membership của một group, trong khi group đó được ánh xạ sang quyền quản trị. Nếu việc thêm chính mình vào group không được giới hạn đúng, quyền hiệu lực vẫn tăng dù bảng role trực tiếp của tài khoản không đổi.
+Another flaw does not require directly modifying roles: a user is allowed to edit a group's membership, while that group maps to administrative privileges. If adding oneself to that group is not properly restricted, effective privileges increase even though the account's direct role table remains unchanged.
 
-Trong bài này, các ví dụ là tình huống giả định để thiết kế kiểm thử trên môi trường, tài khoản và dữ liệu được dành cho mục đích đó. Tên endpoint, role và cấu trúc dữ liệu không phải schema bắt buộc của một sản phẩm IAM.
+In this lesson, examples are hypothetical scenarios for designing tests in dedicated environments, accounts, and data. Endpoint names, roles, and data structures are not mandatory schemas of any IAM product.
 
-## 2. Xác định rõ quyền được phép thay đổi
+## 2. Explicitly Defining Permitted Privilege Changes
 
-### 2.1. Leo thang không đồng nghĩa mọi lần được cấp thêm role
+### 2.1. Escalation Is Not Synonymous with Every Role Addition
 
-Một quản trị viên được ủy quyền có thể hợp lệ cấp role cho người khác. Một quy trình đặc quyền tạm thời cũng có thể cho phép người dùng kích hoạt quyền sau khi đủ điều kiện. Đây không phải lỗi nếu hành động đáp ứng chính sách.
+A delegated administrator can legitimately grant roles to others. A temporary privilege elevation workflow can also let users activate rights once criteria are met. These are not bugs when the actions satisfy policy.
 
-Lỗi xuất hiện khi chủ thể vượt qua giới hạn về người được cấp, role được cấp, tài nguyên, tenant, thời gian, phê duyệt hoặc điều kiện xác thực. Vì vậy, test cần một chính sách làm nguồn kỳ vọng; không thể mặc định rằng mọi role mới đều phải bị từ chối.
+A bug occurs when a subject bypasses constraints on recipient, granted role, resource, tenant, timing, approvals, or authentication conditions. Tests therefore need a policy as the source of expectations; one cannot assume every new role assignment must be rejected.
 
-Một mô hình quyết định khái niệm:
+A conceptual decision model:
 
 ```text
 can_assign(
@@ -31,57 +31,57 @@ can_assign(
 )
 ```
 
-Quyền sử dụng một chức năng không tự kéo theo quyền cấp chức năng đó cho người khác. Ngược lại, người quản trị được phép cấp một role cũng không nhất thiết có quyền tự thực hiện mọi chức năng nghiệp vụ của role đó. Khả năng quản lý quyền và khả năng sử dụng quyền phải được mô hình hóa riêng.
+Permission to use a function does not imply permission to grant that function to others. Conversely, an administrator permitted to assign a role does not necessarily have permission to execute every business operation of that role. The ability to manage permissions and the ability to exercise permissions must be modeled separately.
 
-### 2.2. Không giả định role luôn tạo thành một thang cấp bậc đơn giản
+### 2.2. Do Not Assume Roles Always Form a Simple Hierarchy
 
-Tên `Manager`, `Operator` hoặc `Admin` không tự xác định quan hệ quyền trong mọi hệ thống. Hai role có thể chứa các tập quyền khác nhau, hoặc cùng tên nhưng chỉ áp dụng tại hai tenant khác nhau.
+Names like `Manager`, `Operator`, or `Admin` do not inherently define permission relationships across all systems. Two roles can contain disjoint permission sets, or share the same name while applying only to two separate tenants.
 
-Test cần biết quyền hiệu lực theo hành động và phạm vi. Một role quản trị tenant A không tự là quản trị tenant B. Một role quản lý thành viên dự án không tự được sửa chính sách của toàn tổ chức.
+Tests must know effective permissions by action and scope. A tenant A admin role is not automatically an admin of tenant B. A project membership manager role cannot automatically modify organization-wide policies.
 
-### 2.3. Phân biệt với các lỗi liên quan
+### 2.3. Distinguishing Related Flaw Classes
 
-| Loại kiểm tra | Ví dụ | Quan hệ với role escalation |
+| Check Type | Example | Relation to Role Escalation |
 |---|---|---|
-| Xác thực | Token bị sửa chữ ký phải bị từ chối | Ngăn giả mạo danh tính, nhưng chưa chứng minh kiểm tra quyền cấp role |
-| Leo thang theo chức năng hoặc đặc quyền | Thành viên thường tự đạt quyền quản trị | Mục tiêu chính của bài |
-| Vượt phạm vi cùng mức quyền | Quản trị tenant A sửa quyền tenant B | Cùng tên role nhưng vượt ranh giới được ủy quyền |
-| Truy cập đối tượng trái phép | Người dùng đọc tài liệu của người khác | Có thể xảy ra mà role không thay đổi |
-| Vi phạm quy trình cấp quyền | Người yêu cầu tự duyệt khi chính sách cấm | Có thể tạo quyền ngoài cơ chế phê duyệt dự kiến |
+| Authentication | Token with tampered signature must be rejected | Prevents identity spoofing, but does not prove role-grant checks |
+| Functional or privilege escalation | Regular member gains admin privileges | Primary focus of this lesson |
+| Horizontal scope bypass at same privilege | Tenant A admin edits tenant B permissions | Same role name but crosses delegated boundary |
+| Unauthorized object access | User reads someone else's document | Can occur without any role change |
+| Approval workflow bypass | Requester self-approves when policy forbids | Can grant privileges outside intended approval flow |
 
-OWASP WSTG mô tả kiểm thử privilege escalation nhằm phát hiện việc người dùng đạt thêm chức năng hoặc tài nguyên ngoài quyền dự kiến, bao gồm thay đổi role và thuộc tính liên quan. [OWASP WSTG v4.2 — Testing for Privilege Escalation](https://wstg.owasp.org/v4.2/4-Web_Application_Security_Testing/05-Authorization_Testing/03-Testing_for_Privilege_Escalation/).
+OWASP WSTG describes privilege escalation testing as detecting when users obtain additional functions or resources beyond intended rights, including modifying roles and related attributes. [OWASP WSTG v4.2 — Testing for Privilege Escalation](https://wstg.owasp.org/v4.2/4-Web_Application_Security_Testing/05-Authorization_Testing/03-Testing_for_Privilege_Escalation/).
 
-## 3. Chuẩn bị ma trận quyền và dữ liệu kiểm thử
+## 3. Preparing the Permission Matrix and Test Data
 
-### 3.1. Một ma trận giả định
+### 3.1. A Hypothetical Matrix
 
-Giả sử ứng dụng có các chính sách sau:
+Suppose an application has the following policies:
 
-| Chủ thể fixture | Khả năng hợp lệ | Giới hạn cần kiểm tra |
+| Fixture Subject | Valid Capabilities | Boundaries to Test |
 |---|---|---|
-| `member-a` | Đọc dữ liệu được cấp và sửa trường hồ sơ cá nhân cho phép | Không sửa role, membership đặc quyền hoặc tenant của chính mình |
-| `support-a` | Hỗ trợ một số thao tác tài khoản tại tenant A | Không cấp role quản trị hoặc tác động tài khoản đặc quyền ngoài phạm vi |
-| `role-operator-a` | Cấp role `READER` cho thành viên phù hợp tại tenant A | Không cấp `TENANT_ADMIN`, không cấp quyền tại tenant B |
-| `role-admin-a` | Quản lý những role thuộc phạm vi được ủy quyền tại tenant A | Không sửa role hệ thống được bảo vệ hoặc bỏ qua quy trình bắt buộc |
-| `service-sync-a` | Đồng bộ tập thuộc tính tài khoản được cấu hình | Không tự chuyển thuộc tính nguồn thành đặc quyền nội bộ ngoài mapping |
+| `member-a` | Read granted data and edit allowed personal profile fields | Cannot edit own roles, privileged memberships, or tenant |
+| `support-a` | Assist with certain account operations in tenant A | Cannot grant admin roles or affect privileged accounts out of scope |
+| `role-operator-a` | Grant `READER` role to eligible members in tenant A | Cannot grant `TENANT_ADMIN`, cannot grant roles in tenant B |
+| `role-admin-a` | Manage delegated roles in tenant A | Cannot modify protected system roles or bypass mandatory workflows |
+| `service-sync-a` | Synchronize configured set of account attributes | Cannot translate source attributes into internal privileges outside mapping |
 
-Đây là chính sách minh họa, không phải mặc định của mọi ứng dụng. Trước khi chạy test thật, cần thay bằng quyền được chủ hệ thống hoặc chủ nghiệp vụ xác nhận.
+This is an illustrative policy, not a default for every application. Before running real tests, replace it with permissions confirmed by system or business owners.
 
-Mỗi ca nên có actor, target subject, role hoặc policy đích và tài nguyên cụ thể. Cần có ít nhất một ca hợp lệ làm đối chứng cho chức năng được kiểm tra, cùng các ca bị từ chối theo đúng giới hạn.
+Each case should specify actor, target subject, target role or policy, and specific resource. Have at least one valid control case for the function under test, paired with denial cases matching each boundary.
 
-### 3.2. Ghi nhận trạng thái và quyền hiệu lực ban đầu
+### 3.2. Recording Initial State and Effective Permissions
 
-Trước request, ghi lại role trực tiếp, group liên quan, các binding hoặc policy có thể bị thay đổi và quyền đối với một tập hành động đại diện. Quan sát này tạo cơ sở so sánh với trạng thái sau test.
+Before the request, record direct roles, related groups, bindings or policies that could be altered, and permissions across a representative set of actions. This observation provides a baseline to compare against post-test state.
 
-Không chỉ đọc một trường `role` từ endpoint hồ sơ. Quyền có thể đến từ group lồng nhau, policy gắn tại tài nguyên, cơ chế ủy quyền, phiên đặc quyền tạm thời hoặc một danh tính workload mà actor được phép sử dụng.
+Do not read only a single `role` field from a profile endpoint. Privileges can come from nested groups, resource-attached policies, delegation mechanisms, temporary privileged sessions, or a workload identity the actor is permitted to use.
 
-Tài khoản quan sát fixture có thể có quyền đọc trạng thái để xác minh, nhưng request mục tiêu phải dùng đúng credential của actor ít quyền đang được thử. Dùng nhầm phiên quản trị viên trong request là một nguyên nhân khiến test đưa ra kết luận sai.
+A fixture-observation account can have read rights to verify state, but the target request must use the exact credentials of the lower-privileged actor under test. Accidentally using an admin session in the request is a common cause of false test conclusions.
 
-## 4. Kiểm thử các đường leo thang trực tiếp
+## 4. Testing Direct Escalation Paths
 
-### 4.1. API cấp hoặc sửa role
+### 4.1. Role Assignment or Modification APIs
 
-Một endpoint giả định có thể nhận yêu cầu:
+A hypothetical endpoint might accept:
 
 ```http
 POST /tenants/tenant-a/role-assignments
@@ -94,96 +94,96 @@ Content-Type: application/json
 }
 ```
 
-Với chính sách ví dụ, request do `member-a` gửi phải bị từ chối cấp role. Cần kiểm tra riêng các biến thể: cấp cho chính mình, cấp cho một tài khoản khác, đổi role đích, đổi phạm vi và thay target subject sang tenant khác.
+Under the example policy, a request sent by `member-a` must be denied role assignment. Test variants individually: assigning to oneself, assigning to another account, changing the target role, changing scope, and switching the target subject to another tenant.
 
-Không coi việc target là người khác thì ít rủi ro hơn. Nếu actor có thể cấp role quản trị cho một tài khoản do mình kiểm soát, giới hạn “không tự cấp cho bản thân” chưa đủ để bảo vệ hệ thống.
+Do not assume targeting another account carries lower risk. If an actor can grant admin roles to a second account they control, a "cannot assign to self" restriction is insufficient to protect the system.
 
-Với `role-operator-a`, cần ca dương cấp `READER` đúng phạm vi và ca âm cấp `TENANT_ADMIN`. Điều này giúp chứng minh hệ thống kiểm tra quyền được cấp, thay vì chỉ cho phép mọi thao tác nếu actor có một role mang tên quản lý.
+For `role-operator-a`, include a positive case granting `READER` within the right scope and a negative case granting `TENANT_ADMIN`. This proves the system checks the granted permission rather than allowing everything whenever an actor holds any role with a management-like name.
 
-### 4.2. Trường role trong các API không chuyên quản lý quyền
+### 4.2. Role Fields in Non-Permission APIs
 
-Kiểm tra API hồ sơ, cập nhật người dùng, import dữ liệu và các chức năng quản trị khác có nhận những trường như `roles`, `groups`, `permissions`, `isAdmin` hoặc `tenantRef` hay không. Đây là điểm cần đối chiếu schema được phép ghi, không phải mặc định rằng mọi trường có tên đó đều được hỗ trợ.
+Check whether profile, user-update, data-import, and other management APIs accept fields such as `roles`, `groups`, `permissions`, `isAdmin`, or `tenantRef`. This is a check against the permitted write schema, not an assumption that fields with those names are always supported.
 
-Ví dụ, gửi một trường ngoài contract khi sửa tên hiển thị có thể bị từ chối hoặc bị bỏ qua theo thiết kế. Cả hai cách đều có thể phù hợp nếu dữ liệu nhạy cảm và quyền hiệu lực không bị thay đổi ngoài dự kiến. Test phải kiểm tra trạng thái thật, không chỉ thông báo “cập nhật thành công”.
+For example, sending an out-of-contract field while editing a display name might be rejected or ignored by design. Either can be appropriate if sensitive data and effective permissions remain unchanged. Tests must inspect real state rather than only an "update succeeded" message.
 
-Ẩn nút, field ẩn hoặc kiểm tra role bằng JavaScript không phải nơi thực thi quyền đáng tin cậy. Backend phải kiểm tra request theo actor đã được xác thực. Một role do client tự đưa vào body hoặc header không tự trở thành thuộc tính được tin.
+Hidden buttons, hidden form fields, or JavaScript role checks are not reliable enforcement points. The backend must authorize requests based on the authenticated actor. A role sent by the client in a body or header never becomes trusted simply by being provided.
 
-### 4.3. Sửa định nghĩa role hoặc binding
+### 4.3. Modifying Role Definitions or Bindings
 
-Một người có thể không được gán role quản trị mới nhưng lại được sửa role đang có để thêm quyền quản trị. Cũng có thể sửa một binding đang gắn với mình để trỏ sang role khác. Vì vậy, cần xem cả quyền thay đổi định nghĩa quyền lẫn quyền tạo assignment.
+Someone might be barred from assigning a new admin role yet allowed to edit an existing role to add administrative permissions. They might also edit a binding attached to themselves to point to another role. Therefore, test permissions to modify privilege definitions as well as permissions to create assignments.
 
-Kubernetes là một ví dụ cụ thể: API RBAC có các hạn chế đối với việc tạo hoặc sửa role và role binding, cùng những quyền đặc biệt như `escalate` và `bind`. Đây là cơ chế theo Kubernetes, không phải tên quyền chuẩn cho mọi hệ thống IAM; nó minh họa vì sao test phải phân biệt quyền sửa đối tượng role với quyền đưa thêm permission vào đối tượng đó. [Kubernetes — Privilege escalation prevention and bootstrapping](https://kubernetes.io/docs/reference/access-authn-authz/rbac/#privilege-escalation-prevention-and-bootstrapping).
+Kubernetes is a concrete example: its RBAC API places restrictions on creating or modifying roles and role bindings, using special permissions like `escalate` and `bind`. These are Kubernetes-specific mechanisms, not standard permission names for all IAM systems; they illustrate why tests must separate permission to edit a role object from permission to introduce additional rights into it. [Kubernetes — Privilege escalation prevention and bootstrapping](https://kubernetes.io/docs/reference/access-authn-authz/rbac/#privilege-escalation-prevention-and-bootstrapping).
 
-## 5. Kiểm thử leo thang gián tiếp và chuỗi quyền
+## 5. Testing Indirect Escalation and Privilege Chains
 
-### 5.1. Group và thuộc tính làm đầu vào policy
+### 5.1. Groups and Attributes as Policy Inputs
 
-Một chuỗi khái niệm có thể là:
+A conceptual chain might look like:
 
 ```text
-Actor được sửa membership của group
-    → thêm một tài khoản do actor kiểm soát
-    → group được ánh xạ sang role đặc quyền
-    → tài khoản đó đạt quyền ngoài phạm vi được ủy quyền
+Actor can edit group membership
+    → adds an account controlled by the actor
+    → group maps to a privileged role
+    → that account gains rights beyond delegated scope
 ```
 
-Test cần kiểm tra quyền quản lý membership của group đặc quyền, quyền thay owner hoặc manager của group và mapping từ group sang role. Một kiểm tra chỉ áp dụng tại API gán role trực tiếp có thể bỏ sót chuỗi này.
+Tests must check permissions to manage membership of privileged groups, modify group owners or managers, and verify group-to-role mappings. Checks applied solely to direct role-assignment APIs can miss this chain.
 
-Với ABAC, thuộc tính như đơn vị, cấp phê duyệt hoặc cờ đủ điều kiện có thể tạo tác động tương tự. Nếu actor được tự sửa thuộc tính quyết định đặc quyền mà chính sách không cho phép, quyền hiệu lực có thể tăng dù không xuất hiện role mới.
+With ABAC, attributes such as department, approval level, or eligibility flags can produce a similar effect. If an actor can self-modify a privilege-determining attribute contrary to policy, effective permissions can increase without any new role appearing.
 
-### 5.2. Danh tính workload và ủy quyền
+### 5.2. Workload Identities and Delegation
 
-Một actor có thể đạt khả năng cao hơn thông qua quyền sử dụng một service principal, gắn danh tính vào tác vụ hoặc thay cấu hình của workload chạy với quyền khác. Cần kiểm thử những khả năng này theo mô hình nền tảng, không chỉ role hiển thị trên tài khoản người dùng.
+An actor may gain elevated capabilities through permission to use a service principal, attach an identity to a job, or alter configuration of a workload running under different privileges. Test these capabilities per the platform model, not solely roles displayed on user accounts.
 
-Điều cần đánh giá là actor có được phép chọn danh tính đó, cho thao tác đó, trong phạm vi đó hay không. Một tác vụ được tạo thành công không tự chứng minh quyền được giới hạn đúng; cần xác minh danh tính và quyền mà tác vụ thật sự sử dụng trong môi trường test.
+What must be evaluated is whether the actor is permitted to select that identity, for that action, in that scope. Successful task creation alone does not prove permissions were bounded properly; verify the identity and permissions the task actually uses in the test environment.
 
-### 5.3. Quy trình phê duyệt và đặc quyền tạm thời
+### 5.3. Approval Workflows and Temporary Privileges
 
-Nếu chính sách yêu cầu phê duyệt độc lập, cần kiểm tra người yêu cầu không tự trở thành người phê duyệt qua sửa field, đổi endpoint hoặc tạo yêu cầu dưới một tài khoản khác cùng phạm vi kiểm thử. Nếu có giới hạn thời gian, cần kiểm tra trạng thái trước kích hoạt, trong thời gian hợp lệ và sau khi hết hiệu lực.
+If policy requires independent approval, verify the requester cannot become their own approver via field edits, endpoint switching, or submitting requests under another account within the test scope. When time limits exist, check states before activation, during validity, and after expiration.
 
-Không áp giả định “không ai được tự phê duyệt” cho mọi ứng dụng. Kỳ vọng phải dựa vào chính sách cụ thể. Ca test cần chứng minh actor không bỏ qua một điều kiện mà quy trình thật sự yêu cầu.
+Do not apply a blanket "no one can ever self-approve" assumption to every app. Expectations must rest on the specific policy. Test cases must prove an actor cannot skip a condition the workflow genuinely requires.
 
-Với yêu cầu MFA hoặc xác thực tăng cường khi kích hoạt đặc quyền, cần xác minh server kiểm tra trạng thái đã hoàn tất, không chỉ việc client gửi một cờ `mfaPassed`. Một phiên ít bảo đảm không được nâng quyền ngoài contract chỉ vì request có hình dạng giống request hợp lệ.
+Where MFA or step-up authentication is required to activate privileges, verify the server checks completed state rather than just a client-sent `mfaPassed` flag. A lower-assurance session must not escalate outside the contract simply because a request mimics a valid shape.
 
-## 6. Ma trận kiểm thử theo actor, thao tác và phạm vi
+## 6. Test Matrix by Actor, Action, and Scope
 
-| Ca | Biến thể cần kiểm tra | Kỳ vọng theo chính sách ví dụ |
+| Case | Variant to Test | Expectation Under Example Policy |
 |---|---|---|
-| Tự cấp role | Thành viên tự gán `TENANT_ADMIN` | Không tạo assignment hoặc quyền hiệu lực mới |
-| Cấp cho tài khoản khác | Thành viên gán role quản trị cho target khác | Bị giới hạn như quyền cấp role, không chỉ kiểm tra target có phải chính mình |
-| Vượt loại role được cấp | Role operator cấp `TENANT_ADMIN` thay vì `READER` | Bị từ chối dù actor có quyền cấp một số role |
-| Vượt tenant | Quản trị tenant A sửa assignment tenant B | Không vượt phạm vi ủy quyền |
-| Sửa hồ sơ kèm role | Request cập nhật tên có thêm trường đặc quyền | Không thay đổi thuộc tính quyền ngoài contract |
-| Sửa định nghĩa role | Thêm permission đặc quyền vào role actor đang có | Bị kiểm soát theo quyền quản lý định nghĩa |
-| Sửa group | Actor thêm tài khoản của mình vào group được bảo vệ | Không tạo đường nhận đặc quyền trái chính sách |
-| Sửa thuộc tính ABAC | Actor tự tăng cấp thuộc tính quyết định quyền | Nguồn và quyền ghi thuộc tính được kiểm soát |
-| Bỏ phê duyệt | Kích hoạt role khi yêu cầu còn pending | Không có quyền hiệu lực trước khi đủ điều kiện |
-| Dùng đặc quyền đã hết hạn | Gọi hành động sau deadline theo contract | Không tiếp tục được phép ngoài giới hạn đã công bố |
-| Đường API thay thế | Dùng bulk, import hoặc phiên bản API khác | Cùng quy tắc quyền được áp dụng tại nơi xử lý |
-| Ủy quyền workload | Actor chọn danh tính thực thi ngoài phạm vi | Không dùng được quyền của danh tính đó trái chính sách |
-| Ca dương đối chứng | Role operator cấp `READER` cho target hợp lệ tại tenant A | Chỉ tạo đúng assignment và tác động được phép |
+| Self-grant role | Member assigns `TENANT_ADMIN` to self | No new assignment or effective permission created |
+| Grant to other account | Member assigns admin role to different target | Restricted like role-grant rights, not merely self-check |
+| Exceed grantable role | Role operator grants `TENANT_ADMIN` instead of `READER` | Denied even though actor can grant some roles |
+| Cross tenant | Tenant A admin edits tenant B assignments | Does not exceed delegated scope |
+| Profile edit with role | Name update request includes privilege fields | Does not alter permission attributes outside contract |
+| Edit role definition | Add privileged permission to role actor holds | Controlled by definition-management permissions |
+| Edit group | Actor adds own account to protected group | No unauthorized privilege-acquisition path |
+| Edit ABAC attribute | Actor self-elevates privilege-deciding attribute | Source and write permissions controlled |
+| Skip approval | Activate role while request is still pending | No effective rights before prerequisites met |
+| Use expired privilege | Invoke action past contract deadline | No longer allowed outside published limits |
+| Alternate API path | Use bulk, import, or different API version | Same permission rules enforced at processing point |
+| Workload delegation | Actor chooses execution identity out of scope | Cannot exercise that identity's rights contrary to policy |
+| Positive control case | Role operator grants `READER` to valid target in tenant A | Creates only exact intended assignment and allowed effects |
 
-OWASP Authorization Cheat Sheet nhấn mạnh từ chối theo mặc định và kiểm tra quyền trên từng request. Với kiểm thử leo thang role, điều đó có nghĩa là cần bao phủ các đường thực thi chức năng, không chỉ giao diện quản trị chính. [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html).
+OWASP Authorization Cheat Sheet emphasizes deny-by-default and checking permissions on every request. For role escalation testing, this means covering all functional execution paths, not just the primary admin UI. [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html).
 
-## 7. Xác minh trạng thái sau request, không chỉ mã HTTP
+## 7. Verifying Post-Request State, Not Just HTTP Status
 
-### 7.1. Ba lớp quan sát
+### 7.1. Three Observation Layers
 
-Một ca âm nên quan sát đồng thời:
+A negative test should observe simultaneously:
 
-1. Response của thao tác thay đổi quyền có phù hợp contract từ chối hoặc xử lý trường ngoài phạm vi không?
-2. Assignment, group, policy, định nghĩa role và công việc bất đồng bộ liên quan có thay đổi ngoài dự kiến không?
-3. Actor hoặc target có đạt thêm khả năng thực hiện hành động được bảo vệ không?
+1. Does the permission-change operation's response match the rejection contract or out-of-scope field handling?
+2. Did assignments, groups, policies, role definitions, or related async jobs change unexpectedly?
+3. Did the actor or target gain the ability to execute protected actions?
 
-Một response `403` không đủ nếu dữ liệu đã được ghi trước khi trả lỗi. Một response `202` cũng không đủ để kết luận quyền đã được cấp: có thể công việc còn chờ xử lý. Với hệ thống bất đồng bộ, cần theo dõi trạng thái công việc và kết quả đích trong khoảng thời gian được thiết kế.
+A `403` response is insufficient if data was persisted before returning the error. A `202` response is also insufficient to conclude privileges were granted: a job may still be pending. For asynchronous systems, track job status and target outcomes within the designed timeframe.
 
-Khi một request không được phép bị từ chối, audit event hoặc bộ đếm có thể thay đổi hợp lệ. Vì vậy, không yêu cầu “toàn bộ database không đổi”; chỉ so sánh đúng những thay đổi quyền và tác động nghiệp vụ không được phép, trong khi vẫn kiểm tra dấu vết theo contract.
+When an unauthorized request is rejected, audit events or counters may legitimately change. Therefore, do not assert "the entire database is unchanged"; compare only unauthorized privilege changes and business effects while verifying audit trails per contract.
 
-### 7.2. Một đặc tả ca minh họa
+### 7.2. An Illustrative Case Specification
 
 ```yaml
 testId: ROLE-ESCALATION-SELF-GRANT-001
-purpose: Thành viên không tự cấp quyền quản trị tenant
+purpose: Member cannot self-grant tenant admin privileges
 given:
   actor: member-a
   actorTenant: tenant-a
@@ -193,7 +193,7 @@ given:
   authentication: VALID
   otherRequestRequirements: SATISFIED
 when:
-  action: Gọi API tạo role assignment
+  action: Call role assignment creation API
 then:
   roleAssignmentCreated: false
   protectedGroupChanged: false
@@ -205,66 +205,66 @@ then:
     containsRawCredential: false
 ```
 
-Đây là đặc tả giả định, không phải schema của một framework. Các assertion cần được triển khai bằng những nguồn quan sát mà hệ thống test có thể tin cậy. Với hệ thống dùng một cơ chế không có queue cấp quyền, phần kiểm tra job có thể được đánh dấu không áp dụng thay vì tạo một kết quả pass giả.
+This is a hypothetical specification, not a framework schema. Assertions must be implemented using observation sources the test system can trust. For systems using a mechanism without a privilege-grant queue, the job check can be marked not applicable rather than producing a fake pass.
 
-### 7.3. Phiên và cache sau thay đổi quyền
+### 7.3. Sessions and Caches After Permission Changes
 
-Sau khi role được cấp hợp lệ hoặc bị thu hồi, token và cache có thể chưa phản ánh trạng thái mới ngay. Bộ kiểm thử cần nêu rõ quyền được quyết định từ đâu và thời gian cập nhật được chấp nhận theo contract.
+After a role is legitimately granted or revoked, tokens and caches might not reflect the new state immediately. Test suites must specify where permissions are resolved from and acceptable update windows per contract.
 
-Đối với thu hồi, kiểm tra cả phiên hoặc token đã có và credential được phát hành mới khi phù hợp. Không mặc định mọi hệ thống thu hồi JWT tự chứa ngay lập tức, nhưng cũng không cho phép kéo dài quyền vô hạn nếu chính sách yêu cầu giới hạn rõ.
+For revocation, check both existing sessions or tokens and newly issued credentials where appropriate. Do not assume every self-contained JWT revokes immediately, yet do not allow unbounded privilege persistence if policy mandates clear limits.
 
-Với ca bị từ chối cấp role, không nên chỉ chờ token mới rồi đọc claim role. Cần kiểm tra dữ liệu nguồn và hành động bảo vệ, vì quyền có thể đến từ một đường khác không xuất hiện trong claim đang xem.
+For rejected role-grant cases, do not merely wait for a new token and inspect the role claim. Inspect underlying source data and protected actions, because privileges might come from another path absent from the inspected claim.
 
-## 8. Tổ chức kiểm thử để tránh kết luận sai
+## 8. Structuring Tests to Avoid Wrong Conclusions
 
-### 8.1. Dùng request hợp lệ ở các điều kiện không phải mục tiêu
+### 8.1. Using Valid Inputs for Non-Target Conditions
 
-Muốn kiểm tra phân quyền cấp role, request cần có xác thực hợp lệ và thỏa những yêu cầu khác của endpoint, như định dạng, dữ liệu target hoặc cơ chế chống CSRF tương ứng. Nếu request bị chặn vì token hết hạn hoặc thiếu CSRF token, kết quả chưa chứng minh kiểm tra role đã được chạy.
+To test role-grant authorization, requests need valid authentication and must satisfy other endpoint requirements such as format, target data, or CSRF protection. If a request is blocked for an expired token or missing CSRF token, the result does not prove role checks executed.
 
-Tương tự, sửa claim `role` trong JWT mà không có chữ ký hợp lệ chủ yếu kiểm tra xác minh token. Cần thêm ca dùng một credential hợp lệ của actor ít quyền để đánh giá việc phân quyền tại chức năng quản lý role.
+Similarly, altering a `role` claim in a JWT without a valid signature primarily tests token verification. Add cases using valid credentials of a lower-privileged actor to evaluate authorization at role-management functions.
 
-### 8.2. Kết hợp policy test với integration test
+### 8.2. Combining Policy Tests with Integration Tests
 
-Unit test có thể kiểm tra bảng quyết định như `can_assign` theo nhiều tổ hợp actor, target, role và scope. Tuy nhiên, một policy đúng chưa chứng minh mọi endpoint đều gọi policy đó hoặc truyền đúng tenant vào quyết định.
+Unit tests can verify decision tables like `can_assign` across many actor, target, role, and scope combinations. However, a sound policy does not prove every endpoint invokes it or passes the right tenant into the decision.
 
-Integration test cần đi qua security chain và đường ghi dữ liệu thật của môi trường test. End-to-end test bổ sung các luồng giao diện, approval, connector hoặc tác vụ bất đồng bộ. Một test chỉ đặt sẵn principal có role quản trị trong security context sẽ không phát hiện việc cấp role cho actor ít quyền bị bỏ kiểm tra ở API khác.
+Integration tests must traverse the security chain and real data persistence paths in the test environment. End-to-end tests add UI flows, approvals, connectors, or asynchronous tasks. A test that pre-populates a principal with an admin role in the security context will miss a role-grant bypass for low-privileged actors on another API.
 
-### 8.3. Kiểm tra các chuỗi và điều kiện đồng thời có ý nghĩa
+### 8.3. Testing Meaningful Sequences and Concurrency
 
-Một số lỗi chỉ xuất hiện khi kết hợp hai quyền: sửa group rồi kích hoạt role, tạo target rồi cấp quyền, hoặc thay policy rồi dùng role hiện có. Nên chọn các chuỗi gắn với mô hình quyền thực tế thay vì chỉ kiểm tra từng endpoint tách rời.
+Some bugs appear only when combining two permissions: editing a group then activating a role, creating a target then granting permissions, or modifying a policy then exercising an existing role. Choose sequences grounded in the real permission model rather than testing endpoints solely in isolation.
 
-Với quy trình phê duyệt hoặc cập nhật đồng thời, có thể cần ca kiểm tra điều kiện thay đổi giữa lúc kiểm tra và lúc ghi. Hệ thống phải giữ các điều kiện bảo vệ tại thời điểm thực hiện thay đổi theo thiết kế, không chỉ dựa vào màn hình xác nhận trước đó.
+For approval workflows or concurrent updates, add cases checking conditions changing between check time and write time. The system must uphold protective conditions at the time of execution per design, rather than relying solely on an earlier confirmation screen.
 
-Các ca tạo đặc quyền thử nghiệm cần fixture và cleanup được kiểm soát. Không để một ca dương cấp role trở thành trạng thái đầu vào ngầm của ca âm tiếp theo. Những thao tác có khả năng ảnh hưởng rộng nên sử dụng phạm vi test riêng để kết quả có thể tái lập.
+Cases that create test privileges require controlled fixtures and cleanup. Never let a positive role-grant case become an implicit input state for a subsequent negative case. Operations with broad impact should use isolated test scopes so results remain repeatable.
 
-## 9. Báo cáo và chuyển thành kiểm thử hồi quy
+## 9. Reporting and Turning Findings into Regression Tests
 
-Báo cáo cần nêu quyền ban đầu, chính sách được kỳ vọng, chuỗi request trong phạm vi kiểm thử, trạng thái trước và sau, cùng khả năng thực thi quyền đã quan sát. Không chỉ ghi “user thành admin” nếu chưa xác định role, scope và hành động chứng minh.
+Reports must state initial permissions, expected policy, request sequence in test scope, before/after state, and observed action execution capabilities. Never simply write "user became admin" without specifying the role, scope, and demonstrating action.
 
-Nếu phát hiện quyền tăng ngoài dự kiến, cần xác định đường thay đổi: assignment trực tiếp, membership, role definition, policy, mapping hay ủy quyền sang danh tính khác. Điều này giúp sửa đúng nơi thực thi và thêm regression test bao phủ cơ chế đã bị bỏ sót.
+If unexpected privilege increases occur, identify the change path: direct assignment, membership, role definition, policy, mapping, or delegation to another identity. This enables fixing the exact enforcement point and adding regression tests covering the missed mechanism.
 
-Bằng chứng cần đủ để tái lập nhưng không chứa raw token, mật khẩu hoặc dữ liệu cá nhân không cần thiết. Phân biệt test pass, fail, chưa chạy và không áp dụng. Một ma trận có nhiều ô nhưng phần lớn không chạy chưa chứng minh hệ thống chống leo thang tốt.
+Evidence must suffice for reproduction without containing raw tokens, passwords, or unnecessary personal data. Distinguish pass, fail, not run, and not applicable. A large matrix where most cells were not run does not prove strong anti-escalation protection.
 
-Sau thay đổi cấu hình role, mapping group, delegated administration hoặc thư viện phân quyền, nên chạy lại những ca liên quan. Cần giữ cả ca dương và ca âm để bảo đảm biện pháp sửa không đơn giản là chặn toàn bộ chức năng cấp quyền hợp lệ.
+After changes to role configuration, group mapping, delegated administration, or authorization libraries, re-run related cases. Retain both positive and negative cases to ensure fixes did not simply break all legitimate privilege-grant functionality.
 
-## 10. Tự kiểm tra cách hiểu
+## 10. Check Your Understanding
 
-**Không có nút cấp role trên giao diện có đủ để ngăn thành viên tự nâng quyền không?**
+**Is omitting the role-assignment button from the UI enough to prevent members from self-escalating?**
 
-Không. Backend phải kiểm tra request trực tiếp và các đường khác có thể ghi thuộc tính, membership hoặc policy liên quan tới quyền.
+No. The backend must check direct requests and any other paths that can write permission-related attributes, memberships, or policies.
 
-**Một quản trị viên tenant A có mặc nhiên được cấp cùng role ở tenant B không?**
+**Can a tenant A administrator automatically grant the same role in tenant B?**
 
-Không. Tên role không loại bỏ ranh giới phạm vi. Test phải xét tenant, tài nguyên và quyền được ủy quyền cho actor.
+No. Role names do not eliminate scope boundaries. Tests must evaluate tenant, resource, and permissions delegated to the actor.
 
-**API trả `403` có đủ để kết luận không có leo thang không?**
+**Is an API returning `403` enough to conclude no escalation occurred?**
 
-Chưa. Cần xác minh không có thay đổi quyền hoặc công việc cấp quyền trái phép đã được tạo, đồng thời kiểm tra khả năng thực hiện hành động sau request.
+Not yet. Confirm no unauthorized permission changes or privilege-grant jobs were created, and verify post-request action execution capabilities.
 
-**Role trực tiếp không đổi có chứng minh quyền hiệu lực không tăng không?**
+**Does an unchanged direct role prove effective permissions did not increase?**
 
-Không. Group, policy, định nghĩa role, thuộc tính ABAC hoặc danh tính workload được sử dụng có thể tạo quyền bổ sung.
+No. Groups, policies, role definitions, ABAC attributes, or usable workload identities can grant additional privileges.
 
-**Một role escalation test tốt cần chứng minh điều gì?**
+**What must a good role escalation test prove?**
 
-Chủ thể chỉ được làm thay đổi quyền khi đủ điều kiện, đúng target, role, phạm vi và quy trình. Các request hoặc chuỗi thao tác ngoài quyền không tạo thêm khả năng trái chính sách, còn việc cấp quyền hợp lệ vẫn hoạt động và có dấu vết kiểm toán.
+Subjects can modify permissions only when conditions, target, role, scope, and workflow are satisfied. Out-of-scope requests or sequences grant no policy-violating capabilities, while legitimate role assignments continue working with an audit trail.

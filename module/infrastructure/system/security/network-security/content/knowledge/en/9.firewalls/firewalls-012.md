@@ -1,194 +1,194 @@
-# Rule ordering: thứ tự xử lý quy tắc trên firewall
+# Rule ordering: how firewalls evaluate rules in sequence
 
-**Rule ordering (thứ tự quy tắc)** là cách sắp xếp và đánh giá các điều kiện cho phép, từ chối hoặc xử lý lưu lượng trên firewall. Trong nhiều firewall và ACL truyền thống, khi một gói khớp **quy tắc đầu tiên theo thứ tự xét**, thiết bị thực hiện hành động của quy tắc đó và dừng tìm trong danh sách tương ứng. Vì thế, **cùng một tập rule nhưng đổi vị trí có thể tạo ra chính sách khác hẳn**: dịch vụ hợp lệ bị chặn hoặc đường truy cập đáng lẽ bị cấm lại được mở.
+**Rule ordering** defines how rules allowing, denying, or processing traffic are arranged and evaluated on a firewall. In many traditional firewalls and ACLs, when a packet matches **the first rule in evaluation order**, the device executes that rule's action and stops searching the rest of that list. Consequently, **the same set of rules in a different order can produce a completely different policy**: legitimate services get blocked, or prohibited paths are left open.
 
-Trong mô-đun **SECURITY_NETWORK_SECURITY**, hiểu rule ordering giúp thiết kế phân đoạn mạng, firewall và VPN, giám sát IDS/IPS, bảo vệ DNS, truy cập Wi-Fi và mạng cloud. Khi mô hình hóa mối đe dọa hoặc điều tra sự cố, câu hỏi quan trọng không chỉ là “có rule deny hay không?” mà còn là **“gói tin có thực sự đi tới rule deny đó không, và trước đó có rule nào đã quyết định kết quả?”**
+In the **SECURITY_NETWORK_SECURITY** module, understanding rule ordering helps design network segmentation, firewalls and VPNs, IDS/IPS monitoring, DNS protection, Wi-Fi access, and cloud networks. When threat modeling or investigating an incident, the critical question is not merely "Does a deny rule exist?" but **"Does the packet actually reach that deny rule, or did an earlier rule decide the outcome first?"**
 
-> **Phạm vi:** Bài dùng mô hình **first-match** làm nền tảng vì dễ hiểu và phổ biến trong nhiều ACL/firewall. Không phải mọi nền tảng đều dùng cách này: một số cơ chế dùng tập rule cộng gộp, có chuỗi ưu tiên riêng hoặc nhiều giai đoạn xử lý. Muốn kết luận chính xác, phải kiểm tra ngữ nghĩa, phạm vi và thứ tự thực thi **của chính nền tảng đang vận hành**.
+> **Scope:** This lesson uses the **first-match** model as its baseline because it is intuitive and widespread across ACLs and firewalls. Not every platform uses this model: some use additive rule sets, distinct priority chains, or multi-stage pipelines. To draw exact conclusions, always verify the semantics, scope, and evaluation order **of the specific platform in operation**.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, you will be able to:
 
-1. Mô phỏng cách đánh giá rule **từ trên xuống** trong một danh sách áp dụng first-match.
-2. Phân biệt **explicit allow/deny**, **implicit deny**, **drop/reject**, và trường hợp **không khớp rule**.
-3. Nhận diện **shadowing, redundancy, overlap, rule conflict** và ngoại lệ được đặt sai vị trí.
-4. Phân tích tương tác của **stateful inspection, NAT, zone, hướng lưu lượng và IPv4/IPv6** với rule ordering.
-5. Thiết kế, kiểm thử và quản lý thay đổi rule theo **quyền tối thiểu** và ma trận truy cập mong muốn.
-6. Đọc log, counter, thông tin phiên và đường định tuyến để giải thích vì sao một gói được cho phép hoặc bị chặn.
+1. Trace **top-down** rule evaluation in a list using first-match semantics.
+2. Distinguish **explicit allow/deny**, **implicit deny**, **drop/reject**, and **no matching rule**.
+3. Identify **shadowing, redundancy, overlap, rule conflicts**, and misplaced exceptions.
+4. Analyze how **stateful inspection, NAT, zones, traffic direction, and IPv4/IPv6** interact with rule ordering.
+5. Design, test, and manage rule changes around **least privilege** and target access matrices.
+6. Read logs, counters, session state, and routing tables to explain why a packet was allowed or blocked.
 
-## 2. Firewall quyết định dựa trên những thông tin nào?
+## 2. What information do firewall rules use to decide?
 
-Một rule có thể chứa nhiều trường, tùy thiết bị:
+A rule can include multiple fields depending on the device:
 
-| Trường điều kiện | Ví dụ | Điều cần lưu ý |
+| Condition field | Example | Key consideration |
 |---|---|---|
-| Source zone/interface | Employee, Guest, WAN, VPN | Một IP có thể tới từ nhiều đường; phải kiểm tra nguồn thực sự được gán zone nào |
-| Destination zone/interface | Application, Database, Management | Có thể phụ thuộc định tuyến; một số thiết bị chọn zone trước hoặc sau bước NAT |
-| IP nguồn/đích | 10.10.10.0/24 → 10.20.20.10 | Phải biết rule kiểm tra địa chỉ **trước hay sau NAT** |
-| Giao thức | TCP, UDP, ICMP, ICMPv6 | Không thể gộp mọi giao thức thành TCP/UDP port |
-| Cổng/dịch vụ | TCP/443, UDP/53, TCP/22 | Cổng nguồn tạm thường thay đổi; rule rộng theo cổng nguồn dễ gây lỗi |
-| Trạng thái phiên | NEW, ESTABLISHED, RELATED | Chỉ áp dụng theo cơ chế connection tracking của nền tảng |
-| Danh tính/nhóm | Role nhân viên, tài khoản VPN, nhóm workload | Tùy khả năng xác thực và mapping của hệ thống |
-| Thời gian/ứng dụng | Giờ làm việc, ứng dụng được nhận diện | Phụ thuộc khả năng kiểm tra tầng cao, độ tin cậy và trạng thái dịch vụ |
-| Hành động | Allow, Drop/Deny, Reject, Log, Inspect | Không phải mọi hành động đều dừng việc xét rule ngay lập tức |
+| Source zone/interface | Employee, Guest, WAN, VPN | One IP might arrive via multiple paths; verify which zone the source actually maps to |
+| Destination zone/interface | Application, Database, Management | May depend on routing; some devices assign zones pre- or post-NAT |
+| Source/destination IP | 10.10.10.0/24 → 10.20.20.10 | Know whether rules inspect **pre-NAT or post-NAT** addresses |
+| Protocol | TCP, UDP, ICMP, ICMPv6 | Cannot collapse every protocol into TCP/UDP ports |
+| Port/service | TCP/443, UDP/53, TCP/22 | Ephemeral source ports vary; broad source-port rules invite errors |
+| Session state | NEW, ESTABLISHED, RELATED | Applies strictly per the platform's connection-tracking semantics |
+| Identity/group | Employee role, VPN account, workload group | Depends on authentication and identity-mapping reliability |
+| Time/application | Business hours, identified app | Depends on L7 inspection capability, confidence, and service state |
+| Action | Allow, Drop/Deny, Reject, Log, Inspect | Not every action halts further rule evaluation immediately |
 
-Một rule chỉ có ý nghĩa khi hiểu **nó được áp vào loại lưu lượng nào**: lưu lượng chuyển tiếp, lưu lượng đi vào chính firewall, lưu lượng do firewall phát ra, chiều vào/ra, một security zone hoặc một policy package cụ thể.
+A rule makes sense only once you know **which traffic scope it applies to**: forwarded traffic, traffic destined for the firewall itself, traffic originated by the firewall, inbound/outbound direction, a security zone, or a specific policy package.
 
-### Luồng xử lý khái quát của firewall first-match
+### Conceptual flow of a first-match firewall
 
 ~~~text
-Gói đến điểm kiểm tra
+Packet arrives at checkpoint
           │
           ▼
-Xác định interface/zone, route và ngữ cảnh
+Identify interface/zone, route, and context
           │
           ▼
-Các bước xử lý nền tảng (ví dụ: state, NAT)
+Platform processing stages (e.g., state, NAT)
           │
           ▼
-Xét các rule có hiệu lực theo thứ tự
+Evaluate active rules in sequence
           │
-          ├── Rule 1 khớp?  Có ──> hành động Rule 1
-          │                    Không
+          ├── Rule 1 matches?  Yes ──> execute Rule 1 action
+          │                     No
           ▼
-     Rule 2 khớp?  Có ──> hành động Rule 2
-          │          Không
+     Rule 2 matches?   Yes ──> execute Rule 2 action
+          │             No
           ▼
-     Rule 3 khớp?  Có ──> hành động Rule 3
-          │          Không
+     Rule 3 matches?   Yes ──> execute Rule 3 action
+          │             No
           ▼
      ...
           │
           ▼
-Chính sách mặc định nếu không có rule khớp
+Default policy if no rule matches
 ~~~
 
-**Đây là mô hình học thuật**, không phải pipeline cố định của mọi thiết bị. Một số firewall đánh giá route, DNAT, security policy, SNAT hoặc xác thực ở những giai đoạn khác nhau. Trong hệ thống có nhiều chain/hook, “ACCEPT ở chain này” chưa chắc kết thúc mọi bước lọc khác.
+**This is a conceptual model**, not a fixed pipeline for every appliance. Some firewalls evaluate routing, DNAT, security policy, SNAT, or authentication in different orders. In systems with multiple chains or hooks, "ACCEPT in this chain" does not necessarily terminate all subsequent filtering stages.
 
-## 3. First-match: thứ tự có thể đảo ngược quyết định
+## 3. First-match: order can reverse the decision
 
-Giả sử firewall xử lý một danh sách rule theo **top-down, first-match**, gói được xét:
+Suppose a firewall evaluates a rule list **top-down, first-match**, inspecting this packet:
 
 ~~~text
-Nguồn: 10.10.10.25
-Đích:  10.20.20.10
+Source: 10.10.10.25
+Destination: 10.20.20.10
 TCP destination port: 443
 State: NEW
 ~~~
 
-Danh sách minh họa:
+Illustrative list:
 
-| Vị trí | Source | Destination | Service | Action |
+| Position | Source | Destination | Service | Action |
 |---|---|---|---|---|
 | 10 | 10.10.10.0/24 | 10.20.20.10 | TCP/443 | **Allow** |
 | 20 | 10.10.10.0/24 | 10.20.20.0/24 | Any | Deny |
 | 90 | Any | Any | Any | Deny |
 
-Gói khớp rule **10**, được **Allow** và không tới rule 20. Nếu hoán đổi rule 10 và 20, rule có destination **10.20.20.0/24 + service Any** sẽ khớp trước và **Deny** gói, dù rule Allow cụ thể vẫn tồn tại ở phía dưới.
+The packet matches rule **10**, is **Allowed**, and never reaches rule 20. If you swap rules 10 and 20, the rule with destination **10.20.20.0/24 + service Any** matches first and **Denies** the packet, even though the specific Allow rule still sits below it.
 
-Điểm cần nhớ: **thứ tự không tự động tính theo độ cụ thể**. Với một danh sách first-match, thiết bị thường không tự đưa rule có subnet nhỏ nhất lên trước chỉ vì rule đó “chi tiết hơn”. Độ ưu tiên thực tế phải được xác định bằng cách sắp xếp hoặc cơ chế priority đã cấu hình.
+Key point: **order is not automatically calculated by specificity**. In a first-match list, the device does not promote a smaller subnet rule simply because it looks "more specific." Effective precedence must be set deliberately via ordering or configured priority.
 
-### Khi nào quy tắc tổng quát nên đứng cuối?
+### When should broader rules go last?
 
-Thông thường, ta muốn **ngoại lệ có chủ đích** được xét trước một quy tắc bao phủ rộng hơn. Ví dụ, cho phép nhóm quản trị tới một jump host bằng TCP/22 rồi từ chối những truy cập SSH khác trong cùng phạm vi. Nhưng **không thể biến điều này thành quy luật “mọi allow phải đứng trước mọi deny”**: một deny đặc biệt có thể cần được xét trước một allow rộng để chặn một đích có rủi ro cao. Mục đích là **thể hiện chính sách mong muốn mà không để rule trước che khuất rule sau**.
+Generally, **intentional exceptions** should be evaluated before broader catch-all rules—for example, allowing an admin group to a jump host on TCP/22 and then denying other SSH access within that scope. However, **never turn this into a blind law that "all allows must precede all denies"**: a targeted deny may need to precede a broad allow to block a high-risk target. The goal is **expressing intended policy without earlier rules shadowing later ones**.
 
-## 4. Các dạng lỗi do thứ tự quy tắc
+## 4. Errors caused by rule ordering
 
-### 4.1. Shadowing: rule phía dưới không bao giờ được dùng
+### 4.1. Shadowing: lower rules never execute
 
-**Rule shadowing** xảy ra khi một hoặc nhiều rule đứng trước đã bao phủ toàn bộ tập lưu lượng mà một rule phía sau có thể khớp, làm rule sau không còn khả năng quyết định lưu lượng trong cùng phạm vi.
+**Rule shadowing** happens when one or more preceding rules match the entire set of traffic a later rule targets, leaving the later rule unable to decide outcomes within that scope.
 
 ~~~text
 10  ALLOW  source=10.10.0.0/16  destination=10.30.30.0/24  service=ANY
 20  DENY   source=10.10.50.0/24 destination=10.30.30.0/24 service=TCP/5432
 ~~~
 
-Trong một danh sách first-match áp dụng cho cùng zone/hướng, mọi gói thuộc rule 20 cũng khớp rule 10. **Rule 20 bị shadow hoàn toàn**; nó không thể chặn TCP/5432 từ subnet 10.10.50.0/24 như người viết mong đợi.
+In a first-match list for the same zone and direction, every packet matching rule 20 also matches rule 10. **Rule 20 is completely shadowed**; it cannot block TCP/5432 from `10.10.50.0/24` as the author intended.
 
-Giải pháp phải dựa vào mục tiêu: nếu subnet 10.10.50.0/24 cần bị từ chối, đặt một rule **Deny hẹp** phía trên rule Allow rộng, hoặc tốt hơn **thu hẹp rule Allow** để không bao phủ subnet/đích không được cấp quyền.
+The fix depends on intent: if `10.10.50.0/24` must be denied, place a **narrow Deny** above the broad Allow—or better yet, **tighten the Allow rule** so it never covers unauthorized subnets or targets.
 
-### 4.2. Overlap: hai rule cùng khớp một phần lưu lượng
+### 4.2. Overlap: two rules match a shared subset
 
-**Overlap** là khi hai rule có giao nhau nhưng mỗi rule vẫn có một phần lưu lượng riêng. Ví dụ:
+**Overlap** occurs when two rules intersect while each retains unique traffic outside the intersection. Example:
 
 ~~~text
 10  ALLOW  source=10.10.0.0/16   dest=10.20.20.0/24  TCP/443
 20  DENY   source=10.10.50.0/24  dest=10.20.0.0/16   ANY
 ~~~
 
-Gói từ **10.10.50.25** tới **10.20.20.10:443** khớp cả hai; rule 10 thắng nếu xử lý first-match. Nhưng gói tới **10.20.30.10:22** không khớp rule 10, nên có thể bị rule 20 chặn. Như vậy rule 20 chỉ **bị che một phần**.
+A packet from **10.10.50.25** to **10.20.20.10:443** matches both; rule 10 wins under first-match. Yet a packet to **10.20.30.10:22** misses rule 10 and is blocked by rule 20. Thus rule 20 is only **partially shadowed**.
 
-Để rà soát overlap, không chỉ nhìn tên rule: cần giao nhau đồng thời về **source, destination, service, zone, hướng, lịch áp dụng và điều kiện khác**.
+To audit overlap, look beyond rule names: compare **source, destination, service, zone, direction, schedule, and extended conditions** simultaneously.
 
-### 4.3. Redundancy: rule trùng tác dụng
+### 4.3. Redundancy: rules with duplicate effect
 
-**Redundancy** là các rule có hành động giống nhau và phạm vi trùng hoặc được bao phủ, khiến một rule không bổ sung quyết định mới. Ví dụ:
+**Redundancy** occurs when rules share the same action and identical or subsumed scope, so one rule adds no new decision. Example:
 
 ~~~text
 10  DENY  source=Guest  dest=Database  ANY
 20  DENY  source=Guest  dest=Database  TCP/5432
 ~~~
 
-Với điều kiện và phạm vi bằng nhau ngoài service, rule 20 có thể không bao giờ được thực thi. Dù hai rule cùng Deny, rule 20 vẫn có thể tồn tại vì **mục đích logging, mô tả kiểm toán hoặc yêu cầu vận hành**. Không nên xóa chỉ dựa trên giả định trùng lặp; phải kiểm tra hành động log, counter, schedule, điều kiện ẩn và quy trình thay đổi.
+With all other conditions equal, rule 20 may never execute. Even though both Deny, rule 20 might exist intentionally for **logging granularity, audit documentation, or operational clarity**. Never delete solely on assumed duplication; check logging actions, counters, schedules, hidden conditions, and change procedures.
 
-### 4.4. Conflict và các ngoại lệ sai chỗ
+### 4.4. Conflicts and misplaced exceptions
 
-Hai rule **conflict** khi vùng giao nhau có hành động khác nhau: Allow và Deny. Một rule cho phép chung cả subnet có thể vô tình mở máy chủ bị cấm; một Deny quá rộng có thể làm ngoại lệ HTTPS cụ thể không bao giờ được xét.
+Two rules **conflict** when their intersection specifies opposite actions: Allow vs. Deny. A broad subnet allow can inadvertently expose a restricted server; an overly broad deny can prevent a specific HTTPS exception from ever being reached.
 
-Đừng mặc định rule có tên **“Critical Deny”** luôn được ưu tiên. Trong danh sách first-match, **vị trí thực và phạm vi áp dụng** mới là yếu tố quyết định. Một rule có tag quan trọng nhưng đứng dưới rule Allow bao phủ vẫn có thể mất tác dụng.
+Never assume a rule named **"Critical Deny"** automatically takes precedence. In a first-match list, **actual position and matching scope** decide. A rule tagged critical yet placed beneath a covering Allow loses effect.
 
-## 5. Explicit deny, implicit deny, drop và reject
+## 5. Explicit deny, implicit deny, drop, and reject
 
-**Explicit deny** là rule được tạo rõ ràng với hành động từ chối. **Implicit deny** là hành vi mặc định khi không có rule phù hợp trong một chính sách mặc định từ chối. Cả hai có thể chặn lưu lượng, nhưng khác nhau về **vị trí đánh giá, khả năng đặt log và cách hiển thị của thiết bị**.
+An **explicit deny** is a rule explicitly written with a deny action. An **implicit deny** is the default behavior when no rule matches in a default-deny policy. Both can block traffic, yet differ in **evaluation position, logging configurability, and device visibility**.
 
-| Cơ chế | Ý nghĩa | Vấn đề cần quan sát |
+| Mechanism | Meaning | What to watch |
 |---|---|---|
-| Explicit Deny | Một rule cụ thể từ chối tập lưu lượng khớp điều kiện | Rule có bị rule trước che không? Có bật log? |
-| Implicit Deny / Default Drop | Từ chối khi không có rule cấp phép trong policy hiện hành | Có log hay không tùy nền tảng; có thể khó truy nguyên nếu không cấu hình giám sát |
-| Drop | Bỏ gói, thường không gửi phản hồi từ chính firewall | Client có thể timeout; timeout không tự chứng minh firewall drop |
-| Reject | Từ chối và có thể trả một thông báo lỗi phù hợp giao thức | Thay đổi dấu hiệu quan sát, không nhất thiết giống trên mọi hệ thống |
-| Allow/Accept | Cho phép gói/luồng tại điểm kiểm tra tương ứng | Có thể còn các lớp/hook/policy phía sau; không đồng nghĩa ứng dụng chấp nhận |
+| Explicit Deny | Specific rule denying traffic matching its conditions | Is it shadowed by an earlier rule? Is logging enabled? |
+| Implicit Deny / Default Drop | Denies when no allow rule matches in the active policy | Logging varies by platform; hard to trace if unmonitored |
+| Drop | Discards packet, usually without a firewall-generated reply | Client may time out; timeout alone never proves firewall drop |
+| Reject | Denies and may return a protocol-appropriate error | Changes observed client symptoms; varies across platforms |
+| Allow/Accept | Permits packet/flow at that checkpoint | Downstream layers/hooks/policies may still reject; app acceptance not guaranteed |
 
-Ví dụ, một rule cuối dạng **Deny Any → Any** có thể giúp ghi log các kết nối ngoài danh mục cho phép. Nếu nền tảng đã có implicit deny và không yêu cầu log phân loại riêng, rule cuối có thể mang ý nghĩa vận hành khác. Cần chọn theo chính sách và khả năng của nền tảng.
+For instance, an explicit final **Deny Any → Any** rule can log unapproved connection attempts cleanly. Where an implicit deny already exists without needing separate categorized logs, a trailing explicit rule may serve a different operational role. Choose according to policy and platform capabilities.
 
-**Bẫy vận hành:** Đưa rule “Deny Any → Any” lên vị trí đầu trong một chain first-match sẽ chặn cả các Allow phía dưới. Đưa “Allow Any → Any” lên đầu có thể vô hiệu hóa mọi Deny cụ thể phía sau.
+**Operational trap:** moving "Deny Any → Any" to the top of a first-match chain blocks all Allows beneath it. Moving "Allow Any → Any" to the top neutralizes all specific Denies below it.
 
-## 6. Statefulness ảnh hưởng đến thứ tự như thế nào?
+## 6. How does statefulness affect rule order?
 
-Firewall **stateful** lưu trạng thái các trao đổi mạng, ví dụ kết nối TCP được khởi tạo theo quy tắc Allow. Nhiều nền tảng dùng chính sách dành cho lưu lượng **đã thuộc một phiên được chấp nhận**, tách khỏi chính sách dành cho **kết nối mới**.
+A **stateful** firewall stores session state—such as a TCP connection initiated via an Allow rule. Many platforms evaluate traffic **already belonging to an accepted session** separately from **new connection** rules.
 
-Một mô hình Linux conntrack thường gặp:
+A common Linux conntrack pattern:
 
 ~~~text
-1. Drop gói ct state INVALID theo chính sách.
-2. Accept gói ct state ESTABLISHED,RELATED.
-3. Với ct state NEW: duyệt allowlist nguồn/đích/dịch vụ.
-4. Không có rule phù hợp: Drop theo mặc định.
+1. Drop ct state INVALID packets per policy.
+2. Accept ct state ESTABLISHED,RELATED packets.
+3. For ct state NEW: evaluate source/destination/service allowlist.
+4. No matching rule: Drop by default.
 ~~~
 
-**Lưu ý:** Đây là cách thiết kế mẫu, không phải quy tắc bắt buộc của mọi firewall. Một thiết bị có thể tái đánh giá policy trong phiên, cho phép điều khiển trạng thái bằng tính năng riêng hoặc duy trì các phiên đang có khi rule thay đổi. Phải biết **nhãn trạng thái** và **thứ tự xử lý policy** của hệ thống đang dùng.
+**Note:** This is a common pattern, not a universal rule across all firewalls. A device may re-evaluate policy mid-session, expose dedicated state controls, or keep pre-existing sessions alive after rule edits. Learn your system's **state labels** and **policy evaluation order**.
 
-### Ví dụ về phiên đã tồn tại
+### Example of a pre-existing session
 
-Giả sử trước 10:00, firewall cho phép Employee → API TCP/443 và một phiên TCP được tạo. Đến 10:00, người quản trị thêm rule Deny Employee → API mới ở vị trí cao hơn. **Một số firewall vẫn cho phiên cũ tiếp tục** cho tới khi nó đóng, timeout hoặc trạng thái bị xóa/thu hồi. Những **kết nối NEW** sau thay đổi có thể đã bị từ chối.
+Suppose before 10:00, the firewall allowed Employee → API TCP/443 and a TCP session opened. At 10:00, an admin inserts a higher-priority Deny Employee → API rule. **Some firewalls let the old session continue** until it closes, times out, or state is cleared, while **NEW connections** after the change are denied.
 
-Vì vậy, khi xác minh rule mới, phải thử **một phiên mới thực sự** và đối chiếu state/session. Nếu cần chấm dứt ngay phiên cũ do sự cố, đội vận hành có thể phải áp dụng chức năng thu hồi/clear session theo quy trình; hành động này có thể làm gián đoạn dịch vụ.
+Accordingly, when verifying a new rule, always test **a genuinely new session** and inspect state/session tables. If an incident requires terminating active sessions immediately, operations may need to clear/revoke sessions per procedure—bearing in mind service disruption risks.
 
-### “ESTABLISHED” không phải một ngoại lệ cho mọi luồng
+### "ESTABLISHED" is not a blanket exemption
 
-Cho phép **ESTABLISHED/RELATED** trong chain đúng chỗ **không tương đương** với Allow Any → Any cho mọi kết nối mới. Tuy nhiên, nếu policy đã cho phép NEW quá rộng, state table sẽ hợp thức hóa phản hồi cho các luồng mới đó. Vì thế cần đặc biệt thận trọng với **quy tắc tạo phiên mới**.
+Accepting **ESTABLISHED/RELATED** in the right chain **is not equivalent** to Allow Any → Any for new connections. However, if policy lets NEW connections open too broadly, the state table validates replies for those broad flows too. Exercise strict care on **session-initiation rules**.
 
-## 7. NAT và rule ordering: nên kiểm tra địa chỉ trước hay sau dịch?
+## 7. NAT and rule ordering: check pre- or post-translation addresses?
 
-**Network Address Translation (NAT)** có thể dịch đích (DNAT), dịch nguồn (SNAT/PAT) hoặc cả hai. Firewall security policy có thể kiểm tra địa chỉ ở giai đoạn **trước NAT** hoặc **sau NAT**, tùy kiến trúc và sản phẩm.
+**Network Address Translation (NAT)** can rewrite destinations (DNAT), sources (SNAT/PAT), or both. Firewall security policies may inspect addresses **pre-NAT** or **post-NAT** depending on architecture and vendor.
 
-Ví dụ có một dịch vụ HTTPS nội bộ:
+Suppose an internal HTTPS service is published:
 
 ~~~text
-Client ngoài mạng:  198.51.100.25:52000
-IP công khai VIP:   203.0.113.10:443
-Ứng dụng thực:      10.20.20.10:443
+External client:    198.51.100.25:52000
+Public VIP:         203.0.113.10:443
+Actual backend:     10.20.20.10:443
 
 Client -> 203.0.113.10:443
              |
@@ -197,112 +197,112 @@ Client -> 203.0.113.10:443
           10.20.20.10:443
 ~~~
 
-Các địa chỉ **198.51.100.0/24** và **203.0.113.0/24** là dải ví dụ dành cho tài liệu. Nếu một firewall chọn security rule theo **IP đích gốc**, rule phù hợp có thể nhắm tới **203.0.113.10**. Nếu hệ thống xét theo **IP đích sau DNAT**, rule có thể cần nhắm tới **10.20.20.10**. Không thể chỉ suy từ sơ đồ để biết giá trị nào được so khớp.
+Addresses `198.51.100.0/24` and `203.0.113.0/24` are documentation examples. If a firewall evaluates security rules using the **original destination IP**, the rule may target `203.0.113.10`. If it evaluates using the **post-DNAT destination IP**, the rule may need to target `10.20.20.10`. You cannot deduce which one applies from a network diagram alone.
 
-Khi rà soát:
+When reviewing:
 
-1. Xác định pipeline của thiết bị: route lookup, DNAT, security policy và SNAT diễn ra theo thứ tự nào trong ngữ cảnh đang xét.
-2. Xác định các object IP/zone nào thực sự xuất hiện trong bộ so khớp của rule.
-3. Đối chiếu log và packet capture trước/sau NAT khi được phép.
-4. Kiểm tra liệu rule rộng dành cho VIP có làm lộ các backend khác ngoài phạm vi thiết kế không.
-5. Kiểm tra hairpin NAT, VPN, proxy và IPv6 theo sơ đồ thực tế.
+1. Determine the appliance's pipeline: in what order do route lookup, DNAT, security policy, and SNAT run in this context?
+2. Identify which IP/zone objects actually appear in rule match fields.
+3. Correlate pre- and post-NAT logs and authorized packet captures.
+4. Check whether a broad VIP rule exposes unintended backend hosts.
+5. Verify hairpin NAT, VPNs, proxies, and IPv6 against the actual topology.
 
-**NAT không thay thế kiểm soát truy cập.** DNAT công bố đường vào dịch vụ; firewall vẫn phải giới hạn nguồn, đích, cổng và ngữ cảnh phù hợp.
+**NAT does not replace access control.** DNAT publishes an entry path; the firewall must still restrict sources, destinations, ports, and context.
 
-## 8. Rule ordering giữa nhiều chain, policy và thiết bị
+## 8. Rule ordering across multiple chains, policies, and devices
 
-Một gói có thể đi qua **nhiều điểm kiểm tra**: switch ACL, firewall giữa VLAN, host firewall, firewall VPN hoặc security group cloud. Thứ tự trong **một danh sách** chỉ giải thích một phần kết quả.
+A packet may cross **multiple checkpoints**: switch ACLs, inter-VLAN firewalls, host firewalls, VPN firewalls, and cloud security groups. Order within **one list** explains only part of the outcome.
 
 ~~~text
    Client VLAN
        |
-   [Switch ACL]      Rule có thể chặn trước khi tới firewall
+   [Switch ACL]      Rule may block before reaching firewall
        |
-   [L3 Firewall]     Policy zone + state + NAT
+   [L3 Firewall]     Zone policy + state + NAT
        |
-   [Host Firewall]   Policy áp tại chính máy chủ
+   [Host Firewall]   Policy enforced on server itself
        |
-   [Ứng dụng]        Xác thực/ủy quyền riêng
+   [Application]     Independent authN/authZ
 ~~~
 
-Nếu switch ACL đã chặn gói, counter của firewall phía sau có thể không tăng. Ngược lại, firewall Allow gói nhưng ứng dụng trả HTTP 403 thì đó có thể là **từ chối của ứng dụng**, không phải lỗi rule ordering ở tầng mạng.
+If the switch ACL already dropped the packet, downstream firewall counters will not increment. Conversely, if the firewall allows the packet and the app returns HTTP 403, that is likely an **application denial**, not a network rule-ordering bug.
 
-### 8.1. iptables/nftables và nhiều chain
+### 8.1. iptables/nftables and multiple chains
 
-Trên Linux, rule có thể nằm trong các **chain** tương ứng với traffic vào máy, ra máy hoặc được chuyển tiếp. Mỗi chain có quy tắc đánh giá của riêng nó. Trong **nftables**, các **base chain** có hook và priority; các chain trên cùng hook có thể được gọi theo **thứ tự ưu tiên số nhỏ hơn trước**.
+On Linux, rules reside in **chains** for incoming, outgoing, or forwarded traffic, each with its own evaluation rules. In **nftables**, **base chains** attach to hooks with priorities; chains on the same hook run in **ascending priority number order (lower numbers first)**.
 
-Một điểm dễ hiểu sai: **accept tại một base chain không nhất thiết bảo đảm gói không thể bị drop tại base chain khác chạy sau đó**. Hành động drop có thể chấm dứt xử lý tương ứng. Bên cạnh đó, NAT và filter sử dụng những hook/giai đoạn riêng.
+A common pitfall: **accept in one base chain does not guarantee a packet cannot be dropped in a subsequent base chain**. A drop terminates processing accordingly. Furthermore, NAT and filtering run on separate hooks/stages.
 
-Vì thế khi kiểm tra Linux firewall cần xem **toàn bộ ruleset có liên quan**, gồm table, chain, hook, priority và đường nhảy vào chain, không chỉ đọc vài rule trong một chain.
+Therefore, when auditing a Linux firewall, inspect the **entire relevant ruleset**—tables, chains, hooks, priorities, and jumps—not just a few rules inside one chain.
 
-### 8.2. Firewall trong cloud không dùng chung một mô hình ưu tiên
+### 8.2. Cloud firewalls do not share one precedence model
 
-| Công nghệ / cơ chế | Ý nghĩa thứ tự | Cảnh báo khi thiết kế |
+| Technology / mechanism | Ordering semantics | Design warning |
 |---|---|---|
-| **AWS Security Group** | Các rule Allow có hiệu lực **cộng gộp**, không áp thứ tự first-match giữa các rule SG; SG không có explicit deny thông thường | Không thể “đặt Deny ở trên Allow” trong Security Group; phải thu hẹp quyền Allow và phối hợp lớp khác |
-| **AWS Network ACL (NACL)** | Rule được đánh giá theo **rule number tăng dần** trong chiều ingress/egress tương ứng; rule khớp đầu quyết định | NACL là **stateless**, cần xem cả chiều phản hồi và cổng tạm phù hợp |
-| **Azure Network Security Group (NSG)** | Rule có priority; **số nhỏ hơn được xử lý trước** trong tập rule áp dụng; có default security rules | Cần xem hướng inbound/outbound, stateful behavior, áp dụng subnet/NIC và rule mặc định |
-| **Kubernetes NetworkPolicy chuẩn** | Chính sách cho phép được **cộng gộp** khi pod bị áp chính sách; không có thứ tự deny/allow first-match chung trong API tiêu chuẩn | Hiệu lực phụ thuộc CNI hỗ trợ; tính năng deny theo thứ tự có thể là mở rộng riêng của nền tảng |
+| **AWS Security Group** | Allow rules are **additive**, with no first-match order across SG rules; SGs lack explicit deny rules | You cannot "put Deny above Allow" inside an SG; tighten Allows and pair with other controls |
+| **AWS Network ACL (NACL)** | Rules evaluated by **ascending rule number** per ingress/egress direction; first match wins | NACLs are **stateless**; configure return paths and ephemeral ports explicitly |
+| **Azure Network Security Group (NSG)** | Rules use priorities; **lower numbers run first** across active rules; includes default security rules | Check inbound/outbound direction, stateful behavior, subnet/NIC scope, and default rules |
+| **Standard Kubernetes NetworkPolicy** | Allowed traffic is **additive** across policies selecting a Pod; standard API has no ordered deny/allow | Enforcement requires CNI support; ordered denies may be platform-specific extensions |
 
-Các cơ chế này không thay thế nhau: ví dụ, một workload cloud có thể đồng thời chịu tác động của route table, network ACL, security group và host firewall. Không thể lấy quy tắc “rule 10 thắng rule 20” của một firewall vật lý để suy ra hành vi Security Group hoặc NetworkPolicy.
+These mechanisms do not replace one another: a cloud workload may simultaneously face route tables, network ACLs, security groups, and host firewalls. Never apply a physical firewall's "rule 10 beats rule 20" logic to predict Security Group or NetworkPolicy behavior.
 
-## 9. Một thiết kế rule first-match có thể kiểm thử
+## 9. A testable first-match rule design
 
-Giả sử tổ chức có các subnet:
+Suppose an organization has these subnets:
 
-| Zone | Địa chỉ ví dụ | Vai trò |
+| Zone | Illustrative range | Role |
 |---|---|---|
-| Employee | **10.10.10.0/24** | Laptop nhân viên |
-| Administrator | **10.10.20.0/24** | Máy quản trị |
-| Guest | **10.10.50.0/24** | Thiết bị khách |
-| Application | **10.20.20.10/32** | API nội bộ |
+| Employee | **10.10.10.0/24** | Employee laptops |
+| Administrator | **10.10.20.0/24** | Admin workstations |
+| Guest | **10.10.50.0/24** | Guest devices |
+| Application | **10.20.20.10/32** | Internal API |
 | Database | **10.30.30.10/32** | Database |
-| Jump host | **10.40.40.10/32** | Cổng truy cập quản trị |
+| Jump host | **10.40.40.10/32** | Admin access gateway |
 
-Yêu cầu nghiệp vụ:
+Business requirements:
 
-- Employee được kết nối **Application TCP/443**, không truy cập trực tiếp Database.
-- Chỉ Application được mở **Database TCP/5432**.
-- Administrator được mở **Jump host TCP/22**, có xác thực và giám sát bổ sung.
-- Guest không được khởi tạo kết nối tới các tài nguyên nội bộ.
-- Mọi luồng không được khai báo phải bị từ chối theo chính sách.
+- Employees may reach **Application TCP/443**, with no direct Database access.
+- Only Application may open **Database TCP/5432**.
+- Administrators may reach **Jump host TCP/22**, with additional auth and monitoring.
+- Guests may not initiate connections to any internal assets.
+- All undeclared flows must be denied by policy.
 
-### Ma trận quy tắc theo thứ tự khái niệm
+### Conceptual ordered rule matrix
 
-Giả sử các rule này thuộc **cùng một policy first-match** dành cho những phiên **NEW** đi qua firewall:
+Assume these rules sit in **the same first-match policy** for **NEW** sessions crossing the firewall:
 
-| Thứ tự | Source | Destination | Service | Action | Mục đích |
+| Order | Source | Destination | Service | Action | Purpose |
 |---:|---|---|---|---|---|
-| 10 | Guest | Các vùng nội bộ | Any | **Deny + Log** | Cách ly mạng khách |
-| 20 | Administrator | Jump host | TCP/22 | **Allow + Log** | Quản trị qua điểm kiểm soát |
-| 30 | Employee | Application | TCP/443 | **Allow** | Sử dụng API |
-| 40 | Application | Database | TCP/5432 | **Allow + Log** | Truy cập dữ liệu của ứng dụng |
-| 50 | Employee | Database | Any | **Deny + Log** | Giúp nhận diện truy cập sai mục đích |
-| 90 | Any | Any | Any | **Deny theo mặc định** | Chặn luồng không được phê duyệt |
+| 10 | Guest | Internal zones | Any | **Deny + Log** | Isolate guest network |
+| 20 | Administrator | Jump host | TCP/22 | **Allow + Log** | Controlled admin entry |
+| 30 | Employee | Application | TCP/443 | **Allow** | API usage |
+| 40 | Application | Database | TCP/5432 | **Allow + Log** | Application data access |
+| 50 | Employee | Database | Any | **Deny + Log** | Highlight improper access attempts |
+| 90 | Any | Any | Any | **Default Deny** | Block unapproved flows |
 
-Trong bảng này, rule 50 có thể **dư thừa về quyết định cuối** nếu đã có default deny và không có Allow nào khác bao phủ Employee → Database, nhưng nó vẫn có thể có giá trị ghi log và giải thích chính sách. Tên zone phải ánh xạ tới các nguồn/đích thực theo cấu hình; bảng không tự nói lên vị trí của IPsec, routing hay NAT.
+In this table, rule 50 is **redundant for final verdict** given default deny and no other Allow covering Employee → Database, yet remains valuable for targeted logging and policy clarity. Zone names must map to real sources/destinations in config; the table alone does not depict IPsec, routing, or NAT placement.
 
-**Một lỗi nguy hiểm:** nếu ai đó thêm rule **Allow 10.10.0.0/16 → 10.30.30.0/24 Any** trước rule 50, subnet Employee có thể được phép tới Database dù explicit deny vẫn hiện diện. Cách sửa bền vững là **thu hẹp Allow** và kiểm thử đầy đủ, không chỉ kéo một Deny lên đầu cho xong mà giữ lại Allow rộng không cần thiết.
+**A dangerous mistake:** if someone inserts **Allow 10.10.0.0/16 → 10.30.30.0/24 Any** ahead of rule 50, the Employee subnet gains access to the Database despite the explicit deny below. The sustainable fix is **narrowing the Allow** and testing thoroughly—not merely dragging a Deny to the top while leaving an unnecessarily broad Allow intact.
 
-## 10. Phương pháp rà soát thứ tự và tác động của rule mới
+## 10. Method for reviewing rule order and change impact
 
-Trước khi tạo hoặc di chuyển rule, thực hiện các bước:
+Before adding or moving a rule, execute these steps:
 
-1. **Xác định mục tiêu:** luồng nghiệp vụ nào phải Allow, luồng nào bắt buộc Deny, và vì sao.
-2. **Xác định điểm thực thi:** firewall nào, zone/hướng nào, policy package nào, route trước/sau NAT nào; có nhiều thiết bị không?
-3. **Đọc ngữ nghĩa rule engine:** first-match, ordered priority hay additive; trường nào được so khớp trước/sau dịch.
-4. **Chuẩn hóa điều kiện:** source/destination subnet, protocol, port, identity, schedule, interface và trạng thái NEW/ESTABLISHED.
-5. **Kiểm tra overlap:** tìm mọi rule đứng trước có thể khớp cùng tập gói với rule mới.
-6. **Tìm shadow/redundancy/conflict:** thử một gói đại diện cho từng phần giao nhau, kể cả biên subnet và service Any.
-7. **Dự đoán tác động:** những phiên mới nào sẽ thay đổi, phiên cũ nào có thể vẫn tồn tại; có ứng dụng, DNS, VPN hoặc kiểm tra sức khỏe phụ thuộc không?
-8. **Chạy kiểm thử trước và sau:** kiểm tra allow **và** deny từ nguồn/zone phù hợp, ghi log và rule hit.
-9. **Ghi nhận và theo dõi:** lưu owner, lý do, thời gian/phiên bản thay đổi, yêu cầu rollback và kết quả thực tế.
+1. **Define objective:** which business flows must be Allowed, which must be Denied, and why.
+2. **Identify enforcement point:** which firewall, zone/direction, policy package, pre-/post-NAT route; are multiple devices involved?
+3. **Verify engine semantics:** first-match, numeric priority, or additive; pre- vs. post-translation match fields.
+4. **Normalize conditions:** source/destination subnets, protocol, port, identity, schedule, interface, and NEW/ESTABLISHED state.
+5. **Check overlap:** locate every preceding rule that could match the same packets as the new rule.
+6. **Detect shadow/redundancy/conflict:** trace representative packets across intersections, including subnet boundaries and `Any` services.
+7. **Predict impact:** which new sessions change, whether old sessions persist, and whether apps, DNS, VPNs, or health checks depend on it.
+8. **Run pre- and post-change tests:** test both allow **and** deny from appropriate sources/zones; capture logs and rule hits.
+9. **Document and monitor:** record owner, rationale, timestamp/policy version, rollback plan, and live results.
 
-### Dùng tập mẫu gói để kiểm tra ranh giới
+### Using sample packets to test boundaries
 
-Với chính sách ví dụ ở phần 9, có thể dùng bảng sau làm **test cases**:
+For the Section 9 policy, use this table as **test cases**:
 
-| Test | Source | Destination | Protocol/port | Kỳ vọng | Rule kiểm chứng |
+| Test | Source | Destination | Protocol/port | Expected | Rule verified |
 |---|---|---|---|---|---|
 | R-01 | 10.10.10.25 | 10.20.20.10 | TCP/443 | **Allow** | 30 |
 | R-02 | 10.10.10.25 | 10.30.30.10 | TCP/5432 | **Deny** | 50 |
@@ -312,11 +312,11 @@ Với chính sách ví dụ ở phần 9, có thể dùng bảng sau làm **test
 | R-06 | 10.20.20.10 | 10.30.30.10 | TCP/5432 | **Allow** | 40 |
 | R-07 | 10.10.10.25 | 10.20.20.10 | TCP/22 | **Deny** | 90 |
 
-Những test case này mô tả **kết quả mong muốn của phiên NEW**; không xác định kết quả của gói phản hồi thuộc một phiên đã được cấp quyền trước đó. Đối với mỗi test, cần bổ sung IPv6, đường VPN, NAT, route và các ứng dụng phụ trợ khi môi trường có chúng.
+These test cases describe **expected outcomes for NEW sessions**; they do not specify return packets for previously authorized sessions. For each test, add IPv6, VPN paths, NAT, routing, and supporting apps where present in your environment.
 
-## 11. Ví dụ học thuật với nftables
+## 11. Academic example with nftables
 
-Với Linux, **nftables** hỗ trợ quy tắc trong chain có thứ tự. Đoạn sau minh họa tập policy **forward** cho các địa chỉ trong phần 9. Nó chỉ phù hợp cho lab có cấu hình nền tương ứng; **không copy vào firewall production** nếu chưa đánh giá toàn bộ đường mạng, quy tắc IPv6, dịch vụ hỗ trợ và các base chain khác.
+On Linux, **nftables** evaluates rules sequentially within chains. The snippet illustrates a **forward** policy for Section 9's addresses. It fits only a matching lab setup; **never copy it to a production firewall** without evaluating full routing, IPv6 rules, supporting services, and other base chains.
 
 ~~~nft
 table inet segmentation_filter {
@@ -326,37 +326,37 @@ table inet segmentation_filter {
         ct state invalid drop
         ct state established,related accept
 
-        # 10: deny khách vào các subnet nội bộ đã định nghĩa
+        # 10: deny guests to defined internal subnets
         ip saddr 10.10.50.0/24 ip daddr { 10.20.20.0/24, 10.30.30.0/24, 10.40.40.0/24 } drop
 
-        # 20: quản trị tới jump host
+        # 20: administrators to jump host
         ip saddr 10.10.20.0/24 ip daddr 10.40.40.10 \
             tcp dport 22 ct state new accept
 
-        # 30: nhân viên tới API
+        # 30: employees to API
         ip saddr 10.10.10.0/24 ip daddr 10.20.20.10 \
             tcp dport 443 ct state new accept
 
-        # 40: ứng dụng tới database
+        # 40: application to database
         ip saddr 10.20.20.10 ip daddr 10.30.30.10 \
             tcp dport 5432 ct state new accept
 
-        # 50: deny tường minh để giữ ranh giới nghiệp vụ
+        # 50: explicit deny to preserve business boundary
         ip saddr 10.10.10.0/24 ip daddr 10.30.30.10 drop
     }
 }
 ~~~
 
-Giải thích và các giới hạn:
+Explanation and limitations:
 
-- **policy drop** là hành vi mặc định của chain khi không có rule nào dẫn đến quyết định cho phép có hiệu lực.
-- **ct state established,related accept** xử lý luồng phản hồi phù hợp trước những rule dành cho kết nối mới. Vì thế **đừng dùng thứ tự trong ví dụ này để suy ra rằng Deny mọi gói Guest ở mọi trạng thái**: nếu cần chặn tuyệt đối phiên đang tồn tại, phải thiết kế lại vị trí và xử lý state phù hợp.
-- Rule nguồn Guest chỉ liệt kê **ba subnet đích mẫu**, không bao quát tất cả tài sản nội bộ của mọi mạng thật.
-- Điều kiện **ip saddr/ip daddr** chỉ khớp IPv4; một table inet không tự động tạo chính sách IPv6 tương đương.
-- Mã trên chưa có logging, NAT, chống giả mạo nguồn, kiểm soát egress, ICMPv6, DNS và các phụ thuộc khác; công cụ quản trị hạ tầng có thể tự sinh thêm chain.
-- Trong nhiều hệ thống, nhận diện zone không chỉ dựa vào IP; cần đối chiếu interface/VRF và các ràng buộc khác trước khi tin rằng một gói thật sự thuộc mạng Guest hay Employee.
+- **policy drop** is the chain's default behavior when no rule yields an effective allow verdict.
+- **ct state established,related accept** processes valid return flows ahead of new-connection rules. Therefore, **do not conclude from this ordering that every Guest packet in any state is denied**: if active sessions must be terminated unconditionally, redesign placement and state handling accordingly.
+- The Guest source rule lists only **three sample target subnets**, not all internal assets of every real network.
+- **`ip saddr`/`ip daddr`** conditions match IPv4 only; an `inet` table does not automatically synthesize equivalent IPv6 policies.
+- The snippet omits logging, NAT, anti-spoofing, egress controls, ICMPv6, DNS, and other dependencies; infrastructure tooling may also inject additional chains.
+- In many systems, zone attribution relies on more than IP alone; verify interfaces/VRFs and bindings before trusting that a packet truly came from Guest or Employee.
 
-**Lệnh kiểm tra chỉ đọc trên host Linux được phép quản trị:**
+**Read-only verification commands on an authorized Linux host:**
 
 ~~~bash
 sudo nft list ruleset -a
@@ -365,22 +365,22 @@ ip route
 ip -6 route
 ~~~
 
-Tùy hệ thống, tiện ích conntrack có thể chưa được cài hoặc yêu cầu quyền quản trị. **Rule handle/counter** trong output (nếu có) và trạng thái phiên giúp tìm dấu hiệu rule được dùng, nhưng không thay thế packet capture tại đúng vị trí và kết quả của bài kiểm thử có kiểm soát.
+Depending on the system, `conntrack` may not be installed or may require elevated privileges. **Rule handles/counters** in output (if present) and session state help confirm which rule fired, yet do not replace properly placed packet captures and controlled test results.
 
-## 12. Đọc log và counter để xác nhận rule được xét
+## 12. Reading logs and counters to confirm rule evaluation
 
-Một firewall thường cung cấp một hoặc nhiều nguồn dữ liệu:
+A firewall typically provides one or more telemetry sources:
 
-| Nguồn | Có thể cho biết gì? | Điều không thể kết luận ngay |
+| Source | What it can show | What cannot be concluded immediately |
 |---|---|---|
-| **Rule hit counter** | Rule đã khớp bao nhiêu lần theo cơ chế đếm của thiết bị | Counter tăng không đảm bảo ứng dụng nhận và xử lý thành công |
-| **Session/connection table** | Kết nối đang được theo dõi, trạng thái, NAT mapping | Phiên được ghi nhận không chứng minh policy ứng dụng đúng |
-| **Traffic log (allow/deny)** | Địa chỉ, port, zone, action, rule ID, timestamp khi được cấu hình | Thiếu log không đồng nghĩa gói không tồn tại hoặc không bị chặn |
-| **Route/ARP/ND table** | Next hop, interface, đường đi cục bộ | Route có tồn tại không chứng minh firewall cho phép |
-| **Packet capture** | Gói thật sự quan sát tại một interface/thời điểm | Không thấy gói ở một interface không chứng minh gói đã bị chặn tại firewall đó |
-| **Application/proxy log** | HTTP status, TLS handshake, xác thực và quyền ứng dụng | Lỗi ứng dụng không mặc nhiên là lỗi firewall |
+| **Rule hit counter** | How many times the rule matched per device counting rules | Rising counters do not ensure the app received and processed requests |
+| **Session/connection table** | Active tracked connections, states, NAT mappings | A tracked session does not prove application policy is right |
+| **Traffic log (allow/deny)** | Addresses, ports, zones, actions, rule IDs, timestamps when configured | Missing logs do not mean packets never existed or were not blocked |
+| **Route/ARP/ND table** | Next hops, interfaces, local forwarding paths | An existing route does not prove the firewall permits it |
+| **Packet capture** | Actual packets observed at a specific interface/timestamp | Not seeing packets on one interface does not prove that firewall dropped them |
+| **Application/proxy log** | HTTP status, TLS handshakes, auth, app permissions | Application errors are not automatically firewall bugs |
 
-Ví dụ một log mô phỏng:
+Sample simulated log:
 
 ~~~text
 2026-11-28T09:00:00+07:00
@@ -391,117 +391,117 @@ action=deny rule_id=10
 reason=guest-to-internal
 ~~~
 
-Đây là **log minh họa**, không đại diện cú pháp sản phẩm cụ thể. Cần xác minh timestamp, source zone, NAT translation, rule ID và đường đi trước khi kết luận.
+This is an **illustrative log**, not vendor-specific syntax. Verify timestamp, source zone, NAT translation, rule ID, and path before drawing conclusions.
 
-### Khi counter của rule Deny không tăng
+### When a Deny rule counter does not increment
 
-Các khả năng thường gặp:
+Common possibilities:
 
-1. Gói bị **một Allow/Deny đứng trước** xử lý (shadowing).
-2. Gói chưa tới firewall do route, ACL trên switch, DNS, firewall của host hoặc VPN.
-3. Gói đi qua **firewall/policy/chain khác** (đường dự phòng hoặc traffic east–west).
-4. Rule có điều kiện khác (zone, state, schedule, IP sau NAT, IPv6) nên không khớp.
-5. Counter/log đã reset, chưa được bật hoặc cập nhật theo cơ chế có độ trễ.
+1. Packets were handled by an **earlier Allow/Deny** (shadowing).
+2. Packets never reached the firewall due to routing, switch ACLs, DNS, host firewalls, or VPNs.
+3. Packets traversed a **different firewall/policy/chain** (failover path or east–west traffic).
+4. Another rule condition differed (zone, state, schedule, post-NAT IP, IPv6), preventing a match.
+5. Counters/logs were reset, disabled, or update asynchronously.
 
-Không nên di chuyển rule ngay khi thấy hit count bằng 0; trước tiên cần tái hiện **một luồng được phép thử**, đồng thời xác minh các điều kiện của nó.
+Never reorder a rule immediately upon seeing 0 hits; first reproduce **a controlled test flow** while checking all its match conditions.
 
-## 13. Quản lý thay đổi và kiểm thử an toàn
+## 13. Change management and safe testing
 
-Một thay đổi thứ tự rule có thể gây ra hiệu ứng rộng vì nó thay đổi quyền của **mọi gói nằm trong vùng giao nhau**, không chỉ gói đang gặp lỗi. Nên áp dụng quy trình:
+Changing rule order can cause wide side effects because it alters verdicts for **every packet in the intersecting scope**, not just the troubleshooting case at hand. Follow a structured workflow:
 
-- **Ghi chính sách mong muốn:** nguồn, đích, dịch vụ, điều kiện, owner, lý do và mức độ ưu tiên nghiệp vụ.
-- **Đánh giá overlap/shadowing:** so sánh cả các rule ở trước và sau điểm chèn; tính đến nhóm địa chỉ và service object lồng nhau.
-- **Kiểm tra trạng thái phiên:** xác định các phiên đang có có tiếp tục chạy sau khi đổi rule hay không; lên kế hoạch thu hồi khi cần.
-- **Dựng test matrix:** có ca phải Allow, phải Deny và các ca ở biên subnet, TCP/UDP, IPv4/IPv6, VPN, guest, admin.
-- **Triển khai qua quản lý thay đổi:** lưu phiên bản cấu hình, người phê duyệt, cửa sổ thay đổi, bước rollback và giám sát tác động.
-- **Theo dõi sau thay đổi:** đo kết nối thành công, số deny/drop, rule hit, lỗi ứng dụng, độ trễ và cảnh báo IDS/IPS.
-- **Tối ưu định kỳ:** thu hẹp ngoại lệ quá rộng, xem lại rule không dùng, kiểm tra quyền cloud và tài khoản/thiết bị không còn hoạt động.
+- **Document intended policy:** source, destination, service, conditions, owner, rationale, and business priority.
+- **Evaluate overlap/shadowing:** inspect rules both above and below the insertion point, including nested address groups and service objects.
+- **Check session state:** determine whether existing sessions survive rule edits; plan session clearing if needed.
+- **Build a test matrix:** cover cases that must Allow, must Deny, subnet boundaries, TCP/UDP, IPv4/IPv6, VPN, guest, and admin.
+- **Deploy under change control:** snapshot config versions, get approvals, use change windows, prepare rollback, and monitor impact.
+- **Monitor post-change:** measure successful connections, denies/drops, rule hits, app errors, latency, and IDS/IPS alerts.
+- **Optimize periodically:** narrow broad exceptions, review unused rules, audit cloud permissions, and remove stale accounts/hosts.
 
-### Phiếu kiểm thử rule
+### Rule test record
 
 ~~~text
 Test ID:                 FW-ORDER-01
-Source / zone:           [IP thực tế / Employee, Guest, VPN...]
-Destination / zone:      [IP, tên dịch vụ, zone thực tế]
+Source / zone:           [actual IP / Employee, Guest, VPN...]
+Destination / zone:      [IP, service name, actual zone]
 Protocol / port:         [TCP/443, UDP/53...]
-Connection state:        [NEW hoặc phiên đã tồn tại]
+Connection state:        [NEW or existing session]
 Expected action:         [ALLOW / DENY]
-Expected rule:           [ID, tên, priority]
-Observed action:         [kết quả thực tế]
-Actual rule / policy:    [ID đọc từ log/counter]
-NAT addresses:           [trước và sau dịch nếu có]
-Route / path:            [đường đã xác minh]
-Evidence:                [log, capture, app check]
+Expected rule:           [ID, name, priority]
+Observed action:         [actual outcome]
+Actual rule / policy:    [ID read from log/counter]
+NAT addresses:           [pre- and post-translation if any]
+Route / path:            [verified path]
+Evidence:                [logs, capture, app check]
 Result:                  [PASS / FAIL / INCONCLUSIVE]
 ~~~
 
-**INCONCLUSIVE** là kết quả cần dùng khi chưa chứng minh được gói tới điểm kiểm tra. Một lần kết nối thất bại vì dịch vụ chưa bật hoặc mất route không phải bằng chứng firewall đã Deny đúng chính sách.
+Use **INCONCLUSIVE** whenever you cannot prove packets reached the checkpoint. A connection failing because a target service is down or a route is missing is not proof the firewall enforced Deny properly.
 
-## 14. Tình huống: có rule Deny nhưng mạng khách vẫn vào database
+## 14. Scenario: a Deny rule exists, yet guest network still reaches the database
 
-**Bối cảnh giả định:** Đội bảo mật yêu cầu mạng Guest không được truy cập database. Người quản trị thấy một rule **Deny Guest → Database** trong policy, nhưng kiểm tra được ủy quyền cho thấy từ mạng Guest vẫn kết nối được TCP/5432.
+**Hypothetical scenario:** Security mandates that the Guest network cannot access the database. The administrator sees a **Deny Guest → Database** rule in policy, yet authorized testing from Guest still connects to TCP/5432.
 
-Các rule hiện tại:
+Current rules:
 
-| Priority | Nguồn | Đích | Dịch vụ | Action |
+| Priority | Source | Destination | Service | Action |
 |---:|---|---|---|---|
 | 100 | 10.10.0.0/16 | 10.30.30.0/24 | Any | **Allow** |
 | 200 | 10.10.50.0/24 | 10.30.30.10/32 | TCP/5432 | **Deny** |
 | 900 | Any | Any | Any | Deny |
 
-Guest sử dụng **10.10.50.25**, DB **10.30.30.10**. Gói TCP/5432 mới khớp **rule 100** vì nguồn thuộc 10.10.0.0/16 và đích thuộc 10.30.30.0/24; trong một policy first-match, thiết bị xử lý Allow trước khi tới rule 200. **Rule 200 bị shadow hoàn toàn đối với tập gói của nó.**
+Guest uses `10.10.50.25`, DB `10.30.30.10`. New TCP/5432 packets match **rule 100** because the source falls inside `10.10.0.0/16` and the destination inside `10.30.30.0/24`; in a first-match policy, the appliance executes Allow before reaching rule 200. **Rule 200 is completely shadowed for its packet set.**
 
-### Cách xử lý có căn cứ
+### Evidence-based remediation
 
-1. **Xác minh thật sự là first-match:** đọc policy engine, rule set đang có hiệu lực và vị trí chính xác; loại trừ trường hợp kết quả đến từ một policy khác.
-2. **Xác nhận luồng thực tế:** kiểm tra subnet, source zone, đích, NAT, state, route và log tương ứng; chỉ sử dụng phiên NEW trong phép thử quyết định thứ tự.
-3. **Phân tích rule 100:** vì sao lại Allow cả 10.10.0.0/16 tới toàn bộ 10.30.30.0/24? Những nhóm nào thực sự cần quyền đó?
-4. **Thu hẹp Allow:** chỉ giữ nguồn và dịch vụ cần thiết, ví dụ Application → DB TCP/5432 theo kiến trúc nghiệp vụ, thay vì All internal → All database.
-5. **Đặt Deny bảo vệ thích hợp:** đưa Deny hẹp lên trước Allow rộng nếu vẫn có lý do duy trì Allow rộng cho các đích khác; xác nhận không gây shadow ngược cho luồng hợp lệ.
-6. **Kiểm thử lại:** Guest → DB phải Deny; Application → DB phải Allow; Employee → API không bị ảnh hưởng; log phải trỏ tới rule đúng.
-7. **Quản lý phiên đã tồn tại:** nếu thiết bị vẫn giữ một session được tạo trước thay đổi, xác minh chính sách về thu hồi và xử lý qua quy trình vận hành.
+1. **Verify it is truly first-match:** inspect the policy engine, active ruleset, and exact attachment; rule out another policy overriding it.
+2. **Confirm live flow:** verify subnets, source zone, target, NAT, state, routing, and matching logs; use NEW sessions only when testing ordering.
+3. **Analyze rule 100:** why is all of `10.10.0.0/16` allowed to all of `10.30.30.0/24`? Which groups actually need that access?
+4. **Tighten the Allow:** keep only required sources and services—for example, Application → DB TCP/5432 per business design—instead of All internal → All database.
+5. **Place protective Denies properly:** place narrow Denies ahead of broad Allows if valid reasons require keeping a broad Allow for other targets; confirm no reverse shadowing breaks legitimate flows.
+6. **Retest:** Guest → DB must Deny; Application → DB must Allow; Employee → API remains unaffected; logs must cite the expected rules.
+7. **Manage pre-existing sessions:** if the device keeps sessions opened before the edit alive, verify revocation policy and clear per operations procedure.
 
-**Không nên giải quyết bằng cách tự động đẩy mọi Deny lên đầu.** Một Deny quá rộng có thể chặn cả dịch vụ hợp lệ và làm khó chẩn đoán. Mục tiêu là cấu hình thể hiện **đúng luồng được phép**, có kiểm soát phạm vi và có chứng cứ sau thay đổi.
+**Never solve this by blindly pushing all Denies to the top.** Overbroad Denies can break legitimate services and complicate diagnostics. Aim for configuration reflecting **exact permitted flows**, scoped tightly and verified after changes.
 
-### Câu hỏi kiểm tra tình huống
+### Scenario check questions
 
-1. Rule 200 có được xét cho gói Guest → DB khi rule 100 đang Allow hay không?
-2. Nếu đổi vị trí rule 100 và 200, những luồng nào có thể thay đổi ngoài Guest → DB?
-3. Nếu không có counter trên rule 200, cần phân biệt shadowing với những nguyên nhân nào khác?
-4. Nếu một phiên Guest → DB đã tồn tại trước khi sửa rule, vì sao nó có thể chưa ngắt ngay?
-5. Cách thiết kế nào giúp giảm nguy cơ tái diễn khi nhân viên tạo thêm một Allow rộng?
+1. Is rule 200 evaluated for Guest → DB packets while rule 100 allows them?
+2. If rules 100 and 200 swap positions, which flows besides Guest → DB might change?
+3. Without counters on rule 200, what other causes besides shadowing must be ruled out?
+4. If a Guest → DB session existed before the rule edit, why might it not drop immediately?
+5. What design practices reduce recurrence when staff add new broad Allow rules?
 
-## 15. Những hiểu nhầm cần tránh
+## 15. Misconceptions to avoid
 
-| Hiểu nhầm | Vấn đề | Cách hiểu phù hợp |
+| Misconception | Issue | Accurate understanding |
 |---|---|---|
-| “Có Deny rồi nên chắc chắn bị chặn” | Rule Deny có thể bị Allow trước đó che | Kiểm tra đường xử lý, giao nhau của điều kiện và rule thực sự khớp |
-| “Firewall tự ưu tiên rule cụ thể nhất” | Không đúng với nhiều policy first-match | Xác minh hành vi thật của rule engine và vị trí rule |
-| “Luôn đặt tất cả Allow trước tất cả Deny” | Allow rộng che rule bảo vệ | Sắp theo chính sách cụ thể, kiểm soát overlap |
-| “Luôn đặt tất cả Deny trước tất cả Allow” | Deny rộng chặn cả ngoại lệ hợp lệ | Định nghĩa ranh giới/ngoại lệ và kiểm thử |
-| “Rule cuối là Deny thì đã an toàn” | Allow quá rộng phía trên có thể mở mọi luồng | Rà soát tập Allow, không chỉ default action |
-| “Counter bằng 0 thì rule thừa” | Có thể rule là dự phòng, log chưa bật hoặc traffic chưa xuất hiện | Xác minh phạm vi, lịch, giá trị bảo vệ và thử nghiệm |
-| “Đổi rule là ngắt mọi kết nối” | State tồn tại có thể tiếp tục được xử lý | Xác minh cơ chế phiên và quy trình thu hồi |
-| “Rule theo địa chỉ công khai luôn khớp sau DNAT” | Thứ tự NAT/security policy tùy nền tảng | Kiểm tra pre-/post-NAT match thực tế |
-| “Cloud security rules đều first-match” | Có cơ chế additive và ưu tiên theo số, khác nhau | Đọc ngữ nghĩa từng sản phẩm: SG, NACL, NSG, NetworkPolicy |
-| “Firewall Allow nghĩa là ứng dụng phải hoạt động” | DNS, route, host firewall, TLS và authorization vẫn ảnh hưởng | Dùng log end-to-end và xác minh từng lớp |
-| “Chỉ cần kiểm tra IPv4” | IPv6 có thể chịu bộ rule hoặc định tuyến khác | Kiểm thử cả hai giao thức khi dùng dual-stack |
+| "A Deny exists so traffic is definitely blocked" | Deny may be shadowed by a preceding Allow | Trace processing path, condition intersections, and actual matched rule |
+| "Firewalls auto-prioritize the most specific rule" | False for many first-match policies | Verify true rule-engine behavior and rule positions |
+| "Always put all Allows before all Denies" | Broad Allows shadow protective rules | Order by specific policy intent and control overlap |
+| "Always put all Denies before all Allows" | Broad Denies block legitimate exceptions | Define boundaries/exceptions explicitly and test |
+| "A trailing Deny makes the ruleset safe" | Broad Allows higher up can open everything | Audit the Allow set, not just the default action |
+| "Zero counter means redundant rule" | Rule may be a safeguard, unlogged, or awaiting infrequent traffic | Check scope, schedule, protective value, and test |
+| "Changing a rule cuts all connections" | Existing state may continue processing | Verify session handling and revocation procedures |
+| "Public-IP rules always match post-DNAT" | NAT/security policy ordering varies by platform | Verify actual pre-/post-NAT matching |
+| "All cloud security rules are first-match" | Additive and numeric-priority models differ | Read semantics per product: SG, NACL, NSG, NetworkPolicy |
+| "Firewall Allow means the app will work" | DNS, routing, host firewalls, TLS, and authz still matter | Use end-to-end logs and verify every layer |
+| "Only IPv4 needs testing" | IPv6 may have separate rules or routing | Test both stacks in dual-stack environments |
 
-## 16. Tự kiểm tra kiến thức
+## 16. Self-check questions
 
-1. Trong firewall first-match, khi một gói khớp cả rule Allow ở vị trí 10 và Deny ở vị trí 20, kết quả là gì? Điều kiện gì có thể khiến câu trả lời thay đổi trên nền tảng khác?
-2. Shadowing hoàn toàn khác overlap một phần ở điểm nào?
-3. Vì sao một rule **Deny Any → Any** đặt trên cùng trong một chain first-match khiến các rule phía dưới mất tác dụng?
-4. Explicit deny có ưu điểm vận hành gì so với implicit deny? Có bắt buộc phải dùng cả hai không?
-5. NAT thay đổi thông tin nào của gói, và điều gì phải được xác minh khi một rule chỉ định IP đích?
-6. Vì sao một kết nối TCP đang tồn tại có thể tiếp tục sau khi bổ sung rule Deny cho các kết nối mới?
-7. AWS Security Group khác AWS Network ACL thế nào về thứ tự và cách quyết định?
-8. Trong nftables, vì sao **Accept ở một base chain** không luôn đồng nghĩa gói sẽ thoát toàn bộ hệ thống lọc?
-9. Khi hit counter của một rule bằng 0, có những khả năng nào ngoài việc rule bị shadow?
-10. Để chứng minh Guest → Database được chặn bởi đúng policy, cần những thông tin và bằng chứng nào?
+1. In a first-match firewall, if a packet matches both an Allow at position 10 and a Deny at position 20, what is the outcome? What could change that answer on another platform?
+2. How does full shadowing differ from partial overlap?
+3. Why does placing **Deny Any → Any** at the top of a first-match chain disable all rules below it?
+4. What operational advantage does explicit deny offer over implicit deny? Must both always be used?
+5. Which packet fields does NAT alter, and what must be verified when a rule specifies a destination IP?
+6. Why can an existing TCP connection continue after adding a Deny rule for new connections?
+7. How do AWS Security Groups differ from AWS Network ACLs in ordering and verdict logic?
+8. In nftables, why does **Accept in one base chain** not always guarantee a packet exits the entire filtering system?
+9. When a rule's hit counter is 0, what possibilities exist besides shadowing?
+10. To prove Guest → Database is blocked by the right policy, what information and evidence are required?
 
-## 17. Ghi nhớ trọng tâm
+## 17. Key takeaways
 
-**Rule ordering quyết định kết quả khi nhiều quy tắc có thể khớp cùng một luồng.** Trong danh sách **top-down, first-match**, quy tắc khớp trước quyết định hành động; một Allow hoặc Deny đặt sai chỗ có thể làm rule phía sau bị **shadow**, tạo **overlap** khó giải thích hoặc khiến **ngoại lệ** mất hiệu lực. Tuy nhiên, không nên áp mô hình đó cho mọi nền tảng: **Security Group cộng gộp quyền**, các ACL/NSG có thể dùng **priority**, còn nftables có **chain và hook** cần xem toàn bộ ngữ cảnh.
+**Rule ordering decides outcomes whenever multiple rules can match the same flow.** In a **top-down, first-match** list, the first matching rule dictates the action; a misplaced Allow or Deny can **shadow** downstream rules, create confusing **overlaps**, or nullify **exceptions**. Never apply that single model to every platform: **Security Groups combine permissions additively**, ACLs/NSGs may use **priorities**, and nftables uses **chains and hooks** requiring full-context inspection.
 
-Để xây dựng firewall an toàn, hãy bắt đầu từ **ma trận luồng được phép**, giữ **quyền tối thiểu**, rà soát giao nhau của rule, xác nhận tương tác với **stateful inspection, NAT, zone, IPv4/IPv6 và các đường VPN/cloud**, rồi kiểm thử từ đúng điểm truy cập. **Một rule được viết đúng cú pháp chưa chắc được thực thi đúng ý định**: cần đối chiếu rule hit, session, đường đi, log và hành vi ứng dụng để chứng minh quyết định thực tế.
+To build secure firewalls, start from a **permitted flow matrix**, enforce **least privilege**, audit rule intersections, confirm interactions with **stateful inspection, NAT, zones, IPv4/IPv6, and VPN/cloud paths**, and test from exact access points. **A syntactically valid rule is not guaranteed to enforce as intended**: verify actual decisions using rule hits, sessions, paths, logs, and application behavior.

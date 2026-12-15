@@ -1,91 +1,91 @@
-# Admin action audit
+# Admin Action Audit
 
-## 1. Ghi lại việc sử dụng quyền quản trị để có thể giải thích và kiểm chứng
+## 1. Recording Administrative Permission Usage for Accountability and Verification
 
-**Admin action audit** là việc tạo và quản lý bằng chứng về các hành động quản trị: ai thực hiện, dưới danh tính và quyền nào, đối với tài nguyên nào, thay đổi điều gì, khi nào và kết quả ra sao.
+**Admin action audit** is creating and managing evidence of administrative actions: who performed them, under which identity and permissions, on which resources, what changed, when, and with what result.
 
-Trong IAM, một thao tác nhỏ trên giao diện có thể tạo tác động lớn. Thêm người vào group đặc quyền, cho phép một workload đóng vai service account hoặc thay đổi chính sách MFA đều có thể mở thêm đường truy cập. Nếu chỉ biết “có quản trị viên đăng nhập”, nhóm vận hành chưa thể giải thích ai đã thay đổi quyền và vì sao.
+In IAM, a small UI operation can produce massive impact. Adding someone to a privileged group, letting a workload impersonate a service account, or modifying MFA policies can open new access paths. Knowing only that "an administrator logged in" leaves operations unable to explain who altered permissions and why.
 
-Ví dụ, một người vận hành cấp role quản lý production cho một tài khoản khác. Audit cần giúp xác định ít nhất:
+For example, an operator grants a production management role to another account. Audits must help determine at least:
 
-- Người khởi tạo yêu cầu là ai và hệ thống đã xác thực danh tính đó như thế nào ở mức thông tin cần thiết.
-- Principal nào thực sự thực hiện thay đổi ở hệ thống đích.
-- Role nào được cấp, cho ai, trên phạm vi nào và có thời hạn không.
-- Quyết định phân quyền có cho phép thao tác hay yêu cầu bị từ chối.
-- Thay đổi đã được áp dụng, đang chờ xử lý hay thất bại.
-- Yêu cầu phê duyệt, sự cố hoặc lần nâng quyền nào liên quan nếu quy trình yêu cầu.
+- Who initiated the request and how the system authenticated that identity at the necessary level of detail.
+- Which principal actually executed the change at the target system.
+- Which role was granted, to whom, at what scope, and whether it has an expiration.
+- Whether the authorization decision allowed the operation or denied the request.
+- Whether the change was applied, is pending, or failed.
+- Which approval request, incident, or elevation event relates if workflows require it.
 
-Audit hỗ trợ truy vết trách nhiệm, điều tra sự cố và kiểm tra việc sử dụng đặc quyền. Nó không tự ngăn được thao tác trái phép; việc chặn vẫn thuộc về xác thực, phân quyền và những kiểm soát thực thi liên quan.
+Auditing supports accountability traceability, incident investigation, and checking privilege usage. It does not by itself block unauthorized operations; blocking belongs to authentication, authorization, and related enforcement controls.
 
-## 2. Audit khác log ứng dụng và access log như thế nào?
+## 2. How Does Auditing Differ from Application Logs and Access Logs?
 
-| Loại dữ liệu | Câu hỏi thường trả lời | Giới hạn nếu dùng riêng cho audit quản trị |
+| Data type | Question typically answered | Limits if used alone for admin audit |
 |---|---|---|
-| Log kỹ thuật của ứng dụng | Vì sao chương trình lỗi hoặc chạy chậm? | Có thể thiếu actor, thay đổi quyền và kết quả nghiệp vụ |
-| Access log HTTP | Request nào đi đến endpoint nào, trả mã gì? | Không luôn biết đối tượng nào bị sửa và thay đổi có thực sự hoàn tất không |
-| Audit hành động quản trị | Ai dùng quyền gì để thực hiện thay đổi nào, kết quả ra sao? | Cần thiết kế ngữ nghĩa, độ bao phủ và bảo vệ bằng chứng |
-| Cảnh báo bảo mật | Sự kiện hoặc chuỗi sự kiện nào cần xử lý? | Là kết quả phân tích; không thay thế dữ liệu audit gốc |
+| Application technical logs | Why did the program error or run slowly? | May lack actor, permission changes, and business outcome |
+| HTTP access logs | Which request hit which endpoint, returning what code? | Do not always show which object was edited or whether change truly completed |
+| Admin action audit | Who used which permissions to perform what change, with what result? | Needs semantic design, coverage, and evidence protection |
+| Security alerts | Which event or event sequence needs handling? | Are analysis outputs; do not replace raw audit data |
 
-Một dòng `POST /admin/roles 200` chưa cho biết role nào được cấp và cho principal nào. Mã HTTP thành công cũng có thể chỉ thể hiện việc nhận một yêu cầu xử lý bất đồng bộ, chưa phản ánh thay đổi đã được áp dụng tại đích.
+A line `POST /admin/roles 200` does not show which role was granted or to which principal. A success HTTP code may also indicate only acceptance of an asynchronous request, not yet reflecting changes applied at the target.
 
-Ngược lại, audit không cần chứa toàn bộ stack trace hoặc mọi byte của request. Mục tiêu là lưu bằng chứng có cấu trúc đủ để giải thích hành động, với dữ liệu nhạy cảm được giới hạn phù hợp.
+Conversely, audits do not need full stack traces or every byte of a request. The goal is structured evidence sufficient to explain the action, with sensitive data appropriately restricted.
 
-## 3. Xác định hành động nào phải được ghi nhận
+## 3. Determining Which Actions Must Be Recorded
 
-Không nên chỉ bắt đầu từ danh sách endpoint có chữ `admin`. Cần kiểm kê những khả năng làm thay đổi quyền truy cập hoặc làm suy yếu cơ chế kiểm soát.
+Do not start solely from endpoints containing `admin`. Inventory capabilities that modify access permissions or weaken control mechanisms.
 
-| Nhóm hành động | Ví dụ cần xem xét |
+| Action group | Examples to examine |
 |---|---|
-| Quản lý danh tính | Tạo, vô hiệu hóa, xóa hoặc khôi phục tài khoản |
-| Cấp và thu hồi quyền | Thêm thành viên group, gán role, sửa ACL, thay phạm vi tài nguyên |
-| Quản lý credential | Tạo khóa, reset secret, cấp chứng thư, thu hồi credential |
-| Xác thực và liên kết | Sửa MFA, trust federation, ánh xạ subject hoặc cấu hình đăng nhập |
-| Truy cập đặc quyền | Yêu cầu và kích hoạt nâng quyền, đóng vai principal, mở phiên quản trị |
-| Thay đổi điều kiện bảo vệ | Sửa chính sách thiết bị, nguồn truy cập hoặc kiểm soát phiên |
-| Quản lý audit | Tắt nguồn log, đổi nơi gửi, sửa retention hoặc quyền đọc và xóa bằng chứng |
-| Thao tác tài nguyên nhạy cảm | Export dữ liệu, thay danh tính runtime hoặc triển khai code có thể hành động với quyền cao |
+| Identity management | Creating, disabling, deleting, or restoring accounts |
+| Granting and revoking permissions | Adding group members, assigning roles, editing ACLs, changing resource scope |
+| Credential management | Creating keys, resetting secrets, issuing certificates, revoking credentials |
+| Authentication and federation | Modifying MFA, federation trusts, subject mappings, or login configs |
+| Privileged access | Requesting and activating elevation, impersonating principals, opening admin sessions |
+| Modifying protective conditions | Changing device policies, access origins, or session controls |
+| Audit management | Disabling log sources, changing destinations, editing retention, or read/delete evidence rights |
+| Sensitive resource operations | Exporting data, changing runtime identities, or deploying code able to act with high privileges |
 
-Phải xem cả thao tác thành công, bị từ chối và thất bại. Một chuỗi yêu cầu cấp quyền bị từ chối có thể là dấu hiệu cần điều tra; một yêu cầu được phép nhưng thất bại giữa chừng có thể để lại trạng thái cần đối chiếu.
+Track succeeded, denied, and failed operations alike. A series of denied permission-grant requests may signal something needing investigation; an allowed request failing mid-way may leave state needing reconciliation.
 
-Phạm vi còn gồm giao diện, API, CLI, pipeline, đường quản trị trực tiếp và công cụ khẩn cấp. Nếu chỉ ghi sự kiện ở giao diện web, một admin dùng API hoặc công cụ nền tảng có thể thay đổi trạng thái mà không đi qua nguồn audit đó.
+Scope also spans UIs, APIs, CLIs, pipelines, direct administrative paths, and emergency tools. Logging events solely in the web UI lets an admin using APIs or platform tools alter state without passing through that audit source.
 
-## 4. Một sự kiện audit cần trả lời những gì?
+## 4. What Must an Audit Event Answer?
 
-### 4.1. Định danh sự kiện và thời gian
+### 4.1. Event Identifier and Time
 
-Mỗi sự kiện nên có định danh ổn định để chống xử lý trùng ở hệ thống thu thập và phục vụ đối chiếu. Cần phân biệt ID của sự kiện với ID của yêu cầu, của thao tác dài hạn và của phiên.
+Each event should have a stable identifier to prevent duplicate processing in collection systems and aid reconciliation. Distinguish event ID from request ID, long-running operation ID, and session ID.
 
-Ghi thời điểm sự kiện xảy ra và thời điểm hệ thống thu thập tiếp nhận khi phù hợp. Dùng định dạng thời gian có múi giờ rõ ràng và quản lý đồng hồ của nguồn ghi. Log được nhận sau không nhất thiết là hành động xảy ra sau.
+Record when the event occurred and when the collector ingested it where appropriate. Use timestamp formats with explicit time zones and manage source clocks. A log received later does not necessarily reflect an action occurring later.
 
-### 4.2. Actor và principal thực thi
+### 4.2. Actor and Executing Principal
 
-**Actor** là chủ thể khởi tạo hành động theo ngữ cảnh đáng tin cậy. **Principal thực thi** là danh tính mà hệ thống đích dùng để thực hiện hoặc đánh giá thao tác.
+**Actor** is the principal initiating the action per trusted context. **Executing principal** is the identity the target system uses to perform or evaluate the operation.
 
-Khi một kỹ sư chạy công cụ, rồi công cụ dùng service account để sửa policy, audit cần nối được cả hai. Nếu là pipeline tự động, cần ghi danh tính workload cùng execution hoặc nguồn khởi chạy có thể xác minh, không tự gán một con người làm actor nếu không có bằng chứng.
+When an engineer runs a tool and the tool uses a service account to modify policies, audits must connect both. If it is an automated pipeline, record the workload identity along with verifiable execution or launch source; never attribute a human as actor without evidence.
 
-Không lấy tên người dùng từ một header tự khai để coi là actor đã xác thực. Danh tính phải đến từ ngữ cảnh xác thực hoặc chuỗi ủy quyền đã được kiểm tra. Địa chỉ IP, tên thiết bị hoặc user-agent là tín hiệu hỗ trợ, không phải bằng chứng độc lập đủ để nhận diện con người.
+Do not take a username from a self-declared header as an authenticated actor. Identity must come from verified authentication contexts or delegation chains. IP addresses, device names, or user-agents are supporting signals, not sufficient independent proof to identify a person.
 
-### 4.3. Hành động, đối tượng và phạm vi
+### 4.3. Action, Target, and Scope
 
-Dùng tên hành động nhất quán, chẳng hạn `role_binding.create`, thay vì chỉ `update`. Đối tượng cần có ID đủ ổn định để tránh nhầm khi tên hiển thị thay đổi hoặc được tái sử dụng.
+Use consistent action names, such as `role_binding.create`, rather than simply `update`. Targets need sufficiently stable IDs to avoid confusion when display names change or get reused.
 
-Phân biệt principal được cấp quyền với principal thực hiện cấp quyền. Ghi môi trường, tenant hoặc phạm vi tài nguyên khi chúng quyết định ý nghĩa của hành động. Role “operator” trong staging và role cùng tên trong production có thể mang mức rủi ro khác nhau.
+Distinguish the principal granted permissions from the principal performing the grant. Record environment, tenant, or resource scope whenever they determine an action's meaning. An "operator" role in staging and a same-named role in production can carry different risk levels.
 
-### 4.4. Cơ sở quyền và quyết định
+### 4.4. Permission Basis and Decision
 
-Khi cần, lưu tham chiếu đến grant nâng quyền, phiên quản trị, quyết định policy, phê duyệt hoặc lý do thay đổi. Có thể ghi phương thức hoặc mức xác thực theo dữ liệu hệ thống cung cấp, nhưng không ghi mã OTP, token hay dữ liệu bí mật dùng để xác thực.
+When needed, retain references to elevation grants, administrative sessions, policy decisions, approvals, or change reasons. Authentication method or level provided by the system can be logged, but never OTP codes, tokens, or authentication secrets.
 
-Một mã phê duyệt trong request chỉ là dữ liệu đầu vào cho đến khi server xác minh nó. Audit nên thể hiện quyết định đã được hệ thống kiểm tra, không chỉ sao chép tuyên bố của client.
+An approval ID in a request is merely input data until the server verifies it. Audits should reflect decisions checked by the system rather than blindly copying client claims.
 
-### 4.5. Kết quả và thay đổi thực tế
+### 4.5. Outcome and Actual Change
 
-Cần phân biệt thao tác được yêu cầu với thao tác thực sự xảy ra. Trạng thái như `denied`, `accepted`, `succeeded`, `failed` hoặc `partially_applied` phải có ý nghĩa được định nghĩa rõ trong hệ thống.
+Distinguish requested operations from operations that actually occurred. Statuses like `denied`, `accepted`, `succeeded`, `failed`, or `partially_applied` must have clearly defined meanings in the system.
 
-Nếu lưu before/after hoặc diff, chỉ ghi các trường cần thiết và đã được lọc. Với thay đổi quyền, role ID, phạm vi, thời hạn và version policy thường hữu ích hơn toàn bộ request chứa dữ liệu nhạy cảm.
+If recording before/after or diffs, log only necessary filtered fields. For permission changes, role ID, scope, duration, and policy version are typically more useful than the entire request containing sensitive data.
 
-## 5. Ví dụ sự kiện cấp role qua một công cụ quản trị
+## 5. Example of a Role-Grant Event via an Admin Tool
 
-Giả sử kỹ sư vận hành đã được phép cấp một role giới hạn cho tài khoản xử lý sự cố. Công cụ quản trị Java gửi yêu cầu đến hệ thống đích bằng service account riêng. Một sự kiện hoàn tất có thể được mô tả như sau:
+Suppose an operations engineer was authorized to grant a restricted role to an incident-response account. A Java admin tool sends a request to the target system using a dedicated service account. A completed event might be described as follows:
 
 ```json
 {
@@ -127,146 +127,146 @@ Giả sử kỹ sư vận hành đã được phép cấp một role giới hạ
 }
 ```
 
-Đây là schema và thời gian minh họa, không phải định dạng bắt buộc của một sản phẩm. Một hệ thống thực tế cần chuẩn hóa theo nguồn sự kiện và các quan hệ ủy quyền mà nó có thể xác minh.
+This is an illustrative schema and timestamp, not a mandatory product format. A real system must standardize around event sources and delegation relationships it can verify.
 
-Sự kiện trên chỉ nên được ghi là `succeeded` khi thay đổi đã được xác nhận theo hợp đồng của hệ thống đích. Nếu API chỉ xếp yêu cầu vào hàng đợi, cần ghi trạng thái nhận yêu cầu và tạo sự kiện kết quả sau đó. Không đổi nghĩa `accepted` thành `succeeded` để dashboard trông thuận tiện hơn.
+The event above should only be recorded as `succeeded` when the change is confirmed per the target system's contract. If the API only queues the request, log an accepted status and emit an outcome event afterward. Never change the meaning of `accepted` to `succeeded` to make dashboards look tidier.
 
-Nếu thao tác bị từ chối, không ghi before/after như thể role đã được cấp. Sự kiện bị từ chối vẫn cần nêu actor đã xác định được, hành động yêu cầu, đối tượng trong phạm vi được phép ghi và lý do dạng mã đã được làm sạch.
+If the operation is denied, do not log before/after as if the role were granted. Denied events still must state identified actor, requested action, target within loggable scope, and a sanitized reason code.
 
-## 6. Ghi sự kiện ở đâu để phản ánh đúng kết quả?
+## 6. Where to Log Events to Reflect Outcomes Accurately?
 
-Một luồng quản trị thường có nhiều mốc:
+An administrative flow typically has multiple milestones:
 
 ```mermaid
 sequenceDiagram
-    participant O as Chủ thể quản trị
-    participant A as API quản trị
-    participant P as Bộ đánh giá quyền
-    participant T as Hệ thống đích
-    participant L as Nơi nhận audit
-    O->>A: Yêu cầu thay đổi
-    A->>P: Kiểm tra danh tính và quyền
-    P-->>A: Cho phép hoặc từ chối
-    A->>L: Sự kiện yêu cầu và quyết định
-    alt Được phép
-        A->>T: Thực hiện thay đổi
-        T-->>A: Kết quả theo hợp đồng thao tác
-        A->>L: Sự kiện kết quả
-    else Bị từ chối
-        A-->>O: Từ chối thao tác
+    participant O as Admin Principal
+    participant A as Admin API
+    participant P as Policy Evaluator
+    participant T as Target System
+    participant L as Audit Sink
+    O->>A: Request change
+    A->>P: Check identity and permissions
+    P-->>A: Allow or deny
+    A->>L: Request and decision event
+    alt Allowed
+        A->>T: Apply change
+        T-->>A: Result per operation contract
+        A->>L: Outcome event
+    else Denied
+        A-->>O: Deny operation
     end
 ```
 
-Sơ đồ thể hiện các mốc logic, không yêu cầu mỗi lần ghi đều phải gọi đồng bộ một hệ thống log từ xa. Cơ chế lưu và chuyển tiếp cần được thiết kế theo mức rủi ro và khả năng chịu lỗi.
+The diagram illustrates logical milestones, not a mandate that every log write synchronously call a remote log system. Storage and forwarding mechanisms must match risk levels and fault tolerance.
 
-### Ghi ý định không thay thế ghi kết quả
+### Logging Intent Does Not Replace Logging Outcomes
 
-Một sự kiện `role change requested` chỉ chứng minh hệ thống ghi nhận ý định. Nếu tiến trình lỗi trước khi gọi đích, role chưa chắc đã thay đổi. Ngược lại, nếu thay đổi thành công rồi tiến trình lỗi trước khi gửi log, có thể thiếu sự kiện kết quả dù trạng thái đích đã đổi.
+A `role change requested` event only proves the system recorded intent. If the process fails before calling the target, the role may not have changed. Conversely, if the change succeeds and the process fails before sending the log, an outcome event may be missing despite target state changing.
 
-Khi thay đổi dữ liệu và tạo sự kiện có thể nằm trong cùng một transaction, một cơ chế lưu sự kiện bền vững cùng giao dịch, chẳng hạn transactional outbox phù hợp, giúp giảm khoảng trống giữa hai việc. Nếu đích là hệ thống bên ngoài, không thể mặc định một transaction cục bộ bao phủ luôn thao tác từ xa; cần ID đối chiếu, trạng thái thao tác và cơ chế xác minh kết quả.
+When data changes and event generation can reside in the same transaction, durable event persistence alongside the transaction, such as an appropriate transactional outbox, helps narrow the gap between the two. If the target is an external system, a local transaction cannot be assumed to cover the remote operation; correlation IDs, operation statuses, and outcome-verification mechanisms are required.
 
-### Retry và thao tác bất đồng bộ
+### Retries and Asynchronous Operations
 
-Gắn request hoặc operation ID giúp nối các lần thử với một ý định. Mỗi sự kiện vẫn cần ID riêng. Nếu hệ thống chuyển tiếp cùng một sự kiện nhiều lần, bên nhận có thể loại trùng theo event ID mà không làm mất những lần thử thực sự khác nhau.
+Attaching request or operation IDs links retries to one intent. Each event still needs its own ID. If the system forwards the same event multiple times, receivers can deduplicate by event ID without dropping genuinely distinct attempts.
 
-Không retry một thay đổi đặc quyền chỉ vì gửi log bị lỗi, vì lần thay đổi đầu tiên có thể đã hoàn tất. Cần biết trạng thái thực tế và khả năng xử lý lặp của thao tác trước khi thực hiện lại.
+Do not retry a privileged change merely because sending the audit log failed, as the initial change may have already completed. Know actual state and idempotency before re-executing.
 
-Với thao tác nhiều tài nguyên, phải thể hiện kết quả từng phần hoặc các sự kiện con có thể đối chiếu. Một dòng “failed” chung có thể che việc một nửa số quyền đã được cấp.
+For multi-resource operations, report partial outcomes or reconcilable child events. A generic "failed" line can hide that half the permissions were granted.
 
-## 7. Audit phải được bảo vệ khỏi chính đặc quyền đang được giám sát
+## 7. Audits Must Be Protected from the Very Privileges Being Monitored
 
-Quản trị viên có thể có quyền thay hệ thống được theo dõi. Nếu cùng người đó cũng có thể sửa hoặc xóa toàn bộ bằng chứng mà không để lại dấu vết, giá trị kiểm toán bị suy giảm.
+Administrators may hold permissions to modify monitored systems. If that same person can also alter or erase all evidence without trace, audit value degrades.
 
-Một thiết kế phù hợp thường kết hợp:
+An appropriate design typically combines:
 
-- Chuyển log sang nơi lưu trữ có quyền quản lý tách biệt phù hợp với mức rủi ro.
-- Cho nguồn ghi quyền gửi sự kiện cần thiết, không mặc định có quyền sửa hoặc xóa mọi sự kiện đã lưu.
-- Giới hạn quyền đọc, export, thay retention và quản lý nơi lưu audit.
-- Có cơ chế hạn chế sửa hoặc xóa theo thời gian lưu giữ khi hạ tầng hỗ trợ và chính sách yêu cầu.
-- Ghi nhận, cảnh báo các thay đổi đối với cấu hình audit và quyền trên kho bằng chứng.
-- Theo dõi nguồn ngừng gửi, độ trễ và khoảng trống dữ liệu.
+- Forwarding logs to storage with separated administrative rights commensurate with risk.
+- Granting writers only permissions needed to emit events, not default rights to edit or delete stored events.
+- Limiting permissions to read, export, alter retention, and manage audit stores.
+- Mechanisms restricting edits or deletions during retention periods when infrastructure supports and policy requires.
+- Recording and alerting on changes to audit configs and permissions on evidence stores.
+- Monitoring silent sources, latency, and data gaps.
 
-Lưu trữ append-only hoặc có cơ chế bảo toàn tính toàn vẹn giúp phát hiện hay hạn chế thay đổi sau khi ghi, nhưng không tự chứng minh sự kiện ban đầu là đầy đủ và đúng sự thật. Một nguồn bị chiếm quyền có thể ngừng phát hoặc tạo sự kiện sai trước khi chuyển đến kho bảo vệ.
+Append-only storage or integrity-preserving mechanisms help detect or limit post-write tampering, yet do not prove initial events were complete and truthful. A compromised source can stop emitting or forge events before forwarding to protected storage.
 
-Hash hoặc chữ ký cũng chỉ có ý nghĩa trong mô hình tin cậy cụ thể: ai giữ khóa, thành phần nào tạo dữ liệu và bằng chứng được chuyển đi khi nào. Không nên gọi một file log là “không thể giả mạo” chỉ vì có trường hash.
+Hashes or signatures are also meaningful only within a specific trust model: who holds keys, which component generates data, and when evidence is shipped. Never label a log file "tamper-proof" merely because it carries a hash field.
 
-Đối chiếu nguồn độc lập, chẳng hạn audit tại tài nguyên đích với log của công cụ quản trị, giúp tăng khả năng phát hiện sai khác. Không mặc định hai nguồn là độc lập nếu chúng cùng bị một đường quản trị kiểm soát.
+Correlating independent sources, such as target resource audits with admin tool logs, improves discrepancy detection. Never assume two sources are independent if both are controlled by one administrative path.
 
-## 8. Tránh biến audit thành nơi rò rỉ dữ liệu
+## 8. Avoiding Turning Audits into Data Leak Vectors
 
-Một log quản trị có thể rất nhạy cảm vì chứa sơ đồ quyền, thông tin tài khoản và chi tiết truy cập. Lưu nhiều hơn không luôn tạo bằng chứng tốt hơn.
+An administrative log can be highly sensitive because it contains permission maps, account details, and access specifics. Storing more does not always produce better evidence.
 
-| Dữ liệu | Hướng xử lý |
+| Data | Handling approach |
 |---|---|
-| Mật khẩu, client secret, access token, khóa riêng | Không ghi giá trị; dùng ID hoặc version phù hợp khi cần đối chiếu |
-| Secret vừa tạo hoặc reset | Ghi sự kiện tạo/reset, đối tượng và kết quả; không ghi secret mới vào before/after |
-| Policy hoặc dữ liệu cấu hình | Chỉ ghi trường, diff hoặc tham chiếu version cần thiết sau khi lọc |
-| Thông tin định danh cá nhân | Chỉ giữ mức cần cho mục đích audit, giới hạn người đọc và cách export |
-| Lý do tự do hoặc thông báo lỗi | Giới hạn kích thước, làm sạch và tránh đưa dữ liệu client thành cấu trúc log tin cậy |
-| Payload nghiệp vụ | Không sao chép toàn bộ vào audit chỉ vì request có quyền quản trị |
+| Passwords, client secrets, access tokens, private keys | Do not log values; use IDs or versions when reconciliation is needed |
+| Newly created or reset secrets | Log creation/reset event, target, and outcome; never log new secrets in before/after |
+| Policies or config data | Log only necessary fields, diffs, or version references after filtering |
+| Personally identifiable information | Keep only what audit purpose needs; limit readers and export paths |
+| Free-text reasons or error messages | Cap size, sanitize, and prevent client data from mimicking trusted log records |
+| Business payloads | Never copy full payloads into audits merely because requests carry admin rights |
 
-Ưu tiên log có cấu trúc với schema rõ. Dữ liệu do client nhập có thể chứa ký tự xuống dòng hoặc nội dung giống một bản ghi khác; hệ thống cần mã hóa và xử lý đúng để không tạo log giả qua việc ghép chuỗi.
+Prefer structured logs with clear schemas. Client-entered data can contain newlines or mimic other records; systems must encode and handle inputs properly so log spoofing via string concatenation cannot occur.
 
-Quyền đọc audit không nên mặc định đi cùng quyền vận hành ứng dụng. Một người được restart dịch vụ chưa chắc cần xem toàn bộ lịch sử truy cập của mọi người dùng. Việc tìm kiếm, export và xóa bằng chứng cũng cần được kiểm soát theo chính sách.
+Permission to read audits should not automatically accompany application operations permissions. Someone permitted to restart a service does not necessarily need to read every user's full access history. Searching, exporting, and deleting evidence also require policy-based control.
 
-Retention phải có mục đích và phạm vi rõ, gồm cả nguồn gốc, bản sao và dữ liệu đã export. Không tự đặt thời hạn cố định cho mọi loại audit và cũng không giữ vô hạn chỉ vì chưa có người chịu trách nhiệm.
+Retention must have clear purpose and scope, including originals, copies, and exported data. Do not pick arbitrary fixed periods for every audit type, nor retain indefinitely solely for lack of an owner.
 
-## 9. Từ dữ liệu audit đến phát hiện hành vi cần điều tra
+## 9. From Audit Data to Detecting Behavior Needing Investigation
 
-Audit hữu ích hơn khi có thể tìm và nối các sự kiện theo actor, principal đích, phạm vi tài nguyên và operation ID. Các dấu hiệu cần xem xét có thể gồm:
+Audits become more useful when events can be queried and correlated by actor, target principal, resource scope, and operation ID. Indicators to examine may include:
 
-- Cấp đặc quyền cao ngoài phạm vi phê duyệt hoặc không có quyết định nâng quyền hợp lệ khi policy yêu cầu.
-- Một actor vừa cấp role cho principal khác, vừa tạo credential cho principal đó.
-- Thay đổi trust để một nguồn mới có thể đóng vai danh tính production.
-- Tắt audit hoặc thay quyền xóa log ngay trước một thao tác nhạy cảm.
-- Hành động thành công sau khi grant tạm đã hết hạn theo nguồn quyền dự kiến.
-- Dùng tài khoản khẩn cấp mà không có kích hoạt tương ứng.
+- Granting high privileges outside approval scope or without valid elevation decisions when policy requires.
+- An actor both assigning a role to another principal and creating credentials for that principal.
+- Changing trusts so a new source can impersonate production identities.
+- Disabling auditing or changing log-deletion rights right before a sensitive operation.
+- Successful actions after a temporary grant expired per expected permission sources.
+- Using emergency accounts without corresponding activation.
 
-Những dấu hiệu này không tự chứng minh hành vi độc hại. Pipeline được cho phép có thể thực hiện nhiều thay đổi liên tiếp; một principal cũng có thể có quyền từ đường khác. Phải đối chiếu ngữ cảnh, quyền hiệu lực và dữ liệu nguồn trước khi kết luận.
+These indicators do not prove malicious behavior on their own. Authorized pipelines may make multiple sequential changes; a principal may also hold permissions from another path. Reconcile context, effective permissions, and source data before concluding.
 
-Một quy tắc minh họa có thể diễn đạt như sau:
+An illustrative rule might be expressed as:
 
 ```text
-Tìm một chuỗi sự kiện trong phạm vi cần giám sát:
-    actor X cấp role nhạy cảm cho principal Y
-    VÀ có sự kiện tạo credential cho Y liên quan sau đó
-    VÀ chưa tìm thấy cơ sở phê duyệt phù hợp theo policy
+Find an event sequence within monitored scope:
+    actor X grants sensitive role to principal Y
+    AND subsequent related credential-creation event for Y exists
+    AND no matching approval basis found per policy
 
-Kết quả:
-    tạo tín hiệu điều tra với event ID và operation ID
-    không đưa giá trị credential vào cảnh báo
+Result:
+    generate investigation signal with event ID and operation ID
+    do not include credential values in alert
 ```
 
-Khoảng thời gian, mức nhạy cảm và điều kiện đối chiếu cần được chọn theo hệ thống. Việc chưa tìm thấy phê duyệt có thể do thiếu log hoặc dữ liệu đến chậm, nên cảnh báo phải phản ánh mức chắc chắn thay vì biến thiếu dữ liệu thành kết luận đã có vi phạm.
+Time windows, sensitivity tiers, and correlation conditions must fit the system. Failing to find an approval may stem from missing logs or delayed data, so alerts should reflect confidence rather than turning missing data into confirmed violations.
 
-Cảnh báo cần có người hoặc quy trình tiếp nhận. Thu thập rất nhiều sự kiện nhưng không ai xử lý hành động nhạy cảm hoặc nguồn log bị mất sẽ làm giảm giá trị thực tế của audit.
+Alerts need recipients or handling workflows. Collecting massive event streams with nobody handling sensitive actions or dropped log sources diminishes practical audit value.
 
-## 10. Xử lý khi hệ thống audit gặp lỗi
+## 10. Handling Audit System Failures
 
-Cần quyết định trước thao tác nào yêu cầu bằng chứng bền vững trước khi thực hiện, thao tác nào có thể tiếp tục với buffer hoặc cơ chế chuyển tiếp có kiểm soát. Quyết định phụ thuộc tác động của thao tác và khả năng phục hồi, không nên ngầm phát sinh từ một khối `catch` bỏ qua lỗi ghi log.
+Predefine which operations require durable evidence before execution and which may continue with controlled buffering or forwarding. Decisions depend on operational impact and recoverability rather than emerging accidentally from a `catch` block ignoring log errors.
 
-Ví dụ, tạo credential quản trị mới có thể cần điều kiện audit chặt hơn một thao tác xem trạng thái ít nhạy cảm. Nếu hệ thống cho phép tiếp tục trong một điều kiện suy giảm cụ thể, phải xác định độ bền, giới hạn dung lượng, thời gian và cảnh báo cho cơ chế lưu tạm.
+For example, creating new administrative credentials may require stricter audit conditions than reading low-sensitivity status. If the system allows continuing in a specific degraded mode, define durability, buffer size limits, time bounds, and alerts for temporary storage.
 
-Không dùng bộ nhớ không bền vững rồi tuyên bố mọi hành động đều đã có bằng chứng an toàn. Nếu có mất dữ liệu, cần ghi nhận khoảng trống, truy nguồn từ các nguồn khác và báo trạng thái đúng thực tế.
+Do not use volatile memory and claim every action has safe evidence. If data loss occurs, record the gap, trace from other sources, and report actual state accurately.
 
-Nếu thay đổi tại đích đã thành công nhưng ghi audit thất bại, không báo rằng thay đổi đã bị hủy trừ khi thực sự có rollback được xác minh. Có thể phải trả trạng thái chưa xác định hoặc cần đối chiếu theo hợp đồng API. Sự thật về dữ liệu và sự thật về bằng chứng phải được xử lý riêng, không được sửa cách mô tả để che lỗi.
+If a target change succeeded yet audit logging failed, never report the change was canceled unless a verified rollback genuinely occurred. You may need to return an uncertain status or require reconciliation per API contract. Truth about data state and truth about evidence must be handled separately rather than rewriting descriptions to hide errors.
 
-## 11. Kiểm chứng độ bao phủ và chất lượng bằng chứng
+## 11. Verifying Coverage and Evidence Quality
 
-Một kế hoạch kiểm tra audit quản trị nên đi từ các loại hành động và đường truy cập đã kiểm kê. Với mỗi đường, thực hiện thao tác được phép và bị từ chối trong môi trường phù hợp, sau đó kiểm tra sự kiện thực tế.
+An admin audit test plan should work from inventoried action types and access paths. For each path, execute both permitted and denied operations in an appropriate environment, then inspect actual events.
 
-Những điều cần kiểm chứng gồm:
+Items to verify include:
 
-1. Actor, principal thực thi và principal đích không bị nhầm lẫn.
-2. Quyết định quyền và kết quả thay đổi có đúng ngữ nghĩa.
-3. Sự kiện nhận yêu cầu được phân biệt với sự kiện hoàn tất bất đồng bộ.
-4. Request, operation, session và event ID nối được qua các thành phần.
-5. Không có secret trong payload, diff, thông báo lỗi hoặc cảnh báo.
-6. Gửi lặp, nguồn lỗi và mất kết nối được xử lý có thể đối chiếu.
-7. Thay đổi qua API, CLI, pipeline và đường khẩn cấp đều được bao phủ theo phạm vi.
-8. Quyền sửa, xóa, đọc và export bằng chứng được giới hạn đúng thiết kế.
-9. Nguồn ngừng gửi hoặc cấu hình audit bị thay đổi có thể được phát hiện.
+1. Actor, executing principal, and target principal are not confused.
+2. Permission decisions and change outcomes carry accurate semantics.
+3. Request-acceptance events are distinguished from asynchronous completion events.
+4. Request, operation, session, and event IDs correlate across components.
+5. No secrets appear in payloads, diffs, error messages, or alerts.
+6. Duplicate deliveries, failing sources, and disconnects are handled reconcilably.
+7. Changes via API, CLI, pipelines, and emergency paths are covered per scope.
+8. Rights to edit, delete, read, and export evidence are bounded as designed.
+9. Silent sources or modified audit configurations can be detected.
 
-Ngoài sự kiện, có thể đối chiếu trạng thái quyền thực tế với lịch sử thay đổi. Một role binding hiện diện mà không có sự kiện tạo tương ứng có thể phản ánh nguồn chưa được bao phủ, dữ liệu lịch sử ngoài thời hạn lưu hoặc một khoảng trống cần điều tra. Không tự kết luận chắc chắn nguyên nhân trước khi kiểm tra.
+Beyond events, reconcile actual permission state against change history. A role binding present without a corresponding creation event may reflect uncovered sources, historical data past retention, or a gap needing investigation. Do not jump to conclusions on cause before inspecting.
 
-Admin action audit có giá trị khi bằng chứng nối được danh tính, quyền, thay đổi và kết quả thực tế, đồng thời được bảo vệ và có thể sử dụng để điều tra. Một hệ thống có nhiều log chưa chắc có audit đầy đủ; điều quyết định là có giải thích được việc sử dụng đặc quyền trên mọi đường truy cập thuộc phạm vi hay không.
+Admin action auditing is valuable when evidence connects identity, permissions, changes, and actual outcomes while remaining protected and usable for investigations. A system with lots of logs does not necessarily have complete auditing; the decisive test is whether privilege usage can be explained across every access path in scope.

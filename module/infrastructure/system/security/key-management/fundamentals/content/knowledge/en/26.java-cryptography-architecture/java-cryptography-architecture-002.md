@@ -1,33 +1,33 @@
-# Security provider
+# Security Provider
 
-Trong Java Cryptography Architecture (JCA), **Security provider** là thành phần cung cấp phần triển khai cụ thể cho các dịch vụ mật mã mà Java công bố qua API chuẩn. Provider có thể cung cấp thuật toán băm, chữ ký số, mã hóa, MAC, sinh khóa, trao đổi khóa, sinh số ngẫu nhiên, xử lý certificate hoặc truy cập kho khóa. Ứng dụng gọi API như Signature, Cipher, MessageDigest, KeyPairGenerator hay KeyStore; provider thực hiện thao tác mật mã ở phía dưới.
+In the Java Cryptography Architecture (JCA), a **Security provider** is the component that supplies concrete implementations for the cryptographic services Java exposes through standard APIs. A provider may supply hashing algorithms, digital signatures, encryption, MACs, key generation, key exchange, random number generation, certificate handling, or key store access. Applications call APIs such as Signature, Cipher, MessageDigest, KeyPairGenerator, or KeyStore; the provider executes the cryptographic operation underneath.
 
-Provider có thể là thành phần đi kèm JDK, thư viện mật mã bên thứ ba, adapter tới HSM hoặc provider tích hợp với dịch vụ quản lý khóa. Một provider không nhất thiết chứa tất cả thuật toán, cũng không nhất thiết lưu vật liệu khóa. Ví dụ, provider PKCS#11 có thể chuyển yêu cầu ký đến HSM, nơi private key được giữ và sử dụng trong thiết bị.
+A provider may be bundled with the JDK, a third-party cryptographic library, an adapter to an HSM, or a provider integrating with a key management service. A single provider does not necessarily contain all algorithms, nor does it necessarily store key material. For example, a PKCS#11 provider can forward signing requests to an HSM, where the private key is held and used inside the device.
 
-Bài học thuộc phạm vi **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS**, chương **Java Cryptography Architecture**. Nội dung kết nối provider với vòng đời khóa mật mã: tạo, cấp phát, lưu trữ, sử dụng, backup, xoay vòng, thu hồi và hủy; đồng thời xét mật mã đối xứng, bất đối xứng, chữ ký số, certificate/PKI, KMS/HSM, envelope encryption, kiểm soát truy cập và kiểm toán.
+This lesson falls within **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS**, chapter **Java Cryptography Architecture**. The content connects providers with the cryptographic key lifecycle: creation, provisioning, storage, usage, backup, rotation, revocation, and destruction; it also covers symmetric cryptography, asymmetric cryptography, digital signatures, certificates/PKI, KMS/HSM, envelope encryption, access control, and auditing.
 
-## 1. Vì sao JCA cần Security provider?
+## 1. Why Does JCA Need a Security Provider?
 
-Java cần hỗ trợ nhiều thuật toán và nền tảng triển khai. Một ứng dụng có thể chạy trên nhiều hệ điều hành, dùng nhiều phiên bản JDK hoặc cần kết nối đến HSM khác nhau. Nếu ứng dụng phải tự cài đặt từng thuật toán và tự giao tiếp với từng thiết bị, mã nguồn sẽ phụ thuộc chặt vào nhà cung cấp và khó thay thế.
+Java must support many algorithms and deployment platforms. An application may run on multiple operating systems, use various JDK versions, or need to connect to different HSMs. If applications had to implement each algorithm themselves and communicate directly with each device, source code would be tightly coupled to specific vendors and difficult to replace.
 
-JCA tách **API sử dụng dịch vụ mật mã** khỏi **phần triển khai dịch vụ**:
+JCA separates **the API for consuming cryptographic services** from **the service implementation**:
 
-- API chuẩn cung cấp cách gọi thống nhất cho ứng dụng.
-- Provider đăng ký các dịch vụ và thuật toán mà nó hỗ trợ.
-- JCA tìm provider phù hợp khi ứng dụng yêu cầu một dịch vụ.
-- Provider thực hiện phép toán bằng thư viện phần mềm, thiết bị phần cứng hoặc backend từ xa.
+- Standard APIs provide a uniform calling pattern for applications.
+- Providers register the services and algorithms they support.
+- JCA locates a suitable provider when an application requests a service.
+- The provider executes the operation using a software library, hardware device, or remote backend.
 
-Ví dụ, ứng dụng gọi Signature.getInstance("SHA256withRSA") để tạo đối tượng ký. JCA tìm provider có dịch vụ Signature cho thuật toán đó. Ứng dụng có thể tiếp tục dùng API initSign và sign mà không phải tự viết RSA hoặc SHA-256.
+For example, an application calls Signature.getInstance("SHA256withRSA") to create a signing object. JCA finds a provider with a Signature service for that algorithm. The application can continue using the initSign and sign APIs without writing RSA or SHA-256 itself.
 
-Tách lớp như vậy giúp ứng dụng có thể đổi backend trong nhiều trường hợp mà ít thay đổi mã nguồn. Tuy nhiên, khả năng thay thế không tuyệt đối: provider có thể khác nhau về thuật toán, tham số, key object, exportability, hiệu năng và cách xử lý lỗi.
+Such layering allows an application to swap backends in many cases with minimal code changes. However, substitutability is not absolute: providers may differ in algorithms, parameters, key objects, exportability, performance, and error handling.
 
-## 2. JCA, JCE và Security provider
+## 2. JCA, JCE, and Security Providers
 
-**JCA** là kiến trúc và tập API mật mã của Java. **Java Cryptography Extension (JCE)** bổ sung các API và chức năng như mã hóa, giải mã và quản lý khóa đối xứng; các thành phần này hiện được tích hợp trong nền tảng Java.
+**JCA** is Java's cryptographic architecture and API set. **Java Cryptography Extension (JCE)** adds APIs and capabilities such as encryption, decryption, and symmetric key management; these components are now integrated into the Java platform.
 
-Provider là lớp triển khai cho các dịch vụ trong kiến trúc đó. Một provider có thể đăng ký nhiều loại service, ví dụ:
+A provider is the implementation layer for services in that architecture. One provider can register multiple service types, for example:
 
-| Nhóm service | Engine class thường dùng | Ví dụ thuật toán hoặc chức năng |
+| Service Group | Common Engine Class | Example Algorithms or Functions |
 |---|---|---|
 | Message digest | MessageDigest | SHA-256, SHA-384 |
 | Digital signature | Signature | SHA256withRSA, SHA256withECDSA, Ed25519 |
@@ -35,23 +35,23 @@ Provider là lớp triển khai cho các dịch vụ trong kiến trúc đó. M�
 | Message authentication code | Mac | HmacSHA256 |
 | Key generation | KeyGenerator, KeyPairGenerator | AES, HmacSHA256, RSA, EC |
 | Key agreement | KeyAgreement | ECDH |
-| Random generation | SecureRandom | DRBG hoặc nguồn ngẫu nhiên của nền tảng |
+| Random generation | SecureRandom | DRBG or platform random source |
 | Key storage | KeyStore | PKCS12, JKS, PKCS11 |
 | Certificate handling | CertificateFactory, CertPathValidator | X.509, PKIX |
 
-Không phải provider nào cũng hỗ trợ tất cả các service hoặc thuật toán trên. Một provider có thể chuyên về HSM, chỉ cung cấp một số thuật toán được thiết bị hỗ trợ.
+Not every provider supports all of the services or algorithms above. A provider might specialize in HSMs and only expose a subset of algorithms supported by the device.
 
-## 3. Engine class và Service Provider Interface (SPI)
+## 3. Engine Classes and Service Provider Interface (SPI)
 
-JCA dùng mô hình **Engine Class / SPI**:
+JCA uses the **Engine Class / SPI** pattern:
 
-- Engine class là API công khai mà ứng dụng gọi, ví dụ Cipher, Signature hoặc MessageDigest.
-- SPI (Service Provider Interface) là lớp trừu tượng mà provider triển khai để cung cấp hành vi thực tế.
-- Provider đăng ký service type, tên thuật toán và lớp triển khai SPI tương ứng.
+- An engine class is the public API called by the application, such as Cipher, Signature, or MessageDigest.
+- An SPI (Service Provider Interface) is the abstract class implemented by a provider to deliver actual behavior.
+- The provider registers the service type, algorithm name, and corresponding SPI implementation class.
 
-Ví dụ về quan hệ:
+Examples of this relationship:
 
-| Engine class | SPI tương ứng |
+| Engine Class | Corresponding SPI |
 |---|---|
 | Cipher | CipherSpi |
 | Signature | SignatureSpi |
@@ -61,52 +61,52 @@ Ví dụ về quan hệ:
 | SecureRandom | SecureRandomSpi |
 | Mac | MacSpi |
 
-Ứng dụng thường không gọi SPI trực tiếp. JCA tạo engine object, điều phối lời gọi đến SPI và provider phù hợp.
+Applications do not normally call the SPI directly. JCA instantiates the engine object and dispatches calls to the appropriate SPI and provider.
 
 ~~~mermaid
 flowchart TD
-    A["Ứng dụng Java"] --> B["Engine API: Signature / Cipher / KeyStore"]
+    A["Java Application"] --> B["Engine API: Signature / Cipher / KeyStore"]
     B --> C["JCA provider selection"]
     C --> D["Provider service descriptor"]
     D --> E["SPI implementation"]
     E --> F["Software library / HSM / KMS adapter"]
 ~~~
 
-Việc phân lớp này cho phép provider thay đổi cách thực thi mà không bắt ứng dụng tự cài thuật toán. Tuy nhiên, API chuẩn không bảo đảm mọi provider có cùng hành vi ở các tính năng mở rộng hoặc cấu hình riêng.
+This layering allows providers to change execution mechanics without requiring applications to implement algorithms. However, the standard API does not guarantee identical behavior across all providers for extended features or custom configurations.
 
-## 4. Provider đăng ký service như thế nào?
+## 4. How Does a Provider Register Services?
 
-Một Provider là lớp con của java.security.Provider. Provider công bố các service mà nó hỗ trợ. Mỗi service thường có:
+A Provider is a subclass of java.security.Provider. It advertises the services it supports. Each service typically has:
 
-- **Type:** loại engine, ví dụ Signature, Cipher, MessageDigest hoặc KeyStore.
-- **Algorithm:** tên thuật toán hoặc loại dịch vụ, ví dụ SHA256withRSA hay PKCS12.
-- **Implementation class:** lớp SPI mà provider dùng để thực hiện service.
-- **Attributes:** thuộc tính bổ sung, có thể mô tả mode, padding, key size hoặc đặc điểm triển khai.
-- **Aliases:** tên thay thế được provider ánh xạ đến tên service chính.
+- **Type:** the engine category, such as Signature, Cipher, MessageDigest, or KeyStore.
+- **Algorithm:** the algorithm name or service type, such as SHA256withRSA or PKCS12.
+- **Implementation class:** the SPI class used by the provider to execute the service.
+- **Attributes:** additional properties that may describe mode, padding, key size, or implementation characteristics.
+- **Aliases:** alternative names mapped by the provider to the primary service name.
 
-Ví dụ, một provider có thể đăng ký service type Signature, algorithm SHA256withRSA. Khi ứng dụng yêu cầu Signature.getInstance("SHA256withRSA"), JCA có thể chọn service đó nếu provider được đăng ký và đáp ứng yêu cầu.
+For instance, a provider may register service type Signature with algorithm SHA256withRSA. When an application requests Signature.getInstance("SHA256withRSA"), JCA can select that service if the provider is registered and meets the requirements.
 
-Provider có thể đăng ký service qua cấu trúc thuộc tính tương thích hoặc API putService với đối tượng Provider.Service. Việc tự triển khai provider đòi hỏi hiểu SPI, quy tắc tham số, định dạng key, lỗi mật mã và yêu cầu bảo mật; không nên làm chỉ để bọc một lời gọi thư viện đơn giản.
+Providers can register services via compatible property structures or the putService API with Provider.Service objects. Writing a custom provider requires understanding SPIs, parameter rules, key formats, cryptographic failure modes, and security requirements; it should not be done merely to wrap a simple library call.
 
-## 5. Các provider thường gặp trong JDK
+## 5. Common Providers in the JDK
 
-JDK có nhiều provider được tích hợp. Danh sách cụ thể phụ thuộc phiên bản, bản phân phối, hệ điều hành và cấu hình runtime.
+The JDK includes several built-in providers. The exact list depends on the version, distribution, operating system, and runtime configuration.
 
-| Provider | Vai trò khái quát |
+| Provider | General Role |
 |---|---|
-| SUN | Cung cấp nhiều dịch vụ nền tảng như digest, signature, keystore và certificate theo phiên bản JDK. |
-| SunRsaSign | Các dịch vụ chữ ký RSA. |
-| SunEC | Các dịch vụ mật mã đường cong elliptic theo hỗ trợ của JDK. |
-| SunJCE | Nhiều dịch vụ JCE như cipher, MAC, key generator và key agreement. |
-| SunJSSE | Các dịch vụ TLS/SSL của Java Secure Socket Extension. |
-| SunPKCS11 | Cầu nối tới thiết bị hoặc token mật mã qua thư viện PKCS#11. |
-| SunMSCAPI | Tích hợp với Windows CryptoAPI/CNG tùy phiên bản và nền tảng. |
+| SUN | Provides core services such as digests, signatures, keystores, and certificates depending on the JDK version. |
+| SunRsaSign | RSA signature services. |
+| SunEC | Elliptic curve cryptography services as supported by the JDK. |
+| SunJCE | Many JCE services such as ciphers, MACs, key generators, and key agreement. |
+| SunJSSE | TLS/SSL services of the Java Secure Socket Extension. |
+| SunPKCS11 | Bridge to cryptographic devices or tokens via a PKCS#11 library. |
+| SunMSCAPI | Integration with Windows CryptoAPI/CNG depending on version and platform. |
 
-Tên và tập dịch vụ có thể thay đổi giữa các bản JDK. Không nên viết ứng dụng dựa trên giả định rằng một provider cụ thể luôn có mặt hoặc luôn cung cấp một thuật toán. Hãy kiểm tra runtime mục tiêu và tài liệu của JDK đang triển khai.
+Provider names and service sets can change across JDK releases. Applications should not be written under the assumption that a specific provider is always present or always supplies a given algorithm. Check the target runtime and documentation of the deployed JDK.
 
-## 6. Liệt kê provider và service khả dụng
+## 6. Listing Available Providers and Services
 
-Ứng dụng hoặc công cụ vận hành có thể xem provider đã đăng ký:
+Applications or operational tools can inspect registered providers:
 
 ~~~java
 import java.security.Provider;
@@ -119,7 +119,7 @@ for (Provider provider : Security.getProviders()) {
 }
 ~~~
 
-Để liệt kê các service của một provider:
+To list the services of a specific provider:
 
 ~~~java
 Provider provider = Security.getProvider("SunJCE");
@@ -134,7 +134,7 @@ if (provider != null) {
 }
 ~~~
 
-Có thể truy vấn tập thuật toán được runtime công bố cho một loại service:
+You can query the set of algorithms advertised by the runtime for a given service type:
 
 ~~~java
 for (String algorithm : Security.getAlgorithms("Cipher")) {
@@ -142,21 +142,21 @@ for (String algorithm : Security.getAlgorithms("Cipher")) {
 }
 ~~~
 
-Kết quả liệt kê chỉ cho biết runtime/provider công bố service. Nó chưa chứng minh thuật toán hoạt động với mọi key type, key size, mode, padding hoặc cấu hình bảo mật. Cần chạy kiểm thử chức năng trên đúng môi trường triển khai.
+Listing results only indicate that the runtime/provider advertises the service. They do not prove the algorithm works with every key type, key size, mode, padding, or security configuration. Functional tests must be run on the exact deployment environment.
 
-## 7. JCA chọn provider như thế nào?
+## 7. How Does JCA Select a Provider?
 
-Khi ứng dụng gọi:
+When an application calls:
 
 ~~~java
 Signature signature = Signature.getInstance("SHA256withRSA");
 ~~~
 
-JCA tìm provider có service tương ứng trong danh sách provider đã đăng ký và áp dụng quy tắc lựa chọn của runtime. Thứ tự provider thường có ảnh hưởng, nhưng lựa chọn thực tế còn có thể chịu tác động bởi cấu hình ưu tiên và khả năng tương thích của service với tham số hoặc key object.
+JCA searches for a provider with the matching service in the list of registered providers and applies the runtime's selection rules. Provider order usually matters, though actual selection can also be influenced by priority settings and service compatibility with parameters or key objects.
 
-Nếu không chỉ định provider, ứng dụng giao việc lựa chọn cho JCA. Đây là cách phù hợp khi muốn dùng implementation mặc định được runtime hỗ trợ và không cần phụ thuộc nhà cung cấp cụ thể.
+If no provider is specified, the application delegates selection to JCA. This is appropriate when using the default runtime-supported implementation without depending on a specific vendor.
 
-Khi yêu cầu một provider cụ thể:
+When requesting a specific provider:
 
 ~~~java
 Provider provider = Security.getProvider("SunRsaSign");
@@ -168,32 +168,32 @@ Signature signature =
         Signature.getInstance("SHA256withRSA", provider);
 ~~~
 
-Chỉ định provider giúp hành vi rõ ràng hơn, nhưng làm ứng dụng phụ thuộc provider đó. Nếu provider không có trên môi trường khác, không hỗ trợ key object hoặc không hỗ trợ thuật toán, thao tác sẽ thất bại. Không tự động fallback sang provider khác khi chính sách yêu cầu một implementation cụ thể; nếu có fallback, phải xác định rõ danh sách được phép và audit quyết định.
+Specifying a provider makes behavior more explicit, but ties the application to that provider. If the provider is absent in another environment, does not support the key object, or does not support the algorithm, the operation fails. Do not automatically fall back to another provider when policy mandates a specific implementation; if fallback exists, clearly define the allowlist and audit the decision.
 
-## 8. Không đồng nhất thứ tự provider với bảo đảm thuật toán
+## 8. Do Not Equate Provider Order with Algorithm Guarantees
 
-Provider được đăng ký theo thứ tự ưu tiên. Có thể xem danh sách bằng Security.getProviders(). Một số runtime còn có cấu hình ưu tiên service/provider riêng, nên không nên dựa vào giả định “provider đứng đầu luôn được dùng”.
+Providers are registered in priority order. The list can be viewed with Security.getProviders(). Some runtimes also have service/provider preference configurations, so you should not rely on the assumption that "the first provider is always used."
 
-Các yếu tố có thể ảnh hưởng lựa chọn:
+Factors that can influence selection:
 
-- Provider đã đăng ký và vị trí của nó.
-- Service type và algorithm được yêu cầu.
-- Key class, key parameters và khả năng hỗ trợ của provider.
-- Các thuộc tính hoặc cấu hình ưu tiên của runtime.
-- Ràng buộc bảo mật của thuật toán và giao thức.
+- Registered providers and their positions.
+- Requested service type and algorithm.
+- Key class, key parameters, and provider support.
+- Runtime preference properties or configurations.
+- Algorithm and protocol security constraints.
 
-Để vận hành ổn định, hãy kiểm tra provider thực tế sau khi tạo engine object:
+For stable operations, verify the actual provider after creating an engine object:
 
 ~~~java
 Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
 System.out.println("Selected provider: " + cipher.getProvider().getName());
 ~~~
 
-Kết quả cần được xác minh trong đúng JDK, container, OS và cấu hình production. Đừng dựa vào thứ tự quan sát được trên máy phát triển.
+Results should be verified in the exact JDK, container, OS, and production configuration. Do not rely on the order observed on a developer workstation.
 
-## 9. Đăng ký provider động
+## 9. Dynamic Provider Registration
 
-Có thể thêm provider trong lúc ứng dụng khởi động bằng Security.addProvider hoặc Security.insertProviderAt:
+Providers can be added at application startup using Security.addProvider or Security.insertProviderAt:
 
 ~~~java
 import java.security.Provider;
@@ -210,31 +210,31 @@ if (position == -1) {
 }
 ~~~
 
-loadTrustedVendorProvider() trong ví dụ là hàm giả định của ứng dụng để nạp provider từ package đã được kiểm soát. Không nạp provider từ URL hoặc thư mục mà người dùng không tin cậy có thể ghi.
+loadTrustedVendorProvider() in the example is a hypothetical application method that loads a provider from a controlled package. Do not load providers from URLs or directories writable by untrusted users.
 
-Security.addProvider thường thêm provider vào cuối danh sách và trả về vị trí đăng ký; nếu provider cùng tên đã tồn tại, kết quả có thể là -1. Security.insertProviderAt(provider, position) cho phép yêu cầu vị trí 1-based; kết quả âm cho biết không thêm được.
+Security.addProvider typically appends the provider to the end of the list and returns its registered position; if a provider with the same name already exists, the result may be -1. Security.insertProviderAt(provider, position) allows requesting a 1-based position; a negative return indicates it was not added.
 
-Provider list là trạng thái bảo mật dùng chung trong JVM. Thay đổi lúc runtime có thể ảnh hưởng các luồng và thư viện khác. Nên đăng ký provider một lần trong giai đoạn khởi tạo, trước khi ứng dụng tạo các engine object quan trọng.
+The provider list is JVM-wide shared security state. Modifying it at runtime can affect other threads and libraries. Providers should be registered once during startup initialization, before the application creates critical engine objects.
 
-## 10. Gỡ provider và rủi ro thay đổi cấu hình runtime
+## 10. Removing Providers and Risks of Runtime Configuration Changes
 
-Security.removeProvider(name) gỡ provider khỏi danh sách đã đăng ký. Hành động này không nhất thiết làm mất hiệu lực các engine object đã được tạo trước đó, nhưng có thể ảnh hưởng các lần tra cứu service mới.
+Security.removeProvider(name) removes a provider from the registered list. This does not necessarily invalidate previously created engine objects, but it can affect subsequent service lookups.
 
-Không nên thêm/gỡ provider theo từng request. Việc thay đổi provider list trong khi hệ thống đang chạy có thể tạo hành vi không nhất quán giữa các luồng. Hãy quản lý provider như một phần cấu hình khởi động và kiểm soát thay đổi như thay đổi bảo mật.
+Do not add or remove providers per request. Mutating the provider list while the system is running can produce inconsistent behavior across threads. Manage providers as part of startup configuration and control changes as security changes.
 
-Một số rủi ro:
+Risks include:
 
-- Thư viện khác có thể đang phụ thuộc provider hoặc thứ tự provider hiện tại.
-- Một provider mới có thể chiếm ưu tiên và thay implementation mà ứng dụng không dự kiến.
-- Provider không tương thích có thể làm lỗi khởi động hoặc thao tác mật mã.
-- Gỡ provider có thể khiến service không còn được tìm thấy.
-- Thay đổi không được audit khiến khó điều tra khác biệt giữa các môi trường.
+- Other libraries may depend on the current providers or provider order.
+- A new provider may take precedence and change implementations unexpectedly.
+- An incompatible provider may cause startup or cryptographic failures.
+- Removing a provider may cause required services to become unavailable.
+- Unaudited changes make it difficult to investigate differences across environments.
 
-Chỉ người quản trị cấu hình runtime hoặc thành phần bootstrap tin cậy mới nên được quyền thay đổi provider list.
+Only runtime configuration administrators or trusted bootstrap components should be authorized to modify the provider list.
 
-## 11. Đăng ký provider tĩnh qua java.security
+## 11. Static Provider Registration via java.security
 
-Provider có thể được khai báo trong file cấu hình bảo mật java.security của JDK. Các dòng cấu hình thường có dạng:
+Providers can be declared in the JDK's java.security configuration file. Configuration lines typically look like:
 
 ~~~properties
 security.provider.1=ProviderClassOne
@@ -242,15 +242,15 @@ security.provider.2=ProviderClassTwo
 security.provider.3=ProviderClassThree
 ~~~
 
-Mỗi dòng chỉ định lớp provider và có thể có tham số cấu hình theo tài liệu provider. Thứ tự đánh số thường xác định thứ tự ưu tiên ban đầu. Đường dẫn file và cơ chế nạp cấu hình phụ thuộc JDK, runtime image và cách triển khai.
+Each line specifies a provider class and may include configuration parameters per the provider's documentation. Numbering order usually determines initial priority. File paths and loading mechanisms depend on the JDK, runtime image, and deployment method.
 
-Không sửa trực tiếp file java.security của JDK dùng chung một cách tùy tiện. Nên quản lý cấu hình qua image/runtime configuration có version, review, kiểm thử và rollback. Một thay đổi provider có thể tác động nhiều ứng dụng cùng dùng JVM.
+Do not arbitrarily edit a shared JDK's java.security file directly. Manage configuration via versioned, reviewed, tested, and rollback-capable image/runtime configurations. A provider change can impact multiple applications sharing the same JVM.
 
-Với một số runtime, có thể bổ sung hoặc thay thế security properties bằng cơ chế cấu hình JVM được hỗ trợ. Cần đọc tài liệu của đúng bản JDK; không sao chép tham số cấu hình từ một phiên bản khác mà không kiểm tra.
+With some runtimes, security properties can be supplemented or overridden via supported JVM configuration mechanisms. Consult the documentation for the exact JDK version; do not copy configuration parameters from another version without verification.
 
-## 12. Chỉ định provider cho từng thao tác
+## 12. Specifying a Provider per Operation
 
-Hầu hết engine class JCA có overload cho phép chọn provider bằng tên hoặc đối tượng provider:
+Most JCA engine classes have overloads allowing you to specify a provider by name or Provider object:
 
 ~~~java
 import java.security.MessageDigest;
@@ -267,20 +267,20 @@ MessageDigest digest = MessageDigest.getInstance("SHA-256", provider);
 Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding", provider);
 ~~~
 
-Chỉ định provider ở từng thao tác hữu ích khi:
+Specifying a provider per operation is useful when:
 
-- Một thuật toán phải chạy trong provider đã được phê duyệt.
-- Key object được tạo bởi HSM/provider cụ thể.
-- Cần tránh phụ thuộc vào thay đổi thứ tự provider.
-- Hệ thống cần đo lường và audit implementation được sử dụng.
+- An algorithm must execute inside an approved provider.
+- Key objects were created by a specific HSM/provider.
+- You need to avoid dependence on provider order changes.
+- The system needs to measure and audit which implementation is used.
 
-Tuy nhiên, chỉ định provider không tự chứng minh provider được cấu hình an toàn, được chứng nhận hoặc đang chạy trong chế độ mong muốn. Phải xác minh phiên bản, nguồn gốc binary, cấu hình, security policy và trạng thái backend.
+However, specifying a provider does not by itself prove the provider is securely configured, certified, or running in the desired mode. You must verify its version, binary provenance, configuration, security policy, and backend state.
 
-## 13. Ví dụ dùng provider cho ký số
+## 13. Example: Using a Provider for Digital Signing
 
-Ứng dụng có thể chọn provider tường minh cho thao tác ký và xác minh:
+An application can explicitly select a provider for signing and verification operations:
 
-Ví dụ giả định biến provider, privateKey và publicKey đã được lấy từ cấu hình/provider và KeyStore phù hợp; chúng không phải biến toàn cục do JCA tự tạo.
+The example assumes the variables provider, privateKey, and publicKey have been obtained from appropriate configuration/providers and a KeyStore; they are not global variables created automatically by JCA.
 
 ~~~java
 import java.security.PrivateKey;
@@ -305,32 +305,32 @@ if (!valid) {
 }
 ~~~
 
-Ví dụ giả định provider hỗ trợ thuật toán và key type tương ứng. Nếu private key là HSM-backed, provider phải hỗ trợ key object đó và thực hiện ký trong HSM. Không lấy private key dạng rõ ra khỏi thiết bị chỉ để dùng một provider phần mềm khác.
+The example assumes the provider supports the corresponding algorithm and key type. If the private key is HSM-backed, the provider must support that key object and perform signing inside the HSM. Do not extract plaintext private keys from the device merely to use another software provider.
 
-Trong thực tế, chữ ký cần định dạng thông điệp, thuật toán, tham số và encoding thống nhất giữa bên ký và bên xác minh. Với RSA, cần xác định padding/profile (ví dụ RSA-PSS hay PKCS#1 v1.5) theo giao thức; với ECDSA, cần thống nhất cách mã hóa chữ ký.
+In practice, signing requires consistent message formatting, algorithm, parameters, and encoding between signer and verifier. For RSA, specify padding/profile (e.g., RSA-PSS or PKCS#1 v1.5) per the protocol; for ECDSA, agree on signature encoding.
 
-## 14. Thuật toán và transformation
+## 14. Algorithms and Transformations
 
-Tên thuật toán được yêu cầu phải phù hợp với engine class:
+The requested algorithm name must match the engine class:
 
-| Engine | Ví dụ tên | Ý nghĩa |
+| Engine | Example Name | Meaning |
 |---|---|---|
-| MessageDigest | SHA-256 | Hàm băm. |
-| Signature | SHA256withRSA, Ed25519 | Chữ ký số. |
-| Cipher | AES/GCM/NoPadding | Thuật toán, mode và padding. |
+| MessageDigest | SHA-256 | Hash function. |
+| Signature | SHA256withRSA, Ed25519 | Digital signature. |
+| Cipher | AES/GCM/NoPadding | Algorithm, mode, and padding. |
 | Mac | HmacSHA256 | Message authentication code. |
-| KeyGenerator | AES | Sinh khóa đối xứng. |
-| KeyPairGenerator | RSA, EC, Ed25519 | Sinh cặp khóa bất đối xứng. |
-| KeyAgreement | ECDH | Thỏa thuận bí mật chung. |
-| SecureRandom | DRBG hoặc tên được runtime hỗ trợ | Sinh số ngẫu nhiên mật mã. |
+| KeyGenerator | AES | Symmetric key generation. |
+| KeyPairGenerator | RSA, EC, Ed25519 | Asymmetric key pair generation. |
+| KeyAgreement | ECDH | Shared secret agreement. |
+| SecureRandom | DRBG or runtime-supported name | Cryptographic random number generation. |
 
-Với Cipher, transformation thường có dạng algorithm/mode/padding. Chỉ ghi AES có thể để provider chọn mode/padding mặc định; điều đó làm cấu hình kém rõ ràng. Với dữ liệu mới, cần chọn mode được phê duyệt, ví dụ AES-GCM với nonce duy nhất theo key và quản lý authentication tag đúng cách.
+For Cipher, transformations typically have the form algorithm/mode/padding. Specifying only AES may leave the provider to choose a default mode/padding, making the configuration ambiguous. For new data, choose an approved mode, such as AES-GCM with per-key unique nonces and proper authentication tag handling.
 
-Tên thuật toán và alias có thể khác giữa provider. Không tự tạo alias hoặc giả định tên rút gọn tương đương với transformation đầy đủ. Kiểm tra tài liệu provider và chạy kiểm thử trên runtime thực tế.
+Algorithm names and aliases can vary across providers. Do not invent aliases or assume a short name is equivalent to a full transformation. Check provider documentation and run tests on the actual runtime.
 
-## 15. Kiểm tra provider có hỗ trợ thuật toán không
+## 15. Checking Whether a Provider Supports an Algorithm
 
-Có thể truy vấn service trực tiếp:
+Services can be queried directly:
 
 ~~~java
 Provider provider = Security.getProvider("SunJCE");
@@ -346,34 +346,34 @@ if (service == null) {
 }
 ~~~
 
-Việc getService trả về service chỉ là bước kiểm tra khả dụng sơ bộ. Provider vẫn có thể từ chối key size, mode, padding, parameter hoặc key object cụ thể khi khởi tạo và thực hiện.
+getService returning a service is only a preliminary availability check. A provider can still reject a specific key size, mode, padding, parameter, or key object during initialization and execution.
 
-Một quy trình kiểm tra tốt gồm:
+A thorough verification process includes:
 
-1. Xác nhận provider và phiên bản đã cài đặt.
-2. Kiểm tra service type và algorithm.
-3. Tạo engine object.
-4. Khởi tạo với key và parameters dự kiến.
-5. Chạy vector kiểm thử hoặc dữ liệu thử đã biết kết quả.
-6. Kiểm tra output, lỗi, hiệu năng và audit.
+1. Confirming the installed provider and version.
+2. Checking the service type and algorithm.
+3. Creating the engine object.
+4. Initializing with the expected key and parameters.
+5. Running test vectors or known-answer test data.
+6. Verifying outputs, errors, performance, and audit logs.
 
-## 16. Key object và provider compatibility
+## 16. Key Objects and Provider Compatibility
 
-Một PrivateKey, PublicKey hoặc SecretKey là đối tượng Java có thể chứa vật liệu khóa hoặc chỉ là handle đến backend. Provider có thể tạo key object riêng, và không phải provider nào cũng hiểu mọi key object.
+A PrivateKey, PublicKey, or SecretKey is a Java object that may hold key material or simply act as a handle to a backend. A provider can create its own key objects, and not every provider understands every key object.
 
-Các điểm cần chú ý:
+Key points to keep in mind:
 
-- getEncoded() có thể trả về null đối với khóa không exportable.
-- Key object HSM thường phụ thuộc provider và phiên/token.
-- Provider ký cần hỗ trợ loại key object hoặc giao diện tương ứng.
-- Chuyển key bytes giữa provider có thể làm mất thuộc tính non-exportable hoặc policy.
-- Một key object có thể không dùng được sau khi session/token bị đóng hoặc thiết bị mất kết nối.
+- getEncoded() may return null for non-exportable keys.
+- HSM key objects often depend on the provider and session/token.
+- The signing provider must support the key object type or its corresponding interface.
+- Converting key bytes across providers can lose non-exportable attributes or policies.
+- A key object may become unusable after a session/token closes or the device disconnects.
 
-Không nên chuyển key object giữa provider bằng cách export private key nếu mục tiêu thiết kế là giữ khóa trong HSM. Hãy chọn provider có thể thao tác trực tiếp với key object hoặc dùng cơ chế tích hợp được nhà cung cấp hỗ trợ.
+Do not transfer key objects across providers by exporting private keys if the design goal is to keep keys inside an HSM. Choose a provider that can operate directly on the key object or use a vendor-supported integration mechanism.
 
-## 17. Provider và sinh khóa
+## 17. Providers and Key Generation
 
-Provider cũng cung cấp dịch vụ sinh khóa. Ví dụ:
+Providers also supply key generation services. For example:
 
 ~~~java
 import java.security.KeyPair;
@@ -391,15 +391,15 @@ aes.init(256, new SecureRandom());
 SecretKey dataKey = aes.generateKey();
 ~~~
 
-Ví dụ minh họa lựa chọn provider cho RSA và AES; key size phải phù hợp với policy, provider và JDK. Khi sinh khóa trong HSM, cần dùng provider/parameter được thiết bị hỗ trợ để khóa được tạo bên trong HSM. Không tạo khóa trong heap rồi import vào HSM nếu mục tiêu là bảo đảm private key chưa từng rời vùng bảo vệ.
+The example illustrates provider selection for RSA and AES; key sizes must conform to policy, provider, and JDK. When generating keys in an HSM, use the provider/parameters supported by the device so keys are generated inside the HSM. Do not generate keys in the heap and then import them into the HSM if the goal is to ensure the private key never left the protection boundary.
 
-Nguồn ngẫu nhiên cũng là thành phần quan trọng. Provider có thể cung cấp SecureRandom riêng hoặc dựa vào nguồn entropy của hệ điều hành. Không tự tạo random bằng java.util.Random cho mục đích mật mã.
+The randomness source is also critical. Providers may supply their own SecureRandom or rely on the operating system's entropy source. Never generate random values using java.util.Random for cryptographic purposes.
 
-## 18. Provider cho KeyStore và HSM qua PKCS#11
+## 18. Providers for KeyStore and HSM via PKCS#11
 
-PKCS#11 là giao diện phổ biến để ứng dụng sử dụng token mật mã và HSM. SunPKCS11 là provider cầu nối của một số JDK, chuyển các lời gọi JCA đến thư viện PKCS#11 của nhà cung cấp thiết bị.
+PKCS#11 is a common interface for applications to use cryptographic tokens and HSMs. SunPKCS11 is a bridge provider in several JDKs that translates JCA calls to a device vendor's PKCS#11 library.
 
-Một file cấu hình minh họa:
+An illustrative configuration file:
 
 ~~~text
 name = OrganizationHSM
@@ -407,7 +407,7 @@ library = /opt/vendor/lib/libpkcs11.so
 slotListIndex = 0
 ~~~
 
-Ứng dụng có thể cấu hình provider trong quá trình khởi động:
+An application can configure the provider during startup:
 
 ~~~java
 import java.security.KeyStore;
@@ -431,200 +431,200 @@ try {
 }
 ~~~
 
-Đường dẫn thư viện, slot, PIN, login role, thuật toán và quyền truy cập phải theo tài liệu HSM thực tế. Provider.configure trả về provider đã được cấu hình; không dùng đối tượng provider gốc chưa cấu hình để gọi service PKCS#11.
+Library path, slot, PIN, login role, algorithms, and access permissions must follow actual HSM documentation. Provider.configure returns a configured provider; do not use the unconfigured base provider object to invoke PKCS#11 services.
 
-Với token/HSM, load(null, pin) thường mở phiên hoặc đăng nhập token; nó không có nghĩa tạo một file keystore rỗng. store và thao tác xóa/backup có semantics phụ thuộc provider và thiết bị.
+With tokens/HSMs, load(null, pin) typically opens a session or logs in to the token; it does not mean creating an empty keystore file. Store, deletion, and backup semantics depend on the provider and device.
 
-## 19. Provider phần mềm, HSM và KMS
+## 19. Software Providers, HSMs, and KMS
 
-Provider có thể kết nối đến nhiều loại backend:
+Providers can connect to several types of backends:
 
-| Loại provider | Nơi thực hiện thao tác | Đặc điểm |
+| Provider Type | Where Operations Execute | Characteristics |
 |---|---|---|
-| Software provider | Trong tiến trình hoặc thư viện native | Thường nhanh và dễ triển khai; key material có thể nằm trong bộ nhớ ứng dụng. |
-| PKCS#11 provider | Token hoặc HSM | Có thể giữ khóa trong phần cứng và thực hiện ký/mã hóa trong thiết bị. |
-| KMS provider/adapter | Dịch vụ quản lý khóa qua API | Có thể dùng IAM, policy, versioning, audit và thao tác từ xa. |
-| OS-backed provider | Kho khóa hệ điều hành hoặc phần cứng nền tảng | Tích hợp với user/device identity và cơ chế bảo vệ của OS. |
+| Software provider | In-process or native library | Usually fast and easy to deploy; key material may reside in application memory. |
+| PKCS#11 provider | Token or HSM | Can retain keys in hardware and perform signing/encryption inside the device. |
+| KMS provider/adapter | Key management service over API | Can leverage IAM, policies, versioning, auditing, and remote operations. |
+| OS-backed provider | Operating system keystore or platform hardware | Integrates with user/device identity and OS protection mechanisms. |
 
-Một adapter KMS có thể biểu diễn key object bằng handle và gửi operation đến dịch vụ. Điều này không tự động có nghĩa API JCA hỗ trợ mọi tính năng KMS, như context, tenant binding, rotation hay asynchronous operation. Phải xác minh adapter cụ thể.
+A KMS adapter may represent a key object as a handle and send operations to the service. This does not automatically mean the JCA API supports every KMS feature, such as context, tenant binding, rotation, or asynchronous operations. Verify the specific adapter.
 
-Độ trễ và lỗi mạng cũng ảnh hưởng thao tác mật mã khi provider gọi dịch vụ từ xa. Ứng dụng cần timeout, retry có giới hạn, xử lý idempotency nếu API hỗ trợ và quan sát được lỗi backend. Không retry vô hạn các thao tác có thể tạo tác dụng phụ hoặc tiêu thụ quota.
+Network latency and failures also affect cryptographic operations when a provider calls a remote service. Applications need timeouts, bounded retries, idempotency handling if supported by the API, and observability of backend errors. Do not retry operations indefinitely when doing so can cause side effects or exhaust quotas.
 
-## 20. Provider và FIPS
+## 20. Providers and FIPS
 
-Một provider có thể được thiết kế để sử dụng một cryptographic module đã được đánh giá theo FIPS 140, nhưng chỉ cài provider có tên hoặc quảng cáo “FIPS” không đủ để kết luận ứng dụng đang vận hành trong chế độ tuân thủ.
+A provider may be designed to use a cryptographic module evaluated under FIPS 140, but simply installing a provider named or advertised as "FIPS" is not sufficient to conclude that the application is operating in a compliant mode.
 
-Khi có yêu cầu FIPS, cần xác minh:
+When FIPS is required, verify:
 
-- Module mật mã cụ thể có chứng nhận hợp lệ và đúng phiên bản.
-- Phiên bản binary, firmware, hệ điều hành và môi trường vận hành nằm trong phạm vi được chứng nhận.
-- Provider được cấu hình đúng theo security policy của module.
-- Thuật toán, mode, key size và thao tác đang dùng nằm trong phạm vi được phép.
-- Key generation, random, import/export và key storage tuân thủ ranh giới module.
-- Ứng dụng không vô tình fallback sang provider hoặc thuật toán ngoài phạm vi.
-- Có bằng chứng cấu hình, log, kiểm thử và quy trình vận hành.
+- The specific cryptographic module holds a valid certification for the exact version.
+- Binary versions, firmware, operating system, and operating environment fall within the certified scope.
+- The provider is configured properly according to the module's security policy.
+- Algorithms, modes, key sizes, and operations in use are within the approved scope.
+- Key generation, random generation, import/export, and key storage respect the module boundary.
+- The application does not inadvertently fall back to an out-of-scope provider or algorithm.
+- Configuration evidence, logs, tests, and operational procedures are in place.
 
-FIPS là thuộc tính của cryptographic module trong cấu hình và môi trường được xác định; không phải thuộc tính tự động của toàn bộ ứng dụng Java hoặc mọi thuật toán mà provider công bố.
+FIPS is a property of a cryptographic module in a defined configuration and environment; it is not an automatic property of the entire Java application or every algorithm advertised by a provider.
 
-## 21. Provider order, thuật toán bị hạn chế và security properties
+## 21. Provider Order, Restricted Algorithms, and Security Properties
 
-JDK có các security properties để điều chỉnh provider và hạn chế thuật toán trong một số ngữ cảnh. Ví dụ:
+The JDK provides security properties to adjust providers and restrict algorithms in certain contexts. For example:
 
-- jdk.tls.disabledAlgorithms giới hạn thuật toán trong TLS.
-- jdk.certpath.disabledAlgorithms giới hạn thuật toán trong quá trình xác minh đường dẫn certificate.
-- jdk.jar.disabledAlgorithms giới hạn thuật toán trong xác minh chữ ký JAR.
-- Các thuộc tính provider trong java.security xác định provider được nạp và thứ tự ban đầu.
+- jdk.tls.disabledAlgorithms restricts algorithms in TLS.
+- jdk.certpath.disabledAlgorithms restricts algorithms during certificate path validation.
+- jdk.jar.disabledAlgorithms restricts algorithms during JAR signature verification.
+- Provider properties in java.security determine loaded providers and initial order.
 
-Các thuộc tính này có phạm vi khác nhau; một thuật toán bị chặn trong TLS không có nghĩa mọi lời gọi JCA trực tiếp đều tự động bị chặn trong cùng cách. Cần đọc tài liệu đúng phiên bản JDK và kiểm tra từng lớp sử dụng.
+These properties have different scopes; an algorithm blocked in TLS does not mean every direct JCA call is automatically blocked in the same manner. Consult documentation for the exact JDK version and test each usage layer.
 
-Không tắt kiểm tra thuật toán yếu chỉ để làm cho kết nối hoặc chữ ký cũ hoạt động. Nếu cần tương thích dữ liệu legacy, hãy cô lập phạm vi, đánh giá rủi ro, đặt thời hạn chuyển đổi và có phê duyệt.
+Do not disable weak-algorithm checks just to make legacy connections or signatures work. If legacy data compatibility is necessary, isolate the scope, assess the risk, set a migration deadline, and obtain approval.
 
-## 22. Tích hợp provider trong ứng dụng: quy trình khởi động
+## 22. Integrating Providers in an Application: Startup Flow
 
-Một quy trình bootstrap có thể gồm:
+A bootstrap flow may include:
 
-1. Đọc cấu hình provider từ nguồn được quản lý.
-2. Xác minh package, phiên bản, chữ ký phân phối và đường dẫn thư viện native.
-3. Nạp provider cần thiết và kiểm tra tên/phiên bản.
-4. Đăng ký provider theo thứ tự đã phê duyệt.
-5. Kiểm tra các service và thuật toán bắt buộc.
-6. Khởi tạo HSM/KMS session hoặc kiểm tra kết nối backend.
-7. Chạy self-test/known-answer test phù hợp với tài liệu provider.
-8. Ghi audit cấu hình provider và kết quả kiểm tra.
-9. Chỉ sau khi kiểm tra thành công mới cho phép workload nhận traffic.
+1. Reading provider configuration from a managed source.
+2. Verifying package, version, distribution signature, and native library path.
+3. Loading required providers and checking names/versions.
+4. Registering providers in the approved order.
+5. Checking required services and algorithms.
+6. Initializing HSM/KMS sessions or testing backend connectivity.
+7. Running self-tests/known-answer tests per provider documentation.
+8. Auditing provider configuration and check results.
+9. Allowing workloads to receive traffic only after checks pass.
 
 ~~~mermaid
 flowchart TD
-    A["Khởi động JVM"] --> B["Nạp cấu hình provider tin cậy"]
-    B --> C["Đăng ký provider"]
-    C --> D["Kiểm tra service/algorithm"]
-    D --> E["Kiểm tra key và backend"]
-    E --> F{"Health checks đạt?"}
-    F -- "Có" --> G["Cho phép workload hoạt động"]
-    F -- "Không" --> H["Fail startup hoặc trạng thái degraded theo policy"]
+    A["JVM Startup"] --> B["Load trusted provider config"]
+    B --> C["Register providers"]
+    C --> D["Check services/algorithms"]
+    D --> E["Check keys and backend"]
+    E --> F{"Health checks pass?"}
+    F -- "Yes" --> G["Allow workload traffic"]
+    F -- "No" --> H["Fail startup or degraded state per policy"]
 ~~~
 
-Không log PIN, password hoặc key material trong bootstrap. Nếu HSM không sẵn sàng, quyết định fail startup hay cho chạy degraded phải dựa trên mức độ quan trọng của thao tác mật mã; không tự động chuyển sang phần mềm nếu điều đó vi phạm policy.
+Do not log PINs, passwords, or key material during bootstrap. If an HSM is unavailable, deciding whether to fail startup or run in degraded mode must be based on the criticality of the cryptographic operations; never silently fall back to software if doing so violates policy.
 
-## 23. Provider và vòng đời khóa mật mã
+## 23. Providers and the Cryptographic Key Lifecycle
 
-Provider có thể tham gia nhiều giai đoạn:
+Providers can participate in multiple stages:
 
-| Giai đoạn vòng đời | Dịch vụ/provider có thể tham gia | Điều cần kiểm soát |
+| Lifecycle Stage | Services/Providers Involved | Controls Needed |
 |---|---|---|
-| Tạo khóa | KeyGenerator, KeyPairGenerator, SecureRandom | Entropy, thuật toán, key size, nơi sinh khóa và exportability. |
-| Cấp phát | KeyStore, provider HSM/KMS | Alias/key ID, owner, purpose, certificate và policy. |
-| Lưu trữ | KeyStore, PKCS#11, KMS adapter | Bảo vệ key material, access control, backup và metadata. |
-| Sử dụng | Cipher, Signature, Mac, KeyAgreement | Đúng operation, key version, tham số và tenant context. |
-| Backup/restore | Provider-specific KeyStore/HSM/KMS API | Backup domain, quorum, wrapped package, restore test và audit. |
-| Xoay vòng | Sinh key mới, lưu version mới, cập nhật certificate | Giữ khả năng đọc dữ liệu cũ, rewrap/re-encrypt và rollout. |
-| Thu hồi | Certificate/PKI service, KMS policy | Revoke certificate, disable key hoặc ngăn operation theo policy. |
-| Hủy | KeyStore/provider/HSM/KMS destruction API | Xử lý mọi bản sao, pending deletion, recovery path và bằng chứng. |
+| Key generation | KeyGenerator, KeyPairGenerator, SecureRandom | Entropy, algorithm, key size, generation location, and exportability. |
+| Provisioning | KeyStore, HSM/KMS providers | Alias/key ID, owner, purpose, certificate, and policy. |
+| Storage | KeyStore, PKCS#11, KMS adapter | Key material protection, access control, backup, and metadata. |
+| Usage | Cipher, Signature, Mac, KeyAgreement | Correct operation, key version, parameters, and tenant context. |
+| Backup/restore | Provider-specific KeyStore/HSM/KMS API | Backup domain, quorum, wrapped package, restore testing, and audit. |
+| Rotation | Generate new key, store new version, update certificate | Preserve readability of old data, rewrap/re-encrypt, and rollout. |
+| Revocation | Certificate/PKI service, KMS policy | Revoke certificate, disable key, or block operations per policy. |
+| Destruction | KeyStore/provider/HSM/KMS destruction API | Handle all copies, pending deletion, recovery paths, and evidence. |
 
-Không phải mọi engine class đều quản lý lifecycle. Ví dụ, Signature thực hiện ký/xác minh nhưng không tự thu hồi certificate hoặc hủy private key. Cần phối hợp provider với hệ thống PKI, KMS/HSM và quy trình vận hành.
+Not every engine class manages lifecycle. For example, Signature performs signing/verification but does not automatically revoke certificates or destroy private keys. Providers must be coordinated with PKI, KMS/HSM systems, and operational procedures.
 
-## 24. Kiểm thử provider trước khi đưa vào production
+## 24. Testing Providers Before Production
 
-Không chỉ kiểm tra rằng getInstance không ném exception. Hãy xác minh hành vi trên đúng môi trường:
+Do not merely check that getInstance does not throw an exception. Verify behavior in the exact environment:
 
-| Nhóm kiểm thử | Nội dung |
+| Test Group | Content |
 |---|---|
-| Availability | Provider có được nạp và đăng ký đúng không? |
-| Algorithm support | Các service/algorithm cần thiết có sẵn không? |
-| Known-answer test | Digest, MAC, cipher hoặc signature có kết quả đúng với vector kiểm thử không? |
-| Key compatibility | Provider có dùng được key object từ KeyStore/HSM không? |
-| Parameter handling | Nonce, IV, tag length, padding, curve và key size có đúng không? |
-| Negative cases | Key sai, parameter sai, quyền thiếu hoặc certificate không hợp lệ có bị từ chối không? |
-| HSM/KMS failure | Mất thiết bị, timeout, network partition và quota được xử lý thế nào? |
-| Performance | Latency, throughput và concurrency đáp ứng mục tiêu không? |
-| Rotation/DR | Khóa mới, key version cũ, backup và restore hoạt động ra sao? |
-| Audit | Principal, provider, key ID, operation và kết quả có được ghi nhận không? |
+| Availability | Are providers loaded and registered properly? |
+| Algorithm support | Are the required services/algorithms available? |
+| Known-answer tests | Do digests, MACs, ciphers, or signatures produce expected results against test vectors? |
+| Key compatibility | Can the provider use key objects from KeyStore/HSM? |
+| Parameter handling | Are nonces, IVs, tag lengths, padding, curves, and key sizes handled properly? |
+| Negative cases | Are wrong keys, wrong parameters, missing permissions, or invalid certificates rejected? |
+| HSM/KMS failure | How are device loss, timeouts, network partitions, and quotas handled? |
+| Performance | Do latency, throughput, and concurrency meet targets? |
+| Rotation/DR | How do new keys, old key versions, backups, and restores behave? |
+| Audit | Are principal, provider, key ID, operation, and outcome recorded? |
 
-Không tự chạy phép toán với khóa production chỉ để kiểm tra provider. Dùng khóa thử, dữ liệu thử và môi trường phù hợp; kiểm thử HSM/KMS phải theo quy trình của tổ chức.
+Do not run test operations with production keys just to verify a provider. Use test keys, test data, and appropriate environments; HSM/KMS testing must follow organizational procedures.
 
-## 25. Bảo mật khi cài đặt và vận hành provider
+## 25. Security When Installing and Operating Providers
 
-Provider là mã thực thi có quyền tham gia các thao tác mật mã nhạy cảm. Nếu provider bị thay bằng phiên bản độc hại, nó có thể ghi lại dữ liệu, key bytes, password hoặc kết quả operation tùy vị trí tích hợp.
+A provider is executable code authorized to participate in sensitive cryptographic operations. If a provider is replaced with a malicious version, it can capture data, key bytes, passwords, or operation results depending on where it integrates.
 
-Các nguyên tắc cần áp dụng:
+Principles to apply:
 
-- Chỉ cài provider từ nhà cung cấp hoặc nguồn phát hành được phê duyệt.
-- Kiểm tra chữ ký package, checksum từ kênh tin cậy và phiên bản.
-- Quản lý dependency và native library như thành phần bảo mật quan trọng.
-- Giới hạn quyền ghi thư mục chứa provider và thư viện PKCS#11.
-- Không tải provider từ vị trí người dùng có thể sửa.
-- Ghi nhận provider name, version, source và cấu hình trong inventory.
-- Kiểm soát thay đổi provider list và thứ tự ưu tiên qua review.
-- Cập nhật bảo mật theo thông báo của nhà cung cấp, kiểm thử tương thích trước rollout.
-- Không ghi secret, PIN hoặc vật liệu khóa vào log của ứng dụng hay provider.
+- Only install providers from approved vendors or release sources.
+- Verify package signatures, checksums from trusted channels, and versions.
+- Manage dependencies and native libraries as critical security components.
+- Restrict write permissions on directories holding providers and PKCS#11 libraries.
+- Never load providers from user-writable locations.
+- Record provider name, version, source, and configuration in inventory.
+- Control changes to the provider list and preference order through review.
+- Apply security updates per vendor advisories and test compatibility before rollout.
+- Never write secrets, PINs, or key material to application or provider logs.
 
-Nếu dùng provider bên thứ ba, cần đánh giá cả thư viện Java lẫn native code mà nó nạp. Một provider wrapper an toàn không thể bù cho thư viện native hoặc firmware không đáng tin cậy.
+When using a third-party provider, evaluate both the Java library and any native code it loads. A secure Java wrapper cannot compensate for an untrusted native library or firmware.
 
-## 26. Khi nào nên chỉ định provider và khi nào nên để JCA lựa chọn?
+## 26. When to Specify a Provider vs. Letting JCA Choose
 
-| Tình huống | Cách tiếp cận phù hợp |
+| Situation | Appropriate Approach |
 |---|---|
-| Ứng dụng thông thường, không phụ thuộc implementation cụ thể | Để JCA lựa chọn provider theo cấu hình runtime đã được kiểm soát. |
-| Private key nằm trong HSM cụ thể | Chọn provider HSM đã cấu hình và xác minh key compatibility. |
-| Có yêu cầu compliance gắn với module được đánh giá | Chỉ định provider/module được phê duyệt và xác minh cấu hình vận hành. |
-| Cần tương thích nhiều JDK/OS | Tránh hardcode provider name nếu không cần; kiểm thử service trên từng runtime. |
-| Debug sự khác biệt giữa môi trường | Ghi nhận provider thực tế và so sánh service/configuration. |
-| Có fallback provider | Chỉ cho phép danh sách provider được phê duyệt, định nghĩa điều kiện fallback và audit. |
+| Standard application with no implementation-specific dependency | Let JCA choose the provider according to a controlled runtime configuration. |
+| Private key resides in a specific HSM | Select the configured HSM provider and verify key compatibility. |
+| Compliance requirement tied to an evaluated module | Specify the approved provider/module and verify operational configuration. |
+| Compatibility needed across multiple JDKs/OSes | Avoid hardcoding provider names unnecessarily; test services on each runtime. |
+| Debugging differences across environments | Log the actual provider and compare service/configuration. |
+| Fallback provider exists | Allow only an approved list of providers, define fallback conditions, and audit. |
 
-Mục tiêu là chọn implementation có chủ đích. Không nên ép một provider cụ thể chỉ vì tên của nó quen thuộc, cũng không nên fallback tự do khi chính sách yêu cầu thao tác phải diễn ra trong HSM.
+The goal is intentional implementation selection. Do not force a specific provider merely because its name is familiar, and do not fall back freely when policy requires operations to execute inside an HSM.
 
-## 27. Những lỗi thường gặp
+## 27. Common Mistakes
 
-- Nghĩ JCA là một thuật toán hoặc một provider duy nhất.
-- Cho rằng provider nào cũng hỗ trợ cùng thuật toán và tham số.
-- Giả định provider đầu tiên luôn được chọn trong mọi trường hợp.
-- Chỉ kiểm tra getInstance mà không thử khởi tạo và thực hiện operation.
-- Thêm provider không tin cậy hoặc từ thư mục có quyền ghi rộng.
-- Thay provider order giữa lúc ứng dụng đang xử lý request.
-- Chỉ định provider HSM nhưng key object lại được tạo bởi provider khác không tương thích.
-- Gọi getEncoded() và cố xuất private key non-exportable.
-- Tự động fallback sang software provider khi HSM lỗi dù policy không cho phép.
-- Cho rằng provider có nhãn FIPS đồng nghĩa ứng dụng đang tuân thủ FIPS.
-- Không kiểm tra version, native library và firmware của provider.
-- Không kiểm tra các security properties giới hạn thuật toán.
-- Dùng transformation mơ hồ như AES thay vì mode/padding được xác định rõ.
-- Không audit provider thực tế, key ID và operation.
+- Thinking JCA is a single algorithm or a single provider.
+- Assuming every provider supports the same algorithms and parameters.
+- Assuming the first provider is always chosen in every scenario.
+- Checking only getInstance without testing initialization and execution.
+- Adding untrusted providers or loading them from broadly writable directories.
+- Changing provider order while the application is serving requests.
+- Specifying an HSM provider while the key object was created by an incompatible provider.
+- Calling getEncoded() and attempting to export a non-exportable private key.
+- Automatically falling back to a software provider when an HSM fails despite policy prohibiting it.
+- Assuming a provider labeled FIPS means the application is FIPS-compliant.
+- Failing to verify provider version, native library, and firmware.
+- Failing to inspect security properties restricting algorithms.
+- Using ambiguous transformations such as AES instead of an explicitly defined mode/padding.
+- Failing to audit the actual provider, key ID, and operation.
 
-## 28. Ví dụ thực tế: chọn provider cho dịch vụ ký
+## 28. Practical Example: Choosing a Provider for a Signing Service
 
-Một dịch vụ ký tài liệu dùng private key được giữ trong HSM. Đội phát triển cần bảo đảm thao tác ký luôn chạy qua HSM:
+A document signing service uses a private key stored in an HSM. The development team must ensure signing operations always run through the HSM:
 
-1. Chọn HSM và provider PKCS#11 đã được phê duyệt.
-2. Cài native library từ package đã xác minh và khóa quyền ghi.
-3. Cấu hình slot/token, login role và policy theo tài liệu nhà cung cấp.
-4. Khởi tạo provider trong bootstrap và kiểm tra service Signature cần dùng.
-5. Lấy key handle/entry từ HSM key store bằng alias hoặc key ID đã kiểm kê.
-6. Tạo Signature với provider HSM tường minh.
-7. Ký dữ liệu thử và xác minh bằng public key/certificate tương ứng.
-8. Kiểm tra audit HSM ghi đúng principal, key ID và operation.
-9. Đặt chính sách khi HSM mất kết nối: từ chối ký hoặc chuyển sang chế độ degraded đã phê duyệt; không âm thầm ký bằng private key phần mềm khác.
-10. Diễn tập rotation, backup/restore và thu hồi quyền truy cập.
+1. Select an approved HSM and PKCS#11 provider.
+2. Install the native library from a verified package and lock down write permissions.
+3. Configure slot/token, login role, and policies per vendor documentation.
+4. Initialize the provider during bootstrap and verify the required Signature service.
+5. Retrieve the key handle/entry from the HSM key store using an inventoried alias or key ID.
+6. Create Signature with the explicit HSM provider.
+7. Sign test data and verify with the corresponding public key/certificate.
+8. Verify that HSM audit logs record the correct principal, key ID, and operation.
+9. Define policy when the HSM disconnects: reject signing or switch to an approved degraded mode; never silently sign with another software private key.
+10. Rehearse rotation, backup/restore, and access revocation.
 
-Trong mô hình này, provider là cầu nối giữa Java API và HSM. Bảo mật cuối cùng còn phụ thuộc policy HSM, bảo vệ PIN, IAM, firmware, backup domain, quy trình quản trị và kiểm toán.
+In this model, the provider is the bridge between the Java API and the HSM. Ultimate security still depends on HSM policy, PIN protection, IAM, firmware, backup domain, governance procedures, and auditing.
 
-## 29. Checklist Security provider
+## 29. Security Provider Checklist
 
-Trước khi triển khai provider trong production, hãy xác nhận:
+Before deploying a provider to production, confirm:
 
-- [ ] Đã hiểu service type, algorithm và engine class mà ứng dụng cần.
-- [ ] Đã xác định provider name, version, nguồn phát hành và backend thực tế.
-- [ ] Đã xác minh provider hỗ trợ đúng thuật toán, key type và parameters.
-- [ ] Đã quyết định rõ để JCA chọn hay chỉ định provider tường minh.
-- [ ] Đã kiểm tra provider order và security properties trên đúng runtime.
-- [ ] Đã đăng ký provider ở bootstrap và kiểm soát thay đổi toàn JVM.
-- [ ] Package Java và native library được xác minh nguồn gốc và quyền truy cập.
-- [ ] Key object tương thích với provider; không export key trái policy.
-- [ ] HSM/KMS session, PIN, IAM và timeout được quản lý an toàn.
-- [ ] Có known-answer test và negative test cho operation cần dùng.
-- [ ] Đã kiểm tra hiệu năng, lỗi backend, quota và failover.
-- [ ] Có chính sách fallback rõ ràng; không bypass HSM ngoài ý muốn.
-- [ ] Đã xác minh ranh giới module nếu có yêu cầu FIPS.
-- [ ] Có audit provider, key ID/version, principal, operation và kết quả.
-- [ ] Có kế hoạch cập nhật provider, rollback và diễn tập DR.
+- [ ] You understand the service type, algorithm, and engine class required by the application.
+- [ ] You have identified the provider name, version, release source, and actual backend.
+- [ ] You have verified that the provider supports the exact algorithm, key type, and parameters.
+- [ ] You have explicitly decided whether JCA selects the provider or the application specifies it.
+- [ ] You have checked provider order and security properties on the exact runtime.
+- [ ] Providers are registered at bootstrap and JVM-wide changes are controlled.
+- [ ] Java packages and native libraries are verified for provenance and access permissions.
+- [ ] Key objects are compatible with the provider; keys are not exported against policy.
+- [ ] HSM/KMS sessions, PINs, IAM, and timeouts are managed securely.
+- [ ] Known-answer tests and negative tests exist for required operations.
+- [ ] Performance, backend failures, quotas, and failover have been tested.
+- [ ] Fallback policy is explicit; no unintended HSM bypasses occur.
+- [ ] Module boundaries are verified if FIPS is required.
+- [ ] Provider, key ID/version, principal, operation, and outcome are audited.
+- [ ] Plans exist for provider updates, rollback, and DR drills.
 
-Security provider là lớp triển khai giúp JCA kết nối API mật mã với phần mềm, hệ điều hành, HSM hoặc KMS. Khi chọn provider, cần xác minh service thực tế, khả năng tương thích key, cấu hình bảo mật và backend. Kết hợp lựa chọn provider có chủ đích với quản lý vòng đời khóa, phân quyền và audit sẽ giúp ứng dụng Java sử dụng mật mã nhất quán và kiểm soát được rủi ro vận hành.
+The Security provider is the implementation layer that enables JCA to connect cryptographic APIs to software, operating systems, HSMs, or KMS. When selecting a provider, verify actual services, key compatibility, security configuration, and backends. Combining intentional provider selection with key lifecycle management, authorization, and auditing helps Java applications use cryptography consistently and control operational risk.

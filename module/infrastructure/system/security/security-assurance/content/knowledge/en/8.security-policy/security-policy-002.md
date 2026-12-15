@@ -1,256 +1,256 @@
-# Chính sách kiểm soát truy cập trong security assurance
+# Access Control Policy in Security Assurance
 
-Một hệ thống quản lý đơn hàng có đăng nhập, dùng HTTPS và đặt API sau gateway. Tuy nhiên, người dùng A vẫn đọc được đơn hàng của người dùng B bằng cách thay mã đơn trong URL. Ở hệ thống khác, một nhân viên đã chuyển bộ phận nhưng còn quyền quản trị cơ sở dữ liệu. Cả hai tình huống cho thấy **đã xác thực danh tính** chưa đồng nghĩa với **quyền truy cập đã được kiểm soát theo yêu cầu bảo mật**.
+An order management system has login, uses HTTPS, and places its API behind a gateway. Yet user A can still read user B's orders simply by changing the order ID in the URL. In another system, an employee transferred departments but still retains database administrator privileges. Both cases show that **authenticating an identity** does not mean **access is controlled according to security requirements**.
 
-**Chính sách kiểm soát truy cập (access control policy)** là tập hợp những quy tắc quản trị xác định **ai hoặc thực thể nào được phép thực hiện hành động gì, trên tài nguyên nào, trong điều kiện nào, ai phê duyệt, ai thực thi và việc tuân thủ được kiểm chứng ra sao**. Chính sách tạo ra cơ sở thống nhất để các nhóm phát triển, bảo mật, vận hành, chủ sở hữu dữ liệu và kiểm toán viên thiết kế cũng như đánh giá cơ chế phân quyền.
+An **access control policy** is a set of governance rules defining **who or which entity is permitted to perform which actions, on which resources, under what conditions, who approves, who enforces, and how compliance is verified**. Policy creates a shared foundation for development, security, operations, data owners, and auditors to design and evaluate authorization mechanisms.
 
-Trong module `SECURITY_SECURITY_ASSURANCE`, chính sách kiểm soát truy cập được kết nối với **rủi ro → mục tiêu bảo mật → yêu cầu → security controls → kiểm thử/audit → bằng chứng → phát hiện và khắc phục → đánh giá lại liên tục**. Một chính sách viết hay chỉ là điểm bắt đầu: security assurance cần chứng minh những quy tắc ấy **được triển khai và hoạt động** trong phạm vi, phiên bản và thời gian được đánh giá.
+In the `SECURITY_SECURITY_ASSURANCE` module, the access control policy connects to **risks → security objectives → requirements → security controls → testing/audit → evidence → findings and remediation → continuous reassessment**. A well-written policy is only the starting point: security assurance must prove those rules **are implemented and operating** within the assessed scope, version, and timeframe.
 
-> **Nguyên tắc:** Không tin một quyền chỉ vì có tên vai trò đẹp, một tài khoản đã đăng nhập hoặc một cấu hình “enabled”. Phải xác định **nguồn của quyền, phạm vi hiệu lực, điều kiện sử dụng, thời hạn, người chịu trách nhiệm và bằng chứng kiểm chứng**.
+> **Principle:** Never trust a permission just because a role has a reassuring name, an account is logged in, or a setting says "enabled." You must establish **the source of the permission, effective scope, usage conditions, expiration, accountable owner, and verification evidence**.
 
-## 1. Phân biệt policy, standard, procedure và implementation
+## 1. Distinguishing Policy, Standard, Procedure, and Implementation
 
-Một lỗi thường gặp là gọi bất kỳ cấu hình IAM hoặc đoạn mã phân quyền nào là “chính sách”. Trong quản trị bảo mật, các lớp tài liệu và cơ chế có mục đích khác nhau.
+A common mistake is calling any IAM configuration or authorization code snippet a "policy." In security governance, each layer of documentation and mechanism serves a distinct purpose.
 
-| Thành phần | Trả lời câu hỏi | Ví dụ |
+| Component | Question Answered | Example |
 |---|---|---|
-| **Security policy (chính sách)** | Tổ chức bắt buộc bảo vệ điều gì và theo nguyên tắc nào? | “Quyền truy cập dữ liệu khách hàng phải được cấp theo nhu cầu công việc và được rà soát định kỳ.” |
-| **Standard / baseline (tiêu chuẩn nội bộ)** | Tiêu chí kỹ thuật hoặc mức tối thiểu bắt buộc là gì? | “Tài khoản quản trị production phải dùng phương thức xác thực mạnh theo chuẩn nội bộ.” |
-| **Procedure / workflow (quy trình)** | Ai yêu cầu, phê duyệt, thực hiện, thu hồi và lưu hồ sơ bằng cách nào? | Quy trình cấp quyền qua ticket, người duyệt, thời hạn và bước đối soát |
-| **Guideline (hướng dẫn)** | Nên triển khai theo cách nào trong những bối cảnh phù hợp? | Hướng dẫn dùng RBAC/ABAC và viết test cho từng quyền |
-| **Technical control / enforcement** | Hệ thống thực sự cho phép hay chặn truy cập như thế nào? | IAM policy, Spring Security, kiểm tra quyền ở service, database row-level security |
-| **Assurance evidence (bằng chứng)** | Có căn cứ gì để kết luận policy được triển khai và vận hành đúng? | Kết quả kiểm thử, access review, cấu hình, log, approval và hồ sơ khắc phục |
+| **Security policy** | What must the organization protect and under what principles? | "Access to customer data must be granted based on job need and reviewed periodically." |
+| **Standard / baseline** | What are the mandatory technical criteria or minimum bars? | "Production administrative accounts must use strong authentication per internal standard." |
+| **Procedure / workflow** | Who requests, approves, provisions, revokes, and records access, and how? | Access request workflow via ticket, approver, expiration, and reconciliation step |
+| **Guideline** | How should it be implemented in appropriate contexts? | Guidance on using RBAC/ABAC and writing tests for each permission |
+| **Technical control / enforcement** | How does the system actually allow or block access? | IAM policy, Spring Security, service-layer permission checks, database row-level security |
+| **Assurance evidence** | What basis supports concluding the policy is properly implemented and operating? | Test results, access reviews, configurations, logs, approvals, and remediation records |
 
-Policy tạo tiêu chí; standard và procedure giúp chuyển tiêu chí thành việc có thể thực hiện; technical control thi hành; assurance kiểm tra việc thi hành. **Một chính sách được phê duyệt không tự chứng minh control hoạt động hiệu quả.**
+Policy sets the criteria; standards and procedures turn criteria into actionable work; technical controls enforce; assurance verifies enforcement. **An approved policy does not by itself prove controls operate effectively.**
 
-Ví dụ, quy định “nhân viên nghỉ việc phải được thu hồi quyền” là một cam kết quản trị. Để đánh giá, phải biết **ngày hiệu lực chấm dứt**, **tập tài khoản thuộc phạm vi**, **hệ thống nào cần thu hồi**, **mốc hoàn tất** và **bằng chứng đối chiếu**. Nếu thiếu những yếu tố đó, auditor khó kiểm tra quy định có thực sự được tuân thủ.
+For example, the rule "departing employees must have access revoked" is a governance commitment. To evaluate it, you must know the **effective termination date**, **in-scope accounts**, **which systems require revocation**, **completion SLA**, and **reconciliation evidence**. Without those elements, an auditor cannot verify whether the rule is actually followed.
 
-## 2. Mục tiêu và phạm vi chính sách
+## 2. Policy Objectives and Scope
 
-Chính sách phải phục vụ các mục tiêu bảo mật cụ thể:
+The policy must serve concrete security objectives:
 
-- **Confidentiality (bí mật):** chỉ chủ thể có quyền mới xem dữ liệu.
-- **Integrity (toàn vẹn):** chỉ chủ thể có quyền mới tạo, sửa, xóa hoặc phê duyệt thay đổi.
-- **Availability (sẵn sàng):** quyền vận hành và cơ chế từ chối không tạo rủi ro gián đoạn không kiểm soát; có thủ tục truy cập khẩn cấp phù hợp.
-- **Authenticity (xác thực):** quyền gắn với danh tính/ngữ cảnh được xác minh từ nguồn tin cậy.
-- **Accountability (truy trách nhiệm):** hành động nhạy cảm có khả năng liên hệ tới chủ thể và được ghi nhận với biện pháp bảo vệ phù hợp.
+- **Confidentiality:** only authorized subjects can view data.
+- **Integrity:** only authorized subjects can create, modify, delete, or approve changes.
+- **Availability:** operational permissions and denial mechanisms do not introduce uncontrolled outage risks; appropriate emergency access procedures exist.
+- **Authenticity:** permissions bind to identities and contexts verified from trusted sources.
+- **Accountability:** sensitive actions can be attributed to a subject and recorded with appropriate protections.
 
-### Phạm vi nên bao gồm những gì?
+### What Should Scope Cover?
 
-Một chính sách chỉ nêu “tài khoản nhân viên” có thể bỏ sót những điểm yếu quan trọng. Phạm vi nên xác định:
+A policy mentioning only "employee accounts" will miss critical weaknesses. Scope should define:
 
-| Đối tượng | Minh họa | Câu hỏi quản trị |
+| Target | Illustration | Governance Question |
 |---|---|---|
-| **Human identities** | Nhân viên, nhà thầu, người dùng, quản trị viên | Ai cấp/thu hồi quyền và xác minh danh tính? |
-| **Machine identities** | Service account, workload identity, CI/CD runner, API client | Ai sở hữu, khóa/token sống bao lâu, được phép gọi đâu? |
-| **Resources** | API, database, file, object storage, dashboard, secret | Ai là data/system owner, phân loại nhạy cảm thế nào? |
-| **Actions** | Read, create, update, delete, export, approve, grant/revoke, deploy | Có hành động nào đòi phê duyệt hoặc hai người kiểm soát? |
-| **Environments** | Development, testing, staging, production | Quyền production có được tách biệt và hạn chế hơn không? |
-| **Boundaries** | Tenant, mạng, tổ chức, đối tác, service, data residency | Quyền có được thực thi ở mọi đường truy cập không? |
-| **Lifecycle** | Onboarding, đổi việc, nâng quyền tạm thời, nghỉ việc, xoay khóa | Quyền được thay đổi và thu hồi theo sự kiện nào? |
+| **Human identities** | Employees, contractors, users, administrators | Who grants/revokes access and verifies identity? |
+| **Machine identities** | Service accounts, workload identities, CI/CD runners, API clients | Who owns them, how long do keys/tokens live, what can they call? |
+| **Resources** | APIs, databases, files, object storage, dashboards, secrets | Who is the data/system owner, and how is sensitivity classified? |
+| **Actions** | Read, create, update, delete, export, approve, grant/revoke, deploy | Which actions require approval or dual control? |
+| **Environments** | Development, testing, staging, production | Is production access separated and more strictly restricted? |
+| **Boundaries** | Tenant, network, organization, partner, service, data residency | Is authorization enforced across every access path? |
+| **Lifecycle** | Onboarding, role change, temporary elevation, offboarding, key rotation | Which events trigger permission changes and revocation? |
 
-Cần quy định **chính sách áp dụng ở hệ thống nào**, ngoại lệ nào được cho phép theo thẩm quyền, cách xử lý tài khoản bên thứ ba, và mức bảo vệ phù hợp phân loại dữ liệu. Đừng suy diễn phạm vi chỉ từ việc mọi ứng dụng cùng sử dụng một IdP.
+Specify **which systems the policy applies to**, which exceptions are permitted under proper authority, how third-party accounts are handled, and protection levels matched to data classification. Do not infer scope merely because all applications share an IdP.
 
-## 3. Bốn yếu tố quyết định quyền truy cập
+## 3. Four Elements of an Access Decision
 
-Một quyết định truy cập có thể mô hình hóa thành:
+An access decision can be modeled as:
 
 ```text
 decision = authorize(subject, action, resource, context, policy)
 ```
 
-Trong đó:
+Where:
 
-1. **Subject (chủ thể):** người dùng hoặc workload đã được định danh và xác thực, cùng thuộc tính đáng tin như nhóm, vai trò, tenant.
-2. **Action (hành động):** đọc, sửa, xóa, phê duyệt, tạo export, thay quyền hoặc truy cập secret.
-3. **Resource (tài nguyên):** bản ghi, đơn hàng, file, kho dữ liệu, endpoint, dự án hoặc môi trường triển khai.
-4. **Context (ngữ cảnh):** thời điểm, mức xác thực, trạng thái tài khoản, nguồn truy cập, môi trường, quan hệ sở hữu và tình huống khẩn cấp.
+1. **Subject:** an identified and authenticated user or workload, along with trusted attributes such as groups, roles, and tenant.
+2. **Action:** read, modify, delete, approve, generate export, change permissions, or access secrets.
+3. **Resource:** record, order, file, data store, endpoint, project, or deployment environment.
+4. **Context:** time, authentication strength, account status, access origin, environment, ownership relationship, and emergency state.
 
-**Authentication** trả lời “chủ thể là ai theo những chứng cứ nào?”. **Authorization** trả lời “chủ thể đã xác thực có được thực hiện hành động này trên tài nguyên này không?”. **Accounting/audit** ghi những quyết định và hành động quan trọng để điều tra, review và kiểm chứng.
+**Authentication** answers "who is the subject based on what proof?" **Authorization** answers "is the authenticated subject allowed to perform this action on this resource?" **Accounting/audit** records critical decisions and actions for investigation, review, and verification.
 
-Ví dụ, xác minh JWT hợp lệ không tự chứng minh người dùng được xem mọi đơn. Chính sách phải xét thêm **chủ sở hữu, tenant và trạng thái của tài nguyên**. Tương tự, role `SUPPORT` có thể được phép xem metadata hỗ trợ, nhưng không có nghĩa được truy cập toàn bộ số thẻ, khóa hoặc dữ liệu riêng tư.
+For example, validating a JWT does not prove a user may view every order. Policy must also evaluate **resource owner, tenant, and state**. Similarly, a `SUPPORT` role might view support metadata, yet not full card numbers, keys, or private data.
 
-### Tách chính sách quyết định khỏi điểm thực thi
+### Separating Policy Decision from Enforcement Point
 
-Trong mô hình phân quyền, có thể mô tả các thành phần:
+In an authorization architecture, components can be described as:
 
-| Thành phần | Chức năng | Minh họa |
+| Component | Function | Illustration |
 |---|---|---|
-| **PEP – Policy Enforcement Point** | Chặn/cho phép thao tác dựa trên quyết định và áp dụng chính sách tại điểm truy cập | API service, gateway, database permission check |
-| **PDP – Policy Decision Point** | Đánh giá quy tắc và trả quyết định `PERMIT`/`DENY` | Policy engine hoặc hàm authorization trong service |
-| **PAP – Policy Administration Point** | Tạo, quản lý, xem xét phiên bản chính sách | Quản lý role/policy dưới quyền người được ủy quyền |
-| **PIP – Policy Information Point** | Cung cấp thuộc tính cho PDP theo nguồn có thẩm quyền | Directory, tenant ownership, phân loại dữ liệu, trạng thái tài khoản |
+| **PEP – Policy Enforcement Point** | Allows/blocks operations based on decisions and applies policy at access points | API service, gateway, database permission check |
+| **PDP – Policy Decision Point** | Evaluates rules and returns `PERMIT`/`DENY` | Policy engine or authorization function inside a service |
+| **PAP – Policy Administration Point** | Creates, manages, and versions policies | Managing roles/policies under authorized control |
+| **PIP – Policy Information Point** | Supplies attributes to the PDP from authoritative sources | Directory, tenant ownership, data classification, account status |
 
-Đây là **mô hình khái niệm**; hệ thống đơn giản có thể gộp PDP và PEP trong một service. Điều kiện quan trọng là **quyết định phải dựa vào thuộc tính đáng tin và được thực thi trước khi hành động tạo tác dụng**, kể cả các đường truy cập phụ.
+This is a **conceptual model**; simple systems may combine PDP and PEP within one service. The critical condition is that **decisions must rely on trusted attributes and be enforced before the action takes effect**, including on secondary access paths.
 
-## 4. Các nguyên tắc bắt buộc khi xây chính sách
+## 4. Mandatory Principles When Building Policy
 
-### 4.1. Least privilege — quyền tối thiểu
+### 4.1. Least Privilege
 
-Chủ thể chỉ nhận **những quyền thực sự cần** để thực hiện nhiệm vụ, với **phạm vi và thời hạn vừa đủ**. Ví dụ, service chỉ đọc đơn hàng không cần quyền xóa bảng; CI runner chạy unit test không cần secret production; nhân viên hỗ trợ không cần quyền xuất toàn bộ khách hàng.
+Subjects receive **only the permissions genuinely required** to perform their duties, with **appropriate scope and duration**. For example, a service that only reads orders does not need table-drop privileges; a CI runner running unit tests does not need production secrets; a support agent does not need permission to export all customers.
 
-Least privilege phải xét cả **quyền trực tiếp lẫn quyền kế thừa qua nhóm, service account và token**. Một vai trò mang tên `read-only` vẫn có thể có quyền thay đổi IAM nếu policy thực tế cho phép.
+Least privilege must consider both **direct permissions and inherited permissions via groups, service accounts, and tokens**. A role named `read-only` can still have IAM modification rights if the actual policy permits it.
 
-### 4.2. Deny by default — mặc định từ chối
+### 4.2. Deny by Default
 
-Nếu không có quy tắc cho phép phù hợp, hoặc thông tin cần thiết để kiểm tra quyền không hợp lệ, hệ thống từ chối thao tác có rủi ro. Nếu chính sách không tải được, phải định nghĩa **hành vi thất bại an toàn** phù hợp mức độ quan trọng, không tự “cho qua” để giữ trải nghiệm người dùng.
+If no matching allow rule exists, or required authorization inputs are invalid, the system denies risky operations. When a policy fails to load, define **fail-safe behavior** appropriate to criticality—never silently "fail open" to preserve user experience.
 
-Deny by default không có nghĩa phải khiến toàn bộ hệ thống ngừng hoạt động khi một thành phần lỗi. Với chức năng cần sẵn sàng, có thể thiết kế chế độ chỉ đọc, cache quyết định đã giới hạn thời gian, đường truy cập khẩn cấp kiểm soát chặt hoặc cơ chế phục hồi khác; các ngoại lệ đó phải được **thiết kế, kiểm thử và phê duyệt**.
+Deny by default does not mean halting the entire system on any component error. For high-availability functions, you may design read-only modes, bounded-TTL decision caches, tightly controlled emergency paths, or other fallback mechanisms; such exceptions must be **designed, tested, and approved**.
 
-### 4.3. Need-to-know và phân loại dữ liệu
+### 4.3. Need-to-Know and Data Classification
 
-Quyền tiếp cận dữ liệu nhạy cảm dựa trên nhu cầu công việc và phạm vi sử dụng hợp lệ, không chỉ dựa vào việc chủ thể cùng công ty hoặc cùng phòng ban. Chính sách nên ánh xạ **mức phân loại dữ liệu** sang loại hành động, vai trò, yêu cầu xác thực và nghĩa vụ logging.
+Access to sensitive data rests on business need and valid usage scope, not merely belonging to the same company or department. Policy should map **data classification levels** to allowed actions, roles, authentication strength, and logging obligations.
 
-### 4.4. Segregation of duties — phân tách nhiệm vụ
+### 4.4. Segregation of Duties
 
-Không một cá nhân hoặc tài khoản nào có thể tự thực hiện trọn một quy trình nhạy cảm khi tổ chức cần kiểm soát chéo. Ví dụ, người tạo yêu cầu chi tiền không đồng thời là người duyệt và người đối soát chính giao dịch đó; người quản lý chính sách IAM không mặc nhiên tự duyệt nâng quyền cho mình.
+No single individual or account should complete an entire sensitive workflow end-to-end when cross-checks are required. For example, the person initiating a payout request should not simultaneously approve and reconcile that same transaction; an IAM policy administrator should not by default self-approve privilege elevation.
 
-Tách nhiệm vụ có thể dùng **vai trò khác nhau**, **hai bước phê duyệt** hoặc **chính sách động theo giao dịch**. Trong đội nhỏ, cần biện pháp bù đắp và review độc lập phù hợp rủi ro; không nhất thiết mô phỏng số lượng nhân viên mà tổ chức không có.
+Segregation of duties can use **distinct roles**, **two-step approvals**, or **dynamic transaction policies**. In small teams, apply compensating controls and independent reviews proportional to risk; there is no need to simulate headcount the organization does not have.
 
-### 4.5. Explicit ownership, accountability và hạn sử dụng
+### 4.5. Explicit Ownership, Accountability, and Expiration
 
-Quyền cần có **owner, lý do, phạm vi, người phê duyệt, ngày hiệu lực và điều kiện thu hồi**. Với quyền đặc biệt hoặc quyền bên thứ ba, ghi thời hạn cụ thể và giám sát. Việc dùng tài khoản dùng chung gây khó truy trách nhiệm; nếu thực sự phải sử dụng trong tình huống đặc biệt, cần cơ chế kiểm soát và quy trách nhiệm thay thế.
+Permissions need an **owner, justification, scope, approver, effective date, and revocation conditions**. For privileged or third-party access, enforce explicit time limits and monitoring. Shared accounts hinder accountability; if truly unavoidable in special circumstances, apply compensating controls and alternative accountability assignment.
 
-### 4.6. Defense in depth và kiểm tra sát tài nguyên
+### 4.6. Defense in Depth and Checking Close to the Resource
 
-Gateway có thể từ chối request chưa xác thực, nhưng service và tầng dữ liệu vẫn phải bảo vệ **quyền trên đối tượng**. Điều này đặc biệt quan trọng với API nội bộ, worker, queue, cache, export và hệ thống nhiều tenant. Không có một lớp kiểm tra đủ bao phủ mọi đường xử lý.
+A gateway can reject unauthenticated requests, yet services and the data tier must still enforce **object-level authorization**. This is especially important for internal APIs, workers, queues, caches, exports, and multi-tenant systems. No single inspection layer covers every execution path.
 
-## 5. Các mô hình kiểm soát truy cập: RBAC, ABAC, ReBAC và ACL
+## 5. Access Control Models: RBAC, ABAC, ReBAC, and ACL
 
-Không có một mô hình tối ưu cho mọi hệ thống. Chính sách lựa chọn mô hình cần dựa trên số lượng đối tượng, loại quyền, điều kiện truy cập, mức biến động và nhu cầu kiểm toán.
+No single model is optimal for every system. Policy governing model choice should consider object count, permission types, access conditions, rate of change, and audit needs.
 
-| Mô hình | Quy tắc cốt lõi | Ví dụ | Lợi thế và giới hạn |
+| Model | Core Rule | Example | Strengths and Limitations |
 |---|---|---|---|
-| **RBAC** (Role-Based Access Control) | Quyền được gắn với vai trò; người dùng được gán vai trò | `SUPPORT` được xem ticket trong nhóm được giao | Đơn giản để quản trị khi role ổn định; dễ sinh quá nhiều role hoặc role quá rộng |
-| **ABAC** (Attribute-Based Access Control) | Quyết định dựa trên thuộc tính subject, resource, action và context | Chỉ đọc bản ghi nếu `tenantId` khớp, loại dữ liệu và trạng thái cho phép | Linh hoạt, biểu đạt chính sách phức tạp; khó kiểm toán nếu thuộc tính và nguồn không rõ |
-| **ReBAC** (Relationship-Based Access Control) | Quyền dựa trên quan hệ giữa chủ thể và tài nguyên | Người tạo tài liệu và người được chia sẻ có thể đọc tài liệu | Hữu ích cho cộng tác, chia sẻ phân cấp; cần kiểm soát quan hệ, kế thừa và thu hồi |
-| **ACL** (Access Control List) | Danh sách quyền trên từng đối tượng | File có danh sách người được phép đọc/ghi | Tự nhiên với tài nguyên riêng lẻ; có thể khó quản trị ở quy mô lớn |
-| **DAC** (Discretionary Access Control) | Chủ sở hữu được phép quyết định chia sẻ theo mô hình hệ thống | Chủ file cấp quyền đọc cho người khác | Tiện dùng, nhưng chính sách tổ chức cần giới hạn chia sẻ tùy tiện |
-| **MAC** (Mandatory Access Control) | Quyền bị ràng buộc bởi nhãn và chính sách do cơ quan có thẩm quyền kiểm soát | Không được đọc tài liệu vượt mức phân loại | Mạnh với nhãn và phân loại nghiêm ngặt, đòi vận hành chính sách phù hợp |
+| **RBAC** (Role-Based Access Control) | Permissions attach to roles; users are assigned roles | `SUPPORT` can view tickets in an assigned queue | Simple to administer when roles are stable; prone to role explosion or overly broad roles |
+| **ABAC** (Attribute-Based Access Control) | Decisions rely on subject, resource, action, and context attributes | Allow read only if `tenantId` matches, data type and state permit | Flexible, expresses complex policies; harder to audit if attributes and sources are unclear |
+| **ReBAC** (Relationship-Based Access Control) | Permissions derive from relationships between subjects and resources | Document creator and shared collaborators can read a document | Ideal for collaboration and hierarchical sharing; requires controlling relationships, inheritance, and revocation |
+| **ACL** (Access Control List) | Permission list attached to each object | A file maintains a list of allowed readers/writers | Natural for individual resources; hard to govern at large scale |
+| **DAC** (Discretionary Access Control) | Owners decide sharing within the system's model | File owner grants read access to someone else | Convenient, but organizational policy must constrain arbitrary sharing |
+| **MAC** (Mandatory Access Control) | Permissions are constrained by labels and authority-controlled policy | Cannot read documents above clearance level | Strong for strict classification/labeling; requires disciplined policy operations |
 
-**RBAC và ABAC thường kết hợp được:** role tạo quyền cơ bản, còn tenant, owner, trạng thái tài nguyên và thời điểm quyết định quyền cụ thể. Ví dụ role `ORDER_VIEWER` **chưa đủ** để xem đơn của mọi tenant; kiểm tra `tenantId` và quan hệ sở hữu vẫn cần.
+**RBAC and ABAC often combine effectively:** roles establish coarse capabilities, while tenant, owner, resource state, and time determine specific access. For example, role `ORDER_VIEWER` is **not sufficient** to view orders across all tenants; checking `tenantId` and ownership remains essential.
 
-Chọn ABAC nhưng lấy `tenantId` từ query parameter do client tự nhập sẽ làm suy yếu toàn bộ mô hình. **Độ tin cậy của nguồn thuộc tính quan trọng không kém biểu thức policy.**
+Choosing ABAC while taking `tenantId` from a client-supplied query parameter undermines the entire model. **The trustworthiness of attribute sources is as critical as the policy expression itself.**
 
-### Ví dụ chính sách kết hợp RBAC và ABAC
+### Example Policy Combining RBAC and ABAC
 
-| Subject | Action | Resource | Condition | Quyết định |
+| Subject | Action | Resource | Condition | Decision |
 |---|---|---|---|---|
-| User có `ORDER_READER` | `read` | Đơn hàng | `subject.tenantId == order.tenantId` và `subject.id == order.ownerId` | Permit |
-| User có `ORDER_READER` | `read` | Đơn hàng tenant khác | Tenant khác nhau | Deny |
-| User có `SUPPORT` | `read_metadata` | Ticket hỗ trợ | Ticket được phân công và không chứa dữ liệu bị hạn chế | Permit trong phạm vi |
-| User có `SUPPORT` | `export_all` | Dữ liệu khách hàng | Không có quyền đặc biệt được phê duyệt | Deny |
-| Operator có quyền tạm thời | `deploy` | Production | Quyền còn hạn, đúng service/môi trường, điều kiện phê duyệt đạt | Permit |
-| Không xác thực | `read` | Bất kỳ dữ liệu nhạy cảm | Không có principal đáng tin | Deny |
+| User with `ORDER_READER` | `read` | Order | `subject.tenantId == order.tenantId` and `subject.id == order.ownerId` | Permit |
+| User with `ORDER_READER` | `read` | Order in another tenant | Different tenants | Deny |
+| User with `SUPPORT` | `read_metadata` | Support ticket | Ticket is assigned and contains no restricted data | Permit within scope |
+| User with `SUPPORT` | `export_all` | Customer data | No approved special permission | Deny |
+| Operator with temporary permission | `deploy` | Production | Permission active, right service/env, approval satisfied | Permit |
+| Unauthenticated | `read` | Any sensitive data | No trusted principal | Deny |
 
-Bảng trên là **quy tắc minh họa**, không tự động là cấu hình kỹ thuật. Mỗi dòng phải được chuyển thành logic thực thi và kiểm thử; đặc biệt phải xử lý thứ tự quy tắc, quyền kế thừa và trường hợp thiếu thuộc tính.
+The table above shows **illustrative rules**, not automatically a technical configuration. Each row must become enforced logic and tests; rule ordering, inherited permissions, and missing attributes must be handled explicitly.
 
-## 6. Soạn chính sách thành yêu cầu có thể kiểm chứng
+## 6. Translating Policy into Verifiable Requirements
 
-Cụm “chỉ người có thẩm quyền mới được truy cập” khá chung. Để đưa vào assurance, chính sách cần chuyển thành **mệnh đề có thể đánh giá**:
+"Only authorized individuals may access" is fairly generic. For assurance, policy must be translated into **evaluable clauses**:
 
-| Mã | Quy định kiểm soát truy cập minh họa | Tiêu chí kiểm chứng | Bằng chứng phù hợp |
+| ID | Illustrative Access Control Rule | Verification Criteria | Suitable Evidence |
 |---|---|---|---|
-| `POL-AC-01` | Mỗi người dùng có danh tính cá nhân, quyền cấp bởi quy trình được ủy quyền | Không có tài khoản đặc quyền không xác định chủ sở hữu; có request/approval hợp lệ | Inventory danh tính, IAM export, approval records |
-| `POL-AC-02` | Quyền được giới hạn theo nhiệm vụ và tài sản | Mọi entitlement rủi ro cao có owner, justification, phạm vi phù hợp | Role matrix, access review, cấu hình IAM |
-| `POL-AC-03` | Truy cập dữ liệu được kiểm tra theo đối tượng và tenant | Cross-user/cross-tenant requests không trả dữ liệu trái quyền | Unit/integration tests, code review, audit log |
-| `POL-AC-04` | Quyền production đặc biệt yêu cầu xác thực và kiểm soát nâng quyền theo mức rủi ro | Truy cập đặc quyền có bằng chứng xác thực, approval và hạn sử dụng theo chính sách | PAM records, IdP config, log truy cập |
-| `POL-AC-05` | Quyền thay đổi khi người dùng chuyển vai trò/nghỉ việc | Entitlement không còn phù hợp được thu hồi theo mốc quy định | HR events, joiner-mover-leaver tickets, IAM events |
-| `POL-AC-06` | Quyền nhạy cảm được rà soát theo chu kỳ quy định | Có population đầy đủ, reviewer hợp lệ, quyết định và kết quả thu hồi | Review campaign, snapshots, remediation tickets |
-| `POL-AC-07` | Quyền tạm thời/khẩn cấp có hạn, lý do, giám sát và hậu kiểm | Không có quyền khẩn cấp vượt thời hạn mà thiếu phê duyệt ngoại lệ | Break-glass log, alert, post-use review |
-| `POL-AC-08` | Tài khoản dịch vụ dùng danh tính riêng, quyền tối thiểu, credential được quản lý | Quyền workload đúng scope; secret không hardcode, có vòng đời và owner | IAM/secret configs, CI checks, rotation/usage logs |
+| `POL-AC-01` | Each user has an individual identity; access is granted via an authorized process | No privileged account lacks an identified owner; valid request/approval exists | Identity inventory, IAM export, approval records |
+| `POL-AC-02` | Permissions are bounded by job duties and asset scope | Every high-risk entitlement has an owner, justification, and appropriate scope | Role matrix, access review, IAM configuration |
+| `POL-AC-03` | Data access is checked at object and tenant level | Cross-user/cross-tenant requests return no unauthorized data | Unit/integration tests, code review, audit logs |
+| `POL-AC-04` | Privileged production access requires risk-appropriate authentication and elevation controls | Privileged access shows authentication, approval, and policy-compliant expiration evidence | PAM records, IdP config, access logs |
+| `POL-AC-05` | Permissions update when users change roles or depart | Inappropriate entitlements are revoked within defined SLAs | HR events, joiner-mover-leaver tickets, IAM events |
+| `POL-AC-06` | Sensitive permissions undergo periodic recertification | Complete population, valid reviewers, recorded decisions, and confirmed revocations | Review campaign, snapshots, remediation tickets |
+| `POL-AC-07` | Temporary/emergency access has expiration, justification, monitoring, and post-use review | No emergency privilege exceeds its window without an approved exception | Break-glass logs, alerts, post-use reviews |
+| `POL-AC-08` | Service accounts use distinct identities, least privilege, and managed credentials | Workload permissions match scope; secrets are not hardcoded and have lifecycle and owner | IAM/secret configs, CI checks, rotation/usage logs |
 
-**Các mã và mệnh đề là ví dụ để học**, không phải chính sách mặc định hoặc tiêu chuẩn áp dụng cho mọi tổ chức. Khi triển khai thật cần bổ sung thẩm quyền ban hành, hệ thống áp dụng, lịch rà soát, quy trình xử lý vi phạm và tiêu chí rõ về thời hạn.
+**These IDs and clauses are learning examples**, not a default policy or universal standard for every organization. In real deployment, add issuing authority, in-scope systems, review schedule, violation handling, and explicit timing criteria.
 
-### Ví dụ một đoạn policy viết đủ kiểm chứng
+### Example of a Verifiable Policy Clause
 
-> Trong môi trường production, mọi yêu cầu cấp quyền `DATA_EXPORT_ADMIN` phải có chủ sở hữu tài nguyên xác nhận mục đích, có người phê duyệt theo ma trận thẩm quyền, có thời điểm bắt đầu và kết thúc. Quyền chỉ có hiệu lực trong phạm vi ứng dụng đã được phê duyệt; khi hết thời hạn phải tự động thu hồi. Các thao tác cấp, dùng và thu hồi quyền phải có hồ sơ truy vết; ngoại lệ được quản lý theo quy trình chấp nhận rủi ro.
+> In production, every request for `DATA_EXPORT_ADMIN` permission must have resource-owner confirmation of business purpose, approval per the delegation matrix, and explicit start and end timestamps. Permission is valid only within approved applications and must be automatically revoked upon expiration. Granting, using, and revoking access must leave a traceable record; exceptions are managed via the risk-acceptance process.
 
-Để hoàn thiện điều khoản, tổ chức vẫn phải định nghĩa **ai là người phê duyệt, thời gian tối đa, cách xác minh scope, log nào cần có, khi hệ thống cấp quyền lỗi thì xử lý ra sao, ai rà soát và bao lâu giữ bằng chứng**. Những con số trong standard/procedure phải được lựa chọn theo rủi ro và nghĩa vụ thực tế.
+To complete the clause, the organization still defines **who approves, maximum duration, how scope is verified, which logs are required, what happens if the provisioning system fails, who reviews, and how long evidence is retained**. Concrete numbers in standards/procedures must reflect actual risk and obligations.
 
-## 7. Quản lý vòng đời quyền: Joiner – Mover – Leaver
+## 7. Permission Lifecycle Management: Joiner – Mover – Leaver
 
-Một chính sách chỉ xét lúc cấp quyền sẽ bỏ sót rủi ro tích lũy. Quyền cần được quản lý từ khi hình thành, khi vai trò thay đổi đến khi không còn nhu cầu.
+A policy focused solely on granting access overlooks accumulated risk. Permissions must be governed from creation through role changes until no longer needed.
 
 ```mermaid
 flowchart TD
-    A["Định danh + nhu cầu công việc"] --> B["Yêu cầu quyền với scope, lý do, thời hạn"]
-    B --> C{"Owner/phê duyệt hợp lệ?"}
-    C -- "Không" --> D["Từ chối / yêu cầu làm rõ"]
-    C -- "Có" --> E["Cấp quyền tối thiểu"]
-    E --> F["Sử dụng + ghi nhận hành động nhạy cảm"]
-    F --> G["Rà soát: thay đổi vai trò, hết hạn, định kỳ"]
-    G --> H{"Quyền còn phù hợp?"}
-    H -- "Có" --> F
-    H -- "Không" --> I["Thu hồi/điều chỉnh quyền"]
-    I --> J["Đối chiếu hiệu lực và lưu bằng chứng"]
+    A["Identity + business need"] --> B["Access request with scope, justification, duration"]
+    B --> C{"Valid owner/approval?"}
+    C -- "No" --> D["Deny / request clarification"]
+    C -- "Yes" --> E["Grant least privilege"]
+    E --> F["Usage + log sensitive actions"]
+    F --> G["Review: role change, expiration, periodic"]
+    G --> H{"Access still appropriate?"}
+    H -- "Yes" --> F
+    H -- "No" --> I["Revoke/adjust access"]
+    I --> J["Verify effective removal and retain evidence"]
 ```
 
-| Sự kiện | Việc cần làm | Bằng chứng cần có |
+| Event | Required Actions | Required Evidence |
 |---|---|---|
-| **Joiner: bắt đầu làm việc** | Xác minh danh tính, chọn role phù hợp nhiệm vụ, owner phê duyệt, cấp quyền theo scope | Request, approval, entitlement được cấp, dấu thời gian |
-| **Mover: chuyển bộ phận/vai trò** | Thu hồi quyền cũ không còn phù hợp, rà SoD, cấp quyền mới sau phê duyệt | Trạng thái trước/sau, change record, review theo vai trò |
-| **Leaver: nghỉ việc/kết thúc hợp đồng** | Vô hiệu hóa danh tính và phiên phù hợp, thu hồi quyền ở IdP lẫn hệ thống độc lập, thu hồi credential khi cần | HR trigger, IdP deactivation, service inventory, kiểm chứng thu hồi |
-| **Temporary access: quyền có hạn** | Gắn thời điểm hết hạn, tự thu hồi và cảnh báo khi quá hạn | Approval có hạn, nhật ký auto-revoke, hậu kiểm |
-| **Privilege escalation: nâng quyền** | Xác minh nhu cầu, người duyệt, điều kiện xác thực, giám sát thao tác | PAM/JIT record, session/audit events, kiểm tra sau sử dụng |
-| **Credential/key rotation** | Thay/thu hồi credential mà không làm gián đoạn không kiểm soát | Secret manager events, chủ sở hữu, test chuyển đổi và rollback |
+| **Joiner: onboarding** | Verify identity, select role matching duties, owner approval, grant scoped access | Request, approval, granted entitlements, timestamps |
+| **Mover: role/team transfer** | Revoke obsolete permissions, check SoD, grant new permissions after approval | Before/after state, change record, role-based review |
+| **Leaver: termination/contract end** | Disable identity and active sessions appropriately, revoke access in IdP and standalone systems, revoke credentials as needed | HR trigger, IdP deactivation, service inventory, revocation verification |
+| **Temporary access** | Attach expiration timestamp, auto-revoke, alert if overdue | Time-bounded approval, auto-revoke logs, post-check |
+| **Privilege escalation** | Verify need, approver, authentication strength, monitor session | PAM/JIT record, session/audit events, post-use check |
+| **Credential/key rotation** | Rotate/revoke credentials without uncontrolled outages | Secret manager events, owner, cutover and rollback tests |
 
-**Một trong những rủi ro phổ biến là entitlement accumulation:** người dùng chuyển qua nhiều vai trò và giữ quyền cũ, tích lũy quyền vượt nhu cầu. Chương trình assurance phải đối chiếu role hiện tại với entitlement thực tế, kể cả quyền qua group lồng nhau, ACL riêng và tài khoản ứng dụng không tích hợp IdP.
+**A common risk is entitlement accumulation:** users move across roles while retaining prior access, accumulating privileges beyond current need. Assurance programs must reconcile current roles against effective entitlements, including nested groups, standalone ACLs, and non-IdP application accounts.
 
-### Rà soát quyền định kỳ (access recertification)
+### Periodic Access Recertification
 
-Một đợt rà soát hiệu quả cần:
+An effective review cycle requires:
 
-1. Xác định **population** đầy đủ: ai có quyền gì, trực tiếp và kế thừa, trên những hệ thống nào, tại thời điểm nào.
-2. Chỉ định **người review có trách nhiệm và hiểu tài nguyên**, tránh để người dùng tự phê duyệt quyền nhạy cảm của chính mình.
-3. Cung cấp **ngữ cảnh**: lý do, thời điểm sử dụng gần nhất, mức nhạy cảm, role, scope và hạn hiệu lực.
-4. Ghi quyết định **keep/revoke/modify** kèm căn cứ, người duyệt và thời điểm.
-5. Thực hiện thu hồi/sửa và **đối chiếu lại trạng thái IAM thực tế**, không dừng ở thao tác “review complete”.
-6. Theo dõi những review chưa hoàn thành, quyền không rõ chủ sở hữu và rủi ro còn lại.
+1. Defining the **complete population**: who has what access, direct and inherited, on which systems, at what point in time.
+2. Assigning **accountable reviewers who understand the resources**, avoiding self-approval of sensitive permissions.
+3. Providing **context**: justification, last used timestamp, sensitivity tier, role, scope, and expiration.
+4. Recording **keep/revoke/modify** decisions with rationale, reviewer, and timestamp.
+5. Executing revocations/changes and **reconciling actual IAM state**, not stopping at clicking "review complete."
+6. Tracking incomplete reviews, ownerless entitlements, and residual risk.
 
-Một báo cáo “100% quyền đã được review” không chứng minh quyền không phù hợp đã được **thu hồi thật**. Độ bao phủ review và hiệu lực remediation là hai phép kiểm tra khác nhau.
+A report stating "100% of permissions were reviewed" does not prove inappropriate access was **actually revoked**. Review coverage and remediation effectiveness are two separate checks.
 
-## 8. Privileged access, break-glass và tài khoản dịch vụ
+## 8. Privileged Access, Break-Glass, and Service Accounts
 
 ### 8.1. Privileged Access Management (PAM)
 
-Đặc quyền sản xuất như quản trị IAM, database admin, thay chính sách mạng, cấp credential hoặc truy cập dữ liệu diện rộng cần control mạnh hơn quyền đọc thông thường. Policy nên quy định:
+Production privileges such as IAM administration, database administration, network policy changes, credential issuance, or broad data access require stronger controls than ordinary read access. Policy should mandate:
 
-- Danh tính cá nhân hoặc workload xác minh được; hạn chế tài khoản dùng chung.
-- MFA/passkey hoặc cơ chế xác thực mạnh tương xứng mức rủi ro.
-- Nguyên tắc **just-in-time** và **just-enough-access** khi có thể; không duy trì đặc quyền đứng mãi nếu không cần.
-- Phê duyệt có thẩm quyền trước cấp quyền và phân tách nhiệm vụ trong thao tác có rủi ro cao.
-- Phiên truy cập, thay đổi quan trọng và việc cấp/thu hồi được ghi nhận/giám sát phù hợp.
-- Hạn truy cập và quy trình thu hồi/kiểm tra lại rõ ràng.
+- Attributable individual or workload identities; minimize shared accounts.
+- MFA/passkey or strong authentication commensurate with risk.
+- **Just-in-time** and **just-enough-access** principles where feasible; avoid standing privileges when unnecessary.
+- Authorized approval prior to elevation and segregation of duties for high-risk actions.
+- Appropriate recording/monitoring of sessions, critical changes, and grant/revoke events.
+- Clear access duration and revocation/re-check procedures.
 
-**PAM là tập hợp cơ chế và quy trình**, không tự chứng minh người có quyền đúng hoặc đã tuân thủ. Auditor cần kiểm tra danh sách quyền thực tế, thời điểm cấp, approval, session và trường hợp bypass.
+**PAM is a set of mechanisms and workflows**—it does not automatically prove the right people hold access or comply. Auditors must inspect effective entitlement lists, grant timestamps, approvals, sessions, and bypass paths.
 
-### 8.2. Truy cập khẩn cấp (break-glass)
+### 8.2. Emergency Access (Break-Glass)
 
-Trong sự cố, có thể cần đường khẩn cấp để khôi phục dịch vụ khi IdP/PAM chính bị lỗi. Nếu không kiểm soát, đường này dễ trở thành lối đi đặc quyền bị quên.
+During incidents, emergency access may be needed to restore service if the primary IdP/PAM fails. Without control, this path easily becomes a forgotten privileged backdoor.
 
-Policy cần quy định **điều kiện kích hoạt, chủ sở hữu, xác thực và giữ bí mật credential, phạm vi quyền, nhật ký, thông báo, thời hạn, quy trình thay/thu hồi credential sau sử dụng và hậu kiểm độc lập**.
+Policy must specify **activation criteria, owner, authentication and credential custody, permission scope, logging, alerting, duration, post-use credential rotation/revocation, and independent post-incident review**.
 
-Ví dụ giả định: quyền break-glass chỉ dùng cho gián đoạn nghiêm trọng, kích hoạt phải sinh cảnh báo tới nhóm an ninh, được kiểm tra lại sau phiên, và credential được xử lý theo quy trình. Không nhất thiết mọi môi trường có cùng thời hạn; tổ chức quyết định dựa trên rủi ro và yêu cầu sẵn sàng.
+Hypothetical example: break-glass access is used only during severe outages, activation triggers an alert to the security team, sessions undergo post-event review, and credentials are rotated per procedure. Not all environments require identical durations; the organization decides based on risk and availability requirements.
 
-### 8.3. Machine identities và tài khoản dịch vụ
+### 8.3. Machine Identities and Service Accounts
 
-Một service account thường bị bỏ qua vì không thuộc danh sách nhân viên. Nhưng tài khoản dịch vụ có thể tồn tại lâu, có token/khóa khó kiểm soát và quyền lớn trong hạ tầng.
+Service accounts are frequently overlooked because they are not in HR headcount. Yet service accounts can persist long-term with hard-to-govern keys/tokens and extensive infrastructure privileges.
 
-Chính sách nên yêu cầu:
+Policy should require:
 
-- Có **owner kỹ thuật và owner nghiệp vụ** khi phù hợp, ghi mục đích và danh sách service sử dụng.
-- Danh tính tách biệt giữa ứng dụng và môi trường; quyền bị giới hạn tới API/secret/data cần thiết.
-- Ưu tiên credential ngắn hạn/workload identity khi phù hợp, tránh hardcode hoặc lưu token lâu dài trong code, image và log.
-- Có vòng đời tạo, dùng, xoay vòng, vô hiệu hóa và xử lý khi mất quyền kiểm soát.
-- Có khả năng audit request quan trọng từ workload và phân biệt từng nguồn.
-- Kiểm tra các quyền có thể dùng để **truyền ngang hoặc leo thang** sang hệ thống khác.
+- **Technical and business owners** where appropriate, documenting purpose and consuming services.
+- Distinct identities per application and environment; permissions scoped strictly to required APIs/secrets/data.
+- Preferring short-lived credentials/workload identity where suitable; avoiding hardcoded or long-lived tokens in code, images, and logs.
+- Lifecycle governance for creation, use, rotation, deactivation, and compromise handling.
+- Auditability of critical workload requests and source attribution.
+- Checking permissions that could enable **lateral movement or privilege escalation** into other systems.
 
-Đổi secret trong vault chưa chắc thu hồi credential bị lộ nếu hệ thống vẫn chấp nhận token cũ trong cửa sổ dài. Assurance cần kiểm tra **cơ chế thu hồi và hiệu lực thực tế**.
+Rotating a secret in a vault may not revoke a compromised credential if systems still accept old tokens over a long validity window. Assurance must verify **revocation mechanisms and actual enforcement**.
 
-## 9. Kiến trúc thực thi chính sách ở ứng dụng
+## 9. Policy Enforcement Architecture in Applications
 
-Các quyết định và hoạt động thực thi có thể phân tán theo lớp. Sơ đồ sau là **minh họa logic** cho ứng dụng nhiều tenant:
+Decision and enforcement activities may span multiple layers. The diagram below is a **logical illustration** for a multi-tenant application:
 
 ```mermaid
 flowchart LR
@@ -268,20 +268,20 @@ flowchart LR
     PDP -. "policy evaluation" .-> AUDIT
 ```
 
-**Các kiểm tra ở từng lớp:**
+**Checks at each layer:**
 
-- **Gateway:** kiểm tra credential/ngữ cảnh đầu vào, giới hạn kết nối và route; không được tự tuyên bố biết toàn bộ quyền trên từng đơn hàng nếu thiếu dữ liệu.
-- **Service/PEP:** kiểm tra hành động với **đúng đối tượng/tenant** trước khi trả dữ liệu hoặc thay đổi trạng thái, kể cả nếu request đến qua đường khác.
-- **PDP:** dùng policy và thuộc tính đáng tin; đánh giá rule version, thứ tự cho phép/từ chối, thiếu thông tin và điều kiện fallback.
-- **PIP:** lấy owner/tenant/role từ nguồn có thẩm quyền; cần xem trạng thái cache, tính mới và xử lý nguồn dữ liệu không khả dụng.
-- **Database:** hạn chế quyền của workload, truy vấn tham số; khi thích hợp có thêm row-level security và kiểm tra isolation.
-- **Audit pipeline:** thu thập hành động và quyết định quan trọng với quyền hạn phù hợp; không lưu token thô hoặc dữ liệu riêng tư quá mức.
+- **Gateway:** validates incoming credentials/context, rate limits, and routing; must not claim full per-order authorization without resource data.
+- **Service / PEP:** checks the action against the **exact object/tenant** before returning data or mutating state, even if requests arrive via alternate paths.
+- **PDP:** uses policy and trusted attributes; evaluates rule version, allow/deny precedence, missing data, and fallback behavior.
+- **PIP:** fetches owner/tenant/role from authoritative sources; must consider cache state, freshness, and source unavailability handling.
+- **Database:** restricts workload privileges, uses parameterized queries; where appropriate adds row-level security and isolation checks.
+- **Audit pipeline:** captures critical actions and decisions under proper access control; avoids storing raw tokens or excessive private data.
 
-**Tin cậy phải được kiểm tra tại đúng trust boundary:** ví dụ header `X-Tenant-Id` từ client không được phép quyết định tenant dữ liệu; nếu gateway chuyển một identity context qua header, cần chặn đường trực tiếp và có cơ chế đảm bảo header ấy thật sự do gateway tin cậy tạo.
+**Trust must be verified at the right trust boundary:** for instance, a client-supplied `X-Tenant-Id` header must never determine data tenant scope; if the gateway forwards identity context via headers, direct bypass access must be blocked and mechanisms must guarantee the header genuinely originated from the trusted gateway.
 
-## 10. Ví dụ Java 17: kiểm soát quyền với chủ thể, hành động và tài nguyên
+## 10. Java 17 Example: Access Control with Subject, Action, and Resource
 
-Giả sử hệ thống `order-service` cho phép người dùng đọc đơn hàng thuộc đúng tenant và chính họ. Một lớp policy minh họa có thể thiết kế độc lập với HTTP:
+Suppose `order-service` lets users read orders belonging to their tenant and themselves. An illustrative policy class can be designed independently of HTTP:
 
 ```java
 import java.util.Objects;
@@ -314,7 +314,7 @@ final class OrderAccessPolicy {
             return false;
         }
 
-        // Policy minh họa chỉ cho phép READ_ORDER.
+        // Illustrative policy only permits READ_ORDER.
         if (action != Action.READ_ORDER) {
             return false;
         }
@@ -324,9 +324,9 @@ final class OrderAccessPolicy {
 }
 ```
 
-**Giới hạn cố ý của ví dụ:** hàm chỉ cho phép `READ_ORDER` cho chủ sở hữu có role `ORDER_READER`; không đưa ra quy tắc admin, chia sẻ, hỗ trợ khách hàng hay xóa đơn. Nếu hệ thống có các nhu cầu đó, phải mở rộng chính sách một cách **có thẩm quyền và có test**, không thêm một nhánh “`ADMIN` được làm tất cả” tùy tiện. Tất cả thuộc tính của `Subject` phải đến từ **authentication context đã xác minh**, không từ tham số/JSON do người dùng tự khai báo.
+**Intentional limitations of the example:** the method permits only `READ_ORDER` for owners holding the `ORDER_READER` role; it omits rules for admins, sharing, customer support, or order deletion. If the system needs those capabilities, the policy must be extended **under proper authority and with tests**, rather than adding an arbitrary "`ADMIN` can do anything" branch. All `Subject` attributes must come from a **verified authentication context**, never from user-supplied parameters or JSON.
 
-Một số kiểm thử JUnit 5 minh họa cả đường hợp lệ và đường bị từ chối:
+Several JUnit 5 tests illustrate both permitted and denied paths:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -385,54 +385,54 @@ class OrderAccessPolicyTest {
 }
 ```
 
-Đây là **unit test của một hàm policy minh họa**, chưa chứng minh ứng dụng production an toàn. Để đạt security assurance, nhóm còn cần kiểm chứng:
+These are **unit tests of an illustrative policy function**, not proof that the production application is secure. To achieve security assurance, the team must also verify:
 
-1. Tất cả endpoint đọc đơn đều **gọi PEP trước khi lấy/trả dữ liệu**; service không có đường bypass qua queue, batch hoặc export.
-2. `Subject` được ánh xạ từ token/session đã xác thực đúng issuer, audience, thời hạn và nguồn tin cậy phù hợp.
-3. `tenantId` và `ownerId` của `OrderResource` lấy từ nguồn có thẩm quyền, không bị client điều khiển.
-4. HTTP/integration tests xác minh **không rò rỉ dữ liệu**, không chỉ kiểm tra response status.
-5. Cấu hình role/IAM của bản phát hành khớp với giả định trong test; cache và object storage không làm lộ đơn qua đường khác.
-6. Các hành vi `deny` được ghi nhận phù hợp để phát hiện lạm dụng mà không tiết lộ thông tin nhạy cảm.
+1. Every order-reading endpoint **invokes the PEP before retrieving/returning data**; the service has no bypass via queues, batch jobs, or exports.
+2. `Subject` is mapped from a token/session verified for issuer, audience, expiration, and appropriate trust source.
+3. `tenantId` and `ownerId` on `OrderResource` come from an authoritative source, not client-controlled input.
+4. HTTP/integration tests verify **no data leakage**, not merely HTTP response status codes.
+5. Role/IAM configurations in the release match test assumptions; caches and object storage do not expose orders via side channels.
+6. `deny` outcomes are logged appropriately to detect abuse without exposing sensitive details.
 
-Cần phân biệt **kết quả policy engine**, **response của API** và **hành vi truy xuất dữ liệu cuối cùng**. API trả `403` nhưng đã phát đi thông điệp export hoặc ghi dữ liệu trước kiểm tra quyền vẫn là vi phạm chính sách.
+Distinguish **policy engine output**, **API response**, and **final data access behavior**. An API returning `403` after already emitting an export message or writing data prior to the permission check is still a policy violation.
 
-## 11. Kiểm thử và audit việc thực thi access control policy
+## 11. Testing and Auditing Access Control Policy Enforcement
 
-Một claim chính sách cần có **trường hợp kiểm chứng chủ động**, **bằng chứng cấu hình** và **bằng chứng vận hành**. Phương pháp đánh giá nên tương xứng mức rủi ro của tài nguyên.
+A policy claim requires **active verification tests**, **configuration evidence**, and **operational evidence**. Evaluation rigor should match resource risk.
 
-| Phạm vi | Trường hợp kiểm chứng | Bằng chứng cần lưu |
+| Scope | Verification Cases | Evidence to Retain |
 |---|---|---|
-| **Authentication → authorization** | Token hết hạn, sai `aud`, danh tính không rõ, role thiếu | API/security tests, token validation config |
-| **Object-level access** | Đúng owner, sai owner, sai tenant, tài nguyên không tồn tại | Unit + integration tests, code review, DB fixture |
-| **Privilege escalation** | Tài khoản thường thử API admin/cấp quyền; self-approval | Negative tests, IAM workflow review |
-| **Joiner / Mover / Leaver** | Chuyển vai trò, kết thúc hợp đồng, session/token cũ còn hiệu lực | HR trigger, IAM events, token/session revoke checks |
-| **Privileged session** | Quyền tạm thời hết hạn, JIT access, break-glass | PAM/session evidence, approval và post-use review |
-| **Machine identity** | Workload gọi sai service/tenant, secret hết hạn, quyền quá rộng | IAM policy, workload test, secret audit |
-| **Cache / queue / export** | Bypass qua đường phụ; cache hoặc file tải nhầm tenant | End-to-end tests, storage policies, queue IAM |
-| **Policy changes** | Người không có quyền chỉnh rule, rule phiên bản cũ vẫn đang chạy | Change approval, Git commit, artefact/config evidence |
-| **Logging / oversight** | Hành động cấp/sử dụng quyền nhạy cảm có log và cảnh báo phù hợp | Audit events, retention config, incident/review records |
+| **Authentication → authorization** | Expired token, wrong `aud`, unknown identity, missing role | API/security tests, token validation config |
+| **Object-level access** | Valid owner, wrong owner, wrong tenant, nonexistent resource | Unit + integration tests, code review, DB fixtures |
+| **Privilege escalation** | Standard account calling admin/grant APIs; self-approval | Negative tests, IAM workflow review |
+| **Joiner / Mover / Leaver** | Role transfer, contract end, stale sessions/tokens still valid | HR triggers, IAM events, token/session revocation checks |
+| **Privileged sessions** | Expired temporary access, JIT access, break-glass | PAM/session evidence, approvals, and post-use reviews |
+| **Machine identity** | Workload calling wrong service/tenant, expired secret, overly broad role | IAM policies, workload tests, secret audits |
+| **Cache / queue / export** | Secondary-path bypass; cache or export file served to wrong tenant | End-to-end tests, storage policies, queue IAM |
+| **Policy changes** | Unauthorized rule edits, stale rule versions still running | Change approvals, Git commits, artifact/config evidence |
+| **Logging / oversight** | Sensitive privilege grants/uses have appropriate logs and alerts | Audit events, retention config, incident/review records |
 
-### Đánh giá design effectiveness và operating effectiveness
+### Evaluating Design Effectiveness and Operating Effectiveness
 
-- **Design effectiveness:** nếu control vận hành theo thiết kế, nó có giảm rủi ro đến mức yêu cầu không? Ví dụ, policy yêu cầu approval của owner **trước khi** cấp quyền `DB_ADMIN`, và workflow bắt buộc approval trước thao tác cấp.
-- **Implementation effectiveness:** chính sách có được chuyển thành cấu hình/logic thực thi đúng ở hệ thống liên quan không?
-- **Operating effectiveness:** trong kỳ được đánh giá, control **thực sự hoạt động** có nhất quán không? Ví dụ, các lần cấp `DB_ADMIN` có approval hợp lệ, thời hạn và bằng chứng thu hồi.
+- **Design effectiveness:** if the control operates as designed, does it reduce risk to the required level? For example, policy requires owner approval **before** granting `DB_ADMIN`, and the workflow enforces approval prior to provisioning.
+- **Implementation effectiveness:** has the policy been accurately translated into configurations/enforcement logic across relevant systems?
+- **Operating effectiveness:** during the assessed period, did the control **actually operate** consistently? For instance, `DB_ADMIN` grants have valid approvals, durations, and revocation evidence.
 
-Một screenshot cấu hình IAM tại cuối quý không chứng minh mọi đợt cấp quyền **trong suốt quý** đều tuân thủ. Ngược lại, một test tích hợp mới chạy trên staging không tự chứng minh production từng tuân thủ vào tháng trước.
+A single IAM configuration screenshot at quarter-end does not prove every access grant **throughout the quarter** complied. Conversely, a new integration test run in staging does not prove production complied last month.
 
-### Chọn mẫu kiểm toán đúng population
+### Auditing Samples with the Right Population
 
-Giả sử có 120 sự kiện cấp quyền `DB_ADMIN` trong quý và auditor kiểm tra 20 sự kiện. Trước hết phải xác minh **120 là population đầy đủ**, bao gồm cấp tạm thời, quyền qua nhóm, thao tác khẩn cấp và các ứng dụng không tích hợp IAM chính.
+Suppose 120 `DB_ADMIN` grant events occurred in a quarter and the auditor inspects 20 events. First, verify **120 is the complete population**, including temporary grants, group-inherited privileges, emergency actions, and applications outside central IAM.
 
-Nếu thấy **2/20 sự kiện** không có approval hợp lệ, được kết luận rằng **2 sai lệch trong 20 mẫu** đã kiểm tra. Không tự suy ra tỷ lệ sai lệch 10% cho toàn bộ 120 sự kiện với mức tin cậy thống kê nếu chưa sử dụng phương pháp lấy mẫu thống kê phù hợp. Phát hiện này cần triage, đánh giá phạm vi và cân nhắc mở rộng kiểm tra theo rủi ro.
+If **2/20 events** lack valid approval, you may conclude **2 deviations in the 20 sampled items** inspected. Do not automatically extrapolate a 10% deviation rate across all 120 events with statistical confidence unless a proper statistical sampling methodology was used. This finding requires triage, scope evaluation, and consideration of expanded risk-based testing.
 
-## 12. Liên kết chính sách với Claim – Argument – Evidence
+## 12. Linking Policy to Claim – Argument – Evidence
 
-Chính sách kiểm soát truy cập tạo ra các **claim có thể đánh giá**; security assurance kiểm tra liệu lập luận và bằng chứng có đủ mạnh để hỗ trợ claim trong phạm vi được chọn hay không.
+An access control policy yields **evaluable claims**; security assurance checks whether the argument and evidence are strong enough to support each claim within the chosen scope.
 
 ```mermaid
 flowchart LR
-    R["RISK-AC-01: Đọc đơn khác tenant"] --> Q["POL-AC-03: Phân quyền theo đối tượng"]
+    R["RISK-AC-01: Cross-tenant order read"] --> Q["POL-AC-03: Object-level authorization"]
     Q --> C["CTRL-AC-03: Tenant + owner authorization"]
     C --> E1["Unit / integration tests"]
     C --> E2["Code review + config review"]
@@ -440,28 +440,28 @@ flowchart LR
     E1 --> A["Assurance case"]
     E2 --> A
     E3 --> A
-    A --> F{"Claim được hỗ trợ?"}
-    F -- "Chưa" --> G["Finding + remediation + retest"]
+    A --> F{"Claim supported?"}
+    F -- "Not yet" --> G["Finding + remediation + retest"]
     G --> C
-    F -- "Có, trong phạm vi" --> H["Kết luận và residual risk"]
+    F -- "Yes, within scope" --> H["Conclusion and residual risk"]
 ```
 
-| Thành phần | Ví dụ |
+| Component | Example |
 |---|---|
-| **Risk** | `RISK-AC-01`: người dùng đọc đơn hàng của tenant khác qua API hoặc export |
-| **Claim** | Trong bản phát hành và luồng được kiểm tra, không có đường truy cập trái phép tới dữ liệu đơn hàng tenant khác |
-| **Argument** | Tất cả đường đọc nằm trong phạm vi đều lấy identity tin cậy, kiểm tra tenant + owner và chỉ cho phép hành động đủ quyền |
-| **Security requirement** | `POL-AC-03`: xác minh quyền ở cấp tài nguyên và tenant |
-| **Controls** | PEP trong service/worker, kiểm tra truy vấn dữ liệu, IAM, kiểm soát object storage |
-| **Evidence** | DFD/threat model, code review, negative tests, CI/report gắn commit, cấu hình deployment và log audit |
-| **Giới hạn** | Những luồng/đối tượng chưa đánh giá, thay đổi cấu hình mới hoặc dữ liệu kiểm thử chưa đại diện đủ |
-| **Follow-up** | Finding còn mở, owner, biện pháp khắc phục, hạn và trigger đánh giá lại |
+| **Risk** | `RISK-AC-01`: user reads another tenant's order via API or export |
+| **Claim** | Within the tested release and flows, no unauthorized access path exists to another tenant's order data |
+| **Argument** | All in-scope read paths obtain trusted identity, verify tenant + owner, and permit only authorized actions |
+| **Security requirement** | `POL-AC-03`: verify permissions at resource and tenant level |
+| **Controls** | PEP in service/worker, query-level checks, IAM, object storage controls |
+| **Evidence** | DFD/threat model, code review, negative tests, commit-linked CI reports, deployment config, and audit logs |
+| **Limitations** | Unassessed flows/objects, recent config changes, or insufficiently representative test data |
+| **Follow-up** | Open findings, owner, remediation, due date, and reassessment triggers |
 
-**Bằng chứng tốt** phải nêu: *cái gì được kiểm tra*, *tiêu chí nào*, *trên phiên bản/môi trường nào*, *khi nào*, *kết quả gì*, *nguồn gốc ở đâu*, *ai đánh giá* và *phần nào chưa bao phủ*. Một file CSV ghi “access reviewed” không đủ nếu không biết dữ liệu đầu vào, người review và các quyền bị từ chối đã được thu hồi chưa.
+**Good evidence** must state: *what was tested*, *against which criteria*, *on which version/environment*, *when*, *with what result*, *provenance*, *who evaluated it*, and *what remains uncovered*. A CSV file reading "access reviewed" is insufficient without knowing the input population, reviewers, and whether denied permissions were actually revoked.
 
-### Hồ sơ mẫu để audit
+### Sample Record for Auditing
 
-Dưới đây là YAML minh họa, **không phải bằng chứng kết quả kiểm tra thật**:
+Below is an illustrative YAML record, **not real verification evidence**:
 
 ```yaml
 policy_id: POL-AC-03
@@ -496,132 +496,132 @@ reassessment_triggers:
   - "Authorization policy, tenant mapping or export path changes"
 ```
 
-Người đánh giá cần phân biệt **đã triển khai control**, **control đã hoạt động đúng trong kiểm thử**, và **control đã vận hành đúng trong kỳ cần kiểm toán**. Chỉ kết luận trong độ rộng mà các lớp bằng chứng thật sự hỗ trợ.
+Evaluators must distinguish **control implemented**, **control worked in testing**, and **control operated properly during the audit period**. Conclude only to the extent genuinely supported by the layers of evidence.
 
-## 13. Rủi ro ngoại lệ, khắc phục và kiểm chứng lại
+## 13. Exception Risk, Remediation, and Re-Verification
 
-Một tổ chức có thể cần ngoại lệ vì công việc khẩn, hệ thống cũ hoặc hạn chế kỹ thuật. Ngoại lệ có thể được quản lý mà không phủ nhận nguyên tắc bảo vệ.
+An organization may need exceptions for emergencies, legacy systems, or technical constraints. Exceptions can be governed without abandoning protective principles.
 
-### Ngoại lệ phải có điều kiện
+### Exceptions Must Be Conditional
 
-Một ngoại lệ quyền cao cần ghi:
+A high-privilege exception should record:
 
-1. **Policy/requirement bị ngoại lệ hóa**, hệ thống, tài sản, chủ thể và lý do.
-2. **Tác động, khả năng xảy ra và rủi ro còn lại** với giả định được nêu rõ.
-3. **Biện pháp giảm thiểu/bù đắp:** giám sát tăng cường, giới hạn mạng, giảm scope hoặc xác thực mạnh.
-4. **Người có thẩm quyền phê duyệt**, tách biệt với người yêu cầu khi chính sách đòi hỏi.
-5. **Ngày bắt đầu/kết thúc**, điều kiện thu hồi và kỳ tái đánh giá.
-6. **Bằng chứng sử dụng và hậu kiểm**; khi hết hạn phải thực thi thu hồi hoặc gia hạn theo quy trình.
+1. **Policy/requirement waived**, system, asset, subject, and justification.
+2. **Impact, likelihood, and residual risk** with explicit assumptions.
+3. **Mitigating/compensating controls:** enhanced monitoring, network restrictions, reduced scope, or strong authentication.
+4. **Authorized approver**, separated from the requester when required by policy.
+5. **Start/end dates**, revocation conditions, and re-evaluation cadence.
+6. **Usage evidence and post-use review**; upon expiration, enforce revocation or formal renewal.
 
-Ngoại lệ **không tự biến một control thiếu thành `PASS`**. Trong assurance, phải ghi rõ mục tiêu nào chưa đạt và quyết định rủi ro được chấp nhận trên cơ sở nào.
+An exception **does not turn a missing control into `PASS`**. Assurance records must note which objective remains unmet and the basis for accepting risk.
 
-### Tình huống finding: người đã chuyển bộ phận còn quyền production
+### Finding Scenario: Transferred Employee Retains Production Access
 
-Giả sử nhân viên từ nhóm vận hành chuyển sang nhóm phân tích nhưng vẫn còn `PROD_DB_ADMIN` vì quyền được kế thừa qua group cũ. Một audit ghi nhận sai lệch với `POL-AC-05`.
+Suppose an employee moved from operations to analytics yet retained `PROD_DB_ADMIN` through an old group inheritance. An audit flags a deviation from `POL-AC-05`.
 
-| Thành phần finding | Minh họa |
+| Finding Element | Illustration |
 |---|---|
-| **Criteria** | Quyền không còn phù hợp phải được điều chỉnh/thu hồi khi chuyển vai trò |
-| **Condition** | Tài khoản A còn quyền `PROD_DB_ADMIN` sau thời điểm chuyển vai trò |
-| **Evidence** | HR role-change event, IAM group membership, DB entitlement, approval và audit log |
-| **Risk** | Quyền đặc biệt tồn tại không có nhu cầu, có thể bị lạm dụng hoặc bị lợi dụng nếu tài khoản bị chiếm |
-| **Root cause cần xác minh** | JML workflow chưa rà quyền kế thừa hoặc nguồn hệ thống chưa được tích hợp |
-| **Owner** | Identity team và owner hệ thống cơ sở dữ liệu |
-| **Remediation** | Thu hồi group/entitlement, rà các tài khoản tương tự, sửa quy trình hoặc tự động hóa |
-| **Verification** | Đối chiếu entitlement production đã thực sự mất, phiên/token cũ không còn truy cập được, test hồi quy JML |
-| **Residual risk** | Đường cấp quyền thủ công trong hệ thống cũ có thể chưa được bao phủ |
+| **Criteria** | Obsolete permissions must be adjusted/revoked upon role change |
+| **Condition** | Account A still holds `PROD_DB_ADMIN` after the role-transfer effective date |
+| **Evidence** | HR role-change event, IAM group membership, DB entitlement, approvals, and audit logs |
+| **Risk** | Unneeded standing privilege could be abused or exploited if the account is compromised |
+| **Root cause to verify** | JML workflow failed to review inherited permissions or target system lacked integration |
+| **Owner** | Identity team and database system owner |
+| **Remediation** | Remove group/entitlement, sweep similar accounts, fix workflow or automation |
+| **Verification** | Confirm production entitlement is actually gone, old sessions/tokens cannot connect, JML regression test |
+| **Residual risk** | Manual provisioning paths in legacy systems may remain uncovered |
 
-**Đóng finding** cần kiểm tra sự thay đổi thực tế. Việc xóa group trong portal không đủ nếu tài khoản vẫn giữ credential, database role độc lập hoặc session đã cấp trước đó. Ngược lại, việc thực hiện khắc phục không đồng nghĩa đủ bằng chứng cho một kết luận chung rằng toàn bộ chương trình JML đã hoạt động hiệu quả cả năm.
+**Closing a finding** requires verifying the actual state change. Removing a group in a portal is insufficient if the account retains credentials, a standalone database role, or previously issued sessions. Conversely, remediating one finding does not prove the entire JML program operated effectively all year.
 
-Nếu xuất hiện dấu hiệu đã có thao tác trái phép, chuyển theo **quy trình ứng phó sự cố** phù hợp thay vì chỉ chờ một ticket thay quyền.
+If signs of unauthorized activity appear, escalate to the appropriate **incident response process** rather than waiting on a routine access-change ticket.
 
-## 14. Quản trị vai trò và trách nhiệm
+## 14. Governing Roles and Responsibilities
 
-Phân quyền không chỉ là việc của IAM team. Chính sách phải chỉ rõ **người yêu cầu, người duyệt, người triển khai, người vận hành control và người kiểm tra độc lập**.
+Authorization is not solely the IAM team's job. Policy must clarify **requester, approver, implementer, control operator, and independent reviewer**.
 
-| Vai trò | Trách nhiệm liên quan đến access control |
+| Role | Access Control Responsibilities |
 |---|---|
-| **Data/System Owner** | Phân loại dữ liệu, định nghĩa phạm vi quyền hợp lệ, phê duyệt theo thẩm quyền và định kỳ chứng nhận quyền |
-| **Business / Risk Owner** | Xác định tác động, ưu tiên xử lý, quyết định chấp nhận rủi ro còn lại trong giới hạn thẩm quyền |
-| **Identity/IAM Team** | Quản trị identity lifecycle, role, entitlement, quy trình cấp/thu hồi, PAM và nguồn bằng chứng |
-| **Developer / Tech Lead** | Triển khai object-level authorization, xác minh context, viết test và sửa lỗ hổng logic |
-| **Platform / Operations** | Cấu hình workload identity, network/IAM, secrets, sản xuất, log và kiểm soát quyền trên hạ tầng |
-| **Security/AppSec** | Ban hành hoặc tư vấn tiêu chí bảo mật, threat modeling, kiểm tra control, review ngoại lệ nhạy cảm |
-| **Auditor / Assurance** | Kiểm tra chất lượng bằng chứng, đánh giá thiết kế và vận hành policy, ghi finding và xác minh khắc phục theo nhiệm vụ |
-| **HR / Vendor Management** | Cung cấp sự kiện joiner/mover/leaver và thời điểm hiệu lực để kích hoạt vòng đời quyền |
+| **Data/System Owner** | Classify data, define valid permission scopes, approve per authority, and periodically recertify access |
+| **Business / Risk Owner** | Determine impact, prioritize remediation, and make residual risk acceptance decisions within authority |
+| **Identity/IAM Team** | Manage identity lifecycle, roles, entitlements, grant/revoke workflows, PAM, and evidence sources |
+| **Developer / Tech Lead** | Implement object-level authorization, verify context, write tests, and fix logic defects |
+| **Platform / Operations** | Configure workload identity, network/IAM, secrets, production, logs, and infrastructure permissions |
+| **Security/AppSec** | Issue or advise on security criteria, threat modeling, control checks, and sensitive exception reviews |
+| **Auditor / Assurance** | Assess evidence quality, evaluate policy design and operation, log findings, and verify remediation per mandate |
+| **HR / Vendor Management** | Supply joiner/mover/leaver events and effective timestamps to trigger permission lifecycles |
 
-Trong quy trình phê duyệt, phải tránh để **một cá nhân tự yêu cầu, tự phê duyệt và tự xác nhận hoàn thành** đối với quyền rủi ro cao. Với tổ chức nhỏ, có thể điều chỉnh cách phân tách nhiệm vụ và bố trí hậu kiểm độc lập theo mức rủi ro.
+Approval workflows must prevent **one person from requesting, approving, and verifying completion** for high-risk access. Small organizations may adapt segregation of duties and add independent post-review commensurate with risk.
 
-## 15. Đưa chính sách vào SDLC, CI/CD và vận hành
+## 15. Embedding Policy into SDLC, CI/CD, and Operations
 
-Chính sách cần được cập nhật khi hành vi hệ thống thay đổi, và bằng chứng kiểm soát truy cập phải được thu thập trong cả phát triển lẫn vận hành.
+Policy must stay updated as system behavior evolves, and access control evidence must be gathered across both development and operations.
 
-| Giai đoạn | Hoạt động | Bằng chứng |
+| Stage | Activities | Evidence |
 |---|---|---|
-| **Thiết kế** | Threat modeling và lập ma trận vai trò–hành động–tài nguyên–điều kiện; xác định trust boundary | DFD, role/permission matrix, requirement IDs |
-| **Lập trình** | Authorization tại đúng điểm, kiểm tra source of identity, negative tests, code review | PR, unit tests, review evidence |
-| **CI / Build** | Chạy tests/security checks, kiểm tra policy/config, hạn chế runner secrets và quyền release | CI report, config/policy diff, build identity |
-| **Trước release** | Kiểm tra các endpoint/queue/export, cấu hình production, finding chưa sửa và ngoại lệ | Release record, integration tests, approval và risk decision |
-| **Vận hành** | Theo dõi cấp/thu hồi quyền, failed authorization, privileged access, session và access reviews | IAM/PAM logs, review campaign, incident alerts |
-| **Sau thay đổi/sự cố** | Re-test, điều chỉnh policy, thu hồi sai quyền, đánh giá lại claim | Change record, remediation ticket, retest evidence |
+| **Design** | Threat modeling and role–action–resource–condition matrix; identify trust boundaries | DFD, role/permission matrix, requirement IDs |
+| **Coding** | Authorization at proper enforcement points, verify identity source, negative tests, code review | PRs, unit tests, review evidence |
+| **CI / Build** | Run tests/security checks, inspect policies/configs, restrict runner secrets and release permissions | CI reports, config/policy diffs, build identity |
+| **Pre-release** | Inspect endpoints/queues/exports, production config, open findings, and exceptions | Release record, integration tests, approvals, and risk decisions |
+| **Operations** | Monitor grants/revocations, failed authorizations, privileged access, sessions, and access reviews | IAM/PAM logs, review campaigns, incident alerts |
+| **Post-change/incident** | Re-test, adjust policy, revoke improper access, re-evaluate claims | Change records, remediation tickets, retest evidence |
 
-### Triggers cần đánh giá lại policy
+### Triggers Requiring Policy Re-Evaluation
 
-- Thay đổi mô hình tenant, vai trò hoặc quy tắc ownership.
-- Thêm endpoint, hệ thống báo cáo/export, worker hoặc service-to-service API.
-- Đổi Identity Provider, JWT claims/audience, cơ chế session, PAM hoặc secret.
-- Bổ sung dữ liệu nhạy cảm, thay bên thứ ba, chuyển môi trường/hạ tầng.
-- Thay nhóm, hợp đồng, sự kiện nhân sự làm thay đổi nhu cầu quyền.
-- Incident, vulnerability, finding audit hoặc dấu hiệu truy cập bất thường.
-- Thay chính sách/tiêu chuẩn/quy định nội bộ có tác động đến yêu cầu.
+- Changes to tenant model, roles, or ownership rules.
+- New endpoints, reporting/export systems, workers, or service-to-service APIs.
+- Changes to Identity Provider, JWT claims/audience, session mechanism, PAM, or secrets.
+- Addition of sensitive data, third-party changes, or environment/infrastructure migrations.
+- Team reorganizations, contract updates, or staffing events altering access needs.
+- Incidents, vulnerabilities, audit findings, or anomalous access indicators.
+- Changes to internal policies, standards, or regulations affecting requirements.
 
-### Chỉ số quản trị nên theo dõi
+### Governance Metrics to Track
 
-| Chỉ số | Ý nghĩa | Giới hạn |
+| Metric | Meaning | Limitation |
 |---|---|---|
-| Tỷ lệ entitlement nhạy cảm có owner và approval hợp lệ | Khả năng truy vết việc cấp quyền | Approval hợp lệ chưa chắc scope quyền đã tối thiểu |
-| Tỷ lệ leaver/mover được thu hồi quyền đúng hạn | Hiệu lực quy trình JML theo định nghĩa | Không bao phủ các tài khoản ngoài inventory |
-| Số quyền đặc biệt quá hạn hoặc không dùng | Phát hiện tích lũy đặc quyền | Ít quyền dư không chứng minh API không có lỗi authorization |
-| Tỷ lệ access review có hành động thu hồi được xác minh | Tính hữu ích của review | Cần xác minh tính đầy đủ của population |
-| Tỷ lệ API nhạy cảm có negative authorization tests | Độ bao phủ kiểm thử | Chất lượng test và đường phụ có thể khác |
-| Thời gian từ finding authorization đến verified fix | Khả năng khắc phục | Thời gian nhanh không tự chứng minh fix đúng |
-| Số ngoại lệ/ quyền break-glass quá hạn | Rủi ro quyền đặc biệt chưa được quản lý | Cần xét mức tác động và điều kiện thực |
+| Percentage of sensitive entitlements with valid owner and approval | Traceability of access provisioning | Valid approval does not guarantee minimal scope |
+| Percentage of leavers/movers revoked on time | JML workflow effectiveness as defined | Excludes accounts missing from inventory |
+| Number of overdue or unused privileged entitlements | Detects privilege accumulation | Few leftover privileges do not prove APIs lack authorization bugs |
+| Percentage of access reviews with verified revocations | Usefulness of reviews | Must verify completeness of the population |
+| Percentage of sensitive APIs with negative authorization tests | Test coverage | Test quality and secondary paths may vary |
+| Time from authorization finding to verified fix | Remediation responsiveness | Fast closure does not prove the fix is sound |
+| Number of overdue exceptions / break-glass accesses | Unmanaged privileged risk | Must consider actual impact and conditions |
 
-**Tỷ lệ “100% access reviewed” không phải tỷ lệ hệ thống an toàn.** Số liệu phải đi kèm định nghĩa mẫu số, nguồn, kỳ đo và độ tin cậy của bằng chứng.
+**A "100% access reviewed" metric is not a system security score.** Figures must include denominator definitions, sources, measurement periods, and evidence reliability.
 
-## 16. Những sai lầm thường gặp
+## 16. Common Mistakes
 
-| Ngộ nhận hoặc sai lầm | Hậu quả | Cách làm tốt hơn |
+| Misconception or Mistake | Consequence | Better Practice |
 |---|---|---|
-| “Đã đăng nhập nên được xem mọi dữ liệu.” | BOLA và lộ dữ liệu liên tài khoản | Kiểm tra quyền theo tài nguyên và tenant |
-| “Có role `ADMIN` là được phép mọi hành động.” | Đặc quyền không kiểm soát, vượt nhu cầu | Định nghĩa quyền cụ thể, scope, thời hạn và kiểm soát chéo |
-| “Chỉ cần phân quyền tại gateway.” | Endpoint phụ, queue, service trực tiếp có thể bypass | Thực thi quyền tại service/tài nguyên và các boundary |
-| “Tên role `READ_ONLY` chứng minh quyền chỉ đọc.” | Policy IAM thực tế có thể rộng hoặc kế thừa | Kiểm tra quyền hiệu lực, không dựa vào tên |
-| “Quyền hết hạn trong ticket nghĩa là đã thu hồi.” | Session, token, group hoặc role DB có thể vẫn hoạt động | Đối chiếu trạng thái và test thu hồi trên hệ thống đích |
-| “Cấu hình `deny by default` là đủ.” | Rule override, lỗi triển khai hoặc dữ liệu nguồn sai | Review policy resolution và test âm tính |
-| “SAST/DAST xanh chứng minh authorization an toàn.” | Công cụ khó bao phủ mọi logic nghiệp vụ | Test kịch bản chủ sở hữu/tenant và review đường phụ |
-| “Service account không cần owner vì là máy.” | Credential tồn tại lâu, quyền quá rộng khó thu hồi | Quản lý owner, scope, lifecycle và workload identity |
-| “Đã duyệt ngoại lệ là control đạt.” | Che rủi ro còn lại | Giữ trạng thái finding, thời hạn và quyết định rủi ro |
-| “Chính sách được ký duyệt là có assurance.” | Không biết control đang hoạt động không | Thu bằng chứng triển khai/vận hành, kiểm thử và audit |
+| "Logged in means allowed to view any record." | BOLA and cross-account data exposure | Check permissions per resource and tenant |
+| "Having role `ADMIN` grants every action." | Uncontrolled privilege exceeding need | Define specific permissions, scope, duration, and cross-checks |
+| "Enforcing authorization at the gateway is enough." | Secondary endpoints, queues, and direct service calls can bypass | Enforce authorization at services/resources and boundaries |
+| "Role name `READ_ONLY` proves read-only access." | Underlying IAM policy may be broad or inherited | Inspect effective permissions, never rely on names |
+| "Ticket expiration means access is revoked." | Sessions, tokens, groups, or DB roles may remain active | Reconcile state and test revocation on target systems |
+| "`deny by default` config is sufficient." | Override rules, implementation bugs, or bad source attributes | Review policy resolution and run negative tests |
+| "Green SAST/DAST proves authorization is secure." | Tools struggle to cover all business logic | Test owner/tenant scenarios and review secondary paths |
+| "Service accounts need no owner since they are machines." | Long-lived credentials and excessive scope resist cleanup | Manage owners, scope, lifecycle, and workload identity |
+| "Approving an exception makes the control pass." | Masks residual risk | Keep finding status open, track expiration and risk decisions |
+| "A signed policy means assurance is achieved." | Unknown whether controls actually work | Gather implementation/operational evidence, test, and audit |
 
-## 17. Checklist xây dựng và đánh giá chính sách kiểm soát truy cập
+## 17. Checklist for Building and Assessing an Access Control Policy
 
-Để triển khai một vòng security assurance thực tế, có thể dùng danh sách sau:
+To execute a practical security assurance cycle, use the following list:
 
-- [ ] **Phạm vi và owner:** hệ thống, tenant, môi trường, dữ liệu, chủ thể và người chịu trách nhiệm đã xác định.
-- [ ] **Mục tiêu/rủi ro:** quyền truy cập bảo vệ tài sản nào và trước tình huống lạm dụng nào?
-- [ ] **Chính sách rõ ràng:** subject, action, resource, context, điều kiện cấp/từ chối và phạm vi hợp lệ.
-- [ ] **Nguồn thuộc tính đáng tin:** identity, role, tenant, owner và trạng thái quyền được xác minh.
-- [ ] **Least privilege / deny by default:** không cấp quyền vượt nhu cầu; xử lý thiếu thuộc tính/lỗi kiểm tra an toàn.
-- [ ] **SoD và đặc quyền:** quyền nhạy cảm có phê duyệt, giới hạn thời gian, review và hậu kiểm phù hợp.
-- [ ] **JML:** quy trình cấp/đổi/thu hồi, quyền kế thừa, tài khoản bên thứ ba và token/session được xử lý.
-- [ ] **Machine identity:** có owner, scope, vòng đời credential và kiểm tra quyền thực.
-- [ ] **Đường thực thi:** API, worker, queue, cache, export, DB, object storage đều được xem xét trong phạm vi.
-- [ ] **Test:** có kịch bản được phép, bị từ chối, cross-tenant, thiếu quyền, expired, failure và bypass.
-- [ ] **Evidence:** test/review/config/log có nguồn, phiên bản, môi trường, thời gian và tiêu chí đạt.
-- [ ] **Audit:** population quyền đầy đủ, có owner/reviewer, quyết định và bằng chứng remediation.
-- [ ] **Ngoại lệ:** đúng thẩm quyền, có tác động, biện pháp giảm thiểu, thời hạn và ngày xem lại.
-- [ ] **Khắc phục:** finding có owner, root cause, test hồi quy, xác minh production và residual risk.
-- [ ] **Đánh giá lại:** policy, identity, tenant, service, đối tác hoặc sự cố thay đổi đều có trigger.
+- [ ] **Scope and owners:** systems, tenants, environments, data, subjects, and accountable owners are defined.
+- [ ] **Objectives/risks:** which assets does access control protect, and against which abuse scenarios?
+- [ ] **Clear policy:** subject, action, resource, context, allow/deny criteria, and valid scope.
+- [ ] **Trusted attribute sources:** identity, role, tenant, owner, and permission status are verified.
+- [ ] **Least privilege / deny by default:** no excess permissions; missing attributes or check failures fail safely.
+- [ ] **SoD and privileges:** sensitive access has approvals, time limits, reviews, and appropriate post-checks.
+- [ ] **JML:** grant/change/revoke workflows, inherited permissions, third-party accounts, and tokens/sessions are covered.
+- [ ] **Machine identity:** owners, scope, credential lifecycle, and effective permission checks exist.
+- [ ] **Enforcement paths:** APIs, workers, queues, caches, exports, DBs, and object storage are all examined in scope.
+- [ ] **Testing:** allowed, denied, cross-tenant, insufficient privilege, expired, failure, and bypass cases exist.
+- [ ] **Evidence:** tests/reviews/configs/logs include provenance, version, environment, timestamp, and pass criteria.
+- [ ] **Audit:** complete permission population, valid owners/reviewers, decisions, and remediation evidence exist.
+- [ ] **Exceptions:** proper authority, impact, mitigating controls, expiration, and review date are recorded.
+- [ ] **Remediation:** findings have an owner, root cause, regression test, production verification, and residual risk.
+- [ ] **Re-evaluation:** changes to policy, identity, tenant, service, partner, or incidents trigger review.
 
-**Ghi nhớ:** Chính sách kiểm soát truy cập trả lời **“Ai được làm gì, trên tài nguyên nào, theo điều kiện nào và ai chịu trách nhiệm?”**. Trong security assurance, giá trị thực của chính sách chỉ được xác lập khi tổ chức chứng minh các quy tắc ấy **được thực thi tại đúng ranh giới, được kiểm tra bằng tình huống phù hợp, có bằng chứng vận hành và được sửa khi phát hiện sai lệch**. Chuỗi **rủi ro → chính sách/yêu cầu → security controls → kiểm thử/audit → bằng chứng → khắc phục → đánh giá lại** giúp duy trì sự tin cậy có cơ sở qua từng bản phát hành và thay đổi.
+**Key takeaway:** An access control policy answers **"Who can do what, on which resource, under what conditions, and who is accountable?"** In security assurance, the real value of policy is established only when an organization proves those rules **are enforced at the right boundaries, verified with appropriate scenarios, backed by operational evidence, and corrected when deviations occur**. The chain **risks → policy/requirements → security controls → testing/audit → evidence → remediation → re-evaluation** sustains justified confidence across releases and changes.

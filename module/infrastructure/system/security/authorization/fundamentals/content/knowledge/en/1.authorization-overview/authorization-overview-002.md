@@ -1,112 +1,112 @@
-# Authentication khác authorization thế nào?
+# How Does Authentication Differ from Authorization?
 
-Trong một hệ thống có đăng nhập, **authentication (xác thực)** giúp trả lời “ai đang thực hiện yêu cầu?”, còn **authorization (cấp quyền/phân quyền)** trả lời “chủ thể đó có được thực hiện hành động này trên tài nguyên này, trong ngữ cảnh hiện tại, hay không?”. Hai quyết định liên quan nhưng độc lập: **đăng nhập thành công không đồng nghĩa với có quyền truy cập mọi dữ liệu hoặc chức năng**.
+In a system with login, **authentication** answers "who is making the request?", while **authorization** answers "is that subject permitted to perform this action on this resource, in the current context?". The two decisions are related yet independent: **logging in successfully does not mean having permission to access all data or features**.
 
-Bài học này đặt hai khái niệm vào bối cảnh dịch vụ có người dùng, vai trò, quyền trên từng đối tượng và nhiều tenant (tổ chức/khách hàng sử dụng chung nền tảng). Mục tiêu là biết đặt kiểm tra quyền ở phía server, xác định chính sách được áp dụng và phát hiện các lỗ hổng truy cập khi kiểm thử.
+This lesson places both concepts in the context of a service with users, roles, per-object permissions, and multiple tenants (organizations/customers sharing a platform). The goal is to know where to place server-side permission checks, determine which policy applies, and detect access vulnerabilities during testing.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt đầu vào, kết quả và trách nhiệm của authentication (AuthN) và authorization (AuthZ).
-- Diễn giải một quyết định cấp quyền qua bốn thành phần **chủ thể – hành động – tài nguyên – ngữ cảnh**.
-- Hiểu vì sao quyền theo vai trò (RBAC) chưa đủ để kiểm soát dữ liệu theo chủ sở hữu hoặc tenant; nhận biết khi nào cần thêm thuộc tính (ABAC) và quan hệ với đối tượng.
-- Đặt kiểm tra quyền tại server cho từng thao tác; giải thích được các phản hồi HTTP 401, 403 và trường hợp dùng 404 để tránh làm lộ sự tồn tại của tài nguyên.
-- Thiết kế ca kiểm thử cho truy cập ngang quyền, vượt quyền theo chức năng và truy cập chéo tenant.
+- Distinguish the inputs, outputs, and responsibilities of authentication (AuthN) and authorization (AuthZ).
+- Interpret an authorization decision using the four components **subject – action – resource – context**.
+- Understand why role-based permissions (RBAC) are not enough to control data by owner or tenant; recognize when attributes (ABAC) and object relationships are needed.
+- Place server-side permission checks for every operation; explain HTTP 401 and 403 responses and cases where 404 is used to avoid disclosing resource existence.
+- Design test cases for horizontal access, function-level privilege escalation, and cross-tenant access.
 
-## 2. Hai câu hỏi khác nhau trên cùng một yêu cầu
+## 2. Two Different Questions on the Same Request
 
-Giả sử An đăng nhập vào hệ thống quản lý đơn hàng và gọi API xem đơn hàng số 812. Server cần giải quyết hai câu hỏi:
+Suppose An logs into an order management system and calls the API to view order number 812. The server needs to resolve two questions:
 
-1. **AuthN – Đây có thực sự là yêu cầu của An không?** Server xác minh phiên đăng nhập hoặc thông tin xác thực đi kèm, rồi xác lập danh tính đáng tin cậy cho yêu cầu.
-2. **AuthZ – An có được đọc đơn hàng 812 không?** Server xét quyền đọc, chủ sở hữu, tenant và các điều kiện liên quan đến đơn hàng 812. Nếu không được phép, server từ chối dù An đã đăng nhập đúng.
+1. **AuthN – Is this really An's request?** The server verifies the login session or attached authentication credentials, then establishes a trusted identity for the request.
+2. **AuthZ – Is An allowed to read order 812?** The server checks read permissions, owner, tenant, and conditions related to order 812. If not allowed, the server rejects it even though An logged in validly.
 
-| Tiêu chí | Authentication (AuthN) | Authorization (AuthZ) |
+| Criterion | Authentication (AuthN) | Authorization (AuthZ) |
 |---|---|---|
-| Câu hỏi trọng tâm | Ai đang gửi yêu cầu? Danh tính được chứng minh ra sao? | Chủ thể được làm gì với tài nguyên nào, trong điều kiện nào? |
-| Dữ liệu thường dùng | Mật khẩu, passkey, MFA, phiên, token đã được xác minh | Chủ thể, quyền/vai trò, hành động, thuộc tính tài nguyên, tenant, ngữ cảnh |
-| Đầu ra | Danh tính hoặc principal đã xác thực; hoặc thất bại | Quyết định cho phép/từ chối, có thể kèm lý do và phạm vi |
-| Cơ chế tiêu biểu | Đăng nhập, SSO/OpenID Connect, kiểm tra phiên và token | RBAC, ABAC, kiểm tra ownership, membership, policy engine |
-| Khi thất bại | Không chứng minh được danh tính cần thiết | Danh tính hợp lệ nhưng yêu cầu vượt phạm vi được cấp |
-| Cần thực hiện khi nào? | Khi nhận yêu cầu cần danh tính, bằng phương thức xác thực phù hợp | Mỗi lần truy cập tài nguyên hoặc thực hiện hành động cần kiểm soát |
+| Core question | Who is sending the request? How is identity proven? | What is the subject allowed to do with which resource, under what conditions? |
+| Commonly used data | Passwords, passkeys, MFA, sessions, verified tokens | Subject, permissions/roles, action, resource attributes, tenant, context |
+| Output | Authenticated identity or principal; or failure | Allow/deny decision, possibly with reason and scope |
+| Typical mechanisms | Login, SSO/OpenID Connect, session and token verification | RBAC, ABAC, ownership checks, membership, policy engine |
+| On failure | Could not prove the required identity | Valid identity, but request exceeds granted scope |
+| When to perform? | Upon receiving a request needing identity, via an appropriate auth method | Every time a resource is accessed or a controlled action is performed |
 
-**Lưu ý về token:** Có một JWT hợp lệ chỉ chứng tỏ server đã kiểm tra thành công các điều kiện cần thiết của token (chẳng hạn chữ ký, bên phát hành, đối tượng nhận và thời hạn) và có thể dùng các claim đã xác minh để xác lập principal. JWT **không tự động cấp quyền** trên mọi đối tượng. Quyết định AuthZ vẫn cần căn cứ vào chính sách và trạng thái tài nguyên. OAuth 2.0 chủ yếu là khung ủy quyền; OpenID Connect bổ sung lớp xác thực danh tính. Không nên coi mọi access token hoặc ID token là bằng chứng cho cùng một mục đích.
+**Note on tokens:** Having a valid JWT only proves that the server successfully validated the necessary token conditions (such as signature, issuer, audience, and expiration) and can use the verified claims to establish the principal. A JWT **does not automatically grant permissions** on every object. AuthZ decisions still must rely on policies and resource state. OAuth 2.0 is primarily an authorization framework; OpenID Connect adds an identity authentication layer. Not every access token or ID token should be treated as proof for the same purpose.
 
-## 3. Một quyết định AuthZ gồm bốn thành phần
+## 3. An AuthZ Decision Consists of Four Components
 
-Có thể mô tả yêu cầu cấp quyền như sau:
+An authorization query can be described as follows:
 
 > **Can(subject, action, resource, context)?**
 
-| Thành phần | Ý nghĩa | Ví dụ trong hệ thống đơn hàng |
+| Component | Meaning | Example in an order system |
 |---|---|---|
-| **Subject – Chủ thể** | Người dùng hoặc service account đã được hệ thống nhận diện | An, ID U-17; thành viên tenant T-A; có quyền đọc đơn của mình |
-| **Action – Hành động** | Phép thao tác cụ thể | Đọc, tạo, sửa, duyệt, hủy, xóa đơn hàng |
-| **Resource – Tài nguyên** | Đối tượng cụ thể bị tác động | Đơn hàng O-812; ownerId U-17; tenantId T-A |
-| **Context – Ngữ cảnh** | Điều kiện ảnh hưởng đến quyết định | Tenant đang làm việc, trạng thái đơn, thời điểm, mức nhạy cảm, thuộc tính phiên |
+| **Subject** | Identified user or service account | An, ID U-17; member of tenant T-A; has permission to read own orders |
+| **Action** | Specific operation | Read, create, edit, approve, cancel, delete order |
+| **Resource** | Specific target object | Order O-812; ownerId U-17; tenantId T-A |
+| **Context** | Conditions affecting the decision | Active tenant, order status, timestamp, sensitivity level, session attributes |
 
-Một policy có thể phát biểu bằng lời:
+A policy can be stated in prose:
 
-> Cho phép đọc đơn hàng khi chủ thể và đơn hàng cùng tenant, **và** chủ thể có quyền đọc toàn bộ đơn trong tenant **hoặc** có quyền đọc đơn của mình đồng thời là chủ sở hữu đơn đó.
+> Allow reading an order when the subject and the order belong to the same tenant, **and** the subject has permission to read all orders in the tenant **or** has permission to read own orders while also being the owner of that order.
 
-Trong ví dụ này, hai điều kiện cần tách bạch:
+In this example, two conditions must be separated:
 
-- **Phạm vi tenant:** Quyền trong tenant T-A không mặc nhiên áp dụng cho T-B, kể cả khi chủ thể có vai trò “admin” của T-A.
-- **Phạm vi đối tượng:** Cùng tenant chưa đủ để An đọc đơn riêng của Bình nếu chính sách chỉ cho phép đọc đơn do mình sở hữu.
+- **Tenant scope:** Permissions in tenant T-A do not implicitly apply to T-B, even if the subject holds the "admin" role in T-A.
+- **Object scope:** Being in the same tenant is not enough for An to read Binh's private order if the policy only allows reading orders one owns.
 
-Các điều kiện như “chỉ được hủy đơn ở trạng thái chờ xử lý” là một phần của quyết định quyền đối với hành động hủy đơn. Kiểm tra này có thể phụ thuộc trạng thái hiện tại của tài nguyên, chứ không chỉ vai trò gắn với người dùng.
+Conditions like "can only cancel an order in pending status" are part of the permission decision for the cancel action. This check may depend on the current state of the resource, not just the role attached to the user.
 
-## 4. Luồng xử lý của một API được bảo vệ
+## 4. Processing Flow of a Protected API
 
 ~~~mermaid
 flowchart TD
-    A["Client gửi yêu cầu API"] --> B{"AuthN: phiên/token hợp lệ?"}
-    B -- "Không" --> C["Từ chối: thường là HTTP 401"]
-    B -- "Có" --> D["Tạo principal tin cậy"]
-    D --> E["Tìm tài nguyên trong phạm vi tenant"]
-    E --> F{"Tài nguyên có thể được tìm thấy?"}
-    F -- "Không" --> G["HTTP 404"]
-    F -- "Có" --> H{"AuthZ: chính sách cho phép hành động?"}
-    H -- "Không" --> I["Từ chối: thường là HTTP 403"]
-    H -- "Có" --> J["Thực hiện hành động và trả kết quả"]
+    A["Client sends API request"] --> B{"AuthN: valid session/token?"}
+    B -- "No" --> C["Reject: usually HTTP 401"]
+    B -- "Yes" --> D["Create trusted principal"]
+    D --> E["Find resource within tenant scope"]
+    E --> F{"Can resource be found?"}
+    F -- "No" --> G["HTTP 404"]
+    F -- "Yes" --> H{"AuthZ: does policy allow action?"}
+    H -- "No" --> I["Reject: usually HTTP 403"]
+    H -- "Yes" --> J["Execute action and return result"]
 ~~~
 
-Luồng trên là một cách triển khai phổ biến, không phải quy tắc bắt buộc cho mọi API. Tài nguyên công khai có thể không cần danh tính đăng nhập nhưng vẫn tuân thủ chính sách truy cập công khai. Với tài nguyên riêng tư, cách trả lỗi cần nhất quán để không làm lộ dữ liệu qua thông báo lỗi, thời gian phản hồi hoặc kết quả truy vấn.
+The flow above is a common implementation pattern, not a mandatory rule for every API. Public resources may not require a logged-in identity while still adhering to a public access policy. For private resources, error responses must be consistent so data is not leaked via error messages, response timing, or query results.
 
-**Phân biệt mã HTTP:**
+**Distinguishing HTTP status codes:**
 
-| Mã | Ý nghĩa thực tế thường gặp | Ví dụ |
+| Code | Common practical meaning | Example |
 |---|---|---|
-| **401 Unauthorized** | Yêu cầu đến tài nguyên cần xác thực nhưng thiếu hoặc có thông tin xác thực không hợp lệ | Không có session, access token hết hạn hoặc sai chữ ký |
-| **403 Forbidden** | Server hiểu yêu cầu nhưng không cho phép hành động theo chính sách | Đã đăng nhập, chỉ có quyền đọc nhưng cố xóa đơn |
-| **404 Not Found** | Không tìm thấy tài nguyên; cũng có thể dùng để không tiết lộ tài nguyên bị cấm truy cập | Đơn không tồn tại hoặc nằm ngoài tenant được phép nhìn thấy |
+| **401 Unauthorized** | Request to an auth-required resource lacks valid credentials | Missing session, expired access token, or invalid signature |
+| **403 Forbidden** | Server understood the request, but disallows the action per policy | Logged in with read-only permission, trying to delete an order |
+| **404 Not Found** | Resource not found; can also be used to avoid revealing forbidden resources | Order does not exist or lies outside the visible tenant |
 
-Tên HTTP “401 Unauthorized” dễ gây hiểu nhầm: trong thực hành API, 401 gắn với **yêu cầu xác thực**. Một phản hồi 401 đúng chuẩn HTTP còn phải cung cấp thử thách xác thực phù hợp qua header WWW-Authenticate. Với 403, đăng nhập lại không nhất thiết thay đổi quyền. Dùng 404 để che sự tồn tại của tài nguyên là lựa chọn thiết kế có chủ đích, cần được áp dụng đồng nhất.
+The HTTP name "401 Unauthorized" is misleading: in API practice, 401 is tied to **authentication requirements**. A standard-compliant HTTP 401 response must also provide an appropriate authentication challenge via the `WWW-Authenticate` header. For 403, logging in again does not necessarily change permissions. Using 404 to hide a resource's existence is an intentional design choice and must be applied consistently.
 
-## 5. Ví dụ: đăng nhập đúng nhưng vẫn bị từ chối
+## 5. Example: Logged In Validly but Still Denied
 
-Giả sử nền tảng phục vụ hai tenant là **T-A** và **T-B**:
+Suppose the platform serves two tenants, **T-A** and **T-B**:
 
-- **An (U-17)** thuộc T-A, có quyền đọc đơn của mình: **orders:read:own**.
-- **Bình (U-23)** cũng thuộc T-A và là chủ sở hữu đơn **O-913**.
-- **Chi (U-31)** thuộc T-B và sở hữu đơn **O-725**.
-- **Quản trị viên T-A** có quyền **orders:read:tenant** trong T-A, không có quyền toàn hệ thống.
+- **An (U-17)** belongs to T-A and has permission to read own orders: **orders:read:own**.
+- **Binh (U-23)** also belongs to T-A and owns order **O-913**.
+- **Chi (U-31)** belongs to T-B and owns order **O-725**.
+- **T-A Admin** has **orders:read:tenant** within T-A, with no system-wide permissions.
 
-Khi An đã xác thực thành công, các quyết định có thể là:
+Once An has authenticated successfully, the decisions can be:
 
-| Yêu cầu của An | AuthN | AuthZ | Kết quả kỳ vọng |
+| An's request | AuthN | AuthZ | Expected result |
 |---|---|---|---|
-| Đọc đơn O-812 của An trong T-A | Hợp lệ | Có quyền đọc đơn của mình | 200 |
-| Đọc đơn O-913 của Bình trong T-A | Hợp lệ | Không có quyền đọc đơn người khác | 403 |
-| Đọc đơn O-725 thuộc T-B | Hợp lệ | Vi phạm ranh giới tenant | 404 theo chính sách che sự tồn tại |
-| Xóa đơn O-812 | Hợp lệ | Không có quyền xóa | 403 |
-| Đọc đơn O-812 khi phiên hết hạn | Không hợp lệ | Chưa có principal hợp lệ để quyết định | 401 |
+| Read An's order O-812 in T-A | Valid | Has permission to read own order | 200 |
+| Read Binh's order O-913 in T-A | Valid | Lacks permission to read others' orders | 403 |
+| Read order O-725 belonging to T-B | Valid | Violates tenant boundary | 404 per existence-hiding policy |
+| Delete order O-812 | Valid | Lacks delete permission | 403 |
+| Read order O-812 when session expired | Invalid | No valid principal to decide | 401 |
 
-Nếu quản trị viên T-A đọc đơn O-913, quyền **orders:read:tenant** có thể cho phép. Nhưng cùng vai trò ấy không đủ để đọc đơn O-725 của T-B. Như vậy, **vai trò** chỉ là một đầu vào cho AuthZ; kết luận phải xét **đúng đối tượng và đúng phạm vi**.
+If the T-A admin reads order O-913, **orders:read:tenant** can allow it. However, that same role is not enough to read order O-725 in T-B. Thus, **role** is only one input to AuthZ; the conclusion must examine **the exact object and exact scope**.
 
-### Ví dụ triển khai ở server (TypeScript, minh họa)
+### Server-Side Implementation Example (TypeScript, Illustrative)
 
-Đoạn mã sau giả định middleware **requireAuthentication** đã kiểm tra phiên/token và gắn một principal đáng tin cậy vào request. Quyền của principal do server xác lập từ nguồn tin cậy; giá trị tenantId trong principal đã được server xác minh.
+The following snippet assumes the **requireAuthentication** middleware has already verified the session/token and attached a trusted principal to the request. The principal's permissions are established by the server from a trusted source; the `tenantId` value in the principal has been verified by the server.
 
 ~~~ts
 type Principal = {
@@ -123,7 +123,7 @@ type Order = {
 };
 
 function canReadOrder(subject: Principal, order: Order): boolean {
-  // Ranh giới tenant là điều kiện bắt buộc.
+  // Tenant boundary is a mandatory condition.
   if (subject.tenantId !== order.tenantId) {
     return false;
   }
@@ -137,10 +137,10 @@ function canReadOrder(subject: Principal, order: Order): boolean {
 }
 
 app.get("/api/orders/:id", requireAuthentication, async (req, res) => {
-  // Được tạo bởi middleware xác thực, không lấy từ request body.
+  // Created by auth middleware, not taken from request body.
   const subject = req.authPrincipal as Principal;
 
-  // Giới hạn truy vấn ngay ở phạm vi tenant đã được xác minh.
+  // Scope query immediately to the verified tenant.
   const order = await orderRepository.findOne({
     id: req.params.id,
     tenantId: subject.tenantId,
@@ -150,7 +150,7 @@ app.get("/api/orders/:id", requireAuthentication, async (req, res) => {
     return res.sendStatus(404);
   }
 
-  // Kiểm tra theo đối tượng ngay trước khi xuất dữ liệu.
+  // Object-level check right before returning data.
   if (!canReadOrder(subject, order)) {
     return res.sendStatus(403);
   }
@@ -159,128 +159,128 @@ app.get("/api/orders/:id", requireAuthentication, async (req, res) => {
 });
 ~~~
 
-Các điểm cần hiểu trong ví dụ:
+Key takeaways from the example:
 
-1. **requireAuthentication** chịu trách nhiệm xác thực. Nó không có nhiệm vụ quyết định An được xem đơn nào.
-2. **canReadOrder** chịu trách nhiệm cấp quyền theo **subject – action (đọc) – resource – context (tenant)**. Mọi nhánh không thỏa điều kiện đều bị từ chối.
-3. Repository giới hạn truy vấn theo tenant được xác minh để giảm nguy cơ đọc nhầm dữ liệu chéo tenant. Kiểm tra trong hàm policy còn bảo vệ nếu dữ liệu được lấy bằng luồng khác.
-4. Việc ẩn đơn thuộc tenant khác bằng 404 là chủ đích. Chính sách phản hồi có thể khác, nhưng không được để lộ dữ liệu hoặc sự tồn tại của đơn một cách không mong muốn.
-5. Ví dụ tập trung vào quyền đọc; API sửa/xóa/hủy phải có policy tương ứng cho từng hành động. Đừng dùng quyền đọc làm bằng chứng cho quyền ghi.
+1. **requireAuthentication** is responsible for authentication. It is not responsible for deciding which orders An may view.
+2. **canReadOrder** is responsible for authorization by **subject – action (read) – resource – context (tenant)**. Any branch not meeting conditions is denied.
+3. The repository scopes queries by verified tenant to reduce the risk of mistakenly reading cross-tenant data. The check in the policy function also protects if data is retrieved through another path.
+4. Hiding orders belonging to other tenants with 404 is intentional. Response policies can differ, but must not unintentionally expose data or the existence of the order.
+5. The example focuses on read permission; APIs for edit/delete/cancel must have corresponding policies for each action. Do not use read permission as proof of write permission.
 
-**Trường hợp người dùng thuộc nhiều tenant:** Client có thể chọn tenant đang làm việc, nhưng server phải kiểm tra người dùng thực sự là thành viên và được phép hoạt động trong tenant đó trước khi tạo principal. Không tin ngay một tenantId do client gửi bằng header, query hoặc request body.
+**When a user belongs to multiple tenants:** The client can select the active tenant, but the server must verify that the user is actually a member and permitted to operate in that tenant before creating the principal. Do not immediately trust a `tenantId` sent by the client via header, query, or request body.
 
-### Sai lầm thường thấy
+### Common Mistake
 
 ~~~ts
-// SAI: Chỉ xác thực rồi trả đơn bất kỳ theo ID.
-// User đã đăng nhập có thể đổi ID để xem dữ liệu người khác.
+// WRONG: Only authenticate then return any order by ID.
+// Logged-in users can change the ID to view others' data.
 app.get("/api/orders/:id", requireAuthentication, async (req, res) => {
   const order = await orderRepository.findById(req.params.id);
   return res.json(order);
 });
 ~~~
 
-Đây là kiểu lỗ hổng **IDOR (Insecure Direct Object Reference)**, thường được phân loại trong API là **BOLA (Broken Object Level Authorization)**. Ví dụ, người dùng đổi đường dẫn từ đơn của mình sang ID đơn của người khác mà server chỉ kiểm tra “đã đăng nhập chưa”. Sử dụng ID ngẫu nhiên khó đoán có thể làm việc dò ID khó hơn nhưng **không thay thế việc kiểm tra quyền**.
+This is an **IDOR (Insecure Direct Object Reference)** vulnerability, commonly classified in APIs as **BOLA (Broken Object Level Authorization)**. For example, a user changes the URL path from their own order to someone else's order ID when the server only checks "is logged in?". Using hard-to-guess random IDs can make ID enumeration harder, but **does not replace permission checks**.
 
-## 6. RBAC, ABAC và quyền cấp đối tượng nằm ở đâu?
+## 6. Where Do RBAC, ABAC, and Object-Level Permissions Fit?
 
-**AuthN** tạo nền tảng danh tính; các mô hình dưới đây giúp **AuthZ** đưa ra quyết định.
+**AuthN** establishes the identity foundation; the models below help **AuthZ** make decisions.
 
-| Cách kiểm soát | Câu hỏi chính | Ví dụ | Giới hạn cần chú ý |
+| Control approach | Main question | Example | Limitations to watch |
 |---|---|---|---|
-| **RBAC** – theo vai trò | Vai trò này được phép thực hiện nhóm hành động nào? | Vai trò Editor được sửa bài viết | Editor không mặc nhiên được sửa mọi bài trong mọi tenant |
-| **ABAC** – theo thuộc tính | Thuộc tính của chủ thể, tài nguyên, hành động và môi trường có thỏa policy? | Chỉ sửa tài liệu khi cùng bộ phận và trạng thái là draft | Phải xác minh các thuộc tính và quy tắc kết hợp |
-| **Kiểm tra cấp đối tượng/quan hệ** | Chủ thể có quan hệ được phép với chính đối tượng này? | Chỉ chủ đơn hoặc người được chia sẻ mới được xem đơn | Cần kiểm tra trên từng đối tượng, kể cả khi đã qua RBAC |
+| **RBAC** – role-based | Which group of actions is this role allowed to perform? | Editor role can edit posts | An Editor is not implicitly allowed to edit every post in every tenant |
+| **ABAC** – attribute-based | Do attributes of subject, resource, action, and environment satisfy the policy? | Only edit a document when same department and status is draft | Attributes and combination rules must be verified |
+| **Object-level / relationship check** | Does the subject have an allowed relationship with this specific object? | Only order owner or shared users can view the order | Must check on each object, even after passing RBAC |
 
-Một hệ thống thường kết hợp nhiều cách. Ví dụ, RBAC xác nhận chủ thể có chức năng “sửa đơn”; kiểm tra tenant ngăn truy cập chéo khách hàng; điều kiện owner hoặc quan hệ thành viên quyết định đơn cụ thể nào được sửa; ABAC có thể thêm điều kiện “đơn ở trạng thái pending”.
+A system typically combines multiple approaches. For example, RBAC confirms the subject has the "edit order" capability; tenant checks prevent cross-customer access; owner or membership conditions decide which specific order can be edited; ABAC can add the condition "order is in pending status".
 
-Quyền phải được đánh giá **ở phía server** bởi thành phần có thể tin cậy, ví dụ middleware, service hoặc lớp thực thi chính sách. Giao diện có thể ẩn nút “Xóa” để trải nghiệm rõ ràng hơn, nhưng người dùng vẫn có thể gửi HTTP request trực tiếp. **Ẩn nút trên UI không phải là kiểm soát quyền.**
+Permissions must be evaluated **on the server side** by a trusted component, such as middleware, a service, or a policy enforcement layer. The UI may hide a "Delete" button for a clearer experience, but users can still send HTTP requests directly. **Hiding a UI button is not access control.**
 
-Với hệ thống lớn, có thể phân tách:
+For large systems, responsibilities can be separated:
 
-- **PEP (Policy Enforcement Point):** nơi chặn hành động nếu không được phép (ví dụ API route/service).
-- **PDP (Policy Decision Point):** thành phần tính toán quyết định dựa trên policy và dữ liệu cần thiết.
-- **Nguồn policy/thuộc tính:** nơi quản lý vai trò, quyền, quan hệ, membership tenant và các điều kiện chính sách.
+- **PEP (Policy Enforcement Point):** where actions are blocked if disallowed (e.g., API route/service).
+- **PDP (Policy Decision Point):** component computing decisions based on policies and required data.
+- **Policy/attribute source:** where roles, permissions, relationships, tenant memberships, and policy conditions are managed.
 
-Không nhất thiết cần một policy engine riêng ngay từ đầu. Dù triển khai bằng hàm hay dịch vụ tập trung, chính sách phải nhất quán giữa các đường truy cập cùng một dữ liệu, bao gồm API, GraphQL resolver, tác vụ nền và thao tác quản trị.
+A separate policy engine is not strictly necessary from the start. Whether implemented as functions or a centralized service, policies must be consistent across all access paths to the same data, including APIs, GraphQL resolvers, background jobs, and admin operations.
 
-## 7. Những ngộ nhận dẫn đến lỗ hổng
+## 7. Misconceptions Leading to Vulnerabilities
 
-### “Đã đăng nhập thì xem được mọi dữ liệu”
+### "Logged in means able to view all data"
 
-Sai. AuthN không kiểm tra ownership, vai trò, tenant hay trạng thái tài nguyên. Nếu backend chỉ yêu cầu phiên hợp lệ cho endpoint nhận ID tùy ý, người dùng có thể vượt quyền ngang cấp (horizontal privilege escalation) bằng cách truy cập đối tượng của người khác.
+False. AuthN does not check ownership, role, tenant, or resource state. If the backend only requires a valid session for an endpoint taking an arbitrary ID, a user can perform horizontal privilege escalation by accessing others' objects.
 
-### “Có role admin thì bỏ qua mọi policy”
+### "Having the admin role bypasses every policy"
 
-Sai. “Admin” thường có phạm vi cụ thể: quản trị dự án, phòng ban hoặc tenant. Chỉ một chính sách được thiết kế rõ ràng mới cho phép truy cập liên tenant/toàn hệ thống. Những đặc quyền này cần tối thiểu hóa và kiểm toán chặt chẽ.
+False. "Admin" usually has a specific scope: administering a project, department, or tenant. Only an explicitly designed policy permits cross-tenant/system-wide access. These privileges need to be minimized and strictly audited.
 
-### “Đã kiểm tra quyền ở trang danh sách thì không cần kiểm tra ở API chi tiết”
+### "Checking permissions on the list page means the detail API doesn't need checks"
 
-Sai. Mỗi đường đọc/ghi tài nguyên phải tự áp dụng kiểm soát phù hợp. Danh sách cần lọc từng bản ghi có thể xem; API chi tiết cần kiểm tra trên đúng ID; chức năng sửa/xóa/duyệt cần quyền hành động riêng. Nếu chỉ chặn một số endpoint chức năng, có thể xảy ra **BFLA (Broken Function Level Authorization)** hay vượt quyền dọc (vertical privilege escalation).
+False. Every read/write path to a resource must enforce appropriate controls itself. Lists must filter to viewable records; detail APIs must check on the exact ID; edit/delete/approve features need separate action permissions. Blocking only certain UI-facing endpoints can lead to **BFLA (Broken Function Level Authorization)** or vertical privilege escalation.
 
-### “Quyền ghi trong token luôn đúng cho đến khi token hết hạn”
+### "Permissions written in a token stay accurate until the token expires"
 
-Không luôn đúng. Quyền, membership tenant và trạng thái tài nguyên có thể thay đổi sau khi token được cấp. Cần có chiến lược phù hợp với mức rủi ro: token ngắn hạn, tra cứu quyền hiện thời, cơ chế thu hồi, hoặc phiên bản policy/quyền. Đặc biệt tránh phụ thuộc vào role/tenantId do phía client tự khai báo.
+Not always true. Permissions, tenant membership, and resource state can change after a token is issued. Strategies aligned with risk are needed: short-lived tokens, looking up current permissions, revocation mechanisms, or policy/permission versioning. In particular, avoid relying on client-declared `role`/`tenantId`.
 
-### “Kiểm tra quyền một lần là đủ cho cả quy trình dài”
+### "Checking permissions once is enough for an entire long workflow"
 
-Không luôn đúng. Với thao tác ghi có nhiều bước, cần đánh giá lại điều kiện quan trọng trên trạng thái dữ liệu hiện tại và xử lý thay đổi đồng thời. Ví dụ, trạng thái đơn có thể chuyển từ pending sang shipped trước khi hành động hủy được ghi. Kiểm tra và cập nhật trong một giao dịch hoặc câu lệnh có điều kiện giúp giảm lỗi thời điểm kiểm tra và thời điểm sử dụng (TOCTOU).
+Not always true. For multi-step write operations, key conditions must be re-evaluated against current data state and concurrent changes must be handled. For example, an order status could transition from pending to shipped before a cancel action is written. Checking and updating within a transaction or conditional statement helps prevent time-of-check to time-of-use (TOCTOU) bugs.
 
-## 8. Chính sách, thực thi và kiểm toán
+## 8. Policy, Enforcement, and Auditing
 
-Để quyết định AuthZ nhất quán và có thể giải thích, nên thực hiện các nguyên tắc sau:
+To make AuthZ decisions consistent and explainable, follow these principles:
 
-- **Deny by default:** Khi không tìm được quyền phù hợp hoặc thiếu dữ liệu quan trọng, từ chối. Không tự cấp quyền dựa trên giả định.
-- **Least privilege:** Chỉ cấp quyền tối thiểu cho nhiệm vụ, tách quyền đọc/ghi/duyệt/xóa và phân định rõ phạm vi tenant.
-- **Server-side enforcement:** Kiểm tra trên server ở mọi điểm truy cập nhạy cảm; không tin quyền, ownerId, tenantId tự khai báo từ client.
-- **Policy có chủ sở hữu và phiên bản:** Ghi rõ ai quản lý quy tắc, quy trình thay đổi, kiểm thử hồi quy và thời điểm chính sách có hiệu lực.
-- **Audit hữu ích:** Ghi nhận chủ thể, hành động, tài nguyên, tenant, quyết định allow/deny, thời điểm và lý do hoặc phiên bản policy khi phù hợp. Bảo vệ log, không đưa mật khẩu, token hay dữ liệu nhạy cảm không cần thiết vào log.
-- **Không tiết lộ qua lỗi:** Thông báo và mã lỗi nên đủ để client xử lý, đồng thời không vô tình xác nhận ID của dữ liệu ngoài phạm vi truy cập.
+- **Deny by default:** When no matching permission is found or critical data is missing, deny. Never grant permissions based on assumptions.
+- **Least privilege:** Grant only minimum permissions for the task, separate read/write/approve/delete permissions, and clearly define tenant boundaries.
+- **Server-side enforcement:** Check on the server at every sensitive access point; never trust client-declared permissions, `ownerId`, or `tenantId`.
+- **Owned and versioned policies:** Specify who manages rules, change workflows, regression tests, and when policies take effect.
+- **Useful auditing:** Record subject, action, resource, tenant, allow/deny decision, timestamp, and reason or policy version when appropriate. Protect logs and do not put passwords, tokens, or unnecessary sensitive data in logs.
+- **Do not leak via errors:** Messages and error codes should suffice for client handling without inadvertently confirming IDs of out-of-scope data.
 
-Ví dụ một bản ghi kiểm toán ở mức khái niệm: “U-17 yêu cầu READ O-913 trong T-A; DENY; reason=NOT_OWNER_AND_NO_TENANT_READ; policyVersion=12”. Bản ghi này giúp điều tra vì sao một quyết định được đưa ra, nhưng không nên thay thế việc thực thi policy.
+Conceptual audit record example: "U-17 requested READ O-913 in T-A; DENY; reason=NOT_OWNER_AND_NO_TENANT_READ; policyVersion=12". This record helps investigate why a decision was made, but must not substitute for policy enforcement.
 
-## 9. Ma trận kiểm thử: chứng minh cả AuthN lẫn AuthZ
+## 9. Testing Matrix: Proving Both AuthN and AuthZ
 
-Đừng chỉ kiểm thử “user đăng nhập đúng xem được dữ liệu”. Hãy chủ động thay đổi **chủ thể, hành động, đối tượng và tenant**. Với ví dụ ở trên, một bộ ca quan trọng là:
+Do not only test "valid logged-in user can view data". Actively vary **subject, action, object, and tenant**. For the example above, an important test set is:
 
-| Ca | Thiết lập/yêu cầu | Kết quả kỳ vọng |
+| Case | Setup / Request | Expected Result |
 |---|---|---|
-| 1 | Không có thông tin xác thực, đọc đơn riêng tư | 401 |
-| 2 | Token hết hạn, sai chữ ký hoặc không hợp lệ | 401 |
-| 3 | An có quyền đọc đơn mình, đọc O-812 thuộc T-A | 200 |
-| 4 | An chỉ có quyền đọc đơn mình, đọc O-913 của Bình cùng T-A | 403 |
-| 5 | User có quyền orders:read:tenant trong T-A, đọc O-913 | 200 |
-| 6 | User có quyền orders:read:tenant ở T-A, đọc O-725 thuộc T-B | Không được thấy dữ liệu; ví dụ 404 |
-| 7 | An chỉ có quyền đọc, thử PATCH/DELETE lên O-812 | 403 |
-| 8 | Client tự sửa role hoặc tenantId trong body/header để nhận quyền admin | Server không chấp nhận quyền/tenant chưa xác minh |
-| 9 | API list với nhiều đơn của các owner/tenant khác nhau | Chỉ trả về các bản ghi được phép xem |
-| 10 | Server thu hồi quyền hoặc xóa membership của An | Yêu cầu tiếp theo bị từ chối theo chiến lược cập nhật quyền |
-| 11 | Đơn đang pending chuyển thành shipped trong lúc yêu cầu hủy đang xử lý | Hủy bị từ chối theo trạng thái hiện hành |
-| 12 | Cùng hành động được gọi từ API khác, resolver hoặc tác vụ nền | Quyết định nhất quán với policy và danh tính của tác nhân |
+| 1 | No credentials, read private order | 401 |
+| 2 | Expired token, invalid signature, or invalid token | 401 |
+| 3 | An has permission to read own orders, reads O-812 in T-A | 200 |
+| 4 | An only has permission to read own orders, reads Binh's O-913 in T-A | 403 |
+| 5 | User has `orders:read:tenant` in T-A, reads O-913 | 200 |
+| 6 | User has `orders:read:tenant` in T-A, reads O-725 in T-B | Must not see data; e.g., 404 |
+| 7 | An only has read permission, attempts PATCH/DELETE on O-812 | 403 |
+| 8 | Client tampers with role or tenantId in body/header to gain admin rights | Server rejects unverified role/tenant |
+| 9 | List API with multiple orders across different owners/tenants | Returns only permitted records |
+| 10 | Server revokes permission or removes An's membership | Subsequent requests denied per permission-refresh strategy |
+| 11 | Order in pending transitions to shipped while cancel request is processing | Cancel denied based on current state |
+| 12 | Same action invoked from another API, resolver, or background job | Decision consistent with policy and actor's identity |
 
-Để kiểm thử chắc chắn, tạo ít nhất **hai user cùng tenant, một user khác tenant, hai mức quyền và nhiều đối tượng có owner khác nhau**. Các bài test nên quan sát cả **HTTP status, dữ liệu thực tế trả về và tác dụng phụ lên cơ sở dữ liệu**. Trả về 403 nhưng đã sửa dữ liệu trước khi kiểm tra quyền vẫn là lỗi nghiêm trọng.
+To test reliably, create at least **two users in the same tenant, one user in a different tenant, two permission levels, and multiple objects with different owners**. Tests should observe **HTTP status, actual returned data, and database side effects**. Returning 403 after already modifying data prior to the permission check is still a critical bug.
 
-Với kiểm thử tự động, có thể xây dựng test dạng bảng quyết định: mỗi hàng gồm subject, action, resource, context và expected allow/deny. Chạy lại các hàng đó khi thay đổi role, policy, cấu trúc API hoặc logic xử lý tenant.
+For automated testing, you can build decision-table tests: each row contains subject, action, resource, context, and expected allow/deny. Re-run those rows whenever roles, policies, API structures, or tenant logic change.
 
-## 10. Tự kiểm tra kiến thức
+## 10. Knowledge Self-Check
 
-**Tình huống A.** Một user đăng nhập thành công và gọi API lấy hóa đơn của user khác bằng cách thay ID trên URL. Endpoint chỉ kiểm tra session.
+**Scenario A.** A user logs in successfully and calls the API to fetch another user's invoice by changing the ID in the URL. The endpoint only checks the session.
 
-- AuthN đã thành công nhưng AuthZ bị thiếu.
-- Lỗ hổng thuộc nhóm truy cập cấp đối tượng (IDOR/BOLA).
-- Cách sửa là đánh giá quyền đọc với chính hóa đơn được yêu cầu, bao gồm tenant và quan hệ sở hữu hoặc chia sẻ.
+- AuthN succeeded, but AuthZ is missing.
+- The vulnerability falls under object-level access (IDOR/BOLA).
+- The fix is to evaluate read permission for the exact requested invoice, including tenant and ownership or sharing relationships.
 
-**Tình huống B.** Một user có vai trò quản trị của tenant T-A, nhưng cố đọc dữ liệu tenant T-B.
+**Scenario B.** A user has an admin role in tenant T-A, but tries to read data from tenant T-B.
 
-- Việc đăng nhập và vai trò admin của T-A không cấp quyền vượt ranh giới tenant.
-- Server phải xác minh tenant, quyền cụ thể và tài nguyên trước khi trả dữ liệu.
-- Tùy chính sách công bố thông tin, có thể trả 403 hoặc 404; điều bắt buộc là không làm lộ dữ liệu trái phép.
+- Logging in and having the admin role in T-A do not grant permission across tenant boundaries.
+- The server must verify the tenant, specific permission, and resource before returning data.
+- Depending on information-disclosure policy, 403 or 404 can be returned; what is mandatory is not leaking unauthorized data.
 
-**Tình huống C.** UI ẩn nút xóa với user chỉ có quyền đọc, nhưng user tự gửi request DELETE và xóa được đơn.
+**Scenario C.** The UI hides the delete button for a read-only user, but the user sends a DELETE request directly and deletes the order.
 
-- Kiểm soát quyền mới diễn ra ở giao diện, thiếu thực thi phía server.
-- Phải kiểm tra quyền DELETE riêng trên server, xét đúng đối tượng, tenant và ngữ cảnh trước khi cập nhật dữ liệu.
+- Access control only occurred in the UI, lacking server-side enforcement.
+- A separate DELETE permission check must be performed on the server, evaluating the right object, tenant, and context before modifying data.
 
-## Ghi nhớ
+## Takeaways
 
-**Authentication xác định danh tính; authorization quyết định quyền thực hiện hành động trên tài nguyên cụ thể theo chính sách hiện hành.** Một thiết kế an toàn cần cả hai, đồng thời kiểm tra ở phía server với ranh giới tenant, quyền trên từng đối tượng, chính sách có thể kiểm toán và các ca kiểm thử cố tình truy cập sai phạm vi.
+**Authentication establishes identity; authorization decides permission to perform an action on a specific resource under current policies.** A secure design requires both, along with server-side checks enforcing tenant boundaries, per-object permissions, auditable policies, and test cases that deliberately attempt out-of-scope access.

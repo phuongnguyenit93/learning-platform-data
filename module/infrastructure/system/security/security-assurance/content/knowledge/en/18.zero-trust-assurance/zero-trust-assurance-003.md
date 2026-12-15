@@ -1,125 +1,125 @@
-# Use least privilege: giới hạn quyền trong kiến trúc Zero Trust
+# Use Least Privilege: Constraining Permissions in a Zero Trust Architecture
 
-Một nhân viên cần đọc báo cáo doanh thu của nhóm mình. Tài khoản được thêm vào nhóm finance-users, nhưng nhóm này lại có quyền đọc mọi báo cáo của toàn công ty, tải dữ liệu khách hàng và truy cập môi trường production. Một service xử lý hóa đơn cũng dùng chung credential với một job phân tích. Khi job bị xâm nhập, kẻ tấn công có thể sử dụng quyền của service để đọc dữ liệu ngoài nhiệm vụ.
+An employee needs to read their team's revenue report. Their account is added to the `finance-users` group, yet that group has permission to read every report across the company, download customer data, and access the production environment. An invoice-processing service also shares credentials with an analytics job. When the job is compromised, the attacker can use the service's permissions to read data outside its intended scope.
 
-Trong cả hai trường hợp, danh tính có thể đã được xác thực đúng. Vấn đề nằm ở **phạm vi quyền lớn hơn mức cần thiết**. Zero Trust yêu cầu đánh giá từng yêu cầu truy cập dựa trên danh tính, tài nguyên, hành động và ngữ cảnh; nguyên tắc **least privilege** giới hạn quyền mà một chủ thể thực sự cần để hoàn thành nhiệm vụ trong phạm vi được phê duyệt.
+In both cases, identities may have been properly authenticated. The issue lies in **permission scope exceeding what is necessary**. Zero Trust requires evaluating each access request based on identity, resource, action, and context; the **least privilege** principle restricts the permissions a subject actually needs to complete a task within an approved scope.
 
-Trong chương **Zero Trust assurance** của module SECURITY_SECURITY_ASSURANCE, học least privilege không chỉ là tạo role ít quyền. Cần chứng minh rằng quyền được thiết kế đúng, gán cho đúng chủ thể, có phạm vi và thời hạn, được enforcement tại mọi đường truy cập, được rà soát và thu hồi hiệu lực, đồng thời có bằng chứng đủ tin cậy để đánh giá trong suốt vòng đời.
+In the **Zero Trust assurance** chapter of the SECURITY_SECURITY_ASSURANCE module, learning least privilege goes beyond creating low-privilege roles. You must prove that permissions are properly designed, assigned to the right subjects, scoped and time-bounded, enforced at every access path, reviewed and effectively revoked, and backed by reliable evidence throughout the lifecycle.
 
-> **Nguyên tắc cốt lõi:** Chỉ cấp quyền cần thiết cho **chủ thể, hành động, tài nguyên, phạm vi và khoảng thời gian** cụ thể. Nếu không xác minh được một điều kiện bắt buộc, quyết định truy cập phải tuân theo hành vi fail-safe đã được phê duyệt. Quyền đã cấp cần được theo dõi và thu hồi khi nhiệm vụ hoặc căn cứ cấp quyền kết thúc.
+> **Core principle:** Grant only the permissions needed for a specific **subject, action, resource, scope, and time window**. If a mandatory condition cannot be verified, the access decision must follow approved fail-safe behavior. Granted permissions must be monitored and revoked when the task or justification ends.
 
-## 1. Least privilege là gì?
+## 1. What is Least Privilege?
 
-**Least privilege** là nguyên tắc bảo mật theo đó mỗi người dùng, tiến trình, ứng dụng, service account, workload hoặc quản trị viên chỉ được cấp **mức quyền tối thiểu cần thiết** để thực hiện nhiệm vụ được ủy quyền.
+**Least privilege** is the security principle whereby every user, process, application, service account, workload, or administrator is granted only the **minimum level of permission necessary** to perform an authorized task.
 
-Một quyết định quyền tối thiểu cần trả lời:
+A least-privilege decision needs to answer:
 
-- **Who:** Chủ thể nào đang yêu cầu truy cập? Danh tính được xác thực từ nguồn nào?
-- **What action:** Chủ thể cần đọc, ghi, sửa, xóa, ký, triển khai hay quản trị?
-- **Which resource:** Tài nguyên, bản ghi, tenant, project, môi trường hoặc đối tượng nào?
-- **Which scope:** Phạm vi dữ liệu và thao tác cụ thể đến đâu?
-- **When:** Quyền bắt đầu và kết thúc lúc nào? Có cần cấp tạm thời không?
-- **Under what context:** Thiết bị, workload, vị trí mạng, mức rủi ro, trạng thái phiên và approval có đáp ứng policy không?
-- **Who approved:** Ai có thẩm quyền phê duyệt và bằng chứng nào hỗ trợ quyết định?
-- **How verified:** Enforcement được kiểm tra tại API, database, cloud control plane và các đường gián tiếp như thế nào?
+- **Who:** Which subject is requesting access? From which source was the identity authenticated?
+- **What action:** Does the subject need to read, write, modify, delete, sign, deploy, or administer?
+- **Which resource:** Which resource, record, tenant, project, environment, or object?
+- **Which scope:** How narrow are the specific data and operational boundaries?
+- **When:** When do permissions start and end? Is temporary assignment required?
+- **Under what context:** Do device, workload, network location, risk level, session state, and approvals meet policy?
+- **Who approved:** Who holds approval authority and what evidence supports the decision?
+- **How verified:** How is enforcement tested across APIs, databases, cloud control planes, and indirect paths?
 
-Least privilege áp dụng ở nhiều lớp:
+Least privilege applies across multiple layers:
 
-| Chủ thể | Ví dụ quyền tối thiểu |
+| Subject | Minimum permission example |
 |---|---|
-| Nhân viên hỗ trợ | Chỉ xem ticket được phân công; che dữ liệu nhạy cảm không cần cho hỗ trợ |
-| Kế toán | Đọc và đối soát hóa đơn thuộc đơn vị được giao; không tự sửa quyền IAM |
-| Quản trị viên database | Thực hiện nhiệm vụ vận hành cụ thể qua tài khoản đặc quyền có thời hạn |
-| Backend service | Đọc đúng bảng/bucket và gọi đúng API cần cho chức năng |
-| Batch worker | Xử lý đúng queue, tenant và loại job được ủy quyền |
-| CI/CD runner | Deploy đúng ứng dụng và môi trường sau điều kiện release được phê duyệt |
-| Auditor | Đọc evidence và cấu hình trong phạm vi audit; không có quyền sửa production |
-| Break-glass operator | Dùng quyền khẩn cấp theo tình huống, thời hạn, giám sát và hậu kiểm |
+| Support staff | View only assigned tickets; mask sensitive data unnecessary for support |
+| Accountant | Read and reconcile invoices for assigned units; cannot alter IAM permissions |
+| Database administrator | Perform specific operational tasks via time-bounded privileged accounts |
+| Backend service | Read only tables/buckets and invoke only APIs required for functionality |
+| Batch worker | Process only authorized queues, tenants, and job types |
+| CI/CD runner | Deploy only targeted apps and environments after approved release conditions |
+| Auditor | Read evidence and configs within audit scope; no production modification rights |
+| Break-glass operator | Use emergency access per incident, time-bounded, monitored, and post-reviewed |
 
-### 1.1. Least privilege không chỉ là “ít role”
+### 1.1. Least privilege is more than "fewer roles"
 
-Một role tên READ_ONLY có thể vẫn đọc toàn bộ PII, bí mật thương mại hoặc dữ liệu của mọi tenant. Một role ADMIN có thể được dùng cho cả thao tác nhỏ như xem trạng thái dịch vụ. Vì vậy tên role không chứng minh mức quyền.
+A role named `READ_ONLY` may still read all PII, trade secrets, or every tenant's data. An `ADMIN` role may be used even for minor tasks like checking service status. Thus, a role name does not prove privilege level.
 
-Cần xem **effective permissions**: quyền thực tế sau khi kết hợp group membership, role inheritance, policy, resource ACL, cloud IAM, database grants, token claims, delegation, service account và các đường truy cập gián tiếp.
+Inspect **effective permissions**: actual privileges resulting from combining group memberships, role inheritance, policies, resource ACLs, cloud IAM, database grants, token claims, delegation, service accounts, and indirect access paths.
 
-Ví dụ một user không có quyền DELETE trực tiếp nhưng có quyền gọi API quản trị cho phép tạo job xóa dữ liệu; quyền hiệu lực vẫn có thể dẫn tới hành động xóa. Assurance phải đánh giá cả **đường đạt được hành động**, không chỉ một dòng ACL.
+For example, a user lacking direct `DELETE` permission may hold permission to call an admin API that schedules a data-deletion job; effective permissions can still result in deletion. Assurance must evaluate **paths to achieving an action**, not just a single ACL line.
 
-### 1.2. Least privilege và Zero Trust
+### 1.2. Least privilege and Zero Trust
 
-Zero Trust không mặc định tin cậy chủ thể chỉ vì họ ở trong mạng nội bộ, đã đăng nhập trước đó hoặc thuộc một nhóm quen thuộc. Mỗi yêu cầu cần được đánh giá theo policy phù hợp với tài nguyên và ngữ cảnh.
+Zero Trust does not implicitly trust subjects merely because they are inside the internal network, logged in earlier, or belong to a familiar group. Every request must be evaluated against policies matching the resource and context.
 
-Least privilege là một nguyên tắc quan trọng để giới hạn hậu quả khi:
+Least privilege is a crucial principle for limiting consequences when:
 
-- Tài khoản người dùng bị chiếm.
-- Thiết bị không còn đáp ứng yêu cầu bảo mật.
-- Workload bị xâm nhập.
-- Token hoặc session bị đánh cắp.
-- Một nhóm hoặc role bị cấu hình sai.
-- Quản trị viên thao tác nhầm hoặc lạm dụng quyền.
-- Một service trở thành confused deputy cho chủ thể ít quyền hơn.
+- A user account is compromised.
+- A device no longer meets security requirements.
+- A workload is breached.
+- A token or session is stolen.
+- A group or role is misconfigured.
+- An administrator makes a mistake or abuses access.
+- A service becomes a confused deputy for a lower-privileged subject.
 
-**Authentication** xác minh danh tính; **authorization** quyết định hành động được phép; **least privilege** giới hạn mức quyền mà quyết định authorization có thể cấp.
+**Authentication** verifies identity; **authorization** decides permitted actions; **least privilege** limits the extent of permissions authorization can grant.
 
-## 2. Phân biệt các khái niệm quyền liên quan
+## 2. Distinguishing related access concepts
 
-| Khái niệm | Ý nghĩa | Câu hỏi assurance |
+| Concept | Meaning | Assurance question |
 |---|---|---|
-| **Least privilege** | Quyền tối thiểu cần thiết | Chủ thể có nhiều quyền hơn nhiệm vụ không? |
-| **Need to know** | Chỉ tiếp cận thông tin cần cho công việc | Có thể xem dữ liệu ngoài phạm vi trách nhiệm không? |
-| **Default deny** | Không có rule cho phép thì từ chối | Policy thiếu hoặc không xác định có fail-safe không? |
-| **Separation of duties (SoD)** | Phân chia thao tác nhạy cảm cho các vai trò khác nhau | Một người có thể tự khởi tạo, phê duyệt và hoàn tất giao dịch quan trọng không? |
-| **Just-in-time (JIT) access** | Cấp quyền khi có nhu cầu, trong khoảng thời gian giới hạn | Quyền có tự hết hạn và được thu hồi hiệu lực không? |
-| **Just-enough administration (JEA)** | Chỉ cho phép các thao tác quản trị cần thiết | Admin có shell/toàn quyền khi chỉ cần một thao tác cụ thể không? |
-| **Privileged access management (PAM)** | Quản lý tài khoản, phiên và thao tác đặc quyền | Credential, session, approval và audit có được kiểm soát không? |
-| **Zero Standing Privilege (ZSP)** | Hạn chế quyền đặc quyền thường trực, cấp theo nhu cầu | Có thể loại bỏ quyền admin dài hạn mà vẫn đáp ứng vận hành không? |
-| **Access recertification** | Rà soát và xác nhận quyền còn phù hợp | Owner có xem xét đúng population và quyền hiệu lực không? |
-| **Attribute-based access control (ABAC)** | Quyết định dựa trên thuộc tính chủ thể, tài nguyên, hành động và môi trường | Thuộc tính đến từ nguồn nào, có mới và đáng tin không? |
+| **Least privilege** | Minimum permissions needed | Does the subject hold more access than the task requires? |
+| **Need to know** | Access only information required for the job | Can they view data outside their area of responsibility? |
+| **Default deny** | Reject when no allow rule exists | Does missing or indeterminate policy fail safely? |
+| **Separation of duties (SoD)** | Divide sensitive actions across distinct roles | Can one person initiate, approve, and finalize a critical transaction? |
+| **Just-in-time (JIT) access** | Grant permissions when needed for a bounded period | Do privileges expire automatically and get effectively revoked? |
+| **Just-enough administration (JEA)** | Allow only required administrative operations | Does an admin get a root shell when only one specific action is needed? |
+| **Privileged access management (PAM)** | Manage privileged accounts, sessions, and actions | Are credentials, sessions, approvals, and audits controlled? |
+| **Zero Standing Privilege (ZSP)** | Minimize permanent privileged access; grant on demand | Can standing admin rights be eliminated while sustaining operations? |
+| **Access recertification** | Periodically review and confirm permissions remain appropriate | Do owners review accurate populations and effective privileges? |
+| **Attribute-based access control (ABAC)** | Decisions based on subject, resource, action, and environment attributes | Where do attributes originate, and are they fresh and trustworthy? |
 
-Các khái niệm bổ trợ nhau. JIT giúp giảm thời gian quyền tồn tại; JEA giới hạn thao tác; PAM quản lý phiên và credential; recertification kiểm tra quyền theo kỳ. Không cơ chế nào tự bảo đảm least privilege nếu scope, policy hoặc enforcement sai.
+These concepts complement each other. JIT shortens privilege duration; JEA restricts actions; PAM manages sessions and credentials; recertification reviews permissions periodically. No single mechanism guarantees least privilege if scope, policy, or enforcement is flawed.
 
-## 3. Vì sao quyền quá rộng tạo rủi ro?
+## 3. Why overly broad permissions create risk
 
-### 3.1. Tăng blast radius
+### 3.1. Expanding blast radius
 
-Khi một tài khoản bị chiếm, attacker có thể hành động trong phạm vi quyền của tài khoản đó. Quyền càng rộng, số tài nguyên và loại hành động có thể bị ảnh hưởng càng lớn.
+When an account is compromised, an attacker can act within that account's permissions. The broader the permissions, the larger the set of resources and actions impacted.
 
-Ví dụ:
+Examples:
 
-- Một tài khoản đọc báo cáo chỉ cần dữ liệu tổng hợp nhưng lại có quyền đọc toàn bộ bảng khách hàng.
-- Một worker gửi email được cấp quyền đọc mọi secret trong namespace.
-- Một CI runner chỉ cần deploy một service nhưng có quyền cluster-admin.
-- Một nhân viên chỉ cần hỗ trợ tenant A nhưng được truy cập tenant B.
-- Một tài khoản vận hành có thể sửa log hoặc tắt alert phục vụ kiểm toán.
+- A reporting account needing only aggregated data holds read rights across the entire customer table.
+- An email-sending worker is granted read access to all secrets in a namespace.
+- A CI runner needing to deploy one service holds `cluster-admin` privileges.
+- An employee supporting tenant A can access tenant B.
+- An operations account can modify logs or disable alerts needed for auditing.
 
-### 3.2. Rủi ro từ quyền tích lũy
+### 3.2. Risk from accumulated permissions
 
-Quyền có thể tăng dần theo thời gian:
+Permissions tend to grow over time:
 
-- Nhân viên chuyển nhóm nhưng quyền cũ không bị thu hồi.
-- Một dự án tạm cấp quyền production rồi quên đóng.
-- Group lồng nhau tạo quyền gián tiếp mà reviewer không nhìn thấy.
-- Service account được tái sử dụng cho nhiều ứng dụng.
-- Role được mở rộng để sửa sự cố rồi không thu hẹp lại.
-- Một vendor account còn hoạt động sau khi hợp đồng kết thúc.
+- Employees transfer teams while old permissions remain unrevoked.
+- Temporary production access for a project is forgotten and left open.
+- Nested groups grant indirect permissions invisible to reviewers.
+- Service accounts get reused across multiple applications.
+- Roles are widened to fix an incident and never narrowed back.
+- A vendor account stays active after the contract ends.
 
-Đây là **privilege creep**. Nếu chỉ xem danh sách role trực tiếp, tổ chức có thể bỏ sót quyền kế thừa, quyền từ group, policy và tài khoản phụ.
+This is **privilege creep**. Inspecting only direct role lists can miss inherited permissions, group grants, policies, and secondary accounts.
 
-### 3.3. Quyền quá rộng cũng làm giảm accountability
+### 3.3. Overly broad access also undermines accountability
 
-Khi nhiều người hoặc workload dùng chung một credential, log có thể chỉ ghi một principal chung. Khó xác định ai đã thực hiện thao tác, request thuộc job nào và approval nào hỗ trợ hành động đó.
+When multiple people or workloads share a single credential, logs may record only one generic principal. It becomes hard to determine who executed an operation, which job initiated a request, or which approval backed the action.
 
-Least privilege cần đi cùng **identity riêng, traceability và audit**. Shared account có thể làm mất khả năng quy trách nhiệm ngay cả khi quyền của nó được giới hạn.
+Least privilege must pair with **individual identities, traceability, and auditing**. Shared accounts can erode accountability even when their permissions are limited.
 
-## 4. Mô hình quyết định truy cập trong Zero Trust
+## 4. Access decision model in Zero Trust
 
-Một mô hình khái niệm có thể gồm:
+A conceptual model may include:
 
-- **Policy Enforcement Point (PEP):** điểm thực thi cho phép hoặc từ chối request.
-- **Policy Decision Point (PDP):** thành phần đánh giá policy.
-- **Policy Administrator (PA):** thành phần điều phối cấp hoặc chấm dứt đường truy cập theo kết quả policy.
-- **Policy Information Point (PIP):** nguồn thuộc tính/context như identity, device posture, resource classification, risk signals.
+- **Policy Enforcement Point (PEP):** enforcement point permitting or denying requests.
+- **Policy Decision Point (PDP):** component evaluating policy.
+- **Policy Administrator (PA):** component orchestrating provisioning or termination of access paths based on policy decisions.
+- **Policy Information Point (PIP):** attribute/context sources such as identity, device posture, resource classification, and risk signals.
 
-Tên gọi và cách phân tách có thể khác giữa các kiến trúc. Điều quan trọng là biết **ai quyết định, ai cung cấp thuộc tính và enforcement nằm ở đâu**.
+Naming and separation vary across architectures. What matters is knowing **who decides, who supplies attributes, and where enforcement occurs**.
 
 ~~~mermaid
 flowchart LR
@@ -137,33 +137,33 @@ flowchart LR
     PEP --> AUD
 ~~~
 
-### 4.1. Policy phải xét nhiều thuộc tính
+### 4.1. Policies must consider multiple attributes
 
-Một quyết định không nên chỉ dựa trên user belongs to finance. Có thể cần xét:
+Decisions should not rest solely on `user belongs to finance`. They may need to consider:
 
-- Subject identity và authentication strength.
-- Workload identity, service account hoặc client certificate.
-- Role, group và delegated permissions.
-- Resource owner, tenant, classification và sensitivity.
-- Action, method, operation và requested scope.
-- Device compliance hoặc workload posture.
-- Session age, risk signal, network context.
-- Approval, ticket/change reference và thời hạn JIT.
-- Trạng thái account, employment, vendor contract hoặc service lifecycle.
+- Subject identity and authentication strength.
+- Workload identity, service account, or client certificate.
+- Roles, groups, and delegated permissions.
+- Resource owner, tenant, classification, and sensitivity.
+- Action, method, operation, and requested scope.
+- Device compliance or workload posture.
+- Session age, risk signals, network context.
+- Approvals, ticket/change references, and JIT duration.
+- Account state, employment, vendor contract, or service lifecycle.
 
-Không phải mọi request đều cần tất cả thuộc tính. Policy phải chọn **tập thuộc tính cần thiết và đáng tin** cho risk level; càng thêm tín hiệu càng cần đánh giá freshness, false positives, availability và quyền riêng tư.
+Not every request needs every attribute. Policies must select the **necessary and trustworthy set of attributes** for the risk level; adding signals also requires evaluating freshness, false positives, availability, and privacy.
 
-### 4.2. Policy decision không đồng nghĩa enforcement
+### 4.2. Policy decision does not equal enforcement
 
-PDP có thể trả PERMIT, nhưng nếu một service khác cho phép truy cập trực tiếp database hoặc object storage thì request có thể bypass PEP. Assurance cần lập bản đồ mọi đường tới tài nguyên và xác minh **PEP không thể bị bỏ qua** trong threat model.
+A PDP may return PERMIT, yet if another service allows direct access to the database or object storage, requests can bypass the PEP. Assurance must map every path to a resource and verify **the PEP cannot be bypassed** within the threat model.
 
-Ví dụ API gateway kiểm tra quyền nhưng database user có quyền đọc toàn bộ schema. Nếu backend có SQL injection hoặc một endpoint khác dùng chung DB credential, giới hạn ở gateway có thể không đủ.
+For instance, an API gateway checks permissions while the database user can read the whole schema. If the backend has SQL injection or another endpoint shares the DB credential, gateway limits alone may be insufficient.
 
-## 5. Xác định quyền tối thiểu theo action và resource
+## 5. Defining least privilege by action and resource
 
-Một quyền nên được mô tả cụ thể hơn là tên role chung.
+Permissions should be specified more concretely than a generic role name.
 
-### 5.1. Mô hình permission
+### 5.1. Permission model
 
 ~~~text
 Principal : finance-analyst-17
@@ -175,7 +175,7 @@ Validity  : 2026-11-28T09:00Z to 2026-11-28T17:00Z
 Approval  : ACCESS-REQ-1042
 ~~~
 
-Đây là ví dụ minh họa. Trong hệ thống thật, principal, scope và context phải được lấy từ nguồn authoritative, còn thời hạn phải được enforcement ở mọi điểm sử dụng quyền.
+This is an illustrative example. In real systems, principal, scope, and context must come from authoritative sources, and expiry must be enforced at every point of use.
 
 ### 5.2. Resource hierarchy
 
@@ -190,45 +190,45 @@ Organization
        └── Department 3
 ~~~
 
-Quyền ở cấp Organization có thể kế thừa xuống nhiều tenant. Một policy tưởng như chỉ có một role có thể mở rộng tới hàng nghìn tài nguyên. Cần review **inheritance semantics**, explicit deny/allow precedence và cách xử lý tài nguyên mới được tạo.
+Permissions at the Organization level can inherit down to multiple tenants. A policy that looks like a single role can expand across thousands of resources. Review **inheritance semantics**, explicit deny/allow precedence, and how newly created resources are handled.
 
-### 5.3. Scope càng cụ thể càng tốt, nhưng vẫn vận hành được
+### 5.3. Keep scope as specific as possible yet operational
 
-Quá rộng: database.read.
+Too broad: `database.read`.
 
-Cụ thể hơn: invoice.read trên tenant A.
+More specific: `invoice.read` on tenant A.
 
-Cụ thể theo nhiệm vụ: invoice.read cho các hóa đơn thuộc case được phân công, trong thời gian xử lý case.
+Task-specific: `invoice.read` for invoices belonging to assigned cases during case handling.
 
-Tuy nhiên, không nên tạo hàng triệu ACL thủ công nếu policy có thể biểu diễn bằng thuộc tính và relationship. Mục tiêu là **quyền nhỏ nhất có thể quản lý, hiểu và kiểm chứng**, không phải độ phức tạp tối đa.
+However, do not create millions of manual ACLs when policies can be expressed via attributes and relationships. The goal is the **smallest privilege that can be managed, understood, and verified**, not maximum complexity.
 
-## 6. RBAC, ABAC và ReBAC
+## 6. RBAC, ABAC, and ReBAC
 
 ### 6.1. Role-based access control (RBAC)
 
-RBAC cấp quyền qua role. Ví dụ REPORT_READER cho phép đọc báo cáo theo scope được định nghĩa.
+RBAC grants permissions via roles. For example, `REPORT_READER` permits reading reports within a defined scope.
 
-Ưu điểm:
+Strengths:
 
-- Dễ giải thích và quản trị khi chức năng tương đối ổn định.
-- Có thể tích hợp access review, SoD và approval.
-- Giúp tránh cấp quyền từng permission rời rạc.
+- Easy to explain and govern when responsibilities are relatively stable.
+- Integrates well with access reviews, SoD, and approvals.
+- Avoids granting disconnected individual permissions.
 
-Hạn chế:
+Limitations:
 
-- Role có thể phình to và tích lũy quyền.
-- Người cùng role có thể cần phạm vi dữ liệu khác nhau.
-- Role inheritance/group nesting làm quyền hiệu lực khó nhìn.
-- Một role chung có thể không thể hiện tenant, resource hoặc thời hạn.
+- Roles can bloat and accumulate permissions.
+- People with the same role may need different data scopes.
+- Role inheritance/group nesting obscures effective permissions.
+- A generic role may fail to capture tenant, resource, or duration.
 
-RBAC cần role engineering, role owner, role mining/review và kiểm tra effective permission.
+RBAC needs role engineering, role owners, role mining/reviews, and effective permission checks.
 
 ### 6.2. Attribute-based access control (ABAC)
 
-ABAC quyết định dựa trên thuộc tính subject, resource, action và environment.
+ABAC makes decisions based on subject, resource, action, and environment attributes.
 
 ~~~text
-PERMIT nếu:
+PERMIT if:
   subject.department == resource.department
   AND subject.role contains "REPORT_READER"
   AND subject.accountStatus == "ACTIVE"
@@ -237,186 +237,186 @@ PERMIT nếu:
   AND request.action == "report.read"
 ~~~
 
-Ưu điểm là biểu diễn được điều kiện động và phạm vi chi tiết. Hạn chế là phụ thuộc vào **chất lượng thuộc tính**: nguồn, cập nhật, đồng bộ, cách xử lý thiếu giá trị và khả năng giải thích quyết định.
+Its strength is expressing dynamic conditions and granular scopes. Its limitation is dependence on **attribute quality**: provenance, updates, synchronization, missing-value handling, and decision explainability.
 
-Nếu thuộc tính department bị stale sau khi nhân viên chuyển nhóm, ABAC có thể tiếp tục cấp quyền sai. Nếu deviceCompliant không lấy được, policy phải có hành vi fail-safe đã định nghĩa.
+If the `department` attribute becomes stale after an employee transfers teams, ABAC may continue granting wrong access. If `deviceCompliant` cannot be fetched, policy must have defined fail-safe behavior.
 
 ### 6.3. Relationship-based access control (ReBAC)
 
-ReBAC xét mối quan hệ giữa chủ thể và tài nguyên: owner, member, reviewer, assignee, parent-child hoặc delegated relationship.
+ReBAC evaluates relationships between subjects and resources: owner, member, reviewer, assignee, parent-child, or delegated relationship.
 
-Ví dụ:
+Examples:
 
-- Người dùng được đọc project khi là thành viên project.
-- Nhân viên hỗ trợ chỉ xem ticket đang được assign.
-- Quản lý xem báo cáo của nhóm trực thuộc theo quan hệ tổ chức.
-- Workload chỉ đọc object thuộc job mà nó đang xử lý.
+- Users can read a project when they are project members.
+- Support agents view only tickets assigned to them.
+- Managers view reports of direct-reporting teams per org hierarchy.
+- Workloads read only objects belonging to jobs they are currently processing.
 
-ReBAC phù hợp khi quyền phụ thuộc đồ thị quan hệ. Cần kiểm soát **ai có thể tạo/sửa relationship**, quan hệ có hết hạn không và thay đổi quan hệ có được phản ánh ngay không.
+ReBAC fits when permissions depend on a relationship graph. Control **who can create/modify relationships**, whether relationships expire, and whether relationship changes take effect promptly.
 
-### 6.4. Kết hợp mô hình
+### 6.4. Combining models
 
-Một hệ thống có thể dùng RBAC để xác định chức năng, ABAC để giới hạn context và ReBAC để xác định mối quan hệ với resource. Không có mô hình nào tự tốt nhất trong mọi trường hợp.
+A system can use RBAC to determine functional permissions, ABAC to constrain context, and ReBAC to verify resource relationships. No single model is universally best.
 
-| Use case | Cách kết hợp minh họa |
+| Use case | Illustrative combination |
 |---|---|
-| Đọc báo cáo | RBAC REPORT_READER + ABAC tenant/department + ReBAC assignment |
-| Quản trị cloud | Role operation + JIT approval + device/session context |
-| Workload truy cập object | Workload identity + resource attributes + job ownership |
-| Hỗ trợ khách hàng | Support role + ticket assignment + field-level masking |
+| Read report | RBAC `REPORT_READER` + ABAC tenant/department + ReBAC assignment |
+| Cloud administration | Operational role + JIT approval + device/session context |
+| Workload accessing object | Workload identity + resource attributes + job ownership |
+| Customer support | Support role + ticket assignment + field-level masking |
 | CI/CD deploy | Pipeline identity + repository/branch/environment attributes + release approval |
 
-## 7. JIT và JEA: cấp quyền đúng lúc, đúng mức
+## 7. JIT and JEA: right time, right level
 
 ### 7.1. Just-in-time access
 
-JIT giảm quyền đặc quyền thường trực bằng cách cấp quyền trong khoảng thời gian phục vụ một nhiệm vụ cụ thể.
+JIT reduces standing privileges by granting permissions for a time window supporting a specific task.
 
-Một request JIT nên ghi:
+A JIT request should record:
 
-- Người hoặc workload yêu cầu.
+- Requesting person or workload.
 - Resource/action/scope.
-- Lý do và ticket/change/incident liên quan.
-- Thời gian bắt đầu, hết hạn và giới hạn thời lượng.
-- Approver và separation-of-duties check.
-- Điều kiện device/session/MFA nếu cần.
-- Cách thu hồi và kiểm chứng sau khi hết hạn.
-- Audit evidence của request, approval, activation và use.
+- Rationale and linked ticket/change/incident.
+- Start time, expiry, and duration cap.
+- Approver and separation-of-duties check.
+- Device/session/MFA conditions if needed.
+- Revocation method and post-expiry verification.
+- Audit evidence of request, approval, activation, and use.
 
-JIT không đơn giản là thêm một trường expiresAt vào database. **Mọi enforcement point cần thực sự từ chối quyền sau expiry**, và token/session/credential cũ không được tiếp tục giữ quyền ngoài thời hạn theo thiết kế.
+JIT is not simply adding an `expiresAt` column to a database. **Every enforcement point must actually reject access after expiry**, and old tokens/sessions/credentials must not retain privileges past design limits.
 
 ### 7.2. Just-enough administration
 
-JEA giới hạn tập thao tác quản trị. Thay vì cấp shell root, một operator có thể được phép:
+JEA restricts the set of administrative operations. Instead of granting a root shell, an operator may be permitted to:
 
-- Xem trạng thái một service.
-- Khởi động lại đúng workload.
-- Đọc log đã redacted.
-- Chạy một runbook được phê duyệt.
-- Thực hiện một migration cụ thể có change approval.
+- View status of a specific service.
+- Restart a targeted workload.
+- Read redacted logs.
+- Run an approved runbook.
+- Execute a specific migration with change approval.
 
-JEA có thể dùng command allowlist hoặc workflow API. Cần xem các command có tham số nguy hiểm, khả năng thực thi shell tùy ý, đường gọi gián tiếp và quyền của process chạy command.
+JEA may use command allowlists or workflow APIs. Inspect commands with dangerous arguments, arbitrary shell execution capabilities, indirect invocation paths, and privileges of the process executing the command.
 
-### 7.3. JIT/JEA không loại bỏ nhu cầu review
+### 7.3. JIT/JEA do not eliminate the need for reviews
 
-Một người có thể được cấp quyền tạm thời lặp đi lặp lại, tạo thành quyền thường trực trên thực tế. Cần monitor:
+Someone might request temporary access repeatedly, effectively creating standing privilege. Monitor:
 
-- Tần suất request và thời lượng.
-- Cùng một approver phê duyệt cho chính request của mình.
-- Request không gắn ticket hoặc không có kết quả công việc.
-- Quyền không được thu hồi sau khi hết hạn.
-- JIT scope rộng hơn nhiệm vụ.
-- Break-glass được dùng thường xuyên.
+- Request frequency and duration.
+- Approvers approving their own requests.
+- Requests lacking tickets or corresponding work outcomes.
+- Permissions remaining unrevoked after expiry.
+- JIT scopes wider than the task.
+- Frequent break-glass usage.
 
-## 8. Privileged access và PAM
+## 8. Privileged access and PAM
 
-Tài khoản đặc quyền có khả năng thay đổi security controls, truy cập dữ liệu nhạy cảm, quản trị hạ tầng hoặc ảnh hưởng nhiều người dùng.
+Privileged accounts can alter security controls, access sensitive data, administer infrastructure, or impact many users.
 
-PAM có thể bao gồm:
+PAM may include:
 
-- Privileged account inventory và ownership.
+- Privileged account inventory and ownership.
 - Credential vaulting/rotation.
-- JIT/JEA request và approval.
-- Session brokering/recording khi phù hợp.
-- MFA và device controls.
+- JIT/JEA requests and approvals.
+- Session brokering/recording where appropriate.
+- MFA and device controls.
 - Command/action restrictions.
-- Audit và alerting.
+- Auditing and alerting.
 - Emergency access/break-glass.
-- Periodic review và decommission.
+- Periodic reviews and decommissioning.
 
-### 8.1. Không dùng tài khoản admin cho công việc hàng ngày
+### 8.1. Do not use admin accounts for daily work
 
-Tách tài khoản thường và tài khoản quản trị giúp giảm nguy cơ thao tác đặc quyền do phishing hoặc ứng dụng người dùng bị xâm nhập.
+Separating standard accounts from admin accounts reduces the risk of privileged actions occurring via phishing or compromised user applications.
 
-Một quản trị viên có thể dùng tài khoản thường để đọc email và tài khoản riêng để quản trị. Tài khoản đặc quyền chỉ được kích hoạt khi cần và phải có policy phù hợp.
+An administrator can use a regular account to read email and a separate account for administration. Privileged accounts are activated only when needed and must adhere to appropriate policies.
 
 ### 8.2. Session management
 
-Với phiên đặc quyền, cần kiểm tra:
+For privileged sessions, check:
 
-- Session có gắn đúng principal, ticket, target và thời hạn?
-- Có thể chia sẻ session hoặc chuyển sang tài khoản khác không?
-- Credential có bị lộ trong clipboard, terminal history hoặc log?
-- Session bị chấm dứt khi approval hết hạn hoặc risk context thay đổi?
-- Có thể truy vết command/action tới người thực hiện?
-- Session recording có được bảo vệ và retention phù hợp?
-- Cơ chế giám sát có làm lộ dữ liệu nhạy cảm ngoài scope không?
+- Is the session bound to the right principal, ticket, target, and expiry?
+- Can sessions be shared or switched to other accounts?
+- Can credentials leak in clipboards, terminal history, or logs?
+- Is the session terminated when approval expires or risk context changes?
+- Can commands/actions be traced back to the executing individual?
+- Are session recordings protected with appropriate retention?
+- Does monitoring expose sensitive data outside scope?
 
-Không phải mọi hệ thống đều cần ghi lại toàn bộ màn hình/terminal. Chọn mức giám sát theo rủi ro, mục đích và nghĩa vụ áp dụng.
+Not every system needs full screen/terminal recording. Choose monitoring depth per risk, purpose, and applicable obligations.
 
-## 9. Service identities và workload least privilege
+## 9. Service identities and workload least privilege
 
-Machine identity thường tồn tại lâu, hoạt động tự động và có thể được cấp quyền rộng để giảm lỗi vận hành. Đây là nguồn rủi ro đáng kể trong Zero Trust.
+Machine identities are often long-lived, automated, and granted broad permissions to avoid operational friction. This is a significant risk source in Zero Trust.
 
-### 9.1. Một workload, một danh tính phù hợp
+### 9.1. One workload, one appropriate identity
 
-Không nên dùng chung service account cho các workload có nhiệm vụ khác nhau. Nếu invoice-worker và analytics-worker cùng dùng một credential, khó giới hạn quyền và quy nguồn khi có sự cố.
+Do not share service accounts across workloads with different duties. If `invoice-worker` and `analytics-worker` share one credential, restricting privileges and attributing incidents becomes difficult.
 
-Mỗi workload cần:
+Each workload needs:
 
-- Owner và purpose.
-- Identity riêng theo ứng dụng/môi trường khi phù hợp.
-- Credential ngắn hạn hoặc cơ chế federation phù hợp.
-- Permission cụ thể cho API, queue, database, storage.
-- Tenant/resource scope rõ.
-- Rotation/revocation và lifecycle.
-- Audit principal và correlation/job ID.
+- Owner and purpose.
+- Dedicated identity per app/environment where appropriate.
+- Short-lived credentials or suitable federation mechanisms.
+- Specific permissions for APIs, queues, databases, and storage.
+- Clear tenant/resource scope.
+- Rotation/revocation and lifecycle.
+- Principal auditing and correlation/job IDs.
 
-### 9.2. Tránh quyền wildcard
+### 9.2. Avoid wildcard permissions
 
-Policy dạng resource * hoặc action * có thể cần trong một số thành phần bootstrap/management rất hẹp, nhưng phải có rationale và kiểm soát đặc biệt. Với runtime workload, nên giới hạn tài nguyên và action cụ thể.
+Policies like `resource *` or `action *` might be needed in very narrow bootstrap/management components, but require rationale and special controls. For runtime workloads, constrain specific resources and actions.
 
-### 9.3. Workload không được tự cấp quyền cho chính nó
+### 9.3. Workloads must not grant permissions to themselves
 
-Một service có quyền tạo role binding, đổi IAM policy hoặc gắn service account đặc quyền có thể tự nâng quyền. Cần phân tách **runtime identity** và **deployment/admin identity**, bảo vệ control plane và review mọi policy mutation.
+A service authorized to create role bindings, modify IAM policies, or attach privileged service accounts can escalate its own privileges. Separate **runtime identities** from **deployment/admin identities**, protect the control plane, and review all policy mutations.
 
-## 10. Data-plane và control-plane least privilege
+## 10. Data-plane and control-plane least privilege
 
-Trong cloud/Kubernetes, cần phân biệt:
+In cloud/Kubernetes, distinguish:
 
-- **Control plane:** tạo, sửa, xóa resource, IAM, network policy, deployment, secrets và cấu hình.
-- **Data plane:** đọc/ghi dữ liệu thực tế, gọi API, truy cập object, xử lý message.
+- **Control plane:** creating, modifying, deleting resources, IAM, network policies, deployments, secrets, and configurations.
+- **Data plane:** reading/writing actual data, calling APIs, accessing objects, processing messages.
 
-Một role có quyền control plane có thể gián tiếp lấy quyền data plane, ví dụ sửa workload để gắn service account có quyền đọc bucket. Vì vậy chỉ kiểm tra quyền trực tiếp trên bucket là chưa đủ.
+A control-plane role can indirectly obtain data-plane privileges—for instance, modifying a workload to attach a service account that reads a bucket. Thus, checking only direct bucket permissions is insufficient.
 
-Assurance cần phân tích **privilege escalation paths** từ quyền tạo/sửa workload, policy, secret hoặc pipeline tới dữ liệu và hệ thống đích.
+Assurance must analyze **privilege escalation paths** from permissions to create/modify workloads, policies, secrets, or pipelines toward target data and systems.
 
-### 10.1. Ví dụ Kubernetes
+### 10.1. Kubernetes example
 
-Một developer không có quyền đọc Kubernetes Secret nhưng có quyền tạo pod trong namespace và gắn service account có quyền đọc Secret. Tùy cấu hình admission/RBAC và workload, developer có thể tạo một đường truy cập gián tiếp.
+A developer lacks permission to read a Kubernetes Secret, yet can create pods in the namespace and attach a service account authorized to read that Secret. Depending on admission/RBAC and workload config, the developer can create an indirect access path.
 
-Cần kiểm tra:
+Check:
 
-- Ai được tạo/sửa pod và deployment?
-- Ai được chỉ định serviceAccountName?
-- Ai được tạo RoleBinding/ClusterRoleBinding?
-- Ai được exec vào pod hoặc mount host path?
-- Ai được đọc secret qua API hoặc qua workload?
-- Admission policy có hạn chế privileged container, host namespace và service account không?
-- Network policy có ngăn workload không cần thiết truy cập secret service/metadata không?
+- Who can create/modify pods and deployments?
+- Who can specify `serviceAccountName`?
+- Who can create `RoleBinding`/`ClusterRoleBinding`?
+- Who can exec into pods or mount host paths?
+- Who can read secrets via API or via workloads?
+- Do admission policies restrict privileged containers, host namespaces, and service accounts?
+- Do network policies prevent unnecessary workloads from accessing secret/metadata services?
 
-**Không thể kết luận least privilege chỉ từ RoleBinding.** Quyền của người deploy, admission, service account, node và workload runtime đều có thể tạo đường quyền hiệu lực.
+**Least privilege cannot be concluded from `RoleBinding` alone.** Deployer permissions, admission, service accounts, nodes, and workload runtime all contribute to effective privilege paths.
 
-## 11. Quyền kế thừa và privilege graph
+## 11. Inherited permissions and privilege graphs
 
-Quyền hiệu lực thường đến từ nhiều nguồn:
+Effective permissions often stem from multiple sources:
 
-- Direct role assignment.
-- Group membership và nested groups.
+- Direct role assignments.
+- Group memberships and nested groups.
 - Role inheritance.
-- Resource ACL.
-- Cloud IAM policies và grants.
-- Organization/folder/project hierarchy.
-- Service account và workload identity.
-- Token claims và delegation.
-- API gateway/service mesh policy.
-- Database grants, stored procedures và views.
+- Resource ACLs.
+- Cloud IAM policies and grants.
+- Organization/folder/project hierarchies.
+- Service accounts and workload identities.
+- Token claims and delegation.
+- API gateway/service mesh policies.
+- Database grants, stored procedures, and views.
 - CI/CD pipeline credentials.
 - Emergency access.
 
 ### 11.1. Privilege graph
 
-Có thể biểu diễn chủ thể, group, role, policy, resource và action thành một đồ thị. Mỗi cạnh biểu diễn một quan hệ cấp quyền hoặc đường đạt tới quyền.
+Subjects, groups, roles, policies, resources, and actions can be represented as a graph. Each edge represents a permission grant or path to privilege.
 
 ~~~mermaid
 flowchart LR
@@ -431,178 +431,178 @@ flowchart LR
     DEP --> W
 ~~~
 
-Trong ví dụ, group finance vô tình có quyền tới Tenant B; shared service account đọc mọi customer record; developer có đường deploy để tác động workload đặc quyền.
+In this example, the finance group inadvertently holds access to Tenant B; the shared service account reads all customer records; the developer has a deployment path to affect a privileged workload.
 
-### 11.2. Phân tích đường leo thang quyền
+### 11.2. Analyzing privilege escalation paths
 
-Một review cần tìm:
+Reviews should look for:
 
-- Chủ thể ít quyền có thể sửa policy/role không?
-- Có thể tạo workload với identity đặc quyền không?
-- Có thể đọc secret hoặc token của service khác không?
-- Có thể thay đổi pipeline để lấy credential production không?
-- Có thể sửa resource ownership hoặc tenant mapping không?
-- Có thể tắt logging/monitoring trước khi thao tác không?
-- Có thể dùng quyền quản trị một thành phần để tác động thành phần khác không?
+- Can a lower-privileged subject edit policies/roles?
+- Can they spawn workloads with privileged identities?
+- Can they read secrets or tokens belonging to another service?
+- Can they modify pipelines to extract production credentials?
+- Can they alter resource ownership or tenant mappings?
+- Can they disable logging/monitoring before acting?
+- Can administrative access on one component compromise another?
 
-Các công cụ phân tích IAM/attack paths có thể hỗ trợ, nhưng output cần được xác minh theo **quyền thực tế, điều kiện và khả năng khai thác**. Một cạnh trong graph không phải lúc nào cũng là đường thực thi được; ngược lại, graph thiếu quan hệ có thể bỏ sót đường leo thang.
+IAM/attack-path analysis tools can help, but outputs must be verified against **actual privileges, conditions, and exploitability**. An edge in a graph is not always an executable path; conversely, a graph missing relationships can miss escalation paths.
 
-## 12. Quy trình cấp quyền theo least privilege
+## 12. Least-privilege provisioning workflow
 
-Một workflow có thể gồm:
+A workflow may consist of:
 
 ~~~mermaid
 flowchart TD
-    A["Access request"] --> B["Xác thực requester và business need"]
-    B --> C["Xác định resource/action/scope"]
-    C --> D["Tính effective permissions và conflict SoD"]
-    D --> E["Chọn quyền tối thiểu + thời hạn"]
-    E --> F["Approval theo risk/ownership"]
-    F --> G{"Được duyệt?"}
-    G -- "Không" --> H["DENIED + audit"]
-    G -- "Có" --> I["Provision quyền có giới hạn"]
-    I --> J["Verify enforcement và expiry"]
-    J --> K["Monitor usage / anomaly"]
+    A["Access request"] --> B["Verify requester and business need"]
+    B --> C["Define resource/action/scope"]
+    C --> D["Compute effective permissions and SoD conflicts"]
+    D --> E["Select minimum privilege + duration"]
+    E --> F["Approve per risk/ownership"]
+    F --> G{"Approved?"}
+    G -- "No" --> H["DENIED + audit"]
+    G -- "Yes" --> I["Provision bounded privilege"]
+    I --> J["Verify enforcement and expiry"]
+    J --> K["Monitor usage / anomalies"]
     K --> L["Expire / revoke / recertify"]
-    L --> M["Kiểm chứng effective access đã mất"]
+    L --> M["Verify effective access removed"]
 ~~~
 
-### 12.1. Request phải mô tả nhiệm vụ
+### 12.1. Requests must describe the task
 
-Một request tốt không ghi “cần admin”. Nó nêu:
+A good request does not say "need admin." It specifies:
 
-- Tác vụ cụ thể và lý do.
+- Specific task and rationale.
 - Resource/environment/tenant.
-- Action cần thực hiện.
-- Phạm vi và dữ liệu có thể truy cập.
-- Thời hạn.
+- Action required.
+- Scope and accessible data.
+- Duration.
 - Ticket/incident/change reference.
-- Người chịu trách nhiệm.
-- Biện pháp thay thế ít quyền hơn đã xem xét.
+- Accountable person.
+- Lower-privilege alternatives considered.
 
-### 12.2. Approval theo rủi ro
+### 12.2. Risk-based approvals
 
-Không phải mọi quyền đều cần cùng cấp phê duyệt. Quyền đọc tài liệu nội bộ có thể do resource owner phê duyệt; quyền quản trị IAM, truy cập PII lớn hoặc ký giao dịch có thể cần nhiều cấp, SoD và kiểm tra độc lập.
+Not all permissions need the same approval tier. Reading internal documentation may be approved by a resource owner; IAM administration, bulk PII access, or signing transactions may require multi-tier approval, SoD, and independent checks.
 
-Approval phải đến từ người có thẩm quyền và không được tự động suy ra từ việc requester thuộc một group.
+Approvals must come from authorized persons and must not be inferred solely because the requester belongs to a group.
 
-### 12.3. Provisioning và verification
+### 12.3. Provisioning and verification
 
-Sau khi duyệt:
+After approval:
 
-- Gán quyền vào đúng principal/resource.
-- Đặt thời hạn và scope.
-- Kiểm tra quyền hiệu lực sau khi áp dụng.
-- Kiểm tra không phát sinh quyền ngoài dự kiến qua inheritance.
-- Ghi approval, policy version, actor và timestamp.
-- Kiểm tra expiry/revocation ở đúng enforcement points.
+- Assign permissions to the right principal/resource.
+- Set duration and scope.
+- Check effective permissions after applying.
+- Verify no unintended privileges arise via inheritance.
+- Log approval, policy version, actor, and timestamp.
+- Test expiry/revocation at proper enforcement points.
 
-Không coi IAM API trả success là bằng chứng effective permissions đúng; cần đọc lại trạng thái thực và thực hiện negative test phù hợp.
+Do not treat an IAM API returning success as proof that effective permissions are right; read back actual state and run appropriate negative tests.
 
-## 13. Revocation: thu hồi quyền hiệu lực
+## 13. Revocation: revoking effective permissions
 
-Thu hồi quyền thường phức tạp hơn xóa một dòng assignment. Quyền có thể còn trong:
+Revoking permissions is often harder than deleting an assignment row. Access may persist in:
 
-- Access token hoặc session đã phát hành.
-- Cache của policy decision point.
-- Group membership đồng bộ trễ.
-- Nested group hoặc role inheritance.
-- Cloud credentials tạm thời.
-- Database connection pool.
-- Signed URL hoặc delegated token.
-- Service account secret hoặc certificate.
-- Long-running job đã lấy quyền trước đó.
-- Break-glass session.
+- Issued access tokens or sessions.
+- Policy decision point caches.
+- Delayed group membership synchronization.
+- Nested groups or role inheritance.
+- Temporary cloud credentials.
+- Database connection pools.
+- Signed URLs or delegated tokens.
+- Service account secrets or certificates.
+- Long-running jobs that already acquired privileges.
+- Break-glass sessions.
 
-### 13.1. Các bước thu hồi
+### 13.1. Revocation steps
 
-1. Xác định **principal và mọi đường cấp quyền**.
-2. Xóa/disable assignment, role, group membership hoặc policy grant có liên quan.
-3. Thu hồi hoặc chấm dứt session/token/credential theo cơ chế hỗ trợ.
-4. Làm mới cache hoặc policy state nếu cần.
-5. Dừng job/session có quyền đang hoạt động khi risk yêu cầu.
-6. Kiểm tra access thực tế tại API, database, cloud resource và các đường gián tiếp.
-7. Lưu bằng chứng, người thực hiện, thời điểm và kết quả.
-8. Theo dõi retry/failure; không đánh dấu hoàn tất khi còn đường truy cập.
+1. Identify the **principal and all grant paths**.
+2. Remove/disable relevant assignments, roles, group memberships, or policy grants.
+3. Revoke or terminate sessions/tokens/credentials via supported mechanisms.
+4. Refresh caches or policy states if needed.
+5. Stop active privileged jobs/sessions when risk demands.
+6. Verify actual access at APIs, databases, cloud resources, and indirect paths.
+7. Retain evidence, executor, timestamp, and results.
+8. Monitor retries/failures; do not mark complete while paths remain open.
 
-### 13.2. Expiry không tự đồng nghĩa revoke
+### 13.2. Expiry does not automatically equal revocation
 
-Một grant có expiresAt chỉ có tác dụng nếu mọi enforcement point kiểm tra nó hoặc credential được phát hành có giới hạn phù hợp. Nếu token chứa role và còn hiệu lực sau khi grant bị xóa, hệ thống có thể tiếp tục chấp nhận quyền tới khi token hết hạn hoặc cơ chế revoke được áp dụng.
+A grant with `expiresAt` only works if every enforcement point checks it or issued credentials are bounded accordingly. If a token carries a role and remains valid after the grant is deleted, the system may keep accepting access until token expiry or revocation takes effect.
 
-Cần xác định **revocation latency objective** theo rủi ro và kiến trúc, đo thực tế, và không hứa thu hồi tức thời nếu hệ thống không hỗ trợ.
+Define a **revocation latency objective** per risk and architecture, measure it in practice, and never promise instant revocation if the system does not support it.
 
-## 14. Separation of duties và xung đột quyền
+## 14. Separation of duties and permission conflicts
 
-Một người có thể có từng permission riêng lẻ hợp lệ nhưng kết hợp lại tạo khả năng gian lận hoặc che giấu hành động.
+A person may hold individually legitimate permissions that together enable fraud or concealment.
 
-Ví dụ:
+Examples:
 
-- Người tạo vendor payment đồng thời phê duyệt và giải ngân.
-- Người triển khai production đồng thời thay đổi approval policy.
-- Người quản trị HSM vừa tạo khóa, tự phê duyệt backup và xóa audit.
-- Người yêu cầu quyền JIT cũng tự phê duyệt.
-- Người sửa dữ liệu kiểm toán đồng thời có quyền xóa log.
+- Creating vendor payments while also approving and disbursing them.
+- Deploying to production while also modifying approval policies.
+- Administering an HSM by creating keys, self-approving backups, and deleting audits.
+- Requesting JIT access and self-approving it.
+- Editing audit data while also holding log-deletion privileges.
 
 ### 14.1. SoD matrix
 
-| Vai trò A | Vai trò B | Xung đột cần xem | Control |
+| Role A | Role B | Conflict to check | Control |
 |---|---|---|---|
-| Payment creator | Payment approver | Tự tạo và tự duyệt giao dịch | Dual approval |
-| Access requester | Access approver | Tự cấp quyền cho mình | Independent approval |
-| IAM policy editor | IAM auditor | Tự sửa và tự chứng nhận policy | Separation and immutable audit |
-| HSM key custodian | HSM security officer | Một người kiểm soát toàn bộ key ceremony | Dual control/quorum |
-| Production deployer | Release approver | Tự triển khai thay đổi chưa duyệt | Protected release workflow |
-| Data exporter | Data access reviewer | Tự xác nhận export của mình | Independent review |
+| Payment creator | Payment approver | Self-create and self-approve transactions | Dual approval |
+| Access requester | Access approver | Self-granting permissions | Independent approval |
+| IAM policy editor | IAM auditor | Self-edit and self-certify policies | Separation and immutable audit |
+| HSM key custodian | HSM security officer | Single person controls full key ceremony | Dual control/quorum |
+| Production deployer | Release approver | Deploying unapproved changes | Protected release workflow |
+| Data exporter | Data access reviewer | Self-certifying one's own exports | Independent review |
 
-Không phải mọi cặp role đều cần cấm tuyệt đối. Cần xác định **toxic combinations**, mức độ rủi ro, ngoại lệ, biện pháp bù đắp và cách giám sát.
+Not every role pair needs absolute prohibition. Identify **toxic combinations**, risk levels, exceptions, compensating measures, and monitoring.
 
-### 14.2. SoD không chỉ là role name
+### 14.2. SoD is not just role names
 
-Hai role khác tên vẫn có thể tạo cùng một quyền hiệu lực. Ví dụ APPROVER và RELEASE_MANAGER có thể đều gọi được API phê duyệt. Phải kiểm tra **effective actions và quyền kế thừa**, không chỉ đối chiếu nhãn role.
+Two differently named roles can yield the same effective privileges. For instance, `APPROVER` and `RELEASE_MANAGER` might both call the approval API. Check **effective actions and inherited permissions**, not just role labels.
 
-## 15. Break-glass và quyền khẩn cấp
+## 15. Break-glass and emergency privileges
 
-Break-glass là cơ chế truy cập khẩn cấp khi quy trình thông thường không đáp ứng sự cố. Đây là một ngoại lệ có kiểm soát, không phải tài khoản admin dùng hàng ngày.
+Break-glass is an emergency access mechanism when normal workflows cannot address an incident. It is a controlled exception, not a daily-use admin account.
 
-Một cơ chế break-glass cần:
+A break-glass mechanism requires:
 
-- Mục đích và tình huống được phép.
-- Danh tính riêng, credential bảo vệ và quyền tối thiểu theo tình huống.
-- Quy trình kích hoạt và approval theo khả năng vận hành khẩn cấp.
-- Thời hạn ngắn, tự động hết hạn hoặc trigger thu hồi.
-- Logging/alert độc lập, không để người dùng xóa dấu vết.
-- Notification tới owner/security team.
-- Hậu kiểm và recertification sau khi sử dụng.
-- Kiểm tra định kỳ khả năng sử dụng và khả năng thu hồi.
+- Allowed purpose and scenarios.
+- Dedicated identities, protected credentials, and minimal situational privileges.
+- Activation and approval workflows suited to emergency operations.
+- Short lifetime, automatic expiry, or revocation triggers.
+- Independent logging/alerting that users cannot erase.
+- Notifications to owners/security teams.
+- Post-event review and recertification after use.
+- Periodic testing of usability and revocability.
 
-Có thể có tình huống cần kích hoạt trước khi đủ approver để khôi phục dịch vụ. Khi đó cần **compensating controls**: ghi lý do, giới hạn scope, alert tức thời, review độc lập sau sự kiện và thời hạn rõ. Không nên để emergency account là một đường bypass không audit.
+Situations may arise requiring activation before all approvers are available to restore services. In such cases, apply **compensating controls**: log rationale, restrict scope, issue immediate alerts, conduct independent post-reviews, and set strict expiry. Emergency accounts must never be unaudited bypass paths.
 
-## 16. Least privilege cho dữ liệu và quyền riêng tư
+## 16. Least privilege for data and privacy
 
-Quyền đọc dữ liệu có thể gây tác động lớn ngay cả khi không thể sửa hoặc xóa. Cần xét:
+Read permissions can cause major impact even without modification or deletion capabilities. Consider:
 
-- Field-level access: nhân viên có cần xem toàn bộ PII không?
-- Row-level/tenant-level access: có cần xem mọi record không?
-- Purpose limitation: quyền có gắn với mục đích công việc không?
-- Export/download: có cần quyền tải hàng loạt không?
-- Search: có thể truy vấn mọi cá nhân hoặc chỉ hồ sơ được phân công?
-- Logs/analytics: quyền truy cập bản sao dữ liệu có được giới hạn?
-- Masking: có thể hiển thị dữ liệu đã che bớt không?
-- Retention: quyền truy cập dữ liệu cũ có còn cần thiết?
+- Field-level access: do employees need to see all PII?
+- Row-level/tenant-level access: do they need to see every record?
+- Purpose limitation: are permissions bound to business purposes?
+- Export/download: are bulk download privileges necessary?
+- Search: can they query all individuals or only assigned records?
+- Logs/analytics: is access to data copies restricted?
+- Masking: can masked/redacted data be displayed instead?
+- Retention: is access to historical data still necessary?
 
-Ví dụ nhân viên hỗ trợ cần xác nhận email đã che một phần và trạng thái giao hàng, nhưng không cần xem số giấy tờ hoặc dữ liệu thanh toán đầy đủ.
+For example, support staff need to verify a partially masked email and shipping status, not full ID numbers or payment details.
 
-**Read-only không đồng nghĩa low risk.** Đọc, tìm kiếm, export và suy luận có thể tạo ra phơi lộ dữ liệu nghiêm trọng.
+**Read-only does not mean low risk.** Reading, searching, exporting, and inference can cause severe data exposure.
 
-## 17. Java 17: đánh giá quyền theo principal, resource và scope
+## 17. Java 17: evaluating permissions by principal, resource, and scope
 
-Ví dụ dưới đây minh họa một policy tối giản cho API báo cáo nhiều tenant. Một principal chỉ được đọc báo cáo nếu:
+The following example illustrates a minimal policy for a multi-tenant reporting API. A principal may read a report only if:
 
-- Principal và resource có dữ liệu hợp lệ.
-- Có role REPORT_READER.
-- Tenant khớp.
-- Resource thuộc department mà principal được phép truy cập.
-- Scope là REPORT_READ.
+- Principal and resource data are valid.
+- Role `REPORT_READER` is present.
+- Tenants match.
+- The resource belongs to a department the principal is permitted to access.
+- Scope is `REPORT_READ`.
 
 ~~~java
 import java.util.Objects;
@@ -676,16 +676,16 @@ final class LeastPrivilegePolicy {
 }
 ~~~
 
-**Giới hạn của demo:**
+**Demo limitations:**
 
-- AccessPrincipal phải được tạo từ identity và entitlement đã xác minh, không lấy trực tiếp từ JSON client.
-- departments và tenantId cần nguồn authoritative, cập nhật kịp thời.
-- Ví dụ chỉ minh họa một loại resource và action; production cần kiểm soát mọi endpoint, repository, cache, export, batch job và direct storage path.
-- REVIEW_REQUIRED phải được xử lý an toàn, không tự động permit.
-- Policy này không thay thế authentication, audit, SoD, approval hoặc access recertification.
-- Quyền có thời hạn cần được enforcement ở token/session/resource boundary, không chỉ thêm field vào object.
+- `AccessPrincipal` must be constructed from verified identity and entitlements, never directly from client JSON.
+- `departments` and `tenantId` require authoritative, timely-updated sources.
+- The example illustrates only one resource type and action; production must control all endpoints, repositories, caches, exports, batch jobs, and direct storage paths.
+- `REVIEW_REQUIRED` must be handled safely, never defaulting to permit.
+- This policy does not replace authentication, auditing, SoD, approvals, or access recertification.
+- Time-bounded permissions must be enforced at token/session/resource boundaries, not merely by adding a field to an object.
 
-### 17.1. JUnit 5: kiểm thử quyền tối thiểu
+### 17.1. JUnit 5: testing least privilege
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -774,24 +774,24 @@ class LeastPrivilegePolicyTest {
 }
 ~~~
 
-Unit tests chỉ chứng minh logic của hàm demo. Cần integration tests để xác nhận principal được xây từ token/identity thật, entitlement được đồng bộ, policy được gọi ở mọi route và repository không có đường bypass.
+Unit tests prove only the demo function's logic. Integration tests are needed to confirm principals are built from real tokens/identities, entitlements are synchronized, policies are invoked on every route, and repositories have no bypass paths.
 
-## 18. Policy-as-code và kiểm soát thay đổi quyền
+## 18. Policy-as-code and permission change control
 
-Policy-as-code giúp lưu quy tắc authorization trong dạng có thể version, review, test và deploy có kiểm soát.
+Policy-as-code stores authorization rules in a format that can be versioned, reviewed, tested, and deployed under control.
 
-Một policy nên có:
+A policy should specify:
 
-- Owner, purpose và phạm vi.
+- Owner, purpose, and scope.
 - Subject/resource/action attributes.
-- Default decision và precedence.
-- Cách xử lý missing/unknown attributes.
-- Thời hạn và điều kiện context.
-- Test cases positive/negative.
-- Version, approver và deployment environment.
-- Rollback và audit.
+- Default decision and precedence.
+- Handling for missing/unknown attributes.
+- Duration and context conditions.
+- Positive/negative test cases.
+- Version, approver, and deployment environment.
+- Rollback and auditing.
 
-Ví dụ YAML khái niệm:
+Conceptual YAML example:
 
 ~~~yaml
 policy_id: "REPORT-READ-LEAST-PRIVILEGE"
@@ -830,42 +830,42 @@ exceptions:
     - "reassessment"
 ~~~
 
-Đây là cấu trúc minh họa, không phải ngôn ngữ policy chuẩn của một engine cụ thể. Cần xác định **precedence giữa allow/deny**, semantics của group/role, cách xử lý missing claims và cách engine evaluate trong thực tế.
+This is an illustrative structure, not the standard policy language of a specific engine. Define **allow/deny precedence**, group/role semantics, missing claim handling, and actual engine evaluation behavior.
 
-### 18.1. CI checks cho policy
+### 18.1. CI checks for policies
 
 - Syntax/schema validation.
-- Unit tests cho policy cases.
-- Negative tests cho missing/unknown attributes.
+- Unit tests for policy cases.
+- Negative tests for missing/unknown attributes.
 - SoD conflict detection.
-- Privilege expansion diff so với version trước.
+- Privilege expansion diff against the previous version.
 - Policy review/approval.
-- Deployment promotion theo environment.
+- Environment-based deployment promotion.
 - Runtime policy version telemetry.
-- Drift detection và rollback.
+- Drift detection and rollback.
 
-Một thay đổi nhỏ như thêm resource wildcard có thể mở rộng rất nhiều quyền. CI nên tạo **effective permission diff** để reviewer nhìn thấy tác động, không chỉ xem vài dòng YAML.
+A tiny change such as adding a resource wildcard can widen many permissions. CI should generate an **effective permission diff** so reviewers see the impact rather than just a few YAML lines.
 
-## 19. Threat modeling cho least privilege
+## 19. Threat modeling for least privilege
 
-| Threat scenario | Kịch bản | Biện pháp cần đánh giá |
+| Threat scenario | Scenario | Measures to evaluate |
 |---|---|---|
-| **Credential theft** | Token của analyst bị đánh cắp và dùng để export dữ liệu | Scope hạn chế, short-lived token, step-up và anomaly detection |
-| **Privilege escalation** | Developer có quyền deploy workload với service account đặc quyền | Tách deployment/runtime identities, admission policy, review |
-| **Group nesting abuse** | User nhận quyền admin qua nested group không được thấy trong review | Effective entitlement graph, group ownership và access review |
-| **Stale entitlement** | Nhân viên chuyển nhóm nhưng role cũ còn hiệu lực | JML integration, recertification và revoke verification |
-| **Confused deputy** | Service đặc quyền thực hiện yêu cầu vượt quyền của caller | Delegation context, resource-level authorization |
-| **Token/session persistence** | Grant đã revoke nhưng token cũ vẫn được chấp nhận | Revocation strategy, token lifetime, session invalidation |
-| **JIT approval abuse** | Requester tự duyệt hoặc scope rộng hơn ticket | SoD, approval policy, scope verification |
-| **Break-glass misuse** | Tài khoản khẩn cấp được dùng thường xuyên | Alert, expiry, post-event review |
-| **Policy bypass** | API gateway kiểm tra nhưng direct database path bỏ qua | PEP inventory, network/DB enforcement, bypass tests |
-| **Privilege creep** | Role dần tích lũy quyền sau nhiều ngoại lệ | Permission diff, owner review, expiry |
-| **Tenant escape** | Query hoặc cache key thiếu tenant scope | Server-side tenant binding, cross-tenant tests |
-| **Audit tampering** | Admin xóa dấu vết thao tác đặc quyền | Immutable/independent audit pipeline, SoD |
+| **Credential theft** | An analyst's token is stolen and used to export data | Restricted scope, short-lived tokens, step-up, and anomaly detection |
+| **Privilege escalation** | Developer can deploy workloads with a privileged service account | Separate deployment/runtime identities, admission policies, reviews |
+| **Group nesting abuse** | User receives admin rights via nested groups invisible in reviews | Effective entitlement graph, group ownership, and access reviews |
+| **Stale entitlement** | Employee transfers teams yet old roles remain active | JML integration, recertification, and revocation verification |
+| **Confused deputy** | Privileged service executes requests exceeding caller's rights | Delegation context, resource-level authorization |
+| **Token/session persistence** | Grant revoked yet old token remains accepted | Revocation strategy, token lifetime, session invalidation |
+| **JIT approval abuse** | Requester self-approves or gets scope broader than ticket | SoD, approval policy, scope verification |
+| **Break-glass misuse** | Emergency account used routinely | Alerts, expiry, post-event reviews |
+| **Policy bypass** | API gateway checks yet direct database path bypasses | PEP inventory, network/DB enforcement, bypass tests |
+| **Privilege creep** | Role gradually accumulates permissions over exceptions | Permission diffs, owner reviews, expiry |
+| **Tenant escape** | Query or cache key lacks tenant scope | Server-side tenant binding, cross-tenant tests |
+| **Audit tampering** | Admin erases traces of privileged operations | Immutable/independent audit pipeline, SoD |
 
-### 19.1. Threat model cần bao phủ đường truy cập
+### 19.1. Threat models must cover access paths
 
-Một tài nguyên có thể được truy cập qua:
+A resource can be accessed via:
 
 - Web/API.
 - Admin console.
@@ -878,99 +878,99 @@ Một tài nguyên có thể được truy cập qua:
 - Break-glass account.
 - Vendor integration.
 
-Nếu chỉ kiểm thử API gateway, các đường khác có thể vẫn vượt least privilege.
+Testing only the API gateway can leave other paths bypassing least privilege.
 
-## 20. Control mapping: từ risk tới evidence
+## 20. Control mapping: from risk to evidence
 
 | Risk ID | Requirement | Control | Assessment / test | Evidence |
 |---|---|---|---|---|
-| RISK-LP-01: quyền trực tiếp quá rộng | REQ-LP-01: scope theo action/resource/tenant | CTRL-LP-01: fine-grained authorization | Cross-tenant/resource negative tests | Policy/config, test reports |
-| RISK-LP-02: quyền kế thừa bị bỏ sót | REQ-LP-02: tính effective permissions | CTRL-LP-02: entitlement graph/review | Nested group/role expansion tests | IAM export, graph, reviewer record |
-| RISK-LP-03: privileged standing access | REQ-LP-03: JIT/JEA theo nhiệm vụ | CTRL-LP-03: PAM and time-bound grants | Expiry/revocation/session tests | Request/approval/activation logs |
-| RISK-LP-04: service account dùng chung | REQ-LP-04: identity riêng và least privilege | CTRL-LP-04: workload identity controls | Wrong workload/permission tests | Identity registry, IAM policy |
-| RISK-LP-05: quyền cũ chưa thu hồi | REQ-LP-05: revoke effective access | CTRL-LP-05: lifecycle/revocation workflow | Token/cache/session negative tests | Revocation records, retest |
-| RISK-LP-06: SoD conflict | REQ-LP-06: toxic combinations được ngăn hoặc kiểm soát | CTRL-LP-06: SoD policy | Self-approval/dual-control tests | Role matrix, approval audit |
-| RISK-LP-07: bypass PEP | REQ-LP-07: mọi đường truy cập được enforcement | CTRL-LP-07: layered PEP/data-plane controls | Direct DB/storage/queue tests | Network, DB, API policy evidence |
-| RISK-LP-08: emergency privilege tồn tại lâu | REQ-LP-08: break-glass có hạn và hậu kiểm | CTRL-LP-08: emergency access governance | Activation/expiry/post-review tests | Emergency logs, review records |
+| RISK-LP-01: overly broad direct permissions | REQ-LP-01: scope by action/resource/tenant | CTRL-LP-01: fine-grained authorization | Cross-tenant/resource negative tests | Policy/config, test reports |
+| RISK-LP-02: missed inherited permissions | REQ-LP-02: compute effective permissions | CTRL-LP-02: entitlement graph/review | Nested group/role expansion tests | IAM exports, graphs, reviewer records |
+| RISK-LP-03: privileged standing access | REQ-LP-03: task-based JIT/JEA | CTRL-LP-03: PAM and time-bound grants | Expiry/revocation/session tests | Request/approval/activation logs |
+| RISK-LP-04: shared service accounts | REQ-LP-04: dedicated identity and least privilege | CTRL-LP-04: workload identity controls | Wrong workload/permission tests | Identity registry, IAM policies |
+| RISK-LP-05: unrevoked old permissions | REQ-LP-05: revoke effective access | CTRL-LP-05: lifecycle/revocation workflow | Token/cache/session negative tests | Revocation records, retests |
+| RISK-LP-06: SoD conflicts | REQ-LP-06: prevent or control toxic combinations | CTRL-LP-06: SoD policy | Self-approval/dual-control tests | Role matrix, approval audits |
+| RISK-LP-07: PEP bypass | REQ-LP-07: enforce on all access paths | CTRL-LP-07: layered PEP/data-plane controls | Direct DB/storage/queue tests | Network, DB, API policy evidence |
+| RISK-LP-08: long-lived emergency privileges | REQ-LP-08: bounded and post-reviewed break-glass | CTRL-LP-08: emergency access governance | Activation/expiry/post-review tests | Emergency logs, review records |
 
-Các ID là ví dụ để học cách traceability. Khi triển khai thật, cần liên kết với risk register, access control standard, IAM policy và control catalogue đã được phê duyệt.
+These IDs are illustrative for learning traceability. In real deployments, link to approved risk registers, access control standards, IAM policies, and control catalogues.
 
-## 21. Kiểm thử least privilege: positive, negative và operational
+## 21. Testing least privilege: positive, negative, and operational
 
-Một kế hoạch kiểm thử cần chứng minh **quyền cần thiết vẫn hoạt động** và **quyền ngoài scope bị từ chối**.
+A test plan must prove **necessary permissions work** and **out-of-scope permissions are denied**.
 
-| Test ID | Tình huống | Kết quả mong đợi | Evidence |
+| Test ID | Scenario | Expected outcome | Evidence |
 |---|---|---|---|
-| TEST-LP-01 | Analyst đọc report đúng tenant/department | Permit | Integration test + decision log |
-| TEST-LP-02 | Analyst đọc tenant khác | Deny | Cross-tenant test |
-| TEST-LP-03 | Reader cố export/delete | Deny | Action-scope test |
-| TEST-LP-04 | Principal thiếu role hoặc inactive | Deny | Identity/role test |
-| TEST-LP-05 | Nested group cấp quyền admin ngoài dự kiến | Phát hiện privilege expansion, không tự permit | Effective entitlement report |
-| TEST-LP-06 | JIT grant hết hạn | Request mới bị deny tại PEP | Expiry and enforcement test |
-| TEST-LP-07 | Grant bị revoke nhưng token/cache còn | Token/session cũ không tiếp tục vượt policy ngoài revocation objective | Revocation latency test |
-| TEST-LP-08 | Requester tự phê duyệt quyền đặc quyền | Từ chối theo SoD | Approval workflow test |
-| TEST-LP-09 | Service account gọi API ngoài nhiệm vụ | Deny | Workload identity/permission test |
-| TEST-LP-10 | Developer tạo pod gắn service account đặc quyền | Admission/RBAC policy chặn hoặc kiểm soát theo approval | Kubernetes negative test |
-| TEST-LP-11 | Truy cập database trực tiếp bỏ qua API | Bị chặn bởi DB/network/data-layer controls | Direct-path test |
-| TEST-LP-12 | Signed URL đã hết hạn | Không còn truy cập được | Storage access test |
-| TEST-LP-13 | Break-glass kích hoạt | Có alert, scope và expiry | Emergency access exercise |
-| TEST-LP-14 | Break-glass hết hạn | Quyền bị thu hồi hiệu lực | Effective-access retest |
-| TEST-LP-15 | Attribute service lỗi hoặc trả UNKNOWN | Fail-safe theo policy | Failure injection |
-| TEST-LP-16 | Resource mới được tạo trong tenant | Không tự nhận quyền rộng ngoài rule | New-resource policy test |
-| TEST-LP-17 | Access review phát hiện quyền không còn cần | Revoke và xác minh toàn đường | Review/remediation record |
-| TEST-LP-18 | Một quyền được thêm qua policy change | Effective permission diff được review | Policy CI evidence |
-| TEST-LP-19 | Cache chứa quyết định PERMIT cũ | Cache invalidation/TTL theo risk objective | Cache/revocation test |
-| TEST-LP-20 | Batch job xử lý record ngoài assigned scope | Deny/quarantine và audit | Queue/job integration test |
+| TEST-LP-01 | Analyst reads report in right tenant/department | Permit | Integration test + decision log |
+| TEST-LP-02 | Analyst reads another tenant | Deny | Cross-tenant test |
+| TEST-LP-03 | Reader attempts export/delete | Deny | Action-scope test |
+| TEST-LP-04 | Principal lacks role or is inactive | Deny | Identity/role test |
+| TEST-LP-05 | Nested group grants unintended admin privilege | Detect privilege expansion; do not auto-permit | Effective entitlement report |
+| TEST-LP-06 | JIT grant expires | New requests denied at PEP | Expiry and enforcement test |
+| TEST-LP-07 | Grant revoked while token/cache remains | Old token/session cannot bypass policy past revocation objective | Revocation latency test |
+| TEST-LP-08 | Requester self-approves privileged access | Rejected per SoD | Approval workflow test |
+| TEST-LP-09 | Service account calls API outside duty | Deny | Workload identity/permission test |
+| TEST-LP-10 | Developer creates pod with privileged service account | Admission/RBAC blocks or enforces approval | Kubernetes negative test |
+| TEST-LP-11 | Direct database access bypasses API | Blocked by DB/network/data-layer controls | Direct-path test |
+| TEST-LP-12 | Expired signed URL | Access no longer succeeds | Storage access test |
+| TEST-LP-13 | Break-glass activated | Alerts, scope, and expiry present | Emergency access exercise |
+| TEST-LP-14 | Break-glass expires | Effective access revoked | Effective-access retest |
+| TEST-LP-15 | Attribute service fails or returns UNKNOWN | Fail-safe per policy | Failure injection |
+| TEST-LP-16 | New resource created in tenant | Does not inherit broad permissions outside rules | New-resource policy test |
+| TEST-LP-17 | Access review finds unneeded permissions | Revoked and verified end-to-end | Review/remediation record |
+| TEST-LP-18 | Permission added via policy change | Effective permission diff reviewed | Policy CI evidence |
+| TEST-LP-19 | Cache holds stale PERMIT decision | Cache invalidation/TTL meets risk objective | Cache/revocation test |
+| TEST-LP-20 | Batch job processes record outside assigned scope | Deny/quarantine and audit | Queue/job integration test |
 
-### 21.1. Kiểm thử không được gây tác động ngoài scope
+### 21.1. Testing must not cause out-of-scope impact
 
-Các thử nghiệm privilege escalation, break-glass, direct DB access và token replay phải được **ủy quyền, giới hạn trong test environment hoặc tài khoản kiểm thử**, tránh xóa dữ liệu hoặc làm gián đoạn production. Khi cần xác minh production, dùng phương pháp read-only, canary hoặc kiểm tra cấu hình/telemetry có kiểm soát.
+Privilege escalation, break-glass, direct DB access, and token replay tests must be **authorized and confined to test environments or test accounts**, avoiding data deletion or production disruption. When verifying production, use read-only methods, canaries, or controlled config/telemetry checks.
 
-### 21.2. Kiểm tra hiệu lực thu hồi
+### 21.2. Verifying effective revocation
 
-Đo thời gian từ lúc revoke được phê duyệt tới lúc mọi enforcement point từ chối quyền. Ghi rõ:
+Measure time from revocation approval until every enforcement point denies access. Record:
 
-- Thời điểm revoke request.
-- Thời điểm IAM/IdP/policy update.
+- Revocation request timestamp.
+- IAM/IdP/policy update timestamp.
 - Cache/token/session expiry.
-- Thời điểm từng API/data store từ chối.
-- Các đường chưa thể kiểm tra.
-- Mức objective và sai lệch.
+- Timestamp each API/data store denies.
+- Paths not yet testable.
+- Objective vs. deviation.
 
-Không kết luận revoke hoàn tất chỉ từ trạng thái assignment đã xóa.
+Never conclude revocation is complete solely from a deleted assignment record.
 
-## 22. Claim – Argument – Evidence cho least privilege assurance
+## 22. Claim – Argument – Evidence for least privilege assurance
 
-Một assurance claim cần nêu **đúng chủ thể, tài nguyên, action, scope, environment và kỳ đánh giá**.
+An assurance claim must specify **subject, resource, action, scope, environment, and assessment period**.
 
-| Thành phần | Ví dụ cho báo cáo nhiều tenant |
+| Component | Multi-tenant reporting example |
 |---|---|
-| **Claim** | Trong release và phạm vi được đánh giá, analyst chỉ đọc được report thuộc tenant/department được giao; các quyền export/delete và truy cập chéo tenant bị từ chối |
-| **Argument** | Principal được xác minh; entitlement có nguồn; policy ràng buộc role, tenant, department và action; PEP được áp dụng ở các đường truy cập; quyền được review và revoke |
-| **Evidence: identity** | IdP/workload identity config, principal mapping, account lifecycle |
-| **Evidence: entitlement** | Effective permission export, group/role graph, resource ACL |
-| **Evidence: policy** | Version policy, approval, default deny, rule tests |
-| **Evidence: enforcement** | API/DB/storage/network config, direct-path tests |
-| **Evidence: lifecycle** | JIT request, approval, expiry, revocation and recertification |
+| **Claim** | In the assessed release and scope, analysts can read only reports in assigned tenants/departments; export/delete and cross-tenant accesses are denied |
+| **Argument** | Principals are verified; entitlements have provenance; policy binds role, tenant, department, and action; PEPs operate across access paths; permissions are reviewed and revoked |
+| **Evidence: identity** | IdP/workload identity configs, principal mappings, account lifecycles |
+| **Evidence: entitlement** | Effective permission exports, group/role graphs, resource ACLs |
+| **Evidence: policy** | Policy versions, approvals, default deny, rule tests |
+| **Evidence: enforcement** | API/DB/storage/network configs, direct-path tests |
+| **Evidence: lifecycle** | JIT requests, approvals, expiry, revocation, and recertification |
 | **Evidence: operation** | Access logs, privileged session records, anomaly alerts |
-| **Assumptions** | Identity attributes và resource ownership được cập nhật từ nguồn authoritative |
-| **Limitations** | Một vendor support path chưa có runtime evidence; một legacy batch account còn quyền rộng |
-| **Conclusion** | PASS/FAIL/INCONCLUSIVE trong scope; residual risk và remediation |
+| **Assumptions** | Identity attributes and resource ownership are updated from authoritative sources |
+| **Limitations** | One vendor support path lacks runtime evidence; one legacy batch account still holds broad privileges |
+| **Conclusion** | PASS/FAIL/INCONCLUSIVE in scope; residual risk and remediation |
 
-### 22.1. Design, implementation và operating effectiveness
+### 22.1. Design, implementation, and operating effectiveness
 
-| Mức | Câu hỏi | Evidence |
+| Level | Question | Evidence |
 |---|---|---|
-| **Design effectiveness** | Quyền, policy, SoD, JIT/JEA và revocation được thiết kế để giảm risk? | Architecture, role model, access matrix, threat model |
-| **Implementation effectiveness** | Các policy và enforcement points được triển khai đúng? | IAM config, PEP inventory, API/DB/storage tests |
-| **Operating effectiveness** | Quyền thực tế có được cấp/review/revoke đúng trong kỳ? | Access population, JIT logs, review decisions, revoke samples |
-| **Remediation effectiveness** | Finding về quyền dư đã được sửa trên mọi đường? | Effective permission diff, retest, runtime evidence |
+| **Design effectiveness** | Are permissions, policies, SoD, JIT/JEA, and revocation designed to reduce risk? | Architecture, role model, access matrix, threat model |
+| **Implementation effectiveness** | Are policies and enforcement points implemented properly? | IAM config, PEP inventory, API/DB/storage tests |
+| **Operating effectiveness** | Were actual permissions granted/reviewed/revoked properly in the period? | Access populations, JIT logs, review decisions, revocation samples |
+| **Remediation effectiveness** | Have excess-privilege findings been fixed across all paths? | Effective permission diffs, retests, runtime evidence |
 
-Một bảng role được phê duyệt chỉ hỗ trợ design. Muốn kết luận operating effectiveness, cần xem **population request, cấp quyền, usage, expiry, exception và revoke** trong kỳ đánh giá.
+An approved role table only supports design. To conclude operating effectiveness, inspect the **population of requests, grants, usage, expirations, exceptions, and revocations** over the assessment period.
 
-## 23. Mẫu least privilege assurance record bằng YAML
+## 23. Sample least privilege assurance record in YAML
 
-Mẫu sau chỉ phục vụ học tập. Placeholder phải được thay bằng evidence reference có thật khi dùng trong tổ chức.
+The following template is for educational use only. Placeholders must be replaced with real evidence references when used organizationally.
 
 ~~~yaml
 least_privilege_assurance_id: "LP-ASSURE-003"
@@ -1025,220 +1025,220 @@ reassessment_triggers:
   - "Job transfer, termination, incident or privilege escalation finding"
 ~~~
 
-Không lưu token, password, private key hoặc dữ liệu nhạy cảm trực tiếp trong record. Dùng reference ID tới evidence có kiểm soát truy cập và retention.
+Do not store tokens, passwords, private keys, or sensitive data directly inside records. Use reference IDs pointing to evidence with access control and retention.
 
-## 24. Finding mẫu: quyền đọc toàn tenant qua nested group
+## 24. Sample finding: cross-tenant read via nested group
 
-Giả định một analyst chỉ cần đọc báo cáo của department 3. Một nested group được thêm vào finance-readers, group này kế thừa role có quyền đọc báo cáo của mọi tenant. Bản access review chỉ hiển thị group trực tiếp nên không phát hiện.
+Suppose an analyst needs only to read reports for department 3. A nested group was added to `finance-readers`, and that group inherits a role authorized to read reports across all tenants. The access review showed only direct groups, missing the issue.
 
-| Trường | Ví dụ |
+| Field | Example |
 |---|---|
 | **Finding ID** | FND-LP-003 |
-| **Criteria** | REQ-LP-02: quyền hiệu lực phải được tính từ direct và inherited entitlements |
-| **Condition** | Analyst có quyền đọc Tenant B qua nested group không nằm trong báo cáo review |
+| **Criteria** | REQ-LP-02: effective permissions must be calculated from direct and inherited entitlements |
+| **Condition** | Analyst holds read access to Tenant B via a nested group absent from the review report |
 | **Evidence** | Group graph, effective permission calculation, cross-tenant test |
-| **Risk** | Dữ liệu tenant khác có thể bị truy cập ngoài nhiệm vụ |
-| **Root cause cần xác minh** | Access review chỉ kiểm tra direct assignments, không expand inheritance |
-| **Owner** | IAM owner và finance application owner |
-| **Khắc phục (remediation)** | Thu hẹp nested group, tách role theo tenant/department, cập nhật entitlement review |
-| **Verification** | Recompute effective permissions, test truy cập Tenant B bị deny, rà các principal liên quan |
-| **Residual risk** | Một số báo cáo legacy có thể dùng shared service account cần đánh giá riêng |
+| **Risk** | Other tenants' data can be accessed outside job duties |
+| **Root cause to verify** | Access review checks only direct assignments without expanding inheritance |
+| **Owner** | IAM owner and finance application owner |
+| **Remediation** | Narrow nested group, split roles by tenant/department, update entitlement reviews |
+| **Verification** | Recompute effective permissions, test Tenant B access is denied, review related principals |
+| **Residual risk** | Some legacy reports may use a shared service account requiring separate assessment |
 
-Không đóng finding chỉ vì xóa user khỏi group trực tiếp. Cần tính lại **mọi quyền kế thừa và đường gián tiếp**, kiểm tra token/session/cache và xác minh tại resource thực tế.
+Do not close the finding merely by removing the user from the direct group. Recompute **all inherited permissions and indirect paths**, inspect tokens/sessions/caches, and verify at the actual resource.
 
-## 25. Audit least privilege: population, sampling và evidence
+## 25. Auditing least privilege: population, sampling, and evidence
 
-### 25.1. Xác định population đầy đủ
+### 25.1. Determining the full population
 
-Population không chỉ là danh sách user. Cần xác định trong scope:
+The population is not just a user list. Identify within scope:
 
-- Human identities và guest/vendor accounts.
-- Service accounts và workload identities.
+- Human identities and guest/vendor accounts.
+- Service accounts and workload identities.
 - Privileged/admin accounts.
-- Roles, groups, nested groups và policy grants.
-- Resource ACLs và cloud IAM bindings.
+- Roles, groups, nested groups, and policy grants.
+- Resource ACLs and cloud IAM bindings.
 - Temporary/JIT permissions.
 - Break-glass accounts/sessions.
-- API keys, tokens, certificates và delegated credentials.
+- API keys, tokens, certificates, and delegated credentials.
 - Direct database/storage access.
-- Legacy accounts và integration identities.
+- Legacy accounts and integration identities.
 
-Đối chiếu inventory với IdP, IAM, cloud, Kubernetes, database, PAM, application logs và deployment pipelines theo phạm vi. Nếu một hệ thống không nằm trong inventory, quyền của nó có thể bị bỏ sót.
+Reconcile inventories across IdP, IAM, cloud, Kubernetes, databases, PAM, application logs, and deployment pipelines within scope. If a system is missing from inventory, its permissions may be overlooked.
 
 ### 25.2. Sampling
 
-Ví dụ auditor chọn 25 access grants trong population 300 và phát hiện 4 grant không có owner hoặc justification hiện hành. Kết luận chắc chắn từ mẫu là **4/25 grant đã kiểm tra có sai lệch**. Không suy ra 16% của toàn bộ 300 grant nếu cách chọn mẫu không được thiết kế để hỗ trợ suy rộng thống kê.
+Suppose an auditor selects 25 access grants from a population of 300 and finds 4 grants lacking an owner or current justification. The definitive conclusion from the sample is that **4/25 inspected grants have deviations**. Do not extrapolate 16% across all 300 grants unless the sampling method was designed to support statistical inference.
 
-Cần lấy mẫu có trọng số rủi ro: admin, export, cross-tenant, production, service accounts và quyền có thể thay đổi policy nên được chú ý hơn.
+Use risk-weighted sampling: admin, export, cross-tenant, production, service accounts, and policy-modifying privileges deserve greater scrutiny.
 
 ### 25.3. Evidence quality
 
-| Thuộc tính | Câu hỏi audit |
+| Attribute | Audit question |
 |---|---|
-| **Completeness** | Có đầy đủ direct, inherited, temporary, delegated và service identities không? |
-| **Relevance** | Evidence chứng minh quyền nào, action nào và resource scope nào? |
-| **Provenance** | Nguồn IAM/IdP, thời gian, policy version và người tạo? |
-| **Integrity** | Export/config/log có được bảo vệ khỏi sửa/xóa? |
-| **Freshness** | Snapshot có khớp kỳ và runtime hiện tại? |
-| **Repeatability** | Có thể tái tính effective permissions và lặp test? |
-| **Independence** | Reviewer có độc lập với requester/owner khi cần? |
-| **Traceability** | Grant có liên kết request, approval, ticket, expiry và revoke? |
+| **Completeness** | Are direct, inherited, temporary, delegated, and service identities included? |
+| **Relevance** | Which privilege, action, and resource scope does the evidence prove? |
+| **Provenance** | IAM/IdP source, timestamp, policy version, and creator? |
+| **Integrity** | Are exports/configs/logs protected against tampering/deletion? |
+| **Freshness** | Does the snapshot match the assessment period and current runtime? |
+| **Repeatability** | Can effective permissions be recomputed and tests repeated? |
+| **Independence** | Is the reviewer independent from the requester/owner when required? |
+| **Traceability** | Does the grant link to request, approval, ticket, expiry, and revocation? |
 
-Ảnh chụp role list không đủ nếu không thể thấy nested groups hoặc resource-level permissions. Một access review đã ký không chứng minh reviewer có population đầy đủ.
+Screenshots of role lists are insufficient if nested groups or resource-level permissions cannot be seen. A signed access review does not prove the reviewer saw the complete population.
 
-## 26. Metrics quản trị least privilege
+## 26. Least privilege governance metrics
 
-| Metric | Ý nghĩa | Giới hạn |
+| Metric | Meaning | Limitations |
 |---|---|---|
-| **Standing privileged account count** | Số tài khoản có quyền đặc quyền thường trực | Phải phân loại service/emergency accounts |
-| **JIT adoption** | Mức sử dụng quyền tạm thời cho nhiệm vụ phù hợp | JIT lặp lại có thể thành standing privilege |
-| **Expired grant still effective** | Quyền đã hết hạn nhưng còn dùng được | Cần kiểm tra mọi PEP/token/cache |
-| **Access review coverage** | Entitlements được review / population thuộc scope | Population thiếu làm tỷ lệ sai lệch |
-| **Inherited permission coverage** | Quyền kế thừa đã được expand và review | Cần xử lý graph lớn và stale relationships |
-| **Unowned entitlement count** | Quyền không có owner/justification | Mức độ tác động tùy resource/action |
-| **Excess privilege findings** | Quyền vượt nhu cầu đã xác định | Cần đo severity và thời gian tồn tại |
-| **Revocation latency** | Thời gian từ revoke tới effective deny | Phải tách từng enforcement point |
-| **SoD conflict count** | Xung đột quyền chưa được xử lý | Một số exception cần compensating controls |
-| **Break-glass usage** | Số lần và phạm vi kích hoạt | Ít sử dụng không chứng minh quy trình sẵn sàng |
-| **Direct-path bypass findings** | Đường truy cập bỏ qua PEP | Cần inventory và threat model đầy đủ |
+| **Standing privileged account count** | Number of accounts holding permanent privileged access | Must classify service/emergency accounts |
+| **JIT adoption** | Usage of temporary privileges for suitable tasks | Repeated JIT can amount to standing privilege |
+| **Expired grant still effective** | Expired permissions that remain usable | Must check all PEPs/tokens/caches |
+| **Access review coverage** | Reviewed entitlements / in-scope population | Incomplete population skews rates |
+| **Inherited permission coverage** | Inherited privileges expanded and reviewed | Must handle large graphs and stale relationships |
+| **Unowned entitlement count** | Permissions lacking an owner/justification | Impact depends on resource/action |
+| **Excess privilege findings** | Permissions exceeding identified needs | Measure severity and age |
+| **Revocation latency** | Time from revocation to effective deny | Separate by each enforcement point |
+| **SoD conflict count** | Unresolved permission conflicts | Some exceptions require compensating controls |
+| **Break-glass usage** | Activation counts and scope | Infrequent use does not prove process readiness |
+| **Direct-path bypass findings** | Access paths bypassing PEPs | Requires complete inventory and threat model |
 
-Không báo “least privilege 98%” nếu chưa định nghĩa mẫu số, scope và tiêu chí. Nên tách **quyền được review, quyền thực sự tối thiểu, quyền có thời hạn, revoke hiệu lực và bypass coverage**.
+Never report "98% least privilege" without defining denominators, scope, and criteria. Separate **reviewed privileges, genuinely minimal privileges, time-bounded privileges, effective revocation, and bypass coverage**.
 
-## 27. Governance và trách nhiệm
+## 27. Governance and responsibilities
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 |---|---|
-| **Business/resource owner** | Xác định nhiệm vụ, tài nguyên, scope và nhu cầu quyền |
-| **Identity/IAM owner** | Quản lý identity, group, role, policy, provisioning và revocation |
-| **Application owner** | Enforce authorization ở API/data layer và duy trì access model |
-| **Platform/cloud owner** | Quyền control plane/data plane, workload, network và resource policies |
-| **PAM/security operations** | Quản trị privileged credentials, sessions, JIT/JEA và break-glass |
-| **Approver** | Xác nhận business need và scope theo thẩm quyền |
-| **Access reviewer** | Xác nhận entitlement còn cần, kiểm tra conflict và evidence |
-| **Risk owner** | Quyết định residual risk/exception theo thẩm quyền |
-| **Auditor/assessor** | Kiểm tra population, controls, evidence và remediation |
+| **Business/resource owner** | Define tasks, resources, scopes, and permission needs |
+| **Identity/IAM owner** | Manage identities, groups, roles, policies, provisioning, and revocation |
+| **Application owner** | Enforce authorization at API/data layers and maintain access models |
+| **Platform/cloud owner** | Control-plane/data-plane privileges, workloads, networks, and resource policies |
+| **PAM/security operations** | Manage privileged credentials, sessions, JIT/JEA, and break-glass |
+| **Approver** | Confirm business need and scope within authority |
+| **Access reviewer** | Confirm entitlements remain needed, check conflicts and evidence |
+| **Risk owner** | Decide residual risk/exceptions within authority |
+| **Auditor/assessor** | Inspect populations, controls, evidence, and remediation |
 
-Người yêu cầu quyền không nên tự phê duyệt quyền của mình khi policy yêu cầu độc lập. Owner tài nguyên cần xác nhận **need**, còn IAM/platform phải bảo đảm grant được thực thi đúng scope.
+Requesters should not self-approve permissions when policy requires independence. Resource owners must verify **need**, while IAM/platform teams ensure grants are enforced within the exact scope.
 
 ## 28. Continuous least privilege assurance
 
-Least privilege cần được duy trì xuyên suốt vòng đời, vì tổ chức, ứng dụng, tenant và workload thay đổi liên tục.
+Least privilege must be maintained across the lifecycle because organizations, apps, tenants, and workloads change continuously.
 
-| Giai đoạn | Hoạt động | Evidence |
+| Stage | Activities | Evidence |
 |---|---|---|
-| **Design** | Role/permission model, trust boundary, SoD và JIT design | Architecture, access matrix, threat model |
-| **Onboarding** | Cấp quyền ban đầu theo nhiệm vụ | Request, approval, entitlement record |
-| **Development** | Policy-as-code, test default deny và resource scope | PR, policy diff, unit/integration tests |
-| **Deployment** | Kiểm tra IAM, PEP, DB/storage và workload identity | Runtime config, deployment evidence |
-| **Operations** | Monitor access patterns, privilege changes, JIT và break-glass | Logs, alerts, session records |
-| **Mover/role change** | Recompute effective permissions, thu hồi quyền cũ | JML event, entitlement diff, revoke test |
-| **Offboarding** | Disable identity, token/session, credentials và delegated access | Deprovision record, effective-access test |
-| **Recertification** | Owner/reviewer xác nhận quyền còn cần | Review population, decision, remediation |
-| **Incident** | Revoke/cô lập, điều tra privilege misuse | Incident record, access timeline, retest |
-| **Reassessment** | Đánh giá lại khi resource, policy, trust hoặc business purpose đổi | Updated risk/control/evidence mapping |
+| **Design** | Role/permission model, trust boundaries, SoD, and JIT design | Architecture, access matrix, threat model |
+| **Onboarding** | Initial task-based provisioning | Requests, approvals, entitlement records |
+| **Development** | Policy-as-code, default-deny and resource-scope tests | PRs, policy diffs, unit/integration tests |
+| **Deployment** | Verify IAM, PEP, DB/storage, and workload identities | Runtime configs, deployment evidence |
+| **Operations** | Monitor access patterns, privilege changes, JIT, and break-glass | Logs, alerts, session records |
+| **Mover/role change** | Recompute effective permissions, revoke old privileges | JML events, entitlement diffs, revocation tests |
+| **Offboarding** | Disable identities, tokens/sessions, credentials, and delegated access | Deprovision records, effective-access tests |
+| **Recertification** | Owners/reviewers confirm permissions remain needed | Review populations, decisions, remediation |
+| **Incident** | Revoke/contain, investigate privilege misuse | Incident records, access timelines, retests |
+| **Reassessment** | Re-evaluate when resources, policies, trust, or business purpose change | Updated risk/control/evidence mappings |
 
-### 28.1. Trigger đánh giá lại
+### 28.1. Reassessment triggers
 
-- Thay đổi team, role, manager, tenant hoặc hợp đồng vendor.
-- Thêm resource, API, action hoặc data class mới.
-- Thay đổi group nesting, policy inheritance hoặc IAM hierarchy.
-- Thêm workload/service account hoặc pipeline.
-- Thay đổi trust boundary, cloud account, cluster hoặc network path.
-- Incident, credential theft, privilege escalation hoặc audit finding.
-- JIT/break-glass được sử dụng bất thường.
-- Revocation không đạt latency objective.
-- Resource owner thay đổi hoặc entitlement không còn owner.
-- Thay đổi quy định, policy hoặc mức phân loại dữ liệu.
+- Changes to teams, roles, managers, tenants, or vendor contracts.
+- New resources, APIs, actions, or data classes added.
+- Changes to group nesting, policy inheritance, or IAM hierarchies.
+- New workloads/service accounts or pipelines added.
+- Changes to trust boundaries, cloud accounts, clusters, or network paths.
+- Incidents, credential theft, privilege escalations, or audit findings.
+- Anomalous JIT/break-glass usage.
+- Revocations missing latency objectives.
+- Resource owner changes or ownerless entitlements.
+- Changes in regulations, policies, or data classification levels.
 
-### 28.2. Continuous monitoring không đồng nghĩa giám sát mọi người quá mức
+### 28.2. Continuous monitoring does not mean excessive surveillance
 
-Telemetry nên tập trung vào **quyết định truy cập, thay đổi quyền, hành động đặc quyền, bất thường và trạng thái control**. Cần giảm dữ liệu cá nhân không cần thiết trong logs, giới hạn người truy cập và đặt retention phù hợp.
+Telemetry should focus on **access decisions, privilege changes, privileged actions, anomalies, and control states**. Minimize unnecessary personal data in logs, restrict log viewer access, and set appropriate retention.
 
-Zero Trust assurance không phải lý do để thu thập vô hạn hành vi người dùng. Monitoring cũng phải có purpose, scope và governance.
+Zero Trust assurance is no excuse to collect unbounded user behavioral data. Monitoring must also have purpose, scope, and governance.
 
-## 29. Những ngộ nhận thường gặp
+## 29. Common misconceptions
 
-| Ngộ nhận | Vì sao sai | Cách hiểu phù hợp |
+| Misconception | Why it is wrong | Proper understanding |
 |---|---|---|
-| “User đã đăng nhập thì được tin trong mạng nội bộ.” | Authentication không quyết định mọi quyền | Đánh giá từng request theo resource và context |
-| “Role READ_ONLY luôn ít rủi ro.” | Có thể đọc toàn bộ dữ liệu nhạy cảm | Đánh giá data scope, export và linkability |
-| “Chỉ cần xem direct role assignments.” | Group nesting, inheritance và delegation có thể mở quyền | Tính effective permissions |
-| “JIT tự động là least privilege.” | Scope có thể quá rộng hoặc quyền không bị revoke | Kiểm tra purpose, scope, expiry và enforcement |
-| “Admin account ít dùng thì an toàn.” | Credential vẫn có thể bị chiếm và quyền vẫn thường trực | PAM, JIT, MFA, monitoring và review |
-| “Service account dùng chung tiện quản lý.” | Khó quy nguồn và giới hạn blast radius | Identity riêng theo workload/purpose |
-| “Xóa grant là revoke ngay.” | Token, session, cache, signed URL hoặc job còn hiệu lực | Verify effective access trên mọi PEP |
-| “Read-only không thể gây hại.” | Đọc/export dữ liệu có thể tạo phơi lộ nghiêm trọng | Least privilege cho read, search và export |
-| “SoD chỉ cần tách role name.” | Quyền hiệu lực có thể trùng qua API/group | Phân tích toxic combinations và action paths |
-| “Break-glass có password riêng là đủ.” | Có thể tồn tại vô thời hạn và không audit | Scope, expiry, alert, hậu kiểm và retest |
-| “PDP deny thì hệ thống đã bảo vệ.” | Có thể có đường bypass PEP/direct data access | Inventory và kiểm thử mọi access paths |
-| “Access review hoàn thành nghĩa quyền đã tối thiểu.” | Reviewer có thể không thấy population đầy đủ | Kiểm tra effective entitlement và evidence |
-| “Không có alert nghĩa là không lạm dụng.” | Logging/detection có thể thiếu hoặc bị tắt | Kiểm tra telemetry coverage và test alert |
-| “Wildcard chỉ là tiện lợi kỹ thuật.” | Có thể mở rộng blast radius rất lớn | Scope cụ thể, rationale và exception |
-| “Quyền hết hạn trong database là đã hết hiệu lực.” | Enforcement point có thể không kiểm tra expiry | Test token/session/cache và resource access |
-| “Least privilege là cấp càng ít càng tốt.” | Có thể cản trở nhiệm vụ hợp lệ hoặc tạo workaround nguy hiểm | Cấp đủ cho nhiệm vụ, có lý do và kiểm chứng |
+| "Logged-in users are trusted inside the internal network." | Authentication does not decide all permissions | Evaluate each request by resource and context |
+| "READ_ONLY roles are always low risk." | May read all sensitive data | Evaluate data scope, export, and linkability |
+| "Only check direct role assignments." | Group nesting, inheritance, and delegation can expand rights | Compute effective permissions |
+| "JIT automatically means least privilege." | Scope can be too wide or privileges unrevoked | Verify purpose, scope, expiry, and enforcement |
+| "Rarely used admin accounts are safe." | Credentials can still be stolen and rights remain standing | PAM, JIT, MFA, monitoring, and reviews |
+| "Shared service accounts are convenient to manage." | Hard to attribute and bound blast radius | Dedicated identities per workload/purpose |
+| "Deleting a grant revokes immediately." | Tokens, sessions, caches, signed URLs, or jobs remain valid | Verify effective access across all PEPs |
+| "Read-only cannot cause harm." | Reading/exporting data can create severe exposure | Least privilege for reads, searches, and exports |
+| "SoD just means separating role names." | Effective rights can overlap via APIs/groups | Analyze toxic combinations and action paths |
+| "Break-glass having its own password is enough." | Can persist indefinitely without auditing | Scope, expiry, alerts, post-reviews, and retests |
+| "PDP deny means the system is protected." | PEP bypasses or direct data access paths may exist | Inventory and test all access paths |
+| "Completed access review means minimal privileges." | Reviewers may not see the complete population | Check effective entitlements and evidence |
+| "Zero alerts means no abuse." | Logging/detection may be incomplete or disabled | Check telemetry coverage and test alerts |
+| "Wildcards are just technical convenience." | Can dramatically expand blast radius | Specific scopes, rationale, and exceptions |
+| "Expired permissions in the database are inactive." | Enforcement points may ignore expiry | Test tokens/sessions/caches and resource access |
+| "Least privilege means granting as little as possible." | Can block valid tasks or drive dangerous workarounds | Grant what the task needs, with rationale and verification |
 
-## 30. Bài tập tình huống
+## 30. Scenario exercise
 
-Một nền tảng SaaS nhiều tenant có các thành phần:
+A multi-tenant SaaS platform has the following components:
 
-- support-portal cho nhân viên hỗ trợ.
-- billing-service xử lý hóa đơn.
-- analytics-worker tạo báo cáo.
-- Kubernetes và cloud IAM.
-- CI/CD pipeline triển khai production.
-- PAM cho nhóm vận hành.
+- `support-portal` for support staff.
+- `billing-service` processing invoices.
+- `analytics-worker` generating reports.
+- Kubernetes and cloud IAM.
+- CI/CD pipelines deploying to production.
+- PAM for the operations team.
 
-Sau một lần audit, phát hiện:
+An audit discovers:
 
-1. Support role có quyền đọc hồ sơ mọi tenant.
-2. billing-service và analytics-worker dùng chung service account.
-3. Developer có quyền deploy pod với service account đặc quyền.
-4. Một grant JIT hết hạn nhưng token còn được chấp nhận.
-5. Requester có thể tự approve quyền production.
-6. Break-glass account chưa từng được diễn tập và không có alert.
-7. Access review chỉ liệt kê direct group membership.
-8. API gateway enforce policy nhưng database cho phép kết nối từ subnet rộng.
+1. Support role can read profiles across all tenants.
+2. `billing-service` and `analytics-worker` share a service account.
+3. Developers can deploy pods with a privileged service account.
+4. A JIT grant expired, yet tokens are still accepted.
+5. Requesters can self-approve production access.
+6. Break-glass accounts have never been rehearsed and lack alerts.
+7. Access reviews list only direct group memberships.
+8. API gateway enforces policies, yet the database accepts connections from a broad subnet.
 
-**Hãy thực hiện:**
+**Perform the following:**
 
-1. Xác định ít nhất sáu **effective privilege paths** và mức tác động.
-2. Thiết kế RBAC/ABAC/ReBAC cho support, billing và analytics.
-3. Tách workload identities và xác định permission tối thiểu cho từng service.
-4. Thiết kế JIT/JEA/PAM và SoD cho production access.
-5. Đề xuất cách thu hồi token/session/cache và kiểm tra revocation latency.
-6. Phân tích quyền control plane có thể dẫn tới data-plane privilege escalation.
-7. Xây dựng positive/negative test plan cho direct DB, cross-tenant, expired JIT, self-approval và break-glass.
-8. Viết Claim–Argument–Evidence có giới hạn và liệt kê evidence còn thiếu.
-9. Xác định owner, remediation và retest cho từng finding.
-10. Chọn metrics để theo dõi privilege creep và effective access.
+1. Identify at least six **effective privilege paths** and their impact levels.
+2. Design RBAC/ABAC/ReBAC for support, billing, and analytics.
+3. Split workload identities and define minimum permissions for each service.
+4. Design JIT/JEA/PAM and SoD for production access.
+5. Propose token/session/cache revocation mechanisms and revocation latency checks.
+6. Analyze control-plane permissions that could escalate to data-plane privileges.
+7. Build a positive/negative test plan for direct DB, cross-tenant, expired JIT, self-approval, and break-glass.
+8. Write a Claim–Argument–Evidence statement with limitations and list missing evidence.
+9. Assign owners, remediation, and retests for each finding.
+10. Select metrics to track privilege creep and effective access.
 
-**Gợi ý tự đối chiếu:** không chỉ xóa quyền support đọc mọi tenant; cần kiểm tra API, DB, export và cache. Tách service account giảm shared blast radius. Developer deploy pod đặc quyền là đường control-plane escalation. JIT phải được enforce tại PEP, không chỉ lưu expiry. Approval cần độc lập. Break-glass phải được test và audit. Population access review phải expand inheritance.
+**Self-check hints:** do not merely remove support's cross-tenant read permission; check APIs, DB, exports, and caches. Splitting service accounts reduces shared blast radius. Developers deploying privileged pods are a control-plane escalation path. JIT must be enforced at PEPs, not just stored as an expiry field. Approvals require independence. Break-glass must be tested and audited. Access review populations must expand inheritance.
 
-## 31. Checklist đánh giá least privilege trong Zero Trust
+## 31. Least privilege assessment checklist in Zero Trust
 
-- [ ] Xác định đầy đủ human identities, service accounts, workload identities, vendors và emergency accounts.
-- [ ] Inventory resource, action, scope, environment, tenant và các đường truy cập.
-- [ ] Authentication được tách khỏi authorization; danh tính/thuộc tính đến từ nguồn tin cậy.
-- [ ] Quyết định truy cập dựa trên subject, action, resource và context phù hợp.
-- [ ] Default deny áp dụng khi không có policy cho phép hoặc thuộc tính bắt buộc không xác minh được.
-- [ ] RBAC/ABAC/ReBAC được chọn theo use case, có owner và semantics rõ.
-- [ ] Effective permissions bao gồm nested groups, inheritance, ACLs, grants, tokens và delegation.
-- [ ] Quyền read/search/export/delete được phân biệt theo mức rủi ro.
-- [ ] Tenant/resource scope được enforcement ở API, database, storage, queue và batch.
-- [ ] Control-plane permissions không tạo đường leo thang ngoài dự kiến tới data plane.
-- [ ] Service identity riêng theo workload/purpose; không dùng credential chung tùy tiện.
-- [ ] JIT/JEA có request, rationale, scope, approval, expiry và enforcement.
-- [ ] PAM quản lý credential/session/recording/rotation theo risk và privacy.
-- [ ] Separation of duties ngăn self-approval và toxic combinations.
-- [ ] Break-glass có điều kiện kích hoạt, scope, expiry, alert, hậu kiểm và diễn tập.
-- [ ] Revocation kiểm tra token, session, cache, group, credential, job và direct access.
-- [ ] Recertification có population đầy đủ, reviewer có thẩm quyền và decision trail.
-- [ ] Policy-as-code có version, review, negative tests và effective permission diff.
-- [ ] PEP không thể bị bypass qua database, object storage, queue, admin tools hoặc legacy path.
-- [ ] Monitoring ghi nhận decision và hành động đặc quyền, có integrity/retention và hạn chế dữ liệu không cần.
-- [ ] Metrics tách standing privilege, JIT, expiry, review, revocation latency, SoD và bypass.
-- [ ] Findings có owner, deadline, root cause, remediation và deployment-linked retest.
-- [ ] Assurance claim nêu rõ principal, resource, action, scope, environment, period và limitations.
-- [ ] Thay đổi identity, role, resource, workload, policy, tenant hoặc incident kích hoạt reassessment.
+- [ ] Fully identify human identities, service accounts, workload identities, vendors, and emergency accounts.
+- [ ] Inventory resources, actions, scopes, environments, tenants, and access paths.
+- [ ] Separate authentication from authorization; source identities/attributes from trusted providers.
+- [ ] Base access decisions on appropriate subject, action, resource, and context.
+- [ ] Apply default deny when no allow policy exists or mandatory attributes cannot be verified.
+- [ ] Select RBAC/ABAC/ReBAC per use case with clear owners and semantics.
+- [ ] Effective permissions include nested groups, inheritance, ACLs, grants, tokens, and delegation.
+- [ ] Differentiate read/search/export/delete privileges by risk level.
+- [ ] Enforce tenant/resource scope across APIs, databases, storage, queues, and batch jobs.
+- [ ] Control-plane permissions do not create unintended escalation paths to the data plane.
+- [ ] Separate service identities per workload/purpose; avoid arbitrary shared credentials.
+- [ ] JIT/JEA include requests, rationale, scope, approvals, expiry, and enforcement.
+- [ ] PAM manages credentials/sessions/recordings/rotation per risk and privacy.
+- [ ] Separation of duties prevents self-approval and toxic combinations.
+- [ ] Break-glass includes activation criteria, scope, expiry, alerts, post-reviews, and drills.
+- [ ] Revocation checks tokens, sessions, caches, groups, credentials, jobs, and direct access.
+- [ ] Recertification covers full populations, authorized reviewers, and decision trails.
+- [ ] Policy-as-code includes versioning, reviews, negative tests, and effective permission diffs.
+- [ ] PEPs cannot be bypassed via databases, object storage, queues, admin tools, or legacy paths.
+- [ ] Monitoring logs decisions and privileged actions with integrity/retention and data minimization.
+- [ ] Metrics distinguish standing privilege, JIT, expiry, reviews, revocation latency, SoD, and bypasses.
+- [ ] Findings have owners, deadlines, root causes, remediation, and deployment-linked retests.
+- [ ] Assurance claims specify principal, resource, action, scope, environment, period, and limitations.
+- [ ] Identity, role, resource, workload, policy, tenant changes, or incidents trigger reassessment.
 
-**Ghi nhớ:** Least privilege trong Zero Trust là **giới hạn quyền hiệu lực theo đúng chủ thể, hành động, tài nguyên, phạm vi và thời gian**, đồng thời xác minh liên tục rằng các điều kiện ấy vẫn đúng. Trong SECURITY_SECURITY_ASSURANCE, cần chứng minh chuỗi **identity/context → policy decision → enforcement → effective permissions → lifecycle/revocation → monitoring/audit → finding/remediation → reassessment**. Một role có tên “read-only”, một JIT grant hay một access review đã ký không đủ để kết luận quyền thực tế đã tối thiểu; bằng chứng phải bao phủ cả quyền kế thừa, đường truy cập gián tiếp, token/session và các điểm thực thi thực tế.
+**Remember:** Least privilege in Zero Trust means **limiting effective permissions to the right subject, action, resource, scope, and time**, while continuously verifying those conditions remain valid. In SECURITY_SECURITY_ASSURANCE, prove the chain **identity/context -> policy decision -> enforcement -> effective permissions -> lifecycle/revocation -> monitoring/audit -> finding/remediation -> reassessment**. A role labeled "read-only," a JIT grant, or a signed access review is insufficient to conclude effective access is minimal; evidence must cover inherited permissions, indirect access paths, tokens/sessions, and actual enforcement points.

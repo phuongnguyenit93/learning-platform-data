@@ -1,80 +1,80 @@
-# Thông điệp bản địa hóa và lựa chọn ngôn ngữ
+# Localized messages and locale selection
 
-Một màn hình đăng nhập có thể đã dịch các nhãn sang tiếng Việt nhưng thông báo lỗi vẫn hiện tiếng Anh. Một người dùng khác chọn tiếng Việt trong ứng dụng, chuyển sang Keycloak rồi lại thấy tiếng Anh. Hai hiện tượng này cần được chẩn đoán theo hai hướng khác nhau: **thông điệp nào được nạp** và **locale nào được chọn**.
+A login screen may already have labels translated into Vietnamese while error messages still appear in English. Another user selects Vietnamese in the application, gets redirected to Keycloak, and sees English again. These two symptoms must be diagnosed along two distinct paths: **which message is loaded** and **which locale is selected**.
 
-Bản địa hóa tốt giúp người dùng hiểu đúng hành động bảo mật: đăng nhập, xác minh email, nhập mã xác thực, khôi phục mật khẩu hoặc chấp thuận quyền truy cập. Sau bài này, bạn có thể tổ chức message bundle, xác định nguồn quyết định ngôn ngữ và xây dựng một kế hoạch kiểm chứng trải nghiệm nhiều ngôn ngữ trên Keycloak.
+Good localization helps users understand security actions accurately: signing in, verifying an email, entering an authentication code, resetting a password, or consenting to access. After this lesson, you will be able to organize message bundles, determine which source controls language selection, and build a verification plan for a multilingual Keycloak experience.
 
-## 1. Tách ngôn ngữ giao diện khỏi dữ liệu và chính sách
+## 1. Separate UI language from user data and security policies
 
-Trong bài, `locale` là ngữ cảnh ngôn ngữ dùng để trình bày giao diện. Ví dụ đơn giản là `vi` và `en`. Một triển khai còn có thể cần phân biệt biến thể theo vùng hoặc hệ chữ; khi đó phải thống nhất mã ngôn ngữ giữa ứng dụng, cấu hình realm và theme.
+In this lesson, `locale` refers to the language context used to present the UI. Simple examples are `vi` and `en`. Deployments may also need to distinguish regional or script variants; in those cases, language codes must be aligned across applications, realm configuration, and themes.
 
-Ba việc sau cần được quản lý riêng:
+Keep these three concerns managed separately:
 
-| Phạm vi | Ví dụ | Cách xử lý phù hợp |
+| Scope | Examples | Appropriate handling |
 |---|---|---|
-| Văn bản giao diện | Nhãn “Mật khẩu”, nút “Đăng nhập” | Message bundle và cấu hình bản địa hóa |
-| Dữ liệu người dùng | Họ tên, địa chỉ email, tên cơ quan | Giữ đúng dữ liệu, mã hóa và quy tắc nhập liệu |
-| Quy tắc bảo mật | Bắt buộc MFA, quyền truy cập, thời hạn phiên | Authentication flow, chính sách và kiểm tra quyền |
+| UI text | “Mật khẩu” label, “Đăng nhập” button | Message bundles and localization configuration |
+| User data | Full name, email address, organization name | Preserve accurate data, encoding, and input validation rules |
+| Security rules | MFA enforcement, access permissions, session lifetimes | Authentication flows, policies, and authorization checks |
 
-Đổi ngôn ngữ không được làm thay đổi điều kiện cấp quyền. Người có giao diện tiếng Việt và người có giao diện tiếng Anh phải chịu cùng chính sách MFA nếu họ thuộc cùng phạm vi áp dụng. Một locale cũng không chứng minh quốc tịch, vị trí địa lý hay tổ chức của người dùng.
+Changing the language must never change authorization conditions. Users with a Vietnamese interface and users with an English interface must be subject to the same MFA policy if they belong to the same scope. A locale also does not prove a user's nationality, geographic location, or organization.
 
-Ví dụ, ứng dụng có thể hiển thị “Tiếp tục” thay cho “Continue” dựa trên lựa chọn giao diện. API vẫn xác minh danh tính và quyền theo token cùng dữ liệu nghiệp vụ. Không lấy lựa chọn ngôn ngữ làm điều kiện cho phép xem dữ liệu của một tenant.
+For example, an application may display “Tiếp tục” instead of “Continue” based on UI preference. The API still verifies identity and permissions from the token and business data. Never use language selection as a condition for granting access to a tenant's data.
 
-## 2. Hiểu bốn lớp tạo nên kết quả cuối cùng
+## 2. Understand the four layers that produce the final output
 
-Khi một trang hiển thị sai ngôn ngữ, hãy xác định lớp xảy ra sai lệch trước khi chỉnh sửa bản dịch.
+When a page displays the wrong language, identify the layer where the mismatch occurs before editing translations.
 
-| Lớp | Câu hỏi cần trả lời | Ví dụ sai lệch |
+| Layer | Question to answer | Example mismatch |
 |---|---|---|
-| Khả năng hỗ trợ | Realm và các theme đang dùng có hỗ trợ locale mong muốn không? | Đã có bản dịch nhưng realm chưa cho chọn ngôn ngữ |
-| Lựa chọn locale | Yêu cầu hiện tại đang được giải quyết thành locale nào? | Hồ sơ người dùng đang ưu tiên tiếng Anh |
-| Tra cứu thông điệp | Với locale đó, key nhận giá trị từ đâu? | Realm override vẫn giữ câu chữ cũ |
-| Trình bày | Giá trị được hiển thị ở thành phần nào và theo ngữ cảnh nào? | Template ghi cứng tiếng Anh hoặc font thiếu dấu |
+| Supported capability | Do the realm and active themes support the desired locale? | Translations exist, but the realm has not enabled language selection |
+| Locale selection | Which locale is the current request resolving to? | The user profile prioritizes English |
+| Message lookup | For that locale, where does the key get its value? | A realm override still holds old text |
+| Presentation | In which component and context is the value rendered? | The template hardcodes English or the font lacks Vietnamese diacritics |
 
-Các lớp này tạo thành một đường chẩn đoán:
+These layers form a diagnostic path:
 
 ```text
-Yêu cầu đăng nhập + trạng thái người dùng/trình duyệt
-                         |
-                         v
-                  Locale được chọn
-                         |
-                         v
-           Theme và message key của màn hình
-                         |
-                         v
-           Giá trị thông điệp có hiệu lực
-                         |
-                         v
-                 Văn bản được render
+Sign-in request + user/browser state
+                 |
+                 v
+           Selected locale
+                 |
+                 v
+     Screen's theme and message key
+                 |
+                 v
+       Effective message value
+                 |
+                 v
+            Rendered text
 ```
 
-Sơ đồ là mô hình phân tích, không mô tả chi tiết nội bộ của từng phiên bản. Nó giúp tránh sửa một file dịch khi lỗi thực tế nằm ở lựa chọn locale, hoặc xóa cookie khi lỗi thực tế nằm ở một key chưa được dịch.
+This diagram is an analytical model, not a description of version-specific internals. It helps avoid editing a translation file when the real issue is locale selection, or clearing cookies when the real issue is an untranslated key.
 
-## 3. Chuẩn bị cấu hình realm và phạm vi hỗ trợ
+## 3. Prepare realm configuration and supported scope
 
-Trong Admin Console, mở đúng realm, vào **Realm settings → Localization**, bật **Internationalization**, chọn các ngôn ngữ hỗ trợ và locale mặc định phù hợp. Đây là cấu hình của từng realm; một realm khác trên cùng hệ thống có thể có tập ngôn ngữ khác. Tên và vị trí một số điều khiển có thể thay đổi theo phiên bản. [Hướng dẫn bật internationalization của Keycloak](https://www.keycloak.org/docs/26.8.2/server_admin/index.html#_internationalization).
+In the Admin Console, open the target realm, go to **Realm settings → Localization**, enable **Internationalization**, and select the supported languages and an appropriate default locale. This setting is per realm; another realm on the same server may have a different language set. Control names and locations may vary slightly across versions. [Keycloak guide on enabling internationalization](https://www.keycloak.org/docs/26.8.2/server_admin/index.html#_internationalization).
 
-Trước khi cấu hình, nhóm triển khai nên thống nhất một bảng mục tiêu như sau:
+Before configuring, the deployment team should align on a target matrix like the following:
 
-| Hạng mục | Mục tiêu minh họa |
+| Item | Illustrative target |
 |---|---|
-| Người dùng chính | Người dùng Việt Nam và nhóm hỗ trợ dùng tiếng Anh |
-| Locale được công bố | `vi`, `en` |
-| Locale mặc định | `vi` |
-| Ngôn ngữ dự phòng chấp nhận được | Tiếng Anh cho một số thông báo chưa dịch, có danh sách theo dõi |
-| Điểm tiếp xúc cần đồng nhất | Đăng nhập, thao tác tài khoản, email phục hồi |
-| Chủ sở hữu bản dịch | Nhóm sản phẩm duyệt câu chữ; nhóm IAM quản lý phát hành |
+| Primary users | Vietnamese users and an English-speaking support team |
+| Published locales | `vi`, `en` |
+| Default locale | `vi` |
+| Acceptable fallback language | English for some untranslated messages, with a tracking list |
+| Touchpoints requiring consistency | Login, account actions, recovery emails |
+| Translation ownership | Product team approves copy; IAM team manages releases |
 
-“Có hỗ trợ tiếng Việt” cần được chuyển thành một phạm vi có thể kiểm chứng. Nếu chỉ dịch màn hình nhập mật khẩu, hành trình quên mật khẩu và hướng dẫn MFA có thể vẫn gây khó khăn cho người dùng.
+“Supports Vietnamese” must be translated into a verifiable scope. If only the password entry screen is translated, the forgot-password journey and MFA instructions may still cause difficulties for users.
 
-Đồng thời xác định theme thực sự được chọn cho từng loại giao diện. Nếu một client có cấu hình chọn login theme riêng trong môi trường đang dùng, kiểm tra cả trường hợp đó. Việc chỉnh theme mặc định của realm không đủ để giải thích mọi màn hình nếu các đường truy cập đang dùng theme khác nhau.
+Also verify which theme is actually selected for each interface type. If a client has a custom login theme configured in your environment, inspect that case as well. Checking only the realm's default theme is insufficient to explain every screen if different entry paths use different themes.
 
-## 4. Tổ chức message bundle với số lượng override cần thiết
+## 4. Organize message bundles with only the needed overrides
 
-Keycloak dùng các file `messages_<LOCALE>.properties` theo loại theme; theme con kế thừa thông điệp từ theme cha. Vì vậy, có thể ghi đè những key cần thay đổi thay vì sao chép toàn bộ bundle. Mỗi ngôn ngữ bổ sung cần được khai báo trong thuộc tính `locales`; hướng dẫn chính thức yêu cầu xem xét đồng bộ các loại `login`, `account` và `email`. [Cấu trúc bản địa hóa theme](https://www.keycloak.org/ui-customization/localization).
+Keycloak uses `messages_<LOCALE>.properties` files per theme type; child themes inherit messages from their parent theme. Therefore, you can override only the keys you need to change rather than copying entire bundles. Every added language must be declared in the `locales` property; official guidance requires reviewing `login`, `account`, and `email` types consistently. [Theme localization structure](https://www.keycloak.org/ui-customization/localization).
 
-Ví dụ dưới đây minh họa vị trí file cho một theme tùy chỉnh tên `portal`. Đây là cấu trúc tham khảo, không phải một gói theme hoàn chỉnh:
+The example below illustrates file placement for a custom theme named `portal`. This is a reference structure, not a complete theme package:
 
 ```text
 themes/
@@ -94,228 +94,228 @@ themes/
             └── messages_vi.properties
 ```
 
-Trong file `theme.properties` tương ứng, cấu hình danh sách ngôn ngữ, đồng thời giữ các thuộc tính cha và tài nguyên phù hợp với loại theme đang triển khai:
+In the corresponding `theme.properties`, configure the language list while preserving parent properties and resources appropriate for the theme type being deployed:
 
 ```properties
 locales=en,vi
 ```
 
-Không thay toàn bộ `theme.properties` hiện có bằng một dòng ví dụ. Theme đăng nhập, trang tài khoản và email có nhu cầu tài nguyên khác nhau; việc chọn theme cha phải theo phiên bản và loại giao diện cụ thể.
+Do not replace an entire existing `theme.properties` with a single example line. Login themes, account pages, and emails have different resource needs; selecting the parent theme must match the specific server version and interface type.
 
-Ví dụ một phần nội dung `login/messages/messages_vi.properties`:
+Example partial content of `login/messages/messages_vi.properties`:
 
 ```properties
 usernameOrEmail=Tên đăng nhập hoặc email
 password=Mật khẩu
 ```
 
-Hai key trên là ví dụ về nhãn trong login theme; chúng không tự tạo một màn hình mới. Nếu muốn dịch một thông báo khác, cần xác định đúng key mà màn hình thực tế sử dụng trên phiên bản đã triển khai. Đặt một key có tên tự suy đoán vào bundle sẽ không làm template tự tìm đến nó.
+The two keys above are example labels in a login theme; they do not create a new screen on their own. To translate another message, identify the exact key used by the actual screen on the deployed version. Putting a guessed key name into the bundle will not make templates discover it.
 
-Tên hiển thị của ngôn ngữ trong bộ chọn cũng có thể được định nghĩa bằng key theo mẫu `locale_vi`, chẳng hạn:
+The display name of a language in the selector can also be defined using keys matching the pattern `locale_vi`, for example:
 
 ```properties
 locale_vi=Tiếng Việt
 ```
 
-Theo hướng dẫn Keycloak, nhãn bộ chọn được bổ sung vào bundle tiếng Anh của các theme liên quan. Các key bị thiếu có thể dẫn đến văn bản tiếng Anh dự phòng. [Hướng dẫn thêm ngôn ngữ và nhãn bộ chọn](https://www.keycloak.org/ui-customization/localization).
+Per Keycloak documentation, selector labels are added to the English bundle of the relevant themes. Missing keys can result in English fallback text. [Guide on adding languages and selector labels](https://www.keycloak.org/ui-customization/localization).
 
-Dùng bản dịch tối thiểu có chủ đích giúp giảm gánh nặng khi nâng cấp. Ví dụ, nếu đội ngũ chỉ muốn đổi cách gọi “tên đăng nhập”, chỉ giữ override liên quan. Sao chép hàng trăm dòng từ phiên bản cũ có thể giữ lại thông báo lỗi thời dù theme cha đã được cải thiện.
+Using intentionally minimal translations reduces upgrade burden. For example, if the team only wants to change how “username” is phrased, keep only the relevant overrides. Copying hundreds of lines from an older version can retain outdated messages even when the parent theme has improved.
 
-## 5. Giữ UTF-8 và hợp đồng của thông điệp
+## 5. Preserve UTF-8 encoding and message contracts
 
-File properties của theme hiện dùng UTF-8 làm encoding mặc định. Một số hướng dẫn cũ từng sử dụng dòng chú thích `# encoding: UTF-8`; cơ chế chú thích đó đã bị loại bỏ, nên phải lưu đúng encoding của file thay vì trông chờ chú thích. [Ghi chú nâng cấp về encoding của Keycloak](https://www.keycloak.org/docs/latest/upgrading/index.html#_language_files_for_themes_default_to_utf_8_encoding).
+Theme properties files now use UTF-8 as the default encoding. Some older guides used a `# encoding: UTF-8` comment line; that comment mechanism has been removed, so you must save the file in the proper encoding rather than relying on the comment. [Keycloak upgrade note on encoding](https://www.keycloak.org/docs/latest/upgrading/index.html#_language_files_for_themes_default_to_utf_8_encoding).
 
-Với tiếng Việt, kiểm tra cả chuỗi có nhiều dấu như “Xác nhận địa chỉ thư điện tử” và những ký tự xuất hiện trong tên riêng. Một file mở đúng ở máy biên soạn chưa chứng minh bản đóng gói cuối cùng giữ nguyên encoding. Cần kiểm tra văn bản sau khi triển khai qua đúng đường phân phối theme.
+For Vietnamese, verify strings with heavy diacritics such as “Xác nhận địa chỉ thư điện tử” as well as characters appearing in proper names. A file opening cleanly in a writer's editor does not prove the final packaged artifact retains the encoding. Verify rendered text after deployment through the actual theme distribution pipeline.
 
-Thông điệp còn có hợp đồng tham số. Ví dụ, giá trị `{0}` hoặc `{1}` là vị trí nhận dữ liệu do nơi sử dụng cung cấp; không phải phần chữ có thể tùy ý xóa khi dịch. [Tham số của message bundle](https://www.keycloak.org/docs/26.0.8/server_development/index.html#_themes).
+Messages also carry a parameter contract. For instance, `{0}` or `{1}` are placeholders populated by the caller; they are not arbitrary text that can be removed during translation. [Message bundle parameters](https://www.keycloak.org/docs/26.0.8/server_development/index.html#_themes).
 
-Giả sử một template tùy chỉnh của tổ chức đã được thiết kế để gọi key `portal.recoveryHint`, truyền địa chỉ hỗ trợ ở vị trí `{0}`. Bundle riêng có thể có:
+Suppose an organization's custom template is designed to invoke the `portal.recoveryHint` key, passing the support address as `{0}`. The custom bundle might contain:
 
 ```properties
-# Key do template tùy chỉnh của tổ chức sử dụng
-portal.recoveryHint=Nếu cần trợ giúp, liên hệ {0}.
+# Key used by the organization's custom template
+portal.recoveryHint=If you need help, contact {0}.
 ```
 
-Key này là ví dụ của tổ chức, không phải key có sẵn của Keycloak. Bản dịch phải giữ `{0}` để nơi gọi có thể điền dữ liệu. Nếu bản dịch bỏ tham số hoặc thay nó thành `{email}`, câu chữ có thể mất thông tin hay xuất hiện nguyên placeholder.
+This key is an organizational example, not a built-in Keycloak key. Translations must preserve `{0}` so the caller can populate the data. If a translation drops the parameter or changes it to `{email}`, the text may lose information or display the literal placeholder.
 
-Một quy trình dịch nên cung cấp cho người biên soạn đủ ngữ cảnh:
+A translation workflow should give writers sufficient context:
 
-| Thông tin | Ví dụ |
+| Detail | Example |
 |---|---|
 | Key | `portal.recoveryHint` |
-| Nơi xuất hiện | Trang hỗ trợ sau bước phục hồi |
-| Ý nghĩa tham số | `{0}` là địa chỉ hỗ trợ do hệ thống cung cấp |
-| Kiểu nội dung | Văn bản thông thường |
-| Điều cần giữ | Placeholder, thông điệp hành động, không thêm HTML |
+| Where it appears | Support section after the recovery step |
+| Parameter meaning | `{0}` is the system-provided support address |
+| Content type | Plain text |
+| Requirements to preserve | Placeholder, actionable message, no added HTML |
 
-Đừng thêm thẻ HTML vào mọi thông điệp để làm chữ đậm hoặc xuống dòng. Một key có thể được sử dụng trong nhiều ngữ cảnh trình bày. Việc đưa markup vào bản dịch phải được thiết kế tại thành phần render và bảo đảm xử lý đầu ra đúng ngữ cảnh. Dữ liệu động như tên hiển thị cũng không trở thành HTML đáng tin cậy chỉ vì được chèn vào câu đã dịch.
+Do not insert HTML tags into every message for bold text or line breaks. A single key may be used across multiple rendering contexts. Introducing markup into translations must be designed into the rendering component with proper context-aware output handling. Dynamic data like display names also does not become trusted HTML simply by being interpolated into a translated string.
 
-## 6. Hiểu thứ tự chọn ngôn ngữ của Keycloak
+## 6. Understand Keycloak's locale selection precedence
 
-Với logic mặc định được mô tả trong tài liệu Keycloak, hệ thống chọn nguồn đầu tiên khả dụng theo thứ tự dưới đây. Tập locale được hỗ trợ vẫn phải được cấu hình phù hợp.
+Under the default logic described in Keycloak documentation, the system picks the first available source in the order below. Supported locales must still be configured appropriately.
 
-| Ưu tiên | Nguồn |
+| Priority | Source |
 |---:|---|
-| 1 | Người dùng chọn trực tiếp ở bộ chọn ngôn ngữ |
-| 2 | Locale ưu tiên trong hồ sơ khi đã biết người dùng |
-| 3 | Gợi ý từ client, ví dụ `ui_locales` |
-| 4 | Locale được nhớ bằng cookie trình duyệt |
-| 5 | Header `Accept-Language` |
-| 6 | Locale mặc định của realm |
-| 7 | Tiếng Anh dự phòng |
+| 1 | Direct user selection in the locale selector |
+| 2 | Preferred locale in the user profile once the user is known |
+| 3 | Hint from the client, such as `ui_locales` |
+| 4 | Locale remembered via browser cookie |
+| 5 | `Accept-Language` header |
+| 6 | Realm default locale |
+| 7 | English fallback |
 
-Khi xác thực, Keycloak cập nhật cookie locale; lựa chọn chủ động trên trang đăng nhập cũng có thể được lưu vào hồ sơ người dùng tại thời điểm này. [Quy tắc chọn locale của Keycloak](https://www.keycloak.org/docs/26.8.2/server_admin/index.html#_user_locale_selection).
+Upon authentication, Keycloak updates the locale cookie; an active selection on the login page can also be saved to the user's profile at this time. [Keycloak locale selection rules](https://www.keycloak.org/docs/26.8.2/server_admin/index.html#_user_locale_selection).
 
-Từ thứ tự này có thể suy luận một số tình huống vận hành:
+Several operational scenarios can be deduced from this order:
 
-**Tình huống A: ứng dụng yêu cầu tiếng Việt nhưng người dùng có hồ sơ tiếng Anh.** Nếu Keycloak đã xác định được người dùng và có locale hồ sơ phù hợp, nguồn hồ sơ đứng trước gợi ý client. Hiện tượng này không đủ để kết luận ứng dụng gửi sai tham số. Cần quan sát trạng thái người dùng tại bước đang hiển thị.
+**Scenario A: the application requests Vietnamese, but the user's profile is set to English.** Once Keycloak identifies the user and sees a valid profile locale, the profile source takes precedence over the client hint. This behavior alone is not enough to conclude the application sent the wrong parameter. Observe the user state at the step being displayed.
 
-**Tình huống B: người dùng mới trên trình duyệt đã từng được người khác sử dụng.** Trước khi biết danh tính hiện tại, cookie còn lại có thể ảnh hưởng ngôn ngữ. Khi kiểm chứng “lần truy cập đầu tiên”, phải tách trường hợp trình duyệt sạch khỏi trường hợp chỉ vừa đăng xuất. Đăng xuất phiên và xóa mọi tùy chọn trình duyệt là hai thao tác có mục đích khác nhau.
+**Scenario B: a new user on a browser previously used by someone else.** Before the current identity is known, leftover cookies may affect the language. When testing “first-time access,” separate a clean browser context from merely having signed out. Signing out of a session and clearing all browser preferences are two operations with different purposes.
 
-**Tình huống C: đặt locale mặc định thành tiếng Việt nhưng máy thử vẫn hiện tiếng Anh.** Locale mặc định nằm gần cuối thứ tự. Các tín hiệu phía trên có thể tiếp tục quyết định giao diện. Thay mặc định của realm không phải cách ép mọi yêu cầu hiện hữu sang một ngôn ngữ.
+**Scenario C: setting the default locale to Vietnamese, yet a test machine still shows English.** The default locale sits near the bottom of the precedence list. Signals above it can still dictate the UI. Changing the realm default is not a way to force all existing requests into one language.
 
-**Tình huống D: trước và sau khi nhận diện người dùng xuất hiện ngôn ngữ khác nhau.** Hãy ghi lại thời điểm Keycloak bắt đầu biết người dùng, gợi ý client và locale hồ sơ. Việc một nguồn ưu tiên mới trở nên khả dụng có thể giải thích thay đổi. Cần tái hiện đúng flow thay vì chỉ mở trực tiếp trang đăng nhập trong một tab mới.
+**Scenario D: different languages appear before and after user identification.** Record when Keycloak learns the user's identity, the client hint, and the profile locale. A higher-priority source becoming available can explain the switch. Reproduce the exact flow rather than opening the login page directly in a new tab.
 
-Nếu môi trường dùng bộ chọn locale tùy chỉnh, bảng mặc định không đủ mô tả hệ thống. Đội vận hành cần ghi lại quy tắc đã tùy biến và kiểm chứng bằng cấu hình thực tế; bài này không yêu cầu phát triển provider.
+If an environment uses a custom locale selector provider, the default table is insufficient to describe the system. Operations must document the customized rules and verify them against the actual configuration; this lesson does not require developing a provider.
 
-## 7. Truyền gợi ý ngôn ngữ từ ứng dụng bằng `ui_locales`
+## 7. Pass language hints from the application using `ui_locales`
 
-Trong OpenID Connect, `ui_locales` là tham số tùy chọn của authorization request: một danh sách mã ngôn ngữ BCP 47 phân cách bằng dấu cách, theo thứ tự ưu tiên. Ví dụ `vi en` thể hiện ưu tiên tiếng Việt rồi tiếng Anh. Đây là mong muốn về giao diện; phía cung cấp danh tính không nên trả lỗi chỉ vì các locale yêu cầu không được hỗ trợ. [OpenID Connect Core, Authentication Request](https://openid.net/specs/openid-connect-core-1_0.html#AuthRequest).
+In OpenID Connect, `ui_locales` is an optional authorization request parameter: a space-separated list of BCP 47 language tags in order of preference. For example, `vi en` expresses a preference for Vietnamese followed by English. This is a UI preference; the identity provider should not return an error simply because the requested locales are unsupported. [OpenID Connect Core, Authentication Request](https://openid.net/specs/openid-connect-core-1_0.html#AuthRequest).
 
-Nếu thư viện OIDC của ứng dụng hỗ trợ tùy chọn locale, dùng tùy chọn đó để tạo yêu cầu. Khi cần quan sát URL, phần giá trị đã mã hóa có thể trông như:
+If the application's OIDC library supports a locale option, use that option to construct the request. When inspecting URLs, the encoded value may look like:
 
 ```text
 ui_locales=vi%20en
 ```
 
-Đây chỉ là một tham số minh họa, không phải authorization request đầy đủ. Các thành phần bảo vệ luồng đăng nhập vẫn phải do thư viện và cấu hình OIDC xử lý đúng.
+This is an illustrative parameter only, not a complete authorization request. Components protecting the login flow must still be properly handled by the OIDC library and configuration.
 
-Có thể đặt ra hợp đồng tích hợp sau cho một cổng dịch vụ:
+You can establish the following integration contract for a service portal:
 
-1. Ứng dụng ánh xạ lựa chọn giao diện của mình sang các locale realm hỗ trợ.
-2. Lần bắt đầu đăng nhập gửi danh sách ưu tiên thích hợp.
-3. Ứng dụng chấp nhận việc Keycloak còn áp dụng lựa chọn người dùng và các nguồn ưu tiên khác.
-4. Sau đăng nhập, ứng dụng dùng chính cơ chế bản địa hóa của mình để hiển thị trang nghiệp vụ.
+1. The application maps its own UI language selection to the realm's supported locales.
+2. Initiating login sends an appropriate preference list.
+3. The application accepts that Keycloak also applies user choices and other precedence sources.
+4. After login, the application uses its own localization mechanism to render business pages.
 
-Gợi ý ở authorization request không tự đồng bộ toàn bộ kho bản dịch của ứng dụng. Nó cũng không bảo đảm hồ sơ người dùng đã được cập nhật. Nếu sản phẩm muốn có một tùy chọn ngôn ngữ thống nhất giữa nhiều ứng dụng, phải thiết kế nơi lưu sở thích và cách cập nhật rõ ràng, đồng thời vẫn xử lý người dùng chưa đăng nhập.
+A hint on the authorization request does not automatically synchronize the application's entire translation store. Nor does it guarantee the user's profile has been updated. If a product wants a consistent language preference across multiple applications, you must explicitly design where that preference is stored and how it updates, while still handling unauthenticated users.
 
-Không nhầm `ui_locales` với ngôn ngữ của các claim hoặc với quyền truy cập. Dịch nhãn “Đơn vị” không làm thay đổi giá trị tổ chức trong token. Gợi ý ngôn ngữ cũng không tự truyền sang mọi nhà cung cấp danh tính bên ngoài, nhất là khi giao thức và khả năng của đối tác khác nhau.
+Do not confuse `ui_locales` with the language of claims or with access rights. Translating the “Organization” label does not alter the organization value in the token. Language hints also do not automatically propagate to every external identity provider, especially when partner protocols and capabilities differ.
 
-## 8. Dùng realm override có chủ đích
+## 8. Use realm overrides intentionally
 
-Realm override ghi đè giá trị của key theo ngôn ngữ trên phạm vi realm, kể cả khi theme đã cung cấp bản dịch. Keycloak có màn hình **Effective message bundles** để tra giá trị theo theme, ngôn ngữ và loại theme. Tài liệu khuyến nghị cân nhắc kỹ trước khi dùng realm override làm cách bản địa hóa chính. [Realm overrides và effective message bundles](https://www.keycloak.org/ui-customization/localization).
+Realm overrides replace key values per language at the realm scope, even when a theme already provides translations. Keycloak provides an **Effective message bundles** screen to look up values by theme, language, and theme type. Documentation advises careful consideration before using realm overrides as the primary localization method. [Realm overrides and effective message bundles](https://www.keycloak.org/ui-customization/localization).
 
-Có thể chọn nơi đặt câu chữ dựa trên phạm vi thay đổi:
+Choose where to place copy based on the scope of change:
 
-| Nhu cầu của tổ chức | Hướng thiết kế |
+| Organizational need | Design approach |
 |---|---|
-| Bộ bản dịch sản phẩm được phát hành cùng theme | Quản lý trong theme, có lịch sử phiên bản |
-| Một realm có cách gọi riêng, cần áp dụng rộng | Cân nhắc realm override có ghi nhận chủ sở hữu |
-| Một màn hình tùy chỉnh mới có nội dung riêng | Xác định key và cách gọi trong theme rồi thêm bản dịch |
-| Một thông báo đang hiện giá trị bất ngờ | Tra giá trị có hiệu lực trước khi sửa nhiều nơi |
+| Product translation set released with the theme | Manage in the theme with version history |
+| One realm has specific terminology needing broad application | Consider a realm override with a documented owner |
+| A new custom screen has dedicated copy | Define keys and wording in the theme, then add translations |
+| A message displays an unexpected value | Check the effective value before editing multiple places |
 
-Ví dụ, theme mới đã sửa nhãn email nhưng realm vẫn giữ override từ đợt triển khai cũ. Phát hành lại cùng theme nhiều lần không loại bỏ override đó. Bằng chứng hữu ích là bộ ba **theme đang dùng – locale đang chọn – key đang tra**, kèm giá trị effective và bản ghi override tương ứng.
+For example, a new theme updated email labels, but the realm still holds an override from an older deployment. Redeploying the same theme multiple times will not remove that override. Helpful diagnostic evidence is the tuple **active theme – selected locale – inspected key**, along with the effective value and corresponding override entry.
 
-Trong vận hành, coi override là cấu hình cần quản lý thay đổi. Ghi lý do, người chịu trách nhiệm và cách hoàn tác. Nếu các realm được quản lý bằng quy trình riêng, đảm bảo một bản sửa khẩn cấp trên Console không bị mất dấu khi cấu hình được đồng bộ lần sau.
+In operations, treat overrides as change-managed configuration. Document the reason, responsible owner, and how to revert. If realms are managed through an automated pipeline, ensure emergency Console edits are not silently overwritten during the next configuration sync.
 
-Không đưa đường dẫn chứa token, thông tin tài khoản thử nghiệm hoặc dữ liệu nhạy cảm vào câu chữ chung. Thông điệp bản địa hóa có thể xuất hiện cho nhiều người dùng hơn dự kiến.
+Never put URLs containing tokens, test account details, or sensitive data into general copy. Localized messages may appear to more users than anticipated.
 
-## 9. Giữ nguyên ý nghĩa bảo mật khi dịch
+## 9. Preserve security meaning when translating
 
-Bản dịch tác động trực tiếp đến quyết định của người dùng. Một nút mô tả sai hành động có thể khiến họ chấp thuận nhầm thao tác hoặc hiểu sai bước xác minh.
+Translations directly affect user decisions. A button that misdescribes an action can lead users to approve the wrong operation or misunderstand a verification step.
 
-Một số ví dụ cần được xem xét theo ngữ cảnh:
+Examples requiring contextual review:
 
-| Câu chữ hoặc thành phần | Điều cần xác nhận |
+| Copy or component | What to verify |
 |---|---|
-| “Ghi nhớ đăng nhập” | Phản ánh đúng hành vi phiên của tùy chọn đang có |
-| Hướng dẫn nhập OTP | Nói rõ lấy mã ở đâu, tránh nhầm với mã khôi phục |
-| Email phục hồi | Phân biệt yêu cầu đã được tiếp nhận và mật khẩu đã được đổi |
-| Thông báo chấp thuận | Giữ rõ ứng dụng và loại thông tin được yêu cầu |
-| Nút xóa phương thức xác thực | Diễn đạt đúng hậu quả, không dùng nhãn mơ hồ như “Xong” |
+| “Remember me” | Accurately reflects the session behavior of the active option |
+| OTP entry instructions | Clarifies where to get the code, avoiding confusion with recovery codes |
+| Recovery email | Distinguishes between request received and password changed |
+| Consent prompt | Clearly states the application and types of information requested |
+| Remove authentication method button | States the exact consequence; avoid vague labels like “Done” |
 
-Không làm thông báo lỗi chi tiết hơn chính sách mong muốn chỉ để câu văn có vẻ hữu ích. Ví dụ, nếu flow cố ý trả phản hồi chung khi khôi phục mật khẩu, bản dịch không nên tự khẳng định tài khoản tồn tại hoặc không tồn tại. Cũng không dịch một lỗi thất bại thành thông báo nghe như thao tác đã thành công.
+Do not make error messages more detailed than intended by policy just to sound helpful. For example, if a flow intentionally returns a generic response during password recovery, the translation must not assert whether an account exists or not. Likewise, do not translate a failure error into phrasing that sounds as if the operation succeeded.
 
-Đối với thông tin động, cần phân biệt phần người dùng phải đọc với phần họ có thể sao chép. Địa chỉ email, mã và tên miền phải được giữ chính xác. Không “Việt hóa” tên host, sửa ký tự trong đường dẫn hoặc chèn khoảng trắng vào dữ liệu có ý nghĩa máy đọc.
+For dynamic information, distinguish between what users must read and what they may copy. Email addresses, codes, and domain names must remain exact. Do not “localize” hostnames, alter characters in URLs, or insert spaces into machine-readable data.
 
-Một bộ thuật ngữ ngắn sẽ giúp các màn hình nhất quán: “đăng nhập”, “đăng xuất”, “xác minh”, “mã xác thực”, “mã khôi phục”, “khóa bảo mật”. Tuy nhiên, không bắt mọi key dùng cùng một từ nếu ngữ cảnh khác nhau. Người duyệt cần nhìn cả màn hình và bước trước đó, không chỉ bảng hai cột ngôn ngữ.
+A short glossary keeps screens consistent: “sign in,” “sign out,” “verify,” “authentication code,” “recovery code,” “security key.” However, do not force every key to use the same word if the context differs. Reviewers should inspect the full screen and preceding step, not just a two-column translation spreadsheet.
 
-## 10. Kiểm chứng theo trạng thái và hành trình
+## 10. Verify by state and journey
 
-Kế hoạch kiểm chứng phải bao phủ cả việc chọn locale và việc nạp đúng thông điệp. Chỉ chụp màn hình trang đăng nhập ở một tài khoản quen thuộc sẽ bỏ sót phần lớn khác biệt trạng thái.
+A verification plan must cover both locale selection and loading the right messages. Taking a screenshot of the login page on one familiar account misses most state variations.
 
-Bảng dưới là kế hoạch thử nghiệm đề xuất cho realm hỗ trợ `vi` và `en`; kết quả mong đợi phải được đối chiếu với cấu hình và flow cụ thể:
+The table below is a suggested test plan for a realm supporting `vi` and `en`; expected outcomes must be checked against the specific configuration and flow:
 
-| Ca thử | Thiết lập | Bằng chứng cần quan sát |
+| Test case | Setup | Evidence to observe |
 |---|---|---|
-| Truy cập sạch | Không có hồ sơ đã biết, cookie hoặc gợi ý client | Ảnh hưởng của `Accept-Language` và locale mặc định |
-| Gợi ý từ ứng dụng | Gửi `ui_locales=vi en` | Locale thực tế tại màn hình được render |
-| Hồ sơ có sở thích | Người dùng thử đã lưu locale khác gợi ý client | Kết quả khi danh tính đã được nhận diện |
-| Chọn chủ động | Đổi bằng bộ chọn trên trang đăng nhập rồi hoàn tất | Giao diện kế tiếp và hành vi ở lần truy cập sau |
-| Trình duyệt dùng chung | Có locale từ người dùng thử trước | Hành vi trước và sau bước nhận diện người mới |
-| Locale không hỗ trợ | Gửi một locale ngoài tập công bố | Cách dự phòng và khả năng tiếp tục đăng nhập |
-| Thiếu một key | Theme thử nghiệm thiếu đúng key đã biết | Câu chữ dự phòng, không chỉ locale của trang |
-| Có realm override | Đặt một key thử nghiệm đã kiểm soát | Giá trị effective và văn bản trên đúng màn hình |
-| Tải trang tài khoản | Dùng Account Console trong phạm vi hỗ trợ | Tính nhất quán của các bước quản lý tài khoản |
-| Phục hồi và xác minh | Dùng hộp thư thử, không dùng dữ liệu thật | Câu chữ email, liên kết và bước quay lại Keycloak |
+| Clean access | No known profile, cookie, or client hint | Effect of `Accept-Language` and default locale |
+| Application hint | Send `ui_locales=vi en` | Actual locale on the rendered screen |
+| Profile preference | Test user has saved a locale different from client hint | Outcome once identity is recognized |
+| Active selection | Switch via selector on login page and complete flow | Subsequent UI and behavior on next visit |
+| Shared browser | Leftover locale from a previous test user | Behavior before and after identifying the new user |
+| Unsupported locale | Send a locale outside the published set | Fallback behavior and ability to continue sign-in |
+| Missing key | Test theme intentionally omits a known key | Fallback copy, not just page locale |
+| Active realm override | Set a controlled test key | Effective value and text on the exact screen |
+| Account page load | Use Account Console within supported scope | Consistency across account management steps |
+| Recovery and verification | Use a test mailbox, no real data | Email copy, links, and return step to Keycloak |
 
-Ngoài đường đi thành công, kiểm tra những trạng thái làm xuất hiện thông điệp riêng: sai thông tin xác thực, phiên hết hạn, liên kết không còn dùng được, required action, hướng dẫn MFA và màn hình chấp thuận nếu có.
+Beyond the happy path, test states that trigger distinct messages: invalid credentials, expired sessions, unusable links, required actions, MFA guidance, and consent screens if enabled.
 
-Kiểm tra giao diện cũng cần những điều kiện trình bày thực tế:
+UI testing also requires realistic rendering conditions:
 
-- Văn bản tiếng Việt dài hơn vẫn nằm trong nút, nhãn và hộp thông báo.
-- Dấu tiếng Việt không bị mất ở font tải từ nguồn khác hoặc trong email.
-- Khi phóng to hoặc dùng màn hình hẹp, người dùng vẫn thấy thao tác quan trọng.
-- Bộ chọn ngôn ngữ dùng được bằng bàn phím và tên ngôn ngữ dễ nhận biết.
-- Thuộc tính ngôn ngữ của trang phù hợp để công cụ đọc màn hình phát âm đúng.
+- Longer Vietnamese text still fits inside buttons, labels, and alert boxes.
+- Vietnamese diacritics do not break in externally loaded fonts or emails.
+- When zoomed in or on narrow screens, users can still see critical actions.
+- The language selector is keyboard-operable and language names are recognizable.
+- Page language attributes match so screen readers pronounce text correctly.
 
-Nếu bổ sung ngôn ngữ viết từ phải sang trái, tạo một nhánh kiểm tra bố cục riêng. Đạt yêu cầu với tiếng Việt không chứng minh theme đáp ứng mọi hướng chữ.
+If adding a right-to-left language, create a dedicated layout test track. Passing with Vietnamese does not prove the theme handles all text directions.
 
-## 11. Chẩn đoán sự cố theo bằng chứng
+## 11. Diagnose issues using evidence
 
-Một yêu cầu hỗ trợ nên ghi môi trường và phiên bản, realm, client hoặc đường đi bắt đầu đăng nhập, loại theme, locale mong muốn, locale quan sát được và thời điểm trong flow. Với dữ liệu phiên, chỉ ghi thông tin cần thiết; tránh sao chép authorization code, cookie phiên hoặc token vào phiếu lỗi.
+A support ticket should record the environment and version, realm, client or login entry path, theme type, expected locale, observed locale, and point in the flow. For session data, record only what is necessary; avoid pasting authorization codes, session cookies, or tokens into bug reports.
 
-| Hiện tượng | Hướng kiểm tra trước |
+| Symptom | Where to check first |
 |---|---|
-| Không có lựa chọn tiếng Việt | Internationalization, locale công bố, theme thực sự được chọn |
-| Cả trang dùng ngôn ngữ ngoài dự kiến | Nguồn chọn locale và trạng thái nhận diện người dùng |
-| Chỉ một vài nhãn là tiếng Anh | Key thiếu, key thay đổi theo phiên bản, giá trị dự phòng |
-| Sửa file nhưng câu chữ không đổi | Bản theme đã triển khai, realm override, cache liên quan |
-| Chỉ email sai ngôn ngữ | Email theme, bundle và ngữ cảnh của hành động gửi email |
-| Câu chữ của IdP ngoài vẫn khác | Phạm vi kiểm soát và khả năng bản địa hóa của IdP đó |
-| Hiện ký tự lỗi hoặc dấu sai | Encoding từ nguồn đến gói phát hành và font thực tế |
-| Chỉ lời nhắc sẵn có của trình duyệt khác tiếng | Thành phần do trình duyệt tạo và cấu hình ngôn ngữ trình duyệt |
+| No Vietnamese option available | Internationalization, published locales, actually selected theme |
+| Entire page uses an unexpected language | Locale selection sources and user identification state |
+| Only a few labels are in English | Missing keys, keys changed across versions, fallback values |
+| File edited but text unchanged | Deployed theme version, realm overrides, relevant caches |
+| Only emails have the wrong language | Email theme, bundle, and context of the email-sending action |
+| External IdP text remains different | Scope of control and localization support of that IdP |
+| Garbled characters or broken diacritics | Encoding from source to release package and actual fonts |
+| Only browser-native prompts differ in language | Browser-generated components and browser language settings |
 
-Đặc biệt, đừng nhầm “tất cả node đã nhận cùng gói theme” với “mọi lớp cache đã có cùng trạng thái”. Khi điều tra, kiểm tra bản phát hành thực tế trên các node phục vụ, trạng thái cache của Keycloak và tài nguyên tĩnh ở trình duyệt hoặc tầng phân phối. Cách vô hiệu hóa hay làm mới cache phải theo tài liệu và quy trình của môi trường, không biến cấu hình phát triển thành mặc định sản xuất.
+In particular, do not confuse “all nodes received the same theme package” with “all cache layers share the same state.” During investigation, check the actual deployed release on serving nodes, Keycloak's cache state, and static resources in the browser or distribution layer. Cache invalidation or refresh procedures must follow environment documentation and processes rather than turning development flags into production defaults.
 
-Nếu chỉ một màn hình lỗi, dùng đúng đường đi đã tạo ra màn hình đó để tái hiện. Mở trực tiếp một URL tương tự có thể tạo trạng thái xác thực khác, dẫn đến kết luận sai về lựa chọn locale.
+If only one screen fails, reproduce it via the exact path that produced that screen. Opening a similar URL directly may create a different authentication state, leading to wrong conclusions about locale selection.
 
-## 12. Phát hành và quản lý thay đổi bản dịch
+## 12. Release and change management for translations
 
-Một bản phát hành bản địa hóa nên có danh sách locale hỗ trợ, các điểm tiếp xúc được bao phủ, theme tương thích với phiên bản Keycloak và những khoảng thiếu bản dịch đã biết. Gắn phiên bản cho theme giúp người vận hành biết bộ câu chữ nào đang chạy khi nhận phản ánh từ người dùng.
+A localization release should list supported locales, covered touchpoints, the compatible Keycloak version, and known translation gaps. Versioning themes helps operators know which copy set is running when user feedback arrives.
 
-Quy trình áp dụng có thể gồm:
+An adoption workflow can include:
 
-1. Duyệt thay đổi theo key, ý nghĩa tham số và ảnh hưởng hành động bảo mật.
-2. Đóng gói theme bằng cùng quy trình được dùng cho môi trường triển khai.
-3. Thử trên môi trường kiểm thử với các trạng thái locale trong bảng phía trên.
-4. Ghi nhận mọi realm override cần đi kèm hoặc cần gỡ bỏ có chủ đích.
-5. Triển khai đồng nhất, theo dõi phản hồi và giữ bản trước để hoàn tác.
+1. Review changes by key, parameter meaning, and impact on security actions.
+2. Package the theme using the same pipeline used for deployment environments.
+3. Test in staging against the locale states in the table above.
+4. Record any accompanying realm overrides or intentional override removals.
+5. Deploy consistently, monitor feedback, and keep the previous release for rollback.
 
-Khi nâng cấp Keycloak, so sánh các key tùy chỉnh với giao diện thực tế của phiên bản đích. Một câu dịch còn nằm trong file không có nghĩa màn hình mới vẫn sử dụng nó. Ngược lại, các bước xác thực mới có thể tạo thêm thông điệp cần dịch dù trang nhập mật khẩu không thay đổi.
+When upgrading Keycloak, compare custom keys against the actual UI of the target version. A translation still sitting in a file does not mean the new screen still uses it. Conversely, new authentication steps may introduce new messages requiring translation even if the password screen stayed the same.
 
-Không cần làm mọi lần sửa dấu câu thành một dự án lớn, nhưng cần giữ khả năng trả lời ba câu hỏi: ai đổi nội dung, nội dung áp dụng ở đâu và có thể quay về phiên bản nào. Điều này đặc biệt hữu ích với email phục hồi, hướng dẫn phương thức xác thực và trang chấp thuận.
+Not every punctuation fix needs to be a massive project, but maintain the ability to answer three questions: who changed the content, where does it apply, and which version can we roll back to. This is especially helpful for recovery emails, authentication method instructions, and consent pages.
 
-## 13. Bài tập áp dụng
+## 13. Applied exercise
 
-Hãy thiết kế phương án cho một cổng dịch vụ hỗ trợ tiếng Việt và tiếng Anh, có đăng nhập, quản lý tài khoản và phục hồi mật khẩu. Nhóm sản phẩm muốn tiếng Việt là mặc định nhưng vẫn tôn trọng lựa chọn chủ động của người dùng.
+Design a solution for a service portal supporting Vietnamese and English, with sign-in, account management, and password recovery. The product team wants Vietnamese as the default while respecting explicit user selection.
 
-Chuẩn bị các đầu ra sau:
+Prepare the following deliverables:
 
-1. Bảng locale, phạm vi màn hình và bên chịu trách nhiệm bản dịch.
-2. Một phần message bundle chứa hai nhãn thực sự được dùng và một key riêng có tham số cho template giả định; ghi rõ key nào là tùy chỉnh.
-3. Mô tả cách ứng dụng gửi `ui_locales` và lý do không coi nó là lệnh ép ngôn ngữ.
-4. Phân tích một ca hồ sơ ưu tiên `en`, ứng dụng gợi ý `vi`, rồi người dùng chọn trực tiếp `vi`.
-5. Kế hoạch điều tra khi theme mới đã phát hành nhưng một nhãn vẫn giữ câu cũ do realm override.
+1. A table of locales, screen scopes, and translation owners.
+2. A partial message bundle containing two keys actually used and one custom parameterized key for a hypothetical template; clearly state which key is custom.
+3. A description of how the application sends `ui_locales` and why it is not treated as a forced language command.
+4. An analysis of a case where the user profile prefers `en`, the application hints `vi`, and then the user explicitly selects `vi`.
+5. An investigation plan when a new theme is deployed but one label retains old text due to a realm override.
 
-Đầu ra đạt yêu cầu khi phân biệt được **locale đã chọn**, **giá trị key có hiệu lực** và **nơi thực sự render văn bản**. Với mỗi hiện tượng, cần có dữ kiện để kiểm chứng thay vì mặc định rằng toàn bộ lỗi đều nằm trong file dịch.
+An acceptable solution distinguishes **selected locale**, **effective key value**, and **where text is actually rendered**. For each symptom, include verifiable facts rather than assuming every bug resides in the translation file.

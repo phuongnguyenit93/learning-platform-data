@@ -1,29 +1,29 @@
-# Admin console
+# Admin Console
 
-Admin console là giao diện quản trị cho phép người vận hành hoặc quản trị viên xem trạng thái hệ thống, thay đổi cấu hình, quản lý danh tính, xử lý sự cố và thực hiện các thao tác có ảnh hưởng lớn. Console có thể là trang quản trị của ứng dụng SaaS, cloud control plane, Kubernetes dashboard, database console, IAM portal, CI/CD interface hoặc công cụ hỗ trợ khách hàng. Vì console thường tập trung quyền cao và khả năng truy cập dữ liệu rộng, nó là mục tiêu hấp dẫn đối với kẻ tấn công.
+An admin console is a management interface that allows operators or administrators to view system status, change configuration, manage identities, handle incidents, and perform high-impact operations. A console may be the administration page of a SaaS application, a cloud control plane, a Kubernetes dashboard, a database console, an IAM portal, a CI/CD interface, or a customer support tool. Because a console typically concentrates high privileges and broad data access, it is an attractive target for attackers.
 
-**Admin console** là giao diện người dùng và tập hợp API phía sau dành cho các thao tác quản trị. Bề mặt tấn công gồm hostname và đường truy cập, cơ chế đăng nhập, session, authorization, API quản trị, hành động nhạy cảm, chức năng export/import, impersonation, tích hợp bên ngoài, quyền của operator và hệ thống audit. Một console được bảo vệ bằng SSO vẫn có thể gặp rủi ro nếu phân quyền sai, session bị chiếm, API không kiểm tra quyền hoặc thao tác nguy hiểm không được giám sát.
+An **admin console** is the user interface and the set of backend APIs dedicated to administrative operations. The attack surface includes hostnames and access paths, login mechanisms, sessions, authorization, administrative APIs, sensitive actions, export/import functions, impersonation, external integrations, operator privileges, and the audit system. Even a console protected by SSO can still be at risk if permissions are misconfigured, sessions are hijacked, APIs fail to check authorization, or dangerous operations go unmonitored.
 
-Trong module **SECURITY_SECURITY_DESIGN_ATTACK_SURFACE**, kiểm kê admin console giúp xác định console nào tồn tại, ai có thể truy cập, quyền nào được cấp, dữ liệu và hệ thống nào có thể bị tác động, các đường truy cập gián tiếp và cách phát hiện thay đổi đặc quyền. Mục tiêu là giới hạn quyền quản trị theo nhiệm vụ, bảo vệ session và API, giảm khả năng lạm dụng thao tác nhạy cảm và duy trì bằng chứng kiểm toán có thể truy nguyên.
+In the **SECURITY_SECURITY_DESIGN_ATTACK_SURFACE** module, inventorying admin consoles helps identify which consoles exist, who can access them, which permissions are granted, which data and systems can be affected, indirect access paths, and how privilege changes are detected. The goal is to restrict administrative privileges according to job duties, protect sessions and APIs, reduce the likelihood of abusing sensitive operations, and maintain traceable audit evidence.
 
-## 1. Admin console nằm ở đâu trong kiến trúc?
+## 1. Where does an admin console sit in the architecture?
 
-Admin console thường có frontend web hoặc desktop, backend API, identity provider, authorization service, database cấu hình và các adapter gọi tới hạ tầng hoặc dịch vụ khác. Một console có thể điều khiển nhiều hệ thống dù chỉ có một hostname.
+An admin console typically consists of a web or desktop frontend, backend APIs, an identity provider, an authorization service, a configuration database, and adapters calling infrastructure or other services. A single console may control multiple systems even though it has only one hostname.
 
-Các thành phần thường gặp:
+Common components:
 
-- **Admin frontend:** giao diện web/desktop dành cho operator.
-- **Admin API:** endpoint thực hiện truy vấn và thao tác quản trị.
-- **Identity provider:** SSO, OIDC, SAML, LDAP hoặc cơ chế xác thực khác.
-- **Session/token service:** quản lý cookie, access token, refresh token và phiên đăng nhập.
-- **Authorization layer:** RBAC, ABAC, policy engine hoặc permission service.
-- **Privileged workflow:** phê duyệt, step-up authentication, JIT access và break-glass.
-- **Control plane adapter:** thành phần gọi cloud API, Kubernetes API, database hoặc hệ thống nội bộ.
-- **Audit pipeline:** ghi nhận đăng nhập, truy cập, thay đổi và kết quả thao tác.
-- **Secret/config store:** lưu credential, integration key và cấu hình kết nối.
-- **Support/automation integration:** công cụ hỗ trợ khách hàng, ticket, job hoặc bot có quyền quản trị.
+- **Admin frontend:** web/desktop interface for operators.
+- **Admin API:** endpoints that execute administrative queries and operations.
+- **Identity provider:** SSO, OIDC, SAML, LDAP, or other authentication mechanisms.
+- **Session/token service:** manages cookies, access tokens, refresh tokens, and login sessions.
+- **Authorization layer:** RBAC, ABAC, policy engine, or permission service.
+- **Privileged workflow:** approval, step-up authentication, JIT access, and break-glass.
+- **Control plane adapter:** component that calls cloud APIs, Kubernetes APIs, databases, or internal systems.
+- **Audit pipeline:** records logins, access, changes, and operation outcomes.
+- **Secret/config store:** stores credentials, integration keys, and connection configurations.
+- **Support/automation integration:** customer support tools, ticketing systems, jobs, or bots with administrative privileges.
 
-### Luồng truy cập khái niệm
+### Conceptual access flow
 
 ~~~~mermaid
 flowchart LR
@@ -46,775 +46,775 @@ flowchart LR
     class C target
 ~~~~
 
-Sơ đồ chỉ thể hiện các lớp chính. Thực tế có thể có nhiều API, service account, queue, worker và connector. Khi kiểm kê, phải xác định cả đường tương tác của frontend lẫn API mà console gọi trực tiếp hoặc gián tiếp.
+The diagram only illustrates the main layers. In practice, there may be many APIs, service accounts, queues, workers, and connectors. During inventory, both frontend interaction paths and the APIs that the console calls directly or indirectly must be identified.
 
-## 2. Vì sao admin console là attack surface có mức tác động cao?
+## 2. Why is an admin console a high-impact attack surface?
 
-Console thường gom nhiều quyền vào một giao diện thuận tiện. Một tài khoản quản trị bị chiếm có thể thay đổi cấu hình bảo mật, tạo danh tính mới, đọc dữ liệu, cấp credential, triển khai code hoặc tắt logging. Ngay cả khi console chỉ là một thành phần giao diện, backend API của nó có thể là đường điều khiển trực tiếp tới control plane.
+A console often consolidates many privileges into one convenient interface. A compromised administrator account can alter security configurations, create new identities, read data, issue credentials, deploy code, or disable logging. Even if the console is only a UI component, its backend APIs may provide a direct control path to the control plane.
 
-Các rủi ro chính:
+Key risks:
 
-- Phishing hoặc đánh cắp credential của operator.
-- Session cookie, refresh token hoặc browser profile bị chiếm.
-- Authorization kiểm tra ở frontend nhưng thiếu kiểm tra ở backend API.
-- IDOR/BOLA cho phép truy cập object hoặc tenant ngoài phạm vi.
-- CSRF kích hoạt hành động quản trị qua phiên đang đăng nhập.
-- XSS chạy trong origin quản trị và thao tác bằng quyền của operator.
-- Quyền admin quá rộng hoặc không tách nhiệm vụ.
-- Thao tác nguy hiểm không có step-up, approval hoặc audit.
-- API cũ, endpoint ẩn hoặc chức năng debug còn hoạt động.
-- Export/download làm lộ dữ liệu hoặc secret.
-- Support impersonation bị lạm dụng.
-- Integration token hoặc automation identity có quyền rộng và vòng đời dài.
-- Console public hoặc truy cập từ thiết bị không được quản lý.
-- Audit bị tắt, sửa hoặc không liên kết được với người thực hiện.
+- Phishing or theft of operator credentials.
+- Compromise of session cookies, refresh tokens, or browser profiles.
+- Authorization enforced in the frontend but missing in the backend API.
+- IDOR/BOLA allowing access to out-of-scope objects or tenants.
+- CSRF triggering administrative actions through an active logged-in session.
+- XSS executing in the administrative origin and operating with the operator's privileges.
+- Overly broad admin privileges or lack of separation of duties.
+- Dangerous operations lacking step-up, approval, or audit.
+- Legacy APIs, hidden endpoints, or debug features still active.
+- Export/download exposing data or secrets.
+- Abuse of support impersonation.
+- Integration tokens or automation identities with broad privileges and long lifetimes.
+- Publicly exposed consoles or access from unmanaged devices.
+- Audit logging disabled, tampered with, or impossible to attribute to the actor.
 
-Tác động phụ thuộc vào phạm vi quyền của console. Console quản lý một ứng dụng thử nghiệm có blast radius khác console điều khiển nhiều account cloud, production cluster hoặc dữ liệu khách hàng.
+Impact depends on the console's privilege scope. A console managing a test application has a different blast radius from a console controlling multiple cloud accounts, production clusters, or customer data.
 
-## 3. Phân loại console và mức độ nhạy cảm
+## 3. Console classification and sensitivity levels
 
-| Loại console | Chức năng thường gặp | Tài sản cần bảo vệ |
+| Console type | Common functions | Assets to protect |
 |---|---|---|
-| SaaS application admin | User, tenant, billing, feature flag và cấu hình | Dữ liệu khách hàng, tenant boundary, account lifecycle |
-| Cloud management console | Compute, network, storage, IAM và secrets | Cloud account, workload, network và data plane |
-| Kubernetes dashboard | Workload, namespace, secret và cluster operation | Cluster, service account, node và application |
-| Database admin console | Query, schema, user, backup và restore | Database, dữ liệu và credential |
-| IAM/admin portal | User, group, role, policy và federation | Danh tính, token và quyền đặc quyền |
-| CI/CD console | Pipeline, runner, artifact, deployment và secret | Source code, build integrity và production release |
-| Security operations console | Alert, endpoint, incident và response action | Telemetry, endpoint và khả năng phản ứng |
-| Customer support console | Xem hồ sơ, xử lý ticket và impersonation | Dữ liệu cá nhân, tenant và quyền hỗ trợ |
-| Internal operations console | Job, queue, feature flag và service configuration | Availability, runtime và hệ thống nội bộ |
+| SaaS application admin | Users, tenants, billing, feature flags, and configuration | Customer data, tenant boundaries, account lifecycle |
+| Cloud management console | Compute, network, storage, IAM, and secrets | Cloud accounts, workloads, network, and data plane |
+| Kubernetes dashboard | Workloads, namespaces, secrets, and cluster operations | Clusters, service accounts, nodes, and applications |
+| Database admin console | Queries, schemas, users, backup, and restore | Databases, data, and credentials |
+| IAM/admin portal | Users, groups, roles, policies, and federation | Identities, tokens, and privileged permissions |
+| CI/CD console | Pipelines, runners, artifacts, deployments, and secrets | Source code, build integrity, and production releases |
+| Security operations console | Alerts, endpoints, incidents, and response actions | Telemetry, endpoints, and response capabilities |
+| Customer support console | Profile lookup, ticket handling, and impersonation | Personal data, tenants, and support privileges |
+| Internal operations console | Jobs, queues, feature flags, and service configuration | Availability, runtime, and internal systems |
 
-Không phải mọi giao diện có chữ “admin” đều có cùng mức rủi ro. Phân loại theo hành động thực tế, dữ liệu có thể xem và hệ thống có thể điều khiển.
+Not every interface with the word "admin" in its name carries the same risk level. Classify consoles based on actual actions, viewable data, and controllable systems.
 
-## 4. Discovery và inventory admin console
+## 4. Discovery and inventory of admin consoles
 
-Không chỉ tìm hostname có tên admin. Console có thể nằm trong subdomain riêng, đường dẫn ẩn, internal portal, cloud provider portal, desktop tool, API client hoặc chức năng quản trị trong ứng dụng chính.
+Do not look only for hostnames containing "admin". A console may reside on a dedicated subdomain, hidden path, internal portal, cloud provider portal, desktop tool, API client, or administrative feature inside the main application.
 
-### Nguồn khám phá
+### Discovery sources
 
-- DNS zone, certificate inventory và application catalog.
-- Reverse proxy, ingress, gateway và load balancer route.
-- Identity provider enterprise application và SSO assignment.
-- Cloud account/project/subscription inventory.
-- Kubernetes Ingress, Service, dashboard và management API.
-- Application route, admin API và feature flag.
-- CI/CD platform, runner management và deployment portal.
-- Support tooling, CRM, customer success console và impersonation feature.
-- Secrets manager, integration config và automation account.
-- Browser access logs, VPN/ZTNA logs và audit events.
-- IaC repository, deployment manifest và service catalog.
+- DNS zones, certificate inventory, and application catalogs.
+- Reverse proxy, ingress, gateway, and load balancer routes.
+- Identity provider enterprise applications and SSO assignments.
+- Cloud account/project/subscription inventories.
+- Kubernetes Ingress, Service, dashboard, and management APIs.
+- Application routes, admin APIs, and feature flags.
+- CI/CD platforms, runner management, and deployment portals.
+- Support tooling, CRM, customer success consoles, and impersonation features.
+- Secrets managers, integration configs, and automation accounts.
+- Browser access logs, VPN/ZTNA logs, and audit events.
+- IaC repositories, deployment manifests, and service catalogs.
 
-### Trường inventory nên ghi
+### Inventory fields to record
 
-| Trường | Nội dung cần ghi |
+| Field | Content to record |
 |---|---|
-| Console ID/name | Tên và định danh duy nhất |
-| URL/endpoint | Hostname, path, API base URL và listener |
+| Console ID/name | Name and unique identifier |
+| URL/endpoint | Hostname, path, API base URL, and listener |
 | Environment | Development, staging, production |
-| Business owner | Nhóm chịu trách nhiệm nghiệp vụ |
-| Technical owner | Nhóm vận hành và phát triển |
-| Function | User admin, IAM, billing, infrastructure, support hoặc chức năng khác |
-| Data access | Loại dữ liệu có thể xem, export hoặc sửa |
-| Control scope | Application, tenant, account, cluster, database hoặc organization |
-| Identity provider | SSO/OIDC/SAML và phương thức MFA |
-| Access path | Public, private, VPN, ZTNA, bastion hoặc managed device |
-| Roles/permissions | Role, permission và thao tác đặc quyền |
-| API dependencies | Backend API, service account và integration |
-| Privileged actions | Delete, export, impersonate, credential, deploy, policy change |
-| Session policy | Cookie, TTL, re-authentication và revoke |
-| Audit | Event, retention, immutability và monitoring |
-| Lifecycle | Owner, review date, exception và decommission status |
+| Business owner | Team responsible for the business domain |
+| Technical owner | Operations and development team |
+| Function | User admin, IAM, billing, infrastructure, support, or other function |
+| Data access | Types of data that can be viewed, exported, or modified |
+| Control scope | Application, tenant, account, cluster, database, or organization |
+| Identity provider | SSO/OIDC/SAML and MFA methods |
+| Access path | Public, private, VPN, ZTNA, bastion, or managed device |
+| Roles/permissions | Roles, permissions, and privileged operations |
+| API dependencies | Backend APIs, service accounts, and integrations |
+| Privileged actions | Delete, export, impersonate, credentials, deploy, policy change |
+| Session policy | Cookies, TTL, re-authentication, and revocation |
+| Audit | Events, retention, immutability, and monitoring |
+| Lifecycle | Owner, review date, exceptions, and decommission status |
 
-Đối chiếu console được khai báo với console đang hoạt động và API thực tế. Một giao diện bị ẩn khỏi menu vẫn có thể có endpoint; một console đã ngừng sử dụng vẫn có thể giữ SSO assignment hoặc credential.
+Reconcile declared consoles with active consoles and actual APIs. An interface hidden from a menu may still have active endpoints; a decommissioned console may still retain SSO assignments or credentials.
 
-## 5. Access path và network exposure
+## 5. Access paths and network exposure
 
-Console cần được tiếp cận qua đường quản trị có kiểm soát. Public exposure làm tăng khả năng bị dò tìm, phishing, credential stuffing và khai thác lỗi ứng dụng. Private network giảm phạm vi tiếp cận nhưng không thay thế authentication, authorization và bảo vệ endpoint.
+Consoles should be reached through controlled administrative paths. Public exposure increases the likelihood of scanning, phishing, credential stuffing, and application exploit attempts. A private network reduces reachability but does not replace authentication, authorization, and endpoint protection.
 
-Các câu hỏi:
+Questions to answer:
 
-- Console có public DNS hoặc public IP không?
-- Có IPv4 và IPv6 listener nào?
-- Có hostname cũ, alternate route hoặc admin API riêng không?
-- Console có chỉ truy cập qua VPN/ZTNA hoặc managed device không?
-- Có thể truy cập từ mạng guest, BYOD hoặc thiết bị chưa compliant không?
-- Bastion hoặc access gateway có xác minh danh tính và ghi session không?
-- Backend admin API có thể truy cập trực tiếp mà bỏ qua frontend/gateway không?
-- Có internal service hoặc connector nào gọi API mà không qua cùng policy không?
+- Does the console have public DNS or a public IP?
+- Which IPv4 and IPv6 listeners exist?
+- Are there legacy hostnames, alternate routes, or separate admin APIs?
+- Is the console accessible only via VPN/ZTNA or managed devices?
+- Can it be accessed from guest networks, BYOD, or non-compliant devices?
+- Does the bastion or access gateway verify identity and record sessions?
+- Can backend admin APIs be reached directly, bypassing the frontend/gateway?
+- Are there internal services or connectors calling the API without going through the same policy?
 
-### Nguyên tắc
+### Principles
 
-- Giới hạn nguồn truy cập theo kiến trúc và nhiệm vụ.
-- Ưu tiên private access, ZTNA hoặc gateway quản trị có xác thực mạnh.
-- Không xem IP allowlist là bằng chứng danh tính.
-- Bảo vệ admin API tương đương hoặc nghiêm hơn frontend.
-- Chặn đường truy cập trực tiếp tới backend nếu phải đi qua gateway.
-- Tách public application plane và admin control plane khi phù hợp.
-- Kiểm tra DNS, certificate, alternate hostname và route cũ.
-- Giám sát đăng nhập từ thiết bị, vị trí mạng hoặc ASN bất thường theo chính sách.
+- Restrict access sources according to architecture and job duties.
+- Prefer private access, ZTNA, or an administrative gateway with strong authentication.
+- Do not treat IP allowlists as proof of identity.
+- Protect admin APIs equally to or more strictly than the frontend.
+- Block direct paths to the backend if traffic must go through a gateway.
+- Separate the public application plane from the admin control plane where appropriate.
+- Audit DNS, certificates, alternate hostnames, and legacy routes.
+- Monitor logins from anomalous devices, network locations, or ASNs according to policy.
 
-Nếu console bắt buộc public để hỗ trợ operator phân tán, cần kết hợp SSO, phishing-resistant MFA, conditional access, device posture, rate limit và phát hiện phiên bất thường.
+If a console must be public to support distributed operators, combine SSO, phishing-resistant MFA, conditional access, device posture, rate limiting, and anomalous session detection.
 
-## 6. Authentication: SSO, MFA và danh tính operator
+## 6. Authentication: SSO, MFA, and operator identity
 
-Tài khoản quản trị cần gắn với danh tính cá nhân có thể truy nguyên. Tài khoản dùng chung làm mất khả năng xác định người thực hiện và gây khó thu hồi khi nhân sự đổi vai trò.
+Administrative accounts must be tied to traceable individual identities. Shared accounts eliminate individual accountability and make revocation difficult when staff change roles.
 
-### Kiểm soát authentication
+### Authentication controls
 
-- Tích hợp IdP tập trung qua OIDC hoặc SAML khi phù hợp.
-- Bắt buộc MFA cho mọi tài khoản có quyền quản trị.
-- Ưu tiên phương thức phishing-resistant như passkey hoặc security key cho quyền cao.
-- Dùng conditional access dựa trên device posture, risk signal và environment.
-- Tắt hoặc hạn chế local password login nếu không có nhu cầu.
-- Tắt tài khoản mặc định, guest hoặc test không cần thiết.
-- Chặn password reuse và credential stuffing theo cơ chế phù hợp.
-- Đặt rate limit, lockout/risk-based challenge và cảnh báo login bất thường.
-- Đồng bộ vòng đời user/group với HR hoặc identity governance.
-- Thu hồi phiên và credential khi nhân sự rời nhóm hoặc thiết bị bị mất.
+- Integrate with a centralized IdP via OIDC or SAML where appropriate.
+- Require MFA for all accounts with administrative privileges.
+- Prefer phishing-resistant methods such as passkeys or security keys for high privileges.
+- Apply conditional access based on device posture, risk signals, and environment.
+- Disable or restrict local password login if there is no business need.
+- Disable unnecessary default, guest, or test accounts.
+- Block password reuse and credential stuffing using appropriate mechanisms.
+- Configure rate limiting, lockout/risk-based challenges, and alerts for anomalous logins.
+- Synchronize user/group lifecycles with HR or identity governance.
+- Revoke sessions and credentials when personnel leave the team or lose a device.
 
-### MFA không thay thế authorization
+### MFA does not replace authorization
 
-MFA xác minh thêm yếu tố khi đăng nhập, nhưng không quyết định user được sửa tài nguyên nào. Một user đã xác thực mạnh vẫn có thể có quyền quá rộng hoặc bị lừa phê duyệt thao tác. Authentication, authorization và transaction approval cần được thiết kế riêng.
+MFA verifies an additional factor at login, but it does not determine which resources a user is allowed to modify. A strongly authenticated user may still hold overly broad privileges or be tricked into approving an action. Authentication, authorization, and transaction approval must be designed separately.
 
-## 7. Session, cookie và token lifecycle
+## 7. Session, cookie, and token lifecycle
 
-Admin console thường giữ phiên đăng nhập để operator không phải xác thực lại cho mọi thao tác. Session bị đánh cắp có thể cho phép truy cập console mà không cần biết mật khẩu.
+Admin consoles often maintain login sessions so operators do not have to re-authenticate for every action. A stolen session can grant console access without knowing the password.
 
-### Session cookie
+### Session cookies
 
-- Dùng HTTPS toàn bộ và bật cookie Secure.
-- Bật HttpOnly để JavaScript không đọc cookie session.
-- Chọn SameSite phù hợp với luồng SSO và yêu cầu cross-site.
-- Dùng cookie host-only khi có thể; hạn chế domain scope rộng.
-- Không đặt session ID trong URL hoặc log.
-- Rotate session ID sau login, MFA và privilege elevation.
-- Đặt idle timeout và absolute lifetime phù hợp.
-- Revoke session khi logout, password reset, account disable hoặc risk event.
+- Use HTTPS everywhere and enable the `Secure` cookie attribute.
+- Enable `HttpOnly` so JavaScript cannot read the session cookie.
+- Choose `SameSite` appropriate to the SSO flow and cross-site requirements.
+- Use host-only cookies where possible; avoid broad domain scopes.
+- Do not place session IDs in URLs or logs.
+- Rotate session IDs after login, MFA, and privilege elevation.
+- Configure appropriate idle timeouts and absolute lifetimes.
+- Revoke sessions upon logout, password reset, account disablement, or risk events.
 
-Ví dụ cấu hình cookie minh họa:
+Illustrative cookie configuration example:
 
 ~~~~http
 Set-Cookie: __Host-admin_session=<opaque-value>; Path=/; Secure; HttpOnly; SameSite=Lax
 ~~~~
 
-Giá trị cookie phải là opaque session identifier ngẫu nhiên. Không nhúng role, secret hoặc dữ liệu cá nhân vào cookie nếu không có thiết kế bảo vệ phù hợp. SameSite cần được chọn theo luồng đăng nhập; cấu hình không phù hợp có thể làm hỏng callback SSO hoặc tạo lỗ hổng CSRF.
+The cookie value must be a random opaque session identifier. Do not embed roles, secrets, or personal data in cookies without appropriate protection design. `SameSite` must be selected according to the login flow; an inappropriate configuration can break SSO callbacks or create CSRF vulnerabilities.
 
-### Access token và refresh token
+### Access tokens and refresh tokens
 
-- Giới hạn audience, scope và thời hạn token.
-- Không lưu token quản trị trong localStorage nếu có lựa chọn an toàn hơn.
-- Bảo vệ refresh token bằng rotation, reuse detection và revoke.
-- Không gửi token qua query string hoặc referrer.
-- Xác minh issuer, audience, signature, expiry và claims ở backend.
-- Không chấp nhận token chỉ vì frontend đã kiểm tra.
-- Tách token của console khỏi token của automation hoặc service-to-service.
+- Restrict token audience, scope, and lifetime.
+- Do not store administrative tokens in `localStorage` if safer alternatives exist.
+- Protect refresh tokens with rotation, reuse detection, and revocation.
+- Do not transmit tokens in query strings or referrers.
+- Verify issuer, audience, signature, expiry, and claims on the backend.
+- Do not accept a token merely because the frontend validated it.
+- Separate console tokens from automation or service-to-service tokens.
 
-## 8. Authorization và phân tách nhiệm vụ
+## 8. Authorization and separation of duties
 
-Console thường cung cấp nhiều role như viewer, operator, support, security admin, billing admin và super admin. Tên role không đủ để đánh giá quyền; cần map tới hành động API thực tế và resource scope.
+Consoles often provide multiple roles such as viewer, operator, support, security admin, billing admin, and super admin. Role names are insufficient for evaluating privileges; they must be mapped to actual API actions and resource scopes.
 
-### Nguyên tắc least privilege
+### Least privilege principles
 
-- Tạo role theo nhiệm vụ, không theo cấp bậc chung chung.
-- Tách quyền xem, export, sửa, xóa, cấp quyền và quản trị policy.
-- Scope quyền theo tenant, project, account, environment hoặc resource.
-- Không mặc định mọi operator được truy cập production.
-- Dùng JIT elevation cho quyền cần trong thời gian ngắn.
-- Review group membership và role assignment định kỳ.
-- Hạn chế quyền tự cấp hoặc tự nâng role.
-- Tách người yêu cầu, người phê duyệt và người thực thi khi tác động lớn.
+- Create roles by function, not by generic hierarchy.
+- Separate permissions for viewing, exporting, editing, deleting, granting privileges, and managing policies.
+- Scope permissions by tenant, project, account, environment, or resource.
+- Do not grant all operators production access by default.
+- Use JIT elevation for privileges needed for short periods.
+- Review group memberships and role assignments periodically.
+- Restrict self-granting or self-elevation of roles.
+- Separate requester, approver, and executor for high-impact operations.
 
-### Ví dụ ma trận quyền
+### Example permission matrix
 
-| Vai trò | Xem dữ liệu vận hành | Sửa cấu hình | Quản lý user/role | Export dữ liệu | Thao tác production |
+| Role | View operational data | Edit configuration | Manage users/roles | Export data | Production operations |
 |---|---|---|---|---|---|
-| Viewer | Có | Không | Không | Không mặc định | Không |
-| Operator | Có | Theo service scope | Không | Theo phê duyệt | Theo JIT |
-| Support | Dữ liệu tối thiểu | Không | Không | Hạn chế | Không mặc định |
-| IAM admin | Metadata identity | Policy theo phạm vi | Có | Audit theo policy | Không mặc định |
-| Security admin | Security telemetry | Security policy | Theo nhiệm vụ | Có kiểm soát | Theo approval |
-| Break-glass admin | Theo incident | Tạm thời | Tạm thời | Chỉ khi cần | Có, trong phạm vi incident |
+| Viewer | Yes | No | No | No by default | No |
+| Operator | Yes | Per service scope | No | With approval | With JIT |
+| Support | Minimal data | No | No | Restricted | No by default |
+| IAM admin | Identity metadata | Scoped policy | Yes | Audited per policy | No by default |
+| Security admin | Security telemetry | Security policy | Per duty | Controlled | With approval |
+| Break-glass admin | Per incident | Temporary | Temporary | Only when necessary | Yes, within incident scope |
 
-Ma trận chỉ là mẫu. Cần xây dựng theo chức năng thực tế, tránh gán role rộng chỉ để đơn giản hóa giao diện.
+This matrix is only a sample. It should be built according to actual functions, avoiding broad role assignments just to simplify the UI.
 
-## 9. Backend API và kiểm tra quyền ở server
+## 9. Backend APIs and server-side authorization checks
 
-Ẩn nút hoặc menu trên frontend không bảo vệ API. Người dùng có thể gọi trực tiếp endpoint, thay đổi object ID hoặc gửi request khác với luồng UI bình thường.
+Hiding buttons or menus in the frontend does not protect an API. Users can call endpoints directly, alter object IDs, or send requests outside the normal UI flow.
 
-### Các lỗi thường gặp
+### Common flaws
 
-- API chỉ kiểm tra user đã đăng nhập, không kiểm tra permission trên action.
-- Backend tin role hoặc tenant ID do client gửi.
-- API kiểm tra quyền ở frontend nhưng bỏ qua ở server.
-- Một endpoint bulk/export có quyền rộng hơn endpoint xem từng object.
-- GraphQL resolver hoặc nested resource không áp dụng authorization nhất quán.
-- API version cũ còn hoạt động và thiếu kiểm tra mới.
-- Background job thực thi yêu cầu đã được cấp quyền lúc enqueue nhưng không kiểm tra lại trạng thái khi chạy.
+- The API only checks that the user is logged in, not permission for the action.
+- The backend trusts roles or tenant IDs sent by the client.
+- Authorization is checked in the frontend but skipped on the server.
+- A bulk/export endpoint has broader permissions than single-object view endpoints.
+- GraphQL resolvers or nested resources fail to apply authorization consistently.
+- Legacy API versions remain active and lack newer checks.
+- Background jobs execute requests authorized at enqueue time without rechecking state at execution time.
 
-### Kiểm soát
+### Controls
 
-- Xác minh identity và permission ở mỗi API operation nhạy cảm.
-- Kiểm tra object-level authorization cho từng resource.
-- Lấy tenant/project scope từ context đã xác thực.
-- Kiểm tra quyền cả ở bulk operation, export, download và nested object.
-- Dùng deny-by-default cho action chưa có policy.
-- Tách read API và mutation API khi giúp đơn giản hóa quyền.
-- Version hóa và deprecate endpoint cũ.
-- Kiểm tra quyền ở worker khi thực thi job bất đồng bộ.
-- Ghi audit cho thay đổi đặc quyền và dữ liệu nhạy cảm.
+- Verify identity and permission on every sensitive API operation.
+- Enforce object-level authorization for each resource.
+- Derive tenant/project scope from the authenticated context.
+- Check permissions on bulk operations, exports, downloads, and nested objects as well.
+- Apply deny-by-default for actions without an explicit policy.
+- Separate read APIs and mutation APIs where it simplifies authorization.
+- Version and deprecate legacy endpoints.
+- Verify permissions in workers when executing asynchronous jobs.
+- Record audit logs for privilege and sensitive data changes.
 
-Một user có quyền read trên một object không mặc nhiên có quyền export toàn bộ collection hoặc xem object cùng loại thuộc tenant khác.
+A user with read permission on a single object does not implicitly have permission to export the entire collection or view objects of the same type belonging to another tenant.
 
-## 10. CSRF, XSS và clickjacking trong console
+## 10. CSRF, XSS, and clickjacking in the console
 
-Admin console thường xử lý session cookie và có quyền cao. Lỗi web security phổ biến có thể gây tác động lớn hơn so với ứng dụng thông thường.
+Admin consoles typically handle session cookies and hold elevated privileges. Common web security flaws can cause greater impact than in standard applications.
 
 ### Cross-Site Request Forgery (CSRF)
 
-CSRF có thể khiến browser đang đăng nhập gửi request thay đổi trạng thái tới console. Kiểm soát:
+CSRF can cause a logged-in browser to send state-changing requests to the console. Controls:
 
-- Dùng CSRF token hoặc cơ chế chống CSRF tương đương cho state-changing request.
-- Kiểm tra Origin/Referer theo policy phù hợp.
-- Dùng SameSite cookie như một lớp hỗ trợ, không coi là kiểm soát duy nhất.
-- Không thực hiện thay đổi trạng thái bằng GET.
-- Yêu cầu step-up hoặc confirmation cho hành động có tác động cao.
-- Bảo vệ cả API dùng cookie và endpoint legacy.
+- Use CSRF tokens or equivalent anti-CSRF mechanisms for state-changing requests.
+- Validate `Origin`/`Referer` according to an appropriate policy.
+- Use `SameSite` cookies as a defense-in-depth layer, not as the sole control.
+- Do not perform state changes via `GET`.
+- Require step-up authentication or confirmation for high-impact actions.
+- Protect both cookie-based APIs and legacy endpoints.
 
 ### Cross-Site Scripting (XSS)
 
-XSS trong origin quản trị có thể chạy JavaScript trong phiên operator. Kiểm soát:
+XSS in an administrative origin can execute JavaScript within an operator's session. Controls:
 
-- Encode output theo đúng HTML, attribute, JavaScript, CSS hoặc URL context.
-- Tránh render HTML tùy ý từ dữ liệu user hoặc ticket.
-- Dùng Content Security Policy phù hợp.
-- Hạn chế script third-party và kiểm soát dependency.
-- Sanitize nội dung rich text bằng thư viện được duy trì.
-- Dùng Trusted Types khi nền tảng hỗ trợ.
-- Không dựa vào HttpOnly để coi XSS đã được xử lý; script vẫn có thể thao tác UI và gọi API bằng session.
+- Encode output appropriately for HTML, attribute, JavaScript, CSS, or URL contexts.
+- Avoid rendering arbitrary HTML from user or ticket data.
+- Apply an appropriate Content Security Policy (CSP).
+- Restrict third-party scripts and control dependencies.
+- Sanitize rich text content using a maintained library.
+- Use Trusted Types where supported by the platform.
+- Do not rely on `HttpOnly` as if XSS were mitigated; scripts can still manipulate the UI and call APIs using the active session.
 
 ### Clickjacking
 
-Console có thể bị nhúng trong iframe để lừa operator nhấp nút. Dùng frame-ancestors trong CSP hoặc X-Frame-Options phù hợp, và chỉ cho phép embedding nếu có nhu cầu được kiểm soát.
+A console can be embedded in an iframe to trick operators into clicking buttons. Use `frame-ancestors` in CSP or `X-Frame-Options` appropriately, and only allow embedding if there is a controlled requirement.
 
-## 11. Re-authentication và step-up cho hành động nhạy cảm
+## 11. Re-authentication and step-up for sensitive actions
 
-Đăng nhập một lần không nên đủ cho mọi thao tác quản trị. Một session đang hoạt động có thể bị bỏ quên, chia sẻ máy hoặc bị chiếm.
+A single login should not suffice for all administrative operations. An active session may be left unattended, on a shared machine, or hijacked.
 
-Các hành động nên xem xét step-up:
+Actions to consider for step-up:
 
-- Tạo hoặc xóa admin account.
-- Thay đổi IAM policy, role hoặc federation.
-- Cấp, xoay vòng hoặc thu hồi credential.
-- Export dữ liệu nhạy cảm hoặc toàn bộ tenant.
-- Xóa account, database, backup hoặc production resource.
-- Thay đổi network exposure, firewall hoặc security group.
-- Tắt logging, monitoring hoặc security control.
-- Impersonate user/customer.
-- Deploy artifact hoặc thay đổi release policy.
-- Khôi phục backup hoặc thực hiện data migration.
+- Creating or deleting admin accounts.
+- Changing IAM policies, roles, or federation.
+- Issuing, rotating, or revoking credentials.
+- Exporting sensitive data or entire tenants.
+- Deleting accounts, databases, backups, or production resources.
+- Changing network exposure, firewalls, or security groups.
+- Disabling logging, monitoring, or security controls.
+- Impersonating users/customers.
+- Deploying artifacts or changing release policies.
+- Restoring backups or performing data migrations.
 
-Step-up có thể yêu cầu MFA lại, xác minh thiết bị, nhập lý do, approval của người thứ hai hoặc thời gian chờ. Chọn theo tác động và khả năng đảo ngược của hành động.
+Step-up may require re-authenticating with MFA, verifying the device, entering a justification, second-person approval, or a waiting period. Choose based on the impact and reversibility of the action.
 
-## 12. JIT access, approval và break-glass
+## 12. JIT access, approval, and break-glass
 
-JIT (Just-In-Time) cấp quyền đặc quyền trong khoảng thời gian ngắn cho một nhiệm vụ cụ thể. Break-glass là cơ chế truy cập khẩn cấp khi luồng xác thực hoặc quản trị thông thường không khả dụng.
+JIT (Just-In-Time) grants privileged permissions for a short period for a specific task. Break-glass is an emergency access mechanism when normal authentication or administration flows are unavailable.
 
 ### JIT workflow
 
-1. Operator mở yêu cầu gắn với incident, change hoặc ticket.
-2. Nêu target, action, scope và thời hạn cần thiết.
-3. Owner hoặc approver xác minh lý do và tác động.
-4. Hệ thống cấp role tạm thời với TTL.
-5. Operator thực hiện thao tác qua session được giám sát.
-6. Hết hạn, role và session tự thu hồi.
-7. Audit lưu yêu cầu, người duyệt, target, thời gian và kết quả.
+1. Operator opens a request linked to an incident, change, or ticket.
+2. Specifies the target, action, scope, and required duration.
+3. Owner or approver verifies the justification and impact.
+4. System grants a temporary role with a TTL.
+5. Operator performs the operation through a monitored session.
+6. Upon expiration, the role and session are automatically revoked.
+7. Audit logs record the request, approver, target, time, and outcome.
 
 ### Break-glass
 
-- Giữ số lượng break-glass identity tối thiểu.
-- Bảo vệ credential trong vault hoặc cơ chế offline có kiểm soát.
-- Yêu cầu nhiều người tham gia khi có thể.
-- Cảnh báo ngay khi identity được sử dụng.
-- Giới hạn scope và thời gian.
-- Ghi lại lý do, incident và mọi thao tác.
-- Xoay vòng credential sau khi dùng.
-- Kiểm tra định kỳ khả năng truy cập và quy trình khôi phục.
+- Keep the number of break-glass identities to a minimum.
+- Protect credentials in a vault or controlled offline mechanism.
+- Require multiple participants where possible.
+- Alert immediately whenever the identity is used.
+- Limit scope and duration.
+- Record the reason, incident, and all actions taken.
+- Rotate credentials after use.
+- Periodically test access capability and recovery procedures.
 
-Break-glass không nên trở thành lối đăng nhập thường ngày. Nếu được sử dụng, cần có review sau sự kiện và xác minh các thay đổi phát sinh.
+Break-glass must not become a routine login path. If used, conduct a post-event review and verify all resulting changes.
 
-## 13. Impersonation và hỗ trợ khách hàng
+## 13. Impersonation and customer support
 
-Một số support console cho phép nhân viên xem hoặc impersonate phiên của khách hàng để tái hiện lỗi. Đây là khả năng nhạy cảm vì operator có thể thấy dữ liệu hoặc thực hiện hành động trong context của user.
+Some support consoles allow staff to view or impersonate a customer's session to reproduce issues. This is a sensitive capability because the operator can see data or perform actions within the user's context.
 
-Các rủi ro:
+Risks:
 
-- Support impersonation không cần ticket hoặc approval.
-- Operator có thể truy cập tenant không được giao.
-- Khách hàng không biết hoặc không thể nhận biết phiên hỗ trợ.
-- Impersonation cho phép thay đổi dữ liệu hoặc giao dịch.
-- Audit chỉ ghi user bị impersonate, không ghi operator thật.
-- Phiên hỗ trợ tồn tại lâu hoặc không có nút kết thúc.
+- Support impersonation without a ticket or approval.
+- Operators able to access unassigned tenants.
+- Customers unaware or unable to recognize a support session.
+- Impersonation allowing modification of data or transactions.
+- Audit logs recording only the impersonated user, not the actual operator.
+- Support sessions persisting indefinitely or lacking a termination button.
 
-### Kiểm soát
+### Controls
 
-- Tách chế độ view-only và action-capable impersonation.
-- Yêu cầu ticket, lý do và approval cho dữ liệu nhạy cảm.
-- Giới hạn tenant, user và thời gian.
-- Hiển thị banner rõ ràng khi đang impersonate.
-- Ghi cả operator identity, target identity và hành động.
-- Chặn các thao tác không cần cho support như thay đổi credential, MFA hoặc payment destination.
-- Cho phép kết thúc phiên và revoke token ngay.
-- Thông báo cho customer khi policy hoặc pháp luật yêu cầu.
+- Separate view-only mode from action-capable impersonation.
+- Require a ticket, justification, and approval for sensitive data.
+- Restrict tenant, user, and duration.
+- Display a clear banner while impersonating.
+- Log both the operator identity, target identity, and actions.
+- Block actions unnecessary for support, such as changing credentials, MFA, or payment destinations.
+- Allow immediate session termination and token revocation.
+- Notify the customer when required by policy or law.
 
-Không dùng credential của khách hàng để đăng nhập. Impersonation phải là chức năng được thiết kế, có audit và giới hạn rõ.
+Do not log in using the customer's credentials. Impersonation must be an engineered feature with auditing and clear boundaries.
 
-## 14. Export, download, bulk action và data leakage
+## 14. Export, download, bulk actions, and data leakage
 
-Admin console có thể cung cấp export CSV/JSON, download report, backup, log bundle hoặc bulk update. Những chức năng này có thể làm lộ lượng dữ liệu lớn trong một thao tác.
+Admin consoles may offer CSV/JSON export, report downloads, backups, log bundles, or bulk updates. These features can expose large volumes of data in a single operation.
 
-Đánh giá:
+Assess:
 
-- Ai có thể export và loại dữ liệu nào?
-- Có kiểm tra tenant/resource scope trước khi tạo export không?
-- Export được tạo bất đồng bộ có thể tải bởi ai?
-- URL download có thời hạn và ràng buộc danh tính không?
-- File có được lưu trong bucket private và mã hóa không?
-- Có masking field, row limit hoặc approval không?
-- Có log người yêu cầu, số record, phạm vi và thời gian tải không?
-- CSV có thể gây formula injection khi mở bằng spreadsheet không?
-- File có retention và deletion policy không?
+- Who can export and what types of data?
+- Are tenant/resource scopes checked before generating an export?
+- Who can download asynchronously generated exports?
+- Do download URLs have expiration times and identity binding?
+- Are files stored in a private bucket and encrypted?
+- Are field masking, row limits, or approvals enforced?
+- Are requester, record count, scope, and download time logged?
+- Can CSV trigger formula injection when opened in a spreadsheet?
+- Do files have retention and deletion policies?
 
-Biện pháp:
+Measures:
 
-- Tách quyền xem khỏi quyền export.
-- Áp dụng field-level/row-level filtering.
-- Giới hạn kích thước, số record và tần suất.
-- Dùng signed URL ngắn hạn có kiểm soát identity nếu phù hợp.
-- Không dùng URL download công khai hoặc khó đoán.
-- Mask dữ liệu không cần thiết.
-- Sanitize CSV cell bắt đầu bằng ký tự có thể bị spreadsheet hiểu là công thức.
-- Audit cả lúc tạo export và lúc tải xuống.
-- Xóa file tạm theo TTL và xác minh backup policy.
+- Separate view permissions from export permissions.
+- Apply field-level/row-level filtering.
+- Limit size, record count, and frequency.
+- Use short-lived signed URLs with identity controls where appropriate.
+- Do not rely on public or hard-to-guess download URLs.
+- Mask unnecessary data.
+- Sanitize CSV cells starting with characters that spreadsheets may interpret as formulas.
+- Audit both export creation and download events.
+- Delete temporary files according to TTL and verify backup policies.
 
-## 15. Secret, credential và integration management
+## 15. Secret, credential, and integration management
 
-Console có thể hiển thị hoặc quản lý API key, client secret, webhook secret, database password, certificate và cloud credential. Việc xem hoặc tạo secret phải là thao tác đặc quyền riêng.
+Consoles may display or manage API keys, client secrets, webhook secrets, database passwords, certificates, and cloud credentials. Viewing or creating secrets must be a distinct privileged operation.
 
-Kiểm soát:
+Controls:
 
-- Không hiển thị lại secret thô sau khi tạo nếu không cần.
-- Mask secret trong UI, log, error và browser telemetry.
-- Lưu secret trong secret manager hoặc vault.
-- Tách quyền xem metadata, tạo, rotate, revoke và reveal secret.
-- Không lưu secret trong URL, localStorage hoặc analytics event.
-- Có expiry, rotation và owner cho integration credential.
-- Thu hồi credential khi integration bị xóa hoặc owner rời tổ chức.
-- Giới hạn scope, audience và resource của token.
-- Audit mọi thao tác reveal, download, rotate và revoke.
-- Không cho admin console ghi secret vào support ticket hoặc screenshot mặc định.
+- Do not display raw secrets again after creation unless necessary.
+- Mask secrets in UI, logs, errors, and browser telemetry.
+- Store secrets in a secret manager or vault.
+- Separate permissions for viewing metadata, creating, rotating, revoking, and revealing secrets.
+- Do not store secrets in URLs, `localStorage`, or analytics events.
+- Enforce expiry, rotation, and ownership for integration credentials.
+- Revoke credentials when an integration is removed or its owner leaves the organization.
+- Restrict token scope, audience, and resources.
+- Audit every reveal, download, rotate, and revoke operation.
+- Prevent the admin console from writing secrets into support tickets or screenshots by default.
 
-Console cũng cần bảo vệ secret của chính nó: client secret IdP, signing key, database credential và token tới cloud/control plane.
+The console must also protect its own secrets: IdP client secrets, signing keys, database credentials, and tokens to cloud/control planes.
 
-## 16. API token, automation và service identity
+## 16. API tokens, automation, and service identities
 
-Không phải mọi thao tác admin đều do con người thực hiện. Script, bot, CI/CD pipeline và integration có thể gọi admin API bằng service identity.
+Not all administrative operations are performed by humans. Scripts, bots, CI/CD pipelines, and integrations may call admin APIs using service identities.
 
-Rủi ro:
+Risks:
 
-- Token không có owner hoặc thời hạn.
-- Automation dùng quyền super admin.
-- Token được copy vào repository, pipeline log hoặc máy cá nhân.
-- Service account không bị thu hồi khi integration kết thúc.
-- API token không có scope theo environment/resource.
-- Không phân biệt hành động của automation và người dùng.
+- Tokens without an owner or expiration.
+- Automation running with super admin privileges.
+- Tokens copied into repositories, pipeline logs, or personal machines.
+- Service accounts not revoked when integrations end.
+- API tokens lacking environment/resource scoping.
+- Inability to distinguish automation actions from human actions.
 
-Biện pháp:
+Measures:
 
-- Identity riêng cho từng automation và integration.
-- Workload identity/federation thay cho long-lived secret khi có thể.
-- Scope hẹp theo API operation và resource.
-- TTL, rotation và revoke rõ ràng.
-- Lưu secret trong vault hoặc secret store của pipeline.
-- Giới hạn source network và runner identity.
-- Ghi audit với actor, client ID, job/run ID và correlation ID.
-- Tách token production khỏi dev/test.
-- Review automation account và permission định kỳ.
+- Dedicated identities for each automation and integration.
+- Workload identity/federation instead of long-lived secrets where possible.
+- Narrow scopes by API operation and resource.
+- Clear TTL, rotation, and revocation.
+- Store secrets in a vault or pipeline secret store.
+- Restrict source networks and runner identities.
+- Audit with actor, client ID, job/run ID, and correlation ID.
+- Separate production tokens from dev/test tokens.
+- Periodically review automation accounts and permissions.
 
-## 17. Admin API, versioning và endpoint legacy
+## 17. Admin APIs, versioning, and legacy endpoints
 
-Console có thể dùng nhiều API version hoặc endpoint nội bộ không xuất hiện trong giao diện. Endpoint legacy thường tồn tại lâu hơn frontend và có thể bỏ sót kiểm soát mới.
+A console may use multiple API versions or internal endpoints that do not appear in the UI. Legacy endpoints often outlive the frontend and may miss newer controls.
 
-Rà soát:
+Review:
 
-- API route list và OpenAPI/spec.
-- REST, GraphQL, RPC và WebSocket management endpoint.
-- API version cũ và compatibility route.
-- Debug/diagnostic endpoint.
-- Bulk operation và batch endpoint.
-- Internal API được gọi từ browser.
-- API của mobile/desktop admin client.
-- Webhook callback và integration endpoint.
+- API route lists and OpenAPI/specs.
+- REST, GraphQL, RPC, and WebSocket management endpoints.
+- Older API versions and compatibility routes.
+- Debug/diagnostic endpoints.
+- Bulk operation and batch endpoints.
+- Internal APIs called from the browser.
+- APIs for mobile/desktop admin clients.
+- Webhook callbacks and integration endpoints.
 
-Biện pháp:
+Measures:
 
-- Duy trì inventory API và owner.
-- Áp dụng authentication/authorization ở mọi endpoint.
-- Tắt endpoint không còn dùng.
-- Version hóa và có deprecation date.
-- Rate limit theo identity, operation và resource.
-- Validate schema và giới hạn payload.
-- Kiểm tra CORS, CSRF và WebSocket origin.
-- Không để API nội bộ tin rằng chỉ frontend mới có thể gọi.
+- Maintain an API inventory and owners.
+- Enforce authentication/authorization on every endpoint.
+- Disable unused endpoints.
+- Version APIs and enforce deprecation dates.
+- Rate limit by identity, operation, and resource.
+- Validate schemas and limit payload sizes.
+- Verify CORS, CSRF, and WebSocket origins.
+- Do not design internal APIs assuming only the frontend can call them.
 
-## 18. Audit log và accountability
+## 18. Audit logs and accountability
 
-Admin console phải cho phép trả lời ai đã làm gì, với target nào, vào thời điểm nào, theo quyền nào và kết quả ra sao. Log đăng nhập đơn thuần không đủ để điều tra thay đổi cấu hình hoặc truy cập dữ liệu.
+An admin console must be able to answer who did what, to which target, at what time, under what authority, and with what outcome. Login logs alone are insufficient for investigating configuration changes or data access.
 
-### Event cần ghi
+### Events to record
 
-- Login, logout, MFA challenge, failed authentication và session revoke.
-- Role/group assignment, JIT grant và privilege elevation.
-- View hoặc export dữ liệu nhạy cảm theo policy.
-- Create/update/delete user, tenant, resource và configuration.
-- Secret reveal, create, rotate và revoke.
-- Impersonation start/stop và action trong phiên.
-- Deployment, rollback, backup/restore và data migration.
-- Thay đổi firewall, network, IAM, logging và security policy.
-- Break-glass use và post-event review.
-- Thay đổi API token, integration và service identity.
+- Login, logout, MFA challenge, failed authentication, and session revocation.
+- Role/group assignments, JIT grants, and privilege elevations.
+- Viewing or exporting sensitive data per policy.
+- Creating/updating/deleting users, tenants, resources, and configurations.
+- Secret reveal, creation, rotation, and revocation.
+- Impersonation start/stop and in-session actions.
+- Deployments, rollbacks, backups/restores, and data migrations.
+- Changes to firewalls, networks, IAM, logging, and security policies.
+- Break-glass usage and post-event reviews.
+- Changes to API tokens, integrations, and service identities.
 
-### Trường audit
+### Audit fields
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| Actor | User/service identity thực hiện |
-| Effective identity | Danh tính được impersonate hoặc delegated |
-| Action | Operation được yêu cầu |
-| Target | Resource, tenant, account hoặc environment |
-| Before/after | Diff cấu hình nếu phù hợp |
-| Timestamp | Thời điểm đồng bộ và chính xác |
-| Source | Device, session, IP/network và client |
-| Authorization | Role, scope, approval hoặc JIT grant |
-| Reason | Ticket, incident hoặc business purpose |
-| Result | Success, denied, failed hoặc partial |
+| Actor | Executing user/service identity |
+| Effective identity | Impersonated or delegated identity |
+| Action | Requested operation |
+| Target | Resource, tenant, account, or environment |
+| Before/after | Configuration diff where appropriate |
+| Timestamp | Synchronized and accurate time |
+| Source | Device, session, IP/network, and client |
+| Authorization | Role, scope, approval, or JIT grant |
+| Reason | Ticket, incident, or business purpose |
+| Result | Success, denied, failed, or partial |
 | Correlation | Request ID, trace ID, job/run ID |
 
-Log cần được gửi tới hệ thống tập trung với quyền ghi hạn chế, retention phù hợp và bảo vệ khỏi sửa/xóa bởi chính operator đang được giám sát. Không ghi password, token, cookie hoặc secret thô vào audit.
+Logs must be sent to a centralized system with restricted write permissions, appropriate retention, and protection against modification/deletion by the very operators being monitored. Do not log passwords, tokens, cookies, or raw secrets in audit records.
 
-## 19. Monitoring và phát hiện hành vi quản trị bất thường
+## 19. Monitoring and detecting anomalous administrative behavior
 
-Console cần phát hiện cả hành vi đăng nhập bất thường lẫn thao tác có rủi ro cao.
+The console must detect both anomalous login behavior and high-risk operations.
 
-### Tín hiệu cần theo dõi
+### Signals to monitor
 
-- Đăng nhập từ thiết bị mới, network hoặc thời điểm bất thường.
-- MFA fatigue, nhiều lần thất bại hoặc session song song bất thường.
-- Privilege elevation ngoài ticket/change window.
-- Tạo admin account, group hoặc API token mới.
-- Export lượng dữ liệu lớn hoặc nhiều tenant.
-- Impersonation không có lý do hoặc kéo dài bất thường.
-- Thay đổi IAM, firewall, logging, backup hoặc security control.
-- Secret reveal/rotate/revoke ngoài quy trình.
-- API gọi trực tiếp từ client hoặc IP không thường dùng.
-- Break-glass identity được sử dụng.
-- Console hoặc admin API có route/listener mới.
-- Audit pipeline bị dừng, lag hoặc thay đổi retention.
+- Logins from new devices, networks, or unusual times.
+- MFA fatigue, repeated failures, or anomalous concurrent sessions.
+- Privilege elevation outside a ticket/change window.
+- Creation of new admin accounts, groups, or API tokens.
+- Large data exports or multi-tenant exports.
+- Impersonation without justification or unusually long duration.
+- Changes to IAM, firewalls, logging, backups, or security controls.
+- Out-of-process secret reveal/rotate/revoke operations.
+- APIs called directly from unusual clients or IPs.
+- Break-glass identity usage.
+- New routes/listeners appearing on the console or admin API.
+- Audit pipeline stops, lags, or retention changes.
 
 ### Detection logic
 
-- Baseline theo operator role, workload và environment.
-- Kết hợp identity risk, device posture, action sensitivity và target.
-- Phát cảnh báo theo chuỗi hành động, ví dụ tạo token rồi export dữ liệu.
-- Phát hiện thao tác hàng loạt và truy cập chéo tenant.
-- Tự động yêu cầu step-up hoặc tạm dừng action khi risk cao theo policy.
-- Gắn alert với session và audit event để điều tra nhanh.
+- Establish baselines by operator role, workload, and environment.
+- Combine identity risk, device posture, action sensitivity, and target.
+- Trigger alerts on action sequences, such as creating a token followed by exporting data.
+- Detect bulk operations and cross-tenant access.
+- Automatically require step-up or pause actions on high risk per policy.
+- Link alerts with sessions and audit events for rapid investigation.
 
-Không nên chỉ cảnh báo theo IP hoặc vị trí. Một operator hợp lệ có thể làm việc từ nhiều mạng; tín hiệu nên kết hợp danh tính, thiết bị, scope và hành vi.
+Do not alert solely on IP or location. A legitimate operator may work from multiple networks; signals should combine identity, device, scope, and behavior.
 
-## 20. Browser, endpoint và third-party script
+## 20. Browsers, endpoints, and third-party scripts
 
-Admin console thường được sử dụng trên browser có nhiều extension, profile và ứng dụng tích hợp. Nếu endpoint bị malware hoặc browser extension độc hại chiếm quyền, session quản trị có thể bị lạm dụng.
+Admin consoles are typically used in browsers with many extensions, profiles, and integrated apps. If an endpoint is compromised by malware or a malicious browser extension, administrative sessions can be abused.
 
-Biện pháp:
+Measures:
 
-- Dùng managed device cho quyền cao.
-- Tách browser profile công việc và tài khoản cá nhân.
-- Hạn chế extension và chỉ cho phép extension được duyệt.
-- Bật endpoint protection, disk encryption và screen lock.
-- Cập nhật browser và OS.
-- Dùng phishing-resistant MFA.
-- Hạn chế third-party script trên origin quản trị.
-- Dùng CSP, Subresource Integrity khi phù hợp và dependency review.
-- Không nhúng analytics hoặc chat widget không cần thiết vào admin origin.
-- Tránh mở console trong shared/public computer.
+- Use managed devices for high privileges.
+- Separate work browser profiles from personal accounts.
+- Restrict extensions and allow only approved extensions.
+- Enable endpoint protection, disk encryption, and screen locks.
+- Keep browsers and OS updated.
+- Use phishing-resistant MFA.
+- Restrict third-party scripts on administrative origins.
+- Use CSP, Subresource Integrity where appropriate, and dependency reviews.
+- Do not embed unnecessary analytics or chat widgets into admin origins.
+- Avoid opening consoles on shared/public computers.
 
-Với console đặc biệt nhạy cảm, có thể dùng privileged access workstation hoặc browser isolation theo mô hình tổ chức.
+For especially sensitive consoles, privileged access workstations or browser isolation may be used according to the organizational model.
 
-## 21. Multi-tenant console và object-level authorization
+## 21. Multi-tenant consoles and object-level authorization
 
-SaaS admin console thường có khả năng quản lý nhiều tenant. Ranh giới tenant cần được kiểm tra ở mọi API và mọi chức năng bulk/export.
+SaaS admin consoles often have the ability to manage multiple tenants. Tenant boundaries must be verified in every API and every bulk/export feature.
 
-Các lỗi:
+Flaws:
 
-- UI lọc tenant nhưng API nhận tenant ID tùy ý.
-- Search endpoint trả object ngoài tenant.
-- Export job chạy bằng service account có quyền toàn hệ thống.
-- Support operator được gán quyền toàn tenant thay vì tenant cụ thể.
-- Cache hoặc background task giữ tenant context sai.
-- URL download không ràng buộc tenant và actor.
+- UI filters by tenant, while the API accepts an arbitrary tenant ID.
+- Search endpoints return objects outside the tenant.
+- Export jobs run under a service account with system-wide privileges.
+- Support operators are assigned all-tenant access instead of specific tenants.
+- Caches or background tasks retain an incorrect tenant context.
+- Download URLs are not bound to the tenant and actor.
 
-Kiểm soát:
+Controls:
 
-- Lấy tenant context từ identity/session đã xác minh.
-- Kiểm tra membership và object ownership ở backend.
-- Gắn tenant scope vào query, job và export artifact.
-- Dùng service identity có quyền đúng tenant hoặc data partition.
-- Test cross-tenant bằng hai tenant thử nghiệm.
-- Audit target tenant và actor riêng biệt.
-- Không dùng ID khó đoán như biện pháp authorization.
+- Derive tenant context from the verified identity/session.
+- Check membership and object ownership on the backend.
+- Bind tenant scope to queries, jobs, and export artifacts.
+- Use service identities scoped to the specific tenant or data partition.
+- Test cross-tenant isolation using two test tenants.
+- Audit the target tenant and actor separately.
+- Do not rely on hard-to-guess IDs as an authorization control.
 
-## 22. Configuration change, deployment và dangerous operation
+## 22. Configuration changes, deployments, and dangerous operations
 
-Admin console có thể thay đổi cấu hình trực tiếp hoặc kích hoạt pipeline. Một thay đổi có thể ảnh hưởng nhiều dịch vụ và tạo ra đường tấn công mới.
+Admin consoles can modify configuration directly or trigger pipelines. A single change can impact multiple services and create new attack paths.
 
-Các thao tác nhạy cảm:
+Sensitive operations:
 
-- Mở public listener hoặc thay firewall.
-- Thay DNS, certificate hoặc TLS policy.
-- Cấp IAM role hoặc thay federation.
-- Tắt MFA, audit, alert hoặc security policy.
-- Sửa backup retention hoặc xóa backup.
-- Thay image, artifact, command hoặc deployment target.
-- Thay webhook, connector hoặc outbound destination.
-- Thay encryption key hoặc secret reference.
-- Xóa tenant, user, database hoặc production resource.
+- Opening public listeners or modifying firewalls.
+- Changing DNS, certificates, or TLS policies.
+- Granting IAM roles or modifying federation.
+- Disabling MFA, auditing, alerts, or security policies.
+- Modifying backup retention or deleting backups.
+- Changing images, artifacts, commands, or deployment targets.
+- Modifying webhooks, connectors, or outbound destinations.
+- Changing encryption keys or secret references.
+- Deleting tenants, users, databases, or production resources.
 
-Kiểm soát:
+Controls:
 
-- Phân loại hành động theo tác động và khả năng đảo ngược.
-- Yêu cầu preview/diff trước khi áp dụng.
-- Dùng approval hai người cho thay đổi diện rộng.
-- Step-up authentication trước thao tác nguy hiểm.
-- Có change ticket, reason và rollback plan.
-- Dùng IaC/pipeline có review thay cho sửa tay khi phù hợp.
-- Tách quyền thay đổi policy khỏi quyền vận hành thông thường.
-- Thực hiện dry-run hoặc validation trước khi apply.
-- Theo dõi kết quả và xác minh trạng thái sau thay đổi.
+- Classify actions by impact and reversibility.
+- Require preview/diff before applying.
+- Use two-person approval for broad-impact changes.
+- Require step-up authentication before dangerous operations.
+- Require a change ticket, justification, and rollback plan.
+- Use reviewed IaC/pipelines instead of manual edits where appropriate.
+- Separate policy-change permissions from routine operational permissions.
+- Perform dry-runs or validation before applying.
+- Monitor outcomes and verify state after the change.
 
-## 23. Error handling và thông tin nội bộ
+## 23. Error handling and internal information
 
-Console có thể hiển thị stack trace, query, path, tenant ID, cloud resource ID hoặc cấu hình backend khi lỗi. Thông tin này có thể giúp kẻ tấn công hiểu topology và dependency.
+Consoles may expose stack traces, queries, paths, tenant IDs, cloud resource IDs, or backend configurations on errors. This information can help attackers understand topology and dependencies.
 
-Biện pháp:
+Measures:
 
-- Hiển thị lỗi tổng quát cho user; giữ chi tiết trong log bảo vệ.
-- Không trả secret, token, stack trace hoặc connection string.
-- Dùng correlation ID để hỗ trợ tra cứu.
-- Che dữ liệu nhạy cảm trong form validation và API error.
-- Tránh lộ tên account/project/tenant ngoài quyền.
-- Kiểm tra error behavior ở frontend, API và background job.
-- Không đưa nội dung request nhạy cảm vào telemetry hoặc crash report.
+- Display generic errors to users; keep details in protected logs.
+- Do not return secrets, tokens, stack traces, or connection strings.
+- Use correlation IDs to support troubleshooting.
+- Mask sensitive data in form validation and API errors.
+- Avoid leaking out-of-scope account/project/tenant names.
+- Verify error behavior across the frontend, APIs, and background jobs.
+- Do not include sensitive request contents in telemetry or crash reports.
 
-## 24. Inventory và đánh giá effective privilege
+## 24. Inventory and effective privilege assessment
 
-Inventory console cần kết nối user/group, role, API, resource và hành động. Chỉ liệt kê tài khoản admin là chưa đủ.
+A console inventory must connect users/groups, roles, APIs, resources, and actions. Listing only admin accounts is insufficient.
 
-Các bước:
+Steps:
 
-1. Xác định console, frontend, API và các control plane được điều khiển.
-2. Thu thập identity provider, SSO assignment và group mapping.
-3. Lập danh sách role, permission, scope và privileged action.
-4. Liên kết operator với group, role và JIT entitlement.
-5. Kiểm tra service account, API token, bot và integration.
-6. Xác định API endpoint và background job tương ứng.
-7. Đánh giá export, impersonation, secret management và bulk action.
-8. Đối chiếu access path, device policy và network restriction.
-9. Xác minh audit coverage và detection.
-10. So sánh quyền hiện tại với nhiệm vụ và thu hẹp ngoại lệ.
+1. Identify consoles, frontends, APIs, and controlled control planes.
+2. Gather identity providers, SSO assignments, and group mappings.
+3. List roles, permissions, scopes, and privileged actions.
+4. Map operators to groups, roles, and JIT entitlements.
+5. Inspect service accounts, API tokens, bots, and integrations.
+6. Identify corresponding API endpoints and background jobs.
+7. Evaluate export, impersonation, secret management, and bulk actions.
+8. Reconcile access paths, device policies, and network restrictions.
+9. Verify audit coverage and detection.
+10. Compare current privileges against job duties and narrow exceptions.
 
-### Ma trận inventory mẫu
+### Sample inventory matrix
 
 | Console | Actor | Role | Scope | API/action | Approval | Audit |
 |---|---|---|---|---|---|---|
-| Cloud admin | Platform operator | Network operator | Một account | Sửa security group | JIT/change | Có |
-| SaaS support | Support agent | View-only | Tenant được giao | Xem profile đã mask | Ticket | Có |
-| IAM portal | Identity admin | Role manager | Một organization | Gán group/role | Hai người | Có |
-| CI/CD admin | Release operator | Deploy approver | Một production project | Approve release | Change record | Có |
+| Cloud admin | Platform operator | Network operator | One account | Edit security groups | JIT/change | Yes |
+| SaaS support | Support agent | View-only | Assigned tenant | View masked profile | Ticket | Yes |
+| IAM portal | Identity admin | Role manager | One organization | Assign groups/roles | Two-person | Yes |
+| CI/CD admin | Release operator | Deploy approver | One production project | Approve release | Change record | Yes |
 
-Ma trận cần bổ sung API token, service identity và quyền kế thừa từ group/policy. Một actor có thể nhận quyền từ nhiều nguồn, vì vậy cần tính effective privilege.
+The matrix must also include API tokens, service identities, and privileges inherited from groups/policies. Because an actor can receive permissions from multiple sources, effective privilege must be calculated.
 
-## 25. Controlled validation và kiểm thử
+## 25. Controlled validation and testing
 
-Kiểm thử chỉ thực hiện trên console, API, identity và environment được phê duyệt. Dùng tài khoản thử nghiệm, tenant giả lập và resource không nhạy cảm. Không thực hiện thay đổi destructive, export dữ liệu thật hoặc thử leo thang quyền trên production ngoài phạm vi được duyệt.
+Testing should only be performed on approved consoles, APIs, identities, and environments. Use test accounts, mock tenants, and non-sensitive resources. Do not make destructive changes, export real data, or attempt privilege escalation on production outside approved scope.
 
-### Các trường hợp kiểm tra
+### Test cases
 
-- User chưa đăng nhập không truy cập được frontend/API quản trị.
-- MFA và conditional access được áp dụng cho role nhạy cảm.
-- Session hết hạn, logout và revoke có hiệu lực.
-- Cookie có Secure, HttpOnly và SameSite phù hợp.
-- CSRF protection chặn request thay đổi trạng thái không hợp lệ.
-- XSS output encoding, CSP và clickjacking policy hoạt động.
-- Backend API kiểm tra action permission và object-level authorization.
-- User không thể đổi tenant/object ID để truy cập resource khác.
-- Viewer không thể gọi mutation API trực tiếp.
-- Export, download và bulk action áp dụng đúng scope và audit.
-- Impersonation có ticket, banner, giới hạn thời gian và operator audit.
-- JIT/step-up/approval được yêu cầu cho thao tác nhạy cảm.
-- Break-glass được cảnh báo, audit và thu hồi sau phiên.
-- API token/automation identity có scope, expiry và owner.
-- Audit pipeline ghi actor, target, action, result và correlation ID.
-- Endpoint legacy/debug không còn hoạt động ngoài inventory.
+- Unauthenticated users cannot access the admin frontend/API.
+- MFA and conditional access are enforced for sensitive roles.
+- Session expiration, logout, and revocation take effect.
+- Cookies have appropriate `Secure`, `HttpOnly`, and `SameSite` attributes.
+- CSRF protection blocks invalid state-changing requests.
+- XSS output encoding, CSP, and clickjacking policies work.
+- Backend APIs enforce action permissions and object-level authorization.
+- Users cannot alter tenant/object IDs to access other resources.
+- Viewers cannot call mutation APIs directly.
+- Exports, downloads, and bulk actions enforce proper scope and auditing.
+- Impersonation requires a ticket, displays a banner, enforces time limits, and logs operator audit.
+- JIT/step-up/approval is required for sensitive operations.
+- Break-glass triggers alerts, is audited, and is revoked after the session.
+- API tokens/automation identities have scopes, expirations, and owners.
+- The audit pipeline records actor, target, action, result, and correlation ID.
+- Legacy/debug endpoints are no longer active outside the inventory.
 
-### Tiêu chí hoàn tất
+### Completion criteria
 
-- Mọi console và API có owner, purpose và scope.
-- Identity cá nhân, MFA và session policy phù hợp.
-- Effective privilege tối thiểu và có JIT cho quyền cao.
-- Backend kiểm tra quyền trên từng action/resource.
-- Tenant isolation được xác minh.
-- Hành động nhạy cảm có step-up/approval khi cần.
-- Audit không thể bị operator thông thường sửa hoặc xóa.
-- Có detection cho account, role, export và config change bất thường.
+- Every console and API has an owner, purpose, and scope.
+- Individual identities, MFA, and session policies are appropriate.
+- Effective privilege is minimal and JIT is used for high privileges.
+- Backend enforces authorization per action/resource.
+- Tenant isolation is verified.
+- Sensitive actions require step-up/approval where needed.
+- Audit logs cannot be modified or deleted by regular operators.
+- Detections exist for anomalous accounts, roles, exports, and config changes.
 
-## 26. Xử lý khi admin console bị xâm nhập
+## 26. Responding when an admin console is compromised
 
-Khi có dấu hiệu console hoặc operator session bị chiếm:
+When there are signs that a console or operator session has been compromised:
 
-1. Xác định console, actor, session, device, IP/network và thời gian.
-2. Revoke session, refresh token và credential có nguy cơ bị lộ.
-3. Tạm dừng JIT grant, API token hoặc integration identity liên quan theo incident policy.
-4. Kiểm tra role/group mới, user mới, key mới và policy thay đổi.
-5. Rà soát export, secret reveal, impersonation và bulk action.
-6. Kiểm tra thay đổi trên cloud, cluster, database, CI/CD và ứng dụng downstream.
-7. Bảo toàn audit log và evidence; xác minh pipeline log không bị gián đoạn.
-8. Khôi phục cấu hình từ source of truth đã xác minh và đánh giá tác động.
-9. Rotate secret/key nếu có khả năng bị truy cập.
-10. Kiểm tra persistence như webhook, service account, automation token hoặc scheduled job.
-11. Thông báo owner và các nhóm incident response theo quy trình.
-12. Thực hiện post-incident review và cập nhật inventory/detection.
+1. Identify the console, actor, session, device, IP/network, and time.
+2. Revoke potentially exposed sessions, refresh tokens, and credentials.
+3. Suspend related JIT grants, API tokens, or integration identities per incident policy.
+4. Check for new roles/groups, new users, new keys, and modified policies.
+5. Review exports, secret reveals, impersonations, and bulk actions.
+6. Inspect changes across cloud, clusters, databases, CI/CD, and downstream applications.
+7. Preserve audit logs and evidence; verify the log pipeline was not disrupted.
+8. Restore configuration from a verified source of truth and assess impact.
+9. Rotate secrets/keys if they may have been accessed.
+10. Check for persistence such as webhooks, service accounts, automation tokens, or scheduled jobs.
+11. Notify owners and incident response teams according to procedure.
+12. Conduct a post-incident review and update inventory/detections.
 
-Chỉ đổi mật khẩu không đủ nếu attacker đã tạo token, role, webhook hoặc service identity mới. Cần kiểm tra cả các cơ chế duy trì quyền truy cập.
+Changing passwords alone is insufficient if the attacker created new tokens, roles, webhooks, or service identities. Persistence mechanisms must also be checked.
 
-## 27. Lỗi thiết kế thường gặp
+## 27. Common design flaws
 
-| Lỗi | Rủi ro | Biện pháp |
+| Flaw | Risk | Countermeasure |
 |---|---|---|
-| Console public không có conditional access | Tăng khả năng dò tìm và credential attack | Private access hoặc kiểm soát identity/device |
-| Tài khoản admin dùng chung | Không truy nguyên actor và khó thu hồi | Danh tính cá nhân và JIT |
-| MFA chỉ áp dụng ở login nhưng không có step-up | Session bị chiếm có thể làm thao tác nguy hiểm | Re-authentication/approval theo action |
-| Frontend ẩn chức năng nhưng API không kiểm tra | Gọi trực tiếp API vượt quyền UI | Server-side authorization |
-| Tenant ID do client quyết định | Cross-tenant access | Derive context từ identity và kiểm tra object |
-| Cookie session thiếu bảo vệ | Session theft hoặc CSRF | Secure, HttpOnly, SameSite và CSRF token |
-| XSS trong admin origin | Script thao tác bằng quyền operator | Output encoding, CSP và dependency control |
-| Export không giới hạn | Rò rỉ dữ liệu hàng loạt | Tách permission, approval, limit và audit |
-| Impersonation không ghi operator thật | Lạm dụng support và khó điều tra | Actor/target audit, banner và TTL |
-| API token admin dài hạn | Credential compromise kéo dài | Scope hẹp, expiry, rotation và vault |
-| Break-glass dùng thường ngày | Bypass quy trình và giảm accountability | Chỉ dùng incident, alert và review |
-| Audit có thể bị xóa bởi admin | Mất bằng chứng | Centralized immutable logging |
-| Endpoint legacy/debug còn hoạt động | Bỏ sót policy mới | API inventory và decommission |
-| Automation dùng super admin | Một pipeline compromise ảnh hưởng toàn hệ thống | Workload identity và least privilege |
+| Public console without conditional access | Increases scanning and credential attacks | Private access or identity/device controls |
+| Shared admin accounts | No actor attribution and hard to revoke | Individual identities and JIT |
+| MFA applied only at login without step-up | Hijacked session can run dangerous operations | Action-based re-authentication/approval |
+| Frontend hides features but API lacks checks | Direct API calls bypass UI restrictions | Server-side authorization |
+| Tenant ID determined by client | Cross-tenant access | Derive context from identity and check objects |
+| Unprotected session cookies | Session theft or CSRF | `Secure`, `HttpOnly`, `SameSite`, and CSRF tokens |
+| XSS in admin origin | Scripts operate with operator privileges | Output encoding, CSP, and dependency control |
+| Unrestricted exports | Bulk data leakage | Separate permissions, approval, limits, and audit |
+| Impersonation does not log real operator | Support abuse and hard to investigate | Actor/target audit, banner, and TTL |
+| Long-lived admin API tokens | Prolonged credential compromise | Narrow scope, expiry, rotation, and vault |
+| Break-glass used routinely | Process bypass and reduced accountability | Incident-only use, alerts, and reviews |
+| Audit logs deletable by admin | Loss of evidence | Centralized immutable logging |
+| Legacy/debug endpoints still active | Miss newer policies | API inventory and decommission |
+| Automation using super admin | One compromised pipeline impacts entire system | Workload identity and least privilege |
 
-## 28. Ưu tiên rủi ro
+## 28. Risk prioritization
 
-Đánh giá dựa trên khả năng tiếp cận, quyền, loại dữ liệu, hành động có thể thực hiện và phạm vi hệ thống bị tác động.
+Evaluate based on reachability, privileges, data types, executable actions, and scope of impacted systems.
 
-| Tình huống | Tác động tiềm tàng | Ưu tiên |
+| Scenario | Potential impact | Priority |
 |---|---|---|
-| Public admin console cho phép đăng nhập bằng credential yếu hoặc thiếu MFA | Chiếm tài khoản quản trị | Rất cao |
-| Admin API thiếu object/tenant authorization | Truy cập hoặc sửa dữ liệu ngoài scope | Rất cao |
-| Session operator có quyền super admin và không có step-up | Lạm dụng toàn bộ quyền khi session bị chiếm | Rất cao |
-| Export hoặc impersonation không audit | Rò rỉ dữ liệu và khó truy nguyên | Cao |
-| Automation token có quyền admin và không expiry | Persistence sau khi pipeline/host bị compromise | Cao |
-| Audit có thể bị sửa bởi console admin | Mất bằng chứng và che giấu hành vi | Cao |
-| Console internal có SSO, MFA, JIT và audit | Rủi ro giảm theo các lớp kiểm soát | Theo dõi |
-| Viewer chỉ đọc metadata đã mask | Phạm vi quyền hẹp hơn | Theo dõi |
+| Public admin console allows login with weak credentials or lacks MFA | Administrative account takeover | Critical |
+| Admin API lacks object/tenant authorization | Access or modify out-of-scope data | Critical |
+| Operator session holds super admin privileges without step-up | Abuse of full privileges upon session hijacking | Critical |
+| Exports or impersonation lack auditing | Data leakage and hard attribution | High |
+| Automation token has admin privileges without expiry | Persistence after pipeline/host compromise | High |
+| Audit logs can be modified by console admins | Evidence loss and covering tracks | High |
+| Internal console has SSO, MFA, JIT, and audit | Risk reduced across control layers | Monitor |
+| Viewer reads masked metadata only | Narrower privilege scope | Monitor |
 
-Không xếp hạng chỉ dựa trên việc console có public hay private. Cần xem authentication, effective permission, API behavior, target scope và khả năng giám sát.
+Do not rank solely based on whether a console is public or private. Consider authentication, effective permissions, API behavior, target scope, and monitoring capabilities.
 
-## 29. Quản lý vòng đời và thay đổi
+## 29. Lifecycle and change management
 
-Admin console cần được review khi thêm chức năng, API, role, integration hoặc control plane mới.
+Admin consoles must be reviewed when new features, APIs, roles, integrations, or control planes are added.
 
-| Giai đoạn | Việc cần làm |
+| Phase | Actions required |
 |---|---|
-| Yêu cầu | Ghi owner, user group, purpose, data và control scope |
-| Thiết kế | Xác định access path, IdP, role, API và privileged action |
-| Review | Đánh giá session, CSRF/XSS, tenant isolation, export và audit |
-| Phê duyệt | Owner, security và platform xác nhận quyền/tác động |
-| Triển khai | Qua pipeline có review, policy check và rollback |
-| Xác minh | Test role, API, session, step-up, audit và alert |
-| Vận hành | Review group, token, session, access log và drift |
-| Thu hồi | Disable console, API, DNS, SSO assignment, token và integration |
+| Request | Record owner, user group, purpose, data, and control scope |
+| Design | Define access path, IdP, roles, APIs, and privileged actions |
+| Review | Evaluate sessions, CSRF/XSS, tenant isolation, exports, and audit |
+| Approval | Owners, security, and platform confirm permissions/impact |
+| Deployment | Through reviewed pipeline with policy checks and rollback |
+| Verification | Test roles, APIs, sessions, step-up, audit, and alerts |
+| Operations | Review groups, tokens, sessions, access logs, and drift |
+| Decommission | Disable console, APIs, DNS, SSO assignments, tokens, and integrations |
 
-Console tạm thời hoặc portal hỗ trợ chiến dịch cần expiry. Khi decommission, xác minh cả frontend, API, DNS, certificate, service identity, webhook, database credential và audit retention.
+Temporary consoles or campaign support portals require expiration dates. When decommissioning, verify the frontend, APIs, DNS, certificates, service identities, webhooks, database credentials, and audit retention.
 
-## 30. Ví dụ áp dụng: bảo vệ SaaS admin console
+## 30. Applied example: protecting a SaaS admin console
 
-Một nền tảng SaaS có console quản trị user, tenant, billing và cấu hình production. Nhân viên support cần xem hồ sơ khách hàng để xử lý ticket; platform operator cần triển khai thay đổi; IAM admin quản lý group và role. Ban đầu, tất cả dùng một role admin và một số API export được gọi trực tiếp từ browser.
+A SaaS platform has an admin console managing users, tenants, billing, and production configurations. Support staff need to view customer profiles to handle tickets; platform operators need to deploy changes; IAM admins manage groups and roles. Initially, everyone shared one admin role, and several export APIs were called directly from the browser.
 
-Nhóm inventory xác định console có thể đọc nhiều tenant, tạo API token, impersonate user và thay đổi cấu hình billing. Một số thao tác không yêu cầu MFA lại, và audit chỉ ghi user đang được impersonate.
+The inventory team identified that the console could read multiple tenants, create API tokens, impersonate users, and alter billing configurations. Several operations did not require re-authentication, and audit logs only recorded the impersonated user.
 
-Nhóm thiết kế lại:
+The team redesigned the console:
 
-| Thành phần | Thiết kế | Kiểm soát |
+| Component | Design | Controls |
 |---|---|---|
-| Authentication | SSO qua IdP | Phishing-resistant MFA và managed device |
-| Session | Cookie host-only, TTL và revoke | Rotation sau elevation, idle/absolute timeout |
-| Support | Role view-only theo tenant/ticket | Mask field, banner và operator/target audit |
-| Platform operator | Role theo service/environment | JIT và approval cho production |
-| IAM admin | Quyền quản lý group/role riêng | Step-up và dual approval cho quyền cao |
-| Export | Permission riêng và giới hạn scope | Ticket, row limit, signed download TTL và audit |
-| Admin API | Authorization ở backend | Object-level và tenant scope |
-| Automation | Service identity riêng | Workload federation, scope hẹp và expiry |
-| Audit | Centralized security log | Immutable retention và alert |
+| Authentication | SSO via IdP | Phishing-resistant MFA and managed devices |
+| Session | Host-only cookies, TTL, and revocation | Rotation after elevation, idle/absolute timeouts |
+| Support | View-only role scoped to tenant/ticket | Field masking, banner, and operator/target audit |
+| Platform operator | Role scoped by service/environment | JIT and approval for production |
+| IAM admin | Dedicated group/role management permissions | Step-up and dual approval for high privileges |
+| Export | Separate permission and scope limits | Ticket, row limit, signed download TTL, and audit |
+| Admin API | Backend authorization | Object-level and tenant scoping |
+| Automation | Dedicated service identities | Workload federation, narrow scope, and expiry |
+| Audit | Centralized security logging | Immutable retention and alerts |
 
-Nhóm bổ sung CSRF token, CSP, output encoding và frame-ancestors policy. API export xác minh quyền trên từng tenant, không dùng tenant ID do browser gửi làm nguồn quyết định. Impersonation chỉ cho phép view-only theo ticket; mọi action được ghi với cả operator và target identity. Thao tác tạo token, thay đổi billing hoặc cấp role yêu cầu step-up và approval theo mức tác động.
+The team added CSRF tokens, CSP, output encoding, and a `frame-ancestors` policy. Export APIs verify permissions per tenant rather than trusting the tenant ID sent by the browser. Impersonation only permits view-only access linked to a ticket; every action is logged with both operator and target identities. Operations such as creating tokens, changing billing, or granting roles require step-up and impact-based approval.
 
-Kiểm thử staging xác minh support agent không thể truy cập tenant ngoài ticket, viewer không thể gọi mutation API, session revoke có hiệu lực, export URL hết hạn và audit ghi đầy đủ actor/target. Nhóm cũng kiểm tra automation token không thể thay đổi IAM policy và break-glass use tạo alert ngay lập tức.
+Staging tests verified that support agents cannot access tenants outside their tickets, viewers cannot call mutation APIs, session revocation takes effect, export URLs expire, and audit logs capture full actor/target details. The team also verified that automation tokens cannot alter IAM policies and that break-glass usage generates immediate alerts.
 
-Ví dụ cho thấy admin console cần được bảo vệ như một control plane: identity, session, authorization, API, workflow và audit phải cùng thực thi ranh giới quyền.
+This example demonstrates that an admin console must be protected as a control plane: identity, session, authorization, APIs, workflows, and auditing must all enforce privilege boundaries together.
 
-## 31. Chỉ số theo dõi
+## 31. Tracking metrics
 
-Các chỉ số hữu ích:
+Useful metrics:
 
-- Số admin console và admin API theo environment/control scope.
-- Tỷ lệ console có owner, purpose và inventory API.
-- Tỷ lệ admin user dùng SSO và phishing-resistant MFA.
-- Số tài khoản dùng chung, local login và guest admin còn hoạt động.
-- Số role có quyền super admin hoặc scope đa tenant.
-- Số JIT grant, thời lượng grant và grant quá hạn.
-- Số API token/automation identity không owner hoặc không expiry.
-- Số export, impersonation và secret reveal theo actor/tenant.
-- Số session revoke, login risk và MFA failure.
-- Số API authorization denial và cross-tenant attempt.
-- Tỷ lệ privileged action có step-up/approval và audit.
-- Thời gian phát hiện thay đổi role, user, token hoặc security policy.
-- Số endpoint legacy/debug và console không còn owner.
+- Number of admin consoles and admin APIs by environment/control scope.
+- Percentage of consoles with an owner, purpose, and API inventory.
+- Percentage of admin users using SSO and phishing-resistant MFA.
+- Number of active shared accounts, local logins, and guest admins.
+- Number of roles with super admin privileges or multi-tenant scope.
+- Number of JIT grants, grant durations, and overdue grants.
+- Number of API tokens/automation identities without an owner or expiration.
+- Number of exports, impersonations, and secret reveals by actor/tenant.
+- Number of session revocations, login risks, and MFA failures.
+- Number of API authorization denials and cross-tenant attempts.
+- Percentage of privileged actions with step-up/approval and audit.
+- Time to detect changes to roles, users, tokens, or security policies.
+- Number of legacy/debug endpoints and ownerless consoles.
 
-Định nghĩa rõ mẫu số, nguồn telemetry và phạm vi. Tỷ lệ MFA cao không chứng minh console an toàn nếu API vẫn thiếu authorization hoặc token automation có quyền rộng.
+Clearly define denominators, telemetry sources, and scopes. A high MFA rate does not prove a console is secure if APIs still lack authorization or automation tokens hold broad privileges.
 
-## 32. Danh sách tự kiểm tra
+## 32. Self-check list
 
-Trước khi coi admin console đã được quản lý, hãy kiểm tra:
+Before considering an admin console managed, verify:
 
-1. Đã kiểm kê frontend, admin API, hostname, endpoint và control plane liên quan chưa?
-2. Mỗi console có business owner, technical owner, purpose và environment không?
-3. Access path có giới hạn theo network, managed device và identity policy không?
-4. Operator dùng danh tính cá nhân, SSO và MFA phù hợp không?
-5. Session cookie, token, TTL, rotation và revoke có được kiểm soát không?
-6. Role/permission có least privilege, scope theo resource/tenant và review định kỳ không?
-7. Backend kiểm tra authorization trên từng action và object không?
-8. CSRF, XSS, clickjacking, CORS và WebSocket origin đã được kiểm tra chưa?
-9. Hành động nhạy cảm có step-up, JIT hoặc dual approval phù hợp không?
-10. Impersonation có ticket, TTL, banner và audit actor/target không?
-11. Export, download, bulk action và secret reveal có giới hạn và audit không?
-12. API token, bot, connector và automation identity có owner, scope và expiry không?
-13. Endpoint legacy/debug và API version cũ đã được xử lý chưa?
-14. Audit log có actor, target, action, result, reason và correlation ID không?
-15. Monitoring có phát hiện privilege change, export, impersonation và break-glass không?
-16. Có quy trình incident response để revoke session/token và kiểm tra persistence không?
+1. Have the frontend, admin APIs, hostnames, endpoints, and related control planes been inventoried?
+2. Does each console have a business owner, technical owner, purpose, and environment?
+3. Are access paths restricted by network, managed device, and identity policies?
+4. Do operators use individual identities, SSO, and appropriate MFA?
+5. Are session cookies, tokens, TTLs, rotation, and revocation controlled?
+6. Do roles/permissions follow least privilege, resource/tenant scoping, and periodic review?
+7. Does the backend check authorization on every action and object?
+8. Have CSRF, XSS, clickjacking, CORS, and WebSocket origins been checked?
+9. Do sensitive actions have appropriate step-up, JIT, or dual approval?
+10. Does impersonation have a ticket, TTL, banner, and actor/target audit?
+11. Are exports, downloads, bulk actions, and secret reveals restricted and audited?
+12. Do API tokens, bots, connectors, and automation identities have owners, scopes, and expirations?
+13. Have legacy/debug endpoints and older API versions been addressed?
+14. Do audit logs capture actor, target, action, result, reason, and correlation ID?
+15. Does monitoring detect privilege changes, exports, impersonation, and break-glass usage?
+16. Is there an incident response procedure to revoke sessions/tokens and check for persistence?
 
-Nếu chưa thể trả lời, hãy ghi rõ console, actor, role, scope, API, privileged action và người chịu trách nhiệm xác minh. Một admin-console inventory hữu ích phải cho biết ai có thể truy cập giao diện nào, thực hiện hành động gì trên tài nguyên nào, qua đường nào, quyền được cấp trong bao lâu và hệ thống có thể phát hiện cũng như thu hồi quyền đó ra sao.
+If any question cannot be answered, document the console, actor, role, scope, API, privileged action, and person responsible for verification. A useful admin-console inventory must show who can access which interface, perform which actions on which resources, via which path, for how long privileges are granted, and how the system can detect and revoke those privileges.

@@ -1,207 +1,207 @@
-# Rò rỉ dữ liệu và xâm phạm quyền riêng tư
+# Data Leaks and Privacy Violations
 
-> **Chương:** Bảo mật và quyền riêng tư  
-> **Mô-đun:** SECURITY_DATA_PROTECTION_PRIVACY  
-> **Trọng tâm:** Nhận diện sự cố rò rỉ dữ liệu, phân biệt với việc xâm phạm quyền riêng tư, và thiết kế biện pháp phòng ngừa trong toàn bộ vòng đời dữ liệu cá nhân.
+> **Chapter:** Security and Privacy  
+> **Module:** SECURITY_DATA_PROTECTION_PRIVACY  
+> **Focus:** Identifying data leak incidents, distinguishing them from privacy violations, and designing preventive measures across the entire personal data lifecycle.
 
-Một hệ thống có thể bị tấn công và làm lộ dữ liệu khách hàng. Nhưng ngay cả khi không có tin tặc, hệ thống vẫn có thể xâm phạm quyền riêng tư nếu thu thập quá nhiều thông tin, dùng thông tin sai mục đích hoặc chia sẻ dữ liệu mà người liên quan không được thông báo phù hợp. Vì vậy, bảo vệ dữ liệu cá nhân đòi hỏi đồng thời **an ninh thông tin**, **quản trị việc sử dụng dữ liệu** và **tôn trọng quyền của chủ thể dữ liệu**.
+A system can be attacked and expose customer data. Yet even without hackers, a system can still violate privacy if it collects excessive information, uses data outside its stated purpose, or shares data without properly informing the individuals concerned. Therefore, protecting personal data simultaneously requires **information security**, **data-use governance**, and **respect for data subject rights**.
 
-Bài học này nối hai góc nhìn đó với các hoạt động thực tế: xác định mục đích, giảm thu thập, thông báo minh bạch, Privacy by Design, kiểm soát chia sẻ, lưu giữ và xóa dữ liệu, thực hiện quyền của chủ thể dữ liệu, cũng như đánh giá tác động quyền riêng tư.
+This lesson connects those two perspectives to practical activities: defining purpose, minimizing collection, transparent notice, Privacy by Design, sharing controls, data retention and deletion, fulfilling data subject rights, as well as privacy impact assessments.
 
-## 1. Sau bài học, người học có thể
+## 1. After This Lesson, Learners Will Be Able To
 
-1. Giải thích được thế nào là rò rỉ dữ liệu, sự cố an ninh dữ liệu và xâm phạm quyền riêng tư; xác định các trường hợp giao nhau hoặc khác nhau.
-2. Phát hiện các đường dẫn phổ biến làm dữ liệu cá nhân bị lộ hoặc bị sử dụng ngoài kỳ vọng, kể cả qua nhà cung cấp và hệ thống phân tích.
-3. Truy vết rủi ro theo vòng đời dữ liệu: thu thập, lưu trữ, sử dụng, chia sẻ, lưu giữ và xóa.
-4. Đánh giá sơ bộ mức độ ảnh hưởng đến con người; chọn bước ứng phó ban đầu và biện pháp khắc phục phù hợp.
-5. Đưa nguyên tắc Privacy by Design vào thiết kế sản phẩm, quy trình vận hành và đánh giá tác động quyền riêng tư.
+1. Explain what constitutes a data leak, a data security incident, and a privacy violation; identify cases where they overlap or differ.
+2. Spot common pathways through which personal data is exposed or used beyond expectations, including through vendors and analytics systems.
+3. Trace risks across the data lifecycle: collection, storage, use, sharing, retention, and deletion.
+4. Perform a preliminary assessment of impact on individuals; select initial response steps and appropriate remediation measures.
+5. Embed Privacy by Design principles into product design, operational procedures, and privacy impact assessments.
 
-## 2. Ba khái niệm cần phân biệt
+## 2. Three Concepts to Distinguish
 
-### 2.1. Dữ liệu cá nhân và khả năng nhận diện
+### 2.1. Personal Data and Identifiability
 
-**Dữ liệu cá nhân** là thông tin liên quan đến một người đã được xác định hoặc có thể xác định, trực tiếp hay gián tiếp, tùy định nghĩa của pháp luật áp dụng. Ví dụ gồm tên, email, số điện thoại, mã tài khoản, địa chỉ IP, vị trí, lịch sử mua hàng, hồ sơ sức khỏe và các tập dữ liệu có thể kết hợp để nhận diện một người.
+**Personal data** is information relating to an identified or identifiable individual, directly or indirectly, depending on the definition in applicable law. Examples include name, email, phone number, account ID, IP address, location, purchase history, health records, and datasets that can be combined to identify a person.
 
-Không nên cho rằng dữ liệu đã an toàn chỉ vì tên đã bị bỏ đi:
+Do not assume data is safe merely because names have been removed:
 
-- **Dữ liệu định danh trực tiếp:** tên kèm số điện thoại, số giấy tờ, email cá nhân.
-- **Dữ liệu có thể liên kết:** mã người dùng, cookie ID, device ID, vị trí hoặc chuỗi giao dịch; có thể nhận diện gián tiếp khi kết hợp nguồn khác.
-- **Dữ liệu được giả danh (pseudonymized):** định danh được thay bằng mã, nhưng vẫn có thể liên kết trở lại qua bảng ánh xạ hoặc dữ liệu bổ sung; nhìn chung vẫn cần được bảo vệ như dữ liệu cá nhân.
-- **Dữ liệu được ẩn danh thực sự (anonymized):** việc nhận diện lại đã được ngăn chặn một cách hiệu quả, có xét đến phương tiện và bối cảnh thực tế; chỉ xóa cột tên hoặc băm email chưa đủ để khẳng định ẩn danh.
+- **Direct identifiers:** name combined with phone number, ID document number, or personal email.
+- **Linkable data:** user ID, cookie ID, device ID, location, or transaction sequences; can indirectly identify someone when combined with other sources.
+- **Pseudonymized data:** identifiers are replaced with codes, yet can still be linked back via a mapping table or auxiliary data; generally still requires protection as personal data.
+- **Truly anonymized data:** re-identification has been effectively prevented, considering realistic means and context; simply deleting a name column or hashing emails is not enough to claim anonymization.
 
-**Nguyên tắc:** Đánh giá khả năng nhận diện trong toàn bộ bối cảnh truy cập, liên kết và suy luận, không chỉ trong một bảng dữ liệu đứng riêng.
+**Principle:** Assess identifiability within the full context of access, linkage, and inference, not only within an isolated data table.
 
-### 2.2. Rò rỉ dữ liệu
+### 2.2. Data Leak
 
-**Rò rỉ dữ liệu (data leak, data exposure)** là việc dữ liệu bị tiết lộ, phát tán hoặc trở nên truy cập được ngoài phạm vi dự kiến hoặc được phép. Điều này có thể xảy ra do tấn công, cấu hình sai, gửi nhầm, đăng công khai, quyền truy cập quá rộng hoặc hành vi của người nội bộ.
+**A data leak (data exposure)** occurs when data is disclosed, disseminated, or made accessible beyond its intended or authorized scope. This can happen due to attacks, misconfigurations, misdirected sends, public postings, overly broad permissions, or insider actions.
 
-Rò rỉ thường liên quan đến **tính bí mật (confidentiality)**. Khái niệm **sự cố/vi phạm an ninh dữ liệu (data security incident/breach)** có thể rộng hơn, bao gồm cả truy cập trái phép, sửa đổi, mất mát hoặc phá hủy dữ liệu, tùy định nghĩa đang sử dụng. Không phải sự cố nào cũng chứng minh được dữ liệu đã bị bên ngoài tải về; cần phân biệt rõ **có khả năng bị truy cập**, **đã bị truy cập** và **đã được xác nhận bị trích xuất**.
+Leaks typically relate to **confidentiality**. The concept of a **data security incident/breach** can be broader, encompassing unauthorized access, modification, loss, or destruction of data, depending on the definition used. Not every incident proves data was downloaded by outsiders; you must clearly distinguish **potentially accessible**, **accessed**, and **confirmed exfiltrated**.
 
-Ví dụ: Một tệp danh sách khách hàng được đưa lên đường dẫn công khai; nhân viên gửi báo cáo chứa số điện thoại cho nhầm người; API trả về hóa đơn của tài khoản khác vì thiếu kiểm tra quyền sở hữu.
+Examples: A customer list file is uploaded to a public URL; an employee sends a report containing phone numbers to the wrong recipient; an API returns another account's invoices due to missing ownership checks.
 
-### 2.3. Xâm phạm quyền riêng tư
+### 2.3. Privacy Violation
 
-**Xâm phạm quyền riêng tư (privacy violation)** là việc xử lý dữ liệu cá nhân không phù hợp với mục đích, cơ sở cho phép, thông tin đã công bố, quyền và kỳ vọng hợp lý của người liên quan hoặc quy định áp dụng. “Xử lý” bao gồm thu thập, phân tích, sử dụng, liên kết, chia sẻ, lưu giữ và xóa.
+**A privacy violation** is the processing of personal data incompatible with its purpose, lawful basis, disclosed notices, individuals' rights and reasonable expectations, or applicable regulations. "Processing" includes collecting, analyzing, using, linking, sharing, retaining, and deleting.
 
-Xâm phạm quyền riêng tư **không đòi hỏi dữ liệu phải bị lộ ra công chúng**. Ví dụ: ứng dụng thời tiết yêu cầu lịch sử liên lạc dù không cần cho chức năng chính; doanh nghiệp dùng dữ liệu giao hàng để xây dựng hồ sơ quảng cáo ngoài phạm vi đã thông báo; dữ liệu đã hết mục đích vẫn được giữ vô thời hạn.
+A privacy violation **does not require data to be exposed to the public**. For example: a weather app requests contact history even though it is unnecessary for its core function; a business uses delivery data to build advertising profiles outside the disclosed scope; data whose purpose has ended is kept indefinitely.
 
-Một biện pháp bảo mật kỹ thuật tốt không tự chứng minh rằng hoạt động xử lý là phù hợp về quyền riêng tư. Dữ liệu được mã hóa nhưng thu thập không cần thiết vẫn tạo rủi ro; dữ liệu được giữ kín trong nội bộ nhưng sử dụng sai mục đích vẫn có thể xâm phạm quyền của người liên quan.
+Strong technical security controls do not by themselves prove that a processing activity is appropriate for privacy. Encrypted data that is unnecessarily collected still creates risk; data kept confidential internally yet used outside its purpose can still violate the rights of the individuals concerned.
 
-### 2.4. So sánh qua các tình huống
+### 2.4. Comparison Across Scenarios
 
-| Tình huống | Góc độ bảo mật dữ liệu | Góc độ quyền riêng tư |
+| Scenario | Data Security Perspective | Privacy Perspective |
 | --- | --- | --- |
-| Kho lưu trữ sao kê đặt chế độ công khai do cấu hình sai | Có nguy cơ rò rỉ dữ liệu; cần xác minh truy cập thực tế | Có nguy cơ gây hại vì thông tin tài chính vượt khỏi phạm vi được phép |
-| Nhân viên có quyền xem hồ sơ nhưng dùng hồ sơ đó để theo dõi người quen | Có thể là lạm dụng quyền nội bộ, vi phạm kiểm soát truy cập theo mục đích | Xâm phạm rõ ràng việc sử dụng thông tin đúng mục đích |
-| Ứng dụng bắt buộc cung cấp vị trí chính xác để đọc tin tức | Không nhất thiết có sự cố bảo mật | Có thể vi phạm nguyên tắc tối thiểu hóa và tính tương xứng |
-| Nhà cung cấp phân tích nhận email khách hàng qua SDK mà sản phẩm không công bố phù hợp | Dữ liệu có thể được truyền qua kết nối mã hóa và không có tấn công | Vẫn có nguy cơ chia sẻ trái mục đích hoặc thiếu minh bạch/cơ sở xử lý |
-| Máy tính chứa dữ liệu được mã hóa bị thất lạc, khóa được bảo vệ riêng | Sự cố mất thiết bị; mức phơi lộ tùy cơ chế mã hóa và tình trạng khóa | Cần đánh giá rủi ro thực tế, không mặc định mọi dữ liệu đã bị đọc |
-| Email thông báo gửi đến nhiều khách hàng ở trường “To” thay cho “Bcc” | Địa chỉ email của các người nhận bị lộ cho nhau | Đồng thời có nguy cơ xâm phạm quyền riêng tư |
+| Statement storage bucket set to public due to misconfiguration | Risk of data leak; must verify actual access | Risk of harm because financial data goes beyond authorized scope |
+| Employee authorized to view profiles uses them to track acquaintances | Potential insider privilege abuse, violation of purpose-based access control | Clear violation of using information for an appropriate purpose |
+| App requires precise location to read news articles | Not necessarily a security incident | May violate data minimization and proportionality principles |
+| Analytics vendor receives customer emails via an SDK without appropriate product disclosure | Data may travel over encrypted connections with no attack | Still poses risk of out-of-purpose sharing or lack of transparency/processing basis |
+| Laptop containing encrypted data is lost, with keys protected separately | Device loss incident; exposure level depends on encryption and key status | Assess actual risk rather than assuming all data was read |
+| Notification email sent to multiple customers in the "To" field instead of "Bcc" | Recipients' email addresses exposed to one another | Simultaneously poses a privacy violation risk |
 
-**Cách ghi nhận đúng:** Có thể một sự kiện thuộc cả hai nhóm, chỉ một nhóm, hoặc mới là tín hiệu nghi ngờ. Không gán nhãn “đã rò rỉ” khi bằng chứng mới xác nhận “đã công khai trong một khoảng thời gian”.
+**Accurate recording:** An event may belong to both categories, only one category, or be only a suspected signal. Do not label an event "confirmed leaked" when evidence only confirms "publicly accessible for a period of time."
 
-## 3. Dữ liệu bị lộ hoặc bị sử dụng sai như thế nào?
+## 3. How Is Data Exposed or Misused?
 
-### 3.1. Điểm rò rỉ thường gặp
+### 3.1. Common Exposure Pathways
 
-| Đường đi | Biểu hiện thực tế | Kiểm soát quan trọng |
+| Pathway | Practical Manifestation | Key Controls |
 | --- | --- | --- |
-| API và ứng dụng | API trả bản ghi theo ID nhưng không kiểm tra người gọi có quyền xem bản ghi đó | Kiểm tra ủy quyền theo từng đối tượng, kiểm thử truy cập chéo tài khoản |
-| Cấu hình hạ tầng | Bucket, bản sao lưu, dashboard, cơ sở dữ liệu thử nghiệm được truy cập từ Internet | Mặc định đóng, kiểm tra cấu hình, phân vùng mạng và quyền tối thiểu |
-| Nhật ký và quan sát hệ thống | Token, thông tin định danh, nội dung biểu mẫu xuất hiện trong log, trace hoặc công cụ theo dõi lỗi | Chỉ ghi trường cần thiết, che dữ liệu, phân quyền và đặt hạn lưu giữ |
-| Chia sẻ thủ công | Gửi nhầm email, tệp mở quyền “bất kỳ ai có liên kết”, đính kèm sai danh sách | Xác nhận người nhận, chia sẻ có thời hạn, phân quyền đúng mục đích |
-| Tài khoản và quyền nội bộ | Nhân viên cũ còn quyền, tài khoản dịch vụ quá rộng, dùng chung mật khẩu | Quản lý vòng đời quyền, MFA, rà soát truy cập và nhật ký kiểm toán |
-| Bên thứ ba | SDK, nền tảng hỗ trợ, nhà cung cấp vận chuyển hoặc AI nhận dữ liệu vượt nhu cầu | Kiểm kê bên nhận, hợp đồng và đánh giá nhà cung cấp, kiểm soát trường dữ liệu |
-| Môi trường phát triển | Đưa dữ liệu thật vào test, chụp màn hình có thông tin cá nhân, đưa secret vào kho mã nguồn | Dữ liệu thử tổng hợp, tách môi trường, rà quét secret và hạn chế xuất dữ liệu |
-| Bản sao và dữ liệu tồn đọng | Tệp export, cache và bản sao lưu giữ lâu hơn dữ liệu gốc | Kiểm kê bản sao, chính sách lưu giữ và xóa có khả năng kiểm chứng |
+| APIs and applications | API returns records by ID without checking whether the caller has permission to view them | Object-level authorization checks, cross-account access testing |
+| Infrastructure configuration | Buckets, backups, dashboards, or test databases reachable from the Internet | Closed by default, configuration audits, network segmentation, least privilege |
+| Logs and observability | Tokens, identifiers, or form contents appear in logs, traces, or error trackers | Log only needed fields, mask data, restrict permissions, set retention limits |
+| Manual sharing | Misdirected emails, files set to "anyone with the link," wrong list attached | Recipient confirmation, time-limited sharing, purpose-aligned permissions |
+| Internal accounts and permissions | Former staff retain access, overly broad service accounts, shared passwords | Access lifecycle management, MFA, access reviews, audit logs |
+| Third parties | SDKs, support platforms, shipping providers, or AI tools receive excessive data | Recipient inventory, vendor contracts and reviews, field-level controls |
+| Development environments | Production data used in testing, screenshots containing personal info, secrets committed to repos | Synthetic test data, environment separation, secret scanning, export limits |
+| Copies and residual data | Export files, caches, and backups retained longer than source data | Copy inventory, verifiable retention and deletion policies |
 
-Lỗ hổng ở đây không chỉ là “mở cửa cho người lạ”. Quyền nội bộ hợp lệ có thể bị dùng sai; nhà cung cấp có thể được cấp dữ liệu quá rộng; dữ liệu đã chia sẻ có thể tiếp tục tồn tại ở nhiều bản sao. Do đó, kiểm soát kỹ thuật phải gắn với **mục đích sử dụng** và **trách nhiệm quản lý dữ liệu**.
+The vulnerability here is not only "leaving the door open to strangers." Valid internal permissions can be misused; vendors can be granted overly broad data; shared data can persist across many copies. Therefore, technical controls must be tied to **intended purpose** and **data stewardship accountability**.
 
-### 3.2. Rủi ro suy luận và tái nhận diện
+### 3.2. Inference and Re-Identification Risks
 
-Một tập dữ liệu không chứa tên vẫn có thể bộc lộ thông tin riêng tư khi:
+A dataset without names can still reveal private information when:
 
-1. Kết hợp vị trí và thời gian để suy ra nơi ở hoặc nơi làm việc.
-2. Liên kết cookie ID, mã khách hàng và lịch sử mua hàng để dựng hồ sơ hành vi.
-3. Cho phép truy vấn số liệu theo các nhóm quá nhỏ, khiến thông tin về một người có thể bị suy ra.
-4. Công bố tập “ẩn danh” mà vẫn còn khóa liên kết hoặc thuộc tính hiếm.
+1. Combining location and timestamps to infer home or workplace.
+2. Linking cookie IDs, customer IDs, and purchase history to build behavioral profiles.
+3. Allowing metric queries over overly small groups, enabling inference about a single person.
+4. Publishing an "anonymized" dataset that still retains linkage keys or rare attributes.
 
-Ví dụ, báo cáo “mức chi tiêu trung bình của nhóm chỉ có một nhân viên trong phòng ban” trên thực tế có thể tiết lộ chi tiêu của chính người đó. Cần xem cả **rủi ro từ truy vấn, kết hợp và suy luận**, không chỉ nội dung từng ô dữ liệu.
+For example, a report showing "average spending for a group containing only one employee in a department" can in practice reveal that individual's spending. You must evaluate **risks from queries, linkage, and inference**, not merely the content of individual table cells.
 
-## 4. Bảo vệ quyền riêng tư theo vòng đời dữ liệu
+## 4. Protecting Privacy Across the Data Lifecycle
 
-Rủi ro xuất hiện từ trước khi dữ liệu được thu thập và kéo dài sau khi tính năng ngừng hoạt động. Mỗi giai đoạn cần có quyết định cụ thể.
+Risks arise before data is collected and persist after a feature is retired. Every stage requires specific decisions.
 
-| Giai đoạn | Câu hỏi cần trả lời | Biện pháp điển hình |
+| Stage | Questions to Answer | Typical Measures |
 | --- | --- | --- |
-| **Xác định mục đích** | Tại sao cần dữ liệu? Có mục đích rõ ràng, hợp lệ và được truyền đạt phù hợp không? | Lập bản đồ mục đích → trường dữ liệu → nghiệp vụ; xác định trách nhiệm và cơ sở xử lý phù hợp |
-| **Thu thập** | Có thật sự cần từng trường không? Người dùng có được biết và có quyền lựa chọn phù hợp không? | Tối thiểu hóa; dùng độ chính xác thấp hơn; thông báo dễ hiểu; thiết kế lựa chọn phù hợp |
-| **Lưu trữ** | Ai được truy cập? Dữ liệu và khóa mã hóa nằm ở đâu? | Phân loại, mã hóa phù hợp, quản lý khóa, quyền tối thiểu, phân vùng hệ thống |
-| **Sử dụng và phân tích** | Việc sử dụng có nằm trong mục đích ban đầu? Có suy luận ra thông tin nhạy cảm không? | Giới hạn truy vấn, kiểm toán truy cập, dùng dữ liệu tổng hợp, đánh giá mục đích mới |
-| **Chia sẻ** | Chia sẻ cho ai, để làm gì, những trường nào, trong bao lâu? | Kiểm tra bên nhận, giới hạn trường, thỏa thuận xử lý, kiểm soát chuyển tiếp và thu hồi |
-| **Lưu giữ** | Khi nào không còn cần thiết? Có nghĩa vụ lưu giữ cụ thể không? | Lịch lưu giữ theo loại dữ liệu/mục đích; tự động rà soát, xóa hoặc ẩn danh khi phù hợp |
-| **Xóa và kết thúc xử lý** | Bản sao, log, cache, nhà cung cấp, bản sao lưu được xử lý ra sao? | Quy trình xóa có thể kiểm chứng, yêu cầu xóa ở bên nhận, kiểm soát chu kỳ backup và khôi phục |
+| **Define purpose** | Why is the data needed? Is there a clear, valid purpose communicated appropriately? | Map purpose → data fields → business process; assign accountability and appropriate processing basis |
+| **Collection** | Is every field genuinely needed? Are users informed and given appropriate choices? | Minimization; lower precision; plain notices; appropriate choice design |
+| **Storage** | Who has access? Where do data and encryption keys reside? | Classification, appropriate encryption, key management, least privilege, system segmentation |
+| **Use and analysis** | Does usage stay within the original purpose? Is sensitive info being inferred? | Query limits, access audits, aggregated data usage, assessment of new purposes |
+| **Sharing** | Shared with whom, for what purpose, which fields, for how long? | Recipient checks, field limits, processing agreements, onward-transfer and revocation controls |
+| **Retention** | When is it no longer needed? Are there specific retention obligations? | Retention schedule by data type/purpose; automated review, deletion, or anonymization where appropriate |
+| **Deletion and end of processing** | How are copies, logs, caches, vendors, and backups handled? | Verifiable deletion workflow, vendor deletion requests, backup cycle and restore controls |
 
-Hai nguyên tắc thường xuyên bị bỏ sót:
+Two frequently overlooked principles:
 
-- **Thu thập ít từ đầu giúp giảm thiệt hại về sau.** Mã hóa không loại bỏ rủi ro từ việc lưu dữ liệu không cần thiết.
-- **Xóa phải tính đến toàn bộ hệ sinh thái.** Xóa một dòng trong cơ sở dữ liệu chính không tự xóa tệp export, bản sao ở nhà cung cấp, cache và backup. Với backup không cho phép xóa tức thì từng bản ghi, cần có thời hạn loại bỏ, kiểm soát truy cập và cách áp dụng lại yêu cầu xóa sau khôi phục, phù hợp nghĩa vụ liên quan.
+- **Collecting less upfront reduces downstream harm.** Encryption does not eliminate risks from storing unnecessary data.
+- **Deletion must account for the entire ecosystem.** Deleting a row in the primary database does not automatically remove export files, vendor copies, caches, and backups. For backups where immediate per-record deletion is unsupported, establish expiration periods, access controls, and a method to reapply deletion requests upon restoration, aligned with applicable obligations.
 
-### 4.1. Luồng ra quyết định trước khi thêm một trường dữ liệu
+### 4.1. Decision Flow Before Adding a Data Field
 
 ~~~mermaid
 flowchart TD
-    A[Đề xuất thu thập một trường mới] --> B{Có mục đích cụ thể và phù hợp?}
-    B -- Không --> X[Không thu thập]
-    B -- Có --> C{Có cách ít xâm lấn hơn?}
-    C -- Có --> D[Chọn dữ liệu ít hơn hoặc tổng hợp]
-    C -- Không --> E[Xác định cơ sở xử lý và thông báo]
+    A[Proposal to collect a new field] --> B{Specific and appropriate purpose?}
+    B -- No --> X[Do not collect]
+    B -- Yes --> C{Less intrusive option available?}
+    C -- Yes --> D[Choose less data or aggregated data]
+    C -- No --> E[Define processing basis and notice]
     D --> E
-    E --> F[Giới hạn người truy cập và bên nhận]
-    F --> G[Đặt thời hạn lưu giữ và cơ chế xóa]
-    G --> H[Đánh giá rủi ro, kiểm thử, triển khai]
+    E --> F[Restrict authorized users and recipients]
+    F --> G[Set retention limit and deletion mechanism]
+    G --> H[Assess risk, test, deploy]
 ~~~
 
-Sơ đồ trên là một quy trình thiết kế tham khảo. Quyết định cụ thể vẫn phải xét mục đích, loại dữ liệu, người liên quan, pháp luật áp dụng và chính sách của tổ chức.
+The diagram above is a reference design workflow. Specific decisions must still consider purpose, data category, individuals concerned, applicable law, and organizational policy.
 
-## 5. Nhận diện và đánh giá mức độ nghiêm trọng của sự cố
+## 5. Identifying and Assessing Incident Severity
 
-Một cảnh báo “tệp có thể truy cập công khai” chưa trả lời được tất cả các câu hỏi quan trọng. Khi tiếp nhận tín hiệu, nhóm phụ trách cần phân biệt **bằng chứng**, **khả năng** và **giả định**.
+An alert stating "file may be publicly accessible" does not yet answer all critical questions. When receiving a signal, the responsible team must distinguish **evidence**, **possibility**, and **assumptions**.
 
-### 5.1. Xác lập sự thật tối thiểu
+### 5.1. Establishing Minimum Facts
 
-- **Dữ liệu gì?** Danh sách trường, độ nhạy cảm, định danh trực tiếp/gián tiếp; có token, mật khẩu hay thông tin tài chính, sức khỏe không?
-- **Ai bị ảnh hưởng?** Số lượng hồ sơ, số người ước tính, có trẻ em hoặc nhóm dễ bị tổn thương không?
-- **Sự kiện diễn ra khi nào và bao lâu?** Thời điểm bắt đầu khả dĩ, phát hiện, chặn truy cập; độ tin cậy của mốc thời gian.
-- **Ai có thể truy cập?** Công khai trên Internet, chỉ một người nhận nhầm, một nhà cung cấp đã định danh hay một nhân viên có quyền?
-- **Có bằng chứng truy cập hoặc sao chép không?** Access log, audit log, xác nhận của người nhận, dấu vết download; đồng thời ghi nhận giới hạn của log.
-- **Có thể giảm thiểu tác hại không?** Thu hồi link, vô hiệu hóa token, yêu cầu xóa, đổi khóa, bảo vệ tài khoản liên quan.
-- **Người liên quan có nguy cơ gì?** Mạo danh, lừa đảo, phân biệt đối xử, mất an toàn cá nhân, tổn thất tài chính, tổn hại danh tiếng.
+- **What data?** List of fields, sensitivity, direct/indirect identifiers; are tokens, passwords, financial, or health data involved?
+- **Who is affected?** Number of records, estimated individuals, are children or vulnerable groups involved?
+- **When and for how long did the event occur?** Possible start time, detection time, access block time; reliability of timeline timestamps.
+- **Who could access it?** Public on the Internet, a single misdirected recipient, an identified vendor, or an authorized employee?
+- **Is there evidence of access or copying?** Access logs, audit logs, recipient confirmation, download traces; also document log limitations.
+- **Can harm be mitigated?** Revoke links, invalidate tokens, request deletion, rotate keys, protect affected accounts.
+- **What risks do the individuals face?** Impersonation, fraud, discrimination, personal safety loss, financial loss, reputational harm.
 
-### 5.2. Ma trận đánh giá sơ bộ
+### 5.2. Preliminary Assessment Matrix
 
-| Nhân tố | Mức rủi ro thường thấp hơn | Mức rủi ro thường cao hơn |
+| Factor | Typically Lower Risk | Typically Higher Risk |
 | --- | --- | --- |
-| Loại dữ liệu | Thông tin ít nhạy cảm, khó liên hệ đến cá nhân | Dữ liệu tài chính, sức khỏe, định danh nhạy cảm, thông tin đăng nhập |
-| Khả năng nhận diện | Dữ liệu tổng hợp đủ lớn, khó suy ra cá nhân | Có định danh trực tiếp hoặc có thể liên kết dễ dàng |
-| Phạm vi tiếp cận | Một bên nhận xác định và có thể xác minh đã xóa | Công khai, nhiều bản sao hoặc không kiểm soát được người nhận |
-| Bằng chứng phơi lộ | Không có dấu vết truy cập, có kiểm soát hữu hiệu | Có xác nhận truy cập, download, lạm dụng hoặc khai thác |
-| Quy mô và hoàn cảnh | Ít người, ít tác động trong bối cảnh sử dụng | Nhiều người, người dễ tổn thương, nguy cơ ảnh hưởng nghiêm trọng |
-| Khả năng khắc phục | Có thể thu hồi quyền, xoay vòng bí mật kịp thời | Dữ liệu không thể thu hồi, được phát tán rộng hoặc có khả năng tái sử dụng |
+| Data category | Low-sensitivity info, hard to link to an individual | Financial, health, sensitive identifiers, credentials |
+| Identifiability | Sufficiently large aggregated data, hard to infer individuals | Direct identifiers or easily linkable data |
+| Reach / Exposure scope | Single identified recipient with verifiable deletion | Public, multiple copies, or uncontrolled recipients |
+| Evidence of exposure | No access traces, effective controls in place | Confirmed access, download, abuse, or exploitation |
+| Scale and context | Few individuals, low impact in context | Many individuals, vulnerable groups, risk of severe impact |
+| Remediability | Permissions can be revoked, secrets rotated promptly | Irrevocable data, widely disseminated, or reusable |
 
-Đây là **khung định tính để ưu tiên ứng phó**, không phải công thức tự động kết luận nghĩa vụ thông báo. Không được đánh đồng “chưa thấy lượt tải trong log” với “chắc chắn không ai đã truy cập”: log có thể thiếu, bị giới hạn thời gian lưu hoặc không ghi đủ sự kiện.
+This is a **qualitative framework for prioritizing response**, not an automatic formula for determining notification obligations. Do not equate "no downloads seen in logs" with "definitely no one accessed it": logs may be incomplete, retention-limited, or miss relevant events.
 
-## 6. Ứng phó khi phát hiện rò rỉ hoặc xâm phạm quyền riêng tư
+## 6. Responding When a Leak or Privacy Violation Is Detected
 
-Phản ứng phải vừa làm giảm tổn hại, vừa bảo toàn sự thật để đánh giá và khắc phục.
+The response must both reduce harm and preserve facts for assessment and remediation.
 
-1. **Tiếp nhận và mở hồ sơ sự cố.** Ghi nguồn phát hiện, thời điểm, hệ thống, người phụ trách, trạng thái xác minh; đưa nhóm an ninh, kỹ thuật, phụ trách quyền riêng tư/pháp chế và chủ sản phẩm vào đúng quy trình nội bộ.
-2. **Khoanh vùng và chặn nguy cơ tiếp diễn.** Ví dụ: tắt liên kết công khai, sửa cấu hình, thu hồi quyền, vô hiệu hóa token, tạm dừng luồng chuyển dữ liệu hoặc SDK đang gửi dữ liệu quá mức. Cân nhắc tác động vận hành trước khi thực hiện biện pháp gián đoạn lớn.
-3. **Giữ chứng cứ và điều tra phạm vi.** Lưu cấu hình liên quan, bản ghi kiểm toán, thời điểm thay đổi, dấu vết yêu cầu và các mốc diễn biến với quyền truy cập hạn chế. Không xóa log hoặc tự ý thay đổi chứng cứ để “dọn sạch”.
-4. **Đánh giá ảnh hưởng đến cá nhân.** Xác định loại dữ liệu, số người, thời gian, khả năng truy cập, mức độ nhạy cảm, thiệt hại có thể xảy ra và biện pháp giảm thiểu đã thực hiện. Nêu rõ điều gì đã xác nhận và điều gì còn chưa biết.
-5. **Quyết định thông báo và hỗ trợ.** Phối hợp bộ phận có trách nhiệm đánh giá việc thông báo cho cơ quan có thẩm quyền, đối tác, khách hàng và chủ thể dữ liệu theo quy định và hợp đồng áp dụng. Nội dung cần chính xác, kịp thời theo nghĩa vụ liên quan, mô tả tác động và hành động bảo vệ thực tế; tránh khẳng định tuyệt đối khi chưa đủ chứng cứ.
-6. **Khắc phục nguyên nhân gốc và ngăn tái diễn.** Sửa lỗi phân quyền/luồng dữ liệu, rà soát bản sao, cập nhật biện pháp phát hiện, bổ sung kiểm thử và người sở hữu kiểm soát. Kiểm chứng hiệu quả trước khi đóng sự cố.
+1. **Intake and open an incident record.** Log detection source, timestamp, systems, owner, and verification status; engage security, engineering, privacy/legal, and product owners under internal procedures.
+2. **Contain and block ongoing exposure.** Examples: disable public links, fix misconfigurations, revoke permissions, invalidate tokens, pause data transfer flows or an SDK sending excessive data. Weigh operational impact before taking highly disruptive actions.
+3. **Preserve evidence and investigate scope.** Retain relevant configurations, audit logs, change timestamps, request traces, and timeline milestones under restricted access. Do not delete logs or alter evidence to "clean up."
+4. **Assess impact on individuals.** Identify data categories, number of people, timeframe, likelihood of access, sensitivity, potential harm, and mitigations taken. Clearly state what is confirmed versus unknown.
+5. **Decide on notifications and support.** Coordinate with accountable teams to assess notifications to authorities, partners, customers, and data subjects under applicable laws and contracts. Communications must be accurate, timely per relevant obligations, describe impact and practical protective actions, and avoid absolute claims without sufficient evidence.
+6. **Fix root causes and prevent recurrence.** Repair authorization/data-flow bugs, audit copies, update detection controls, add tests and control owners. Verify effectiveness before closing the incident.
 
-Với hành vi xử lý sai mục đích nhưng chưa có dấu hiệu rò rỉ, quy trình vẫn cần dừng hoặc điều chỉnh cách xử lý, làm rõ cơ sở và phạm vi sử dụng, xem xét dữ liệu đã gửi đến bên thứ ba, khắc phục thông báo/thiết lập lựa chọn và đánh giá quyền của người liên quan.
+For out-of-purpose processing without signs of external leaks, the process still requires stopping or adjusting processing, clarifying basis and scope, reviewing data already sent to third parties, fixing notices/choice settings, and assessing individuals' rights.
 
-**Lưu ý về nghĩa vụ pháp lý:** Mốc thời gian báo cáo, điều kiện thông báo, định nghĩa sự cố và quyền của cá nhân có thể khác nhau theo pháp luật, loại dữ liệu, hợp đồng và khu vực. Không tự áp dụng một thời hạn chung cho mọi sự cố; cần kiểm tra quy định có hiệu lực trong bối cảnh cụ thể.
+**Note on legal obligations:** Reporting deadlines, notification thresholds, incident definitions, and individual rights vary by jurisdiction, data category, contract, and region. Do not apply a single generic deadline to all incidents; verify applicable regulations in the specific context.
 
-## 7. Privacy by Design: giảm rủi ro từ khi thiết kế
+## 7. Privacy by Design: Reducing Risk from Design Time
 
-**Privacy by Design** là đưa yêu cầu quyền riêng tư vào quyết định kiến trúc, sản phẩm và quy trình ngay từ đầu, đồng thời kiểm tra lại khi mục đích hoặc cách xử lý thay đổi. Các biện pháp cần kết hợp, không có một công cụ đơn lẻ giải quyết được toàn bộ vấn đề.
+**Privacy by Design** embeds privacy requirements into architectural, product, and process decisions from the start, and re-evaluates them when purposes or processing methods change. Measures must work together; no single tool solves the entire problem.
 
-### 7.1. Bắt đầu bằng sơ đồ luồng dữ liệu
+### 7.1. Start with a Data Flow Diagram
 
-Với mỗi tính năng, mô tả tối thiểu:
+For each feature, describe at a minimum:
 
-- Nguồn dữ liệu, loại thông tin và mục đích cụ thể.
-- Hệ thống nhận và xử lý; nhân sự/nhóm được phép truy cập.
-- Nơi lưu, bản sao phát sinh và luồng gửi sang đối tác/nhà cung cấp.
-- Cơ sở xử lý, nội dung thông báo, lựa chọn và quyền của chủ thể dữ liệu cần hỗ trợ theo quy định áp dụng.
-- Thời gian lưu giữ, phương thức xóa và cách xác minh yêu cầu đã được thực hiện.
+- Data sources, information types, and specific purposes.
+- Receiving and processing systems; personnel/teams permitted access.
+- Storage locations, generated copies, and flows sent to partners/vendors.
+- Processing basis, notice content, choices, and data subject rights to support under applicable rules.
+- Retention period, deletion method, and how request completion is verified.
 
-Ví dụ với tính năng **giao hàng**, địa chỉ nhận hàng phục vụ giao đơn; nếu nhóm phân tích muốn gửi địa chỉ chính xác sang nền tảng quảng cáo, phải có đánh giá mục đích mới. Việc có sẵn dữ liệu trong hệ thống không đồng nghĩa được phép tái sử dụng cho mọi mục tiêu.
+For example, in a **delivery** feature, the shipping address serves order fulfillment; if the analytics team wants to send exact addresses to an advertising platform, a new purpose assessment is required. Having data available in the system does not mean it may be reused for any goal.
 
-### 7.2. Giảm dữ liệu và hạn chế quyền
+### 7.2. Minimize Data and Restrict Permissions
 
-Biện pháp phòng ngừa có thể triển khai trực tiếp trong thiết kế:
+Preventive measures that can be implemented directly in design:
 
-1. Chỉ thu thập trường phục vụ chức năng đã xác định; tránh trường “để dành sau này”.
-2. Đặt cấu hình riêng tư làm mặc định phù hợp; yêu cầu lựa chọn bổ sung khi thật sự cần.
-3. Phân quyền đến mức đối tượng và hành động, không chỉ kiểm tra đã đăng nhập.
-4. Dùng dữ liệu tổng hợp hoặc đã giảm độ chính xác nếu vẫn đáp ứng nhu cầu; không coi giả danh là ẩn danh.
-5. Mã hóa phù hợp khi truyền và lưu; bảo vệ khóa, token, bản sao lưu và nhật ký.
-6. Giới hạn trường gửi cho dịch vụ bên ngoài và kiểm chứng cấu hình SDK/telemetry thực tế.
-7. Đặt cơ chế hết hạn, thu hồi, xóa và kiểm toán trước khi dữ liệu đi vào sản xuất.
+1. Collect only fields serving a defined function; avoid "keep for later" fields.
+2. Set privacy-appropriate default configurations; ask for additional choices only when genuinely needed.
+3. Authorize down to the object and action level, not merely checking login state.
+4. Use aggregated or reduced-precision data if it still meets the need; do not treat pseudonymization as anonymization.
+5. Encrypt appropriately in transit and at rest; protect keys, tokens, backups, and logs.
+6. Restrict fields sent to external services and verify actual SDK/telemetry behavior.
+7. Build expiration, revocation, deletion, and auditing mechanisms before data enters production.
 
-### 7.3. Ví dụ kỹ thuật: ghi nhận số liệu mà không thu thập thừa
+### 7.3. Technical Example: Recording Metrics Without Overcollection
 
-Giả sử nhóm sản phẩm muốn biết bao nhiêu lượt đăng ký thành công mỗi ngày. Một cách làm nhiều rủi ro là đẩy toàn bộ biểu mẫu đăng ký (họ tên, email, số điện thoại, mật khẩu hoặc mã phiên) vào sự kiện phân tích. Mục đích đo số lượt không cần các trường đó.
+Suppose the product team wants to know how many successful signups occur each day. A risky approach is pushing the entire signup form (full name, email, phone number, password, or session token) into analytics events. Counting completions does not require those fields.
 
 ~~~ts
-// Ví dụ minh họa: event chỉ chứa dữ liệu tối thiểu cho số liệu tổng hợp.
+// Illustrative example: event containing only minimal data for aggregate metrics.
 type SignupMetric = {
-  date: string; // YYYY-MM-DD theo kỳ báo cáo đã thống nhất
+  date: string; // YYYY-MM-DD per agreed reporting period
   result: "success" | "failure";
 };
 
@@ -215,92 +215,92 @@ function toSignupMetric(
   };
 }
 
-// Không truyền form đăng ký, email, số điện thoại hay access token.
-// Áp dụng giới hạn quyền xem, thời gian lưu và kiểm tra dữ liệu
-// thực tế được SDK gửi đi, kể cả các trường SDK tự bổ sung.
+// Do not pass the signup form, email, phone number, or access token.
+// Enforce view permissions, retention limits, and verify the actual data
+// sent by the SDK, including fields added automatically by the SDK.
 ~~~
 
-Ví dụ chỉ minh họa **giảm dữ liệu trong payload**; hệ thống triển khai còn phải xét metadata tự thu thập như IP, device ID, cookie và cấu hình công cụ phân tích. Nếu không cần theo dõi hành trình từng cá nhân, nên tổng hợp ở máy chủ và chỉ lưu số đếm theo ngày.
+The example only illustrates **payload data reduction**; the deployed system must still account for automatically collected metadata such as IP, device ID, cookies, and analytics tool settings. If individual journey tracking is unnecessary, aggregate on the server side and store only daily counts.
 
-### 7.4. Quyền của chủ thể dữ liệu phải có đường đi kỹ thuật
+### 7.4. Data Subject Rights Must Have a Technical Path
 
-Tùy quy định áp dụng, cá nhân có thể có quyền được thông tin, truy cập, chỉnh sửa, xóa, phản đối/hạn chế xử lý, rút lại sự đồng ý hoặc nhận/chuyển dữ liệu. Thiết kế cần trả lời:
+Depending on applicable rules, individuals may have rights to be informed, access, rectify, erase, object/restrict processing, withdraw consent, or receive/port data. The design must answer:
 
-- Cá nhân xác thực và gửi yêu cầu như thế nào?
-- Hệ thống tìm được các bản sao, bản ghi và bên nhận dữ liệu có liên quan không?
-- Ai quyết định các ngoại lệ hoặc nghĩa vụ phải giữ lại một phần dữ liệu?
-- Có theo dõi được hạn xử lý, kết quả và bằng chứng hoàn tất không?
-- Sau khi xóa hoặc rút lựa chọn, tác vụ chạy nền, backup khôi phục hay công cụ bên thứ ba có vô tình tái tạo dữ liệu không?
+- How do individuals authenticate and submit requests?
+- Can the system locate all relevant copies, records, and data recipients?
+- Who decides exceptions or obligations requiring partial data retention?
+- Are processing deadlines, outcomes, and completion evidence tracked?
+- After deletion or choice withdrawal, could background jobs, backup restores, or third-party tools accidentally recreate the data?
 
-Không nên hứa “xóa ngay mọi nơi” khi thực tế còn phụ thuộc backup, nghĩa vụ lưu giữ hay đối tác. Cần mô tả cách xử lý chính xác và thực hiện trong phạm vi nghĩa vụ áp dụng.
+Do not promise "instant deletion everywhere" when reality depends on backups, retention obligations, or partners. Describe the actual handling accurately and execute within applicable obligations.
 
-### 7.5. Khi nào cần đánh giá tác động quyền riêng tư?
+### 7.5. When Is a Privacy Impact Assessment Needed?
 
-**Đánh giá tác động quyền riêng tư (Privacy Impact Assessment – PIA; trong một số khung pháp lý là DPIA)** giúp kiểm tra mức cần thiết, tính tương xứng và rủi ro đối với cá nhân trước khi triển khai hoặc khi thay đổi đáng kể. Những tình huống đáng cân nhắc đánh giá sâu gồm theo dõi hành vi quy mô lớn, xử lý dữ liệu nhạy cảm, liên kết nhiều nguồn, tự động đưa ra quyết định ảnh hưởng đáng kể và chuyển dữ liệu cho bên thứ ba với mô hình phức tạp.
+**A Privacy Impact Assessment (PIA; in some legal frameworks, DPIA)** helps examine necessity, proportionality, and risks to individuals before launch or upon significant changes. Situations warranting deeper assessment include large-scale behavioral tracking, sensitive data processing, multi-source linkage, automated decision-making with significant effects, and complex third-party data transfers.
 
-Một bản đánh giá hữu ích nên có: mục đích; sơ đồ luồng dữ liệu; nhóm chủ thể; danh mục dữ liệu; bên nhận và địa điểm xử lý; cơ sở xử lý; đánh giá nhu cầu và phương án ít xâm lấn hơn; kịch bản gây hại; kiểm soát và rủi ro còn lại; người phê duyệt; thời điểm rà soát. PIA/DPIA không phải giấy chứng nhận rằng sản phẩm đã an toàn mãi mãi.
+A useful assessment should include: purpose; data flow diagram; subject categories; data categories; recipients and processing locations; processing basis; necessity assessment and less intrusive alternatives; harm scenarios; controls and residual risks; approver; and review schedule. A PIA/DPIA is not a certificate that a product is permanently safe.
 
-## 8. Hai tình huống thực hành
+## 8. Two Practical Scenarios
 
-### Tình huống A — Đường dẫn xuất dữ liệu khách hàng bị mở công khai
+### Scenario A — Customer Data Export Link Left Public
 
-Một hệ thống chăm sóc khách hàng tạo tệp CSV cho nhóm hỗ trợ. Nhân viên lưu tệp lên kho chia sẻ và dùng liên kết “ai có link đều xem được”. Sau vài ngày, nhóm kỹ thuật phát hiện công cụ tìm kiếm đã lập chỉ mục đường dẫn; tệp có email, số điện thoại và lịch sử yêu cầu hỗ trợ.
+A customer care system generates a CSV file for the support team. Staff save the file to a shared drive using an "anyone with the link can view" setting. After several days, engineering discovers search engines have indexed the URL; the file contains emails, phone numbers, and support ticket histories.
 
-**Nhận định:** Đây là tình huống có nguy cơ rò rỉ dữ liệu vì phạm vi truy cập vượt người nhận được phép. Đồng thời có rủi ro xâm phạm quyền riêng tư vì dữ liệu cá nhân có thể tới người ngoài. Việc được lập chỉ mục không tự chứng minh tệp đã bị bao nhiêu người tải xuống.
+**Assessment:** This is a data leak risk because access scope exceeded authorized recipients. It also poses a privacy violation risk because personal data could reach outsiders. Being indexed does not by itself prove how many people downloaded the file.
 
-**Cách xử lý hợp lý:**
+**Reasonable handling:**
 
-1. Ngay lập tức giới hạn quyền truy cập, thu hồi link và rà soát tệp hoặc bản sao tương tự.
-2. Giữ audit log, cấu hình chia sẻ, lịch sử tải nếu có và thời gian khả dĩ tệp đã công khai.
-3. Xác định các trường trong CSV, người bị ảnh hưởng, dữ liệu nhạy cảm và dấu hiệu sử dụng trái phép.
-4. Đánh giá nghĩa vụ thông báo, hỗ trợ và hành động giảm thiểu; liên hệ nhà cung cấp/công cụ tìm kiếm qua quy trình phù hợp khi cần gỡ bản sao được lập chỉ mục.
-5. Chuyển việc xuất CSV sang kho có xác thực, cấp quyền theo nhóm, liên kết có thời hạn và chính sách tự xóa; kiểm tra định kỳ các tệp export tồn đọng.
+1. Immediately restrict access permissions, revoke the link, and audit similar files or copies.
+2. Preserve audit logs, sharing settings, download history if available, and the likely public exposure window.
+3. Identify fields in the CSV, affected individuals, sensitive data, and signs of unauthorized use.
+4. Assess notification obligations, support, and mitigations; contact providers/search engines through appropriate processes where needed to remove indexed copies.
+5. Move CSV exports to authenticated storage with group-based permissions, expiring links, and auto-deletion policies; periodically audit lingering export files.
 
-**Bài học:** Mã hóa dữ liệu trong cơ sở dữ liệu gốc không bảo vệ được tệp CSV đã được xuất ra và chia sẻ công khai. Quản lý bản sao và quyền của người nhận là một phần của bảo vệ dữ liệu.
+**Lesson:** Encrypting data in the source database does not protect an exported CSV file shared publicly. Managing copies and recipient permissions is part of data protection.
 
-### Tình huống B — Không bị hack nhưng vẫn sử dụng dữ liệu sai mục đích
+### Scenario B — No Hack, Yet Data Used Outside Its Purpose
 
-Một ứng dụng thương mại điện tử yêu cầu vị trí chính xác để hiển thị ưu đãi. Vị trí được gửi tự động đến SDK phân tích của bên thứ ba, kết hợp với mã thiết bị để phân loại khách hàng. Thông báo hiện có chỉ mô tả việc dùng địa chỉ để giao hàng; tính năng xem sản phẩm vẫn chạy được nếu không có vị trí chính xác.
+An e-commerce app requests precise location to display offers. Location is automatically sent to a third-party analytics SDK and combined with device IDs to profile customers. Existing notices only describe using addresses for delivery; browsing products still works without precise location.
 
-**Nhận định:** Chưa có bằng chứng về rò rỉ do tấn công, nhưng có dấu hiệu thu thập vượt nhu cầu, thiếu minh bạch về mục đích mới và chia sẻ dữ liệu không được kiểm soát phù hợp. Kết nối HTTPS và một máy chủ không có lỗ hổng không giải quyết những vấn đề đó.
+**Assessment:** There is no evidence of an attack-driven leak, yet there are signs of overcollection, lack of transparency about a new purpose, and inadequately controlled data sharing. HTTPS connections and a vulnerability-free server do not solve those issues.
 
-**Cách xử lý hợp lý:**
+**Reasonable handling:**
 
-1. Tạm dừng luồng gửi vị trí không cần thiết và kiểm kê dữ liệu SDK đã nhận, thời gian lưu cùng mục đích xử lý.
-2. Đánh giá sự cần thiết và cơ sở xử lý; xem có thể dùng vị trí gần đúng hoặc nhập thủ công khu vực hay không.
-3. Cập nhật nội dung thông báo và cơ chế lựa chọn phù hợp; yêu cầu bên nhận xử lý dữ liệu đã gửi theo kết quả đánh giá.
-4. Thiết kế lại telemetry để mặc định không chuyển vị trí chính xác, kiểm thử gói tin thực tế và đánh giá tác động khi cần.
+1. Pause the unnecessary location-sending flow and inventory what data the SDK received, retention duration, and processing purposes.
+2. Assess necessity and processing basis; check whether approximate location or manual region entry can be used.
+3. Update notice content and appropriate choice mechanisms; instruct recipients to handle already-sent data according to the assessment outcome.
+4. Redesign telemetry so precise location is not transmitted by default, inspect actual network payloads, and conduct an impact assessment where needed.
 
-**Bài học:** Dữ liệu được bảo vệ khỏi người lạ vẫn có thể bị xử lý sai kỳ vọng của chính người đã cung cấp dữ liệu.
+**Lesson:** Data protected from strangers can still be processed contrary to the expectations of the person who provided it.
 
-## 9. Danh sách kiểm tra trước khi phát hành một tính năng
+## 9. Pre-Release Checklist for a Feature
 
-| Câu hỏi kiểm tra | Bằng chứng cần có |
+| Check Question | Required Evidence |
 | --- | --- |
-| Từng trường dữ liệu có mục đích rõ ràng và cần thiết không? | Bảng ánh xạ mục đích – trường – thời hạn |
-| Người dùng được thông tin và có lựa chọn phù hợp không? | Nội dung thông báo, luồng giao diện, hành vi khi từ chối |
-| API và tệp xuất có kiểm tra đúng quyền theo từng đối tượng không? | Kết quả kiểm thử truy cập chéo tài khoản, chính sách quyền |
-| Log, SDK, analytics và AI tích hợp có gửi dữ liệu dư thừa không? | Kiểm tra payload thực tế, cấu hình công cụ và chính sách lưu |
-| Dữ liệu sang bên thứ ba có được kiểm kê và giới hạn không? | Danh sách bên nhận, mục đích, hợp đồng/đánh giá phù hợp |
-| Có cách xử lý yêu cầu truy cập, chỉnh sửa hoặc xóa không? | Luồng nghiệp vụ, người phụ trách và kết quả kiểm thử |
-| Tệp export, cache và backup có vòng đời rõ ràng không? | Lịch hết hạn, cơ chế thu hồi và kế hoạch xử lý khi khôi phục |
-| Tính năng có rủi ro cao cần PIA/DPIA hay xem xét bổ sung không? | Biên bản đánh giá, rủi ro còn lại và quyết định xử lý |
-| Nếu phát hiện sự cố, ai tiếp nhận và phản ứng thế nào? | Quy trình ứng phó, kênh báo cáo, vai trò và diễn tập phù hợp |
+| Does each data field have a clear, necessary purpose? | Purpose – field – retention mapping table |
+| Are users informed and provided appropriate choices? | Notice copy, UI flow, behavior on opt-out/decline |
+| Do APIs and export files enforce proper object-level authorization? | Cross-account access test results, authorization policies |
+| Do logs, SDKs, analytics, and integrated AI tools send excess data? | Actual payload checks, tool configurations, retention policies |
+| Is data sent to third parties inventoried and limited? | Recipient list, purposes, appropriate contracts/assessments |
+| Is there a way to handle access, rectification, or deletion requests? | Business workflow, accountable owner, test results |
+| Do exports, caches, and backups have clear lifecycles? | Expiration schedules, revocation mechanisms, restore handling plans |
+| Does a high-risk feature require a PIA/DPIA or extra review? | Assessment record, residual risks, treatment decisions |
+| If an incident is detected, who receives it and how is it handled? | Response procedure, reporting channel, roles, and drills |
 
-Danh sách này giúp phát hiện lỗ hổng trong thiết kế và vận hành; nó cần được áp dụng cùng chính sách nội bộ và yêu cầu pháp luật thực tế.
+This checklist helps catch design and operational gaps; it must be applied alongside internal policies and actual legal requirements.
 
-## 10. Những nhầm lẫn phổ biến cần tránh
+## 10. Common Misconceptions to Avoid
 
-- **“Không bị hack tức là không có vấn đề riêng tư.”** Sai: việc thu thập hoặc tái sử dụng ngoài mục đích có thể xâm phạm quyền riêng tư mà không có tấn công.
-- **“Đã mã hóa nên không thể có rò rỉ.”** Sai: khóa bị lộ, dữ liệu giải mã ở ứng dụng hoặc tệp xuất công khai đều có thể tạo phơi lộ.
-- **“Đã thay tên bằng mã thì dữ liệu đã ẩn danh.”** Sai: mã ổn định hoặc dữ liệu phụ trợ có thể cho phép liên kết và nhận diện lại.
-- **“Tài khoản có quyền xem thì được dùng cho mọi việc.”** Sai: cần xét quyền theo vai trò, đối tượng và mục đích nghiệp vụ.
-- **“Xóa ở bảng chính là xóa xong.”** Sai: cần xét bản sao, dịch vụ bên thứ ba, log, cache, backup và nghĩa vụ lưu giữ.
-- **“Chưa thấy download trong log nghĩa là không ai xem.”** Sai: không có bằng chứng không đồng nghĩa có bằng chứng chắc chắn không truy cập.
-- **“Chỉ nhóm an ninh thông tin chịu trách nhiệm.”** Sai: quản lý sản phẩm, kỹ thuật, vận hành, mua sắm, pháp chế và đầu mối quyền riêng tư đều tham gia bảo vệ dữ liệu trong phạm vi công việc.
+- **"Not hacked means no privacy problem."** False: collection or reuse outside the stated purpose can violate privacy without an attack.
+- **"It's encrypted, so no leak is possible."** False: exposed keys, decrypted application data, or public export files can still cause exposure.
+- **"Names were replaced with codes, so the data is anonymous."** False: stable IDs or auxiliary data can enable linkage and re-identification.
+- **"Accounts with view access can use data for anything."** False: permissions must be evaluated by role, object, and business purpose.
+- **"Deleting from the main table completes deletion."** False: copies, third-party services, logs, caches, backups, and retention obligations must be considered.
+- **"No downloads in the logs means nobody viewed it."** False: absence of evidence is not conclusive proof of no access.
+- **"Only the information security team is responsible."** False: product management, engineering, operations, procurement, legal, and privacy leads all participate in protecting data within their scope of work.
 
-## Kết luận
+## Conclusion
 
-Rò rỉ dữ liệu thường là **vượt khỏi phạm vi truy cập được cho phép**; xâm phạm quyền riêng tư là vấn đề rộng hơn về **thu thập và xử lý dữ liệu có phù hợp mục đích, tính minh bạch và quyền của cá nhân hay không**. Hai vấn đề có thể xảy ra đồng thời nhưng cần được phân tích riêng để xác định đúng nguyên nhân, tác hại và trách nhiệm.
+A data leak is typically **exceeding authorized access boundaries**; a privacy violation is a broader issue of **whether data collection and processing align with purpose, transparency, and individual rights**. Both issues can occur simultaneously, yet they must be analyzed separately to correctly determine root causes, harm, and accountability.
 
-Thực hành hiệu quả bắt đầu trước khi xảy ra sự cố: xác định mục đích, thu thập ít, kiểm soát mọi đường chia sẻ, giới hạn thời gian lưu giữ, hỗ trợ quyền của chủ thể dữ liệu và đánh giá tác động khi có rủi ro đáng kể. Khi có dấu hiệu bất thường, hãy khoanh vùng, giữ chứng cứ, đánh giá ảnh hưởng đến con người và khắc phục nguyên nhân gốc; mọi kết luận và nghĩa vụ thông báo cần dựa trên bằng chứng cùng quy định áp dụng.
+Effective practice begins before an incident occurs: define purpose, collect less, control every sharing path, limit retention duration, support data subject rights, and assess impact when significant risks exist. When anomalies appear, contain, preserve evidence, assess human impact, and remediate root causes; all conclusions and notification duties must rely on evidence and applicable rules.

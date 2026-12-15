@@ -1,80 +1,80 @@
-# Kiểm tra scope tại endpoint
+# Checking Scope at the Endpoint
 
-Một client đã đăng nhập thành công và gửi access token đến API đơn hàng. Token có scope `orders.read`, nhưng client gọi `POST /api/orders/42/approve` để phê duyệt đơn hàng. Chữ ký token đúng, token chưa hết hạn và người dùng cũng đã được xác thực. API có được phép thực hiện hành động này không? **Không**, nếu endpoint yêu cầu scope `orders.approve` mà token không có. Kiểm tra scope là một phần của quyết định **authorization** dành cho **mỗi endpoint và hành động cụ thể**.
+A client successfully logs in and sends an access token to the orders API. The token carries the `orders.read` scope, yet the client calls `POST /api/orders/42/approve` to approve an order. The token signature is valid, the token is unexpired, and the user is authenticated. May the API perform this action? **No**, if the endpoint requires the `orders.approve` scope and the token lacks it. Scope checking is part of the **authorization** decision for **each specific endpoint and action**.
 
-Bài thuộc chương **Scope** của module `SECURITY_TOKEN_SECURITY_FUNDAMENTALS`. Trọng tâm là cách resource server kiểm tra scope của access token trong OAuth 2.0/OIDC, phân biệt scope được yêu cầu và scope thực sự được cấp, kết hợp issuer, audience, claims, role và quyền cấp tài nguyên; đồng thời xử lý lỗi 401/403, thu hồi, cache và nguy cơ token bị đánh cắp hoặc phát lại.
+This lesson belongs to the **Scope** chapter of the `SECURITY_TOKEN_SECURITY_FUNDAMENTALS` module. It focuses on how the resource server checks access token scopes in OAuth 2.0/OIDC, distinguishes requested scopes from actually granted scopes, and combines issuer, audience, claims, roles, and resource-level permissions; while also handling 401/403 errors, revocation, caching, and risks of stolen or replayed tokens.
 
-## 1. Scope kiểm soát điều gì tại một endpoint?
+## 1. What Does Scope Control at an Endpoint?
 
-**Scope** là một chuỗi định danh phạm vi truy cập trong OAuth 2.0. Authorization server (AS) quyết định scope nào được cấp cho client/token dựa trên yêu cầu, grant, client, người dùng hoặc chính sách hệ thống. Resource server (RS/API) dùng scope đã được xác minh để xem token có đáp ứng **điều kiện quyền ở mức API** không.
+**Scope** is an access-boundary identifier string in OAuth 2.0. The authorization server (AS) decides which scopes are granted to a client/token based on the request, grant, client, user, or system policy. The resource server (RS/API) uses verified scopes to determine whether the token meets **API-level permission requirements**.
 
-Ví dụ ứng dụng đơn hàng định nghĩa các scope riêng:
+For example, an orders application defines custom scopes:
 
-- `orders.read`: được yêu cầu thao tác đọc đơn hàng trong phạm vi chủ thể được phép.
-- `orders.write`: được yêu cầu tạo hoặc chỉnh sửa đơn hàng theo chính sách.
-- `orders.approve`: được yêu cầu thao tác phê duyệt đơn hàng.
-- `orders.delete`: được yêu cầu xóa đơn hàng khi thỏa các điều kiện nghiệp vụ bổ sung.
+- `orders.read`: permitted to request order-reading operations within the principal's allowed scope.
+- `orders.write`: permitted to request creating or editing orders per policy.
+- `orders.approve`: permitted to request order approval operations.
+- `orders.delete`: permitted to request deleting orders when additional business conditions are satisfied.
 
-Các tên trên là **quy ước của API giả định**, không phải một bộ scope chuẩn của OAuth 2.0. Một scope như `orders.read` chỉ mang ý nghĩa mà bên cấp quyền và API đã thống nhất.
+These names are **conventions of a hypothetical API**, not a standard OAuth 2.0 scope set. A scope like `orders.read` carries only the meaning agreed upon by the issuer and API.
 
-**Có scope ≠ được truy cập mọi tài nguyên.** Token có `orders.read` có thể vượt qua kiểm tra scope cho `GET /api/orders/42`, nhưng API vẫn phải kiểm tra người gọi có quyền xem **đơn hàng 42** theo tenant, owner, nhóm hoặc quan hệ ủy quyền hay không.
+**Having a scope ≠ access to every resource.** A token with `orders.read` can pass the scope check for `GET /api/orders/42`, yet the API must still verify whether the caller is allowed to view **order 42** based on tenant, owner, group, or delegated relationship.
 
-| Điều kiện | Câu hỏi | Ví dụ |
+| Condition | Question | Example |
 |---|---|---|
-| **Authentication/token validation** | Token có đáng tin, còn hạn, đúng loại và dành cho API này không? | `iss` hợp lệ, `aud = orders-api`, chữ ký đúng hoặc introspection hợp lệ. |
-| **Scope authorization** | Token đã được cấp phạm vi cần cho thao tác của endpoint chưa? | `orders.read` cho GET, `orders.approve` cho thao tác phê duyệt. |
-| **Resource-level authorization** | Chủ thể có quyền trên bản ghi/tenant/hành động cụ thể không? | Người dùng chỉ được đọc đơn hàng mình được phép xem. |
+| **Authentication/token validation** | Is the token trustworthy, unexpired, the right type, and intended for this API? | Valid `iss`, `aud = orders-api`, valid signature or valid introspection. |
+| **Scope authorization** | Was the token granted the boundary required for the endpoint's operation? | `orders.read` for GET, `orders.approve` for approval operations. |
+| **Resource-level authorization** | Does the principal have permission on the specific record/tenant/action? | User may read only orders they are authorized to view. |
 
-Ba lớp này bổ sung cho nhau. Nếu bỏ lớp token validation, kẻ tấn công có thể tự thêm scope vào JWT giả; nếu bỏ kiểm tra scope, một token chỉ được cấp quyền đọc có thể gọi chức năng ghi; nếu bỏ kiểm tra quyền cấp bản ghi, kẻ tấn công có thể truy cập dữ liệu người khác bằng ID.
+These three layers complement each other. Skipping token validation lets attackers inject scopes into forged JWTs; skipping scope checks lets read-only tokens call write functions; skipping record-level permission checks lets attackers access others' data by ID.
 
-## 2. Thiết kế ma trận scope cho API trước khi viết middleware
+## 2. Designing an API Scope Matrix Before Writing Middleware
 
-Resource server cần xác định rõ **hành động nào yêu cầu scope nào**, rồi áp dụng tại điểm thực thi phù hợp. Ví dụ:
+The resource server must clearly define **which action requires which scope**, then enforce it at the right enforcement points. Example:
 
-| Method | Endpoint | Scope yêu cầu | Kiểm tra bổ sung |
+| Method | Endpoint | Required Scope | Additional Checks |
 |---|---|---|---|
-| `GET` | `/api/orders` | `orders.read` | Chỉ trả danh sách đơn hàng trong phạm vi tenant/owner/quan hệ được phép. |
-| `GET` | `/api/orders/{id}` | `orders.read` | Kiểm tra quyền đọc đơn hàng `id`. |
-| `POST` | `/api/orders` | `orders.write` | Kiểm tra chủ thể có quyền tạo đơn trong tenant đích. |
-| `PATCH` | `/api/orders/{id}` | `orders.write` | Kiểm tra quyền sửa, trạng thái đơn và trường được phép sửa. |
-| `POST` | `/api/orders/{id}/approve` | `orders.approve` | Kiểm tra role/người phê duyệt, hạn mức và trạng thái. |
-| `DELETE` | `/api/orders/{id}` | `orders.delete` | Kiểm tra chính sách xóa, quan hệ sở hữu và điều kiện nghiệp vụ. |
+| `GET` | `/api/orders` | `orders.read` | Return only order lists within allowed tenant/owner/relationship. |
+| `GET` | `/api/orders/{id}` | `orders.read` | Check permission to read order `id`. |
+| `POST` | `/api/orders` | `orders.write` | Check principal is permitted to create orders in target tenant. |
+| `PATCH` | `/api/orders/{id}` | `orders.write` | Check edit rights, order state, and editable fields. |
+| `POST` | `/api/orders/{id}/approve` | `orders.approve` | Check approver role, monetary limits, and state. |
+| `DELETE` | `/api/orders/{id}` | `orders.delete` | Check deletion policy, ownership, and business conditions. |
 
-**Ma trận trên là chính sách minh họa.** Một hệ thống có thể tách thêm `orders.create` và `orders.update` hoặc hạn chế API phê duyệt cho client chuyên biệt. Điều cốt lõi là không gộp một scope rộng như `orders.all` vào mọi route theo thói quen nếu quyền của từng thao tác khác nhau.
+**The matrix above is an illustrative policy.** A system might further split `orders.create` and `orders.update` or restrict the approval API to specialized clients. The essential point is not placing a broad scope like `orders.all` on every route out of habit when each operation carries different rights.
 
-Lưu ý:
+Notes:
 
-1. **HTTP method quan trọng**: `GET /api/orders/{id}` và `DELETE /api/orders/{id}` phải có chính sách khác nhau dù chung đường dẫn.
-2. **Đường dẫn và method phải được chuẩn hóa nhất quán** giữa gateway, security filter, router và controller để tránh route bị bỏ qua.
-3. **Endpoint chưa khai báo chính sách** phải có hành vi mặc định an toàn, thường là từ chối truy cập (*default deny*).
-4. **Nhiều điểm thực thi** có thể cùng kiểm tra quyền: gateway cho phép qua không bảo đảm service hoặc dữ liệu phía sau luôn an toàn.
-5. **Scope ở mức API** có thể kết hợp với role, relationship, attribute và chính sách người dùng; không nên biến scope thành phương án duy nhất cho mọi luật nghiệp vụ.
+1. **HTTP method matters**: `GET /api/orders/{id}` and `DELETE /api/orders/{id}` must have different policies despite sharing a path.
+2. **Paths and methods must be normalized consistently** across gateway, security filter, router, and controller so routes are never bypassed.
+3. **Endpoints without a declared policy** must have a safe default behavior, typically denying access (*default deny*).
+4. **Multiple enforcement points** may check permissions together: passing the gateway does not guarantee downstream services or data are safe.
+5. **API-level scopes** can be combined with roles, relationships, attributes, and user policies; avoid turning scope into the sole mechanism for all business rules.
 
-## 3. Scope được yêu cầu khác scope thực sự được cấp
+## 3. Requested Scope Differs from Actually Granted Scope
 
-Quy trình OAuth 2.0 thường gồm:
+A typical OAuth 2.0 flow:
 
 ```mermaid
 sequenceDiagram
     autonumber
-    actor U as Người dùng
+    actor U as User
     participant C as OAuth Client
     participant AS as Authorization Server
     participant API as Orders API
     C->>AS: Authorization request: scope=orders.read orders.approve
-    AS->>AS: Kiểm tra client, grant, chính sách và consent khi cần
-    AS-->>C: Access token có quyền được cấp thực tế
-    C->>API: GET /api/orders với access token
-    API->>API: Xác minh token và scope đã được cấp
-    API-->>C: Cho phép nếu hợp lệ và đủ quyền trên dữ liệu
-    C->>API: POST /api/orders/42/approve với cùng token
-    API->>API: Scope cấp thực tế không có orders.approve
+    AS->>AS: Verify client, grant, policy, and consent when needed
+    AS-->>C: Access token with actually granted permissions
+    C->>API: GET /api/orders with access token
+    API->>API: Verify token and granted scopes
+    API-->>C: Allow if valid and permitted on data
+    C->>API: POST /api/orders/42/approve with same token
+    API->>API: Granted scopes lack orders.approve
     API-->>C: 403 Forbidden / insufficient_scope
 ```
 
-Client **có thể yêu cầu** `orders.read orders.approve`, nhưng AS có thể chỉ cấp `orders.read`. Với token response theo RFC 6749, trường `scope` cần được trả khi phạm vi cấp khác phạm vi client yêu cầu; nếu giống nhau, trường này có thể được lược bỏ theo chuẩn. Client không nên tự cho rằng một scope đã được cấp chỉ vì từng đưa nó vào authorization request.
+The client **may request** `orders.read orders.approve`, yet the AS might grant only `orders.read`. In the token response per RFC 6749, the `scope` field must be returned when the granted scope differs from the client's requested scope; if identical, it may be omitted per standard. Clients must not assume a scope was granted merely because they put it in the authorization request.
 
-Ví dụ phản hồi token endpoint khi AS giới hạn quyền:
+Example token endpoint response when the AS restricts permissions:
 
 ```json
 {
@@ -85,19 +85,19 @@ Ví dụ phản hồi token endpoint khi AS giới hạn quyền:
 }
 ```
 
-Access token ở đây là placeholder, không phải token hoạt động. **Resource server đánh giá quyền theo access token và thông tin kiểm chứng từ AS**, không theo giá trị `scope` do client tự khai trong request gọi API.
+The access token here is a placeholder, not an active token. **The resource server evaluates permissions based on the access token and verification info from the AS**, not a `scope` value self-declared by the client in the API call.
 
-Trong OIDC, những scope như `openid`, `profile`, `email` có tác dụng theo ngữ nghĩa xác thực và yêu cầu claims của OIDC. **`openid` không tự cấp quyền đọc một business API**. API nên quy định riêng scope của tài nguyên, ví dụ `orders.read`.
+In OIDC, scopes like `openid`, `profile`, and `email` function under OIDC authentication and claim-request semantics. **`openid` does not grant permission to read a business API.** APIs should define their own resource scopes, e.g., `orders.read`.
 
-Với OAuth 2.0 Resource Indicators (RFC 8707), client có thể chỉ rõ resource dự kiến nhận token. Phạm vi được cấp và audience cùng giúp ràng buộc token với tài nguyên, nhưng **scope và audience có vai trò khác nhau**: một bên biểu diễn quyền, bên kia xác định nơi token dự định được nhận.
+With OAuth 2.0 Resource Indicators (RFC 8707), clients can specify the target resource intended to receive the token. Granted scope and audience together bind the token to a resource, yet **scope and audience serve different roles**: one expresses permissions, the other identifies the intended recipient.
 
-## 4. Scope nằm trong access token dưới dạng nào?
+## 4. In What Form Does Scope Live Inside an Access Token?
 
-OAuth 2.0 không quy định access token phải có định dạng JWT. Bên phát hành có thể dùng JWT hoặc opaque token; resource server phải kiểm tra đúng cơ chế.
+OAuth 2.0 does not mandate that access tokens use the JWT format. Issuers may use JWT or opaque tokens; the resource server must validate using the proper mechanism.
 
-### 4.1. JWT access token
+### 4.1. JWT Access Token
 
-Payload ví dụ theo hợp đồng của API:
+Example payload per the API's contract:
 
 ```json
 {
@@ -111,7 +111,7 @@ Payload ví dụ theo hợp đồng của API:
 }
 ```
 
-Các con số thời gian chỉ minh họa một token sống 900 giây. Claim `scope` dạng **chuỗi các scope phân tách bằng dấu cách** là cách thể hiện của JWT access token profile RFC 9068. Một số nhà cung cấp có thể dùng claim `scp` với định dạng khác, chẳng hạn mảng chuỗi:
+The timestamps simply illustrate a token valid for 900 seconds. A `scope` claim formatted as a **space-separated string of scopes** is the representation of the RFC 9068 JWT access token profile. Some providers may use an `scp` claim in a different format, such as a string array:
 
 ```json
 {
@@ -119,13 +119,13 @@ Các con số thời gian chỉ minh họa một token sống 900 giây. Claim `
 }
 ```
 
-Đây là ví dụ **provider-specific**, không phải lời khẳng định mọi AS đều phải phát hành `scp`. API phải biết profile của issuer và không tùy tiện gộp các claim quyền không rõ nguồn.
+This is a **provider-specific** example, not a statement that every AS must issue `scp`. The API must know the issuer's profile and never arbitrarily merge permission claims of unknown origin.
 
-JWT có thể đọc được phần payload do cách biểu diễn Base64URL; **đọc payload chưa phải xác minh chữ ký và claims**. Phải kiểm tra thuật toán cho phép, chữ ký bằng khóa issuer tin cậy, `iss`, `aud`, `exp`, `nbf` nếu có và loại token trước khi dùng `scope`.
+A JWT's payload is readable due to Base64URL encoding; **reading the payload is not verifying signature and claims**. Allowed algorithms, signature against trusted issuer keys, `iss`, `aud`, `exp`, `nbf` if present, and token type must all be checked before using `scope`.
 
-### 4.2. Opaque access token
+### 4.2. Opaque Access Token
 
-Khi token là chuỗi opaque, API không thể tự giải mã scope. Một lựa chọn phổ biến là gọi **OAuth 2.0 Token Introspection** tới AS được cấu hình tin cậy. Ví dụ phản hồi minh họa:
+When the token is an opaque string, the API cannot decode scopes itself. A common option is calling **OAuth 2.0 Token Introspection** at an AS configured as trusted. Illustrative response:
 
 ```json
 {
@@ -139,70 +139,70 @@ Khi token là chuỗi opaque, API không thể tự giải mã scope. Một lự
 }
 ```
 
-Resource server phải xác minh nguồn introspection, kênh truyền và quyền gọi endpoint, rồi kiểm tra `active` cùng các thuộc tính cần thiết. RFC 7662 có trường `scope`, nhưng không bắt buộc mọi AS đều trả đầy đủ tất cả metadata tùy chọn. Nếu API không thể xác nhận scope cần thiết, **không được mặc định cấp quyền**.
+The resource server must verify the introspection source, transport channel, and authorization to call the endpoint, then check `active` and necessary attributes. RFC 7662 includes the `scope` field, yet does not force every AS to return all optional metadata. If the API cannot confirm the required scope, **never allow by default**.
 
-**Không gửi refresh token hoặc ID token đến resource API để thay access token.** Refresh token dành cho token endpoint của AS; ID token trong OIDC dành cho client xác nhận kết quả xác thực.
+**Never send refresh tokens or ID tokens to a resource API in place of an access token.** Refresh tokens are for the AS token endpoint; ID tokens in OIDC are for the client to confirm authentication results.
 
-## 5. Quy trình kiểm tra scope tại endpoint
+## 5. Endpoint Scope-Checking Workflow
 
-Một cách triển khai rõ ràng là chia thành hai pha: **xác minh credential** và **ra quyết định quyền**.
+A clear implementation separates into two phases: **credential verification** and **authorization decision**.
 
 ```mermaid
 flowchart TD
-    A[Request tới endpoint được bảo vệ] --> B{Có access token?}
-    B -- Không --> U[401 Unauthorized]
-    B -- Có --> C{Xác thực token bằng issuer đáng tin}
-    C -- Sai / hết hạn --> U
-    C -- Hợp lệ --> D{Đúng audience, loại token và thời gian?}
-    D -- Không --> U
-    D -- Có --> E[Đọc scopes đã được xác minh]
-    E --> F{Scope đáp ứng chính sách endpoint?}
-    F -- Không --> V[403 Forbidden / insufficient_scope]
-    F -- Có --> G{Principal có quyền trên tài nguyên cụ thể?}
-    G -- Không --> V
-    G -- Có --> H[Thực thi hành động được phép]
+    A[Request to protected endpoint] --> B{Access token present?}
+    B -- No --> U[401 Unauthorized]
+    B -- Yes --> C{Verify token with trusted issuer}
+    C -- Invalid / expired --> U
+    C -- Valid --> D{Right audience, token type, and time?}
+    D -- No --> U
+    D -- Yes --> E[Read verified scopes]
+    E --> F{Does scope satisfy endpoint policy?}
+    F -- No --> V[403 Forbidden / insufficient_scope]
+    F -- Yes --> G{Does principal have rights on specific resource?}
+    G -- No --> V
+    G -- Yes --> H[Execute permitted action]
 ```
 
-**Bước A — Đối chiếu token với trust model.** Chỉ nhận token thuộc issuer cho phép, dành cho resource server hiện tại. Một token có scope `orders.read` nhưng `aud = payments-api` phải bị từ chối tại `orders-api` ngay cả khi chữ ký đúng.
+**Step A — Check token against trust model.** Accept only tokens from permitted issuers meant for the current resource server. A token with `orders.read` scope yet `aud = payments-api` must be rejected at `orders-api` even if the signature is valid.
 
-**Bước B — Xác định chính sách endpoint.** Lấy scope yêu cầu từ cấu hình bảo mật đáng tin cậy như `orders.read` cho GET hoặc `orders.approve` cho approve. Không nhận “required scope” do client gửi trong header tùy ý.
+**Step B — Determine endpoint policy.** Read required scopes from trusted security configuration, such as `orders.read` for GET or `orders.approve` for approve. Never accept a "required scope" sent by the client in an arbitrary header.
 
-**Bước C — So khớp scope đã cấp.** Phân tích scope theo profile token đã biết, so sánh **chính xác từng scope**, và áp dụng điều kiện **tất cả** hoặc **ít nhất một** scope nếu chính sách thực sự quy định.
+**Step C — Exact scope matching.** Parse scopes per the known token profile, compare **each scope strictly**, and apply **all** or **at least one** logic where policy explicitly specifies.
 
-**Bước D — Kiểm tra quyền nghiệp vụ.** Có đủ scope mới chỉ qua cửa đầu. API còn phải kiểm tra owner, tenant, hạn mức, trạng thái đơn hàng và các điều kiện khác.
+**Step D — Check business permissions.** Having sufficient scope only clears the first gate. The API must still check owner, tenant, limits, order state, and other conditions.
 
-**Bước E — Thực thi và ghi audit an toàn.** Ghi mã lý do phù hợp như `INVALID_TOKEN`, `MISSING_SCOPE`, `CROSS_TENANT` hoặc `PERMIT`, nhưng không ghi token gốc.
+**Step E — Enforce and write safe audit logs.** Log appropriate reason codes such as `INVALID_TOKEN`, `MISSING_SCOPE`, `CROSS_TENANT`, or `PERMIT`, without logging raw tokens.
 
-## 6. So khớp scope chính xác: tránh lỗi chuỗi con
+## 6. Exact Scope Matching: Avoiding Substring Bugs
 
-Theo OAuth 2.0, scope là danh sách các giá trị có phân biệt chữ hoa/thường và được phân tách bằng dấu cách khi biểu diễn thành một chuỗi. Các scope là **giá trị nguyên tử theo hợp đồng**, không phải các đường dẫn có quan hệ phân cấp ngầm định.
+Under OAuth 2.0, scope is a case-sensitive list of values separated by spaces when represented as a string. Scopes are **atomic values per contract**, not paths with an implicit hierarchy.
 
-Ví dụ token có `orders.read-all`:
+Example token with `orders.read-all`:
 
 ```text
-Scope trong token:  "orders.read-all orders.export"
-Endpoint yêu cầu:  "orders.read"
+Scope in token:    "orders.read-all orders.export"
+Endpoint requires: "orders.read"
 
-Sai:
-  scopes.contains("orders.read")      -> true (vì khớp chuỗi con)
+Wrong:
+  scopes.contains("orders.read")      -> true (substring match)
 
-Đúng:
-  parse thành tập {"orders.read-all", "orders.export"}
-  so sánh tập có phần tử "orders.read" -> false
+Right:
+  parse into set {"orders.read-all", "orders.export"}
+  check set contains "orders.read"    -> false
 ```
 
-Không nên tự suy diễn `orders.*` đồng nghĩa toàn bộ `orders.read`, `orders.write` và `orders.approve` trừ khi chính sách API **chủ động định nghĩa** cơ chế mở rộng tương ứng và kiểm soát chặt. Tương tự, `orders.Read` không tự bằng `orders.read`.
+Do not infer that `orders.*` automatically covers `orders.read`, `orders.write`, and `orders.approve` unless API policy **explicitly defines** and strictly controls such expansion. Likewise, `orders.Read` does not equal `orders.read`.
 
-Có thể mô tả quy tắc bằng tập hợp:
+Rules can be expressed using sets:
 
-- Yêu cầu **tất cả**: `required ⊆ granted`.
-- Yêu cầu **ít nhất một**: `required ∩ granted ≠ ∅`.
+- Requires **all**: `required ⊆ granted`.
+- Requires **at least one**: `required ∩ granted ≠ ∅`.
 
-Ví dụ endpoint xuất dữ liệu cần **cả** `orders.read` và `orders.export`. Chỉ có `orders.export` thì không đủ nếu chính sách đã quy định điều kiện **AND**.
+For example, a data-export endpoint needs **both** `orders.read` and `orders.export`. Having only `orders.export` is insufficient if policy specifies an **AND** condition.
 
 ```java
-// Minh họa phần kiểm tra sau khi token đã được xác minh.
-// 'granted' là tập scope chuẩn hóa theo token profile đáng tin cậy.
+// Illustrates only the check after the token has been verified.
+// 'granted' is a scope set normalized per a trusted token profile.
 static boolean hasAllScopes(Set<String> granted, Set<String> required) {
     return granted != null && granted.containsAll(required);
 }
@@ -213,20 +213,20 @@ static boolean hasAnyScope(Set<String> granted, Set<String> alternatives) {
 }
 ```
 
-Phương thức này **chỉ kiểm tra tập scope**, không xác minh token hay quyền nghiệp vụ. Ở môi trường thật phải đảm bảo tập scope lấy từ thông tin đã xác thực, dùng giới hạn độ dài/định dạng phù hợp và chính sách rõ ràng với tập `required` rỗng. Với route nhạy cảm, không biến việc thiếu cấu hình thành “không cần scope”.
+These methods **only check scope sets**, not token validity or business permissions. In production, ensure scope sets originate from verified info, enforce sensible length/format limits, and handle empty `required` sets explicitly. For sensitive routes, never let missing configuration turn into "no scope needed."
 
-## 7. Triển khai kiểm tra scope tại route trong Spring Security
+## 7. Implementing Route-Level Scope Checks in Spring Security
 
-Trong **Spring Security OAuth2 Resource Server** dùng JWT, một `JwtAuthenticationConverter` phù hợp có thể ánh xạ scope từ claim `scope` hoặc `scp` thành `GrantedAuthority` mang tiền tố `SCOPE_`. Khi token có `scope = "orders.read orders.write"`, principal thường có các authority:
+In **Spring Security OAuth2 Resource Server** using JWTs, an appropriate `JwtAuthenticationConverter` maps scopes from the `scope` or `scp` claim into `GrantedAuthority` entries prefixed with `SCOPE_`. When a token has `scope = "orders.read orders.write"`, the principal usually receives these authorities:
 
 ```text
 SCOPE_orders.read
 SCOPE_orders.write
 ```
 
-Các authority này là **quy ước của Spring Security**, không phải tên scope gốc mà RFC OAuth 2.0 bắt buộc phải thêm tiền tố. Với ứng dụng dùng converter riêng hoặc opaque-token introspection, phải kiểm tra cách mapping của cấu hình thực tế.
+These authorities are a **Spring Security convention**, not raw OAuth 2.0 RFC scope names requiring a prefix. For apps using custom converters or opaque-token introspection, inspect the actual mapping behavior of your configuration.
 
-Ví dụ bảo vệ theo HTTP method và đường dẫn:
+Example protecting routes by HTTP method and path:
 
 ```java
 @Configuration
@@ -259,12 +259,12 @@ public class ApiSecurityConfig {
 }
 ```
 
-Đoạn cấu hình minh họa theo Spring Security 6.x và lược bỏ các `import`; ứng dụng thật cần cấu hình JWT decoder/issuer, **kiểm tra audience `orders-api`**, thuật toán tin cậy, cách xử lý CORS/CSRF và chuỗi filter phù hợp với kiến trúc. Trong ví dụ, những endpoint chưa được nêu bị chặn bởi `denyAll()`; điều này phù hợp với chính sách bảo vệ API đang minh họa, không phải cấu hình chung cho mọi ứng dụng.
+This configuration illustrates Spring Security 6.x and omits `import` statements; real applications need JWT decoder/issuer configuration, **`orders-api` audience verification**, trusted algorithms, CORS/CSRF handling, and filter chains suited to the architecture. In the example, unlisted endpoints are blocked by `denyAll()`; this fits the illustrated API protection policy rather than being a universal configuration for all apps.
 
-**Không coi `issuer-uri` là tự động đủ để xác minh audience mong muốn.** Resource server cần áp dụng validator audience theo token profile và yêu cầu của API. Có thể cấu hình một `JwtDecoder` bổ sung validator, ví dụ:
+**Do not assume `issuer-uri` alone verifies the expected audience.** The resource server must apply an audience validator per token profile and API requirements. A `JwtDecoder` can be configured with an additional validator, for example:
 
 ```java
-// Minh họa cấu hình decoder: bổ sung imports tương ứng với
+// Illustrative decoder setup: add matching imports for
 // Spring Security OAuth2 Resource Server / OAuth2 Core.
 @Bean
 JwtDecoder jwtDecoder() {
@@ -289,11 +289,11 @@ JwtDecoder jwtDecoder() {
 }
 ```
 
-Decoder trên là ví dụ về **ràng buộc issuer và audience**; còn yêu cầu kiểm tra loại token, các header, thuật toán và claims khác phải tuân theo profile và mức bảo đảm triển khai. Đường dẫn issuer và audience đều là placeholder của hệ thống giả định. Cấu hình thực tế nên lấy từ nguồn cấu hình được bảo vệ, thay vì hardcode nhiều môi trường. Phải kiểm tra khả năng tương thích của mã với phiên bản Spring Security đang dùng.
+The decoder above illustrates **issuer and audience binding**; checking token type, headers, algorithms, and other claims must follow the deployment profile and assurance level. The issuer URL and audience are placeholders for a hypothetical system. Real configurations should come from protected config sources rather than hardcoding across environments. Verify code compatibility with your Spring Security version.
 
-### Kết hợp method security với kiểm tra quyền theo đối tượng
+### Combining Method Security with Object-Level Permission Checks
 
-Dù lớp route đã yêu cầu `SCOPE_orders.read`, service vẫn cần kiểm tra phạm vi truy cập dữ liệu:
+Even when the route layer requires `SCOPE_orders.read`, the service must still verify data access scope:
 
 ```java
 @Service
@@ -318,160 +318,160 @@ public class OrderQueryService {
 }
 ```
 
-Đây là **ví dụ cơ chế bảo vệ**, với `OrderRepository`, `OrderView` và phương thức `findVisibleToSubject` do ứng dụng định nghĩa. Nếu có nhiều issuer hoặc tenant, chỉ dùng `sub` thường chưa đủ: nên ánh xạ principal theo nguồn tin cậy và ràng buộc tenant/relationship trong truy vấn. Một service cũng có thể được gọi từ background job hoặc nội bộ mà không đi qua đường HTTP; lớp method/data authorization giúp tránh phụ thuộc hoàn toàn vào middleware ở gateway.
+This is an **illustrative protection mechanism**, with `OrderRepository`, `OrderView`, and `findVisibleToSubject` defined by the application. With multiple issuers or tenants, `sub` alone is usually insufficient: map the principal from a trusted source and enforce tenant/relationship constraints in the query. A service may also be invoked by background jobs or internal callers without going through HTTP; method/data authorization prevents relying exclusively on gateway middleware.
 
-## 8. Khi nào trả 401, khi nào trả 403?
+## 8. When to Return 401 vs. 403?
 
-Với OAuth 2.0 Bearer Token, **RFC 6750** quy định cách báo lỗi thông qua `WWW-Authenticate`. Hai nhóm lỗi cần tách:
+With OAuth 2.0 Bearer Tokens, **RFC 6750** defines error reporting via `WWW-Authenticate`. Two error groups must be separated:
 
-| Trường hợp | Mã thường dùng | Giải thích |
+| Case | Typical Code | Explanation |
 |---|---|---|
-| Không có credential cho endpoint yêu cầu xác thực. | `401 Unauthorized` | Yêu cầu thiếu thông tin xác thực. |
-| Token hết hạn, giả mạo, sai issuer/audience hoặc sai loại. | `401 Unauthorized` | API không thể chấp nhận access token. |
-| Yêu cầu bearer token sai cú pháp hoặc dùng nhiều cách truyền không hợp lệ. | Có thể là `400 Bad Request` với `invalid_request` theo RFC 6750. | Sai cấu trúc request, khác trường hợp token hợp lệ nhưng thiếu quyền. |
-| Token hợp lệ nhưng thiếu scope bắt buộc. | `403 Forbidden` | Có thể trả `insufficient_scope`. |
-| Có scope nhưng không được phép trên tài nguyên cụ thể. | `403` hoặc `404` theo chính sách | Không tiết lộ sự tồn tại bản ghi nếu cần. |
+| No credential for an endpoint requiring authentication. | `401 Unauthorized` | Request lacks authentication info. |
+| Expired, forged, wrong issuer/audience, or wrong-type token. | `401 Unauthorized` | API cannot accept the access token. |
+| Malformed bearer token request or multiple invalid delivery methods. | May be `400 Bad Request` with `invalid_request` per RFC 6750. | Invalid request structure, unlike a valid token lacking rights. |
+| Valid token yet missing required scope. | `403 Forbidden` | Can return `insufficient_scope`. |
+| Has scope yet disallowed on specific resource. | `403` or `404` per policy | Avoid disclosing record existence if needed. |
 
-Ví dụ token hết hạn:
+Example expired token:
 
 ```http
 HTTP/1.1 401 Unauthorized
 WWW-Authenticate: Bearer realm="orders-api", error="invalid_token"
 ```
 
-Ví dụ token hợp lệ nhưng không có `orders.approve`:
+Example valid token lacking `orders.approve`:
 
 ```http
 HTTP/1.1 403 Forbidden
-WWW-Authenticate: Bearer realm="orders-api", error="insufficient_scope", scope="orders.approve"
+WWW-Authenticate: Bearer error="insufficient_scope", scope="orders.approve"
 ```
 
-Trường `scope` trong challenge `insufficient_scope` **có thể** giúp client biết scope cần bổ sung, nhưng API cần cân nhắc việc tiết lộ tên quyền nhạy cảm ra bên ngoài. Với yêu cầu **không có bất kỳ credential**, challenge thông thường không nên tự thêm chi tiết `invalid_token` vì chưa có token để xác minh.
+The `scope` parameter in an `insufficient_scope` challenge **can** tell the client which scope is needed, though the API should weigh exposing sensitive permission names externally. For requests with **no credentials at all**, the challenge generally should not include `invalid_token` details since no token was provided to verify.
 
-**403 không tự động có nghĩa client chỉ cần đăng nhập lại.** Nếu không đủ scope, client có thể cần xin quyền bổ sung qua luồng cấp quyền thích hợp, hoặc bị chính sách cấm dù người dùng đã đăng nhập. Client không được sửa scope trong access token hoặc tạo một claim mới để tự nâng quyền.
+**403 does not automatically mean the client only needs to log in again.** When scope is insufficient, the client may need to request additional permissions through an appropriate authorization flow, or policy may forbid it even when logged in. The client must never modify scope inside an access token or create a new claim to self-escalate.
 
-## 9. Scope và role cần được kết hợp thế nào?
+## 9. How Should Scope and Role Be Combined?
 
-Scope không nhất thiết thay thế role. Ví dụ để phê duyệt đơn hàng, chính sách của `orders-api` quy định:
+Scope does not necessarily replace roles. For example, to approve orders, `orders-api` policy states:
 
 ```text
-Có access token hợp lệ:
+Valid access token present:
   aud = orders-api
-  scope chứa orders.approve
+  scope contains orders.approve
 
-Và principal đáp ứng:
-  role ORDER_MANAGER trong tenant của đơn hàng
-  thuộc nhóm/đơn vị được giao phê duyệt
-  hạn mức cho phép >= giá trị đơn
-  trạng thái đơn hàng cho phép phê duyệt
+AND principal satisfies:
+  role ORDER_MANAGER within the order's tenant
+  belongs to the assigned approval group/unit
+  approval limit >= order amount
+  order status permits approval
 ```
 
-Trong Spring Security, điều kiện ở method có thể viết:
+In Spring Security, the method condition can be written as:
 
 ```java
 @PreAuthorize(
     "hasAuthority('SCOPE_orders.approve') and hasRole('ORDER_MANAGER')"
 )
 public void approveOrder(UUID orderId) {
-    // Còn phải kiểm tra quyền trên đơn hàng/tenant/hạn mức
-    // tại thời điểm thực thi transaction.
+    // Still must check permissions on order/tenant/limit
+    // at transaction execution time.
 }
 ```
 
-Đây là vị trí minh họa cho method authorization, **không phải một phương thức nghiệp vụ hoàn chỉnh**. Role `ORDER_MANAGER` chỉ có hiệu lực khi resource server đã ánh xạ claim role từ issuer tin cậy sang authority `ROLE_ORDER_MANAGER`; Spring Security không tự hiểu mọi trường `roles` trong JWT. Cần cả kiểm tra dữ liệu nghiệp vụ, không dừng ở annotation.
+This illustrates placement for method authorization, **not a complete business method**. Role `ORDER_MANAGER` takes effect only if the resource server maps the role claim from a trusted issuer to authority `ROLE_ORDER_MANAGER`; Spring Security does not automatically understand arbitrary `roles` fields in JWTs. Business data checks are still required, not just annotations.
 
-Một số hệ thống sử dụng scope thay cho permission ở route, một số dùng policy engine quyết định quyền phức tạp. Thiết kế nào cũng phải làm rõ nơi nhận scope đã được kiểm chứng và nơi thực thi chính sách trên tài nguyên.
+Some systems use scope instead of route permissions, while others use a policy engine for complex rights. Every design must clearly establish where verified scopes are received and where resource policies are enforced.
 
-## 10. Multi-tenant, nhiều issuer và service-to-service
+## 10. Multi-Tenant, Multi-Issuer, and Service-to-Service
 
-### Nhiều tenant
+### Multi-Tenant
 
-Một access token có `orders.read` có thể dùng để đọc đơn hàng trong **tenant A**, nhưng không được đọc tenant B. Ngay cả nếu JWT chứa `tenant_id`, API vẫn phải xác minh nguồn claim và ràng buộc tài nguyên thực tế. Không chấp nhận tenant do client tự đổi trên header làm nguồn quyền đáng tin cậy.
+An access token with `orders.read` may be used to read orders in **tenant A**, yet must not read tenant B. Even if the JWT contains `tenant_id`, the API must verify the claim's source and match against the actual resource. Never accept a client-supplied tenant header as an authoritative permission source.
 
-Ví dụ:
+Example:
 
-| Request | Scope token | Quyền dữ liệu | Kết quả |
+| Request | Token Scope | Data Permission | Outcome |
 |---|---|---|---|
-| User A đọc đơn hàng thuộc tenant A được phép xem. | `orders.read` | Có | Cho phép. |
-| User A đọc đơn hàng thuộc tenant B. | `orders.read` | Không | Từ chối theo chính sách. |
-| User A phê duyệt đơn thuộc tenant A. | Chỉ `orders.read` | Có thể có role quản lý | Từ chối do thiếu `orders.approve`. |
-| User A phê duyệt đơn thuộc tenant A. | `orders.approve` | Không có role/hạn mức | Từ chối do quyền nghiệp vụ. |
+| User A reads an order in tenant A they may view. | `orders.read` | Yes | Allow. |
+| User A reads an order in tenant B. | `orders.read` | No | Reject per policy. |
+| User A approves an order in tenant A. | Only `orders.read` | May hold manager role | Reject due to missing `orders.approve`. |
+| User A approves an order in tenant A. | `orders.approve` | Lacks role/limit | Reject due to business permissions. |
 
-### Nhiều authorization server
+### Multiple Authorization Servers
 
-Với nhiều issuer, resource server chỉ tin những issuer được **cấu hình cho phép**, mỗi issuer phải được ràng buộc với nguồn khóa hoặc introspection đúng. Hai token cùng có scope string `orders.read` **không nhất thiết** mang cùng quyền nếu issuer, audience hay hợp đồng scope khác nhau.
+With multiple issuers, the resource server trusts only **explicitly configured permitted issuers**, each bound to the right key source or introspection endpoint. Two tokens with the same scope string `orders.read` **do not necessarily** carry the same rights if issuer, audience, or scope contract differs.
 
-Không tải JWKS bất kỳ theo `iss` trong token chưa xác minh rồi tự chấp nhận scope. Đó là lỗi mở rộng trust anchor ra ngoài ý muốn.
+Never fetch arbitrary JWKS from an `iss` inside an unverified token and trust its scopes. That unintentionally expands trust anchors.
 
-### Client credentials
+### Client Credentials
 
-Trong luồng `client_credentials`, access token thường đại diện cho client/service chứ không phải người dùng tương tác. Ví dụ `inventory-worker` có scope `orders.read` để tra đơn hàng liên quan giao vận. API vẫn phải kiểm tra client có được phép gọi endpoint, audience phù hợp và điều kiện dữ liệu. Không mặc định `sub` là user hoặc áp dụng owner policy của user cho service account mà không có quy tắc ủy quyền rõ ràng.
+In `client_credentials`, an access token typically represents a client/service rather than an interactive user. For instance, `inventory-worker` holds `orders.read` to look up shipping-related orders. The API must still verify the client is allowed to call the endpoint, appropriate audience, and data conditions. Never assume `sub` is a user or apply user ownership policies to a service account without explicit delegation rules.
 
-## 11. Scope thay đổi, thu hồi token và tính cập nhật của quyền
+## 11. Scope Changes, Token Revocation, and Permission Freshness
 
-Scope của JWT access token thường phản ánh **phạm vi tại thời điểm phát hành**. Nếu quản trị viên thu hồi quyền lúc token vẫn còn hạn, resource server tự kiểm tra JWT có thể tiếp tục nhìn thấy scope cũ đến khi token hết hạn.
+A JWT access token's scope typically reflects **the boundary at issuance time**. If an administrator revokes permissions while the token remains valid, a resource server validating JWTs locally may continue seeing the old scope until expiration.
 
-Một số chiến lược vận hành:
+Operational strategies:
 
-| Cơ chế | Tác dụng | Giới hạn |
+| Mechanism | Effect | Limitation |
 |---|---|---|
-| Access token có thời hạn ngắn | Giảm thời gian token mang quyền cũ còn được dùng. | Không bảo đảm thu hồi ngay lập tức. |
-| Kiểm tra ACL/policy hiện hành | Áp dụng quyền nghiệp vụ ở thời điểm request. | Có thêm truy vấn/độ trễ, cần quản lý lỗi nguồn quyền. |
-| Opaque token và introspection | Có thể nhận trạng thái token cập nhật từ AS. | Cache introspection có thể giữ kết quả cũ. |
-| Thu hồi hoặc denylist | Vô hiệu token theo chính sách bảo mật. | Cần đồng bộ giữa AS, gateway và các API. |
-| Thu hồi/rotation refresh token | Hạn chế việc tiếp tục cấp access token mới. | Không tự vô hiệu mọi access token đã phát hành. |
+| Short-lived access tokens | Limits how long stale-permission tokens remain usable. | Does not guarantee immediate revocation. |
+| Current ACL/policy lookup | Applies current business rights at request time. | Adds query/latency; requires handling permission-source failures. |
+| Opaque tokens and introspection | Can receive updated token status from the AS. | Introspection cache may serve stale results. |
+| Revocation or denylist | Invalidates tokens per security policy. | Requires synchronization across AS, gateway, and APIs. |
+| Refresh token revocation/rotation | Restricts issuing further new access tokens. | Does not invalidate already-issued access tokens on its own. |
 
-Nếu cache kết quả introspection, TTL cần không vượt quá thời hạn token còn lại và phải phù hợp với độ trễ thu hồi chấp nhận được. Khi introspection timeout, API **không được tự đặt `active=true`** để tiếp tục phục vụ. Có dùng cache đã được xác minh còn hợp lệ hay từ chối phải theo chính sách rủi ro.
+When caching introspection results, TTL must not exceed the token's remaining lifetime and must fit acceptable revocation latency. On introspection timeout, the API **must never assume `active=true`** to keep serving. Whether to rely on a still-valid verified cache or deny must follow risk policy.
 
-Một token đã bị lấy cắp nhưng chưa hết hạn vẫn có thể được dùng khi là **Bearer token**. Scope tối thiểu giúp giảm phạm vi thiệt hại; tuy nhiên chỉ có `scope=orders.read` không ngăn kẻ tấn công đọc những dữ liệu mà token thực sự được phép đọc. Cần kết hợp TLS, bảo vệ nơi lưu token, không ghi token vào log/URL, phát hiện bất thường và **sender-constrained tokens** như DPoP hoặc mTLS khi kiến trúc phù hợp.
+A stolen yet unexpired **Bearer token** can still be used. Least-privilege scope limits blast radius; however, `scope=orders.read` alone does not prevent attackers from reading data the token is genuinely permitted to read. Combine TLS, secure token storage, excluding tokens from logs/URLs, anomaly detection, and **sender-constrained tokens** like DPoP or mTLS when architecturally appropriate.
 
-## 12. Thiết kế scope đủ nhỏ nhưng dễ vận hành
+## 12. Designing Scopes Granular Enough Yet Operable
 
-Một chiến lược đặt tên tốt cần cân bằng **nguyên tắc đặc quyền tối thiểu** với **khả năng hiểu và bảo trì**:
+A good naming strategy balances **least privilege** with **understandability and maintainability**:
 
-1. Đặt tên dễ hiểu, dựa trên tài nguyên và hành động, ví dụ `orders.read`, `orders.write`, `orders.approve`.
-2. Định nghĩa tài liệu cho từng scope: endpoint nào yêu cầu, hành động nào được cấp, các điều kiện nghiệp vụ bổ sung.
-3. Tránh scope bao quát quá rộng như `admin` cho mọi API nếu điều đó biến quyền của một tài nguyên thành quyền tài nguyên khác.
-4. Không tạo một scope cho **mỗi bản ghi đơn hàng** khi authorization cấp đối tượng có thể xử lý bằng owner/tenant/relationship; tránh số lượng scope tăng vô hạn.
-5. Tách scope của API độc lập nếu cần để tránh dùng nhầm token: token cấp cho `billing-api` không được chấp nhận tại `orders-api` chỉ vì trùng chuỗi quyền.
-6. Quản lý thay đổi chính sách: khi đổi tên hoặc bỏ scope, cập nhật authorization server, client, API, tài liệu và kiểm tra hồi quy.
-7. Ưu tiên **deny by default** với endpoint mới; tránh vô tình công khai route vì quên thêm matcher.
-8. Cân nhắc endpoint nhạy cảm yêu cầu **kết hợp điều kiện AND** (scope và role/quyền dữ liệu), không mặc nhiên cho rằng một scope cấp quyền tuyệt đối.
+1. Use clear names based on resource and action, e.g., `orders.read`, `orders.write`, `orders.approve`.
+2. Document every scope: which endpoints require it, which actions it grants, and additional business conditions.
+3. Avoid overly broad scopes like `admin` across all APIs if that turns rights on one resource into rights on another.
+4. Do not create a scope for **every individual order record** when object-level authorization can be handled via owner/tenant/relationship; avoid unbounded scope growth.
+5. Separate scopes of independent APIs when needed to prevent token misuse: a token issued for `billing-api` must not be accepted at `orders-api` just due to matching permission strings.
+6. Govern policy changes: when renaming or deprecating scopes, coordinate updates to authorization server, clients, APIs, docs, and regression tests.
+7. Prefer **deny by default** for new endpoints; avoid accidentally exposing routes by missing matchers.
+8. Consider requiring **AND conditions** (scope and role/data permission) on sensitive endpoints instead of assuming one scope grants absolute authority.
 
-Đối với API nhiều phiên bản, cần kiểm tra thay đổi route và mapping scope cùng nhau. Ví dụ tách `POST /orders/approve` sang `POST /orders/{id}/approve` không được vô tình khiến điểm mới bỏ qua kiểm tra `orders.approve`.
+For multi-version APIs, review route changes and scope mappings together. For instance, splitting `POST /orders/approve` into `POST /orders/{id}/approve` must not accidentally leave the new endpoint missing the `orders.approve` check.
 
-## 13. Kiểm thử và audit quyết định scope
+## 13. Testing and Auditing Scope Decisions
 
-Kiểm thử scope không dừng ở trường hợp “JWT có `orders.read` thì GET thành công”. Các kịch bản hữu ích:
+Testing scope does not stop at "JWT with `orders.read` makes GET succeed." Useful scenarios:
 
-| Kịch bản | Kết quả mong đợi | Lý do |
+| Scenario | Expected Outcome | Reason |
 |---|---|---|
-| GET với token có `orders.read`, đúng issuer/audience, được quyền xem bản ghi. | Cho phép. | Đủ cả token, scope và chính sách dữ liệu. |
-| POST approve với token chỉ có `orders.read`. | 403. | Thiếu `orders.approve`. |
-| Token có `orders.read-all`, endpoint yêu cầu `orders.read`. | Từ chối nếu không có chính sách tương đương rõ ràng. | Chống so khớp chuỗi con. |
-| Token có `orders.read` nhưng `aud=payments-api`. | 401. | Token không dành cho resource server này. |
-| ID token có claim `scope` giống tên scope API. | 401. | ID token không phải access token API chấp nhận. |
-| Token hợp lệ, đúng scope nhưng bản ghi tenant khác. | 403/404 theo chính sách. | Scope không thay kiểm tra quyền dữ liệu. |
-| Token có hai scope, endpoint yêu cầu cả hai nhưng chỉ có một. | 403. | Kiểm tra đúng điều kiện AND. |
-| Access token hết hạn, `scope` có đầy đủ. | 401. | Scope không cứu được credential không hợp lệ. |
-| Introspection trả `active=false`. | 401. | Không chấp nhận token bị vô hiệu. |
-| Endpoint mới chưa được định nghĩa chính sách. | Từ chối theo default deny. | Tránh bỏ sót route. |
-| `client_credentials` gọi endpoint chỉ dành cho người dùng. | Từ chối nếu chính sách yêu cầu user principal. | Phân biệt ngữ nghĩa subject/client. |
+| GET with token carrying `orders.read`, right issuer/audience, permitted to view record. | Allow. | Satisfies token, scope, and data policy. |
+| POST approve with token holding only `orders.read`. | 403. | Missing `orders.approve`. |
+| Token has `orders.read-all`, endpoint requires `orders.read`. | Reject unless explicit equivalence policy exists. | Prevent substring matching. |
+| Token has `orders.read` yet `aud=payments-api`. | 401. | Token not intended for this resource server. |
+| ID token carrying a `scope` claim matching an API scope name. | 401. | ID token is not an accepted API access token. |
+| Valid token, right scope, yet record belongs to another tenant. | 403/404 per policy. | Scope does not replace data-permission checks. |
+| Token has one of two scopes when endpoint requires both. | 403. | Properly enforces AND condition. |
+| Expired access token with full `scope`. | 401. | Scope cannot rescue an invalid credential. |
+| Introspection returns `active=false`. | 401. | Reject invalidated tokens. |
+| New endpoint with no policy defined yet. | Reject per default deny. | Avoid missed routes. |
+| `client_credentials` calls user-only endpoint. | Reject if policy requires user principal. | Distinguish subject/client semantics. |
 
-### Nên ghi gì trong audit?
+### What Should Be Logged in Audits?
 
-Đối với một quyết định, có thể ghi:
+For a decision, log:
 
-- `trace_id`/`decision_id`, thời điểm UTC, service/endpoint và HTTP method;
-- principal tham chiếu đã xác minh (issuer + subject hoặc client), audience đã xác nhận;
-- tên **scope yêu cầu** và **scope được cấp cần thiết để giải thích quyết định**, nếu chính sách dữ liệu cho phép;
-- kết quả `PERMIT`/`DENY`, mã nguyên nhân `MISSING_SCOPE`, `INVALID_TOKEN`, `CROSS_TENANT`, version của policy khi hữu ích.
+- `trace_id`/`decision_id`, UTC timestamp, service/endpoint, and HTTP method;
+- verified principal reference (issuer + subject or client), confirmed audience;
+- **required scope** names and **granted scopes needed to explain the decision**, if data policy allows;
+- `PERMIT`/`DENY` outcome, reason codes like `MISSING_SCOPE`, `INVALID_TOKEN`, `CROSS_TENANT`, and policy version when helpful.
 
-**Không ghi nguyên access token, refresh token, ID token, authorization code, header `Authorization` hoặc payload JWT không cần thiết.** Nếu cần liên kết các yêu cầu có cùng credential, dùng mã tham chiếu an toàn theo thiết kế kiểm toán, không biến log thành nguồn phát lại token.
+**Never log raw access tokens, refresh tokens, ID tokens, authorization codes, `Authorization` headers, or unnecessary JWT payloads.** If requests using the same credential need correlation, use a safe audit reference identifier per design instead of turning logs into a token-replay source.
 
-### Bài tập tình huống
+### Case Exercise
 
-Cho ma trận scope ở mục 2 và access token:
+Given the scope matrix in Section 2 and access token:
 
 ```json
 {
@@ -483,33 +483,33 @@ Cho ma trận scope ở mục 2 và access token:
 }
 ```
 
-Giả sử token còn hạn, được ký hợp lệ và người dùng thuộc tenant A. Hãy dự đoán:
+Assume the token is unexpired, validly signed, and the user belongs to tenant A. Predict:
 
-1. `GET /api/orders/100` khi đơn 100 thuộc tenant A và user có quyền đọc.
-2. `POST /api/orders` khi user được phép tạo đơn ở tenant A.
-3. `POST /api/orders/100/approve` khi user có role quản lý nhưng token thiếu `orders.approve`.
-4. `GET /api/orders/200` khi đơn 200 thuộc tenant B.
-5. Cùng token đó được gửi tới một API khác có audience `payments-api`.
+1. `GET /api/orders/100` when order 100 belongs to tenant A and user has read permission.
+2. `POST /api/orders` when user is allowed to create orders in tenant A.
+3. `POST /api/orders/100/approve` when user holds manager role yet token lacks `orders.approve`.
+4. `GET /api/orders/200` when order 200 belongs to tenant B.
+5. The same token sent to another API with audience `payments-api`.
 
-Kết quả cần phân biệt **scope thiếu**, **quyền dữ liệu thiếu** và **sai audience**; không chỉ dựa vào việc người dùng đã đăng nhập thành công.
+Results must distinguish **missing scope**, **missing data permission**, and **wrong audience**, rather than relying solely on the user having logged in successfully.
 
-## 14. Ghi nhớ
+## 14. Takeaways
 
-- **Scope của access token được kiểm tra theo từng endpoint, HTTP method và hành động**, dựa trên chính sách do resource server kiểm soát.
-- **Chỉ tin scope đã được xác minh** từ JWT access token hợp lệ hoặc introspection từ authorization server tin cậy. `scope` mà client yêu cầu không đồng nghĩa scope thực sự được cấp.
-- **Audience khác scope:** `aud` xác định API nào có quyền nhận token; scope xác định phạm vi truy cập trong ngữ cảnh đó.
-- **So khớp scope theo giá trị nguyên vẹn**, có phân biệt chữ hoa/thường; không dùng tìm chuỗi con hay tự suy diễn wildcard.
-- **401** thường dành cho credential thiếu/không hợp lệ; **403** thường dành cho token hợp lệ nhưng thiếu scope/quyền.
-- **Scope không thay role hoặc quyền cấp tài nguyên**: owner, tenant, hạn mức và trạng thái nghiệp vụ vẫn phải được kiểm tra.
-- **Vòng đời token ảnh hưởng quyền thực tế**: quyền có thể thay đổi sau phát hành, token có thể bị thu hồi hoặc bị đánh cắp. Thiết kế cần giảm quyền, bảo vệ nơi lưu và có biện pháp chống phát lại phù hợp.
+- **Access token scopes are checked per endpoint, HTTP method, and action**, based on resource-server-controlled policy.
+- **Trust only verified scopes** from valid JWT access tokens or trusted authorization server introspection. Client-requested `scope` does not equal actually granted scope.
+- **Audience differs from scope:** `aud` defines which API may accept the token; scope defines access boundaries within that context.
+- **Match scopes by intact, case-sensitive value**; never use substring searches or infer wildcards.
+- **401** usually fits missing/invalid credentials; **403** usually fits valid tokens lacking scope/permissions.
+- **Scope does not replace roles or resource-level permissions**: owner, tenant, limits, and business state must still be verified.
+- **Token lifecycle affects effective permissions**: permissions can change after issuance, and tokens can be revoked or stolen. Designs must minimize rights, protect storage, and apply appropriate anti-replay controls.
 
-### Tài liệu chuẩn tham khảo
+### Reference Standards
 
-- [RFC 6749 — The OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): định nghĩa scope, yêu cầu và phạm vi thực sự được cấp.
-- [RFC 6750 — Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750): `WWW-Authenticate`, `invalid_token` và `insufficient_scope`.
-- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): kiểm tra trạng thái/metadata của opaque token.
-- [RFC 8707 — Resource Indicators for OAuth 2.0](https://www.rfc-editor.org/rfc/rfc8707): xác định resource dự kiến nhận token.
-- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): `aud`, `scope` và cách xác minh JWT access token.
-- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700): bảo mật token, hạn chế quyền và chống replay.
-- [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html): phạm vi OIDC và vai trò ID token.
-- [Spring Security — OAuth 2.0 Resource Server JWT](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/jwt.html) và [Authorize HTTP Requests](https://docs.spring.io/spring-security/reference/servlet/authorization/authorize-http-requests.html): xử lý scope thành `GrantedAuthority` và bảo vệ route.
+- [RFC 6749 — The OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): defines scope, requested vs. actually granted boundaries.
+- [RFC 6750 — Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750): `WWW-Authenticate`, `invalid_token`, and `insufficient_scope`.
+- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): checking opaque token status/metadata.
+- [RFC 8707 — Resource Indicators for OAuth 2.0](https://www.rfc-editor.org/rfc/rfc8707): identifying intended recipient resources.
+- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): `aud`, `scope`, and validating JWT access tokens.
+- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700): token security, privilege limits, and anti-replay.
+- [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html): OIDC boundaries and ID token role.
+- [Spring Security — OAuth 2.0 Resource Server JWT](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/jwt.html) and [Authorize HTTP Requests](https://docs.spring.io/spring-security/reference/servlet/authorization/authorize-http-requests.html): mapping scopes to `GrantedAuthority` and protecting routes.

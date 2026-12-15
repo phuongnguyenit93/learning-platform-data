@@ -1,251 +1,251 @@
 # Temporary database role
 
-Một kỹ sư được cấp quyền đọc dữ liệu production để xử lý sự cố trong 30 phút. Hết thời gian, hệ thống PAM đánh dấu yêu cầu đã kết thúc, nhưng membership trong database vẫn còn. Ở một tình huống khác, password hết hạn đúng giờ nhưng kết nối đã mở tiếp tục được sử dụng.
+An engineer is granted permission to read production data to handle an incident for 30 minutes. When time expires, the PAM system marks the request closed, yet the membership inside the database remains. In another scenario, the password expires on time, yet an already-open connection continues to be used.
 
-Cả hai hệ thống đều có “thời hạn” trong hồ sơ, nhưng chưa chứng minh được đặc quyền đã kết thúc.
+Both systems had an "expiration" in the record, yet neither proved that privileges ended.
 
-Temporary database role là cách tổ chức khả năng truy cập database theo một nhiệm vụ và vòng đời hữu hạn. Điều tạm thời có thể là membership của một principal, một login được tạo cho từng yêu cầu hoặc một phiên đi qua cơ chế quản trị. Không có một từ khóa SQL chung bảo đảm mọi loại quyền và phiên đều tự biến mất sau một khoảng thời gian.
+A temporary database role is a way of structuring database access capability around a task and a finite lifecycle. What is temporary may be a principal's membership, a login created per request, or a session passing through a governance mechanism. There is no universal SQL keyword guaranteeing every type of privilege and session vanishes after a time interval.
 
-Trong Privileged Access Management (PAM), mục tiêu là làm rõ ai được thực hiện việc gì, trên dữ liệu nào, đến khi nào và thành phần nào thực thi việc kết thúc. Bài học sử dụng mô hình trung lập, ví dụ SQL cho PostgreSQL 18 và một phần minh họa về credential động của Vault.
+In Privileged Access Management (PAM), the goal is clarifying who may perform what work, on which data, until when, and which component enforces termination. This lesson uses a neutral model, SQL examples for PostgreSQL 18, and an illustrative section on Vault dynamic credentials.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt role quyền ổn định với membership hoặc login có vòng đời tạm thời.
-- Thiết kế phạm vi quyền theo nhiệm vụ trước khi đặt thời hạn.
-- Tách thời hạn phê duyệt, quyền, credential và phiên.
-- Xây dựng luồng cấp, gia hạn, thu hồi và đối chiếu quyền thực tế.
-- Nhận diện lỗi thu hồi, role mồ côi, ownership và connection pool.
-- Chứng minh quyền đã kết thúc bằng kiểm tra tại database và đường sử dụng thực tế.
+- Distinguish stable privilege roles from memberships or logins with temporary lifecycles.
+- Design task-based privilege scope before setting an expiration.
+- Separate approval, privilege, credential, and session expirations.
+- Build workflows for granting, renewing, revoking, and reconciling actual privileges.
+- Identify revocation failures, orphaned roles, ownership, and connection pools.
+- Prove privileges ended through checks at the database and real usage paths.
 
-## 2. “Role tạm thời” có thể chỉ những thiết kế nào?
+## 2. What designs can "temporary role" refer to?
 
-| Thiết kế | Phần ổn định | Phần tạm thời |
+| Design | Stable part | Temporary part |
 | --- | --- | --- |
-| Membership JIT | Role chức năng như support-reader | Quyền của login được sử dụng role đó |
-| Login theo yêu cầu | Mẫu quyền được quản trị | Principal và credential tạo riêng cho một lần sử dụng |
-| Phiên qua cổng PAM | Principal backend hoặc nhóm quyền được quản lý | Phiên và khả năng gửi yêu cầu qua cổng |
-| Credential động cho workload | Chính sách cấp credential | Credential và thường cả principal được tạo theo lease |
+| JIT membership | Functional role such as support-reader | Login's permission to use that role |
+| Per-request login | Governed privilege template | Principal and credential created for a single use |
+| Session via PAM gateway | Backend principal or managed privilege group | Session and ability to send requests via gateway |
+| Dynamic credentials for workloads | Credential issuance policy | Credential and usually principal created per lease |
 
-Các thiết kế có thể kết hợp. Ví dụ, login được tạo riêng cho một yêu cầu rồi được gán membership vào role đọc dữ liệu ổn định.
+Designs can be combined. For example, a login created specifically for one request is then assigned membership in a stable data-reading role.
 
-Tên role như temp_admin không tạo cơ chế hết hạn. Một role được đặt NOLOGIN cũng không đồng nghĩa không ai có thể sử dụng quyền của nó thông qua membership.
+A role name like temp_admin creates no expiration mechanism. A role marked NOLOGIN also does not mean nobody can exercise its privileges via membership.
 
-### 2.1. Role quyền và danh tính đăng nhập
+### 2.1. Privilege role and login identity
 
-Role quyền có thể dùng để gom một tập khả năng như đọc một nhóm đối tượng. Danh tính đăng nhập gắn với người hoặc workload cụ thể.
+A privilege role can group a set of capabilities, such as reading a group of objects. A login identity binds to a specific human or workload.
 
-Tách hai lớp giúp tránh lặp lại toàn bộ policy khi cấp quyền cho từng yêu cầu. Nhưng phải kiểm tra khả năng thừa hưởng quyền, chuyển vai trò và ủy quyền tiếp theo ngữ nghĩa engine.
+Separating these two layers avoids repeating the entire policy when granting privileges per request. However, privilege inheritance, role switching, and further delegation must be checked per engine semantics.
 
-Một role ổn định không đăng nhập trực tiếp có thể vẫn rất mạnh. Cần biết ai được trở thành thành viên và ai có thể sửa tập quyền bên trong role.
+A stable role that cannot log in directly can still be very powerful. Know who can become a member and who can edit the privilege set inside the role.
 
-### 2.2. Không nhầm với bảng tạm
+### 2.2. Do not confuse with temporary tables
 
-Temporary role theo nghĩa PAM không phải temporary table, schema tạm hay một đối tượng SQL chỉ tồn tại trong session.
+Temporary role in the PAM sense is not a temporary table, temporary schema, or an SQL object existing only within a session.
 
-Một login được tạo bằng quy trình tự động vẫn có thể tồn tại lâu dài nếu không có cơ chế dọn hoặc thu hồi phù hợp. Việc session kết thúc không mặc định làm login đó biến mất.
+A login created by an automated workflow can still exist long-term if no cleanup or revocation mechanism runs. Session termination does not make that login disappear by default.
 
-## 3. Đặt phạm vi trước khi đặt TTL
+## 3. Set scope before setting TTL
 
-Thời hạn ngắn giảm khoảng thời gian sử dụng, nhưng không sửa một tập quyền quá rộng.
+A short duration reduces the usage window, but does not fix an overly broad privilege set.
 
-Một credential quản trị toàn instance có hiệu lực vài phút vẫn có thể thực hiện thay đổi lớn hoặc tạo khả năng truy cập tồn dư.
+An instance-wide administrative credential valid for a few minutes can still make major changes or create persistent access capabilities.
 
-Mô tả yêu cầu nên gồm:
+A request description should include:
 
 ```text
-Chủ thể và nhiệm vụ
-  + database / môi trường
-  + đối tượng hoặc dữ liệu
-  + hành động
-  + thời điểm và điều kiện
-  + quyền gia hạn / kết thúc
+Subject and task
+  + database / environment
+  + objects or data
+  + actions
+  + timing and conditions
+  + renewal / termination authority
 ```
 
-Ví dụ:
+Example:
 
-> Người được phân công xử lý incident chỉ được đọc mã và trạng thái đơn hàng trong nguồn được phép, tại database đã chỉ định, trong thời gian điều tra được duyệt; không được sửa dữ liệu, tạo đối tượng hoặc cấp quyền tiếp.
+> The person assigned to handle the incident is permitted only to read order ID and status from the allowed source, in the specified database, during the approved investigation period; may not modify data, create objects, or grant further privileges.
 
-### 3.1. Phạm vi dữ liệu phải có nơi thực thi
+### 3.1. Data scope must have an enforcement point
 
-Một trường case_id trong PAM không tự lọc các hàng database được phép đọc.
+A case_id field in PAM does not automatically filter which database rows are readable.
 
-Nếu quyền cần giới hạn theo tenant, cột hoặc tập dữ liệu của vụ việc, phải có cơ chế thực thi phù hợp: privilege ở mức được hỗ trợ, view được kiểm soát, policy dữ liệu hoặc giao diện truy vấn hẹp đã được kiểm tra.
+If privileges must be restricted by tenant, column, or case dataset, an appropriate enforcement mechanism is required: supported-level privileges, controlled views, data policies, or a tested narrow query interface.
 
-Không cấp SELECT trên toàn bộ bảng rồi tuyên bố người dùng chỉ xem được dữ liệu của ticket vì đã có mã ticket trong hồ sơ.
+Do not grant SELECT on an entire table and claim the user can see only the ticket's data simply because a ticket ID appears in the record.
 
-### 3.2. Quyền đọc vẫn là quyền nhạy cảm
+### 3.2. Read privilege is still sensitive privilege
 
-Một người chỉ đọc có thể tải lượng dữ liệu lớn hoặc giữ bản sao sau khi role hết hạn.
+A read-only user can download large volumes of data or retain copies after the role expires.
 
-Phạm vi cần xem xét khả năng xuất, tải, dùng công cụ trực tiếp và nơi lưu kết quả. Thu hồi quyền nguồn không kéo lại được một file đã tải.
+Scope must examine export, download, direct-tool usage, and where results are stored. Revoking source privileges does not recall an already-downloaded file.
 
-### 3.3. Tránh quyền tạo khả năng lâu dài
+### 3.3. Avoid privileges that create long-lived capabilities
 
-Với tác vụ đọc thông thường, không cấp mặc định:
+For routine read tasks, do not grant by default:
 
-- Quyền tạo hoặc quản lý login.
-- Quyền cấp role hay privilege cho người khác.
-- Ownership đối tượng ứng dụng.
-- Khả năng sửa routine hoặc công cụ quản trị đặc quyền.
-- Quyền bỏ qua cơ chế kiểm soát dữ liệu.
-- Quyền quản trị toàn database hoặc instance.
+- Privileges to create or manage logins.
+- Privileges to grant roles or privileges to others.
+- Ownership of application objects.
+- Ability to alter privileged routines or administrative tools.
+- Privileges to bypass data control mechanisms.
+- Database-wide or instance-wide administrative privileges.
 
-Nếu nhiệm vụ thật sự cần một khả năng nhạy cảm, mô tả nó riêng và kiểm tra tồn dư sau sử dụng.
+If a task genuinely requires a sensitive capability, describe it separately and check for residuals after use.
 
-## 4. Bốn mốc thời gian phải phân biệt
+## 4. Four timestamps to distinguish
 
-| Mốc | Ý nghĩa | Ai cần thực thi? |
+| Milestone | Meaning | Who must enforce? |
 | --- | --- | --- |
-| Hết hiệu lực phê duyệt | Nhiệm vụ không còn được cho phép theo hồ sơ | Hệ thống quản trị yêu cầu và cấp quyền |
-| Hết quyền | Principal không còn sử dụng tập quyền đã cấp | Database hoặc bộ điều khiển grant |
-| Hết credential | Phương tiện xác thực không còn được chấp nhận | Cơ chế xác thực tương ứng |
-| Kết thúc phiên | Kết nối và trạng thái đã mở không còn cho phép sử dụng | Database, proxy hoặc cơ chế quản lý phiên |
+| Approval expiration | Task is no longer permitted per record | Request and privilege governance system |
+| Privilege expiration | Principal can no longer use granted privilege set | Database or grant controller |
+| Credential expiration | Authentication proof is no longer accepted | Corresponding authentication mechanism |
+| Session termination | Open connections and state are no longer permitted for use | Database, proxy, or session management mechanism |
 
-Không giả định bốn mốc này tự trùng nhau.
+Do not assume these four timestamps naturally coincide.
 
-### 4.1. Ví dụ vòng đời
+### 4.1. Lifecycle example
 
-Một yêu cầu được duyệt đến 10:30. Credential được cấp lúc 10:05, có hạn đến 10:25. Người dùng mở kết nối lúc 10:24.
+A request is approved until 10:30. Credentials are issued at 10:05, valid until 10:25. The user opens a connection at 10:24.
 
-Thiết kế phải trả lời:
+Design must answer:
 
-- Sau 10:25 có được mở kết nối mới không?
-- Kết nối đã mở lúc 10:24 xử lý thế nào?
-- Có thể nhận credential thay thế trước 10:30 không?
-- Một yêu cầu gia hạn credential lúc 10:27 có được kéo quyền vượt 10:30 không?
-- Nếu người điều phối kết thúc incident lúc 10:15, quyền có bị thu hồi sớm không?
+- After 10:25, can new connections be opened?
+- How is the connection opened at 10:24 handled?
+- Can replacement credentials be obtained before 10:30?
+- Can a credential renewal request at 10:27 extend privileges past 10:30?
+- If the incident coordinator closes the incident at 10:15, are privileges revoked early?
 
-Một chính sách có thể giới hạn thời điểm hết hiệu lực theo:
-
-```text
-Kết thúc được phép
-  = thời điểm sớm nhất trong các giới hạn áp dụng:
-      phê duyệt, nhiệm vụ, chính sách và khả năng cấp credential
-```
-
-Công thức chỉ mô tả ý định. Mỗi thành phần thực thi phải nhận và kiểm tra giới hạn tương ứng.
-
-### 4.2. Mốc thời gian trong hồ sơ không phải bộ điều khiển
-
-Một annotation, comment SQL hoặc cột expires_at không tự thay đổi quyền.
-
-Cần có thành phần phát hiện đến hạn, thực hiện thu hồi, xác minh kết quả và báo lỗi. Nếu thành phần này hỏng, phải biết quyền nào còn tồn tại và ai xử lý.
-
-## 5. Vòng đời cấp quyền tham khảo
+A policy may cap the permitted end time by:
 
 ```text
-Yêu cầu
-   |
-   v
-Xác minh chủ thể, phạm vi và phê duyệt
-   |
-   v
-Cấp principal / membership / credential
-   |
-   v
-Kiểm tra quyền thực tế và bàn giao
-   |
-   v
-Sử dụng, quan sát và gia hạn có điều kiện
-   |
-   v
-Kết thúc hoặc thu hồi sớm
-   |
-   v
-Xác minh quyền, phiên và dọn tồn dư
+Permitted termination
+  = earliest timestamp among applicable limits:
+      approval, task, policy, and credential issuance capability
 ```
 
-### 5.1. Yêu cầu
+The formula only expresses intent. Each enforcement component must receive and validate the corresponding bound.
 
-Thu thập principal người hoặc workload, mục đích, database đích, tập quyền, dữ liệu cần tiếp cận, thời hạn mong muốn và người chịu trách nhiệm.
+### 4.2. Timestamps in records are not controllers
 
-Không để client tự chọn một role tùy ý từ database rồi broker gán mà không đối chiếu policy.
+An annotation, SQL comment, or expires_at column does not alter privileges by itself.
 
-### 5.2. Phê duyệt
+A component must detect expiration, execute revocation, verify outcomes, and report failures. If this component fails, know which privileges remain alive and who handles them.
 
-Tùy tác động, có thể tự động duyệt một mẫu quyền hẹp hoặc yêu cầu người có thẩm quyền.
+## 5. Reference privilege-granting lifecycle
 
-Mã ticket không phải credential. Server cần xác minh nó còn hiệu lực, đúng người và đúng phạm vi, không chỉ kiểm tra một chuỗi tham chiếu có tồn tại.
+```text
+Request
+   |
+   v
+Verify subject, scope, and approval
+   |
+   v
+Provision principal / membership / credential
+   |
+   v
+Verify actual privileges and hand off
+   |
+   v
+Usage, observation, and conditional renewal
+   |
+   v
+Termination or early revocation
+   |
+   v
+Verify privileges, sessions, and clean up residuals
+```
 
-Nếu thay tập quyền, database hoặc dữ liệu sau khi duyệt, phải xác định liệu yêu cầu còn nằm trong quyết định trước đó không.
+### 5.1. Request
 
-### 5.3. Cấp phát và kiểm tra
+Collect human or workload principal, purpose, target database, privilege set, required data, desired duration, and accountable owner.
 
-Hệ thống cấp phát nên có định danh duy nhất cho yêu cầu và liên kết tới những tài nguyên đã tạo.
+Do not let the client pick an arbitrary role from the database for the broker to assign without cross-checking policy.
 
-Sau khi cấp:
+### 5.2. Approval
 
-- Principal có tồn tại trên đúng hệ thống không?
-- Membership hoặc grant có đúng không?
-- Có thêm quyền từ mẫu, mặc định hoặc đường khác không?
-- Credential có được truyền qua kênh phù hợp không?
-- Nhiệm vụ hợp lệ có thực hiện được không?
+Depending on impact, a narrow privilege template may be auto-approved or require an authorized approver.
 
-Không cần ghi password vào log để chứng minh cấp phát thành công.
+A ticket ID is not a credential. The server must verify it remains valid, belongs to the right person, and matches scope, rather than merely checking that a reference string exists.
 
-### 5.4. Gia hạn
+If the privilege set, database, or data changes after approval, determine whether the request still falls within the prior decision.
 
-Gia hạn là một quyết định tiếp tục cho phép, không chỉ thao tác cộng thời gian.
+### 5.3. Provisioning and verification
 
-Cần kiểm tra nhiệm vụ còn mở, chủ thể còn được phân công, tập quyền chưa thay đổi, thời hạn tối đa chưa bị vượt và cơ chế hiện tại có cho gia hạn không.
+The provisioning system should maintain a unique request identifier linked to created resources.
 
-Nếu hệ thống trả một TTL khác giá trị yêu cầu, consumer phải dùng kết quả thực tế. Không suy ra thời hạn mới từ giá trị đã gửi.
+After provisioning:
 
-### 5.5. Thu hồi sớm
+- Does the principal exist on the right system?
+- Are memberships or grants accurate?
+- Did extra privileges come from templates, defaults, or other paths?
+- Was the credential delivered through an appropriate channel?
+- Can the legitimate task be performed?
 
-Quyền nên kết thúc khi nhiệm vụ xong hoặc không còn hợp lệ, không chỉ khi hết TTL.
+Passwords need not be written into logs to prove provisioning succeeded.
 
-Các lý do gồm người dùng đổi vai trò, incident đã đóng, credential bị nghi lộ hoặc phát hiện sử dụng ngoài phạm vi.
+### 5.4. Renewal
 
-Thu hồi sớm cần đi qua cùng cơ chế kiểm chứng như hết hạn tự động.
+Renewal is a decision to continue permitting access, not merely adding time.
 
-## 6. Mô hình quyền của thành phần cấp phát
+Verify the task remains open, the subject remains assigned, the privilege set has not changed, max duration has not been exceeded, and the current mechanism permits renewal.
 
-Một broker tạo login hoặc cấp membership là một principal đặc quyền.
+If the system returns a TTL shorter than requested, the consumer must use the actual returned value. Do not infer new expiration from the submitted request value.
 
-Nếu bị xâm nhập, nó có thể tạo nhiều danh tính, cấp role không phù hợp hoặc thay thời hạn. Vì vậy, cần quản trị cả quyền của broker và đầu vào nó chấp nhận.
+### 5.5. Early revocation
 
-### 6.1. Giới hạn theo mẫu được quản lý
+Privileges should end when the task finishes or becomes invalid, not only upon TTL expiration.
 
-Có thể ánh xạ một loại nhiệm vụ sang:
+Reasons include user role change, closed incident, suspected credential compromise, or detected out-of-scope use.
 
-- Kết nối database được phép.
-- Role chức năng cố định.
-- Cơ chế xác thực.
-- Tập tùy chọn credential.
-- Thời hạn mặc định và tối đa.
-- Quy trình thu hồi, dọn và kiểm chứng.
+Early revocation must pass through the same verification mechanism as automatic expiration.
 
-Không cho người yêu cầu gửi SQL tùy ý để broker chạy bằng credential quản trị.
+## 6. Privilege model of the provisioning component
 
-Các tham số cần được xử lý theo cơ chế an toàn của công cụ và engine, đặc biệt là identifier. Không giả định tham số hóa giá trị thông thường sẽ tự áp dụng được cho mọi tên role, database hoặc đối tượng SQL.
+A broker creating logins or granting memberships is a privileged principal.
 
-### 6.2. Bảo vệ credential quản trị của broker
+If compromised, it can create multiple identities, grant inappropriate roles, or alter expirations. Therefore, govern both the broker's privileges and the inputs it accepts.
 
-Credential này cần được bảo quản, luân chuyển và giám sát. Quyền của nó phải đủ cho cấp phát và thu hồi thực tế, nhưng không tự chọn quyền cao nhất chỉ để tránh xử lý lỗi.
+### 6.1. Restrict by managed templates
 
-Cần kiểm tra tác vụ dọn và kết thúc phiên có cần quyền khác với tác vụ tạo login không. Một broker cấp được quyền nhưng không thu hồi được vì thiếu quyền là thiết kế chưa hoàn chỉnh.
+A task type can map to:
 
-### 6.3. Tách người dùng và người sửa mẫu
+- Permitted database connection.
+- Fixed functional role.
+- Authentication mechanism.
+- Credential option set.
+- Default and maximum duration.
+- Revocation, cleanup, and verification workflow.
 
-Người được yêu cầu role đọc không mặc nhiên được sửa mẫu role thành quản trị.
+Do not allow requesters to submit arbitrary SQL for the broker to run under administrative credentials.
 
-Quyền sửa policy broker, mẫu SQL, quyền vault hoặc pipeline triển khai broker phải được quản trị theo tác động của chúng. Đây là những đường ủy quyền gián tiếp vào database.
+Parameters must be handled via safe tooling and engine mechanisms, especially identifiers. Do not assume ordinary value parameterization automatically applies to all role names, databases, or SQL objects.
 
-## 7. Ví dụ PostgreSQL 18: membership tạm thời
+### 6.2. Protect the broker's administrative credential
 
-Ví dụ này chỉ dành cho database lab. Giả sử:
+This credential must be stored, rotated, and monitored. Its privileges must suffice for real provisioning and revocation, without picking the highest privilege just to avoid error handling.
 
-- `pam_lab.orders` là bảng dữ liệu giả, thuộc một owner ổn định.
-- Bảng có các cột order_id, state và customer_email.
-- `analyst_login` là danh tính đã được cấp phát an toàn, được phép kết nối database lab.
-- Login này không có các đường quyền bổ sung ngoài thiết kế thử nghiệm.
+Check whether cleanup and session-termination tasks require different privileges than login creation. A broker that can grant privileges yet cannot revoke them due to missing permissions is an incomplete design.
 
-### 7.1. Định nghĩa role chức năng hẹp
+### 6.3. Separate users from template editors
 
-Principal quản trị có thẩm quyền thiết lập:
+Someone allowed to request a read role is not automatically allowed to edit the role template into an administrative one.
+
+Permissions to modify broker policies, SQL templates, vault permissions, or broker deployment pipelines must be governed according to their impact. These are indirect delegation paths into the database.
+
+## 7. PostgreSQL 18 example: temporary membership
+
+This example is for a lab database only. Assume:
+
+- `pam_lab.orders` is a dummy data table belonging to a stable owner.
+- The table has columns order_id, state, and customer_email.
+- `analyst_login` is a securely provisioned identity permitted to connect to the lab database.
+- This login has no extra privilege paths outside the test design.
+
+### 7.1. Define a narrow functional role
+
+An authorized administrative principal configures:
 
 ```sql
 CREATE ROLE pam_lab_case_reader NOLOGIN;
@@ -258,22 +258,22 @@ ON TABLE pam_lab.orders
 TO pam_lab_case_reader;
 ```
 
-Role này được dùng làm tập quyền ổn định. Nó không cần bị tạo lại cho từng vụ việc nếu nội dung và phạm vi vẫn phù hợp.
+This role serves as a stable privilege set. It need not be recreated per case if content and scope remain appropriate.
 
-Quyền theo cột trong ví dụ không giới hạn hàng. Muốn giới hạn dữ liệu theo tenant hoặc case cần cơ chế bổ sung đã được đánh giá.
+Column-level privileges in the example do not restrict rows. Restricting data by tenant or case requires an evaluated supplementary mechanism.
 
-### 7.2. Cấp membership cho nhiệm vụ
+### 7.2. Grant membership for the task
 
-Trong cửa sổ đã được duyệt:
+Inside the approved window:
 
 ```sql
 GRANT pam_lab_case_reader TO analyst_login
   WITH INHERIT FALSE, SET TRUE;
 ```
 
-Login được phép chuyển sang role nhưng không tự thừa hưởng qua membership này. Khả năng chuyển role vẫn là một quyền thực tế, không bị loại bỏ bởi INHERIT FALSE.
+The login is permitted to switch to the role without automatically inheriting via this membership. Role-switching ability remains a real privilege, not eliminated by INHERIT FALSE.
 
-Trong phiên của analyst_login:
+In analyst_login's session:
 
 ```sql
 SELECT session_user, current_user, current_database();
@@ -287,49 +287,49 @@ WHERE order_id = 1001;
 RESET ROLE;
 ```
 
-Ví dụ không cấp SELECT toàn bảng, DML ghi, DDL hoặc quyền ủy quyền tiếp. Những quyền đã có từ đường khác không tự bị trừ đi bởi grant hẹp này.
+The example does not grant whole-table SELECT, write DML, DDL, or further delegation. Privileges already held from other paths are not automatically subtracted by this narrow grant.
 
-### 7.3. Không có TTL trong câu GRANT trên
+### 7.3. There is no TTL in the GRANT statement above
 
-Thời hạn nằm trong hệ thống quản lý yêu cầu và cần một thành phần thực thi thu hồi.
+Expiration lives in the request management system and requires a component that executes revocation.
 
-Khi nhiệm vụ kết thúc, principal có thẩm quyền thực hiện:
+When the task ends, an authorized principal runs:
 
 ```sql
 REVOKE pam_lab_case_reader FROM analyst_login;
 ```
 
-Sau đó cần kiểm tra quyền khác, phiên đã mở và những trạng thái liên quan. PostgreSQL cộng các quyền từ nhiều đường; thu hồi một grant không bảo đảm subject mất quyền nếu còn nhận qua role khác hoặc PUBLIC. [REVOKE PostgreSQL 18](https://www.postgresql.org/docs/18/sql-revoke.html).
+Afterward, inspect other privileges, open sessions, and related state. PostgreSQL aggregates privileges from multiple paths; revoking one grant does not ensure the subject lost privilege if it is still received via another role or PUBLIC. [PostgreSQL 18 REVOKE](https://www.postgresql.org/docs/18/sql-revoke.html).
 
-### 7.4. Xác minh bằng đường sử dụng thật
+### 7.4. Verify via real usage path
 
-Bài thử cần chứng minh:
+Tests must prove:
 
-- Trong thời gian được cấp, truy vấn cột được phép thành công.
-- Đọc cột customer_email không được phép qua role mẫu.
-- Tác vụ ghi và thay cấu trúc không được phép.
-- Sau kết thúc, không nhận lại được quyền qua membership đã thu hồi.
-- Phiên đã chuyển role hoặc mở từ trước được xử lý theo cơ chế thực tế.
+- During the granted window, querying permitted columns succeeds.
+- Reading customer_email is not permitted via the sample role.
+- Write operations and structure modifications are disallowed.
+- After termination, privileges cannot be re-acquired via the revoked membership.
+- Sessions that already switched roles or opened earlier are handled per real mechanisms.
 
-Dùng session quản trị giả lập principal có thể hỗ trợ kiểm tra, nhưng không thay thế thử đường xác thực, mạng và credential thật khi nghiệm thu toàn bộ quy trình.
+Using an administrative session to impersonate a principal can assist checks, but does not replace testing real authentication, network, and credentials during full workflow acceptance.
 
-## 8. Login được tạo riêng cho từng yêu cầu
+## 8. Dedicated login created per request
 
-Một phương án khác là tạo principal riêng cho một lần truy cập. Nó giúp phân biệt hoạt động của từng request và giảm việc chia sẻ credential.
+Another option is creating a dedicated principal for a single access request. This helps distinguish per-request activity and reduces credential sharing.
 
-### 8.1. Tạo, kiểm tra rồi mới kích hoạt
+### 8.1. Create, verify, then activate
 
-Một quy trình có thể:
+A workflow can:
 
-1. Ghi nhận yêu cầu và định danh cấp phát.
-2. Tạo principal chưa được phép đăng nhập.
-3. Gắn tập quyền đã được duyệt.
-4. Thiết lập credential qua kênh cấp phát phù hợp.
-5. Xác minh phạm vi và cấu hình xác thực.
-6. Cho phép đăng nhập, bàn giao và theo dõi.
-7. Kết thúc, đối chiếu và dọn principal.
+1. Record request and provisioning identifier.
+2. Create principal not yet allowed to log in.
+3. Attach approved privilege set.
+4. Configure credential through appropriate provisioning channel.
+5. Verify scope and authentication configuration.
+6. Enable login, hand off, and monitor.
+7. Terminate, reconcile, and clean up principal.
 
-Ví dụ phần tạo role trong PostgreSQL lab:
+Example role creation portion in a PostgreSQL lab:
 
 ```sql
 CREATE ROLE pam_req_4821
@@ -344,368 +344,367 @@ GRANT pam_lab_case_reader TO pam_req_4821
   WITH INHERIT TRUE, SET FALSE;
 ```
 
-Sau khi cơ chế xác thực đã được cấp phát và kiểm tra theo quy trình, principal có thẩm quyền có thể cho phép đăng nhập:
+Once authentication is provisioned and verified per workflow, an authorized principal can enable login:
 
 ```sql
 ALTER ROLE pam_req_4821 LOGIN;
 ```
 
-Đây chỉ là các bước minh họa, chưa phải một hệ thống cấp credential hoàn chỉnh. Không có password trong ví dụ và không được suy rằng role đã có đường xác thực phù hợp chỉ từ thuộc tính LOGIN.
+These are only illustrative steps, not a complete credential issuance system. No password is present in the example, and one must not infer that the role already has an appropriate authentication path solely from the LOGIN attribute.
 
-Tên role cần được tạo và ánh xạ có kiểm soát. Xử lý giới hạn identifier, trùng tên và retry; không dùng tên do người dùng tùy ý gửi làm đối tượng quản trị.
+Role names must be generated and mapped under control. Handle identifier limits, name collisions, and retries; do not use arbitrary user-submitted names as administrative objects.
 
-### 8.2. Role có phạm vi rộng hơn một kết nối
+### 8.2. Roles have scope broader than one connection
 
-Trong PostgreSQL, role được định nghĩa ở cấp database cluster, không chỉ là một đối tượng cục bộ trong database hiện đang kết nối. VALID UNTIL là thời hạn password, không phải TTL toàn bộ role và không được cưỡng chế như vậy cho đăng nhập không dùng password. [CREATE ROLE PostgreSQL 18](https://www.postgresql.org/docs/18/sql-createrole.html).
+In PostgreSQL, roles are defined at the database cluster level, not merely as local objects inside the currently connected database. VALID UNTIL is password expiration, not an overall role TTL, and is not enforced identically for non-password logins. [PostgreSQL 18 CREATE ROLE](https://www.postgresql.org/docs/18/sql-createrole.html).
 
-Vì thế, cần kiểm tra principal có thể kết nối những database nào và có thể nhận quyền mặc định ở đâu. Tên principal gắn với một database trong PAM không tự tạo ranh giới tại engine.
+Therefore, check which databases the principal can connect to and where it may receive default privileges. Attaching a principal name to one database in PAM does not create an engine-level boundary.
 
-### 8.3. Tránh ownership ngoài ý muốn
+### 8.3. Avoid unintended ownership
 
-Login tạo riêng cho tác vụ đọc không nên sở hữu đối tượng ứng dụng.
+Logins created for read tasks should not own application objects.
 
-Nếu principal tạm được dùng cho migration, cần thiết kế owner ổn định hoặc phương án xử lý ownership. Đối tượng do login tạo có thể tồn tại sau nhiệm vụ và cản trở dọn login.
+If a temporary principal is used for migrations, design a stable owner or an ownership handling plan. Objects created by the login can outlive the task and block login cleanup.
 
-Không xóa hàng loạt đối tượng sở hữu bởi role chỉ để quá trình cleanup báo thành công. Có thể đó là dữ liệu hoặc cấu trúc cần giữ.
+Do not bulk-delete objects owned by a role merely to make cleanup report success. They may be data or structures that must be preserved.
 
-### 8.4. Không tái sử dụng danh tính để làm đơn giản sổ sách
+### 8.4. Do not reuse identities to simplify bookkeeping
 
-Nếu cùng một username được cấp lại cho yêu cầu khác, việc liên kết audit lịch sử có thể khó hơn và có rủi ro thừa hưởng tham chiếu hoặc quyền chưa dọn đúng.
+If the same username is re-issued to another request, linking historical audit becomes harder and risks inheriting stale references or uncleaned privileges.
 
-Cần chính sách định danh và kiểm kê phù hợp. Giữ liên kết request, principal và thời gian sử dụng, thay vì chỉ ghi username đang tồn tại ở thời điểm kiểm tra.
+Establish appropriate naming and inventory policies. Retain linkages across request, principal, and usage intervals, rather than recording only usernames existing at inspection time.
 
-## 9. Credential động và lease
+## 9. Dynamic credentials and leases
 
-Một secret engine có thể tạo credential database theo role cấu hình. Ví dụ, Vault có database secrets engine cấp credential động và hỗ trợ cơ chế lease; static role là một mô hình khác gắn với username database ổn định và luân chuyển password. [Database secrets engine](https://developer.hashicorp.com/vault/docs/secrets/databases).
+A secrets engine can generate database credentials per configured role. For example, Vault has a database secrets engine that issues dynamic credentials and supports leases; static roles are a different model bound to a stable database username with password rotation. [Database secrets engine](https://developer.hashicorp.com/vault/docs/secrets/databases).
 
-### 9.1. Phân biệt ba khái niệm role
+### 9.1. Distinguish three role concepts
 
-Trong một triển khai có thể đồng thời có:
+A deployment may simultaneously involve:
 
-- Role hoặc policy của hệ thống xác thực vào vault.
-- Role cấu hình trong database secrets engine.
-- Role hoặc user thật tại database.
+- Role or policy of the system authenticating into Vault.
+- Role configured inside the database secrets engine.
+- Real role or user at the database.
 
-Chúng không tự là cùng một đối tượng. Một role cấu hình trong secret engine có thể là mẫu tạo nhiều login database khác nhau.
+These are not automatically the same object. One role configured in the secrets engine can serve as a template creating many distinct database logins.
 
-Cần nối đầy đủ principal gọi hệ thống cấp phát với template được dùng, login thật được tạo và tập quyền thật tại database.
+Connect the principal calling the issuance system all the way through the used template, real created login, and real privilege set at the database.
 
-### 9.2. Lease quản lý vòng đời, nhưng phải quan sát tác động thật
+### 9.2. Leases manage lifecycles, but real impact must be observed
 
-Vault cấp lease cho secret động, có cơ chế gia hạn và thu hồi; tài liệu cũng nêu trường hợp thu hồi không thực hiện được. Do đó, vận hành cần theo dõi lỗi revoke và đối chiếu với hệ thống đích, không chỉ dựa vào thời gian lease trên giao diện. [Lease, renew và revoke](https://developer.hashicorp.com/vault/docs/concepts/lease).
+Vault issues leases for dynamic secrets with renewal and revocation mechanisms; documentation also notes cases where revocation cannot complete. Therefore, operations must monitor revocation errors and reconcile against the target system, rather than relying only on lease timers in the UI. [Lease, renew, and revoke](https://developer.hashicorp.com/vault/docs/concepts/lease).
 
-Một TTL đã hết không tự chứng minh:
+An expired TTL does not automatically prove:
 
-- Login đã bị khóa hoặc xóa tại database.
-- Membership đã được gỡ.
-- Kết nối cũ đã kết thúc.
-- Đối tượng phụ thuộc đã được xử lý.
-- Không còn credential bản sao hoặc đường xác thực khác.
+- The login was locked or dropped at the database.
+- Membership was removed.
+- Old connections ended.
+- Dependent objects were handled.
+- No duplicate credentials or other auth paths remain.
 
-### 9.3. Cấu hình plugin và câu lệnh phải khớp engine
+### 9.3. Plugin configuration and statements must match the engine
 
-Plugin database có cấu hình tạo credential và những khả năng riêng. Ví dụ, plugin PostgreSQL của Vault hỗ trợ credential động theo role cấu hình; phải kiểm tra khả năng và hành vi của phiên bản triển khai thực tế. [Plugin PostgreSQL](https://developer.hashicorp.com/vault/docs/secrets/databases/postgresql).
+Database plugins have credential-creation configurations and specific capabilities. For example, Vault's PostgreSQL plugin supports dynamic credentials per configured role; check capabilities and behavior of the deployed version. [PostgreSQL plugin](https://developer.hashicorp.com/vault/docs/secrets/databases/postgresql).
 
-Không sao chép mẫu SQL rộng rồi chỉ đổi tên database. Cần review cả quyền được cấp, role đích, thời hạn, xử lý session và cách dọn khi lỗi.
+Do not copy broad SQL templates and only swap the database name. Review granted privileges, target roles, expirations, session handling, and failure cleanup.
 
-Không coi một ví dụ khởi đầu trong tài liệu sản phẩm là chính sách least privilege phù hợp cho dữ liệu của mọi tổ chức.
+Do not treat a getting-started snippet in product documentation as a suitable least-privilege policy for every organization's data.
 
-### 9.4. Luân chuyển static password không tạo principal tạm thời
+### 9.4. Rotating static passwords does not create temporary principals
 
-Một tài khoản được dùng lâu dài nhưng đổi password định kỳ vẫn là danh tính lâu dài. Nó có thể phù hợp một workload, nhưng không cung cấp cùng khả năng phân biệt yêu cầu như login riêng.
+A long-lived account whose password rotates periodically remains a long-lived identity. It may suit a workload, yet does not provide the same per-request differentiation as dedicated logins.
 
-Cần chọn mô hình theo mục tiêu: giảm bí mật tĩnh, quy trách nhiệm theo job, giới hạn quyền theo nhiệm vụ hoặc kết thúc khả năng truy cập. Không gọi mọi mô hình có password rotation là JIT.
+Choose the model by objective: reducing static secrets, job-level attribution, task-based privilege bounds, or ending access capability. Do not call every model with password rotation JIT.
 
-## 10. Quản lý session và connection pool
+## 10. Managing sessions and connection pools
 
-### 10.1. Ngăn kết nối mới khác với dừng session cũ
+### 10.1. Preventing new connections differs from stopping old sessions
 
-Một cơ chế có thể chặn xác thực mới mà không đóng kết nối đã tồn tại. Một cơ chế khác có thể gỡ quyền nhưng vẫn để transaction hoặc trạng thái phiên cần được xử lý.
+One mechanism may block new authentication without closing existing connections. Another may strip privileges yet leave transactions or session state needing handling.
 
-Phải kiểm thử hành vi của engine, cơ chế xác thực và proxy được triển khai. Không suy từ một câu lệnh quản trị rằng mọi session đã ngừng ngay.
+Test behavior of the deployed engine, authentication mechanism, and proxy. Do not infer from one administrative statement that all sessions stopped immediately.
 
-### 10.2. Phiên đã chuyển role
+### 10.2. Sessions that already switched roles
 
-Nếu người dùng đã SET ROLE trước khi membership bị thu hồi, cần xác định chính xác trạng thái hiệu lực của phiên và cách kết thúc khả năng đó.
+If a user ran SET ROLE before membership was revoked, determine the session's exact effective state and how to terminate that capability.
 
-Thiết kế có thể cần đóng phiên được cấp cho nhiệm vụ hoặc áp dụng cơ chế quản lý phiên tương ứng. Không chỉ thử một kết nối mới rồi kết luận phiên cũ cũng không còn quyền.
+Design may require closing sessions allocated to the task or applying corresponding session-management mechanisms. Do not merely test a fresh connection and conclude the old session also lost privileges.
 
-### 10.3. Connection pool giữ credential và kết nối
+### 10.3. Connection pools retain credentials and connections
 
-Ứng dụng hoặc công cụ có thể:
+Applications or tools may:
 
-- Cache credential.
-- Giữ kết nối lâu hơn TTL.
-- Tự retry với credential cũ.
-- Mở pool mới trước khi đóng pool cũ.
-- Giữ trạng thái role hoặc cấu hình trên một kết nối.
-- Dùng một danh tính backend chung cho nhiều người.
+- Cache credentials.
+- Keep connections longer than TTL.
+- Retry automatically with old credentials.
+- Open new pools before closing old pools.
+- Retain role state or settings on a connection.
+- Share one backend identity across multiple people.
 
-Quy trình cần quản lý tuổi thọ kết nối và phân tách pool theo ngữ cảnh quyền. Không để kết nối đặc quyền quay lại pool của công việc thông thường.
+Workflows must manage connection lifetimes and isolate pools by privilege context. Do not allow privileged connections to return to a general-purpose pool.
 
-Nếu proxy dùng chung principal database, cần biết khả năng quy trách nhiệm ở đâu và có ngăn được đường kết nối trực tiếp không. Danh tính người dùng ở cổng không tự xuất hiện nguyên vẹn trong audit database.
+If a proxy uses a shared database principal, know where accountability lives and whether direct connection paths are blocked. User identities at the gateway do not automatically appear intact in database audit.
 
-### 10.4. Workload sử dụng credential động
+### 10.4. Workloads using dynamic credentials
 
-Workload phải biết khi nào credential sắp hết hạn, cách nhận kết quả renewal thực tế và khi nào cần tạo pool mới.
+Workloads must know when credentials approach expiration, how to receive actual renewal results, and when to cycle pools.
 
-Không chờ tới lúc toàn bộ request lỗi mới bắt đầu xử lý credential hết hạn. Đồng thời, không âm thầm gia hạn vô hạn một quyền được cấp cho job đã kết thúc.
+Do not wait until all requests error out to begin handling expiring credentials. At the same time, do not silently renew privileges indefinitely for a job that has ended.
 
-Những thao tác nhận credential, thay pool và đóng kết nối cần có giới hạn retry để tránh tạo hàng loạt principal khi hệ thống cấp phát chậm.
+Credential retrieval, pool replacement, and connection closure operations need retry bounds to avoid spawning massive numbers of principals when provisioning slows down.
 
-### 10.5. Transaction đang chạy khi tới hạn
+### 10.5. In-flight transactions at expiration
 
-Cần định nghĩa cách xử lý theo tác động: ngăn bắt đầu công việc mới, kết thúc ở điểm an toàn, gia hạn có thẩm quyền hoặc chấm dứt khi yêu cầu kiểm soát bắt buộc.
+Define handling by impact: stop starting new work, finish at a safe point, renew with authority, or terminate when mandatory controls require.
 
-Không xem khó khăn vận hành là sự cho phép giữ quyền vô hạn. Mọi ngoại lệ hoặc gia hạn phải có giới hạn, người chịu trách nhiệm và bằng chứng.
+Do not treat operational inconvenience as permission to keep privileges indefinitely. Every exception or renewal must have bounds, an owner, and evidence.
 
-## 11. Thu hồi theo nhiều bước và xác minh
+## 11. Multi-step revocation and verification
 
-Một quy trình kết thúc có thể gồm:
+A termination workflow may include:
 
 ```text
-Ngừng cho phép nhận mới / gia hạn
+Stop allowing new issuance / renewal
        |
        v
-Khóa đăng nhập hoặc kết thúc grant theo thiết kế
+Lock login or end grant per design
        |
        v
-Xử lý session và công việc còn tồn tại
+Handle remaining sessions and work
        |
        v
-Đối chiếu quyền, ownership và phụ thuộc
+Reconcile privileges, ownership, and dependencies
        |
        v
-Dọn principal nếu phù hợp
+Clean up principal if appropriate
        |
        v
-Kiểm tra tại hệ thống đích và đóng hồ sơ
+Verify at target system and close record
 ```
 
-Thứ tự cụ thể phụ thuộc engine và loại quyền. Điều quan trọng là biết từng bước đã hoàn thành hay chưa.
+Exact ordering depends on engine and privilege type. What matters is knowing whether each step succeeded.
 
-### 11.1. Dừng cấp lại và gia hạn
+### 11.1. Stop re-issuance and renewal
 
-Nếu controller vẫn coi yêu cầu còn active, nó có thể cấp lại quyền vừa thu hồi. Cần kết thúc đúng nguồn quyết định.
+If the controller still considers the request active, it may re-issue privileges just revoked. Terminate at the authoritative decision source.
 
-Tương tự, chặn một token gọi hệ thống cấp phát không tự chứng minh mọi credential database đã được cấp bằng token đó đều vô hiệu; phải hiểu cơ chế liên kết và kết quả thu hồi thực tế.
+Similarly, blocking a token that calls the provisioning system does not prove every database credential issued with that token is invalid; understand linkage and actual revocation outcomes.
 
-### 11.2. Khóa đường mới
+### 11.2. Lock new paths
 
-Với một login riêng trong PostgreSQL lab, có thể có bước:
+For a dedicated login in a PostgreSQL lab, there may be a step:
 
 ```sql
 ALTER ROLE pam_req_4821 NOLOGIN;
 ```
 
-Bước này không được mô tả là đã chấm dứt mọi session hoặc gỡ mọi đường sử dụng quyền. Cần xử lý tiếp theo thiết kế.
+This step must not be described as having terminated all sessions or removed all paths to use privileges. Continue handling per design.
 
-Nếu principal đã được chia sẻ hoặc dùng sai mục đích, đánh giá ảnh hưởng trước khi kết thúc. Đây là lý do nên tránh dùng cùng login cho nhiều nhiệm vụ không liên quan.
+If a principal was shared or misused, assess impact before termination. This is why sharing one login across unrelated tasks should be avoided.
 
-### 11.3. Xử lý membership và quyền
+### 11.3. Handle memberships and privileges
 
-Thu hồi grant hoặc membership theo đúng phạm vi. Kiểm tra grant gián tiếp, PUBLIC, khả năng chuyển role và quyền được cấp tiếp.
+Revoke grants or memberships within exact scope. Check indirect grants, PUBLIC, role-switching capability, and delegated grants.
 
-Một role hẹp mới không làm giảm những quyền rộng đang tồn tại từ nơi khác. Cũng không kết luận đã mất quyền chỉ vì màn hình PAM không còn hiển thị một grant.
+A new narrow role does not shrink broad privileges existing elsewhere. Nor conclude privileges are gone simply because the PAM screen no longer displays a grant.
 
-### 11.4. Dọn role và phụ thuộc
+### 11.4. Clean up roles and dependencies
 
-PostgreSQL có thể từ chối DROP ROLE nếu role còn được tham chiếu trong database của cluster. Cần xử lý ownership và privilege liên quan theo kế hoạch trước khi xóa. [DROP ROLE PostgreSQL 18](https://www.postgresql.org/docs/18/sql-droprole.html).
+PostgreSQL may reject DROP ROLE if the role is still referenced in any database of the cluster. Handle related ownership and privileges per plan before deleting. [PostgreSQL 18 DROP ROLE](https://www.postgresql.org/docs/18/sql-droprole.html).
 
-Không biến một lỗi dependency thành lệnh dọn phá hủy không kiểm tra. Cần xác định đối tượng nào được giữ, owner đích là ai và quyền nào cần kết thúc.
+Do not turn a dependency error into an unchecked destructive cleanup command. Identify which objects are kept, who the target owner is, and which privileges must end.
 
-Có thể một principal không còn khả năng truy cập nhưng vẫn chưa xóa được. Ghi rõ trạng thái “đã ngăn truy cập, còn cleanup”, thay vì báo thất bại mơ hồ hoặc đánh dấu đã dọn hoàn toàn.
+A principal may no longer have access capability yet still cannot be dropped. Record the state "access blocked, cleanup pending" rather than reporting vague failure or marking cleanup complete.
 
-### 11.5. Chứng minh kết quả
+### 11.5. Prove the outcome
 
-Bằng chứng kết thúc có thể gồm:
+Termination evidence may include:
 
-- Grant hoặc membership mục tiêu không còn.
-- Đăng nhập mới bị chặn theo thiết kế.
-- Session nhiệm vụ đã được xử lý.
-- Không còn đường quyền gián tiếp ngoài phạm vi.
-- Principal được xóa hoặc có lý do tồn tại rõ ràng.
-- Cleanup còn lại có chủ sở hữu và thời hạn xử lý.
-- Những kiểm tra có mục tiêu cho kết quả mong đợi.
+- Target grant or membership no longer exists.
+- New logins are blocked per design.
+- Task sessions have been handled.
+- No out-of-scope indirect privilege paths remain.
+- Principal was dropped or has explicit justification to remain.
+- Remaining cleanup has an owner and resolution deadline.
+- Targeted checks yield expected outcomes.
 
-Không thử quyền bằng cách đọc dữ liệu thật ngoài nhiệm vụ hoặc xóa đối tượng production. Dùng phép kiểm tra phù hợp và dữ liệu thử nghiệm khi có tác động.
+Do not test privileges by reading real out-of-task data or deleting production objects. Use appropriate checks and test data whenever side effects exist.
 
-## 12. Lỗi phân tán, retry và đối chiếu
+## 12. Distributed failures, retries, and reconciliation
 
-Hệ thống PAM, vault, broker và database không luôn thay đổi trạng thái thành công cùng một lúc.
+PAM, vault, broker, and database do not always transition states simultaneously.
 
-### 12.1. Cấp phát thành công nhưng phản hồi mất
+### 12.1. Provisioning succeeds yet response is lost
 
-Database có thể đã tạo role trong khi broker nhận timeout. Nếu retry không có liên kết yêu cầu, nó có thể tạo thêm login.
+The database may have created the role while the broker hits a timeout. If retries lack request linkage, they can create extra logins.
 
-Cần định danh cấp phát, trạng thái bền vững và cách tra cứu tài nguyên đã tạo. Không dựa duy nhất vào tên người dùng do client cung cấp hoặc một dòng log không bảo đảm lưu được.
+Maintain provisioning identifiers, durable state, and lookup mechanisms for created resources. Do not rely solely on client-supplied usernames or an unguaranteed log line.
 
-### 12.2. Thu hồi thất bại
+### 12.2. Revocation fails
 
-Những nguyên nhân có thể gồm database không tới được, credential quản trị hết hiệu lực, thiếu quyền, dependency hoặc session cần xử lý.
+Causes may include unreachable database, expired administrative credentials, missing permissions, dependencies, or sessions requiring handling.
 
-Phải có retry có giới hạn phù hợp, cảnh báo và phương án chuyển cấp. Ghi lại trạng thái chưa được xác minh và thời điểm cần xử lý, thay vì báo “expired” như đã hoàn thành revoke.
+Provide appropriately bounded retries, alerts, and escalation paths. Record unverified status and remediation deadlines rather than reporting "expired" as completed revocation.
 
-### 12.3. Trạng thái tham khảo
+### 12.3. Reference state model
 
-Bảng sau là mô hình quản lý đề xuất, không phải tên trạng thái của một sản phẩm:
+The table below is a proposed management model, not state names of a specific product:
 
-| Trạng thái | Ý nghĩa |
+| State | Meaning |
 | --- | --- |
-| APPROVED | Có thẩm quyền cấp nhưng chưa xác nhận quyền ở đích |
-| PROVISIONING | Đang tạo principal, grant hoặc credential |
-| ACTIVE | Quyền đã được kiểm tra và đang được phép sử dụng |
-| REVOKING | Đang kết thúc khả năng truy cập |
-| REVOCATION_FAILED | Chưa hoàn tất hoặc chưa xác minh được thu hồi |
-| CLEANUP_PENDING | Đã xử lý truy cập theo thiết kế nhưng còn đối tượng cần dọn |
-| CLOSED | Các điều kiện kết thúc đã được xác minh |
+| APPROVED | Authority to grant exists, target privilege not yet confirmed |
+| PROVISIONING | Creating principal, grant, or credential |
+| ACTIVE | Privileges verified and permitted for use |
+| REVOKING | Terminating access capability |
+| REVOCATION_FAILED | Revocation incomplete or unverified |
+| CLEANUP_PENDING | Access handled per design, objects remain to clean up |
+| CLOSED | Termination criteria verified |
 
-Không chuyển CLOSED chỉ vì đồng hồ đã vượt thời hạn.
+Do not transition to CLOSED merely because the clock passed the deadline.
 
-### 12.4. Đối chiếu định kỳ
+### 12.4. Periodic reconciliation
 
-So sánh yêu cầu còn hiệu lực với principal, membership, grant và session tại database.
+Compare active requests against principals, memberships, grants, and sessions at the database.
 
-Cần phát hiện:
+Detect:
 
-- Quyền còn tồn tại nhưng không có yêu cầu hợp lệ.
-- Principal tạo dở không được theo dõi.
-- Role mang tên mẫu nhưng không thuộc hệ thống quản lý.
-- Yêu cầu active nhưng quyền thực tế rộng hơn thiết kế.
-- Grant đã gỡ nhưng một nguồn khác cấp lại.
-- Cleanup hoặc revoke thất bại chưa có người xử lý.
+- Privileges existing without a valid request.
+- Untracked half-created principals.
+- Roles matching naming templates yet outside the management system.
+- Active requests whose real privileges exceed design.
+- Removed grants re-applied by another source.
+- Failed cleanups or revocations without an owner.
 
-Không xóa tự động mọi role có prefix giống nhau mà không xác minh ownership quản trị và phạm vi. Tên chỉ là một tín hiệu, không phải bằng chứng duy nhất.
+Do not automatically drop every role sharing a prefix without verifying administrative ownership and scope. Naming is only a signal, not sole proof.
 
-## 13. Audit và quan sát vòng đời
+## 13. Audit and lifecycle observation
 
-Chuỗi cần nối được:
+The chain to connect:
 
 ```text
-Người / workload
-   → yêu cầu và phê duyệt
-   → định danh cấp phát hoặc lease
-   → principal thật tại database
-   → session và quyền hiệu lực
-   → hành động
-   → kết quả thu hồi và cleanup
+Person / workload
+   → request and approval
+   → provisioning or lease identifier
+   → real principal at database
+   → session and effective privileges
+   → actions
+   → revocation and cleanup outcome
 ```
 
-### 13.1. Trường dữ liệu cần có
+### 13.1. Data fields needed
 
-| Nhóm | Nội dung minh họa |
+| Category | Illustrative content |
 | --- | --- |
-| Chủ thể | Người hoặc workload đã xác thực |
-| Nhiệm vụ | Incident, job, phạm vi dữ liệu |
-| Đích | Instance, database, schema hoặc đối tượng |
-| Quyền | Role mẫu, membership, phiên bản policy |
-| Vòng đời | Thời gian cấp, thời hạn, renewal, thu hồi sớm |
-| Thực thi | Username thật, session phù hợp, principal hiệu lực |
-| Kết quả | Cấp thành công, lỗi, revoke đã xác minh, cleanup còn lại |
+| Subject | Authenticated human or workload |
+| Task | Incident, job, data scope |
+| Target | Instance, database, schema, or object |
+| Privileges | Role template, membership, policy version |
+| Lifecycle | Grant timestamp, duration, renewals, early revocation |
+| Execution | Real username, relevant sessions, effective principal |
+| Outcome | Provisioning success, errors, verified revoke, remaining cleanup |
 
-Không lưu password hoặc token để làm khóa liên kết audit. Định danh cấp phát và lease cũng cần được bảo vệ theo chức năng, không phát tán tùy ý.
+Do not store passwords or tokens as audit correlation keys. Provisioning and lease identifiers also need protection per function, rather than wide distribution.
 
-### 13.2. Không chỉ theo dõi việc cấp thành công
+### 13.2. Do not monitor only successful grants
 
-Cần quan sát quyền tồn tại quá hạn, renewal bị từ chối, session kéo dài, tạo login tăng bất thường và lỗi thu hồi.
+Observe overdue privileges, rejected renewals, prolonged sessions, anomalous login creation spikes, and revocation failures.
 
-Các chỉ số có ích gồm độ trễ từ kết thúc nhiệm vụ tới thu hồi được xác minh, số principal không có yêu cầu hợp lệ và số cleanup pending chưa được xử lý.
+Useful metrics include latency from task end to verified revocation, count of principals lacking valid requests, and count of unhandled pending cleanups.
 
-Đặt ngưỡng theo tác động và đặc điểm vận hành. Không dùng tỷ lệ cấp phát thành công cao để che một hệ thống thường xuyên không thu hồi được quyền.
+Set thresholds by impact and operational profile. Do not use a high provisioning success rate to mask a system that routinely fails to revoke privileges.
 
-### 13.3. Bảo vệ dữ liệu truy vấn và bằng chứng
+### 13.3. Protect query data and evidence
 
-Query có thể chứa dữ liệu cá nhân hoặc thông tin nghiệp vụ. Chọn mức audit phù hợp và bảo vệ nơi lưu.
+Queries can contain personal data or business details. Choose appropriate audit granularity and protect storage locations.
 
-Người có quyền sửa mẫu cấp phát, credential quản trị hoặc audit có khả năng tác động bằng chứng. Cần đánh giá quyền ở cả hệ thống cấp phát và database, không chỉ một phía.
+Someone with permission to alter provisioning templates, administrative credentials, or audit can influence evidence. Evaluate permissions at both the provisioning system and the database, not just one side.
 
-## 14. Tình huống thực hành
+## 14. Practice scenario
 
-Nhóm hỗ trợ cần điều tra trạng thái đơn hàng trong một incident. Ban đầu, mọi người dùng chung tài khoản support_admin, password đổi mỗi tháng và không có giới hạn session.
+A support team needs to investigate order status during an incident. Initially, everyone shared the support_admin account, whose password changed monthly with no session limits.
 
-### 14.1. Thiết kế mới
+### 14.1. New design
 
-Chọn role đọc hẹp cho dữ liệu được phép. Người hỗ trợ đăng nhập bằng danh tính cá nhân, được phân công incident và yêu cầu một cửa sổ truy cập.
+Select a narrow read role for permitted data. Support staff log in with individual identities, get assigned to the incident, and request an access window.
 
-Hệ thống có thể cấp membership tạm cho login cá nhân hoặc login riêng cho yêu cầu. Quyết định phụ thuộc khả năng quy trách nhiệm, kết thúc session và tính năng nền tảng.
+The system may grant temporary membership to the personal login or a dedicated login for the request. The choice depends on attribution, session termination, and platform features.
 
-Role chức năng không có DDL, quyền cấp tiếp hoặc ownership. Nếu yêu cầu chỉ liên quan một tenant, phải có cơ chế giới hạn dữ liệu tương ứng; role đọc chung không tự đáp ứng.
+The functional role has no DDL, delegation privilege, or ownership. If the request concerns only one tenant, a corresponding data-restriction mechanism is required; a general read role does not satisfy it by itself.
 
-### 14.2. Trong thời gian sử dụng
+### 14.2. During usage
 
-Người hỗ trợ dùng đúng công cụ và nguồn được phép. Hệ thống ghi grant, principal thật, hoạt động và thời hạn.
+Support staff use approved tools and sources. The system records grants, real principals, activity, and duration.
 
-Gia hạn chỉ khi incident còn mở và nhiệm vụ vẫn hợp lệ. Đổi phạm vi dữ liệu hoặc xin quyền ghi là yêu cầu cần được đánh giá lại, không phải renewal thuần túy.
+Renewal applies only while the incident remains open and the task valid. Changing data scope or requesting write privilege is a request needing re-evaluation, not pure renewal.
 
-### 14.3. Khi incident đóng
+### 14.3. When the incident closes
 
-Hệ thống dừng cấp mới và gia hạn, thu hồi quyền hoặc khóa login, xử lý session rồi xác minh tại database.
+The system stops new issuance and renewals, revokes privileges or locks logins, handles sessions, and verifies at the database.
 
-Nếu database chưa truy cập được để revoke, trạng thái phải phản ánh chưa xác minh, có cảnh báo và người xử lý. Không trả thông báo “đã thu hồi” chỉ vì incident đã đóng trong hệ thống ticket.
+If the database is unreachable to revoke, status must reflect unverified with alerts and an assigned owner. Do not return "revoked" merely because the incident closed in the ticketing system.
 
-Kết quả mong muốn là người dùng không còn khả năng sử dụng quyền của nhiệm vụ, audit nối được các bước và không có principal mồ côi ngoài quản lý.
+The desired result is that the user can no longer exercise task privileges, audit connects all steps, and no unmanaged orphaned principals remain.
 
-## 15. Bộ kiểm tra nghiệm thu
+## 15. Acceptance test suite
 
-| Tình huống | Điều cần chứng minh |
+| Scenario | What must be proven |
 | --- | --- |
-| Chủ thể hợp lệ yêu cầu quyền đúng nhiệm vụ | Có thể hoàn thành quy trình được phép |
-| Người dùng chọn template ngoài quyền yêu cầu | Bị từ chối trước khi cấp |
-| Đổi database, schema hoặc dữ liệu sau phê duyệt | Phạm vi được đối chiếu lại |
-| Role chỉ cho đọc vài cột | Không đọc được cột khác qua đường quyền mẫu |
-| Có grant rộng qua role khác hoặc PUBLIC | Kiểm kê phát hiện quyền hiệu lực bổ sung |
-| Yêu cầu có case_id nhưng không có lọc hàng | Không báo cáo nhầm đã cách ly dữ liệu theo case |
-| Cấp phát thành công rồi phản hồi timeout | Retry không tạo principal mất kiểm soát |
-| Đến hạn khi không có session | Quyền và credential được xử lý đúng |
-| Đến hạn khi có session hoặc SET ROLE | Kiểm tra được trạng thái thật và cơ chế kết thúc |
-| Credential hết hạn nhưng pool còn kết nối | Không kết luận thu hồi chỉ từ lỗi xác thực mới |
-| Renewal sau khi nhiệm vụ đóng | Bị từ chối theo policy |
-| Renewal được trả TTL ngắn hơn yêu cầu | Consumer sử dụng thời hạn thực tế |
-| Thu hồi sớm do nghi lộ | Có tác động tại đích và bằng chứng |
-| Broker thiếu quyền revoke hoặc database không tới được | Có trạng thái lỗi, cảnh báo và chuyển cấp |
-| Role tạm có dependency | Cleanup không phá hủy dữ liệu ngoài phạm vi |
-| Principal có thể truy cập database khác | Phạm vi ngoài ý muốn được phát hiện |
-| Nguồn quản lý tự cấp lại grant | Quyền không tái xuất hiện ngoài quyết định hợp lệ |
-| Kết thúc hoàn chỉnh | Không còn quyền, session hoặc tồn dư chưa được giải thích |
+| Valid subject requests task-appropriate privileges | Approved workflow completes |
+| User picks template outside requested authority | Denied before provisioning |
+| Database, schema, or data changes post-approval | Scope is re-verified |
+| Role permits reading only a few columns | Cannot read other columns via sample role path |
+| Broad grant exists via another role or PUBLIC | Inventory detects supplementary effective privileges |
+| Request includes case_id without row filtering | Does not falsely report data isolated by case |
+| Provisioning succeeds then response times out | Retry does not spawn uncontrolled principals |
+| Expires when no session exists | Privileges and credentials handled properly |
+| Expires while session or SET ROLE exists | Real state and termination mechanism verified |
+| Credential expires while pool holds connections | Does not conclude revocation solely from new auth errors |
+| Renewal after task closes | Denied per policy |
+| Renewal returns shorter TTL than requested | Consumer respects actual duration |
+| Early revocation due to suspected compromise | Target impact and evidence exist |
+| Broker lacks revoke permission or database unreachable | Error state, alerts, and escalation occur |
+| Temporary role has dependencies | Cleanup does not destroy out-of-scope data |
+| Principal can access another database | Unintended scope is detected |
+| Management source re-applies grant | Privileges do not reappear outside valid decisions |
+| Complete termination | No unexplained remaining privileges, sessions, or residuals |
 
-Các phép thử có tác động phải dùng môi trường và đối tượng được phép. Không cần truy cập dữ liệu ngoài nhiệm vụ để chứng minh một bài thử từ chối.
+Tests with side effects must use authorized environments and objects. Out-of-task data need not be accessed to prove a denial test.
 
-## 16. Bài tập tự áp dụng
+## 16. Self-directed exercise
 
-Một hệ thống tạo login cho từng job, đặt thời hạn password và ghi lease ID. Tuy nhiên:
+A system creates logins per job, sets password expiration, and records lease IDs. However:
 
-- Job dùng connection pool lâu hơn TTL.
-- Login tạm đôi khi tạo bảng phục vụ xử lý.
-- Revoke lỗi khi database bảo trì.
-- Hệ thống vẫn đánh dấu CLOSED theo đồng hồ.
-- Một số login nhận thêm quyền qua PUBLIC.
+- Jobs hold connection pools longer than the TTL.
+- Temporary logins sometimes create tables for processing.
+- Revocation fails during database maintenance.
+- The system still marks CLOSED based on the clock.
+- Some logins gain extra privileges through PUBLIC.
 
-Hãy thiết kế lại:
+Redesign:
 
-1. Xác định bốn vòng đời và nơi thực thi từng vòng đời.
-2. Chọn quyền chức năng và phạm vi dữ liệu cần thiết.
-3. Quản lý session, pool và ownership của đối tượng tạo mới.
-4. Định nghĩa trạng thái lỗi thu hồi và cleanup.
-5. Thiết kế retry, đối chiếu và chuyển cấp.
-6. Nêu phép thử chứng minh kết thúc quyền thật.
-7. Xác định bằng chứng để người kiểm toán lần lại một lần truy cập.
+1. Identify the four lifecycles and where each is enforced.
+2. Select needed functional roles and data scope.
+3. Manage sessions, pools, and ownership of newly created objects.
+4. Define revocation failure and cleanup states.
+5. Design retries, reconciliation, and escalation.
+6. List tests proving real privilege termination.
+7. Define evidence enabling auditors to trace an access event.
 
-Một đáp án tốt giải thích cả trường hợp bình thường lẫn khi thành phần thu hồi không hoạt động. Chỉ giảm TTL không giải quyết các vấn đề trên.
+A strong answer explains both normal paths and failures of the revocation component. Merely shortening TTL does not solve the issues above.
 
-## 17. Tiêu chí hoàn thành
+## 17. Completion criteria
 
-Temporary database role đạt mục tiêu khi có thể chứng minh:
+Temporary database role design achieves its goals when it can prove:
 
-- Nhiệm vụ, principal, dữ liệu và hành động được xác định trước khi cấp.
-- Role quyền, membership, login, credential và session được phân biệt rõ.
-- Thời hạn có thành phần thực thi và kiểm tra tại hệ thống đích.
-- Gia hạn không vượt thẩm quyền hoặc âm thầm kéo dài nhiệm vụ đã đóng.
-- Broker và mẫu cấp phát được quản trị như đặc quyền.
-- Quyền gián tiếp, PUBLIC và ownership được kiểm kê.
-- Session, pool và công việc đang chạy có chính sách kết thúc rõ.
-- Lỗi revoke và dependency không bị che bởi trạng thái hết hạn.
-- Principal mồ côi và cleanup còn lại được phát hiện, có chủ sở hữu.
-- Audit nối được từ yêu cầu tới việc kết thúc đã xác minh.
+- Task, principal, data, and actions are defined before granting.
+- Privilege roles, memberships, logins, credentials, and sessions are clearly separated.
+- Expirations have enforcing components and target verification.
+- Renewals do not exceed authority or silently extend closed tasks.
+- Brokers and provisioning templates are governed as privileged assets.
+- Indirect privileges, PUBLIC, and ownership are inventoried.
+- Sessions, pools, and running work have clear termination policies.
+- Revocation errors and dependencies are not masked by expired status.
+- Orphaned principals and remaining cleanups are detected and assigned owners.
+- Audit connects request through verified termination.
 
-Một quyền chỉ thực sự tạm thời khi hệ thống kiểm soát được cả lúc bắt đầu lẫn lúc kết thúc khả năng sử dụng. TTL là một giới hạn cần thiết trong nhiều thiết kế, nhưng bằng chứng tại database và trên session thực tế mới cho thấy giới hạn đó đã có tác dụng.
-
+A privilege is truly temporary only when the system controls both the start and the end of its usability. TTL is a necessary bound in many designs, yet evidence at the database and across real sessions is what shows that bound actually took effect.

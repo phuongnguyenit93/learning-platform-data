@@ -1,55 +1,55 @@
-# RP ID, origin và ảnh hưởng của hostname đến WebAuthn
+# RP ID, origin, and how hostnames affect WebAuthn
 
-Một hệ thống Keycloak có thể xác thực bằng WebAuthn bình thường ở tên miền cũ nhưng mất khả năng dùng credential sau khi đổi hostname. DNS vẫn trỏ đúng máy chủ, chứng chỉ TLS vẫn hợp lệ và mật khẩu vẫn đăng nhập được. Điều đó chưa đủ để WebAuthn tiếp tục hoạt động, vì credential còn được ràng buộc với **RP ID** và kết quả xác thực phải được kiểm tra theo **origin** của nơi thực hiện thao tác.
+A Keycloak system can authenticate normally with WebAuthn on an old domain yet lose usability of existing credentials after changing its hostname. DNS still points to the right server, the TLS certificate is still valid, and passwords still log in. That is not enough for WebAuthn to keep working, because credentials are bound to an **RP ID** and authentication responses must be validated against the **origin** where the ceremony executes.
 
-Hostname của nền tảng danh tính vì thế là một phần của thiết kế bảo mật và vòng đời credential. Trước khi triển khai passkey hoặc khóa bảo mật cho người dùng, cần xác định tên miền công khai ổn định, cấu hình reverse proxy và kế hoạch khi thay đổi địa chỉ.
+The identity platform's hostname is therefore part of security design and credential lifecycle. Before rolling out passkeys or security keys to users, establish a stable public domain, reverse proxy configuration, and a plan for any address changes.
 
-Bài học giải thích các ràng buộc này trong Keycloak, áp dụng cho ứng dụng và hạ tầng ở nhiều ngôn ngữ, không phụ thuộc framework tích hợp.
+This lesson explains these constraints in Keycloak, applicable to applications and infrastructure across languages without depending on integration frameworks.
 
-## 1. Hai nghĩa khác nhau của Relying Party
+## 1. Two different meanings of Relying Party
 
-Trong hệ thống đăng nhập OIDC, ứng dụng thường là relying party đối với nhà cung cấp danh tính. Ví dụ, cổng học tập tin kết quả đăng nhập do Keycloak trả về.
+In an OIDC login system, the application is typically the relying party to the identity provider. For example, a learning portal trusts the login result returned by Keycloak.
 
-Trong ceremony WebAuthn do trang Keycloak thực hiện, **Keycloak là WebAuthn relying party**. Nó yêu cầu tạo hoặc dùng public key credential và xác minh phản hồi từ trình duyệt cùng authenticator. Tài liệu Keycloak xác định vai trò này một cách tường minh. [WebAuthn trong Keycloak](https://www.keycloak.org/docs/latest/server_admin/).
+During a WebAuthn ceremony performed on Keycloak pages, **Keycloak is the WebAuthn relying party**. It requests creation or use of public-key credentials and verifies responses from the browser and authenticator. Keycloak documentation explicitly defines this role. [WebAuthn in Keycloak](https://www.keycloak.org/docs/latest/server_admin/).
 
-Ví dụ:
+Example:
 
 ```text
-Ứng dụng học tập: https://learn.example.com
-Keycloak:        https://sso.example.com
+Learning application: https://learn.example.com
+Keycloak:             https://sso.example.com
 ```
 
-Người dùng được chuyển từ ứng dụng sang trang Keycloak. Nếu API WebAuthn được gọi trên trang Keycloak tại `https://sso.example.com`, origin liên quan là origin của trang đó, không tự động là `https://learn.example.com`.
+Users are redirected from the application to Keycloak. When the WebAuthn API is invoked on Keycloak's page at `https://sso.example.com`, the relevant origin is that page's origin—not automatically `https://learn.example.com`.
 
-Nhầm hai vai trò có thể dẫn đến cấu hình RP ID theo domain ứng dụng, dù ceremony thực tế diễn ra trên một domain khác.
+Confusing the two roles leads to configuring RP ID to the application's domain even though the ceremony executes on a different domain.
 
 ```mermaid
 flowchart LR
-    App[Ứng dụng OIDC\nlearn.example.com] --> KC[Trang Keycloak\nsso.example.com]
-    KC --> Browser[WebAuthn API trong trình duyệt]
-    Browser --> Auth[Authenticator hoặc nền tảng passkey]
+    App[OIDC Application\nlearn.example.com] --> KC[Keycloak Page\nsso.example.com]
+    KC --> Browser[WebAuthn API in browser]
+    Browser --> Auth[Authenticator or passkey platform]
     Auth --> Browser
     Browser --> KC
     KC --> App
 ```
 
-## 2. Origin là scheme, host và port
+## 2. Origin is scheme, host, and port
 
-Với URL:
+For the URL:
 
 ```text
 https://sso.example.com:8443/realms/academy/account
 ```
 
-origin tương ứng là:
+the corresponding origin is:
 
 ```text
 https://sso.example.com:8443
 ```
 
-Đường dẫn `/realms/academy/account` không thuộc origin. Query string và fragment cũng không thuộc origin.
+The path `/realms/academy/account` is not part of the origin. Query strings and fragments are not part of the origin either.
 
-| URL | Origin theo cấu trúc |
+| URL | Origin by structure |
 |---|---|
 | `https://sso.example.com/login` | `https://sso.example.com` |
 | `https://sso.example.com/realms/academy` | `https://sso.example.com` |
@@ -57,22 +57,22 @@ https://sso.example.com:8443
 | `https://login.example.com/login` | `https://login.example.com` |
 | `http://sso.example.com/login` | `http://sso.example.com` |
 
-Hai URL cùng host nhưng khác scheme hoặc port không mặc nhiên có cùng origin. Với port mặc định của scheme, cần so sánh theo dạng chuẩn hóa của URL và cách trình duyệt biểu diễn origin, không chỉ so chuỗi URL do người dùng gõ.
+Two URLs with the same host but different schemes or ports do not automatically share an origin. For default ports of a scheme, compare using normalized URL forms and how browsers serialize origins rather than naive string comparison on typed URLs.
 
-Trong WebAuthn, dữ liệu phía client có thông tin origin. Bên xác minh cần kiểm tra origin của ceremony nằm trong phạm vi được tin cậy. Có chữ ký hợp lệ bằng một public key chưa đủ nếu bỏ qua nguồn gốc và ngữ cảnh của thao tác.
+In WebAuthn, client data includes the origin. The verifier must confirm the ceremony's origin falls within trusted bounds. A valid signature under a public key is insufficient if source and execution context are ignored.
 
-## 3. RP ID xác định phạm vi credential
+## 3. RP ID defines credential scope
 
-RP ID là một tên miền dùng để xác định WebAuthn relying party. Nó **không có scheme, port hoặc path**.
+An RP ID is a domain name identifying the WebAuthn relying party. It **has no scheme, port, or path**.
 
-Ví dụ các RP ID về mặt hình thức:
+Syntactically valid RP ID examples:
 
 ```text
 sso.example.com
 example.com
 ```
 
-Các giá trị sau không phải cách điền RP ID đúng:
+These values are not valid ways to enter an RP ID:
 
 ```text
 https://sso.example.com
@@ -80,101 +80,101 @@ sso.example.com:8443
 sso.example.com/realms/academy
 ```
 
-Theo quy tắc cơ sở của WebAuthn, RP ID phải bằng effective domain của origin gọi API hoặc là một registrable domain suffix phù hợp. Với origin `https://sso.example.com`, `sso.example.com` hoặc `example.com` có thể phù hợp, còn `com` hoặc `login.example.com` không phù hợp theo quy tắc này. Credential được tạo cho một RP ID gắn với RP ID đó khi sử dụng. [Đặc tả WebAuthn Level 3](https://www.w3.org/TR/webauthn-3/).
+Under baseline WebAuthn rules, the RP ID must equal the effective domain of the calling origin or be a valid registrable domain suffix. For origin `https://sso.example.com`, `sso.example.com` or `example.com` can be valid, whereas `com` or `login.example.com` are not valid under that baseline rule. A credential created for an RP ID remains tied to that RP ID during use. [WebAuthn Level 3 specification](https://www.w3.org/TR/webauthn-3/).
 
-### Domain cha không có nghĩa public suffix
+### Parent domain does not mean public suffix
 
-Một tên miền cấp cha hợp lệ cần thuộc phạm vi mà relying party có thể kiểm soát. Không thể chọn một public suffix như `com` hoặc `co.uk` làm phạm vi credential chung cho mọi tổ chức ở bên dưới.
+A valid parent domain must fall under control of the relying party. You cannot choose a public suffix such as `com` or `co.uk` as a shared credential scope for every organization underneath it.
 
-Ví dụ với `sso.example.co.uk`, có thể đánh giá `example.co.uk` như domain đăng ký liên quan, nhưng không được đơn giản bỏ dần từng nhãn rồi coi mọi phần còn lại đều hợp lệ.
+For `sso.example.co.uk`, `example.co.uk` may be evaluated as the relevant registrable domain, but you must not simply strip labels one by one and treat whatever remains as valid.
 
-Đừng tự viết phép kiểm tra kiểu `hostname.endsWith(rpId)` để thay quy tắc chuẩn. Cách này có thể chấp nhận các tên không nằm trong đúng quan hệ nhãn domain hoặc bỏ qua public suffix.
+Never write custom checks like `hostname.endsWith(rpId)` in place of standard rules. That can accept names outside proper domain-label relationships or ignore public suffixes.
 
-### Bối cảnh bảo mật của trình duyệt
+### Browser secure context
 
-WebAuthn trên web cần ngữ cảnh phù hợp, thông thường là HTTPS. Một số ngoại lệ phát triển cục bộ như localhost được tiêu chuẩn và trình duyệt xử lý riêng; không dùng kết quả chạy được ở localhost làm bằng chứng rằng hostname HTTP bất kỳ sẽ dùng được trong triển khai thật.
+WebAuthn on the web requires an appropriate context, typically HTTPS. Local development exceptions like localhost are handled specially by standards and browsers; do not treat localhost success as proof that arbitrary HTTP hostnames will work in real deployments.
 
-## 4. RP ID và origin được ràng buộc ở hai lớp
+## 4. RP ID and origin are bound at two layers
 
-Trong một lần xác thực WebAuthn, authenticator data có giá trị liên quan đến hash của RP ID. Dữ liệu client chứa challenge và origin; các thành phần được đưa vào cơ chế chữ ký và xác minh của giao thức.
+In a WebAuthn authentication, authenticator data contains a value derived from the hash of the RP ID. Client data contains the challenge and origin; both components feed into the protocol's signature and verification mechanism.
 
-Mô hình cần nhớ là:
+Keep this model in mind:
 
 ```text
 RP ID
-  → phạm vi credential và giá trị được kiểm tra trong authenticator data
+  → credential scope and value verified inside authenticator data
 
 Origin
-  → nơi ceremony được gọi, phải thuộc nguồn gốc được bên xác minh chấp nhận
+  → where the ceremony was invoked; must belong to origins accepted by verifier
 
 Challenge
-  → liên kết phản hồi với yêu cầu hiện tại
+  → binds the response to the current request
 ```
 
-Các kiểm tra còn bao gồm chữ ký, credential được đăng ký và các yêu cầu hiện diện hoặc xác minh người dùng phù hợp. Không tự triển khai bộ xác minh bằng cách chỉ đọc origin rồi tin kết quả.
+Verification also checks the signature, registered credential, and required user presence or user verification flags. Never build a verifier that simply reads the origin and trusts the outcome.
 
-Một credential có public key được lưu ở phía relying party và private key được sử dụng bởi authenticator hoặc nền tảng quản lý credential. WebAuthn không gửi private key về Keycloak qua ceremony. Việc nền tảng passkey có cơ chế đồng bộ riêng không làm mất ràng buộc RP ID của credential.
+A credential has a public key stored at the relying party and a private key used by the authenticator or credential platform. WebAuthn does not send the private key back to Keycloak during ceremonies. Sync mechanisms in passkey platforms do not remove the credential's RP ID binding.
 
-### Hai kiểm tra không thay thế nhau
+### The two checks do not replace each other
 
-Cho phép thêm một origin ở phía máy chủ không tự làm trình duyệt chấp nhận RP ID không hợp lệ cho origin đó. Ngược lại, trình duyệt cho phép gọi API với một RP ID không có nghĩa Keycloak nên chấp nhận mọi origin có cùng domain cha.
+Allowing an extra origin on the server does not make the browser accept an invalid RP ID for that origin. Conversely, a browser allowing an API call with an RP ID does not mean Keycloak should accept every origin sharing a parent domain.
 
-Để một ceremony hợp lệ, cần cả điều kiện ở trình duyệt/authenticator và bộ xác minh phía Keycloak được đáp ứng.
+For a valid ceremony, both browser/authenticator rules and Keycloak's server-side checks must pass.
 
-## 5. Các lựa chọn RP ID trong Keycloak
+## 5. RP ID options in Keycloak
 
-Keycloak có cấu hình Relying Party ID trong WebAuthn policy theo realm. Tài liệu mô tả khi trường này để trống, Keycloak dùng host của base URL làm RP ID. Relying Party Entity Name là tên hiển thị cho con người, không phải ràng buộc domain thay cho RP ID. [WebAuthn policy của Keycloak](https://www.keycloak.org/docs/latest/server_admin/).
+Keycloak configures Relying Party ID per realm in WebAuthn policies. Documentation notes that when left empty, Keycloak uses the base URL's host as RP ID. Relying Party Entity Name is a human-readable display name, not a domain constraint replacing RP ID. [Keycloak WebAuthn policy](https://www.keycloak.org/docs/latest/server_admin/).
 
-Ví dụ thiết kế A:
+Design example A:
 
 ```text
-Hostname công khai: https://sso.example.com
-RP ID:              sso.example.com
+Public hostname: https://sso.example.com
+RP ID:           sso.example.com
 ```
 
-Phạm vi bám sát hostname SSO. Khi chuyển sang `login.example.com`, RP ID cũ không còn thỏa quy tắc domain cơ sở đối với hostname mới, trừ khi có cơ chế mở rộng được hỗ trợ và triển khai riêng.
+Scope tracks the SSO hostname tightly. Moving to `login.example.com` means the old RP ID no longer satisfies baseline domain rules for the new hostname unless a supported extension mechanism is explicitly deployed.
 
-Ví dụ thiết kế B:
+Design example B:
 
 ```text
-Hostname công khai ban đầu: https://sso.example.com
-RP ID:                       example.com
-Hostname tương lai:          https://login.example.com
+Initial public hostname: https://sso.example.com
+RP ID:                   example.com
+Future hostname:         https://login.example.com
 ```
 
-RP ID vẫn có thể hợp lệ theo quy tắc domain ở cả hai hostname. Tuy nhiên, cần giữ nguyên RP ID, cấu hình origin tin cậy và xác minh các điều kiện tích hợp khác. Chọn domain cha không tự hoàn tất việc di trú.
+The RP ID can remain valid under domain rules at both hostnames. However, you still must keep the RP ID consistent, configure trusted origins, and verify other integration requirements. Picking a parent domain does not complete a migration by itself.
 
-### Phạm vi rộng cần đi cùng quản trị domain
+### Broader scope requires domain governance
 
-Chọn `example.com` thay vì `sso.example.com` mở rộng các origin có thể đáp ứng quy tắc domain của trình duyệt. Điều đó làm việc quản trị subdomain, mã thực thi trên các trang tin cậy và chính sách origin của relying party trở nên quan trọng hơn.
+Choosing `example.com` over `sso.example.com` widens which origins satisfy browser domain rules. That makes subdomain governance, scripts running on trusted pages, and relying party origin policies more critical.
 
-Không chọn domain cha chỉ vì “để sau này đỡ phải nghĩ”. Cần cân nhắc phạm vi sở hữu, khả năng bị chiếm subdomain, môi trường thử nghiệm và nhu cầu đổi hostname thực tế.
+Do not pick the parent domain merely "to avoid thinking about it later." Weigh ownership boundaries, subdomain takeover risks, test environments, and actual hostname-change plans.
 
-### Kiểm tra đúng loại policy
+### Check the right policy type
 
-Một triển khai có thể dùng WebAuthn cho yếu tố thứ hai hoặc cho passwordless/passkey theo các policy tương ứng. Khi chẩn đoán hoặc chuyển hostname, xác nhận đúng policy và loại credential mà đường đăng nhập đang dùng. Sửa một policy không chứng minh policy còn lại đã được cập nhật theo ý định.
+A deployment may use WebAuthn for second factor or for passwordless/passkeys under corresponding policies. When diagnosing or migrating hostnames, confirm the exact policy and credential type used by the login path. Editing one policy does not prove the other was updated as intended.
 
-## 6. Hostname công khai khác hostname nội bộ
+## 6. Public hostname differs from internal hostname
 
-Một sơ đồ reverse proxy điển hình:
+Typical reverse proxy diagram:
 
 ```text
-Trình duyệt
+Browser
   https://sso.example.com
         ↓
-Reverse proxy kết thúc TLS
+TLS-terminating reverse proxy
         ↓
-Keycloak nội bộ
+Internal Keycloak
   http://keycloak.internal:8080
 ```
 
-Origin mà người dùng thực hiện ceremony là origin công khai. `keycloak.internal` là địa chỉ kết nối của hạ tầng, không phải RP ID nên chọn chỉ vì đó là tên container hoặc service.
+The origin where users perform ceremonies is the public origin. `keycloak.internal` is an infrastructure transport address, not an RP ID to pick just because it is a container or service name.
 
-Nếu Keycloak nhận diện sai scheme, host hoặc port do cấu hình hostname/proxy, request được tạo hoặc kết quả xác minh origin có thể không khớp với trải nghiệm trình duyệt.
+If Keycloak misidentifies scheme, host, or port due to hostname/proxy settings, generated requests or origin checks may mismatch what the browser sees.
 
-Tài liệu hostname của Keycloak khuyến nghị cấu hình hostname tường minh và mô tả việc dùng URL đầy đủ khi cần cố định scheme, port hoặc context path. [Cấu hình hostname Keycloak](https://www.keycloak.org/server/hostname).
+Keycloak's hostname documentation recommends explicit hostname configuration and describes using a full URL when scheme, port, or context path must be fixed. [Keycloak hostname configuration](https://www.keycloak.org/server/hostname).
 
-Ví dụ phần cấu hình liên quan, dành cho một mô hình đã xác định là proxy kết thúc TLS:
+Example relevant configuration snippet for a topology specifically using a TLS-terminating proxy:
 
 ```text
 hostname=https://sso.example.com
@@ -182,128 +182,128 @@ proxy-headers=xforwarded
 http-enabled=true
 ```
 
-Đây chỉ là phần minh họa những tham số liên quan đến mô hình trên, không phải cấu hình production hoàn chỉnh. `http-enabled=true` ở đây phục vụ kết nối nội bộ từ proxy; địa chỉ công khai của trình duyệt vẫn là HTTPS.
+This illustrates parameters relevant to that topology, not a complete production configuration. `http-enabled=true` here serves internal traffic from the proxy; browsers still access HTTPS publicly.
 
-Cần bảo đảm proxy thực sự ghi đè các header được tin và người gửi không thể tự cung cấp header giả để ảnh hưởng cách Keycloak nhận diện yêu cầu. Chế độ proxy khác, như TLS passthrough, có yêu cầu khác; không chép cấu hình header của mô hình này sang mọi topology. [Cấu hình reverse proxy Keycloak](https://www.keycloak.org/server/reverseproxy).
+Ensure the proxy overwrites trusted headers and clients cannot inject forged headers to skew how Keycloak identifies requests. Other proxy modes, such as TLS passthrough, have different requirements; do not copy header configs across dissimilar topologies. [Keycloak reverse proxy configuration](https://www.keycloak.org/server/reverseproxy).
 
-### Không dùng hostname động để né lỗi
+### Never use dynamic hostnames to dodge errors
 
-Nếu credential gặp lỗi vì hostname công khai chưa thống nhất, cho phép hệ thống tin tùy ý Host hoặc X-Forwarded-Host có thể làm mất ranh giới tin cậy thay vì sửa nguyên nhân.
+If credentials fail because the public hostname is inconsistent, allowing the system to trust arbitrary `Host` or `X-Forwarded-Host` headers destroys trust boundaries rather than fixing the root cause.
 
-Hãy xác định một địa chỉ công khai chuẩn, đường proxy thực tế và phạm vi nguồn header tin cậy. Sau đó xác minh từ trình duyệt và từ cấu hình máy chủ, thay vì chỉ kiểm tra hostname mà process nội bộ nhìn thấy.
+Establish one canonical public address, actual proxy path, and trusted header sources. Then verify from both browser and server configuration rather than checking only what the internal process sees.
 
-## 7. Những thay đổi nào làm origin hoặc RP ID đổi?
+## 7. Which changes alter origin or RP ID?
 
-| Thay đổi | Origin | RP ID đã gắn credential | Điều cần xử lý |
+| Change | Origin | Credential-bound RP ID | What to handle |
 |---|---|---|---|
-| Đổi IP phía sau cùng hostname | Thường giữ nguyên | Giữ nguyên | DNS, TLS, tuyến mạng và dịch vụ |
-| Đổi chứng chỉ nhưng giữ tên hợp lệ | Giữ nguyên | Giữ nguyên | Chuỗi tin cậy TLS |
-| Đổi path từ `/auth` sang `/` | Không đổi nếu scheme-host-port giữ nguyên | Không tự đổi | URL Keycloak, issuer/client và proxy theo cấu hình |
-| Đổi port công khai | Đổi nếu port khác theo chuẩn origin | Domain RP ID có thể giữ nguyên | Origin tin cậy và cấu hình URL |
-| Đổi `sso` sang `login` dưới cùng domain cha | Đổi | Credential cũ vẫn giữ RP ID cũ | Đánh giá RP ID cũ có còn hợp lệ và được dùng không |
-| Đổi sang một domain đăng ký khác | Đổi | Không tự chuyển sang RP ID mới | Kế hoạch credential hoặc cơ chế mở rộng có hỗ trợ |
-| Chỉ đổi RP Entity Name | Không tự đổi | Không tự đổi | Tên hiển thị, không phải di trú credential |
+| Changing IP behind same hostname | Usually unchanged | Unchanged | DNS, TLS, routing, and service |
+| Renewing certificate with same valid SAN | Unchanged | Unchanged | TLS trust chain |
+| Changing path from `/auth` to `/` | Unchanged if scheme-host-port unchanged | Unchanged | Keycloak URL, issuer/clients, and proxy config |
+| Changing public port | Changes if port differs under origin rules | Domain RP ID can stay same | Trusted origins and URL settings |
+| Changing `sso` to `login` under same parent domain | Changes | Old credentials keep old RP ID | Evaluate if old RP ID stays valid and usable |
+| Moving to a different registrable domain | Changes | Does not auto-migrate to new RP ID | Credential plan or supported extension |
+| Changing only RP Entity Name | Unchanged | Unchanged | Display label, not credential migration |
 
-Một CNAME từ hostname mới về hostname cũ không làm hai origin thành một. Hai tên cùng đi đến một IP hoặc cùng có trên chứng chỉ TLS cũng không biến thành cùng RP ID.
+A CNAME from a new hostname to an old hostname does not merge two origins into one. Two names resolving to the same IP or sharing a TLS certificate do not share an RP ID either.
 
-Đường dẫn realm không nằm trong RP ID. Vì vậy, thay `/realms/academy` thành `/realms/other` không tạo ra một RP ID riêng chỉ nhờ path. Sự tách biệt tài khoản và credential giữa realm còn thuộc trách nhiệm quản lý và xác minh của Keycloak.
+Realm paths are not part of RP ID. Changing `/realms/academy` to `/realms/other` does not create a distinct RP ID by path alone. User and credential isolation across realms remains Keycloak's management and verification responsibility.
 
-## 8. Đổi RP ID khác với đổi nơi lưu public key
+## 8. Changing RP ID vs. changing where public keys live
 
-Giả sử credential được đăng ký với RP ID `sso.example.com`. Authenticator giữ credential trong phạm vi đó. Đổi trường RP ID của realm sang `example.com` không tự viết lại credential trong authenticator.
+Suppose a credential was registered with RP ID `sso.example.com`. The authenticator scopes that credential to `sso.example.com`. Changing the realm's RP ID field to `example.com` does not rewrite the credential inside the authenticator.
 
-Ngay cả khi có thể đổi một bản ghi ở phía máy chủ, nó cũng không biến credential cũ thành credential mới đúng phạm vi. Mối liên kết mật mã và hành vi chọn credential ở phía authenticator vẫn phải được tôn trọng.
+Even if a server record were altered, that would not convert the old credential into one scoped for the new value. Cryptographic binding and authenticator credential-selection behavior still apply.
 
-Một kế hoạch đổi RP ID thường cần cơ chế đăng ký credential mới trong khi người dùng còn một đường xác thực được chấp nhận. Trước khi xóa credential cũ, phải kiểm tra credential mới thực sự hoạt động ở môi trường đích.
+An RP ID change plan generally requires registering new credentials while users still hold an acceptable authentication path. Verify new credentials actually work in the target environment before removing old ones.
 
-### Giữ hostname cũ có thể là một lựa chọn kiến trúc
+### Keeping the old hostname can be an architectural choice
 
-Nếu tổ chức chỉ muốn đổi tên miền ứng dụng, có thể vẫn giữ một hostname SSO ổn định cho Keycloak. Khi đó, ứng dụng mới vẫn chuyển người dùng sang hostname danh tính cũ; không nhất thiết phải đổi RP ID chỉ vì thương hiệu hoặc địa chỉ ứng dụng thay đổi.
+If an organization only wants to rebrand application domains, it can keep a stable SSO hostname for Keycloak. New apps still redirect users to the existing identity hostname; there is no need to change RP ID just because an app's brand or domain changed.
 
-Nếu bắt buộc đổi hostname danh tính, cần đánh giá riêng khả năng giữ RP ID và nguồn gốc được tin cậy. Không gộp đổi domain ứng dụng, đổi issuer OIDC, đổi RP ID và thay credential vào một thao tác cấu hình duy nhất.
+If changing the identity hostname is unavoidable, evaluate RP ID continuity and trusted origins separately. Never bundle application domain change, OIDC issuer change, RP ID change, and credential replacement into one monolithic cutover.
 
-## 9. Extra Origins, CORS và Related Origin Requests
+## 9. Extra Origins, CORS, and Related Origin Requests
 
-Ba cơ chế này không tương đương.
+These three mechanisms are not equivalent.
 
-### Web Origins hoặc CORS của client
+### Web Origins or client CORS
 
-Cấu hình CORS quyết định những request web liên quan được phép ở lớp tương ứng. Nó không thay cho việc xác minh `clientDataJSON.origin` trong WebAuthn và không sửa RP ID đã gắn vào credential.
+CORS settings govern allowed web requests at the HTTP layer. They do not replace validating `clientDataJSON.origin` in WebAuthn and do not change the RP ID bound to credentials.
 
-Tương tự, thêm một Valid Redirect URI cho client OIDC chỉ cho phép đích quay về trong giao thức đó; nó không mở phạm vi WebAuthn của authenticator.
+Similarly, adding a Valid Redirect URI on an OIDC client only permits protocol redirect targets; it does not expand authenticator WebAuthn scope.
 
-### Extra Origins trong WebAuthn policy
+### Extra Origins in WebAuthn policy
 
-Keycloak có cấu hình Extra Origins phục vụ thêm nguồn gốc được chấp nhận theo khả năng của tính năng, trong đó có nhu cầu tương tác với nền tảng không thuần web. Việc thêm origin ở đây không tự vượt qua quy tắc mà trình duyệt dùng để cho phép RP ID. [Ghi chú tính năng Extra Origins của Keycloak](https://www.keycloak.org/docs/latest/release_notes/).
+Keycloak offers Extra Origins configuration to allow additional accepted origins within feature capabilities, including non-pure-web platform integration needs. Adding an origin here does not bypass browser rules governing permitted RP IDs. [Keycloak Extra Origins feature notes](https://www.keycloak.org/docs/latest/release_notes/).
 
-Không thêm wildcard hoặc danh sách domain rộng chỉ vì một hostname mới chưa hoạt động. Cần biết origin thực tế là gì và tại sao nó thuộc phạm vi tin cậy.
+Do not add wildcards or broad domain lists just because a new hostname is not yet working. Know what the real origin is and why it belongs inside the trust boundary.
 
 ### Related Origin Requests
 
-Các phiên bản WebAuthn mới có cơ chế cho những origin liên quan theo điều kiện và hỗ trợ cụ thể của client. Đây là một phần mở rộng cần được xác minh cả ở trình duyệt, nền tảng và relying party; không mặc định cấu hình Extra Origins đơn lẻ đã triển khai toàn bộ cơ chế đó. [Related origins trong WebAuthn Level 3](https://www.w3.org/TR/webauthn-3/#sctn-related-origins).
+Newer WebAuthn specifications define a mechanism for related origins subject to explicit conditions and client support. This is an extension requiring verification across browser, platform, and relying party; do not assume Extra Origins alone implements the entire mechanism. [Related origins in WebAuthn Level 3](https://www.w3.org/TR/webauthn-3/#sctn-related-origins).
 
-Ngay khi một cơ chế mở rộng cho phép origin mới sử dụng credential của RP ID cũ, điều đó vẫn khác với việc đổi RP ID của credential thành một giá trị mới. Cần giữ rõ hai câu hỏi: credential gắn với RP ID nào, và origin nào được phép thực hiện ceremony cho RP ID đó.
+Even when an extension lets a new origin use a credential belonging to an older RP ID, that still differs from changing the credential's RP ID to a new value. Keep two questions distinct: which RP ID is the credential bound to, and which origins are permitted to run ceremonies for that RP ID.
 
-## 10. Lập kế hoạch chuyển hostname
+## 10. Planning a hostname migration
 
-Một kế hoạch có thể đánh giá được nên có các bước:
+An auditable plan should include:
 
-1. **Kiểm kê hiện trạng**: hostname công khai, RP ID thực tế của credential, policy đang dùng, origin tin cậy, proxy và các client phụ thuộc.
-2. **Phân loại thay đổi**: chỉ đổi hạ tầng phía sau, đổi origin nhưng giữ RP ID hợp lệ, hay phải đổi RP ID.
-3. **Thiết kế đường đăng nhập chuyển tiếp**: giữ hostname cũ, dùng credential hiện có ở phạm vi còn hợp lệ hoặc đăng ký credential mới theo cơ chế đã chọn.
-4. **Kiểm thử credential cũ và mới**: cả đăng ký, xác thực, passwordless/yếu tố thứ hai và phương thức dự phòng.
-5. **Chuẩn bị khôi phục và rollback**: xác định người dùng chưa chuyển đổi sẽ làm gì; rollback phải xét cả credential đã được tạo trong giai đoạn mới.
-6. **Chuyển dần và quan sát**: dùng nhóm thử nghiệm, theo dõi lỗi và mức hoàn tất trước khi chuyển toàn bộ.
+1. **Inventory current state**: public hostname, actual credential RP IDs, active policies, trusted origins, proxies, and dependent clients.
+2. **Classify the change**: backend-only infrastructure change, origin change keeping a valid RP ID, or mandatory RP ID change.
+3. **Design the transition login path**: retain old hostname, reuse existing credentials where valid, or enroll new credentials via chosen mechanism.
+4. **Test old and new credentials**: registration, authentication, passwordless/second factor, and backup methods.
+5. **Prepare recovery and rollback**: decide how non-migrated users proceed; rollback must account for credentials created during the new phase.
+6. **Roll out gradually and monitor**: pilot with a test group and track errors and completion before full cutover.
 
-Không coi rollback hostname là tự khôi phục mọi credential. Nếu người dùng đã đăng ký credential ở RP ID mới, credential đó không tự dùng được ở RP ID cũ sau khi quay lại cấu hình trước.
+Do not assume rolling back a hostname automatically restores every credential. If a user registered a credential under a new RP ID, that credential will not work under the old RP ID after reverting.
 
-Dữ liệu kiểm thử cần phân biệt credential được tạo trước và sau thay đổi. Chỉ thử người dùng mới ở hostname mới sẽ bỏ sót toàn bộ rủi ro đối với người dùng đã có credential.
+Test fixtures must distinguish credentials created before vs. after the change. Testing only new users on the new hostname misses all risks for users with existing credentials.
 
-## 11. Chẩn đoán lỗi theo từng lớp
+## 11. Layer-by-layer error diagnosis
 
-Trước hết, ghi nhận ba giá trị:
+First, capture three values:
 
 ```text
-Origin thực tế của trang gọi WebAuthn
-RP ID được gửi trong lựa chọn tạo hoặc dùng credential
-Origin/RP ID mà Keycloak dự kiến và chấp nhận
+Actual origin of the page invoking WebAuthn
+RP ID sent in credential creation or assertion options
+Origin/RP ID expected and accepted by Keycloak
 ```
 
-Sau đó xác định lỗi xảy ra ở đâu:
+Then isolate where the failure occurs:
 
-| Hiện tượng | Lớp cần xem |
+| Symptom | Layer to inspect |
 |---|---|
-| Trình duyệt từ chối trước khi có assertion | Secure context, RP ID hợp lệ với origin, quyền API và hỗ trợ client |
-| Không tìm thấy credential phù hợp | RP ID, loại credential, thiết bị hoặc cơ chế chọn credential |
-| Có phản hồi nhưng Keycloak từ chối origin | Hostname công khai, policy origin và proxy |
-| Có phản hồi nhưng xác minh credential thất bại | RP ID gắn credential, public key, challenge và chính sách liên quan |
-| Chỉ lỗi khi đi qua proxy | Scheme-host-port được nhận diện và header tin cậy |
-| Chỉ credential cũ lỗi | Khác RP ID hoặc tham số giữa trước và sau thay đổi |
-| Yếu tố thứ hai chạy nhưng passwordless lỗi | Đúng policy, credential và flow của từng đường |
+| Browser rejects before producing an assertion | Secure context, RP ID validity for origin, API permissions, and client support |
+| No matching credential found | RP ID, credential type, device, or selection UI |
+| Response produced but Keycloak rejects origin | Public hostname, origin policy, and proxy |
+| Response produced but credential verification fails | Credential-bound RP ID, public key, challenge, and related policies |
+| Fails only through proxy | Perceived scheme-host-port and trusted headers |
+| Only old credentials fail | RP ID or parameter mismatch before vs. after change |
+| Second factor works but passwordless fails | Correct policy, credential, and flow for each path |
 
-Một lỗi `NotAllowedError` không tự chứng minh hostname sai. Người dùng hủy, không có credential thích hợp, thời gian chờ và những hạn chế của client cũng có thể tạo lỗi ở lớp tương tự. Cần dùng ngữ cảnh và bằng chứng, không suy nguyên nhân chỉ từ một tên exception.
+A `NotAllowedError` does not prove a hostname mistake. User cancellation, missing eligible credentials, timeouts, and client restrictions can throw at the same layer. Use context and evidence instead of guessing causes from an exception name.
 
-Không sửa bằng cách bỏ kiểm tra origin hoặc bỏ kiểm tra RP ID. Các kiểm tra ấy chính là một phần ràng buộc giúp credential không được sử dụng tùy ý từ những nguồn gốc khác.
+Never "fix" errors by disabling origin or RP ID checks. Those checks are part of the binding that prevents credentials from being misused from arbitrary origins.
 
-Khi thu log, tránh ghi toàn bộ dữ liệu cá nhân hoặc các payload ceremony không cần thiết. Có thể dùng mã tương quan, origin/RP ID cấu hình, nhóm credential cũ/mới và mã lỗi đã phân loại để phục vụ chẩn đoán.
+When collecting logs, avoid capturing full personal data or unnecessary ceremony payloads. Use correlation IDs, configured origin/RP ID, old/new credential cohort, and categorized error codes for diagnostics.
 
-## 12. Ma trận kiểm thử hostname và WebAuthn
+## 12. Hostname and WebAuthn test matrix
 
-| Kịch bản | Điều cần chứng minh |
+| Scenario | What to prove |
 |---|---|
-| Đăng ký và xác thực tại hostname chuẩn | Cùng RP ID và origin dự kiến hoạt động |
-| Đổi IP phía sau mà giữ URL | Credential không bị coi là gắn với IP nội bộ |
-| Đổi path công khai | WebAuthn và các URL giao thức đều được cấu hình nhất quán |
-| Đổi port | RP ID đúng, origin mới được kiểm tra đúng |
-| Chuyển subdomain, RP ID là host cũ | Không giả định credential cũ hoạt động theo quy tắc cơ sở |
-| Chuyển subdomain, giữ RP ID domain cha hợp lệ | Vừa thỏa điều kiện trình duyệt vừa thỏa kiểm tra server |
-| Dùng hostname không được tin cậy | Không được chấp nhận chỉ vì cùng trỏ đến server |
-| Header proxy bị giả từ nguồn không tin | Không làm hệ thống đổi nguồn gốc dự kiến ngoài thiết kế |
-| Credential tạo trước và sau chuyển đổi | Mỗi loại được kiểm tra đúng phạm vi |
-| Passwordless và WebAuthn yếu tố thứ hai | Cả hai policy/flow đều được kiểm chứng |
-| Quay lại hostname cũ sau chuyển đổi một phần | Credential mới và cũ có đường sử dụng hoặc khôi phục rõ ràng |
-| Origin ngoài phạm vi hoặc RP ID sai | Bị từ chối, không tạo phiên đăng nhập mới |
+| Register and authenticate at canonical hostname | Expected RP ID and origin work |
+| Change backend IP keeping URL | Credentials are not tied to internal IPs |
+| Change public path | WebAuthn and protocol URLs stay consistently configured |
+| Change port | RP ID matches, new origin validated properly |
+| Switch subdomain when RP ID is old host | Do not assume old credentials work under baseline rules |
+| Switch subdomain keeping valid parent-domain RP ID | Satisfies both browser checks and server validation |
+| Untrusted hostname | Not accepted merely because it routes to the server |
+| Forged proxy header from untrusted source | Does not alter perceived origin unintentionally |
+| Credentials created before and after migration | Each cohort validated within its proper scope |
+| Passwordless and second-factor WebAuthn | Both policies and flows verified |
+| Roll back to old hostname after partial cutover | Clear usage or recovery path for both new and old credentials |
+| Out-of-scope origin or wrong RP ID | Rejected; no new login session created |
 
-Trong hệ thống đa realm hoặc đa tenant, thêm ca người dùng và credential của realm khác. Cùng hostname và RP ID không cho phép bỏ qua việc Keycloak kiểm tra đúng tài khoản, credential và ngữ cảnh yêu cầu của từng realm.
+In multi-realm or multi-tenant deployments, add cases with users and credentials from another realm. Sharing a hostname and RP ID never allows skipping Keycloak's checks on the right account, credential, and realm request context.
 
-Hostname ổn định, RP ID phù hợp và origin được kiểm soát là ba quyết định gắn với vòng đời WebAuthn. Khi những quyết định ấy được xác định trước và được thử bằng credential thực tế, thay đổi hạ tầng hoặc tên miền sẽ trở thành một kế hoạch di trú có thể kiểm chứng thay vì một lần đổi DNS rồi xử lý người dùng bị mất đường đăng nhập.
+A stable hostname, well-chosen RP ID, and controlled origins are three decisions tied directly to the WebAuthn lifecycle. When decided upfront and tested with real credentials, infrastructure or domain changes become a verifiable migration plan instead of a DNS cutover followed by locked-out users.

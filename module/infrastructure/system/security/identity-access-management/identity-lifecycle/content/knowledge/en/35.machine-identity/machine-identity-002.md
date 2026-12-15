@@ -1,14 +1,14 @@
-# Device registration trong Machine Identity: đăng ký, xác minh và quản lý vòng đời danh tính thiết bị
+# Device Registration in Machine Identity: Registering, Verifying, and Managing Device Identity Lifecycles
 
-## 1. Device registration là gì?
+## 1. What Is Device Registration?
 
-**Device registration** (đăng ký thiết bị) là quá trình đưa một thiết bị vật lý hoặc thiết bị được quản lý vào **hệ thống nhận diện và kiểm soát tin cậy của tổ chức**, tạo một **bản ghi danh tính thiết bị** và liên kết nó với các bằng chứng, người hoặc hệ thống sở hữu, trạng thái vòng đời, chính sách truy cập cùng những thông tin cần thiết để quản trị.
+**Device registration** is the process of onboarding a physical or managed device into **an organization's identification and trust control system**, creating a **device identity record**, and binding it to cryptographic/verification evidence, an owning person or system, lifecycle status, access policies, and governance metadata.
 
-Trong **Machine Identity**, thiết bị là một chủ thể kỹ thuật có thể được nhận diện độc lập với người đăng nhập: laptop doanh nghiệp, điện thoại được phép dùng cho công việc, máy chủ, thiết bị IoT, kiosk, máy quét kho, gateway, thiết bị mạng hoặc thiết bị vận hành công nghiệp. Một thiết bị có thể sử dụng **khóa bất đối xứng, chứng chỉ, managed device identity hoặc credential do nền tảng phát hành** để chứng minh nó đang nắm giữ danh tính đã đăng ký.
+In **Machine Identity**, a device is a technical principal that can be identified independently of the logged-in user: corporate laptops, work-approved phones, servers, IoT devices, kiosks, warehouse scanners, gateways, network appliances, or industrial operational equipment. A device can use **asymmetric keys, certificates, a managed device identity, or platform-issued credentials** to prove it holds a registered identity.
 
-Đăng ký thành công **không tự chứng minh thiết bị an toàn, tuân thủ chính sách hoặc được phép truy cập mọi tài nguyên**. Đó là nền tảng để tổ chức đưa ra các quyết định tiếp theo: thiết bị có thật không, có đúng tổ chức không, đã được xác minh tới mức nào, ai chịu trách nhiệm, có bị mất hoặc thu hồi không, và chính sách **RBAC/ABAC/PBAC** có cho phép hành động hiện tại không.
+Successful registration **does not by itself prove that the device is secure, policy-compliant, or permitted to access all resources**. Rather, it provides the foundation for downstream decisions: is the device real, does it belong to the right organization, to what extent has it been verified, who is accountable, has it been lost or revoked, and does **RBAC/ABAC/PBAC** policy permit the current action?
 
-Ví dụ, một laptop mới được giao cho nhân viên Lan có thể được gắn:
+For example, a new laptop issued to employee Lan might be associated with:
 
 ~~~text
 Device ID:          dev-org-a-000482
@@ -20,150 +20,150 @@ Trust state:        REGISTERED_VERIFIED
 Management state:   ENROLLED
 Posture:            COMPLIANT_AT_2026-11-23T09:00+07:00
 Key credential:     key-ref-tpm-482
-Access scope:       đánh giá riêng theo user, device, resource, policy
+Access scope:       evaluated separately by user, device, resource, policy
 ~~~
 
-Những giá trị trên là **dữ liệu minh họa**, không phải schema bắt buộc của IdP hay MDM. Bản ghi thiết bị có thể được tạo trước khi giao cho người dùng, và mối quan hệ với người sử dụng có thể thay đổi mà **deviceId vẫn được giữ ổn định** theo chính sách quản lý tài sản.
+These values are **illustrative data**, not a mandatory schema for an IdP or MDM. A device record can be created before assignment to a user, and the user relationship can change while the **`deviceId` remains stable** under asset management policy.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, người học có thể: phân biệt đăng ký thiết bị với các nghiệp vụ lân cận; thiết kế quy trình xác minh nguồn gốc và chứng minh sở hữu khóa; liên kết device–asset–owner–user–tenant; quản lý khóa/chứng chỉ và posture; đưa trạng thái thiết bị vào chính sách truy cập; xử lý **Joiner–Mover–Leaver (JML)** và thiết bị mất/thu hồi; đối soát, kiểm toán và kiểm thử các đường truy cập tồn dư.
+After this lesson, learners can: distinguish device registration from adjacent operations; design origin verification and key-possession proof flows; link device–asset–owner–user–tenant; manage keys/certificates and posture; incorporate device state into access policies; handle **Joiner–Mover–Leaver (JML)** and lost/revoked devices; and reconcile, audit, and test for residual access paths.
 
-## 2. Tại sao Device registration thuộc IAM Identity Lifecycle?
+## 2. Why Does Device Registration Belong in the IAM Identity Lifecycle?
 
-Mô hình IAM theo **Joiner–Mover–Leaver** thường bắt đầu từ con người, nhưng quyền truy cập hiện đại có thể phụ thuộc cả **danh tính người dùng** và **danh tính thiết bị**. Hai thực thể có vòng đời khác nhau:
+IAM models built around **Joiner–Mover–Leaver** usually start with humans, yet modern access decisions often depend on both **user identity** and **device identity**. These two entities follow distinct lifecycles:
 
-| Thành phần | Ví dụ | Ai quản lý? | Sự kiện vòng đời |
+| Component | Example | Who Manages It? | Lifecycle Events |
 | --- | --- | --- | --- |
-| **Person/worker** | Lan | HRIS/nguồn bảo trợ | Joiner, Mover, Leaver |
-| **IAM user identity** | iam-lan-482 | IAM/IdP | Tạo, kích hoạt, khóa, xóa theo policy |
-| **Device identity** | dev-org-a-000482 | Device registry/IdP/MDM/PKI | Đăng ký, xác minh, quản lý, suspend, retire |
-| **Asset** | laptop tài sản A-482 | IT asset/CMDB | Mua, nhập kho, bàn giao, sửa chữa, thanh lý |
-| **Credential** | Device key/certificate K-482 | TPM/keystore/CA/PKI | Sinh, kích hoạt, rotate, revoke, expire |
-| **Device–user binding** | Lan đang giữ laptop A-482 | IT/MDM/asset assignment | Giao, đổi người sử dụng, thu hồi |
-| **Access entitlement** | Quyền xem báo cáo Atlas | IAM/IGA/app owner | Cấp, rà soát, thu hồi |
+| **Person/worker** | Lan | HRIS/sponsor source | Joiner, Mover, Leaver |
+| **IAM user identity** | `iam-lan-482` | IAM/IdP | Create, activate, lock, delete per policy |
+| **Device identity** | `dev-org-a-000482` | Device registry/IdP/MDM/PKI | Register, verify, manage, suspend, retire |
+| **Asset** | Asset laptop `A-482` | IT asset/CMDB | Procure, stock, assign, repair, dispose |
+| **Credential** | Device key/certificate `K-482` | TPM/keystore/CA/PKI | Generate, activate, rotate, revoke, expire |
+| **Device–user binding** | Lan currently holds laptop `A-482` | IT/MDM/asset assignment | Assign, reassign user, reclaim |
+| **Access entitlement** | Permission to view Atlas reports | IAM/IGA/app owner | Grant, review, revoke |
 
-Khi Lan **Mover** sang dự án mới, thiết bị có thể giữ nguyên nhưng quyền dữ liệu phải tính lại theo vai trò. Khi Lan **Leaver**, laptop phải được thu hồi/chuyển giao và user session bị vô hiệu theo chính sách, nhưng không nhất thiết cần xóa vĩnh viễn device identity trước khi IT thực hiện **wipe, reset và re-enrollment** cho người mới.
+When Lan **Moves** to a new project, the device may stay the same while data permissions must be recalculated per role. When Lan **Leaves**, the laptop must be reclaimed/transferred and user sessions invalidated per policy, yet the device identity does not necessarily need permanent deletion before IT performs **wipe, reset, and re-enrollment** for a new user.
 
-Thiết kế tốt tránh dùng một trường duy nhất như **employeeStatus** để thay thế trạng thái của toàn bộ thiết bị: thiết bị có thể còn là tài sản hợp lệ sau khi người dùng cũ rời công ty.
+Good design avoids using a single field like **`employeeStatus`** as a proxy for the entire device's state: a device can remain a valid corporate asset after its former user leaves the company.
 
-## 3. Phân biệt registration, enrollment, provisioning, join và authentication
+## 3. Distinguishing Registration, Enrollment, Provisioning, Join, and Authentication
 
-Đây là nhóm thuật ngữ dễ bị dùng lẫn nhau nhất.
+This group of terms is most commonly used interchangeably by mistake.
 
-| Khái niệm | Câu hỏi chính | Kết quả điển hình |
+| Concept | Core Question | Typical Outcome |
 | --- | --- | --- |
-| **Device discovery/inventory** | Tổ chức quan sát thấy thiết bị nào? | Một bản ghi tài sản hoặc thiết bị chưa xác minh |
-| **Device registration** | Thiết bị nào được tổ chức nhận diện, thuộc phạm vi nào và đã có bằng chứng gì? | Device identity record, registration state |
-| **MDM/UEM enrollment** | Thiết bị đã tham gia quản lý cấu hình và bảo mật từ xa chưa? | Management agent/profile, khả năng áp policy |
-| **Directory join/association** | Thiết bị đã liên kết với directory hoặc miền quản trị chưa? | Trust relationship theo sản phẩm |
-| **Credential provisioning** | Thiết bị nhận khóa/chứng chỉ/credential nào? | Device credential có vòng đời và binding |
-| **Device authentication** | Bên đang kết nối có chứng minh được sở hữu credential hợp lệ không? | Kết quả challenge-response/mTLS hoặc verifier decision |
-| **Device attestation** | Có bằng chứng về khóa/hardware/boot state từ nguồn đáng tin không? | Attestation evidence và kết quả kiểm chứng |
-| **Device compliance/posture** | Thiết bị hiện có đáp ứng baseline không? | COMPLIANT, NONCOMPLIANT hoặc UNKNOWN tại một thời điểm |
-| **Device authorization** | Thiết bị này, cùng user và ngữ cảnh, được phép làm gì? | Permit/Deny ở API, VPN, ZTNA hoặc tài nguyên |
+| **Device discovery/inventory** | Which devices does the organization observe? | An asset record or unverified device entry |
+| **Device registration** | Which devices are recognized by the organization, in which scope, and with what evidence? | Device identity record, registration state |
+| **MDM/UEM enrollment** | Has the device joined remote configuration and security management? | Management agent/profile, ability to apply policies |
+| **Directory join/association** | Has the device been linked to a directory or administrative domain? | Product-specific trust relationship |
+| **Credential provisioning** | Which keys/certificates/credentials does the device receive? | Lifecycle-managed and bound device credentials |
+| **Device authentication** | Does the connecting party prove possession of a valid credential? | Challenge-response/mTLS result or verifier decision |
+| **Device attestation** | Is there evidence of key/hardware/boot state from a trusted source? | Attestation evidence and verification result |
+| **Device compliance/posture** | Does the device currently meet the baseline? | `COMPLIANT`, `NONCOMPLIANT`, or `UNKNOWN` at a point in time |
+| **Device authorization** | What are this device, user, and context permitted to do? | Permit/Deny at API, VPN, ZTNA, or resource |
 
-Một thiết bị có thể **REGISTERED** nhưng **chưa ENROLLED**; đã enrollment nhưng **NONCOMPLIANT**; có chứng chỉ hợp lệ nhưng **người dùng đã Leaver**; hoặc được quản lý hợp lệ nhưng **không có quyền đọc dữ liệu của tenant khác**.
+A device can be **REGISTERED** yet **not ENROLLED**; enrolled yet **NONCOMPLIANT**; hold a valid certificate while **the user is already a Leaver**; or be properly managed yet **unauthorized to read another tenant's data**.
 
-**Không coi các trạng thái này là tương đương.** Sản phẩm cụ thể có thể tự kết hợp nhiều bước vào một workflow, nhưng khi thiết kế IAM cần giữ rõ ý nghĩa và bằng chứng của từng bước.
+**Never treat these states as equivalent.** Specific products may combine multiple steps into one workflow, but IAM design must keep the meaning and evidence of each step distinct.
 
-## 4. Device registration không phải OAuth Device Authorization Grant
+## 4. Device Registration Is Not the OAuth Device Authorization Grant
 
-Trong OAuth 2.0 có **Device Authorization Grant** (thường liên quan các thiết bị nhập liệu hạn chế như TV hoặc console). Nó là **luồng ủy quyền OAuth** cho client để người dùng sử dụng một thiết bị khác có trình duyệt nhập mã và đồng ý, chứ không tự động là **đăng ký danh tính phần cứng vào tổ chức**.
+OAuth 2.0 defines the **Device Authorization Grant** (commonly associated with input-constrained devices like TVs or consoles). It is an **OAuth authorization flow** allowing a client to have the user open a browser on another device, enter a code, and consent—not automatically **registering hardware identity into an organization**.
 
-| Chủ đề | Device registration trong IAM | OAuth 2.0 Device Authorization Grant |
+| Topic | Device Registration in IAM | OAuth 2.0 Device Authorization Grant |
 | --- | --- | --- |
-| Mục tiêu | Quản lý danh tính, ownership, trust và vòng đời thiết bị | Nhận authorization/token cho OAuth client trên thiết bị hạn chế nhập liệu |
-| Đối tượng chính | Device record/credential/hardware/owner | OAuth client, user authorization và token |
-| Bằng chứng | Asset provenance, khóa, attestation, MDM/directory binding | User authorization flow và token grant |
-| Kết quả | DeviceId, trust/compliance/lifecycle state | Access token/refresh token tùy grant và policy |
-| Có tự chứng minh thiết bị thuộc doanh nghiệp? | Không nếu chưa xác minh nguồn/thẩm quyền | **Không** |
-| Có tự cấp quyền nghiệp vụ? | **Không** | **Không**, token còn chịu resource authorization |
+| Goal | Manage device identity, ownership, trust, and lifecycle | Obtain authorization/tokens for an OAuth client on an input-constrained device |
+| Primary object | Device record/credential/hardware/owner | OAuth client, user authorization, and tokens |
+| Evidence | Asset provenance, keys, attestation, MDM/directory binding | User authorization flow and token grant |
+| Outcome | `DeviceId`, trust/compliance/lifecycle state | Access token/refresh token depending on grant and policy |
+| Automatically proves device is corporate-owned? | No, unless source/authority is verified | **No** |
+| Automatically grants business permissions? | **No** | **No**; tokens remain subject to resource authorization |
 
-Tương tự, **OAuth Dynamic Client Registration** là đăng ký OAuth client với authorization server, **không phải một chuẩn chung để khai báo phần cứng đã được tổ chức quản lý**.
+Similarly, **OAuth Dynamic Client Registration** registers an OAuth client with an authorization server, **not a universal standard for declaring organization-managed hardware**.
 
-Khi thiết kế, nên đặt tên API/record rõ như **deviceRegistry.register**, **oauthDeviceAuthorization** hoặc **clientRegistration**, tránh nhầm một mã user_code với device identity ổn định.
+In API/record design, name objects clearly—such as **`deviceRegistry.register`**, **`oauthDeviceAuthorization`**, or **`clientRegistration`**—to avoid confusing a `user_code` with a stable device identity.
 
-## 5. Những loại thiết bị cần được đăng ký
+## 5. Types of Devices Requiring Registration
 
-| Loại | Ví dụ | Đặc điểm quản trị |
+| Type | Examples | Governance Characteristics |
 | --- | --- | --- |
-| **Corporate laptop/desktop** | Máy nhân viên, máy on-call | Asset tracking, MDM/endpoint posture, user binding |
-| **Mobile device** | Điện thoại công ty hoặc BYOD | Ownership, work profile, quyền riêng tư |
-| **Shared/kiosk device** | Máy quét kho, kiosk lễ tân | Nhiều người dùng, user session phải tách riêng |
-| **Server/bare metal** | Máy chủ nội bộ | Hardware/host identity, CMDB, PKI, service owner |
-| **Virtual machine** | VM trong cloud/private cloud | Ephemeral lifecycle, cloud instance metadata, workload identity |
-| **IoT/OT device** | Sensor, gateway, PLC | Hạn chế tài nguyên, bootstrap và offline, firmware |
-| **Network appliance** | Router, switch, firewall | Device certificates, management-plane access |
-| **Specialized appliance** | Backup vault, HSM client, recovery terminal | Độ nhạy cao, chủ quản và quy trình khẩn cấp |
+| **Corporate laptop/desktop** | Employee machines, on-call laptops | Asset tracking, MDM/endpoint posture, user binding |
+| **Mobile device** | Corporate phones or BYOD | Ownership, work profiles, privacy |
+| **Shared/kiosk device** | Warehouse scanners, reception kiosks | Multi-user, user sessions must stay separated |
+| **Server/bare metal** | Internal servers | Hardware/host identity, CMDB, PKI, service owner |
+| **Virtual machine** | Cloud/private-cloud VMs | Ephemeral lifecycle, cloud instance metadata, workload identity |
+| **IoT/OT device** | Sensors, gateways, PLCs | Constrained resources, bootstrap and offline operation, firmware |
+| **Network appliance** | Routers, switches, firewalls | Device certificates, management-plane access |
+| **Specialized appliance** | Backup vaults, HSM clients, recovery terminals | High sensitivity, custodians, and emergency procedures |
 
-**Không phải thiết bị nào cũng có TPM, MDM agent hoặc cùng một phương thức attestation**. Với thiết bị đời cũ/IoT, cần mô hình trust thấp hơn và **biện pháp bù trừ** như network segmentation, gateway enrollment, credential ngắn hạn hay giám sát traffic.
+**Not every device has a TPM, MDM agent, or the same attestation method.** Legacy/IoT devices require lower trust tiers and **compensating controls** such as network segmentation, gateway enrollment, short-lived credentials, or traffic monitoring.
 
-Một container hoặc function thường là **workload instance**, không phải thiết bị vật lý; có thể cần workload identity thay cho một device record mang ý nghĩa tài sản. Tránh ép mọi workload vào khái niệm “laptop được đăng ký”.
+A container or function is generally a **workload instance**, not a physical device; it may require a workload identity instead of an asset-oriented device record. Avoid forcing every workload into the "registered laptop" concept.
 
-## 6. Xác định ranh giới tin cậy và mục tiêu bảo mật
+## 6. Defining Trust Boundaries and Security Objectives
 
-Đăng ký thiết bị phải đáp ứng những câu hỏi:
+Device registration must answer these questions:
 
-1. **Provenance:** thiết bị đến từ nguồn nào, có nằm trong danh sách được phép không?
-2. **Uniqueness:** có ID ổn định trong namespace phù hợp, tránh trùng record?
-3. **Proof of possession:** bên đăng ký có nắm private key tương ứng public key không?
-4. **Hardware/boot assurance:** có attestation đáng tin hay chỉ lời khai của agent?
-5. **Ownership/custody:** tổ chức hay người dùng sở hữu; hiện ai chịu trách nhiệm?
-6. **Tenant binding:** device thuộc tổ chức/không gian nào, có chuyển tenant được không?
-7. **Credential lifecycle:** khóa/chứng chỉ có hạn, rotate, revoke và chống sao chép thế nào?
-8. **Management/posture:** chính sách quản lý và trạng thái bảo mật có đủ mới không?
-9. **Authorization:** device state được dùng cùng user/resource/action ở đâu?
-10. **Exit control:** khi mất thiết bị, Leaver hoặc decommission, có thể chặn đúng đường truy cập không?
+1. **Provenance:** Where did the device come from, and is it on an authorized list?
+2. **Uniqueness:** Does it have a stable ID within the right namespace, preventing duplicate records?
+3. **Proof of possession:** Does the registrant hold the private key corresponding to the public key?
+4. **Hardware/boot assurance:** Is there trustworthy attestation or only an agent's self-report?
+5. **Ownership/custody:** Does the organization or user own it; who is currently accountable?
+6. **Tenant binding:** Which org/space does the device belong to, and can it transfer tenants?
+7. **Credential lifecycle:** How are keys/certificates expired, rotated, revoked, and protected against copying?
+8. **Management/posture:** Are management policies and security state sufficiently fresh?
+9. **Authorization:** Where is device state evaluated alongside user/resource/action?
+10. **Exit control:** On device loss, Leaver, or decommission, can the exact access paths be blocked?
 
-**Một deviceId chỉ do client tự gửi không có giá trị chứng minh trust**. Device record phải được liên kết với bằng chứng do verifier/management system có thẩm quyền thu thập, và các quyền phát sinh cần được kiểm tra tại backend/PEP.
+**A `deviceId` merely submitted by a client has zero trust value.** The device record must link to evidence collected by an authoritative verifier/management system, and resulting permissions must be enforced at the backend/PEP.
 
-## 7. Những hệ thống tham gia quy trình đăng ký
+## 7. Systems Involved in the Registration Flow
 
-| Hệ thống | Vai trò | Cần tránh suy diễn |
+| System | Role | Inference to Avoid |
 | --- | --- | --- |
-| **Asset inventory/CMDB** | Serial, model, owner, lifecycle tài sản | Asset có record không tự chứng minh device đang kết nối đúng là asset đó |
-| **HRIS/sponsor directory** | Người, hợp đồng, bộ phận và ngày hiệu lực | Người ACTIVE không chứng minh thiết bị compliant |
-| **IAM/IGA** | Role/policy, approval và quản lý vòng đời quyền | Quyền được duyệt không chứng minh device đã enroll |
-| **IdP/device directory** | User/device identity, trust association, login policy | Directory registration không đồng nghĩa endpoint health |
-| **MDM/UEM/EDR** | Enrollment, inventory endpoint, compliance và posture | Agent báo compliant vẫn cần dữ liệu đủ mới và nguồn tin cậy |
-| **PKI/CA/KMS/HSM** | Credential, certificate issuance, protection, revocation | Chứng chỉ hợp lệ không tự cấp quyền vào mọi API |
-| **Attestation verifier** | Kiểm tra evidence từ TPM/TEE/secure boot khi hỗ trợ | Attestation chỉ có nghĩa trong phạm vi claims đo được |
-| **PDP/PEP/ZTNA/VPN** | Ra quyết định và thực thi truy cập theo ngữ cảnh | Permit cache có thể cũ khi device bị revoke |
-| **SCIM/target SaaS** | Provision User/Group khi ứng dụng hỗ trợ | SCIM core không phải device registration API chuẩn |
-| **SIEM/audit** | Theo dõi registration, credential, posture, access | Log thành công không chứng minh target đã Deny sau revoke |
+| **Asset inventory/CMDB** | Serial, model, owner, asset lifecycle | An asset record does not automatically prove the connecting device is that asset |
+| **HRIS/sponsor directory** | Person, contract, department, and effective dates | An ACTIVE human does not prove the device is compliant |
+| **IAM/IGA** | Roles/policies, approvals, and entitlement lifecycle | Approved entitlements do not prove the device is enrolled |
+| **IdP/device directory** | User/device identity, trust association, login policy | Directory registration does not equal endpoint health |
+| **MDM/UEM/EDR** | Enrollment, endpoint inventory, compliance, and posture | An agent reporting compliant still needs freshness and trusted sourcing |
+| **PKI/CA/KMS/HSM** | Credentials, certificate issuance, protection, revocation | A valid certificate does not automatically grant access to every API |
+| **Attestation verifier** | Verifies TPM/TEE/secure boot evidence when supported | Attestation only holds within the scope of measured claims |
+| **PDP/PEP/ZTNA/VPN** | Evaluates and enforces context-aware access | Cached Permit decisions can go stale once a device is revoked |
+| **SCIM/target SaaS** | Provisions Users/Groups where supported by apps | Core SCIM is not a standard device registration API |
+| **SIEM/audit** | Tracks registration, credentials, posture, access | Successful logs do not prove targets enforced Deny after revocation |
 
-**Authority theo từng thuộc tính** cần được xác định trước: CMDB có thể quyết định asset ownership, HRIS quyết định employment, MDM quyết định enrollment/compliance, CA quyết định certificate status, còn IAM quyết định policy và identity linking.
+**Attribute-level authority** must be defined upfront: CMDB may decide asset ownership, HRIS employment, MDM enrollment/compliance, CA certificate status, and IAM policy and identity linking.
 
-## 8. Mô hình dữ liệu tối thiểu của device identity
+## 8. Minimal Data Model for Device Identity
 
-Một device record nên phân biệt **device ID, asset ID, key ID, account và user assignment**:
+A device record should separate **device ID, asset ID, key ID, account, and user assignment**:
 
-| Trường | Ví dụ | Ghi chú |
+| Field | Example | Notes |
 | --- | --- | --- |
-| **deviceId** | dev-org-a-000482 | ID nội bộ ổn định, có tenant namespace |
-| **organizationId** | org-a | Tenant quản trị hiện hành |
-| **deviceClass** | CORPORATE_LAPTOP | Loại để áp policy |
-| **assetRef** | asset-482 | Liên kết tài sản, có thể không có với BYOD |
-| **ownershipType** | CORPORATE, BYOD, SHARED | Chính sách quyền riêng tư và quản trị |
-| **custodianIdentityRef** | iam-lan-482 | Người giữ thiết bị, không nhất thiết owner pháp lý |
-| **serviceOwnerRef** | platform-team-a | Dành cho server/IoT/shared device |
-| **registrationState** | VERIFIED | Kết quả xác minh đăng ký |
-| **managementState** | ENROLLED | Trạng thái quản lý, độc lập trust |
-| **postureState** | COMPLIANT | Phải có assessedAt và nguồn |
-| **credentialRefs** | device-cert-482 | Không lưu private key |
-| **attestationEvidenceRef** | attestation-924 | Bằng chứng được bảo vệ, có hạn |
-| **registeredAt/lastSeenAt** | Instant có offset | Phân biệt lịch sử và quan sát gần đây |
-| **sourceVersion** | registry-v13 | Chống event cũ ghi đè |
-| **retiredAt/revokedAt** | Timestamp hoặc null | Có nghĩa theo event/state |
+| **deviceId** | `dev-org-a-000482` | Stable internal ID with tenant namespace |
+| **organizationId** | `org-a` | Current governing tenant |
+| **deviceClass** | `CORPORATE_LAPTOP` | Classification for policy enforcement |
+| **assetRef** | `asset-482` | Asset link; may be absent for BYOD |
+| **ownershipType** | `CORPORATE`, `BYOD`, `SHARED` | Privacy and governance policies |
+| **custodianIdentityRef** | `iam-lan-482` | Device holder, not necessarily legal owner |
+| **serviceOwnerRef** | `platform-team-a` | For servers/IoT/shared devices |
+| **registrationState** | `VERIFIED` | Registration verification outcome |
+| **managementState** | `ENROLLED` | Management status, independent of trust |
+| **postureState** | `COMPLIANT` | Must include `assessedAt` and source |
+| **credentialRefs** | `device-cert-482` | Never store private keys |
+| **attestationEvidenceRef** | `attestation-924` | Protected evidence with expiration |
+| **registeredAt/lastSeenAt** | Offset timestamps | Distinguish history from recent observation |
+| **sourceVersion** | `registry-v13` | Prevents stale events from overwriting |
+| **retiredAt/revokedAt** | Timestamp or null | Meaningful per event/state |
 
-Một số thuộc tính như serial, MAC address, IMEI và hostname có thể đổi, bị giả mạo, thiếu hoặc trùng. Chúng hữu ích cho kiểm kê nhưng **không nên dùng riêng lẻ làm chứng cứ cryptographic của một thiết bị cụ thể**.
+Attributes such as serial number, MAC address, IMEI, and hostname can change, be spoofed, be missing, or collide. They help with inventory, yet **should never serve alone as cryptographic proof of a specific device**.
 
-## 9. Mô hình thực thể: asset, device, user, workload và credential
+## 9. Entity Model: Asset, Device, User, Workload, and Credential
 
 ~~~mermaid
 flowchart TD
-    P["Person / employment relation"] -->|"Custody/assignment có hạn"| D["Device identity: deviceId"]
+    P["Person / employment relation"] -->|"Time-bound custody/assignment"| D["Device identity: deviceId"]
     A["CMDB asset record"] -->|"Asset association"| D
     O["Organization / tenant"] -->|"Registration authority"| D
     S["Service owner / workload"] -->|"Managed host / machine purpose"| D
@@ -180,77 +180,77 @@ flowchart TD
     R --> X["PEP / API / VPN / ZTNA"]
 ~~~
 
-Quan hệ **user–device** là quan hệ **có thời gian**: cùng thiết bị có thể được bàn giao, tái cấp phát hoặc dùng chung. Một user cũng có nhiều thiết bị. Với thiết bị kiosk, một deviceId vẫn duy trì nhưng mỗi phiên đăng nhập phải gắn **userIdentityId riêng**, không quy mọi hoạt động cho “kiosk-user” mà bỏ actor thật.
+The **user–device** relationship is **time-bound**: the same device can be handed over, reissued, or shared. One user can also have multiple devices. On a kiosk device, one `deviceId` persists, yet every login session must bind a **distinct `userIdentityId`** rather than attributing all activity to `"kiosk-user"` and losing the real actor.
 
-**Credential cũng có vòng đời riêng**: một thiết bị có thể có nhiều chứng chỉ cùng lúc khi rotate; một key bị revoke không đồng nghĩa asset bị thanh lý; một user Leaver không đồng nghĩa mọi device do họ từng sử dụng đều phải bị xóa record.
+**Credentials also have their own lifecycle**: one device may hold multiple certificates concurrently during rotation; revoking a key does not mean liquidating the asset; and a user becoming a Leaver does not mean every device they ever used must have its record deleted.
 
-## 10. Chọn trust state và trạng thái vòng đời rõ ràng
+## 10. Choosing Clear Trust States and Lifecycle States
 
-Có thể tách các lớp trạng thái:
+Status layers can be separated as follows:
 
-| Lớp | Giá trị ví dụ | Ý nghĩa |
+| Layer | Example Values | Meaning |
 | --- | --- | --- |
-| **Registration** | DISCOVERED, PENDING_PROOF, VERIFIED, REJECTED | Đã xác minh được danh tính thiết bị chưa |
-| **Management** | NOT_ENROLLED, ENROLLED, UNMANAGED, LOST | Có được quản lý thiết bị không |
-| **Posture** | COMPLIANT, NONCOMPLIANT, UNKNOWN, STALE | Mức tuân thủ tại thời điểm đánh giá |
-| **Credential** | ACTIVE, EXPIRING, REVOKED, EXPIRED | Khóa/chứng chỉ còn được verifier chấp nhận không |
-| **Lifecycle** | IN_STOCK, ASSIGNED, REPAIR, SUSPENDED, RETIRED | Trạng thái tài sản/thiết bị theo nghiệp vụ |
-| **Access** | ALLOW, DENY, NOT_APPLICABLE, INDETERMINATE | Quyết định theo ngữ cảnh của request |
+| **Registration** | `DISCOVERED`, `PENDING_PROOF`, `VERIFIED`, `REJECTED` | Has the device identity been verified? |
+| **Management** | `NOT_ENROLLED`, `ENROLLED`, `UNMANAGED`, `LOST` | Is the device under management? |
+| **Posture** | `COMPLIANT`, `NONCOMPLIANT`, `UNKNOWN`, `STALE` | Compliance level at evaluation time |
+| **Credential** | `ACTIVE`, `EXPIRING`, `REVOKED`, `EXPIRED` | Is the key/certificate still accepted by verifiers? |
+| **Lifecycle** | `IN_STOCK`, `ASSIGNED`, `REPAIR`, `SUSPENDED`, `RETIRED` | Asset/device business lifecycle state |
+| **Access** | `ALLOW`, `DENY`, `NOT_APPLICABLE`, `INDETERMINATE` | Contextual request decision |
 
-Không nên gom thành cờ **trusted=true** vĩnh viễn. **Device VERIFIED từ một năm trước** có thể đã mất, bị root/jailbreak hoặc đổi người sử dụng; **COMPLIANT một giờ trước** có thể không còn đủ mới với API rất nhạy cảm.
+Avoid collapsing everything into a permanent **`trusted=true`** flag. **A device `VERIFIED` a year ago** could now be lost, rooted/jailbroken, or reassigned; **a `COMPLIANT` status from an hour ago** may not be fresh enough for a highly sensitive API.
 
-Khi chưa có dữ liệu posture, ghi **UNKNOWN/STALE**; không tự coi là COMPLIANT. Với tài nguyên rủi ro cao, policy có thể **Deny hoặc yêu cầu xác minh lại**. Với chức năng đăng ký/phục hồi hạn chế, có thể cho một luồng **remediation-only access** đã phê duyệt riêng.
+When posture data is missing, record **`UNKNOWN/STALE`**; never default to `COMPLIANT`. For high-risk resources, policy can **Deny or require re-verification**. For restricted registration/recovery functions, a separately approved **remediation-only access** flow may be permitted.
 
-## 11. Luồng Device registration đầu cuối
+## 11. End-to-End Device Registration Flow
 
 ~~~mermaid
 flowchart TD
-    A["Asset được ghi nhận / Chủ thể yêu cầu đăng ký"] --> B["Kiểm tra source authority, tenant, owner"]
-    B --> C{"Đủ eligibility để bắt đầu?"}
-    C -->|"Không"| X["Reject / review identity & asset"]
-    C -->|"Có"| D["Khởi tạo registration challenge và policy"]
-    D --> E["Sinh hoặc chọn key pair được bảo vệ"]
-    E --> F["Proof of possession + attestation nếu yêu cầu"]
-    F --> G{"Verifier kiểm tra evidence?"}
-    G -->|"Không/UNKNOWN"| Y["PENDING_PROOF / hạn chế quyền"]
-    G -->|"Có"| H["Gắn deviceId, keyRef, tenant, owner"]
-    H --> I["Cấp credential/CA theo profile phù hợp"]
-    I --> J["MDM/UEM enrollment & posture (nếu policy yêu cầu)"]
-    J --> K["Kiểm tra trust, expiry, duplicates, risk"]
-    K --> L{"Điều kiện activation đạt?"}
-    L -->|"Không"| Y
-    L -->|"Có"| M["Mark REGISTERED_VERIFIED / publish lifecycle event"]
-    M --> N["PDP/PEP đánh giá device + user + resource"]
+    A["Asset recorded / Subject requests registration"] --> B["Check source authority, tenant, owner"]
+    B --> C{"Eligible to start?"}
+    C -->|"No"| X["Reject / review identity & asset"]
+    C -->|"Yes"| D["Initialize registration challenge and policy"]
+    D --> E["Generate or select protected key pair"]
+    E --> F["Proof of possession + attestation if required"]
+    F --> G{"Verifier validates evidence?"}
+    G -->|"No/UNKNOWN"| Y["PENDING_PROOF / restrict access"]
+    G -->|"Yes"| H["Bind deviceId, keyRef, tenant, owner"]
+    H --> I["Issue credential/CA per appropriate profile"]
+    I --> J["MDM/UEM enrollment & posture (if required by policy)"]
+    J --> K["Check trust, expiry, duplicates, risk"]
+    K --> L{"Activation criteria met?"}
+    L -->|"No"| Y
+    L -->|"Yes"| M["Mark REGISTERED_VERIFIED / publish lifecycle event"]
+    M --> N["PDP/PEP evaluates device + user + resource"]
     N --> O["Audit, readback, periodic reconciliation"]
 ~~~
 
-Đây là **quy trình tham chiếu**, không phải một sequence duy nhất cho mọi sản phẩm. Có nền tảng **MDM enrollment trước rồi nhận device identity**, nền tảng khác **đăng ký với IdP trước rồi enroll**, và thiết bị IoT có thể bootstrap bằng **factory credential**. Cần thiết kế sao cho mọi đường đều đi qua các kiểm tra trust và có bằng chứng.
+This is a **reference workflow**, not a single mandatory sequence across all products. Some platforms perform **MDM enrollment first and then issue device identity**, others **register with the IdP first and then enroll**, and IoT devices may bootstrap via **factory credentials**. Design so that all paths pass through trust checks and produce evidence.
 
-## 12. Giai đoạn bootstrap: tin ai trước khi có danh tính thiết bị?
+## 12. Bootstrap Phase: Whom to Trust Before a Device Identity Exists?
 
-Vấn đề gốc của đăng ký là **chicken-and-egg**: thiết bị chưa có identity tổ chức thì làm sao chứng minh được nó thuộc về tổ chức?
+The root problem of registration is **chicken-and-egg**: without an organizational identity yet, how does a device prove it belongs to the organization?
 
-Các lựa chọn bootstrap, tùy nền tảng:
+Bootstrap choices depend on the platform:
 
-| Nguồn trust ban đầu | Ví dụ | Cần kiểm tra |
+| Initial Trust Source | Example | What Must Be Checked |
 | --- | --- | --- |
-| **Procurement/asset record** | Mua qua kênh được ủy quyền, serial trong CMDB | Record không bị sửa/giả, kết nối đúng thiết bị |
-| **Factory-provisioned identity** | Key/chứng chỉ từ nhà sản xuất | Chain of trust, manufacturer/serial binding, revocation |
-| **One-time enrollment token** | Mã chỉ dùng một lần từ IT | Hạn, audience, binding với asset/user, chống replay |
-| **Out-of-band verification** | IT xác minh trực tiếp thiết bị | Người xác minh, bằng chứng, phạm vi và log |
-| **MDM automated enrollment** | Phân phối profile bởi nền tảng có trust riêng | Tài sản có quyền enroll, tránh thiết bị ngoài luồng |
-| **Hardware attestation** | TPM/TEE chứng minh key/hardware state | Nonce, signature, trust anchor, claims và thời hạn |
-| **Cloud instance identity** | Metadata/chứng thực instance do cloud cung cấp | Issuer, account/project, instance lifecycle và workload owner |
+| **Procurement/asset record** | Purchased via authorized channel, serial in CMDB | Record untampered, binds to the genuine device |
+| **Factory-provisioned identity** | Manufacturer key/certificate | Chain of trust, manufacturer/serial binding, revocation |
+| **One-time enrollment token** | Single-use code from IT | Expiry, audience, asset/user binding, anti-replay |
+| **Out-of-band verification** | IT physically verifies the device | Verifier, evidence, scope, and logs |
+| **MDM automated enrollment** | Profile pushed by a platform with independent trust | Asset eligible to enroll, preventing rogue devices |
+| **Hardware attestation** | TPM/TEE proves key/hardware state | Nonce, signature, trust anchor, claims, and freshness |
+| **Cloud instance identity** | Cloud-provided instance metadata/attestation | Issuer, account/project, instance lifecycle, and workload owner |
 
-Không coi **serial number hoặc MAC address** là credential đủ mạnh; chúng dễ quan sát hoặc giả mạo. Nếu dùng one-time token, phải lưu **trạng thái đã sử dụng** và ràng buộc đúng tenant/role để một token rò rỉ không enroll hàng loạt máy lạ.
+Never treat a **serial number or MAC address** as a strong credential; they are easily observed or spoofed. When using one-time tokens, store **used state** and bind strictly to tenant and role so a leaked token cannot mass-enroll unauthorized machines.
 
-Đăng ký **không nên yêu cầu private key bị xuất ra để gửi lên server**. Mô hình an toàn thông thường là sinh khóa tại thiết bị hoặc phần cứng bảo vệ, chỉ gửi public key/CSR và **chứng minh sở hữu private key**.
+Registration **should never require exporting a private key to the server**. The standard secure model generates keys on the device or in protected hardware, transmitting only the public key/CSR along with **proof of private key possession**.
 
-## 13. Proof of Possession (PoP): thiết bị chứng minh đang giữ khóa
+## 13. Proof of Possession (PoP): The Device Proves It Holds the Key
 
-**Proof of Possession** là bước kiểm tra bên đăng ký có thể thực hiện thao tác mật mã với **private key tương ứng public key đã công bố**, thay vì chỉ copy một public key từ thiết bị khác.
+**Proof of Possession** verifies that the registrant can perform cryptographic operations using the **private key corresponding to the presented public key**, rather than copying someone else's public key.
 
-Luồng minh họa:
+Illustrative flow:
 
 ~~~text
 1. Registration server -> device:
@@ -270,52 +270,52 @@ Luồng minh họa:
        then bind key reference to device identity
 ~~~
 
-Đây là **mã giả giao thức**, không phải wire protocol chuẩn; khi triển khai nên ưu tiên giao thức/thư viện đã được kiểm chứng thay vì tự sáng chế định dạng challenge.
+This is **protocol pseudocode**, not a standard wire protocol; in implementation, prefer vetted protocols/libraries rather than inventing a custom challenge format.
 
-PoP chứng minh **quyền điều khiển khóa tại thời điểm kiểm tra**, **không tự chứng minh khóa nằm trong TPM, hệ điều hành sạch hoặc thiết bị chính hãng**. Nếu private key đã bị sao chép, attacker cũng có thể ký challenge. Muốn biết đặc tính khóa/hardware cần evidence và verifier phù hợp.
+PoP proves **control over the key at check time**; it **does not by itself prove the key resides in a TPM, the OS is clean, or the device is genuine**. If the private key was copied, an attacker can also sign the challenge. Determining key/hardware properties requires appropriate attestation evidence and a verifier.
 
-## 14. TPM, Secure Enclave, keystore và non-exportable key
+## 14. TPM, Secure Enclave, Keystore, and Non-Exportable Keys
 
-Khóa thiết bị có thể được bảo vệ bởi:
+Device keys can be protected by:
 
-- **Trusted Platform Module (TPM)** trên một số máy tính.
-- **Secure Enclave/TEE hoặc hardware-backed keystore** trên một số thiết bị.
-- **HSM** hoặc hardware key riêng trên máy chủ/appliance.
-- **OS keystore/software keystore** khi không có hardware protection.
-- **Factory secure element** trên IoT phù hợp.
+- **Trusted Platform Module (TPM)** on certain computers.
+- **Secure Enclave/TEE or hardware-backed keystore** on certain devices.
+- **HSM** or dedicated hardware keys on servers/appliances.
+- **OS keystore/software keystore** when hardware protection is unavailable.
+- **Factory secure element** on suitable IoT devices.
 
-| Thuộc tính bảo vệ | Lợi ích | Không được suy diễn |
+| Protection Property | Benefit | What Must Not Be Inferred |
 | --- | --- | --- |
-| **Non-exportable private key** | Hạn chế lộ khóa từ giao diện chuẩn | Không bảo đảm máy không bị điều khiển để ký |
-| **Hardware-backed key** | Giảm rủi ro sao chép so với key ở file | Chưa chứng minh ứng dụng gọi API là đáng tin |
-| **Secure boot / measured boot** | Có thể cung cấp bằng chứng trạng thái khởi động | Không phản ánh mọi lỗ hổng runtime |
-| **Device attestation** | Kết nối trust với hardware/measurement claims | Chỉ đúng trong phạm vi evidence và trust policy |
-| **Key rotation** | Giảm phụ thuộc lâu dài vào một credential | Không tự thu hồi mọi session phát hành trước |
+| **Non-exportable private key** | Limits key extraction via standard interfaces | Does not guarantee the machine cannot be hijacked to sign |
+| **Hardware-backed key** | Reduces copying risk compared to file-based keys | Does not prove the calling application is trustworthy |
+| **Secure boot / measured boot** | Can provide boot-state measurements | Does not capture all runtime vulnerabilities |
+| **Device attestation** | Ties trust to hardware/measurement claims | Holds only within the scope of evidence and trust policy |
+| **Key rotation** | Reduces long-term reliance on one credential | Does not automatically revoke previously issued sessions |
 
-Không phải mọi hệ điều hành/hardware cho phép kiểm chứng cùng một bộ claims. **Khai báo “TPM present” từ client không đủ**; verifier cần kiểm tra signature, chain/certificate khi phù hợp, nonce, policy về phần cứng và định dạng evidence.
+Not all operating systems or hardware expose the same verifiable claims. **A client claiming `"TPM present"` is insufficient**; the verifier must check signatures, chains/certificates where applicable, nonces, hardware policy, and evidence format.
 
-## 15. Device attestation: xác minh đến mức nào?
+## 15. Device Attestation: How Far Does Verification Go?
 
-**Attestation** là bằng chứng ký hoặc được bảo vệ bằng cơ chế tin cậy để nói về **khóa, môi trường, thiết bị hoặc trạng thái thực thi**. Đối với device registration, mục tiêu có thể là xác minh **khóa đăng ký được tạo/bảo vệ ở phần cứng được tin cậy** hoặc đo trạng thái boot.
+**Attestation** is signed or trust-protected evidence describing **a key, environment, device, or execution state**. For device registration, the goal may be verifying **the registration key was generated/protected in trusted hardware** or measuring boot state.
 
-Một verifier cần xét:
+A verifier must evaluate:
 
-1. **Trust anchor/attestation key** đến từ đâu, có chấp nhận được không?
-2. **Nonce/freshness** ngăn dùng lại bằng chứng cũ.
-3. **Subject/key binding**: evidence có gắn đúng key đang đăng ký không?
-4. **Measurement claims** có ý nghĩa gì: hardware model, OS state, boot measurement?
-5. **Policy version**: tổ chức yêu cầu mức assurance nào cho từng tài nguyên?
-6. **Revocation/trust list**: issuer hoặc thiết bị có bị thu hồi không?
-7. **Privacy**: evidence có tiết lộ serial/unique hardware identifier vượt nhu cầu không?
-8. **Failure handling**: UNKNOWN khác FAIL và khác VERIFIED.
+1. **Trust anchor/attestation key:** where does it originate, and is it acceptable?
+2. **Nonce/freshness:** prevents replaying stale evidence.
+3. **Subject/key binding:** does the evidence bind to the exact key being registered?
+4. **Measurement claims:** what do hardware model, OS state, and boot measurements signify?
+5. **Policy version:** what assurance level does the organization require per resource?
+6. **Revocation/trust list:** has the issuer or device been revoked?
+7. **Privacy:** does the evidence expose serials/unique hardware identifiers unnecessarily?
+8. **Failure handling:** `UNKNOWN` differs from `FAIL` and differs from `VERIFIED`.
 
-**Attestation không có nghĩa thiết bị miễn nhiễm malware, không thể bị chiếm quyền, hoặc mọi ứng dụng đều đáng tin**. Đó là một đầu vào cho quyết định trust và posture, cần đánh giá lại khi context thay đổi.
+**Attestation does not mean the device is immune to malware, uncompromisable, or that every application on it is trustworthy.** It is one input into trust and posture decisions and must be re-evaluated when context changes.
 
-## 16. Chứng chỉ thiết bị và vòng đời PKI
+## 16. Device Certificates and PKI Lifecycle
 
-Một kiến trúc có thể phát hành **X.509 certificate** cho device key. Chứng chỉ liên kết public key với subject hoặc định danh thiết bị theo **certificate profile** đã được kiểm soát.
+An architecture may issue an **X.509 certificate** for a device key. The certificate binds a public key to a subject or device identifier under a controlled **certificate profile**.
 
-Vòng đời thường có:
+The lifecycle typically involves:
 
 ~~~text
 Bootstrap trust -> CSR / PoP -> Approval / enrollment policy
@@ -324,75 +324,75 @@ Bootstrap trust -> CSR / PoP -> Approval / enrollment policy
     -> Suspension/revocation/expiry -> Readback and retirement
 ~~~
 
-Một số giao thức/trường hợp:
+Selected protocols/mechanisms:
 
-| Cơ chế | Vai trò | Lưu ý |
+| Mechanism | Role | Notes |
 | --- | --- | --- |
-| **EST** | Enrollment over Secure Transport cho chứng chỉ trong hạ tầng phù hợp | Cần xác thực bootstrap và policy CA |
-| **SCEP** | Giao thức cấp chứng chỉ trong một số hệ sinh thái/legacy | Cần kiểm tra profile/giới hạn an toàn của triển khai |
-| **ACME** | Tự động quản lý chứng chỉ cho những trường hợp phù hợp | Không tự biến mọi ACME flow thành device attestation |
-| **mTLS** | Hai phía TLS xác thực certificate được chấp nhận | Xác thực thiết bị không tự quyết định role trên từng API |
-| **CRL/OCSP hoặc status service** | Xác minh chứng chỉ bị revoke theo kiến trúc | Cache, downtime và freshness phải có policy |
+| **EST** | Enrollment over Secure Transport for certificates in suitable infrastructure | Requires bootstrap authentication and CA policy |
+| **SCEP** | Certificate issuance protocol in some ecosystems/legacy environments | Must verify implementation profile and security limits |
+| **ACME** | Automated certificate management where suitable | Does not turn every ACME flow into device attestation |
+| **mTLS** | Mutual TLS verifying accepted client certificates | Device authentication does not determine per-API roles |
+| **CRL/OCSP or status service** | Checks revoked certificates per architecture | Caching, downtime, and freshness require explicit policy |
 
-**X.509 không quy định một chuẩn IAM duy nhất về asset ownership, MDM compliance hoặc người sử dụng**. Chứng chỉ xác thực một khóa/subject theo trust chain; authorization vẫn phải áp dụng tenant, resource và context.
+**X.509 does not prescribe a single IAM standard for asset ownership, MDM compliance, or users.** A certificate authenticates a key/subject along a trust chain; authorization must still enforce tenant, resource, and context.
 
-## 17. Thiết kế Certificate Subject, SAN và namespace
+## 17. Designing Certificate Subject, SAN, and Namespace
 
-Định danh trong chứng chỉ phải rõ **issuer, tenant, deviceRef và phạm vi sử dụng**. Không dùng common name/hostname mơ hồ để quyết định tenant.
+Identifiers inside a certificate must clarify **issuer, tenant, `deviceRef`, and intended scope**. Never use an ambiguous Common Name/hostname to determine tenant.
 
-Ví dụ một mô hình nội bộ:
+Illustrative internal model:
 
 ~~~text
 Certificate issuer:  Org-A Device CA
 Subject/SAN profile: organization-specific device identifier
 Device registry ID:  dev-org-a-000482
 Credential record:   device-credential-482-v2
-Key usage/EKU:       phù hợp mục đích xác thực đã duyệt
-NotBefore/NotAfter:  thời hạn ngắn theo risk policy
+Key usage/EKU:       matches approved authentication purpose
+NotBefore/NotAfter:  short validity per risk policy
 Revocation linkage:  CA and device registry
 ~~~
 
-Server mTLS nên kiểm tra **trust chain, validity, intended key usage/EKU khi áp dụng, revocation theo chính sách và mapping subject → verified deviceId/tenant**. Chỉ kiểm tra chứng chỉ do “một CA nội bộ nào đó” ký có thể khiến chứng chỉ từ tenant khác được chấp nhận sai.
+An mTLS server should verify **trust chain, validity, intended key usage/EKU where applicable, revocation per policy, and subject → verified `deviceId`/tenant mapping**. Checking only that a certificate was signed by "some internal CA" can cause certificates from another tenant to be mistakenly accepted.
 
-**Hostname, deviceId, SAN URI, thumbprint** có quy tắc riêng; mọi map phải được thiết kế phù hợp sản phẩm và chuẩn certificate profile, không suy rằng mọi chứng chỉ có cùng trường.
+**Hostname, `deviceId`, SAN URI, and thumbprint** each follow specific rules; every mapping must fit the product and certificate profile standards rather than assuming all certificates carry the same fields.
 
-## 18. MDM/UEM enrollment: đăng ký không tự đạt compliance
+## 18. MDM/UEM Enrollment: Being Enrolled Does Not Mean Compliant
 
-**Mobile Device Management (MDM)** hoặc **Unified Endpoint Management (UEM)** có thể quản lý baseline như:
+**Mobile Device Management (MDM)** or **Unified Endpoint Management (UEM)** can manage baselines such as:
 
-- Encryption at rest và screen lock.
-- OS/security patch level theo chính sách.
+- Encryption at rest and screen lock.
+- OS/security patch level per policy.
 - Endpoint protection/EDR state.
-- Firewall, boot integrity hoặc device configuration.
+- Firewall, boot integrity, or device configuration.
 - Work profile/managed applications.
-- Tình trạng compromised/rooted/jailbroken khi nền tảng hỗ trợ đánh giá.
-- Cấu hình device certificate, VPN/ZTNA, Wi-Fi và remote wipe.
+- Compromised/rooted/jailbroken state where platform-supported.
+- Device certificates, VPN/ZTNA, Wi-Fi configurations, and remote wipe.
 
-**Enrollment là trạng thái quản lý**, còn **compliance là kết quả đánh giá tại một thời điểm**. Một thiết bị mới enroll nhưng chưa nhận đủ policy có thể là **PENDING_COMPLIANCE**, không được tự cấp quyền nhạy cảm.
+**Enrollment is a management state**, whereas **compliance is a point-in-time evaluation result**. A newly enrolled device that has not yet received all policies may be **`PENDING_COMPLIANCE`** and must not automatically gain sensitive access.
 
-Device policy cần có **posture assessedAt, source/version, freshness threshold và error state**. Một đánh giá COMPLIANT của tuần trước có thể không đủ cho một thao tác production nhạy cảm hôm nay.
+Device policies need **posture `assessedAt`, source/version, freshness thresholds, and error states**. A `COMPLIANT` check from last week may be insufficient for a sensitive production operation today.
 
-## 19. Ownership: Corporate, BYOD, Shared và Server
+## 19. Ownership: Corporate, BYOD, Shared, and Server
 
-Quyền quản lý và thu thập thông tin thay đổi theo loại ownership:
+Management capabilities and data collection vary by ownership type:
 
-| Ownership | Bằng chứng cần có | Ràng buộc đặc biệt |
+| Ownership | Required Evidence | Special Constraints |
 | --- | --- | --- |
-| **Corporate-owned** | Asset record, purchase/provisioning, assignment | Thu hồi tài sản, reset/wipe trước reissue |
-| **BYOD** | Consent/acceptance phù hợp, work profile, device assurance | Tối thiểu dữ liệu cá nhân; không tự kiểm soát toàn bộ đời sống thiết bị |
-| **Shared/kiosk** | Owner location/team, shared device policy | Tách user session; thiết bị không chứng minh ai đã thao tác |
-| **Server/infra** | Host asset/instance identity, platform owner | Service identity và machine credential lifecycle |
-| **IoT/OT** | Manufacturer/plant/asset/firmware identity | Offline, firmware lifecycle, network segmentation |
+| **Corporate-owned** | Asset record, procurement/provisioning, assignment | Asset reclamation, reset/wipe before reissue |
+| **BYOD** | Appropriate consent/acceptance, work profile, device assurance | Minimize personal data; cannot control the entire device lifecycle |
+| **Shared/kiosk** | Location/team owner, shared device policy | Separate user sessions; device alone does not prove who acted |
+| **Server/infra** | Host asset/instance identity, platform owner | Service identity and machine credential lifecycle |
+| **IoT/OT** | Manufacturer/plant/asset/firmware identity | Offline operation, firmware lifecycle, network segmentation |
 
-**BYOD registration không tự cho phép doanh nghiệp wipe toàn bộ thiết bị cá nhân**. Phải tuân thủ chính sách đã thông báo, sự đồng ý/căn cứ hợp lệ và khả năng của nền tảng; khi offboarding có thể ưu tiên **selective wipe/work profile removal** nếu phù hợp.
+**BYOD registration does not automatically authorize the enterprise to wipe the entire personal device.** You must comply with disclosed policies, valid consent/legal basis, and platform capabilities; during offboarding, prioritize **selective wipe/work profile removal** where appropriate.
 
-Một **shared device** có thể đăng ký bằng device certificate cho kênh mạng, nhưng API nghiệp vụ vẫn cần nhận dạng user/operator để kiểm soát hành động nhạy cảm.
+A **shared device** may register with a device certificate for the network channel, yet business APIs still need user/operator identification to control sensitive actions.
 
-## 20. Zero Trust và Conditional Access: thiết bị là một tín hiệu, không phải vé thông hành
+## 20. Zero Trust and Conditional Access: Device Is a Signal, Not a Free Pass
 
-Trong mô hình **Zero Trust**, việc thiết bị được đăng ký giúp tăng dữ liệu quyết định truy cập, nhưng không tạo “trusted network forever”.
+In a **Zero Trust** model, a registered device enriches access decisions, but it never creates a "trusted network forever."
 
-Ví dụ một quyết định:
+Example decision:
 
 ~~~text
 ALLOW READ(report) IF:
@@ -409,161 +409,161 @@ ALLOW READ(report) IF:
     AND noHigherPriorityDeny
 ~~~
 
-**Đây là mã giả policy**, không phải ngôn ngữ triển khai bắt buộc. Có tài nguyên cho phép truy cập từ thiết bị unmanaged trong phạm vi hạn chế; có tài nguyên yêu cầu hardware-backed key và attestation; các ngưỡng phải được xác định từ **risk policy**.
+**This is policy pseudocode**, not a mandatory implementation language. Some resources allow limited access from unmanaged devices; others require hardware-backed keys and attestation; thresholds must come from **risk policy**.
 
-**MFA xác minh người không thay xác minh thiết bị**, và **device mTLS không thay authorization của người**. Nếu chỉ biết một laptop compliant mà không biết người đang dùng là ai, API không nên cho phép đọc dữ liệu theo role của người được bàn giao trước.
+**Human MFA does not replace device verification**, and **device mTLS does not replace human authorization**. Knowing a laptop is compliant without knowing who is currently using it must not let an API serve data under the previous assignee's role.
 
-## 21. Device authentication và authorization theo từng lớp
+## 21. Layered Device Authentication and Authorization
 
-Một luồng truy cập có thể gồm:
+An access flow may include:
 
-1. **User authentication:** IdP/SSO/OIDC xác minh người và session/MFA.
-2. **Device authentication:** verifier kiểm tra key/certificate hoặc trust assertion của device.
-3. **Device posture/attestation:** MDM/verifier cung cấp trạng thái có thời hạn.
-4. **Token issuance/conditional access:** policy có thể giới hạn token hoặc yêu cầu step-up.
-5. **Resource authorization:** API kiểm tra user, device, role, tenant, action và resource.
-6. **Continuous/periodic re-evaluation:** xử lý revoke, session expiry, posture stale.
+1. **User authentication:** IdP/SSO/OIDC verifies the person and session/MFA.
+2. **Device authentication:** verifier validates the device's key/certificate or trust assertion.
+3. **Device posture/attestation:** MDM/verifier provides time-bounded status.
+4. **Token issuance/conditional access:** policy may constrain tokens or require step-up.
+5. **Resource authorization:** API checks user, device, role, tenant, action, and resource.
+6. **Continuous/periodic re-evaluation:** handles revocation, session expiry, and stale posture.
 
-Các hệ thống có thể đặt PEP ở gateway, reverse proxy, ZTNA, VPN hoặc từng API; **một bước Permit ở gateway không tự chứng minh mọi object-level action được cho phép**. Backend cần áp dụng authorization riêng theo ngữ cảnh nghiệp vụ.
+Systems may place PEPs at a gateway, reverse proxy, ZTNA, VPN, or individual APIs; **a Permit at the gateway does not prove every object-level action is allowed**. Backends must enforce their own authorization according to business context.
 
-Đối với một số hệ thống, token có thể được **sender-constrained** bằng mTLS hoặc DPoP để hạn chế việc dùng token bị đánh cắp; nhưng khả năng sử dụng và mức bảo vệ phụ thuộc giao thức, client và resource server. **DPoP hoặc mTLS token binding không tự thay cho MDM enrollment hay device attestation**.
+In some systems, tokens can be **sender-constrained** using mTLS or DPoP to limit use of stolen tokens; however, usability and protection depend on the protocol, client, and resource server. **DPoP or mTLS token binding does not automatically replace MDM enrollment or device attestation.**
 
-## 22. SCIM và Device registration: giới hạn cần nhớ
+## 22. SCIM and Device Registration: Limits to Remember
 
-**SCIM 2.0** (System for Cross-domain Identity Management) thường chuẩn hóa hoạt động provisioning **User** và **Group** qua Service Provider. Nó **không mặc nhiên cung cấp chuẩn Device resource** dùng cho mọi MDM hay device directory.
+**SCIM 2.0** (System for Cross-domain Identity Management) typically standardizes **User** and **Group** provisioning operations via a Service Provider. It **does not inherently define a standard Device resource** for all MDMs or device directories.
 
-Một tổ chức có thể:
+An organization can:
 
-- Dùng SCIM để cấp user/group cho SaaS sau khi người dùng đủ điều kiện.
-- Dùng API riêng của IdP/MDM/device platform để đăng ký hoặc vô hiệu device.
-- Dùng IAM/IGA để quản lý quan hệ user–device/owner và approval.
-- Dùng certificate enrollment hoặc cloud provider identity service cho device credential.
-- Dùng PDP/PEP kiểm tra device trust và user entitlement trên request.
+- Use SCIM to provision users/groups into SaaS once users qualify.
+- Use native IdP/MDM/device platform APIs to register or disable devices.
+- Use IAM/IGA to govern user–device/owner relationships and approvals.
+- Use certificate enrollment or cloud provider identity services for device credentials.
+- Use PDP/PEP to check device trust and user entitlements per request.
 
-**SCIM User active=false không tự revoke device certificate, PAT, VPN session hay local device identity.** Ngược lại, xóa device khỏi MDM không tự vô hiệu mọi tài khoản và grant mà người đó đã được cấp.
+**SCIM `User active=false` does not automatically revoke device certificates, PATs, VPN sessions, or local device identities.** Conversely, removing a device from MDM does not automatically disable all accounts and grants issued to that person.
 
-Nếu một sản phẩm có extension hỗ trợ device objects, đó là **contract cụ thể của sản phẩm**, cần đọc schema/mapping của hệ thống đó thay vì giả định tất cả SCIM servers đều xử lý cùng một device lifecycle.
+If a specific product provides extensions supporting device objects, that is a **product-specific contract**; consult that system's schema/mapping rather than assuming all SCIM servers manage the same device lifecycle.
 
-## 23. Joiner: đăng ký thiết bị khi nhân viên hoặc đối tác bắt đầu
+## 23. Joiner: Registering Devices When Employees or Partners Start
 
-Với **Joiner**, người mới thường được cấp laptop hoặc thiết bị di động trước hoặc trong ngày bắt đầu. Quy trình nên tách **chuẩn bị tài sản** khỏi **kích hoạt quyền sử dụng dữ liệu**.
+For **Joiners**, new hires are often provisioned laptops or mobile devices before or on their start date. Workflows should separate **asset preparation** from **activating data access permissions**.
 
-1. **HRIS/sponsor** xác nhận person, employmentRelation, organization, start date và người quản lý.
-2. **IT/asset registry** ghi nhận thiết bị, assetId, ownership, đơn vị chịu trách nhiệm và kế hoạch bàn giao.
-3. **Device registration service** xác minh thiết bị theo enrollment policy, cấp deviceId và liên kết key/credential.
-4. **MDM/UEM** enrollment, áp cấu hình và đánh giá posture; không giả định máy đã sẵn sàng ngay khi có record.
-5. **IdP/IAM** liên kết user–device bằng stable IDs và phạm vi tenant đúng.
-6. **SSO/MFA** xác minh người dùng khi đăng nhập, không chỉ tin device certificate.
-7. **RBAC/ABAC/PBAC** tính access theo nhiệm vụ và trạng thái thiết bị; có thể chặn hành động trước start date.
-8. **Readback/positive và negative test** xác minh thiết bị truy cập đúng tài nguyên nhưng không vượt scope.
+1. **HRIS/sponsor** confirms person, `employmentRelation`, organization, start date, and manager.
+2. **IT/asset registry** records the device, `assetId`, ownership, accountable unit, and handoff plan.
+3. **Device registration service** verifies the device per enrollment policy, assigns `deviceId`, and binds keys/credentials.
+4. **MDM/UEM** enrolls, applies configurations, and assesses posture; never assume readiness simply because a record exists.
+5. **IdP/IAM** links user–device using stable IDs and proper tenant scope.
+6. **SSO/MFA** verifies the user on login rather than trusting only a device certificate.
+7. **RBAC/ABAC/PBAC** computes access by duty and device state; may block actions before start date.
+8. **Readback/positive and negative tests** verify the device accesses permitted resources without exceeding scope.
 
-### Những lỗi dễ xuất hiện ở Joiner
+### Common Joiner Pitfalls
 
-| Dấu hiệu | Nguy cơ | Kiểm tra |
+| Symptom | Risk | Check |
 | --- | --- | --- |
-| Thiết bị giao nhầm người | Nhầm custody hoặc thông tin phiên cũ | Asset assignment và first login |
-| Máy đã enroll nhưng còn account người cũ | Lộ dữ liệu/tokens | Wipe/reset/re-enroll theo policy |
-| Người chưa tới ngày bắt đầu đã có access | Truy cập sớm | effectiveFrom và PEP enforcement |
-| Máy được cấp certificate nhưng không có MDM | Posture không xác minh | Điều kiện access theo risk |
-| Device record trùng ở hai tenant | Cross-tenant mix-up | Namespace/correlation/issuer |
-| MDM enrollment thành công nhưng khóa không chứng minh PoP | Identity spoofing | Challenge/evidence tại verifier |
+| Device handed to wrong person | Wrong custody or leftover session data | Asset assignment and first login |
+| Machine enrolled but retains former user's account | Data/token exposure | Wipe/reset/re-enroll per policy |
+| Person has access before start date | Premature access | `effectiveFrom` and PEP enforcement |
+| Device issued certificate without MDM | Unverified posture | Risk-based access conditions |
+| Duplicate device record across two tenants | Cross-tenant mix-up | Namespace/correlation/issuer |
+| MDM enrollment succeeds without PoP for key | Identity spoofing | Challenge/evidence at verifier |
 
-**Không dùng sự kiện “device registered” để tự suy ra user đã được duyệt mọi entitlement**. Joiner có thể đạt cổng thiết bị sẵn sàng nhưng quyền nghiệp vụ vẫn phải đi qua access request/approval riêng.
+**Never use a `"device registered"` event to infer the user has been approved for all entitlements.** A Joiner may satisfy the device-readiness gate while business permissions still require separate access requests/approvals.
 
-## 24. Mover: đổi người giữ thiết bị, tổ chức hoặc trách nhiệm
+## 24. Mover: Changing Device Holder, Organization, or Responsibilities
 
-**Mover** có thể là chuyển dự án nhưng giữ laptop, chuyển bộ phận, đổi nơi làm việc hoặc bàn giao thiết bị sang người khác.
+A **Mover** may change projects while keeping a laptop, change departments, change work location, or transfer a device to someone else.
 
-| Kịch bản | Device identity | Việc bắt buộc đánh giá |
+| Scenario | Device Identity | Mandatory Evaluation |
 | --- | --- | --- |
-| Nhân viên đổi project, giữ laptop | Có thể giữ nguyên | User entitlement, ABAC project scope, cached sessions |
-| Chuyển giữa hai team cùng tenant | Có thể giữ nguyên | Custodian, quản lý chính sách, nhóm cấp quyền |
-| Chuyển sang tenant khác | Phụ thuộc chính sách | Có cần unregister/re-enroll và rotate device credential? |
-| Bàn giao máy cho người mới | Có thể giữ assetId; có thể cấp mới device identity | Reset/wipe, user binding, session, local keys |
-| Đổi laptop mới | DeviceId mới cho thiết bị mới | Revoke old credential, chuyển dữ liệu có kiểm soát |
-| Service host chuyển owner team | Có thể giữ host ID | Cập nhật owner, certificate scope, workload entitlement |
+| Employee changes project, keeps laptop | Can remain unchanged | User entitlements, ABAC project scope, cached sessions |
+| Transfers between two teams in same tenant | Can remain unchanged | Custodian, policy assignment, granting groups |
+| Transfers to another tenant | Policy-dependent | Need unregister/re-enroll and rotate device credentials? |
+| Hands machine to a new person | May keep `assetId`; may issue new device identity | Reset/wipe, user binding, sessions, local keys |
+| Switches to a new laptop | New `deviceId` for the new device | Revoke old credential, controlled data migration |
+| Service host changes owner team | Can keep host ID | Update owner, certificate scope, workload entitlements |
 
-**Một device certificate ràng buộc với tenant org-a không được tự trở thành credential của org-b**. Nếu tổ chức cho phép chuyển tenant, cần có authority, kiểm tra key/ownership, revoke hoặc rotate và cập nhật mọi policy/ACL liên quan.
+**A device certificate bound to tenant `org-a` must not automatically become a credential of `org-b`.** If cross-tenant transfer is allowed, require authority, key/ownership checks, revocation or rotation, and updates to all relevant policies/ACLs.
 
-Người dùng **Mover khỏi đội on-call** có thể vẫn sở hữu laptop compliant nhưng không được tiếp tục dùng emergency access. Thiết bị xác thực được **không khôi phục quyền nghiệp vụ đã hết căn cứ**.
+A user who **Moves off an on-call team** may still possess a compliant laptop yet must not keep emergency access. An authenticated device **does not preserve business permissions whose justification has expired**.
 
-## 25. Leaver: user rời tổ chức nhưng tài sản và khóa còn tồn tại
+## 25. Leaver: User Leaves While Assets and Keys Still Exist
 
-**Leaver** cần có luồng chấm dứt quyền dựa trên sự kiện HRIS hoặc sponsor, không chờ đợt kiểm tra định kỳ. Các việc chính:
+**Leaver** requires an HRIS- or sponsor-driven termination workflow rather than waiting for periodic reviews. Key actions:
 
-1. Xác định **employment relation nào đã kết thúc**, tránh khóa quyền của quan hệ độc lập khác nếu không có căn cứ.
-2. Thu hồi hoặc vô hiệu **user sessions, refresh grants, app tokens và user entitlements** theo policy.
-3. Xác định mọi thiết bị được giao, ghi nhiệm vụ **thu hồi, selective wipe/full wipe hoặc kiểm tra pháp lý** tùy ownership.
-4. Gỡ liên kết **user–device custody** khi bàn giao hoàn tất, không tự ghi người khác là custodian trước khi xác minh.
-5. **Revoke/rotate device credential** khi có nguy cơ thiết bị còn do người cũ kiểm soát; với corporate asset tái cấp phát, thực hiện reset/re-enrollment theo chính sách.
-6. Xử lý **PAT, SSH key, VPN credential, local account, service credential** có thể đã lưu trên thiết bị.
-7. Ngăn **Joiner/Mover retry cũ** cấp lại role, device trust hoặc session cho người đã Leaver.
-8. Kiểm tra **effective deny** với những đường truy cập cần cắt, lưu bằng chứng và các mục chưa xác minh.
+1. Identify **which employment relation ended**, avoiding disabling independent active relations without basis.
+2. Revoke or invalidate **user sessions, refresh grants, app tokens, and user entitlements** per policy.
+3. Identify all assigned devices and record **reclamation, selective/full wipe, or legal hold inspection** tasks depending on ownership.
+4. Remove **user–device custody** links once handoff completes; never record someone else as custodian before verification.
+5. **Revoke/rotate device credentials** when risk exists that the former user still controls the device; for reassigned corporate assets, perform reset/re-enrollment per policy.
+6. Address **PATs, SSH keys, VPN credentials, local accounts, and service credentials** potentially stored on the device.
+7. Prevent **stale Joiner/Mover retries** from re-granting roles, device trust, or sessions to the Leaver.
+8. Verify **effective deny** across paths requiring cutoff, logging evidence and any unverified items.
 
-**Khóa user ở IdP không nhất thiết khóa ngay chứng chỉ mTLS trên thiết bị hoặc token JWT đã phát hành**, đặc biệt nếu API chỉ kiểm tra chuỗi chứng chỉ và expiry offline. Resource server phải có chiến lược revocation/policy freshness phù hợp.
+**Disabling a user in the IdP does not necessarily immediately invalidate mTLS certificates on the device or already-issued JWT tokens**, especially if APIs validate certificate chains and expiry offline. Resource servers need appropriate revocation/policy freshness strategies.
 
-Thiết bị **không thu hồi được** sau Leaver cần được đưa vào trạng thái **LOST/AT_RISK/SUSPENDED** theo policy, chặn các đường truy cập liên quan, không đánh dấu “đã bàn giao” chỉ vì ticket IT đóng.
+An **unrecovered device** after Leaver must be placed in **`LOST/AT_RISK/SUSPENDED`** state per policy, blocking related access paths rather than marking it "returned" simply because an IT ticket closed.
 
-## 26. Mất, bị đánh cắp hoặc không kiểm soát được thiết bị
+## 26. Lost, Stolen, or Uncontrolled Devices
 
-Khi một thiết bị **lost/stolen**, phản ứng phụ thuộc độ nhạy và khả năng quản lý:
+When a device is **lost/stolen**, response depends on sensitivity and manageability:
 
 ~~~mermaid
 flowchart TD
-    A["Báo mất / anomaly / device risk signal"] --> B["Xác minh deviceId, asset, owner và các credential"]
-    B --> C["Đánh dấu SUSPENDED/LOST có event/version"]
+    A["Loss report / anomaly / device risk signal"] --> B["Verify deviceId, asset, owner, and credentials"]
+    B --> C["Mark SUSPENDED/LOST with event/version"]
     C --> D["Block conditional access, revoke applicable credentials"]
-    D --> E["Revoke sessions/grants/tokens theo policy"]
-    E --> F["MDM remote lock/wipe nếu có thẩm quyền và khả thi"]
-    F --> G["Kiểm tra local accounts, VPN, API và target session"]
-    G --> H["Readback + negative tests + ghi phạm vi kiểm chứng"]
-    H --> I{"Có đầy đủ bằng chứng?"}
-    I -->|"Có"| J["Review sự cố, owner, kết quả xử lý"]
-    I -->|"Không"| K["UNVERIFIED / escalation / theo dõi"]
+    D --> E["Revoke sessions/grants/tokens per policy"]
+    E --> F["MDM remote lock/wipe if authorized and feasible"]
+    F --> G["Check local accounts, VPN, APIs, and target sessions"]
+    G --> H["Readback + negative tests + record verification scope"]
+    H --> I{"Sufficient evidence?"}
+    I -->|"Yes"| J["Review incident, owner, handling outcome"]
+    I -->|"No"| K["UNVERIFIED / escalation / monitoring"]
     K --> G
 ~~~
 
-Một lệnh **remote wipe requested** không đồng nghĩa wipe đã thực thi: thiết bị có thể offline. Cần ghi **command accepted, delivered, executed, verified** theo contract sản phẩm. Nếu không thể xác minh, trạng thái vẫn là **PENDING/UNKNOWN**.
+A **`remote wipe requested`** command does not mean the wipe executed: the device may be offline. Record **command accepted, delivered, executed, verified** per product contract. If unverifiable, status remains **`PENDING/UNKNOWN`**.
 
-**Không tự coi “đã revoke certificate” là chặn ngay mọi session/token**; phải xét TLS session đã mở, token tự chứa, cache và những service chỉ kiểm tra certificate chain tại lần bắt tay trước.
+**Never assume `"certificate revoked"` immediately blocks all sessions/tokens**; evaluate open TLS sessions, self-contained tokens, caches, and services that only validated the certificate chain during an earlier handshake.
 
-## 27. Credential rotation và renewal không làm mất danh tính thiết bị
+## 27. Credential Rotation and Renewal Without Losing Device Identity
 
-Để giảm rủi ro khóa dài hạn, tổ chức cần **rotation/renewal** theo thời hạn và mức rủi ro.
+To reduce long-lived key risk, organizations require **rotation/renewal** based on age and risk tier.
 
-| Sự kiện | Hành động | Bằng chứng |
+| Event | Action | Evidence |
 | --- | --- | --- |
-| Chứng chỉ gần hết hạn | Cấp mới theo policy, PoP hoặc authentication phù hợp | Certificate mới được liên kết đúng device |
-| Khóa cũ bị nghi lộ | Rotate sang key mới, revoke key/cert cũ | Các endpoint từ chối credential cũ |
-| MDM re-enroll | Gắn management record mới với device/asset đáng tin | Không giữ mapping cũ mồ côi |
-| Thiết bị factory reset | Tái bootstrap và xác minh trước khi cấp lại quyền | Credential cũ bị vô hiệu nếu cần |
-| Thiết bị chuyển tenant | Thiết lập trust mới và loại trust cũ | Không còn allow ở tenant cũ |
-| Thiết bị decommission | Hủy certificate/grant và ghi trạng thái retired | Negative tests/revocation record |
+| Certificate nearing expiry | Reissue per policy, PoP, or appropriate auth | New certificate linked to the right device |
+| Old key suspected exposed | Rotate to new key, revoke old key/cert | Endpoints reject old credential |
+| MDM re-enroll | Bind new management record to trusted device/asset | No orphaned old mappings left behind |
+| Device factory reset | Re-bootstrap and verify before re-granting access | Old credentials invalidated if needed |
+| Device transfers tenant | Establish new trust and remove old trust | No longer allowed in old tenant |
+| Device decommissioned | Revoke certificates/grants and record retired state | Negative tests/revocation records |
 
-Một số hệ thống cho phép **overlap window** ngắn để chuyển từ chứng chỉ cũ sang mới; phải có giới hạn và không tạo hai khóa cùng được chấp nhận vô thời hạn. Ngược lại, đổi credential **không nên tự đổi deviceId** nếu cùng một device/asset còn hợp lệ và kiến trúc có khả năng correlation an toàn.
+Some systems allow a short **overlap window** to transition from old to new certificates; it must be bounded and never leave two keys accepted indefinitely. Conversely, rotating credentials **should not automatically change `deviceId`** if the same device/asset remains valid and the architecture supports secure correlation.
 
-**Cấp lại chứng chỉ dựa trên khóa cũ bị lộ** có thể không an toàn. Khi có dấu hiệu compromise, quy trình cần trust bootstrap/attestation mới và approval theo mức rủi ro, không tự gia hạn bằng chính credential nghi đã bị đánh cắp.
+**Reissuing a certificate based on a compromised old key** can be unsafe. On signs of compromise, require fresh trust bootstrap/attestation and risk-appropriate approval rather than self-renewing with the stolen credential.
 
-## 28. Thiết bị offline, IoT/OT và việc đánh giá trạng thái bị cũ
+## 28. Offline Devices, IoT/OT, and Stale Status Evaluation
 
-Thiết bị IoT/OT có thể không kết nối liên tục, không có agent hiện đại hoặc không hỗ trợ rotation dễ dàng. Một máy đo ở nhà máy có thể chỉ đồng bộ khi gateway hoạt động.
+IoT/OT devices may lack continuous connectivity, modern agents, or easy rotation. A factory sensor might sync only when a gateway operates.
 
-Các lựa chọn cần phân tích:
+Options to analyze:
 
-- **Short-lived credential** khi có thể cấp/rotate ổn định.
-- **Network segmentation** và gateway kiểm tra identity thay vì cấp access rộng tới toàn mạng.
-- **Limited-scope local policy** cho nhiệm vụ thiết yếu khi không kết nối.
-- **Offline revocation strategy** có thời hạn tối đa đã định nghĩa, tránh chấp nhận vô hạn.
-- **Heartbeat/lastSeenAt** và tình trạng thiếu telemetry được hiển thị rõ.
-- **Firmware lifecycle** và thay thiết bị khi không còn hỗ trợ bảo mật.
-- **Service owner** chịu trách nhiệm nếu không có người dùng gắn trực tiếp.
-- **Audit buffer** và nạp lại log khi kết nối, có khả năng phát hiện gap.
+- **Short-lived credentials** where reliable issuance/rotation is possible.
+- **Network segmentation** and gateways verifying identity instead of granting broad network access.
+- **Limited-scope local policy** for essential tasks while disconnected.
+- **Offline revocation strategy** with defined maximum lifetimes, avoiding indefinite acceptance.
+- **Heartbeat/`lastSeenAt`** and clear visibility into missing telemetry.
+- **Firmware lifecycle** and replacing devices past security support.
+- **Service owner** accountability when no direct human user exists.
+- **Audit buffering** and log ingestion upon reconnection, with gap detection.
 
-Không áp một quy tắc “mọi thiết bị phải gửi posture mỗi 5 phút” lên hệ thống OT có yêu cầu an toàn vận hành khác mà chưa đánh giá tác động. **Offline chưa tự là compromise**, nhưng policy cần giới hạn chức năng và đặt mức trust phù hợp sự thiếu dữ liệu mới.
+Do not blindly apply a "every device must report posture every 5 minutes" rule to OT systems with distinct operational safety requirements without impact analysis. **Offline does not automatically mean compromised**, yet policies should limit capabilities and scale trust to the lack of fresh data.
 
-## 29. Thiết bị chia sẻ: cần tách device identity khỏi human actor
+## 29. Shared Devices: Separating Device Identity From Human Actor
 
-Ví dụ một kiosk kho đã đăng ký hợp lệ bằng device certificate, nhưng nhiều nhân viên đăng nhập để kiểm kê.
+Consider a warehouse kiosk validly registered with a device certificate, where multiple employees log in to check inventory.
 
 ~~~text
 Device authentication:
@@ -582,31 +582,31 @@ Authorization:
     evaluate actor role + device policy + warehouse scope
 ~~~
 
-Nếu log chỉ ghi **warehouse-kiosk-008** mà không có verified operator identity, tổ chức không thể quy kết ai đã sửa dữ liệu. Nên yêu cầu **per-user authentication/session** hoặc cơ chế nhận diện operator đã được phê duyệt, phù hợp điều kiện làm việc.
+If logs only record **`warehouse-kiosk-008`** without a verified operator identity, the organization cannot attribute who modified data. Require **per-user authentication/sessions** or approved operator identification suited to the working environment.
 
-Thiết bị chia sẻ cần kiểm soát **đăng xuất, xóa session cũ, credential cache, local file/clipboard** khi đổi người. Một user đăng nhập sau không được hưởng quyền của user trước dù thiết bị vẫn COMPLIANT.
+Shared devices must enforce **logout, stale session cleanup, credential cache clearing, and local file/clipboard isolation** when users switch. A subsequent user must never inherit the previous user's privileges simply because the device remains `COMPLIANT`.
 
-## 30. Phát hiện thiết bị đăng ký trùng hoặc giả mạo
+## 30. Detecting Duplicate or Spoofed Device Registrations
 
-Các tín hiệu:
+Signals:
 
-| Tín hiệu | Nguyên nhân có thể | Cách điều tra |
+| Signal | Possible Cause | Investigation Steps |
 | --- | --- | --- |
-| Một serial xuất hiện ở nhiều deviceId | Re-enroll hợp lệ hoặc giả mạo asset metadata | Kiểm tra reset/reissue events và key/attestation |
-| Một public key gắn hai tenant | Mapping lỗi hoặc credential dùng chung không an toàn | Xác minh authority, thu hồi và tách trust |
-| Một deviceId ở hai vị trí bất khả thi cùng thời điểm | Clone/sao chép credential hoặc clock/location sai | Chứng thực session, geo accuracy, key protection |
-| Device attestation nonce bị replay | Evidence cũ bị tái sử dụng | Nonce store, freshness và signature verification |
-| BYOD đột ngột chuyển ownership | Thay đổi hợp lệ hoặc account takeover | Owner/sponsor review, device binding |
-| Agent gửi COMPLIANT không có nguồn được tin | Posture spoofing | Verifier/management channel và source signature |
-| MDM record active nhưng asset đã retired | Lifecycle drift | Reconciliation và revoke |
+| One serial appears across multiple `deviceId`s | Legitimate re-enroll or spoofed asset metadata | Inspect reset/reissue events and key/attestation |
+| One public key bound to two tenants | Mapping bug or unsafe credential sharing | Verify authority, revoke, and isolate trust |
+| One `deviceId` in two impossible locations simultaneously | Credential cloning/copying or clock/location error | Authenticate session, geo accuracy, key protection |
+| Device attestation nonce replayed | Stale evidence reused | Nonce store, freshness, and signature verification |
+| BYOD suddenly changes ownership | Legitimate change or account takeover | Owner/sponsor review, device binding |
+| Agent sends `COMPLIANT` without trusted source | Posture spoofing | Verifier/management channel and source signature |
+| MDM record active while asset retired | Lifecycle drift | Reconciliation and revocation |
 
-Không khẳng định **clone** chỉ từ IP/địa lý bất thường: VPN, proxy, NAT, đồng hồ lệch và mạng di động có thể gây sai số. Cần tập hợp bằng chứng từ **key proof, enrollment, token, attestation và target logs**.
+Do not declare **cloning** solely from anomalous IPs/geography: VPNs, proxies, NAT, clock skew, and mobile networks can introduce false signals. Gather evidence across **key proofs, enrollment, tokens, attestation, and target logs**.
 
-**Duplicate handling** phải tránh xóa tự động một thiết bị hợp lệ khi mapping mơ hồ. Với quyền nhạy cảm, có thể đặt trust state **SUSPENDED_PENDING_REVIEW** và điều tra theo playbook đã được ủy quyền.
+**Duplicate handling** must avoid automatically deleting a valid device when mappings are ambiguous. For sensitive privileges, set trust state to **`SUSPENDED_PENDING_REVIEW`** and investigate via an authorized playbook.
 
-## 31. API registration phải kiểm soát input và chống replay
+## 31. Registration APIs Must Validate Input and Prevent Replay
 
-Một API nội bộ đăng ký thiết bị có thể nhận:
+An internal device registration API might receive:
 
 ~~~http
 POST /device-registry/v1/registrations HTTP/1.1
@@ -624,22 +624,22 @@ Idempotency-Key: registration-request-2026-482
 }
 ~~~
 
-Đây là **API giả định**. Không phải schema SCIM/OAuth/EST chuẩn, và **proofRef** chỉ có nghĩa khi server kiểm tra challenge/PoP đáng tin. Backend phải:
+This is a **hypothetical API**. It is not a standard SCIM/OAuth/EST schema, and `proofRef` only holds meaning if the server validates trustworthy challenge/PoP. The backend must:
 
-1. Xác minh **enrollment token/actor** với issuer, audience, hạn, trạng thái one-time và tenant.
-2. Không tin **requestedTenant, assetRef, ownerId, deviceClass hoặc posture** chỉ từ client.
-3. Kiểm tra challenge **nonce, signature, expiry, request binding** và chống replay.
-4. Xác thực asset/provenance và policy về số thiết bị/người/tenant.
-5. Phân biệt device đã đăng ký với request trùng do retry, chống duplicate/squat.
-6. Dùng **rate limit, quota và chống enumeration** theo risk.
-7. Tạo device record với **state/version**, không tự đánh dấu VERIFIED khi chưa đủ bằng chứng.
-8. Chỉ cấp certificate/credential phù hợp **key, purpose, tenant và lifetime**.
-9. Ghi event/audit không chứa token hay private key.
-10. Khi timeout, **readback** record và credential đã phát hành trước khi retry tạo thêm.
+1. Verify the **enrollment token/actor** against issuer, audience, expiry, one-time state, and tenant.
+2. Never trust **`requestedTenant`, `assetRef`, `ownerId`, `deviceClass`, or posture** solely from the client.
+3. Verify challenge **nonce, signature, expiry, and request binding**, preventing replay.
+4. Validate asset/provenance and policies on device count per user/tenant.
+5. Distinguish an already-registered device from a duplicate retry, preventing duplicates/squatting.
+6. Apply **rate limits, quotas, and anti-enumeration** per risk.
+7. Create the device record with **state/version**, never marking `VERIFIED` prematurely without full proof.
+8. Issue only certificates/credentials matching **key, purpose, tenant, and lifetime**.
+9. Emit events/audits without tokens or private keys.
+10. On timeout, **read back** existing records and issued credentials before retrying creation.
 
-**Idempotency key do client gửi không tự là bằng chứng thẩm quyền**. Nó chỉ hỗ trợ tránh xử lý một ý định lặp; server vẫn phải gắn key với actor, scope và dữ liệu request đã xác thực.
+**A client-sent idempotency key is not proof of authority.** It only helps prevent duplicate execution of the same intent; the server must still bind the key to the authenticated actor, scope, and verified request data.
 
-## 32. Ví dụ JSON của Device registration record
+## 32. Example JSON of a Device Registration Record
 
 ~~~json
 {
@@ -676,39 +676,39 @@ Idempotency-Key: registration-request-2026-482
 }
 ~~~
 
-Đây là **record thiết kế minh họa**, không phải yêu cầu chuẩn cho mọi MDM/IdP. Một trường **lastSeenAt** không chứng minh toàn bộ trạng thái an toàn tại thời điểm đó; một trường **attestationEvidenceRef** chưa tự nói verifier đã xác nhận claims nào.
+This is an **illustrative design record**, not a standard requirement for all MDMs/IdPs. A **`lastSeenAt`** field does not prove overall security health at that moment; an **`attestationEvidenceRef`** field does not alone specify which claims the verifier confirmed.
 
-Thông tin tài sản, thiết bị và employee có thể liên quan dữ liệu cá nhân; cần kiểm soát **quyền đọc record, retention và mục đích sử dụng**. **Không lưu private key, OAuth token, password hoặc toàn bộ HR profile**.
+Asset, device, and employee records may involve personal data; govern **read permissions, retention, and purpose of use**. **Never store private keys, OAuth tokens, passwords, or full HR profiles.**
 
-## 33. State machine của Device registration
+## 33. Device Registration State Machine
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> DISCOVERED
-    DISCOVERED --> PENDING_PROOF: Có yêu cầu và asset/sponsor
-    PENDING_PROOF --> VERIFIED: PoP và trust checks đạt
-    PENDING_PROOF --> REJECTED: Policy/identity checks không đạt
-    VERIFIED --> ACTIVE: Credential + management/policy đáp ứng
-    VERIFIED --> SUSPENDED: Thiếu assurance hoặc rủi ro
+    DISCOVERED --> PENDING_PROOF: Request and asset/sponsor present
+    PENDING_PROOF --> VERIFIED: PoP and trust checks pass
+    PENDING_PROOF --> REJECTED: Policy/identity checks fail
+    VERIFIED --> ACTIVE: Credential + management/policy met
+    VERIFIED --> SUSPENDED: Missing assurance or risk
     ACTIVE --> SUSPENDED: Lost / compromised / posture high risk
     ACTIVE --> REENROLLMENT_REQUIRED: Reset / tenant transfer / key rollover
-    REENROLLMENT_REQUIRED --> PENDING_PROOF: Bootstrap mới
-    SUSPENDED --> REENROLLMENT_REQUIRED: Recovery được phép
-    SUSPENDED --> REVOKING: Revoke hoặc retire
+    REENROLLMENT_REQUIRED --> PENDING_PROOF: New bootstrap
+    SUSPENDED --> REENROLLMENT_REQUIRED: Recovery authorized
+    SUSPENDED --> REVOKING: Revoke or retire
     ACTIVE --> REVOKING: Lifecycle end
-    REVOKING --> REVOKED_UNVERIFIED: Đã gửi thay đổi
-    REVOKED_UNVERIFIED --> RETIRED: Credential và access được kiểm chứng
-    REVOKED_UNVERIFIED --> BLOCKED: Chưa xác minh target
+    REVOKING --> REVOKED_UNVERIFIED: Changes dispatched
+    REVOKED_UNVERIFIED --> RETIRED: Credentials and access verified
+    REVOKED_UNVERIFIED --> BLOCKED: Target unverified
     BLOCKED --> REVOKED_UNVERIFIED: Reconciliation/retry
     REJECTED --> [*]
     RETIRED --> [*]
 ~~~
 
-Sơ đồ này là **một state machine tham khảo**. Thực tế nên giữ **registration, management, posture, credential và lifecycle state độc lập** như mục 10. Đặc biệt, chuyển ACTIVE → SUSPENDED không nhất thiết đồng nghĩa asset phải RETIRED hoặc chứng chỉ đã bị CA revoke; phải thực thi các bước cần thiết theo policy.
+This diagram is a **reference state machine**. In practice, keep **registration, management, posture, credential, and lifecycle states independent** as in Section 10. Specifically, transitioning `ACTIVE → SUSPENDED` does not automatically mean the asset is `RETIRED` or that the CA revoked its certificate; required steps must be executed per policy.
 
-Một thiết bị có thể **re-enroll sau sửa chữa** nhưng cần quy trình tin cậy mới; không cho một record RETIRED tự trở lại ACTIVE chỉ vì event cũ từ MDM gửi tới muộn.
+A device may **re-enroll after repair**, yet requires a fresh trust process; never let a `RETIRED` record revert to `ACTIVE` simply because a delayed MDM event arrived late.
 
-## 34. Mã giả: đăng ký thiết bị có kiểm soát
+## 34. Pseudocode: Controlled Device Registration
 
 ~~~text
 registerDevice(enrollmentRequest, authenticatedRequester, now):
@@ -752,9 +752,9 @@ registerDevice(enrollmentRequest, authenticatedRequester, now):
     return PENDING_CREDENTIAL_AND_MANAGEMENT_CHECKS
 ~~~
 
-Mã giả **không tự cấp quyền nghiệp vụ**. Cần có mô hình nhất quán khi challenge bị sử dụng đồng thời hoặc khi phát hành chứng chỉ và tạo registry record nằm ở hai dịch vụ độc lập. Một transaction nội bộ không tự bảo đảm CA và MDM cùng cập nhật thành công; cần **idempotency và reconciliation**.
+The pseudocode **does not grant business permissions**. Consistency handling is required when challenges face concurrent use or when certificate issuance and registry record creation span two independent services. An internal transaction does not guarantee CA and MDM both succeeded; **idempotency and reconciliation** are necessary.
 
-## 35. Mã giả: authorization có xét cả user lẫn device
+## 35. Pseudocode: Authorization Evaluating Both User and Device
 
 ~~~text
 authorizeSensitiveRead(session, deviceProof, resource, now):
@@ -791,93 +791,93 @@ authorizeSensitiveRead(session, deviceProof, resource, now):
     return PERMIT_WITH_AUDIT
 ~~~
 
-Không dùng code này như cấu hình production mà chưa đánh giá chính sách. Có tình huống tài nguyên không yêu cầu managed device, hoặc emergency access có quy trình riêng được kiểm soát. **Trạng thái PIP/PDP không lấy được không đồng nghĩa Permit**. Quyền nên được quyết định tại **backend/resource server**, không chỉ dựa nút hiển thị trên frontend.
+Do not deploy this code as production configuration without policy evaluation. Some resources do not require managed devices, or emergency access may follow a separate controlled procedure. **Unavailable PIP/PDP status does not imply Permit.** Access should be decided at the **backend/resource server**, not merely by hiding frontend buttons.
 
-## 36. Đối soát: registry, MDM, IdP, CA và resource server
+## 36. Reconciliation: Registry, MDM, IdP, CA, and Resource Server
 
-**Reconciliation** phát hiện khi trạng thái đã được quyết định ở nguồn quản trị khác với trạng thái có thể sử dụng thật.
+**Reconciliation** detects when the state decided at an authoritative source diverges from what is actually usable.
 
-| Trạng thái nguồn | Trạng thái target | Phát hiện |
+| Source State | Target State | Finding |
 | --- | --- | --- |
-| Device registry SUSPENDED | VPN vẫn cho mTLS | Revocation/policy enforcement chưa đầy đủ |
-| MDM NONCOMPLIANT | SaaS vẫn cho export nhạy cảm | Conditional access không áp đúng |
-| CA cert REVOKED | Gateway chấp nhận certificate cũ | Revocation checking/cache/fail-open cần kiểm tra |
-| User Leaver | Local admin/PAT trên device vẫn active | Quyền tồn dư theo người |
-| Device RETIRED | Cloud/IAM role của host còn | Workload/device access tồn dư |
-| Asset đã bàn giao người B | Directory vẫn gắn người A | Custody/identity linking sai |
-| Device mới enroll | Registry có hai key record ACTIVE không chủ đích | Duplicate credential/rotation failure |
-| Workload service đổi owner | Certificate policy vẫn thuộc owner cũ | Governance drift |
+| Device registry `SUSPENDED` | VPN still allows mTLS | Incomplete revocation/policy enforcement |
+| MDM `NONCOMPLIANT` | SaaS still allows sensitive export | Conditional access not enforced properly |
+| CA cert `REVOKED` | Gateway accepts old certificate | Inspect revocation checking/cache/fail-open |
+| User `Leaver` | Local admin/PAT on device still active | Human-side residual privileges |
+| Device `RETIRED` | Host's cloud/IAM role still exists | Residual workload/device access |
+| Asset handed over to person B | Directory still linked to person A | Wrong custody/identity linking |
+| Newly enrolled device | Registry holds two unintended `ACTIVE` key records | Duplicate credential/rotation failure |
+| Workload service changes owner | Certificate policy still belongs to old owner | Governance drift |
 
-**Một API call cập nhật thành công không chứng minh mọi đích đã áp dụng.** Cần đọc lại record tại các nguồn phù hợp và kiểm tra **effective access** trên đường bị hạn chế.
+**A successful update API call does not prove every target applied it.** Read back records from relevant sources and test **effective access** on restricted paths.
 
-Tổ chức nên định nghĩa **SLA/safety threshold** cho propagation và revocation theo mức rủi ro; giá trị phụ thuộc hạ tầng, không có con số chuẩn cho mọi device.
+Organizations should define risk-based **SLAs/safety thresholds** for propagation and revocation; exact values depend on infrastructure, with no universal number for all devices.
 
-## 37. Event ordering, idempotency và tránh cấp lại trust cũ
+## 37. Event Ordering, Idempotency, and Preventing Stale Trust Re-Grant
 
-Trong hệ thống phân tán có thể xảy ra:
+In distributed systems, this can occur:
 
 ~~~text
-09:00  Device ACTIVE theo registry version 10
-09:01  Thiết bị bị báo LOST -> version 11, revoke requested
-09:02  Queue phát lại MDM enrollment event của version 9
-09:03  Nếu handler không kiểm tra version, device bị bật ACTIVE lại
-09:04  Token/device cert cũ có thể tiếp tục truy cập
+09:00  Device ACTIVE per registry version 10
+09:01  Device reported LOST -> version 11, revoke requested
+09:02  Queue replays MDM enrollment event of version 9
+09:03  If handler ignores version, device flips back to ACTIVE
+09:04  Old token/device cert may continue accessing resources
 ~~~
 
-Kiểm soát cần có:
+Required controls:
 
-1. Lưu **deviceId, tenant, eventId, sourceVersion, effectiveAt và lifecycleVersion**.
-2. Không để event cũ **ghi đè** trạng thái mới hơn từ nguồn có thẩm quyền.
-3. Tách **re-enrollment flow có phê duyệt** khỏi replay event enrollment cũ.
-4. Dùng **idempotency key** với đăng ký/cấp chứng chỉ/revoke và retry.
-5. Không cấp thêm certificate vô hạn chỉ vì connector timeout.
-6. Khi có **lost/compromised/Leaver**, chặn đường privilege phát sinh từ session/grant cũ theo policy.
-7. Đối soát định kỳ cả **credential mà CA biết** nhưng registry không còn chủ sở hữu.
+1. Store **`deviceId`, `tenant`, `eventId`, `sourceVersion`, `effectiveAt`, and `lifecycleVersion`**.
+2. Never allow an older event to **overwrite** a newer state from an authoritative source.
+3. Separate **approved re-enrollment flows** from replayed old enrollment events.
+4. Use **idempotency keys** for registration/certificate issuance/revocation and retries.
+5. Never issue unlimited additional certificates simply due to connector timeouts.
+6. On **lost/compromised/Leaver**, block privilege paths stemming from old sessions/grants per policy.
+7. Periodically reconcile **credentials known to the CA** whose owner no longer exists in the registry.
 
-Không phải nguồn nào cũng có version toàn cục tương thích. Khi kết hợp HRIS, registry, MDM, CA và SaaS, cần giữ **source authority theo thuộc tính** và quy tắc cập nhật; không chỉ chọn bản ghi **updatedAt mới nhất** từ mọi nơi.
+Not all sources share a compatible global version. When combining HRIS, registry, MDM, CA, and SaaS, preserve **per-attribute source authority** and update rules rather than naively picking the record with the newest `updatedAt` everywhere.
 
-## 38. Bảo mật và quyền riêng tư của Device registration
+## 38. Security and Privacy of Device Registration
 
-Thiết bị có thể phát lộ thông tin nhạy cảm: serial, vị trí, network path, lịch sử dùng, ứng dụng cài đặt, số hiệu phần cứng hoặc thông tin cá nhân của người sở hữu BYOD.
+Devices can expose sensitive information: serial numbers, locations, network paths, usage history, installed apps, hardware identifiers, or personal data of BYOD owners.
 
-| Rủi ro | Kiểm soát phù hợp |
+| Risk | Appropriate Control |
 | --- | --- |
-| **Device tracking quá mức** | Thu thập theo mục đích, minh bạch và giới hạn retention |
-| **Unique identifier bị lộ** | Phân quyền xem, không public asset/serial mapping |
-| **Token/credential bị log** | Field allowlist và redaction |
-| **Enrollment token bị đánh cắp** | TTL ngắn, one-time, audience/tenant binding |
-| **Device spoofing/clone** | PoP, attestation khi cần, rotate/revoke, anomaly detection |
-| **API enumeration** | Authorization, rate limit, không lộ sự tồn tại deviceId tùy tiện |
-| **Cross-tenant data leak** | Kiểm tra tenant tại API và phân quyền asset registry |
-| **Insider self-registration** | SoD giữa requester, asset verifier và privileged approver |
-| **Unmanaged/BYOD privacy** | Work profile/managed container, mức thu thập tối thiểu |
-| **Stale compliance** | Freshness/SLA và deny/step-up theo mức rủi ro |
+| **Excessive device tracking** | Purpose-limited collection, transparency, and retention limits |
+| **Unique identifier exposure** | Access control for views; do not expose asset/serial mappings publicly |
+| **Tokens/credentials logged** | Field allowlists and redaction |
+| **Stolen enrollment token** | Short TTL, one-time use, audience/tenant binding |
+| **Device spoofing/cloning** | PoP, attestation where needed, rotation/revocation, anomaly detection |
+| **API enumeration** | Authorization, rate limiting, avoid leaking arbitrary `deviceId` existence |
+| **Cross-tenant data leak** | API-level tenant checks and asset registry authorization |
+| **Insider self-registration** | SoD between requester, asset verifier, and privileged approver |
+| **Unmanaged/BYOD privacy** | Work profile/managed container, minimal data collection |
+| **Stale compliance** | Freshness/SLA and risk-based deny/step-up |
 
-**Đăng ký thiết bị có thể là một điểm tập trung dữ liệu nhân sự và tài sản**. Người xem device catalog không tự có quyền truy cập mọi dữ liệu posture hoặc vị trí; cần áp dụng RBAC/ABAC cho chính registry và log.
+**Device registration can concentrate HR and asset data.** Viewers of a device catalog should not automatically have access to all posture or location telemetry; apply RBAC/ABAC to the registry and logs themselves.
 
-Không đặt mục tiêu **định vị mọi thiết bị liên tục** nếu không có căn cứ pháp lý, chính sách và nhu cầu bảo mật tương xứng.
+Do not aim to **continuously track the location of every device** without lawful basis, policy, and commensurate security need.
 
-## 39. Audit: ghi gì cho toàn bộ vòng đời Device registration?
+## 39. Auditing: What to Log Across the Device Registration Lifecycle?
 
-Các event đáng có:
+Recommended events:
 
-| Event | Dữ liệu cần giữ |
+| Event | Data to Retain |
 | --- | --- |
-| **DEVICE_REGISTRATION_REQUESTED** | Requester, device/assetRef, tenant, enrollment policy |
-| **DEVICE_PROOF_VERIFIED/FAILED** | ChallengeRef, method, verifier/policy version, không log private key |
-| **ATTESTATION_EVALUATED** | Result, evidenceRef, claims summary được phép |
-| **DEVICE_REGISTERED** | deviceId, trust state, source/version, timestamp |
-| **DEVICE_CREDENTIAL_ISSUED** | credentialRef, issuer, purpose, validity, subject mapping |
-| **DEVICE_MDM_ENROLLED** | management source, enrollment state/time |
-| **DEVICE_POSTURE_CHANGED** | before/after, assessedAt, policy and source |
-| **DEVICE_CUSTODY_CHANGED** | old/new custodianRef, approval, reason |
-| **DEVICE_SUSPENDED/LOST** | actor, incident, effectiveAt và immediate restrictions |
-| **DEVICE_CREDENTIAL_REVOKED** | credentialRef, issuer outcome và propagation |
-| **DEVICE_UNREGISTERED/RETIRED** | lifecycle reason, owner, cleanup status |
-| **DEVICE_ACCESS_DENIED/ALLOWED** | Verified subject/device/resource/action/policy and outcome |
-| **DEVICE_RECONCILIATION_FINDING** | Expected vs observed state và owner |
+| **`DEVICE_REGISTRATION_REQUESTED`** | Requester, device/`assetRef`, tenant, enrollment policy |
+| **`DEVICE_PROOF_VERIFIED/FAILED`** | `ChallengeRef`, method, verifier/policy version; never log private keys |
+| **`ATTESTATION_EVALUATED`** | Result, `evidenceRef`, permitted claims summary |
+| **`DEVICE_REGISTERED`** | `deviceId`, trust state, source/version, timestamp |
+| **`DEVICE_CREDENTIAL_ISSUED`** | `credentialRef`, issuer, purpose, validity, subject mapping |
+| **`DEVICE_MDM_ENROLLED`** | Management source, enrollment state/time |
+| **`DEVICE_POSTURE_CHANGED`** | Before/after, `assessedAt`, policy, and source |
+| **`DEVICE_CUSTODY_CHANGED`** | Old/new `custodianRef`, approval, reason |
+| **`DEVICE_SUSPENDED/LOST`** | Actor, incident, `effectiveAt`, and immediate restrictions |
+| **`DEVICE_CREDENTIAL_REVOKED`** | `credentialRef`, issuer outcome, and propagation |
+| **`DEVICE_UNREGISTERED/RETIRED`** | Lifecycle reason, owner, cleanup status |
+| **`DEVICE_ACCESS_DENIED/ALLOWED`** | Verified subject/device/resource/action/policy and outcome |
+| **`DEVICE_RECONCILIATION_FINDING`** | Expected vs observed state and owner |
 
-Ví dụ audit:
+Audit example:
 
 ~~~json
 {
@@ -900,75 +900,75 @@ Ví dụ audit:
 }
 ~~~
 
-**PENDING/UNKNOWN** phải được giữ đúng nghĩa. Record này **chưa chứng minh đã thu hồi hoàn tất**. Cần link tới remediation và readback; không thay trường UNKNOWN bằng SUCCESS cho đẹp báo cáo.
+**`PENDING/UNKNOWN`** must retain their true meaning. This record **does not yet prove full revocation**. Link it to remediation and readback; never replace `UNKNOWN` with `SUCCESS` to polish reports.
 
-**Không ghi secret, token, full PII hoặc certificate private key** trong audit. Có thể cần bảo vệ log khỏi sửa/xóa bởi chính người quản trị thiết bị.
+**Never log secrets, tokens, full PII, or certificate private keys** in audit trails. Logs may need protection against tampering/deletion by device administrators themselves.
 
-## 40. Monitoring, detection và KPI
+## 40. Monitoring, Detection, and KPIs
 
-| Chỉ số/tín hiệu | Cách sử dụng | Cảnh báo diễn giải |
+| Metric/Signal | Usage | Interpretation Warning |
 | --- | --- | --- |
-| **Registration completion rate** | Đăng ký có bằng chứng hợp lệ | Không chỉ đếm record đã tạo |
-| **Unverified device ratio** | Thiết bị có record nhưng thiếu PoP/owner | Phân loại theo mục đích và risk |
-| **Managed device coverage** | Tỷ lệ thiết bị thuộc policy cần MDM đã enroll | BYOD/OT có policy khác |
-| **Posture freshness** | Độ tuổi đánh giá compliance | UNKNOWN khác COMPLIANT |
-| **Certificate expiring count** | Dự báo lỗi authentication do expiry | Đặt cảnh báo theo lịch renewal thực tế |
-| **Revoked devices still allowed** | Quyền còn dùng được sau revoke | Kiểm tra tại PEP, ưu tiên theo rủi ro |
-| **Lost-device response time** | Từ báo mất tới khi chặn quyền được chứng minh | Không chỉ tới lúc gửi lệnh wipe |
-| **Orphaned device identity** | Device không có owner hoặc không có asset/source | Có thể là workload/shared hợp lệ cần phân loại |
-| **Duplicate device/key anomalies** | Credential mapping trùng đáng ngờ | Tránh kết luận clone từ tên/IP |
-| **Leaver assigned devices** | Tài sản và credential còn gắn người đã rời | Phân biệt thu hồi asset và quyền |
-| **Unmanaged sensitive access** | API nhạy cảm từ thiết bị không đạt policy | Xem exemption hợp lệ |
-| **Registration/MDM/CA drift** | Nguồn không khớp về trust/lifecycle | Cần reconciliation và owner |
+| **Registration completion rate** | Registrations backed by valid evidence | Do not count created records alone |
+| **Unverified device ratio** | Devices with records lacking PoP/owner | Classify by purpose and risk |
+| **Managed device coverage** | Ratio of policy-required devices enrolled in MDM | BYOD/OT follow different policies |
+| **Posture freshness** | Age of compliance evaluations | `UNKNOWN` is not `COMPLIANT` |
+| **Certificate expiring count** | Forecasts auth failures due to expiry | Alert aligned with actual renewal schedules |
+| **Revoked devices still allowed** | Access still usable post-revocation | Inspect at PEP, prioritize by risk |
+| **Lost-device response time** | From loss report to verified access cutoff | Not merely when wipe command is sent |
+| **Orphaned device identity** | Devices lacking owner or asset/source | Could be legitimate workload/shared devices needing classification |
+| **Duplicate device/key anomalies** | Suspicious duplicate credential mappings | Avoid inferring cloning from name/IP alone |
+| **Leaver assigned devices** | Assets and credentials still linked to departed users | Distinguish asset recovery from access revocation |
+| **Unmanaged sensitive access** | Sensitive APIs accessed from non-compliant devices | Review valid exemptions |
+| **Registration/MDM/CA drift** | Sources disagree on trust/lifecycle | Requires reconciliation and owner |
 
-Các ngưỡng KPI cần dựa trên **SLA, khả năng offline của thiết bị, mức nhạy cảm hệ thống và năng lực quan sát**. Số lượng thiết bị đăng ký tăng không tự đồng nghĩa mức bảo mật tăng nếu số device mồ côi/khóa chưa thu hồi cũng tăng.
+KPI thresholds should reflect **SLAs, device offline behavior, system sensitivity, and observability**. An increase in registered devices does not equate to stronger security if orphaned devices or unrevoked keys also rise.
 
-## 41. Test cases cho Device registration
+## 41. Test Cases for Device Registration
 
-| Test | Tình huống | Kết quả mong đợi |
+| Test | Scenario | Expected Result |
 | --- | --- | --- |
-| T01 | Device corporate hợp lệ, PoP và policy đạt | Tạo deviceId VERIFIED đúng tenant |
-| T02 | Chỉ biết serial nhưng không có proof | Không đánh VERIFIED |
-| T03 | Challenge nonce đã dùng lại | Reject replay |
-| T04 | Signature không khớp public key | Registration failed |
-| T05 | Attestation claim bị sửa hoặc thiếu trust anchor | Không chấp nhận evidence |
-| T06 | Attestation hợp lệ nhưng posture không đạt | Không cấp quyền nhạy cảm |
-| T07 | Registry có record, MDM chưa enroll | Phân biệt REGISTERED và ENROLLED |
-| T08 | Thiết bị mang certificate org-a xin vào org-b | Deny nếu không có trust cross-tenant được phép |
-| T09 | User MFA hợp lệ nhưng device revoked | Device gate Deny theo policy |
-| T10 | Device compliant nhưng user Leaver | User/resource authorization Deny |
-| T11 | Device được bàn giao người mới | Reset/rotate/rebind, session cũ không dùng được |
-| T12 | Asset được báo LOST và offline | Suspend và ghi wipe UNKNOWN, không tuyên bố wiped |
-| T13 | Chứng chỉ bị revoke, API còn nhận do cache | Finding residual, không VERIFIED_CLOSED |
-| T14 | Certificate renewal theo kỳ | Credential mới đúng deviceId, khóa cũ xử lý theo policy |
-| T15 | Hai request enroll retry sau timeout | Idempotent, không tạo identity/credential trùng |
-| T16 | Event MDM version cũ tới sau LOST | Không tái kích hoạt device |
-| T17 | Một kiosk nhiều người sử dụng | Audit giữ device và user actor riêng |
-| T18 | Workload/server không có human custodian | Có service owner và machine policy phù hợp |
-| T19 | IoT offline lâu quá freshness threshold | Quyền được giới hạn/đánh giá theo policy |
-| T20 | SCIM User deactivated nhưng certificate còn active | Không coi deprovision hoàn tất |
-| T21 | Device enrollment token dùng sai audience | Deny |
-| T22 | Client tự gửi compliance=true | Không tin nếu không qua source tin cậy |
-| T23 | API registration bị brute-force/enum | Rate limit và không lộ mapping nhạy cảm |
-| T24 | Lost-device recovery không có proof mới | Không tự ACTIVE |
-| T25 | DeviceId trùng across orgs | Namespace và tenant validation không trộn |
-| T26 | API nghiệp vụ chỉ kiểm tra group, bỏ device policy | Integration test phát hiện bypass |
-| T27 | Token device-bound bị replay trên device khác | Không được chấp nhận nếu verifier hỗ trợ binding |
-| T28 | Certificate expired nhưng device record ACTIVE | Authentication/PEP không chấp nhận credential |
-| T29 | BYOD offboarding | Selective removal theo policy, không tự full wipe |
-| T30 | Revoke đã gửi nhưng target không đọc được | Giữ UNVERIFIED với owner/deadline |
+| T01 | Valid corporate device, PoP and policy pass | Create `VERIFIED` `deviceId` in right tenant |
+| T02 | Only serial known, no proof | Do not mark `VERIFIED` |
+| T03 | Challenge nonce reused | Reject replay |
+| T04 | Signature mismatches public key | Registration failed |
+| T05 | Attestation claim tampered or missing trust anchor | Reject evidence |
+| T06 | Attestation valid yet posture fails | Do not grant sensitive access |
+| T07 | Registry has record, MDM not yet enrolled | Distinguish `REGISTERED` from `ENROLLED` |
+| T08 | Device with `org-a` certificate requests `org-b` | Deny unless cross-tenant trust permitted |
+| T09 | Valid user MFA while device revoked | Device gate Denies per policy |
+| T10 | Compliant device while user is Leaver | User/resource authorization Denies |
+| T11 | Device handed to new person | Reset/rotate/rebind; old sessions unusable |
+| T12 | Asset reported `LOST` and offline | Suspend and record wipe `UNKNOWN`; never claim wiped |
+| T13 | Certificate revoked, API still accepts via cache | Residual finding, not `VERIFIED_CLOSED` |
+| T14 | Periodic certificate renewal | New credential on right `deviceId`, old key handled per policy |
+| T15 | Two enroll retries after timeout | Idempotent, no duplicate identity/credential |
+| T16 | Older-version MDM event arrives after `LOST` | Does not reactivate device |
+| T17 | One kiosk used by multiple people | Audit keeps device and human actors distinct |
+| T18 | Workload/server without human custodian | Has service owner and suitable machine policy |
+| T19 | IoT offline past freshness threshold | Access restricted/evaluated per policy |
+| T20 | SCIM User deactivated while certificate still active | Do not consider deprovisioning complete |
+| T21 | Device enrollment token used for wrong audience | Deny |
+| T22 | Client self-sends `compliance=true` | Untrusted unless from trusted source |
+| T23 | Registration API brute-forced/enumerated | Rate limited, no sensitive mapping leaked |
+| T24 | Lost-device recovery lacking fresh proof | Does not become `ACTIVE` |
+| T25 | Identical `deviceId` string across orgs | Namespace and tenant validation prevent mixing |
+| T26 | Business API checks only group, skipping device policy | Integration test catches bypass |
+| T27 | Device-bound token replayed on another device | Rejected where verifier supports binding |
+| T28 | Certificate expired while device record `ACTIVE` | AuthN/PEP rejects credential |
+| T29 | BYOD offboarding | Selective removal per policy, no blind full wipe |
+| T30 | Revocation sent yet target unreadable | Remains `UNVERIFIED` with owner/deadline |
 
-**Unit tests** cho rule và state machine cần đi cùng **integration tests** với MDM, IdP, PKI, VPN/ZTNA và API thực thi. Khi thử nghiệm mất thiết bị, revoke hay wipe, chỉ dùng **test device/tenant được ủy quyền**, không thao tác phá hủy thiết bị thật ngoài quy trình.
+**Unit tests** for rules and state machines must accompany **integration tests** across MDM, IdP, PKI, VPN/ZTNA, and enforcing APIs. When testing device loss, revocation, or wipe, use only **authorized test devices/tenants**; never perform destructive actions on real devices outside procedure.
 
-## 42. Tình huống thực hành: Joiner, Mover, mất thiết bị và offboarding
+## 42. Practice Scenario: Joiner, Mover, Device Loss, and Offboarding
 
-**Bối cảnh:** Công ty quản lý dữ liệu báo cáo ở **org-a**. Nhân viên Lan tham gia nhóm Atlas và được giao laptop doanh nghiệp. Sau đó Lan chuyển sang Nova, rồi mất laptop trong lúc công tác.
+**Context:** A company manages reporting data in **`org-a`**. Employee Lan joins the Atlas team and receives a corporate laptop. Lan later transfers to Nova, then loses the laptop while traveling.
 
-### Giai đoạn A — Joiner và đăng ký
+### Phase A — Joiner and Registration
 
-IT ghi asset **asset-482** vào CMDB và giao cho Lan. Device registration xác minh enrollment token, key proof trên thiết bị, gắn **dev-org-a-000482** với assetRef; sau đó MDM enroll và đánh giá posture. IdP xác minh Lan bằng SSO/MFA, IAM cấp **Atlas ReportViewer** theo nhiệm vụ.
+IT logs asset **`asset-482`** in the CMDB and assigns it to Lan. Device registration verifies the enrollment token and key proof on the device, binding **`dev-org-a-000482`** to `assetRef`; MDM then enrolls and assesses posture. The IdP authenticates Lan via SSO/MFA, and IAM grants **`Atlas ReportViewer`** per job duties.
 
-Những kết quả cần kiểm:
+Checks to verify:
 
 ~~~text
 Device registry: dev-org-a-000482 -> VERIFIED
@@ -980,98 +980,98 @@ EDIT Atlas report -> DENY
 READ Nova report -> DENY
 ~~~
 
-### Giai đoạn B — Mover sang Nova
+### Phase B — Mover to Nova
 
-HRIS/project registry xác nhận Lan rời Atlas sang Nova. Laptop vẫn thuộc org-a, vẫn dùng cùng deviceId nếu không có yêu cầu đổi; IAM rút quyền Atlas và cấp quyền Nova đúng phê duyệt. Kết quả:
+HRIS/project registry confirms Lan moves from Atlas to Nova. The laptop remains in `org-a` and retains the same `deviceId` if no change is needed; IAM removes Atlas permissions and grants approved Nova permissions. Result:
 
 ~~~text
-Device identity -> vẫn VERIFIED nếu các điều kiện trust còn hiệu lực
+Device identity -> remains VERIFIED while trust conditions hold
 User READ Atlas -> DENY
-User READ Nova -> ALLOW sau khi entitlement mới có hiệu lực
+User READ Nova -> ALLOW once new entitlements take effect
 ~~~
 
-**Không xóa device record chỉ vì người dùng đổi dự án**. Device identity và job role là các thực thể khác nhau.
+**Never delete the device record merely because the user changed projects.** Device identity and job role are separate entities.
 
-### Giai đoạn C — Báo mất laptop
+### Phase C — Reporting the Laptop Lost
 
-Lan thông báo asset-482 bị thất lạc. Security đánh dấu **device LOST/SUSPENDED**, yêu cầu revoke device credential, session/token liên quan và gửi lệnh remote wipe theo policy.
+Lan reports `asset-482` missing. Security marks the **device `LOST/SUSPENDED`**, requests revocation of device credentials and related sessions/tokens, and issues a remote wipe command per policy.
 
-| Tín hiệu | Kết quả | Diễn giải |
+| Signal | Result | Interpretation |
 | --- | --- | --- |
-| Registry state | SUSPENDED | Không còn được coi ACTIVE |
-| CA revoke | ACCEPTED | Cần xét propagation và cache |
-| MDM remote wipe | PENDING_OFFLINE | Chưa được tuyên bố hoàn tất |
-| VPN mTLS kiểm tra test device credential cũ | DENY | Bằng chứng tại đường VPN đã kiểm |
-| SaaS access token cũ ở API | DENY sau biện pháp phù hợp | Bằng chứng tại endpoint đã kiểm |
-| Asset physically recovered | NO | Tiếp tục theo dõi asset |
+| Registry state | `SUSPENDED` | No longer considered `ACTIVE` |
+| CA revoke | `ACCEPTED` | Must check propagation and cache |
+| MDM remote wipe | `PENDING_OFFLINE` | Cannot be declared complete |
+| VPN mTLS check with old device credential | `DENY` | Verified at tested VPN path |
+| Old SaaS access token at API | `DENY` after appropriate action | Verified at tested endpoint |
+| Asset physically recovered | `NO` | Continue tracking asset |
 
-Nếu app vẫn ALLOW một access token tự chứa đã cấp trước sự kiện, finding phải giữ **REMEDIATION_PENDING**. Không dùng trạng thái SUSPENDED ở registry để kết luận mọi session thực tế đã bị chặn.
+If an app still returns `ALLOW` for a pre-issued self-contained access token, the finding must remain **`REMEDIATION_PENDING`**. Never use `SUSPENDED` in the registry to conclude all live sessions are blocked.
 
-### Giai đoạn D — Cấp thiết bị thay thế
+### Phase D — Issuing a Replacement Device
 
-IT cấp laptop mới với **deviceId mới** và quy trình bootstrap/registration riêng. Không tái sử dụng chứng chỉ hoặc private key của thiết bị bị mất để “tiết kiệm thời gian”. Lan có quyền hợp lệ trên Nova sau khi user/device policy đạt.
+IT issues a new laptop with a **new `deviceId`** and a separate bootstrap/registration process. Never reuse the lost device's certificate or private key to "save time." Lan gets valid Nova access once user/device policies pass.
 
-### Giai đoạn E — Leaver
+### Phase E — Leaver
 
-Khi Lan nghỉ việc, HRIS kích hoạt Leaver. IAM rút user entitlement, token/session và liên kết custody của laptop mới; IT thu hồi tài sản. Device có thể được reset và giao người khác theo quy trình, nhưng **quyền của Lan không được hồi sinh** khi device re-enroll.
+When Lan leaves the company, HRIS triggers Leaver. IAM revokes user entitlements, tokens/sessions, and custody binding on the new laptop; IT reclaims the asset. The device can be reset and assigned to someone else per procedure, yet **Lan's permissions must never resurrect** when the device re-enrolls.
 
-### Câu hỏi thực hành
+### Practice Questions
 
-**1. Vì sao có device certificate không chứng minh Lan được đọc mọi báo cáo?**
+**1. Why does holding a device certificate not prove Lan may read every report?**
 
-Vì certificate chỉ giúp xác thực một thiết bị/khóa trong trust domain. API còn phải kiểm tra **user entitlement, tenant, resource, session và policy**.
+Because the certificate only authenticates a device/key within a trust domain. The API must still verify **user entitlements, tenant, resource, session, and policy**.
 
-**2. Device record đã VERIFIED, nhưng MDM báo NONCOMPLIANT; có nên ALLOW truy cập production nhạy cảm không?**
+**2. The device record is `VERIFIED`, yet MDM reports `NONCOMPLIANT`; should sensitive production access be `ALLOW`ed?**
 
-Không tự động. Quyết định phải theo policy; với tài nguyên yêu cầu compliance, cần Deny hoặc remediation-only flow.
+Not automatically. The decision must follow policy; for resources requiring compliance, Deny or route to remediation-only flow.
 
-**3. MDM đã gửi wipe SUCCESS ở mức “command queued”, có thể kết luận dữ liệu đã xóa không?**
+**3. MDM returned wipe `SUCCESS` at the `"command queued"` level; can we conclude data is erased?**
 
-Không. Cần biết thiết bị đã nhận và thực thi lệnh chưa, nhất là khi offline.
+No. You must confirm the device received and executed the command, especially when offline.
 
-**4. Sau Mover, thiết bị có cần đổi deviceId không?**
+**4. After a Mover, must the device change its `deviceId`?**
 
-Không nhất thiết. DeviceId có thể giữ nguyên khi cùng thiết bị/tenant; cần đổi user entitlement và association theo policy.
+Not necessarily. `DeviceId` can persist for the same device/tenant; update user entitlements and associations per policy.
 
-**5. Người dùng Leaver, nhưng laptop được giao nhân viên mới; giữ nguyên certificate cũ có ổn không?**
+**5. The user is a Leaver, and the laptop is reassigned to a new employee; is keeping the old certificate fine?**
 
-Không mặc định. Phải thực hiện reset/re-enroll/rotate credential theo chính sách để chặn session, khóa và dữ liệu thuộc người cũ. Có thể giữ assetId, nhưng trust/credential phải được tái xác minh.
+Not by default. Perform reset/re-enrollment/credential rotation per policy to eliminate the former user's sessions, keys, and data. `assetId` may remain, but trust/credentials must be re-verified.
 
-## 43. Checklist triển khai Device registration
+## 43. Device Registration Implementation Checklist
 
-| Câu hỏi | Bằng chứng hoặc kiểm soát cần có |
+| Question | Required Evidence or Control |
 | --- | --- |
-| Đã phân biệt device registration với MDM enrollment và authentication? | State model, policy và event contract riêng |
-| Có phân biệt OAuth Device Authorization Grant? | Giao thức và đối tượng đăng ký được gọi tên rõ |
-| Có xác minh asset/tenant và source authority? | CMDB, sponsor, registration policy |
-| Có liên kết đúng người, asset, device và workload? | Stable IDs theo namespace; không chỉ email/serial |
-| Có bootstrapping đáng tin? | Enrollment token, factory credential, MDM authority hoặc kiểm tra OOB |
-| Có PoP? | Nonce, signature, binding, anti-replay |
-| Có attestation phù hợp khi cần? | Evidence/trust anchor, claims và freshness |
-| Có private key được bảo vệ? | Hardware-backed key khi hỗ trợ, không xuất secret |
-| Có vòng đời certificate/credential? | Issuance, expiry, rotation, revocation |
-| Có trust state độc lập với posture/compliance? | VERIFIED vs ENROLLED vs COMPLIANT |
-| Có độ mới của posture? | assessedAt, sourceVersion, freshness policy |
-| Có policy cho BYOD/shared/IoT? | Privacy, ownership, user session, offline |
-| Có tenant/resource binding? | Không chấp nhận role/device của org khác không được phép |
-| Có kiểm tra user và device tại backend? | RBAC/ABAC/PBAC, IdP/SSO/MFA, PEP/API |
-| Có chống replay hoặc đăng ký trùng? | Challenge state, idempotency, unique device/key mapping |
-| Joiner có tạo đúng device và cấp quyền riêng? | Asset handoff, enrollment, entitlement approval |
-| Mover có giữ/tái gắn thiết bị đúng? | Custody, role delta, token/session và target readback |
-| Leaver có thu hồi user và xử lý asset? | Employment cutoff, revoke, device return/wipe/reissue |
-| Mất thiết bị có quy trình chặn ngay? | SUSPEND, revoke, credential/session review |
-| Revoke có chống event cũ tái cấp quyền? | Source versions, lifecycle state, retry guards |
-| Device registry có audit? | Registration/credential/owner/posture/lifecycle events |
-| Có kiểm soát quyền riêng tư? | Data minimization, log access và retention |
-| Có giám sát thiết bị mồ côi và trạng thái lệch? | CMDB vs MDM vs IdP vs CA reconciliation |
-| Có xác minh quyền thực tế sau revoke? | Target readback và negative authorization tests |
-| Có trạng thái UNKNOWN/UNVERIFIED? | Không báo hoàn tất nếu thiếu chứng cứ |
-| Có KPI và người chịu trách nhiệm? | Risk-based SLA, detection, response, owner |
+| Distinguished device registration from MDM enrollment and authentication? | Separate state model, policy, and event contracts |
+| Distinguished from OAuth Device Authorization Grant? | Protocols and registration objects explicitly named |
+| Verify asset/tenant and source authority? | CMDB, sponsor, registration policy |
+| Accurately link person, asset, device, and workload? | Namespaced stable IDs; not just email/serial |
+| Trustworthy bootstrapping? | Enrollment token, factory credential, MDM authority, or OOB check |
+| Proof of Possession (PoP)? | Nonce, signature, binding, anti-replay |
+| Appropriate attestation when required? | Evidence/trust anchor, claims, and freshness |
+| Protected private keys? | Hardware-backed keys where supported, non-exportable |
+| Certificate/credential lifecycle? | Issuance, expiry, rotation, revocation |
+| Trust state independent of posture/compliance? | `VERIFIED` vs `ENROLLED` vs `COMPLIANT` |
+| Posture freshness enforced? | `assessedAt`, `sourceVersion`, freshness policy |
+| Policies for BYOD/shared/IoT? | Privacy, ownership, user sessions, offline handling |
+| Tenant/resource binding? | Reject cross-org roles/devices unless authorized |
+| Backend checks both user and device? | RBAC/ABAC/PBAC, IdP/SSO/MFA, PEP/API |
+| Anti-replay and duplicate-registration guards? | Challenge state, idempotency, unique device/key mapping |
+| Joiner creates device properly and grants roles separately? | Asset handoff, enrollment, entitlement approval |
+| Mover retains/rebinds device appropriately? | Custody, role delta, tokens/sessions, and target readback |
+| Leaver revokes user and handles asset? | Employment cutoff, revocation, return/wipe/reissue |
+| Immediate blocking process for lost devices? | `SUSPEND`, revocation, credential/session review |
+| Revocation resists old events re-granting trust? | Source versions, lifecycle state, retry guards |
+| Device registry audited? | Registration/credential/owner/posture/lifecycle events |
+| Privacy controls in place? | Data minimization, log access, and retention |
+| Monitor orphaned devices and state drift? | CMDB vs MDM vs IdP vs CA reconciliation |
+| Verify effective access post-revocation? | Target readback and negative authorization tests |
+| Explicit `UNKNOWN/UNVERIFIED` states? | Never report complete without evidence |
+| Defined KPIs and accountable owners? | Risk-based SLA, detection, response, owner |
 
-## 44. Tổng kết
+## 44. Summary
 
-**Device registration** là quá trình thiết lập **danh tính thiết bị được quản trị** cùng bằng chứng về nguồn gốc, khóa, người/đơn vị chịu trách nhiệm, tenant và trạng thái vòng đời. Nó **khác** với MDM enrollment, directory join, OAuth Device Authorization Grant, user authentication và resource authorization. Một device record hay certificate hợp lệ **không tự chứng minh thiết bị compliant hoặc người dùng được phép truy cập dữ liệu**.
+**Device registration** establishes a **governed device identity** backed by evidence of origin, keys, accountable person/unit, tenant, and lifecycle state. It **differs** from MDM enrollment, directory join, OAuth Device Authorization Grant, user authentication, and resource authorization. A valid device record or certificate **does not by itself prove the device is compliant or the user is authorized to access data**.
 
-Trong quản lý vòng đời danh tính **Joiner–Mover–Leaver**, **HRIS/nguồn bảo trợ** cung cấp quan hệ công việc; **asset/MDM/device registry** quản lý tài sản, enrollment và posture; **IdP/SSO/MFA** xác thực người dùng; **PKI/TPM/attestation** hỗ trợ danh tính máy và chứng minh khóa; **SCIM** quản lý User/Group ở những ứng dụng hỗ trợ; **RBAC/ABAC/PBAC và PEP** quyết định quyền theo user, device, tenant, resource và thời điểm. **Workload/server/IoT identities** cần owner và vòng đời credential phù hợp môi trường riêng.
+Within the **Joiner–Mover–Leaver** identity lifecycle, **HRIS/sponsor sources** provide employment relations; **asset/MDM/device registries** manage assets, enrollment, and posture; **IdP/SSO/MFA** authenticates users; **PKI/TPM/attestation** supports machine identity and key proofs; **SCIM** manages Users/Groups in supporting apps; and **RBAC/ABAC/PBAC and PEPs** decide permissions by user, device, tenant, resource, and time. **Workload/server/IoT identities** require owners and credential lifecycles tailored to their environments.
 
-Một triển khai an toàn phải **bootstrap trust đúng nguồn, xác minh proof-of-possession, quản lý certificate/credential, giữ posture đủ mới, bảo vệ quyền riêng tư, xử lý lost/retired/reissued, chống replay và event cũ**, đồng thời **đọc lại trạng thái ở các hệ thống đích để xác nhận quyền đã bị chặn**. Kết quả là thiết bị có thể được nhận diện và quản trị xuyên suốt vòng đời mà không làm phát sinh **đặc quyền thừa hoặc quyền truy cập tồn dư** khi người, máy hoặc nhiệm vụ thay đổi.
+A secure implementation must **bootstrap trust from proper sources, verify proof-of-possession, govern certificates/credentials, keep posture fresh, protect privacy, handle lost/retired/reissued states, prevent replay and stale events**, and **read back target states to confirm access is blocked**. The result is devices that can be identified and governed across their lifecycle without introducing **excess privileges or residual access** when people, machines, or duties change.

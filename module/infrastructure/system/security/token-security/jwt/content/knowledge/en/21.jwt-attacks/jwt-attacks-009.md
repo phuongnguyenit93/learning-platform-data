@@ -1,36 +1,36 @@
-# Claims trùng tên, kiểu dữ liệu bất thường và khác biệt giữa bộ phân tích
+# Duplicate Claims, Anomalous Data Types, and Parser Differentials
 
-## 1. Vì sao cách parse JWT là một phần của bảo mật?
+## 1. Why Is JWT Parsing Part of Security?
 
-JWT là một cấu trúc dữ liệu JSON được đóng gói theo định dạng JOSE. Sau khi decode, bên nhận phải diễn giải JOSE Header và JWT Claims Set để xác định issuer, subject, audience, thời hạn, scope và các thông tin authorization khác.
+A JWT is a JSON data structure packaged in JOSE format. After decoding, the recipient must interpret the JOSE Header and JWT Claims Set to determine the issuer, subject, audience, expiration, scopes, and other authorization information.
 
-Một token có thể được xác minh chữ ký thành công nhưng vẫn bị diễn giải khác nhau giữa các thành phần nếu chúng xử lý JSON không thống nhất. Những khác biệt nguy hiểm thường xuất hiện khi:
+A token can pass signature verification yet still be interpreted differently across components if they process JSON inconsistently. Dangerous discrepancies commonly appear when:
 
-- Một tên claim hoặc header parameter xuất hiện nhiều lần.
-- Một claim có kiểu dữ liệu không đúng profile, nhưng parser hoặc ứng dụng tự ép kiểu.
-- Giá trị số quá lớn hoặc có độ chính xác vượt khả năng biểu diễn của runtime.
-- Tên thuộc tính dùng Unicode escape hoặc cách viết khác nhau.
-- Gateway, API gateway, thư viện JWT và backend parse cùng bytes theo quy tắc khác nhau.
-- Một thành phần xác minh token trên một cách diễn giải, còn thành phần khác cấp quyền dựa trên cách diễn giải khác.
+- A claim name or header parameter appears multiple times.
+- A claim has a data type violating the profile, yet a parser or application coerces it.
+- Numeric values are too large or exceed the precision representable by a runtime.
+- Property names use Unicode escapes or alternative representations.
+- Gateways, API gateways, JWT libraries, and backends parse the exact same bytes under different rules.
+- One component verifies the token under one interpretation while another grants permissions under a different interpretation.
 
-Ví dụ, gateway có thể đọc role đầu tiên là user, trong khi backend đọc role cuối cùng là admin. Nếu cả hai cùng tin token đã được xác minh nhưng không thống nhất cách parse, ranh giới bảo mật giữa chúng bị phá vỡ.
+For example, a gateway might read the first `role` as `user`, while the backend reads the last `role` as `admin`. When both trust the verified token yet disagree on parsing, the security boundary between them breaks down.
 
-Mục tiêu của bài học là xây dựng một quy tắc diễn giải JWT nhất quán: parse nghiêm ngặt, từ chối cấu trúc mơ hồ, kiểm tra kiểu dữ liệu theo profile và bảo đảm mọi quyết định bảo mật dùng cùng một tập claims đã xác minh.
+The goal of this lesson is establishing consistent JWT interpretation rules: strict parsing, rejecting ambiguous structures, enforcing profile data types, and ensuring all security decisions use the same verified claim set.
 
-Bài này thuộc phạm vi JWT/JOSE tổng quát, không phụ thuộc Java, Spring Security hay framework cụ thể.
+This article covers general JWT/JOSE security, independent of Java, Spring Security, or any specific framework.
 
-## 2. Claims trùng tên trong JWT
+## 2. Duplicate Claims in JWTs
 
-RFC 7519 quy định tên claim trong JWT Claims Set phải là duy nhất. Đặc tả cho phép parser xử lý một JWT có claim trùng theo một trong hai cách:
+RFC 7519 specifies that claim names in a JWT Claims Set must be unique. The specification permits a parser encountering duplicate claim names to handle the JWT in one of two ways:
 
-1. Từ chối JWT có tên claim trùng lặp.
-2. Giữ lại giá trị xuất hiện cuối cùng theo thứ tự trong JSON.
+1. Reject the JWT containing duplicate claim names.
+2. Retain the last value occurring lexically in the JSON.
 
-RFC 8259 cũng khuyến nghị tên thành viên JSON nên duy nhất và cảnh báo rằng hành vi khi có tên trùng không thống nhất giữa các implementation. Một số parser giữ giá trị đầu tiên, một số giữ giá trị cuối cùng, một số báo lỗi hoặc giữ nhiều giá trị.
+RFC 8259 likewise recommends unique JSON member names and warns that behavior on duplicate names is inconsistent across implementations. Some parsers keep the first value, some keep the last value, some throw an error, and some retain multiple values.
 
-Về mặt tương thích, quy tắc của RFC 7519 mô tả cách parser có thể xử lý. Với hệ thống xác thực và authorization, lựa chọn an toàn hơn là **từ chối mọi JWT có tên claim trùng lặp**, thay vì để kết quả phụ thuộc thư viện.
+For interoperability, RFC 7519 describes how parsers may behave. For authentication and authorization systems, the safer choice is to **reject any JWT containing duplicate claim names**, rather than letting the outcome depend on library quirks.
 
-Ví dụ payload mơ hồ:
+Ambiguous payload example:
 
 ~~~json
 {
@@ -42,36 +42,36 @@ Ví dụ payload mơ hồ:
 }
 ~~~
 
-Các parser có thể diễn giải khác nhau:
+Parsers may interpret this differently:
 
-| Hành vi parser | Giá trị role được quan sát |
+| Parser behavior | Observed `role` value |
 | --- | --- |
-| First value wins | user |
-| Last value wins | admin |
-| Reject duplicates | Token bị từ chối |
-| Preserve all values | Ứng dụng phải tự quyết định, có thể tiếp tục tạo bất đồng |
+| First value wins | `user` |
+| Last value wins | `admin` |
+| Reject duplicates | Token rejected |
+| Preserve all values | Application must decide, risking further disagreement |
 
-Không nên để một tầng kiểm tra quyền nhìn thấy user trong khi tầng thực thi nhìn thấy admin.
+Never allow an authorization check layer to see `user` while the execution layer sees `admin`.
 
-### Những claim nhạy cảm cần chú ý
+### Sensitive Claims Requiring Attention
 
-Duplicate member đặc biệt nguy hiểm khi áp dụng cho:
+Duplicate members are especially dangerous when affecting:
 
-- iss: hai thành phần có thể chọn issuer khác nhau và dùng trust configuration khác nhau.
-- sub: audit hoặc ownership check có thể dùng subject khác với downstream.
-- aud: một tầng thấy token dành cho API A, tầng khác thấy token dành cho API B.
-- exp, nbf, iat: các tầng có thể đưa ra kết luận khác nhau về thời hạn.
-- scope, roles, groups: khác biệt có thể dẫn đến cấp quyền quá mức.
-- jti: hệ thống replay detection có thể theo dõi một ID khác với hệ thống audit.
-- client_id, act, cnf: có thể làm sai lệch danh tính client, actor hoặc sender constraint.
+- `iss`: two components may pick different issuers and apply different trust configurations.
+- `sub`: audit or ownership checks may see a different subject than downstream services.
+- `aud`: one layer sees a token for API A while another sees API B.
+- `exp`, `nbf`, `iat`: layers may reach different conclusions about validity windows.
+- `scope`, `roles`, `groups`: discrepancies can lead to over-privileging.
+- `jti`: replay detection may track a different ID than auditing.
+- `client_id`, `act`, `cnf`: can distort client, actor, or sender-constraint identity.
 
-Không chỉ claim ở cấp cao nhất mới cần kiểm tra. Nếu profile sử dụng object lồng nhau như act, cnf hoặc custom authorization object, các object đó cũng cần được parse theo quy tắc nghiêm ngặt.
+Do not inspect only top-level claims. When a profile uses nested objects such as `act`, `cnf`, or custom authorization objects, those objects must also be parsed strictly.
 
-## 3. Duplicate JOSE Header Parameter
+## 3. Duplicate JOSE Header Parameters
 
-JOSE Header cũng là JSON object và có thể chứa các parameter ảnh hưởng tới cách xác minh hoặc giải mã token. RFC 7515 và RFC 7516 yêu cầu tên header parameter phải duy nhất; parser có thể từ chối header trùng hoặc dùng giá trị xuất hiện cuối cùng theo quy tắc đặc tả.
+The JOSE Header is also a JSON object and can hold parameters controlling how the token is verified or decrypted. RFC 7515 and RFC 7516 require header parameter names to be unique; parsers may reject duplicate headers or retain the last occurrence per specification rules.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -81,74 +81,74 @@ Ví dụ:
 }
 ~~~
 
-Nếu một thành phần đọc giá trị đầu tiên và thành phần khác đọc giá trị cuối cùng, chúng có thể bất đồng về thuật toán. Các parameter khác cũng nhạy cảm:
+If one component reads the first value and another reads the last, they may disagree on the algorithm. Other parameters are similarly sensitive:
 
-- kid: có thể khiến các thành phần chọn khóa khác nhau.
-- jku, x5u: có thể dẫn tới các nguồn khóa khác nhau.
-- jwk, x5c, x5t, x5t#S256: có thể tạo bất đồng về khóa/chứng thư.
-- crit: có thể làm một thành phần xử lý extension trong khi thành phần khác bỏ qua.
-- b64: ảnh hưởng cách dựng signing input trong JWS theo RFC 7797.
-- Với JWE, alg, enc, zip, epk, apu, apv và các parameter quản lý khóa cần được diễn giải thống nhất.
+- `kid`: can cause components to pick different keys.
+- `jku`, `x5u`: can point to different key sources.
+- `jwk`, `x5c`, `x5t`, `x5t#S256`: can cause key/certificate disagreements.
+- `crit`: can make one component enforce an extension while another ignores it.
+- `b64`: affects how signing input is built in JWS under RFC 7797.
+- For JWE, `alg`, `enc`, `zip`, `epk`, `apu`, `apv`, and key-management parameters must be interpreted consistently.
 
-Không chọn parameter theo thứ tự xuất hiện và không để một parser xác minh còn parser khác chọn khóa/thuật toán từ một object đã được parse lại theo quy tắc khác.
+Never select parameters by order of appearance, and never let one parser verify while another re-parses and picks a different `kid`/`alg`.
 
-## 4. Khác biệt giữa các bộ phân tích JSON
+## 4. Differences Across JSON Parsers
 
-JSON có vẻ đơn giản nhưng các thư viện có thể khác nhau ở những trường hợp biên. Khi JWT đi qua nhiều thành phần, khác biệt nhỏ có thể trở thành lỗi authorization.
+JSON appears simple, yet libraries diverge on edge cases. When a JWT traverses multiple components, subtle differences can become authorization bugs.
 
-### First-wins và last-wins
+### First-Wins vs. Last-Wins
 
-Đây là khác biệt thường gặp nhất với duplicate member names. Một gateway có thể giữ giá trị đầu tiên, trong khi backend giữ giá trị cuối cùng. RFC 7519 cho phép reject hoặc lexical-last đối với duplicate claim names, nhưng các thành phần tự viết hoặc thư viện JSON tổng quát có thể có hành vi khác.
+This is the most common discrepancy with duplicate member names. A gateway may keep the first value while the backend keeps the last. RFC 7519 permits rejecting or choosing lexical-last for duplicate claim names, whereas custom components or general-purpose JSON libraries may behave differently.
 
-### Ép kiểu tự động
+### Implicit Type Coercion
 
-Một tầng có thể tự chuyển string "123" thành số 123; tầng khác có thể từ chối. Một tầng coi chuỗi "false" là false, tầng khác coi mọi chuỗi không rỗng là true. Điều này đặc biệt nguy hiểm nếu claim được dùng làm cờ quyền.
+One layer may coerce string `"123"` into number `123`; another may reject it. One layer treats string `"false"` as `false`, whereas another treats any non-empty string as truthy (`true`). This is particularly dangerous when claims act as privilege flags.
 
-### Số lớn và độ chính xác
+### Large Numbers and Precision
 
-Một parser có thể giữ số nguyên lớn chính xác; parser khác dùng floating-point và làm tròn. Nếu số đó là NumericDate hoặc một custom quota/limit, các thành phần có thể đánh giá khác nhau.
+One parser may preserve large integers exactly; another uses floating-point and rounds them. If the number is a NumericDate or a custom quota/limit, components may evaluate it differently.
 
-### Unicode escape và tên thuộc tính
+### Unicode Escapes and Property Names
 
-JSON cho phép biểu diễn ký tự bằng escape. Ví dụ role và \u0072ole sau khi decode đều là cùng một chuỗi tên. Duplicate detection phải thực hiện trên tên đã được JSON decode, không chỉ so sánh bytes thô.
+JSON allows characters to be represented via escapes. For instance, `role` and `\u0072ole` decode to the exact same property name. Duplicate detection must run on JSON-decoded names, not merely raw byte comparison.
 
-### Thứ tự thành viên
+### Member Ordering
 
-Thứ tự member trong JSON object không mang ý nghĩa nghiệp vụ. Ứng dụng không được dựa vào thứ tự field để chọn giá trị, xác định ưu tiên hoặc xây dựng policy.
+Member order inside a JSON object carries no semantic meaning. Applications must never rely on field ordering to select values, determine precedence, or enforce policy.
 
-### Null, thiếu và giá trị rỗng
+### Null, Missing, and Empty Values
 
-Một claim bị thiếu, có giá trị null, chuỗi rỗng, mảng rỗng hoặc số 0 là các trạng thái khác nhau. Nếu ứng dụng gộp chúng thành một giá trị mặc định, attacker có thể lợi dụng sự khác biệt giữa validator và authorization code.
+A missing claim, a `null` value, an empty string, an empty array, and numeric `0` are distinct states. If an application collapses them into a single default, an attacker can exploit differences between the validator and authorization logic.
 
-## 5. Kiểm tra kiểu dữ liệu theo JWT và token profile
+## 5. Type Validation per JWT and Token Profiles
 
-JWT định nghĩa kiểu/ý nghĩa cho một số registered claims. Token profile như RFC 9068 có thể bổ sung yêu cầu cụ thể. Ứng dụng cần kiểm tra kiểu JSON chính xác, sau đó mới kiểm tra giá trị.
+JWT defines types and semantics for several registered claims. Token profiles such as RFC 9068 add concrete requirements. Applications must verify exact JSON types before inspecting values.
 
-| Claim/parameter | Kiểu dữ liệu cần hiểu | Lưu ý |
+| Claim/parameter | Expected data type | Notes |
 | --- | --- | --- |
-| iss | String | So khớp với issuer tin cậy theo profile |
-| sub | String | Định danh subject trong namespace của issuer |
-| aud | String hoặc array of strings | Mỗi audience phải là string; phải chứa recipient dự kiến |
-| exp | NumericDate (JSON number) | Không chấp nhận string hoặc boolean; kiểm tra miền giá trị và thời gian |
-| nbf | NumericDate (JSON number) | Không chấp nhận string hoặc boolean |
-| iat | NumericDate (JSON number) | Không chấp nhận string hoặc boolean; kiểm tra hợp lý theo policy |
-| jti | String | Định danh JWT; không tự ngăn replay nếu không có state |
-| scope trong JWT access token theo RFC 9068 | String | Danh sách scope theo quy ước phân tách bằng dấu cách |
-| client_id theo RFC 9068 | String | Định danh OAuth client |
-| cnf | Object | Chứa thông tin confirmation/key binding theo profile |
-| alg trong JOSE Header | String | Phải thuộc allowlist |
-| enc trong JWE Header | String | Phải thuộc allowlist |
-| kid | String | Tra cứu trong tập khóa tin cậy, không phải đường dẫn tùy ý |
-| crit | Array of strings | Mỗi extension critical phải được hỗ trợ |
-| x5c | Array of strings | Phần tử là Base64 của chứng thư DER |
-| jwk | Object | Phải thỏa cấu trúc và policy JWK |
-| b64 | Boolean | Không nhận string "true" hoặc số 1 |
+| `iss` | String | Match against trusted issuer per profile |
+| `sub` | String | Subject identifier within issuer namespace |
+| `aud` | String or array of strings | Every audience element must be a string; must contain intended recipient |
+| `exp` | NumericDate (JSON number) | Reject strings or booleans; check range and time |
+| `nbf` | NumericDate (JSON number) | Reject strings or booleans |
+| `iat` | NumericDate (JSON number) | Reject strings or booleans; check reasonableness per policy |
+| `jti` | String | JWT identifier; does not prevent replay without state |
+| `scope` in RFC 9068 JWT access tokens | String | Space-delimited scope list per convention |
+| `client_id` per RFC 9068 | String | OAuth client identifier |
+| `cnf` | Object | Confirmation / key-binding metadata per profile |
+| `alg` in JOSE Header | String | Must belong to allowlist |
+| `enc` in JWE Header | String | Must belong to allowlist |
+| `kid` | String | Lookup inside trusted key set, never an arbitrary path |
+| `crit` | Array of strings | Every critical extension must be supported |
+| `x5c` | Array of strings | Elements are Base64 DER certificates |
+| `jwk` | Object | Must satisfy JWK structure and policy |
+| `b64` | Boolean | Reject string `"true"` or number `1` |
 
-Bảng này không thay thế toàn bộ registry. Custom claims phải có schema rõ ràng trong token profile; không suy ra kiểu từ một giá trị mẫu.
+This table does not replace the full registries. Custom claims must have explicit schemas in the token profile; never infer types from a sample value.
 
-### Trường hợp aud là string hoặc array
+### When `aud` Is a String or an Array
 
-RFC 7519 cho phép aud là một string hoặc một array các string. Cả hai dạng đều có thể hợp lệ:
+RFC 7519 allows `aud` to be a single string or an array of strings. Both forms can be valid:
 
 ~~~json
 {
@@ -165,7 +165,7 @@ RFC 7519 cho phép aud là một string hoặc một array các string. Cả hai
 }
 ~~~
 
-Nhưng các dạng sau không hợp lệ theo kiểu claim:
+However, the following forms are invalid by claim type:
 
 ~~~json
 {
@@ -181,13 +181,13 @@ Nhưng các dạng sau không hợp lệ theo kiểu claim:
 }
 ~~~
 
-Resource server phải kiểm tra đúng identifier của mình theo profile, không dùng substring hoặc coercion.
+The resource server must match its exact identifier per profile, avoiding substring matching or coercion.
 
-## 6. Type confusion trong claim và hậu quả authorization
+## 6. Claim Type Confusion and Authorization Consequences
 
-Type confusion xảy ra khi ứng dụng hoặc parser chấp nhận một kiểu dữ liệu khác với kiểu profile yêu cầu, hoặc tự chuyển đổi kiểu theo cách không thống nhất.
+Type confusion occurs when an application or parser accepts a data type different from what the profile requires, or converts types inconsistently.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -199,64 +199,64 @@ Ví dụ:
 }
 ~~~
 
-Nếu ứng dụng kỳ vọng:
+If the application expects:
 
-- sub là string,
-- exp là NumericDate,
-- is_admin là boolean,
-- scope là string theo access-token profile,
+- `sub` as string,
+- `exp` as NumericDate,
+- `is_admin` as boolean,
+- `scope` as string per the access-token profile,
 
-thì payload trên phải bị từ chối. Không được tự ép kiểu để cố xử lý.
+then this payload must be rejected. Never coerce types to force processing to succeed.
 
-Một lỗi thường gặp là kiểm tra boolean theo truthiness. Chuỗi "false" là chuỗi không rỗng và có thể bị một số ngôn ngữ coi là true. Tương tự, chuỗi "0" và số 0 có thể có hành vi khác nhau giữa các runtime.
+A frequent bug is evaluating booleans by truthiness. The string `"false"` is non-empty and evaluates to `true` in several languages. Likewise, string `"0"` and number `0` behave differently across runtimes.
 
-### Không ép kiểu để “giúp” token hợp lệ
+### Do Not Coerce Types to "Help" a Token Pass
 
-Không nên:
+Avoid:
 
-- Chuyển string thành number cho exp/nbf/iat.
-- Chuyển number thành string cho sub, iss hoặc jti.
-- Chuyển string "false" thành boolean theo truthiness.
-- Chuyển object thành string để so sánh audience.
-- Chấp nhận một phần tử sai kiểu trong mảng rồi âm thầm bỏ qua.
-- Tự biến null hoặc claim thiếu thành giá trị mặc định có quyền cao hơn.
+- Converting strings to numbers for `exp`/`nbf`/`iat`.
+- Converting numbers to strings for `sub`, `iss`, or `jti`.
+- Converting string `"false"` to boolean via truthiness.
+- Converting objects to strings to compare audience.
+- Accepting a mistyped array element and silently skipping it.
+- Turning `null` or missing claims into higher-privilege defaults.
 
-Nếu profile muốn hỗ trợ nhiều dạng biểu diễn, phải định nghĩa rõ dạng nào hợp lệ và áp dụng cùng một quy tắc ở tất cả thành phần. Với registered claims, phải tuân thủ kiểu được RFC quy định.
+If a profile intentionally supports multiple representations, explicitly define valid forms and enforce identical rules across all components. For registered claims, strictly follow the RFC-mandated types.
 
-## 7. NumericDate, số lớn và độ chính xác
+## 7. NumericDate, Large Numbers, and Precision
 
-RFC 7519 định nghĩa NumericDate là giá trị JSON number biểu diễn số giây từ Unix epoch UTC, không tính leap seconds. Giá trị có thể có phần thập phân; không nên khẳng định mọi NumericDate bắt buộc là integer nếu profile không đặt thêm ràng buộc.
+RFC 7519 defines NumericDate as a JSON number representing seconds since the UTC Unix epoch, ignoring leap seconds. Values may include fractional parts; do not assert that every NumericDate must be an integer unless the profile adds that constraint.
 
-Các rủi ro cần kiểm soát:
+Risks to control:
 
-- Number quá lớn gây overflow hoặc wrap-around.
-- Floating-point làm tròn khiến thời hạn khác nhau giữa các runtime.
-- Giá trị exponent hợp lệ về cú pháp JSON nhưng vượt miền mà ứng dụng cho phép.
-- Boolean hoặc string bị ép thành number.
-- Giá trị âm hoặc thời gian quá xa trong tương lai gây lỗi logic.
-- Clock skew được áp dụng khác nhau giữa gateway và resource server.
+- Oversized numbers causing overflow or wrap-around.
+- Floating-point rounding causing expiration differences across runtimes.
+- Syntactically valid JSON exponents exceeding the application's allowed range.
+- Booleans or strings coerced into numbers.
+- Negative values or timestamps absurdly far in the future breaking logic.
+- Clock skew applied inconsistently between gateway and resource server.
 
-### Quy tắc xử lý thời gian
+### Time-Handling Rules
 
-1. Parse exp, nbf và iat như JSON number theo đúng profile.
-2. Từ chối giá trị không hữu hạn hoặc vượt miền biểu diễn an toàn của hệ thống.
-3. Nếu profile yêu cầu integer seconds, từ chối phần thập phân thay vì tự làm tròn.
-4. Nếu profile cho phép fractional NumericDate, giữ đủ độ chính xác cần thiết khi so sánh.
-5. Đặt giới hạn hợp lý cho thời gian phát hành và thời hạn token.
-6. Dùng clock source được đồng bộ và một chính sách clock-skew leeway thống nhất.
-7. Không chuyển đổi đơn vị nhầm giữa seconds và milliseconds.
+1. Parse `exp`, `nbf`, and `iat` as JSON numbers per the exact profile.
+2. Reject non-finite values or values outside the system's safe representation range.
+3. If the profile mandates integer seconds, reject fractional parts rather than rounding silently.
+4. If the profile allows fractional NumericDate values, preserve required precision during comparisons.
+5. Enforce reasonable bounds on issuance time and token lifetime.
+6. Use a synchronized clock source and a single consistent clock-skew leeway policy.
+7. Never confuse seconds and milliseconds.
 
-Ví dụ lỗi đơn vị:
+Unit-error example:
 
-- exp = 1893453600 là thời gian theo giây.
-- Diễn giải nhầm thành milliseconds sẽ khiến token có vẻ hết hạn từ rất lâu.
-- Nhân thêm 1000 hai lần có thể làm token tồn tại lâu hơn dự kiến.
+- `exp = 1893453600` is measured in seconds.
+- Misinterpreting it as milliseconds makes the token appear expired long ago.
+- Multiplying by 1000 twice can keep a token alive far longer than intended.
 
-Đối với claim custom chứa số nguyên lớn như account sequence hoặc transaction ID, không dùng kiểu số có thể mất precision. Nên định nghĩa miền giá trị và cách biểu diễn nhất quán; nếu cần độ chính xác tuyệt đối, profile có thể dùng string với schema rõ ràng.
+For custom claims holding large integers such as account sequences or transaction IDs, avoid numeric types prone to precision loss. Define explicit ranges and consistent representations; where exact precision is mandatory, a profile may specify strings with a clear schema.
 
-## 8. Null, missing, empty và false không giống nhau
+## 8. Null, Missing, Empty, and False Are Not Equal
 
-JSON phân biệt các trạng thái:
+JSON distinguishes these states:
 
 ~~~json
 {}
@@ -280,29 +280,29 @@ JSON phân biệt các trạng thái:
 }
 ~~~
 
-Ứng dụng không nên gộp các trường hợp trên:
+Applications must not conflate them:
 
-- Missing: claim không được phát hành.
-- Null: claim có mặt nhưng không có giá trị theo JSON.
-- False: claim boolean có giá trị false.
-- True: claim boolean có giá trị true.
+- Missing: the claim was not issued.
+- Null: the claim is present with a JSON `null` value.
+- False: boolean claim set to `false`.
+- True: boolean claim set to `true`.
 
-Nếu profile yêu cầu email_verified là boolean, null hoặc missing phải được xử lý theo policy (thường từ chối nếu claim bắt buộc); không coi chúng như true. Với quyền, mặc định an toàn là không cấp quyền khi dữ liệu thiếu hoặc sai kiểu.
+If a profile requires `email_verified` as a boolean, `null` or missing must be handled by policy (typically rejected if mandatory); never treat them as `true`. For permissions, the safe default is denying access when data is missing or mistyped.
 
-Tương tự:
+Similarly:
 
-- aud thiếu khác với aud là mảng rỗng.
-- scope thiếu khác với scope là chuỗi rỗng.
-- exp thiếu khác với exp bằng 0.
-- jti thiếu khác với jti là chuỗi rỗng.
+- Missing `aud` differs from `aud` as an empty array.
+- Missing `scope` differs from `scope` as an empty string.
+- Missing `exp` differs from `exp` equal to `0`.
+- Missing `jti` differs from `jti` as an empty string.
 
-Không dùng giá trị mặc định rộng quyền khi claim không tồn tại.
+Never fall back to broader privileges when a claim is absent.
 
-## 9. Unicode escape, case sensitivity và tên claim
+## 9. Unicode Escapes, Case Sensitivity, and Claim Names
 
-Tên claim và JOSE Header Parameter là chuỗi JSON. JSON escape được giải mã trước khi ứng dụng truy cập tên member.
+Claim names and JOSE Header Parameters are JSON strings. JSON escapes are decoded before the application reads member names.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -311,22 +311,22 @@ Ví dụ:
 }
 ~~~
 
-Sau khi decode escape, cả hai tên đều là role. Parser nghiêm ngặt phải nhận diện đây là duplicate name và từ chối.
+After escape decoding, both names are `role`. A strict parser must detect the duplicate name and reject it.
 
-Các quy tắc:
+Rules:
 
-- So sánh tên sau khi decode JSON escape.
-- Tên claim phân biệt chữ hoa/chữ thường; role và Role là hai tên khác nhau.
-- Không tự lowercase hoặc uppercase tên claim.
-- Không tự Unicode-normalize tên claim để biến hai chuỗi khác nhau thành một tên khác nếu profile không quy định.
-- Với subject, issuer và audience dạng định danh, dùng quy tắc so khớp chính xác do profile quy định; không tự trim, lowercase hoặc normalize URI theo suy đoán.
-- Nếu custom claim dùng Unicode, quy định canonical representation và cách so sánh ngay từ profile.
+- Compare names after JSON escape decoding.
+- Claim names are case-sensitive; `role` and `Role` are distinct names.
+- Never automatically lowercase or uppercase claim names.
+- Never Unicode-normalize claim names to merge two distinct strings unless mandated by profile.
+- For identifiers like subject, issuer, and audience, use exact matching rules defined by the profile; never guess by trimming, lowercasing, or normalizing URIs.
+- If custom claims use Unicode, specify canonical representation and comparison rules in the profile.
 
-Unicode confusable characters có thể khiến hai tên trông gần giống nhau nhưng khác code point. Chúng không phải duplicate theo JSON nếu code point khác, nhưng có thể gây nhầm lẫn cho người vận hành. Với tên claim bảo mật, nên dùng tên ASCII đã được định nghĩa và không chấp nhận alias gần giống.
+Unicode confusable characters can make two names look alike while having different code points. They are not JSON duplicates if code points differ, yet they can mislead operators. For security-critical claims, stick to defined ASCII names and reject lookalike aliases.
 
-## 10. Khác biệt giữa gateway, verifier và backend
+## 10. Discrepancies Between Gateway, Verifier, and Backend
 
-Một kiến trúc thường có nhiều thành phần cùng đọc token:
+Architectures often have multiple components reading the same token:
 
 ~~~mermaid
 flowchart LR
@@ -337,88 +337,88 @@ flowchart LR
     G -. "forward token/claims" .-> B
 ~~~
 
-Nếu mỗi thành phần tự parse JWT, cần bảo đảm chúng dùng cùng quy tắc. Các lỗi thường gặp:
+If each component parses the JWT independently, ensure they apply identical rules. Common pitfalls:
 
-- Gateway lấy duplicate claim đầu tiên, backend lấy giá trị cuối.
-- Gateway xác minh aud dạng string, backend chỉ hỗ trợ array hoặc tự chuyển object thành string.
-- Gateway kiểm tra exp bằng floating-point, backend làm tròn sang integer.
-- Gateway bỏ qua claim sai kiểu, backend áp dụng giá trị mặc định.
-- Gateway xác minh một JOSE Header nhưng backend parse lại và chọn kid/alg khác.
-- Gateway tin token đã xác minh rồi chuyển các claim qua header nội bộ, nhưng không bảo vệ hoặc ghi đè header do caller tự gửi.
+- Gateway takes the first duplicate claim; backend takes the last.
+- Gateway validates string `aud`; backend supports only arrays or stringifies objects.
+- Gateway checks `exp` with floating-point; backend truncates to integer.
+- Gateway ignores mistyped claims; backend substitutes defaults.
+- Gateway verifies one JOSE Header, yet backend re-parses and picks a different `kid`/`alg`.
+- Gateway trusts a verified token and forwards claims in internal headers without stripping or overwriting caller-supplied headers.
 
-### Nguyên tắc một cách diễn giải
+### Single-Interpretation Principle
 
-- Dùng một parser nghiêm ngặt và một token-validation component dùng chung nếu kiến trúc cho phép.
-- Xác minh chữ ký và parse claims trên cùng một biểu diễn dữ liệu.
-- Sau khi xác minh, truyền một authenticated context có cấu trúc qua kênh nội bộ đã xác thực; không truyền các header do client tự đặt.
-- Nếu backend tự xác minh token, phải áp dụng cùng profile và cùng quy tắc duplicate/type validation.
-- Không xác minh token trên một object đã parse rồi serialize lại theo cách có thể thay đổi signing input.
-- Không dùng parser thứ hai với cấu hình khác để ra quyết định authorization.
+- Use one strict parser and shared token-validation component wherever architecture allows.
+- Verify signatures and parse claims over the exact same data representation.
+- Once verified, pass a structured authenticated context over an authenticated internal channel; never trust client-supplied headers.
+- If the backend verifies tokens itself, it must enforce the identical profile and duplicate/type rules.
+- Never verify a token over an object that was parsed and re-serialized in a way that could alter the signing input.
+- Never invoke a second parser with looser settings to make authorization decisions.
 
-Chữ ký JWS bảo vệ bytes của protected header và payload trong signing input. Nó không bảo đảm hai parser diễn giải JSON giống nhau. Một issuer có thể vô tình phát hành JSON có duplicate member names; các verifier khác nhau vẫn có thể xác minh cùng chữ ký nhưng đưa ra kết quả authorization khác nhau.
+A JWS signature protects the raw bytes of the protected header and payload inside the signing input. It does not guarantee two parsers interpret the JSON identically. An issuer might inadvertently emit JSON with duplicate member names; different verifiers could both validate the exact same signature yet reach different authorization decisions.
 
-## 11. Parse đúng thứ tự trong JWS, JWE và Nested JWT
+## 11. Proper Parsing Order in JWS, JWE, and Nested JWTs
 
 ### JWS
 
-1. Giới hạn kích thước token và kiểm tra Compact/JSON Serialization.
-2. Decode protected header theo Base64URL nghiêm ngặt.
-3. Parse JSON header, từ chối duplicate parameter và kiểm tra kiểu.
-4. Chọn thuật toán trong allowlist và khóa từ nguồn tin cậy.
-5. Xác minh chữ ký trên signing input gốc.
-6. Chỉ sau khi chữ ký hợp lệ mới coi payload claims là dữ liệu đáng tin.
-7. Parse/validate claims theo schema nghiêm ngặt; từ chối duplicate names và type mismatch.
+1. Bound token size and validate Compact/JSON Serialization.
+2. Strictly Base64URL-decode the protected header.
+3. Parse header JSON, reject duplicate parameters, and validate types.
+4. Select an allowlisted algorithm and a key from a trusted source.
+5. Verify the signature over the original signing input.
+6. Only after signature verification succeeds, treat payload claims as trusted data.
+7. Parse/validate claims against a strict schema; reject duplicate names and type mismatches.
 
-Header cần được parse trước để chọn thuật toán/khóa, nhưng mọi giá trị trong header vẫn là dữ liệu chưa tin cậy cho tới khi chữ ký hợp lệ. Việc chọn khóa phải bị giới hạn bởi policy độc lập, không để token điều khiển nguồn tin cậy tùy ý.
+The header must be parsed first to select the algorithm/key, yet every header value remains untrusted until the signature validates. Key selection must be constrained by independent policy so the token cannot arbitrarily steer trust sources.
 
 ### JWE
 
-Với JWE, bên nhận phải xác thực quá trình giải mã và authentication tag trước khi xử lý plaintext như JWT claims. Không parse, cấp quyền hoặc thực hiện hành động dựa trên plaintext chưa được xác thực.
+For JWE, the recipient must verify decryption and the authentication tag before processing plaintext as JWT claims. Never parse, authorize, or trigger actions from unauthenticated plaintext.
 
-Sau khi JWE được xác thực thành công, nếu plaintext là JWT hoặc JSON claims, vẫn phải áp dụng duplicate/type validation tương ứng. Nếu JWE chứa một JWS lồng bên trong, tiếp tục xác minh lớp JWS theo profile.
+Once JWE authentication succeeds, if the plaintext is a JWT or JSON claims, still enforce duplicate/type validation. If a JWE wraps a nested JWS, proceed to verify the inner JWS layer per profile.
 
-### Nested JWT
+### Nested JWTs
 
-Không bỏ qua một lớp bảo vệ chỉ vì lớp ngoài hợp lệ. Nếu profile yêu cầu sign-then-encrypt hoặc encrypt-then-sign, phải xác minh đúng thứ tự và đúng loại đối tượng. Claims chỉ được sử dụng sau khi toàn bộ lớp bảo vệ bắt buộc đã được xác minh.
+Never skip a protection layer merely because the outer layer succeeded. If the profile requires sign-then-encrypt or encrypt-then-sign, verify layers in the exact required order and types. Claims may be used only after all mandatory protection layers have been verified.
 
-## 12. Quy trình validation nghiêm ngặt
+## 12. Strict Validation Workflow
 
-Một token profile nên định nghĩa schema và chính sách parser rõ ràng. Quy trình tổng quát:
+A token profile should establish a clear schema and parser policy. General workflow:
 
-1. **Giới hạn đầu vào:** giới hạn token bytes, số segment, kích thước header/payload và độ sâu JSON.
-2. **Kiểm tra serialization:** chỉ chấp nhận Compact hoặc JSON Serialization mà endpoint hỗ trợ.
-3. **Decode nghiêm ngặt:** Base64URL đúng bảng ký tự, UTF-8 hợp lệ, không chấp nhận segment bị cắt.
-4. **Parse object:** header và claims phải là JSON object ở cấp cao nhất theo cấu trúc JOSE/JWT.
-5. **Từ chối duplicate:** kiểm tra duplicate member sau khi decode tên JSON escape, bao gồm các object lồng nhau mà profile sử dụng.
-6. **Kiểm tra kiểu:** registered claims và custom claims phải đúng kiểu đã định nghĩa.
-7. **Kiểm tra miền giá trị:** NumericDate, độ dài string, số phần tử array, enum và identifier nằm trong giới hạn.
-8. **Kiểm tra header:** alg/enc allowlist, kid, crit và vị trí protected/unprotected theo profile.
-9. **Xác minh mật mã:** xác minh JWS hoặc xác thực/giải mã JWE bằng khóa tin cậy.
-10. **Kiểm tra claims:** iss, aud, exp, nbf, typ, scope, subject và các ràng buộc token profile.
-11. **Authorization:** chỉ dùng authenticated claims đã được validate để kiểm tra quyền trên resource.
-12. **Nhất quán liên thành phần:** gateway, verifier và backend phải dùng cùng kết quả validation hoặc cùng profile parser.
+1. **Input bounds:** cap token bytes, segment count, header/payload sizes, and JSON depth.
+2. **Serialization check:** accept only Compact or JSON Serialization supported by the endpoint.
+3. **Strict decoding:** valid Base64URL alphabet, valid UTF-8, no truncated segments.
+4. **Object parsing:** header and claims must be top-level JSON objects per JOSE/JWT structure.
+5. **Reject duplicates:** check duplicate members after JSON escape decoding, including nested objects used by the profile.
+6. **Type validation:** registered and custom claims must match defined types.
+7. **Range validation:** NumericDate, string lengths, array counts, enums, and identifiers stay within bounds.
+8. **Header validation:** `alg`/`enc` allowlist, `kid`, `crit`, and protected/unprotected placement per profile.
+9. **Cryptographic verification:** verify JWS or authenticate/decrypt JWE using trusted keys.
+10. **Claim validation:** `iss`, `aud`, `exp`, `nbf`, `typ`, `scope`, subject, and token profile constraints.
+11. **Authorization:** enforce resource access strictly from validated authenticated claims.
+12. **Cross-component consistency:** gateway, verifier, and backend use the same validation result or identical parser profile.
 
 ~~~mermaid
 flowchart TD
-    A["Nhận JWT chưa tin cậy"] --> B["Giới hạn kích thước và serialization"]
-    B --> C["Decode Base64URL và UTF-8 nghiêm ngặt"]
+    A["Receive untrusted JWT"] --> B["Bound size and serialization"]
+    B --> C["Strict Base64URL and UTF-8 decode"]
     C --> D["Parse JSON object"]
-    D --> E{"Duplicate names hoặc JSON sai?"}
-    E -- Có --> X["Từ chối"]
-    E -- Không --> F["Kiểm tra kiểu và miền giá trị"]
-    F --> G{"Schema/profile hợp lệ?"}
-    G -- Không --> X
-    G -- Có --> H["Kiểm tra JOSE algorithm/key policy"]
-    H --> I["Xác minh chữ ký hoặc JWE authentication"]
-    I --> J{"Bảo vệ mật mã hợp lệ?"}
-    J -- Không --> X
-    J -- Có --> K["Validate issuer, audience, time và token type"]
-    K --> L{"Claims hợp lệ?"}
-    L -- Không --> X
-    L -- Có --> M["Authorization bằng authenticated context"]
+    D --> E{"Duplicate names or invalid JSON?"}
+    E -- Yes --> X["Reject"]
+    E -- No --> F["Check types and ranges"]
+    F --> G{"Schema/profile valid?"}
+    G -- No --> X
+    G -- Yes --> H["Check JOSE algorithm/key policy"]
+    H --> I["Verify signature or JWE authentication"]
+    I --> J{"Cryptographic protection valid?"}
+    J -- No --> X
+    J -- Yes --> K["Validate issuer, audience, time, and token type"]
+    K --> L{"Claims valid?"}
+    L -- No --> X
+    L -- Yes --> M["Authorize with authenticated context"]
 ~~~
 
-### Mã giả độc lập nền tảng
+### Platform-Independent Pseudocode
 
 ~~~text
 function validateJwtStrictly(token, profile):
@@ -455,94 +455,94 @@ function validateJwtStrictly(token, profile):
     return authenticatedClaims(claims)
 ~~~
 
-Đây là mã giả mô tả thứ tự xử lý. Với JWS, chữ ký phải được xác minh trên signing input nguyên gốc; không serialize lại JSON rồi xác minh trên bytes mới. Với JWE, chỉ xử lý plaintext sau khi authentication thành công.
+This pseudocode illustrates processing order. For JWS, the signature must be verified over the original signing input bytes; never re-serialize JSON and verify over new bytes. For JWE, parse plaintext only after authentication succeeds.
 
-## 13. Xử lý lỗi và log an toàn
+## 13. Error Handling and Safe Logging
 
-Token có duplicate claim, kiểu sai hoặc cấu trúc mơ hồ nên bị từ chối theo fail-closed. Không cố sửa token bằng cách tự chọn một giá trị hoặc ép kiểu để request tiếp tục.
+Tokens with duplicate claims, wrong types, or ambiguous structures should fail closed. Never try to repair a token by picking one value or coercing types to let a request proceed.
 
-Thông tin log hữu ích:
+Useful log metadata:
 
-- Loại lỗi validation: duplicate claim, invalid type, invalid NumericDate, malformed UTF-8, invalid audience.
-- Tên claim/parameter gây lỗi nếu không chứa dữ liệu nhạy cảm.
-- Issuer đã cấu hình hoặc profile ID, nếu có thể ghi an toàn.
-- Request/correlation ID do hệ thống quản lý.
-- Thành phần parser và phiên bản policy để điều tra parser differential.
+- Validation failure category: duplicate claim, invalid type, invalid NumericDate, malformed UTF-8, invalid audience.
+- Offending claim/parameter name if it contains no sensitive data.
+- Configured issuer or profile ID, if safe to log.
+- System-managed request/correlation ID.
+- Parser component and policy version to investigate parser differentials.
 
-Không log raw JWT, toàn bộ payload, Authorization header hoặc dữ liệu cá nhân không cần thiết. Nếu cần liên kết sự kiện, dùng fingerprint/token ID đã được xử lý theo chính sách.
+Never log raw JWTs, full payloads, Authorization headers, or unnecessary personal data. If event correlation is needed, use a policy-compliant fingerprint/token ID.
 
-Đối với client, trả lỗi xác thực chung phù hợp với giao thức; không tiết lộ chi tiết nội bộ về khóa, parser hoặc cấu trúc claims nếu điều đó giúp attacker dò cấu hình.
+To clients, return generic authentication errors per protocol; never leak internal key, parser, or claim-structure details that help attackers probe configuration.
 
-## 14. Những lỗi triển khai thường gặp
+## 14. Common Implementation Mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Mitigation |
 | --- | --- | --- |
-| Chấp nhận duplicate claims và để parser tự chọn | Gateway và backend có thể thấy giá trị khác nhau | Từ chối duplicate names |
-| Chỉ kiểm tra duplicate trên raw bytes | Unicode escape có thể tạo tên trùng sau decode | So sánh tên sau JSON string decoding |
-| Chỉ kiểm tra duplicate ở top-level nhưng dùng object lồng nhau cho authorization | Nested claim có thể có parser differential | Áp dụng quy tắc duplicate cho mọi object được profile sử dụng |
-| Ép string thành number hoặc boolean | Các runtime có thể tạo quyết định khác nhau | Kiểm tra kiểu JSON chính xác |
-| Chấp nhận aud object hoặc array có phần tử sai kiểu | Audience validation không nhất quán | Chỉ chấp nhận string hoặc array of strings |
-| Parse NumericDate bằng số có precision không đủ | exp/nbf có thể bị làm tròn hoặc overflow | Giới hạn miền số và giữ precision theo profile |
-| Coi missing, null, empty và false là giống nhau | Claim bắt buộc có thể bị bỏ qua hoặc quyền bị cấp sai | Định nghĩa riêng từng trạng thái trong schema |
-| Lowercase tên claim hoặc tự normalize URI | Có thể làm thay đổi định danh | So khớp theo quy tắc profile, không tự chuẩn hóa |
-| Gateway và backend dùng parser khác cấu hình | Một token có thể được xác minh và cấp quyền theo hai cách hiểu | Dùng chung validation component/profile |
-| Tin claims trước khi xác minh chữ ký | Token giả có thể điều khiển subject/role/audience | Chỉ tin claims sau khi xác minh mật mã |
-| Parse JWE plaintext trước khi xác minh authentication tag | Dữ liệu chưa xác thực có thể kích hoạt xử lý | Authenticate/decrypt thành công rồi mới parse claims |
-| Re-serialize JSON trước khi xác minh JWS | Signing input thay đổi và semantics có thể khác | Verify trên bytes/signing input nguyên gốc |
-| Bỏ qua claim sai kiểu rồi dùng giá trị mặc định | Token không đáp ứng schema vẫn có thể được chấp nhận | Fail closed khi claim bắt buộc sai kiểu/thiếu |
+| Accepting duplicate claims and letting the parser pick one | Gateway and backend may see different values | Reject duplicate names |
+| Checking duplicates only on raw bytes | Unicode escapes can create duplicate names after decoding | Compare names after JSON string decoding |
+| Checking duplicates only at top level while using nested objects for authorization | Nested claims can suffer parser differentials | Enforce duplicate rules across all objects used by the profile |
+| Coercing strings to numbers or booleans | Different runtimes can make divergent decisions | Enforce exact JSON types |
+| Accepting an `aud` object or array with mistyped elements | Inconsistent audience validation | Accept only string or array of strings |
+| Parsing NumericDate with insufficient numeric precision | `exp`/`nbf` may round or overflow | Bound numeric range and preserve precision per profile |
+| Treating missing, `null`, empty, and `false` identically | Required claims may be bypassed or privileges over-granted | Explicitly distinguish each state in schema |
+| Lowercasing claim names or auto-normalizing URIs | Can alter identifiers | Match per profile rules without ad-hoc normalization |
+| Gateway and backend using differently configured parsers | One token can be verified and authorized under two interpretations | Share validation components/profiles |
+| Trusting claims before signature verification | Forged tokens can steer subject/role/audience | Trust claims only after cryptographic verification |
+| Parsing JWE plaintext before checking the authentication tag | Unauthenticated data can trigger processing | Authenticate/decrypt successfully before parsing claims |
+| Re-serializing JSON before JWS verification | Alters signing input and potentially semantics | Verify over original bytes/signing input |
+| Ignoring mistyped claims and falling back to defaults | Non-compliant tokens may still pass | Fail closed when required claims are mistyped/missing |
 
-## 15. Bộ ca kiểm thử
+## 15. Test Case Suite
 
-Giả sử API nhận JWT access token theo profile đã công bố, yêu cầu iss/sub dạng string, aud dạng string hoặc array of strings, exp là NumericDate và scope là string.
+Suppose an API accepts JWT access tokens per a published profile requiring `iss`/`sub` as strings, `aud` as string or array of strings, `exp` as NumericDate, and `scope` as string.
 
-| Trường hợp | Kết quả mong đợi |
+| Case | Expected outcome |
 | --- | --- |
-| Payload có claim names duy nhất và mọi kiểu đúng profile | Tiếp tục xác minh/authorization |
-| Payload có hai member role | **Từ chối** |
-| Payload có iss trùng với hai giá trị khác nhau | **Từ chối** |
-| Payload có aud trùng, một giá trị cho API A và một giá trị cho API B | **Từ chối** |
-| Protected header có alg trùng lặp | **Từ chối** |
-| Header có kid trùng với hai giá trị khác nhau | **Từ chối** |
-| Header có alg/crit trùng sau khi giải mã JSON escape | **Từ chối** |
-| Tên role và \u0072ole cùng xuất hiện | **Từ chối** vì trùng sau JSON decoding |
-| Claim aud là string hợp lệ | Chấp nhận kiểu; tiếp tục kiểm tra audience chính xác |
-| Claim aud là array chỉ chứa string | Chấp nhận kiểu; tiếp tục kiểm tra audience |
-| Claim aud là object hoặc array có number | **Từ chối** |
-| Claim exp là JSON number hợp lệ trong miền profile | Chấp nhận kiểu; tiếp tục kiểm tra thời gian |
-| Claim exp là string chứa chữ số | **Từ chối** |
-| Claim exp là boolean/null/object | **Từ chối** |
-| Claim exp quá lớn gây overflow/precision loss | **Từ chối** |
-| Claim exp fractional khi profile yêu cầu integer | **Từ chối** |
-| Claim scope là array nhưng profile yêu cầu string | **Từ chối** |
-| Claim is_admin là string "false" nhưng profile yêu cầu boolean | **Từ chối** |
-| Claim bắt buộc bị thiếu | **Từ chối** |
-| Claim bắt buộc có giá trị null | **Từ chối** |
-| Claim boolean là false | Giữ đúng false; không biến thành true hoặc coi như thiếu |
-| Gateway và backend parse cùng token có duplicate member | Cả hai phải từ chối theo cùng policy |
-| JWT có chữ ký hợp lệ nhưng payload có duplicate claim | **Từ chối** theo strict profile |
-| JWE authentication tag không hợp lệ | **Từ chối trước khi parse plaintext** |
-| Token có JSON nesting vượt giới hạn | **Từ chối** |
-| Token có UTF-8 không hợp lệ hoặc Base64URL sai | **Từ chối** |
+| Payload has unique claim names and all types match profile | Continue verification/authorization |
+| Payload has two `role` members | **Reject** |
+| Payload has duplicate `iss` with two distinct values | **Reject** |
+| Payload has duplicate `aud`, one for API A and one for API B | **Reject** |
+| Protected header has duplicate `alg` | **Reject** |
+| Header has duplicate `kid` with two distinct values | **Reject** |
+| Header has duplicate `alg`/`crit` after JSON escape decoding | **Reject** |
+| Both `role` and `\u0072ole` appear together | **Reject** due to duplication after JSON decoding |
+| Claim `aud` is a valid string | Accept type; proceed to exact audience check |
+| Claim `aud` is an array containing only strings | Accept type; proceed to audience check |
+| Claim `aud` is an object or an array containing a number | **Reject** |
+| Claim `exp` is a valid JSON number within profile range | Accept type; proceed to time checks |
+| Claim `exp` is a string containing digits | **Reject** |
+| Claim `exp` is boolean/null/object | **Reject** |
+| Claim `exp` is too large causing overflow/precision loss | **Reject** |
+| Claim `exp` is fractional when profile requires integer | **Reject** |
+| Claim `scope` is an array while profile requires string | **Reject** |
+| Claim `is_admin` is string `"false"` while profile requires boolean | **Reject** |
+| Required claim is missing | **Reject** |
+| Required claim has value `null` | **Reject** |
+| Boolean claim is `false` | Preserve `false`; never coerce to `true` or treat as missing |
+| Gateway and backend parse the same duplicate-member token | Both reject under identical policy |
+| Validly signed JWT whose payload contains duplicate claims | **Reject** per strict profile |
+| Invalid JWE authentication tag | **Reject before parsing plaintext** |
+| Token exceeds JSON nesting depth limit | **Reject** |
+| Token has invalid UTF-8 or malformed Base64URL | **Reject** |
 
-Nên chạy cùng một bộ test vector trên mọi parser/verifier được dùng tại gateway, authorization service và backend. Mục tiêu là mọi thành phần cho cùng kết quả accept/reject và cùng cách diễn giải đối với tất cả token hợp lệ.
+Run the exact same test vector suite across every parser/verifier deployed in gateways, authorization services, and backends. The objective is identical accept/reject outcomes and identical interpretation across all components for every valid token.
 
-## 16. Ghi nhớ
+## 16. Key Takeaways
 
-- JWT Claims Set và JOSE Header không nên chứa tên member trùng lặp; profile bảo mật nên từ chối duplicate thay vì phụ thuộc first-wins/last-wins.
-- RFC 7519 và RFC 7515 mô tả quy tắc duplicate riêng; JSON parser tổng quát có thể có hành vi khác.
-- Duplicate detection phải thực hiện trên tên sau khi giải mã JSON escape và áp dụng cho object lồng nhau có ý nghĩa bảo mật.
-- Kiểm tra kiểu dữ liệu chính xác: iss/sub/jti là string; aud là string hoặc array of strings; exp/nbf/iat là NumericDate; custom claims theo schema đã định nghĩa.
-- Không ép kiểu string/number/boolean, không gộp missing/null/empty/false và không tự tạo giá trị mặc định có quyền cao hơn.
-- NumericDate là JSON number theo giây; giới hạn miền số, precision, clock skew và quy tắc integer/fractional theo profile.
-- Chữ ký hợp lệ không bảo đảm các parser diễn giải JSON giống nhau; gateway và backend phải dùng cùng quy tắc.
-- Không tin claims trước khi xác minh JWS; không xử lý JWE plaintext trước khi authentication tag hợp lệ.
-- Dùng một authenticated context đã validate cho authorization; không parse lại token theo cấu hình khác.
+- JWT Claims Sets and JOSE Headers must not contain duplicate member names; security profiles should reject duplicates rather than relying on first-wins/last-wins.
+- RFC 7519 and RFC 7515 specify dedicated duplicate rules; general JSON parsers may behave differently.
+- Duplicate detection must run on names after JSON escape decoding and cover nested security-relevant objects.
+- Enforce exact data types: `iss`/`sub`/`jti` as strings; `aud` as string or array of strings; `exp`/`nbf`/`iat` as NumericDate; custom claims per defined schemas.
+- Never coerce strings/numbers/booleans, never conflate missing/`null`/empty/`false`, and never invent elevated default values.
+- NumericDate is a JSON number in seconds; bound numeric ranges, precision, clock skew, and integer/fractional rules per profile.
+- A valid signature does not guarantee parsers interpret JSON identically; gateways and backends must follow identical rules.
+- Never trust claims before JWS verification; never process JWE plaintext before authentication-tag validation.
+- Use a single validated authenticated context for authorization; never re-parse tokens under different settings.
 
-### Tài liệu chuẩn tham khảo
+### Reference Standards
 
-- [RFC 7519 — JSON Web Token (JWT), mục 4](https://www.rfc-editor.org/rfc/rfc7519): registered claims, kiểu dữ liệu, NumericDate, jti và tên claim duy nhất.
-- [RFC 7515 — JSON Web Signature (JWS), mục 4](https://www.rfc-editor.org/rfc/rfc7515): JOSE Header và tính duy nhất của header parameter.
-- [RFC 7516 — JSON Web Encryption (JWE)](https://www.rfc-editor.org/rfc/rfc7516): header parameter, authenticated decryption và xử lý plaintext.
-- [RFC 8259 — The JavaScript Object Notation (JSON) Data Interchange Format, mục 4](https://www.rfc-editor.org/rfc/rfc8259): tên object member, duplicate names và hành vi parser.
-- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): validation theo issuer, audience, algorithm và token profile.
-- [RFC 9068 — JSON Web Token (JWT) Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): kiểu và ngữ nghĩa claim trong JWT access token.
+- [RFC 7519 — JSON Web Token (JWT), Section 4](https://www.rfc-editor.org/rfc/rfc7519): registered claims, data types, NumericDate, `jti`, and unique claim names.
+- [RFC 7515 — JSON Web Signature (JWS), Section 4](https://www.rfc-editor.org/rfc/rfc7515): JOSE Header and uniqueness of header parameters.
+- [RFC 7516 — JSON Web Encryption (JWE)](https://www.rfc-editor.org/rfc/rfc7516): header parameters, authenticated decryption, and plaintext handling.
+- [RFC 8259 — The JavaScript Object Notation (JSON) Data Interchange Format, Section 4](https://www.rfc-editor.org/rfc/rfc8259): object member names, duplicate names, and parser behavior.
+- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): validation by issuer, audience, algorithm, and token profile.
+- [RFC 9068 — JSON Web Token (JWT) Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): claim types and semantics in JWT access tokens.

@@ -1,42 +1,42 @@
-# Infrastructure as code policy: quản lý chính sách phân quyền bằng mã nguồn
+# Infrastructure as Code Policy: Managing Authorization Policies Through Source Code
 
-## 1. Infrastructure as Code policy là gì?
+## 1. What Is an Infrastructure as Code Policy?
 
-Trong môi trường cloud, quyền truy cập thường được cấu hình cùng hạ tầng: IAM role, service account, trust relationship, resource policy, database grants, network policy, quyền truy cập secret, bucket và hàng đợi. Nếu các quyền này được tạo thủ công trên console, rất khó biết cấu hình nào đang chạy, ai đã thay đổi, môi trường nào khác biệt và làm sao tái tạo chính xác sau sự cố.
+In cloud environments, access permissions are often configured alongside infrastructure: IAM roles, service accounts, trust relationships, resource policies, database grants, network policies, secret access, buckets, and queues. If these permissions are created manually in a console, it becomes very difficult to know which configuration is running, who changed what, how environments differ, and how to reproduce the setup accurately after an incident.
 
-**Infrastructure as Code (IaC)** mô tả hạ tầng mong muốn bằng file có thể quản lý trong version control. **Infrastructure as Code policy** là các quy tắc kiểm soát việc khai báo và thay đổi hạ tầng bằng mã: ai được tạo/sửa resource nào, cấu hình IAM nào được chấp nhận, quyền nào quá rộng, ranh giới tenant được bảo vệ ra sao và thay đổi nào cần phê duyệt trước khi triển khai.
+**Infrastructure as Code (IaC)** describes desired infrastructure in files managed under version control. **Infrastructure as Code policy** refers to the rules governing how infrastructure is declared and changed via code: who may create/modify which resources, which IAM configurations are acceptable, which permissions are overly broad, how tenant boundaries are protected, and which changes require approval before deployment.
 
-Trong chủ đề này cần phân biệt hai lớp có liên quan:
+Within this topic, two related layers must be distinguished:
 
-- **Policy kiểm soát IaC (deployment guardrail):** đánh giá Terraform plan, Kubernetes manifest hoặc cấu hình cloud trước khi triển khai. Ví dụ: từ chối IAM policy có `Action: "*"`, bucket public hoặc role trust cho mọi principal.
-- **Authorization policy chạy trong ứng dụng/cloud runtime:** quyết định một subject có được thực hiện action trên resource trong context nào. Ví dụ: user có `document:read` trên tài liệu thuộc tenant hiện hành hay không.
+- **Policies governing IaC (deployment guardrails):** evaluate Terraform plans, Kubernetes manifests, or cloud configs prior to deployment. For example: reject IAM policies with `Action: "*"`, public buckets, or role trusts allowing all principals.
+- **Authorization policies running in application/cloud runtime:** decide whether a subject may perform an action on a resource in a given context. For example: whether a user has `document:read` on a document in the current tenant.
 
-Hai lớp này bổ sung cho nhau. Guardrail có thể ngăn triển khai một IAM role quá rộng, nhưng **không thay thế** việc API kiểm tra quyền từng object/tenant. Ngược lại, application policy đúng không thể bảo vệ secret hoặc bucket nếu cloud IAM cấp quyền đọc cho workload không phù hợp.
+These two layers complement each other. Guardrails can stop an overly broad IAM role from deploying, yet **do not replace** API checks on individual objects/tenants. Conversely, sound application policies cannot protect secrets or buckets if Cloud IAM grants read access to an unintended workload.
 
-Module **SECURITY_AUTHORIZATION_FUNDAMENTALS** tập trung vào quyết định theo **subject, action, resource, context**, thực hành RBAC, ABAC, quyền cấp đối tượng và tenant, thực thi tại server, quản lý policy, audit và kiểm thử lỗ hổng truy cập. IaC đưa các nguyên tắc đó vào quy trình tạo hạ tầng, identity và quyền của workload để có thể review, kiểm thử và tái lập.
+The **SECURITY_AUTHORIZATION_FUNDAMENTALS** module focuses on decisions by **subject, action, resource, and context**, practicing RBAC, ABAC, object-level and tenant permissions, server-side enforcement, policy management, auditing, and access vulnerability testing. IaC embeds these principles into the workflow that provisions infrastructure, identities, and workload permissions so they can be reviewed, tested, and reproduced.
 
-## 2. Những loại policy phân quyền được khai báo bằng IaC
+## 2. Authorization Policies Declared via IaC
 
-| Thành phần | Cấu hình quyền thường gặp | Rủi ro nếu khai báo quá rộng |
+| Component | Common Permission Config | Risk if Declared Too Broadly |
 |---|---|---|
-| Identity policy | Quyền gắn với IAM user/role/service account | Workload có thể đọc, sửa hoặc xóa resource ngoài nhiệm vụ. |
-| Trust policy / workload identity | Ai được assume role hoặc impersonate service account | Principal bên ngoài hoặc workload khác chiếm được identity đặc quyền. |
-| Resource-based policy | Ai được truy cập bucket, queue, key, secret hoặc service endpoint | Resource vô tình công khai hoặc cho principal ngoài tenant truy cập. |
-| Organization/account guardrail | Giới hạn quyền tối đa trong account/project/subscription | Một account hoặc môi trường bị mở rộng quyền ngoài chuẩn tổ chức. |
-| Database grants / row security | Quyền schema/table/row, tenant context | Service đọc hoặc sửa dữ liệu ngoài phạm vi được cấp. |
-| Kubernetes RBAC | Quyền `Role`, `ClusterRole`, `RoleBinding`, `ClusterRoleBinding` | Service account có thể đọc Secret, tạo workload đặc quyền hoặc quản trị cluster. |
-| Secret access | Ai được đọc secret, key, certificate và tham số cấu hình nhạy cảm | Credential bị lộ sang workload hoặc tenant không liên quan. |
-| Network policy | Workload nào được gọi endpoint/dịch vụ nào | Đường gọi nội bộ quá rộng hỗ trợ lateral movement hoặc confused deputy. |
+| Identity policy | Permissions attached to IAM users/roles/service accounts | Workload can read, alter, or delete out-of-scope resources. |
+| Trust policy / workload identity | Who can assume a role or impersonate a service account | External principals or other workloads hijack privileged identities. |
+| Resource-based policy | Who can access buckets, queues, keys, secrets, or service endpoints | Resources accidentally become public or accessible cross-tenant. |
+| Organization/account guardrail | Maximum permission ceiling in an account/project/subscription | An account or environment exceeds organizational security baselines. |
+| Database grants / row security | Schema/table/row permissions, tenant context | Services read or edit data beyond assigned scope. |
+| Kubernetes RBAC | `Role`, `ClusterRole`, `RoleBinding`, `ClusterRoleBinding` permissions | Service accounts can read Secrets, create privileged workloads, or administer the cluster. |
+| Secret access | Who can read secrets, keys, certificates, and sensitive config parameters | Credentials leak to unrelated workloads or tenants. |
+| Network policy | Which workloads may call which endpoints/services | Overly broad internal paths enable lateral movement or confused deputies. |
 
-Một workload có thể có nhiều identity cùng lúc: IAM role của cloud, Kubernetes service account, database principal và identity dùng gọi service nội bộ. Threat model cần mô tả **identity nào được dùng tại mỗi trust boundary**, thay vì gọi chung là “service account”.
+One workload may hold multiple identities simultaneously: a cloud IAM role, a Kubernetes service account, a database principal, and an internal service-calling identity. Threat models must document **which identity is used at each trust boundary**, rather than loosely calling everything "the service account."
 
-## 3. Nguyên tắc thiết kế policy trong IaC
+## 3. Principles for Designing Policies in IaC
 
-### 3.1. Least privilege và deny by default
+### 3.1. Least Privilege and Deny by Default
 
-Chỉ cấp action, resource và condition thực sự cần. Một worker đọc báo cáo không nên được `s3:*` trên toàn bộ bucket; một API chỉ đọc secret cấu hình không nên có quyền xóa secret hoặc sửa policy. Nếu chưa có rule cấp quyền rõ ràng, mặc định không cấp.
+Grant only genuinely required actions, resources, and conditions. A report-reading worker should not receive `s3:*` across an entire bucket; an API that only reads config secrets should not have permission to delete secrets or edit policies. Without an explicit grant rule, access is denied by default.
 
-Các mẫu đáng nghi cần được review kỹ:
+Suspicious patterns requiring careful review:
 
 ```json
 {
@@ -46,59 +46,59 @@ Các mẫu đáng nghi cần được review kỹ:
 }
 ```
 
-Hoặc trust policy cho phép mọi principal từ một phạm vi quá rộng. Wildcard không phải lúc nào cũng sai về cú pháp, nhưng quyền `*` cần được xem xét theo **ngữ nghĩa thực tế, resource, condition và khả năng leo thang**. Không nên chỉ tìm chuỗi `*` rồi kết luận mọi policy đều nguy hiểm; một số action bắt buộc dùng resource wildcard theo đặc tả cloud provider và cần guardrail ngoại lệ có kiểm soát.
+Or a trust policy permitting all principals from an overly broad scope. Wildcards are not always syntactically invalid, yet `*` permissions must be reviewed for **effective semantics, resources, conditions, and escalation potential**. Do not merely grep for `"*"` and conclude every policy is dangerous; some actions require resource wildcards per cloud provider specifications and need controlled exception guardrails.
 
-### 3.2. Tách identity của người dùng và workload
+### 3.2. Separate Human and Workload Identities
 
-User đăng nhập và service chạy nền là hai loại subject khác nhau. Không nhúng access key dài hạn của user vào Terraform variable hoặc container environment. Workload nên dùng cơ chế identity ngắn hạn do cloud/platform cấp; quyền của workload chỉ đủ để thực hiện nhiệm vụ kỹ thuật.
+Logged-in users and background services are two distinct subject types. Never embed long-lived user access keys in Terraform variables or container environments. Workloads should use platform-issued short-lived identity mechanisms; workload permissions must be strictly sufficient for technical duties.
 
-Nếu service thực hiện thay user, phải giữ được **requester/actor context** và kiểm tra quyền của requester trên action/resource. Quyền IAM của worker không được tự động biến thành quyền nghiệp vụ của người dùng; đây là cách phòng tránh confused deputy.
+When a service acts on a user's behalf, it must preserve **requester/actor context** and verify the requester's permissions on the action/resource. A worker's IAM permissions must never automatically become the end user's business permissions; this prevents confused deputy attacks.
 
-### 3.3. Giữ ranh giới tenant ở mọi lớp
+### 3.3. Preserve Tenant Boundaries at Every Layer
 
-Tenant có thể được cô lập bằng account/project/subscription, role, resource namespace, database row policy hoặc tổ hợp. Khi dùng chung tài nguyên, policy phải ràng buộc tenant đã được xác minh với tenant của resource. Tag như `tenant_id` chỉ đáng tin nếu quy trình gán và sửa tag được kiểm soát; nếu một workload có thể tự đổi tag để nhận quyền, tag condition có thể trở thành đường leo thang.
+Tenants can be isolated via accounts/projects/subscriptions, roles, resource namespaces, database row policies, or combinations thereof. When sharing resources, policies must bind verified tenants to resource tenants. Tags like `tenant_id` are trustworthy only if tag assignment and modification workflows are controlled; if a workload can change its own tags to gain permissions, tag conditions become an escalation path.
 
-### 3.4. Tách quyền triển khai khỏi quyền runtime
+### 3.4. Separate Deployment Permissions from Runtime Permissions
 
-CI/CD cần quyền tạo hoặc cập nhật hạ tầng trong phạm vi xác định. Ứng dụng chạy production chỉ nên nhận quyền runtime cần thiết, không giữ quyền `iam:CreatePolicy`, `iam:AttachRolePolicy` hoặc quyền quản trị cluster nếu không có lý do rõ ràng. Dùng identity triển khai riêng, short-lived credentials và tách môi trường dev/staging/prod.
+CI/CD needs permissions to create or update infrastructure within defined bounds. Production applications should hold only necessary runtime permissions, not `iam:CreatePolicy`, `iam:AttachRolePolicy`, or cluster-admin rights without clear justification. Use dedicated deployment identities, short-lived credentials, and separate dev/staging/prod environments.
 
-### 3.5. Có thể review, test và tái dựng
+### 3.5. Reviewable, Testable, and Reproducible
 
-Policy cần nằm trong version control, có owner, lịch sử thay đổi, test, phê duyệt và artifact triển khai. Tránh sửa trực tiếp bằng console rồi để IaC không phản ánh trạng thái thật. Một policy đã phát hành cần có version/hash hoặc release commit để audit quyết định và thay đổi hạ tầng.
+Policies must live in version control with owners, change history, tests, approvals, and deployment artifacts. Avoid editing directly in consoles and letting IaC drift from live state. Released policies should carry a version/hash or release commit for auditing decisions and infrastructure changes.
 
-## 4. Luồng quản lý policy-as-code
+## 4. Policy-as-Code Management Workflow
 
 ```mermaid
 flowchart TD
-  A[Developer sửa IaC / IAM policy] --> B[Pull request + review]
+  A[Developer edits IaC / IAM policy] --> B[Pull request + review]
   B --> C[Format, schema, validate]
   C --> D[Generate plan / rendered manifests]
   D --> E[Policy-as-code checks]
-  E --> F{Có vi phạm?}
-  F -->|Có| G[Block + báo rule và resource]
-  F -->|Không| H[Security review / approval theo risk]
-  H --> I[Apply bằng deployment identity giới hạn]
+  E --> F{Violations found?}
+  F -->|Yes| G[Block + report rule and resource]
+  F -->|No| H[Security review / approval by risk]
+  H --> I[Apply with scoped deployment identity]
   I --> J[Cloud state / runtime resources]
   J --> K[Drift detection + inventory]
   K --> L[Audit, alert, remediation]
 ```
 
-Một pipeline thường có các bước:
+A typical pipeline includes these steps:
 
-1. **Format và validate:** kiểm tra cú pháp IaC, module/provider version, schema và tham chiếu.
-2. **Plan/render:** tạo Terraform plan JSON hoặc manifest đã render để đánh giá cấu hình thực sự dự kiến triển khai.
-3. **Policy checks:** kiểm tra wildcard, trust principal, public access, tenant scope, encryption, logging và quyền quản trị.
-4. **Test policy:** positive/negative test cho các tình huống cho phép, từ chối, missing condition và ngoại lệ.
-5. **Review:** người có thẩm quyền xem diff, tác động quyền và ngoại lệ; thay đổi mở rộng privilege cần mức phê duyệt cao hơn.
-6. **Apply:** CI dùng deployment identity riêng, chỉ chạy từ nhánh/workflow đáng tin cậy và phạm vi môi trường được duyệt.
-7. **Verify và drift detection:** kiểm tra trạng thái cloud sau apply, phát hiện console change hoặc resource ngoài IaC.
-8. **Audit/remediation:** lưu ai thay đổi gì, policy version nào, plan nào được duyệt và kết quả thực thi.
+1. **Format and validate:** check IaC syntax, module/provider versions, schemas, and references.
+2. **Plan/render:** generate Terraform JSON plans or rendered manifests to evaluate what is actually slated for deployment.
+3. **Policy checks:** check wildcards, trust principals, public access, tenant scopes, encryption, logging, and admin permissions.
+4. **Policy testing:** positive/negative tests for allowed cases, denied cases, missing conditions, and exceptions.
+5. **Review:** authorized reviewers inspect diffs, permission impacts, and exceptions; privilege-expanding changes require higher approval levels.
+6. **Apply:** CI uses a dedicated deployment identity, running only from trusted branches/workflows and approved environment scopes.
+7. **Verify and drift detection:** inspect cloud state post-apply, catching console edits or unmanaged out-of-band resources.
+8. **Audit/remediation:** record who changed what, which policy version applied, which plan was approved, and execution outcomes.
 
-Không nên chạy `apply` chỉ vì policy check trả pass. Cần xác minh plan đúng commit đã review, không bị thay đổi giữa plan và apply, và credentials của pipeline không bị workflow từ fork hoặc pull request không tin cậy sử dụng.
+Never run `apply` simply because policy checks passed. Verify the plan matches the reviewed commit, did not mutate between plan and apply, and pipeline credentials cannot be invoked by workflows from untrusted forks or pull requests.
 
-## 5. Ví dụ Terraform: IAM policy có phạm vi tài nguyên hẹp
+## 5. Terraform Example: IAM Policy with Narrow Resource Scope
 
-Giả sử `report-reader` chỉ cần đọc object trong prefix của `tenant-a` ở bucket báo cáo. Ví dụ dưới đây là **AWS IAM identity policy minh họa**; tên bucket, ARN, provider và quy tắc thực tế cần thay bằng cấu hình của môi trường.
+Suppose `report-reader` only needs to read objects under `tenant-a`'s prefix in a reports bucket. The example below is an **illustrative AWS IAM identity policy**; substitute real bucket names, ARNs, providers, and environment rules.
 
 ```hcl
 resource "aws_iam_policy" "tenant_a_report_reader" {
@@ -122,24 +122,24 @@ resource "aws_iam_role_policy_attachment" "report_reader" {
 }
 ```
 
-Điểm đáng chú ý:
+Key takeaways:
 
-- Action chỉ là `s3:GetObject`; không cấp `PutObject`, `DeleteObject` hoặc toàn bộ `s3:*`.
-- Resource giới hạn trong prefix `tenant-a/*`; không dùng toàn bucket hoặc mọi bucket.
-- Role runtime riêng cho report reader; không gắn policy này vào role triển khai hạ tầng.
-- Nếu ứng dụng cần `ListBucket`, quyền đó thường cần statement riêng trên ARN bucket và condition `s3:prefix` phù hợp; không mở rộng `Resource` object thành wildcard toàn hệ thống để “cho chạy được”.
+- Action is only `s3:GetObject`; no `PutObject`, `DeleteObject`, or full `s3:*`.
+- Resource is scoped to prefix `tenant-a/*`; not the whole bucket or all buckets.
+- Dedicated runtime role for `report_reader`; do not attach this policy to infrastructure deployment roles.
+- If the app needs `ListBucket`, that usually requires a separate statement on the bucket ARN with an appropriate `s3:prefix` condition; never widen object `Resource` to a system-wide wildcard just to "make it work."
 
-**Giới hạn:** IAM policy chỉ là một phần trong quyết định hiệu lực của AWS. Kết quả còn phụ thuộc identity policy, resource policy, permissions boundary, session policy, SCP/RCP (nếu áp dụng), trust policy và explicit deny. Cần xác minh ngữ nghĩa theo loại principal và dịch vụ AWS đang dùng; không suy ra rằng một statement `Allow` bảo đảm request cuối cùng được phép.
+**Limitations:** An IAM policy is only one part of AWS's effective decision. Outcomes also depend on identity policies, resource policies, permissions boundaries, session policies, SCPs/RCPs (where applicable), trust policies, and explicit denies. Verify semantics for the specific principal type and AWS service in use; never assume a single `Allow` statement guarantees the final request succeeds.
 
-### Trust policy cần giới hạn ai được assume role
+### Trust Policies Must Restrict Who Can Assume Roles
 
-Một role đọc báo cáo cần trust relationship giới hạn workload được phép nhận role. Tránh principal wildcard hoặc điều kiện trust không kiểm soát. Trong môi trường Kubernetes dùng IAM Roles for Service Accounts (IRSA), trust policy thường ràng buộc OIDC provider, audience và subject claim tương ứng với namespace/service account cụ thể. Với workload identity của nền tảng khác, áp dụng cơ chế tương đương theo provider.
+A report-reading role needs a trust relationship limiting which workloads may assume it. Avoid wildcard principals or uncontrolled trust conditions. In Kubernetes using IAM Roles for Service Accounts (IRSA), trust policies typically bind the OIDC provider, audience, and subject claim matching the exact namespace/service account. On other platforms, apply equivalent workload-identity mechanisms.
 
-Không đưa private key, access key dài hạn hoặc secret vào file `.tf`, output plan, variable plaintext hay repository. Terraform state có thể chứa dữ liệu nhạy cảm ngay cả khi thuộc tính được đánh dấu `sensitive`; bảo vệ remote backend bằng encryption, access control, locking và retention phù hợp.
+Never place private keys, long-lived access keys, or secrets in `.tf` files, plan outputs, plaintext variables, or repositories. Terraform state can hold sensitive data even when attributes are marked `sensitive`; protect remote backends with encryption, access control, locking, and appropriate retention.
 
-## 6. Policy-as-code kiểm tra Terraform plan bằng OPA/Rego
+## 6. Policy-as-Code Checking Terraform Plans with OPA/Rego
 
-Ngoài việc khai báo IAM bằng Terraform, có thể dùng policy engine để kiểm tra **plan đã render** trước khi apply. Ví dụ sau dùng cú pháp **Rego v1** và giả định Terraform plan JSON chứa resource `aws_iam_policy` với trường `change.after.policy` là JSON string đã biết tại thời điểm plan.
+Beyond declaring IAM in Terraform, a policy engine can inspect **rendered plans** before apply. The following example uses **Rego v1** syntax and assumes Terraform plan JSON contains `aws_iam_policy` resources with `change.after.policy` as a JSON string known at plan time.
 
 ```rego
 package terraform.authz
@@ -171,11 +171,11 @@ deny contains msg if {
 }
 ```
 
-Đây là **guardrail minh họa**, chưa phải bộ kiểm tra IAM đầy đủ. Cấu trúc policy có thể dùng `Action`/`Resource` dưới dạng mảng, có `NotAction`, `NotResource`, condition, nhiều loại policy resource hoặc giá trị chưa biết ở plan. Production cần chuẩn hóa dữ liệu và kiểm tra cả các dạng tương đương; không chỉ so sánh một chuỗi `"*"`. Một số cloud action hợp lệ cần resource wildcard nhưng phải được xét bằng allowlist ngoại lệ có lý do và reviewer.
+This is an **illustrative guardrail**, not a comprehensive IAM checker. Policy structures can use `Action`/`Resource` as arrays, include `NotAction`, `NotResource`, conditions, multiple policy resource types, or plan-time unknown values. Production rules must normalize data and inspect equivalent forms rather than matching only the literal string `"*"`. Some legitimate cloud actions require resource wildcards, which must be handled via justified, reviewer-approved exception allowlists.
 
-Terraform plan JSON có thể đánh dấu giá trị chưa biết trong `change.after_unknown`. Với trường quyền nhạy cảm chưa xác định được, pipeline nên **fail closed hoặc yêu cầu review/plan hoàn chỉnh** theo policy của tổ chức; không coi “chưa nhìn thấy wildcard” là bằng chứng an toàn.
+Terraform plan JSON can mark unknown values in `change.after_unknown`. For undetermined sensitive permission fields, pipelines should **fail closed or require complete plans/manual review** per organizational policy; never treat "no wildcard seen" as proof of safety.
 
-Có thể chạy policy test trong pipeline bằng OPA/Conftest. Ví dụ lệnh minh họa khi repository đã cấu hình đúng input và policy directory:
+Policy tests can run in pipelines using OPA/Conftest. Illustrative commands when the repository already configures inputs and the policy directory:
 
 ```bash
 terraform fmt -check -recursive
@@ -185,94 +185,94 @@ terraform show -json tfplan > tfplan.json
 conftest test tfplan.json --policy policy/
 ```
 
-Lệnh trên chỉ là một mẫu quy trình. Phải bảo vệ `tfplan` và `tfplan.json` vì plan có thể chứa giá trị nhạy cảm; không upload công khai artifact hoặc in toàn bộ plan vào log CI. Pipeline thực tế cần pin phiên bản Terraform/provider/OPA/Conftest và dùng plan được review đúng commit.
+These commands are merely a workflow template. Protect `tfplan` and `tfplan.json` since plans can hold sensitive values; never upload them as public artifacts or print full plans into CI logs. Production pipelines must pin Terraform/provider/OPA/Conftest versions and apply the exact plan reviewed for the commit.
 
-## 7. Kiểm soát tenant trong cloud IAM và ứng dụng
+## 7. Enforcing Tenant Controls Across Cloud IAM and Applications
 
-Tenant isolation nên được bảo vệ bằng nhiều lớp có ngữ nghĩa rõ:
+Tenant isolation should be protected across multiple clearly defined layers:
 
-| Lớp | Cách áp dụng | Điều cần xác minh |
+| Layer | Application Method | What to Verify |
 |---|---|---|
-| Account/project/subscription | Cô lập workload hoặc dữ liệu theo tenant khi phù hợp | Cross-account/project trust, billing/admin access và đường hỗ trợ. |
-| Workload identity | Role/service account riêng hoặc claim/tag đã xác minh | Workload tenant A không thể assume identity tenant B. |
-| Resource ARN/name | Giới hạn resource/prefix theo tenant | Không cho client tự chọn ARN/prefix ngoài phạm vi. |
-| Resource tag/attribute | ABAC theo tenant tag hoặc owner | Chỉ identity được kiểm soát mới được tạo/sửa tag dùng làm điều kiện quyền. |
-| Database row policy | Ràng buộc `tenant_id` từ server trong query/RLS | Connection pool reset context; DB role không bypass policy ngoài ý muốn. |
-| Application authorization | Kiểm tra subject/action/resource/context tại PEP/PDP | BOLA/IDOR không thể truy cập chéo tenant qua API/search/export. |
+| Account/project/subscription | Isolate workloads or data by tenant when appropriate | Cross-account/project trust, billing/admin access, and support paths. |
+| Workload identity | Separate role/service account or verified claims/tags | Tenant A workload cannot assume tenant B identity. |
+| Resource ARN/name | Scope resources/prefixes by tenant | Clients cannot pick out-of-scope ARNs/prefixes. |
+| Resource tag/attribute | ABAC via tenant tag or owner | Only controlled identities can create/edit tags used in permission conditions. |
+| Database row policy | Enforce server-side `tenant_id` in queries/RLS | Connection pools reset context; DB roles cannot unintentionally bypass policies. |
+| Application authorization | Check subject/action/resource/context at PEP/PDP | BOLA/IDOR cannot access cross-tenant via API/search/export. |
 
-Ví dụ ABAC dựa trên tag có thể so sánh `principal.tenant` với `resource.tenant`. Nhưng nếu workload được phép tự gắn `tenant=A` lên resource rồi dựa vào tag đó để truy cập, nó có thể tự mở quyền. Cần quản lý riêng quyền **gán/sửa tag**, kiểm tra nguồn tag và audit thay đổi. Với tài nguyên nhạy cảm, có thể cần account hoặc resource boundary mạnh hơn tag condition đơn lẻ.
+For example, tag-based ABAC may compare `principal.tenant` with `resource.tenant`. Yet if a workload can attach `tenant=A` to a resource itself and rely on that tag for access, it can grant itself access. Manage **tag assignment/editing permissions** separately, verify tag provenance, and audit tag mutations. For sensitive resources, stronger account or resource boundaries may be required beyond tag conditions alone.
 
-Đối với Kubernetes, `RoleBinding` trong namespace có phạm vi hẹp hơn `ClusterRoleBinding`; cấp quyền `get/list/watch secrets` cho service account toàn cluster có tác động rất lớn. Policy-as-code nên kiểm tra subject, verbs, apiGroups, resources và namespace, đồng thời phát hiện quyền tạo pod đặc quyền, mount hostPath hoặc impersonate service account có thể dẫn tới leo thang.
+For Kubernetes, a namespaced `RoleBinding` has narrower scope than a `ClusterRoleBinding`; granting cluster-wide `get/list/watch secrets` to a service account carries massive impact. Policy-as-code should inspect subjects, verbs, `apiGroups`, resources, and namespaces, and flag permissions to create privileged pods, mount `hostPath`, or impersonate service accounts that could enable escalation.
 
-## 8. Ngoại lệ và break-glass access
+## 8. Exceptions and Break-Glass Access
 
-Không phải mọi quyền rộng đều có thể loại bỏ tuyệt đối: hệ thống backup, incident response, migration hoặc khôi phục dữ liệu đôi khi cần quyền tạm thời cao hơn. Ngoại lệ phải được mô hình hóa như một **đường cấp quyền đặc biệt có kiểm soát**, không phải comment khiến scanner bỏ qua rule.
+Not all broad permissions can be eliminated entirely: backups, incident response, migrations, or data recovery sometimes require temporarily elevated access. Exceptions must be modeled as a **controlled special-grant path**, not inline comments silencing scanner rules.
 
-Một ngoại lệ tốt có:
+A sound exception includes:
 
-- **Owner và lý do:** ai chịu trách nhiệm, use case nào cần quyền.
-- **Phạm vi:** action, resource, tenant, account và môi trường cụ thể.
-- **Thời hạn:** hết hạn tự động hoặc được review định kỳ; không cấp vĩnh viễn nếu chỉ dùng cho sự cố.
-- **Phê duyệt:** tách người yêu cầu và người duyệt cho quyền nhạy cảm.
-- **Audit:** ghi lúc kích hoạt, caller, resource, action, ticket/incident và lúc thu hồi.
-- **Kiểm thử:** policy check chứng minh ngoại lệ chỉ cho phép đúng tình huống, còn các trường hợp ngoài phạm vi vẫn bị từ chối.
+- **Owner and justification:** who is accountable, and which use case requires the permission.
+- **Scope:** exact actions, resources, tenants, accounts, and environments.
+- **Expiration:** automatic expiry or scheduled review; never permanent if meant only for incidents.
+- **Approval:** separate requester and approver for sensitive permissions.
+- **Auditing:** record activation time, caller, resource, action, ticket/incident, and revocation time.
+- **Testing:** policy checks proving the exception allows only the intended case while out-of-scope cases remain denied.
 
-Không đặt secret hoặc token break-glass trong IaC repo. Quy trình cấp credential khẩn cấp cần được bảo vệ riêng, có rotation và giám sát.
+Never store break-glass secrets or tokens in an IaC repo. Emergency credential issuance workflows must be separately protected, rotated, and monitored.
 
-## 9. Drift detection và quản lý thay đổi ngoài IaC
+## 9. Drift Detection and Managing Out-of-Band Changes
 
-IaC mô tả desired state, nhưng cloud resource có thể bị thay đổi bằng console, CLI, API khác hoặc automation ngoài pipeline. **Configuration drift** xảy ra khi trạng thái thực khác với trạng thái được quản lý trong code/state. Với IAM, drift có thể tạo quyền mới ngoài review hoặc âm thầm gỡ một deny/condition.
+IaC describes desired state, yet cloud resources can be altered via console, CLI, other APIs, or out-of-band automation. **Configuration drift** occurs when live state diverges from code/state definitions. In IAM, drift can create unreviewed permissions or silently drop a deny/condition.
 
-Quy trình kiểm soát nên:
+A control workflow should:
 
-1. Chạy plan/drift detection định kỳ và sau thay đổi đặc quyền.
-2. So sánh cloud inventory với source of truth; phân biệt thay đổi có chủ đích, thay đổi do service tự quản và thay đổi trái quy trình.
-3. Alert khi xuất hiện policy/role/trust/resource policy ngoài danh mục hoặc privilege tăng bất thường.
-4. Xác minh tác động trước khi tự động revert; một số thay đổi sự cố cần giữ nguyên bằng chứng trước khi remediation.
-5. Đồng bộ thay đổi được phê duyệt về IaC, không để console trở thành nguồn cấu hình thứ hai không được kiểm soát.
-6. Ghi audit actor, thời gian, resource, policy diff và ticket/approval.
+1. Run scheduled plan/drift detection and trigger runs after privileged changes.
+2. Compare cloud inventory against the source of truth; distinguish intentional changes, service-managed updates, and out-of-process changes.
+3. Alert when unlisted policies/roles/trusts/resource policies appear or privileges expand anomalously.
+4. Assess impact before auto-reverting; some incident changes preserve forensic evidence prior to remediation.
+5. Reconcile approved changes back into IaC rather than letting the console become an uncontrolled second source of truth.
+6. Audit actor, timestamp, resource, policy diff, and ticket/approval.
 
-Không nên tự động `apply` để sửa mọi drift mà không đánh giá tác động: có thể làm gián đoạn workload hoặc xóa cấu hình khẩn cấp cần điều tra. Với quyền nguy hiểm, có thể chặn thay đổi ngoài pipeline hoặc yêu cầu xác nhận bổ sung.
+Do not blindly auto-`apply` to fix every drift without impact assessment: doing so can disrupt workloads or wipe emergency investigation configs. For high-risk permissions, block out-of-pipeline edits or require extra verification.
 
-## 10. Bảo vệ pipeline và Terraform state
+## 10. Protecting the Pipeline and Terraform State
 
-Policy-as-code chỉ an toàn khi **đường triển khai chính sách** cũng được bảo vệ. Nếu người dùng có thể sửa workflow CI, thay policy test, đổi module source hoặc dùng credential apply, họ có thể bỏ qua mọi guardrail.
+Policy-as-code is only as trustworthy as **the policy deployment path**. If users can alter CI workflows, tamper with policy tests, swap module sources, or abuse apply credentials, every guardrail can be bypassed.
 
-- **Protected branches và review:** yêu cầu review từ code owner/security cho IAM, trust policy, organization guardrail và role đặc quyền.
-- **Pipeline identity riêng:** dùng OIDC federation hoặc credential ngắn hạn; không chia sẻ một access key quản trị lâu dài giữa developer và CI.
-- **Plan/apply cùng provenance:** bảo đảm apply đúng plan đã được duyệt, đúng commit và đúng workspace/environment; kiểm soát race khi hạ tầng đổi giữa plan và apply.
-- **Không chạy code không tin cậy với quyền production:** fork PR hoặc workflow do contributor chưa tin cậy không được nhận secret/deployment token.
-- **Bảo vệ state:** remote backend có encryption, access control, versioning/backup và locking; state có thể chứa secret hoặc dữ liệu nội bộ.
-- **Pin dependencies:** pin provider/module/action và kiểm soát nguồn tải; review thay đổi version có thể ảnh hưởng cách tạo policy.
-- **Audit:** lưu ai approve/apply, commit, plan digest, environment, policy check result và kết quả cloud API.
+- **Protected branches and reviews:** require code-owner/security reviews for IAM, trust policies, organizational guardrails, and privileged roles.
+- **Dedicated pipeline identity:** use OIDC federation or short-lived credentials; never share a long-lived admin access key across developers and CI.
+- **Plan/apply provenance:** guarantee `apply` executes the exact approved plan, commit, and workspace/environment; guard against races if infrastructure shifts between plan and apply.
+- **Never run untrusted code with production privileges:** fork PRs or workflows from untrusted contributors must never receive secrets or deployment tokens.
+- **Protect state:** remote backends need encryption, access control, versioning/backups, and locking; state may contain secrets or internal metadata.
+- **Pin dependencies:** pin providers/modules/actions and control download sources; review version bumps that may alter generated policies.
+- **Auditing:** log who approved/applied, commit, plan digest, environment, policy check outcomes, and cloud API responses.
 
-Terraform `sensitive = true` chủ yếu giúp che giá trị khỏi một số output giao diện/log; **không phải mã hóa state** và không làm cho secret an toàn nếu state backend có quyền đọc quá rộng. Ưu tiên tham chiếu secret từ secret manager và hạn chế quyền đọc state.
+Terraform's `sensitive = true` primarily hides values from certain UI/log outputs; **it does not encrypt state** and does not make secrets safe if state backend permissions are overly broad. Prefer referencing secrets from a secret manager and strictly limiting state read access.
 
-## 11. Kiểm thử policy-as-code
+## 11. Testing Policy-as-Code
 
-Một bộ kiểm thử cần chứng minh cả cấu hình được phép lẫn cấu hình bị từ chối. Chỉ có test “plan không lỗi” không đủ.
+Test suites must prove both permitted and denied configurations. Passing "plan ran without syntax errors" is insufficient.
 
-| Trường hợp | Kỳ vọng |
+| Case | Expectation |
 |---|---|
-| Role chỉ đọc đúng bucket/prefix và action cần thiết | Pass; scope không rộng hơn nhiệm vụ. |
-| IAM policy cấp `Action: "*"` hoặc resource wildcard ngoài allowlist | Fail và chỉ rõ resource/rule vi phạm. |
-| Trust policy cho principal không xác định hoặc quá rộng | Fail hoặc yêu cầu exception review. |
-| Workload tenant A assume role/resource tenant B | Bị chặn bởi trust/ABAC/resource boundary và runtime test. |
-| Role runtime có quyền sửa IAM policy/attach admin policy | Fail nếu không thuộc deployment/admin role đã phê duyệt. |
-| Kubernetes workload được `cluster-admin` ngoài trường hợp đặc biệt | Fail; exception có owner, expiry và approval. |
-| Resource policy cho phép public access | Fail trừ khi resource được phân loại public và có approval rõ. |
-| Policy condition phụ thuộc tag do workload tự sửa | Fail review hoặc test chứng minh quyền sửa tag được tách riêng. |
-| Giá trị policy chưa biết trong plan | Fail closed hoặc yêu cầu bước review bổ sung theo rule. |
-| Ngoại lệ break-glass hết hạn | Không còn được áp dụng; cảnh báo nếu vẫn active. |
-| Drift tạo thêm quyền ngoài IaC | Alert, có quy trình xác minh/remediation và audit. |
-| IaC policy check bị bỏ qua trong workflow | Pipeline protection ngăn apply; test workflow permissions. |
-| Policy app-level cho phép user đọc object tenant khác | Runtime authorization test phải từ chối dù cloud IAM cho service đọc DB. |
+| Role reads only required bucket/prefix and actions | Pass; scope no broader than task. |
+| IAM policy grants `Action: "*"` or unallowlisted resource wildcard | Fail and pinpoint violating resource/rule. |
+| Trust policy allows unknown or overly broad principal | Fail or require exception review. |
+| Tenant A workload assumes tenant B role/resource | Blocked by trust/ABAC/resource boundary and runtime tests. |
+| Runtime role can edit IAM policies/attach admin policies | Fail unless part of approved deployment/admin role. |
+| Kubernetes workload gets `cluster-admin` outside special cases | Fail; exceptions require owner, expiry, and approval. |
+| Resource policy grants public access | Fail unless resource is classified public with explicit approval. |
+| Policy condition relies on workload-editable tag | Fail review or test proving tag-edit permissions are separated. |
+| Unknown policy value at plan time | Fail closed or require extra review step per rule. |
+| Expired break-glass exception | No longer active; alert if still present. |
+| Drift introduces extra permissions outside IaC | Alert with verification/remediation workflow and audit. |
+| IaC policy check bypassed in workflow | Pipeline protection blocks apply; test workflow permissions. |
+| App-level policy lets user read another tenant's object | Runtime authorization test must deny even if Cloud IAM lets service read DB. |
 
-### Unit test policy và integration test cloud
+### Policy Unit Tests vs. Cloud Integration Tests
 
-**Unit test policy-as-code** chạy trên fixture plan/manifest đã biết để kiểm tra rule. **Integration test** kiểm tra identity thật trong môi trường sandbox: role có assume đúng workload không, service chỉ đọc đúng resource không, database/RLS giữ tenant scope không. **Runtime application test** gọi API với principal/tenant khác nhau để xác nhận BOLA/BFLA bị chặn. Không dùng unit test Rego thay cho kiểm thử permission ở cloud provider vì semantics của policy engine, identity federation và service API còn phụ thuộc môi trường.
+**Policy-as-code unit tests** run against known plan/manifest fixtures to validate rules. **Integration tests** verify real identities in a sandbox: does the role assume properly for the right workload, does the service read only target resources, do DB/RLS enforce tenant scopes? **Runtime application tests** call APIs with distinct principals/tenants to confirm BOLA/BFLA are blocked. Never substitute Rego unit tests for cloud-provider permission tests because policy engine semantics, identity federation, and service APIs depend on the live environment.
 
-### Ví dụ test case cho guardrail
+### Guardrail Test Case Examples
 
 ```text
 Case A — least privilege:
@@ -295,24 +295,24 @@ Case D — unknown plan value:
   Expected = BLOCK or manual approval; never assume PASS
 ```
 
-## 12. Quan sát và audit quyền hạ tầng
+## 12. Observability and Auditing Infrastructure Permissions
 
-Khi một request bị từ chối hoặc một role được thay đổi, cần nối được dấu vết **IaC commit → policy check → approval → deployment → cloud change → runtime decision**. Những thông tin hữu ích gồm:
+When a request is denied or a role changes, you must trace **IaC commit → policy check → approval → deployment → cloud change → runtime decision**. Useful records include:
 
-- Resource/role/policy ID và account/project/cluster/tenant scope.
-- Commit SHA, module/provider version, policy-as-code bundle version/hash.
-- Plan/apply identity, reviewer/approver, workflow run và thời điểm.
-- Policy check rule ID, kết quả, exception/expiry nếu có.
-- Cloud audit event hoặc Kubernetes audit record tương ứng.
-- Authorization decision tại application PEP/PDP khi quyền được dùng.
+- Resource/role/policy ID and account/project/cluster/tenant scope.
+- Commit SHA, module/provider versions, policy-as-code bundle version/hash.
+- Plan/apply identity, reviewer/approver, workflow run, and timestamp.
+- Policy check rule ID, outcome, exception/expiry if applicable.
+- Corresponding cloud audit event or Kubernetes audit record.
+- Authorization decision at the application PEP/PDP when the permission is exercised.
 
-Không log secret, private key, access token hoặc toàn bộ state. Giới hạn quyền xem log và state theo vai trò, tenant và mục đích điều tra. Audit log cũng là tài nguyên cần được authorization; người có quyền triển khai hạ tầng không mặc nhiên được sửa hoặc xóa bằng chứng kiểm toán.
+Never log secrets, private keys, access tokens, or entire state files. Restrict log and state read access by role, tenant, and investigation purpose. Audit logs are themselves assets requiring authorization; someone permitted to deploy infrastructure does not automatically get permission to edit or delete audit evidence.
 
-Metric có thể theo dõi: số policy violation theo mức độ, số ngoại lệ còn hiệu lực, IAM wildcard mới, drift ngoài pipeline, số role có privilege tăng, số lần assume role bất thường và tỷ lệ runtime authorization `DENY`/`ERROR` sau deployment. Tránh gắn ID cá nhân/tài nguyên có cardinality cao làm label metric.
+Metrics to track: policy violations by severity, active exceptions, new IAM wildcards, out-of-pipeline drift, roles with expanded privileges, anomalous role assumptions, and runtime authorization `DENY`/`ERROR` rates after deployments. Avoid high-cardinality personal/resource IDs as metric labels.
 
-## 13. Bài thực hành: review một thay đổi IAM trong Terraform
+## 13. Practice Exercise: Reviewing an IAM Change in Terraform
 
-Một pull request thêm quyền cho `invoice-worker`:
+A pull request adds permissions for `invoice-worker`:
 
 ```hcl
 resource "aws_iam_policy" "invoice_worker" {
@@ -328,19 +328,19 @@ resource "aws_iam_policy" "invoice_worker" {
 }
 ```
 
-Worker chỉ cần đọc file đối soát trong `tenant-A/invoices/`. **Hãy xác định vấn đề, đề xuất policy hẹp hơn và nêu các test cần chạy.**
+The worker only needs to read reconciliation files in `tenant-A/invoices/`. **Identify the issues, propose a narrower policy, and list the tests to run.**
 
-**Gợi ý lời giải:** Policy đang cấp cả đọc, ghi và xóa trên mọi prefix của bucket `company-data`, rộng hơn nhiệm vụ. Có thể chỉ cấp `s3:GetObject` trên `arn:aws:s3:::company-data/tenant-a/invoices/*`; nếu cần liệt kê, cấp `s3:ListBucket` riêng trên bucket ARN với condition prefix phù hợp. Kiểm tra trust policy chỉ cho đúng workload assume role, quyền sửa tag không cho phép tự đổi tenant, CI policy check phát hiện wildcard, integration test chứng minh tenant A đọc được đúng prefix và tenant B/operation ghi-xóa bị từ chối. Cũng cần xác minh các policy khác hoặc resource policy không vô tình mở rộng quyền hiệu lực.
+**Suggested solution:** The policy grants read, write, and delete across all prefixes of bucket `company-data`, far broader than the task. Grant only `s3:GetObject` on `arn:aws:s3:::company-data/tenant-a/invoices/*`; if listing is needed, add `s3:ListBucket` separately on the bucket ARN with an appropriate prefix condition. Verify the trust policy lets only the intended workload assume the role, tag-edit permissions prevent self-reassigning tenants, CI policy checks flag wildcards, and integration tests confirm tenant A reads the exact prefix while tenant B and write/delete operations are denied. Also verify other policies or resource policies do not inadvertently widen effective permissions.
 
-## 14. Checklist trước khi đưa IaC policy vào production
+## 14. Production Readiness Checklist for IaC Policies
 
-1. **Danh mục identity và resource:** xác định user, workload, role, service account, resource, action, tenant và trust relationship.
-2. **Least privilege:** không cấp action/resource wildcard nếu không có lý do và ngoại lệ được duyệt; tách quyền deploy và runtime.
-3. **Tenant boundary:** ràng buộc account/project, role, resource ARN/tag, DB và application authorization; bảo vệ nguồn dữ liệu tenant/tag.
-4. **Policy-as-code trong CI:** validate/render plan, kiểm tra rule, fail closed với giá trị quyền chưa biết và review thay đổi đặc quyền.
-5. **Pipeline/state an toàn:** credential ngắn hạn, protected workflow, plan provenance, state backend được mã hóa và giới hạn truy cập.
-6. **Version và lifecycle:** artifact có lịch sử, approval, hash/version; ngoại lệ có owner/expiry; rollback được đánh giá tác động quyền.
-7. **Drift và runtime:** phát hiện thay đổi ngoài IaC, audit cloud events, kiểm thử API/worker và PEP/PDP thực thi đúng policy.
-8. **Đo lường và điều tra:** theo dõi privilege expansion, policy violation, drift, assume-role bất thường và runtime `DENY`/`ERROR`.
+1. **Identity and resource inventory:** identify users, workloads, roles, service accounts, resources, actions, tenants, and trust relationships.
+2. **Least privilege:** avoid action/resource wildcards without approved justification and exceptions; separate deploy and runtime permissions.
+3. **Tenant boundaries:** bind accounts/projects, roles, resource ARNs/tags, DBs, and application authorization; protect tenant/tag data sources.
+4. **Policy-as-code in CI:** validate/render plans, evaluate rules, fail closed on unknown permission values, and review privileged changes.
+5. **Secure pipelines/state:** short-lived credentials, protected workflows, plan provenance, encrypted and access-restricted state backends.
+6. **Versioning and lifecycle:** artifacts carry history, approvals, and hashes/versions; exceptions have owners/expiries; rollbacks are assessed for permission impact.
+7. **Drift and runtime:** detect out-of-IaC edits, audit cloud events, test APIs/workers, and ensure PEP/PDP enforce policies properly.
+8. **Measurement and investigation:** monitor privilege expansion, policy violations, drift, unusual assume-role calls, and runtime `DENY`/`ERROR`.
 
-**Infrastructure as code policy** biến cấu hình quyền cloud thành thay đổi có thể review, kiểm thử, phê duyệt và tái tạo. Guardrail trong pipeline giúp ngăn quyền hạ tầng quá rộng trước khi triển khai; kiểm tra RBAC/ABAC, object và tenant tại runtime tiếp tục bảo vệ dữ liệu khi workload hoạt động. Hai lớp phải cùng nhất quán với nguyên tắc **least privilege, default deny và enforcement ở phía server** để tránh biến một cấu hình hạ tầng tiện lợi thành đường leo thang đặc quyền.
+**Infrastructure as code policy** turns cloud permission configurations into reviewable, testable, approvable, and reproducible changes. Pipeline guardrails prevent overly broad infrastructure permissions before deployment; runtime RBAC/ABAC, object, and tenant checks continue protecting data while workloads operate. Both layers must align with **least privilege, default deny, and server-side enforcement** to prevent a convenient infrastructure setup from turning into a privilege escalation path.

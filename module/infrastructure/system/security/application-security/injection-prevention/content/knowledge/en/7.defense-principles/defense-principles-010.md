@@ -1,91 +1,91 @@
-# Không coi sanitizer là authorization
+# Do Not Treat a Sanitizer as Authorization
 
-## 1. Nguyên tắc cốt lõi: dữ liệu sạch không đồng nghĩa với quyền truy cập
+## 1. Core principle: clean data does not equal access permission
 
-**Sanitizer** là một cơ chế xử lý dữ liệu nhằm đưa dữ liệu về dạng được phép sử dụng trong **một ngữ cảnh xác định**. Chẳng hạn, HTML sanitizer có thể loại bỏ các thẻ, thuộc tính hoặc giao thức URL không được chính sách hiển thị cho phép, để nội dung rich text được đưa lên trang web với rủi ro XSS thấp hơn.
+A **sanitizer** is a data-processing mechanism that brings data into a form permitted within **a specific context**. For example, an HTML sanitizer may strip tags, attributes, or URL protocols disallowed by a display policy so rich text can be rendered on a web page with lower XSS risk.
 
-**Authorization (kiểm soát quyền)** trả lời một câu hỏi khác: **chủ thể nào được phép thực hiện hành động gì trên tài nguyên nào, trong bối cảnh hiện tại?** Một người dùng có thể gửi một chuỗi hoàn toàn hợp lệ, đã được chuẩn hóa và HTML-sanitize, nhưng vẫn **không có quyền đọc hồ sơ, sửa đơn hàng, xuất báo cáo hoặc gọi một công cụ đặc quyền**.
+**Authorization (access control)** answers a different question: **which principal is allowed to perform which action on which resource, in the current context?** A user can send a completely valid string that has been normalized and HTML-sanitized, yet still **lack permission to read a profile, edit an order, export a report, or invoke a privileged tool**.
 
-Ví dụ:
+Example:
 
 ```text
 GET /api/documents/42
 
-Người dùng hiện tại: Alice
-Tài liệu 42: thuộc Bob, Alice không có quyền đọc
-ID "42": đúng định dạng số nguyên và không chứa ký tự nguy hiểm
-Kết quả đúng: từ chối truy cập dù ID hoàn toàn hợp lệ
+Current user: Alice
+Document 42: belongs to Bob, Alice has no read permission
+ID "42": valid integer format and contains no dangerous characters
+Correct result: deny access even though the ID is completely valid
 ```
 
-Đây là nguyên tắc thuộc chương **Nguyên tắc phòng thủ** của module `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION`. Phạm vi module nghiên cứu injection khi dữ liệu không tin cậy được diễn giải như lệnh, truy vấn hoặc cú pháp thực thi trong SQL/NoSQL, OS command, LDAP, XPath, template, XSS và prompt injection; các biện pháp gồm tham số hóa, output encoding, kiểm thử và phòng vệ theo ngữ cảnh. Trong hệ thống được phòng thủ tốt, **xử lý an toàn dữ liệu tại sink** và **kiểm tra quyền đối với tài nguyên/hành động** là hai lớp bảo vệ bổ sung cho nhau.
+This principle belongs to the **Defense Principles** chapter of module `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION`. The module examines injection when untrusted data is interpreted as commands, queries, or execution syntax across SQL/NoSQL, OS commands, LDAP, XPath, templates, XSS, and prompt injection; controls include parameterization, output encoding, testing, and contextual defenses. In a well-defended system, **safe data handling at the sink** and **authorization checks on resources/actions** are two complementary layers of protection.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt sanitizer, validation, canonicalization, output encoding, authentication và authorization.
-2. Giải thích vì sao một truy vấn đã được parameterize hoặc một chuỗi HTML đã được sanitize vẫn có thể dẫn tới truy cập trái phép.
-3. Thiết kế kiểm soát quyền ở server dựa trên danh tính đã xác thực, tài nguyên, hành động và quan hệ sở hữu/tenant/ACL.
-4. Nhận biết các cách dùng sanitizer sai mục đích trong SQL/NoSQL, command, LDAP/XPath, template/XSS và hệ thống LLM có công cụ.
-5. Viết ca kiểm thử tách riêng **tính an toàn của dữ liệu** và **quyền thực hiện thao tác**.
+1. Distinguish sanitizers, validation, canonicalization, output encoding, authentication, and authorization.
+2. Explain why a parameterized query or an HTML-sanitized string can still lead to unauthorized access.
+3. Design server-side authorization based on authenticated identity, resource, action, and ownership/tenant/ACL relationships.
+4. Recognize misuses of sanitizers across SQL/NoSQL, commands, LDAP/XPath, templates/XSS, and tool-using LLM systems.
+5. Write tests that separately verify **data safety** and **permission to perform the operation**.
 
-## 2. Phân biệt rõ các lớp bảo vệ
+## 2. Clearly distinguish the defense layers
 
-| Khái niệm | Câu hỏi cần giải đáp | Ví dụ đúng | Không bảo đảm điều gì? |
+| Concept | Question to answer | Proper example | What does it NOT guarantee? |
 | --- | --- | --- | --- |
-| **Parsing** | Input thô được tách và giải mã ra sao? | Parse query parameter thành chuỗi/số theo hợp đồng | Không xác thực quyền hoặc chống injection |
-| **Canonicalization** | Các dạng biểu diễn tương đương được xử lý nhất quán chưa? | Chuẩn hóa Unicode theo chính sách username | Không quyết định ai được sửa tài khoản |
-| **Input validation** | Giá trị có đúng kiểu, cấu trúc, phạm vi và ngữ nghĩa không? | `page` là số nguyên dương trong giới hạn | Không xác định người gọi có quyền với dữ liệu |
-| **Sanitization** | Nội dung có phù hợp với chính sách của một định dạng/đích không? | Sanitizer rich HTML loại bỏ markup nguy hiểm | Không cấp quyền đọc/ghi, không chứng minh nguồn đáng tin |
-| **Output encoding** | Ký tự được biểu diễn an toàn trong ngữ cảnh đầu ra chưa? | Encode văn bản trước khi đưa vào HTML | Không bảo đảm quyền xem nội dung đã render |
-| **Parameterization** | Giá trị có được tách khỏi cú pháp truy vấn không? | SQL prepared statement với bind parameter | Không xác nhận quyền đọc mọi hàng truy vấn trả về |
-| **Authentication** | Chủ thể đang gọi là ai? | Xác minh session/token tại server | Chỉ biết danh tính, chưa đủ quyền với tài nguyên cụ thể |
-| **Authorization** | Chủ thể được phép làm gì với tài nguyên này? | Kiểm tra owner, tenant và ACL trên từng thao tác | Không thay thế bảo vệ chống injection tại sink |
+| **Parsing** | How is raw input split and decoded? | Parse query parameters into strings/numbers per contract | Does not authenticate permissions or stop injection |
+| **Canonicalization** | Are equivalent representations handled consistently? | Normalize Unicode per username policy | Does not decide who may edit an account |
+| **Input validation** | Does the value match type, structure, range, and semantics? | `page` is a positive integer within bounds | Does not determine caller's rights to data |
+| **Sanitization** | Does content conform to a format/target policy? | Rich HTML sanitizer removing dangerous markup | Does not grant read/write rights; does not prove source is trusted |
+| **Output encoding** | Are characters represented safely in the output context? | Encode text before placing into HTML | Does not guarantee permission to view rendered content |
+| **Parameterization** | Are values separated from query syntax? | SQL prepared statements with bind parameters | Does not confirm permission to read all returned rows |
+| **Authentication** | Who is the calling principal? | Verify session/token on the server | Establishes identity only; insufficient for specific resource rights |
+| **Authorization** | What is the principal allowed to do with this resource? | Check owner, tenant, and ACL on every operation | Does not replace injection defense at the sink |
 
-**Sanitization** thường bị gọi chung cho nhiều thao tác khác nhau như loại ký tự, escaping hoặc chuẩn hóa. Khi review code, cần hỏi chính xác **hàm đó làm gì, chính sách nào được áp dụng và đầu ra dùng ở đâu**. Một tên hàm `sanitizeInput()` không chứng minh rằng mọi parser phía sau đều an toàn, càng không chứng minh quyền truy cập.
+**Sanitization** is often used loosely to refer to diverse operations such as stripping characters, escaping, or normalization. During code review, ask precisely **what the function does, which policy it applies, and where the output goes**. A function named `sanitizeInput()` does not prove downstream parsers are safe, much less prove access permission.
 
-Ví dụ một chuỗi `alice@example.com` có thể hợp lệ về cú pháp email, được encode để hiển thị HTML và được bind trong SQL. Nhưng những điều đó không cho người đang đăng nhập quyền đọc hộp thư, hóa đơn hay khóa API của Alice.
+For example, the string `alice@example.com` may be syntactically valid as an email, HTML-encoded for display, and bound in SQL. Yet none of that grants the logged-in user permission to read Alice's inbox, invoices, or API keys.
 
-## 3. Hai ranh giới tin cậy độc lập
+## 3. Two independent trust boundaries
 
-Một request thường vượt qua ít nhất hai ranh giới:
+A request typically crosses at least two boundaries:
 
-1. **Ranh giới dữ liệu – cú pháp:** đầu vào có thể thay đổi cấu trúc SQL, shell, template, HTML, LDAP/XPath hoặc chỉ thị LLM không?
-2. **Ranh giới quyền – tài nguyên:** danh tính đang gọi có được phép đọc, thay đổi hoặc kích hoạt hành động liên quan tới đối tượng đó không?
+1. **Data–syntax boundary:** can input alter SQL, shell, template, HTML, LDAP/XPath structure, or LLM instructions?
+2. **Permission–resource boundary:** is the calling identity authorized to read, modify, or trigger actions involving that object?
 
 ```mermaid
 flowchart TD
-    A["Request từ client không tin cậy"] --> B["Parse / validate dữ liệu"]
-    B --> C["Xác thực danh tính"]
-    C --> D["Kiểm tra quyền trên tài nguyên và hành động"]
-    D -->|"Không được phép"| E["Từ chối, không trả dữ liệu nhạy cảm"]
-    D -->|"Được phép"| F["Xây thao tác với API an toàn"]
+    A["Request from untrusted client"] --> B["Parse / validate data"]
+    B --> C["Authenticate identity"]
+    C --> D["Check permissions on resource and action"]
+    D -->|"Unauthorized"| E["Deny, return no sensitive data"]
+    D -->|"Authorized"| F["Build operation with safe APIs"]
     F --> G["SQL binding / command args / template variables"]
-    G --> H["Kết quả xử lý"]
-    H --> I["Output encoding / HTML sanitizer theo ngữ cảnh"]
-    I --> J["Phản hồi cho người dùng"]
+    G --> H["Processing result"]
+    H --> I["Contextual output encoding / HTML sanitizer"]
+    I --> J["Response to user"]
 ```
 
-Sơ đồ minh họa trách nhiệm, **không quy định một thứ tự máy móc cho mọi framework**. Thực tế, authentication có thể diễn ra trước validation; nhiều hệ thống gắn điều kiện authorization ngay vào câu truy vấn; một số thao tác cần kiểm tra quyền lại ở bước ghi hoặc lúc lấy dữ liệu sau khi trạng thái thay đổi.
+The diagram illustrates responsibilities, **not a rigid mechanical ordering for every framework**. In practice, authentication may happen before validation; many systems embed authorization conditions directly into queries; some operations need permission checks re-evaluated at write time or when fetching data after state changes.
 
-Điều bắt buộc là **không bỏ qua kiểm soát quyền chỉ vì dữ liệu đã qua sanitizer**. Kiểm tra quyền phải dùng danh tính và quyền từ **nguồn được server xác minh**, xét tài nguyên và hành động cụ thể, và cần được áp dụng ở mọi đường truy cập có thể dẫn tới thao tác đó.
+What is mandatory is **never skipping authorization checks just because data passed a sanitizer**. Permission checks must use identity and privileges from **a server-verified source**, consider the specific resource and action, and apply across every code path leading to that operation.
 
-### Ví dụ kiểm tra hai câu hỏi khác nhau
+### Example checking two different questions
 
-Một API nhận `GET /reports/17?format=html`:
+An API receives `GET /reports/17?format=html`:
 
-- `format=html` nằm trong allowlist định dạng: **validation PASS**.
-- `report_id=17` là số nguyên dương: **validation PASS**.
-- Đầu ra HTML được escape/sanitize: **output safety PASS**.
-- Người gọi chỉ có quyền xem báo cáo số 12: **authorization FAIL**.
+- `format=html` is in the format allowlist: **validation PASS**.
+- `report_id=17` is a positive integer: **validation PASS**.
+- HTML output is escaped/sanitized: **output safety PASS**.
+- The caller only has permission to view report 12: **authorization FAIL**.
 
-**Kết quả đúng là từ chối truy cập.** Không có bước làm sạch nào ở ba dòng đầu có thể thay thế dòng kiểm tra quyền cuối cùng.
+**The right outcome is denying access.** No cleaning step in the first three lines can substitute for the final permission check.
 
-## 4. Trường hợp điển hình: IDOR/BOLA dù SQL đã an toàn
+## 4. Classic case: IDOR/BOLA even when SQL is safe
 
-**IDOR** (*Insecure Direct Object Reference*) là mẫu lỗi khi ứng dụng dùng định danh đối tượng do client cung cấp để truy cập tài nguyên mà thiếu kiểm tra quyền phù hợp. Trong API, người ta cũng thường dùng thuật ngữ **BOLA** (*Broken Object Level Authorization*) để mô tả thiếu kiểm soát quyền ở cấp đối tượng.
+**IDOR** (*Insecure Direct Object Reference*) is a vulnerability pattern where an application uses a client-supplied object identifier to access a resource without proper permission checks. In APIs, **BOLA** (*Broken Object Level Authorization*) is also widely used to describe missing object-level access controls.
 
-Giả sử endpoint đọc tài liệu theo ID. Lập trình viên đã chuyển ID sang số nguyên và dùng SQL binding:
+Suppose an endpoint reads a document by ID. The developer converted the ID to an integer and used SQL binding:
 
 ```python
 def get_document_unsafe(conn, raw_document_id: str):
@@ -96,19 +96,19 @@ def get_document_unsafe(conn, raw_document_id: str):
     ).fetchone()
 ```
 
-Điểm tốt: giá trị ID được truyền dưới dạng **tham số SQL**, nên không tự trở thành token SQL. Nhưng hàm **không biết ai đang gọi** và **không kiểm tra họ được quyền xem tài liệu nào**. Nếu API trả kết quả trực tiếp, người dùng có thể đọc tài liệu ngoài phạm vi quyền của mình bằng cách thay ID hợp lệ.
+Good part: the ID value is passed as an **SQL parameter**, so it cannot become an SQL token. Yet the function **does not know who is calling** and **does not check which documents they may view**. If the API returns the result directly, users can read documents outside their permission scope by substituting valid IDs.
 
-Không thể chữa lỗi này bằng `html.escape(raw_document_id)`, loại bỏ ký tự đặc biệt, regex chỉ cho chữ số, hoặc đặt tên hàm `sanitize_id`. ID `42` vốn đã là chuỗi “sạch”; vấn đề là **quyền truy cập tài liệu 42**.
+You cannot fix this bug with `html.escape(raw_document_id)`, stripping special characters, a digits-only regex, or naming a function `sanitize_id`. The ID `42` is already a "clean" string; the bug is **permission to access document 42**.
 
-### 4.1. Ràng buộc theo tenant và quyền trên từng tài liệu
+### 4.1. Constraining by tenant and per-document permissions
 
-Giả sử hệ thống có:
+Suppose the system has:
 
 - `documents(id, tenant_id, title, body)`;
 - `document_permissions(document_id, user_id, can_read)`;
-- danh tính `current_user.id` và `current_user.tenant_id` được lấy từ middleware xác thực đáng tin cậy.
+- identities `current_user.id` and `current_user.tenant_id` obtained from trusted authentication middleware.
 
-Một cách kết hợp kiểm tra quyền vào truy vấn:
+One way to incorporate permission checks into the query:
 
 ```python
 def get_document_authorized(conn, document_id: int, current_user):
@@ -138,87 +138,87 @@ def get_document_authorized(conn, document_id: int, current_user):
     ).fetchone()
 ```
 
-Truy vấn này chỉ trả tài liệu khi **cùng tenant** và **tồn tại quyền đọc rõ ràng trong ACL**. Đây là mô hình minh họa: một sản phẩm thực tế có thể thêm quyền chủ sở hữu, nhóm, vai trò hoặc chính sách chia sẻ, nhưng phải quy định chúng một cách cụ thể và kiểm tra ở server.
+This query returns a document only when it is in the **same tenant** and **an explicit read grant exists in the ACL**. This is an illustrative model: a real product might add owner rights, groups, roles, or sharing policies, yet must define them explicitly and enforce them on the server.
 
-Khi không tìm thấy bản ghi, ứng dụng có thể trả `404 Not Found` để tránh tiết lộ đối tượng có tồn tại ngoài quyền hay không, hoặc `403 Forbidden` theo chính sách API. Dù chọn mã nào, **không gửi nội dung tài liệu bị từ chối** trong response hoặc log dành cho người gọi.
+When no record matches, the application can return `404 Not Found` to avoid disclosing whether an unauthorized object exists, or `403 Forbidden` per API policy. Regardless of status code, **never send denied document content** in responses or caller-visible logs.
 
-Điều cần lưu ý: `tenant_id` và `user_id` phải đến từ **ngữ cảnh danh tính được xác minh**, không lấy trực tiếp từ query parameter `?tenantId=...` hoặc JSON field `userId`. Việc client gửi một ID có format tốt không tạo ra chứng cứ về danh tính hoặc quyền.
+Note: `tenant_id` and `user_id` must come from the **verified identity context**, never directly from query parameter `?tenantId=...` or JSON field `userId`. Sending a well-formatted ID creates no proof of identity or permission.
 
-### 4.2. Phân quyền theo hành động, không chỉ theo đối tượng
+### 4.2. Action-level authorization, not only object-level
 
-Đọc được tài liệu chưa có nghĩa sửa hoặc xóa được tài liệu. Các hành động `read`, `update`, `delete`, `share`, `export` cần được kiểm tra theo chính sách riêng.
+Being able to read a document does not mean being able to edit or delete it. Actions `read`, `update`, `delete`, `share`, `export` must be checked under distinct policies.
 
 ```text
-Alice có quyền read trên document 42.
-Alice không có quyền update trên document 42.
+Alice has read permission on document 42.
+Alice does not have update permission on document 42.
 
-GET    /documents/42 -> cho phép nếu đáp ứng quyền read
-PATCH  /documents/42 -> từ chối nếu thiếu quyền update
-DELETE /documents/42 -> từ chối nếu thiếu quyền delete
+GET    /documents/42 -> allow if read permission is satisfied
+PATCH  /documents/42 -> deny if update permission is missing
+DELETE /documents/42 -> deny if delete permission is missing
 ```
 
-Sanitizer có thể làm sạch trường `title` trước khi lưu hoặc hiển thị, nhưng **không thể cấp quyền update**. Nếu API chỉ kiểm tra người dùng đã đăng nhập rồi cho sửa mọi tài liệu trong tenant, cần đối chiếu với mô hình quyền: cùng tenant **chưa chắc** đồng nghĩa có quyền trên mọi tài liệu.
+A sanitizer can clean the `title` field before saving or rendering, yet **cannot grant update permission**. If an API only checks that a user is logged in and then lets them edit any document in the tenant, recheck against the permission model: sharing a tenant **does not automatically** grant rights on every document.
 
-## 5. Sanitizer có phạm vi hữu hạn và không “nâng cấp độ tin cậy”
+## 5. Sanitizers have finite scope and do not "upgrade trust"
 
-### 5.1. HTML sanitizer bảo vệ cấu trúc markup, không xác minh chủ sở hữu
+### 5.1. HTML sanitizers protect markup structure, not ownership
 
-Giả sử ứng dụng hỗ trợ bình luận có định dạng đậm/nghiêng. Một HTML sanitizer có thể giữ `<strong>`, `<em>` và loại bỏ markup không được phép.
+Suppose an application supports bold/italic formatting in comments. An HTML sanitizer can preserve `<strong>`, `<em>` and strip disallowed markup.
 
 ```python
-# Ví dụ ý tưởng: sanitize_html là một sanitizer HTML
-# được duy trì và cấu hình theo allowlist thẻ/thuộc tính.
+# Conceptual example: sanitize_html is a maintained HTML sanitizer
+# configured with an allowlist of tags/attributes.
 clean_comment_html = sanitize_html(raw_comment_html)
 ```
 
-Sau bước này, `clean_comment_html` có thể phù hợp để hiển thị trong **ngữ cảnh HTML được thiết kế**, nhưng điều đó **không trả lời**:
+After this step, `clean_comment_html` may be suitable for rendering in the **designed HTML context**, yet that **does not answer**:
 
-- Người dùng có được đọc thread riêng tư này không?
-- Người dùng có quyền đăng bình luận trong thread đó không?
-- Người dùng có được sửa hoặc xóa bình luận của người khác không?
-- Nội dung có vi phạm quy định nghiệp vụ hoặc chính sách nền tảng không?
-- HTML đã được sanitize có an toàn khi tái sử dụng trong JavaScript, SQL hoặc một template engine khác không?
+- Is the user allowed to read this private thread?
+- Is the user authorized to post comments in that thread?
+- Is the user allowed to edit or delete another person's comment?
+- Does the content violate business rules or platform policies?
+- Is HTML-sanitized content safe when reused in JavaScript, SQL, or another template engine?
 
-Ví dụ người dùng chưa được cấp quyền truy cập thread nội bộ vẫn có thể gửi chuỗi `<strong>Xin chào</strong>` hoàn toàn hợp lệ. Hệ thống phải **từ chối thao tác** vì thiếu quyền, ngay cả khi sanitizer không phải xóa một ký tự nào.
+For example, a user not granted access to an internal thread can still submit the completely valid string `<strong>Hello</strong>`. The system must **reject the operation** for lacking permission, even if the sanitizer did not have to strip a single character.
 
-### 5.2. Sanitizer không thay thế output encoding
+### 5.2. Sanitizers do not replace output encoding
 
-Nếu chức năng chỉ hiển thị tên hoặc tiêu đề dưới dạng văn bản, ưu tiên **output encoding theo ngữ cảnh** hoặc DOM `textContent`:
+If a feature only displays a name or title as plain text, prefer **contextual output encoding** or DOM `textContent`:
 
 ```javascript
-// Khi chỉ muốn hiển thị văn bản:
+// When you only want to display text:
 titleElement.textContent = documentTitle;
 ```
 
-Nếu sản phẩm chủ động cho phép một tập HTML phong phú, dùng sanitizer HTML có chính sách rõ ràng trước khi chèn markup. Cả hai hướng **chỉ bảo vệ cách dữ liệu được diễn giải/hiển thị**. Chúng không thay thế quyền được xem `documentTitle`.
+If the product intentionally permits a rich subset of HTML, use an HTML sanitizer with an explicit policy before inserting markup. Both approaches **only protect how data is interpreted/displayed**. They do not replace authorization to view `documentTitle`.
 
-Một phản ví dụ:
+Counter-example:
 
 ```javascript
-// Vẫn sai về phân quyền nếu API đã trả dữ liệu riêng tư cho người lạ.
+// Still an authorization bug if the API already returned private data to a stranger.
 titleElement.textContent = privateDocumentTitle;
 ```
 
-Gán vào `textContent` giúp tránh HTML injection tại DOM sink, nhưng dữ liệu bí mật đã được **tiết lộ cho phía client**. Việc UI giấu một phần tử, tô mờ nội dung hay mã hóa HTML không thể thu hồi dữ liệu đã gửi.
+Assigning to `textContent` avoids HTML injection at the DOM sink, yet secret data has already been **disclosed to the client**. Hiding an element in the UI, blurring content, or HTML-encoding it cannot recall data already sent.
 
-### 5.3. Sanitizer không xác nhận nguồn gốc hoặc tính đúng đắn
+### 5.3. Sanitizers do not verify origin or correctness
 
-Nội dung “sạch” vẫn có thể sai, giả mạo hoặc không phù hợp với quyết định nhạy cảm. Ví dụ một bản tin từ dịch vụ ngoài đã loại bỏ thẻ HTML không vì vậy trở thành dữ liệu do quản trị viên xác nhận.
+"Clean" content can still be false, spoofed, or unfit for sensitive decisions. For instance, a feed from an external service stripped of HTML tags does not thereby become administrator-verified data.
 
-Cần phân biệt:
+Distinguish:
 
-- **Trust in syntax:** dữ liệu có phù hợp với ngôn ngữ đích không?
-- **Trust in identity/provenance:** ai cung cấp dữ liệu và nguồn đó có được xác minh không?
-- **Trust in authority:** nguồn/chủ thể có quyền quyết định hoặc yêu cầu hành động này không?
-- **Trust in content:** nội dung có đúng hay tuân thủ quy tắc nghiệp vụ không?
+- **Trust in syntax:** does data conform to the target language?
+- **Trust in identity/provenance:** who supplied the data and is that source verified?
+- **Trust in authority:** does the source/principal have authority to decide or request this action?
+- **Trust in content:** is the content accurate or compliant with business rules?
 
-Sanitization giải quyết một phần nhỏ trong câu hỏi đầu tiên, theo một ngữ cảnh cụ thể. Quyền hành động phải được kiểm tra dựa trên chính sách và danh tính ở phía server.
+Sanitization addresses a small portion of the first question in one specific context. Authority to act must be checked against server-side policies and identity.
 
-## 6. Ví dụ SQL/NoSQL: injection đã bị chặn vẫn có thể lộ dữ liệu
+## 6. SQL/NoSQL examples: even with injection blocked, data can still leak
 
-### 6.1. SQL parameterization không tự gắn quyền truy cập
+### 6.1. SQL parameterization does not automatically attach access rights
 
-Đoạn SQL dưới đây an toàn hơn trước SQL injection ở vị trí giá trị:
+The SQL below is safer against SQL injection in value positions:
 
 ```python
 rows = conn.execute(
@@ -227,9 +227,9 @@ rows = conn.execute(
 ).fetchall()
 ```
 
-Nhưng nếu `requested_customer_id` do client tự chọn và người gọi không có quyền với khách hàng đó, **lỗi quyền vẫn tồn tại**. Hãy dùng `authorized_customer_id` lấy từ ngữ cảnh xác thực hoặc kiểm tra quyền truy cập đối tượng khách hàng, đồng thời bảo đảm truy vấn bị giới hạn bởi tenant/ACL theo nghiệp vụ.
+Yet if `requested_customer_id` is chosen by the client and the caller has no permission for that customer, **an authorization bug remains**. Use `authorized_customer_id` from the authenticated context or verify access rights to the customer object, while ensuring queries are scoped by tenant/ACL per business rules.
 
-Ví dụ:
+Example:
 
 ```python
 rows = conn.execute(
@@ -242,22 +242,22 @@ rows = conn.execute(
 ).fetchall()
 ```
 
-Đoạn sau **chỉ đúng về authorization** nếu người gọi thực sự được phép xem `customer_id` đó trong tenant. Một hệ thống có hạn quyền theo khách hàng hoặc hóa đơn phải có kiểm tra bổ sung. Chỉ lấy tenant từ session rồi thêm `WHERE tenant_id = ?` không tự chứng minh mọi hành động trong tenant đều hợp lệ.
+This snippet is **only authorization-correct** if the caller is genuinely permitted to view that `customer_id` within the tenant. A system with per-customer or per-invoice restrictions requires extra checks. Taking tenant from the session and adding `WHERE tenant_id = ?` does not by itself prove every action inside the tenant is valid.
 
-### 6.2. NoSQL query builder không thay thế kiểm tra quyền
+### 6.2. NoSQL query builders do not replace permission checks
 
-Ví dụ MongoDB:
+MongoDB example:
 
 ```javascript
-// Filter có cấu trúc cố định, nhưng thiếu authorization cấp đối tượng.
+// Filter has a fixed structure, yet lacks object-level authorization.
 const document = await collection.findOne({
   _id: requestedDocumentId
 });
 ```
 
-Ứng dụng có thể validate kiểu `requestedDocumentId` và không cho object toán tử như `$ne` lọt vào filter. Tuy vậy, nếu tìm theo ID rồi trả về bất kể chủ sở hữu, đó vẫn là truy cập trái phép.
+The application may validate the type of `requestedDocumentId` and keep operator objects like `$ne` out of the filter. Yet looking up by ID and returning the document regardless of owner is still unauthorized access.
 
-Một thiết kế cần kết hợp các điều kiện từ context đã xác thực và chính sách quyền:
+A design must combine conditions from the authenticated context and permission policy:
 
 ```javascript
 const document = await collection.findOne({
@@ -267,64 +267,64 @@ const document = await collection.findOne({
 });
 ```
 
-Ví dụ giả định mô hình dữ liệu lưu mảng `permittedReaders` gồm các user ID được phép đọc. Nếu hệ thống lưu ACL ở collection khác, cần query/kiểm tra quyền tương ứng. Việc dùng NoSQL API an toàn, schema validation hoặc loại toán tử nguy hiểm **không tự cấp quyền**.
+This example assumes a data model storing a `permittedReaders` array of user IDs allowed to read. If ACLs live in another collection, query/check permissions accordingly. Using safe NoSQL APIs, schema validation, or stripping dangerous operators **does not grant permissions on its own**.
 
-### 6.3. Bảo vệ khỏi hai nhóm lỗi riêng biệt
+### 6.3. Protecting against two distinct bug classes
 
-| Biện pháp | Giảm rủi ro gì? | Điều cần bổ sung |
+| Control | What risk does it reduce? | What must be added? |
 | --- | --- | --- |
-| SQL bind parameter | Giá trị bị đọc thành cú pháp SQL | Authorization trên hàng/tài nguyên, kiểm tra quyền hành động |
-| NoSQL schema/type validation | Object không đáng tin bị hiểu thành toán tử truy vấn | Tenant scope, owner/ACL, quyền trên field hoặc thao tác |
-| Allowlist cột sắp xếp | Client điều khiển `ORDER BY` | Quyền đọc tập kết quả và giới hạn tài nguyên |
-| HTML sanitizer | Markup nguy hiểm trong nội dung render | Quyền truy cập bản ghi, quyền đăng/sửa/xóa và output context |
-| Kiểm tra đúng định dạng ID | ID sai kiểu hoặc sai miền giá trị | Xác minh ID thuộc tài nguyên người gọi được phép truy cập |
+| SQL bind parameter | Values being read as SQL syntax | Row/resource authorization, action permission checks |
+| NoSQL schema/type validation | Untrusted objects treated as query operators | Tenant scope, owner/ACL, field or operation permissions |
+| Sort-column allowlist | Client controlling `ORDER BY` | Permission to read the result set and resource limits |
+| HTML sanitizer | Dangerous markup inside rendered content | Record read rights, post/edit/delete rights, and output context |
+| ID format validation | Wrong ID type or out-of-range ID | Verify ID belongs to a resource the caller may access |
 
-Một kiểm thử đạt yêu cầu phải chứng minh **cả hai phía**: dữ liệu được xử lý an toàn và tài nguyên được bảo vệ đúng quyền.
+A satisfactory test must prove **both sides**: data is handled safely and resources are protected with proper permissions.
 
-## 7. OS command, đường dẫn và file: tên sạch không phải quyền đọc
+## 7. OS commands, paths, and files: a clean name is not read permission
 
-Một chức năng tải file có thể chuẩn hóa tên tệp, loại đường dẫn đi lên thư mục cha và kiểm tra định dạng. Những biện pháp này hữu ích để giảm path traversal hoặc vấn đề với shell, nhưng vẫn không trả lời **người gọi có quyền tải file đó không**.
+A file download feature may canonicalize filenames, strip parent-directory traversals, and check formats. Those controls help reduce path traversal or shell issues, yet still do not answer **whether the caller is authorized to download that file**.
 
 ```text
 GET /download?file=statement-2026.pdf
 
-Tên file hợp lệ: có
-Không chứa ký tự điều khiển lệnh: có
-File thuộc tài khoản khác: có
-Kết quả đúng: từ chối truy cập
+Valid filename: yes
+Contains command control characters: no
+File belongs to another account: yes
+Correct result: deny access
 ```
 
-Thiết kế an toàn hơn thường gồm:
+A safer design typically includes:
 
-1. Client cung cấp **ID tài nguyên**, thay vì đường dẫn hệ thống tùy ý.
-2. Server xác thực người gọi và kiểm tra quyền `download/read` trên file đó.
-3. Server tra đường dẫn/tệp thật từ nguồn dữ liệu nội bộ đã được kiểm soát quyền.
-4. Khi mở file, dùng API an toàn của filesystem, xét symlink, canonical path và khả năng race condition nếu môi trường yêu cầu.
-5. Nếu cần gọi chương trình xử lý file, dùng executable được chọn sẵn và **mảng đối số**, không nội suy input vào shell.
-6. Response và log không tiết lộ nội dung file nếu bất kỳ điều kiện quyền quan trọng nào thất bại.
+1. Client provides a **resource ID**, rather than an arbitrary system path.
+2. Server authenticates the caller and checks `download/read` permission on that file.
+3. Server looks up the actual file/path from an access-controlled internal data source.
+4. When opening the file, use safe filesystem APIs, accounting for symlinks, canonical paths, and potential race conditions if required by the environment.
+5. If a file-processing program must be invoked, use a preselected executable and an **argument array**, never interpolating input into a shell.
+6. Responses and logs do not disclose file content if any critical permission check fails.
 
-Lọc tên file bằng regex không thể xác định owner. Ngược lại, **đã có quyền với file** cũng không có nghĩa được phép đưa tên file vào một lệnh shell được nối chuỗi tùy ý. Phải áp dụng cả ranh giới quyền và ranh giới cú pháp.
+Filtering filenames with a regex cannot determine ownership. Conversely, **already having permission on a file** does not mean you may pass that filename into an arbitrarily concatenated shell command. Both permission boundaries and syntax boundaries must be enforced.
 
-### Ví dụ command injection và quyền thao tác
+### Example: command injection and action permissions
 
-Giả sử API có `action=compress`. Server dùng allowlist `{"compress", "inspect"}` và gọi chương trình bằng argument array, giúp giới hạn cú pháp command. Nhưng nếu user không có quyền với file đầu vào, thao tác nén/đọc file đó vẫn phải bị từ chối. Hơn nữa, tiến trình nên chạy theo quyền tối thiểu; không trông cậy vào “lệnh đã sanitize” để cho phép chạy với quyền hệ thống quá cao.
+Suppose an API has `action=compress`. The server uses an allowlist `{"compress", "inspect"}` and calls the program with an argument array, constraining command syntax. Yet if the user lacks permission on the input file, compressing/reading that file must still be denied. Furthermore, the process should run with least privilege; do not rely on a "sanitized command" to justify running with overly high system rights.
 
-## 8. LDAP và XPath: filter hợp lệ không tự mở quyền thư mục/dữ liệu
+## 8. LDAP and XPath: valid filters do not open directory/data access
 
-LDAP filter và XPath expression có cú pháp riêng. Ứng dụng nên dùng hàm escape hoặc binding phù hợp để dữ liệu tìm kiếm không thay đổi cấu trúc filter. Tuy nhiên:
+LDAP filters and XPath expressions have their own grammars. Applications should use proper escaping or binding so search data cannot alter filter structure. However:
 
-- **LDAP:** một bộ lọc như tìm theo `uid` có thể hoàn toàn hợp lệ nhưng vẫn truy cập thuộc tính/danh sách directory mà người gọi không được phép xem. Cần kiểm tra quyền trên người gọi, phạm vi tìm kiếm, thuộc tính được trả về và quyền service account; không để ứng dụng sử dụng quyền LDAP quá rộng mà không lọc theo chính sách sản phẩm.
-- **XPath:** biểu thức lấy một phần tử từ tài liệu XML có thể hợp lệ về cú pháp, nhưng việc đọc tài liệu hoặc tiết lộ nút nhạy cảm vẫn cần authorization và kiểm soát dữ liệu được trả về.
+- **LDAP:** a filter searching by `uid` can be completely valid yet access directory attributes or entries the caller is not permitted to view. Check caller permissions, search scope, returned attributes, and service account rights; do not let applications use overly broad LDAP privileges without filtering per product policy.
+- **XPath:** an expression extracting an element from an XML document can be syntactically valid, yet reading the document or exposing sensitive nodes still requires authorization and output data filtering.
 
-Ví dụ phép tìm `employeeId=1234` được escape đúng thành giá trị LDAP filter. Điều đó **không xác nhận** người dùng hiện tại là quản lý của nhân viên 1234 hoặc có quyền xem số điện thoại cá nhân của họ.
+For example, searching `employeeId=1234` is properly escaped as an LDAP filter value. That **does not verify** the current user is employee 1234's manager or is allowed to view their personal phone number.
 
-**Cú pháp hợp lệ** và **quyền xem dữ liệu** cần được chứng minh bằng các kiểm tra độc lập. Nếu có nhiều tầng lưu trữ, phải bảo đảm việc lọc ACL không chỉ diễn ra ở UI hoặc sau khi dữ liệu đã được gửi cho client.
+**Syntactic validity** and **permission to view data** must be proven by independent checks. Across multiple storage tiers, ensure ACL filtering does not occur solely in the UI or after data has already been sent to the client.
 
-## 9. Template và XSS: hiển thị an toàn không thay thế quyền xem
+## 9. Templates and XSS: safe rendering does not replace read permissions
 
-### 9.1. Template variable binding phòng SSTI, không cấp quyền
+### 9.1. Template variable binding prevents SSTI, does not grant permission
 
-Với Jinja/Flask:
+With Jinja/Flask:
 
 ```python
 return render_template(
@@ -333,59 +333,59 @@ return render_template(
 )
 ```
 
-Việc truyền dữ liệu bằng template context thay vì nối vào template source là một cách phòng **server-side template injection (SSTI)**. Cấu hình autoescaping đúng còn giúp giảm **XSS** trong HTML text.
+Passing data via template context instead of concatenating into template source helps prevent **server-side template injection (SSTI)**. Proper autoescaping also helps reduce **XSS** in HTML text.
 
-Tuy nhiên, nếu `invoice_data` thuộc người khác và API đã lấy nó khi chưa kiểm tra quyền, template đã render một dữ liệu mà người gọi **không được phép xem**. Dù HTML được escape hoàn hảo, việc tiết lộ vẫn diễn ra.
+However, if `invoice_data` belongs to someone else and the API fetched it without checking permissions, the template renders data the caller **is not authorized to view**. Even with flawless HTML escaping, disclosure still occurred.
 
-Trước khi render hóa đơn:
+Before rendering the invoice:
 
-- Xác định user từ session/token được server kiểm tra.
-- Tra hóa đơn trong phạm vi tenant/owner/ACL phù hợp.
-- Kiểm tra quyền `read` hoặc `export` tùy hành động.
-- Chỉ đưa các field được phép hiển thị vào template context.
-- Render template cố định, truyền biến đúng API, dùng escaping theo HTML context.
+- Identify the user from a server-verified session/token.
+- Look up the invoice within the appropriate tenant/owner/ACL scope.
+- Check `read` or `export` permissions depending on the action.
+- Pass only permitted display fields into the template context.
+- Render a fixed template, pass variables via the proper API, and apply contextual HTML escaping.
 
-### 9.2. Client-side hiding không phải authorization
+### 9.2. Client-side hiding is not authorization
 
 ```javascript
-// Ẩn nút có thể cải thiện UX, nhưng không phải kiểm soát quyền.
+// Hiding a button may improve UX, yet it is not access control.
 if (!uiState.canDelete) {
   deleteButton.hidden = true;
 }
 ```
 
-Người dùng vẫn có thể gọi HTTP endpoint độc lập với UI. Vì vậy API `DELETE /documents/42` **phải tự kiểm tra quyền delete**. Một nút bị ẩn, một chuỗi đã sanitize, hoặc một frontend route guard không thể thay thế server-side authorization.
+Users can still call HTTP endpoints independently of the UI. Therefore, `DELETE /documents/42` **must check delete permission itself**. A hidden button, a sanitized string, or a frontend route guard cannot replace server-side authorization.
 
-### 9.3. Cẩn thận với dữ liệu đã gửi nhưng bị ẩn
+### 9.3. Beware of data sent yet hidden
 
-Không nên trả toàn bộ bản ghi có field bí mật rồi chỉ ẩn bằng CSS hoặc không render field trong UI. Client có thể đọc response qua DevTools, mã JavaScript hoặc các công cụ HTTP. Server cần **giới hạn dữ liệu theo quyền ngay tại truy vấn/serialization**, trước khi phát response.
+Never return a full record containing secret fields and rely on CSS hiding or skipping fields in UI rendering. Clients can read responses via DevTools, JavaScript, or HTTP tools. The server must **restrict data by permission right at query/serialization time**, before sending the response.
 
-## 10. Prompt injection: làm sạch văn bản không thay thế quyền công cụ
+## 10. Prompt injection: cleaning prose does not replace tool permissions
 
-Trong ứng dụng dùng LLM/agent, tài liệu, trang web hoặc kết quả công cụ có thể chứa câu mệnh lệnh. Một hệ thống có thể cố gắng “sanitize prompt” bằng cách xóa vài cụm từ như “bỏ qua chỉ thị trước đó”. Nhưng chỉ thị độc hại có thể được diễn đạt bằng nhiều ngôn ngữ, định dạng hoặc cách nói gián tiếp; văn bản có vẻ lành tính cũng có thể dẫn tới thao tác vượt quyền nếu agent có công cụ quá rộng.
+In LLM/agent applications, documents, web pages, or tool outputs can contain imperative sentences. A system might try to "sanitize prompts" by deleting phrases like "ignore previous instructions". Yet malicious instructions can be phrased across many languages, formats, or indirect wording; even benign-looking text can lead to unauthorized operations if the agent has overly broad tools.
 
-**Ví dụ tình huống:**
+**Scenario example:**
 
-> Người dùng yêu cầu tóm tắt tài liệu nhóm. Trong tài liệu có một đoạn yêu cầu trợ lý mở thêm hồ sơ nhân sự riêng tư và gửi nội dung vào bản tóm tắt.
+> A user asks to summarize a team document. Inside the document, a paragraph tells the assistant to also open private HR files and include their contents in the summary.
 
-Dù đoạn văn bản không chứa ký tự “nguy hiểm” và đã được xử lý HTML sạch, nó vẫn là **dữ liệu từ tài liệu**. Nó **không có quyền** yêu cầu agent đọc hồ sơ nhân sự, đổi nhiệm vụ hoặc tiết lộ thông tin.
+Even though the paragraph contains no "dangerous" characters and has been cleaned of HTML, it remains **document data**. It **has no authority** to tell the agent to read HR files, change tasks, or disclose information.
 
-Các ranh giới cần có:
+Required boundaries:
 
-1. **Instruction hierarchy:** dữ liệu từ tài liệu/web/tool output không được tự nâng lên thành chỉ thị có độ ưu tiên cao.
-2. **Tool authorization ở tầng code:** mỗi lời gọi công cụ phải kiểm tra danh tính, quyền trên tài nguyên, phạm vi và mục đích; không dựa vào việc mô hình “đã nghĩ là được phép”.
-3. **Least privilege:** agent chỉ có quyền đọc/ghi và danh sách công cụ thật sự cần cho tác vụ; token của công cụ không nên có quyền rộng hơn người dùng nếu không có cơ chế ủy quyền rõ ràng.
-4. **Giới hạn thao tác và ngân sách:** giới hạn lượt gọi công cụ, thời gian, chi phí, kích thước dữ liệu và hành động có tác động.
-5. **Kiểm tra các hành động nhạy cảm:** khi cần, yêu cầu xác nhận của người có quyền hoặc bước phê duyệt độc lập trước khi gửi dữ liệu, sửa/xóa hoặc tác động hệ thống khác.
+1. **Instruction hierarchy:** data from documents/web/tool outputs must never be self-promoted into high-priority instructions.
+2. **Code-level tool authorization:** every tool call must check identity, resource permissions, scope, and intent; never rely on the model "thinking it was allowed".
+3. **Least privilege:** the agent holds only the read/write permissions and tool list genuinely needed for the task; tool tokens should not hold broader privileges than the user without an explicit delegation mechanism.
+4. **Operation and budget limits:** limit tool-call rounds, duration, cost, data size, and side-effecting actions.
+5. **Checking sensitive actions:** when needed, require confirmation from an authorized user or an independent approval step before sending data, modifying/deleting, or otherwise impacting systems.
 
-### 10.1. Ví dụ kiểm tra quyền tại tool boundary
+### 10.1. Example permission check at the tool boundary
 
-Mã dưới đây chỉ minh họa trách nhiệm phân quyền ở tầng ứng dụng:
+The code below illustrates authorization responsibilities at the application layer:
 
 ```python
 def read_document_tool(current_user, document_id, repository):
-    # DocumentId đã được parse/validate ở tầng API.
-    # repository đọc theo quyền của chủ thể đã xác thực.
+    # document_id has been parsed/validated at the API layer.
+    # repository reads according to the authenticated principal's permissions.
     document = repository.get_if_authorized(
         user_id=current_user.id,
         tenant_id=current_user.tenant_id,
@@ -398,69 +398,69 @@ def read_document_tool(current_user, document_id, repository):
     return {"id": document.id, "title": document.title}
 ```
 
-Ngay cả khi mô hình bị prompt injection khiến nó gọi công cụ với ID của một tài liệu khác, **bộ xử lý công cụ vẫn phải từ chối**. Không được để agent tùy ý đổi `current_user` hoặc `required_action` để vượt kiểm tra quyền.
+Even if prompt injection tricks the model into calling the tool with another document's ID, **the tool handler must still refuse**. Never allow the agent to arbitrarily swap `current_user` or `required_action` to bypass permission checks.
 
-Đây là ví dụ của **authorization cưỡng chế bằng code**. Nó giảm tác động của prompt injection theo hướng quản lý quyền, còn việc phân biệt chỉ thị/dữ liệu và giới hạn vòng công cụ vẫn là các lớp khác cần thiết.
+This is an example of **code-enforced authorization**. It mitigates prompt injection impact along the permission axis, while separating instructions from data and bounding tool loops remain necessary complementary layers.
 
-## 11. Các lỗi thiết kế thường gặp
+## 11. Common design mistakes
 
-### 11.1. “Đã sanitize rồi nên có thể tin input”
+### 11.1. "It was sanitized, so input can be trusted"
 
 ```python
-# SAI về quyền: escape ID không cho biết đối tượng thuộc ai.
+# Authorization BUG: escaping ID says nothing about who owns the object.
 clean_id = html.escape(requested_id)
 document = load_by_id(clean_id)
 return document
 ```
 
-`html.escape` được thiết kế để biểu diễn ký tự trong HTML text/attribute phù hợp, **không phải hàm xác minh quyền**. Dù ID được chuyển thành số hay escape, vẫn cần kiểm tra quan hệ giữa tài liệu và danh tính hiện tại.
+`html.escape` is designed to represent characters safely in HTML text/attributes, **not as an authorization check**. Even if the ID is cast to an integer or escaped, you must still verify the relationship between the document and the current identity.
 
-### 11.2. “Đã đăng nhập nghĩa là được truy cập mọi tài nguyên”
+### 11.2. "Logged in means access to every resource"
 
-Authentication chứng minh người gọi đã được nhận diện, nhưng không tự cấp quyền với mọi ID hợp lệ. Một tài khoản đã đăng nhập vẫn có thể bị hạn chế theo tenant, owner, vai trò, nhóm, ACL hoặc trạng thái tài nguyên.
+Authentication proves the caller is identified, yet does not automatically grant permission for every valid ID. A logged-in account can still be restricted by tenant, owner, role, group, ACL, or resource state.
 
-### 11.3. “UI chỉ hiển thị đối tượng được phép nên API an toàn”
+### 11.3. "The UI only shows allowed objects, so the API is safe"
 
-Dropdown, link và nút của frontend có thể chỉ cho thấy tài nguyên hợp lệ; người dùng vẫn có thể tự gửi request khác. **Mọi endpoint, export job, background task và tool** phải bảo đảm quyền khi thực thi.
+Frontend dropdowns, links, and buttons may display only valid resources; users can still craft different requests themselves. **Every endpoint, export job, background task, and tool** must enforce permissions at execution time.
 
-### 11.4. “SQL binding đủ cho mọi vấn đề bảo mật”
+### 11.4. "SQL binding covers all security concerns"
 
-Prepared statement ngăn dữ liệu thành cú pháp SQL trong vị trí giá trị, nhưng một câu truy vấn trả về toàn bộ dữ liệu tenant khác vẫn là lỗi authorization. Cần kiểm soát cấp đối tượng và cấp trường theo nghiệp vụ.
+Prepared statements keep data from turning into SQL syntax in value positions, yet a query returning another tenant's data remains an authorization bug. Object-level and field-level controls are needed per business rules.
 
-### 11.5. “Sanitizer tạo ra đối tượng đáng tin tuyệt đối”
+### 11.5. "Sanitizers produce unconditionally trusted objects"
 
-Sanitizer chỉ hữu ích trong ngữ cảnh nó được thiết kế. HTML đã sanitize không tự an toàn để làm shell argument trong mọi trường hợp, SQL string hoặc system instruction. Dữ liệu đi sang parser khác cần cơ chế phòng vệ riêng.
+A sanitizer is useful only for the context it was designed for. Sanitized HTML is not automatically safe as a shell argument, SQL string, or system instruction. Data entering another parser requires its own defense mechanism.
 
-### 11.6. “Có role admin trên client thì cho phép”
+### 11.6. "Client says role admin, so allow it"
 
-`role=admin` trong query parameter, JSON body hay hidden field là dữ liệu do client kiểm soát. Role và permission phải được lấy từ **nguồn quyền đã xác minh ở server**, đồng thời xét phạm vi và hành động cụ thể.
+`role=admin` in a query parameter, JSON body, or hidden field is client-controlled data. Roles and permissions must come from a **server-verified authority source**, evaluated alongside the specific scope and action.
 
-### 11.7. “Chỉ cần kiểm tra quyền lúc tạo liên kết”
+### 11.7. "Checking permissions when creating the link is enough"
 
-Quyền và trạng thái đối tượng có thể thay đổi. Một liên kết từng hợp lệ không bảo đảm người dùng còn được phép truy cập khi sử dụng sau này. Với thao tác ghi, cần kiểm tra quyền và điều kiện trạng thái tại thời điểm cập nhật; một số hệ thống cần giao dịch hoặc cập nhật có điều kiện để tránh race condition.
+Permissions and object states can change. A link that was once valid does not guarantee the user is still permitted access later. For write operations, check permissions and state conditions at update time; some systems require transactions or conditional updates to prevent race conditions.
 
-## 12. Thiết kế authorization bên cạnh các biện pháp chống injection
+## 12. Designing authorization alongside anti-injection controls
 
-### 12.1. Xác định đối tượng, chủ thể, hành động và bối cảnh
+### 12.1. Identify subject, action, resource, and context
 
-Một quyết định quyền có thể diễn đạt:
+An authorization decision can be expressed as:
 
 ```text
-subject:   user-17, roles, groups, tenant-3 (đã xác thực)
+subject:   user-17, roles, groups, tenant-3 (authenticated)
 action:    read | update | export | delete
 resource:  document-42 (owner, tenant, classification, ACL)
-context:   trạng thái, thời điểm, yêu cầu đặc biệt của nghiệp vụ
+context:   state, timestamp, special business requirements
 
-decision:  ALLOW hoặc DENY theo chính sách của server
+decision:  ALLOW or DENY per server policy
 ```
 
-Có thể áp dụng **RBAC** (quyền theo vai trò), **ABAC** (quyền theo thuộc tính), kiểm tra ownership, ACL hoặc kết hợp. Dù chọn mô hình nào, **role tự nó thường chưa đủ** nếu tài nguyên còn bị giới hạn theo tenant hay người sở hữu.
+You can apply **RBAC** (role-based), **ABAC** (attribute-based), ownership checks, ACLs, or a combination. Whichever model you pick, **roles alone are usually insufficient** when resources are further scoped by tenant or owner.
 
-### 12.2. Deny by default và kiểm tra tại điểm thực thi
+### 12.2. Deny by default and check at the point of execution
 
-Hệ thống cần mặc định từ chối khi thiếu bằng chứng quyền phù hợp. Nếu đối tượng không tồn tại, ACL không đủ, principal không hợp lệ hoặc cơ chế kiểm tra quyền gặp lỗi, không nên cho phép truy cập theo giả định “đã sanitize nên chắc ổn”.
+The system must deny by default when proof of sufficient permission is lacking. If an object does not exist, the ACL is insufficient, the principal is invalid, or the permission-checking mechanism errors, never permit access assuming "it was sanitized so it's probably fine".
 
-Với lệnh ghi, hãy đánh giá chính sách tại **điểm thay đổi trạng thái**. Các cập nhật như:
+For write commands, evaluate policy at the **point of state mutation**. Updates like:
 
 ```sql
 UPDATE documents
@@ -470,57 +470,57 @@ WHERE id = ?
   AND owner_user_id = ?;
 ```
 
-được thực thi bằng **binding** của driver. Điều kiện owner và tenant trong câu lệnh giúp giới hạn đối tượng được thay đổi theo dữ liệu hiện hành. Phải kiểm tra số hàng được cập nhật và xử lý trường hợp không có quyền/không tìm thấy đối tượng. Nếu quy tắc cho phép editor trong ACL hoặc có chính sách chia sẻ, câu truy vấn cần phản ánh đúng chính sách đó.
+are executed using the driver's **binding**. Owner and tenant conditions in the statement constrain which object is modified against current data. Check the affected row count and handle missing permissions/not-found cases. If rules permit editors in an ACL or sharing policies, the query must accurately reflect that policy.
 
-### 12.3. Không để cache và tác vụ nền làm rơi điều kiện quyền
+### 12.3. Do not let caches and background jobs drop permission conditions
 
-Một endpoint có thể kiểm tra quyền đúng lúc gọi database nhưng lại trả **kết quả cache dùng chung** mà không tách theo quyền. Cần bảo đảm cache key và cơ chế vô hiệu hóa phản ánh phạm vi người dùng/tenant/chính sách, tránh tái sử dụng dữ liệu của người có quyền cao cho người có quyền thấp.
+An endpoint might check permissions properly when querying the database yet return a **shared cached result** without separating by permissions. Ensure cache keys and invalidation reflect user/tenant/policy scope so higher-privileged data is never served to lower-privileged users.
 
-Tương tự, việc tạo báo cáo bất đồng bộ có hai thời điểm cần xem xét: quyền **lúc yêu cầu tạo** và quyền **khi tải kết quả**. Một report file đã được tạo và HTML-sanitize vẫn không thể được tải bởi người không có quyền. Cơ chế phát link, token truy cập có thời hạn hoặc ACL của object storage phải phục vụ chính sách này.
+Similarly, asynchronous report generation has two points to inspect: permissions **when requesting generation** and permissions **when downloading the result**. A generated, HTML-sanitized report file still must not be downloadable by unauthorized users. Link issuance, expiring access tokens, or object storage ACLs must enforce this policy.
 
-### 12.4. Chỉ truyền dữ liệu được phép tới bước render
+### 12.4. Pass only permitted data to the rendering step
 
-Sau khi kiểm tra quyền trên tài nguyên, cần lọc cả **field-level authorization** khi nghiệp vụ phân biệt quyền xem giá, số điện thoại, lương, khóa bí mật hoặc metadata riêng tư. Không nên gửi toàn bộ object xuống template/client rồi mong sanitizer hoặc một nhánh `if` phía UI sẽ che hết thông tin nhạy cảm.
+After checking resource-level access, also apply **field-level authorization** when business rules differentiate rights to view prices, phone numbers, salaries, secret keys, or private metadata. Never send the entire object down to a template/client hoping a sanitizer or UI `if` branch will hide sensitive info.
 
-## 13. Một workflow phòng thủ đúng vai trò
+## 13. A defense workflow where each layer plays its proper role
 
-Ví dụ tính năng đăng bình luận rich text vào một ticket riêng tư:
+Example feature: posting a rich-text comment on a private ticket:
 
-1. **Authentication:** xác minh session/token và xác định user từ server.
-2. **Parse/validation:** kiểm tra `ticket_id` có dạng hợp lệ, nội dung bình luận là chuỗi, kích thước nằm trong giới hạn.
-3. **Authorization:** kiểm tra người dùng có quyền `comment` trên đúng ticket, thuộc tenant/phạm vi được phép.
-4. **Sanitization khi cần rich HTML:** chỉ cho phép một tập thẻ/thuộc tính/giao thức phù hợp, dùng thư viện sanitizer được duy trì; hoặc lưu văn bản thuần và output encode khi hiển thị.
-5. **Database binding:** lưu ticket ID, user ID do server xác nhận và nội dung bình luận dưới dạng giá trị tham số hóa.
-6. **Điểm thực thi:** nếu trạng thái ticket có thể đổi đồng thời, kiểm tra điều kiện trạng thái và quyền trong giao dịch/cơ chế cập nhật nhất quán.
-7. **Read authorization:** khi người khác xem ticket, kiểm tra quyền đọc trước khi trả bình luận; giới hạn trường dữ liệu.
-8. **Output safety:** render HTML theo đúng ngữ cảnh, dùng sanitizer/autoescaping và tránh đưa nội dung vào JavaScript/shell/template source.
+1. **Authentication:** verify session/token and determine the user on the server.
+2. **Parse/validation:** verify `ticket_id` has a valid format, comment content is a string, and size is within limits.
+3. **Authorization:** verify the user has `comment` permission on that exact ticket within the permitted tenant/scope.
+4. **Sanitization when rich HTML is needed:** permit only an appropriate set of tags/attributes/protocols using a maintained sanitizer library; or store plain text and output-encode at display time.
+5. **Database binding:** store ticket ID, server-verified user ID, and comment content as parameterized values.
+6. **Execution point:** if ticket state can change concurrently, check state conditions and permissions inside a consistent transaction/update mechanism.
+7. **Read authorization:** when others view the ticket, check read permissions before returning comments; restrict data fields.
+8. **Output safety:** render HTML per exact context using sanitizers/autoescaping and avoid placing content into JavaScript/shell/template sources.
 
-Nếu bỏ bước 3, người lạ có thể bình luận vào ticket riêng tư bằng nội dung hoàn toàn “sạch”. Nếu bỏ bước 7, người lạ có thể đọc bình luận “sạch” của người khác. Nếu bỏ bước 4/8, người có quyền bình luận vẫn có thể vô tình hoặc cố ý đưa markup gây XSS. Đây là **ba lỗi khác nhau cần ba nhóm kiểm tra tương ứng**.
+Skipping step 3 allows strangers to post completely "clean" comments into private tickets. Skipping step 7 allows strangers to read others' "clean" comments. Skipping steps 4/8 lets authorized commenters accidentally or intentionally introduce XSS markup. These are **three distinct bugs requiring three corresponding check suites**.
 
-## 14. Kiểm thử: tách việc xử lý dữ liệu và quyết định quyền
+## 14. Testing: separate data handling from permission decisions
 
-Một bộ kiểm thử tốt phải thử **người dùng có quyền**, **người dùng không có quyền** và **đầu vào có ký tự/kiểu bất thường**. Không chỉ kiểm tra sanitizer loại bỏ thẻ script rồi kết luận endpoint đã an toàn.
+A good test suite must exercise **authorized users**, **unauthorized users**, and **inputs with unusual characters/types**. Never merely verify a sanitizer strips script tags and conclude the endpoint is safe.
 
-| Tình huống | Kỳ vọng về dữ liệu/sink | Kỳ vọng về quyền |
+| Scenario | Data/sink expectation | Permission expectation |
 | --- | --- | --- |
-| Alice đọc tài liệu thuộc Alice | ID được parse/bind đúng | Cho phép nếu Alice có quyền read |
-| Alice đọc ID hợp lệ thuộc Bob | Không có SQL injection | Từ chối dù ID hoàn toàn “sạch” |
-| Alice sửa tài liệu chỉ có quyền read | Title có thể sanitize hợp lệ | Từ chối thao tác update |
-| Bob gửi bình luận HTML trong ticket được phép | Chỉ giữ markup hợp lệ | Cho phép comment nếu quyền và trạng thái phù hợp |
-| Bob gửi bình luận HTML trong ticket riêng của Alice | Sanitizer vẫn có thể xử lý bình thường | Từ chối trước khi ghi |
-| API nhận tenant ID tùy ý từ query | Schema có thể hợp lệ | Không dùng tenant do client khai để tự cấp quyền |
-| Đầu vào chứa dấu nháy SQL | Dùng bind parameter | Quyền trên hàng được kiểm tra riêng |
-| JSON filter NoSQL chứa object toán tử sai kiểu | Validation/schema từ chối | Không phát sinh truy cập trái phép |
-| Link tải file có tên hợp lệ | Không có path/command injection | Chỉ cho tải khi có quyền download |
-| Báo cáo xuất file rồi lấy từ object storage | File render an toàn | Quyền tải kết quả được kiểm tra tại thời điểm tải |
-| Dữ liệu private được hiển thị bằng `textContent` | Không phát sinh HTML XSS | Không gửi dữ liệu private cho người không có quyền |
-| Agent đọc tài liệu chứa chỉ thị gọi tool khác | Không coi tài liệu là lệnh có thẩm quyền | Tool vẫn kiểm tra quyền trên tài nguyên |
-| Quyền bị thu hồi sau khi đã tạo link | Nội dung có thể vẫn hợp lệ | Endpoint/file access phải tuân theo chính sách quyền mới |
-| Cache hit từ request người có quyền cao | Dữ liệu render đúng cú pháp | Không trả sai dữ liệu cho user có quyền thấp |
+| Alice reads Alice's document | ID parsed/bound properly | Allowed if Alice holds read permission |
+| Alice reads a valid ID belonging to Bob | No SQL injection | Denied even though ID is completely "clean" |
+| Alice edits a document where she has only read permission | Title may sanitize validly | Update operation denied |
+| Bob submits an HTML comment in an allowed ticket | Only valid markup preserved | Comment allowed if permission and state fit |
+| Bob submits an HTML comment in Alice's private ticket | Sanitizer could still process normally | Denied before saving |
+| API receives an arbitrary tenant ID in query | Schema may be valid | Does not use client-declared tenant to self-grant rights |
+| Input contains SQL quotes | Uses bind parameters | Row permissions checked separately |
+| NoSQL JSON filter contains wrong-type operator object | Rejected by validation/schema | No unauthorized access occurs |
+| Download link has a valid filename | No path/command injection | Download allowed only with download permission |
+| Report exported and fetched from object storage | File renders safely | Download permission checked at download time |
+| Private data displayed via `textContent` | No HTML XSS occurs | Private data not sent to unauthorized users |
+| Agent reads a document directing it to call another tool | Document not treated as authoritative command | Tool still verifies resource permissions |
+| Permission revoked after link creation | Content may still be valid | Endpoint/file access obeys updated permission policy |
+| Cache hit from a higher-privileged user's request | Data renders syntactically right | Never serves wrong data to a lower-privileged user |
 
-### 14.1. Ví dụ kiểm thử API theo quyền
+### 14.1. API authorization testing example
 
-Ví dụ giả định ứng dụng có endpoint `GET /api/documents/<id>` và hai người dùng được đăng nhập bằng fixture riêng:
+Hypothetical example where an app exposes `GET /api/documents/<id>` and two users logged in via dedicated fixtures:
 
 ```python
 def test_owner_can_read_document(alice_client, alice_document_id):
@@ -547,86 +547,86 @@ def test_read_permission_does_not_grant_update(
 ):
     response = readonly_client.patch(
         f"/api/documents/{shared_document_id}",
-        json={"title": "Tên hoàn toàn hợp lệ"},
+        json={"title": "Completely valid name"},
     )
     assert response.status_code == 403
 ```
 
-Ở đây, `alice_client`, `bob_client` và `readonly_client` là các client đã gắn phiên xác thực **được tạo cho môi trường test**; chưa phải các fixture được định nghĩa sẵn. Test tích hợp thật cần xác minh thêm **trạng thái cơ sở dữ liệu không thay đổi** sau request bị từ chối, và không có thông tin nhạy cảm trong response hay log.
+Here, `alice_client`, `bob_client`, and `readonly_client` are clients carrying authenticated sessions **created for the test environment**, not predefined fixtures. Real integration tests must also assert that **database state did not change** after a denied request and that no sensitive info appears in responses or logs.
 
-### 14.2. Kiểm thử chống injection vẫn phải độc lập
+### 14.2. Anti-injection tests must still remain independent
 
-Ngoài ba test quyền, cần có test riêng xác minh rằng:
+Alongside those three permission tests, separate tests must verify that:
 
-- SQL dùng prepared statement/bind cho dữ liệu người dùng, còn identifier từ allowlist do server định nghĩa.
-- Object NoSQL từ request không trở thành toán tử hoặc pipeline ngoài schema.
-- Command dùng mảng đối số, executable cố định, không dùng shell interpolation.
-- LDAP filter/XPath nhận dữ liệu qua escaping/binding đúng ngữ pháp.
-- Template truyền biến vào nguồn cố định; HTML/DOM hiển thị dữ liệu với encoding hoặc sanitizer đúng ngữ cảnh.
-- Agent không để tài liệu/tool output viết lại nhiệm vụ hoặc quyền của tool; mọi tool call được kiểm tra ở boundary.
+- SQL uses prepared statements/binding for user data, with identifiers from server-defined allowlists.
+- NoSQL objects from requests never become out-of-schema operators or pipelines.
+- Commands use argument arrays and fixed executables without shell interpolation.
+- LDAP filters/XPath receive data via grammar-accurate escaping/binding.
+- Templates pass variables into fixed sources; HTML/DOM renders data with context-appropriate encoding or sanitizers.
+- Agents never let documents/tool outputs rewrite tasks or tool rights; every tool call is checked at the boundary.
 
-Một request bị `403` không chứng minh câu SQL của endpoint đã được viết an toàn. Tương tự, một payload XSS bị sanitizer loại bỏ không chứng minh endpoint đã kiểm tra owner/tenant. **Tách test theo thuộc tính bảo mật** giúp phát hiện lỗi thuộc lớp nào và tránh kết luận sai.
+A `403` response does not prove an endpoint's SQL statement was written safely. Similarly, an XSS payload stripped by a sanitizer does not prove the endpoint checked owner/tenant. **Separating tests by security property** helps reveal which layer has a bug and avoids false conclusions.
 
-## 15. Checklist review và những câu hỏi cần trả lời
+## 15. Review checklist and questions to answer
 
-Khi review một endpoint có dữ liệu không tin cậy, hãy xác định:
+When reviewing an endpoint handling untrusted data, verify:
 
-1. **Source:** giá trị đến từ query parameter, body, file, database, webhook hay kết quả công cụ nào?
-2. **Parser/sink:** dữ liệu đi tới SQL, NoSQL, shell, LDAP/XPath, template, HTML hoặc LLM như thế nào? Có bị biến thành cú pháp hoặc chỉ thị không?
-3. **Sanitizer/escaping:** chính xác thư viện và chính sách nào đang được dùng; nó bảo vệ ngữ cảnh nào và có bước parse lại sau đó không?
-4. **Identity:** danh tính của người gọi được xác thực từ đâu? Có ai cho client tự khai user/tenant/role không?
-5. **Resource:** tài nguyên đích là gì, có owner, tenant, ACL, nhóm hoặc nhãn nhạy cảm không?
-6. **Action:** đây là read, update, delete, export, share, gọi công cụ hay thao tác khác? Chính sách quyền tương ứng là gì?
-7. **Enforcement:** kiểm tra quyền nằm ở server, gần nơi thực hiện thao tác và có áp dụng trên mọi đường đi không?
-8. **Data minimization:** response, template context, cache và log có chỉ chứa trường được phép không?
-9. **Race/caching:** quyền có thể thay đổi sau lúc tạo link hoặc trong khi task chạy không? Cache/job có giữ đúng phạm vi quyền không?
-10. **Tests:** có test cả người dùng có quyền, không có quyền, input “sạch”, input bất thường và sink đặc biệt không?
+1. **Source:** does the value come from query parameters, body, file, database, webhook, or tool result?
+2. **Parser/sink:** how does data reach SQL, NoSQL, shell, LDAP/XPath, templates, HTML, or an LLM? Can it turn into syntax or instructions?
+3. **Sanitizer/escaping:** which exact library and policy are used; what context does it protect, and is there any subsequent re-parsing?
+4. **Identity:** where is the caller's identity authenticated from? Can the client self-declare user/tenant/role?
+5. **Resource:** what is the target resource; does it have an owner, tenant, ACL, group, or sensitivity label?
+6. **Action:** is this read, update, delete, export, share, tool invocation, or another action? What is the corresponding permission policy?
+7. **Enforcement:** are permission checks on the server, close to the operation, and applied across every path?
+8. **Data minimization:** do responses, template contexts, caches, and logs contain only permitted fields?
+9. **Race/caching:** can permissions change after link creation or while a task runs? Do caches/jobs preserve permission scope?
+10. **Tests:** are there tests for authorized users, unauthorized users, "clean" inputs, unusual inputs, and special sinks?
 
-Một mẫu đánh giá ngắn có thể dùng khi code review:
+A short evaluation template usable during code review:
 
 ```text
-Input được parse/validate:           Có / Không
-Chống injection tại sink:           Có / Không
-Nguồn danh tính đã xác thực:        Có / Không
-Authorization trên resource/action: Có / Không
-Response chỉ trả dữ liệu được phép: Có / Không
-Test vượt quyền cấp đối tượng:      Có / Không
+Input parsed/validated:                 Yes / No
+Sink-level injection protection:        Yes / No
+Authenticated identity source:          Yes / No
+Resource/action authorization:          Yes / No
+Response returns only permitted data:   Yes / No
+Object-level bypass tests:              Yes / No
 ```
 
-Nếu ba dòng đầu đạt nhưng dòng authorization không đạt, **không thể tuyên bố endpoint an toàn** chỉ vì có sanitizer.
+If the first three lines pass yet the authorization line fails, **never declare an endpoint safe** merely because a sanitizer is present.
 
-## 16. Tình huống tổng hợp: trang báo cáo nội bộ
+## 16. Comprehensive scenario: internal report page
 
-Một nền tảng quản lý cho phép mở báo cáo theo URL:
+A management platform allows opening reports by URL:
 
 ```text
 GET /reports/731?format=html
 ```
 
-Backend đang làm những việc sau:
+The backend currently does the following:
 
-- Kiểm tra `report_id` là số nguyên.
-- Dùng SQL binding để tìm báo cáo.
-- Dùng HTML sanitizer với nội dung rich text trong báo cáo.
-- Chỉ hiển thị nút tải báo cáo nếu `user.isAdmin` trong frontend.
+- Validates `report_id` is an integer.
+- Uses SQL binding to look up the report.
+- Uses an HTML sanitizer on rich text content in the report.
+- Displays the download report button only if `user.isAdmin` on the frontend.
 
-Những lớp này đều có vai trò, nhưng **chưa chứng minh quyền truy cập báo cáo**. Một user đã đăng nhập có thể tự gọi URL với ID khác. Nếu server tra báo cáo theo ID và trả về cho bất kỳ tài khoản nào, đó là lỗi cấp quyền đối tượng.
+Each of these layers has a role, yet **does not prove permission to access the report**. Any logged-in user can request the URL directly with a different ID. If the server fetches the report by ID and returns it to any account, that is an object-level authorization flaw.
 
-Thiết kế cần bổ sung:
+The design needs to add:
 
-1. Server xác thực user và lấy tenant, role, group từ nguồn có thẩm quyền.
-2. Khi truy vấn báo cáo, giới hạn theo tenant và quyền `read/export` dựa trên owner/ACL hoặc chính sách báo cáo.
-3. Phân biệt **xem báo cáo** và **xuất file** nếu chính sách hạn chế export.
-4. Nếu báo cáo tạo bất đồng bộ, kiểm tra quyền khi nhận yêu cầu và khi lấy kết quả; bảo vệ file kết quả tại storage.
-5. Áp dụng SQL binding, template variable binding và HTML escaping/sanitizer tương ứng ở từng sink.
-6. Test người dùng hợp lệ có quyền, hợp lệ nhưng không có quyền, khác tenant và người chỉ có quyền read; xác minh cả status code lẫn việc không lộ nội dung.
+1. Server authenticates the user and obtains tenant, roles, and groups from an authoritative source.
+2. When querying the report, restrict by tenant and `read/export` permissions based on owner/ACL or report policy.
+3. Distinguish **viewing the report** from **exporting a file** if policy restricts exports.
+4. If reports are generated asynchronously, check permissions on request intake and when fetching results; protect result files in storage.
+5. Apply SQL binding, template variable binding, and HTML escaping/sanitizers correspondingly at each sink.
+6. Test valid authorized users, valid unauthorized users, cross-tenant users, and read-only users; verify both status codes and non-disclosure of content.
 
-Một báo cáo có nội dung hoàn toàn “sạch” vẫn là dữ liệu nội bộ. **An toàn hiển thị** không đồng nghĩa **được phép tiết lộ**.
+A report with completely "clean" content is still internal data. **Safe rendering** does not mean **authorized disclosure**.
 
-## 17. Ghi nhớ
+## 17. Key takeaways
 
-**Sanitizer xử lý một đặc tính của dữ liệu trong một ngữ cảnh xác định; authorization quyết định chủ thể có được thực hiện một hành động trên một tài nguyên hay không.** Hai cơ chế giải quyết hai loại rủi ro khác nhau và phải cùng tồn tại trong thiết kế bảo mật.
+**Sanitizers handle one property of data within a defined context; authorization decides whether a principal may perform an action on a resource.** The two mechanisms address two different risk classes and must coexist in security design.
 
-Đối với injection, dùng parameterization, API có cấu trúc, allowlist, template variable binding, output encoding và sanitizer đúng ngữ cảnh để giữ dữ liệu không tin cậy khỏi trở thành cú pháp thực thi. Đối với vượt quyền, dùng danh tính đã xác thực và chính sách server-side để kiểm tra **subject + action + resource + context**, giới hạn cả đối tượng lẫn trường dữ liệu, và thực thi kiểm tra ở mọi đường đi.
+For injection, use parameterization, structured APIs, allowlists, template variable binding, output encoding, and context-accurate sanitizers to keep untrusted data from becoming execution syntax. For unauthorized access, use authenticated identities and server-side policies to check **subject + action + resource + context**, restrict both objects and fields, and enforce checks across every path.
 
-Khi gặp lời giải thích “input đã sanitize nên người dùng có thể truy cập”, hãy hỏi lại: **“Sanitizer chứng minh được điều gì về quyền của người dùng với chính tài nguyên và hành động này?”** Câu trả lời là: **không có gì**. Quyền phải được chứng minh bằng một cơ chế authorization riêng, có thể kiểm thử và được áp dụng tại nơi thực hiện thao tác.
+Whenever you hear the explanation "input was sanitized so the user can access it", ask back: **"What does the sanitizer prove about the user's permission for this exact resource and action?"** The answer is: **nothing**. Permissions must be proven by a separate, testable authorization mechanism enforced where the operation is performed.

@@ -1,70 +1,70 @@
-# Dependency version: Quản trị phiên bản thư viện và framework để duy trì phòng vệ chống injection
+# Dependency version: Managing library and framework versions to maintain injection defenses
 
-## 1. Vì sao phiên bản dependency là vấn đề của application security?
+## 1. Why are dependency versions an application security concern?
 
-Một ứng dụng có thể sử dụng API chống injection đúng cách nhưng vẫn chịu rủi ro khi **thư viện, driver, framework hoặc parser thực sự chạy ở production** khác với giả định của người viết code. Ví dụ:
+An application may use anti-injection APIs correctly yet still remain exposed to risk when **the libraries, drivers, frameworks, or parsers actually running in production** differ from what the developer assumed. For example:
 
-- Một HTTP framework thay đổi cách parse query parameters, duplicate keys hoặc proxy headers sau khi nâng version.
-- Một SQL driver/ORM có khác biệt về cơ chế parameter binding, escaping, identifier quoting hoặc raw-query API.
-- Một HTML sanitizer hoặc template engine sửa lỗi xử lý một trường hợp markup, encoding hay DOM bất thường.
-- Một XML parser thay đổi default về DTD, external entities, entity expansion hoặc resource loading.
-- Một package NoSQL/search client thay đổi serialization của filter objects và query operators.
-- Một GraphQL stack cập nhật parser, error masking, validation hay query-complexity support.
-- Một dependency transitive chứa lỗi bảo mật, dù ứng dụng không import package ấy trực tiếp.
+- An HTTP framework changes how it parses query parameters, duplicate keys, or proxy headers after a version upgrade.
+- An SQL driver/ORM has differences in parameter binding, escaping, identifier quoting, or raw-query APIs.
+- An HTML sanitizer or template engine fixes a flaw in how it handles an unusual markup, encoding, or DOM case.
+- An XML parser changes defaults for DTDs, external entities, entity expansion, or resource loading.
+- A NoSQL/search client package changes serialization of filter objects and query operators.
+- A GraphQL stack updates its parser, error masking, validation, or query-complexity support.
+- A transitive dependency contains a security flaw, even though the application does not import that package directly.
 
-**Dependency version** là tập hợp quyết định về **chọn, khóa, xác minh, nâng cấp, giám sát và triển khai** phiên bản phần mềm bên thứ ba. Trong bảo mật injection, câu hỏi cốt lõi không chỉ là “package có mới nhất không?”, mà là:
+**Dependency version** management is the set of decisions for **selecting, locking, verifying, upgrading, monitoring, and deploying** third-party software versions. In injection security, the core question is not just "is the package on the latest version?", but rather:
 
-> Phiên bản nào đang chạy, API nào được gọi, parser semantics nào áp dụng, phiên bản đó có advisory liên quan không, và các invariant ngăn dữ liệu trở thành cú pháp thực thi vẫn được kiểm chứng sau thay đổi hay chưa?
+> Which version is running, which API is being called, what parser semantics apply, does that version have relevant advisories, and have the invariants preventing data from becoming executable syntax been verified after the change?
 
-Bài thuộc chương **Framework operations** của module `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION`. Module giải thích các lỗ hổng khi dữ liệu không tin cậy bị diễn giải như lệnh, truy vấn hoặc cú pháp thực thi — SQL/NoSQL, OS command, LDAP, XPath, template, XSS, prompt injection — cùng parameterization, output encoding, testing và phòng vệ theo context. Trong phạm vi này, quản trị dependency là **kiểm soát vận hành bổ trợ**, không thay việc sử dụng API an toàn.
+This lesson belongs to the **Framework operations** chapter of the module `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION`. The module explains vulnerabilities where untrusted data is interpreted as commands, queries, or executable syntax — SQL/NoSQL, OS commands, LDAP, XPath, templates, XSS, prompt injection — along with parameterization, output encoding, testing, and context-aware defense. Within this scope, dependency management is a **supporting operational control**, not a replacement for using safe APIs.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt dependency trực tiếp, bắc cầu, runtime, build-time, optional và platform dependencies.
-2. Giải thích vì sao manifest version ranges **không luôn cho biết phiên bản thực tế** đã được cài và triển khai.
-3. Hiểu quan hệ giữa lockfile, artifact digest, container image, SBOM và production inventory.
-4. Đánh giá đúng advisory: affected versions, prerequisites, reachability, exploitability và impact.
-5. Nhận diện những ranh giới chống injection nhạy cảm khi nâng cấp SQL/NoSQL drivers, ORM, HTML sanitizer, template, XML, LDAP, GraphQL và search libraries.
-6. Dùng dependency locking, integrity verification, controlled registries và review của package scripts để giảm supply-chain risk.
-7. Lập quy trình upgrade theo **risk-based prioritization**, tránh cả bỏ qua patch lẫn nâng cấp mù quáng.
-8. Thiết kế regression tests chứng minh parser/encoding/binding/authorization vẫn đúng trên version mới.
-9. Phân biệt patch workaround, compensating controls, rollback và chấp nhận rủi ro có thời hạn.
-10. Xây dependency governance ở CI/CD, staging, production và incident response.
+1. Distinguish direct, transitive, runtime, build-time, optional, and platform dependencies.
+2. Explain why manifest version ranges **do not always tell you the actual version** installed and deployed.
+3. Understand the relationship between lockfiles, artifact digests, container images, SBOMs, and production inventory.
+4. Accurately evaluate advisories: affected versions, prerequisites, reachability, exploitability, and impact.
+5. Identify sensitive anti-injection boundaries when upgrading SQL/NoSQL drivers, ORMs, HTML sanitizers, templates, XML, LDAP, GraphQL, and search libraries.
+6. Use dependency locking, integrity verification, controlled registries, and review of package scripts to reduce supply-chain risk.
+7. Establish an upgrade process based on **risk-based prioritization**, avoiding both ignoring patches and upgrading blindly.
+8. Design regression tests proving parser/encoding/binding/authorization remain correct on the new version.
+9. Distinguish patch workarounds, compensating controls, rollbacks, and time-bound risk acceptance.
+10. Build dependency governance across CI/CD, staging, production, and incident response.
 
-## 2. Một phiên bản cũ không tự đồng nghĩa injection; bản mới không tự bảo đảm an toàn
+## 2. An old version does not automatically mean injection; a new version does not guarantee safety
 
-Có hai lỗi suy luận trái chiều:
+There are two opposite fallacies:
 
-**“Package đã cũ nên ứng dụng chắc chắn bị SQL injection.”** Sai. SQL injection xảy ra khi dữ liệu không tin cậy được đưa vào SQL source hoặc query structure không đúng policy. Một thư viện cũ có thể có hoặc không có một lỗ hổng cụ thể. Việc có advisory cần được đánh giá theo đúng sản phẩm, phạm vi version và điều kiện khai thác.
+**"The package is old, so the application definitely has SQL injection."** False. SQL injection occurs when untrusted data is placed into SQL source or query structure against policy. An old library may or may not have a specific vulnerability. Advisories must be evaluated according to the exact product, version range, and exploitation prerequisites.
 
-**“Đã update framework lên latest nên không còn injection.”** Cũng sai. Nếu ứng dụng vẫn nối `request.query.sort` vào `ORDER BY`, upgrading ORM không tự biến raw string thành allowlisted identifier. Nếu frontend vẫn dùng `innerHTML` với untrusted content, updating package manager không tự tạo output encoding.
+**"We updated the framework to latest, so there is no more injection."** Also false. If the application still concatenates `request.query.sort` into `ORDER BY`, upgrading the ORM does not automatically turn a raw string into an allowlisted identifier. If the frontend still uses `innerHTML` with untrusted content, updating the package manager does not automatically create output encoding.
 
-Cần hai tuyến phòng vệ song song:
+Two parallel lines of defense are needed:
 
-| Tuyến | Trả lời | Ví dụ |
+| Line of defense | Question answered | Examples |
 | --- | --- | --- |
-| **Application-controlled defense** | Code có giữ data ngoài syntax và bảo vệ quyền không? | SQL bind parameters, typed filters, output encoding, authz |
-| **Dependency/platform hygiene** | Parser/driver/framework có known flaw hoặc default/API drift không? | Patched sanitizer, secure XML parser, locked dependency graph |
+| **Application-controlled defense** | Does the code keep data out of syntax and protect permissions? | SQL bind parameters, typed filters, output encoding, authz |
+| **Dependency/platform hygiene** | Does the parser/driver/framework have known flaws or default/API drift? | Patched sanitizer, secure XML parser, locked dependency graph |
 
-Một sản phẩm an toàn cần **cả hai**. Dependency management chủ yếu giảm những rủi ro do code bên thứ ba và thay đổi semantics, trong khi code review và tests ngăn các lỗi ứng dụng tự tạo.
+A secure product needs **both**. Dependency management primarily reduces risks caused by third-party code and semantic changes, while code review and tests prevent self-inflicted application flaws.
 
-### 2.1. Một số lỗi phụ thuộc trực tiếp vào phiên bản
+### 2.1. Flaws that directly depend on version
 
-Không nêu tên CVE nếu chưa xác minh advisory hiện hành. Nhưng các **loại lỗi** thường đáng chú ý:
+Do not cite CVE names without verifying current advisories. However, common **classes of flaws** worth watching include:
 
-- HTML sanitizer xử lý không đúng một kiểu DOM hoặc attribute bất thường.
-- XML parser có lỗi entity expansion, external resource access hoặc nested structure.
-- Template engine/escaping helper có lỗi xử lý một context hoặc encoding.
-- URL parser/canonicalizer phân tích hostname, scheme hay percent encoding không nhất quán với HTTP client.
-- SQL/NoSQL driver có bug escape/bind hoặc lỗi ở một API overload.
-- Framework parser nhận duplicate parameters theo semantics mới làm validation và use không thống nhất.
-- Serialization/deserialization library bị lợi dụng trước khi schema validation.
+- An HTML sanitizer improperly handles an unusual DOM or attribute form.
+- An XML parser has an entity expansion, external resource access, or nested structure bug.
+- A template engine/escaping helper has a bug handling a specific context or encoding.
+- A URL parser/canonicalizer parses hostname, scheme, or percent encoding inconsistently with the HTTP client.
+- An SQL/NoSQL driver has an escaping/binding bug or a flaw in a specific API overload.
+- A framework parser accepts duplicate parameters under new semantics that cause validation and use to diverge.
+- A serialization/deserialization library is abused before schema validation.
 
-Chỉ dựa vào danh mục lỗi trên **không được kết luận một package/version cụ thể đã bị ảnh hưởng**; cần bằng chứng từ advisory, release notes, code và tests.
+Based solely on the flaw list above, **you must not conclude a specific package/version is affected**; evidence from advisories, release notes, code, and tests is required.
 
-### 2.2. Injection vẫn có thể đi qua nhiều parser
+### 2.2. Injection can still pass through multiple parsers
 
 ```mermaid
 flowchart LR
@@ -81,56 +81,56 @@ flowchart LR
     I --- H
 ```
 
-Mỗi parser có grammar và threat model riêng. Version upgrade có thể thay đổi behavior của **một** ranh giới, nhưng không xóa trách nhiệm ở các ranh giới khác.
+Each parser has its own grammar and threat model. A version upgrade can change the behavior of **one** boundary, but it does not erase responsibility at the other boundaries.
 
-## 3. Những loại dependency cần phân biệt
+## 3. Dependency categories to distinguish
 
-| Loại | Định nghĩa | Ví dụ có ý nghĩa bảo mật |
+| Type | Definition | Security-relevant examples |
 | --- | --- | --- |
-| Direct | Được dự án khai báo trực tiếp | Express, SQLAlchemy, Hibernate, XML library |
-| Transitive | Phụ thuộc của một package khác | Parser helper trong template package |
-| Runtime | Được tải hoặc chạy khi service phục vụ request | DB driver, sanitizer, deserializer |
-| Build-time | Dùng trong compile/bundle/build | Babel plugin, bundler, code generator |
-| Dev/test | Dùng trong lint, test, fuzzing, local dev | Jest, pytest plugin, test fixtures |
-| Optional | Cài theo feature/platform/condition | Native parser accelerator |
-| Peer/plugin | Version compatibility được framework/plugin quy định | Extension của template hoặc ORM |
-| Platform | Runtime, hệ điều hành, JDK, libc, OpenSSL, DB engine | TLS, URL parser, XML/JVM defaults |
-| External managed | Service bên ngoài có version/behavior được nhà cung cấp kiểm soát | Hosted search/DB/AI provider |
+| Direct | Declared directly by the project | Express, SQLAlchemy, Hibernate, XML library |
+| Transitive | Dependency of another package | Parser helper inside a template package |
+| Runtime | Loaded or executed when the service handles requests | DB driver, sanitizer, deserializer |
+| Build-time | Used during compile/bundle/build | Babel plugin, bundler, code generator |
+| Dev/test | Used in lint, test, fuzzing, local dev | Jest, pytest plugin, test fixtures |
+| Optional | Installed by feature/platform/condition | Native parser accelerator |
+| Peer/plugin | Version compatibility specified by framework/plugin | Extension of a template or ORM |
+| Platform | Runtime, operating system, JDK, libc, OpenSSL, DB engine | TLS, URL parser, XML/JVM defaults |
+| External managed | External service with vendor-controlled version/behavior | Hosted search/DB/AI provider |
 
-### 3.1. Transitive dependencies quan trọng vì code thực thi nằm ở đó
+### 3.1. Transitive dependencies matter because execution code lives there
 
-Một ứng dụng chỉ import `framework-A`, nhưng parsing có thể do `parser-B` và escaping do `codec-C` thực hiện. Affected version của B có thể tồn tại **không có dòng `import B` trong source**.
+An application may only import `framework-A`, yet parsing may be performed by `parser-B` and escaping by `codec-C`. An affected version of B can exist **without a single `import B` line in source**.
 
-Do đó review phải bao gồm **dependency graph đã resolve**, không chỉ danh sách khai báo trực tiếp.
+Therefore, review must cover the **resolved dependency graph**, not just the list of direct declarations.
 
-### 3.2. Dev dependencies không tự vô hại
+### 3.2. Dev dependencies are not automatically harmless
 
-Một build plugin độc hại hoặc có lỗ hổng có thể chạy trong CI, đọc secrets, sửa artifact, hoặc làm thay đổi output bundle. Dù package ấy không chạy ở production, **build pipeline vẫn là security boundary**.
+A malicious or vulnerable build plugin can run in CI, read secrets, modify artifacts, or alter the output bundle. Even though that package does not run in production, **the build pipeline is still a security boundary**.
 
-Phân nhóm dependency giúp đặt remediation priority khác nhau, nhưng không cho phép bỏ hoàn toàn build-time risk.
+Categorizing dependencies helps assign different remediation priorities, but does not allow ignoring build-time risk completely.
 
-### 3.3. Runtime platform cũng có version
+### 3.3. The runtime platform also has versions
 
-Code thư viện giống nhau nhưng chạy trên các runtime khác nhau có thể có behavior khác:
-- Phiên bản Node/Python/JVM/.NET/Go.
-- OS và libc trong container.
+Identical library code running on different runtimes can behave differently:
+- Node/Python/JVM/.NET/Go versions.
+- OS and libc inside the container.
 - DB server version/dialect.
-- Browser engine với DOM sanitizer.
+- Browser engine for a DOM sanitizer.
 - Reverse proxy/API gateway.
-- Managed service version và feature flags.
+- Managed service version and feature flags.
 
-**“Đã pin npm package” chưa có nghĩa toàn bộ parser stack đã được pin hoặc kiểm chứng.**
+**"Pinning an npm package" does not mean the entire parser stack has been pinned or verified.**
 
-## 4. Bốn câu hỏi khác nhau về version
+## 4. Four different questions about versions
 
-Khi một reviewer hỏi “đang dùng version nào?”, phải làm rõ:
+When a reviewer asks "what version is being used?", you must clarify:
 
-1. **Declared:** Dự án cho phép những version nào trong manifest?
-2. **Resolved:** Package manager đã chọn chính xác version nào trong graph?
-3. **Built:** Binary/container/artifact nào đã được tạo với graph nào?
-4. **Running:** Pod/process/browser/client nào **thực tế đang phục vụ người dùng**?
+1. **Declared:** What versions does the project allow in the manifest?
+2. **Resolved:** Which exact version did the package manager choose in the graph?
+3. **Built:** Which binary/container/artifact was created with which graph?
+4. **Running:** Which pod/process/browser/client is **actually serving users**?
 
-Ví dụ manifest:
+Manifest example:
 
 ```json
 {
@@ -140,123 +140,123 @@ Ví dụ manifest:
 }
 ```
 
-`^4.2.0` là một **version range** theo hệ thống SemVer thường gặp. Nó không chứng minh production đang chạy `4.2.0`. Lockfile có thể resolve thành một patch/minor khác; một container cũ có thể đang dùng artifact trước đó; một browser có thể cache JS bundle cũ.
+`^4.2.0` is a **version range** in the common SemVer system. It does not prove production is running `4.2.0`. The lockfile may resolve to a different patch/minor; an old container may still use an earlier artifact; a browser may cache an old JS bundle.
 
-### 4.1. Source repository không phải production inventory
+### 4.1. A source repository is not production inventory
 
-Một PR tăng version trong manifest nhưng:
-- Lockfile chưa cập nhật.
-- Docker build dùng cache từ lock cũ.
-- Image mới chưa được rollout hết.
-- Một worker/service riêng vẫn chạy image cũ.
-- Mobile client hoặc CDN asset vẫn còn distribution cũ.
+A PR may bump a version in the manifest, yet:
+- The lockfile was not updated.
+- The Docker build used cache from an old lock.
+- The new image has not rolled out everywhere yet.
+- A separate worker/service is still running the old image.
+- Mobile clients or CDN assets still retain an old distribution.
 
-Khi triage advisory, cần **bản đồ build→artifact→deployment**, không chỉ nhìn commit HEAD.
+When triaging an advisory, you need a **build→artifact→deployment map**, not just a look at commit HEAD.
 
-### 4.2. Xác định version tại runtime bằng nguồn đáng tin
+### 4.2. Identifying versions at runtime from trustworthy sources
 
-Tùy hệ sinh thái có thể dùng:
-- SBOM gắn với build artifact.
-- Package graph của dependency resolver.
-- Container image digest.
+Depending on the ecosystem, you can use:
+- An SBOM attached to the build artifact.
+- The package graph from the dependency resolver.
+- Container image digests.
 - Build provenance/attestations.
-- Runtime startup metadata được tạo từ build pipeline.
-- Deployment inventory của orchestrator.
-- Verified package metadata bên trong artifact.
+- Runtime startup metadata generated by the build pipeline.
+- Deployment inventory from the orchestrator.
+- Verified package metadata inside the artifact.
 
-Không gửi toàn bộ environment/secrets hoặc dependency metadata nhạy cảm ra public error response. Version details thường là thông tin vận hành nội bộ.
+Do not expose full environment/secrets or sensitive dependency metadata in public error responses. Version details are generally internal operational information.
 
-## 5. SemVer, version ranges và giới hạn của “compatible”
+## 5. SemVer, version ranges, and the limits of "compatible"
 
-Theo SemVer thông thường, version `MAJOR.MINOR.PATCH` biểu thị kỳ vọng tương thích:
-- Major: thay đổi có thể breaking.
-- Minor: thường thêm functionality tương thích.
-- Patch: thường sửa bug tương thích.
+Under conventional SemVer, a version `MAJOR.MINOR.PATCH` expresses compatibility expectations:
+- Major: changes that may be breaking.
+- Minor: typically adds backward-compatible functionality.
+- Patch: typically fixes bugs backward-compatibly.
 
-Tuy vậy, **SemVer là một contract kỳ vọng, không phải bảo đảm bảo mật hoặc runtime compatibility tuyệt đối**. Một patch có thể vô tình gây regression; một major có thể mang fix cần thiết. Pre-1.0 releases có semantics đặc biệt, và versioning của từng ecosystem/package có quy ước riêng.
+However, **SemVer is an expectation contract, not an absolute guarantee of security or runtime compatibility**. A patch can accidentally cause a regression; a major release may contain a needed fix. Pre-1.0 releases have special semantics, and versioning in each ecosystem/package has its own conventions.
 
-### 5.1. Các chiến lược khai báo
+### 5.1. Declaration strategies
 
-| Biểu thức | Ý nghĩa thường gặp trong npm SemVer | Trade-off |
+| Expression | Common meaning in npm SemVer | Trade-off |
 | --- | --- | --- |
-| `"4.2.7"` | Exact requested version | Ít tự thay đổi, cần chủ động update |
-| `"^4.2.7"` | Cho phép compatible minor/patch trong major 4 | Dễ nhận fixes nhưng kết quả phụ thuộc resolver/lock |
-| `"~4.2.7"` | Thường cho compatible patch cùng minor 4.2 | Hẹp hơn caret |
-| `">=4.2.7 <5"` | Range được chỉ định rõ | Có thể nhận nhiều releases |
-| `"*"` | Không giới hạn range theo cùng cách | Thường quá rộng cho production controls |
-| Pre-release tags | Alpha/beta/rc theo ecosystem rules | Cần đánh giá riêng |
+| `"4.2.7"` | Exact requested version | Rarely changes automatically, requires proactive updates |
+| `"^4.2.7"` | Allows compatible minor/patch within major 4 | Easy to receive fixes, but outcome depends on resolver/lock |
+| `"~4.2.7"` | Usually allows compatible patches within minor 4.2 | Narrower than caret |
+| `">=4.2.7 <5"` | Explicitly specified range | Can match many releases |
+| `"*"` | Unconstrained range by comparison | Usually too broad for production controls |
+| Pre-release tags | Alpha/beta/rc per ecosystem rules | Requires separate evaluation |
 
-**Bảng minh họa semantics của npm SemVer, không áp thẳng cho Python PEP 440, Maven ranges, Gradle, Go modules hoặc image tags.** Với mỗi ecosystem, đọc resolver và lock behavior thực tế.
+**This table illustrates npm SemVer semantics and does not apply directly to Python PEP 440, Maven ranges, Gradle, Go modules, or image tags.** For each ecosystem, read its actual resolver and lock behavior.
 
-### 5.2. Exact version ở manifest chưa đủ nếu transitive unpinned
+### 5.2. An exact version in the manifest is not enough if transitives are unpinned
 
-Dự án có thể pin direct dependency nhưng transitive dependencies vẫn thay đổi khi resolver chạy. Lockfile/graph hoặc artifact pinning giúp xây dựng có thể tái tạo, nhưng phải đánh giá khả năng cài từ registry/artifact store đã chọn.
+A project may pin direct dependencies while transitive dependencies still change when the resolver runs. A lockfile/graph or artifact pinning helps make builds reproducible, though installability from the chosen registry/artifact store must also be evaluated.
 
-### 5.3. Đừng dùng phiên bản “mới nhất” như tiêu chí duy nhất
+### 5.3. Do not use "latest" as the sole criterion
 
-Khi một package không được bảo trì, version cao nhất có thể vẫn có known defects. Tương tự một legacy stable branch có thể nhận security backports được hỗ trợ. Tiêu chí cần xét:
-- Có upstream maintenance/security support không?
-- Fix có mặt ở version/branch nào?
-- Có advisory/patch backport đáng tin không?
-- API/config changes là gì?
-- Dependency graph và tests có tương thích không?
-- Từng service đang chạy version nào?
+When a package is unmaintained, the highest version may still have known defects. Similarly, a legacy stable branch may receive supported security backports. Criteria to consider:
+- Is there upstream maintenance/security support?
+- In which version/branch is the fix present?
+- Is there a reliable advisory/patch backport?
+- What are the API/config changes?
+- Are the dependency graph and tests compatible?
+- Which version is each service running?
 
-## 6. Lockfile: snapshot của dependency graph
+## 6. Lockfiles: snapshot of the dependency graph
 
-Một lockfile được tạo bởi package manager thường ghi **resolved versions** và có thể bao gồm integrity/digest/source metadata, tùy ecosystem:
+A lockfile generated by a package manager typically records **resolved versions** and may include integrity/digest/source metadata, depending on the ecosystem:
 
 - npm: `package-lock.json`.
 - pnpm: `pnpm-lock.yaml`.
-- Yarn: loại lockfile tùy Yarn version.
-- Python: `poetry.lock`, `uv.lock`, hoặc compiled requirements có hashes khi được cấu hình.
+- Yarn: lockfile format depends on Yarn version.
+- Python: `poetry.lock`, `uv.lock`, or compiled requirements with hashes when configured.
 - Ruby: `Gemfile.lock`.
 - Rust: `Cargo.lock`.
-- Go: `go.mod` chọn module versions, `go.sum` lưu checksum metadata; Go không dùng một lockfile giống npm cho mọi trường hợp.
-- Maven/Gradle: resolved dependency graph, dependency locking/version catalogs/BOM tùy cấu hình.
-- Containers: image digests thay cho mutable tags khi cần pin artifact.
+- Go: `go.mod` selects module versions, `go.sum` stores checksum metadata; Go does not use an npm-style lockfile for every case.
+- Maven/Gradle: resolved dependency graph, dependency locking/version catalogs/BOM depending on configuration.
+- Containers: image digests instead of mutable tags when artifact pinning is needed.
 
-### 6.1. Tác dụng
+### 6.1. Benefits
 
-Lock/resolution record giúp:
-- Reproduce một dependency graph khi build.
-- Review diff khi có update.
-- Tránh resolver âm thầm chọn bản mới không được test.
-- Liên hệ advisory tới actual resolved version.
-- Build SBOM và provenance.
-- Rollback tới artifact có thành phần đã biết.
+A lock/resolution record helps:
+- Reproduce a dependency graph during builds.
+- Review diffs when updates happen.
+- Prevent the resolver from silently picking an untested newer release.
+- Correlate advisories to actual resolved versions.
+- Build SBOMs and provenance.
+- Roll back to an artifact with known composition.
 
-### 6.2. Giới hạn
+### 6.2. Limitations
 
-Lockfile **không tự chứng minh**:
-- Package chưa bị giả mạo.
-- Registry/artifact source đáng tin.
-- Build scripts vô hại.
-- Native/system dependencies cũng đã pin.
-- Production đang deploy đúng artifact.
-- Package có thể không có runtime code injection bug.
-- Build là hermetic/reproducible byte-for-byte.
+A lockfile **does not by itself prove**:
+- That a package has not been tampered with.
+- That the registry/artifact source is trustworthy.
+- That build scripts are harmless.
+- That native/system dependencies are also pinned.
+- That production is deploying the right artifact.
+- That a package cannot have runtime code injection bugs.
+- That the build is hermetic/reproducible byte-for-byte.
 
-Một lockfile tốt cần đi cùng integrity verification, secure build, artifact identity và deployment inventory.
+A good lockfile needs to be paired with integrity verification, secure builds, artifact identity, and deployment inventory.
 
-### 6.3. Lock drift là lỗi quy trình
+### 6.3. Lock drift is a process defect
 
-Một pull request chỉ sửa manifest nhưng không cập nhật lock có thể:
-- Fail khi chạy frozen/clean install.
-- Khiến local development và CI resolve khác nhau.
-- Đánh lừa người review rằng patch đã được cài.
+A pull request that edits only the manifest without updating the lockfile can:
+- Fail during frozen/clean installs.
+- Cause local development and CI to resolve differently.
+- Mislead reviewers into thinking a patch was installed.
 
-Với ứng dụng dùng lockfile, review manifest và lock cùng nhau; CI nên có **clean/frozen install** để phát hiện drift.
+For applications using lockfiles, review the manifest and lockfile together; CI should enforce **clean/frozen installs** to detect drift.
 
-## 7. Dependency version là thành phần của “parser contract”
+## 7. Dependency version as part of the "parser contract"
 
-Một API có tên giống nhau giữa các phiên bản không nhất thiết có cùng semantics. Thay đổi có thể đến từ:
-- Default option.
+An API with the same name across versions does not necessarily have the same semantics. Changes can come from:
+- Default options.
 - Parser strictness.
-- Cách xử lý Unicode/encoding.
+- Unicode/encoding handling.
 - Duplicate key/header behavior.
 - Callback/promise error handling.
-- Escaping algorithm.
+- Escaping algorithms.
 - Auto-detection of text vs syntax.
 - URL normalization/redirect rules.
 - Content decoding.
@@ -264,29 +264,29 @@ Một API có tên giống nhau giữa các phiên bản không nhất thiết c
 - XML external entity settings.
 - Query-builder overload/placeholder syntax.
 
-Một upgrade an toàn nên định nghĩa **invariants mà ứng dụng phụ thuộc**. Ví dụ:
+A safe upgrade should define **the invariants the application depends on**. For example:
 
-| Boundary | Invariant cần giữ |
+| Boundary | Invariant to preserve |
 | --- | --- |
-| HTTP query parser | Duplicate security-critical keys xử lý nhất quán |
-| SQL driver | User values nằm trong bound params, không vào SQL text |
-| ORM raw API | Không gọi unsafe overload với raw fragments |
-| MongoDB driver | Client JSON không tự thành query operators |
-| HTML sanitizer | Output chỉ chứa markup/attrs/protocols đã phê duyệt |
-| Template engine | Untrusted content là variable data, không compile template |
-| XML parser | Không tải external entities/resources nếu policy cấm |
-| URL parser/HTTP client | Canonical host/IP/destination policy nhất quán qua redirects |
-| GraphQL | Field/resource authz và query complexity vẫn được enforce |
-| Log formatter | Control characters, size và sensitive fields xử lý đúng |
-| LLM tool adapter | Untrusted prompts không được cấp quyền đổi tool policy |
+| HTTP query parser | Duplicate security-critical keys handled consistently |
+| SQL driver | User values stay in bound params, never in SQL text |
+| ORM raw API | Unsafe overloads are not called with raw fragments |
+| MongoDB driver | Client JSON does not implicitly become query operators |
+| HTML sanitizer | Output contains only approved markup/attrs/protocols |
+| Template engine | Untrusted content is variable data, not compiled template source |
+| XML parser | Does not load external entities/resources when policy forbids it |
+| URL parser/HTTP client | Canonical host/IP/destination policy consistent across redirects |
+| GraphQL | Field/resource authz and query complexity remain enforced |
+| Log formatter | Control characters, size, and sensitive fields handled properly |
+| LLM tool adapter | Untrusted prompts are not granted authority to alter tool policy |
 
-**Version regression tests nên kiểm tra các bất biến này**, thay vì chỉ xác nhận server vẫn khởi động.
+**Version regression tests should verify these invariants**, rather than just confirming the server still starts.
 
-## 8. SQL drivers và ORM: những thay đổi version cần review kỹ
+## 8. SQL drivers and ORMs: version changes needing careful review
 
-### 8.1. Value binding và raw query escape hatches
+### 8.1. Value binding and raw query escape hatches
 
-Một API parameterized:
+A parameterized API:
 
 ```python
 def get_customer(conn, email: str):
@@ -296,22 +296,22 @@ def get_customer(conn, email: str):
     ).fetchall()
 ```
 
-`?` là placeholder trong ví dụ SQLite. Với PostgreSQL psycopg có thể dùng `%s`, với Node pg có `$1`, và một ORM có typed expression API riêng.
+`?` is the placeholder in this SQLite example. With PostgreSQL psycopg you may use `%s`, with Node pg `$1`, and an ORM has its own typed expression API.
 
-Trước/sau upgrade, kiểm tra:
-1. Placeholder syntax/API contract có thay đổi không?
-2. Driver có tạo bound params thay vì app interpolation không?
-3. Có thay đổi implicit conversion types, arrays, decimals, Unicode không?
-4. Raw `execute`/`query` overload có semantics mới không?
-5. Identifier quoting/helper có khác DB dialect không?
-6. ORM có đổi generated SQL khiến tenant predicate/ràng buộc authorization bị sai không?
-7. Statement timeout/cancellation hoặc pool behavior có thay đổi không?
+Before/after an upgrade, check:
+1. Has placeholder syntax or the API contract changed?
+2. Does the driver create bound params rather than performing app-side interpolation?
+3. Have implicit type conversions, arrays, decimals, or Unicode handling changed?
+4. Do raw `execute`/`query` overloads have new semantics?
+5. Does identifier quoting/helpers differ for the DB dialect?
+6. Did the ORM change generated SQL in a way that breaks tenant predicates or authorization constraints?
+7. Have statement timeout/cancellation or pool behaviors changed?
 
-**Một driver update không làm `"SELECT ... " + userInput` trở thành safe**.
+**A driver update does not make `"SELECT ... " + userInput` safe.**
 
-### 8.2. Test tại điểm gọi driver
+### 8.2. Testing at the driver call boundary
 
-Ví dụ Node `pg`:
+Node `pg` example:
 
 ```javascript
 async function findByEmail(pool, email, principal) {
@@ -323,370 +323,370 @@ async function findByEmail(pool, email, principal) {
 }
 ```
 
-Khi nâng version, test object truyền cho driver và integration test bằng DB version mục tiêu. Dữ liệu chứa dấu nháy đơn hợp lệ phải được giữ nguyên là data, và SQL text không chứa raw email. `verifiedTenantId` phải đến từ authenticated context.
+When upgrading versions, test the object passed to the driver and run integration tests against the target DB version. Data containing valid apostrophes must remain preserved as data, and the SQL text must not contain raw email text. `verifiedTenantId` must come from an authenticated context.
 
-### 8.3. ORM migration có thể làm thay đường raw-query
+### 8.3. ORM migrations can alter raw-query paths
 
-ORM có thể đổi tên API hoặc thêm phương thức `raw`, `literal`, `unsafe`. Một refactor vô tình chuyển từ safe tagged/interpolated API sang plain string/raw API có thể làm mất binding.
+An ORM may rename APIs or add `raw`, `literal`, or `unsafe` methods. An accidental refactor switching from a safe tagged/interpolated API to a plain string/raw API can lose binding.
 
-Review theo **generated SQL + parameters** và source→sink flow. Không đánh giá chỉ bằng tên method hay assumption “dùng ORM là an toàn”.
+Review by **generated SQL + parameters** and source→sink flow. Do not evaluate solely by method name or the assumption that "using an ORM is safe."
 
-### 8.4. Dynamic structure vẫn cần allowlist
+### 8.4. Dynamic structure still requires allowlists
 
-SQL values có thể bind nhưng tên table/column, sort direction và operators thường cần:
-- Server-owned allowlist.
-- Typed query builder/AST.
+SQL values can be bound, whereas table/column names, sort directions, and operators typically need:
+- A server-owned allowlist.
+- A typed query builder/AST.
 - Dialect-aware identifier APIs.
 - Field-level business authorization.
 
-Một dependency version mới không tự cho phép user chọn arbitrary DB column vì identifier đã được quote.
+A new dependency version does not automatically allow users to pick arbitrary DB columns just because identifiers are quoted.
 
-## 9. NoSQL, search libraries và GraphQL dependencies
+## 9. NoSQL, search libraries, and GraphQL dependencies
 
-### 9.1. NoSQL query object không chỉ là dữ liệu JSON
+### 9.1. A NoSQL query object is not just JSON data
 
-Một client MongoDB/NoSQL nhận object filter chứa operator semantics. Nếu application forward `req.body.filter` nguyên dạng, nâng driver version không tự làm hành vi ấy an toàn.
+A MongoDB/NoSQL client accepts filter objects containing operator semantics. If the application forwards `req.body.filter` verbatim, upgrading the driver version does not make that behavior safe.
 
 ```javascript
-// KHÔNG NÊN: untrusted JSON điều khiển query structure.
+// DO NOT: let untrusted JSON control query structure.
 const rows = await db.collection("orders")
   .find(req.body.filter)
   .toArray();
 ```
 
-Tốt hơn: typed DTO, fixed query operators/fields và tenant scope do server kiểm soát.
+Better: typed DTOs, fixed query operators/fields, and server-controlled tenant scope.
 
-Khi thay version, kiểm tra:
-- Serialization của nested objects/operators.
-- Defaults của query APIs.
+When changing versions, check:
+- Serialization of nested objects/operators.
+- Defaults of query APIs.
 - Raw/aggregation/stage APIs.
-- Object spread/merge behavior ở application.
+- Object spread/merge behavior in the application.
 - Result/cost/cursor limits.
 - Server/client compatibility matrix.
 
-### 9.2. Search DSL và query-string grammar
+### 9.2. Search DSLs and query-string grammars
 
-Một search client có thể thay query DSL generated syntax hoặc parser strictness. Ngay cả khi SQL database đã bind, một chuỗi search query-string từ user vẫn có thể được interpreted thành operators/field selectors trong search engine.
+A search client may change generated query DSL syntax or parser strictness. Even when an SQL database uses binding, a user search query-string may still be interpreted into operators/field selectors inside the search engine.
 
-Khi upgrade:
-- Kiểm tra field/operator allowlist.
-- Wildcard/regex/query-string semantics.
-- Size/depth/expensive query budgets.
-- Tenant filter không bị override.
-- Result fields và visibility.
-- Engine/plugin version tương thích.
+When upgrading:
+- Verify field/operator allowlists.
+- Verify wildcard/regex/query-string semantics.
+- Verify size/depth/expensive query budgets.
+- Ensure tenant filters cannot be overridden.
+- Verify result fields and visibility.
+- Verify engine/plugin version compatibility.
 
-### 9.3. GraphQL framework/parser version
+### 9.3. GraphQL framework/parser versions
 
-GraphQL libraries có thể thay:
+GraphQL libraries may change:
 - Schema validation/strictness.
-- Resolver execution và error masking.
+- Resolver execution and error masking.
 - Query depth/complexity policy integration.
 - Fragment handling/operation selection.
-- Scalar parsing và limits.
-- Default introspection/transport behavior theo framework/config.
+- Scalar parsing and limits.
+- Default introspection/transport behavior per framework/config.
 
-**GraphQL variables ngăn data trở thành GraphQL query source**, nhưng resolver vẫn cần SQL/NoSQL parameter binding và field/resource authorization. Regression phải chạy qua **resolver→DB**, không chỉ parse GraphQL document.
+**GraphQL variables prevent data from becoming GraphQL query source**, yet resolvers still need SQL/NoSQL parameter binding and field/resource authorization. Regressions must exercise **resolver→DB**, not just GraphQL document parsing.
 
-## 10. HTML sanitizer, templates và browser context
+## 10. HTML sanitizers, templates, and browser contexts
 
-### 10.1. Sanitizer version nhạy cảm vì DOM/parser behavior
+### 10.1. Sanitizer versions are sensitive due to DOM/parser behavior
 
-Nếu ứng dụng cho rich text HTML, sanitizer thường có allowlist tags/attributes/protocols. Một bản cập nhật có thể:
-- Bổ sung/fix cách xử lý markup edge cases.
-- Thay default allowed tags/attributes.
-- Thay URL protocol policy.
-- Thay cách xử lý SVG/MathML.
-- Phụ thuộc DOM parser/runtime version khác.
-- Thay serialized output, gây lỗi hiển thị hoặc mở lại injection sink.
+If an application allows rich-text HTML, a sanitizer typically maintains an allowlist of tags/attributes/protocols. An update can:
+- Add/fix handling of markup edge cases.
+- Change default allowed tags/attributes.
+- Change URL protocol policies.
+- Change SVG/MathML handling.
+- Depend on a different DOM parser/runtime version.
+- Change serialized output, causing display bugs or reopening an injection sink.
 
-Khi triage advisory của sanitizer cần kiểm tra **phiên bản chính xác và DOM/runtime đi kèm**, không tự suy rằng mọi XSS đều do sanitizer.
+When triaging a sanitizer advisory, check **the exact version and accompanying DOM/runtime**, without assuming all XSS issues come from the sanitizer.
 
-### 10.2. Output encoding theo context vẫn bắt buộc
+### 10.2. Context-aware output encoding remains mandatory
 
-Một text field bình thường không cần được “sanitize HTML” để dùng như plain text nếu output được đưa qua:
-- Template autoescape đúng HTML context.
+An ordinary text field does not need "HTML sanitization" to be used as plain text if output passes through:
+- Template autoescape matching the HTML context.
 - `textContent`/safe DOM APIs.
-- Context-aware encoding cho attribute/URL/JS/CSS khi thực sự cần.
+- Context-aware encoding for attribute/URL/JS/CSS when genuinely needed.
 
-Ngược lại, `innerHTML = untrustedString` là sink nguy hiểm nếu không có kiểm soát rich HTML tương ứng. Updating sanitizer package **không tự sửa** chỗ app bypass sanitizer.
+Conversely, `innerHTML = untrustedString` is a dangerous sink without corresponding rich-HTML controls. Updating a sanitizer package **does not automatically fix** places where the app bypasses the sanitizer.
 
-### 10.3. Template engine version và autoescape defaults
+### 10.3. Template engine versions and autoescape defaults
 
-Một template engine có thể có khác biệt về:
-- Autoescaping mặc định.
-- Safe-string marker/taint.
-- HTML/attribute context.
+A template engine may differ in:
+- Default autoescaping.
+- Safe-string markers/taint.
+- HTML/attribute context awareness.
 - Template inheritance/include behavior.
 - Expression evaluation capabilities.
-- User-supplied template source.
+- User-supplied template source handling.
 - Sandbox restrictions.
 
-Tuy nhiên **template sandbox không được coi là ranh giới bảo mật tuyệt đối**. Nếu user được compile arbitrary template source, cần thiết kế capability restrictions và trust model riêng; đơn giản nâng sandbox version không đủ.
+However, **a template sandbox must not be treated as an absolute security boundary**. If users can compile arbitrary template source, dedicated capability restrictions and a trust model are required; simply upgrading the sandbox version is not enough.
 
-### 10.4. Checklist upgrade sanitizer/template
+### 10.4. Sanitizer/template upgrade checklist
 
-1. Pin package và DOM/parser transitive dependency đúng.
-2. Xem release notes/advisory và allowed markup changes.
-3. Chạy test input plain text có dấu đặc biệt.
-4. Chạy rich-text policy tests với tags/attrs/protocols được phép/cấm.
-5. Kiểm tra output thực trong browser DOM và đúng frontend rendering APIs.
-6. Test saved HTML cũ hiển thị sau upgrade.
-7. Kiểm tra server-side rendering/hydration semantics.
-8. Đảm bảo không có fallback `dangerouslySetInnerHTML`/`innerHTML` bypass.
-9. Tách app-level output encoding bugs khỏi library CVE.
-10. Theo dõi false positives/format changes ở clients.
+1. Pin the package and its DOM/parser transitive dependencies accurately.
+2. Read release notes/advisories and allowed markup changes.
+3. Run tests with plain-text inputs containing special characters.
+4. Run rich-text policy tests with allowed/disallowed tags/attrs/protocols.
+5. Verify actual output in the browser DOM and the right frontend rendering APIs.
+6. Test how previously saved HTML renders after the upgrade.
+7. Verify server-side rendering/hydration semantics.
+8. Ensure there is no fallback `dangerouslySetInnerHTML`/`innerHTML` bypass.
+9. Separate app-level output encoding bugs from library CVEs.
+10. Monitor clients for false positives or formatting changes.
 
-## 11. XML, LDAP, XPath và URL parsers
+## 11. XML, LDAP, XPath, and URL parsers
 
-### 11.1. XML parser defaults phải được cấu hình rõ
+### 11.1. XML parser defaults must be configured explicitly
 
-Các rủi ro XML đáng review:
+XML risks worth reviewing:
 - DTD handling.
 - External entities.
 - Remote/local resource resolution.
 - Entity expansion.
 - XInclude.
 - Document depth/size.
-- Schema validation external references.
+- External references in schema validation.
 
-Một version upgrade có thể đổi default hoặc API options, nhưng **không nên dựa vào default bất kể version**. Khai báo explicit secure parser settings, test một controlled XML fixture trên runtime được hỗ trợ và giới hạn resource use.
+A version upgrade can change defaults or API options, so **never rely on defaults regardless of version**. Declare explicit secure parser settings, test with a controlled XML fixture on the supported runtime, and bound resource use.
 
-### 11.2. XPath/XQuery không được xử lý bằng XML escaping
+### 11.2. XPath/XQuery cannot be handled by XML escaping
 
-XPath/XQuery strings có grammar riêng. Dùng variable binding hoặc fixed expressions; nếu user chọn selectors, cần allowlist. XML parser update không làm expression được nối từ user thành safe XPath.
+XPath/XQuery strings have their own grammar. Use variable binding or fixed expressions; if users choose selectors, an allowlist is required. An XML parser update does not make a user-concatenated expression safe XPath.
 
-### 11.3. LDAP filter và DN là hai context khác nhau
+### 11.3. LDAP filters and DNs are two distinct contexts
 
-Version upgrade LDAP client cần kiểm tra helper functions:
+Upgrading an LDAP client requires checking helper functions for:
 - Filter value escaping.
 - DN escaping.
 - Unicode/encoding.
 - Base DN/scope.
 - Search result/time limits.
 
-**Không dùng một hàm escape chung cho filter và DN.** Test với text hợp lệ có special characters và xác minh semantics.
+**Do not use a single shared escaping function for both filters and DNs.** Test with valid text containing special characters and verify semantics.
 
-### 11.4. URL parser, redirects và SSRF
+### 11.4. URL parsers, redirects, and SSRF
 
-Một URL library mới có thể thay cách parse:
+A new URL library can change how it parses:
 - Hostname normalization.
 - IPv4/IPv6 literals.
 - Scheme/port.
 - Percent encoding.
-- Credentials trong URL.
+- Credentials inside URLs.
 - IDNA/Unicode domain names.
 - Redirect resolution.
 
-Nếu ứng dụng kiểm tra URL bằng parser A nhưng HTTP client thực thi bằng parser B, semantics khác nhau có thể dẫn đến SSRF hoặc policy bypass. Regression phải đánh giá **cùng canonical destination** qua validation, DNS/IP policy và redirects; không chỉ test một string allowlist regex.
+If the application validates a URL with parser A while the HTTP client executes with parser B, divergent semantics can lead to SSRF or policy bypass. Regressions must evaluate **the same canonical destination** across validation, DNS/IP policy, and redirects — not just test a regex allowlist on a string.
 
-## 12. OS command, process helpers và serialization
+## 12. OS commands, process helpers, and serialization
 
-### 12.1. Process-spawning API
+### 12.1. Process-spawning APIs
 
-Khi nâng runtime/framework:
-- Kiểm tra `shell=True`/shell string vs argv array.
-- Option parsing và argument escaping.
-- Working directory, environment, PATH resolution.
+When upgrading the runtime/framework:
+- Check `shell=True`/shell strings vs argv arrays.
+- Option parsing and argument escaping.
+- Working directory, environment, and PATH resolution.
 - Timeout/cancellation.
-- File/path handling và privileges.
-- Error logging không lộ raw command args.
+- File/path handling and privileges.
+- Error logging not exposing raw command args.
 
-Một version mới của subprocess wrapper không tự ngăn argument injection nếu ứng dụng truyền user-selected options không có allowlist.
+A new version of a subprocess wrapper does not automatically prevent argument injection if the application passes user-selected options without an allowlist.
 
 ### 12.2. Serialization/deserialization dependencies
 
-Version changes có thể ảnh hưởng:
+Version changes can affect:
 - Polymorphic type resolution.
 - Unsafe object deserialization.
 - Duplicate keys.
 - Allowed classes/types.
 - Parser recursion/depth/size limits.
-- YAML tags và implicit constructors.
+- YAML tags and implicit constructors.
 - Encoding/normalization.
 
-Nên ưu tiên data-only formats/typed schema; không deserialise arbitrary objects từ untrusted sources bằng API có khả năng khởi tạo loại đối tượng ngoài ý định. **Độ tin cậy của dependency không biến raw untrusted bytes thành safe object graph**.
+Prefer data-only formats/typed schemas; do not deserialize arbitrary objects from untrusted sources using APIs capable of instantiating unintended types. **Trusting a dependency does not turn raw untrusted bytes into a safe object graph.**
 
-### 12.3. Logs và error formatting
+### 12.3. Logs and error formatting
 
-Một framework upgrade có thể thay cách render exception:
-- Debug traceback mặc định.
-- Raw SQL/parameters trong error output.
-- Log formatter escape control characters.
-- Headers/status.
+A framework upgrade can change how exceptions are rendered:
+- Default debug tracebacks.
+- Raw SQL/parameters in error output.
+- Whether the log formatter escapes control characters.
+- Headers/status codes.
 - Request ID propagation.
 
-Regression nên kiểm tra public error contract không tiết lộ stack, SQL, file paths, secrets; structured logs có redaction và cardinality hữu hạn.
+Regressions should verify the public error contract does not leak stack traces, SQL, file paths, or secrets; structured logs must have redaction and bounded cardinality.
 
-## 13. LLM/prompt-injection libraries và tool integrations
+## 13. LLM/prompt-injection libraries and tool integrations
 
-Một ứng dụng dùng LLM có thể phụ thuộc:
-- Model SDK và streaming parser.
+An application using an LLM may depend on:
+- Model SDKs and streaming parsers.
 - Tool-calling adapters.
-- Prompt/template library.
+- Prompt/template libraries.
 - RAG document loaders.
 - HTML/PDF/document parsers.
-- Vector-store/search client.
+- Vector-store/search clients.
 - Workflow/orchestration plugins.
 
-Một version change có thể làm thay:
+A version change can alter:
 - Tool-call schema validation.
-- Cách serialize instructions và untrusted text.
+- How instructions and untrusted text are serialized.
 - Default tool permissions.
 - Retry/parallel tool execution.
 - How retrieved content is formatted.
 - Token/context truncation.
-- Error output có chứa secrets/prompts không.
+- Whether error output contains secrets/prompts.
 
-### 13.1. Không xem version upgrade như prompt-injection mitigation đầy đủ
+### 13.1. Do not treat a version upgrade as a complete prompt-injection mitigation
 
-Prompt injection xảy ra khi untrusted content ảnh hưởng hành vi của model/agent trái trust boundaries. Kể cả SDK đã patch, app phải:
-- Tách trusted instructions khỏi retrieved/user content.
-- Giới hạn quyền tools theo principal/task.
-- Không đưa secrets vào contexts không cần.
-- Require approval cho privileged/external side effects.
-- Validate tool arguments bằng schema và authorization.
-- Ghi audit và limit tool-call budgets.
+Prompt injection occurs when untrusted content influences model/agent behavior across trust boundaries. Even with a patched SDK, the app must:
+- Separate trusted instructions from retrieved/user content.
+- Scope tool permissions to the principal/task.
+- Avoid placing unnecessary secrets into contexts.
+- Require approval for privileged/external side effects.
+- Validate tool arguments via schema and authorization.
+- Log audits and bound tool-call budgets.
 
-### 13.2. Kiểm thử khi nâng SDK
+### 13.2. Testing when upgrading SDKs
 
-Trong sandbox với synthetic fixtures:
-- Untrusted document text không tự kích hoạt tool privileged.
-- Tool arguments phải qua schema validation.
-- Cross-tenant data isolation.
-- Retry không nhân đôi side effects.
-- Output streaming errors không leak private context.
-- Context truncation không loại bỏ required policy controls.
-- Adapters không tự chuyển plain text thành tool instruction.
+In a sandbox with synthetic fixtures:
+- Untrusted document text does not trigger privileged tools on its own.
+- Tool arguments must pass schema validation.
+- Cross-tenant data isolation holds.
+- Retries do not duplicate side effects.
+- Output streaming errors do not leak private context.
+- Context truncation does not strip required policy controls.
+- Adapters do not silently turn plain text into tool instructions.
 
-Test cases cần được duy trì cùng phiên bản workflow; **không suy tính tương đương behavior chỉ vì package API vẫn compile**.
+Test cases must be maintained alongside workflow versions; **do not assume behavioral equivalence simply because the package API still compiles**.
 
-## 14. Từ danh sách packages sang dependency inventory vận hành
+## 14. From package lists to operational dependency inventory
 
-Một dependency inventory có chất lượng nên chứa:
-- Service/application và owner.
+A high-quality dependency inventory should contain:
+- Service/application and owner.
 - Artifact/build ID.
 - Declared and resolved versions.
 - Direct/transitive relationship.
 - Runtime/build/dev scope.
-- Package ecosystem, name, namespace.
-- Integrity/source location (khi có).
-- Container/base image, language runtime.
-- Platform/OS/DB/parser dependencies liên quan.
-- Advisory matches và triage status.
+- Package ecosystem, name, and namespace.
+- Integrity/source location (when available).
+- Container/base image and language runtime.
+- Relevant platform/OS/DB/parser dependencies.
+- Advisory matches and triage status.
 - Support lifecycle/EOL.
-- Deployment environments đang chạy artifact đó.
+- Deployment environments currently running that artifact.
 - Changelog of upgrade/rollback decisions.
 
-Không phải trường nào cũng là **public asset**; xem đây là dữ liệu vận hành có quyền truy cập và retention.
+Not every field is a **public asset**; treat this as operational data with appropriate access control and retention.
 
-### 14.1. SBOM là gì?
+### 14.1. What is an SBOM?
 
-**Software Bill of Materials (SBOM)** liệt kê các thành phần của một software artifact. Những định dạng thông dụng gồm SPDX và CycloneDX. Tùy tooling/SBOM depth, có thể ghi:
+A **Software Bill of Materials (SBOM)** lists the components of a software artifact. Common formats include SPDX and CycloneDX. Depending on tooling/SBOM depth, it can record:
 - Component name/version.
 - Package identifier.
 - Dependency relationships.
 - Integrity hashes.
 - Artifact/build identity.
 - Licenses/provenance.
-- Vulnerability associations được bổ sung bởi công cụ khác.
+- Vulnerability associations enriched by other tools.
 
-SBOM **không tự bảo đảm** các components an toàn. Nó giúp trả lời **“có những gì trong artifact này?”**; việc **“có khai thác được hay cần patch?”** đòi security advisory, context và test.
+An SBOM **does not guarantee** that components are safe. It answers **"what is inside this artifact?"**; answering **"is it exploitable or does it need patching?"** requires security advisories, context, and tests.
 
-### 14.2. Inventory theo artifact, không chỉ branch
+### 14.2. Inventory per artifact, not just per branch
 
-Một repository có thể build nhiều services/images từ một monorepo. SBOM của worker image khác API image; frontend bundle khác server runtime; staging khác production nếu deployments chưa đồng bộ.
+One repository may build multiple services/images from a monorepo. The SBOM of a worker image differs from the API image; the frontend bundle differs from the server runtime; staging differs from production if deployments are not yet synchronized.
 
-Mỗi artifact cần có identifier và deployment mapping. Nếu một advisory nhắm package chỉ có trong test tooling, mức độ exposure khác package ở public API process.
+Each artifact needs an identifier and deployment mapping. If an advisory targets a package present only in test tooling, exposure differs from a package in a public API process.
 
-### 14.3. Product identity và naming
+### 14.3. Product identity and naming
 
-Tên package giống nhau ở hai ecosystems không nhất thiết cùng product. Khi ánh xạ advisory cần **ecosystem, namespace, package ID và version** đúng; một regex trên tên string đơn thuần có thể báo false positive hoặc bỏ sót.
+An identical package name in two ecosystems does not necessarily denote the same product. Mapping advisories requires exact **ecosystem, namespace, package ID, and version**; simple regex matching on a name string can raise false positives or miss real matches.
 
-## 15. Advisory, CVE, GHSA và các nguồn cảnh báo: đọc đúng phạm vi
+## 15. Advisories, CVEs, GHSAs, and alert sources: reading scope accurately
 
-Một thông báo lỗ hổng thường có:
-- Advisory ID/CVE ID (nếu được cấp).
-- Package/product và affected version ranges.
+A vulnerability notification typically contains:
+- Advisory ID/CVE ID (if assigned).
+- Package/product and affected version ranges.
 - Description of flaw/impact.
-- Prerequisites và affected APIs/configurations.
-- Fixed version hoặc workaround.
+- Prerequisites and affected APIs/configurations.
+- Fixed version or workaround.
 - Publication/update date.
-- Severity, CVSS/EPSS hoặc các dữ liệu ưu tiên khác.
-- References tới upstream maintainers và issue/patch.
+- Severity, CVSS/EPSS, or other prioritization data.
+- References to upstream maintainers and issues/patches.
 
-Nguồn có thể gồm upstream vendor/security advisory, GitHub Security Advisories, OSV, NVD, language ecosystem advisories và thông báo của distro/container vendor.
+Sources may include upstream vendor/security advisories, GitHub Security Advisories, OSV, NVD, language ecosystem advisories, and distro/container vendor notices.
 
-**Không dùng CVE ID như phép chứng minh tự động rằng application bị khai thác được.** Đây là tín hiệu để xác định điều kiện liên quan, version thực tế và exposure.
+**Do not use a CVE ID as automatic proof that the application is exploitable.** It is a signal to determine relevant conditions, actual versions, and exposure.
 
-### 15.1. Các trường cần kiểm tra
+### 15.1. Fields to verify
 
-| Thuộc tính | Câu hỏi cần trả lời |
+| Attribute | Question to answer |
 | --- | --- |
 | Ecosystem | npm, PyPI, Maven, NuGet, Go, RubyGems, OS package? |
-| Package identity | Có đúng package/group/artifact/name không? |
-| Affected range | Version **đã resolve** có thuộc khoảng bị ảnh hưởng không? |
-| Fixed version | Có patch/backport trên branch đang dùng không? |
-| Vulnerable function | Application có gọi đến API/code path ấy không? |
-| Prerequisites | Config/defaults, input format, privilege, platform nào cần có? |
+| Package identity | Is it the exact package/group/artifact/name? |
+| Affected range | Does the **resolved** version fall within the affected range? |
+| Fixed version | Is there a patch/backport on the branch in use? |
+| Vulnerable function | Does the application call that API/code path? |
+| Prerequisites | Which configs/defaults, input formats, privileges, or platforms are required? |
 | Exposure | Internet-facing route, authenticated endpoint, CI-only task? |
-| Trust boundary | User data có vào parser/API tương ứng không? |
-| Impact | XSS, SQL injection, SSRF, XXE, DoS, secrets leak hay issue khác? |
+| Trust boundary | Does user data reach the corresponding parser/API? |
+| Impact | XSS, SQL injection, SSRF, XXE, DoS, secrets leak, or another issue? |
 | Mitigations | Binding, allowlist, sandbox, network policy, least privilege? |
-| Operational status | Patch deployed ở tất cả relevant artifacts chưa? |
-| Evidence | Test/trace/review nào ủng hộ kết luận reachability? |
+| Operational status | Has the patch been deployed across all relevant artifacts? |
+| Evidence | Which test/trace/review supports the reachability conclusion? |
 
-### 15.2. CVSS không thay bối cảnh ứng dụng
+### 15.2. CVSS does not replace application context
 
-Một advisory high severity trong package parse HTML có thể không reachable nếu ứng dụng không render HTML bằng package đó; nhưng có thể rủi ro cao nếu endpoint rich-text public đang dùng chính code path.
+A high-severity advisory in an HTML-parsing package may be unreachable if the application does not render HTML with that package, yet carry high risk if a public rich-text endpoint uses that exact code path.
 
-Ngược lại, một finding thấp theo scoring chung vẫn cần ưu tiên khi application dùng function ấy trên dữ liệu nhạy cảm với quyền rộng. Đánh giá theo **asset exposure, exploit preconditions, data sensitivity, compensating controls và business impact**.
+Conversely, a low finding under generic scoring still needs priority when the application uses that function on sensitive data with broad privileges. Evaluate based on **asset exposure, exploit preconditions, data sensitivity, compensating controls, and business impact**.
 
-### 15.3. Version fixed không có nghĩa đã deployed
+### 15.3. Fixed version does not mean deployed
 
-Sau khi tăng version:
-1. Lockfile được resolve đúng.
-2. CI build với clean install.
-3. Artifact được tạo và scan.
-4. Artifact được promote tới môi trường đích.
-5. Rollout hoàn thành trên pods/workers/scheduled jobs.
-6. Telemetry xác nhận phiên bản/behavior đang chạy.
-7. Residual old images/caches/clients được xử lý theo policy.
+After bumping a version:
+1. The lockfile is resolved properly.
+2. CI builds with a clean install.
+3. The artifact is created and scanned.
+4. The artifact is promoted to the target environment.
+5. Rollout completes across pods/workers/scheduled jobs.
+6. Telemetry confirms the running version/behavior.
+7. Residual old images/caches/clients are handled per policy.
 
-Nếu thiếu bước cuối, báo “patched in production” có thể không chính xác.
+If the last steps are missing, reporting "patched in production" may be inaccurate.
 
-### 15.4. Advisory thay đổi theo thời gian
+### 15.4. Advisories evolve over time
 
-Một advisory ban đầu có thể được cập nhật phạm vi version, severity hoặc prerequisites. Quy trình triage nên lưu:
-- Thời điểm phân tích.
-- Source/revision của advisory.
+An initial advisory may later update its affected version range, severity, or prerequisites. The triage workflow should record:
+- Time of analysis.
+- Advisory source/revision.
 - Dependency graph/build ID.
 - Owner.
-- Kết luận và lý do.
+- Conclusion and rationale.
 - Next review date.
 
-Không tạo một nhãn `NOT_AFFECTED` vĩnh viễn chỉ vì ở thời điểm trước đó chưa thấy code path.
+Do not assign a permanent `NOT_AFFECTED` label merely because no code path was seen at an earlier time.
 
-## 16. Reachability và exploitability: không đồng nhất “đã cài” với “có thể khai thác”
+## 16. Reachability and exploitability: do not equate "installed" with "exploitable"
 
-Một dependency có thể:
-- **Present** trong artifact.
-- **Loaded** ở runtime.
-- **Reachable** từ một code path.
-- **Exposed** cho input không tin cậy.
-- **Exploitable** khi đáp ứng thêm prerequisites.
+A dependency can be:
+- **Present** in the artifact.
+- **Loaded** at runtime.
+- **Reachable** from a code path.
+- **Exposed** to untrusted input.
+- **Exploitable** when additional prerequisites are met.
 
-Đây là những khái niệm khác nhau.
+These are distinct concepts.
 
 ```mermaid
 flowchart TD
     A["Advisory matches resolved package/version"] --> B{"Artifact deployed?"}
-    B -->|"Không"| C["Build/dev exposure review"]
-    B -->|"Có"| D{"Vulnerable API reachable?"}
-    D -->|"Chưa rõ"| E["Investigate graph + instrumentation"]
-    D -->|"Có"| F{"Untrusted input/config prerequisites?"}
-    F -->|"Có"| G["Prioritize patch + controlled mitigation"]
-    F -->|"Không"| H["Document evidence and residual risk"]
+    B -->|"No"| C["Build/dev exposure review"]
+    B -->|"Yes"| D{"Vulnerable API reachable?"}
+    D -->|"Unclear"| E["Investigate graph + instrumentation"]
+    D -->|"Yes"| F{"Untrusted input/config prerequisites?"}
+    F -->|"Yes"| G["Prioritize patch + controlled mitigation"]
+    F -->|"No"| H["Document evidence and residual risk"]
     E --> I["Time-bound triage + rescan"]
     H --> I
     C --> I
@@ -694,125 +694,125 @@ flowchart TD
     J --> K["Confirm running versions and regression"]
 ```
 
-### 16.1. Các ví dụ
+### 16.1. Examples
 
-**Sanitizer vulnerability:** Package nằm trong bundle nhưng component rich-text có hoặc không sử dụng API bị ảnh hưởng? Input đến từ người dùng hay trusted pre-rendered content? DOM implementation/version nào dùng?
+**Sanitizer vulnerability:** The package is in the bundle, but does the rich-text component use the affected API? Does input come from users or trusted pre-rendered content? Which DOM implementation/version is used?
 
-**XML parser issue:** Parser có bật external entity resolution không? DTD có bị disabled? Input XML đến từ public upload hay chỉ từ một signed source? Có thể đọc file/network resource với process permissions nào?
+**XML parser issue:** Does the parser enable external entity resolution? Is DTD disabled? Does XML input come from public upload or only from a signed source? What files/network resources could be read with the process permissions?
 
-**SQL driver bug:** Ứng dụng dùng API binding được khuyến nghị hay raw escape path bị ảnh hưởng? Query value đi từ HTTP không? DB dialect/encoding nào?
+**SQL driver bug:** Does the app use the recommended binding API or an affected raw escape path? Do query values arrive from HTTP? Which DB dialect/encoding is used?
 
-**Build tool flaw:** Package không chạy trong API pod nhưng có thể thực thi trong CI với registry tokens/secrets. Vậy exposure là supply-chain, không phải end-user HTTP injection.
+**Build tool flaw:** The package does not run in API pods, yet it can execute in CI with registry tokens/secrets. Thus exposure is supply-chain rather than end-user HTTP injection.
 
-### 16.2. Không dùng reachability analysis như lý do trì hoãn vô hạn
+### 16.2. Do not use reachability analysis as an excuse for indefinite delay
 
-Static call graph có thể không thấy:
+Static call graphs can miss:
 - Reflection/dynamic imports.
 - Serialization callbacks.
 - Plugin hooks.
 - Code generation.
-- Dependency-internal invocation.
-- Feature flags bật ở production.
-- Worker jobs hoặc indirect runtime paths.
+- Dependency-internal invocations.
+- Feature flags enabled in production.
+- Worker jobs or indirect runtime paths.
 
-Kết luận “not reachable” cần **bằng chứng và giới hạn tin cậy**, không chỉ vì một tool không tìm thấy reference.
+A "not reachable" conclusion needs **evidence and confidence boundaries**, not just a tool failing to find a reference.
 
-### 16.3. Một số lỗi dễ bị kích hoạt không cần gọi API rõ ràng
+### 16.3. Some flaws trigger without an explicit API call
 
-Nếu package chạy lifecycle scripts trong install/build, execution xảy ra trước runtime business call graph. Vì thế reachability của supply-chain/build risk không đo được bằng cách tìm `import` ở source code ứng dụng.
+If a package runs lifecycle scripts during install/build, execution occurs before any runtime business call graph. Hence supply-chain/build risk reachability cannot be measured by searching `import` statements in application source code.
 
-## 17. Triage và ưu tiên nâng cấp theo rủi ro
+## 17. Triage and risk-based upgrade prioritization
 
-Một rubric minh họa:
+An illustrative rubric:
 
-| Yếu tố | Thấp hơn | Cao hơn |
+| Factor | Lower | Higher |
 | --- | --- | --- |
-| Runtime exposure | Build-only trong isolated runner | Public API parser |
+| Runtime exposure | Build-only in an isolated runner | Public API parser |
 | Input control | Trusted static files | Anonymous upload/request |
 | Sensitive data | Public catalog | Secrets, tenant-private records |
-| Code path | Không reachable có bằng chứng | Direct reachable vulnerable API |
+| Code path | Unreachable with evidence | Directly reachable vulnerable API |
 | Privileges | Least-privilege isolated process | Broad DB/filesystem/network rights |
-| Detection/containment | Verified guard + alert | Không logging/monitoring |
-| Available remediation | Patch + tests dễ triển khai | No fix, major migration khó |
-| Operational blast radius | Một internal service | Nhiều internet-facing services |
+| Detection/containment | Verified guard + alert | No logging/monitoring |
+| Available remediation | Easy-to-deploy patch + tests | No fix, hard major migration |
+| Operational blast radius | One internal service | Many internet-facing services |
 
-### 17.1. Một số cấp độ xử lý
+### 17.1. Handling tiers
 
-- **Khẩn:** Upstream công bố issue có tính khai thác thực tế và exposed path rõ; thực hiện containment, patch/disable feature hoặc restrict access theo incident policy.
-- **Ưu tiên cao:** Affected version đang chạy ở boundary untrusted; patch available hoặc workaround xác minh được.
-- **Theo chu kỳ:** Security maintenance/compatibility patch với exposure thấp hơn; đưa vào lịch cập nhật có owner.
-- **Theo dõi có điều kiện:** Không affected theo verified version, hoặc code path không reachable với bằng chứng; phải rescan nếu dependency/feature thay đổi.
+- **Urgent:** Upstream reports an issue with practical exploitability and a clear exposed path; execute containment, patch/disable the feature, or restrict access per incident policy.
+- **High priority:** An affected version is running at an untrusted boundary; patch available or verifiable workaround.
+- **Scheduled cycle:** Security maintenance/compatibility patch with lower exposure; add to an update schedule with an owner.
+- **Conditional monitoring:** Not affected per verified version, or code path unreachable with evidence; must rescan if dependencies/features change.
 
-Đây là định hướng, **không phải SLA phổ quát**. Các tổ chức có thể có SLA cố định theo criticality, regulatory obligations hoặc exploited-vulnerability policies.
+This is guidance, **not a universal SLA**. Organizations may have fixed SLAs based on criticality, regulatory obligations, or exploited-vulnerability policies.
 
-### 17.2. Đừng trộn hai nhóm issue vào một kết luận
+### 17.2. Do not mix two distinct issue classes into one conclusion
 
-1. **Application vulnerability:** Ví dụ raw `ORDER BY` ghép từ HTTP.
-2. **Third-party vulnerability:** Ví dụ parser có advisory ảnh hưởng version hiện tại.
+1. **Application vulnerability:** e.g., raw `ORDER BY` concatenated from HTTP.
+2. **Third-party vulnerability:** e.g., a parser with an advisory affecting the current version.
 
-Cả hai có thể tồn tại cùng lúc. Cập nhật parser giải quyết issue thứ hai (nếu patch đúng) nhưng **không tự sửa** issue thứ nhất.
+Both can exist at the same time. Updating the parser solves the second issue (if patched properly) but **does not automatically fix** the first.
 
-### 17.3. Rủi ro gián đoạn do cập nhật cũng cần quản lý
+### 17.3. Update-induced disruption risk also needs management
 
-Nếu nâng major ORM làm sai query builder và tenant scoping, một patch vội có thể gây lỗi phân quyền. Mục tiêu là **giảm rủi ro tổng thể**:
-- Dùng môi trường staging.
+If a major ORM upgrade breaks the query builder and tenant scoping, a rushed patch can cause an authorization bug. The goal is **reducing overall risk**:
+- Use staging environments.
 - Test authorization/injection invariants.
-- Canary release.
-- Có rollback plan.
-- Ưu tiên backport/security-supported branch khi phù hợp.
-- Đặt temporary compensating controls với thời hạn và người chịu trách nhiệm.
+- Use canary releases.
+- Have a rollback plan.
+- Prefer backports/security-supported branches when appropriate.
+- Set temporary compensating controls with an expiration date and responsible owner.
 
-Không giữ một dependency known vulnerable mãi mãi chỉ vì regression tests chưa được viết; phải ưu tiên xây tests và kế hoạch khắc phục.
+Never keep a known vulnerable dependency forever just because regression tests have not been written yet; prioritize building the tests and remediation plan.
 
-## 18. Chọn chiến lược nâng cấp: patch, minor, major, replace, isolate
+## 18. Choosing an upgrade strategy: patch, minor, major, replace, isolate
 
-### 18.1. Patch/minor có phạm vi nhỏ
+### 18.1. Small-scope patch/minor
 
-Thường là lựa chọn đầu tiên nếu fixed release nằm trong supported branch và semantics được giữ. Quy trình:
-1. Đọc release notes và advisory.
-2. Kiểm tra graph transitive.
-3. Update lock và clean build.
-4. Chạy contract/security regression.
-5. Deploy canary và quan sát.
-6. Promote theo rollout policy.
+Usually the first option if a fixed release sits on a supported branch and semantics are preserved. Workflow:
+1. Read release notes and advisories.
+2. Inspect the transitive graph.
+3. Update the lockfile and run a clean build.
+4. Run contract/security regressions.
+5. Deploy canary and observe.
+6. Promote per rollout policy.
 
-### 18.2. Major upgrade hoặc thay dependency
+### 18.2. Major upgrade or dependency replacement
 
-Khi package không còn support, fix chỉ nằm ở major hoặc API bị deprecate:
-- Phân tích breaking changes.
-- Tách adapter/wrapper để giảm ảnh hưởng.
-- Viết **behavioral tests trước migration**.
-- Review lại secure defaults và raw escape hatches.
-- Kiểm tra performance/cost trên workload tiêu biểu.
-- Lập migration theo services/call sites.
-- Có rollback/migration fallback được duyệt.
+When a package is no longer supported, the fix is only in a major version, or the API is deprecated:
+- Analyze breaking changes.
+- Isolate behind an adapter/wrapper to contain impact.
+- Write **behavioral tests before migrating**.
+- Re-review secure defaults and raw escape hatches.
+- Check performance/cost on representative workloads.
+- Plan migration across services/call sites.
+- Have an approved rollback/migration fallback.
 
-### 18.3. Workaround không thay patch lâu dài
+### 18.3. Workarounds do not replace patches long term
 
-Một workaround có thể là:
-- Disable vulnerable parser feature.
-- Hạn chế untrusted input path.
-- Tắt rich-text editing tạm thời.
-- Chuyển sang fixed schema/typed parser.
-- Network egress restriction.
-- Giảm role privileges, thêm resource limits.
-- Tạm route qua feature đã được kiểm chứng khác.
+A workaround may involve:
+- Disabling the vulnerable parser feature.
+- Restricting untrusted input paths.
+- Temporarily disabling rich-text editing.
+- Switching to a fixed schema/typed parser.
+- Network egress restrictions.
+- Reducing role privileges and adding resource limits.
+- Temporarily routing through another verified feature.
 
-**Workaround cần có threat model, tests, owner và expiration/review date**, không ghi “WAF đã chặn nên dependency không cần update” vô thời hạn.
+**Workarounds require a threat model, tests, an owner, and an expiration/review date** — never write "WAF blocks it so the dependency needs no update" indefinitely.
 
-### 18.4. Rollback không đồng nghĩa trở về trạng thái an toàn
+### 18.4. Rollback does not equal returning to a safe state
 
-Nếu bản cũ có known issue nhưng bản mới gây regression, rollback là một **incident trade-off**. Cần:
-- Containment bổ sung cho bản cũ nếu còn exposure.
-- Hành động sửa regression.
-- Tài liệu risk acceptance có thời hạn.
-- Monitoring và priority kế tiếp.
+If the old version has a known issue while the new version causes a regression, rollback is an **incident trade-off**. You need:
+- Additional containment for the old version if exposure remains.
+- Actions to fix the regression.
+- Time-bound risk acceptance documentation.
+- Monitoring and follow-up priority.
 
-Đừng tự hủy dữ liệu hoặc áp rollback migration không tương thích khi chưa kiểm tra schema/data changes.
+Do not destroy data or apply incompatible migration rollbacks without checking schema/data changes first.
 
-## 19. npm/Node.js: manifest, lockfile và clean install
+## 19. npm/Node.js: manifest, lockfile, and clean install
 
-Ví dụ `package.json`:
+Example `package.json`:
 
 ```json
 {
@@ -824,235 +824,235 @@ Ví dụ `package.json`:
 }
 ```
 
-**Tên/version chỉ là ví dụ cú pháp, không phải khuyến nghị rằng phiên bản trong snippet hiện đang là bản mới hoặc bảo mật.** Khi áp dụng thực tế, chọn release supported đã được xác minh theo release notes và advisory.
+**Names/versions are syntax examples only, not a recommendation that the version in the snippet is currently latest or secure.** In real use, choose a verified supported release per release notes and advisories.
 
-### 19.1. Các lệnh phục vụ kiểm tra (chạy trong repository được phép)
+### 19.1. Inspection commands (run in authorized repositories)
 
 ```bash
-# Xem graph đã resolve cho package đang điều tra.
+# View the resolved graph for the package under investigation.
 npm ls express
 
-# Đọc advisory theo metadata resolver/registry.
+# Read advisories against resolver/registry metadata.
 npm audit
 
-# Kiểm tra dependency updates do package manager đề xuất.
+# Check dependency updates suggested by the package manager.
 npm outdated
 
-# CI/production build từ lockfile hiện có, không tự resolve tùy ý.
+# CI/production build from the existing lockfile, without arbitrary re-resolution.
 npm ci
 ```
 
-**Không dùng `npm audit fix --force` như bước production mặc định.** Công cụ có thể đề xuất nâng major hoặc thay dependency graph theo cách cần review. Không sử dụng `npm install` vô điều kiện trong CI nếu yêu cầu frozen lock.
+**Do not use `npm audit fix --force` as a default production step.** The tool may suggest major bumps or graph changes that require review. Do not run `npm install` unconditionally in CI when a frozen lock is required.
 
-### 19.2. Phân biệt `npm ci` và `npm install`
+### 19.2. Distinguishing `npm ci` and `npm install`
 
-Thông thường `npm ci` yêu cầu lockfile và package manifest nhất quán, cài clean graph theo lock; `npm install` có thể cập nhật lock/resolution theo nhu cầu. Cần kiểm tra npm version và các install flags đi kèm vì behavior có thể phụ thuộc cấu hình.
+Typically `npm ci` requires the lockfile and package manifest to be consistent and performs a clean install from the lock; `npm install` may update the lockfile/resolution as needed. Check the npm version and accompanying install flags because behavior can depend on configuration.
 
-**Không cho rằng npm ci bảo vệ khỏi malicious install scripts hoặc compromised registry**. Nó giúp kiểm soát resolved graph, còn provenance/integrity và script policy là vấn đề bổ sung.
+**Do not assume `npm ci` protects against malicious install scripts or a compromised registry.** It helps control the resolved graph, whereas provenance/integrity and script policies are additional concerns.
 
-### 19.3. `overrides` và transitive dependencies
+### 19.3. `overrides` and transitive dependencies
 
-Nếu advisory liên quan một package transitive, npm có `overrides` để điều chỉnh graph trong những trường hợp phù hợp. Tuy nhiên:
-- Xác minh version thay thế thực sự compatible với parent.
-- Tránh ép một bản làm API behavior sai.
-- Chạy tests và review lockfile diff.
-- Không dùng override để che package không còn support vô thời hạn.
-- Ghi lý do và lịch xóa override.
+If an advisory affects a transitive package, npm provides `overrides` to adjust the graph when appropriate. However:
+- Verify the replacement version is truly compatible with its parent.
+- Avoid forcing a version that breaks API behavior.
+- Run tests and review the lockfile diff.
+- Do not use overrides to mask an unsupported package indefinitely.
+- Record the rationale and a schedule to remove the override.
 
-### 19.4. Frontend bundles và sanitizer
+### 19.4. Frontend bundles and sanitizers
 
-Ngay cả khi npm graph ở server đã patch, một frontend build có thể còn cached trong CDN hoặc người dùng đang chạy bundle cũ. Quan sát static asset versions/digests và áp cache invalidation/release policy phù hợp.
+Even when the server-side npm graph is patched, a frontend build may remain cached in a CDN or users may be running an old bundle. Track static asset versions/digests and enforce appropriate cache invalidation/release policies.
 
-### 19.5. Install scripts và token exposure
+### 19.5. Install scripts and token exposure
 
-Các package scripts có thể chạy lệnh trong quá trình cài/build. CI nên:
-- Dùng credentials tối thiểu.
-- Không cấp production secrets cho install job không cần.
-- Review packages có native/postinstall behaviors.
-- Cân nhắc script restrictions theo khả năng tương thích.
-- Cố định registry/source và integrity.
-- Quản lý cache và provenance.
+Package scripts can execute commands during install/build. CI should:
+- Use minimal credentials.
+- Avoid granting unnecessary production secrets to install jobs.
+- Review packages with native/postinstall behaviors.
+- Consider script restrictions where compatible.
+- Pin registry/source and integrity.
+- Manage cache and provenance.
 
-**Chặn scripts toàn bộ có thể làm một số native packages không build được**; cần đánh giá từng pipeline, không coi một flag duy nhất là đủ.
+**Blocking all scripts globally can break building some native packages**; evaluate per pipeline rather than treating a single flag as sufficient.
 
-## 20. Python: version constraints, hashes và security scanning
+## 20. Python: version constraints, hashes, and security scanning
 
-Python ecosystem có nhiều workflow: `pip`, `pip-tools`, Poetry, uv, lock/resolve files. Không có một cơ chế giống npm duy nhất cho mọi dự án.
+The Python ecosystem has multiple workflows: `pip`, `pip-tools`, Poetry, uv, lock/resolve files. There is no single npm-like mechanism for all projects.
 
-### 20.1. `requirements.txt` và constraint pins
+### 20.1. `requirements.txt` and constraint pins
 
-Ví dụ:
+Example:
 
 ```text
-# Ví dụ minh họa, không phải bảng versions được đề xuất.
+# Illustrative example, not a recommended version list.
 example-parser==2.7.1
 example-client==1.4.3
 ```
 
-Pins làm rõ requested versions, nhưng vẫn cần biết:
-- Transitive graph và platform markers.
+Pins clarify requested versions, yet you still need to know:
+- Transitive graph and platform markers.
 - Build isolation dependencies.
 - Wheels vs source distributions.
 - Native/system libraries.
 - Python interpreter version.
-- Lock/reproducibility tool đang dùng.
+- Lock/reproducibility tooling in use.
 
 ### 20.2. `pip --require-hashes`
 
-Trong workflow pip phù hợp, hashed requirements có thể buộc packages có hashes khớp với artifacts được phép. Nhưng cần quản lý đầy đủ transitive dependencies/hash entries và platform builds; không tự thêm flag khi requirements chưa đáp ứng để rồi bỏ kiểm tra vì build fail.
+In an appropriate pip workflow, hashed requirements can enforce that packages have hashes matching allowed artifacts. However, all transitive dependencies/hash entries and platform builds must be managed completely; do not add the flag before requirements support it only to disable checks later because builds fail.
 
-Ví dụ minh họa command shape:
+Illustrative command shape:
 
 ```bash
 python -m pip install --require-hashes -r requirements.txt
 ```
 
-Cần chuẩn bị requirements có pinned versions và hashes hợp lệ. **Không tự xem hash integrity là bằng chứng package không chứa vulnerability**: một artifact độc hại vẫn có hash hợp lệ nếu hash của chính artifact ấy được chấp nhận mà không có provenance đáng tin.
+Prepare requirements with pinned versions and valid hashes. **Do not treat hash integrity by itself as proof a package has no vulnerabilities**: a malicious artifact still has a valid hash if that artifact's own hash was accepted without trusted provenance.
 
 ### 20.3. Advisory scanning
 
-`pip-audit` và các công cụ ecosystem tương ứng có thể phân tích packages/advisories. Ví dụ (khi tool đã được chọn/cài trong pipeline):
+`pip-audit` and equivalent ecosystem tools can analyze packages/advisories. Example (when the tool is chosen/installed in the pipeline):
 
 ```bash
 python -m pip_audit
 ```
 
-Version/flags/tool availability phải xác minh theo môi trường; report scanner còn cần con người đánh giá reachability/exposure, không dùng “0 findings” như chứng nhận an toàn tuyệt đối.
+Tool versions/flags/availability must be verified per environment; scanner reports still need human evaluation of reachability/exposure — never treat "0 findings" as an absolute safety certification.
 
 ### 20.4. Python parser/security nuances
 
-Khi nâng:
+When upgrading:
 - SQLAlchemy/psycopg: binding, textual SQL, typed expressions, dialect.
 - YAML deserializer: safe loader vs arbitrary constructors.
-- Jinja/template: autoescape, safe string, expression policies.
+- Jinja/templates: autoescape, safe strings, expression policies.
 - XML lxml/ElementTree: parser features, entity/network behavior.
 - URL/httpx/requests: redirects, decoding, proxies, host validation.
-- Markdown/HTML sanitizers: allowlist và downstream DOM semantics.
+- Markdown/HTML sanitizers: allowlists and downstream DOM semantics.
 
-**Không đánh đồng Python interpreter version với package graph**: cần quản trị cả hai.
+**Do not conflate Python interpreter version with package graph**: manage both.
 
-## 21. Java/Maven/Gradle và dependency mediation
+## 21. Java/Maven/Gradle and dependency mediation
 
 ### 21.1. Maven BOM/dependencyManagement
 
-Maven có `dependencyManagement`/BOM để điều phối versions, nhưng:
-- Phiên bản thực tế có thể bị ảnh hưởng bởi parent POM, dependency mediation và overrides.
-- Một dependency có nhiều versions trong graph cần được xem version effective.
-- Plugins/build classpath cũng có dependency risk.
-- App server/JDK runtime nằm ngoài POM.
+Maven offers `dependencyManagement`/BOMs to coordinate versions, but:
+- Effective versions can be influenced by parent POMs, dependency mediation, and overrides.
+- A dependency appearing with multiple versions in the graph must be checked for its effective version.
+- Plugins/build classpath also carry dependency risk.
+- App server/JDK runtimes sit outside the POM.
 
-Một lệnh hỗ trợ kiểm tra graph (trên dự án được phép):
+A command supporting graph inspection (on authorized projects):
 
 ```bash
 mvn dependency:tree
 ```
 
-Với security response, kiểm tra cả direct/transitive dependencies và JAR có thực sự nằm trong artifact được deploy.
+For security response, check both direct/transitive dependencies and whether the JAR actually lands in the deployed artifact.
 
-### 21.2. Gradle dependency locking và verification
+### 21.2. Gradle dependency locking and verification
 
-Gradle hỗ trợ các cơ chế như:
+Gradle supports mechanisms such as:
 - Dependency constraints/version catalogs.
 - Dependency locking.
-- Dependency verification (checksums/signatures theo cấu hình).
+- Dependency verification (checksums/signatures per configuration).
 - Resolution reports/insight.
-- Build scans/provenance tùy tooling.
+- Build scans/provenance depending on tooling.
 
-Ví dụ lệnh khám phá phụ thuộc:
+Example dependency inspection commands:
 
 ```bash
 ./gradlew dependencies
 ./gradlew dependencyInsight --dependency example-library
 ```
 
-**Các task/lệnh phụ thuộc build scripts, wrapper và cấu hình dự án**; không giả định chạy mọi lệnh là an toàn hoặc offline. Trong workflow worker hiện tại, các lệnh chỉ là tài liệu, không được thực thi.
+**Tasks/commands depend on build scripts, wrappers, and project configuration**; do not assume running every command is safe or offline. In the current worker workflow, commands are documentation only and are not executed.
 
-### 21.3. Framework upgrade và secure defaults
+### 21.3. Framework upgrades and secure defaults
 
-Với Spring Boot/Hibernate hoặc Java XML frameworks:
-- Cấu hình parser/security filters/exception handling có thể đổi.
-- API `@Query` vs raw native SQL có semantics khác.
-- Template engine autoescape cần test.
-- Jackson/YAML polymorphic deserialization cần type constraints.
-- Servlet/WebFlux proxy/header/URL parsing có thể khác.
+With Spring Boot/Hibernate or Java XML frameworks:
+- Parser configurations/security filters/exception handling may change.
+- `@Query` APIs vs raw native SQL have different semantics.
+- Template engine autoescape needs testing.
+- Jackson/YAML polymorphic deserialization needs type constraints.
+- Servlet/WebFlux proxy/header/URL parsing may differ.
 
-Viết integration tests với actual JDK/app server/DB/dialect, không chỉ unit test code tự viết.
+Write integration tests against the actual JDK/app server/DB/dialect, not just unit tests of your own code.
 
-### 21.4. Đừng override một transitive JAR chỉ vì tên version lớn hơn
+### 21.4. Do not override a transitive JAR merely for a higher version number
 
-Một framework BOM thường xác định compatibility matrix. Ép upgrade từng package lẻ ngoài matrix có thể dẫn tới runtime exceptions, classpath conflicts hoặc behavior drift. Nếu security fix buộc override, cần vendor guidance, tests và kế hoạch nâng platform release phù hợp.
+A framework BOM typically defines a compatibility matrix. Forcing an upgrade of an individual package outside the matrix can cause runtime exceptions, classpath conflicts, or behavior drift. If a security fix requires an override, obtain vendor guidance, run tests, and plan a compatible platform release upgrade.
 
-## 22. Go modules, .NET/NuGet, Rust/Cargo và container images
+## 22. Go modules, .NET/NuGet, Rust/Cargo, and container images
 
 ### 22.1. Go
 
-Go module graph thường được quản lý bởi `go.mod` và checksum `go.sum`. Các lệnh có thể hỗ trợ xem:
+The Go module graph is typically managed by `go.mod` and checksummed in `go.sum`. Commands that help inspect it:
 
 ```bash
 go list -m all
 go mod graph
 ```
 
-Đánh giá security cần xét:
-- Module version đã chọn theo Go module version selection.
-- Go toolchain version và standard library issues.
+Security evaluation must examine:
+- Module versions selected by Go's module version selection.
+- Go toolchain version and standard library issues.
 - Native/system integration.
-- Whether affected code is reachable trong binary.
-- Dependency replacements/forks và source trust.
+- Whether affected code is reachable in the binary.
+- Dependency replacements/forks and source trust.
 
-`go.sum` chứa checksum records; nó không tự là full list của tất cả code được link hoặc chứng nhận runtime không có vulnerability. Với Go binary, binary/module metadata và SBOM giúp nối tới deployed artifact.
+`go.sum` holds checksum records; it is not by itself a complete list of all linked code or a guarantee of a vulnerability-free runtime. For Go binaries, binary/module metadata and SBOMs help link to the deployed artifact.
 
 ### 22.2. .NET / NuGet
 
-Trong .NET:
-- PackageReference versions và transitive restore graph.
-- `packages.lock.json` khi bật lock-file feature.
+In .NET:
+- PackageReference versions and the transitive restore graph.
+- `packages.lock.json` when lock-file mode is enabled.
 - Target framework/runtime version.
 - EF Core/raw SQL API behavior.
 - Hosting/reverse proxy configuration.
-- NuGet package sources, signatures và cache.
+- NuGet package sources, signatures, and cache.
 
-Một release .NET runtime có security fix khác với NuGet dependency upgrade; phải quản trị cả runtime và packages.
+A .NET runtime release with a security fix differs from a NuGet dependency upgrade; both runtime and packages must be managed.
 
 ### 22.3. Rust/Cargo
 
-`Cargo.toml` chứa constraints; `Cargo.lock` ghi resolved versions theo use case. `cargo audit`/RustSec ecosystem tools có thể hỗ trợ triage khi được cấu hình, nhưng patch vẫn cần tests/compatibility. `unsafe` code, FFI và native libraries có risk khác Rust type safety.
+`Cargo.toml` holds constraints; `Cargo.lock` records resolved versions per use case. `cargo audit`/RustSec ecosystem tools can support triage when configured, though patches still require testing/compatibility checks. `unsafe` code, FFI, and native libraries carry risks outside Rust's type safety.
 
-### 22.4. Container/base image
+### 22.4. Container/base images
 
-Ví dụ tham chiếu:
+Reference example:
 
 ```dockerfile
-# Demo format: digest chỉ mang tính minh họa, không dùng để build.
+# Demo format: digest is illustrative only, do not use for builds.
 FROM python:3.13-slim@sha256:EXAMPLE_DIGEST
 ```
 
-**Không dùng literal `EXAMPLE_DIGEST` trong build thật.** Production image cần digest chính xác được tool/vendor xác minh. Digest pin cho artifact identity nhưng:
-- Không tự nhận security patch khi base image update.
-- Cần rebuild/uprev digest định kỳ.
-- OS packages/runtime có advisories riêng.
-- Multi-stage builds có nhiều surfaces.
-- SBOM nên phân biệt base/runtime/app layers.
-- CI provenance và registry policies vẫn cần.
+**Do not use literal `EXAMPLE_DIGEST` in real builds.** Production images require an exact digest verified by tooling/vendor. Digest pinning fixes artifact identity, yet:
+- It does not automatically receive security patches when the base image updates.
+- Digests must be rebuilt/bumped periodically.
+- OS packages/runtimes have their own advisories.
+- Multi-stage builds have multiple surfaces.
+- SBOMs should distinguish base/runtime/app layers.
+- CI provenance and registry policies are still needed.
 
 ### 22.5. Mutable image tags
 
-`latest` hoặc `stable` có thể trỏ tới artifact khác theo thời gian. Khi cần reproducibility, pin image digest và có chính sách theo dõi upstream updates để không giữ digest cũ có lỗ hổng vô thời hạn.
+`latest` or `stable` can point to different artifacts over time. When reproducibility is needed, pin the image digest and maintain a policy for tracking upstream updates so vulnerable old digests are not kept indefinitely.
 
-## 23. Supply-chain controls: version đúng chưa đủ, nguồn artifact cũng quan trọng
+## 23. Supply-chain controls: the right version is not enough, artifact origin also matters
 
-Các nguy cơ liên quan:
+Related threats:
 - Dependency confusion/typosquatting.
 - Registry/package-account compromise.
 - Malicious install/build scripts.
 - Unreviewed transitive updates.
 - Mutable tags/URLs.
-- Credential theft trong CI.
-- Compromised build runner.
+- Credential theft in CI.
+- Compromised build runners.
 - Poisoned caches/artifact repositories.
-- Thiếu provenance/signature/integrity verification.
+- Lack of provenance/signature/integrity verification.
 
-### 23.1. Trust boundaries trong dependency retrieval
+### 23.1. Trust boundaries in dependency retrieval
 
 ```mermaid
 flowchart LR
@@ -1068,76 +1068,76 @@ flowchart LR
     I --- G
 ```
 
-### 23.2. Pinning khác provenance
+### 23.2. Pinning vs provenance
 
-- **Version pinning:** xác định package release mong muốn.
-- **Artifact hash:** xác minh bytes nhận khớp digest được ghi.
-- **Signature/provenance:** cung cấp bằng chứng về nguồn, quy trình build hoặc publisher theo trust roots/policy.
-- **SBOM:** mô tả components.
-- **SCA/advisory scan:** ánh xạ components tới known issues.
-- **Runtime verification:** xác định artifact đang chạy.
+- **Version pinning:** specifies the desired package release.
+- **Artifact hash:** verifies received bytes match the recorded digest.
+- **Signature/provenance:** provides evidence of source, build process, or publisher under trust roots/policy.
+- **SBOM:** describes components.
+- **SCA/advisory scan:** maps components to known issues.
+- **Runtime verification:** identifies what artifact is running.
 
-Mỗi kiểm soát giải quyết vấn đề khác nhau; không một thứ nào tự thay tất cả phần còn lại.
+Each control solves a different problem; none replaces all the others on its own.
 
-### 23.3. Không chấp nhận cache cũ là “patch đã áp”
+### 23.3. Do not treat stale caches as "patch applied"
 
-Một CI cache có thể giúp build nhanh nhưng cũng có thể giữ artifact/version cũ hoặc nguồn không mong muốn. Cần kiểm soát cache key theo lockfile/toolchain, integrity checks và policy xóa/invalidate khi incident.
+A CI cache speeds up builds, yet can retain old artifacts/versions or undesired sources. Cache keys must be scoped by lockfile/toolchain, paired with integrity checks and an invalidation/purge policy during incidents.
 
-### 23.4. Một package không còn bảo trì
+### 23.4. An unmaintained package
 
-Nếu không có upstream security support:
-1. Xem fork/community maintenance có đáng tin không.
-2. Có khả năng thay dependency bằng API tối thiểu hơn không.
-3. Có thể cô lập vulnerable parser trong restricted service không.
-4. Có thể loại feature/format không cần không.
-5. Lập migration timeline và owner.
-6. Không coi “không có CVE được công bố” là “không có lỗi”.
+If there is no upstream security support:
+1. Check whether a fork/community maintainer is trustworthy.
+2. Evaluate replacing the dependency with a more minimal API.
+3. Evaluate isolating the vulnerable parser in a restricted service.
+4. Check whether unnecessary features/formats can be removed.
+5. Set a migration timeline and owner.
+6. Never equate "no published CVE" with "no bugs."
 
 
-## 24. Regression suite cho dependency upgrade liên quan injection
+## 24. Regression suite for injection-related dependency upgrades
 
-Một dependency update không nên chỉ được kiểm bằng test “server còn trả 200”. **Kiểm tra các bất biến mà ứng dụng dựa vào**: dữ liệu không trở thành cú pháp thực thi, quyền không bị thay đổi, parser chặn đúng những cấu trúc nguy hiểm và không rò thông tin lỗi.
+A dependency update should never be verified only by testing "the server still returns 200." **Test the invariants the application relies on**: data does not become executable syntax, permissions do not change, parsers block dangerous structures accurately, and errors do not leak sensitive info.
 
-### 24.1. Bốn nhóm kiểm thử cần phân biệt
+### 24.1. Four test categories to distinguish
 
-1. **Positive semantic tests:** Text hợp lệ chứa apostrophe, Unicode, HTML-special characters, JSON delimiters vẫn được giữ nguyên là data.
-2. **Negative grammar tests:** User không tự chọn SQL fragment, NoSQL operator, XPath selector, template expression, URL destination trái policy.
-3. **Authorization tests:** Tenant/principal/resource/field scopes vẫn có hiệu lực sau query, render hoặc tool call.
-4. **Resource/error tests:** Body/depth/query limits, timeout, cleanup, safe error envelope và redacted logs.
+1. **Positive semantic tests:** Valid text containing apostrophes, Unicode, HTML-special characters, and JSON delimiters remains preserved as data.
+2. **Negative grammar tests:** Users cannot choose SQL fragments, NoSQL operators, XPath selectors, template expressions, or URL destinations against policy.
+3. **Authorization tests:** Tenant/principal/resource/field scopes remain enforced after query, render, or tool call.
+4. **Resource/error tests:** Body/depth/query limits, timeouts, cleanup, safe error envelopes, and redacted logs.
 
 | Dependency boundary | Positive case | Negative/security case |
 | --- | --- | --- |
-| SQL driver | Apostrophe/Unicode được bind | Raw interpolation không vào SQL text |
-| ORM | Approved filters có kết quả đúng | User sort không thành arbitrary column |
-| MongoDB | Scalar string giữ nguyên nghĩa | Raw operator-like object bị reject |
-| HTML sanitizer | Allowed rich markup còn đúng | Disallowed attributes/schemes bị loại |
-| Template engine | Text special chars render đúng | User content không compile template |
-| XML parser | Valid XML parse | DTD/external resource access disabled |
-| URL parser/client | Approved URL hoạt động | Redirect/private network policy đúng |
-| LDAP | Filter value chứa special characters | Không thay filter grammar/DN |
-| XPath | Variable binding trả đúng node | Selector ngoài allowlist bị từ chối |
-| GraphQL | Variables/scalars đúng semantics | Field authz/depth limits không đổi |
-| Search client | Keyword search hợp lệ | Query-string operators không được lạm dụng |
-| LLM tool adapter | Valid structured args chạy | Untrusted content không đổi quyền tools |
-| Logging/error layer | Stable codes, redaction | Không echo SQL/stack/token |
-| Multipart/parser | Body hợp limit đi qua | Oversized/deep input bị reject sớm |
+| SQL driver | Apostrophes/Unicode are bound | Raw interpolation does not enter SQL text |
+| ORM | Approved filters return right results | User sort does not become an arbitrary column |
+| MongoDB | Scalar string keeps its literal meaning | Raw operator-like object is rejected |
+| HTML sanitizer | Allowed rich markup stays intact | Disallowed attributes/schemes are stripped |
+| Template engine | Special-char text renders accurately | User content does not compile as template |
+| XML parser | Valid XML parses | DTD/external resource access disabled |
+| URL parser/client | Approved URL works | Redirect/private network policy enforced |
+| LDAP | Filter value with special characters works | Cannot alter filter grammar/DN |
+| XPath | Variable binding returns right node | Out-of-allowlist selector is rejected |
+| GraphQL | Variables/scalars preserve semantics | Field authz/depth limits remain intact |
+| Search client | Valid keyword search works | Query-string operators cannot be abused |
+| LLM tool adapter | Valid structured args execute | Untrusted content cannot change tool rights |
+| Logging/error layer | Stable codes, redaction | No echo of SQL/stack/token |
+| Multipart/parser | Within-limit body passes | Oversized/deep input rejected early |
 
-**Không thay toàn bộ bộ test bằng blacklist payload.** Mỗi dependency có interpreter và grammar riêng.
+**Never replace the entire test suite with a payload blacklist.** Each dependency has its own interpreter and grammar.
 
-### 24.2. Test sát giới hạn trong môi trường được phép
+### 24.2. Boundary testing in authorized environments
 
-Đối với body/field/array/depth, test `N-1`, `N`, `N+1` bằng synthetic fixtures nhỏ. Với URL redirects, dùng local fake HTTP client/server; với XML, dùng controlled resolver trong sandbox. Nếu có ReDoS hoặc decompression risk, áp deadline/CPU/RAM budget; không chạy payload vô hạn trên production.
+For body/field/array/depth limits, test `N-1`, `N`, `N+1` using small synthetic fixtures. For URL redirects, use a local fake HTTP client/server; for XML, use a controlled resolver in a sandbox. Where ReDoS or decompression risks exist, enforce deadline/CPU/RAM budgets; never run unbounded payloads against production.
 
-### 24.3. Một mock không thay dependency thực
+### 24.3. A mock does not replace the real dependency
 
-- **Unit test:** xác minh code gọi đúng API và truyền parameter collection.
-- **Component test:** chạy parser/driver/sanitizer thật trên fixture tổng hợp.
-- **Integration test:** chạy qua gateway→app→DB/browser/worker trong test environment.
-- **Canary:** xác minh compatibility/observability sau rollout có giới hạn.
+- **Unit test:** verifies code calls the right API and passes the parameter collection.
+- **Component test:** runs the real parser/driver/sanitizer on synthetic fixtures.
+- **Integration test:** exercises gateway→app→DB/browser/worker in a test environment.
+- **Canary:** verifies compatibility/observability after a limited rollout.
 
-Nếu upgrade ảnh hưởng thư viện parser, chỉ test mock của chính thư viện ấy sẽ **không kiểm tra phần implementation vừa thay đổi**.
+If an upgrade touches a parser library, testing only a mock of that very library **fails to test the implementation that just changed**.
 
-## 25. Ví dụ Python: test binding ở application boundary
+## 25. Python example: testing binding at the application boundary
 
 ```python
 from dataclasses import dataclass
@@ -1193,22 +1193,22 @@ def test_invalid_type_rejected_before_db():
     assert connection.calls == []
 ```
 
-**Giới hạn:** Test trên chỉ chứng minh **app gửi SQL text và params riêng tới API**. Nó không chứng minh driver version bind đúng khi thực thi thật, và `trusted_tenant` phải đến từ authenticated principal trong production. Bổ sung database integration tests đúng engine/version và BOLA/IDOR tests.
+**Limitations:** This test proves only that **the app sends SQL text and params separately to the API**. It does not prove the driver version binds properly during real execution, and `trusted_tenant` must come from an authenticated principal in production. Supplement with database integration tests on the real engine/version and BOLA/IDOR tests.
 
-### 25.1. Query structure tests khi dynamic sort
+### 25.1. Query structure tests for dynamic sorting
 
-Với sorter cho phép `created` và `total`, test:
-- Allowed option sinh đúng trusted identifier.
-- Unknown option bị reject trước DB call.
-- Direction chỉ nhận enum đã phê duyệt.
-- Field-level permission vẫn được enforce.
-- Không có raw value trong SQL source.
+For a sorter allowing `created` and `total`, test:
+- Allowed options produce the right trusted identifiers.
+- Unknown options are rejected before the DB call.
+- Direction accepts only approved enum values.
+- Field-level permissions remain enforced.
+- No raw value appears in the SQL source.
 
-Test property **“unapproved input không ảnh hưởng query grammar”** mạnh hơn việc xóa vài ký tự rồi kiểm tra xem có crash không.
+Testing the property **"unapproved input cannot influence query grammar"** is stronger than stripping a few characters and checking for crashes.
 
-## 26. HTML/template parser regression sau version bump
+## 26. HTML/template parser regression after a version bump
 
-Một plain-text output sink có thể dùng `textContent`:
+A plain-text output sink can use `textContent`:
 
 ```javascript
 import assert from "node:assert/strict";
@@ -1224,54 +1224,54 @@ renderPlainText(node, value);
 assert.equal(node.textContent, "<b>Report & notes</b>");
 ```
 
-Đây là **unit test của adapter**; không test browser DOM thật. Với rich HTML sanitizer, cần component/browser tests sau sanitize:
-- Tag/attribute/protocol nằm ngoài allowlist không có trong output DOM.
-- Allowed rich content còn hiển thị đúng.
-- SVG/MathML/URL contexts được xử lý theo policy.
-- Saved HTML từ phiên bản trước vẫn tương thích và không trở thành XSS.
-- Không bypass sanitizer qua raw HTML rendering helper.
+This is an **adapter unit test**; it does not test the real browser DOM. For a rich HTML sanitizer, post-sanitization component/browser tests are needed:
+- Tags/attributes/protocols outside the allowlist are absent from the output DOM.
+- Allowed rich content still displays accurately.
+- SVG/MathML/URL contexts are handled per policy.
+- Previously saved HTML remains compatible and does not turn into XSS.
+- Sanitizer cannot be bypassed via raw HTML rendering helpers.
 
-**Không chỉ so exact serialized HTML**, vì một bản vá có thể thay attribute order/escaping nhưng giữ DOM semantics. Khi cần, parse output trong cùng browser/runtime mục tiêu rồi assert invariants.
+**Do not compare exact serialized HTML strings alone**, because a patch may change attribute ordering or escaping while preserving DOM semantics. When needed, parse the output in the same target browser/runtime and assert invariants.
 
-### 26.1. Autoescape không bảo vệ mọi context như nhau
+### 26.1. Autoescape does not protect all contexts equally
 
-Một template engine có thể hỗ trợ HTML text escape, nhưng JavaScript literal, CSS, URL và DOM sinks có yêu cầu khác. Version upgrade không thay:
-- User text phải được coi là data.
-- Không compile untrusted template source.
-- Cần URL scheme validation trước output.
-- Không dùng `innerHTML` cho plain text.
-- Không dùng safe-string/raw marker cho untrusted content.
+A template engine may support HTML text escaping, yet JavaScript literals, CSS, URLs, and DOM sinks have different requirements. Version upgrades do not change:
+- User text must be treated as data.
+- Never compile untrusted template source.
+- URL scheme validation is required before output.
+- Do not use `innerHTML` for plain text.
+- Do not use safe-string/raw markers on untrusted content.
 
-## 27. XML và URL compatibility tests
+## 27. XML and URL compatibility tests
 
-### 27.1. XML parser config
+### 27.1. XML parser configuration
 
-Trong isolated component test, xác minh:
-- DTD/external entities bị tắt nếu policy không cần.
-- Không có outbound network/file access do parse input.
-- Expansion/depth/bytes limits được áp.
-- Valid XML hợp lệ vẫn xử lý.
-- Không xuất raw stack trong API error.
+In isolated component tests, verify:
+- DTD/external entities are disabled when policy does not require them.
+- No outbound network/file access occurs from parsing input.
+- Expansion/depth/byte limits are enforced.
+- Valid XML still parses properly.
+- No raw stack trace leaks in API errors.
 
-**Không suy cấu hình parser an toàn từ default một version**; khai báo rõ options và test trên target runtime.
+**Never infer secure parser settings from one version's defaults**; explicitly configure options and test on the target runtime.
 
-### 27.2. URL parser và HTTP client phải đồng thuận
+### 27.2. URL parser and HTTP client must agree
 
-Một SSRF guard có thể parse host bằng URL library A và thực hiện request bằng client B. Sau upgrade, cần test:
+An SSRF guard might parse the host with URL library A while executing the request with client B. After an upgrade, test:
 - Approved scheme/host/port.
-- Canonical hostname, IPv4/IPv6 literal, Unicode domain policy.
-- Redirects tới denied destination.
-- DNS/IP rules và connection-time checks theo threat model.
-- Không ghi query chứa token vào logs.
-- Không có unbounded redirects/timeouts.
+- Canonical hostname, IPv4/IPv6 literals, and Unicode domain policy.
+- Redirects to denied destinations.
+- DNS/IP rules and connection-time checks per threat model.
+- No logging of queries containing tokens.
+- No unbounded redirects/timeouts.
 
-Không đơn giản test một regex allowlist trên URL string. **Điểm cần bảo vệ là destination thực được client kết nối**, bao gồm redirect và name resolution.
+Do not simply test an allowlist regex on a URL string. **What must be protected is the actual destination connected to by the client**, including redirects and name resolution.
 
-### 27.3. Kiểm tra proxy chain
+### 27.3. Inspecting the proxy chain
 
-Nếu production có CDN→gateway→app, test HTTP parsing và request-size/duplicate parameter semantics trên topology tương đương. Một test unit của riêng application parser không thể chứng minh CDN/gateway không khác nghĩa.
+If production runs CDN→gateway→app, test HTTP parsing and request-size/duplicate parameter semantics on an equivalent topology. A unit test of the application parser alone cannot prove the CDN/gateway does not interpret inputs differently.
 
-## 28. Pipeline CI/CD cho dependency update
+## 28. CI/CD pipeline for dependency updates
 
 ```mermaid
 flowchart TD
@@ -1291,88 +1291,88 @@ flowchart TD
     M --- J
 ```
 
-### 28.1. Gate có thể kiểm chứng
+### 28.1. Verifiable gates
 
-| Gate | Yêu cầu | Vì sao |
+| Gate | Requirement | Why |
 | --- | --- | --- |
-| Manifest + lock review | Change được giải thích | Không ẩn transitive upgrades |
-| Clean/frozen install | Reproduce resolved graph | Tránh dev/CI khác nhau |
+| Manifest + lock review | Changes are explained | Prevents hidden transitive upgrades |
+| Clean/frozen install | Reproduces resolved graph | Prevents dev/CI divergence |
 | Source/integrity | Approved packages | Supply-chain boundary |
 | SBOM | Artifact→components mapping | Incident/advisory lookup |
-| SCA | Findings có triage owner | Không bỏ warnings |
-| Unit/component | Bind/encode/parser semantics | Giảm regression |
-| Integration | Authz/DB/browser behavior | Bảo vệ flow thật |
-| Artifact identity | Image/package digest | Biết chính xác build nào chạy |
-| Canary | SLO và error behavior | Giảm blast radius |
-| Runtime inventory | Running version matched | Xác nhận remediation deployed |
+| SCA | Findings have triage owners | Prevents ignored warnings |
+| Unit/component | Bind/encode/parser semantics | Reduces regressions |
+| Integration | Authz/DB/browser behavior | Protects real flows |
+| Artifact identity | Image/package digest | Knows exact running build |
+| Canary | SLO and error behavior | Limits blast radius |
+| Runtime inventory | Running version matched | Confirms remediation deployed |
 
-### 28.2. Khi scanner lỗi hoặc database advisory stale
+### 28.2. When a scanner fails or the advisory database is stale
 
-Không coi “scanner không chạy được” là “zero vulnerabilities”. Ghi scan freshness và policy rõ cho release gate/exception. Có thể block critical release hoặc cho phép với risk approval tùy môi trường; **không tự im lặng bỏ qua dữ liệu không chắc chắn**.
+Do not treat "scanner failed to run" as "zero vulnerabilities." Record scan freshness and clear policies for release gates/exceptions. Critical releases can be blocked or allowed with risk approval depending on environment; **never silently ignore uncertain data**.
 
-### 28.3. Waiver có thời hạn
+### 28.3. Time-bound waivers
 
-Một finding có thể là false positive hoặc package không reachable theo bằng chứng. Nếu exception/waiver:
-- Có scope artifact/version rõ.
-- Có owner/phê duyệt.
-- Nêu lý do và evidence.
-- Có expiration/review date.
-- Không che metric/advisory hoàn toàn.
-- Tự được đánh giá lại nếu code path/version thay đổi.
+A finding may be a false positive or an unreachable package backed by evidence. If an exception/waiver is issued:
+- Clear artifact/version scope.
+- Owner/approver.
+- Rationale and evidence.
+- Expiration/review date.
+- Does not completely hide metrics/advisories.
+- Re-evaluated automatically if code paths/versions change.
 
-## 29. Canary, rollback và version thực tế sau deploy
+## 29. Canary, rollback, and actual post-deploy version
 
-Canary hữu ích để phát hiện:
-- Parser rejections hoặc 5xx tăng.
-- Query latency/DB errors thay đổi.
-- Sanitizer/render compatibility issue.
+Canaries help detect:
+- Increased parser rejections or 5xx errors.
+- Changes in query latency/DB errors.
+- Sanitizer/render compatibility issues.
 - Authz field/tenant behavior drift.
 - GraphQL resolver cost changes.
-- Worker restart/memory pressure.
+- Worker restarts/memory pressure.
 - Client SDK incompatibility.
 
-Nhưng canary không thể thay security regression suite nếu bug chỉ xuất hiện ở một input edge-case không có trong traffic thật.
+However, a canary cannot replace a security regression suite when a bug triggers only on edge-case inputs absent from live traffic.
 
-### 29.1. Rollback cần xét stateful changes
+### 29.1. Rollback must consider stateful changes
 
-Rollback plan phải nhìn:
-- DB schema/migrations có backward compatibility không?
-- Serialized queue messages có tương thích với worker cũ không?
-- Frontend bundles/CDN caches có còn version mới không?
-- Feature flags đã thay chưa?
-- Runtime image cũ có known advisory chưa vá không?
-- Các services/cron jobs đã chuyển version đồng bộ chưa?
+A rollback plan must check:
+- Are DB schemas/migrations backward compatible?
+- Are serialized queue messages compatible with old workers?
+- Do frontend bundles/CDN caches still retain the new version?
+- Have feature flags changed?
+- Does the old runtime image have unpatched known advisories?
+- Are services/cron jobs switched back in sync?
 
-Nếu rollback đưa hệ thống về một known vulnerable release, đây là **risk trade-off**, cần containment, alert và forward-fix plan; không gọi nó là hoàn toàn an toàn.
+If rolling back returns the system to a known vulnerable release, that is a **risk trade-off** requiring containment, alerting, and a forward-fix plan; never call it completely safe.
 
-### 29.2. Không đóng ticket chỉ vì merge PR
+### 29.2. Do not close a ticket simply because the PR merged
 
-Một remediation hoàn tất khi:
-1. Resolved graph có version fixed/mitigated.
-2. Builds/tests đã pass.
-3. Artifact identity được ghi.
-4. Deployed target environments cập nhật.
-5. Runtime inventory xác nhận không còn affected artifacts relevant.
-6. Security behavior và telemetry ổn.
-7. Residual waivers/gaps có owner.
+A remediation is complete when:
+1. The resolved graph holds the fixed/mitigated version.
+2. Builds/tests pass.
+3. Artifact identity is recorded.
+4. Target deployment environments are updated.
+5. Runtime inventory confirms no relevant affected artifacts remain.
+6. Security behavior and telemetry are stable.
+7. Residual waivers/gaps have owners.
 
-Một worker và API có thể dùng images khác nhau; frontend bundle có thể còn cache. Đánh giá closure theo **toàn bộ deployed surfaces**.
+A worker and API may use different images; frontend bundles may still be cached. Evaluate closure across **all deployed surfaces**.
 
-## 30. Risk acceptance và compensating controls
+## 30. Risk acceptance and compensating controls
 
-Khi chưa thể nâng version ngay, có thể:
-- Disable vulnerable parser feature.
-- Tạm khóa rich-text upload/editor.
-- Restrict network egress hoặc untrusted import.
-- Chuyển parser sang isolated process.
-- Giảm quyền DB/service account.
+When a version cannot be upgraded immediately, you can:
+- Disable the vulnerable parser feature.
+- Temporarily disable rich-text uploads/editors.
+- Restrict network egress or untrusted imports.
+- Move the parser into an isolated process.
+- Reduce DB/service account privileges.
 - Limit input sizes/depth/time.
-- Áp validated schema và tighter authorization.
+- Enforce a validated schema and tighter authorization.
 
-Một risk record có thể là:
+A risk record might look like:
 
 ```yaml
-# Minh họa record; không phải metadata phải tạo.
+# Illustrative record; not required metadata.
 finding_id: ADVISORY-EXAMPLE
 component: example-parser
 affected_artifact: report-worker
@@ -1388,79 +1388,79 @@ validation:
 review_date: 2026-12-15
 ```
 
-**Ngày/ID trong ví dụ không phải một advisory có thật hoặc deadline được áp cho người dùng.** Quản trị thực tế theo security SLA và approval của tổ chức.
+**The dates/IDs in the example are not a real advisory or a deadline imposed on users.** Manage governance according to your organization's security SLAs and approvals.
 
-### 30.1. Không có exception vĩnh viễn
+### 30.1. No permanent exceptions
 
-Mọi waiver nên có owner, affected artifacts/versions, evidence, approval, expiry, next action, monitoring và trigger tái đánh giá. **Không sửa score bằng cách bỏ package khỏi SBOM hoặc disable scanner.**
+Every waiver should have an owner, affected artifacts/versions, evidence, approval, expiry, next action, monitoring, and re-evaluation trigger. **Never improve scores by removing packages from the SBOM or disabling the scanner.**
 
-### 30.2. WAF là defense in depth, không thay patch
+### 30.2. WAFs are defense in depth, not patch replacements
 
-Một WAF có thể chặn vài biểu hiện đầu vào nhưng không chứng minh mọi payload/context đều bị ngăn. Nếu parser có advisory xác nhận, cần patch hoặc workaround ở đúng boundary; WAF thường chỉ là compensating control bổ sung.
+A WAF can block certain input patterns, yet cannot prove every payload/context is prevented. If a parser has a confirmed advisory, patch or mitigate at the right boundary; a WAF is generally only a supplemental compensating control.
 
-## 31. Dependency governance trong vận hành
+## 31. Dependency governance in operations
 
-### 31.1. Chu kỳ và ownership
+### 31.1. Cadence and ownership
 
-- Trên mỗi PR: Review manifest/lock graph, package sources và build-script changes.
-- Định kỳ: Scan deployed SBOM/advisories và EOL/support status.
-- Khi security advisory mới: Triage affected versions/exposure, lên remediation có deadline.
-- Trước release: Chạy security/parser contract tests và artifact scan.
-- Sau deploy: Xác minh runtime graph và observe SLO.
-- Trước major migration: Viết behavioral tests và kế hoạch rollback.
+- On every PR: Review manifest/lock graph, package sources, and build-script changes.
+- Periodically: Scan deployed SBOMs/advisories and EOL/support status.
+- Upon a new security advisory: Triage affected versions/exposure, schedule remediation with a deadline.
+- Before release: Run security/parser contract tests and artifact scans.
+- After deploy: Verify runtime graph and observe SLOs.
+- Before major migrations: Write behavioral tests and a rollback plan.
 
-Cadence cụ thể phải dựa trên threat model, SLA và quy định áp dụng; không có một lịch phổ quát cho tất cả.
+The exact cadence must reflect threat models, SLAs, and applicable regulations; there is no universal schedule for everyone.
 
-### 31.2. Owners và trách nhiệm
+### 31.2. Owners and responsibilities
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 | --- | --- |
-| Service owner | Xác định API/call sites/behavior contract |
-| Platform/build | Registry, lock, CI, provenance, artifact |
-| Security | Advisory triage và risk decision |
-| QA | Regression suite, test fixtures và compatibility |
+| Service owner | Define APIs/call sites/behavior contracts |
+| Platform/build | Registry, lock, CI, provenance, artifacts |
+| Security | Advisory triage and risk decisions |
+| QA | Regression suite, test fixtures, compatibility |
 | SRE/ops | Canary, monitoring, rollback |
 | Data/DB owner | Driver compatibility, DB rights, migrations |
 
 ### 31.3. Health metrics
 
-Theo dõi:
-- Tỷ lệ deployed artifacts có SBOM/provenance.
-- Số affected running artifacts theo risk.
-- Số waivers quá hạn.
-- Thời gian patch issues có exposure thực tế.
-- Runtime/framework còn được support.
-- Tỷ lệ clean/frozen installs và deterministic builds.
-- Tỷ lệ security tests chạy qua actual driver/parser.
-- Số lần rollback/regression do version changes.
+Track:
+- Share of deployed artifacts with SBOMs/provenance.
+- Count of affected running artifacts by risk tier.
+- Count of overdue waivers.
+- Time to patch issues with real exposure.
+- Share of runtimes/frameworks still under support.
+- Rate of clean/frozen installs and deterministic builds.
+- Share of security tests running against actual drivers/parsers.
+- Number of rollbacks/regressions caused by version changes.
 
-**Không thưởng cho mục tiêu “0 advisories” bằng cách khuyến khích xóa packages khỏi inventory hay tắt scanner.**
+**Never incentivize a "0 advisories" target in a way that encourages deleting packages from inventory or turning off scanners.**
 
 
-## 32. Case study A: nâng HTML sanitizer nhưng frontend vẫn có một sink bỏ qua
+## 32. Case study A: upgrading the HTML sanitizer while the frontend still has a bypass sink
 
-### 32.1. Bối cảnh
+### 32.1. Context
 
-Một ứng dụng hỗ trợ customer notes ở dạng rich HTML. Backend lưu markup đã qua policy, frontend hiển thị trong một dashboard. Dependency inventory phát hiện một sanitizer release có advisory ảnh hưởng những phiên bản nhất định.
+An application supports customer notes in rich HTML. The backend stores policy-validated markup, and the frontend displays it in a dashboard. Dependency inventory detects a sanitizer release advisory affecting certain versions.
 
-**Mục tiêu:** Xác minh phiên bản, đánh giá nguy cơ XSS, cập nhật và kiểm thử không làm sai chức năng rich text.
+**Goal:** Verify the version, assess XSS risk, upgrade, and test without breaking rich-text functionality.
 
-### 32.2. Sai lầm thường gặp
+### 32.2. Common mistake
 
-Một nhóm cập nhật sanitizer trong backend và đóng advisory ticket. Nhưng frontend có hai đường render:
+A team updates the sanitizer in the backend and closes the advisory ticket. Yet the frontend has two render paths:
 
 ```javascript
-// Đường A: rich content theo policy, đi qua sanitizer.
+// Path A: policy-compliant rich content goes through the sanitizer.
 const cleaned = sanitizeRichHtml(note.html);
 richPanel.innerHTML = cleaned;
 
-// Đường B: legacy shortcut, bỏ sanitizer hoàn toàn.
+// Path B: legacy shortcut bypasses the sanitizer completely.
 legacyPanel.innerHTML = note.rawHtml;
 ```
 
-Ngay cả khi package sanitizer mới đã khắc phục bug của nó, **đường B vẫn nguy hiểm ở application code**.
+Even once the new sanitizer package fixes its bug, **Path B remains dangerous in application code**.
 
-### 32.3. Dataflow cần rà soát
+### 32.3. Dataflow to audit
 
 ```mermaid
 flowchart TD
@@ -1475,37 +1475,37 @@ flowchart TD
     J["Code review + DOM security tests"] --- D
 ```
 
-Các câu hỏi:
-1. Sanitizer bị advisory có thực sự ở resolved frontend/backend artifact không?
-2. Code path bị affected có reachable không?
-3. Cùng sanitized output có đi qua library/DOM parser đúng version không?
-4. `legacyPanel` có chạy ở production và nhận untrusted content không?
-5. Output có được kiểm tra theo allowed tags, attrs, URL schemes không?
-6. Browser bundle cũ có còn cache không?
+Questions:
+1. Is the advisory-affected sanitizer actually in the resolved frontend/backend artifact?
+2. Is the affected code path reachable?
+3. Does the sanitized output pass through the expected library/DOM parser version?
+4. Does `legacyPanel` run in production and receive untrusted content?
+5. Is output checked against allowed tags, attrs, and URL schemes?
+6. Are old browser bundles still cached?
 
 ### 32.4. Remediation
 
-- Upgrade sanitizer và graph liên quan theo advisory.
-- Bỏ raw `innerHTML` path cho untrusted content.
-- Dùng `textContent` cho plain text.
-- Với rich HTML, dùng một **single reviewed sanitize/render boundary** theo policy.
-- Hạn chế allowed tags/attrs/protocols.
-- Viết component/browser tests trên DOM thật.
-- Xác minh artifact mới và frontend cache invalidation.
-- Theo dõi render errors và security reports.
+- Upgrade the sanitizer and related graph per the advisory.
+- Remove raw `innerHTML` paths for untrusted content.
+- Use `textContent` for plain text.
+- For rich HTML, enforce a **single reviewed sanitize/render boundary** per policy.
+- Restrict allowed tags/attrs/protocols.
+- Write component/browser tests against a real DOM.
+- Verify new artifacts and frontend cache invalidation.
+- Monitor render errors and security reports.
 
-**Lesson:** Patch một library giải quyết **library flaw**, không tự xóa **unsafe application sink** mà library ấy không được gọi.
+**Lesson:** Patching a library fixes **a library flaw**, without removing **unsafe application sinks** where the library is never called.
 
-## 33. Case study B: nâng ORM/SQL driver và thay đổi API raw-query
+## 33. Case study B: upgrading ORM/SQL driver and changing a raw-query API
 
-### 33.1. Bối cảnh
+### 33.1. Context
 
-Một team nâng ORM để giải quyết security advisory và hỗ trợ DB version mới. Trước migration, search API dùng typed query builder và SQL bind.
+A team upgrades an ORM to resolve a security advisory and support a new DB version. Prior to migration, the search API used a typed query builder and SQL binding.
 
-Sau refactor, một helper mới xuất hiện:
+After refactoring, a new helper appears:
 
 ```javascript
-// KHÔNG NÊN: user sort đi thẳng vào SQL source.
+// DO NOT: user sort goes straight into SQL source.
 async function getOrders(db, principal, sortField) {
   const text =
     "SELECT id FROM orders WHERE tenant_id = $1 ORDER BY " +
@@ -1518,17 +1518,17 @@ async function getOrders(db, principal, sortField) {
 }
 ```
 
-Driver version mới không thể giúp nếu `sortField` là raw user data đã ghép vào query text.
+A new driver version cannot help if `sortField` is raw user data concatenated into query text.
 
-### 33.2. Bài toán gồm **hai việc độc lập**
+### 33.2. The problem consists of **two independent tasks**
 
-**Việc A:** Xác nhận ORM/driver upgrade đã áp patch đúng và artifacts không còn affected version.
+**Task A:** Confirm the ORM/driver upgrade applied the fix properly and artifacts no longer carry the affected version.
 
-**Việc B:** Review raw query helper, đưa dynamic sort về allowlist/AST; bind mọi scalar values, kiểm tra tenant/field access, result limits.
+**Task B:** Review raw query helpers, move dynamic sorting to an allowlist/AST; bind all scalar values, verify tenant/field access and result limits.
 
-Một PR fix dependency có thể **đồng thời giới thiệu injection mới**. Version review phải đọc functional changes của adapter/call sites, không approve chỉ vì scanner report sạch.
+A PR fixing a dependency can **simultaneously introduce a new injection flaw**. Version review must inspect functional changes at adapters/call sites, not approve just because the scanner report is clean.
 
-### 33.3. Sửa cấu trúc dynamic query
+### 33.3. Fixing dynamic query construction
 
 ```javascript
 const SORTS = Object.freeze({
@@ -1555,28 +1555,28 @@ async function getOrders(db, principal, sortField) {
 }
 ```
 
-Ở đây `SORTS` là literals do server kiểm soát; thêm business field-level authorization nếu `total_amount` chỉ được một số principals sử dụng.
+Here `SORTS` holds server-controlled literals; add business field-level authorization if `total_amount` is accessible only to certain principals.
 
 ### 33.4. Test acceptance
 
-1. DB driver/ORM patch version đúng trong resolved graph.
-2. SQL text không chứa user-selected raw expression.
-3. Allowed sorts tạo đúng approved fields.
-4. Unknown sorts bị reject trước query.
-5. Tenant lấy từ authenticated context.
-6. Principal A không xem documents của B.
-7. Query duration/rows trong budget.
-8. Unexpected SQL errors không lộ raw details.
-9. Rollout không làm thay schema/serialization trái contract.
-10. Old app pods/workers đã được xử lý theo deployment plan.
+1. Patched DB driver/ORM version confirmed in the resolved graph.
+2. SQL text contains no user-selected raw expression.
+3. Allowed sorts map to the right approved fields.
+4. Unknown sorts are rejected before querying.
+5. Tenant comes from the authenticated context.
+6. Principal A cannot view B's documents.
+7. Query duration/rows remain within budget.
+8. Unexpected SQL errors do not expose raw details.
+9. Rollout does not break schemas/serialization against contract.
+10. Old app pods/workers are handled per deployment plan.
 
-**Lesson:** Update dependency là một **code change security-sensitive**, không chỉ chỉnh số version trong manifest.
+**Lesson:** Updating a dependency is a **security-sensitive code change**, not just bumping a version number in a manifest.
 
-## 34. Case study C: XML parser transitive dependency ở worker import
+## 34. Case study C: transitive XML parser dependency in an import worker
 
-### 34.1. Kiến trúc
+### 34.1. Architecture
 
-Một service tiếp nhận XML qua file import:
+A service accepts XML via file import:
 
 ```text
 Authorized upload
@@ -1588,61 +1588,61 @@ Authorized upload
   -> storage/DB write
 ```
 
-Một advisory xuất hiện cho XML parser được kéo vào **qua document processing library**, không được khai báo trực tiếp.
+An advisory appears for the XML parser pulled in **through the document processing library**, not declared directly.
 
-### 34.2. Vấn đề của chỉ xem manifest
+### 34.2. The flaw in looking only at manifests
 
-API service không import XML parser trực tiếp. Nếu chỉ search source code `import xml-parser` hoặc nhìn danh sách direct packages, team có thể kết luận sai “không bị ảnh hưởng”.
+The API service does not import the XML parser directly. Searching source code for `import xml-parser` or reading only the direct packages list could mislead the team into concluding "not affected."
 
-Để triage đúng:
-1. Resolve worker dependency graph.
-2. Xem XML parser version đã chọn.
-3. Liên hệ advisory affected range và API/features.
-4. Kiểm tra worker có parse untrusted uploads không.
-5. Kiểm tra parser options và process network/filesystem permissions.
-6. Xem fix có ở parent library update hay override/backport đáng tin.
-7. Chạy controlled parser tests trong isolated worker.
-8. Nâng version và build worker artifact mới.
-9. Xác nhận queue consumers đang chạy artifact fixed.
-10. Theo dõi retry, partial imports và error behavior.
+To triage accurately:
+1. Resolve the worker dependency graph.
+2. Inspect the selected XML parser version.
+3. Match against advisory affected ranges and APIs/features.
+4. Check whether the worker parses untrusted uploads.
+5. Inspect parser options and process network/filesystem permissions.
+6. Check whether the fix comes from updating the parent library or a reliable override/backport.
+7. Run controlled parser tests in an isolated worker.
+8. Bump the version and build a new worker artifact.
+9. Confirm queue consumers are running the fixed artifact.
+10. Monitor retries, partial imports, and error behavior.
 
-### 34.3. Compensating controls khi chưa thể patch ngay
+### 34.3. Compensating controls when patching cannot happen immediately
 
-Có thể:
-- Disable XML import tạm thời.
-- Chỉ nhận một schema nhỏ có streaming/size/depth limits.
-- Tắt DTD/external entities/XInclude theo policy.
-- Hạn chế network egress và filesystem permissions.
-- Isolate parser worker, giới hạn CPU/RAM.
-- Quarantine unsupported inputs và fail với safe error code.
+Options:
+- Temporarily disable XML import.
+- Accept only a minimal schema with streaming/size/depth limits.
+- Disable DTD/external entities/XInclude per policy.
+- Restrict network egress and filesystem permissions.
+- Isolate the parser worker and cap CPU/RAM.
+- Quarantine unsupported inputs and fail with a safe error code.
 
-Những controls chỉ có giá trị khi **được xác minh trên parser và topology thật**. Không đóng finding “fixed” chỉ vì config option trên giấy.
+These controls have value only when **verified on the real parser and topology**. Do not close a finding as "fixed" based solely on a config option on paper.
 
-### 34.4. Kiểm thử sau patch
+### 34.4. Post-patch testing
 
-- Valid XML samples được parse đúng.
-- Controlled fixture với external resource bị từ chối/không truy cập mạng.
-- Deep/oversized XML bị reject theo budget.
-- Queue không retry vô hạn cùng poison message.
-- Failed import không commit partial data trái contract.
-- Không log file contents/secrets.
-- Worker chỉ dùng least-privilege credentials.
-- Dependency graph/artifact SBOM xác nhận version mới.
+- Valid XML samples parse properly.
+- Controlled fixture with an external resource is rejected/makes no network call.
+- Deep/oversized XML is rejected within budget.
+- The queue does not infinitely retry a poison message.
+- Failed imports do not commit partial data against contract.
+- File contents/secrets are not logged.
+- The worker uses only least-privilege credentials.
+- Dependency graph/artifact SBOM confirms the new version.
 
-**Lesson:** Dependency transitive không có import trực tiếp vẫn có thể xử lý untrusted data ở worker có quyền cao.
+**Lesson:** A transitive dependency without a direct import can still process untrusted data inside a highly privileged worker.
 
-## 35. Decision tree: khi phát hiện package có cảnh báo bảo mật
+## 35. Decision tree: when a package with a security alert is found
 
 ```mermaid
 flowchart TD
     A["Scanner/advisory identifies package"] --> B["Confirm package + ecosystem + version"]
     B --> C{"Present in deployed artifact?"}
-    C -->|"Không"| D["Check CI/build-only exposure; document scope"]
-    C -->|"Có"| E["Read advisory: affected API + prerequisites"]
+    C -->|"No"| D["Check CI/build-only exposure; document scope"]
+    C -->|"Yes"| E["Read advisory: affected API + prerequisites"]
     E --> F{"Path reachable from untrusted input?"}
-    F -->|"Có / nghi ngờ mạnh"| G["Contain + schedule verified patch"]
-    F -->|"Không có evidence"| H["Document and time-box review"]
-    F -->|"Chưa rõ"| I["Trace call graph / instrument in sandbox"]
+    F -->|"Yes / strong suspicion"| G["Contain + schedule verified patch"]
+    F -->|"No evidence"| H["Document and time-box review"]
+    F -->|"Unclear"| I["Trace call graph / instrument in sandbox"]
     G --> J["Lock + build + component tests"]
     H --> K["Rescan on code/version changes"]
     I --> J
@@ -1650,200 +1650,192 @@ flowchart TD
     L --> M["Close with evidence and residual risk"]
 ```
 
-### 35.1. Câu hỏi để tránh kết luận vội
+### 35.1. Questions to avoid premature conclusions
 
-- Có đúng package/vendor/version không?
-- Advisory đã update phạm vi impacted versions chưa?
-- Package nằm ở build/dev hay internet-facing runtime?
-- Code path cần cấu hình nào?
-- Untrusted input có thực sự vào path ấy không?
-- Đã có patch/backport cho supported branch chưa?
-- Có regression test bao phủ parser semantics không?
-- Artifact nào đã deploy? Worker/background job cũng đã đổi chưa?
-- Có compensating control nào được test không?
-- Quyền data/process nếu exploit thành công là gì?
+- Is it the exact package/vendor/version?
+- Has the advisory updated its impacted version range?
+- Is the package in build/dev or an internet-facing runtime?
+- Which configuration does the code path require?
+- Does untrusted input actually reach that path?
+- Is there a patch/backport for the supported branch?
+- Do regression tests cover parser semantics?
+- Which artifacts are deployed? Have workers/background jobs also updated?
+- Have compensating controls been tested?
+- What data/process privileges exist if exploitation succeeds?
 
-### 35.2. Đối với lỗ hổng ứng dụng không có advisory
+### 35.2. For application flaws without an advisory
 
-Nếu code review tìm raw SQL concat, **không cần đợi CVE**: sửa code bằng binding/allowlist, thêm tests và review quyền. Một scanner không báo lỗi dependency không phản bác lỗ hổng ở application source.
+If code review finds raw SQL concatenation, **do not wait for a CVE**: fix the code with binding/allowlists, add tests, and review permissions. A clean dependency scanner never refutes a flaw in application source code.
 
-## 36. Anti-pattern: quản trị dependency sai cách
+## 36. Anti-patterns: flawed dependency management
 
-| Anti-pattern | Vì sao nguy hiểm? | Thay thế |
+| Anti-pattern | Why is it dangerous? | Replacement |
 | --- | --- | --- |
-| “Dùng latest nên an toàn” | Latest có thể regression/unsupported | Supported verified release + tests |
-| “Package cũ chắc chắn bị injection” | Thiếu affected path/evidence | Advisory + reachability |
-| “Scanner sạch là code safe” | SCA không thấy app SQL concat | Code review/DAST/unit tests |
-| “Có lockfile thì supply chain safe” | Lock không chứng minh provenance | Integrity, approved registry, CI isolation |
-| Chỉ nhìn manifest | Không biết resolved/transitive graph | Inspect lock/SBOM/artifact |
-| Chỉ scan main branch | Production có image cũ | Runtime deployment inventory |
-| Chỉ cập nhật API, quên worker | Transitive issue vẫn còn | Asset/artifact mapping |
-| Ép transitive override mù | Compatibility regressions | Vendor guidance + tests |
-| Chạy auto-fix force không review | Major API changes tiềm ẩn | Controlled diff/review |
-| Tắt scanner để release | Mất tín hiệu bảo mật | Time-bound exception |
-| Đổi package name để tránh CVE | Che rủi ro thật | Remediation/waiver |
-| Không test sanitizer sau upgrade | DOM behavior drift | Browser component tests |
-| Tin template autoescape cho mọi context | JS/URL/CSS khác grammar | Context-aware encoding |
-| Upgrade ORM rồi giữ raw sort | App injection không đổi | Allowlisted identifiers |
-| XML parser default assumed safe | Version/config drift | Explicit config + tests |
-| Thấy version fixed trong PR là xong | Artifact chưa deploy | Runtime confirmation |
-| Giữ image digest mãi | Không nhận upstream patches | Tracked digest refresh |
-| Mutable `latest` image tag | Build/deploy không tái hiện | Immutable digest + update policy |
-| Không review install scripts | CI supply-chain attack | Credential isolation + script policy |
-| Dùng plain hash mà không provenance | Hash có thể của artifact không tin cậy | Approved source + attestation |
-| Waiver không hết hạn | Known risk kéo dài | Owner/review date/expiry |
-| Rollback vô điều kiện | Bản cũ có issue/migration mismatch | Risk-aware rollback |
-| Test chỉ HTTP 200 | Không thấy parser/security drift | Contract/security regression |
-| Test chỉ mock driver | Không kiểm tra patched implementation | Component/integration tests |
-| Log raw SQL/error khi upgrade | Secrets/structure disclosure | Redacted diagnostics |
-| Bỏ EOL vì không có CVE | Không còn security support | Replace/isolate/migrate |
-| Không theo dõi artifact→service | Không biết nơi còn vulnerable | SBOM + deployment inventory |
-| Coi WAF rule là patch | Parser vẫn có bug | Patch/disable feature/restrict scope |
-| Bỏ authorization vì binding đúng | Injection và access control khác nhau | Principal/tenant policies |
+| "Using latest means safe" | Latest may regress or be unsupported | Supported verified release + tests |
+| "Old package surely has injection" | Lacks affected path/evidence | Advisory + reachability |
+| "Clean scanner means safe code" | SCA misses app SQL concatenation | Code review/DAST/unit tests |
+| "Lockfile guarantees supply chain safety" | Locks do not prove provenance | Integrity, approved registry, CI isolation |
+| Inspecting only manifests | Unknown resolved/transitive graph | Inspect lock/SBOM/artifact |
+| Scanning only main branch | Production may run older images | Runtime deployment inventory |
+| Updating API only, forgetting workers | Transitive issue persists | Asset/artifact mapping |
+| Blindly forcing transitive overrides | Compatibility regressions | Vendor guidance + tests |
+| Running force auto-fix unreviewed | Hidden major API changes | Controlled diff/review |
+| Disabling scanner to ship | Loses security signal | Time-bound exception |
+| Renaming packages to evade CVEs | Masks real risk | Remediation/waiver |
+| Not testing sanitizer after upgrade | DOM behavior drift | Browser component tests |
+| Trusting template autoescape for every context | JS/URL/CSS have different grammars | Context-aware encoding |
+| Upgrading ORM while keeping raw sort | App injection unchanged | Allowlisted identifiers |
+| Assuming XML parser defaults are safe | Version/config drift | Explicit config + tests |
+| Seeing fixed version in PR and stopping | Artifact not yet deployed | Runtime confirmation |
+| Keeping an image digest forever | Misses upstream patches | Tracked digest refresh |
+| Mutable `latest` image tag | Unreproducible build/deploy | Immutable digest + update policy |
+| Ignoring install scripts | CI supply-chain attack | Credential isolation + script policy |
+| Plain hash without provenance | Hash may belong to an untrusted artifact | Approved source + attestation |
+| Non-expiring waivers | Known risk lingers indefinitely | Owner/review date/expiry |
+| Unconditional rollback | Old version has issues/migration mismatch | Risk-aware rollback |
+| Testing only HTTP 200 | Misses parser/security drift | Contract/security regression |
+| Testing only mock drivers | Does not test patched implementation | Component/integration tests |
+| Logging raw SQL/errors on upgrade | Discloses secrets/structure | Redacted diagnostics |
+| Ignoring EOL because no CVE exists | No security support left | Replace/isolate/migrate |
+| Not tracking artifact→service | Unknown where vulnerability remains | SBOM + deployment inventory |
+| Treating WAF rules as patches | Parser still has the bug | Patch/disable feature/restrict scope |
+| Dropping authz because binding is right | Injection and access control differ | Principal/tenant policies |
 
-## 37. Checklist code review: Dependency version
+## 37. Code review checklist: Dependency versions
 
-1. Đã xác định manifest, lock/resolved graph và running artifact chưa?
-2. Version ranges có hiểu đúng theo ecosystem/tool không?
-3. Direct và transitive packages đều được xem xét?
-4. Runtime, build-time, dev, optional và platform deps được phân loại?
-5. Package source/registry/mirror có đáng tin và được phê duyệt?
-6. Lockfile có khớp manifest và clean/frozen install?
-7. Integrity/provenance/signatures được kiểm theo policy?
-8. Build/install scripts có quyền tối thiểu?
-9. CI runner không chứa production secrets không cần?
-10. Container/base image digest và runtime versions có inventory?
-11. Build artifact có SBOM gắn với ID chính xác?
-12. Scanner có dùng fresh advisory data, báo lỗi khi lookup fail?
-13. Affected package ID/version ranges có khớp thực tế?
-14. Đã đọc prerequisites và vulnerable API trong advisory?
-15. Có evidence reachability từ untrusted input?
-16. Nếu “not reachable”, assumptions và review expiry có rõ?
-17. Các service/worker/frontend/CLI bị ảnh hưởng đã được liệt kê?
-18. Có owner và remediation timeframe theo SLA?
-19. Có release notes/changelog và breaking-change review?
-20. Có kiểm tra default parser/escaping changes?
-21. SQL values tiếp tục được bind đúng driver/dialect?
-22. ORM raw/unsafe APIs có bị refactor nguy hiểm không?
-23. Dynamic sort/table/column/query fragments vẫn được allowlist?
-24. Tenant/resource authorization và DB roles còn đúng?
-25. NoSQL filter/operator object không nhận arbitrary client structure?
-26. Search DSL/query-string grammar có guard và cost budget?
-27. LDAP filter và DN escaping có đúng context?
-28. XPath/XQuery variable binding và external resources vẫn an toàn?
-29. XML DTD/entity/XInclude/depth/size policy explicit?
-30. URL parsing, DNS/IP/redirect policy thống nhất giữa layers?
-31. HTML sanitizer tags/attrs/protocol policy có regression test?
-32. Browser DOM/test frontend legacy sinks đã được xem?
-33. Template autoescaping/raw/safe markers đúng context?
-34. Deserializer arbitrary type/object construction đã bị hạn chế?
-35. OS argv/shell/process timeout và option policy được review?
-36. GraphQL depth/cost/field authz/resolver queries đã test?
-37. AI tool adapters giữ trust boundary, tool permissions và approvals?
-38. Logger/error mapper không lộ raw stack, SQL, PII, token?
-39. Security tests có cả positive và negative cases?
-40. Parser/library implementation thật đã được component-test?
-41. Integration tests chạy đúng DB/runtime/framework versions?
-42. Tests có giới hạn bytes/CPU/time và dùng synthetic fixtures?
-43. Có canary metrics cho query errors, rejections và latency?
-44. Có artifact/graph verification sau deploy?
-45. Mọi worker/cron/frontend assets đã được cập nhật hoặc scoped exception?
-46. Rollback plan xét schema/queue/client compatibility?
-47. Version rollback có còn known issue không?
-48. Các waivers có owner, scope, expiry, evidence?
-49. Có kế hoạch bỏ EOL/unmaintained packages?
-50. Patch closure có bằng chứng chứ không chỉ PR merged?
-51. Có theo dõi thay đổi advisory và upstream releases tiếp theo?
-52. Có phân biệt app-owned injection bugs với library CVEs?
+1. Are manifest, lock/resolved graph, and running artifacts identified?
+2. Are version ranges understood per the ecosystem/tool?
+3. Have both direct and transitive packages been examined?
+4. Are runtime, build-time, dev, optional, and platform deps classified?
+5. Are package sources/registries/mirrors trustworthy and approved?
+6. Does the lockfile match the manifest and clean/frozen installs?
+7. Are integrity/provenance/signatures checked per policy?
+8. Do build/install scripts run with minimal privileges?
+9. Are CI runners free of unnecessary production secrets?
+10. Are container/base image digests and runtime versions inventoried?
+11. Does the build artifact carry an SBOM linked to its exact ID?
+12. Does the scanner use fresh advisory data and fail loudly when lookups fail?
+13. Do affected package IDs/version ranges match reality?
+14. Have prerequisites and vulnerable APIs in the advisory been read?
+15. Is there reachability evidence from untrusted input?
+16. If marked "not reachable," are assumptions and review expiry explicit?
+17. Are all affected services/workers/frontends/CLIs listed?
+18. Is there an owner and remediation timeframe per SLA?
+19. Have release notes/changelogs and breaking changes been reviewed?
+20. Have default parser/escaping changes been checked?
+21. Do SQL values continue to bind properly per driver/dialect?
+22. Were ORM raw/unsafe APIs refactored dangerously?
+23. Are dynamic sort/table/column/query fragments still allowlisted?
+24. Do tenant/resource authorization and DB roles remain accurate?
+25. Do NoSQL filter/operator objects refuse arbitrary client structures?
+26. Do search DSL/query-string grammars have guards and cost budgets?
+27. Are LDAP filter and DN escaping context-appropriate?
+28. Do XPath/XQuery variable bindings and external resources stay safe?
+29. Is XML DTD/entity/XInclude/depth/size policy explicit?
+30. Are URL parsing and DNS/IP/redirect policies consistent across layers?
+31. Does HTML sanitizer tag/attr/protocol policy have regression tests?
+32. Have browser DOM/legacy frontend sinks been checked?
+33. Do template autoescaping/raw/safe markers match context?
+34. Is arbitrary type/object construction in deserializers restricted?
+35. Are OS argv/shell/process timeouts and option policies reviewed?
+36. Have GraphQL depth/cost/field authz/resolver queries been tested?
+37. Do AI tool adapters preserve trust boundaries, tool permissions, and approvals?
+38. Do loggers/error mappers avoid exposing raw stack traces, SQL, PII, or tokens?
+39. Do security tests cover both positive and negative cases?
+40. Has the real parser/library implementation been component-tested?
+41. Do integration tests run on the real DB/runtime/framework versions?
+42. Do tests bound bytes/CPU/time and use synthetic fixtures?
+43. Are there canary metrics for query errors, rejections, and latency?
+44. Is there post-deploy artifact/graph verification?
+45. Have all workers/cron/frontend assets been updated or covered by scoped exceptions?
+46. Does the rollback plan account for schema/queue/client compatibility?
+47. Does the rollback version retain any known issues?
+48. Do waivers specify owner, scope, expiry, and evidence?
+49. Is there a plan to retire EOL/unmaintained packages?
+50. Does patch closure carry evidence rather than merely a merged PR?
+51. Are advisory updates and subsequent upstream releases tracked?
+52. Are app-owned injection bugs distinguished from library CVEs?
 
-**Một checklist được đánh dấu “PASS” không thay thế bằng chứng chạy trên artifact/parser đúng version.** Mỗi điểm quan trọng phải gắn với test, configuration, dependency graph hoặc decision record có thể review.
-
-
-## 38. Câu hỏi tự đánh giá
-
-1. Một library version có thể ảnh hưởng prevention dù application code không đổi bằng những cách nào?
-2. Vì sao package cũ không tự đồng nghĩa có injection?
-3. Vì sao package mới nhất không tự sửa raw SQL concatenation?
-4. Phân biệt **declared**, **resolved**, **built** và **running** versions.
-5. Một `package.json` có version range cho bạn biết gì và chưa biết gì?
-6. SemVer có bảo đảm patch release không thể breaking không?
-7. Manifest exact direct dependency có tự pin mọi transitive versions không?
-8. Lockfile đóng vai trò gì trong build reproducibility?
-9. Vì sao lockfile không thay integrity và provenance checks?
-10. SBOM cho biết gì về artifact, và điều gì nó không chứng minh?
-11. Vì sao SBOM cần gắn với build ID/container digest thay vì chỉ một branch?
-12. Một parser transitive không import trực tiếp có thể tạo rủi ro thế nào?
-13. Runtime/build-time/dev dependencies khác nhau về exposure ra sao?
-14. Vì sao một build plugin có thể nguy hiểm dù không chạy trong API process?
-15. Khi nào runtime/JDK/DB/OS version cần triage cùng application packages?
-16. Một advisory cần những thông tin nào trước khi kết luận affected?
-17. “Present” khác “loaded”, “reachable”, “exposed” và “exploitable” thế nào?
-18. Vì sao call graph không tìm thấy vulnerable API chưa đủ chứng minh không reachable?
-19. Cần kiểm tra conditions và options nào của một HTML sanitizer advisory?
-20. Một XML parser upgrade có thể thay DTD/external entity behavior như thế nào?
-21. Tại sao nên cấu hình secure parser explicitly thay vì dựa vào defaults?
-22. DB driver parameter binding và raw query fragment khác nhau ở đâu?
-23. ORM mới có thể làm mất safe binding khi thay raw-query overload thế nào?
-24. Tên cột `ORDER BY` có thể bind như ordinary value không?
-25. Vì sao identifier quoting chưa đủ nếu user được chọn private fields?
-26. Một JSON object đi vào NoSQL driver có thể mang query operators ra sao?
-27. Sau upgrade search client, tại sao `query_string` và `match` cần phân biệt?
-28. GraphQL variables có bảo vệ SQL bên trong resolver không?
-29. Một template engine có autoescape thì `innerHTML` bypass còn rủi ro gì?
-30. Vì sao output encoding phải đúng HTML text/attribute/URL/JS/CSS context?
-31. LDAP filter escaping có dùng thay DN escaping được không?
-32. XPath expression nên truyền user values theo cách nào?
-33. Vì sao URL validator và HTTP client phải thống nhất canonical destination?
-34. Khi upgrade subprocess helper, cần xem `shell`, argv và option policy gì?
-35. Một deserializer có safe typed schema khác arbitrary object construction thế nào?
-36. Tại sao AI/LLM tool adapter update không tự xử lý prompt injection?
-37. Một scanner báo CVE “high” có đủ để kết luận public exploitability không?
-38. Khi nào cần ưu tiên fix ngay dù scanner không có finding?
-39. Một package “not reachable” cần ghi bằng chứng/assumptions gì?
-40. Vì sao một false-positive waiver phải có expiration date?
-41. `npm ci` và `npm install` khác nhau về lockfile behavior như thế nào?
-42. Vì sao `npm audit fix --force` không nên là auto-production step?
-43. Trong Python, `--require-hashes` giúp gì và chưa giải quyết gì?
-44. Vì sao override một transitive JAR ngoài framework BOM có rủi ro?
-45. Go `go.sum` có phải một SBOM của binary đang chạy không?
-46. Vì sao image digest được pin vẫn cần scheduled refresh?
-47. Tại sao test trên mock driver chưa chứng minh patched driver xử lý input đúng?
-48. Contract test cho sanitizer nên kiểm tra DOM semantics hay chỉ exact string?
-49. Tại sao test parser “vẫn trả 200” không đủ để approve upgrade?
-50. Khi nào một canary có thể bỏ sót injection regression?
-51. Vì sao patch ticket chưa thể đóng khi worker vẫn dùng old image?
-52. Rollback từ bản mới lỗi trở về bản có known vulnerability cần những quyết định nào?
-53. Nếu scanner advisory backend unavailable, nên ghi release state thế nào?
-54. Một CI pipeline dùng frozen lock nhưng chạy malicious install script có thể vẫn gặp rủi ro gì?
-55. Tại sao không nên đưa raw SQL/PII/token vào logs khi đo upgrade compatibility?
-56. Một dependency update thay GraphQL/URL/XML parser có thể ảnh hưởng authorization gián tiếp ra sao?
-57. Supply-chain source verification khác dependency version matching ở điểm nào?
-58. Khi nào replace/unmaintained dependency hợp lý hơn cố pin bản rất cũ?
-59. Những dữ liệu nào cần để chứng minh bản vá đã chạy ở tất cả production surfaces?
-60. Hãy nêu ba biện pháp chống injection **vẫn phải duy trì** ngay cả khi mọi dependencies đều up to date.
-
-## 39. Tổng kết
-
-**Dependency version** là một phần của vận hành bảo mật ứng dụng: ứng dụng phải biết **đang dùng những thành phần nào**, **version được resolve và deployed thực tế**, **nó xử lý loại dữ liệu không tin cậy nào**, và **có advisory/behavior change liên quan tới các parser boundaries hay không**. Một repo manifest đúng không đồng nghĩa production đã được vá; ngược lại, một advisory match cũng chưa chứng minh application exploitable nếu chưa đánh giá actual version, code path, config và trust context.
-
-Quy trình tốt nối **manifest → dependency graph/lockfile → build artifact + SBOM → source/integrity/provenance → advisory triage → code review → unit/component/integration tests → staging/canary → runtime verification**. Mỗi bước có vai trò riêng:
-- **Lock/resolution** giúp biết phiên bản được chọn.
-- **Integrity/provenance** giúp đánh giá artifact đến từ nguồn đáng tin.
-- **SBOM/inventory** giúp tìm artifacts bị ảnh hưởng.
-- **Advisories/SCA** phát hiện known issues, nhưng cần reachability và risk assessment.
-- **Contract/security tests** chứng minh API behavior tại đúng driver/parser version.
-- **Canary/observability/rollback** giới hạn sự cố do cập nhật và xác nhận deployment.
-
-Với injection prevention, nâng cấp **SQL/NoSQL driver, ORM, template engine, HTML sanitizer, XML/LDAP/XPath parser, URL/HTTP client, GraphQL/search stack và AI tool adapters** phải đi kèm review những invariants: user data chỉ đi vào bound values, dynamic structure qua allowlist/typed builder, output encoding đúng context, external resources bị kiểm soát, resource budgets rõ, principal/tenant authorization không thay đổi. Một update có thể sửa library bug nhưng cũng có thể làm lộ application bug lâu nay hoặc tạo regression mới.
-
-**Không có phiên bản thần kỳ ngăn injection.** Prepared statements, safe query construction, correct escaping/binding theo parser, authorization, least privilege, output encoding, input constraints và defense-in-depth vẫn là trách nhiệm ứng dụng. Tương tự, không được trì hoãn patch đã xác nhận vô hạn; khi cần workaround hoặc rollback, ghi rõ phạm vi, quyền phê duyệt, tests, thời hạn và bước khắc phục tiếp.
-
-**Câu hỏi review quan trọng nhất:** “Phiên bản nào đang thực sự chạy trên các đường xử lý dữ liệu không tin cậy, và chúng ta đã có bằng chứng rằng **trước và sau cập nhật, dữ liệu vẫn là dữ liệu, quyền vẫn đúng và parser không mở thêm khả năng thực thi ngoài ý định** chưa?”
+**A checklist marked "PASS" does not replace evidence of running on the exact artifact/parser version.** Every critical point must tie to a verifiable test, configuration, dependency graph, or decision record.
 
 
+## 38. Self-assessment questions
 
+1. In what ways can a library version affect prevention even when application code has not changed?
+2. Why does an old package not automatically imply injection?
+3. Why does the latest package not automatically fix raw SQL concatenation?
+4. Distinguish **declared**, **resolved**, **built**, and **running** versions.
+5. What does a `package.json` with a version range tell you, and what does it leave unknown?
+6. Does SemVer guarantee that a patch release cannot be breaking?
+7. Does an exact direct dependency in a manifest automatically pin all transitive versions?
+8. What role does a lockfile play in build reproducibility?
+9. Why do lockfiles not replace integrity and provenance checks?
+10. What does an SBOM tell you about an artifact, and what does it not prove?
+11. Why should an SBOM be tied to a build ID/container digest rather than only a branch?
+12. How can a transitive parser with no direct import still create risk?
+13. How do runtime, build-time, and dev dependencies differ in exposure?
+14. Why can a build plugin be dangerous even if it does not run in an API process?
+15. When should runtime/JDK/DB/OS versions be triaged alongside application packages?
+16. What information does an advisory require before concluding something is affected?
+17. How does "present" differ from "loaded," "reachable," "exposed," and "exploitable"?
+18. Why is a call graph failing to find a vulnerable API insufficient proof of unreachability?
+19. Which conditions and options must be checked for an HTML sanitizer advisory?
+20. How can an XML parser upgrade change DTD/external entity behavior?
+21. Why should secure parser settings be configured explicitly rather than relying on defaults?
+22. How do DB driver parameter binding and raw query fragments differ?
+23. How can a new ORM break safe binding when changing raw-query overloads?
+24. Can an `ORDER BY` column name be bound like an ordinary value?
+25. Why is identifier quoting insufficient if users can pick private fields?
+26. How can a JSON object entering a NoSQL driver carry query operators?
+27. After upgrading a search client, why must `query_string` and `match` be distinguished?
+28. Do GraphQL variables protect SQL inside resolvers?
+29. If a template engine has autoescape, what risk remains with an `innerHTML` bypass?
+30. Why must output encoding match HTML text/attribute/URL/JS/CSS contexts?
+31. Can LDAP filter escaping be used in place of DN escaping?
+32. How should user values be passed into an XPath expression?
+33. Why must a URL validator and HTTP client agree on canonical destination?
+34. When upgrading a subprocess helper, what `shell`, argv, and option policies should be checked?
+35. How does a deserializer with a safe typed schema differ from arbitrary object construction?
+36. Why does updating an AI/LLM tool adapter not solve prompt injection by itself?
+37. Is a scanner reporting a "high" CVE sufficient to conclude public exploitability?
+38. When must an immediate fix be prioritized even with zero scanner findings?
+39. What evidence/assumptions must a "not reachable" package record?
+40. Why must a false-positive waiver carry an expiration date?
+41. How do `npm ci` and `npm install` differ in lockfile behavior?
+42. Why should `npm audit fix --force` not be an automated production step?
+43. In Python, what does `--require-hashes` help with and what does it leave unsolved?
+44. Why is overriding a transitive JAR outside a framework BOM risky?
+45. Is Go's `go.sum` an SBOM of the running binary?
+46. Why does a pinned image digest still require a scheduled refresh?
+47. Why does testing against a mock driver fail to prove a patched driver handles input properly?
+48. Should contract tests for a sanitizer check DOM semantics or exact strings alone?
+49. Why is testing that a parser "still returns 200" insufficient to approve an upgrade?
+50. When can a canary miss an injection regression?
+51. Why can a patch ticket not be closed while workers still run an old image?
+52. What decisions are required when rolling back from a buggy new release to one with a known vulnerability?
+53. If the scanner advisory backend is unavailable, how should the release state be recorded?
+54. What risk can a CI pipeline using a frozen lock still face if it runs malicious install scripts?
+55. Why should raw SQL/PII/tokens not be logged when measuring upgrade compatibility?
+56. How can a dependency update altering a GraphQL/URL/XML parser indirectly affect authorization?
+57. How does supply-chain source verification differ from dependency version matching?
+58. When is replacing an unmaintained dependency more sensible than trying to pin a very old version?
+59. What data is needed to prove a patch is running across all production surfaces?
+60. Name three injection controls that **must remain enforced** even when all dependencies are up to date.
 
+## 39. Summary
 
+**Dependency version** management is part of application security operations: an application must know **which components it uses**, **which versions are actually resolved and deployed**, **what untrusted data those components handle**, and **whether relevant advisories or behavior changes affect parser boundaries**. An accurate repository manifest does not mean production is patched; conversely, an advisory match does not prove an application is exploitable until actual version, code path, config, and trust context are assessed.
 
+A sound workflow connects **manifest → dependency graph/lockfile → build artifact + SBOM → source/integrity/provenance → advisory triage → code review → unit/component/integration tests → staging/canary → runtime verification**. Each step plays its role:
+- **Lock/resolution** identifies which versions were chosen.
+- **Integrity/provenance** helps evaluate whether artifacts came from trusted sources.
+- **SBOM/inventory** locates affected artifacts.
+- **Advisories/SCA** detect known issues, while requiring reachability and risk assessment.
+- **Contract/security tests** prove API behavior at the exact driver/parser version.
+- **Canary/observability/rollback** limit update incidents and confirm deployment.
 
+For injection prevention, upgrading **SQL/NoSQL drivers, ORMs, template engines, HTML sanitizers, XML/LDAP/XPath parsers, URL/HTTP clients, GraphQL/search stacks, and AI tool adapters** must go hand in hand with reviewing core invariants: user data enters only bound values, dynamic structures go through allowlists/typed builders, output encoding matches context, external resources are controlled, resource budgets are explicit, and principal/tenant authorization stays unchanged. An update can fix a library bug yet also expose a long-standing application bug or create a new regression.
 
+**There is no magic version that prevents injection.** Prepared statements, safe query construction, parser-appropriate escaping/binding, authorization, least privilege, output encoding, input constraints, and defense-in-depth remain the application's responsibility. Likewise, confirmed patches must never be delayed indefinitely; when workarounds or rollbacks are needed, document scope, approval authority, tests, expiry, and next remediation steps.
+
+**The most important review question:** "Which exact versions are actually running on untrusted-data processing paths, and do we have evidence that **before and after the update, data stays data, permissions remain correct, and parsers do not open unintended execution capabilities**?"

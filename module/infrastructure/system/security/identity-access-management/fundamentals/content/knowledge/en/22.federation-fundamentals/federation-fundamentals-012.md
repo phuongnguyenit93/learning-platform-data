@@ -1,107 +1,107 @@
-# Federation assurance — Mức bảo đảm của giao dịch liên kết danh tính
+# Federation Assurance — Assurance Level of Federated Identity Transactions
 
-## 1. Vì sao đăng nhập qua IdP vẫn cần đánh giá mức bảo đảm?
+## 1. Why Does Signing In Through an IdP Still Require Assurance Evaluation?
 
-Một doanh nghiệp đã bật MFA tại nhà cung cấp danh tính. Tuy nhiên, ứng dụng nhận kết quả đăng nhập lại không kiểm tra đúng bên nhận, chấp nhận callback không gắn với giao dịch đang chờ hoặc xử lý lại cùng một assertion nhiều lần. Khi đó, việc xác thực mạnh tại IdP không tự sửa các điểm yếu trên đoạn chuyển giao kết quả tới ứng dụng.
+An enterprise has enabled MFA at its identity provider. However, the application receiving sign-in results fails to check the intended recipient properly, accepts callbacks not bound to pending transactions, or processes the same assertion multiple times. In that situation, strong authentication at the IdP does not automatically fix weaknesses along the path transferring the result to the application.
 
-**Federation assurance** là sự bảo đảm đối với quá trình chuyển và sử dụng thông tin danh tính, xác thực giữa các bên trong một giao dịch liên kết. Câu hỏi trọng tâm là: ứng dụng có đủ cơ sở tin rằng phiên được tạo đúng cho chủ thể dự kiến, từ nguồn được phép và qua một giao dịch được bảo vệ hay không?
+**Federation assurance** is the assurance provided over the process of conveying and consuming identity and authentication information between parties in a federated transaction. The central question is: does the application have sufficient grounds to trust that the session was created for the right intended subject, from a permitted source, and through a protected transaction?
 
-Trong bài này, **IdP — Identity Provider** là bên cung cấp khẳng định danh tính, còn **RP — Relying Party** là bên dựa vào kết quả đó để xử lý đăng nhập. **Assertion** là thông điệp khẳng định được kiểm chứng trong giao thức, chẳng hạn SAML assertion hoặc OIDC ID Token theo ngữ cảnh tương ứng.
+In this article, **IdP — Identity Provider** is the party supplying identity assertions, and **RP — Relying Party** is the party relying on that result to handle sign-in. **Assertion** is the verifiable statement message in the protocol, such as a SAML assertion or an OIDC ID Token in its corresponding context.
 
-Khi nói về các mức FAL, bài dùng **NIST SP 800-63C-4**, bản final công bố tháng 7/2025, làm khung tham chiếu. Cần ghi rõ phiên bản khi đánh giá vì không nên ghép yêu cầu từ các bản hướng dẫn khác nhau. [Trang công bố NIST SP 800-63C-4](https://csrc.nist.gov/pubs/sp/800/63/c/4/final).
+When discussing FAL levels, this article uses **NIST SP 800-63C-4**, the final edition published in July 2025, as the reference framework. The version must be stated clearly during assessments because requirements from different guideline editions must not be mixed. [NIST SP 800-63C-4 Publication Page](https://csrc.nist.gov/pubs/sp/800/63/c/4/final).
 
-Mục tiêu của bài là hiểu các chiều bảo đảm và cách đưa chúng vào thiết kế. Các ví dụ chính sách là minh họa, không phải tuyên bố một hệ thống cụ thể đã đạt mức FAL nào.
+The goal of this article is to understand assurance dimensions and how to incorporate them into design. Policy examples are illustrative, not claims that any specific system has achieved a given FAL level.
 
-## 2. Tách IAL, AAL và FAL
+## 2. Separating IAL, AAL, and FAL
 
-Ba câu hỏi khác nhau cần được trả lời trong một hệ thống danh tính:
+Three distinct questions must be answered in an identity system:
 
-| Chiều bảo đảm | Câu hỏi trọng tâm | Ví dụ vấn đề |
+| Assurance Dimension | Core Question | Example Issue |
 | --- | --- | --- |
-| Identity Assurance Level — IAL | Danh tính được thiết lập và kiểm chứng với mức tin cậy nào? | Một hồ sơ có thực sự gắn với người được khai báo không? |
-| Authentication Assurance Level — AAL | Người đang xác thực chứng minh quyền kiểm soát authenticator như thế nào? | Kẻ khác có thể đăng nhập bằng credential bị lấy cắp không? |
-| Federation Assurance Level — FAL | Giao dịch liên kết bảo vệ việc chuyển và chấp nhận khẳng định như thế nào? | Assertion có bị tráo, phát lại hoặc gắn vào sai phiên không? |
+| Identity Assurance Level — IAL | To what confidence level was the identity established and proofed? | Does a profile actually belong to the claimed person? |
+| Authentication Assurance Level — AAL | How does the authenticating person prove control of an authenticator? | Can someone else sign in using stolen credentials? |
+| Federation Assurance Level — FAL | How does the federated transaction protect transmission and acceptance of assertions? | Can an assertion be swapped, replayed, or bound to the wrong session? |
 
-NIST phân biệt quá trình kiểm chứng danh tính, xác thực và federation trong mô hình danh tính số; chúng không phải ba tên gọi cho cùng một mức an toàn. [NIST SP 800-63-4, Digital Identity Model](https://pages.nist.gov/800-63-4/sp800-63/model/).
+NIST separates identity proofing, authentication, and federation in the digital identity model; they are not three names for the same security level. [NIST SP 800-63-4, Digital Identity Model](https://pages.nist.gov/800-63-4/sp800-63/model/).
 
-Ví dụ, một tài khoản có thể được xác thực bằng cơ chế mạnh nhưng được tạo từ hồ sơ chưa được kiểm chứng sâu. Ngược lại, hồ sơ đã được kiểm chứng kỹ không giúp một callback yếu chống được assertion bị đưa vào sai phiên.
+For example, an account can be authenticated using a strong mechanism yet created from an unverified profile. Conversely, a thoroughly proofed profile does not help a weak callback prevent an assertion from being injected into the wrong session.
 
-Do đó, không suy ra `FAL2` từ việc “đã có hai yếu tố”, không suy ra `AAL3` từ nhãn `FAL3`, và không coi một claim về MFA là bằng chứng danh tính ngoài đời đã được kiểm chứng ở mức cao.
+Therefore, do not infer `FAL2` from "two factors are present," do not infer `AAL3` from a `FAL3` label, and do not treat a claim about MFA as proof of high-level real-world identity proofing.
 
-Ngoài ba chiều này, ứng dụng vẫn cần **authorization**: chủ thể đã đăng nhập được thực hiện hành động nào trên tài nguyên nào. Một giao dịch federation được bảo vệ tốt không tự cấp quyền quản trị, xuất dữ liệu hoặc duyệt thanh toán.
+Beyond these three dimensions, the application still needs **authorization**: which actions the signed-in subject is allowed to perform on which resources. A well-protected federation transaction does not automatically grant administrative privileges, data export rights, or payment approval.
 
-## 3. Federation assurance bảo vệ khỏi những sai lệch nào?
+## 3. Which Deviations Does Federation Assurance Protect Against?
 
-| Mối đe dọa | Tình huống minh họa | Vấn đề cần kiểm soát |
+| Threat | Illustrative Scenario | Control Needed |
 | --- | --- | --- |
-| Giả mạo hoặc sửa assertion | Thay subject rồi gửi lại thông điệp | Nguồn phát và tính toàn vẹn |
-| Dùng sai bên nhận | Đưa khẳng định của cổng đào tạo tới ứng dụng tài chính | Audience và ngữ cảnh ứng dụng |
-| Replay | Gửi lại bằng chứng đã được xử lý | Chống chấp nhận lại theo quy tắc giao thức |
-| Assertion injection | Gắn một assertion hợp lệ vào giao dịch hoặc phiên không tương ứng | Liên kết giao dịch, trình duyệt và kết quả |
-| Nhầm quan hệ tin cậy | Dùng khóa hợp lệ nhưng thuộc issuer hoặc tenant không được phép | Ràng buộc issuer, khóa và phạm vi tin cậy |
-| Nhầm chủ thể | Gộp hai tài khoản chỉ vì tên hoặc email giống nhau | Định danh và ánh xạ tài khoản |
+| Forging or altering assertions | Changing subject and resending message | Origin and integrity |
+| Wrong recipient misuse | Presenting training portal's assertion to finance app | Audience and application context |
+| Replay | Resending already-processed evidence | Prevent re-acceptance per protocol rules |
+| Assertion injection | Binding a valid assertion to an unrelated transaction or session | Correlating transaction, browser, and result |
+| Trust relationship mix-up | Using valid keys belonging to an unpermitted issuer or tenant | Binding issuer, keys, and trust scope |
+| Subject mix-up | Merging two accounts merely because names or emails match | Identifiers and account mapping |
 
-Replay và injection có thể liên quan nhau nhưng không đồng nhất. Replay chú ý việc sử dụng lại bằng chứng; injection chú ý việc ép RP nhận bằng chứng hoặc tham chiếu assertion trong ngữ cảnh không đúng. Một assertion chưa từng được RP dùng vẫn có thể bị đưa vào sai phiên.
+Replay and injection can be related yet are not identical. Replay focuses on reusing evidence; injection focuses on forcing an RP to accept evidence or an assertion reference in the wrong context. An assertion never previously used by the RP can still be injected into the wrong session.
 
-Ví dụ, kẻ tấn công có một assertion hợp lệ của chính họ nhưng làm cho trình duyệt của nạn nhân hoàn tất đăng nhập với danh tính của kẻ tấn công. Vấn đề không nhất thiết là sửa được chữ ký. Vấn đề có thể nằm ở việc hệ thống không gắn kết quả với giao dịch mà trình duyệt đang chờ.
+For example, an attacker possesses a valid assertion of their own but causes the victim's browser to complete sign-in under the attacker's identity. The issue is not necessarily breaking the signature. The issue may lie in the system failing to bind the result to the transaction the browser is waiting for.
 
-Do đó, chỉ kiểm tra chữ ký và thời hạn chưa phải toàn bộ công việc. Cần đánh giá đường đi của thông điệp, trạng thái giao dịch và cách RP tạo phiên.
+Therefore, verifying only the signature and expiration is not the whole job. Message paths, transaction state, and how the RP creates sessions must be evaluated.
 
-## 4. Các mức FAL theo NIST SP 800-63C-4
+## 4. FAL Levels According to NIST SP 800-63C-4
 
-Các mức sau tăng dần và kế thừa yêu cầu mức thấp hơn, trừ quy định chặt hơn. Bảng chỉ nêu điểm phân biệt, không thay toàn bộ yêu cầu:
+The following levels are progressive and inherit lower-level requirements unless stricter rules apply. The table highlights distinguishing points and does not replace full requirements:
 
-| Mức | Điểm chính |
+| Level | Key Points |
 | --- | --- |
-| FAL1 | Assertion được ký, giới hạn audience và chống replay tại từng RP; chống injection được khuyến nghị. |
-| FAL2 | Bắt buộc chống injection; giao dịch bắt đầu ở RP; một audience; thỏa thuận tin cậy thiết lập trước. |
-| FAL3 | Thêm kiểm chứng authenticator của người dùng tại RP qua holder-of-key hoặc bound authenticator; thiết lập định danh các bên thủ công. |
+| FAL1 | Signed assertion, audience restriction, and replay protection at each RP; injection resistance is recommended. |
+| FAL2 | Mandatory injection resistance; RP-initiated transaction; single audience; pre-established trust agreement. |
+| FAL3 | Adds user authenticator verification at the RP via holder-of-key or bound authenticator; manual establishment of party identifiers. |
 
-FAL2 còn giới hạn thông tin cá nhân dạng rõ trong federated identifier; điều này không có nghĩa mọi thuộc tính cá nhân đều bị cấm trong assertion. Ở FAL3, thiết lập định danh thủ công không đồng nghĩa mọi lần phân phối hoặc xoay khóa đều phải làm thủ công. Đánh giá đạt mức phải kiểm tra đầy đủ điều kiện áp dụng. [NIST SP 800-63C-4, phần Federation Assurance Level](https://pages.nist.gov/800-63-4/sp800-63c/fal/).
+FAL2 also restricts plaintext personal information in federated identifiers; this does not mean all personal attributes are forbidden in assertions. At FAL3, manual establishment of identifiers does not mean every key distribution or key rotation must be done manually. Compliance assessment requires checking all applicable conditions. [NIST SP 800-63C-4, Federation Assurance Level](https://pages.nist.gov/800-63-4/sp800-63c/fal/).
 
-### 4.1. FAL là thuộc tính của giao dịch được triển khai
+### 4.1. FAL Is a Property of the Deployed Transaction
 
-Nhãn sản phẩm “hỗ trợ FAL cao” cho biết một khả năng, không chứng minh mọi tích hợp dùng sản phẩm đó đều đạt cùng mức. RP, IdP, cấu hình, luồng đăng nhập, cách quản lý khóa và hành vi thực tế đều có ảnh hưởng.
+A product label stating "supports high FAL" indicates a capability, not proof that every integration using that product achieves the same level. RP, IdP, configuration, sign-in flow, key management, and actual behavior all matter.
 
-Ví dụ, cùng một IdP có thể phục vụ cổng tài liệu và hệ thống quản trị đặc quyền bằng các luồng có chính sách khác nhau. Cần đánh giá đúng luồng và mục đích đang xét, không lấy một cấu hình thử nghiệm làm bằng chứng cho mọi ứng dụng production.
+For example, the same IdP can serve a document portal and a privileged administration system using flows with different policies. The specific flow and purpose under review must be evaluated, rather than using a test configuration as evidence for all production applications.
 
-### 4.2. Không rút gọn FAL thành một công tắc
+### 4.2. Do Not Reduce FAL to a Single Switch
 
-Không nên mô tả FAL1 là “có chữ ký là đủ”, FAL2 là “bật mã hóa là đủ” hoặc FAL3 là “thêm một lần nhập OTP là đủ”. Mỗi cách rút gọn đều bỏ mất các điều kiện về giao dịch, tin cậy hoặc kiểm chứng tương ứng.
+One should not describe FAL1 as "having a signature is enough," FAL2 as "enabling encryption is enough," or FAL3 as "adding one OTP entry is enough." Every such reduction drops corresponding requirements for transactions, trust, or verification.
 
-Mã hóa có vai trò bảo mật nội dung, nhưng cần đánh giá riêng với tính toàn vẹn, audience và chống injection. Một thông điệp không đọc được bởi người ngoài vẫn có thể bị ứng dụng dùng sai nếu ràng buộc giao dịch bị bỏ qua.
+Encryption serves content confidentiality, yet must be evaluated separately from integrity, audience, and injection resistance. A message unreadable by outsiders can still be misused by the application if transaction bindings are omitted.
 
-## 5. Hiểu đúng bước bảo vệ bổ sung tại FAL3
+## 5. Understanding the Additional Protection Step at FAL3
 
-Theo NIST, holder-of-key chỉ ra authenticator để RP kiểm chứng sự kiểm soát của người dùng. Bound authenticator được liên kết với tài khoản tại RP và được RP quản lý. Các cơ chế này cần chống phishing; RP phải xử lý assertion và kiểm chứng authenticator, không tạo phiên nếu kiểm chứng bổ sung thất bại. [NIST SP 800-63C-4, mục 3.15–3.17](https://pages.nist.gov/800-63-4/sp800-63c/Federation/#holder-of-key-assertions).
+According to NIST, holder-of-key indicates an authenticator for the RP to verify user control. A bound authenticator is linked to an account at the RP and managed by the RP. These mechanisms must be phishing-resistant; the RP must process the assertion and verify the authenticator, refusing to create a session if the additional verification fails. [NIST SP 800-63C-4, Sections 3.15–3.17](https://pages.nist.gov/800-63-4/sp800-63c/Federation/#holder-of-key-assertions).
 
-Điểm cần hiểu là **RP có thêm một việc kiểm chứng**, thay vì chỉ đọc một chuỗi khai báo rằng người dùng đã có MFA ở nơi khác. Việc thêm claim tùy ý `fal=3` vào token không tạo ra bằng chứng kiểm soát authenticator.
+The point to understand is that **the RP performs an additional verification**, rather than merely reading a string claiming the user already did MFA elsewhere. Adding an arbitrary `fal=3` claim to a token does not produce proof of authenticator control.
 
-Không nên coi cơ chế này là một hành động “ký xác nhận” chung chung. Phải biết authenticator nào gắn với tài khoản nào, RP xác minh điều gì, và quá trình liên kết ban đầu được bảo vệ ra sao.
+This mechanism should not be viewed as a generic "sign to confirm" action. One must know which authenticator binds to which account, what the RP verifies, and how the initial binding process is protected.
 
-Ví dụ tư duy: hệ thống kiểm tra rằng một người dùng kiểm soát một khóa, nhưng lại gắn khóa đó vào tài khoản chỉ dựa trên email do người dùng tự nhập. Kiểm chứng khóa có thể đúng, trong khi quan hệ giữa khóa và tài khoản đã bị thiết lập sai. Cần đánh giá cả quá trình liên kết, thay thế, mất và thu hồi authenticator.
+Thought experiment: a system checks that a user controls a key, yet binds that key to an account solely based on a self-entered email. Key verification may be accurate while the relationship between key and account was established erroneously. Binding, replacement, loss, and revocation of authenticators must all be evaluated.
 
-Các biện pháp bổ sung không làm hệ thống miễn nhiễm mọi rủi ro. Thiết bị bị chiếm quyền, quy trình khôi phục yếu hoặc ánh xạ tài khoản sai vẫn cần được xử lý bằng các kiểm soát thích hợp.
+Additional measures do not make a system immune to all risks. Compromised devices, weak recovery workflows, or wrong account mappings still must be addressed with appropriate controls.
 
-## 6. Đưa yêu cầu assurance vào quan hệ tin cậy
+## 6. Incorporating Assurance Requirements into Trust Relationships
 
-Một thỏa thuận tin cậy có ích phải xác định bên nào có thẩm quyền khẳng định điều gì và RP chấp nhận điều đó trong phạm vi nào. Đây là cơ sở để diễn giải cấu hình và claim, thay vì tin mọi giá trị do nguồn ngoài gửi tới.
+A useful trust agreement must specify which party has authority to assert what and within which scope the RP accepts it. This is the basis for interpreting configurations and claims, rather than trusting every value sent by an external source.
 
-Các câu hỏi thiết kế nên được trả lời rõ:
+Design questions that should be answered clearly:
 
-- Những issuer, tenant, quần thể người dùng và ứng dụng nào nằm trong phạm vi?
-- Profile giao thức và phiên bản yêu cầu nào được sử dụng?
-- Cấu hình khóa được lấy từ đâu, ai phê duyệt thay đổi và xử lý xoay khóa thế nào?
-- Cần mức kiểm chứng danh tính và xác thực nào cho từng chức năng?
-- Thuộc tính hoặc giá trị ngữ cảnh xác thực có ý nghĩa gì và do ai xác nhận?
-- Khi không đạt điều kiện, RP từ chối, yêu cầu nâng mức hay giới hạn chức năng ra sao?
-- Ai xử lý sự cố, ngừng tin cậy và ảnh hưởng tới phiên đang tồn tại?
+- Which issuers, tenants, user populations, and applications are in scope?
+- Which protocol profiles and required versions are used?
+- Where are key configurations fetched from, who approves changes, and how is key rotation handled?
+- What identity-proofing and authentication levels are needed for each function?
+- What do authentication context attributes or values mean, and who attests to them?
+- When conditions fail, how does the RP deny, require step-up, or restrict functionality?
+- Who handles incidents, trust termination, and impacts on existing sessions?
 
-Ví dụ, RP không thể hiểu giá trị `strong` từ hai IdP là tương đương chỉ vì chuỗi giống nhau. Cần biết mỗi IdP dùng giá trị đó cho cơ chế nào và bằng chứng nào hỗ trợ cách diễn giải.
+For example, an RP cannot treat the value `strong` from two IdPs as equivalent merely because the strings match. It must know which mechanism each IdP associates with that value and what evidence supports that interpretation.
 
-Với OIDC, các claim như `acr`, `amr` và `auth_time` có vai trò khác nhau; `iat` là thời điểm phát hành token, không phải thời điểm người dùng vừa xác thực. RP phải xử lý theo giao thức và chính sách đã thống nhất, không tự đổi một claim phương thức xác thực thành chứng nhận FAL. [OpenID Connect Core, mục 2 và 3.1.3.7](https://openid.net/specs/openid-connect-core-1_0.html#IDTokenValidation).
+In OIDC, claims such as `acr`, `amr`, and `auth_time` serve different roles; `iat` is the token issuance time, not when the user last authenticated. The RP must process them per protocol and agreed policy, rather than turning an authentication-method claim into a FAL certification on its own. [OpenID Connect Core, Sections 2 and 3.1.3.7](https://openid.net/specs/openid-connect-core-1_0.html#IDTokenValidation).
 
-Một cấu hình chính sách minh họa có thể được lưu như sau:
+An illustrative policy configuration can be stored as follows:
 
 ```yaml
 policyId: sensitive-customer-export
@@ -114,111 +114,111 @@ requiredAuthenticationProfile: recent-strong-authentication
 unknownAssuranceResult: DENY_SENSITIVE_ACTION
 ```
 
-Đây là dữ liệu chính sách nội bộ giả định, không phải claim chuẩn hoặc cấu hình có thể dùng trực tiếp cho một thư viện. Trường `requiredFederationLevel` mô tả yêu cầu; việc giao dịch thực sự đạt yêu cầu cần được chứng minh bằng thiết kế và thực thi tương ứng.
+This is hypothetical internal policy data, not standard claims or configuration directly usable by a library. The `requiredFederationLevel` field describes the requirement; that the transaction actually meets the requirement must be demonstrated by corresponding design and execution.
 
-## 7. Xử lý assurance trong giao dịch thực tế
+## 7. Handling Assurance in Live Transactions
 
 ```mermaid
 flowchart TD
-    A[Người dùng yêu cầu một chức năng] --> B[Xác định chính sách cho chức năng]
-    B --> C[Khởi tạo federation với ngữ cảnh được quản lý]
-    C --> D[Nhận và kiểm chứng kết quả giao thức]
-    D --> E{Đạt các điều kiện yêu cầu?}
-    E -->|Có| F[Ánh xạ tài khoản và kiểm tra quyền cục bộ]
-    E -->|Chưa đủ và có luồng nâng mức| G[Thực hiện giao dịch nâng mức]
-    E -->|Sai hoặc không xác định| H[Từ chối theo chính sách]
+    A[User requests a function] --> B[Determine policy for the function]
+    B --> C[Initiate federation with managed context]
+    C --> D[Receive and verify protocol result]
+    D --> E{Required conditions met?}
+    E -->|Yes| F[Map account and check local permissions]
+    E -->|Insufficient and step-up flow exists| G[Execute step-up transaction]
+    E -->|Invalid or unknown| H[Deny per policy]
     G --> D
-    F --> I{Được phép thao tác?}
-    I -->|Có| J[Cho phép chức năng trong phạm vi đã duyệt]
-    I -->|Không| H
+    F --> I{Action permitted?}
+    I -->|Yes| J[Allow function within approved scope]
+    I -->|No| H
 ```
 
-Trong thiết kế này, chính sách được chọn theo chức năng và bối cảnh đáng tin cậy, không theo tham số do trình duyệt tự khai rằng giao dịch đã đạt mức cao.
+In this design, policy is selected based on the function and trusted context, not based on a browser-supplied parameter claiming the transaction reached a high level.
 
-Sau khi nhận kết quả, RP cần dùng dữ liệu đã được thư viện kiểm chứng, liên kết đúng giao dịch và đánh giá các điều kiện assurance. Chỉ sau đó mới tới ánh xạ tài khoản và authorization cục bộ.
+After receiving the result, the RP needs to use data verified by the library, correlate the exact transaction, and evaluate assurance conditions. Only then does it proceed to account mapping and local authorization.
 
-Nếu thiếu thông tin cần thiết, không nên tự gán một giá trị cao để người dùng tiếp tục. Thiếu, không xác định và không đạt là các trạng thái có thể cần cách xử lý khác nhau, nhưng không trạng thái nào tự trở thành “đã đạt”.
+If required information is missing, do not assign a high value just to let the user continue. Missing, unknown, and unmet are states that may require different handling, yet none of them automatically turns into "met."
 
-### Nâng mức phải xử lý đúng phần còn thiếu
+### Step-Up Must Address the Exact Gap
 
-Nếu yêu cầu thiếu xác thực gần đây, có thể cần tái xác thực theo luồng được hỗ trợ. Nếu luồng federation không bảo vệ injection như yêu cầu, thêm một lần nhập mật khẩu không tự sửa luồng callback đó.
+If recent authentication is missing, re-authentication via a supported flow may be needed. If the federation flow lacks required injection protection, an extra password prompt does not fix that callback flow.
 
-Nếu yêu cầu cần bằng chứng kiểm soát authenticator tại RP, một thông điệp mới từ IdP chưa chắc thay thế được bước kiểm chứng tại RP. Vì vậy, trước khi gọi chung là “step-up”, cần xác định đang nâng chiều bảo đảm nào và kiểm tra kết quả nào.
+If proof of authenticator control at the RP is required, a fresh message from the IdP may not substitute for verification at the RP. Therefore, before calling everything "step-up," identify which assurance dimension is being elevated and which outcome is being checked.
 
-## 8. Chọn yêu cầu theo rủi ro và mục đích
+## 8. Choosing Requirements Based on Risk and Purpose
 
-NIST mô tả lựa chọn mức bảo đảm dựa trên tác động và rủi ro của dịch vụ, đồng thời xem xét quyền riêng tư, khả năng sử dụng và việc đánh giá liên tục. Không nên gán một mức chỉ từ tên loại ứng dụng. [NIST SP 800-63-4, Digital Identity Risk Management](https://pages.nist.gov/800-63-4/sp800-63/dirm/).
+NIST describes selecting assurance levels based on service impact and risk, alongside privacy, usability, and continuous evaluation. One should not assign a level solely from the name of an application category. [NIST SP 800-63-4, Digital Identity Risk Management](https://pages.nist.gov/800-63-4/sp800-63/dirm/).
 
-Một cách phân tích thực tế là bắt đầu từ hậu quả nếu RP tạo phiên cho sai người. Cùng ứng dụng có thể có thao tác xem tài liệu và thao tác xuất dữ liệu nhạy cảm; hai thao tác không nhất thiết có cùng yêu cầu.
+A practical analysis starts from the consequences if the RP creates a session for the wrong person. The same application can have an operation to view documents and an operation to export sensitive data; the two operations need not share the same requirements.
 
-Ví dụ minh họa về cách đặt câu hỏi, không phải bảng ánh xạ FAL bắt buộc:
+Illustrative example of framing questions, not a mandatory FAL mapping table:
 
-| Chức năng | Hậu quả cần đánh giá | Câu hỏi assurance |
+| Function | Consequences to Assess | Assurance Question |
 | --- | --- | --- |
-| Xem nội dung đào tạo thông thường | Truy cập sai tài khoản, lộ thông tin học tập | Nguồn danh tính và phiên có được gắn đúng không? |
-| Xuất dữ liệu khách hàng | Rò rỉ dữ liệu trên phạm vi lớn | Giao dịch có đủ bảo vệ và xác thực còn phù hợp không? |
-| Quản lý tài khoản đặc quyền | Mở rộng ảnh hưởng sang nhiều hệ thống | Có cần bảo vệ bổ sung tại RP, kiểm soát phiên và phê duyệt riêng không? |
+| Viewing general training content | Wrong-account access, exposure of learning records | Are the identity source and session bound properly? |
+| Exporting customer data | Large-scale data leakage | Is the transaction sufficiently protected and is authentication still appropriate? |
+| Privileged account management | Impact expanding across multiple systems | Are additional RP protections, session controls, and separate approvals needed? |
 
-Sau khi xác định yêu cầu, cần kiểm tra bên tích hợp có thực sự đáp ứng hay không. Nếu chưa đáp ứng, tổ chức phải sửa thiết kế, hạn chế chức năng hoặc xử lý ngoại lệ qua thẩm quyền phù hợp. Không nên âm thầm hạ yêu cầu chỉ vì IdP đối tác chưa hỗ trợ.
+After defining requirements, check whether the integrating party actually meets them. If not, the organization must redesign, restrict functionality, or handle exceptions through appropriate authority. Requirements should not be silently lowered merely because a partner IdP lacks support.
 
-## 9. Đánh giá một chuỗi có broker hoặc proxy
+## 9. Evaluating a Chain with a Broker or Proxy
 
-Trong một kiến trúc có broker, RP có thể nhận assertion từ broker thay vì trực tiếp từ IdP gốc. Khi phân tích assurance, cần xem cả dữ liệu đầu vào, cách broker kiểm chứng và cách broker phát hành kết quả đầu ra.
+In an architecture with a broker, the RP may receive assertions from the broker instead of directly from the origin IdP. When analyzing assurance, examine input data, how the broker verifies, and how the broker issues output results.
 
-Có thể dùng mô hình tư duy:
+A mental model can be used:
 
 ```text
-IdP gốc
-    → giao dịch và kiểm chứng ở chặng thứ nhất
+Origin IdP
+    → first-hop transaction and verification
 Broker
-    → biến đổi claim, định danh hoặc giao thức
-    → giao dịch và kiểm chứng ở chặng thứ hai
-RP cuối
+    → transforms claims, identifiers, or protocol
+    → second-hop transaction and verification
+Final RP
 ```
 
-Không nên coi một nhãn assurance ở đầu chuỗi tự động giữ nguyên ý nghĩa sau mọi biến đổi. Ví dụ, broker bỏ thông tin cần để đánh giá xác thực gần đây, hoặc ánh xạ subject từ nhiều đối tác vào cùng một tài khoản, sẽ làm RP cuối mất một phần căn cứ cần thiết.
+An assurance label at the start of a chain should not be assumed to retain its meaning after all transformations. For example, a broker dropping data needed to evaluate recent authentication, or mapping subjects from multiple partners into the same account, strips the final RP of part of the evidence it needs.
 
-Cũng không nên tính mức của toàn chuỗi bằng một phép toán đơn giản trên các con số FAL. Cần xác định giao dịch nào đang được đánh giá, các quan hệ tin cậy nào áp dụng và những điều kiện nào được thực thi ở mỗi ranh giới.
+Nor should the level of the entire chain be calculated by simple arithmetic on FAL numbers. Identify which transaction is being assessed, which trust relationships apply, and which conditions are enforced at each boundary.
 
-Một báo cáo có ích phải chỉ ra bằng chứng tại từng chặng, người sở hữu cấu hình và những giả định còn phụ thuộc broker. Điều này giúp việc điều tra cụ thể hơn một tuyên bố “toàn hệ thống SSO đạt mức cao”.
+A useful report must indicate evidence at each hop, configuration owners, and assumptions still depending on the broker. This makes investigations more concrete than claiming "the entire SSO system achieves high assurance."
 
-## 10. Bằng chứng để đánh giá đạt yêu cầu
+## 10. Evidence to Assess Compliance
 
-Một nhãn mức bảo đảm cần được hỗ trợ bởi các bằng chứng phù hợp với phạm vi đánh giá:
+An assurance level label must be backed by evidence matching the assessment scope:
 
-| Loại bằng chứng | Ví dụ |
+| Evidence Type | Example |
 | --- | --- |
-| Chính sách | Chức năng nào yêu cầu mức nào, theo phiên bản hướng dẫn nào? |
-| Quan hệ tin cậy | Issuer, phạm vi, profile và nguồn cấu hình khóa được chấp thuận |
-| Cấu hình thực thi | Quy tắc kiểm chứng, quản lý giao dịch và giới hạn luồng được phép |
-| Kiểm tra hành vi | Chấp nhận ca hợp lệ, từ chối sai audience, replay và giao dịch không tương ứng |
-| Vận hành | Xoay khóa, cảnh báo, xử lý lỗi và ngừng tin cậy |
-| Truy vết | Chính sách và cấu hình nào đã quyết định kết quả của một giao dịch? |
+| Policy | Which function requires which level, per which guideline edition? |
+| Trust relationship | Approved issuers, scopes, profiles, and key configuration sources |
+| Runtime configuration | Validation rules, transaction management, and permitted flow limits |
+| Behavioral testing | Accepting valid cases; rejecting wrong audience, replay, and uncorrelated transactions |
+| Operations | Key rotation, alerting, error handling, and trust cessation |
+| Traceability | Which policy and configuration decided the outcome of a transaction? |
 
-Các ca kiểm tra cần chứng minh ranh giới, không chỉ chứng minh đăng nhập thành công. Chẳng hạn, nếu giao dịch cho chức năng nhạy cảm cần bắt đầu tại RP, thử gửi kết quả không có giao dịch hợp lệ phải dẫn tới cách xử lý đúng chính sách.
+Test cases must prove boundaries, not only prove successful sign-ins. For example, if transactions for sensitive functions must be RP-initiated, attempting to send a result without a valid transaction must trigger the policy-defined handling.
 
-Một liên kết ngoài dẫn người dùng tới RP để RP tự bắt đầu quy trình đăng nhập khác với việc RP chấp nhận trực tiếp một assertion không được yêu cầu. Cần kiểm tra hành vi thực tế thay vì kết luận chỉ từ nơi người dùng bấm nút đầu tiên.
+An external link directing a user to an RP so the RP initiates sign-in itself differs from an RP directly accepting an unsolicited assertion. Actual behavior must be verified rather than concluding solely from where the user clicked the first button.
 
-Nếu có bước kiểm chứng authenticator bổ sung, cần thử cả trường hợp đúng, sai, không có và không còn liên kết hợp lệ. Việc thấy giao diện yêu cầu xác thực chưa chứng minh phía máy chủ bắt buộc kết quả đó trước khi tạo phiên.
+If an additional authenticator verification step exists, test valid, invalid, missing, and no-longer-bound cases. Seeing a UI prompting for authentication does not prove the server enforces that outcome before creating a session.
 
-Không nên ghi toàn bộ assertion, token hoặc credential vào log chỉ để làm bằng chứng assurance. Có thể ghi mã tương quan, issuer đã kiểm chứng, phiên bản chính sách, loại kết quả và lý do từ chối theo thiết kế bảo vệ dữ liệu của hệ thống.
+Do not log full assertions, tokens, or credentials just as assurance evidence. Correlation IDs, verified issuer, policy version, result type, and rejection reasons can be logged per the system's data protection design.
 
-## 11. Assurance phải tiếp tục được duy trì sau triển khai
+## 11. Assurance Must Continue to Be Maintained Post-Deployment
 
-Một tích hợp đã được kiểm tra có thể thay đổi vì IdP đổi khóa, RP thay thư viện, thêm broker, mở một luồng đăng nhập mới hoặc sửa chính sách ánh xạ. Những thay đổi đó cần được đánh giá theo mức ảnh hưởng.
+A previously verified integration can change when an IdP rotates keys, an RP swaps libraries, a broker is added, a new sign-in flow opens, or mapping policies change. Those changes must be assessed for impact.
 
-Ví dụ, nhóm vận hành thêm đường đăng nhập dự phòng để xử lý sự cố nhưng cho phép bỏ một kiểm tra bắt buộc. Đường chính vẫn đúng không làm đường dự phòng trở nên an toàn. Các đường vào cùng một chức năng nhạy cảm đều cần tuân theo chính sách tương ứng.
+For example, operations adds a fallback sign-in path to handle incidents but allows skipping a mandatory check. The primary path remaining right does not make the fallback path safe. All entry paths to the same sensitive function must follow the corresponding policy.
 
-Sau khi federation hoàn tất, phiên cục bộ vẫn có vòng đời riêng. Assertion hết hạn không tự chứng minh phiên đã chấm dứt; thay đổi quyền cũng cần cơ chế cập nhật và thu hồi thích hợp. Không nên dùng nhãn FAL của lần đăng nhập ban đầu để bỏ qua việc bảo vệ session cookie hoặc kiểm tra quyền trên từng thao tác.
+After federation finishes, the local session still has its own lifecycle. An expired assertion does not prove the session ended; permission changes also require appropriate update and revocation mechanisms. Do not use the FAL label of the initial sign-in to skip protecting session cookies or checking permissions on every operation.
 
-Các chỉ số hữu ích gồm giao dịch không xác định được assurance, lần nâng mức thất bại, lỗi kiểm chứng theo issuer, thay đổi cấu hình chưa được duyệt và đường truy cập chưa có bằng chứng đáp ứng chính sách. Cần biết phạm vi đo; một IdP không phát sinh lỗi chưa chứng minh các điều kiện đều đã được kiểm tra.
+Useful metrics include transactions with undetermined assurance, failed step-up attempts, verification failures by issuer, unapproved configuration changes, and access paths lacking evidence of policy compliance. Measurement scope must be known; an IdP reporting no errors does not prove all conditions are being checked.
 
-## 12. Tình huống tự kiểm tra
+## 12. Self-Check Scenario
 
-Một cổng quản trị yêu cầu giao dịch federation đáp ứng chính sách nhạy cảm của tổ chức. Nhà cung cấp nói rằng IdP đã bật MFA và token có claim `assurance=high`. RP kiểm tra chữ ký nhưng vẫn nhận kết quả đăng nhập không gắn với giao dịch đang chờ.
+An administration portal requires federation transactions meeting the organization's sensitive policy. The vendor states the IdP has MFA enabled and tokens include `assurance=high`. The RP verifies signatures yet still accepts sign-in results not bound to pending transactions.
 
-Chưa thể kết luận yêu cầu đã đạt. Cần hiểu claim có ý nghĩa gì theo quan hệ tin cậy, profile nào đang dùng, RP có bảo vệ injection và replay đúng không, và các điều kiện tại từng bên có bằng chứng thực thi hay chưa. Nếu chính sách yêu cầu kiểm chứng bổ sung tại RP, phải kiểm tra chính bước đó.
+One cannot yet conclude requirements are met. It is necessary to know what the claim means under the trust relationship, which profile is used, whether the RP properly prevents injection and replay, and whether conditions on each side have execution evidence. If policy requires additional verification at the RP, that exact step must be checked.
 
-Giả sử những vấn đề giao dịch đã được sửa, tài khoản vẫn chưa tự có quyền thay đổi người quản trị khác. Authorization, phân tách nhiệm vụ và vòng đời quyền vẫn phải được áp dụng riêng.
+Even assuming those transaction issues are fixed, the account still does not automatically hold rights to modify other administrators. Authorization, separation of duties, and permission lifecycles still must be enforced separately.
 
-Federation assurance đòi hỏi nhìn xuyên suốt từ quan hệ tin cậy tới phiên được tạo ở RP. Một mức bảo đảm có ý nghĩa khi nó gắn với **đúng phiên bản yêu cầu, đúng giao dịch, đúng kiểm soát đã thực thi và bằng chứng có thể kiểm tra**, thay vì chỉ một nhãn trên token hoặc tài liệu sản phẩm.
+Federation assurance requires looking end-to-end from the trust relationship through to the session created at the RP. An assurance level is meaningful when tied to the **exact requirement version, exact transaction, exact enforced controls, and verifiable evidence**, rather than merely a label on a token or product brochure.

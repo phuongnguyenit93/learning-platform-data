@@ -1,98 +1,98 @@
-# Question answer attempt limits
+# Question Answer Attempt Limits
 
-## 1. Mục tiêu và bối cảnh sử dụng
+## 1. Objectives and Usage Context
 
-**Question answer attempt limits** là chính sách giới hạn số lần hệ thống cho phép kiểm tra câu trả lời cho câu hỏi bảo mật. Chính sách cần xác định rõ: một lượt thử là gì, ngân sách được gắn với đối tượng nào, khi nào được thử tiếp và hành vi nào có thể làm ngân sách thay đổi.
+**Question answer attempt limits** are policies restricting how many times the system allows checking answers for security questions. A policy must clearly define: what counts as one attempt, which entities the budget is bound to, when retrying is permitted, and which actions can alter the budget.
 
-Trong module `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, giới hạn này được xem xét trong luồng người dùng mất mật khẩu, MFA, passkey hoặc thiết bị xác thực. Mục tiêu là giảm khả năng một người không có quyền đoán được câu trả lời rồi chiếm quyền khôi phục tài khoản.
+In the `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY` module, these limits are examined in flows where users lose passwords, MFA, passkeys, or authentication devices. The goal is to reduce the likelihood that an unauthorized person guesses answers and takes over account recovery authority.
 
-Câu hỏi bảo mật có điểm yếu nền tảng: câu trả lời có thể dễ đoán, được người quen biết hoặc xuất hiện trong dữ liệu công khai. OWASP hiện trình bày hướng dẫn về câu hỏi bảo mật cho mục đích duy trì hệ thống cũ và cảnh báo không coi chúng là yếu tố xác thực chấp nhận được trong phần mềm an toàn. [OWASP — Choosing and Using Security Questions](https://cheatsheetseries.owasp.org/cheatsheets/Choosing_and_Using_Security_Questions_Cheat_Sheet.html#introduction).
+Security questions have a fundamental weakness: answers can be easy to guess, known by acquaintances, or present in public data. OWASP currently presents guidance on security questions for maintaining legacy systems and warns against treating them as acceptable authentication factors in secure software. [OWASP — Choosing and Using Security Questions](https://cheatsheetseries.owasp.org/cheatsheets/Choosing_and_Using_Security_Questions_Cheat_Sheet.html#introduction).
 
-Vì vậy, bài học dùng bối cảnh **một hệ thống cũ đang được giảm rủi ro và chuyển sang phương thức recovery phù hợp hơn**. Các giới hạn bên dưới là thiết kế minh họa để kiểm soát phần còn tồn tại. Việc trả lời đúng không tự cấp quyền reset mật khẩu, tắt MFA, thêm passkey hay tạo session đầy đủ.
+Therefore, this lesson uses the context of **a legacy system being risk-reduced and migrated to more appropriate recovery methods**. The limits below are illustrative designs for controlling what remains. Answering correctly does not automatically grant authority to reset passwords, disable MFA, add passkeys, or create full sessions.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt giới hạn số lượt kiểm tra, giới hạn tốc độ và thời gian chờ.
-- Thiết kế ngân sách nhiều lớp để chống đổi IP, tạo case mới và gửi song song.
-- Thực hiện việc giữ chỗ lượt thử trước khi kiểm tra đáp án.
-- Xử lý retry, hết hạn và lỗi hạ tầng mà không tạo lượt đoán miễn phí.
-- Bảo vệ khả năng truy cập của chủ tài khoản và ghi nhận đủ dữ liệu để điều tra.
+- Distinguish attempt count limits, rate limits, and cooldowns.
+- Design multi-layered budgets to resist IP rotation, new case creation, and parallel requests.
+- Implement atomic attempt reservation before checking answers.
+- Handle retries, expiration, and infrastructure errors without creating free guesses.
+- Protect legitimate account owner access and record sufficient data for investigation.
 
-## 2. Giới hạn lượt thử giải quyết được điều gì?
+## 2. What Do Attempt Limits Solve?
 
-### 2.1. Câu trả lời không có phân bố ngẫu nhiên
+### 2.1. Answers Do Not Follow a Random Distribution
 
-Giả sử câu trả lời có đúng 100 khả năng đồng xác suất, người tấn công biết tập đó và được thử ba giá trị khác nhau. Xác suất đoán đúng trong mô hình đơn giản này là:
+Suppose an answer has exactly 100 equiprobable possibilities, the attacker knows that set, and is allowed to try three distinct values. The probability of guessing correctly in this simple model is:
 
 ```text
-P(thành công) = 3 / 100 = 3%
+P(success) = 3 / 100 = 3%
 ```
 
-Trong thực tế, các câu trả lời không đồng xác suất. Nếu ba giá trị phổ biến nhất chiếm lần lượt 20%, 10% và 8% số tài khoản trong một quần thể giả định, ba lần đoán theo thứ tự đó có thể bao phủ 38% quần thể. Đây là số giả lập để giải thích sự khác biệt, không phải thống kê thực tế của một sản phẩm.
+In reality, answers are not equiprobable. If the three most common values account for 20%, 10%, and 8% of accounts in a hypothetical population, three guesses in that order can cover 38% of the population. These are synthetic numbers to explain the difference, not actual statistics of a product.
 
-Nếu người tấn công đã biết đáp án qua thông tin cá nhân, chỉ một lượt kiểm tra cũng có thể đủ. Giới hạn lượt thử làm giảm khả năng dò đoán trực tuyến; nó không khắc phục việc bí mật đã bị biết.
+If the attacker already knows the answer through personal information, a single check may suffice. Attempt limits reduce online guessing; they do not fix secrets that are already known.
 
-Nhiều câu hỏi cũng không tự tạo các xác suất độc lập. Quê quán, trường học và nơi sống có thể liên quan với nhau. Không nhân cơ học xác suất của từng câu rồi kết luận hệ thống có mức an toàn cao.
+Multiple questions also do not automatically yield independent probabilities. Hometown, school, and place of residence can correlate with one another. Do not mechanically multiply individual question probabilities and conclude the system has high security.
 
-### 2.2. Ngân sách phải được cộng trên toàn bộ đường vào
+### 2.2. Budgets Must Be Summed Across Every Entry Path
 
-Giả sử mỗi challenge cho phép ba lượt nhưng người yêu cầu có thể tạo 100 challenge mới. Nếu không có ngân sách gắn với tài khoản, tổng số lượt kiểm tra có thể đạt 300.
+Suppose each challenge allows three attempts, yet a requester can create 100 new challenges. Without an account-bound budget, total checks can reach 300.
 
-Tương tự:
+Similarly:
 
-- Giới hạn năm lượt trên một IP vẫn có thể bị vượt bằng nhiều IP.
-- Giới hạn trong cookie có thể bị vượt bằng cách xóa cookie.
-- Giới hạn trong bộ nhớ một instance có thể bị nhân lên khi chạy nhiều instance.
-- Giới hạn riêng cho web và mobile có thể làm tổng lượt cao hơn dự định.
-- Helpdesk kiểm tra lại câu trả lời có thể tạo một đường đoán nằm ngoài bộ đếm.
+- A limit of five attempts per IP can still be bypassed with multiple IPs.
+- A limit stored in a cookie can be bypassed by clearing cookies.
+- A limit in one instance's memory can be multiplied when running multiple instances.
+- Separate limits for web and mobile can push total attempts higher than intended.
+- Helpdesk re-checking answers can create an uncounted guessing path outside the counter.
 
-Câu hỏi thiết kế quan trọng là: **tổng số đáp án ứng viên mà mọi kênh thực sự được phép kiểm tra cho cùng một tài khoản là bao nhiêu?**
+The critical design question is: **what is the total number of candidate answers that all channels combined are actually permitted to check for the same account?**
 
-## 3. Phân biệt các loại giới hạn
+## 3. Distinguishing Types of Limits
 
-| Cơ chế | Câu hỏi nó trả lời | Ví dụ minh họa |
+| Mechanism | Question it answers | Illustrative example |
 | --- | --- | --- |
-| Attempt budget | Được kiểm tra tối đa bao nhiêu đáp án ứng viên? | Tối đa ba bộ câu trả lời cho một challenge |
-| Rate limit | Trong một khoảng thời gian được gửi hoặc kiểm tra bao nhiêu lần? | Giới hạn lưu lượng theo nguồn và theo tài khoản |
-| Cooldown | Sớm nhất khi nào được kiểm tra tiếp? | Chờ đến `next_allowed_at` sau một lần sai |
-| Challenge expiry | Quyền tiếp tục challenge còn hiệu lực không? | Challenge hết hạn sau thời gian đã định |
-| Recovery step restriction | Hết điều kiện thử thì chặn phần nào? | Dừng nhánh câu hỏi bảo mật, chuyển sang phương thức khác |
-| Account suspension | Tài khoản có bị hạn chế toàn bộ hay không? | Quyết định xử lý sự cố riêng, cần bằng chứng và chính sách phù hợp |
+| Attempt budget | At most how many candidate answers may be checked? | Up to three answer sets per challenge |
+| Rate limit | How many submissions or checks are allowed within a time interval? | Traffic limits per source and per account |
+| Cooldown | At the earliest, when is the next check permitted? | Wait until `next_allowed_at` after a wrong attempt |
+| Challenge expiry | Is permission to continue the challenge still valid? | Challenge expires after a set duration |
+| Recovery step restriction | Once attempts are exhausted, which part is blocked? | Halt the security question branch, switch to another method |
+| Account suspension | Should the entire account be restricted? | Separate incident-handling decision requiring appropriate evidence and policy |
 
-Một cooldown 30 giây vẫn cho phép rất nhiều lượt trong một ngày nếu không có ngân sách dài hơn. Một ngân sách ba lượt nhưng cho kiểm tra cả ba trong cùng thời điểm vẫn có thể tạo tải và lộ kết quả nhanh nếu không có kiểm soát đồng thời.
+A 30-second cooldown still allows many attempts in a day if there is no longer-term budget. A three-attempt budget allowing all three checks at the exact same instant can still generate load and reveal results rapidly without concurrency control.
 
-Hết hạn challenge không đồng nghĩa xóa lịch sử thử của tài khoản. Thời hạn dùng một challenge và thời gian ghi nhớ các lượt thử là hai khái niệm độc lập.
+Challenge expiration does not equate to clearing the account's attempt history. A challenge's lifespan and the retention window for counting attempts are independent concepts.
 
-NIST SP 800-63B-4 có quy định giới hạn thất bại cho các authenticator thuộc phạm vi tương ứng; mức 100 được mô tả là giới hạn trên với các điều kiện áp dụng, có thể đặt thấp hơn. Không lấy con số đó làm khuyến nghị “100 lần trả lời câu hỏi bảo mật”. [NIST — Rate Limiting](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/).
+NIST SP 800-63B-4 specifies failure limiting for authenticators within its applicable scope; 100 is described as an upper bound under applicable conditions and may be set lower. Do not take that figure as a recommendation for "100 security question attempts." [NIST — Rate Limiting](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/).
 
-## 4. Định nghĩa chính xác một lượt thử
+## 4. Precisely Defining One Attempt
 
-Trong thiết kế minh họa của bài:
+In the illustrative design of this lesson:
 
-> Một lượt thử là một bộ câu trả lời hợp lệ về cấu trúc, được máy chủ chấp nhận đưa vào bộ kiểm tra sau khi đã giữ chỗ trong tất cả ngân sách bắt buộc.
+> One attempt is a structurally valid answer set accepted by the server into the verifier after reserving a slot in all required budgets.
 
-Một bộ gồm ba câu trả lời được tính là một ứng viên tổng hợp, nếu server chỉ đưa ra kết quả chung và không lưu tiến độ đúng từng câu cho người gọi.
+A set of three answers counts as one composite candidate if the server returns only an aggregate result and does not store per-question correctness progress for the caller.
 
-### 4.1. Phân loại trước khi đếm
+### 4.1. Classifying Before Counting
 
-| Tình huống | Có tiêu thụ ngân sách kiểm tra đáp án? | Cách xử lý |
+| Scenario | Consumes answer-check budget? | Handling |
 | --- | --- | --- |
-| Request vượt kích thước cho phép hoặc JSON sai cấu trúc | Không | Từ chối trước bộ kiểm tra; vẫn chịu giới hạn lưu lượng theo nguồn |
-| Không có challenge hợp lệ hoặc không có quyền truy cập challenge | Không | Không kiểm tra đáp án; phản hồi theo chính sách chống tiết lộ |
-| Challenge đã hết hạn | Không | Dừng kiểm tra; không tạo lại ngân sách tài khoản |
-| Đang trong cooldown | Không | Không gọi verifier, không kéo dài thời gian chờ chỉ vì có request bị chặn |
-| Còn ngân sách và bộ câu trả lời đúng cấu trúc | Có | Giữ chỗ trước khi so sánh |
-| Câu trả lời đúng trong lượt đã giữ chỗ | Có | Ghi kết quả đạt bước này; không tự xóa lịch sử tài khoản |
-| Client ngắt kết nối sau khi server đã kiểm tra | Có | Lượt đã được sử dụng |
-| Hệ thống không xác định được verifier đã chạy hay chưa | Giữ lượt đã giữ chỗ | Xử lý trạng thái chưa rõ; không tự hoàn ngân sách |
-| Retry đúng cùng một thao tác đã có kết quả | Không tạo lượt mới nếu idempotency được triển khai đúng | Trả lại kết quả đã lưu, không kiểm tra bộ đáp án mới |
-| Retry cùng ID nhưng thay nội dung | Không cho kiểm tra miễn phí | Từ chối xung đột hoặc yêu cầu thao tác mới theo chính sách |
+| Request exceeds allowed size or malformed JSON | No | Reject before verifier; still subject to source rate limits |
+| No valid challenge or unauthorized to access challenge | No | Do not check answers; respond per anti-disclosure policy |
+| Challenge has expired | No | Stop checking; do not reset account budget |
+| Currently in cooldown | No | Do not call verifier; do not extend wait time solely due to blocked requests |
+| Budget remains and answer set is well-formed | Yes | Reserve slot before comparing |
+| Correct answer within a reserved attempt | Yes | Record passing this step; do not automatically clear account history |
+| Client disconnects after server already ran check | Yes | Attempt was already used |
+| System cannot determine whether verifier ran | Keep reserved attempt | Handle indeterminate state; do not automatically refund budget |
+| Retry of exact same operation that already has a result | Does not create new attempt if idempotency is properly implemented | Return stored result without checking a new answer set |
+| Retry with same ID but altered content | Do not grant free check | Reject conflict or require new operation per policy |
 
-Việc các request bị chặn không tiêu thụ lượt kiểm tra không có nghĩa chúng không bị kiểm soát. Cần giới hạn lưu lượng HTTP và mức đồng thời để tránh người tấn công gây tải bằng request không đến verifier.
+The fact that blocked requests do not consume verification attempts does not mean they go uncontrolled. HTTP rate limits and concurrency caps are needed to stop attackers from generating load with requests that never reach the verifier.
 
-### 4.2. Tránh bộ kiểm tra tiết lộ từng phần
+### 4.2. Avoiding Partial-Disclosure Verifiers
 
-Nếu giao diện báo “câu 1 đúng, câu 2 sai”, người tấn công có thể giữ nguyên câu 1 và tập trung đoán câu 2. API cần tránh trả các trường như:
+If the UI says "question 1 right, question 2 wrong," the attacker can keep question 1 fixed and focus on guessing question 2. APIs must avoid returning fields such as:
 
 ```json
 {
@@ -102,100 +102,100 @@ Nếu giao diện báo “câu 1 đúng, câu 2 sai”, người tấn công có
 }
 ```
 
-Với chính sách trả lời cả bộ, phản hồi chỉ thể hiện kết quả tổng hợp. Không cung cấp điểm tương đồng, số ký tự khớp, đáp án gần đúng hoặc gợi ý được sinh từ câu trả lời đã lưu.
+With an all-at-once policy, responses show only the aggregate outcome. Do not provide similarity scores, matching character counts, approximate matches, or hints generated from stored answers.
 
-Đổi câu hỏi sau mỗi lần thất bại cũng có thể cho phép người tấn công tìm câu dễ hơn. Bộ câu hỏi của challenge cần được cố định phía máy chủ; ngân sách tài khoản tiếp tục được giữ khi challenge mới được tạo.
+Changing questions after each failure can also let an attacker fish for easier questions. A challenge's question set must remain fixed on the server side; the account budget persists when a new challenge is created.
 
-### 4.3. Chuẩn hóa không được thành nhiều phép đoán ngầm
+### 4.3. Normalization Must Not Become Implicit Multiple Guesses
 
-Nếu hệ thống thử tất cả biến thể viết hoa, bỏ dấu, phiên âm, sửa lỗi chính tả và biệt danh cho một chuỗi gửi lên, một lượt HTTP có thể tương ứng với nhiều ứng viên thực tế.
+If the system tries every variant of capitalization, diacritic stripping, transliteration, spell correction, and nicknames for a single submission, one HTTP request can correspond to many actual candidates.
 
-Quy tắc chuẩn hóa cần xác định từ lúc lưu câu trả lời, áp dụng nhất quán và có phiên bản. Với tiếng Việt, việc bỏ dấu có thể gộp những câu trả lời vốn khác nhau. Không thay quy tắc chỉ để tăng tỷ lệ khớp mà không xem lại tác động lên khả năng đoán.
+Normalization rules must be defined at answer storage time, applied consistently, and versioned. For Vietnamese, stripping diacritics can merge originally distinct answers. Do not change rules merely to boost match rates without reviewing the impact on guessability.
 
-Bài học không đưa ra một quy tắc chuẩn hóa chung. Bất biến cần giữ là một lượt được đánh giá theo đúng quy tắc đã công bố, không mở rộng thành tìm kiếm mờ không giới hạn.
+This lesson does not prescribe a single universal normalization rule. The invariant to hold is that one attempt is evaluated strictly under the published rule, not expanded into unbounded fuzzy search.
 
-## 5. Thiết kế ngân sách nhiều lớp
+## 5. Multi-Layered Budget Design
 
-Một chính sách có thể kết hợp các lớp sau:
+A policy can combine the following layers:
 
-| Phạm vi | Khóa gắn ngân sách | Mục tiêu |
+| Scope | Budget key | Objective |
 | --- | --- | --- |
-| Challenge | Challenge ID do server tạo | Giới hạn một phiên câu hỏi |
-| Recovery case | Case ID gắn với tài khoản | Ngăn đổi challenge trong cùng hồ sơ để lấy lượt mới |
-| Tài khoản và loại bước | Tenant + account ID + `SECURITY_QUESTIONS` | Ngăn tạo nhiều case hoặc đổi kênh để tiếp tục đoán |
-| Nguồn | IP hoặc nhóm nguồn được hệ thống xác định đáng tin cậy | Giảm lưu lượng tự động và dò trên nhiều tài khoản |
-| Client hoặc thiết bị | Tín hiệu đã được đánh giá độ tin cậy | Hỗ trợ nhận biết lạm dụng, không làm khóa duy nhất |
-| Toàn dịch vụ | Hạn mức tài nguyên và mức đồng thời | Bảo vệ bộ kiểm tra và cơ sở dữ liệu |
+| Challenge | Server-generated challenge ID | Bound a single question session |
+| Recovery case | Case ID bound to account | Prevent swapping challenges within the same case to get fresh attempts |
+| Account and step type | Tenant + account ID + `SECURITY_QUESTIONS` | Prevent creating multiple cases or switching channels to keep guessing |
+| Source | IP or source group trusted by the system | Reduce automated traffic and multi-account probing |
+| Client or device | Trust-evaluated signals | Support abuse detection, not as sole key |
+| Service-wide | Resource quotas and concurrency caps | Protect verifiers and databases |
 
-Các lớp quyết định bằng phép **AND**: chỉ được kiểm tra khi mọi điều kiện bắt buộc đều cho phép. Một lớp còn lượt không bù cho lớp khác đã hết lượt.
+Layers combine via logical **AND**: checking is permitted only when every mandatory condition allows it. Remaining attempts in one layer never compensate for an exhausted layer.
 
-### 5.1. Ví dụ chính sách để thảo luận
+### 5.1. Illustrative Policy for Discussion
 
-Những con số sau hoàn toàn là tham số minh họa, chưa được đo lường để áp dụng cho sản phẩm thật:
+The following numbers are purely illustrative parameters, not benchmarked for production adoption:
 
-| Tham số | Giá trị minh họa |
+| Parameter | Illustrative value |
 | --- | --- |
-| Số bộ câu trả lời tối đa cho một challenge | 3 |
-| Ngân sách tài khoản trong cửa sổ trượt 30 phút | 5 lượt đã giữ chỗ |
-| Ngân sách tài khoản trong cửa sổ trượt 24 giờ | 10 lượt đã giữ chỗ |
-| Thời hạn challenge | 10 phút |
-| Cooldown sau các lần sai | 5 giây, 10 giây, 20 giây; có mức trần |
-| Số phép kiểm tra đang chạy trên cùng tài khoản | 1 |
-| Khi hết ngân sách dài hạn | Tạm dừng nhánh câu hỏi; đưa ra phương thức recovery phù hợp khác |
+| Max answer sets per challenge | 3 |
+| Account budget in 30-minute sliding window | 5 reserved attempts |
+| Account budget in 24-hour sliding window | 10 reserved attempts |
+| Challenge lifespan | 10 minutes |
+| Cooldown after failures | 5s, 10s, 20s; capped |
+| Concurrent checks on the same account | 1 |
+| When long-term budget is exhausted | Pause question branch; offer other suitable recovery methods |
 
-Tài khoản đã dùng ba lượt trong challenge A rồi mở challenge B chỉ còn hai lượt trong cửa sổ 30 phút, giả sử các lượt trước vẫn nằm trong cửa sổ đó. Challenge B có ngân sách riêng là ba nhưng không thể dùng cả ba.
+An account that uses three attempts in challenge A and opens challenge B has only two attempts left in the 30-minute window, assuming prior attempts still fall inside that window. Challenge B has a local budget of three but cannot use all three.
 
-Giới hạn nguồn cần được cấu hình riêng theo lưu lượng nền và đặc điểm mạng. Mạng dùng chung, NAT hoặc proxy có thể khiến nhiều người hợp lệ cùng xuất hiện tại một IP; IP không đại diện chắc chắn cho một cá nhân.
+Source limits need separate tuning based on baseline traffic and network traits. Shared networks, NAT, or proxies can place many legitimate users behind one IP; IP does not reliably identify an individual.
 
-### 5.2. Chọn thuật toán cửa sổ phù hợp mục tiêu
+### 5.2. Choosing Window Algorithms Matching Goals
 
-- **Fixed window:** triển khai đơn giản nhưng có thể nhận gần hai lần hạn mức quanh ranh giới hai cửa sổ.
-- **Sliding window:** phù hợp khi cần bảo đảm tổng lượt trong bất kỳ khoảng thời gian xác định nào không vượt giới hạn.
-- **Token bucket:** kiểm soát tốc độ trung bình và cho phép burst đến mức cấu hình; không tương đương giới hạn tổng tuyệt đối trong mọi cửa sổ.
-- **Cooldown:** quy định thời điểm sớm nhất được thử tiếp; cần phối hợp với ngân sách.
+- **Fixed window:** simple to implement but can admit nearly double the limit around window boundaries.
+- **Sliding window:** appropriate when guaranteeing total attempts in any given time span never exceed the cap.
+- **Token bucket:** controls average rate and permits bursts up to a configured cap; not equivalent to an absolute total cap in every window.
+- **Cooldown:** defines the earliest time a next attempt is allowed; must be paired with budgets.
 
-Nếu chính sách ghi “không quá năm lượt trong bất kỳ 30 phút nào”, implementation fixed window theo nửa giờ trên đồng hồ không thực hiện đúng cam kết đó.
+If policy states "no more than five attempts in any 30 minutes," a fixed window aligned to clock half-hours fails to enforce that commitment.
 
-Việc đợi qua cửa sổ chỉ làm một số lượt hết ảnh hưởng đến cửa sổ, không làm câu trả lời trở nên bí mật lại. Người tấn công kiên trì vẫn có thể tích lũy lượt theo thời gian. Đây là lý do cần giảm phụ thuộc vào câu hỏi bảo mật.
+Waiting out a window only ages old attempts out of the window; it does not make answers secret again. Patient attackers can still accumulate attempts over time. This is why dependency on security questions must be reduced.
 
-## 6. Gắn challenge với đúng tài khoản và đúng bước
+## 6. Binding Challenges to the Right Account and Step
 
-Challenge cần là trạng thái do máy chủ quản lý, gồm tối thiểu:
+A challenge must be server-managed state, containing at minimum:
 
-| Trường | Mục đích |
+| Field | Purpose |
 | --- | --- |
-| `challenge_id` | Định danh ngẫu nhiên, không tuần tự dễ đoán |
-| `tenant_id`, `account_id` | Tài khoản đích được xác định phía máy chủ |
-| `recovery_case_id` | Hồ sơ chứa bước đang thực hiện |
-| `purpose` | Ví dụ `LEGACY_QUESTION_CHECK` |
-| `question_set_version` | Bộ câu hỏi và phiên bản đáp án được dùng |
-| `normalization_version` | Quy tắc chuẩn hóa đã áp dụng |
-| `expires_at` | Thời điểm hết hiệu lực |
-| `status` | Trạng thái hiện tại |
-| `used_attempts`, `max_attempts` | Ngân sách cục bộ |
-| `in_flight_attempt_ref` | Tham chiếu lượt đã giữ chỗ, nếu có |
-| `policy_version` | Chính sách chi phối challenge |
+| `challenge_id` | Random identifier, not easily predictable or sequential |
+| `tenant_id`, `account_id` | Target account determined server-side |
+| `recovery_case_id` | Case containing the active step |
+| `purpose` | E.g., `LEGACY_QUESTION_CHECK` |
+| `question_set_version` | Question set and answer version in use |
+| `normalization_version` | Applied normalization rule |
+| `expires_at` | Expiration timestamp |
+| `status` | Current state |
+| `used_attempts`, `max_attempts` | Local budget |
+| `in_flight_attempt_ref` | Reference to currently reserved attempt, if any |
+| `policy_version` | Policy governing the challenge |
 
-Biết challenge ID không đủ để có quyền trả lời. Challenge cần bị ràng buộc với ngữ cảnh recovery đã được cấp quyền, bao gồm kiểm tra tenant, tài khoản, case và mục đích.
+Knowing a challenge ID is not enough for authorization to answer. The challenge must be bound to an authorized recovery context, including checks on tenant, account, case, and purpose.
 
-Trong bối cảnh minh họa, người yêu cầu chỉ được thấy câu hỏi sau một bước tiền điều kiện, chẳng hạn xác minh quyền truy cập kênh đã đăng ký bằng token recovery phù hợp. Đây là một hàng rào giảm lạm dụng và tiết lộ câu hỏi; nó không tự chứng minh người đó đã đạt toàn bộ điều kiện khôi phục MFA hoặc passkey.
+In the illustrative context, the requester sees questions only after a precondition step, such as verifying access to a registered channel using an appropriate recovery token. This acts as a barrier reducing abuse and question disclosure; it does not by itself prove the requester met all conditions to recover MFA or passkeys.
 
-Không tin `account_id`, `max_attempts`, `remaining_attempts` hoặc `verified=true` từ client. Nếu client gửi các giá trị đó, server vẫn phải lấy quyết định từ trạng thái có thẩm quyền.
+Never trust `account_id`, `max_attempts`, `remaining_attempts`, or `verified=true` from the client. Even if the client sends those values, the server must decide strictly from authoritative state.
 
-### 6.1. Trạng thái tham khảo
+### 6.1. Reference State Diagram
 
 ```mermaid
 stateDiagram-v2
-    [*] --> READY: Tiền điều kiện đạt
-    READY --> EVALUATING: Giữ chỗ lượt thử thành công
-    EVALUATING --> PROOF_PASSED: Kết quả đạt và còn hợp lệ
-    EVALUATING --> READY: Kết quả sai, còn ngân sách
-    EVALUATING --> EXHAUSTED: Hết ngân sách
-    EVALUATING --> INDETERMINATE: Không xác định được kết quả
-    INDETERMINATE --> READY: Đóng lượt cũ, còn điều kiện thử
-    INDETERMINATE --> EXHAUSTED: Không còn ngân sách
+    [*] --> READY: Preconditions met
+    READY --> EVALUATING: Attempt slot reserved successfully
+    EVALUATING --> PROOF_PASSED: Passed and still valid
+    EVALUATING --> READY: Failed, budget remaining
+    EVALUATING --> EXHAUSTED: Budget exhausted
+    EVALUATING --> INDETERMINATE: Outcome could not be determined
+    INDETERMINATE --> READY: Old attempt closed, still eligible to try
+    INDETERMINATE --> EXHAUSTED: No budget remaining
     READY --> EXPIRED
-    EVALUATING --> EXPIRED: Quá thời hạn
+    EVALUATING --> EXPIRED: Past expiration
     READY --> CANCELLED
     PROOF_PASSED --> [*]
     EXHAUSTED --> [*]
@@ -203,13 +203,13 @@ stateDiagram-v2
     CANCELLED --> [*]
 ```
 
-Cooldown có thể được thể hiện bằng `next_allowed_at` thay vì một trạng thái riêng. Trạng thái `PROOF_PASSED` chỉ cho biết bước câu hỏi đã đạt, không đồng nghĩa tài khoản đã được xác thực hoặc recovery đã hoàn tất.
+Cooldown can be represented by `next_allowed_at` instead of a separate state. The `PROOF_PASSED` state indicates only that the question step passed; it does not mean the account is authenticated or recovery is complete.
 
-## 7. Giữ chỗ lượt thử một cách nguyên tử
+## 7. Reserving Attempts Atomically
 
-### 7.1. Lỗi đọc rồi tăng bộ đếm
+### 7.1. The Read-Then-Increment Bug
 
-Đoạn sau không an toàn khi nhiều request cùng chạy:
+The following snippet is unsafe under concurrent requests:
 
 ```java
 if (counter.getUsed() < limit) {
@@ -219,54 +219,54 @@ if (counter.getUsed() < limit) {
 }
 ```
 
-Khi bộ đếm đang là 2 và giới hạn là 3, mười request có thể cùng đọc thấy còn một lượt rồi cùng kiểm tra đáp án. Nếu chỉ tăng khi sai, các request đang chạy vẫn có thể vượt ngân sách trước khi kết quả đầu tiên được ghi.
+When the counter is 2 and the limit is 3, ten requests can simultaneously read one remaining slot and all verify answers together. If incremented only on failure, in-flight requests can still exceed the budget before the first result is written.
 
-`synchronized` trong một JVM không giải quyết việc nhiều instance, nhiều service hoặc nhiều region cùng xử lý.
+`synchronized` within one JVM does not solve multiple instances, multiple services, or multiple regions running concurrently.
 
-### 7.2. Tách giai đoạn giữ chỗ và giai đoạn kết thúc
+### 7.2. Separating Reservation and Finalization Phases
 
-Một mô hình đề xuất gồm hai transaction ngắn và bước kiểm tra nằm ở giữa:
+A recommended model uses two short transactions with the verification step in between:
 
 ```mermaid
 sequenceDiagram
     participant C as Client
     participant S as Recovery Service
-    participant D as Kho trạng thái có thẩm quyền
+    participant D as Authoritative State Store
     participant V as Answer Verifier
-    C->>S: Gửi một bộ câu trả lời
-    S->>S: Kiểm tra quyền, cấu trúc và giới hạn nguồn
-    S->>D: Transaction giữ chỗ
-    D->>D: Khóa ngân sách tài khoản rồi challenge
-    D->>D: Kiểm tra cửa sổ, cooldown, hạn dùng và trạng thái
-    D->>D: Ghi reservation và tiêu thụ lượt
+    C->>S: Submit one answer set
+    S->>S: Check auth, structure, and source limits
+    S->>D: Reservation transaction
+    D->>D: Lock account budget then challenge
+    D->>D: Check windows, cooldown, expiry, and state
+    D->>D: Write reservation and consume attempt
     D-->>S: COMMIT reservation
-    S->>V: Kiểm tra đúng một bộ câu trả lời
-    V-->>S: Kết quả tổng hợp
-    S->>D: Transaction kết thúc reservation
-    D->>D: Kiểm tra lại quyền hiệu lực và phiên bản
-    D->>D: Lưu kết quả, trạng thái bước và audit
-    D-->>S: COMMIT kết quả
-    S-->>C: Phản hồi theo trạng thái recovery
+    S->>V: Verify exact single answer set
+    V-->>S: Aggregate result
+    S->>D: Finalization transaction
+    D->>D: Re-check valid authority and versions
+    D->>D: Save result, step state, and audit
+    D-->>S: COMMIT result
+    S-->>C: Respond per recovery state
 ```
 
-Các điều kiện của transaction giữ chỗ:
+Conditions for the reservation transaction:
 
-1. Lấy thời gian từ nguồn máy chủ thống nhất.
-2. Khóa hoặc cập nhật có điều kiện đối với ngân sách tài khoản và challenge.
-3. Kiểm tra mọi ngân sách tài khoản bắt buộc cùng ngân sách cục bộ.
-4. Kiểm tra thời hạn, cooldown và giới hạn lượt đang chạy.
-5. Tạo reservation duy nhất và tăng bộ đếm hoặc thêm bản ghi ledger.
-6. Commit trước khi gọi verifier.
+1. Obtain time from a unified server clock source.
+2. Lock or conditionally update both account budget and challenge.
+3. Check all required account budgets alongside local budget.
+4. Check expiration, cooldown, and in-flight concurrency limit.
+5. Create a unique reservation and increment counter or append ledger record.
+6. Commit before calling the verifier.
 
-Với cửa sổ trượt chính xác, ledger có thể lưu thời điểm của mỗi lượt đã giữ chỗ. Việc đếm ledger và thêm lượt mới phải cùng tuân thủ khóa ngân sách tài khoản; chỉ chạy `COUNT` rồi `INSERT` ở hai bước không được bảo vệ vẫn có thể vượt hạn mức.
+For exact sliding windows, a ledger can store timestamps of each reserved attempt. Counting the ledger and inserting a new attempt must share the account budget lock; running `COUNT` then `INSERT` without locking can still exceed the cap.
 
-Nếu dùng PostgreSQL, `SELECT ... FOR UPDATE` giữ khóa các hàng được chọn đến hết transaction và phối hợp với các transaction khác lấy khóa tương ứng. [PostgreSQL — Row-Level Locks](https://www.postgresql.org/docs/current/explicit-locking.html#LOCKING-ROWS).
+If using PostgreSQL, `SELECT ... FOR UPDATE` holds locks on selected rows until transaction end and coordinates with other transactions acquiring the same locks. [PostgreSQL — Row-Level Locks](https://www.postgresql.org/docs/current/explicit-locking.html#LOCKING-ROWS).
 
-Khóa hàng không có tác dụng nếu bản ghi ngân sách chưa tồn tại. Cần tạo trước hoặc tạo bằng ràng buộc duy nhất và xử lý xung đột, rồi mới lấy khóa. Mọi đường cập nhật phải thống nhất thứ tự khóa để giảm deadlock.
+Row locking has no effect if the budget row does not yet exist. Pre-create it or insert with a unique constraint and conflict handling before acquiring locks. All update paths must enforce a consistent lock ordering to reduce deadlocks.
 
-### 7.3. Giả mã Java cho luồng hai giai đoạn
+### 7.3. Java Pseudocode for the Two-Phase Flow
 
-Đây là giả mã về ranh giới xử lý; các thành phần phân quyền, transaction, lưu trữ và verifier cần được hiện thực riêng.
+This is pseudocode illustrating processing boundaries; authorization, transactions, storage, and verifier components must be implemented separately.
 
 ```java
 QuestionStepResponse submit(
@@ -276,8 +276,8 @@ QuestionStepResponse submit(
     inputPolicy.requireBoundedAndWellFormed(submission);
     sourceLimits.requireAllowed(context.sourceContext());
 
-    // Nội bộ reserve() kiểm tra lại ràng buộc context,
-    // mọi ngân sách bắt buộc, cooldown và trạng thái.
+    // Internally, reserve() re-checks context bindings,
+    // all required budgets, cooldown, and state.
     ReserveResult reserve = attemptService.reserve(
             context, submission.challengeId());
 
@@ -295,13 +295,13 @@ QuestionStepResponse submit(
                 attempt.normalizationVersion(),
                 submission.answers());
     } catch (VerifierUnavailableException ex) {
-        // Giữ lượt đã tiêu thụ; không thử miễn phí lần nữa.
+        // Keep the consumed attempt; do not grant a free retry.
         attemptService.markIndeterminate(attempt.reference());
         return responsePolicy.temporarilyUnavailable();
     }
 
-    // finish() chỉ nhận kết quả từ server, không nhận cờ
-    // "answersCorrect" do client gửi.
+    // finish() takes only server results, never client-sent
+    // "answersCorrect" flags.
     FinishResult finish = attemptService.finish(
             context, attempt.reference(), result);
 
@@ -309,186 +309,186 @@ QuestionStepResponse submit(
 }
 ```
 
-`reserve()` phải commit lượt trước khi trả `allowed=true`. Nếu nó ném lỗi vì không thể giữ ngân sách một cách đáng tin cậy, luồng không được đi tiếp đến verifier.
+`reserve()` must commit the attempt before returning `allowed=true`. If it throws because it cannot reliably reserve budget, execution must not proceed to the verifier.
 
-`finish()` cần kiểm tra lại:
+`finish()` needs to re-check:
 
-- Reservation còn ở trạng thái có thể kết thúc và đúng tài khoản, case, challenge.
-- Challenge chưa bị hủy, thay thế hoặc hết hạn theo chính sách.
-- Phiên bản câu hỏi và đáp án chưa bị thay đổi làm kết quả cũ mất hiệu lực.
-- Tiền điều kiện recovery và trạng thái an toàn tài khoản còn phù hợp.
-- Kết quả chưa được áp dụng từ lần gọi kết thúc trước đó.
+- Reservation is still in a finalizable state and matches the account, case, and challenge.
+- Challenge has not been canceled, superseded, or expired per policy.
+- Question and answer versions have not changed in a way that invalidates the stale result.
+- Recovery preconditions and account security state remain appropriate.
+- The result has not already been applied by a prior finish call.
 
-Khi đáp án sai, lưu kết quả thất bại, cập nhật cooldown và đóng hoặc tiếp tục challenge theo ngân sách. Khi đáp án đúng, chuyển bước sang `PROOF_PASSED` một lần và đánh dấu challenge đã dùng. Quyết định reset hoặc cấp grant recovery thuộc bước chính sách riêng.
+On wrong answers, save the failure outcome, update cooldown, and close or continue the challenge per budget. On right answers, transition the step to `PROOF_PASSED` once and mark the challenge used. Deciding to reset or issue a recovery grant belongs to a separate policy step.
 
-Không ném một exception khiến transaction ghi nhận thất bại bị rollback sau khi đã cần lưu kết quả sai. Lượt giữ chỗ vẫn phải tồn tại, và sự kiện kết quả phải được ghi theo ranh giới transaction đã thiết kế.
+Never throw an exception that rolls back failure recording after needing to persist a wrong outcome. The reserved attempt must persist, and the outcome event must be recorded within the designed transaction boundary.
 
-### 7.4. Một kho trạng thái có thẩm quyền
+### 7.4. An Authoritative State Store
 
-Có thể dùng database hoặc một hệ lưu trữ hỗ trợ primitive nguyên tử phù hợp. Những yêu cầu không thay đổi:
+A database or store supporting suitable atomic primitives can be used. Invariant requirements remain:
 
-- Kiểm tra điều kiện và giữ lượt là một thao tác có hiệu lực nguyên tử theo phạm vi cần bảo vệ.
-- Bộ đếm bảo mật không đọc từ replica có độ trễ.
-- Các instance và các kênh dùng cùng ngân sách có thẩm quyền.
-- Trạng thái không mất sau khi tiến trình ứng dụng khởi động lại.
-- Thời gian tồn tại của dữ liệu không ngắn hơn cửa sổ mà nó cần bảo vệ.
+- Condition checking and attempt reservation form an effective atomic operation across the protected scope.
+- Security counters never read from lagging replicas.
+- All instances and channels share the same authoritative budget.
+- State is not lost upon application process restarts.
+- Data retention is not shorter than the window it needs to protect.
 
-Với triển khai nhiều region, chỉ sao chép bộ đếm theo cơ chế nhất quán cuối cùng có thể cấp vượt ngân sách. Cần chọn mô hình như điều phối theo một region có thẩm quyền cho tài khoản, lưu trữ nhất quán mạnh hoặc cấp phát quota có giới hạn tổng được chứng minh.
+In multi-region deployments, replicating counters via eventual consistency can over-allocate budgets. Choose a model such as routing to an authoritative region per account, strongly consistent storage, or quota allocation with proven total bounds.
 
-Cache có thể từ chối sớm để giảm tải, nhưng quyết định cho phép verifier chạy vẫn phải đi qua cơ chế bảo đảm ngân sách đã chọn.
+Caches may reject early to shed load, but decisions allowing the verifier to run must still pass through the chosen budget-enforcement mechanism.
 
-## 8. Cooldown, hết hạn và khôi phục ngân sách
+## 8. Cooldown, Expiration, and Budget Recovery
 
-### 8.1. Backoff phải có trần và nguồn thời gian đáng tin cậy
+### 8.1. Backoff Must Have a Cap and Reliable Time Source
 
-Một công thức minh họa:
+An illustrative formula:
 
 ```text
 delay(f) = min(delay_max, delay_base × 2^(f - 1))
-next_allowed_at = thời điểm ghi nhận thất bại + delay(f)
+next_allowed_at = failure_recorded_at + delay(f)
 ```
 
-Trong đó `f` là số lần thất bại theo phạm vi mà chính sách định nghĩa, chẳng hạn chuỗi thất bại của bước câu hỏi trên tài khoản. Khi tính trong code cần giới hạn số mũ để tránh tràn số.
+Where `f` is the failure count in the policy-defined scope, such as the failure streak for the question step on the account. Cap the exponent in code to prevent integer overflow.
 
-Không dùng lệnh sleep giữ thread HTTP trong suốt cooldown. Lưu thời điểm được phép thử tiếp và trả phản hồi thích hợp; lần gửi sau được máy chủ kiểm tra lại.
+Never sleep HTTP threads during cooldown. Store the earliest allowed retry time and return an appropriate response; subsequent submissions are re-checked by the server.
 
-Request đến trong lúc chờ không cần kéo dài `next_allowed_at`. Nếu mỗi request bị chặn lại đẩy thời gian chờ ra xa hơn, người tấn công có thể duy trì việc chặn người dùng chỉ bằng lưu lượng nhỏ.
+Requests arriving during the wait period should not extend `next_allowed_at`. If every blocked request pushes the wait time farther out, an attacker can keep the user blocked with minimal traffic.
 
-### 8.2. Những sự kiện không được tạo ngân sách mới
+### 8.2. Events That Must Not Create a New Budget
 
-Trong thiết kế này, các thao tác sau không xóa ngân sách dùng chung của tài khoản:
+In this design, the following actions never clear the account's shared budget:
 
-- Refresh trang, đăng xuất hoặc đổi trình duyệt.
-- Đổi IP, thiết bị hoặc ngôn ngữ.
-- Tạo case mới, xin lại link hoặc tạo challenge mới.
-- Chọn bộ câu hỏi khác hay chuyển sang API của kênh khác.
-- Một câu trong bộ được trả lời đúng.
-- Challenge cũ hết hạn.
-- Một request trả lời đúng nhưng toàn bộ recovery chưa đạt yêu cầu.
-- Đổi phiên bản triển khai ứng dụng.
+- Refreshing the page, signing out, or switching browsers.
+- Changing IP, device, or language.
+- Creating a new case, requesting a new link, or creating a new challenge.
+- Choosing a different question set or switching to another channel's API.
+- Getting one question in the set right.
+- Expiration of an old challenge.
+- One request answering correctly when overall recovery still does not meet requirements.
+- Deploying a new application version.
 
-Ngân sách cửa sổ phục hồi khi các lượt cũ ra khỏi cửa sổ theo chính sách. Quyết định mở lại nhánh đã bị hạn chế lâu hơn cần điều kiện được định nghĩa rõ, ví dụ hoàn tất phương thức recovery khác có đủ mức bảo đảm hoặc một quy trình hỗ trợ đã kiểm soát.
+Window budgets recover when old attempts age out of the window per policy. Decisions to reopen a longer-restricted branch require clearly defined conditions, such as completing another recovery method with sufficient assurance or a controlled support process.
 
-Nếu người dùng xác thực thành công bằng phương tiện mạnh khác, hệ thống có thể chuyển sang đường recovery phù hợp và bỏ qua nhu cầu dùng câu hỏi. Không cần tự động xóa mọi dấu vết lạm dụng để thực hiện chuyển đường này.
+If the user successfully authenticates with another strong means, the system can switch to the appropriate recovery path and bypass the need for questions. It is unnecessary to automatically wipe all abuse records to perform that path switch.
 
-### 8.3. Giữ khả năng truy cập cho chủ tài khoản
+### 8.3. Preserving Access for the Account Owner
 
-OWASP cảnh báo không khóa tài khoản chỉ vì bị tấn công vào luồng quên mật khẩu, vì người biết username có thể lợi dụng điều đó để từ chối dịch vụ đối với nạn nhân. [OWASP — Forgot Password, Account Lockout](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html#account-lockout).
+OWASP warns against locking accounts solely due to attacks on the forgot-password flow, as anyone knowing a username could exploit that to deny service to the victim. [OWASP — Forgot Password, Account Lockout](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html#account-lockout).
 
-Trong thiết kế bài học, hết lượt câu hỏi dẫn đến hạn chế **bước câu hỏi bảo mật**. Nó không tự khóa đăng nhập bằng passkey còn hợp lệ, hủy mọi session hoặc vô hiệu hóa MFA đang dùng.
+In this lesson's design, exhausting question attempts restricts only **the security question step**. It does not automatically lock login via a valid passkey, revoke all sessions, or disable active MFA.
 
-Đường thay thế có thể là authenticator dự phòng, recovery code đã cấp trước hoặc quy trình xác minh phù hợp tài khoản. Chính sách cần xét mức bảo đảm và rủi ro; không đổi sang câu hỏi dễ hơn, xin thêm thông tin công khai hoặc cho helpdesk bỏ qua điều kiện chỉ vì người yêu cầu nói đang gấp.
+Alternative paths can be a backup authenticator, previously issued recovery codes, or an account-appropriate verification workflow. Policy must consider assurance and risk; do not switch to easier questions, ask for more public info, or let helpdesk bypass rules just because a caller claims urgency.
 
-CAPTCHA có thể giảm một phần tự động hóa nhưng không làm tăng ngân sách đáp án, không thay thế xác minh danh tính và không khắc phục câu trả lời đã bị biết.
+CAPTCHA may reduce some automation but does not enlarge answer budgets, does not replace identity verification, and does not fix answers that are already known.
 
-## 9. Xử lý retry, sự cố và dữ liệu hết hạn
+## 9. Handling Retries, Failures, and Expired Data
 
-### 9.1. Retry không được trở thành phép đoán miễn phí
+### 9.1. Retries Must Not Become Free Guesses
 
-Giả mã ở phần trước chưa triển khai idempotency cho request. Với mô hình đơn giản đó, một request gửi lại là một yêu cầu mới và có thể tiêu thụ thêm lượt nếu được phép kiểm tra. Client nên ngăn gửi trùng ngoài ý muốn, nhưng việc vô hiệu hóa nút bấm không phải kiểm soát bảo mật.
+The earlier pseudocode did not implement request idempotency. In that simple model, a resent request is a new request and can consume another attempt if allowed to verify. Clients should prevent accidental double-submits, though disabling a button is not a security control.
 
-Nếu sản phẩm hỗ trợ idempotency:
+If the product supports idempotency:
 
-- Khóa idempotency phải gắn với tài khoản, case, challenge và ngữ cảnh được cấp quyền.
-- Request đầu tiên tạo một thao tác; những lần gửi lại chỉ nhận trạng thái hoặc kết quả của thao tác đó.
-- Không dùng lại ID cũ để đánh giá một bộ câu trả lời mới.
-- Không chạy lại verifier chỉ vì response trước bị mất.
-- Kết quả được trả lại phải tiếp tục tuân thủ kiểm tra quyền và thời hạn của luồng recovery.
+- Idempotency keys must be bound to account, case, challenge, and authorized context.
+- The first request creates one operation; retries only retrieve the status or result of that operation.
+- Never reuse an old ID to evaluate a new answer set.
+- Never re-run the verifier merely because the prior response was lost.
+- Returned results must continue respecting recovery flow authorization and expiration checks.
 
-Để nhận biết nội dung đã thay đổi, hệ thống có thể dùng fingerprint HMAC trên biểu diễn request chuẩn hóa, với khóa riêng được bảo vệ, chỉ lưu trong trạng thái idempotency ngắn hạn. Fingerprint này không được ghi vào audit hoặc dùng làm dữ liệu phân tích câu trả lời. Không dùng hash không khóa của câu trả lời ít khả năng làm fingerprint vì có thể bị dò ngược.
+To detect altered payloads, the system can use an HMAC fingerprint over a canonicalized request representation, with a protected dedicated key, stored only in short-lived idempotency state. This fingerprint must not be written to audits or used as answer analytics data. Never use an unkeyed hash of low-entropy answers as a fingerprint because it can be reversed.
 
-Một lựa chọn khác là không hỗ trợ gửi lại payload cho thao tác cũ và chỉ cho phép client truy vấn trạng thái bằng tham chiếu thao tác. Khi cần gửi bộ đáp án mới, phải tạo thao tác mới và đi qua giữ chỗ.
+Another option is disallowing payload resends for old operations and letting clients only poll status by operation reference. To submit a new answer set, a new operation must be created and go through reservation.
 
-### 9.2. Tiến trình chết sau khi giữ chỗ
+### 9.2. Process Crash After Reservation
 
-Nếu server chết sau reservation, không thể chắc chắn verifier chưa chạy chỉ vì chưa có kết quả lưu. Quy tắc thận trọng của ví dụ là giữ nguyên lượt đã tiêu thụ và chuyển reservation sang `INDETERMINATE` sau thời hạn xử lý.
+If a server crashes after reservation, it is impossible to be certain the verifier did not run simply because no result was saved. The conservative rule in the example keeps the consumed attempt and transitions the reservation to `INDETERMINATE` after a processing timeout.
 
-Tác vụ dọn dẹp cần:
+Cleanup tasks must:
 
-1. Chỉ xử lý reservation thực sự quá hạn.
-2. Chuyển trạng thái bằng cập nhật có điều kiện, không ghi đè kết quả vừa hoàn tất.
-3. Gỡ dấu lượt đang chạy chỉ khi tham chiếu vẫn trỏ đúng reservation đó.
-4. Không giảm số lượt đã dùng trong cửa sổ.
-5. Ngăn worker cũ đến muộn áp dụng kết quả sau khi reservation đã bị kết thúc hoặc thay thế.
+1. Process only reservations that are genuinely past timeout.
+2. Transition state via conditional updates without overwriting just-completed results.
+3. Clear the in-flight marker only when the reference still points to that exact reservation.
+4. Never decrement used attempts in the window.
+5. Prevent late-arriving old workers from applying results after the reservation was finalized or superseded.
 
-Có thể dùng version hoặc fencing token để từ chối kết quả đến muộn. Giới hạn “một lượt đang chạy” ở đây là một lượt còn quyền tạo kết quả có hiệu lực; nếu worker cũ vẫn chiếm CPU sau timeout thì cần thêm cơ chế quản lý tác vụ và giới hạn tài nguyên.
+Versions or fencing tokens can reject late results. The "one in-flight attempt" limit here means one attempt still authorized to produce a valid outcome; if old workers still consume CPU after timeout, task management and resource limits are also needed.
 
-Tự động hoàn lại mọi lượt khi timeout có thể tạo đường đoán không tốn ngân sách. Nếu sự cố hệ thống làm người dùng hợp lệ mất lượt, hướng xử lý là một phương thức recovery khác hoặc quy trình hỗ trợ có kiểm soát.
+Automatically refunding every attempt on timeout can create zero-cost guessing paths. If a system outage causes a legitimate user to lose an attempt, the remedy is another recovery method or a controlled support process.
 
-### 9.3. Thời hạn bộ đếm phải bao phủ cửa sổ bảo vệ
+### 9.3. Counter Retention Must Cover the Protection Window
 
-Challenge có hạn 10 phút nhưng ngân sách tài khoản xét 24 giờ thì không được xóa lịch sử tài khoản theo TTL của challenge.
+If a challenge expires in 10 minutes but the account budget evaluates 24 hours, account history must not be purged on the challenge's TTL.
 
-Cần phân biệt:
+Distinguish among:
 
-- **Dữ liệu thực thi hạn mức:** tồn tại đủ lâu để tính cửa sổ và xử lý tác vụ đang dở.
-- **Dữ liệu idempotency:** tồn tại theo thời gian retry được hỗ trợ và yêu cầu bảo mật liên quan.
-- **Nhật ký audit:** có thời hạn riêng theo nhu cầu điều tra và chính sách tổ chức.
+- **Limit-enforcement data:** persists long enough to compute windows and settle in-flight tasks.
+- **Idempotency data:** persists for the supported retry period and related security needs.
+- **Audit logs:** have separate retention per investigation needs and organizational policy.
 
-Việc đổi khóa HMAC, đổi schema hoặc chuyển nơi lưu trữ cũng không được âm thầm tạo bộ đếm mới cho cùng tài khoản. Nếu dữ liệu thực thi bị mất, hệ thống phải nhận biết trạng thái chưa đáng tin cậy thay vì coi số lượt đã dùng là 0.
+Rotating HMAC keys, changing schemas, or migrating storage must not silently create fresh counters for the same account. If enforcement data is lost, the system must recognize an untrusted state rather than assuming used attempts equal 0.
 
-### 9.4. Khi kho hạn mức không khả dụng
+### 9.4. When the Quota Store Is Unavailable
 
-Không thể xác nhận ngân sách thì không tiếp tục kiểm tra đáp án. Trả lỗi tạm thời hoặc chuyển sang phương thức phù hợp khác theo chính sách, đồng thời tạo tín hiệu vận hành.
+If the budget cannot be confirmed, do not proceed to check answers. Return a temporary error or switch to another policy-appropriate method, while emitting operational alerts.
 
-Điều này chỉ dừng phần kiểm tra phụ thuộc vào bộ đếm đang lỗi. Nó không yêu cầu khóa toàn bộ tài khoản hay vô hiệu hóa các authenticator còn hoạt động.
+This halts only checks depending on the failing counter. It does not require locking the whole account or disabling working authenticators.
 
-Lưu bộ đếm riêng trong từng instance làm phương án dự phòng có thể nhân ngân sách theo số instance. Nếu cần cơ chế dự phòng, phải thiết kế được giới hạn tổng của nó trước khi đưa vào sử dụng.
+Keeping per-instance local counters as fallback can multiply budgets by instance count. If a fallback mechanism is required, its aggregate total bound must be designed before deployment.
 
-## 10. Phản hồi cho người dùng và chống tiết lộ
+## 10. User Feedback and Anti-Disclosure
 
-OWASP lưu ý thông báo, mã HTTP và thời gian xử lý có thể tạo khác biệt giúp suy ra trạng thái tài khoản. Thông báo chung ở giao diện chưa đủ nếu API vẫn trả chi tiết hoặc hành vi có thể phân biệt được. [OWASP — Authentication and Error Messages](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html#authentication-and-error-messages).
+OWASP notes that messages, HTTP status codes, and processing times can create differences revealing account state. Generic UI messages alone are insufficient if APIs still return distinguishable details or behaviors. [OWASP — Authentication and Error Messages](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html#authentication-and-error-messages).
 
-Thiết kế phản hồi nên phân biệt hai ngữ cảnh:
+Response design should distinguish two contexts:
 
-| Ngữ cảnh | Thông tin phù hợp |
+| Context | Appropriate information |
 | --- | --- |
-| Người chỉ nhập username hoặc email ở đầu luồng | Phản hồi thống nhất, không xác nhận có tài khoản hay đã cạn lượt câu hỏi |
-| Người đang có challenge recovery hợp lệ | Có thể được hướng dẫn chờ, biết challenge đã hết hạn hoặc chuyển phương thức, theo chính sách |
-| Hệ thống audit nội bộ được cấp quyền | Mã lý do chính xác, lớp hạn mức đã chặn và định danh liên kết |
-| Công cụ hỗ trợ | Phần trạng thái cần cho hỗ trợ; không xem câu trả lời hoặc tự bỏ qua ngân sách |
+| Caller entering only username or email at flow start | Uniform response, confirming neither account existence nor exhausted question attempts |
+| Caller holding a valid authorized recovery challenge | May be instructed to wait, informed the challenge expired, or guided to switch methods per policy |
+| Authorized internal audit system | Exact reason code, blocking limit layer, and linked identifiers |
+| Support tools | Portion of state needed for support; never view answers or arbitrarily bypass budgets |
 
-Ví dụ phản hồi trong ngữ cảnh challenge đã được cấp quyền:
+Example response in an authorized challenge context:
 
 ```json
 {
   "status": "WAIT_REQUIRED",
-  "message": "Bạn có thể thử lại sau hoặc chọn phương thức khôi phục khác.",
+  "message": "You can try again later or choose another recovery method.",
   "retryAfterSeconds": 20
 }
 ```
 
-`retryAfterSeconds` chỉ hỗ trợ trải nghiệm. Dù client sửa thành 0 hoặc bỏ countdown, server vẫn đối chiếu `next_allowed_at`. Nếu ngân sách đã hết hoặc challenge sắp hết hạn trước lần thử tiếp, phản hồi cần hướng dẫn theo trạng thái đó, không hứa rằng chờ xong chắc chắn có lượt.
+`retryAfterSeconds` is strictly for UX. Even if the client edits it to 0 or skips the countdown, the server still checks `next_allowed_at`. If the budget is exhausted or the challenge will expire before the next attempt, responses should guide accordingly rather than promising an attempt will be available after waiting.
 
-Có thể dùng HTTP 429 cho tình huống bị giới hạn theo hợp đồng API. Việc lựa chọn mã và header cần giữ nhất quán với yêu cầu chống tiết lộ của từng endpoint.
+HTTP 429 can be used for rate-limited situations per API contract. Status codes and headers must stay consistent with each endpoint's anti-disclosure requirements.
 
-Một độ trễ ngẫu nhiên đơn lẻ không bảo đảm chống phân tích thời gian khi người tấn công có nhiều mẫu. Cần đánh giá các nhánh xử lý có thể quan sát được, tránh thoát sớm làm lộ kết quả từng câu và hạn chế số mẫu mà nguồn tấn công thu thập được.
+A single random delay does not guarantee timing-analysis resistance when attackers collect many samples. Evaluate observable execution branches, avoid early exits leaking per-question outcomes, and limit how many samples an attacking source can collect.
 
-Không làm người dùng mất lượt vì lỗi nhập có thể phát hiện trước khi gửi: hướng dẫn định dạng, giới hạn độ dài hợp lý và cảnh báo trường bắt buộc. Những hỗ trợ này không được tiết lộ câu trả lời đã lưu.
+Do not make users burn attempts on client-detectable input errors: provide format guidance, reasonable length limits, and required-field warnings. Such aids must never disclose stored answers.
 
-## 11. Những đường vượt hạn mức cần chủ động đóng
+## 11. Bypass Paths to Proactively Close
 
-| Đường vượt | Nguyên nhân | Kiểm soát phù hợp |
+| Bypass path | Root cause | Appropriate control |
 | --- | --- | --- |
-| Tạo case mới sau ba lần sai | Chỉ đếm theo case | Ngân sách tài khoản dùng chung |
-| Chuyển từ web sang mobile hoặc helpdesk | Mỗi kênh có bộ đếm riêng | Dùng cùng dịch vụ hạn mức hoặc cơ chế tương đương có giới hạn tổng |
-| Đổi IP liên tục | Chỉ đếm theo nguồn | Kết hợp ngân sách tài khoản và nguồn |
-| Tự đặt header IP | Tin header do người gọi cung cấp | Chỉ lấy thông tin nguồn từ chuỗi proxy được cấu hình đáng tin cậy |
-| Gửi nhiều request đồng thời | Kiểm tra đáp án trước khi giữ lượt | Reservation nguyên tử và kiểm soát đồng thời |
-| Đổi question ID trong payload | Server tin bộ câu hỏi của client | Bộ câu hỏi cố định trong challenge phía máy chủ |
-| Dùng cùng idempotency key với đáp án mới | Chỉ khử trùng lặp theo ID | Ràng buộc thao tác với nội dung hoặc cấm đánh giá lại payload |
-| Chờ restart hoặc xóa cache | Bộ đếm không bền vững | Kho trạng thái có thẩm quyền và chính sách khi mất trạng thái |
-| Khai thác ranh giới thời gian | Fixed window không khớp cam kết | Chọn thuật toán đúng ngữ nghĩa cửa sổ |
-| Chủ động gây timeout | Tự hoàn lượt khi không rõ kết quả | Giữ lượt đã reserve, kiểm soát tác vụ đến muộn |
-| Xin nhân viên “thử giúp” | Công cụ hỗ trợ nằm ngoài ngân sách | Không cho kiểm tra vô hạn; ưu tiên đường xác minh thay thế phù hợp |
+| Creating a new case after three failures | Counting only per case | Shared account budget |
+| Switching from web to mobile or helpdesk | Each channel has separate counters | Use unified limit service or equivalent mechanism with total bound |
+| Rotating IPs continuously | Counting only per source | Combine account and source budgets |
+| Spoofing IP headers | Trusting caller-supplied headers | Take source info only from configured trusted proxy chains |
+| Sending parallel concurrent requests | Checking answers before reserving slot | Atomic reservation and concurrency controls |
+| Swapping question IDs in payload | Server trusting client question set | Fixed question set in server-side challenge |
+| Reusing same idempotency key with new answers | Deduplicating only by ID | Bind operation to content or forbid re-evaluating payloads |
+| Waiting for restart or cache flush | Non-durable counters | Authoritative state store and state-loss policy |
+| Exploiting window boundaries | Fixed window misaligned with promise | Choose algorithm matching window semantics |
+| Intentionally causing timeouts | Auto-refunding on unknown outcomes | Keep reserved attempt, control late tasks |
+| Asking staff to "try for me" | Support tools outside budget | No unlimited checking; prioritize appropriate alternative verification paths |
 
-Số lượng khóa trong hệ thống hạn mức cũng là tài nguyên. Nếu mọi username không tồn tại đều tạo một bản ghi dài hạn, người tấn công có thể làm tăng dữ liệu vô hạn. Cần kiểm soát đầu vào công khai và cardinality, đồng thời chỉ tạo trạng thái tài khoản khi server đã xác định đối tượng và quyền tham gia luồng phù hợp.
+Key cardinality in the rate-limiting store is also a resource. If every nonexistent username creates a long-lived record, attackers can grow data unboundedly. Control public inputs and cardinality, creating account state only once the server has identified a valid target and eligible flow.
 
-## 12. Audit và chỉ số vận hành
+## 12. Audit and Operational Metrics
 
-### 12.1. Ghi đủ để chứng minh giới hạn đang có hiệu lực
+### 12.1. Recording Enough to Prove Limits Are Enforced
 
-Một sự kiện reservation hoặc kết thúc có thể gồm:
+A reservation or finalization event can include:
 
 ```json
 {
@@ -508,74 +508,74 @@ Một sự kiện reservation hoặc kết thúc có thể gồm:
 }
 ```
 
-Các giá trị trên là dữ liệu giả. `account_ref` nên là tham chiếu nội bộ có kiểm soát; không cần dùng email làm khóa tương quan trong log.
+The values above are synthetic. `account_ref` should be a controlled internal reference; there is no need to use email as a correlation key in logs.
 
-Không ghi câu trả lời, request body đầy đủ, giá trị hash của đáp án, fingerprint đáp án, recovery token hoặc nội dung gợi ý. Kết quả chi tiết từng câu nếu không cần cho nghiệp vụ cũng không nên được tạo hoặc lưu.
+Never log answers, full request bodies, answer hashes, answer fingerprints, recovery tokens, or hint content. Detailed per-question outcomes, if unnecessary for business logic, should also neither be generated nor stored.
 
-Phân biệt sự kiện **đã giữ lượt**, **đã kiểm tra**, **đã kết thúc** và **bị chặn trước kiểm tra**. Không tính mọi HTTP 429 thành một lần đoán đáp án thực tế.
+Distinguish **reserved**, **verified**, **finished**, and **blocked before verification** events. Do not count every HTTP 429 as an actual answer guess.
 
-### 12.2. Theo dõi cả an toàn và khả năng sử dụng
+### 12.2. Monitoring Both Security and Usability
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| Lượt verifier chạy không có reservation hợp lệ | Dấu hiệu đường vượt kiểm soát; mục tiêu là không có |
-| Số bộ đáp án được đánh giá trên cùng tài khoản trong cửa sổ | Đối chiếu trực tiếp với chính sách |
-| Reservation không có kết quả | Tìm lỗi tác vụ, timeout hoặc khả năng bị khai thác |
-| Tỷ lệ bị giới hạn theo tài khoản và theo nguồn | Phân biệt tấn công tập trung với nguồn dùng chung bị ảnh hưởng |
-| Case mới tạo sau khi challenge cạn lượt | Phát hiện nỗ lực làm mới ngân sách |
-| Tỷ lệ người dùng chuyển được sang phương thức khác | Đánh giá khả năng tiếp tục recovery |
-| Thời gian người dùng hợp lệ bị chặn ở nhánh câu hỏi | Nhận biết tác động của cooldown và sự cố |
-| Tỷ lệ recovery còn phụ thuộc vào câu hỏi | Theo dõi tiến trình loại bỏ cơ chế cũ |
+| Verifier executions without valid reservation | Sign of a control bypass; target is zero |
+| Answer sets evaluated per account in window | Direct check against policy |
+| Reservations without outcomes | Detect task failures, timeouts, or potential exploitation |
+| Throttled rate per account vs. per source | Distinguish focused attack from impacted shared source |
+| New cases created after challenge exhaustion | Detect budget-refresh attempts |
+| Rate of users successfully switching methods | Evaluate ability to continue recovery |
+| Duration legitimate users are blocked on question step | Identify impact of cooldowns and outages |
+| Share of recoveries still depending on questions | Track progress retiring legacy mechanism |
 
-Cảnh báo cần đưa đến một hành động cụ thể: kiểm tra nguồn tấn công, kiểm tra lỗi reservation, hỗ trợ chuyển phương thức hoặc sửa cấu hình. Không tự gửi một email sau mỗi lần sai vì có thể tạo kênh quấy rối hộp thư nạn nhân. Thông báo hoạt động bất thường cần có giới hạn tần suất và chính sách riêng.
+Alerts should lead to concrete action: inspect attack sources, investigate reservation errors, assist method switching, or fix configuration. Do not automatically send an email after every wrong attempt, as that can create a harassment vector against the victim's inbox. Abnormal activity notifications need their own frequency limits and policy.
 
-## 13. Tình huống minh họa
+## 13. Illustrative Walkthrough
 
-Một người yêu cầu đã qua tiền điều kiện truy cập challenge. Tài khoản dùng chính sách ở phần 5; các lượt thử dưới đây đều trong cùng cửa sổ 30 phút.
+A requester passed the challenge access precondition. The account uses the policy from Section 5; all attempts below occur within the same 30-minute window.
 
-| Thời điểm | Hành động | Kết quả |
+| Timestamp | Action | Result |
 | --- | --- | --- |
-| 09:00:00 | Gửi bộ đáp án sai thứ nhất ở challenge A | Dùng một lượt; chờ đến 09:00:05 |
-| 09:00:05 | Gửi bộ đáp án sai thứ hai | Dùng lượt thứ hai; chờ đến 09:00:15 |
-| 09:00:15 | Gửi bộ đáp án sai thứ ba | Challenge A hết lượt; cooldown tài khoản đến 09:00:35 |
-| 09:00:16 | Tạo challenge B rồi gửi ngay | Không kiểm tra vì cooldown; ngân sách tài khoản vẫn đã dùng ba lượt |
-| 09:00:35 | Gửi bộ đáp án sai ở B | Dùng lượt thứ tư của tài khoản; backoff tiếp theo là 40 giây |
-| 09:01:15 | Gửi bộ đáp án sai khác ở B | Dùng lượt thứ năm; hết ngân sách cửa sổ 30 phút |
-| 09:01:16 | Đổi IP và gửi hai mươi request song song | Không có lượt kiểm tra mới |
-| Sau đó | Chọn phương thức recovery khác | Đánh giá theo chính sách của phương thức đó, không xóa lịch sử câu hỏi |
+| 09:00:00 | Submit 1st wrong answer set on challenge A | Consumes 1st attempt; wait until 09:00:05 |
+| 09:00:05 | Submit 2nd wrong answer set | Consumes 2nd attempt; wait until 09:00:15 |
+| 09:00:15 | Submit 3rd wrong answer set | Challenge A exhausted; account cooldown until 09:00:35 |
+| 09:00:16 | Create challenge B and submit immediately | Not checked due to cooldown; account budget still has 3 used |
+| 09:00:35 | Submit wrong answer set on B | Consumes 4th account attempt; next backoff is 40 seconds |
+| 09:01:15 | Submit another wrong answer set on B | Consumes 5th attempt; 30-minute window budget exhausted |
+| 09:01:16 | Rotate IP and send twenty parallel requests | Zero new verification attempts |
+| Afterward | Choose another recovery method | Evaluated under that method's policy, without clearing question history |
 
-Vì giới hạn tài khoản đã đạt, challenge B không sử dụng được lượt cục bộ cuối cùng trong cửa sổ đó. Sau khi thời gian trôi qua, khả năng thử lại còn phụ thuộc đồng thời vào ngân sách cửa sổ dài, hạn challenge, cooldown và trạng thái case.
+Because the account limit was reached, challenge B could not spend its last local attempt within that window. As time passes, retry eligibility depends simultaneously on the long-window budget, challenge expiry, cooldown, and case state.
 
-Nếu các request ở dòng gửi song song làm verifier chạy thêm, lỗi nằm ở cơ chế bảo đảm ngân sách, dù giao diện vẫn hiển thị “đã hết lượt”.
+If the requests in the parallel burst caused the verifier to execute again, the bug lies in budget enforcement, even if the UI still displays "attempts exhausted."
 
-## 14. Các tình huống cần kiểm chứng khi triển khai
+## 14. Verification Scenarios During Implementation
 
-Bảng sau là tiêu chí kiểm chứng cho người triển khai, không phải báo cáo rằng hệ thống cụ thể đã chạy các phép thử này.
+The following table lists verification criteria for implementers, not a report that a specific system has run these tests.
 
-| Tình huống | Điều kiện đạt |
+| Scenario | Passing condition |
 | --- | --- |
-| Còn một lượt nhưng gửi nhiều request từ nhiều instance | Không có quá một ứng viên mới được chấp nhận kiểm tra |
-| Tạo case hoặc challenge mới | Không xóa lượt tài khoản còn trong cửa sổ |
-| Chuyển kênh hoặc đổi IP | Ngân sách tài khoản vẫn giữ nguyên |
-| Gửi request trong cooldown | Verifier không chạy; cooldown không bị kéo dài chỉ bởi request bị chặn |
-| Sửa countdown ở client | Quyết định phía server không thay đổi |
-| Kiểm tra sát ranh giới hai cửa sổ | Số lượt đúng ngữ nghĩa thuật toán đã công bố |
-| Server chết sau reservation | Lượt vẫn tồn tại; không tự hoàn; tác vụ đến muộn không áp dụng được kết quả cũ |
-| Kho hạn mức không khả dụng | Không kiểm tra đáp án theo đường không có bảo đảm |
-| Retry cùng thao tác | Không đánh giá bộ đáp án mới bằng quyền của thao tác cũ |
-| Một câu đúng và một câu sai | Không trả kết quả riêng từng câu |
-| Challenge hết hạn trong lúc verifier chạy | Không áp dụng kết quả ngoài thời hạn theo chính sách |
-| Câu trả lời được cập nhật trong luồng khác | Kết quả theo phiên bản cũ không được tự chấp nhận |
-| Có tấn công vào nhánh câu hỏi | Đường đăng nhập hợp lệ và phương thức recovery khác không tự bị khóa theo |
-| Restart, scale-out hoặc chuyển region | Không tạo thêm ngân sách ngoài giới hạn đã thiết kế |
-| Kiểm tra log, trace và công cụ hỗ trợ | Không có đáp án, hash đáp án hoặc token khôi phục bị ghi lộ |
+| One attempt left, multiple requests sent across instances | No more than one new candidate is accepted for verification |
+| Creating new case or challenge | Does not clear remaining account attempts in window |
+| Switching channels or rotating IPs | Account budget remains intact |
+| Sending requests during cooldown | Verifier does not run; cooldown is not extended solely by blocked requests |
+| Modifying client-side countdown | Server-side decision remains unchanged |
+| Testing near two-window boundary | Attempt counts match published algorithm semantics |
+| Server crashes after reservation | Attempt persists; not auto-refunded; late task cannot apply stale result |
+| Quota store unavailable | Does not verify answers via an unguarded path |
+| Retrying same operation | Does not evaluate a new answer set under the old operation's authority |
+| One question right and one question wrong | Does not return per-question individual results |
+| Challenge expires while verifier runs | Does not apply out-of-window result per policy |
+| Answers updated in another flow | Stale-version result is not accepted automatically |
+| Attack targets question branch | Valid login paths and other recovery methods are not automatically locked |
+| Restart, scale-out, or region failover | Does not create extra budget beyond designed limits |
+| Inspecting logs, traces, and support tools | No answers, answer hashes, or recovery tokens are logged |
 
-Điều kiện quan trọng nhất là có thể chứng minh số phép kiểm tra thực tế được giới hạn trên toàn bộ hệ thống. Khi chuyển khỏi câu hỏi bảo mật, cần vô hiệu hóa cả endpoint cũ và đường xử lý hỗ trợ, tránh để cơ chế đã bị loại bỏ khỏi giao diện vẫn tồn tại ở backend.
+The most important condition is being able to prove that actual verification executions are bounded system-wide. When migrating away from security questions, disable both legacy endpoints and support handling paths to avoid leaving a UI-removed mechanism active in the backend.
 
-## 15. Tài liệu đối chiếu
+## 15. Reference Documents
 
-- [OWASP — Choosing and Using Security Questions](https://cheatsheetseries.owasp.org/cheatsheets/Choosing_and_Using_Security_Questions_Cheat_Sheet.html): bối cảnh hệ thống cũ và giới hạn nền tảng của câu hỏi bảo mật.
-- [OWASP — Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html): chống tự động hóa và tránh tiết lộ qua phản hồi.
-- [OWASP — Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html): phòng chống lạm dụng luồng recovery và nguy cơ khóa tài khoản nạn nhân.
-- [NIST SP 800-63B-4 — Authenticator and Verifier Requirements](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/): phạm vi yêu cầu throttling đối với các authenticator.
-- [PostgreSQL — Explicit Locking](https://www.postgresql.org/docs/current/explicit-locking.html): hành vi khóa hàng khi xây dựng transaction giữ chỗ.
+- [OWASP — Choosing and Using Security Questions](https://cheatsheetseries.owasp.org/cheatsheets/Choosing_and_Using_Security_Questions_Cheat_Sheet.html): legacy system context and fundamental limits of security questions.
+- [OWASP — Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html): automation resistance and avoiding response-based disclosure.
+- [OWASP — Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html): preventing recovery flow abuse and victim account lockout risk.
+- [NIST SP 800-63B-4 — Authenticator and Verifier Requirements](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/): scope of throttling requirements for authenticators.
+- [PostgreSQL — Explicit Locking](https://www.postgresql.org/docs/current/explicit-locking.html): row-locking behavior when building reservation transactions.

@@ -1,141 +1,141 @@
-# Rule-based classification: Phân loại dữ liệu tự động dựa trên luật
+# Rule-based classification: Automated data classification based on rules
 
-Trong hệ thống có hàng trăm API, bảng dữ liệu, tài liệu và luồng sự kiện, việc yêu cầu từng nhân viên gắn nhãn bằng tay cho mọi trường dữ liệu khó có thể theo kịp tốc độ thay đổi. Một cách tiếp cận là định nghĩa những **luật có điều kiện rõ ràng** để hệ thống tự phát hiện dấu hiệu nhạy cảm, đề xuất hoặc gắn nhãn, rồi chuyển nhãn đó thành chính sách bảo vệ thích hợp. Cách tiếp cận này gọi là **rule-based classification** — phân loại dựa trên luật.
+In systems with hundreds of APIs, data tables, documents, and event streams, requiring staff to manually label every data field can hardly keep pace with the rate of change. One approach is to define **explicit conditional rules** so the system automatically detects sensitivity signals, proposes or assigns labels, and then translates those labels into appropriate protection policies. This approach is called **rule-based classification**.
 
-Chẳng hạn, một trường khai báo là `password_hash`, cột `customer_email`, bản export từ kho khách hàng và một cấu hình chứa private key không có cùng mức nhạy cảm. Rule engine có thể nhận biết dựa trên **loại dữ liệu, schema, nguồn, mẫu nội dung, metadata và ngữ cảnh**. Nhưng một chuỗi trông giống email chưa chắc là dữ liệu cá nhân thật, còn một bản ghi không khớp mẫu nào vẫn có thể chứa bí mật. Vì vậy, luật là công cụ hỗ trợ quyết định **có thể giải thích và kiểm thử**, không phải bằng chứng rằng mọi dữ liệu đã được phân loại đúng.
+For example, a field declared as `password_hash`, a `customer_email` column, an export from a customer warehouse, and a configuration containing a private key do not share the same sensitivity level. A rule engine can recognize them based on **data type, schema, source, content pattern, metadata, and context**. However, a string that looks like an email is not necessarily real personal data, while a record matching no pattern may still contain a secret. Therefore, rules are **explainable and testable** decision-support tools, not proof that all data has been classified accurately.
 
-Bài học thuộc chương **Phân loại tự động** của module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**. Module tập trung thiết kế chính sách phân loại và tối thiểu hóa dữ liệu từ kiểm kê, gắn nhãn nhạy cảm đến xác định mục đích sử dụng và phạm vi chia sẻ; người học áp dụng masking, giới hạn thu thập, retention, xóa dữ liệu và bảo vệ log, bản sao, dữ liệu kiểm thử trong toàn bộ vòng đời.
+This lesson belongs to the **Automated Classification** chapter of the **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION** module. The module focuses on designing classification and data minimization policies from inventory and sensitivity labeling to defining processing purposes and sharing scopes; learners apply masking, collection limitation, retention, data deletion, and protection of logs, copies, and test data throughout the entire lifecycle.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt **rule-based classification** với phân loại thủ công, phân loại dựa trên ML, phát hiện dữ liệu nhạy cảm và thực thi DLP.
-- Xây dựng luật từ schema, tên trường, loại nội dung, pattern, dictionary, nguồn và metadata đáng tin.
-- Thiết kế ưu tiên, xử lý nhiều luật khớp, nhãn nhiều chiều, ngoại lệ và kết quả chưa xác định.
-- Tổ chức một pipeline có version, evidence, owner, audit và cơ chế rà soát thủ công.
-- Đưa nhãn vào kiểm soát truy cập, masking, export, retention, log, backup và dữ liệu test.
-- Kiểm thử false positive/false negative, hiệu năng, schema drift và hành vi an toàn khi thiếu thông tin.
+- Distinguish **rule-based classification** from manual classification, ML-based classification, sensitive data detection, and DLP enforcement.
+- Build rules from schemas, field names, content types, patterns, dictionaries, sources, and trusted metadata.
+- Design precedence, multi-rule match handling, multi-dimensional labels, exceptions, and indeterminate outcomes.
+- Organize a pipeline with versioning, evidence, ownership, auditing, and manual review mechanisms.
+- Feed labels into access control, masking, export, retention, logging, backup, and test data.
+- Test false positives/false negatives, performance, schema drift, and safe behavior when information is missing.
 
-## 1. Rule-based classification là gì?
+## 1. What is rule-based classification?
 
-**Rule-based classification** là phương pháp dùng tập luật được định nghĩa trước để gán một hoặc nhiều thuộc tính phân loại cho dữ liệu. Mỗi luật quy định điều kiện, phạm vi áp dụng và kết quả dự kiến.
+**Rule-based classification** is a method that uses a predefined set of rules to assign one or more classification attributes to data. Each rule specifies conditions, an applicable scope, and expected outcomes.
 
-Dạng khái quát:
+General form:
 
 ```text
-IF (điều kiện về field, nội dung, nguồn, metadata hoặc ngữ cảnh)
-THEN (đề xuất/gắn category, classification level hoặc handling requirement)
-WITH (rule_id, phiên bản, lý do, phạm vi và trạng thái xác minh)
+IF (conditions on field, content, source, metadata, or context)
+THEN (propose/assign category, classification level, or handling requirement)
+WITH (rule_id, version, rationale, scope, and verification state)
 ```
 
-Ví dụ:
+Examples:
 
-- Nếu schema xác nhận field `credential_private_key` chứa vật liệu khóa, đặt category `CRYPTOGRAPHIC_SECRET` và đề xuất mức bảo vệ cao.
-- Nếu một file từ luồng `customer_support_attachment` chứa dấu hiệu thông tin liên hệ, đề xuất category `PERSONAL_CONTACT` và chuyển kiểm tra khi độ tin cậy chưa đủ.
-- Nếu một dataset là bản export nguyên vẹn từ asset đã được duyệt nhãn `RESTRICTED`, kế thừa mức bảo vệ phù hợp cùng lineage; **không hạ nhãn chỉ do đổi định dạng**.
-- Nếu mục đích tạo báo cáo chỉ cần `order_count`, luật có thể phát hiện `customer_email` là trường **không được phép đi vào luồng đó**; kết luận này cần dựa trên mapping mục đích đã được phê duyệt, không chỉ vào tên trường.
+- If the schema confirms the `credential_private_key` field contains key material, assign the `CRYPTOGRAPHIC_SECRET` category and propose a high protection level.
+- If a file from the `customer_support_attachment` stream contains signs of contact information, propose the `PERSONAL_CONTACT` category and route for review when confidence is insufficient.
+- If a dataset is an exact export from an asset approved with a `RESTRICTED` label, inherit the appropriate protection level along with lineage; **do not downgrade the label merely because the format changed**.
+- If a reporting purpose only requires `order_count`, a rule can detect that `customer_email` is a field **not permitted to enter that pipeline**; this conclusion must rely on an approved purpose mapping, not just the field name.
 
-Ở đây **phân loại dữ liệu** là xác định tính chất và mức bảo vệ. Việc chặn export, masking hoặc xóa là **bước thực thi chính sách khác** dùng kết quả phân loại làm đầu vào.
+Here, **data classification** determines the nature and protection level. Blocking exports, masking, or deletion is a **separate policy enforcement step** that takes the classification result as input.
 
-### 1.1. So sánh các cách phân loại
+### 1.1. Comparing classification approaches
 
-| Cách tiếp cận | Dựa vào | Điểm mạnh | Giới hạn chính |
+| Approach | Relies on | Strengths | Key limitations |
 |---|---|---|---|
-| **Thủ công** | Đánh giá của người có trách nhiệm | Hiểu ngữ cảnh và tác động nghiệp vụ | Khó mở rộng, dễ không nhất quán |
-| **Rule-based** | Điều kiện tường minh, metadata và mẫu xác định | Có thể giải thích, kiểm thử, kiểm toán và chạy ổn định | Dễ bỏ sót mẫu lạ, khó hiểu ngữ nghĩa phức tạp |
-| **ML-assisted** | Mô hình học từ dữ liệu và đặc trưng | Phát hiện tín hiệu ngữ cảnh linh hoạt hơn | Sai số, drift, khó giải thích và cần quản trị mô hình |
-| **Hybrid** | Luật + tín hiệu mô hình + người rà soát | Tăng bao phủ, áp dụng kiểm soát theo rủi ro | Cần điều phối ưu tiên, review và đánh giá chất lượng |
+| **Manual** | Assessment by responsible personnel | Understands business context and impact | Hard to scale, prone to inconsistency |
+| **Rule-based** | Explicit conditions, metadata, and deterministic patterns | Explainable, testable, auditable, and runs consistently | Easily misses unfamiliar patterns, struggles with complex semantics |
+| **ML-assisted** | Models trained on data and features | Detects contextual signals more flexibly | Errors, drift, harder to explain, requires model governance |
+| **Hybrid** | Rules + model signals + human reviewers | Increases coverage, applies risk-based controls | Requires orchestration of precedence, review, and quality evaluation |
 
-Rule-based thường phù hợp làm **nền tảng có thể dự đoán** cho các trường và nguồn rõ ràng. Với ghi chú tự do, ảnh scan hoặc ngữ cảnh đặc thù, nên kết hợp kiểm tra bổ sung thay vì coi một biểu thức chính quy là đủ.
+Rule-based approaches are generally well-suited as a **predictable foundation** for clear fields and sources. For free-form notes, scanned images, or specialized contexts, supplementary checks should be combined rather than treating a single regular expression as sufficient.
 
-## 2. Đầu ra của luật: category, level và trạng thái không giống nhau
+## 2. Rule outputs: category, level, and state are not the same
 
-Một lỗi thiết kế phổ biến là chỉ lưu `sensitive: true`. Cách đó không cho biết **dữ liệu nhạy cảm ở điểm nào, cần bảo vệ ra sao và tại sao**.
+A common design mistake is storing only `sensitive: true`. That fails to indicate **in what way the data is sensitive, how it must be protected, and why**.
 
-Nên phân biệt những chiều sau:
+The following dimensions should be distinguished:
 
-| Chiều | Ý nghĩa | Ví dụ |
+| Dimension | Meaning | Examples |
 |---|---|---|
-| **Data category** | Dữ liệu thuộc nhóm gì? | `PERSONAL_CONTACT`, `FINANCIAL`, `AUTH_SECRET` |
-| **Classification level** | Mức bảo vệ theo tác động và chính sách | `PUBLIC`, `INTERNAL`, `CONFIDENTIAL`, `SECRET` |
-| **Handling restriction** | Hành động cần giới hạn | `NO_RAW_LOG`, `REVIEW_EXTERNAL_SHARE` |
-| **Purpose mapping** | Mục đích sử dụng được xác định | `ORDER_NOTIFICATION`, `FRAUD_INVESTIGATION` |
-| **Label state** | Nhãn có hiệu lực hay mới đề xuất? | `PROPOSED`, `VERIFIED`, `PENDING_REVIEW` |
-| **Evidence/provenance** | Vì sao có nhãn, nguồn nào đáng tin? | `rule_id`, `asset_id`, `schema_version` |
+| **Data category** | What group does the data belong to? | `PERSONAL_CONTACT`, `FINANCIAL`, `AUTH_SECRET` |
+| **Classification level** | Protection level based on impact and policy | `PUBLIC`, `INTERNAL`, `CONFIDENTIAL`, `SECRET` |
+| **Handling restriction** | Actions that need to be restricted | `NO_RAW_LOG`, `REVIEW_EXTERNAL_SHARE` |
+| **Purpose mapping** | Defined processing purpose | `ORDER_NOTIFICATION`, `FRAUD_INVESTIGATION` |
+| **Label state** | Is the label effective or only proposed? | `PROPOSED`, `VERIFIED`, `PENDING_REVIEW` |
+| **Evidence/provenance** | Why does the label exist, and which source is trusted? | `rule_id`, `asset_id`, `schema_version` |
 
-Tên mức `SECRET` và các mức khác là **ví dụ về taxonomy nội bộ**, không phải một thang bắt buộc cho mọi tổ chức. Cần định nghĩa thứ tự mức độ và quy tắc kiểm soát trong chính sách.
+Level names such as `SECRET` and others are **examples of an internal taxonomy**, not a mandatory scale for every organization. The ordering of levels and control rules must be defined in policy.
 
-Một quy tắc phát hiện `EMAIL_PATTERN` có thể đề xuất category `PERSONAL_CONTACT`. Nhưng nó **không được tự xác định căn cứ xử lý, sự đồng ý hay tính hợp pháp của việc chia sẻ**. Những điều kiện đó thuộc phần phê duyệt mục đích và trách nhiệm liên quan.
+A rule detecting `EMAIL_PATTERN` can propose the `PERSONAL_CONTACT` category. However, it **must not independently determine the legal basis for processing, consent, or lawfulness of sharing**. Those conditions belong to purpose approval and the relevant accountability processes.
 
-## 3. Nguồn tín hiệu để viết luật
+## 3. Signal sources for writing rules
 
-Luật tốt thường dựa trên nhiều nhóm tín hiệu. Mỗi nhóm có điểm mạnh và rủi ro riêng.
+Good rules typically draw on multiple signal groups. Each group has its own strengths and risks.
 
-### 3.1. Tên trường và schema
+### 3.1. Field names and schema
 
-Ví dụ tên trường `email`, `phone_number`, `access_token`, `date_of_birth`, `account_number`. Có thể kết hợp với type, annotation, schema registry và tài liệu về nguồn.
+Examples of field names include `email`, `phone_number`, `access_token`, `date_of_birth`, and `account_number`. These can be combined with data types, annotations, a schema registry, and source documentation.
 
-Ưu điểm là chi phí thấp và có thể áp dụng trước khi đọc dữ liệu thật. Hạn chế là tên trường có thể sai hoặc chung chung: `value`, `payload`, `description` không phản ánh nội dung; `email_sent` có thể chỉ là một cờ boolean.
+The advantage is low cost and the ability to apply rules before reading actual data. The limitation is that field names can be inaccurate or generic: `value`, `payload`, and `description` do not reflect content; `email_sent` might simply be a boolean flag.
 
-**Luật đặt theo tên trường chỉ nên là tín hiệu**, không thay thế việc xác nhận kiểu, nguồn và nội dung. Đừng xếp `SECRET` chỉ vì chuỗi “secret” xuất hiện trong tên tệp hướng dẫn.
+**Rules based on field names should only serve as signals**, not a substitute for verifying type, source, and content. Do not classify a guide document as `SECRET` merely because the string "secret" appears in its filename.
 
-### 3.2. Kiểu và định dạng dữ liệu
+### 3.2. Data types and formats
 
-Có thể phát hiện:
+Detectors can identify:
 
-- Kiểu dữ liệu hoặc schema được định nghĩa cho một nhóm thông tin.
-- Cấu trúc chuỗi có dạng email, số điện thoại, số tài khoản hoặc token.
-- Dấu hiệu PEM header trong tệp khóa, nhưng phải kết hợp bối cảnh để tránh nhầm ví dụ tài liệu.
-- Định dạng document, scan hoặc tệp nhị phân cần pipeline trích xuất riêng.
+- A data type or schema defined for an information category.
+- String structures resembling email addresses, phone numbers, account numbers, or tokens.
+- PEM header indicators in key files, provided context is evaluated to avoid mistaking documentation examples.
+- Document, scanned, or binary formats requiring a dedicated extraction pipeline.
 
-**Regex phát hiện dấu hiệu** không đồng nghĩa xác minh dữ liệu thật. Một chuỗi giống số điện thoại có thể là số kiểm thử; một bí mật thật có thể không khớp mẫu phổ biến.
+**A regex detecting an indicator** is not equivalent to verifying real data. A phone-number-like string may be test data; a real secret may not match any common pattern.
 
-### 3.3. Source và provenance
+### 3.3. Source and provenance
 
-Nguồn đáng tin có thể cung cấp tín hiệu mạnh: bảng đã được data owner xác minh chứa thông tin tài chính, webhook đến từ đối tác, bucket lưu tài liệu nhân sự hoặc dòng dữ liệu sao chép từ asset `RESTRICTED`.
+Trusted sources can provide strong signals: a table verified by a data owner to contain financial information, a webhook from a partner, a bucket storing HR documents, or a data stream copied from a `RESTRICTED` asset.
 
-Luật có thể kế thừa phân loại **nếu lineage đáng tin và nội dung chưa được biến đổi theo cách làm thay đổi đánh giá**. Nguồn ngoài hoặc metadata do client tự khai không nên được phép hạ nhãn.
+Rules can inherit classifications **if lineage is trusted and the content has not been transformed in a way that alters the assessment**. External sources or self-declared client metadata must not be permitted to downgrade a label.
 
-### 3.4. Mục đích và consumer
+### 3.4. Purpose and consumer
 
-Một field có thể được phép dùng cho chức năng giao hàng nhưng **không cần** cho báo cáo số đơn theo tháng. Tín hiệu mục đích nên tới từ purpose registry được phê duyệt, không phải từ header `purpose=analytics` do client tự đặt.
+A field may be permitted for order delivery functionality but **unnecessary** for a monthly order count report. Purpose signals should come from an approved purpose registry, not from a client-supplied `purpose=analytics` header.
 
-Luật dựa trên mục đích hỗ trợ quyết định **field có được vào một pipeline hay không**. Đây là kiểm soát tối thiểu hóa bổ sung, không tự suy ra độ nhạy cảm của field chỉ từ mục đích.
+Purpose-based rules help decide **whether a field may enter a pipeline**. This is a supplementary minimization control and does not independently infer a field's sensitivity solely from purpose.
 
-### 3.5. Dictionary và danh sách kiểm tra
+### 3.5. Dictionaries and reference lists
 
-Danh sách thuật ngữ dự án, mã thuộc phạm vi nội bộ, định danh đã đăng ký hoặc exact-data-match có thể giúp giảm báo nhầm.
+Project term lists, internal scope codes, registered identifiers, or exact-data-match lists can help reduce false positives.
 
-Tuy nhiên danh sách kiểm tra cũng có thể chứa dữ liệu nhạy cảm. Không nên tải bản rõ toàn bộ hồ sơ khách hàng vào rule registry hoặc log kết quả so khớp. Cần hạn chế quyền, mục đích, thời gian lưu và thiết kế phương án đối sánh an toàn.
+However, reference lists themselves may contain sensitive data. Plaintext full customer records should not be loaded into the rule registry or logged in match results. Access, purpose, retention, and secure matching mechanisms must be strictly constrained.
 
-### 3.6. Ngữ cảnh tài liệu và tài sản
+### 3.6. Document and asset context
 
-Ví dụ tài liệu từ bộ phận tài chính, trong một thư mục chỉ có nhân sự được cấp quyền, có nhãn nguồn `CONFIDENTIAL` và chứa bảng tổng hợp giao dịch. Kết hợp ngữ cảnh làm tăng chất lượng quyết định.
+For example, a document from the finance department, located in a folder accessible only to authorized staff, carrying a source `CONFIDENTIAL` label, and containing transaction summary tables. Combining context improves decision quality.
 
-Ngược lại, thư mục `public` trên một ổ chia sẻ không tự chứng minh từng file bên trong đều đã được phép công khai. Chỉ metadata **đã được xác minh và có nguồn đáng tin** mới được dùng làm cơ sở hạ mức bảo vệ.
+Conversely, a `public` folder on a shared drive does not automatically prove every file inside has been approved for public release. Only **verified metadata from trusted sources** may be used as a basis to lower protection levels.
 
-## 4. Cấu trúc của một luật có thể quản trị
+## 4. Structure of a governable rule
 
-Một luật nên có nhiều hơn câu `if email then confidential`.
+A rule should consist of more than `if email then confidential`.
 
-| Thuộc tính | Vai trò |
+| Attribute | Role |
 |---|---|
-| `rule_id`, `version` | Định danh và lịch sử thay đổi |
-| `owner`, `approver` | Người chịu trách nhiệm cho điều kiện và kết quả |
-| `scope` | Hệ thống/loại asset/field hay môi trường áp dụng |
-| `predicates` | Điều kiện theo schema, nội dung, provenance và context |
-| `match_semantics` | Yêu cầu tất cả điều kiện hay bất kỳ điều kiện nào |
-| `action` | Thêm category, đề xuất level, đặt review flag hoặc deny |
-| `priority` / `precedence` | Cách xử lý khi nhiều luật cùng khớp |
-| `evidence_policy` | Ghi loại tín hiệu và ID, không sao chép dữ liệu thô |
-| `review_policy` | Khi nào cần người kiểm tra hoặc điều chỉnh |
-| `tests` | Mẫu dương tính, âm tính và ca biên |
-| `effective_from`, `status` | Phiên bản đang hiệu lực và có được chạy không |
+| `rule_id`, `version` | Identifier and change history |
+| `owner`, `approver` | Parties accountable for conditions and outcomes |
+| `scope` | Applicable system, asset/field type, or environment |
+| `predicates` | Conditions on schema, content, provenance, and context |
+| `match_semantics` | Whether all conditions or any condition must match |
+| `action` | Add category, propose level, set review flag, or deny |
+| `priority` / `precedence` | How to resolve when multiple rules match |
+| `evidence_policy` | Record signal type and ID without copying raw data |
+| `review_policy` | When human review or adjustment is required |
+| `tests` | Positive, negative, and edge-case samples |
+| `effective_from`, `status` | Currently active version and whether execution is enabled |
 
-Quy tắc nên đặt trong registry có version control, review thay đổi và cách rollback. Tách **policy để ra quyết định** khỏi mã thực thi để có thể kiểm tra tính nhất quán giữa API, data lake, DLP và kho tài liệu.
+Rules should reside in a registry with version control, change review, and rollback capability. Separate **decision-making policy** from execution code so consistency can be verified across APIs, data lakes, DLP, and document stores.
 
-## 5. Ví dụ rule registry bằng YAML
+## 5. YAML rule registry example
 
-Mẫu này minh họa **một schema thiết kế nội bộ**, không phải cú pháp của sản phẩm phân loại cụ thể. Các pattern chỉ nhằm phục vụ phát hiện sơ bộ và cần được kiểm thử trong hệ thống thật.
+This template illustrates **an internal design schema**, not the syntax of a specific classification product. The patterns are intended solely for preliminary detection and must be tested in a real system.
 
 ```yaml
 rule_set_id: DATA_CLASSIFICATION_RULES_V1
@@ -205,114 +205,114 @@ governance:
   recheck_on_schema_change: true
 ```
 
-Ở luật `AUTH_SECRET_BY_VERIFIED_SCHEMA`, tổ chức đã xác minh annotation bằng quy trình riêng nên có thể gắn nhãn trực tiếp. Ở luật `PERSONAL_EMAIL_DETECTION`, một pattern khớp **chưa đủ ngữ cảnh** để cho phép tự động kết luận mọi asset là dữ liệu cá nhân; hệ thống đề xuất và chuyển review.
+In the `AUTH_SECRET_BY_VERIFIED_SCHEMA` rule, the organization has already verified annotations through a separate process, so the label can be assigned directly. In the `PERSONAL_EMAIL_DETECTION` rule, a pattern match **lacks sufficient context** to automatically conclude every asset contains personal data; the system proposes a label and routes it for review.
 
-Luật `ANALYTICS_FIELD_SCOPE` là **data minimization gate**, không phải luật về độ nhạy cảm. Nó được đưa vào ví dụ để minh họa cách category/level đã có kết hợp với mục đích xử lý; trong triển khai có thể tách rule engine phân loại khỏi policy engine cấp quyền/chia sẻ.
+The `ANALYTICS_FIELD_SCOPE` rule is a **data minimization gate**, not a sensitivity rule. It is included to illustrate how existing categories/levels combine with processing purposes; in practice, the classification rule engine may be separated from the authorization/sharing policy engine.
 
-### 5.1. Không lưu giá trị nhạy cảm trong rule registry
+### 5.1. Do not store sensitive values in the rule registry
 
-Rule registry nên chứa pattern, loại tín hiệu, ID tham chiếu và policy chứ không chứa danh sách mật khẩu hoặc email người thật dưới dạng clear text. Bộ test dùng chuỗi giả lập có thể nhận biết rõ là dữ liệu test.
+The rule registry should contain patterns, signal types, reference IDs, and policies rather than plaintext lists of real passwords or personal emails. Test suites should use synthetic strings clearly identifiable as test data.
 
-Một danh sách đối sánh thật, nếu bắt buộc dùng, cũng cần quản lý như một tài sản nhạy cảm: phân quyền, hạn chế dùng, mã hóa, retention và đánh giá việc tái nhận diện.
+Any real reference matching list, if strictly necessary, must also be governed as a sensitive asset: access control, usage restrictions, encryption, retention, and re-identification assessment.
 
-## 6. Pattern matching và giới hạn của regex
+## 6. Pattern matching and regex limitations
 
-Regex hữu ích khi một dấu hiệu có cấu trúc nhất định. Nhưng một quy tắc quét với regex quá rộng sẽ gây **báo nhầm**, còn regex quá hẹp sẽ **bỏ sót**. Ngoài ra, biểu thức không kiểm soát độ phức tạp có thể tiêu tốn CPU khi quét văn bản dài.
+Regex is useful when an indicator follows a specific structure. However, scanning with an overly broad regex causes **false positives**, while an overly narrow regex causes **false negatives**. Furthermore, expressions with uncontrolled complexity can exhaust CPU when scanning long texts.
 
-### 6.1. Ví dụ mẫu phát hiện email mang tính gợi ý
+### 6.1. Illustrative email detection pattern
 
 ```text
-# Regex phát hiện dấu hiệu email để đưa vào classifier;
-# không phải bộ xác thực địa chỉ email đầy đủ.
+# Regex to detect email indicators for feeding into a classifier;
+# not a full email address validator.
 [A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+[.][A-Za-z]{2,}
 ```
 
-Mẫu này có thể nhận ra `test.person@example.invalid` trong fixture. Nhưng nó không xử lý đủ mọi địa chỉ hợp lệ, tên miền đặc biệt, Unicode, văn bản đứt dòng hoặc trường hợp email bị làm rối. Đồng thời, sự xuất hiện của email giả trong tài liệu hướng dẫn không đủ kết luận tài liệu chứa dữ liệu khách hàng thật.
+This pattern can recognize `test.person@example.invalid` in a fixture. However, it does not handle all valid addresses, special domains, Unicode, line-wrapped text, or obfuscated emails. Likewise, a dummy email appearing in a user guide is insufficient to conclude the document contains real customer data.
 
-### 6.2. Tăng độ chính xác bằng kiểm tra ngữ cảnh
+### 6.2. Improving accuracy with contextual checks
 
-Thay vì chỉ xét chuỗi khớp, có thể kết hợp:
+Instead of evaluating only the matched string, you can combine:
 
-1. Tên field trong schema đã xác minh là `contact_email`.
-2. Source là form tiếp nhận liên hệ khách hàng.
-3. Mục đích đã duyệt là giao tiếp hỗ trợ hoặc thông báo.
-4. Pattern khớp tại trường hoặc text span.
-5. Tài liệu không nằm trong tập fixture/test đã được chứng minh.
+1. Verified schema field name is `contact_email`.
+2. Source is a customer contact intake form.
+3. Approved purpose is support communication or notifications.
+4. Pattern matches within that field or text span.
+5. Document is not part of a verified fixture/test set.
 
-Khi đó tín hiệu có thể mạnh hơn, nhưng vẫn cần đánh giá **quy mô, rủi ro và hậu quả nếu nhãn sai**.
+Under these conditions, the signal is stronger, though **scale, risk, and consequences of mislabeling** must still be assessed.
 
-### 6.3. An toàn của bộ máy quét
+### 6.3. Scanner engine safety
 
-- Giới hạn chiều dài đầu vào, dung lượng file, số lần và thời gian quét phù hợp.
-- Tránh regex có backtracking cực lớn; ưu tiên engine/cấu trúc xử lý có giới hạn tài nguyên.
-- Không thực thi macro hoặc mã nhúng khi đọc tài liệu để phân loại.
-- Với file nén, giới hạn độ sâu, số file, dung lượng sau giải nén và xử lý chống zip bomb.
-- Khi parser lỗi hoặc không đọc được file, ghi trạng thái `UNSCANNED` thay vì `CLEAN`.
-- Không ghi toàn bộ chuỗi khớp vào log hoặc ticket vì có thể vô tình tạo bản sao của secret.
+- Enforce appropriate limits on input length, file size, iteration count, and scan duration.
+- Avoid regexes with catastrophic backtracking; prefer bounded-resource engines or structures.
+- Do not execute macros or embedded code when reading documents for classification.
+- For compressed archives, limit recursion depth, file count, and decompressed size, and guard against zip bombs.
+- When a parser fails or cannot read a file, record `UNSCANNED` instead of `CLEAN`.
+- Do not write full matched strings to logs or tickets, as doing so can inadvertently create copies of secrets.
 
-**Đếm số pattern khớp không đồng nghĩa đánh giá rủi ro.** Một private key thật chỉ xuất hiện một lần có thể nghiêm trọng hơn hàng nghìn email giả trong tài liệu mẫu.
+**Counting pattern matches is not equivalent to assessing risk.** A single real private key appearing once can be far more severe than thousands of dummy emails in sample documentation.
 
-## 7. Nhiều luật cùng khớp: ưu tiên, hợp nhất và xung đột
+## 7. Multiple matching rules: precedence, merging, and conflicts
 
-Một tài liệu có thể khớp nhiều luật: chứa số điện thoại, có bản sao từ một kho nội bộ nhạy cảm và nằm trong luồng xuất báo cáo.
+A single document may match multiple rules: containing a phone number, being copied from a sensitive internal store, and entering a report export stream.
 
-Nếu chỉ dùng “luật chạy cuối ghi đè luật trước”, kết quả sẽ phụ thuộc thứ tự thực thi và có nguy cơ **hạ nhãn ngoài ý muốn**.
+Using only "last matching rule overwrites earlier ones" makes outcomes depend on execution order and risks **unintended downgrades**.
 
-Cần định nghĩa chính sách hợp nhất tường minh:
+An explicit merge policy must be defined:
 
-| Tình huống | Nguyên tắc xử lý phù hợp |
+| Situation | Appropriate handling principle |
 |---|---|
-| Nhiều category khác nhau | Có thể giữ **tập category** thay vì chọn một |
-| Nhiều mức nhạy cảm | Chọn mức bảo vệ ít nhất không thấp hơn mức bắt buộc từ nguồn đáng tin; rà soát khi mâu thuẫn |
-| Một rule yêu cầu chặn export | Không cho rule ít nghiêm ngặt hơn tự động ghi đè |
-| Nhãn nguồn đã xác minh vs. tín hiệu suy đoán | Không cho tín hiệu yếu tự hạ nhãn đã được duyệt |
-| Người dùng đề nghị hạ nhãn | Cần review có thẩm quyền và bằng chứng |
-| Mất nguồn/không đọc được asset | `UNKNOWN`/`PENDING_REVIEW` và bảo vệ theo policy |
-| Các luật phủ định nhau | Báo conflict, lưu rule IDs, chuyển rà soát |
-| Nhãn sau transformation | Kế thừa hoặc đánh giá lại theo loại biến đổi và khả năng truy vết |
+| Multiple distinct categories | Retain the **set of categories** rather than picking just one |
+| Multiple sensitivity levels | Select a protection level no lower than the mandatory level from trusted sources; review conflicts |
+| One rule requires blocking export | Do not allow a less strict rule to automatically override it |
+| Verified source label vs. heuristic signal | Do not allow weak signals to downgrade an approved label |
+| User requests a downgrade | Requires authorized review and supporting evidence |
+| Missing provenance / unreadable asset | `UNKNOWN`/`PENDING_REVIEW` and protect according to policy |
+| Contradictory rules | Flag conflict, record rule IDs, route for review |
+| Label after transformation | Inherit or re-evaluate based on transformation type and traceability |
 
-Ví dụ một file có nhãn nguồn `SECRET`, còn nội dung trích xuất chỉ thấy vài chuỗi thông thường. **Không tự hạ xuống `INTERNAL`** chỉ vì scanner không tìm ra dấu hiệu. Cần xác minh bản sao có thật sự loại bỏ thông tin bí mật hay không, khả năng phân tích đầy đủ đến đâu và ai có quyền hạ nhãn.
+For example, a file carries a source `SECRET` label, while extracted content only shows ordinary strings. **Do not automatically downgrade to `INTERNAL`** simply because the scanner found no indicators. You must verify whether the copy actually removed secret information, how complete the analysis was, and who holds authority to downgrade.
 
-### 7.1. Một thứ tự ưu tiên minh họa
+### 7.1. An illustrative precedence order
 
-Một policy có thể xác định:
+A policy might specify:
 
-1. **Nghĩa vụ/điều kiện kiểm soát bắt buộc** và chặn chia sẻ không được miễn trừ.
-2. **Nhãn đã xác minh từ nguồn đáng tin** cùng lineage.
-3. **Luật dựa trên schema/annotation được phê duyệt**.
-4. **Tín hiệu nội dung và từ điển** để bổ sung category hoặc đề xuất review.
-5. **Mức mặc định khi thiếu thông tin** (không tự công khai).
+1. **Mandatory obligations/controls** and non-waivable sharing blocks.
+2. **Verified labels from trusted sources** with lineage.
+3. **Rules based on approved schemas/annotations**.
+4. **Content and dictionary signals** to add categories or propose review.
+5. **Default level when information is missing** (never automatically public).
 
-Đây là cách tổ chức quyết định, không phải công thức chung cho mọi công ty. “Priority cao hơn” không có nghĩa một rule nội dung được phép lấn át hạn chế bảo mật bắt buộc; cần mô hình chính sách rõ ràng phân biệt **minimum level, proposed level và deny action**.
+This is one way to structure decisions, not a universal formula for every company. "Higher priority" does not mean a content rule may override mandatory security restrictions; a clear policy model distinguishing **minimum level, proposed level, and deny action** is required.
 
-## 8. Pipeline phân loại tự động có thể kiểm toán
+## 8. Auditable automated classification pipeline
 
 ```mermaid
 flowchart TD
-    A["Nguồn: database, API, file, event, log"] --> B["Asset ID + owner + purpose + lineage"]
-    B --> C["Đọc metadata/schema đáng tin"]
-    C --> D["Trích xuất nội dung cần thiết, có giới hạn"]
-    D --> E["Chạy tập luật có version"]
-    E --> F["Hợp nhất category, level, restriction"]
-    F --> G{"Rõ ràng và trong quyền auto-label?"}
-    G -- "Không" --> H["PENDING_REVIEW / cách ly phù hợp"]
-    G -- "Có" --> I["Ghi nhãn + evidence metadata"]
-    H --> J["Reviewer quyết định có dấu vết"]
+    A["Sources: database, API, file, event, log"] --> B["Asset ID + owner + purpose + lineage"]
+    B --> C["Read trusted metadata/schema"]
+    C --> D["Extract only necessary content, bounded"]
+    D --> E["Run versioned rule set"]
+    E --> F["Merge category, level, restriction"]
+    F --> G{"Clear and eligible for auto-label?"}
+    G -- "No" --> H["PENDING_REVIEW / appropriate quarantine"]
+    G -- "Yes" --> I["Write label + evidence metadata"]
+    H --> J["Reviewer decides with audit trail"]
     J --> I
     I --> K["Policy enforcement: access, masking, DLP"]
-    K --> L["Lineage, retention, xóa và giám sát"]
-    L --> M["Rà soát khi schema/purpose/nguồn thay đổi"]
+    K --> L["Lineage, retention, deletion, and monitoring"]
+    L --> M["Re-review when schema/purpose/source changes"]
 ```
 
-**Bước trích xuất** chỉ nên đọc nội dung thực sự cần thiết và nằm trong phạm vi đã được phép. Không vì mục đích phân loại mà tập trung mọi dữ liệu nhạy cảm vào một kho scanner không được bảo vệ.
+**The extraction step** should read only the content genuinely needed and within approved scope. Do not centralize all sensitive data into an unprotected scanner store solely for classification purposes.
 
-### 8.1. Metadata trước, content scan khi cần
+### 8.1. Metadata first, content scan when needed
 
-Nếu data catalog và schema đã xác minh rằng một field chứa private key, có thể xác định mức bảo vệ từ metadata mà **không cần in hoặc chuyển giá trị khóa** sang một dịch vụ phân loại. Với tài liệu phi cấu trúc, có thể cần quét nội dung, nhưng nên giới hạn vùng, mục đích, quyền scanner và tránh lưu nguyên nội dung trích xuất không cần thiết.
+If the data catalog and schema already verify that a field holds a private key, the protection level can be determined from metadata **without printing or transmitting the key value** to a classification service. For unstructured documents, content scanning may be necessary, but regions, purpose, and scanner permissions should be constrained, avoiding unnecessary storage of extracted content.
 
-### 8.2. Evidence metadata thay vì payload
+### 8.2. Evidence metadata instead of payload
 
-Một bản ghi quyết định có thể lưu:
+A decision record might store:
 
 ```yaml
 asset_id: support/ticket-204/attachment-1
@@ -334,9 +334,9 @@ classification_result:
   evidence_storage_ref: restricted-evidence-reference
 ```
 
-Giá trị `content_version` ở đây chỉ là **mã tham chiếu minh họa**, không phải digest tính từ tài liệu thật. Không cần lưu địa chỉ email được phát hiện vào audit để chứng minh rule đã chạy. Nếu phải giữ một đoạn nội dung phục vụ review, hãy đặt nó trong vùng được bảo vệ, cấp quyền hẹp và retention riêng.
+The `content_version` value here is merely an **illustrative reference identifier**, not a digest computed from a real document. Detected email addresses do not need to be stored in audit logs to prove the rule executed. If a snippet must be kept for review, place it in a protected store with narrow permissions and separate retention.
 
-### 8.3. Pseudocode của classifier
+### 8.3. Classifier pseudocode
 
 ```text
 classify(assetId, trustedContext):
@@ -377,37 +377,37 @@ classify(assetId, trustedContext):
     return decision
 ```
 
-Đây là **pseudocode minh họa**, chưa đủ để sử dụng trong production. Hệ thống thật còn cần xác thực danh tính scanner, kiểm soát quyền theo nguồn, khả năng thay đổi nội dung trong khi quét, xử lý phân tán, tính nhất quán version, giới hạn tài nguyên và retry. Đặc biệt, `trustedContext` không được chỉ lấy từ giá trị tự khai của người gửi request.
+This is **illustrative pseudocode**, not sufficient for production use. A real system also needs scanner identity authentication, source-scoped authorization, handling of content changes during scanning, distributed processing, version consistency, resource limits, and retries. In particular, `trustedContext` must never be taken solely from self-asserted values sent by the requester.
 
-## 9. Gắn nhãn ở cấp field, record, asset và derived data
+## 9. Labeling at field, record, asset, and derived-data levels
 
-Phân loại có thể xảy ra ở nhiều cấp:
+Classification can occur at multiple levels:
 
-| Mức | Ví dụ | Hệ quả |
+| Level | Example | Consequence |
 |---|---|---|
-| **Field** | `account.contact_email` → `PERSONAL_CONTACT` | Masking hoặc hạn chế truy xuất theo cột |
-| **Record** | Một ticket có nội dung tự do chứa thông tin sức khỏe | Có thể cần hạn chế cho bản ghi cụ thể |
-| **Dataset/table** | Tập hồ sơ khách hàng quy mô lớn | Quyền truy cập, chia sẻ và retention ở cấp asset |
-| **Document/attachment** | PDF chứa thông tin định danh | DLP và bảo vệ cả file nếu chưa tách được phần nhạy cảm |
-| **Chunk/region** | Đoạn OCR hoặc vùng ảnh nhạy cảm | Redaction và truy xuất từng phần có kiểm soát |
-| **Derived output** | Bản sao, báo cáo, transcript, embedding | Phân loại theo nội dung, lineage và rủi ro suy luận |
+| **Field** | `account.contact_email` → `PERSONAL_CONTACT` | Column-level masking or access restriction |
+| **Record** | A ticket with free text containing health details | May require per-record restrictions |
+| **Dataset/table** | Large-scale customer profile collection | Asset-level access, sharing, and retention controls |
+| **Document/attachment** | PDF containing identifiers | DLP and protecting the entire file if sensitive parts are not separated |
+| **Chunk/region** | OCR segment or sensitive image region | Redaction and controlled partial retrieval |
+| **Derived output** | Copies, reports, transcripts, embeddings | Classify based on content, lineage, and inference risk |
 
-Nếu một file có đoạn `SECRET`, mà storage không hỗ trợ quyền theo đoạn, thường cần bảo vệ **toàn file** ở mức tương ứng hoặc tạo bản đã redaction có kiểm chứng để chia sẻ.
+If a file contains a `SECRET` section and storage does not support section-level permissions, the **entire file** typically needs protection at the corresponding level, or a verified redacted version must be created for sharing.
 
-Luật kế thừa nên theo dõi:
+Inheritance rules should track:
 
-- Source asset và **phiên bản nội dung**.
-- Loại biến đổi: exact copy, lọc trường, tổng hợp, OCR, dịch, tóm tắt, masking.
-- Category và classification từ nguồn đã được duyệt.
-- Khả năng dữ liệu nhạy cảm còn tồn tại hoặc được suy ra.
-- Người đã phê duyệt việc hạ nhãn, nếu có.
-- Những bản sao, index, file export và bên nhận đã tạo ra.
+- Source asset and **content version**.
+- Transformation type: exact copy, field filtering, aggregation, OCR, translation, summarization, masking.
+- Approved categories and classification from the source.
+- Whether sensitive data can still persist or be inferred.
+- Who approved any downgrade, if applicable.
+- Resulting copies, indexes, export files, and recipients.
 
-Một bản export từ database `CONFIDENTIAL` sang CSV không thành `INTERNAL` chỉ vì không còn nằm trong database. Tương tự, nội dung AI tóm tắt hay embedding không mặc nhiên được coi là vô danh.
+An export from a `CONFIDENTIAL` database to CSV does not become `INTERNAL` merely because it is no longer inside the database. Similarly, AI summaries or embeddings are not automatically considered anonymous.
 
-## 10. Ví dụ: kiểm soát cột dữ liệu và report export
+## 10. Example: column control and report export
 
-Giả sử hệ thống bán hàng có các trường:
+Suppose a sales system has the following fields:
 
 ```text
 orders(
@@ -420,19 +420,19 @@ orders(
 )
 ```
 
-Nhu cầu nghiệp vụ: tạo báo cáo **số đơn hoàn thành theo tháng**.
+Business need: generate a **monthly completed order count** report.
 
-Một rule engine có thể:
+A rule engine can:
 
-1. Phát hiện `customer_email` thuộc nhóm thông tin liên hệ, yêu cầu nhãn phù hợp.
-2. Nhận biết `shipping_address` có dữ liệu địa chỉ cần bảo vệ.
-3. Xác định `payment_token_reference` cần xem xét theo khả năng sử dụng và bối cảnh; không tự kết luận token tham chiếu vô hại hoặc là private key.
-4. Đọc mục đích `MONTHLY_ORDER_COUNTS` đã được phê duyệt.
-5. Kiểm tra mapping trường: mục đích chỉ cần tháng và số đơn.
-6. Chặn việc gửi `customer_email`, địa chỉ và token sang báo cáo.
-7. Ghi lineage của dataset đầu ra và đánh giá mức phân loại dựa trên **mức tổng hợp và nguy cơ suy luận**, không sao chép máy móc nhãn nguồn cho mọi trường hợp.
+1. Detect `customer_email` belongs to the contact information category and require an appropriate label.
+2. Recognize `shipping_address` contains address data requiring protection.
+3. Flag `payment_token_reference` for review based on usability and context; do not assume a reference token is harmless or that it is a private key.
+4. Read the approved `MONTHLY_ORDER_COUNTS` purpose.
+5. Check the field mapping: the purpose requires only month and order count.
+6. Block sending `customer_email`, address, and token to the report.
+7. Record output dataset lineage and assess classification based on **aggregation level and inference risk**, rather than mechanically copying source labels in every case.
 
-Một dataset đầu ra phù hợp có thể là:
+An appropriate output dataset might be:
 
 ```text
 monthly_orders(
@@ -441,11 +441,11 @@ monthly_orders(
 )
 ```
 
-**Lưu ý:** Dù đầu ra không còn email, báo cáo theo tháng và nhóm quá nhỏ vẫn có thể tiết lộ thông tin khi kết hợp với nguồn khác. Việc hạ nhãn cần có bước kiểm tra rủi ro phù hợp.
+**Note:** Even when outputs omit emails, monthly or overly granular group reports can still reveal information when combined with other sources. Downgrading requires an appropriate risk assessment step.
 
-## 11. Ví dụ: bảo vệ log và telemetry
+## 11. Example: protecting logs and telemetry
 
-Giả sử một ứng dụng Spring Boot xuất log theo sự kiện:
+Suppose a Spring Boot application emits event logs:
 
 ```json
 {
@@ -457,9 +457,9 @@ Giả sử một ứng dụng Spring Boot xuất log theo sự kiện:
 }
 ```
 
-Hai trường `customer_email` và `authorization` không cần để theo dõi tỷ lệ lỗi thanh toán. Một rule cho structured log có thể nhận biết `customer_email` là ứng viên thông tin liên hệ và `authorization` là trường **không được thu vào telemetry**. Nhưng hệ thống không nên đợi đến khi log đã gửi tới kho quan sát mới phát hiện.
+The `customer_email` and `authorization` fields are unnecessary for tracking payment failure rates. A structured-log rule can recognize `customer_email` as a contact-information candidate and `authorization` as a field **prohibited from telemetry collection**. However, the system should not wait until logs reach the observability store to detect this.
 
-Thiết kế tốt hơn là:
+A better design is:
 
 ```json
 {
@@ -471,110 +471,110 @@ Thiết kế tốt hơn là:
 }
 ```
 
-Các điểm bảo vệ:
+Protection points:
 
-- **Instrumentation tại nguồn** dùng allowlist field; không ghi request body, cookie, token hay query nhạy cảm.
-- Collector kiểm tra schema như **lớp phòng thủ bổ sung**, không phải điểm bảo vệ duy nhất.
-- Rule engine có thể giám sát **schema drift**: trường mới chưa được phê duyệt phải bị từ chối hoặc cách ly.
-- Dashboard truy xuất chỉ những tín hiệu phục vụ mục đích, có phân quyền và retention.
-- Khi phát hiện credential thật đã vào log hoặc trace, cần xử lý như sự kiện rủi ro: ngăn ghi tiếp, xác định bản sao/người nhận, đánh giá thu hồi hoặc luân chuyển credential theo quy trình và ghi evidence mà không sao chép secret.
+- **Instrumentation at the source** using a field allowlist; never log request bodies, cookies, tokens, or sensitive queries.
+- Collector schema validation as a **supplementary defense layer**, not the sole protection point.
+- Rule engine monitoring **schema drift**: newly introduced unapproved fields must be rejected or quarantined.
+- Dashboards exposing only signals serving the purpose, with access control and retention.
+- When a real credential is found in logs or traces, handle it as a risk event: stop further logging, identify copies/recipients, evaluate credential revocation or rotation per procedure, and record evidence without copying the secret.
 
-**Không giải quyết sự cố chỉ bằng việc gắn nhãn log ở mức `SECRET`.** Giá trị nhạy cảm có thể đã được truyền đến nhà cung cấp, buffer, DLQ hoặc backup.
+**Do not resolve the incident merely by labeling the log `SECRET`.** Sensitive values may already have been transmitted to providers, buffers, DLQs, or backups.
 
-## 12. Quy trình đánh giá và xử lý sai nhãn
+## 12. Evaluation workflow and handling mislabeling
 
-### 12.1. False positive và false negative
+### 12.1. False positives and false negatives
 
-- **False positive:** luật đánh dấu dữ liệu là nhạy cảm trong khi thực tế không thuộc loại đó. Ví dụ tài liệu dạy lập trình chứa email giả.
-- **False negative:** luật không phát hiện dữ liệu nhạy cảm thực tế. Ví dụ số liên hệ nằm trong ảnh scan hoặc credential có định dạng chưa được bổ sung luật.
+- **False positive:** a rule flags data as sensitive when it does not actually belong to that class. For example, a programming tutorial containing dummy emails.
+- **False negative:** a rule fails to detect actual sensitive data. For example, a contact number inside a scanned image or a credential whose format lacks a rule.
 
-Tác động không cân xứng. False positive gây khó chia sẻ và tăng chi phí rà soát; false negative có thể dẫn đến lộ dữ liệu nếu hệ thống dựa vào kết quả “không khớp luật” để cấp quyền rộng.
+The impacts are asymmetric. False positives impede sharing and increase review costs; false negatives can lead to data exposure if the system relies on "no rule matched" to grant broad access.
 
-Vì vậy cần trạng thái **không xác định** rõ ràng: `UNKNOWN`, `UNSCANNED`, `PENDING_REVIEW`. Những trạng thái này **không được đồng nghĩa với `PUBLIC` hoặc “an toàn để export”**.
+Therefore, explicit **indeterminate** states are needed: `UNKNOWN`, `UNSCANNED`, `PENDING_REVIEW`. These states **must never be treated as `PUBLIC` or "safe to export"**.
 
-### 12.2. Precision và recall
+### 12.2. Precision and recall
 
-Nếu có bộ dữ liệu mẫu đã được phân loại bằng quy trình kiểm chứng, có thể đo:
+Given a sample dataset classified through a verified process, you can measure:
 
 ```text
 Precision = TruePositive / (TruePositive + FalsePositive)
 Recall    = TruePositive / (TruePositive + FalseNegative)
 ```
 
-Các chỉ số này được tính **trên tập kiểm thử và tiêu chí gắn nhãn đã xác định**, không phải tuyên bố tổng quát rằng hệ thống đã tìm thấy mọi bí mật.
+These metrics are computed **on a specific test set and defined labeling criteria**, not as a universal claim that the system finds all secrets.
 
-Một mô hình nhiều category cần đo **theo từng category, nguồn và loại file**, ví dụ email trong bảng SQL, thông tin liên hệ trong PDF scan và credential trong cấu hình. Tỷ lệ phát hiện pattern trong chuỗi text không phản ánh khả năng phát hiện thông tin nằm trong ảnh hoặc audio.
+A multi-category model must be measured **per category, source, and file type**—for example, emails in SQL tables, contact details in scanned PDFs, and credentials in configs. Pattern detection rates on plain text strings do not reflect the ability to detect information inside images or audio.
 
-### 12.3. Test fixture và quy trình gắn nhãn chuẩn
+### 12.3. Test fixtures and gold-labeling workflow
 
-Để đánh giá chất lượng:
+To evaluate quality:
 
-1. Xây mẫu dương tính và âm tính **có kiểm soát**, ưu tiên dữ liệu giả lập.
-2. Định nghĩa expected category, level hoặc review action từ taxonomy đã duyệt.
-3. Bao phủ viết hoa, Unicode, ký tự xuống dòng, định dạng lỗi, field alias và dữ liệu không đúng tên.
-4. Thêm ca gần giống nhưng không phải dữ liệu nhạy cảm để đo false positive.
-5. Thêm file không quét được hoặc nguồn mất nhãn để đo hành vi an toàn.
-6. Chạy regression tests khi thay rule, parser, OCR, schema hoặc chính sách.
-7. Lưu metric và lý do sửa trong version history; không đưa payload nhạy cảm thật vào báo cáo test.
+1. Construct **controlled** positive and negative samples, preferring synthetic data.
+2. Define expected categories, levels, or review actions from the approved taxonomy.
+3. Cover casing, Unicode, newlines, malformed formats, field aliases, and misnamed fields.
+4. Add near-match non-sensitive cases to measure false positives.
+5. Add unscannable files or missing-provenance sources to verify safe fallback behavior.
+6. Run regression tests whenever rules, parsers, OCR, schemas, or policies change.
+7. Store metrics and change rationale in version history; do not put real sensitive payloads into test reports.
 
-Không dùng dữ liệu production để tạo bộ thử nếu không có mục đích và cơ chế cho phép phù hợp. Việc ẩn tên người trong một bản sao chưa chắc đã loại hết khả năng tái nhận diện.
+Do not use production data to build test suites without appropriate purpose and authorization. Simply hiding person names in a copy does not guarantee re-identification risks are eliminated.
 
-## 13. Vận hành rule engine ở quy mô lớn
+## 13. Operating a rule engine at scale
 
-### 13.1. Phân loại dựa vào metadata trước khi đọc payload
+### 13.1. Classify from metadata before reading payloads
 
-Nên ưu tiên dữ liệu từ catalog, schema và metadata đã xác minh: trường, annotation, nguồn và classification hiện hành. Chỉ quét nội dung khi cần thiết và trong phạm vi được phép.
+Prioritize data from verified catalogs, schemas, and metadata: fields, annotations, sources, and current classifications. Scan content only when necessary and within permitted scope.
 
-Lợi ích: giảm việc nhân bản dữ liệu nhạy cảm, giảm thời gian xử lý và bớt rủi ro đưa nội dung vào hệ thống scanner.
+Benefits: reduces duplication of sensitive data, lowers processing time, and reduces the risk of feeding content into scanner systems.
 
-### 13.2. Scanning theo thay đổi và phiên bản
+### 13.2. Change-driven and versioned scanning
 
-Có thể phân loại khi asset mới tạo, khi schema thay đổi, theo đợt kiểm kê hoặc sau khi chính sách cập nhật. Kết quả phải gắn với **version của nội dung/schema, rule set và policy**.
+Classification can run when assets are created, when schemas change, during scheduled inventories, or after policy updates. Results must be bound to the **content/schema, rule set, and policy versions**.
 
-Nếu file thay đổi sau khi quét, nhãn cũ có thể không còn phản ánh nội dung. Để tránh lỗi *time-of-check/time-of-use*, hệ thống export cần xác minh rằng bản được chia sẻ chính là **phiên bản đã được phân loại và phê duyệt**.
+If a file changes after scanning, the old label may no longer reflect its content. To avoid *time-of-check/time-of-use* bugs, export systems must verify that the shared copy is the **exact version that was classified and approved**.
 
-### 13.3. Hiệu năng, bảo vệ scanner và phân tán
+### 13.3. Performance, scanner protection, and distribution
 
-- Đặt giới hạn CPU, bộ nhớ, số lần retry, độ sâu và dung lượng file cho scanner.
-- Quét theo lô có checkpoint; ưu tiên asset mới hoặc có rủi ro cao.
-- Không ghi nguyên payload khi parser lỗi; chỉ ghi mã lỗi, asset ID và rule version theo quyền.
-- Tránh tạo cache không kiểm soát chứa text trích xuất hoặc sample dữ liệu nhạy cảm.
-- Tách quyền đọc nội dung nguồn khỏi quyền ghi label; không cho scanner tự thay đổi dữ liệu nghiệp vụ.
-- Giám sát tỷ lệ thất bại, backlog, thời gian hoàn thành và các asset chưa được đánh giá.
-- Khi phân loại không sẵn sàng, chọn hành vi đã được chính sách duyệt: chặn luồng nhạy cảm, cách ly hoặc giảm quyền; không mặc định “cho qua”.
+- Set CPU, memory, retry, recursion depth, and file size limits for scanners.
+- Scan in batches with checkpoints; prioritize new or high-risk assets.
+- Do not log raw payloads on parser errors; log only error codes, asset IDs, and rule versions under access control.
+- Avoid uncontrolled caches holding extracted text or sensitive data samples.
+- Separate read permission on source content from write permission on labels; never allow scanners to modify business data.
+- Monitor failure rates, backlogs, completion times, and unevaluated assets.
+- When classification is unavailable, follow policy-approved behavior: block sensitive flows, quarantine, or restrict access; never default to "allow through."
 
-### 13.4. Phân loại dữ liệu dẫn xuất và bản sao
+### 13.4. Classifying derived data and copies
 
-Một rule có thể gán nhãn ngay lúc ingestion, nhưng bản sao tiếp theo như CSV, PDF export, BI dataset, log, cache, backup hoặc dữ liệu test phải giữ nhãn hoặc được đánh giá lại có bằng chứng.
+A rule may assign labels at ingestion, but subsequent copies such as CSVs, PDF exports, BI datasets, logs, caches, backups, or test data must retain labels or be re-evaluated with evidence.
 
-Đặc biệt, **bản copy từ nguồn được phân loại `SECRET` không được tự hạ nhãn** chỉ vì công cụ đích không hỗ trợ trường metadata. Nếu thiếu khả năng mang nhãn, cần áp dụng kiểm soát tương đương ở đích hoặc chặn luồng.
+In particular, **a copy from an asset classified as `SECRET` must not be automatically downgraded** merely because the destination tool lacks a metadata field. If label propagation is unsupported, equivalent controls must be applied at the destination or the flow must be blocked.
 
-## 14. Kết nối nhãn tự động với policy enforcement
+## 14. Connecting automated labels to policy enforcement
 
-Phân loại thường đứng **trước hoặc phối hợp** với hệ thống cấp quyền và bảo vệ dữ liệu:
+Classification typically precedes or coordinates with authorization and data protection systems:
 
 ```mermaid
 flowchart LR
     A["Asset + metadata + content"] --> B["Rule-based classifier"]
     B --> C["Category / level / confidence / status"]
-    C --> D["Data catalog và lineage"]
+    C --> D["Data catalog and lineage"]
     C --> E["Access / purpose policy engine"]
     E --> F["API / BI / DLP / export"]
-    D --> G["Retention và deletion workflow"]
-    F --> H["Audit quyết định và kiểm tra thực tế"]
+    D --> G["Retention and deletion workflow"]
+    F --> H["Decision audit and runtime verification"]
     G --> H
 ```
 
-Ví dụ một tài liệu có `classification=CONFIDENTIAL` và category `PERSONAL_CONTACT`:
+For example, a document with `classification=CONFIDENTIAL` and category `PERSONAL_CONTACT`:
 
-- **Truy cập:** chỉ tài khoản/workload có nhiệm vụ và quyền phù hợp.
-- **Masking:** tạo bản redacted khi người nhận chỉ cần nội dung không định danh.
-- **Chia sẻ:** kiểm tra purpose, recipient và điều kiện áp dụng trước khi xuất dữ liệu.
-- **Retention:** dùng policy dựa trên mục đích và nghĩa vụ; không tự suy ra từ một chữ `CONFIDENTIAL`.
-- **Xóa:** theo dõi file nguồn, bản dẫn xuất, index, cache, backup và export thuộc phạm vi.
-- **Audit:** ghi actor, asset ID, policy version và quyết định, tránh ghi nguyên dữ liệu nhạy cảm.
+- **Access:** only accounts/workloads with the appropriate role and permissions.
+- **Masking:** produce a redacted version when recipients only need non-identifying content.
+- **Sharing:** verify purpose, recipient, and applicable conditions before exporting data.
+- **Retention:** apply policies based on purpose and obligations; do not infer retention solely from the word `CONFIDENTIAL`.
+- **Deletion:** track source files, derived copies, indexes, caches, backups, and exports within scope.
+- **Audit:** record actor, asset ID, policy version, and decision while avoiding raw sensitive data.
 
-### 14.1. Pseudocode của cổng xuất dữ liệu
+### 14.1. Data export gate pseudocode
 
 ```text
 authorizeExport(actor, assetId, purposeId, fields, destination):
@@ -611,154 +611,154 @@ authorizeExport(actor, assetId, purposeId, fields, destination):
     deliver(output, destination)
 ```
 
-Pseudocode chỉ minh họa tư duy thiết kế. Trình tự triển khai thật cần xử lý việc kiểm tra phiên bản trước khi đọc, transaction, quyền theo bản ghi, retry, bảo vệ file tạm và các trường hợp dữ liệu đã chuyển tới đích nhưng bước ghi lineage thất bại.
+This pseudocode illustrates design thinking only. A real implementation must handle version checks prior to reading, transactions, record-level permissions, retries, temporary file protection, and cases where data reached the destination but lineage recording failed.
 
-**Cảnh báo:** `purposeId` và `label` do client tự truyền không phải chứng cứ được phép. Chúng phải được ràng buộc với metadata, danh tính, chính sách và trạng thái phê duyệt đáng tin.
+**Warning:** Client-supplied `purposeId` and `label` values are not valid evidence. They must be bound to trusted metadata, identity, policy, and approval state.
 
-## 15. Governance: ai sửa luật và ai hạ nhãn?
+## 15. Governance: who modifies rules and who downgrades labels?
 
-Một bộ luật tồn tại lâu dài sẽ đổi theo schema, quy định, sản phẩm và dữ liệu mới. Cần phân định trách nhiệm:
+A long-lived rule set evolves with schemas, regulations, products, and new data. Responsibilities must be clearly separated:
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibilities |
 |---|---|
-| **Data owner** | Xác định nhóm dữ liệu, mục đích, mức ảnh hưởng và giới hạn sử dụng |
-| **Security owner** | Rà soát rủi ro phân loại, mức bảo vệ, DLP, truy cập và ngoại lệ bảo mật |
-| **Privacy/legal** | Xác định điều kiện xử lý và nghĩa vụ cần đáp ứng theo bối cảnh |
-| **Data steward / taxonomy owner** | Duy trì danh mục category/level, rule registry và chất lượng metadata |
-| **Engineering/platform** | Xây classifier, triển khai rule, bảo vệ pipeline, kiểm thử, vận hành |
-| **Reviewer có thẩm quyền** | Kiểm tra kết quả mâu thuẫn, trường hợp rủi ro cao và đề nghị hạ nhãn |
-| **Risk owner được ủy quyền** | Chấp nhận rủi ro còn lại trong phạm vi và thời hạn có thể cho phép |
+| **Data owner** | Defines data groups, purposes, impact levels, and usage boundaries |
+| **Security owner** | Reviews classification risks, protection levels, DLP, access, and security exceptions |
+| **Privacy/legal** | Determines processing conditions and applicable contextual obligations |
+| **Data steward / taxonomy owner** | Maintains category/level catalogs, rule registry, and metadata quality |
+| **Engineering/platform** | Builds classifiers, deploys rules, secures pipelines, tests, and operates |
+| **Authorized reviewer** | Inspects conflicting results, high-risk cases, and downgrade requests |
+| **Delegated risk owner** | Accepts residual risk within permissible scope and duration |
 
-Mọi thay đổi rule có thể ảnh hưởng hàng nghìn asset. Vì vậy cần:
+Every rule change can impact thousands of assets. Therefore, you need:
 
-1. **Change proposal** mô tả lý do, phạm vi và tác động dự kiến.
-2. **Unit/regression tests** cùng bộ mẫu đã được chuẩn hóa.
-3. **Dry run/shadow mode** để so nhãn mới với nhãn hiện tại trước khi áp dụng rộng.
-4. **Review và phê duyệt** với thay đổi làm giảm mức bảo vệ hoặc mở rộng quyền.
-5. **Rollout có giới hạn**, giám sát tỉ lệ nhãn thay đổi và lỗi.
-6. **Rollback** rule set, đồng thời sửa những asset đã bị hạ nhãn sai nếu có.
-7. **Audit** gồm rule version, người phê duyệt, thời điểm và dữ liệu bị ảnh hưởng ở mức metadata.
+1. **Change proposal** describing rationale, scope, and expected impact.
+2. **Unit/regression tests** with standardized test fixtures.
+3. **Dry run/shadow mode** comparing new labels against current labels before broad rollout.
+4. **Review and approval** for changes that lower protection levels or expand access.
+5. **Bounded rollout**, monitoring label change rates and errors.
+6. **Rollback** of the rule set, along with remediating any assets erroneously downgraded.
+7. **Audit** capturing rule version, approver, timestamp, and affected data at the metadata level.
 
-Không cho phép người yêu cầu export tự thêm rule “tất cả CSV từ nhóm này đều `PUBLIC`” rồi dùng nó để hạ nhãn nguồn nhạy cảm.
+Do not allow an export requester to add a rule saying "all CSVs from this group are `PUBLIC`" and use it to downgrade sensitive sources.
 
-## 16. Tình huống: phân loại file, dữ liệu test và bản export
+## 16. Scenario: classifying files, test data, and exports
 
-**Bối cảnh:** Một nền tảng hỗ trợ khách hàng lưu ticket, email, PDF scan và log kỹ thuật. Nhóm vận hành muốn dùng rule engine để phân loại rồi đồng bộ một số tài liệu sang dịch vụ tìm kiếm. Dữ liệu khác được copy vào staging để thử chức năng.
+**Context:** A customer support platform stores tickets, emails, scanned PDFs, and technical logs. The operations team wants to use a rule engine to classify data and sync selected documents to a search service. Other data is copied to staging for feature testing.
 
-Các tài sản minh họa:
+Illustrative assets:
 
-| Tài sản | Tín hiệu | Quyết định ban đầu |
+| Asset | Signal | Initial decision |
 |---|---|---|
-| Ticket chứa email thật trong nội dung | Pattern + nguồn support được xác minh | Đề xuất category `PERSONAL_CONTACT`; cần mức bảo vệ theo ngữ cảnh |
-| PDF scan có ảnh giấy tờ | Parser text thường không đọc được | Chuyển OCR/review an toàn; không xem “không khớp” là sạch |
-| Tài liệu lập trình chứa `demo@example.invalid` | Regex khớp email giả | Có thể false positive; kiểm tra ngữ cảnh/fixture |
-| Log có header `Authorization` | Field cấu trúc thuộc nhóm cấm thu | Ngăn ghi ở nguồn, xử lý dữ liệu đã lộ nếu có |
-| Dataset tổng hợp số ticket theo tháng | Kết quả từ nguồn nhạy cảm | Đánh giá lại sau tổng hợp, kiểm tra nguy cơ nhóm nhỏ |
-| Bản copy ticket vào staging | Exact copy từ asset được phân loại | Không tự hạ nhãn; ưu tiên dữ liệu giả lập và kiểm soát sao chép |
+| Ticket containing a real email in body | Pattern + verified support source | Propose `PERSONAL_CONTACT` category; requires context-appropriate protection |
+| Scanned PDF with ID document image | Standard text parser cannot read it | Route to secure OCR/review; do not treat "no match" as clean |
+| Coding guide containing `demo@example.invalid` | Regex matches dummy email | Potential false positive; check context/fixture |
+| Log containing `Authorization` header | Structured field in prohibited collection group | Prevent logging at source; remediate any exposed data if present |
+| Aggregated monthly ticket count dataset | Derived from sensitive source | Re-evaluate after aggregation, check small-group inference risk |
+| Ticket copy placed in staging | Exact copy from classified asset | Do not auto-downgrade; prefer synthetic data and copy controls |
 
-### 16.1. Phương án triển khai
+### 16.1. Implementation approach
 
-1. Đăng ký nguồn, owner, mục đích, asset ID và data flow của ticket, PDF, logs và kho tìm kiếm.
-2. Sử dụng schema/metadata đã xác minh để gắn nhãn ban đầu; kiểm tra nội dung tự do chỉ trong phạm vi cần thiết.
-3. Khi PDF không thể quét, trả `UNSCANNED` và hạn chế chia sẻ cho đến khi có xử lý bổ sung.
-4. Với regex khớp email giả, không dùng duy nhất kết quả đó để tuyên bố tài liệu chứa hồ sơ khách hàng; ghi evidence và cơ chế review.
-5. Tại log producer, loại header nhạy cảm trước khi phát sự kiện; không chỉ redaction ở dashboard.
-6. Khi indexing tài liệu, giữ source ID, classification và giới hạn mục đích tại từng chunk hoặc điểm truy xuất.
-7. Với staging, tạo dữ liệu giả lập hoặc bản biến đổi được duyệt; không copy nguyên production nếu không cần.
-8. Đối với export, policy engine kiểm tra cả nhãn, mục đích, bên nhận, tập trường và retention.
+1. Register sources, owners, purposes, asset IDs, and data flows for tickets, PDFs, logs, and the search store.
+2. Use verified schemas/metadata for initial labeling; inspect free-form content only within necessary bounds.
+3. When a PDF cannot be scanned, return `UNSCANNED` and restrict sharing until further processing.
+4. When a regex matches a dummy email, do not rely solely on that match to claim the document holds customer records; record evidence and review mechanisms.
+5. At the log producer, strip sensitive headers before emitting events; do not rely solely on dashboard redaction.
+6. When indexing documents, preserve source ID, classification, and purpose restrictions per chunk or retrieval point.
+7. For staging, generate synthetic data or approved transformed datasets; avoid copying raw production data unnecessarily.
+8. For exports, the policy engine verifies label, purpose, recipient, field subset, and retention.
 
-Mục tiêu không chỉ “phát hiện nhiều hơn” mà là **phát hiện đủ đáng tin để kiểm soát những hành động có hậu quả**.
+The goal is not simply "detecting more," but **detecting reliably enough to govern consequential actions**.
 
-## 17. Kiểm thử rule-based classification
+## 17. Testing rule-based classification
 
-| Nhóm kiểm thử | Thao tác | Kết quả mong đợi |
+| Test group | Action | Expected result |
 |---|---|---|
-| **Tên field** | Thêm `customer_email` vào schema đã xác minh | Category được đề xuất/áp dụng theo rule version |
-| **Tên gần giống** | Thêm boolean `email_sent` | Không coi là giá trị email chỉ vì trùng từ |
-| **Pattern dương tính** | Văn bản thử chứa `demo@example.invalid` | Bộ dò trả evidence đúng, không ghi giá trị vào audit |
-| **Pattern âm tính** | Chuỗi gần giống email nhưng không khớp điều kiện | Không kết luận sai; theo dõi chất lượng bộ dò |
-| **Nội dung ngữ cảnh** | Tài liệu hướng dẫn có dữ liệu giả | Không tự gán mức nhạy cảm cao khi thiếu bằng chứng |
-| **Bí mật kỹ thuật** | Trường annotation `CRYPTOGRAPHIC_SECRET` | Mức bảo vệ và handling requirement phù hợp |
-| **Xung đột luật** | Hai luật đề xuất mức khác nhau | Không hạ mức trái policy; ghi conflict/review |
-| **Nhãn nguồn** | Copy asset đã xác minh nhãn `SECRET` | Giữ nhãn và lineage |
-| **Hạ nhãn** | Client gửi `classification=PUBLIC` | Không thay nhãn đã phê duyệt |
-| **File không quét** | PDF bị mã hóa hoặc lỗi parser | `UNSCANNED`, hạn chế chia sẻ |
-| **OCR/scan** | File ảnh chứa thông tin thử | Được quét hoặc ghi cần review; không tự coi an toàn |
-| **Nhóm nhỏ** | Báo cáo tổng hợp chỉ có một cá nhân | Không tự hạ nhãn thành `PUBLIC` |
-| **Sai mục đích** | Yêu cầu dùng email cho report chỉ cần số đơn | Chặn field không cần theo policy |
-| **Log/trace** | Log request thử có token giả | Không ghi token tại nguồn, collector, lỗi hoặc export |
-| **Schema drift** | Thêm cột mới vào API/event | Phát hiện và yêu cầu rà soát/policy cập nhật |
-| **Rule version** | Bật bộ luật V2 trên một nhóm asset | Kết quả truy vết theo version, có rollback |
-| **Quyền scanner** | Scanner truy cập nguồn ngoài scope | Bị từ chối, audit metadata |
-| **DLP/export** | Export file chứa dữ liệu nhạy cảm sang đích chưa duyệt | Bị chặn vì policy, không chỉ gắn nhãn |
-| **Backup/restore** | Khôi phục asset sau khi thay đổi nhãn hoặc xóa | Tái áp dụng nhãn, quyền và retention thích hợp |
-| **Performance** | Quét file lớn, mẫu dễ gây regex chậm | Giới hạn tài nguyên, không làm treo pipeline |
-| **Deletion** | Xóa nguồn và bản dẫn xuất tới hạn | Index, cache, bản export thuộc phạm vi được xử lý và có evidence |
+| **Field name** | Add `customer_email` to verified schema | Category proposed/applied per rule version |
+| **Similar name** | Add boolean `email_sent` | Not treated as an email value merely due to word overlap |
+| **Positive pattern** | Test text contains `demo@example.invalid` | Detector returns accurate evidence without writing the value to audit logs |
+| **Negative pattern** | Email-like string failing criteria | No false conclusion; detector quality tracked |
+| **Contextual content** | Guide document with dummy data | No automatic high-sensitivity assignment without supporting evidence |
+| **Technical secret** | Field annotated `CRYPTOGRAPHIC_SECRET` | Appropriate protection level and handling requirements |
+| **Rule conflict** | Two rules propose different levels | Never downgrade contrary to policy; log conflict/review |
+| **Source label** | Copy asset verified as `SECRET` | Retain label and lineage |
+| **Downgrade** | Client sends `classification=PUBLIC` | Does not alter approved label |
+| **Unscanned file** | Encrypted PDF or parser failure | `UNSCANNED`, sharing restricted |
+| **OCR/scan** | Image file containing test info | Scanned or flagged for review; never assumed safe |
+| **Small group** | Summary report covering a single individual | Not automatically downgraded to `PUBLIC` |
+| **Wrong purpose** | Request email for report needing only order counts | Unnecessary field blocked per policy |
+| **Log/trace** | Log test request with dummy token | Token omitted at source, collector, error handler, and export |
+| **Schema drift** | Add new column to API/event | Detected and requires policy review/update |
+| **Rule version** | Enable V2 rule set on an asset group | Results traceable by version, rollback available |
+| **Scanner permissions** | Scanner accesses out-of-scope source | Denied, metadata audited |
+| **DLP/export** | Export file with sensitive data to unapproved destination | Blocked by policy, not merely labeled |
+| **Backup/restore** | Restore asset after label change or deletion | Reapply appropriate labels, permissions, and retention |
+| **Performance** | Scan large files, catastrophic regex patterns | Resource limits hold without stalling pipeline |
+| **Deletion** | Delete expired source and derived copies | In-scope indexes, caches, and exports processed with evidence |
 
-Các test nên kiểm tra **đầu ra của hệ thống ở điểm nhận**, không chỉ xem hàm phân loại trả tên nhãn. Nếu classifier hoạt động nhưng exporter bỏ qua nhãn, chính sách không được thực thi.
+Tests should verify **system output at the receiving boundary**, not just whether the classification function returns a label name. If the classifier works but the exporter ignores the label, policy is not enforced.
 
-### 17.1. Các chỉ số nên theo dõi
+### 17.1. Metrics to monitor
 
-- Tỷ lệ data asset có classification, category, owner và purpose đã được xác minh.
-- Phần trăm tài sản bị `UNKNOWN`, `UNSCANNED` hoặc `PENDING_REVIEW`.
-- Precision/recall theo rule, loại dữ liệu, nguồn và định dạng.
-- Số false negative nghiêm trọng được phát hiện từ kiểm toán/sự cố.
-- Tỷ lệ rule có unit/regression test và owner.
-- Số lần hạ nhãn, thay đổi rule hoặc ngoại lệ chưa có phê duyệt.
-- Thời gian từ khi asset thay đổi đến khi phân loại lại hoàn tất.
-- Tỷ lệ dữ liệu downstream giữ nhãn và lineage.
-- Tỷ lệ export bị chặn vì sai mục đích hoặc đích nhận.
-- Tỷ lệ bản sao quá hạn được xử lý theo retention và xóa.
-- Số credential thực bị phát hiện trong log/repository cùng thời gian khắc phục.
+- Percentage of data assets with verified classification, category, owner, and purpose.
+- Percentage of assets in `UNKNOWN`, `UNSCANNED`, or `PENDING_REVIEW`.
+- Precision/recall by rule, data type, source, and format.
+- Number of critical false negatives discovered via audits or incidents.
+- Percentage of rules with unit/regression tests and assigned owners.
+- Count of unapproved downgrades, rule changes, or exceptions.
+- Time elapsed from asset modification to re-classification completion.
+- Percentage of downstream data retaining labels and lineage.
+- Rate of exports blocked due to invalid purpose or destination.
+- Percentage of expired copies processed under retention and deletion.
+- Number of real credentials detected in logs/repositories and remediation time.
 
-Đừng chỉ tối ưu “số lượng phát hiện”. Một scanner tạo hàng nghìn cảnh báo giả có thể khiến đội vận hành bỏ qua rủi ro thực, trong khi hệ thống ít cảnh báo có thể đơn giản vì chưa quét đủ nguồn.
+Do not optimize solely for "detection volume." A scanner generating thousands of false alerts desensitizes operations teams to real risks, whereas a low-alert system may simply lack source coverage.
 
-## 18. Những sai lầm thường gặp
+## 18. Common pitfalls
 
-1. **Đánh đồng pattern match với quyết định phân loại cuối cùng.** Thiếu ngữ cảnh, nguồn và mức ảnh hưởng.
-2. **Xem nhãn là quyền xử lý.** Classification không tự tạo căn cứ hay cho phép dùng dữ liệu cho mục đích mới.
-3. **Tin tên field tuyệt đối.** Trường `email_sent` khác `customer_email`; `payload` có thể chứa bí mật.
-4. **Rule chạy sau ghi đè rule chạy trước.** Có thể hạ nhãn vô tình và tạo kết quả không ổn định.
-5. **Không có trạng thái chưa biết.** “Không match” bị coi là “dữ liệu công khai”.
-6. **Không xử lý parser/OCR thất bại.** PDF scan hoặc tài liệu mã hóa lọt qua như tài liệu sạch.
-7. **Ghi giá trị khớp vào audit.** Tạo kho dữ liệu nhạy cảm mới trong log hệ thống phân loại.
-8. **Dùng regex không giới hạn.** Dễ nghẽn tài nguyên hoặc bị khai thác với input lớn.
-9. **Chỉ quét bảng nghiệp vụ.** Bỏ qua file, log, cache, backup, event, test data và dữ liệu dẫn xuất.
-10. **Chỉ gắn nhãn ở nguồn.** Sau convert, export, OCR hoặc RAG, nhãn mất ở downstream.
-11. **Cho phép client tự quyết nhãn hoặc purpose.** Tạo đường vượt chính sách.
-12. **Dùng nhãn cũ sau khi nội dung thay đổi.** Quyết định không còn khớp phiên bản dữ liệu.
-13. **Không có phiên bản và review rule.** Khó giải thích vì sao một asset bị hạ nhãn hoặc chặn chia sẻ.
-14. **Tự động hạ nhãn sau masking không kiểm chứng.** Dữ liệu vẫn có thể liên kết hoặc tái nhận diện.
-15. **Không kết nối với enforcement.** Nhãn `SECRET` có trong catalog nhưng exporter và dashboard vẫn mở.
-16. **Không có tiêu chí retention/xóa.** Asset đã được phân loại nhưng bản sao tiếp tục tồn tại vô thời hạn.
+1. **Equating a pattern match with a final classification decision.** Lacks context, provenance, and impact level.
+2. **Treating a label as processing authorization.** Classification does not create a legal basis or permit repurposing data.
+3. **Trusting field names unconditionally.** `email_sent` differs from `customer_email`; `payload` may hold secrets.
+4. **Last matching rule wins.** Can accidentally downgrade labels and produce non-deterministic results.
+5. **No unknown state.** "No match" gets treated as "public data."
+6. **Ignoring parser/OCR failures.** Scanned PDFs or encrypted documents slip through as clean.
+7. **Writing matched values into audit logs.** Creates a secondary sensitive data store inside classification logs.
+8. **Unbounded regexes.** Prone to resource exhaustion or exploitation on large inputs.
+9. **Scanning only business tables.** Overlooks files, logs, caches, backups, events, test data, and derived outputs.
+10. **Labeling only at the source.** After conversion, export, OCR, or RAG, labels are lost downstream.
+11. **Allowing clients to self-assert labels or purposes.** Creates a policy bypass path.
+12. **Relying on stale labels after content changes.** Decisions no longer match the current data version.
+13. **Lacking rule versioning and review.** Makes it hard to explain why an asset was downgraded or blocked.
+14. **Auto-downgrading after unverified masking.** Data may still be linkable or re-identifiable.
+15. **Failing to connect labels to enforcement.** `SECRET` sits in the catalog while exporters and dashboards remain open.
+16. **Lacking retention/deletion criteria.** Assets are classified, yet copies persist indefinitely.
 
-## 19. Bài tập thực hành
+## 19. Practical exercise
 
-**Bối cảnh:** Một ứng dụng đặt lịch có bảng `appointments`, API Spring Boot, email hỗ trợ, tệp PDF, ảnh scan, log, data warehouse và môi trường staging. Tổ chức muốn thiết lập classifier dựa trên luật để bảo vệ dữ liệu, đồng thời cho phép dashboard thống kê số lịch theo ngày.
+**Context:** A scheduling application has an `appointments` table, a Spring Boot API, support emails, PDF files, scanned images, logs, a data warehouse, and a staging environment. The organization wants to set up a rule-based classifier to protect data while enabling a daily completed-appointments dashboard.
 
-Hệ thống có các tài sản giả lập sau:
+The system includes these synthetic assets:
 
-- Bảng `appointments` có `appointment_id`, `contact_email`, `contact_phone`, `appointment_date`, `notes` và `status`.
-- Ticket hỗ trợ chứa đoạn email giả lập, có thể chứa ghi chú tự do.
-- PDF scan có số liên hệ trong ảnh, không có text layer.
-- File cấu hình thử chứa chuỗi token giả lập.
-- Log hiện ghi URL đầy đủ và một số HTTP headers.
-- Dataset báo cáo hiện nhận toàn bộ bảng `appointments` dù chỉ cần số lịch hoàn tất theo ngày.
+- Table `appointments` with `appointment_id`, `contact_email`, `contact_phone`, `appointment_date`, `notes`, and `status`.
+- Support tickets containing synthetic email snippets and potentially free-form notes.
+- Scanned PDFs with contact numbers inside images and no text layer.
+- Test configuration files containing synthetic token strings.
+- Logs currently recording full URLs and certain HTTP headers.
+- A reporting dataset currently receiving the entire `appointments` table even though only daily completed counts are needed.
 
-Hãy hoàn thành các nhiệm vụ:
+Complete the following tasks:
 
-1. Xác định **data category**, mức phân loại sơ bộ và mục đích cho từng asset/field. Giải thích những trường hợp cần xác minh ngữ cảnh.
-2. Viết ít nhất năm **rule definitions** với `rule_id`, `scope`, điều kiện, category/level đề xuất, priority và review action.
-3. Phân biệt rule phát hiện thông tin nhạy cảm với rule **chặn field không cần cho mục đích báo cáo**.
-4. Thiết kế precedence khi một field nguồn đã được gắn `CONFIDENTIAL` nhưng một scanner chỉ phát hiện “văn bản thông thường”.
-5. Xây dựng trạng thái và quy trình khi PDF scan không OCR được, file mã hóa hoặc dữ liệu thiếu provenance.
-6. Đề xuất cấu trúc YAML cho một bản ghi classification result gồm rule version, evidence metadata, nguồn và review status.
-7. Thiết kế data map để nhãn đi cùng bản sao sang log, export, BI, staging và các file dẫn xuất.
-8. Sửa thiết kế log để không ghi raw URL query hoặc HTTP header chứa credential; đưa ra hai bài test cho đường lỗi.
-9. Thiết kế dataset báo cáo tối thiểu gồm ngày và số lịch hoàn tất; đánh giá khả năng suy luận từ nhóm nhỏ trước khi hạ nhãn.
-10. Xây ít nhất mười test dương tính/âm tính, conflict, schema drift, export, backup/restore và xóa.
-11. Nêu vai trò của data owner, security owner, data steward và engineering trong thay đổi rule/hạ nhãn.
+1. Identify **data categories**, preliminary classification levels, and purposes for each asset/field. Explain cases requiring contextual verification.
+2. Write at least five **rule definitions** with `rule_id`, `scope`, predicates, proposed category/level, priority, and review action.
+3. Distinguish rules detecting sensitive information from rules **blocking fields unnecessary for reporting**.
+4. Design precedence when a source field is labeled `CONFIDENTIAL` but a scanner detects only "ordinary text."
+5. Define states and workflows for un-OCRable scanned PDFs, encrypted files, or data lacking provenance.
+6. Propose a YAML structure for a classification result record including rule version, evidence metadata, source, and review status.
+7. Design a data map ensuring labels travel with copies to logs, exports, BI, staging, and derived files.
+8. Fix the logging design to avoid recording raw URL queries or HTTP headers containing credentials; provide two tests for error paths.
+9. Design a minimal reporting dataset containing date and completed count; evaluate small-group inference risk before downgrading.
+10. Build at least ten tests covering positives/negatives, conflicts, schema drift, exports, backup/restore, and deletion.
+11. Describe the roles of data owner, security owner, data steward, and engineering in rule changes/downgrades.
 
-**Gợi ý hướng giải:** Tên field `contact_email` và `contact_phone` là tín hiệu mạnh nhưng cần kiểm tra nguồn/schema để quyết định mức chính thức. `notes` là trường tự do: không thể coi an toàn chỉ vì không khớp pattern phổ biến. PDF scan cần OCR hoặc review; OCR thất bại thì không hạ mức. Mã token giả trong fixture giúp test quy tắc phát hiện mà không đưa bí mật thật vào bài học. Report theo ngày không cần địa chỉ liên hệ hoặc ghi chú; luồng báo cáo nên có giới hạn trường, quyền và retention riêng. Khi thay luật, phải chạy regression test và ghi version trước khi triển khai.
+**Solution hints:** `contact_email` and `contact_phone` field names are strong signals but require source/schema verification to determine formal levels. `notes` is free-form: it cannot be deemed safe simply because no common pattern matched. Scanned PDFs require OCR or review; OCR failure never triggers a downgrade. Dummy tokens in fixtures test detection rules without introducing real secrets into the lesson. Daily reports do not need contact addresses or notes; reporting streams require separate field limits, permissions, and retention. When changing rules, run regression tests and record versions before deployment.
 
-**Ghi nhớ:** *Rule-based classification* sử dụng các quy tắc minh bạch và có phiên bản để phát hiện và gắn nhãn dữ liệu dựa trên schema, nội dung, metadata, provenance và ngữ cảnh. Kết quả tốt gồm **category, level, trạng thái, bằng chứng và nguồn**; không chỉ một cờ `sensitive`. Cần xử lý xung đột, sai số và dữ liệu chưa biết một cách an toàn, rồi kết nối nhãn với quyền truy cập, purpose limitation, masking, DLP, retention, xóa và các bản sao. Chỉ khi chính sách được thực thi và kiểm thử trong luồng thật thì phân loại tự động mới góp phần giảm rủi ro dữ liệu.
+**Key takeaway:** *Rule-based classification* uses transparent, versioned rules to detect and label data based on schema, content, metadata, provenance, and context. Quality outputs capture **category, level, state, evidence, and source**—not merely a `sensitive` flag. Conflicts, errors, and unknowns must be handled safely, and labels must connect to access control, purpose limitation, masking, DLP, retention, deletion, and copies. Only when policies are enforced and tested across real flows does automated classification meaningfully reduce data risk.

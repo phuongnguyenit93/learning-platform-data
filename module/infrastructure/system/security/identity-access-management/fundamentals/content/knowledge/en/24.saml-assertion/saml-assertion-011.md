@@ -1,39 +1,39 @@
 # Assertion lifetime
 
-## 1. Một assertion được sử dụng trong bao lâu?
+## 1. How long can an assertion be used?
 
-Trong đăng nhập liên kết SAML, Identity Provider (IdP) phát hành assertion để Service Provider (SP) có căn cứ xác thực người dùng. **Assertion lifetime** là khoảng thời gian assertion có thể được chấp nhận cho mục đích đó. SP phải kiểm tra thời gian cùng với chữ ký, bên phát hành, bên nhận và các ràng buộc của luồng đăng nhập.
+In SAML federated sign-in, the Identity Provider (IdP) issues an assertion so the Service Provider (SP) has a basis to authenticate the user. **Assertion lifetime** is the time window during which the assertion can be accepted for that purpose. The SP must verify timing alongside signature, issuer, recipient, and sign-in flow constraints.
 
-Ví dụ, cổng nhân sự nhận một assertion lúc 09:00:20 để tạo phiên cho nhân viên. Thiết kế có thể cho phép trình bày assertion trong vài phút, còn phiên ứng dụng tồn tại lâu hơn theo chính sách riêng. Việc assertion hết hạn sau đó không tự động khiến mọi request đang dùng phiên ứng dụng bị từ chối.
+For example, the HR portal receives an assertion at 09:00:20 to create a session for an employee. The design may allow presenting the assertion for a few minutes, while the application session persists longer under a separate policy. The assertion expiring afterward does not automatically cause every request using the application session to be rejected.
 
-Đối với nền tảng IAM, cần trả lời ba câu hỏi riêng:
+For an IAM platform, three separate questions must be answered:
 
-- Assertion này còn đủ điều kiện để thiết lập đăng nhập hay không?
-- Lần xác thực của người dùng đã diễn ra cách đây bao lâu?
-- Phiên truy cập hiện tại còn đáp ứng chính sách của ứng dụng hay không?
+- Is this assertion still eligible to establish a sign-in?
+- How long ago did the user's authentication occur?
+- Does the current access session still satisfy the application's policy?
 
-Nếu gom ba câu hỏi thành một giá trị thời gian, hệ thống có thể vừa cho phép dùng lại bằng chứng đăng nhập quá lâu, vừa xử lý phiên không đúng kỳ vọng.
+Collapsing all three questions into a single time value can cause the system to allow reusing sign-in evidence for too long while handling sessions unexpectedly.
 
-## 2. Những mốc thời gian cần phân biệt
+## 2. Timestamps that must be distinguished
 
-Các trường trong SAML không có cùng ý nghĩa:
+Fields in SAML do not share the same meaning:
 
-| Vị trí hoặc trường | Ý nghĩa khi đọc assertion |
+| Location or field | Meaning when reading an assertion |
 | --- | --- |
-| `Assertion/@IssueInstant` | Thời điểm phát hành assertion; không tự biểu diễn hạn sử dụng |
-| `Conditions/@NotBefore` | Cận bắt đầu hiệu lực của assertion, nếu có |
-| `Conditions/@NotOnOrAfter` | Cận kết thúc hiệu lực của assertion, nếu có |
-| `SubjectConfirmationData/@NotOnOrAfter` | Hạn của việc xác nhận chủ thể theo phương thức tương ứng |
-| `AuthnStatement/@AuthnInstant` | Thời điểm người dùng được xác thực |
-| `AuthnStatement/@SessionNotOnOrAfter` | Mốc kết thúc phiên giữa chủ thể và bên phát hành được mô tả trong statement, nếu có |
+| `Assertion/@IssueInstant` | Time the assertion was issued; does not express an expiration deadline on its own |
+| `Conditions/@NotBefore` | Start bound of assertion validity, if present |
+| `Conditions/@NotOnOrAfter` | End bound of assertion validity, if present |
+| `SubjectConfirmationData/@NotOnOrAfter` | Expiration of subject confirmation under the corresponding method |
+| `AuthnStatement/@AuthnInstant` | Time when the user was authenticated |
+| `AuthnStatement/@SessionNotOnOrAfter` | Instant marking the end of the session between subject and issuer described in the statement, if present |
 
-`NotBefore` bao gồm chính mốc bắt đầu; `NotOnOrAfter` loại trừ chính mốc kết thúc. Các giá trị thời gian dùng UTC. Các định nghĩa nằm trong SAML Core, mục 1.3.3, 2.3.3, 2.4.1.2, 2.5 và 2.7.2. [OASIS SAML Core 2.0](https://docs.oasis-open.org/security/saml/v2.0/saml-core-2.0-os.pdf)
+`NotBefore` is inclusive of the start instant; `NotOnOrAfter` is exclusive of the end instant. Timestamps use UTC. Definitions are in SAML Core, Sections 1.3.3, 2.3.3, 2.4.1.2, 2.5, and 2.7.2. [OASIS SAML Core 2.0](https://docs.oasis-open.org/security/saml/v2.0/saml-core-2.0-os.pdf)
 
-Từ bảng trên có thể hình dung một assertion được phát hành ngay bây giờ nhưng chứng thực một lần đăng nhập đã diễn ra trước đó. Muốn yêu cầu xác thực gần đây cho thao tác nhạy cảm, chỉ nhìn `IssueInstant` là chưa đủ.
+From the table above, one can envision an assertion issued right now yet attesting to an authentication that happened earlier. To require recent authentication for sensitive operations, looking solely at `IssueInstant` is insufficient.
 
-## 3. Đọc khoảng hiệu lực trong Conditions
+## 3. Reading the validity interval in Conditions
 
-Đoạn XML sau chỉ minh họa một phần của assertion, không phải thông điệp SAML hoàn chỉnh để đưa vào vận hành:
+The following XML snippet illustrates only part of an assertion, not a complete SAML message ready for operations:
 
 ```xml
 <saml:Conditions
@@ -46,29 +46,29 @@ Từ bảng trên có thể hình dung một assertion được phát hành ngay
 </saml:Conditions>
 ```
 
-Nếu tạm bỏ qua sai lệch đồng hồ, khoảng thời gian trong ví dụ là:
+Temporarily ignoring clock skew, the time interval in the example is:
 
 ```text
-09:00:00Z <= thời điểm SP kiểm tra < 09:03:00Z
+09:00:00Z <= SP check time < 09:03:00Z
 ```
 
-| Thời điểm SP kiểm tra | Kết quả riêng của điều kiện thời gian |
+| SP check time | Result of time condition alone |
 | --- | --- |
-| `08:59:59Z` | Chưa có hiệu lực |
-| `09:00:00Z` | Đạt cận bắt đầu |
-| `09:02:59Z` | Còn trong khoảng |
-| `09:03:00Z` | Đã hết hạn |
-| `09:03:01Z` | Đã hết hạn |
+| `08:59:59Z` | Not yet valid |
+| `09:00:00Z` | Meets start bound |
+| `09:02:59Z` | Within interval |
+| `09:03:00Z` | Expired |
+| `09:03:01Z` | Expired |
 
-Đạt điều kiện thời gian chỉ cho phép tiếp tục đánh giá các điều kiện khác. Chẳng hạn, assertion trong ví dụ vẫn phải bị từ chối nếu đang được trình bày cho một SP không thuộc audience được phép.
+Passing the time condition only permits continuing to evaluate other conditions. For example, the assertion in the example must still be rejected if presented to an SP outside the permitted audience.
 
-Một lỗi ở biên thường gặp là dùng phép so sánh `now <= NotOnOrAfter`. Khi đó, phần mềm chấp nhận thêm đúng thời điểm mà tên trường đã yêu cầu loại trừ. Nên biểu diễn khoảng bằng ký hiệu `[bắt đầu, kết thúc)` trong tài liệu và ca kiểm thử để tránh hiểu nhầm.
+A common boundary bug is using `now <= NotOnOrAfter`. In that case, software accepts at the exact instant that the field name requires excluding. Intervals should be represented using `[start, end)` notation in documentation and test cases to prevent misunderstanding.
 
-## 4. Hạn của bearer SubjectConfirmation
+## 4. Expiration of bearer SubjectConfirmation
 
-Trong Web Browser SSO Profile, bearer `SubjectConfirmationData` cần có `Recipient` và `NotOnOrAfter`, không được có `NotBefore`; với phản hồi cho `AuthnRequest`, `InResponseTo` phải tương ứng với request. Khi dùng HTTP POST, SP phải chống replay bằng cách lưu các assertion ID đã dùng trong khoảng assertion còn được chấp nhận. [OASIS SAML Profiles 2.0, mục 4.1.4.2–4.1.4.5](https://docs.oasis-open.org/security/saml/v2.0/saml-profiles-2.0-os.pdf)
+In the Web Browser SSO Profile, bearer `SubjectConfirmationData` must have `Recipient` and `NotOnOrAfter`, and must not have `NotBefore`; for responses to `AuthnRequest`, `InResponseTo` must match the request. When using HTTP POST, the SP must prevent replay by storing used assertion IDs for the duration the assertion remains acceptable. [OASIS SAML Profiles 2.0, Sections 4.1.4.2–4.1.4.5](https://docs.oasis-open.org/security/saml/v2.0/saml-profiles-2.0-os.pdf)
 
-Đoạn minh họa cho một luồng SP khởi tạo đăng nhập:
+Illustrative snippet for an SP-initiated sign-in flow:
 
 ```xml
 <saml:SubjectConfirmation
@@ -81,141 +81,141 @@ Trong Web Browser SSO Profile, bearer `SubjectConfirmationData` cần có `Recip
 </saml:SubjectConfirmation>
 ```
 
-Ghép đoạn này với `Conditions` ở phần trước, ta có hai cận trên:
+Combining this snippet with `Conditions` from the previous section gives two upper bounds:
 
 ```text
-Conditions kết thúc:                 09:03:00Z
-Bearer confirmation kết thúc:        09:02:00Z
+Conditions end:                      09:03:00Z
+Bearer confirmation end:             09:02:00Z
 ```
 
-Trong ví dụ có đúng một bearer confirmation này, thời điểm `09:02:30Z` không còn phù hợp để xác nhận bearer, dù `Conditions` vẫn còn hiệu lực. Không chọn mốc muộn hơn để bỏ qua một ràng buộc đã thất bại.
+In this example with this single bearer confirmation, timestamp `09:02:30Z` is no longer suitable for bearer confirmation, even though `Conditions` is still valid. Do not pick the later timestamp to ignore a failed constraint.
 
-Với dữ liệu có nhiều phương thức hoặc nhiều `SubjectConfirmation`, thư viện phải đánh giá một phương án xác nhận phù hợp và đầy đủ. Không lấy một trường từ phương án thứ nhất rồi ghép với trường của phương án thứ hai để tạo ra phương án giả định luôn hợp lệ.
+With data containing multiple methods or multiple `SubjectConfirmation` elements, the library must evaluate a suitable and complete confirmation option. Do not take one field from the first option and combine it with a field from the second option to fabricate a supposedly valid option.
 
-## 5. Clock skew: cho phép sai lệch đồng hồ có giới hạn
+## 5. Clock skew: allowing bounded clock drift
 
-Giả sử đồng hồ IdP đi nhanh hơn SP 15 giây. IdP vừa phát hành assertion với `NotBefore` bằng thời điểm hiện tại của nó; SP có thể thấy assertion đang nằm trong tương lai. Ngược lại, SP đi nhanh có thể cho rằng assertion vừa hết hạn.
+Suppose the IdP clock runs 15 seconds faster than the SP. The IdP just issued an assertion with `NotBefore` equal to its current time; the SP may see the assertion as lying in the future. Conversely, a faster SP might think an assertion just expired.
 
-**Clock skew allowance** là mức dung sai được cấu hình để xử lý sai lệch này. Đây là quyết định vận hành, không phải một giá trị mặc định nên sao chép giữa mọi hệ thống.
+**Clock skew allowance** is the configured tolerance to handle this drift. It is an operational decision, not a default number to copy blindly across all systems.
 
-Một mô hình tính minh họa với `N` là thời điểm kiểm tra, `B` là cận bắt đầu, `E` là cận kết thúc và `Δ` là dung sai không âm:
+An illustrative calculation model where `N` is check time, `B` is start bound, `E` is end bound, and `Δ` is non-negative tolerance:
 
 ```text
-Kiểm tra cận bắt đầu:  N + Δ >= B
-Kiểm tra cận kết thúc: N - Δ < E
+Start bound check:  N + Δ >= B
+End bound check:    N - Δ < E
 ```
 
-Với `Δ = 30 giây`, khoảng Conditions của ví dụ được chấp nhận về mặt thời gian từ `08:59:30Z` đến trước `09:03:30Z`. Với bearer confirmation đã chọn, cận trên tương ứng là trước `09:02:30Z`. Đây là hệ quả của mô hình trên, không phải giá trị cấu hình bắt buộc của SAML.
+With `Δ = 30 seconds`, the example's Conditions window is accepted time-wise from `08:59:30Z` until before `09:03:30Z`. For the chosen bearer confirmation, the corresponding upper bound is before `09:02:30Z`. This is a consequence of the model above, not a mandatory SAML configuration value.
 
-Mức dung sai càng lớn thì khoảng chấp nhận thực tế càng rộng. Cần đồng bộ thời gian trên IdP, các node SP và hạ tầng liên quan; theo dõi độ lệch; rồi chọn dung sai dựa trên dữ liệu vận hành và yêu cầu bảo mật. Tăng skew để che giấu đồng hồ sai hàng chục phút sẽ làm suy yếu mục đích của lifetime ngắn.
+The larger the tolerance, the wider the effective acceptance window. Time must be synchronized across the IdP, SP nodes, and related infrastructure; drift should be monitored; and tolerance should be chosen based on operational data and security requirements. Increasing skew to hide clocks off by tens of minutes undermines the purpose of short lifetimes.
 
-Khi tích hợp thư viện, cần xác định nó đã áp dụng skew ở đâu. Nếu adapter và thư viện cùng cộng một mức dung sai cho cùng phép kiểm tra, cửa sổ thực tế có thể rộng hơn dự kiến. Đồng thời, chính sách giới hạn tuổi tối đa phải ghi rõ có cho phép dung sai riêng hay không.
+When integrating a library, determine where it already applies skew. If both an adapter and the library add a tolerance to the same check, the actual window can be wider than expected. Furthermore, maximum-age policies must specify whether separate tolerance is allowed.
 
-## 6. Giới hạn thời gian từ phía SP
+## 6. Time limits from the SP side
 
-SP không nên chỉ hỏi “IdP có ghi một hạn hết hạn ở đâu đó không?”. Một chính sách tích hợp có thể bổ sung các ràng buộc sau:
+The SP should not merely ask "Did the IdP put an expiration somewhere?". An integration policy can add the following constraints:
 
-| Ràng buộc của SP | Vấn đề cần kiểm soát |
+| SP constraint | Issue to control |
 | --- | --- |
-| Tuổi tối đa từ `IssueInstant` | Tránh chấp nhận assertion đã phát hành quá lâu theo chính sách địa phương |
-| Giới hạn thời điểm phát hành trong tương lai | Phát hiện đồng hồ lệch hoặc thông điệp không hợp lý |
-| Thời gian chờ của request đăng nhập | Không chấp nhận phản hồi gắn với một giao dịch đã đóng |
-| Tuổi tối đa của lần xác thực | Yêu cầu người dùng xác thực đủ gần thời điểm thao tác |
-| Các trường thời gian bắt buộc theo hợp đồng tích hợp | Không biến dữ liệu thiếu thành thời hạn vô hạn |
+| Max age from `IssueInstant` | Avoid accepting assertions issued too long ago per local policy |
+| Future issuance limit | Detect skewed clocks or unreasonable messages |
+| Sign-in request timeout | Do not accept responses tied to a closed transaction |
+| Max age of authentication | Require user authentication sufficiently close to the operation |
+| Mandatory time fields per integration contract | Do not turn missing data into infinite validity |
 
-Đây là ví dụ thiết kế chính sách SP; phải cấu hình theo profile, thư viện và thỏa thuận với IdP. Một thuộc tính tùy chọn trong schema tổng quát không có nghĩa SP phải chấp nhận thiếu thuộc tính đó trong mọi tích hợp.
+These are examples of SP policy design; they must be configured according to profile, library, and agreement with the IdP. An attribute being optional in the general schema does not mean the SP must accept its absence in every integration.
 
-Có thể mô hình hóa cận trên của ví dụ đơn giản như sau:
-
-```text
-Hạn chấp nhận = mốc sớm nhất trong các cận trên áp dụng:
-  - Conditions.NotOnOrAfter, nếu có;
-  - SubjectConfirmationData.NotOnOrAfter của phương án được chọn;
-  - IssueInstant + tuổi tối đa mà SP cho phép;
-  - hạn giao dịch đăng nhập đang chờ.
-```
-
-Mỗi cận có thể có quy tắc dung sai riêng. Đừng cộng skew vào toàn bộ biểu thức nếu chính sách chỉ cho phép skew đối với timestamp do IdP gửi.
-
-Với thao tác nâng đặc quyền, tuổi assertion và tuổi lần xác thực cần được đánh giá riêng. Ví dụ, một assertion được phát hành lúc 09:00 có thể mang `AuthnInstant` lúc 07:00. Chính sách yêu cầu xác thực trong vòng 10 phút sẽ không được thỏa mãn chỉ vì assertion mới phát hành.
-
-## 7. Lifetime ngắn và chống replay giải quyết hai vấn đề khác nhau
-
-Giả sử kẻ tấn công lấy được bản sao assertion có thể trình bày trong hai phút. Rút lifetime xuống 30 giây làm cửa sổ tấn công ngắn hơn, nhưng trong 30 giây đó vẫn cần chặn dùng lại assertion đã được tiêu thụ.
-
-Thiết kế một replay cache cho cụm SP cần cân nhắc:
-
-1. Khóa nhận diện gắn với assertion ID và phạm vi issuer hoặc tenant thích hợp, thay vì chỉ dựa vào tên người dùng.
-2. Thao tác đánh dấu đã dùng có tính nguyên tử, trước khi tạo phiên thành công. Hai request đồng thời không được cùng thấy trạng thái “chưa dùng”.
-3. Các node xử lý cùng một tích hợp có cùng khả năng phát hiện replay; cache riêng từng node có thể bị vượt qua khi request chuyển node.
-4. Bản ghi tồn tại ít nhất đến hết khoảng assertion còn có thể được chấp nhận, tính cả dung sai thực tế liên quan.
-5. Khi kho chống replay không khả dụng, xử lý theo chính sách lỗi đã định trước; không âm thầm bỏ kiểm tra rồi tạo phiên.
-
-Ví dụ, bearer confirmation hết hạn lúc `09:02:00Z` nhưng validator có thể chấp nhận đến trước `09:02:30Z`. Nếu xóa bản ghi chống replay ngay lúc `09:02:00Z`, hệ thống tạo ra khoảng trống 30 giây. Sau khi cache quên ID, bản sao assertion có thể tiếp tục vượt qua điều kiện thời gian.
-
-Không kéo dài TTL bằng dữ liệu thời gian tùy ý của một thông điệp chưa được tin cậy. Trước khi ghi cache, hệ thống cần hoàn tất các kiểm tra mật mã và giới hạn chính sách tương ứng, tránh để dữ liệu giả tạo chiếm tài nguyên lâu dài.
-
-## 8. Tách assertion lifetime khỏi phiên ứng dụng
-
-Xét một thiết kế minh họa:
+A simple example's upper bound can be modeled as:
 
 ```text
-09:00:00  IdP phát hành assertion
-09:00:20  SP xác minh và tiêu thụ assertion, tạo phiên ứng dụng
-09:02:00  Bearer confirmation hết hạn
-09:30:00  Phiên có thể hết idle timeout nếu người dùng không hoạt động
-10:00:20  Phiên đạt absolute timeout theo chính sách ví dụ
+Acceptance deadline = earliest of the applicable upper bounds:
+  - Conditions.NotOnOrAfter, if present;
+  - SubjectConfirmationData.NotOnOrAfter of the selected option;
+  - IssueInstant + max age permitted by the SP;
+  - pending sign-in transaction deadline.
 ```
 
-Các mốc trên thuộc những bộ kiểm soát khác nhau. Từ lúc đã tạo phiên, request nghiệp vụ thường mang cookie phiên của SP. SP phải kiểm soát cookie, trạng thái phiên, thời gian không hoạt động, thời hạn tuyệt đối và quyền truy cập hiện tại của người dùng.
+Each bound may have its own tolerance rule. Do not add skew to the entire expression if policy only allows skew for timestamps sent by the IdP.
 
-`SessionNotOnOrAfter` cần được tích hợp theo ngữ nghĩa và chính sách phiên của sản phẩm; không tự động thay thế mọi timeout của SP. Trong một thiết kế yêu cầu ràng buộc phiên SP theo mốc này, SP phải thực thi ràng buộc đó rõ ràng và vẫn có thể đặt thời hạn địa phương ngắn hơn.
+For privilege-elevation operations, assertion age and authentication age must be evaluated separately. For example, an assertion issued at 09:00 may carry an `AuthnInstant` of 07:00. A policy requiring authentication within 10 minutes is not satisfied simply because the assertion was freshly issued.
 
-Tương tự, một nhân viên bị thu hồi quyền sau khi đã đăng nhập có thể vẫn sở hữu phiên. Giảm assertion lifetime không tự giải quyết việc thu hồi phiên hoặc quyền đã lưu trong session. IAM cần cơ chế cập nhật quyền, vô hiệu hóa phiên hoặc yêu cầu xác thực lại phù hợp với rủi ro của nghiệp vụ.
+## 7. Short lifetime and anti-replay solve two different problems
 
-## 9. Luồng kiểm tra minh họa
+Suppose an attacker obtains a copy of an assertion presentable for two minutes. Shrinking lifetime to 30 seconds shortens the attack window, yet within those 30 seconds reusing an already-consumed assertion must still be blocked.
 
-Mã giả dưới đây thể hiện vị trí của lifetime trong luồng xác thực, không phải mã triển khai đầy đủ của một SAML validator:
+Designing a replay cache for an SP cluster must consider:
+
+1. Identifier keys bound to assertion ID and appropriate issuer or tenant scope, rather than relying only on username.
+2. Marking as used is atomic, before successfully creating a session. Two concurrent requests must not both observe an "unused" state.
+3. Nodes handling the same integration share the ability to detect replay; per-node local caches can be bypassed when requests hit another node.
+4. Records persist at least until the end of the window in which the assertion can still be accepted, including actual applicable tolerance.
+5. When the replay store is unavailable, handle according to predefined error policy; do not silently skip the check and create a session.
+
+For example, bearer confirmation expires at `09:02:00Z` but the validator may accept until before `09:02:30Z`. Deleting the anti-replay record right at `09:02:00Z` creates a 30-second gap. Once the cache forgets the ID, a copy of the assertion can still pass the time condition.
+
+Do not extend TTL using arbitrary timing data from an untrusted message. Before writing to the cache, the system must complete cryptographic checks and corresponding policy limits to avoid letting forged data occupy storage long-term.
+
+## 8. Separating assertion lifetime from application session
+
+Consider an illustrative design:
 
 ```text
-nhận Response tại ACS
-  -> phân tích bằng thư viện SAML với cấu hình XML an toàn
-  -> xác minh cấu trúc, chữ ký và liên kết tới đúng assertion được sử dụng
-  -> kiểm tra issuer, audience, recipient và giao dịch tương ứng
-  -> chọn và kiểm tra đầy đủ một subject confirmation phù hợp
-  -> kiểm tra mọi ràng buộc thời gian và chính sách tuổi xác thực
-  -> kiểm tra các Conditions còn lại
-  -> đánh dấu assertion ID đã dùng bằng thao tác nguyên tử
-  -> tạo phiên ứng dụng theo chính sách của SP
+09:00:00  IdP issues assertion
+09:00:20  SP verifies and consumes assertion, creates application session
+09:02:00  Bearer confirmation expires
+09:30:00  Session may hit idle timeout if user is inactive
+10:00:20  Session reaches absolute timeout per example policy
 ```
 
-Chỉ các giá trị thuộc nội dung đã được xác minh tính toàn vẹn mới được dùng làm căn cứ tin cậy. Việc đọc được một timestamp hợp lệ về cú pháp không chứng minh timestamp đó do IdP đáng tin cậy phát hành.
+These timestamps belong to different control mechanisms. Once the session is created, business requests typically carry the SP's session cookie. The SP must control cookies, session state, idle time, absolute expiration, and the user's current access permissions.
 
-Trong phần kiểm tra thời gian, nên lấy một giá trị `now` cho lần đánh giá liên quan, dùng kiểu thời gian biểu diễn một thời điểm tuyệt đối và từ chối dữ liệu không parse được. So sánh chuỗi ngày giờ hoặc chuyển timestamp sang giờ địa phương rồi bỏ thông tin múi giờ dễ gây lỗi.
+`SessionNotOnOrAfter` must be integrated according to the product's session semantics and policy; it does not automatically replace all SP timeouts. In a design requiring SP sessions to be bounded by this timestamp, the SP must enforce that bound explicitly and may still set shorter local limits.
 
-Khi nhiều node cùng xử lý, cần áp dụng cùng chính sách lifetime và skew. Nếu node A chấp nhận assertion nhưng node B từ chối tại cùng một thời điểm, người dùng sẽ gặp lỗi phụ thuộc node, rất khó phân biệt với lỗi mạng hoặc lỗi trình duyệt.
+Similarly, an employee whose permissions are revoked after signing in may still hold a session. Reducing assertion lifetime does not solve revoking sessions or permissions stored in the session. IAM needs mechanisms to update permissions, invalidate sessions, or require re-authentication commensurate with business risk.
 
-## 10. Kiểm thử và quan sát vận hành
+## 9. Illustrative verification flow
 
-Có thể xây dựng bộ kiểm thử bằng đồng hồ điều khiển được, thay vì chờ thời gian thực trôi qua:
+The pseudocode below shows where lifetime sits in the authentication flow, not full implementation code for a SAML validator:
 
-| Tình huống | Kỳ vọng cần kiểm chứng |
+```text
+receive Response at ACS
+  -> parse with SAML library using secure XML configuration
+  -> verify structure, signature, and binding to exact assertion used
+  -> verify issuer, audience, recipient, and corresponding transaction
+  -> select and fully validate an appropriate subject confirmation
+  -> verify all time constraints and authentication age policy
+  -> verify remaining Conditions
+  -> atomically mark assertion ID as used
+  -> create application session per SP policy
+```
+
+Only values from integrity-verified content may be used as grounds for trust. Parsing a syntactically valid timestamp does not prove that timestamp was issued by a trusted IdP.
+
+In time verification, capture a single `now` value for the relevant evaluation, use a time type representing an absolute instant, and reject unparseable data. Comparing date-time strings or converting timestamps to local time while dropping timezone info is error-prone.
+
+When multiple nodes process traffic, apply the exact same lifetime and skew policy. If node A accepts an assertion while node B rejects it at the same instant, users will encounter node-dependent errors that are hard to distinguish from network or browser issues.
+
+## 10. Testing and operational observability
+
+Test suites can be built with a controllable clock instead of waiting for real time to elapse:
+
+| Scenario | Expectation to verify |
 | --- | --- |
-| Ngay trước, đúng và ngay sau `NotBefore` | Đúng quy tắc cận bắt đầu và skew đã chọn |
-| Ngay trước, đúng và ngay sau `NotOnOrAfter` | Đúng quy tắc cận kết thúc loại trừ |
-| Conditions còn hạn, bearer confirmation hết hạn | Không tạo phiên bằng confirmation đã hết hạn |
-| Assertion mới nhưng lần xác thực quá cũ | Chính sách tuổi xác thực hoạt động độc lập |
-| Thiếu trường bắt buộc hoặc timestamp sai định dạng | Từ chối rõ nguyên nhân, không cấp thời hạn vô hạn |
-| Hai lần gửi cùng assertion đồng thời tới hai node | Chỉ một lần có thể tiêu thụ assertion thành công |
-| Phát lại sau hạn gốc nhưng còn trong skew | Replay cache vẫn chặn được |
-| Assertion hết hạn sau khi phiên đã được tạo | Phiên được xử lý theo chính sách phiên đã thiết kế |
+| Just before, at, and just after `NotBefore` | Correct start-bound and chosen skew rules |
+| Just before, at, and just after `NotOnOrAfter` | Correct exclusive end-bound rule |
+| Conditions valid, bearer confirmation expired | Do not create session with expired confirmation |
+| Fresh assertion yet authentication too old | Authentication age policy operates independently |
+| Missing required field or malformed timestamp | Reject with clear reason, do not grant infinite validity |
+| Two concurrent submissions of same assertion to two nodes | Only one can consume the assertion successfully |
+| Replay after original expiration but within skew | Replay cache still blocks it |
+| Assertion expires after session was created | Session handled per designed session policy |
 
-Khi phân tích lỗi thời gian, nên ghi mã lỗi riêng như `ASSERTION_NOT_YET_VALID`, `ASSERTION_EXPIRED`, `SUBJECT_CONFIRMATION_EXPIRED` hoặc `AUTHENTICATION_TOO_OLD`. Những tên này là ví dụ mã lỗi nội bộ, không phải status code bắt buộc của chuẩn SAML.
+When analyzing timing errors, log specific error codes such as `ASSERTION_NOT_YET_VALID`, `ASSERTION_EXPIRED`, `SUBJECT_CONFIRMATION_EXPIRED`, or `AUTHENTICATION_TOO_OLD`. These names are internal error code examples, not mandatory status codes of the SAML standard.
 
-Log có thể chứa thời điểm nhận, node xử lý, issuer đã xác minh, các cận thời gian cần thiết và mức skew cấu hình. Hạn chế dữ liệu nhận diện; không ghi toàn bộ SAML Response, assertion hoặc thông tin nhạy cảm chỉ để điều tra lỗi hết hạn.
+Logs can contain receipt time, processing node, verified issuer, necessary time bounds, and configured skew. Minimize identifying data; do not log full SAML Responses, assertions, or sensitive details just to investigate expiration errors.
 
-## 11. Vận dụng vào thiết kế IAM
+## 11. Applying to IAM design
 
-Khi tích hợp một IdP mới, nhóm phụ trách nên thống nhất thời gian cho phép chuyển giao assertion, tuổi tối đa SP chấp nhận, độ lệch đồng hồ, thời gian chờ request, tuổi lần xác thực cho thao tác nhạy cảm và chính sách phiên sau đăng nhập. Những giá trị ví dụ trong bài không thay thế quá trình thống nhất đó.
+When onboarding a new IdP, responsible teams should agree on allowed assertion delivery time, max age accepted by the SP, clock skew, request timeout, authentication age for sensitive operations, and post-sign-in session policy. Example values in this article do not substitute for that agreement process.
 
-Một hệ thống kiểm soát tốt lifetime sẽ từ chối bằng chứng đến quá sớm, quá muộn hoặc đã bị dùng lại, trong khi vẫn giữ chính sách phiên và vòng đời quyền nhất quán. Với tài khoản đặc quyền, cần phối hợp lifetime với yêu cầu MFA hoặc xác thực lại, giới hạn phiên và cơ chế thu hồi quyền; không coi một assertion còn hạn là quyền truy cập vô điều kiện.
+A system that controls lifetime well will reject evidence arriving too early, too late, or reused, while maintaining consistent session policies and permission lifecycles. For privileged accounts, coordinate lifetime with MFA or re-authentication requirements, session limits, and permission revocation mechanisms; do not treat an unexpired assertion as unconditional access.

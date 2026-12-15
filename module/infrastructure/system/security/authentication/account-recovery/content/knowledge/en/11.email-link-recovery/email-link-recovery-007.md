@@ -1,29 +1,29 @@
-# Recovery link revocation — Thu hồi liên kết khôi phục tài khoản
+# Recovery link revocation
 
-## 1. Thu hồi liên kết là thu hồi quyền nào?
+## 1. What privileges does link revocation revoke?
 
-**Thu hồi liên kết khôi phục** là làm cho quyền được mang bởi liên kết mất hiệu lực trước thời điểm hết hạn tự nhiên. Sau khi quyết định thu hồi đã có hiệu lực, người cầm liên kết không được dùng nó để tiếp tục hành động mà hệ thống vừa cấm.
+**Recovery link revocation** means invalidating the privileges carried by a link before its natural expiration time. Once a revocation decision has taken effect, anyone holding the link must not be able to use it to continue the action the system just prohibited.
 
-Ví dụ, Lan yêu cầu liên kết đặt lại mật khẩu lúc 09:00. Đến 09:03, Lan phát hiện hộp thư bị truy cập trái phép và yêu cầu vô hiệu các liên kết khôi phục đang tồn tại. Một liên kết vẫn ghi “có hiệu lực trong 15 phút” không được tiếp tục hoạt động tới 09:15 nếu hệ thống đã xác nhận thu hồi thành công.
+For example, Lan requests a password reset link at 09:00. At 09:03, Lan discovers unauthorized access to their mailbox and requests invalidating existing recovery links. A link still stating "valid for 15 minutes" must not continue working until 09:15 once the system has confirmed successful revocation.
 
-Trong module `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, thu hồi giúp giảm nguy cơ chiếm đoạt tài khoản khi người dùng mất mật khẩu, MFA, passkey hoặc thiết bị xác thực. Nó nối thiết kế token dùng một lần với xác minh danh tính, đánh giá rủi ro, chống lạm dụng và quản lý phiên. Một liên kết bị thu hồi đúng lúc phải chặn được quyền khôi phục tương ứng, kể cả khi người tấn công đang thao tác ở bước tiếp theo.
+In the `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY` module, revocation reduces account takeover risk when users lose passwords, MFA, passkeys, or authentication devices. It connects single-use token design with identity verification, risk assessment, anti-abuse, and session management. A timely revoked link must block the corresponding recovery privilege even if an attacker is already operating at the next step.
 
-Điểm quan trọng là liên kết có thể đã được đổi thành **recovery grant**: quyền tạm thời để đặt mật khẩu hoặc thực hiện bước khôi phục cụ thể. Chặn riêng token trong URL mà vẫn để grant đã tạo hoạt động có thể không đáp ứng mục tiêu bảo mật.
+A key point is that the link may already have been exchanged for a **recovery grant**: temporary privilege to set a password or perform a specific recovery step. Blocking only the URL token while leaving an already-created grant active may fail to meet security objectives.
 
-Sau bài này, người học cần xác định được sự kiện nào gây thu hồi, phạm vi thu hồi, cách kiểm tra hiệu lực tại máy chủ và cách xử lý cạnh tranh giữa thu hồi với hoàn tất khôi phục.
+After this lesson, learners should be able to identify which events trigger revocation, revocation scopes, how to check validity on the server, and how to handle races between revocation and recovery completion.
 
-## 2. Phân biệt hết hạn, đã dùng và bị thu hồi
+## 2. Distinguishing expired, used, and revoked
 
-| Khái niệm | Nguyên nhân | Ý nghĩa khi người dùng mở liên kết |
+| Concept | Cause | Meaning when user opens link |
 |---|---|---|
-| Hết hạn | Thời gian máy chủ đã tới hoặc vượt `expiresAt` | Token không còn dùng được, dù tác vụ dọn dữ liệu chưa chạy |
-| Đã dùng | Token được tiêu thụ thành công theo thiết kế dùng một lần | Không được đổi lại cùng token thành quyền mới |
-| Bị thu hồi | Một quyết định bảo mật hoặc nghiệp vụ chủ động vô hiệu hóa quyền | Không được dùng dù thời hạn ban đầu vẫn còn |
-| Đã hoàn tất khôi phục | Hành động cuối đã được chấp nhận | Quyền tạm thời đã đóng; các liên kết và grant liên quan cần được xử lý theo chính sách |
+| Expired | Server time has reached or passed `expiresAt` | Token is no longer usable, even if cleanup job has not run |
+| Used | Token was successfully consumed per single-use design | Cannot exchange the same token again for a new grant |
+| Revoked | A security or business decision actively invalidated the privilege | Cannot be used even if original time remains |
+| Recovery completed | Final action has been accepted | Temporary privilege is closed; related links and grants must be handled per policy |
 
-Ba điều kiện đầu có thể cùng tồn tại theo thời gian. Token đã dùng lúc 09:01 vẫn có thể thuộc một yêu cầu bị thu hồi lúc 09:03. Không nên làm mất lịch sử tiêu thụ chỉ vì sau đó có quyết định thu hồi.
+The first three conditions can coexist over time. A token used at 09:01 can still belong to a request revoked at 09:03. Consumption history should not be lost simply because a revocation decision happened afterward.
 
-Một mô hình đơn giản lưu các mốc độc lập:
+A simple model stores independent timestamps:
 
 ```text
 EmailRecoveryChallenge
@@ -36,65 +36,65 @@ EmailRecoveryChallenge
   contactId
   contactVersion
   expiresAt
-  consumedAt       // null nếu chưa đổi token
-  revokedAt        // null nếu chưa bị thu hồi riêng
-  revocationReason // mã lý do nội bộ
+  consumedAt       // null if token not yet exchanged
+  revokedAt        // null if not individually revoked
+  revocationReason // internal reason code
 ```
 
-Với mô hình này, email token chỉ được sử dụng khi chưa tiêu thụ, chưa bị thu hồi, còn hạn và vẫn khớp trạng thái bảo mật liên quan. Kiểm tra thời hạn ngay khi nhận hành động; xóa bản ghi cũ bằng job nền chỉ là quản lý dữ liệu.
+With this model, an email token is usable only when unconsumed, unrevoked, unexpired, and still matching related security state. Check expiration immediately upon receiving an action; deleting old rows via a background job is only data management.
 
-Không xóa email khỏi hộp thư để biểu diễn thu hồi. Hệ thống thường không thể thu hồi mọi bản sao đã giao hoặc được chuyển tiếp. Việc bắt buộc là làm cho phía máy chủ từ chối quyền mang bởi bản sao đó.
+Do not delete emails from a mailbox to represent revocation. Systems generally cannot retract every delivered or forwarded copy. What is mandatory is making the server reject the privilege carried by those copies.
 
-## 3. Chọn phạm vi thu hồi trước khi chọn cách lưu
+## 3. Choose revocation scope before choosing storage
 
-“Thu hồi liên kết” cần được cụ thể hóa thành tập quyền bị ảnh hưởng.
+"Revoke the link" must be made concrete as the set of affected privileges.
 
-| Phạm vi | Ví dụ sử dụng | Quyền cần xem xét |
+| Scope | Example usage | Privileges to examine |
 |---|---|---|
-| Một challenge | Người dùng hủy một lần yêu cầu cụ thể | Token của challenge và grant bắt nguồn từ nó |
-| Một yêu cầu hoặc giao dịch khôi phục | Một yêu cầu đã bị đánh dấu gian lận | Tất cả challenge và grant thuộc yêu cầu đó |
-| Một mục đích trên một tài khoản | Hoàn tất đặt lại mật khẩu | Các quyền đặt lại mật khẩu cũ có thể cạnh tranh với kết quả vừa hoàn tất |
-| Một kênh liên hệ hoặc phiên bản kênh | Email cũ bị thay đổi hoặc bị xác định không còn tin cậy | Quyền phát hành dựa trên kênh cũ |
-| Toàn bộ khôi phục của tài khoản | Phát hiện nguy cơ chiếm đoạt tài khoản | Mọi quyền khôi phục thuộc phạm vi chính sách, kể cả grant đã phát hành |
-| Nhiều tài khoản | Sự cố lộ dữ liệu hoặc khóa của một thành phần | Chỉ tập quyền xác định thuộc ảnh hưởng; cần quy trình vận hành riêng |
+| One challenge | User cancels a specific request | The challenge's token and grants derived from it |
+| One recovery request or transaction | A request flagged as fraudulent | All challenges and grants belonging to that request |
+| One purpose on one account | Password reset completed | Old password reset privileges that could compete with the newly completed result |
+| One contact channel or channel version | Old email changed or determined untrusted | Privileges issued based on the old channel |
+| All recovery for an account | Account takeover risk detected | All recovery privileges in policy scope, including already-issued grants |
+| Multiple accounts | Data or key compromise incident in a component | Strictly the identified affected privilege set; requires a dedicated operational procedure |
 
-Phạm vi tenant và tài khoản phải được xác thực ở máy chủ. Nhận `challengeId` hoặc `accountId` từ client không chứng minh người gọi được phép thu hồi đối tượng đó.
+Tenant and account scope must be authenticated server-side. Receiving `challengeId` or `accountId` from a client does not prove the caller is authorized to revoke that object.
 
-Thu hồi quyền khôi phục không tự động đồng nghĩa thu hồi phiên đăng nhập, refresh token, access token, passkey hoặc recovery code. Mỗi loại có vòng đời riêng. Nếu sự cố đòi hỏi xử lý cả chúng, kế hoạch phải ghi rõ các thao tác bổ sung và bằng chứng hoàn thành.
+Revoking recovery privileges does not automatically mean revoking sign-in sessions, refresh tokens, access tokens, passkeys, or recovery codes. Each has its own lifecycle. If an incident demands handling those too, the plan must explicitly state the additional operations and completion proof.
 
-## 4. Những sự kiện nào nên kích hoạt thu hồi?
+## 4. Which events should trigger revocation?
 
-### 4.1. Hoàn tất một thay đổi bảo mật
+### 4.1. Completing a security change
 
-Khi đặt lại mật khẩu thành công, các liên kết đặt lại mật khẩu và grant cũ liên quan có thể trở thành đường ghi đè mật khẩu vừa được thiết lập. Một chính sách phù hợp thường đóng các quyền cạnh tranh thuộc mục đích đó ngay trong xử lý hoàn tất.
+When a password reset succeeds, old related password-reset links and grants could become paths to overwrite the newly set password. An appropriate policy normally closes competing privileges for that purpose right inside completion processing.
 
-Nếu hệ thống có nhiều loại khôi phục, cần xác định việc đặt lại mật khẩu tác động đến những loại nào. Không mặc định một chính sách dùng chung sẽ phù hợp cho thay MFA, đăng ký passkey mới và đổi địa chỉ email.
+If the system has multiple recovery types, define which types a password reset affects. Do not assume one shared policy fits changing MFA, registering a new passkey, and changing an email address.
 
-### 4.2. Kênh liên hệ hoặc mức tin cậy thay đổi
+### 4.2. Contact channel or trust level changes
 
-Email được thay thế, địa chỉ bị thu hồi khỏi tài khoản hoặc một kênh bị đánh dấu xâm nhập là các sự kiện cần đánh giá lại quyền đã cấp dựa trên kênh đó. Một token còn hạn không được vượt qua việc quan hệ kênh đã mất hiệu lực.
+An email being replaced, an address removed from an account, or a channel flagged as compromised are events requiring re-evaluation of privileges issued based on that channel. An unexpired token must not bypass the fact that the channel relationship has lost validity.
 
-Có thể ràng buộc challenge với `contactVersion` khi phát hành. Khi phiên bản thay đổi, quyền cũ bị từ chối. Grant đã đổi từ challenge cũng phải giữ hoặc kiểm tra ràng buộc tương ứng, nếu không token cũ vẫn có thể sống tiếp dưới dạng khác.
+Challenges can bind to `contactVersion` at issuance. When the version changes, old privileges are rejected. Grants exchanged from challenges must also preserve or verify the corresponding binding, otherwise old tokens can effectively live on in another form.
 
-### 4.3. Người dùng hoặc bộ phận vận hành chủ động hủy
+### 4.3. User or operations actively canceling
 
-Người dùng đã xác thực có thể yêu cầu hủy một giao dịch đáng ngờ. Bộ phận hỗ trợ hoặc quản trị có thể thu hồi sau quy trình xác minh và phân quyền phù hợp. Cần ghi nhận chủ thể thực hiện, phạm vi, lý do và thời điểm quyết định có hiệu lực.
+An authenticated user can request canceling a suspicious transaction. Support or administrators can revoke following proper verification and authorization workflows. Record the actor, scope, reason, and effective timestamp of the decision.
 
-Đối với hành động vô hiệu hóa toàn bộ khôi phục, yêu cầu xác thực và mức kiểm soát nên tương ứng với tác động. Nếu người dùng mất mọi yếu tố, cần một quy trình xác minh thay thế; không bỏ qua kiểm tra quyền chỉ vì hành động được gọi là “hủy”.
+For disabling recovery globally, authentication requirements and controls should correspond to the impact. If a user lost all factors, an alternative verification workflow is needed; do not skip permission checks merely because the action is called "cancel."
 
-### 4.4. Yêu cầu gửi lại chưa xác minh
+### 4.4. Unverified resend requests
 
-Một người biết email có thể gửi yêu cầu khôi phục nhiều lần. Nếu mỗi yêu cầu mới lập tức thu hồi mọi token và grant cũ, người đó có thể liên tục phá quá trình khôi phục của chủ tài khoản.
+Anyone knowing an email address can submit recovery requests repeatedly. If every new request immediately revokes all old tokens and grants, that party can continuously disrupt the account owner's recovery.
 
-Gửi lại cần chính sách riêng: giới hạn số lần, xác định challenge nào được thay thế và giữ trải nghiệm rõ ràng khi thư đến sai thứ tự. Không cho thao tác khởi tạo công khai tùy ý hủy các grant mà người thật đã xác minh và đang sử dụng.
+Resends need a dedicated policy: rate limits, defining which challenges are superseded, and keeping the experience clear when messages arrive out of order. Do not let an unauthenticated initiation operation arbitrarily cancel grants that the real user has already verified and is using.
 
-## 5. Hai cách biểu diễn thu hồi và khi nào kết hợp
+## 5. Two ways to represent revocation and when to combine them
 
-### 5.1. Đánh dấu thu hồi từng đối tượng
+### 5.1. Marking revocation per object
 
-Để thu hồi một challenge cụ thể, máy chủ có thể đặt `revokedAt` và lý do nội bộ. Khi xử lý token, phải đọc trạng thái đó từ nguồn dữ liệu đáng tin cậy.
+To revoke a specific challenge, the server can set `revokedAt` and an internal reason. When processing a token, that state must be read from a trusted data source.
 
-Nếu challenge đã sinh grant, thao tác thu hồi cần vô hiệu grant bắt nguồn từ nó hoặc yêu cầu mọi lần dùng grant kiểm tra dấu thu hồi của challenge nguồn. Chỉ nhìn `consumedAt` là chưa đủ: token đã tiêu thụ là trạng thái bình thường sau khi tạo grant, còn `revokedAt` là một quyết định chặn tiếp tục.
+If the challenge already spawned a grant, the revocation operation must invalidate grants derived from it or require every grant use to check the source challenge's revocation mark. Looking only at `consumedAt` is insufficient: a consumed token is the normal state after creating a grant, whereas `revokedAt` is a decision blocking continuation.
 
 ```text
 RecoveryGrant
@@ -110,61 +110,61 @@ RecoveryGrant
   revokedAt
 ```
 
-Grant hợp lệ không đòi challenge nguồn phải còn “chưa tiêu thụ”. Nó cần nguồn không bị thu hồi theo chính sách, ràng buộc bảo mật còn đúng và bản thân grant chưa dùng, chưa bị thu hồi, còn hạn.
+A valid grant does not require its source challenge to still be "unconsumed." It requires the source not to be revoked per policy, security bindings to remain valid, and the grant itself to be unused, unrevoked, and unexpired.
 
-### 5.2. Tăng phiên bản quyền khôi phục
+### 5.2. Incrementing the recovery privilege version
 
-Với thu hồi cả một phạm vi, có thể duy trì một bộ đếm phiên bản, gọi là **recovery epoch**. Mỗi challenge và grant lưu phiên bản tại lúc phát hành. Quyền chỉ hợp lệ nếu phiên bản đó vẫn bằng phiên bản hiện hành của đúng phạm vi.
+To revoke an entire scope, a version counter called **recovery epoch** can be maintained. Each challenge and grant stores the epoch at issuance. A privilege is valid only if that version still equals the current epoch of the exact scope.
 
 ```text
-Trạng thái hiện tại:
+Current state:
   account = A
   purpose = PASSWORD_RESET
   currentEpoch = 18
 
-Challenge C và grant G phát hành ở epoch 18.
+Challenge C and grant G issued at epoch 18.
 
-Thu hồi toàn bộ quyền đặt lại mật khẩu của A:
+Revoke all password reset privileges for A:
   currentEpoch: 18 -> 19
 
-Kết quả:
-  C.issuedEpoch = 18 != 19 -> từ chối
-  G.issuedEpoch = 18 != 19 -> từ chối
+Result:
+  C.issuedEpoch = 18 != 19 -> reject
+  G.issuedEpoch = 18 != 19 -> reject
 ```
 
-Phương pháp này không cần cập nhật từng bản ghi để tạo hiệu lực logic. Tuy vậy, trạng thái hiển thị và audit phải giải thích được rằng một token không có `revokedAt` riêng vẫn đã mất hiệu lực do epoch thay đổi.
+This method avoids updating individual records to create logical effect. Even so, displayed status and audit logs must be able to explain that a token without an individual `revokedAt` has still become invalid due to an epoch change.
 
-Phạm vi của epoch phải rõ: toàn bộ recovery của tài khoản hay riêng từng purpose. Dùng một bộ đếm chung có thể gây ảnh hưởng rộng hơn mong muốn. Bộ đếm cần tránh tái sử dụng giá trị cũ khi khôi phục dữ liệu hoặc di chuyển tài khoản.
+The epoch's scope must be explicit: all recovery for the account or per individual purpose. Using one global counter can cause broader impact than intended. Counters must avoid reusing old values during data restores or account migrations.
 
-Có thể kết hợp hai cách: dấu thu hồi riêng cho một challenge, epoch cho thu hồi cả phạm vi và phiên bản kênh để chặn quyền dựa trên email cũ. Hàm kiểm tra hiệu lực phải áp dụng tất cả ràng buộc liên quan, không chọn kiểm tra một điều kiện rồi bỏ các điều kiện còn lại.
+The two approaches can be combined: individual revocation marks for single challenges, epochs for scope-wide revocation, and channel versions to block privileges based on old emails. Validity checks must enforce all relevant constraints rather than picking one check and skipping the rest.
 
-### 5.3. Token tự chứa không tự có khả năng thu hồi
+### 5.3. Self-contained tokens do not support revocation on their own
 
-Một JWT còn hạn và có chữ ký đúng vẫn có thể đã bị thu hồi về mặt nghiệp vụ. Nếu bên xác minh chỉ kiểm tra chữ ký và `exp`, thay đổi một dòng dữ liệu trong Recovery API không làm JWT mất hiệu lực ở bên đó.
+An unexpired JWT with a valid signature may already have been revoked from a business standpoint. If a verifier checks only the signature and `exp`, updating a row in the Recovery API does not invalidate the JWT at that verifier.
 
-Muốn thu hồi trước hạn cần cơ chế kiểm tra trạng thái như denylist theo mã token, đối chiếu phiên bản ở nguồn có thẩm quyền hoặc introspection. Token opaque cũng cần tra cứu và kiểm tra đúng trạng thái; việc chuỗi token trông ngẫu nhiên không tự giải quyết thu hồi.
+To revoke before expiration requires a state-check mechanism such as a token-ID denylist, comparing versions at an authoritative source, or introspection. Opaque tokens also require looking up and checking the right state; looking random does not solve revocation by itself.
 
-Thời hạn ngắn chỉ giới hạn khoảng thời gian rủi ro. Nó không thay thế việc thu hồi khi sản phẩm đã cam kết vô hiệu quyền ngay sau một sự kiện.
+Short lifetimes only bound the risk window. They do not replace revocation when the product has committed to invalidating privileges immediately after an event.
 
-## 6. Chặn cuộc đua giữa thu hồi và sử dụng liên kết
+## 6. Blocking races between revocation and link usage
 
-### 6.1. Kiểm tra trước rồi ghi sau có thể để lọt hành động
+### 6.1. Check-then-write can let actions slip through
 
-Xét hai request đồng thời:
+Consider two concurrent requests:
 
 ```text
-T1: đọc token, thấy chưa bị thu hồi
-T2: thu hồi token và trả thành công
-T1: dựa trên kết quả đọc cũ, cấp grant hoặc đổi mật khẩu
+T1: read token, see not revoked
+T2: revoke token and return success
+T1: based on stale read, issue grant or change password
 ```
 
-Nếu T1 không kiểm tra lại trong ranh giới cập nhật được bảo vệ, thu hồi có thể đã báo thành công nhưng quyền cũ vẫn được sử dụng. Vấn đề tương tự xuất hiện khi token được đổi thành grant trước sự kiện thu hồi, rồi grant chỉ được kiểm tra thời hạn.
+If T1 does not re-check inside a protected update boundary, revocation may have reported success while the old privilege is still exercised. A similar issue arises when a token is exchanged for a grant before a revocation event, and the grant is then checked only for expiration.
 
-### 6.2. Chọn một điểm tuần tự hóa chung
+### 6.2. Choosing a common serialization point
 
-Một thiết kế có thể dùng khóa theo tài khoản và purpose trong cơ sở dữ liệu. Các luồng thu hồi, đổi token, phát hành grant và hoàn tất hành động phải phối hợp trên cùng nguồn trạng thái, với thứ tự khóa nhất quán.
+A design can lock by account and purpose in the database. Revocation, token exchange, grant issuance, and action completion flows must coordinate over the same state source with consistent lock ordering.
 
-Mã giả thu hồi cả phạm vi:
+Pseudocode for scope-wide revocation:
 
 ```text
 BEGIN TRANSACTION
@@ -180,7 +180,7 @@ COMMIT
 return revocation confirmed for this scope
 ```
 
-Mã giả hoàn tất hành động:
+Pseudocode for completing an action:
 
 ```text
 BEGIN TRANSACTION
@@ -202,124 +202,124 @@ BEGIN TRANSACTION
 COMMIT
 ```
 
-Đây là mã giả về tính nhất quán, không phải một triển khai cơ sở dữ liệu hoàn chỉnh. Khi thu hồi riêng challenge, luồng thu hồi cũng phải dùng cơ chế đồng bộ tương thích với luồng hoàn tất và đổi token. Với thiết kế nhiều kho dữ liệu, cần cơ chế bảo đảm tương đương, không giả định một giao dịch local bao phủ mọi hệ thống.
+This is pseudocode about consistency, not a complete database implementation. When revoking an individual challenge, the revocation flow must also use synchronization compatible with completion and token exchange flows. In multi-datastore designs, equivalent guarantees are needed rather than assuming a local transaction spans every system.
 
-Kết quả được xác định bởi thứ tự commit đã bảo vệ:
+The outcome is determined by the protected commit order:
 
-- Thu hồi commit trước thì hành động sử dụng quyền cũ phải bị từ chối.
-- Hành động hợp lệ commit trước thì thu hồi không thể làm thay đổi đó “chưa từng xảy ra”. Cần chuyển sang xử lý sự cố nếu thay đổi có dấu hiệu trái phép.
-- Hai request hoàn tất dùng cùng grant không được tạo hai lần thay đổi thành công.
+- If revocation commits first, any action using the old privilege must be rejected.
+- If a valid action commits first, revocation cannot make that change "never have happened." Escalate to incident handling if the change shows signs of being unauthorized.
+- Two completion requests using the same grant must not produce two successful changes.
 
-Thu hồi là biện pháp chặn quyền còn tồn tại. Nó không phải thao tác hoàn tác mật khẩu đã đổi, khôi phục yếu tố đã xóa hoặc lấy lại dữ liệu mà kẻ tấn công đã đọc.
+Revocation is a control that blocks remaining privileges. It is not an undo operation for a changed password, a restoration of removed factors, or a retrieval of data an attacker already read.
 
-## 7. Cache, nhiều vùng triển khai và khoảng trễ hiệu lực
+## 7. Caches, multi-region deployments, and effect latency
 
-Một hệ thống có thể lưu challenge trong cơ sở dữ liệu nhưng cache epoch hoặc trạng thái thu hồi ở nhiều node. Nếu node vẫn dùng cache cũ sau khi thu hồi đã xác nhận, liên kết có thể hoạt động thêm một khoảng thời gian.
+A system may store challenges in a database while caching epochs or revocation state across many nodes. If a node still uses stale cache after revocation is confirmed, the link may keep working for some window.
 
-Cần xác định rõ mức bảo đảm:
+Guarantees must be explicitly defined:
 
-| Thiết kế kiểm tra | Hệ quả cần tính |
+| Check design | Consequences to account for |
 |---|---|
-| Mỗi hành động nhạy cảm đọc nguồn có thẩm quyền với bảo đảm nhất quán phù hợp | Có thể thiết lập hiệu lực thu hồi theo điểm commit đã xác định |
-| Kiểm tra từ cache với TTL | Có cửa sổ chấp nhận trạng thái cũ nếu không có biện pháp bổ sung |
-| Lan truyền sự kiện thu hồi bất đồng bộ | Sự kiện có thể đến trễ, giao lặp hoặc cần retry; không mặc định có hiệu lực tức thì ở mọi nơi |
-| Đọc replica có độ trễ | Có thể nhìn thấy epoch cũ dù primary đã tăng phiên bản |
+| Every sensitive action reads authoritative source with appropriate consistency guarantees | Revocation takes effect cleanly at the defined commit point |
+| Checking from cache with TTL | Creates a stale-state acceptance window without additional measures |
+| Asynchronous revocation event propagation | Events may arrive late, duplicate, or need retries; cannot assume instant effect everywhere |
+| Reading lagging replicas | May see an old epoch even though the primary already incremented the version |
 
-Với điểm hoàn tất khôi phục, có thể yêu cầu kiểm tra trực tiếp tại nguồn thẩm quyền hoặc chuyển hành động về node sở hữu trạng thái tài khoản. Việc phát sự kiện vẫn hữu ích để dọn cache và cập nhật giao diện, nhưng không nên là lớp duy nhất chặn hành động nếu yêu cầu bảo mật là có hiệu lực ngay sau xác nhận.
+At the recovery completion point, direct verification at the authoritative source or routing the action to the node owning the account state can be required. Publishing events remains helpful for clearing caches and updating UIs, but should not be the sole blocking layer if the security requirement is immediate effect upon confirmation.
 
-Nếu không đọc được trạng thái bắt buộc, hành động nhạy cảm nên tạm bị từ chối thay vì chấp nhận quyền dựa trên dữ liệu không biết còn đúng hay không. Giao diện có thể thông báo lỗi tạm thời và cho thử lại; không biến sự cố hạ tầng thành bằng chứng rằng tài khoản không tồn tại.
+If required state cannot be read, sensitive actions should fail closed temporarily rather than granting privileges based on data of unknown validity. The UI can report a transient error and allow retrying; never turn an infrastructure fault into proof that an account does not exist.
 
-Khi kiến trúc chỉ cung cấp hiệu lực theo thời gian hội tụ, cần mô tả và đo cửa sổ này một cách trung thực. Không trả “đã vô hiệu trên toàn hệ thống” trong khi vẫn còn một vùng chấp nhận token cũ mà chưa có biện pháp chặn.
+When an architecture provides only eventual consistency, document and measure that window honestly. Do not report "invalidated system-wide" while another region still accepts old tokens without a blocking mechanism.
 
-## 8. Thu hồi không được trở thành công cụ gây gián đoạn
+## 8. Revocation must not become a disruption tool
 
-### 8.1. Bảo vệ endpoint quản lý thu hồi
+### 8.1. Protecting revocation management endpoints
 
-Endpoint hủy hoặc thu hồi là thao tác thay đổi trạng thái. Nó cần phân quyền, ràng buộc đối tượng và chống CSRF phù hợp khi dùng cookie. Không triển khai GET có tác dụng thu hồi chỉ vì muốn đặt một liên kết “Hủy yêu cầu” trong email.
+Cancellation or revocation endpoints are state-changing operations. They require authorization, object binding, and proper CSRF protection when using cookies. Do not implement a GET with revocation side effects merely to embed a "Cancel request" link in an email.
 
-Email có thể chứa đường dẫn tới trang xác nhận hủy, nhưng GET đầu tiên không làm thay đổi quyền. Trình quét hoặc người vô tình mở thông điệp không nên tự động hủy quá trình của người dùng.
+The email may contain a link to a cancellation confirmation page, yet the initial GET must not alter privileges. Scanners or someone accidentally opening the message should not automatically abort the user's process.
 
-Nếu dùng token chuyên cho thao tác hủy, phải tách mục đích và phạm vi khỏi token dùng để khôi phục. Token hủy một yêu cầu không được cấp quyền đổi mật khẩu, cũng không được tự động cho phép chặn toàn bộ recovery của tài khoản.
+If using a dedicated token for cancellation, separate its purpose and scope from tokens used for recovery. A token to cancel one request must not grant password-change rights, nor automatically permit locking all recovery for the account.
 
-Khả năng đọc một thư cảnh báo chưa đủ để thực hiện mọi hành động quản trị tài khoản, đặc biệt khi chính hộp thư có thể bị xâm nhập. Phạm vi hủy và yêu cầu xác minh cần được thiết kế theo rủi ro gây gián đoạn.
+Being able to read an alert email is insufficient to perform every account administration action, especially when the mailbox itself might be compromised. Cancellation scope and verification requirements must be designed according to disruption risk.
 
-### 8.2. Tính lặp lại và phản hồi công khai
+### 8.2. Idempotency and public responses
 
-Gửi cùng lệnh thu hồi nhiều lần không được tái kích hoạt quyền hoặc gây tác dụng phụ vượt phạm vi. Với thu hồi theo epoch, có thể dùng mã thao tác/idempotency phù hợp để một lần retry được nhận diện là cùng quyết định, thay vì vô tình làm ảnh hưởng quyền mới phát hành sau quyết định đầu tiên.
+Sending the same revocation command multiple times must not reactivate privileges or cause out-of-scope side effects. With epoch-based revocation, an appropriate operation/idempotency identifier allows recognizing a retry as the same decision rather than inadvertently impacting new privileges issued after the first decision.
 
-Không tiết lộ số liên kết đang tồn tại hoặc định danh đích qua endpoint chưa xác minh. Phản hồi công khai cần tránh giúp người gọi dò tài khoản. Giao diện quản lý đã xác thực có thể cung cấp thông tin chi tiết hơn trong phạm vi quyền được phép.
+Do not disclose the count of active links or target identifiers through unauthenticated endpoints. Public responses must avoid helping callers enumerate accounts. Authenticated management interfaces can provide fuller details within authorized scope.
 
-## 9. Xử lý email đang chờ gửi và liên kết đã giao
+## 9. Handling queued emails and already-delivered links
 
-Một challenge có thể bị thu hồi trong lúc email còn ở hàng đợi. Worker gửi cần kiểm tra lại quyền gửi theo trạng thái hiện hành trước khi tạo hoặc chuyển thông điệp cho nhà cung cấp. Điều này giảm việc giao một liên kết chắc chắn không còn dùng được.
+A challenge may be revoked while the email is still in the queue. The sending worker should re-verify send eligibility against current state before building or handing the message to the provider. This reduces delivering links guaranteed to be unusable.
 
-Tuy nhiên, giữa lần kiểm tra cuối và lúc nhà cung cấp nhận thư vẫn có thể có cuộc đua. Một email đã chuyển sang hạ tầng bên ngoài có thể tiếp tục được giao sau thu hồi. Vì vậy, an toàn phải nằm ở kiểm tra quyền tại thời điểm sử dụng, không phụ thuộc khả năng chặn giao thư tuyệt đối.
+However, a race can still occur between the final check and when the provider accepts the message. An email already handed off to external infrastructure may still be delivered after revocation. Therefore, security must rest on privilege checks at use time, not on an ability to guarantee delivery cancellation.
 
-Các thành phần vận hành cần thống nhất:
+Operational components must agree on:
 
-- Retry gửi thư không được phát hành challenge mới để “thay” một challenge đã bị thu hồi nếu chưa có yêu cầu và chính sách cho phép.
-- Job gửi lại phải giữ đúng account, purpose, kênh và phiên bản đã được phê duyệt.
-- Dữ liệu token trong outbox, hàng đợi lỗi và log phải được bảo vệ theo vòng đời bí mật.
-- Xóa payload gửi thư không được làm mất bằng chứng audit cần thiết; audit không cần lưu token bản rõ.
+- Mail delivery retries must not issue a new challenge to "replace" a revoked challenge without a permitted request and policy.
+- Resend jobs must preserve the exact approved account, purpose, channel, and version.
+- Token data in outbox tables, dead-letter queues, and logs must be protected according to the secret's lifecycle.
+- Deleting mail-sending payloads must not erase required audit evidence; audits do not need to store plaintext tokens.
 
-Khi người dùng mở một email đã giao nhưng quyền đã bị thu hồi, trang có thể thông báo:
+When a user opens an already-delivered email whose privilege was revoked, the page can state:
 
-> Liên kết này không còn sử dụng được. Bạn có thể bắt đầu lại quy trình khôi phục hoặc liên hệ hỗ trợ nếu nghi ngờ hoạt động bất thường.
+> This link can no longer be used. You can restart the recovery process or contact support if you suspect unusual activity.
 
-Không cần công khai việc thu hồi do email bị nghi xâm nhập, tài khoản bị điều tra hoặc nhân viên nào thực hiện. Lý do chi tiết thuộc dữ liệu nội bộ được phân quyền.
+There is no need to publicly disclose that revocation occurred due to suspected mailbox compromise, an account investigation, or which staff member executed it. Detailed reasons belong to role-restricted internal data.
 
-## 10. Ví dụ theo dòng thời gian
+## 10. Timeline example
 
-Giả sử hệ thống dùng epoch riêng cho đặt lại mật khẩu và kiểm tra epoch cả khi đổi token lẫn khi hoàn tất bằng grant.
+Suppose the system uses per-purpose epochs for password reset and checks the epoch both during token exchange and during completion with the grant.
 
-| Thời điểm | Sự kiện | Trạng thái liên quan |
+| Timestamp | Event | Relevant state |
 |---|---|---|
-| 09:00 | Phát hành challenge C1 cho Lan | `C1.issuedEpoch=18`, chưa tiêu thụ |
-| 09:01 | Lan xác nhận liên kết và nhận G1 | C1 đã tiêu thụ; `G1.issuedEpoch=18` |
-| 09:02 | C1 được mở lại ở thiết bị khác | Không tạo thêm grant vì token đã dùng |
-| 09:03 | Thao tác thu hồi được xác thực commit | Epoch hiện tại tăng lên 19 |
-| 09:04 | Người đang cầm G1 gửi mật khẩu mới | Từ chối vì grant ở epoch 18 |
-| 09:05 | Phát hành yêu cầu mới theo chính sách | Challenge mới ghi epoch 19 |
+| 09:00 | Issue challenge C1 for Lan | `C1.issuedEpoch=18`, unconsumed |
+| 09:01 | Lan confirms link and receives G1 | C1 consumed; `G1.issuedEpoch=18` |
+| 09:02 | C1 is reopened on another device | No new grant created because token is used |
+| 09:03 | Authenticated revocation operation commits | Current epoch increments to 19 |
+| 09:04 | Holder of G1 submits new password | Rejected because grant is at epoch 18 |
+| 09:05 | New request issued per policy | New challenge records epoch 19 |
 
-Nếu chỉ đánh dấu token C1 là đã dùng mà không kiểm tra epoch hoặc nguồn của G1, người giữ G1 vẫn có thể đổi mật khẩu ở 09:04. Đây là lý do cần xác định tập quyền phải đóng, thay vì chỉ xử lý chuỗi token trong email.
+If only token C1 had been marked used without checking the epoch or source of G1, the holder of G1 could still change the password at 09:04. This is why the set of privileges to close must be defined rather than handling only the token string in the email.
 
-Nếu mật khẩu đã đổi hợp lệ và commit lúc 09:02:59, còn thu hồi commit lúc 09:03:00, thu hồi không đảo ngược kết quả trước đó. Khi nghi ngờ chiếm đoạt, phải xem xét riêng việc thu hồi phiên, khóa hành động nhạy cảm và quy trình xác minh lại.
+If a valid password change committed at 09:02:59 while revocation committed at 09:03:00, revocation does not reverse the earlier outcome. When compromise is suspected, session revocation, locking sensitive actions, and re-verification procedures must be evaluated separately.
 
-## 11. Audit và tiêu chí kiểm tra thiết kế
+## 11. Auditing and design verification criteria
 
-Một sự kiện audit thu hồi có thể chứa mã yêu cầu thao tác, chủ thể thực hiện, tenant, tham chiếu tài khoản nội bộ, phạm vi, mã lý do, epoch trước/sau và thời điểm commit. Với thu hồi riêng, ghi tham chiếu challenge hoặc yêu cầu phù hợp.
+A revocation audit event can include the operation request ID, actor, tenant, internal account reference, scope, reason code, prior/new epoch, and commit timestamp. For individual revocations, log the appropriate challenge or request reference.
 
-Không ghi token bản rõ, mật khẩu mới hoặc toàn bộ URL khôi phục. Mã tham chiếu vẫn có thể liên kết hoạt động của cá nhân nên cần hạn chế người đọc và thời gian lưu. Nếu thu hồi theo epoch, đừng báo một số lượng liên kết “đã cập nhật” như bằng chứng hiệu lực khi thực tế không có thao tác cập nhật từng dòng.
+Do not log plaintext tokens, new passwords, or full recovery URLs. Reference IDs can still correlate an individual's activity, so restrict readers and retention periods. If revoking by epoch, do not report an "updated links" count as proof of effect when no per-row updates actually occurred.
 
-Các tình huống đánh giá quan trọng:
+Key evaluation scenarios:
 
-| Tình huống | Kết quả mong muốn |
+| Scenario | Desired outcome |
 |---|---|
-| Token còn hạn bị thu hồi trước khi đổi grant | Không cấp grant |
-| Token đã đổi grant, sau đó yêu cầu nguồn bị thu hồi | Grant không hoàn tất được nếu thuộc phạm vi thu hồi |
-| Thu hồi và đổi token chạy đồng thời | Kết quả tuân theo điểm tuần tự hóa, không tạo grant còn dùng được sau quyết định thu hồi tương ứng |
-| Thu hồi và đổi mật khẩu chạy đồng thời | Kiểm tra lại trong ranh giới cập nhật, xác định rõ giao dịch nào thắng |
-| Hai lần hoàn tất dùng cùng grant | Không có hai lần thay đổi thành công |
-| Email thay đổi sau khi phát hành | Quyền dựa trên phiên bản kênh cũ bị chặn theo chính sách |
-| Endpoint khởi tạo bị gọi lặp | Không tùy ý hủy grant đã xác minh của người thật |
-| Node hoặc replica còn cache cũ | Điểm thực thi nhạy cảm không chấp nhận quyền cũ vượt cam kết hiệu lực |
-| Không đọc được kho trạng thái thu hồi | Không cho phép hành động bằng trạng thái không xác minh được |
-| Trình quét mở đường dẫn hủy bằng GET | Không phát sinh thay đổi bảo mật |
-| Retry cùng quyết định thu hồi sau khi có challenge mới | Không vô tình biến retry cũ thành quyết định thu hồi mới |
-| Email đã vào nhà cung cấp trước khi thu hồi | Có thể vẫn được giao nhưng liên kết không cấp quyền khi mở |
+| Unexpired token revoked before grant exchange | No grant issued |
+| Token exchanged for grant, then source request revoked | Grant cannot complete if within revocation scope |
+| Revocation and token exchange run concurrently | Outcome follows serialization point; no usable grant created after the corresponding revocation decision |
+| Revocation and password change run concurrently | Re-checked inside update boundary; clear determination of which transaction wins |
+| Two completions using the same grant | No two successful changes |
+| Email changes after issuance | Privileges based on old channel version blocked per policy |
+| Initiation endpoint called repeatedly | Does not arbitrarily cancel verified grants of the real user |
+| Node or replica holds stale cache | Sensitive execution point does not accept old privileges past effective commitment |
+| Unable to read revocation state store | Do not allow actions under unverifiable state |
+| Scanner opens cancellation path via GET | No security state changes occur |
+| Retry of same revocation decision after a new challenge exists | Does not accidentally turn an old retry into a new revocation decision |
+| Email entered provider before revocation | May still be delivered, yet link grants no privilege when opened |
 
-Các số liệu vận hành có thể theo dõi độ trễ lan truyền, lỗi thu hồi, lỗi đọc trạng thái và số lần sử dụng quyền bị từ chối sau thu hồi. Tránh dùng email hoặc token làm nhãn metric và tránh diễn giải mọi lần mở liên kết cũ là hành vi tấn công.
+Operational metrics can track propagation latency, revocation errors, state-read errors, and counts of privilege usage rejected after revocation. Avoid using emails or tokens as metric labels and avoid interpreting every click on an old link as an attack.
 
-## 12. Bài tập áp dụng
+## 12. Applied exercise
 
-Lan có tài khoản bật MFA và còn email dự phòng. Hệ thống phát hành liên kết đặt lại mật khẩu, sau đó Lan đổi liên kết thành grant. Bộ phận hỗ trợ nhận được báo cáo nghi ngờ hộp thư bị xâm nhập và thực hiện lệnh thu hồi. Cùng lúc đó, một POST đặt mật khẩu mới đang xử lý trên node khác.
+Lan has an MFA-enabled account and a backup email. The system issues a password reset link, and Lan exchanges the link for a grant. Support receives a report of suspected mailbox compromise and executes a revocation command. At the exact same time, a new-password POST is being processed on another node.
 
-Hãy đề xuất thiết kế và giải thích:
+Propose a design and explain:
 
-1. Lệnh thu hồi tác động tới token, grant, những purpose nào và các phiên đăng nhập ra sao?
-2. Nguồn trạng thái nào quyết định quyền còn hiệu lực, và node xử lý POST có được dùng cache cũ không?
-3. Điều kiện nào phải được kiểm tra lại trước khi commit thay đổi mật khẩu?
-4. Nếu đổi mật khẩu commit trước thu hồi, thao tác xử lý sự cố nào cần được xem xét thêm?
-5. Làm sao tránh việc người ngoài liên tục gửi lại email để phá khôi phục của Lan?
+1. Which tokens, grants, purposes, and sign-in sessions does the revocation command affect?
+2. Which state source decides whether the privilege remains valid, and may the node handling the POST rely on stale cache?
+3. What conditions must be re-checked before committing the password change?
+4. If the password change committed before revocation, what additional incident-response actions should be considered?
+5. How do you prevent outsiders from repeatedly resending emails to disrupt Lan's recovery?
 
-Một thiết kế đầy đủ phải nêu được phạm vi và thời điểm thu hồi có hiệu lực, đồng thời chặn mọi quyền còn sống bắt nguồn từ liên kết trong phạm vi đó. Trạng thái trong cơ sở dữ liệu chỉ có ý nghĩa bảo mật khi các điểm cấp và sử dụng quyền đều kiểm tra nó một cách nhất quán.
+A complete design must state the scope and effective point of revocation, while blocking all live privileges derived from links within that scope. Database state has security meaning only when every privilege-issuing and privilege-consuming point checks it consistently.

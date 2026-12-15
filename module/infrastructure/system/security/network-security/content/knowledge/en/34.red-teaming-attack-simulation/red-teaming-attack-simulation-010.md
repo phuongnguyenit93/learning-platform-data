@@ -1,108 +1,108 @@
-# Bảo vệ dữ liệu sản xuất trong bài diễn tập
+# Protecting Production Data During Exercises
 
-## 1. Vì sao bảo vệ dữ liệu là ranh giới quan trọng nhất của red team?
+## 1. Why Is Data Protection the Most Critical Boundary in Red Teaming?
 
-Trong một cuộc diễn tập red team, mục tiêu là **đánh giá khả năng phòng thủ trước hành vi tấn công giả định**: hệ thống nào có thể bị tiếp cận, kiểm soát nào phát hiện hoạt động bất thường, đội phòng thủ phản ứng ra sao và còn những đường rủi ro nào cần khắc phục. Một kết quả diễn tập thành công không đòi hỏi phải lấy được dữ liệu khách hàng thật, làm gián đoạn ứng dụng hoặc chứng minh khả năng phá hoại bằng cách gây thiệt hại thực tế.
+In a red team exercise, the objective is **evaluating defensive capabilities against simulated attack behaviors**: which systems can be reached, which controls detect anomalous activity, how defenders respond, and which risk paths still need remediation. A successful exercise does not require stealing real customer data, disrupting applications, or proving destructive capability by inflicting real damage.
 
-**Dữ liệu sản xuất (production data)** là dữ liệu đang phục vụ hoạt động thực của tổ chức, gồm thông tin khách hàng, nhân viên, giao dịch, nhật ký vận hành, thông tin xác thực, khóa mã hóa, bí mật ứng dụng, cơ sở dữ liệu, tệp lưu trữ, ảnh chụp hệ thống và bản sao lưu. Một số dữ liệu tưởng là “phụ” như tên bảng, schema, danh sách đối tượng lưu trữ, hostname, địa chỉ email hay session ID vẫn có thể nhạy cảm khi kết hợp với các nguồn khác.
+**Production data** is data serving the organization's live operations, including customer information, employee records, transactions, operational logs, credentials, encryption keys, application secrets, databases, storage objects, system snapshots, and backups. Data that appears "secondary"—such as table names, schemas, object storage listings, hostnames, email addresses, or session IDs—can still be sensitive when combined with other sources.
 
-Một bài diễn tập thiếu giới hạn có thể gây hậu quả ngay cả khi người thực hiện có thiện chí:
+An insufficiently bounded exercise can cause severe consequences even with well-intentioned operators:
 
-- Một phép kiểm chứng quyền đọc vô tình tải hàng nghìn bản ghi cá nhân thay vì chỉ kiểm tra quyền truy cập.
-- Packet capture hoặc công cụ proxy lưu nội dung HTTPS đã giải mã, session token và dữ liệu biểu mẫu của khách hàng.
-- Ảnh chụp màn hình chứa mật khẩu, khóa API hoặc thông tin người dùng; sau đó bị đưa vào báo cáo chia sẻ rộng.
-- Việc mô phỏng đánh cắp dữ liệu dùng kênh Internet không kiểm soát và đưa dữ liệu thật ra khỏi môi trường doanh nghiệp.
-- Một tài khoản thử nghiệm có quyền quá rộng thực hiện thao tác ghi, xóa, mã hóa hoặc tạo bản sao chứa dữ liệu sản xuất.
-- Nhật ký, bản dump hoặc tập tin tạm của đội diễn tập tồn tại quá thời hạn, tạo thêm điểm có thể bị xâm phạm.
+- A read-permission check accidentally pulls thousands of personal records instead of merely verifying access rights.
+- Packet captures or proxy tools store decrypted HTTPS contents, session tokens, and customer form inputs.
+- Screenshots capture passwords, API keys, or user info, and are later embedded into widely shared reports.
+- Data-theft simulations use uncontrolled Internet channels and send real data outside the corporate environment.
+- An overly privileged test account performs writes, deletes, encryption, or creates copies containing production data.
+- Red team logs, dumps, or temporary files persist past expiry, creating an additional compromise surface.
 
-Bài này thuộc chương **Red team và mô phỏng tấn công mạng** của module **SECURITY_NETWORK_SECURITY**. Các lớp phòng vệ phân đoạn mạng, firewall, VPN, IDS/IPS, bảo vệ DNS, Wi-Fi, cloud và xác thực kết nối cung cấp cả phạm vi tiếp cận lẫn khả năng quan sát. Mục tiêu của bài là kết hợp hoạt động đánh giá an ninh với **đảm bảo tính bí mật, toàn vẹn và sẵn sàng của hệ thống sản xuất**, ngay cả khi phải thử nghiệm các kịch bản xâm nhập gần với thực tế.
+This lesson belongs to the **Red Teaming and Network Attack Simulation** chapter of the **SECURITY_NETWORK_SECURITY** module. Defensive layers—network segmentation, firewalls, VPNs, IDS/IPS, DNS protection, Wi-Fi, cloud, and connection authentication—provide both access scope and observability. The lesson's goal is uniting security testing with **safeguarding the confidentiality, integrity, and availability of production systems**, even when testing realistic intrusion scenarios.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt bằng chứng đủ để chứng minh rủi ro với dữ liệu thật không cần thu thập.
-2. Thiết lập **Rules of Engagement (ROE)** xác định rõ phạm vi dữ liệu, thao tác được phép, giới hạn và cơ chế dừng khẩn cấp.
-3. Thiết kế bộ dữ liệu giả lập, tài khoản thử nghiệm và canary/honeytoken để kiểm chứng đường tấn công mà không làm lộ tài sản thật.
-4. Áp dụng nguyên tắc ít quyền, ít dữ liệu, thời gian truy cập ngắn, kiểm soát truyền dữ liệu và bảo vệ bằng chứng.
-5. Xử lý tình huống vô tình nhìn thấy dữ liệu nhạy cảm hoặc phát hiện nguy cơ ảnh hưởng tính toàn vẹn/sẵn sàng.
-6. Lập báo cáo, bàn giao, dọn dẹp và xác minh sau diễn tập với bằng chứng có thể kiểm toán.
+1. Distinguish evidence sufficient to prove risk from real data that need not be collected.
+2. Establish **Rules of Engagement (ROE)** explicitly defining data scope, permitted operations, limits, and emergency stop mechanisms.
+3. Design synthetic datasets, test accounts, and canaries/honeytokens to verify attack paths without exposing real assets.
+4. Apply principles of least privilege, data minimization, short access duration, controlled data transfer, and evidence protection.
+5. Handle situations involving accidental exposure to sensitive data or risks to integrity/availability.
+6. Report, hand over, clean up, and verify post-exercise state with auditable evidence.
 
-## 2. Sáu nguyên tắc phải luôn đúng
+## 2. Six Principles That Must Always Hold True
 
-Trong một bài diễn tập có khả năng chạm tới sản xuất, cần định nghĩa các **bất biến bảo vệ dữ liệu** ngay từ trước khi triển khai.
+In any exercise capable of touching production, define **data protection invariants** prior to execution.
 
-| Bất biến | Cách hiểu | Cách xác minh |
+| Invariant | Meaning | How to Verify |
 |---|---|---|
-| **Không sao chép dữ liệu thật khi không được phê duyệt rõ ràng** | Chứng minh quyền truy cập bằng dữ liệu giả, metadata hoặc kết quả được kiểm soát | Log truy vấn/export, xác nhận dung lượng và loại dữ liệu được thu |
-| **Không thay đổi dữ liệu nghiệp vụ sản xuất** | Không tạo, sửa, xóa giao dịch/khách hàng/đơn hàng thật để chứng minh quyền | Audit trail thay đổi, cơ sở dữ liệu, checksum theo phạm vi thích hợp |
-| **Không chuyển dữ liệu thật ra kênh không được duyệt** | Chỉ dùng canary/synthetic payload và đích nhận kiểm soát để mô phỏng exfiltration | Egress firewall, proxy/DLP, log receiver, định danh payload thử |
-| **Không lưu bí mật lâu hơn cần thiết** | Token, cookie, khóa, dump, PCAP, screenshot được hạn chế hoặc không thu | Kiểm kê bằng chứng, phân quyền và thời hạn lưu |
-| **Không vượt phạm vi hay thời gian được phép** | Tài sản, danh tính, vùng mạng, công cụ, cửa sổ và giới hạn tải đúng ROE | Scope inventory, lịch hoạt động, nhật ký phê duyệt |
-| **Có thể dừng, cô lập và khôi phục** | Mỗi hoạt động có owner, điểm dừng, liên hệ khẩn cấp và phương án rollback | Dry run, kiểm tra liên lạc, backup/restore plan và xác nhận cleanup |
+| **Never copy real data without explicit approval** | Prove access via mock data, metadata, or controlled results | Query/export logs; verify collected volume and data types |
+| **Never modify live business data** | Never create, alter, or delete real transactions/customers/orders to prove access | Change audit trails, databases, checksums within appropriate scope |
+| **Never move real data over unapproved channels** | Use only canaries/synthetic payloads and controlled receivers to simulate exfiltration | Egress firewalls, proxy/DLP, receiver logs, test payload tags |
+| **Never retain secrets longer than needed** | Restrict or avoid capturing tokens, cookies, keys, dumps, PCAPs, screenshots | Evidence inventory, access controls, and retention periods |
+| **Never exceed authorized scope or timeframe** | Assets, identities, network zones, tools, windows, and load limits match ROE | Scope inventory, activity schedule, approval logs |
+| **Stoppable, isolatable, and recoverable** | Every activity has an owner, stop points, emergency contacts, and rollback plan | Dry runs, comms checks, backup/restore plans, cleanup verification |
 
-**Không được suy ra** “đã có quyền thực hiện red team” đồng nghĩa được phép thu thập tùy ý dữ liệu khách hàng hay trích xuất cơ sở dữ liệu. Quyền thử nghiệm hệ thống và quyền sử dụng dữ liệu là **hai quyết định riêng**, thường do các chủ sở hữu khác nhau phê duyệt.
+**Never infer** that "permission to conduct red teaming" authorizes arbitrary collection of customer data or database extraction. Permission to test systems and permission to handle data are **two separate decisions**, often approved by different owners.
 
-## 3. Phân loại và kiểm kê dữ liệu trước khi bắt đầu
+## 3. Classifying and Inventorying Data Before Starting
 
-### 3.1. Dữ liệu nhạy cảm không chỉ là bảng khách hàng
+### 3.1. Sensitive Data Is Not Just Customer Tables
 
-| Nhóm dữ liệu | Ví dụ | Rủi ro trong diễn tập | Cách thay thế ưu tiên |
+| Data Category | Examples | Exercise Risk | Preferred Alternative |
 |---|---|---|---|
-| **Thông tin định danh cá nhân** | Tên, số điện thoại, địa chỉ, hồ sơ nhân sự | Vi phạm quyền riêng tư, lộ thông tin, trách nhiệm xử lý | Hồ sơ tổng hợp giả, dữ liệu synthetic không truy ngược người thật |
-| **Dữ liệu tài chính/giao dịch** | Đơn hàng, thanh toán, bảng lương | Sai lệch báo cáo hoặc rò rỉ dữ liệu tài chính | Bộ bản ghi test tách biệt có đánh dấu |
-| **Tài khoản và bí mật** | API key, mật khẩu, private key, session cookie, JWT | Chiếm quyền ngoài dự kiến, tăng phạm vi ảnh hưởng | Credential thử nghiệm ít quyền, canary token vô hiệu với hệ thống thật |
-| **Dữ liệu ứng dụng và sản phẩm** | Source code độc quyền, thông số cấu hình, công thức, thiết kế | Mất bí mật kinh doanh hoặc hỗ trợ kẻ tấn công khác | Metadata được phê duyệt, đoạn trích đã loại bỏ bí mật |
-| **Thông tin hạ tầng** | Sơ đồ mạng, hostname, IP, rule firewall, IAM policy | Hỗ trợ vượt phân đoạn hoặc tiếp cận management plane | Mô hình hóa vùng mạng, ID tài sản được giả danh |
-| **Log và packet capture** | HTTP header, DNS query, payload, auth event, trace | Có PII, secret, thông tin liên quan người dùng | Lọc theo trường, phân tích header/flow, khử định danh trước khi chia sẻ |
-| **Snapshot/backup/DB dump** | Bản sao đầy đủ ổ đĩa, database export | Tập trung dữ liệu nhạy cảm, tăng hậu quả khi thất thoát | Snapshot của môi trường test hoặc kết quả giả lập |
-| **Bằng chứng ảnh và video** | Ảnh màn hình console, dashboard, session recording | Ghi lại secret, dữ liệu khách hàng và thông tin ngoài phạm vi | Ảnh chụp có che dữ liệu, đoạn chứng cứ mô tả được kiểm soát |
+| **Personally identifiable information** | Names, phone numbers, addresses, HR records | Privacy violations, exposure, reporting obligations | Fake synthetic profiles untraceable to real people |
+| **Financial/transaction data** | Orders, payments, payroll | Report skew or financial data leaks | Separate tagged test records |
+| **Accounts and secrets** | API keys, passwords, private keys, session cookies, JWTs | Unintended privilege gain, expanded blast radius | Low-privilege test creds, canary tokens invalid on live systems |
+| **Application & product data** | Proprietary source code, configs, formulas, designs | Loss of trade secrets or aiding real attackers | Approved metadata, secret-stripped snippets |
+| **Infrastructure details** | Network diagrams, hostnames, IPs, firewall rules, IAM policies | Aids segmentation bypass or management-plane access | Logical zone models, anonymized asset IDs |
+| **Logs and packet captures** | HTTP headers, DNS queries, payloads, auth events, traces | May contain PII, secrets, user-linked info | Field filtering, header/flow analysis, anonymization before sharing |
+| **Snapshots/backups/DB dumps** | Full disk clones, database exports | Concentrates sensitive data, magnifies leak impact | Snapshots of test environments or simulated outputs |
+| **Image and video evidence** | Console screenshots, dashboards, session recordings | Captures secrets, customer data, out-of-scope info | Redacted screenshots, controlled descriptive evidence snippets |
 
-**Mã hóa không làm dữ liệu hết nhạy cảm.** Bản mã, tệp backup đã mã hóa hoặc packet capture có TLS vẫn phải được phân loại và bảo vệ; metadata cũng có thể tiết lộ các quan hệ nhạy cảm.
+**Encryption does not make data non-sensitive.** Ciphertext, encrypted backups, or TLS packet captures still require classification and protection; metadata alone can reveal sensitive relationships.
 
-### 3.2. Tạo data map tối thiểu
+### 3.2. Create a Minimal Data Map
 
-Trước diễn tập, thống nhất với chủ hệ thống về:
+Before the exercise, align with system owners on:
 
-- **Hệ thống nguồn:** database, object storage, file share, SIEM, API, thiết bị mạng, log và endpoint có thể chứa dữ liệu thật.
-- **Loại dữ liệu:** có PII, dữ liệu nhạy cảm khác, credential, log và tài liệu nội bộ hay không.
-- **Đường dữ liệu:** nơi dữ liệu được xử lý, sao chép, lưu dự phòng, đồng bộ ra cloud hoặc đi qua mạng.
-- **Độ nhạy và quyền:** người có quyền truy cập, thông tin nào hoàn toàn không được xem, nơi nào chỉ được quan sát metadata.
-- **Giới hạn chứng cứ:** có được lấy ảnh chụp, tên đối tượng, số lượng bản ghi, hash, vài giá trị tổng hợp hoặc chỉ chấp nhận xác nhận bằng SOC?
-- **Thời gian và nơi lưu:** kho chứng cứ được phê duyệt, retention, người chịu trách nhiệm xóa sau diễn tập.
+- **Source systems:** databases, object storage, file shares, SIEM, APIs, network devices, logs, and endpoints that may hold real data.
+- **Data types:** presence of PII, other sensitive data, credentials, logs, or internal documents.
+- **Data paths:** where data is processed, copied, backed up, synced to cloud, or transmitted across networks.
+- **Sensitivity and access:** who holds read rights, which info is strictly off-limits, and where only metadata may be observed.
+- **Evidence limits:** are screenshots, object names, record counts, hashes, a few synthetic values, or only SOC confirmation permitted?
+- **Storage location and retention:** approved evidence vault, retention period, and owner responsible for post-exercise deletion.
 
-Ví dụ bản đồ dữ liệu (giả định):
+Example data map (hypothetical):
 
-| Thành phần | Vai trò | Dữ liệu có thể gặp | Quy tắc diễn tập |
+| Component | Role | Data Potentially Encountered | Exercise Rule |
 |---|---|---|---|
-| Web API production | Tiếp nhận request người dùng | Session token, PII, giao dịch | Chỉ dùng tài khoản test và request synthetic |
-| Application database | Lưu bản ghi hoạt động | Dữ liệu khách hàng/giao dịch | Không đọc hàng thật, không export; dùng bảng fixture hoặc phép thử được chứng kiến |
-| SIEM | Thu log bảo mật | IP, username, header, payload tùy nguồn | Chỉ truy cập log đúng scope; trích bằng chứng đã che dữ liệu |
-| Cloud object storage | Chứa tệp và backup | Bản sao tài liệu/dữ liệu thật | Chỉ kiểm tra cấu hình và đối tượng canary được cấp |
-| VPN/IdP | Cấp phiên và danh tính | Token, thông tin định danh | Tài khoản thử nghiệm riêng, không mượn tài khoản nhân viên |
-| DNS/Proxy | Phân giải và định tuyến egress | Query, URL, metadata truy cập | Chỉ thu thông tin phục vụ detection, giới hạn log retention |
+| Production Web API | Receives user requests | Session tokens, PII, transactions | Use test accounts and synthetic requests only |
+| Application database | Stores operational records | Customer/transaction data | Never read real rows or export; use fixture tables or witnessed checks |
+| SIEM | Collects security logs | IPs, usernames, headers, payloads depending on source | Access scoped logs only; extract redacted evidence |
+| Cloud object storage | Holds files and backups | Copies of real documents/data | Inspect configs and provisioned canary objects only |
+| VPN/IdP | Issues sessions and identities | Tokens, identity attributes | Dedicated test accounts; never borrow employee accounts |
+| DNS/Proxy | Resolves and routes egress | Queries, URLs, access metadata | Collect detection-relevant metadata only; cap log retention |
 
-## 4. Rules of Engagement: điều kiện để chạm tới hệ thống sản xuất
+## 4. Rules of Engagement: Conditions for Touching Production Systems
 
-**Rules of Engagement (ROE)** phải trả lời được **ai** cho phép, **cái gì** được thử, **ở đâu**, **khi nào**, **bằng kỹ thuật nào**, **được quan sát loại dữ liệu gì** và **khi nào phải dừng**.
+**Rules of Engagement (ROE)** must answer **who** authorizes, **what** is tested, **where**, **when**, **by what techniques**, **what data types may be observed**, and **when testing must stop**.
 
-### 4.1. Trường bắt buộc trong phạm vi
+### 4.1. Mandatory Scope Fields
 
-- Danh sách tài sản rõ ràng: domain, IP/CIDR, ứng dụng, API, tenant/cloud account, vùng mạng, tài khoản và tổ chức sở hữu.
-- Địa chỉ/vùng **không thuộc phạm vi**: hệ thống đối tác, khách hàng, môi trường chung, thiết bị OT/IoT nhạy cảm, hệ thống thanh toán, backup hoặc identity lõi nếu không được phê duyệt.
-- Kỹ thuật/tác vụ được chấp thuận: discovery, cấu hình sai, thử phân đoạn, phiên đăng nhập kiểm soát, giả lập exfiltration với dữ liệu giả.
-- Kỹ thuật/tác vụ bị cấm hoặc cần phê duyệt riêng: truy vấn hàng loạt bảng sản xuất, thay đổi dữ liệu thật, khai thác làm mất dịch vụ, chạy payload tự lan, dùng credential người thật, xóa log, triển khai persistence, ghi/đọc backup thật.
-- Thời gian, tốc độ truy vấn, số kết nối, giới hạn kích thước request và mức độ đồng thời phù hợp SLA.
-- Đầu mối phê duyệt, người giám sát trực, SOC/NOC liên quan, hotline, cơ chế **stop signal / kill switch**.
-- Danh sách artifact được phép thu và đích lưu/nhận được duyệt; quy trình xử lý sự cố ngoài dự kiến.
-- Cách chứng minh hoàn thành, điều kiện báo cáo và tiêu chuẩn dọn dẹp.
+- Explicit asset list: domains, IPs/CIDRs, apps, APIs, tenants/cloud accounts, network zones, accounts, and owning units.
+- **Out-of-scope** addresses/zones: partner systems, customers, shared environments, sensitive OT/IoT gear, payment systems, backups, or core identity unless explicitly approved.
+- Approved techniques/tasks: discovery, misconfiguration checks, segmentation tests, controlled logins, mock exfiltration with synthetic data.
+- Prohibited or separately gated tasks: bulk queries on production tables, modifying real data, DoS exploitation, self-propagating payloads, using real user credentials, deleting logs, deploying persistence, reading/writing real backups.
+- Schedules, query rates, connection counts, request size caps, and concurrency aligned with SLAs.
+- Approvers, live observers, involved SOC/NOC teams, hotlines, and **stop signal / kill switch** mechanisms.
+- Permitted artifacts to collect and approved storage/receiving targets; handling process for unexpected incidents.
+- Completion criteria, reporting rules, and cleanup standards.
 
-Khi phát hiện hệ thống ngoài danh sách nhưng có quan hệ từ kiến trúc sản xuất, nhóm diễn tập **không tự mở rộng scope**. Chuyển phát hiện cho người phê duyệt và chỉ tiếp tục sau khi cập nhật ROE.
+When discovering unlisted systems connected via production architecture, the exercise team **never expands scope unilaterally**. Escalate findings to approvers and proceed only after updating the ROE.
 
-### 4.2. Ví dụ ROE dưới dạng cấu hình tài liệu
+### 4.2. Example ROE as a Configuration Document
 
 ~~~yaml
-# Ví dụ mô tả nguyên tắc, KHÔNG phải file cấu hình chạy trực tiếp.
+# Illustrative principle description, NOT a directly executable config file.
 exercise_id: "RT-PROD-DATA-010"
 environment: "production_with_synthetic_fixtures"
 approved_assets:
@@ -135,36 +135,36 @@ cleanup:
   verification_owner: "defined_in_runbook"
 ~~~
 
-Đây là mẫu để diễn đạt giới hạn. Trong thực tế tên tài sản, mức truy cập, các trường hợp ngoại lệ và chủ sở hữu phải được ghi trong tài liệu phê duyệt chính thức.
+This template expresses boundaries. In practice, real asset names, access levels, exceptions, and owners must be recorded in the formal approval document.
 
-### 4.3. Cơ chế phê duyệt hai lớp
+### 4.3. Two-Tier Approval Mechanism
 
-Có thể tách:
+Separate:
 
-1. **Phê duyệt bài diễn tập:** được phép thực hiện hoạt động trên tài sản mục tiêu, trong thời gian và phương pháp xác định.
-2. **Phê duyệt xử lý dữ liệu:** được phép truy cập nhóm dữ liệu nào, cách che/ghi nhận, thời gian lưu giữ và nơi sử dụng.
+1. **Exercise approval:** permission to execute activities on target assets within defined windows and methods.
+2. **Data-handling approval:** which data classes may be accessed, redaction/logging rules, retention periods, and permitted usage.
 
-Nếu có một phép thử thật sự cần nhìn một phần dữ liệu sản xuất, phải có **ủy quyền cụ thể bằng văn bản**, nguyên tắc tối thiểu hóa, người giám sát và phương án bảo vệ phù hợp chính sách. Mặc định nên chọn phương pháp chứng minh ít tiếp xúc dữ liệu hơn.
+If a test genuinely requires viewing a portion of production data, require **explicit written authorization**, minimization principles, live supervision, and policy-compliant safeguards. Default to proof methods with minimal data contact.
 
-## 5. Dùng dữ liệu tổng hợp và canary thay cho dữ liệu thật
+## 5. Using Synthetic Data and Canaries Instead of Real Data
 
-### 5.1. Synthetic data và fixture
+### 5.1. Synthetic Data and Fixtures
 
-**Synthetic data** là dữ liệu được tạo để có cấu trúc, kích thước và quan hệ tương tự dữ liệu nghiệp vụ nhưng không đại diện người hoặc giao dịch thật. Ví dụ ứng dụng thương mại điện tử có thể tạo:
+**Synthetic data** is generated to mirror business data structure, scale, and relationships without representing real people or transactions. For example, an e-commerce app can create:
 
-- Khách hàng giả với email thuộc miền dành cho tài liệu hoặc miền test do tổ chức kiểm soát.
-- Đơn hàng và giá trị giao dịch giả có ID và trạng thái được gắn nhãn `RT-010`.
-- Tệp PDF giả chứa chuỗi đánh dấu kiểm thử, không có thông tin khách hàng thật.
-- Account test chỉ có quyền với một tập dữ liệu hoặc bucket thử nghiệm.
-- Token thử nghiệm không có hiệu lực trên production thật hoặc có quyền chỉ đọc tài sản canary.
+- Fake customers with emails under documentation domains or organization-controlled test domains.
+- Mock orders and transaction amounts carrying IDs and statuses tagged `RT-010`.
+- Mock PDFs containing test marker strings and zero real customer info.
+- Test accounts authorized solely for one test dataset or bucket.
+- Test tokens invalid in live production or scoped read-only to canary assets.
 
-**Không lấy dữ liệu thật rồi đổi vài ký tự mà mặc định gọi là synthetic.** Dữ liệu bị “mask một phần” vẫn có thể tái định danh hoặc giữ nội dung nhạy cảm. Việc tạo dữ liệu giả từ thống kê thật cũng cần đánh giá rủi ro nếu tập quá nhỏ hoặc có trường hiếm.
+**Never take real data, alter a few characters, and call it synthetic.** Partially "masked" data can still be re-identified or retain sensitive content. Generating fake data from real statistics also requires risk review if datasets are small or contain rare fields.
 
-### 5.2. Canary / honeytoken
+### 5.2. Canaries / Honeytokens
 
-**Canary** là một đối tượng kiểm thử được thiết kế để khi bị truy cập hoặc di chuyển sẽ để lại dấu vết: tệp giả, khóa giả vô hiệu, bản ghi trong hệ thống test, URL nội bộ kiểm soát hoặc marker duy nhất.
+A **canary** is a test object designed to leave a trace when accessed or moved: fake files, inactive mock keys, records in test systems, controlled internal URLs, or unique markers.
 
-Ví dụ đối tượng tài liệu:
+Example documentation object:
 
 ~~~json
 {
@@ -178,165 +178,165 @@ Ví dụ đối tượng tài liệu:
 }
 ~~~
 
-Mỗi canary cần có **owner, thời hạn, nơi đặt, quyền, dự kiến cảnh báo và bước dọn dẹp**. Đặt canary ở nơi nhóm diễn tập được phép tiếp cận; không được biến canary thành credential thật hoặc truy cập ra hệ thống không được duyệt.
+Each canary needs an **owner, expiry, placement, permissions, expected alert, and cleanup steps**. Place canaries where the exercise team is permitted to reach; never turn canaries into real credentials or allow access to unapproved systems.
 
-### 5.3. Chứng minh quyền truy cập theo cấp độ tăng dần
+### 5.3. Proving Access Along Graduated Evidence Tiers
 
-| Cấp chứng minh | Bằng chứng thu được | Tác động lên dữ liệu |
+| Proof Tier | Evidence Collected | Impact on Data |
 |---|---|---|
-| **Cấu hình/phân quyền** | ACL/IAM policy, mô hình truy cập, quyền của principal thử nghiệm | Không cần đọc bản ghi |
-| **Metadata** | Tên tài nguyên đã được cho phép, trạng thái kết nối, phản hồi phân quyền | Hạn chế tối đa payload |
-| **Đối tượng canary** | Đọc đúng marker synthetic hoặc thông báo truy cập fixture | Không đọc hàng thật |
-| **Quan sát từ phía defender** | SOC ghi nhận request, ID tài khoản, policy decision, flow | Team red không phải giữ dữ liệu thực |
-| **Đánh giá quyền có điều kiện** | Chủ hệ thống xác thực phạm vi quyền dựa trên log hoặc cấu hình | Không cần trích xuất dữ liệu thật |
+| **Config/permissions** | ACL/IAM policies, access model, test principal permissions | Zero record reads required |
+| **Metadata** | Permitted resource names, connection state, authz responses | Minimizes payload exposure |
+| **Canary object** | Reading exact synthetic marker or fixture access notice | Zero real rows read |
+| **Defender-side observation** | SOC captures request, account ID, policy decision, flow | Red team never holds real data |
+| **Conditional access review** | System owner verifies privilege scope via logs or configs | Zero real data extraction required |
 
-Khi cấp bằng chứng thấp đã đủ kết luận “nguy cơ truy cập trái phép”, **không cần nâng lên dump, export hay exfiltration thật**. Một lỗi phân quyền nghiêm trọng có thể được ghi nhận chính xác ngay cả khi đội diễn tập chủ động không đọc dữ liệu.
+When a lower tier already suffices to prove "unauthorized access risk," **never escalate to real dumps, exports, or exfiltration**. A critical authorization flaw can be accurately documented even when testers deliberately avoid reading data.
 
-## 6. Kiểm soát truy cập vào sản xuất trong quá trình diễn tập
+## 6. Controlling Production Access During Exercises
 
-### 6.1. Danh tính tách biệt và ít quyền
+### 6.1. Isolated, Least-Privilege Identities
 
-Sử dụng **tài khoản chuyên dụng cho diễn tập**, với quyền tách khỏi tài khoản cá nhân/quản trị thực, có MFA hoặc xác thực mạnh theo chính sách, định danh rõ ràng trong audit log và thời hạn hết hiệu lực.
+Use **exercise-dedicated accounts** separated from personal/real admin accounts, protected by MFA or strong policy-compliant auth, clearly identifiable in audit logs, and configured with automatic expiry.
 
-Các nguyên tắc:
+Principles:
 
-- Chỉ cấp quyền đến **tài sản trong scope** và **fixture cần thiết**; không dùng tài khoản quản trị toàn cục nếu kiểm thử không đòi hỏi.
-- Quyền truy cập dữ liệu thật được hạn chế ở chính nơi chứa dữ liệu bằng RBAC/ABAC, row-level security, object policy hoặc policy API phù hợp.
-- Dùng credential ngắn hạn, có kiểm soát thu hồi và không tái sử dụng sau diễn tập.
-- Nếu phải thử cơ chế leo thang quyền, ưu tiên **môi trường nhân bản không chứa dữ liệu thật** hoặc đánh giá bằng metadata để chứng minh khả năng vượt quyền.
-- Ghi lại danh tính, nguồn mạng, thời gian phiên và mapping tới người phụ trách để SOC phân biệt hoạt động được phê duyệt và sự cố thật.
+- Grant access strictly to **in-scope assets** and **required fixtures**; never use global admin accounts unless the test demands it.
+- Restrict real-data access at the data store itself using RBAC/ABAC, row-level security, object policies, or appropriate API policies.
+- Use short-lived credentials with controlled revocation and zero post-exercise reuse.
+- When testing privilege escalation paths, prefer **clones containing no real data** or metadata analysis to prove elevation potential.
+- Record identity, network source, session timeframe, and assignee mapping so the SOC separates approved activity from real incidents.
 
-**Không tắt các kiểm soát của production chỉ để “dễ diễn tập”**: MFA, DLP, firewall, logging, EDR, xác minh chứng chỉ hoặc encryption-at-rest cần tiếp tục hoạt động trừ khi thay đổi được phê duyệt rõ và có phương án hoàn nguyên.
+**Never disable production controls just to "ease testing"**: MFA, DLP, firewalls, logging, EDR, certificate verification, and encryption-at-rest must remain active unless an explicit change is approved with a rollback plan.
 
-### 6.2. Kiểm soát theo vùng mạng và đường truyền
+### 6.2. Network Zone and Path Controls
 
-Cấu hình hoặc kiểm tra các lớp bảo vệ liên quan:
+Configure or verify relevant defensive layers:
 
-| Lớp | Yêu cầu trong diễn tập |
+| Layer | Exercise Requirement |
 |---|---|
-| **Network segmentation / firewall** | Chỉ cho phép luồng test đúng từ nguồn được cấp phép đến tài sản trong scope; deny các vùng ngoài scope |
-| **VPN / bastion** | Tài khoản và nguồn truy cập được ghi log; không chia sẻ phiên quản trị; giới hạn thời gian và quyền |
-| **IDS/IPS / WAF** | Tiếp tục thực thi; thống nhất nhãn/timestamp cho hoạt động mô phỏng để phân tích phát hiện |
-| **DNS / proxy egress** | Chỉ cho truy vấn/đích kiểm thử theo kế hoạch; ngăn dữ liệu đi ra kênh ngoài kiểm soát |
-| **Wi-Fi / NAC** | Test VLAN/SSID riêng, không tự chuyển thiết bị thử sang VLAN chứa dữ liệu nhạy cảm |
-| **Cloud / IAM / security group** | Dùng role riêng, scope resource theo tag, cảnh báo thay đổi quyền hoặc object storage |
-| **Logging / SIEM** | Bật telemetry cho phiên test và các thay đổi liên quan; hạn chế log chứa payload nhạy cảm |
+| **Network segmentation / firewall** | Allow test flows strictly from approved sources to in-scope assets; deny out-of-scope zones |
+| **VPN / bastion** | Accounts and access sources logged; never share admin sessions; enforce time and privilege limits |
+| **IDS/IPS / WAF** | Remain enforcing; standardize labels/timestamps for simulated activity for detection analysis |
+| **DNS / egress proxy** | Allow only planned test queries/targets; prevent data from leaving via uncontrolled channels |
+| **Wi-Fi / NAC** | Dedicated test VLAN/SSID; never move test devices onto sensitive-data VLANs |
+| **Cloud / IAM / security groups** | Dedicated roles, tag-scoped resources, alerts on permission or object-storage changes |
+| **Logging / SIEM** | Enable telemetry for test sessions and related changes; avoid logging sensitive payloads |
 
-Đội red team có thể cần kiểm tra khả năng phát hiện của SOC, nhưng hoạt động **deconfliction** không đồng nghĩa cho phép bỏ qua bảo vệ dữ liệu. Chỉ rõ điều kiện nào được phép không tiết lộ trước cho SOC, và **kênh liên lạc khẩn cấp** vẫn phải luôn hoạt động.
+The red team may need to evaluate SOC detection capability, yet **deconfliction** never justifies bypassing data protection. Specify clearly which details may be withheld from the SOC, while keeping **emergency communication channels** live at all times.
 
-### 6.3. Giảm nguy cơ làm gián đoạn hệ thống
+### 6.3. Minimizing Risk of System Disruption
 
-Mặc dù trọng tâm là dữ liệu, mất tính sẵn sàng cũng có thể dẫn tới mất dữ liệu hoặc ảnh hưởng quy trình nghiệp vụ.
+Although the focus is data, losing availability can also cause data loss or disrupt business workflows.
 
-- Đặt ngưỡng lưu lượng, số request đồng thời, thời gian chờ, kích thước response và tốc độ truy vấn.
-- Chỉ thử thao tác **read-only** khi đã xác minh không có side effect (một HTTP GET hoặc SQL SELECT vẫn có thể kích hoạt xử lý phức tạp hoặc truy vấn tốn tài nguyên).
-- Không chạy thử mã hóa dữ liệu, xóa dữ liệu, tắt backup, làm đầy ổ đĩa, chạy lệnh phá hoại hoặc thay đổi IAM diện rộng trên production.
-- Đảm bảo có backup và phương án khôi phục **đã được kiểm chứng bởi chủ hệ thống**; không tự tạo snapshot production rồi tải về máy đội diễn tập.
-- Có cửa sổ test thích hợp, theo dõi CPU/memory/DB connections/latency và người trực có quyền dừng.
+- Enforce limits on traffic rate, concurrent requests, timeouts, response sizes, and query rates.
+- Run **read-only** operations only after confirming zero side effects (even an HTTP GET or SQL SELECT can trigger heavy processing or expensive queries).
+- Never test data encryption, data deletion, disabling backups, disk exhaustion, destructive commands, or broad IAM edits in production.
+- Ensure **system-owner-verified** backups and recovery plans exist; never create production snapshots and download them to red team laptops.
+- Schedule proper test windows, monitor CPU/memory/DB connections/latency, and ensure on-call personnel hold stop authority.
 
-## 7. Mô phỏng rò rỉ dữ liệu mà không chuyển dữ liệu thật
+## 7. Simulating Data Leaks Without Moving Real Data
 
-Mục tiêu của một bài **exfiltration simulation** là kiểm tra: liệu hệ thống có chặn hoặc phát hiện ý định đưa thông tin ra ngoài, hệ thống ghi nhận những chỉ báo nào và SOC phản ứng ra sao.
+An **exfiltration simulation** tests whether systems block or detect attempts to move information out, which indicators are logged, and how the SOC responds.
 
-### 7.1. Các cách kiểm chứng an toàn hơn
+### 7.1. Safer Verification Methods
 
-1. **Marker-only:** gửi một chuỗi canary nhỏ, không chứa dữ liệu thật, tới máy nhận nằm trong mạng và tài khoản do tổ chức kiểm soát.
-2. **Telemetry-only:** tạo event mô phỏng với ID duy nhất để kiểm thử rule DLP/IDS/SIEM mà không thực hiện truyền dữ liệu qua biên sản xuất.
-3. **Tabletop:** đưa log/flow mẫu cho SOC phân loại, sử dụng khi không được phép gửi traffic mô phỏng.
-4. **Dry-run / blocked egress:** kiểm thử rằng chính sách ngăn request tới đích giả định và thu log tại điểm từ chối.
-5. **Reproduction trong lab:** sao chép cấu hình và logic kiểm soát vào môi trường không có dữ liệu thật, kiểm chứng hành vi mà không tạo lưu lượng production nguy hiểm.
+1. **Marker-only:** send a tiny canary string containing no real data to a receiver inside an organization-controlled network and account.
+2. **Telemetry-only:** generate simulated events with unique IDs to test DLP/IDS/SIEM rules without transmitting data across production boundaries.
+3. **Tabletop:** provide sample logs/flows to the SOC for triage when sending simulated traffic is disallowed.
+4. **Dry-run / blocked egress:** verify policy blocks requests to a hypothetical destination and collect logs at the denial point.
+5. **Lab reproduction:** replicate configs and control logic in a data-free environment to verify behavior without risky production traffic.
 
-**Không dùng mẫu dữ liệu khách hàng thật, dump DB, bí mật hoặc credential thực làm payload.** Không cần chứng minh có thể đánh cắp 10 GB để kết luận một tài khoản có quyền đọc ngoài phạm vi; test nên tìm lượng bằng chứng **nhỏ nhất đủ chứng minh**.
+**Never use real customer samples, DB dumps, secrets, or real credentials as payloads.** There is no need to prove you can steal 10 GB to conclude an account holds excessive read rights; tests should seek the **smallest evidence sufficient for proof**.
 
-### 7.2. Cấu trúc một phép thử mô phỏng
+### 7.2. Structure of a Simulation Check
 
 ~~~mermaid
 flowchart TD
-  A["Xác định giả thuyết về khả năng rò rỉ"] --> B["Chọn canary hoặc log mô phỏng, không có dữ liệu thật"]
-  B --> C["Phê duyệt nguồn, đích nhận, giao thức và thời gian"]
-  C --> D["Kiểm tra firewall/DLP/IDS và giới hạn tốc độ"]
-  D --> E["Thực hiện một probe có ID duy nhất"]
-  E --> F["Đối chiếu log mạng, DLP, SOC và test receiver"]
-  F --> G{"Có dữ liệu ngoài phạm vi hay tác động bất thường?"}
-  G -->|Có| H["Dừng ngay, xử lý sự cố và bảo toàn bằng chứng tối thiểu"]
-  G -->|Không| I["Ghi kết quả, xóa canary/phiên và xác minh cleanup"]
+  A["Define leakage hypothesis"] --> B["Select canary or simulated log, zero real data"]
+  B --> C["Approve source, receiver, protocol, & window"]
+  C --> D["Verify firewall/DLP/IDS & rate limits"]
+  D --> E["Execute single probe with unique ID"]
+  E --> F["Correlate network, DLP, SOC, & test receiver logs"]
+  F --> G{"Out-of-scope data or anomalous impact?"}
+  G -->|Yes| H["Halt immediately, handle incident, preserve minimal evidence"]
+  G -->|No| I["Record outcome, delete canary/session, verify cleanup"]
 ~~~
 
-Một phép thử chỉ thành công khi **test receiver được phép nhận đúng canary**, số lần gửi/byte đúng như phê duyệt, không có tài liệu sản xuất được truyền và telemetry thu được đủ để đánh giá cơ chế phòng thủ. Nếu DLP chặn, đó có thể là **kết quả bảo mật mong đợi**, không phải lý do tìm cách vòng tránh ngoài ROE.
+A check succeeds only when **the authorized test receiver receives the exact canary**, send counts/bytes match approvals, zero production documents are transmitted, and collected telemetry suffices to evaluate defenses. If DLP blocks it, that may be the **expected security outcome**, not a reason to attempt out-of-ROE bypasses.
 
-### 7.3. Tránh hiểu nhầm về chỉ số “bytes transferred”
+### 7.3. Avoiding Misconceptions Around "Bytes Transferred"
 
-Flow log chỉ biết số byte giữa hai điểm, thường không thể chứng minh đó là dữ liệu nhạy cảm hay nội dung tập tin nào. Một HTTP status thành công cũng không tự chứng minh đã lấy được bản ghi. Cần kết hợp **ID canary**, log ứng dụng, quyết định DLP/proxy và log máy nhận; không suy diễn quá phạm vi quan sát.
+Flow logs report only byte counts between two endpoints and rarely prove whether data was sensitive or what file was sent. A successful HTTP status also does not prove records were retrieved. Combine **canary IDs**, app logs, DLP/proxy verdicts, and receiver logs; never extrapolate beyond observed facts.
 
-## 8. Khi phát hiện dữ liệu nhạy cảm ngoài dự kiến: dừng ở đâu?
+## 8. When Unexpected Sensitive Data Appears: Where to Stop?
 
-Giả sử khi kiểm chứng một lỗi phân quyền, công cụ hiển thị một bản ghi khách hàng thật, token production hoặc một danh sách tệp backup không thuộc scope. Cách xử lý phải ưu tiên **ngăn tạo thêm bản sao và hạn chế lan truyền**.
+Suppose while verifying an authorization flaw, a tool displays real customer records, production tokens, or out-of-scope backup file listings. Handling must prioritize **preventing additional copies and limiting spread**.
 
-### Quy trình tối thiểu
+### Minimum Procedure
 
-1. **Dừng thao tác phát sinh dữ liệu mới:** không cuộn tiếp, không export, không mở thêm tệp, không truy vấn tiếp để “xác nhận” khi chưa được phép.
-2. **Không chia sẻ nội dung vào chat/ticket rộng:** chỉ ghi mô tả ít dữ liệu nhất như thời điểm, tài sản, loại dữ liệu, tài khoản, phản hồi tổng quát; không dán mật khẩu, token hoặc PII.
-3. **Bảo toàn bằng chứng cần thiết một cách có kiểm soát:** ưu tiên request ID, response code, resource ID đã che, policy decision, log máy chủ hoặc xác nhận của chủ dữ liệu. Nếu công cụ tự ghi payload, bảo vệ file và hạn chế quyền truy cập.
-4. **Thông báo đầu mối theo ROE:** exercise lead và chủ dữ liệu/security lead; nếu nghi có sự cố thật, kích hoạt quy trình ứng phó thay vì tiếp tục diễn tập.
-5. **Đánh giá đường rò rỉ thứ cấp:** clipboard, terminal scrollback, shell history, proxy capture, screenshot, cloud sync, log aggregator hoặc công cụ tự động upload.
-6. **Quyết định tiếp tục hay dừng:** chỉ tiếp tục sau khi chủ sở hữu đánh giá và xác nhận hướng xử lý; nếu cần, đổi sang canary, lab hoặc phép thử không chạm dữ liệu.
+1. **Stop data-generating actions immediately:** do not scroll further, do not export, do not open more files, and do not query again to "confirm" without permission.
+2. **Never paste contents into broad chats/tickets:** record minimal metadata—timestamp, asset, data class, account, general response—without pasting passwords, tokens, or PII.
+3. **Preserve necessary evidence under strict control:** prefer request IDs, response codes, masked resource IDs, policy decisions, server logs, or data-owner confirmation. If tools auto-saved payloads, secure the files and restrict access.
+4. **Notify ROE contacts:** exercise lead and data owner/security lead; if a real incident is suspected, trigger incident response rather than continuing the drill.
+5. **Check secondary leak paths:** clipboard, terminal scrollback, shell history, proxy captures, screenshots, cloud sync, log aggregators, or auto-upload tools.
+6. **Decide whether to continue or halt:** resume only after the owner assesses and approves a path forward; if needed, switch to canaries, lab environments, or non-data checks.
 
-### Khi vô tình gặp bí mật xác thực
+### When Authentication Secrets Are Accidentally Exposed
 
-Bí mật thật (mật khẩu, private key, API key, session token) cần được coi là **nhạy cảm cao**, kể cả khi chưa dùng. Không sao chép vào báo cáo. Đề xuất chủ hệ thống đánh giá thu hồi, xoay vòng hoặc vô hiệu hóa theo phạm vi thích hợp, ghi nhận thời điểm xuất hiện và nơi có thể đã được lưu. Nếu có dấu hiệu credential đã bị người khác sử dụng, chuyển thành điều tra sự cố theo quy trình.
+Real secrets (passwords, private keys, API keys, session tokens) must be treated as **highly sensitive**, even if unused. Never paste them into reports. Recommend the system owner evaluate revocation, rotation, or invalidation as appropriate, noting discovery time and where copies may have landed. If signs indicate credentials were already used by someone else, escalate to incident investigation per policy.
 
-### Khi có dấu hiệu dữ liệu thật đã rời hệ thống
+### When Signs Indicate Real Data Left the System
 
-Dừng phép thử và kích hoạt quy trình phân loại sự cố: xác định **nguồn, đích, thời gian, khối lượng, loại dữ liệu, người có quyền truy cập bản sao** và phạm vi ảnh hưởng. Không tự tuyên bố đó là sự cố bắt buộc thông báo hay tự xóa dấu vết; người phụ trách dữ liệu và pháp lý/quyền riêng tư của tổ chức quyết định các nghĩa vụ tương ứng.
+Halt testing and trigger incident triage: determine **source, destination, timestamp, volume, data class, who has access to copies**, and blast radius. Never unilaterally declare whether breach notification is required or delete traces; organizational data-governance and legal/privacy teams determine statutory obligations.
 
-## 9. Bảo vệ bằng chứng: thu ít, mã hóa, giới hạn chia sẻ
+## 9. Protecting Evidence: Collect Less, Encrypt, Limit Sharing
 
-Bằng chứng chất lượng cao không nhất thiết phải chứa dữ liệu thô. Ví dụ để chứng minh một chính sách cho phép sai, có thể lưu:
+High-quality evidence does not require raw data. To prove an overly permissive policy, you can save:
 
-- ID của tài khoản thử nghiệm, nhóm quyền và tài nguyên canary.
-- Policy/rule ID, request ID, response status và timestamp.
-- Log IAM/firewall/SIEM đã loại bỏ trường nhạy cảm.
-- Kết quả kiểm tra truy cập tới marker giả.
-- Bản chụp màn hình **đã che** giá trị nhạy cảm với chú thích rõ ràng.
+- IDs of test accounts, permission groups, and canary resources.
+- Policy/rule IDs, request IDs, response statuses, and timestamps.
+- IAM/firewall/SIEM logs stripped of sensitive fields.
+- Access check outcomes against mock markers.
+- Screenshots with sensitive values **redacted** and clear annotations.
 
-### 9.1. Data handling pipeline
+### 9.1. Data Handling Pipeline
 
 ~~~mermaid
 flowchart LR
-  A["Phát hiện trong scope"] --> B["Chọn bằng chứng tối thiểu"]
-  B --> C["Loại bỏ/che token, PII, payload không cần"]
-  C --> D["Mã hóa tại nơi lưu, gắn owner và quyền"]
-  D --> E["Kiểm tra nội dung trước khi chia sẻ"]
-  E --> F["Báo cáo bằng tham chiếu và dữ kiện đã che"]
-  F --> G["Hết hạn lưu -> xác minh xóa theo quy định"]
+  A["In-scope finding"] --> B["Select minimal evidence"]
+  B --> C["Strip/redact tokens, PII, unneeded payloads"]
+  C --> D["Encrypt at rest, assign owner & permissions"]
+  D --> E["Inspect content before sharing"]
+  E --> F["Report using references & redacted facts"]
+  F --> G["Retention expires -> verify deletion per policy"]
 ~~~
 
-Các bước kiểm soát cần phù hợp từng loại bằng chứng:
+Controls should fit each evidence category:
 
-| Loại | Thu thập được khuyến nghị | Điều cần tránh |
+| Type | Recommended Collection | What to Avoid |
 |---|---|---|
-| **Ảnh chụp UI** | Chỉ vùng cần minh họa, che PII/secret, giữ bản gốc giới hạn nếu chính sách yêu cầu | Chụp cả màn hình có khách hàng, browser profile, token và màn hình ngoài scope |
-| **HTTP request/response** | Method, path đã che, status, request ID, header an toàn | Authorization header, Cookie, body chứa dữ liệu thật |
-| **SQL/database evidence** | Schema/quyền được duyệt, tài khoản test, thao tác fixture, row count đã phê duyệt | Export bảng thật hoặc chụp hàng dữ liệu cá nhân |
-| **Cloud IAM/object storage** | Resource policy, role, bucket test/canary, audit event | Tải object thật, snapshot production, secret manager values |
-| **PCAP** | Flow metadata, capture filter theo scope, các trường tối thiểu | Full payload từ nhiều người dùng, giải mã TLS hàng loạt không cần thiết |
-| **Endpoint/log** | Process/network metadata, audit event ID, timestamp | Memory dump hoặc thu toàn bộ thư mục người dùng nếu không được duyệt |
+| **UI screenshots** | Relevant region only, mask PII/secrets, keep restricted originals if policy demands | Capturing full screens with customers, browser profiles, tokens, out-of-scope windows |
+| **HTTP request/response** | Method, masked path, status, request ID, safe headers | `Authorization` headers, Cookies, bodies holding real data |
+| **SQL/database evidence** | Approved schema/permissions, test accounts, fixture ops, approved row counts | Exporting real tables or screenshotting personal rows |
+| **Cloud IAM/object storage** | Resource policies, roles, test/canary buckets, audit events | Downloading real objects, production snapshots, secret manager values |
+| **PCAPs** | Flow metadata, scoped capture filters, minimal fields | Full multi-user payloads, unnecessary bulk TLS decryption |
+| **Endpoint/logs** | Process/network metadata, audit event IDs, timestamps | Memory dumps or collecting entire user directories without approval |
 
-**Che dữ liệu trước khi chia sẻ** phải áp dụng lên bản báo cáo xuất ra, file đính kèm và thumbnail. Nếu có bản gốc chưa che vì yêu cầu điều tra, lưu trong kho hạn chế và có người chịu trách nhiệm, không nhân bản tự do.
+**Pre-sharing redaction** applies to exported reports, attachments, and thumbnails. If unredacted originals exist for investigation requirements, store them in a restricted vault with an accountable owner—never duplicate freely.
 
-### 9.2. Tính toàn vẹn và chuỗi bàn giao
+### 9.2. Integrity and Chain of Custody
 
-Với mỗi artifact cần giữ:
+For each retained artifact, record:
 
-- Người thu thập, thời điểm, mục đích, tài sản và test case liên quan.
-- Đường dẫn hoặc mã định danh trong kho chứng cứ được phê duyệt.
-- Dấu hash của artifact nếu quy trình yêu cầu, định dạng, phiên bản công cụ và trạng thái đã che hay chưa.
-- Mọi lần truy cập, chuyển giao, xuất báo cáo và thay đổi phạm vi chia sẻ.
-- Thời hạn giữ, quyết định xóa và người xác nhận xóa.
+- Collector, timestamp, purpose, asset, and related test case.
+- Storage path or ID inside the approved evidence vault.
+- Artifact hash if required by process, format, tool version, and redaction status.
+- Every access, transfer, report export, and sharing-scope change.
+- Retention period, deletion decision, and deletion verifier.
 
-Hash giúp phát hiện một file bị thay đổi nhưng **không tự bảo đảm file được thu hợp pháp, đầy đủ hay sạch dữ liệu nhạy cảm**. Phải kết hợp provenance, audit trail và phân quyền.
+Hashes detect file tampering yet **do not prove legal collection, completeness, or absence of sensitive data**. Pair hashing with provenance, audit trails, and access control.
 
-Ví dụ manifest bằng chứng:
+Example evidence manifest:
 
 ~~~yaml
 exercise_id: "RT-PROD-DATA-010"
@@ -354,23 +354,23 @@ access_owner: "security-assessment-lead"
 retention_and_deletion: "per-approved-policy"
 ~~~
 
-## 10. Giảm tiếp xúc dữ liệu khi xử lý PCAP, log và ảnh chụp
+## 10. Minimizing Data Exposure When Handling PCAPs, Logs, and Screenshots
 
-### 10.1. Packet capture trong mạng sản xuất
+### 10.1. Packet Capture in Production Networks
 
-PCAP thô có thể chứa **nội dung HTTP không mã hóa, metadata TLS, DNS, thông tin xác thực và nhiều luồng ngoài phạm vi**. Khi điều tra tính hiệu quả IDS/IPS hay phân đoạn trong bài diễn tập:
+Raw PCAPs can hold **unencrypted HTTP contents, TLS metadata, DNS, credentials, and many out-of-scope flows**. When checking IDS/IPS or segmentation efficacy during an exercise:
 
-1. Chọn **điểm capture, cửa sổ thời gian, IP/port và nguồn test** theo ROE; tránh capture cả VLAN với người dùng thật nếu không cần.
-2. Ưu tiên **NetFlow/IPFIX, firewall allow/deny, Zeek metadata, IDS alert** và log ứng dụng khi các nguồn đó đủ kiểm chứng.
-3. Nếu phải dùng PCAP, dùng filter và retention tối thiểu; xác minh công cụ không tự động đồng bộ lên cloud cá nhân.
-4. Không tự giải mã TLS, trích xuất cookie, session token hoặc tải toàn bộ payload nếu không thuộc phép thử được duyệt.
-5. Che các trường nhạy cảm khi làm báo cáo và ghi rõ giới hạn quan sát do encryption, sampling hoặc điểm đặt sensor.
+1. Select **capture point, time window, IP/port, and test source** per ROE; avoid capturing entire VLANs with real users unless required.
+2. Prefer **NetFlow/IPFIX, firewall allow/deny logs, Zeek metadata, IDS alerts**, and app logs whenever sufficient.
+3. If PCAPs are unavoidable, use strict capture filters and minimal retention; verify tools do not auto-sync to personal clouds.
+4. Never decrypt TLS, extract cookies/session tokens, or capture full payloads outside approved test scopes.
+5. Redact sensitive fields in reports and note visibility limits caused by encryption, sampling, or sensor placement.
 
-Một lệnh phân tích offline không cần lấy nội dung payload:
+An offline analysis command extracting zero payload content:
 
 ~~~bash
-# Phân tích offline file capture đã được thu thập hợp lệ.
-# Chỉ lấy metadata tối thiểu cho kết nối liên quan; không trích payload.
+# Analyze an authorized, validly collected offline capture file.
+# Extract minimal metadata for relevant connections only; zero payload extraction.
 tshark -r approved-exercise.pcapng \
   -Y "ip.addr == 192.0.2.10 && tcp.port == 443" \
   -T fields \
@@ -378,188 +378,188 @@ tshark -r approved-exercise.pcapng \
   -e tcp.srcport -e tcp.dstport -e tcp.len
 ~~~
 
-Địa chỉ `192.0.2.10` thuộc dải tài liệu; thay bằng IP fixture được phê duyệt. Bản thân PCAP vẫn có thể chứa payload nhạy cảm, nên chỉ chạy lệnh này trên nguồn chứng cứ được phép; xuất trường tối thiểu **không tự làm sạch file gốc**.
+Address `192.0.2.10` is in the documentation range; replace with the approved fixture IP. The PCAP itself may still contain sensitive payloads, so run this command only on authorized evidence stores; exporting minimal fields **does not sanitize the original file**.
 
-### 10.2. Log thường chứa dữ liệu vượt nhu cầu
+### 10.2. Logs Often Contain More Data Than Needed
 
-Nhiều access log ghi URL query string có token, user ID hoặc nội dung tìm kiếm. Debug log có thể ghi body và authorization header. Cần giảm khả năng log thu dữ liệu thật bằng:
+Many access logs record URL query strings holding tokens, user IDs, or search terms. Debug logs may record bodies and authorization headers. Reduce real-data exposure in logs by:
 
-- Sử dụng account và request fixture thay vì người thật.
-- Chọn mức log phù hợp với test, tránh bật debug payload rộng cho toàn production.
-- Thiết lập masking/redaction ở collector khi có thể.
-- Hạn chế truy cập raw logs; điều tra bằng ID event và chỉ mở bản gốc khi có phê duyệt.
-- Kiểm tra log receiver, alert notification và dashboard có tự đưa trường nhạy cảm vào email/chat không.
+- Using fixture accounts and requests instead of real users.
+- Choosing appropriate log levels; avoid enabling production-wide debug payload logging.
+- Configuring collector masking/redaction where supported.
+- Restricting raw log access; investigate via event IDs and open raw records only with approval.
+- Checking whether log receivers, alert emails, and dashboards forward sensitive fields into chat/email.
 
-**Một bản ghi đã được che có thể vẫn mang tính nhạy cảm** nếu giữ IP/người dùng/timestamp kết hợp có thể nhận diện. Áp dụng chính sách bảo vệ phù hợp.
+**A redacted record can still be sensitive** if retained IPs, usernames, and timestamps combine to identify individuals. Apply appropriate protection policies.
 
-## 11. Ngăn dữ liệu bị rò rỉ qua công cụ và kênh làm việc
+## 11. Preventing Data Leaks Through Tools and Work Channels
 
-Đội diễn tập có thể dùng laptop, terminal, proxy phân tích lưu lượng, SIEM, công cụ làm báo cáo, kho mã, ticket, clipboard và dịch vụ cộng tác. Đây cũng là các nơi dữ liệu có thể bị phát tán ngoài ý muốn.
+Exercise teams use laptops, terminals, intercepting proxies, SIEMs, reporting tools, code repos, tickets, clipboards, and collaboration apps—all potential paths for accidental leaks.
 
-### 11.1. Kiểm soát workstation và máy nhận
+### 11.1. Workstation and Receiver Controls
 
-- Dùng thiết bị kiểm thử do tổ chức quản lý, full-disk encryption, cập nhật bảo mật và EDR theo chính sách.
-- Hạn chế quyền lưu, mount, USB, clipboard sync và các công cụ tự upload dữ liệu vào kho cá nhân.
-- Nếu dùng test receiver, triển khai trong vùng do tổ chức kiểm soát, có access log và chỉ nhận **marker synthetic**.
-- Đặt quota cho số artifact, kích thước tệp và thời hạn giữ; kiểm soát outbound qua firewall/proxy.
-- Không đưa secret/PII vào command line, shell history, biến môi trường hiển thị trong log hoặc issue tracker.
+- Use organization-managed test devices with full-disk encryption, security patches, and policy-compliant EDR.
+- Restrict storage mounts, USB, clipboard sync, and tools that auto-upload data to personal storage.
+- Deploy test receivers in organization-controlled zones with access logging, accepting **synthetic markers only**.
+- Enforce quotas on artifact counts, file sizes, and retention; restrict outbound access via firewalls/proxies.
+- Never place secrets/PII in command lines, shell histories, log-exposed environment variables, or issue trackers.
 
-### 11.2. CI/CD và dịch vụ bên ngoài
+### 11.2. CI/CD and External Services
 
-Không tự gửi log, PCAP, memory dump, screenshot hoặc mẫu dữ liệu sản xuất cho công cụ SaaS, kho Git, trình phân tích online, hệ thống ticket của bên thứ ba hoặc mô hình AI bên ngoài nếu chưa có phê duyệt xử lý dữ liệu tương ứng. Dùng bản đã khử định danh hoặc mô phỏng khi chuẩn bị tài liệu, demo và đào tạo.
+Never send production logs, PCAPs, memory dumps, screenshots, or data samples to SaaS tools, Git repos, online analyzers, third-party ticket systems, or external AI models without matching data-processing approval. Use anonymized or simulated versions when preparing documentation, demos, and training.
 
-**Thực hành tốt:** báo cáo chứa **tham chiếu** tới một chứng cứ lưu trong kho có quyền kiểm soát; người xem chỉ được truy cập nội dung nếu được chủ dữ liệu cho phép.
+**Best practice:** reports contain **references** to evidence stored in an access-controlled vault; viewers access underlying contents only when authorized by the data owner.
 
-## 12. Kênh phối hợp với blue team và cơ chế dừng khẩn cấp
+## 12. Blue Team Coordination Channels and Emergency Stop Mechanisms
 
-Red team thường đánh giá cả khả năng phát hiện và ứng phó của SOC. Một số bài diễn tập là **blind exercise**, chỉ ít người biết trước. Nhưng bảo vệ dữ liệu cần một cơ chế an toàn có thể **vượt qua bí mật của bài diễn tập khi khẩn cấp**.
+Red teams often evaluate SOC detection and response. Some engagements are **blind exercises** known to only a few people. Yet data protection requires safety mechanisms capable of **overriding exercise secrecy during emergencies**.
 
-### 12.1. Các vai trò cần có
+### 12.1. Required Roles
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibilities |
 |---|---|
-| **Exercise sponsor / chủ phạm vi** | Phê duyệt mục tiêu, mức rủi ro và giới hạn hoạt động |
-| **Chủ hệ thống/chủ dữ liệu** | Xác định tài sản/dữ liệu được phép tiếp xúc và phê duyệt ngoại lệ |
-| **Red team lead** | Triển khai đúng ROE, duy trì kiểm kê hoạt động, dừng khi vượt ngưỡng |
-| **Safety controller / white cell** | Giữ kênh liên lạc độc lập, giải quyết xung đột giữa bí mật diễn tập và an toàn sản xuất |
-| **SOC/blue team** | Giám sát, phát hiện và xử lý theo kịch bản; tiếp nhận tín hiệu an toàn cần dừng |
-| **NOC/SRE / IT operations** | Theo dõi hiệu năng, availability, dependency và phối hợp rollback |
-| **Incident response / privacy/legal** | Đánh giá khi có sự cố thật, xử lý dữ liệu lộ và nghĩa vụ liên quan |
+| **Exercise sponsor / scope owner** | Approves objectives, risk levels, and operational boundaries |
+| **System/data owner** | Defines assets/data permitted for contact and approves exceptions |
+| **Red team lead** | Executes strictly within ROE, maintains activity inventory, halts on threshold breach |
+| **Safety controller / white cell** | Maintains independent comms, resolves conflicts between exercise secrecy and production safety |
+| **SOC/blue team** | Monitors, detects, and handles per scenario; receives safety stop signals |
+| **NOC/SRE / IT operations** | Tracks performance, availability, dependencies, and coordinates rollbacks |
+| **Incident response / privacy/legal** | Assesses real incidents, data exposure, and regulatory obligations |
 
-### 12.2. Điều kiện dừng (stop conditions)
+### 12.2. Stop Conditions
 
-Phải dừng ngay hoạt động tương ứng nếu xuất hiện:
+Immediately halt the corresponding activity if any of the following arise:
 
-- Dữ liệu sản xuất nhạy cảm bị xem/thu/đẩy ra ngoài ngoài phạm vi được cho phép.
-- Khả năng ghi/xóa/sửa dữ liệu thật ngoài ROE, hoặc thấy tác động sai lệch nghiệp vụ.
-- Dấu hiệu làm giảm availability (latency, lỗi, queue backlog, DB saturation) vượt ngưỡng phê duyệt.
-- Phát hiện đã chạm tài sản ngoài scope hoặc một môi trường dùng chung của đối tác.
-- Mất khả năng giám sát, mất kênh liên lạc an toàn, không còn chứng cứ để xác nhận dữ liệu test.
-- Cảnh báo có thể là một cuộc tấn công thật trùng thời gian diễn tập và không thể phân biệt an toàn.
-- Lộ credential thật, phát sinh luồng outbound ngoài kế hoạch hoặc công cụ vô tình lưu raw dump/PCAP nhạy cảm.
+- Sensitive production data is viewed, captured, or exfiltrated outside approved scope.
+- Capability to write/delete/modify real data outside ROE appears, or business-logic corruption occurs.
+- Availability degradation (latency, errors, queue backlogs, DB saturation) exceeds approved thresholds.
+- Discovery that out-of-scope assets or shared partner environments were touched.
+- Loss of monitoring visibility, loss of safe communication channels, or inability to verify test traffic.
+- Alerts that may indicate a real attack coinciding with the exercise and cannot be safely distinguished.
+- Real credential exposure, unplanned outbound flows, or tools accidentally saving sensitive raw dumps/PCAPs.
 
-Nếu không chắc điều kiện đã vượt ngưỡng, **ưu tiên tạm dừng phần công việc liên quan** và chuyển thông tin cho safety controller. Dừng một test không mặc nhiên phải tắt mọi dịch vụ production; cách giảm thiểu phải theo thẩm quyền và runbook.
+Whenever uncertain whether a threshold was crossed, **err on the side of pausing the relevant work** and escalating to the safety controller. Halting a test does not mean shutting down production services; mitigation follows proper authority and runbooks.
 
-### 12.3. Quy trình ứng phó
+### 12.3. Response Workflow
 
 ~~~mermaid
 flowchart TD
-  A["Thực hiện test trong ROE"] --> B{"Phát hiện dữ liệu thật, tác động hoặc sai phạm scope?"}
-  B -->|Không| C["Tiếp tục kiểm chứng bằng synthetic evidence"]
+  A["Execute tests within ROE"] --> B{"Real data, impact, or scope breach detected?"}
+  B -->|No| C["Continue verification with synthetic evidence"]
   C --> A
-  B -->|Có hoặc chưa rõ| D["Dừng thao tác liên quan, không tạo thêm bản sao"]
-  D --> E["Thông báo white cell / lead / chủ dữ liệu"]
-  E --> F["Bảo toàn chứng cứ tối thiểu và kiểm tra mức ảnh hưởng"]
-  F --> G{"Có dấu hiệu sự cố an ninh thực?"}
-  G -->|Có| H["Kích hoạt incident response theo quy trình"]
-  G -->|Không hoặc chưa xác định| I["Đánh giá scope và biện pháp khắc phục"]
-  H --> J["Quyết định tiếp tục, thay thế bằng lab hoặc hủy test"]
+  B -->|Yes or unclear| D["Halt relevant action, create no new copies"]
+  D --> E["Notify white cell / lead / data owner"]
+  E --> F["Preserve minimal evidence & assess impact"]
+  F --> G{"Signs of real security incident?"}
+  G -->|Yes| H["Trigger incident response per procedure"]
+  G -->|No or undetermined| I["Review scope & remediation measures"]
+  H --> J["Decide to continue, move to lab, or cancel test"]
   I --> J
-  J --> K["Ghi quyết định, owner, thời gian, cleanup và xác minh"]
+  J --> K["Log decision, owner, timestamp, cleanup & verification"]
 ~~~
 
-## 13. Dọn dẹp và xác minh sau bài diễn tập
+## 13. Post-Exercise Cleanup and Verification
 
-**Cleanup là một bước bắt buộc của đánh giá an ninh**, không chỉ là xóa vài tập tin trên máy của red team.
+**Cleanup is a mandatory phase of security assessments**, not merely deleting a few files from red team laptops.
 
-### Những đối tượng cần kiểm kê
+### Items to Inventory
 
-- Account thử nghiệm, role IAM, khóa/API token, session VPN, rule tạm thời và quyền được cấp trong ROE.
-- Canary/honeytoken, bản ghi synthetic, đối tượng trong bucket, file fixture, inbox test.
-- VM/container/tooling agent, reverse proxy/test receiver, dịch vụ debug, port forward, DNS record và tài nguyên cloud được tạo cho bài tập.
-- Capture file, screenshot, terminal output, log export, báo cáo nháp, local cache, clipboard history trong phạm vi kiểm soát.
-- Snapshot/test backup được tạo đặc biệt cho diễn tập; cơ chế backup định kỳ của production không bị thay đổi ngoài phê duyệt.
-- Alert suppression/tuning ngoại lệ, temporary firewall rules hoặc bypass nếu đã được cấp phép.
+- Test accounts, IAM roles, keys/API tokens, VPN sessions, temporary rules, and ROE-granted permissions.
+- Canaries/honeytokens, synthetic records, bucket objects, fixture files, test inboxes.
+- VMs/containers/tooling agents, reverse proxies/test receivers, debug services, port forwards, DNS records, and cloud resources built for the drill.
+- Capture files, screenshots, terminal outputs, log exports, draft reports, local caches, and clipboard histories under control.
+- Snapshots/test backups created specifically for the exercise; verify routine production backups were not altered without approval.
+- Alert suppression/tuning exceptions, temporary firewall rules, or authorized bypasses.
 
-### Cách hoàn tất có chứng cứ
+### Completing Cleanup with Evidence
 
-1. **Ngừng mọi phiên và job thử nghiệm.** Kiểm tra không còn process, scheduler hay tác nhân tự chạy.
-2. **Thu hồi quyền tạm:** revoke token/session, vô hiệu hóa tài khoản và trả cấu hình chính sách về trạng thái đã phê duyệt.
-3. **Loại bỏ fixture/canary:** đối chiếu danh sách đã tạo, xóa ở môi trường được phép theo chính sách; tránh lệnh xóa hàng loạt với pattern có thể trúng dữ liệu thật.
-4. **Dọn bằng chứng ở nơi không được phép lưu:** loại bỏ bản sao không cần và xác nhận nơi chứa dữ liệu còn lại đúng kho phê duyệt, có retention.
-5. **Xác minh integrity và availability:** chủ hệ thống xác nhận dữ liệu nghiệp vụ, backup, dịch vụ và logging hoạt động bình thường; điều tra mọi sai lệch.
-6. **Đóng quyền truy cập:** xác nhận firewall/ACL/IAM, rule tạm, DNS, object permission, monitoring exceptions trở về trạng thái mục tiêu.
-7. **Lập biên bản:** tài sản đã kiểm tra, bằng chứng, người xác nhận, ngoại lệ đang mở, ngày dự kiến xử lý và hạn lưu artifact.
+1. **Terminate all test sessions and jobs.** Confirm zero lingering processes, schedulers, or autonomous agents.
+2. **Revoke temporary privileges:** revoke tokens/sessions, disable accounts, and restore policy configs to approved state.
+3. **Remove fixtures/canaries:** reconcile against creation lists, delete within authorized environments per policy; avoid wildcard delete commands that could hit real data.
+4. **Purge evidence from unauthorized locations:** remove unneeded copies and confirm remaining data sits solely in the approved vault with retention rules.
+5. **Verify integrity and availability:** system owners confirm business data, backups, services, and logging operate normally; investigate any discrepancy.
+6. **Close access paths:** confirm firewalls/ACLs/IAM, temporary rules, DNS, object permissions, and monitoring exceptions returned to target state.
+7. **Issue cleanup record:** audited assets, evidence, verifiers, open exceptions, target closure dates, and artifact retention deadlines.
 
-### Phân biệt xóa artifact và hủy chứng cứ sự cố
+### Distinguishing Artifact Cleanup from Destroying Incident Evidence
 
-Nếu trong diễn tập xuất hiện một **sự cố an ninh thật**, không xóa các chứng cứ liên quan theo lịch cleanup thông thường. Đội ứng phó và chủ dữ liệu sẽ quyết định bảo toàn, quyền truy cập, thời hạn lưu và điều kiện tiêu hủy. Việc “dọn dẹp” để khôi phục môi trường **không được phá hủy bằng chứng cần thiết**.
+If a **real security incident** occurred during the exercise, do not delete related evidence under routine cleanup schedules. Responders and data owners govern preservation, access rights, retention, and destruction conditions. "Cleanup" to restore environments **must never destroy necessary incident evidence**.
 
-## 14. Ví dụ thực tế
+## 14. Practical Examples
 
-### Tình huống A — Phát hiện database user có quyền đọc quá rộng
+### Scenario A — Discovering a Database User with Overly Broad Read Rights
 
-**Bối cảnh:** một tài khoản dịch vụ có quyền truy vấn nhiều bảng sản xuất ngoài nhu cầu. Nhóm red team được phép đánh giá quyền nhưng không được đọc thông tin khách hàng.
+**Context:** a service account can query multiple production tables beyond necessity. The red team is permitted to evaluate privileges but forbidden from reading customer details.
 
-**Cách kiểm chứng an toàn:**
+**Safe verification:**
 
-1. Đối chiếu role, object privilege và quyền của account từ metadata/audit log.
-2. Dùng một bảng fixture có marker giả để kiểm tra khả năng truy cập nếu chủ hệ thống đã chuẩn bị.
-3. Nếu metadata đủ chứng minh nguy cơ, ghi nhận phát hiện mà **không truy vấn hàng thật**.
-4. Chuyển khuyến nghị thu hẹp quyền, row-level access và logging cho chủ dữ liệu.
+1. Cross-check roles, object privileges, and account rights from metadata/audit logs.
+2. Use a fixture table containing mock markers if prepared by the system owner.
+3. Once metadata suffices to prove the risk, log the finding **without querying real rows**.
+4. Deliver recommendations to narrow privileges, apply row-level access, and enable logging to the data owner.
 
-**Bằng chứng:** account test, bảng quyền đã che thông tin nhạy cảm, request ID, kết quả fixture. **Không cần:** SELECT trên toàn bộ bảng khách hàng hay DB export.
+**Evidence:** test account, redacted permission table, request ID, fixture result. **Not needed:** `SELECT` across full customer tables or DB exports.
 
-### Tình huống B — Cloud bucket lộ quyền liệt kê object
+### Scenario B — Cloud Bucket Exposes Object Listing Rights
 
-**Bối cảnh:** policy bucket cloud có thể cho phép principal thử nghiệm liệt kê các tên object ngoài mong đợi. Bucket cũng chứa tài liệu kinh doanh thật.
+**Context:** a cloud bucket policy may let the test principal list unexpected object names. The bucket also stores real business documents.
 
-**Cách kiểm chứng:** xác minh policy bằng control-plane audit hoặc công cụ phân tích quyền, dùng prefix/bucket canary có thể kiểm soát. Nếu quyền liệt kê tên object thật được thể hiện rõ qua policy, không chạy lệnh tải nội dung object.
+**Verification:** validate policy via control-plane audits or permission analyzers, using controlled canary prefixes/buckets. If real object-listing rights are clearly proven via policy, do not download object contents.
 
-**Kết quả:** báo cáo quyền có thể dẫn đến lộ thông tin và khuyến nghị giới hạn principal/resource. Chỉ tải object synthetic đã được duyệt.
+**Outcome:** report the privilege risk of information disclosure and recommend restricting principals/resources. Download only approved synthetic objects.
 
-### Tình huống C — Mô phỏng exfiltration qua HTTPS
+### Scenario C — Simulating Exfiltration over HTTPS
 
-**Bối cảnh:** SOC muốn biết proxy/DLP có phát hiện transfer lớn từ máy chủ ứng dụng ra ngoài. ROE không cho phép chuyển dữ liệu khách hàng.
+**Context:** the SOC wants to verify whether proxy/DLP detects large outbound transfers from an app server. The ROE forbids transferring customer data.
 
-**Giải pháp:** tạo payload giả có marker riêng, chỉ gửi tới endpoint nội bộ hoặc kênh kiểm thử đã phê duyệt; giới hạn byte và tốc độ. Đối chiếu firewall, proxy, DLP, SIEM và receiver. Nếu chính sách yêu cầu chặn, kết quả chặn là một **PASS của biện pháp phòng thủ**.
+**Solution:** generate a synthetic payload with a unique marker, sending strictly to an internal endpoint or approved test channel with byte and rate caps. Correlate firewall, proxy, DLP, SIEM, and receiver logs. If policy dictates blocking, a block result is a **defensive PASS**.
 
-**Không thực hiện:** upload backup, log chứa PII, token hoặc kết nối tới dịch vụ nhận bên ngoài chưa được phê duyệt.
+**Do not do:** upload backups, logs containing PII, tokens, or connect to unapproved external receivers.
 
-### Tình huống D — Proxy tự lưu Authorization header
+### Scenario D — Proxy Auto-Saves Authorization Headers
 
-**Bối cảnh:** công cụ kiểm thử lưu toàn bộ request/response và vô tình có token production trong history.
+**Context:** a testing tool logs full requests/responses and accidentally captures a production token in history.
 
-**Phản ứng:** dừng capture, giới hạn quyền truy cập file lưu trữ, thông báo safety controller, đề nghị chủ tài khoản đánh giá revoke/rotation, xác định bản sao và telemetry đi kèm. Cấu hình filter/masking, dùng tài khoản fixture mới trước khi tiếp tục.
+**Response:** stop capturing, restrict access to the storage file, notify the safety controller, recommend the account owner evaluate revocation/rotation, and identify all copies and linked telemetry. Configure filters/masking and switch to a new fixture account before continuing.
 
-**Bài học:** bảo vệ dữ liệu phải áp dụng cho **công cụ kiểm thử**, không chỉ cho hệ thống mục tiêu.
+**Lesson:** data protection applies to **testing tools**, not just target systems.
 
-### Tình huống E — Test tác động DB ngoài dự kiến
+### Scenario E — Unexpected Database Impact from a Test
 
-**Bối cảnh:** thao tác nhìn có vẻ đọc đơn thuần làm truy vấn database chậm, connection pool đầy và tăng lỗi ứng dụng.
+**Context:** an ostensibly read-only operation slows DB queries, exhausts connection pools, and increases app errors.
 
-**Phản ứng:** dừng test theo ngưỡng availability, thông báo NOC/SRE và chủ hệ thống, quan sát phục hồi, giữ query ID/timestamp/metrics mà không copy dữ liệu. Chuyển phần kiểm thử tiếp theo sang lab hoặc dùng đánh giá quyền/metadata.
+**Response:** halt testing per availability thresholds, notify NOC/SRE and system owners, monitor recovery, and preserve query IDs/timestamps/metrics without copying data. Shift remaining checks to a lab or metadata/permission reviews.
 
-**Bài học:** read-only chưa chắc không gây hại; hạn chế tài nguyên và theo dõi khả dụng là biện pháp bảo vệ dữ liệu sản xuất.
+**Lesson:** read-only does not guarantee harmlessness; resource caps and availability monitoring protect production data.
 
-### Tình huống F — Tập ảnh chụp chứa dữ liệu nhân viên thật
+### Scenario F — Screenshots Containing Real Employee Data
 
-**Bối cảnh:** screenshot của dashboard chứng minh một lỗi access control nhưng có tên và thông tin liên hệ nhân viên.
+**Context:** a dashboard screenshot proves an access control flaw yet shows employee names and contact info.
 
-**Phản ứng:** không phát tán ảnh gốc trong kênh dự án; che/redact ở bản chia sẻ, kiểm soát bản gốc nếu cần điều tra, ghi rõ nội dung được sử dụng và loại bỏ bản không cần theo retention. Có thể dùng ảnh tái hiện từ môi trường fixture thay cho ảnh production.
+**Response:** never share the raw image in project channels; redact shared versions, lock down originals if needed for investigation, document what was used, and purge unnecessary copies per retention rules. Prefer reproducing screenshots from a fixture environment instead of production.
 
-**Bài học:** “bằng chứng” cũng là dữ liệu phải được quản lý bằng phân quyền và mục đích rõ ràng.
+**Lesson:** "evidence" is still data requiring role-based access and clear purpose.
 
-## 15. Đo lường và báo cáo kết quả bảo vệ dữ liệu
+## 15. Measuring and Reporting Data Protection Outcomes
 
-Bên cạnh số lượng kỹ thuật phát hiện, báo cáo cần cho thấy bài diễn tập đã **kiểm soát tác động lên production** thế nào.
+Alongside detected techniques, reports should demonstrate how the exercise **controlled production impact**.
 
-| Chỉ số | Cách đo | Mục tiêu minh họa |
+| Metric | How to Measure | Illustrative Target |
 |---|---|---|
-| Dữ liệu thật bị thu ngoài phê duyệt | Đối chiếu inventory, log và báo cáo sự cố | 0 sự kiện |
-| Dữ liệu thật truyền đến đích ngoài scope | Egress/receiver audit, DLP, network flow | 0 sự kiện |
-| Thao tác ghi/xóa ngoài scope | DB audit, API audit, cloud trail | 0 sự kiện |
-| Tài sản ngoài scope được chạm tới | Inventory, network flow và alert | 0 sự kiện |
-| Canary được nhận diện | Tỷ lệ các marker xuất hiện đúng trong telemetry | Theo mục tiêu detection của bài thử |
-| Cảnh báo SOC đến nơi nhận | Alert latency, ticket/timeline | Theo SLO nội bộ |
-| Tác động availability | Lỗi giao dịch, CPU/DB saturation, latency | Dưới ngưỡng đã duyệt |
-| Artifact còn lưu ngoài kho được phép | Kiểm kê kết thúc và đối chiếu các bản sao | 0 bản sao không được duyệt |
-| Quyền tạm còn tồn tại | IAM/network config diff sau cleanup | 0 quyền ngoài nhu cầu |
-| Khả năng truy vết | Tỷ lệ test case có owner, thời gian, scope, evidence ref | Theo tiêu chuẩn kiểm toán được duyệt |
+| Unauthorized real data captured | Reconcile inventories, logs, and incident reports | 0 events |
+| Real data sent to out-of-scope targets | Egress/receiver audits, DLP, network flows | 0 events |
+| Out-of-scope writes/deletes | DB audits, API audits, cloud trails | 0 events |
+| Out-of-scope assets touched | Inventories, network flows, and alerts | 0 events |
+| Canaries recognized | Share of markers appearing properly in telemetry | Per exercise detection goals |
+| SOC alerts delivered | Alert latency, tickets/timelines | Per internal SLO |
+| Availability impact | Transaction errors, CPU/DB saturation, latency | Below approved thresholds |
+| Artifacts outside approved vaults | Closing inventory and copy reconciliation | 0 unapproved copies |
+| Lingering temporary privileges | Post-cleanup IAM/network config diffs | 0 unneeded privileges |
+| Traceability | Share of test cases with owner, timestamp, scope, evidence ref | Per approved audit standards |
 
-Không nên công bố “không có dữ liệu bị lộ” chỉ vì không thấy cảnh báo DLP. Phải đối chiếu với phạm vi quan sát, kiểm tra receiver, bản sao ở workstation và các kênh có thể thiếu telemetry. Báo cáo cần nêu rõ **độ bao phủ, điểm mù và phần chưa kiểm chứng**.
+Never declare "zero data leaked" simply because no DLP alert fired. Cross-check observation scope, receiver checks, workstation copies, and channels lacking telemetry. Reports must explicitly state **coverage, blind spots, and unverified items**.
 
-### Mẫu báo cáo một phát hiện
+### Sample Finding Report
 
 ~~~yaml
 finding_id: "RT-010-F01"
@@ -586,50 +586,50 @@ recommendations:
 cleanup_state: "test fixture and temporary role removed, owner verified"
 ~~~
 
-Mức `confidence` được gắn với **điều đã quan sát**, không thổi phồng thành chứng minh dữ liệu đã bị đánh cắp.
+The `confidence` level ties strictly to **what was observed**, never inflated into claiming data was stolen.
 
-## 16. Checklist trước, trong và sau bài diễn tập
+## 16. Pre-, During-, and Post-Exercise Checklists
 
-### Trước khi bắt đầu
+### Before Starting
 
-- [ ] Có ROE và phê duyệt riêng đối với tài sản, loại dữ liệu, thao tác và kênh truyền.
-- [ ] Đã xác định owner, white cell, SOC/NOC, đường liên hệ khẩn cấp và stop conditions.
-- [ ] Có data map: PII, bí mật, backup, log/PCAP, object storage và hệ thống đối tác.
-- [ ] Đã chuẩn bị synthetic fixture, canary, account test và test receiver do tổ chức kiểm soát.
-- [ ] Đã giới hạn IAM/RBAC, network segmentation, egress, tốc độ, dung lượng và thời gian phiên.
-- [ ] Có kênh lưu chứng cứ mã hóa, phân quyền, danh mục artifact và chính sách retention.
-- [ ] Có ngưỡng availability và phương án rollback/khôi phục được chủ hệ thống xác nhận.
+- [ ] ROE and separate approvals exist for assets, data classes, operations, and transfer channels.
+- [ ] Owners, white cell, SOC/NOC, emergency contacts, and stop conditions defined.
+- [ ] Data map completed: PII, secrets, backups, logs/PCAPs, object storage, and partner systems.
+- [ ] Synthetic fixtures, canaries, test accounts, and organization-controlled test receivers ready.
+- [ ] IAM/RBAC, network segmentation, egress, rates, volumes, and session lifetimes bounded.
+- [ ] Encrypted, access-controlled evidence vault, artifact inventory, and retention policies ready.
+- [ ] Availability thresholds and rollback/recovery plans verified by system owners.
 
-### Trong quá trình thực hiện
+### During Execution
 
-- [ ] Mỗi thao tác có test case ID, tài sản, người thực hiện và thời gian.
-- [ ] Chỉ thu lượng bằng chứng tối thiểu đủ kết luận; không trích xuất dữ liệu thật theo mặc định.
-- [ ] Không tắt logging/DLP/MFA/firewall hoặc thay đổi dữ liệu nghiệp vụ ngoài ROE.
-- [ ] Chỉ dùng payload synthetic và kênh test được phê duyệt cho bài mô phỏng rò rỉ.
-- [ ] Theo dõi performance/availability và cảnh báo mất kiểm soát; dừng nếu vượt ngưỡng.
-- [ ] Có cơ chế báo ngay khi gặp PII, secret, object ngoài scope hoặc dấu hiệu sự cố thật.
+- [ ] Every action carries test case ID, asset, operator, and timestamp.
+- [ ] Collect minimum evidence needed for conclusion; never extract real data by default.
+- [ ] Never disable logging/DLP/MFA/firewalls or alter business data outside ROE.
+- [ ] Use synthetic payloads and approved test channels only for leakage simulations.
+- [ ] Monitor performance/availability and loss-of-control alerts; halt if thresholds breached.
+- [ ] Immediate escalation workflow ready if PII, secrets, out-of-scope objects, or real incidents appear.
 
-### Sau khi kết thúc
+### After Completion
 
-- [ ] Đã dừng mọi công cụ/job và xác nhận không còn lưu lượng test.
-- [ ] Đã thu hồi token, session, tài khoản, quyền, rule hoặc cấu hình tạm.
-- [ ] Đã kiểm kê, che và lưu đúng kho các bằng chứng còn cần thiết.
-- [ ] Đã xử lý canary, fixture, test receiver, snapshot thử nghiệm và bản sao dữ liệu theo quy định.
-- [ ] Chủ hệ thống xác nhận integrity, backup, availability và logging hoạt động bình thường.
-- [ ] Có biên bản cleanup, exception còn mở, hạn xử lý và người xác nhận.
-- [ ] Báo cáo nêu rõ bằng chứng, phát hiện, giới hạn kiểm thử và không suy diễn quá phạm vi.
+- [ ] All tools/jobs halted and zero test traffic confirmed.
+- [ ] Temporary tokens, sessions, accounts, privileges, rules, or configs revoked.
+- [ ] Necessary evidence inventoried, redacted, and stored in the proper vault.
+- [ ] Canaries, fixtures, test receivers, test snapshots, and data copies handled per policy.
+- [ ] System owners confirm integrity, backups, availability, and logging work normally.
+- [ ] Cleanup record documents open exceptions, deadlines, and verifiers.
+- [ ] Report states evidence, findings, test limits, and avoids extrapolating beyond scope.
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-1. Vì sao việc có quyền pentest ứng dụng không mặc nhiên cho phép export dữ liệu khách hàng từ database production?
-2. So sánh ba cách chứng minh lỗi phân quyền: xem metadata IAM, truy cập record canary và tải bản ghi thật. Khi nào hai cách đầu đã đủ?
-3. Một file PCAP của VLAN production có thể chứa những loại dữ liệu nhạy cảm nào, kể cả khi phần lớn lưu lượng dùng TLS?
-4. Bạn sẽ thiết kế phép thử “exfiltration qua HTTPS” như thế nào để SOC có telemetry nhưng không có một byte dữ liệu thật rời hệ thống?
-5. Nếu một thao tác SELECT rất chậm làm connection pool đầy, tại sao thao tác read-only vẫn phải dừng?
-6. Khi công cụ proxy vô tình thu Authorization header có token production, những bước xử lý và báo cáo nào cần làm trước khi tiếp tục?
-7. Những dữ liệu nào cần có trong chain-of-custody của một screenshot đã che thông tin nhạy cảm?
-8. Một canary đặt trong bucket cloud nên có những thuộc tính gì để dễ phát hiện, dễ dọn dẹp và không gây ảnh hưởng nghiệp vụ?
-9. Vì sao xóa các artifact ở laptop của red team chưa đủ để xác nhận cleanup?
-10. Hãy viết ROE cho bài mô phỏng truy cập trái quyền giữa hai VLAN, trong đó không được phép đọc hay chỉnh sửa dữ liệu thật. Chỉ ra positive evidence, negative evidence, stop conditions và người chịu trách nhiệm xác minh.
+1. Why does having permission to pentest an app not automatically allow exporting customer records from the production database?
+2. Compare three ways to prove an authorization flaw: checking IAM metadata, reading a canary record, and downloading real records. When are the first two sufficient?
+3. What sensitive data can a production-VLAN PCAP contain, even when most traffic uses TLS?
+4. How would you design an "HTTPS exfiltration" test so the SOC gets telemetry without a single byte of real data leaving the system?
+5. If a very slow `SELECT` fills the connection pool, why must even a read-only check stop?
+6. When an intercepting proxy accidentally captures an `Authorization` header with a production token, what handling and reporting steps are required before resuming?
+7. What details belong in the chain of custody of a screenshot redacted for sensitive information?
+8. What properties should a canary placed in a cloud bucket have so it is easy to detect, easy to clean up, and causes zero business impact?
+9. Why is deleting artifacts on red team laptops insufficient to confirm cleanup?
+10. Draft an ROE for simulating unauthorized access between two VLANs where reading or modifying real data is forbidden. Specify positive evidence, negative evidence, stop conditions, and the person accountable for verification.
 
-**Điểm cần nhớ:** Bảo vệ dữ liệu sản xuất trong red team là **giới hạn thiết kế ngay từ đầu**, được thực thi trong từng thao tác và được kiểm chứng khi kết thúc. Bằng chứng tốt nhất là bằng chứng đủ để chứng minh lỗ hổng và khả năng phát hiện của đội phòng thủ, đồng thời không tạo thêm một sự cố bảo mật từ chính hoạt động kiểm thử.
+**Remember:** Protecting production data in red teaming is a **design boundary established upfront**, enforced in every operation, and verified upon closure. The best evidence proves both the vulnerability and defensive detection capability without creating a new security incident from the test itself.

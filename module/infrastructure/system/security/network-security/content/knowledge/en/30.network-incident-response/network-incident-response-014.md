@@ -1,154 +1,154 @@
-# Tiêu chí mở rộng sự cố thành security incident
+# Criteria for Escalating an Incident to a Security Incident
 
-## 1. Vì sao cần tiêu chí phân loại rõ ràng?
+## 1. Why Are Clear Classification Criteria Needed?
 
-Trong vận hành mạng, một cảnh báo IDS, một kết nối bị firewall chặn, hoặc một dịch vụ ngừng đáp ứng đều là dấu hiệu cần xem xét. Tuy nhiên, không phải cảnh báo nào cũng là **sự cố an ninh (security incident)**. Ngược lại, một kết nối bất thường chưa gây gián đoạn vẫn có thể là dấu hiệu đầu tiên của việc đánh cắp thông tin, chiếm quyền điều khiển hoặc di chuyển ngang trong mạng.
+In network operations, an IDS alert, a firewall-blocked connection, or an unresponsive service all warrant attention. However, not every alert is a **security incident**. Conversely, an anomalous connection that causes no outage may still be the first sign of data theft, remote compromise, or lateral movement inside the network.
 
-Bài học này tập trung vào thời điểm **nâng một hiện tượng mạng hoặc một sự cố vận hành thành vụ việc cần quy trình ứng phó an ninh**: dựa trên bằng chứng nào, ai quyết định, ghi nhận mức độ chắc chắn ra sao và phải hành động thế nào khi chưa đủ thông tin. Đây là mắt xích giữa giám sát lưu lượng, phân đoạn mạng, firewall, VPN, DNS, IDS/IPS, hạ tầng đám mây và quy trình điều tra, cô lập, khôi phục sau xâm nhập.
+This lesson focuses on when to **escalate a network anomaly or operational outage into a matter requiring security incident response**: based on what evidence, who decides, how confidence is recorded, and how to act when information is still incomplete. It links traffic monitoring, network segmentation, firewalls, VPNs, DNS, IDS/IPS, and cloud infrastructure with post-compromise investigation, containment, and recovery workflows.
 
-Mục tiêu sau bài học:
+Learning objectives:
 
-- Phân biệt sự kiện mạng, cảnh báo, sự cố vận hành, trường hợp nghi ngờ và security incident.
-- Áp dụng tiêu chí dựa trên **hành vi, bằng chứng, tài sản bị ảnh hưởng và hậu quả tiềm tàng**.
-- Tách biệt **độ tin cậy của nhận định** với **mức độ nghiêm trọng của hậu quả**.
-- Thực hiện chuyển giao từ NOC/đội vận hành sang SOC/đội ứng phó đúng thời điểm mà vẫn giữ được bằng chứng.
-- Tránh cả hai cực đoan: nâng cấp mọi cảnh báo và chờ đến khi thiệt hại đã được xác nhận mới xử lý.
+- Distinguish network events, alerts, operational incidents, suspected cases, and security incidents.
+- Apply criteria based on **behavior, evidence, affected assets, and potential consequences**.
+- Separate **assessment confidence** from **impact severity**.
+- Execute timely handoffs from NOC/operations to SOC/incident response while preserving evidence.
+- Avoid both extremes: escalating every alert, or waiting until confirmed damage occurs before acting.
 
-## 2. Xác định đúng đối tượng đang phân loại
+## 2. Identifying the Exact Object Being Classified
 
-| Khái niệm | Ý nghĩa thực hành | Ví dụ trong mạng |
+| Concept | Practical Meaning | Network Example |
 |---|---|---|
-| **Sự kiện (event)** | Một hành động hoặc trạng thái được ghi lại; chưa hàm ý có vấn đề | Firewall ghi một kết nối TCP đến máy chủ |
-| **Cảnh báo (alert)** | Quy tắc hoặc công cụ phát hiện dấu hiệu đáng chú ý; có thể sai | IDS phát cảnh báo quét cổng |
-| **Sự cố vận hành (operational/network incident)** | Suy giảm hoặc gián đoạn dịch vụ, chưa có bằng chứng về nguyên nhân an ninh | Mất kết nối do lỗi cấu hình định tuyến |
-| **Trường hợp cần phân tích an ninh (security triage/case)** | Có tín hiệu đáng tin cậy cần kiểm tra liệu đã có hành vi tấn công hay không | Đăng nhập VPN lạ trùng thời điểm lưu lượng ra ngoài tăng mạnh |
-| **Security incident nghi ngờ (suspected)** | Có cơ sở hợp lý để cho rằng hệ thống, dữ liệu hoặc chính sách an ninh đang/bị đe dọa; cần kích hoạt luồng ứng phó dù chưa xác minh xong | Tài khoản quản trị đăng nhập từ nguồn bất thường, sau đó truy cập nhiều phân đoạn trái thông lệ |
-| **Security incident đã xác nhận (confirmed)** | Đã đủ bằng chứng cho thấy có xâm nhập, thao tác trái phép, tấn công gây ảnh hưởng hoặc vi phạm chính sách an ninh | Nhật ký xác nhận tài khoản bị chiếm đã truy xuất dữ liệu không được phép |
+| **Event** | A logged action or state; does not yet imply a problem | Firewall logs a TCP connection to a server |
+| **Alert** | Rule or tool detects a notable signal; may be a false positive | IDS fires a port-scan alert |
+| **Operational / network incident** | Service degradation or outage without evidence of a security cause | Connectivity loss due to routing misconfiguration |
+| **Security triage / case** | Credible signal needing inspection to determine whether an attack occurred | Unusual VPN login coinciding with a surge in outbound traffic |
+| **Suspected security incident** | Reasonable basis to believe systems, data, or security policy are/were threatened; requires triggering response before full confirmation | Admin account logs in from an unusual source, then accesses multiple segments out of norm |
+| **Confirmed security incident** | Sufficient evidence of intrusion, unauthorized action, impactful attack, or security policy breach | Logs confirm a compromised account accessed unauthorized data |
 
-Một sự cố có thể đồng thời thuộc cả hai loại: DDoS làm dịch vụ không khả dụng vừa là vấn đề vận hành, vừa là security incident. Việc mở luồng ứng phó an ninh **không yêu cầu** phải chứng minh đầy đủ danh tính kẻ tấn công hoặc thiệt hại; phân loại nghi ngờ cho phép điều tra kịp thời. Cách gọi và ngưỡng chính thức phải tuân theo quy định của tổ chức.
+One incident can belong to both categories simultaneously: a DDoS rendering a service unavailable is both an operational issue and a security incident. Opening a security response workflow **does not require** proving the attacker's identity or full damages first; a *suspected* classification enables timely investigation. Official naming and thresholds must follow organizational policy.
 
-### Hai câu hỏi quyết định
+### Two Decision Questions
 
-1. **Có dấu hiệu đáng tin cậy của hành vi trái phép, ác ý hoặc vi phạm kiểm soát an ninh không?** Ví dụ: xác thực không được phép thành công, mã độc giao tiếp ra ngoài, DNS bị sửa trái thẩm quyền, hệ thống bị tấn công làm gián đoạn.
-2. **Hành vi đó đã hoặc có khả năng đáng kể ảnh hưởng đến tính bí mật (Confidentiality), toàn vẹn (Integrity), sẵn sàng (Availability), hay chính sách bảo vệ hệ thống và dữ liệu không?**
+1. **Are there credible signs of unauthorized, malicious, or security-control-violating behavior?** Examples: unauthorized authentication success, malware outbound communication, unauthorized DNS edits, an attack disrupting systems.
+2. **Has that behavior affected—or is it likely to significantly affect—Confidentiality, Integrity, Availability, or system/data protection policies?**
 
-Nếu câu trả lời cho cả hai có cơ sở, cần **nâng cấp để đội an ninh tiếp nhận**. Nếu hậu quả có thể rất lớn và bằng chứng ban đầu đủ đáng tin, có thể kích hoạt ứng phó dưới nhãn *suspected security incident* ngay cả khi chưa có bằng chứng kết luận.
+If both questions have reasonable grounding, **escalate for security team intake**. When potential impact is very high and initial evidence is credible enough, trigger response under the *suspected security incident* label even before conclusive proof exists.
 
-## 3. Tiêu chí kích hoạt chuyển thành security incident
+## 3. Trigger Criteria for Escalating to a Security Incident
 
-Những nhóm dưới đây là **tín hiệu kích hoạt**. Mức ưu tiên phụ thuộc vào độ tin cậy, phạm vi, loại tài sản, tính chủ động của tấn công và hậu quả dự kiến.
+The groups below are **escalation triggers**. Priority depends on confidence, scope, asset class, whether the attack is active, and projected impact.
 
-| Nhóm tiêu chí | Bằng chứng hoặc mẫu hành vi cần quan sát | Hướng xử lý |
+| Criteria Group | Evidence or Behavior Pattern to Watch | Response Direction |
 |---|---|---|
-| **Truy cập hoặc điều khiển trái phép** | Đăng nhập thành công bằng tài khoản bị lộ; truy cập trái quyền; thay đổi ACL, firewall, route, VPN, IAM ngoài quy trình đã phê duyệt | Mở security incident khi đã xác minh trái phép; mở *suspected* ngay nếu chuỗi dấu hiệu mạnh |
-| **Mất bí mật dữ liệu / nghi rò rỉ** | Dữ liệu nhạy cảm được gửi tới đích không được phép; tải xuống bất thường sau truy cập trái quyền; kênh DNS/HTTPS đáng ngờ kết hợp bằng chứng từ máy chủ | Escalate khẩn nếu dữ liệu quan trọng đang rời hệ thống; đánh giá phạm vi và lưu bằng chứng |
-| **Mất toàn vẹn** | DNS record, route/BGP, cấu hình bảo mật, log hoặc mã ứng dụng bị sửa ngoài thẩm quyền; kết quả phân giải bị đầu độc | Điều tra dấu vết thay đổi, xác định phạm vi và nguồn thao tác |
-| **Tấn công tính sẵn sàng** | Flood traffic có đặc điểm DDoS, xóa phá dữ liệu, ransomware, phá hoại tài nguyên mạng hoặc cloud | Kích hoạt phối hợp giữa ứng phó an ninh và vận hành để bảo vệ dịch vụ |
-| **Khai thác đang diễn ra** | Bằng chứng thực thi payload, khai thác lỗ hổng thành công, web shell, C2 beacon, di chuyển ngang hoặc leo thang đặc quyền | Escalate kể cả khi chưa thấy dữ liệu bị đánh cắp |
-| **Vô hiệu hóa kiểm soát bảo vệ** | Tự ý tắt EDR/IDS, xóa log, tắt MFA, mở rule cho phép toàn bộ, vô hiệu hóa phân đoạn trong chuỗi hoạt động khả nghi | Xem như dấu hiệu xâm nhập có trọng số cao; kiểm tra thay đổi có phê duyệt hay không |
-| **Tài sản hoặc đặc quyền trọng yếu** | Domain controller, hệ thống định danh, DNS lõi, gateway, VPN, PKI, nền tảng cloud hoặc hệ thống chứa dữ liệu nhạy cảm có dấu hiệu bị xâm phạm | Hạ ngưỡng chuyển xử lý an ninh vì phạm vi ảnh hưởng lớn và khả năng lan truyền nhanh |
-| **Vi phạm chính sách bảo mật có bằng chứng** | Thiết bị hoặc tài khoản cố ý vượt phân đoạn bị cấm; chuyển bí mật qua kênh không được phép; hành vi nội gián được xác minh | Kích hoạt luồng an ninh theo chính sách nội bộ và phân quyền điều tra |
+| **Unauthorized access or control** | Successful login using exposed credentials; privilege abuse; ACL, firewall, route, VPN, or IAM changes outside approved workflow | Open security incident once unauthorized nature is confirmed; open *suspected* immediately on strong signal chains |
+| **Loss of confidentiality / suspected leak** | Sensitive data sent to unapproved destination; anomalous downloads after unauthorized access; suspicious DNS/HTTPS channels backed by host evidence | Escalate urgently if critical data is leaving the environment; assess scope and preserve evidence |
+| **Loss of integrity** | Unauthorized modification of DNS records, routes/BGP, security configs, logs, or app code; poisoned resolution results | Investigate change audit trails, identify scope and source of modification |
+| **Availability attack** | Traffic floods matching DDoS patterns, data wiping, ransomware, network or cloud resource destruction | Activate joint coordination between security response and operations to protect services |
+| **Active exploitation** | Evidence of payload execution, successful exploit, web shell, C2 beacon, lateral movement, or privilege escalation | Escalate even if no data theft is observed yet |
+| **Disabling protective controls** | Unauthorized disabling of EDR/IDS, log deletion, MFA bypass/removal, opening allow-all rules, disabling segmentation within suspicious activity | Treat as high-weight compromise indicator; verify whether change was approved |
+| **Critical assets or privileges** | Domain controllers, identity systems, core DNS, gateways, VPNs, PKI, cloud platforms, or sensitive data stores showing compromise signs | Lower the escalation threshold due to high blast radius and rapid spread potential |
+| **Evidenced security policy breach** | Device or user intentionally bypassing restricted segmentation; transferring secrets via unapproved channels; verified insider abuse | Trigger security workflow per internal policy and investigative permissions |
 
-**Nguyên tắc quan trọng:** Chỉ số lưu lượng tăng, port scan bị chặn hoặc một chữ ký IDS khớp đơn lẻ **chưa đủ để kết luận** đã bị xâm nhập. Chúng có thể đủ để mở *triage case*. Ngược lại, bằng chứng mã độc đang mã hóa dữ liệu hoặc tài khoản bị chiếm đang thao tác trái phép đủ để mở incident mà không cần chờ tương quan nhiều nguồn.
+**Key principle:** Higher traffic numbers, a blocked port scan, or a single IDS signature hit **are not enough to conclude** compromise has occurred. They may justify opening a *triage case*. Conversely, evidence of ransomware encrypting data or a hijacked account making unauthorized changes justifies opening an incident without waiting for multi-source correlation.
 
-### Tiêu chí để *chưa* mở security incident
+### Criteria to *Not* Yet Open a Security Incident
 
-Các hiện tượng sau thường cần xử lý theo vận hành hoặc theo dõi thêm, trừ khi xuất hiện bằng chứng tấn công:
+The following generally warrant operational handling or continued monitoring unless attack evidence emerges:
 
-- Đường truyền đứt do thiết bị hỏng; dịch vụ 5xx tăng sau bản phát hành được xác minh lỗi phần mềm.
-- Firewall chặn số lượng lớn kết nối không được phép nhưng **không có dấu hiệu vượt qua kiểm soát**; lưu lại và tiếp tục giám sát xu hướng.
-- Nhiều lần đăng nhập sai do mật khẩu ứng dụng hết hạn; cần kiểm tra nguồn để phân biệt với brute force.
-- Công cụ quét lỗ hổng được phê duyệt gây nhiều cảnh báo; xác minh lịch quét và IP nguồn.
-- Phát hiện lỗ hổng nghiêm trọng nhưng **chưa có tín hiệu khai thác**: xử lý theo quản lý lỗ hổng, đồng thời tăng giám sát và có thể mở triage nếu bối cảnh đe dọa cao.
+- Link outage due to hardware failure; rising 5xx errors traced to a verified software bug in a release.
+- Firewall blocking high volumes of unauthorized connections with **zero signs of bypassing controls**; log and continue trend monitoring.
+- Repeated failed logins caused by an expired application password; inspect source to rule out brute forcing.
+- Approved vulnerability scanners triggering many alerts; verify scan schedule and source IPs.
+- Critical vulnerability disclosed with **no signs of exploitation**: handle via vulnerability management while raising monitoring and potentially opening triage in high-threat contexts.
 
-Không coi các mục trên là danh sách loại trừ tuyệt đối. Một DDoS có thể bắt đầu giống lưu lượng người dùng tăng đột biến; mất mạng có thể là hậu quả của việc sửa route trái phép.
+Do not treat these as absolute exclusions. A DDoS can resemble a spike in legitimate user traffic; a network outage can result from unauthorized route changes.
 
-## 4. Hai trục đánh giá độc lập: độ tin cậy và tác động
+## 4. Two Independent Axes: Confidence and Impact
 
-**Độ tin cậy (confidence)** trả lời “chúng ta có bao nhiêu cơ sở để nhận định đây là hành vi an ninh?”. **Tác động (impact)** trả lời “nếu đúng, hệ thống và dữ liệu chịu hậu quả ở mức nào?”. Không dùng mức độ nghiêm trọng của một chữ ký IDS để thay thế cho mức độ thiệt hại của tổ chức.
+**Confidence** answers "how much basis do we have to judge this as security behavior?" **Impact** answers "if true, how severely will systems and data be affected?" Never substitute a single IDS signature's severity label for organizational damage severity.
 
-| Độ tin cậy | Dấu hiệu đặc trưng | Cách ghi nhận |
+| Confidence | Characteristic Signals | How to Record |
 |---|---|---|
-| **Thấp** | Một alert chưa được kiểm chứng, mẫu lưu lượng có thể do hoạt động hợp lệ | Event/alert; tiếp tục thu thập thông tin |
-| **Trung bình** | Có tương quan nhiều tín hiệu, hành vi ngoài baseline, chưa xác minh nguyên nhân hợp lệ | Security triage, hoặc *suspected incident* nếu rủi ro cao |
-| **Cao** | Có dấu vết xác thực, endpoint, ứng dụng, lưu lượng hoặc thay đổi cấu hình củng cố giả thuyết tấn công | *Suspected incident* và thông báo đầu mối ứng phó |
-| **Đã xác nhận** | Có bằng chứng đủ rõ về hoạt động trái phép/ác ý hoặc vi phạm chính sách | *Confirmed incident* |
+| **Low** | Single unverified alert; traffic pattern explainable by normal activity | Event/alert; continue gathering context |
+| **Medium** | Multi-signal correlation, behavior outside baseline, legitimate cause unverified | Security triage, or *suspected incident* if risk is high |
+| **High** | Authentication, endpoint, application, traffic, or config traces reinforcing attack hypothesis | *Suspected incident* and notify response leads |
+| **Confirmed** | Sufficiently clear evidence of unauthorized/malicious activity or policy breach | *Confirmed incident* |
 
-Tác động cần xét đồng thời: độ nhạy dữ liệu; tài sản sản xuất/định danh/hạ tầng lõi; số máy và người dùng bị ảnh hưởng; khả năng lan sang vùng khác; mức gián đoạn; khả năng khôi phục; nghĩa vụ thông báo; nguy cơ mất kiểm soát kéo dài.
+Impact must weigh jointly: data sensitivity; production/identity/core infrastructure criticality; affected host and user counts; potential cross-zone spread; outage severity; recoverability; notification duties; and risk of prolonged loss of control.
 
-Có thể dùng ma trận hướng dẫn sau, sau đó đối chiếu với quy định nội bộ:
+Use the following guidance matrix, then cross-check against internal policy:
 
-| Bằng chứng và tác động | Tác động hạn chế | Tác động đáng kể | Tác động nghiêm trọng / có thể lan rộng |
+| Evidence & Impact | Limited Impact | Significant Impact | Severe / Spreading Potential |
 |---|---|---|---|
-| **Tín hiệu yếu, chưa tương quan** | Ghi event và theo dõi | Mở triage | Mở triage khẩn, báo đầu mối an ninh |
-| **Nghi ngờ có cơ sở** | Triage có thời hạn | Mở suspected incident | Mở suspected incident khẩn cấp |
-| **Hành vi trái phép đã xác nhận** | Mở incident | Mở incident, điều phối nhiều nhóm | Mở incident nghiêm trọng và kích hoạt chỉ huy sự cố |
+| **Weak signal, uncorrelated** | Log event and monitor | Open triage | Open urgent triage, alert security lead |
+| **Reasonable suspicion** | Time-boxed triage | Open suspected incident | Open urgent suspected incident |
+| **Confirmed unauthorized behavior** | Open incident | Open incident, coordinate multiple teams | Open critical incident and activate Incident Commander |
 
-**Ví dụ:** Một flow egress lạ từ máy thử nghiệm, không có dấu hiệu dữ liệu nhạy cảm, có thể bắt đầu là triage. Cùng tín hiệu đó từ hệ thống quản lý định danh ngay sau đăng nhập trái phép sẽ cần mở suspected incident khẩn cấp. Cùng mức confidence nhưng hậu quả tiềm ẩn khác nhau dẫn đến cách ứng phó khác nhau.
+**Example:** Strange egress flows from a test VM with no sensitive data might start as triage. The exact same signal from an identity management server right after an unauthorized login demands an urgent suspected incident. Identical confidence paired with different potential consequences drives different responses.
 
-### Mức ưu tiên mẫu, không phải ngưỡng bắt buộc
+### Sample Priority Tiers (Not Mandatory Thresholds)
 
-| Mức mẫu | Tình huống đặc trưng | Điều phối ban đầu |
+| Sample Tier | Typical Situation | Initial Coordination |
 |---|---|---|
-| **P0 – Khủng hoảng** | Ransomware lan nhiều phân đoạn; đánh cắp dữ liệu nhạy cảm đang diễn ra quy mô lớn; hệ thống định danh lõi mất kiểm soát | Kích hoạt ngay chỉ huy sự cố, SOC/IR, vận hành, chủ hệ thống và đầu mối pháp lý khi liên quan |
-| **P1 – Cao** | Xâm nhập thành công hệ thống trọng yếu; C2 hoạt động; DDoS gây gián đoạn lớn | Đội ứng phó tiếp nhận khẩn, cô lập theo đánh giá rủi ro |
-| **P2 – Trung bình** | Xâm nhập được xác nhận phạm vi hẹp, chưa thấy lan rộng hoặc ảnh hưởng dữ liệu quan trọng | Chỉ định owner, điều tra phạm vi, ngăn chặn có kiểm soát |
-| **P3 – Thấp** | Vi phạm an ninh giới hạn, đã ngăn chặn và ít tác động | Ghi nhận incident, xử lý và giám sát cải thiện |
+| **P0 – Crisis** | Ransomware spreading across segments; large-scale active sensitive data theft; loss of control over core identity systems | Immediately activate IC, SOC/IR, operations, system owners, and legal counsel where relevant |
+| **P1 – High** | Successful compromise of critical system; active C2; major outage from DDoS | Response team takes urgent intake; isolate based on risk assessment |
+| **P2 – Medium** | Confirmed compromise limited in scope, no spread or critical data impact seen | Assign owner, investigate scope, contain under control |
+| **P3 – Low** | Bounded security breach, prevented and low impact | Log incident, remediate, monitor improvement |
 
-Mã mức độ và thời hạn phản hồi thực tế phải được tổ chức ban hành; bảng này chỉ minh họa cách ra quyết định. **Mức độ ưu tiên có thể tăng hoặc giảm** khi phát hiện tài sản bị ảnh hưởng mới, bằng chứng mới hoặc khi giả thuyết ban đầu được bác bỏ. Ghi lại lý do thay đổi.
+Actual tier codes and SLAs must be set by organizational policy; this table illustrates decision logic. **Priority may increase or decrease** as newly affected assets, fresh evidence, or disproven initial hypotheses emerge. Record reasons for changes.
 
-## 5. Quy trình quyết định ở điểm chuyển giao
+## 5. Decision Workflow at Handoff
 
 ~~~mermaid
 flowchart TD
-    A["Nhận event, alert hoặc sự cố mạng"] --> B["Xác minh nguồn, thời gian và bối cảnh thay đổi hợp lệ"]
-    B --> C{"Có dấu hiệu trái phép hoặc tấn công đáng tin?"}
-    C -->|Không| D["Xử lý vận hành / lưu alert / theo dõi"]
-    C -->|Có hoặc chưa rõ| E["Tương quan log, đánh giá tài sản và tác động"]
-    E --> F{"Đã xác nhận hành vi trái phép?"}
-    F -->|Có| G["Mở confirmed security incident"]
-    F -->|Chưa| H{"Nghi ngờ có cơ sở và hậu quả đáng kể?"}
-    H -->|Có| I["Mở suspected security incident"]
-    H -->|Chưa| J["Mở security triage có owner và hạn kiểm tra"]
-    G --> K["Thông báo, bảo toàn bằng chứng, ứng phó"]
+    A["Receive event, alert, or network incident"] --> B["Verify source, time, and legitimate change context"]
+    B --> C{"Credible signs of unauthorized activity or attack?"}
+    C -->|No| D["Handle operationally / log alert / monitor"]
+    C -->|Yes or unclear| E["Correlate logs, assess assets and impact"]
+    E --> F{"Unauthorized behavior confirmed?"}
+    F -->|Yes| G["Open confirmed security incident"]
+    F -->|No| H{"Reasonable suspicion and significant impact?"}
+    H -->|Yes| I["Open suspected security incident"]
+    H -->|No| J["Open security triage with owner and check deadline"]
+    G --> K["Notify, preserve evidence, respond"]
     I --> K
-    J --> L["Bổ sung bằng chứng, đánh giá lại"]
+    J --> L["Gather more evidence, re-evaluate"]
     L --> E
-    K --> M["Cập nhật mức độ, phạm vi, quyết định xử lý"]
+    K --> M["Update severity, scope, response decisions"]
 ~~~
 
-Thực hiện theo thứ tự:
+Follow in sequence:
 
-1. **Thu nhận tín hiệu:** Ghi thời gian phát hiện, nguồn cảnh báo, IP/hostname, tài khoản, tài sản, phạm vi, loại dịch vụ và người phát hiện. Tách rõ điều quan sát được khỏi suy luận.
-2. **Đối chiếu bối cảnh hợp lệ:** Kiểm tra thay đổi được phê duyệt, lịch kiểm thử bảo mật, bảo trì, quét định kỳ, thay đổi tuyến/VPN và hệ thống giám sát. Không tự đóng cảnh báo chỉ vì thấy một vé thay đổi có vẻ liên quan.
-3. **Tương quan tối thiểu:** Ghép firewall, IDS/IPS, VPN/IdP, DNS, proxy, NetFlow/Zeek, EDR, ứng dụng và cloud audit tùy môi trường. Chỉ sử dụng những nguồn thực sự có sẵn.
-4. **Đánh giá tiêu chí kích hoạt:** Xác định hành vi trái phép, chuỗi khai thác, nguy cơ C/I/A, độ nhạy của tài sản và khả năng lan rộng. Phân biệt “được chặn hoàn toàn” với “đã thành công”.
-5. **Mở/cập nhật hồ sơ:** Chọn *triage*, *suspected* hoặc *confirmed*; gán mức ưu tiên, người chịu trách nhiệm và thời điểm đánh giá lại. Nếu có nguy cơ khẩn cấp, thông báo và áp dụng biện pháp bảo vệ theo thẩm quyền ngay cả khi điều tra chưa kết thúc.
-6. **Chuyển giao và cập nhật:** SOC/IR quyết định điều tra và biện pháp ứng phó; NOC/SRE hỗ trợ hiện trạng mạng, thay đổi routing/firewall, khôi phục dịch vụ. Ghi quyết định, bằng chứng, người phê duyệt và thời gian thực hiện.
+1. **Collect signal:** record detection time, alert source, IP/hostname, account, asset, scope, service type, and reporter. Separate observations from inference.
+2. **Check legitimate context:** check approved changes, security testing schedules, maintenance, routine scans, routing/VPN edits, and monitoring systems. Never auto-close an alert just because a seemingly related change ticket exists.
+3. **Minimum correlation:** combine firewall, IDS/IPS, VPN/IdP, DNS, proxy, NetFlow/Zeek, EDR, application, and cloud audit logs as available in your environment. Rely only on genuinely available sources.
+4. **Evaluate trigger criteria:** assess unauthorized behavior, exploit chain, C/I/A risk, asset sensitivity, and spread potential. Distinguish "completely blocked" from "succeeded."
+5. **Open/update record:** select *triage*, *suspected*, or *confirmed*; assign priority, accountable owner, and re-evaluation time. If imminent danger exists, notify and apply protective measures within authority even before investigation finishes.
+6. **Hand off and update:** SOC/IR drives investigation and response actions; NOC/SRE provides live network state, routing/firewall edits, and service recovery. Log decisions, evidence, approvers, and execution times.
 
-Nếu còn thiếu thông tin để kết luận, **không để trường hợp bị treo vô thời hạn**. Giao owner, mốc kiểm tra tiếp theo và điều kiện nâng hoặc hạ phân loại rõ ràng.
+If facts are still missing for a final conclusion, **never leave cases dangling indefinitely**. Assign an owner, next check-in time, and explicit upgrade/downgrade conditions.
 
-## 6. Bằng chứng mạng cần thu thập và giới hạn của chúng
+## 6. Network Evidence to Collect and Its Limits
 
-| Nguồn | Có thể trả lời | Không thể tự mình chứng minh |
+| Source | What It Answers | What It Cannot Prove Alone |
 |---|---|---|
-| **Firewall / NAT / flow log** | Ai kết nối tới đâu, cổng nào, được cho phép hay chặn, số byte, thời gian, egress bất thường | Nội dung ứng dụng, ý định, hoặc dữ liệu cụ thể đã bị đánh cắp |
-| **IDS/IPS** | Chữ ký hoặc hành vi nào được phát hiện, gói tin liên quan, quy tắc nào chặn | Xâm nhập thành công chỉ từ một chữ ký khớp |
-| **DNS resolver log** | Truy vấn tên miền, tần suất, tên miền hiếm hoặc chuỗi truy vấn có cấu trúc bất thường | DNS tunneling chắc chắn nếu chưa tương quan thêm |
-| **VPN / IAM / IdP** | Đăng nhập từ đâu, kết quả MFA, tài khoản, thiết bị, session, quyền sử dụng | Người thực sự cầm thiết bị nếu thông tin nhận dạng bị đánh cắp |
-| **PCAP / TLS metadata** | Chi tiết phiên, đặc điểm giao thức, handshake, dấu hiệu payload khi có quyền xem | Toàn bộ nội dung của phiên đã mã hóa chỉ từ TLS handshake |
-| **Endpoint / EDR / server log** | Tiến trình sinh kết nối, thực thi mã, thay đổi file, truy cập dữ liệu, tài khoản | Toàn cảnh mạng nếu thiết bị ghi thiếu hoặc đã bị can thiệp |
-| **Cloud audit / VPC flow / control plane** | Thay đổi security group, IAM, route, tài nguyên public, hoạt động API | Nội dung ứng dụng bên trong phiên chỉ từ VPC flow |
+| **Firewall / NAT / flow logs** | Who connected where, which port, allowed or blocked, byte counts, timestamps, unusual egress | Application payload, intent, or specific stolen data |
+| **IDS/IPS** | Which signature or behavior matched, related packets, which rule blocked | Successful compromise from a single signature hit |
+| **DNS resolver logs** | Domain queries, frequency, rare domains, or unusually structured query strings | Definitive DNS tunneling without further correlation |
+| **VPN / IAM / IdP** | Login origin, MFA outcome, account, device, session, assigned privileges | Who physically held the device if credentials were stolen |
+| **PCAP / TLS metadata** | Session details, protocol traits, handshake, payload indicators when authorized to inspect | Full encrypted session payload from TLS handshake alone |
+| **Endpoint / EDR / server logs** | Process initiating connections, code execution, file edits, data access, accounts | Network-wide picture if host logs are missing or tampered with |
+| **Cloud audit / VPC flow / control plane** | Changes to security groups, IAM, routes, public resources, API calls | Application content inside sessions from VPC flows alone |
 
-Khi liên kết nhiều nguồn, đặc biệt chú ý:
+When correlating multiple sources, pay close attention to:
 
-- **Thời gian:** ghi múi giờ, đồng bộ đồng hồ, sai lệch timestamp, khoảng thời gian tìm kiếm và thời điểm bắt đầu/kết thúc.
-- **Định danh:** NAT, proxy, IP động, DHCP lease, VPN address pool, container/pod và thay đổi máy chủ có thể làm sai phép gán một IP cho một người/máy.
-- **Hướng lưu lượng:** phân biệt inbound, east-west, outbound; xác định nơi quan sát log và liệu có điểm mù TLS, overlay hoặc cloud.
-- **Ý nghĩa của log:** HTTP 200 hay TCP established chứng minh kết nối/thao tác tương ứng, **không tự chứng minh** dữ liệu nhạy cảm đã rò rỉ. Số byte truyền lớn cũng chỉ là manh mối.
-- **Tính toàn vẹn:** lưu bản gốc hoặc bản xuất có metadata, thời gian thu thập và người thực hiện; hạn chế thao tác làm mất vòng log hoặc mất chứng cứ.
+- **Time:** record timezones, clock sync, timestamp skew, search window, and start/end boundaries.
+- **Identity:** NAT, proxies, dynamic IPs, DHCP leases, VPN pools, containers/pods, and host swaps can break 1-to-1 IP-to-user/host mappings.
+- **Traffic direction:** distinguish inbound, east–west, and outbound; identify observation points and TLS, overlay, or cloud blind spots.
+- **Log semantics:** HTTP 200 or TCP established proves the connection/operation occurred—it **does not prove** sensitive data leaked. Large byte transfers are likewise only a lead.
+- **Integrity:** preserve originals or exports with metadata, collection timestamps, and collector identity; avoid actions that overwrite log rotation or destroy evidence.
 
-Ví dụ dữ liệu nhật ký để mở triage (địa chỉ IP thuộc dải dành cho tài liệu, không phải IOC thật):
+Example log entry for opening triage (IP belongs to documentation-reserved space, not a real IOC):
 
 ~~~json
 {
@@ -163,129 +163,129 @@ Ví dụ dữ liệu nhật ký để mở triage (địa chỉ IP thuộc dải
 }
 ~~~
 
-Bản ghi này **chưa chứng minh tài khoản bị chiếm**: có thể là chuyến công tác hoặc thiết bị mới được cấp. Nếu sau đăng nhập xuất hiện các thay đổi firewall không có phê duyệt và truy cập vào phân đoạn nhạy cảm trái quyền, chuỗi bằng chứng đủ để mở *suspected incident*, rồi xác minh nguồn thao tác. MFA thành công không loại trừ hành vi dùng phiên hoặc tài khoản bị xâm phạm.
+This record **does not yet prove account compromise**: it could be business travel or a newly issued device. If unapproved firewall edits and unauthorized access into sensitive segments follow that login, the evidence chain suffices to open a *suspected incident* and verify the operator behind those actions. Passing MFA does not rule out session hijacking or compromised accounts.
 
-## 7. Tình huống thực tế: khi nào nâng cấp?
+## 7. Practical Scenarios: When to Escalate?
 
-### Tình huống A — Quét cổng bị chặn tại biên
+### Scenario A — Port Scan Blocked at Perimeter
 
-Firewall ghi hàng nghìn gói đến các cổng không mở từ nhiều IP Internet. IDS phát cảnh báo quét cổng. Không thấy kết nối thành công, không có thay đổi dịch vụ hoặc dấu vết khai thác trên đích.
+The firewall logs thousands of packets hitting closed ports from multiple Internet IPs. IDS fires port-scan alerts. No successful connections, service modifications, or target exploitation traces appear.
 
-- **Phân loại ban đầu:** alert/security triage theo ngưỡng nội bộ; chưa kết luận security incident thành công.
-- **Nâng cấp nếu:** phát hiện đường truy cập vượt kiểm soát, khai thác thành công, tín hiệu tương quan trên máy đích, hoặc lượng traffic làm cạn tài nguyên thành DDoS.
-- **Việc cần làm:** xác nhận rule thực tế, rà các kết nối được phép và theo dõi nguồn/đích bị nhắm tới.
+- **Initial classification:** alert / security triage per internal threshold; not yet a confirmed security incident.
+- **Escalate if:** traffic bypasses controls, exploitation succeeds, correlated target host signals appear, or traffic volume exhausts resources into a DDoS.
+- **Next steps:** confirm active firewall rules, audit permitted paths, and monitor targeted sources/destinations.
 
-### Tình huống B — Tài khoản VPN đáng nghi và di chuyển ngang
+### Scenario B — Suspicious VPN Account and Lateral Movement
 
-Một tài khoản quản trị VPN đăng nhập từ thiết bị chưa biết. Trong cùng khoảng thời gian, tài khoản truy cập nhiều máy ở VLAN quản trị mà trước đây không truy cập; hai thiết bị ghi nhận phiên điều khiển từ xa ngoài lịch bảo trì. Chủ tài khoản xác nhận không thực hiện.
+An admin VPN account logs in from an unrecognized device. During the same window, the account accesses several machines in the management VLAN never accessed before; two hosts log remote-control sessions outside maintenance hours. The account owner confirms they did not perform the activity.
 
-- **Phân loại:** suspected security incident ngay; khi xác minh hành động trái phép thì chuyển confirmed.
-- **Lý do:** bằng chứng tương quan giữa danh tính, mạng nội bộ và xác nhận từ chủ tài khoản; có nguy cơ lan rộng và mất quyền kiểm soát.
-- **Việc cần làm:** giữ log VPN/IdP, thông tin NAT/DHCP, firewall east-west, EDR; phối hợp ứng phó để thu hồi phiên/quyền và giới hạn di chuyển ngang theo runbook.
+- **Classification:** immediate *suspected security incident*; elevate to *confirmed* once unauthorized actions are verified.
+- **Rationale:** correlated evidence across identity, internal network, and owner confirmation; high risk of spread and loss of control.
+- **Next steps:** preserve VPN/IdP logs, NAT/DHCP data, east–west firewall logs, and EDR; coordinate response to revoke sessions/access and restrict lateral movement per runbook.
 
-### Tình huống C — Nghi truyền dữ liệu qua DNS
+### Scenario C — Suspected Data Exfiltration Over DNS
 
-DNS log cho thấy máy chủ ứng dụng truy vấn liên tục các subdomain dài, thay đổi theo chu kỳ của một tên miền lạ. Flow log cho thấy lưu lượng ra ngoài tăng; máy chủ chứa dữ liệu nhạy cảm. Chưa xác minh được tiến trình tạo truy vấn và đích thực sự.
+DNS logs show an application server continuously querying long, cyclically changing subdomains under an unfamiliar domain. Flow logs show rising outbound volume; the server stores sensitive data. The originating process and true destination are not yet verified.
 
-- **Phân loại:** security triage khẩn hoặc suspected incident nếu xuất hiện thêm dấu hiệu đáng tin về C2/exfiltration và hậu quả lớn.
-- **Lý do:** mẫu DNS đáng nghi là tín hiệu mạnh để điều tra nhưng không tự chứng minh rò rỉ dữ liệu.
-- **Việc cần làm:** kiểm tra resolver, thông tin đăng ký/tính hợp lệ của domain, tiến trình tại máy, payload nếu có thẩm quyền quan sát và dấu vết truy cập dữ liệu; bảo toàn dữ liệu trước khi chặn theo quy trình.
+- **Classification:** urgent security triage, or *suspected incident* if additional credible C2/exfiltration indicators appear alongside high potential impact.
+- **Rationale:** suspicious DNS patterns are strong investigative leads but do not independently prove data exfiltration.
+- **Next steps:** check resolver, domain registration/legitimacy, host process, payload if authorized to inspect, and data access trails; preserve evidence before blocking per procedure.
 
-### Tình huống D — DDoS hay đột biến tải hợp lệ?
+### Scenario D — DDoS or Legitimate Traffic Spike?
 
-Một cổng ứng dụng tăng gấp nhiều lần lượng kết nối, latency và lỗi 503 tăng. Cùng lúc có chiến dịch quảng cáo lớn. Flow và reverse proxy cho thấy một nhóm nguồn gửi request lặp lại nhằm tiêu hao tài nguyên, độc lập với truy cập người dùng.
+An application gateway sees connections multiply, with rising latency and 503 errors. A major ad campaign is running concurrently. Flow and reverse proxy logs reveal a set of sources repeating resource-exhausting requests independent of normal user journeys.
 
-- **Phân loại:** mở operational incident để khôi phục dịch vụ ngay; khi có cơ sở về lưu lượng tấn công, mở thêm security incident.
-- **Lý do:** **mất sẵn sàng** có thể do lỗi năng lực hoặc hành vi tấn công; cần đối chiếu hành vi, nguồn, đặc điểm request, thử thách chống bot và thay đổi cấu hình.
-- **Việc cần làm:** NOC/SRE phối hợp SOC đánh giá chống DDoS, rate limiting, WAF/CDN; đo ảnh hưởng đến người dùng và ghi lại thay đổi có rủi ro.
+- **Classification:** open an operational incident to restore service immediately; once attack traffic is substantiated, also open a security incident.
+- **Rationale:** **loss of availability** can stem from capacity flaws or attack behavior; inspect behaviors, sources, request patterns, anti-bot challenges, and config changes.
+- **Next steps:** NOC/SRE coordinates with SOC on DDoS mitigation, rate limiting, and WAF/CDN; measure user impact and document risky changes.
 
-### Tình huống E — Thay đổi cấu hình cloud ngoài phê duyệt
+### Scenario E — Unapproved Cloud Configuration Change
 
-Cloud audit ghi một access key thay đổi security group để mở cổng quản trị ra Internet và tắt ghi log. Không có change ticket tương ứng. Kế đó xuất hiện phiên đăng nhập quản trị từ nguồn chưa từng thấy.
+Cloud audit logs show an access key modifying a security group to expose an administrative port to the Internet and disabling logging. No matching change ticket exists. Shortly after, an administrative login occurs from a previously unseen source.
 
-- **Phân loại:** suspected incident mức ưu tiên cao; xác nhận khi làm rõ chủ thể và tính trái phép.
-- **Lý do:** chuỗi thay đổi làm suy yếu kiểm soát rồi sử dụng đường truy cập mới có thể chỉ ra xâm nhập, dù chưa có gián đoạn.
-- **Việc cần làm:** giữ cloud audit/control-plane log, lịch sử key, cấu hình trước/sau, phiên quản trị; phối hợp vô hiệu hóa bí mật bị lộ và khôi phục kiểm soát theo thứ tự an toàn.
+- **Classification:** high-priority *suspected incident*; confirm upon verifying actor and unauthorized nature.
+- **Rationale:** chaining control weakening with access via the newly opened path strongly indicates compromise even without service disruption.
+- **Next steps:** preserve cloud audit/control-plane logs, key history, before/after configs, and admin sessions; coordinate revoking exposed credentials and restoring controls in a safe order.
 
-### Tình huống F — Phát hiện lỗ hổng nghiêm trọng
+### Scenario F — Critical Vulnerability Disclosed
 
-Máy chủ VPN được công bố có lỗ hổng nghiêm trọng. Quét nội bộ xác nhận phiên bản bị ảnh hưởng; chưa có log thể hiện khai thác hay truy cập lạ.
+A critical vulnerability is disclosed for the VPN server. Internal scanning confirms the running version is vulnerable; no logs show exploitation or unusual logins yet.
 
-- **Phân loại:** quản lý lỗ hổng ưu tiên cao, tăng giám sát và triển khai giảm thiểu; không mặc nhiên ghi là confirmed security incident.
-- **Nâng cấp nếu:** có exploit attempt đáng tin cần điều tra, dấu hiệu thực thi thành công, tài khoản/phiên bị chiếm hoặc bằng chứng kiểm soát bị vượt qua.
-- **Lưu ý:** quy trình tổ chức có thể yêu cầu mở *suspected incident* sớm với tài sản cực kỳ trọng yếu, ngay cả khi xác nhận còn khó.
+- **Classification:** high-priority vulnerability management, heightened monitoring, and mitigation rollout; do not automatically label as a confirmed security incident.
+- **Escalate if:** credible exploit attempts need investigation, execution indicators appear, accounts/sessions are hijacked, or control bypass evidence emerges.
+- **Note:** organizational policy may require opening an early *suspected incident* for ultra-critical assets even when confirmation is difficult.
 
-## 8. Nội dung tối thiểu khi mở hoặc nâng cấp hồ sơ
+## 8. Minimum Details When Opening or Escalating a Case
 
-Một bản ghi chuyển giao nên đủ để người tiếp nhận hành động ngay, đồng thời phân biệt dữ kiện và giả thuyết.
+A handoff record should enable immediate action while clearly distinguishing facts from hypotheses.
 
 ~~~yaml
 incident_id: SEC-EXAMPLE-014
 detected_at: "2026-11-28T09:14:30+07:00"
 reported_at: "2026-11-28T09:21:00+07:00"
 state: suspected                # triage | suspected | confirmed | closed
-priority: P1                    # mức minh họa; theo chuẩn nội bộ
+priority: P1                    # illustrative tier; follow internal standard
 confidence: high                # low | medium | high | confirmed
 affected_assets:
   - "vpn-gateway-prod"
   - "management-vlan"
-impact_hypothesis: "Nguy cơ chiếm tài khoản quản trị và di chuyển ngang"
+impact_hypothesis: "Risk of administrative account takeover and lateral movement"
 observed_facts:
-  - "VPN login thành công từ thiết bị chưa nhận diện"
-  - "Có phiên truy cập chéo đến nhiều máy quản trị"
-  - "Chủ tài khoản phủ nhận hoạt động trong khung giờ này"
+  - "Successful VPN login from unrecognized device"
+  - "Cross-host access sessions to multiple management machines"
+  - "Account owner denies activity during this timeframe"
 evidence_refs:
-  - "SIEM case 12345; bản log gốc trong kho chứng cứ"
+  - "SIEM case 12345; original logs in evidence repository"
 open_questions:
-  - "Tài khoản hoặc phiên đã bị chiếm theo cách nào?"
-  - "Có thay đổi cấu hình hoặc truy cập dữ liệu trái phép không?"
-decision: "Mở suspected security incident và thông báo SOC/IR"
-decision_owner: "Incident commander hoặc đầu mối trực an ninh được ủy quyền"
-next_review_at: "Theo SLA ứng phó nội bộ"
+  - "How was the account or session compromised?"
+  - "Were any unauthorized config edits or data accesses performed?"
+decision: "Open suspected security incident and notify SOC/IR"
+decision_owner: "Incident commander or delegated security on-call lead"
+next_review_at: "Per internal response SLA"
 ~~~
 
-Nhật ký quyết định cần ghi rõ **ai** nâng cấp, **lúc nào**, **dựa trên bằng chứng nào**, **đã thông báo ai**, **hành động khẩn cấp nào** và **lý do điều chỉnh mức độ**. Liên kết chứng cứ tới kho lưu trữ có kiểm soát truy cập; trong hồ sơ chia sẻ rộng chỉ nên ghi tham chiếu thay vì dán token, bí mật hay dữ liệu cá nhân.
+The decision log must specify **who** escalated, **when**, **based on what evidence**, **who was notified**, **what urgent actions were taken**, and **rationale for severity adjustments**. Link evidence to an access-controlled repository; in widely shared records, include references rather than pasting tokens, secrets, or personal data.
 
-### Phân công vai trò khi nâng cấp
+### Role Assignments at Escalation
 
-- **NOC/SRE/Vận hành:** phát hiện mất dịch vụ, cung cấp topology và thay đổi mạng, hỗ trợ giảm thiểu tác động và khôi phục.
-- **SOC/Đội phân tích an ninh:** xác minh tín hiệu, đối chiếu IOC/TTP, đề xuất mở suspected/confirmed incident và mức độ ưu tiên.
-- **Đội ứng phó sự cố/Incident commander:** chịu trách nhiệm điều phối ứng phó, quyết định cô lập, điều tra, khôi phục và kết thúc theo thẩm quyền.
-- **Chủ hệ thống, IAM, cloud, pháp lý/bảo vệ dữ liệu:** tham gia tương ứng khi liên quan quyền truy cập, hệ thống trọng yếu, dữ liệu hoặc nghĩa vụ thông báo.
+- **NOC / SRE / Operations:** detect outages, supply topology and network changes, assist impact mitigation and recovery.
+- **SOC / Security Analysis:** validate signals, correlate IOCs/TTPs, recommend opening *suspected/confirmed* incidents and priority tiers.
+- **Incident Response / Incident Commander:** own response coordination, approve isolation, investigation, recovery, and closure within authority.
+- **System Owners, IAM, Cloud, Legal / Data Protection:** engage appropriately when access rights, critical systems, data, or reporting obligations are affected.
 
-Những thay đổi có thể cắt kết nối hoặc hủy chứng cứ (xóa VM, reset máy, tắt log, thu hồi diện rộng) cần cân nhắc ảnh hưởng sản xuất và tuân theo thẩm quyền ứng phó. Trong trường hợp đang bị tấn công gây thiệt hại tức thời, kích hoạt biện pháp giảm thiểu khẩn cấp theo runbook đã phê duyệt, ghi lại đầy đủ thời gian và người thực hiện.
+Changes that sever connectivity or destroy evidence (deleting VMs, wiping/resetting hosts, disabling logs, broad revocations) must weigh production impact and follow response authority. During active attacks causing immediate harm, trigger emergency mitigations per approved runbooks, logging exact timestamps and operators.
 
-## 9. Các lỗi phân loại thường gặp
+## 9. Common Classification Mistakes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Coi mọi alert IDS là incident đã xác nhận | Quá tải, mất khả năng ưu tiên | Tách alert, triage, suspected và confirmed; kiểm tra dấu hiệu thành công |
-| Chỉ báo incident sau khi có bằng chứng mất dữ liệu | Bỏ lỡ thời gian ngăn chặn tấn công | Dùng nhãn suspected khi có cơ sở và tác động có thể lớn |
-| Đồng nhất severity của công cụ với mức ưu tiên ứng phó | Tài sản ít quan trọng lấn át hệ thống trọng yếu | Xét tài sản, hậu quả, phạm vi, độ tin cậy và tốc độ lan |
-| Tin rằng firewall chặn hoặc MFA thành công là an toàn tuyệt đối | Bỏ sót đường khác, phiên bị chiếm hoặc truy cập hợp lệ bị lạm dụng | Tương quan nhiều nguồn và kiểm tra chuỗi hoạt động |
-| Không kiểm tra thay đổi hợp lệ hoặc lỗi đồng hồ | False positive, gán nhầm IP/người dùng | Đối chiếu change ticket, NAT/DHCP, mốc thời gian, múi giờ |
-| Chờ xác minh hoàn toàn rồi mới thông báo đội an ninh | Mất cơ hội ngăn chặn sớm | Thông báo khi có nghi ngờ đáng tin và hậu quả nghiêm trọng |
-| Đóng case vì chưa đủ log, không có owner | Sự kiện bị quên dù điều kiện nguy hiểm còn tồn tại | Gán người xử lý, kỳ hạn bổ sung chứng cứ và mốc xem xét lại |
+| Treating every IDS alert as a confirmed incident | Alert fatigue, loss of prioritization | Separate alert, triage, suspected, and confirmed; verify success indicators |
+| Reporting incidents only after data-loss proof | Missing the window to stop an active attack | Use *suspected* when justified and potential impact is high |
+| Equating tool severity with response priority | Low-value assets overshadow critical systems | Weigh asset value, consequences, scope, confidence, and spread speed |
+| Assuming firewall blocks or MFA success guarantee safety | Missing alternate paths, hijacked sessions, or abused legitimate access | Correlate multiple sources and inspect activity chains |
+| Skipping legitimate change or clock-drift checks | False positives, misattributed IPs/users | Cross-check change tickets, NAT/DHCP, timestamps, timezones |
+| Waiting for full proof before alerting security | Lost chance for early containment | Notify upon credible suspicion paired with severe potential impact |
+| Closing cases for lacking logs with no owner | Threatening conditions forgotten while still active | Assign owner, evidence-gathering deadline, and review date |
 
-## 10. Checklist thực hành khi trực ca
+## 10. On-Call Shift Checklist
 
-Trước khi quyết định giữ ở mức cảnh báo hay nâng thành security incident, tự hỏi:
+Before deciding to keep an item as an alert or escalate it to a security incident, ask:
 
-- [ ] Đã xác minh nguồn cảnh báo và thời gian, có bối cảnh cấu hình/bảo trì hợp lệ chưa?
-- [ ] Có dấu hiệu truy cập trái phép, khai thác thành công, mã độc, rò rỉ, phá hoại hoặc thay đổi kiểm soát không?
-- [ ] Đã phân biệt nỗ lực **bị chặn** với hoạt động **đã thành công** chưa?
-- [ ] Có tài sản trọng yếu, dữ liệu nhạy cảm, tài khoản đặc quyền hoặc nhiều phân đoạn bị ảnh hưởng không?
-- [ ] Độ tin cậy của nhận định và mức độ tác động đã được đánh giá riêng chưa?
-- [ ] Nếu nghi ngờ có cơ sở và hậu quả lớn, đã thông báo đầu mối ứng phó để mở *suspected incident* chưa?
-- [ ] Đã ghi log gốc/tham chiếu chứng cứ, mốc thời gian, người ra quyết định và hành động đang thực hiện chưa?
-- [ ] Có người phụ trách, mốc đánh giá lại và điều kiện nâng/hạ mức phân loại chưa?
+- [ ] Have alert source, timestamp, and legitimate config/maintenance context been verified?
+- [ ] Are there indicators of unauthorized access, successful exploitation, malware, leaks, sabotage, or control tampering?
+- [ ] Have **blocked** attempts been separated from **successful** activity?
+- [ ] Are critical assets, sensitive data, privileged accounts, or multiple segments involved?
+- [ ] Have assessment confidence and impact severity been evaluated separately?
+- [ ] If suspicion is grounded and impact is high, has the response lead been notified to open a *suspected incident*?
+- [ ] Have original logs/evidence refs, timelines, decision makers, and ongoing actions been logged?
+- [ ] Are an accountable owner, next review timestamp, and upgrade/downgrade conditions assigned?
 
-**Quy tắc ứng dụng:** Nâng cấp thành security incident khi bằng chứng cho thấy hành vi an ninh trái phép/ác ý hoặc khi nghi ngờ đủ đáng tin kết hợp với hậu quả có thể đáng kể cần kích hoạt ứng phó ngay. Tiếp tục triage khi chứng cứ chưa đủ, nhưng phải có người phụ trách và hạn đánh giá lại. Chất lượng quyết định nằm ở **bằng chứng được ghi nhận, đánh giá rủi ro và khả năng điều chỉnh theo thông tin mới**, không nằm ở số lượng cảnh báo.
+**Practical rule:** Escalate to a security incident when evidence shows unauthorized/malicious security behavior, or when credible suspicion paired with significant potential impact requires triggering immediate response. Keep items in triage when evidence is insufficient, but always with an accountable owner and review deadline. Decision quality lies in **documented evidence, risk assessment, and willingness to adapt to new information**—not alert volume.
 
-## 11. Câu hỏi tự kiểm tra
+## 11. Knowledge Check
 
-1. IDS báo khai thác nghiêm trọng nhưng firewall ghi nhận tất cả kết nối đều bị chặn. Bạn cần bổ sung bằng chứng gì trước khi phân loại là *confirmed incident*?
-2. Một đăng nhập VPN thành công với MFA từ thiết bị lạ có đủ để kết luận tài khoản bị chiếm không? Những tín hiệu nào khiến vụ việc phải được mở *suspected incident* ngay?
-3. Vì sao hai sự kiện cùng độ tin cậy lại có thể được giao P1 và P3 khác nhau?
-4. Khi phát hiện luồng DNS bất thường từ máy chủ chứa dữ liệu nhạy cảm, vì sao không thể kết luận “đã rò rỉ dữ liệu” chỉ dựa vào flow log?
-5. Một sự cố routing làm mất dịch vụ 40 phút. Những bằng chứng nào cho phép chuyển từ sự cố vận hành sang security incident?
+1. An IDS flags a critical exploit attempt, yet the firewall logs every connection as blocked. What additional evidence is needed before classifying it as a *confirmed incident*?
+2. Does a successful VPN login with MFA from an unfamiliar device suffice to prove account compromise? Which signals justify opening a *suspected incident* immediately?
+3. Why might two events with identical confidence receive different priorities such as P1 and P3?
+4. When anomalous DNS flows emerge from a server holding sensitive data, why can't you conclude "data exfiltration occurred" from flow logs alone?
+5. A routing failure causes a 40-minute service outage. What evidence justifies escalating from an operational incident to a security incident?

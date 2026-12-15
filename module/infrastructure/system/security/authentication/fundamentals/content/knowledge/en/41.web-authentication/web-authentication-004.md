@@ -1,67 +1,67 @@
-# Redirect flow — Luồng chuyển hướng trình duyệt trong xác thực web
+# Redirect flow — Browser redirection flows in web authentication
 
-> **Chương:** Authentication trong web  
-> **Chủ đề:** Redirect flow  
-> **Phạm vi:** Bài học thuộc module SECURITY_AUTHENTICATION_FUNDAMENTALS, tìm hiểu nguyên lý xác thực danh tính từ credential, mật khẩu, MFA, passkey và chứng chỉ đến token, phiên, liên kết danh tính và khôi phục tài khoản. Bài này giải thích cách trình duyệt chuyển người dùng giữa ứng dụng (Relying Party/client) và nhà cung cấp danh tính/Authorization Server, tập trung vào OpenID Connect Authorization Code Flow với PKCE, callback, state, nonce, redirect URI, trao đổi code, quản lý session và phòng chống lỗi chuyển hướng.
+> **Chapter:** Web Authentication  
+> **Topic:** Redirect flow  
+> **Scope:** Lesson in the SECURITY_AUTHENTICATION_FUNDAMENTALS module covering identity authentication principles from credentials, passwords, MFA, passkeys, and certificates through tokens, sessions, identity federation, and account recovery. This lesson explains how browsers move users between an application (Relying Party/client) and an identity provider/Authorization Server, focusing on OpenID Connect Authorization Code Flow with PKCE, callbacks, `state`, `nonce`, redirect URIs, code exchange, session management, and preventing redirect flaws.
 
-## 1. Redirect flow là gì?
+## 1. What is a redirect flow?
 
-**Redirect flow (luồng chuyển hướng)** là cách một ứng dụng web điều hướng trình duyệt của người dùng tới một hệ thống xác thực hoặc nhà cung cấp danh tính, để người dùng đăng nhập tại nơi đó, rồi quay lại ứng dụng qua một địa chỉ callback đã đăng ký.
+A **redirect flow** is how a web application directs a user's browser to an authentication system or identity provider so the user can sign in there, and then returns the user to the application via a registered callback URL.
 
-Ví dụ, Mai mở cổng học tập. Cổng không trực tiếp xử lý mật khẩu của Mai mà chuyển browser tới Identity Provider (IdP). Sau khi Mai đăng nhập và hoàn tất MFA, IdP chuyển browser về callback của cổng học tập cùng một authorization code và giá trị state. Backend của cổng xác minh transaction, đổi code lấy token qua kênh server-to-server, xác minh ID Token, rồi tạo session riêng cho Mai.
+For example, Mai opens a learning portal. Rather than handling Mai's password directly, the portal redirects her browser to an Identity Provider (IdP). After Mai signs in and completes MFA, the IdP redirects her browser back to the portal's callback with an authorization code and a `state` value. The portal's backend verifies the transaction, exchanges the code for tokens over a server-to-server channel, validates the ID Token, and creates a dedicated session for Mai.
 
-Redirect chỉ là cơ chế điều hướng browser. Nó không tự chứng minh danh tính và cũng không có nghĩa ứng dụng được phép tin mọi dữ liệu browser gửi về. Bằng chứng xác thực phải được xác minh theo giao thức và gắn với đúng transaction, client, issuer và session.
+Redirection is solely a browser navigation mechanism. It does not prove identity on its own, nor does it mean the application can trust arbitrary data returned by the browser. Authentication evidence must be verified according to the protocol and bound to the right transaction, client, issuer, and session.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Mô tả các vai trò Browser, Relying Party/client, Identity Provider và callback endpoint.
-2. Giải thích Authorization Code Flow trong OpenID Connect.
-3. Phân biệt authorization code, ID Token, Access Token và session cookie.
-4. Thiết kế redirect URI chính xác và bảo vệ callback.
-5. Dùng state, nonce và PKCE đúng mục đích.
-6. Xác minh ID Token và ràng buộc kết quả với đúng issuer/client/browser transaction.
-7. Phòng chống open redirect, login CSRF, authorization response injection và mix-up.
-8. Xử lý cookie SameSite, response mode, reverse proxy và session fixation.
-9. Phân biệt front-channel redirect với back-channel token exchange/logout.
-10. Kiểm thử các nhánh thành công, lỗi, timeout, replay và cấu hình sai.
+1. Describe the roles of the Browser, Relying Party/client, Identity Provider, and callback endpoint.
+2. Explain the Authorization Code Flow in OpenID Connect.
+3. Distinguish authorization codes, ID Tokens, Access Tokens, and session cookies.
+4. Design exact redirect URIs and protect callbacks.
+5. Use `state`, `nonce`, and PKCE for their intended purposes.
+6. Verify ID Tokens and bind results to the right issuer/client/browser transaction.
+7. Prevent open redirects, login CSRF, authorization response injection, and mix-up attacks.
+8. Handle cookie `SameSite`, response modes, reverse proxies, and session fixation.
+9. Distinguish front-channel redirects from back-channel token exchanges and logout.
+10. Test success, error, timeout, replay, and misconfiguration scenarios.
 
-## 2. Các vai trò trong redirect-based authentication
+## 2. Roles in redirect-based authentication
 
-| Thành phần | Vai trò | Ví dụ |
+| Component | Role | Example |
 | --- | --- | --- |
-| **User Agent / Browser** | Điều hướng giữa RP và IdP; giữ trạng thái browser theo cookie | Browser của Mai |
-| **Relying Party (RP) / OAuth Client** | Ứng dụng muốn xác thực người dùng | Cổng học tập |
-| **OpenID Provider (OP) / Identity Provider** | Xác thực người dùng và phát hành kết quả OIDC | IdP của trường |
-| **Authorization Server (AS)** | Xác minh request và phát authorization code/token | Có thể cùng hệ thống với OP |
-| **Callback endpoint** | Nhận authorization response tại RP | /auth/callback |
-| **Token endpoint** | Nhận code và client proof từ backend để đổi token | /oauth2/token |
+| **User Agent / Browser** | Navigates between RP and IdP; maintains browser state via cookies | Mai's browser |
+| **Relying Party (RP) / OAuth Client** | Application seeking to authenticate the user | Learning portal |
+| **OpenID Provider (OP) / Identity Provider** | Authenticates the user and issues OIDC results | School IdP |
+| **Authorization Server (AS)** | Validates requests and issues authorization codes/tokens | May be the same system as the OP |
+| **Callback endpoint** | Receives authorization responses at the RP | `/auth/callback` |
+| **Token endpoint** | Accepts codes and client proof from backend to exchange for tokens | `/oauth2/token` |
 
-Trong OpenID Connect, OP thực hiện xác thực người dùng và phát ID Token. OAuth Authorization Server cấp access token để client truy cập resource. Nhiều nền tảng kết hợp OP và AS trong một hệ thống, nhưng RP vẫn phải hiểu mục đích của từng token.
+In OpenID Connect, the OP authenticates users and issues ID Tokens. The OAuth Authorization Server issues access tokens allowing clients to access resources. Many platforms combine OP and AS into one system, but the RP must still understand the purpose of each token.
 
-## 3. Khi nào dùng redirect flow?
+## 3. When to use a redirect flow?
 
-Redirect-based login phù hợp khi:
-- ứng dụng muốn giao việc xác thực cho IdP tập trung;
-- người dùng cần SSO giữa nhiều ứng dụng;
-- IdP hỗ trợ MFA, passkey, federation hoặc policy đăng nhập;
-- ứng dụng muốn tránh nhận và lưu password của người dùng;
-- client có thể xử lý callback và bảo vệ transaction state.
+Redirect-based login fits when:
+- An application wants to delegate authentication to a centralized IdP;
+- Users require SSO across multiple applications;
+- The IdP supports MFA, passkeys, federation, or login policies;
+- The application wants to avoid collecting and storing user passwords;
+- The client can process callbacks and protect transaction state.
 
-Các ví dụ:
-- ứng dụng doanh nghiệp chuyển browser tới IdP công ty;
-- cổng học tập đăng nhập bằng tài khoản trường;
-- ứng dụng SaaS dùng OIDC để đăng nhập khách hàng;
-- ứng dụng nội bộ hỗ trợ nhiều IdP theo tenant.
+Examples:
+- Enterprise applications redirecting browsers to a corporate IdP;
+- Learning portals signing in with school accounts;
+- SaaS applications using OIDC for customer logins;
+- Internal apps supporting multiple IdPs per tenant.
 
-Không dùng redirect flow để chuyển access token qua URL. Không coi một redirect về callback là bằng chứng đã đăng nhập. Ứng dụng cần kiểm tra response và chỉ tạo session sau khi xác minh hoàn tất.
+Never use a redirect flow to transmit access tokens in URLs. Never treat a redirect back to a callback as proof of authentication. Applications must validate responses and create sessions only after verification succeeds.
 
-## 4. OIDC Authorization Code Flow với PKCE
+## 4. OIDC Authorization Code Flow with PKCE
 
-Với ứng dụng web có backend, mô hình thường dùng là OpenID Connect Authorization Code Flow. Client khởi tạo request tới authorization endpoint, browser điều hướng người dùng tới OP, OP trả authorization code về callback, rồi backend đổi code tại token endpoint.
+For web applications with a backend, the standard pattern is OpenID Connect Authorization Code Flow. The client initiates a request to the authorization endpoint, the browser navigates the user to the OP, the OP returns an authorization code to the callback, and the backend exchanges the code at the token endpoint.
 
-PKCE bổ sung một cặp verifier/challenge để ràng buộc authorization code với client transaction đã khởi tạo. Dù confidential web client có thể xác thực bằng client credential tại token endpoint, vẫn nên dùng PKCE theo best practice hiện hành.
+PKCE adds a verifier/challenge pair to bind the authorization code to the initiating client transaction. Even though confidential web clients can authenticate using client credentials at the token endpoint, PKCE should still be used under current best practices.
 
 ~~~mermaid
 sequenceDiagram
@@ -69,89 +69,89 @@ sequenceDiagram
     participant RP as Web App / RP
     participant OP as OpenID Provider
     B->>RP: GET /login
-    RP->>RP: Tạo state, nonce, code_verifier
-    RP->>RP: Tạo code_challenge = S256(code_verifier)
-    RP-->>B: Redirect tới authorization endpoint
+    RP->>RP: Generate state, nonce, code_verifier
+    RP->>RP: Compute code_challenge = S256(code_verifier)
+    RP-->>B: Redirect to authorization endpoint
     B->>OP: Authorization request
-    OP->>OP: Xác thực user và áp dụng MFA/policy
-    OP-->>B: Redirect callback với code + state
+    OP->>OP: Authenticate user and enforce MFA/policy
+    OP-->>B: Redirect callback with code + state
     B->>RP: GET /auth/callback?code=...&state=...
-    RP->>RP: Kiểm tra state và transaction
+    RP->>RP: Validate state and transaction
     RP->>OP: POST token endpoint + code + code_verifier
-    OP->>OP: Kiểm tra code, client, redirect_uri, PKCE
+    OP->>OP: Validate code, client, redirect_uri, PKCE
     OP-->>RP: ID Token + Access Token
-    RP->>RP: Xác minh ID Token và nonce
-    RP->>RP: Tạo session mới
-    RP-->>B: Set-Cookie + redirect về trang nội bộ
+    RP->>RP: Verify ID Token and nonce
+    RP->>RP: Create new session
+    RP-->>B: Set-Cookie + redirect to internal page
 ~~~
 
-Điểm quan trọng:
-- browser chỉ mang authorization code qua front channel;
-- code được đổi lấy token qua back channel;
-- ID Token xác nhận kết quả authentication theo OIDC;
-- Access Token dành cho resource server;
-- RP tạo session cookie của chính ứng dụng sau khi xác minh;
-- code, state, nonce và PKCE verifier phải gắn với transaction cụ thể.
+Key points:
+- The browser carries only the authorization code over the front channel;
+- The code is exchanged for tokens over the back channel;
+- The ID Token confirms authentication results per OIDC;
+- The Access Token is intended for resource servers;
+- The RP creates its own application session cookie after verification;
+- `code`, `state`, `nonce`, and the PKCE verifier must be bound to the specific transaction.
 
-## 5. Bước 1: khởi tạo login transaction
+## 5. Step 1: initiating the login transaction
 
-Khi người dùng chọn đăng nhập, RP tạo một transaction mới. Transaction nên có:
-- state ngẫu nhiên, khó đoán và dùng một lần;
-- nonce ngẫu nhiên nếu dùng OIDC;
-- PKCE code_verifier và code_challenge;
-- issuer/OP được chọn;
-- client ID và redirect URI dự kiến;
-- browser/session binding;
-- thời điểm tạo và expiry;
-- return path nội bộ đã được kiểm tra;
-- response mode và các tham số policy cần thiết.
+When a user initiates login, the RP creates a new transaction. The transaction should contain:
+- A random, unpredictable, single-use `state`;
+- A random `nonce` when using OIDC;
+- A PKCE `code_verifier` and `code_challenge`;
+- The selected issuer/OP;
+- The expected `client_id` and `redirect_uri`;
+- Browser/session binding;
+- Creation timestamp and expiry;
+- A validated internal return path;
+- Response mode and required policy parameters.
 
-Transaction được lưu server-side hoặc trong một cơ chế integrity-protected phù hợp. Không lưu PKCE verifier, nonce hoặc state trong nơi JavaScript không đáng tin có thể đọc nếu kiến trúc yêu cầu giữ bí mật. Không dùng một state tĩnh cho tất cả người dùng.
+The transaction is stored server-side or in an appropriate integrity-protected mechanism. Do not store the PKCE verifier, `nonce`, or `state` where untrusted JavaScript can read them if secrecy is required by the architecture. Never use a static `state` across all users.
 
-Mỗi login attempt cần transaction riêng. Điều này hỗ trợ nhiều tab, nhiều IdP và chống việc response của một lần đăng nhập bị gắn nhầm vào một lần khác.
+Each login attempt needs its own transaction. This supports multiple tabs, multiple IdPs, and prevents responses from one login attempt from being bound to another.
 
-## 6. State: ràng buộc response với browser transaction
+## 6. State: binding responses to browser transactions
 
-**State** là giá trị do RP tạo trước khi redirect và nhận lại trong authorization response. RP so sánh state nhận được với transaction đang chờ.
+**State** is a value generated by the RP prior to redirection and returned in the authorization response. The RP compares the received `state` against the pending transaction.
 
-State giúp:
-- chống login CSRF/authorization response injection;
-- ghép callback với login attempt đã khởi tạo;
-- ngăn attacker tự tạo response rồi ép browser nạn nhân gửi tới callback;
-- mang correlation reference tới transaction server-side.
+`State` helps:
+- Prevent login CSRF/authorization response injection;
+- Match callbacks with initiated login attempts;
+- Stop attackers from crafting responses and forcing victim browsers to submit them to the callback;
+- Carry a correlation reference to the server-side transaction.
 
-State nên:
-- đủ ngẫu nhiên và không thể đoán;
-- có expiry ngắn;
-- dùng một lần;
-- được ràng buộc với browser/session khởi tạo;
-- được kiểm tra trước khi xử lý code hoặc error;
-- không chứa dữ liệu nhạy cảm hoặc URL tùy ý.
+`State` should:
+- Be sufficiently random and unpredictable;
+- Have a short expiry;
+- Be single-use;
+- Be bound to the initiating browser/session;
+- Be verified prior to processing codes or errors;
+- Contain no sensitive data or arbitrary URLs.
 
-Không dùng state như bằng chứng authentication. State đúng chỉ cho biết callback phù hợp với transaction đã bắt đầu; RP vẫn phải đổi code và xác minh token.
+Do not treat `state` as proof of authentication. A matching `state` only proves the callback belongs to an initiated transaction; the RP must still exchange the code and verify the tokens.
 
-### State và return URL
+### State and return URLs
 
-Không nhúng một URL tùy ý vào state rồi redirect người dùng tới URL đó sau login. Nếu cần return path, lưu path nội bộ trong transaction server-side hoặc kiểm tra chặt theo allowlist. State nên là opaque random reference hoặc giá trị integrity-protected theo thiết kế.
+Never embed an arbitrary URL in `state` and redirect users there after login. If a return path is needed, store an internal path in the server-side transaction or validate strictly against an allowlist. `State` should be an opaque random reference or an integrity-protected value by design.
 
-## 7. Nonce: ràng buộc ID Token với authentication request
+## 7. Nonce: binding ID Tokens to authentication requests
 
-Trong OIDC, **nonce** là giá trị RP gửi trong authorization request và OP đưa vào ID Token. RP kiểm tra nonce trong ID Token khớp với nonce đã lưu cho transaction.
+In OIDC, **nonce** is a value sent by the RP in the authorization request and embedded by the OP inside the ID Token. The RP verifies that the `nonce` in the ID Token matches the stored `nonce` for that transaction.
 
-Nonce giúp chống replay hoặc gắn nhầm ID Token vào một authentication request khác. Nó khác state:
-- state được trả qua authorization response để liên kết callback với browser transaction;
-- nonce nằm trong ID Token để liên kết token với OIDC request.
+`Nonce` prevents replay or misbinding an ID Token to a different authentication request. It differs from `state`:
+- `state` is returned in the authorization response to link the callback to the browser transaction;
+- `nonce` resides inside the ID Token to link the token to the OIDC request.
 
-State và nonce có thể đều là giá trị ngẫu nhiên, nhưng không thay thế cho nhau. Với OIDC, RP cần dùng và xác minh nonce theo profile đã chọn.
+Both `state` and `nonce` can be random values, but they do not substitute for one another. With OIDC, RPs must send and verify `nonce` according to the chosen profile.
 
-## 8. PKCE: ràng buộc authorization code với client transaction
+## 8. PKCE: binding authorization codes to client transactions
 
-PKCE (Proof Key for Code Exchange) dùng:
-- **code_verifier:** chuỗi ngẫu nhiên do client tạo và giữ;
-- **code_challenge:** giá trị dẫn xuất gửi trong authorization request;
-- **code_challenge_method:** nên dùng S256.
+PKCE (Proof Key for Code Exchange) uses:
+- **code_verifier:** a random string generated and retained by the client;
+- **code_challenge:** a derived value sent in the authorization request;
+- **code_challenge_method:** should use `S256`.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ~~~text
 code_verifier  = high-entropy-random-string
@@ -159,49 +159,49 @@ code_challenge = BASE64URL(SHA256(ASCII(code_verifier)))
 method         = S256
 ~~~
 
-Khi đổi code tại token endpoint, client gửi code_verifier. OP tính lại challenge và so sánh với giá trị gắn với authorization code. Attacker chỉ chặn được authorization code mà không có verifier thì không thể đổi code thành token.
+When exchanging the code at the token endpoint, the client sends `code_verifier`. The OP recomputes the challenge and compares it against the value stored with the authorization code. An attacker who intercepts only the authorization code without the verifier cannot exchange it for tokens.
 
-Không dùng plain nếu S256 được hỗ trợ. Không gửi code_verifier qua browser redirect. Với backend web app, verifier nên được giữ server-side và gắn với transaction.
+Do not use `plain` if `S256` is supported. Never send `code_verifier` in browser redirects. For backend web applications, keep the verifier server-side bound to the transaction.
 
-## 9. Redirect URI: đăng ký chính xác
+## 9. Redirect URIs: exact registration
 
-Redirect URI xác định nơi OP được phép gửi authorization response. Client phải đăng ký trước các callback URI được phép. AS/OP cần so sánh theo quy tắc chính xác của OAuth/OIDC và tránh wildcard rộng.
+The redirect URI specifies where the OP is permitted to deliver authorization responses. Clients must pre-register permitted callback URIs. The AS/OP must compare them using exact OAuth/OIDC matching rules and avoid broad wildcards.
 
-Ví dụ callback đã đăng ký:
+Example registered callback:
 
 ~~~text
 https://portal.example.edu/oidc/callback
 ~~~
 
-Không chấp nhận:
-- bất kỳ URL nào client gửi trong query parameter;
-- URL có hostname gần giống domain thật;
-- wildcard toàn bộ subdomain không có threat model;
-- callback tới domain bên thứ ba;
-- open redirect endpoint có thể chuyển tiếp sang host attacker;
-- redirect URI được dựng từ Host header không tin cậy.
+Reject:
+- Arbitrary URLs supplied by clients in query parameters;
+- URLs with lookalike hostnames;
+- Wildcards across entire subdomains without an explicit threat model;
+- Callbacks to third-party domains;
+- Open redirect endpoints capable of forwarding to attacker hosts;
+- Redirect URIs constructed from untrusted `Host` headers.
 
-Redirect URI cần nhất quán giữa authorization request và token request theo yêu cầu của AS. Không tự chuẩn hóa bằng cách bỏ port, path hoặc query theo suy đoán.
+The `redirect_uri` must remain consistent between authorization requests and token requests as required by the AS. Do not normalize by guessing or stripping ports, paths, or queries.
 
-### Môi trường development
+### Development environments
 
-Localhost callback và native app loopback redirect có quy tắc riêng theo profile. Không đưa callback development vào production allowlist nếu không cần. Tách client registration theo môi trường.
+Localhost callbacks and native app loopback redirects follow profile-specific rules. Never add development callbacks to production allowlists unless necessary. Separate client registrations by environment.
 
-## 10. Authorization request: tham số cần thiết
+## 10. Authorization requests: required parameters
 
-Một OIDC Authorization Code request thường có:
-- response_type=code;
-- client_id;
-- redirect_uri;
-- scope có chứa openid;
-- state;
-- nonce;
-- code_challenge;
-- code_challenge_method=S256;
-- response_mode nếu client cần chỉ định;
-- max_age hoặc acr_values khi có yêu cầu policy và OP hỗ trợ.
+An OIDC Authorization Code request typically contains:
+- `response_type=code`;
+- `client_id`;
+- `redirect_uri`;
+- `scope` including `openid`;
+- `state`;
+- `nonce`;
+- `code_challenge`;
+- `code_challenge_method=S256`;
+- `response_mode` if specified by the client;
+- `max_age` or `acr_values` when policy requires and the OP supports them.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~http
 GET /authorize?
@@ -216,295 +216,295 @@ GET /authorize?
 Host: id.example.edu
 ~~~
 
-Thực tế URL phải được encode đúng và gửi tới authorization endpoint đã xác minh. Không đưa secret, PKCE verifier hoặc access token vào authorization URL.
+In practice, URLs must be properly encoded and sent to verified authorization endpoints. Never place secrets, PKCE verifiers, or access tokens in authorization URLs.
 
-## 11. Browser redirect và front channel
+## 11. Browser redirects and the front channel
 
-Authorization request/response đi qua browser nên được gọi là front channel. Browser điều hướng giữa các origin và có thể làm lộ URL qua:
-- browser history;
-- reverse proxy/access log;
-- analytics;
-- Referer header;
-- screenshot hoặc browser extension;
-- hệ thống quan sát URL;
-- copy/paste hoặc support capture.
+Because authorization requests and responses pass through the browser, this path is called the front channel. Browsers navigate across origins and can expose URLs through:
+- Browser history;
+- Reverse proxy/access logs;
+- Analytics;
+- `Referer` headers;
+- Screenshots or browser extensions;
+- URL telemetry/monitoring tools;
+- Copy/paste or support captures.
 
-Authorization code là credential ngắn hạn, dùng một lần và gắn với client/redirect URI/PKCE. Tuy vậy, không nên để code tồn tại lâu trong URL hoặc log.
+An authorization code is short-lived, single-use, and bound to client/redirect URI/PKCE. Even so, codes should not linger in URLs or logs.
 
-Biện pháp:
-- callback chỉ chứa dữ liệu tối thiểu;
-- không đưa access token hoặc refresh token vào URL;
-- không tải analytics/script bên thứ ba trước khi callback được xử lý và URL được làm sạch;
-- dùng Referrer-Policy phù hợp, ví dụ no-referrer trên callback;
-- redaction query string ở ingress/application logs;
-- sau khi xử lý callback, redirect sang URL sạch nội bộ;
-- code có lifetime ngắn và one-time use.
+Controls:
+- Callbacks should carry minimal data;
+- Never put access tokens or refresh tokens in URLs;
+- Do not load third-party analytics or scripts before the callback is processed and the URL is cleaned;
+- Apply an appropriate `Referrer-Policy`, such as `no-referrer` on callbacks;
+- Redact query strings in ingress/application logs;
+- After handling the callback, redirect to a clean internal URL;
+- Enforce short lifetimes and single-use semantics on codes.
 
-## 12. Callback endpoint xử lý như thế nào?
+## 12. How should the callback endpoint process requests?
 
-Callback là trust boundary quan trọng. Backend cần xử lý theo trình tự có kiểm soát:
+The callback is a critical trust boundary. The backend should process it in a controlled sequence:
 
-1. Chọn đúng issuer/OP transaction đã khởi tạo.
-2. Kiểm tra callback method và response mode được mong đợi.
-3. Đọc state và tìm transaction tương ứng.
-4. Xác minh transaction chưa hết hạn, chưa được dùng và gắn với browser/session.
-5. Nếu response chứa error, xử lý theo transaction và hiển thị thông báo an toàn.
-6. Nếu có code, kiểm tra code không rỗng và thực hiện token exchange server-to-server.
-7. Gửi đúng client authentication, redirect_uri và PKCE verifier.
-8. Xác minh token response và ID Token.
-9. Kiểm tra nonce và các claim bắt buộc.
-10. Ánh xạ issuer + subject tới account nội bộ theo policy.
-11. Kiểm tra account active, tenant và login policy.
-12. Tạo session ID mới và xóa/consume transaction.
-13. Redirect browser tới return path nội bộ đã được kiểm tra.
+1. Select the initialized issuer/OP transaction.
+2. Verify the expected HTTP method and response mode.
+3. Read `state` and locate the corresponding transaction.
+4. Confirm the transaction is not expired, not yet consumed, and bound to the browser/session.
+5. If the response contains an error, handle it per transaction and display a safe message.
+6. If a code is present, validate it is non-empty and perform server-to-server token exchange.
+7. Send proper client authentication, `redirect_uri`, and PKCE verifier.
+8. Validate the token response and ID Token.
+9. Verify `nonce` and required claims.
+10. Map `issuer` + `subject` to an internal account per policy.
+11. Check account active status, tenant, and login policies.
+12. Issue a new session ID and delete/consume the transaction.
+13. Redirect the browser to the validated internal return path.
 
-Không tạo session chỉ vì callback có code hoặc state. Nếu bất kỳ kiểm tra quan trọng nào thất bại, từ chối và ghi audit reason code.
+Never create a session merely because the callback carries a code or `state`. If any critical check fails, reject the request and log an audit reason code.
 
-## 13. Đổi authorization code tại token endpoint
+## 13. Exchanging the authorization code at the token endpoint
 
-Backend gửi code tới token endpoint qua TLS. Với confidential web client, backend thường xác thực client bằng phương thức đã đăng ký, ví dụ private_key_jwt, client secret hoặc mTLS. Nó cũng gửi:
-- grant_type=authorization_code;
-- code nhận được;
-- redirect_uri tương ứng;
-- code_verifier;
-- client authentication theo cấu hình.
+The backend sends the code to the token endpoint over TLS. For confidential web clients, the backend typically authenticates using its registered method, such as `private_key_jwt`, a client secret, or mTLS. It also sends:
+- `grant_type=authorization_code`;
+- The received `code`;
+- The matching `redirect_uri`;
+- The `code_verifier`;
+- Configured client authentication.
 
-Token endpoint kiểm tra code:
-- được phát hành cho đúng client;
-- chưa hết hạn;
-- chưa được sử dụng;
-- gắn với redirect URI;
-- gắn với PKCE challenge;
-- thỏa client authentication nếu client cần xác thực.
+The token endpoint verifies that the code:
+- Was issued to the right client;
+- Has not expired;
+- Has not already been used;
+- Matches the `redirect_uri`;
+- Matches the PKCE challenge;
+- Satisfies client authentication if required.
 
-Code là one-time credential. Nếu token exchange timeout, client không nên giả định code vẫn có thể đổi lại thành công; cần xử lý trạng thái không xác định theo giao thức và bắt đầu flow mới nếu code đã bị consume.
+Codes are single-use credentials. If the token exchange times out, the client must not assume the code can still be exchanged; handle the ambiguous state per protocol and start a new flow if the code was consumed.
 
-## 14. Xác minh ID Token sau redirect
+## 14. Verifying the ID Token after redirect
 
-RP phải xác minh ID Token theo OIDC, tối thiểu:
-- chữ ký bằng key của issuer tin cậy;
-- issuer (iss) đúng OP đã chọn;
-- audience (aud) chứa client_id;
-- azp nếu áp dụng theo quy tắc multi-audience;
-- exp chưa hết hạn;
-- iat hợp lý;
-- nonce khớp transaction;
-- auth_time nếu RP đã yêu cầu max_age hoặc policy freshness;
-- các claim bổ sung theo policy.
+The RP must validate the ID Token per OIDC, minimally checking:
+- Signature using keys of the trusted issuer;
+- Issuer (`iss`) matching the chosen OP;
+- Audience (`aud`) containing `client_id`;
+- `azp` if applicable under multi-audience rules;
+- `exp` not expired;
+- Reasonable `iat`;
+- `nonce` matching the transaction;
+- `auth_time` if the RP requested `max_age` or enforces freshness policies;
+- Additional claims per policy.
 
-Không chỉ decode JWT. Không tải JWKS từ URL tùy ý do token header cung cấp. Discovery/JWKS phải gắn với issuer đã được cấu hình và xác minh. ID Token xác nhận authentication cho client; không dùng nó thay Access Token để gọi API.
+Never merely decode the JWT. Never fetch JWKS from arbitrary URLs provided inside token headers. Discovery/JWKS must be tied to configured and verified issuers. An ID Token confirms authentication to the client; never use it instead of an Access Token to invoke APIs.
 
-## 15. Issuer binding và mix-up attack
+## 15. Issuer binding and mix-up attacks
 
-Nếu một RP hỗ trợ nhiều OP, callback cần được gắn với đúng issuer đã chọn khi login bắt đầu. Nếu không, attacker có thể gây nhầm lẫn khiến RP gửi code hoặc token tới nhầm token endpoint.
+If an RP supports multiple OPs, callbacks must be bound to the exact issuer chosen when login started. Otherwise, an attacker can cause confusion, tricking the RP into sending codes or tokens to the wrong token endpoint.
 
-Phòng vệ:
-- lưu issuer/OP trong transaction server-side;
-- dùng redirect URI riêng cho từng issuer khi phù hợp;
-- kiểm tra issuer identifier trong authorization response nếu profile hỗ trợ;
-- xác minh iss trong ID Token;
-- chỉ đổi code tại token endpoint của issuer đã chọn;
-- không suy issuer từ dữ liệu callback không được xác minh;
-- kiểm tra audience và client binding.
+Defenses:
+- Store the selected issuer/OP in the server-side transaction;
+- Use dedicated redirect URIs per issuer when appropriate;
+- Check the issuer identifier (`iss`) in the authorization response if supported by the profile;
+- Verify `iss` inside the ID Token;
+- Exchange codes solely at the selected issuer's token endpoint;
+- Never infer the issuer from unverified callback parameters;
+- Check audience and client binding.
 
-Đây là một dạng authorization server mix-up. RP cần ràng buộc cả authorization response lẫn token response với đúng OP. Không chọn token endpoint bằng URL do browser callback tự gửi.
+This mitigates authorization server mix-up attacks. RPs must bind both authorization responses and token responses to the right OP. Never pick a token endpoint from URLs submitted in a browser callback.
 
-## 16. Open redirect và redirect chaining
+## 16. Open redirects and redirect chaining
 
-Open redirect xảy ra khi một endpoint chấp nhận URL đích do người dùng/attacker kiểm soát rồi chuyển hướng browser tới đó. Trong login flow, open redirect có thể:
-- đưa code hoặc error về domain attacker;
-- làm người dùng tin rằng họ đang ở website hợp lệ;
-- tạo chuỗi redirect vượt qua kiểm tra callback;
-- làm rò token hoặc dữ liệu trong URL;
-- hỗ trợ phishing và OAuth authorization response theft.
+An open redirect happens when an endpoint accepts a user/attacker-controlled destination URL and redirects the browser there. In login flows, open redirects can:
+- Leak codes or errors to attacker domains;
+- Trick users into believing they are on a trusted website;
+- Form redirect chains that bypass callback validation;
+- Expose tokens or data in URLs;
+- Facilitate phishing and OAuth authorization response theft.
 
-Phòng vệ:
-- chỉ đăng ký redirect URI cố định;
-- tránh wildcard và pattern matching rộng;
-- không dùng callback chung có tham số next tùy ý;
-- nếu cần return path, dùng route nội bộ hoặc allowlist identifier;
-- từ chối URL có scheme/host ngoài policy;
-- không dùng open redirect trên domain RP trong chuỗi login;
-- kiểm thử encoded URL, double encoding, userinfo và hostname suffix.
+Defenses:
+- Register only static redirect URIs;
+- Avoid broad wildcards and pattern matching;
+- Avoid generic callbacks taking arbitrary `next` parameters;
+- For return paths, use internal route identifiers or an allowlist;
+- Reject URLs with disallowed schemes/hosts;
+- Exclude open redirects on the RP domain from login chains;
+- Test encoded URLs, double encoding, userinfo syntax, and hostname suffixes.
 
-Ví dụ sai: callback nhận next=https://attacker.invalid rồi redirect sau khi xử lý code. Ví dụ đúng: callback lấy một returnRouteId đã lưu trong transaction và map tới route nội bộ.
+Bad example: a callback receives `next=https://attacker.invalid` and redirects there after processing the code. Good example: the callback retrieves a `returnRouteId` stored in the transaction and maps it to an internal route.
 
-## 17. Login CSRF và authorization response injection
+## 17. Login CSRF and authorization response injection
 
-Login CSRF xảy ra khi attacker khiến browser nạn nhân đăng nhập vào RP bằng account của attacker hoặc gắn nhầm kết quả xác thực vào session nạn nhân. Điều này có thể làm nạn nhân thao tác trên account không phải của họ hoặc để dữ liệu riêng tư bị gắn sai.
+Login CSRF happens when an attacker forces a victim's browser to log in to the RP using the attacker's account or binds an authentication result into the victim's session. This can trick the victim into working inside someone else's account or associating private data with the wrong account.
 
-Phòng vệ:
-- tạo state ngẫu nhiên cho từng transaction;
-- gắn state với browser session đã bắt đầu login;
-- consume state một lần;
-- dùng nonce và xác minh ID Token;
-- dùng PKCE;
-- không chấp nhận unsolicited authorization response nếu không hỗ trợ profile tương ứng;
-- rotate session ID sau login;
-- kiểm tra issuer/client/redirect URI;
-- bảo vệ callback khỏi request giả và replay.
+Defenses:
+- Generate a random `state` per transaction;
+- Bind `state` to the browser session that initiated login;
+- Consume `state` once;
+- Use `nonce` and verify ID Tokens;
+- Use PKCE;
+- Reject unsolicited authorization responses unless the specific profile permits them;
+- Rotate session IDs after login;
+- Verify issuer/client/redirect URI;
+- Protect callbacks against forged requests and replay.
 
-State phải được kiểm tra trước khi token exchange. Nếu state không khớp, không tiếp tục xử lý code hoặc tạo session.
+`State` must be validated before token exchange. If `state` mismatches, do not process the code or create a session.
 
-## 18. Response mode: query và form_post
+## 18. Response modes: query and form_post
 
-OIDC hỗ trợ các response mode khác nhau tùy OP/client:
-- **query:** code và state được trả trong query string của callback, thường qua GET;
-- **form_post:** browser POST form tới callback, dữ liệu nằm trong form body;
-- các mode khác chỉ dùng khi profile và ứng dụng hỗ trợ rõ ràng.
+OIDC supports different response modes depending on the OP/client:
+- **query:** `code` and `state` are returned in the callback query string, typically via `GET`;
+- **form_post:** the browser submits an HTML form `POST` to the callback with parameters in the body;
+- Other modes only when explicitly supported by the profile and application.
 
-Không dùng fragment để truyền token trong ứng dụng web hiện đại nếu không có lý do và profile an toàn rõ ràng. Browser không gửi fragment tới server theo HTTP request thông thường, nên callback backend không thể xử lý nó như query.
+Do not use URL fragments to transmit tokens in modern web apps without a clear, secure justification and profile. Browsers do not transmit fragments in standard HTTP requests to servers, so a backend callback cannot process them like query parameters.
 
-### Cookie SameSite và form_post
+### SameSite cookies and form_post
 
-Với callback cross-site POST, cookie SameSite=Lax thường không được gửi theo cách giống top-level GET navigation. Nếu callback dựa vào cookie để tìm browser transaction, form_post có thể làm mất correlation cookie.
+With cross-site `POST` callbacks, `SameSite=Lax` cookies are normally omitted unlike top-level `GET` navigations. If a callback relies on a cookie to look up a browser transaction, `form_post` can drop the correlation cookie.
 
-Cần:
-- chọn response mode phù hợp với kiến trúc;
-- nếu dùng cookie cross-site, cấu hình SameSite=None; Secure khi thực sự cần và đánh giá CSRF;
-- vẫn xác minh state và transaction;
-- không hạ CSRF control chỉ để callback hoạt động;
-- kiểm thử trên browser mục tiêu và các chính sách cookie thực tế.
+Requirements:
+- Select a response mode suited to the architecture;
+- If cross-site cookies are needed, configure `SameSite=None; Secure` only when truly required and assess CSRF;
+- Still verify `state` and transactions;
+- Never weaken CSRF controls merely to make a callback succeed;
+- Test across target browsers and real cookie policies.
 
-SameSite là lớp defense-in-depth, không thay state, nonce hoặc PKCE.
+`SameSite` is a defense-in-depth layer, not a substitute for `state`, `nonce`, or PKCE.
 
-## 19. Session fixation và tạo session sau login
+## 19. Session fixation and post-login session creation
 
-Kẻ tấn công có thể cố làm nạn nhân dùng một session ID mà attacker biết trước. Nếu RP giữ nguyên session ID trước và sau login, attacker có thể chiếm session sau khi nạn nhân xác thực.
+An attacker may try to make a victim use a pre-known session ID. If the RP reuses the same session ID before and after login, the attacker can take over the session once the victim authenticates.
 
-Sau khi xác thực thành công:
-- tạo session ID mới bằng CSPRNG;
-- rotate hoặc invalidate pre-auth session ID;
-- chỉ gắn principal sau khi ID Token được xác minh;
-- xóa transaction state đã dùng;
-- đặt cookie Secure, HttpOnly và SameSite phù hợp;
-- áp dụng idle và absolute timeout;
-- không đưa session ID vào URL;
-- không chia sẻ session cookie qua domain rộng nếu không cần.
+After successful authentication:
+- Generate a new session ID using a CSPRNG;
+- Rotate or invalidate any pre-auth session ID;
+- Attach the principal only after verifying the ID Token;
+- Delete the consumed transaction state;
+- Set `Secure`, `HttpOnly`, and appropriate `SameSite` cookie attributes;
+- Enforce idle and absolute timeouts;
+- Never place session IDs in URLs;
+- Avoid sharing session cookies across broad domains needlessly.
 
-Không tạo authenticated session trước khi callback validation và token verification hoàn tất.
+Never create an authenticated session before callback validation and token verification finish.
 
-## 20. Return path và điều hướng sau login
+## 20. Return paths and post-login navigation
 
-Ứng dụng thường muốn đưa người dùng về trang họ đang truy cập trước login. Cần lưu return path theo cách không tạo open redirect.
+Applications often return users to the page they were visiting before login. Return paths must be stored without creating open redirects.
 
-Thiết kế an toàn:
-- lưu path tương đối nội bộ trong transaction server-side;
-- từ chối scheme, authority hoặc network-path reference bên ngoài;
-- canonicalize path bằng URL parser;
-- không cho phép encoded slash hoặc double encoding bypass route policy;
-- chỉ redirect sau khi session đã được tạo thành công;
-- fallback về trang mặc định nếu return path không hợp lệ.
+Secure design:
+- Store internal relative paths in the server-side transaction;
+- Reject external schemes, authorities, or network-path references;
+- Canonicalize paths using a URL parser;
+- Disallow encoded slashes or double encoding bypassing route policies;
+- Redirect only after the session has been successfully created;
+- Fall back to a safe default page if the return path is invalid.
 
-Không lấy return URL từ query parameter không kiểm soát rồi dùng trực tiếp trong Location header. Kiểm tra cả URL encoding và path traversal.
+Never pull an unvalidated return URL from a query parameter and place it directly into a `Location` header. Test URL encoding and path traversal.
 
-## 21. Error response và timeout
+## 21. Error responses and timeouts
 
-Redirect flow có nhiều điểm có thể lỗi:
-- người dùng hủy login;
-- OP từ chối hoặc account không đủ policy;
-- state sai hoặc hết hạn;
-- callback thiếu code;
-- token endpoint timeout;
-- code đã bị consume;
-- ID Token sai issuer/audience/nonce;
-- JWKS endpoint không khả dụng;
-- session store lỗi.
+Redirect flows have multiple potential failure points:
+- The user cancels login;
+- The OP denies access or the account fails policy;
+- `state` is invalid or expired;
+- Callback lacks a code;
+- Token endpoint times out;
+- Code was already consumed;
+- ID Token fails issuer/audience/nonce checks;
+- JWKS endpoint is unavailable;
+- Session store errors.
 
-Cách xử lý:
-- hiển thị thông báo người dùng ngắn gọn, không tiết lộ chi tiết verifier;
-- ghi reason code nội bộ và correlation ID;
-- không retry code exchange vô hạn;
-- không tạo session khi kết quả token exchange chưa xác định;
-- nếu transaction hết hạn hoặc không thể xác minh, khởi tạo login flow mới;
-- không redirect error về URL tùy ý;
-- không log code, token, secret hoặc full callback URL.
+Handling:
+- Show concise user messages without exposing verifier internals;
+- Log internal reason codes and correlation IDs;
+- Do not retry code exchanges endlessly;
+- Do not create a session when the token exchange outcome is indeterminate;
+- If a transaction expires or fails verification, initiate a fresh login flow;
+- Never redirect errors to arbitrary URLs;
+- Never log codes, tokens, secrets, or full callback URLs.
 
-Nếu token endpoint đã xử lý code nhưng response bị mất, code có thể đã dùng. Bắt đầu transaction mới thường an toàn hơn việc cố replay code cũ.
+If the token endpoint already consumed the code yet the response was lost, the code may already be used. Starting a new transaction is generally safer than blindly replaying an old code.
 
-## 22. Front-channel redirect và back-channel exchange
+## 22. Front-channel redirects vs. back-channel exchanges
 
-Hai kênh này có đặc tính khác nhau:
+These two channels have distinct characteristics:
 
-| Kênh | Dữ liệu/hoạt động | Rủi ro và kiểm soát |
+| Channel | Data/activity | Risks and controls |
 | --- | --- | --- |
-| Front channel | Browser redirect, authorization request/response, code và state | URL/log/history leakage; exact redirect URI; state; code ngắn hạn |
-| Back channel | RP backend đổi code lấy token qua TLS | Client authentication, PKCE verifier, TLS, issuer/token endpoint binding |
-| Resource call | RP hoặc backend dùng access token gọi API | Audience, scope, expiry, sender constraint và authorization |
-| Logout notification | OP/RP phối hợp kết thúc session | Xác minh logout token/request, issuer, audience, session mapping |
+| Front channel | Browser redirects, authorization requests/responses, code, and `state` | URL/log/history leakage; exact redirect URI; `state`; short-lived codes |
+| Back channel | RP backend exchanges code for tokens over TLS | Client authentication, PKCE verifier, TLS, issuer/token endpoint binding |
+| Resource call | RP or backend calls APIs using access tokens | Audience, scope, expiry, sender constraints, and authorization |
+| Logout notification | OP/RP coordinate session termination | Verify logout tokens/requests, issuer, audience, session mapping |
 
-Không gửi access token hoặc refresh token qua front-channel redirect. Token exchange nên diễn ra trực tiếp giữa backend client và token endpoint.
+Never transmit access tokens or refresh tokens via front-channel redirects. Token exchanges should occur directly between the client backend and the token endpoint.
 
-## 23. Reverse proxy và external callback URL
+## 23. Reverse proxies and external callback URLs
 
-Ứng dụng sau reverse proxy có thể nhận request nội bộ qua HTTP nhưng browser truy cập HTTPS. Nếu app dựng redirect_uri từ Host hoặc X-Forwarded-Proto do client kiểm soát, attacker có thể làm RP gửi callback tới domain giả.
+Applications behind a reverse proxy might receive internal traffic over HTTP while browsers connect over HTTPS. If the app constructs `redirect_uri` from client-controllable `Host` or `X-Forwarded-Proto` headers, an attacker can trick the RP into pointing callbacks to a spoofed domain.
 
-Kiểm soát:
-- cấu hình external/public base URL cố định theo môi trường;
-- chỉ tin forwarded headers từ proxy đã xác thực;
-- proxy xóa forwarded header do client gửi trước khi ghi giá trị của nó;
-- allowlist Host ở ingress;
-- đăng ký redirect URI chính xác tại OP;
-- kiểm tra callback URI trong production/staging;
-- không tự thêm host mới vào allowlist khi gặp lỗi redirect.
+Controls:
+- Configure a fixed external/public base URL per environment;
+- Trust forwarded headers only from authenticated proxies;
+- Have proxies strip client-supplied forwarded headers before setting their own;
+- Allowlist `Host` at ingress;
+- Register exact redirect URIs at the OP;
+- Validate callback URIs across production/staging;
+- Never dynamically add new hosts to allowlists upon redirect errors.
 
-Redirect URI là cấu hình trust boundary. Không tạo nó từ request header không tin cậy.
+The redirect URI is a trust boundary configuration. Never assemble it from untrusted request headers.
 
-## 24. SSO nhiều ứng dụng và IdP
+## 24. Multi-application SSO and IdPs
 
-Trong SSO, mỗi RP có client registration, redirect URI, client ID và policy riêng. Người dùng có thể đã có session tại OP, nên lần đăng nhập tiếp theo có thể quay về nhanh mà không nhập password.
+In SSO, each RP has its own client registration, redirect URI, client ID, and policy. Users may already hold an active OP session, allowing subsequent logins to return quickly without re-entering passwords.
 
-Tuy vậy:
-- session tại OP khác session tại từng RP;
-- logout RP không nhất thiết logout OP;
-- một ID Token dành cho client A không được dùng cho client B;
-- redirect URI và audience cần tách theo client;
-- mỗi RP tự xác minh token và tạo session của mình;
-- tenant/issuer mapping phải rõ nếu một RP hỗ trợ nhiều tổ chức.
+However:
+- The OP session differs from each RP session;
+- Logging out of an RP does not necessarily log out of the OP;
+- An ID Token issued for client A must not be accepted by client B;
+- Redirect URIs and audiences must be isolated per client;
+- Each RP independently verifies tokens and manages its own session;
+- Tenant/issuer mappings must be explicit if an RP serves multiple organizations.
 
-Không chia sẻ callback hoặc session cookie giữa các ứng dụng chỉ để đơn giản hóa SSO. Dùng giao thức federation và client registration đúng cách.
+Do not share callbacks or session cookies across separate applications merely to simplify SSO. Use proper federation protocols and per-client registrations.
 
-## 25. SAML HTTP Redirect binding: cùng mô hình điều hướng, giao thức khác
+## 25. SAML HTTP Redirect binding: similar navigation, different protocol
 
-SAML Web SSO cũng có thể dùng browser redirect:
-1. Service Provider (SP) tạo AuthnRequest.
-2. Browser được chuyển tới Identity Provider.
-3. IdP xác thực người dùng.
-4. IdP trả SAML Response về Assertion Consumer Service (ACS), thường bằng HTTP POST binding trong nhiều triển khai.
-5. SP xác minh chữ ký, issuer, audience, destination, recipient, thời hạn, InResponseTo và replay.
-6. SP tạo local session.
+SAML Web SSO can also rely on browser redirects:
+1. The Service Provider (SP) builds an `AuthnRequest`.
+2. The browser redirects to the Identity Provider.
+3. The IdP authenticates the user.
+4. The IdP returns a SAML Response to the Assertion Consumer Service (ACS), commonly via HTTP POST binding in many deployments.
+5. The SP verifies the signature, issuer, audience, destination, recipient, time window, `InResponseTo`, and replay status.
+6. The SP establishes a local session.
 
-SAML Redirect binding có quy tắc encoding/DEFLATE và signature riêng. Không áp dụng quy tắc OIDC state/nonce/PKCE một cách máy móc cho SAML. Hãy dùng thư viện SAML được duy trì và kiểm tra đầy đủ XML signature, canonicalization và assertion conditions.
+SAML Redirect binding has its own encoding/DEFLATE and signature rules. Do not mechanically apply OIDC `state`/`nonce`/PKCE rules to SAML. Use a maintained SAML library and verify full XML signatures, canonicalization, and assertion conditions.
 
-SAML response/assertion cũng là bằng chứng xác thực; browser chỉ vận chuyển nó. SP không được tin response chỉ vì browser quay về ACS.
+SAML responses/assertions are also authentication evidence; the browser merely transports them. The SP must never trust a response solely because the browser arrived at the ACS.
 
-## 26. Logging, telemetry và bảo vệ dữ liệu callback
+## 26. Logging, telemetry, and protecting callback data
 
-Có thể ghi:
-- correlation ID và transaction reference opaque;
-- client ID và issuer đã chọn;
-- redirect URI identifier/config version;
-- response mode;
-- kết quả state/nonce/PKCE validation;
-- token exchange outcome;
-- reason code cho issuer/audience/expiry mismatch;
-- session creation result;
-- thời gian xử lý và lỗi dependency.
+Safe to log:
+- Correlation ID and opaque transaction reference;
+- Client ID and selected issuer;
+- Redirect URI identifier/config version;
+- Response mode;
+- Outcome of `state`/`nonce`/PKCE validation;
+- Token exchange outcome;
+- Reason codes for issuer/audience/expiry mismatches;
+- Session creation result;
+- Processing latency and dependency errors.
 
-Không log:
-- authorization code;
-- access token, refresh token hoặc raw ID Token;
-- client secret/private key;
-- PKCE code_verifier;
-- session cookie;
-- full callback URL nếu chứa code/state;
-- dữ liệu cá nhân không cần thiết.
+Do not log:
+- Authorization codes;
+- Access tokens, refresh tokens, or raw ID Tokens;
+- Client secrets/private keys;
+- PKCE `code_verifier`;
+- Session cookies;
+- Full callback URLs containing codes/`state`;
+- Unnecessary personal data.
 
-Callback response nên dùng Referrer-Policy phù hợp, tránh tải script bên thứ ba và làm sạch URL sau khi xử lý. Log redaction cần được cấu hình ở CDN, proxy, APM và application, không chỉ ở một tầng.
+Callback responses should set an appropriate `Referrer-Policy`, avoid third-party scripts, and scrub the URL after processing. Log redaction must be configured across CDN, proxy, APM, and application layers—not at a single tier.
 
-## 27. Pseudocode khởi tạo redirect transaction
+## 27. Pseudocode for initiating a redirect transaction
 
-Ví dụ Java khái niệm:
+Conceptual Java example:
 
 ~~~java
 RedirectResponse beginLogin(BrowserRequest request) {
@@ -538,16 +538,16 @@ RedirectResponse beginLogin(BrowserRequest request) {
 }
 ~~~
 
-Pseudocode chỉ minh họa. Production cần:
-- CSPRNG cho state, nonce và verifier;
-- transaction storage có expiry và consume-once;
-- browser binding an toàn;
-- issuer selection từ cấu hình tin cậy;
-- redirect URI không được dựng từ Host header;
-- chống nhiều transaction đồng thời và session fixation;
-- không log verifier hoặc full authorization URL.
+This pseudocode is illustrative only. Production requires:
+- A CSPRNG for `state`, `nonce`, and verifier;
+- Transaction storage with expiry and consume-once guarantees;
+- Secure browser binding;
+- Issuer selection from trusted configuration;
+- Redirect URIs never constructed from `Host` headers;
+- Protection against concurrent transactions and session fixation;
+- No logging of verifiers or full authorization URLs.
 
-## 28. Pseudocode xử lý callback
+## 28. Pseudocode for handling callbacks
 
 ~~~java
 LoginResult handleCallback(BrowserRequest request) {
@@ -586,90 +586,90 @@ LoginResult handleCallback(BrowserRequest request) {
 }
 ~~~
 
-Đây là pseudocode khái niệm. Cần xử lý race khi hai callback cùng dùng state/code; transaction consume và code exchange phải có semantics rõ. Token exchange timeout có thể tạo ambiguous outcome. Không tạo session trước khi token/ID Token được xác minh đầy đủ.
+This is conceptual pseudocode. Concurrency races when two callbacks use the same `state`/code must be handled; transaction consumption and code exchange need clear semantics. Token exchange timeouts can yield ambiguous outcomes. Never create a session before token/ID Token verification completes.
 
-## 29. Kiểm thử redirect flow
+## 29. Testing redirect flows
 
-| Ca kiểm thử | Kết quả mong đợi |
+| Test case | Expected result |
 | --- | --- |
-| Login bình thường | Browser quay lại callback; code đổi token; ID Token được xác minh; session mới được tạo. |
-| State thiếu | Callback bị từ chối. |
-| State sai | Callback bị từ chối trước token exchange. |
-| State đã dùng | Callback replay bị từ chối. |
-| State hết hạn | Transaction bị từ chối; yêu cầu login mới. |
-| Callback từ browser khác | Browser binding không khớp; từ chối. |
-| Nonce trong ID Token sai | RP từ chối ID Token. |
-| PKCE verifier sai | Token endpoint từ chối code exchange. |
-| PKCE challenge dùng plain ngoài policy | Client/OP configuration test thất bại. |
-| Redirect URI không đăng ký | OP từ chối authorization request. |
-| Redirect URI khác ở token exchange | Token endpoint từ chối theo contract. |
-| Authorization code bị dùng lại | OP từ chối second use. |
-| Authorization code hết hạn | Token endpoint từ chối. |
-| Issuer response không khớp transaction | RP từ chối và không gửi code tới token endpoint sai. |
-| ID Token issuer sai | RP từ chối. |
-| ID Token audience sai | RP từ chối. |
-| ID Token hết hạn | RP từ chối. |
-| ID Token chữ ký sai | RP từ chối. |
-| ID Token thiếu nonce khi policy yêu cầu | RP từ chối. |
-| Open redirect qua return URL | RP từ chối URL ngoài allowlist. |
-| Host/X-Forwarded-Host giả | Không làm thay đổi redirect URI tin cậy. |
-| Login CSRF | State/browser binding ngăn response injection. |
-| Session fixation | Session ID được rotate sau authentication. |
-| form_post callback với SameSite=Lax | Flow không phụ thuộc cookie không được gửi; test phát hiện cấu hình sai. |
-| OP timeout trước authorization response | Không tạo session; cho phép retry flow mới. |
-| Token endpoint timeout sau code exchange | Không replay mù code; xử lý ambiguous outcome. |
-| JWKS key rotation | RP cập nhật key từ issuer đã tin cậy và xác minh token hợp lệ. |
-| Callback query logging | Code/state/token được redacted khỏi logs. |
-| Browser Back/refresh callback | Callback one-time không tạo session thứ hai. |
-| Multi-tab login | Transaction state độc lập, response không bị gắn nhầm. |
-| Hai IdP cùng được hỗ trợ | Issuer/client/redirect binding ngăn mix-up. |
-| SAML response sai InResponseTo/audience | SP từ chối assertion. |
+| Normal login | Browser returns to callback; code exchanged for tokens; ID Token verified; new session created. |
+| Missing `state` | Callback rejected. |
+| Wrong `state` | Callback rejected before token exchange. |
+| Reused `state` | Replay callback rejected. |
+| Expired `state` | Transaction rejected; fresh login required. |
+| Callback from different browser | Browser binding mismatch; rejected. |
+| Wrong `nonce` in ID Token | RP rejects ID Token. |
+| Wrong PKCE verifier | Token endpoint rejects code exchange. |
+| PKCE challenge using `plain` outside policy | Client/OP configuration test fails. |
+| Unregistered redirect URI | OP rejects authorization request. |
+| Mismatched redirect URI at token exchange | Token endpoint rejects per contract. |
+| Reused authorization code | OP rejects second use. |
+| Expired authorization code | Token endpoint rejects. |
+| Response issuer mismatches transaction | RP rejects and does not send code to wrong token endpoint. |
+| Wrong ID Token issuer | RP rejects. |
+| Wrong ID Token audience | RP rejects. |
+| Expired ID Token | RP rejects. |
+| Invalid ID Token signature | RP rejects. |
+| ID Token missing `nonce` when required by policy | RP rejects. |
+| Open redirect via return URL | RP rejects URL outside allowlist. |
+| Spoofed `Host`/`X-Forwarded-Host` | Does not alter trusted redirect URI. |
+| Login CSRF | `state`/browser binding prevents response injection. |
+| Session fixation | Session ID rotated after authentication. |
+| `form_post` callback with `SameSite=Lax` | Flow does not rely on unsent cookies; tests detect misconfiguration. |
+| OP timeout before authorization response | No session created; new flow allowed. |
+| Token endpoint timeout after code exchange | Does not blindly replay code; handles ambiguous outcome. |
+| JWKS key rotation | RP refreshes keys from trusted issuer and verifies valid tokens. |
+| Callback query logging | Codes/`state`/tokens redacted from logs. |
+| Browser Back/refresh on callback | One-time callback does not create a second session. |
+| Multi-tab login | Independent transaction states; responses not cross-bound. |
+| Two IdPs supported concurrently | Issuer/client/redirect binding prevents mix-up. |
+| SAML response with wrong `InResponseTo`/audience | SP rejects assertion. |
 
-## 30. Bài tập tình huống
+## 30. Case study exercise
 
-Một cổng học tập hỗ trợ hai IdP: IdP của trường và IdP của đối tác. Cả hai dùng chung callback. Backend nhận state nhưng không lưu transaction server-side; state chỉ được kiểm tra có tồn tại. Sau callback, ứng dụng đổi code bằng token endpoint được lấy từ tham số issuer trong query string. Return URL do browser gửi trong tham số next. Ứng dụng không dùng PKCE và không xác minh nonce trong ID Token.
+A learning portal supports two IdPs: a school IdP and a partner IdP. Both share a single callback. The backend receives `state` without storing a server-side transaction; it only checks that `state` is non-empty. After callback, the app exchanges the code using a token endpoint pulled from an `issuer` parameter in the query string. The return URL comes from a browser-supplied `next` parameter. The app omits PKCE and does not validate `nonce` inside the ID Token.
 
-**Yêu cầu phân tích:**
+**Analysis prompts:**
 
-1. Vì sao kiểm tra state chỉ tồn tại là không đủ?
-2. Làm sao gắn callback với browser transaction và đúng IdP?
-3. Vì sao không được chọn token endpoint từ query string?
-4. Cần dùng PKCE và nonce như thế nào?
-5. Cần kiểm tra redirect URI và ID Token claims nào?
-6. Return URL có thể tạo open redirect ra sao?
-7. Nếu token endpoint timeout sau khi code đã được consume, xử lý thế nào?
-8. Làm sao bảo đảm session mới chỉ được tạo sau khi xác minh hoàn tất?
+1. Why is checking only that `state` exists insufficient?
+2. How do you bind the callback to the browser transaction and the right IdP?
+3. Why must you never select a token endpoint from a query string parameter?
+4. How should PKCE and `nonce` be implemented?
+5. Which redirect URI and ID Token claims must be validated?
+6. How could the return URL create an open redirect?
+7. If the token endpoint times out after consuming the code, how should it be handled?
+8. How do you guarantee a new session is created only after all checks pass?
 
-**Hướng phân tích:** Lưu state, nonce, PKCE verifier, issuer, redirect URI, browser binding và return path trong transaction server-side có expiry/one-time use. Chỉ đổi code tại token endpoint của issuer đã chọn từ cấu hình tin cậy. Dùng PKCE S256; xác minh state, nonce, chữ ký, iss, aud, exp và các claim theo policy. Redirect URI exact registered. Return path chỉ là route nội bộ đã kiểm tra. Nếu token exchange có kết quả không xác định, không replay code mù quáng; khởi tạo flow mới theo policy. Rotate session ID và tạo authenticated session sau khi mọi kiểm tra pass.
+**Analysis guidance:** Store `state`, `nonce`, PKCE verifier, issuer, redirect URI, browser binding, and return path in a server-side transaction with expiry and single-use enforcement. Exchange codes solely at the selected issuer's token endpoint obtained from trusted configuration. Use PKCE `S256`; validate `state`, `nonce`, signature, `iss`, `aud`, `exp`, and policy-required claims. Enforce exact registered redirect URIs. Restrict return paths to validated internal routes. If token exchange outcome is indeterminate, do not blindly replay the code; start a fresh flow per policy. Rotate the session ID and issue an authenticated session only after all checks succeed.
 
-## 31. Checklist review
+## 31. Review checklist
 
-- [ ] Redirect chỉ là điều hướng; không được coi là bằng chứng authentication.
-- [ ] Dùng OIDC Authorization Code Flow với PKCE S256 cho browser login theo best practice.
-- [ ] State ngẫu nhiên, có expiry, one-time và browser/session binding.
-- [ ] Nonce được gửi và xác minh trong ID Token.
-- [ ] PKCE verifier được giữ server-side và không đi qua front channel.
-- [ ] Redirect URI exact registered và nhất quán khi đổi code.
-- [ ] Callback gắn với đúng issuer, client và transaction.
-- [ ] Token endpoint được lấy từ issuer configuration tin cậy.
-- [ ] Authorization code ngắn hạn, one-time và không được log.
-- [ ] ID Token được xác minh chữ ký, iss, aud, exp, iat và nonce.
-- [ ] ID Token không bị dùng thay Access Token.
-- [ ] Open redirect và return URL tùy ý được loại bỏ.
-- [ ] Login CSRF, response injection và mix-up được kiểm soát.
-- [ ] Response mode và SameSite cookie được kiểm thử trên browser thật.
-- [ ] Session ID được rotate sau authentication.
-- [ ] Authenticated session chỉ tạo sau token/ID Token validation.
-- [ ] Reverse proxy headers không điều khiển public redirect URI.
-- [ ] Callback URL/query được redacted; không log code/token/verifier.
-- [ ] Front channel chỉ vận chuyển code/state; token exchange ở back channel.
-- [ ] Multi-tab, retry, timeout, replay và JWKS rotation có test.
-- [ ] SAML nếu dùng được xác minh theo đúng SAML profile, không áp dụng máy móc OIDC rules.
+- [ ] Redirect is treated strictly as navigation, never as proof of authentication.
+- [ ] OIDC Authorization Code Flow with PKCE `S256` is used for browser login per best practices.
+- [ ] `state` is random, time-bounded, single-use, and bound to browser/session.
+- [ ] `nonce` is sent and verified inside the ID Token.
+- [ ] PKCE verifier stays server-side and never traverses the front channel.
+- [ ] Redirect URIs are exact-registered and consistent during code exchange.
+- [ ] Callbacks bind to the right issuer, client, and transaction.
+- [ ] Token endpoints come from trusted issuer configurations.
+- [ ] Authorization codes are short-lived, single-use, and never logged.
+- [ ] ID Tokens have signature, `iss`, `aud`, `exp`, `iat`, and `nonce` verified.
+- [ ] ID Tokens are never used in place of Access Tokens.
+- [ ] Open redirects and arbitrary return URLs are eliminated.
+- [ ] Login CSRF, response injection, and mix-up attacks are controlled.
+- [ ] Response modes and `SameSite` cookies are tested in real browsers.
+- [ ] Session IDs are rotated after authentication.
+- [ ] Authenticated sessions are created only after token/ID Token validation.
+- [ ] Reverse proxy headers do not dictate public redirect URIs.
+- [ ] Callback URLs/queries are redacted; no codes/tokens/verifiers are logged.
+- [ ] Front channel carries only code/`state`; token exchange occurs over back channel.
+- [ ] Multi-tab, retry, timeout, replay, and JWKS rotation are tested.
+- [ ] SAML, if used, is validated per the SAML profile without mechanically applying OIDC rules.
 
-## 32. Ghi nhớ
+## 32. Key takeaways
 
-**Redirect flow đưa browser tới IdP để xác thực rồi quay về RP qua callback đã đăng ký.** Với OIDC Authorization Code Flow, browser mang authorization code và state; backend đổi code tại token endpoint bằng PKCE verifier, xác minh ID Token và nonce, sau đó tạo session mới. Redirect URI, issuer, client, browser transaction và session phải được ràng buộc chặt chẽ.
+**Redirect flows send the browser to an IdP to authenticate and return it to the RP via a registered callback.** In OIDC Authorization Code Flow, the browser carries the authorization code and `state`; the backend exchanges the code at the token endpoint using the PKCE verifier, validates the ID Token and `nonce`, and then creates a new session. Redirect URIs, issuers, clients, browser transactions, and sessions must be tightly bound.
 
-State, nonce và PKCE có vai trò khác nhau: state liên kết callback với transaction/browser; nonce liên kết ID Token với authentication request; PKCE ràng buộc authorization code với client transaction. Không dùng redirect để chuyển access token, không tin callback chỉ vì có code, và không để open redirect hoặc proxy header quyết định callback đích.
+`state`, `nonce`, and PKCE serve distinct roles: `state` links the callback to the transaction/browser; `nonce` links the ID Token to the authentication request; PKCE binds the authorization code to the client transaction. Never pass access tokens via redirects, never trust callbacks simply because a code is present, and never allow open redirects or proxy headers to dictate callback targets.
 
-Khi review, hãy hỏi: **Ai khởi tạo transaction? Callback có gắn với đúng browser và issuer không? Redirect URI có được đăng ký chính xác không? State, nonce và PKCE được xác minh riêng ra sao? Token exchange có chạy ở back channel không? ID Token đã được xác minh trước khi tạo session chưa? Return URL có thể đưa người dùng hoặc authorization response sang domain ngoài không?**
+During reviews, ask: **Who initiated the transaction? Is the callback bound to the right browser and issuer? Are redirect URIs registered strictly? Are `state`, `nonce`, and PKCE verified individually? Does token exchange run over the back channel? Is the ID Token validated before creating a session? Can the return URL send users or authorization responses to an external domain?**

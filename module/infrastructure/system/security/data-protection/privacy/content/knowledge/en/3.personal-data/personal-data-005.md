@@ -1,526 +1,526 @@
-# Dữ liệu nhạy cảm và dữ liệu đặc biệt
+# Sensitive Data and Special Category Data
 
-## 1. Vì sao cần phân biệt các loại dữ liệu này?
+## 1. Why Distinguish These Types of Data?
 
-Một dữ liệu trở nên đặc biệt đáng quan tâm khi việc tiết lộ, sử dụng sai mục đích hoặc suy luận từ nó có thể gây ảnh hưởng đáng kể tới **quyền, sự tự chủ, an toàn, cơ hội hoặc danh dự của một cá nhân**. Thông tin về sức khỏe, sinh trắc học, quan điểm chính trị, đời sống tình dục và các dữ liệu có thể dẫn đến phân biệt đối xử là những ví dụ rõ ràng. Tuy nhiên, ngay cả những trường thông tin tưởng như bình thường cũng có thể tạo rủi ro cao khi được ghép nối, sử dụng để lập hồ sơ hoặc thu thập liên tục.
+A piece of data becomes particularly concerning when its disclosure, misuse, or inference can significantly affect **an individual's rights, autonomy, safety, opportunities, or dignity**. Information on health, biometrics, political opinions, sex life, and data that could lead to discrimination are clear examples. However, even seemingly ordinary fields can pose high risks when joined, used for profiling, or collected continuously.
 
-Trong chương **Dữ liệu cá nhân** của chương trình **SECURITY_DATA_PROTECTION_PRIVACY**, bài học này đặt dữ liệu nhạy cảm và dữ liệu đặc biệt vào toàn bộ vòng đời bảo vệ quyền riêng tư: **xác định mục đích → tối thiểu hóa dữ liệu → thông báo minh bạch → xử lý an toàn → chia sẻ có kiểm soát → lưu giữ và xóa → thực hiện quyền → đánh giá tác động**. Đây cũng là điểm khởi đầu để áp dụng **Privacy by Design** cho các tính năng sản phẩm.
+Within the **Personal Data** chapter of the **SECURITY_DATA_PROTECTION_PRIVACY** curriculum, this lesson places sensitive data and special categories across the entire privacy protection lifecycle: **purpose specification → data minimization → transparent notice → secure processing → controlled sharing → retention and deletion → exercising rights → impact assessment**. It is also the starting point for applying **Privacy by Design** to product features.
 
-Sau khi học, người học có thể:
+After learning, learners can:
 
-1. Phân biệt **dữ liệu cá nhân**, **dữ liệu cá nhân nhạy cảm**, **các nhóm dữ liệu đặc biệt theo luật** và **dữ liệu có rủi ro cao theo ngữ cảnh**.
-2. Nhận diện thông tin nhạy cảm **trực tiếp, gián tiếp, được suy luận hoặc hình thành qua kết hợp dữ liệu**.
-3. Giải thích vì sao việc xử lý những dữ liệu này cần kiểm tra mục đích, cơ sở pháp lý, điều kiện bổ sung và quyền của cá nhân.
-4. Đề xuất biện pháp bảo vệ từ thiết kế đến khi xóa dữ liệu.
-5. Đánh giá tình huống trong nền tảng học trực tuyến, đặc biệt khi có trẻ em, thông tin hỗ trợ học tập, sinh trắc học, phân tích hành vi và nhà cung cấp bên ngoài.
+1. Distinguish **personal data**, **sensitive personal data**, **statutory special categories of data**, and **contextually high-risk data**.
+2. Identify sensitive information that is **direct, indirect, inferred, or formed through data combination**.
+3. Explain why processing these data requires checking purpose, legal basis, additional conditions, and individual rights.
+4. Propose safeguards from design through deletion.
+5. Evaluate scenarios in an online learning platform, particularly involving children, learning accommodation info, biometrics, behavioral analytics, and external vendors.
 
-> **Lưu ý thuật ngữ:** “Dữ liệu nhạy cảm” và “dữ liệu đặc biệt” không phải hai nhãn pháp lý có định nghĩa giống nhau ở mọi quốc gia. Ví dụ, GDPR của Liên minh châu Âu dùng thuật ngữ *special categories of personal data* (các loại dữ liệu cá nhân đặc biệt), trong khi các quy định của Việt Nam sử dụng thuật ngữ **dữ liệu cá nhân nhạy cảm**. Khi áp dụng thực tế, phải đối chiếu văn bản pháp luật đang có hiệu lực, phạm vi áp dụng và các định nghĩa cụ thể. Các bảng trong bài là khung học tập, không thay thế việc phân loại pháp lý cho một hệ thống cụ thể.
+> **Terminology note:** “Sensitive data” and “special categories” are not two legal labels with identical definitions in every country. For instance, the EU GDPR uses the term *special categories of personal data*, whereas Vietnamese regulations use the term **sensitive personal data**. In real-world application, one must consult the applicable statutory text, scope, and specific definitions. Tables in this lesson serve as a learning framework and do not replace formal legal classification for a specific system.
 
-## 2. Bốn khái niệm thường bị nhầm lẫn
+## 2. Four Commonly Confused Concepts
 
-### 2.1. Dữ liệu cá nhân
+### 2.1. Personal data
 
-Là thông tin liên quan đến một cá nhân đã được xác định hoặc có thể xác định, theo định nghĩa của luật áp dụng. Cá nhân có thể được xác định **trực tiếp** qua họ tên, thông tin nhận dạng, hoặc **gián tiếp** qua một mã người dùng, lịch sử thiết bị hay sự kết hợp các thuộc tính.
+Information relating to an identified or identifiable individual, as defined by applicable law. An individual can be identified **directly** via full name or identifying details, or **indirectly** via a user ID, device history, or a combination of attributes.
 
-Ví dụ ở nền tảng học tập: tên người học, email, số điện thoại, mã tài khoản, lịch sử đăng nhập, tiến độ học gắn với tài khoản. Không cần phải chứa họ tên mới là dữ liệu cá nhân.
+Examples on a learning platform: learner name, email, phone number, account ID, login history, learning progress tied to an account. Data does not need to contain a full name to be personal data.
 
-### 2.2. Dữ liệu cá nhân nhạy cảm
+### 2.2. Sensitive personal data
 
-Là một nhóm dữ liệu cá nhân mà việc xử lý hoặc lộ lọt có nguy cơ đáng kể ảnh hưởng đến quyền và lợi ích của con người, và có thể được luật xác định bằng một danh mục cụ thể. Một số hệ thống quy định yêu cầu điều kiện, biện pháp và thủ tục bổ sung khi xử lý nhóm này.
+A subset of personal data whose processing or leakage carries a significant risk of affecting human rights and interests, and which may be defined by law through a specific catalog. Some legal systems impose additional conditions, safeguards, and procedures when processing this group.
 
-Ví dụ có thể gồm dữ liệu sức khỏe, thông tin sinh trắc dùng để nhận dạng, đời sống tình dục, hoặc vị trí được theo dõi liên tục. **Danh sách chính thức phụ thuộc pháp luật áp dụng**: không được tự biến các ví dụ thành định nghĩa luật của mọi nơi.
+Examples may include health data, biometric info used for identification, sex life, or continuously tracked location. **The official list depends on applicable law**: do not turn examples into universal statutory definitions.
 
-### 2.3. Các loại dữ liệu cá nhân đặc biệt (*special categories*)
+### 2.3. Special categories of personal data
 
-Trong **GDPR, Điều 9**, “special categories” chỉ một danh mục pháp lý cụ thể, gồm dữ liệu tiết lộ chủng tộc hoặc nguồn gốc dân tộc; quan điểm chính trị; tín ngưỡng tôn giáo hoặc triết học; tư cách thành viên công đoàn; dữ liệu di truyền; dữ liệu sinh trắc học được xử lý nhằm nhận dạng duy nhất một người; dữ liệu sức khỏe; và dữ liệu về đời sống tình dục hoặc xu hướng tính dục.
+Under **GDPR Article 9**, “special categories” refers to a specific legal catalog, consisting of data revealing racial or ethnic origin; political opinions; religious or philosophical beliefs; trade union membership; genetic data; biometric data processed for uniquely identifying a person; health data; and data concerning a person's sex life or sexual orientation.
 
-Điểm quan trọng:
+Key points:
 
-- Đây là **thuật ngữ của một khuôn khổ pháp lý**, không phải tên gọi chung cho bất kỳ dữ liệu nào “quan trọng”.
-- Dữ liệu về **án tích và hành vi phạm tội** được GDPR điều chỉnh ở **Điều 10**, là chế độ riêng, không tự động nằm trong danh mục Điều 9.
-- Thông tin tài chính, số hộ chiếu, vị trí, dữ liệu của trẻ em hoặc điểm học tập có thể tạo rủi ro đáng kể và có yêu cầu bảo vệ riêng, nhưng **không vì thế tự động là dữ liệu thuộc Điều 9 GDPR**.
-- Với dữ liệu sinh trắc, **mục đích nhận dạng duy nhất** là yếu tố quan trọng để xác định phạm vi của loại dữ liệu đặc biệt này theo GDPR.
+- This is **terminology of a specific legal framework**, not a generic label for any “important” data.
+- Data relating to **criminal convictions and offences** is governed by GDPR **Article 10**, a separate regime, and does not automatically sit within the Article 9 list.
+- Financial information, passport numbers, location, children's data, or academic grades can create significant risk and carry separate protection requirements, yet **are not automatically Article 9 GDPR data** for that reason alone.
+- For biometric data, **the purpose of unique identification** is a key factor in determining the scope of this special category under GDPR.
 
-### 2.4. Dữ liệu có rủi ro cao theo bối cảnh
+### 2.4. Contextually high-risk data
 
-Không phải mọi rủi ro privacy đều xuất phát từ một danh mục luật định. Dữ liệu vị trí của một người trong nhiều tháng, lịch sử tìm kiếm, hồ sơ điểm số, trạng thái vay nợ hoặc quyết định tự động về cơ hội học tập có thể gây hậu quả lớn trong **một cách sử dụng cụ thể**.
+Not every privacy risk originates from a statutory category. A person's location data over months, search history, grade profiles, loan status, or automated decisions on learning opportunities can carry severe consequences in **a specific use case**.
 
-Vì vậy, tổ chức phải đánh giá **hai chiều**:
+Therefore, organizations must evaluate **two dimensions**:
 
-1. **Phân loại pháp lý:** loại dữ liệu này có thuộc danh mục cần điều kiện hoặc nghĩa vụ đặc biệt theo luật áp dụng không?
-2. **Phân loại rủi ro:** nếu dữ liệu bị lộ, bị kết hợp, bị suy luận hoặc bị dùng sai mục đích thì cá nhân có thể bị ảnh hưởng thế nào?
+1. **Legal classification:** does this data fall under a category requiring special conditions or obligations under applicable law?
+2. **Risk classification:** if the data is leaked, combined, inferred, or misused, how could the individual be affected?
 
-| Nhãn | Xác định bằng gì? | Ví dụ | Hàm ý kiểm soát |
+| Label | Determined By | Examples | Control Implications |
 | --- | --- | --- | --- |
-| Dữ liệu cá nhân | Liên quan đến người đã hoặc có thể xác định | Email, mã tài khoản | Yêu cầu privacy cơ bản trong toàn bộ vòng đời |
-| Dữ liệu nhạy cảm theo luật áp dụng | Định nghĩa và danh mục luật liên quan | Dữ liệu sức khỏe trong nhiều khuôn khổ | Kiểm tra điều kiện và nghĩa vụ bổ sung |
-| Dữ liệu đặc biệt theo GDPR | Danh mục tại Điều 9, kèm tiêu chí tương ứng | Dữ liệu di truyền, quan điểm chính trị | Cần cơ sở xử lý theo Điều 6 và điều kiện Điều 9 phù hợp khi GDPR áp dụng |
-| Dữ liệu rủi ro cao theo ngữ cảnh | Tác động, quy mô, phương thức và khả năng lạm dụng | Theo dõi vị trí liên tục của trẻ em | Gia tăng biện pháp bảo vệ và xem xét đánh giá tác động |
+| Personal data | Relates to an identified or identifiable person | Email, account ID | Baseline privacy requirements across the entire lifecycle |
+| Sensitive data under applicable law | Relevant statutory definitions and catalogs | Health data in many frameworks | Verify additional conditions and obligations |
+| Special categories under GDPR | Article 9 catalog and corresponding criteria | Genetic data, political opinions | Requires GDPR Article 6 basis alongside an Article 9 condition when GDPR applies |
+| Contextually high-risk data | Impact, scale, method, and abuse potential | Continuous location tracking of children | Heighten safeguards and consider impact assessments |
 
-Một tập dữ liệu có thể đồng thời thuộc nhiều hàng. **Hãy gắn nhãn cả loại dữ liệu và mức độ rủi ro của hoạt động xử lý**, thay vì chỉ dùng một cột “nhạy cảm: có/không”.
+A dataset may fall under multiple rows simultaneously. **Label both the data type and the risk level of the processing activity**, rather than just using a single “sensitive: yes/no” column.
 
-## 3. Nhận diện dữ liệu nhạy cảm: thông tin hiển thị và thông tin suy ra
+## 3. Identifying Sensitive Data: Explicit and Inferred Information
 
-### 3.1. Dữ liệu trực tiếp
+### 3.1. Direct data
 
-Đây là dữ liệu có nội dung tự thân cho thấy một đặc điểm riêng tư:
+This is data whose content inherently reveals a private characteristic:
 
-| Nhóm thông tin | Ví dụ | Rủi ro có thể phát sinh |
+| Information Category | Examples | Potential Risks |
 | --- | --- | --- |
-| Sức khỏe | Bệnh án, chẩn đoán, kết quả xét nghiệm, nhu cầu hỗ trợ liên quan đến sức khỏe | Kỳ thị, phân biệt đối xử, mất riêng tư |
-| Sinh trắc học | Mẫu vân tay hoặc mẫu khuôn mặt dùng để xác thực/nhận dạng | Không dễ thay thế nếu bị xâm phạm; nguy cơ theo dõi |
-| Di truyền | Dữ liệu phân tích gen liên quan một người | Tiết lộ thông tin sức khỏe, quan hệ gia đình |
-| Niềm tin/quan điểm | Tôn giáo, quan điểm chính trị, tư cách công đoàn | Kỳ thị, theo dõi, hạn chế cơ hội |
-| Đời sống cá nhân | Dữ liệu về đời sống tình dục hoặc xu hướng tính dục | Lộ thông tin riêng tư, đe dọa an toàn |
-| Tài chính và định danh có mức ảnh hưởng cao | Thông tin tài khoản ngân hàng, thông tin thanh toán, giấy tờ định danh | Gian lận, chiếm đoạt, mạo danh |
-| Vị trí chi tiết | Lịch sử GPS hoặc vị trí gần như thời gian thực | Theo dõi hành vi, suy luận nơi ở và thói quen |
+| Health | Medical records, diagnoses, test results, health-related support needs | Stigma, discrimination, loss of privacy |
+| Biometrics | Fingerprint or facial templates used for authentication/identification | Hard to replace if compromised; tracking risks |
+| Genetics | Genetic analysis data relating to a person | Exposes health info and family relationships |
+| Beliefs/opinions | Religion, political views, union membership | Stigma, surveillance, restricted opportunities |
+| Private life | Data on sex life or sexual orientation | Exposure of private info, safety threats |
+| High-impact financial and ID data | Bank account details, payment info, identity documents | Fraud, theft, impersonation |
+| Detailed location | GPS history or near-real-time location | Behavioral tracking, inferring residence and habits |
 
-**Chú ý:** Bảng này mô tả các nhóm cần thận trọng về quyền riêng tư, **không phải một danh sách “special categories” hợp nhất của tất cả hệ thống pháp luật**. Chẳng hạn, vị trí và dữ liệu tài chính không tự động là dữ liệu đặc biệt Điều 9 GDPR.
+**Note:** This table outlines categories needing privacy caution, **not a unified “special categories” list across all legal systems**. For instance, location and financial data are not automatically GDPR Article 9 special category data.
 
-### 3.2. Dữ liệu được suy luận
+### 3.2. Inferred data
 
-Một hệ thống không nhất thiết phải hỏi “Bạn có bệnh gì?” mới xử lý thông tin về sức khỏe. Khi thuật toán dùng lịch sử tìm kiếm, nội dung khóa học đã xem hoặc tương tác của người dùng để **suy đoán tình trạng sức khỏe, niềm tin hoặc đặc điểm nhạy cảm**, kết quả suy đoán có thể tạo rủi ro tương đương thông tin được khai báo.
+A system does not need to ask “What illness do you have?” to process health information. When algorithms use search history, viewed course content, or user interactions to **infer health status, beliefs, or sensitive attributes**, the inferred output can create risks equivalent to explicitly declared info.
 
-Ví dụ:
+Examples:
 
-- Người học liên tục truy cập bài học hỗ trợ một chứng bệnh; hệ thống gắn nhãn “có thể mắc bệnh X”.
-- Tập dữ liệu về địa điểm lui tới cho phép suy ra nơi sinh hoạt tôn giáo.
-- Lịch sử hoạt động và tương tác tạo ra suy đoán về quan điểm chính trị hoặc đời sống riêng tư.
-- Điểm số, tần suất đăng nhập và dữ liệu hành vi bị dùng để suy ra “người học có vấn đề tâm lý” mà không có đánh giá chuyên môn.
+- A learner repeatedly accesses lessons supporting a medical condition; the system attaches a label “likely has condition X”.
+- A dataset of frequented locations allows deducing a place of religious worship.
+- Activity and interaction histories generate inferences regarding political views or private life.
+- Grades, login frequency, and behavioral data are used to infer “learner has mental health issues” without professional evaluation.
 
-Những suy đoán **có thể sai** nhưng vẫn gây hậu quả nếu được dùng để ra quyết định hoặc chia sẻ. Vì vậy, không nên coi dữ liệu suy luận là “vô hại” chỉ vì không được người dùng khai báo trực tiếp.
+Inferences **can be wrong** yet still cause harm if used for decisions or shared. Thus, inferred data should not be treated as “harmless” merely because the user did not declare it directly.
 
-### 3.3. Dữ liệu kết hợp và nguy cơ tái nhận dạng
+### 3.3. Combined data and re-identification risk
 
-Một mã học viên riêng lẻ có thể không nói gì về sức khỏe. Nhưng **mã học viên + danh sách khóa học chuyên sâu về một bệnh + lịch sử truy cập + tài khoản liên hệ** có thể tiết lộ thông tin nhạy cảm. Tương tự, dữ liệu đã bỏ tên vẫn có thể liên kết với cá nhân qua các điểm dữ liệu khác.
+A learner ID alone says nothing about health. Yet **learner ID + list of courses focused on an illness + access history + contact account** can expose sensitive information. Similarly, data stripped of names can still link to individuals via other data points.
 
-Phân biệt:
+Distinctions:
 
-- **Ẩn trường hiển thị (masking):** che một phần trên màn hình; dữ liệu gốc vẫn còn.
-- **Bút danh hóa (pseudonymization):** thay định danh trực tiếp bằng mã và kiểm soát thông tin liên kết; dữ liệu vẫn có thể là dữ liệu cá nhân.
-- **Ẩn danh hóa (anonymization):** xử lý để không thể nhận dạng cá nhân theo tiêu chí pháp lý và khả năng tái nhận dạng được đánh giá trong hoàn cảnh thực tế; không thể chỉ khẳng định do đã xóa cột tên.
-- **Tổng hợp (aggregation):** chỉ hiển thị số liệu theo nhóm; vẫn phải xem nhóm có quá nhỏ hoặc có thể suy ngược cá nhân hay không.
+- **Masking:** hides part of a field on screen; original data remains.
+- **Pseudonymization:** replaces direct identifiers with codes and controls linking info; data can still be personal data.
+- **Anonymization:** processed so individuals are not identifiable under legal criteria and re-identification potential is assessed in real circumstances; cannot be asserted solely by deleting a name column.
+- **Aggregation:** displays figures only by group; must still verify whether groups are overly small or allow reverse inference of individuals.
 
-Ví dụ, công bố rằng “100% người học trong nhóm hai người đã tham gia khóa tư vấn sức khỏe” vẫn có thể tiết lộ thông tin, dù không có tên nào trong bảng.
+For example, publishing that “100% of learners in a two-person group joined a health counseling course” still discloses information, even with no names in the table.
 
-## 4. Vì sao ngữ cảnh quyết định mức độ rủi ro?
+## 4. Why Context Determines Risk Level
 
-Giá trị của cùng một trường dữ liệu thay đổi theo **mục đích, người nhận, thời gian, độ chính xác, quy mô và hậu quả dự kiến**.
+The sensitivity value of the same field shifts with **purpose, recipients, duration, precision, scale, and expected consequences**.
 
-| Dữ liệu | Cách sử dụng | Mức quan tâm privacy |
+| Data | How Used | Privacy Concern Level |
 | --- | --- | --- |
-| Vị trí | Chọn thành phố học tập do người học chủ động nhập để hiển thị múi giờ | Có thể tương đối giới hạn |
-| Vị trí | Thu GPS chính xác mỗi phút và lưu nhiều tháng | Cao: có thể theo dõi lịch trình cá nhân |
-| Ảnh | Hình đại diện tự tải lên | Có rủi ro riêng tư, cần kiểm soát truy cập |
-| Ảnh | Trích đặc trưng khuôn mặt để nhận dạng duy nhất | Có thể phát sinh chế độ bảo vệ sinh trắc và rủi ro cao hơn |
-| Kết quả học tập | Hiển thị điểm cho chính người học | Cần phân quyền phù hợp |
-| Kết quả học tập | Dùng điểm và suy luận sức khỏe để phân nhóm cơ hội học tập | Nguy cơ bất công, phân biệt đối xử và lộ suy luận nhạy cảm |
+| Location | Study city voluntarily entered by learner to set timezone | Can be relatively limited |
+| Location | Collecting precise GPS every minute and storing for months | High: can track personal schedules |
+| Photo | Self-uploaded avatar | Carries privacy risk, requires access control |
+| Photo | Extracting facial features for unique identification | May trigger biometric protection regimes and higher risk |
+| Learning outcomes | Displaying scores to the learner themselves | Requires appropriate authorization |
+| Learning outcomes | Using scores and health inferences to tier learning opportunities | Risk of unfairness, discrimination, and exposing sensitive inferences |
 
-Câu hỏi đánh giá nên bao gồm:
+Assessment questions should include:
 
-- **Đối tượng:** dữ liệu liên quan tới người lớn, trẻ em hoặc nhóm dễ bị tổn thương?
-- **Quy mô:** vài bản ghi hay dữ liệu liên tục của hàng triệu người?
-- **Độ chi tiết:** dữ liệu tổng hợp hay vị trí/sự kiện tới từng giây?
-- **Khả năng kết hợp:** bên nhận có tập dữ liệu khác để tái nhận dạng hay suy luận không?
-- **Quyết định ảnh hưởng:** dữ liệu có ảnh hưởng tới cơ hội học, việc làm, chăm sóc sức khỏe, tài chính hoặc quyền lợi quan trọng?
-- **Mức đảo ngược:** nếu thông tin bị lộ, người đó có thể đổi mật khẩu; nhưng có thể “đổi” khuôn mặt, dấu vân tay hoặc dữ liệu di truyền hay không?
+- **Subjects:** does data involve adults, children, or vulnerable groups?
+- **Scale:** a few records or continuous data on millions of people?
+- **Granularity:** aggregated figures or per-second locations/events?
+- **Combinability:** does the recipient hold other datasets to re-identify or infer?
+- **Impacting decisions:** does data affect learning opportunities, employment, healthcare, finance, or significant rights?
+- **Reversibility:** if leaked, a person can change a password; can they “change” their face, fingerprints, or genetic data?
 
-Một hệ thống tốt đánh giá rủi ro theo **hoạt động xử lý cụ thể**, không tự động suy ra an toàn từ tên một cột dữ liệu.
+A sound system evaluates risk by **specific processing activity**, rather than automatically assuming safety from a column name.
 
-## 5. Quy trình phân loại dữ liệu trước khi thiết kế tính năng
+## 5. Data Classification Workflow Prior to Feature Design
 
-Bước phân loại nên diễn ra **trước khi thu thập dữ liệu** và được cập nhật khi mục đích, thuật toán, nhà cung cấp hoặc cách chia sẻ thay đổi.
+Classification should happen **before collecting data** and be updated when purposes, algorithms, vendors, or sharing practices change.
 
 ~~~mermaid
 flowchart TD
-    A[Trường dữ liệu hoặc kết quả suy luận] --> B{Có liên quan đến cá nhân đã hoặc có thể xác định?}
-    B -->|Không| C[Đánh giá khả năng liên kết và tái nhận dạng]
-    C --> D{Vẫn có thể xác định cá nhân?}
-    D -->|Có| E[Đối xử như dữ liệu cá nhân]
-    D -->|Không| F[Kiểm tra rủi ro công bố và suy ngược]
-    B -->|Có| E
-    E --> G[Đối chiếu danh mục và điều kiện của luật áp dụng]
-    G --> H[Đánh giá độ nhạy và rủi ro theo bối cảnh]
-    H --> I[Xác định kiểm soát, chủ sở hữu và thời hạn]
-    I --> J[Phê duyệt trước xử lý và ghi nhận vào data inventory]
+    A[Data field or inferred output] --> B{Relates to an identified or identifiable individual?}
+    B -->|No| C[Assess linkability and re-identification potential]
+    C --> D{Still identifiable?}
+    D -->|Yes| E[Treat as personal data]
+    D -->|No| F[Check disclosure and reverse-inference risks]
+    B -->|Yes| E
+    E --> G[Map against statutory categories and conditions]
+    G --> H[Assess sensitivity and contextual risk]
+    H --> I[Define controls, owner, and retention limits]
+    I --> J[Approve before processing and log in data inventory]
 ~~~
 
-Thực hiện theo sáu bước:
+Follow six steps:
 
-1. **Mô tả dữ liệu thật:** nguồn, trường dữ liệu, định dạng, độ chính xác, khả năng liên kết và kết quả suy luận được sinh ra.
-2. **Xác định cá nhân:** xem có thể nhận dạng trực tiếp hoặc gián tiếp qua hệ thống/bên nhận nào.
-3. **Đối chiếu luật:** kiểm tra dữ liệu có thuộc nhóm nhạy cảm, đặc biệt, trẻ em hoặc nghĩa vụ riêng nào trong từng nơi xử lý không.
-4. **Đánh giá mục đích và tác động:** xác định việc sử dụng sai có thể gây hậu quả gì, không chỉ ước tính khả năng bị tấn công.
-5. **Chọn biện pháp bảo vệ:** giảm dữ liệu, hạn chế mục đích, phân quyền, mã hóa, hạn chế chia sẻ, giới hạn lưu giữ, cơ chế quyền.
-6. **Ghi quyết định và rà soát:** lưu người chịu trách nhiệm, cơ sở đánh giá, các điều kiện thực hiện và tình huống phải đánh giá lại.
+1. **Describe the actual data:** source, fields, format, precision, linkability, and generated inferences.
+2. **Identify individuals:** check whether direct or indirect identification is possible via any system/recipient.
+3. **Map against laws:** check if data falls into sensitive, special, children's, or other specific obligations across processing locations.
+4. **Assess purpose and impact:** identify harms from misuse, not merely estimating cyberattack likelihood.
+5. **Select safeguards:** data reduction, purpose limits, access control, encryption, sharing restrictions, retention limits, rights mechanisms.
+6. **Document decisions and reviews:** record accountable owners, assessment basis, execution conditions, and re-review triggers.
 
-Một mẫu danh mục thực hành:
+A practical inventory sample:
 
 ~~~yaml
-# Mẫu minh họa, không phải định dạng bắt buộc của một hệ thống cụ thể.
+# Illustrative sample, not a mandatory format for a specific system.
 dataset: learner_accessibility_requests
-data_subjects: ["người học"]
+data_subjects: ["learners"]
 fields:
   - name: requested_accommodation
     may_reveal_health_information: true
   - name: learner_id
     directly_or_indirectly_identifying: true
-purpose: "Cung cấp hỗ trợ học tập theo yêu cầu của người học"
+purpose: "Provide learning accommodations as requested by the learner"
 classification:
   personal_data: true
-  legal_sensitive_category: "Cần đối chiếu luật áp dụng và nội dung thực tế"
+  legal_sensitive_category: "Verify against applicable law and actual content"
   contextual_risk: high
-owner: "Bộ phận phụ trách hỗ trợ học tập"
-access: "Nhân sự được chỉ định theo nhu cầu công việc"
-sharing: "Chỉ bên cần thực hiện hỗ trợ và có điều kiện phù hợp"
-retention: "Theo lịch lưu giữ được phê duyệt"
-deletion: "Đã xác định quy trình và các hệ thống liên quan"
-review_trigger: "Thay đổi mục đích, dữ liệu hoặc nhà cung cấp"
+owner: "Learning Support Department"
+access: "Designated staff on a business-need basis"
+sharing: "Only parties needed to fulfill support under appropriate conditions"
+retention: "Per approved retention schedule"
+deletion: "Defined workflow and linked systems"
+review_trigger: "Changes in purpose, data, or vendors"
 ~~~
 
-Nhãn phân loại trong metadata nên theo **tập dữ liệu, trường hoặc luồng xử lý** tùy mô hình quản trị, và cần phản ánh cách sử dụng thực tế. Gắn nhãn ở cấp CSDL mà không xét bản xuất CSV hoặc bản sao lưu dễ để lọt phạm vi kiểm soát.
+Classification labels in metadata should follow **datasets, fields, or processing flows** per governance model, and must reflect real usage. Tagging at the DB level without accounting for CSV exports or backups easily misses control boundaries.
 
-## 6. Mục đích xử lý, cơ sở pháp lý và điều kiện bổ sung
+## 6. Processing Purpose, Legal Basis, and Additional Conditions
 
-Tính nhạy cảm **không tự tạo ra quyền xử lý**. Tổ chức phải xác định hoạt động xử lý có mục đích rõ ràng, cơ sở pháp lý phù hợp, đồng thời đáp ứng điều kiện bổ sung nếu luật áp dụng yêu cầu.
+Sensitivity **does not automatically grant processing rights**. Organizations must ensure processing has a clear purpose, valid legal basis, and meets additional conditions if required by applicable law.
 
-### 6.1. Mỗi mục đích cần được đánh giá riêng
+### 6.1. Each purpose must be evaluated separately
 
-Ví dụ một ứng dụng học tập muốn xử lý thông tin liên quan sức khỏe để:
+For example, a learning app wants to process health-related info to:
 
-- Cho phép người học yêu cầu hình thức hỗ trợ phù hợp.
-- Phân tích thống kê để cải thiện khả năng tiếp cận, với mức dữ liệu tối thiểu.
-- Tự động phân loại người học theo “mức độ rủi ro sức khỏe”.
-- Chia sẻ hồ sơ với đối tác tiếp thị.
+- Let learners request appropriate support accommodations.
+- Perform statistical analysis to improve accessibility, with minimal data.
+- Automatically classify learners by “health risk level”.
+- Share profiles with marketing partners.
 
-Đây là **bốn mục đích khác nhau**. Việc cá nhân tự gửi yêu cầu hỗ trợ **không tự động cho phép** ba hoạt động còn lại. Việc tiếp tục xử lý cho mục đích mới phải được đánh giá về tính tương thích, cơ sở pháp lý và điều kiện áp dụng, thông báo và lựa chọn của cá nhân.
+These are **four distinct purposes**. An individual submitting an accommodation request **does not automatically authorize** the remaining three activities. Further processing for a new purpose must be evaluated for compatibility, legal basis and applicable conditions, notice, and individual choices.
 
-### 6.2. Đồng ý không phải lời giải mặc định
+### 6.2. Consent is not the default answer
 
-Trong một số chế độ pháp lý, xử lý loại dữ liệu nhạy cảm yêu cầu **sự đồng ý đáp ứng điều kiện đặc biệt** hoặc căn cứ khác được pháp luật cho phép. Dù có sự đồng ý, tổ chức vẫn phải cân nhắc sự cần thiết, an toàn, lưu giữ và quyền của cá nhân.
+In some legal regimes, processing sensitive data requires **consent meeting special conditions** or another legally permitted ground. Even with consent, the organization must still consider necessity, security, retention, and individual rights.
 
-Dưới GDPR, khi xử lý dữ liệu thuộc Điều 9, cần xem xét **cơ sở pháp lý theo Điều 6** đồng thời với **một ngoại lệ/điều kiện hợp lệ theo Điều 9(2)**. Ví dụ, “đồng ý rõ ràng” (*explicit consent*) là một trong những điều kiện có thể áp dụng, **không phải điều kiện duy nhất và không tự động đủ cho mọi bối cảnh**. Những điều kiện khác có phạm vi, giới hạn và yêu cầu riêng. Với các chế độ pháp lý khác, phải tra quy định tương ứng, không sao chép nguyên mô hình GDPR.
+Under GDPR, when processing Article 9 data, one must establish **a legal basis under Article 6** alongside **a valid exception/condition under Article 9(2)**. For instance, *explicit consent* is one potentially applicable condition, **not the only condition and not automatically sufficient in all contexts**. Other conditions carry their own scopes, limits, and requirements. Under other legal regimes, consult corresponding statutes rather than copying the GDPR model verbatim.
 
-Hãy kiểm tra:
+Check:
 
-- Cá nhân có hiểu **loại dữ liệu nhạy cảm nào** được dùng và cho mục đích nào không?
-- Căn cứ xử lý có thật sự phù hợp với quan hệ giữa tổ chức và cá nhân không?
-- Có điều kiện bổ sung về thông báo, hồ sơ, xác minh, bên nhận hoặc giới hạn xử lý không?
-- Người dùng có thể từ chối/rút lại lựa chọn khi có quyền làm như vậy không? Hệ thống có thực thi được không?
-- Nếu một mục đích không còn hợp lệ, dữ liệu liên quan có ngừng được sử dụng và được xử lý tiếp theo đúng nghĩa vụ không?
+- Does the individual understand **which sensitive data** is used and for which purpose?
+- Does the processing basis genuinely suit the relationship between organization and individual?
+- Are there extra conditions on notices, documentation, verification, recipients, or processing limits?
+- Can users decline/withdraw choices where they hold that right? Can the system enforce it?
+- If a purpose is no longer valid, does use of the related data stop and proceed per obligations?
 
-**Tránh giả định:** “Dữ liệu do người dùng tự công khai thì ai cũng được khai thác”, “người dùng đã đăng ký nên mặc nhiên đồng ý xử lý mọi dữ liệu nhạy cảm” hoặc “đã mã hóa thì không cần căn cứ pháp lý”.
+**Avoid assumptions:** “If users made data public, anyone can exploit it”, “registered users implicitly consent to all sensitive data processing”, or “encrypted data needs no legal basis”.
 
-## 7. Giảm thu thập ngay từ đầu: Privacy by Design và Privacy by Default
+## 7. Reducing Collection from the Start: Privacy by Design and Privacy by Default
 
-Với dữ liệu nhạy cảm, câu hỏi đầu tiên thường là **có thể đạt mục đích mà không thu thập loại dữ liệu này hay không?**
+With sensitive data, the first question is usually **can the goal be reached without collecting this type of data?**
 
-### 7.1. Các lựa chọn theo mức xâm nhập quyền riêng tư
+### 7.1. Options by privacy intrusiveness
 
-| Nhu cầu nghiệp vụ | Cách thu thập nhiều dữ liệu | Phương án ít dữ liệu hơn cần xem xét |
+| Business Need | High-Collection Approach | Lower-Data Option to Consider |
 | --- | --- | --- |
-| Hỗ trợ người học gặp khó khăn về khả năng tiếp cận | Yêu cầu toàn bộ bệnh án | Hỏi trực tiếp loại hỗ trợ cần thiết, không hỏi chẩn đoán nếu không cần |
-| Xác nhận độ tuổi đủ điều kiện | Lưu ảnh giấy tờ tùy thân vô thời hạn | Xác nhận đạt ngưỡng tuổi hoặc kết quả xác minh tối thiểu nếu phù hợp |
-| Đăng nhập an toàn | Tạo cơ sở dữ liệu trung tâm chứa ảnh khuôn mặt gốc | Xem xét xác thực thiết bị hoặc phương án không lưu mẫu sinh trắc tập trung |
-| Theo dõi hiệu quả một khóa học | Lưu mọi thao tác và phiên học vô thời hạn | Lưu sự kiện cần thiết hoặc chỉ số tổng hợp với thời hạn rõ |
-| Sắp xếp lịch học theo múi giờ | Theo dõi GPS liên tục | Cho chọn múi giờ hoặc địa phương ở mức đủ dùng |
+| Supporting learners with accessibility challenges | Require full medical records | Ask directly for the needed accommodation, skip diagnosis if unneeded |
+| Confirming eligible age | Store photo ID scans indefinitely | Confirm age threshold or minimal verification result where appropriate |
+| Secure login | Build central DB of raw facial photos | Consider device auth or approaches not storing centralized biometric templates |
+| Tracking course effectiveness | Store all actions and study sessions indefinitely | Store essential events or aggregate metrics with clear limits |
+| Scheduling classes by timezone | Track continuous GPS | Let user pick timezone or sufficiently broad locality |
 
-Phương án ít dữ liệu **không luôn luôn khả thi**, nhưng cần được cân nhắc và ghi lý do trước khi chọn phương án xâm nhập hơn. Khi cần dữ liệu nhạy cảm để phục vụ lợi ích hợp lệ của người học, hãy thiết kế để những người không liên quan không thể nhìn thấy và để mục đích không bị mở rộng tùy tiện.
+Lower-data options are **not always feasible**, yet must be weighed and documented before choosing more intrusive paths. When sensitive data is genuinely needed for the learner's legitimate benefit, design so unrelated parties cannot see it and purposes cannot expand arbitrarily.
 
-### 7.2. Mặc định bảo vệ quyền riêng tư
+### 7.2. Privacy by Default
 
-Các mặc định phù hợp có thể gồm:
+Appropriate defaults can include:
 
-- Không bật sẵn chức năng cá nhân hóa có xử lý dữ liệu nhạy cảm khi chưa đáp ứng điều kiện áp dụng.
-- Không yêu cầu nhập thông tin sức khỏe hoặc định danh chi tiết nếu tính năng cốt lõi không cần.
-- Chỉ truy cập dữ liệu khi nhân sự thực hiện đúng nhiệm vụ.
-- Không đưa dữ liệu thật vào môi trường thử nghiệm, demo, log gỡ lỗi hoặc công cụ phân tích không được phê duyệt.
-- Đặt thời hạn sử dụng/xóa cho dữ liệu tạm thời ngay trong kiến trúc.
-- Không chia sẻ dữ liệu với SDK hoặc bên thứ ba nếu chưa kiểm tra luồng, mục đích và nghĩa vụ liên quan.
+- Do not pre-enable personalization features processing sensitive data before applicable conditions are met.
+- Do not require health info or detailed identifiers if core features do not need them.
+- Access data only when staff perform assigned duties.
+- Keep real data out of testing environments, demos, debug logs, or unapproved analytics tools.
+- Set usage/deletion timelines for temporary data right in the architecture.
+- Do not share data with SDKs or third parties without verifying flows, purposes, and obligations.
 
-### 7.3. Bằng chứng thiết kế
+### 7.3. Design evidence
 
-Một quyết định Privacy by Design có giá trị khi lưu được: **mục đích, dữ liệu thật, phương án ít dữ liệu hơn, cơ sở xử lý, các kiểm soát, cách kiểm thử và người phê duyệt**. Một ô “đã tuân thủ privacy” không thay thế bằng chứng kỹ thuật rằng chức năng ngừng thu thập khi người dùng tắt lựa chọn tương ứng.
+A Privacy by Design decision holds value when recording: **purpose, actual data, lower-data alternatives, processing basis, controls, test methods, and approver**. A checkbox saying “privacy compliant” cannot replace technical proof that a feature stops collecting when the user toggles off the corresponding option.
 
-## 8. Kiểm soát kỹ thuật theo nguyên tắc phòng thủ nhiều lớp
+## 8. Technical Controls Following Defense-in-Depth
 
-Bảo vệ dữ liệu nhạy cảm không thể dựa vào một mật khẩu hoặc một cờ phân loại. Các biện pháp nên tương xứng với tác động có thể xảy ra, loại dữ liệu và kiến trúc.
+Protecting sensitive data cannot rely on a single password or classification flag. Measures must be proportionate to potential impact, data type, and architecture.
 
-| Lớp kiểm soát | Câu hỏi kiểm tra | Ví dụ thực thi |
+| Control Layer | Inspection Question | Implementation Example |
 | --- | --- | --- |
-| Phân tách dữ liệu | Có cần đặt dữ liệu nhạy cảm cạnh hồ sơ phổ thông? | Kho/bảng riêng, liên kết qua định danh có kiểm soát |
-| Phân quyền | Ai thật sự cần đọc/ghi/xuất dữ liệu? | Quyền tối thiểu; kiểm tra quyền ở API và tầng dữ liệu |
-| Kiểm soát theo ngữ cảnh | Quyền truy cập có bị giới hạn theo mục đích/case? | Quyền theo nhiệm vụ, có phê duyệt và hết hạn |
-| Mã hóa | Dữ liệu được bảo vệ khi truyền/lưu? | TLS phù hợp, mã hóa lưu trữ và quản trị khóa |
-| Quản lý khóa/bí mật | Ai có thể giải mã và thay đổi khóa? | Kho quản lý khóa, tách quyền, luân chuyển phù hợp |
-| Ghi log | Có phát hiện truy cập bất thường mà không lộ nội dung? | Nhật ký ai, lúc nào, thao tác gì; không log dữ liệu gốc |
-| Bảo vệ ở giao diện | Người không liên quan có nhìn thấy nhầm? | Che trường, phân quyền export, ngăn trả thừa dữ liệu qua API |
-| Sao lưu và khôi phục | Bản sao có cùng mức bảo vệ? | Mã hóa, giới hạn quyền, vòng đời sao lưu và thử khôi phục |
-| Phân tích và ML/AI | Dữ liệu có bị tái sử dụng để suy luận ngoài mục đích? | Hạn chế thuộc tính, đánh giá mô hình, ràng buộc đầu ra và bên nhận |
-| Phát triển/kiểm thử | Có dữ liệu nhạy cảm thật trong log hoặc seed? | Dữ liệu tổng hợp/mô phỏng, che dữ liệu theo quy trình |
+| Data separation | Must sensitive data sit alongside general profiles? | Separate store/table, linked via controlled identifiers |
+| Access control | Who genuinely needs read/write/export access? | Least privilege; enforce permissions at API and data layers |
+| Contextual control | Is access restricted per purpose/case? | Task-scoped permissions with approval and expiration |
+| Encryption | Is data protected in transit/at rest? | Appropriate TLS, storage encryption, and key governance |
+| Key/secret management | Who can decrypt and rotate keys? | Key vault, separation of duties, proper rotation |
+| Logging | Can abnormal access be detected without exposing content? | Log who, when, what action; never log raw sensitive content |
+| UI protection | Could unrelated staff see it accidentally? | Mask fields, restrict export permissions, avoid over-returning data via API |
+| Backup and recovery | Do copies receive the same protection? | Encryption, restricted access, backup lifecycles, restore testing |
+| Analytics and ML/AI | Could data be reused for out-of-purpose inference? | Restrict features, model review, output and recipient constraints |
+| Dev/test | Is real sensitive data in logs or seeds? | Synthetic/mock data, controlled data masking workflows |
 
-**Ví dụ thiết kế truy cập:** Một nhân viên hỗ trợ cần biết “người học cần phụ đề”, nhưng không nhất thiết cần biết chẩn đoán hoặc văn bản hồ sơ y tế. Hệ thống có thể lưu riêng bằng chứng hỗ trợ khi thực sự cần và chỉ hiển thị hướng dẫn hỗ trợ cho người thực hiện.
+**Access design example:** A support agent needs to know “learner needs captions”, not necessarily the diagnosis or medical record text. The system can store supporting evidence separately when genuinely needed and display only the accommodation instruction to the fulfiller.
 
-Một cách suy nghĩ khi xét quyền:
+A way to frame access checks:
 
 ~~~text
-Được phép đọc dữ liệu nhạy cảm khi và chỉ khi:
-  - tài khoản đã được xác thực;
-  - vai trò và nhiệm vụ được phê duyệt cho mục đích cụ thể;
-  - người đó thực sự có quan hệ công việc với hồ sơ;
-  - quyền còn hiệu lực và các điều kiện bổ sung được đáp ứng;
-  - hành động truy cập được kiểm soát và ghi nhận phù hợp.
-Nếu một điều kiện không đạt: từ chối và ghi sự kiện an toàn.
+Permitted to read sensitive data if and only if:
+  - the account is authenticated;
+  - role and duty are approved for the specific purpose;
+  - the person has an active work relationship to the record;
+  - authorization is still valid and additional conditions are met;
+  - the access action is controlled and appropriately logged.
+If any condition fails: deny and log a security event.
 ~~~
 
-Đây là **mô hình nguyên tắc**, không phải đoạn mã có thể dùng ngay cho mọi hệ thống. Cần đánh giá cả quyền ở màn hình quản trị, API, truy vấn trực tiếp, file export và công cụ báo cáo để tránh đường đi tắt vượt kiểm soát.
+This is a **principles model**, not drop-in code for every system. Permissions must be evaluated across admin screens, APIs, direct queries, export files, and reporting tools to prevent control-bypass shortcuts.
 
-## 9. Chia sẻ, chuyển dữ liệu và nhà cung cấp
+## 9. Sharing, Data Transfers, and Vendors
 
-Dữ liệu nhạy cảm có thể rời hệ thống qua nhiều đường: API, webhooks, tệp CSV, email hỗ trợ, hệ thống phân tích, công cụ giám sát, công cụ AI, dịch vụ đám mây và nhà thầu phụ.
+Sensitive data can leave a system via many paths: APIs, webhooks, CSV files, support emails, analytics systems, monitoring tools, AI tools, cloud services, and subcontractors.
 
-Trước khi chia sẻ, trả lời ít nhất tám câu hỏi:
+Before sharing, answer at least eight questions:
 
-1. **Bên nhận là ai**, giữ vai trò và trách nhiệm pháp lý nào?
-2. **Mục đích nào** yêu cầu chia sẻ? Có cần dữ liệu nhạy cảm thật không?
-3. **Trường nào được gửi** và payload có chứa thêm IP, mã thiết bị, token hoặc dữ liệu suy luận không?
-4. **Bên nhận ở đâu**, có truy cập hoặc lưu trữ xuyên biên giới không?
-5. **Bên nhận được dùng dữ liệu cho mục đích riêng** hoặc dùng để huấn luyện mô hình không?
-6. **Nhà thầu phụ** có được phép tiếp cận không, và có cơ chế giám sát không?
-7. **Khi cá nhân thay đổi lựa chọn hoặc yêu cầu xóa**, hệ thống và bên nhận xử lý ra sao?
-8. **Khi xảy ra sự cố**, bên nào phát hiện, thông báo, khắc phục và cung cấp bằng chứng?
+1. **Who is the recipient**, and what legal role and responsibilities do they hold?
+2. **Which purpose** requires sharing? Is real sensitive data required?
+3. **Which fields are sent**, and does the payload include extra IPs, device IDs, tokens, or inferred data?
+4. **Where is the recipient located**, is there cross-border access or storage?
+5. **Can the recipient use data for its own purposes** or model training?
+6. **Are subcontractors** permitted access, and are oversight mechanisms in place?
+7. **When an individual changes preferences or requests deletion**, how do the system and recipient handle it?
+8. **When an incident occurs**, who detects, notifies, remediates, and provides evidence?
 
-Với nhà cung cấp, cần kiểm tra hợp đồng, điều kiện xử lý dữ liệu, chính sách lưu giữ, biện pháp bảo mật, quyền kiểm tra hoặc báo cáo, hỗ trợ thực hiện quyền, xử lý sự cố và quy trình kết thúc dịch vụ. **Tên thương mại của công cụ không phải bằng chứng** về luồng dữ liệu thực tế; hãy kiểm tra cấu hình và dữ liệu gửi đi.
+For vendors, inspect contracts, data processing terms, retention policies, security safeguards, audit or reporting rights, rights-fulfillment support, incident handling, and service termination procedures. **A tool's brand name is not proof** of actual data flows; inspect configurations and outbound data.
 
-Ví dụ: Một hệ thống tự động tóm tắt phiếu hỗ trợ học tập bằng dịch vụ AI. Nếu nội dung chứa thông tin sức khỏe, câu hỏi không chỉ là “AI có giỏi tóm tắt không?”, mà là: **có cần gửi thông tin này không; dữ liệu được chuyển tới ai; có được lưu hoặc dùng lại không; điều kiện pháp lý và thông báo đã đáp ứng chưa; có phương án xử lý nội bộ hoặc loại bỏ thông tin nhận dạng không?**
+Example: A system uses an AI service to auto-summarize learning support tickets. If content includes health info, the question is not just “does AI summarize well?”, but: **must this info be sent; who receives it; is it retained or reused; are legal conditions and notices satisfied; is there an internal or de-identified alternative?**
 
-## 10. Lưu giữ, xóa và kiểm soát bản sao
+## 10. Retention, Deletion, and Copy Control
 
-Dữ liệu nhạy cảm thường có chi phí rủi ro cao nếu tồn tại quá lâu. Vì vậy, hãy xác định thời hạn lưu giữ dựa trên mục đích, yêu cầu pháp lý và nhu cầu kiểm chứng, thay vì mặc định “giữ mãi”.
+Sensitive data often carries high risk costs if retained too long. Set retention limits based on purpose, legal requirements, and audit needs, rather than defaulting to “keep forever”.
 
-### 10.1. Bản đồ lưu giữ cần đầy đủ
+### 10.1. Retention map must be complete
 
 ~~~mermaid
 flowchart LR
-    A[Người cung cấp dữ liệu] --> B[(Kho nghiệp vụ)]
-    B --> C[(Hệ thống hỗ trợ)]
-    B --> D[(Log và phân tích)]
-    B --> E[(Sao lưu)]
-    B --> F[Nhà cung cấp được phép]
-    C --> G[Quy trình lưu giữ và xóa]
+    A[Data subject] --> B[(Operational store)]
+    B --> C[(Support system)]
+    B --> D[(Logs and analytics)]
+    B --> E[(Backups)]
+    B --> F[Authorized vendors]
+    C --> G[Retention and deletion workflow]
     D --> G
     E --> G
     F --> G
     B --> G
 ~~~
 
-Các kho này có thể có thời hạn và cơ chế xóa khác nhau, nhưng tất cả cần xuất hiện trong **bản đồ dữ liệu** và **lịch lưu giữ**. Có thể tồn tại nghĩa vụ lưu giữ bắt buộc hoặc ngoại lệ hợp pháp; phải xác minh trước khi kết luận yêu cầu xóa nào cũng được thực hiện ngay và toàn bộ.
+These stores may have different retention periods and deletion mechanisms, yet all must appear in the **data map** and **retention schedule**. Mandatory retention duties or lawful exceptions may exist; verify before concluding every deletion request is executed immediately and everywhere.
 
-### 10.2. Quy trình xóa có thể kiểm chứng
+### 10.2. Verifiable deletion workflow
 
-- Tìm tất cả bản chính và bản sao chứa thông tin liên quan.
-- Xác định dữ liệu đủ điều kiện xóa, dữ liệu phải tiếp tục giữ theo nghĩa vụ áp dụng, và phần có thể hạn chế xử lý.
-- Tự động xóa hoặc vô danh hóa phù hợp khi hết thời hạn; kiểm tra nguy cơ tái nhận dạng.
-- Cập nhật chỉ mục, bộ nhớ đệm, báo cáo, hàng đợi và bên nhận nếu có.
-- Quản lý chu kỳ bản sao lưu và nguy cơ dữ liệu “sống lại” khi khôi phục.
-- Lưu bằng chứng tối thiểu về yêu cầu, bước xử lý, kết quả và ngoại lệ.
+- Locate all primary records and copies containing relevant information.
+- Distinguish data eligible for deletion, data that must be retained under applicable obligations, and data eligible for processing restriction.
+- Automate deletion or appropriate anonymization upon expiration; verify re-identification risks.
+- Update indexes, caches, reports, queues, and recipients where applicable.
+- Manage backup lifecycles and the risk of data “resurrecting” upon restore.
+- Retain minimal evidence of requests, processing steps, outcomes, and exceptions.
 
-**Ẩn một bản ghi khỏi giao diện không có nghĩa là đã xóa.** Tương tự, thay tên người học thành “anonymous” không chứng minh rằng dữ liệu đã trở nên vô danh nếu định danh còn nối được qua hệ thống khác.
+**Hiding a record from the UI does not mean it is deleted.** Similarly, changing a learner's name to “anonymous” does not prove data is anonymized if identifiers remain joinable through another system.
 
-## 11. Quyền của chủ thể dữ liệu khi thông tin nhạy cảm được xử lý
+## 11. Data Subject Rights When Sensitive Information Is Processed
 
-Người có dữ liệu cần biết **đang xử lý gì, vì mục đích gì, trong những hệ thống nào và họ có lựa chọn nào theo pháp luật áp dụng**. Tùy khuôn khổ, các quyền có thể gồm được thông tin, truy cập, chỉnh sửa, xóa, hạn chế xử lý, phản đối và rút lại sự đồng ý khi phù hợp.
+Individuals need to know **what is processed, for what purpose, in which systems, and what choices they have under applicable law**. Depending on the framework, rights may include being informed, access, rectification, erasure, restriction of processing, objection, and withdrawing consent where applicable.
 
-Với dữ liệu nhạy cảm, việc thực hiện quyền cần có thêm sự cẩn trọng:
+With sensitive data, executing rights requires extra care:
 
-- **Xác minh danh tính tương xứng:** tránh để người khác giả mạo và nhận hồ sơ nhạy cảm; đồng thời không đòi thêm thông tin nhạy cảm không cần thiết để xác minh.
-- **Kênh phản hồi bảo mật:** không gửi bệnh án, bản ghi sinh trắc hoặc hồ sơ riêng tư qua email thông thường nếu chưa đánh giá biện pháp bảo vệ phù hợp.
-- **Giới hạn người xử lý yêu cầu:** nhân viên hỗ trợ phổ thông có thể theo dõi trạng thái nhưng không nhất thiết thấy nội dung nhạy cảm.
-- **Tìm dữ liệu suy luận:** yêu cầu truy cập hoặc xóa có thể liên quan cả nhãn do mô hình tạo và các bản sao liên quan.
-- **Đối chiếu ngoại lệ, thời hạn và phạm vi:** không hứa mọi yêu cầu luôn được đáp ứng theo cùng cách hoặc cùng thời gian.
-- **Ghi bằng chứng tối thiểu:** ngày tiếp nhận, loại yêu cầu, người thực hiện, hệ thống xử lý, quyết định và phản hồi; tránh tạo một kho hỗ trợ chứa lại toàn bộ dữ liệu nhạy cảm.
+- **Proportionate identity verification:** prevent impostors from obtaining sensitive files; simultaneously avoid demanding unneeded extra sensitive documents to verify.
+- **Secure response channels:** do not send medical records, biometric records, or private files over ordinary email without assessing appropriate protections.
+- **Limit request handlers:** general support agents may track ticket status without necessarily seeing sensitive contents.
+- **Locate inferred data:** access or erasure requests may extend to model-generated labels and related copies.
+- **Verify exceptions, timelines, and scope:** do not promise all requests are fulfilled identically or on the same schedule.
+- **Record minimal evidence:** intake date, request type, handler, processed systems, decision, and response; avoid turning the support workflow into another warehouse holding full sensitive data.
 
-Một tình huống thực tế: người học từng gửi thông tin về nhu cầu hỗ trợ học tập và sau đó yêu cầu xóa. Bộ phận hỗ trợ cần biết **nơi nào đang lưu phiếu hỗ trợ, ai tiếp cận, những tài liệu đã chuyển cho bên thứ ba, khả năng xóa và nghĩa vụ lưu giữ**. Chỉ xóa thông báo trong hộp thư hỗ trợ không đủ chứng minh yêu cầu đã được xử lý.
+A practical scenario: a learner once submitted health-related accommodation info and later requests deletion. Support must know **where tickets are stored, who accesses them, which files went to third parties, deletion capabilities, and retention obligations**. Deleting a notification in a support inbox alone is insufficient proof of handling the request.
 
-## 12. Đánh giá tác động quyền riêng tư (PIA/DPIA)
+## 12. Privacy Impact Assessments (PIA/DPIA)
 
-**Privacy Impact Assessment (PIA)** là cách có cấu trúc để đánh giá một hoạt động xử lý ảnh hưởng thế nào đến cá nhân và cần giảm thiểu rủi ro ra sao. **Data Protection Impact Assessment (DPIA)** là thuật ngữ có yêu cầu pháp lý cụ thể ở một số khuôn khổ, ví dụ GDPR đối với một số hoạt động có rủi ro cao. Không phải mọi hoạt động có dữ liệu nhạy cảm đều tự động tuân theo cùng một mẫu hoặc ngưỡng DPIA ở mọi nơi.
+A **Privacy Impact Assessment (PIA)** is a structured way to assess how a processing activity affects individuals and how to mitigate risks. A **Data Protection Impact Assessment (DPIA)** is a term with specific legal requirements in some frameworks, such as GDPR for certain high-risk activities. Not every activity involving sensitive data automatically follows the same DPIA template or threshold everywhere.
 
-Những tín hiệu cần sàng lọc sớm gồm:
+Early screening signals include:
 
-- Xử lý dữ liệu sức khỏe, sinh trắc hoặc dữ liệu khác có tính nhạy cảm cao.
-- Dữ liệu liên quan đến trẻ em hoặc những người dễ bị tổn thương.
-- Quy mô lớn, kéo dài hoặc theo dõi có hệ thống.
-- Kết hợp nhiều nguồn tạo suy luận về đặc điểm nhạy cảm.
-- Phân loại, chấm điểm hoặc ra quyết định tự động ảnh hưởng đáng kể đến cá nhân.
-- Chia sẻ qua nhiều bên, chuyển dữ liệu xuyên biên giới hoặc triển khai công nghệ mới làm thay đổi khả năng theo dõi/nhận dạng.
+- Processing health, biometric, or other highly sensitive data.
+- Data relating to children or vulnerable individuals.
+- Large-scale, prolonged, or systematic monitoring.
+- Combining multiple sources to infer sensitive characteristics.
+- Profiling, scoring, or automated decision-making significantly affecting individuals.
+- Multi-party sharing, cross-border transfers, or deploying new tech altering tracking/identification capabilities.
 
-Các bước đánh giá:
+Assessment steps:
 
-1. **Mô tả xử lý:** mục đích, loại dữ liệu, đối tượng, vai trò, luồng, thời hạn, hệ thống và nhà cung cấp.
-2. **Xem tính cần thiết và tương xứng:** có cách đạt mục tiêu với ít dữ liệu hơn hoặc mức nhận dạng thấp hơn không?
-3. **Xác định tổn hại tiềm năng:** phân biệt đối xử, lộ bệnh án, gian lận, theo dõi, hạn chế quyền hoặc rủi ro thể chất.
-4. **Phân tích khả năng và mức độ ảnh hưởng:** xét cả quy mô, năng lực bên nhận, khả năng kết hợp và tính khó đảo ngược.
-5. **Đề xuất kiểm soát:** kỹ thuật, quy trình, pháp lý, hợp đồng, lựa chọn và phương án thay thế.
-6. **Ghi rủi ro còn lại và quyết định:** ai chấp thuận, điều kiện phát hành, lịch xem xét lại, nghĩa vụ tham vấn nếu có theo luật.
+1. **Describe processing:** purpose, data types, subjects, roles, flows, retention, systems, and vendors.
+2. **Examine necessity and proportionality:** can the goal be met with less data or lower identifiability?
+3. **Identify potential harms:** discrimination, medical leaks, fraud, surveillance, restriction of rights, or physical risks.
+4. **Analyze likelihood and severity:** consider scale, recipient capabilities, combinability, and irreversibility.
+5. **Propose controls:** technical, procedural, legal, contractual, choices, and alternatives.
+6. **Document residual risks and decisions:** who approves, release conditions, review schedule, consultation duties if required by law.
 
-### Minh họa sổ rủi ro
+### Risk register illustration
 
-| Sự kiện | Tổn hại có thể xảy ra | Hành động giảm thiểu |
+| Event | Potential Harm | Mitigation Action |
 | --- | --- | --- |
-| Ảnh khuôn mặt và mẫu sinh trắc bị truy cập trái phép | Khó thu hồi đặc trưng sinh học, nguy cơ mạo danh hoặc theo dõi | Xem lại nhu cầu sinh trắc; tránh lưu tập trung nếu có thể; giới hạn và giám sát truy cập |
-| Hệ thống suy luận tình trạng tâm lý từ hành vi học tập | Gắn nhãn sai, kỳ thị và ảnh hưởng cơ hội học | Không suy luận nếu không cần; giới hạn mục đích và kiểm tra tác động |
-| Hồ sơ hỗ trợ học tập được xuất qua CSV | Dữ liệu sức khỏe hoặc nhu cầu riêng tư lan rộng | Giới hạn quyền export, làm sạch cột, quản lý thời hạn và kênh chuyển |
-| Nhà cung cấp dùng dữ liệu cho mục đích không được phê duyệt | Mất kiểm soát hoặc tái sử dụng thông tin nhạy cảm | Giới hạn hợp đồng, xác minh cấu hình và giám sát bên nhận |
+| Unauthorized access to facial photos and biometric templates | Hard to revoke biological traits, impersonation or tracking risks | Re-evaluate biometric need; avoid central storage if possible; restrict and monitor access |
+| System infers mental health state from learning behavior | Mislabeling, stigma, and harmed learning opportunities | Do not infer if unnecessary; limit purpose and test impacts |
+| Learning accommodation files exported via CSV | Health info or private needs proliferate | Restrict export rights, sanitize columns, govern retention and transfer channels |
+| Vendor uses data for unapproved purposes | Loss of control or reuse of sensitive info | Contractual limits, configuration verification, and recipient oversight |
 
-Đừng chỉ dán nhãn “rủi ro thấp/trung bình/cao”. Một đánh giá tốt nêu **đối tượng bị ảnh hưởng, cách tổn hại có thể diễn ra, bằng chứng về kiểm soát và quyết định xử lý**. Nếu rủi ro còn lại không thể được xử lý hoặc chấp nhận hợp lệ theo quy trình áp dụng, phải đưa ra quyết định ở cấp có thẩm quyền trước khi triển khai.
+Do not merely paste “low/medium/high risk” labels. A strong assessment states **who is affected, how harm could materialize, control evidence, and processing decisions**. If residual risk cannot be mitigated or validly accepted under applicable governance, escalate to authorized leadership prior to deployment.
 
-## 13. Các tình huống điển hình trong nền tảng học tập
+## 13. Typical Scenarios in a Learning Platform
 
-### Tình huống A: Ghi nhận yêu cầu hỗ trợ học tập
+### Scenario A: Recording learning accommodation requests
 
-Người học đề nghị cung cấp phụ đề hoặc thêm thời gian làm bài vì lý do sức khỏe. Nhân viên gợi ý tải lên toàn bộ hồ sơ bệnh án để tiện xác minh.
+A learner requests captions or extra exam time for health reasons. Staff suggest uploading full medical records for convenient verification.
 
-**Vấn đề:** hồ sơ có thể chứa nhiều thông tin sức khỏe không cần thiết; nếu đưa vào hệ thống hỗ trợ chung, dữ liệu có thể tiếp cận được bởi nhiều nhân viên.
+**Issue:** records may contain extensive unnecessary health info; if placed into a shared support system, data becomes accessible to many staff.
 
-**Cách xử lý theo Privacy by Design:**
+**Privacy by Design handling:**
 
-1. Xác định chính xác **thông tin cần để quyết định hình thức hỗ trợ**; xem có thể tiếp nhận yêu cầu hỗ trợ mà không cần chẩn đoán không.
-2. Nếu bằng chứng nhạy cảm thực sự cần thiết, xác định căn cứ/điều kiện xử lý và thông báo rõ ai xem, vì sao, giữ bao lâu.
-3. Đặt quyền hạn chế, dùng kênh tiếp nhận phù hợp, tránh đưa nội dung y tế vào ghi chú phổ thông.
-4. Thiết kế lịch xóa hoặc rà soát khi mục đích hỗ trợ đã kết thúc, có xét ngoại lệ pháp lý.
-5. Kiểm tra khả năng trả lời yêu cầu truy cập, chỉnh sửa hoặc xóa.
+1. Pinpoint **the exact info needed to decide the accommodation**; check if accommodations can be granted without a diagnosis.
+2. If sensitive proof is genuinely required, establish legal basis/conditions and clearly notify who sees it, why, and for how long.
+3. Enforce restricted permissions, use dedicated intake channels, keep medical text out of general notes.
+4. Design deletion or review schedules once the accommodation purpose ends, factoring legal exceptions.
+5. Verify ability to respond to access, correction, or deletion requests.
 
-### Tình huống B: Xác thực bằng khuôn mặt
+### Scenario B: Facial authentication
 
-Nhóm kỹ thuật muốn dùng khuôn mặt để đăng nhập. Giải pháp dự kiến lưu ảnh gốc và mẫu nhận dạng của tất cả người học trên máy chủ trung tâm.
+The engineering team wants to use faces for login. The planned design stores raw photos and recognition templates for all learners on a central server.
 
-**Vấn đề:** dữ liệu khuôn mặt được dùng để nhận dạng duy nhất có thể thuộc chế độ xử lý dữ liệu sinh trắc đặc biệt. Việc lộ mẫu có tác động khó đảo ngược; giải pháp cũng có thể gây bất tiện hoặc loại trừ một số người học.
+**Issue:** facial data processed for unique identification may fall under special biometric processing regimes. Template leaks carry hard-to-reverse impacts; the solution may also inconvenience or exclude some learners.
 
-**Cần hỏi:**
+**Questions to ask:**
 
-- Có phương án đăng nhập đủ an toàn mà không lập kho sinh trắc tập trung không?
-- Mẫu được tạo và xử lý ở đâu? Bên thứ ba có truy cập hoặc lưu bản sao không?
-- Mục đích có giới hạn ở xác thực hay còn dùng để điểm danh, phân tích cảm xúc hoặc theo dõi?
-- Có phương án thay thế cho người không muốn hoặc không thể dùng sinh trắc không?
-- Các điều kiện pháp lý, đánh giá tác động, vòng đời dữ liệu và cơ chế xóa đã được xác định chưa?
+- Are there sufficiently secure login options without building a central biometric store?
+- Where are templates generated and processed? Do third parties access or store copies?
+- Is purpose strictly limited to authentication, or also used for attendance, emotion analysis, or tracking?
+- Are there alternatives for users unwilling or unable to use biometrics?
+- Have legal conditions, impact assessments, data lifecycles, and deletion mechanisms been established?
 
-### Tình huống C: Gợi ý nội dung từ lịch sử học tập
+### Scenario C: Content recommendations from learning history
 
-Hệ thống ghi lại các bài người học xem. Nhóm phân tích dự kiến dùng mô hình để suy luận “người học có khả năng bị trầm cảm” từ việc xem nội dung về sức khỏe tâm thần.
+The system logs lessons learners view. Analytics plans to run a model inferring “learner likely has depression” from viewing mental health content.
 
-**Vấn đề:** đây có thể là suy luận về thông tin sức khỏe, có khả năng sai và gây tổn hại nếu dùng để phân loại người học.
+**Issue:** this can be an inference of health information, potentially inaccurate and harmful if used to classify learners.
 
-**Cách tiếp cận:** xem có thể đề xuất bài tiếp theo từ **chủ đề người học chủ động chọn** mà không suy đoán bệnh lý hay không; nếu không thực sự cần, **không tạo nhãn nhạy cảm**. Nếu một hoạt động suy luận nhạy cảm vẫn được xem xét, phải đánh giá mục đích, điều kiện xử lý, tính chính xác, nguy cơ tác động, minh bạch, quyền của cá nhân và sự cần thiết của DPIA/PIA.
+**Approach:** check if next lessons can be suggested from **topics learners proactively select** without inferring medical conditions; if not genuinely needed, **do not generate sensitive labels**. If a sensitive inference activity is still considered, evaluate purpose, processing conditions, accuracy, impact risks, transparency, individual rights, and DPIA/PIA necessity.
 
-### Tình huống D: Người học là trẻ em
+### Scenario D: Learners are minors
 
-Một khóa học phục vụ người chưa thành niên, sử dụng tên, email, hình ảnh, vị trí và lịch sử tương tác.
+A course serves minors, using names, emails, photos, locations, and interaction histories.
 
-**Vấn đề:** thông tin trẻ em cần được bảo vệ theo các quy định và bảo đảm bổ sung có thể áp dụng. **Dữ liệu của trẻ em không mặc nhiên thuộc mọi danh mục “special categories”** nhưng đối tượng dễ bị tổn thương có thể làm tăng mức rủi ro.
+**Issue:** children's information requires protection under applicable regulations and additional safeguards. **Children's data is not inherently every type of “special categories”**, yet vulnerable subjects raise risk levels.
 
-**Cách tiếp cận:** xác định độ tuổi, quyền và cơ chế tham gia của người đại diện khi pháp luật yêu cầu; dùng giao diện phù hợp lứa tuổi; giảm trường thông tin, tránh theo dõi chi tiết không cần thiết; hạn chế hồ sơ hóa và chia sẻ; đặt thời hạn lưu phù hợp.
+**Approach:** verify age, rights, and guardian involvement mechanisms where required by law; use age-appropriate interfaces; minimize fields, avoid unnecessary detailed tracking; restrict profiling and sharing; set appropriate retention limits.
 
-### Tình huống E: Báo cáo tổng hợp dễ suy ngược
+### Scenario E: Easily reversible aggregate reports
 
-Một dashboard công bố tỷ lệ người học cần hỗ trợ sức khỏe theo từng lớp. Có lớp chỉ ba người và một người duy nhất có nhu cầu hỗ trợ.
+A dashboard publishes the rate of learners needing health accommodations per class. One class has only three learners and a single learner needs accommodations.
 
-**Vấn đề:** báo cáo không có tên vẫn có thể giúp người khác suy ra danh tính và thông tin nhạy cảm.
+**Issue:** a nameless report can still let others deduce identity and sensitive info.
 
-**Cách tiếp cận:** xem xét ngưỡng nhóm tối thiểu, gộp nhóm, giảm chi tiết hoặc không công bố phân đoạn quá nhỏ; kiểm tra kết hợp với dữ liệu công khai khác. Không tuyên bố dữ liệu đã “vô danh” chỉ vì dashboard không có cột tên.
+**Approach:** apply minimum group thresholds, merge groups, reduce granularity, or suppress overly small segments; check combination with other public data. Never claim data is “anonymous” just because the dashboard lacks a name column.
 
-## 14. Xử lý sự cố liên quan đến dữ liệu nhạy cảm
+## 14. Handling Incidents Involving Sensitive Data
 
-Cùng một lỗi kỹ thuật có thể gây hậu quả khác nhau tùy loại dữ liệu bị ảnh hưởng. Lộ danh sách email của người học khác với lộ dữ liệu về sức khỏe hoặc mẫu sinh trắc gắn với định danh.
+The same technical bug can cause vastly different consequences depending on the data affected. Exposing a list of learner emails differs from exposing health data or biometric templates linked to identities.
 
-Một quy trình ứng phó cần bảo đảm:
+An incident response workflow must ensure:
 
-1. **Ngăn chặn và bảo toàn bằng chứng:** chặn truy cập/chia sẻ sai, cô lập hệ thống nếu cần, tránh phát tán thêm dữ liệu trong quá trình điều tra.
-2. **Xác định nội dung và đối tượng bị ảnh hưởng:** không chỉ đếm số bản ghi; xem loại dữ liệu, khả năng kết hợp, mức chi tiết và người tiếp nhận.
-3. **Đánh giá hậu quả đối với cá nhân:** nguy cơ kỳ thị, gian lận, mạo danh, xâm hại, bị theo dõi hoặc mất cơ hội.
-4. **Quyết định nghĩa vụ thông báo:** đối chiếu thời hạn, ngưỡng và hình thức theo pháp luật áp dụng và hợp đồng liên quan; không mặc định một mốc thời gian duy nhất cho mọi nơi.
-5. **Hỗ trợ cá nhân:** hướng dẫn biện pháp bảo vệ thực tế khi cần, cung cấp thông tin chính xác và kênh hỗ trợ phù hợp.
-6. **Khắc phục nguyên nhân:** sửa phân quyền, xóa luồng dữ liệu không cần, giảm dữ liệu trong log, rà soát nhà cung cấp và kiểm tra lại.
-7. **Lưu hồ sơ tối thiểu:** quyết định, dòng thời gian, chứng cứ, biện pháp và người phê duyệt.
+1. **Containment and evidence preservation:** block unauthorized access/sharing, isolate systems if needed, avoid further exposing data during investigation.
+2. **Determine affected content and subjects:** do not merely count records; inspect data types, combinability, granularity, and recipients.
+3. **Assess individual impact:** risks of stigma, fraud, impersonation, harm, surveillance, or lost opportunities.
+4. **Determine notification obligations:** check timelines, thresholds, and formats against applicable laws and relevant contracts; do not assume one uniform timeline everywhere.
+5. **Support individuals:** guide practical protective steps when needed, provide accurate info and appropriate support channels.
+6. **Remediate root causes:** fix permissions, remove unnecessary data flows, strip sensitive data from logs, review vendors, and re-verify.
+7. **Minimal documentation:** decisions, timelines, evidence, actions, and approvers.
 
-Trong báo cáo sự cố, tránh đính kèm tràn lan chính dữ liệu nhạy cảm để chứng minh sự cố. Có thể dùng mã hồ sơ, số liệu tổng hợp, bản đã che dữ liệu và kho chứng cứ được giới hạn quyền.
+In incident reports, avoid broadly attaching raw sensitive data as proof of the breach. Use case IDs, aggregate figures, masked extracts, and access-restricted evidence stores.
 
-## 15. Các hiểu lầm cần tránh
+## 15. Misconceptions to Avoid
 
-| Nhận định sai | Điều cần nhớ |
+| Misconception | Key Correction |
 | --- | --- |
-| “Nhạy cảm và đặc biệt là hai từ đồng nghĩa ở mọi nơi.” | Thuật ngữ và danh mục phụ thuộc luật; phải ánh xạ theo khuôn khổ áp dụng. |
-| “Số căn cước hoặc tài chính luôn thuộc Điều 9 GDPR.” | Có thể có rủi ro và nghĩa vụ riêng, nhưng không tự động là special categories Điều 9. |
-| “Dữ liệu án tích nằm trong Điều 9 GDPR.” | GDPR quản lý dữ liệu về kết án và hành vi phạm tội tại Điều 10. |
-| “Ảnh chân dung luôn là dữ liệu sinh trắc đặc biệt.” | Cần xét cách xử lý; theo GDPR, dữ liệu sinh trắc nhằm nhận dạng duy nhất có tiêu chí riêng. |
-| “Bỏ họ tên là dữ liệu vô danh.” | Còn phải đánh giá khả năng nhận dạng gián tiếp và liên kết. |
-| “Không hỏi sức khỏe thì hệ thống không thể có dữ liệu sức khỏe.” | Mô hình hoặc phép kết hợp có thể tạo thông tin suy luận về sức khỏe. |
-| “Người dùng đồng ý thì có thể lưu mãi hoặc chia sẻ cho bất kỳ ai.” | Đồng ý, nếu hợp lệ, không xóa bỏ nguyên tắc mục đích, giảm thiểu và lưu giữ phù hợp. |
-| “Thông tin trẻ em tự động là mọi loại dữ liệu đặc biệt.” | Trẻ em cần bảo vệ cao hơn theo nhiều quy định; phân loại pháp lý vẫn phải dựa trên định nghĩa cụ thể. |
-| “Mã hóa là đủ để xử lý dữ liệu nhạy cảm.” | Mã hóa là một lớp bảo vệ, không thay căn cứ pháp lý, kiểm soát mục đích và quyền cá nhân. |
-| “Quyền truy cập đã khóa ở UI nên xuất CSV an toàn.” | API, báo cáo, log, backup và công cụ quản trị cũng cần kiểm soát. |
+| “Sensitive and special are synonyms everywhere.” | Terminology and catalogs depend on law; map to applicable frameworks. |
+| “National IDs or financial info always belong to GDPR Article 9.” | They carry distinct risks and obligations, but are not automatically Article 9 special categories. |
+| “Criminal conviction data sits in GDPR Article 9.” | GDPR governs conviction and offence data separately under Article 10. |
+| “Portrait photos are always special biometric data.” | Depends on how processed; under GDPR, biometric data for unique identification has specific criteria. |
+| “Removing names makes data anonymous.” | Must still evaluate indirect identifiability and linkage. |
+| “Not asking about health means the system holds no health data.” | Models or combinations can produce inferred health information. |
+| “With user consent, we can store forever or share with anyone.” | Consent, even if valid, does not erase purpose, minimization, and proper retention principles. |
+| “Children's info is automatically every special category.” | Children require heightened protection under many rules; legal classification still follows specific definitions. |
+| “Encryption is enough to process sensitive data.” | Encryption is one security layer; it does not replace legal basis, purpose controls, and individual rights. |
+| “Access is locked in the UI so CSV exports are safe.” | APIs, reports, logs, backups, and admin tools also need controls. |
 
-## 16. Checklist kiểm tra trước khi triển khai
+## 16. Pre-Deployment Verification Checklist
 
-Sử dụng checklist này cho một tính năng có khả năng xử lý dữ liệu nhạy cảm hoặc dữ liệu rủi ro cao. Trả lời **“chưa rõ”** cũng là kết quả hữu ích, vì cho thấy vấn đề cần được giải quyết trước khi phát hành.
+Use this checklist for features potentially processing sensitive or high-risk data. Answering **“unclear”** is also a useful outcome, signaling an issue to resolve prior to release.
 
-- [ ] Đã xác định **mục đích cụ thể** của từng trường dữ liệu và từng suy luận sẽ được tạo ra.
-- [ ] Đã chứng minh **cần thiết và tương xứng**; đã xem xét cách đạt mục tiêu với ít dữ liệu hơn.
-- [ ] Đã xác định dữ liệu có liên quan cá nhân trực tiếp hoặc gián tiếp, kể cả bản sao và dữ liệu suy luận.
-- [ ] Đã đối chiếu **danh mục pháp lý và nghĩa vụ bổ sung** tại các nơi quy định áp dụng.
-- [ ] Đã đánh giá cơ sở pháp lý, điều kiện xử lý riêng và tính hợp lệ của lựa chọn/đồng ý khi cần.
-- [ ] Đã cung cấp **thông báo minh bạch**, nhất quán với hành vi thực tế của sản phẩm.
-- [ ] Đã có **phân quyền tối thiểu**, phương án kiểm soát truy cập và bảo vệ khi truyền/lưu.
-- [ ] Đã kiểm tra **log, công cụ phân tích, môi trường thử nghiệm, API và quyền xuất dữ liệu**.
-- [ ] Đã lập danh sách nhà cung cấp, dữ liệu họ tiếp nhận, vị trí xử lý, mục đích và trách nhiệm.
-- [ ] Đã thiết kế cách xử lý **yêu cầu của chủ thể dữ liệu** cho dữ liệu gốc, bản sao và suy luận.
-- [ ] Đã xác định lịch **lưu giữ, xóa và xử lý bản sao lưu** với người chịu trách nhiệm.
-- [ ] Đã sàng lọc nhu cầu **PIA/DPIA**, xử lý rủi ro và lưu quyết định trước phát hành.
-- [ ] Đã kiểm tra kịch bản sự cố và nghĩa vụ thông báo liên quan đến loại dữ liệu này.
-- [ ] Đã đặt sự kiện cần **đánh giá lại**: đổi mục đích, thêm trường, đổi mô hình, SDK hoặc bên nhận.
+- [ ] Defined **specific purposes** for each data field and each inference to be generated.
+- [ ] Justified **necessity and proportionality**; explored ways to achieve goals with less data.
+- [ ] Identified data relating directly or indirectly to individuals, including copies and inferred data.
+- [ ] Cross-checked **statutory categories and additional obligations** in applicable jurisdictions.
+- [ ] Evaluated legal basis, special processing conditions, and validity of choices/consent where needed.
+- [ ] Provided **transparent notices**, consistent with actual product behavior.
+- [ ] Implemented **least-privilege access**, access control plans, and protections in transit/at rest.
+- [ ] Audited **logs, analytics tools, test environments, APIs, and export permissions**.
+- [ ] Listed vendors, data received, processing locations, purposes, and responsibilities.
+- [ ] Designed workflows for **data subject requests** covering raw data, copies, and inferences.
+- [ ] Defined **retention, deletion, and backup-handling schedules** with accountable owners.
+- [ ] Screened for **PIA/DPIA** needs, mitigated risks, and documented pre-release decisions.
+- [ ] Reviewed incident scenarios and notification duties for this data category.
+- [ ] Set triggers requiring **re-assessment**: purpose changes, new fields, model changes, SDKs, or recipients.
 
-## 17. Câu hỏi luyện tập
+## 17. Practice Questions
 
-**Câu 1 — Phân loại.** Dữ liệu nào dưới đây tự động là “special categories” theo Điều 9 GDPR khi đáp ứng các điều kiện nêu trong luật: (a) lịch sử GPS, (b) quan điểm chính trị, (c) số tài khoản ngân hàng, (d) dữ liệu sinh trắc xử lý để nhận dạng duy nhất?
+**Q1 — Classification.** Which of the following automatically qualify as “special categories” under GDPR Article 9 when statutory conditions are met: (a) GPS history, (b) political opinions, (c) bank account numbers, (d) biometric data processed for unique identification?
 
-**Gợi ý đáp án:** (b) và (d). (a) và (c) có thể có rủi ro cao, nghĩa vụ pháp lý khác hoặc được phân loại khác tại một khuôn khổ khác nhưng không tự động thuộc danh mục Điều 9.
+**Suggested answer:** (b) and (d). (a) and (c) may carry high risk, other legal obligations, or different classifications under another framework, yet do not automatically belong to Article 9.
 
-**Câu 2 — Suy luận.** Một hệ thống không lưu bệnh án nhưng gắn nhãn “có nguy cơ mắc bệnh X” từ tương tác của người học. Có cần đánh giá về dữ liệu sức khỏe và rủi ro đặc biệt không?
+**Q2 — Inference.** A system stores no medical records yet assigns a label “at risk for condition X” from learner interactions. Does it require evaluation for health data and special risk?
 
-**Gợi ý đáp án:** Có. Nội dung suy luận, khả năng liên kết cá nhân, tác động và mục đích dùng nhãn đều phải được đánh giá. Việc nhãn chỉ là dự đoán không làm nó vô hại.
+**Suggested answer:** Yes. Inferred content, personal linkability, impact, and label usage purpose must all be evaluated. A label being only a prediction does not make it harmless.
 
-**Câu 3 — Tối thiểu hóa.** Để cấp phụ đề cho một người học, có cần mặc định yêu cầu tải lên toàn bộ hồ sơ y tế không?
+**Q3 — Minimization.** To provide captions to a learner, is requiring full medical record uploads by default necessary?
 
-**Gợi ý đáp án:** Không. Trước hết xem có thể cấp hỗ trợ dựa trên lựa chọn/nhu cầu chức năng mà không thu chẩn đoán; nếu phải xác minh, chỉ thu bằng chứng cần thiết theo điều kiện áp dụng.
+**Suggested answer:** No. First see if support can be granted based on functional selection/need without collecting diagnoses; if verification is required, collect only necessary proof under applicable conditions.
 
-**Câu 4 — Sinh trắc.** Vì sao lưu ảnh chân dung làm avatar và trích đặc trưng khuôn mặt để xác thực có thể có cách phân loại khác nhau?
+**Q4 — Biometrics.** Why might storing a portrait photo as an avatar and extracting facial features for authentication be classified differently?
 
-**Gợi ý đáp án:** Mục đích và phương thức xử lý khác nhau. Trong GDPR, dữ liệu sinh trắc được xử lý cho việc nhận dạng duy nhất thuộc trường hợp được chỉ rõ trong danh mục đặc biệt; ảnh avatar thông thường không tự động thỏa điều kiện đó, dù vẫn là dữ liệu cá nhân.
+**Suggested answer:** Purpose and processing methods differ. Under GDPR, biometric data processed for unique identification falls specifically within special categories; ordinary avatar photos do not automatically meet that criterion, though they remain personal data.
 
-**Câu 5 — Quyền riêng tư.** Một báo cáo đã bỏ tên nhưng nhóm hiển thị chỉ có hai người. Có thể tuyên bố “đã ẩn danh hoàn toàn” không?
+**Q5 — Privacy.** A report removes names yet a displayed group has only two people. Can it be declared “completely anonymized”?
 
-**Gợi ý đáp án:** Chưa. Cần đánh giá nguy cơ suy ngược hoặc kết hợp với dữ liệu khác để xác định cá nhân, cũng như tác động từ thông tin được tiết lộ.
+**Suggested answer:** Not yet. Risks of reverse inference or combining with other data to identify individuals must be evaluated, alongside impacts from disclosed info.
 
-**Câu 6 — Vòng đời.** Hệ thống đã xóa hồ sơ sức khỏe ở CSDL chính nhưng còn dữ liệu trong kho báo cáo và bản xuất ở nhà cung cấp. Điều gì cần sửa?
+**Q6 — Lifecycle.** A system deleted a health record in the primary DB, yet data persists in a reporting warehouse and vendor exports. What needs fixing?
 
-**Gợi ý đáp án:** Cập nhật data inventory, phạm vi và cơ chế thực thi xóa; xác minh nghĩa vụ/ngoại lệ; thực hiện đối với các bản sao và bên nhận liên quan; lưu bằng chứng hoàn tất.
+**Suggested answer:** Update data inventory, scope, and deletion execution mechanisms; verify obligations/exceptions; execute across related copies and recipients; retain completion evidence.
 
-## 18. Bài tập tình huống tổng hợp
+## 18. Comprehensive Case Study Exercise
 
-**Đề bài:** Một nền tảng học trực tuyến đề xuất tính năng “Hỗ trợ học tập thích ứng”. Người học có thể khai báo tình trạng sức khỏe, tải giấy xác nhận hỗ trợ, bật xác thực khuôn mặt và nhận gợi ý bài học dựa trên lịch sử tương tác. Sản phẩm dùng một SDK phân tích sự kiện của bên thứ ba.
+**Prompt:** An online learning platform proposes an “Adaptive Learning Support” feature. Learners can declare health conditions, upload accommodation certificates, enable facial authentication, and receive lesson recommendations based on interaction history. The product uses a third-party event analytics SDK.
 
-Hãy lập phương án privacy gồm:
+Draft a privacy plan including:
 
-1. Danh mục dữ liệu **người dùng khai báo, dữ liệu hệ thống tự ghi và dữ liệu hệ thống có thể suy luận**.
-2. Phân loại nhóm thuộc **dữ liệu cá nhân**, nhóm có khả năng **nhạy cảm/đặc biệt theo luật**, và nhóm **rủi ro cao do ngữ cảnh**. Ghi rõ luật nào cần đối chiếu.
-3. Mục đích cụ thể, căn cứ và điều kiện xử lý dự kiến cho từng nhóm.
-4. Ít nhất **ba giải pháp giảm thu thập** mà vẫn giữ được lợi ích cho người học.
-5. Sơ đồ bên nhận, nguyên tắc phân quyền, thời hạn lưu, cơ chế xóa và thực hiện quyền.
-6. Hai nguy cơ tổn hại đáng kể đối với người học cùng phương án xử lý trong PIA/DPIA.
-7. Các bằng chứng phải có trước khi chấp thuận phát hành.
+1. An inventory of **user-provided data, auto-recorded system data, and system-inferred data**.
+2. Classification into **personal data**, **potentially statutory sensitive/special categories**, and **contextually high-risk data**. State which laws require checking.
+3. Specific purposes, legal bases, and expected processing conditions for each group.
+4. At least **three collection-minimization solutions** preserving learner benefits.
+5. Diagram of recipients, access control principles, retention limits, deletion mechanisms, and rights fulfillment.
+6. Two significant harm risks to learners plus mitigations within a PIA/DPIA.
+7. Mandatory evidence prior to release approval.
 
-**Tiêu chí đánh giá:** Câu trả lời đạt yêu cầu khi có **quyết định cụ thể cho từng luồng dữ liệu**, giải thích được lý do cần hay không cần thu thập, tránh mặc định dữ liệu nhạy cảm được phép sử dụng cho mọi mục đích và cho thấy hệ thống có thể thực thi đúng điều đã thông báo.
+**Evaluation criteria:** A satisfactory response provides **concrete decisions per data flow**, justifies why collection is or isn't needed, avoids assuming sensitive data can be used for all purposes, and demonstrates the system enforces what is stated in notices.
 
-## 19. Ghi nhớ
+## 19. Key Takeaways
 
-**Dữ liệu nhạy cảm** chỉ ra thông tin cần đặc biệt thận trọng; **dữ liệu đặc biệt** có thể là một danh mục pháp lý được định nghĩa chặt chẽ, tùy khuôn khổ; **rủi ro cao** còn có thể phát sinh từ cách sử dụng hoặc kết hợp bất kỳ dữ liệu cá nhân nào. Để bảo vệ quyền riêng tư, tổ chức cần phân loại theo đúng pháp luật và bối cảnh, thu thập ít nhất có thể, chọn cơ sở xử lý hợp lệ, minh bạch với cá nhân, kiểm soát truy cập và chia sẻ, có lịch lưu giữ/xóa và đánh giá tác động trước khi tạo ra hậu quả khó đảo ngược.
+**Sensitive data** flags information requiring heightened caution; **special categories** can be a strictly defined legal catalog depending on the framework; **high risk** can also stem from how any personal data is used or combined. To protect privacy, organizations must classify accurately by law and context, collect as little as possible, choose valid processing bases, be transparent with individuals, govern access and sharing, enforce retention/deletion schedules, and assess impacts before creating hard-to-reverse consequences.

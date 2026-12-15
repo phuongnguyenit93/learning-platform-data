@@ -1,156 +1,156 @@
-# Admin REST API cùng token quản trị
+# Admin REST API and Administrative Tokens
 
-## Mục tiêu và tình huống xuyên suốt
+## Goal and Running Scenario
 
-Một dịch vụ provisioning cần đọc tài khoản, tiếp nhận người dùng và cập nhật những thuộc tính đã được tổ chức giao quản lý. Thay vì tự động bấm Admin Console, dịch vụ có thể gọi Keycloak Admin REST API bằng access token của principal có quyền phù hợp.
+A provisioning service needs to read accounts, onboard users, and update attributes entrusted to its management by the organization. Instead of automating clicks in the Admin Console, the service can call the Keycloak Admin REST API using an access token of a principal with appropriate permissions.
 
-Thách thức không chỉ là lấy được token. Hệ thống phải phân biệt token endpoint với Admin API, nguồn token với realm đích, client ID với ID nội bộ, đồng thời giới hạn quyền và tránh thực hiện lặp các thay đổi khi gặp lỗi mạng.
+The challenge goes beyond obtaining a token. The system must distinguish the token endpoint from the Admin API, the token source from the target realm, the client ID from the internal ID, while also bounding privileges and avoiding duplicate mutations on network failures.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Giải thích token quản trị thực chất là access token có mục đích và quyền quản trị phù hợp.
-- Chọn danh tính con người hoặc service account cho từng loại tác vụ.
-- Chuẩn bị token và yêu cầu audience/scope theo phiên bản.
-- Đọc các tài nguyên qua endpoint đúng và xử lý response, pagination, conflict.
-- Thiết kế token cache, retry và audit cho một công cụ quản trị đáng tin cậy.
+- Explain that an administrative token is fundamentally an access token with the right purpose and administrative permissions.
+- Choose human or service account identities for each category of task.
+- Prepare tokens and audience/scope requirements accurately per version.
+- Read resources through proper endpoints and handle responses, pagination, and conflicts.
+- Design token caching, retries, and auditing for a reliable administrative tool.
 
-Các ví dụ là HTTP và pseudocode, không phụ thuộc ngôn ngữ hay framework. Bài học không thực hiện thay đổi trên hệ thống Keycloak thật.
+Examples use HTTP and pseudocode, independent of language or framework. This lesson performs no changes against a live Keycloak system.
 
-## 1. Admin REST API và token endpoint có vai trò khác nhau
+## 1. Admin REST API and Token Endpoint Serve Different Roles
 
-Ví dụ trong cùng realm `workforce`:
+Example within the same realm `workforce`:
 
 ```text
-Base URL Keycloak:
+Keycloak Base URL:
 https://id.example.test
 
 Token endpoint:
 https://id.example.test/realms/workforce/protocol/openid-connect/token
 
-Admin REST API cho realm đích:
+Admin REST API for target realm:
 https://id.example.test/admin/realms/workforce
 ```
 
-Token endpoint cấp token theo grant và phương thức xác thực client. Admin API kiểm tra credential và quyền để thực hiện thao tác quản trị.
+The token endpoint issues tokens according to the grant and client authentication method. The Admin API validates credentials and permissions to execute administrative operations.
 
 ```mermaid
 sequenceDiagram
-    participant Job as Dịch vụ provisioning
-    participant Token as Token endpoint Keycloak
+    participant Job as Provisioning service
+    participant Token as Keycloak token endpoint
     participant Admin as Admin REST API
-    Job->>Token: Xác thực client và yêu cầu access token
-    Token-->>Job: Access token, thời hạn và metadata liên quan
-    Job->>Admin: Request quản trị + Authorization Bearer
-    Admin->>Admin: Kiểm tra token, mục đích và quyền trên tài nguyên
-    Admin-->>Job: Kết quả hoặc lỗi theo hợp đồng endpoint
+    Job->>Token: Authenticate client and request access token
+    Token-->>Job: Access token, lifetime, and related metadata
+    Job->>Admin: Admin request + Authorization Bearer
+    Admin->>Admin: Validate token, purpose, and resource permissions
+    Admin-->>Job: Result or error per endpoint contract
 ```
 
-Admin API là một bề mặt đặc quyền. Không đưa credential quản trị vào frontend hoặc phân phối token quản trị chung cho các ứng dụng khách.
+The Admin API is a privileged surface. Never place administrative credentials in a frontend or distribute shared administrative tokens to client applications.
 
-Cũng không nhầm Admin REST API với Account API cho người dùng tự quản tài khoản, Client Registration API hoặc API nghiệp vụ. Chúng có mục tiêu và điều kiện cấp quyền khác nhau.
+Also do not confuse the Admin REST API with the Account API for user self-service account management, the Client Registration API, or business APIs. They have distinct purposes and authorization rules.
 
-Tài liệu endpoint/schema cần lấy từ [Keycloak Admin REST API](https://www.keycloak.org/docs-api/latest/rest-api/index.html) của đúng phiên bản triển khai.
+Endpoint/schema documentation must be taken from the [Keycloak Admin REST API](https://www.keycloak.org/docs-api/latest/rest-api/index.html) for the exact deployed version.
 
-## 2. “Token quản trị” không phải một loại mật khẩu toàn năng
+## 2. An "Admin Token" Is Not an All-Powerful Password
 
-Trong bài này, token quản trị là access token mà Admin API chấp nhận và principal của token có quyền thực hiện operation được yêu cầu.
+In this lesson, an administrative token is an access token accepted by the Admin API whose principal holds permission to execute the requested operation.
 
-Một request thường dùng:
+A typical request uses:
 
 ```http
 Authorization: Bearer <admin-access-token>
 ```
 
-Các điều kiện cần tách:
+Conditions to separate:
 
-| Điều kiện | Ý nghĩa |
+| Condition | Meaning |
 |---|---|
-| Token xác thực được | Nguồn phát hành, tính toàn vẹn và thời hạn phù hợp |
-| Token dành cho Admin API | Audience/scope/profile đúng với phiên bản và cấu hình |
-| Principal có quyền | Role quản trị hoặc fine-grained permission cho operation/tài nguyên |
-| Request đúng đích | Realm, ID đối tượng, method và dữ liệu hợp lệ |
+| Verifiable token | Valid issuer, integrity, and lifetime |
+| Token intended for Admin API | Audience/scope/profile matching the version and configuration |
+| Authorized principal | Administrative roles or fine-grained permissions for the operation/resource |
+| Properly targeted request | Valid realm, object ID, method, and payload |
 
-Lấy token thành công không có nghĩa đã được phép quản trị. ID token không dùng thay access token; refresh token cũng không gửi như bearer credential của Admin API.
+Successfully obtaining a token does not mean administration is permitted. An ID token is not used in place of an access token; a refresh token is also not sent as the bearer credential to the Admin API.
 
-Một access token của người dùng ứng dụng không tự được dùng để quản trị chỉ vì cùng realm. Tên role nghiệp vụ như `billing-admin` cũng không tự mang ý nghĩa role quản trị Keycloak.
+An application user's access token is not automatically valid for administration merely because it is in the same realm. A business role name such as `billing-admin` also carries no automatic Keycloak administrative role meaning.
 
-Không sửa mapper để tự thêm chuỗi role quản trị rồi coi đó là cấp quyền hợp lệ. Quyền phải được gán qua cơ chế quản trị được hỗ trợ và kiểm chứng trên principal thực tế.
+Do not alter mappers to inject administrative role strings and treat that as valid authorization. Permissions must be assigned through supported administrative mechanisms and verified on the actual principal.
 
-## 3. Chọn principal theo tác vụ
+## 3. Choose the Principal by Task
 
-### 3.1. Người quản trị thực hiện thao tác tương tác
+### 3.1. Human Administrators Performing Interactive Work
 
-Dùng danh tính cá nhân, luồng đăng nhập được hỗ trợ, MFA và chính sách phiên theo trách nhiệm quản trị. Điều này giúp audit xác định người thực hiện và thu hồi quyền khi họ đổi vai trò.
+Use individual identities, supported login flows, MFA, and session policies aligned with administrative responsibility. This allows audits to identify who acted and allows revoking privileges when roles change.
 
-Không dùng một tài khoản quản trị chia sẻ cho cả đội nếu cần truy vết theo cá nhân. Cũng không đưa mật khẩu người quản trị vào mọi script như phương thức tích hợp mặc định.
+Do not share a single administrative account across an entire team when individual accountability is needed. Also do not embed human administrator passwords in scripts as a default integration method.
 
-### 3.2. Dịch vụ tự động
+### 3.2. Automated Services
 
-Một service account của confidential client phù hợp cho job chạy không tương tác. Ví dụ client `directory-provisioner` chỉ phục vụ một chức năng provisioning đã xác định.
+A confidential client's service account suits non-interactive jobs. For example, client `directory-provisioner` serving only a defined provisioning function.
 
-Chuẩn bị khái niệm:
+Conceptual setup:
 
 ```text
-Client authentication: bật
-Service account: bật theo khả năng/giao diện phiên bản
-Credential: quản lý tại server bằng cơ chế phù hợp
-Quyền: chỉ role/permission cần cho tài nguyên và operation được giao
-Client scope phục vụ Admin API: theo yêu cầu phiên bản
+Client authentication: enabled
+Service account: enabled per version capability/UI
+Credentials: managed on the server via an appropriate mechanism
+Permissions: only roles/permissions needed for assigned resources and operations
+Client scope for Admin API: per version requirements
 ```
 
-Keycloak mô tả cách service account lấy token bằng client credentials và quan hệ giữa role gán cho service account với role scope mappings trong [Using a service account](https://www.keycloak.org/docs/latest/server_admin/#_service_accounts).
+Keycloak describes how service accounts obtain tokens via client credentials and the relationship between roles assigned to a service account and role scope mappings in [Using a service account](https://www.keycloak.org/docs/latest/server_admin/#_service_accounts).
 
-Client là danh tính workload, không đại diện một người dùng cuối đang đăng nhập. Audit nên ghi đúng service account thực thi, kèm mã yêu cầu và người khởi tạo nếu có bằng chứng nghiệp vụ liên quan.
+A client is a workload identity, not a representation of a logged-in end user. Audits should record the executing service account alongside a request ID and initiator when backed by trusted business evidence.
 
-### 3.3. Giới hạn role và permission
+### 3.3. Constraining Roles and Permissions
 
-Có thể dùng role quản trị từ `realm-management` theo phạm vi đã xác định hoặc FGAP để giới hạn chi tiết hơn. Role `realm-admin` không phải cấu hình khởi đầu hợp lý cho mọi tác vụ tự động.
+Administrative roles from `realm-management` may be used within a defined scope, or FGAP may be used for finer restrictions. The `realm-admin` role is not a sensible starting configuration for every automated task.
 
-Nếu job chỉ đọc tập user được giao, thiết kế permission view/query tương ứng. Nếu job tạo hoặc sửa user, phân tích riêng quyền create/manage và các giới hạn của phiên bản. Không suy rằng quyền xem một tài nguyên luôn bao gồm quyền thay đổi nó.
+If a job only reads an assigned user set, design corresponding view/query permissions. If a job creates or edits users, analyze create/manage permissions and version constraints separately. Do not assume permission to view a resource always includes permission to modify it.
 
-Role quản trị rộng có thể làm bỏ qua các giới hạn fine-grained tương ứng. Vì vậy, rà soát cả gán trực tiếp, group và composite role trước khi kết luận một service account đã bị giới hạn.
+Broad administrative roles can bypass corresponding fine-grained restrictions. Therefore, inspect direct assignments, groups, and composite roles before concluding a service account is constrained.
 
-## 4. Audience và scope Admin API phải đúng phiên bản
+## 4. Admin API Audience and Scope Must Match the Version
 
-Một thay đổi quan trọng trong Keycloak 26.8.2 là Admin REST API thực thi audience check. Built-in client scope `kc-admin-api` thêm audience dạng URL Admin API của realm, được giải quyết từ cấu hình frontend URL. Token cần cả audience này và scope `kc-admin-api`.
+An important change in Keycloak 26.8.2 is that the Admin REST API enforces an audience check. The built-in `kc-admin-api` client scope adds an audience formatted as the realm's Admin API URL, resolved from the frontend URL configuration. Tokens require both this audience and the `kc-admin-api` scope.
 
-Client tự tạo và service account cần được gắn client scope đó theo dạng default hoặc optional; với optional phải yêu cầu scope khi lấy token. Các client quản trị built-in được cập nhật theo cơ chế migration. Xem [Migrating to 26.8.2 – Admin REST API audience check](https://www.keycloak.org/docs/latest/upgrading/index.html).
+Custom clients and service accounts must have that client scope attached as default or optional; when optional, the scope must be requested when obtaining the token. Built-in admin clients are updated via migration mechanisms. See [Migrating to 26.8.2 – Admin REST API audience check](https://www.keycloak.org/docs/latest/upgrading/index.html).
 
-Đây là yêu cầu có mốc phiên bản, không phải mô tả bất biến của mọi bản Keycloak cũ. Với bản phân phối hoặc nhánh có backport, kiểm tra hướng dẫn nâng cấp của chính bản đó.
+This is a versioned requirement, not an immutable description of all older Keycloak releases. For distributions or branches with backports, check the upgrade guide for that exact release.
 
-Ví dụ trong realm workforce, audience được kỳ vọng theo cấu hình có thể là:
+For example, in the `workforce` realm, the expected audience per configuration may be:
 
 ```text
 https://id.example.test/admin/realms/workforce
 ```
 
-Không giả định audience là client ID `directory-provisioner`, `realm-management` hoặc một chuỗi tự đặt `admin-api`. Cũng không chỉ thêm một Hardcoded Audience tùy ý rồi cho rằng tương đương hoàn toàn với yêu cầu built-in scope.
+Do not assume the audience is the client ID `directory-provisioner`, `realm-management`, or a custom string `admin-api`. Also do not merely add an arbitrary Hardcoded Audience and assume it is fully equivalent to the built-in scope requirement.
 
-Hệ quả vận hành:
+Operational consequences:
 
-- Sau nâng cấp, custom client có thể lấy token thành công nhưng gọi Admin API bị `401` vì chưa có scope cần thiết.
-- URL public/hostname/frontend URL phải nhất quán với kiến trúc và mapper liên quan.
-- Cluster đang rolling upgrade có thể có node cấp token và node kiểm tra token ở trạng thái khác nhau; cần kiểm chứng theo hướng dẫn nâng cấp.
-- Không chọn tắt kiểm tra audience như một cách sửa cấu hình mặc định của ứng dụng.
+- After upgrading, custom clients may obtain tokens successfully yet receive `401` from the Admin API because the required scope is missing.
+- Public URLs/hostnames/frontend URLs must remain consistent with architecture and related mappers.
+- A cluster undergoing rolling upgrade may have token-issuing nodes and token-validating nodes in different states; verify per upgrade guide.
+- Do not choose to disable the audience check as a default application fix.
 
-Yêu cầu mục đích token không thay thế kiểm tra quyền. Token có `kc-admin-api` vẫn có thể bị từ chối thao tác vì principal không có quyền.
+Token purpose validation does not replace authorization checks. A token carrying `kc-admin-api` can still be denied an operation if the principal lacks permission.
 
-## 5. Ví dụ lấy access token bằng client credentials
+## 5. Example: Obtaining an Access Token via Client Credentials
 
-Ví dụ HTTP, giả định client đã được cấu hình và được phép yêu cầu scope:
+HTTP example, assuming the client is configured and permitted to request the scope:
 
 ```http
 POST /realms/workforce/protocol/openid-connect/token HTTP/1.1
 Host: id.example.test
-Authorization: Basic <base64-cua-client-id-va-client-secret>
+Authorization: Basic <base64-of-client-id-and-client-secret>
 Content-Type: application/x-www-form-urlencoded
 
 grant_type=client_credentials&scope=kc-admin-api
 ```
 
-Base64 trong Basic authentication là cách mã hóa biểu diễn, không bảo mật được secret nếu không có HTTPS. Phương thức xác thực client có thể khác theo deployment, như signed assertion; phải dùng đúng cấu hình client.
+Base64 in Basic authentication is a representation encoding; it does not protect the secret without HTTPS. Client authentication methods may vary by deployment, such as signed assertions; use the exact client configuration.
 
-Response minh họa:
+Illustrative response:
 
 ```json
 {
@@ -161,39 +161,39 @@ Response minh họa:
 }
 ```
 
-Đây không phải token thật; thời hạn chỉ là ví dụ. Không giả định client credentials luôn trả refresh token. Công cụ có thể lấy access token mới bằng credential client khi cần, theo cấu hình và chính sách của hệ thống.
+This is not a real token; the lifetime is merely an example. Do not assume client credentials always return a refresh token. The tool can fetch a new access token with client credentials when needed, per system configuration and policy.
 
-Khi xử lý response:
+When handling the response:
 
-1. Kiểm tra HTTP status và response có định dạng hợp lệ.
-2. Chỉ sử dụng `access_token` theo `token_type` được hỗ trợ.
-3. Ghi thời điểm hết hạn để điều phối lần xin tiếp theo.
-4. Giữ token trong phạm vi server/process được bảo vệ.
-5. Không in toàn bộ response ra console hoặc log CI.
+1. Check HTTP status and ensure valid response formatting.
+2. Use only `access_token` per the supported `token_type`.
+3. Record expiration time to schedule the next request.
+4. Keep the token within a protected server/process boundary.
+5. Never print the full response to console or CI logs.
 
-Việc decode token có thể giúp chẩn đoán issuer, audience, scope và subject trong môi trường kiểm soát. Decode không phải bước tự cấp quyền hay thay cho validation phía Admin API.
+Decoding a token can assist in diagnosing issuer, audience, scope, and subject in a controlled environment. Decoding is not self-authorization nor a substitute for Admin API validation.
 
-## 6. Realm cấp token và realm mục tiêu không luôn là một
+## 6. Token-Issuing Realm and Target Realm Are Not Always the Same
 
-Các ví dụ trong bài chủ ý dùng service account của workforce để quản trị tài nguyên workforce. Mô hình quản trị qua master realm có cơ chế cấp quyền chéo realm riêng.
+Examples in this lesson intentionally use a `workforce` service account to administer `workforce` resources. Cross-realm administration through the `master` realm has its own authorization mechanisms.
 
-Cần ghi rõ:
+Document explicitly:
 
 ```text
-Token được cấp từ realm nào?
-Principal và client tồn tại ở realm nào?
-Admin API đang nhắm tới realm nào?
-Quyền chéo realm, nếu có, đến từ đâu?
-Audience/scope của mô hình phiên bản đó được tạo và kiểm tra ra sao?
+Which realm issued the token?
+In which realm do the principal and client reside?
+Which realm is the Admin API targeting?
+Where do cross-realm permissions, if any, originate?
+How are audience/scope created and checked under that version's model?
 ```
 
-Không thay đoạn `/admin/realms/workforce` thành một realm khác rồi kỳ vọng token tự mang quyền ở đích mới. Ngược lại, không ép mọi công cụ phải dùng master realm nếu nhiệm vụ chỉ cần quyền giới hạn trong một realm ứng dụng.
+Do not change `/admin/realms/workforce` to another realm expecting the token to automatically carry permissions at the new target. Conversely, do not force every tool to use the `master` realm if the task only requires scoped permissions in a single application realm.
 
-Khi xây công cụ đa realm, dùng danh mục đích được cấu hình. Không lấy URL server hoặc realm tùy ý từ input người dùng rồi gắn admin token vào request đi tới đích đó.
+When building multi-realm tools, use a configured allowlist of targets. Never take an arbitrary server URL or realm from user input and attach an admin token to requests sent to that destination.
 
-## 7. Bắt đầu bằng request đọc và dùng đúng định danh
+## 7. Start with Read Requests and Use Accurate Identifiers
 
-Ví dụ liệt kê user theo trang:
+Example paginated user listing:
 
 ```http
 GET /admin/realms/workforce/users?first=0&max=50 HTTP/1.1
@@ -202,7 +202,7 @@ Authorization: Bearer <admin-access-token>
 Accept: application/json
 ```
 
-Ví dụ đọc một user:
+Example reading a single user:
 
 ```http
 GET /admin/realms/workforce/users/{user-id} HTTP/1.1
@@ -211,7 +211,7 @@ Authorization: Bearer <admin-access-token>
 Accept: application/json
 ```
 
-Ví dụ tìm client:
+Example searching for a client:
 
 ```http
 GET /admin/realms/workforce/clients?clientId=billing-portal HTTP/1.1
@@ -220,28 +220,28 @@ Authorization: Bearer <admin-access-token>
 Accept: application/json
 ```
 
-Các điểm cần phân biệt:
+Key distinctions:
 
-| Giá trị | Ý nghĩa |
+| Value | Meaning |
 |---|---|
-| `{realm}` trên các route này | Tên realm, không phải UUID realm |
-| `{user-id}` | ID tài khoản, không mặc định là username/email |
-| `clientId=billing-portal` trong query | Định danh client thân thiện để tìm kiếm |
-| `{client-uuid}` trong route client chi tiết | ID tài nguyên nội bộ, khác `clientId` |
+| `{realm}` in these routes | Realm name, not realm UUID |
+| `{user-id}` | Account ID, not username/email by default |
+| `clientId=billing-portal` in query | Friendly client identifier for searching |
+| `{client-uuid}` in client detail routes | Internal resource ID, distinct from `clientId` |
 
-Tài liệu REST của Keycloak ghi rõ kiểu path/query và representation; đọc đúng operation thay vì suy từ tên placeholder ở ví dụ khác.
+Keycloak REST documentation specifies path/query types and representations; read the exact operation rather than inferring from placeholder names in other examples.
 
-Không mặc định query luôn trả đúng một kết quả. Kiểm tra điều kiện lọc, semantics exact/search của phiên bản và số lượng kết quả trước khi thực hiện thay đổi theo ID.
+Do not assume a query always returns exactly one result. Check filter criteria, exact/search semantics for the version, and result count before mutating by ID.
 
-### Pagination và quyền nhìn thấy
+### Pagination and Visibility
 
-Dùng `first`, `max` hoặc cơ chế phân trang mà endpoint hỗ trợ; không giả định một request trả toàn bộ user. Với FGAP, danh sách có thể đã được lọc theo quyền.
+Use `first`, `max`, or the pagination mechanism supported by the endpoint; do not assume one request returns all users. With FGAP, the list may already be filtered by permissions.
 
-Một lượt quét nhiều trang cũng không tự là snapshot nhất quán nếu có người dùng được thêm/xóa trong lúc chạy. Công cụ đồng bộ nên có chiến lược phát hiện trùng, đối chiếu lại và đánh giá thay đổi, thay vì suy ra mọi ID không thấy trong một lần quét đều đã bị xóa.
+A multi-page scan is also not automatically a consistent snapshot if users are added or removed mid-run. Sync tools should have deduplication, reconciliation, and change-evaluation strategies rather than assuming any ID missed in one scan was deleted.
 
-## 8. Ví dụ ghi cần có kế hoạch đối chiếu và xử lý trùng
+## 8. Write Examples Need Reconciliation and Duplicate Handling
 
-Ví dụ tạo user mới trong môi trường thử nghiệm, sau khi công cụ đã được cấp đúng quyền:
+Example creating a new user in a test environment once the tool has proper permissions:
 
 ```http
 POST /admin/realms/workforce/users HTTP/1.1
@@ -258,42 +258,42 @@ Content-Type: application/json
 }
 ```
 
-Đây là ví dụ payload, không phải yêu cầu đang được thực hiện. Cần bổ sung/điều chỉnh theo User Profile và policy của realm. `enabled: false` là lựa chọn của tình huống minh họa, không thay thế toàn bộ quy trình onboarding.
+This is a payload example, not an executed request. Adjust/extend it per User Profile and realm policies. `enabled: false` is a choice for this illustrative scenario, not a substitute for the entire onboarding workflow.
 
-Một create thành công có thể trả `201 Created` và Location trỏ tới user mới; không giả định luôn có body JSON chứa ID. Đối chiếu status, header và representation theo operation của phiên bản.
+A successful create may return `201 Created` and a `Location` pointing to the new user; do not assume there is always a JSON body containing the ID. Check status, headers, and representations per the version's operation.
 
-Quy trình nên:
+The workflow should:
 
-1. Xác định khóa nghiệp vụ/idempotency ở phía công cụ provisioning.
-2. Kiểm tra tài khoản hiện có theo tiêu chí đủ chặt.
-3. Tạo tài khoản nếu đúng kế hoạch.
-4. Lưu mapping tới user ID được tạo.
-5. Readback các field thuộc trách nhiệm quản lý.
-6. Thực hiện bước cấp quyền/kích hoạt tiếp theo theo quy trình riêng.
+1. Define a business/idempotency key on the provisioning tool side.
+2. Check existing accounts using sufficiently strict criteria.
+3. Create the account if planned.
+4. Store the mapping to the created user ID.
+5. Read back fields owned by the service.
+6. Execute subsequent role-granting/activation steps per separate workflow.
 
-Kiểm tra trước rồi tạo không loại bỏ race condition: hai worker vẫn có thể cùng thấy chưa tồn tại. Cần xử lý conflict và đối chiếu tài khoản có thực sự thuộc cùng yêu cầu nghiệp vụ không.
+Checking first then creating does not eliminate race conditions: two workers can both see the account missing. Handle conflicts and verify whether the existing account truly belongs to the same business request.
 
-Không tự ghép hai người dùng chỉ vì email giống nhau, và không ghi đè tài khoản hiện có để “khôi phục” một job tạo mới bị timeout.
+Do not merge two users merely because they share an email, and do not overwrite an existing account to "recover" a timed-out creation job.
 
-### Cập nhật representation không đồng nghĩa JSON Patch
+### Updating Representations Is Not JSON Patch
 
-Với PUT/update, đọc semantics của field và endpoint. Các object, attributes, danh sách mapper hoặc cấu hình có thể có hành vi khác nhau; không gửi lại một GET representation đầy đủ chỉ vì tiện.
+For PUT/updates, read field and endpoint semantics carefully. Objects, attributes, mapper lists, or configurations may behave differently; do not send back a full GET representation merely for convenience.
 
-Đặc biệt, giá trị secret bị che trong response không phải secret thật để dùng cho mọi cập nhật. Chỉ quản lý những field thuộc trách nhiệm công cụ, giữ rõ quy trình thay đổi credential và kiểm chứng readback.
+In particular, masked secret values in responses are not real secrets usable for updates. Manage only fields within the tool's responsibility, keep credential change workflows separate, and verify via readback.
 
-## 9. Xử lý lỗi theo tầng để tránh mở quyền hoặc lặp thao tác
+## 9. Layered Error Handling Prevents Over-Permissioning or Duplicate Operations
 
-| Kết quả | Hướng điều tra/xử lý |
+| Outcome | Investigation/handling direction |
 |---|---|
-| `400` | Kiểm tra dữ liệu, schema, policy và semantics operation |
-| `401` | Token hết hạn/sai mục đích, thiếu audience/scope hoặc credential không được chấp nhận |
-| `403` | Principal không có quyền tương ứng; không giải quyết mặc định bằng cấp realm-admin |
-| `404` | Kiểm tra realm, ID nội bộ, route và quyền nhìn thấy theo hợp đồng |
-| `409` | Xung đột trạng thái hoặc đối tượng trùng; đối chiếu trước khi quyết định tiếp |
-| `429` nếu hạ tầng/endpoint trả | Tôn trọng giới hạn tải và Retry-After nếu có |
-| Timeout/`5xx` | Phân biệt lỗi tạm thời với thao tác có thể đã hoàn tất ở server |
+| `400` | Check payload, schema, policies, and operation semantics |
+| `401` | Expired/wrong-purpose token, missing audience/scope, or rejected credentials |
+| `403` | Principal lacks permission; do not resolve by defaulting to `realm-admin` |
+| `404` | Check realm, internal ID, route, and visibility contract |
+| `409` | State conflict or duplicate object; reconcile before deciding next step |
+| `429` if returned by infra/endpoint | Respect rate limits and `Retry-After` if present |
+| Timeout/`5xx` | Distinguish transient errors from operations that may already have completed on the server |
 
-Một request GET có thể được retry có giới hạn khi lỗi tạm thời phù hợp. Một POST tạo user, gửi email hoặc xoay secret cần thận trọng hơn: mất response không chứng minh thao tác chưa xảy ra.
+A GET request can be retried within bounds on appropriate transient errors. A POST creating users, sending emails, or rotating secrets requires greater caution: losing a response does not prove the operation did not happen.
 
 Pseudocode:
 
@@ -312,71 +312,71 @@ else:
     handleAccordingToEndpointContract()
 ```
 
-Đây là logic thiết kế, không phải thư viện Keycloak. Không dùng vòng retry vô hạn hoặc tự đổi sang tài khoản quản trị cao hơn khi có lỗi.
+This is design logic, not a Keycloak library. Never use infinite retry loops or escalate automatically to a higher-privileged admin account on errors.
 
-Với `204 No Content`, không cố parse body JSON. Với response lỗi, lưu mã nguyên nhân đã che dữ liệu nhạy cảm và correlation ID nếu có.
+For `204 No Content`, do not attempt to parse a JSON body. For error responses, log sanitized cause codes and correlation IDs if present.
 
-## 10. Token cache và HTTP client cần giới hạn phạm vi
+## 10. Token Caches and HTTP Clients Must Be Scope-Bounded
 
-Một công cụ gọi nhiều request không nên xin token ở mỗi lần gọi nếu token hiện tại vẫn dùng được theo chính sách. Nhưng cache phải gắn với đúng issuer/realm, client và mục đích/scope; không dùng chung token vô tình giữa các môi trường hoặc tác vụ có phạm vi khác nhau.
+A tool making many requests should not request a new token per call if the current token remains valid per policy. However, caches must be keyed to the exact issuer/realm, client, and purpose/scope; never accidentally share tokens across environments or tasks with different scopes.
 
-Các yêu cầu thiết kế:
+Design requirements:
 
-- Xin token mới trước khi hết hạn với ngưỡng nhỏ phù hợp, không giả định đồng hồ luôn khớp tuyệt đối.
-- Điều phối các worker đồng thời để tránh bùng nổ request token.
-- Khi quyền/credential thay đổi, xử lý lại cache theo chính sách và kiểm chứng hiệu lực.
-- Giới hạn timeout, số kết nối, kích thước response và retry.
-- Không tự theo redirect sang host khác kèm Authorization header.
-- Chỉ gọi những server/realm được cấu hình cho tác vụ.
+- Fetch a fresh token slightly before expiration with an appropriate buffer, without assuming perfect clock synchronization.
+- Coordinate concurrent workers to prevent token request storms.
+- When permissions/credentials change, refresh/invalidate cache per policy and verify effectiveness.
+- Enforce timeouts, connection limits, response size limits, and retry caps.
+- Do not automatically follow redirects to different hosts with the `Authorization` header attached.
+- Call only configured servers/realms for the task.
 
-TLS cần được xác minh đúng. Không thêm tùy chọn bỏ kiểm tra chứng thư để sửa lỗi môi trường mà chưa giải quyết nguồn tin cậy CA/hostname.
+TLS must be verified properly. Never add options disabling certificate verification to bypass environment errors instead of fixing CA/hostname trust.
 
-Với đa tenant, một admin token có quyền trên nhiều tài nguyên càng cần một lớp kế hoạch thao tác rõ ràng. Hệ thống gọi phải xác minh tenant/organization và đối tượng đã được phê duyệt trước khi gọi Admin API; không biến token đặc quyền thành proxy quản trị tùy ý cho frontend.
+In multi-tenant setups, an admin token with permissions over multiple resources especially needs a clear operation-planning layer. The calling system must verify the tenant/organization and approved target before calling the Admin API; do not turn a privileged token into an arbitrary admin proxy for a frontend.
 
-## 11. Audit, secret và vòng đời công cụ
+## 11. Auditing, Secrets, and Tool Lifecycle
 
-Những gì nên ghi:
-
-```text
-Mã yêu cầu hoặc job
-Principal/service account thực thi
-Realm đích và resource ID
-Operation cùng các field được quản lý đã che dữ liệu nhạy cảm
-Trạng thái HTTP, kết quả đối chiếu và thời điểm
-Phiên bản cấu hình/công cụ và correlation ID
-```
-
-Những gì cần tránh trong log/artifact:
+What should be logged:
 
 ```text
-Client secret
-Access token/refresh token đầy đủ
-Authorization header
-Mật khẩu mới
-Response có dữ liệu cá nhân không cần cho điều tra
+Request or job ID
+Executing principal/service account
+Target realm and resource ID
+Operation along with managed fields (sanitized of sensitive data)
+HTTP status, reconciliation outcome, and timestamp
+Configuration/tool version and correlation ID
 ```
 
-Cấu hình admin events phía Keycloak và log phía công cụ nên hỗ trợ đối chiếu, nhưng phải xét dữ liệu representation có thể nhạy cảm. Thay đổi quyền của service account, xoay secret và gỡ quyền khi tác vụ ngừng sử dụng cần có chủ sở hữu.
+What must be kept out of logs/artifacts:
 
-Tách môi trường và credential cho development, staging, production. Không để một lỗi cấu hình base URL khiến job thử nghiệm sử dụng token quản trị production.
+```text
+Client secrets
+Full access tokens/refresh tokens
+Authorization headers
+New passwords
+Responses containing personal data unnecessary for investigation
+```
 
-## 12. Bộ kiểm chứng tối thiểu trước khi vận hành
+Keycloak-side admin events and tool-side logs should support correlation, while considering potentially sensitive representation data. Service account permission changes, secret rotations, and deprovisioning permissions when a task retires must have an accountable owner.
 
-Bảng sau là tiêu chí kiểm chứng đề xuất, chưa phải kết quả chạy thử thực tế trong bài học.
+Separate environments and credentials for development, staging, and production. Never let a base URL misconfiguration cause a test job to use production administrative tokens.
 
-| Ca | Kết quả mong đợi |
+## 12. Minimum Verification Suite Before Production
+
+The table below lists suggested verification criteria, not actual test runs in this lesson.
+
+| Case | Expected outcome |
 |---|---|
-| Client lấy token nhưng chưa có quyền quản trị | Admin operation bị từ chối |
-| Token đúng quyền nhưng thiếu scope/audience theo bản yêu cầu | Bị từ chối, xác định đúng nguyên nhân `401` |
-| Token đúng mục đích nhưng không đủ operation/resource | Bị từ chối phân quyền |
-| GET tài nguyên được phép | Trả đúng representation và phạm vi nhìn thấy |
-| Thay realm hoặc ID sang tài nguyên ngoài quyền | Không tác động/đọc trái phép |
-| Query trả nhiều kết quả | Công cụ không tự chọn nhầm đối tượng để sửa |
-| Danh sách vượt một trang | Công cụ xử lý phân trang và thay đổi đồng thời đúng thiết kế |
-| Tạo user trùng hoặc hai worker tạo cùng lúc | Conflict được đối chiếu, không ghi đè sai danh tính |
-| POST đã xong nhưng response bị mất | Retry không tạo thêm tác dụng ngoài kế hoạch |
-| Response `204` | Không phát sinh lỗi parse JSON giả |
-| Credential bị xoay hoặc quyền bị thu hồi | Công cụ dừng/đổi token đúng quy trình, không fallback toàn quyền |
-| Nâng cấp Keycloak | Schema, yêu cầu token và quyền operation vẫn được kiểm chứng |
+| Client obtains token without admin permissions | Admin operation denied |
+| Token has permissions but lacks required version scope/audience | Denied; `401` root cause accurately identified |
+| Token has right purpose but insufficient operation/resource rights | Denied by authorization |
+| GET permitted resource | Returns expected representation and visibility scope |
+| Switch realm or ID to out-of-scope resource | No unauthorized effect or read |
+| Query returns multiple results | Tool does not arbitrarily pick wrong object to edit |
+| List exceeds one page | Tool handles pagination and concurrent changes per design |
+| Duplicate user creation or two workers creating simultaneously | Conflict reconciled; wrong identity not overwritten |
+| POST completed but response lost | Retry causes no unintended side effects |
+| `204` response | No spurious JSON parse error |
+| Credential rotated or permission revoked | Tool halts/refreshes token properly; no fallback to broad admin |
+| Keycloak upgraded | Schemas, token requirements, and operation permissions re-verified |
 
-Một tích hợp Admin REST API tốt giữ rõ bốn mối liên hệ: token được cấp cho mục đích nào, principal có quyền gì, request nhắm tài nguyên nào và kết quả thực tế đã xảy ra ra sao. Token quản trị khi đó phục vụ một công việc có phạm vi, có thể đối chiếu và thu hồi, thay vì trở thành credential toàn quyền được dùng chung trong hệ thống.
+A sound Admin REST API integration keeps four links clear: what purpose the token was issued for, which permissions the principal holds, which resource the request targets, and what actual outcome occurred. Administrative tokens then serve scoped, auditable, and revocable tasks rather than becoming shared all-powerful credentials across the system.

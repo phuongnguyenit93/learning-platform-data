@@ -1,100 +1,100 @@
-# Finding owner trong Remediation: xác lập trách nhiệm và kiểm chứng đóng phát hiện bảo mật
+# Finding Owner in Remediation: Establishing Accountability and Verifying Security Finding Closure
 
-## 1. Finding owner là ai và tại sao quan trọng?
+## 1. Who Is a Finding Owner and Why Do They Matter?
 
-Một cuộc kiểm tra an ninh phát hiện một tài khoản quản trị production có thể đăng nhập qua đường xác thực cũ mà không cần MFA. Nhóm kiểm toán tạo finding, nhóm IAM nhận thông báo, nhóm ứng dụng nêu rằng đường đăng nhập thuộc nền tảng, còn nhóm nền tảng cho rằng policy là trách nhiệm IAM. Sau hai tuần, có nhiều tin nhắn trao đổi nhưng không có người chịu trách nhiệm điều phối, không có ngày hoàn thành và không ai xác nhận đường bypass đã bị chặn.
+A security assessment discovered that a production administrative account could log in through a legacy authentication path without MFA. The audit team created a finding, the IAM team received a notification, the application team stated the login path belonged to the platform, and the platform team argued the policy was IAM's responsibility. After two weeks, there were many chat messages exchanged, but no one accountable for coordination, no completion date, and no one confirming the bypass path was blocked.
 
-Vấn đề ở đây không chỉ là **control kỹ thuật chưa đạt** mà còn là **finding chưa có quyền sở hữu rõ ràng**.
+The issue here is not only a **failing technical control**, but also a **finding without clear ownership**.
 
-**Finding owner** là **cá nhân hoặc vai trò được chỉ định chịu trách nhiệm giải trình về việc một phát hiện đã được tiếp nhận, đánh giá, có kế hoạch xử lý phù hợp, được theo dõi và được đưa đến trạng thái kết thúc có căn cứ** theo quy trình tổ chức. Finding owner **không nhất thiết trực tiếp sửa toàn bộ lỗi** và **không tự động có quyền chấp nhận rủi ro, tự xác nhận kết quả hoặc miễn trừ nghĩa vụ**.
+A **finding owner** is **the designated individual or role accountable for ensuring a finding is intaken, assessed, given an appropriate treatment plan, tracked, and brought to a justified conclusion** under organizational process. The finding owner **does not necessarily fix every flaw directly** and **does not automatically have authority to accept risk, self-validate results, or waive obligations**.
 
-Trong chương **Remediation** của module **SECURITY_SECURITY_ASSURANCE**, người học cần gắn việc xác định owner với mục tiêu của dịch vụ: **xây dựng cách đánh giá có bằng chứng rằng hệ thống đáp ứng các mục tiêu bảo mật**, từ rủi ro, requirements, security controls đến kiểm thử, audit và khắc phục findings. Công việc của finding owner là đảm bảo có một **đường trách nhiệm và bằng chứng xuyên suốt**, không để một phát hiện quan trọng biến mất ở giữa nhiều nhóm.
+In the **Remediation** chapter of the **SECURITY_SECURITY_ASSURANCE** module, learners need to connect ownership assignment to the service's goal: **building an evidence-based way to evaluate whether a system meets security objectives**, from risks, requirements, and security controls to testing, auditing, and finding remediation. The finding owner's job is to ensure an **end-to-end chain of accountability and evidence**, preventing critical findings from falling into gaps between multiple teams.
 
-> Một finding có người được @mention chưa chắc đã có owner. Owner thực sự cần được xác nhận, có phạm vi quyền hạn và trách nhiệm, biết tiêu chí hoàn thành, theo dõi phụ thuộc và có cơ chế escalation nếu không thể xử lý.
+> A finding with someone @mentioned does not necessarily have an owner. A real owner must be confirmed, possess clear scope of authority and responsibility, know the completion criteria, track dependencies, and have an escalation path if the issue cannot be resolved.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích vai trò **finding owner** và phân biệt với **control owner, asset/service owner, remediation assignee, risk owner, audit owner và independent validator**.
-2. Đề xuất cơ chế phân công, xác nhận trách nhiệm, chuyển giao và escalation theo mức rủi ro.
-3. Thiết kế **finding register** với owner, severity, bằng chứng, kế hoạch sửa, hạn, phụ thuộc, ngoại lệ và retest.
-4. Xác định cách xử lý một finding liên quan nhiều nhóm hoặc nhà cung cấp mà không mất đầu mối trách nhiệm.
-5. Đo **ownership coverage, overdue, aging và verified closure** bằng đúng mẫu số.
-6. Nhận biết khác biệt giữa **“đã sửa”**, **“có bằng chứng đã sửa”** và **“được phép đóng finding”**.
+1. Explain the **finding owner** role and distinguish it from **control owner, asset/service owner, remediation assignee, risk owner, audit owner, and independent validator**.
+2. Propose mechanisms for assignment, ownership acceptance, handoff, and risk-based escalation.
+3. Design a **finding register** with owner, severity, evidence, remediation plan, deadlines, dependencies, exceptions, and retesting.
+4. Determine how to handle a finding spanning multiple teams or vendors without losing a single point of accountability.
+5. Measure **ownership coverage, overdue items, aging, and verified closure** using the right denominator.
+6. Recognize the difference between **"fixed," "has evidence of fix,"** and **"authorized to close the finding."**
 
-## 2. Phân biệt Finding, vulnerability, incident và remediation task
+## 2. Distinguishing Finding, Vulnerability, Incident, and Remediation Task
 
-Trước khi phân công owner, cần xác định **đơn vị công việc**.
+Before assigning an owner, define the **unit of work**.
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| **Finding** | Phát hiện đã được mô tả và đánh giá so với yêu cầu, baseline hoặc kỳ vọng bảo mật | Một nhóm admin thuộc production không bị enforce MFA |
-| **Vulnerability** | Điểm yếu kỹ thuật/logic có thể bị khai thác | Lỗ hổng trong thư viện xử lý đầu vào |
-| **Control gap** | Control thiếu, sai scope hoặc hoạt động không đạt yêu cầu | Audit source không gửi đủ log vào SIEM |
-| **Incident** | Sự kiện an ninh cần phản ứng và có thể gây tác động | Tài khoản admin đã bị dùng trái phép |
-| **Remediation plan** | Tập hoạt động nhằm sửa nguyên nhân và giảm rủi ro | Chặn legacy auth, cập nhật policy, kiểm thử |
-| **Remediation task** | Công việc cụ thể được giao cho người/nhóm thực hiện | Sửa cấu hình identity provider |
-| **Finding owner** | Đầu mối accountable cho tiến trình và kết quả giải quyết finding | Identity platform lead |
-| **Validator/reviewer** | Người/nhóm xác minh tiêu chí đóng finding bằng bằng chứng mới | Security assurance team |
+| **Finding** | An observation described and evaluated against a security requirement, baseline, or expectation | A production admin group does not have MFA enforced |
+| **Vulnerability** | A technical/logic weakness that can be exploited | A flaw in an input-processing library |
+| **Control gap** | A control that is missing, mis-scoped, or failing to meet requirements | An audit source is not sending complete logs to the SIEM |
+| **Incident** | A security event requiring response that may cause impact | An admin account has been used without authorization |
+| **Remediation plan** | A set of activities aimed at fixing the root cause and reducing risk | Block legacy auth, update policy, test |
+| **Remediation task** | A specific piece of work assigned to a person/team to execute | Update identity provider configuration |
+| **Finding owner** | The single point accountable for the progression and resolution outcome of the finding | Identity platform lead |
+| **Validator/reviewer** | Person/team verifying finding closure criteria using fresh evidence | Security assurance team |
 
-**Một finding có thể sinh nhiều remediation tasks.** Ngược lại, một thay đổi hệ thống có thể xử lý nhiều findings nhưng **mỗi finding vẫn cần kết luận và bằng chứng riêng**. Nếu finding thực chất là dấu hiệu của sự cố đang diễn ra, cần kích hoạt quy trình incident response theo tiêu chí hiện hành, không để ticket remediation làm chậm containment.
+**One finding can spawn multiple remediation tasks.** Conversely, a single system change may address multiple findings, yet **each finding still needs its own conclusion and evidence**. If a finding is actually a sign of an ongoing incident, activate the incident response process per current criteria—do not let remediation ticketing delay containment.
 
-### Ví dụ về tách đơn vị
+### Example of Separating Units
 
-Finding `F-IAM-017`: “Admin legacy login bypass MFA ở tenant production”.
+Finding `F-IAM-017`: "Admin legacy login bypasses MFA in production tenant."
 
-- Task A: cập nhật conditional access policy.
-- Task B: chặn hoặc giới hạn legacy authentication paths.
-- Task C: đối chiếu admin inventory và các exception.
-- Task D: thêm regression test để phát hiện tái diễn.
-- Task E: thực hiện negative test và lưu source audit evidence.
+- Task A: update conditional access policy.
+- Task B: block or restrict legacy authentication paths.
+- Task C: reconcile admin inventory and exceptions.
+- Task D: add regression tests to detect recurrence.
+- Task E: execute negative tests and preserve source audit evidence.
 
-Chỉ định năm người cho năm task **không thay thế** việc có **một finding owner accountable** cho `F-IAM-017`. Owner phải biết task nào blocking, task nào đang chờ, cách xử lý nếu đội thực hiện không thể sửa và khi nào chuyển sang validation.
+Assigning five people to five tasks **does not replace** having **one accountable finding owner** for `F-IAM-017`. The owner must know which task is blocking, which is waiting, how to handle an implementing team unable to fix, and when to move to validation.
 
-## 3. Finding owner chịu trách nhiệm những gì?
+## 3. What Is the Finding Owner Accountable For?
 
-Finding owner không chỉ “nhận ticket”. Vai trò bao phủ toàn bộ vòng đời:
+A finding owner does more than "receive a ticket." The role spans the entire lifecycle:
 
-1. **Tiếp nhận:** xác nhận finding thuộc dịch vụ/tài sản và điều khoản áp dụng.
-2. **Kiểm tra tính rõ ràng:** yêu cầu evidence, scope, observed state, expected state và finding severity.
-3. **Phối hợp triage:** làm rõ mức tác động, khả năng khai thác, phụ thuộc và biện pháp giảm rủi ro trước mắt.
-4. **Đặt kế hoạch:** tìm root cause, chia công việc, xác định assignees, nguồn lực, dependencies và milestone.
-5. **Quản lý thời hạn:** theo dõi due date theo chính sách, nhận diện blocker sớm và escalation khi có rủi ro trễ.
-6. **Điều phối thay đổi:** bảo đảm mọi sửa đổi tuân thủ change control và không gây regression nghiêm trọng.
-7. **Chuẩn bị evidence:** thu hoặc yêu cầu raw evidence, test result, effective configuration và bản ghi phê duyệt.
-8. **Yêu cầu retest:** đưa finding đến người có trách nhiệm xác minh, cung cấp acceptance criteria và dữ liệu.
-9. **Xử lý phản hồi:** nếu retest FAIL hoặc INCONCLUSIVE, mở lại công việc và cập nhật kế hoạch.
-10. **Kết thúc có căn cứ:** đề xuất closure sau khi được xác minh đúng quyền và lưu lịch sử.
-11. **Ngăn tái phát:** cập nhật baseline, automation, runbook và review các trường hợp tương tự.
-12. **Duy trì khả năng audit:** làm rõ ai quyết định, ai thực hiện, khi nào, vì sao, bằng chứng nào hỗ trợ.
+1. **Intake:** confirm the finding belongs to the service/asset and applicable clauses.
+2. **Clarity check:** require evidence, scope, observed state, expected state, and finding severity.
+3. **Triage coordination:** clarify impact, exploitability, dependencies, and immediate risk-reduction measures.
+4. **Planning:** identify root cause, break down work, assignees, resources, dependencies, and milestones.
+5. **Deadline management:** track due dates per policy, identify blockers early, and escalate when at risk of delay.
+6. **Change coordination:** ensure all modifications follow change control and do not cause severe regressions.
+7. **Evidence preparation:** collect or request raw evidence, test results, effective configuration, and approval records.
+8. **Retest request:** submit the finding to the responsible verifier, providing acceptance criteria and data.
+9. **Feedback handling:** if retest is FAIL or INCONCLUSIVE, reopen work and update the plan.
+10. **Justified closure:** propose closure once verified under proper authority and preserve history.
+11. **Recurrence prevention:** update baselines, automation, runbooks, and review similar cases.
+12. **Auditability:** make clear who decided, who executed, when, why, and which evidence supports it.
 
-Owner không bắt buộc tự thực hiện các bước kỹ thuật nếu không có quyền hoặc chuyên môn; nhiệm vụ của owner là **không để thiếu hành động và không làm mất khả năng giải trình**.
+The owner is not required to perform technical steps personally if lacking permissions or expertise; the owner's duty is **ensuring no action is dropped and accountability is never lost**.
 
-## 4. Phân biệt các vai trò dễ bị nhầm lẫn
+## 4. Distinguishing Commonly Confused Roles
 
-| Vai trò | Trách nhiệm chính | Không tự động được phép |
+| Role | Primary Responsibility | Not Automatically Permitted To |
 |---|---|---|
-| **Finding owner** | Chịu trách nhiệm theo dõi việc xử lý finding đến kết luận có căn cứ | Tự chấp nhận mọi residual risk hoặc tự xác nhận độc lập |
-| **Control owner** | Chịu trách nhiệm thiết kế và vận hành một security control | Sở hữu tất cả findings liên quan tới control ở mọi dịch vụ |
-| **Asset/service owner** | Chịu trách nhiệm dịch vụ, nguồn lực, hoạt động kinh doanh hoặc kỹ thuật | Bỏ qua yêu cầu security/compliance do quyền sở hữu tài sản |
-| **Remediation assignee/implementer** | Thực hiện thay đổi cụ thể và cung cấp evidence kỹ thuật | Tự đổi observed FAIL thành PASS nếu chưa có validation |
-| **Risk owner** | Chịu trách nhiệm quyết định cách xử lý rủi ro thuộc phạm vi được giao | Miễn trừ yêu cầu pháp lý/hợp đồng vượt thẩm quyền |
-| **Security/assurance validator** | Kiểm tra evidence, chạy retest, đánh giá closure | Tự sửa chính sách severity nhằm làm finding đạt |
-| **Audit/compliance reviewer** | Xác định yêu cầu áp dụng, độ phù hợp và kết quả kiểm toán | Thay đổi hệ thống production ngoài quyền được cấp |
-| **Program/process owner** | Quản trị chuẩn SLA, workflow, dashboard và cơ chế escalation | Mặc nhiên nhận trách nhiệm remediation của mọi hệ thống |
-| **Incident commander** | Chỉ huy ứng phó khi có sự cố đang diễn ra | Thay thế vĩnh viễn finding owner sau incident nếu không bàn giao |
-| **Third-party/vendor owner** | Quản trị quan hệ nhà cung cấp và điều khoản liên quan | Đảm bảo vendor sẽ sửa đúng hạn chỉ bằng việc gửi email |
+| **Finding owner** | Accountable for tracking finding resolution to a justified conclusion | Unilaterally accept all residual risk or self-validate independently |
+| **Control owner** | Accountable for designing and operating a security control | Own every finding related to that control across all services |
+| **Asset/service owner** | Accountable for the service, resources, business or technical operations | Bypass security/compliance requirements by virtue of asset ownership |
+| **Remediation assignee/implementer** | Execute specific changes and provide technical evidence | Change observed FAIL to PASS without validation |
+| **Risk owner** | Accountable for deciding how to treat risk within assigned scope | Waive legal/contractual requirements beyond authority |
+| **Security/assurance validator** | Inspect evidence, run retests, evaluate closure | Alter severity policy to make a finding pass |
+| **Audit/compliance reviewer** | Determine applicable requirements, adequacy, and audit results | Modify production systems outside granted permissions |
+| **Program/process owner** | Govern SLA standards, workflows, dashboards, and escalation mechanisms | Default to owning remediation for every system |
+| **Incident commander** | Command response during an ongoing incident | Permanently replace the finding owner post-incident without handoff |
+| **Third-party/vendor owner** | Manage vendor relationships and related terms | Guarantee the vendor will fix on time merely by sending an email |
 
-Một người có thể kiêm nhiều vai trò ở tổ chức nhỏ, nhưng khi nguy cơ **tự kiểm tra công việc của mình** là đáng kể, cần kiểm tra độc lập hoặc cơ chế peer review phù hợp rủi ro. Sự trùng vai trò cần được ghi nhận, không giả định độc lập.
+One person may wear multiple hats in a small organization, but when the risk of **checking one's own work** is significant, independent verification or risk-appropriate peer review is required. Role overlap must be documented, not assumed independent.
 
-### Finding owner và risk owner
+### Finding Owner vs. Risk Owner
 
-Finding owner có thể đề xuất ngoại lệ vì nền tảng legacy chưa thể nâng cấp, nhưng **risk acceptance** phải được quyết định theo chính sách bởi risk owner/người có thẩm quyền. Nếu nghĩa vụ bắt buộc không cho phép ngoại lệ nội bộ, rủi ro không thể “được chấp nhận” để biến hành vi không tuân thủ thành tuân thủ.
+A finding owner may propose an exception because a legacy platform cannot yet be upgraded, but **risk acceptance** must be decided per policy by the authorized risk owner. If a mandatory obligation does not permit internal exceptions, the risk cannot be "accepted" to turn non-compliance into compliance.
 
-## 5. Nguyên tắc một đầu mối accountable, nhiều người thực hiện
+## 5. Principle: One Accountable Point, Multiple Implementers
 
-Với một finding cần nhiều nhóm, cách làm hiệu quả thường là **một accountable finding owner được chỉ định** và **nhiều assignees cho các hành động con**.
+For a finding spanning multiple teams, an effective pattern is **one designated accountable finding owner** and **multiple assignees for sub-actions**.
 
 ```mermaid
 flowchart TD
@@ -107,48 +107,48 @@ flowchart TD
   O --> G["Business service owner<br/>Deployment priority"]
 ```
 
-Đường liên kết tới validator và risk owner biểu thị **phối hợp và yêu cầu ra quyết định**, không có nghĩa finding owner được chỉ huy độc lập các quyết định của họ. Phải đảm bảo **tách trách nhiệm**: owner tổ chức công việc; validator có quyền xác nhận hoặc từ chối closure theo bằng chứng; risk owner quyết định ngoại lệ theo thẩm quyền.
+Links to the validator and risk owner represent **coordination and decision requests**, not that the finding owner commands their independent decisions. **Segregation of duties** must be maintained: the owner organizes work; the validator has authority to confirm or reject closure based on evidence; the risk owner decides on exceptions within authority.
 
-### Vì sao “đồng sở hữu ngang nhau” dễ gặp vấn đề?
+### Why "Equal Co-Ownership" Easily Breaks Down
 
-Nếu ticket có ba nhóm “co-owner” nhưng không ai có trách nhiệm tổng hợp, mọi nhóm có thể nói đã hoàn thành phần mình trong khi finding vẫn FAIL. Thay vào đó:
+If a ticket lists three "co-owner" teams with no one accountable for synthesis, every team may claim its part is done while the finding still FAILS. Instead:
 
-- Một owner chịu trách nhiệm cập nhật trạng thái finding.
-- Các workstream có owner riêng và các mốc phải đạt.
-- Người giải quyết xung đột là người có thẩm quyền escalation được ghi rõ.
-- Việc chuyển owner phải có lịch sử chuyển giao và acceptance.
+- One owner is accountable for updating finding status.
+- Workstreams have dedicated task owners and required milestones.
+- Conflict resolution sits with a clearly recorded escalation authority.
+- Changing owners requires a handoff history and acceptance.
 
-Một mô hình tổ chức có thể dùng **team owner** và **named delegate/on-call role** thay cho cá nhân dài hạn; quan trọng là tại mỗi thời điểm có **đầu mối chịu trách nhiệm thực tế**.
+An organization may use a **team owner** and a **named delegate/on-call role** instead of a long-term individual; what matters is having an **actual accountable contact** at every point in time.
 
-## 6. Chọn finding owner theo ranh giới trách nhiệm nào?
+## 6. Selecting a Finding Owner by Responsibility Boundaries
 
-Không nên gán owner theo người phát hiện issue, theo người tạo ticket hoặc theo đội rảnh nhất. Những tiêu chí hữu ích:
+Do not assign the owner based on who found the issue, who opened the ticket, or which team happens to be free. Useful criteria include:
 
-| Tiêu chí | Câu hỏi | Dấu hiệu lựa chọn tốt |
+| Criterion | Question | Sign of a Good Choice |
 |---|---|---|
-| **Quyền tác động** | Ai có thẩm quyền điều phối sửa những thành phần ảnh hưởng chính? | Có quyền lập kế hoạch, huy động hoặc escalation |
-| **Chủ sở hữu tài sản/control** | Hệ thống hoặc security control nào gây ra finding? | Có service/control ownership rõ và được xác nhận |
-| **Kiến thức chuyên môn** | Nhóm nào hiểu root cause và failure mode? | Có thể đề xuất sửa và hướng dẫn test |
-| **Khả năng điều phối** | Ai có thể xử lý phụ thuộc giữa nhiều nhóm/vendor? | Có đầu mối quản trị và kênh escalation |
-| **Nguồn lực** | Ai chịu trách nhiệm bảo đảm task được ưu tiên và có lịch? | Có kế hoạch, milestone và quản lý phụ thuộc |
-| **Phạm vi kinh doanh** | Ai chịu tác động nếu việc sửa gây downtime hoặc thay quy trình? | Phối hợp với business service owner |
-| **Thời hạn và mức rủi ro** | Có cần owner đủ thẩm quyền quyết định khẩn? | Có escalation lên cấp quản lý phù hợp |
-| **Auditability** | Có thể xác định ai đã nhận trách nhiệm ở từng thời điểm? | Named owner, acknowledgement, change log |
+| **Authority to act** | Who has authority to coordinate fixing the primary affected components? | Has authority to plan, mobilize, or escalate |
+| **Asset/control ownership** | Which system or security control caused the finding? | Clear and confirmed service/control ownership |
+| **Domain expertise** | Which team understands the root cause and failure modes? | Can propose fixes and guide testing |
+| **Coordination capability** | Who can manage dependencies across multiple teams/vendors? | Has governance focal points and escalation channels |
+| **Resourcing** | Who is responsible for ensuring tasks are prioritized and scheduled? | Maintains plans, milestones, and dependency management |
+| **Business scope** | Who bears the impact if fixing causes downtime or process changes? | Coordinates with the business service owner |
+| **Deadlines and risk level** | Is an owner with sufficient authority needed for urgent decisions? | Has escalation path to appropriate management |
+| **Auditability** | Can we determine who held responsibility at each point in time? | Named owner, acknowledgement, change log |
 
-### Một số quy tắc gán owner thực hành
+### Practical Ownership Routing Rules
 
-- IAM policy áp sai scope: ưu tiên **owner vận hành policy/IAM** làm finding owner; nhóm ứng dụng phối hợp nếu cần loại legacy path.
-- Vulnerability trong application code: thường **service/application owner** là finding owner; developer nhận nhiệm vụ code fix.
-- Cloud misconfiguration từ shared landing zone: thường **platform control owner** khi root cause nằm trong template chung.
-- Lỗi phát sinh do cấu hình tenant của một sản phẩm SaaS: **customer service/tenant owner** điều phối sửa với vendor.
-- Nhà cung cấp không đáp ứng nghĩa vụ trong hợp đồng: có thể **vendor relationship owner** là đầu mối, nhưng cần security/compliance và business risk owner tham gia.
-- Data retention sai lệch giữa nhiều hệ: lựa chọn owner theo **quy trình dữ liệu chịu trách nhiệm chính**, đồng thời có các subtask cho ứng dụng, storage và đối tác.
+- IAM policy applied with wrong scope: prioritize the **policy/IAM operations owner** as finding owner; application team collaborates if legacy paths must be removed.
+- Vulnerability in application code: typically the **service/application owner** is finding owner; developers receive code-fix tasks.
+- Cloud misconfiguration from a shared landing zone: typically the **platform control owner** when the root cause resides in a shared template.
+- Flaw arising from tenant configuration of a SaaS product: **customer service/tenant owner** coordinates remediation with the vendor.
+- Vendor fails to meet contractual obligations: the **vendor relationship owner** may be the focal point, but security/compliance and business risk owners must participate.
+- Data retention discrepancy across multiple systems: select the owner by the **primary accountable data process**, with subtasks for applications, storage, and partners.
 
-Đây là **gợi ý routing**, không phải quy định áp cho mọi tổ chức. Khi chưa rõ nguyên nhân, có thể đặt **temporary triage owner** chịu trách nhiệm phân tích và tìm người nhận cuối cùng, tránh để ticket mồ côi.
+These are **routing guidelines**, not rigid rules for every organization. When the root cause is unclear, a **temporary triage owner** can be assigned to investigate and find the final recipient, avoiding orphaned tickets.
 
-## 7. Giai đoạn từ phát hiện đến owner được xác nhận
+## 7. Stages from Discovery to Confirmed Owner
 
-Một workflow có thể được thiết kế như sau:
+A workflow can be designed as follows:
 
 ```mermaid
 flowchart TD
@@ -156,405 +156,405 @@ flowchart TD
   B --> C["Map affected service/control"]
   C --> D["Proposed owner assignment"]
   D --> E{"Owner accepts?"}
-  E -->|"Có"| F["Named accountable owner<br/>plan + dependencies"]
-  E -->|"Chưa"| G["Triage coordinator<br/>resolve ownership"]
+  E -->|"Yes"| F["Named accountable owner<br/>plan + dependencies"]
+  E -->|"No"| G["Triage coordinator<br/>resolve ownership"]
   G --> H{"Escalation needed?"}
-  H -->|"Có"| I["Designated decision maker"]
-  H -->|"Không"| D
+  H -->|"Yes"| I["Designated decision maker"]
+  H -->|"No"| D
   I --> D
   F --> J["Implementation + monitoring"]
   J --> K["Independent validation"]
   K --> L{"Closure criteria met?"}
-  L -->|"Không"| J
-  L -->|"Có"| M["Verified close + evidence"]
+  L -->|"No"| J
+  L -->|"Yes"| M["Verified close + evidence"]
 ```
 
-### Các checkpoint bắt buộc
+### Mandatory Checkpoints
 
-1. **Finding hợp lệ:** biết expected state, observed state, phạm vi, nguồn và mức tin cậy.
-2. **Owner proposed:** có service/control routing và căn cứ lựa chọn.
-3. **Owner accepted:** người/nhóm nhận trách nhiệm xác nhận, có quyền và đường escalation.
-4. **Plan recorded:** có tasks, owners, target dates, dependencies, criteria và biện pháp giảm rủi ro trước mắt.
-5. **Implementation evidence:** mọi sửa đổi có change references và kết quả kiểm tra kỹ thuật.
-6. **Validation:** reviewer xác minh điều kiện đóng với evidence còn mới, đúng scope.
-7. **Closure hoặc mở lại:** lưu decision, date, reviewer và trạng thái các exceptions/unknowns.
+1. **Valid finding:** expected state, observed state, scope, source, and confidence level are known.
+2. **Owner proposed:** service/control routing and selection rationale exist.
+3. **Owner accepted:** receiving person/team acknowledges responsibility, with authority and escalation path.
+4. **Plan recorded:** tasks, owners, target dates, dependencies, criteria, and interim risk-reduction measures exist.
+5. **Implementation evidence:** all modifications have change references and technical check results.
+6. **Validation:** reviewer verifies closure criteria with fresh, properly scoped evidence.
+7. **Closure or reopen:** record decision, date, reviewer, and status of exceptions/unknowns.
 
-Trạng thái “Assigned” không nên được coi là đã **accepted** nếu đội nhận việc chưa biết hoặc không có năng lực xử lý. Có thể dùng cơ chế auto-accept theo quy định nếu người/nhóm thực sự được thông báo và chịu trách nhiệm; điều đó phải được định nghĩa trong workflow.
+An "Assigned" status should not be treated as **accepted** if the receiving team is unaware or lacks capability to handle it. An auto-accept rule may be used by policy if the person/team is genuinely notified and held accountable; this must be defined in the workflow.
 
-## 8. Finding owner phải nhận đủ thông tin để làm việc
+## 8. The Finding Owner Must Receive Sufficient Information to Act
 
-Một finding không rõ ràng sẽ khó có người nhận trách nhiệm hoặc sẽ bị giải quyết sai hướng.
+An ambiguous finding will struggle to get an accepted owner or will be resolved in the wrong direction.
 
-| Trường đầu vào | Ý nghĩa đối với owner |
+| Input Field | Meaning for the Owner |
 |---|---|
-| `finding_id`, `source_type` | Định danh và nguồn từ pen test, audit, detection, scan, review |
-| `requirement_id`, `control_id` | Điều kiện được yêu cầu |
-| `asset/service scope` | Cái gì bị ảnh hưởng và ai sở hữu |
-| `observed_state`, `expected_state` | Vấn đề cần khắc phục cụ thể |
-| `evidence_refs`, `collected_at` | Căn cứ và độ mới của dữ liệu |
-| `severity`, `risk_rationale` | Ưu tiên và yêu cầu escalation |
-| `first_seen_at`, `verified_at` | Tuổi thực của phát hiện, không chỉ ngày tạo ticket |
-| `reproduction/test procedure` | Cách xác nhận hiện tượng trong phạm vi cho phép |
-| `acceptance_criteria` | Điều kiện kiểm chứng đã hết lỗi |
-| `deadline_policy`, `target_due_at` | Thời hạn theo thẩm quyền/chính sách |
-| `dependencies`, `vendor involvement` | Những nhóm và điều kiện chặn xử lý |
-| `risk/exception ownership` | Đường xin quyết định nếu không thể sửa ngay |
+| `finding_id`, `source_type` | Identifier and source from pentest, audit, detection, scan, or review |
+| `requirement_id`, `control_id` | The required condition |
+| `asset/service scope` | What is affected and who owns it |
+| `observed_state`, `expected_state` | Specific issue requiring remediation |
+| `evidence_refs`, `collected_at` | Basis and freshness of data |
+| `severity`, `risk_rationale` | Priority and escalation requirements |
+| `first_seen_at`, `verified_at` | True age of the finding, not just ticket creation date |
+| `reproduction/test procedure` | How to confirm the phenomenon within authorized scope |
+| `acceptance_criteria` | Verification conditions showing the flaw is resolved |
+| `deadline_policy`, `target_due_at` | Timeline per authority/policy |
+| `dependencies`, `vendor involvement` | Teams and blocking conditions |
+| `risk/exception ownership` | Path to request a decision if immediate fix is impossible |
 
-Nếu finding thiếu evidence hoặc false positive chưa được phân loại, có thể ở trạng thái **triage** với triage owner; không nên ép đội thực hiện sửa một claim chưa rõ rồi sau đó kết luận họ “quá hạn”.
+If a finding lacks evidence or a potential false positive is not yet classified, it can stay in **triage** with a triage owner; do not force an implementing team to fix an unclear claim and then label them "overdue."
 
-### Phân biệt mức đầy đủ của finding
+### Distinguishing Finding Completeness Levels
 
-- **Validated finding:** có quan sát đáng tin rằng control không đạt.
-- **Suspected finding:** có tín hiệu nghi vấn, cần xác minh.
-- **Evidence gap:** không đủ thông tin để kết luận control; cần thu bổ sung.
-- **Duplicate/same root cause:** liên kết finding khác, chưa tự đóng nếu phạm vi và yêu cầu khác.
-- **Risk accepted exception:** vẫn là sai lệch đã biết, được quản lý riêng theo thẩm quyền.
+- **Validated finding:** credible observation that a control is failing.
+- **Suspected finding:** suspicious signal requiring verification.
+- **Evidence gap:** insufficient information to judge the control; requires supplemental collection.
+- **Duplicate/same root cause:** linked to another finding; do not auto-close if scope and requirements differ.
+- **Risk accepted exception:** still a known deviation, managed separately under authority.
 
-Owner phải biết đang xử lý **loại trường hợp nào** trước khi chốt remediation plan.
+The owner must know **which type of case** they are handling before finalizing a remediation plan.
 
-## 9. Finding lifecycle: owner chịu trách nhiệm tại mọi chuyển trạng thái
+## 9. Finding Lifecycle: Owner Accountability at Every State Transition
 
-Một state machine minh họa:
+An illustrative state machine:
 
-| Trạng thái | Ý nghĩa | Trách nhiệm của finding owner |
+| State | Meaning | Finding Owner Responsibility |
 |---|---|---|
-| `NEW` | Đã ghi nhận tín hiệu hoặc finding ban đầu | Bảo đảm được triage kịp theo chính sách |
-| `TRIAGE` | Xác minh scope, độ tin cậy và mức rủi ro | Phối hợp định danh tài sản, owner và evidence |
-| `ASSIGNED` | Owner được đề xuất/xác nhận | Acknowledge quyền sở hữu và kế hoạch |
-| `PLANNED` | Remediation plan được chấp thuận | Gắn tasks, deadlines, dependencies, acceptance |
-| `IN_PROGRESS` | Đang sửa hoặc triển khai bù trừ | Theo dõi thay đổi, blocker và progress |
-| `READY_FOR_RETEST` | Nhóm sửa báo đã đạt điều kiện | Chuẩn bị evidence, yêu cầu reviewer kiểm tra |
-| `RETEST_FAILED` | Kiểm chứng mới vẫn có sai lệch | Mở lại, điều tra, cập nhật root cause/plan |
-| `RETEST_INCONCLUSIVE` | Bằng chứng hoặc phương pháp chưa đủ | Khắc phục evidence gap và thử lại |
-| `CLOSED_VERIFIED` | Người có thẩm quyền xác nhận đã đạt tiêu chí | Lưu closure decision, reviewer và evidence |
-| `RISK_ACCEPTED` | Sai lệch chưa sửa nhưng có quyết định ngoại lệ hợp lệ | Giữ điều kiện, owner, hạn và monitoring; không gọi PASS |
-| `INVALIDATED` / `DUPLICATE` | Không phải finding hợp lệ hoặc có bản ghi gốc | Giữ reason, reviewer và liên kết lịch sử |
+| `NEW` | Initial signal or finding recorded | Ensure timely triage per policy |
+| `TRIAGE` | Verify scope, confidence, and risk level | Coordinate identification of assets, owner, and evidence |
+| `ASSIGNED` | Owner proposed/confirmed | Acknowledge ownership and plan |
+| `PLANNED` | Remediation plan approved | Attach tasks, deadlines, dependencies, acceptance |
+| `IN_PROGRESS` | Fixing or deploying compensation | Track changes, blockers, and progress |
+| `READY_FOR_RETEST` | Implementing team reports criteria met | Prepare evidence, request reviewer inspection |
+| `RETEST_FAILED` | Fresh verification still shows deviation | Reopen, investigate, update root cause/plan |
+| `RETEST_INCONCLUSIVE` | Evidence or method is insufficient | Resolve evidence gap and retry |
+| `CLOSED_VERIFIED` | Authorized person confirms criteria met | Preserve closure decision, reviewer, and evidence |
+| `RISK_ACCEPTED` | Unfixed deviation with valid exception decision | Maintain conditions, owner, expiry, and monitoring; do not call PASS |
+| `INVALIDATED` / `DUPLICATE` | Invalid finding or canonical record exists | Preserve reason, reviewer, and historical link |
 
-Các tên trạng thái là **ví dụ thiết kế nội bộ**. Có tổ chức tách trạng thái finding và trạng thái exception thành **hai luồng liên quan**; điều quan trọng là không gộp `CLOSED_VERIFIED` với `RISK_ACCEPTED` thành một “Closed” thiếu lý do.
+State names are **internal design examples**. Some organizations split finding status and exception status into **two linked streams**; what matters is not collapsing `CLOSED_VERIFIED` and `RISK_ACCEPTED` into a single "Closed" without rationale.
 
-**Không xoá lịch sử:** nếu finding ở `RETEST_FAILED` rồi chuyển lại `IN_PROGRESS`, phải giữ kết quả thất bại, không thay thế bằng một dấu “Đang sửa” làm mất bằng chứng.
+**Never erase history:** if a finding moves from `RETEST_FAILED` back to `IN_PROGRESS`, preserve the failed result rather than overwriting it with "In progress" and losing evidence.
 
-## 10. RACI cho finding remediation
+## 10. RACI for Finding Remediation
 
-**RACI** giúp xác định ai **Responsible** (thực hiện), **Accountable** (chịu trách nhiệm giải trình), **Consulted** (tham vấn) và **Informed** (được thông tin).
+**RACI** clarifies who is **Responsible** (executes), **Accountable** (answers for outcome), **Consulted**, and **Informed**.
 
-Một mô hình tham khảo:
+A reference model:
 
-| Hoạt động | Finding owner | Remediation engineer | Security validator | Risk owner | Business/service owner |
+| Activity | Finding owner | Remediation engineer | Security validator | Risk owner | Business/service owner |
 |---|---|---|---|---|---|
-| Xác nhận nhận finding và lập kế hoạch | **A/R** | C | C | I | C |
-| Khắc phục cấu hình/mã nguồn | **A** về điều phối | **R** | C | I | C |
-| Quyết định ưu tiên tài nguyên | R trong điều phối | C | C | C | **A** theo quyền ngân sách |
-| Kiểm tra remediation evidence | R cung cấp | R hỗ trợ | **A/R** về kết luận kiểm chứng | I | I |
-| Quyết định chấp nhận residual risk | C | C | C | **A/R** | C |
-| Phê duyệt change production | C | R | C | I | **A** hoặc change authority được quy định |
-| Đóng finding sau retest | R đề xuất | C | **A** về kết quả assurance | I | I |
-| Theo dõi ngoại lệ còn hiệu lực | **R** nếu được giao | C | C | **A** về quyết định rủi ro | C |
+| Acknowledge finding and create plan | **A/R** | C | C | I | C |
+| Remediate config/source code | **A** for coordination | **R** | C | I | C |
+| Decide resource prioritization | R in coordination | C | C | C | **A** per budget authority |
+| Inspect remediation evidence | R to provide | R to support | **A/R** for verification verdict | I | I |
+| Decide residual risk acceptance | C | C | C | **A/R** | C |
+| Approve production change | C | R | C | I | **A** or designated change authority |
+| Close finding after retest | R to propose | C | **A** for assurance outcome | I | I |
+| Monitor active exceptions | **R** if assigned | C | C | **A** for risk decision | C |
 
-**RACI cần đọc theo từng quyết định**, không bắt buộc “finding owner là A” cho tất cả mọi hàng. Ở hoạt động phê duyệt rủi ro, accountable phải là **risk owner có thẩm quyền**; ở retest, trách nhiệm kết luận nên thuộc **validator**. Một RACI thật phải phù hợp organizational policy và authority matrix.
+**RACI must be read per decision**, not forcing "finding owner is A" on every row. For risk approval, accountable must be the **authorized risk owner**; for retesting, conclusion accountability should sit with the **validator**. A real RACI must align with organizational policy and the authority matrix.
 
-Không sử dụng bảng trên để tuyên bố finding owner có quyền override assessor hoặc bỏ qua change approval.
+Do not use the table above to claim the finding owner can override an assessor or bypass change approval.
 
-## 11. Đối mặt với nhiều nhóm và tranh chấp ownership
+## 11. Handling Multiple Teams and Ownership Disputes
 
-Một finding có thể đi qua application code, platform, network, IAM và vendor, làm xuất hiện câu hỏi “của đội nào?”.
+A finding may span application code, platform, network, IAM, and vendors, raising the question "whose team owns this?"
 
-### Quy trình giải quyết không làm chậm xử lý
+### Resolution Process Without Slowing Remediation
 
-1. Giữ một **temporary triage owner** trong lúc phân tích, không để ticket trống owner.
-2. Tách rõ **symptom**, **affected service**, **root-cause hypotheses** và **control accountability**.
-3. Xác định ai có quyền điều phối fix chính hoặc quyết định ưu tiên toàn bộ workstream.
-4. Liệt kê từng nhóm cần hành động với `task_owner`, `milestone` và dependency.
-5. Ghi quyết định ai là finding owner và thời điểm acceptance.
-6. Nếu không thống nhất, escalate tới **service/control ownership authority** đã được quy định.
-7. Giữ biện pháp containment và lịch reporting trong khi tranh chấp được xử lý.
-8. Khi root cause đổi, chuyển owner có lịch sử, không hủy ticket hoặc reset aging tùy tiện.
+1. Maintain a **temporary triage owner** during analysis; never leave a ticket unowned.
+2. Separate **symptom**, **affected service**, **root-cause hypotheses**, and **control accountability**.
+3. Identify who has authority to coordinate the primary fix or prioritize the whole workstream.
+4. List every team needing action with `task_owner`, `milestone`, and dependencies.
+5. Record the decision on who is finding owner and the acceptance timestamp.
+6. If unresolved, escalate to the designated **service/control ownership authority**.
+7. Maintain containment measures and reporting cadence while the dispute is resolved.
+8. When the root cause shifts, transfer ownership with history—do not cancel the ticket or arbitrarily reset aging.
 
-### Ví dụ cross-team
+### Cross-Team Example
 
-Finding: “Audit events từ tài khoản admin không vào SIEM”.
+Finding: "Audit events from admin accounts are not reaching the SIEM."
 
-- IAM vận hành identity provider.
-- Platform vận hành log transport.
-- SOC/SIEM vận hành ingestion và detection.
-- Security assurance yêu cầu end-to-end proof.
+- IAM operates the identity provider.
+- Platform operates log transport.
+- SOC/SIEM operates ingestion and detection.
+- Security assurance requires end-to-end proof.
 
-Nếu vấn đề chưa rõ, một owner điều phối được chỉ định để bảo đảm **source event → export → transport → ingest → query/alert** được kiểm tra. Owner task có thể thay đổi theo nơi phát hiện lỗi thực; việc chốt trách nhiệm phải dựa trên **ràng buộc quyền sở hữu dịch vụ/control**, không phải nơi thông báo cuối cùng xuất hiện.
+If the cause is unclear, a coordinating owner is designated to ensure **source event → export → transport → ingest → query/alert** is checked. Task owners may shift depending on where the actual flaw is found; finalizing accountability must be based on **service/control ownership boundaries**, not where the final alert surfaced.
 
-## 12. Severity, due date và quyền quyết định của owner
+## 12. Severity, Due Dates, and Owner Decision Authority
 
-Finding owner cần biết **mức rủi ro và hạn xử lý**, nhưng không nên tự thay severity hoặc tự kéo dài hạn để dashboard đẹp.
+The finding owner needs to know **risk level and remediation deadline**, but should not unilaterally alter severity or extend due dates just to make dashboards look better.
 
-Phân loại cần xem:
+Classification considerations:
 
-- Loại requirement và nghĩa vụ pháp lý/hợp đồng, bao gồm deadlines có thể áp dụng.
-- Mức ảnh hưởng confidentiality, integrity, availability và business impact.
-- Quyền truy cập, dữ liệu nhạy cảm, production exposure, Internet-facing attack surface.
-- Mức độ đã được khai thác hoặc có incident/active threat hay chưa.
-- Tính phổ biến của lỗi: một asset hay nhiều accounts, common control hay isolated config.
-- Biện pháp bù trừ hiện có và **bằng chứng hiệu lực**.
-- Khả năng khôi phục, phát hiện, phản ứng và thời gian phơi nhiễm.
-- Độ tin cậy của bằng chứng và các khoảng trống chưa biết.
+- Requirement type and legal/contractual obligations, including applicable deadlines.
+- Confidentiality, integrity, availability, and business impact.
+- Privilege level, sensitive data, production exposure, internet-facing attack surface.
+- Whether it has been exploited or involves an incident/active threat.
+- Prevalence of the flaw: one asset vs. many accounts, common control vs. isolated config.
+- Existing compensating controls and **evidence of effectiveness**.
+- Recovery, detection, response capability, and exposure duration.
+- Evidence confidence and unknown gaps.
 
-**Severity của finding** và **priority của công việc remediation** có liên quan nhưng không đồng nhất. Một vấn đề High có thể cần containment tức thời, còn sửa triệt để mất nhiều đợt deploy. Một finding thấp về kỹ thuật vẫn có thể bị gắn deadline bắt buộc theo hợp đồng.
+**Finding severity** and **remediation work priority** are related but not identical. A High issue may need immediate containment while the durable fix takes multiple deployments. A technically low finding may still carry a mandatory contractual deadline.
 
-### Bảng ví dụ theo mức độ
+### Illustrative Table by Severity
 
-| Severity minh họa | Hành động owner | Escalation |
+| Illustrative Severity | Owner Action | Escalation |
 |---|---|---|
-| **Critical** | Xác nhận khẩn, containment, thông báo owner kinh doanh và IR khi có dấu hiệu sự cố | Kích hoạt tuyến khẩn theo policy |
-| **High** | Kế hoạch ngắn hạn, milestone rõ, review thường xuyên | Escalate sớm khi blocker đe dọa deadline |
-| **Medium** | Ưu tiên trong lịch delivery, có acceptance và retest | Theo dõi theo chu kỳ phù hợp |
-| **Low** | Bổ sung backlog có kiểm soát, deadline theo policy | Escalate khi trễ hoặc phạm vi tăng |
+| **Critical** | Urgent acknowledgement, containment, notify business owner and IR if incident signs exist | Trigger emergency path per policy |
+| **High** | Short-term plan, clear milestones, frequent review | Escalate early when blockers threaten deadline |
+| **Medium** | Prioritize in delivery schedule, with acceptance and retest | Track on appropriate cycle |
+| **Low** | Add to controlled backlog, deadline per policy | Escalate if overdue or scope expands |
 
-Không có một bộ thời hạn 24 giờ/7 ngày/30 ngày áp dụng mặc định cho mọi tổ chức. **Thời hạn thực tế phải lấy từ policy, nghĩa vụ và quyết định đã duyệt.**
+There is no default 24-hour/7-day/30-day timeline applying to every organization. **Actual deadlines must come from policy, obligations, and approved decisions.**
 
-## 13. SLA/OLA: các mốc thời gian cần phân biệt
+## 13. SLA/OLA: Time Milestones to Distinguish
 
-Để quản trị finding owner minh bạch, cần phân biệt:
+To govern finding ownership transparently, distinguish:
 
-| Thời gian | Mốc bắt đầu và kết thúc | Chỉ số |
+| Time Metric | Start and End Milestones | Indicator |
 |---|---|---|
-| **Time to acknowledge** | Từ lúc finding được giao hợp lệ đến lúc owner xác nhận | Độ trễ ownership acceptance |
-| **Time to plan** | Từ validated finding đến khi có remediation plan được duyệt | Độ trễ lập kế hoạch |
-| **Time to contain** | Từ xác nhận rủi ro đến khi biện pháp tạm giảm ảnh hưởng có hiệu lực | Thời gian giảm phơi nhiễm ban đầu |
-| **Time to implement** | Từ lúc kế hoạch bắt đầu đến khi fix được triển khai | Thời gian thực thi |
-| **Time to retest** | Từ ready for retest đến khi validator hoàn tất phép kiểm | Thời gian chờ kiểm chứng |
-| **Time to verified close** | Từ verified finding đến closure có bằng chứng | Tuổi finding hoàn chỉnh |
-| **Overdue age** | Từ mốc due date đã duyệt tới thời điểm quan sát hoặc closure trễ | Mức quá hạn |
+| **Time to acknowledge** | From valid finding assignment to owner confirmation | Ownership acceptance lag |
+| **Time to plan** | From validated finding to approved remediation plan | Planning lag |
+| **Time to contain** | From risk confirmation to effective interim impact reduction | Initial exposure-reduction time |
+| **Time to implement** | From plan start to fix deployment | Execution duration |
+| **Time to retest** | From ready for retest to validator completing inspection | Verification wait time |
+| **Time to verified close** | From verified finding to evidence-backed closure | Complete finding age |
+| **Overdue age** | From approved due date to observation time or late closure | Overdue duration |
 
-Nếu tổ chức tạm dừng SLA vì đang chờ vendor hoặc chờ maintenance window, phải có **pause policy đã duyệt**, reason và thời gian; không tự bỏ những ngày chờ khỏi số đo. Thời hạn compliance bắt buộc bên ngoài có thể **không được tạm dừng** chỉ vì workflow nội bộ đang đợi.
+If an organization pauses an SLA while waiting on a vendor or maintenance window, there must be an **approved pause policy**, reason, and duration; do not silently subtract waiting days from metrics. External mandatory compliance deadlines may **not be pauseable** just because internal workflows are waiting.
 
-### Ví dụ thời gian
+### Timeline Example
 
-Giả sử finding được verified vào **01/11/2026 09:00 UTC**, gán owner lúc **01/11 12:00**, owner acknowledge lúc **02/11 08:00**, fix triển khai **07/11 10:00**, validator retest PASS **08/11 09:00**.
+Suppose a finding is verified on **2026-11-01 09:00 UTC**, assigned an owner at **11/01 12:00**, acknowledged by the owner at **11/02 08:00**, fix deployed **11/07 10:00**, and validator retest PASSES **11/08 09:00**.
 
-- Time to acknowledge kể từ khi assignment hợp lệ: **20 giờ**.
-- Time to verified close kể từ verified timestamp: **7 ngày**.
-- “Fix deployed” tại 07/11 không phải thời điểm verified closure.
-- Nếu policy có thời hạn closure **05/11**, finding trễ dù retest PASS sau đó; phải báo overdue history trung thực.
+- Time to acknowledge from valid assignment: **20 hours**.
+- Time to verified close from verified timestamp: **7 days**.
+- "Fix deployed" on 11/07 is not the verified closure timestamp.
+- If policy required closure by **11/05**, the finding was late even though retest PASSED later; overdue history must be reported honestly.
 
-Số liệu là ví dụ, không phải SLA mặc định.
+Numbers are illustrative, not a default SLA.
 
-## 14. Khi nào finding owner cần escalation?
+## 14. When Must a Finding Owner Escalate?
 
-Owner phải báo cáo và yêu cầu hỗ trợ theo tuyến escalation phù hợp trước khi rủi ro trở nên nghiêm trọng, không chờ đến ngày trễ.
+The owner must report and request support via the appropriate escalation path before risk becomes severe, without waiting for the overdue date.
 
-Các trigger thường hữu ích:
+Commonly useful triggers:
 
-- Không có team nhận ownership trong giới hạn routing/triage.
-- Một task trọng yếu bị kẹt do quyền, ngân sách, vendor hoặc change freeze.
-- Deadline có nguy cơ không đạt, không có phương án containment phù hợp.
-- Severity/risk tăng do tài sản mới, khai thác thực tế hoặc dữ liệu nhạy cảm.
-- Nhiều findings cùng root cause cho thấy systemic issue.
-- Retest liên tục FAIL hoặc remediation gây regression.
-- Ngoại lệ sắp hết hạn hoặc đã quá hạn.
-- Quyết định rủi ro cần cấp cao hơn quyền của finding owner.
-- Nghi ngờ sự cố đang xảy ra, yêu cầu IR/cấp xử lý khẩn.
+- No team accepts ownership within routing/triage limits.
+- A critical task is blocked by permissions, budget, vendor, or change freeze.
+- Deadline is at risk of being missed with no suitable containment option.
+- Severity/risk increases due to new assets, active exploitation, or sensitive data.
+- Multiple findings share the same root cause, indicating a systemic issue.
+- Retests repeatedly FAIL or remediation causes regressions.
+- An exception is nearing expiry or has expired.
+- A risk decision requires higher authority than the finding owner holds.
+- Suspected active incident requiring IR/emergency handling.
 
-### Mẫu escalation hữu ích
+### Useful Escalation Template
 
-Thông điệp escalation nên trả lời:
+An escalation message should answer:
 
-- **What:** finding ID, claim, ảnh hưởng tới service/assets.
-- **Why now:** severity, exposure, deadline, sự kiện mới.
-- **What is blocked:** task và dependency cụ thể; từ khi nào.
-- **Options:** sửa, containment, giảm scope được phép, biện pháp bù trừ, phương án thay thế.
-- **Decision requested:** nguồn lực, lựa chọn kỹ thuật, chấp nhận rủi ro thuộc quyền ai.
-- **Next checkpoint:** khi nào cập nhật tình hình, người chịu trách nhiệm thông báo.
+- **What:** finding ID, claim, impact on services/assets.
+- **Why now:** severity, exposure, deadline, new events.
+- **What is blocked:** specific task and dependency; since when.
+- **Options:** fix, containment, authorized scope reduction, compensating measures, alternatives.
+- **Decision requested:** resources, technical choice, risk acceptance under whose authority.
+- **Next checkpoint:** when status updates will occur, who is responsible for communicating.
 
-Không gửi “URGENT: please help” chung chung mà thiếu căn cứ và quyết định cần thiết.
+Do not send a generic "URGENT: please help" lacking rationale and the required decision.
 
-## 15. Finding owner quản lý remediation plan thế nào?
+## 15. How Does a Finding Owner Manage a Remediation Plan?
 
-Một remediation plan nên giải thích **thay đổi gì để control đạt**, không chỉ “cập nhật server”.
+A remediation plan should explain **what changes to make the control pass**, not just "update server."
 
-| Thành phần | Nội dung cần có |
+| Component | Required Content |
 |---|---|
-| Root cause hypothesis/verified | Điều đang gây ra gap; mức chắc chắn và evidence |
-| Containment | Hạn chế tác động ngay trong khi chờ sửa triệt để |
-| Permanent fix | Thay đổi thiết kế/config/code/process cần thực hiện |
+| Root cause hypothesis/verified | What is causing the gap; confidence level and evidence |
+| Containment | Immediate impact limitation while awaiting durable fix |
+| Permanent fix | Design/config/code/process changes required |
 | Work breakdown | Task ID, assignee, dependencies, milestones |
 | Change safety | Test environment, canary, approval, rollback/stop criteria |
 | Security regression | Positive/negative tests, permission tests, logging |
 | Business impact | Downtime, performance, customer effect, communication |
-| Acceptance criteria | Điều kiện rõ để validator kết luận |
+| Acceptance criteria | Clear conditions for the validator to conclude |
 | Evidence package | Raw config/log/test, IDs, timestamps, query/version |
-| Due date và escalation | Hạn theo policy và điều kiện cập nhật risk |
-| Reassessment triggers | Thay scope/architecture/threat/requirements |
+| Due date and escalation | Deadline per policy and risk-update conditions |
+| Reassessment triggers | Changes to scope/architecture/threat/requirements |
 
-**Sửa một symptom chưa đủ:** chặn một user cụ thể không thay thế việc sửa quy tắc tạo role quá rộng; vá một host không đủ nếu image build pipeline tiếp tục sinh ra cấu hình lỗi.
+**Fixing one symptom is not enough:** blocking a single user does not replace fixing an overly broad role-creation rule; patching one host is insufficient if the image build pipeline keeps generating the flawed configuration.
 
-### Ví dụ plan cho IAM
+### Example IAM Plan
 
-1. Khóa đường legacy authentication đang tạo bypass trong scope được phê duyệt.
-2. Đối chiếu admin inventory ở mọi tenant production đã xác định.
-3. Sửa policy assignment và exception list.
-4. Triển khai qua change control và có rollback.
-5. Thử các đường đăng nhập đã bị bypass bằng tài khoản thử có quyền.
-6. Xác minh sign-in audit log thể hiện quyết định enforce/deny.
-7. Thêm kiểm tra regression khi thêm protocol hoặc tenant mới.
-8. Nộp bằng chứng; validator retest và quyết định closure.
+1. Lock down the legacy authentication path causing bypass within approved scope.
+2. Reconcile admin inventory across all identified production tenants.
+3. Fix policy assignments and the exception list.
+4. Deploy via change control with rollback.
+5. Test previously bypassed login paths using authorized test accounts.
+6. Verify sign-in audit logs reflect enforce/deny decisions.
+7. Add regression checks when adding new protocols or tenants.
+8. Submit evidence; validator retests and decides closure.
 
-## 16. Evidence mà finding owner phải duy trì
+## 16. Evidence the Finding Owner Must Maintain
 
-**Evidence chất lượng tốt** giúp phân biệt “đội kỹ thuật đã nói sửa xong” và “security requirement đã được kiểm chứng”.
+**High-quality evidence** distinguishes "engineering says it is fixed" from "the security requirement has been verified."
 
-| Nhóm evidence | Ví dụ | Câu hỏi kiểm chứng |
+| Evidence Group | Example | Verification Question |
 |---|---|---|
-| **Baseline** | Requirement/control version, risk decision, expected state | Thực tế cần đạt điều gì? |
-| **Original observation** | Scan results, log, authorized test, audit workpaper | Lỗi đã tồn tại trong scope nào? |
-| **Scope/population** | Asset inventory, identities, tenants, regions | Có đối tượng nào bị bỏ sót? |
-| **Change evidence** | PR, deployment ID, config diff, approval | Điều gì đã thay đổi và ai phê duyệt? |
-| **Effective state** | Live configuration, policy bindings, service inventory | Sửa đổi đã vào đúng môi trường chưa? |
-| **Behavioral verification** | Negative test, restore test, end-to-end log/alert | Control có hoạt động đúng không? |
-| **Risk/exception** | Owner approval, bù trừ, expiry, monitoring | Sai lệch nào vẫn còn được quản lý? |
-| **Independent review** | Validator ID, test method, result, limitations | Ai đủ quyền xác nhận closure? |
-| **Retention/integrity** | Raw refs, timestamp UTC, manifest/hash, access log | Có thể audit lại hồ sơ không? |
+| **Baseline** | Requirement/control version, risk decision, expected state | What actually needs to be met? |
+| **Original observation** | Scan results, logs, authorized tests, audit workpapers | Within what scope did the flaw exist? |
+| **Scope/population** | Asset inventory, identities, tenants, regions | Were any targets missed? |
+| **Change evidence** | PR, deployment ID, config diff, approval | What changed and who approved it? |
+| **Effective state** | Live configuration, policy bindings, service inventory | Did the change reach the right environment? |
+| **Behavioral verification** | Negative tests, restore tests, end-to-end logs/alerts | Does the control work properly? |
+| **Risk/exception** | Owner approval, compensation, expiry, monitoring | Which deviations remain managed? |
+| **Independent review** | Validator ID, test method, result, limitations | Who is authorized to confirm closure? |
+| **Retention/integrity** | Raw refs, UTC timestamp, manifest/hash, access log | Can the record be re-audited? |
 
-**Finding owner không cần tự tạo mọi artifact**, nhưng phải đảm bảo **evidence được thu đúng lúc, đúng scope, có thể truy vết và được lưu an toàn**. Raw logs và bản sao cấu hình có thể chứa dữ liệu cá nhân, token, địa chỉ nội bộ hoặc quyền nhạy cảm; sử dụng kho phân quyền và redaction có thể giải thích.
+**The finding owner does not have to generate every artifact**, but must ensure **evidence is collected at the right time, in the right scope, traceable, and securely stored**. Raw logs and config snapshots may contain personal data, tokens, internal addresses, or sensitive permissions; use role-restricted repositories and defensible redaction.
 
-Checksum trùng chỉ hỗ trợ kết luận artifact không bị thay đổi so với manifest đáng tin; không chứng minh dữ liệu nguồn đúng nếu collector lấy sai tenant hoặc query sai.
+A matching checksum only helps confirm an artifact has not changed relative to a trusted manifest; it does not prove the source data is right if the collector queried the wrong tenant or ran the wrong query.
 
-## 17. Closure criteria phải được xác định trước khi sửa
+## 17. Closure Criteria Must Be Defined Before Fixing
 
-Một phát hiện có thể bị “đóng nhầm” khi chỉ xem checklist công việc thay vì điều kiện control đạt. Finding owner nên thống nhất **acceptance criteria** với validator **trước khi triển khai remediation**.
+A finding can be "closed by mistake" when checking only a task checklist instead of control-passing conditions. The finding owner should agree on **acceptance criteria** with the validator **before implementing remediation**.
 
-Ví dụ finding “legacy admin MFA bypass”:
+Example finding "legacy admin MFA bypass":
 
-| Điều kiện đóng | Phép kiểm đề xuất |
+| Closure Condition | Proposed Check |
 |---|---|
-| Admin population đúng và đủ scope | IAM role inventory đối chiếu từ nguồn authoritative |
-| Policy áp vào mọi admin path liên quan | Effective assignments và exception list |
-| Bypass cũ không còn hoạt động | Negative login test đã được ủy quyền, đúng protocol |
-| Những đường đăng nhập hợp lệ tiếp tục hoạt động | Positive login smoke test |
-| Audit events ghi đúng enforcement | Source log + SIEM ingest correlation |
-| Trường hợp emergency access được kiểm soát | Approved exception policy, logging, ownership và review |
-| Không có regression trong service chính | Integration/smoke tests và post-change monitoring |
-| Evidence review hoàn tất | Validator sign-off và links tới raw artifacts |
+| Admin population is accurate and full scope | IAM role inventory reconciled from authoritative source |
+| Policy applies to all relevant admin paths | Effective assignments and exception list |
+| Old bypass no longer works | Authorized negative login test on relevant protocols |
+| Legitimate login paths continue working | Positive login smoke test |
+| Audit events accurately record enforcement | Source log + SIEM ingest correlation |
+| Emergency access cases are controlled | Approved exception policy, logging, ownership, and review |
+| No regression in core services | Integration/smoke tests and post-change monitoring |
+| Evidence review complete | Validator sign-off and links to raw artifacts |
 
-**Closure không yêu cầu “zero risk tuyệt đối”**, nhưng phải đáp ứng đầy đủ **tiêu chí của finding đã được xác định** và công bố residual risk/limitations. Nếu chưa đủ bằng chứng để đo một điều kiện bắt buộc, kết luận có thể **INCONCLUSIVE**, không được mặc định PASS.
+**Closure does not require "absolute zero risk,"** but must fully meet the **defined finding criteria** and disclose residual risk/limitations. If evidence is insufficient to measure a mandatory condition, the verdict may be **INCONCLUSIVE**, never default PASS.
 
-## 18. Independent retest và quyền đóng finding
+## 18. Independent Retest and Finding Closure Authority
 
-Nguyên tắc quan trọng:
+Key principle:
 
-> Người triển khai fix có thể đề xuất “ready for validation”; việc xác nhận remediation có hiệu quả nên tuân theo cơ chế review độc lập phù hợp mức rủi ro.
+> The fix implementer may propose "ready for validation"; confirming remediation effectiveness should follow an independent review mechanism commensurate with the risk level.
 
-### Retest cần kiểm gì?
+### What Must Retesting Check?
 
-1. Môi trường đã sửa đúng: production account/tenant/resource IDs.
-2. Control requirement và acceptance criteria còn áp dụng.
-3. Phạm vi population không bị giảm giả tạo do filter hoặc exception mới.
-4. Kết quả **negative test** chứng minh đường sai bị từ chối.
-5. Kết quả **positive test** chứng minh chức năng hợp lệ còn hoạt động.
-6. Effective configuration phù hợp change đã duyệt.
-7. Logging/monitoring liên quan ghi nhận behavior như yêu cầu.
-8. Remediation không tạo lỗ hổng mới hoặc regression trong phạm vi kiểm tra.
-9. Evidence có nguồn, thời gian, method, reviewer và giới hạn.
-10. Kết luận được ghi với reason và finding lifecycle update.
+1. The right environment was fixed: production account/tenant/resource IDs.
+2. Control requirements and acceptance criteria still apply.
+3. Population scope was not artificially shrunk via filters or new exceptions.
+4. **Negative test** results prove disallowed paths are denied.
+5. **Positive test** results prove legitimate functions still work.
+6. Effective configuration matches the approved change.
+7. Related logging/monitoring records behavior as required.
+8. Remediation did not introduce new vulnerabilities or regressions within tested scope.
+9. Evidence includes source, timestamp, method, reviewer, and limitations.
+10. Conclusion is recorded with rationale and finding lifecycle update.
 
-Nếu retest FAIL, owner quay lại phối hợp khắc phục và ghi lịch sử. Nếu retest INCONCLUSIVE do thiếu quyền hoặc lỗi môi trường kiểm thử, owner phải giải quyết evidence gap; không đổi finding sang CLOSED_VERIFIED.
+If retest FAILS, the owner returns to coordinate fixes and preserves history. If retest is INCONCLUSIVE due to missing permissions or test environment errors, the owner must resolve the evidence gap; do not move the finding to CLOSED_VERIFIED.
 
-### Ví dụ phân biệt kết quả
+### Examples Distinguishing Outcomes
 
-- **Fix deployed, test chưa chạy:** `READY_FOR_RETEST`, chưa phải PASS.
-- **Có test thành công chỉ ở staging:** evidence cho staging, không tự chứng minh production.
-- **Negative test FAIL (vẫn bypass):** `RETEST_FAILED` và finding tiếp tục mở.
-- **Test không có raw logs hoặc sai principal:** `RETEST_INCONCLUSIVE`.
-- **Test đầy đủ, không bypass trong scope, reviewer chấp nhận:** `CLOSED_VERIFIED`, có thể còn monitoring theo risk.
+- **Fix deployed, tests not yet run:** `READY_FOR_RETEST`, not yet PASS.
+- **Passing test only in staging:** evidence for staging, does not prove production.
+- **Negative test FAILS (still bypasses):** `RETEST_FAILED` and finding stays open.
+- **Test lacks raw logs or uses wrong principal:** `RETEST_INCONCLUSIVE`.
+- **Full tests, no bypass in scope, reviewer accepts:** `CLOSED_VERIFIED`, potentially with risk-based ongoing monitoring.
 
-## 19. Risk acceptance không phải chuyển nghĩa finding thành PASS
+## 19. Risk Acceptance Does Not Turn a Finding into PASS
 
-Một finding có thể chưa sửa vì hạn chế kỹ thuật, kinh doanh hoặc nhà cung cấp. Trong trường hợp tổ chức cho phép, risk owner có thẩm quyền có thể **chấp nhận residual risk có điều kiện và có thời hạn**.
+A finding may remain unfixed due to technical, business, or vendor constraints. Where permitted by the organization, an authorized risk owner may **accept residual risk conditionally and for a bounded time**.
 
-Để không làm mờ sự thật, cần giữ hai trường độc lập:
+To avoid obscuring the truth, keep two independent fields:
 
-- **Measured finding/control status:** những gì đã kiểm chứng, ví dụ `FAIL` hoặc `INCONCLUSIVE`.
-- **Risk treatment/decision:** `REMEDIATE`, `COMPENSATE`, `ACCEPTED_EXCEPTION`, `AVOID` hoặc phương án được phê duyệt khác.
+- **Measured finding/control status:** what was verified, e.g., `FAIL` or `INCONCLUSIVE`.
+- **Risk treatment/decision:** `REMEDIATE`, `COMPENSATE`, `ACCEPTED_EXCEPTION`, `AVOID`, or another approved option.
 
-| Trường exception | Ý nghĩa |
+| Exception Field | Meaning |
 |---|---|
-| `exception_id`, `finding_id` | Liên kết sai lệch |
-| `risk_owner` và `approver` | Quyết định thuộc thẩm quyền nào |
-| Scope và điều kiện | Tài sản, dữ liệu, hành vi bị lệch |
-| Residual risk | Tác động, khả năng, giả định và mức chấp nhận |
-| Compensating controls | Những biện pháp có evidence kiểm thử |
-| Effective/expiry dates | Điều kiện tạm thời, không mở vô hạn |
-| Monitoring/review | Tần suất và trigger hết hiệu lực |
-| Remediation plan | Cách đưa trở lại baseline |
-| Audit trail | Ai duyệt, thay đổi gì, thời gian và lý do |
+| `exception_id`, `finding_id` | Links the deviation |
+| `risk_owner` and `approver` | Under whose authority the decision sits |
+| Scope and conditions | Deviating assets, data, and behaviors |
+| Residual risk | Impact, likelihood, assumptions, and acceptance level |
+| Compensating controls | Measures with test evidence |
+| Effective/expiry dates | Temporary conditions, not open-ended |
+| Monitoring/review | Frequency and expiration triggers |
+| Remediation plan | How to return to baseline |
+| Audit trail | Who approved, what changed, timestamp, and rationale |
 
-**Owner không tự có quyền biến một vi phạm nghĩa vụ pháp luật, hợp đồng hoặc tiêu chuẩn bắt buộc thành hợp lệ** chỉ nhờ văn bản chấp nhận rủi ro nội bộ. Trong trường hợp này cần phối hợp legal/compliance và người có thẩm quyền ngoài tổ chức khi có nghĩa vụ.
+**An owner does not have authority to turn a violation of law, contract, or mandatory standard into compliant** merely through an internal risk acceptance document. In such cases, coordinate with legal/compliance and external authorities where obligations apply.
 
-## 20. Ownership transfer: khi nào và thực hiện thế nào?
+## 20. Ownership Transfer: When and How to Execute?
 
-Trong vòng đời finding, dịch vụ có thể chuyển nhóm, engineer nghỉ việc, tái cấu trúc team hoặc root cause được xác nhận thuộc hệ thống khác. **Chuyển ownership là hợp lệ**, nhưng phải bảo toàn lịch sử và trách nhiệm.
+During a finding's lifecycle, a service may change teams, an engineer may leave, teams may reorganize, or the root cause may be confirmed in another system. **Ownership transfer is valid**, but must preserve history and accountability.
 
-### Quy trình handoff
+### Handoff Process
 
-1. Owner hiện tại ghi lý do: thay service owner, đổi scope, root cause mới hay chuyển quyền quản lý.
-2. Cập nhật **candidate owner/team** và căn cứ routing.
-3. Người/nhóm nhận mới **acknowledge** và xác nhận các task, risk, due date, evidence links.
-4. Chuyển giao tình trạng hiện tại: blockers, completed tasks, failed retests, approved exceptions.
-5. Cập nhật `owner_changed_at`, `previous_owner`, `new_owner`, `approved_by`, `reason`.
-6. Kiểm tra các deadlines, escalation và lịch reporting **không bị reset tùy tiện**.
-7. Xác nhận những task đang mở có assignee và không có dependency rơi vào khoảng trống.
-8. Review lại ownership nếu scope/root cause tiếp tục thay đổi.
+1. Current owner records reason: service owner change, scope change, new root cause, or management transfer.
+2. Update **candidate owner/team** and routing rationale.
+3. New receiving person/team **acknowledges** and confirms tasks, risk, due date, and evidence links.
+4. Hand over current state: blockers, completed tasks, failed retests, approved exceptions.
+5. Update `owner_changed_at`, `previous_owner`, `new_owner`, `approved_by`, `reason`.
+6. Check that deadlines, escalations, and reporting schedules are **not arbitrarily reset**.
+7. Confirm open tasks have assignees and no dependency falls into a gap.
+8. Re-review ownership if scope/root cause continues to shift.
 
-Nếu owner cũ rời tổ chức trước khi nhận mới, workflow phải có **fallback process owner/triage coordinator** nhận trách nhiệm tạm. Không để status owner rỗng trong lúc finding vẫn đang hoạt động.
+If the previous owner leaves the organization before a new one accepts, the workflow must have a **fallback process owner/triage coordinator** assume interim accountability. Never leave owner status blank while a finding remains active.
 
-### Ownership history khác blame assignment
+### Ownership History vs. Blame Assignment
 
-Mục tiêu không phải tìm ai để đổ lỗi, mà là bảo đảm hệ thống biết **người chịu trách nhiệm tại từng mốc**. Một finding phát sinh từ lỗ hổng legacy có thể có nhiều lần chuyển owner hợp lệ; audit trail cần phản ánh điều đó, không che bằng cách ghi đè tên owner cuối cùng.
+The goal is not finding someone to blame, but ensuring the system knows **who held accountability at each milestone**. A finding originating from a legacy flaw may undergo several valid owner transfers; the audit trail must reflect this, not hide it by overwriting with the last owner's name.
 
-## 21. Vendor và third-party finding owner
+## 21. Vendor and Third-Party Finding Owner
 
-Khi finding liên quan nhà cung cấp, tổ chức vẫn cần **một owner phía mình** để điều phối hợp đồng, đo rủi ro và đòi bằng chứng, dù vendor là người phải sửa kỹ thuật.
+When a finding involves a vendor, the organization still needs **an internal owner** to coordinate contracts, measure risk, and obtain evidence, even if the vendor performs the technical fix.
 
-Ví dụ finding: “SaaS nhà cung cấp không có bằng chứng restore test cho dữ liệu khách hàng theo RPO đã cam kết”.
+Example finding: "SaaS vendor lacks evidence of restore testing for customer data meeting committed RPO."
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 |---|---|
-| Internal finding owner | Theo dõi gap, scope, hạn, escalation, vendor communication và risk decision |
-| Vendor technical owner | Thực hiện restore test/khắc phục theo phạm vi vendor |
-| Contract/vendor manager | Xem điều khoản, đường escalation và nghĩa vụ cung cấp evidence |
-| Business service owner | Xác định ảnh hưởng nếu vendor không đạt, lựa chọn fallback/exit |
-| Data/security owner | Đánh giá data integrity, quyền, kết quả retest |
-| Risk owner | Quyết định chấp nhận rủi ro trong giới hạn thẩm quyền |
-| Assurance reviewer | Đánh giá evidence vendor và closure criteria |
+| Internal finding owner | Track gap, scope, deadline, escalation, vendor communication, and risk decision |
+| Vendor technical owner | Execute restore test/remediation within vendor scope |
+| Contract/vendor manager | Review terms, escalation paths, and evidence obligations |
+| Business service owner | Assess impact if vendor fails, fallback/exit options |
+| Data/security owner | Evaluate data integrity, permissions, retest results |
+| Risk owner | Decide risk acceptance within authority limits |
+| Assurance reviewer | Evaluate vendor evidence and closure criteria |
 
-**Không đóng finding chỉ vì vendor trả lời “Issue resolved”.** Phải xem bằng chứng phù hợp dịch vụ, region, kỳ, loại dữ liệu và test conditions đã yêu cầu. Nếu vendor không thể cung cấp đầy đủ raw evidence vì bảo mật, có thể cân nhắc report độc lập hoặc bằng chứng tóm tắt có scope rõ, nhưng phải ghi giới hạn.
+**Do not close a finding simply because the vendor replies "Issue resolved."** Inspect evidence matching the required service, region, period, data type, and test conditions. If the vendor cannot provide full raw evidence due to confidentiality, consider independent reports or summary evidence with clear scope, while documenting limitations.
 
-**SLA vendor khác SLA của internal finding**: thời hạn hợp đồng và thời hạn quản trị nội bộ phải được theo dõi riêng; sự chậm trễ của vendor không tự hủy trách nhiệm của owner phía khách hàng.
+**Vendor SLAs differ from internal finding SLAs**: contractual timelines and internal governance timelines must be tracked separately; vendor delays do not erase customer-side owner accountability.
 
-## 22. Finding gốc, findings trùng lặp và remediation theo nhóm
+## 22. Root Findings, Duplicate Findings, and Grouped Remediation
 
-Nhiều công cụ có thể phát hiện cùng một nguyên nhân: CSPM, pen test, audit, SIEM và manual review đều báo quyền storage quá rộng.
+Multiple tools may detect the same cause: CSPM, pentest, audit, SIEM, and manual review all report overly broad storage permissions.
 
-### Có nên gộp tất cả findings không?
+### Should All Findings Be Merged?
 
-Chỉ khi **thật sự cùng root cause/requirement/scope và cùng acceptance criteria**. Cần tránh hai cực đoan:
+Only when they **truly share root cause/requirement/scope and identical acceptance criteria**. Avoid two extremes:
 
-- **Không gộp:** 200 tickets trùng cùng một template lỗi khiến owner quá tải.
-- **Gộp tùy tiện:** xóa mất rủi ro riêng của database, region hoặc yêu cầu compliance khác.
+- **Never merging:** 200 duplicate tickets from one flawed template overwhelm the owner.
+- **Arbitrary merging:** erases distinct risks across databases, regions, or different compliance requirements.
 
-Một mô hình hợp lý:
+A sensible model:
 
-- **Parent/root-cause remediation initiative:** sửa IaC template cấp quyền sai.
-- **Finding A:** sai ở 12 buckets tại account X.
-- **Finding B:** sai ở 5 buckets thuộc dữ liệu nhạy cảm account Y.
-- **Finding C:** audit exception theo một yêu cầu lưu log riêng.
+- **Parent/root-cause remediation initiative:** fix the IaC template granting wrong permissions.
+- **Finding A:** misconfigured across 12 buckets in account X.
+- **Finding B:** misconfigured across 5 buckets holding sensitive data in account Y.
+- **Finding C:** audit exception under a separate logging retention requirement.
 
-Có thể có cùng một owner chương trình và các task nhóm, nhưng **điều kiện đóng A/B/C vẫn được kiểm tra riêng**. Việc parent task hoàn thành không tự chứng minh tất cả child findings PASS.
+There can be a shared program owner and grouped tasks, yet **closure conditions for A/B/C are still checked separately**. Completing the parent task does not automatically prove all child findings PASS.
 
-### Evidence của de-duplication
+### De-duplication Evidence
 
-Ghi `duplicate_of`, `root_cause_ref`, danh sách asset scopes, source evidence và lý do kết luận cùng lỗi; không xóa dữ liệu nguồn. Nếu một alert mới sau remediation chỉ ra lỗi quay lại, cần ghi recurrence hoặc mở lại theo policy, không đánh thành duplicate đã đóng mà không kiểm tra.
+Record `duplicate_of`, `root_cause_ref`, list of asset scopes, source evidence, and rationale for concluding they are the same issue; do not delete source data. If a new alert post-remediation indicates the flaw returned, record a recurrence or reopen per policy rather than marking it a closed duplicate without checking.
 
-## 23. Mẫu YAML cho finding owner và remediation workflow
+## 23. YAML Example for Finding Owner and Remediation Workflow
 
-Mẫu sau là **dữ liệu học tập giả định**, không phải hệ thống production hoặc tiêu chuẩn bắt buộc:
+The following sample is **hypothetical learning data**, not a production system or mandatory standard:
 
 ```yaml
 finding_id: F-IAM-017
@@ -626,17 +626,17 @@ history:
     actor: identity-platform-lead
 ```
 
-Trong ví dụ, `finding_owner` là đầu mối điều phối, `validator` quyết định kết quả retest, `risk_owner` xem xét residual risk; mỗi task có thực thi riêng. Trường `target_due_at_utc` là **mốc minh họa**, không phải thời hạn chuẩn cho severity High.
+In this example, `finding_owner` is the coordination focal point, `validator` decides the retest verdict, `risk_owner` reviews residual risk, and each task has its own executor. The `target_due_at_utc` field is an **illustrative milestone**, not a standard deadline for High severity.
 
-### Lưu ý thiết kế dữ liệu
+### Data Design Notes
 
-Không lưu trực tiếp secret, password, private key, session token hoặc log chứa dữ liệu cá nhân chưa lọc trong finding register. Chỉ dùng `evidence_refs` tới kho bảo vệ và metadata đủ để tái kiểm tra. Trường `root_cause` nên là “under investigation” nếu chưa có bằng chứng; không biến giả thuyết thành fact.
+Do not store secrets, passwords, private keys, session tokens, or logs containing unfiltered personal data directly in the finding register. Use only `evidence_refs` pointing to a protected store and metadata sufficient for re-verification. The `root_cause` field should read "under investigation" if no evidence exists yet; do not turn hypotheses into facts.
 
-Một finding cần lưu **owner history** bằng các event records; YAML minh họa ở trên chỉ có một event. Hệ thống thực cần định danh bất biến, lịch sử version, phân quyền và kiểm soát tính toàn vẹn.
+A finding must preserve **owner history** via event records; the illustrative YAML above shows only one event. A real system requires immutable identifiers, version history, access control, and integrity controls.
 
-## 24. Pseudocode chọn owner và xử lý việc gán sai
+## 24. Pseudocode for Selecting an Owner and Handling Misassignment
 
-Dùng routing có điều kiện để giảm trường hợp findings mồ côi, nhưng **không để tự động hóa quyết định thay quyền quản lý tổ chức**.
+Use conditional routing to reduce orphaned findings, but **do not let automation make decisions that replace organizational management authority**.
 
 ```text
 on_validated_finding(finding):
@@ -681,41 +681,41 @@ on_retest_result(finding, result):
         keep_validation_pending_with_evidence_gap(finding)
 ```
 
-Logic minh họa không thực thi thay đổi hoặc tự đóng finding. Nó nhấn mạnh **owner acknowledgement, lý do chuyển, preservation of due date** và quyền review. Khi có finding khẩn cần containment, quy trình không được đợi routing hoàn hảo mới kích hoạt escalation/IR phù hợp.
+This illustrative logic does not execute changes or auto-close findings. It emphasizes **owner acknowledgement, transfer rationale, preservation of due date**, and review authority. When an urgent finding requires containment, the process must not wait for perfect routing before triggering appropriate escalation/IR.
 
-## 25. Đo mức độ hiệu quả của ownership đúng mẫu số
+## 25. Measuring Ownership Effectiveness with the Right Denominator
 
-Dashboard giúp quản trị chương trình remediation, nhưng chỉ số dễ gây nhầm nếu không định nghĩa population.
+Dashboards help govern a remediation program, but metrics easily mislead if the population is not defined.
 
-| KPI | Cách hiểu | Điều không nên suy ra |
+| KPI | How to Read It | What Not to Infer |
 |---|---|---|
-| **Assignment coverage** | Findings cần owner đã có owner theo trường hệ thống | Owner đã acknowledge hoặc có quyền xử lý |
-| **Acknowledged ownership coverage** | Findings active có owner đã xác nhận / findings active cần owner | Finding đã có remediation plan |
-| **Time to acknowledge (p50/p95)** | Phân phối thời gian từ assignment hợp lệ tới acceptance | Tốc độ sửa lỗi |
-| **Plan completeness rate** | Findings yêu cầu plan đã có plan đủ nội dung | Plan được thực thi thành công |
-| **On-time verified closure rate** | Findings đóng có xác nhận trước deadline / tập findings đủ điều kiện theo định nghĩa | Toàn bộ backlog không còn rủi ro |
-| **Overdue open findings** | Findings mở và vượt target due tại mốc đo | Tất cả sẽ không bao giờ được khắc phục |
-| **Age of open findings** | Thời gian từ verified đến thời điểm quan sát | Chất lượng kỹ thuật của fix |
-| **Retest failure rate** | Retests FAIL / retests có kết quả hợp lệ | Mọi sửa lỗi đều có chất lượng thấp nếu sample lệch |
-| **Owner churn / reassign count** | Số lần owner thay hoặc tỷ lệ findings reassigned | Chuyển owner luôn là hành vi sai |
-| **Unowned high-severity count** | Findings High/Critical active chưa có owner accepted | Rủi ro ở backlog nhỏ/Medium đã được xử lý |
-| **Exception expiry coverage** | Ngoại lệ có owner/expiry và review / ngoại lệ cần theo dõi | Rủi ro đã được loại bỏ |
+| **Assignment coverage** | Findings needing an owner that have an owner field populated | That the owner acknowledged or has authority to fix |
+| **Acknowledged ownership coverage** | Active findings with confirmed owner / active findings needing an owner | That the finding already has a remediation plan |
+| **Time to acknowledge (p50/p95)** | Distribution of time from valid assignment to acceptance | Speed of fixing the flaw |
+| **Plan completeness rate** | Findings requiring a plan that have a complete plan | That the plan has been successfully executed |
+| **On-time verified closure rate** | Findings closed with verification before deadline / eligible findings per definition | That the entire backlog is risk-free |
+| **Overdue open findings** | Findings open past target due date at measurement snapshot | That none of them will ever be remediated |
+| **Age of open findings** | Time from verification to observation timestamp | Technical quality of the fix |
+| **Retest failure rate** | Failed retests / retests with valid results | That all fixes are poor quality if sample is skewed |
+| **Owner churn / reassign count** | Number of owner changes or rate of reassigned findings | That every owner transfer is wrong behavior |
+| **Unowned high-severity count** | Active High/Critical findings without an accepted owner | That smaller/Medium backlog risks are handled |
+| **Exception expiry coverage** | Exceptions with owner/expiry and review / exceptions requiring tracking | That the risk has been eliminated |
 
-Cần phân biệt **owner assigned** với **owner acknowledged**, **ticket resolved** với **verified closed**, và **risk accepted** với **remediated**.
+Distinguish **owner assigned** from **owner acknowledged**, **ticket resolved** from **verified closed**, and **risk accepted** from **remediated**.
 
-### Ví dụ dữ liệu định lượng
+### Quantitative Data Example
 
-Giả sử có **24 validated findings đang active**:
+Suppose there are **24 active validated findings**:
 
-- 20 đã có owner accepted.
-- 2 có candidate owner nhưng chưa acknowledge.
-- 2 chưa có candidate, đang ở triage.
-- Trong 20 đã acknowledge, 16 có remediation plan đủ nội dung.
+- 20 have an accepted owner.
+- 2 have a candidate owner but have not yet acknowledged.
+- 2 have no candidate yet, currently in triage.
+- Among the 20 acknowledged, 16 have complete remediation plans.
 
-Khi đó:
+Then:
 
 \[
-\text{Acknowledged ownership coverage}=\frac{20}{24}=83{,}33\%
+\text{Acknowledged ownership coverage}=\frac{20}{24}=83.33\%
 \]
 
 \[
@@ -723,12 +723,12 @@ Khi đó:
 \]
 
 \[
-\text{Plan coverage of all active}=\frac{16}{24}=66{,}67\%
+\text{Plan coverage of all active}=\frac{16}{24}=66.67\%
 \]
 
-**Không báo “100% đã có owner”** chỉ vì tất cả 24 tickets đã được gửi vào một queue. Báo riêng **2 chưa acknowledge**, **2 chưa phân công** và nguy cơ nếu bất kỳ finding High/Critical nào thuộc hai nhóm đó.
+**Do not report "100% owned"** simply because all 24 tickets were sent to a queue. Report separately the **2 unacknowledged**, **2 unassigned**, and the risk if any High/Critical finding falls into those two groups.
 
-### Mẫu dashboard theo severity
+### Sample Dashboard by Severity
 
 | Severity | Active | Owner accepted | Unowned/unacknowledged | Overdue | Awaiting retest |
 |---|---:|---:|---:|---:|---:|
@@ -736,194 +736,194 @@ Khi đó:
 | High | 6 | 4 | 2 | 1 | 2 |
 | Medium | 10 | 8 | 2 | 2 | 1 |
 | Low | 6 | 6 | 0 | 1 | 0 |
-| **Tổng** | **24** | **20** | **4** | **4** | **4** |
+| **Total** | **24** | **20** | **4** | **4** | **4** |
 
-Số trong bảng chỉ minh họa và nhất quán với ví dụ trên. `Overdue` và `Awaiting retest` là **các chiều trạng thái có thể giao nhau**, không cộng chúng vào tổng active để tránh đếm hai lần.
+Numbers in the table are illustrative and consistent with the example above. `Overdue` and `Awaiting retest` are **overlapping status dimensions**; do not sum them into total active to avoid double counting.
 
-## 26. Ownership continuity trong thay đổi nhân sự và on-call
+## 26. Ownership Continuity Across Staffing Changes and On-Call
 
-Một finding kéo dài nhiều sprint có thể bị mất owner khi người chịu trách nhiệm nghỉ phép, chuyển team hoặc dịch vụ được chuyển đơn vị.
+A finding spanning multiple sprints can lose its owner when the accountable person goes on leave, switches teams, or the service changes business units.
 
-Cần thiết kế:
+Design for:
 
-- **Role-based ownership** bám vào service/control registry, không chỉ email cá nhân.
-- **Named delegate/on-call contact** đủ quyền xử lý trong kỳ hiện tại.
-- **Backup escalation path** khi primary owner không thể nhận việc.
-- **Automatic reminders** cho milestone và ngoại lệ sắp hết hạn nhưng không tự xác nhận hoàn thành.
-- **Handoff checklist** bắt buộc khi đổi chủ hệ thống.
-- **Periodic reconciliation** giữa finding register, service inventory và ownership registry.
-- **Owner absence monitoring** để phát hiện tài khoản bị vô hiệu, team giải thể hoặc queue không có người trực.
-- **Change review** khi ownership thay đổi để không bỏ sót những finding có severity cao.
+- **Role-based ownership** anchored to the service/control registry, not just personal emails.
+- **Named delegate/on-call contact** with sufficient authority for the current period.
+- **Backup escalation path** when the primary owner cannot accept work.
+- **Automatic reminders** for milestones and expiring exceptions, without auto-confirming completion.
+- **Mandatory handoff checklist** when system ownership changes.
+- **Periodic reconciliation** between the finding register, service inventory, and ownership registry.
+- **Owner absence monitoring** to detect disabled accounts, dissolved teams, or unstaffed queues.
+- **Change review** when ownership shifts so high-severity findings are not dropped.
 
-Một ticket gắn tên một nhân viên đã nghỉ việc **vẫn là unowned về mặt vận hành** dù trường `assignee` có giá trị. Cần kiểm tra cả tính hợp lệ và khả năng liên lạc của owner.
+A ticket carrying the name of a departed employee **is still operationally unowned** even if the `assignee` field is populated. Check both validity and reachability of the owner.
 
-## 27. Finding owner và quản trị backlog theo rủi ro
+## 27. Finding Owner and Risk-Based Backlog Management
 
-Backlog remediation cần phản ánh **đường tác động tới mục tiêu bảo mật**, không chỉ số lượng tickets.
+The remediation backlog must reflect **impact paths toward security objectives**, not merely ticket counts.
 
-Ví dụ:
+For example:
 
-- 40 findings từ cùng một IaC template có thể được xử lý bằng một initiative có nguồn lực rõ.
-- Một finding về privileged MFA bypass có thể quan trọng hơn 40 findings low severity liên quan tới metadata.
-- Một finding về KMS key readiness có thể tác động đồng thời khả năng khôi phục RPO và bảo mật dữ liệu.
-- Một finding nhà cung cấp quá hạn có thể cần phương án exit dù vendor vẫn hứa sẽ sửa.
+- 40 findings from a single IaC template can be addressed by one well-resourced initiative.
+- One finding about privileged MFA bypass may matter more than 40 low-severity metadata findings.
+- One finding about KMS key readiness may simultaneously affect RPO recovery and data confidentiality.
+- An overdue vendor finding may require an exit plan even while the vendor keeps promising a fix.
 
-Finding owner cần phối hợp với service/risk owners để ưu tiên dựa trên **rủi ro, obligations, dependencies, deadline và leverage của root-cause fix**. Không sắp xếp chỉ theo “ticket dễ làm trước” rồi bỏ các phát hiện nguy hiểm ở cuối backlog.
+The finding owner must coordinate with service/risk owners to prioritize based on **risk, obligations, dependencies, deadlines, and leverage of root-cause fixes**. Do not sort merely by "easiest ticket first" and leave dangerous findings at the bottom of the backlog.
 
-### Phân biệt giảm rủi ro với giảm số ticket
+### Distinguishing Risk Reduction from Ticket Reduction
 
-Việc chuyển 10 tickets sang trạng thái “Accepted” hoặc “Duplicate” có thể làm dashboard trông tốt hơn nhưng **không giảm rủi ro** nếu sai lệch vẫn tồn tại. Chỉ số quan trọng gồm **residual risk, verified closure và recurrence**, không đơn thuần tổng số tickets đóng.
+Moving 10 tickets to "Accepted" or "Duplicate" may make a dashboard look nicer, but **does not reduce risk** if the deviation persists. What matters includes **residual risk, verified closure, and recurrence**, not simply total closed tickets.
 
-## 28. Tình huống điển hình: finding liên quan IAM, ứng dụng và platform
+## 28. Typical Scenario: Finding Spanning IAM, Application, and Platform
 
-**Bối cảnh:** một nền tảng học trực tuyến sử dụng identity provider bên ngoài; nhóm ứng dụng duy trì endpoint đăng nhập, platform quản lý API gateway và IAM duy trì policy. Penetration test được ủy quyền phát hiện có thể dùng protocol legacy để đăng nhập với quyền admin mà không đáp ứng MFA theo baseline.
+**Context:** an online learning platform uses an external identity provider; the application team maintains login endpoints, platform manages the API gateway, and IAM maintains policies. An authorized penetration test discovered that a legacy protocol could be used to log in with admin privileges without satisfying baseline MFA.
 
-### Tại lúc triage
+### At Triage
 
-| Quan sát | Trạng thái |
+| Observation | Status |
 |---|---|
-| Negative test cho một admin test principal xác nhận bypass | Verified finding |
-| Hệ thống có 3 production tenants; mới test 1 tenant | Scope limitation |
-| Identity provider policy bật MFA cho luồng mới | Evidence về implementation, không đủ chứng minh enforcement mọi đường |
-| Legacy protocol do ứng dụng giữ để hỗ trợ khách hàng cũ | Application dependency |
-| Chặn legacy protocol có thể ảnh hưởng một nhóm khách hàng | Business impact cần quyết định |
-| Log identity provider chưa gửi đủ vào SIEM cho một tenant | Evidence gap hoặc finding riêng cho log pipeline |
+| Negative test with an admin test principal confirms bypass | Verified finding |
+| System has 3 production tenants; only 1 tenant tested so far | Scope limitation |
+| Identity provider policy enables MFA for the new flow | Implementation evidence, insufficient to prove enforcement across all paths |
+| Legacy protocol retained by application to support legacy customers | Application dependency |
+| Blocking legacy protocol may affect a customer group | Business impact requiring decision |
+| Identity provider logs not yet fully flowing to SIEM for one tenant | Evidence gap or separate finding for log pipeline |
 
-### Quyết định ownership
+### Ownership Decision
 
-Theo authority matrix nội bộ giả định, **Identity Platform Lead** là finding owner vì chịu trách nhiệm điều phối authentication policy trong tổ chức. Nhóm ứng dụng sở hữu task loại bỏ legacy fallback, platform sở hữu API gateway changes, business owner chấp thuận lịch rollout, validator chạy independent retest, risk owner quyết định về residual risk.
+Under a hypothetical internal authority matrix, the **Identity Platform Lead** is the finding owner because they are accountable for coordinating authentication policy across the organization. The application team owns removing the legacy fallback, platform owns API gateway changes, the business owner approves the rollout schedule, the validator runs independent retests, and the risk owner decides on residual risk.
 
-**Nếu governance thật chỉ định service owner làm finding owner**, cũng có thể phù hợp; quan trọng là quyết định được **xác nhận, có quyền điều phối và được ghi lại**.
+**If real governance designates the service owner as finding owner**, that can also fit; what matters is that the decision is **confirmed, carries coordination authority, and is recorded**.
 
-### Timeline giả định
+### Illustrative Timeline
 
-| Mốc | Hoạt động | Evidence |
+| Milestone | Activity | Evidence |
 |---|---|---|
-| D0 | Triage, severity, finding owner acknowledge | Finding register, test IDs |
-| D1 | Chốt containment, affected paths, root-cause hypotheses | Meeting decision, inventory |
-| D2 | Phê duyệt plan, phân chia tasks, change window | Approved plan, change ticket |
-| D3 | Deploy fix trong test, chạy negative/positive cases | Test results, config diff |
-| D4 | Production rollout có canary và rollback | Deployment/audit records |
-| D5 | Independent retest mọi tenant/đường đã duyệt | Effective policy, source logs, test report |
-| D6 | Reviewer quyết định close hoặc reopen | Closure decision, evidence manifest |
+| D0 | Triage, severity, finding owner acknowledgement | Finding register, test IDs |
+| D1 | Lock containment, affected paths, root-cause hypotheses | Meeting decision, inventory |
+| D2 | Approve plan, split tasks, change window | Approved plan, change ticket |
+| D3 | Deploy fix in test, run negative/positive cases | Test results, config diff |
+| D4 | Production rollout with canary and rollback | Deployment/audit records |
+| D5 | Independent retest across all approved tenants/paths | Effective policy, source logs, test report |
+| D6 | Reviewer decides close or reopen | Closure decision, evidence manifest |
 
-Các mốc D0–D6 là **lịch minh họa**, không phải SLA bắt buộc. Nếu risk vượt khả năng chấp nhận trước D5, cần containment/escalation sớm hơn, không “đợi đủ quy trình”.
+Milestones D0–D6 are an **illustrative schedule**, not a mandatory SLA. If risk exceeds acceptable thresholds before D5, earlier containment/escalation is needed rather than "waiting for all steps."
 
-### Kết luận và bài học
+### Conclusion and Lesson
 
-Một finding owner tốt **không tự tuyên bố “đã an toàn”** sau khi gửi thông báo cho các đội. Người đó phải đảm bảo mọi workstream có nhiệm vụ, không có rủi ro chưa được quyết định, không bỏ sót tenant/đường truy cập và có **bằng chứng retest** cho mục tiêu ban đầu.
+A good finding owner **does not declare "safe"** right after notifying teams. They ensure every workstream has an assignment, no risk goes undecided, no tenant/access path is missed, and **retest evidence** supports the original objective.
 
-## 29. Tình huống vendor: sửa xong một phần nhưng thiếu bằng chứng
+## 29. Vendor Scenario: Partially Fixed but Lacking Evidence
 
-Một nhà cung cấp SaaS trả lời đã sửa quyền support quá rộng, gửi tài liệu mô tả policy mới. Tuy nhiên khách hàng chưa nhận kết quả thử quyền hiệu lực, chưa rõ policy áp cho đúng tenant và chưa xác nhận các support access tokens cũ bị thu hồi.
+A SaaS vendor replies that overly broad support permissions were fixed and sends a document describing the new policy. However, the customer has not received effective permission test results, is unsure whether the policy applies to the right tenant, and has no confirmation that old support access tokens were revoked.
 
-**Internal finding owner** nên:
+The **internal finding owner** should:
 
-1. Yêu cầu vendor nêu đúng service, region, tenant và kỳ của thay đổi.
-2. Liên kết cam kết hợp đồng với remediation milestone và mốc cung cấp evidence.
-3. Kiểm tra phía khách hàng các quyền API/tenant có thể quan sát được.
-4. Ghi rõ **policy document = design evidence**, chưa thay thế runtime enforcement evidence.
-5. Phân loại trạng thái kiểm chứng là `INCONCLUSIVE` nếu chưa đủ chứng cứ; nếu quyền quá rộng còn hiệu lực được chứng minh thì `FAIL`.
-6. Escalate theo risk/contract path và cân nhắc giảm phạm vi truy cập hoặc alternative controls đã được duyệt.
-7. Giữ bản ghi lịch sử, không đóng finding vì một thư trả lời “resolved”.
+1. Require the vendor to specify the exact service, region, tenant, and period of the change.
+2. Link contractual commitments to remediation milestones and evidence delivery dates.
+3. Verify observable customer-side API/tenant permissions.
+4. Record explicitly that **policy document = design evidence**, not a substitute for runtime enforcement evidence.
+5. Classify verification status as `INCONCLUSIVE` if evidence is insufficient; if overly broad permissions are proven still effective, mark `FAIL`.
+6. Escalate via risk/contract paths and consider narrowing access scope or approved alternative controls.
+7. Keep historical records; do not close the finding over a "resolved" reply email.
 
-Người sở hữu quan hệ nhà cung cấp không thể ra lệnh trực tiếp cho vendor như một thành viên đội nội bộ; vì vậy finding owner phải quản lý **contract leverage, escalation, shared responsibility và exit option**.
+A vendor relationship manager cannot directly command a vendor like an internal team member; therefore the finding owner must manage **contract leverage, escalation, shared responsibility, and exit options**.
 
-## 30. Anti-pattern: các lỗi thường gặp với finding owner
+## 30. Anti-Patterns: Common Mistakes with Finding Owners
 
-| Lỗi | Hậu quả | Biện pháp |
+| Mistake | Consequence | Remedy |
 |---|---|---|
-| Assign cho người tìm ra lỗi | Assessor không có quyền sửa và bị mất độc lập | Routing theo service/control owner |
-| Chỉ có team queue, không ai acknowledge | Finding mồ côi về vận hành | Named accountable role và acceptance |
-| Nhiều co-owners không có người điều phối | Tasks hoàn tất rời rạc, finding vẫn FAIL | Một finding owner + task assignees |
-| Owner tự thay severity/deadline | Làm đẹp dashboard, che rủi ro | Risk/severity approval theo policy |
-| Assign mà không có acceptance criteria | Không biết khi nào sửa đủ | Chốt expected/observed và retest trước fix |
-| Đổi owner reset ngày phát hiện | Che quá hạn và thời gian phơi nhiễm | Bảo toàn timestamps và owner history |
-| Ticket closed khi merge PR | Code thay nhưng production chưa đạt | Effective config + behavioral test |
-| Self-attestation là bằng chứng duy nhất | Không chứng minh operating effectiveness | Reviewer/retest phù hợp rủi ro |
-| Risk accepted được coi là PASS | Không phản ánh sai lệch còn tồn tại | Risk decision tách measured result |
-| Vendor nhận issue nghĩa là đã hết trách nhiệm | Internal risk không được quản trị | Internal owner và vendor SLA tracking |
-| Chỉ sửa một asset khi lỗi trong template chung | Lỗi tái diễn ở nhiều tài sản | Root cause + regression coverage |
-| Duplicate mà xóa scope hoặc raw evidence | Mất khả năng audit từng finding | Link và preserve evidence |
-| Chỉ đo closure count | Khuyến khích đóng nhanh hơn đúng | Verified closure, aging, recurrence, risk |
-| Không escalte tới khi trễ | Mất thời gian containment | Trigger báo sớm và checkpoint |
-| Owner không còn trong tổ chức | Finding không ai thực hiện | Ownership reconciliation và backup |
-| Tái mở finding nhưng xóa kết quả retest cũ | Mất lịch sử và nguyên nhân | Append-only audit history |
+| Assigning to the person who found the flaw | Assessor lacks fix authority and loses independence | Route to service/control owner |
+| Only a team queue, no one acknowledges | Operationally orphaned finding | Named accountable role and acceptance |
+| Multiple co-owners with no coordinator | Tasks complete piecemeal, finding still FAILS | One finding owner + task assignees |
+| Owner unilaterally alters severity/deadline | Beautifies dashboard, hides risk | Risk/severity approval per policy |
+| Assigning without acceptance criteria | Unclear when fix is sufficient | Lock expected/observed and retest before fixing |
+| Changing owner resets discovery date | Hides overdue duration and exposure time | Preserve timestamps and owner history |
+| Closing ticket upon PR merge | Code changed but production fails | Effective config + behavioral test |
+| Self-attestation as sole evidence | Does not prove operating effectiveness | Reviewer/retest commensurate with risk |
+| Treating risk accepted as PASS | Fails to reflect remaining deviation | Separate risk decision from measured result |
+| Vendor acknowledging issue means responsibility ends | Internal risk goes unmanaged | Internal owner and vendor SLA tracking |
+| Fixing only one asset when flaw is in shared template | Flaw recurs across many assets | Root cause + regression coverage |
+| Deduplicating while deleting scope or raw evidence | Loses auditability per finding | Link and preserve evidence |
+| Measuring only closure count | Incentivizes closing fast over closing right | Verified closure, aging, recurrence, risk |
+| Not escalating until overdue | Loses containment time | Early warning triggers and checkpoints |
+| Owner has left the organization | No one executes the finding | Ownership reconciliation and backup |
+| Reopening finding while deleting old retest results | Loses history and causes | Append-only audit history |
 
-## 31. Bài tập: thiết kế finding ownership cho chương trình assurance
+## 31. Exercise: Designing Finding Ownership for an Assurance Program
 
-**Bối cảnh:** một doanh nghiệp vận hành nền tảng học tập gồm:
+**Context:** an enterprise operates a learning platform consisting of:
 
-- Service A: identity và user management do đội IAM vận hành.
-- Service B: ứng dụng làm bài kiểm tra do đội application engineering quản lý.
-- Service C: cloud platform/backup do đội SRE vận hành.
-- Vendor D: SaaS quản lý email và dữ liệu thông báo, qua vendor-management team.
+- Service A: identity and user management operated by the IAM team.
+- Service B: exam-taking application managed by the application engineering team.
+- Service C: cloud platform/backups operated by the SRE team.
+- Vendor D: SaaS managing email and notification data, managed through the vendor-management team.
 
-Qua security review, phát sinh các findings:
+A security review produces the following findings:
 
-1. `F-01`: một đường admin login bypass MFA, liên quan IAM và ứng dụng.
-2. `F-02`: backup jobs thành công nhưng không có restore test đáp ứng RPO cho dữ liệu điểm.
-3. `F-03`: thay đổi RBAC trong cloud account B không gửi audit events tới SIEM.
-4. `F-04`: vendor D không cung cấp bằng chứng data deletion sau chấm dứt hợp đồng thử nghiệm.
-5. `F-05`: ba service accounts có quyền quá rộng, được phát hiện bởi CSPM và audit nội bộ.
-6. `F-06`: một scanner không thể đọc resource inventory do thiếu permission; chưa biết cấu hình control thực.
+1. `F-01`: an admin login path bypasses MFA, involving IAM and the application.
+2. `F-02`: backup jobs succeed, but no restore test meets RPO for grade data.
+3. `F-03`: RBAC changes in cloud account B do not send audit events to the SIEM.
+4. `F-04`: Vendor D failed to provide data deletion evidence after a pilot contract ended.
+5. `F-05`: three service accounts have overly broad permissions, detected by CSPM and internal audit.
+6. `F-06`: a scanner cannot read resource inventory due to missing permissions; actual control config is unknown.
 
-### Nhiệm vụ học viên
+### Learner Tasks
 
-1. Phân loại từng finding là **validated control gap** hay **evidence/triage gap** dựa trên dữ kiện đã có; xác định điều cần xác minh thêm.
-2. Đề xuất **finding owner, remediation task assignees, validator và risk owner** phù hợp, kèm lý do.
-3. Tạo **RACI** cho F-01 có ít nhất bốn workstreams và một escalation path.
-4. Viết **acceptance criteria** cho F-02: không chỉ có backup success mà phải restore và đo RPO trong scope.
-5. Thiết kế cách phân công owner khi F-05 có cùng root cause IAM template nhưng trải trên nhiều cloud accounts.
-6. Xây dựng **ownership handoff checklist** nếu đội IAM chuyển phụ trách sang đội Platform.
-7. Định nghĩa trường **finding register YAML**: severity, evidence, affected assets, owner acceptance, tasks, due date, risk decision, retest.
-8. Viết một **escalation note** cho F-04 nếu vendor chưa có evidence tới sát mốc hợp đồng.
-9. Xác định khi nào F-06 được kết luận `INCONCLUSIVE` và control monitoring health nào có thể FAIL riêng.
-10. Lập scorecard có **acknowledged ownership coverage**, overdue High/Critical, retest backlog và verified closure rate.
+1. Classify each finding as a **validated control gap** or an **evidence/triage gap** based on given facts; identify what else needs verification.
+2. Propose an appropriate **finding owner, remediation task assignees, validator, and risk owner**, with rationale.
+3. Create a **RACI** for F-01 with at least four workstreams and one escalation path.
+4. Write **acceptance criteria** for F-02: not just backup success, but restore and measuring RPO within scope.
+5. Design owner assignment when F-05 shares an IAM template root cause across multiple cloud accounts.
+6. Build an **ownership handoff checklist** if the IAM team transfers responsibility to the Platform team.
+7. Define **finding register YAML** fields: severity, evidence, affected assets, owner acceptance, tasks, due date, risk decision, retest.
+8. Write an **escalation note** for F-04 if the vendor has not delivered evidence near the contract deadline.
+9. Determine when F-06 should be concluded `INCONCLUSIVE` and which monitoring health control might FAIL separately.
+10. Build a scorecard containing **acknowledged ownership coverage**, overdue High/Critical, retest backlog, and verified closure rate.
 
-### Gợi ý đáp án
+### Suggested Answers
 
-| Finding | Hướng owner khả dĩ | Lưu ý |
+| Finding | Plausible Owner Direction | Notes |
 |---|---|---|
-| F-01 | Identity/service owner có quyền điều phối IAM và ứng dụng | Có negative test, không đóng nếu chỉ sửa policy mà bypass còn |
-| F-02 | Data/platform owner chịu trách nhiệm backup và RPO testing | Actual RPO chưa có evidence; xem requirement về restore testing |
-| F-03 | Owner của logging pipeline hoặc platform control theo root cause | Thử source event đến SIEM, tránh chỉ screenshot dashboard |
-| F-04 | Internal vendor relationship owner phối hợp privacy/data owner | Vendor thực hiện, internal owner quản trị bằng chứng và hợp đồng |
-| F-05 | IAM/platform owner tùy nơi phát sinh template sai | Có thể một initiative, nhưng từng asset scope được xác minh |
-| F-06 | Triage/assurance collection owner trước khi rõ control state | Không tự gán FAIL bảo mật khi chỉ thiếu permission thu thập |
+| F-01 | Identity/service owner with authority to coordinate IAM and application | Include negative test; do not close if policy is fixed while bypass remains |
+| F-02 | Data/platform owner accountable for backups and RPO testing | Actual RPO lacks evidence; check restore testing requirements |
+| F-03 | Logging pipeline or platform control owner per root cause | Test source event to SIEM; avoid mere dashboard screenshots |
+| F-04 | Internal vendor relationship owner coordinating with privacy/data owner | Vendor executes, internal owner governs evidence and contract |
+| F-05 | IAM/platform owner depending on where the flawed template originates | Can be one initiative, but each asset scope must be verified |
+| F-06 | Triage/assurance collection owner until control state is known | Do not assign security FAIL when only collection permission is missing |
 
-Các đề xuất owner cần được đối chiếu **service ownership registry và authority matrix thực tế**, không phải đáp án cứng cho mọi tổ chức.
+Proposed owners must be cross-checked against the **actual service ownership registry and authority matrix**, not treated as rigid answers for every organization.
 
-## 32. Câu hỏi tự đánh giá
+## 32. Self-Assessment Questions
 
-1. Finding owner khác remediation assignee và risk owner ở điểm nào?
-2. Vì sao một finding liên quan nhiều nhóm vẫn cần đầu mối accountable?
-3. Một ticket đã assigned nhưng người nhận chưa acknowledge có được tính là có owner thực sự không?
-4. Khi nào triage owner tạm thời nên chuyển thành owner chính thức?
-5. Vì sao finding owner không nên tự đổi severity hoặc tự đóng finding khi risk cao?
-6. Risk acceptance khác verified remediation ở điểm nào?
-7. Retest FAIL và retest INCONCLUSIVE cần xử lý khác nhau thế nào?
-8. Vì sao ngày merge PR không phải ngày closure của một finding security?
-9. Khi chuyển team owner, những trường lịch sử nào không được reset?
-10. Vì sao vendor “fixed” không đủ để đóng finding phía khách hàng?
-11. KPI assignment coverage có thể gây hiểu lầm gì nếu không đo acknowledgement?
-12. Làm thế nào phân biệt một finding bị duplicate với nhiều findings khác scope nhưng cùng root cause?
+1. How does a finding owner differ from a remediation assignee and a risk owner?
+2. Why does a finding spanning multiple teams still need a single accountable focal point?
+3. Should an assigned ticket whose recipient has not acknowledged be counted as genuinely owned?
+4. When should a temporary triage owner transition to a formal owner?
+5. Why should a finding owner not unilaterally change severity or close a high-risk finding?
+6. How does risk acceptance differ from verified remediation?
+7. How should retest FAIL and retest INCONCLUSIVE be handled differently?
+8. Why is the PR merge date not the closure date of a security finding?
+9. When transferring team ownership, which historical fields must not be reset?
+10. Why is a vendor saying "fixed" insufficient to close a customer-side finding?
+11. How can an assignment coverage KPI mislead if acknowledgement is not measured?
+12. How do you distinguish a duplicate finding from multiple findings with different scopes sharing a root cause?
 
-## 33. Checklist hoàn thành trách nhiệm Finding owner
+## 33. Finding Owner Responsibility Completion Checklist
 
-Một finding owner có thể đề xuất hoàn thành remediation khi xác minh:
+A finding owner may propose remediation completion after verifying:
 
-- **Finding đã được xác nhận:** expected state, observed state, phạm vi, severity, evidence và requirement/control ID rõ.
-- **Ownership có hiệu lực:** owner được xác nhận, biết quyền, trách nhiệm và tuyến escalation; có backup người phụ trách nếu cần.
-- **Assignees và phụ thuộc rõ:** mọi task thiết yếu có người thực hiện, milestone, quyền hạn và nguồn lực.
-- **Risk được quản trị:** có containment khi cần, risk owner, ngoại lệ có hạn và không bỏ qua nghĩa vụ bắt buộc.
-- **Thời hạn minh bạch:** deadline theo policy, lịch thay đổi và blockers, không tự reset khi chuyển owner.
-- **Remediation giải quyết root cause:** không chỉ sửa triệu chứng; có regression guard nếu phù hợp.
-- **Kết quả kiểm chứng đủ scope:** effective config, positive/negative tests, business/security behavior và data quality.
-- **Evidence có thể audit:** nguồn, ID, timestamp, method, raw refs, integrity metadata, reviewer và limitations.
-- **Quyền quyết định tách biệt:** người thực hiện không mặc nhiên tự phê duyệt risk acceptance hoặc independent closure.
-- **Retest được xử lý rõ:** PASS mới đề xuất close; FAIL mở lại; INCONCLUSIVE bổ sung evidence.
-- **Hồ sơ còn sau closure:** trạng thái từng mốc, owner transfer, accepted risks, kết quả retest, recurrence và retention.
-- **Giám sát liên tục:** theo dõi drift và các trigger đánh giá lại sau architecture, policy, vendor hoặc scope change.
+- **Finding confirmed:** expected state, observed state, scope, severity, evidence, and requirement/control ID are clear.
+- **Effective ownership:** owner is confirmed, knows authority, responsibilities, and escalation path; backup contact exists if needed.
+- **Clear assignees and dependencies:** every essential task has an executor, milestone, permissions, and resources.
+- **Risk governed:** containment applied where needed, risk owner, time-bound exceptions, and no bypassed mandatory obligations.
+- **Transparent deadlines:** due dates follow policy, change schedules, and blockers, never reset upon owner transfer.
+- **Remediation addresses root cause:** not merely fixing symptoms; regression guards added where appropriate.
+- **Verification covers full scope:** effective config, positive/negative tests, business/security behavior, and data quality.
+- **Auditable evidence:** source, ID, timestamp, method, raw refs, integrity metadata, reviewer, and limitations.
+- **Segregated decision authority:** implementers do not unilaterally approve risk acceptance or independent closure.
+- **Retest outcomes handled cleanly:** PASS proposes closure; FAIL reopens; INCONCLUSIVE gathers supplemental evidence.
+- **Record preserved post-closure:** milestone states, owner transfers, accepted risks, retest results, recurrence, and retention.
+- **Continuous monitoring:** track drift and reassessment triggers after architecture, policy, vendor, or scope changes.
 
-**Finding owner là cầu nối trách nhiệm giữa phát hiện bảo mật và việc xử lý có thể chứng minh.** Owner giúp bảo đảm mỗi sai lệch có người giải trình, nhóm thực hiện, mốc quyết định, nguồn lực, hạn xử lý và bằng chứng retest; đồng thời giữ ranh giới rõ với người chấp nhận rủi ro và người xác nhận kết quả. Khi tổ chức có thể truy vết từ **finding → owner → remediation tasks → effective fix → independent validation → closure**, chương trình security assurance mới chuyển từ “ghi nhận lỗi” sang **giảm rủi ro có trách nhiệm và được kiểm chứng liên tục**.
+**The finding owner is the accountability bridge between security discovery and demonstrable resolution.** The owner ensures every deviation has an accountable person, execution teams, decision milestones, resources, deadlines, and retest evidence—while maintaining clear boundaries with the risk acceptor and the result validator. Only when an organization can trace from **finding → owner → remediation tasks → effective fix → independent validation → closure** does a security assurance program shift from "logging defects" to **accountable, continuously verified risk reduction**.

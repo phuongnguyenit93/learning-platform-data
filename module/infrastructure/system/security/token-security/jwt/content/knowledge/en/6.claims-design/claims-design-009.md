@@ -1,33 +1,33 @@
-# Giới hạn kích thước và độ phức tạp của payload
+# Limiting Payload Size and Complexity
 
-> **Module:** `SECURITY_TOKEN_SECURITY_JWT` — **Security - JSON Web Token (JWT)**. **Chương:** Thiết kế claims. Bài viết áp dụng cho hệ thống JWT nói chung, không phụ thuộc ngôn ngữ lập trình, nền tảng hoặc framework.
+> **Module:** `SECURITY_TOKEN_SECURITY_JWT` — **Security - JSON Web Token (JWT)**. **Chapter:** Claims Design. This article applies to JWT systems in general, independent of programming language, platform, or framework.
 
-## 1. Vì sao phải giới hạn payload JWT?
+## 1. Why Limit JWT Payload Size?
 
-Payload JWT thường chứa Claims Set dưới dạng JSON. Khi issuer thêm nhiều claim, chuỗi dài, mảng lớn hoặc object lồng sâu, token tăng kích thước và việc tạo, truyền, parse, xác minh, cache và ghi nhận token đều tốn thêm tài nguyên.
+A JWT payload typically contains a Claims Set formatted as JSON. When an issuer adds numerous claims, long strings, large arrays, or deeply nested objects, the token grows in size, and generating, transmitting, parsing, verifying, caching, and logging the token all consume more resources.
 
-Một payload quá lớn hoặc quá phức tạp có thể gây ra:
+An oversized or overly complex payload can cause:
 
-- request vượt giới hạn header của client, proxy, gateway hoặc resource server;
-- cookie vượt giới hạn mà trình duyệt hoặc hạ tầng chấp nhận;
-- tăng băng thông và độ trễ trên mọi request mang bearer token;
-- tăng bộ nhớ tạm, CPU giải mã Base64URL, parse JSON, xác minh chữ ký hoặc giải mã JWE;
-- tăng kích thước cache key, log, message và dữ liệu telemetry;
-- parser bị khai thác bằng object lồng sâu, mảng rất lớn, chuỗi khổng lồ hoặc số lượng claim bất thường;
-- token bị từ chối không nhất quán giữa các thành phần vì mỗi tầng có giới hạn khác nhau.
+- requests exceeding header limits of clients, proxies, gateways, or resource servers;
+- cookies exceeding limits accepted by browsers or infrastructure;
+- increased bandwidth and latency on every request carrying a bearer token;
+- increased temporary memory, Base64URL decoding CPU, JSON parsing, signature verification, or JWE decryption overhead;
+- larger cache keys, logs, messages, and telemetry payloads;
+- parser abuse via deeply nested objects, huge arrays, giant strings, or excessive claim counts;
+- inconsistent token rejections across components because each layer enforces different limits.
 
-**Giới hạn payload là một phần của thiết kế bảo mật và vận hành**, không chỉ là tối ưu hiệu năng. JWT thường được gửi lặp lại trong nhiều request; vài kilobyte thừa trong một token có thể nhân lên thành lượng dữ liệu đáng kể khi API có lưu lượng cao.
+**Payload limiting is part of security and operational design**, not merely a performance optimization. JWTs are typically sent repeatedly across many requests; a few extra kilobytes in one token can multiply into substantial traffic volume at high API throughput.
 
-Mục tiêu là phát hành token đủ thông tin để bên nhận thực hiện đúng quyết định trong phạm vi cần thiết, đồng thời đặt giới hạn rõ ràng cho kích thước và độ phức tạp của dữ liệu.
+The goal is to issue tokens containing sufficient information for the recipient to make accurate decisions within the required scope, while enforcing explicit bounds on data size and complexity.
 
-## 2. Phân biệt payload size và compact token size
+## 2. Distinguishing Payload Size and Compact Token Size
 
-Hai đại lượng này có liên quan nhưng không giống nhau:
+These two metrics are related but not identical:
 
-- **Payload size:** số byte của JSON Claims Set sau khi serialize thành UTF-8.
-- **Compact token size:** tổng số ký tự của chuỗi JWT sau Base64URL encoding và ghép các segment bằng dấu chấm.
+- **Payload size:** the byte length of the JSON Claims Set after UTF-8 serialization.
+- **Compact token size:** the total character count of the JWT string after Base64URL encoding and joining segments with dots.
 
-Với JWS Compact Serialization:
+For JWS Compact Serialization:
 
 ~~~text
 token = BASE64URL(protected_header)
@@ -37,21 +37,21 @@ token = BASE64URL(protected_header)
       + BASE64URL(signature)
 ~~~
 
-Base64URL làm dữ liệu lớn hơn. Với dữ liệu có kích thước `n` byte, kích thước Base64 xấp xỉ:
+Base64URL expands data. For input data of `n` bytes, the Base64 size is approximately:
 
 \[
 L_{b64} \approx 4 \times \lceil n/3 \rceil
 \]
 
-JOSE bỏ padding cuối, nên chiều dài thực có thể ngắn hơn một ít. Có thể ước lượng nhanh rằng Base64URL làm tăng khoảng một phần ba kích thước byte đầu vào.
+JOSE omits trailing padding, so actual length can be slightly shorter. As a quick estimate, Base64URL adds roughly one-third to the input byte size.
 
-Vì vậy, payload JSON 3 KB không có nghĩa compact JWT chỉ dài 3 KB. Token còn có protected header, chữ ký, hai dấu chấm và chi phí encoding.
+Therefore, a 3 KB JSON payload does not mean the compact JWT is only 3 KB long. The token also includes the protected header, signature, two dots, and encoding overhead.
 
-Với JWE Compact Serialization, token có năm segment: protected header, encrypted key, IV, ciphertext và authentication tag. Ciphertext thường có kích thước gần với plaintext đối với các chế độ mã hóa hiện đại, nhưng IV, tag, encrypted key, header và Base64URL làm token tăng thêm. Không nên giả định JWE luôn nhỏ hơn JWS.
+For JWE Compact Serialization, the token has five segments: protected header, encrypted key, IV, ciphertext, and authentication tag. Ciphertext is usually close in size to plaintext for modern encryption modes, yet IV, tag, encrypted key, header, and Base64URL enlarge the token further. Do not assume JWE is smaller than JWS.
 
-### 2.1. Đo đúng ở cấp byte
+### 2.1. Measure Accurately at the Byte Level
 
-Độ dài chuỗi ký tự không luôn bằng số byte truyền đi. Payload JSON có thể chứa Unicode:
+String character length does not always equal transmitted byte count. A JSON payload may contain Unicode:
 
 ~~~json
 {
@@ -60,49 +60,49 @@ Với JWE Compact Serialization, token có năm segment: protected header, encry
 }
 ~~~
 
-Một ký tự Unicode có thể chiếm nhiều byte trong UTF-8. Vì vậy, schema và giới hạn phải xác định rõ đo theo **byte UTF-8 sau serialization**, không chỉ đếm số ký tự hoặc số trường.
+A single Unicode character can occupy multiple bytes in UTF-8. Therefore, schemas and limits must specify measuring in **UTF-8 bytes after serialization**, not merely counting characters or fields.
 
-Cần đo riêng:
+Measure separately:
 
-- số byte payload JSON UTF-8;
-- số byte protected header JSON UTF-8;
-- số ký tự compact token;
-- số byte header HTTP hoặc cookie thực tế sau khi đóng gói;
-- tổng kích thước request khi token được gửi cùng các header khác.
+- UTF-8 JSON payload byte count;
+- UTF-8 protected header JSON byte count;
+- compact token character count;
+- actual HTTP header or Cookie byte size once packaged;
+- total request size when the token travels alongside other headers.
 
-### 2.2. Không có một giới hạn JWT phổ quát
+### 2.2. There Is No Universal JWT Size Limit
 
-JWT/JWS/JWE không đưa ra một giới hạn kích thước token chung áp dụng cho mọi hệ thống. Giới hạn thực tế phụ thuộc:
+JWT/JWS/JWE do not specify a universal token size limit across all systems. Practical limits depend on:
 
-- HTTP server và client;
-- reverse proxy, load balancer, API gateway, WAF;
-- cách token được gửi trong Authorization header, cookie hoặc message;
-- giới hạn của browser/cookie store;
-- thư viện JOSE/JWT và parser JSON;
-- kiến trúc cache, logging và message broker.
+- HTTP servers and clients;
+- reverse proxies, load balancers, API gateways, and WAFs;
+- how tokens are transmitted in Authorization headers, cookies, or messages;
+- browser/cookie store constraints;
+- JOSE/JWT libraries and JSON parsers;
+- caching, logging, and message broker architectures.
 
-Do đó, không thể chỉ dựa vào một con số chung trên Internet để kết luận token của hệ thống sẽ hoạt động. Cần đặt giới hạn nội bộ và kiểm tra xuyên suốt đường truyền thật.
+Consequently, do not rely on a generic number found online to conclude your system's tokens will work. Set internal limits and test across the real end-to-end path.
 
-## 3. Những thành phần làm payload phình to
+## 3. Factors That Bloat Payloads
 
-Một số loại claim dễ khiến token tăng kích thước:
+Several claim patterns tend to inflate token size:
 
-| Thành phần | Ví dụ | Nguy cơ |
+| Component | Example | Risk |
 | --- | --- | --- |
-| Danh sách role dài | Hàng trăm nhóm hoặc vai trò | Payload tăng, quyền khó kiểm soát và dễ lỗi thời |
-| Danh sách permission chi tiết | Quyền trên từng bản ghi | Token rất lớn, snapshot quyền nhanh lỗi thời |
-| Hồ sơ người dùng | Tên, địa chỉ, số điện thoại, ảnh, thuộc tính tổ chức | Lộ dữ liệu và lặp lại ở mọi request |
-| Danh sách tenant | Tất cả tổ chức người dùng từng tham gia | Không phản ánh tenant đang được chọn |
-| Dữ liệu nghiệp vụ | Đơn hàng, cấu hình, thông tin thanh toán | Biến JWT thành nơi chứa dữ liệu không phù hợp |
-| Object lồng nhau | Profile → organization → teams → permissions | Parser tốn tài nguyên, schema phức tạp |
-| Claim tùy chỉnh lặp lại | Nhiều bản sao cùng thông tin dưới tên khác | Lãng phí và có thể gây mâu thuẫn |
-| Chuỗi không giới hạn | Metadata, description, user-agent | Có thể bị lợi dụng để tạo token/request rất lớn |
+| Long role lists | Hundreds of groups or roles | Payload growth, hard-to-govern and stale privileges |
+| Fine-grained permission lists | Per-record permissions | Huge tokens, rapid staleness of permission snapshots |
+| User profiles | Name, address, phone, photo, org attributes | Data exposure and repetition on every request |
+| Tenant lists | All organizations a user ever joined | Does not reflect the currently selected tenant |
+| Business data | Orders, configs, payment details | Turns JWT into an inappropriate data store |
+| Nested objects | Profile → organization → teams → permissions | Heavy parser cost, complex schemas |
+| Duplicate custom claims | Multiple copies of the same info under different names | Waste and potential conflicts |
+| Unbounded strings | Metadata, description, user-agent | Can be abused to create huge tokens/requests |
 
-JWT thường nên chứa định danh và thông tin authorization gọn cần thiết cho audience, thay vì mang toàn bộ dữ liệu mà hệ thống có thể truy vấn.
+JWTs should generally contain identifiers and concise authorization data needed for the audience, rather than carrying all data the system can query.
 
-### 3.1. Claim quyền không nên liệt kê mọi đối tượng
+### 3.1. Permission Claims Should Not Enumerate Every Object
 
-Ví dụ không tốt:
+Bad example:
 
 ~~~json
 {
@@ -116,7 +116,7 @@ Ví dụ không tốt:
 }
 ~~~
 
-Nếu người dùng có hàng nghìn đơn hàng, danh sách sẽ làm payload lớn và nhanh lỗi thời. Thay vào đó, token có thể chứa scope và tenant context:
+If a user has thousands of orders, the list bloats the payload and goes stale quickly. Instead, the token can carry scope and tenant context:
 
 ~~~json
 {
@@ -127,89 +127,89 @@ Nếu người dùng có hàng nghìn đơn hàng, danh sách sẽ làm payload 
 }
 ~~~
 
-Orders API tự kiểm tra quyền trên từng đơn hàng. Token biểu thị loại hành động và ngữ cảnh; dữ liệu quan hệ chi tiết được kiểm tra tại resource server.
+The Orders API checks permissions on each individual order. The token indicates action category and context; detailed relational data is verified at the resource server.
 
-## 4. Nguyên tắc tối thiểu hóa claims
+## 4. Claims Minimization Principles
 
-Cách hiệu quả nhất để giảm payload là **không đưa claim không cần thiết vào token**.
+The most effective way to shrink payloads is **not putting unnecessary claims into the token**.
 
-Trước khi thêm một claim, hãy hỏi:
+Before adding a claim, ask:
 
-1. Resource server hoặc client nhận token có thực sự cần claim này không?
-2. Claim có thể được suy ra an toàn từ claim khác hoặc lấy từ nguồn nội bộ không?
-3. Claim có chứa dữ liệu cá nhân hoặc dữ liệu nghiệp vụ nhạy cảm không?
-4. Giá trị có thay đổi thường xuyên khiến token nhanh lỗi thời không?
-5. Claim có cần thiết cho mọi request hay chỉ một thao tác hiếm?
-6. Có thể dùng định danh/tham chiếu ngắn và tra cứu phía máy chủ không?
-7. Claim có thể làm lộ cấu trúc nội bộ, danh sách tenant hoặc quyền của người dùng không?
+1. Does the receiving resource server or client genuinely need this claim?
+2. Can the claim be safely derived from another claim or fetched from an internal source?
+3. Does the claim contain personal data or sensitive business data?
+4. Does the value change frequently, causing the token to become stale quickly?
+5. Is the claim needed on every request or only for rare operations?
+6. Can a short identifier/reference be used with a server-side lookup instead?
+7. Could the claim leak internal structure, tenant lists, or user permissions?
 
-Một claim chỉ hữu ích cho một API không nên tự động xuất hiện trong token dành cho API khác. Thiết kế audience-specific giúp giới hạn cả quyền lẫn dữ liệu được tiết lộ.
+A claim useful to only one API should not automatically appear in tokens intended for other APIs. Audience-specific design limits both privileges and disclosed data.
 
-### 4.1. Ưu tiên dữ liệu tối thiểu và có ngữ nghĩa rõ
+### 4.1. Prefer Minimal Data with Clear Semantics
 
-Nên ưu tiên:
+Prefer:
 
-- định danh subject ổn định thay vì toàn bộ hồ sơ;
-- scope/permission ngắn gọn thay vì danh sách mô tả dài;
-- một tenant đang được chọn thay vì mọi tenant;
-- claim boolean hoặc enum nhỏ khi thật sự cần;
-- thời gian và trạng thái tối thiểu phục vụ quyết định;
-- claim riêng có hợp đồng rõ ràng và giới hạn kích thước.
+- stable subject identifiers instead of full profiles;
+- concise scopes/permissions instead of long descriptive lists;
+- one currently selected tenant instead of all tenants;
+- small boolean or enum claims when genuinely needed;
+- minimal timestamps and state serving decisions;
+- custom claims with clear contracts and size bounds.
 
-Tránh đưa vào token:
+Avoid placing in tokens:
 
-- mật khẩu, OTP, recovery code hoặc secret;
-- private key, client secret, API key;
-- toàn bộ profile hoặc dữ liệu cá nhân không cần thiết;
-- nội dung nghiệp vụ như đơn hàng, hóa đơn, giao dịch;
-- danh sách lớn các object hoặc quyền trên từng bản ghi;
-- dữ liệu có thể truy vấn nhanh và an toàn ở resource server.
+- passwords, OTPs, recovery codes, or secrets;
+- private keys, client secrets, API keys;
+- full profiles or unnecessary personal data;
+- business payloads such as orders, invoices, transactions;
+- large lists of objects or per-record permissions;
+- data that can be queried quickly and safely at the resource server.
 
-Payload của JWS được ký nhưng không được mã hóa. Người giữ token có thể đọc các segment header và payload sau Base64URL decode. JWE bảo vệ tính bí mật nhưng không làm cho việc đưa dữ liệu dư thừa trở nên hợp lý.
+JWS payloads are signed, not encrypted. Anyone holding the token can read header and payload segments after Base64URL decoding. JWE protects confidentiality, yet does not justify carrying redundant data.
 
-## 5. Định nghĩa giới hạn cấu trúc, không chỉ giới hạn tổng byte
+## 5. Defining Structural Limits, Not Only Total Byte Limits
 
-Chỉ đặt một giới hạn tổng kích thước chưa đủ. Một payload nhỏ vẫn có thể có cấu trúc phức tạp khiến parser hoặc policy engine xử lý tốn kém.
+Setting only a total size limit is insufficient. A small payload can still have complex structure that makes parsers or policy engines expensive to run.
 
-Schema của mỗi token profile nên có các giới hạn sau:
+Each token profile schema should enforce these limits:
 
-| Giới hạn | Ý nghĩa |
+| Limit | Meaning |
 | --- | --- |
-| Maximum payload bytes | Số byte tối đa của JSON Claims Set UTF-8 |
-| Maximum compact token length | Tổng chiều dài token tối đa khi truyền |
-| Maximum header bytes | Kích thước protected header tối đa |
-| Maximum claim count | Số member tối đa trong Claims Set |
-| Maximum string length | Độ dài tối đa của từng chuỗi hoặc nhóm claim |
-| Maximum array items | Số phần tử tối đa trong mỗi mảng |
-| Maximum object depth | Độ sâu object/array lồng nhau |
-| Maximum numeric range | Miền giá trị hợp lệ cho claim số |
-| Maximum nesting/extension size | Giới hạn cho extension hoặc cấu trúc lồng |
-| Maximum parsing time/resources | Ngân sách CPU/bộ nhớ cho xử lý token |
+| Maximum payload bytes | Max UTF-8 bytes of the JSON Claims Set |
+| Maximum compact token length | Max total transmitted token length |
+| Maximum header bytes | Max protected header size |
+| Maximum claim count | Max number of members in the Claims Set |
+| Maximum string length | Max length per string or claim group |
+| Maximum array items | Max elements in each array |
+| Maximum object depth | Max nesting depth of objects/arrays |
+| Maximum numeric range | Valid value domain for numeric claims |
+| Maximum nesting/extension size | Bounds on extensions or nested structures |
+| Maximum parsing time/resources | CPU/memory budget for token processing |
 
-Giới hạn phải được áp dụng cả khi **phát hành** lẫn **tiếp nhận**. Issuer không phát hành token vượt giới hạn mà resource server không thể chấp nhận; resource server cũng không được dựa vào giả định rằng mọi token đến từ issuer đều nhỏ và đơn giản.
+Limits must be enforced at both **issuance** and **consumption**. The issuer must not sign tokens exceeding limits that resource servers cannot accept; resource servers must never assume every incoming token from an issuer is small and simple.
 
-### 5.1. Giới hạn số lượng claim
+### 5.1. Limiting Claim Count
 
-Mỗi claim thêm tên, dấu phân cách, giá trị và phần encoding. Nhiều claim ngắn vẫn có thể làm payload lớn và khó quản lý.
+Every claim adds a name, separators, value, and encoding overhead. Many short claims can still produce an oversized, hard-to-manage payload.
 
-- Định nghĩa allowlist claim theo profile.
-- Không cho client tự thêm tên claim.
-- Giới hạn số claim tùy chỉnh.
-- Tránh chứa cùng một thông tin ở nhiều claim có ý nghĩa trùng nhau.
-- Từ chối hoặc bỏ qua extension không được hỗ trợ theo chính sách profile.
-- Không tạo claim động từ dữ liệu tùy ý của người dùng.
+- Define a per-profile claim allowlist.
+- Never let clients add arbitrary claim names.
+- Bound the number of custom claims.
+- Avoid repeating the same information across overlapping claims.
+- Reject or ignore unsupported extensions per profile policy.
+- Never dynamically create claims from arbitrary user data.
 
-### 5.2. Giới hạn độ dài chuỗi
+### 5.2. Limiting String Lengths
 
-Các trường như `sub`, `iss`, `aud`, `scope`, `client_id` và claim riêng cần có giới hạn phù hợp. Giới hạn cần phản ánh định dạng và hợp đồng, không cắt chuỗi một cách im lặng.
+Fields like `sub`, `iss`, `aud`, `scope`, `client_id`, and custom claims need appropriate bounds. Limits should reflect format and contract, without silently truncating strings.
 
-Không nên cắt ngắn subject hoặc audience để vừa kích thước vì có thể thay đổi định danh hoặc làm hai giá trị khác nhau trở thành một. Nếu một trường vượt giới hạn, hãy từ chối dữ liệu hoặc thay đổi thiết kế claim.
+Never truncate a subject or audience to make it fit, as that can alter the identifier or collapse two distinct values into one. If a field exceeds its limit, reject the input or redesign the claim.
 
-### 5.3. Giới hạn mảng và object lồng nhau
+### 5.3. Limiting Arrays and Nested Objects
 
-Mảng lớn và object sâu làm tăng số thao tác parse, cấp phát bộ nhớ và kiểm tra authorization. Nếu profile không cần object lồng nhau, nên giới hạn schema ở các kiểu đơn giản.
+Large arrays and deep objects increase parsing operations, memory allocations, and authorization overhead. If a profile does not need nested objects, restrict the schema to simple types.
 
-Ví dụ, thay vì:
+For example, instead of:
 
 ~~~json
 {
@@ -231,7 +231,7 @@ Ví dụ, thay vì:
 }
 ~~~
 
-có thể dùng các claim gọn:
+concise claims can be used:
 
 ~~~json
 {
@@ -241,158 +241,158 @@ có thể dùng các claim gọn:
 }
 ~~~
 
-Nếu bên nhận cần dữ liệu tổ chức hoặc quyền chi tiết, hãy truy vấn dịch vụ có thẩm quyền hoặc dùng một reference có kiểm soát.
+If the recipient needs organizational details or fine-grained permissions, query an authoritative service or use a controlled reference.
 
-## 6. Chọn claim nhúng hay tham chiếu dữ liệu phía máy chủ
+## 6. Choosing Embedded Claims vs. Server-Side Data References
 
-Không phải dữ liệu nào cũng nên nằm trong JWT. Có hai cách thiết kế:
+Not all data belongs inside a JWT. There are two design approaches:
 
-- **Self-contained claims:** JWT mang các claim cần thiết để resource server xác minh và ra quyết định cục bộ.
-- **Reference-based / opaque reference:** token mang định danh hoặc tham chiếu; resource server tra cứu dữ liệu/quyền ở máy chủ.
+- **Self-contained claims:** the JWT carries claims needed for the resource server to verify and decide locally.
+- **Reference-based / opaque reference:** the token carries an identifier or reference; the resource server looks up data/permissions server-side.
 
-| Tiêu chí | Self-contained JWT | Token/reference có tra cứu |
+| Criterion | Self-Contained JWT | Token/Reference with Lookup |
 | --- | --- | --- |
-| Kích thước token | Tăng theo số claim | Thường nhỏ hơn |
-| Độ trễ request | Có thể xác minh offline | Có thêm truy vấn hoặc introspection |
-| Cập nhật quyền | Claim là snapshot cho tới khi token hết hạn/thu hồi | Có thể phản ánh trạng thái mới nhanh hơn |
-| Khả năng hoạt động khi backend lỗi | Có thể tiếp tục xác minh nếu không cần trạng thái ngoài | Phụ thuộc dịch vụ tra cứu |
-| Quyền riêng tư | Payload có thể tiết lộ nhiều thông tin | Có thể chỉ lộ reference, dữ liệu ở máy chủ |
-| Vận hành | Cần quản lý TTL, audience và payload | Cần bảo vệ, mở rộng và giám sát kho trạng thái |
+| Token size | Grows with number of claims | Typically smaller |
+| Request latency | Can verify offline | Adds query or introspection call |
+| Permission updates | Claims are snapshots until expiry/revocation | Can reflect new state faster |
+| Availability during backend failure | Can keep verifying if external state unneeded | Depends on lookup service |
+| Privacy | Payload may expose substantial info | May expose only a reference; data stays server-side |
+| Operations | Must manage TTL, audience, and payload | Must secure, scale, and monitor state store |
 
-Có thể dùng mô hình kết hợp: JWT mang subject, issuer, audience, thời gian và một số scope nhỏ; quyền chi tiết hoặc profile được tra cứu ở resource server.
+A hybrid model can be used: the JWT carries subject, issuer, audience, timestamps, and a small set of scopes; fine-grained permissions or profiles are looked up at the resource server.
 
-Reference không được trở thành ID dễ đoán cho phép truy cập dữ liệu. Resource server vẫn phải xác minh token và authorization; biết một reference không đồng nghĩa có quyền đọc dữ liệu.
+A reference must never become a guessable ID granting data access. The resource server must still verify the token and authorization; knowing a reference does not mean permission to read the data.
 
-## 7. Tác động đến HTTP header, cookie và đường truyền
+## 7. Impact on HTTP Headers, Cookies, and Transport
 
-JWT thường được truyền trong HTTP Authorization header:
+JWTs are commonly transmitted in the HTTP Authorization header:
 
 ~~~http
 Authorization: Bearer <compact-jwt>
 ~~~
 
-Header này có thể đi qua client, CDN/WAF, reverse proxy, load balancer, API gateway và application server. Mỗi thành phần có giới hạn riêng về tổng header, từng field và request line.
+This header may pass through clients, CDN/WAFs, reverse proxies, load balancers, API gateways, and application servers. Each component enforces its own limits on total headers, individual fields, and request lines.
 
-Nếu token quá lớn:
+If a token is too large:
 
-- proxy có thể trả lỗi trước khi request tới ứng dụng;
-- gateway có thể từ chối trong khi một đường gọi nội bộ vẫn chấp nhận;
-- header bị chia nhỏ hoặc xử lý khác nhau giữa các tầng;
-- log/trace có thể phình to nếu vô tình ghi header;
-- HTTP/2 hoặc HTTP/3 header compression không loại bỏ giới hạn kích thước logic hay rủi ro token lớn.
+- proxies may reject the request before it reaches the application;
+- a gateway may reject it while an internal call path still accepts it;
+- headers may be fragmented or handled differently across layers;
+- logs/traces may bloat if headers are inadvertently recorded;
+- HTTP/2 or HTTP/3 header compression does not eliminate logical size limits or large-token risks.
 
-Khi truyền JWT trong cookie, cần xét giới hạn cookie của trình duyệt, giới hạn tổng cookie theo domain và kích thước header Cookie gửi về server. Token lớn có thể khiến cookie bị từ chối, bị cắt hoặc làm mọi request cùng domain mang nhiều dữ liệu hơn.
+When transmitting JWTs in cookies, account for browser cookie limits, per-domain total cookie limits, and the Cookie header size sent back to servers. Large tokens can cause cookies to be rejected, truncated, or cause every same-domain request to carry excess data.
 
-Không có một giới hạn header/cookie duy nhất cho mọi browser và proxy. Hãy xác định ngưỡng nhỏ nhất trên đường truyền thật và để token nhỏ hơn ngưỡng đó với khoảng dự phòng.
+There is no single header/cookie limit shared by all browsers and proxies. Identify the smallest threshold along the actual path and keep tokens comfortably below it with headroom.
 
-### 7.1. Không chuyển token lớn sang URL
+### 7.1. Do Not Move Large Tokens into URLs
 
-Đưa bearer token vào query string hoặc URL path không giải quyết vấn đề kích thước. URL có thể bị lưu trong browser history, server log, analytics, referrer hoặc hệ thống giám sát. URL cũng có giới hạn độ dài khác nhau giữa client và hạ tầng.
+Moving bearer tokens into query strings or URL paths does not solve size issues. URLs can be saved in browser history, server logs, analytics, referrers, or monitoring systems. URLs also have varying length limits across clients and infrastructure.
 
-Dùng kênh truyền được thiết kế cho credential (ví dụ Authorization header hoặc cookie với thuộc tính bảo mật phù hợp) và giữ token trong giới hạn hợp lý. Không dùng URL như nơi chứa token chỉ vì header quá lớn.
+Use transport channels designed for credentials (e.g., Authorization headers or cookies with appropriate security attributes) and keep tokens reasonably sized. Never use URLs to hold tokens just because headers became too large.
 
-### 7.2. Xử lý lỗi kích thước ở tầng HTTP
+### 7.2. Handling Size Errors at the HTTP Layer
 
-Nếu request header vượt giới hạn, HTTP server hoặc intermediary có thể từ chối trước khi JWT parser chạy. HTTP 431 Request Header Fields Too Large được định nghĩa cho trường hợp header quá lớn, nhưng hành vi thực tế còn phụ thuộc hạ tầng. Không nên giả định mọi thành phần đều trả cùng mã lỗi.
+If request headers exceed limits, an HTTP server or intermediary may reject the request before the JWT parser ever runs. HTTP 431 Request Header Fields Too Large is defined for oversized headers, yet actual behavior depends on infrastructure. Never assume every component returns the same status code.
 
-Cần quan sát response từ từng tầng và thống nhất cấu hình. Không tăng giới hạn vô hạn ở gateway để “sửa” token phình to; trước hết hãy xác định claim nào không cần thiết.
+Observe responses from each layer and align configurations. Never raise gateway limits endlessly to "fix" bloated tokens; first identify which claims are unnecessary.
 
-## 8. Tác động đến hiệu năng và khả năng mở rộng
+## 8. Impact on Performance and Scalability
 
-Mỗi byte JWT được truyền lại trên nhiều request. Khi một API được gọi thường xuyên, token lớn làm tăng:
+Every byte of a JWT is re-transmitted on many requests. When an API is called frequently, large tokens increase:
 
 - network egress/ingress;
-- chi phí TLS record và truyền dữ liệu;
-- bộ nhớ cho request context và buffer;
-- CPU giải mã Base64URL, parse JSON và kiểm tra schema;
-- chi phí ký/xác minh hoặc mã hóa/giải mã;
-- kích thước cache key và chi phí lưu trữ;
-- độ trễ và nguy cơ vượt timeout khi request đồng thời cao.
+- TLS record and data transmission overhead;
+- memory for request contexts and buffers;
+- CPU for Base64URL decoding, JSON parsing, and schema checks;
+- signing/verification or encryption/decryption cost;
+- cache key size and storage cost;
+- latency and timeout risk under high request concurrency.
 
-Nếu token được gửi trong mọi request, giảm vài KB có thể tạo ra khác biệt đáng kể ở lưu lượng lớn. Nên đo ở cấp request thực tế, không chỉ benchmark hàm tạo JWT riêng lẻ.
+If a token accompanies every request, trimming a few KB makes a measurable difference at high traffic. Measure at realistic request levels, not just isolated JWT creation microbenchmarks.
 
-### 8.1. Đo lường phù hợp
+### 8.1. Proper Measurement
 
-Theo dõi phân bố kích thước thay vì chỉ trung bình:
+Track size distributions rather than averages alone:
 
-- p50, p90, p95, p99 của compact token length;
-- payload byte size theo token profile và audience;
-- số token bị từ chối vì vượt giới hạn;
-- thời gian parse, verify, decrypt và authorization;
-- tỷ lệ lỗi header quá lớn ở gateway/proxy;
-- tỷ lệ token chứa claim tùy chỉnh lớn hoặc array nhiều phần tử.
+- p50, p90, p95, and p99 of compact token length;
+- payload byte size by token profile and audience;
+- number of tokens rejected for exceeding limits;
+- parse, verify, decrypt, and authorization latency;
+- oversized-header error rates at gateways/proxies;
+- share of tokens containing large custom claims or high-cardinality arrays.
 
-Không dùng raw token, subject hoặc giá trị claim nhạy cảm làm label metric có cardinality cao. Chỉ ghi bucket kích thước, token profile, audience class hoặc reason code phù hợp.
+Never use raw tokens, subjects, or sensitive claim values as high-cardinality metric labels. Record only size buckets, token profiles, audience classes, or appropriate reason codes.
 
-## 9. JWS, JWE và nén payload
+## 9. JWS, JWE, and Payload Compression
 
-### 9.1. JWS không tự nén payload
+### 9.1. JWS Does Not Compress Payloads
 
-JWS ký nội dung; Base64URL chỉ mã hóa biểu diễn byte, không nén. Một payload JSON lớn vẫn tạo ra token lớn hơn sau Base64URL encoding.
+JWS signs content; Base64URL only encodes byte representations without compression. A large JSON payload produces an even larger token after Base64URL encoding.
 
-Không tự nén JSON rồi nhét byte nén vào payload JWS nếu profile bên nhận không định nghĩa cách xử lý đó. Việc này làm giảm khả năng tương tác và có thể tạo một định dạng riêng khó xác minh.
+Do not manually compress JSON and stuff compressed bytes into a JWS payload unless the receiving profile defines how to process it. Doing so breaks interoperability and creates a custom format that is hard to validate.
 
-### 9.2. JWE có tham số zip trong một số profile
+### 9.2. JWE Supports the zip Parameter in Certain Profiles
 
-JWE định nghĩa tham số header `zip` cho nén plaintext trước khi mã hóa trong các trường hợp được hỗ trợ, ví dụ DEFLATE. Nén có thể giảm kích thước nếu payload có nhiều chuỗi lặp, nhưng không nên coi đây là cách thay thế tối thiểu hóa claims.
+JWE defines the `zip` header parameter for compressing plaintext prior to encryption in supported cases, such as DEFLATE. Compression can reduce size if payloads contain repetitive strings, yet it should not replace claims minimization.
 
-Cần lưu ý:
+Keep in mind:
 
-- header và các segment JWE vẫn có overhead;
-- dữ liệu ngẫu nhiên hoặc đã nén có thể không giảm kích thước;
-- bên nhận phải hỗ trợ đúng thuật toán/profile nén;
-- giải nén cần giới hạn kích thước output và tài nguyên để chống decompression bomb;
-- nén nội dung do attacker kiểm soát cùng secret trong một thông điệp mã hóa có thể tạo side channel dựa trên độ dài trong một số thiết kế;
-- không tự động chấp nhận `zip` từ header chưa tin cậy nếu profile không cho phép.
+- JWE headers and segments still add overhead;
+- random or already-compressed data may not shrink;
+- recipients must support the exact compression algorithm/profile;
+- decompression requires output-size and resource limits to defend against decompression bombs;
+- compressing attacker-controlled input alongside secrets in an encrypted message can create length-based side channels in some designs;
+- never automatically accept `zip` from an untrusted header unless permitted by the profile.
 
-### 9.3. Nén không che giấu nội dung JWS
+### 9.3. Compression Does Not Hide JWS Content
 
-Base64URL không phải mã hóa bảo mật. Với JWS, payload vẫn có thể đọc được. Nếu dữ liệu nhạy cảm không nên lộ cho người giữ token, hãy loại bỏ dữ liệu đó hoặc dùng thiết kế mã hóa phù hợp. Không thêm thông tin nhạy cảm chỉ vì đã dùng JWE.
+Base64URL is not security encryption. With JWS, payloads remain readable. If sensitive data must not be exposed to token holders, remove it or use an appropriate encryption design. Do not add unnecessary sensitive information just because JWE is used.
 
-## 10. Quy trình đặt và thực thi giới hạn
+## 10. Process for Setting and Enforcing Limits
 
-Một quy trình thực tế:
+A practical workflow:
 
-1. **Phân loại token profile:** access token, ID token, assertion, token nội bộ hoặc token dùng một lần.
-2. **Xác định nơi truyền:** Authorization header, cookie, message hoặc kênh khác.
-3. **Đo baseline:** thu thập kích thước token hiện tại và phân bố claim theo audience.
-4. **Đặt giới hạn:** payload bytes, compact token length, header, claim count, string length, array cardinality, nesting depth và parse budget.
-5. **Tối thiểu hóa:** loại bỏ claim không cần, rút gọn scope, tránh nhúng danh sách lớn.
-6. **Đồng bộ cấu hình:** issuer, gateway, proxy, client và resource server dùng giới hạn tương thích.
-7. **Validate khi phát hành:** không ký token vượt schema/limit.
-8. **Validate khi tiếp nhận:** từ chối sớm token quá lớn hoặc cấu trúc vượt giới hạn trước khi thực hiện xử lý tốn kém.
-9. **Giám sát và điều chỉnh:** theo dõi lỗi, latency và thay đổi kích thước theo phiên bản.
+1. **Classify token profiles:** access token, ID token, assertion, internal token, or single-use token.
+2. **Identify transport:** Authorization header, cookie, message, or another channel.
+3. **Measure baseline:** collect current token sizes and claim distributions per audience.
+4. **Set limits:** payload bytes, compact token length, header, claim count, string length, array cardinality, nesting depth, and parse budget.
+5. **Minimize:** drop unneeded claims, tighten scopes, avoid embedding large lists.
+6. **Align configuration:** issuer, gateway, proxy, client, and resource server use compatible limits.
+7. **Validate on issuance:** refuse to sign tokens exceeding schema/limits.
+8. **Validate on receipt:** reject oversized or overly complex tokens early before costly processing.
+9. **Monitor and tune:** track errors, latency, and size shifts across versions.
 
-Sơ đồ:
+Diagram:
 
 ~~~mermaid
 flowchart TD
-    A["Chọn token profile và audience"] --> B["Xác định nơi token được truyền"]
-    B --> C["Đo kích thước payload/token hiện tại"]
-    C --> D["Định nghĩa byte, count, depth và time limits"]
-    D --> E["Tối thiểu hóa claims"]
-    E --> F["Validate schema trước khi ký"]
-    F --> G{"Payload/token nằm trong giới hạn?"}
-    G -- "Không" --> X["Từ chối phát hành và ghi reason code"]
-    G -- "Có" --> H["Ký hoặc mã hóa theo profile"]
-    H --> I["Kiểm tra ở gateway/resource server"]
-    I --> J["Theo dõi kích thước, lỗi và latency"]
+    A["Select token profile and audience"] --> B["Identify token transport channel"]
+    B --> C["Measure current payload/token sizes"]
+    C --> D["Define byte, count, depth, and time limits"]
+    D --> E["Minimize claims"]
+    E --> F["Validate schema before signing"]
+    F --> G{"Payload/token within limits?"}
+    G -- "No" --> X["Reject issuance and log reason code"]
+    G -- "Yes" --> H["Sign or encrypt per profile"]
+    H --> I["Enforce checks at gateway/resource server"]
+    I --> J["Monitor size, errors, and latency"]
 ~~~
 
-### 10.1. Giới hạn ở cả issuer và resource server
+### 10.1. Enforce Limits at Both Issuer and Resource Server
 
-Issuer kiểm soát token mình tạo ra nên phải enforce giới hạn trước khi ký. Resource server cần tự giới hạn đầu vào vì:
+The issuer controls the tokens it creates and must enforce limits prior to signing. The resource server must independently bound inputs because:
 
-- token có thể đến từ issuer khác;
-- gateway có thể bị bypass;
-- token có thể bị gửi sai endpoint;
-- parser phải chống dữ liệu bất thường ngay cả khi chữ ký cuối cùng không hợp lệ.
+- tokens may arrive from external issuers;
+- gateways may be bypassed;
+- tokens may be sent to the wrong endpoint;
+- parsers must resist malformed input even when the signature ultimately fails.
 
-Không chỉ kiểm tra sau khi parse hoàn toàn. Hãy giới hạn tổng chiều dài và segment trước khi cấp phát buffer lớn hoặc giải mã; giới hạn JSON depth/member trong parser; sau đó xác minh mật mã và claims theo profile.
+Do not validate only after full parsing. Bound total length and segments before allocating large buffers or decoding; bound JSON depth/members in the parser; then verify cryptography and profile claims.
 
-## 11. Ví dụ thiết kế payload trước và sau tối thiểu hóa
+## 11. Payload Design Example Before and After Minimization
 
-### 11.1. Payload phình to
+### 11.1. Bloated Payload
 
 ~~~json
 {
@@ -435,15 +435,15 @@ Không chỉ kiểm tra sau khi parse hoàn toàn. Hãy giới hạn tổng chi�
 }
 ~~~
 
-Vấn đề:
+Problems:
 
-- token dùng nhiều audience dù request chỉ cần Orders API;
-- profile chứa dữ liệu không cần cho authorization;
-- danh sách tenant và role không phản ánh ngữ cảnh đang chọn;
-- permission quá rộng và có thể nhanh lỗi thời;
-- token tiết lộ dữ liệu cá nhân cho mọi bên có thể đọc payload JWS.
+- the token targets multiple audiences even though the request only needs the Orders API;
+- profile contains data unnecessary for authorization;
+- lists of tenants and roles do not reflect the active selected context;
+- permissions are overly broad and can quickly become stale;
+- the token exposes personal data to anyone able to read the JWS payload.
 
-### 11.2. Payload tối thiểu theo một resource
+### 11.2. Minimal Per-Resource Payload
 
 ~~~json
 {
@@ -457,24 +457,24 @@ Vấn đề:
 }
 ~~~
 
-Token ngắn hơn, audience rõ hơn và quyền bị giới hạn theo tenant. Orders API tra cứu profile hoặc kiểm tra ownership khi cần; token không mang toàn bộ dữ liệu người dùng.
+The token is shorter, the audience is specific, and permissions are scoped by tenant. The Orders API looks up profiles or checks ownership when needed; the token does not carry all user data.
 
-### 11.3. Khi cần nhiều quyền chi tiết
+### 11.3. When Many Fine-Grained Permissions Are Needed
 
-Nếu một ứng dụng cần hàng trăm permission trên nhiều object, không nên mặc định nhét toàn bộ danh sách vào JWT. Có thể:
+If an application requires hundreds of permissions across many objects, do not dump the whole list into a JWT by default. Options include:
 
-- dùng scope tổng quát theo action/resource;
-- dùng policy decision tại resource server;
-- tra cứu quyền theo subject, tenant và object;
-- dùng token reference hoặc introspection khi cần trạng thái mới;
-- chia yêu cầu thành các token audience-specific;
-- thiết kế grant có giới hạn thời gian và quyền.
+- using coarse action/resource scopes;
+- evaluating policy decisions at the resource server;
+- looking up permissions by subject, tenant, and object;
+- using token references or introspection when fresh state is needed;
+- splitting requests into audience-specific tokens;
+- designing time- and scope-bounded grants.
 
-Chọn phương án theo trade-off giữa tính độc lập của JWT, độ trễ tra cứu và yêu cầu thu hồi quyền.
+Choose based on trade-offs among JWT autonomy, lookup latency, and revocation requirements.
 
-## 12. Mã giả validate kích thước và độ phức tạp
+## 12. Pseudocode for Validating Size and Complexity
 
-Mã giả dưới đây minh họa các giới hạn trước khi ký:
+The pseudocode below illustrates pre-signing limits:
 
 ~~~text
 function validatePayloadBudget(claims, profile):
@@ -512,9 +512,9 @@ function issueJwt(context):
     return token
 ~~~
 
-Issuer nên kiểm tra cả payload bytes và compact token length sau khi ký vì kích thước cuối còn phụ thuộc header, chữ ký, thuật toán và encoding. Nếu vượt giới hạn, không trả token; cần điều chỉnh schema hoặc cách biểu diễn claims.
+The issuer should check both payload bytes and compact token length after signing because final size also depends on header, signature, algorithm, and encoding. If limits are exceeded, do not return the token; adjust the schema or claim representation.
 
-Mã giả ở resource server:
+Pseudocode on the resource server:
 
 ~~~text
 function acceptIncomingToken(token, endpointPolicy):
@@ -544,115 +544,114 @@ function acceptIncomingToken(token, endpointPolicy):
     return validateClaimsAndAuthorize(claims, endpointPolicy)
 ~~~
 
-Việc parse header trước xác minh chỉ phục vụ chọn thuật toán/khóa ứng viên trong allowlist. Với JWE, không parse plaintext trước khi xác thực tag và giải mã thành công. Cần dùng thư viện JOSE đã được kiểm chứng thay vì tự triển khai thuật toán ký hoặc mã hóa.
+Pre-verification header parsing serves only to select candidate algorithms/keys from an allowlist. For JWE, never parse plaintext before authentication tag verification and decryption succeed. Use vetted JOSE libraries rather than hand-rolling signing or encryption primitives.
 
-## 13. Kiểm thử giới hạn và trường hợp biên
+## 13. Testing Limits and Boundary Cases
 
-Bộ kiểm thử cần xác minh cả trường hợp hợp lệ lẫn dữ liệu vượt giới hạn:
+Test suites should verify both valid cases and out-of-bounds inputs:
 
-| Nhóm | Trường hợp | Kết quả mong đợi |
+| Category | Case | Expected Outcome |
 | --- | --- | --- |
-| Payload bytes | Đúng ngưỡng tối đa | Được xử lý nếu mọi giới hạn khác đạt |
-| Payload bytes | Vượt một byte | Từ chối phát hành/tiếp nhận theo policy |
-| Compact length | Token vượt giới hạn tổng | Từ chối sớm |
-| Unicode | Chuỗi đa byte làm payload vượt ngưỡng | Đếm byte UTF-8 chính xác |
-| Claim count | Số claim đúng ngưỡng và vượt ngưỡng | Ranh giới được xử lý nhất quán |
-| String | Claim string quá dài | Từ chối, không cắt im lặng |
-| Array | Danh sách permission rất lớn | Từ chối hoặc thay đổi mô hình dữ liệu |
-| Nesting | JSON lồng sâu bất thường | Parser từ chối trong giới hạn tài nguyên |
-| Duplicate | Tên claim trùng lặp | Từ chối theo parser policy |
-| JWE | Ciphertext lớn hoặc giải nén output quá lớn | Giới hạn giải mã/giải nén |
-| HTTP | Header Authorization vượt giới hạn proxy | Quan sát đúng lỗi ở tầng hạ tầng |
-| Cookie | JWT khiến Cookie header vượt giới hạn | Không phát hành/cấu hình vượt khả năng client |
-| Compatibility | Token do issuer tạo đi qua mọi proxy/API | Tất cả tầng chấp nhận nhất quán |
-| Performance | Nhiều request đồng thời với token gần ngưỡng | CPU/bộ nhớ/latency trong ngân sách |
+| Payload bytes | Exactly at max threshold | Processed if all other limits pass |
+| Payload bytes | Exceeds by one byte | Rejected at issuance/receipt per policy |
+| Compact length | Token exceeds total limit | Rejected early |
+| Unicode | Multi-byte strings push payload over limit | UTF-8 bytes counted accurately |
+| Claim count | At threshold and over threshold | Boundary handled consistently |
+| String | Claim string too long | Rejected, never silently truncated |
+| Array | Huge permission list | Rejected or data model redesigned |
+| Nesting | Abnormally deep JSON | Parser rejects within resource budget |
+| Duplicate | Duplicate claim names | Rejected per parser policy |
+| JWE | Huge ciphertext or oversized decompression output | Decryption/decompression bounded |
+| HTTP | Authorization header exceeds proxy limit | Proper error observed at infra layer |
+| Cookie | JWT pushes Cookie header over limit | Not issued/configured past client capacity |
+| Compatibility | Issuer-generated token traverses all proxies/APIs | All layers accept consistently |
+| Performance | High concurrency with near-threshold tokens | CPU/memory/latency within budget |
 
-Nên kiểm thử bằng payload lớn có cấu trúc thực tế, Unicode, mảng nhiều phần tử, object lồng sâu và các claim tùy chỉnh. Fuzz testing có thể phát hiện parser tiêu tốn tài nguyên hoặc xử lý sai giới hạn.
+Test with realistic large payloads, Unicode, large arrays, deep objects, and custom claims. Fuzz testing can uncover parser resource exhaustion or faulty boundary checks.
 
-### 13.1. Kiểm thử xuyên suốt đường truyền
+### 13.1. End-to-End Path Testing
 
-Không chỉ test ở unit test của issuer. Cần gửi token có kích thước gần giới hạn qua:
+Do not test only in issuer unit tests. Send near-limit tokens through:
 
-1. client thực tế;
-2. CDN/WAF hoặc edge gateway;
-3. reverse proxy/load balancer;
-4. API gateway;
-5. HTTP server;
-6. resource server và thư viện JOSE/JWT;
-7. cache, tracing và logging nếu token đi qua các thành phần đó.
+1. real clients;
+2. CDN/WAF or edge gateways;
+3. reverse proxies/load balancers;
+4. API gateways;
+5. HTTP servers;
+6. resource servers and JOSE/JWT libraries;
+7. caches, tracing, and logging if tokens traverse them.
 
-Đặt giới hạn theo thành phần có ngưỡng nhỏ nhất, cộng khoảng dự phòng cho các header khác. Một token vừa khít giới hạn tối đa của proxy có thể thất bại khi request còn Cookie, trace headers hoặc header nghiệp vụ khác.
+Set limits based on the component with the lowest threshold, leaving headroom for other headers. A token that barely fits a proxy's maximum limit may fail when requests also include Cookies, trace headers, or business headers.
 
-## 14. Xử lý lỗi và giám sát
+## 14. Error Handling and Monitoring
 
-Khi payload hoặc token vượt giới hạn:
+When a payload or token exceeds limits:
 
-- từ chối trước khi thực hiện thao tác tốn kém không cần thiết;
-- trả lỗi phù hợp giao thức và không tiết lộ nội dung claim;
-- không tự cắt payload, bỏ claim hoặc sửa token để làm nó vừa giới hạn;
-- ghi reason code như `payload_too_large`, `token_too_large`, `claim_count_exceeded` hoặc `nesting_limit_exceeded`;
-- không log JWT nguyên vẹn;
-- theo dõi tỷ lệ token vượt ngưỡng theo profile/audience và phiên bản schema;
-- cảnh báo khi kích thước p95/p99 tăng đột biến sau một thay đổi claim.
+- reject before performing unnecessary expensive work;
+- return protocol-appropriate errors without leaking claim contents;
+- never truncate payloads, drop claims, or modify tokens to make them fit;
+- log reason codes such as `payload_too_large`, `token_too_large`, `claim_count_exceeded`, or `nesting_limit_exceeded`;
+- do not log raw JWTs;
+- track over-limit rejection rates by profile/audience and schema version;
+- alert when p95/p99 size spikes after a claim change.
 
-Nếu một phiên bản mới thêm claim làm token tăng kích thước, cần rollout có kiểm soát. Resource server phải sẵn sàng với schema/limit mới trước khi issuer phát hành token theo định dạng mới.
+If a new version adds claims that enlarge tokens, roll it out carefully. Resource servers must be ready for the new schema/limits before issuers emit tokens in the new format.
 
-Không tăng giới hạn vô hạn để che một claim thiết kế kém. Trước hết hãy xác định dữ liệu nào thật sự cần thiết, liệu có thể tham chiếu hoặc truy vấn tại resource server hay không.
+Never raise limits indefinitely to mask a poorly designed claim. First determine which data is truly necessary and whether it can be referenced or queried at the resource server.
 
-## 15. Những sai lầm cần tránh
+## 15. Mistakes to Avoid
 
-- Chỉ giới hạn số ký tự mà không đo byte UTF-8 và compact token length.
-- Giả định JWT có một giới hạn kích thước chuẩn áp dụng ở mọi môi trường.
-- Quên overhead Base64URL, protected header, signature, IV hoặc authentication tag.
-- Nhét toàn bộ profile, danh sách role, permission và tenant vào token.
-- Dùng payload JWT như cache dữ liệu nghiệp vụ.
-- Giới hạn tổng byte nhưng không giới hạn claim count, string length, array size và nesting depth.
-- Chỉ validate ở issuer mà không giới hạn token đầu vào tại resource server.
-- Tăng giới hạn proxy mà không đánh giá tác động tới memory, CPU và request concurrency.
-- Chuyển token lớn sang URL query string.
-- Coi JWS Base64URL là mã hóa bảo mật.
-- Dùng nén để thay thế tối thiểu hóa claims hoặc không giới hạn giải nén.
-- Cắt chuỗi hoặc bỏ claim im lặng khi token vượt ngưỡng.
-- Log toàn bộ JWT để điều tra lỗi kích thước.
-- Rollout claim mới mà không kiểm thử end-to-end với gateway và consumer.
+- Limiting character count only without measuring UTF-8 bytes and compact token length.
+- Assuming JWT has one standard size limit applicable to every environment.
+- Forgetting Base64URL, protected header, signature, IV, or authentication tag overhead.
+- Cramming full profiles, role lists, permissions, and tenants into tokens.
+- Using JWT payloads as a business-data cache.
+- Bounding total bytes while leaving claim count, string length, array size, and nesting depth unbounded.
+- Validating only at the issuer without bounding incoming tokens at the resource server.
+- Increasing proxy limits without evaluating memory, CPU, and request concurrency impact.
+- Moving large tokens into URL query strings.
+- Treating JWS Base64URL as security encryption.
+- Using compression instead of minimizing claims or failing to bound decompression.
+- Silently truncating strings or dropping claims when tokens exceed limits.
+- Logging full JWTs to investigate size errors.
+- Rolling out new claims without end-to-end testing through gateways and consumers.
 
-## 16. Checklist thiết kế payload
+## 16. Payload Design Checklist
 
-**Thiết kế claims:**
+**Claims design:**
 
-- [ ] Mỗi claim có mục đích rõ ràng cho audience nhận token.
-- [ ] Payload không chứa profile hoặc dữ liệu nghiệp vụ không cần thiết.
-- [ ] Scope/permission được tối thiểu hóa và không liệt kê hàng loạt object.
-- [ ] Claim riêng có allowlist, kiểu và giới hạn rõ ràng.
-- [ ] Dữ liệu có thể tra cứu an toàn không bị nhúng dư thừa vào token.
+- [ ] Every claim has a clear purpose for the receiving audience.
+- [ ] Payload contains no unnecessary profiles or business data.
+- [ ] Scopes/permissions are minimized and do not enumerate bulk objects.
+- [ ] Custom claims have explicit allowlists, types, and limits.
+- [ ] Safely queryable data is not redundantly embedded in tokens.
 
-**Giới hạn cấu trúc:**
+**Structural limits:**
 
-- [ ] Có max payload bytes tính trên UTF-8 serialization.
-- [ ] Có max compact token length và max protected header bytes.
-- [ ] Có max claim count, string length, array items và nesting depth.
-- [ ] Có giới hạn parse time, memory và kích thước giải nén nếu hỗ trợ JWE compression.
-- [ ] Giới hạn được enforce trước khi ký và khi tiếp nhận.
+- [ ] Max payload bytes defined over UTF-8 serialization.
+- [ ] Max compact token length and max protected header bytes defined.
+- [ ] Max claim count, string length, array items, and nesting depth defined.
+- [ ] Parse time, memory, and decompression size limits enforced if JWE compression is supported.
+- [ ] Limits enforced both before signing and upon receipt.
 
-**Tương thích và vận hành:**
+**Compatibility and operations:**
 
-- [ ] Đã kiểm tra giới hạn của client, browser, cookie, proxy, gateway và server.
-- [ ] Token nhỏ hơn ngưỡng đường truyền nhỏ nhất với khoảng dự phòng.
-- [ ] Có kiểm thử token gần ngưỡng và vượt ngưỡng.
-- [ ] Có metric phân bố kích thước, lỗi parser và latency.
-- [ ] Log không chứa token hoặc claim nhạy cảm nguyên vẹn.
-- [ ] Thay đổi schema/claim được rollout đồng bộ với consumer.
+- [ ] Verified limits across clients, browsers, cookies, proxies, gateways, and servers.
+- [ ] Tokens kept below the smallest path threshold with headroom.
+- [ ] Tests cover near-limit and over-limit tokens.
+- [ ] Metrics track size distributions, parser errors, and latency.
+- [ ] Logs contain no raw tokens or sensitive claims.
+- [ ] Schema/claim changes rolled out in coordination with consumers.
 
-## 17. Tài liệu tham khảo
+## 17. References
 
-- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): cấu trúc JWT và Claims Set.
-- [RFC 7515 — JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515): JWS Compact Serialization và Base64URL.
-- [RFC 7516 — JSON Web Encryption (JWE)](https://www.rfc-editor.org/rfc/rfc7516): JWE Compact Serialization, encrypted payload và tham số nén `zip`.
-- [RFC 7518 — JSON Web Algorithms (JWA)](https://www.rfc-editor.org/rfc/rfc7518): thuật toán JOSE, IV, tag và các tham số mã hóa.
+- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): JWT structure and Claims Set.
+- [RFC 7515 — JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515): JWS Compact Serialization and Base64URL.
+- [RFC 7516 — JSON Web Encryption (JWE)](https://www.rfc-editor.org/rfc/rfc7516): JWE Compact Serialization, encrypted payloads, and `zip` compression parameter.
+- [RFC 7518 — JSON Web Algorithms (JWA)](https://www.rfc-editor.org/rfc/rfc7518): JOSE algorithms, IV, tag, and encryption parameters.
 - [RFC 6585 — Additional HTTP Status Codes](https://www.rfc-editor.org/rfc/rfc6585): HTTP 431 Request Header Fields Too Large.
 - [RFC 4648 — The Base16, Base32, and Base64 Data Encodings](https://www.rfc-editor.org/rfc/rfc4648): Base64URL encoding.
-- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): ngữ nghĩa HTTP và xử lý header.
-- [OWASP Denial of Service Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Denial_of_Service_Cheat_Sheet.html): giới hạn tài nguyên và giảm rủi ro DoS.
+- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): HTTP semantics and header handling.
+- [OWASP Denial of Service Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Denial_of_Service_Cheat_Sheet.html): resource limits and DoS mitigation.
 
-**Ghi nhớ:** Hãy giới hạn cả kích thước lẫn độ phức tạp của payload. Đo byte UTF-8 và compact token size, tối thiểu hóa claim theo audience, giới hạn chuỗi/mảng/độ sâu, kiểm tra ở cả issuer và resource server, đồng thời xác minh khả năng đi qua toàn bộ hạ tầng. JWT nhỏ, rõ mục đích và có schema giới hạn giúp giảm chi phí truyền tải, parser abuse và rủi ro lộ dữ liệu.
-
+**Takeaway:** Bound both payload size and complexity. Measure UTF-8 bytes and compact token size, minimize claims per audience, bound strings/arrays/nesting depth, enforce checks at both issuers and resource servers, and verify traversal across the full infrastructure. Small, purposeful, schema-bounded JWTs reduce transmission cost, parser abuse, and data-exposure risks.

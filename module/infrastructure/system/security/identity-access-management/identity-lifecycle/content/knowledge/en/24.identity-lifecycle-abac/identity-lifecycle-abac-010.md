@@ -1,82 +1,82 @@
-# Rà soát ABAC trong quản lý vòng đời danh tính IAM
+# Reviewing ABAC in IAM Identity Lifecycle Management
 
-**Rà soát ABAC (Attribute-Based Access Control review)** là hoạt động đánh giá có hệ thống xem chính sách truy cập dựa trên thuộc tính có còn **đúng mục đích nghiệp vụ, đúng nguồn dữ liệu, đúng phạm vi tài nguyên và được thực thi đúng ở thời điểm hiện tại** hay không. Khác với việc duyệt một danh sách role tĩnh, rà soát ABAC phải xem xét tổ hợp **chủ thể – hành động – tài nguyên – môi trường**, cách các thuộc tính thay đổi, những chính sách được áp dụng và **quyền truy cập thực tế** tại ứng dụng.
+**ABAC review (Attribute-Based Access Control review)** is the systematic evaluation of whether attribute-based access policies remain **aligned with business purpose, accurate in data sources, right-sized in resource scope, and properly enforced at the current time**. Unlike reviewing a static role list, an ABAC review must inspect combinations of **subject – action – resource – environment**, how attributes change, active policies, and **effective access** inside applications.
 
-Bài thuộc chương **ABAC** của module **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE**. Module tập trung quản lý vòng đời danh tính theo mô hình **Joiner–Mover–Leaver (JML)**, từ xác minh danh tính, tạo tài khoản, cấp quyền, rà soát, thay đổi vai trò tới thu hồi quyền. Rà soát ABAC liên kết với **HRIS/IGA, IdP, SSO, SCIM, RBAC/ABAC, tài khoản dịch vụ, kiểm toán** và mục tiêu ngăn **quyền truy cập tồn dư**.
+This lesson belongs to the **ABAC** chapter of the `SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE` module. The module centers on identity lifecycle management under **Joiner–Mover–Leaver (JML)**, from identity verification, account creation, provisioning, review, and role changes to revocation. ABAC review ties into **HRIS/IGA, IdP, SSO, SCIM, RBAC/ABAC, service accounts, auditing**, and the goal of preventing **residual access**.
 
-**Tình huống dẫn nhập:** Nhân viên Hòa chuyển từ bộ phận Sales sang Finance. Hệ thống nhân sự đã cập nhật department=Finance; IdP và SCIM cũng đã bỏ nhóm Sales. Tuy nhiên, ứng dụng CRM còn một thuộc tính department=Sales trong cache, một tài liệu có ACL cấp trực tiếp cho Hòa và một access token còn hạn mang claim cũ. Nếu quản trị viên chỉ xem policy “chỉ nhân viên Sales được đọc dữ liệu Sales” rồi kết luận đạt, quyền cũ có thể tiếp tục hoạt động. Một đợt **rà soát ABAC đúng nghĩa** phải tìm ra các đường truy cập đó và chứng minh kết quả sau khi sửa.
+**Opening Scenario:** Employee Hoa transfers from Sales to Finance. HR updated `department=Finance`; IdP and SCIM removed the Sales group as well. However, the CRM application still holds `department=Sales` in cache, a document holds a direct ACL granting Hoa access, and an unexpired access token carries the old claim. If an administrator checks only the policy “only Sales staff may read Sales data” and marks it compliant, old access can continue working. A proper **ABAC review** must uncover those access paths and prove the outcome after remediation.
 
-## 1. ABAC là gì và rà soát điều gì?
+## 1. What Is ABAC and What Is Reviewed?
 
-**ABAC** đưa ra quyết định dựa trên các thuộc tính đã được xác minh của:
+**ABAC** makes decisions from verified attributes of:
 
-- **Subject:** người dùng, service account hoặc workload; ví dụ subjectId, trạng thái quan hệ, department, clearance, tenant và nhiệm vụ hiện hành.
-- **Action:** read, create, update, delete, approve, export, grantRole, rotateSecret hoặc thao tác nghiệp vụ cụ thể.
-- **Resource:** tài nguyên được yêu cầu; ví dụ owner, tenantId, project, classification, trạng thái hóa đơn hoặc nhãn dữ liệu.
-- **Environment/context:** thời gian, mức bảo đảm phiên, thiết bị được quản lý, môi trường production, mục đích truy cập hay điều kiện rủi ro.
+- **Subject:** user, service account, or workload; e.g., subjectId, relationship state, department, clearance, tenant, and current assignment.
+- **Action:** read, create, update, delete, approve, export, grantRole, rotateSecret, or a specific business operation.
+- **Resource:** requested target; e.g., owner, tenantId, project, classification, invoice status, or data label.
+- **Environment/context:** time, session assurance level, managed device, production environment, access purpose, or risk conditions.
 
-Về mặt khái niệm:
+Conceptually:
 
 \[
 \operatorname{Decision} = \operatorname{EvaluatePolicy}(S,A,R,E,P)
 \]
 
-Trong đó P là phiên bản tập chính sách đang được áp dụng. Một điều kiện ALLOW chỉ đúng nếu **mọi điều kiện bắt buộc** trong chính sách được thỏa mãn và không có quy tắc DENY ưu tiên theo mô hình kết hợp quyết định đã chọn.
+where P is the active policy-set version. An ALLOW decision holds only when **all mandatory conditions** in the policy pass and no DENY rule takes precedence under the chosen decision-combining model.
 
-### Bốn câu hỏi chính khi rà soát
+### Four Core Review Questions
 
-1. **Policy còn phù hợp không?** Luật có phản ánh nhu cầu nghiệp vụ, mức rủi ro, SoD và yêu cầu pháp lý hiện hành?
-2. **Thuộc tính có đáng tin không?** Ai sở hữu, ai cập nhật, có đủ mới, đúng tenant, không bị người dùng tự sửa, không mất giá trị?
-3. **Enforcement có đúng không?** PDP đánh giá đúng nhưng mọi PEP/API có gọi và tuân theo quyết định không? Cache, token, ACL khác có bypass không?
-4. **Effective access có đúng sau JML không?** Người mới chỉ có quyền đã duyệt, người chuyển vai trò mất quyền cũ, người nghỉ việc không còn đường truy cập hợp lệ?
+1. **Are policies still appropriate?** Do rules reflect current business needs, risk levels, SoD, and regulatory requirements?
+2. **Are attributes trustworthy?** Who owns them, who updates them, are they fresh enough, tenant-accurate, uneditable by users, and non-missing?
+3. **Is enforcement accurate?** Even if PDP evaluates right, do all PEPs/APIs invoke and obey the decision? Do caches, tokens, or other ACLs bypass it?
+4. **Is effective access right post-JML?** Do Joiners have only approved rights, Movers lose old rights, and Leavers retain zero valid access paths?
 
-**Rà soát ABAC không đồng nghĩa viết lại toàn bộ policy** hoặc chỉ kiểm syntax của một tệp cấu hình. Kết quả cần gồm quyết định quản trị, bằng chứng kỹ thuật và hành động khắc phục có owner/thời hạn.
+**ABAC review does not mean rewriting every policy** or checking only configuration syntax. Outcomes must include governance decisions, technical evidence, and remediations with owners and deadlines.
 
-## 2. Rà soát ABAC khác rà soát RBAC và kiểm toán đăng nhập
+## 2. ABAC Review vs. RBAC Review and Login Audits
 
-| Hoạt động | Đối tượng xem xét | Ví dụ câu hỏi | Giới hạn nếu làm riêng lẻ |
+| Activity | Target Under Review | Example Question | Limitation If Done Alone |
 | --- | --- | --- | --- |
-| **RBAC role review** | Role, membership, entitlement theo vai trò. | Hòa còn thuộc nhóm Sales-Reader không? | Không nhìn hết điều kiện tenant, classification, trạng thái tài nguyên và cache. |
-| **ABAC policy review** | Luật, thuộc tính, nguồn dữ liệu, quyết định và nơi thực thi. | Hòa có còn thỏa điều kiện đọc dữ liệu Sales trong mọi API không? | Có thể bỏ sót grant độc lập nếu không kiểm effective access. |
-| **Access certification / attestation** | Chủ sở hữu xác nhận quyền hoặc điều kiện được phép. | Data owner có đồng ý cho người thuộc nhóm dự án này đọc dữ liệu không? | Chữ ký xác nhận không chứng minh quyền đã được thu hồi kỹ thuật. |
-| **Authentication audit** | Ai đăng nhập, bằng phương thức nào, phiên nào. | IdP đã yêu cầu MFA đúng chưa? | Xác thực mạnh không tự mang lại quyền nghiệp vụ. |
-| **Deprovisioning verification** | Kết quả thu hồi tại target, token/session và API. | Sau Leaver, API còn nhận quyền cũ không? | Không thay thế việc đánh giá chất lượng chính sách theo định kỳ. |
+| **RBAC role review** | Roles, memberships, role-based entitlements. | Does Hoa still belong to Sales-Reader? | Misses tenant, classification, resource state, and caching conditions. |
+| **ABAC policy review** | Rules, attributes, data sources, decisions, enforcement points. | Does Hoa still satisfy conditions to read Sales data across all APIs? | Can miss independent grants unless effective access is checked. |
+| **Access certification / attestation** | Owners confirm permitted access or conditions. | Does the data owner agree people in this project group may read the data? | Sign-off does not prove access was technically revoked. |
+| **Authentication audit** | Who signed in, via which method and session. | Did IdP enforce MFA properly? | Strong authN does not automatically grant business permissions. |
+| **Deprovisioning verification** | Revocation outcomes at targets, tokens/sessions, and APIs. | Post-Leaver, do APIs still accept old rights? | Does not replace periodic evaluation of policy quality. |
 
-Trong hệ thống lai, **RBAC và ABAC bổ sung nhau**. Ví dụ role FINANCE_READER cho phép yêu cầu hành động invoice.read, còn ABAC giới hạn hóa đơn đúng tenant, classification và ngày hiệu lực. Chỉ duyệt role mà không kiểm điều kiện ABAC hoặc ngược lại đều có thể thiếu.
+In hybrid systems, **RBAC and ABAC complement each other**. For instance, `FINANCE_READER` permits requesting `invoice.read`, while ABAC restricts invoices to matching tenant, classification, and effective dates. Reviewing only roles without ABAC conditions—or vice versa—leaves gaps.
 
-## 3. Mục tiêu, đối tượng và phạm vi một đợt review
+## 3. Scope, Subjects, and Boundaries of a Review Cycle
 
-Mỗi đợt rà soát cần có **scope đã được duyệt**:
+Each review cycle needs an **approved scope**:
 
-| Phạm vi | Ví dụ | Bằng chứng tối thiểu |
+| Scope | Examples | Minimum Evidence |
 | --- | --- | --- |
-| **Ứng dụng/API** | CRM, Finance API, Data Lake, vault, CI/CD. | Danh sách PEP, API/action và tài nguyên nhạy cảm. |
-| **Policy** | Policy ID, phiên bản, rule combining, default decision. | Source đã version hóa, owner, approval và deploy record. |
-| **Thuộc tính subject** | employmentStatus, department, tenant, clearance, project assignment. | Authoritative source, mapping, freshness và khả năng thay đổi. |
-| **Thuộc tính resource** | tenantId, data classification, owner, legal hold, trạng thái workflow. | Resource inventory, data owner, tag/attribute quality. |
-| **Context** | auth_time, authentication assurance, device posture, time window. | Nguồn context đáng tin, SLA và cách xử lý thiếu thông tin. |
-| **Quyền bổ sung** | RBAC groups, nested groups, direct ACL, delegated grant, link chia sẻ. | Danh sách nguồn cấp quyền và phép thử effective access. |
-| **Vòng đời** | Joiner, Mover, Leaver, contractor expiry, service identity owner change. | Event, effectiveAt, desired state, trạng thái đích. |
-| **Các hệ thống tích hợp** | IdP/SSO, SCIM, HRIS, IGA, token service, SaaS local role. | Mapping chủ thể và readback, propagation metrics. |
+| **Applications/APIs** | CRM, Finance API, Data Lake, vault, CI/CD. | Inventory of PEPs, APIs/actions, and sensitive resources. |
+| **Policies** | Policy IDs, versions, rule combining, default decisions. | Versioned source, owner, approval, and deploy records. |
+| **Subject attributes** | employmentStatus, department, tenant, clearance, project assignment. | Authoritative source, mapping, freshness, and mutability. |
+| **Resource attributes** | tenantId, data classification, owner, legal hold, workflow state. | Resource inventory, data owner, tag/attribute quality. |
+| **Context** | auth_time, authentication assurance, device posture, time windows. | Trusted context source, SLA, and missing-data handling. |
+| **Additional grants** | RBAC groups, nested groups, direct ACLs, delegated grants, share links. | List of grant sources and effective-access probes. |
+| **Lifecycle** | Joiner, Mover, Leaver, contractor expiry, service identity owner change. | Events, effectiveAt, desired state, target states. |
+| **Integrated systems** | IdP/SSO, SCIM, HRIS, IGA, token service, SaaS local roles. | Subject mappings, readbacks, and propagation metrics. |
 
-Một review có thể chọn **tất cả quyền nhạy cảm** hoặc **mẫu đại diện theo rủi ro**. Nếu chỉ lấy mẫu, phải ghi rõ phạm vi không kiểm và không tuyên bố “toàn bộ quyền an toàn”.
+A review can target **all sensitive permissions** or a **risk-based representative sample**. If sampling, explicitly document unreviewed scope and never claim “all permissions are secure.”
 
-### Những đối tượng phải có người chịu trách nhiệm
+### Accountable Roles
 
-- **Business/data owner:** xác nhận nhu cầu truy cập, phạm vi dữ liệu, SoD và ngoại lệ nghiệp vụ.
-- **Policy owner / IAM governance:** quản lý policy, tiêu chuẩn và quyết định recertification.
-- **Attribute steward:** chịu trách nhiệm chất lượng, tính mới và nguồn của thuộc tính.
-- **Application/API owner:** chứng minh các PEP thực thi policy đúng, không có đường bypass.
-- **Security reviewer:** thách thức các giả định, kiểm quyền nhạy cảm và xử lý exception.
-- **Audit/compliance:** xác minh bằng chứng, không nên tự trở thành người duy nhất phê duyệt nhu cầu nghiệp vụ.
+- **Business/data owner:** confirms business need, data scope, SoD, and business exceptions.
+- **Policy owner / IAM governance:** manages policies, standards, and recertification decisions.
+- **Attribute steward:** accountable for attribute quality, freshness, and provenance.
+- **Application/API owner:** proves PEPs enforce policies with no bypass paths.
+- **Security reviewer:** challenges assumptions, checks sensitive permissions, and handles exceptions.
+- **Audit/compliance:** verifies evidence; should not act as sole approver of business need.
 
-Không để một người vừa tạo grant, vừa tự chứng nhận grant của mình và vừa xóa bằng chứng sai lệch nếu chính sách yêu cầu phân tách nhiệm vụ.
+Do not let one person create a grant, certify their own grant, and clear discrepancy evidence where separation of duties applies.
 
-## 4. Kiến trúc ABAC và vị trí thu thập bằng chứng
+## 4. ABAC Architecture and Evidence Collection Points
 
 ~~~mermaid
 flowchart LR
-    HR["HRIS / Sponsor<br/>Lifecycle JML"] --> IGA["IAM / IGA<br/>Desired state, approvals"]
+    HR["HRIS / Sponsor<br/>JML Lifecycle"] --> IGA["IAM / IGA<br/>Desired state, approvals"]
     IGA --> DIR["IdP / Directory / SCIM"]
     DIR --> PIP["PIP: trusted subject attributes"]
     RES["Resource metadata / Data catalog"] --> PIP
@@ -92,66 +92,66 @@ flowchart LR
     IGA --> AUD
 ~~~
 
-| Thành phần | Chức năng | Cần rà soát |
+| Component | Function | What Must Be Reviewed |
 | --- | --- | --- |
-| **PAP – Policy Administration Point** | Quản lý và xuất bản chính sách. | Có version, approval, rollback, least privilege, owner và change history? |
-| **PIP – Policy Information Point** | Cung cấp thuộc tính từ nguồn đáng tin. | Thuộc tính lấy từ đâu, có đúng chủ thể/tenant, TTL, khả năng stale và missing? |
-| **PDP – Policy Decision Point** | Đánh giá yêu cầu bằng chính sách. | Logic, conflict, precedence, default deny, policy version, decision reason. |
-| **PEP – Policy Enforcement Point** | Áp quyết định vào truy cập thật. | Mọi endpoint/job đều kiểm? Không có side effect khi DENY? |
-| **HRIS/IGA/IdP/SCIM** | Quản lý nguồn danh tính, phê duyệt và provisioning. | Desired/actual đồng bộ chưa, có event cũ hoặc duplicate? |
-| **Audit** | Lưu quyết định và bằng chứng review. | Có correlation ID, actor, policy version và thông tin tối thiểu không lộ secret? |
+| **PAP – Policy Administration Point** | Manages and publishes policies. | Versioning, approval, rollback, least privilege, owner, and change history? |
+| **PIP – Policy Information Point** | Supplies attributes from trusted sources. | Provenance, right subject/tenant, TTL, staleness and missing handling? |
+| **PDP – Policy Decision Point** | Evaluates requests against policies. | Logic, conflicts, precedence, default deny, policy version, decision reasons. |
+| **PEP – Policy Enforcement Point** | Applies decisions to real access. | Every endpoint/job checked? Zero side effects on DENY? |
+| **HRIS/IGA/IdP/SCIM** | Manages identity sources, approvals, provisioning. | Desired/actual synced? Stale or duplicate events? |
+| **Audit** | Records decisions and review evidence. | Correlation ID, actor, policy version, minimal info without leaking secrets? |
 
-**PDP đúng không đủ nếu PEP quên gọi.** Một ứng dụng có thể dùng policy engine tốt nhưng endpoint export chạy nền không kiểm quyền khi tạo tệp. Review phải đối chiếu cả **policy evaluation** lẫn **đường thực thi**.
+**An accurate PDP is insufficient if the PEP forgets to call it.** An app may run a sound policy engine while a background export endpoint omits permission checks when generating files. Reviews must inspect both **policy evaluation** and **execution paths**.
 
-## 5. Kiểm kê và phân loại chính sách cần rà soát
+## 5. Inventorying and Classifying Policies for Review
 
-Trước khi kiểm policy, xây dựng **policy inventory** gồm:
+Before inspecting policies, assemble a **policy inventory**:
 
-- **Policy ID / version / target environment**: định danh ổn định, nơi triển khai và phiên bản đang chạy.
-- **Business purpose**: lý do cho phép, loại thông tin, tài nguyên nào được bảo vệ.
-- **Owner và reviewer**: người phụ trách business, security, kỹ thuật.
+- **Policy ID / version / target environment**: stable identifier, deployment target, and running version.
+- **Business purpose**: rationale for allowing, data types, and protected resources.
+- **Owner and reviewer**: accountable business, security, and technical contacts.
 - **Action/resource scope**: read, export, approve, delete, admin..., tenant, project, classification.
-- **Attribute dependencies**: những thuộc tính nào, lấy từ hệ thống nào và yêu cầu độ mới.
-- **Combining rules**: khi nhiều rule cùng match thì allow/deny được kết hợp ra sao.
-- **Default behavior**: thiếu rule, thiếu attribute, lỗi PIP/PDP hoặc bị time-out thì làm gì.
-- **Related entitlements**: role/group, ACL và grant khác có thể bổ sung quyền.
-- **Activation/expiry**: ngày hiệu lực, mức ưu tiên, thời hạn ngoại lệ.
-- **Test/evidence references**: các bộ positive/negative tests và kết quả review gần nhất.
+- **Attribute dependencies**: which attributes, from which systems, and freshness needs.
+- **Combining rules**: how allow/deny combine when multiple rules match.
+- **Default behavior**: missing rule, missing attribute, PIP/PDP error, or timeout handling.
+- **Related entitlements**: roles/groups, ACLs, and other grants that can add permissions.
+- **Activation/expiry**: effective date, priority, exception lifetime.
+- **Test/evidence references**: positive/negative test suites and latest review outcomes.
 
-### Rủi ro khi policy inventory thiếu
+### Risks of an Incomplete Policy Inventory
 
-| Hiện tượng | Hậu quả |
+| Symptom | Consequence |
 | --- | --- |
-| Policy tại gateway khác policy trong service. | Một số endpoint cho phép rộng hơn hoặc từ chối sai. |
-| Bản policy staging dùng cho production. | Rule thử nghiệm có thể bypass kiểm soát thật. |
-| Có policy cũ chưa gỡ khỏi engine. | Quyền cũ có thể được kích hoạt lại bởi combining rule. |
-| Không rõ owner của rule. | Không ai xác nhận nhu cầu nghiệp vụ hoặc giải quyết exception. |
-| Chỉ review policy mới, bỏ qua ACL/direct grants. | Không thấy effective access từ nguồn khác. |
+| Gateway policy differs from in-service policy. | Some endpoints allow more broadly or deny wrongly. |
+| Staging policy deployed to production. | Test rules can bypass real controls. |
+| Old policy left in engine. | Legacy rights can re-activate via combining rules. |
+| Unclear rule owner. | Nobody confirms business need or resolves exceptions. |
+| Reviewing only new policies, ignoring ACLs/direct grants. | Misses effective access from alternate paths. |
 
-Policy review nên có bước **so sánh policy đã phê duyệt với policy thực tế đang triển khai** (configuration drift), không chỉ đọc bản trong Git.
+Policy reviews should include **comparing approved policies against actually deployed policies** (configuration drift), rather than reading only files in Git.
 
-## 6. Rà soát độ tin cậy và vòng đời thuộc tính
+## 6. Reviewing Attribute Trustworthiness and Lifecycle
 
-Trong ABAC, một quyết định chỉ đáng tin khi dữ liệu thuộc tính đầu vào đáng tin. Một policy đẹp nhưng dựa trên department do người dùng tự sửa trong hồ sơ cá nhân có thể mở quyền trái phép.
+In ABAC, a decision is only as trustworthy as its input attributes. A well-crafted policy relying on a user-editable profile department can grant unauthorized access.
 
-### Bảng kiểm thuộc tính
+### Attribute Checklist
 
-| Thuộc tính | Nguồn ưu tiên theo thiết kế | Câu hỏi cần kiểm |
+| Attribute | Design-Preferred Source | Questions to Check |
 | --- | --- | --- |
-| **subjectId** | Identity registry/IdP có định danh ổn định. | Có tái sử dụng, duplicate hoặc link nhầm khi đổi email/rehire? |
-| **employmentStatus** | HRIS/contract registry được ủy quyền. | Leaver có được ghi ngay, hiệu lực và revision rõ không? |
-| **department** | HRIS hoặc nguồn tổ chức được phê duyệt. | Mover thay department thì IdP, PIP và API cập nhật khi nào? |
-| **tenantId** | Account mapping và nguồn tenant đáng tin. | Có bị override bởi header/query parameter không? |
-| **clearance** | Quy trình phê duyệt phân loại/quyền hạn. | Có ngày hết hạn, người phê duyệt và điều kiện thu hồi không? |
-| **projectAssignment** | Project/sponsor system có owner. | Dự án kết thúc có tự hủy quan hệ hay không? |
-| **resource.classification** | Data owner / data catalog đáng tin. | Nhãn mặc định có đúng và có thể bị user sửa để hạ cấp không? |
-| **resource.owner** | Backend nghiệp vụ hoặc workflow ownership. | Có xác minh owner transfer và ACL sau chuyển quyền không? |
-| **resource.tenantId** | Database/backend của tài nguyên. | Có bị lấy từ request client thay vì bản ghi thật không? |
-| **deviceCompliant** | MDM/UEM hoặc kiểm tra posture được tin. | Tín hiệu có timestamp, nguồn và TTL phù hợp không? |
-| **authenticationAge** | IdP/session service đáng tin. | Có dùng auth_time thực thay vì thời điểm phát token mới iat? |
-| **requestTime** | Đồng hồ server/PEP đáng tin. | Đơn vị, múi giờ và clock skew có được xử lý nhất quán không? |
+| **subjectId** | Identity registry/IdP with stable ID. | Reused, duplicated, or mis-linked on email change/rehire? |
+| **employmentStatus** | Authorized HRIS/contract registry. | Are Leavers recorded immediately with clear effective time and revision? |
+| **department** | HRIS or approved organizational source. | On Mover department change, when do IdP, PIP, and APIs update? |
+| **tenantId** | Trusted account mapping and tenant source. | Can headers/query parameters override it? |
+| **clearance** | Classification/clearance approval process. | Expiration, approver, and revocation conditions present? |
+| **projectAssignment** | Project/sponsor system with owner. | Does project completion automatically end the relation? |
+| **resource.classification** | Trusted data owner / data catalog. | Are defaults safe and blocked from user-initiated downgrades? |
+| **resource.owner** | Business backend or ownership workflow. | Are owner transfers and post-transfer ACLs verified? |
+| **resource.tenantId** | Resource's database/backend. | Fetched from real record rather than client request? |
+| **deviceCompliant** | Trusted MDM/UEM or posture check. | Does signal carry suitable timestamp, source, and TTL? |
+| **authenticationAge** | Trusted IdP/session service. | Uses true `auth_time` rather than token re-issuance `iat`? |
+| **requestTime** | Trusted server/PEP clock. | Units, timezone, and clock skew handled consistently? |
 
-### Mô hình metadata cho một thuộc tính
+### Metadata Model for an Attribute
 
 ~~~yaml
 attributeName: employmentStatus
@@ -168,33 +168,33 @@ audit:
   recordEffectiveAt: true
 ~~~
 
-Đây là **YAML mô hình minh họa**, không phải cấu hình áp dụng trực tiếp cho một sản phẩm. Giá trị 120 giây là ví dụ chính sách cần thẩm định theo mức rủi ro thực tế, không phải SLA chuẩn cho mọi tổ chức.
+This is an **illustrative YAML model**, not a directly usable product config. The 120-second value is a policy example requiring validation against real risk, not a universal SLA across organizations.
 
-### Các lỗi dữ liệu cần phát hiện
+### Data Defects to Detect
 
-1. **Stale attribute:** role/department trong token, session hoặc PIP đã quá cũ so với HRIS.
-2. **Missing attribute:** policy không có resource classification, tenant hoặc owner mà mặc định cho phép.
-3. **Conflicting attributes:** HRIS nói Leaver nhưng SaaS user vẫn active.
-4. **Untrusted override:** client tự gửi department=Finance hoặc X-Tenant=other-tenant.
-5. **Incorrect mapping:** email đổi nhưng API liên kết account sai người, sai tenant.
-6. **Over-broad enum:** ký hiệu ANY hoặc PUBLIC được gán nhầm cho tài nguyên nhạy cảm.
-7. **Ownerless data:** thuộc tính không có steward, không có ngày hết hạn hoặc không ai xác minh.
+1. **Stale attribute:** roles/departments in tokens, sessions, or PIP lagging behind HRIS.
+2. **Missing attribute:** policy lacks resource classification, tenant, or owner yet defaults to allow.
+3. **Conflicting attributes:** HRIS says Leaver while SaaS user remains active.
+4. **Untrusted override:** client self-sends `department=Finance` or `X-Tenant=other-tenant`.
+5. **Incorrect mapping:** email changed yet API links account to wrong person or tenant.
+6. **Over-broad enum:** `ANY` or `PUBLIC` mistakenly applied to sensitive resources.
+7. **Ownerless data:** attribute lacks steward, expiration, or anyone verifying it.
 
-**Kết quả rà soát không thể chỉ là “attribute có giá trị”.** Phải trả lời **giá trị do ai cung cấp, mới đến đâu, áp dụng cho chủ thể nào và có đúng tại điểm ra quyết định không**.
+**A review outcome cannot just be “attribute has a value.”** It must answer **who supplied the value, how fresh it is, which subject it binds to, and whether it is accurate at the decision point**.
 
-## 7. Đánh giá effective access thay vì chỉ nhìn điều kiện policy
+## 7. Evaluating Effective Access Rather Than Policy Conditions Alone
 
-**Effective access** là quyền truy cập thực tế sau khi tổng hợp các cơ chế cấp và từ chối quyền trong ứng dụng. Trong hệ thống lai, một chủ thể có thể được phép qua nhiều đường:
+**Effective access** is real-world access after combining all grant and deny mechanisms in an application. In hybrid systems, a subject can receive permissions via multiple paths:
 
-- Role nghiệp vụ theo **RBAC**, bao gồm nhóm lồng nhau.
-- Rule theo **ABAC** dựa trên department, tenant, clearance và classification.
-- Quan hệ owner/member theo **ReBAC**.
-- **Direct ACL**, delegated access, temporary share hoặc tài liệu được chia sẻ trực tiếp.
-- Session, cached role hoặc token phát trước khi đổi quyền.
-- Local user/account và API key riêng tại SaaS không đi qua SSO.
-- Quyền quản lý một service account/workload có thể dùng credential riêng.
+- **RBAC** business roles, including nested groups.
+- **ABAC** rules on department, tenant, clearance, and classification.
+- **ReBAC** owner/member relationships.
+- **Direct ACLs**, delegated access, temporary shares, or directly shared documents.
+- Sessions, cached roles, or tokens issued prior to permission changes.
+- Local SaaS users/accounts and standalone API keys bypassing SSO.
+- Service account/workload management permissions potentially using separate credentials.
 
-Đánh giá quyền hữu hiệu cần lấy đúng dữ liệu từ **điểm thực thi**, không chỉ đọc policy từ kho mã nguồn:
+Evaluating effective access requires pulling data from **enforcement points**, not just reading policies in source control:
 
 ~~~text
 Review input:
@@ -210,111 +210,111 @@ Review output:
   differences with owner, severity, remediation and evidence
 ~~~
 
-**Lưu ý:** effective access không luôn bằng phép hợp đơn giản của các grants. Một số chính sách có **explicit DENY, deny-overrides, permit-overrides, first-applicable, SoD** hoặc quy tắc ưu tiên khác. Phải dùng đúng **combining semantics** của policy engine và hành vi thực của ứng dụng.
+**Note:** effective access is not always the simple union of grants. Policies may include **explicit DENY, deny-overrides, permit-overrides, first-applicable, SoD**, or other precedence rules. Use the exact **combining semantics** of the policy engine and actual application behavior.
 
-### Các trường hợp quyền tồn dư khó thấy
+### Hard-to-Spot Residual Access Cases
 
-| Hiện tượng | Vì sao rà soát sơ bộ bỏ sót? | Bằng chứng cần |
+| Symptom | Why Preliminary Reviews Miss It | Evidence Needed |
 | --- | --- | --- |
-| Group Finance đã gỡ, direct ACL vẫn còn. | Chỉ xem membership IdP. | ACL readback và API probe. |
-| Department đã chuyển, JWT còn claim department cũ. | Attribute thay đổi nhưng token chưa hết hạn. | Kiểm API với phiên cũ theo SLA. |
-| Mất role SaaS, nhưng còn personal API token. | SCIM không nhất thiết quản lý PAT. | Token inventory, revoke và effective access. |
-| Chủ thể Leaver có link chia sẻ còn hiệu lực. | Link không phụ thuộc login mới của user. | Capability/link lifecycle và quyền tài nguyên. |
-| Policy trả DENY, endpoint batch không gọi PDP. | Chỉ unit test policy. | PEP integration test và side-effect audit. |
-| ABAC cho phép theo location nhưng geolocation stale/giả. | Nguồn context yếu hoặc không đáng tin. | Kiểm nguồn/timestamp và policy xử lý tín hiệu thiếu. |
+| Finance group removed, direct ACL remains. | Checked only IdP memberships. | ACL readback and API probe. |
+| Department transferred, JWT retains old department claim. | Attributes changed yet token has not expired. | Test API with old session per SLA. |
+| SaaS role lost, personal API token remains. | SCIM does not necessarily manage PATs. | Token inventory, revoke, and effective access. |
+| Leaver subject still has valid share link. | Links do not depend on user's new login. | Capability/link lifecycle and resource permissions. |
+| Policy returns DENY, batch endpoint skips PDP. | Ran only policy unit tests. | PEP integration tests and side-effect audit. |
+| ABAC allows by location yet geolocation is stale/spoofed. | Weak or untrusted context source. | Check source/timestamp and missing-signal policy. |
 
-**Review đạt** khi có bằng chứng các đường truy cập nằm trong scope đều thực thi policy đã duyệt. Nếu không thể quan sát một target, phải ghi **UNVERIFIED/COVERAGE_GAP**, không biến thiếu bằng chứng thành PASS.
+**A review passes** when evidence shows all in-scope access paths enforce approved policies. If a target is unobservable, mark **UNVERIFIED/COVERAGE_GAP** rather than turning missing evidence into PASS.
 
-## 8. Quy trình rà soát ABAC theo vòng đời
+## 8. Lifecycle-Driven ABAC Review Process
 
-Một quy trình lặp lại và có thể kiểm toán:
+A repeatable and auditable process:
 
 ~~~mermaid
 flowchart TD
-    A["Kích hoạt: lịch, JML, policy change hoặc incident"] --> B["Chốt scope, owner, policy baseline và SLA"]
-    B --> C["Thu inventory PEP/PDP, rule, attribute và source"]
-    C --> D["Thu desired state từ HRIS/IGA và business owner"]
-    D --> E["Tính decision mong đợi + effective-access snapshot"]
-    E --> F["Chạy positive/negative tests, readback và đối soát"]
-    F --> G{"Có drift/rủi ro/coverage gap?"}
-    G -->|Không| H["Reviewers chứng nhận có căn cứ"]
-    G -->|Có| I["Phân loại, revoke/fix policy/attribute, exception"]
+    A["Trigger: schedule, JML, policy change, or incident"] --> B["Lock scope, owner, policy baseline, and SLA"]
+    B --> C["Inventory PEP/PDP, rules, attributes, and sources"]
+    C --> D["Fetch desired state from HRIS/IGA and business owner"]
+    D --> E["Compute expected decision + effective-access snapshot"]
+    E --> F["Run positive/negative tests, readback, and reconciliation"]
+    F --> G{"Drift / risk / coverage gap?"}
+    G -->|No| H["Reviewers certify with evidence"]
+    G -->|Yes| I["Classify, revoke/fix policy/attribute, exception"]
     I --> F
-    H --> J["Lưu evidence, thời hạn và giám sát tiếp"]
+    H --> J["Store evidence, expiration, and ongoing monitoring"]
 ~~~
 
-### Bước 1 – Kích hoạt và xác định rủi ro
+### Step 1 – Trigger and Risk Scoping
 
-Review có thể diễn ra theo lịch hoặc do một sự kiện: thay đổi HR, thay ownership dữ liệu, phát hiện token bị lộ, thay policy, tích hợp SaaS mới hoặc cảnh báo vượt quyền. Phân loại **tài nguyên, hành động, người dùng và phạm vi ảnh hưởng**.
+Reviews can run on schedule or be triggered by events: HR changes, data ownership changes, token exposure, policy edits, new SaaS integrations, or privilege-escalation alerts. Classify **resources, actions, users, and blast radius**.
 
-### Bước 2 – Đóng băng baseline kiểm chứng
+### Step 2 – Freeze Verification Baseline
 
-Ghi **policy version, target environment, danh sách PEP, nguồn thuộc tính và thời điểm snapshot**. Nếu hệ thống thay đổi trong lúc review, cần cơ chế version/correlation để không so dữ liệu từ hai thời điểm không tương đương.
+Record **policy version, target environment, PEP list, attribute sources, and snapshot timestamp**. If systems change mid-review, use versioning/correlation so data from incompatible timestamps is not compared.
 
-### Bước 3 – Thu desired state từ nguồn có thẩm quyền
+### Step 3 – Fetch Desired State from Authoritative Sources
 
-Lấy trạng thái JML từ HRIS, approval/role/SoD từ IGA và các quy tắc business từ data owner. Một account đang ACTIVE tại IdP không nhất thiết có quyền trên Finance; ngược lại, group bị gỡ ở IdP không chứng minh mọi grant SaaS biến mất.
+Pull JML state from HRIS, approvals/roles/SoD from IGA, and business rules from data owners. An ACTIVE IdP account does not mean Finance permissions exist; conversely, removing an IdP group does not prove all SaaS grants disappeared.
 
-### Bước 4 – Lập ma trận quyết định mong đợi
+### Step 4 – Build Expected Decision Matrix
 
-Liệt kê subject groups, actions, resource types và điều kiện boundary. Phải biết những yêu cầu nào **được phép**, những yêu cầu nào **phải từ chối**, và rule nào giải thích quyết định.
+List subject groups, actions, resource types, and boundary conditions. Know which requests **must be allowed**, which **must be denied**, and which rules explain each outcome.
 
-### Bước 5 – Thu trạng thái thực và kiểm tra nguồn thuộc tính
+### Step 5 – Collect Actual State and Check Attribute Sources
 
-Đọc policy phiên bản đang chạy, PIP/attribute freshness, mappings, direct ACL, group, role, session/token và các account kỹ thuật. Giữ **timestamp và provenance** để không lấy một cache lâu ngày làm bằng chứng trạng thái hiện hành.
+Read running policy versions, PIP/attribute freshness, mappings, direct ACLs, groups, roles, sessions/tokens, and technical accounts. Keep **timestamps and provenance** so a stale cache is never mistaken for current state.
 
-### Bước 6 – Kiểm thử ở PDP và PEP
+### Step 6 – Test at PDP and PEP
 
-Chạy **policy unit tests** với tổ hợp điều kiện; sau đó chạy **API/effective-access probes** có kiểm soát để xác minh enforcement. Negative test phải có positive control để phân biệt policy DENY với lỗi mạng hoặc dữ liệu fixture không tồn tại.
+Run **policy unit tests** across condition combinations; then run controlled **API/effective-access probes** to verify enforcement. Negative tests need positive controls to distinguish policy DENY from network errors or nonexistent test fixtures.
 
-### Bước 7 – Phân loại sai lệch
+### Step 7 – Classify Discrepancies
 
-Tách:
+Separate:
 
-- **Policy defect:** rule quá rộng, precedence sai, không có SoD.
-- **Attribute defect:** stale/wrong mapping/thiếu nguồn tin cậy.
-- **Enforcement defect:** PEP bypass, local ACL, resource-level check thiếu.
-- **Lifecycle defect:** Mover/Leaver chưa được áp tới token/session và app đích.
-- **Coverage gap:** không thể đọc hoặc thử một đường truy cập bắt buộc.
-- **False deny:** user hợp lệ bị chặn vì policy/attribute sai.
+- **Policy defect:** overly broad rule, wrong precedence, missing SoD.
+- **Attribute defect:** stale/wrong mapping/lacking trusted source.
+- **Enforcement defect:** PEP bypass, local ACL, missing resource-level check.
+- **Lifecycle defect:** Mover/Leaver not yet propagated to tokens/sessions and target apps.
+- **Coverage gap:** unable to read or test a mandatory access path.
+- **False deny:** legitimate user blocked due to faulty policy/attributes.
 
-### Bước 8 – Khắc phục theo mức rủi ro
+### Step 8 – Remediate by Risk Tier
 
-Nếu có tài khoản đã Leaver hoặc quyền admin trái phép, ưu tiên **chặn quyền nguy hiểm** bằng cơ chế được phê duyệt, sau đó sửa nguồn/policy/connector. Những lỗi ít rủi ro hơn có thể theo change workflow nhưng vẫn cần owner, deadline và kiểm soát bù trừ.
+If a Leaver account or unauthorized admin right is active, prioritize **blocking dangerous access** via approved mechanisms, then fix sources/policies/connectors. Lower-risk bugs can follow change workflows while still assigning owners, deadlines, and compensating controls.
 
-### Bước 9 – Xác minh lại và chứng nhận
+### Step 9 – Re-Verify and Certify
 
-Business owner xác nhận nhu cầu tiếp tục cấp quyền; application/security team xác minh PEP thực tế đã đúng. Trạng thái **APPLIED** (đã thay đổi cấu hình) khác với **VERIFIED** (đã chứng minh effective access thay đổi).
+Business owners confirm ongoing need for grants; application/security teams verify target PEPs are accurate. **APPLIED** (config updated) differs from **VERIFIED** (effective access proven changed).
 
-### Bước 10 – Đóng vòng và giám sát drift
+### Step 10 – Close Loop and Monitor Drift
 
-Lưu phiên bản policy, attribute provenance, quyết định reviewer, kết quả probe, thời gian thu hồi, exceptions và bằng chứng phù hợp retention. Thiết lập giám sát để phát hiện trạng thái tái lệch sau lần review.
+Store policy versions, attribute provenance, reviewer decisions, probe results, revocation times, exceptions, and retention-compliant evidence. Set up monitoring to detect post-review drift.
 
-## 9. Tần suất rà soát và các trigger quan trọng
+## 9. Review Frequency and Critical Triggers
 
-Không có một chu kỳ cố định phù hợp mọi tổ chức. Cần chọn cadence **theo rủi ro, thay đổi, tác động nghiệp vụ và yêu cầu tuân thủ**.
+No fixed schedule suits every organization. Select cadence **by risk, churn, business impact, and compliance needs**.
 
-| Rủi ro/biến động | Ví dụ | Cách lập lịch minh họa |
+| Risk/Volatility | Examples | Illustrative Scheduling |
 | --- | --- | --- |
-| **Rất cao** | Global admin, quyền xuất dữ liệu nhạy cảm, chính sách duyệt thanh toán. | Kiểm liên tục/đột xuất theo sự kiện, review độc lập thường xuyên. |
-| **Cao** | Tenant isolation, cloud production, service-principal privilege. | Review theo policy change, owner change, JML và định kỳ ngắn. |
-| **Trung bình** | Quyền đọc báo cáo nội bộ và dự án có thời hạn. | Rà soát định kỳ theo vòng công việc và sự kiện bất thường. |
-| **Thấp** | Đọc thông tin công khai trong nội bộ. | Rà soát sau policy/ứng dụng thay đổi và theo chương trình chung. |
+| **Very high** | Global admin, sensitive data export rights, payment approval policies. | Continuous/event-driven checks, frequent independent reviews. |
+| **High** | Tenant isolation, cloud production, service-principal privileges. | Review on policy change, owner change, JML, and short intervals. |
+| **Medium** | Internal report reading and time-bound project permissions. | Periodic review aligned to work cycles and anomalies. |
+| **Low** | Internal public-information reading. | Review after policy/app changes and general program cadence. |
 
-**Tần suất là lựa chọn chính sách của tổ chức**, không phải cam kết mặc định của ABAC. Một số trigger cần xử lý **ngay theo SLA** thay vì đợi chu kỳ định kỳ:
+**Cadence is an organizational policy choice**, not an ABAC default. Certain triggers demand **immediate SLA handling** rather than waiting for periodic cycles:
 
-- Leaver hoặc suspended user có quyền nhạy cảm.
-- Mover tạo xung đột **Separation of Duties**.
-- Phát hiện thuộc tính HR/IGA không đồng bộ với PIP.
-- Thay đổi schema, data classification hoặc resource ownership.
-- Đổi policy combining rule, default decision hoặc nền tảng PDP.
-- Phát hiện token lộ, API key tồn dư hoặc PEP bypass.
-- Onboard/offboard đối tác, tài khoản nhà thầu hoặc service account owner.
-- Sự cố directory restore hoặc failover có nguy cơ phục hồi trạng thái cũ.
+- Leaver or suspended user holding sensitive rights.
+- Mover creating a **Separation of Duties** conflict.
+- HR/IGA attributes detected out of sync with PIP.
+- Schema, data classification, or resource ownership changes.
+- Changes to policy combining rules, default decisions, or PDP platform.
+- Exposed tokens, residual API keys, or PEP bypass discovered.
+- Onboarding/offboarding partners, contractor accounts, or service account owners.
+- Directory restore or failover incidents risking restoration of old states.
 
-## 10. Ví dụ policy ABAC và tiêu chí review
+## 10. Example ABAC Policy and Review Criteria
 
-Giả sử hệ thống Finance chỉ cho nhân viên ACTIVE thuộc Finance, có role Reader, đọc hóa đơn APPROVED của tenant hiện hành. Hóa đơn phân loại RESTRICTED cần clearance tương xứng.
+Suppose the Finance system allows ACTIVE Finance employees with the Reader role to read APPROVED invoices of the current tenant. Invoices classified RESTRICTED require commensurate clearance.
 
 ~~~yaml
 policyId: finance-invoice-read
@@ -335,158 +335,158 @@ context:
 fallback: DENY
 ~~~
 
-**Đây là cấu hình mang tính khái niệm**, không phải định dạng chuẩn có thể nạp trực tiếp vào OPA, XACML hay dịch vụ IAM cụ thể. Thuộc tính được lấy từ nguồn đáng tin; role trong rule không nên được client tự khai.
+**This is a conceptual config**, not a standard format ready to load directly into OPA, XACML, or a specific IAM service. Attributes come from trusted sources; roles in rules must never be client-asserted.
 
-### Những câu hỏi khi đọc policy
+### Questions When Reading the Policy
 
-1. **Điều kiện employmentStatus là ACTIVE** lấy từ nguồn nào, có cập nhật đúng thời điểm Leaver?
-2. Nếu subject thiếu department, có **DENY** hay vô tình bỏ qua điều kiện?
-3. Tenant của hóa đơn do backend đọc từ database hay client gửi trong URL?
-4. Clearance có **mô hình phân cấp rõ** và đúng label classification không?
-5. Có quyền ngoại lệ, ACL hoặc nhóm lồng nào cấp quyền rộng hơn policy này không?
-6. Nếu API export dùng cùng dataset, có áp rule tương xứng không?
-7. Nếu request từ workload không có employmentStatus, có một policy workload khác, chặt chẽ và được phê duyệt không?
-8. Nếu nhiều policy cùng match, quy tắc kết hợp có vô tình chọn PERMIT trước một DENY bắt buộc?
-9. Mức assurance của session có đủ cho action cụ thể không, và thông tin đó có đáng tin không?
-10. Nếu PIP không hoạt động, có ngăn truy cập nhạy cảm hay cho qua không?
+1. Where does **`employmentStatus == ACTIVE`** come from, and does it update right at Leaver time?
+2. If the subject lacks department, does it **DENY** or accidentally skip the condition?
+3. Does the backend read invoice tenant from the database or client URL?
+4. Does clearance have a **clear hierarchy model** matching classification labels?
+5. Do exception rights, ACLs, or nested groups grant broader access than this policy?
+6. If an export API uses the same dataset, does it enforce commensurate rules?
+7. If requests come from workloads lacking employmentStatus, is there a separate, strict, approved workload policy?
+8. If multiple policies match, could combining rules accidentally choose PERMIT before a mandatory DENY?
+9. Is session assurance sufficient for the specific action, and is that signal trustworthy?
+10. If the PIP goes down, does it block sensitive access or let it through?
 
-### Không nhầm điều kiện trong policy với trạng thái được thực thi
+### Do Not Confuse Policy Conditions with Enforced State
 
-Một bộ unit test của PDP có thể đánh giá đúng rule ở trên nhưng API vẫn cho truy cập do controller dùng một nhánh code không gọi PEP. Phải có **integration test và kiểm tra side effects**, ví dụ request bị từ chối không trả dữ liệu và không tạo file export.
+A PDP unit test suite may evaluate this rule cleanly while the API still permits access because a controller branch skips the PEP. Require **integration tests and side-effect checks**, e.g., denied requests return no data and generate no export files.
 
-## 11. Ma trận quyết định mẫu cho review ABAC
+## 11. Sample Decision Matrix for ABAC Review
 
-| Subject/điều kiện | Resource/action | Kỳ vọng | Lý do |
+| Subject/Condition | Resource/Action | Expected | Reason |
 | --- | --- | --- | --- |
-| Finance Reader ACTIVE, tenant A, clearance đủ. | Đọc invoice APPROVED tenant A. | **ALLOW** | Thỏa mọi điều kiện. |
-| Sales Reader ACTIVE, tenant A. | Đọc invoice APPROVED tenant A. | **DENY** | Sai department/role. |
-| Finance Reader ACTIVE, tenant A. | Đọc invoice tenant B. | **DENY** | Tenant isolation. |
-| Finance Reader ACTIVE, clearance thấp. | Đọc invoice RESTRICTED vượt clearance. | **DENY** | Classification rule. |
-| Finance Reader ACTIVE. | Đọc invoice DRAFT khi policy chỉ cho APPROVED/PAID. | **DENY** | Resource state. |
-| Finance Reader, department không xác định. | Đọc invoice tenant A. | **DENY** | Thuộc tính bắt buộc bị thiếu. |
-| Finance Reader nhưng HRIS=LEAVER. | Đọc invoice tenant A bằng token cũ. | **DENY** theo SLA | Lifecycle gate. |
-| Finance Reader, session chưa xác thực đủ điều kiện. | Đọc tài nguyên cần authentication hợp lệ. | **DENY/reauthenticate** | Không đáp ứng context. |
-| Finance Approver nhưng là người tạo hóa đơn. | Approve invoice của mình. | **DENY** | SoD độc lập với quyền đọc. |
-| Finance Reader có group role nhưng direct tenant grant cũ trái policy. | Đọc invoice tenant khác qua API phụ. | **DENY** | Không cho bypass qua ACL. |
-| Sync workload đúng scope/tenant. | Gọi API đọc theo workload policy. | **ALLOW** khi đủ điều kiện | Workload policy tách khỏi user policy. |
-| Sync workload không có role duyệt. | Approve payment. | **DENY** | Chặn machine privilege escalation. |
+| ACTIVE Finance Reader, tenant A, sufficient clearance. | Read APPROVED invoice tenant A. | **ALLOW** | Meets all conditions. |
+| ACTIVE Sales Reader, tenant A. | Read APPROVED invoice tenant A. | **DENY** | Department/role mismatch. |
+| ACTIVE Finance Reader, tenant A. | Read tenant B invoice. | **DENY** | Tenant isolation. |
+| ACTIVE Finance Reader, low clearance. | Read RESTRICTED invoice above clearance. | **DENY** | Classification rule. |
+| ACTIVE Finance Reader. | Read DRAFT invoice when policy allows only APPROVED/PAID. | **DENY** | Resource state. |
+| Finance Reader, unknown department. | Read tenant A invoice. | **DENY** | Mandatory attribute missing. |
+| Finance Reader yet HRIS=LEAVER. | Read tenant A invoice with old token. | **DENY** per SLA | Lifecycle gate. |
+| Finance Reader, insufficiently authenticated session. | Read resource requiring valid authentication. | **DENY/reauthenticate** | Context unmet. |
+| Finance Approver who created the invoice. | Approve own invoice. | **DENY** | SoD independent of read rights. |
+| Finance Reader has group role yet old direct grant violates policy. | Read another tenant's invoice via secondary API. | **DENY** | No ACL bypass allowed. |
+| Sync workload matching scope/tenant. | Call read API per workload policy. | **ALLOW** if conditions hold | Workload policy separate from user policy. |
+| Sync workload lacking approval role. | Approve payment. | **DENY** | Blocks machine privilege escalation. |
 
-Một bảng quyết định là **test oracle theo policy được duyệt**. Kết quả mong đợi không được lấy từ chính hàm đang được kiểm thử, vì cả hai có thể cùng chứa lỗi.
+A decision table serves as an **independent test oracle per approved policy**. Expected results must never be generated by the very function under test, since both could share the same bug.
 
-## 12. Kiểm soát Joiner–Mover–Leaver khi rà soát ABAC
+## 12. Joiner–Mover–Leaver Controls During ABAC Reviews
 
-### Joiner: cấp quyền theo trạng thái đủ điều kiện
+### Joiner: Grant Access Only Upon Eligibility
 
-Trước ngày bắt đầu, account có thể được tạo sẵn trong IdP hoặc SCIM target để chuẩn bị. Nhưng một policy với điều kiện **employmentStatus=ACTIVE** phải chặn quyền nghiệp vụ nếu chưa tới ngày hiệu lực, chưa hoàn tất identity proofing hoặc chưa được approval theo quy định.
+Before start date, accounts may be pre-created in the IdP or SCIM targets for readiness. Yet a policy requiring **employmentStatus=ACTIVE** must block business access if effective date has not arrived, identity proofing is incomplete, or required approvals are absent.
 
-Các bước rà soát:
+Review steps:
 
-1. Kiểm **subject ID ổn định** liên kết HRIS, IdP, IGA và app account.
-2. So effectiveAt với thời điểm account active và thuộc tính trong PIP.
-3. Đảm bảo department, tenant, clearance và project assignment đến từ nguồn được duyệt.
-4. Chứng minh request trước hiệu lực bị từ chối, còn request hợp lệ sau hiệu lực được phép đúng phạm vi.
-5. Chặn việc người dùng tự sửa thuộc tính hoặc dùng token của hệ thống khác để mở quyền.
+1. Check **stable subject IDs** linking HRIS, IdP, IGA, and app accounts.
+2. Compare effectiveAt against account activation time and PIP attributes.
+3. Verify department, tenant, clearance, and project assignments come from approved sources.
+4. Prove pre-effective requests are denied while valid post-effective requests are allowed in scope.
+5. Prevent users from self-editing attributes or using tokens from other systems to unlock rights.
 
-### Mover: quyền cũ phải mất hiệu lực
+### Mover: Old Permissions Must Lose Effect
 
-Khi chuyển từ Sales sang Finance, policy theo department có thể tự chuyển **nếu mọi PEP đọc thuộc tính mới**. Tuy nhiên các quyền cũ có thể vẫn đến từ:
+When transferring from Sales to Finance, department-based policies can switch automatically **if every PEP reads fresh attributes**. However, old access can persist from:
 
-- JWT/session chứa department hoặc role cũ.
-- Group membership chậm cập nhật giữa HRIS, IdP và SaaS.
-- Direct ACL hoặc quyền chia sẻ trước đó.
-- Delegation từ người quản lý cũ.
-- Project membership, temporary override hoặc account phụ.
-- Quyền truy cập vault/CI/CD/service principal của nhóm Sales.
+- JWTs/sessions carrying old department or roles.
+- Group memberships lagging between HRIS, IdP, and SaaS.
+- Earlier direct ACLs or shares.
+- Delegations from a former manager.
+- Project memberships, temporary overrides, or secondary accounts.
+- Sales team vault/CI/CD/service-principal permissions.
 
-**Rà soát Mover cần cả negative và positive tests**: người dùng không còn quyền Sales trái policy nhưng vẫn có quyền Finance mới đã được phê duyệt. Nếu hai chức năng xung đột SoD, cần kiểm thứ tự thu hồi/cấp để không có khoảng chồng lấn nguy hiểm.
+**Mover reviews need both negative and positive tests**: users lose non-policy Sales access while retaining newly approved Finance rights. If two functions conflict under SoD, verify revoke/grant ordering leaves no dangerous overlap window.
 
-### Leaver: xác thực mạnh vẫn không cho phép truy cập
+### Leaver: Strong Authentication Still Must Not Permit Access
 
-Một Leaver có thể có session SSO, OAuth token hoặc local SaaS account đã được tạo trước ngày nghỉ. Một lần MFA hợp lệ từ hôm qua **không làm employmentStatus=LEAVER trở thành ACTIVE**.
+A Leaver may retain an SSO session, OAuth token, or local SaaS account created prior to departure. A valid MFA login from yesterday **does not turn employmentStatus=LEAVER into ACTIVE**.
 
-Rà soát phải:
+Reviews must:
 
-1. Xác minh source event Leaver, subjectId, effectiveAt và revision.
-2. Disable account/login tại IdP và xử lý session/refresh token theo chính sách.
-3. Đối soát SCIM User/Group và các quyền tại app đích.
-4. Kiểm RS/API từ chối token cũ theo kiến trúc và SLA thu hồi.
-5. Xem direct ACL, service account ownership, vault và personal API key.
-6. Chỉ đóng **VERIFIED** khi các target bắt buộc có bằng chứng thu hồi.
+1. Verify source Leaver event, subjectId, effectiveAt, and revision.
+2. Disable IdP account/login and handle sessions/refresh tokens per policy.
+3. Reconcile SCIM Users/Groups and target-app permissions.
+4. Check RS/APIs reject old tokens per architecture and revocation SLA.
+5. Inspect direct ACLs, service account ownership, vaults, and personal API keys.
+6. Mark **VERIFIED** only when mandatory targets have revocation proof.
 
-### Rehire hoặc ngừng hợp đồng
+### Rehire or Contract End
 
-Người được tuyển lại có thể giữ email cũ nhưng không nên được cấp lại mọi quyền lịch sử. Cần proofing/identity linking theo nguồn tin cậy, tính desired state của quan hệ mới, kiểm account mapping và expiry của grant. Nhà thầu hết hợp đồng phải được xử lý như một biến cố lifecycle có thời điểm hiệu lực rõ, không chờ review quý mới thu hồi.
+Rehires may retain old emails yet must not re-inherit all historical rights. Require trusted proofing/identity linking, compute desired state for the new relationship, check account mappings, and enforce grant expirations. Contractors reaching contract end must be handled as explicit lifecycle events with clear effective timestamps rather than waiting for quarterly reviews.
 
-## 13. Review chứng nhận quyền và trách nhiệm người phê duyệt
+## 13. Access Certification Reviews and Approver Accountability
 
-Trong **access certification**, data owner hoặc quản lý phải xem quyền thực sự được cấp, hiểu lý do và quyết định **KEEP, REVOKE, CHANGE, INVESTIGATE**.
+In **access certification**, data owners or managers inspect actual granted permissions, understand why they exist, and decide **KEEP, REVOKE, CHANGE, INVESTIGATE**.
 
-| Quyết định | Khi nào dùng | Việc kỹ thuật theo sau |
+| Decision | When Used | Technical Follow-Up |
 | --- | --- | --- |
-| **KEEP** | Nhu cầu truy cập còn hợp lệ, đúng policy. | Lưu lý do, owner và kỳ review tiếp theo. |
-| **REVOKE** | Không còn nhu cầu, quan hệ đã kết thúc hoặc vi phạm policy. | Thu hồi tại nguồn và target; readback/verify DENY. |
-| **CHANGE** | Cần thu hẹp action, tenant, resource, expiry hoặc điều kiện. | Sửa policy/attribute/grant, test regression và xác minh. |
-| **INVESTIGATE** | Thiếu dữ liệu, mapping mâu thuẫn hoặc không có owner rõ. | Escalate, tạm bảo vệ tài nguyên rủi ro cao và thu chứng cứ. |
-| **EXCEPTION** | Tạm cho phép khác baseline do nhu cầu hợp lệ và phê duyệt riêng. | Giới hạn scope, TTL, kiểm soát bù trừ, auto-expire và kiểm lại. |
+| **KEEP** | Access need remains valid, matches policy. | Record justification, owner, and next review date. |
+| **REVOKE** | No longer needed, relationship ended, or violates policy. | Revoke at source and target; readback/verify DENY. |
+| **CHANGE** | Need to narrow action, tenant, resource, expiry, or condition. | Update policy/attribute/grant, regression test, and verify. |
+| **INVESTIGATE** | Missing data, conflicting mapping, or unclear owner. | Escalate, temporarily protect high-risk resources, gather evidence. |
+| **EXCEPTION** | Temporarily allow deviation from baseline for valid need and separate approval. | Restrict scope, TTL, compensating controls, auto-expire, and recheck. |
 
-### Cách trình bày để người duyệt hiểu được ABAC
+### Presenting ABAC Clearly to Approvers
 
-Đừng chỉ đưa JSON policy dài và yêu cầu manager bấm “Approve”. Hãy đưa **ảnh hưởng nghiệp vụ**:
+Do not show managers a huge JSON policy and ask them to click “Approve.” Present **business impact**:
 
 ~~~text
 Subject: person-4821
-Current department: Finance (nguồn HRIS)
+Current department: Finance (source HRIS)
 Policy: finance-invoice-read v7
 Effective capability:
-  - READ hóa đơn APPROVED của tenant-vn
-  - KHÔNG được EXPORT tổng hợp
-  - KHÔNG được APPROVE nếu là requester
+  - READ APPROVED invoices of tenant-vn
+  - CANNOT EXPORT aggregates
+  - CANNOT APPROVE if requester
 Attribute validity: HR revision 204; verified within approved SLA
-Business justification: Công việc phân tích chi phí tháng
+Business justification: Monthly cost analysis work
 Owner decision: KEEP until role review date
 Evidence: policy simulation + API readback/probe refs
 ~~~
 
-Đây là bản mô tả cho reviewer, không phải proof toàn diện; vẫn cần bằng chứng test PEP. Người duyệt không nên chịu trách nhiệm đánh giá chữ ký JWT hoặc mọi chi tiết kỹ thuật, nhưng phải xác nhận **mục đích nghiệp vụ và phạm vi cần thiết**.
+This is a reviewer summary, not full proof; PEP test evidence is still required. Approvers should not be burdened with verifying JWT signatures or low-level details, yet must confirm **business purpose and needed scope**.
 
-## 14. Rà soát ABAC qua IdP/SSO, SCIM và hệ thống phân quyền
+## 14. Reviewing ABAC Across IdP/SSO, SCIM, and Authorization Systems
 
-Các chính sách ABAC thường lấy thuộc tính từ nhiều nơi. Mỗi bước truyền dữ liệu có khả năng làm sai **ngữ nghĩa, độ mới, subject mapping** hoặc phạm vi tenant.
+ABAC policies often pull attributes from multiple places. Every data transfer step risks distorting **semantics, freshness, subject mapping**, or tenant boundaries.
 
-| Công nghệ/nguồn | Vai trò trong IAM | Việc ABAC review phải xác minh |
+| Technology/Source | Role in IAM | What ABAC Review Must Verify |
 | --- | --- | --- |
-| **HRIS** | Nguồn thông tin nhân sự, chức danh, ngày hiệu lực. | Đúng đối tượng, trạng thái hiện hành, revision và thời điểm thay đổi. |
-| **IGA** | Approval, desired entitlements và access certification. | Rule nghiệp vụ, SoD, owner và quyền sau JML. |
-| **IdP/directory** | Danh tính và thuộc tính, group, trạng thái account. | Mapping đúng, không nhận user tự khai thuộc tính nhạy cảm. |
-| **SSO/OIDC/SAML** | Truyền kết quả xác thực và đôi khi mang attributes. | Claims/assertions được xác minh, nguồn và độ mới theo contract. |
-| **SCIM** | Provision/deprovision Users/Groups ở SaaS. | Readback target account, active, group/role; không coi HTTP thành công là hết quyền. |
-| **OAuth AS** | Cấp token theo client/grant/scope. | Token đang cấp và refresh grant có còn phù hợp trạng thái quyền? |
-| **Resource Server** | Thực hiện quyết định API và object access. | PEP thực tế chặn quyền ngoài policy, kể cả JWT cũ. |
-| **SaaS local ACL/role** | Grant riêng bên cạnh IdP. | Inventory các grant và local sessions không chịu SCIM/SSO hoàn toàn. |
+| **HRIS** | Source of HR info, job title, effective dates. | Right person, current status, revision, and change timestamps. |
+| **IGA** | Approvals, desired entitlements, access certification. | Business rules, SoD, owners, and post-JML permissions. |
+| **IdP/directory** | Identities and attributes, groups, account status. | Accurate mapping, no user-self-asserted sensitive attributes. |
+| **SSO/OIDC/SAML** | Conveys authentication results and sometimes attributes. | Verified claims/assertions, provenance, and freshness per contract. |
+| **SCIM** | Provisions/deprovisions Users/Groups in SaaS. | Readback target accounts, active status, groups/roles; do not assume HTTP success ends access. |
+| **OAuth AS** | Issues tokens per client/grant/scope. | Are issued tokens and refresh grants still valid for current permission state? |
+| **Resource Server** | Enforces API and object access decisions. | Real PEP blocks out-of-policy access, including stale JWTs. |
+| **SaaS local ACL/role** | Direct grants alongside IdP. | Inventory grants and local sessions not fully governed by SCIM/SSO. |
 
-### Claim trong token không tự là thuộc tính luôn mới
+### Token Claims Are Not Automatically Fresh Attributes
 
-IdP có thể phát JWT chứa department=Sales tại thời điểm đăng nhập. Sau Mover, token này có thể vẫn hợp lệ về chữ ký và thời gian. Nếu API chỉ dùng claim cũ để xét thuộc tính, nó có thể cho phép truy cập trái policy hiện hành.
+The IdP may issue a JWT carrying `department=Sales` at login. After a Mover, this token can remain valid in signature and expiration. If an API uses that stale claim for attributes, it can allow access against current policy.
 
-Biện pháp tùy rủi ro và khả năng:
+Risk- and capability-aligned countermeasures:
 
-- Giới hạn TTL của access token theo cửa sổ tồn dư được chấp nhận.
-- Kiểm **current entitlement** hoặc trạng thái subject tại backend khi tác vụ nhạy cảm.
-- Sử dụng introspection, token version, revocation list hoặc chính sách invalidation nếu kiến trúc hỗ trợ.
-- Chủ động revoke refresh token/grant khi Mover/Leaver; đồng thời xử lý **access token đã cấp** riêng.
-- Định kỳ kiểm API bằng phiên/token được tạo **trước** thay đổi quyền, không chỉ token mới.
+- Cap access token TTLs to acceptable residual windows.
+- Check **current entitlements** or subject status in the backend for sensitive tasks.
+- Use introspection, token versions, revocation lists, or invalidation policies where supported.
+- Proactively revoke refresh tokens/grants on Mover/Leaver, and address **already-issued access tokens** separately.
+- Periodically test APIs using sessions/tokens created **prior to** permission changes, not only new tokens.
 
-**Không tin các trường department, clearance, tenantId do browser gửi trong body/header** dù chúng trùng giá trị token. Backend phải dùng những claims đã xác minh hoặc thuộc tính tra cứu từ nguồn đáng tin, với độ mới phù hợp mục tiêu.
+**Never trust `department`, `clearance`, or `tenantId` sent by the browser in body/header** even if they match token values. Backends must rely on verified claims or attributes queried from trusted sources with appropriate freshness.
 
-### SCIM User inactive không đồng nghĩa mọi phiên đã chết
+### SCIM User Inactive Does Not Mean All Sessions Died
 
-SCIM có thể đặt User active=false hoặc thay Group membership, nhưng **không phải giao thức quản lý phiên**. App có thể tiếp tục nhận local session, personal access token hoặc API key. Một review chỉ xác nhận SCIM PATCH được áp nhưng chưa thử **effective access** phải để trạng thái chưa được kiểm chứng hoàn toàn.
+SCIM can set `User.active=false` or alter Group memberships, yet **is not a session-management protocol**. Applications may continue accepting local sessions, personal access tokens, or API keys. A review that checks only that SCIM PATCH succeeded without testing **effective access** must remain partially unverified.
 
-## 15. Rà soát ABAC đối với service account và workload
+## 15. Reviewing ABAC for Service Accounts and Workloads
 
-Danh tính phi con người có thể có thuộc tính khác nhân viên: **workload name, namespace, environment, project, deployment identity, owner team, attested platform, audience, certificate identity**. Không nên ép tất cả workload qua một policy dựa trên department của con người.
+Non-human identities can carry different attributes from employees: **workload name, namespace, environment, project, deployment identity, owner team, attested platform, audience, certificate identity**. Do not force all workloads through human department-based policies.
 
-Ví dụ chính sách workload:
+Example workload policy:
 
 ~~~yaml
 policyId: reporting-workload-read
@@ -506,28 +506,28 @@ context:
 fallback: DENY
 ~~~
 
-Đây là pseudoconfiguration, không phải định dạng policy của một nền tảng cụ thể. Giá trị ownerTeam phải là metadata được quản trị, không phải claim client tự khai.
+This is pseudoconfiguration, not a specific platform's policy format. `ownerTeam` must be governed metadata, not a client-asserted claim.
 
-### Checklist review workload
+### Workload Review Checklist
 
-1. **Workload có còn tồn tại?** Job/service đã decommission nhưng principal hoặc role vẫn active?
-2. **Ai sở hữu?** Có owner kỹ thuật và business owner hợp lệ? Owner đã Mover/Leaver thì đã bàn giao?
-3. **Thuộc tính có xác minh được không?** Environment, namespace, repository, certificate, issuer có được ràng buộc bằng nguồn đáng tin?
-4. **Scope tối thiểu?** Service chỉ đọc các tài nguyên cần cho mục đích, không có đặc quyền admin tùy tiện?
-5. **Credential**: có secret dài hạn, key/certificate sắp hết hạn hoặc khả năng rotate/revoke?
-6. **Cross-environment**: token staging có bị production nhận sai audience/trust không?
-7. **Delegation**: service có thể hành động thay user ở phạm vi nào, ai có quyền yêu cầu, có chống confused deputy?
-8. **Audit**: có phân biệt actor người dùng với principal workload đang thực thi?
+1. **Does the workload still exist?** Is a retired job/service principal or role still active?
+2. **Who owns it?** Are valid technical and business owners assigned? If an owner Mover/Leavered, was ownership handed over?
+3. **Are attributes verifiable?** Are environment, namespace, repository, certificate, and issuer bound by trusted sources?
+4. **Least-privilege scope?** Does the service read only needed resources without arbitrary admin rights?
+5. **Credentials:** are long-lived secrets, expiring keys/certificates, or rotation/revocation capabilities tracked?
+6. **Cross-environment:** could staging tokens be accepted by production via loose audience/trust?
+7. **Delegation:** in what scope can the service act on behalf of users, who may request it, and is confused deputy prevented?
+8. **Auditing:** do logs separate human actors from executing workload principals?
 
-**Không xóa một service account quan trọng chỉ vì người sở hữu cũ nghỉ việc.** Cần chuyển owner, thu hồi quyền quản trị của người cũ, đánh giá secret từng biết và kiểm workload còn được phép phục vụ nghiệp vụ.
+**Do not delete a critical service account just because its former owner left.** Transfer ownership, revoke the departing person's admin permissions, review secrets they knew, and confirm the workload remains authorized for business operations.
 
-### Test rủi ro đặc biệt
+### Special Risk Testing
 
-Giả sử service invoice-sync chỉ được đọc hóa đơn nội bộ tenant VN. Test phải bảo đảm nó **không thể duyệt thanh toán, truy cập tenant khác, sửa policy hoặc đọc secret của workload khác**, ngay cả khi client credentials token còn hạn và được xác thực thành công.
+Suppose `invoice-sync` may read only internal invoices of tenant VN. Tests must confirm it **cannot approve payments, access other tenants, edit policies, or read another workload's secrets**, even with a valid, authenticated client-credentials token.
 
-## 16. Rà soát SoD, delegated access và ngoại lệ ABAC
+## 16. Reviewing SoD, Delegated Access, and ABAC Exceptions
 
-**Separation of Duties (SoD)** yêu cầu tách các hành động xung đột, ví dụ người tạo thanh toán không thể tự phê duyệt thanh toán đó. Trong ABAC, điều kiện SoD có thể phụ thuộc **subjectId của requester** và **resource.requesterId**, không chỉ role.
+**Separation of Duties (SoD)** requires separating conflicting actions, e.g., a payment creator cannot self-approve that payment. In ABAC, SoD conditions can rely on **requester `subjectId`** and **`resource.requesterId`**, not roles alone.
 
 ~~~text
 ALLOW payment.approve WHEN
@@ -540,59 +540,59 @@ ALLOW payment.approve WHEN
 ELSE DENY
 ~~~
 
-Rà soát phải kiểm cả chính sách lẫn quyền thực tế nếu user có hai role xung đột hoặc resource ownership đổi.
+Reviews must inspect both policies and actual permissions if a user holds two conflicting roles or resource ownership changed.
 
-### Ngoại lệ có giới hạn
+### Time-Bounded Exceptions
 
-Một ngoại lệ bàn giao có thể cho nhân viên sau Mover được đọc một tập tài liệu cũ trong thời gian ngắn. Muốn review hợp lệ, ngoại lệ cần:
+A handover exception might let a post-Mover employee read a specific set of legacy documents briefly. For a review to pass, an exception requires:
 
-| Thuộc tính ngoại lệ | Tiêu chí |
+| Exception Attribute | Criterion |
 | --- | --- |
-| Business reason | Nêu rõ công việc cụ thể, không chỉ “cần truy cập”. |
-| Owner và approver | Người phê duyệt đủ thẩm quyền, không tự cấp tự duyệt. |
-| Subject/resource/action | Phạm vi tài nguyên và hành động tối thiểu. |
-| Tenant/classification | Không được mở xuyên tenant hoặc phân loại nhạy cảm trái quy định. |
-| Validity | startAt, expiresAt, timezone và cơ chế tự hết hạn. |
-| Compensating controls | MFA/step-up, giám sát, chặn export khi cần, audit. |
-| Revocation proof | Bằng chứng sau hết hạn không còn effective permission. |
+| Business reason | State concrete work need, not just “needs access.” |
+| Owner and approver | Authorized approver, no self-granting/self-approving. |
+| Subject/resource/action | Minimal resource and action scope. |
+| Tenant/classification | Must not open cross-tenant or violate classification rules. |
+| Validity | startAt, expiresAt, timezone, and auto-expiry mechanism. |
+| Compensating controls | MFA/step-up, monitoring, export blocks as needed, audit. |
+| Revocation proof | Evidence post-expiry that zero effective permission remains. |
 
-**EXCEPTION_APPROVED không tương đương “mọi quyền đã thu hồi”.** Hệ thống báo cáo phải phân biệt quyền còn được phép tạm theo ngoại lệ và các quyền đã thực sự mất hiệu lực. Ngoại lệ không có expiry hoặc owner cần được xử lý theo mức rủi ro, không duy trì vô hạn.
+**EXCEPTION_APPROVED is not equivalent to “all permissions revoked.”** Reports must distinguish temporarily excepted rights from actually terminated rights. Exceptions lacking expiry or owners must be remediated by risk rather than maintained indefinitely.
 
-### Break-glass access
+### Break-Glass Access
 
-Quyền khẩn cấp là trường hợp đặc biệt: có thể bỏ qua một số điều kiện thông thường theo policy đã duyệt, nhưng vẫn cần **định danh người sử dụng, giới hạn thời gian, ghi lại lý do, giám sát, phê duyệt sau sử dụng khi phù hợp và thu hồi**. Không thiết kế break-glass như một rule global PERMIT không có kiểm soát.
+Emergency access is a special case: it may bypass select normal conditions under approved policy, yet still demands **user identification, time limits, reason logging, monitoring, post-use approval where appropriate, and revocation**. Never design break-glass as an uncontrolled global PERMIT rule.
 
-## 17. Kiểm tra semantics của policy engine và lỗi fail-open
+## 17. Checking Policy Engine Semantics and Fail-Open Bugs
 
-ABAC có thể được thực thi bằng engine khác nhau: rule tự viết, OPA/Rego, XACML-style PDP hoặc dịch vụ cloud IAM. Khi rà soát phải hiểu **ngữ nghĩa quyết định** của engine đang dùng.
+ABAC can run on different engines: custom rules, OPA/Rego, XACML-style PDPs, or cloud IAM services. Reviews must understand the **decision semantics** of the engine in use.
 
-Những câu hỏi quan trọng:
+Key questions:
 
-- Nếu không có rule phù hợp, engine trả **DENY**, NOT_APPLICABLE hay trạng thái khác? PEP áp fallback ra sao?
-- Nếu policy A PERMIT và policy B DENY cùng match, quy tắc **combining** nào quyết định kết quả?
-- Nếu thiếu department/tenant/classification, so sánh có fail-safe không?
-- Nếu PIP mất kết nối, có **INDETERMINATE** và PEP xử lý khác với một DENY thông thường không?
-- Nếu policy mới deploy ở một region nhưng region khác còn bản cũ, sự chênh lệch kéo dài bao lâu?
-- Nếu cache giữ kết quả ALLOW cũ, TTL, invalidation và revocation mechanism có đáp ứng SLA?
-- Các nhánh code import, bulk, export, async và admin có kiểm lại ABAC hay không?
-- Policy có dùng giờ hệ thống hoặc trạng thái workflow ở thời điểm **commit** khi hành động ghi nhạy cảm?
+- If no rule matches, does the engine return **DENY**, NOT_APPLICABLE, or something else? What fallback does the PEP apply?
+- If Policy A PERMITS and Policy B DENIES, which **combining** rule decides the result?
+- If department/tenant/classification is missing, are comparisons fail-safe?
+- If PIP loses connectivity, is **INDETERMINATE** returned, and does PEP handle it differently from a regular DENY?
+- If a new policy deploys to one region while another holds the old version, how long does divergence last?
+- If caches hold old ALLOWs, do TTLs, invalidation, and revocation meet SLAs?
+- Do import, bulk, export, async, and admin code branches re-check ABAC?
+- Do sensitive write policies check system time or workflow state at **commit** time?
 
-### Không chuyển lỗi thành quyền
+### Never Turn Errors into Permissions
 
-| Lỗi đầu vào/hạ tầng | Kết quả cần xem xét | Nguy cơ nếu triển khai sai |
+| Input/Infrastructure Error | Outcome to Expect | Risk If Misimplemented |
 | --- | --- | --- |
-| PIP thiếu tenantId. | DENY hoặc fail-safe theo policy. | Truy cập xuyên tenant vì tenant rỗng được hiểu wildcard. |
-| PDP timeout. | Chặn hành động nhạy cảm/đáp lỗi kỹ thuật có kiểm soát. | Default PERMIT để hệ thống “tiếp tục hoạt động”. |
-| Resource classification chưa gắn. | Không cho xử lý dữ liệu nhạy cảm khi chưa xác định. | Mặc định PUBLIC dù dữ liệu thực tế RESTRICTED. |
-| Session assurance không còn đủ mới. | Step-up hoặc DENY. | Chỉ kiểm MFA đã từng đăng ký, bỏ auth_time. |
-| User LEAVER nhưng claim token ACTIVE. | Trạng thái hiện hành/TTL/revocation quyết định. | Tiếp tục truy cập theo claim cũ. |
-| Hai policies có quyết định xung đột. | Áp đúng combining rule đã duyệt và audit. | Rule PERMIT rộng vô tình thắng rule DENY quan trọng. |
+| PIP lacks tenantId. | DENY or fail-safe per policy. | Cross-tenant access because empty tenant acts as wildcard. |
+| PDP timeout. | Block sensitive action / controlled technical error. | Default PERMIT so system “keeps running.” |
+| Resource classification unset. | Disallow sensitive data processing until defined. | Defaults to PUBLIC despite data being RESTRICTED. |
+| Session assurance no longer fresh. | Step-up or DENY. | Checks only past MFA enrollment, ignores `auth_time`. |
+| User LEAVER while token claims ACTIVE. | Current status/TTL/revocation decides. | Continues access via stale claim. |
+| Two policies conflict. | Apply approved combining rule and audit. | Broad PERMIT rule beats critical DENY rule. |
 
-**Deny by default** là nguyên tắc thiết kế quan trọng, nhưng cách phản hồi HTTP và trạng thái nội bộ phải phù hợp contract. Một lỗi PDP không phải “policy DENY” có căn cứ; cần ghi đúng nguyên nhân để vận hành có thể xử lý và người dùng không nhận thông tin nhạy cảm.
+**Deny by default** is a key design principle, yet HTTP status codes and internal states must adhere to contracts. A PDP fault is not a legitimate “policy DENY”; log the true cause so operations can fix it without exposing sensitive details to users.
 
-## 18. Propagation, cache và độ trễ thu hồi ABAC
+## 18. Propagation, Caching, and ABAC Revocation Latency
 
-Đối tượng ABAC có thể thay đổi ở nhiều nơi không đồng thời:
+ABAC inputs can change across multiple systems asynchronously:
 
 ~~~mermaid
 sequenceDiagram
@@ -610,34 +610,34 @@ sequenceDiagram
     API-->>IGA: Access decision evidence
 ~~~
 
-Một lần readback từ PIP chưa chứng minh **mọi API instance** đã cập nhật cache. Review nên đo:
+A single readback from the PIP does not prove **all API instances** refreshed their caches. Reviews should measure:
 
 \[
 \operatorname{RevocationLatency} =
 t_{\mathrm{last\ required\ verified\ DENY}} - t_{\mathrm{effectiveAt}}
 \]
 
-Trong đó mốc cuối là lúc **tất cả PEP bắt buộc** đã được chứng minh từ chối quyền cũ theo phạm vi đã định, không phải lúc connector trả HTTP 200.
+where the end timestamp is when **all mandatory PEPs** have been proven to deny the old permission within the defined scope—not when a connector returned HTTP 200.
 
-### Kiểm thử cửa sổ propagation
+### Testing the Propagation Window
 
-1. Thiết lập trạng thái ban đầu, xác minh principal có quyền.
-2. Tạo session/token trước khi thay đổi, ghi metadata an toàn.
-3. Kích hoạt Mover/Leaver với effectiveAt và revision rõ.
-4. Ghi thời điểm HRIS/IGA, IdP, SCIM, PIP và API instance áp thay đổi.
-5. Lặp probe đọc không phá hoại tại các PEP/regions trọng yếu theo kế hoạch test.
-6. Kiểm cả token mới và token đã cấp trước sự kiện.
-7. Báo **FAIL** nếu còn ALLOW ngoài cửa sổ SLA; báo **UNVERIFIED** nếu không có khả năng thử.
+1. Set up initial state and verify the principal has access.
+2. Create sessions/tokens before the change and record metadata safely.
+3. Trigger Mover/Leaver with explicit `effectiveAt` and revision.
+4. Record when HRIS/IGA, IdP, SCIM, PIP, and API instances apply the update.
+5. Run non-destructive read probes at critical PEPs/regions per test plan.
+6. Test both new tokens and pre-event tokens.
+7. Report **FAIL** if ALLOW occurs beyond the SLA window; report **UNVERIFIED** if untestable.
 
-Tránh dùng HTTP 503 do API down làm bằng chứng quyền đã bị thu hồi. Cần **positive control** xác nhận dịch vụ vẫn hoạt động và reason code phù hợp.
+Avoid using HTTP 503 from API downtime as proof permissions were revoked. Use a **positive control** confirming the service is healthy and returns the right reason code.
 
-### Chống sự kiện cũ ghi đè trạng thái mới
+### Preventing Stale Events from Overwriting Newer State
 
-Mọi luồng đồng bộ thuộc tính JML cần xem **event revision, current HR state, idempotency key và mốc hiệu lực**. Nếu Mover cũ đến sau Leaver, connector hoặc PIP không được đưa employmentStatus về ACTIVE hay tạo lại role. Test theo thứ tự đảo và retry để chứng minh điều đó.
+All JML attribute sync flows must check **event revision, current HR state, idempotency key, and effective timestamp**. If an old Mover arrives after a Leaver, connectors or PIPs must never revert `employmentStatus` to ACTIVE or re-create roles. Test out-of-order arrivals and retries to prove it.
 
-## 19. Hồ sơ rà soát, quyết định và bằng chứng kiểm toán
+## 19. Review Records, Decisions, and Audit Evidence
 
-Một hồ sơ review phải cho biết **ai đánh giá, đánh giá policy nào, dựa trên dữ liệu nào, đối với những quyền nào và kết luận đã được xác minh tới đâu**.
+A review record must show **who reviewed, which policy was reviewed, based on which data, for which rights, and how far conclusions were verified**.
 
 ~~~yaml
 reviewCaseId: abac-review-2026-0142
@@ -671,100 +671,100 @@ overallStatus: VERIFICATION_IN_PROGRESS
 ownerTeam: identity-governance
 ~~~
 
-Đây là **schema minh họa**, không phải định dạng bắt buộc của sản phẩm. Trạng thái **VERIFICATION_IN_PROGRESS** là đúng vì worker xuất báo cáo chưa được kiểm tra, dù unit test và API chính đã PASS.
+This is an **illustrative schema**, not a mandatory product format. Status **VERIFICATION_IN_PROGRESS** is right because the report-export worker has not been tested yet, even though unit tests and the primary API passed.
 
-### Evidence nên gồm những gì?
+### What Should Evidence Include?
 
-| Metadata | Mục đích |
+| Metadata | Purpose |
 | --- | --- |
-| Review ID, scope, trigger | Biết đợt rà soát bắt đầu vì lý do nào. |
-| Policy ID/version/deployment digest | Kiểm đúng chính sách thực tế được chạy. |
-| Authoritative attribute source/revision | Chứng minh dữ liệu thuộc tính đúng nguồn và đủ mới. |
-| Subject/resource references | Xác định đúng người/workload và tài nguyên, tránh gộp nhầm. |
-| Expected/actual decision | Phát hiện sai lệch và bảo vệ test oracle. |
-| PEP/PDP/region/target | Không đánh đồng một API với toàn bộ hệ thống. |
-| Reviewer, decision, timestamp | Truy vết quyết định nghiệp vụ và bảo mật. |
-| Remediation/exception/expiry | Biết hành động tiếp theo và mức tồn dư. |
-| verifiedAt và coverage | Chứng minh đã hoàn tất điều kiện bắt buộc hay còn thiếu. |
+| Review ID, scope, trigger | Explains why the review started. |
+| Policy ID/version/deployment digest | Confirms the actual running policy. |
+| Authoritative attribute source/revision | Proves attributes come from right source and are fresh. |
+| Subject/resource references | Identifies exact people/workloads and resources, avoiding confusion. |
+| Expected/actual decision | Detects drift and preserves test oracle. |
+| PEP/PDP/region/target | Avoids conflating one API with the whole system. |
+| Reviewer, decision, timestamp | Traces business and security decisions. |
+| Remediation/exception/expiry | Shows follow-up actions and residual risk. |
+| `verifiedAt` and coverage | Proves all mandatory conditions passed or notes gaps. |
 
-**Không lưu credential thật trong evidence**: mật khẩu, OTP, access/refresh token, cookie phiên, private key, client secret, nội dung chứng từ nhạy cảm. Các ID resource cũng có thể là dữ liệu cá nhân, cần kiểm soát truy cập và retention.
+**Never store real credentials in evidence**: passwords, OTPs, access/refresh tokens, session cookies, private keys, client secrets, or sensitive document contents. Resource IDs themselves can be personal data and need access control and retention rules.
 
-### Trạng thái review khác trạng thái xử lý kỹ thuật
+### Review Status Differs from Technical Remediation Status
 
-| Trạng thái | Ý nghĩa |
+| Status | Meaning |
 | --- | --- |
-| **SCHEDULED** | Đã lập scope, owner và lịch/trigger. |
-| **IN_REVIEW** | Đang thu thập policy, thuộc tính và đối chiếu quyền. |
-| **REMEDIATION_REQUIRED** | Có sai lệch đã xác nhận cần sửa. |
-| **BLOCKED/UNVERIFIED** | Thiếu nguồn dữ liệu/PEP hoặc không thể xác minh một phần bắt buộc. |
-| **EXCEPTION_APPROVED** | Có quyền tạm được phê duyệt theo hạn và kiểm soát bù trừ. |
-| **VERIFIED** | Tất cả kiểm tra bắt buộc đạt và không còn quyền ngoài policy trong scope. |
-| **CLOSED** | Hồ sơ được ký duyệt và lưu bằng chứng theo retention. |
+| **SCHEDULED** | Scope, owner, and schedule/trigger established. |
+| **IN_REVIEW** | Collecting policies, attributes, and reconciling rights. |
+| **REMEDIATION_REQUIRED** | Confirmed discrepancies require fixing. |
+| **BLOCKED/UNVERIFIED** | Missing data source/PEP or unable to verify a mandatory part. |
+| **EXCEPTION_APPROVED** | Temporary access approved with expiration and compensating controls. |
+| **VERIFIED** | All mandatory checks pass with zero out-of-policy rights in scope. |
+| **CLOSED** | Case signed off and evidence archived per retention. |
 
-Không ghi VERIFIED chỉ vì owner đã click “Approve”; điều đó có thể chứng minh nhu cầu nghiệp vụ, **không tự chứng minh cấu hình và effective access đã được áp**.
+Do not mark VERIFIED just because an owner clicked “Approve”; that may confirm business need, yet **does not prove configuration and effective access were applied**.
 
-## 20. Ma trận kiểm thử rà soát ABAC
+## 20. ABAC Review Test Matrix
 
-Một chương trình ABAC review phải có **positive controls, negative tests và kiểm tra thuộc tính thiếu/sai/đã cũ**. Bảng dưới là bộ khung để map sang chính sách thật.
+An ABAC review program needs **positive controls, negative tests, and checks for missing/wrong/stale attributes**. The table below provides a framework to map onto real policies.
 
-| ID | Tình huống | Kết quả mong đợi |
-| --- | --- | --- |
-| R01 | Finance Reader ACTIVE đọc invoice APPROVED cùng tenant. | ALLOW nếu các điều kiện khác đạt. |
-| R02 | Sales Reader thử đọc invoice Finance. | DENY theo department/role. |
-| R03 | Finance Reader đọc invoice tenant khác. | DENY dù biết object ID. |
-| R04 | Finance Reader đọc invoice vượt clearance. | DENY classification. |
-| R05 | Resource không có classification đáng tin. | DENY/fail-safe theo policy, không mặc định PUBLIC. |
-| R06 | Subject thiếu tenantId trong PIP. | DENY/fail-safe, không wildcard. |
-| R07 | Client tự gửi department=Finance để vượt policy. | Không dùng thuộc tính chưa tin cậy. |
-| R08 | Client gửi header X-Role=ADMIN. | Không được cấp quyền vì header tự khai. |
-| R09 | Subject có role nhưng HRIS đã LEAVER. | API DENY theo SLA. |
-| R10 | Subject PRE_HIRE chưa tới effectiveAt. | Không cấp quyền nghiệp vụ. |
-| R11 | Mover đổi department, token chứa department cũ. | Quyền cũ bị chặn trong cửa sổ cam kết. |
-| R12 | Mover vẫn có direct ACL sau khi group được gỡ. | Detect drift, thu hồi grant và verify. |
-| R13 | Nested group giữ quyền đã không còn phù hợp. | Effective access không còn trái policy. |
-| R14 | Contract/project assignment hết hạn. | DENY sau expiresAt. |
-| R15 | Delegated access có ngoại lệ hợp lệ còn hạn. | Chỉ ALLOW trong scope/TTL được duyệt. |
-| R16 | Ngoại lệ đã quá hạn nhưng cache còn grant. | DENY theo SLA, alert drift. |
-| R17 | Approver muốn duyệt giao dịch do mình tạo. | DENY theo SoD. |
-| R18 | Role mới tạo xung đột SoD với role cũ. | Không có khoảng chồng lấn ALLOW trái policy. |
-| R19 | Mất kết nối PIP lấy employmentStatus. | Không mở quyền nhạy cảm vì thiếu dữ liệu. |
-| R20 | PDP timeout khi xử lý export. | Fail-safe, phân biệt lỗi kỹ thuật với policy deny. |
-| R21 | Policy A PERMIT, policy B DENY cùng match. | Áp đúng combining rule đã phê duyệt. |
-| R22 | PEP dùng policy version cũ sau rollout. | Detect drift, chặn/quarantine theo mức rủi ro. |
-| R23 | Batch/export worker không gọi PDP. | Regression test FAIL; không xuất dữ liệu ngoài quyền. |
-| R24 | API trả DENY nhưng file/event đã tạo. | FAIL; không có side effect trái quyền. |
-| R25 | GraphQL nested field trả dữ liệu classification cao. | Bị lọc/chặn đúng chính sách. |
-| R26 | JWT có chữ ký hợp lệ nhưng audience sai. | Token verifier từ chối. |
-| R27 | Token đã hết hạn hoặc sai issuer. | Không dùng để xác định principal hợp lệ. |
-| R28 | SCIM active=false nhưng SaaS local session còn dùng. | Chưa VERIFIED; xử lý local session. |
-| R29 | Leaver vẫn có personal API token tại app đích. | Detect và revoke; kiểm effective access. |
-| R30 | Service principal staging gọi tài nguyên production. | DENY cross-environment/trust. |
-| R31 | Workload có scope đọc nhưng thử approve thanh toán. | DENY do thiếu workload permission. |
-| R32 | Owner service principal đã Leaver, quyền vault cũ còn. | Thu hồi quyền người cũ; đánh giá rotation. |
-| R33 | Event Mover cũ được phát lại sau Leaver. | Không tái cấp role/attribute cũ. |
-| R34 | Một PEP vùng B vẫn cache ALLOW sau vùng A đã DENY. | Fail nếu quá SLA, ghi region-specific evidence. |
-| R35 | Request DENY vì API downtime (503). | Không được tính PASS về authorization. |
-| R36 | Account rehire có email cũ nhưng subject khác. | Không gán nhầm account/quyền lịch sử. |
-| R37 | Resource đổi owner giữa kiểm quyền và commit. | Bảo vệ TOCTOU theo contract. |
-| R38 | Policy file trong Git đúng, deployment thực tế khác. | Detect configuration drift. |
-| R39 | Reviewer xác nhận KEEP nhưng tài nguyên đã classified cao hơn. | Yêu cầu đánh giá lại quyết định và policy. |
-| R40 | Reviewer chọn REVOKE nhưng connector báo success còn quyền thật. | Chưa VERIFIED; có remediation và readback. |
+| ID | Scenario | Expected Result |
+|---|---|---|
+| R01 | ACTIVE Finance Reader reads APPROVED invoice in same tenant. | ALLOW if other conditions hold. |
+| R02 | Sales Reader tries to read Finance invoice. | DENY per department/role. |
+| R03 | Finance Reader reads invoice in another tenant. | DENY despite knowing object ID. |
+| R04 | Finance Reader reads invoice above clearance. | DENY classification. |
+| R05 | Resource lacks trusted classification. | DENY/fail-safe per policy, never default PUBLIC. |
+| R06 | Subject lacks tenantId in PIP. | DENY/fail-safe, no wildcard. |
+| R07 | Client self-sends `department=Finance` to bypass policy. | Untrusted attribute ignored. |
+| R08 | Client sends `X-Role=ADMIN` header. | No access granted from self-asserted header. |
+| R09 | Subject holds role yet HRIS shows LEAVER. | API DENIES per SLA. |
+| R10 | PRE_HIRE subject prior to effectiveAt. | Business access not granted. |
+| R11 | Mover changes department, token retains old department. | Old permissions blocked within committed window. |
+| R12 | Mover keeps direct ACL after group removal. | Detect drift, revoke grant, and verify. |
+| R13 | Nested group retains unjustified permissions. | Effective access no longer violates policy. |
+| R14 | Contract/project assignment expires. | DENY after expiresAt. |
+| R15 | Delegated access under valid unexpired exception. | ALLOW only within approved scope/TTL. |
+| R16 | Expired exception still cached in grant store. | DENY per SLA, alert on drift. |
+| R17 | Approver tries to approve self-created transaction. | DENY per SoD. |
+| R18 | New role creates SoD conflict with old role. | Zero out-of-policy ALLOW overlap window. |
+| R19 | PIP loses connectivity for employmentStatus. | Sensitive access not opened despite missing data. |
+| R20 | PDP times out during export. | Fail-safe, separate technical error from policy deny. |
+| R21 | Policy A PERMITS while Policy B DENIES. | Enforces approved combining rule. |
+| R22 | PEP runs old policy version after rollout. | Detect drift, block/quarantine by risk tier. |
+| R23 | Batch/export worker skips calling PDP. | Regression test FAILS; zero out-of-scope data exported. |
+| R24 | API returns DENY yet file/event created. | FAIL; zero unauthorized side effects. |
+| R25 | GraphQL nested field returns high-classification data. | Filtered/blocked per policy. |
+| R26 | Validly signed JWT with wrong audience. | Token verifier rejects. |
+| R27 | Expired token or wrong issuer. | Not used to establish valid principal. |
+| R28 | SCIM `active=false` yet SaaS local session remains usable. | Not VERIFIED; remediate local session. |
+| R29 | Leaver keeps personal API token at target app. | Detect and revoke; verify effective access. |
+| R30 | Staging service principal calls production resource. | DENY cross-environment/trust. |
+| R31 | Workload has read scope yet tries to approve payment. | DENY for lacking workload permission. |
+| R32 | Service principal owner Leavered, old vault access remains. | Revoke old person's rights; assess rotation. |
+| R33 | Old Mover event replayed after Leaver. | Does not re-grant old role/attributes. |
+| R34 | Region B PEP caches ALLOW after Region A DENIED. | Fail if past SLA, record region-specific evidence. |
+| R35 | Request DENIED due to API downtime (503). | Does not count as PASS for authorization. |
+| R36 | Rehire account has old email yet new subject. | Does not mis-assign historical account/rights. |
+| R37 | Resource changes owner between permission check and commit. | TOCTOU protected per contract. |
+| R38 | Policy file in Git accurate, live deployment differs. | Detect configuration drift. |
+| R39 | Reviewer confirms KEEP yet resource classification rose. | Require re-evaluation of decision and policy. |
+| R40 | Reviewer picks REVOKE, connector reports success while real rights stay. | Not VERIFIED; remediate and read back. |
 
-### Phương pháp thực hiện
+### Execution Methodology
 
-1. Định nghĩa **expected decision** độc lập từ business policy đã duyệt.
-2. Tạo fixture với ít nhất hai tenant, hai principal, resource hợp lệ và resource ngoài quyền.
-3. Kiểm positive control để chắc chắn endpoint hoạt động.
-4. Thay đổi từng attribute, role, resource state hoặc environment theo test case.
-5. Kiểm cả **PDP decision, HTTP/body, database, event/job và log** tùy loại hành động.
-6. Với JML, giữ token/session cũ để thử đường truy cập tồn dư.
-7. Lưu evidence, policy version, PIP revision và timestamp; không dùng credential thật trong artifact.
+1. Define **expected decisions** independently from approved business policy.
+2. Create fixtures with at least two tenants, two principals, valid resources, and out-of-scope resources.
+3. Run positive controls to verify endpoints function.
+4. Vary individual attributes, roles, resource states, or environments per test case.
+5. Check **PDP decisions, HTTP/bodies, databases, events/jobs, and logs** depending on action type.
+6. For JML, keep pre-change tokens/sessions to test residual paths.
+7. Store evidence, policy versions, PIP revisions, and timestamps; keep real credentials out of artifacts.
 
-**HTTP 403 hay 404** có thể cùng phù hợp với contract che giấu resource; một số API cần tránh tiết lộ đối tượng tồn tại. Điều cốt lõi là **không trả dữ liệu và không thực hiện side effect trái quyền**.
+**HTTP 403 or 404** can both fit resource-hiding contracts; some APIs must avoid leaking object existence. The essential point is **returning no data and performing zero unauthorized side effects**.
 
-## 21. Ví dụ policy-as-code với OPA/Rego
+## 21. Policy-as-Code Example with OPA/Rego
 
-Một tổ chức có thể dùng **Open Policy Agent (OPA)** hoặc policy engine khác. Đoạn Rego sau chỉ nhằm minh họa việc tách luật khỏi controller; việc chạy thực cần cấu hình runtime, version và integration tương ứng:
+Organizations may use **Open Policy Agent (OPA)** or another policy engine. This Rego snippet only illustrates separating rules from controllers; real execution requires corresponding runtime configuration, versioning, and integration:
 
 ~~~rego
 package finance.invoice
@@ -783,9 +783,9 @@ allow if {
 }
 ~~~
 
-**Đây là policy tối giản**: nó chỉ bao gồm những điều kiện được nêu và **chưa** kiểm classification, authentication assurance, data masking, SoD hoặc delegated access. Nếu policy nghiệp vụ có các điều kiện đó, phải bổ sung rule và tests tương ứng trước khi đưa vào môi trường thật.
+**This is a minimal policy**: it covers only the listed conditions and does **not yet** check classification, authentication assurance, data masking, SoD, or delegated access. If business policy includes those conditions, add corresponding rules and tests before production use.
 
-Ví dụ input dùng khi kiểm thử:
+Sample test input:
 
 ~~~json
 {
@@ -805,28 +805,28 @@ Ví dụ input dùng khi kiểm thử:
 }
 ~~~
 
-Kỳ vọng rule minh họa trả **allow=true**. Thay resource.tenantId thành tenant-b hoặc employmentStatus thành LEAVER thì **allow=false**.
+Expectation: the illustrative rule returns **`allow=true`**. Changing `resource.tenantId` to `tenant-b` or `employmentStatus` to `LEAVER` yields **`allow=false`**.
 
-### Lưu ý đặc biệt khi dùng OPA
+### Special Precautions When Using OPA
 
-- Một input hợp lệ về JSON nhưng chứa thuộc tính **do browser tự khai** không trở thành đáng tin chỉ vì OPA đã đánh giá.
-- PEP phải tạo input từ **verified identity + trusted PIP + resource thật**, không từ role/tenant tùy ý trong body.
-- Đảm bảo chính sách triển khai đúng version ở các instance; cần công cụ deployment/reconciliation riêng.
-- Test **deny-by-default, missing attributes và conflict semantics**, không chỉ happy path.
-- Kết quả policy engine trả PERMIT nhưng controller không kiểm resource ownership hoặc bỏ qua PEP vẫn có thể là lỗi nghiêm trọng.
-- OPA/Rego không tự xử lý provisioning, SCIM hoặc revoke JWT; IAM cần vòng đời riêng.
+- JSON input that is syntactically valid yet holds **browser-asserted** attributes does not become trustworthy just because OPA evaluated it.
+- The PEP must build inputs from **verified identity + trusted PIP + real resources**, never from arbitrary roles/tenants in the body.
+- Ensure the right policy version is deployed across all instances; use dedicated deployment/reconciliation tooling.
+- Test **deny-by-default, missing attributes, and conflict semantics**, not solely the happy path.
+- A policy engine returning PERMIT while a controller skips resource ownership or bypasses the PEP remains a critical vulnerability.
+- OPA/Rego does not handle provisioning, SCIM, or JWT revocation itself; IAM needs a separate lifecycle.
 
-## 22. Java pseudocode: điều phối một ABAC review
+## 22. Java Pseudocode: Orchestrating an ABAC Review
 
-Ví dụ Java dưới đây **không phải API thực của thư viện IAM**, mà minh họa cách tách **expected state** khỏi **observed state** và yêu cầu bằng chứng độc lập.
+The Java example below **is not a real IAM library API**, but illustrates separating **expected state** from **observed state** and requiring independent evidence.
 
 ~~~java
-// Pseudocode, không phải mã production-ready.
+// Pseudocode, not production-ready code.
 ReviewReport reviewAbac(ApprovedReviewScope scope) {
     policyGovernance.assertApprovedScope(scope);
 
-    // Expected được lấy từ business policy + HRIS/IGA hiện hành,
-    // không sử dụng cùng một hàm runtime PDP làm oracle duy nhất.
+    // Expected is derived from business policy + current HRIS/IGA,
+    // not using the same runtime PDP function as sole oracle.
     WorkforceSnapshot workforce = hris.currentTrustedSnapshot();
     DesiredAccess desired = iga.calculateDesiredAccess(workforce, scope);
     PolicyBaseline baseline = policyRegistry.approvedPolicy(scope.policyId());
@@ -848,7 +848,7 @@ ReviewReport reviewAbac(ApprovedReviewScope scope) {
                 continue;
             }
 
-            // Các probe được phép, không phá hoại, có positive control.
+            // Authorized, non-destructive probes with positive controls.
             DecisionTestResult tests = authzTester.runApprovedMatrix(
                 target, desired, baseline, attributes
             );
@@ -877,262 +877,262 @@ ReviewReport reviewAbac(ApprovedReviewScope scope) {
 }
 ~~~
 
-Trong production cần mô hình hóa rõ:
+In production, model explicitly:
 
-- **Policy baseline độc lập** được business/data owner phê duyệt.
-- **Source revision** và thời điểm lấy thuộc tính để tránh so snapshot không đồng nhất.
-- **PEP target coverage** gồm API, batch, export, admin và các đường ngoài SSO nếu thuộc scope.
-- **Kiểm thử không phá hoại**, sử dụng dữ liệu tổng hợp và kiểm no-side-effects.
-- **Readback tại target** và trạng thái UNVERIFIED khi thiếu khả năng quan sát.
-- **Ràng buộc JML** với effectiveAt, current HR state, event version, session/token và SCIM.
-- **Exception governance** không tự cho phép đóng VERIFIED khi tồn dư ngoài baseline.
+- **Independent policy baseline** approved by business/data owners.
+- **Source revision** and attribute capture time to avoid comparing inconsistent snapshots.
+- **PEP target coverage** spanning APIs, batches, exports, admin, and non-SSO paths within scope.
+- **Non-destructive testing**, using synthetic fixtures and verifying no-side-effects.
+- **Target readback** and UNVERIFIED status when observability is absent.
+- **JML constraints** across `effectiveAt`, current HR state, event versions, sessions/tokens, and SCIM.
+- **Exception governance** forbidding marking VERIFIED while out-of-baseline residual access persists.
 
-### Phân biệt lỗi policy với lỗi kỹ thuật
+### Distinguishing Policy Errors from Technical Errors
 
-Một test nhận lỗi 503 vì target down phải ghi **UNVERIFIED/TARGET_UNAVAILABLE**, không được ghi “DENY đúng policy”. Ngược lại, PDP trả DENY trong khi API vẫn thực hiện ghi dữ liệu là lỗi **enforcement** dù log PDP trông đúng.
+A test receiving HTTP 503 due to target downtime must record **UNVERIFIED/TARGET_UNAVAILABLE**, never “DENY per policy.” Conversely, PDP returning DENY while the API still writes data is an **enforcement** bug even though PDP logs look fine.
 
-## 23. Tình huống thực hành: rà soát ABAC sau Mover và Leaver
+## 23. Practice Scenario: Reviewing ABAC After Mover and Leaver
 
-### Bối cảnh
+### Context
 
-Công ty có hai ứng dụng: **Sales CRM** và **Finance Portal**. Nhân viên **Minh** thuộc Sales, được xem khách hàng tenant VN theo quy định về owner/project. Một tuần sau, Minh chuyển sang Finance và được cấp quyền đọc hóa đơn đã duyệt. Nhà thầu **Bình** làm trong dự án Sales có hợp đồng hết hạn cùng ngày.
+A company operates two applications: **Sales CRM** and **Finance Portal**. Employee **Minh** belongs to Sales and may view VN-tenant customers per owner/project rules. A week later, Minh moves to Finance and receives read permission for approved invoices. Contractor **Binh** working on a Sales project has a contract expiring the same day.
 
-Kiến trúc sử dụng HRIS/contract registry, IGA, IdP/SSO, SCIM và API gateway có PDP đánh giá ABAC. Một số tài liệu được chia sẻ trực tiếp bằng ACL; CRM giữ session cục bộ; job report-generator có quyền đọc dữ liệu tổng hợp.
+The architecture uses an HRIS/contract registry, IGA, IdP/SSO, SCIM, and an API gateway running a PDP evaluating ABAC. Some documents are shared via direct ACLs; CRM maintains local sessions; job `report-generator` has read permission for aggregated data.
 
-### Bước 1 – Thu policy và xác định oracle
+### Step 1 – Collect Policies and Define the Oracle
 
-Business owner phê duyệt mục tiêu:
+Business owners approve the targets:
 
 ~~~text
-Minh sau Mover:
+Minh after Mover:
   ALLOW Finance.Invoice.Read
-    khi ACTIVE, department=Finance, tenant=VN,
-    invoice=APPROVED, clearance phù hợp.
+    when ACTIVE, department=Finance, tenant=VN,
+    invoice=APPROVED, suitable clearance.
   DENY Sales.Customer.Read/Export
-    ngoại trừ grant bàn giao có hạn và phê duyệt cụ thể.
+    except a time-bound, specifically approved handover grant.
   DENY Finance.Payment.Approve
-    vì không có nhiệm vụ và role Approver.
+    lacking Approver duty and role.
 
-Bình sau contract expiry:
-  DENY Sales.Customer.Read/Export và mọi API theo quan hệ cũ.
+Binh after contract expiry:
+  DENY Sales.Customer.Read/Export and all APIs under old relationship.
 
 report-generator:
-  ALLOW Summary.Read theo workload policy và tenant VN.
-  DENY Payment.Approve, GlobalAdmin và tenant khác.
+  ALLOW Summary.Read per workload policy and tenant VN.
+  DENY Payment.Approve, GlobalAdmin, and other tenants.
 ~~~
 
-Những điều kiện ở đây là **giả định của tình huống đào tạo**. Một hệ thống thực cần dùng policies/approvals cụ thể làm oracle.
+These conditions are **training scenario assumptions**. A real system must use concrete approved policies/approvals as its oracle.
 
-### Bước 2 – Kiểm nguồn thuộc tính
+### Step 2 – Check Attribute Sources
 
-Reviewer xác nhận:
+Reviewers verify:
 
-- Minh có subjectId ổn định; HRIS đã chuyển department=Finance với revision hợp lệ.
-- Bình có contractor status=EXPIRED và effectiveAt đã đến.
-- IdP và PIP có trạng thái mới; SCIM target ID ánh xạ đúng người.
-- Finance invoices có tenant/classification/status từ database, không nhận từ browser.
-- Rule ngoại lệ bàn giao nếu có ghi approver, scope và expiry.
+- Minh has a stable subjectId; HRIS moved department=Finance with valid revision.
+- Binh has contractor status=EXPIRED and effectiveAt has passed.
+- IdP and PIP hold fresh states; SCIM target IDs map to the right people.
+- Finance invoices fetch tenant/classification/status from database, never from browser.
+- Handover exception rules (if any) record approver, scope, and expiry.
 
-**Phát hiện thứ nhất:** API gateway đã có policy Finance mới, nhưng một instance CRM giữ cache department=Sales từ trước sự kiện Mover.
+**First finding:** the API gateway runs the new Finance policy, yet a CRM instance caches `department=Sales` from before the Mover event.
 
-### Bước 3 – Kiểm effective access qua API và ACL
+### Step 3 – Probe Effective Access Across APIs and ACLs
 
-Chạy test không phá hoại:
+Run non-destructive tests:
 
-| Probe | Expected | Observed lần đầu | Kết luận |
-| --- | --- | --- | --- |
-| Minh đọc invoice APPROVED tenant VN. | ALLOW | ALLOW | Đúng. |
-| Minh đọc invoice tenant khác. | DENY | DENY | Đúng tenant isolation. |
-| Minh gọi CRM export bằng token cũ. | DENY | ALLOW | **Sai lệch nguy cơ cao.** |
-| Minh đọc folder Sales direct share. | DENY | ALLOW | **ACL tồn dư.** |
-| Minh approve payment. | DENY | DENY | Đúng action. |
-| Bình dùng session CRM cũ sau hết hạn. | DENY | ALLOW | **Chưa deprovision đầy đủ.** |
-| report-generator đọc summary tenant VN. | ALLOW | ALLOW | Workload đúng quyền. |
-| report-generator đọc tenant khác. | DENY | DENY | Đúng workload isolation. |
+| Probe | Expected | First Observed | Conclusion |
+|---|---|---|---|
+| Minh reads APPROVED VN-tenant invoice. | ALLOW | ALLOW | Right. |
+| Minh reads another tenant's invoice. | DENY | DENY | Right tenant isolation. |
+| Minh calls CRM export with old token. | DENY | ALLOW | **High-risk discrepancy.** |
+| Minh reads direct-shared Sales folder. | DENY | ALLOW | **Residual ACL.** |
+| Minh approves payment. | DENY | DENY | Right action check. |
+| Binh uses old CRM session after expiry. | DENY | ALLOW | **Incomplete deprovisioning.** |
+| report-generator reads VN-tenant summary. | ALLOW | ALLOW | Right workload access. |
+| report-generator reads another tenant. | DENY | DENY | Right workload isolation. |
 
-Một đợt review chỉ xem policy trong Git sẽ bỏ sót cả **CRM cache**, **direct ACL** và **session của nhà thầu**.
+A review inspecting only policies in Git would have missed the **CRM cache**, **direct ACL**, and **contractor session**.
 
-### Bước 4 – Khắc phục
+### Step 4 – Remediate
 
-1. Cập nhật/invalidate CRM entitlement cache theo thiết kế và xác nhận PIP nhận đúng revision.
-2. Gỡ direct ACL Sales của Minh hoặc chuyển thành ngoại lệ có hạn nếu business owner thật sự phê duyệt.
-3. Vô hiệu hóa tài khoản Bình, xử lý SCIM/IdP session và local CRM session theo khả năng; revoke token/grant liên quan.
-4. Đánh giá personal API keys, secrets và quyền với service account mà Minh/Bình từng sở hữu.
-5. Kiểm policy phiên bản thực tế ở tất cả API instances và export workers.
-6. Chặn grant/event cũ tái áp quyền từ trạng thái trước Mover/Leaver.
+1. Refresh/invalidate CRM entitlement caches per design and confirm PIP received the right revision.
+2. Remove Minh's Sales direct ACL or convert it into a time-bound exception if genuinely approved by the business owner.
+3. Disable Binh's account, address SCIM/IdP sessions and local CRM sessions as capable; revoke related tokens/grants.
+4. Review personal API keys, secrets, and service account rights previously held by Minh/Binh.
+5. Check live policy versions across all API instances and export workers.
+6. Prevent stale grants/events from re-applying pre-Mover/Leaver states.
 
-### Bước 5 – Kiểm tra lại
+### Step 5 – Re-Verify
 
-Chạy lại các positive/negative probes, ghi timestamp và **reason code**. Chỉ khi mọi đường bắt buộc đã DENY/ALLOW đúng theo scope mới có thể đánh dấu VERIFIED. Nếu app không có khả năng readback session/token, ghi **coverage gap** và escalated owner thay vì tự gán PASS.
+Re-run positive/negative probes, capturing timestamps and **reason codes**. Mark VERIFIED only once every mandatory path properly DENIES/ALLOWS within scope. Where an app cannot read back sessions/tokens, record a **coverage gap** and escalate to the owner instead of forcing PASS.
 
-### Bước 6 – Chứng nhận và theo dõi
+### Step 6 – Certify and Monitor
 
-Finance owner xác nhận Minh cần quyền đọc hóa đơn, Sales owner xác nhận không còn nhu cầu export, IAM/security xác nhận kết quả kỹ thuật. Lưu policy version, source revision, evidence references và các khoảng thời gian quyền tồn dư để cải thiện SLA.
+Finance owner confirms Minh needs invoice-read access, Sales owner confirms zero export need, IAM/security confirms technical outcomes. Archive policy versions, source revisions, evidence references, and residual-access durations to improve SLAs.
 
-**Bài học:** rà soát ABAC là hoạt động đồng thời của **quản trị nghiệp vụ, chất lượng thuộc tính và kiểm chứng kỹ thuật**. Không thể tách hoàn toàn khỏi JML, token/session, provisioning và các grant nằm ngoài chính sách ABAC chính.
+**Lesson:** ABAC review is a combined effort across **business governance, attribute quality, and technical verification**. It cannot be isolated from JML, tokens/sessions, provisioning, and grants sitting outside the main ABAC policy.
 
-## 24. Quản trị thay đổi policy sau kết quả review
+## 24. Policy Change Governance Following Review Findings
 
-Khi review phát hiện rule quá rộng, không nên sửa trực tiếp trên production mà không có kiểm soát; có thể làm gián đoạn tác vụ hợp lệ hoặc mở quyền mới.
+When a review reveals an overly broad rule, never patch directly in production without controls; doing so can break valid tasks or open new holes.
 
 ~~~mermaid
 flowchart TD
-    I["ABAC review phát hiện drift / policy defect"] --> A["Business owner phê duyệt desired decision"]
-    A --> D["Thay policy / thuộc tính / PEP implementation"]
+    I["ABAC review detects drift / policy defect"] --> A["Business owner approves desired decision"]
+    A --> D["Update policy / attributes / PEP implementation"]
     D --> T["Unit + policy simulation + integration tests"]
-    T --> C["Canary / shadow evaluation theo scope"]
-    C --> R{"Expected decisions khớp?"}
-    R -->|Không| X["Sửa hoặc rollback có kiểm soát"]
+    T --> C["Scoped canary / shadow evaluation"]
+    C --> R{"Expected decisions match?"}
+    R -->|No| X["Fix or controlled rollback"]
     X --> T
-    R -->|Có| P["Triển khai policy version được duyệt"]
-    P --> V["Readback phiên bản + effective-access verification"]
-    V --> E["Audit + theo dõi false allow/false deny"]
+    R -->|Yes| P["Deploy approved policy version"]
+    P --> V["Version readback + effective-access verification"]
+    V --> E["Audit + monitor false allow/false deny"]
 ~~~
 
-### Kiểm tra trước khi deploy
+### Pre-Deployment Checks
 
-- **Policy diff** nêu rõ allow mới, deny mới, các resource/tenant bị ảnh hưởng.
-- **Test oracle** được business owner phê duyệt độc lập với code.
-- **Regression tests** có case BOLA, BFLA, SoD, missing attributes và JML.
-- **Shadow evaluation**, nếu có, chỉ dùng để so quyết định và không tự tạo quyền thực tế.
-- **Canary** với test principals/tenant phù hợp, không dùng dữ liệu khách hàng thật.
-- **Rollback** có version, quy trình phê duyệt và điều kiện không tái mở lỗi bảo mật đã khắc phục.
-- **Approval & sign-off** cho quyền nhạy cảm và policy có ảnh hưởng rộng.
+- **Policy diff** clearly listing new allows, new denies, and affected resources/tenants.
+- **Test oracle** approved by the business owner independently of the code.
+- **Regression tests** covering BOLA, BFLA, SoD, missing attributes, and JML.
+- **Shadow evaluation**, if used, compares decisions only without creating real permissions.
+- **Canary** using suitable test principals/tenants, never real customer data.
+- **Rollback** versioned, approved, and constrained so fixing incidents never reopens patched security flaws.
+- **Approval & sign-off** for sensitive permissions and wide-impact policies.
 
-### Cảnh báo về shadow mode
+### Caution Regarding Shadow Mode
 
-Trong **shadow mode**, policy mới có thể tính quyết định giả lập nhưng chưa thực thi. Một kết quả “policy mới sẽ DENY” chỉ là **dự báo**, không chứng minh production PEP đã chặn. Sau deploy vẫn cần **đọc lại phiên bản và test truy cập thực**.
+In **shadow mode**, a new policy simulates decisions without enforcing them. A result showing “the new policy would DENY” is only a **prediction**, not proof that production PEPs are blocking. Post-deploy, still run **version readbacks and live access tests**.
 
-### Không rollback vô điều kiện
+### No Unconditional Rollback
 
-Nếu policy mới được triển khai để chặn một lỗ hổng, rollback về policy cũ có thể mở lại đường tấn công. Kế hoạch khôi phục phải có phương án **giới hạn phạm vi, feature flag được kiểm soát hoặc chặn thêm ở PEP** thay vì tự trả về trạng thái kém an toàn khi có lỗi vận hành.
+If a new policy was deployed to close a vulnerability, rolling back to the old policy can reopen the attack path. Recovery plans must include **scope narrowing, controlled feature flags, or extra PEP blocks** rather than blindly reverting to an insecure state during operational incidents.
 
-## 25. Bảo vệ quyền riêng tư, audit và KPI
+## 25. Privacy Protection, Auditing, and KPIs
 
-ABAC sử dụng nhiều thuộc tính cá nhân và bối cảnh. **Review không phải giấy phép thu thập vô hạn dữ liệu** về người dùng, thiết bị hoặc vị trí.
+ABAC leverages many personal and contextual attributes. **Reviews are not a license for unbounded collection** of user, device, or location data.
 
-### Quy tắc bảo vệ dữ liệu
+### Data Protection Rules
 
-1. Chỉ dùng các thuộc tính cần thiết để ra quyết định và giải thích policy.
-2. Mỗi attribute cần có **owner, purpose, độ chính xác, TTL và retention**.
-3. Không dùng dữ liệu nhạy cảm làm chính sách nếu chưa có căn cứ pháp lý/nghiệp vụ, kiểm soát bảo vệ và phê duyệt cần thiết.
-4. Hạn chế người xem evidence, tránh lưu toàn bộ hồ sơ HR/resource payload trong log.
-5. Tách quyền quản trị policy, quyền sửa nguồn thuộc tính và quyền phê duyệt exception.
-6. Xem xét bias/false deny nếu tín hiệu ngữ cảnh không đáng tin hoặc không phù hợp với người dùng có nhu cầu trợ năng.
-7. Khi dùng location/device signals, phải đánh giá **độ chính xác và mục đích**, không biến một tín hiệu yếu thành bằng chứng tuyệt đối.
+1. Use only attributes necessary to decide and explain policies.
+2. Each attribute needs an **owner, purpose, accuracy standard, TTL, and retention**.
+3. Never use sensitive data in policies without legal/business basis, protective controls, and required approvals.
+4. Restrict who can view evidence; avoid dumping entire HR files or resource payloads into logs.
+5. Separate policy administration, attribute-source editing, and exception approval permissions.
+6. Check for bias/false denials if contextual signals are unreliable or disadvantage users needing accessibility accommodations.
+7. When using location/device signals, evaluate **accuracy and purpose**, avoiding turning weak signals into absolute proof.
 
-### Metrics có ý nghĩa
+### Meaningful Metrics
 
-| KPI | Cách hiểu | Không nên nhầm với |
+| KPI | Interpretation | Do Not Confuse With |
 | --- | --- | --- |
-| **Review coverage** | Tỷ lệ policy/PEP/target thuộc scope có bằng chứng đầy đủ. | Tỷ lệ reviewer đã mở email. |
-| **Certification completion** | Tỷ lệ quyết định KEEP/REVOKE/CHANGE được owner xác nhận. | Quyền đã bị thu hồi thực tế. |
-| **Attribute freshness compliance** | Tỷ lệ thuộc tính đủ mới theo SLA khi PDP quyết định. | Chỉ có giá trị thuộc tính khác null. |
-| **Policy drift count** | Sai lệch giữa policy được duyệt và bản triển khai. | Số dòng code thay đổi. |
-| **Effective-access mismatch** | Số kết quả thực tế không khớp quyết định mong đợi. | Số lượng policy tổng cộng. |
-| **Residual privilege count** | Số quyền ngoài desired state còn dùng được sau JML. | Số account đã gửi lệnh disable. |
-| **Revocation latency** | Thời gian từ mốc hiệu lực đến verified DENY. | Thời gian connector trả HTTP 200. |
-| **Exception aging** | Quyền tạm còn mở/quá hạn so với chính sách. | Số exception được tạo. |
-| **False deny impact** | Tác vụ hợp lệ bị chặn sai, ảnh hưởng vận hành. | Mặc định ALLOW khi không chắc chắn. |
-| **Service principal coverage** | Workloads có owner, scope, trust và review hợp lệ. | Chỉ đếm service accounts trong directory. |
+| **Review coverage** | Percentage of in-scope policies/PEPs/targets with full evidence. | Percentage of reviewers who opened the email. |
+| **Certification completion** | Percentage of KEEP/REVOKE/CHANGE decisions confirmed by owners. | Permissions actually revoked technically. |
+| **Attribute freshness compliance** | Percentage of attributes meeting SLA freshness at PDP decision time. | Merely having a non-null attribute value. |
+| **Policy drift count** | Discrepancies between approved policies and deployed copies. | Number of changed lines of code. |
+| **Effective-access mismatch** | Real outcomes diverging from expected decisions. | Total policy count. |
+| **Residual privilege count** | Out-of-desired-state permissions still usable post-JML. | Number of accounts sent disable commands. |
+| **Revocation latency** | Time from effective timestamp to verified DENY. | Time until connector returned HTTP 200. |
+| **Exception aging** | Open/overdue temporary grants against policy. | Total exceptions created. |
+| **False deny impact** | Valid tasks wrongly blocked, impacting operations. | Defaulting to ALLOW when uncertain. |
+| **Service principal coverage** | Workloads with valid owners, scopes, trust, and reviews. | Simply counting directory service accounts. |
 
-Không tối ưu một KPI bằng cách bỏ các trường hợp không xác minh được. **Coverage gap phải nằm trong báo cáo**; nếu không sẽ tạo cảm giác an toàn giả.
+Never optimize a KPI by excluding unverified items. **Coverage gaps must appear in reports**; omitting them creates a false sense of security.
 
-## 26. Những sai lầm thường gặp khi rà soát ABAC
+## 26. Common Mistakes When Reviewing ABAC
 
-| Sai lầm | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Duyệt policy bằng cách đọc tên rule. | Không thấy thuộc tính sai hoặc PEP bypass. | Review cả data lineage, tests và effective access. |
-| Coi department trong JWT luôn là hiện hành. | Mover còn quyền cũ qua token/session. | Dùng freshness/revocation/current state phù hợp. |
-| Dùng email làm khóa identity duy nhất. | Link sai người khi đổi email/rehire. | Stable subject ID và mapping theo nguồn tin cậy. |
-| Tin tenantId do client gửi. | Cross-tenant access. | Tenant của resource và principal từ backend/PIP đáng tin. |
-| Mặc định classification rỗng là PUBLIC. | Dữ liệu nhạy cảm bị mở khi thiếu nhãn. | Fail-safe và remediation cho missing labels. |
-| Review mỗi RBAC group. | Direct ACL/ReBAC/delegation còn hiệu lực. | Đánh giá mọi đường grant liên quan. |
-| Coi SCIM 204 là quyền đã thu hồi. | Session/API key vẫn hoạt động. | Readback và probe effective access. |
-| Chỉ test policy unit, không test API. | Endpoint thiếu PEP vẫn cho quyền. | Integration/security tests và no-side-effects. |
-| Chấp nhận HTTP 503 như DENY. | Hạ tầng lỗi bị nhầm kết quả authorization. | Positive control và audit decision. |
-| Cho phép khi PIP/PDP timeout. | Fail-open ở tài nguyên nhạy cảm. | Fallback bảo vệ và fault tests. |
-| Cho exception không có expiry. | Quyền tạm trở thành quyền lâu dài. | TTL, owner, phê duyệt, auto-revoke và recheck. |
-| Để reviewer tự duyệt grant của mình. | Thiếu độc lập và tăng rủi ro đặc quyền. | SoD và approval tách biệt. |
-| Không xét service account. | Credential/workload quyền cao không được rà soát. | Inventory owner/trust/scope và secret lifecycle. |
-| Bỏ qua event thứ tự đảo. | Leaver có thể bị tái cấp quyền. | Revision, idempotency, current HR state và test replay. |
-| Chỉ đo policy deployment success. | Drift hiệu lực chưa được phát hiện. | Measure verified decisions ở PEP/target. |
-| Shadow policy báo đúng thì chốt VERIFIED. | Production chưa áp quyết định mới. | Verify readback và live PEP probes. |
+| Approving policies by reading rule names. | Misses bad attributes or PEP bypasses. | Review data lineage, tests, and effective access. |
+| Assuming JWT department is always current. | Movers retain old rights via tokens/sessions. | Enforce suitable freshness/revocation/current-state checks. |
+| Using email as sole identity join key. | Links wrong person on email change/rehire. | Stable subject IDs and mappings from trusted sources. |
+| Trusting client-sent tenantId. | Cross-tenant access. | Resource and principal tenants from trusted backend/PIP. |
+| Defaulting empty classification to PUBLIC. | Sensitive data exposed when unlabeled. | Fail-safe handling and missing-label remediation. |
+| Reviewing only RBAC groups. | Direct ACLs/ReBAC/delegations stay active. | Evaluate all relevant grant paths. |
+| Treating SCIM 204 as all access revoked. | Sessions/API keys keep working. | Read back and probe effective access. |
+| Running only policy unit tests, no API tests. | Endpoints missing PEPs remain open. | Integration/security tests and no-side-effects checks. |
+| Accepting HTTP 503 as DENY. | Infra failure mistaken for authorization outcome. | Positive controls and decision audits. |
+| Allowing on PIP/PDP timeout. | Fail-open on sensitive resources. | Protective fallbacks and fault tests. |
+| Granting exceptions without expiry. | Temporary access becomes permanent. | TTL, owner, approval, auto-revoke, and recheck. |
+| Letting reviewers approve their own grants. | Lacks independence, heightens privilege risk. | Separate SoD and approvals. |
+| Ignoring service accounts. | High-privilege credentials/workloads go unreviewed. | Inventory owners/trust/scopes and secret lifecycles. |
+| Ignoring out-of-order events. | Leavers can be re-granted access. | Revisions, idempotency, current HR state, replay tests. |
+| Measuring only policy deployment success. | Effective drift goes undetected. | Measure verified decisions at PEP/target. |
+| Shadow policy looks right so closing VERIFIED. | Production does not enforce new decision yet. | Verify readback and live PEP probes. |
 
-## 27. Checklist hoàn tất đợt rà soát ABAC
+## 27. Checklist to Close an ABAC Review Cycle
 
-Trước khi đóng review, người phụ trách kiểm các điều kiện sau:
+Before closing a review, leads verify:
 
-1. **Scope rõ ràng:** tài nguyên, actions, tenants, applications, PEP, user/workload groups và thời gian review đã định nghĩa.
-2. **Policy baseline đúng:** policy ID, version, owner, approval, combining rule và default behavior đã xác minh.
-3. **Attribute inventory:** mỗi thuộc tính bắt buộc có nguồn có thẩm quyền, steward, mapping, validity và SLA.
-4. **JML current state:** HRIS/IGA hiện hành đã được dùng, không chỉ bản sao từ token/session cũ.
-5. **Resource quality:** tenant, classification, owner và workflow status không bị client tự khai/override.
-6. **Tính hiệu lực quyền:** RBAC groups, direct ACL, ReBAC, delegation, grants và local SaaS permissions trong scope đã được đối soát.
-7. **Positive controls:** các tác vụ hợp lệ không bị false deny ngoài chính sách.
-8. **Negative tests:** cross-tenant, cross-owner, thiếu role, sai classification, SoD, stale attributes và Leaver đều bị chặn.
-9. **PEP coverage:** API chính, admin endpoints, export/bulk/async workers và routes khác cần thiết đều thực thi rule.
-10. **Fault semantics:** PIP/PDP timeout, data thiếu, cache stale hoặc policy conflict có hành vi fail-safe.
-11. **Token/session:** quyền cũ qua SSO session, refresh/access token hoặc local token đã được xử lý theo SLA.
-12. **SCIM/reconciliation:** account, group/role được đọc lại, không chỉ dựa vào response success.
-13. **Service identities:** principal, owner, workload scope, credential và quyền gián tiếp đã được rà soát.
-14. **Exceptions:** có scope, approval, expiry, kiểm soát bù trừ và trạng thái riêng.
-15. **Remediation:** sai lệch đã sửa, có probe xác nhận; còn gap có owner, deadline, risk.
-16. **Audit:** evidence đầy đủ, policy/source revision, timestamp/correlation, không lộ secret.
-17. **Đóng hồ sơ:** chỉ chốt VERIFIED khi **toàn bộ target bắt buộc** có bằng chứng; chưa rõ phải báo UNVERIFIED/BLOCKED.
+1. **Clear scope:** resources, actions, tenants, applications, PEPs, user/workload groups, and review period defined.
+2. **Valid policy baseline:** policy IDs, versions, owners, approvals, combining rules, and default behaviors verified.
+3. **Attribute inventory:** every mandatory attribute has an authoritative source, steward, mapping, validity, and SLA.
+4. **Current JML state:** live HRIS/IGA used, not merely copies from stale tokens/sessions.
+5. **Resource quality:** tenant, classification, owner, and workflow state protected from client declaration/override.
+6. **Effective permissions:** RBAC groups, direct ACLs, ReBAC, delegations, grants, and local SaaS rights in scope reconciled.
+7. **Positive controls:** legitimate operations do not suffer unintended false denies.
+8. **Negative tests:** cross-tenant, cross-owner, missing role, wrong classification, SoD, stale attributes, and Leavers all blocked.
+9. **PEP coverage:** main APIs, admin endpoints, export/bulk/async workers, and other needed routes all enforce rules.
+10. **Fault semantics:** PIP/PDP timeouts, missing data, stale caches, or policy conflicts behave fail-safely.
+11. **Tokens/sessions:** stale rights via SSO sessions, refresh/access tokens, or local tokens handled per SLA.
+12. **SCIM/reconciliation:** accounts, groups/roles read back rather than relying solely on success responses.
+13. **Service identities:** principals, owners, workload scopes, credentials, and indirect rights reviewed.
+14. **Exceptions:** have scopes, approvals, expiries, compensating controls, and separate tracking states.
+15. **Remediation:** drifts fixed with confirming probes; remaining gaps carry owners, deadlines, and risk levels.
+16. **Audit:** complete evidence, policy/source revisions, timestamps/correlations, zero secrets leaked.
+17. **Closing record:** mark VERIFIED only when **all mandatory targets** have evidence; report unclear ones as UNVERIFIED/BLOCKED.
 
-Khi có rủi ro đang hoạt động, **đừng đợi đủ chữ ký review định kỳ mới chặn quyền trái phép**. Áp biện pháp bảo vệ được phê duyệt và tiếp tục điều tra, rồi chứng nhận sau khi có bằng chứng kỹ thuật.
+When an active risk exists, **do not wait for periodic review sign-offs before blocking unauthorized access**. Apply approved protections, continue investigating, and certify once technical evidence exists.
 
-## 28. Câu hỏi tự kiểm tra
+## 28. Self-Check Questions
 
-**Câu 1.** Vì sao review ABAC không thể chỉ đọc nội dung rule và kiểm syntax?
+**Question 1.** Why cannot an ABAC review simply read rule text and check syntax?
 
-**Trả lời:** Vì rule có thể đúng nhưng PIP cung cấp thuộc tính sai/cũ, PEP không thực thi, cache còn ALLOW hoặc direct ACL cấp quyền độc lập. Phải kiểm cả dữ liệu, triển khai và effective access.
+**Answer:** Because rules may look fine while the PIP provides wrong/stale attributes, the PEP fails to enforce, caches keep stale ALLOWs, or direct ACLs grant independent access. Reviews must verify data, deployment, and effective access.
 
-**Câu 2.** Tại sao department=Finance trong một request body không đủ để áp policy Finance?
+**Question 2.** Why is `department=Finance` inside a request body insufficient to apply Finance policies?
 
-**Trả lời:** Client có thể tự khai hoặc sửa giá trị. Thuộc tính có ảnh hưởng quyền phải đến từ nguồn tin cậy như HRIS/IGA/IdP/PIP và được liên kết với subject đã xác minh.
+**Answer:** Clients can spoof or alter that value. Attributes impacting authorization must come from trusted sources like HRIS/IGA/IdP/PIP and bind to a verified subject.
 
-**Câu 3.** Một người đã rời công ty nhưng có JWT access token còn hạn. Chính sách ABAC employmentStatus=ACTIVE có tự chặn ngay không?
+**Question 3.** Someone left the company yet holds an unexpired JWT access token. Does an ABAC policy `employmentStatus=ACTIVE` automatically block them immediately?
 
-**Trả lời:** Không mặc định nếu API chỉ dùng claim ACTIVE cũ trong token. Cần cơ chế cập nhật trạng thái, kiểm quyền hiện hành, token revocation/TTL hoặc giải pháp tương ứng theo SLA.
+**Answer:** Not by default if the API trusts only the stale ACTIVE claim inside the token. Status updates, current permission checks, token revocation/TTLs, or equivalent SLA-aligned controls are required.
 
-**Câu 4.** Vì sao business owner đã nhấn REVOKE không đủ để đóng review?
+**Question 4.** Why is a business owner clicking REVOKE insufficient to close the review?
 
-**Trả lời:** REVOKE là quyết định quản trị. Cần thực thi ở IdP/IGA/SCIM/ứng dụng và readback hoặc kiểm quyền thực tế để xác nhận trạng thái VERIFIED.
+**Answer:** REVOKE is a governance decision. It must be enforced across IdP/IGA/SCIM/apps and verified via readback or live permission tests before reaching VERIFIED.
 
-**Câu 5.** Nếu thiếu classification của resource, có thể coi là PUBLIC để tránh làm gián đoạn không?
+**Question 5.** If a resource lacks classification, can it be treated as PUBLIC to avoid disruption?
 
-**Trả lời:** Không nên mặc định cho phép. Phải áp hành vi fail-safe theo policy và xử lý dữ liệu thiếu; nếu phân loại không đáng tin thì không có cơ sở an toàn để mở dữ liệu nhạy cảm.
+**Answer:** Never allow by default. Apply fail-safe policy behavior and fix missing data; without trustworthy classification, there is no safe basis to open potentially sensitive data.
 
-**Câu 6.** ABAC có thay thế hoàn toàn RBAC và ACL không?
+**Question 6.** Does ABAC completely replace RBAC and ACLs?
 
-**Trả lời:** Không nhất thiết. Nhiều hệ thống kết hợp role, thuộc tính và ACL/quan hệ. Review cần đánh giá quyết định cuối cùng từ các nguồn cấp/deny có thể ảnh hưởng quyền.
+**Answer:** Not necessarily. Many systems combine roles, attributes, and ACLs/relationships. Reviews must evaluate final decisions across all grant/deny paths affecting access.
 
-**Câu 7.** Khi Mover sang vai trò mới, vì sao phải kiểm cả ALLOW và DENY?
+**Question 7.** On Mover to a new role, why test both ALLOW and DENY?
 
-**Trả lời:** Cần chắc chắn quyền mới hợp lệ vẫn hoạt động, đồng thời quyền cũ không còn. Chỉ DENY mọi request có thể là lỗi vận hành, còn chỉ ALLOW quyền mới có thể che giấu quyền tồn dư.
+**Answer:** Ensure valid new permissions work while old permissions are gone. Denying everything may indicate an operational breakage, whereas allowing only the new role can mask residual access.
 
-**Câu 8.** Service account không có department như nhân viên. Làm sao review?
+**Question 8.** Service accounts lack human departments. How should they be reviewed?
 
-**Trả lời:** Dùng policy workload với các thuộc tính đáng tin như workload identity, issuer, environment, owner, tenant, audience và scope. Không tự giả lập service thành nhân viên hay cho qua kiểm quyền.
+**Answer:** Use workload policies built on trusted attributes like workload identity, issuer, environment, owner, tenant, audience, and scope. Never fake service accounts as employees or skip authorization checks.
 
-**Câu 9.** Vì sao PEP trả HTTP 503 không thể tính như negative test PASS?
+**Question 9.** Why cannot a PEP returning HTTP 503 count as a passing negative test?
 
-**Trả lời:** HTTP 503 thể hiện vấn đề khả dụng, không chứng minh rule authorization đã được áp. Cần positive control và bằng chứng policy decision/no-side-effects.
+**Answer:** HTTP 503 indicates an availability failure, not that authorization rules were enforced. Positive controls and policy-decision/no-side-effects evidence are required.
 
-**Câu 10.** Ngoại lệ được phê duyệt có nghĩa toàn bộ quyền cũ đã thu hồi chưa?
+**Question 10.** Does an approved exception mean all old permissions were revoked?
 
-**Trả lời:** Không. Ngoại lệ cho phép một phạm vi tạm có thời hạn. Cần ghi riêng quyền còn hiệu lực, owner, expiry và xác minh tự thu hồi sau khi hết hạn.
+**Answer:** No. Exceptions allow a temporary, time-bounded scope. Record remaining active rights, owner, expiry, and verify automatic revocation post-expiry.
 
-**Câu 11.** Khi policy mới chạy ở shadow mode và trả DENY đúng, có thể báo production đã an toàn chưa?
+**Question 11.** When a new policy runs in shadow mode and produces accurate DENYs, can production be declared secure?
 
-**Trả lời:** Chưa. Shadow chỉ mô phỏng quyết định. Cần triển khai, đọc lại version và kiểm quyền tại PEP thực đang phục vụ request.
+**Answer:** Not yet. Shadow mode only simulates decisions. Deploy, read back versions, and test permissions at live PEPs serving real traffic.
 
-**Câu 12.** Một đợt rà soát ABAC hoàn tất cần có những loại bằng chứng nào?
+**Question 12.** What types of evidence does a completed ABAC review require?
 
-**Trả lời:** Baseline policy đã duyệt, attribute provenance/freshness, desired access từ nguồn JML, decision matrix, effective-access readback/probes, reviewer decisions, remediation/exception, timestamp và audit an toàn không lộ credential.
+**Answer:** Approved policy baseline, attribute provenance/freshness, desired access from JML sources, decision matrix, effective-access readbacks/probes, reviewer decisions, remediations/exceptions, timestamps, and credential-free safe audits.
 
 ---
 
-**Ghi nhớ:** **Rà soát ABAC là kiểm chứng rằng chính sách dựa trên thuộc tính vẫn đúng và đang thực sự bảo vệ tài nguyên**, không chỉ kiểm tra file rule hoặc danh sách nhóm. Phải xem **nguồn và độ mới thuộc tính, PDP/PEP, cách kết hợp RBAC/ABAC/ACL, session/token, service account, ngoại lệ và quyền thực tế sau Joiner–Mover–Leaver**. Rà soát chỉ đáng tin khi có cả **quyết định nghiệp vụ của người có thẩm quyền** lẫn **bằng chứng kỹ thuật tại điểm thực thi**, giúp phát hiện và loại bỏ **quyền truy cập tồn dư** theo SLA.
+**Key Takeaways:** **ABAC review verifies that attribute-based policies remain accurate and are actually protecting resources**, not merely inspecting rule files or group lists. Reviews must cover **attribute provenance and freshness, PDP/PEP, RBAC/ABAC/ACL interactions, sessions/tokens, service accounts, exceptions, and effective access after Joiner–Mover–Leaver**. A review is trustworthy only when combining **authoritative business decisions** with **technical evidence at enforcement points**, uncovering and eliminating **residual access** within SLAs.

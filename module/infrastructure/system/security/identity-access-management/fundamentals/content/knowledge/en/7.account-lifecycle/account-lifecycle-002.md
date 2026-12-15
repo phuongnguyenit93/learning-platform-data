@@ -1,86 +1,86 @@
-# Account activation — Kích hoạt tài khoản
+# Account activation
 
-## 1. Kích hoạt tài khoản trong vòng đời IAM
+## 1. Account activation in the IAM lifecycle
 
-Một bản ghi tài khoản đã được tạo chưa có nghĩa chủ tài khoản được phép sử dụng hệ thống. **Kích hoạt tài khoản** là quá trình chuyển tài khoản từ trạng thái chưa sẵn sàng sang trạng thái đủ điều kiện tham gia các luồng đăng nhập và truy cập đã được chính sách cho phép.
+A created account record does not mean the account holder is permitted to use the system. **Account activation** is the process of transitioning an account from an unready state to a state eligible to participate in policy-authorized sign-in and access flows.
 
-Trong quản lý danh tính và quyền truy cập (IAM), bước này nối quá trình cấp phát tài khoản với việc sử dụng tài khoản thực tế. Nó tạo ra một điểm kiểm soát: trước khi chấp nhận tài khoản hoạt động, hệ thống phải có đủ bằng chứng và phê duyệt phù hợp với loại danh tính, tài nguyên và mức rủi ro.
+In identity and access management (IAM), this step bridges account provisioning and actual account usage. It creates a control checkpoint: before accepting an active account, the system must have sufficient evidence and approvals appropriate to the identity type, resources, and risk level.
 
-Ví dụ, công ty tạo tài khoản cho nhân viên sẽ bắt đầu làm việc vào thứ Hai. Bản ghi đã tồn tại từ thứ Sáu để chuẩn bị, nhưng tài khoản chỉ được chuyển sang hoạt động khi hồ sơ nhân sự hợp lệ, ngày bắt đầu đã đến và các điều kiện bảo mật bắt buộc đã hoàn tất. Tương tự, một người tự đăng ký dịch vụ có thể cần xác minh email trước khi sử dụng một số chức năng.
+For example, a company creates an account for an employee starting on Monday. The record exists since Friday for preparation, but the account is only transitioned to active when the HR record is valid, the start date has arrived, and mandatory security conditions are complete. Similarly, a self-registering user may need to verify their email before using certain features.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt tạo tài khoản, xác minh, kích hoạt, đăng nhập và cấp quyền.
-- Thiết kế trạng thái và điều kiện kích hoạt cho các loại tài khoản khác nhau.
-- Giải thích vòng đời token kích hoạt và các kiểm soát chống chiếm đoạt tài khoản.
-- Xử lý việc kích hoạt đồng thời, gửi lại lời mời và đồng bộ nhiều hệ thống.
-- Xác định dữ liệu cần kiểm toán và các tình huống cần kiểm thử.
+- Distinguish account creation, verification, activation, authentication, and authorization.
+- Design activation states and conditions for different account types.
+- Explain the activation token lifecycle and controls against account takeover.
+- Handle concurrent activations, invitation resends, and multi-system synchronization.
+- Identify audit data requirements and test scenarios.
 
-## 2. Phân biệt các thao tác thường bị gộp chung
+## 2. Distinguishing operations often conflated
 
-| Thao tác | Câu hỏi được giải quyết | Ví dụ |
+| Operation | Question addressed | Example |
 |---|---|---|
-| Tạo hoặc cấp phát tài khoản | Hệ thống đã có đối tượng tài khoản chưa? | Tạo bản ghi người dùng từ sự kiện nhân sự hoặc biểu mẫu đăng ký. |
-| Xác minh kênh liên hệ | Người thực hiện có kiểm soát kênh đã khai báo không? | Người dùng chứng minh quyền kiểm soát hộp thư bằng một token. |
-| Xác minh danh tính | Có đủ bằng chứng gắn người yêu cầu với danh tính cần quản lý không? | Đối chiếu hồ sơ nhân sự theo quy trình của tổ chức. |
-| Phê duyệt | Có chủ thể được ủy quyền đồng ý cho tài khoản tham gia không? | Chủ sở hữu workspace chấp nhận lời mời cho một cộng tác viên. |
-| Kích hoạt | Tài khoản đã đáp ứng điều kiện để hoạt động chưa? | Chuyển từ `PENDING_ACTIVATION` sang `ACTIVE`. |
-| Xác thực | Yêu cầu hiện tại đã chứng minh quyền sử dụng một danh tính chưa? | Đăng nhập bằng passkey hoặc qua nhà cung cấp danh tính. |
-| Cấp quyền | Danh tính được thực hiện hành động nào trên tài nguyên nào? | Cho phép xem một dự án bằng vai trò đã được duyệt. |
+| Account creation or provisioning | Does an account object exist in the system yet? | Creating a user record from an HR event or registration form. |
+| Contact channel verification | Does the actor control the declared channel? | User proving control of a mailbox using a token. |
+| Identity verification | Is there sufficient evidence tying the requester to the managed identity? | Cross-checking HR records per organizational process. |
+| Approval | Has an authorized principal agreed to let the account join? | A workspace owner accepting an invitation for a collaborator. |
+| Activation | Has the account met conditions to operate? | Transitioning from `PENDING_ACTIVATION` to `ACTIVE`. |
+| Authentication | Has the current request proved the right to use an identity? | Signing in with a passkey or via an identity provider. |
+| Authorization | Which actions may the identity perform on which resources? | Allowing view access to a project via an approved role. |
 
-Xác minh email chỉ chứng minh một mức độ kiểm soát hộp thư tại thời điểm kiểm tra. Nó không tự chứng minh tên pháp lý, quan hệ lao động, quyền đại diện doanh nghiệp hoặc quyền quản trị hệ thống.
+Email verification only proves a degree of mailbox control at the time of verification. It does not by itself prove legal name, employment relationship, corporate representation authority, or system administration privileges.
 
-Kích hoạt cũng không tự cấp mọi quyền. Một tài khoản hoạt động có thể chưa có quyền vào bất kỳ dự án nào. Khi truy cập một tài nguyên, hệ thống vẫn phải kiểm tra phiên xác thực, trạng thái tài khoản, tư cách thành viên và quyền theo RBAC hoặc ABAC.
+Activation also does not automatically grant all permissions. An active account might not yet have access to any project. When accessing a resource, the system must still check the authenticated session, account state, membership, and permissions under RBAC or ABAC.
 
-Một số sản phẩm gộp xác minh email và kích hoạt thành một giao dịch. Cách này phù hợp khi chính sách chỉ yêu cầu bằng chứng kiểm soát email. Khi có thêm điều kiện như phê duyệt của quản lý hoặc ngày bắt đầu làm việc, xác minh email thành công mới hoàn thành một phần điều kiện kích hoạt.
+Some products combine email verification and activation into a single transaction. This fits when policy only requires proof of email control. When additional conditions exist, such as manager approval or an employment start date, successful email verification only fulfills part of the activation requirements.
 
-## 3. Xác định đúng đối tượng được kích hoạt
+## 3. Identifying the right object being activated
 
-Từ “tài khoản” có thể chỉ nhiều đối tượng. Thiết kế cần làm rõ đối tượng nào đang được bật hoạt động.
+The term "account" can refer to multiple objects. The design must clarify which object is being enabled.
 
-| Đối tượng | Ý nghĩa của kích hoạt | Điều kiện ví dụ |
+| Object | Meaning of activation | Example conditions |
 |---|---|---|
-| Tài khoản khách hàng tự đăng ký | Cho phép sử dụng những chức năng đã định trong dịch vụ. | Kênh liên hệ được xác minh; kiểm tra chống lạm dụng đạt yêu cầu. |
-| Tài khoản nhân viên | Cho phép danh tính tổ chức tham gia môi trường làm việc. | Hồ sơ nhân sự hợp lệ; đến ngày bắt đầu; cấu hình đăng nhập sẵn sàng. |
-| Thành viên trong tenant hoặc workspace | Cho phép một danh tính đã tồn tại gia nhập phạm vi cụ thể. | Lời mời còn hiệu lực; đúng tenant; người có thẩm quyền đã phê duyệt. |
-| Tài khoản đặc quyền | Cho phép sử dụng danh tính có khả năng tác động lớn. | Phê duyệt bổ sung; đăng ký phương thức xác thực phù hợp; áp dụng chính sách PAM. |
-| Danh tính workload hoặc tài khoản dịch vụ | Cho phép một ứng dụng hoặc tiến trình xác thực và nhận quyền. | Chủ sở hữu rõ ràng; workload được xác thực; cơ chế cấp thông tin xác thực đã sẵn sàng. |
+| Self-registered customer account | Allows using defined features in the service. | Contact channel verified; anti-abuse checks passed. |
+| Employee account | Allows the organizational identity to enter the work environment. | Valid HR record; start date arrived; login setup ready. |
+| Member in a tenant or workspace | Allows an existing identity to join a specific scope. | Invitation still valid; right tenant; authorized approver approved. |
+| Privileged account | Allows using a high-impact identity. | Additional approval; appropriate authentication method enrolled; PAM policy applied. |
+| Workload identity or service account | Allows an application or process to authenticate and receive permissions. | Clear owner; workload verified; credential issuance mechanism ready. |
 
-Với ứng dụng nhiều tenant, cần tách **trạng thái danh tính toàn cục** khỏi **trạng thái thành viên của từng tenant**. Một người có thể đã hoạt động ở tenant A nhưng vẫn chờ phê duyệt ở tenant B. Chấp nhận lời mời của B không được tự thay đổi trạng thái hay quyền của họ ở A.
+For multi-tenant applications, separate **global identity status** from **per-tenant membership status**. A person may be active in tenant A while still pending approval in tenant B. Accepting B's invitation must not automatically alter their status or permissions in A.
 
-Không áp dụng máy móc quy trình bấm liên kết email cho workload. Danh tính workload thường được kích hoạt qua quy trình triển khai có kiểm soát, danh tính nền tảng, liên kết danh tính hoặc phê duyệt cấp quyền. Mục tiêu chung vẫn là chỉ cho danh tính hoạt động khi nguồn gốc và phạm vi sử dụng đã được xác định.
+Do not mechanically apply email link-clicking flows to workloads. Workload identities are typically activated through controlled deployment pipelines, platform identities, identity federation, or permission approvals. The common goal remains enabling the identity only when its origin and usage scope are established.
 
-## 4. Mô hình trạng thái và điều kiện chuyển trạng thái
+## 4. State model and transition conditions
 
-Một mô hình đơn giản có thể sử dụng các trạng thái sau:
+A simple model may use the following states:
 
-| Trạng thái | Ý nghĩa | Hành vi thông thường |
+| State | Meaning | Typical behavior |
 |---|---|---|
-| `PROVISIONED` | Tài khoản đã được tạo nhưng chưa bắt đầu đầy đủ quy trình kích hoạt. | Không được truy cập tài nguyên nghiệp vụ. |
-| `PENDING_ACTIVATION` | Đang chờ một hoặc nhiều điều kiện kích hoạt. | Có thể thực hiện các thao tác onboarding được giới hạn. |
-| `ACTIVE` | Đã đáp ứng chính sách kích hoạt. | Được tham gia đăng nhập và kiểm tra quyền thông thường. |
-| `SUSPENDED` | Tài khoản bị tạm dừng vì lý do vận hành hoặc bảo mật. | Từ chối truy cập theo chính sách đình chỉ. |
-| `DISABLED` | Tài khoản đã bị vô hiệu hóa. | Không được sử dụng lời mời cũ để tự bật lại. |
-| `CLOSED` | Vòng đời tài khoản đã kết thúc theo chính sách lưu trữ. | Không cho phép quay lại bằng quy trình kích hoạt ban đầu. |
+| `PROVISIONED` | Account has been created but has not started the full activation process. | Must not access business resources. |
+| `PENDING_ACTIVATION` | Waiting for one or more activation conditions. | May perform limited onboarding actions. |
+| `ACTIVE` | Activation policy satisfied. | Allowed to participate in normal sign-in and permission checks. |
+| `SUSPENDED` | Account paused for operational or security reasons. | Deny access per suspension policy. |
+| `DISABLED` | Account has been disabled. | Old invitations must not re-enable it. |
+| `CLOSED` | Account lifecycle has ended per retention policy. | Cannot return via the initial activation flow. |
 
-Đây là mô hình minh họa. Hệ thống có thể dùng tên hoặc cấu trúc khác, nhưng phải xác định rõ các chuyển trạng thái hợp lệ và chủ thể nào được thực hiện chúng.
+This is an illustrative model. Systems may use different names or structures, but must clearly define valid transitions and which principals may execute them.
 
 ```mermaid
 stateDiagram-v2
-    [*] --> PROVISIONED: Tạo bản ghi
-    PROVISIONED --> PENDING_ACTIVATION: Khởi tạo onboarding
-    PENDING_ACTIVATION --> ACTIVE: Đủ mọi điều kiện hiện hành
-    PENDING_ACTIVATION --> DISABLED: Hủy yêu cầu hoặc hết thời hạn onboarding
-    ACTIVE --> SUSPENDED: Tạm đình chỉ
-    SUSPENDED --> ACTIVE: Quy trình khôi phục được phê duyệt
-    ACTIVE --> DISABLED: Vô hiệu hóa
-    SUSPENDED --> DISABLED: Vô hiệu hóa
-    DISABLED --> CLOSED: Kết thúc vòng đời
+    [*] --> PROVISIONED: Create record
+    PROVISIONED --> PENDING_ACTIVATION: Initiate onboarding
+    PENDING_ACTIVATION --> ACTIVE: All current conditions met
+    PENDING_ACTIVATION --> DISABLED: Request canceled or onboarding expired
+    ACTIVE --> SUSPENDED: Temporary suspension
+    SUSPENDED --> ACTIVE: Recovery flow approved
+    ACTIVE --> DISABLED: Disable
+    SUSPENDED --> DISABLED: Disable
+    DISABLED --> CLOSED: End lifecycle
 ```
 
-Liên kết kích hoạt hết hạn không nhất thiết làm tài khoản hết hạn. Có thể giữ tài khoản ở `PENDING_ACTIVATION` và cho phép yêu cầu token mới. Ngược lại, nếu chính lời mời hoặc thời hạn onboarding đã kết thúc thì việc phát token mới không được tự kéo dài quyền gia nhập.
+An expired activation link does not necessarily expire the account. The account can remain in `PENDING_ACTIVATION` and allow requesting a new token. Conversely, if the invitation itself or the onboarding deadline has ended, issuing a new token must not automatically extend eligibility to join.
 
-Không nên dùng một chuỗi trạng thái quá dài để biểu diễn mọi tổ hợp điều kiện. Có thể lưu trạng thái tổng quát cùng các bằng chứng riêng:
+Do not use an overly long status string to represent every combination of conditions. General status can be stored alongside separate evidence fields:
 
 ```text
 account.status                 = PENDING_ACTIVATION
@@ -90,9 +90,9 @@ employment.start_at            = 2026-12-01T01:00:00Z
 required_authenticator.status  = ENROLLED
 ```
 
-Trong ví dụ này, hệ thống vẫn phải chờ đến thời điểm bắt đầu làm việc. Việc email đã được xác minh không đủ để chuyển sang `ACTIVE`.
+In this example, the system must still wait until the employment start time. Email verification alone is insufficient to transition to `ACTIVE`.
 
-Có thể mô tả chính sách kích hoạt bằng một biểu thức khái niệm:
+Activation policy can be expressed as a conceptual expression:
 
 ```text
 can_activate =
@@ -105,58 +105,58 @@ can_activate =
     AND no_blocking_security_condition
 ```
 
-Chỉ yêu cầu những điều kiện thực sự thuộc chính sách của loại tài khoản đó. Nếu MFA chỉ bắt buộc trước khi truy cập tài nguyên nhạy cảm, có thể cho tài khoản hoạt động nhưng giới hạn truy cập cho tới khi đăng ký MFA. Nếu MFA là điều kiện kích hoạt, trạng thái phải tiếp tục chờ cho tới khi điều kiện này hoàn tất. Cần mô tả rõ lựa chọn để tránh một tài khoản được coi là hoàn tất trong khi vẫn thiếu bảo vệ bắt buộc.
+Only require conditions that truly belong to that account type's policy. If MFA is only mandatory before accessing sensitive resources, the account may be allowed to activate while restricting access until MFA is enrolled. If MFA is an activation condition, status must remain pending until this condition completes. Clearly document the choice to avoid treating an account as complete while mandatory protections are missing.
 
-## 5. Thiết kế luồng kích hoạt qua email hoặc lời mời
+## 5. Designing email or invitation activation flows
 
-Một luồng tham khảo cho người dùng được mời gồm các bước sau:
+A reference flow for invited users includes these steps:
 
-1. **Nhận yêu cầu hợp lệ.** Hệ thống kiểm tra người mời có quyền mời vào đúng tenant và chọn đúng vai trò được phép cấp hay không.
-2. **Tạo tài khoản hoặc membership ở trạng thái chờ.** Ghi nhận nguồn yêu cầu, người mời, phạm vi, thời hạn lời mời và chính sách áp dụng.
-3. **Phát hành token kích hoạt.** Token gắn với một mục đích cụ thể, một tài khoản hoặc lời mời, kênh liên hệ cần xác minh và thời hạn.
-4. **Gửi thông báo.** Thông báo giải thích người dùng đang kích hoạt điều gì, lời mời từ đâu và cách xử lý khi không nhận ra yêu cầu.
-5. **Mở trang xác nhận.** Trang hiển thị ngữ cảnh cần thiết và cho người dùng chủ động tiếp tục. Chỉ mở liên kết chưa được làm tài khoản hoạt động.
-6. **Kiểm tra token và điều kiện hiện tại ở máy chủ.** Xác minh hạn dùng, trạng thái sử dụng, việc thu hồi, đúng tenant, đúng đối tượng và các điều kiện kích hoạt khác.
-7. **Hoàn tất các điều kiện còn thiếu.** Có thể cần đăng nhập vào danh tính đã tồn tại, thiết lập phương thức xác thực hoặc chờ phê duyệt.
-8. **Thực hiện chuyển trạng thái hợp lệ.** Tiêu thụ bằng chứng dùng một lần và cập nhật trạng thái bằng thao tác có tính nguyên tử phù hợp.
-9. **Ghi kiểm toán và thông báo kết quả.** Phát sự kiện cho các hệ thống liên quan, đồng thời chỉ cấp quyền khởi đầu đã được phê duyệt.
+1. **Receive a valid request.** The system checks whether the inviter has permission to invite into the right tenant and select authorized roles.
+2. **Create a pending account or membership.** Record the request source, inviter, scope, invitation expiration, and applicable policy.
+3. **Issue an activation token.** Bind the token to a specific purpose, account or invitation, contact channel to verify, and expiration.
+4. **Send notification.** Explain what the user is activating, where the invitation came from, and how to handle unrecognized requests.
+5. **Open confirmation page.** Display necessary context and let the user actively proceed. Simply opening the link must not activate the account.
+6. **Verify token and current conditions on the server.** Check expiration, usage state, revocation, right tenant, right target, and other activation conditions.
+7. **Complete remaining conditions.** This may require signing in to an existing identity, setting up an authentication method, or waiting for approval.
+8. **Execute valid state transition.** Consume the one-time evidence and update state using an appropriate atomic operation.
+9. **Record audit and notify outcome.** Emit events for dependent systems while granting only approved initial permissions.
 
-Nếu token chỉ xác minh email nhưng tài khoản còn chờ phê duyệt, hệ thống nên ghi nhận `contact_verified_at`, tiêu thụ token và giữ tài khoản ở trạng thái chờ. Khi phê duyệt tới sau, hệ thống đánh giá lại các điều kiện đã lưu. Người dùng không cần giữ token đã dùng để hoàn thành bước sau.
+If a token only verifies email while the account awaits approval, the system should record `contact_verified_at`, consume the token, and keep the account pending. When approval arrives later, the system re-evaluates stored conditions. The user does not need to keep the consumed token to finish the later step.
 
-### Tránh kích hoạt chỉ bằng việc tải một URL
+### Avoid activating solely by loading a URL
 
-Công cụ quét email, hệ thống kiểm tra liên kết và chức năng xem trước có thể tự truy cập đường dẫn trước người nhận. Nếu một yêu cầu `GET` tự kích hoạt tài khoản hoặc tiêu thụ token, người dùng có thể gặp tình trạng liên kết đã dùng dù họ chưa thực hiện thao tác.
+Email scanners, link checkers, and preview features can automatically fetch URLs before the recipient does. If a `GET` request activates the account or consumes the token, users may encounter an already-used link even though they never acted.
 
-Một cách thiết kế là để `GET` mở trang giải thích, sau đó dùng thao tác xác nhận chủ động gửi `POST` để tiếp tục. Yêu cầu thay đổi trạng thái cần kiểm soát CSRF phù hợp với mô hình cookie và phiên của ứng dụng. Không dùng JavaScript tự động gửi xác nhận ngay khi trang vừa tải.
+One design pattern is for `GET` to open an explanation page, then require an active confirmation sending a `POST` to proceed. State-changing requests need CSRF controls appropriate to the application's cookie and session model. Do not use JavaScript to auto-submit confirmation as soon as the page loads.
 
-Trang xác nhận cũng phải hạn chế để token bị lộ qua mã phân tích, tài nguyên bên thứ ba, log URL hoặc referrer. Có thể đổi token trong URL lấy một ngữ cảnh onboarding ngắn hạn rồi chuyển hướng sang URL sạch; thao tác trao đổi này chưa làm tài khoản hoạt động hoặc tiêu thụ bằng chứng kích hoạt cuối cùng. Nếu nhiều ngữ cảnh onboarding được tạo từ cùng một token, giao dịch cuối vẫn chỉ được chấp nhận một lần.
+The confirmation page must also prevent token leakage via analytics scripts, third-party resources, URL logs, or referrers. The URL token can be exchanged for a short-lived onboarding context followed by a redirect to a clean URL; this exchange does not yet activate the account or consume the final activation evidence. If multiple onboarding contexts are created from the same token, the final transaction must still succeed only once.
 
-## 6. Token kích hoạt: bằng chứng ngắn hạn, đúng mục đích
+## 6. Activation tokens: short-lived, purpose-bound proof
 
-Một token kích hoạt là thông tin nhạy cảm: trong nhiều luồng, ai giữ token đều có thể thực hiện bước mà token đại diện. Độ an toàn của quy trình phụ thuộc cả cách tạo, lưu, truyền, kiểm tra và thu hồi token.
+An activation token is sensitive data: in many flows, whoever holds the token can perform the step it represents. Process security depends on token generation, storage, transmission, validation, and revocation.
 
-### 6.1. Đặc điểm cần có
+### 6.1. Required characteristics
 
-| Thuộc tính | Cách áp dụng |
+| Property | How to apply |
 |---|---|
-| Khó đoán | Sinh bằng bộ sinh số ngẫu nhiên mật mã; không dùng ID tăng dần, email hay timestamp làm bí mật. |
-| Đủ entropy | Với token ngẫu nhiên dài, có thể chọn 32 byte ngẫu nhiên làm giá trị khởi đầu cho thiết kế rồi mã hóa URL-safe. |
-| Đúng mục đích | Token kích hoạt không được dùng thay token đặt lại mật khẩu hoặc mã mời quản trị. |
-| Đúng đối tượng | Gắn với ID tài khoản hoặc lời mời và tenant cụ thể; không dựa vào email truyền lại từ phía trình duyệt. |
-| Có hạn dùng | Kiểm tra thời điểm hết hạn phía máy chủ, dựa trên thời gian nhất quán. |
-| Dùng một lần | Ghi nhận đã tiêu thụ bằng cập nhật nguyên tử để ngăn phát lại. |
-| Có thể thu hồi | Hủy khi lời mời bị rút, email mục tiêu đổi, tài khoản bị vô hiệu hóa hoặc phát hiện sự cố. |
-| Không lộ qua vận hành | Không ghi token thô vào log, sự kiện phân tích hoặc công cụ hỗ trợ khách hàng. |
+| Unpredictable | Generate with a cryptographic random number generator; do not use sequential IDs, emails, or timestamps as secrets. |
+| Sufficient entropy | For long random tokens, 32 random bytes can be chosen as a design starting point and encoded URL-safe. |
+| Purpose-bound | Activation tokens must not be usable as password reset tokens or admin invite codes. |
+| Target-bound | Bind to a specific account or invitation ID and tenant; do not rely on an email passed back by the browser. |
+| Time-limited | Check expiration server-side based on a consistent clock. |
+| Single-use | Mark consumed via an atomic update to prevent replay. |
+| Revocable | Cancel when an invitation is withdrawn, target email changes, account is disabled, or an incident is detected. |
+| No operational exposure | Do not write raw tokens to logs, analytics events, or customer support tools. |
 
-Ví dụ cấu trúc lưu trữ khái niệm:
+Example conceptual storage schema:
 
 ```text
 activation_challenge
   challenge_id
   account_id
-  membership_id          # Chỉ dùng nếu kích hoạt membership
+  membership_id          # Used only if activating a membership
   tenant_id
-  purpose                # Ví dụ: VERIFY_CONTACT hoặc ACCEPT_INVITATION
+  purpose                # E.g.: VERIFY_CONTACT or ACCEPT_INVITATION
   token_digest
   target_contact_version
   issued_at
@@ -166,45 +166,45 @@ activation_challenge
   policy_version
 ```
 
-Với token dài được sinh ngẫu nhiên bằng nguồn mật mã, có thể lưu giá trị băm để đối chiếu thay vì lưu token thô. Đây là trường hợp khác với mật khẩu do con người chọn: mật khẩu cần cơ chế băm mật khẩu có chi phí phù hợp để chống đoán ngoại tuyến. Không áp dụng lập luận về token ngẫu nhiên dài cho mã số ngắn.
+For long tokens randomly generated by a cryptographic source, a hash digest can be stored for comparison instead of storing the raw token. This differs from human-chosen passwords: passwords require a password-hashing mechanism with appropriate cost to resist offline guessing. Do not apply reasoning for long random tokens to short numeric codes.
 
-Nếu dùng mã ngắn để người dùng nhập tay, cần bổ sung giới hạn số lần thử, thời hạn phù hợp và cơ chế phát hành lại có kiểm soát. Mã ngắn có không gian đoán nhỏ hơn nhiều so với token ngẫu nhiên dài.
+If short codes are used for manual entry, add attempt rate limits, suitable expiration, and controlled re-issuance. Short codes have a much smaller guessing space than long random tokens.
 
-### 6.2. Hết hạn và gửi lại
+### 6.2. Expiration and resending
 
-Thời hạn token phụ thuộc mức rủi ro, độ trễ chuyển thông báo và trải nghiệm onboarding. Một con số như 30 phút chỉ có ý nghĩa khi được giải thích trong bối cảnh cụ thể; không có thời hạn chung phù hợp cho mọi hệ thống.
+Token lifetime depends on risk level, notification delivery latency, and onboarding experience. A figure like 30 minutes is only meaningful when justified in a specific context; there is no single universal lifetime for every system.
 
-Khi người dùng yêu cầu gửi lại, cần quyết định rõ:
+When a user requests a resend, clearly decide:
 
-- Có thu hồi các token cũ chưa dùng hay không. Chính sách chỉ cho token mới nhất còn hiệu lực thường dễ giải thích và giảm số bí mật đang tồn tại.
-- Bao lâu được gửi lại một lần và giới hạn theo tài khoản, địa chỉ nhận, nguồn yêu cầu hoặc tín hiệu rủi ro nào.
-- Khi nào tài khoản chờ hoặc chính lời mời hết hạn và phải xin phê duyệt mới.
-- Trường hợp email gửi thất bại sẽ được thử lại thế nào mà không làm trạng thái tài khoản thay đổi sai.
+- Whether to revoke previous unused tokens. A policy allowing only the latest token to remain valid is usually easier to reason about and reduces active secrets.
+- How often resends are permitted and which limits apply by account, recipient address, request source, or risk signals.
+- When the pending account or invitation itself expires and requires new approval.
+- How email delivery failures are retried without erroneously changing account state.
 
-Thay đổi email trong lúc chờ phải làm mất hiệu lực bằng chứng dành cho địa chỉ cũ. Việc ràng buộc token với phiên bản thông tin liên hệ giúp ngăn một token cũ xác minh nhầm địa chỉ mới.
+Changing an email while pending must invalidate evidence meant for the old address. Binding the token to a contact-information version prevents an old token from mistakenly verifying a new address.
 
-### 6.3. Token có chữ ký và token dạng opaque
+### 6.3. Signed tokens vs. opaque tokens
 
-Token dạng opaque là một giá trị ngẫu nhiên được tra cứu hoặc đối chiếu với trạng thái phía máy chủ. Token có chữ ký có thể mang các trường như chủ thể, đối tượng nhận và thời điểm hết hạn. Chữ ký giúp phát hiện sửa đổi nội dung; nó không tự bảo đảm dùng một lần, không tự thu hồi token và không tự mã hóa dữ liệu bên trong.
+An opaque token is a random value looked up or matched against server-side state. A signed token can carry fields such as subject, audience, and expiration time. A signature detects content tampering; it does not by itself guarantee single-use, revoke the token, or encrypt internal data.
 
-Nếu dùng token có chữ ký, vẫn cần cơ chế kiểm soát phát lại và thu hồi phù hợp. Mỗi lần xử lý phải đối chiếu trạng thái tài khoản hoặc lời mời hiện tại. Không được kích hoạt một tài khoản đã bị đình chỉ chỉ vì chữ ký token vẫn hợp lệ.
+If signed tokens are used, appropriate replay and revocation controls are still required. Each processing attempt must check current account or invitation state. Do not activate a suspended account simply because the token signature is still valid.
 
-## 7. Bảo đảm nhất quán khi nhiều yêu cầu xảy ra cùng lúc
+## 7. Ensuring consistency under concurrent requests
 
-Một thiết kế chỉ kiểm tra rồi cập nhật riêng rẽ có thể bị tranh chấp:
+A design that checks and updates separately can suffer race conditions:
 
 ```text
-Yêu cầu A đọc token: chưa dùng
-Yêu cầu B đọc token: chưa dùng
-Yêu cầu A kích hoạt và cấp quyền
-Yêu cầu B kích hoạt và cấp quyền lần nữa
+Request A reads token: unused
+Request B reads token: unused
+Request A activates and grants permissions
+Request B activates and grants permissions again
 ```
 
-Vấn đề không chỉ là trạng thái tài khoản cuối cùng. Hệ thống có thể tạo hai membership, gửi hai sự kiện hoặc chạy hai quy trình cấp đặc quyền.
+The issue is not limited to final account state. The system could create two memberships, emit two events, or trigger two privilege-granting workflows.
 
-### 7.1. Giao dịch trong một hệ thống
+### 7.1. Single-system transactions
 
-Mã giả dưới đây minh họa trường hợp bước xác nhận cuối cùng đã có đủ mọi điều kiện và trạng thái tài khoản, token cùng nằm trong một kho dữ liệu giao dịch:
+The pseudocode below illustrates the case where the final confirmation step already satisfies all conditions and account state and tokens reside in the same transactional data store:
 
 ```text
 confirmActivation(rawToken, requestContext):
@@ -233,166 +233,166 @@ confirmActivation(rawToken, requestContext):
     return activationCompleted
 ```
 
-Các câu lệnh `require` là kiểm tra phía máy chủ. Các hàm khóa và transaction chỉ là khái niệm; cách triển khai cụ thể phụ thuộc kho dữ liệu. Có thể dùng khóa hàng hoặc cập nhật có điều kiện kèm kiểm tra số bản ghi bị ảnh hưởng, miễn chỉ một yêu cầu giành được quyền chuyển trạng thái.
+The `require` statements are server-side checks. Locking functions and transactions are conceptual; concrete implementation depends on the data store. Row locks or conditional updates checking affected row counts can be used, provided only one request wins the transition.
 
-Một giao dịch kích hoạt đồng thời với yêu cầu vô hiệu hóa cũng phải được tuần tự hóa hoặc phát hiện xung đột. Nếu lệnh vô hiệu hóa đã có hiệu lực, kích hoạt phải thất bại. Nếu kích hoạt hoàn tất trước, lệnh vô hiệu hóa kế tiếp vẫn phải đưa tài khoản về trạng thái bị chặn. Không được để một bản ghi cũ ghi đè quyết định mới hơn.
+An activation transaction concurrent with a disable request must also be serialized or have conflicts detected. If the disable command has taken effect, activation must fail. If activation finishes first, the subsequent disable command must still move the account to the blocked state. An older record must never overwrite a newer decision.
 
-Với trường hợp xác minh email và phê duyệt là hai bước riêng, giao dịch xác minh chỉ tiêu thụ token và lưu bằng chứng đã xác minh. Sau đó, bộ đánh giá điều kiện mới quyết định có chuyển sang `ACTIVE` được hay chưa.
+Where email verification and approval are two separate steps, the verification transaction only consumes the token and stores verification proof. Afterward, the condition evaluator decides whether to transition to `ACTIVE`.
 
-### 7.2. Tính idempotent và trải nghiệm thử lại
+### 7.2. Idempotency and retry experience
 
-Idempotent nghĩa là lặp lại một yêu cầu hợp lệ không tạo thêm tác dụng phụ ngoài ý định ban đầu. Điều này không có nghĩa token đã tiêu thụ được phép sử dụng lại để thực hiện một thao tác mới.
+Idempotency means repeating a valid request causes no unintended side effects. This does not mean an already-consumed token is allowed to be reused to perform a new operation.
 
-Sau khi kích hoạt thành công, người dùng có thể bấm lại vì mạng bị ngắt trước khi hiển thị kết quả. Hệ thống cần tránh cấp quyền hoặc phát thông báo lần nữa. Nếu có ngữ cảnh đủ tin cậy, có thể hiển thị “Tài khoản đã được kích hoạt, hãy đăng nhập”. Nếu không có ngữ cảnh đó, trả một thông báo chung rằng liên kết không còn sử dụng được và cung cấp lối tiếp tục an toàn.
+After successful activation, a user might click again because the network dropped before displaying the result. The system should avoid granting permissions or sending notifications again. If sufficiently trusted context exists, it can show "Account already activated, please sign in." Without that context, return a generic message that the link can no longer be used and provide a safe way to continue.
 
-Không dùng một endpoint kiểm tra token để công khai trạng thái chi tiết của một tài khoản bất kỳ.
+Do not use a token-checking endpoint to publicly expose detailed status for arbitrary accounts.
 
-### 7.3. Đồng bộ nhiều hệ thống
+### 7.3. Multi-system synchronization
 
-Khi IAM trung tâm, ứng dụng đích và hệ thống gửi email hoạt động độc lập, một transaction cục bộ không thể tự bao phủ toàn bộ luồng. Có thể áp dụng cách tiếp cận sau:
+When central IAM, target applications, and the email system operate independently, a single local transaction cannot span the entire flow. The following approach can be applied:
 
-- Commit trạng thái tài khoản và sự kiện outbox trong cùng giao dịch cục bộ.
-- Phát sự kiện bằng worker có khả năng thử lại.
-- Cho consumer nhận biết `event_id` đã xử lý và áp dụng thay đổi theo phiên bản phù hợp.
-- Theo dõi hệ thống đích còn chờ hoặc đã thất bại; chạy đối soát để phát hiện sai lệch.
-- Không cấp quyền ở hệ thống đích khi chưa có bằng chứng phê duyệt cần thiết.
+- Commit account state and the outbox event in the same local transaction.
+- Dispatch events via a retry-capable worker.
+- Have consumers track processed `event_id` values and apply changes according to appropriate versions.
+- Track pending or failed target systems; run reconciliation to detect drift.
+- Do not grant permissions on target systems without required approval evidence.
 
-Việc đánh dấu `ACTIVE` ở IAM không có nghĩa mọi ứng dụng đã sẵn sàng ngay lập tức. Giao diện nên phân biệt tài khoản đã kích hoạt với việc tài nguyên đang được chuẩn bị. Với các tài nguyên nhạy cảm, chỉ cho phép truy cập khi cả trạng thái và điều kiện cấp quyền tại đích đã đạt yêu cầu.
+Marking `ACTIVE` in IAM does not mean every application is ready immediately. The UI should distinguish an activated account from resources still being provisioned. For sensitive resources, allow access only when both target status and provisioning conditions meet requirements.
 
-## 8. Mật khẩu, MFA, phiên và SSO trong bước kích hoạt
+## 8. Passwords, MFA, sessions, and SSO during activation
 
-### 8.1. Thiết lập phương thức xác thực
+### 8.1. Setting up authentication methods
 
-Không gửi mật khẩu dùng lâu dài trong email mời. Quy trình có thể cho phép thiết lập mật khẩu qua ngữ cảnh onboarding giới hạn, đăng ký passkey hoặc sử dụng SSO theo chính sách của tổ chức.
+Do not send long-lived passwords in invitation emails. The flow may allow setting a password via a scoped onboarding context, registering a passkey, or using SSO per organizational policy.
 
-Nếu token chỉ cho phép xác minh email, không được ngầm biến nó thành quyền đổi phương thức xác thực của một tài khoản đã tồn tại. Với tài khoản có sẵn, những thay đổi nhạy cảm cần chứng minh quyền sử dụng tài khoản theo quy trình phù hợp.
+If a token only permits email verification, do not implicitly turn it into permission to change authentication methods on an existing account. For existing accounts, sensitive changes require proving account ownership through an appropriate flow.
 
-Trong bước đăng ký MFA, cần lưu ý tài khoản sẽ bị ràng buộc với yếu tố nào và ai có quyền đăng ký yếu tố đầu tiên. Nếu kẻ tấn công có lời mời của người khác, việc cho họ tự đăng ký MFA không làm lời mời trở nên đáng tin hơn. Hệ thống vẫn phải giải quyết đúng việc gắn danh tính và kiểm tra điều kiện tham gia.
+During MFA enrollment, pay attention to which factor the account is bound to and who is permitted to enroll the first factor. If an attacker holds someone else's invitation, letting them enroll MFA does not make the invitation more trustworthy. The system must still properly resolve identity binding and eligibility checks.
 
-### 8.2. Phiên onboarding và phiên truy cập
+### 8.2. Onboarding sessions and access sessions
 
-Phiên dùng để hoàn tất onboarding nên có thời hạn và phạm vi hẹp: xem lời mời, xác nhận kênh liên hệ hoặc đăng ký yếu tố bắt buộc. Nó không nên được các API nghiệp vụ chấp nhận như một phiên truy cập đầy đủ.
+A session used to finish onboarding should have a short lifetime and narrow scope: viewing the invitation, confirming contact channels, or enrolling mandatory factors. It should not be accepted by business APIs as a full access session.
 
-Khi hoàn tất onboarding, một lựa chọn rõ ràng là yêu cầu người dùng đăng nhập bằng phương thức vừa thiết lập. Nếu sản phẩm chọn tự đăng nhập, phải xác định mức bảo đảm mà bằng chứng kích hoạt cung cấp, thay đổi định danh phiên phù hợp và chỉ cấp phạm vi tương ứng. Một token xác minh email không mặc nhiên đáp ứng yêu cầu MFA của ứng dụng.
+Upon completing onboarding, a clear option is requiring the user to sign in with the newly established method. If the product chooses auto-login, it must determine the assurance level provided by the activation proof, rotate the session identifier appropriately, and grant only corresponding scope. An email verification token does not inherently satisfy an application's MFA requirement.
 
-Khi tài khoản bị đình chỉ hoặc vô hiệu hóa, việc chặn phiên đang tồn tại cần được giải quyết bằng chính sách kiểm tra trạng thái và thu hồi phiên. Cơ chế kích hoạt không thay thế cơ chế quản lý phiên.
+When an account is suspended or disabled, blocking existing sessions must be handled by status-checking and session-revocation policies. Activation mechanisms do not replace session management.
 
-### 8.3. Kích hoạt khi sử dụng SSO, OAuth và OIDC
+### 8.3. Activation when using SSO, OAuth, and OIDC
 
-SSO có thể giúp người dùng hoàn tất xác thực qua nhà cung cấp danh tính (IdP), nhưng ứng dụng vẫn phải quyết định tài khoản hoặc membership cục bộ có được hoạt động không. Xác thực tại IdP thành công không tự tạo ra quyền gia nhập mọi tenant.
+SSO can help users complete authentication through an identity provider (IdP), but the application must still decide whether the local account or membership is allowed to operate. Successful IdP authentication does not automatically grant eligibility to join every tenant.
 
-Với OIDC, ứng dụng cần kiểm tra ID token theo luồng đã cấu hình, ánh xạ danh tính bằng cặp định danh ổn định trong ngữ cảnh nhà phát hành như `iss` và `sub`, rồi áp dụng chính sách onboarding cục bộ. Không coi một chuỗi email nhận được là đủ để liên kết tài khoản hoặc chấp nhận lời mời. Trường thông tin về email chỉ được tin trong giới hạn của IdP và cấu hình liên kết đã được tổ chức phê duyệt.
+With OIDC, the application must validate the ID token according to the configured flow, map the identity using a stable identifier pair within the issuer context such as `iss` and `sub`, and then apply local onboarding policy. Do not treat a received email string as sufficient to link accounts or accept invitations. Email claims should only be trusted within the bounds of the IdP and organization-approved federation settings.
 
-OAuth phục vụ việc ủy quyền truy cập; một access token không mặc nhiên là bằng chứng đăng nhập phù hợp để kích hoạt tài khoản. Nếu dùng danh tính liên kết, cần làm rõ đâu là bằng chứng xác thực, đâu là quyền được ủy quyền và đâu là điều kiện kích hoạt của ứng dụng.
+OAuth serves access delegation; an access token is not inherently suitable authentication evidence to activate an account. When using federated identity, clarify what constitutes authentication proof, what constitutes delegated permissions, and what constitutes application activation conditions.
 
-Trong mô hình tạo tài khoản khi đăng nhập lần đầu, có thể tạo bản ghi ở thời điểm người dùng trở về từ IdP, nhưng vẫn phải kiểm tra nguồn danh tính được tin cậy, tenant được phép tham gia và quyền khởi đầu. Không tự nối tài khoản đã tồn tại với một danh tính mới chỉ vì chúng khai báo cùng email.
+In a just-in-time (first-login) account creation model, records may be created when the user returns from the IdP, but trusted identity source, allowed tenant, and initial permissions must still be checked. Do not automatically merge an existing account with a new identity just because they claim the same email.
 
-## 9. Nguyên tắc ít quyền nhất và quản trị đặc quyền
+## 9. Principle of least privilege and privilege governance
 
-Kích hoạt chỉ nên mở mức sử dụng ban đầu cần thiết. Những quyền cao hơn phải có quy trình và bằng chứng tương ứng.
+Activation should only unlock necessary initial usage. Higher privileges must follow corresponding workflows and evidence.
 
-Ví dụ, nhân viên mới có thể được cấp vai trò cơ bản để xem thông báo nội bộ. Quyền vào kho mã nguồn của một dự án cần membership dự án được duyệt. Quyền quản trị sản xuất có thể cần một quy trình PAM riêng với thời hạn, phê duyệt và mức xác thực phù hợp.
+For example, a new employee may receive a basic role to view internal announcements. Access to a project's source repository requires approved project membership. Production admin access may require a separate PAM workflow with time limits, approvals, and appropriate authentication assurance.
 
-Trong RBAC, cần kiểm tra vai trò khởi đầu và người có quyền gán vai trò đó. Không cho một người chỉ có quyền mời thành viên tự chọn vai trò quản trị. Trong ABAC, cần kiểm tra nguồn và độ mới của các thuộc tính như đơn vị, loại hợp đồng hoặc trạng thái làm việc; không dùng các thuộc tính mà người tự đăng ký có thể sửa để quyết định đặc quyền.
+In RBAC, verify the initial role and who is authorized to assign it. Do not let someone who only has permission to invite members arbitrarily choose an admin role. In ABAC, check the source and freshness of attributes such as department, contract type, or employment status; do not use attributes editable by self-registering users to make privilege decisions.
 
-Đối với tài khoản đang bị đình chỉ, một lời mời kích hoạt cũ không được trở thành đường khôi phục. Khôi phục tài khoản là một quyết định khác, có thể cần xử lý nguyên nhân đình chỉ và phê duyệt mới.
+For suspended accounts, an old activation invitation must not become a recovery path. Account reactivation is a separate decision that may require resolving the suspension reason and obtaining new approval.
 
-Đối với workload, quyền ban đầu phải giới hạn theo nhiệm vụ, môi trường và tài nguyên. Tránh kích hoạt bằng cách phát một bí mật dùng chung với quyền rộng rồi để việc thu hẹp quyền cho một bước không có người chịu trách nhiệm.
+For workloads, initial permissions must be scoped to task, environment, and resources. Avoid activating by issuing a shared secret with broad permissions and leaving privilege narrowing to an unowned later step.
 
-## 10. Tình huống thực tế: cộng tác viên được mời vào workspace
+## 10. Practical scenario: collaborator invited to a workspace
 
-Workspace “Thanh toán” mời một cộng tác viên kiểm thử vào vai trò `TEST_VIEWER`. Người này đã có tài khoản ở một workspace khác.
+The "Payments" workspace invites a QA collaborator into the `TEST_VIEWER` role. This person already has an account in another workspace.
 
-Quy trình mong muốn:
+Desired flow:
 
-1. Người mời phải có quyền thêm thành viên vào workspace “Thanh toán” và được phép gán `TEST_VIEWER`.
-2. Hệ thống tạo membership `PENDING_ACTIVATION`, gắn với workspace, lời mời và địa chỉ nhận đang dùng.
-3. Liên kết mở trang xác nhận đúng workspace và yêu cầu người nhận đăng nhập vào danh tính được phép nhận lời mời.
-4. Máy chủ kiểm tra người dùng hiện tại có đáp ứng quy tắc ràng buộc lời mời hay không. Nếu đang đăng nhập bằng một tài khoản khác, hệ thống cho đổi tài khoản; không tự nối các tài khoản theo email.
-5. Khi lời mời còn hiệu lực và điều kiện phê duyệt vẫn đúng, hệ thống kích hoạt membership và cấp đúng vai trò đã duyệt trong một luồng nhất quán.
-6. Tài khoản toàn cục và membership tại workspace cũ giữ trạng thái độc lập. Quyền ở workspace “Thanh toán” được đánh giá theo membership mới.
+1. The inviter must have permission to add members to the "Payments" workspace and be allowed to assign `TEST_VIEWER`.
+2. The system creates a `PENDING_ACTIVATION` membership tied to the workspace, invitation, and target recipient address.
+3. The link opens the confirmation page for the right workspace and requires the recipient to sign in to an identity eligible to accept the invitation.
+4. The server checks whether the current user meets invitation binding rules. If signed in as a different account, the system lets them switch accounts; it does not auto-merge accounts by email.
+5. While the invitation remains valid and approval conditions hold, the system activates the membership and grants the approved role in a consistent flow.
+6. The global account and membership in the old workspace retain independent states. Permissions in the "Payments" workspace are evaluated against the new membership.
 
-Giả sử người mời đã rút lời mời trước bước 5. Dù token chưa đến hạn, thao tác chấp nhận phải bị từ chối vì quyền gia nhập không còn hiệu lực.
+Suppose the inviter withdraws the invitation before step 5. Even if the token has not expired, the acceptance operation must be rejected because eligibility to join is no longer valid.
 
-Giả sử người mời đổi vai trò từ `TEST_VIEWER` sang một vai trò nhạy cảm trong lúc người nhận đang mở trang xác nhận. Chính sách cần xác định liệu có phải phê duyệt hoặc phát lời mời mới hay không. Khi xác nhận, máy chủ phải dùng dữ liệu hiện hành và kiểm tra phiên bản đã được chấp nhận; không nhận vai trò từ trường ẩn trên giao diện.
+Suppose the inviter changes the role from `TEST_VIEWER` to a sensitive role while the recipient has the confirmation page open. Policy must define whether re-approval or a new invitation is required. On confirmation, the server must use current data and verify the accepted version; never accept the role from a hidden UI field.
 
-Nếu email gửi bị chậm và người nhận có hai liên kết do đã yêu cầu gửi lại, chỉ liên kết còn hiệu lực theo chính sách được chấp nhận. Giao diện cần hướng dẫn dùng thông báo mới nhất và cho phép yêu cầu lại bằng quy trình có giới hạn.
+If email delivery is delayed and the recipient holds two links from requesting a resend, only links valid under policy are accepted. The UI should guide users to use the latest message and allow resends via a rate-limited process.
 
-## 11. Các lỗi thiết kế thường gặp
+## 11. Common design mistakes
 
-| Lỗi | Hậu quả | Hướng xử lý |
+| Mistake | Consequence | Remediation |
 |---|---|---|
-| Chuyển sang `ACTIVE` ngay sau khi ghi bản đăng ký | Người chưa đáp ứng điều kiện có thể sử dụng hệ thống. | Tách tạo bản ghi khỏi quyết định kích hoạt. |
-| Đánh đồng email đã xác minh với danh tính đã được thẩm định | Cấp quyền dựa trên bằng chứng không đủ. | Mô tả rõ mỗi bằng chứng chứng minh điều gì. |
-| Đưa `account_id`, `tenant_id` hoặc vai trò từ request vào quyết định mà không đối chiếu | Kích hoạt nhầm đối tượng hoặc nâng quyền. | Ràng buộc token với dữ liệu phía máy chủ và kiểm tra phạm vi. |
-| Cho token kích hoạt mở lại tài khoản bị vô hiệu hóa | Vượt qua quyết định quản trị mới hơn. | Chỉ cho phép chuyển trạng thái kích hoạt ban đầu đã định. |
-| Để token cũ tồn tại sau khi đổi email hoặc rút lời mời | Người giữ bằng chứng cũ vẫn hoàn tất quy trình. | Thu hồi hoặc làm mất hiệu lực theo phiên bản đối tượng. |
-| Chỉ kiểm tra token hợp lệ rồi bỏ qua trạng thái hiện tại | Chấp nhận bằng chứng không còn phù hợp. | Đánh giá lại điều kiện tại thời điểm xác nhận. |
-| Gửi sự kiện cấp quyền trước khi commit trạng thái | Hệ thống đích có thể nhận một quyết định chưa thành công. | Dùng cơ chế nhất quán như transactional outbox. |
-| Đưa token vào log hỗ trợ hoặc mã phân tích | Bí mật bị lan truyền ngoài phạm vi cần thiết. | Che hoặc loại bỏ token trước khi ghi nhận. |
-| Trả “email này đã đăng ký” cho mọi yêu cầu công khai | Hỗ trợ dò tìm tài khoản. | Dùng phản hồi công khai phù hợp; giữ chi tiết trong kênh đã xác thực. |
-| Kích hoạt đồng nghĩa với cấp quản trị mặc định | Tài khoản mới có đặc quyền quá mức. | Chỉ cấp quyền nền đã được duyệt; tách việc cấp đặc quyền. |
+| Transitioning to `ACTIVE` right after recording registration | Unqualified users can use the system. | Separate record creation from the activation decision. |
+| Equating verified email with vetted identity | Granting permissions based on insufficient evidence. | Explicitly specify what each piece of evidence proves. |
+| Trusting `account_id`, `tenant_id`, or role from request without validation | Activating the wrong object or privilege escalation. | Bind token to server-side data and verify scope. |
+| Allowing activation tokens to reopen disabled accounts | Bypasses newer administrative decisions. | Permit only defined initial activation transitions. |
+| Leaving old tokens valid after email change or invitation withdrawal | Holders of stale evidence can still finish the flow. | Revoke or invalidate based on object version. |
+| Checking only token validity and ignoring current state | Accepting no-longer-appropriate evidence. | Re-evaluate conditions at confirmation time. |
+| Sending permission-granting events before committing state | Target systems may receive an uncommitted decision. | Use a consistent mechanism like transactional outbox. |
+| Putting tokens into support logs or analytics scripts | Secrets leak beyond intended boundaries. | Mask or strip tokens before logging. |
+| Returning "this email is already registered" to every public request | Aids account enumeration. | Use appropriate public responses; keep details in authenticated channels. |
+| Treating activation as granting default admin rights | New accounts have excessive privileges. | Grant only approved baseline rights; separate privilege assignment. |
 
-Phản hồi chung không đủ nếu đường dẫn xử lý, thời gian phản hồi hoặc giới hạn gửi lại vẫn tiết lộ rõ tài khoản tồn tại. Cần xem xét cả hành vi của luồng, đồng thời bảo đảm người dùng hợp lệ vẫn có cách tiếp tục rõ ràng.
+Generic responses are insufficient if processing paths, response times, or resend limits still clearly reveal account existence. Flow behavior must be considered while ensuring legitimate users still have a clear path to continue.
 
-## 12. Kiểm toán và quan sát vận hành
+## 12. Auditing and operational observability
 
-Các sự kiện có thể cần ghi nhận gồm:
+Events that may need to be logged include:
 
-- `ActivationRequested`: yêu cầu kích hoạt hoặc lời mời được tạo.
-- `ActivationChallengeIssued`: phát hành token, chỉ lưu ID tham chiếu.
-- `ContactVerified`: bằng chứng xác minh kênh liên hệ được chấp nhận.
-- `ActivationAttemptRejected`: từ chối vì hết hạn, đã dùng, bị thu hồi hoặc không đáp ứng điều kiện.
-- `AccountActivated` hoặc `MembershipActivated`: đối tượng đã chuyển sang hoạt động.
-- `ActivationCanceled`: quy trình bị hủy bởi người có thẩm quyền hoặc chính sách.
+- `ActivationRequested`: activation request or invitation created.
+- `ActivationChallengeIssued`: token issued, storing only a reference ID.
+- `ContactVerified`: contact-channel verification evidence accepted.
+- `ActivationAttemptRejected`: rejected due to expiration, prior use, revocation, or unmet conditions.
+- `AccountActivated` or `MembershipActivated`: object transitioned to active.
+- `ActivationCanceled`: flow canceled by an authorized principal or policy.
 
-Mỗi bản ghi nên có thời điểm, ID sự kiện, đối tượng, tenant, chủ thể thực hiện, nguồn yêu cầu, trạng thái trước và sau, mã kết quả, phiên bản chính sách và mã tương quan. Dữ liệu mạng hoặc thiết bị chỉ thu thập theo nhu cầu vận hành và chính sách dữ liệu của hệ thống.
+Each record should include timestamp, event ID, target object, tenant, acting principal, request source, before and after state, outcome code, policy version, and correlation ID. Network or device data should only be collected according to operational needs and the system's data policy.
 
-Không ghi mật khẩu, token thô, mã dự phòng MFA hoặc bí mật khôi phục. Hạn chế quyền đọc log và xác định thời hạn lưu dữ liệu. Thông báo lỗi cho người dùng có thể ngắn gọn, trong khi log nội bộ lưu mã lý do đủ để điều tra.
+Never log passwords, raw tokens, MFA backup codes, or recovery secrets. Restrict log read access and define data retention periods. User-facing error messages can be brief, while internal logs store reason codes sufficient for investigation.
 
-Chỉ số vận hành hữu ích gồm:
+Useful operational metrics include:
 
-| Chỉ số | Câu hỏi vận hành |
+| Metric | Operational question |
 |---|---|
-| Tỷ lệ hoàn tất kích hoạt theo nhóm yêu cầu | Người dùng có bị mắc kẹt ở onboarding không? |
-| Thời gian từ tạo yêu cầu đến hoạt động | Chậm do gửi email, phê duyệt hay cấp phát hệ thống đích? |
-| Số tài khoản chờ vượt thời hạn chính sách | Có cần thu hồi lời mời hoặc làm sạch bản ghi chờ không? |
-| Tỷ lệ gửi lại và lỗi chuyển thông báo | Có vấn đề ở kênh gửi hoặc hướng dẫn người dùng không? |
-| Số lần thử token sai, hết hạn hoặc đã dùng | Có thao tác nhầm, quét liên kết hoặc hành vi lạm dụng không? |
-| Độ trễ từ kích hoạt đến sẵn sàng tại hệ thống đích | Đồng bộ quyền có đang bị kẹt không? |
+| Activation completion rate by request cohort | Are users getting stuck in onboarding? |
+| Time from request creation to active | Is delay caused by email delivery, approvals, or target provisioning? |
+| Number of pending accounts past policy deadline | Do invitations need revocation or pending records cleanup? |
+| Resend rate and notification delivery failures | Are there issues in the delivery channel or user guidance? |
+| Count of invalid, expired, or reused token attempts | Are there user mistakes, link scanners, or abuse behavior? |
+| Latency from activation to readiness on target systems | Is permission sync stuck? |
 
-Một lần dùng lại token có thể chỉ là thao tác bấm lại. Cần kết hợp các tín hiệu trước khi kết luận có tấn công. Đồng thời, tăng tỷ lệ kích hoạt thành công không được trở thành lý do bỏ qua điều kiện kiểm soát đã xác định.
+A single token reuse may just be a double-click. Correlate signals before concluding an attack. At the same time, increasing activation success rates must never become a reason to skip defined control conditions.
 
-## 13. Các kịch bản cần kiểm tra khi triển khai
+## 13. Scenarios to test during implementation
 
-Danh sách sau phục vụ thiết kế và kiểm thử triển khai một hệ thống thực tế:
+The following list supports designing and testing a real-world implementation:
 
-| Kịch bản | Kết quả mong đợi |
+| Scenario | Expected outcome |
 |---|---|
-| Token hợp lệ và mọi điều kiện đã đủ | Đúng đối tượng chuyển sang hoạt động; chỉ có một tác dụng phụ nghiệp vụ tương ứng. |
-| Token hợp lệ nhưng còn chờ phê duyệt | Chỉ lưu bằng chứng phù hợp; tài khoản vẫn chưa được truy cập nghiệp vụ. |
-| Token hết hạn, bị sửa hoặc không tồn tại | Không thay đổi trạng thái; trả phản hồi phù hợp. |
-| Hai yêu cầu dùng cùng token đồng thời | Chỉ một yêu cầu tiêu thụ token và thực hiện chuyển trạng thái. |
-| Thử lại sau khi thành công nhưng mất phản hồi | Không cấp quyền hoặc phát tác dụng phụ trùng lặp. |
-| Dùng token của tenant A cho membership ở B | Bị từ chối. |
-| Đổi địa chỉ nhận sau khi phát token | Token của địa chỉ cũ không xác minh được địa chỉ mới. |
-| Rút lời mời sau khi phát token | Không thể chấp nhận lời mời đã rút. |
-| Tài khoản bị vô hiệu hóa trước khi xác nhận | Token cũ không thể bật lại tài khoản. |
-| Lệnh vô hiệu hóa chạy cùng giao dịch kích hoạt | Xung đột được xử lý; quyết định vô hiệu hóa không bị mất. |
-| Trình quét email tự mở liên kết | Không tiêu thụ bằng chứng cuối cùng hoặc kích hoạt tài khoản. |
-| Lỗi gửi email hoặc lỗi đồng bộ ứng dụng đích | Có thể thử lại và đối soát; trạng thái phản ánh đúng phần đã hoàn tất. |
-| Phiên onboarding gọi API nghiệp vụ | Bị từ chối vì chưa có phiên và quyền phù hợp. |
-| SSO thành công nhưng membership chưa được duyệt | Không được truy cập tenant chỉ dựa trên xác thực tại IdP. |
-| Yêu cầu gửi lại liên tục hoặc đoán mã ngắn | Bị kiểm soát tần suất và số lần thử theo chính sách. |
+| Valid token and all conditions satisfied | Correct object transitions to active; only one corresponding business side effect occurs. |
+| Valid token but awaiting approval | Only relevant evidence is saved; account still cannot access business features. |
+| Expired, tampered, or nonexistent token | No state change; appropriate response returned. |
+| Two concurrent requests using the same token | Only one request consumes the token and performs the state transition. |
+| Retry after success when response was lost | No duplicate permissions granted or side effects emitted. |
+| Using tenant A's token for membership in B | Rejected. |
+| Changing recipient address after token issuance | Old address's token cannot verify the new address. |
+| Withdrawing invitation after token issuance | Withdrawn invitation cannot be accepted. |
+| Account disabled prior to confirmation | Old token cannot re-enable the account. |
+| Disable command racing with activation transaction | Conflict is handled; disable decision is not lost. |
+| Email scanner auto-opening link | Does not consume final evidence or activate account. |
+| Email delivery failure or target app sync failure | Retryable and reconcilable; status accurately reflects completed parts. |
+| Onboarding session calling business APIs | Rejected due to lacking appropriate session and permissions. |
+| SSO succeeds but membership unapproved | Cannot access tenant solely based on IdP authentication. |
+| Repeated resend requests or short-code guessing | Rate-limited and attempt-limited per policy. |
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-check questions
 
-1. Một người đã xác minh email nhưng chưa được chủ workspace phê duyệt có nên được truy cập dữ liệu workspace không? Điều kiện nào đang thiếu?
-2. Vì sao token còn hạn và đúng chữ ký vẫn không đủ để kích hoạt tài khoản?
-3. Khi đổi email mục tiêu, hệ thống phải xử lý token đã phát và bằng chứng xác minh trước đó như thế nào?
-4. Làm sao phân biệt người dùng bấm lại liên kết với việc cho phép token thực hiện tác dụng phụ lần thứ hai?
-5. Vì sao đăng nhập SSO thành công không đồng nghĩa membership cục bộ đã hoạt động?
-6. Với nhân viên chưa đến ngày bắt đầu, việc hoàn tất MFA có đủ để chuyển sang `ACTIVE` không?
-7. Khi tài khoản hoạt động ở IAM nhưng ứng dụng đích chưa cấp phát xong, giao diện và kiểm tra truy cập nên phản ánh điều gì?
+1. Should a person who has verified their email but has not yet been approved by the workspace owner access workspace data? Which condition is missing?
+2. Why are an unexpired token and valid signature still insufficient to activate an account?
+3. When the target email changes, how must the system handle previously issued tokens and prior verification evidence?
+4. How do you distinguish a user clicking a link twice from allowing a token to trigger side effects a second time?
+5. Why does a successful SSO sign-in not mean local membership is active?
+6. For an employee before their start date, is completing MFA enough to transition to `ACTIVE`?
+7. When an account is active in IAM but a target application has not finished provisioning, what should the UI and access checks reflect?
 
-Khi thiết kế quy trình, hãy trả lời được ba câu hỏi bằng dữ liệu phía máy chủ: **đối tượng nào được kích hoạt, điều kiện nào cho phép kích hoạt ngay lúc này và quyền tối thiểu nào được mở sau đó**. Những câu trả lời này giúp bước kích hoạt trở thành một quyết định IAM có thể kiểm soát và kiểm toán xuyên suốt vòng đời tài khoản.
+When designing the flow, make sure server-side data answers three questions: **which object is activated, which conditions allow activation right now, and what minimum permissions are unlocked afterward**. These answers turn activation into a controllable and auditable IAM decision throughout the account lifecycle.

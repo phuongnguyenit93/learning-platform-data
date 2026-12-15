@@ -1,66 +1,66 @@
-# Policy trong hệ thống Authorization
+# Policy in Authorization Systems
 
-## 1. Policy là gì và giải quyết vấn đề nào?
+## 1. What Is a Policy and What Problem Does It Solve?
 
-**Authorization policy (chính sách cấp quyền)** là tập quy tắc quy định **chủ thể nào được thực hiện hành động nào trên tài nguyên nào, trong điều kiện nào**. Khi có một yêu cầu truy cập, hệ thống áp dụng policy vào thông tin của yêu cầu để đưa ra quyết định **cho phép** hoặc **từ chối**.
+An **authorization policy** is a set of rules specifying **which subject can perform which action on which resource, under which conditions**. When an access request arrives, the system evaluates the policy against request details to produce an **allow** or **deny** decision.
 
-Ví dụ, trong ứng dụng quản lý tài liệu của doanh nghiệp:
+For example, in an enterprise document management application:
 
-> Thành viên có vai trò `editor` được sửa tài liệu thuộc tenant của mình khi tài liệu chưa bị khóa; thao tác xuất tài liệu mật đòi hỏi vai trò `admin` và phiên đăng nhập đã xác minh MFA.
+> A member with the `editor` role may update documents belonging to their tenant while the document is unlocked; exporting confidential documents requires the `admin` role and an MFA-verified login session.
 
-Quy tắc trên là **policy**. Việc gán vai trò `editor` hoặc `admin` cho một người là dữ liệu về quyền đã được cấp (*entitlement*); xác minh người dùng đã đăng nhập là *authentication*; còn **authorization** là đánh giá yêu cầu cụ thể theo policy rồi thực thi quyết định ở server. Ba khái niệm có liên hệ nhưng thực hiện những nhiệm vụ khác nhau.
+The rule above is a **policy**. Assigning the `editor` or `admin` role to a person is granted-access data (*entitlement*); verifying that the user has logged in is *authentication*; and **authorization** is evaluating a specific request against the policy and enforcing the decision server-side. These three concepts are related, yet perform distinct responsibilities.
 
-Trong module **SECURITY_AUTHORIZATION_FUNDAMENTALS**, policy là thành phần nền tảng để kết nối mô hình **chủ thể – hành động – tài nguyên – ngữ cảnh** với RBAC, ABAC, quyền truy cập đối tượng, ranh giới tenant, thực thi tại server, quản trị, kiểm toán và kiểm thử lỗ hổng truy cập.
+In the **SECURITY_AUTHORIZATION_FUNDAMENTALS** module, policy is the foundational component connecting the **subject – action – resource – context** model with RBAC, ABAC, object-level access, tenant boundaries, server-side enforcement, governance, auditing, and access-control testing.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Mô tả cấu trúc của một policy, phân biệt chính sách với vai trò, permission và entitlement.
-2. Diễn giải cách hệ thống đánh giá policy cho một yêu cầu, bao gồm **mặc định từ chối** và cách xử lý quy tắc xung đột.
-3. Viết policy mẫu kết hợp RBAC, điều kiện thuộc tính tài nguyên và ranh giới tenant.
-4. Xác định nơi thực thi policy ở server, cách quản lý phiên bản, ghi log và xây dựng bộ kiểm thử.
+1. Describe the structure of a policy and distinguish a policy from roles, permissions, and entitlements.
+2. Explain how a system evaluates a policy for a request, including **deny by default** and how conflicting rules are resolved.
+3. Write sample policies combining RBAC, resource attribute conditions, and tenant boundaries.
+4. Identify where policies are enforced on the server, how they are versioned, how decisions are logged, and how to build test suites.
 
-## 2. Mô hình ra quyết định: subject, action, resource, context
+## 2. Decision Model: Subject, Action, Resource, Context
 
-Một yêu cầu cấp quyền có thể được mô hình hóa như sau:
+An authorization request can be modeled as follows:
 
 ```text
 decision = Evaluate(policy, subject, action, resource, context)
 ```
 
-| Thành phần | Câu hỏi | Ví dụ |
+| Component | Question | Example |
 | --- | --- | --- |
-| **Subject** (chủ thể) | Ai đang yêu cầu? | Người dùng `u42`; vai trò `editor` trong tenant `T1`; thành viên còn hiệu lực |
-| **Action** (hành động) | Muốn làm gì? | `document:read`, `document:update`, `document:export` |
-| **Resource** (tài nguyên) | Tác động lên cái gì? | Tài liệu `D9`, thuộc `T1`, trạng thái `draft`, mức mật `restricted` |
-| **Context** (ngữ cảnh) | Điều kiện nào đang áp dụng? | Tenant đang làm việc đã xác minh, phiên có MFA, thời điểm hoặc độ tin cậy của thiết bị |
-| **Policy** (chính sách) | Những điều kiện nào dẫn tới cho phép/từ chối? | Chỉ `editor` được sửa tài liệu chưa khóa trong tenant của mình |
+| **Subject** | Who is making the request? | User `u42`; `editor` role in tenant `T1`; active membership |
+| **Action** | What do they want to do? | `document:read`, `document:update`, `document:export` |
+| **Resource** | What is being acted upon? | Document `D9`, belongs to `T1`, status `draft`, classification `restricted` |
+| **Context** | What conditions apply? | Verified active tenant, MFA session, timestamp, or device trust |
+| **Policy** | What conditions determine allow/deny? | Only an `editor` may update unlocked documents within their own tenant |
 
-Hai yêu cầu của **cùng một người dùng** có thể có kết quả khác nhau khi action, resource hoặc context thay đổi. Ví dụ, quyền `document:update` không đồng nghĩa được sửa **mọi** tài liệu. Vai trò `admin` trong tenant `T1` cũng không mặc nhiên là `admin` ở `T2`.
+Two requests from **the same user** can yield different outcomes when the action, resource, or context changes. For example, the `document:update` permission does not mean being able to update **every** document. Likewise, having the `admin` role in tenant `T1` does not automatically grant `admin` in `T2`.
 
-Các trường trong yêu cầu cần có nguồn tin cậy:
+Request fields require trusted sources:
 
-- **Danh tính và đặc điểm phiên** được xác nhận từ session/token đã kiểm chứng ở server; không tin `userId`, `role` hoặc `mfa=true` do client tự khai.
-- **Vai trò, membership, quyền trên đối tượng** được lấy từ nguồn quản lý quyền đáng tin cậy, đồng thời kiểm tra phạm vi và hiệu lực.
-- **Thuộc tính tài nguyên** được đọc ở server, ưu tiên truy vấn ràng buộc tenant; `documentId` do người dùng cung cấp chỉ là định danh cần tra cứu.
-- **Ngữ cảnh** như tenant hiện hành, thời điểm hay mức đảm bảo xác thực phải được thiết lập và kiểm chứng bởi hệ thống có trách nhiệm.
+- **Identity and session attributes** are confirmed from server-verified sessions/tokens; never trust client-asserted `userId`, `role`, or `mfa=true`.
+- **Roles, memberships, and object permissions** are fetched from a trusted authorization data store, while also checking scope and validity.
+- **Resource attributes** are read on the server, preferably via tenant-scoped queries; user-supplied `documentId` is merely an identifier to look up.
+- **Context** such as active tenant, current time, or authentication assurance level must be established and verified by an authoritative system component.
 
-## 3. Policy được cấu tạo thế nào?
+## 3. How Is a Policy Structured?
 
-Tùy hệ thống, policy có thể ở dạng bảng phân quyền, cấu hình, mã nguồn hoặc ngôn ngữ chính sách chuyên dụng. Một mô hình quy tắc thường có các phần:
+Depending on the system, a policy may take the form of a permission table, configuration, source code, or a dedicated policy language. A rule model typically has the following parts:
 
-| Phần | Chức năng | Ví dụ |
+| Part | Function | Example |
 | --- | --- | --- |
-| **ID và version** | Định danh, kiểm soát thay đổi và phục vụ kiểm toán | `document-access`, `v3` |
-| **Scope** | Giới hạn phạm vi áp dụng | Toàn service, một tenant, một loại tài nguyên |
-| **Target** | Chọn yêu cầu mà quy tắc áp dụng | `action = document:update` |
-| **Effect** | Kết quả quy tắc | `ALLOW` hoặc `DENY` |
-| **Condition** | Kiểm tra điều kiện trên chủ thể, tài nguyên, ngữ cảnh | `resource.tenantId == activeTenantId` |
-| **Combining rule** | Xử lý khi nhiều quy tắc cùng khớp | `deny-overrides` (quy tắc từ chối thắng) |
-| **Default** | Hành vi khi không có quy tắc cho phép | `DENY` |
+| **ID and version** | Identification, change control, and auditability | `document-access`, `v3` |
+| **Scope** | Constrains where the policy applies | Entire service, a single tenant, a resource type |
+| **Target** | Selects requests to which the rule applies | `action = document:update` |
+| **Effect** | Rule outcome | `ALLOW` or `DENY` |
+| **Condition** | Evaluates conditions on subject, resource, and context | `resource.tenantId == activeTenantId` |
+| **Combining rule** | Resolves multiple matching rules | `deny-overrides` (deny rules win) |
+| **Default** | Behavior when no allow rule matches | `DENY` |
 
-Đây là **ví dụ YAML minh họa chính sách**, không phải cú pháp có thể chạy trực tiếp trong một engine cụ thể:
+Below is an **illustrative policy YAML example**, not syntax directly executable in a specific engine:
 
 ```yaml
 id: document-access
@@ -98,78 +98,78 @@ rules:
       and context.mfaVerified == true
 ```
 
-Trong ví dụ này, hai quy tắc `DENY` dùng để chặn truy cập sai tenant và membership hết hiệu lực. Quy tắc `ALLOW` cho sửa tài liệu nháp chỉ có hiệu lực khi không gặp quy tắc từ chối. Không có quy tắc cho phép đọc tài liệu hoặc xuất tài liệu thường, nên các thao tác đó **bị từ chối theo mặc định** trong tập policy minh họa này; hệ thống thực tế phải bổ sung chính sách cho các thao tác nghiệp vụ cần hỗ trợ.
+In this example, two `DENY` rules block cross-tenant access and inactive memberships. The `ALLOW` rule for updating draft documents takes effect only when no deny rule triggers. There is no rule allowing document reads or normal exports, so those operations are **denied by default** in this illustrative policy set; a real system must add policies for every business operation it intends to support.
 
-Điều kiện `resource.tenantId != context.activeTenantId` **không thay thế** bước xác minh người dùng có membership ở tenant đang làm việc: cả membership hợp lệ và thuộc tính tài nguyên đều cần được xét. Nếu muốn dùng một engine policy, phải ánh xạ rõ cú pháp, kiểu dữ liệu, trường hợp giá trị thiếu, quy tắc phối hợp và cách xử lý lỗi của chính engine đó.
+The condition `resource.tenantId != context.activeTenantId` **does not replace** verifying that the user holds membership in the active tenant: both valid membership and resource attributes must be checked. To adopt a policy engine, you must explicitly map its syntax, data types, missing-value semantics, combining algorithms, and error-handling behavior.
 
-## 4. Từ policy đến quyết định: cách đánh giá và phối hợp quy tắc
+## 4. From Policy to Decision: Evaluation and Rule Combining
 
-Một policy thường tạo ra một trong các kết quả logic sau:
+A policy typically produces one of the following logical outcomes:
 
-- **`ALLOW`**: các quy tắc đủ điều kiện cấp quyền đã khớp và không bị quy tắc từ chối ưu tiên cao hơn chặn.
-- **`DENY`**: có quy tắc từ chối áp dụng hoặc không có cơ sở để cấp quyền theo nguyên tắc mặc định từ chối.
-- **`NOT_APPLICABLE`**: policy hoặc quy tắc không áp dụng cho yêu cầu này (chỉ xuất hiện ở một số công cụ/engine).
-- **`INDETERMINATE`/`ERROR`**: không thể đánh giá đúng vì thiếu thuộc tính bắt buộc, lỗi tải policy, lỗi nguồn dữ liệu hoặc lỗi thực thi (tùy engine).
+- **`ALLOW`**: qualifying allow rules matched and were not overridden by a higher-priority deny rule.
+- **`DENY`**: a deny rule applied, or there is no basis to grant access under the deny-by-default principle.
+- **`NOT_APPLICABLE`**: the policy or rule does not apply to this request (present only in certain engines/tools).
+- **`INDETERMINATE`/`ERROR`**: reliable evaluation failed due to missing required attributes, policy loading failure, data-source failure, or execution errors (engine-dependent).
 
-Điểm quan trọng về bảo mật: **chỉ thực thi hành động khi toàn bộ quyết định cuối cùng là `ALLOW` hợp lệ**. Không được suy luận rằng `NOT_APPLICABLE` hoặc lỗi đánh giá là cho phép.
+Key security rule: **only execute the action when the final overall decision is a valid `ALLOW`**. Never infer that `NOT_APPLICABLE` or an evaluation error means allow.
 
-Một số chiến lược phối hợp khi nhiều quy tắc cùng áp dụng:
+Common combining strategies when multiple rules apply:
 
-| Chiến lược | Cách hiểu | Khi nào cân nhắc? |
+| Strategy | Interpretation | When to Consider? |
 | --- | --- | --- |
-| **Deny-overrides** | Nếu quy tắc `DENY` có hiệu lực thì kết quả cuối cùng là từ chối, kể cả có `ALLOW` | Thường phù hợp với rào chắn an toàn như chặn truy cập chéo tenant |
-| **Permit-overrides** | Một `ALLOW` có thể ưu tiên trước `DENY` | Chỉ dùng khi đã hiểu rõ cách engine kết hợp lỗi và ngoại lệ; dễ gây cấp quyền ngoài ý muốn |
-| **First-applicable** | Lấy kết quả của quy tắc đầu tiên áp dụng | Cần thứ tự chính sách ổn định, được kiểm thử và rà soát |
-| **Only-one-applicable** | Chỉ một policy được phép áp dụng; nhiều policy cùng khớp là vấn đề cần giải quyết | Hữu ích khi phải tách biệt rõ ràng các phạm vi chính sách |
+| **Deny-overrides** | If an effective `DENY` rule applies, the final result is deny even if an `ALLOW` exists | Usually suited for safety guardrails such as blocking cross-tenant access |
+| **Permit-overrides** | An `ALLOW` can take precedence over a `DENY` | Use only when you fully understand how the engine combines errors and exceptions; prone to unintended grants |
+| **First-applicable** | Takes the outcome of the first matching rule | Requires stable, well-tested, and reviewed rule ordering |
+| **Only-one-applicable** | Only one policy may apply; multiple matches indicate an error to resolve | Useful when policy scopes must remain strictly disjoint |
 
-Tên và ngữ nghĩa chính xác phụ thuộc engine. Chẳng hạn, có engine trả `DENY` khi thuộc tính thiếu, có engine trả lỗi; một số hỗ trợ nghĩa vụ (*obligations*) hay thông tin bổ sung (*advice*) đi kèm quyết định. Vì thế, nhóm phát triển phải **định nghĩa rõ hợp đồng đánh giá** và kiểm thử trường hợp sai, thiếu, trùng hoặc xung đột quy tắc.
+Exact names and semantics depend on the engine. For example, one engine returns `DENY` on missing attributes while another returns an error; some support *obligations* or *advice* attached to the decision. Therefore, the engineering team must **explicitly define the evaluation contract** and test invalid, missing, overlapping, or conflicting rules.
 
-### Quy trình đánh giá một yêu cầu
+### Request Evaluation Flow
 
 ```mermaid
 flowchart TD
-    A["API nhận yêu cầu"] --> B["Xác thực và lấy subject đáng tin cậy"]
-    B --> C["Tải membership, resource, context và policy hiện hành"]
-    C --> D{"Dữ liệu bắt buộc đầy đủ và hợp lệ?"}
-    D -->|Không| E["Không thực thi; trả lỗi/từ chối an toàn"]
-    D -->|Có| F["Đánh giá quy tắc + chiến lược phối hợp"]
-    F --> G{"Quyết định cuối cùng = ALLOW?"}
-    G -->|Không| H["PEP từ chối thao tác"]
-    G -->|Có| I["PEP cho thực thi thao tác"]
-    E --> J["Ghi nhận sự kiện/kiểm toán phù hợp"]
+    A["API receives request"] --> B["Authenticate and obtain trusted subject"]
+    B --> C["Load membership, resource, context, and current policy"]
+    C --> D{"Required data complete and valid?"}
+    D -->|No| E["Do not execute; return safe error/denial"]
+    D -->|Yes| F["Evaluate rules + combining strategy"]
+    F --> G{"Final decision = ALLOW?"}
+    G -->|No| H["PEP denies operation"]
+    G -->|Yes| I["PEP allows operation execution"]
+    E --> J["Record appropriate event/audit"]
     H --> J
     I --> J
 ```
 
-Policy có thể chỉ áp dụng cho **một hành động**, **một loại tài nguyên**, **một tenant** hoặc **một phạm vi tổ chức**. Engine cần kết hợp đúng các phạm vi, tránh việc một `ALLOW` chung bỏ qua chính sách từ chối ở cấp đối tượng hoặc tenant.
+A policy may apply to **a single action**, **a resource type**, **a tenant**, or **an organizational scope**. The engine must combine scopes properly so that a broad `ALLOW` does not bypass an object-level or tenant-level deny policy.
 
-## 5. Liên hệ giữa policy và các mô hình phân quyền
+## 5. Relationship Between Policy and Authorization Models
 
-Policy mô tả **quy tắc quyết định**; RBAC, ABAC và quyền theo quan hệ/đối tượng mô tả những **nguồn dữ liệu hoặc cách diễn đạt điều kiện** mà policy có thể dựa vào.
+A policy describes **decision rules**; RBAC, ABAC, and relationship/object-based permissions describe **data sources or ways of expressing conditions** that a policy can rely on.
 
-| Mô hình | Ví dụ điều kiện trong policy | Nguy cơ nếu chỉ kiểm tra sơ sài |
+| Model | Example Policy Condition | Risk of Superficial Checks |
 | --- | --- | --- |
-| **RBAC** – phân quyền theo vai trò | `membership.role in {editor, admin}` cho `document:update` | Vai trò bị áp dụng sang tenant khác hoặc mọi đối tượng |
-| **ABAC** – phân quyền theo thuộc tính | `resource.status == draft` và `context.mfaVerified == true` | Thuộc tính bị lấy từ client hoặc thiếu điều kiện chặn |
-| **ACL / quyền cấp đối tượng** | `(subject.id, document.id, write)` có trong danh sách cho phép | Chỉ kiểm tra permission ở cấp loại tài nguyên, bỏ qua đối tượng đích |
-| **ReBAC** – phân quyền theo quan hệ | `subject` là `owner` hoặc `collaborator` của tài liệu | Quan hệ hết hiệu lực, bị suy diễn sai hoặc lẫn phạm vi |
-| **Tenant isolation** | `membership.tenantId == context.activeTenantId == resource.tenantId` | Lộ/sửa dữ liệu chéo tenant dù role và permission có vẻ đúng |
+| **RBAC** – Role-Based Access Control | `membership.role in {editor, admin}` for `document:update` | Role leaks across tenants or applies to every object |
+| **ABAC** – Attribute-Based Access Control | `resource.status == draft` and `context.mfaVerified == true` | Attributes taken from client or missing blocking conditions |
+| **ACL / Object-Level Permissions** | `(subject.id, document.id, write)` present in allow list | Checking permission only at the resource-type level while ignoring target object |
+| **ReBAC** – Relationship-Based Access Control | `subject` is `owner` or `collaborator` of the document | Stale relationships, wrong traversal, or scope confusion |
+| **Tenant isolation** | `membership.tenantId == context.activeTenantId == resource.tenantId` | Cross-tenant data exposure or modification despite seemingly valid role/permission |
 
-Một policy có thể kết hợp nhiều mô hình. Ví dụ, điều kiện role `editor` (RBAC) **và** tài liệu còn ở `draft` (ABAC) **và** cùng tenant (kiểm tra phạm vi) cùng phải đúng. Không cần ép toàn bộ hệ thống vào một mô hình đơn lẻ.
+A single policy can combine multiple models. For instance, the role `editor` (RBAC) **and** document in `draft` (ABAC) **and** matching tenant (scope check) may all have to hold simultaneously. You do not have to force an entire system into one single model.
 
-**Permission** như `document:update` mô tả hành động có thể được cấp; **entitlement** là việc quyền, role hoặc tính năng đó đã được cấp cho một chủ thể/tenant; **policy** quyết định liệu entitlement ấy cùng với các điều kiện khác có đủ để cho phép **yêu cầu hiện tại** hay không. Trong mô hình ABAC thuần túy, policy có thể ra quyết định từ thuộc tính và quan hệ mà không cần một danh sách entitlement tường minh.
+A **permission** such as `document:update` describes an action that can be granted; an **entitlement** is the fact that a permission, role, or feature has been granted to a subject/tenant; a **policy** decides whether that entitlement together with other conditions is sufficient to allow **the current request**. In a pure ABAC model, a policy can decide from attributes and relationships without requiring an explicit entitlement list.
 
-## 6. Ví dụ triển khai: policy tài liệu ở server
+## 6. Implementation Example: Server-Side Document Policy
 
-Xét service tài liệu dùng các quy tắc sau:
+Consider a document service using the following rules:
 
-1. Không có membership còn hiệu lực hoặc tài liệu ngoài tenant hiện hành thì luôn từ chối.
-2. Vai trò `viewer`, `editor`, `admin` được xem tài liệu thuộc tenant của mình khi tài liệu không ở trạng thái `deleted`.
-3. Vai trò `editor` hoặc `admin` được sửa **tài liệu nháp** trong cùng tenant.
-4. Chỉ `admin` được xuất tài liệu `restricted`, và phiên phải đáp ứng MFA. Tài liệu thường có thể được xuất bởi `editor` hoặc `admin` theo cùng điều kiện tenant, không đòi MFA trong ví dụ này.
-5. Mọi trường hợp khác đều bị từ chối.
+1. Without an active membership or when the document is outside the active tenant, always deny.
+2. Roles `viewer`, `editor`, and `admin` may view documents in their tenant when the document is not `deleted`.
+3. Roles `editor` and `admin` may update **draft documents** within the same tenant.
+4. Only `admin` may export `restricted` documents, and the session must satisfy MFA. Normal documents may be exported by `editor` or `admin` under the same tenant condition, without requiring MFA in this example.
+5. All other cases are denied.
 
-Để việc kiểm thử rõ ràng, ta viết hàm policy **thuần**, tách khỏi HTTP và cơ sở dữ liệu:
+For clear testing, we write a **pure** policy function decoupled from HTTP and the database:
 
 ```ts
 type Action = "document:read" | "document:update" | "document:export";
@@ -219,7 +219,7 @@ function evaluateDocumentPolicy(input: AuthzInput): Decision {
   const { subject, action, resource, context } = input;
   const membership = subject.membership;
 
-  // Rào chắn áp dụng trước mọi quy tắc ALLOW.
+  // Guardrails applied before any ALLOW rules.
   if (!membership?.active) return deny("inactive-or-missing-membership");
   if (!resource) return deny("resource-not-found");
   if (
@@ -254,11 +254,11 @@ function evaluateDocumentPolicy(input: AuthzInput): Decision {
 }
 ```
 
-Hàm minh họa cách viết policy với **rào chắn từ chối ưu tiên trước** và các nhánh cho phép tường minh. Hàm nhận dữ liệu đã được chuẩn bị từ nguồn đáng tin cậy; bản thân nó **không** xác minh token, không tải membership và không thực hiện truy vấn đối tượng. `Action` là tập được khai báo rõ; API thực tế phải xác thực dữ liệu đầu vào ở runtime, kể cả khi sử dụng TypeScript.
+This function demonstrates writing a policy with **precedence-first deny guardrails** and explicit allow branches. It accepts data already prepared from trusted sources; it does **not** itself verify tokens, load memberships, or query objects. `Action` is an explicitly declared set; a real API must validate inputs at runtime, even when using TypeScript.
 
-### Nơi gọi policy trong API
+### Where to Call the Policy in an API
 
-Đoạn mã giả dưới đây cho thấy trình tự thực thi; các hàm `load...` và `audit...` đại diện cho các dịch vụ của ứng dụng:
+The pseudocode below shows the execution sequence; `load...` and `audit...` represent application services:
 
 ```ts
 async function updateDocument(request: Request, documentId: string, patch: unknown) {
@@ -289,8 +289,8 @@ async function updateDocument(request: Request, documentId: string, patch: unkno
     throw new ForbiddenError();
   }
 
-  // Validate payload, then update using cả ID và tenant, với điều kiện
-  // trạng thái phù hợp trong cùng transaction khi cần tính nhất quán.
+  // Validate payload, then update using both ID and tenant, with appropriate
+  // status conditions in the same transaction when consistency is required.
   const validatedPatch = validateDocumentPatch(patch);
   return updateDraftInTenantTransaction({
     documentId: resource.id,
@@ -300,119 +300,119 @@ async function updateDocument(request: Request, documentId: string, patch: unkno
 }
 ```
 
-Việc lọc tài nguyên theo tenant khi truy vấn và kiểm tra tenant trong policy là **hai lớp bảo vệ bổ trợ**. Không được để client tự chỉ định `role`, `policyVersion`, `tenantId` có hiệu lực hoặc kết quả `ALLOW`. Đối với thao tác ghi, phải xử lý khoảng thời gian giữa lúc kiểm tra quyền và lúc cập nhật (*time-of-check to time-of-use*): dùng transaction, điều kiện cập nhật hoặc kiểm tra lại nếu trạng thái/quyền có thể thay đổi đồng thời. Dữ liệu trả về từ thao tác đọc, truy vấn danh sách và export cũng cần áp dụng giới hạn quyền ở mức từng đối tượng, không chỉ ở endpoint.
+Filtering resources by tenant during queries and checking tenant in the policy are **two complementary layers of defense**. Never let the client specify `role`, `policyVersion`, effective `tenantId`, or an `ALLOW` result. For writes, handle the gap between check time and update time (*time-of-check to time-of-use*): use transactions, conditional updates, or re-checks if state or permissions may change concurrently. Data returned by reads, list queries, and exports must also enforce object-level restrictions, not just endpoint-level checks.
 
-**Lưu ý về ví dụ:** nhánh `read` cho phép mọi membership hợp lệ đọc tài liệu chưa xóa trong cùng tenant vì đó là chính sách nghiệp vụ giả định. Hệ thống có dữ liệu mật thường cần hạn chế thêm theo classification, ACL, owner hoặc phòng ban. Không sao chép chính sách ví dụ như một mặc định an toàn cho mọi sản phẩm.
+**Note on the example:** the `read` branch allows every active membership to read non-deleted documents within the same tenant because that is the assumed business policy. Systems holding sensitive data typically need further restrictions by classification, ACL, owner, or department. Do not copy an illustrative policy as a secure default for every product.
 
-## 7. Đặt policy ở đâu trong kiến trúc?
+## 7. Where Do Policies Live in Architecture?
 
-Với ứng dụng đơn giản, hàm policy và điểm chặn truy cập có thể nằm trong cùng service. Khi hệ thống lớn hơn, kiến trúc thường phân biệt các vai trò:
+In a simple application, the policy function and enforcement point can live inside the same service. As systems grow, architectures commonly separate responsibilities:
 
-| Thành phần | Vai trò | Ví dụ |
+| Component | Role | Example |
 | --- | --- | --- |
-| **PAP (Policy Administration Point)** | Soạn, rà soát, phê duyệt và phát hành chính sách | Repository policy có review, pipeline phát hành |
-| **PDP (Policy Decision Point)** | Đánh giá yêu cầu bằng policy và trả quyết định | `evaluateDocumentPolicy()` hoặc một authorization service |
-| **PEP (Policy Enforcement Point)** | Chặn hoặc cho phép hành động tại điểm truy cập | Middleware/API handler, service method, data gateway |
-| **PIP (Policy Information Point)** | Cung cấp thuộc tính và dữ kiện phục vụ đánh giá | IAM, membership store, kho quan hệ, cơ sở dữ liệu tài nguyên |
+| **PAP (Policy Administration Point)** | Author, review, approve, and publish policies | Reviewed policy repository, release pipeline |
+| **PDP (Policy Decision Point)** | Evaluate requests against policies and return decisions | `evaluateDocumentPolicy()` or an authorization service |
+| **PEP (Policy Enforcement Point)** | Block or allow actions at access points | Middleware/API handler, service method, data gateway |
+| **PIP (Policy Information Point)** | Supply attributes and facts needed for evaluation | IAM, membership store, relationship store, resource database |
 
 ```mermaid
 sequenceDiagram
-    actor User as Người dùng
+    actor User as User
     participant PEP as API / PEP
-    participant PIP as Dữ liệu quyền / PIP
+    participant PIP as Permission data / PIP
     participant PDP as Policy evaluator / PDP
     participant DB as Resource store
-    User->>PEP: Yêu cầu thao tác
-    PEP->>PEP: Xác thực và xác định tenant
-    PEP->>PIP: Lấy role, membership, thuộc tính
-    PIP-->>PEP: Dữ liệu đã xác minh
+    User->>PEP: Request operation
+    PEP->>PEP: Authenticate and determine tenant
+    PEP->>PIP: Fetch role, membership, attributes
+    PIP-->>PEP: Verified data
     PEP->>PDP: subject, action, resource, context
-    PDP-->>PEP: ALLOW hoặc DENY + lý do/version
+    PDP-->>PEP: ALLOW or DENY + reason/version
     alt ALLOW
-        PEP->>DB: Thao tác có ràng buộc tenant
-        DB-->>PEP: Kết quả
-        PEP-->>User: Phản hồi thành công
-    else DENY hoặc không đánh giá được
-        PEP-->>User: Từ chối / lỗi phù hợp
+        PEP->>DB: Tenant-scoped operation
+        DB-->>PEP: Result
+        PEP-->>User: Success response
+    else DENY or unable to evaluate
+        PEP-->>User: Denial / appropriate error
     end
 ```
 
-Đặc điểm cần nhớ: **PDP đưa ra quyết định, PEP bảo đảm quyết định được thực thi**. Một hệ thống có chính sách đúng trên giấy vẫn có lỗ hổng nếu một endpoint, job nền, đường tải file hoặc thao tác nội bộ bỏ qua PEP. Kiểm tra nút bấm trên frontend chỉ giúp trải nghiệm người dùng và không phải cơ chế bảo vệ dữ liệu.
+Key takeaway: **the PDP makes the decision, and the PEP ensures the decision is enforced**. A system with a sound policy on paper still has a vulnerability if an endpoint, background job, file download path, or internal operation bypasses the PEP. Checking buttons in the frontend improves UX only and is not a data protection mechanism.
 
-Nếu policy được thực thi qua một service riêng, cần thống nhất hợp đồng API, độ trễ, giới hạn timeout, dữ liệu đầu vào, logging, cách xử lý khi PDP không sẵn sàng và chiến lược cập nhật cache. **Không được cho phép truy cập chỉ vì dịch vụ kiểm tra quyền gặp lỗi.**
+If policies run in a dedicated service, align on API contracts, latency, timeout bounds, input schemas, logging, behavior when the PDP is unavailable, and cache update strategies. **Never allow access just because the authorization service encountered an error.**
 
-## 8. Quản trị vòng đời policy
+## 8. Policy Lifecycle Governance
 
-Policy thay đổi theo nhu cầu nghiệp vụ và quy định bảo mật. Mỗi thay đổi đều có thể mở rộng hoặc thu hẹp quyền của nhiều người, nên cần quản lý như một phần của hệ thống sản xuất:
+Policies evolve with business needs and security requirements. Every change can broaden or narrow access for many users, so policies must be managed as production assets:
 
-1. **Thiết kế và đặt tên:** định nghĩa action/resource rõ ràng, có ID policy, phạm vi, chủ sở hữu, mặc định từ chối và lý do cho từng ngoại lệ. Tránh tên mơ hồ như `fullAccess` không nêu tenant/tài nguyên.
-2. **Xem xét theo nguyên tắc ít quyền nhất:** cấp đủ quyền cho công việc được chấp thuận; ưu tiên điều kiện cụ thể và quyền có thời hạn khi phù hợp.
-3. **Review và kiểm thử trước khi phát hành:** đánh giá những hành vi vừa được cho phép, những hành vi vừa bị chặn, ảnh hưởng tới các tenant khác nhau và các đường truy cập ít được dùng.
-4. **Version và phát hành có kiểm soát:** version policy, ghi lại tác giả/người duyệt, dùng môi trường thử nghiệm, triển khai dần và có cách hoàn nguyên.
-5. **Kiểm toán:** ghi lại việc thay đổi policy (ai, khi nào, khác biệt gì) và quyết định runtime (chủ thể, action, resource, tenant, kết quả, policy ID/version, mã lý do) mà không ghi token hay dữ liệu nhạy cảm không cần thiết.
-6. **Thu hồi và đồng bộ:** khi membership hoặc entitlement bị thu hồi, xác định độ trễ cập nhật trong cache, token và các service; dùng TTL hoặc cơ chế invalidation phù hợp với mức độ nhạy cảm.
-7. **Quan sát hành vi:** theo dõi tỷ lệ `DENY` bất thường, lỗi PDP/PIP, quyền được cấp ngoài mong đợi và truy cập chéo tenant bị chặn; sự kiện kiểm toán phải đủ để điều tra nhưng không được lộ bí mật.
+1. **Design and naming:** define clear actions/resources, with a policy ID, scope, owner, deny-by-default behavior, and rationale for every exception. Avoid vague names like `fullAccess` that omit tenant/resource scope.
+2. **Review under least privilege:** grant only what is needed for approved work; prefer specific conditions and time-bounded access where appropriate.
+3. **Review and test before release:** inspect newly permitted behaviors, newly blocked behaviors, impact across different tenants, and rarely used access paths.
+4. **Controlled versioning and rollout:** version policies, record author/reviewer, use staging environments, roll out gradually, and maintain rollback paths.
+5. **Auditing:** record policy changes (who, when, what changed) and runtime decisions (subject, action, resource, tenant, outcome, policy ID/version, reason code) without logging tokens or unnecessary sensitive data.
+6. **Revocation and synchronization:** when membership or entitlements are revoked, determine update propagation latency across caches, tokens, and services; choose TTLs or invalidation mechanisms matching sensitivity.
+7. **Behavioral observability:** monitor anomalous `DENY` rates, PDP/PIP errors, unexpected grants, and blocked cross-tenant attempts; audit events must support investigation without leaking secrets.
 
-Ở hệ thống nhiều service, policy có thể đặt tập trung để thống nhất quản trị nhưng được đánh giá cục bộ nhằm giảm độ trễ; hoặc được đánh giá tập trung qua authorization service. Mỗi lựa chọn cần giải quyết việc **các phiên bản policy có thể không đồng bộ** và **quyết định quyền có thể được cache bao lâu**. Không tồn tại cấu hình cache an toàn cho mọi hệ thống: dữ liệu càng nhạy cảm, mức chấp nhận quyền cũ sau khi thu hồi càng phải được thiết kế chặt.
+In multi-service systems, policies may be authored centrally for unified governance while evaluated locally to reduce latency, or evaluated centrally via an authorization service. Each choice must address **version skew across services** and **how long decisions can safely be cached**. No single cache setting is safe for all systems: the more sensitive the data, the tighter the tolerance for stale grants after revocation must be.
 
-## 9. Kiểm thử policy như một hợp đồng bảo mật
+## 9. Testing Policies as a Security Contract
 
-Không nên chỉ kiểm tra các trường hợp `ALLOW`. Bộ kiểm thử cần bao phủ ranh giới giữa những yêu cầu hợp lệ và yêu cầu phải từ chối.
+Do not test only `ALLOW` cases. Test suites must cover the boundary between valid requests and requests that must be denied.
 
-| Ca kiểm thử | Input cốt lõi | Kết quả mong đợi |
+| Test Case | Core Input | Expected Outcome |
 | --- | --- | --- |
-| Đọc hợp lệ | `viewer` đang hoạt động ở `T1`, đọc tài liệu `T1` chưa xóa | `ALLOW` |
-| Sửa nháp hợp lệ | `editor` ở `T1`, sửa tài liệu `draft` ở `T1` | `ALLOW` |
-| Sửa tài liệu đã phát hành | `editor` ở `T1`, sửa tài liệu `published` | `DENY` |
-| Viewer cố sửa | `viewer` ở `T1`, sửa tài liệu `draft` | `DENY` |
-| Bị thu hồi membership | `editor` với `active=false`, tài liệu `T1` | `DENY` |
-| Đối tượng khác tenant | `admin` ở `T1`, yêu cầu tài liệu `T2` | `DENY` |
-| Context khác tenant membership | membership `T1` nhưng active tenant `T2` | `DENY` |
-| Xuất tài liệu mật hợp lệ | `admin` ở `T1`, tài liệu `restricted`, MFA đã xác minh | `ALLOW` |
-| Xuất tài liệu mật thiếu MFA | `admin` ở `T1`, tài liệu `restricted`, MFA chưa xác minh | `DENY` |
-| Thiếu resource | `resource=null` | `DENY` |
-| Tài liệu đã xóa | Bất kỳ vai trò, `status=deleted` | `DENY` |
-| Hành động chưa được định nghĩa | Input lạ sau khi parse HTTP | Từ chối từ lớp validation, tuyệt đối không thực thi |
-| Không tải được dữ liệu policy/quyền | Lỗi PIP/PDP hoặc timeout | Không thực thi; log lỗi và phản hồi phù hợp |
+| Valid read | Active `viewer` in `T1`, reading non-deleted `T1` document | `ALLOW` |
+| Valid draft edit | `editor` in `T1`, updating `draft` document in `T1` | `ALLOW` |
+| Edit published document | `editor` in `T1`, updating `published` document | `DENY` |
+| Viewer attempts edit | `viewer` in `T1`, updating `draft` document | `DENY` |
+| Revoked membership | `editor` with `active=false`, `T1` document | `DENY` |
+| Cross-tenant object | `admin` in `T1`, requesting `T2` document | `DENY` |
+| Context vs membership tenant mismatch | `T1` membership but `T2` active tenant | `DENY` |
+| Valid restricted export | `admin` in `T1`, `restricted` document, MFA verified | `ALLOW` |
+| Restricted export without MFA | `admin` in `T1`, `restricted` document, MFA unverified | `DENY` |
+| Missing resource | `resource=null` | `DENY` |
+| Deleted document | Any role, `status=deleted` | `DENY` |
+| Undefined action | Unexpected input after HTTP parsing | Rejected at validation layer, never executed |
+| Policy/permission data load failure | PIP/PDP error or timeout | Do not execute; log error and respond appropriately |
 
-Các phép kiểm tra quan trọng ở cấp tích hợp:
+Critical integration-level checks:
 
-- **BOLA/IDOR:** thay `documentId` bằng ID của đối tượng thuộc người/tenant khác; xác nhận API không trả hoặc sửa dữ liệu ngoài quyền, kể cả gọi trực tiếp bỏ qua UI.
-- **Đồng nhất đường truy cập:** cùng một chính sách có hiệu lực tại API đọc từng đối tượng, danh sách, tải file, export, GraphQL resolver, background job và service nội bộ có khả năng truy cập dữ liệu.
-- **Xung đột chính sách:** một quy tắc `ALLOW` khớp nhưng có quy tắc `DENY` áp dụng; kết quả phải theo đúng combining rule đã công bố.
-- **Thiếu dữ liệu, sai kiểu, token hết hạn, quyền mới thu hồi:** không xuất hiện `ALLOW` ngoài ý muốn khi attribute trống hoặc cache chưa được cập nhật; thử cả tình huống đồng thời cập nhật trạng thái tài nguyên.
-- **Thay đổi policy:** so sánh tập quyết định trước/sau version mới, nhất là các trường hợp từ `DENY` thành `ALLOW` để người review thấy rõ phần quyền mở rộng.
+- **BOLA/IDOR:** swap `documentId` with the ID of an object owned by another user/tenant; confirm the API neither returns nor modifies unauthorized data, even when called directly bypassing the UI.
+- **Path parity:** confirm the same policy is enforced across single-item read APIs, list APIs, file downloads, exports, GraphQL resolvers, background jobs, and internal data-access services.
+- **Policy conflicts:** an `ALLOW` rule matches while a `DENY` rule applies; verify the outcome follows the published combining rule.
+- **Missing data, type mismatches, expired tokens, newly revoked permissions:** verify no unintended `ALLOW` occurs when attributes are empty or caches lag; also test concurrent resource state updates.
+- **Policy diffs:** compare decision sets before and after a new version, especially transitions from `DENY` to `ALLOW`, so reviewers clearly see expanded access.
 
-Một thuộc tính kiểm thử hữu ích là: **với mọi tài liệu của `T2`, bất kỳ membership chỉ có ở `T1` đều không thể nhận `ALLOW`**, cho dù thay vai trò, action hay MFA. Có thể diễn đạt thành kiểm thử bảng dữ liệu hoặc property-based test. Đây là một *bất biến bảo mật* mạnh hơn việc chỉ thử một ID của tenant khác.
+A useful test property is: **for every document in `T2`, any membership existing only in `T1` can never receive `ALLOW`**, regardless of role, action, or MFA. This can be expressed as a table-driven test or property-based test. It establishes a *security invariant* stronger than testing a single cross-tenant ID.
 
-## 10. Những lỗi thiết kế policy thường gặp
+## 10. Common Policy Design Mistakes
 
-| Lỗi | Tình huống gây ra | Cách khắc phục |
+| Mistake | Failure Scenario | Remediation |
 | --- | --- | --- |
-| **Default allow** | Thêm action mới nhưng không có policy vẫn được chạy | Chỉ chấp nhận một `ALLOW` hợp lệ; còn lại từ chối |
-| **Chỉ kiểm tra role** | `admin` tenant A tải tài liệu tenant B | Ràng buộc membership, active tenant và resource tenant |
-| **Tin thuộc tính do client gửi** | Client tự khai `role=admin`, `mfaVerified=true` | Đọc dữ liệu xác thực, membership và trạng thái từ nguồn tin cậy |
-| **Policy đúng nhưng không được thực thi** | Endpoint xuất file không gọi PEP | Bảo vệ tại biên service và mọi đường tác động dữ liệu |
-| **Quy tắc chồng chéo không rõ ưu tiên** | Một `ALLOW` chung vô hiệu rào chắn `DENY` | Định nghĩa combining rule, tập ca xung đột và review |
-| **Policy khác nhau giữa các service** | Một service cho phép, service khác từ chối cùng thao tác | Quản trị version/phạm vi rõ ràng, kiểm thử hợp đồng và đồng bộ triển khai |
-| **Quyền cũ sống quá lâu** | Thành viên rời nhóm vẫn dùng token/cache cũ | Thiết kế thời gian sống, tái kiểm tra hoặc làm mất hiệu lực cache |
-| **Kiểm tra và ghi tách rời không nhất quán** | Tài liệu chuyển sang trạng thái khóa ngay sau khi được cho phép sửa | Dùng điều kiện cập nhật, transaction hoặc tái xác minh sát thao tác |
+| **Default allow** | A new action is added without a policy and still runs | Accept only a valid `ALLOW`; deny everything else |
+| **Checking role only** | `admin` of tenant A downloads tenant B's document | Bind membership, active tenant, and resource tenant |
+| **Trusting client-sent attributes** | Client self-asserts `role=admin`, `mfaVerified=true` | Read authentication, membership, and state from trusted sources |
+| **Sound policy left unenforced** | Export endpoint forgets to invoke the PEP | Enforce at service boundaries and all data-access paths |
+| **Overlapping rules without clear precedence** | A broad `ALLOW` overrides a `DENY` guardrail | Define combining rules, conflict test suites, and reviews |
+| **Inconsistent policies across services** | One service allows while another denies the same operation | Govern versions/scopes clearly, contract-test, and synchronize rollouts |
+| **Stale permissions live too long** | Departed member keeps using old tokens/caches | Design lifetimes, re-verification, or cache invalidation |
+| **Inconsistent gap between check and write** | Document becomes locked right after edit permission was granted | Use conditional updates, transactions, or re-verification near execution |
 
-## 11. Bài tập vận dụng
+## 11. Applied Exercise
 
-Một sản phẩm hỗ trợ khách hàng có hai tenant `A` và `B`, với vai trò `agent`, `lead`, `auditor`. Ticket có thuộc tính `tenantId`, `assigneeId`, `status`, `containsSensitiveData`.
+A customer support product has two tenants `A` and `B`, with roles `agent`, `lead`, and `auditor`. Tickets have attributes `tenantId`, `assigneeId`, `status`, and `containsSensitiveData`.
 
-Yêu cầu nghiệp vụ:
+Business requirements:
 
-1. `agent` chỉ được sửa ticket thuộc tenant của mình, được phân công cho chính mình và còn `open`.
-2. `lead` được phân công lại ticket trong tenant của mình, nhưng không được tác động sang tenant khác.
-3. `auditor` được đọc ticket trong tenant của mình; nếu có dữ liệu nhạy cảm thì phiên phải đáp ứng MFA.
-4. Người không có membership còn hiệu lực phải bị từ chối mọi thao tác.
+1. An `agent` may only update tickets in their own tenant that are assigned to themselves and still `open`.
+2. A `lead` may reassign tickets within their own tenant, but cannot act across tenants.
+3. An `auditor` may read tickets in their own tenant; if the ticket contains sensitive data, the session must satisfy MFA.
+4. Anyone without an active membership must be denied all operations.
 
-**Hãy tự thiết kế:** tập action phù hợp (`ticket:read`, `ticket:update`, `ticket:assign`), policy `ALLOW`/`DENY`, các attribute cần đọc từ server, vị trí PEP và ít nhất sáu ca kiểm thử (bao gồm truy cập chéo tenant, sai assignee và thiếu MFA).
+**Design on your own:** an appropriate set of actions (`ticket:read`, `ticket:update`, `ticket:assign`), `ALLOW`/`DENY` policies, server-side attributes to read, PEP placement, and at least six test cases (including cross-tenant access, wrong assignee, and missing MFA).
 
-**Gợi ý đối chiếu:** kiểm tra `membership.tenantId == ticket.tenantId` và `membership.active` là rào chắn cho **mọi** action; với `ticket:update`, cần thêm `role=agent`, `assigneeId=subject.id`, `status=open`; với `ticket:assign`, cần `role=lead`; với `ticket:read` của `auditor`, yêu cầu MFA nếu `containsSensitiveData=true`. Nếu nghiệp vụ muốn `agent` hoặc `lead` cũng được đọc ticket, phải **quy định thêm một nhánh `ALLOW` rõ ràng** thay vì mặc định suy diễn từ quyền sửa hoặc phân công.
+**Reference solution:** checking `membership.tenantId == ticket.tenantId` and `membership.active` serves as a guardrail for **every** action; `ticket:update` additionally requires `role=agent`, `assigneeId=subject.id`, and `status=open`; `ticket:assign` requires `role=lead`; `ticket:read` by an `auditor` requires MFA if `containsSensitiveData=true`. If the business wants `agent` or `lead` to read tickets as well, you must **specify an explicit `ALLOW` branch** rather than implicitly inferring it from update or assignment rights.
 
-## 12. Ghi nhớ
+## 12. Key Takeaways
 
-Một policy có chất lượng phải trả lời được **ai – làm gì – trên tài nguyên nào – trong ngữ cảnh nào**, chỉ ra trường hợp `ALLOW` rõ ràng và đảm bảo mọi trường hợp thiếu cơ sở đều bị từ chối an toàn. Chính sách cần được **đánh giá bằng dữ liệu đáng tin cậy**, **thực thi ở server**, quản lý theo phiên bản, kiểm toán và kiểm thử thường xuyên. Đây là nền tảng để triển khai RBAC, ABAC, quyền cấp đối tượng và tenant mà vẫn kiểm soát được các lỗ hổng truy cập.
+A quality policy must answer **who – does what – on which resource – in which context**, state `ALLOW` cases explicitly, and ensure every unsubstantiated case is safely denied. Policies must be **evaluated using trusted data**, **enforced server-side**, versioned, audited, and regularly tested. This is the foundation for implementing RBAC, ABAC, object-level, and tenant permissions while keeping access-control vulnerabilities under control.

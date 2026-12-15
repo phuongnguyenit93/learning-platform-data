@@ -1,144 +1,144 @@
-# Credential release sau approval
+# Credential Release After Approval
 
-Credential release sau approval là bước PAM cho phép một người, workload hoặc thành phần trung gian sử dụng credential sau khi yêu cầu đã được phê duyệt và các điều kiện cấp phát hiện tại đều thỏa mãn. Credential có thể là password quản trị, SSH key, API credential hoặc quyền ngắn hạn được tạo theo chính sách.
+Credential release after approval is the PAM step that allows a user, workload, or intermediary component to use a credential after the request has been approved and all current issuance conditions are satisfied. The credential may be an administrative password, SSH key, API credential, or short-lived privilege generated per policy.
 
-Phê duyệt là một quyết định cho một phạm vi cụ thể. Nó không nên trở thành quyền đọc vault không giới hạn. Từ thời điểm phê duyệt đến thời điểm cấp phát, tài khoản người yêu cầu, trạng thái target, quyền đích hoặc mức rủi ro có thể thay đổi. Vì vậy, PAM cần kiểm tra lại trước khi lấy và sử dụng bí mật.
+Approval is a decision for a specific scope. It should not become unrestricted vault read access. Between the time of approval and the time of issuance, the requester's account, target status, target permissions, or risk level can change. Therefore, PAM must re-verify before retrieving and using the secret.
 
-Trong chương Credential management, bài này tập trung vào ranh giới giữa một approval hợp lệ và hành động cấp phát thực tế. Mục tiêu là duy trì least privilege, giới hạn thời gian, giữ danh tính người sử dụng và tạo bằng chứng đủ để kiểm toán hoặc ứng phó sự cố.
+Within the Credential management chapter, this lesson focuses on the boundary between a valid approval and the actual release action. The objective is to maintain least privilege, time limits, consumer identity attribution, and sufficient evidence for audits or incident response.
 
-## 1. Mục tiêu và thuật ngữ
+## 1. Objectives and Terminology
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt yêu cầu, approval, quyết định cấp phát và credential đã được tiết lộ hoặc sử dụng.
-- Xác định những thuộc tính cần ràng buộc trong approval.
-- Thiết kế kiểm tra tại thời điểm release và giới hạn quyền của dịch vụ cấp phát.
-- Phân biệt hiển thị secret, cấp phát cho workload và sử dụng credential qua gateway hoặc broker.
-- Xử lý retry, phát lại, cấp phát đồng thời và lỗi giao nhận mà không giả định có thể thu hồi thông tin đã lộ.
-- Xây dựng bằng chứng nối từ người yêu cầu đến truy cập thực tế và thu hồi.
+- Distinguish requests, approvals, release decisions, and credentials that have been disclosed or used.
+- Identify attributes that must be bound within an approval.
+- Design release-time checks and privilege limits for the issuing service.
+- Distinguish secret disclosure, workload issuance, and credential usage via a gateway or broker.
+- Handle retries, replays, concurrent issuance, and delivery errors without assuming exposed information can be recalled.
+- Construct evidence chains linking the requester to actual access and revocation.
 
-| Khái niệm | Ý nghĩa trong bài |
+| Concept | Meaning in this lesson |
 | --- | --- |
-| Access request | Đề nghị sử dụng một quyền, danh tính hoặc credential trên tài nguyên xác định |
-| Approval | Quyết định chấp thuận một phạm vi và điều kiện đã được mô tả |
-| Release authorization | Quyết định hiện tại rằng một lần cấp phát cụ thể được phép thực hiện |
-| Credential release | Hành động cấp phát bí mật hoặc cho thành phần được phép sử dụng nó |
-| Checkout hoặc lease | Bản ghi theo dõi quyền sử dụng, thời hạn và các điều kiện theo thiết kế |
-| Secret disclosure | Giá trị bí mật đã được đưa ra ngoài ranh giới giữ bí mật ban đầu |
-| Credential use | Credential được dùng để xác thực hoặc thực hiện hành động tại hệ thống đích |
+| Access request | Proposal to use a privilege, identity, or credential on a specific resource |
+| Approval | Decision accepting a described scope and set of conditions |
+| Release authorization | Current decision that a specific issuance instance is permitted to execute |
+| Credential release | Act of issuing a secret or allowing an authorized component to use it |
+| Checkout or lease | Record tracking usage rights, duration, and conditions by design |
+| Secret disclosure | The secret value has been moved outside the initial confidentiality boundary |
+| Credential use | The credential is used to authenticate or perform actions on the target system |
 
-Các thuật ngữ có thể khác giữa sản phẩm. Điều cần giữ là sự khác biệt giữa chấp thuận, cấp phát, sử dụng và kết thúc quyền. Một approval thành công chưa chứng minh credential đã được lấy; một lần lấy credential cũng chưa chứng minh người dùng chỉ thực hiện đúng một hành động.
+Terminology may vary across products. What must be preserved is the distinction between approval, issuance, usage, and termination of access. A successful approval does not prove the credential was fetched; fetching a credential once also does not prove the user performed only one action.
 
-## 2. Approval phải chấp thuận điều gì?
+## 2. What Must an Approval Authorize?
 
-### 2.1. Ràng buộc với một phạm vi không mơ hồ
+### 2.1. Binding to an Unambiguous Scope
 
-| Thuộc tính | Ví dụ minh họa | Lý do cần ràng buộc |
+| Attribute | Illustrative example | Reason for binding |
 | --- | --- | --- |
-| Người hoặc workload yêu cầu | Subject ID ổn định, nguồn định danh | Tránh chuyển approval cho người khác |
-| Tài nguyên | Target ID, môi trường, tenant và phạm vi con nếu có | Tránh dùng approval development cho production |
-| Danh tính hiệu lực | Tài khoản quản trị hoặc vai trò được phép | Tránh đổi sang tài khoản có quyền mạnh hơn |
-| Mục đích và tác vụ | Bảo trì dịch vụ Orders | Giúp người phê duyệt đánh giá nhu cầu và giới hạn |
-| Phương thức cấp phát | Mở phiên qua gateway hoặc cấp token cho workload | Hiển thị password có rủi ro khác với sử dụng qua trung gian |
-| Thời gian | Khoảng được release, thời điểm kết thúc quyền | Ngăn dùng lại phê duyệt cũ ngoài cửa sổ đã chấp thuận |
-| Số lần hoặc chế độ sử dụng | Một lần mở phiên, một checkout hoặc chính sách nhiều lần | Tránh biến approval một lần thành cấp phát không giới hạn |
-| Điều kiện | Xác thực bổ sung, thiết bị, nguồn mạng, kiểm soát phiên | Gắn quyết định với ngữ cảnh cần thiết |
-| Chính sách | Policy ID và phiên bản hoặc dấu vết quyết định | Giải thích cơ sở chấp thuận và xử lý khi policy thay đổi |
+| Requesting user or workload | Stable subject ID, identity source | Prevent transferring approval to someone else |
+| Resource | Target ID, environment, tenant, and sub-scope if any | Prevent using a development approval for production |
+| Effective identity | Administrative account or permitted role | Prevent switching to a higher-privilege account |
+| Purpose and task | Maintenance of Orders service | Help approvers evaluate need and boundaries |
+| Delivery method | Open session via gateway or issue token to workload | Displaying passwords carries different risk than mediated usage |
+| Time | Release window, privilege end timestamp | Prevent reusing old approvals outside the approved window |
+| Usage count or mode | One session open, one checkout, or multi-use policy | Prevent turning a one-time approval into unlimited issuance |
+| Conditions | Step-up authentication, device, network source, session controls | Tie the decision to necessary context |
+| Policy | Policy ID and version or decision trace | Explain basis for approval and handle policy changes |
 
-Approval nên tham chiếu một bản mô tả phạm vi đã được cố định hoặc được kiểm soát phiên bản. Nếu người yêu cầu có thể sửa target, tài khoản hoặc phương thức release sau khi được duyệt mà vẫn giữ approval cũ, quyết định có thể bị dùng sai.
+An approval should reference a fixed or version-controlled scope description. If the requester can change the target, account, or release method after approval while keeping the old approval, the decision can be misused.
 
-Không ghi giá trị secret vào approval hoặc ticket. Người phê duyệt cần biết credential thuộc đối tượng nào và có quyền gì, không cần xem password để quyết định nhu cầu sử dụng.
+Do not record secret values in approvals or tickets. Approvers need to know which object the credential belongs to and what permissions it holds; they do not need to view the password to decide on operational need.
 
-### 2.2. Gắn với đối tượng logic hay phiên bản credential?
+### 2.2. Bind to a Logical Object or a Credential Version?
 
-Cần định nghĩa rõ approval áp dụng cho tài khoản hoặc vai trò logic, hay cho một phiên bản credential cụ thể. Hai cách có mục đích khác nhau.
+Clearly define whether an approval applies to a logical account or role, or to a specific credential version. Both approaches serve different purposes.
 
-Nếu approval cho phép mở phiên bằng tài khoản bảo trì và password được luân chuyển định kỳ mà quyền không đổi, có thể dùng phiên bản hiện hành theo chính sách đã thiết kế. Nếu approval yêu cầu một phiên bản xác định phục vụ nghiệp vụ đặc thù, thay phiên bản có thể đòi hỏi đánh giá lại.
+If an approval authorizes opening a session using a maintenance account whose password rotates periodically without changing permissions, the current version may be used per designed policy. If an approval requires a specific version for a specialized business flow, changing versions may demand re-evaluation.
 
-Không mặc định mọi lần rotation đều làm approval vô hiệu, cũng không mặc định đổi credential không bao giờ ảnh hưởng approval. Khi danh tính, phạm vi quyền, target hoặc mức tiết lộ thay đổi, cần đánh giá lại theo chính sách và lấy approval mới nếu phạm vi đã khác.
+Do not assume every rotation invalidates approvals, nor assume changing credentials never affects approvals. When identity, privilege scope, target, or disclosure level changes, re-evaluate per policy and obtain a new approval if the scope has changed.
 
-Với credential động, bí mật có thể chỉ được tạo sau approval. Khi đó, approval ràng buộc mẫu vai trò, tài nguyên, thời hạn và điều kiện cấp; kết quả được tạo phải được đối chiếu với các ràng buộc đó.
+With dynamic credentials, the secret may only be generated after approval. In that case, the approval binds the role template, resource, duration, and issuance conditions; the generated output must be verified against those constraints.
 
-### 2.3. Người phê duyệt phải có thẩm quyền
+### 2.3. Approvers Must Hold Proper Authority
 
-Thẩm quyền approval cần dựa trên tài nguyên, môi trường và mức rủi ro. Nếu yêu cầu phân tách nhiệm vụ, kiểm tra người yêu cầu không tự phê duyệt cho mình, kể cả qua tài khoản khác hoặc luồng ủy quyền không phù hợp.
+Approval authority should be based on resource, environment, and risk level. If separation of duties is required, verify the requester cannot self-approve, including through another account or an improper delegation flow.
 
-Ủy quyền, nhiều cấp duyệt và quorum cần có quy tắc rõ: ai có thể thay ai, trong thời gian nào, một người được tính như bao nhiêu người và thay đổi nào làm yêu cầu phải duyệt lại.
+Delegation, multi-level approvals, and quorums require explicit rules: who can substitute for whom, for what duration, how many votes one person counts as, and which changes require re-approval.
 
-Thay đổi thẩm quyền của người đã phê duyệt sau thời điểm quyết định cần có cách xử lý được định nghĩa trước. Tổ chức có thể quy định đánh giá lại các approval chưa dùng trong một số tình huống; không nên để hành vi phụ thuộc vào suy đoán của người vận hành.
+Changes to an approver's authority after a decision is made require predefined handling. An organization may mandate re-evaluating unused approvals in certain situations; behavior should not depend on operator guesswork.
 
-## 3. Chọn phương thức release theo nhu cầu
+## 3. Selecting the Release Method Based on Need
 
-| Phương thức | Luồng sử dụng | Điểm cần kiểm soát |
+| Method | Usage flow | Points to control |
 | --- | --- | --- |
-| Sử dụng qua session gateway | Gateway lấy hoặc sử dụng credential để mở phiên | Người dùng vẫn có quyền hành động ở target; cần giới hạn phiên, quyền đích và audit |
-| Broker hoặc proxy cho API | Thành phần trung gian giữ credential và thực hiện hoặc cho phép một phạm vi gọi API | Giới hạn đích, hành động, audience hoặc scope; không thành đường dùng secret tùy ý |
-| Credential hoặc token cho workload | Workload đã được xác thực nhận vật liệu cần dùng | Policy theo danh tính workload, kênh cấp phát, cache, thời hạn và thu hồi |
-| Hiển thị hoặc cho tải secret | Người được phép nhận giá trị bí mật | Sau khi tiết lộ không thể bảo đảm xóa mọi bản sao; cần điều kiện và xử lý sau sử dụng |
+| Use via session gateway | Gateway retrieves or uses credential to open session | User still has action permissions on target; restrict session, target rights, and audit |
+| Broker or proxy for APIs | Intermediary holds credential and makes or allows a scoped range of API calls | Limit targets, actions, audience, or scope; prevent arbitrary secret use |
+| Credential or token for workload | Authenticated workload receives needed material | Policy per workload identity, delivery channel, caching, lifetime, and revocation |
+| Display or allow secret download | Authorized person receives secret value | Once disclosed, deletion of all copies cannot be guaranteed; requires conditions and post-use handling |
 
-Ưu tiên phương thức đáp ứng nhu cầu với mức tiết lộ và quyền phù hợp. Không mô tả gateway là loại bỏ mọi rủi ro: người dùng có thể vẫn thực hiện tác vụ có tác động lớn nếu quyền tại target quá rộng.
+Prefer a method that meets the need with an appropriate disclosure level and permissions. Do not describe a gateway as eliminating all risk: users can still run high-impact tasks if target permissions are too broad.
 
-Approval chỉ cho phép mở phiên không mặc nhiên cho phép bấm xem password. Quyền đọc giá trị secret và quyền sử dụng credential qua trung gian cần được phân biệt nếu kiến trúc hỗ trợ.
+An approval permitting only session opening does not by default permit clicking to view the password. Permission to read secret values and permission to use credentials via an intermediary must be separated if the architecture supports it.
 
-Với workload, người phê duyệt có thể chấp thuận policy hoặc một lần chạy theo mô hình tổ chức. Mỗi lần release vẫn phải xác thực workload thật; một tên ứng dụng do client tự khai báo không đủ chứng minh danh tính.
+For workloads, approvers may authorize a policy or a specific run depending on organizational model. Each release still must authenticate the real workload; a client-declared application name does not suffice to prove identity.
 
-## 4. Tách vòng đời approval và vòng đời release
+## 4. Separating the Approval Lifecycle from the Release Lifecycle
 
 ```mermaid
 flowchart TD
-    REQUEST[Yêu cầu với phạm vi xác định] --> REVIEW[Đánh giá và phê duyệt]
-    REVIEW -->|Từ chối| DENIED[Không được release]
-    REVIEW -->|Chấp thuận| APPROVED[Approval có điều kiện]
-    APPROVED --> CHECK[Kiểm tra tại thời điểm release]
-    CHECK -->|Hết hạn, thu hồi hoặc không khớp| BLOCK[Chặn release và ghi lý do]
-    CHECK -->|Đủ điều kiện| RESERVE[Giữ chỗ lần sử dụng theo chính sách]
-    RESERVE --> FETCH[Lấy hoặc tạo credential đúng phạm vi]
-    FETCH --> DELIVER[Cấp phát hoặc sử dụng qua trung gian]
-    DELIVER --> TRACK[Theo dõi sử dụng và kết thúc]
-    TRACK --> CLOSE[Thu hồi, luân chuyển hoặc đóng theo chính sách]
+    REQUEST[Request with defined scope] --> REVIEW[Evaluate and approve]
+    REVIEW -->|Deny| DENIED[Release not permitted]
+    REVIEW -->|Approve| APPROVED[Conditional approval]
+    APPROVED --> CHECK[Check at release time]
+    CHECK -->|Expired, revoked, or mismatched| BLOCK[Block release and log reason]
+    CHECK -->|Eligible| RESERVE[Reserve usage slot per policy]
+    RESERVE --> FETCH[Fetch or generate properly scoped credential]
+    FETCH --> DELIVER[Deliver or use via intermediary]
+    DELIVER --> TRACK[Track usage and termination]
+    TRACK --> CLOSE[Revoke, rotate, or close per policy]
 ```
 
-Approval có thể đang hợp lệ trong khi một lần release cụ thể thất bại. Ngược lại, approval có thể bị thu hồi sau khi credential đã được tiết lộ; khi đó cần xử lý truy cập còn tồn tại thay vì chỉ thay trạng thái approval.
+An approval may still be valid while a specific release attempt fails. Conversely, an approval may be revoked after a credential has already been disclosed; in that case, surviving access must be addressed rather than merely changing the approval status.
 
-Không dùng một cờ `approved=true` làm toàn bộ điều kiện cho API lấy secret. Cần có định danh quyết định, phạm vi được chấp thuận, thời hạn, trạng thái sử dụng và các kiểm tra hiện tại.
+Do not use a single `approved=true` flag as the sole condition for a secret-retrieval API. Require a decision identifier, approved scope, time limits, usage status, and current checks.
 
-Một mô hình có thể theo dõi các trạng thái release như `requested`, `authorized`, `reserved`, `release_attempted`, `released`, `delivery_uncertain`, `denied`, `failed` và `closed`. Đây là tên minh họa; điều quan trọng là không gộp lỗi chắc chắn chưa tiết lộ với trường hợp có thể đã tiết lộ.
+A model might track release states such as `requested`, `authorized`, `reserved`, `release_attempted`, `released`, `delivery_uncertain`, `denied`, `failed`, and `closed`. These are illustrative names; what matters is not lumping failures known to be non-disclosing together with cases where disclosure may have occurred.
 
-## 5. Kiểm tra lại ngay trước release
+## 5. Re-checking Immediately Before Release
 
-### 5.1. Danh tính và ngữ cảnh hiện tại
+### 5.1. Current Identity and Context
 
-Xác thực chủ thể đang gửi yêu cầu release. Không chỉ tin request ID hoặc đường dẫn trong email approval. Kiểm tra chủ thể có khớp người hoặc workload được phê duyệt và còn quyền sử dụng luồng này hay không.
+Authenticate the principal submitting the release request. Do not trust only a request ID or link from an approval email. Verify the principal matches the approved user or workload and remains eligible to use this flow.
 
-Nếu chính sách yêu cầu xác thực bổ sung hoặc ngữ cảnh thiết bị, kiểm tra độ mới và tính phù hợp tại thời điểm release. Một lần xác thực từ lâu không mặc định đáp ứng mọi yêu cầu nhạy cảm.
+If policy requires step-up authentication or device context, verify freshness and compliance at release time. An old authentication event does not by default satisfy all sensitive requests.
 
-Với gateway hoặc workload được nhận credential thay người dùng, kiểm tra cả danh tính thành phần nhận và ngữ cảnh người khởi tạo nếu áp dụng. Không để caller tùy ý đổi địa chỉ nhận secret.
+For gateways or workloads receiving credentials on a user's behalf, verify both the receiving component's identity and the initiator's context where applicable. Do not let the caller arbitrarily change the secret delivery destination.
 
-### 5.2. Approval và đối tượng đích
+### 5.2. Approval and Target Object
 
-Kiểm tra approval tồn tại, không bị thu hồi, còn trong cửa sổ sử dụng và khớp phạm vi. Đối chiếu target, môi trường, tài khoản hoặc vai trò, phương thức release và giới hạn số lần.
+Check that the approval exists, is not revoked, is within the usage window, and matches the scope. Cross-check target, environment, account or role, release method, and count limits.
 
-Xác minh target chưa bị ngừng quản lý hoặc cách ly; secret đúng đối tượng; trạng thái tài khoản và credential không thuộc trường hợp bị chặn theo chính sách. Dùng định danh ổn định thay vì chỉ so tên hiển thị.
+Verify the target has not been offboarded or quarantined; the secret matches the object; and account and credential states do not fall under policy-blocked cases. Use stable identifiers rather than comparing display names alone.
 
-Đánh giá quyền hiện tại và các thay đổi có ý nghĩa sau approval. Nếu policy mới siết quyền hoặc một sự cố khiến target bị cách ly, approval cũ không nên tự trở thành đường vượt qua kiểm soát hiện hành. Cách giải quyết policy thay đổi phải được thiết kế rõ.
+Evaluate current permissions and meaningful post-approval changes. If a new policy tightens permissions or an incident quarantines the target, an old approval must not become a bypass around current controls. Handling policy changes must be clearly designed.
 
-### 5.3. Thời gian và thời hạn có hiệu lực
+### 5.3. Time and Effective Lifetimes
 
-Cần tách ít nhất ba mốc:
+Separate at least three milestones:
 
-- Hạn được dùng approval để bắt đầu release.
-- Thời điểm kết thúc quyền hoặc phiên được chấp thuận.
-- Thời hạn thực tế của credential, token hoặc grant ở hệ thống đích.
+- Deadline to use the approval to initiate release.
+- End time of the approved privilege or session.
+- Actual lifetime of the credential, token, or grant on the target system.
 
-Ví dụ, approval cho phép bắt đầu release từ 02:00 đến 02:10 UTC, còn quyền truy cập phải kết thúc trước 02:30 UTC. Một lần release lúc 02:05 không tự cho phép thêm 30 phút đến 02:35.
+For example, an approval permits starting release between 02:00 and 02:10 UTC, while access must end before 02:30 UTC. A release at 02:05 does not automatically grant an extra 30 minutes until 02:35.
 
-Nếu yêu cầu thời lượng không vừa khoảng còn lại, hệ thống có thể từ chối hoặc giảm thời lượng theo chính sách đã công bố. Đối với token hoặc grant ngắn hạn, không cấp hiệu lực vượt quá các giới hạn áp dụng và khả năng provider.
+If the requested duration exceeds the remaining window, the system may reject or cap the duration per published policy. For short-lived tokens or grants, do not issue validity exceeding applicable limits and provider capabilities.
 
-Với password tĩnh, đặt `checkout_until` trong PAM không làm password hết hiệu lực tại target. Cần cơ chế thực thi riêng như hạn chế phiên, thay credential hoặc quản lý quyền đích phù hợp.
+For static passwords, setting `checkout_until` in PAM does not expire the password at the target. Dedicated enforcement mechanisms such as session limits, credential replacement, or target privilege management are needed.
 
-### 5.4. Mã giả kiểm tra
+### 5.4. Check Pseudocode
 
-Ví dụ sau minh họa ràng buộc, không phải API của một sản phẩm:
+The following example illustrates constraints, not a product API:
 
 ```text
 subject = authenticate_current_caller(request)
@@ -153,221 +153,221 @@ perform_bound_release(credential_handle, reservation)
 record_release_outcome_without_secret(reservation, outcome)
 ```
 
-Việc kiểm tra và giữ chỗ cần được thiết kế để các yêu cầu đồng thời không cùng tiêu thụ một quyền dùng một lần. Phần lấy credential không được nhận một secret path hoặc target tùy ý nằm ngoài phạm vi đã kiểm tra.
+Verification and reservation must be designed so concurrent requests cannot both consume a one-time grant. Credential retrieval must not accept an arbitrary secret path or target outside the verified scope.
 
-Đây là mô tả logic, chưa giải quyết mọi chi tiết như giao dịch phân tán, lỗi tiến trình, thời hạn giữ chỗ hoặc chất lượng audit. Khi triển khai, phải định nghĩa hành vi cho từng điểm lỗi.
+This is a logical description and does not resolve every detail such as distributed transactions, process crashes, reservation timeouts, or audit durability. During implementation, define behavior for each failure point.
 
-## 6. Chống phát lại và xử lý cấp phát đồng thời
+## 6. Anti-Replay and Handling Concurrent Issuance
 
-### 6.1. Dùng một lần phải có trạng thái được thực thi
+### 6.1. One-Time Use Must Have Enforced State
 
-Một approval có giới hạn một lần không thể chỉ dựa vào giao diện ẩn nút sau khi bấm. Hai request có thể đến từ hai tab, hai gateway hoặc một client retry gần như cùng lúc.
+An approval limited to one use cannot rely solely on the UI hiding a button after clicking. Two requests can arrive from two tabs, two gateways, or a retrying client nearly simultaneously.
 
-Cần cơ chế cập nhật nguyên tử hoặc điều phối tương đương cho giới hạn sử dụng. Trạng thái giữ chỗ phải gắn với approval, chủ thể, đối tượng, phương thức release và lần thao tác cụ thể.
+An atomic update or equivalent coordination mechanism is required for usage limits. Reservation state must bind to the specific approval, principal, object, release method, and operation instance.
 
-Giới hạn số lần cần có nghĩa rõ ràng. Một lần mở phiên có thể gồm nhiều bước giao thức; một checkout không nhất thiết tương đương một lần xác thực ở target. Không dùng approval một lần để hứa rằng password tĩnh chỉ có thể bị sử dụng một lần sau khi đã hiển thị.
+Count limits must have clear semantics. One session open may involve multiple protocol steps; one checkout does not necessarily equal one authentication event at the target. Do not use a one-time approval to promise that a static password can only be used once after being displayed.
 
-Nếu cho phép nhiều lần, định nghĩa số lần, cửa sổ, giới hạn đồng thời và phạm vi từng lần. Đừng để việc retry trở thành cách mở thêm phiên không giới hạn.
+If multiple uses are allowed, define the count, window, concurrency limit, and scope of each use. Do not let retries become a way to open unlimited additional sessions.
 
-### 6.2. Idempotency có phạm vi
+### 6.2. Scoped Idempotency
 
-Idempotency key giúp nhận diện các lần gửi lại của cùng một thao tác khi thiết kế hỗ trợ. Nó cần được ràng buộc với danh tính, approval và tham số quan trọng.
+Idempotency keys help recognize resends of the same operation when supported by design. They must be bound to identity, approval, and critical parameters.
 
-Nếu một key cũ được dùng lại với target, người nhận hoặc phương thức khác, hệ thống phải phát hiện xung đột. Không lấy một key do client tự chọn làm bằng chứng rằng caller được phép nhận kết quả trước đó.
+If an old key is reused with a different target, recipient, or method, the system must detect a conflict. Do not treat a client-chosen key as proof that the caller is authorized to receive an earlier result.
 
-Trả trạng thái của thao tác đã có có thể an toàn hơn thực hiện release lần nữa. Nếu cho phép nhận lại một kết quả chứa secret, phải có chính sách riêng về xác thực, thời hạn, lưu trữ và số lần tiết lộ; không mặc định replay một response bí mật là vô hại.
+Returning the status of an existing operation can be safer than executing release again. If re-retrieving a secret-containing result is permitted, define explicit policy for authentication, duration, storage, and disclosure count; do not assume replaying a secret response is harmless.
 
-Không cache response plaintext vô thời hạn chỉ để làm retry dễ hơn. Trong luồng qua trung gian, có thể dùng định danh thao tác hoặc phiên đã được ràng buộc thay cho cấp lại bí mật.
+Do not cache plaintext responses indefinitely just to make retries easier. In mediated flows, bound operation or session identifiers can be used instead of re-issuing secrets.
 
-### 6.3. Không có giao nhận chắc chắn chỉ từ một lỗi timeout
+### 6.3. No Certain Delivery from a Timeout Error
 
-Xét chuỗi: PAM lấy password, gửi response và mất kết nối trước khi client xác nhận. Có ít nhất hai khả năng: client chưa nhận được, hoặc client đã nhận nhưng xác nhận bị mất.
+Consider this sequence: PAM retrieves a password, sends the response, and loses the connection before the client confirms. At least two possibilities exist: the client never received it, or the client received it but confirmation was lost.
 
-Do đó, không gán trường hợp này thành “chưa release” rồi tự động trả lại lượt sử dụng. Nên giữ trạng thái như `delivery_uncertain`, coi credential có khả năng đã được tiết lộ và xử lý theo mức rủi ro.
+Therefore, do not classify this case as "unreleased" and automatically refund the usage slot. Retain a status such as `delivery_uncertain`, treat the credential as potentially disclosed, and handle according to risk level.
 
-Nếu lỗi chắc chắn xảy ra trước khi credential có thể được cấp phát hoặc sử dụng, có thể hủy giữ chỗ theo chính sách. Tiêu chí phải dựa trên điểm lỗi quan sát được, không chỉ dựa vào việc client báo thất bại.
+If the error certainly occurred before the credential could be issued or used, the reservation may be canceled per policy. Criteria must be based on observed failure points, not solely on the client reporting failure.
 
-Với lệnh mở phiên, target có thể đã chấp nhận xác thực dù gateway chưa nhận phản hồi. Cần đối soát phiên hoặc thao tác trước khi mở thêm, tránh tạo nhiều phiên ngoài dự kiến.
+For session-opening commands, the target may have accepted authentication even if the gateway missed the response. Reconcile the session or operation before opening another, avoiding unintended duplicate sessions.
 
-## 7. Thiết kế ranh giới dịch vụ cấp phát
+## 7. Designing Release Service Boundaries
 
-### 7.1. Dịch vụ approval không cần đọc mọi secret
+### 7.1. The Approval Service Does Not Need to Read All Secrets
 
-Thành phần phê duyệt cần biết phạm vi và ngữ cảnh để quyết định. Thành phần release cần quyền sử dụng đúng credential theo quyết định hiện tại. Không nên biến việc có approval thành quyền truy vấn tùy ý vào kho secret.
+The approval component needs scope and context to decide. The release component needs permission to use the exact credential per the current decision. Holding an approval should not translate into arbitrary query rights against the secret store.
 
-Nếu dùng một authorization artifact hoặc tham chiếu giữa các dịch vụ, thành phần nhận phải kiểm tra tính xác thực, đối tượng nhận, thời hạn, phạm vi và trạng thái sử dụng theo mô hình tin cậy.
+If an authorization artifact or reference is passed between services, the receiving component must verify authenticity, intended audience, lifetime, scope, and usage status per the trust model.
 
-Một chữ ký hợp lệ không tự ngăn phát lại hoặc chứng minh quyết định vẫn còn hiệu lực sau khi bị thu hồi. Cần cơ chế kiểm tra phù hợp với thời hạn và yêu cầu thu hồi của hệ thống.
+A valid signature does not itself prevent replay or prove a decision remains valid after revocation. Verification mechanisms suited to the system's lifetimes and revocation requirements are necessary.
 
-Nếu artifact hoạt động như bearer capability, việc lấy được nó có thể mở quyền truy cập trong phạm vi tương ứng. Không đưa artifact đó vào URL, log hoặc thông báo không được bảo vệ.
+If an artifact acts as a bearer capability, obtaining it can grant access within its scope. Do not place such artifacts in URLs, logs, or unprotected messages.
 
-### 7.2. Chặn việc dùng quyền dịch vụ để đổi đối tượng
+### 7.2. Blocking Use of Service Privileges to Switch Objects
 
-Dịch vụ release có thể có quyền vault mạnh hơn người dùng cuối. Nó phải dùng đối tượng đã được ràng buộc bởi quyết định, không dùng một đường dẫn secret tùy ý từ caller.
+The release service may hold stronger vault privileges than end users. It must use the object bound by the decision, not an arbitrary secret path from the caller.
 
-Ví dụ, request được duyệt cho `asset:orders-prod-02` với tài khoản bảo trì không được phép thay một tham số để lấy credential quản trị domain. Kiểm tra chỉ ở giao diện không đủ; backend thực hiện thao tác phải giữ ràng buộc.
+For example, a request approved for `asset:orders-prod-02` with a maintenance account must not allow swapping a parameter to retrieve a domain admin credential. UI-only validation is insufficient; the executing backend must preserve the binding.
 
-Đích nhận cũng cần cố định hoặc được suy ra từ cấu hình tin cậy: gateway được phân công, workload đã xác thực hoặc kênh người dùng đã được cho phép. Không gửi secret tới một callback URL do người yêu cầu tự thay sau approval.
+The recipient must also be fixed or derived from trusted configuration: an assigned gateway, authenticated workload, or permitted user channel. Do not send secrets to a callback URL modified by the requester after approval.
 
-### 7.3. Bảo vệ kênh và dữ liệu phụ trợ
+### 7.3. Protecting Channels and Auxiliary Data
 
-Cấp phát qua kênh được bảo vệ và xác minh đúng bên nhận theo kiến trúc. Hạn chế lưu secret trong browser cache, log, tracing, thông báo lỗi, file tạm và công cụ hỗ trợ.
+Deliver over a protected channel and verify the proper recipient per architecture. Restrict secret storage in browser caches, logs, tracing, error messages, temporary files, and support tools.
 
-Nếu cho hiển thị secret, giao diện cần làm rõ thao tác đang tiết lộ bí mật. Các hạn chế sao chép hoặc thời gian hiển thị chỉ là biện pháp hỗ trợ; chúng không chứng minh người dùng chưa ghi nhớ, chụp lại hoặc lưu ở nơi khác.
+If secret display is permitted, the UI must make clear the action discloses a secret. Copy restrictions or display timers are only supporting measures; they do not prove the user did not memorize, photograph, or save it elsewhere.
 
-Với workload, tránh truyền secret trong tham số dòng lệnh hoặc URL nếu có thể làm lộ qua lịch sử, quan sát tiến trình hoặc access log. Cách phân phối cụ thể cần phù hợp môi trường và không mở rộng quyền đọc ngoài consumer được phép.
+For workloads, avoid passing secrets in command-line arguments or URLs where they can leak via history, process inspection, or access logs. Concrete distribution methods must suit the environment and not expand read permissions beyond authorized consumers.
 
-## 8. Audit từ approval đến kết thúc sử dụng
+## 8. Auditing from Approval to End of Usage
 
-| Mốc | Nội dung nên có |
+| Milestone | Content that should exist |
 | --- | --- |
-| Tạo yêu cầu | Request ID, chủ thể, mục đích, target, danh tính hiệu lực, phương thức và thời gian đề nghị |
-| Phê duyệt | Approval ID, người có thẩm quyền, phạm vi đã chấp thuận, điều kiện và thời điểm |
-| Đánh giá release | Danh tính hiện tại, policy hoặc decision reference, kết quả và mã lý do |
-| Giữ chỗ sử dụng | Release ID, approval liên quan, giới hạn và trạng thái giữ chỗ |
-| Lấy hoặc tạo credential | Tham chiếu đối tượng và phiên bản khi phù hợp, thành phần thực hiện, kết quả |
-| Cấp phát hoặc mở phiên | Bên nhận đã được ràng buộc, phương thức, session hoặc operation ID, kết quả quan sát |
-| Lỗi giao nhận | Điểm lỗi, khả năng đã tiết lộ, trạng thái chưa rõ và hành động tiếp theo |
-| Kết thúc | Check-in, đóng phiên, thu hồi quyền, luân chuyển hoặc lỗi cần xử lý |
+| Request creation | Request ID, principal, purpose, target, effective identity, method, and proposed duration |
+| Approval | Approval ID, authorized approver, approved scope, conditions, and timestamp |
+| Release evaluation | Current identity, policy or decision reference, outcome, and reason code |
+| Usage reservation | Release ID, related approval, limits, and reservation status |
+| Credential retrieval or generation | Object and version references where appropriate, executing component, outcome |
+| Delivery or session opening | Bound recipient, method, session or operation ID, observed outcome |
+| Delivery error | Failure point, potential disclosure, uncertain state, and next action |
+| Termination | Check-in, session closure, privilege revocation, rotation, or errors needing handling |
 
-Không ghi password, token, private key hoặc response body chứa bí mật vào audit. Tham chiếu secret version không phải giá trị secret và vẫn cần phân quyền phù hợp.
+Do not log passwords, tokens, private keys, or response bodies containing secrets into audits. Secret version references are not secret values and still require appropriate access control.
 
-Nên phân biệt `release_intent_recorded`, `credential_obtained`, `delivery_attempted` và kết quả cuối theo khả năng quan sát. Một response HTTP thành công không chứng minh người dùng chưa sao chép secret; một timeout cũng không chứng minh secret chưa tới nơi.
+Distinguish `release_intent_recorded`, `credential_obtained`, `delivery_attempted`, and final outcomes per observability. An HTTP success response does not prove the user did not copy the secret; a timeout also does not prove the secret failed to arrive.
 
-Nếu yêu cầu bằng chứng bền vững trước release, thiết kế cần có điểm xác nhận lưu phù hợp. Ghi intent trước và kết quả sau có thể giúp điều tra, nhưng không tự tạo một giao dịch nguyên tử bao phủ vault, mạng và hệ thống đích.
+If durable evidence is required prior to release, the design needs an appropriate write-confirmation point. Recording intent beforehand and outcome afterward aids investigation, without forming an atomic transaction spanning vault, network, and target system.
 
-Khi tiến trình dừng giữa các bước, trạng thái dở phải được đối soát. Không tự bổ sung sự kiện thành công chỉ để chuỗi audit có vẻ hoàn chỉnh.
+When execution halts mid-step, incomplete states must be reconciled. Do not fabricate success events merely to make the audit trail look complete.
 
-Nối danh tính gốc với danh tính hiệu lực ở target. Gateway có thể dùng tài khoản chung, còn người yêu cầu là một tài khoản cá nhân; chỉ ghi tài khoản chung sẽ làm mất trách nhiệm theo người.
+Link the original identity to the effective target identity. A gateway may use a shared account while the requester is a personal account; logging only the shared account loses individual accountability.
 
-## 9. Kết thúc quyền và xử lý credential sau release
+## 9. Ending Access and Handling Credentials After Release
 
-### 9.1. Check-in là một tín hiệu quản lý
+### 9.1. Check-in Is a Management Signal
 
-Người dùng bấm check-in có thể cho biết họ đã xong việc. Nó không chứng minh mọi bản sao secret đã bị xóa, session đã đóng hoặc token đã hết hiệu lực.
+A user clicking check-in may indicate they finished work. It does not prove all secret copies were deleted, sessions closed, or tokens expired.
 
-Với credential tĩnh đã được tiết lộ, chính sách có thể yêu cầu luân chuyển sau sử dụng. Việc thay đổi cần xét phụ thuộc và các checkout khác; không đổi password của một service account dùng chung mà chưa điều phối các consumer.
+For disclosed static credentials, policy may require post-use rotation. Changes must account for dependencies and other checkouts; do not change the password of a shared service account without coordinating consumers.
 
-Nếu checkout độc quyền là yêu cầu, phải có cơ chế thực thi và xử lý ngoại lệ. Một ô đánh dấu trong request không ngăn hai người biết cùng password qua một kênh khác.
+If exclusive checkout is required, there must be enforcement and exception handling. A checkbox in a request does not stop two people from knowing the same password via another channel.
 
-### 9.2. Credential ngắn hạn và quyền JIT
+### 9.2. Short-Lived Credentials and JIT Privileges
 
-Credential hoặc grant ngắn hạn có thể giới hạn hiệu lực nếu hệ thống đích thực thi đúng thời hạn. Theo dõi kết quả tạo, hết hạn và thu hồi; không coi thời hạn trong metadata PAM là đủ.
+Short-lived credentials or grants can limit validity if the target system enforces lifetimes properly. Track creation, expiration, and revocation outcomes; do not treat PAM metadata expiration as sufficient.
 
-Thu hồi approval sau release cần kích hoạt hành động phù hợp nếu chính sách yêu cầu: chặn cấp phát mới, kết thúc phiên khi được hỗ trợ, thu hồi quyền đích hoặc luân chuyển credential đã tiết lộ.
+Revoking an approval after release must trigger appropriate actions if policy requires: blocking new releases, terminating sessions where supported, revoking target privileges, or rotating disclosed credentials.
 
-Đổi password hoặc client secret không nhất thiết đóng phiên đã xác thực hay vô hiệu hóa mọi access token đã cấp. Xử lý các đối tượng đó theo cơ chế của hệ thống đích và provider.
+Changing a password or client secret does not necessarily close authenticated sessions or invalidate all issued access tokens. Handle those objects via the target system's and provider's mechanisms.
 
-### 9.3. Giới hạn tác vụ JEA
+### 9.3. JEA Task Restrictions
 
-Approval chỉ cho phép một tập tác vụ cần được nối tới cơ chế thực thi tại gateway, endpoint hoặc môi trường tương ứng. Ghi “chỉ khởi động lại dịch vụ” trong lý do không tự chặn một shell toàn quyền.
+An approval permitting only a subset of tasks must connect to enforcement mechanisms at the gateway, endpoint, or relevant environment. Writing "restart service only" in the justification does not block a full-privilege shell.
 
-Nếu nền tảng không thể giới hạn tác vụ như yêu cầu, phải điều chỉnh mô hình quyền hoặc đánh giá lại phạm vi trước release. Bản ghi phiên hỗ trợ giám sát và điều tra, không tự thay thế cơ chế chặn hành động.
+If the platform cannot restrict tasks as required, adjust the privilege model or re-evaluate scope prior to release. Session recordings support monitoring and investigation; they do not replace action-blocking mechanisms.
 
-## 10. Lỗi và đường khẩn cấp
+## 10. Failures and Emergency Paths
 
-| Tình huống | Hành vi cần xác định |
+| Scenario | Behavior to define |
 | --- | --- |
-| Approval service không phản hồi | Không tự chuyển yêu cầu chưa xác minh thành đã được duyệt; dùng cơ chế ngoại lệ đã thiết kế nếu cần |
-| Policy đã thay đổi | Đánh giá theo quy tắc hiện hành và yêu cầu duyệt lại khi phạm vi không còn phù hợp |
-| Vault không lấy được credential | Ghi thất bại hoặc chưa rõ đúng điểm lỗi; không gửi secret cũ không được xác minh để thay thế |
-| Credential không khớp target | Đối soát hoặc khôi phục theo quy trình; không thử lặp lại vô hạn |
-| Audit chưa đạt mức bền vững bắt buộc | Áp dụng chế độ vận hành đã phê duyệt; không âm thầm bỏ yêu cầu bằng chứng |
-| Bên nhận mất kết nối | Giữ trạng thái có thể đã tiết lộ và xử lý retry có kiểm soát |
-| Hết hạn trong khi chờ cấp phát | Kiểm tra lại trước hành động tiếp theo, không kéo dài quyền chỉ vì hàng đợi chậm |
+| Approval service unresponsive | Do not automatically turn unverified requests into approved; use designed exception mechanism if needed |
+| Policy has changed | Evaluate against current rules and require re-approval when scope no longer fits |
+| Vault cannot retrieve credential | Record failure or uncertainty at exact failure point; do not send unverified old secrets as substitutes |
+| Credential mismatches target | Reconcile or recover per procedure; do not retry infinitely |
+| Audit lacks mandatory durability | Apply approved operating mode; do not silently drop evidence requirements |
+| Recipient disconnects | Retain potentially disclosed state and handle controlled retries |
+| Expires while waiting for issuance | Re-verify before next action; do not extend rights merely because the queue was slow |
 
-Việc dùng quyết định đã cache hoặc artifact còn hạn khi dịch vụ trung tâm gián đoạn chỉ phù hợp nếu có mô hình tin cậy và quy tắc thu hồi đã được thiết kế. Không coi cache là lý do mặc định để bỏ kiểm tra.
+Using cached decisions or unexpired artifacts during central service outages is appropriate only with a designed trust model and revocation rules. Do not treat caching as a default excuse to skip checks.
 
-Break-glass là một quy trình khẩn cấp riêng với người chịu trách nhiệm, phạm vi, thời hạn, cảnh báo và đối soát sau sử dụng. Nó không nên là nhánh ẩn tự cho phép release mỗi khi workflow bình thường gặp lỗi.
+Break-glass is a separate emergency workflow with an accountable owner, scope, duration, alerting, and post-use reconciliation. It should not be a hidden branch automatically permitting release whenever normal workflows fail.
 
-Trong sự cố nghi lộ credential, bảo toàn bằng chứng và phối hợp với owner. Có thể cần thu hồi hoặc thay credential tại target, xử lý token và phiên đã cấp, không chỉ hủy một approval trong PAM.
+During suspected credential compromise incidents, preserve evidence and coordinate with owners. Revoking or changing the credential at the target and handling issued tokens and sessions may be required, not just canceling an approval in PAM.
 
-## 11. Tình huống: release cho bảo trì production
+## 11. Scenario: Release for Production Maintenance
 
-An cần bảo trì một máy chủ Orders trong khoảng 02:00–02:30 UTC. Yêu cầu chỉ cho phép mở một phiên qua gateway bằng vai trò bảo trì, có xác thực bổ sung và giới hạn tác vụ theo khả năng thực thi đã cấu hình.
+An needs to maintain an Orders server between 02:00–02:30 UTC. The request permits only opening one session via a gateway using a maintenance role, with step-up authentication and task restrictions per configured enforcement capabilities.
 
-### Bước 1: Phê duyệt đúng phạm vi
+### Step 1: Scoped Approval
 
-Người có thẩm quyền chấp thuận `req-205` thành `approval-571`. Phạm vi được cố định: An, target Orders production, vai trò bảo trì, phương thức gateway, một lần mở phiên và thời điểm kết thúc quyền trước 02:30.
+An authorized approver approves `req-205` into `approval-571`. The scope is fixed: An, Orders production target, maintenance role, gateway method, one session open, and access ending before 02:30.
 
-Approval cho phép bắt đầu release đến 02:10. Nó không cho phép An xem password hoặc đổi sang target khác.
+The approval permits initiating release until 02:10. It does not permit An to view the password or switch to another target.
 
-### Bước 2: Kiểm tra trước release
+### Step 2: Pre-Release Verification
 
-Lúc 02:05, An xác thực và yêu cầu mở phiên. PAM đối chiếu danh tính, xác thực bổ sung, trạng thái approval, policy hiện tại và target. Thời lượng đề nghị được giới hạn để không vượt 02:30.
+At 02:05, An authenticates and requests opening a session. PAM checks identity, step-up authentication, approval state, current policy, and target. Requested duration is capped so it does not exceed 02:30.
 
-Password có thể đã được rotation sau thời điểm approval. Nếu phạm vi được duyệt là tài khoản logic với quyền không đổi, hệ thống lấy phiên bản hiện hành theo policy. Nếu tài khoản nay có quyền khác ngoài phạm vi được duyệt, cần dừng để đánh giá lại.
+The password may have rotated after approval time. If the approved scope was the logical account with unchanged privileges, the system fetches the current version per policy. If the account now holds privileges outside the approved scope, halt for re-evaluation.
 
-### Bước 3: Giữ chỗ và mở phiên
+### Step 3: Reservation and Session Opening
 
-Hai tab cùng gửi yêu cầu. Cơ chế giữ chỗ chỉ cho một lần sử dụng mới; request còn lại nhận trạng thái thao tác đã tồn tại hoặc bị từ chối theo quy tắc.
+Two tabs submit requests simultaneously. The reservation mechanism allows only one new usage; the other request receives the existing operation status or is denied per rules.
 
-Gateway được ràng buộc với đúng target lấy credential và mở phiên. Audit nối An, approval, release ID, tài khoản hiệu lực và session ID.
+The gateway is bound to the exact target, retrieves the credential, and opens the session. Audit links An, approval, release ID, effective account, and session ID.
 
-### Bước 4: Giao nhận chưa rõ
+### Step 4: Uncertain Delivery
 
-Giả sử gateway đã gửi xác thực tới target nhưng kết nối điều khiển bị gián đoạn. PAM không tự kết luận chưa có phiên rồi cấp thêm một lần mở mới. Nó giữ trạng thái chưa rõ và đối soát gateway hoặc target.
+Suppose the gateway sent authentication to the target, but the control connection dropped. PAM does not assume no session exists and grant another open. It keeps an uncertain state and reconciles with the gateway or target.
 
-Nếu phiên đã tồn tại, quy trình xử lý phiên đó theo chính sách. Nếu cần release mới, phải có quyết định phù hợp thay vì tự xóa dấu vết lượt dùng trước.
+If a session already exists, the workflow handles that session per policy. If a new release is needed, an appropriate decision is required rather than erasing traces of the prior attempt.
 
-### Bước 5: Kết thúc và xác minh
+### Step 5: Termination and Verification
 
-Phiên kết thúc, quyền tạm được thu hồi hoặc hết hiệu lực theo cơ chế đích. Nếu còn lỗi thu hồi, hồ sơ chưa được mô tả là hoàn tất an toàn chỉ vì An đã đóng cửa sổ.
+The session ends, and temporary privileges are revoked or expire per target mechanism. If revocation errors remain, the record is not described as safely completed merely because An closed the window.
 
-Nếu một ngoại lệ cho phép hiển thị password, việc kết thúc cửa sổ hiển thị cũng không thu hồi bản sao. Phải áp dụng chính sách sau tiết lộ dành riêng cho phương thức đó.
+If an exception allowed displaying the password, ending the display window still does not revoke copies. Post-disclosure policy specific to that method must be applied.
 
-## 12. Ma trận kiểm thử chấp nhận
+## 12. Acceptance Testing Matrix
 
-Các trường hợp dưới đây phục vụ thiết kế và kiểm thử trong môi trường được chấp thuận. Không cần dùng credential production để kiểm tra hành vi logic.
+The following cases serve design and testing in approved environments. Production credentials are not required to test logical behavior.
 
-| Trường hợp | Kết quả cần đạt |
+| Case | Required outcome |
 | --- | --- |
-| Người đúng, approval hợp lệ, target và phương thức khớp | Release đúng phạm vi và có bằng chứng |
-| Người khác dùng approval của An | Bị từ chối dù biết approval ID |
-| Thay target, tài khoản hoặc secret path | Bị từ chối hoặc yêu cầu đánh giá mới |
-| Approval mở phiên được dùng để xem password | Bị chặn nếu chưa được phép phương thức tiết lộ đó |
-| Approval hết hạn, bị thu hồi hoặc chưa tới cửa sổ | Không release mới ngoài điều kiện |
-| Chủ thể đã bị vô hiệu hóa sau approval | Xử lý theo policy hiện tại, không chỉ tin trạng thái approved cũ |
-| Hai yêu cầu đồng thời dùng approval một lần | Không tạo hai lần cấp phát mới trái giới hạn |
-| Retry cùng idempotency key và cùng ngữ cảnh | Nhận trạng thái hoặc kết quả theo chính sách, không tạo thao tác mới ngoài ý muốn |
-| Idempotency key cũ nhưng tham số khác | Phát hiện xung đột và chặn dùng sai |
-| Timeout sau khi đã có thể tiết lộ | Giữ trạng thái chưa rõ, không tự hoàn lại lượt dùng |
-| Thời gian chờ làm vượt hạn truy cập | Từ chối hoặc giảm thời lượng đúng quy tắc |
-| Policy hoặc quyền target thay đổi có ý nghĩa | Đánh giá lại và duyệt mới khi cần |
-| Thu hồi approval sau release | Chặn release mới và xử lý truy cập còn tồn tại theo thiết kế |
-| Log hoặc tracing ở nhánh lỗi | Không chứa secret, token nhạy cảm hoặc thông tin đủ để cấp phát trái phép |
-| Check-in hoặc kết thúc phiên | Phân biệt tín hiệu kết thúc với kết quả thu hồi thực tế |
+| Right person, valid approval, matching target and method | Scoped release with evidence |
+| Someone else uses An's approval | Denied even if knowing approval ID |
+| Changing target, account, or secret path | Denied or requires new evaluation |
+| Session-open approval used to view password | Blocked unless that disclosure method is authorized |
+| Approval expired, revoked, or before window | No new release outside conditions |
+| Principal disabled after approval | Handled per current policy, not merely trusting old approved state |
+| Two concurrent requests using one-time approval | Does not create two new releases violating limits |
+| Retry with same idempotency key and context | Receives status or result per policy; no unintended new operation |
+| Old idempotency key with different parameters | Conflict detected and misuse blocked |
+| Timeout after potential disclosure | Uncertain state kept; usage slot not automatically refunded |
+| Wait time exceeds access deadline | Denied or duration capped per rules |
+| Meaningful policy or target privilege change | Re-evaluated and re-approved as needed |
+| Approval revoked after release | New releases blocked; surviving access handled per design |
+| Logs or traces on error branches | Contain no secrets, sensitive tokens, or info sufficient for unauthorized release |
+| Check-in or session termination | Distinguishes termination signal from actual revocation outcome |
 
-Ghi kết quả bằng định danh thao tác, điều kiện, kết quả quan sát và tham chiếu audit. Không lưu giá trị credential vào báo cáo kiểm thử.
+Record results using operation identifiers, conditions, observed outcomes, and audit references. Do not store credential values in test reports.
 
-## 13. Chỉ số vận hành và lỗi thiết kế thường gặp
+## 13. Operational Metrics and Common Design Flaws
 
-Các chỉ số hữu ích gồm thời gian từ approval đến release, tỷ lệ release bị từ chối sau approval, approval hết hạn chưa dùng, thao tác giao nhận chưa rõ, số lần phát lại bị chặn và công việc thu hồi hoặc luân chuyển chưa hoàn tất.
+Useful metrics include time from approval to release, post-approval release rejection rate, unused expired approvals, uncertain delivery operations, blocked replay count, and incomplete revocation or rotation work.
 
-Thời gian chờ dài có thể phản ánh workflow khó dùng, nhưng không nên khắc phục bằng cách mở hạn approval vô thời hạn. Cần xem lại quy trình, lịch bảo trì và cách cấp quyền trong phạm vi phù hợp.
+Long wait times may reflect an awkward workflow, yet should not be fixed by making approval windows indefinite. Review processes, maintenance schedules, and entitlement-granting methods within appropriate scope.
 
-| Lỗi thiết kế | Hệ quả | Cách xử lý |
+| Design flaw | Consequence | Remediation |
 | --- | --- | --- |
-| Chỉ kiểm tra cờ approved | Bỏ qua danh tính, phạm vi và thay đổi hiện tại | Có quyết định release với ràng buộc đầy đủ |
-| Approval không cố định target hoặc phương thức | Có thể đổi đối tượng hoặc tăng mức tiết lộ | Ràng buộc phạm vi và kiểm soát phiên bản |
-| Giới hạn một lần chỉ nằm trên giao diện | Request đồng thời có thể cấp phát nhiều lần | Thực thi giới hạn ở backend bằng trạng thái bền vững |
-| Timeout được coi là chắc chắn chưa tiết lộ | Retry có thể làm lộ thêm hoặc mở thêm phiên | Theo dõi trạng thái chưa rõ và đối soát |
-| Check-in được coi là đã thu hồi password | Bản sao đã lấy vẫn có thể dùng | Thực thi xử lý credential tại target theo chính sách |
-| Approval cho tác vụ hẹp nhưng cấp shell toàn quyền | Quyền thực tế vượt phạm vi được chấp thuận | Áp dụng cơ chế quyền đích và giới hạn tác vụ phù hợp |
-| Dịch vụ release tin secret path từ caller | Quyền dịch vụ có thể bị dùng để lấy secret khác | Suy ra đối tượng từ quyết định đã được ràng buộc |
-| Chỉ có audit approval | Không biết ai đã nhận hoặc dùng credential | Nối release, phiên, sử dụng và thu hồi |
+| Checking only an approved flag | Ignores identity, scope, and current changes | Enforce release decision with full bindings |
+| Approval does not fix target or method | Allows object switching or increased disclosure | Bind scope and control versions |
+| One-time limit only in UI | Concurrent requests can release multiple times | Enforce limits backend-side with durable state |
+| Timeout treated as certainly undisclosed | Retries may leak further or open extra sessions | Track uncertain states and reconcile |
+| Check-in treated as password revoked | Already fetched copies remain usable | Enforce target credential handling per policy |
+| Approval for narrow task grants full shell | Actual privileges exceed approved scope | Apply appropriate target privilege and task restrictions |
+| Release service trusts caller secret path | Service privileges can fetch other secrets | Derive objects from bound decision |
+| Only approval auditing exists | Unknown who received or used credentials | Link release, session, usage, and revocation |
 
-## 14. Bài thực hành thiết kế
+## 14. Design Exercise
 
-Thiết kế hai luồng: người quản trị mở phiên SSH qua gateway và workload nhận token gọi API sau khi một lần chạy được chấp thuận.
+Design two flows: an administrator opening an SSH session via a gateway, and a workload receiving an API token after a single run is approved.
 
-1. Xác định các trường approval và phân biệt đối tượng logic với phiên bản credential.
-2. Chọn phương thức release, danh tính bên nhận và cách ngăn đổi đích cấp phát.
-3. Liệt kê kiểm tra hiện tại trước khi lấy secret hoặc tạo token.
-4. Thiết kế giới hạn một lần, idempotency và hành vi khi hai request đến đồng thời.
-5. Mô tả ba lỗi: trước khi lấy credential, sau khi gửi nhưng chưa có xác nhận và sau khi target đã chấp nhận xác thực.
-6. Xác định điều gì thực thi thời hạn ở PAM và ở hệ thống đích.
-7. Lập chuỗi audit không chứa secret, gồm cả trạng thái chưa rõ và lỗi thu hồi.
-8. Viết tiêu chí đóng hồ sơ sau check-in hoặc kết thúc phiên.
+1. Define approval fields and distinguish logical objects from credential versions.
+2. Select release method, recipient identity, and how to prevent switching release targets.
+3. List current checks prior to fetching secrets or generating tokens.
+4. Design one-time limits, idempotency, and behavior when two requests arrive concurrently.
+5. Describe three failures: before fetching credentials, after sending without confirmation, and after the target accepted authentication.
+6. Specify what enforces lifetimes in PAM and at the target system.
+7. Build a secret-free audit chain, including uncertain states and revocation errors.
+8. Write closure criteria after check-in or session termination.
 
-Bản thiết kế đạt yêu cầu khi mỗi lần release đều có phạm vi được chấp thuận, quyết định hiện tại và bằng chứng về kết quả quan sát. Một approval chỉ có ý nghĩa kiểm soát khi được nối tới cách credential thực sự được cấp phát, sử dụng và kết thúc quyền.
+A design meets requirements when every release has an approved scope, a current decision, and evidence of observed outcomes. An approval holds control significance only when connected to how the credential is actually issued, used, and terminated.

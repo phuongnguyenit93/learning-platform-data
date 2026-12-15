@@ -1,142 +1,142 @@
-# Kiểm soát khóa tái liên kết
+# Controlling Re-linking Keys
 
-## 1. Bối cảnh: dữ liệu đã đổi mã vẫn có thể được gắn lại với một người
+## 1. Context: Recoded Data Can Still Be Tied Back to an Individual
 
-Một nền tảng học trực tuyến muốn phân tích tiến độ học mà không đưa họ tên, email, mã học sinh hoặc thông tin hỗ trợ cá nhân vào data warehouse. Đội kỹ thuật thay mã học viên thật bằng **learner_token** và giữ một bảng ánh xạ riêng để có thể trả kết quả về đúng tài khoản khi thực hiện một tác vụ được phép.
+An online learning platform wants to analyze study progress without putting full names, emails, student IDs, or personal support details into the data warehouse. The engineering team replaces real learner IDs with **learner_token** and keeps a separate mapping table to route results back to the right accounts for authorized operations.
 
-Sau triển khai, các báo cáo chỉ còn token. Tuy nhiên, một nhân viên có quyền đọc bảng ánh xạ vẫn có thể nối từng token với người học; một service account được dùng ở nhiều mục đích có thể nối hành vi xuyên sản phẩm; và nếu khóa HMAC bị lộ, người có danh sách email ứng viên có thể kiểm tra các giả thuyết về danh tính. Dữ liệu đã **pseudonymized** nhưng **chưa trở thành ẩn danh**.
+After deployment, reports display only tokens. Yet an employee authorized to read the mapping table can still link every token to a learner; a service account reused across multiple purposes can link behaviors across products; and if an HMAC key leaks, anyone holding a candidate email list can test hypotheses about identities. The data is **pseudonymized**, yet **has not become anonymous**.
 
-**Kiểm soát khóa tái liên kết** là việc bảo vệ và quản trị mọi thông tin, bí mật hoặc khả năng kỹ thuật cho phép gắn một bút danh/pseudonym về người thật hoặc kết nối các bản ghi của cùng một người. Nó bao gồm **bảng ánh xạ, token vault, khóa mật mã, pepper, tài khoản dịch vụ, quyền truy vấn, dữ liệu đối chiếu và những con đường suy diễn không cần khóa**.
+**Controlling re-linking keys** means protecting and governing every piece of information, secret, or technical capability that allows tying a pseudonym back to a real person or connecting records belonging to the same person. It encompasses **mapping tables, token vaults, cryptographic keys, peppers, service accounts, query privileges, cross-reference datasets, and key-less inference paths**.
 
-Bài thuộc chương **Pseudonymization và anonymization** trong học phần **SECURITY_DATA_PROTECTION_PRIVACY**, gắn với mục tiêu bảo vệ quyền riêng tư xuyên vòng đời: thu thập tối thiểu, đúng mục đích, minh bạch, Privacy by Design, quyền chủ thể, quản trị chia sẻ, thời hạn lưu/xóa và đánh giá tác động quyền riêng tư.
+This lesson belongs to the **Pseudonymization and Anonymization** chapter in the **SECURITY_DATA_PROTECTION_PRIVACY** module, tied to lifecycle privacy protection: minimal collection, purpose alignment, transparency, Privacy by Design, subject rights, sharing governance, retention/deletion limits, and privacy impact assessments.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài học, người đọc có thể:
+After completing this lesson, readers will be able to:
 
-1. Phân biệt **pseudonymization, anonymization, encryption, tokenization, hashing và re-identification**.
-2. Xác định **khóa tái liên kết** theo nghĩa rộng, không chỉ khóa AES.
-3. Thiết kế ranh giới **dữ liệu pseudonymized** và **thông tin bổ sung giúp tái nhận dạng**.
-4. Lập **inventory** của mapping, token, secret, key versions, backups và quyền truy cập.
-5. Áp dụng **purpose/tenant separation, least privilege, JIT, SoD và dual control** phù hợp rủi ro.
-6. Hiểu vai trò **KMS/HSM, envelope encryption, HMAC, key derivation và key lifecycle**.
-7. Thiết kế quy trình **re-link có lý do, thẩm quyền, giới hạn đầu ra và audit an toàn**.
-8. Xử lý **rotation, migration, revocation, compromise, restore và key destruction** mà không làm mất quyền hợp pháp hoặc tự nhận đã ẩn danh.
-9. Đánh giá **linkage attacks** qua quasi-identifiers, dữ liệu ngoài và thông tin suy diễn, kể cả khi khóa được bảo vệ.
-10. Kiểm thử kiến trúc trên **dataset tổng hợp** và xây cơ chế giám sát, incident response, DSAR/deletion và vendor controls.
+1. Distinguish **pseudonymization, anonymization, encryption, tokenization, hashing, and re-identification**.
+2. Identify **re-linking keys** in the broad sense, beyond AES keys alone.
+3. Architect boundaries between **pseudonymized data** and **re-identifying additional information**.
+4. Build an **inventory** of mappings, tokens, secrets, key versions, backups, and access privileges.
+5. Enforce **purpose/tenant separation, least privilege, JIT, SoD, and dual control** proportionate to risk.
+6. Understand the roles of **KMS/HSM, envelope encryption, HMAC, key derivation, and key lifecycles**.
+7. Design **re-linking workflows with valid rationale, authority, minimized outputs, and secure auditing**.
+8. Manage **rotation, migration, revocation, compromise, restores, and key destruction** without breaking lawful rights or falsely claiming anonymity.
+9. Assess **linkage attacks** via quasi-identifiers, external data, and inferred details even when keys stay protected.
+10. Test architectures on **synthetic datasets** and build monitoring, incident response, DSAR/deletion, and vendor controls.
 
-> **Lưu ý:** “Khóa tái liên kết” trong bài là thuật ngữ quản trị rộng cho **thông tin bổ sung và năng lực tái liên kết**. Một bảng mapping có thể không dùng khóa mật mã; một khóa HMAC có thể không giải mã token thành danh tính. Bất kể phương pháp nào, đánh giá phải dựa trên **khả năng nhận dạng hoặc liên kết trong bối cảnh thực tế**, không chỉ tên thuật toán.
+> **Note:** "Re-linking key" here serves as a broad governance term for **additional information and re-linking capability**. A mapping table may use no cryptographic key; an HMAC key may not decrypt tokens back into identities. Regardless of method, assessments must examine **identifiability or linkability in actual context**, never algorithm names alone.
 
-## 2. Pseudonymization theo nghĩa bảo vệ dữ liệu
+## 2. Pseudonymization in the Data Protection Sense
 
-Trong phạm vi GDPR, Điều 4(5) mô tả **pseudonymisation** là việc xử lý dữ liệu cá nhân sao cho dữ liệu không còn có thể quy thuộc cho một chủ thể cụ thể **nếu không sử dụng thông tin bổ sung**, với điều kiện thông tin bổ sung đó được **giữ riêng** và chịu các biện pháp kỹ thuật/tổ chức để bảo đảm dữ liệu không bị quy thuộc cho một cá nhân đã xác định hoặc có thể xác định.
+Under GDPR, Article 4(5) defines **pseudonymisation** as processing personal data such that it can no longer be attributed to a specific data subject **without the use of additional information**, provided that additional information is **kept separately** and subject to technical and organizational measures ensuring the data is not attributed to an identified or identifiable natural person.
 
-Điểm quan trọng là **tính quy thuộc được giảm bằng cách tách thông tin bổ sung và kiểm soát nó**, không chỉ đổi tên cột **user_id** thành **anonymous_id**.
+Crucially, **attributability is reduced by separating and controlling additional information**, not merely renaming column **user_id** to **anonymous_id**.
 
-### 2.1. Bốn thành phần của mô hình
+### 2.1. Four Components of the Model
 
-| Thành phần | Ví dụ | Vai trò |
+| Component | Example | Role |
 | --- | --- | --- |
-| Dữ liệu gốc | Họ tên, email, điểm, lịch học | Có thể trực tiếp hoặc gián tiếp nhận dạng |
-| Dữ liệu pseudonymized | Token ngẫu nhiên + event học tập | Giảm việc gắn trực tiếp với danh tính |
-| Thông tin bổ sung | Token ↔ account mapping, secret, metadata khác | Cho phép nối lại danh tính |
-| Biện pháp bảo vệ | Vault, KMS, policy engine, quyền, audit | Giữ riêng, hạn chế sử dụng và phát hiện lạm dụng |
+| Source data | Full name, email, grades, study schedule | Directly or indirectly identifiable |
+| Pseudonymized data | Random token + learning events | Reduces direct attribution to identity |
+| Additional information | Token ↔ account mapping, secrets, extra metadata | Enables re-attaching identity |
+| Safeguards | Vault, KMS, policy engine, permissions, audits | Isolate, restrict use, and detect abuse |
 
-### 2.2. Pseudonymization không phải lời tuyên bố dữ liệu đã hết tính cá nhân
+### 2.2. Pseudonymization Is Not a Declaration That Data Lost Personal Status
 
-Dữ liệu pseudonymized thường vẫn là **dữ liệu cá nhân** nếu có khả năng nhận dạng bằng thông tin bổ sung hoặc phương tiện hợp lý. Các nguyên tắc, quyền, hợp đồng processor và nghĩa vụ bảo mật có thể vẫn áp dụng theo khuôn khổ pháp lý.
+Pseudonymized data typically remains **personal data** while identifiable via additional information or reasonable means. Principles, rights, processor contracts, and security duties may continue to apply under legal frameworks.
 
-### 2.3. Pseudonymization vẫn có ích ngay cả khi chưa ẩn danh
+### 2.3. Pseudonymization Remains Valuable Even Before Anonymity
 
-Nếu data scientist chỉ nhận **token theo purpose** và không có bảng mapping, họ có thể tính tỷ lệ hoàn thành mà không thấy tên. Điều đó giảm rủi ro truy cập không cần thiết, hạn chế tác động khi một data mart bị lộ và thực hiện **privacy by design** — nhưng không tự loại bỏ toàn bộ rủi ro.
+If data scientists receive strictly **purpose-scoped tokens** lacking mapping tables, they can compute completion rates without seeing names. This curbs unnecessary access, limits blast radius when a data mart leaks, and embodies **privacy by design**—without eliminating every risk automatically.
 
-## 3. Phân biệt pseudonymization và anonymization
+## 3. Distinguishing Pseudonymization and Anonymization
 
-**Anonymization** nhằm làm dữ liệu không còn liên quan đến một cá nhân được nhận dạng hoặc có thể nhận dạng theo cách đánh giá và tiêu chí áp dụng. Theo GDPR Recital 26, đánh giá khả năng nhận dạng cần xét **mọi phương tiện có khả năng hợp lý được sử dụng**, bao gồm khả năng singling out và bối cảnh kỹ thuật, chi phí, thời gian, dữ liệu bổ trợ.
+**Anonymization** aims to ensure data no longer relates to an identified or identifiable person under applicable evaluation methods and criteria. Under GDPR Recital 26, assessing identifiability considers **all means reasonably likely to be used**, including singling out, technical context, cost, time, and auxiliary data.
 
-| Tiêu chí | Pseudonymization | Anonymization |
+| Criterion | Pseudonymization | Anonymization |
 | --- | --- | --- |
-| Có đường tái liên kết được thiết kế? | Thường có hoặc có khả năng liên kết | Không còn khả năng nhận dạng theo tiêu chí đánh giá phù hợp |
-| Dữ liệu còn thuộc phạm vi bảo vệ cá nhân? | Thường có | Dữ liệu ẩn danh hiệu quả có thể ở ngoài phạm vi GDPR tương ứng |
-| Có bảng mapping/secret? | Có thể có | Chỉ xóa mapping chưa đủ để kết luận |
-| Có linkability qua quasi-identifiers? | Có thể | Phải đánh giá kỹ và giảm rủi ro hợp lý |
-| Thực hiện DSAR theo một subject? | Có thể cần khả năng xác định theo luật | Nếu thực sự không thể quy về cá nhân, logic khác |
-| Bảo đảm tuyệt đối mọi tình huống? | Không | Cần đánh giá thực tế, không hứa từ một phép biến đổi |
+| Designed re-linking path? | Often present or linkage remains feasible | No longer identifiable under appropriate evaluation criteria |
+| Remains inside personal data scope? | Typically yes | Effectively anonymous data may fall outside matching GDPR scope |
+| Mapping table / secrets present? | Possibly present | Deleting mappings alone is insufficient to conclude |
+| Linkability via quasi-identifiers? | Possible | Must be thoroughly assessed and reasonably mitigated |
+| Execute DSAR for one subject? | May require identification capability under law | If genuinely unattributable, logic differs |
+| Absolute guarantee everywhere? | No | Requires contextual assessment; never promised from one transform |
 
-### 3.1. Mất khóa chưa tự động tạo ẩn danh
+### 3.1. Losing Keys Does Not Automatically Create Anonymity
 
-Nếu tổ chức xóa mapping nhưng dataset có **ngày sinh, trường, vị trí, lịch học rất hiếm** và người khác có thể suy ra cá nhân từ nguồn công khai, dữ liệu vẫn có thể nhận dạng. **Key destruction** chỉ xử lý một đường nhận dạng; các đường khác phải được đánh giá.
+If an organization deletes mappings while datasets keep **rare birth dates, schools, locations, and schedules** letting others deduce individuals from public sources, data remains identifiable. **Key destruction** addresses only one identification path; other paths demand evaluation.
 
-### 3.2. Khóa được giữ riêng nhưng ai cũng đọc được vẫn là kiểm soát yếu
+### 3.2. Separate Keys Readable by Everyone Remain Weak Controls
 
-Bảng mapping ở database khác nhưng dùng chung admin role, chung export script hoặc copy vào cùng data lake thì ranh giới có thể chỉ tồn tại trên sơ đồ. **Tách hợp lý đòi tách quyền, dịch vụ, luồng và kiểm soát thực tế.**
+Mapping tables sitting in another database yet sharing admin roles, export scripts, or data lake copies leave boundaries purely on diagrams. **Meaningful separation demands isolating permissions, services, flows, and runtime controls.**
 
-## 4. Khóa tái liên kết có thể là những gì?
+## 4. What Can a Re-linking Key Be?
 
-Một tổ chức dễ bỏ sót những “khóa” không phải bản mã.
+Organizations easily overlook "keys" that are not cryptographic keys.
 
-| Dạng thông tin/năng lực | Cơ chế nối lại | Rủi ro |
+| Information / Capability Type | Re-linking Mechanism | Risk |
 | --- | --- | --- |
-| Token mapping table | token → account_id | Truy vấn trực tiếp |
-| Tokenization vault API | detokenize(token) | Lạm dụng API hoặc credential |
-| HMAC secret/pepper | Kiểm tra danh tính ứng viên, tạo lại token | Dictionary/candidate matching |
-| Deterministic encryption key | Cùng plaintext tạo liên kết có thể giải mã | Lộ key/association |
-| Surrogate key crosswalk | old_id ↔ new_id | Join xuyên hệ thống |
-| ETL lookup export | file CSV mapping | Bản sao ngoài vault |
-| Customer support case mapping | ticket ↔ learner_ref | Nhân viên hoặc vendor suy ra người |
-| Session/auth token mapping | pseudonym ↔ phiên đăng nhập | Tái nhận dạng khi có auth logs |
-| Device ID/cookie mapping | token ↔ hành vi thiết bị | Theo dõi xuyên kênh |
-| Key-derivation master key | Sinh purpose-specific subkeys | Blast radius lớn nếu lộ |
-| Vendor linkage service | ID matching giữa partners | Vượt mục đích/tenant |
-| Metadata hiếm | thời điểm, lớp, khu vực | Suy ra người mà không cần key |
-| External dataset | public roster, social network | Join bằng quasi-identifiers |
+| Token mapping table | `token → account_id` | Direct querying |
+| Tokenization vault API | `detokenize(token)` | API or credential abuse |
+| HMAC secret / pepper | Tests candidate identities; recomputes tokens | Dictionary / candidate matching |
+| Deterministic encryption key | Identical plaintext yields decryptable link | Key / association exposure |
+| Surrogate key crosswalk | `old_id ↔ new_id` | Cross-system joins |
+| ETL lookup export | Mapping CSV files | Copies outside the vault |
+| Customer support case mapping | `ticket ↔ learner_ref` | Staff or vendors infer individuals |
+| Session/auth token mapping | `pseudonym ↔ login session` | Re-identification via auth logs |
+| Device ID / cookie mapping | `token ↔ device behavior` | Cross-channel tracking |
+| Key-derivation master key | Derives purpose-specific subkeys | Huge blast radius if leaked |
+| Vendor linkage service | ID matching across partners | Exceeds purpose/tenant scope |
+| Rare metadata | Timestamp, class, region | Deduces person without any key |
+| External dataset | Public rosters, social networks | Joined via quasi-identifiers |
 
-### 4.1. Không phải mỗi token đều có API giải mã
+### 4.1. Not Every Token Has a Decryption API
 
-Với token ngẫu nhiên, thường cần mapping/vault. Với HMAC, phép biến đổi **một chiều về mặt thuật toán**; muốn xác định danh tính có thể cần tập ứng viên để tính và so khớp. Đừng mô tả HMAC như phép mã hóa có thể “decrypt”.
+Random tokens usually need mappings/vaults. HMAC transforms are **algorithmically one-way**; attributing identities may require testing candidate sets to recompute and match. Never describe HMAC as encryption you can "decrypt".
 
-### 4.2. Không được bảo vệ một khóa mà bỏ quên đường khác
+### 4.2. Never Protect One Key While Leaving Another Path Open
 
-HSM bảo vệ secret nhưng data warehouse chứa **token và địa chỉ email trong cùng bảng**, hoặc analyst có quyền query cả vault và datasets, thì pseudonymization có thể thất bại về mục tiêu tổ chức.
+An HSM guarding secrets fails if the data warehouse stores **tokens and emails in the same table**, or analysts query both vault and datasets.
 
-## 5. Mô hình đe dọa: ai muốn tái liên kết và bằng cách nào?
+## 5. Threat Model: Who Wants to Re-link and How?
 
-Một threat model cần bao gồm **hành động hợp lệ cần hỗ trợ** lẫn **lạm dụng hoặc kết hợp dữ liệu ngoài ý muốn**.
+Threat models must cover both **legitimate operations requiring support** and **unintended misuse or data combination**.
 
-### 5.1. Các tác nhân liên quan
+### 5.1. Relevant Actors
 
-- Data analyst có quyền xem bộ dữ liệu bút danh.
-- Application service có quyền tạo token.
-- Identity service có quyền mapping.
-- Data engineer quản trị pipeline.
-- Privileged cloud admin có quyền hạ tầng.
-- Support agent tra cứu ticket theo khách hàng.
-- Processor/subprocessor lưu dữ liệu dẫn xuất.
-- Insider có động cơ dùng thông tin ngoài purpose.
-- Attacker chiếm tài khoản, API key, notebook hoặc backup.
-- Người ngoài có dataset công khai để cross-reference.
-- Hệ thống AI có thể suy diễn danh tính từ context.
+- Data analysts reading pseudonymous datasets.
+- Application services issuing tokens.
+- Identity services managing mappings.
+- Data engineers operating pipelines.
+- Privileged cloud admins with infrastructure rights.
+- Support agents looking up customer tickets.
+- Processors/subprocessors storing derived data.
+- Insiders motivated to use info beyond purpose.
+- Attackers compromising accounts, API keys, notebooks, or backups.
+- Outsiders holding public datasets for cross-referencing.
+- AI systems capable of inferring identity from context.
 
-### 5.2. Mục tiêu tấn công
+### 5.2. Attack Objectives
 
-1. **Re-identification:** Tìm tên/định danh thật từ pseudonym.
-2. **Singling out:** Nhận ra một người riêng biệt dù chưa biết tên.
-3. **Linkability:** Nối hành vi của cùng người giữa datasets/purposes.
-4. **Inference:** Suy đoán thuộc tính nhạy cảm từ pattern.
-5. **Enumeration:** Thử nhiều email/ID để kiểm tra có người trong tập không.
-6. **Mass detokenization:** Tái liên kết hàng loạt nhiều người.
-7. **Scope bypass:** Tái liên kết dữ liệu của tenant khác.
-8. **Audit suppression:** Dùng quyền admin để xem mapping rồi xóa dấu vết.
+1. **Re-identification:** Recover real names/identifiers from pseudonyms.
+2. **Singling out:** Distinguish a single person without knowing their name.
+3. **Linkability:** Connect one person's behavior across datasets/purposes.
+4. **Inference:** Deduce sensitive attributes from patterns.
+5. **Enumeration:** Probe multiple emails/IDs to check dataset membership.
+6. **Mass detokenization:** Bulk re-link numerous individuals.
+7. **Scope bypass:** Re-link another tenant's data.
+8. **Audit suppression:** Abuse admin privileges to view mappings and wipe traces.
 
-### 5.3. Bề mặt tấn công không chỉ là khóa
+### 5.3. Attack Surface Extends Beyond Keys
 
-**Credential**, API endpoint, cache, backup, CI secrets, debug logs, service token, data export, analytics notebook và hệ thống support đều có thể trở thành đường mở khóa.
+**Credentials**, API endpoints, caches, backups, CI secrets, debug logs, service tokens, exports, notebooks, and support systems all become unlocking paths.
 
-## 6. Trust boundaries và vùng xử lý được phép
+## 6. Trust Boundaries and Permitted Processing Zones
 
 ~~~mermaid
 flowchart TD
-    U[Người học / hệ thống danh tính] --> ID[Identity & authorized source]
+    U[Learners / Identity system] --> ID[Identity & authorized source]
     ID --> V[Tokenization service]
     V --> M[(Mapping vault - restricted zone)]
     V --> D[Purpose-scoped pseudonymized data]
@@ -151,61 +151,61 @@ flowchart TD
     S --> J
 ~~~
 
-**Đường ranh giới quan trọng** là giữa nơi dùng dữ liệu pseudonymized và nơi chứa **thông tin bổ sung đủ để gắn lại danh tính**. Các hệ thống này có thể nằm trên cùng cloud provider, nhưng phải được tách theo **identity, mạng, encryption, quyền, mục đích và kiểm toán**.
+**The critical boundary** separates systems processing pseudonymized data from systems holding **additional information sufficient to re-attach identities**. They may reside on the same cloud provider yet must isolate across **identities, networks, encryption, permissions, purposes, and audits**.
 
-### 6.1. Re-link broker thay cho truy cập trực tiếp
+### 6.1. Re-link Broker Instead of Direct Access
 
-Thay vì cho analyst SELECT trên mapping table, một service chuyên trách thực hiện **policy check + scope check + minimal response**. Người dùng không được phép xem nguyên bảng mapping, kể cả khi có quyền phân tích dataset.
+Instead of giving analysts `SELECT` on mapping tables, a dedicated service enforces **policy checks + scope checks + minimal responses**. Users never view raw mapping tables even when authorized to analyze datasets.
 
-### 6.2. Không phụ thuộc vào một lớp bảo vệ duy nhất
+### 6.2. Never Rely on a Single Defense Layer
 
-Nếu app và vault cùng chạy dưới service account toàn quyền, cả hai dễ bị chiếm đồng thời. Kết hợp **separate principals, network controls, key isolation, logging và review** theo rủi ro.
+If apps and vaults share an over-privileged service account, both fall together. Combine **separate principals, network controls, key isolation, logging, and reviews** aligned with risk.
 
-## 7. Phân tách danh tính, bút danh và quyền truy cập
+## 7. Separating Identity, Pseudonyms, and Access Rights
 
-Một mô hình có thể phân chia:
+Architectures can partition into:
 
-1. **Identity zone:** account ID, thông tin định danh và xác minh.
-2. **Tokenization zone:** ánh xạ hoặc biến đổi từ danh tính đã được duyệt.
-3. **Pseudonymized processing zone:** xử lý nghiệp vụ/phân tích với token.
-4. **Controlled re-link zone:** giải quyết tác vụ được phép cần nối lại.
-5. **Audit/governance zone:** theo dõi quyết định và thao tác không lưu raw mappings tràn lan.
+1. **Identity zone:** account IDs, identifying attributes, verification.
+2. **Tokenization zone:** mapping or transforming verified identities.
+3. **Pseudonymized processing zone:** business/analytics work using tokens.
+4. **Controlled re-link zone:** approved workflows needing reverse attribution.
+5. **Audit/governance zone:** tracking decisions and actions without spreading raw mappings.
 
-### 7.1. Identity zone không phải nguồn xuất data rộng
+### 7.1. Identity Zone Is Not a Broad Export Source
 
-Nếu một ETL đưa cả account_id, email và token vào warehouse, mục tiêu tách thông tin bổ sung đã bị phá. Có thể truyền **token, event type, lesson ID và timestamp cần thiết**, tránh field định danh không liên quan.
+If ETL dumps `account_id`, `email`, and `token` into the warehouse, separating additional info fails. Pass strictly **tokens, event types, lesson IDs, and needed timestamps**, omitting unrelated identifying fields.
 
-### 7.2. Tokenization zone cần giới hạn dữ liệu nguồn
+### 7.2. Tokenization Zone Needs Minimal Source Data
 
-Bộ tạo token chỉ cần thông tin đủ để liên kết đúng subject, tenant và purpose. Không cần sao chép toàn bộ hồ sơ sức khỏe, điểm số hoặc ticket support để phát hành token.
+Token issuers need only fields required to bind exact subject, tenant, and purpose. Never replicate full health records, scores, or support tickets merely to issue tokens.
 
-### 7.3. Re-link zone không nên làm backend chung cho mọi query
+### 7.3. Re-link Zone Must Not Serve Arbitrary Queries
 
-Chỉ mở re-link cho **tác vụ cụ thể đã đánh giá**, tránh để mọi API nhận token rồi tra ra email vì tiện tích hợp.
+Open re-linking strictly for **assessed, approved tasks**, never turning it into an all-purpose email lookup backend for integration convenience.
 
-## 8. Những lựa chọn triển khai bút danh
+## 8. Pseudonym Implementation Options
 
-| Cách | Cơ chế | Ưu điểm | Giới hạn/rủi ro |
+| Approach | Mechanism | Pros | Limits / Risks |
 | --- | --- | --- | --- |
-| **Random token + mapping vault** | Token ngẫu nhiên, lưu mapping an toàn | Không đoán từ email nếu token đủ ngẫu nhiên; dễ rotate mapping logic | Vault là mục tiêu giá trị cao; cần bảo vệ lookup |
-| **HMAC keyed token** | HMAC trên identifier và domain context | Có thể tạo ổn định theo mục đích, không cần mapping để tính token | Secret lộ cho phép thử tập ứng viên; token vẫn linkable trong domain |
-| **Keyed encryption** | Mã hóa identifier bằng khóa | Có thể phục hồi trong boundary có thẩm quyền | Key và ciphertext cùng quyền là rủi ro; mode/nonce cần thiết kế chuẩn |
-| **Deterministic encryption** | Cùng input cho kết quả xác định theo domain | Cho phép join chính xác | Lộ equality/frequency; dễ liên kết khi dùng nhiều nơi |
-| **Format-preserving tokenization/encryption** | Giữ định dạng có điều kiện | Tương thích legacy fields | Leakage và rủi ro domain nhỏ; cần đánh giá kỹ thuật |
-| **Random per-dataset aliases** | Mỗi dataset có token khác | Hạn chế cross-dataset join | Khó thực hiện legitimate joins nếu không có broker |
-| **Stable global pseudonym** | Một ID dùng mọi nơi | Tiện tích hợp | Theo dõi/linkage xuyên purpose, tăng blast radius |
+| **Random token + mapping vault** | Random tokens stored safely in vault | Unguessable from email if high entropy; easy mapping rotation | Vault is high-value target; requires lookup protection |
+| **HMAC keyed token** | HMAC over identifier and domain context | Deterministic per purpose without issuance mappings | Leaked secret enables candidate probing; linkable within domain |
+| **Keyed encryption** | Encrypts identifier under key | Recoverable inside authorized boundary | Shared key+ciphertext access breaks isolation; nonce/mode rigor needed |
+| **Deterministic encryption** | Same input yields identical ciphertext per domain | Exact joins | Leaks equality/frequency; easy cross-linking |
+| **Format-preserving tokenization/encryption** | Preserves format conditionally | Compatible with legacy schemas | Leakage and small-domain risks; needs expert crypto review |
+| **Random per-dataset aliases** | Distinct token per dataset | Curbs cross-dataset joins | Hard to run legitimate joins without a broker |
+| **Stable global pseudonym** | One ID across all systems | Easy integration | Cross-purpose tracking/linkage; huge blast radius |
 
-### 8.1. Không có phương pháp tốt nhất cho mọi trường hợp
+### 8.1. No Single Approach Fits Every Case
 
-Nếu công việc chỉ cần thống kê theo khóa học và không cần gắn lại danh tính, có thể **aggregate hoặc anonymize hiệu quả** thay vì tạo token có thể tái liên kết. Nếu cần trả kết quả học tập đúng học viên, mapping có thể cần nhưng phải **giới hạn quyền và thời hạn**.
+If tasks need only course statistics without re-attaching identities, **aggregate or effectively anonymize** instead of creating re-linkable tokens. If results must route back to learners, mappings may be needed under **strict permission and retention bounds**.
 
-### 8.2. Stable token là trade-off
+### 8.2. Stable Tokens Are a Trade-off
 
-Một token ổn định cho phép phân tích dọc theo thời gian, nhưng cũng tạo **behavior profile dài hạn**. Thiết kế nên xét **time-scoped, purpose-scoped hoặc rotating pseudonyms** khi không cần liên kết vĩnh viễn.
+Stable tokens support longitudinal analytics while building **long-term behavioral profiles**. Consider **time-scoped, purpose-scoped, or rotating pseudonyms** whenever permanent linkage is unneeded.
 
-## 9. Random token: tạo và dùng đúng cách
+## 9. Random Tokens: Generating and Using Them Properly
 
-Một token ngẫu nhiên phục vụ làm **public pseudonym** nên được tạo bằng **bộ sinh số ngẫu nhiên mật mã (CSPRNG)** có độ dài/không gian đủ lớn, tránh đoán hoặc va chạm trong phạm vi sử dụng.
+Random tokens serving as **public pseudonyms** require a **cryptographically secure random generator (CSPRNG)** with sufficient length/entropy to prevent guessing or collisions within scope.
 
 ~~~text
 Input:
@@ -223,159 +223,159 @@ Analytics output:
   course_ref = course_synthetic_12
 ~~~
 
-### 9.1. Không dùng số tăng dần hoặc email mã hóa yếu
+### 9.1. Never Use Sequential Numbers or Weak Encodings
 
-Token 000001, 000002 giúp đoán số lượng đối tượng và liên kết qua tài liệu. Mã hóa Base64 của email **không phải pseudonymization an toàn**; bất cứ ai cũng giải mã được biểu diễn.
+Tokens `000001`, `000002` leak population sizes and link across docs. Base64-encoding emails **is not safe pseudonymization**; anyone decodes it trivially.
 
-### 9.2. Bảo đảm tính duy nhất theo namespace
+### 9.2. Guarantee Uniqueness per Namespace
 
-Cần xác định **scope của uniqueness** (tenant, purpose, token version) và ràng buộc trong storage. Mặc dù token ngẫu nhiên dài có khả năng va chạm thấp, vẫn cần xử lý collision bằng kiểm tra unique và retry tạo token.
+Define **uniqueness scope** (tenant, purpose, token version) and enforce storage constraints. Even with low collision probability for long random tokens, catch collisions with unique checks and retries.
 
-### 9.3. Ước tính xác suất va chạm
+### 9.3. Estimating Collision Probability
 
-Với không gian token gần \(2^b\) giá trị đều nhau và \(n\) token, xác suất va chạm xấp xỉ:
+With a uniform token space of size \(2^b\) and \(n\) tokens, collision probability is approximately:
 
 \[
 P(\text{collision}) \approx \frac{n(n-1)}{2^{b+1}}
 \]
 
-Công thức chỉ là xấp xỉ khi \(n\) đủ nhỏ so với không gian token. Với token ngẫu nhiên dài thích hợp, nguy cơ thấp; vẫn cần CSPRNG, uniqueness checks và tránh log token như secret nếu token có thể bị dùng làm capability.
+This approximation holds when \(n\) is small relative to the token space. Long random tokens carry low collision odds; still enforce CSPRNGs, uniqueness checks, and avoid logging tokens casually if tokens act as sensitive capabilities.
 
-### 9.4. Token không mặc nhiên là bằng chứng được phép truy cập
+### 9.4. Tokens Are Never Proof of Authorization
 
-Một token bút danh là **identifier**, không phải **authentication**. API không được cho bất kỳ ai biết token là đọc được hồ sơ; vẫn cần kiểm tra principal, tenant, purpose và action.
+A pseudonymous token is an **identifier**, not **authentication**. APIs must never grant profile reads solely to anyone presenting a token; always verify principal, tenant, purpose, and action.
 
-## 10. Mapping vault: thiết kế lưu trữ quan hệ tái liên kết
+## 10. Mapping Vault: Designing Re-linking Storage
 
-**Mapping vault** lưu thông tin bổ sung đủ để nối bút danh với identity. Một record có thể gồm:
+**Mapping vaults** hold additional information linking pseudonyms to identities. Records may store:
 
-| Field | Mục đích |
+| Field | Purpose |
 | --- | --- |
-| tenant_ref | Cô lập khách hàng |
-| purpose_id | Cô lập mục đích sử dụng |
-| token | Pseudonym nhận ở dataset |
-| internal_subject_ref | Danh tính nội bộ được bảo vệ |
-| token_version | Quản trị rotation và migration |
-| mapping_status | Active, restricted, revoked, pending deletion |
-| creation_reason | Lý do phát hành token |
-| effective_from/until | Thời hạn mapping có hiệu lực |
-| access_policy_ref | Quy tắc ai được lookup |
-| crypto_key_ref | Phiên bản khóa khi vault được mã hóa |
-| retention_policy_ref | Vòng đời của mapping |
-| audit_ref | Link tới evidence tối thiểu |
+| `tenant_ref` | Customer isolation |
+| `purpose_id` | Usage purpose isolation |
+| `token` | Pseudonym seen in datasets |
+| `internal_subject_ref` | Protected internal identity |
+| `token_version` | Manages rotation and migration |
+| `mapping_status` | Active, restricted, revoked, pending deletion |
+| `creation_reason` | Justification for token issuance |
+| `effective_from/until` | Mapping validity window |
+| `access_policy_ref` | Lookup authorization rules |
+| `crypto_key_ref` | Key version when vault is encrypted |
+| `retention_policy_ref` | Mapping lifecycle rules |
+| `audit_ref` | Pointer to minimal evidence |
 
-### 10.1. Không đưa đầy đủ hồ sơ vào vault
+### 10.1. Keep Full Profiles Out of the Vault
 
-Mapping chỉ cần dữ liệu đủ để nối một **reference** với token. Không lưu thêm health_note, transcript hoặc lịch sử điểm nếu không cần; vault nên có giá trị cao về **bí mật mapping**, không phải kho chứa mọi dữ liệu nhạy cảm.
+Mappings need solely fields tying a **reference** to a token. Exclude `health_note`, transcripts, or grade histories unless strictly required; vaults hold high sensitivity for **mapping secrecy**, not as dumps for all personal records.
 
-### 10.2. Vault nên tách data plane và control plane
+### 10.2. Separate Vault Data Plane and Control Plane
 
-**Data plane** phục vụ tokenization/re-link theo API giới hạn. **Control plane** quản trị khóa, policies, audit và maintenance. Người vận hành control plane không tự động có quyền đọc raw mappings và ngược lại.
+**Data plane** serves scoped tokenization/re-link APIs. **Control plane** manages keys, policies, audits, and maintenance. Control-plane operators should not automatically read raw mappings, and vice versa.
 
-### 10.3. Chỉ mã hóa bảng bằng cloud disk encryption chưa đủ
+### 10.3. Cloud Disk Encryption Alone Is Insufficient
 
-Disk encryption at rest bảo vệ một số kịch bản mất thiết bị nhưng không ngăn principal với SQL SELECT và quyền giải mã truy cập mappings. Cần **authorization at application/data row level, key policy, auditing và segmentation**.
+Encryption at rest defends against physical media loss without stopping principals holding SQL `SELECT` and decrypt grants from dumping mappings. Enforce **application/row-level authorization, key policies, auditing, and segmentation**.
 
-## 11. HMAC keyed pseudonymization: lợi ích và giới hạn
+## 11. HMAC Keyed Pseudonymization: Benefits and Limits
 
-Một pseudonym có thể được tính như:
+Pseudonyms can be computed via:
 
 \[
 T=\operatorname{HMAC}_{K}(D\parallel I)
 \]
 
-Trong đó **K** là khóa bí mật, **D** là chuỗi domain separation được xác định rõ (ví dụ purpose/tenant/version), **I** là định danh chuẩn hóa hợp lệ. Đây là sơ đồ khái niệm, không phải implementation production có thể copy nguyên mẫu.
+Where **K** is a secret key, **D** is an explicit domain-separation string (e.g., purpose/tenant/version), and **I** is a validly normalized identifier. This is a conceptual formula, not a copy-paste production implementation.
 
-### 11.1. Vì sao HMAC thường tốt hơn hash email không khóa?
+### 11.1. Why Is HMAC Better Than Unkeyed Email Hashing?
 
-Hash email thông thường có thể bị thử bằng một danh sách email ứng viên. HMAC cần **secret K** để tính thử các ứng viên, giảm rủi ro đối với người chỉ có dataset bút danh nhưng không có khóa — nếu key thực sự được bảo vệ.
+Plain email hashes fall to candidate email lists. HMAC requires **secret K** to compute candidate hashes, curbing attacks by anyone holding only pseudonymous datasets without keys—provided keys stay genuinely protected.
 
-### 11.2. HMAC không phải encryption
+### 11.2. HMAC Is Not Encryption
 
-Không có hàm **decrypt HMAC** để lấy lại email trực tiếp. Tuy nhiên, ai có key và danh sách email ứng viên có thể tính HMAC và so sánh token. Do đó việc rò **key, candidate set hoặc API tính token hàng loạt** là rủi ro liên kết.
+No **HMAC decrypt** function recovers emails directly. Still, anyone holding keys and candidate email lists can compute HMACs and match tokens. Leaking **keys, candidate sets, or bulk token-issuing APIs** creates linkage exposure.
 
-### 11.3. Chuẩn hóa input là quyết định có ảnh hưởng
+### 11.3. Input Normalization Matters Deeply
 
-Một email có thể viết chữ hoa/chữ thường hoặc có quy tắc alias provider khác nhau. Việc normalize sai có thể khiến nhiều danh tính trùng hoặc mapping không đồng nhất. Xác định **identifier type, normalization function, version và chính sách đổi identity**, không dùng một thủ thuật cắt dấu/chữ số tùy tiện để “tăng tỷ lệ match”.
+Emails vary by casing or provider alias rules. Poor normalization splits or falsely merges mappings. Specify **identifier type, normalization function, version, and identity-change policy**, avoiding ad-hoc string stripping just to boost match rates.
 
-### 11.4. Domain separation giúp giảm join ngoài ý muốn
+### 11.4. Domain Separation Curbs Unintended Joins
 
-Không dùng cùng key/input/domain để tạo pseudonym ở marketing, learning analytics và support nếu không có nhu cầu nối dữ liệu giữa ba mục đích. Cần **tenant and purpose binding**, với cách dẫn xuất khóa được đánh giá bảo mật.
+Never share keys/inputs/domains across marketing, learning analytics, and support lacking cross-joining needs. Enforce **tenant and purpose binding** via security-reviewed key derivation.
 
-### 11.5. HMAC key là “linkage capability” ngay cả khi vault không có
+### 11.5. HMAC Keys Are a "Linkage Capability" Even Without a Vault
 
-Một analyst không có map nhưng nắm key HMAC có thể kiểm tra “người X có trong dataset không?” nếu biết identifier X. Cần hạn chế cả **khả năng gọi tokenization API**, không chỉ SELECT trên mapping.
+An analyst lacking mapping tables who holds HMAC keys can probe `"is person X in this dataset?"` given identifier X. Restrict **invocations of tokenization APIs**, not merely mapping `SELECT`s.
 
-## 12. Hash, salt, pepper và những nhầm lẫn phổ biến
+## 12. Hashes, Salts, Peppers, and Common Confusions
 
-| Thành phần | Vai trò | Điều không nên kết luận |
+| Element | Role | What Not to Conclude |
 | --- | --- | --- |
-| Hash không khóa | Biến input thành digest cố định | Không tự bảo vệ ID có miền nhỏ khỏi dictionary |
-| Salt không bí mật | Làm khác kết quả của cùng input khi muối khác; hữu ích trong những mô hình nhất định | Salt công khai không tự chặn thử ứng viên |
-| Pepper bí mật | Bí mật bổ sung vào phép tính phù hợp | Không bảo vệ khi pepper cùng nằm ở nơi dataset |
-| HMAC key | Bảo vệ tính toán bằng secret | Không làm token vô danh khi còn khả năng link |
-| Random token | Một alias không suy ra trực tiếp từ identifier | Mapping vẫn có thể bị lộ |
-| Encrypted identifier | Ciphertext dưới khóa | Không ẩn danh nếu decrypt được hoặc suy diễn từ context |
+| Unkeyed hash | Fixed digest from input | Does not shield small-domain IDs from dictionary attacks |
+| Non-secret salt | Varies output across identical inputs; useful in specific models | Public salts do not block candidate probing |
+| Secret pepper | Additional secret mixed into computation | Fails if stored alongside datasets |
+| HMAC key | Secret-protected computation | Does not make tokens anonymous while linkable |
+| Random token | Alias un-derivable from identifier | Mappings can still leak |
+| Encrypted identifier | Keyed ciphertext | Not anonymous if decryptable or context-inferable |
 
-### 12.1. Mã băm ngắn dễ bị dò
+### 12.1. Short Hashes Are Easily Probed
 
-Một hệ thống băm **student_id** có cấu trúc 6 chữ số có miền ứng viên nhỏ. Dù dùng thuật toán hash hiện đại, attacker có thể tính thử mọi ID. Khi cần bảo vệ khỏi suy đoán, xem **HMAC với key được bảo vệ hoặc token ngẫu nhiên**, đồng thời giảm định danh phụ.
+Hashing 6-digit `student_id` values leaves a tiny candidate space. Even with modern hashes, attackers brute-force every ID. When resisting guessing, use **protected keyed HMAC or random tokens** while reducing auxiliary fields.
 
-### 12.2. Salt cho password hashing không phải một mô hình pseudonymization chung
+### 12.2. Password Hashing Salts Are Not a General Pseudonymization Model
 
-Password hashing xử lý mục tiêu xác minh bí mật người dùng, thường dùng KDF chuyên biệt. Pseudonymization phục vụ **liên kết và chuyển đổi ID**; không tự bê công thức password hashing sang data pipelines mà không xem mục tiêu, tính ổn định, privacy leakage và vận hành.
+Password hashing verifies user secrets via dedicated KDFs. Pseudonymization supports **ID linkage and substitution**; never transplant password-hashing recipes into data pipelines without assessing goals, stability, leakage, and ops.
 
-### 12.3. Tokenization không phải authentication
+### 12.3. Tokenization Is Not Authentication
 
-Một API nhận **learner_token** không được trả email hoặc hồ sơ chỉ vì token trông ngẫu nhiên. Token có thể xuất hiện trong logs, URLs và exports; phải luôn kiểm tra quyền.
+APIs accepting `learner_token` must never return emails or profiles merely because tokens look random. Tokens leak into logs, URLs, and exports; always verify caller authorization.
 
-## 13. Key management: master key, data key và key reference
+## 13. Key Management: Master Keys, Data Keys, and Key References
 
-Với một mapping vault được mã hóa, có thể dùng **envelope encryption**:
+Encrypted mapping vaults can use **envelope encryption**:
 
-1. Dữ liệu/mapping được mã hóa bằng **data encryption key (DEK)** phù hợp.
-2. DEK được **wrap** bởi **key-encryption key (KEK)** được bảo vệ trong KMS/HSM.
-3. Ứng dụng chỉ nhận quyền thực hiện các thao tác mật mã được phép.
-4. Key ID/version, policy và audit được gắn với ciphertext.
-5. Key/credential không xuất hiện trong source code, query logs hoặc error traces.
+1. Mappings/data are encrypted under an appropriate **data encryption key (DEK)**.
+2. DEKs are **wrapped** by a **key-encryption key (KEK)** guarded inside KMS/HSM.
+3. Applications receive strictly permitted cryptographic operations.
+4. Key IDs/versions, policies, and audits bind to ciphertexts.
+5. Keys/credentials never appear in source code, query logs, or error traces.
 
-### 13.1. Không phải mọi key đều có cùng nhiệm vụ
+### 13.1. Not Every Key Shares the Same Job
 
-- **DEK:** mã hóa một tập dữ liệu hoặc record theo kiến trúc.
-- **KEK:** bảo vệ DEK; có thể nằm trong KMS.
-- **HMAC key:** dùng tạo/kiểm pseudonym trong domain.
-- **API credential:** quyền gọi tokenization/re-link; không phải encryption key nhưng có thể là năng lực tái nhận dạng.
-- **Recovery key/share:** thành phần phục hồi hoặc quorum; bảo vệ riêng.
-- **Signing key:** có thể xác minh lệnh/re-link approval, không tự dùng làm khóa mã hóa mapping.
+- **DEK:** encrypts datasets or records per architecture.
+- **KEK:** wraps DEKs inside KMS.
+- **HMAC key:** derives/verifies domain pseudonyms.
+- **API credential:** grants tokenization/re-link calls; not a crypto key yet acts as re-identification power.
+- **Recovery key/shares:** quorum recovery components; protected independently.
+- **Signing key:** authenticates re-link approvals/orders; never reuse to encrypt mappings.
 
-### 13.2. Phải tách key usage
+### 13.2. Separate Key Usage
 
-Một key dùng cho **HMAC, encryption, signing và tokenization** cùng lúc có thể tạo giao thoa nguy hiểm. Xác định **algorithm, purpose, tenant, environment, allowed operations và version** cho từng key.
+Reusing one key for **HMAC, encryption, signing, and tokenization** causes dangerous cross-protocol interference. Pin **algorithm, purpose, tenant, environment, allowed operations, and version** per key.
 
-### 13.3. Key references cũng cần bảo vệ
+### 13.3. Protect Key References Too
 
-Một **KMS key ARN/ID** không phải luôn là secret, nhưng có thể tiết lộ kiến trúc hoặc quyền. Không đưa toàn bộ metadata/control API vào nơi công khai; phân quyền phù hợp.
+While **KMS key ARNs/IDs** are not always secrets, they reveal architecture and permissions. Restrict metadata/control APIs from public exposure.
 
-## 14. KMS và HSM: bảo vệ khóa không đồng nghĩa bảo vệ mục đích
+## 14. KMS and HSM: Protecting Keys Does Not Protect Purpose
 
-**KMS (Key Management Service)** quản lý key lifecycle và authorization. **HSM (Hardware Security Module)** có thể cung cấp biên bảo vệ và thao tác mật mã chuyên dụng. Nhưng các hệ thống này **không tự xác định mục đích xử lý đúng hoặc liệu người gọi có quyền re-identify**.
+**KMS (Key Management Service)** governs key lifecycles and authorization. **HSM (Hardware Security Module)** enforces hardware crypto boundaries. Neither **determines whether a business purpose is lawful or whether callers are authorized to re-identify**.
 
-### 14.1. Hai câu hỏi khác nhau
+### 14.1. Two Distinct Questions
 
-1. **Principal này có được dùng key để decrypt/HMAC không?** → KMS/IAM/key policy.
-2. **Việc re-link subject X cho case Y có hợp pháp, cần thiết và đúng phạm vi không?** → Privacy/authorization policy.
+1. **Can this principal call KMS decrypt/HMAC?** → KMS/IAM/key policy.
+2. **Is re-linking subject X for case Y lawful, necessary, and in scope?** → Privacy/authorization policy.
 
-Chỉ có câu 1 thì một service account hợp lệ có thể gọi hàng nghìn lần và tái nhận dạng toàn tập dữ liệu ngoài mục đích.
+Answering only question 1 allows a valid service account to re-identify millions of records out of scope.
 
-### 14.2. HSM không sửa lỗi ứng dụng
+### 14.2. HSMs Cannot Fix Application Bugs
 
-Nếu application log plaintext sau khi giải mã hoặc trả full mapping cho người dùng, key nằm trong HSM vẫn không chặn rò rỉ đầu ra. Phải bảo vệ **input, output, caller, memory, logs và network**.
+If apps log plaintext post-decryption or return full mappings to callers, HSM keys fail to stop output leaks. Defend **inputs, outputs, callers, memory, logs, and networks**.
 
-### 14.3. Dịch vụ KMS nằm trong chuỗi vận hành
+### 14.3. KMS Services Sit Inside the Operational Chain
 
-Cần xem vùng/điều kiện cloud, key administrator, audit, DR, credential lifecycle và rủi ro phụ thuộc. Không chỉ bật một checkbox “managed encryption”.
+Assess cloud regions/terms, key admins, audits, DR, credential lifecycles, and dependency risks—not just checking "managed encryption".
 
-## 15. Envelope encryption cho mapping vault
+## 15. Envelope Encryption for Mapping Vaults
 
 ~~~mermaid
 flowchart TD
@@ -394,24 +394,24 @@ flowchart TD
     L --> I
 ~~~
 
-### 15.1. Dùng thư viện chuẩn và authenticated encryption
+### 15.1. Use Standard Libraries and Authenticated Encryption
 
-Khi cần mã hóa mapping, ưu tiên **AEAD được triển khai đúng** bởi thư viện đáng tin (ví dụ AES-GCM hoặc ChaCha20-Poly1305 trong bối cảnh phù hợp), quản lý nonce/IV đúng chuẩn và bind metadata bằng **associated data (AAD)** nếu thiết kế cần.
+When encrypting mappings, choose **properly implemented AEAD** from vetted libraries (e.g., AES-GCM or ChaCha20-Poly1305 where appropriate), manage nonces/IVs cleanly, and bind context via **associated data (AAD)** when designed.
 
-### 15.2. AAD có thể bind tenant, purpose và version
+### 15.2. AAD Can Bind Tenant, Purpose, and Version
 
-Nếu ciphertext bị chép từ tenant A sang tenant B, AEAD có **AAD chứa tenant/purpose/record version** có thể giúp phát hiện không đúng ngữ cảnh khi giải mã. Nhưng phải đảm bảo **nguồn AAD đáng tin và quy trình thay metadata**; không nghĩ AAD thay mọi access checks.
+If ciphertexts are copied from Tenant A to Tenant B, AEAD with **AAD encoding tenant/purpose/record version** catches context mismatches at decryption. Ensure **trusted AAD sources and metadata-change flows**; never expect AAD to replace access checks.
 
-### 15.3. Không tự nghĩ thuật toán mã hóa mới
+### 15.3. Never Invent Custom Encryption Algorithms
 
-Không tạo phép XOR, Base64 hay “dịch ký tự” để che ID. Crypto cần library, thiết kế và review, không là chỗ tối ưu code ngẫu hứng.
+Avoid XOR tricks, Base64, or "character shifting" to mask IDs. Cryptography demands vetted libraries, sound design, and reviews—never ad-hoc cleverness.
 
-## 16. Key inventory: quản trị từng khóa và bí mật
+## 16. Key Inventory: Governing Individual Keys and Secrets
 
-Một key registry không nên chứa raw key material. Nó ghi **tham chiếu và chính sách**:
+Key registries must exclude raw key material, recording strictly **references and policies**:
 
 ~~~yaml
-# Ví dụ minh họa; không chứa bí mật thật.
+# Illustrative example; contains no real secrets.
 key_ref: hmac-learning-analytics-tenantA-v3
 key_type: HMAC
 algorithm_family: approved_library_profile
@@ -442,76 +442,76 @@ notes:
   - no_key_material_in_registry
 ~~~
 
-### 16.1. Trạng thái vòng đời khóa
+### 16.1. Key Lifecycle States
 
-- **PROPOSED:** chờ review và tạo.
-- **ACTIVE:** dùng cho thao tác được phép.
-- **DEPRECATED_FOR_NEW_USE:** không tạo pseudonym mới nhưng có thể cần đọc dữ liệu cũ.
-- **RESTRICTED/QUARANTINED:** hạn quyền khi có nghi ngờ.
-- **REVOKED:** quyền thao tác bị thu hồi theo phạm vi.
-- **RETIRED:** không còn sử dụng trực tiếp nhưng có thể còn theo backup/recovery policy nếu hợp lệ.
-- **DESTROYED_VERIFIED:** key material được hủy trong phạm vi chứng minh được.
+- **PROPOSED:** awaiting review and creation.
+- **ACTIVE:** approved for active operations.
+- **DEPRECATED_FOR_NEW_USE:** stopped for fresh tokens; may still read legacy records.
+- **RESTRICTED/QUARANTINED:** narrowed rights under investigation.
+- **REVOKED:** usage rights terminated within scope.
+- **RETIRED:** out of active service; may persist in backups/recovery if lawful.
+- **DESTROYED_VERIFIED:** key material verifiably destroyed within scope.
 
-### 16.2. Không nhầm retired với destroyed
+### 16.2. Never Confuse Retired With Destroyed
 
-Nếu key đã retired trong app nhưng có backup key bundle hoặc HSM replica, vẫn có thể tồn tại khả năng giải mã. Chứng cứ key destruction phải xét **bản sao, recovery paths, cache và plaintext data còn ở nơi khác**.
+Keys retired from apps yet lingering in backup bundles or HSM replicas remain usable for decryption. Key destruction proof must cover **copies, recovery paths, caches, and plaintext copies elsewhere**.
 
-### 16.3. Không đánh dấu destroyed chỉ vì xóa tên key
+### 16.3. Deleting a Key Name Is Not Destruction
 
-Xóa alias/config hoặc quyền gọi API có thể là **revocation**, không tự hủy mọi key material và không nhất thiết xóa ciphertext.
+Removing aliases/configs or API permissions is **revocation**, neither destroying key material nor erasing ciphertexts.
 
-## 17. Separation of duties: ai được quyền tái liên kết?
+## 17. Separation of Duties: Who May Re-link?
 
-Một mô hình vai trò:
+A role model:
 
-| Vai trò | Quyền phù hợp | Quyền không nên có mặc định |
+| Role | Appropriate Privileges | Default Prohibited Privileges |
 | --- | --- | --- |
-| Product/data owner | Xác định purpose và trường hợp sử dụng được duyệt | Tự export toàn vault |
-| Privacy/legal assessor | Đánh giá điều kiện, scope, ngoại lệ | Tự decrypt data không liên quan |
-| Requester | Đề nghị re-link cho case cụ thể | Tự approve request của mình |
-| Approver | Phê duyệt theo rủi ro/thẩm quyền | Tự truy xuất toàn tập nếu không có lý do |
-| Re-link broker/service | Thực thi API đúng policy/scope | Chạy bulk re-link tùy ý |
-| Vault operator | Vận hành availability/backup | Đọc mappings thô qua quyền admin không kiểm soát |
-| KMS/key custodian | Quản lý key lifecycle | Tự đọc dataset và mọi identity |
-| Analyst | Phân tích dữ liệu pseudonymized | Xem mapping/key material |
-| Security auditor | Xem logs, policy và evidence | Thực hiện re-link nếu không có thẩm quyền |
-| Incident responder | Break-glass có hạn theo điều kiện | Giữ quyền decrypt vĩnh viễn sau sự cố |
+| Product/data owner | Defines approved purposes and use cases | Exporting the entire vault |
+| Privacy/legal assessor | Evaluates basis, scope, exemptions | Decrypting unrelated records |
+| Requester | Requests re-linking for specific cases | Self-approving own requests |
+| Approver | Approves based on risk/authority | Bulk-querying datasets without cause |
+| Re-link broker/service | Executes APIs per policy/scope | Arbitrary bulk re-linking |
+| Vault operator | Manages availability/backups | Reading raw mappings via unchecked admin rights |
+| KMS/key custodian | Manages key lifecycles | Reading datasets and all identities |
+| Analyst | Analyzes pseudonymized data | Viewing mappings/key material |
+| Security auditor | Reviews logs, policies, evidence | Running unauthorized re-links |
+| Incident responder | Time-bound break-glass under criteria | Keeping permanent decrypt rights post-incident |
 
-### 17.1. Tách custodian khóa và chủ dữ liệu
+### 17.1. Separate Key Custodians From Data Owners
 
-Nếu cùng một principal có **quyền xem pseudonymized dataset, mapping vault và crypto key**, nguy cơ mass re-identification cao. Có thể dùng **split admin, separate principals, quorum approval, JIT và independent audit**.
+When one principal reads **pseudonymized datasets, mapping vaults, and crypto keys**, mass re-identification risk spikes. Enforce **split admins, distinct principals, quorum approvals, JIT, and independent audits**.
 
-### 17.2. Không hiểu SoD là mỗi request phải có mười người ký
+### 17.2. SoD Does Not Mean Ten Signatures per Lookup
 
-Áp dụng theo rủi ro: **tạo token thông thường** có thể tự động; **re-link cho DSAR có scope nhỏ** qua workflow được duyệt; **bulk re-identification** cần thẩm quyền và review chặt hơn.
+Apply risk-tiered controls: **routine token issuance** runs automatically; **narrow-scope DSAR lookups** follow approved workflows; **bulk re-identification** requires stricter authority and review.
 
-### 17.3. DPO không tự động là người duy nhất giữ key
+### 17.3. DPOs Are Not Sole Key Custodians by Default
 
-Nếu có DPO theo luật, vai trò tư vấn/giám sát và tính độc lập cần được tôn trọng. Không tự biến DPO thành người vận hành khóa, ký mọi request hoặc quyết định mục đích ngoài thẩm quyền.
+Where statutory DPOs exist, preserve advisory/oversight independence. Never turn DPOs into operational key holders signing every lookup or deciding unauthorized purposes.
 
-## 18. Least privilege và ABAC cho re-link
+## 18. Least Privilege and ABAC for Re-linking
 
-Một quyền **detokenize:all** toàn production là khó kiểm soát. Cần xem các thuộc tính:
+A blanket `detokenize:all` permission across production is unmanageable. Evaluate attributes:
 
 - **Caller identity/workload**.
 - **Tenant/controller scope**.
-- **Purpose** và operation được phép.
-- **Case/reference** và approval đã xác minh.
+- **Purpose** and allowed operations.
+- **Case/reference** and verified approvals.
 - **Data product/record scope**.
-- **Subject scope hoặc batch limit**.
+- **Subject scope or batch caps**.
 - **Time window/JIT expiration**.
-- **Environment** và region.
-- **Output fields** tối thiểu.
-- **Risk tier** và cần dual approval hay không.
-- **Key and token version**.
-- **Rate and volume**.
-- **Device/network posture** khi phù hợp.
-- **Legal hold/restriction/rights state** khi tác vụ liên quan.
+- **Environment** and region.
+- **Minimal output fields**.
+- **Risk tier** and dual-approval triggers.
+- **Key and token versions**.
+- **Rate and volume limits**.
+- **Device/network posture** where applicable.
+- **Legal hold/restriction/rights states** as relevant.
 
-### 18.1. Pseudocode cho điều kiện truy cập
+### 18.1. Pseudocode for Access Conditions
 
 ~~~javascript
-// Pseudocode giáo dục; không phải policy engine production.
+// Educational pseudocode; not a production policy engine.
 async function canRelink(principal, request, trustedContext) {
   const decision = await approvalRegistry.get(request.approvalRef);
 
@@ -540,15 +540,15 @@ async function canRelink(principal, request, trustedContext) {
 }
 ~~~
 
-### 18.2. Không tin purpose do client tự khai
+### 18.2. Never Trust Client-Supplied Purpose
 
-Request chứa **purpose_id="security"** không tự có quyền làm security. Purpose và approval phải được **bind vào workflow/identity đã kiểm chứng**, chống đổi giá trị request để đạt quyền.
+Passing `purpose_id="security"` grants zero security rights. Bind purpose and approvals into **verified workflows/identities** preventing parameter tampering.
 
-### 18.3. Key access và re-link permission phải cùng được kiểm
+### 18.3. Verify Both Key Access and Re-link Permissions
 
-Ngay cả khi KMS cho phép decrypt, re-link broker phải kiểm **điều kiện nghiệp vụ/pháp lý**. Ngược lại, approval nghiệp vụ không tự cho phép dùng key ngoài security policy.
+Even if KMS permits decryption, re-link brokers must verify **business/legal conditions**. Conversely, business approval never overrides key-usage security policies.
 
-## 19. Quy trình yêu cầu tái liên kết có kiểm soát
+## 19. Controlled Re-linking Request Workflow
 
 ~~~mermaid
 sequenceDiagram
@@ -573,70 +573,70 @@ sequenceDiagram
     B->>A: Sanitized event + decision / outcome
 ~~~
 
-### 19.1. Hồ sơ yêu cầu re-link
+### 19.1. Re-link Request Dossier
 
-Một request tốt giải thích **ai cần, vì sao, đối tượng nào, output nào, trong bao lâu, để thực hiện nghiệp vụ/quyền nào, ai phê duyệt và bằng chứng nào được lưu**.
+Solid requests explain **who needs it, why, which subjects, which outputs, for how long, for what operation/right, who approved, and what evidence persists**.
 
-### 19.2. Tách “liên kết được” khỏi “được phép biết danh tính”
+### 19.2. Separate "Linkable" From "Permitted to Know Identity"
 
-Một service có thể biết token thuộc cùng người để tính tổng, nhưng không cần biết **họ tên hoặc email**. Ưu tiên các thao tác trong secure enclave hoặc **join broker trả kết quả hạn chế**, không trả raw mapping khi không cần.
+A service may join tokens belonging to one person to compute sums without ever needing **names or emails**. Prefer secure enclaves or **join brokers returning restricted outputs** over handing out raw mappings.
 
-### 19.3. Từ chối phải có mã lý do
+### 19.3. Denials Require Reason Codes
 
-Ví dụ **NO_AUTHORITY, WRONG_TENANT, EXPIRED_CASE, OUTPUT_TOO_BROAD, KEY_REVOKED, RATE_LIMITED**. Error không nên tiết lộ một token có tồn tại hay không cho người không được phép.
+Examples: **NO_AUTHORITY, WRONG_TENANT, EXPIRED_CASE, OUTPUT_TOO_BROAD, KEY_REVOKED, RATE_LIMITED**. Errors must never reveal to unauthorized callers whether a token exists.
 
-## 20. Data minimization trong kết quả tái liên kết
+## 20. Data Minimization in Re-linking Outputs
 
-Không phải mọi use case đều cần khôi phục đầy đủ profile.
+Not every use case needs full profile reconstruction.
 
-| Use case | Output tối thiểu khả dĩ | Tránh |
+| Use Case | Minimal Viable Output | Avoid |
 | --- | --- | --- |
-| DSAR tìm bản ghi | Mapping scoped tới internal subject reference | Full profile đưa vào worker |
-| Gửi kết quả học tập cho học viên | Authorized account routing | Lộ identity trong warehouse |
-| Điều tra lỗi một event | Restricted correlation ID/case | Export mọi token–email |
-| Phát hiện trùng tài khoản | Có/không hoặc pair reference được duyệt | Danh sách toàn bộ người giống nhau |
-| Báo cáo thống kê | Aggregate counts | Tái liên kết từng người |
-| Hỗ trợ phát hành chứng chỉ | Recipient binding sau xác minh | Điểm nhạy cảm trong token vault |
-| An ninh phát hiện gian lận | Signals/risk decisions theo thẩm quyền | Mass deanonymization vì tiện |
+| DSAR record discovery | Scoped mapping to internal subject reference | Loading full profiles into workers |
+| Sending results to learners | Authorized account routing | Exposing identities in warehouses |
+| Debugging single-event failures | Restricted correlation ID/case | Exporting all `token–email` pairs |
+| Detecting duplicate accounts | Boolean or approved pair reference | Dumping lists of all similar people |
+| Statistical reporting | Aggregate counts | Per-person re-linking |
+| Certificate issuance support | Verified recipient binding | Storing sensitive scores in token vaults |
+| Security fraud detection | Authorized signals/risk decisions | Mass deanonymization for convenience |
 
-### 20.1. “Re-link everything then filter” là mô hình nguy hiểm
+### 20.1. "Re-link Everything Then Filter" Is Hazardous
 
-Nếu service giải mã mapping toàn bộ vào RAM rồi chỉ trả vài dòng, memory dumps, debug logs và crash reports có thể giữ dữ liệu không cần. Nên **filter trước phép re-link, giới hạn batch và giới hạn thời gian giữ dữ liệu rõ**.
+Decrypting full mappings into memory to return a few rows risks exposing unneeded records in memory dumps, debug logs, and crash reports. **Filter prior to re-linking, cap batch sizes, and bound retention explicitly**.
 
-### 20.2. Output cũng cần retention và quyền
+### 20.2. Outputs Also Need Retention and Permissions
 
-Một tệp CSV từ re-link broker là **bản sao định danh lại**, có thể nhạy cảm hơn dataset trước đó. Cần **secure delivery, recipient binding, TTL, export restrictions, audit và deletion**.
+A CSV exported from a re-link broker is a **re-identified copy**, more sensitive than upstream sets. Enforce **secure delivery, recipient binding, TTLs, export bans, auditing, and deletion**.
 
-## 21. Rate limiting và phát hiện mass re-identification
+## 21. Rate Limiting and Detecting Mass Re-identification
 
-Một key bảo vệ tốt vẫn có thể bị lạm dụng nếu service được phép gọi **detokenize** hàng triệu lần.
+Even well-guarded keys suffer abuse if services invoke `detokenize` millions of times.
 
-### 21.1. Controls quan trọng
+### 21.1. Critical Controls
 
-- Per-principal, per-tenant và per-purpose quotas.
-- Batch size caps và paging giới hạn.
-- Approval binding với **số đối tượng và thời kỳ**.
-- Rate anomaly alerts.
-- Detection of sequential/token enumeration.
-- Step-up authentication khi rủi ro cao.
-- Just-in-time grants và auto-expiry.
-- Kill switch cho key usage hoặc broker endpoint.
-- Review khi tăng bất thường từ use case vốn chỉ cần số ít.
-- No raw identifier in audit logs.
+- Per-principal, per-tenant, and per-purpose quotas.
+- Batch size ceilings and bounded paging.
+- Approvals bound to **subject counts and time windows**.
+- Rate anomaly alerting.
+- Sequential/token enumeration detection.
+- Step-up authentication for high-risk actions.
+- Just-in-time grants with automatic expiry.
+- Kill switches for key usage or broker endpoints.
+- Reviews upon volume spikes in low-volume use cases.
+- Zero raw identifiers in audit logs.
 
-### 21.2. Không hiển thị lỗi khác nhau làm oracle
+### 21.2. Avoid Error Differences Acting as Oracles
 
-Nếu API trả **“token X tồn tại”** cho unauthorized caller và **“token Y không tồn tại”**, attacker có thể dò danh sách. Thiết kế error responses và latency theo risk để hạn chế **existence oracle**, cùng authorization trước lookup.
+Returning **"token X exists"** vs. **"token Y missing"** to unauthorized callers lets attackers probe lists. Harmonize error responses and timing to curb **existence oracles**, enforcing authorization pre-lookup.
 
-### 21.3. Theo dõi số lượng nhưng không lưu kết quả
+### 21.3. Track Volumes Without Logging Results
 
-Có thể ghi **count, purpose, tenant ref, principal, action, approval, alert status** thay vì lưu nguyên danh sách tên và token vào SIEM.
+Record **counts, purpose, tenant ref, principal, action, approval, and alert states** rather than streaming full name/token lists into SIEMs.
 
-## 22. Purpose separation và chống liên kết chéo dataset
+## 22. Purpose Separation and Preventing Cross-Dataset Linkage
 
-Một khóa toàn cục dùng cho mọi purpose có thể cho phép join hành vi học, marketing, chăm sóc khách hàng và đánh giá nhân sự chỉ bằng một cột token.
+A global key spanning all purposes lets one token column join study behavior, marketing, support, and HR reviews.
 
-### 22.1. Cấu trúc context gợi ý
+### 22.1. Suggested Context Structure
 
 ~~~text
 pseudonym domain =
@@ -648,11 +648,11 @@ pseudonym domain =
   + optional period
 ~~~
 
-Không nhất thiết đưa tất cả thuộc tính vào HMAC message; thiết kế có thể dùng **derived keys** và namespace. Quan trọng là **tính tách biệt được đánh giá và áp dụng nhất quán**.
+Not every attribute must sit inside HMAC messages; designs can use **derived keys** and namespaces. What matters is **evaluating and enforcing separation consistently**.
 
-### 22.2. Purpose-specific token
+### 22.2. Purpose-Specific Tokens
 
-Ví dụ cùng một học viên có:
+For instance, one learner holds:
 
 ~~~text
 learning_analytics_token = random stable alias within learning analytics
@@ -660,67 +660,67 @@ support_case_token = different alias within support
 marketing_event_token = different alias within optional marketing
 ~~~
 
-Người chỉ có ba datasets không thể trivially join bằng ID; broker chuyên trách vẫn có thể hỗ trợ một phép nối hợp lệ theo approval.
+Holders of all three datasets cannot trivially join by ID; dedicated brokers still mediate approved joins.
 
-### 22.3. Tránh lộ thêm bridge table
+### 22.3. Avoid Exposing Extra Bridge Tables
 
-Nếu warehouse chứa bảng **learning_token ↔ marketing_token**, việc tách token mất phần lớn giá trị. Mọi **bridge/crosswalk** là thông tin bổ sung phải nằm trong boundary bảo vệ tương đương vault.
+If warehouses store **`learning_token ↔ marketing_token`**, token separation loses most of its value. Every **bridge/crosswalk** constitutes additional information requiring vault-equivalent isolation.
 
-### 22.4. Linkability không biến mất hoàn toàn
+### 22.4. Linkability Never Vanishes Completely
 
-Hai datasets vẫn có thể nối nhờ **timestamp hiếm, vị trí, chương trình học đặc biệt hoặc chuỗi hành vi**. Purpose separation giảm một đường nối, không làm dữ liệu tự thành ẩn danh.
+Two datasets still connect via **rare timestamps, locations, niche courses, or behavioral sequences**. Purpose separation closes one join vector without automatically anonymizing data.
 
-## 23. Tenant isolation: cùng một người, nhiều khách hàng
+## 23. Tenant Isolation: Same Person, Multiple Customers
 
-Một nền tảng SaaS có thể phục vụ hai trường hoặc tổ chức. Một học viên có thể xuất hiện ở cả hai; các hợp đồng, vai trò và mục đích có thể khác nhau.
+A SaaS platform may serve two schools or organizations. One learner may appear in both under differing contracts, roles, and purposes.
 
-### 23.1. Không tạo stable global learner token cho tất cả tenants khi không cần
+### 23.1. Never Create Global Learner Tokens Across Tenants Unnecessarily
 
-Global ID giúp theo dõi xuyên trường và có nguy cơ liên kết ngoài kỳ vọng của người học. Dùng **per-tenant alias và per-purpose scope** khi phù hợp; nếu cần federation/join, có **mục đích, điều kiện và broker** riêng.
+Global IDs enable cross-school tracking and unexpected linkage. Use **per-tenant aliases and per-purpose scopes**; if legitimate federation/joins are needed, use **dedicated purposes, conditions, and brokers**.
 
-### 23.2. Thử nghiệm cross-tenant
+### 23.2. Cross-Tenant Testing
 
-Tạo tenant A/B với cùng synthetic email và cùng numeric local ID:
+Provision tenants A/B with identical synthetic emails and numeric local IDs:
 
-1. Token của A không được tự bằng token của B nếu policy đòi cô lập.
-2. Người dùng A không truy vấn mapping B.
-3. Tokenization API phải dùng tenant từ **trusted authorization context**, không chỉ body do client cung cấp.
-4. Re-link operation có approval A không được dùng trên B.
-5. HMAC key/version hoặc namespace phải hạn chế join ngoài ý muốn.
-6. Vendor export không chứa crosswalk hai tenants.
+1. A's token must never equal B's token when policy requires isolation.
+2. Users in A cannot query B's mappings.
+3. Tokenization APIs pull tenants from **trusted authorization contexts**, never solely client bodies.
+4. Re-link approvals for A fail against B.
+5. HMAC keys/versions or namespaces prevent accidental joins.
+6. Vendor exports exclude cross-tenant crosswalks.
 
-### 23.3. Cô lập key vật lý hay logic?
+### 23.3. Physical or Logical Key Isolation?
 
-Có thể dùng **key tách riêng** hoặc derived keys/cryptographic domain isolation đã review. Không có một quy tắc chung cho mọi dịch vụ; chọn theo số tenants, blast radius, hiệu năng, recovery và nghĩa vụ hợp đồng.
+Use **dedicated keys** or reviewed derived keys/cryptographic domain isolation. No universal rule fits all services; decide by tenant count, blast radius, performance, recovery, and contracts.
 
-## 24. Versioning: token và mapping không sống mãi một dạng
+## 24. Versioning: Tokens and Mappings Evolve Over Time
 
-Một hệ thống trưởng thành cần quản lý **token version, key version, normalization version, mapping schema version và policy version**.
+Mature systems track **token version, key version, normalization version, mapping schema version, and policy version**.
 
-### 24.1. Không nhầm các version
+### 24.1. Never Confuse Versions
 
-| Version | Điều thay đổi |
+| Version | What Changes |
 | --- | --- |
-| token_version | Quy tắc phát hành alias |
-| crypto_key_version | Khóa mã hóa/định danh HMAC |
-| identifier_normalization_version | Cách chuẩn hóa nguồn ID |
-| mapping_schema_version | Trường trong vault |
-| re-link_policy_version | Ai được gọi, purpose, output và điều kiện |
-| data_contract_version | Bên nhận cần token nào, fields nào |
-| approval_version | Quyết định cụ thể gắn với workflow |
-| retention_policy_version | Vòng đời mapping và descendants |
+| `token_version` | Alias issuance rules |
+| `crypto_key_version` | Encryption/HMAC derivation keys |
+| `identifier_normalization_version` | Source ID normalization logic |
+| `mapping_schema_version` | Vault record fields |
+| `re-link_policy_version` | Callers, purposes, outputs, and conditions |
+| `data_contract_version` | Required recipient tokens and fields |
+| `approval_version` | Workflow-bound decision instances |
+| `retention_policy_version` | Mapping and descendant lifecycles |
 
-### 24.2. Vì sao cần version trong payload?
+### 24.2. Why Include Versions in Payloads?
 
-Một event cũ có token v1 gửi tới consumer dùng key v3 có thể không map được. Nếu consumer tự đoán ID bằng email, nó tạo rủi ro mới. Cần **versioned lookup, controlled migration và trạng thái lỗi rõ**, không fallback tùy tiện sang bảng mapping không được duyệt.
+Old events bearing v1 tokens sent to consumers on v3 keys fail mapping lookups. If consumers guess IDs from emails, new risks arise. Enforce **versioned lookups, controlled migrations, and clear error states**—never ad-hoc fallbacks to unapproved tables.
 
-### 24.3. Không lưu vĩnh viễn mọi version để tiện debug
+### 24.3. Never Keep Every Version Forever for Debugging
 
-Mỗi key/mapping version còn tồn tại mở thêm khả năng re-link. Phải có **retention, retirement, destruction/revocation và dependent-copy inventory**.
+Every lingering key/mapping version preserves re-link potential. Enforce **retention, retirement, destruction/revocation, and dependent-copy inventories**.
 
-## 25. Audit trail của re-link: chứng minh đủ mà không sao chép dữ liệu thừa
+## 25. Re-link Audit Trails: Proving Enough Without Duplicating Excess Data
 
-Một log tái liên kết nên giúp kiểm tra **ai đã làm, cho mục đích nào, với scope nào, kết quả ra sao**, nhưng không tạo một bản đầy đủ của mapping.
+Re-link logs must verify **who acted, for what purpose, under what scope, and with what outcome**—without mirroring full mappings.
 
 ~~~yaml
 event_id: relink-audit-synthetic-041
@@ -744,53 +744,53 @@ key_material_logged: false
 audit_retention_policy: separately_reviewed
 ~~~
 
-### 25.1. Có thể audit mà không ghi danh sách người
+### 25.1. Auditing Without Person Lists
 
-Với re-link số lượng nhỏ, audit theo **case/subject reference bảo vệ** có thể đủ. Với job nhiều đối tượng, dùng **scope hash, counts, source ID references và approval** thay danh sách raw email toàn bộ.
+Small re-links can log **protected case/subject references**. Bulk jobs log **scope hashes, counts, source ID refs, and approvals** instead of full raw email dumps.
 
-### 25.2. Audit phải chống sửa/xóa trái quyền
+### 25.2. Audits Must Resist Tampering
 
-Tách quyền **thực hiện re-link** và quyền **quản trị/xóa audit**; có integrity controls, access reviews và các cách kiểm tra bất thường. Tuy vậy, audit vẫn có **purpose, retention và quyền liên quan**, không giữ vô hạn tùy tiện.
+Separate **re-link execution** from **audit administration/deletion**; enforce integrity controls, access reviews, and anomaly detection. Audits still carry **purpose, retention, and rights limits** rather than indefinite unexamined storage.
 
-## 26. Key rotation: thay khóa không được làm mất tính đúng của mapping
+## 26. Key Rotation: Changing Keys Without Breaking Mapping Integrity
 
-**Key rotation** thay một khóa đang hoạt động bằng khóa mới theo quy trình được đánh giá. Với hệ thống tái liên kết, phải phân biệt **đổi khóa mã hóa vault** với **đổi khóa dùng tạo pseudonym**:
+**Key rotation** replaces active keys with fresh ones under reviewed workflows. For re-linking systems, separate **rotating vault encryption keys** from **rotating pseudonym-derivation keys**:
 
-- **Rotate KEK:** có thể rewrap DEKs mà không thay đổi token hoặc mapping.
-- **Rotate DEK:** có thể cần decrypt/re-encrypt mappings, theo lô an toàn và xác minh.
-- **Rotate HMAC key:** có thể thay đổi pseudonym của cùng một identifier, khiến joins cũ và consumer không còn hiểu nhau.
-- **Rotate token namespace:** có thể phát hành alias mới và lập bản đối chiếu có kiểm soát trong giai đoạn chuyển tiếp.
-- **Rotate API credential:** thu hồi quyền gọi broker; không nhất thiết thay cryptographic material.
+- **Rotate KEK:** rewraps DEKs without altering tokens or mappings.
+- **Rotate DEK:** requires safe batched decrypt/re-encrypt of mappings with verification.
+- **Rotate HMAC key:** changes pseudonyms for the same identifier, breaking legacy joins and consumer alignment.
+- **Rotate token namespace:** issues fresh aliases with controlled transition reconciliation.
+- **Rotate API credential:** revokes broker access without necessarily swapping cryptographic material.
 
-### 26.1. Kế hoạch rotation gồm những gì?
+### 26.1. What Rotation Plans Cover
 
-1. Inventory nơi khóa đang được dùng và có thể tồn tại.
-2. Phân biệt khóa active, previous versions, legacy tokens và derived mappings.
-3. Xác định rủi ro và lý do: lịch định kỳ, incident, thuật toán/kiến trúc đổi, tenant offboarding.
-4. Chuẩn bị key mới trong KMS/HSM/secret boundary phù hợp.
-5. Gắn **version** vào ciphertext/token/lookup operation.
-6. Thử phát hành token mới trên dataset giả, kiểm tra non-collision và isolation.
-7. Hỗ trợ **dual-read** hoặc controlled transition khi thật sự cần.
-8. Không cho client/analyst tự chọn dùng key cũ để vượt chính sách.
-9. Giảm dần quyền tạo token mới bằng khóa cũ.
-10. Di chuyển những dependencies cần giữ hợp lệ.
-11. Reconcile source-to-token-to-consumer mapping.
-12. Đánh giá thời điểm revoke/retire/destroy các version cũ.
-13. Xác minh backups, recovery key shares và caches.
-14. Có runbook rollback **cấu hình** mà không phục hồi khả năng re-link trái điều kiện.
-15. Lưu evidence tối thiểu về phiên bản, phạm vi và outcome.
+1. Inventory every key usage and storage site.
+2. Distinguish active keys, prior versions, legacy tokens, and derived mappings.
+3. Document triggers and risks: scheduled cycles, incidents, algorithm shifts, tenant offboarding.
+4. Provision new keys inside proper KMS/HSM/secret boundaries.
+5. Bind **versions** to ciphertexts, tokens, and lookup requests.
+6. Test fresh issuance on synthetic sets for collisions and isolation.
+7. Support **dual-read** or controlled transitions strictly when needed.
+8. Block clients/analysts from selecting old keys to bypass policies.
+9. Phase out issuing fresh tokens under old keys.
+10. Migrate dependencies needing continuity.
+11. Reconcile source-to-token-to-consumer mappings.
+12. Schedule revoking/retiring/destroying legacy versions.
+13. Check backups, recovery key shares, and caches.
+14. Maintain **configuration** rollback runbooks that never re-enable out-of-policy re-links.
+15. Store minimal evidence covering versions, scopes, and outcomes.
 
-### 26.2. Key rotation không có nghĩa mọi token phải đổi
+### 26.2. Key Rotation Does Not Always Change Tokens
 
-Nếu chỉ rewrap DEK bằng KEK mới, token có thể giữ nguyên. Nếu đổi HMAC key mà token là đầu ra HMAC, token thường thay đổi. Quyết định phụ thuộc thuật toán và kiến trúc; **không tự đổi mọi bút danh chỉ vì lịch rotate KMS root key**.
+Rewrapping DEKs under a new KEK leaves tokens untouched. Rotating HMAC keys alters HMAC-derived tokens. Outcomes depend on algorithms and architectures—**never needlessly scramble all pseudonyms merely because a KMS root key rotated**.
 
-### 26.3. Vì sao không nên delete old key ngay?
+### 26.3. Why Avoid Immediate Old-Key Deletion?
 
-Dữ liệu/backup còn hợp lệ có thể cần khóa cũ để thực hiện **rights requests, restore hoặc cleanup**. Hủy sớm có thể làm mất khả năng truy cập dữ liệu phải giữ hoặc dẫn tới sai lệch không thể khắc phục. Ngược lại, giữ khóa cũ vô thời hạn tạo nguy cơ. Cần **dependency graph và retirement policy**.
+Valid records/backups may still need legacy keys for **rights requests, restores, or cleanup**. Premature destruction can orphan retained obligations irreversibly. Conversely, retaining old keys forever creates exposure. Rely on **dependency graphs and retirement policies**.
 
-## 27. Chiến lược chuyển đổi token với dual-version
+## 27. Dual-Version Token Migration Strategy
 
-Khi chuyển token v1 sang v2, hệ thống có thể có giai đoạn cùng tồn tại:
+Moving from token v1 to v2 can involve a transitional coexistence window:
 
 ~~~mermaid
 flowchart TD
@@ -808,157 +808,157 @@ flowchart TD
     J -->|Yes| L[Retire old generation and rights]
 ~~~
 
-### 27.1. Không lập bảng bridge ở data mart chung
+### 27.1. Never Put Bridge Tables in Shared Data Marts
 
-Nếu mục tiêu tách v1/v2 là giảm linkability, một bảng **v1_token ↔ v2_token** ở analytics mart sẽ làm yếu thiết kế. Bridge chỉ nên nằm ở **trusted migration/re-link boundary**, với TTL và quyền theo nhiệm vụ.
+If separating v1/v2 aims to cut linkability, a **`v1_token ↔ v2_token`** table in the analytics mart weakens the design. Keep bridges strictly inside **trusted migration/re-link boundaries** with task-scoped TTLs and permissions.
 
-### 27.2. Đừng tạo token v2 bằng cách biến đổi công khai token v1
+### 27.2. Never Derive v2 Publicly From v1
 
-Một phép cộng hằng số, mã hóa Base64 hoặc hash công khai của v1 có thể cho phép mọi bên liên kết hai generation. Khi cần unlinkability, dùng **random token mapping hoặc keyed transformation** theo domain được duyệt, có threat review.
+Constant offsets, Base64 wraps, or public hashes of v1 let everyone link both generations. When unlinkability is required, use **random mappings or reviewed keyed domain transforms**.
 
-### 27.3. Migration phải có rollback an toàn
+### 27.3. Migrations Need Safe Rollbacks
 
-Rollback schema hoặc service cần xử lý **partial migration, version conflicts, old-key access và effect on rights**. Không tự bật lại crosswalk cũ cho mọi analyst chỉ để sửa lỗi report.
+Schema/service rollbacks must address **partial migrations, version conflicts, old-key access, and rights impacts**. Never unlock legacy crosswalks for all analysts just to patch a failing report.
 
-### 27.4. Test các trạng thái giữa chừng
+### 27.4. Test Intermediate States
 
-- Record chỉ có v1.
-- Record có v1/v2 mapping đúng.
-- Token v2 sinh hai lần do retry.
-- Một consumer còn dùng v1 ngoài chính sách.
-- Mapping v1 đã revoked trước khi consumer migrate.
-- External vendor chỉ nhận v1.
-- Một legal hold hợp lệ giữ legacy mappings có phạm vi.
-- DSAR tới khi v1/v2 cùng tồn tại.
-- Backup restore mang trạng thái v1 cũ.
-- A/B tenants dùng các lịch migration khác nhau.
+- Records holding only v1.
+- Records with matching v1/v2 mappings.
+- Retried v2 token issuance.
+- Consumers still sending v1 out of policy.
+- Mappings revoked in v1 prior to consumer migration.
+- External vendors restricted to v1.
+- Valid legal holds retaining scoped legacy mappings.
+- DSARs arriving while v1 and v2 coexist.
+- Backup restores resurrecting legacy v1 states.
+- Tenants A/B on staggered migration schedules.
 
-## 28. Revocation và key compromise khác rotation định kỳ
+## 28. Revocation and Key Compromise Differ From Scheduled Rotation
 
-Một key bị nghi lộ cần phản ứng khác rotation có kế hoạch. Nếu attacker đã thấy **dataset và khóa HMAC**, việc chỉ thay key cho token mới **không xóa khả năng liên kết token cũ đã lộ**.
+Suspected compromise demands responses beyond routine rotation. Once attackers obtain **datasets plus HMAC keys**, rotating keys for new tokens **fails to break linkage across previously leaked tokens**.
 
-### 28.1. Những lựa chọn response tùy tình huống
+### 28.1. Incident Response Options
 
-- Ngừng hoặc giới hạn re-link/tokenization endpoints.
-- Thu hồi compromised credentials và active sessions.
-- Khóa/suspend key usage theo incident policy.
-- Giữ evidence an toàn để điều tra phạm vi.
-- Xác định dataset/copies/token generations có thể bị ảnh hưởng.
-- Kiểm tra key đã được export, dùng qua API hay chỉ có quyền gián tiếp.
-- Đánh giá attacker có identifiers candidates không.
-- Đánh giá logs, vault backups và data processor chain.
-- Rotate/rekey/re-tokenize những luồng cần và còn khả thi.
-- Áp biện pháp bù trừ: ngăn data access, giảm output, rate limiting.
-- Đánh giá nghĩa vụ thông báo/khắc phục theo luật, không tự kết luận.
-- Review root cause, least privilege và separation of duties.
-- Kiểm tra các phiên bản khóa/backup để tránh compromised key được restore lại.
+- Pause or narrow re-link/tokenization endpoints.
+- Revoke compromised credentials and active sessions.
+- Disable/suspend key usage per incident policy.
+- Preserve evidence securely to scope impact.
+- Identify potentially affected datasets, copies, and token generations.
+- Check whether keys were exported, API-invoked, or accessed indirectly.
+- Assess whether attackers possess candidate identifiers.
+- Audit logs, vault backups, and processor chains.
+- Rotate/rekey/re-tokenize flows where feasible and warranted.
+- Apply compensating controls: block data access, coarsen outputs, rate-limit.
+- Assess statutory notification/remediation duties rather than assuming outcomes.
+- Audit root causes, least privilege, and separation of duties.
+- Scrub key versions/backups so compromised keys cannot restore.
 
-### 28.2. Đừng vội “destroy key” trước khi đánh giá
+### 28.2. Never Rush to "Destroy Keys" Before Assessing
 
-Hủy key ngay có thể **phá khả năng xử lý quyền/xóa, lưu trữ bắt buộc hoặc điều tra sự cố**. Cần quyền ra quyết định, cách ly, containment và nghĩa vụ pháp lý. Hủy cũng không thu hồi **plaintext đã bị lộ** hoặc token đã được kẻ tấn công liên kết.
+Immediate destruction can **break rights/erasure workflows, mandatory retention, or incident forensics**. Coordinate authority, containment, and legal duties. Destruction also fails to retract **exposed plaintexts** or already-linked tokens.
 
-### 28.3. Key không bị export vẫn có thể bị lạm dụng
+### 28.3. Non-Exported Keys Can Still Be Abused
 
-Một attacker chiếm workload với quyền gọi **HMAC/Decrypt trong KMS** có thể thực hiện nhiều phép tính và thu kết quả mà không lấy raw key. Monitoring phải bao phủ **use events, input volume và output behavior**, không chỉ cảnh báo secret export.
+Attackers compromising workloads authorized to call **KMS HMAC/Decrypt** can batch-compute results without ever extracting raw keys. Monitor **usage events, input volumes, and output behaviors** alongside secret-export alerts.
 
-## 29. Key destruction có làm dữ liệu thành anonymous không?
+## 29. Does Key Destruction Make Data Anonymous?
 
-**Không nên tự kết luận.** Hủy secret hoặc mapping có thể làm một đường tái liên kết trở nên không khả thi, nhưng dataset có thể vẫn chứa:
+**Never assume so.** Destroying secrets or mappings closes one re-linking path, yet datasets may still hold:
 
-- Quasi-identifiers hiếm.
-- Stable cross-dataset token.
-- Bộ metadata truy cập/brower/device liên kết.
-- Văn bản tự do có tên người.
-- Vị trí và timestamp đủ đặc trưng.
-- Kết quả học tập có thể đối chiếu roster công khai.
-- Output AI chứa thông tin nhận dạng.
-- Bản sao mapping/key ở backup hoặc vendor.
-- ID lookup tồn tại ở các hệ thống khác.
+- Rare quasi-identifiers.
+- Persistent cross-dataset tokens.
+- Linkable access/browser/device metadata.
+- Free text containing names.
+- Distinctive locations and timestamps.
+- Academic results cross-referenceable with public rosters.
+- AI outputs retaining identifying facts.
+- Mapping/key copies in backups or at vendors.
+- Alternate lookup IDs in sibling systems.
 
-### 29.1. Hai câu hỏi cần tách
+### 29.1. Separate Two Questions
 
-1. **Key material và mapping thật sự không còn sử dụng/khôi phục được trong phạm vi đã kiểm?**
-2. **Dữ liệu còn có thể gắn với cá nhân bằng các phương tiện hợp lý khác không?**
+1. **Are key material and mappings genuinely unusable/unrecoverable within checked scope?**
+2. **Can data still attach to individuals by other reasonable means?**
 
-Chỉ câu 1 PASS thì chưa đủ để kết luận câu 2 PASS.
+Passing question 1 never suffices to mark question 2 passed.
 
-### 29.2. Crypto-erasure và giới hạn
+### 29.2. Crypto-Erasure and Its Limits
 
-Khi dữ liệu chỉ tồn tại dưới bản mã được bảo vệ bằng một key riêng và key đã được hủy đáng tin, **cryptographic erasure** có thể là biện pháp hữu ích tùy hệ thống. Nhưng phải kiểm tra **plaintext copies, key backups, key reuse, snapshots, cache, logs và kết quả đã xuất**. Với pseudonymized dataset, hủy mapping không tự bảo đảm anonymization.
+When data exists solely as ciphertext under a dedicated key that is verifiably destroyed, **cryptographic erasure** helps depending on architecture. Still, inspect **plaintext copies, key backups, key reuse, snapshots, caches, logs, and exported results**. For pseudonymized sets, destroying mappings never guarantees anonymization.
 
-### 29.3. Proof of destruction nên nêu phạm vi
+### 29.3. Proof of Destruction Must State Scope
 
-Một báo cáo “key removed” cần mô tả **key ID/version, nơi lưu, những bản sao/recovery path đã kiểm, thời điểm, phương thức và limitations**. Không hứa “không một ai trên thế giới có thể tái nhận dạng”.
+"Key removed" reports must specify **key ID/version, storage locations, inspected recovery paths/copies, timestamps, methods, and limitations**—never promising "nobody on Earth can re-identify this".
 
-## 30. Backup, disaster recovery và khả năng khôi phục khóa cũ
+## 30. Backups, Disaster Recovery, and Legacy Key Resurrection
 
-Một re-linking vault chỉ được bảo vệ ở production nhưng backup của mapping table hoặc KMS metadata bị mở rộng quyền có thể phá toàn bộ mô hình.
+A tightly hardened production vault fails if mapping backups or KMS metadata carry broader access.
 
-### 30.1. Các lớp backup cần kiểm
+### 30.1. Backup Layers to Inspect
 
-| Lớp | Câu hỏi |
+| Layer | Question |
 | --- | --- |
-| Mapping vault snapshot | Có chứa token–identity pairs không, ai có thể restore? |
-| Encrypted data backup | Khóa/KEK ở đâu, có khả năng decrypt sau restore? |
-| HSM/KMS key material | Cơ chế backup, quorum, alias, deletion semantics? |
-| IaC/config backup | Có chứa secret, privileged policy hoặc role binding không? |
-| CI/CD secret cache | Key/credential có trong build logs/artifacts không? |
-| Vendor export | Mapping được chia sẻ hay vendor có thể rebuild? |
-| Cold archive | Retention và deletion có phù hợp không? |
-| DR environment | Quyền có giống production, có internet/analytics rộng hơn không? |
-| Operator workstation | Có key dump, mapping CSV hoặc restore bundle không? |
+| Mapping vault snapshots | Hold `token–identity` pairs? Who can restore? |
+| Encrypted data backups | Where sit keys/KEKs; decryptable post-restore? |
+| HSM/KMS key material | Backup methods, quorums, aliases, deletion semantics? |
+| IaC/config backups | Hold secrets, privileged policies, or role bindings? |
+| CI/CD secret caches | Keys/credentials left in build logs/artifacts? |
+| Vendor exports | Shared mappings or vendor ability to rebuild? |
+| Cold archives | Appropriate retention and deletion? |
+| DR environments | Matching prod permissions, or broader analytics/Internet reach? |
+| Operator workstations | Key dumps, mapping CSVs, or restore bundles? |
 
-### 30.2. Restore là điểm cấp quyền nhạy cảm
+### 30.2. Restores Are Sensitive Privilege Events
 
-Restore mapping vault có thể tái tạo những quyền re-link đã bị revoke trước đó. Quy trình cần:
+Restoring mapping vaults can resurrect previously revoked re-link privileges. Procedures must:
 
-1. Khôi phục vào môi trường **isolated/quarantined**.
-2. Nạp trạng thái **key revocation, policy decisions, retention, rights requests** hiện hành.
-3. Kiểm tra không có credential/key revoked được tự hoạt hóa.
-4. Kiểm chứng ACL, network, tenant và purpose scopes.
-5. Thử bằng token tổng hợp, không mở toàn bảng cho tester.
-6. Chỉ đưa service vào production khi các cổng bắt buộc PASS.
-7. Đối chiếu hậu duệ, logs và sync queues.
+1. Restore into **isolated/quarantined** environments.
+2. Replay current **key revocations, policy decisions, retention, and rights states**.
+3. Verify zero revoked keys/credentials auto-activate.
+4. Verify ACLs, networks, tenants, and purpose scopes.
+5. Test using synthetic tokens rather than opening full tables to testers.
+6. Reopen production traffic strictly once mandatory gates pass.
+7. Reconcile descendants, logs, and sync queues.
 
-### 30.3. Nếu vault mất khả năng phục hồi?
+### 30.3. What If the Vault Cannot Recover?
 
-Một số nhiệm vụ hợp pháp có thể không thực hiện được. Phải có **threat-informed recovery plan** phù hợp với bảo vệ dữ liệu, thay vì giữ một bản mapping plaintext “dự phòng” trên drive của nhân viên.
+Certain legitimate tasks may halt. Maintain a **threat-informed recovery plan** aligned with privacy protection rather than stashing plaintext "spare" mappings on staff drives.
 
-## 31. Break-glass: truy cập khẩn cấp không phải quyền vĩnh viễn
+## 31. Break-Glass: Emergency Access Is Never Permanent Authority
 
-Trong sự cố có thể cần re-link một tập nhỏ token để xác định người bị ảnh hưởng. **Break-glass** cho phép tạm cấp quyền ngoài luồng chuẩn khi có điều kiện khẩn được duyệt.
+Incidents may require re-linking a small set of tokens to notify affected people. **Break-glass** grants temporary out-of-band access under approved emergency criteria.
 
-### 31.1. Kiểm soát đề xuất
+### 31.1. Recommended Controls
 
-- Tiêu chí emergency rõ, không áp cho sự tiện lợi.
-- Identity mạnh và MFA/step-up khi phù hợp.
-- Case/incident ID và lý do.
-- Phạm vi **data product, tenant, subject count, output** tối thiểu.
-- Quyền JIT, thời lượng ngắn, auto revoke.
-- Independent approval hoặc hậu kiểm độc lập theo mức rủi ro.
-- Audit tamper-evident không chứa raw mapping.
-- Alert ngay cho security/privacy owners theo quy trình.
-- Giới hạn export/bulk operations.
-- Không cho tự xóa audit hoặc cấp quyền không giới hạn.
-- Post-incident review và kiểm tra copies đã được tạo.
+- Explicit emergency criteria—never for routine convenience.
+- Strong identity with MFA/step-up auth.
+- Case/incident ID and written justification.
+- Minimal **data product, tenant, subject count, and output** scope.
+- JIT privileges, short TTLs, auto-revocation.
+- Independent approval or post-review matched to risk.
+- Tamper-evident audits omitting raw mappings.
+- Immediate alerts to security/privacy owners.
+- Caps on exports/bulk calls.
+- Block self-erasing audits or granting unbounded roles.
+- Post-incident review and cleanup of created copies.
 
-### 31.2. Khi hệ thống phê duyệt bị outage
+### 31.2. When Approval Systems Are Down
 
-Có thể định nghĩa **quorum emergency workflow** nhưng phải được chuẩn bị trước và giới hạn. Không nên dùng một “root password bí mật” được chuyền qua chat như phương án break-glass.
+Pre-define **quorum emergency workflows** with tight bounds—never pass a "secret root password" around chat as break-glass.
 
-### 31.3. Xem lại dữ liệu được tiết lộ sau emergency
+### 31.3. Review Data Disclosed Post-Emergency
 
-Ngay cả khi truy cập được phép, output có thể đã lưu ở incident document. Cần **retention/rights/recipient checks** cho các bản mới, không mặc định công cụ sự cố luôn có cùng quyền như vault.
+Even authorized outputs often land in incident docs. Enforce **retention/rights/recipient checks** on those copies rather than assuming incident tools share vault clearances.
 
-## 32. Re-linking và quyền của chủ thể dữ liệu
+## 32. Re-linking and Data Subject Rights
 
-Đôi khi tổ chức cần re-link để thực hiện **truy cập, sửa, xóa, hạn chế hoặc quyền khác** theo luật. Nhưng quy trình phải xác minh **người yêu cầu là ai, data scope nào, controller/processor role và các ngoại lệ**.
+Organizations sometimes re-link to fulfill statutory **access, correction, deletion, restriction, or other rights**. Workflows must verify **requester identity, data scope, controller/processor role, and exemptions**.
 
-### 32.1. Re-link để thực hiện quyền không có nghĩa mở quyền cho mọi analyst
+### 32.1. Re-linking for Rights Does Not Mean Opening Access to Analysts
 
-Một DSAR worker có thể cần ánh xạ **account_ref → analytics_token** để tìm bản ghi; không cần cấp quyền **token → tất cả email và hồ sơ** cho bộ phận phân tích.
+A DSAR worker may map `account_ref → analytics_token` to locate records; analytics teams never need `token → all emails and profiles`.
 
-### 32.2. Luồng gợi ý
+### 32.2. Suggested Flow
 
 ~~~mermaid
 sequenceDiagram
@@ -968,8 +968,8 @@ sequenceDiagram
     participant B as Controlled re-link broker
     participant V as Token vault
     participant D as Pseudonymized datasets
-    DS->>C: Yêu cầu theo luật
-    C->>R: Xác minh và xác định scope
+    DS->>C: Statutory request
+    C->>R: Verify and determine scope
     R->>B: Case-bound lookup approved
     B->>V: Resolve exact tokens for subject/purpose
     V-->>B: Scoped token references
@@ -977,91 +977,91 @@ sequenceDiagram
     R->>D: Locate/process applicable records
     D-->>R: Scoped outcomes
     R-->>C: Result, exceptions, evidence
-    C-->>DS: Phản hồi đúng nghĩa vụ
+    C-->>DS: Compliant response
 ~~~
 
-### 32.3. Có thể cần kiểm tra người thứ ba
+### 32.3. Third-Party Checks May Be Needed
 
-Một support conversation có dữ liệu về học viên và giáo viên khác. Re-link và xuất mọi thông tin liên quan một token có thể làm lộ quyền riêng tư của bên thứ ba; cần **redaction và phạm vi phản hồi** theo luật.
+Support threads hold details about learners and instructors alike. Re-linking and exporting everything tied to a token risks exposing third-party privacy; apply **redaction and response scoping** per law.
 
-### 32.4. Không làm mất khả năng thực hiện quyền một cách tùy tiện
+### 32.4. Never Arbitrarily Break Rights Execution
 
-Nếu mapping là công cụ duy nhất để tìm dữ liệu phục vụ nghĩa vụ vẫn đang áp dụng, **destroy key trước khi rights workflow hoàn tất** có thể gây vấn đề. Cần thiết kế vòng đời phối hợp **xóa dữ liệu, xóa mapping và evidence** theo quyết định hợp lệ.
+If mappings are the sole index to locate records under active statutory duties, **destroying keys before completing rights workflows** causes failures. Coordinate **data deletion, mapping deletion, and evidence** under valid decisions.
 
-## 33. Xóa dữ liệu cá nhân và xóa mapping: thứ tự nào đúng?
+## 33. Deleting Personal Data vs. Deleting Mappings: Which Comes First?
 
-Không có một thứ tự chung cho mọi hệ thống, nhưng cần tránh:
+No single order fits every system, yet always avoid:
 
-- Xóa mapping quá sớm khiến downstream **không tìm được token** cần xử lý.
-- Giữ mapping quá lâu sau khi mục đích và nghĩa vụ hết, làm tồn tại khả năng re-link không cần.
-- Xóa token ở warehouse nhưng giữ original identity copy ở vendor.
-- Xóa key version cũ trong khi backup cần phải reconcile khi restore.
-- Rebuild mapping từ log/ETL sau khi đã dispose.
-- Giữ tokenization events đủ để tái tạo mapping ngoài vault.
+- Deleting mappings too early so downstream systems **cannot locate tokens** needing action.
+- Keeping mappings too long past purpose/obligations, leaving unnecessary re-link exposure.
+- Deleting warehouse tokens while vendors retain source identity copies.
+- Destroying old key versions needed to reconcile backup restores.
+- Rebuilding mappings from logs/ETLs post-disposal.
+- Retaining tokenization events sufficient to reconstruct mappings outside the vault.
 
-### 33.1. Gợi ý sequence theo quyết định có thẩm quyền
+### 33.1. Suggested Sequence Under Authorized Decisions
 
-1. Xác minh phạm vi, nghĩa vụ và legal holds.
-2. Lấy danh sách **tokens/descendant references** cần cho disposal hoặc restriction.
-3. Ghi **bounded, protected work references** trong workflow.
-4. Thực thi downstream actions ở các systems liên quan.
-5. Đối chiếu per-system outcomes và external processors.
-6. Quản trị backup/restore và ngăn re-ingest/re-link sai.
-7. Xử lý vault mapping/key/crosswalk theo retention đã duyệt.
-8. Giữ evidence tối thiểu, không lưu raw mapping.
-9. Kiểm chứng lại không còn đường liên kết không phù hợp trong phạm vi test.
-10. Đóng case đúng thực tế và điều kiện pháp lý.
+1. Confirm scope, obligations, and legal holds.
+2. Pull the list of **tokens/descendant references** needing disposal or restriction.
+3. Hold **bounded, protected work references** inside the workflow.
+4. Execute downstream actions across relevant systems.
+5. Reconcile per-system outcomes including external processors.
+6. Govern backups/restores to block unauthorized re-ingestion/re-linking.
+7. Dispose of vault mappings/keys/crosswalks per approved retention.
+8. Retain minimal evidence omitting raw mappings.
+9. Re-verify no improper linkage paths survive in test scope.
+10. Close the case accurately per facts and law.
 
-### 33.2. Không hứa xóa vật lý tất cả backup tức thời
+### 33.2. Never Promise Instant Physical Deletion of All Backups
 
-Có thể cần vòng đời backup và **restore reconciliation**, cùng biện pháp hạn chế quyền, dựa vào nghĩa vụ và công nghệ. Nhưng backup không là lý do chung để giữ mọi mapping không thời hạn.
+Backup lifecycles and **restore reconciliation** alongside access limits may apply based on obligations and technology. Yet backups never excuse keeping active mappings indefinitely.
 
-### 33.3. Deletion tombstone cũng có thể là dữ liệu cá nhân
+### 33.3. Deletion Tombstones Can Still Be Personal Data
 
-Một ledger ghi token đã disposed có thể vẫn link đến người. Nó cần **purpose/retention/ACL**, không biến thành registry nhận dạng vĩnh viễn vì tiện chống reimport.
+Ledgers tracking disposed tokens can remain person-linkable. Enforce **purpose/retention/ACLs** so they never turn into permanent identity registries merely to block reimports.
 
-## 34. Retention của mapping và token phải được quyết định riêng
+## 34. Mapping and Token Retention Must Be Decided Independently
 
-Dữ liệu pseudonymized có thể có thời hạn khác **mapping**. Không tự đặt mapping tồn tại lâu hơn vì “không chứa dữ liệu nhạy cảm”.
+Pseudonymized data can carry different retention timelines from **mappings**. Never let mappings linger longer merely because "they hold no sensitive content".
 
-| Thành phần | Điều phải hỏi |
+| Component | Question to Ask |
 | --- | --- |
-| Identity source | Cần giữ cho mục đích/luật nào? |
-| Token mapping | Còn nhu cầu lawful re-link hay rights support nào? |
-| HMAC key | Dùng sinh/kiểm token ở domain nào, phiên bản nào? |
-| DEK/KEK | Còn ciphertext hợp lệ nào cần giải mã/restore? |
-| Event logs | Có lưu input, token hoặc mapping không? |
-| Analytics data | Mục đích và kỳ phân tích còn cần? |
-| Recovery copies | Có thể phục hồi revoked mapping không? |
-| DSAR evidence | Cần gì để chứng minh mà không tái tạo full mapping? |
-| Vendor copies | Hợp đồng và luồng xóa ở subprocessor? |
-| Incident holds | Có ngoại lệ giữ có hiệu lực và phạm vi nào? |
+| Identity source | Retained for which purpose/law? |
+| Token mappings | Any lawful re-link or rights support still required? |
+| HMAC keys | Used to issue/verify tokens in which domains and versions? |
+| DEK / KEK | Any valid ciphertexts still needing decryption/restores? |
+| Event logs | Store inputs, tokens, or mappings? |
+| Analytics data | Are purpose and analytical windows still active? |
+| Recovery copies | Can they resurrect revoked mappings? |
+| DSAR evidence | What proves compliance without rebuilding full mappings? |
+| Vendor copies | Contracts and subprocessor deletion flows? |
+| Incident holds | Active valid holds and exact scopes? |
 
-### 34.1. Tránh “mapping sống lâu hơn tất cả dữ liệu” không có lý do
+### 34.1. Avoid "Mappings Outliving All Data" Without Cause
 
-Nếu data product đã disposed và không còn nghĩa vụ, bảng mapping có thể trở thành bản sao thông tin cá nhân không cần. Cần **lifecycle policy**, không để vault như kho lưu vĩnh viễn.
+Once data products are disposed and duties end, mapping tables become unnecessary PII copies. Enforce **lifecycle policies** rather than treating vaults as permanent archives.
 
-### 34.2. Tránh “xóa mapping ngay” khi đang phải đối soát
+### 34.2. Avoid "Instant Mapping Deletion" Mid-Reconciliation
 
-Một DSAR hoặc vendor offboarding có thể cần ánh xạ trong thời gian xử lý hợp lệ. Có thể **restrict mapping for workflow only** rồi dispose theo điều kiện khi hoàn tất, không cho analyst tự dùng.
+DSARs or vendor offboarding may legitimately need mappings during active execution. **Restrict mappings strictly to workflows** and dispose conditionally once complete—never open them to analysts.
 
-### 34.3. Các phiên bản key khác nhau có tuổi đời khác nhau
+### 34.3. Distinct Key Versions Have Distinct Lifespans
 
-Key v1 có thể cần giới hạn chỉ để đọc legacy ciphertext trong kỳ chuyển đổi; v2 ACTIVE cho new tokens. Phải tách **create permission vs read/verify permission**, không cấp full quyền chỉ vì còn key.
+Key v1 may stay restricted to reading legacy ciphertexts during transition while v2 is `ACTIVE` for new tokens. Separate **create permissions from read/verify permissions**, never granting full privileges merely because an old key exists.
 
-## 35. Data export và chia sẻ cho processor/subprocessor
+## 35. Data Exports and Sharing With Processors/Subprocessors
 
-Một bộ dữ liệu pseudonymized có thể được gửi cho đối tác phân tích, nhà cung cấp cloud, email processor, AI vendor hoặc chuyên gia nghiên cứu. Các bên nhận có thể nắm dữ liệu bổ trợ để tái liên kết.
+Pseudonymized datasets flow to analytics partners, cloud vendors, email processors, AI providers, or external researchers. Recipients may hold side info enabling re-linking.
 
-### 35.1. Đừng chuyển mapping cùng dataset
+### 35.1. Never Ship Mappings Alongside Datasets
 
-Nếu recipient nhận **tokenized dataset và token↔email mapping** trong cùng gói, pseudonymization hầu như không giảm nguy cơ quy danh ở recipient. Chỉ chia sẻ thông tin bổ sung khi **thật sự cần, có thẩm quyền và controls tương ứng**, có thể qua broker hạn chế.
+Delivering **tokenized datasets and `token↔email` mappings** in one bundle leaves recipient attribution unreduced. Share additional info strictly when **genuinely needed, authorized, and defended**—ideally via restricted brokers.
 
-### 35.2. Hợp đồng không thay kiểm soát kỹ thuật
+### 35.2. Contracts Do Not Replace Technical Controls
 
-Một DPA/NDA có thể ràng buộc bên xử lý, nhưng cần xem **payload thật, keys, access, retention, logs, subprocessor, support location và kỹ thuật chống join**. Không gửi key HMAC cho vendor chỉ vì hợp đồng đã ký.
+DPAs/NDAs bind behavior, yet audit **actual payloads, keys, access, retention, logs, subprocessors, support sites, and anti-join defenses**. Never send HMAC keys to vendors simply because contracts are signed.
 
-### 35.3. Data contract mẫu
+### 35.3. Sample Data Contract
 
 ~~~yaml
 outbound_data_contract: learning_research_v2
@@ -1092,221 +1092,221 @@ controls:
 status: example_requires_real_approval
 ~~~
 
-### 35.4. Bên nhận có thể tự tái nhận dạng từ dữ liệu khác
+### 35.4. Recipients Can Re-identify From Other Data
 
-Ngay cả khi không gửi mapping, dữ liệu về **khóa học rất hiếm, thời gian và thành tích** có thể khớp với danh sách công khai. Đánh giá dữ liệu và khả năng của recipient, không chỉ hợp đồng “không được nhận dạng lại”.
+Even without mappings, **very rare courses, timestamps, and scores** match public rosters. Assess the data and recipient capabilities rather than relying solely on contractual "no re-identification" clauses.
 
-## 36. Cross-border processing và khóa tái liên kết
+## 36. Cross-Border Processing and Re-linking Keys
 
-Dữ liệu pseudonymized vẫn có thể là dữ liệu cá nhân trong luật áp dụng, nên **chuyển dữ liệu xuyên biên giới** phải được đánh giá theo điều kiện và vai trò cụ thể, không tự miễn vì đã tokenized.
+Pseudonymized data can remain personal data under applicable laws, so **cross-border transfers** must be assessed by conditions and roles rather than skipped because data is tokenized.
 
-### 36.1. Những trường hợp cần xem
+### 36.1. Scenarios to Examine
 
-- Pseudonymized dataset ở một quốc gia, mapping vault ở quốc gia khác.
-- Processor/subprocessor có quyền gọi detokenization API từ xa.
-- KMS/HSM nằm ở vùng khác với dữ liệu.
-- Support staff ở nước khác có JIT re-link.
-- Mapping backup chuyển qua vùng mới.
-- HMAC service ở EEA được gọi từ importer ở nước thứ ba.
-- Một model provider có thể suy ra danh tính từ context dù không có mapping.
-- Một cloud operator có thể truy cập cả data và key policy.
+- Pseudonymized datasets in one country, mapping vault in another.
+- Processors/subprocessors calling remote detokenization APIs.
+- KMS/HSM hosted in a different region from data.
+- Support staff abroad holding JIT re-link access.
+- Mapping backups replicated to new regions.
+- EEA HMAC services invoked by third-country importers.
+- Model providers inferring identity from context without mappings.
+- Cloud operators able to access both data and key policies.
 
-### 36.2. “Khóa giữ trong EEA” không tự làm dữ liệu ngoài EEA vô danh
+### 36.2. "Keys Kept in EEA" Does Not Anonymize Data Outside EEA
 
-Phải xem **phương tiện hợp lý để nhận dạng, quyền, contractual role, linked attributes và luật chuyển áp dụng**. Việc tách key ở một vùng có thể là biện pháp giảm rủi ro quan trọng nhưng không tự trả lời toàn bộ câu hỏi pháp lý.
+Evaluate **reasonable means of identification, permissions, contractual roles, linked attributes, and applicable transfer laws**. Regional key separation is an important safeguard that rarely answers every legal transfer requirement alone.
 
-### 36.3. Cơ chế chuyển riêng biệt
+### 36.3. Dedicated Transfer Mechanisms
 
-Nếu GDPR Chương V áp dụng, cần đánh giá cơ chế phù hợp như **adequacy, safeguards/SCC khi thích hợp, TIA hoặc derogation có điều kiện**; các nghĩa vụ Việt Nam và quốc gia khác được đánh giá độc lập theo phạm vi hiện hành. Không coi HMAC là “giấy phép” bỏ qua transfer review.
+Where GDPR Chapter V applies, evaluate mechanisms like **adequacy, safeguards/SCCs, TIAs, or conditional derogations**; evaluate Vietnam and other national duties independently per active scope. Never treat HMAC as a "pass" bypassing transfer reviews.
 
-## 37. Linkage risk không cần key: quasi-identifiers và dữ liệu ngoài
+## 37. Key-Less Linkage Risks: Quasi-Identifiers and External Data
 
-Một bộ dữ liệu có thể chứa learner_token ngẫu nhiên, nhưng vẫn còn **giới tính, độ tuổi, lớp, huyện, ngày thi và điểm số**. Nếu một lớp có đúng một học viên tham gia khóa đặc biệt, người khác có thể suy ra token đó thuộc ai.
+Datasets with random `learner_token` values yet retaining **gender, age, class, district, exam date, and scores** still expose individuals whenever a class has one learner in a niche course.
 
-### 37.1. Các kỹ thuật suy luận thường gặp
+### 37.1. Common Inference Techniques
 
-- **Uniqueness:** nhóm thuộc tính rất hiếm.
-- **Cross-dataset join:** hai tập có chung thời gian/lộ trình hành vi.
-- **Membership inference:** nhận biết ai có mặt trong tập.
-- **Attribute inference:** suy đoán thuộc tính nhạy cảm từ đặc điểm khác.
-- **Temporal correlation:** ghép chuỗi sự kiện theo thời điểm.
-- **Location trace:** ghép lịch đi học/đăng nhập.
-- **Graph linkage:** nhận ra qua quan hệ bạn bè, lớp, giáo viên.
-- **Text matching:** tên người hoặc câu nói đặc thù trong free text.
-- **Model output inference:** AI có thể tiết lộ thông tin từ dữ liệu đã thấy.
+- **Uniqueness:** rare attribute combinations.
+- **Cross-dataset joins:** shared timestamps or behavioral paths.
+- **Membership inference:** detecting someone's inclusion in a set.
+- **Attribute inference:** deducing sensitive traits from other features.
+- **Temporal correlation:** aligning timestamped event chains.
+- **Location traces:** matching attendance or login routines.
+- **Graph linkage:** identifying via friend, class, or teacher links.
+- **Text matching:** names or distinctive phrases in free text.
+- **Model output inference:** AI disclosing memorized training facts.
 
-### 37.2. Đánh giá dữ liệu với giả định về đối tượng nhận
+### 37.2. Assess Data Using Realistic Recipient Assumptions
 
-Một analyst nội bộ, nhà nghiên cứu được kiểm soát và người đọc một tập open data có **năng lực và dữ liệu bổ trợ khác nhau**. Mức bảo vệ cần xét **recipients, incentives, available auxiliary information, thời gian/chi phí và biện pháp tổ chức**.
+Internal analysts, vetted researchers, and open-data readers wield **vastly different capabilities and auxiliary sources**. Calibrate safeguards to **recipients, incentives, available side info, time/cost, and organizational controls**.
 
-### 37.3. Không dùng k-anonymity như dấu “anonymous guaranteed”
+### 37.3. Never Use k-anonymity as an "Anonymous Guaranteed" Stamp
 
-**k-anonymity** có thể giảm singling out theo tập quasi-identifiers xác định nhưng có giới hạn trước **homogeneity, background knowledge, composition và linkage**. Các kỹ thuật khác như l-diversity, t-closeness hoặc differential privacy cũng có điều kiện/giới hạn riêng; cần chọn theo mục tiêu và threat model.
+**k-anonymity** curbs singling out over defined quasi-identifiers yet fails against **homogeneity, background knowledge, composition, and linkage**. Alternatives like l-diversity, t-closeness, or differential privacy carry distinct conditions/limits; choose per goal and threat model.
 
-### 37.4. Một token ngẫu nhiên dài không sửa dataset có thông tin hiếm
+### 37.4. Long Random Tokens Cannot Fix Rare Descriptions
 
-Nếu record có mô tả “người duy nhất đạt giải X ở trường Y tuần Z”, attacker không cần mapping key. **Data minimization, generalization, suppression và access control** cần được xét thêm.
+If records read `"sole winner of award X at school Y in week Z"`, attackers need no mapping keys. Apply **data minimization, generalization, suppression, and access controls**.
 
-## 38. Privacy review khi cân nhắc mở rộng re-link
+## 38. Privacy Reviews When Expanding Re-linking
 
-Những thay đổi đáng kích hoạt privacy/security review:
+Changes warranting privacy/security reviews:
 
-- Dùng một token ở purpose mới.
-- Bật cross-tenant correlation.
-- Cho analyst quyền gọi re-link broker.
-- Tăng batch size hoặc mở API hàng loạt.
-- Bổ sung mapping source hoặc nhập dữ liệu từ vendor.
-- Tách/hợp nhất legal entities hoặc chuyển controller.
-- Migrate key/token version.
-- Thay cách normalize ID.
-- Dùng dữ liệu cho AI profiling.
-- Thêm dữ liệu trẻ em/nhạy cảm.
-- Đổi môi trường, vùng hoặc support location.
-- Cho phép dữ liệu pseudonymized xuất ra bên thứ ba.
-- Thêm subprocessor có quyền KMS/token API.
-- Thay retention hoặc việc hủy mapping.
-- Bật logging full input/output của broker.
-- Thay cơ chế backup/DR.
-- Dùng deterministic token mới ở dataset trước đây unlinkable.
+- Reusing a token in a new purpose.
+- Enabling cross-tenant correlation.
+- Granting analysts re-link broker calls.
+- Raising batch caps or opening bulk APIs.
+- Adding mapping sources or importing vendor data.
+- Splitting/merging legal entities or transferring controllers.
+- Migrating key/token versions.
+- Changing ID normalization rules.
+- Using data for AI profiling.
+- Adding children's/sensitive data.
+- Shifting environments, regions, or support sites.
+- Exporting pseudonymized data to third parties.
+- Adding subprocessors with KMS/token API access.
+- Altering retention or mapping destruction rules.
+- Logging full broker inputs/outputs.
+- Changing backup/DR schemes.
+- Introducing deterministic tokens into formerly unlinkable datasets.
 
-### 38.1. Đánh giá necessity trước khi mở quyền
+### 38.1. Assess Necessity Before Granting Access
 
-Câu hỏi đầu tiên không phải **“làm sao cấp quyền?”** mà là **“mục đích nào cần tái liên kết, có thể trả aggregate/yes-no hoặc chạy query trong enclave thay không?”**
+Ask first not **"how do we grant access?"** but **"which purpose needs re-linking—can aggregates, yes/no checks, or enclave queries suffice?"**
 
-### 38.2. Review không chỉ xét encryption algorithm
+### 38.2. Reviews Go Beyond Encryption Algorithms
 
-Ngay cả với HMAC chuẩn, nếu data mart và vendor sử dụng **một token ổn định toàn cầu**, rủi ro theo dõi xuyên mục đích vẫn cao. Xem **luồng xử lý và mô hình quyền**.
+Even with textbook HMAC, sharing **one global persistent token** across data marts and vendors leaves cross-purpose tracking wide open. Inspect **flows and permission models**.
 
-## 39. PIA/DPIA cho năng lực tái liên kết
+## 39. PIA/DPIA for Re-linking Capabilities
 
-Một PIA có thể xem **lợi ích hợp pháp/nhu cầu, tính tương xứng, quyền, rủi ro nhận dạng và phương án giảm**. Khi GDPR áp dụng, DPIA theo Điều 35 là yêu cầu khi hoạt động **có khả năng dẫn đến rủi ro cao** đối với quyền và tự do cá nhân, theo điều kiện cụ thể.
+PIAs examine **legitimate interests/needs, proportionality, rights, identification risks, and mitigations**. Where GDPR applies, Article 35 DPIAs are mandatory when processing **is likely to result in high risk** to individual rights and freedoms under defined criteria.
 
-### 39.1. Trigger đáng sàng lọc
+### 39.1. Screening Triggers
 
-- Dữ liệu sức khỏe hoặc loại nhạy cảm.
-- Dữ liệu trẻ em hoặc người dễ bị tổn thương.
-- Profiling, AI quyết định/ảnh hưởng đáng kể.
-- Monitoring hành vi diện rộng.
-- Khả năng join nhiều data products.
-- Key master có blast radius trên nhiều tenants.
-- Mass re-identification hoặc bulk export.
-- Dữ liệu chia sẻ cho external researchers/vendors.
-- Chuyển dữ liệu đến nhiều quốc gia/subprocessors.
-- Khả năng lộ danh tính từ attributes dù key vẫn an toàn.
-- Long-lived stable pseudonyms.
-- DSAR/deletion không thể thực hiện do thiết kế token/key.
+- Health or sensitive data categories.
+- Children's or vulnerable individuals' data.
+- Profiling or AI decisions with significant impact.
+- Large-scale behavioral monitoring.
+- Joining multiple data products.
+- Master keys with cross-tenant blast radius.
+- Mass re-identification or bulk exports.
+- Sharing with external researchers/vendors.
+- Multi-country transfers or subprocessors.
+- Attribute-based identifiability even with secure keys.
+- Long-lived persistent pseudonyms.
+- Token/key designs blocking DSAR/deletion execution.
 
-### 39.2. Risk statement cần cụ thể
+### 39.2. Write Concrete Risk Statements
 
 ~~~text
-Nếu [khóa/mapping hoặc re-link API bị lạm dụng],
-người có quyền [principal/vendor/attacker] có thể [nối token với danh tính
-hoặc liên kết hoạt động giữa purposes],
-ảnh hưởng tới [nhóm chủ thể],
-gây [lộ thông tin học tập/sức khỏe/kỳ thị/theo dõi/hạn chế quyền],
-do [quyền quá rộng hoặc dữ liệu bổ trợ].
+If [keys/mappings or re-link APIs are misused],
+authorized [principals/vendors/attackers] can [tie tokens to identities
+or connect behaviors across purposes],
+affecting [subject groups],
+causing [academic/health disclosure, discrimination, surveillance, or rights denial],
+due to [over-broad privileges or auxiliary data].
 ~~~
 
-### 39.3. Các phương án ít rủi ro hơn
+### 39.3. Lower-Risk Alternatives
 
-1. Không cần re-link; chỉ xuất aggregate.
-2. Dùng token khác theo purpose/tenant.
-3. Giảm độ chi tiết thời gian/vị trí.
-4. Chạy join trong protected enclave, chỉ trả result tối thiểu.
-5. Dùng query mediated thay cấp vault SELECT.
-6. Hạn chế output/batch/rate và audit.
-7. Không giữ mapping lâu hơn cần thiết.
-8. Chọn provider không cần key/material.
-9. Loại bỏ raw free text và rare attributes.
-10. Không triển khai use case nếu không đáp ứng điều kiện bảo vệ.
+1. Avoid re-linking; export aggregates only.
+2. Separate tokens per purpose/tenant.
+3. Coarsen time/location granularity.
+4. Run joins inside protected enclaves returning minimal results.
+5. Use mediated queries instead of vault `SELECT`s.
+6. Restrict outputs/batches/rates and audit calls.
+7. Purge mappings promptly when no longer needed.
+8. Select providers needing zero keys/raw materials.
+9. Drop raw free text and rare attributes.
+10. Decline use cases unable to meet protective conditions.
 
-### 39.4. Pseudonymization là biện pháp bảo vệ, không tự thay DPIA
+### 39.4. Pseudonymization Is a Safeguard, Not a DPIA Replacement
 
-Một hồ sơ DPIA không thể chỉ ghi “đã hash user_id, risk resolved”; cần phân tích **thông tin bổ sung, linkability, người có quyền, khả năng suy diễn, bản sao, retention và hậu quả**.
+DPIAs cannot merely state `"hashed user_id, risk resolved"`; analyze **additional info, linkability, privileged roles, inference, copies, retention, and harms**.
 
-## 40. Key access reviews: rà soát quyền theo thời gian
+## 40. Key Access Reviews: Auditing Permissions Over Time
 
-Quyền từng phù hợp có thể trở thành quá rộng sau khi nhân sự chuyển nhóm, hệ thống bị đổi hoặc case kết thúc.
+Initially sound privileges drift overbroad as staff transfer, systems evolve, or cases close.
 
-### 40.1. Một đợt access review nên kiểm tra
+### 40.1. What Access Reviews Must Verify
 
-- Ai có quyền **create token**?
-- Ai có quyền **re-link một token**?
-- Ai có quyền **bulk re-link**?
-- Ai có quyền **decrypt vault backup**?
-- Ai quản trị KMS/HSM và key policy?
-- Ai có thể **grant role** hoặc đổi approval?
-- Ai có quyền xuất mapping/query trực tiếp?
-- Service account nào không còn chủ sử dụng?
-- Credentials có long-lived hoặc scope quá rộng?
-- Có principal nào truy cập cả dataset và vault?
-- Các quyền JIT có tự hết hạn?
-- Có dùng cùng credentials giữa dev/staging/prod?
-- Có vendor/subprocessor được cấp quyền không phù hợp?
-- Có emergency accounts chưa hậu kiểm?
-- Có người đang giữ re-link outputs trong thư mục chia sẻ?
+- Who can **create tokens**?
+- Who can **re-link single tokens**?
+- Who can **bulk re-link**?
+- Who can **decrypt vault backups**?
+- Who administers KMS/HSM and key policies?
+- Who can **grant roles** or alter approvals?
+- Who can export mappings or run direct queries?
+- Which service accounts lack active owners?
+- Which credentials are long-lived or over-scoped?
+- Do any principals read both datasets and vaults?
+- Do JIT grants expire automatically?
+- Are credentials shared across dev/staging/prod?
+- Do vendors/subprocessors hold inappropriate privileges?
+- Are emergency break-glass accounts awaiting post-review?
+- Are re-link outputs sitting in shared folders?
 
-### 40.2. Đừng chỉ đọc IAM policy trên giấy
+### 40.2. Do Not Read IAM Policies on Paper Alone
 
-Thực hiện **negative tests** với test principals và data tổng hợp: analyst không xem vault; tokenization service không export mappings; KMS admin không tự chạy bulk detokenization; support role không truy cập tenant khác.
+Execute **negative tests** using test principals and synthetic data: analysts cannot view vaults; token issuers cannot export mappings; KMS admins cannot bulk-detokenize; support roles cannot cross tenants.
 
-### 40.3. Drift phát sinh sau deploy
+### 40.3. Post-Deploy Drift
 
-CI có thể kiểm PR, nhưng một operator vẫn có thể đổi IAM, cấp key grant hoặc disable audit qua console. Cần **runtime configuration inventory và cảnh báo thay đổi**.
+CI checks PRs, yet operators can tweak IAM, grant key rights, or pause audits via consoles. Maintain **runtime configuration inventories and drift alerts**.
 
-## 41. Những điểm khó kiểm soát: logs, crash dumps và CI/CD secrets
+## 41. Hard-to-Control Channels: Logs, Crash Dumps, and CI/CD Secrets
 
-Bí mật có thể xuất hiện trong môi trường ít được chú ý:
+Secrets leak in overlooked places:
 
-| Nơi | Rủi ro | Hướng kiểm soát |
+| Location | Risk | Control Direction |
 | --- | --- | --- |
-| Application logs | Log token↔identity/plaintext sau lookup | Structured minimal logging, redact |
-| Crash dumps | Memory chứa keys hoặc batch mappings | Dump protection, restricted retention |
-| APM traces | Span attributes chứa email và token | Source-side allowlist |
-| CI pipelines | Secret in build vars/artifacts | Secret manager, short-lived identity |
-| Developer notebooks | Export mapping để debug | Synthetic data, privileged environment |
-| Support tickets | Paste token + email vào chat | Case reference, minimize/sanitize |
-| Screenshots | Mapping UI lộ trên màn hình | Access policy, training, endpoint controls |
-| Browser dev tools | Key hoặc detokenization result trên client | Không expose secret/relink API ngoài cần |
-| Metrics labels | Email/token ổn định trong dashboard | Aggregate categories, no raw identifiers |
-| Error retries | Raw request body bị lặp vào DLQ | Minimal envelopes, retention |
-| Backup snapshots | Key material hoặc plaintext mapping | Scoped, encrypted, audited recovery |
-| Container environment | Secret in env/crash introspection | Workload identity/secrets policy |
+| Application logs | Log `token↔identity`/plaintext post-lookup | Minimal structured logging, redaction |
+| Crash dumps | Memory holds keys or batch mappings | Dump protection, tight retention |
+| APM traces | Span attributes hold email and token | Source-side allowlists |
+| CI pipelines | Secrets in build vars/artifacts | Secrets managers, short-lived identities |
+| Developer notebooks | Exported mappings for debugging | Synthetic data, privileged enclaves |
+| Support tickets | Tokens + emails pasted into chats | Case refs, minimization/sanitization |
+| Screenshots | Mapping UIs visible on screen | Access policies, training, endpoint controls |
+| Browser dev tools | Keys or detokenization results client-side | Keep secrets/relink APIs off clients |
+| Metrics labels | Persistent emails/tokens in dashboards | Aggregated categories, zero raw IDs |
+| Error retries | Raw bodies dumped into DLQs | Minimal envelopes, retention |
+| Backup snapshots | Key material or plaintext mappings | Scoped, encrypted, audited recovery |
+| Container environments | Secrets in env/crash introspection | Workload identity/secrets policies |
 
-### 41.1. Không đưa HMAC key tới browser/mobile app
+### 41.1. Never Ship HMAC Keys to Browsers or Mobile Apps
 
-Code phía client có thể bị phân tích/trích xuất. Một key chung tải tới nhiều thiết bị coi như không bảo vệ đáng tin. Nếu cần tokenization ở client, thiết kế phải xem **public token identifiers, backend broker hoặc cryptographic protocol phù hợp**, không hardcode master secret trong app.
+Client code gets reverse-engineered. A shared key distributed across devices offers zero reliable secrecy. If client-side tokenization is needed, design around **public token identifiers, backend brokers, or sound cryptographic protocols**—never hardcode master secrets in apps.
 
-### 41.2. Secret scanning không thay kiểm soát runtime
+### 41.2. Secret Scanning Does Not Replace Runtime Controls
 
-Kiểm commit/tệp giúp phát hiện key bị nhúng, nhưng vẫn cần **KMS authorization, workload identity, rotation và logs**. Một secret có thể lộ qua telemetry dù chưa từng được commit.
+Commit/file scanning catches embedded keys, yet **KMS authorization, workload identity, rotation, and log hygiene** remain vital. Secrets still leak through telemetry without ever hitting Git.
 
-### 41.3. Logs của chính key broker có retention
+### 41.3. Key Broker Logs Require Retention Limits
 
-Audit là dữ liệu cá nhân có thể liên kết. Không giữ indefinitely mọi re-link event và danh tính người vận hành nếu không có lý do/điều kiện phù hợp.
+Audits are linkable personal data. Never store every re-link event and operator identity indefinitely without valid justification and retention rules.
 
-## 42. Tokenization API: thiết kế chống lộ và chống oracle
+## 42. Tokenization APIs: Anti-Leak and Anti-Oracle Design
 
-Một API phát hành token có thể trở thành đường **kiểm tra email đã tồn tại**, nếu phản hồi khác nhau giữa ID có/không trong hệ thống.
+Token-issuing APIs become **email-existence probes** if responses differ between present and absent IDs.
 
 ### 42.1. Guardrails
 
 - Caller authentication/authorization.
-- Tenant scope từ trusted principal.
-- Purpose được duyệt và ràng buộc vào grant.
-- Identifier canonicalization version cố định.
-- Input schema và resource quotas.
-- Hạn chế output và domain-specific tokens.
-- No direct mapping enumeration.
-- Rate limiting và suspicious candidate detection.
-- Error responses tránh tiết lộ membership khi không phù hợp.
-- No raw identifiers in logs/URLs.
-- Idempotency để không phát nhiều token khi retry.
+- Tenant scope derived from trusted principals.
+- Approved purposes bound to grants.
+- Fixed identifier canonicalization version.
+- Strict input schemas and resource quotas.
+- Output caps and domain-specific tokens.
+- Zero direct mapping enumeration.
+- Rate limiting and suspicious candidate probing alerts.
+- Uniform error responses hiding membership when inappropriate.
+- Zero raw identifiers in logs/URLs.
+- Idempotency avoiding duplicate tokens on retries.
 - Key version management.
-- Region/vendor/contract scope.
-- Negative tests cho cross-tenant và mass requests.
+- Region/vendor/contract scoping.
+- Negative tests for cross-tenant and bulk calls.
 
-### 42.2. Mẫu API body tối thiểu
+### 42.2. Minimal API Body Sample
 
 ~~~json
 {
@@ -1319,16 +1319,16 @@ Một API phát hành token có thể trở thành đường **kiểm tra email 
 }
 ~~~
 
-**subject_ref** vẫn có thể là dữ liệu cá nhân. Nên hạn chế quyền/logs và không tin mọi trường caller tự truyền; hệ thống lấy actual tenant/purpose từ **trusted authorization/approval**.
+`subject_ref` can still constitute personal data. Restrict permissions/logs and never trust caller-supplied scopes blindly; derive real tenants/purposes from **trusted authorization/approvals**.
 
-### 42.3. Không để API tự tạo mapping xuyên purpose
+### 42.3. Block Cross-Purpose Mapping Creation via API
 
-Nếu caller có thể đổi purpose_id sang marketing và lấy token mới cho bất kỳ subject nào, API cho phép liên kết cross-purpose. Cần kiểm tra **caller được phép xử lý data product đó cho purpose đó**.
+If callers can swap `purpose_id` to marketing and fetch tokens for arbitrary subjects, the API enables cross-purpose linking. Verify **the caller is authorized to process that data product for that exact purpose**.
 
-## 43. Re-link broker pseudocode: xử lý đúng một case
+## 43. Re-link Broker Pseudocode: Single-Case Enforcement
 
 ~~~javascript
-// Mã giả minh họa; KHÔNG phải giải pháp production sẵn sàng dùng.
+// Illustrative pseudocode; NOT production-ready.
 async function controlledRelink(request, trustedContext) {
   const principal = trustedContext.authenticatedPrincipal;
   const approval = await approvalStore.get(request.approvalRef);
@@ -1369,21 +1369,21 @@ async function controlledRelink(request, trustedContext) {
 }
 ~~~
 
-### 43.1. Mã chỉ minh họa control flow
+### 43.1. Illustrates Control Flow Only
 
-Production phải xem **transaction isolation, race conditions, revoke, KMS calls, memory protection, side channel, timing, rate/batch enforcement, network egress, tenant identity và audit integrity**. Không copy mã giả làm gateway an toàn.
+Production requires **transaction isolation, race-condition safety, revocation, KMS calls, memory scrubbing, side-channel/timing safety, rate/batch enforcement, egress filtering, tenant identity checks, and audit integrity**. Never copy pseudocode verbatim as a secure gateway.
 
-### 43.2. Output phải được bảo vệ sau khi rời broker
+### 43.2. Protect Outputs After Leaving the Broker
 
-Một API trả token→email có thể giúp người dùng làm việc, nhưng nếu response được cache public hoặc log nguyên nội dung, lợi ích vault mất. Cần **client contract, secure channels, no-store phù hợp và delete output**.
+Even valid `token→email` APIs lose vault value if responses land in public caches or verbose logs. Enforce **client contracts, encrypted channels, strict no-store headers, and output deletion**.
 
-## 44. Kiểm tra quality của pseudonymization mà không phá chính nó
+## 44. Testing Pseudonymization Quality Without Breaking It
 
-Đội kiểm thử cần biết tokenization đúng nhưng không nên truy cập raw mapping ở mọi môi trường.
+QA needs to verify tokenization without holding raw mapping access across environments.
 
-### 44.1. Synthetic test fixtures
+### 44.1. Synthetic Test Fixtures
 
-Tạo hai tenants giả, hai purposes, một tập ID tổng hợp có cả trường hợp trùng local ID, nhiều key versions và một vài thuộc tính hiếm giả lập.
+Build two fake tenants, two purposes, synthetic IDs including colliding local IDs, multiple key versions, and simulated rare traits.
 
 ~~~yaml
 fixtures:
@@ -1404,97 +1404,97 @@ fixtures:
     - auxiliary_linkage_attempt_on_synthetic_data
 ~~~
 
-### 44.2. Positive tests
+### 44.2. Positive Tests
 
-- Token được tạo theo scope được phép.
-- Re-link hợp lệ trả tối thiểu field đã duyệt.
-- Versioned token tiếp tục hoạt động trong migration window được phép.
-- DSAR có thể tìm đúng dataset theo subject trong test.
-- Audit ghi decision, count và outcome mà không raw ID.
+- Tokens generated strictly within authorized scope.
+- Valid re-links return minimal approved fields.
+- Versioned tokens operate across permitted migration windows.
+- DSARs locate exact subject datasets in testing.
+- Audits log decisions, counts, and outcomes without raw IDs.
 
-### 44.3. Negative tests
+### 44.3. Negative Tests
 
-- Analyst không SELECT mapping.
-- Tenant A không re-link token B.
-- Approval expired bị từ chối.
-- Wrong purpose không mở mapping.
-- Bulk request vượt giới hạn bị chặn.
-- KMS key revoked không thể gọi ngoài quy định.
-- Tokenization API không trở thành email enumeration oracle.
-- Bản sao vault backup không bị mở bằng quyền developer.
-- HMAC key không rò qua crash log.
-- AI/warehouse không có bridge table tự động.
+- Analysts blocked from `SELECT`ing mappings.
+- Tenant A blocked from re-linking Tenant B tokens.
+- Expired approvals rejected.
+- Wrong purposes cannot open mappings.
+- Over-limit bulk requests blocked.
+- Revoked KMS keys fail out-of-policy calls.
+- Tokenization APIs resist email-enumeration oracles.
+- Vault backup copies reject developer access.
+- HMAC keys stay out of crash logs.
+- AI/warehouses contain no automated bridge tables.
 
-### 44.4. Kiểm tra bằng dữ liệu người thật cần thẩm quyền
+### 44.4. Testing Against Real Data Requires Authority
 
-Không thử tái nhận dạng danh tính thật hoặc tấn công danh sách công khai ngoài mục đích/ủy quyền. Có thể dùng **synthetic auxiliary datasets** và privacy-risk review có kiểm soát để đánh giá khả năng liên kết.
+Never probe real identities or public directories without scope/authorization. Use **synthetic auxiliary datasets** and controlled privacy-risk reviews to measure linkability.
 
-## 45. Ma trận kiểm thử bảo vệ khóa và re-link
+## 45. Test Matrix for Key Protection and Re-linking
 
-| Test ID | Kịch bản | Kết quả mong đợi |
+| Test ID | Scenario | Expected Outcome |
 | --- | --- | --- |
-| REL-01 | Analyst query tokenized dataset | Chỉ thấy trường cần, không identity |
-| REL-02 | Analyst truy cập vault | Deny và audit |
-| REL-03 | KMS admin thử export raw mapping | Deny nếu không có quyền riêng |
-| REL-04 | Same local ID ở hai tenants | Token/lookup cô lập đúng policy |
-| REL-05 | Same subject ở two purposes | Không trivially link bằng shared global token khi không được phép |
-| REL-06 | Approved re-link một subject | Output đúng và tối thiểu |
-| REL-07 | Approval đã hết hạn | Deny |
-| REL-08 | Requester tự phê duyệt | SoD reject theo policy |
-| REL-09 | Re-link batch vượt hạn | Deny, alert |
-| REL-10 | Đổi purpose_id trong request | Scope mismatch |
-| REL-11 | API nhận token không auth | Không có dữ liệu |
-| REL-12 | Enumeration nhiều token | Rate/candidate limits và cảnh báo |
-| REL-13 | HMAC key lộ trong unit test fixture thật | Không dùng secret thật, xử lý incident nếu xảy ra |
-| REL-14 | Hash ID ngắn không khóa | Linkability risk được phát hiện |
-| REL-15 | Mapping CSV nằm trong analytics bucket | Detect/block/remediate |
-| REL-16 | Vault encrypted nhưng app log plaintext | Detect/stop logging |
-| REL-17 | Token v1/v2 đang cùng tồn tại | Lookup đúng version/purpose |
-| REL-18 | HMAC rotation làm thay token | Consumer migration không mất mapping |
-| REL-19 | Old key bị revoked | Không còn new token generation với key cũ |
-| REL-20 | Backup restore đem key revoked quay lại | Revocation/restriction vẫn được áp |
-| REL-21 | Re-link service bị timeout sau result | Không log/copy lại full mapping |
-| REL-22 | Client truyền tenant B nhưng principal A | Deny |
-| REL-23 | Re-link approval A dùng trên B | Deny |
-| REL-24 | Key grant ngoài thời hạn JIT | Không dùng được |
-| REL-25 | Emergency break-glass được kích hoạt | Audit, time limit, independent review |
-| REL-26 | Bulk de-tokenization bất thường | Alert và containment theo policy |
-| REL-27 | Vendor chỉ nhận token nhưng có raw IP/log | Đánh giá re-identification/linkage risk |
-| REL-28 | Data export chứa token↔email hidden sheet | Detect trước disclosure |
-| REL-29 | DSAR yêu cầu tìm dữ liệu pseudonymized | Scoped resolution theo quyền |
-| REL-30 | Xóa mapping quá sớm | Workflow không tuyên bố hoàn tất sai |
-| REL-31 | Xóa dữ liệu nhưng còn bridge table | Not fully resolved, remediation |
-| REL-32 | Key destruction nhưng dataset còn quasi-ID hiếm | Không tự gọi anonymous |
-| REL-33 | KMS mất availability | Recovery không mở plaintext fallback |
-| REL-34 | Browser bundle chứa HMAC master key | Build bị chặn |
-| REL-35 | Vault query fail nhưng API trả tên giả | Không fabricate identity |
-| REL-36 | HMAC output deterministic giữa tenants | Linkability reviewed; fail nếu policy yêu cầu tách |
-| REL-37 | Vendor thêm subprocessor có access | Contract/access/transfer review trigger |
-| REL-38 | Re-link audit bị operator sửa | Tamper evidence/detection |
-| REL-39 | Mapping ledger không có retention | Coverage gap và remediation |
-| REL-40 | Dữ liệu tổng hợp với rare events | Singling-out risk được xem |
-| REL-41 | AI prompt chứa learner_token + context | Linkability/disclosure assessment |
-| REL-42 | Feature store chứa global person ID | Data contract violation |
-| REL-43 | Key alias trỏ phiên bản sai | Version binding/test, no silent fallback |
-| REL-44 | Ciphertext đổi tenant AAD | Authentication/decryption fails |
-| REL-45 | Backup key copy chưa quản lý | Key inventory gap |
-| REL-46 | Re-link output bị cache public | Containment/restrictions |
-| REL-47 | Vendor offboarding | Revoke grants, reconcile copies/mapping |
-| REL-48 | Privacy policy đổi | Re-evaluate scopes and key grants |
-| REL-49 | Legal hold đối với subset | Hold đúng scope, không mở mapping toàn tập |
-| REL-50 | Scanner thiếu quyền account backup | UNKNOWN coverage, không PASS |
+| REL-01 | Analyst queries tokenized dataset | Sees strictly needed fields, zero identities |
+| REL-02 | Analyst accesses vault | Denied and audited |
+| REL-03 | KMS admin tries exporting raw mappings | Denied lacking explicit separate role |
+| REL-04 | Identical local ID across two tenants | Tokens/lookups isolated per policy |
+| REL-05 | Same subject across two purposes | Cannot trivially join via global token when disallowed |
+| REL-06 | Approved single-subject re-link | Accurate, minimal output |
+| REL-07 | Expired approval | Denied |
+| REL-08 | Requester self-approves | SoD rejects per policy |
+| REL-09 | Over-limit batch re-link | Denied and alerted |
+| REL-10 | Tampered `purpose_id` in request | Scope mismatch |
+| REL-11 | Unauthenticated token API call | Zero data returned |
+| REL-12 | Enumerating multiple tokens | Rate/candidate caps and alerts |
+| REL-13 | HMAC key leaked in real unit test fixture | Real secrets prohibited; handle as incident if occurs |
+| REL-14 | Short unkeyed hash ID | Linkability risk flagged |
+| REL-15 | Mapping CSV placed in analytics bucket | Detected/blocked/remediated |
+| REL-16 | Vault encrypted while app logs plaintext | Detected/logging stopped |
+| REL-17 | Tokens v1/v2 coexist | Lookups honor exact version/purpose |
+| REL-18 | HMAC rotation changes tokens | Consumer migration preserves mappings |
+| REL-19 | Legacy key revoked | Blocks new token generation on old key |
+| REL-20 | Backup restore brings back revoked key | Revocations/restrictions stay enforced |
+| REL-21 | Re-link service times out post-result | Never logs/copies full mappings |
+| REL-22 | Client passes Tenant B under Principal A | Denied |
+| REL-23 | Re-link approval A used on B | Denied |
+| REL-24 | Key grant outside JIT window | Fails |
+| REL-25 | Emergency break-glass activated | Audited, time-capped, independently reviewed |
+| REL-26 | Anomalous bulk detokenization | Alerted and contained per policy |
+| REL-27 | Vendor gets tokens alongside raw IPs/logs | Re-identification/linkage risk assessed |
+| REL-28 | Data export hides `token↔email` sheet | Caught prior to disclosure |
+| REL-29 | DSAR seeks pseudonymized data | Scoped authorized resolution |
+| REL-30 | Premature mapping deletion | Workflow blocks false completion claims |
+| REL-31 | Data deleted while bridge table lingers | Marked incomplete, remediated |
+| REL-32 | Key destroyed while rare quasi-IDs persist | Blocks anonymous label |
+| REL-33 | KMS loses availability | Recovery never opens plaintext fallback |
+| REL-34 | Browser bundle contains HMAC master key | Build blocked |
+| REL-35 | Vault query fails yet API fakes a name | Never fabricates identities |
+| REL-36 | Deterministic HMAC matches across tenants | Linkability reviewed; fails if isolation required |
+| REL-37 | Vendor adds subprocessor with access | Triggers contract/access/transfer review |
+| REL-38 | Re-link audit edited by operator | Tamper evidence/detection triggers |
+| REL-39 | Mapping ledger lacks retention | Coverage gap remediated |
+| REL-40 | Aggregated data contains rare events | Singling-out risk assessed |
+| REL-41 | AI prompt contains `learner_token` + context | Linkability/disclosure assessed |
+| REL-42 | Feature store holds global person ID | Data contract violation |
+| REL-43 | Key alias points to wrong version | Version binding/tests block silent fallback |
+| REL-44 | Ciphertext swaps tenant AAD | Authentication/decryption fails |
+| REL-45 | Unmanaged backup key copy | Key inventory gap flagged |
+| REL-46 | Re-link output cached publicly | Contained and restricted |
+| REL-47 | Vendor offboarding | Revoke grants, reconcile copies/mappings |
+| REL-48 | Privacy policy shifts | Re-evaluate scopes and key grants |
+| REL-49 | Legal hold on subset | Scoped hold without opening full vault |
+| REL-50 | Scanner lacks backup account access | Coverage marked UNKNOWN, never PASS |
 
-### 45.1. Chỉ báo PASS cần có phạm vi
+### 45.1. PASS Verdicts Need Explicit Scope
 
-Một test token v1 không đoán được từ email mẫu **không chứng minh dataset đã ẩn danh**. Test bảo vệ key phải đi cùng **linkage review, quyền, bản sao và retention**.
+Passing a test that sample emails cannot guess v1 tokens **does not prove anonymity**. Key protection tests must pair with **linkage reviews, permissions, copies, and retention**.
 
-### 45.2. Test key management an toàn
+### 45.2. Testing Key Management Safely
 
-Không xuất key thật ra console để chứng minh nó hoạt động. Dùng **test keys, policy simulation, KMS audit metadata, synthetic tokens và negative grants** trong môi trường được phép.
+Never print real keys to consoles to prove they work. Use **test keys, policy simulations, KMS audit metadata, synthetic tokens, and negative grants** inside authorized environments.
 
-## 46. Given–When–Then: kiểm chứng policy tái liên kết
+## 46. Given–When–Then: Verifying Re-linking Policies
 
-### 46.1. Analyst không có quyền truy cập thông tin bổ sung
+### 46.1. Analysts Lack Access to Additional Information
 
 ~~~gherkin
 Feature: Pseudonymized analysis is separated from identity resolution
@@ -1508,7 +1508,7 @@ Scenario: Analyst cannot read the token mapping
   And a sanitized denial event is recorded
 ~~~
 
-### 46.2. Phê duyệt chỉ cho một tenant và mục đích
+### 46.2. Approvals Bind Strictly to One Tenant and Purpose
 
 ~~~gherkin
 Scenario: Approval for tenant A cannot re-link a token of tenant B
@@ -1519,7 +1519,7 @@ Scenario: Approval for tenant A cannot re-link a token of tenant B
   And no cross-tenant mapping is released
 ~~~
 
-### 46.3. Không cho lạm dụng bulk operation
+### 46.3. Preventing Bulk Operation Abuse
 
 ~~~gherkin
 Scenario: A single-subject approval cannot be expanded to bulk lookup
@@ -1530,7 +1530,7 @@ Scenario: A single-subject approval cannot be expanded to bulk lookup
   And suspicious behavior may alert the responsible owner
 ~~~
 
-### 46.4. Key rotation không tạo cầu nối công khai
+### 46.4. Key Rotation Never Exposes Public Bridges
 
 ~~~gherkin
 Scenario: Token version migration remains inside the controlled boundary
@@ -1542,7 +1542,7 @@ Scenario: Token version migration remains inside the controlled boundary
   And old key and mapping retirement are tracked as separate outcomes
 ~~~
 
-### 46.5. Hủy khóa chưa phải bằng chứng ẩn danh
+### 46.5. Key Destruction Is Not Proof of Anonymity
 
 ~~~gherkin
 Scenario: Destroying a mapping key does not automatically declare anonymization
@@ -1553,7 +1553,7 @@ Scenario: Destroying a mapping key does not automatically declare anonymization
   And the dataset is not labelled anonymous solely due to key destruction
 ~~~
 
-### 46.6. Restore không mở lại quyền đã thu hồi
+### 46.6. Restores Never Reopen Revoked Privileges
 
 ~~~gherkin
 Scenario: Restoring an old vault backup preserves current revocation
@@ -1565,7 +1565,7 @@ Scenario: Restoring an old vault backup preserves current revocation
   And production access waits for authorized verification
 ~~~
 
-### 46.7. Key access không tương đương purpose approval
+### 46.7. Key Access Does Not Equal Purpose Approval
 
 ~~~gherkin
 Scenario: A workload authorized by KMS lacks approval for mass re-link
@@ -1577,46 +1577,46 @@ Scenario: A workload authorized by KMS lacks approval for mass re-link
   And the incident or anomaly review workflow is triggered as appropriate
 ~~~
 
-## 47. Case study: EduLink phân tích tiến độ học mà không lộ danh tính
+## 47. Case Study: EduLink Analyzes Progress Without Exposing Identity
 
-### 47.1. Bối cảnh giả định
+### 47.1. Fictional Context
 
-**EduLink** cung cấp nền tảng học cho nhiều trường. Mỗi trường có thể đóng vai trò controller cho một số hoạt động giáo dục; EduLink có thể là processor trong hoạt động xử lý thay, tùy quan hệ và mục đích cụ thể. Nhóm analytics muốn tính **tỷ lệ hoàn thành theo khóa học và khoảng thời gian**, không cần xem tên hoặc email của từng học viên.
+**EduLink** provides a learning platform for multiple schools. Each school may act as controller for certain educational activities; EduLink may act as processor depending on relationships and purposes. Analytics wants **completion rates by course and timeframe** without seeing individual learner names or emails.
 
-Kiến trúc hiện tại có:
+Current architecture includes:
 
-- Identity service giữ account ID và email.
-- Profile database chứa thông tin học tập, support notes và kết quả.
-- Event collector chuyển tiến độ vào warehouse.
-- BI dashboards cho data analysts.
-- Support CRM và email vendor.
-- KMS và secret manager.
-- Data science notebooks và ML feature store.
+- Identity service holding account IDs and emails.
+- Profile database holding study info, support notes, and scores.
+- Event collector streaming progress into the warehouse.
+- BI dashboards for data analysts.
+- Support CRM and email vendor.
+- KMS and secret manager.
+- Data science notebooks and ML feature store.
 - DSAR/deletion workflow.
-- Backup/DR và analytics export process.
+- Backup/DR and analytics export processes.
 
-### 47.2. Thiết kế ban đầu có rủi ro
+### 47.2. Flawed Initial Design
 
-Data engineer tạo **SHA-256(email)** thành pseudonym ở mọi nơi. Dùng cùng output cho marketing, support và learning analytics. Email có thể được suy ra bằng dictionary; stable hash là khóa nối giữa datasets. Hơn nữa, key mapping từ những hệ thống cũ vẫn xuất hiện trong CSV vận hành.
+Data engineers compute **`SHA-256(email)`** as a universal pseudonym across marketing, support, and learning analytics. Emails remain guessable via dictionaries; persistent hashes join datasets everywhere. Worse, legacy key mappings leak into operational CSVs.
 
-### 47.3. Threat model ban đầu
+### 47.3. Initial Threat Model
 
-| Finding | Quan sát | Tác động |
+| Finding | Observation | Impact |
 | --- | --- | --- |
-| EL-01 | Hash email không khóa | Candidate matching và membership inference |
-| EL-02 | Cùng ID cho ba purposes | Join hành vi học và marketing ngoài nhu cầu |
-| EL-03 | Analytics export chứa email ở hidden column | Re-identification trực tiếp |
-| EL-04 | Support API có thể gọi token→email không cần case | Mass lookup |
-| EL-05 | KMS role vừa đọc vault vừa đọc warehouse | Blast radius |
-| EL-06 | Tokens trong event URLs/logs | Cross-service linkage |
-| EL-07 | Mapping backup nằm trong staging với quyền developer | Lộ thông tin bổ sung |
-| EL-08 | Key rotation chỉ đổi tên alias | Old material/grants còn |
-| EL-09 | Re-link audit ghi full token/email | Tạo bản sao nhạy cảm |
-| EL-10 | Dữ liệu lớp học rất hiếm | Suy ra danh tính dù khóa an toàn |
-| EL-11 | DSAR chỉ xóa profile, không có mapping để tìm vectors | Quyền không được điều phối đầy đủ |
-| EL-12 | Vendor ML nhận token và source document ID | Có thể suy luận từ metadata và retention |
+| EL-01 | Unkeyed email hash | Candidate matching and membership inference |
+| EL-02 | Shared ID across three purposes | Joins study and marketing behavior needlessly |
+| EL-03 | Analytics export hides email column | Direct re-identification |
+| EL-04 | Support API calls `token→email` sans case | Mass lookup |
+| EL-05 | KMS role reads both vault and warehouse | Wide blast radius |
+| EL-06 | Tokens in event URLs/logs | Cross-service linkage |
+| EL-07 | Mapping backup in staging readable by devs | Additional info leak |
+| EL-08 | Key rotation only renamed aliases | Old material/grants linger |
+| EL-09 | Re-link audit logs full token/email | Spawns sensitive copies |
+| EL-10 | Extremely rare class data | Infers identity despite safe keys |
+| EL-11 | DSAR deletes profile only, lacking vector mappings | Incomplete rights execution |
+| EL-12 | ML vendor gets tokens + source document IDs | Inference via metadata and retention |
 
-### 47.4. Thiết kế thay thế: purpose-scoped random tokens
+### 47.4. Replacement Design: Purpose-Scoped Random Tokens
 
 ~~~mermaid
 flowchart LR
@@ -1634,11 +1634,11 @@ flowchart LR
     M[KMS/key policies] --> C
 ~~~
 
-**Quyết định:** Learning analytics dùng random token riêng theo tenant/purpose; support có alias khác; không cần phát global token. Mapping được bảo vệ trong vault. KMS và access review giữ tách quyền. Re-link broker chỉ trả **subject_ref** cần để thực hiện quyền hoặc một hoạt động đã được phê duyệt.
+**Decision:** Learning analytics uses dedicated random tokens per tenant/purpose; support uses separate aliases; no global tokens are issued. Mappings sit encrypted inside the vault. KMS and access reviews isolate privileges. Re-link brokers return strictly **`subject_ref`** needed for rights or approved actions.
 
-### 47.5. Giảm trường dữ liệu ở nguồn
+### 47.5. Minimizing Fields at the Source
 
-Một event thống kê:
+A statistical event:
 
 ~~~json
 {
@@ -1650,124 +1650,124 @@ Một event thống kê:
 }
 ~~~
 
-Trường cần xem lại theo purpose: **exact timestamp, class ID, rare course, device ID và free-text input**. Với một nhóm nhỏ, ngay cả course_category và ngày cũng có thể tạo rủi ro suy diễn. Không coi JSON trên là an toàn cho mọi dataset, cần đánh giá.
+Fields to review per purpose: **exact timestamps, class IDs, rare courses, device IDs, and free text**. In tiny groups, even `course_category` plus date poses inference risks. Never treat the JSON above as universally safe without evaluation.
 
-### 47.6. Phân quyền mẫu
+### 47.6. Sample Permissions
 
-- Analyst: query data mart theo role và tenant; không biết identity source hay mapping.
-- Token issuer: phát token cho data product/purpose đã duyệt, không xuất toàn vault.
-- Key custodian: vận hành KMS lifecycle, không có quyền truy cập raw analytical dataset.
-- Re-link broker: kiểm case, tenant, purpose, output, JIT và audit.
-- Privacy/legal: đánh giá căn cứ, tác động, quyền và ngoại lệ theo chức năng.
-- Security: giám sát key grants, logs và anomalies.
-- Controller/customer owner: quyết định trong phạm vi xử lý mà họ kiểm soát.
+- Analyst: queries data mart per role/tenant; blind to identity sources and mappings.
+- Token issuer: issues tokens for approved products/purposes; never exports vault.
+- Key custodian: operates KMS lifecycle; blocked from raw analytical datasets.
+- Re-link broker: enforces case, tenant, purpose, outputs, JIT, and audits.
+- Privacy/legal: evaluates bases, impacts, rights, and exemptions.
+- Security: monitors key grants, logs, and anomalies.
+- Controller/customer owner: decides within their controlled processing scope.
 
-### 47.7. DSAR vẫn hoạt động ra sao?
+### 47.7. How Does DSAR Still Work?
 
-Khi một học viên có yêu cầu theo luật, rights team xác minh subject/authority; broker tra **mapping của đúng tenant và data products liên quan**, trả references cho orchestrator xử lý warehouse, search, AI features và vendor khi áp dụng. Analyst không cần xem email; việc xóa mapping được xếp sau những bước cần thiết theo quyết định hợp lệ.
+Upon statutory learner requests, rights teams verify subject/authority; brokers query **mappings for exact tenants and relevant products**, returning refs to orchestrators updating warehouses, search, AI features, and vendors. Analysts never see emails; mapping deletion runs strictly after downstream cleanup per valid decisions.
 
-### 47.8. Kết luận Go/No-go
+### 47.8. Go/No-Go Conclusion
 
-**Không nên go-live** nếu warehouse vẫn chứa bridge token→email, analyst có quyền SELECT mapping, source HMAC key ở code client, hỗ trợ cross-tenant join không được đánh giá hoặc dữ liệu về lớp rất hiếm có thể nhận dạng người trái mục tiêu. Khi các controls được kiểm chứng, vẫn phải ghi **bộ dữ liệu pseudonymized là dữ liệu cá nhân khi còn khả năng liên kết**, không gắn nhãn anonymous tùy tiện.
+**Do not go live** if warehouses keep `token→email` bridges, analysts `SELECT` mappings, client code holds HMAC keys, cross-tenant joins lack review, or tiny classes identify people out of scope. Once controls verify cleanly, record **pseudonymized datasets as personal data while linkable**, avoiding arbitrary anonymous labels.
 
-## 48. Case phụ: HMAC key bị lộ nhưng không ai lấy được vault
+## 48. Sub-Case: HMAC Key Leaked Without Any Vault Compromise
 
-### 48.1. Tình huống
+### 48.1. Scenario
 
-Một nhóm sử dụng **HMAC(email)** để tạo token trong analytics dataset. Key được đưa nhầm vào môi trường CI và có thể xuất hiện trong log. Đội phản ứng nói “không có vault, chỉ là HMAC nên không ai đọc được danh tính”.
+A team uses **`HMAC(email)`** for analytics tokens. The key slips into CI environments and prints in logs. Responders argue "there is no vault, only HMAC, so nobody can read identities."
 
-### 48.2. Vì sao kết luận này yếu?
+### 48.2. Why Is This Conclusion Weak?
 
-Người có key và danh sách email ứng viên có thể tính HMAC cho từng email, so khớp các token có trong dataset. Họ không cần một API decrypt, cũng không cần mapping table. Nếu cùng key dùng nhiều mục đích, token còn là **linkage bridge** giữa datasets.
+Anyone holding the key plus candidate email lists computes HMACs per candidate and matches dataset tokens. Neither a decrypt API nor a mapping table is required. If reused across purposes, tokens form a **cross-dataset linkage bridge**.
 
-### 48.3. Phân tích cần thực hiện
+### 48.3. Analysis Required
 
-1. Key version và phạm vi những token đã tạo.
-2. Key xuất hiện ở đâu, thời gian nào, ai có quyền xem log.
-3. Dataset tokens có bị lộ hoặc accessible bởi ai.
-4. Input identifier có miền ứng viên nhỏ hay dễ kiếm không.
-5. HMAC domain separation có tách tenant/purpose không.
-6. Dữ liệu chứa thuộc tính nhạy cảm hoặc rare patterns không.
-7. Có raw identifiers/candidate sets ở hệ thống khác không.
-8. Có key backups, caches, developer copies hoặc credential grants không.
-9. Kỹ thuật containment/rotation phù hợp.
-10. Nghĩa vụ đánh giá sự cố, thông báo và khắc phục theo luật.
+1. Key version and scope of generated tokens.
+2. Where the key appeared, when, and who could view logs.
+3. Whether tokenized datasets leaked or who accesses them.
+4. Whether input domains are small or easily collected.
+5. Whether HMAC domain separation isolates tenants/purposes.
+6. Whether datasets carry sensitive attributes or rare patterns.
+7. Whether raw identifiers/candidate sets exist elsewhere.
+8. Whether key backups, caches, dev copies, or grants exist.
+9. Appropriate containment/rotation techniques.
+10. Statutory incident evaluation, notification, and remediation duties.
 
-### 48.4. Biện pháp
+### 48.4. Mitigations
 
-- Chặn lộ tiếp qua CI/logs; thu hồi secret/grants theo incident playbook.
-- Ngăn HMAC operations bất thường.
-- Đánh giá khả năng liên kết của **dataset cũ đã lộ**; key mới không làm ký ức của attacker biến mất.
-- Chuyển token và mục đích sang thiết kế an toàn hơn khi cần.
-- Xem khả năng giảm data/linkability và điều kiện tiếp tục xử lý.
-- Không đăng lại key hoặc raw tokens vào incident ticket.
-- Kiểm tra hiệu lực các bài test về key scope và logs.
+- Plug CI/log leaks; revoke secrets/grants per incident playbooks.
+- Halt anomalous HMAC calls.
+- Assess linkability of **previously exposed datasets**; fresh keys never erase attackers' copies.
+- Migrate tokens and purposes to safer designs where needed.
+- Reduce data/linkability and re-check ongoing processing conditions.
+- Keep keys and raw tokens out of incident tickets.
+- Verify key-scope and log-hygiene tests.
 
-## 49. Case phụ: analyst đã có key hợp lệ nhưng dùng sai mục đích
+## 49. Sub-Case: Analyst Holds Valid Key Yet Misuses Purpose
 
-### 49.1. Tình huống
+### 49.1. Scenario
 
-Một service analyst được cấp quyền gọi tokenization API cho báo cáo hỗ trợ kỹ thuật. Principal này dùng chung key HMAC và API không kiểm purpose. Analyst có thể tính token từ email trong CRM rồi nối với warehouse, từ đó suy ra hành vi học của khách hàng.
+An analytics service receives tokenization API access for technical support reports. It shares the same HMAC key and the API ignores purpose checks. Analysts compute tokens from CRM emails and join them with warehouse histories to infer customer study habits.
 
-### 49.2. Vấn đề không nằm riêng ở mã hóa
+### 49.2. The Flaw Is Not Purely Cryptographic
 
-Key không bị “hack”; **phân quyền và purpose isolation** thất bại. Lỗi có thể là:
+No key was "hacked"; **authorization and purpose isolation** failed. Root causes include:
 
-- KMS role quá rộng.
-- Application chỉ kiểm principal chứ không kiểm purpose/case.
-- Token global across services.
-- Không rate limit/volume alert.
-- Broker trả output rộng.
-- Không có audit đáng tin.
-- Người phê duyệt quyền đồng thời là người dùng.
+- Over-broad KMS roles.
+- App checks principal only, ignoring purpose/case.
+- Global tokens across services.
+- Missing rate limits/volume alerts.
+- Over-broad broker outputs.
+- Missing reliable audits.
+- Self-approving permission users.
 
-### 49.3. Sửa thiết kế
+### 49.3. Redesign
 
-Dùng **purpose-scoped token**, access broker kiểm **principal, approval, case, tenant, output**, rate limits và independent review. Với các analytics không cần danh tính, ưu tiên **aggregate**, tránh tạo quyền liên kết.
+Use **purpose-scoped tokens**, brokers validating **principal, approval, case, tenant, and output**, rate caps, and independent reviews. Where identities are unneeded, prefer **aggregates** over building join rights.
 
-## 50. Case phụ: xóa mapping quá sớm làm không thể thực hiện quyền
+## 50. Sub-Case: Early Mapping Deletion Breaks Rights Execution
 
-### 50.1. Tình huống
+### 50.1. Scenario
 
-Một hệ thống quyết định xóa dữ liệu đã hết thời hạn. Đội security hủy mapping vault trước vì nghĩ sẽ nhanh tạo anonymous dataset. Nhưng warehouse vẫn chứa pseudonymized events và AI feature store còn nhãn cá nhân. Rights workflow không còn tìm được các hậu duệ để xử lý.
+Expired data is slated for deletion. Security purges the mapping vault first, thinking it quickly yields an anonymous dataset. Yet the warehouse keeps pseudonymized events and the AI feature store keeps personal labels. Rights workflows can no longer locate descendants.
 
-### 50.2. Những rủi ro
+### 50.2. Risks
 
-- Mất khả năng xác định dữ liệu liên quan một subject.
-- Không đối soát được kết quả xóa đã yêu cầu.
-- Không rõ có bản sao identity/crosswalk ở vendor hay không.
-- Dataset vẫn có thể nhận dạng từ quasi-identifiers, nên không tự anonymous.
-- Hệ thống có thể phải ghi unknown/coverage gap.
-- Khi restore một backup cũ, mapping có thể sống lại ngoài quyền.
+- Loss of ability to identify records tied to a subject.
+- Inability to reconcile requested deletions.
+- Uncertainty over lingering identity/crosswalk copies at vendors.
+- Datasets remain identifiable via quasi-identifiers, failing true anonymity.
+- Systems must log unknown/coverage gaps.
+- Restoring old backups resurrects mappings out of policy.
 
-### 50.3. Thiết kế lại
+### 50.3. Redesign
 
-1. Quyết định hợp pháp về disposition và retention.
-2. Liệt kê copies/dependencies của identity mapping.
-3. Dùng re-link broker để thu **references tối thiểu** cho deletion tasks.
-4. Xử lý/giới hạn các data products liên quan.
-5. Kiểm tra vendor/backup/restore.
-6. Disposition mapping/key theo scope hợp lệ.
-7. Đánh giá re-identification risk còn lại trên dataset.
-8. Ghi chứng cứ an toàn và unknown limitations.
+1. Confirm lawful disposition and retention decisions.
+2. Map all identity-mapping dependencies and copies.
+3. Use re-link brokers to collect **minimal references** for deletion tasks.
+4. Process/restrict linked data products.
+5. Audit vendors/backups/restores.
+6. Dispose of mappings/keys strictly within valid scope.
+7. Re-assess residual re-identification risk on datasets.
+8. Log safe evidence and document unknown limitations.
 
-**Bài học:** Quản lý lifecycle cần **dependency order**, không tự coi xóa khóa đầu tiên là xóa nghĩa vụ cuối cùng.
+**Takeaway:** Lifecycles demand **dependency ordering**—never treat deleting keys first as discharging final obligations.
 
-## 51. Case phụ: khôi phục key cũ qua DR khiến quyền đã thu hồi bị mở lại
+## 51. Sub-Case: DR Key Restore Reopens Revoked Privileges
 
-### 51.1. Tình huống
+### 51.1. Scenario
 
-Một đợt rotation thu hồi HMAC v1 và phân quyền lại. Sau sự cố, đội vận hành khôi phục cấu hình vault và KMS grants từ bản backup cũ. Một tài khoản support vốn không được cấp quyền ở policy mới lại có thể gọi legacy re-link API.
+A rotation revoked HMAC v1 and tightened access. After an outage, ops restores vault configs and KMS grants from an old backup. A support account barred under current policy regains access to legacy re-link APIs.
 
-### 51.2. Root cause
+### 51.2. Root Cause
 
-- Phục hồi cấu hình **nhưng không reconcile current policy/revocation state**.
-- KMS grants và application approval không được kiểm cùng nhau.
-- Legacy token endpoints không có expiry/disable control.
-- DR test chỉ kiểm API trả 200, không kiểm negative authorization.
-- Không có owner kiểm tra re-link broker sau restore.
+- Configs restored **without reconciling current policies/revocation states**.
+- KMS grants and application approvals not validated together.
+- Legacy token endpoints lacked expiry/disable switches.
+- DR tests checked only HTTP 200 rather than negative authorization.
+- No owner audited the re-link broker post-restore.
 
-### 51.3. Khắc phục
+### 51.3. Remediation
 
 ~~~mermaid
 flowchart TD
@@ -1782,126 +1782,126 @@ flowchart TD
     G -->|Yes| I[Authorize production opening]
 ~~~
 
-### 51.4. Bài học
+### 51.4. Takeaway
 
-**Khôi phục dữ liệu và khôi phục quyền phải được đánh giá tách biệt.** Đừng hồi sinh key grants cũ chỉ vì backup thành công.
+**Data recovery and privilege recovery require separate checks.** Never resurrect old key grants simply because backups restored cleanly.
 
-## 52. Operational runbook: khi nghi ngờ bị tái liên kết hàng loạt
+## 52. Operational Runbook: Suspected Mass Re-linking
 
-Một hệ thống phát hiện 60.000 lượt gọi re-link trong thời gian ngắn từ principal trước đây chỉ làm DSAR một người mỗi case.
+Monitoring flags 60,000 re-link calls in minutes from a principal previously handling single-subject DSARs.
 
-### 52.1. Bước 1 — Phát hiện và xác minh
+### 52.1. Step 1 — Detect and Verify
 
-- Kiểm tra signal có phản ánh đúng workload/batch hay lỗi logging?
-- Principal, service identity, purpose, case và tenant nào?
-- Key version, endpoint và operations gì?
-- Số request thành công/denied/unknown?
-- Có ảnh hưởng nhiều data products hoặc controller scopes không?
-- Có dữ liệu cá nhân được trả qua API hoặc lưu vào logs/exports không?
+- Does the signal reflect legitimate batch work or logging bugs?
+- Which principal, service identity, purpose, case, and tenant?
+- Which key versions, endpoints, and operations?
+- Counts of succeeded/denied/unknown requests?
+- Multiple data products or controller scopes impacted?
+- Did personal data leave via APIs, logs, or exports?
 
-Không đưa raw mapping vào alert để “chứng minh bất thường”.
+Never embed raw mappings in alerts to "prove the anomaly".
 
-### 52.2. Bước 2 — Containment theo rủi ro
+### 52.2. Step 2 — Risk-Based Containment
 
-- Hạn/đóng temporary re-link grants.
-- Cô lập workload/token nếu có chỉ dấu lạm dụng.
-- Chặn bulk endpoint trong phạm vi cần.
-- Giữ dịch vụ DSAR hợp pháp bằng đường thay thế nếu có.
-- Bảo vệ audit và evidence tối thiểu.
-- Không tự hủy key hay xóa toàn vault trước khi đánh giá hậu quả/phục hồi.
+- Cap or revoke temporary re-link grants.
+- Isolate suspected workloads/tokens.
+- Block bulk endpoints within affected scope.
+- Keep lawful DSAR routes alive via alternate paths if safe.
+- Preserve minimal audits and evidence.
+- Never destroy keys or wipe vaults before assessing impact and recovery.
 
-### 52.3. Bước 3 — Đánh giá phạm vi và hậu quả
+### 52.3. Step 3 — Assess Scope and Impact
 
-- Key đã bị export hay chỉ được gọi?
-- Dữ liệu đầu ra đã đi tới đâu?
-- Có truy vấn token/identity ngoài scope?
-- Có nguy cơ singling out, inference, disclosure?
-- Những người học/tenant nào có thể bị ảnh hưởng?
-- Có tác động với dữ liệu trẻ em/nhạy cảm không?
-- Có nghĩa vụ thông báo theo luật/hợp đồng không?
-- Processor/subprocessor có cần phối hợp không?
+- Were keys exported or merely invoked?
+- Where did outputs travel?
+- Were out-of-scope tokens/identities queried?
+- Risks of singling out, inference, or disclosure?
+- Which learners/tenants are potentially impacted?
+- Any impact on children's/sensitive data?
+- Statutory or contractual notification duties?
+- Must processors/subprocessors coordinate?
 
-### 52.4. Bước 4 — Khắc phục
+### 52.4. Step 4 — Remediate
 
-- Sửa authorization, purpose/tenant binding.
-- Thu hồi grants và rotate secrets nếu phù hợp.
-- Re-tokenize hoặc giảm khả năng join nếu cần.
-- Xử lý outputs/copies đã tạo ở downstream.
-- Reconcile logs, backups, queues và vendor copies.
-- Bổ sung negative tests và anomaly detection.
-- Review SoD và quy trình break-glass.
-- Có owner/hạn khắc phục và evidence.
+- Patch authorization and purpose/tenant bindings.
+- Revoke grants and rotate secrets as appropriate.
+- Re-tokenize or curb joinability if warranted.
+- Purge/contain downstream generated copies/outputs.
+- Reconcile logs, backups, queues, and vendor copies.
+- Add negative tests and anomaly detection.
+- Review SoD and break-glass workflows.
+- Assign owners, deadlines, and evidence.
 
-### 52.5. Không tự dùng incident để mở truy cập không giới hạn
+### 52.5. Never Abuse Incidents for Unlimited Access
 
-Một incident responder cần scope và JIT; họ không tự được export full mapping của mọi học viên chỉ vì “đang điều tra”.
+Incident responders require scoped JIT access—never exporting full mappings for all learners merely because "we are investigating".
 
-## 53. RACI cho khóa tái liên kết và thông tin bổ sung
+## 53. RACI for Re-linking Keys and Additional Information
 
-Bảng sau là **mô hình trách nhiệm vận hành gợi ý**, không tự thay trách nhiệm controller/processor/DPO theo luật hoặc hợp đồng.
+The table below is a **suggested operational responsibility model**, never replacing statutory or contractual controller/processor/DPO duties.
 
-| Hoạt động | Data/purpose owner | Privacy/legal | Security/key custodian | Vault/engineering | Re-link operations | Independent auditor |
+| Activity | Data/Purpose Owner | Privacy/Legal | Security/Key Custodian | Vault/Engineering | Re-link Operations | Independent Auditor |
 | --- | --- | --- | --- | --- | --- | --- |
-| Xác định use case cần re-link | **A/R** | C | C | C | C | I |
-| Đánh giá lawful conditions/rights | A theo thẩm quyền | **R/C** | C | I | C | I |
-| Thiết kế token scheme | A | C | **R** | **R** | C | C |
-| Quyết định purpose/tenant isolation | **A** | R/C | C | R | C | I |
-| Tạo/quản lý key trong KMS | I | C | **A/R** | R/C | I | C |
-| Quản trị mapping vault | A | C | R/C | **R** | C | C |
-| Phê duyệt re-link case | A theo thẩm quyền | **R/C** | I | I | C | I |
-| Thực thi re-link đúng scope | I | C | C | R | **R** | I |
-| Phê duyệt bulk exception | **A** | **R/C** | C | C | I | C |
-| Rotation và migration | A cho rủi ro nghiệp vụ | C | **R** | **R** | C | C |
-| Revocation/incident | C | C/R | **R** | R | R/C | C |
-| DSAR/deletion coordination | A theo role | **R/C** | C | R | R | I |
-| Vendor/subprocessor review | A | R/C | C | C | C | I |
-| Access review và audit | A | C | R | R | C | **R** |
-| Key destruction/retirement | A cho quyết định dữ liệu | R/C | **R** | R | C | C |
+| Define re-link use cases | **A/R** | C | C | C | C | I |
+| Assess lawful conditions/rights | A per authority | **R/C** | C | I | C | I |
+| Design token scheme | A | C | **R** | **R** | C | C |
+| Decide purpose/tenant isolation | **A** | R/C | C | R | C | I |
+| Provision/manage KMS keys | I | C | **A/R** | R/C | I | C |
+| Govern mapping vault | A | C | R/C | **R** | C | C |
+| Approve re-link cases | A per authority | **R/C** | I | I | C | I |
+| Execute scoped re-links | I | C | C | R | **R** | I |
+| Approve bulk exceptions | **A** | **R/C** | C | C | I | C |
+| Rotation and migration | A business risk | C | **R** | **R** | C | C |
+| Revocation / incidents | C | C/R | **R** | R | R/C | C |
+| DSAR / deletion coordination | A per role | **R/C** | C | R | R | I |
+| Vendor / subprocessor reviews | A | R/C | C | C | C | I |
+| Access reviews and audits | A | C | R | R | C | **R** |
+| Key destruction / retirement | A data decision | R/C | **R** | R | C | C |
 
-**A = Accountable, R = Responsible, C = Consulted, I = Informed.** Trong một workflow cụ thể nên xác định một người/đơn vị cuối cùng chịu trách nhiệm ra quyết định, cùng các approvals độc lập khi rủi ro yêu cầu.
+**A = Accountable, R = Responsible, C = Consulted, I = Informed.** Concrete workflows should designate one final accountable owner plus independent approvers where risk requires.
 
-### 53.1. Tách ba khả năng
+### 53.1. Separate Three Capabilities
 
-**Quyết định vì sao cần re-link**, **thực hiện truy vấn re-link**, và **quản trị/thu hồi khóa** nên có ranh giới phù hợp. Một service có thể tự động thực thi rất nhiều yêu cầu hợp lệ mà không cho operator tự phê duyệt việc đọc toàn vault.
+**Deciding why re-linking is needed**, **executing re-link queries**, and **managing/revoking keys** demand clear boundaries. Automated services can handle valid lookups cleanly without letting operators self-approve full-vault reads.
 
-### 53.2. Vận hành nhỏ vẫn cần kiểm soát
+### 53.2. Small Teams Still Need Controls
 
-Tổ chức ít người có thể dùng **độc lập phê duyệt từ người không cùng vai trò, JIT grants, automated policy, tamper-evident logs và post-review**, không nhất thiết có nhiều bộ phận riêng, nhưng tránh một người không có giám sát nắm cả dữ liệu, key và audit.
+Lean organizations can combine **peer-independent approvals across distinct roles, JIT grants, automated policies, tamper-evident logs, and post-reviews**—avoiding any unmonitored single individual holding data, keys, and audits simultaneously.
 
-## 54. Metrics và giám sát chương trình re-link
+## 54. Metrics and Monitoring for Re-link Programs
 
-| Chỉ số | Giúp phát hiện | Giới hạn |
+| Metric | Helps Detect | Limitation |
 | --- | --- | --- |
-| Tỷ lệ data products có token policy và owner | Scope coverage | Không chứng minh hiệu quả |
-| Số datasets dùng global stable ID ngoài nhu cầu | Linkability risk | Cần xem mục đích thực |
-| Số principals có quyền detokenize | Exposure surface | Cần phân loại JIT/case-bound |
-| Số grants không có expiry | Nợ quyền | Cần khắc phục hoặc exception |
-| Số bulk re-link operations | Mass access | Một số có thể được phép theo case |
-| Re-link volume per principal/tenant | Anomaly detection | Không log raw identities |
-| Số denied wrong-purpose requests | Policy enforcement | Có thể gồm lỗi cấu hình |
-| Số denied cross-tenant requests | Isolation efficacy | Cần kiểm nguyên nhân |
-| Tỷ lệ approvals gắn case và field scope | Governance | Approval giả không là lawful use |
-| Tỷ lệ key versions có lifecycle rõ | Key hygiene | Retired không bằng destroyed |
-| Số mapping exports ngoài vault | Shadow copies | Phải đối chiếu runtime |
-| Số plaintext leaks trong logs | Minimization failures | Detector có false negatives |
-| Tỷ lệ backup restore giữ revocation state | Recovery safety | Test theo version |
-| Số DSAR thất bại do không map token | Rights effectiveness | Cần record scope |
-| Số key rotations có verified consumer migration | Lifecycle | Rotation riêng không đủ |
-| Số HMAC token domains dùng chung | Cross-purpose linkage | Cần hiểu business necessity |
-| Số vendor locations/subprocessors chưa đánh giá | Chain visibility | Không tự kết luận có breach |
-| Tỷ lệ PIA/linkage reviews còn hiệu lực | Risk coverage | Điều kiện có thể thay |
-| Số cases break-glass chưa hậu kiểm | Emergency risk | Cần owner |
-| Tỷ lệ scan access/coverage gaps | Confidence | Unknown không bằng zero |
+| % data products with token policy & owner | Scope coverage | Does not prove effectiveness |
+| Datasets using global stable IDs needlessly | Linkability risk | Must check actual business need |
+| Principals with detokenize rights | Exposure surface | Separate JIT/case-bound grants |
+| Grants lacking expiration | Privilege debt | Needs cleanup or formal exception |
+| Bulk re-link operations | Mass access | Some may be valid case-approved jobs |
+| Re-link volume per principal/tenant | Anomaly detection | Never log raw identities |
+| Denied wrong-purpose requests | Policy enforcement | May reflect misconfigurations |
+| Denied cross-tenant requests | Isolation efficacy | Inspect root causes |
+| % approvals bound to case and field scope | Governance | Fake approvals do not make use lawful |
+| % key versions with explicit lifecycles | Key hygiene | Retired does not equal destroyed |
+| Mapping exports outside vault | Shadow copies | Must reconcile runtime |
+| Plaintext leaks in logs | Minimization failures | Detectors miss edge cases |
+| % backup restores preserving revocations | Recovery safety | Verify per version |
+| DSAR failures from missing token maps | Rights effectiveness | Scope must be recorded |
+| Key rotations with verified consumer migration | Lifecycle | Key rotation alone is insufficient |
+| Shared HMAC token domains | Cross-purpose linkage | Check business necessity |
+| Unassessed vendor locations/subprocessors | Chain visibility | Does not auto-confirm breach |
+| % valid PIA/linkage reviews | Risk coverage | Conditions evolve |
+| Break-glass cases awaiting post-review | Emergency risk | Needs owner |
+| Scan access/coverage gaps | Confidence | Unknown never equals zero |
 
-### 54.1. KPI không phải lý do tăng thu thập dữ liệu cá nhân
+### 54.1. KPIs Must Not Increase Personal Data Collection
 
-Để đo mass re-link có thể dùng **counts, roles, purpose, case metadata, policy version và outcome**; không cần lưu mọi email được trả về trong một dashboard mới.
+Measure mass re-links via **counts, roles, purpose, case metadata, policy version, and outcomes**—never store every resolved email inside a new KPI dashboard.
 
-### 54.2. Không dùng một tỷ lệ PASS che hậu quả
+### 54.2. Never Hide Consequences Behind High Pass Rates
 
-Nếu 99% tokens được cô lập nhưng 1% còn lại là tập dữ liệu trẻ em có mapping ở public object storage, rủi ro có thể rất nghiêm trọng. Phân loại theo **độ nhạy, khả năng nhận dạng, bên nhận và tác động con người**.
+If 99% of tokens are isolated yet the remaining 1% involves children's data with mappings sitting in public object storage, risk remains severe. Triage by **sensitivity, identifiability, recipients, and human impact**.
 
-## 55. Mẫu hồ sơ evidence cho một yêu cầu re-link
+## 55. Evidence Record Template for a Re-link Request
 
 ~~~yaml
 relink_case: synthetic-rights-case-041
@@ -1938,321 +1938,318 @@ limitations:
 status: example_requires_real_evidence
 ~~~
 
-### 55.1. Không đặt placeholder thành thành quả thật
+### 55.1. Do Not Treat Placeholders as Real Assurance
 
-**VERIFIED_SCOPED** chỉ có nghĩa khi audit và kết quả có thể đối chiếu ở hệ thống production được cấp quyền. Trong bài, các tham chiếu hoàn toàn giả lập để minh họa cấu trúc.
+`VERIFIED_SCOPED` holds meaning solely when audits and outcomes reconcile in authorized production systems. References here are purely synthetic structural examples.
 
-### 55.2. Phân biệt chứng cứ về khóa và chứng cứ về quyền
+### 55.2. Separate Key Evidence From Authorization Evidence
 
-Một **KMS access event** cho biết cryptographic operation được gọi; một **approved case** cho biết lý do và scope đã được review; một **broker outcome** cho biết output đã được trả. Muốn giải trình cần nối ba nguồn, không thay nhau.
+A **KMS access event** proves crypto invocation; an **approved case** proves reviewed rationale and scope; a **broker outcome** proves what left the boundary. Accountability requires joining all three without substituting one for another.
 
-## 56. Checklist triển khai bảo vệ khóa tái liên kết
+## 56. Implementation Checklist for Protecting Re-linking Keys
 
-### A. Xác định mục đích và thiết kế
+### A. Purpose Specification and Design
 
-- [ ] Có mục đích cụ thể cần pseudonymization và điều kiện xử lý được đánh giá.
-- [ ] Đã cân nhắc aggregate/anonymization hiệu quả khi không cần re-link.
-- [ ] Đã định nghĩa những thuộc tính vẫn có thể gián tiếp nhận dạng.
-- [ ] Có threat model: singling out, linkability, inference, candidate matching.
-- [ ] Đã phân loại token mapping, key material, API grants, bridge tables.
-- [ ] Có purpose/tenant/data-product isolation.
-- [ ] Có cơ chế tránh global stable ID ngoài nhu cầu.
-- [ ] Có thuật toán/thư viện chuẩn và secret custody phù hợp.
-- [ ] Không nhầm HMAC với encryption hoặc public hash với bảo mật.
-- [ ] Không coi pseudonymized data là anonymous khi chưa đánh giá.
-- [ ] Có privacy-by-design và data minimization ở source và output.
+- [ ] Specific purpose requiring pseudonymization and processing conditions assessed.
+- [ ] Considered effective aggregation/anonymization where re-linking is unneeded.
+- [ ] Attributes remaining indirectly identifying explicitly defined.
+- [ ] Threat model covers singling out, linkability, inference, candidate matching.
+- [ ] Token mappings, key material, API grants, and bridge tables classified.
+- [ ] Purpose/tenant/data-product isolation designed.
+- [ ] Mechanisms block unneeded global persistent IDs.
+- [ ] Standard algorithms/libraries and proper secret custody selected.
+- [ ] Never confuse HMAC with encryption or public hashes with secrecy.
+- [ ] Pseudonymized data never labeled anonymous unassessed.
+- [ ] Privacy-by-design and data minimization enforced at source and output.
 
-### B. Kỹ thuật và quyền truy cập
+### B. Engineering and Access Control
 
-- [ ] Mapping vault có boundary riêng với analytics.
-- [ ] Không đưa email/identity vào data mart nếu không cần.
-- [ ] KMS/HSM policies giới hạn operations và principals.
-- [ ] Khóa HMAC, DEK, KEK, API credentials có chức năng riêng.
-- [ ] Không hardcode secrets trong code, browser hoặc mobile apps.
-- [ ] Có least privilege, purpose/tenant ABAC và JIT.
-- [ ] Có separation of duties cho risk-tiered re-link.
-- [ ] API broker kiểm approval, scope, output, rate và version.
-- [ ] Không có unrestricted mapping enumeration.
-- [ ] Có negative tests cho wrong tenant/purpose và batch.
-- [ ] Re-link output không bị public cache/log.
-- [ ] Audit metadata tối thiểu và chống sửa trái quyền.
-- [ ] Không dùng raw mapping trong CI, DLQ, crash dumps và incident reports.
+- [ ] Mapping vault isolated from analytics across distinct boundaries.
+- [ ] Unneeded emails/identities excluded from data marts.
+- [ ] KMS/HSM policies restrict operations and principals.
+- [ ] HMAC keys, DEKs, KEKs, and API credentials separated by function.
+- [ ] Zero hardcoded secrets in code, browsers, or mobile apps.
+- [ ] Least privilege, purpose/tenant ABAC, and JIT enforced.
+- [ ] Risk-tiered separation of duties for re-linking.
+- [ ] API brokers enforce approvals, scope, output minimization, rate limits, and versions.
+- [ ] Unrestricted mapping enumeration blocked.
+- [ ] Negative tests cover wrong-tenant/purpose and batch abuse.
+- [ ] Re-link outputs kept out of public caches/logs.
+- [ ] Audit metadata minimized and tamper-protected.
+- [ ] Raw mappings excluded from CI, DLQs, crash dumps, and incident reports.
 
-### C. Vòng đời, phục hồi và sự cố
+### C. Lifecycle, Recovery, and Incidents
 
-- [ ] Có key/token/mapping versions và inventory.
-- [ ] Có rotation/rekey/migration plan cho downstream.
-- [ ] Old keys chỉ được dùng theo policy và thời hạn.
-- [ ] Có revocation và key compromise runbook.
-- [ ] Có backup/recovery protection cho vault, key grants và aliases.
-- [ ] Restore áp current restrictions, rights và revoked grants.
-- [ ] Key destruction nêu phạm vi và không tự tuyên bố anonymization.
-- [ ] Có retention cho mapping, bridge tables, audit và re-link outputs.
-- [ ] Có thứ tự disposal phù hợp với DSAR và downstream mapping.
-- [ ] Có break-glass với scope, JIT và hậu kiểm.
-- [ ] Có giám sát bulk/mass re-link, anomaly và credential abuse.
+- [ ] Key/token/mapping versions and inventories maintained.
+- [ ] Downstream rotation/rekey/migration plans prepared.
+- [ ] Legacy keys restricted strictly to policy and timeframe.
+- [ ] Revocation and key-compromise runbooks ready.
+- [ ] Backup/recovery protections cover vaults, key grants, and aliases.
+- [ ] Restores replay current restrictions, rights, and revoked grants.
+- [ ] Key destruction reports state scope without auto-claiming anonymity.
+- [ ] Retention set for mappings, bridge tables, audits, and re-link outputs.
+- [ ] Disposal sequence coordinates DSARs and downstream mappings.
+- [ ] Break-glass enforces scope, JIT, and post-reviews.
+- [ ] Monitoring flags bulk/mass re-links, anomalies, and credential abuse.
 
-### D. Chia sẻ, đánh giá và bằng chứng
+### D. Sharing, Assessment, and Evidence
 
-- [ ] Vendor/subprocessor không nhận key/mapping nếu không cần và không được phép.
-- [ ] Có contract/data-flow/transfer review cho hoạt động liên quan.
-- [ ] Có PIA/DPIA theo điều kiện và rủi ro thực tế.
-- [ ] Có kiểm tra quasi-identifiers, rare events và auxiliary datasets.
-- [ ] Có data contract giới hạn fields và recipients.
-- [ ] Có case-bound audit cho từng re-link.
-- [ ] Có metrics nhưng không copy raw personal data vào dashboard.
-- [ ] Có review theo thay đổi purpose, tenant, AI, SDK, key và location.
-- [ ] Có evidence đủ để kiểm và những phần unknown được ghi rõ.
-- [ ] Không dùng “anonymous” như nhãn marketing khi vẫn có khả năng nhận dạng.
+- [ ] Vendors/subprocessors receive zero keys/mappings unless needed and authorized.
+- [ ] Contract/data-flow/transfer reviews completed for relevant flows.
+- [ ] PIA/DPIA executed per statutory criteria and real risk.
+- [ ] Quasi-identifiers, rare events, and auxiliary datasets tested.
+- [ ] Data contracts cap fields and recipients.
+- [ ] Case-bound audits cover every re-link.
+- [ ] Metrics run without copying raw personal data into dashboards.
+- [ ] Reviews trigger upon purpose, tenant, AI, SDK, key, or location changes.
+- [ ] Verifiable evidence retained with unknowns explicitly logged.
+- [ ] "Anonymous" never used as marketing spin while identifiability persists.
 
-## 57. Các hiểu lầm thường gặp
+## 57. Common Misconceptions
 
-| Hiểu lầm | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 | --- | --- |
-| “Đổi user_id thành token thì dữ liệu đã ẩn danh.” | Token vẫn có thể liên kết/nhận dạng. |
-| “Hủy bảng mapping chắc chắn làm dữ liệu anonymous.” | Quasi-identifiers và bản sao khác có thể nhận dạng. |
-| “HMAC có thể decrypt trở lại email.” | HMAC là phép keyed one-way; có thể thử candidate matching. |
-| “Hash email bằng SHA-256 là đủ.” | Miền email ứng viên và linkability vẫn đáng kể. |
-| “Salt công khai hoàn toàn ngăn dictionary.” | Salt không phải secret; phải xét threat model. |
-| “Base64 hoặc mã hóa đơn giản là pseudonymization an toàn.” | Biểu diễn có thể đảo dễ dàng. |
-| “Token random là password truy cập dữ liệu.” | Identifier khác authentication/authorization. |
-| “Chỉ khóa AES mới là re-linking key.” | Mapping, secret, bridge, grants và dữ liệu bổ trợ cũng quan trọng. |
-| “Dữ liệu ở vault tách database là đã an toàn.” | Cần tách quyền, mạng, logs và access. |
-| “KMS/HSM tự kiểm mục đích nghiệp vụ.” | KMS bảo vệ key operations, không thay privacy policy. |
-| “KMS admin có quyền cần thiết nên được xem toàn identity.” | Key administration và data re-link phải phân vai. |
-| “Cùng một global pseudonym ở mọi mục đích thuận tiện và an toàn.” | Nó cho phép joins/profiling ngoài ý muốn. |
-| “Một global token không lộ email nên chẳng có rủi ro.” | Linkability và inference vẫn có thể gây hại. |
-| “Nếu không biết token thuộc ai thì dataset không phải dữ liệu cá nhân.” | Cần xem khả năng nhận dạng qua phương tiện hợp lý. |
-| “Giữ khóa tại vùng A làm dataset vùng B tự anonymous.” | Vị trí khóa chỉ là một phần biện pháp và transfer review. |
-| “Mã hóa vault bảo vệ khỏi analyst có SELECT và decrypt rights.” | Quyền đọc/kết hợp dữ liệu vẫn gây rủi ro. |
-| “Chỉ giới hạn số lần login là đủ chống mass re-link.” | Cần giới hạn cryptographic operations và output. |
-| “Cứ có DSAR thì mở mapping cho cả rights team.” | Cần scoped broker và quyền theo case. |
-| “Hợp đồng vendor ký rồi thì có thể gửi khóa HMAC.” | Phải xem necessity/role/contract và kỹ thuật bảo vệ. |
-| “Đã mã hóa data mart thì không cần minimization.” | Encryption không thay giới hạn fields/purpose. |
-| “Xóa key là xóa mọi dữ liệu.” | Có plaintext copies, backups, crosswalk và dữ liệu suy diễn. |
-| “Key retired nghĩa là key material đã bị hủy.” | Retirement, revocation và destruction là các trạng thái khác. |
-| “Rotation một lần làm an toàn lại mọi token đã lộ.” | Token/dataset cũ vẫn có thể bị liên kết. |
-| “Lộ HMAC key không nguy hiểm nếu không có vault.” | Có thể thử candidate identifiers. |
-| “Backup vault không cần cùng IAM controls.” | Backup có thể giữ mapping hoặc key recovery path. |
-| “Restore key grants cũ là bình thường khi khôi phục.” | Cần áp current policy và revocation. |
-| “Break-glass cho phép giữ quyền sau sự cố.” | Quyền khẩn cần phạm vi, thời hạn và hậu kiểm. |
-| “Kỹ sư có thể tự phê duyệt bulk re-link để debug.” | Cần thẩm quyền và SoD theo rủi ro. |
-| “Audit tốt nhất là log toàn bộ email-token pairs.” | Tạo thêm mapping copy nhạy cảm. |
-| “Không ghi mapping thì không thể audit.” | Có thể audit case/approval/outcome metadata. |
-| “Một chứng nhận bảo mật vendor đồng nghĩa không thể re-identify.” | Phải xem dữ liệu bổ trợ, quyền và mục đích. |
-| “k-anonymity luôn chứng minh ẩn danh.” | Có giới hạn về auxiliary knowledge, homogeneity và composition. |
-| “Một token dài 128-bit tự giải quyết rare event risk.” | Chiều dài token không xóa quasi-identifiers. |
-| “DSAR không áp dụng vì data warehouse chỉ có pseudonyms.” | Phải đánh giá luật và khả năng liên kết theo case. |
-| “Mapping luôn nên được xóa trước mọi bản dữ liệu.” | Có thể làm mất khả năng thực hiện quyền/disposal. |
-| “Mapping có thể giữ vô hạn để tiện khôi phục.” | Cần retention và mục đích có căn cứ. |
-| “Một approval tenant A dùng được ở tenant B.” | Scope/role/contract có thể khác. |
-| “Key ID trong logs đủ chứng minh re-link hợp pháp.” | Cần decision, authorization và outcome. |
-| “Không có hacker thì re-link sai mục đích không nguy hiểm.” | Insider và authorized-but-inappropriate use vẫn gây hại. |
-| “Không cần PIA nếu đã dùng HMAC.” | Linkage, profiling và hậu quả cá nhân vẫn cần xem. |
+| "Replacing `user_id` with a token anonymizes data." | Tokens can still be linked and identified. |
+| "Deleting mappings guarantees anonymous data." | Quasi-identifiers and copies remain identifying. |
+| "HMAC can decrypt back to emails." | HMAC is keyed one-way; vulnerable to candidate matching. |
+| "Hashing emails with SHA-256 is enough." | Email domains and linkability remain substantial. |
+| "Public salts completely stop dictionary attacks." | Salts are not secrets; check threat models. |
+| "Base64 or simple ciphers are safe pseudonymization." | Trivial to invert. |
+| "Random tokens act as data-access passwords." | Identifiers differ from authentication/authorization. |
+| "Only AES keys count as re-linking keys." | Mappings, secrets, bridges, grants, and side info matter equally. |
+| "Putting the vault in a separate DB makes it safe." | Permissions, networks, logs, and access must also isolate. |
+| "KMS/HSM automatically enforces business purpose." | KMS protects key ops, never replacing privacy policy. |
+| "KMS admins hold high privileges so they can view identities." | Key administration and data re-linking must stay split. |
+| "One global pseudonym across uses is convenient and safe." | Enables unintended joins and profiling. |
+| "Global tokens hide emails so zero risk exists." | Linkability and inference still cause harm. |
+| "If we don't know who owns a token, it's not personal data." | Assess identifiability via reasonable means. |
+| "Keeping keys in Region A anonymizes Region B datasets." | Key residency is only one control and transfer factor. |
+| "Vault encryption stops analysts with `SELECT` and decrypt grants." | Read/join privileges still expose data. |
+| "Login rate limits suffice against mass re-linking." | Throttle cryptographic operations and outputs too. |
+| "For DSARs, open the vault to the whole rights team." | Use scoped brokers and case-bound access. |
+| "Once vendor contracts are signed, send HMAC keys." | Check necessity, roles, terms, and technical protection. |
+| "Encrypted data marts need no minimization." | Encryption never replaces field/purpose limits. |
+| "Deleting keys erases all data." | Plaintext copies, backups, crosswalks, and inferences linger. |
+| "Retired keys mean destroyed key material." | Retirement, revocation, and destruction are distinct states. |
+| "One rotation re-secures previously leaked tokens." | Historical tokens/datasets stay linkable. |
+| "Leaked HMAC keys carry zero risk lacking vaults." | Attackers probe candidate identifiers. |
+| "Vault backups need weaker IAM controls." | Backups retain mappings or key recovery paths. |
+| "Restoring old key grants is normal during recovery." | Re-apply current policies and revocations. |
+| "Break-glass lets responders keep permanent access." | Emergency access needs scope, TTL, and post-review. |
+| "Engineers can self-approve bulk re-links to debug." | Risk-tiered authority and SoD apply. |
+| "Best audits log every `email–token` pair." | Creates duplicate sensitive mapping stores. |
+| "Auditing is impossible without logging mappings." | Log case/approval/outcome metadata instead. |
+| "Vendor security certificates prove zero re-identification." | Check auxiliary data, permissions, and purposes. |
+| "k-anonymity always proves anonymity." | Fails against auxiliary knowledge, homogeneity, composition. |
+| "128-bit random tokens eliminate rare-event risk." | Token length never removes quasi-identifiers. |
+| "DSARs do not apply to pseudonymous warehouses." | Evaluate law and case-level linkability. |
+| "Always delete mappings ahead of all data copies." | Breaks rights execution and disposal tracing. |
+| "Keep mappings forever for recovery convenience." | Enforce justified retention and purpose limits. |
+| "Tenant A approvals work for Tenant B." | Scopes, roles, and contracts differ. |
+| "Key IDs in logs prove lawful re-linking." | Require decision, authorization, and outcome records. |
+| "Without hackers, out-of-purpose re-linking is harmless." | Insiders and improper authorized use cause real harm. |
+| "No PIA needed once HMAC is active." | Linkage, profiling, and personal impacts still apply. |
 
-## 58. Câu hỏi tự kiểm tra
+## 58. Self-Check Questions
 
-**Câu 1.** Khóa tái liên kết có nhất thiết là khóa giải mã AES không?
+**Question 1.** Must a re-linking key always be an AES decryption key?
 
-**Gợi ý:** Không. Mapping table, bridge, HMAC secret, API capabilities hoặc auxiliary data có thể giúp liên kết.
+**Hint:** No. Mapping tables, bridges, HMAC secrets, API capabilities, or auxiliary datasets all enable linkage.
 
-**Câu 2.** Pseudonymization theo GDPR Điều 4(5) có yêu cầu gì đối với thông tin bổ sung?
+**Question 2.** What does GDPR Article 4(5) require for additional information under pseudonymization?
 
-**Gợi ý:** Giữ riêng và áp biện pháp kỹ thuật/tổ chức bảo đảm không quy trực tiếp dữ liệu về cá nhân nếu không có thông tin đó.
+**Hint:** Keep it separately and apply technical/organizational safeguards preventing direct attribution without that information.
 
-**Câu 3.** Hash(email) không khóa có thể bị tấn công theo cách nào?
+**Question 3.** How can unkeyed `Hash(email)` be attacked?
 
-**Gợi ý:** Candidate matching/dictionary bằng danh sách email khả dĩ.
+**Hint:** Candidate matching / dictionary attacks using likely email lists.
 
-**Câu 4.** Vì sao một HMAC token không thể “decrypt” trực tiếp nhưng vẫn có thể bị liên kết?
+**Question 4.** Why can HMAC tokens still be linked despite lacking direct "decryption"?
 
-**Gợi ý:** Ai có key và tập ứng viên có thể tính và so token.
+**Hint:** Anyone holding the key and candidate lists can compute and compare tokens.
 
-**Câu 5.** Một random token có an toàn ngay khi được dùng làm URL truy cập profile không?
+**Question 5.** Is a random token automatically safe inside profile URLs?
 
-**Gợi ý:** Không. Token identifier không thay auth; URL/caches/logs có thể lộ.
+**Hint:** No. Token identifiers never replace auth; URLs, caches, and logs leak them.
 
-**Câu 6.** Tại sao nên tạo token khác nhau theo purpose/tenant?
+**Question 6.** Why generate distinct tokens per purpose/tenant?
 
-**Gợi ý:** Giảm khả năng join/profiling ngoài mục đích.
+**Hint:** Reduces out-of-purpose joins and profiling.
 
-**Câu 7.** Một mapping vault được mã hóa at rest nhưng mọi analyst có quyền SELECT và decrypt. Bảo vệ tốt chưa?
+**Question 7.** A mapping vault is encrypted at rest yet all analysts hold `SELECT` and decrypt grants. Is protection solid?
 
-**Gợi ý:** Chưa; cần least privilege, broker, key usage controls và SoD.
+**Hint:** No; needs least privilege, brokers, key-usage limits, and SoD.
 
-**Câu 8.** Key rotation của KEK có luôn làm token HMAC thay không?
+**Question 8.** Does KEK rotation always alter HMAC tokens?
 
-**Gợi ý:** Không; phụ thuộc key nào được rotate và cách token được tạo.
+**Hint:** No; depends on which key rotated and how tokens derive.
 
-**Câu 9.** Key HMAC bị lộ nhưng không có mapping table. Có thể không có rủi ro nhận dạng không?
+**Question 9.** An HMAC key leaks without any mapping table. Is identification risk zero?
 
-**Gợi ý:** Vẫn có rủi ro candidate matching nếu input identifiers đoán được và dataset tokens accessible.
+**Hint:** Candidate matching remains risky whenever inputs are guessable and token sets accessible.
 
-**Câu 10.** Xóa key cũ đồng nghĩa xóa tất cả backups chứa key không?
+**Question 10.** Does deleting an old key automatically delete every backup holding it?
 
-**Gợi ý:** Không; cần kiểm tra recovery copies và destruction semantics.
+**Hint:** No; verify recovery copies and destruction semantics.
 
-**Câu 11.** Vì sao không nên đặt bridge v1→v2 ở data warehouse?
+**Question 11.** Why keep `v1→v2` bridges out of data warehouses?
 
-**Gợi ý:** Nó cho analyst liên kết generations, làm yếu unlinkability.
+**Hint:** Lets analysts link generations, weakening unlinkability.
 
-**Câu 12.** Khi cần DSAR, có nên mở vault cho rights analyst tùy ý không?
+**Question 12.** For DSARs, should rights analysts browse the vault freely?
 
-**Gợi ý:** Không; dùng scoped mapping qua broker theo quyền và case.
+**Hint:** No; use scoped broker mappings bound to permissions and cases.
 
-**Câu 13.** Dữ liệu không còn mapping nhưng có điểm số/lớp học cực hiếm. Có chắc anonymous?
+**Question 13.** Data lacks mappings yet holds ultra-rare grades/classes. Is it definitely anonymous?
 
-**Gợi ý:** Không. Quasi-identifier và auxiliary information có thể nhận dạng.
+**Hint:** No. Quasi-identifiers and side info still identify.
 
-**Câu 14.** HSM bảo vệ key có ngăn app log plaintext sau decrypt không?
+**Question 14.** Do HSM-guarded keys stop apps from logging decrypted plaintext?
 
-**Gợi ý:** Không. Output, memory/logs và quyền ứng dụng phải được bảo vệ.
+**Hint:** No. Outputs, memory/logs, and app permissions require separate controls.
 
-**Câu 15.** KMS key admin và data analyst nên có quyền chồng toàn bộ không?
+**Question 15.** Should KMS key admins and data analysts share full overlapping rights?
 
-**Gợi ý:** Tránh khi không cần; tách trách nhiệm và kiểm tra độc lập theo rủi ro.
+**Hint:** Avoid needlessly; enforce separation of duties and independent checks.
 
-**Câu 16.** Batch re-link bất thường nên được theo dõi bằng thông tin gì?
+**Question 16.** What details should anomalous batch re-link alerts capture?
 
-**Gợi ý:** Principal, case, purpose, tenant, counts, status và evidence tối thiểu, không log mọi tên.
+**Hint:** Principal, case, purpose, tenant, counts, status, and minimal evidence—never log names.
 
-**Câu 17.** Nếu một DSAR chưa tìm hết downstream tokens nhưng vault mapping đã xóa, vấn đề là gì?
+**Question 17.** If DSARs have not located all downstream tokens before vault mappings vanish, what breaks?
 
-**Gợi ý:** Mất capability phục vụ nghĩa vụ và đối soát; cần dependency-aware deletion.
+**Hint:** Loses capability to honor obligations and reconcile copies; use dependency-aware deletion.
 
-**Câu 18.** Một vendor nhận token nhưng biết nhiều thông tin thời gian/vị trí. Có thể suy ra người không?
+**Question 18.** A vendor receives tokens yet knows rich timestamps/locations. Can they deduce individuals?
 
-**Gợi ý:** Có thể; phụ thuộc auxiliary data và mức hiếm.
+**Hint:** Possibly; depends on auxiliary data and rarity.
 
-**Câu 19.** Sự khác nhau giữa retired, revoked và destroyed key?
+**Question 19.** What separates retired, revoked, and destroyed keys?
 
-**Gợi ý:** Ngừng dùng thông thường, thu hồi quyền sử dụng, và hủy key material đã được xác minh là các việc khác nhau.
+**Hint:** Normal end of active use, terminated usage rights, and verified destruction of key material are distinct states.
 
-**Câu 20.** Restore vault backup phải kiểm soát gì ngoài checksum?
+**Question 20.** Beyond checksums, what must vault backup restores validate?
 
-**Gợi ý:** Current key grants, revocation, purpose/tenant policies, rights state, audit và khả năng re-link ngoài scope.
+**Hint:** Current key grants, revocations, purpose/tenant policies, rights states, audits, and out-of-scope re-link blocks.
 
-**Câu 21.** Khi nào nên ưu tiên aggregate thay pseudonymized row-level data?
+**Question 21.** When are aggregates preferable to pseudonymized row-level data?
 
-**Gợi ý:** Khi mục đích chỉ cần số liệu tổng và không có nhu cầu liên kết cá nhân.
+**Hint:** When goals need only summary metrics without per-person linkage.
 
-**Câu 22.** Một key nằm ở vùng được duyệt có làm miễn mọi nghĩa vụ chuyển quốc tế đối với dataset không?
+**Question 22.** Does storing keys in an approved region exempt datasets from international transfer duties?
 
-**Gợi ý:** Không. Cần xem bên nhận, cách xử lý, identifiability và luật áp dụng.
+**Hint:** No. Evaluate recipients, processing, identifiability, and applicable law.
 
-**Câu 23.** Vì sao audit không nên chứa full token↔email mapping?
+**Question 23.** Why must audits exclude full `token↔email` mappings?
 
-**Gợi ý:** Audit thành một kho tái liên kết mới, tăng rủi ro và nợ retention.
+**Hint:** Turns audits into a shadow re-linking store, inflating risk and retention debt.
 
-**Câu 24.** Một bộ dữ liệu có k-anonymity cao theo vài cột có chắc không thể suy ra cá nhân?
+**Question 24.** Does high k-anonymity on a few columns prove individuals cannot be inferred?
 
-**Gợi ý:** Không. Cần xem background knowledge, tổ hợp truy vấn và các thuộc tính khác.
+**Hint:** No. Account for background knowledge, query combinations, and remaining attributes.
 
-## 59. Bài tập tổng hợp: thiết kế RelinkGuard cho hệ thống LearnMesh
+## 59. Capstone Exercise: Designing RelinkGuard for LearnMesh
 
-**Bối cảnh giả định:** **LearnMesh** phục vụ nhiều trường, doanh nghiệp và đơn vị đào tạo. Dữ liệu có tài khoản, điểm, tiến độ, bài nộp, ticket support, tài liệu hỗ trợ tiếp cận có thể nhạy cảm, behavior events, AI prompts và phân tích hành vi. Một số trường đóng vai trò controller với một số hoạt động, LearnMesh đóng vai trò processor; các hoạt động khác cần đánh giá riêng.
+**Hypothetical context:** **LearnMesh** serves schools, enterprises, and training providers. Data spans accounts, grades, progress, submissions, support tickets, sensitive accessibility files, behavior events, AI prompts, and analytics. Some schools act as controllers for specific activities while LearnMesh acts as processor; other activities require separate evaluation.
 
-Hệ thống gồm:
+System components:
 
-1. Identity service (email, account ID).
+1. Identity service (emails, account IDs).
 2. Profile relational DB.
-3. Token issuer và mapping vault hiện tại.
+3. Current token issuer and mapping vault.
 4. Analytics warehouse.
-5. BI dashboards và notebook môi trường phân tích.
+5. BI dashboards and analytics notebooks.
 6. Support CRM.
-7. Email provider và subprocessor.
-8. Model API và vector store.
+7. Email provider and subprocessors.
+8. Model API and vector store.
 9. Centralized logs/APM.
-10. KMS/HSM và secret manager.
-11. Backup/PITR và DR.
+10. KMS/HSM and secrets manager.
+11. Backups/PITR and DR.
 12. DSAR/deletion and retention workflows.
-13. Một số SDK web/mobile.
-14. Data export và nghiên cứu đối tác.
-15. CI/CD, IAM và incident response.
+13. Web/mobile SDKs.
+14. Data exports and research partners.
+15. CI/CD, IAM, and incident response.
 
-### Vấn đề hiện tại
+### Current Flaws
 
-- **SHA-256(email)** được dùng làm learner_id ở mọi mục đích.
-- Một analyst có thể tự join warehouse với support CSV.
-- Mapping table được backup vào bucket ở môi trường staging.
-- KMS administrator có quyền xem cả data mart và mapping.
-- Token issuer nhận tenant/purpose từ request body không kiểm.
-- Nhân viên support có quyền detokenize hàng loạt không có case.
-- Logs ghi email cùng token khi API lookup.
-- Vendor AI được gửi global ID và câu chat tự do.
-- Một key HMAC cũ còn ở environment variable của build runner.
-- Old key alias được đổi tên nhưng chưa biết key material đã revoke hay chưa.
-- Policy đội privacy viết có giới hạn purpose, nhưng data mart có bridge v1/v2.
-- DSAR thiếu source-to-token mapping cho vector index.
-- Một backup restore có thể bật lại key grants cũ.
-- Đối tác nghiên cứu nhận dataset có lớp cực nhỏ và timestamps chi tiết.
-- Một controller yêu cầu scope tenant riêng nhưng key toàn cục đang dùng chung.
-- Một người chuẩn bị xóa mapping để “đạt anonymization”.
-- Hệ thống chưa đánh giá quyền của bộ phận incident response khi cần re-link.
+- **`SHA-256(email)`** serves as `learner_id` across every purpose.
+- Analysts freely join warehouse tables with support CSVs.
+- Mapping tables back up into staging buckets.
+- KMS admins read both data marts and mappings.
+- Token issuers accept unverified tenant/purpose fields from request bodies.
+- Support agents bulk-detokenize without cases.
+- Logs record emails alongside tokens during API lookups.
+- AI vendors receive global IDs and raw chat prompts.
+- Legacy HMAC keys linger in build-runner env vars.
+- Old key aliases were renamed without verifying material revocation.
+- Written privacy policies limit purpose, yet data marts hold `v1/v2` bridges.
+- DSARs lack `source-to-token` mappings for vector indexes.
+- Backup restores reactivate legacy key grants.
+- Research partners receive tiny cohorts and granular timestamps.
+- A controller demands tenant isolation while global keys remain shared.
+- Someone plans to delete mappings to "achieve anonymization".
+- Incident response permissions for emergency re-linking remain unassessed.
 
-### Nhiệm vụ thực hành
+### Practical Tasks
 
-1. **Role assessment:** Xác định vai trò controller/processor theo từng purpose; nêu trường hợp cần xác minh.
-2. **Data inventory:** Liệt kê data products và trường có thể nhận dạng/suy ra người.
-3. **Linkability threat model:** Nêu ít nhất mười đường tái liên kết có và không có key.
-4. **Define scope:** Đề xuất purpose/tenant/data-product token namespaces.
-5. **Choose token mechanism:** So random token+vault với keyed HMAC theo nhu cầu; nêu tradeoffs.
-6. **Map additional information:** Bao gồm mapping table, secret, bridge table, support metadata, logs và backups.
-7. **Trust boundaries:** Vẽ identity zone, tokenization zone, pseudonymized zone và broker.
-8. **KMS/HSM policy:** Phân vai key custodian và re-link authorizer, giới hạn operations.
-9. **Vault schema:** Xác định metadata tối thiểu và thông tin tuyệt đối không cần lưu.
-10. **Token API:** Thiết kế schema, trusted context, idempotency, rate và enumeration defenses.
-11. **Re-link broker:** Quyết định approval, case, tenant, purpose, output, JIT và audit.
-12. **SoD/RACI:** Ai yêu cầu, đánh giá, phê duyệt, thực thi, audit, đổi key và xử lý sự cố?
-13. **Cross-purpose control:** Chặn join marketing/support/learning ngoài phạm vi.
-14. **Cross-tenant isolation:** Test cùng local ID ở hai trường.
-15. **Data minimization:** Đưa một analytics event vào chỉ với fields cần thiết.
-16. **Rare attributes:** Phân tích khả năng tái nhận dạng từ lớp nhỏ và timing.
-17. **Encryption design:** Chọn AEAD/envelope/key references và tránh hardcoded secrets.
-18. **Key inventory:** Thiết kế key registry không chứa raw key material.
-19. **Rotation plan:** Migrate từ global pseudonym sang purpose-scoped v2.
-20. **Re-key and rollback:** Xử lý dual-read, legacy tokens và failure giữa chừng.
-21. **Compromise response:** Mô tả khi HMAC key lộ qua CI logs và tokenized data đã chia sẻ.
-22. **Revocation:** Phân biệt key disabled, alias removed và material destruction.
-23. **Backup restore:** Bảo đảm current grants/rights không bị phục hồi sai.
-24. **DSAR:** Tìm dữ liệu pseudonymized của một học viên qua broker scoped.
-25. **Deletion order:** Xử lý descendant copies trước khi dispose mappings trong phạm vi hợp lệ.
-26. **Vendor sharing:** Viết data contract cho research processor không có mapping/key.
-27. **Cross-border assessment:** Phân tích dataset, location của vault, vendor và remote access theo luật.
-28. **PIA/DPIA:** Viết năm hậu quả với người học và phương án giảm.
-29. **Incident drill:** Phản ứng với 60.000 re-link calls bất thường.
-30. **Monitoring:** Chọn tối thiểu mười KPI về grants, purpose violations, linkability và key lifecycle.
-31. **Test plan:** Viết tối thiểu 25 positive/negative/failure/recovery test cases.
-32. **Evidence:** Đề xuất hồ sơ case-bound audit không có raw email/token mapping.
-33. **Go/no-go:** Chỉ ra điều kiện phải dừng rollout hoặc không đưa data mart ra cho analyst.
-34. **Reflection:** Khi nào không cần pseudonymization có khả năng re-link mà nên dùng aggregate hoặc phương pháp khác?
+1. **Role assessment:** Assign controller/processor roles per purpose; flag uncertain cases.
+2. **Data inventory:** List data products and fields capable of identifying/inferring individuals.
+3. **Linkability threat model:** List at least ten key-based and key-less re-linking paths.
+4. **Define scopes:** Propose purpose/tenant/data-product token namespaces.
+5. **Choose token mechanisms:** Compare vault-backed random tokens vs. keyed HMAC per need; state trade-offs.
+6. **Map additional information:** Include mapping tables, secrets, bridge tables, support metadata, logs, and backups.
+7. **Trust boundaries:** Diagram identity zone, tokenization zone, pseudonymized zone, and broker.
+8. **KMS/HSM policy:** Separate key custodians from re-link authorizers; restrict operations.
+9. **Vault schema:** Define minimal metadata and data strictly excluded from storage.
+10. **Token API:** Design schemas, trusted contexts, idempotency, rate limits, and enumeration defenses.
+11. **Re-link broker:** Specify approvals, cases, tenants, purposes, outputs, JIT, and audits.
+12. **SoD/RACI:** Who requests, reviews, approves, executes, audits, rotates keys, and handles incidents?
+13. **Cross-purpose controls:** Block out-of-scope marketing/support/learning joins.
+14. **Cross-tenant isolation:** Test identical local IDs across two schools.
+15. **Data minimization:** Trim analytics events strictly to necessary fields.
+16. **Rare attributes:** Analyze re-identification via small classes and timing.
+17. **Encryption design:** Pick AEAD/envelope/key refs; eliminate hardcoded secrets.
+18. **Key inventory:** Design a registry holding zero raw key material.
+19. **Rotation plan:** Migrate from global pseudonyms to purpose-scoped v2.
+20. **Re-key and rollback:** Handle dual-reads, legacy tokens, and mid-flight failures.
+21. **Compromise response:** Detail actions when HMAC keys leak via CI logs alongside shared tokenized data.
+22. **Revocation:** Distinguish disabled keys, removed aliases, and destroyed material.
+23. **Backup restores:** Prevent restoring revoked grants/rights.
+24. **DSARs:** Locate a learner's pseudonymized records via scoped brokers.
+25. **Deletion ordering:** Clean descendant copies prior to lawful mapping disposal.
+26. **Vendor sharing:** Write a research-processor data contract excluding mappings/keys.
+27. **Cross-border assessment:** Analyze dataset, vault, vendor locations, and remote access under law.
+28. **PIA/DPIA:** Detail five learner harms and mitigations.
+29. **Incident drill:** Respond to 60,000 anomalous re-link calls.
+30. **Monitoring:** Pick at least ten KPIs covering grants, purpose violations, linkability, and key lifecycles.
+31. **Test plan:** Write at least 25 positive/negative/failure/recovery test cases.
+32. **Evidence:** Design case-bound audit records free of raw email/token mappings.
+33. **Go/no-go:** Define conditions halting rollout or keeping data marts from analysts.
+34. **Reflection:** When should re-linkable pseudonymization give way to aggregates or other approaches?
 
-### Sản phẩm bàn giao gợi ý
+### Suggested Deliverables
 
-- **Threat model** cho thông tin bổ sung và linkage attacks.
-- **Sơ đồ trust boundaries** (Mermaid) cho vault, KMS và broker.
-- **Một YAML key/token policy registry** có scope/version/owner.
-- **Một bảng purpose–tenant–token scheme–access–retention**.
-- **Một API contract** cho tokenization và re-link, có kiểm quyền.
-- **Một RACI và approval workflow** cho các mức re-link.
-- **Một kế hoạch rotation/rekey/legacy retirement**.
-- **Một runbook compromise và restore**.
-- **Một test suite** trên synthetic data có negative tests.
-- **Một risk register** theo hậu quả với học viên.
-- **Một evidence report** có scope và giới hạn kiểm chứng.
-- **Một kết luận Go/No-go** có điều kiện, owner và phương án giảm rủi ro.
+- **Threat model** covering additional info and linkage attacks.
+- **Trust boundaries diagram** (Mermaid) for vault, KMS, and broker.
+- **YAML key/token policy registry** with scopes/versions/owners.
+- **Purpose–tenant–token scheme–access–retention table**.
+- **API contract** for permissioned tokenization and re-linking.
+- **RACI and approval workflow** across re-link tiers.
+- **Rotation/rekey/legacy retirement plan**.
+- **Compromise and restore runbooks**.
+- **Synthetic test suite** including negative tests.
+- **Risk register** framed around learner harms.
+- **Evidence report** stating scope and verification limits.
+- **Go/No-go decision** with conditions, owners, and mitigations.
 
-### Tiêu chí đạt
+### Passing Criteria
 
-Bài làm phải giải thích **ai có thể nối pseudonym với danh tính bằng thông tin nào, bằng quyền nào, cho mục đích/tenant nào, trong thời gian nào, và đường nối đó được giới hạn/audit ra sao**. Không được gọi một tập dữ liệu **anonymous** chỉ vì đã hash hoặc xóa mapping; không cho phép dùng một global key ngoài purpose, không mở mapping cho analyst, không bỏ qua dữ liệu bổ trợ, không xóa key trái nghĩa vụ và không restore revoked grants. Một thiết kế tốt chứng minh **giảm dữ liệu và linkability tại nguồn, separation of duties, scoped re-link broker, key lifecycle, rights/retention coordination, monitoring và independent verification**.
+Solutions must explain **who can link pseudonyms to identities using what info, under what permissions, for which purpose/tenant, for how long, and how those paths are bounded/audited**. Never call datasets **anonymous** merely from hashing or deleting mappings; prohibit out-of-purpose global keys, analyst vault reads, ignored side info, unlawful key deletions, and restoring revoked grants. Strong designs prove **source data/linkability minimization, separation of duties, scoped re-link brokers, key lifecycles, rights/retention coordination, monitoring, and independent verification**.
 
-## 60. Ghi nhớ
+## 60. Key Takeaways
 
-**Kiểm soát khóa tái liên kết** là trọng tâm biến pseudonymization từ thao tác thay ID thành **biện pháp quản trị quyền riêng tư có thể kiểm chứng**. Khóa không chỉ là một chuỗi bí mật: **mapping table, token vault, HMAC key, bridge dataset, API credential, key recovery copy, logs và dữ liệu bổ trợ** đều có thể mở đường nối bút danh với con người.
+**Controlling re-linking keys** turns pseudonymization from simple ID swapping into a **verifiable privacy governance control**. Keys extend beyond secret strings: **mapping tables, token vaults, HMAC keys, bridge datasets, API credentials, recovery copies, logs, and auxiliary data** all reconnect pseudonyms to people.
 
-Hãy bảo vệ **thông tin bổ sung ở ranh giới riêng**, áp dụng **tenant/purpose-scoped tokenization, least privilege, KMS/HSM theo chức năng, JIT/SoD, re-link broker có approval, output tối thiểu và audit không chứa raw mapping**. Quản lý toàn vòng đời **phát hành, versioning, rotation, migration, revocation, incident, backup/restore, retention, DSAR và disposal**, đồng thời kiểm tra những đường suy luận không cần khóa như quasi-identifiers và cross-dataset correlation.
+Protect **additional information behind isolated boundaries**, apply **tenant/purpose-scoped tokenization, least privilege, function-specific KMS/HSM, JIT/SoD, approval-gated re-link brokers, minimal outputs, and mapping-free audits**. Govern full lifecycles—**issuance, versioning, rotation, migration, revocation, incidents, backups/restores, retention, DSARs, and disposal**—while testing key-less inference paths like quasi-identifiers and cross-dataset correlation.
 
-**Pseudonymization không phải anonymization.** Một khóa được cất tốt không loại bỏ mọi khả năng nhận dạng; key destruction hoặc crypto-erasure không tự thay đánh giá khả năng tái nhận dạng và các nghĩa vụ theo luật. Mục tiêu cuối cùng là **chỉ những hoạt động thực sự có thẩm quyền và nhu cầu mới có thể tái liên kết đúng dữ liệu, đúng người, đúng mục đích, đúng thời hạn — với tác động và bằng chứng được kiểm soát ở mọi hệ thống và bên nhận**.
-
-
-
+**Pseudonymization is not anonymization.** Well-guarded keys never eliminate all identifiability; key destruction or crypto-erasure never substitutes for assessing re-identification risks and statutory duties. The ultimate goal is ensuring **strictly authorized, necessary operations can re-link exact records to exact individuals, for exact purposes and timeframes—with controlled impact and evidence across every system and recipient**.

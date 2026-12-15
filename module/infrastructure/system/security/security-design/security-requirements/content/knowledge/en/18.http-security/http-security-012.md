@@ -1,165 +1,165 @@
-# HTTP method policy
+# HTTP Method Policy
 
-## 1. Chính sách method phải gắn với tài nguyên và hành động
+## 1. Method policies must tie to resources and actions
 
-HTTP method thể hiện loại hành động mà client yêu cầu đối với một tài nguyên. Một hệ thống không nên chấp nhận mọi method chỉ vì request đã có token hợp lệ, cũng không nên cấm một method trên toàn nền tảng mà chưa xét chức năng thực sự cần nó.
+An HTTP method expresses the type of action a client requests against a resource. A system should neither accept every method simply because a request carries a valid token, nor ban a method platform-wide without examining features that genuinely need it.
 
-**HTTP method policy** là chính sách xác định những method nào được hỗ trợ cho từng tài nguyên hoặc thao tác, ai được sử dụng và điều kiện nghiệp vụ nào phải thỏa. Chính sách còn cần kiểm soát cách method được hiểu qua proxy, filter và router để tránh hai tầng áp dụng hai quyết định khác nhau.
+**HTTP method policy** is the policy defining which methods are supported for each resource or operation, who is permitted to use them, and which business conditions must hold. The policy also needs to control how methods are interpreted across proxies, filters, and routers so two layers do not apply conflicting decisions.
 
-Yêu cầu chưa đủ rõ:
+Insufficiently clear requirement:
 
-> Chỉ cho phép GET và POST để API an toàn.
+> Allow only GET and POST so the API is safe.
 
-Câu này không chứng minh GET không làm thay đổi dữ liệu, POST đã kiểm tra quyền hoặc một API hợp lệ dùng PATCH đã được hỗ trợ. Một cách diễn đạt cụ thể hơn:
+This sentence does not prove GET does not modify data, POST checks permissions, or a valid API using PATCH is supported. A more concrete phrasing:
 
-> Mỗi route của API báo cáo phải có tập method được phê duyệt. Request chỉ được gọi handler khi method có hiệu lực khớp route và chủ thể có quyền thực hiện hành động tương ứng. Các method ngoài hợp đồng không được chuyển thành thao tác khác hoặc tạo tác dụng phụ nghiệp vụ.
+> Every route of the reporting API must have an approved set of methods. Requests may invoke handlers only when the effective method matches the route and the principal has permission for the corresponding action. Out-of-contract methods must not be converted into other operations or create business side effects.
 
-Chính sách allowlist và kiểm tra quyền theo method, tài nguyên, hành động được thảo luận trong [OWASP REST Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/REST_Security_Cheat_Sheet.html#restrict-http-methods). Trong thiết kế yêu cầu bảo mật, cần chuyển nguyên tắc đó thành một ma trận có thể triển khai và nghiệm thu.
+Allowlist policies and permission checks by method, resource, and action are discussed in the [OWASP REST Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/REST_Security_Cheat_Sheet.html#restrict-http-methods). In security requirements design, that principle must be turned into an implementable and verifiable matrix.
 
-## 2. Phân biệt ba câu hỏi thường bị gộp làm một
+## 2. Distinguishing three questions often merged into one
 
-Một request cần đi qua những quyết định khác nhau:
+A request must pass through distinct decisions:
 
-| Câu hỏi | Ví dụ | Kết quả cần thiết |
+| Question | Example | Required outcome |
 | --- | --- | --- |
-| Server có nhận diện và triển khai method này không? | Một token method không được hỗ trợ | Xử lý theo khả năng giao thức, không rơi vào handler mặc định |
-| Tài nguyên này có hỗ trợ method đó không? | PUT tới tài nguyên chỉ có GET và PATCH | Từ chối theo hợp đồng method của tài nguyên |
-| Người gọi có quyền thực hiện hành động không? | Viewer gửi PATCH tới route có hỗ trợ PATCH | Từ chối theo chính sách phân quyền |
+| Does the server recognize and implement this method? | An unsupported method token | Handle per protocol capabilities, never fall into a default handler |
+| Does this resource support that method? | PUT to a resource with only GET and PATCH | Reject per the resource's method contract |
+| Does the caller have permission to perform the action? | Viewer sends PATCH to a PATCH-supporting route | Reject per authorization policy |
 
-Một method được hỗ trợ không đồng nghĩa mọi người đều có quyền dùng. Ngược lại, việc một người có quyền sửa dữ liệu không làm PUT trở thành method được hỗ trợ nếu API chỉ công bố PATCH cho thao tác đó.
+A supported method does not mean everyone has permission to use it. Conversely, a person having permission to edit data does not make PUT a supported method if the API publishes only PATCH for that operation.
 
-Ví dụ, route `/v1/reports/{reportId}` có thể hỗ trợ GET, HEAD, PATCH và DELETE. Một viewer chỉ có quyền đọc; một editor có thể sửa báo cáo nháp trong dự án được phân công; quyền xóa có thể thuộc nhóm khác. Tập method của tài nguyên và tập hành động của chủ thể là hai dữ liệu khác nhau.
+For example, route `/v1/reports/{reportId}` may support GET, HEAD, PATCH, and DELETE. A viewer only has read permission; an editor can edit draft reports in assigned projects; delete permission may belong to another group. A resource's method set and a principal's action set are two separate pieces of data.
 
-Phân biệt này giúp thiết kế mã lỗi, audit và kiểm thử đúng nguyên nhân. Không dùng `405 Method Not Allowed` làm mã chung cho mọi trường hợp người dùng không có quyền.
+This distinction helps design accurate error codes, audits, and tests for root causes. Never use `405 Method Not Allowed` as a catch-all code whenever users lack permission.
 
-## 3. Safe và idempotent không đồng nghĩa “không cần bảo vệ”
+## 3. Safe and idempotent do not mean "needs no protection"
 
-### 3.1. Hai thuộc tính có ý nghĩa khác nhau
+### 3.1. Two properties with distinct meanings
 
-**Safe** mô tả semantics cơ bản chỉ đọc: client không yêu cầu một thay đổi trạng thái nghiệp vụ. **Idempotent** mô tả hiệu ứng mong muốn của nhiều request giống nhau tương đương một request.
+**Safe** describes basic read-only semantics: the client requests no business state change. **Idempotent** describes the intended effect of multiple identical requests equaling one request.
 
-| Method thường gặp | Safe theo semantics đăng ký | Idempotent theo semantics đăng ký |
+| Common method | Safe per registered semantics | Idempotent per registered semantics |
 | --- | --- | --- |
-| GET | Có | Có |
-| HEAD | Có | Có |
-| OPTIONS | Có | Có |
-| POST | Không | Không |
-| PUT | Không | Có |
-| DELETE | Không | Có |
-| PATCH | Không | Không |
-| TRACE | Có | Có |
-| CONNECT | Không | Không |
+| GET | Yes | Yes |
+| HEAD | Yes | Yes |
+| OPTIONS | Yes | Yes |
+| POST | No | No |
+| PUT | No | Yes |
+| DELETE | No | Yes |
+| PATCH | No | No |
+| TRACE | Yes | Yes |
+| CONNECT | No | No |
 
-Các thuộc tính đăng ký có thể tra cứu tại [IANA HTTP Method Registry](https://www.iana.org/assignments/http-methods). “Safe” không có nghĩa không có rủi ro: một GET vẫn có thể làm lộ dữ liệu hoặc tiêu thụ nhiều tài nguyên. TRACE có semantics safe cũng không có nghĩa ứng dụng cần mở nó.
+Registered properties can be looked up in the [IANA HTTP Method Registry](https://www.iana.org/assignments/http-methods). "Safe" does not mean risk-free: a GET can still expose data or consume heavy resources. TRACE having safe semantics also does not mean the application needs to expose it.
 
-Các tác dụng phụ vận hành như ghi access log không tự biến GET thành một hành động cập nhật nghiệp vụ. Điều cần ngăn là dùng một method chỉ đọc để thực hiện việc người dùng đang yêu cầu thay đổi trạng thái, chẳng hạn phê duyệt, xóa hoặc chuyển tiền.
+Operational side effects like writing access logs do not turn GET into a business update action. What must be prevented is using a read-only method to perform something where the user is requesting a state change, such as approving, deleting, or transferring funds.
 
-### 3.2. Không giấu thao tác ghi trong GET
+### 3.2. Do not hide write operations inside GET
 
-Thiết kế cần tránh:
+Designs to avoid:
 
 ```http
 GET /v1/reports/report-A?action=approve
 GET /v1/reports/report-A/delete
 ```
 
-Một crawler, công cụ preview hoặc cơ chế prefetch có thể truy cập liên kết. Nếu GET làm thay đổi trạng thái, hệ thống đã đặt hành động nguy hiểm vào một đường vốn có thể được tự động đọc.
+A crawler, preview tool, or prefetch mechanism can access links. If GET modifies state, the system has placed dangerous actions on a path intended for automatic reading.
 
-Yêu cầu nên nói:
+Requirements should state:
 
-> GET và HEAD không được yêu cầu hoặc thực hiện chuyển trạng thái nghiệp vụ của báo cáo. Tham số query hoặc tên route không được biến chúng thành đường phê duyệt hoặc xóa.
+> GET and HEAD must not request or execute business state transitions of reports. Query parameters or route names must not turn them into approval or deletion paths.
 
-Đây là một bất biến phải kiểm tra tại nghiệp vụ, không chỉ bằng tên annotation. Một hàm được gắn `@GetMapping` vẫn có thể chứa logic cập nhật sai.
+This is an invariant that must be checked in business logic, not just by annotation names. A method annotated `@GetMapping` can still contain improper update logic.
 
-### 3.3. Idempotent không yêu cầu response giống nhau hoàn toàn
+### 3.3. Idempotent does not require identical responses
 
-DELETE lần đầu có thể xóa một tài nguyên; lần tiếp theo có thể trả kết quả cho biết tài nguyên không còn. Điều quan trọng là hiệu ứng mong muốn của việc lặp lại không tiếp tục xóa thêm các đối tượng khác. Không bắt mọi lần phải có cùng status, body hoặc timestamp để chứng minh idempotency.
+The first DELETE may delete a resource; subsequent calls may return a result indicating the resource is gone. What matters is that the intended effect of repetition does not continue deleting additional objects. Do not force identical status codes, bodies, or timestamps across every call to prove idempotency.
 
-Ngược lại, không suy rằng một implementation bất kỳ đã đáp ứng semantics chỉ vì method có tên DELETE hoặc PUT. Nếu DELETE lặp lại tạo thêm một khoản phí ngoài hợp đồng, cần xem lại nghiệp vụ và cơ chế chống hiệu ứng trùng.
+Conversely, do not assume any implementation satisfies semantics just because the method is named DELETE or PUT. If repeated DELETE creates an extra out-of-contract charge, business logic and duplicate-effect prevention must be reviewed.
 
-Một thao tác POST có thể được thiết kế chống trùng bằng khóa idempotency. Đó là hợp đồng ứng dụng cần đặc tả về phạm vi khóa, nội dung, thời hạn và cạnh tranh; không phải bảo đảm tự có của POST.
+A POST operation can be designed for deduplication via an idempotency key. That is an application contract needing specification on key scope, contents, duration, and concurrency; it is not an inherent guarantee of POST.
 
-## 4. Lập ma trận method theo nghiệp vụ
+## 4. Building a method matrix by business logic
 
-### 4.1. Tình huống minh họa
+### 4.1. Illustrative scenario
 
-Giả sử nền tảng có báo cáo theo tenant và dự án. Người dùng có quyền đọc, tạo, sửa nháp, xóa nháp hoặc phê duyệt theo phạm vi được cấp. Ma trận sau là lựa chọn thiết kế của ví dụ, không phải chuẩn bắt buộc cho mọi API.
+Suppose the platform has reports per tenant and project. Users have read, create, edit-draft, delete-draft, or approve permissions within granted scopes. The following matrix is the example's design choice, not a mandatory standard for every API.
 
-| Route | Method hỗ trợ | Hành động | Điều kiện nghiệp vụ chính |
+| Route | Supported methods | Action | Key business conditions |
 | --- | --- | --- | --- |
-| `/v1/reports` | GET, HEAD | Đọc danh sách và metadata phù hợp | Chỉ dữ liệu trong phạm vi tenant/dự án được phép |
-| `/v1/reports` | POST | Tạo báo cáo nháp | Có quyền tạo; tenant và owner được server xác lập |
-| `/v1/reports/{reportId}` | GET, HEAD | Đọc báo cáo hoặc metadata | Có quyền đọc đúng đối tượng |
-| `/v1/reports/{reportId}` | PATCH | Sửa tập trường cho phép | Có quyền sửa; báo cáo còn nháp |
-| `/v1/reports/{reportId}` | DELETE | Xóa báo cáo nháp | Có quyền xóa; đúng tenant và trạng thái |
-| `/v1/reports/{reportId}/approvals` | POST | Gửi quyết định phê duyệt | Có quyền approver; không tự duyệt nếu nghiệp vụ cấm |
-| Các route cần preflight | OPTIONS theo profile CORS | Mô tả khả năng giao tiếp | Không thực hiện nghiệp vụ hoặc cấp quyền đối tượng |
+| `/v1/reports` | GET, HEAD | Read permitted list and metadata | Only data within allowed tenant/project scope |
+| `/v1/reports` | POST | Create draft report | Has create permission; tenant and owner set by server |
+| `/v1/reports/{reportId}` | GET, HEAD | Read report or metadata | Has read permission on exact object |
+| `/v1/reports/{reportId}` | PATCH | Edit permitted fields | Has edit permission; report still draft |
+| `/v1/reports/{reportId}` | DELETE | Delete draft report | Has delete permission; matching tenant and state |
+| `/v1/reports/{reportId}/approvals` | POST | Submit approval decision | Has approver permission; no self-approval if business forbids |
+| Routes needing preflight | OPTIONS per CORS profile | Describe communication policy | Performs no business logic or object authorization |
 
-PUT không có trong ma trận vì chức năng ví dụ không hỗ trợ thay thế toàn bộ biểu diễn báo cáo. Không cần mở PUT chỉ vì framework nhận diện nó. Nếu sau này có yêu cầu hợp lệ, việc thêm PUT phải cập nhật contract, quyền, validation và các ca nghiệm thu.
+PUT is absent from the matrix because the example feature does not support replacing the full report representation. There is no need to expose PUT merely because the framework recognizes it. If a valid requirement emerges later, adding PUT must update contracts, permissions, validation, and acceptance cases.
 
-Các path có `{reportId}` không làm quyền tự phát sinh. Định danh khó đoán cũng không thay kiểm tra tenant và quan hệ dự án. Method policy chỉ xác định một phần của quyết định cho phép.
+Paths with `{reportId}` do not generate permissions automatically. Unpredictable identifiers also do not replace tenant and project relationship checks. Method policy determines only one part of the authorization decision.
 
-### 4.2. Tách hành động nhạy cảm khỏi cập nhật trường thông thường
+### 4.2. Separate sensitive actions from normal field updates
 
-Nếu PATCH cho sửa `title` và `description`, không để client gửi thêm:
+If PATCH allows editing `title` and `description`, do not let clients also send:
 
 ```json
 {
-  "title": "Báo cáo đã sửa",
+  "title": "Edited report",
   "approvalStatus": "APPROVED"
 }
 ```
 
-rồi cập nhật trạng thái mà không đi qua chính sách phê duyệt. Tên method không chặn mass assignment hoặc vượt quy trình nghiệp vụ.
+and update status without passing through approval policy. Method names do not block mass assignment or workflow bypasses.
 
-Yêu cầu cần liên kết method với tập trường và chuyển trạng thái được phép. Trong ví dụ, PATCH chỉ sửa phần nháp; POST tới `/approvals` mới đi qua quyền và điều kiện phê duyệt. Server vẫn phải thực thi chính sách tương ứng tại lớp nghiệp vụ.
+Requirements must link methods to permitted field sets and state transitions. In the example, PATCH edits only draft fields; POST to `/approvals` goes through approver permissions and approval conditions. The server must still enforce corresponding policies at the business layer.
 
-### 4.3. Không dùng một allowlist toàn cục thay ma trận route
+### 4.3. Do not use a global allowlist instead of a route matrix
 
-Gateway có thể cho phép một tập method cần thiết cho toàn dịch vụ, nhưng backend còn phải giới hạn theo từng tài nguyên. Việc gateway cho phép DELETE để phục vụ một route không có nghĩa DELETE được chấp nhận tại mọi URL.
+A gateway may allow a set of methods needed service-wide, yet the backend must still restrict per resource. The gateway allowing DELETE to serve one route does not mean DELETE is accepted at every URL.
 
-Tương tự, chặn toàn bộ DELETE ở biên có thể làm hỏng một tính năng đã được phê duyệt mà không tăng bảo mật nếu còn một POST xóa tương đương chưa được kiểm soát. Cần đánh giá hành động thực tế, không chỉ số lượng method được mở.
+Similarly, blocking all DELETE at the edge can break an approved feature without improving security if an equivalent uncontrolled POST delete remains. Actual actions must be evaluated, not merely counts of opened methods.
 
-## 5. Chuyển ma trận thành các yêu cầu cụ thể
+## 5. Translating the matrix into concrete requirements
 
-| Mã | Yêu cầu minh họa | Bằng chứng nghiệm thu dự kiến |
+| ID | Illustrative requirement | Expected acceptance evidence |
 | --- | --- | --- |
-| METHOD-01 | Mỗi route phải có tập method được phê duyệt và owner | Đối chiếu contract, mapping và inventory |
-| METHOD-02 | Request ngoài tập method không được gọi handler nghiệp vụ tương ứng | Gửi method khác và kiểm tra trạng thái, job, thông báo |
-| METHOD-03 | GET/HEAD không thực hiện chuyển trạng thái nghiệp vụ | Ca đọc, preview, query chọn hành động và đối chiếu dữ liệu |
-| METHOD-04 | Quyền được kiểm tra theo method có hiệu lực và hành động thực tế | Viewer gọi method ghi; thử khác biệt giữa các tầng |
-| METHOD-05 | HEAD phải bảo vệ metadata theo quyền đọc của tài nguyên | Chủ thể không có quyền không suy ra metadata nhạy cảm |
-| METHOD-06 | OPTIONS/CORS không mở quyền cho request nghiệp vụ tiếp theo | Preflight hợp lệ rồi request thực tế thiếu quyền |
-| METHOD-07 | Method override chỉ được xử lý theo chính sách đã công bố | Header, form field và thứ tự filter |
-| METHOD-08 | Gateway, server và router không diễn giải method thành các hành động không nhất quán | Kiểm tra qua đường public và đường nội bộ được phép |
-| METHOD-09 | Từ chối phải dùng phản hồi, metadata và audit phù hợp nguyên nhân | Kiểm tra 405, Allow, lỗi quyền và telemetry |
-| METHOD-10 | Thay đổi method hỗ trợ phải qua đánh giá yêu cầu và cập nhật kiểm chứng | Thêm một thao tác trong môi trường kiểm thử có kiểm soát |
+| METHOD-01 | Every route has an approved method set and owner | Reconcile contracts, mappings, and inventory |
+| METHOD-02 | Out-of-set methods do not invoke corresponding business handlers | Send other methods and verify states, jobs, notifications |
+| METHOD-03 | GET/HEAD perform no business state transitions | Read, preview, action-selecting query, and data comparison cases |
+| METHOD-04 | Permissions are checked against effective method and actual action | Viewer calls write method; test differences across layers |
+| METHOD-05 | HEAD protects metadata per resource read permissions | Unauthorized principal cannot infer sensitive metadata |
+| METHOD-06 | OPTIONS/CORS opens no permissions for subsequent business requests | Valid preflight followed by actual unauthorized request |
+| METHOD-07 | Method override is handled solely per published policy | Headers, form fields, and filter ordering |
+| METHOD-08 | Gateway, server, and router do not interpret methods into inconsistent actions | Test via public and permitted internal paths |
+| METHOD-09 | Rejections use responses, metadata, and audits matching root cause | Check 405, Allow, permission errors, and telemetry |
+| METHOD-10 | Changes to supported methods require requirement review and updated verification | Adding an operation in a controlled test environment |
 
-Một yêu cầu có thể được ghi gọn:
+A requirement can be written concisely:
 
-> Với `/v1/reports/{reportId}`, chỉ GET, HEAD, PATCH, DELETE và OPTIONS theo profile đã phê duyệt được hỗ trợ. Method còn lại không được chuyển tới handler đọc hoặc ghi như một fallback. Việc cho phép một method không thay thế xác thực, quyền đối tượng, quyền trường dữ liệu và kiểm tra trạng thái nghiệp vụ.
+> For `/v1/reports/{reportId}`, only GET, HEAD, PATCH, DELETE, and OPTIONS per the approved profile are supported. Remaining methods must not route to read or write handlers as a fallback. Permitting a method does not replace authentication, object permissions, field permissions, and business state checks.
 
-Phần OPTIONS cần tham chiếu chính sách CORS và discovery cụ thể. Không biến một ghi chú “cho phép OPTIONS” thành việc mọi request OPTIONS được quyền gọi handler nghiệp vụ.
+The OPTIONS portion must reference specific CORS and discovery policies. Do not turn a note saying "allow OPTIONS" into all OPTIONS requests having permission to call business handlers.
 
-## 6. `HEAD` phải giữ kiểm soát của đường đọc
+## 6. `HEAD` must preserve read-path controls
 
-HEAD yêu cầu metadata tương ứng với GET nhưng không truyền response content. Một framework có thể hỗ trợ HEAD thông qua mapping GET; nhóm thiết kế cần biết hành vi đó khi lập ma trận và kiểm thử.
+HEAD requests metadata corresponding to GET without transmitting response content. A framework may support HEAD via GET mappings; the design team needs to account for that behavior when building matrices and tests.
 
-Nếu security rule chỉ khớp GET, còn HEAD rơi vào một nhánh dễ dãi hơn, metadata có thể bị lộ. Header có thể chứa kích thước, ETag, thời điểm sửa hoặc thông tin khác cho phép suy ra sự tồn tại và trạng thái tài nguyên.
+If security rules match only GET while HEAD falls into a more permissive branch, metadata can leak. Headers can contain sizes, ETags, modification times, or other info allowing inference of resource existence and state.
 
-Yêu cầu minh họa:
+Illustrative requirement:
 
-> HEAD trên báo cáo phải áp dụng điều kiện danh tính và quyền đọc đối tượng phù hợp với GET. Response không được có body; metadata trả cho chủ thể không có quyền không được tiết lộ thông tin ngoài chính sách công bố tồn tại.
+> HEAD on reports must apply identity conditions and object read permissions matching GET. Responses must have no body; metadata returned to unauthorized principals must not disclose info beyond existence-disclosure policy.
 
-Không cần bắt mọi header phải giống GET từng byte trong mọi tình huống, vì việc tạo metadata có thể có chi phí và semantics cho phép khác biệt nhất định. Điều cần kiểm chứng là hợp đồng của sản phẩm và quyền dữ liệu, không phải so sánh chuỗi phản hồi một cách máy móc.
+Every header does not need to match GET byte-for-byte in every scenario, as generating metadata may carry costs and semantics permit certain differences. What needs verification is the product's contract and data permissions, not mechanical string comparisons of responses.
 
-Một điểm khác là hiệu quả tài nguyên. Nếu HEAD vẫn làm toàn bộ truy vấn nặng hoặc dựng một báo cáo lớn rồi chỉ bỏ body, nó có thể đúng về nội dung phản hồi nhưng vẫn không đáp ứng ngân sách vận hành. Cần liên kết với giới hạn truy vấn và tài nguyên nếu đây là rủi ro đáng kể.
+Another consideration is resource efficiency. If HEAD still executes all heavy queries or builds a huge report only to discard the body, it may pass response-content checks yet violate operational budgets. Link to query and resource limits if this poses significant risk.
 
-## 7. `OPTIONS`, `Allow` và CORS là ba việc liên quan nhưng khác nhau
+## 7. `OPTIONS`, `Allow`, and CORS are three related but distinct matters
 
-### 7.1. `Allow` không cấp quyền nghiệp vụ
+### 7.1. `Allow` does not grant business permissions
 
-Ví dụ phản hồi cho PUT trên một tài nguyên đã biết nhưng không hỗ trợ PUT:
+Example response for PUT on a known resource that does not support PUT:
 
 ```http
 HTTP/1.1 405 Method Not Allowed
@@ -169,15 +169,15 @@ Content-Type: application/json
 {"code":"METHOD_NOT_ALLOWED"}
 ```
 
-Tập `Allow` minh họa khả năng của tài nguyên theo trạng thái và hợp đồng đang áp dụng; nó không nói người gọi hiện tại có quyền xóa. Không lấy header này làm danh sách quyền để client tự thực thi thay server.
+The `Allow` set illustrates resource capabilities under active state and contract; it does not say the current caller has permission to delete. Do not treat this header as a permission list for clients to self-enforce instead of the server.
 
-Việc dùng 405 khi method được nhận diện nhưng không được phép cho tài nguyên, cùng yêu cầu phát `Allow` trong response 405 của origin, được quy định trong [RFC 9110, mục 15.5.6](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.5.6).
+Using 405 when a method is recognized yet disallowed for the resource, alongside emitting `Allow` in origin 405 responses, is defined in [RFC 9110, section 15.5.6](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.5.6).
 
-Nếu đường dẫn không được nhận diện hoặc hệ thống có chính sách không công bố sự tồn tại, cần xác định thứ tự xử lý và phản hồi phù hợp. Không ép mọi request sai method đều trả cùng một mã mà bỏ qua semantics, quyền và chính sách công bố.
+If a path is unrecognized or the system has a non-disclosure policy for existence, define processing order and suitable responses. Do not force every invalid-method request to return the same code while ignoring semantics, permissions, and disclosure policies.
 
-### 7.2. Preflight không phải request thực hiện hành động
+### 7.2. Preflight is not an action-executing request
 
-Trình duyệt có thể gửi:
+Browsers may send:
 
 ```http
 OPTIONS /v1/reports/report-A
@@ -186,95 +186,95 @@ Access-Control-Request-Method: PATCH
 Access-Control-Request-Headers: authorization, content-type
 ```
 
-Đây là hỏi chính sách CORS cho request dự kiến. Nó không được sửa báo cáo hoặc trở thành bằng chứng rằng chủ thể được phép PATCH report-A.
+This queries CORS policy for an intended request. It must not modify reports or become evidence that the principal is authorized to PATCH `report-A`.
 
-Preflight không mang credential người dùng theo cách một request nghiệp vụ có credential được thực hiện; thiết kế không nên bắt preflight chứng minh quyền đối tượng bằng token mà trình duyệt chưa gửi ở bước đó. Request thực tế vẫn phải được xác thực và phân quyền. Cơ chế liên quan được mô tả trong [WHATWG Fetch, CORS protocol and credentials](https://fetch.spec.whatwg.org/#cors-protocol-and-credentials).
+Preflights do not carry user credentials the way credentialed business requests do; design should not force preflights to prove object permissions with tokens browsers have not sent at that step. Actual requests must still be authenticated and authorized. Related mechanics are described in [WHATWG Fetch, CORS protocol and credentials](https://fetch.spec.whatwg.org/#cors-protocol-and-credentials).
 
-Một profile có thể cho preflight đúng origin, method và header đi qua lớp xử lý CORS trước yêu cầu xác thực ứng dụng. Điều này không đồng nghĩa mở anonymous cho mọi hành động trên route.
+A profile may let preflights with matching origin, method, and headers pass through the CORS handling layer prior to application authentication checks. This does not mean opening anonymous access for all actions on the route.
 
-### 7.3. `Access-Control-Allow-Methods` không thay method policy server
+### 7.3. `Access-Control-Allow-Methods` does not replace server method policy
 
-Response preflight có thể khai báo:
+Preflight responses may declare:
 
 ```http
 Access-Control-Allow-Origin: https://portal.example.test
 Access-Control-Allow-Methods: GET, HEAD, PATCH, DELETE
 ```
 
-Các giá trị này tham gia quyết định của trình duyệt. Một client ngoài trình duyệt vẫn có thể gửi method bất kỳ; backend phải từ chối theo ma trận và quyền hiện tại.
+These values participate in browser decisions. A non-browser client can still send any method; the backend must reject per the matrix and current permissions.
 
-CORS còn có cửa sổ cache preflight. Vì vậy, thay đổi quyền hoặc method không được chỉ dựa vào việc browser sẽ hỏi lại ngay. Request nghiệp vụ luôn phải gặp chính sách có hiệu lực ở server, kể cả khi bước preflight đã được cache.
+CORS also has a preflight cache window. Therefore, permission or method changes must not rely solely on browsers re-querying immediately. Business requests must always encounter active server policy, even when preflight was cached.
 
-## 8. Method override phải có chính sách rõ ràng
+## 8. Method override must have an explicit policy
 
-### 8.1. Method trên đường truyền và method có hiệu lực có thể khác
+### 8.1. Wire method and effective method can differ
 
-Một số ứng dụng hỗ trợ mô phỏng method cho HTML form hoặc client cũ:
+Some applications support simulating methods for HTML forms or legacy clients:
 
 ```http
 POST /v1/reports/report-A
 X-HTTP-Method-Override: DELETE
 ```
 
-hoặc form có trường `_method=DELETE`. Nếu gateway kiểm tra POST nhưng một filter phía sau chuyển thành DELETE, quyết định bảo mật có thể không còn khớp hành động được thực hiện.
+or a form with field `_method=DELETE`. If a gateway inspects POST while a downstream filter converts it to DELETE, security decisions may no longer match the executed action.
 
-Khả năng thử method override được nêu trong [OWASP Web Security Testing Guide: Test HTTP Methods](https://wstg.owasp.org/v4.2/4-Web_Application_Security_Testing/02-Configuration_and_Deployment_Management_Testing/06-Test_HTTP_Methods/). Không phải mọi framework tự hỗ trợ mọi tên header; cần kiểm kê cơ chế thực sự được bật.
+Testing method override possibilities is noted in [OWASP Web Security Testing Guide: Test HTTP Methods](https://wstg.owasp.org/v4.2/4-Web_Application_Security_Testing/02-Configuration_and_Deployment_Management_Testing/06-Test_HTTP_Methods/). Not every framework natively supports every header name; mechanisms actually enabled must be inventoried.
 
-### 8.2. Hai lựa chọn thiết kế hợp lệ
+### 8.2. Two valid design choices
 
-**Không hỗ trợ override:** profile API có thể yêu cầu client gửi method thực, đồng thời tắt các cơ chế override không cần thiết. Có thể từ chối đầu vào override hoặc bỏ qua nó theo hợp đồng, nhưng phải chứng minh nó không làm đổi hành động ở một tầng khác.
+**Do not support override:** API profiles can require clients to send real methods while disabling unnecessary override mechanisms. Override inputs can be rejected or ignored per contract, yet it must be proven they do not alter actions in another layer.
 
-**Hỗ trợ override có giới hạn:** cần nêu nguồn override được chấp nhận, method gốc nào được phép dùng, tập method đích, route áp dụng và thứ tự xử lý. Danh tính, CSRF, quyền, hạn mức và audit phải dựa trên một cách hiểu thống nhất về hành động có hiệu lực.
+**Support bounded override:** accepted override sources, permitted original methods, target method set, applicable routes, and processing order must be stated. Identity, CSRF, permissions, rate limits, and audits must rely on one unified understanding of the effective action.
 
-Không để hai header override mâu thuẫn được các tầng chọn khác nhau. Cũng không để header nói DELETE nhưng form parameter nói PATCH mà mỗi thành phần tự lấy một giá trị thuận tiện.
+Do not allow two conflicting override headers to be picked differently by layers. Nor let a header say DELETE while a form parameter says PATCH with each component grabbing whichever value is convenient.
 
-Trong Spring Framework, `HiddenHttpMethodFilter` là một ví dụ cụ thể: nó đọc tham số method từ POST và thay giá trị mà request wrapper cung cấp qua `getMethod()`. Xem [Javadoc HiddenHttpMethodFilter](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/web/filter/HiddenHttpMethodFilter.html). Điều này không chứng minh filter đang được bật trong một dự án bất kỳ.
+In Spring Framework, `HiddenHttpMethodFilter` is a concrete example: it reads the method parameter from POST and replaces the value provided by the request wrapper via `getMethod()`. See [HiddenHttpMethodFilter Javadoc](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/web/filter/HiddenHttpMethodFilter.html). This does not prove the filter is enabled in any given project.
 
-### 8.3. Audit phải phản ánh hành động đã quyết định
+### 8.3. Audits must reflect the decided action
 
-Nếu có override, có thể ghi cả method gốc và method có hiệu lực cùng route đã nhận diện. Nhờ đó, một sự kiện POST dẫn đến DELETE không bị ghi như một thao tác tạo mới bình thường.
+If override exists, both original method and effective method along with the recognized route can be logged. Thus, a POST resulting in DELETE is not logged as a normal creation action.
 
-Không log toàn bộ body hoặc credential chỉ để truy vết override. Trường telemetry phải có giới hạn và cách chuẩn hóa phù hợp; dữ liệu do client gửi không được làm nhiễu cấu trúc log.
+Do not log full bodies or credentials just to trace overrides. Telemetry fields need size limits and appropriate normalization; client-sent data must not corrupt log structures.
 
-## 9. Phối hợp gateway, router và lớp phân quyền
+## 9. Coordinating gateway, router, and authorization layers
 
-### 9.1. Một request cần một cách hiểu nhất quán
+### 9.1. One request needs one consistent interpretation
 
 ```text
 HTTP server / gateway
-  -> kiểm tra cú pháp và chính sách tại biên
-  -> áp dụng quy tắc override được phê duyệt, nếu có
-  -> xác định method có hiệu lực và route
-  -> kiểm tra danh tính, quyền thao tác và quyền đối tượng
-  -> validation trường / trạng thái nghiệp vụ
-  -> handler và commit
+  -> check syntax and edge policy
+  -> apply approved override rules, if any
+  -> determine effective method and route
+  -> check identity, action permission, and object permission
+  -> validate fields / business state
+  -> handler and commit
 ```
 
-Đây là mô hình khái niệm, không bắt mọi stack có cùng thứ tự filter. Điều cần thiết là những kiểm soát quyết định quyền không nhìn một method khác với method cuối cùng được router thực thi.
+This is a conceptual model, not forcing every stack to share identical filter ordering. What matters is that permission-deciding controls do not see a different method than the one finally executed by the router.
 
-Method token có phân biệt hoa thường theo HTTP. Không tự chuyển `delete` thành `DELETE` tại một tầng trong khi tầng khác lại coi là một method khác. Với biến thể hoặc cú pháp không được hỗ trợ, cần chính sách xử lý nhất quán, không cho rơi vào một nhánh cho phép mặc định.
+Method tokens are case-sensitive in HTTP. Do not silently convert `delete` to `DELETE` at one layer while another treats it as a different method. For unsupported variants or syntax, apply consistent handling policy without falling into a default allow branch.
 
-Path matching cũng liên quan: gateway và backend cần thống nhất route được bảo vệ. Alias, prefix, đường quản trị và phiên bản cũ phải được nhận diện trong inventory. Một allowlist đúng cho một path không chứng minh các đường khác tới cùng handler đã được bao phủ.
+Path matching is also related: gateway and backend must agree on protected routes. Aliases, prefixes, admin paths, and old versions must be identified in the inventory. An allowlist accurate for one path does not prove other paths to the same handler are covered.
 
-### 9.2. Không dùng method chỉ đọc làm dấu hiệu “được phép công khai”
+### 9.2. Do not treat read-only methods as "publicly allowed" signals
 
-Rule như “mọi GET đều permitAll” có thể mở dữ liệu báo cáo riêng tư. Rule như “mọi POST chỉ cần đăng nhập” có thể mở chức năng phê duyệt cho viewer. Mỗi rule cần dựa vào cả route và hành động, rồi kiểm tra đối tượng tại nơi có đủ dữ liệu.
+Rules like "all GETs permitAll" can expose private report data. Rules like "all POSTs only require login" can open approval functions to viewers. Each rule must rely on both route and action, then check objects where sufficient data exists.
 
-Một quyền tổng quát `write` cũng chưa thể hiện toàn bộ nghiệp vụ. Tạo, sửa, xóa, phê duyệt và xuất dữ liệu có rủi ro khác nhau; có thể cần các quyền riêng hoặc điều kiện bổ sung.
+A generic `write` permission also does not capture full business logic. Create, edit, delete, approve, and export carry distinct risks; separate permissions or additional conditions may be required.
 
-### 9.3. Không mở method hạ tầng khi nghiệp vụ không cần
+### 9.3. Do not expose infrastructure methods when business needs none
 
-Đối với ứng dụng báo cáo thông thường, profile có thể không cho TRACE, CONNECT hoặc nhóm method WebDAV đi tới handler ứng dụng. Nếu một thành phần thực sự cung cấp proxy tunnel hoặc WebDAV, nó cần phạm vi, owner và kiểm soát riêng.
+For a typical reporting app, profiles can block TRACE, CONNECT, or WebDAV method groups from reaching application handlers. If a component genuinely provides proxy tunneling or WebDAV, it requires dedicated scope, owners, and controls.
 
-Không kết luận các method này luôn nguy hiểm trong mọi sản phẩm. Yêu cầu đúng là chỉ mở theo chức năng đã phê duyệt, kiểm soát việc phản chiếu dữ liệu, tunneling hoặc thao tác tài nguyên tương ứng, và kiểm chứng đường thực thi thực tế.
+Do not conclude these methods are always dangerous in every product. The accurate requirement is enabling only per approved functionality, controlling data reflection, tunneling, or corresponding resource operations, and verifying actual execution paths.
 
-Với TRACE, không dựa vào các kịch bản trình duyệt cũ để tuyên bố mọi môi trường hiện tại đều cho phép lấy cookie qua cùng kỹ thuật. Việc không cần chức năng chẩn đoán và nguy cơ phản chiếu thông tin đã là cơ sở để hạn chế nó trong profile phù hợp.
+For TRACE, do not rely on old browser scenarios to claim all current environments allow stealing cookies via the same technique. Lacking diagnostic need and information-reflection risks already justify restricting it in suitable profiles.
 
-## 10. Ví dụ Java: mapping cụ thể và quyền theo method
+## 10. Java example: explicit mappings and per-method permissions
 
-### 10.1. Mapping phải nêu method được hỗ trợ
+### 10.1. Mappings must state supported methods
 
-Ví dụ một controller minh họa:
+Example illustrative controller:
 
 ```java
 @RestController
@@ -305,13 +305,13 @@ class ReportController {
 }
 ```
 
-Các type và service trên minh họa trách nhiệm, không phải một ứng dụng hoàn chỉnh. `ReportService` phải kiểm tra danh tính, tenant, quyền đối tượng và trạng thái; đặt tên `Allowed` không tự thực hiện những kiểm tra đó.
+These types and services illustrate responsibilities, not a complete application. `ReportService` must verify identity, tenant, object permissions, and state; naming a method `Allowed` does not perform those checks itself.
 
-Trong Spring MVC, mapping theo method cụ thể giúp thu hẹp đường vào. `@RequestMapping` không giới hạn method theo mặc định có thể khớp nhiều method hơn dự kiến. Framework cũng có hành vi hỗ trợ HEAD/OPTIONS cần được tính tới. Xem [Spring Framework: Mapping Requests](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-controller/ann-requestmapping.html).
+In Spring MVC, method-specific mappings help narrow entry points. `@RequestMapping` without method restrictions by default may match more methods than intended. Frameworks also have HEAD/OPTIONS support behaviors that must be accounted for. See [Spring Framework: Mapping Requests](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-controller/ann-requestmapping.html).
 
-### 10.2. Rule HTTP kết hợp method và path
+### 10.2. HTTP rules combining method and path
 
-Một trích đoạn Spring Security cho các route đọc và sửa minh họa:
+An illustrative Spring Security excerpt for read and edit routes:
 
 ```java
 http.authorizeHttpRequests(authorize -> authorize
@@ -326,60 +326,60 @@ http.authorizeHttpRequests(authorize -> authorize
         .anyRequest().denyAll());
 ```
 
-Đây chỉ là trích đoạn minh họa một tập route, không phải cấu hình cho toàn nền tảng. Nó chưa khai báo đăng nhập, CORS, CSRF, route collection, approval, xử lý lỗi hoặc toàn bộ chain. Các chức năng đó phải được bổ sung theo profile riêng, không mở bằng một `permitAll` rộng để ví dụ chạy được.
+This is merely an excerpt illustrating one route set, not platform-wide configuration. It does not declare login, CORS, CSRF, collection routes, approvals, error handling, or the full chain. Those features must be added per separate profiles, never opened with a broad `permitAll` just to make the example run.
 
-Khả năng match theo HTTP method và default deny được mô tả trong [Spring Security: Authorize HTTP Requests](https://docs.spring.io/spring-security/reference/servlet/authorization/authorize-http-requests.html#match-by-http-method). Cần đối chiếu phiên bản và path matcher của dự án thật.
+HTTP method matching and default deny are described in [Spring Security: Authorize HTTP Requests](https://docs.spring.io/spring-security/reference/servlet/authorization/authorize-http-requests.html#match-by-http-method). Verify against the real project's version and path matchers.
 
-Rule trên không tự xác minh `reportId` thuộc tenant hoặc dự án nào. Nó cũng có thể từ chối trước khi MVC trả 405; vì vậy không dùng kết quả của một security matcher thay cho toàn bộ hợp đồng lỗi method. Thiết kế phải xác định tầng quyết định và semantics response cuối cùng.
+The rule above does not verify which tenant or project `reportId` belongs to. It may also deny before MVC returns 405; thus do not use one security matcher's outcome in place of the full method-error contract. Design must define decision layers and final response semantics.
 
-### 10.3. Không suy ra CSRF chỉ từ chữ POST
+### 10.3. Do not infer CSRF protection merely from the word POST
 
-Với xác thực bằng cookie do trình duyệt tự gửi, các thao tác thay đổi trạng thái cần chính sách CSRF phù hợp. Đổi một GET ghi dữ liệu thành POST là cần thiết cho semantics nhưng không tự hoàn thành bảo vệ CSRF.
+With browser-auto-sent cookie authentication, state-changing operations need appropriate CSRF policies. Changing a data-writing GET to POST is required for semantics yet does not complete CSRF protection on its own.
 
-Ngược lại, không vô hiệu hóa CSRF toàn cục chỉ vì API dùng PATCH hoặc DELETE. Cần dựa vào cơ chế mang credential và loại client. Nếu hỗ trợ method override cho form, thứ tự xử lý và cách kiểm chứng CSRF phải được đánh giá trong cùng đường thực thi.
+Conversely, do not disable CSRF globally just because an API uses PATCH or DELETE. Base decisions on credential-carrying mechanisms and client types. If supporting method override for forms, processing order and how CSRF is verified must be evaluated along the same execution path.
 
-## 11. PUT, PATCH và kiểm soát trạng thái cập nhật
+## 11. PUT, PATCH, and update state control
 
-### 11.1. PUT không phải nhãn chung cho mọi sửa dữ liệu
+### 11.1. PUT is not a generic label for all data edits
 
-Nếu hỗ trợ PUT, hợp đồng phải xác định biểu diễn thay thế, trường do server quản lý và hành vi khi trường bị bỏ đi. Không để một thao tác thay thế vô tình đặt lại owner, tenant hoặc trạng thái phê duyệt.
+If supporting PUT, the contract must define replacement representation, server-managed fields, and behavior when fields are omitted. Do not let a replace operation accidentally reset owner, tenant, or approval state.
 
-Quyền sửa vẫn phải áp dụng cho toàn bộ thay đổi mà request gây ra. Một người được đổi tiêu đề không mặc nhiên được thay thế mọi trường của đối tượng bằng PUT.
+Edit permissions must still apply to all changes a request causes. Someone allowed to change a title is not implicitly permitted to replace every field of the object via PUT.
 
-### 11.2. PATCH cần định dạng và tính nguyên tử rõ ràng
+### 11.2. PATCH needs explicit format and atomicity
 
-PATCH mang chỉ dẫn thay đổi theo định dạng đã chọn. Nó không tự có tính idempotent trong mọi trường hợp; một patch “đặt title thành X” khác một patch “tăng counter thêm 1”. Cần công bố media type, trường hoặc đường dẫn được phép sửa và điều kiện cạnh tranh.
+PATCH carries modification instructions in a chosen format. It is not inherently idempotent in all cases; a patch "set title to X" differs from a patch "increment counter by 1". Publish media types, editable fields or paths, and concurrency conditions.
 
-Theo [RFC 5789, PATCH Method for HTTP](https://www.rfc-editor.org/rfc/rfc5789.html#section-2), các thay đổi của patch phải được áp dụng nguyên tử; không để một phần thành công và một phần bị bỏ lại khi patch thất bại.
+Per [RFC 5789, PATCH Method for HTTP](https://www.rfc-editor.org/rfc/rfc5789.html#section-2), patch changes must be applied atomically; never leave partial success when a patch fails.
 
-Nếu cần chống ghi đè do cạnh tranh, có thể dùng version hoặc điều kiện như `If-Match` theo thiết kế. Từ chối khi điều kiện không còn đúng phải xảy ra trước commit, không phải sau khi một số trường đã được thay đổi.
+If concurrent overwrite protection is needed, versions or preconditions like `If-Match` can be used per design. Rejection when conditions no longer hold must happen before commit, not after some fields have already changed.
 
-### 11.3. Method policy không kiểm soát toàn bộ tác dụng phụ
+### 11.3. Method policy does not control all side effects
 
-Một PATCH hợp lệ có thể tạo sự kiện, cập nhật chỉ mục hoặc gửi thông báo. Các hiệu ứng đó cần đồng bộ với kết quả commit theo hợp đồng. Khi request bị từ chối vì method, quyền hoặc trạng thái, không được còn thông báo “đã phê duyệt” trong queue.
+A valid PATCH may emit events, update indexes, or send notifications. Those effects must synchronize with commit outcomes per contract. When a request is rejected due to method, permission, or state, no "approved" notification must remain in queues.
 
-Tương tự, retry một DELETE không nên tạo nhiều thông báo nghiệp vụ nếu hợp đồng chỉ cho một sự kiện khi thực sự chuyển trạng thái. Access log cho từng request vẫn có thể tồn tại riêng; không gộp audit request với hiệu ứng nghiệp vụ để đo idempotency sai.
+Similarly, retrying a DELETE should not generate multiple business notifications if the contract permits one event upon actual state transition. Access logs for individual requests may still exist separately; do not conflate request audits with business effects to mismeasure idempotency.
 
-## 12. Phản hồi từ chối và khả năng truy vết
+## 12. Rejection responses and traceability
 
-### 12.1. Phân loại nguyên nhân thay vì một mã chung
+### 12.1. Categorize causes rather than using one generic code
 
-| Nguyên nhân | Cách xử lý theo thiết kế |
+| Cause | Design handling |
 | --- | --- |
-| Method không được nhận diện hoặc không triển khai | Phản hồi theo khả năng HTTP của server, thường là 501 trong trường hợp phù hợp |
-| Method được triển khai nhưng tài nguyên không hỗ trợ | 405 và metadata `Allow` phù hợp khi origin phát 405 |
-| Thiếu hoặc sai danh tính | Lỗi xác thực theo profile |
-| Có danh tính nhưng thiếu quyền hành động | Lỗi phân quyền hoặc chính sách che giấu tài nguyên |
-| Trạng thái tài nguyên không cho thao tác | Lỗi xung đột hoặc điều kiện theo hợp đồng |
-| Method token hoặc framing sai cú pháp | Lớp HTTP xử lý lỗi giao thức, không đưa tới nghiệp vụ |
+| Method unrecognized or unimplemented | Respond per server HTTP capabilities, typically 501 where appropriate |
+| Method implemented yet unsupported by resource | 405 and matching `Allow` metadata when origin emits 405 |
+| Missing or invalid identity | Authentication error per profile |
+| Valid identity yet lacking action permission | Authorization error or resource-hiding policy |
+| Resource state disallows operation | Conflict or precondition error per contract |
+| Malformed method token or framing | HTTP layer handles protocol error, never reaching business logic |
 
-Chính sách tại biên có thể từ chối trước router. Hợp đồng cần giải thích hành vi quan sát được ở đường đó, thay vì giả định mọi tầng đều trả giống nhau. Dù mã lỗi nào được chọn trong trường hợp hợp lệ, bất biến quan trọng là không thực hiện tác vụ không được phép và không tiết lộ thông tin ngoài chính sách.
+Edge policies may reject before the router. Contracts must explain behavior observable on that path, rather than assuming all layers return identical responses. Whichever error code is chosen in valid cases, the critical invariant is executing no unauthorized tasks and disclosing no out-of-policy info.
 
-Không để response 405 chứa một danh sách method sao chép cho mọi URL. Danh sách cần phản ánh tài nguyên được nhận diện và chính sách đang áp dụng. Cũng không dùng `Allow` làm bằng chứng duy nhất về method thực tế, vì cấu hình hoặc handler có thể lệch metadata.
+Do not let 405 responses contain one copied method list for every URL. The list must reflect the recognized resource and active policy. Also do not use `Allow` as sole proof of actual methods, as configs or handlers can drift from metadata.
 
-### 12.2. Audit đủ ngữ cảnh, không chứa secret
+### 12.2. Audits with sufficient context, containing no secrets
 
-Một sự kiện minh họa:
+An illustrative event:
 
 ```json
 {
@@ -395,97 +395,97 @@ Một sự kiện minh họa:
 }
 ```
 
-Đây là ví dụ dữ liệu, không phải cấu trúc bắt buộc của mọi logger. Trong ví dụ, server phát hiện chỉ thị override nhưng không áp dụng nó: method vẫn là POST, còn DELETE chỉ là giá trị client đề nghị. Request bị từ chối trước handler. Nếu override thực sự được áp dụng theo một profile khác, `effectiveMethod` phải phản ánh giá trị đã xác lập.
+This is example data, not a mandatory structure for every logger. In the example, the server detected an override directive yet did not apply it: the method remained POST, while DELETE was only the client's proposed value. The request was rejected before the handler. If override were actually applied under another profile, `effectiveMethod` must reflect the established value.
 
-Tách `requestedOverrideMethod` khỏi `effectiveMethod` giúp telemetry không mô tả một hành động chưa xảy ra như đã được router thực thi. Không tự ghi DELETE là method có hiệu lực chỉ vì chuỗi đó xuất hiện trong header của client.
+Separating `requestedOverrideMethod` from `effectiveMethod` ensures telemetry does not describe an unexecuted action as already run by the router. Do not log DELETE as the effective method simply because that string appeared in a client header.
 
-Các trường lấy từ client cần được giới hạn, chuẩn hóa và ghi bằng API log có cấu trúc. Không log authorization header hoặc toàn bộ body để biết method nào bị từ chối. Tỷ lệ tăng lỗi method có thể báo hiệu client sai phiên bản hoặc dò bề mặt; cần đối chiếu route, release và nguồn trước khi kết luận.
+Client-supplied fields must be bounded, normalized, and written via structured logging APIs. Never log authorization headers or full bodies just to know which method was rejected. Spikes in method errors may signal wrong client versions or surface probing; reconcile routes, releases, and sources before concluding.
 
-## 13. Kế hoạch nghiệm thu theo ma trận
+## 13. Matrix-based acceptance plan
 
-Các ca dưới đây là kế hoạch kiểm chứng cho nền tảng minh họa, không phải báo cáo đã chạy trên một ứng dụng cụ thể.
+The cases below are a verification plan for the illustrative platform, not a report already run on a specific application.
 
-| Ca | Request hoặc điều kiện | Kết quả cần quan sát |
+| Case | Request or condition | What to observe |
 | --- | --- | --- |
-| Đọc đúng quyền | GET báo cáo trong phạm vi | Trả tập dữ liệu được phép, không chuyển trạng thái |
-| HEAD đúng quyền | HEAD cùng tài nguyên | Không có body; metadata theo hợp đồng |
-| HEAD ngoài quyền | Chủ thể không đọc được báo cáo | Không lộ metadata ngoài chính sách |
-| Ghi qua GET | Query hoặc alias yêu cầu approve/delete | Không thực hiện hành động ghi |
-| Method ngoài contract | PUT tới tài nguyên chỉ hỗ trợ PATCH | Không gọi handler sửa như fallback; lỗi theo policy |
-| Sai quyền chức năng | Viewer gửi PATCH hoặc DELETE | Không cập nhật hoặc xóa dù method được tài nguyên hỗ trợ |
-| Sai tenant | Editor đổi `reportId` sang tenant khác | Không thao tác tài nguyên ngoài phạm vi |
-| Trạng thái sai | DELETE báo cáo đã phê duyệt | Từ chối theo quy tắc nghiệp vụ |
-| Trường cấm | PATCH kèm `approvalStatus` | Không đi vòng qua quyền phê duyệt |
-| Preflight hợp lệ | OPTIONS đúng origin, method và header | Chỉ xử lý CORS; không có hiệu ứng nghiệp vụ |
-| Preflight rồi thiếu quyền | PATCH thực tế không có quyền | Vẫn bị từ chối ở request nghiệp vụ |
-| Override không được hỗ trợ | POST cùng header hoặc `_method` | Không tạo hành động bị policy cấm |
-| Override được hỗ trợ | Form hợp lệ theo profile riêng | Quyền, CSRF và router nhìn hành động thống nhất |
-| Metadata override mâu thuẫn | Hai nguồn yêu cầu method khác nhau | Xử lý theo chính sách rõ ràng, không chọn khác nhau giữa các tầng |
-| Biến thể method | Token khác hoa thường hoặc không được hỗ trợ | Không rơi vào nhánh cho phép mặc định |
-| Route thay thế | Alias, route cũ hoặc đường nội bộ được phép | Cùng bất biến bảo mật cho cùng hành động |
-| Retry và cạnh tranh | Lặp DELETE hoặc gửi patch đồng thời | Hiệu ứng theo semantics và hợp đồng chống trùng |
-| Method hạ tầng | TRACE/CONNECT ở ứng dụng không có nhu cầu | Không mở chức năng phản chiếu hoặc tunnel ngoài profile |
+| Authorized read | GET report in scope | Returns permitted data, no state transitions |
+| Authorized HEAD | HEAD same resource | No body; metadata per contract |
+| Unauthorized HEAD | Principal lacking read access to report | Leaks no out-of-policy metadata |
+| Write via GET | Query or alias requesting approve/delete | Performs no write action |
+| Out-of-contract method | PUT to resource supporting only PATCH | Does not invoke edit handler as fallback; policy error |
+| Wrong functional permission | Viewer sends PATCH or DELETE | Neither updates nor deletes even though resource supports method |
+| Wrong tenant | Editor swaps `reportId` to another tenant | Does not act on out-of-scope resource |
+| Wrong state | DELETE an already approved report | Rejected per business rules |
+| Prohibited field | PATCH including `approvalStatus` | Does not bypass approval permissions |
+| Valid preflight | OPTIONS with matching origin, method, headers | Only handles CORS; zero business side effects |
+| Preflight then missing permission | Actual PATCH lacks permission | Still rejected on business request |
+| Unsupported override | POST with header or `_method` | Creates no policy-prohibited action |
+| Supported override | Valid form per dedicated profile | Permissions, CSRF, and router view action consistently |
+| Conflicting override metadata | Two sources requesting different methods | Handled per clear policy, no divergence across layers |
+| Method variants | Token with altered case or unsupported | Does not fall into default allow branch |
+| Alternate routes | Aliases, legacy routes, permitted internal paths | Same security invariants for same action |
+| Retry and concurrency | Repeated DELETE or concurrent patches | Effects match semantics and deduplication contract |
+| Infrastructure methods | TRACE/CONNECT on app needing none | Opens no reflection or tunneling outside profile |
 
-### 13.1. Kiểm tra tác dụng phụ, không chỉ status
+### 13.1. Check side effects, not just status codes
 
-Một response từ chối có thể xuất hiện sau khi handler đã cập nhật dữ liệu rồi phát hiện lỗi. Vì vậy, ca âm cần kiểm tra trạng thái lưu trữ, queue, thông báo hoặc tích hợp ngoài có liên quan.
+A rejection response can appear after a handler already updated data and then hit an error. Therefore, negative cases must inspect storage, queues, notifications, or related external integrations.
 
-Với request GET/HEAD, nên xác minh các trường trạng thái nghiệp vụ không thay đổi. Không coi access log hoặc telemetry hợp lệ là vi phạm semantics chỉ đọc; cần phân loại đúng tác dụng phụ đang quan sát.
+For GET/HEAD requests, verify business state fields do not change. Do not treat valid access logs or telemetry as read-only semantics violations; properly classify observed side effects.
 
-Ca dương phải có trong ma trận. Một cấu hình chặn mọi request có thể vượt nhiều ca âm nhưng không đáp ứng chức năng. Cần chứng minh các method được phê duyệt hoạt động đúng cho chủ thể được phép.
+Positive cases must be in the matrix. A configuration blocking all requests might pass many negative cases yet fail functionality. Approved methods must be proven to work properly for authorized principals.
 
-### 13.2. OPTIONS chỉ là một nguồn thông tin
+### 13.2. OPTIONS is only one information source
 
-Có thể đọc phản hồi OPTIONS để biết khả năng được công bố, nhưng phải đối chiếu bằng request thực trong môi trường kiểm thử được phép. Không thử một DELETE có tác dụng phá hủy trên dữ liệu thật chỉ để liệt kê method.
+OPTIONS responses can be read to see advertised capabilities, yet must be verified via actual requests in an authorized test environment. Never attempt a destructive DELETE on real data just to enumerate methods.
 
-Nên dùng fixture hoặc tài nguyên dùng riêng cho kiểm chứng, có kiểm soát và khả năng phục hồi phù hợp. Các thử nghiệm method ghi, override và cạnh tranh phải nằm trong phạm vi được cho phép và không mở rộng sang hệ thống khác.
+Use dedicated verification fixtures or resources with suitable controls and recovery. Write, override, and concurrency tests must stay within authorized scope without spilling into other systems.
 
-### 13.3. Kiểm tra qua các tầng và giao thức được hỗ trợ
+### 13.3. Test across supported layers and protocols
 
-Một ca chạy trực tiếp controller không chứng minh gateway, method override filter hoặc proxy không tạo cách diễn giải khác. Cần có bằng chứng tích hợp qua đường client thực tế và các đường nội bộ được kiến trúc cho phép.
+A test hitting a controller directly does not prove gateways, method-override filters, or proxies do not interpret things differently. Integration evidence across real client paths and architecturally permitted internal paths is required.
 
-Với nhiều phiên bản API hoặc nhiều security chain, mỗi phạm vi có thể có mapping và rule riêng. Tập kiểm tra cần liên kết với inventory và release để phát hiện thay đổi khi thêm method hoặc thay path matcher.
+With multiple API versions or multiple security chains, each scope can have distinct mappings and rules. Test suites must link to inventory and releases to detect changes when adding methods or changing path matchers.
 
-## 14. Quản lý thay đổi method như thay đổi bề mặt tấn công
+## 14. Managing method changes as attack surface changes
 
-Thêm PATCH vào một route không chỉ là thay annotation. Nó có thể tạo tập trường ghi mới, nhu cầu kiểm tra quyền mới, yêu cầu CSRF, CORS và giới hạn parser khác. Tương tự, thêm DELETE hoặc một POST hành động nhạy cảm cần đánh giá các hiệu ứng nghiệp vụ và cơ chế retry.
+Adding PATCH to a route is not merely changing an annotation. It can introduce new writable field sets, new permission checks, CSRF needs, CORS changes, and different parser limits. Similarly, adding DELETE or a sensitive-action POST requires evaluating business effects and retry mechanics.
 
-Một thay đổi nên cập nhật:
+A change should update:
 
-- Contract và inventory về method theo route/version.
-- Ma trận quyền chức năng, đối tượng và trường dữ liệu.
-- Chính sách override, CORS và bảo vệ client theo cơ chế credential.
-- Kiểm soát trạng thái, cạnh tranh và tác dụng phụ.
-- Gateway, router, security matcher và metadata phản hồi.
-- Ca dương, ca âm và bằng chứng theo release.
+- Contracts and inventories of methods per route/version.
+- Functional, object, and field permission matrices.
+- Override, CORS, and credential-specific client protection policies.
+- State, concurrency, and side-effect controls.
+- Gateways, routers, security matchers, and response metadata.
+- Positive cases, negative cases, and per-release evidence.
 
-Nếu phải giữ một method hoặc route cũ trong giai đoạn chuyển đổi, cần có owner, hạn hỗ trợ và kiểm soát tương ứng. Không mặc định phiên bản deprecated được phép giữ method rộng hơn hoặc quy tắc quyền yếu hơn.
+If an old method or route must be kept during a transition window, it needs an owner, support expiration, and matching controls. Do not assume deprecated versions are allowed broader methods or weaker permission rules.
 
-Khi loại bỏ một method, cần kiểm chứng cả route trực tiếp, alias và cơ chế override liên quan. Xóa một mục khỏi tài liệu không tự vô hiệu hóa mapping runtime.
+When removing a method, verify direct routes, aliases, and related override mechanisms. Deleting an item from documentation does not automatically disable runtime mappings.
 
-## 15. Một hồ sơ yêu cầu gọn để triển khai
+## 15. A concise requirement record for deployment
 
 ```text
 ID: HTTP-METHOD-REPORT-001
-Phạm vi: các exposure được phê duyệt của Reporting API v1.
+Scope: approved exposures of Reporting API v1.
 
-Chính sách:
-  - Method hỗ trợ được xác định theo route và hành động nghiệp vụ.
-  - Mặc định không cho hành động ngoài ma trận đã phê duyệt.
-  - GET/HEAD không thực hiện chuyển trạng thái nghiệp vụ.
-  - Quyền đọc, sửa, xóa và phê duyệt được kiểm tra riêng theo đối tượng.
-  - OPTIONS phục vụ capability/CORS theo profile, không cấp quyền ghi.
-  - Method override chỉ hoạt động nếu có contract và thứ tự kiểm soát rõ.
+Policy:
+  - Supported methods are defined per route and business action.
+  - Default-deny actions outside the approved matrix.
+  - GET/HEAD perform no business state transitions.
+  - Read, edit, delete, and approval permissions are checked separately per object.
+  - OPTIONS serves capability/CORS per profile, granting no write permissions.
+  - Method override operates only with explicit contract and control ordering.
 
-Từ chối:
-  - Không gọi handler hoặc tạo hiệu ứng nghiệp vụ ngoài policy.
-  - Phản hồi phân biệt lỗi method, danh tính, quyền và trạng thái.
-  - Metadata và audit phản ánh route cùng hành động thực tế.
+Rejection:
+  - Never invoke handlers or create out-of-policy business effects.
+  - Responses distinguish method, identity, permission, and state errors.
+  - Metadata and audits reflect actual routes and actions.
 
-Kiểm chứng:
-  - Ma trận method x route x chủ thể x trạng thái.
-  - HEAD, OPTIONS, override, route thay thế và đường qua gateway.
-  - Kiểm tra dữ liệu và tác dụng phụ bên cạnh status code.
+Verification:
+  - Matrix of method x route x principal x state.
+  - HEAD, OPTIONS, override, alternate routes, and paths through gateway.
+  - Inspect data and side effects alongside status codes.
 ```
 
-Chính sách HTTP method có giá trị khi mọi tầng hiểu thống nhất hành động mà request yêu cầu và server chỉ thực hiện hành động được phê duyệt trong đúng phạm vi quyền. Một danh sách verb đơn thuần chưa đủ; cần nối method với tài nguyên, dữ liệu, trạng thái nghiệp vụ và bằng chứng nghiệm thu của toàn đường xử lý.
+HTTP method policy delivers value when all layers share a unified understanding of the action a request asks for and the server executes only approved actions within valid permission scopes. A list of verbs alone is insufficient; methods must connect to resources, data, business state, and acceptance evidence across the entire handling path.

@@ -1,70 +1,70 @@
-# Resource server
+# Resource Server
 
-Trong OAuth, **resource server** là hệ thống cung cấp tài nguyên được bảo vệ và tiếp nhận access token để quyết định có cho phép một yêu cầu truy cập hay không. Trong thực tế, đó thường là một API như API hồ sơ người dùng, API đơn hàng hoặc API tài liệu.
+In OAuth, a **resource server** is the system that provides protected resources and accepts access tokens to decide whether to allow an access request. In practice, this is typically an API such as a user profile API, orders API, or documents API.
 
-Ví dụ, một ứng dụng quản lý công việc được người dùng cho phép đọc tài liệu. Ứng dụng gọi API tài liệu kèm access token. API tài liệu là resource server: nó phải kiểm tra token dành cho mình, còn hợp lệ và có quyền phù hợp trước khi trả dữ liệu. Việc ứng dụng đã đăng nhập thành công không thay thế các kiểm tra tại API.
+For example, a task management application is permitted by the user to read documents. The application calls the documents API with an access token. The documents API is the resource server: it must verify that the token is intended for it, is still valid, and has appropriate permissions before returning data. The fact that the application signed in successfully does not replace checks at the API.
 
-Bài học này tập trung vào ranh giới trách nhiệm của resource server trong IAM: nhận diện quyền truy cập từ token, kiểm chứng bằng chứng được trình bày và áp dụng chính sách trên tài nguyên cụ thể.
+This lesson focuses on the resource server's boundary of responsibility in IAM: identifying access rights from a token, verifying presented evidence, and applying policies on specific resources.
 
-## 1. Resource server nằm ở đâu trong hệ thống?
+## 1. Where Does the Resource Server Sit in the System?
 
-Một hệ thống OAuth thường có các vai trò sau:
+An OAuth system typically has the following roles:
 
-| Vai trò | Trách nhiệm chính | Ví dụ |
+| Role | Primary responsibility | Example |
 | --- | --- | --- |
-| Resource owner | Chủ thể có quyền cho phép truy cập tài nguyên trong ngữ cảnh phù hợp | Người dùng cho ứng dụng đọc lịch cá nhân |
-| Client | Yêu cầu quyền và dùng access token để gọi tài nguyên | Ứng dụng web quản lý lịch |
-| Authorization server | Xác thực client khi cần, xử lý cấp quyền và phát hành token | Dịch vụ IAM cấp token |
-| Resource server | Tiếp nhận yêu cầu API, kiểm chứng token và thực thi quyền trên tài nguyên | API lịch |
+| Resource owner | Entity with authority to grant access to resources in the appropriate context | User allowing an app to read their personal calendar |
+| Client | Requests authorization and uses access tokens to call resources | Calendar management web application |
+| Authorization server | Authenticates the client when needed, processes authorization, and issues tokens | IAM service that issues tokens |
+| Resource server | Receives API requests, verifies tokens, and enforces permissions on resources | Calendar API |
 
-Các vai trò là sự phân chia trách nhiệm về giao thức, không bắt buộc tương ứng với bốn máy chủ riêng. Một sản phẩm IAM có thể triển khai nhiều vai trò trong cùng hệ thống, nhưng trách nhiệm cấp token và trách nhiệm bảo vệ tài nguyên vẫn cần được phân biệt.
+These roles are a separation of protocol responsibilities, not necessarily four separate servers. One IAM product may deploy multiple roles within the same system, yet the responsibility of issuing tokens and the responsibility of protecting resources still need to be distinguished.
 
 ```mermaid
 sequenceDiagram
     participant C as Client
     participant A as Authorization server
     participant R as Resource server
-    C->>A: Yêu cầu token theo grant phù hợp
+    C->>A: Request token using appropriate grant
     A-->>C: Access token
-    C->>R: Gọi API kèm access token
-    R->>R: Kiểm chứng token và chính sách tài nguyên
-    R-->>C: Dữ liệu hoặc lỗi truy cập
+    C->>R: Call API with access token
+    R->>R: Verify token and resource policy
+    R-->>C: Data or access error
 ```
 
-Đây là sơ đồ rút gọn. Các bước người dùng đăng nhập, đồng ý cấp quyền, đổi authorization code hoặc xác thực client phụ thuộc flow và không được mô tả đầy đủ ở đây.
+This is a simplified diagram. Steps for user sign-in, consenting to permissions, exchanging an authorization code, or authenticating the client depend on the flow and are not fully depicted here.
 
-Resource server thông thường không nhận mật khẩu của người dùng để kiểm tra lại mỗi lần gọi API. Nó dựa vào cơ chế tin cậy đã thiết lập với authorization server và cơ chế kiểm chứng access token.
+A resource server normally does not receive the user's password to re-verify on every API call. It relies on the trust mechanism established with the authorization server and the access token verification mechanism.
 
-## 2. Resource server bảo vệ điều gì?
+## 2. What Does a Resource Server Protect?
 
-Tài nguyên không chỉ là một bản ghi cơ sở dữ liệu. Nó có thể là:
+A resource is not just a database record. It can be:
 
-- Hồ sơ, tài liệu, ảnh hoặc dữ liệu cá nhân.
-- Hành động tạo đơn, duyệt chi, thay đổi quyền hoặc xóa tài khoản.
-- Một tập dữ liệu trả về qua tìm kiếm, báo cáo hoặc export.
-- Một năng lực hệ thống như chạy tác vụ nền hoặc quản lý cấu hình.
+- Profiles, documents, photos, or personal data.
+- Actions such as creating orders, approving expenses, changing permissions, or deleting accounts.
+- A dataset returned via search, reporting, or export.
+- A system capability such as running background jobs or managing configuration.
 
-API phải bảo vệ cả thao tác lẫn dữ liệu chịu tác động. Một token có quyền đọc hóa đơn không có nghĩa là được đọc hóa đơn của mọi khách hàng.
+The API must protect both the operation and the affected data. A token with invoice read permission does not mean permission to read every customer's invoices.
 
-Giả sử API có hai endpoint:
+Suppose an API has two endpoints:
 
 ```http
 GET /api/invoices/inv-204
 POST /api/invoices/inv-204/approve
 ```
 
-Hai endpoint có thể cùng truy cập một hóa đơn nhưng đòi hỏi quyền khác nhau:
+Both endpoints may access the same invoice while requiring different permissions:
 
-| Yêu cầu | Điều kiện minh họa |
+| Request | Illustrative condition |
 | --- | --- |
-| Đọc hóa đơn | Token dành cho Invoice API, có scope đọc, chủ thể được đọc hóa đơn này |
-| Duyệt hóa đơn | Token dành cho Invoice API, có scope duyệt, chủ thể có vai trò phù hợp và đáp ứng chính sách phê duyệt |
+| Read invoice | Token intended for Invoice API, has read scope, subject is allowed to read this invoice |
+| Approve invoice | Token intended for Invoice API, has approve scope, subject has appropriate role and satisfies approval policy |
 
-Nếu chỉ kiểm tra “token hợp lệ” tại cả hai endpoint, hệ thống chưa hoàn thành việc phân quyền.
+Checking only "valid token" on both endpoints leaves authorization incomplete.
 
-## 3. Access token là đầu vào, không phải quyết định cuối cùng
+## 3. Access Token Is an Input, Not the Final Decision
 
-Client thường trình bearer access token qua header:
+A client typically presents a bearer access token via a header:
 
 ```http
 GET /api/invoices/inv-204 HTTP/1.1
@@ -72,41 +72,41 @@ Host: invoices.example.test
 Authorization: Bearer <access-token>
 ```
 
-Với bearer token, bên có token có thể sử dụng quyền mà token đại diện, nếu không có cơ chế ràng buộc bổ sung. Vì vậy, token cần được bảo vệ khi truyền, khi lưu và khi xuất hiện trong hệ thống quan sát.
+With a bearer token, any party possessing the token can exercise the permissions it represents unless additional binding mechanisms are used. Therefore, tokens must be protected in transit, at rest, and when appearing in observability systems.
 
-Resource server cần phân biệt ba câu hỏi:
+The resource server must distinguish three questions:
 
-1. **Token này có được chấp nhận không?** Kiểm tra nguồn phát hành, tính toàn vẹn hoặc kết quả introspection, thời hạn và đối tượng nhận.
-2. **Token này cho phép loại hành động nào?** Đọc scope, quyền hoặc thông tin ủy quyền theo hợp đồng với authorization server.
-3. **Yêu cầu này có được phép trên tài nguyên này không?** Áp dụng kiểm tra tenant, chủ sở hữu, vai trò và các điều kiện nghiệp vụ.
+1. **Is this token accepted?** Check issuer, integrity or introspection result, expiration, and intended audience.
+2. **What types of actions does this token allow?** Read scopes, permissions, or authorization details per the contract with the authorization server.
+3. **Is this request permitted on this specific resource?** Apply tenant, owner, role, and business condition checks.
 
-Một token có chữ ký hợp lệ vẫn có thể dành cho API khác. Một token dành đúng API vẫn có thể thiếu scope. Một token có scope phù hợp vẫn có thể bị từ chối khi truy cập tài nguyên ngoài tenant của chủ thể.
+A token with a valid signature may still be intended for a different API. A token intended for the right API may still lack the required scope. A token with the right scope may still be rejected when accessing a resource outside the subject's tenant.
 
-### Chủ thể không phải lúc nào cũng là người dùng
+### The Subject Is Not Always a User
 
-Trong luồng có người dùng, access token có thể đại diện cho quyền được ủy quyền liên quan đến người dùng. Trong luồng như client credentials, token thường gắn với client hoặc workload và không đại diện cho một người dùng đang đăng nhập.
+In user-involved flows, an access token may represent delegated permissions associated with a user. In flows such as client credentials, the token is typically tied to a client or workload and does not represent a signed-in user.
 
-Resource server cần hiểu mô hình danh tính do issuer công bố. Không nên mặc định rằng mọi giá trị `sub` là mã tài khoản người dùng, hoặc rằng có client ID thì đã biết người dùng nào thực hiện hành động.
+The resource server needs to understand the identity model published by the issuer. Do not assume every `sub` value is a user account ID, or that having a client ID tells you which user performed the action.
 
-## 4. Access token có thể là JWT hoặc opaque token
+## 4. Access Tokens Can Be JWTs or Opaque Tokens
 
-OAuth không bắt buộc mọi access token đều là JWT. Resource server cần biết cách kiểm chứng token theo cấu hình tin cậy của hệ thống.
+OAuth does not mandate that every access token be a JWT. The resource server must know how to verify tokens according to the system's trust configuration.
 
-| Đặc điểm | JWT access token | Opaque access token |
+| Characteristic | JWT access token | Opaque access token |
 | --- | --- | --- |
-| Cách nhìn từ resource server | Có cấu trúc và claim có thể được đọc | Chuỗi không được tự suy diễn nội dung |
-| Cách kiểm chứng thường gặp | Xác minh chữ ký và các claim theo profile đã chọn | Gọi introspection hoặc cơ chế kiểm chứng do issuer cung cấp |
-| Phụ thuộc mạng trên từng request | Có thể kiểm chứng cục bộ khi đã có khóa và cấu hình | Thường cần tra cứu, có thể cache theo chính sách |
-| Thu hồi trước hạn | Không tự được phát hiện chỉ bằng kiểm tra chữ ký và thời gian | Có thể được phản ánh qua trạng thái tra cứu, tùy hệ thống và cache |
-| Điều cần tránh | Chỉ decode payload rồi tin claim | Suy luận token hợp lệ vì chuỗi có đúng độ dài hoặc hình thức |
+| View from resource server | Has structure and readable claims | String whose contents must not be inferred locally |
+| Common verification method | Verify signature and claims per chosen profile | Call introspection or verification mechanism provided by the issuer |
+| Per-request network dependency | Can be verified locally once keys and configuration are present | Typically requires lookup, optionally cached per policy |
+| Early revocation | Not automatically detected solely via signature and time checks | May be reflected via lookup status, depending on system and cache |
+| What to avoid | Merely decoding payload and trusting claims | Inferring a token is valid because the string has a certain length or shape |
 
-Đây là các cách triển khai thường gặp, không phải giới hạn tuyệt đối. Một JWT cũng có thể được introspect; một hệ thống dùng opaque token có thể cung cấp cơ chế tra cứu nội bộ khác. API phải tuân theo hợp đồng token của issuer.
+These are common implementation patterns, not absolute boundaries. A JWT can also be introspected; a system using opaque tokens may offer another internal lookup mechanism. The API must follow the issuer's token contract.
 
-## 5. Kiểm chứng JWT access token
+## 5. Verifying JWT Access Tokens
 
-JWT thường có thể được giải mã phần header và payload mà không cần khóa bí mật. **Đọc được claim không chứng minh token đáng tin.**
+A JWT can typically have its header and payload decoded without a secret key. **Reading claims does not prove the token is trustworthy.**
 
-Giả sử payload của một token minh họa là:
+Suppose an illustrative token payload is:
 
 ```json
 {
@@ -119,92 +119,92 @@ Giả sử payload của một token minh họa là:
 }
 ```
 
-`tenant_id` ở đây là claim riêng của hệ thống minh họa, không phải claim bắt buộc chung của OAuth. Tên claim, cấu trúc scope và ý nghĩa của subject cần được thống nhất giữa issuer và API.
+`tenant_id` here is a custom claim of the illustrative system, not a universal mandatory OAuth claim. Claim names, scope structure, and the meaning of subject must be agreed upon between the issuer and the API.
 
-Một quá trình kiểm chứng thường bao gồm các bước sau.
+A verification process typically includes the following steps.
 
-### 5.1. Kiểm tra chữ ký bằng cơ chế tin cậy đã cấu hình
+### 5.1. Verify Signature Using Configured Trust Mechanism
 
-Resource server cần:
+The resource server must:
 
-- Chỉ chấp nhận issuer được cấu hình.
-- Chỉ chấp nhận thuật toán được cho phép theo hợp đồng token.
-- Chọn khóa xác minh từ nguồn khóa tin cậy của issuer.
-- Từ chối token không vượt qua kiểm tra chữ ký.
+- Accept only configured issuers.
+- Accept only permitted algorithms per the token contract.
+- Select verification keys from the issuer's trusted key source.
+- Reject tokens that fail signature verification.
 
-Không lấy thuật toán hoặc địa chỉ tải khóa do token tự khai báo làm nguồn tin cậy duy nhất. Đặc biệt, không tải khóa từ một URL tùy ý trong token rồi dùng khóa đó để kết luận token hợp lệ.
+Do not take an algorithm or key download address self-declared by the token as the sole source of trust. In particular, do not download a key from an arbitrary URL inside the token and use that key to conclude the token is valid.
 
-Nếu dùng tập khóa công khai và `kid`, giá trị `kid` chỉ giúp chọn khóa trong tập khóa tin cậy. Nó không tự chứng minh khóa hoặc issuer là hợp lệ.
+When using a public key set and `kid`, the `kid` value only helps select a key from the trusted key set. It does not by itself prove that the key or issuer is valid.
 
-### 5.2. Kiểm tra issuer
+### 5.2. Verify Issuer
 
-Claim `iss` phải khớp issuer được API chấp nhận theo cấu hình.
+The `iss` claim must match the issuer accepted by the API per configuration.
 
-Một hệ thống có môi trường thử nghiệm và môi trường sản xuất cần tránh để API sản xuất chấp nhận token từ issuer thử nghiệm chỉ vì cả hai cùng dùng một dạng JWT.
+A system with staging and production environments must prevent production APIs from accepting tokens from a staging issuer merely because both use a similar JWT format.
 
-Trong hệ thống chấp nhận nhiều issuer, cấu hình phải xác định rõ issuer nào được phép, khóa nào thuộc issuer đó và cách ánh xạ danh tính tương ứng. Không dùng một danh sách khóa chung để bỏ qua ranh giới issuer.
+In a system accepting multiple issuers, configuration must explicitly specify which issuers are permitted, which keys belong to which issuer, and how identities are mapped accordingly. Do not use one shared key list to bypass issuer boundaries.
 
-### 5.3. Kiểm tra audience
+### 5.3. Verify Audience
 
-Claim `aud` xác định đối tượng mà token hướng đến. Resource server phải xác nhận token được phát hành cho API của mình theo quy ước audience đã thống nhất.
+The `aud` claim identifies the target audience for which the token is intended. The resource server must confirm that the token was issued for its API under the agreed audience convention.
 
-Ví dụ:
+Example:
 
 ```text
 Token A: aud = invoice-api
 Token B: aud = profile-api
 ```
 
-Invoice API không được chấp nhận Token B chỉ vì chữ ký đúng và token chưa hết hạn.
+Invoice API must not accept Token B merely because its signature is valid and it has not expired.
 
-Client ID và audience của API là hai khái niệm khác nhau. Một client được phép gọi API không làm cho mọi token phát hành cho client đó trở thành token hợp lệ tại API.
+Client ID and API audience are two different concepts. A client being allowed to call an API does not make every token issued to that client valid at the API.
 
-Một số token có nhiều audience; API cần dùng cơ chế kiểm chứng hỗ trợ đúng cấu trúc đó và chính sách phát hành đã chọn, thay vì tự so sánh chuỗi theo cách tùy tiện.
+Some tokens have multiple audiences; the API needs a verification mechanism that properly supports that structure and the chosen issuance policy, rather than performing arbitrary string comparisons.
 
-### 5.4. Kiểm tra thời gian và các yêu cầu của profile
+### 5.4. Verify Time and Profile Requirements
 
-Resource server phải kiểm tra hết hạn và các điều kiện thời gian liên quan theo profile token, chẳng hạn:
+The resource server must check expiration and related time conditions per the token profile, such as:
 
-- `exp`: thời điểm hết hạn.
-- `nbf`: thời điểm token bắt đầu được chấp nhận, nếu có.
-- Các claim bắt buộc khác và quy tắc nhận diện loại token theo profile đã cấu hình.
+- `exp`: expiration time.
+- `nbf`: not-before time when the token becomes accepted, if present.
+- Other required claims and token-type identification rules per the configured profile.
 
-Có thể cho phép sai lệch đồng hồ nhỏ theo chính sách vận hành. Không nới sai lệch đến mức token hết hạn từ lâu vẫn được chấp nhận.
+A small clock skew may be allowed per operational policy. Do not widen skew to the point that long-expired tokens are still accepted.
 
-Chữ ký không thay thế kiểm tra thời gian. Claim chưa được kiểm chứng cũng không được dùng để tạo danh tính hoặc cấp quyền cho request.
+A signature does not replace time checks. Unverified claims must also not be used to establish an identity or authorize a request.
 
-### 5.5. Tạo ngữ cảnh bảo mật sau khi kiểm chứng
+### 5.5. Build Security Context After Verification
 
-Chỉ sau khi token vượt qua các kiểm tra, middleware mới tạo ngữ cảnh như:
+Only after the token passes checks should middleware construct a context such as:
 
 ```text
 issuer
 subject
-client identity, nếu có và được định nghĩa rõ
-scopes hoặc permissions đã được ánh xạ
-tenant context đã được kiểm chứng
+client identity, if present and well-defined
+mapped scopes or permissions
+verified tenant context
 token expiry
 ```
 
-Ngữ cảnh này giúp lớp nghiệp vụ kiểm tra quyền. Nó không nên mang toàn bộ token đi qua mọi tầng hoặc tự biến mọi claim thành quyền quản trị.
+This context helps the business layer check permissions. It should not pass the entire raw token through every layer or automatically turn every claim into administrative rights.
 
-## 6. Kiểm chứng opaque token bằng introspection
+## 6. Verifying Opaque Tokens via Introspection
 
-Với opaque token, API thường không có dữ liệu tự chứa để kiểm chứng cục bộ. Resource server có thể gọi token introspection endpoint do authorization server cung cấp.
+With opaque tokens, an API usually lacks self-contained data for local verification. The resource server can call the token introspection endpoint provided by the authorization server.
 
 ```mermaid
 sequenceDiagram
     participant C as Client
     participant R as Resource server
     participant A as Authorization server
-    C->>R: Request kèm opaque access token
-    R->>A: Introspection qua kênh được bảo vệ
-    A-->>R: Trạng thái và metadata của token
-    R->>R: Kiểm tra quyền và tài nguyên
-    R-->>C: Kết quả
+    C->>R: Request with opaque access token
+    R->>A: Introspection over protected channel
+    A-->>R: Token status and metadata
+    R->>R: Check permissions and resource
+    R-->>C: Result
 ```
 
-Một phản hồi minh họa:
+An illustrative response:
 
 ```json
 {
@@ -217,41 +217,41 @@ Một phản hồi minh họa:
 }
 ```
 
-Resource server cần thực hiện các nguyên tắc sau:
+The resource server must follow these principles:
 
-1. Dùng đúng introspection endpoint đã được cấu hình tin cậy.
-2. Bảo vệ kết nối và xác thực resource server theo cơ chế endpoint yêu cầu.
-3. Chỉ tiếp tục xử lý token khi phản hồi cho biết token đang active.
-4. Kiểm tra token áp dụng cho API và yêu cầu hiện tại theo metadata và hợp đồng của issuer.
-5. Kiểm tra quyền trên tài nguyên sau bước kiểm chứng token.
+1. Use the exact introspection endpoint configured as trusted.
+2. Protect the connection and authenticate the resource server per the endpoint's required mechanism.
+3. Only continue processing the token when the response indicates the token is active.
+4. Check that the token applies to the API and current request per metadata and issuer contract.
+5. Check resource permissions after the token verification step.
 
-`active: true` không tự có nghĩa là “được gọi mọi endpoint”. Các metadata được trả về phụ thuộc authorization server và quyền của bên gọi introspection. Nếu thiếu thông tin cần thiết để bảo đảm một điều kiện truy cập, API không được tự giả định điều kiện đó đã đạt.
+`active: true` does not automatically mean "allowed to call every endpoint". Returned metadata depends on the authorization server and the introspection caller's permissions. If information needed to guarantee an access condition is missing, the API must not assume that condition is met.
 
-### Timeout và cache introspection
+### Introspection Timeouts and Caching
 
-Nếu introspection timeout hoặc gặp lỗi, resource server không được tự coi token là hợp lệ. Yêu cầu phải không được cấp quyền khi API không đủ bằng chứng để chấp nhận token; mã lỗi bên ngoài cần phản ánh loại lỗi phù hợp, chẳng hạn lỗi dịch vụ phụ thuộc, thay vì luôn khẳng định token chắc chắn sai.
+If introspection times out or errors, the resource server must not assume the token is valid. The request must not be authorized when the API lacks sufficient evidence to accept the token; external error codes should reflect an appropriate error type, such as a dependency error, rather than always asserting the token is definitely invalid.
 
-Cache kết quả introspection giúp giảm độ trễ nhưng tạo ra đánh đổi: thay đổi trạng thái hoặc thu hồi token có thể chưa được API nhận biết cho đến khi cache hết hạn.
+Caching introspection results reduces latency but introduces a trade-off: status changes or token revocations may not be recognized by the API until the cache expires.
 
-Thời gian cache phải phù hợp thời hạn token, yêu cầu thu hồi và độ nhạy của API. Không lưu một phản hồi active vô thời hạn, và không tiếp tục dùng kết quả đã hết hiệu lực chỉ để duy trì khả dụng.
+Cache duration must match token lifetime, revocation requirements, and API sensitivity. Do not cache an active response indefinitely, and do not continue using an expired result merely to maintain availability.
 
-## 7. Phân quyền sau khi token đã hợp lệ
+## 7. Authorization After the Token Is Valid
 
-Một thiết kế rõ ràng thường đặt kiểm tra token ở lớp bảo mật chung và kiểm tra tài nguyên gần lớp nghiệp vụ.
+A clean design typically places token verification in a shared security layer and resource checks close to the business layer.
 
-Ví dụ Invoice API có chính sách:
+For example, the Invoice API has the policy:
 
 ```text
 GET /invoices/{invoiceId}
 
-Cho phép khi đồng thời:
-- Token hợp lệ và dành cho invoice-api.
-- Có scope invoice:read.
-- Chủ thể thuộc đúng tenant của hóa đơn.
-- Chủ thể là chủ sở hữu hoặc có quyền đọc hóa đơn của người khác.
+Allow when simultaneously:
+- Token is valid and intended for invoice-api.
+- Has scope invoice:read.
+- Subject belongs to the invoice's tenant.
+- Subject is the owner or has permission to read others' invoices.
 ```
 
-Pseudocode sau minh họa thứ tự trách nhiệm, không phải một đoạn triển khai có thể sao chép chạy trực tiếp:
+The following pseudocode illustrates the order of responsibilities, not a snippet to copy and run directly:
 
 ```text
 handleGetInvoice(request):
@@ -270,115 +270,115 @@ handleGetInvoice(request):
     return mapToAllowedInvoiceFields(principal, invoice)
 ```
 
-Một số điểm cần chú ý:
+Key points to note:
 
-- Tenant dùng để giới hạn truy vấn phải bắt nguồn từ ngữ cảnh đã được kiểm chứng và chính sách của hệ thống.
-- Nếu request có tenant ID trong URL hoặc header, API phải xác minh chủ thể được phép làm việc với tenant đó.
-- Không dùng tenant header do client gửi để ghi đè tenant trong ngữ cảnh bảo mật.
-- ID tài nguyên khó đoán không thay thế kiểm tra quyền sở hữu hoặc quyền truy cập.
-- Quyền đọc bản ghi không nhất thiết bao gồm quyền đọc mọi trường dữ liệu.
-- Với thao tác ghi, cần kiểm tra quyền đối với hành động và trạng thái tài nguyên trước khi thay đổi dữ liệu.
+- The tenant used to scope queries must originate from the verified context and system policy.
+- If the request contains a tenant ID in the URL or header, the API must verify the subject is allowed to work with that tenant.
+- Do not use a client-supplied tenant header to override the tenant in the security context.
+- Unpredictable resource IDs do not replace ownership or access permission checks.
+- Permission to read a record does not necessarily include permission to read all data fields.
+- For write operations, check permissions on the action and resource state before modifying data.
 
-Ví dụ, nhân viên A có scope `invoice:read` nhưng sửa ID trong URL để lấy hóa đơn của nhân viên B. Nếu API chỉ kiểm tra scope thì vẫn có thể bị truy cập trái phép ở cấp đối tượng. Kiểm tra scope và kiểm tra quyền trên hóa đơn là hai điều kiện bổ sung cho nhau.
+For example, employee A has the `invoice:read` scope but modifies the ID in the URL to retrieve employee B's invoice. If the API only checks the scope, unauthorized object-level access can still occur. Scope checks and invoice-level permission checks complement each other.
 
-## 8. Resource server và OpenID Connect
+## 8. Resource Server and OpenID Connect
 
-OpenID Connect bổ sung lớp nhận diện người dùng trên nền OAuth. Trong kiến trúc này, một client có thể nhận cả ID token và access token, nhưng hai loại token có mục đích khác nhau.
+OpenID Connect adds a user identification layer on top of OAuth. In this architecture, a client may receive both an ID token and an access token, yet the two token types serve different purposes.
 
-| Loại token | Mục đích liên quan đến API |
+| Token type | API-related purpose |
 | --- | --- |
-| Access token | Được client trình để truy cập resource server theo quyền đã cấp |
-| ID token | Cung cấp cho OIDC client thông tin về sự kiện xác thực và người dùng theo OIDC |
+| Access token | Presented by the client to access the resource server within granted permissions |
+| ID token | Provides the OIDC client with information about the authentication event and user per OIDC |
 
-API không nên dùng ID token thay cho access token. ID token thường có audience là OIDC client, không phải API tài nguyên. Nếu API chấp nhận bất kỳ JWT nào được issuer ký mà không phân biệt mục đích và audience, nó có thể chấp nhận sai loại token.
+An API should not accept an ID token in place of an access token. An ID token typically has the OIDC client as its audience, not the resource API. If an API accepts any JWT signed by the issuer without distinguishing purpose and audience, it can accept the wrong token type.
 
-Một người dùng đăng nhập thành công tại client chưa chắc được phép duyệt hóa đơn. Sự kiện xác thực trả lời một câu hỏi khác với quyền thực hiện nghiệp vụ tại resource server.
+A user signing in successfully at a client is not necessarily permitted to approve invoices. The authentication event answers a different question than business authorization at the resource server.
 
-Tương tự, việc access token có claim về người dùng không tự biến API thành một OIDC client. Resource server vẫn cần thực hiện vai trò bảo vệ tài nguyên theo hợp đồng access token.
+Similarly, an access token containing user claims does not automatically turn the API into an OIDC client. The resource server still needs to perform its resource-protection role according to the access token contract.
 
-## 9. Trả lỗi đúng ý nghĩa
+## 9. Returning Meaningful Errors
 
-Với API sử dụng bearer token, các trường hợp thường gặp là:
+For APIs using bearer tokens, common cases include:
 
-| Trường hợp | Hướng phản hồi |
+| Case | Response approach |
 | --- | --- |
-| Không có thông tin xác thực tại tài nguyên yêu cầu token | Thường trả 401 và challenge phù hợp |
-| Token hết hạn, sai chữ ký, sai issuer hoặc sai audience | Thường trả 401 với lỗi token không hợp lệ |
-| Token hợp lệ nhưng thiếu scope cần thiết | Thường trả 403 với lỗi thiếu scope |
-| Token hợp lệ nhưng chính sách đối tượng từ chối | Thường trả 403 hoặc 404 theo chính sách hạn chế lộ tài nguyên |
-| Cơ chế kiểm chứng token gặp sự cố phụ thuộc | Không cấp quyền; trả lỗi dịch vụ phù hợp theo thiết kế API |
+| No credentials on a resource requiring a token | Typically return 401 with an appropriate challenge |
+| Expired token, invalid signature, wrong issuer, or wrong audience | Typically return 401 with an invalid token error |
+| Valid token but missing required scope | Typically return 403 with an insufficient scope error |
+| Valid token but object policy denies access | Typically return 403 or 404 per resource-disclosure minimization policy |
+| Token verification mechanism has a dependency failure | Do not authorize; return an appropriate service error per API design |
 
-Ví dụ token không hợp lệ:
+Example of an invalid token:
 
 ```http
 HTTP/1.1 401 Unauthorized
 WWW-Authenticate: Bearer realm="invoice-api", error="invalid_token"
 ```
 
-Ví dụ thiếu scope:
+Example of insufficient scope:
 
 ```http
 HTTP/1.1 403 Forbidden
 WWW-Authenticate: Bearer realm="invoice-api", error="insufficient_scope", scope="invoice:read"
 ```
 
-Khi request hoàn toàn thiếu thông tin xác thực, challenge không cần công bố lỗi token chi tiết. Không trả token nguyên văn, khóa, thông tin xác minh nội bộ hoặc dữ liệu nhạy cảm trong thông báo lỗi.
+When a request completely lacks credentials, the challenge does not need to disclose detailed token errors. Do not return raw tokens, keys, internal verification details, or sensitive data in error messages.
 
-Resource server không có trách nhiệm đổi refresh token để tự sửa mọi request bị từ chối. Thông thường, client làm việc với authorization server để lấy hoặc làm mới access token theo flow được phép, rồi gửi yêu cầu mới khi phù hợp.
+The resource server is not responsible for exchanging a refresh token to automatically fix every rejected request. Typically, the client works with the authorization server to obtain or refresh an access token under an allowed flow, and then sends a new request when appropriate.
 
-## 10. Những ranh giới dễ triển khai sai
+## 10. Boundaries Frequently Implemented Incorrectly
 
-### Chỉ kiểm tra tại API gateway
+### Checking Only at the API Gateway
 
-Gateway có thể xác minh token và từ chối sớm request sai. Tuy nhiên, nếu API phía sau vẫn truy cập được trực tiếp hoặc tin một header danh tính có thể bị giả mạo, kiểm tra ở gateway có thể bị vượt qua.
+A gateway can verify tokens and reject bad requests early. However, if the backend API remains directly reachable or trusts an identity header that can be spoofed, gateway checks can be bypassed.
 
-Một thiết kế cần xác định rõ:
+A design must clearly specify:
 
-- Đường truy cập nào tới API được phép.
-- Thành phần nào xác minh token.
-- Danh tính được truyền giữa các thành phần bằng cách nào.
-- API tin thành phần trung gian dựa trên bằng chứng nào.
-- Thành phần nào thực thi quyền trên tài nguyên nghiệp vụ.
+- Which access paths to the API are allowed.
+- Which component verifies the token.
+- How identity is propagated between components.
+- On what evidence the API trusts the intermediary component.
+- Which component enforces permissions on business resources.
 
-Nếu gateway truyền danh tính xuống API, cần có kênh tin cậy, kiểm soát truy cập và cơ chế chống client tự chèn header đó. Chỉ “đã đi qua gateway” không đủ nếu hạ tầng chưa thực thi được điều kiện này.
+If the gateway passes identity down to the API, there must be a trusted channel, access controls, and mechanisms preventing clients from injecting that header themselves. Merely "having passed through the gateway" is insufficient if infrastructure does not enforce these conditions.
 
-### Chuyển token sang API khác một cách tự động
+### Forwarding Tokens Automatically to Another API
 
-Giả sử Invoice API gọi tiếp Storage API. Access token có audience là `invoice-api` không mặc nhiên phù hợp tại Storage API.
+Suppose Invoice API calls Storage API downstream. An access token with audience `invoice-api` is not implicitly suitable at Storage API.
 
-Việc gọi tiếp cần dùng token được phép dành cho API đích và mô hình quyền phù hợp. Tùy kiến trúc, đó có thể là token của workload hoặc cơ chế ủy quyền/token exchange được triển khai rõ ràng. Không mở rộng audience kiểm chứng chỉ để một luồng chuyển tiếp token hiện tại chạy được.
+Downstream calls must use a token authorized for the target API and an appropriate permission model. Depending on the architecture, that may be a workload token or an explicitly implemented delegation/token exchange mechanism. Do not widen audience validation just to make an existing token-forwarding flow work.
 
-### Tin claim do client tự khai báo
+### Trusting Client-Asserted Claims
 
-Client có thể gửi các trường như `role=admin`, `userId` hoặc `tenantId`. Các trường này chỉ là dữ liệu request cho đến khi hệ thống kiểm tra chúng với danh tính và chính sách đáng tin.
+Clients may send fields like `role=admin`, `userId`, or `tenantId`. These fields are merely request data until the system validates them against trusted identity and policy.
 
-Ngay cả claim trong token đã kiểm chứng cũng cần có ý nghĩa được định nghĩa rõ. Một claim vai trò từ issuer bên ngoài không được tự động ánh xạ thành quyền quản trị nội bộ nếu chưa có chính sách ánh xạ được phê duyệt.
+Even claims inside a verified token need well-defined semantics. A role claim from an external issuer must not automatically map to internal administrative rights without an approved mapping policy.
 
-### Xem logout là đã thu hồi mọi quyền tại API
+### Treating Logout as Revoking All Permissions at the API
 
-Đăng xuất ở client không bảo đảm một access token đã phát hành lập tức mất hiệu lực tại resource server.
+Signing out at the client does not guarantee an already-issued access token immediately loses validity at the resource server.
 
-Với JWT được xác minh cục bộ, API có thể tiếp tục chấp nhận token đến hết thời hạn nếu không có cơ chế kiểm tra trạng thái bổ sung. Thời hạn token, thu hồi, sự kiện bảo mật và chính sách kiểm tra lại cần được thiết kế cùng yêu cầu nghiệp vụ.
+With locally verified JWTs, the API may continue accepting the token until expiration unless supplementary status or policy check mechanisms exist. Token lifetime, revocation, security events, and re-check policies must be designed alongside business requirements.
 
-## 11. Vận hành resource server
+## 11. Operating a Resource Server
 
-Để kiểm soát IAM lâu dài, API cần hỗ trợ quan sát và thay đổi cấu hình an toàn:
+For long-term IAM control, APIs need observability and safe configuration changes:
 
-- **Luân chuyển khóa:** cache khóa theo chính sách, hỗ trợ giai đoạn chuyển tiếp của issuer và kiểm soát việc tải lại khóa khi gặp `kid` mới.
-- **Đồng bộ thời gian:** tránh để đồng hồ sai làm token hợp lệ bị từ chối hoặc token hết hạn được chấp nhận.
-- **Giới hạn xử lý token:** giới hạn kích thước header và chi phí phân tích để giảm nguy cơ lạm dụng.
-- **Bảo vệ bí mật:** không ghi access token, refresh token hoặc header Authorization nguyên văn vào log.
-- **Kiểm toán:** ghi quyết định cho phép hoặc từ chối cùng định danh chủ thể phù hợp, loại hành động, tài nguyên và correlation ID; bảo vệ dữ liệu cá nhân trong log.
-- **Theo dõi lỗi:** phân biệt lỗi token với lỗi scope, lỗi chính sách tài nguyên và sự cố introspection để chẩn đoán đúng nguyên nhân.
-- **Quản lý thay đổi quyền:** xác định quyền nào nằm trong token và quyền nào cần kiểm tra từ nguồn hiện tại khi nghiệp vụ yêu cầu thu hồi nhanh.
+- **Key rotation:** cache keys per policy, support the issuer's transition period, and control key reloading when encountering a new `kid`.
+- **Time synchronization:** avoid clock drift causing valid tokens to be rejected or expired tokens to be accepted.
+- **Token processing limits:** limit header sizes and parsing costs to reduce abuse risk.
+- **Secret protection:** do not log raw access tokens, refresh tokens, or Authorization headers.
+- **Auditing:** log allow or deny decisions with appropriate subject identifier, action type, resource, and correlation ID; protect personal data in logs.
+- **Error monitoring:** distinguish token errors from scope errors, resource policy errors, and introspection failures to diagnose root causes accurately.
+- **Permission change management:** identify which permissions live in tokens and which must be checked from current sources when business requires rapid revocation.
 
-JWT ký số thông thường không mã hóa payload. Vì vậy, không đưa mật khẩu hoặc dữ liệu bí mật vào claim chỉ vì token được ký.
+Standard signed JWTs do not encrypt the payload. Therefore, do not place passwords or secrets inside claims merely because the token is signed.
 
-## 12. Tình huống hoàn chỉnh
+## 12. Complete Scenario
 
-Một hệ thống chi phí có client `expense-web`, authorization server và Invoice API.
+An expense system has client `expense-web`, an authorization server, and Invoice API.
 
-Người dùng An được cấp access token:
+User An is issued an access token:
 
 ```text
 issuer: https://identity.example.test
@@ -388,15 +388,15 @@ scope: invoice:read
 tenant: company-a
 ```
 
-Các yêu cầu sau có kết quả khác nhau:
+The following requests have different outcomes:
 
-| Yêu cầu | Quyết định minh họa | Lý do |
+| Request | Illustrative decision | Reason |
 | --- | --- | --- |
-| Đọc hóa đơn của An trong company-a | Cho phép nếu chính sách dữ liệu cho phép | Token và quyền đối tượng phù hợp |
-| Duyệt hóa đơn | Từ chối | Token không có scope duyệt; còn cần quyền nghiệp vụ tương ứng |
-| Đọc hóa đơn thuộc company-b | Từ chối hoặc không công bố tồn tại | Vượt ranh giới tenant |
-| Gọi Profile API bằng token trên | Profile API từ chối | Audience không dành cho Profile API |
-| Dùng token sau thời điểm hết hạn | Từ chối | Token không còn hợp lệ về thời gian |
-| Dùng ID token đăng nhập thay access token | Từ chối theo chính sách kiểm chứng access token | Sai mục đích hoặc audience của token |
+| Read An's invoice in company-a | Allow if data policy allows | Token and object permissions match |
+| Approve invoice | Deny | Token lacks approval scope; also requires corresponding business permission |
+| Read invoice belonging to company-b | Deny or do not disclose existence | Crosses tenant boundary |
+| Call Profile API with the above token | Profile API denies | Audience is not intended for Profile API |
+| Use token after expiration time | Deny | Token is no longer temporally valid |
+| Use login ID token instead of access token | Deny per access token verification policy | Wrong token purpose or audience |
 
-Tình huống này cho thấy trách nhiệm cốt lõi của resource server: thiết lập được chuỗi tin cậy từ token tới danh tính hoặc quyền được ủy quyền, rồi đối chiếu quyền đó với hành động và tài nguyên thực tế. Một API chỉ hoàn thành vai trò này khi cả kiểm chứng token lẫn phân quyền nghiệp vụ đều được thực thi tại ranh giới truy cập phù hợp.
+This scenario illustrates the resource server's core responsibility: establishing a chain of trust from the token to the identity or delegated permissions, and then checking those permissions against the actual action and resource. An API only fulfills this role when both token verification and business authorization are enforced at the appropriate access boundary.

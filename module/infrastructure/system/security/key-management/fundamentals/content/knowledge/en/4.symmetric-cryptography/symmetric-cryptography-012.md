@@ -1,24 +1,24 @@
-# Không dùng ECB cho dữ liệu nhạy cảm
+# Do Not Use ECB for Sensitive Data
 
-> **Chương:** Mật mã đối xứng  
-> **Phạm vi module:** SECURITY_KEY_MANAGEMENT_FUNDAMENTALS — hiểu vòng đời khóa mật mã từ tạo, cấp phát, lưu trữ, sử dụng, xoay vòng đến thu hồi và hủy; kết hợp mật mã đối xứng, bất đối xứng, chữ ký số, KMS/HSM, envelope encryption, kiểm soát truy cập và kiểm toán để bảo vệ khóa và dữ liệu.
+> **Chapter:** Symmetric Cryptography  
+> **Module scope:** SECURITY_KEY_MANAGEMENT_FUNDAMENTALS — understanding the cryptographic key lifecycle from generation, provisioning, storage, usage, and rotation to revocation and destruction; combining symmetric cryptography, asymmetric cryptography, digital signatures, KMS/HSM, envelope encryption, access control, and auditing to protect keys and data.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích **Electronic Codebook (ECB)** vận hành trên các khối dữ liệu như thế nào và tại sao tính **xác định** của nó làm lộ mẫu lặp.
-2. Phân tích hậu quả khi dùng AES-ECB cho file, ảnh, bản ghi cơ sở dữ liệu hoặc trường dữ liệu nhạy cảm, kể cả khi thuật toán AES và độ dài khóa đều mạnh.
-3. Nhận diện ECB trong thiết kế, cấu hình và mã Java/JCA; hiểu vì sao **padding**, đổi khóa định kỳ hay giấu tên thuật toán không khắc phục vấn đề cốt lõi.
-4. Biết khi nào nên sử dụng **authenticated encryption with associated data (AEAD)** như AES-GCM, yêu cầu không tái sử dụng nonce với cùng khóa và xác thực authentication tag.
-5. Thiết kế luồng mã hóa dữ liệu dùng **DEK/KEK, KMS/HSM và envelope encryption**, đồng thời phân biệt mã hóa dữ liệu với kiểm soát truy cập và kiểm toán.
-6. Lập kế hoạch chuyển đổi dữ liệu cũ mã hóa bằng ECB sang cơ chế an toàn hơn, không gây mất khả năng đọc bản ghi lịch sử hoặc backup.
+1. Explain how **Electronic Codebook (ECB)** operates on data blocks and why its **deterministic** nature leaks repeating patterns.
+2. Analyze the consequences of using AES-ECB for files, images, database records, or sensitive fields, even when the AES algorithm and key lengths are strong.
+3. Recognize ECB in designs, configurations, and Java/JCA code; understand why **padding**, periodic key rotation, or hiding the algorithm name does not solve the core issue.
+4. Know when to use **authenticated encryption with associated data (AEAD)** such as AES-GCM, the requirement never to reuse nonces under the same key, and authentication tag verification.
+5. Design data encryption flows using **DEK/KEK, KMS/HSM, and envelope encryption**, while distinguishing data encryption from access control and auditing.
+6. Plan migration of legacy ECB-encrypted data to safer mechanisms without losing the ability to read historical records or backups.
 
-## 2. ECB là gì?
+## 2. What is ECB?
 
-**ECB (Electronic Codebook)** là một *mode of operation* của mật mã khối. Với AES, kích thước **mỗi block là 128 bit (16 byte)**, bất kể khóa AES dài 128, 192 hay 256 bit.
+**ECB (Electronic Codebook)** is a *mode of operation* for block ciphers. With AES, **each block is 128 bits (16 bytes)**, regardless of whether the AES key is 128, 192, or 256 bits long.
 
-ECB chia plaintext thành các khối có kích thước cố định. Mỗi khối được mã hóa **độc lập** bằng cùng một khóa:
+ECB splits plaintext into fixed-size blocks. Every block is encrypted **independently** with the same key:
 
 ```text
 Plaintext:  P1          P2          P3          P4
@@ -28,75 +28,75 @@ Plaintext:  P1          P2          P3          P4
 Ciphertext: C1          C2          C3          C4
 ```
 
-Với khóa `K` và phép mã hóa một khối `E_K`:
+With key `K` and single-block encryption `E_K`:
 
 \[
 C_i = E_K(P_i)
 \]
 
-Đối với plaintext nhiều khối có padding thích hợp ở khối cuối:
+For multi-block plaintext with appropriate padding on the final block:
 
 \[
 \operatorname{ECB}_K(P_1 \| P_2 \| \dots \| P_n)
 = E_K(P_1) \| E_K(P_2) \| \dots \| E_K(P_n)
 \]
 
-**Hệ quả quyết định:** nếu hai khối plaintext bằng nhau và được mã hóa **bằng cùng khóa**, hai khối ciphertext tương ứng cũng bằng nhau:
+**Decisive consequence:** if two plaintext blocks are equal and encrypted **under the same key**, their corresponding ciphertext blocks are also equal:
 
 \[
 P_i = P_j \implies E_K(P_i) = E_K(P_j)
 \]
 
-ECB không có IV/nonce cho từng thông điệp hay cơ chế ngẫu nhiên hóa các khối giống nhau. Tính xác định này chính là nguồn gốc của sự rò rỉ cấu trúc.
+ECB has no per-message IV/nonce or mechanism to randomize identical blocks. This determinism is the root cause of structural leakage.
 
-### 2.1. Ví dụ khối trùng nhau
+### 2.1. Example of identical blocks
 
-Giả sử ký hiệu `A` là một khối 16 byte giống hệt nhau, `B` là khối 16 byte khác:
+Let `A` represent an identical 16-byte block and `B` another 16-byte block:
 
-| Vị trí | Plaintext | Ciphertext AES-ECB với cùng khóa |
+| Position | Plaintext | AES-ECB ciphertext under same key |
 | --- | --- | --- |
-| Khối 1 | A | X |
-| Khối 2 | B | Y |
-| Khối 3 | A | X |
-| Khối 4 | A | X |
-| Khối 5 | B | Y |
+| Block 1 | A | X |
+| Block 2 | B | Y |
+| Block 3 | A | X |
+| Block 4 | A | X |
+| Block 5 | B | Y |
 
-Bên quan sát ciphertext nhìn thấy chuỗi `X - Y - X - X - Y`. Họ chưa cần biết khóa hay nội dung đầy đủ của `A` và `B` để nhận ra: vị trí 1, 3, 4 chứa plaintext giống nhau; vị trí 2 và 5 cũng giống nhau.
+An observer viewing ciphertext sees the sequence `X - Y - X - X - Y`. They do not need the key or the full contents of `A` and `B` to learn: positions 1, 3, and 4 hold identical plaintext; positions 2 and 5 also match.
 
-Đối với **dữ liệu nhạy cảm**, cấu trúc đó đã là thông tin có giá trị: sự lặp lại của mẫu, bố cục biểu mẫu, phần chung của hồ sơ, trạng thái hoặc thuộc tính người dùng.
+For **sensitive data**, that structure itself is valuable information: repeating patterns, form layouts, shared record prefixes, statuses, or user attributes.
 
-### 2.2. Vì sao có thể rò rỉ dù AES vẫn mạnh?
+### 2.2. Why can it leak even though AES remains strong?
 
-**AES** là thuật toán mã hóa khối, được thiết kế chống nhiều dạng tấn công mật mã. **ECB** là cách sử dụng AES để mã hóa nhiều khối dữ liệu. Một thuật toán khối mạnh **không tự bảo đảm rằng mọi mode of operation sử dụng nó đều an toàn cho mục đích mã hóa thông điệp**.
+**AES** is a block cipher algorithm designed to resist many forms of cryptanalysis. **ECB** is a way of using AES to encrypt multi-block data. A strong block cipher **does not automatically guarantee every mode of operation using it is safe for message encryption**.
 
-Có thể có hai phát biểu đồng thời đúng:
+Two statements can be simultaneously true:
 
-- Kẻ tấn công rất khó suy ra khóa AES chỉ từ một số ciphertext.
-- Kẻ tấn công vẫn phân biệt được các khối plaintext trùng nhau, nhận biết bố cục hoặc hoán đổi khối ciphertext khi hệ thống không kiểm tra tính toàn vẹn.
+- An attacker cannot easily deduce the AES key from a set of ciphertexts.
+- An attacker can still distinguish identical plaintext blocks, discern layout, or swap ciphertext blocks when the system lacks integrity verification.
 
-**Không nên kết luận rằng ECB luôn làm lộ nguyên văn toàn bộ plaintext.** Rủi ro chính là lộ sự bằng nhau và cấu trúc của dữ liệu; mức độ khôi phục thêm thông tin phụ thuộc định dạng, tính dự đoán được của plaintext và quyền quan sát/đưa dữ liệu vào hệ thống của kẻ tấn công.
+**Never conclude that ECB always leaks the entire plaintext verbatim.** The primary risk is leaking equality and data structure; how much further data is recovered depends on format, plaintext predictability, and an attacker's ability to observe or submit data into the system.
 
-## 3. Tại sao ECB không phù hợp với dữ liệu nhạy cảm?
+## 3. Why is ECB unsuitable for sensitive data?
 
-### 3.1. Lộ mẫu lặp và cấu trúc
+### 3.1. Leaking repeating patterns and structure
 
-Khi ảnh, biểu mẫu hoặc file có nhiều khối giống nhau, các ciphertext block tương ứng cũng trùng. Nếu các khối được đặt lại đúng vị trí trong một định dạng có thể quan sát, hình dạng hoặc bố cục tổng thể vẫn có thể nhận ra.
+When images, forms, or files contain many identical blocks, the corresponding ciphertext blocks also match. If blocks remain aligned in an observable format, the overall shape or layout stays recognizable.
 
-Một hình minh họa nổi tiếng dùng ảnh một con chim cánh cụt: mã hóa phần pixel ảnh bằng ECB vẫn để lộ hoa văn lớn, vì các vùng màu giống nhau tạo khối lặp. Đây là **trực quan hóa hiện tượng**, không phải mọi file ảnh ECB đều hiển thị rõ hình gốc; mã hóa dữ liệu nén hoặc có cấu trúc khác có thể che bớt hoa văn trực quan mà **không làm ECB thành an toàn**.
+A famous illustration uses a penguin image: encrypting the image's pixel data with ECB leaves the large pattern visible because uniform color regions create repeating blocks. This is a **visualization of the phenomenon**, not a claim that every ECB file reveals a crisp picture; encrypting compressed or differently structured data can obscure visual shapes without **making ECB secure**.
 
-Trong dữ liệu nghiệp vụ, mẫu lặp có thể xuất hiện ở:
+In business data, repeating patterns appear in:
 
-- Các biểu mẫu với nhiều trường cố định hoặc khoảng trắng/padding.
-- File chứa tiêu đề, template, cấu trúc lặp hoặc bản ghi được xếp thành các khối đều nhau.
-- Các cột trạng thái có số giá trị ít (ví dụ `ACTIVE`/`SUSPENDED`), nếu đóng gói/mã hóa giống nhau và dùng lại khóa.
-- Hàng loạt bản ghi cùng tenant có cùng prefix/metadata định dạng cố định.
-- Object hoặc file được lưu với nội dung giống nhau dưới cùng khóa.
+- Forms with fixed fields or whitespace/padding.
+- Files containing headers, templates, repeated structures, or fixed-stride records.
+- Low-cardinality status columns (e.g., `ACTIVE`/`SUSPENDED`), if packaged/encrypted identically under a shared key.
+- Batches of records for the same tenant sharing identical format prefixes/metadata.
+- Objects or files stored with matching contents under the same key.
 
-### 3.2. Rò rỉ bằng nhau giữa các bản ghi ngắn
+### 3.2. Equality leakage across short records
 
-Ngay cả khi mỗi giá trị chỉ chiếm **một block**, ECB vẫn có tính xác định: cùng plaintext và cùng khóa tạo ra cùng ciphertext (khi padding/serialization cũng giống nhau).
+Even when each value spans only **one block**, ECB remains deterministic: identical plaintext under the same key yields identical ciphertext (assuming matching padding/serialization).
 
-Ví dụ một dịch vụ mã hóa trường `status` hoặc `countryCode` bằng cùng khóa AES-ECB:
+Suppose a service encrypts a `status` or `countryCode` field with the same AES-ECB key:
 
 ```text
 user 101: ACTIVE   → ciphertext X
@@ -105,124 +105,124 @@ user 103: ACTIVE   → ciphertext X
 user 104: ACTIVE   → ciphertext X
 ```
 
-Kẻ đọc database không cần giải mã vẫn có thể thống kê tần suất ciphertext, biết những bản ghi có cùng giá trị và liên kết thay đổi qua thời gian. Nếu biết trước một vài cặp plaintext/ciphertext hoặc có khả năng gửi dữ liệu lựa chọn vào dịch vụ, họ có thể học cách nhận diện một số giá trị nhạy cảm. Điều này đặc biệt đáng ngại đối với **miền dữ liệu có ít giá trị** như cờ trạng thái, giới tính được mã hóa thành danh mục, loại tài khoản hoặc vùng địa lý.
+Anyone reading the database can compute ciphertext frequencies without decrypting, identify records sharing identical values, and correlate changes over time. Given a few known plaintext/ciphertext pairs or the ability to submit chosen inputs to the service, they can map out sensitive values. This is especially concerning for **small-domain data** such as status flags, categorical gender codes, account tiers, or geographic regions.
 
-Việc chọn **AES-256 thay cho AES-128** không làm mất tính xác định của ECB. Khóa dài hơn không ngẫu nhiên hóa kết quả cho hai plaintext bằng nhau.
+Choosing **AES-256 instead of AES-128** does not eliminate ECB's determinism. A longer key does not randomize outputs for equal plaintexts.
 
-### 3.3. Không có xác thực tính toàn vẹn
+### 3.3. No integrity authentication
 
-ECB tự thân **không có authentication tag** và không phát hiện việc ciphertext bị sửa đổi/hay tráo đổi. Một attacker có thể thay thế hoặc sắp xếp lại các block ciphertext. Khi giải mã, hệ thống sẽ tạo ra các block plaintext tương ứng; kết quả có thể vẫn hợp lệ về cú pháp trong một số định dạng.
+ECB inherently **has no authentication tag** and detects neither ciphertext tampering nor block swapping. An attacker can replace or reorder ciphertext blocks. Upon decryption, the system outputs the corresponding plaintext blocks, which may still parse as syntactically valid in some formats.
 
-Ví dụ minh họa theo block:
+Block-level illustration:
 
 ```text
-Ciphertext gốc:       C_A | C_B | C_C
-Ciphertext bị tráo:   C_A | C_X | C_C
-Plaintext sau giải mã:P_A | P_X | P_C
+Original ciphertext:   C_A | C_B | C_C
+Swapped ciphertext:    C_A | C_X | C_C
+Decrypted plaintext:   P_A | P_X | P_C
 ```
 
-Kết quả tùy vào ranh giới khối, padding, định dạng dữ liệu và các kiểm tra ở lớp ứng dụng. Nhưng **không có cơ chế xác thực mật mã trong ECB để khẳng định ciphertext chưa bị can thiệp**.
+Actual outcomes depend on block boundaries, padding, data formats, and application-layer validation. Still, **ECB provides no cryptographic authentication proving ciphertext has not been altered**.
 
-Lưu ý: những chế độ chỉ mã hóa như **CBC hoặc CTR cũng không tự bảo đảm tính toàn vẹn**. Không nên “sửa” ECB bằng cách đổi sang CBC/CTR thuần mà quên bảo vệ chống sửa đổi. Với ứng dụng mới, thường nên chọn **AEAD**.
+Note: encryption-only modes such as **CBC or CTR do not guarantee integrity by themselves either**. Never "fix" ECB by switching to raw CBC/CTR while forgetting tampering protection. For new applications, generally choose **AEAD**.
 
-### 3.4. Có thể xây dựng bảng đối chiếu với dữ liệu dự đoán được
+### 3.4. Lookup tables for predictable inputs
 
-Trong những trường hợp dữ liệu đầu vào có ít lựa chọn, kẻ tấn công có **quyền thử mã hóa đầu vào đã chọn** có thể so sánh ciphertext để suy ra bản ghi được mã hóa thuộc loại nào.
+Where input data has few choices, an attacker with **permission to encrypt chosen inputs** can compare ciphertexts to infer which category an encrypted record holds.
 
-Chẳng hạn:
+For instance:
 
-- Hệ thống dùng AES-ECB với cùng khóa để lưu giá trị `role = user | admin | auditor`.
-- Một endpoint mã hóa công khai cho phép gửi các giá trị đó.
-- Kẻ tấn công so sánh ciphertext vừa nhận với ciphertext trong cơ sở dữ liệu bị lộ.
+- The system uses AES-ECB with a shared key to store `role = user | admin | auditor`.
+- A public-facing encryption endpoint accepts those values.
+- The attacker compares the returned ciphertext against ciphertexts in a leaked database.
 
-Tình huống thực tế còn phụ thuộc padding, ngữ cảnh, kiểm tra quyền, quy trình mã hóa và độ dài/định dạng plaintext. Nhưng ECB tạo điều kiện cho việc so sánh trực tiếp nếu các yếu tố đó giống nhau.
+Real-world feasibility still depends on padding, context, authorization checks, encryption workflow, and plaintext length/format. Nonetheless, ECB facilitates direct comparison whenever those align.
 
-**Không được dùng ECB để “ẩn” giá trị danh mục có miền nhỏ**. Nếu nghiệp vụ cần so khớp/tìm kiếm dữ liệu được bảo vệ, phải thiết kế riêng cho mục tiêu đó và hiểu rõ phần thông tin bị rò rỉ.
+**Never use ECB to "hide" small-domain enumerated values.** If business logic requires equality search over protected data, design specifically for that goal while accounting for leaked information.
 
-### 3.5. ECB không giấu mối quan hệ giữa các bản sao
+### 3.5. ECB does not hide relationships across copies
 
-Nếu cùng một khối dữ liệu được mã hóa nhiều lần **dưới cùng khóa**, ciphertext của khối đó không đổi. Bên quan sát có thể biết nội dung lặp, quan sát bản ghi nào có cùng giá trị qua các lần export hoặc snapshot và liên kết những đối tượng vốn cần được tách biệt.
+Encrypting the same data block multiple times **under the same key** produces identical ciphertext. An observer can spot duplicate contents, see which records share identical values across exports or snapshots, and link objects meant to remain isolated.
 
-Đặc biệt, cùng một khóa được sử dụng rộng cho **nhiều người dùng, tenant, loại dữ liệu hoặc môi trường** làm tăng phạm vi quan sát và tác động nếu quyền truy cập bị lộ.
+In particular, sharing one key widely across **multiple users, tenants, data types, or environments** widens the observation surface and breach blast radius.
 
-## 4. Những hiểu lầm thường gặp
+## 4. Common misconceptions
 
-| Nhận định | Đánh giá | Giải thích |
+| Claim | Assessment | Explanation |
 | --- | --- | --- |
-| “ECB an toàn vì dùng AES-256” | **Sai** | Sức mạnh AES không loại bỏ rò rỉ mẫu lặp của ECB. |
-| “Tôi bật PKCS5Padding nên các block khác nhau” | **Sai** | Padding chỉ xử lý khối cuối; không ngẫu nhiên hóa mọi khối giống nhau. |
-| “File đã nén thì ECB an toàn” | **Không thể kết luận** | Nén có thể giảm mẫu lặp trực quan nhưng không cung cấp bảo đảm chống rò rỉ/tấn công có chọn plaintext. |
-| “Chỉ mã hóa một block thì ECB luôn vô hại” | **Sai nếu nói chung** | Dưới cùng khóa, các giá trị một block bằng nhau vẫn có cùng ciphertext; không có xác thực. |
-| “ECB không có IV nên đỡ rủi ro dùng sai IV” | **Sai hướng** | Không có IV là một phần của lý do thiếu ngẫu nhiên hóa; nên chọn mode phù hợp và quản lý nonce/IV đúng. |
-| “Cứ xoay khóa mỗi tuần sẽ xóa được mẫu ECB” | **Sai** | Trong mỗi khoảng dùng cùng khóa, mẫu vẫn lộ; ciphertext cũ vẫn có đặc tính đó. |
-| “Thêm một chuỗi random trước dữ liệu là tương đương AEAD” | **Sai** | Random prefix không tạo cơ chế xác thực và không bảo đảm mọi khối phía sau được bảo vệ khỏi lặp. |
-| “AES/CBC/PKCS5Padding là đủ vì ciphertext không lặp như ECB” | **Chưa đủ** | CBC có yêu cầu IV và bảo vệ toàn vẹn riêng; AEAD thường phù hợp hơn cho thông điệp ứng dụng. |
-| “ECB chỉ nguy hiểm với ảnh” | **Sai** | File, cấu trúc JSON, trường CSDL, token và bản ghi ngắn đều có thể bị rò rỉ thông tin. |
-| “Khóa nằm trong HSM nên dùng ECB không sao” | **Sai** | HSM có thể bảo vệ khóa nhưng không sửa được nhược điểm của ECB khi mã hóa dữ liệu. |
+| "ECB is safe because it uses AES-256" | **False** | AES cipher strength does not eliminate ECB's repeating-pattern leakage. |
+| "I enabled PKCS5Padding so blocks differ" | **False** | Padding affects only the final block; it does not randomize identical blocks. |
+| "Compressed files are safe with ECB" | **Inconclusive** | Compression may reduce visible patterns, yet provides no guarantee against equality leaks or chosen-plaintext attacks. |
+| "Encrypting just one block makes ECB harmless" | **False in general** | Under the same key, equal single-block values still emit identical ciphertext; lacks authentication. |
+| "ECB has no IV so no risk of misusing IVs" | **Misguided** | Lacking an IV is part of why randomization is missing; pick a proper mode and manage nonces/IVs correctly. |
+| "Rotating keys weekly erases ECB patterns" | **False** | Within each window using the same key, patterns leak; old ciphertexts retain that property. |
+| "Prepending a random string before data equals AEAD" | **False** | A random prefix adds no authentication and fails to protect subsequent blocks uniformly. |
+| "AES/CBC/PKCS5Padding suffices because ciphertext doesn't repeat like ECB" | **Insufficient** | CBC requires strict IV and separate integrity protection; AEAD usually fits application messages better. |
+| "ECB is only dangerous for images" | **False** | Files, JSON payloads, DB columns, tokens, and short records all leak info. |
+| "The key sits in an HSM so ECB is fine" | **False** | An HSM protects keys, not ECB's structural leaks when encrypting data. |
 
-### 4.1. Có tình huống kỹ thuật nào ECB được sử dụng không?
+### 4.1. Are there any technical scenarios where ECB is used?
 
-ECB không phù hợp để **mã hóa thông điệp/file/bản ghi nhạy cảm nhiều khối**. Tuy nhiên, một phép mã hóa khối đơn lẻ có thể xuất hiện **bên trong cấu trúc mật mã chuẩn hóa đã được chứng minh/thiết kế riêng**, chẳng hạn các cơ chế xây dựng từ AES block cipher. Không nên nhìn thấy từ “ECB” trong một thư viện mật mã nội bộ rồi tự suy ra toàn bộ hệ thống sai; phải xem **API và mục đích cụ thể**.
+ECB is unsuitable for **encrypting multi-block sensitive messages, files, or records**. Still, a single-block cipher invocation may appear **inside standardized, proven cryptographic constructions**, such as primitives built atop the AES block cipher. Do not spot the string "ECB" inside an internal cryptographic library and jump to conclusions without checking the **exact API and purpose**.
 
-Cũng có hệ thống cũ dùng ECB với từng giá trị dữ liệu. Điều đó không phải lý do khuyên dùng ECB cho phát triển mới. Nếu cần xử lý dữ liệu lịch sử, chỉ nên giới hạn phần giải mã cũ trong đường chuyển đổi có kiểm soát.
+Legacy systems may also hold ECB data for individual fields. That is no reason to recommend ECB for new development. When handling historical data, confine legacy decryption strictly to a controlled migration path.
 
-## 5. Chọn mode mã hóa thay thế
+## 5. Choosing replacement encryption modes
 
-Đối với **thông điệp và dữ liệu ứng dụng cần bí mật và toàn vẹn**, ưu tiên **AEAD (Authenticated Encryption with Associated Data)** khi có giải pháp và thư viện phù hợp.
+For **messages and application data requiring confidentiality and integrity**, prefer **AEAD (Authenticated Encryption with Associated Data)** when suitable solutions and libraries exist.
 
-| Cơ chế | Tính bí mật khi triển khai đúng | Phát hiện sửa đổi nhờ chính mode? | Lưu ý |
+| Mechanism | Confidentiality when properly implemented | Detects tampering natively in mode? | Notes |
 | --- | --- | --- | --- |
-| **AES-ECB** | Có tính bí mật ở từng block trong điều kiện giới hạn, nhưng rò rỉ mẫu khi xử lý nhiều block | **Không** | Tránh với dữ liệu nhạy cảm |
-| **AES-CBC + padding** | Có thể bảo vệ tính bí mật với IV phù hợp | **Không** | Cần xác thực tách biệt theo thiết kế đã thẩm định; rủi ro padding oracle nếu sai |
-| **AES-CTR** | Có thể bảo vệ tính bí mật với counter/nonce không lặp | **Không** | Ciphertext có thể bị thay đổi theo cấu trúc; nonce/counter reuse đặc biệt nguy hiểm |
-| **AES-GCM** | Có, với khóa và nonce quản lý đúng | **Có** | AEAD; bảo vệ ciphertext và AAD bằng authentication tag |
-| **ChaCha20-Poly1305** | Có, với khóa và nonce quản lý đúng | **Có** | AEAD; thích hợp cho nhiều môi trường phần mềm |
-| **AES-XTS** | Dành cho thiết bị lưu trữ theo khối/sectors | **Không cung cấp AEAD toàn vẹn nói chung** | Dùng trong thiết kế mã hóa ổ đĩa, không phải thay thế chung cho mã hóa thông điệp |
+| **AES-ECB** | Limited single-block confidentiality, leaks patterns across blocks | **No** | Avoid for sensitive data |
+| **AES-CBC + padding** | Can protect confidentiality with proper IVs | **No** | Needs vetted separate authentication; padding oracle risk if flawed |
+| **AES-CTR** | Can protect confidentiality with non-repeating counter/nonce | **No** | Ciphertext malleable in structured ways; nonce/counter reuse especially dangerous |
+| **AES-GCM** | Yes, with proper key and nonce management | **Yes** | AEAD; protects ciphertext and AAD via authentication tag |
+| **ChaCha20-Poly1305** | Yes, with proper key and nonce management | **Yes** | AEAD; well suited for many software environments |
+| **AES-XTS** | Intended for block/sector storage devices | **No general AEAD integrity** | Used in disk encryption designs, not a general substitute for message encryption |
 
-**Chọn mode theo mục đích.** Ví dụ, mã hóa ổ đĩa toàn phần có thể dùng XTS theo chuẩn của nền tảng lưu trữ vì yêu cầu truy cập sector; không nên ép AES-GCM vào định dạng sector nếu không có kiến trúc metadata, nonce, tag và cập nhật nguyên tử phù hợp. Với bản ghi CSDL, file hoặc object do ứng dụng tự mã hóa, AES-GCM thường là lựa chọn dễ kiểm chứng hơn ECB.
+**Choose mode by purpose.** For example, full-disk encryption may use XTS per storage platform standards due to sector-level access; do not force AES-GCM onto raw disk sectors without proper metadata, nonce, tag, and atomic-update architecture. For DB records, files, or objects encrypted by applications, AES-GCM is usually far easier to verify than ECB.
 
-### 5.1. AEAD mang lại điều gì?
+### 5.1. What does AEAD provide?
 
-**AEAD** cung cấp hai thuộc tính khi triển khai đúng:
+**AEAD** provides two properties when implemented properly:
 
-1. **Confidentiality:** người không có khóa phù hợp không dễ khôi phục plaintext từ ciphertext.
-2. **Integrity/authenticity of encrypted data:** khi ciphertext hoặc **AAD** bị sửa mà không có khóa, thao tác giải mã đúng phải **báo lỗi xác thực**, không chấp nhận nội dung bị can thiệp.
+1. **Confidentiality:** parties lacking the proper key cannot feasibly recover plaintext from ciphertext.
+2. **Integrity/authenticity of encrypted data:** when ciphertext or **AAD** is modified without the key, proper decryption must **fail authentication**, rejecting tampered contents.
 
-**AAD (Additional Authenticated Data)** là dữ liệu được bảo vệ tính toàn vẹn nhưng không được mã hóa, ví dụ ID đối tượng, loại nội dung, phiên bản schema hoặc ngữ cảnh tenant. AAD không tự giải quyết phân quyền nghiệp vụ: ứng dụng vẫn phải kiểm tra người gọi có quyền đọc đối tượng hay không, từ danh tính được xác thực và nguồn metadata tin cậy.
+**AAD (Additional Authenticated Data)** is integrity-protected but unencrypted data, such as object ID, content type, schema version, or tenant context. AAD does not replace business authorization: the application must still check whether the caller may read the object, using authenticated identity and trusted metadata sources.
 
-### 5.2. Điều kiện quan trọng của AES-GCM
+### 5.2. Critical conditions for AES-GCM
 
-- Sử dụng khóa AES được tạo bởi **CSPRNG** hoặc KMS/HSM được phê duyệt; độ dài khóa theo chính sách, ví dụ 256 bit.
-- **Không bao giờ tái sử dụng cùng nonce với cùng khóa.** Đây là yêu cầu bảo mật quan trọng; tái sử dụng nonce AES-GCM có thể gây mất bí mật và tính xác thực.
-- Nonce **96 bit (12 byte)** là cấu hình phổ biến; cần thiết kế tạo nonce duy nhất, kể cả khi có nhiều instance, restart hay tác vụ chạy đồng thời.
-- Khi sinh nonce ngẫu nhiên, vẫn phải đánh giá xác suất trùng, **giới hạn số lần mã hóa dưới cùng khóa** và yêu cầu trong tiêu chuẩn/thư viện áp dụng. Ngẫu nhiên không có nghĩa chắc chắn duy nhất.
-- Authentication tag, thường là **128 bit**, phải được kiểm tra thành công trước khi ứng dụng chấp nhận plaintext.
-- Gửi **đúng byte AAD** khi giải mã, không thay đổi cách serialize giữa các phiên bản.
-- Lưu nonce, ciphertext, tag, wrapped DEK và version metadata cùng object theo định dạng có khả năng khôi phục.
+- Use AES keys generated by a **CSPRNG** or approved KMS/HSM; follow policy key lengths, such as 256 bits.
+- **Never reuse the same nonce with the same key.** This is a vital security requirement; AES-GCM nonce reuse can destroy confidentiality and authenticity.
+- A **96-bit (12-byte) nonce** is standard; design unique nonce generation across multiple instances, restarts, and concurrent tasks.
+- When generating random nonces, still evaluate collision odds, **cap encryptions under the same key**, and obey standard/library bounds. Random does not mean guaranteed unique.
+- Verify the authentication tag, typically **128 bits**, before accepting plaintext.
+- Pass the **exact AAD bytes** on decryption, keeping serialization invariant across versions.
+- Store nonce, ciphertext, tag, wrapped DEK, and version metadata alongside the object in a recoverable format.
 
-### 5.3. Tại sao đổi ECB thành GCM không chỉ là sửa một chuỗi?
+### 5.3. Why is replacing ECB with GCM not just editing one string?
 
-Ví dụ thay:
+For instance, changing:
 
 ```java
 Cipher.getInstance("AES/ECB/PKCS5Padding");
 ```
 
-thành:
+to:
 
 ```java
 Cipher.getInstance("AES/GCM/NoPadding");
 ```
 
-**không đủ**. AES-GCM cần tạo/quản lý nonce, sinh và kiểm tra tag, lưu metadata, có AAD nếu thiết kế dùng AAD, xử lý lỗi xác thực và kế hoạch giải mã dữ liệu cũ. Các ciphertext đã tạo bằng ECB **không thể được giải mã trực tiếp bằng GCM**; phải giải mã qua chế độ cũ trước khi mã hóa lại bằng chế độ mới.
+**is insufficient**. AES-GCM requires generating/managing nonces, generating and verifying tags, persisting metadata, supplying AAD if designed to use AAD, handling authentication errors, and planning historical data decryption. Existing ECB ciphertexts **cannot be decrypted directly with GCM**; they must be decrypted under the old mode first before re-encrypting under the new mode.
 
-Trong Java, việc gọi `Cipher.getInstance("AES")` có thể dùng mode/padding mặc định của provider; đừng dựa vào mặc định hoặc giả định nó luôn giống nhau. Hãy **chỉ định transformation đầy đủ**, với mode đã được phê duyệt.
+In Java, calling `Cipher.getInstance("AES")` can invoke provider-dependent default modes/padding; never rely on defaults or assume consistency across providers. Always **specify the full transformation** with an approved mode.
 
-## 6. Minh họa Java: thay ECB bằng AES-GCM
+## 6. Java illustration: replacing ECB with AES-GCM
 
-Ví dụ dưới đây sử dụng **Java Cryptography Architecture (JCA)** để mã hóa một thông điệp bằng AES-GCM. Nó minh họa **bước mã hóa/giải mã dữ liệu đã được cung cấp DEK**; không tự triển khai KMS, IAM, kiểm toán hay quy trình sao lưu.
+The example below uses **Java Cryptography Architecture (JCA)** to encrypt a message with AES-GCM. It illustrates **data encryption/decryption given a provided DEK**; it does not implement KMS, IAM, auditing, or backup workflows.
 
-**Giả định:** mỗi object được cấp một **DEK mới** bằng KMS hoặc bộ sinh khóa được phê duyệt. Đó là cách đơn giản để giới hạn phạm vi tác động và giảm khả năng sử dụng lại một khóa quá nhiều lần. Trong ứng dụng thật, cần kiểm tra kỹ chính sách tạo nonce và giới hạn số lần sử dụng khóa.
+**Assumption:** each object receives a **fresh DEK** from KMS or an approved generator. That is a straightforward way to bound blast radius and prevent overusing one key. In real applications, carefully check nonce generation policies and key usage limits.
 
 ```java
 import java.security.GeneralSecurityException;
@@ -268,8 +268,8 @@ public final class SafeAesGcm {
         Objects.requireNonNull(plaintext);
         Objects.requireNonNull(aad);
 
-        // Ví dụ dùng nonce ngẫu nhiên cho mỗi object có DEK riêng.
-        // Nếu tái sử dụng DEK, phải có chiến lược bảo đảm nonce không trùng.
+        // Example uses random nonce assuming per-object dedicated DEK.
+        // If reusing a DEK, enforce a non-colliding nonce strategy.
         byte[] nonce = new byte[NONCE_BYTES];
         RANDOM.nextBytes(nonce);
 
@@ -302,8 +302,8 @@ public final class SafeAesGcm {
         );
         cipher.updateAAD(aad);
 
-        // Nếu nonce, ciphertext, tag, AAD hoặc DEK sai, doFinal sẽ thất bại
-        // xác thực (thường là AEADBadTagException). Không trả plaintext.
+        // If nonce, ciphertext, tag, AAD, or DEK is wrong, doFinal fails
+        // authentication (typically AEADBadTagException). Return no plaintext.
         return cipher.doFinal(blob.ciphertextAndTag());
     }
 
@@ -315,45 +315,45 @@ public final class SafeAesGcm {
 }
 ```
 
-### 6.1. Giải thích những dòng quan trọng
+### 6.1. Explaining critical lines
 
-- `"AES/GCM/NoPadding"` chọn mode AEAD thay cho ECB. `NoPadding` **không có nghĩa bỏ kiểm tra tính toàn vẹn**; GCM xử lý dữ liệu có độ dài tùy ý và tạo tag.
-- `SecureRandom` được dùng sinh nonce; **mô hình demo giả định mỗi object một DEK**. Nếu cùng DEK dùng nhiều lần, cần kiểm soát rủi ro va chạm và áp dụng chính sách giới hạn sử dụng.
-- `GCMParameterSpec(TAG_BITS, nonce)` cấu hình tag 128 bit và nonce 12 byte.
-- `cipher.updateAAD(aad)` ràng buộc metadata không mã hóa với ciphertext. **Cả mã hóa và giải mã phải có cùng byte AAD**.
-- `cipher.doFinal(plaintext)` khi encrypt trả về ciphertext kèm authentication tag theo quy ước giao diện JCA đang dùng.
-- `cipher.doFinal(blob.ciphertextAndTag())` khi decrypt sẽ kiểm tra tag; khi thất bại phải xử lý theo nguyên tắc **fail closed**.
-- Record `EncryptedBlob` sao chép mảng để giảm rủi ro mã bên ngoài sửa nonce/ciphertext sau khi truyền dữ liệu.
+- `"AES/GCM/NoPadding"` picks an AEAD mode instead of ECB. `NoPadding` **does not mean skipping integrity checks**; GCM handles arbitrary-length data and outputs a tag.
+- `SecureRandom` generates the nonce; **the demo model assumes one DEK per object**. If reusing a DEK across multiple calls, control collision odds and enforce usage limits.
+- `GCMParameterSpec(TAG_BITS, nonce)` sets a 128-bit tag and 12-byte nonce.
+- `cipher.updateAAD(aad)` binds unencrypted metadata to ciphertext. **Both encryption and decryption require identical AAD bytes**.
+- `cipher.doFinal(plaintext)` on encrypt returns ciphertext concatenated with authentication tag per this JCA interface convention.
+- `cipher.doFinal(blob.ciphertextAndTag())` on decrypt verifies the tag; failures must **fail closed**.
+- Record `EncryptedBlob` clones arrays to reduce risk of external callers mutating nonce/ciphertext after passing data.
 
-### 6.2. Những phần hệ thống vẫn phải triển khai
+### 6.2. Parts the system still must implement
 
-Đoạn Java trên **không đủ để trở thành một dịch vụ bảo mật hoàn chỉnh**. Một luồng production còn cần:
+This Java snippet **is not enough for a complete security service**. Production flows still need:
 
-1. **Xác thực và phân quyền đối tượng:** người dùng nào được đọc/ghi bản ghi nào; không nhầm quyền gọi KMS với quyền đọc mọi dữ liệu.
-2. **Quản lý khóa:** DEK sinh từ nguồn phù hợp; KEK trong KMS/HSM; wrapped DEK lưu cùng ciphertext; key reference và version metadata.
-3. **Vòng đời plaintext DEK:** chỉ hiện diện ở thành phần cần xử lý trong thời gian ngắn; không đưa vào `String`, log, telemetry hoặc crash dump nếu tránh được. Xóa buffer do ứng dụng sở hữu có ích nhưng **không bảo đảm xóa mọi bản sao** mà JVM/thư viện/native đã tạo.
-4. **Mô hình tạo AAD chuẩn hóa:** tránh nối chuỗi mơ hồ; có schema/version; không lấy `tenantId` từ đầu vào client rồi mặc định đó là tenant được phép.
-5. **Lưu trữ và khả năng khôi phục:** ciphertext, nonce, tag, wrapped DEK, thuật toán và metadata phải nhất quán; kiểm thử dữ liệu lịch sử và backup.
-6. **Quan sát sự cố:** log key reference, danh tính, hành động và kết quả khi thích hợp; không log secret. Phát hiện số lượng unwrap bất thường hoặc quyền KMS thay đổi.
-7. **Chính sách nonce và giới hạn sử dụng:** không chia sẻ cùng DEK vô hạn trên nhiều instance mà không kiểm soát nonce.
+1. **Object authentication and authorization:** which user can read/write which record; never confuse KMS call permissions with permission to read all data.
+2. **Key management:** DEKs from approved sources; KEKs in KMS/HSM; wrapped DEKs stored alongside ciphertext; key references and version metadata.
+3. **Plaintext DEK lifecycle:** present only in components requiring processing for minimal duration; keep out of `String`, logs, telemetry, or crash dumps wherever avoidable. Clearing app-owned buffers helps yet **cannot guarantee wiping every copy** created by JVM/libraries/native code.
+4. **Canonical AAD builder:** avoid ambiguous concatenation; include schema/version; never trust client-supplied `tenantId` as authorized by default.
+5. **Storage and recoverability:** ciphertext, nonce, tag, wrapped DEK, algorithm, and metadata must stay consistent; test historical data and backups.
+6. **Incident observability:** log key reference, identity, action, and outcome appropriately; never log secrets. Detect unusual unwrap spikes or KMS permission edits.
+7. **Nonce policy and usage limits:** never share one DEK infinitely across instances without controlling nonces.
 
-## 7. Kết nối với DEK, KEK, KMS/HSM và envelope encryption
+## 7. Connecting to DEK, KEK, KMS/HSM, and envelope encryption
 
-Trong module quản lý khóa, việc loại bỏ ECB cần kết hợp **thiết kế sử dụng khóa đúng cách**. Chọn AES-GCM trong code chưa đủ nếu DEK được hardcode hoặc một tài khoản có thể giải bọc tất cả DEK một cách tùy ý.
+In key management, eliminating ECB must pair with **proper key usage design**. Picking AES-GCM in code is insufficient if DEKs are hardcoded or one account can unwrap every DEK arbitrarily.
 
-### 7.1. Mô hình đề xuất cho file hoặc bản ghi nhạy cảm
+### 7.1. Recommended model for sensitive files or records
 
-- **DEK (Data Encryption Key):** khóa đối xứng được dùng trực tiếp để mã hóa dữ liệu bằng AES-GCM.
-- **KEK (Key Encryption Key):** khóa dùng để bọc/bảo vệ DEK. Một ứng dụng có thể gọi KEK cấp cao là *master key*.
-- **KMS:** quản lý KEK, quyền, trạng thái, vòng đời và log của các API liên quan.
-- **HSM:** mô-đun có thể bảo vệ vật liệu khóa và thao tác mật mã trong ranh giới an toàn; KMS có thể sử dụng HSM nội bộ.
-- **Wrapped DEK:** bản DEK đã được bọc; lưu được cùng ciphertext theo thiết kế chính sách và định dạng.
+- **DEK (Data Encryption Key):** symmetric key directly encrypting data with AES-GCM.
+- **KEK (Key Encryption Key):** key wrapping/protecting DEKs. Applications may refer to top-tier KEKs as *master keys*.
+- **KMS:** manages KEKs, permissions, states, lifecycle, and API logs.
+- **HSM:** module protecting key material and cryptographic operations inside a secure hardware boundary; KMS may use HSMs underneath.
+- **Wrapped DEK:** protected DEK stored alongside ciphertext per policy and format design.
 
 ```mermaid
 flowchart TD
-    A["Workload đã xác thực + quyền truy cập object"] --> B["KMS kiểm soát KEK"]
-    B -->|"Tạo/unwrap DEK theo policy"| C["DEK trong phiên xử lý"]
-    D["Plaintext dữ liệu"] --> E["AES-GCM encrypt với nonce + AAD"]
+    A["Authenticated workload + object permission"] --> B["KMS controls KEK"]
+    B -->|"Create/unwrap DEK per policy"| C["DEK in processing session"]
+    D["Plaintext data"] --> E["AES-GCM encrypt with nonce + AAD"]
     C --> E
     E --> F["Ciphertext + tag"]
     B --> G["Wrapped DEK"]
@@ -362,21 +362,21 @@ flowchart TD
     I["Nonce, AAD schema, key reference, format version"] --> H
 ```
 
-Khi đọc, ứng dụng phải **kiểm tra quyền đối tượng**, tải ciphertext và metadata, dùng danh tính hợp lệ yêu cầu KMS giải bọc DEK, rồi giải mã **với đúng nonce/tag/AAD**. Nếu authentication tag không hợp lệ, không được trả plaintext.
+On read, the application must **verify object authorization**, load ciphertext and metadata, use its valid identity to ask KMS to unwrap the DEK, then decrypt **with exact nonce/tag/AAD**. If the authentication tag is invalid, never return plaintext.
 
-KMS/HSM giải quyết phần quan trọng về **quản lý khóa** nhưng không biến AES-ECB thành chế độ mã hóa an toàn. Ngược lại, **AES-GCM đúng thuật toán** nhưng DEK lộ ra log hoặc IAM cấp quyền unwrap không kiểm soát vẫn có thể làm lộ dữ liệu.
+KMS/HSM solves critical **key management** problems, yet cannot make AES-ECB a safe mode. Conversely, **proper AES-GCM** with DEKs leaked to logs or unrestricted IAM unwrap rights still exposes data.
 
-### 7.2. Khóa phải gắn với phạm vi dữ liệu
+### 7.2. Keys must align with data scope
 
-Một DEK có thể áp dụng theo file, object, record, tenant hoặc partition. Phạm vi rộng giảm overhead nhưng tăng lượng dữ liệu bị ảnh hưởng nếu khóa lộ. Phạm vi hẹp hạn chế tác động nhưng tăng số wrapped DEK, metadata và thao tác KMS.
+A DEK can scope to a file, object, record, tenant, or partition. Broad scope lowers overhead yet enlarges blast radius on key compromise. Narrow scope contains damage yet increases wrapped DEKs, metadata, and KMS calls.
 
-Đối với dữ liệu nhạy cảm, có thể chọn **mỗi object một DEK** để đơn giản hóa giới hạn sử dụng và cô lập dữ liệu. Không phải mọi hệ thống đều cần per-record DEK; lựa chọn còn phụ thuộc yêu cầu bảo mật, hiệu năng, chi phí và khả năng vận hành.
+For sensitive data, choosing **one DEK per object** simplifies usage limits and isolates data. Not every system needs per-record DEKs; weigh security requirements, performance, cost, and operability.
 
-Không tái sử dụng DEK giữa **development, staging và production**. Với đa tenant, cần bảo đảm tenant này không có đường dùng KMS giải bọc DEK của tenant khác, kể cả khi ciphertext được truy cập do lỗi ở lớp storage.
+Never reuse DEKs across **development, staging, and production**. In multi-tenant platforms, ensure one tenant has no path via KMS to unwrap another tenant's DEK, even if ciphertext is accessed via a storage-layer bug.
 
-### 7.3. Cần lưu những metadata nào?
+### 7.3. What metadata should be stored?
 
-Một object mã hóa bằng AEAD có thể có định dạng minh họa như sau:
+An AEAD-encrypted object might use an illustrative format like:
 
 ```json
 {
@@ -392,235 +392,235 @@ Một object mã hóa bằng AEAD có thể có định dạng minh họa như s
 }
 ```
 
-Đây chỉ là metadata mẫu, không chứa giá trị khóa thật. **Không lưu plaintext DEK** vào trường dữ liệu hoặc log. Khi dữ liệu được đưa vào AAD, phải chọn serialization xác định, có phiên bản và **không mù quáng tin metadata do client cung cấp**.
+This is sample metadata only, holding no real key values. **Never store plaintext DEKs** in data fields or logs. When fields enter AAD, use deterministic versioned serialization and **never blindly trust client-supplied metadata**.
 
-### 7.4. Khi cần tìm kiếm trên dữ liệu nhạy cảm
+### 7.4. When sensitive data needs to be searchable
 
-Một lý do nhóm phát triển đôi khi chọn ECB là “cùng plaintext luôn cho cùng ciphertext nên truy vấn bằng nhau dễ”. Đây là **sự đánh đổi bảo mật nguy hiểm**, nhất là với giá trị có miền nhỏ.
+One reason teams sometimes pick ECB is "identical plaintext always yields identical ciphertext so equality queries are easy." That is a **dangerous security trade-off**, especially for small-domain fields.
 
-Tùy nghiệp vụ, có thể cân nhắc:
+Depending on business needs, consider:
 
-- Tách **mã hóa dữ liệu** bằng AEAD khỏi **cơ chế tìm kiếm** được thiết kế riêng.
-- Với một số yêu cầu so khớp chính xác, sử dụng chỉ mục dựa trên **HMAC có khóa riêng** và thiết kế quản trị truy cập; cần phân tích rò rỉ tần suất, khả năng suy đoán khi khóa/endpoint bị lạm dụng và chính sách xoay khóa chỉ mục.
-- Sử dụng tokenization hoặc nền tảng tìm kiếm hỗ trợ bảo vệ dữ liệu khi đáp ứng mô hình đe dọa, cùng kiểm soát quyền và logging.
+- Separating **data encryption** (AEAD) from a **purpose-built search index**.
+- For certain exact-match needs, building a keyed **HMAC index** with dedicated keys and access governance; evaluate frequency leakage, guessability if keys/endpoints are abused, and index key rotation policies.
+- Using tokenization or data-protection-aware search platforms matching the threat model, alongside access controls and logging.
 
-Không coi các phương pháp trên tự động có độ bảo mật bằng **mã hóa ngẫu nhiên hóa** trong mọi ngữ cảnh. Một chỉ mục tìm kiếm theo equality thường **tiết lộ quan hệ bằng nhau** theo thiết kế; phải chấp nhận và kiểm soát mức rò rỉ đó, không giấu nó bằng ECB.
+Never treat those techniques as equivalent in secrecy to **randomized encryption** in every scenario. Equality indexes **intentionally leak equality** by design; accept and govern that leakage explicitly instead of hiding behind ECB.
 
-## 8. Vòng đời khóa ảnh hưởng đến quyết định thay ECB
+## 8. How key lifecycle affects the decision to replace ECB
 
-Nếu một hệ thống đang dùng AES-ECB với DEK cũ, việc cải tiến mode phải đi cùng **quản lý vòng đời khóa**.
+When migrating a system off AES-ECB using legacy DEKs, mode upgrades must align with **key lifecycle management**.
 
-| Giai đoạn | Nội dung cần kiểm soát khi thay ECB |
+| Phase | Controls needed when replacing ECB |
 | --- | --- |
-| **Tạo khóa** | Tạo DEK/KEK bằng CSPRNG, KMS/HSM hoặc giải pháp được phê duyệt; không hardcode |
-| **Cấp phát** | Gắn khóa đúng ứng dụng, môi trường, tenant, mục đích và chính sách IAM |
-| **Sử dụng** | Code ghi mới chỉ dùng mode đã được phê duyệt; nonce/AAD đúng; không gọi ECB để mã hóa dữ liệu mới |
-| **Lưu trữ** | Lưu wrapped DEK, nonce/tag và metadata; tách quyền đọc DB khỏi quyền unwrap |
-| **Xoay vòng** | Quy định khi nào thay DEK, khi nào chỉ rewrap bằng KEK mới; kiểm thử decrypt lịch sử |
-| **Thu hồi** | Ngăn workload hoặc identity bị nghi lộ gọi KMS; đánh giá DEK dạng rõ đã bị sao chép |
-| **Khôi phục** | Giữ khả năng đọc dữ liệu cũ và backup trong thời gian migration, rồi loại bỏ phụ thuộc có kiểm soát |
-| **Hủy** | Xác minh dữ liệu và backup cần thiết không còn phụ thuộc trước khi hủy DEK/KEK cũ |
+| **Generation** | Generate DEK/KEK via CSPRNG, KMS/HSM, or approved tooling; never hardcode |
+| **Provisioning** | Bind keys properly to app, environment, tenant, purpose, and IAM policies |
+| **Usage** | New write paths use only approved modes; valid nonces/AAD; stop calling ECB for new data |
+| **Storage** | Persist wrapped DEKs, nonces/tags, and metadata; separate DB read rights from unwrap rights |
+| **Rotation** | Define when to replace DEKs vs. rewrap under new KEKs; test historical decryption |
+| **Revocation** | Block suspected compromised workloads/identities from calling KMS; assess copied plaintext DEKs |
+| **Recovery** | Maintain legacy data and backup readability during migration, then retire dependencies cleanly |
+| **Destruction** | Confirm required data and backups no longer depend on legacy DEKs/KEKs before destroying them |
 
-**Đổi KEK và rewrap DEK không thay đổi ciphertext ECB.** Chỉ thay lớp bọc khóa sẽ không xóa các mẫu lặp đã lộ trong ciphertext cũ. Để loại bỏ rủi ro của ECB trên dữ liệu lưu trữ, phải **giải mã dữ liệu cũ theo cơ chế hợp lệ rồi mã hóa lại bằng mode được phê duyệt**, có thể đồng thời sử dụng DEK mới.
+**Rotating KEKs and rewrapping DEKs does not alter ECB ciphertext.** Changing only the key-wrapping layer leaves repeating patterns intact in old ciphertexts. To eliminate ECB exposure on stored data, **decrypt old data via an authorized path and re-encrypt with an approved mode**, ideally using a fresh DEK too.
 
-Nếu DEK cũ từng bị lộ, chuyển sang GCM nhưng **dùng lại DEK đã bị lộ** không bảo đảm bí mật. Cần sinh DEK mới, đánh giá dữ liệu đã bị truy cập, bản sao lịch sử và giới hạn quyền sử dụng trong tương lai.
+If legacy DEKs were ever compromised, switching to GCM while **reusing compromised DEKs** does not restore confidentiality. Generate fresh DEKs, audit accessed data and historical copies, and restrict future usage.
 
-## 9. Kế hoạch chuyển dữ liệu ECB sang AEAD
+## 9. Plan for migrating ECB data to AEAD
 
-Đổi thuật toán/mode của một hệ thống có dữ liệu đang hoạt động cần kế hoạch migration để tránh gián đoạn, mất dữ liệu hoặc bỏ sót các bản ghi cũ.
+Changing algorithms/modes in a system with live data requires a migration plan to prevent outages, data loss, or stranded old records.
 
-### 9.1. Bước 1 — Kiểm kê phạm vi
+### 9.1. Step 1 — Inventory scope
 
-Xác định:
+Determine:
 
-- Hệ thống và trường dữ liệu nào đang dùng ECB; loại thuật toán, khóa, padding, provider và encoding cũ.
-- Những ứng dụng nào ghi hoặc đọc dữ liệu ECB, gồm ứng dụng nền, báo cáo, tích hợp và backup.
-- Có bao nhiêu object/bản ghi, dung lượng, phân loại dữ liệu và owner.
-- ECB đang dùng khóa chung, per-tenant hay per-object; những KEK/DEK nào liên quan.
-- Có thông tin kiểm tra toàn vẹn độc lập hay không; dữ liệu cũ **không tự có authentication tag**.
-- Dữ liệu bản cũ có các ràng buộc nghiệp vụ cần kiểm tra sau khi decrypt hay không.
-- Chức năng tìm kiếm bằng ciphertext equality nào đang phụ thuộc tính xác định của ECB.
+- Which systems and columns/fields use ECB; exact legacy algorithm, keys, padding, provider, and encoding.
+- Which applications write or read ECB data, including background jobs, reports, integrations, and backups.
+- Record/object counts, volume, data classification, and owners.
+- Whether ECB shares a single key, per-tenant keys, or per-object keys; which KEKs/DEKs are involved.
+- Whether independent integrity checks exist; legacy data **lacks native authentication tags**.
+- Whether legacy data has business constraints to validate after decryption.
+- Which ciphertext-equality searches rely on ECB determinism.
 
-Ví dụ với Java, những chuỗi như `AES/ECB/PKCS5Padding`, `AES/ECB/NoPadding`, `DES/ECB` hoặc `Cipher.getInstance("AES")` là các vị trí **cần kiểm tra**. Trường hợp không chỉ định mode có thể phụ thuộc provider; phải xác minh thực tế thay vì kết luận từ tên gọi.
+In Java, occurrences like `AES/ECB/PKCS5Padding`, `AES/ECB/NoPadding`, `DES/ECB`, or `Cipher.getInstance("AES")` require **inspection**. Unspecified modes depend on the provider; verify actual runtime behavior instead of guessing from names.
 
-### 9.2. Bước 2 — Thiết kế định dạng mới có version
+### 9.2. Step 2 — Design a versioned new format
 
-Tạo định dạng dữ liệu đủ để giải mã ổn định:
+Create a data format sufficient for stable decryption:
 
 ```text
 version | algorithm | key-reference | wrapped-DEK | nonce | ciphertext+tag | AAD-schema
 ```
 
-Ví dụ quy ước:
+Example convention:
 
-- **Version 1:** AES-ECB, chỉ hỗ trợ **đọc cũ có kiểm soát** trong giai đoạn chuyển đổi.
-- **Version 2:** AES-GCM, ghi mới và đọc mới; có nonce, tag, wrapped DEK và AAD schema.
+- **Version 1:** AES-ECB, supporting **controlled legacy reads only** during transition.
+- **Version 2:** AES-GCM, handling new writes and reads; carries nonce, tag, wrapped DEK, and AAD schema.
 
-Không suy đoán dữ liệu cũ/mới bằng độ dài hoặc prefix ciphertext tùy ý nếu có thể lưu **formatVersion** minh bạch và đáng tin cậy. Không chọn thuật toán giải mã bằng chuỗi do client cung cấp mà không có chính sách cho phép.
+Do not guess old vs. new records from ciphertext length or arbitrary prefixes if an explicit, trusted **formatVersion** can be stored. Never pick decryption algorithms from client-supplied strings outside an approved policy.
 
-### 9.3. Bước 3 — Triển khai luồng “đọc cũ, ghi mới”
+### 9.3. Step 3 — Deploy a "read old, write new" pipeline
 
 ```mermaid
 flowchart TD
-    A["Nhận yêu cầu đọc object"] --> B{"Format version?"}
-    B -->|"v2"| C["KMS unwrap DEK phù hợp"]
+    A["Receive object read request"] --> B{"Format version?"}
+    B -->|"v2"| C["KMS unwraps matching DEK"]
     C --> D["AES-GCM decrypt + verify tag/AAD"]
-    D --> E["Trả plaintext sau kiểm tra quyền"]
-    B -->|"v1"| F["Chỉ luồng legacy được cấp quyền"]
-    F --> G["ECB decrypt theo định dạng/khóa cũ"]
-    G --> H["Kiểm tra dữ liệu nghiệp vụ và nguồn gốc"]
+    D --> E["Return plaintext after permission check"]
+    B -->|"v1"| F["Authorized legacy path only"]
+    F --> G["ECB decrypt per legacy format/key"]
+    G --> H["Validate business invariants and origin"]
     H --> E
-    I["Ghi object mới hoặc cập nhật"] --> J["Tạo DEK mới + nonce"]
-    J --> K["AES-GCM encrypt, lưu v2 + wrapped DEK"]
+    I["Write new or updated object"] --> J["Generate fresh DEK + nonce"]
+    J --> K["AES-GCM encrypt, store v2 + wrapped DEK"]
 ```
 
-Trong quá trình chuyển đổi:
+During migration:
 
-1. **Tất cả write mới** dùng format v2/AEAD.
-2. **Read format v1** chỉ tồn tại trong luồng legacy được kiểm soát quyền, có telemetry và kế hoạch loại bỏ.
-3. **Không đưa dữ liệu v1 chưa xác thực** vào logic nghiệp vụ nhạy cảm mà thiếu kiểm tra định dạng, toàn vẹn nghiệp vụ hoặc nguồn dữ liệu theo khả năng.
-4. Có giới hạn, cảnh báo và báo cáo để thấy số object v1 còn lại.
-5. Không để lỗi parse, lỗi padding hay khác biệt phản hồi của đường legacy trở thành **oracle** cung cấp thông tin cho attacker qua API công khai.
+1. **All new writes** use v2/AEAD format.
+2. **v1 reads** exist only behind controlled legacy paths with telemetry and a retirement timeline.
+3. **Never feed unauthenticated v1 data** into sensitive business logic without validating format, business invariants, and data provenance where feasible.
+4. Set limits, alerts, and dashboards tracking remaining v1 objects.
+5. Never let parse errors, padding errors, or legacy-path response differences become an **oracle** leaking info to attackers over public APIs.
 
-### 9.4. Bước 4 — Migrate theo lô và kiểm tra
+### 9.4. Step 4 — Batch migrate and verify
 
-Một quá trình migration có kiểm soát nên:
+A controlled migration should:
 
-1. Chọn nhóm dữ liệu thử nghiệm, gồm bản ghi bình thường, biên, dữ liệu Unicode, file lớn, dữ liệu trống và dữ liệu lịch sử.
-2. Đọc ciphertext v1 và **giải mã trong thành phần tin cậy** bằng đúng khóa/mode/padding đã triển khai.
-3. Kiểm tra dữ liệu sau giải mã. Vì ECB cũ không có xác thực, không thể coi plaintext giải mã được là bằng chứng nó chưa từng bị sửa.
-4. Sinh **DEK mới** theo thiết kế, tạo nonce, AAD và mã hóa AEAD thành v2; lưu metadata cùng ciphertext.
-5. Ghi kết quả **nguyên tử hoặc có cơ chế phục hồi/checkpoint** để tránh object chứa ciphertext mới nhưng wrapped DEK/metadata chưa cập nhật.
-6. Giải mã thử v2 và so sánh kết quả với plaintext hợp lệ ban đầu theo cách không làm lộ dữ liệu qua log.
-7. Ghi checkpoint, kết quả và metric; hỗ trợ retry idempotent và xử lý cập nhật đồng thời.
-8. Chuyển lần lượt các bản ghi, kiểm tra đối soát và theo dõi tỷ lệ v1/v2 giảm theo kế hoạch.
-9. Test backup, restore, replica và các hệ thống đọc phụ trợ trước khi tắt đường decrypt v1.
+1. Select a test cohort covering normal records, edge cases, Unicode data, large files, empty values, and historical rows.
+2. Read v1 ciphertext and **decrypt inside a trusted component** using the exact legacy key/mode/padding.
+3. Validate decrypted data. Because legacy ECB lacks authentication, successful decryption does not prove data wasn't altered.
+4. Generate a **fresh DEK** per design, create nonce and AAD, and AEAD-encrypt into v2; store metadata with ciphertext.
+5. Persist results **atomically or with checkpoint/recovery** so objects never end up with new ciphertext paired with stale wrapped DEK/metadata.
+6. Test-decrypt v2 and compare against original valid plaintext without logging sensitive contents.
+7. Record checkpoints, results, and metrics; handle idempotent retries and concurrent updates.
+8. Migrate records incrementally, reconcile counts, and monitor v1/v2 ratios trending downward per plan.
+9. Test backups, restores, replicas, and secondary readers before turning off the v1 decrypt path.
 
-**Cẩn trọng với backup và dữ liệu sao chép:** backup tạo trước migration vẫn có ciphertext ECB; có thể cần giữ đường giải mã cũ trong thời gian retention hợp lệ, bảo vệ khóa legacy ở chế độ hạn chế và hủy khi thực sự không còn phụ thuộc.
+**Mind backups and replicas:** backups taken pre-migration still hold ECB ciphertext; retain legacy decryption capabilities strictly restricted for valid retention windows, and destroy legacy keys only when no dependencies survive.
 
-### 9.5. Bước 5 — Tắt ECB đúng thời điểm
+### 9.5. Step 5 — Decommission ECB at the right time
 
-Khi không còn dữ liệu hoạt động v1 và đã giải quyết yêu cầu backup/retention:
+Once zero active v1 records remain and backup/retention needs are satisfied:
 
-- Chặn toàn bộ **encrypt bằng ECB** trong code, cấu hình và thư viện mới.
-- Hạn chế rồi loại bỏ **decrypt legacy** khỏi đường xử lý thông thường theo kế hoạch.
-- Thu hồi quyền dùng khóa cũ; chỉ giữ decrypt-only nếu thật sự còn dữ liệu cần đọc.
-- Kiểm tra lộ DEK, IAM, KMS grants và điểm lưu trữ khóa.
-- Cập nhật runbook, tài liệu, audit và quy tắc static analysis/build để phát hiện ECB tái xuất hiện.
-- Phê duyệt hủy DEK/KEK cũ sau khi có bằng chứng không còn phụ thuộc.
+- Block all **ECB encryption** in code, config, and new dependencies.
+- Restrict and remove **legacy decryption** from regular request paths per schedule.
+- Revoke old key permissions; retain decrypt-only solely if archival data genuinely requires reading.
+- Audit DEK exposure, IAM, KMS grants, and key storage locations.
+- Update runbooks, docs, audits, and static-analysis/build rules to catch any reintroduction of ECB.
+- Approve destroying legacy DEKs/KEKs after proving zero remaining dependencies.
 
-**Không xóa khóa hoặc code legacy chỉ vì tỷ lệ migration hiển thị 100%** nếu hệ thống DR và backup dài hạn chưa được kiểm thử.
+**Never delete legacy keys or code solely because live migration dashboards hit 100%** before testing DR and long-term backups.
 
-## 10. Kịch bản thực tế: rò rỉ quan hệ giữa hồ sơ khách hàng
+## 10. Real-world scenario: relationship leakage among customer profiles
 
-Giả sử ứng dụng quản lý khách hàng lưu `loyaltyTier` theo các giá trị `BRONZE`, `SILVER`, `GOLD` và `PLATINUM`. Nhà phát triển dùng AES-ECB với một khóa chung để mã hóa cột này.
+Suppose a CRM stores `loyaltyTier` holding `BRONZE`, `SILVER`, `GOLD`, or `PLATINUM`. Developers encrypted that column with AES-ECB under a shared key.
 
-### 10.1. Điều gì có thể bị lộ?
+### 10.1. What can leak?
 
-Khi database bị đọc trái phép, các giá trị plaintext giống nhau tạo ra ciphertext giống nhau. Dù attacker không biết ban đầu ciphertext nào là `GOLD`, họ có thể:
+When the database is read without authorization, identical plaintexts yield identical ciphertexts. Even without knowing upfront which ciphertext means `GOLD`, an attacker can:
 
-- Thấy tỷ lệ bản ghi có cùng trạng thái.
-- Liên kết các khách hàng mang cùng trạng thái.
-- Quan sát ai thay trạng thái qua snapshot.
-- Kết hợp dữ liệu phụ đã biết để gán nhãn cho ciphertext phổ biến.
+- Observe the distribution/share of records holding identical statuses.
+- Group customers sharing the same tier.
+- Track tier upgrades/downgrades across snapshots.
+- Correlate known auxiliary info to label common ciphertexts.
 
-Nếu có một API cho phép người dùng tạo hồ sơ với một trạng thái cụ thể và nhận ciphertext qua lỗ hổng khác, attacker có thể sử dụng kết quả đó để đối chiếu. **Mật mã không bị “phá khóa” theo nghĩa suy ra AES key**; hệ thống đang rò rỉ thông tin do mode và thiết kế dữ liệu.
+If an API lets a user set a profile to a chosen tier and inspect ciphertext via another leak, the attacker builds a lookup mapping. **The cipher wasn't "cracked" to recover the AES key**; the system leaked information via mode and data design.
 
-### 10.2. Sửa ở mức kiến trúc
+### 10.2. Architectural fix
 
-Phương án:
+Solution:
 
-1. Mỗi object hoặc nhóm dữ liệu có DEK với phạm vi rõ ràng.
-2. Mã hóa trạng thái bằng AEAD với nonce duy nhất dưới cùng DEK; ràng buộc object/tenant qua AAD.
-3. Lưu wrapped DEK được bảo vệ bằng KEK trong KMS.
-4. Quyền DB và quyền giải bọc KMS phải tách biệt; ứng dụng kiểm tra quyền đối tượng.
-5. Nếu cần lọc theo tier, thiết kế cơ chế tìm kiếm/analytics phù hợp với yêu cầu, **phân tích mức rò rỉ** và giới hạn quyền; không dựa vào ECB.
-6. Migrate dữ liệu lịch sử, kiểm tra kết quả, giảm phạm vi sử dụng khóa cũ và audit.
+1. Give each object or data group a clearly scoped DEK.
+2. Encrypt tiers with AEAD and per-DEK unique nonces; bind object/tenant via AAD.
+3. Store wrapped DEKs protected by a KEK in KMS.
+4. Separate DB permissions from KMS unwrap rights; enforce object permissions in the application.
+5. If filtering by tier is required, design a search/analytics mechanism matching requirements, **analyze its leakage profile**, and restrict access; never rely on ECB.
+6. Migrate historical records, verify results, narrow legacy key access, and audit.
 
-### 10.3. Đánh giá rủi ro còn lại
+### 10.3. Residual risk assessment
 
-Ngay cả khi đã thay ECB bằng AES-GCM, nếu API trả toàn bộ hồ sơ khách hàng cho mọi tài khoản đăng nhập thì dữ liệu vẫn bị lộ. Hoặc nếu KMS cho phép một service account bất kỳ unwrap mọi DEK thì attacker chiếm account đó vẫn có thể giải mã.
+Even after replacing ECB with AES-GCM, if an API dumps full customer profiles to any logged-in user, data still leaks. Or if KMS lets an arbitrary service account unwrap any DEK, an attacker compromising that account still decrypts everything.
 
-**Mã hóa an toàn là một lớp**, cần phối hợp kiểm soát truy cập, phân tách nhiệm vụ, giám sát, bảo vệ backup và vòng đời khóa.
+**Secure encryption is one layer**, requiring access control, separation of duties, monitoring, backup security, and key lifecycle governance.
 
-## 11. Kiểm thử và kiểm toán sau khi loại bỏ ECB
+## 11. Testing and auditing after eliminating ECB
 
-Các mục cần kiểm tra:
+Items to verify:
 
-| Đối tượng | Kiểm tra đề xuất | Kỳ vọng |
+| Target | Recommended check | Expected outcome |
 | --- | --- | --- |
-| **Cấu hình mật mã** | Tìm ECB/legacy transformation trong code, cấu hình và thư viện sử dụng | Không có đường ghi dữ liệu nhạy cảm bằng ECB |
-| **Thực thi AES-GCM** | Kiểm thử encrypt/decrypt đúng, sai tag, sai nonce, sai AAD, ciphertext bị sửa | Đọc đúng khi hợp lệ; giải mã thất bại khi sai |
-| **Nonce** | Đánh giá cấp phát nonce với nhiều instance, restart, retry, re-encryption | Không có đường tái sử dụng nonce với cùng DEK theo thiết kế |
-| **Metadata** | Đọc lại dữ liệu qua version, thuật toán, key reference, nonce, tag | Đủ thông tin và nhất quán qua các phiên bản |
-| **DEK/KEK** | Kiểm tra wrapped DEK, quyền gọi KMS và quyền truy cập object | Không lưu plaintext key, không cấp quyền unwrap tràn lan |
-| **Migration** | Đối soát object v1/v2, kiểm tra dữ liệu đã giải mã, retry | Không thiếu, trùng hoặc mất khả năng đọc |
-| **Backup/DR** | Restore snapshot trước và sau migration với khóa tương ứng | Phục hồi hợp lệ, chỉ hủy khóa khi hết phụ thuộc |
-| **Audit** | Log thay policy, KMS usage và lỗi giải mã ở mức metadata | Phát hiện bất thường nhưng không lộ plaintext/key |
-| **Phân quyền tenant** | Thử user/tenant A truy cập ciphertext của tenant B | Bị từ chối ở lớp nghiệp vụ/KMS theo thiết kế |
-| **Xử lý sự cố** | Diễn tập nghi DEK hoặc credential KMS bị lộ | Có thể thu hồi quyền, thay DEK, re-encrypt và giữ bằng chứng |
+| **Crypto configuration** | Scan for ECB/legacy transformations in code, configs, and dependencies | Zero write paths for sensitive data using ECB |
+| **AES-GCM execution** | Test valid encrypt/decrypt, bad tag, bad nonce, wrong AAD, modified ciphertext | Valid reads succeed; tampered inputs fail decryption |
+| **Nonces** | Review nonce allocation across instances, restarts, retries, re-encryption | No path reusing nonces under the same DEK by design |
+| **Metadata** | Re-read data across versions, algorithms, key references, nonces, tags | Complete and consistent across versions |
+| **DEK/KEK** | Inspect wrapped DEKs, KMS call rights, and object access checks | No plaintext keys stored, no broad unwrap permissions |
+| **Migration** | Reconcile v1/v2 counts, verify decrypted outputs, retries | Zero missing, duplicated, or unreadable records |
+| **Backup/DR** | Restore pre- and post-migration snapshots with matching keys | Valid recovery; keys destroyed only after dependencies end |
+| **Auditing** | Log policy edits, KMS usage, and decryption failures at metadata level | Anomalies detectable without exposing plaintext/keys |
+| **Tenant isolation** | Attempt user/tenant A reading tenant B ciphertext | Rejected at business/KMS layers per design |
+| **Incident response** | Drill suspected DEK or KMS credential compromise | Permissions revocable, DEKs replaceable, data re-encryptable with evidence preserved |
 
-### 11.1. Lỗi cần giám sát
+### 11.1. Failures to monitor
 
-- Tăng bất thường số lần gọi **KMS unwrap/decrypt** hoặc yêu cầu từ môi trường lạ.
-- Cấu hình chuyển từ AEAD về ECB hoặc xuất hiện `AES/ECB` trong pull request.
-- Giải mã thất bại vì **authentication tag không hợp lệ**; cần phân tích lỗi dữ liệu/cấu hình hoặc khả năng can thiệp, tránh log plaintext.
-- Hệ thống vẫn ghi thêm bản ghi format v1 sau ngày cutover.
-- Có dữ liệu v1 trong backup nhưng kế hoạch hủy khóa cũ đã được kích hoạt.
-- Secret hoặc raw DEK xuất hiện trong telemetry, build artifact hay crash dump.
+- Unusual spikes in **KMS unwrap/decrypt** calls or requests from unexpected environments.
+- Config reverts from AEAD to ECB or `AES/ECB` appearing in pull requests.
+- Decryption failures from **invalid authentication tags**; investigate data/config bugs or tampering without logging plaintext.
+- Systems still writing format v1 records past cutover date.
+- v1 data remaining in backups while legacy key destruction is triggered.
+- Secrets or raw DEKs appearing in telemetry, build artifacts, or crash dumps.
 
-Với một số KMS, mức log cho thao tác dữ liệu có thể khác theo API và nhà cung cấp. Chính sách kiểm toán cần mô tả **khả năng quan sát thực tế** và cơ chế bù trừ, không tuyên bố “mọi thao tác đều được ghi” nếu chưa kiểm tra.
+For some KMS platforms, logging granularity for data operations varies by API and provider. Audit policies should state **actual observability** and compensating controls rather than claiming "every operation is logged" unverified.
 
-## 12. Bài tập tự kiểm tra
+## 12. Self-test exercises
 
-**Câu 1.** Hai file có cùng một đoạn 16 byte lặp ba lần, cùng được mã hóa bằng AES-ECB dưới một khóa. Kẻ quan sát ciphertext biết chắc điều gì?
+**Question 1.** Two files contain the exact same 16-byte segment repeated three times, encrypted with AES-ECB under one key. What does an observer inspecting ciphertext know for certain?
 
-**Gợi ý:** Các plaintext block bằng nhau tại những vị trí ấy cho ciphertext block bằng nhau. Điều này làm lộ mẫu lặp; chưa có nghĩa attacker biết nguyên văn tất cả plaintext hay suy được khóa AES.
+**Hint:** Equal plaintext blocks at those positions produce equal ciphertext blocks. This leaks repeating patterns; it does not mean the attacker knows every plaintext byte verbatim or can deduce the AES key.
 
-**Câu 2.** Một nhóm đổi `AES/ECB/PKCS5Padding` thành `AES/CBC/PKCS5Padding` và cho rằng đã giải quyết mọi rủi ro. Bạn đánh giá ra sao?
+**Question 2.** A team changes `AES/ECB/PKCS5Padding` to `AES/CBC/PKCS5Padding` and considers all risks solved. How do you evaluate this?
 
-**Gợi ý:** CBC cần IV đúng quy tắc và **không tự xác thực ciphertext**. Nên lựa chọn AEAD được hỗ trợ hoặc phương án mã hóa+xác thực đã được thẩm định; kiểm tra migration và metadata.
+**Hint:** CBC requires strict IV rules and **does not self-authenticate ciphertext**. Prefer a supported AEAD or a vetted encrypt+authenticate design; verify migration and metadata too.
 
-**Câu 3.** Một trường nhạy cảm chỉ có giá trị một block, dùng ECB với một khóa cho một triệu bản ghi. Không có block nào lặp **bên trong** một bản ghi. Có an toàn không?
+**Question 3.** A sensitive field is always one block long, encrypted with ECB under one key across one million records. No blocks repeat **within** a single record. Is it safe?
 
-**Gợi ý:** Chưa. Các bản ghi có plaintext bằng nhau sẽ tạo ciphertext bằng nhau **giữa các bản ghi**, làm lộ equality/frequency; còn thiếu bảo vệ toàn vẹn.
+**Hint:** No. Records with equal plaintexts still yield identical ciphertexts **across records**, leaking equality/frequency; integrity protection is also missing.
 
-**Câu 4.** Nhà phát triển dùng AES-GCM nhưng cấp nonce cố định toàn số không cho mọi lần mã hóa dưới cùng DEK. Có cải thiện bảo mật đủ chưa?
+**Question 4.** A developer adopts AES-GCM but uses a fixed all-zero nonce for every encryption under the same DEK. Is security sufficiently improved?
 
-**Gợi ý:** Không. **Nonce reuse dưới cùng khóa** là lỗi nghiêm trọng của GCM, làm mất bảo đảm bí mật và xác thực. Cần thiết kế nonce và giới hạn sử dụng khóa phù hợp.
+**Hint:** No. **Nonce reuse under the same key** is a severe GCM flaw breaking confidentiality and authenticity. Proper nonce management and key usage caps are required.
 
-**Câu 5.** Nhóm vận hành chỉ thay KEK bọc DEK của dữ liệu ECB cũ. Các ciphertext trong DB không đổi. Rủi ro mẫu lặp đã được xóa chưa?
+**Question 5.** Operations rotates only the KEK wrapping the DEK for old ECB data. Ciphertexts in the DB stay unchanged. Was the pattern-leak risk removed?
 
-**Gợi ý:** Chưa. Rewrap DEK chỉ thay lớp bọc khóa, không thay mode hoặc ciphertext. Phải giải mã dữ liệu cũ rồi mã hóa lại bằng cơ chế được phê duyệt, thường với DEK mới.
+**Hint:** No. Rewrapping the DEK changes only the key-protection wrapper, not the encryption mode or ciphertexts. Old data must be decrypted and re-encrypted with an approved mode, typically using a fresh DEK.
 
-**Câu 6.** Một ứng dụng dùng AES-GCM và AAD chứa `tenantId` do client tự gửi. Server không kiểm tra user có thuộc tenant đó hay không. Mã hóa có thay thế kiểm soát truy cập không?
+**Question 6.** An app uses AES-GCM with AAD containing a client-supplied `tenantId`. The server never checks whether the user belongs to that tenant. Does encryption replace access control?
 
-**Gợi ý:** Không. AAD xác thực dữ liệu ngữ cảnh đã đưa vào phép mã hóa; ứng dụng phải lấy tenant/quyền từ danh tính được xác thực và nguồn đáng tin cậy.
+**Hint:** No. AAD authenticates whatever context bytes were passed into encryption; the app must derive tenant/permissions from authenticated identity and trusted sources.
 
-**Câu 7.** Hệ thống mới đã chuyển 100% bản ghi đang hoạt động sang AES-GCM; backup năm trước vẫn chứa ciphertext ECB. Có nên xóa ngay khóa legacy?
+**Question 7.** The new system migrated 100% of live records to AES-GCM; last year's backups still hold ECB ciphertext. Should legacy keys be deleted immediately?
 
-**Gợi ý:** Không. Phải xem retention, khả năng restore, bộ đọc legacy trong môi trường DR và kiểm thử dữ liệu từ backup; chỉ hủy khóa khi thật sự không còn phụ thuộc hợp lệ.
+**Hint:** No. Review retention, restore needs, legacy readers in DR environments, and test backup restoration; destroy keys only when zero valid dependencies remain.
 
-**Câu 8.** Một nhóm dùng AES-256-ECB vì KMS bảo vệ khóa dưới HSM. Lập luận này có hợp lý không?
+**Question 8.** A team uses AES-256-ECB because KMS protects the key inside an HSM. Is this reasoning valid?
 
-**Gợi ý:** Không. HSM/KMS có thể bảo vệ vật liệu khóa và API sử dụng, nhưng không sửa được rò rỉ cấu trúc hay thiếu authentication tag của ECB đối với thông điệp.
+**Hint:** No. HSM/KMS protects key material and usage APIs, but cannot cure ECB's structural leakage or missing authentication tags on messages.
 
-## 13. Tóm lược kiến thức cốt lõi
+## 13. Core knowledge summary
 
-- **ECB mã hóa từng block độc lập:** dưới cùng khóa, plaintext block giống nhau sinh ciphertext block giống nhau. Chính tính xác định này để lộ mẫu lặp, quan hệ bằng nhau và cấu trúc của dữ liệu nhạy cảm.
-- **AES mạnh không cứu được thiết kế ECB sai mục đích:** độ dài khóa, padding hay việc lưu khóa trong HSM không loại bỏ thuộc tính rò rỉ của mode.
-- **ECB không cung cấp bảo vệ toàn vẹn:** không phát hiện sửa đổi/tráo block; CBC/CTR thuần cũng không tự có xác thực.
-- **Với dữ liệu ứng dụng mới, ưu tiên AEAD phù hợp**, chẳng hạn AES-GCM hoặc ChaCha20-Poly1305; phải quản lý khóa, **nonce duy nhất dưới cùng khóa**, authentication tag và AAD đúng quy tắc.
-- **Bảo vệ DEK bằng KEK/KMS/HSM và kiểm soát truy cập:** không lưu plaintext key, hạn chế quyền unwrap, phân tách nhiệm vụ và audit. Không nhầm mã hóa thành phân quyền nghiệp vụ.
-- **Không thể chỉ đổi chuỗi cấu hình để sửa dữ liệu ECB cũ:** phải version hóa định dạng, có đường đọc legacy có kiểm soát, giải mã lại và **mã hóa lại bằng AEAD**, kiểm tra dữ liệu/backup trước khi hủy khóa cũ.
-- **Migration là một phần của vòng đời khóa:** tạo mới, cấp phát, lưu trữ, sử dụng, xoay, thu hồi, khôi phục và hủy phải được tính cùng dữ liệu đang phụ thuộc.
+- **ECB encrypts each block independently:** under the same key, identical plaintext blocks emit identical ciphertext blocks. This determinism exposes repeating patterns, equality, and structure of sensitive data.
+- **Strong AES does not rescue improper ECB designs:** key length, padding, or storing keys in an HSM cannot eliminate the mode's leakage properties.
+- **ECB provides no integrity protection:** it detects neither tampering nor block swapping; raw CBC/CTR also lack built-in authentication.
+- **For new application data, prefer an approved AEAD**, such as AES-GCM or ChaCha20-Poly1305; properly manage keys, **per-key unique nonces**, authentication tags, and AAD.
+- **Protect DEKs with KEK/KMS/HSM and access control:** never store plaintext keys, restrict unwrap rights, separate duties, and audit. Never mistake encryption for business authorization.
+- **Changing a config string alone cannot fix old ECB data:** version formats, maintain controlled legacy read paths, decrypt and **re-encrypt with AEAD**, and verify data/backups before destroying old keys.
+- **Migration is part of the key lifecycle:** generation, provisioning, storage, usage, rotation, revocation, recovery, and destruction must be planned alongside dependent data.
 
-### Tài liệu tham khảo để đào sâu
+### References for deeper study
 
-- **NIST SP 800-38A:** các chế độ vận hành của block cipher, trong đó có ECB, CBC, CFB, OFB và CTR; giúp hiểu giới hạn của từng mode.
-- **NIST SP 800-38D:** Galois/Counter Mode (GCM), trong đó nêu các yêu cầu về IV/nonce và xác thực.
-- **NIST SP 800-57 Part 1:** nguyên tắc quản lý khóa, key usage, cryptoperiod và vòng đời khóa.
-- **OWASP Cryptographic Storage Cheat Sheet:** thực hành lựa chọn thuật toán/mode và lưu trữ dữ liệu được mã hóa.
-- **OWASP Key Management Cheat Sheet:** kiểm soát khóa từ tạo, lưu trữ, cấp quyền đến thu hồi và hủy.
+- **NIST SP 800-38A:** block cipher modes of operation including ECB, CBC, CFB, OFB, and CTR; clarifies each mode's limits.
+- **NIST SP 800-38D:** Galois/Counter Mode (GCM), detailing IV/nonce and authentication requirements.
+- **NIST SP 800-57 Part 1:** key management principles, key usage, cryptoperiods, and key lifecycle.
+- **OWASP Cryptographic Storage Cheat Sheet:** practical guidance on choosing algorithms/modes and storing encrypted data.
+- **OWASP Key Management Cheat Sheet:** key controls from generation, storage, and authorization to revocation and destruction.
 
-Những tài liệu này cung cấp nguyên tắc thiết kế; lựa chọn triển khai cuối cùng phải tương thích thư viện, khả năng KMS/HSM, mức rủi ro và chính sách của hệ thống.
+These references provide design principles; final implementation choices must match library support, KMS/HSM capabilities, risk tolerance, and system policies.

@@ -1,79 +1,79 @@
-# Claims bắt buộc, kiểu dữ liệu và giới hạn giá trị
+# Required Claims, Data Types, and Value Bounds
 
 > **Module:** SECURITY_TOKEN_SECURITY_JWT — Security - JSON Web Token (JWT)  
-> **Chương:** Hợp đồng token  
-> **Phạm vi:** Quy tắc claim và dữ liệu JWT ở mức giao thức/hệ thống, không phụ thuộc Java, Spring hay framework cụ thể.
+> **Chapter:** Token Contracts  
+> **Scope:** JWT claim and data rules at the protocol/system level, independent of Java, Spring, or any specific framework.
 
-JWT mang một tập **claims** (các mệnh đề/thuộc tính) được biểu diễn dưới dạng JSON. Chữ ký hợp lệ chỉ chứng minh dữ liệu được bảo vệ theo cơ chế mật mã của token; nó không chứng minh rằng mọi claim đều có mặt, đúng kiểu, nằm trong giới hạn hợp lệ hoặc phù hợp với thao tác đang yêu cầu.
+A JWT carries a set of **claims** (assertions/attributes) represented as JSON. A valid signature only proves the data is protected by the token's cryptographic mechanism; it does not prove that every claim is present, has the correct data type, falls within valid bounds, or fits the requested operation.
 
-Ví dụ, một API có thể nhận token đã ký đúng nhưng:
+For example, an API may receive a properly signed token that nevertheless:
 
-- Thiếu **exp**, dù hợp đồng access token yêu cầu thời hạn.
-- Có **aud** là một đối tượng JSON thay vì chuỗi hoặc mảng chuỗi.
-- Gửi **exp** theo mili giây trong khi JWT NumericDate tính theo giây.
-- Có **scope** nhưng giá trị là mảng thay vì chuỗi theo hồ sơ OAuth JWT access token.
-- Có **sub** rỗng, **jti** quá dài hoặc thời hạn hiệu lực dài hơn chính sách.
+- Lacks **exp**, even though the access token contract requires an expiration time.
+- Has **aud** as a JSON object instead of a string or array of strings.
+- Sends **exp** in milliseconds whereas JWT NumericDate is measured in seconds.
+- Has **scope** as an array instead of a string under the OAuth JWT access token profile.
+- Has an empty **sub**, an excessively long **jti**, or a validity lifetime exceeding policy.
 
-Những trường hợp này phải bị từ chối theo hợp đồng. Bên phát hành và bên nhận cần thống nhất **claim nào bắt buộc, kiểu dữ liệu nào hợp lệ, giá trị được giới hạn ra sao và cách xử lý claim không được nhận diện**.
+These cases must be rejected under the contract. Issuers and recipients must agree on **which claims are required, which data types are valid, how values are bounded, and how unrecognized claims are handled**.
 
-## 1. Claim trong JWT và yêu cầu theo từng hồ sơ
+## 1. Claims in a JWT and Profile-Specific Requirements
 
-Payload JWT là một JSON object chứa các cặp tên/giá trị. Tên claim là chuỗi; giá trị có thể là chuỗi, số, boolean, object, array hoặc null theo JSON. Tuy nhiên, **mỗi claim đã đăng ký hoặc được một hồ sơ quy định có kiểu và ý nghĩa riêng**. Không được coi mọi kiểu JSON đều hợp lệ cho mọi claim.
+A JWT payload is a JSON object containing name/value pairs. Claim names are strings; values can be JSON strings, numbers, booleans, objects, arrays, or null. However, **each registered or profile-defined claim has its own specific type and semantics**. Do not treat every JSON type as valid for every claim.
 
-### 1.1. Không phải mọi registered claim đều bắt buộc trong mọi JWT
+### 1.1. Not Every Registered Claim Is Mandatory in Every JWT
 
-RFC 7519 định nghĩa các registered claim names như **iss**, **sub**, **aud**, **exp**, **nbf**, **iat** và **jti**. Định nghĩa claim trong RFC không có nghĩa tất cả JWT đều phải chứa tất cả các claim đó. Chúng trở thành bắt buộc khi hồ sơ token hoặc hợp đồng ứng dụng yêu cầu.
+RFC 7519 defines registered claim names such as **iss**, **sub**, **aud**, **exp**, **nbf**, **iat**, and **jti**. Defining a claim in the RFC does not mean all JWTs must contain all of those claims. They become mandatory when required by a token profile or application contract.
 
-| Claim | Kiểu dữ liệu theo định nghĩa | Ý nghĩa | Quy tắc thường được hợp đồng yêu cầu |
+| Claim | Defined data type | Meaning | Rule typically required by contracts |
 |---|---|---|---|
-| **iss** | String | Bên phát hành JWT | Bắt buộc; phải khớp chính xác issuer được tin cậy |
-| **sub** | String | Chủ thể mà JWT nói đến | Bắt buộc nếu token đại diện người dùng/dịch vụ; không rỗng, có quy tắc định danh rõ |
-| **aud** | String hoặc array các string | Bên nhận dự kiến | Bắt buộc; phải chứa chính xác audience của điểm tiếp nhận |
-| **exp** | NumericDate (JSON number) | Thời điểm token hết hạn | Thường bắt buộc cho access token; từ chối khi thời điểm hiện tại bằng hoặc sau exp |
-| **nbf** | NumericDate (JSON number) | Thời điểm token bắt đầu có hiệu lực | Bắt buộc nếu hồ sơ yêu cầu; từ chối khi chưa đến thời điểm |
-| **iat** | NumericDate (JSON number) | Thời điểm token được phát hành | Có thể bắt buộc; dùng để kiểm tra độ mới và tuổi token theo chính sách |
-| **jti** | String | Định danh duy nhất của JWT | Bắt buộc khi cần chống phát lại, thu hồi hoặc truy vết từng token |
+| **iss** | String | JWT issuer | Mandatory; must exactly match a trusted issuer |
+| **sub** | String | Subject the JWT is about | Mandatory if the token represents a user/service; non-empty with clear identification rules |
+| **aud** | String or array of strings | Intended recipients | Mandatory; must contain the exact audience of the receiving endpoint |
+| **exp** | NumericDate (JSON number) | Time when the token expires | Typically mandatory for access tokens; reject when current time is equal to or after exp |
+| **nbf** | NumericDate (JSON number) | Time before which the token must not be accepted | Mandatory if required by profile; reject before this timestamp |
+| **iat** | NumericDate (JSON number) | Time at which the token was issued | May be mandatory; used to check freshness and token age per policy |
+| **jti** | String | Unique identifier for the JWT | Mandatory when needed for replay protection, revocation, or per-token tracing |
 
-Các claim chuẩn có thể được bỏ qua nếu hợp đồng không yêu cầu và giao thức không bắt buộc. Ngược lại, khi hợp đồng tuyên bố claim là bắt buộc, token thiếu claim phải bị từ chối, không tự điền giá trị mặc định để “làm cho hợp lệ”.
+Standard claims may be omitted if neither the contract nor the protocol requires them. Conversely, when a contract declares a claim mandatory, a token missing that claim must be rejected—never auto-fill a default value to “make it valid”.
 
-### 1.2. Yêu cầu phụ thuộc token profile
+### 1.2. Requirements Depend on the Token Profile
 
-Một số hồ sơ cụ thể đặt ra tập claim bắt buộc riêng:
+Certain specific profiles establish their own mandatory claim sets:
 
-| Hồ sơ / loại token | Ví dụ claim bắt buộc hoặc có quy tắc riêng | Ý nghĩa |
+| Profile / token type | Example mandatory claims or specific rules | Meaning |
 |---|---|---|
-| JWT nói chung (RFC 7519) | Không có một tập claim nghiệp vụ bắt buộc áp dụng cho mọi JWT | Ứng dụng tự định nghĩa hợp đồng phù hợp |
-| OAuth 2.0 JWT Access Token (RFC 9068) | **iss**, **exp**, **aud**, **sub**, **client_id**, **iat**, **jti** và **typ** theo hồ sơ | Resource server phải xác minh các yêu cầu của hồ sơ |
-| OpenID Connect ID Token | **iss**, **sub**, **aud**, **exp**, **iat**; **nonce** khi yêu cầu; các điều kiện bổ sung như **azp** theo trường hợp | Relying party kiểm tra theo quy tắc OIDC |
-| Token khôi phục mật khẩu tự thiết kế | Ví dụ **iss**, **sub**, **aud**, **exp**, **jti**, **purpose** | Các claim và quy tắc phải được hợp đồng ứng dụng quy định |
+| General JWT (RFC 7519) | No single mandatory business claim set applies to all JWTs | Applications define their own appropriate contract |
+| OAuth 2.0 JWT Access Token (RFC 9068) | **iss**, **exp**, **aud**, **sub**, **client_id**, **iat**, **jti**, and **typ** per profile | Resource server must verify all profile requirements |
+| OpenID Connect ID Token | **iss**, **sub**, **aud**, **exp**, **iat**; **nonce** when required; additional conditions like **azp** per case | Relying party validates per OIDC rules |
+| Custom password reset token | E.g., **iss**, **sub**, **aud**, **exp**, **jti**, **purpose** | Claims and rules must be specified by the application contract |
 
-Không lấy danh sách claim của một profile rồi áp dụng nguyên xi cho mọi JWT. Chẳng hạn, **client_id** là thành phần bắt buộc của hồ sơ RFC 9068, nhưng không phải registered claim bắt buộc cho mọi JWT theo RFC 7519.
+Do not take one profile's claim list and apply it verbatim to every JWT. For instance, **client_id** is mandatory in the RFC 9068 profile, but is not a mandatory registered claim for all JWTs under RFC 7519.
 
-## 2. Kiểu dữ liệu và quy tắc cho từng claim
+## 2. Data Types and Rules for Each Claim
 
-### 2.1. String: iss, sub, jti, client_id và các định danh
+### 2.1. String: iss, sub, jti, client_id, and Identifiers
 
-Các claim định danh thường là chuỗi:
+Identifier claims are typically strings:
 
-- **iss:** so khớp chính xác với định danh issuer trong cấu hình tin cậy.
-- **sub:** định danh chủ thể trong phạm vi issuer. Nếu nhiều issuer có thể cấp cùng một giá trị **sub**, cần định danh chủ thể theo ngữ cảnh issuer (thường là cặp **iss + sub**).
-- **jti:** định danh token. Nếu dùng để chống phát lại, phải có tính duy nhất đủ mạnh trong phạm vi kiểm soát và được lưu/đối chiếu theo thời hạn phù hợp.
-- **client_id:** định danh OAuth client theo hồ sơ có sử dụng claim này.
-- **purpose / token_use:** nếu là claim riêng, cần quy định chuỗi hợp lệ, phân biệt chữ hoa/thường và nơi kiểm tra.
+- **iss:** exact match against the issuer identifier in trusted configuration.
+- **sub:** subject identifier within the issuer's scope. If multiple issuers may issue the same **sub** value, scope the subject identity by issuer context (typically the **iss + sub** pair).
+- **jti:** token identifier. If used for replay protection, it must have sufficient uniqueness within the controlled scope and be stored/checked for an appropriate duration.
+- **client_id:** OAuth client identifier in profiles that use this claim.
+- **purpose / token_use:** if custom claims, specify valid strings, case sensitivity, and where they are checked.
 
-Một hợp đồng nên quy định thêm:
+A contract should additionally specify:
 
-1. Chuỗi có được phép rỗng không (thông thường không).
-2. Độ dài tối thiểu/tối đa theo nhu cầu.
-3. Tập ký tự hoặc định dạng nếu claim có cấu trúc, chẳng hạn URI hoặc mã định danh.
-4. Quy tắc so khớp có phân biệt chữ hoa/thường không.
-5. Có cho phép khoảng trắng đầu/cuối hay không (thông thường nên từ chối đối với định danh).
+1. Whether an empty string is allowed (usually no).
+2. Minimum/maximum length as needed.
+3. Character set or format if the claim is structured, such as a URI or identifier code.
+4. Whether matching is case-sensitive.
+5. Whether leading/trailing whitespace is allowed (usually reject for identifiers).
 
-Không tự ý lowercase, trim, URL-decode hoặc Unicode-normalize giá trị claim trước khi so khớp nếu giao thức/hợp đồng không quy định. Hai định danh khác nhau không được biến thành một chỉ vì tầng xử lý tự chuẩn hóa dữ liệu.
+Do not arbitrarily lowercase, trim, URL-decode, or Unicode-normalize claim values prior to matching unless specified by the protocol/contract. Two distinct identifiers must never collapse into one merely because the processing layer normalizes data on its own.
 
-### 2.2. NumericDate: exp, nbf và iat
+### 2.2. NumericDate: exp, nbf, and iat
 
-**NumericDate** là số JSON biểu diễn số giây từ Unix epoch (1970-01-01T00:00:00Z), theo định nghĩa RFC 7519. Giá trị có thể là số nguyên hoặc số có phần thập phân; hệ thống nên thống nhất độ chính xác được chấp nhận.
+**NumericDate** is a JSON number representing seconds since the Unix epoch (1970-01-01T00:00:00Z), as defined in RFC 7519. Values may be integers or include fractional parts; systems should agree on accepted precision.
 
 ~~~json
 {
@@ -83,17 +83,17 @@ Không tự ý lowercase, trim, URL-decode hoặc Unicode-normalize giá trị c
 }
 ~~~
 
-Các giá trị chỉ minh họa định dạng NumericDate. Đơn vị là **giây**, không phải mili giây.
+These values only illustrate NumericDate format. The unit is **seconds**, not milliseconds.
 
-| Claim | Điều kiện thời gian | Hành vi khi không hợp lệ |
+| Claim | Temporal condition | Behavior when invalid |
 |---|---|---|
-| **exp** | Thời điểm hiện tại phải nhỏ hơn exp | Từ chối nếu hiện tại bằng hoặc sau exp |
-| **nbf** | Thời điểm hiện tại phải bằng hoặc sau nbf | Từ chối nếu hiện tại còn trước nbf |
-| **iat** | Không được ở tương lai vượt quá dung sai; tuổi token không vượt giới hạn hợp đồng nếu có | Từ chối khi phát hành trong tương lai bất hợp lý hoặc token quá cũ theo chính sách |
+| **exp** | Current time must be strictly less than exp | Reject if current time is equal to or after exp |
+| **nbf** | Current time must be equal to or after nbf | Reject if current time is still before nbf |
+| **iat** | Must not be in the future beyond tolerance; token age within contract limit if configured | Reject when issued unreasonably in the future or token is too old per policy |
 
-**exp** xác định hạn cuối chấp nhận token. **iat** không thay thế **exp**: biết thời điểm phát hành không tự cho biết token đã hết hạn hay chưa. Nếu hệ thống yêu cầu tuổi token tối đa, phải tính từ **iat** và quy định riêng.
+**exp** sets the final acceptance deadline. **iat** does not replace **exp**: knowing when a token was issued does not by itself tell you whether the token is still valid. If a system requires a maximum token age, it must be computed from **iat** and specified separately.
 
-#### Tránh lỗi giây và mili giây
+#### Avoiding Seconds vs. Milliseconds Mistakes
 
 ~~~json
 {
@@ -101,29 +101,29 @@ Các giá trị chỉ minh họa định dạng NumericDate. Đơn vị là **gi
 }
 ~~~
 
-Đây là ví dụ NumericDate theo giây. Nếu bên phát hành gửi timestamp mili giây (ví dụ số có 13 chữ số) trong khi bên nhận hiểu là giây, token có thể bị coi là hợp lệ trong một khoảng thời gian cực dài. Hai phía phải thống nhất đơn vị; bên nhận nên áp dụng giới hạn hợp lý cho thời hạn và giá trị thời gian để phát hiện sai đơn vị.
+This is an example of NumericDate in seconds. If an issuer sends a millisecond timestamp (e.g., a 13-digit number) while the recipient interprets it as seconds, the token may be treated as valid for an extraordinarily long period. Both sides must agree on the unit; the recipient should enforce reasonable bounds on lifetime and timestamp values to detect unit mismatches.
 
-#### Giới hạn thời gian hiệu lực
+#### Validity Time Bounds
 
-Hợp đồng nên định nghĩa:
+Contracts should define:
 
-- **Thời hạn tối đa:** ví dụ access token không sống lâu hơn một khoảng thời gian do chính sách xác định.
-- **Clock skew/leeway:** dung sai đồng hồ nhỏ, có giới hạn; không dùng dung sai lớn để bù cho đồng hồ hệ thống sai.
-- **Tuổi tối đa theo iat:** nếu cần hạn chế token được phát hành từ quá lâu trước đó.
-- **Quan hệ giữa các mốc:** thường yêu cầu **iat ≤ exp**; nếu có **nbf**, kiểm tra mốc này không mâu thuẫn với thời điểm hết hạn và chính sách phát hành.
-- **Giá trị cực đoan:** từ chối số âm, số ngoài phạm vi thời gian hệ thống hỗ trợ hoặc giá trị vượt giới hạn ứng dụng.
+- **Maximum lifetime:** e.g., an access token cannot live longer than a policy-defined duration.
+- **Clock skew/leeway:** small, bounded clock tolerance; never use large leeway to compensate for broken system clocks.
+- **Maximum age by iat:** when needing to reject tokens issued too far in the past.
+- **Relationships between timestamps:** typically require **iat ≤ exp**; if **nbf** is present, check that it does not conflict with expiration or issuance policy.
+- **Extreme values:** reject negative numbers, numbers outside the system's supported time range, or values exceeding application bounds.
 
-Leeway là chính sách của bên xác minh; nó không thay đổi giá trị NumericDate trong token. Chẳng hạn, một dung sai 30 giây chỉ là ví dụ minh họa, không phải con số bắt buộc cho mọi hệ thống.
+Leeway is a verifier policy; it does not alter the NumericDate value inside the token. For example, a 30-second leeway is merely an illustration, not a mandatory number for every system.
 
-### 2.3. Audience: string hoặc array các string
+### 2.3. Audience: String or Array of Strings
 
-**aud** có thể là:
+**aud** can be:
 
 ~~~json
 { "aud": "https://api.orders.example.com" }
 ~~~
 
-hoặc:
+or:
 
 ~~~json
 {
@@ -134,11 +134,11 @@ hoặc:
 }
 ~~~
 
-Bên nhận phải hỗ trợ đúng các dạng mà hợp đồng cho phép và kiểm tra audience của mình bằng phép so khớp chính xác. Không chấp nhận **aud** là số, boolean, object, mảng rỗng hoặc mảng có phần tử không phải chuỗi. Hợp đồng có thể yêu cầu một audience duy nhất để thu hẹp phạm vi sử dụng.
+Recipients must support the exact forms permitted by the contract and verify their own audience using exact matching. Reject **aud** if it is a number, boolean, object, empty array, or array containing non-string elements. A contract may require a single audience to narrow usage scope.
 
-### 2.4. Boolean, object và array trong claim mở rộng
+### 2.4. Booleans, Objects, and Arrays in Extended Claims
 
-Claim riêng có thể dùng kiểu JSON khác nếu hợp đồng định nghĩa rõ:
+Custom claims may use other JSON types if clearly defined by the contract:
 
 ~~~json
 {
@@ -153,21 +153,21 @@ Claim riêng có thể dùng kiểu JSON khác nếu hợp đồng định nghĩ
 }
 ~~~
 
-Ví dụ trên chỉ minh họa kiểu dữ liệu; **cnf** có cấu trúc và ý nghĩa theo các profile ràng buộc token tương ứng, còn **email_verified** và **permissions** cần được quy định theo giao thức/ứng dụng đang dùng.
+The example above only illustrates data types; **cnf** follows the structure and semantics of token-binding profiles, while **email_verified** and **permissions** must be specified per the protocol/application in use.
 
-Không nên chấp nhận một claim với nhiều kiểu thay thế như boolean true, chuỗi "true", số 1 và chuỗi "1" cùng mang một ý nghĩa. Quy định **một kiểu chuẩn** giúp các bên diễn giải nhất quán và tránh lỗi so sánh.
+Do not accept a claim with multiple interchangeable types—such as boolean `true`, string `"true"`, number `1`, and string `"1"`—carrying the same meaning. Enforcing **one canonical type** ensures consistent interpretation across parties and avoids comparison bugs.
 
-## 3. Claim mở rộng, tên claim và không gian tên
+## 3. Extended Claims, Claim Names, and Namespaces
 
-### 3.1. Registered, public và private claim names
+### 3.1. Registered, Public, and Private Claim Names
 
-RFC 7519 mô tả ba nhóm tên claim:
+RFC 7519 describes three groups of claim names:
 
-- **Registered Claim Names:** tên được đăng ký trong IANA JWT Claims Registry, như **iss**, **sub**, **aud**, **exp**.
-- **Public Claim Names:** tên được dùng công khai, cần tránh xung đột; có thể đăng ký hoặc dùng tên collision-resistant, chẳng hạn tên dựa trên URI do tổ chức kiểm soát.
-- **Private Claim Names:** tên do các bên thỏa thuận riêng; dễ trùng với claim do bên khác sử dụng.
+- **Registered Claim Names:** names registered in the IANA JWT Claims Registry, such as **iss**, **sub**, **aud**, **exp**.
+- **Public Claim Names:** names used publicly that must avoid collisions; they can be registered or use collision-resistant names, such as names based on an organization-controlled URI.
+- **Private Claim Names:** names agreed privately between parties; prone to colliding with claims used by others.
 
-Ví dụ tên claim riêng:
+Example of private/namespaced claim names:
 
 ~~~json
 {
@@ -176,23 +176,23 @@ Ví dụ tên claim riêng:
 }
 ~~~
 
-Tên URI trong ví dụ là một cách tạo không gian tên ít xung đột; nó không có nghĩa bên nhận phải truy cập URI đó. Nếu dùng tên ngắn như **role**, **type**, **user** hoặc **scope_custom**, cần kiểm soát xung đột và định nghĩa một nguồn chuẩn duy nhất.
+The URI name in the example is a way to create a collision-resistant namespace; it does not mean the recipient must dereference that URI. If using short names like **role**, **type**, **user**, or **scope_custom**, control collisions and define a single authoritative source.
 
-### 3.2. Quy định schema cho claim riêng
+### 3.2. Defining Schemas for Custom Claims
 
-Mỗi claim riêng nên có mô tả tối thiểu:
+Each custom claim should have a minimum specification:
 
-| Thuộc tính schema | Câu hỏi phải trả lời |
+| Schema attribute | Question to answer |
 |---|---|
-| Tên claim | Tên chính xác, có phân biệt chữ hoa/thường? |
-| Kiểu JSON | String, number, boolean, object hay array? |
-| Bắt buộc? | Bắt buộc ở token profile/điểm tiếp nhận nào? |
-| Miền giá trị | Enum, mẫu định dạng hoặc giới hạn số? |
-| Kích thước | Độ dài chuỗi, số phần tử mảng, độ sâu object tối đa? |
-| Ý nghĩa bảo mật | Claim có tham gia quyết định xác thực, quyền hoặc ràng buộc token không? |
-| Quy tắc tương thích | Khi thêm giá trị mới, bên nhận cũ sẽ xử lý thế nào? |
+| Claim name | Exact name; is it case-sensitive? |
+| JSON type | String, number, boolean, object, or array? |
+| Required? | Mandatory for which token profiles/receiving endpoints? |
+| Value domain | Enum, format pattern, or numeric bounds? |
+| Size | Maximum string length, array element count, object nesting depth? |
+| Security meaning | Does the claim participate in authentication, authorization, or token-binding decisions? |
+| Compatibility rules | When new values are added, how will older recipients handle them? |
 
-Ví dụ schema khái niệm:
+Conceptual schema example:
 
 ~~~yaml
 claims:
@@ -213,65 +213,65 @@ claims:
     max_items: 32
 ~~~
 
-Đây là ví dụ thiết kế, không phải schema tiêu chuẩn JWT. Với một API, chỉ khai báo những claim thực sự cần thiết; không đưa dữ liệu hồ sơ người dùng hoặc dữ liệu nhạy cảm vào token nếu bên nhận không cần chúng.
+This is a design example, not a standard JWT schema. For an API, declare only the claims actually needed; do not put user profile data or sensitive information into a token if the recipient does not need it.
 
-### 3.3. Claim không được nhận diện
+### 3.3. Unrecognized Claims
 
-Không có một quy tắc chung buộc mọi bên nhận phải từ chối mọi claim lạ. Cách xử lý phụ thuộc profile:
+There is no universal rule forcing every recipient to reject every unknown claim. Handling depends on the profile:
 
-- Claim mở rộng không liên quan đến quyết định của bên nhận có thể được bỏ qua nếu hợp đồng cho phép.
-- Claim bắt buộc nhưng thiếu, sai kiểu hoặc sai miền giá trị phải làm token bị từ chối.
-- Claim mà chính sách bảo mật phụ thuộc vào phải được hiểu và kiểm tra; không được âm thầm bỏ qua khi không parse được.
-- Không được diễn giải claim lạ thành quyền mới hoặc tự động cấp quyền dựa trên tên gần giống.
+- Extended claims unrelated to recipient decisions may be ignored if the contract permits.
+- Required claims that are missing, wrongly typed, or out of domain must cause token rejection.
+- Claims on which security policy depends must be understood and checked; never silently ignore them when parsing fails.
+- Never interpret an unknown claim as a new privilege or automatically grant permissions based on similar-looking names.
 
-Điều này khác với JOSE header **crit**: extension được đánh dấu critical mà bên nhận không hiểu phải bị từ chối theo quy tắc JOSE. Claim trong payload và critical header có vai trò khác nhau.
+This differs from the JOSE **crit** header: an extension marked critical that the recipient does not understand must be rejected per JOSE rules. Payload claims and critical headers serve different roles.
 
-## 4. Giới hạn giá trị và kích thước
+## 4. Value and Size Limits
 
-JWT được truyền qua mạng và thường được parse ở nhiều thành phần. Nếu không giới hạn kích thước, độ sâu và miền giá trị, token có thể tạo áp lực bộ nhớ/CPU hoặc gây sai khác diễn giải giữa các hệ thống.
+JWTs travel over the network and are often parsed across multiple components. Without limits on size, depth, and value domains, tokens can cause memory/CPU pressure or interpretation discrepancies across systems.
 
-### 4.1. Giới hạn theo từng claim
+### 4.1. Per-Claim Bounds
 
-Hợp đồng nên quy định các giới hạn cụ thể thay vì chỉ nói “giá trị hợp lệ”:
+Contracts should define concrete limits rather than merely saying “valid values”:
 
-| Claim / dữ liệu | Giới hạn cần xác định | Ví dụ chính sách |
+| Claim / data | Limits to specify | Policy example |
 |---|---|---|
-| **iss** | Tập giá trị được phép, độ dài tối đa | Khớp một issuer URI đã cấu hình |
-| **sub** | Độ dài, định dạng, tính duy nhất trong phạm vi issuer | Chuỗi định danh không rỗng, tối đa theo schema |
-| **aud** | Số audience tối đa, mỗi phần tử là chuỗi, giá trị được phép | Chỉ các audience được đăng ký cho contract |
-| **exp / nbf / iat** | Kiểu số, phạm vi thời gian, thời hạn tối đa, dung sai | NumericDate theo giây và không vượt horizon cho phép |
-| **jti** | Độ dài, entropy/tính duy nhất, thời gian lưu chống phát lại | Chuỗi định danh theo quy tắc phát hành |
-| **scope** | Kiểu, cú pháp, số lượng và độ dài scope | Chuỗi phân tách bằng dấu cách theo OAuth |
-| **permissions / roles** | Số phần tử, kiểu phần tử, tập giá trị | Chỉ các permission đã đăng ký |
-| Claim object | Số trường, độ sâu, kích thước tổng | Không nhận object lồng quá sâu hoặc không cần thiết |
+| **iss** | Allowed value set, max length | Matches a configured issuer URI |
+| **sub** | Length, format, uniqueness within issuer scope | Non-empty identifier string, max length per schema |
+| **aud** | Max audience count, each element is a string, allowed values | Only audiences registered for the contract |
+| **exp / nbf / iat** | Numeric type, time range, max lifetime, tolerance | NumericDate in seconds and within allowed horizon |
+| **jti** | Length, entropy/uniqueness, replay storage duration | Identifier string per issuance rules |
+| **scope** | Type, syntax, scope count and length | Space-delimited string per OAuth |
+| **permissions / roles** | Element count, element type, value set | Only registered permissions |
+| Object claims | Field count, nesting depth, total size | Reject overly deep or unnecessary nested objects |
 
-Các con số cụ thể phải dựa trên giao thức và hệ thống thực tế. Ví dụ, giới hạn aud tối đa 5 phần tử hoặc permissions tối đa 32 phần tử chỉ là lựa chọn minh họa; không phải giới hạn do RFC 7519 đặt ra.
+Concrete numbers must derive from the actual protocol and system. For instance, limiting `aud` to at most 5 elements or `permissions` to at most 32 elements are illustrative choices, not limits set by RFC 7519.
 
-### 4.2. Giới hạn kích thước toàn token
+### 4.2. Overall Token Size Limits
 
-Ngoài giới hạn từng claim, cần quy định:
+In addition to per-claim bounds, specify:
 
-- Kích thước tối đa của chuỗi compact JWT nhận qua header/request.
-- Kích thước tối đa của decoded header, payload và ciphertext.
-- Số lượng claim tối đa và độ sâu object/array.
-- Số lượng phần tử trong mảng và độ dài từng chuỗi.
-- Giới hạn thời gian parse, xác minh chữ ký, giải mã và truy vấn trạng thái chống phát lại.
+- Maximum byte size of the compact JWT string received via headers/requests.
+- Maximum size of the decoded header, payload, and ciphertext.
+- Maximum number of claims and object/array nesting depth.
+- Maximum element count in arrays and individual string lengths.
+- Timeouts/limits for parsing, signature verification, decryption, and replay-state lookups.
 
-JWT không tự đặt một giới hạn kích thước chung phù hợp cho mọi ứng dụng. Giới hạn phải tương thích với đường truyền, proxy, gateway, cookie/header và các dịch vụ liên quan. Token vượt ngưỡng nên bị từ chối sớm với phản hồi có kiểm soát.
+JWT does not impose one universal size limit suited to every application. Limits must be compatible with transport, proxies, gateways, cookies/headers, and downstream services. Tokens exceeding thresholds should be rejected early with controlled responses.
 
-### 4.3. Cẩn trọng với dữ liệu nhạy cảm và dữ liệu thừa
+### 4.3. Caution Regarding Sensitive and Redundant Data
 
-Payload JWS được mã hóa Base64url nhưng không được mã hóa bí mật. Tránh đưa mật khẩu, secret, dữ liệu thanh toán hoặc thông tin nhạy cảm không cần thiết vào claim. Với JWE, vẫn phải giới hạn kích thước và chỉ giải mã ở bên nhận được phép; mã hóa không loại bỏ rủi ro token bị phát lại hoặc bị sử dụng sai mục đích.
+JWS payloads are Base64url-encoded, not confidentially encrypted. Avoid placing passwords, secrets, payment data, or unnecessary sensitive details in claims. Even with JWE, size limits still apply and decryption must occur only at authorized recipients; encryption does not eliminate replay or purpose-misuse risks.
 
-Token càng lớn càng làm tăng băng thông, chi phí parse và nguy cơ bị cắt ở các thành phần trung gian. Ưu tiên claim tối thiểu, có ý nghĩa ổn định và đủ để bên nhận thực hiện kiểm tra.
+Larger tokens increase bandwidth, parsing overhead, and truncation risk across intermediaries. Prefer minimal claims with stable semantics sufficient for recipient validation.
 
-## 5. Kiểm tra cấu trúc JSON và cách parse nhất quán
+## 5. JSON Structure Checks and Consistent Parsing
 
-### 5.1. Payload phải là JSON object
+### 5.1. Payload Must Be a JSON Object
 
-JWT Claims Set theo RFC 7519 là một JSON object. Bên nhận phải từ chối payload không phải object, JSON sai cú pháp hoặc giá trị không tuân thủ quy tắc của profile.
+Per RFC 7519, a JWT Claims Set is a JSON object. Recipients must reject non-object payloads, malformed JSON, or values violating profile rules.
 
-Ví dụ không hợp lệ cho Claims Set:
+Invalid Claims Set example:
 
 ~~~json
 [
@@ -280,7 +280,7 @@ Ví dụ không hợp lệ cho Claims Set:
 ]
 ~~~
 
-Ví dụ hợp lệ về cấu trúc object, nhưng chưa chắc hợp lệ về hợp đồng:
+Structurally valid JSON object example, though not necessarily contract-valid:
 
 ~~~json
 {
@@ -291,13 +291,13 @@ Ví dụ hợp lệ về cấu trúc object, nhưng chưa chắc hợp lệ về
 }
 ~~~
 
-Ví dụ thứ hai còn phải qua xác minh chữ ký, issuer, audience, thời hạn, token profile và quyền.
+The second example still needs signature, issuer, audience, time, token profile, and authorization verification.
 
-### 5.2. Tên claim trùng lặp
+### 5.2. Duplicate Claim Names
 
-JSON có thể được parser xử lý khác nhau khi một object chứa tên thuộc tính lặp lại. RFC 7519 yêu cầu tên claim trong Claims Set phải duy nhất; parser có thể từ chối tên trùng hoặc dùng quy tắc thành viên xuất hiện sau cùng theo cách xử lý được RFC mô tả.
+JSON parsers may behave differently when an object contains repeated property names. RFC 7519 requires claim names in a Claims Set to be unique; parsers may reject duplicate names or apply the last-member-wins rule as described in the RFC.
 
-Để tránh hai thành phần diễn giải khác nhau, hợp đồng nên yêu cầu **từ chối JSON có tên claim trùng lặp**. Ví dụ sau phải bị từ chối theo chính sách này:
+To prevent two components from interpreting a token differently, contracts should require **rejecting JSON with duplicate claim names**. The following example must be rejected under this policy:
 
 ~~~json
 {
@@ -306,11 +306,11 @@ JSON có thể được parser xử lý khác nhau khi một object chứa tên 
 }
 ~~~
 
-Nếu một tầng chọn giá trị đầu và tầng khác chọn giá trị cuối, quyết định audience có thể khác nhau giữa gateway và API. Không để dữ liệu trùng lặp tạo ra hai cách hiểu.
+If one layer picks the first value and another picks the last, audience decisions could diverge between gateway and API. Never allow duplicate keys to create ambiguity.
 
-### 5.3. Kiểu dữ liệu phải được kiểm tra chính xác
+### 5.3. Data Types Must Be Strictly Checked
 
-Các ví dụ sau không tương đương:
+The following examples are not equivalent:
 
 ~~~json
 {
@@ -328,20 +328,20 @@ Các ví dụ sau không tương đương:
 }
 ~~~
 
-Ví dụ thứ hai đã biến number thành string, boolean thành string và array thành string. Không tự chuyển kiểu để “cứu” token. Việc coercion có thể khiến hai hệ thống đánh giá cùng một token khác nhau.
+The second example turns a number into a string, a boolean into a string, and an array into a string. Never coerce types to “rescue” a token. Type coercion can cause two systems to evaluate the same token differently.
 
-### 5.4. Parser và xử lý dữ liệu không tin cậy
+### 5.4. Parsers and Untrusted Input Handling
 
-- Dùng parser JSON và thư viện JOSE đã được kiểm chứng; tránh tự viết thuật toán parse/verify.
-- Giới hạn độ dài đầu vào trước khi giải mã/parse và giới hạn độ sâu cấu trúc.
-- Từ chối JSON sai cú pháp, kiểu không đúng, số ngoài phạm vi và dữ liệu không hỗ trợ.
-- Không dùng claim chưa xác minh để tạo URL truy cập tùy ý, tải tài nguyên hoặc truy vấn nguồn khóa.
-- Sau xác minh mật mã, tiếp tục kiểm tra schema và chính sách; chữ ký không thay thế kiểm tra nội dung.
-- Nếu token được nhiều gateway/service parse, thống nhất parser policy và quy tắc duplicate member.
+- Use vetted JSON parsers and JOSE libraries; avoid rolling custom parse/verify logic.
+- Bound input length before decoding/parsing and bound structural depth.
+- Reject malformed JSON, wrong types, out-of-range numbers, and unsupported data.
+- Never use unverified claims to construct arbitrary URLs, fetch resources, or query key sources.
+- After cryptographic verification, continue validating schema and policy; a signature does not substitute for content validation.
+- If a token is parsed by multiple gateways/services, align parser policies and duplicate-member rules.
 
-## 6. Ví dụ hợp đồng claim cho access token
+## 6. Example Claim Contract for an Access Token
 
-Ví dụ dưới đây mô tả hợp đồng của API đơn hàng. Đây là schema khái niệm, không phải schema chuẩn của một thư viện:
+The example below illustrates a contract for an orders API. This is a conceptual schema, not a library standard schema:
 
 ~~~yaml
 contract_id: orders-access-v1
@@ -397,9 +397,9 @@ limits:
   duplicate_claim_names: reject
 ~~~
 
-Các giới hạn số trong ví dụ là **quyết định minh họa của ứng dụng**. Chúng cần được điều chỉnh theo kiến trúc, profile và nhu cầu vận hành. Đối với RFC 9068, phải đáp ứng đầy đủ các claim và quy tắc của hồ sơ; schema ví dụ không thay thế việc đọc tiêu chuẩn.
+The numeric limits in this example are **illustrative application choices**. They must be tuned to architecture, profile, and operational needs. For RFC 9068, all profile claims and rules must be satisfied in full; the example schema does not replace reading the standard.
 
-Một payload minh họa:
+Illustrative payload:
 
 ~~~json
 {
@@ -416,111 +416,111 @@ Một payload minh họa:
 }
 ~~~
 
-Payload này chỉ minh họa các claim và kiểu dữ liệu; nó **chưa phải JWT đã ký** và chưa đủ để cấp quyền. API vẫn phải xác minh chữ ký, issuer, audience, loại token, thời gian, scope và quyền truy cập đối tượng đơn hàng cụ thể.
+This payload only illustrates claims and data types; it is **not a signed JWT** and is insufficient to grant authorization. The API must still verify signature, issuer, audience, token type, timestamps, scopes, and access permissions on the specific order object.
 
-## 7. Luồng kiểm tra claims
+## 7. Claims Validation Workflow
 
 ~~~mermaid
 flowchart TD
-    A[Nhận JWT] --> B[Kiểm tra cấu trúc và giới hạn kích thước]
-    B --> C{Payload là JSON object hợp lệ?}
-    C -->|Không| X[Từ chối]
-    C -->|Có| D{Tên claim có trùng?}
-    D -->|Có| X
-    D -->|Không| E[Xác minh chữ ký hoặc giải mã theo contract]
-    E --> F{Bảo vệ mật mã hợp lệ?}
-    F -->|Không| X
-    F -->|Có| G{Đủ claim bắt buộc?}
-    G -->|Không| X
-    G -->|Có| H{Đúng kiểu và miền giá trị?}
-    H -->|Không| X
-    H -->|Có| I{Thời gian và audience hợp lệ?}
-    I -->|Không| X
-    I -->|Có| J{Scope và quyền tài nguyên hợp lệ?}
-    J -->|Không| X
-    J -->|Có| K[Chấp nhận cho thao tác tương ứng]
+    A[Receive JWT] --> B[Check structure and size limits]
+    B --> C{Payload is a valid JSON object?}
+    C -->|No| X[Reject]
+    C -->|Yes| D{Duplicate claim names?}
+    D -->|Yes| X
+    D -->|No| E[Verify signature or decrypt per contract]
+    E --> F{Cryptographic protection valid?}
+    F -->|No| X
+    F -->|Yes| G{All required claims present?}
+    G -->|No| X
+    G -->|Yes| H{Correct types and value domains?}
+    H -->|No| X
+    H -->|Yes| I{Timestamps and audience valid?}
+    I -->|No| X
+    I -->|Yes| J{Scope and resource permissions valid?}
+    J -->|No| X
+    J -->|Yes| K[Accept for corresponding operation]
 ~~~
 
-Pseudocode khái niệm:
+Conceptual pseudocode:
 
 ~~~text
 validateClaims(claims, contract, operation, now):
-    reject nếu claims không phải JSON object
-    reject nếu có tên claim trùng lặp
-    reject nếu kích thước/độ sâu/số claim vượt giới hạn
+    reject if claims is not a JSON object
+    reject if duplicate claim names exist
+    reject if size/depth/claim count exceeds limits
 
     for each required claim in contract:
-        reject nếu claim bị thiếu
-        reject nếu kiểu JSON không đúng schema
-        reject nếu giá trị rỗng hoặc ngoài miền cho phép
+        reject if claim is missing
+        reject if JSON type violates schema
+        reject if value is empty or outside allowed domain
 
-    kiểm tra iss và aud theo contract
-    kiểm tra exp, nbf, iat và giới hạn tuổi/thời hạn
-    kiểm tra claim riêng như purpose, tenant_id theo profile
-    kiểm tra scope/permissions cho operation
-    kiểm tra quyền truy cập tài nguyên cụ thể
-    ACCEPT chỉ khi mọi điều kiện đạt
+    validate iss and aud per contract
+    validate exp, nbf, iat, and age/lifetime limits
+    validate custom claims such as purpose, tenant_id per profile
+    validate scope/permissions for operation
+    validate access permission on specific resource
+    ACCEPT only when all conditions pass
 ~~~
 
-Luồng đầy đủ phải xác minh chữ ký/giải mã theo hợp đồng trước khi tin claim. Có thể kiểm tra kích thước, cấu trúc và cú pháp JSON trước để từ chối sớm, nhưng không được sử dụng claim chưa xác minh để cấp quyền hoặc tạo tác dụng phụ.
+The complete flow must verify signature/decryption per contract before trusting claims. Size, structure, and JSON syntax checks may happen earlier for early rejection, but unverified claims must never be used to grant permissions or trigger side effects.
 
-## 8. Các lỗi thường gặp và kết quả mong đợi
+## 8. Common Mistakes and Expected Outcomes
 
-| Tình huống | Lỗi thiết kế | Kết quả đúng |
+| Scenario | Design flaw | Correct outcome |
 |---|---|---|
-| Thiếu **exp** trong profile yêu cầu exp | Cho phép token không có hạn cuối | Từ chối |
-| **exp** là chuỗi "1794800600" | Tự chuyển string thành number | Từ chối sai kiểu |
-| **exp** dùng mili giây | Diễn giải sai đơn vị thời gian | Từ chối theo kiểm tra phạm vi/thời hạn |
-| **aud** là object hoặc array chứa số | Chỉ kiểm tra claim tồn tại | Từ chối sai kiểu |
-| **sub** rỗng | Dùng định danh không hợp lệ | Từ chối |
-| **iat** nằm quá xa trong tương lai | Không kiểm tra thời điểm phát hành | Từ chối |
-| **exp** đã qua | Chỉ xác minh chữ ký | Từ chối hết hạn |
-| **nbf** nằm trong tương lai | Bỏ qua thời điểm bắt đầu hiệu lực | Từ chối cho đến khi hợp lệ |
-| **scope** là array trong profile yêu cầu string | Coercion kiểu dữ liệu | Từ chối |
-| Thiếu **client_id** trong RFC 9068 | Áp dụng quy tắc JWT chung thay cho profile | Từ chối |
-| Claim **tenant_id** sai kiểu | Tin claim riêng không có schema | Từ chối |
-| Hai claim cùng tên nhưng khác giá trị | Parser các tầng chọn giá trị khác nhau | Từ chối theo chính sách duplicate |
-| Token có payload quá lớn | Không giới hạn kích thước | Từ chối trước khi tiêu tốn tài nguyên quá mức |
-| Có claim lạ nhưng profile cho phép bỏ qua | Từ chối mọi claim không nhận diện mà không có lý do | Xử lý theo chính sách profile; không cấp quyền từ claim lạ |
+| Missing **exp** in a profile requiring exp | Allowing tokens without an expiration deadline | Reject |
+| **exp** is string `"1794800600"` | Auto-coercing string to number | Reject due to wrong type |
+| **exp** uses milliseconds | Misinterpreting time unit | Reject via range/lifetime bounds check |
+| **aud** is an object or array containing numbers | Checking only claim existence | Reject due to wrong type |
+| Empty **sub** | Using an invalid identifier | Reject |
+| **iat** too far in the future | Not validating issuance timestamp | Reject |
+| **exp** in the past | Verifying signature only | Reject as expired |
+| **nbf** in the future | Ignoring not-before timestamp | Reject until effective |
+| **scope** is an array in a profile requiring a string | Data type coercion | Reject |
+| Missing **client_id** in RFC 9068 | Applying generic JWT rules instead of profile rules | Reject |
+| Claim **tenant_id** has wrong type | Trusting custom claims without schema | Reject |
+| Two claims share the same name with different values | Different layer parsers pick different values | Reject per duplicate-claim policy |
+| Token payload too large | No size bounds | Reject before excessive resource consumption |
+| Unknown claim present when profile allows ignoring | Rejecting all unrecognized claims without justification | Handle per profile policy; do not grant permissions from unknown claim |
 
-## 9. Checklist hoàn thiện hợp đồng claims
+## 9. Claims Contract Completion Checklist
 
-**Tính đầy đủ**
+**Completeness**
 
-- [ ] Xác định rõ token profile và tập claim bắt buộc cho từng điểm tiếp nhận.
-- [ ] Phân biệt claim registered của RFC 7519 với claim bắt buộc theo profile như RFC 9068 hoặc OIDC.
-- [ ] Không tự thêm mặc định cho claim bắt buộc bị thiếu.
+- [ ] Token profile and mandatory claim set clearly defined for each receiving endpoint.
+- [ ] RFC 7519 registered claims distinguished from profile-mandatory claims like RFC 9068 or OIDC.
+- [ ] Missing mandatory claims are never backfilled with defaults.
 
-**Kiểu và giá trị**
+**Types and Values**
 
-- [ ] Mỗi claim có kiểu JSON chính xác và miền giá trị rõ ràng.
-- [ ] **iss**, **sub**, **aud**, **jti**, **client_id**, **scope** được kiểm tra theo đúng ý nghĩa và profile.
-- [ ] **exp**, **nbf**, **iat** dùng NumericDate theo giây và được kiểm tra phạm vi, thứ tự, thời hạn.
-- [ ] Có giới hạn độ dài chuỗi, số phần tử mảng, độ sâu object và số claim.
-- [ ] Không tự chuyển kiểu, trim hoặc chuẩn hóa định danh ngoài quy tắc đã định nghĩa.
+- [ ] Every claim has an exact JSON type and explicit value domain.
+- [ ] **iss**, **sub**, **aud**, **jti**, **client_id**, and **scope** are validated per semantics and profile.
+- [ ] **exp**, **nbf**, and **iat** use NumericDate in seconds and are checked for range, ordering, and lifetime.
+- [ ] Limits enforced on string lengths, array item counts, object depth, and total claim count.
+- [ ] No implicit type coercion, trimming, or identifier normalization outside defined rules.
 
-**Parser và giới hạn**
+**Parsers and Bounds**
 
-- [ ] Payload là JSON object hợp lệ.
-- [ ] Tên claim trùng lặp bị xử lý nhất quán; ưu tiên từ chối.
-- [ ] Kích thước compact token, decoded payload và thời gian parse/xác minh có giới hạn.
-- [ ] Claim chưa xác minh không được dùng để cấp quyền hoặc tạo tác dụng phụ.
+- [ ] Payload must be a valid JSON object.
+- [ ] Duplicate claim names are handled consistently; rejection preferred.
+- [ ] Compact token size, decoded payload size, and parse/verify time are bounded.
+- [ ] Unverified claims are never used to authorize or trigger side effects.
 
-**Vận hành**
+**Operations**
 
-- [ ] Bên phát hành và bên nhận dùng cùng schema/version của hợp đồng.
-- [ ] Có kiểm thử cho claim thiếu, sai kiểu, ngoài miền, thời gian sai đơn vị và token quá lớn.
-- [ ] Có chính sách tương thích khi thêm claim hoặc thêm giá trị enum mới.
-- [ ] Không đưa dữ liệu nhạy cảm không cần thiết vào JWT.
+- [ ] Issuers and recipients share the same contract schema/version.
+- [ ] Tests exist for missing claims, wrong types, out-of-range values, wrong time units, and oversized tokens.
+- [ ] Compatibility policy exists when adding claims or new enum values.
+- [ ] Unnecessary sensitive data is kept out of JWTs.
 
-**Điều cần nhớ:** Một claim hợp lệ phải **có mặt khi được yêu cầu, đúng kiểu, đúng miền giá trị và đúng ý nghĩa trong token profile**. Chữ ký hợp lệ không làm cho dữ liệu sai schema trở thành dữ liệu đáng tin cậy.
+**Key takeaway:** A valid claim must be **present when required, of the exact expected type, within allowed value bounds, and faithful to its meaning in the token profile**. A valid signature does not turn schema-invalid data into trustworthy data.
 
-## Tài liệu tham khảo
+## References
 
-- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): Claims Set, registered claim names, NumericDate và quy tắc xử lý tên claim.
-- [RFC 7517 — JSON Web Key (JWK)](https://www.rfc-editor.org/rfc/rfc7517): JWK/JWKS và các trường khóa.
-- [RFC 7518 — JSON Web Algorithms (JWA)](https://www.rfc-editor.org/rfc/rfc7518): Thuật toán JOSE.
-- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): Thực hành xác minh JWT và phòng tránh nhầm lẫn.
-- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): Claim bắt buộc và quy tắc của JWT access token.
-- [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html): Claim và quy tắc xác minh ID token.
-- [IANA JSON Web Token Claims Registry](https://www.iana.org/assignments/jwt/jwt.xhtml): Danh mục registered claim names.
+- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): Claims Set, registered claim names, NumericDate, and claim-name processing rules.
+- [RFC 7517 — JSON Web Key (JWK)](https://www.rfc-editor.org/rfc/rfc7517): JWK/JWKS and key fields.
+- [RFC 7518 — JSON Web Algorithms (JWA)](https://www.rfc-editor.org/rfc/rfc7518): JOSE algorithms.
+- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): JWT verification practices and preventing confusion.
+- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): Mandatory claims and rules for JWT access tokens.
+- [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html): ID token claims and validation rules.
+- [IANA JSON Web Token Claims Registry](https://www.iana.org/assignments/jwt/jwt.xhtml): Registry of registered claim names.

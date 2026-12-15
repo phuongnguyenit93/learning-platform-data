@@ -1,30 +1,30 @@
-# Thực thi quyền tại API và tránh chỉ ẩn nút trên giao diện
+# Enforcing Permissions at the API Instead of Just Hiding UI Buttons
 
-## 1. Quyền truy cập phải được quyết định tại ranh giới dữ liệu
+## 1. Access Decisions Must Happen at the Data Boundary
 
-Một ứng dụng có thể ẩn nút “Phê duyệt” khi người dùng không có quyền. Cách làm này giúp giao diện dễ sử dụng, nhưng không ngăn người dùng gửi HTTP request bằng công cụ khác, sửa mã JavaScript hoặc gọi lại một request đã lưu.
+An application can hide the "Approve" button when a user lacks permission. That improves usability, but it does not stop a user from sending HTTP requests with another tool, modifying JavaScript, or replaying a saved request.
 
-Nếu API vẫn thực hiện thao tác khi nhận request đó, hệ thống chưa thực thi phân quyền.
+If the API still executes the operation upon receiving that request, the system is not enforcing authorization.
 
-Trong một hệ thống dùng Keycloak Authorization Services, có hai trách nhiệm cần nối với nhau:
+In a system using Keycloak Authorization Services, two responsibilities must be connected:
 
-- Keycloak đánh giá policy và permission theo cấu hình, đồng thời có thể cấp token mang quyền hoặc trả quyết định phân quyền.
-- API, gateway hoặc thành phần bảo vệ tài nguyên phải thực thi kết quả trên request cụ thể trước khi đọc dữ liệu hoặc thay đổi trạng thái.
+- Keycloak evaluates policies and permissions per configuration, and can issue tokens carrying permissions or return authorization decisions.
+- The API, gateway, or resource-protecting component must enforce the outcome on each specific request before reading data or mutating state.
 
-Bài học sử dụng ví dụ API hóa đơn. Người dùng có thể được đọc một hóa đơn nhưng không được phê duyệt; quyền với hóa đơn của tenant A không tự mở quyền với hóa đơn của tenant B.
+This lesson uses an invoice API as an example. A user may be allowed to read an invoice but not approve it; permissions on tenant A's invoices do not open access to tenant B's invoices.
 
-Mọi ví dụ đều độc lập với ngôn ngữ lập trình và framework. Cấu hình Keycloak chỉ phát huy tác dụng khi đường xử lý API thật sự yêu cầu và kiểm tra quyền phù hợp.
+All examples are language- and framework-agnostic. Keycloak configuration only takes effect when the API processing path actually requires and verifies the appropriate permissions.
 
-## 2. Vì sao ẩn nút không tạo thành ranh giới bảo mật?
+## 2. Why Hiding a Button Does Not Form a Security Boundary
 
-Giả sử giao diện dùng đoạn điều kiện sau:
+Suppose the UI uses the following conditional:
 
 ```text
-Nếu capabilities.approve là true:
-    hiển thị nút Phê duyệt
+If capabilities.approve is true:
+    show the Approve button
 ```
 
-Người dùng vẫn có thể gửi:
+A user can still send:
 
 ```http
 POST /invoices/INV-1042/approval HTTP/1.1
@@ -35,7 +35,7 @@ Content-Type: application/json
 {}
 ```
 
-Không có gì trong HTTP request chứng minh nó đến từ một nút được hiển thị hợp lệ. API cũng không được tin các trường như:
+Nothing in an HTTP request proves it came from a legitimately rendered button. Nor must the API trust fields like:
 
 ```json
 {
@@ -45,96 +45,96 @@ Không có gì trong HTTP request chứng minh nó đến từ một nút đư�
 }
 ```
 
-Đó là dữ liệu caller có thể tự thay đổi, không phải quyết định phân quyền.
+Those are caller-modifiable inputs, not authorization decisions.
 
-Các biện pháp sau cũng không thay thế kiểm tra quyền tại API:
+The following measures do not replace API-level permission checks either:
 
-| Biện pháp | Giá trị thực tế | Điều chưa được bảo đảm |
+| Measure | Practical value | What remains unguaranteed |
 | --- | --- | --- |
-| Ẩn nút hoặc khóa menu | Cải thiện trải nghiệm | Request trực tiếp vẫn có thể được gửi |
-| Kiểm tra route ở frontend | Giảm điều hướng không phù hợp | Không bảo vệ endpoint phía server |
-| CORS | Kiểm soát một số tương tác từ trình duyệt | Không ngăn công cụ HTTP hoặc mọi caller khác |
-| ID khó đoán | Giảm khả năng đoán tài nguyên | Người biết ID vẫn cần bị kiểm tra quyền |
-| HTTPS | Bảo vệ kênh truyền | Không xác định caller được làm gì |
-| Đăng nhập thành công | Xác định danh tính | Không cấp mọi quyền trên mọi đối tượng |
+| Hiding buttons or locking menus | Improves UX | Direct requests can still be sent |
+| Frontend route guards | Reduces unintended navigation | Does not protect server-side endpoints |
+| CORS | Controls certain browser interactions | Does not stop HTTP tools or other callers |
+| Hard-to-guess IDs | Reduces resource guessing | Anyone who knows an ID still needs permission checks |
+| HTTPS | Protects transport channel | Does not determine what the caller may do |
+| Successful login | Establishes identity | Does not grant all permissions on all objects |
 
-Giao diện và API có thể cùng dùng thông tin quyền, nhưng API là nơi đưa ra quyết định cuối cùng đối với dữ liệu mà nó quản lý.
+The UI and the API can both use permission information, but the API is where final decisions are enforced over the data it manages.
 
-## 3. Tách xác thực, phân quyền và điều kiện nghiệp vụ
+## 3. Separating Authentication, Authorization, and Business Conditions
 
-Một request cần vượt qua ba nhóm kiểm tra khác nhau:
+A request must pass three distinct groups of checks:
 
-| Nhóm | Câu hỏi | Ví dụ |
+| Group | Question | Example |
 | --- | --- | --- |
-| Xác thực | Caller là ai và bằng chứng có hợp lệ không? | Access token đúng issuer, chữ ký và thời hạn |
-| Phân quyền | Caller có được thực hiện hành động này trên tài nguyên này không? | Có scope `approve` trên resource của `INV-1042` |
-| Nghiệp vụ | Tài nguyên hiện tại có cho phép thay đổi này không? | Hóa đơn chưa đóng và người tạo không tự phê duyệt |
+| Authentication | Who is the caller and is the proof valid? | Access token has valid issuer, signature, and lifetime |
+| Authorization | May the caller perform this action on this resource? | Has `approve` scope on `INV-1042`'s resource |
+| Business logic | Does the current resource state allow this change? | Invoice is not closed and creator does not self-approve |
 
-Có token hợp lệ chưa đủ để duyệt hóa đơn. Có permission `approve` cũng chưa chắc được duyệt một hóa đơn đã hủy.
+Having a valid token is not enough to approve an invoice. Having the `approve` permission is not enough to approve a cancelled invoice either.
 
-Luồng tổng quát:
+General flow:
 
 ```mermaid
 flowchart TD
-    REQ[HTTP request] --> AUTHN[Xác thực token và caller]
-    AUTHN --> MAP[Xác định tenant, resource và hành động]
-    MAP --> AUTHZ[Kiểm tra permission hoặc quyết định phân quyền]
-    AUTHZ --> DOMAIN[Kiểm tra trạng thái và quy tắc nghiệp vụ]
-    DOMAIN --> EXEC[Đọc dữ liệu hoặc cập nhật]
-    EXEC --> AUDIT[Phản hồi và ghi dấu vết phù hợp]
+    REQ[HTTP request] --> AUTHN[Authenticate token and caller]
+    AUTHN --> MAP[Identify tenant, resource, and action]
+    MAP --> AUTHZ[Check permission or authorization decision]
+    AUTHZ --> DOMAIN[Check state and business rules]
+    DOMAIN --> EXEC[Read data or update]
+    EXEC --> AUDIT[Respond and record appropriate audit trail]
 ```
 
-Nhánh không đạt phải dừng xử lý trước khi tạo tác dụng phụ. Không gửi email, phát sự kiện, tạo job hoặc ghi dữ liệu rồi mới kiểm tra quyền.
+A failing branch must stop processing before producing side effects. Never send emails, emit events, enqueue jobs, or write data first and check permissions afterward.
 
-## 4. Xây dựng hợp đồng quyền cho từng endpoint
+## 4. Building a Permission Contract per Endpoint
 
-Không nên bắt đầu bằng một điều kiện chung như “có role nhân viên thì cho gọi toàn bộ API”. Trước tiên lập bản đồ endpoint, hành động và tài nguyên.
+Do not start with a blanket condition like "if the user has an employee role, allow calling the entire API". First build a map of endpoints, actions, and resources.
 
-| Endpoint | Resource cần kiểm tra | Scope hoặc quyền cần có | Kiểm tra bổ sung |
+| Endpoint | Resource to check | Required scope or permission | Additional checks |
 | --- | --- | --- | --- |
-| `GET /invoices/{id}` | Hóa đơn được yêu cầu | `read` | Tenant, trường dữ liệu được phép xem |
-| `POST /invoices` | Miền tạo hóa đơn phù hợp | `create` | Tenant đích và dữ liệu đầu vào |
-| `PATCH /invoices/{id}` | Hóa đơn được sửa | `edit` | Trạng thái và danh sách trường được sửa |
-| `POST /invoices/{id}/approval` | Hóa đơn được duyệt | `approve` | Tách biệt nhiệm vụ, trạng thái, hạn mức |
-| `GET /invoices/{id}/export` | Hóa đơn được xuất | `export` | Dữ liệu nhạy cảm và định dạng xuất |
-| `DELETE /invoices/{id}` | Hóa đơn bị xóa | `delete` | Quy tắc lưu giữ và trạng thái |
+| `GET /invoices/{id}` | Requested invoice | `read` | Tenant, permitted viewable fields |
+| `POST /invoices` | Appropriate invoice creation domain | `create` | Target tenant and input data |
+| `PATCH /invoices/{id}` | Invoice being edited | `edit` | Status and editable field allowlist |
+| `POST /invoices/{id}/approval` | Invoice being approved | `approve` | Separation of duties, status, limit |
+| `GET /invoices/{id}/export` | Invoice being exported | `export` | Sensitive fields and export format |
+| `DELETE /invoices/{id}` | Invoice being deleted | `delete` | Retention rules and status |
 
-Scope trong bảng là thiết kế minh họa; chúng cần được tạo và liên kết với permission phù hợp. Không giả định Keycloak tự ánh xạ tên HTTP method thành những scope này.
+Scopes in this table are illustrative design choices; they must be created and bound to appropriate permissions. Do not assume Keycloak automatically maps HTTP method names to these scopes.
 
-Cũng không tự suy rằng `edit` bao gồm `read`, hoặc `approve` bao gồm `export`. Nếu muốn có quan hệ như vậy, phải biểu diễn và kiểm thử rõ trong mô hình quyền.
+Nor should you infer that `edit` implies `read`, or `approve` implies `export`. If such relationships are desired, express and test them explicitly in the permission model.
 
-Đối với thao tác tạo mới, đối tượng chưa tồn tại nên cần xác định resource hoặc miền quyền phù hợp cho hành động tạo. Không bỏ qua phân quyền chỉ vì chưa có resource ID của đối tượng mới.
+For creation operations, the object does not yet exist, so identify the appropriate resource or permission domain for the create action. Do not skip authorization just because there is no resource ID for the new object yet.
 
-Mỗi endpoint phải có hợp đồng rõ ràng. Route mới không được mặc định mở chỉ vì chưa có mục trong danh sách permission.
+Every endpoint must have a clear contract. A new route must never be open by default just because it is missing from the permission list.
 
-## 5. Xác thực token đúng trước khi đọc quyền
+## 5. Authenticate the Token Properly Before Reading Permissions
 
-API cần chấp nhận loại token dành cho truy cập API. ID token phục vụ mục đích đăng nhập và không nên được dùng thay access token chỉ vì có các claim quen thuộc.
+The API must accept the token type intended for API access. ID tokens serve login purposes and should not be used in place of access tokens simply because they contain familiar claims.
 
-Với JWT access token, các kiểm tra thường bao gồm:
+For JWT access tokens, checks typically include:
 
-- Chữ ký hợp lệ bằng khóa của issuer đã được cấu hình tin cậy.
-- Issuer đúng với realm hoặc tập issuer được chấp nhận.
-- Audience phù hợp với API theo hợp đồng triển khai.
-- Thời hạn và các điều kiện thời gian được kiểm tra với độ lệch đồng hồ hợp lý.
-- Thuật toán và loại token thuộc cấu hình cho phép.
-- Các claim định danh cần thiết hiện diện và có ý nghĩa đúng.
+- Valid signature using keys from a trusted configured issuer.
+- Issuer matching the accepted realm or issuer set.
+- Audience matching the API per the deployment contract.
+- Expiration and time-based claims checked with reasonable clock skew.
+- Algorithm and token type within allowed configuration.
+- Required identity claims present with valid semantics.
 
-Không chỉ tách ba phần JWT rồi đọc JSON. Giải mã payload không chứng minh người gửi không sửa nội dung.
+Never merely split the three JWT parts and read the JSON. Decoding a payload does not prove the sender has not altered its contents.
 
-Khi lấy khóa qua JWKS, dựa vào issuer đã tin cậy và endpoint tương ứng. Không tin một URL khóa tùy ý xuất hiện trong token hoặc request. Quản lý cache khóa và xử lý xoay khóa có kiểm soát; khóa không xác định không phải lý do để bỏ kiểm tra chữ ký.
+When fetching keys via JWKS, rely on the trusted issuer and corresponding endpoint. Never trust an arbitrary key URL appearing in the token or request. Manage key caching and handle key rotation safely; an unknown key is never a reason to skip signature verification.
 
-Nếu dùng introspection, cần xác thực lời gọi theo cấu hình và kiểm tra cả trạng thái token lẫn thông tin cần cho phân quyền. `active=true` không tự chứng minh quyền trên một hóa đơn cụ thể.
+If using introspection, authenticate the call per configuration and check both token status and authorization-relevant details. `active=true` does not by itself prove permission on a specific invoice.
 
-Trong hệ thống chấp nhận nhiều issuer, `sub` cần được hiểu trong ngữ cảnh issuer. Hai token từ hai realm có giá trị `sub` giống nhau không nhất thiết biểu diễn cùng một danh tính.
+In systems accepting multiple issuers, `sub` must be understood within issuer context. Two tokens from two realms having the same `sub` value do not necessarily represent the same identity.
 
-Đối với token máy với máy, cần xác định rõ danh tính workload và quyền của nó. Không gán một người dùng giả định hoặc tự chuyển service account thành tài khoản quản trị để tái sử dụng logic cũ.
+For machine-to-machine tokens, explicitly identify the workload identity and its permissions. Never assign a dummy user or turn a service account into an admin account just to reuse old logic.
 
-## 6. Hai cách tích hợp quyết định từ Authorization Services
+## 6. Two Ways to Integrate Decisions from Authorization Services
 
-### Kiểm tra quyền trong token
+### Checking Permissions Inside the Token
 
-Một RPT hoặc token quyền phù hợp có thể chứa permission theo resource và scope:
+An RPT or appropriate permission token can contain permissions by resource and scope:
 
 ```json
 {
@@ -149,47 +149,47 @@ Một RPT hoặc token quyền phù hợp có thể chứa permission theo resou
 }
 ```
 
-Sau khi xác thực token, API phải tìm đúng resource ID và kiểm tra hành động cần thiết. Trích đoạn trên không cấp quyền `approve`, cũng không cấp quyền `read` trên hóa đơn khác.
+After validating the token, the API must locate the exact resource ID and verify the needed action. The excerpt above does not grant `approve`, nor does it grant `read` on another invoice.
 
-Không chỉ kiểm tra “danh sách permissions không rỗng”. Không dùng tên hiển thị thay cho định danh ổn định nếu việc đó có thể gây nhầm lẫn tài nguyên.
+Do not merely check "the permissions list is non-empty". Do not substitute mutable display names for stable identifiers if doing so could confuse resources.
 
-### Lấy quyết định phân quyền trong quá trình xử lý
+### Obtaining Authorization Decisions During Processing
 
-API hoặc thành phần thực thi có thể yêu cầu Keycloak đánh giá quyền theo luồng được hỗ trợ. Khi đó phải cung cấp đúng chủ thể, resource server, resource và scope cần kiểm tra.
+The API or enforcement component can ask Keycloak to evaluate permissions via a supported flow. It must supply the exact subject, resource server, resource, and scope to check.
 
-Không thay token người dùng bằng token service account đặc quyền rồi coi kết quả là quyền của người dùng. Token dịch vụ có thể cần cho một số lời gọi kỹ thuật nhưng không tự bảo toàn danh tính requesting party.
+Never swap the user's token for a privileged service account token and treat the outcome as the user's permissions. A service token may be needed for technical calls, but it does not preserve the requesting party's identity.
 
-Hai cách tích hợp có đánh đổi về độ trễ, tải và thời gian cập nhật quyền. Có thể dùng cache hoặc phối hợp các cách theo thiết kế, nhưng phải xác định chính xác khi nào một quyết định được xem là còn hợp lệ.
+The two integration approaches trade off latency, load, and permission freshness. Caching or hybrid approaches can be used by design, provided you specify precisely when a decision is considered valid.
 
-Nếu hợp đồng yêu cầu permission theo resource mà token không có permission phù hợp, kết quả phải là từ chối hoặc tiếp tục luồng xin quyền có kiểm soát. Không tự rơi về điều kiện role rộng để request thành công.
+If the contract requires a per-resource permission and the token lacks the matching permission, the outcome must be denial or continuing a controlled permission-request flow. Never fall back to a broad role condition just to make the request succeed.
 
-## 7. Ánh xạ đúng đối tượng và giữ ranh giới tenant
+## 7. Mapping the Exact Object and Preserving Tenant Boundaries
 
-Một lỗi phổ biến là kiểm tra quyền cho đối tượng A nhưng sau đó đọc hoặc sửa đối tượng B.
+A common vulnerability is checking permission on object A and then reading or modifying object B.
 
-Ví dụ nguy hiểm:
+Dangerous example:
 
 ```text
-URL yêu cầu: /invoices/INV-1042
-Body do caller gửi: resourceId = resource-cua-INV-2000
-API kiểm tra resourceId trong body
-API cập nhật INV-1042
+Request URL: /invoices/INV-1042
+Body sent by caller: resourceId = resource-of-INV-2000
+API checks resourceId from body
+API updates INV-1042
 ```
 
-Nếu caller có quyền với `INV-2000`, API có thể đã kiểm tra một quyền không liên quan tới đối tượng được sửa.
+If the caller has permission on `INV-2000`, the API checked a permission unrelated to the object being modified.
 
-Cách xử lý:
+Remediation:
 
-1. Nhận ID nghiệp vụ từ route theo hợp đồng.
-2. Xác định tenant hoặc miền dữ liệu từ ngữ cảnh đã được xác thực và quan hệ được tin cậy.
-3. Tra đối tượng trong phạm vi đó.
-4. Lấy ánh xạ resource ID từ dữ liệu phía server.
-5. Kiểm tra quyền cho chính đối tượng vừa xác định.
-6. Đọc hoặc cập nhật cùng đối tượng đó.
+1. Extract the business ID from the route per contract.
+2. Determine the tenant or data domain from authenticated context and trusted relationships.
+3. Look up the object within that scope.
+4. Retrieve the mapped resource ID from server-side data.
+5. Check permissions for that exact identified object.
+6. Read or update that exact same object.
 
-Không tin `tenantId`, `ownerId` hoặc `resourceId` trong body chỉ vì caller đã đăng nhập. Nếu API cho phép chọn tenant, phải đối chiếu tenant được chọn với quyền thật của caller.
+Never trust `tenantId`, `ownerId`, or `resourceId` in the body just because the caller is logged in. If the API lets callers select a tenant, verify the chosen tenant against the caller's actual permissions.
 
-Truy vấn dữ liệu có thể được giới hạn từ đầu, ví dụ về mặt ý tưởng:
+Data queries can be scoped from the start, conceptually for example:
 
 ```sql
 SELECT id, tenant_id, authorization_resource_id, status, version
@@ -198,13 +198,13 @@ WHERE id = :invoice_id
   AND tenant_id = :authorized_tenant_id;
 ```
 
-`:authorized_tenant_id` phải được xác định qua logic đáng tin cậy, không chỉ sao chép tham số URL. Truy vấn giới hạn tenant giúp giảm nhầm lẫn nhưng chưa thay thế toàn bộ kiểm tra resource, scope hoặc quyền trên trường dữ liệu.
+`:authorized_tenant_id` must be determined via trusted logic, not copied verbatim from a URL parameter. Tenant-scoped queries reduce mix-ups, though they do not replace all resource, scope, or field-level permission checks.
 
-Không cho phép cập nhật hàng loạt các trường nhạy cảm từ body. Một endpoint `edit` thông thường có thể chỉ cho sửa mô tả, trong khi `tenant_id`, `owner_id`, trạng thái phê duyệt hoặc tổng tiền cần quyền và kiểm tra riêng.
+Never allow mass-updating sensitive fields from the request body. A typical `edit` endpoint might only allow editing descriptions, whereas `tenant_id`, `owner_id`, approval status, or total amount require separate permissions and checks.
 
-## 8. Mẫu xử lý một thao tác phê duyệt
+## 8. Processing Pattern for an Approval Operation
 
-Mã giả dưới đây mô tả trách nhiệm; tên hàm không đại diện cho một SDK cụ thể:
+The pseudocode below illustrates responsibilities; function names do not represent a specific SDK:
 
 ```text
 function approveInvoice(request):
@@ -240,79 +240,79 @@ function approveInvoice(request):
     return success
 ```
 
-Việc xin quyết định từ một dịch vụ bên ngoài và cập nhật cơ sở dữ liệu không tự tạo thành một giao dịch nguyên tử xuyên hệ thống. Thiết kế cần xác định độ mới của quyết định có thể chấp nhận và giữ nhất quán các điều kiện nghiệp vụ tại thời điểm ghi.
+Requesting a decision from an external service and updating the database do not automatically form a cross-system atomic transaction. The design must define acceptable decision freshness and keep business conditions consistent at write time.
 
-Nếu hóa đơn thay đổi trạng thái hoặc số tiền giữa lúc kiểm tra và lúc cập nhật, dùng cơ chế nhất quán phù hợp như khóa, kiểm tra phiên bản hoặc cập nhật có điều kiện. Không tin một bản sao đối tượng cũ chỉ vì permission đã được cho phép.
+If the invoice changes status or amount between check time and update time, use appropriate consistency mechanisms such as locks, version checks, or conditional updates. Never trust a stale object copy just because permission was granted.
 
-Đối với yêu cầu phải phản ánh việc thu hồi quyền ngay trước khi ghi, cần thiết kế và kiểm chứng cơ chế bổ sung phù hợp. Không mô tả token còn hạn như bằng chứng rằng mọi điều kiện tại nguồn vẫn chưa thay đổi.
+For requirements that must reflect permission revocation right before writing, design and verify appropriate additional checks. Never describe an unexpired token as proof that all upstream source conditions remain unchanged.
 
-Không ghi phản hồi thành công trước khi giao dịch thực sự hoàn tất. Các tác dụng phụ bên ngoài cần cơ chế phù hợp để không xảy ra khi giao dịch bị hủy.
+Never write a success response before the transaction genuinely commits. External side effects need appropriate mechanisms so they do not occur when a transaction aborts.
 
-## 9. Danh sách, tìm kiếm và phân trang cũng cần quyền
+## 9. Lists, Search, and Pagination Also Need Permissions
 
-Kiểm tra endpoint đọc một đối tượng là chưa đủ. Các endpoint danh sách, tìm kiếm, đếm, thống kê hoặc xuất dữ liệu có thể làm lộ thông tin ngoài phạm vi.
+Checking single-object read endpoints is insufficient. List, search, count, analytics, or export endpoints can leak out-of-scope information.
 
-Ví dụ, người dùng không được đọc hóa đơn của tenant B nhưng vẫn có thể biết tổng doanh thu tenant B nếu endpoint thống kê không có giới hạn tương ứng.
+For example, a user forbidden from reading tenant B's invoices might still learn tenant B's total revenue if an analytics endpoint lacks corresponding restrictions.
 
-Với danh sách, cần xác định mô hình quyền:
+For lists, define the permission model:
 
-- Caller có quyền đọc toàn bộ tập dữ liệu đã được giới hạn theo tenant?
-- Caller chỉ được xem các đối tượng cụ thể được chia sẻ?
-- Một số trường bị ẩn ngay cả khi đối tượng được phép đọc?
+- Is the caller allowed to read the entire dataset scoped by tenant?
+- Can the caller only see specific shared objects?
+- Are certain fields hidden even when the object is readable?
 
-Quyền `read` với một hóa đơn không tự cho phép liệt kê mọi hóa đơn. Ngược lại, một quyền truy vấn danh sách không tự cấp mọi thao tác trên từng đối tượng.
+`read` permission on one invoice does not permit listing all invoices. Conversely, a list query permission does not grant every operation on each individual object.
 
-Nên áp dụng bộ lọc quyền trong chiến lược truy vấn hoặc truy xuất dữ liệu phù hợp. Việc lấy toàn bộ dữ liệu rồi lọc trong bộ nhớ có thể gây rò rỉ qua log, cache, số đếm, thời gian phản hồi hoặc xử lý phân trang sai.
+Apply permission filters inside the query or data retrieval strategy wherever appropriate. Fetching all data and filtering in memory can leak data via logs, caches, counts, response timing, or broken pagination.
 
-Nếu kiến trúc cần kiểm tra từng đối tượng, phải xử lý nhất quán cả nội dung, tổng số và con trỏ phân trang. Không trả `total=10000` từ tập không được phép trong khi danh sách đã được lọc còn vài bản ghi, trừ khi việc công bố số đếm đó là chủ ý đã được chấp thuận trong hợp đồng dữ liệu.
+If the architecture requires per-object checks, handle contents, total counts, and pagination cursors consistently. Never return `total=10000` from an unauthorized set when the list was filtered down to a few records, unless disclosing that count is intentional and approved in the data contract.
 
-## 10. Bulk, export và công việc bất đồng bộ
+## 10. Bulk Operations, Exports, and Asynchronous Jobs
 
-Các đường xử lý ít được nhìn thấy trên giao diện vẫn là điểm thực thi quyền:
+Less visible processing paths in the UI are still permission enforcement points:
 
-| Đường xử lý | Rủi ro | Yêu cầu |
+| Processing path | Risk | Requirement |
 | --- | --- | --- |
-| Bulk update | Một request chứa cả đối tượng được phép và bị cấm | Kiểm tra tập đối tượng và có quy tắc xử lý toàn bộ hoặc từng phần rõ ràng |
-| Export | Dữ liệu nhiều đối tượng hoặc nhiều trường nhạy cảm | Kiểm tra phạm vi dữ liệu và quyền xuất tương ứng |
-| Background job | Quyền thay đổi giữa lúc tạo và lúc chạy | Xác định chủ thể, phạm vi và thời điểm đánh giá lại |
-| Tải kết quả job | Người khác đoán hoặc lấy được job ID | Kiểm tra quyền truy cập job và tệp kết quả |
-| Webhook hoặc sự kiện | Dữ liệu gửi tới đích ngoài hệ thống | Kiểm tra chủ thể đăng ký, đích nhận và phạm vi dữ liệu |
+| Bulk update | A single request contains both permitted and forbidden objects | Check the object set and define clear all-or-nothing or partial-handling rules |
+| Export | Data across many objects or sensitive fields | Check data scope and corresponding export permission |
+| Background job | Permissions change between creation and execution | Define subject, scope, and re-evaluation timing |
+| Downloading job results | Others guess or obtain the job ID | Check permissions to access the job and output file |
+| Webhook or events | Data sent to external destinations | Check subscribing subject, target destination, and data scope |
 
-Không tạo một job đặc quyền chỉ vì người dùng được phép mở màn hình nhập liệu. Việc tạo job, chạy job và đọc kết quả là những hành động có thể cần kiểm tra riêng.
+Do not create a privileged job merely because a user is allowed to open an input screen. Creating jobs, running jobs, and reading outputs are actions that may require separate checks.
 
-Với thao tác bulk, không chỉ kiểm tra đối tượng đầu tiên. Nếu chọn xử lý từng phần, phản hồi và audit phải cho biết kết quả phù hợp mà không tiết lộ đối tượng caller không được biết.
+For bulk operations, never check only the first object. If choosing partial processing, responses and audits must reflect appropriate outcomes without disclosing objects the caller is not permitted to know about.
 
-Không giữ nguyên một bearer token người dùng trong hàng đợi dài hạn mà chưa có thiết kế về thời hạn, lưu trữ và thu hồi. Workload bất đồng bộ cần mô hình danh tính và ủy quyền rõ, tránh việc token dịch vụ rộng tự biến thành quyền thực hiện mọi yêu cầu do người dùng gửi.
+Do not hold a raw user bearer token in a long-lived queue without designing expiration, storage, and revocation handling. Asynchronous workloads need clear identity and delegation models, avoiding broad service tokens turning into blanket permission to execute every user-submitted request.
 
-## 11. Gateway và các đường truy cập khác
+## 11. Gateways and Other Access Paths
 
-Gateway có thể xác thực token hoặc chặn request không có scope, nhưng thường không có đủ dữ liệu để kiểm tra owner, tenant, trạng thái và resource ID nội bộ.
+A gateway can validate tokens or block requests lacking scopes, but usually lacks sufficient data to verify owners, tenants, status, and internal resource IDs.
 
-Có thể phân chia:
+Responsibilities can be split:
 
 ```text
 Gateway:
-  kiểm tra token và các điều kiện chung
+  validates tokens and coarse-grained conditions
 
-API nghiệp vụ:
-  kiểm tra đối tượng, scope theo resource và trạng thái nghiệp vụ
+Business API:
+  checks objects, resource-level scopes, and business state
 ```
 
-Không tin một header như `X-User-Id` từ Internet chỉ vì gateway cũng dùng header đó. Nếu truyền ngữ cảnh đã xác thực giữa các thành phần, phải có cơ chế chống giả mạo và ngăn caller đi vòng qua điểm kiểm tra.
+Never trust a header like `X-User-Id` from the Internet just because the gateway also uses that header. When passing authenticated context between components, use anti-spoofing mechanisms and prevent callers from bypassing the checkpoint.
 
-Các đường sau cần được rà soát:
+Audit all of the following paths:
 
-- Địa chỉ API nội bộ bị gọi trực tiếp, bỏ qua gateway.
-- API cũ hoặc phiên bản khác chưa có kiểm tra mới.
-- GraphQL, RPC, WebSocket hoặc download endpoint cung cấp cùng dữ liệu.
-- Route quản trị, endpoint kiểm thử hoặc đường xuất tệp.
-- Dịch vụ phía sau nhận request từ dịch vụ khác và tự tin mọi lời gọi nội bộ.
+- Internal API addresses called directly, bypassing the gateway.
+- Legacy APIs or older versions missing new checks.
+- GraphQL, RPC, WebSocket, or download endpoints serving the same data.
+- Admin routes, test endpoints, or file-export paths.
+- Downstream services receiving requests from other services and blindly trusting internal calls.
 
-Một request đến từ mạng nội bộ chưa tự chứng minh được phép truy cập đối tượng. Danh tính workload, ngữ cảnh người dùng khi có và quyền của hành động vẫn cần được xác định theo hợp đồng giữa các dịch vụ.
+A request arriving from the internal network does not prove permission to access an object. Workload identity, user context when present, and action permissions still must be verified per the inter-service contract.
 
-## 12. Giao diện sử dụng quyền để hỗ trợ người dùng
+## 12. Using Permissions in the UI to Assist Users
 
-Giao diện vẫn nên ẩn hoặc vô hiệu hóa hành động không khả dụng để tránh gây nhầm lẫn. Dữ liệu quyền có thể lấy từ một endpoint capability đã được bảo vệ, ví dụ:
+The UI should still hide or disable unavailable actions to avoid confusion. Permission metadata can come from a protected capability endpoint, for example:
 
 ```json
 {
@@ -326,61 +326,61 @@ Giao diện vẫn nên ẩn hoặc vô hiệu hóa hành động không khả d�
 }
 ```
 
-Phản hồi này cần được tính theo người dùng và đối tượng hiện tại. Không lưu một bộ capability dùng chung cho mọi người hoặc suy quyền của một hóa đơn sang toàn bộ danh sách.
+This response must be computed for the current user and object. Never cache one shared capability set for everyone or extrapolate one invoice's permissions to an entire list.
 
-Capability là thông tin hỗ trợ giao diện tại một thời điểm. Khi người dùng bấm nút, API vẫn kiểm tra quyền lại theo mô hình thực thi. Nếu trạng thái hoặc quyền đã đổi, giao diện phải xử lý phản hồi từ chối hoặc xung đột một cách rõ ràng.
+Capabilities are point-in-time UI hints. When the user clicks a button, the API still checks permissions again per the enforcement model. If state or permissions changed, the UI must handle denial or conflict responses cleanly.
 
-Không gửi xuống frontend các trường dữ liệu nhạy cảm rồi chỉ dùng CSS để che. Dữ liệu đã xuất hiện trong phản hồi có thể được xem bằng công cụ phát triển hoặc request trực tiếp. Việc giới hạn trường phải được thực hiện trước khi API trả dữ liệu.
+Never send sensitive data fields down to the frontend and hide them solely with CSS. Data present in the response can be inspected via developer tools or direct requests. Field filtering must occur before the API returns data.
 
-## 13. Phản hồi lỗi và hành vi khi dịch vụ phân quyền lỗi
+## 13. Error Responses and Behavior When Authorization Services Fail
 
-Các nhóm phản hồi thường cần phân biệt:
+Response categories to distinguish:
 
-| Trường hợp | Cách xử lý khái quát |
+| Case | General handling |
 | --- | --- |
-| Thiếu token hoặc token không hợp lệ | Từ chối xác thực, thường là `401` |
-| Đã xác thực nhưng thiếu quyền | Từ chối phân quyền, thường là `403` |
-| Không muốn tiết lộ tài nguyên có tồn tại | Có thể dùng phản hồi không tìm thấy theo chính sách nhất quán |
-| Có quyền nhưng trạng thái nghiệp vụ không cho phép | Phản hồi lỗi nghiệp vụ hoặc xung đột theo hợp đồng API |
-| Không lấy được quyết định bắt buộc | Không tự tạo kết quả cho phép; trả lỗi phù hợp |
+| Missing or invalid token | Reject authentication, typically `401` |
+| Authenticated but lacking permission | Reject authorization, typically `403` |
+| Do not wish to reveal resource existence | Can use a not-found response under a consistent policy |
+| Permitted, but business state disallows | Business error or conflict response per API contract |
+| Cannot obtain mandatory decision | Never fabricate a permit result; return appropriate error |
 
-Không trả toàn bộ cây policy, tên group đặc quyền hoặc thông tin xác thực trong thông báo lỗi cho caller. Chi tiết điều tra nên nằm trong hệ thống quan sát được kiểm soát.
+Never return the entire policy tree, privileged group names, or credentials inside error messages to callers. Diagnostic details belong in controlled observability systems.
 
-Nếu Keycloak không sẵn sàng và API bắt buộc cần quyết định mới, hệ thống không được mặc định bỏ qua phân quyền. Có thể dùng quyết định đã cache nếu thiết kế cho phép và còn hợp lệ, nhưng phải giới hạn phạm vi, thời hạn và điều kiện sử dụng.
+If Keycloak is unavailable and the API strictly needs a fresh decision, the system must never bypass authorization by default. Cached decisions may be used if allowed by design and still valid, but with bounded scope, lifetime, and usage conditions.
 
-Phân biệt cache token hoặc khóa để xác thực với cache quyết định quyền. Việc có khóa xác minh chữ ký không có nghĩa một quyền đã thu hồi vẫn được phép kéo dài vô hạn.
+Distinguish caching tokens or keys for authentication from caching permission decisions. Holding a signature-verification key does not mean a revoked permission may remain valid indefinitely.
 
-Khi dùng cookie để xác thực trong trình duyệt, cần xử lý các biện pháp bảo vệ request phù hợp, bao gồm CSRF theo mô hình triển khai. Kiểm tra CSRF và kiểm tra quyền là hai lớp khác nhau; vượt qua lớp này không tự thỏa lớp kia.
+When using cookies for browser authentication, apply appropriate request protections including CSRF per the deployment model. CSRF checks and permission checks are separate layers; passing one does not satisfy the other.
 
-## 14. Kiểm thử bằng cách bỏ qua giao diện
+## 14. Testing by Bypassing the UI
 
-Một bộ kiểm thử có ý nghĩa phải gọi HTTP trực tiếp với token của các danh tính khác nhau.
+A meaningful test suite must invoke HTTP endpoints directly using tokens of different identities.
 
-| Ca kiểm thử | Kết quả mong đợi |
+| Test case | Expected result |
 | --- | --- |
-| Không có token, gọi endpoint được bảo vệ | Bị từ chối |
-| Token bị sửa, hết hạn, sai issuer hoặc sai audience | Bị từ chối |
-| Người chỉ có quyền đọc gọi `approve` | Bị từ chối, hóa đơn không thay đổi |
-| Token có quyền cho hóa đơn A gọi hóa đơn B | Bị từ chối |
-| Người tenant A dùng ID của tenant B | Không đọc hoặc thay đổi được dữ liệu tenant B |
-| Caller tự gửi `canApprove=true` hoặc role quản trị | Không làm tăng quyền |
-| Caller sửa `tenantId`, `ownerId` hoặc resource ID | Không vượt qua ánh xạ và chính sách phía server |
-| Bulk chứa một đối tượng ngoài quyền | Xử lý đúng hợp đồng, không thay đổi trái phép |
-| Download hoặc export cùng dữ liệu qua route khác | Cùng ranh giới dữ liệu được giữ |
-| Quyền bị thu hồi nhưng giao diện còn nút cũ | API xử lý theo chính sách thời hạn đã xác định |
-| Hóa đơn đổi trạng thái trong lúc xử lý | Không phê duyệt trái quy tắc nhất quán |
-| Dịch vụ quyết định lỗi | Không tự cho phép |
+| No token, call protected endpoint | Denied |
+| Tampered, expired, wrong-issuer, or wrong-audience token | Denied |
+| User with read-only permission calls `approve` | Denied, invoice unchanged |
+| Token permitted for invoice A calls invoice B | Denied |
+| User of tenant A supplies ID from tenant B | Cannot read or modify tenant B data |
+| Caller sends `canApprove=true` or admin role | Does not elevate permissions |
+| Caller modifies `tenantId`, `ownerId`, or resource ID | Cannot bypass server-side mapping and policies |
+| Bulk request containing one out-of-scope object | Handled per contract, no unauthorized mutation |
+| Download or export same data via another route | Same data boundary enforced |
+| Permission revoked while UI still displays old button | API handles per defined lifetime policy |
+| Invoice changes status during processing | Not approved in violation of consistency rules |
+| Decision service fails | Does not auto-permit |
 
-Ngoài mã HTTP, kiểm tra trạng thái dữ liệu và tác dụng phụ. Một API trả lỗi sau khi đã phát sự kiện phê duyệt vẫn có thể gây hậu quả dù client thấy request thất bại.
+Beyond HTTP status codes, check database state and side effects. An API returning an error after already emitting an approval event can still cause damage even though the client sees a failed request.
 
-Dùng dữ liệu kiểm thử riêng cho các thao tác ghi. Không thử quyền xóa hoặc đặt lại trạng thái trên đối tượng sản xuất chỉ để xác nhận một cấu hình.
+Use dedicated test data for write operations. Never test delete or state-reset permissions on production objects just to confirm a configuration.
 
-## 15. Theo dõi và duy trì điểm thực thi
+## 15. Monitoring and Maintaining the Enforcement Point
 
-Mỗi quyết định quan trọng nên có dấu vết đủ để điều tra: chủ thể hoặc workload, tenant, resource, hành động, kết quả và mã liên kết request. Tránh ghi token, secret hoặc toàn bộ dữ liệu cá nhân vào log.
+Every critical decision should leave a sufficient investigation trail: subject or workload, tenant, resource, action, outcome, and request correlation ID. Avoid logging tokens, secrets, or full personal data.
 
-Không giả định log của Keycloak ghi nhận mọi lần API đọc dữ liệu. Nếu API kiểm tra RPT cục bộ, Keycloak có thể không nhận một request tương ứng tại thời điểm sử dụng. API phải có khả năng quan sát phù hợp với hành vi của chính nó.
+Do not assume Keycloak logs record every time the API reads data. If the API verifies RPTs locally, Keycloak may receive no corresponding request at use time. The API must provide observability matching its own behavior.
 
-Khi thêm endpoint hoặc đổi mô hình quyền, cập nhật bản đồ endpoint và các ca từ chối tương ứng. Rà soát lại sau thay đổi policy, resource mapping, token mapper, gateway hoặc cơ chế cache.
+When adding endpoints or changing permission models, update the endpoint map and corresponding denial tests. Re-review after changes to policies, resource mappings, token mappers, gateways, or caching mechanisms.
 
-Một endpoint có thể được xem là bảo vệ đúng khi quyền được kiểm tra trên request thật, cho đúng chủ thể, đúng đối tượng và đúng hành động trước mọi tác dụng phụ. Giao diện giúp người dùng hiểu điều gì đang khả dụng; API giữ ranh giới đó ngay cả khi caller bỏ qua toàn bộ giao diện.
+An endpoint can be considered properly protected only when permissions are checked on the live request, for the right subject, right object, and right action before any side effects. The UI helps users see what is available; the API holds that boundary even when callers bypass the UI completely.

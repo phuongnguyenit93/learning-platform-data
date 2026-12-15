@@ -1,48 +1,48 @@
 # Database constraint design
 
-## 1. Vì sao luồng khôi phục cần ràng buộc ở cơ sở dữ liệu?
+## 1. Why do recovery flows need database-level constraints?
 
-Trong module `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, một bản ghi khôi phục có thể cho phép đặt lại mật khẩu, thay MFA hoặc đăng ký passkey mới. Nếu dữ liệu này mâu thuẫn, hệ thống có thể cấp quyền cho sai tài khoản hoặc cho phép dùng lại một bằng chứng đã tiêu thụ.
+In the `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY` module, a recovery record can authorize resetting a password, replacing MFA, or enrolling a new passkey. If this data becomes inconsistent, the system could grant access to the wrong account or allow already-consumed evidence to be reused.
 
-Giả sử hai instance cùng nhận một recovery token. Cả hai đọc `used_at IS NULL`, cùng xác minh token và cùng thay thông tin xác thực. Đặt `@NotNull` trên DTO hay kiểm tra bằng câu lệnh `SELECT` trước khi ghi không loại bỏ được tình huống này. Cần phối hợp ràng buộc dữ liệu, thao tác ghi có điều kiện và transaction.
+Suppose two instances receive the same recovery token simultaneously. Both read `used_at IS NULL`, both verify the token, and both change the credentials. Putting `@NotNull` on a DTO or checking with a `SELECT` before writing does not eliminate this scenario. Data constraints, conditional write operations, and transactions must work together.
 
-Database constraint design là việc biến những quy tắc dữ liệu bắt buộc thành điều kiện mà mọi đường ghi phải tuân thủ. Các đường ghi đó bao gồm API, job hết hạn, công cụ hỗ trợ và migration. Ràng buộc giúp chặn trạng thái không hợp lệ ngay tại nơi dữ liệu được lưu, nhưng không thay thế việc đánh giá rủi ro, xác minh danh tính hoặc phân quyền.
+Database constraint design turns mandatory data rules into conditions that every write path must obey. Those write paths include APIs, expiration jobs, support tools, and migrations. Constraints prevent invalid state at the storage layer, though they do not replace risk evaluation, identity verification, or authorization.
 
-Bài học dùng PostgreSQL để minh họa. Các ví dụ hướng tới token ngẫu nhiên có entropy cao, phục vụ một mục đích khôi phục xác định. OTP ngắn, recovery code dự phòng và phê duyệt thủ công có thêm yêu cầu riêng; không nên sao chép nguyên mô hình token này cho mọi loại bằng chứng.
+This lesson uses PostgreSQL for illustration. The examples target high-entropy random tokens serving a defined recovery purpose. Short OTPs, backup recovery codes, and manual approvals carry additional requirements; this token model should not be copied verbatim for every kind of evidence.
 
-Sau bài học, người học có thể xác định bất biến dữ liệu, chọn đúng `NOT NULL`, `CHECK`, `UNIQUE`, khóa ngoại và partial unique index; đồng thời nhận ra những quy tắc phải được bảo vệ bằng transaction hoặc logic nghiệp vụ.
+After this lesson, learners can identify data invariants, choose appropriate `NOT NULL`, `CHECK`, `UNIQUE`, foreign key, and partial unique index constraints, and recognize rules that must be protected by transactions or business logic.
 
-## 2. Viết bất biến trước khi viết DDL
+## 2. Write invariants before writing DDL
 
-Bất biến là điều phải đúng ở mọi trạng thái dữ liệu đã commit. Nên diễn đạt nó bằng câu có thể kiểm tra được, thay vì yêu cầu chung như “token phải an toàn”.
+An invariant is something that must hold across all committed data states. It should be expressed as a testable statement rather than a vague requirement like "tokens must be secure."
 
-| Bất biến trong luồng khôi phục | Cơ chế chính | Giới hạn cần hiểu |
+| Invariant in the recovery flow | Primary mechanism | Limitations to understand |
 | --- | --- | --- |
-| Mỗi tài khoản có định danh duy nhất trong tenant | Khóa chính ghép | Không tự kiểm tra quyền truy cập của người gọi |
-| Yêu cầu khôi phục thuộc đúng tài khoản, tenant | Khóa ngoại ghép, `NOT NULL` | Một truy vấn thiếu điều kiện tenant vẫn có thể đọc sai dữ liệu |
-| Token gắn với đúng yêu cầu, tài khoản và mục đích | Khóa ngoại ghép gồm đầy đủ các trường | Không chứng minh người cầm token đã đủ điều kiện đổi MFA |
-| Thời điểm hết hạn lớn hơn thời điểm tạo | `CHECK` trên cùng một hàng | Không tự chuyển trạng thái khi đồng hồ chạy |
-| Token `USED` có thời điểm sử dụng, không có thời điểm thu hồi | `CHECK` liên kết trạng thái và timestamp | Không tự cấm sửa `USED` trở lại `ISSUED` |
-| Một yêu cầu chỉ có tối đa một token ở trạng thái `ISSUED` | Partial unique index | Hàng hết hạn theo thời gian vẫn chiếm chỗ nếu chưa đổi trạng thái |
-| Một yêu cầu chỉ hoàn tất một lần | Khóa duy nhất của receipt và transaction có điều kiện | Cần gắn cùng transaction với thay đổi credential |
-| Số lần thử không âm và không vượt ngân sách của hàng | `CHECK`, cập nhật nguyên tử | Không thay thế giới hạn theo IP, thiết bị hoặc toàn tài khoản |
-| Khôi phục thành công làm mất hiệu lực các session theo chính sách | Transaction, phiên bản xác thực, cơ chế kiểm tra session | Constraint không tự thu hồi JWT đã phát hành |
+| Each account has a unique identifier within a tenant | Composite primary key | Does not check caller access permissions on its own |
+| Recovery request belongs to the right account and tenant | Composite foreign key, `NOT NULL` | A query missing the tenant condition can still read wrong data |
+| Token binds to the right request, account, and purpose | Composite foreign key including all fields | Does not prove the token holder is eligible to change MFA |
+| Expiration timestamp is greater than creation timestamp | Single-row `CHECK` | Does not automatically transition state as the clock advances |
+| `USED` token has a used timestamp and no revoked timestamp | `CHECK` linking state and timestamps | Does not prevent changing `USED` back to `ISSUED` |
+| At most one `ISSUED` token per request | Partial unique index | Time-expired rows still occupy the slot until state changes |
+| A request completes at most once | Receipt unique key and conditional transaction | Must share the same transaction as credential changes |
+| Attempt count is non-negative and within row budget | `CHECK`, atomic updates | Does not replace per-IP, per-device, or account-wide limits |
+| Successful recovery invalidates sessions per policy | Transactions, auth versioning, session checks | Constraints do not revoke already-issued JWTs |
 
-Đối với chính sách “một yêu cầu đang mở cho mỗi tài khoản và mục đích”, cần chốt cả ý nghĩa sản phẩm. Nếu bất kỳ người chưa đăng nhập nào cũng có thể tạo một yêu cầu mới và hủy yêu cầu cũ, kẻ tấn công có thể liên tục phá luồng của nạn nhân. Unique index bảo đảm số lượng bản ghi; chính sách cấp lại và chống lạm dụng quyết định khi nào được thay thế bản ghi đó.
+For a "one open request per account and purpose" policy, the product semantics must also be settled. If any unauthenticated person could create a new request and cancel the old one, an attacker could continuously disrupt a victim's flow. A unique index guarantees record cardinality; re-issuance and anti-abuse policies govern when that record may be replaced.
 
-## 3. Chọn loại ràng buộc theo phạm vi quy tắc
+## 3. Choosing constraint types by rule scope
 
-### 3.1. `NOT NULL` bảo vệ dữ liệu bắt buộc
+### 3.1. `NOT NULL` protects required data
 
-Các trường như `tenant_id`, `account_id`, `purpose`, `state`, `created_at` và `expires_at` phải có giá trị. Không dùng chuỗi rỗng thay cho định danh hoặc trạng thái chưa biết.
+Fields such as `tenant_id`, `account_id`, `purpose`, `state`, `created_at`, and `expires_at` must have values. Never use empty strings in place of missing identifiers or unknown states.
 
-Trong SQL, biểu thức so sánh với `NULL` thường cho kết quả `UNKNOWN`. PostgreSQL không coi `UNKNOWN` là vi phạm `CHECK`. Vì vậy:
+In SQL, comparisons with `NULL` generally evaluate to `UNKNOWN`. PostgreSQL does not treat `UNKNOWN` as a `CHECK` violation. Thus:
 
 ```sql
 attempts integer CHECK (attempts >= 0)
 ```
 
-vẫn cho phép `attempts = NULL`. Cách thể hiện ngân sách rõ ràng hơn là:
+still allows `attempts = NULL`. A clearer way to express an attempt budget is:
 
 ```sql
 attempts integer NOT NULL DEFAULT 0,
@@ -51,31 +51,31 @@ CONSTRAINT ck_attempt_budget
     CHECK (max_attempts > 0 AND attempts BETWEEN 0 AND max_attempts)
 ```
 
-Ràng buộc trên bảo vệ hình dạng dữ liệu. Khi tăng bộ đếm, vẫn cần điều kiện `attempts < max_attempts` ngay trong câu `UPDATE` và kiểm tra số hàng bị cập nhật.
+This constraint protects data shape. When incrementing the counter, the `UPDATE` statement itself still needs `attempts < max_attempts` and a check on the updated row count.
 
-### 3.2. `CHECK` bảo vệ quan hệ giữa các cột của một hàng
+### 3.2. `CHECK` protects relationships between columns of one row
 
-Những quy tắc phù hợp gồm miền giá trị trạng thái, thứ tự timestamp và sự tương ứng giữa trạng thái với timestamp. Đặt tên constraint để log vận hành và mã xử lý lỗi có thể nhận diện quy tắc bị vi phạm.
+Suitable rules include state value domains, timestamp ordering, and correspondence between state and timestamps. Name constraints explicitly so operational logs and error handlers can identify which rule was violated.
 
-Không dùng `CHECK` như một lời hứa rằng dữ liệu luôn hợp lệ theo thời gian thực. Ví dụ `CHECK (expires_at > now())` không làm hàng tự mất hiệu lực khi thời gian trôi qua; nó còn gây khó khăn cho cập nhật và phục hồi dữ liệu. Trong PostgreSQL, cũng không thể dùng subquery thông thường trong `CHECK` để kiểm tra một hàng cha.
+Do not use `CHECK` as a promise that data remains valid in real time. For example, `CHECK (expires_at > now())` does not automatically invalidate rows as time passes; it also complicates updates and data recovery. In PostgreSQL, standard `CHECK` constraints also cannot use subqueries to inspect a parent row.
 
-Quy tắc “token còn hạn khi được sử dụng” phải xuất hiện trong điều kiện của thao tác tiêu thụ token. Quy tắc “token không sống lâu hơn yêu cầu cha” có thể được bảo đảm bằng đường ghi được kiểm soát hoặc mô hình dữ liệu khác, nhưng không nên giả vờ rằng một `CHECK` cục bộ đã giải quyết được quan hệ đó.
+The rule "token is unexpired when used" must appear in the conditions of the token-consumption write. The rule "token does not outlive its parent request" can be enforced via controlled write paths or alternative data modeling, rather than pretending a local `CHECK` solves that relationship.
 
-### 3.3. `UNIQUE` bảo vệ cạnh tranh giữa các transaction
+### 3.3. `UNIQUE` protects against contention across transactions
 
-Mẫu “đọc trước, nếu chưa có thì insert” có thể chạy đồng thời trên nhiều instance. `UNIQUE` mới là cơ chế phân xử cuối cùng khi hai transaction cùng tạo dữ liệu trùng.
+The "read first, insert if absent" pattern can execute concurrently across multiple instances. `UNIQUE` is the final arbiter when two transactions attempt to create duplicate records simultaneously.
 
-Các cột thuộc định danh bảo mật nên `NOT NULL`. Trong PostgreSQL, một unique constraint thông thường cho phép nhiều hàng có giá trị `NULL` ở các vị trí tương ứng; không nên xây dựng quy tắc dùng một lần dựa trên việc so sánh các giá trị vắng mặt.
+Security identifier columns should be `NOT NULL`. In PostgreSQL, a standard unique constraint allows multiple rows with `NULL` values in those columns; single-use rules should never rely on comparing absent values.
 
-### 3.4. Khóa ngoại phải bao gồm ranh giới tenant
+### 3.4. Foreign keys must include tenant boundaries
 
-Nếu chỉ có `FOREIGN KEY (account_id) REFERENCES account(account_id)`, mô hình dễ cho phép dữ liệu con mang tenant A nhưng trỏ sang tài khoản tenant B, tùy cách định nghĩa khóa cha. Nên biểu diễn quan hệ bằng `(tenant_id, account_id)` và giữ cùng thứ tự cột ở hai phía.
+With only `FOREIGN KEY (account_id) REFERENCES account(account_id)`, the model can easily allow child data carrying tenant A to point to an account in tenant B, depending on how the parent key is defined. Represent the relationship using `(tenant_id, account_id)` and keep the same column order on both sides.
 
-Khóa ngoại bảo vệ tính nhất quán quan hệ. Nó không phải cơ chế phân quyền: dịch vụ vẫn phải lấy tenant từ ngữ cảnh tin cậy, kiểm tra quyền và áp dụng điều kiện tenant cho truy vấn. Có thể bổ sung row-level security khi phù hợp, nhưng không bỏ kiểm soát ở dịch vụ vì đã có khóa ngoại.
+Foreign keys protect relational integrity. They are not an authorization mechanism: services must still derive tenant from a trusted context, check permissions, and apply tenant predicates to queries. Row-level security can complement this where appropriate, but never omit service-level checks because foreign keys exist.
 
-## 4. Một schema minh họa cho recovery token
+## 4. An illustrative schema for recovery tokens
 
-Mô hình gồm tài khoản, yêu cầu khôi phục, token và receipt ghi nhận hoàn tất. `purpose` phân biệt thay mật khẩu với thay MFA hoặc đăng ký lại passkey; token cho một mục đích không được tự động cấp quyền cho mục đích khác.
+The model includes accounts, recovery requests, tokens, and completion receipts. `purpose` distinguishes password resets from MFA replacement or passkey re-enrollment; a token for one purpose must never automatically grant authority for another.
 
 ```mermaid
 erDiagram
@@ -85,7 +85,7 @@ erDiagram
     RECOVERY_TOKEN ||--o| RECOVERY_RECEIPT : authorizes
 ```
 
-DDL dưới đây có thể đọc tuần tự để thấy các ràng buộc liên kết nhau. Đây là mô hình học tập; cột mật khẩu chỉ xuất hiện để minh họa transaction đặt lại mật khẩu, không mô tả đầy đủ kho credential của một sản phẩm.
+The DDL below can be read sequentially to see how constraints interlock. This is a learning model; the password column appears only to illustrate a password reset transaction and does not depict a full production credential store.
 
 ```sql
 CREATE TABLE recovery_account (
@@ -214,58 +214,58 @@ CREATE TABLE recovery_receipt (
 );
 ```
 
-### 4.1. Vì sao lặp lại `account_id` và `purpose` ở token?
+### 4.1. Why repeat `account_id` and `purpose` on tokens?
 
-Trong ví dụ, các trường này giúp thao tác tiêu thụ đối chiếu rõ phạm vi. Sự lặp lại được bảo vệ bởi khóa ngoại ghép; không thể gắn token vào request đúng ID nhưng sai tài khoản hoặc sai purpose.
+In this example, these columns allow the consumption operation to match the scope explicitly. The repetition is protected by a composite foreign key; a token cannot be attached to a request with the right ID but the wrong account or wrong purpose.
 
-Có thể chuẩn hóa bằng cách chỉ lưu `request_id` ở token rồi luôn join sang request. Hai phương án đều có thể hợp lý. Vấn đề là tránh lưu dữ liệu lặp mà không có ràng buộc, sau đó tin rằng các cột chắc chắn khớp nhau.
+One could normalize by storing only `request_id` on the token and always joining to the request. Both options can be valid. The key is avoiding un-constrained duplicate columns while trusting they match.
 
-`uq_token_request_binding` tạo khóa duy nhất đúng bộ cột mà receipt tham chiếu. Nếu receipt chỉ có hai khóa ngoại độc lập tới request và token, cả hai đối tượng có thể tồn tại nhưng thuộc hai yêu cầu khác nhau. Khóa ngoại ghép của receipt chặn việc ghép nhầm đó.
+`uq_token_request_binding` provides the exact unique key referenced by the receipt. If the receipt had only two independent foreign keys to request and token, both objects could exist yet belong to different requests. The receipt's composite foreign key blocks that mismatch.
 
-### 4.2. Digest không phải token gốc
+### 4.2. Digest is not the raw token
 
-Ví dụ giả định `token_digest` là kết quả HMAC-SHA-256 trên token ngẫu nhiên, với khóa được quản lý ngoài database. `hash_key_id` chỉ định danh khóa để hỗ trợ xoay khóa; nó không chứa bí mật. Độ dài 32 byte là đặc điểm của cách biểu diễn này, không phải quy tắc chung cho mọi thuật toán token.
+The example assumes `token_digest` is the HMAC-SHA-256 of a random token, with keys managed outside the database. `hash_key_id` only identifies the key to support rotation; it contains no secret. The 32-byte length is a property of this representation, not a universal rule for all token algorithms.
 
-Một lựa chọn khác cho token ngẫu nhiên đủ mạnh là lưu digest mật mã không có khóa, sau khi đánh giá mô hình đe dọa. HMAC giúp tách khả năng kiểm tra ứng viên khỏi người chỉ có bản sao database, miễn là khóa thực sự được bảo vệ riêng. Cả hai cách đều không bù được token sinh từ nguồn ngẫu nhiên yếu.
+Another option for sufficiently strong random tokens is storing an unkeyed cryptographic digest, after assessing the threat model. HMAC separates candidate verification from someone holding only a database copy, provided the key is genuinely protected separately. Neither approach compensates for tokens generated from weak randomness.
 
-OTP ngắn có không gian giá trị nhỏ, nên không thể coi một digest thông thường là đủ bảo vệ trước dò offline. Nó còn cần thiết kế khóa bí mật phù hợp, ngân sách thử và thời hạn ngắn. Không lưu recovery token, OTP hoặc recovery code nguyên bản vào cột log, receipt hay thông báo lỗi.
+Short OTPs have a small value space, so an ordinary digest cannot be considered sufficient protection against offline guessing. They also require proper secret locking, attempt budgets, and short lifetimes. Never store raw recovery tokens, OTPs, or recovery codes in logs, receipts, or error messages.
 
-Unique digest chủ yếu giúp tránh dữ liệu trùng và tạo lookup rõ ràng. Nó không chứng minh rằng token có entropy tốt hoặc chỉ được dùng một lần. Khi xoay khóa, cùng token nguyên bản có thể cho digest khác nhau; cơ chế phát hành phải sinh token mới và không dựa vào unique digest để phát hiện mọi trường hợp tái sử dụng bí mật.
+A unique digest mainly prevents duplicate records and provides a clean lookup key. It does not prove that the token has good entropy or is single-use. Upon key rotation, the same raw token can yield a different digest; issuance must generate fresh tokens and never rely on unique digests to detect all secret reuse.
 
-## 5. Trạng thái đúng hình dạng chưa đồng nghĩa chuyển trạng thái đúng
+## 5. Valid row shape does not mean valid state transitions
 
-Các `CHECK` của schema bảo đảm `USED` đi cùng `used_at`, `REVOKED` đi cùng `revoked_at`. Chúng không so sánh hàng mới với lịch sử hàng cũ. Một tài khoản database có quyền `UPDATE` tùy ý vẫn có thể đặt token `USED` về `ISSUED` bằng cách xóa timestamp tương ứng.
+The schema's `CHECK` constraints guarantee that `USED` goes with `used_at` and `REVOKED` goes with `revoked_at`. They do not compare a new row against its previous state. A database role with arbitrary `UPDATE` privileges could still reset a `USED` token back to `ISSUED` by clearing the corresponding timestamp.
 
-Luồng mong muốn là:
+The desired flow is:
 
 ```mermaid
 stateDiagram-v2
     [*] --> ISSUED
-    ISSUED --> USED: Consume thành công
-    ISSUED --> REVOKED: Thu hồi hoặc cấp lại
-    ISSUED --> EXPIRED: Job đóng token hết hạn
+    ISSUED --> USED: Successful consume
+    ISSUED --> REVOKED: Revoke or reissue
+    ISSUED --> EXPIRED: Job closes expired token
     USED --> [*]
     REVOKED --> [*]
     EXPIRED --> [*]
 ```
 
-Có ba lớp thực thi bổ sung:
+Three additional enforcement layers exist:
 
-1. Repository hoặc stored procedure chỉ cho phép chuyển từ trạng thái nguồn được chỉ định bằng `WHERE state = 'ISSUED'`.
-2. Quyền database giới hạn đường ghi; công cụ hỗ trợ không dùng tài khoản có thể tùy ý sửa mọi hàng.
-3. Khi có nhiều đường ghi độc lập, trigger có thể kiểm tra `OLD` và `NEW` để chặn mở lại trạng thái kết thúc hoặc sửa các trường binding. Trigger phải được thiết kế và kiểm thử như logic nghiệp vụ thực sự.
+1. Repositories or stored procedures permit transitions only from the specified source state via `WHERE state = 'ISSUED'`.
+2. Database permissions restrict write paths; support tools do not run with an account capable of arbitrarily modifying any row.
+3. When multiple independent write paths exist, triggers can inspect `OLD` and `NEW` to block reopening terminal states or altering binding columns. Triggers must be designed and tested as real business logic.
 
-Tương tự, foreign key không bắt buộc request đã `COMPLETED` phải có receipt, và receipt không tự buộc token chuyển sang `USED`. Trong mô hình này, transaction hoàn tất và quyền ghi được kiểm soát bảo vệ các quan hệ liên bảng đó. Nếu cần bảo vệ trước mọi câu SQL tùy ý của nhiều bên ghi, phải bổ sung cơ chế ở database thay vì tuyên bố các constraint hiện tại đã bao phủ hết.
+Similarly, foreign keys do not force a `COMPLETED` request to have a receipt, nor does a receipt automatically force the token to `USED`. In this model, the completion transaction and controlled write permissions protect those cross-table relationships. If protection against arbitrary SQL from multiple writers is needed, add database mechanisms rather than claiming existing constraints cover everything.
 
-## 6. Token dùng một lần cần một transaction tiêu thụ
+## 6. Single-use tokens require a consumption transaction
 
-### 6.1. Xác định điểm quyết định và thứ tự khóa
+### 6.1. Define the decision point and lock order
 
-Một quy ước đơn giản cho mô hình minh họa là mọi thao tác cấp lại, hủy và hoàn tất đều khóa tài khoản trước, sau đó khóa request. Các thao tác trên token thực hiện sau khi có những khóa này. Thứ tự nhất quán giảm deadlock và làm các thay đổi credential của cùng tài khoản được tuần tự hóa.
+A simple convention in the illustrative model is that all reissuance, cancellation, and completion operations lock the account first, then lock the request. Token operations execute after acquiring these locks. Consistent ordering reduces deadlocks and serializes credential changes for the same account.
 
-Trước transaction ghi, dịch vụ xác minh token đầu vào, các bằng chứng danh tính cần thiết, đánh giá rủi ro và chuẩn bị password hash bằng thuật toán dành cho mật khẩu. Không giữ khóa database trong lúc gọi dịch vụ xác minh bên ngoài hoặc chờ người dùng nhập dữ liệu. Nếu kết quả xác minh có thể hết hiệu lực hoặc bị thu hồi, phải kiểm tra điều kiện quyết định còn hiệu lực trước khi áp dụng thay đổi.
+Before the write transaction, the service verifies the incoming token, required identity evidence, risk assessment, and prepares the password hash using a password-hashing algorithm. Never hold database locks while calling external verification services or waiting for user input. If verification results can expire or be revoked, re-check decision validity before applying changes.
 
-Khi bắt đầu transaction, khóa đúng tài khoản và request đã xác định từ dữ liệu tin cậy:
+When starting the transaction, lock the exact account and request resolved from trusted data:
 
 ```sql
 BEGIN;
@@ -285,11 +285,11 @@ WHERE tenant_id = :tenant_id
 FOR UPDATE;
 ```
 
-Các dấu `:name` là bind parameter của lớp truy cập dữ liệu, không phải cú pháp chạy trực tiếp trong mọi SQL client. Mỗi truy vấn khóa phải tìm đúng một hàng; nếu không, dịch vụ rollback và trả thất bại theo hợp đồng API.
+`:name` placeholders are data-access bind parameters, not syntax executed directly in all SQL clients. Each locking query must find exactly one row; otherwise, the service rolls back and returns a failure per the API contract.
 
-### 6.2. Tiêu thụ token và tạo receipt bằng thao tác có điều kiện
+### 6.2. Consume token and create receipt conditionally
 
-Câu lệnh tiếp theo chạy sau khi đã lấy khóa. Trong PostgreSQL, `statement_timestamp()` cung cấp mốc thời gian bắt đầu câu lệnh này, khác với `now()` vốn theo thời điểm bắt đầu transaction. Việc tách câu lệnh kiểm tra khỏi giai đoạn chờ lấy khóa giúp tránh dùng thời điểm transaction đã bắt đầu từ lâu.
+The next statement runs after locks are acquired. In PostgreSQL, `statement_timestamp()` provides the start time of this statement, unlike `now()` which reflects transaction start time. Separating the check statement from lock acquisition avoids using a timestamp from when the transaction began long ago.
 
 ```sql
 WITH consumed AS (
@@ -339,9 +339,9 @@ JOIN completed AS r
 RETURNING request_id;
 ```
 
-Ứng dụng phải yêu cầu chính xác một hàng trả về. Không có hàng nghĩa là điều kiện sử dụng không đạt; phải rollback, không tiếp tục thay mật khẩu. Nếu có lỗi constraint hoặc lỗi ở bước sau, cũng rollback toàn transaction.
+The application must require exactly one returned row. Zero rows means the usage conditions were not satisfied; it must roll back and not proceed to change the password. Any constraint violation or later-step error also rolls back the entire transaction.
 
-Sau khi có một receipt, áp dụng thay đổi mật khẩu trong cùng transaction:
+Once a receipt is created, apply the password change in the same transaction:
 
 ```sql
 UPDATE recovery_account
@@ -350,48 +350,48 @@ SET password_hash = :new_password_hash,
 WHERE tenant_id = :tenant_id
   AND account_id = :account_id;
 
--- Dịch vụ yêu cầu UPDATE đúng một hàng.
--- Ghi sự kiện audit/outbox cần thiết trong cùng transaction.
+-- Service requires UPDATE of exactly one row.
+-- Write required audit/outbox events in the same transaction.
 
 COMMIT;
 ```
 
-`new_password_hash` phải được tạo từ mật khẩu đã qua kiểm tra chính sách bằng hàm băm mật khẩu phù hợp, không dùng digest token thay cho password hashing. Nếu thao tác cập nhật không tác động đúng một hàng hoặc ghi audit bắt buộc bị lỗi, dịch vụ rollback trước khi commit.
+`new_password_hash` must be generated from a policy-checked password using an appropriate password hashing function; never use a token digest in place of password hashing. If the update does not affect exactly one row or a mandatory audit write fails, the service rolls back before commit.
 
-Khi hai request tiêu thụ chạy đồng thời, request thứ hai chờ khóa tài khoản. Sau khi request đầu commit, câu lệnh có điều kiện của request sau không còn tìm được token `ISSUED` và request `PENDING`. Nếu request đầu rollback, lần thử sau có thể tiếp tục khi các điều kiện vẫn hợp lệ.
+When two consumption requests run concurrently, the second waits for the account lock. After the first commits, the second's conditional statement no longer finds an `ISSUED` token and `PENDING` request. If the first rolls back, the subsequent attempt can proceed while conditions remain valid.
 
-Quy tắc thời hạn ở ví dụ là “còn hạn tại thời điểm câu lệnh tiêu thụ bắt đầu sau giai đoạn lấy khóa”. Nó không hứa rằng thời gian commit luôn nằm trước `expires_at`. Cần giữ transaction ngắn, đặt timeout hợp lý và định nghĩa rõ điểm quyết định trong chính sách. Nếu có đường ghi token không tuân thủ thứ tự khóa, phải phân tích lại khả năng chờ khóa và mốc thời gian kiểm tra.
+The expiration rule in the example is "unexpired when the consumption statement starts after lock acquisition." It does not promise that commit time always precedes `expires_at`. Keep transactions short, set reasonable timeouts, and define the decision point explicitly in policy. If any token write path ignores the lock order, lock wait times and check timestamps must be re-analyzed.
 
-### 6.3. Session và các credential khác
+### 6.3. Sessions and other credentials
 
-Tăng `auth_version` chỉ có tác dụng nếu cơ chế xác thực thực sự so phiên bản trong session hoặc token với phiên bản hiện tại, với chính sách cache đáp ứng yêu cầu thu hồi. Một JWT chỉ được kiểm tra chữ ký và hạn dùng không tự mất hiệu lực vì database đổi phiên bản.
+Incrementing `auth_version` works only if the authentication mechanism actually compares the version in the session or token against the current version, with a cache policy meeting revocation requirements. A JWT checked solely for signature and expiration is not invalidated just because the database updated a version column.
 
-Với `MFA_RESET` hoặc `PASSKEY_REENROLL`, giữ nguyên nguyên tắc tiêu thụ nguyên tử nhưng thay bằng thao tác đúng mục đích. Khôi phục passkey thường là xác minh và đăng ký credential mới; không phải lấy lại private key đã mất từ database. Không biến token đặt lại mật khẩu thành quyền xóa MFA bằng cách thay tham số purpose trong API.
+For `MFA_RESET` or `PASSKEY_REENROLL`, preserve the same atomic consumption principle while substituting the purpose-appropriate operation. Passkey recovery is typically verifying identity and registering a new credential, not retrieving a lost private key from the database. Never let a password-reset token become MFA-deletion authority by changing an API purpose parameter.
 
-Nếu credential, session và recovery nằm ở các database khác nhau, transaction local không thể bao phủ toàn bộ thay đổi. Cần giao thức phối hợp rõ ràng, chẳng hạn một grant khôi phục có giới hạn, outbox, xử lý idempotent và trạng thái hoàn tất được xác nhận. Không đánh dấu hoàn tất rồi bỏ mặc việc thu hồi session như một tác vụ không được theo dõi.
+If credentials, sessions, and recovery live in separate databases, a local transaction cannot span all changes. A clear coordination protocol is needed, such as a scoped recovery grant, outbox, idempotent handling, and confirmed completion state. Do not mark recovery complete and leave session revocation as an untracked task.
 
-## 7. Partial unique index và bài toán hết hạn
+## 7. Partial unique indexes and the expiration problem
 
-Index `uq_token_issued_per_request` bảo vệ “một token có trạng thái `ISSUED` cho mỗi request”. Nó không bảo vệ trực tiếp “một token chưa hết hạn theo đồng hồ”. Một token đã quá `expires_at` nhưng chưa được job cập nhật vẫn có thể mang trạng thái `ISSUED`.
+The index `uq_token_issued_per_request` enforces "one token in state `ISSUED` per request." It does not directly enforce "one clock-unexpired token." A token past `expires_at` that has not yet been updated by a job can still hold state `ISSUED`.
 
-Không thiết kế partial index dựa trên điều kiện động như:
+Do not design partial indexes based on dynamic conditions such as:
 
 ```sql
--- Thiết kế sai cho PostgreSQL:
+-- Incorrect design for PostgreSQL:
 -- CREATE UNIQUE INDEX ... WHERE expires_at > now();
 ```
 
-Predicate của index phải phù hợp với yêu cầu về tính bất biến của PostgreSQL; hơn nữa, việc thời gian trôi qua không tự gây ra thao tác cập nhật hàng để thay đổi thành viên của index.
+Index predicates must satisfy PostgreSQL's immutability requirements; moreover, the passage of time does not trigger row updates to change index membership.
 
-Khi cấp lại token cho cùng request, transaction cần khóa cùng tài khoản và request, xác minh request còn mở và còn hạn, chuyển token `ISSUED` cũ sang `REVOKED`, rồi insert token mới. Thu hồi và insert nằm trong cùng transaction: nếu insert lỗi thì việc thu hồi cũng rollback. Không xóa lịch sử chỉ để tránh unique violation.
+When reissuing a token for the same request, the transaction must lock the same account and request, verify the request is open and unexpired, transition the old `ISSUED` token to `REVOKED`, and insert the new token. Revocation and insertion belong in the same transaction: if insertion fails, revocation rolls back too. Never delete history just to avoid a unique violation.
 
-Nếu request đã hết hạn nhưng còn `PENDING`, trước khi mở request mới cần đóng request cũ theo chính sách và xử lý token cũ. Job dọn dẹp giúp hệ thống vận hành gọn hơn; quyết định chấp nhận token vẫn luôn kiểm tra `expires_at` của cả token lẫn request, nên job chậm không làm token hết hạn được dùng lại.
+If a request has expired while still `PENDING`, close the old request per policy and handle old tokens before opening a new request. Cleanup jobs keep operations tidy; token acceptance decisions must always check `expires_at` on both token and request so a lagging job never allows expired tokens to be reused.
 
-Không tự động kéo dài `expires_at` của request mỗi khi resend. Điều đó có thể biến một yêu cầu lẽ ra ngắn hạn thành quyền khôi phục tồn tại dai dẳng.
+Do not automatically extend the request's `expires_at` on every resend. Doing so can turn an intended short-lived request into persistent recovery authority.
 
-## 8. Constraint cho ngân sách thử và chống lạm dụng
+## 8. Constraints for attempt budgets and anti-abuse
 
-Nếu bổ sung `attempts` và `max_attempts` cho challenge, dùng cập nhật nguyên tử:
+If adding `attempts` and `max_attempts` for challenges, use atomic updates:
 
 ```sql
 UPDATE recovery_challenge
@@ -404,95 +404,95 @@ WHERE tenant_id = :tenant_id
 RETURNING attempts, max_attempts;
 ```
 
-`recovery_challenge` là bảng giả định riêng cho ví dụ này, không nằm trong DDL token phía trên. Hàng trả về thể hiện một lượt đã được dành trong ngân sách. Không có hàng thì không tiếp tục thử xác minh. Nếu xác minh thất bại nhưng transaction bị rollback hoàn toàn, phép tăng cũng mất; cần thiết kế ranh giới transaction để một lần thử sai thực sự được ghi nhận.
+`recovery_challenge` is a hypothetical table specific to this example, not included in the token DDL above. A returned row indicates that one attempt has been reserved from the budget. No returned row means verification must not proceed. If verification fails and the entire transaction rolls back, the increment disappears too; design transaction boundaries so a failed attempt is genuinely recorded.
 
-CHECK `attempts <= max_attempts` là hàng rào cuối để ngăn dữ liệu vượt giới hạn. Điều kiện trong `UPDATE` mới giúp xử lý cạnh tranh mà không dựa vào bộ đếm đã đọc trước đó.
+CHECK `attempts <= max_attempts` acts as a final guardrail preventing data from exceeding the limit. The condition inside `UPDATE` handles concurrency without relying on a previously read counter.
 
-Ngân sách theo một challenge chưa ngăn được việc tạo challenge mới liên tục. Chống lạm dụng còn cần giới hạn theo tài khoản, tenant, mạng, thiết bị hoặc tín hiệu rủi ro; chính sách không được tạo cơ hội khóa tài khoản nạn nhân chỉ bằng nhiều request không xác thực. Constraint cục bộ không thể thay thế toàn bộ các kiểm soát này.
+A per-challenge budget does not prevent creating new challenges repeatedly. Anti-abuse also requires limits by account, tenant, network, device, or risk signals; policy must not allow unauthenticated requests to lock out a victim's account. Local constraints cannot replace these controls.
 
-## 9. Receipt, idempotency và retry không cùng một ý nghĩa
+## 9. Receipts, idempotency, and retries do not mean the same thing
 
-Khóa chính `(tenant_id, request_id)` của receipt ngăn ghi nhận hai lần hoàn tất cho một yêu cầu. Nó hữu ích khi retry hoặc khi nhiều instance cùng xử lý, nhưng không tự biến API thành idempotent và không tự ngăn gửi hai email nếu việc gửi nằm ngoài transaction.
+The receipt's primary key `(tenant_id, request_id)` prevents recording two completions for a single request. It helps during retries or multi-instance execution, but it does not automatically make an API idempotent or prevent sending two emails if sending happens outside the transaction.
 
-Nếu client mất kết nối sau commit, token đã dùng vẫn phải được coi là đã tiêu thụ. Không chấp nhận lại token để thực hiện một thay đổi khác hoặc phát hành session mới. API có thể cung cấp kết quả của thao tác đã hoàn tất khi có cơ chế xác thực và binding idempotency phù hợp.
+If the client loses connectivity after commit, the used token must still be treated as consumed. Never accept the token again to perform another change or issue a new session. The API may return the outcome of the completed operation when backed by appropriate authentication and idempotency binding.
 
-Với một idempotency key riêng, phạm vi unique thường phải gồm tenant, danh tính hoặc ngữ cảnh được xác thực và loại thao tác. Lưu fingerprint của nội dung hành động để phát hiện cùng key nhưng khác yêu cầu. Đối với dữ liệu bí mật hoặc có entropy thấp, fingerprint cũng cần cơ chế bảo vệ phù hợp; không log mật khẩu hoặc raw token để tiện so sánh.
+With a dedicated idempotency key, uniqueness scope usually must include tenant, authenticated identity or context, and operation type. Store a fingerprint of the action payload to detect the same key with a different request. For secret or low-entropy data, the fingerprint also needs proper protection; never log passwords or raw tokens for comparison convenience.
 
-Khi dùng outbox gửi thông báo khôi phục thành công, đặt định danh sự kiện duy nhất theo lần hoàn tất. Consumer vẫn phải xử lý lặp một cách an toàn. Unique event không bảo đảm bên nhận email chỉ thấy đúng một thư trong mọi kiểu lỗi mạng.
+When using an outbox to send recovery-completed notifications, assign a unique event identifier per completion. Consumers must still handle duplicates safely. A unique event does not guarantee the email recipient sees only one message across all network failure modes.
 
-## 10. Ánh xạ lỗi constraint mà không lộ thông tin tài khoản
+## 10. Mapping constraint errors without leaking account information
 
-Đặt tên constraint giúp phân biệt xung đột nghiệp vụ dự kiến với sai sót lập trình. Ví dụ, vi phạm `uq_request_pending_scope` có thể là một request khác vừa mở cùng phạm vi; vi phạm `fk_token_request_binding` thường cho thấy dữ liệu binding sai hoặc một đường ghi không đúng thiết kế.
+Naming constraints helps distinguish expected business conflicts from programming bugs. For example, a violation of `uq_request_pending_scope` may mean another request just opened the same scope; a violation of `fk_token_request_binding` typically indicates invalid binding data or a flawed write path.
 
-Trong PostgreSQL, các nhóm lỗi thường gặp gồm:
+In PostgreSQL, common error classes include:
 
-| SQLSTATE | Ý nghĩa | Cách xử lý trong dịch vụ |
+| SQLSTATE | Meaning | Service handling |
 | --- | --- | --- |
-| `23505` | Unique violation | Xác định constraint, rollback, xử lý xung đột theo chính sách |
-| `23503` | Foreign key violation | Rollback, ghi sự kiện nội bộ, kiểm tra binding hoặc vòng đời dữ liệu |
-| `23514` | Check violation | Rollback, điều tra giá trị hoặc chuyển trạng thái không hợp lệ |
-| `23502` | Not-null violation | Rollback, sửa đường ghi thiếu dữ liệu bắt buộc |
-| `40001` | Serialization failure | Chạy lại toàn transaction khi hợp đồng retry cho phép |
-| `40P01` | Deadlock detected | Rollback, retry có giới hạn và xem lại thứ tự khóa |
+| `23505` | Unique violation | Identify constraint, roll back, handle conflict per policy |
+| `23503` | Foreign key violation | Roll back, log internal event, inspect binding or data lifecycle |
+| `23514` | Check violation | Roll back, investigate invalid value or state transition |
+| `23502` | Not-null violation | Roll back, fix write path missing required data |
+| `40001` | Serialization failure | Re-run entire transaction when retry contract permits |
+| `40P01` | Deadlock detected | Roll back, bounded retry, and review lock ordering |
 
-Sau một lỗi SQL làm transaction thất bại, không tiếp tục ghi như chưa có lỗi. Lớp transaction phải rollback hoặc dùng savepoint được thiết kế rõ ràng. Không retry mọi lỗi `23505` vô hạn và không hạ bỏ constraint để request chạy qua.
+After an SQL error aborts a transaction, do not keep issuing writes as if nothing failed. The transaction layer must roll back or use an explicitly designed savepoint. Never retry `23505` indefinitely, and never drop constraints just to let requests pass.
 
-HTTP response không nên trả tên bảng, tên constraint hoặc khác biệt giúp suy ra tài khoản có tồn tại. Endpoint khởi tạo khôi phục thường trả thông báo thống nhất theo chính sách chống enumeration. Endpoint dùng token cũng cần hợp đồng lỗi nhất quán. Log nội bộ dùng correlation ID và mã lỗi đã phân loại, không ghi URL chứa token hay giá trị bind nhạy cảm.
+HTTP responses must not expose table names, constraint names, or differences that let callers infer whether an account exists. Recovery initiation endpoints normally return uniform responses per anti-enumeration policy. Token-consuming endpoints also need a consistent error contract. Internal logs use correlation IDs and classified error codes, never logging URLs containing tokens or sensitive bind values.
 
-## 11. Xóa dữ liệu, tính bất biến và lưu vết
+## 11. Data deletion, immutability, and audit trails
 
-Schema minh họa dùng `ON DELETE RESTRICT` để việc xóa tài khoản hoặc request không âm thầm kéo theo lịch sử liên quan. Điều này yêu cầu quy trình purge có thứ tự rõ ràng; nó không có nghĩa phải lưu bằng chứng danh tính hoặc dữ liệu cá nhân vô thời hạn.
+The illustrative schema uses `ON DELETE RESTRICT` so deleting an account or request does not silently cascade away related history. This requires a clearly ordered purge process; it does not mean storing identity evidence or personal data indefinitely.
 
-Thiết kế retention cần phân biệt dữ liệu phục vụ quyết định đang hoạt động, receipt tối thiểu phục vụ chống lặp, và audit theo yêu cầu của hệ thống. Hết thời gian cần thiết thì xóa hoặc giảm dữ liệu theo chính sách. Bằng chứng danh tính nhạy cảm nên được tách khỏi bảng token, giới hạn truy cập và có thời hạn lưu riêng.
+Retention design must separate data supporting active decisions, minimal receipts for replay/deduplication, and audit data required by the system. Once retention ends, delete or minimize data per policy. Sensitive identity evidence should be separated from token tables, given restricted access, and have its own retention period.
 
-Các trường binding như tenant, account, request, purpose và digest thường không nên được sửa sau phát hành. Khóa ngoại chỉ yêu cầu giá trị mới còn trỏ tới đối tượng hợp lệ; nó không tự bảo vệ tính bất biến theo lịch sử. Có thể giới hạn quyền cột, dùng procedure hoặc trigger để bảo vệ yêu cầu này.
+Binding fields such as tenant, account, request, purpose, and digest should generally be immutable after issuance. Foreign keys only require new values to point to valid objects; they do not enforce historical immutability on their own. Column permissions, procedures, or triggers can enforce this requirement.
 
-Không tái sử dụng request cũ bằng cách đặt lại trạng thái và ghi đè digest. Mỗi vòng khôi phục mới cần định danh mới, vừa giảm nhầm lẫn vừa giữ được dấu vết sự kiện.
+Never reuse an old request by resetting its state and overwriting its digest. Every new recovery cycle needs a new identifier, both reducing confusion and preserving event trails.
 
-## 12. Bổ sung constraint cho dữ liệu đang tồn tại
+## 12. Adding constraints to existing data
 
-Khi hệ thống đã có dữ liệu, thêm constraint có thể thất bại vì lịch sử không hợp lệ hoặc gây chờ khóa lâu. Quy trình triển khai cần bắt đầu bằng truy vấn kiểm kê: request đang mở bị trùng, token không có cha, tenant không khớp, timestamp sai thứ tự và trạng thái thiếu timestamp tương ứng.
+When a system already holds data, adding constraints can fail due to invalid history or cause long lock waits. Deployment should begin with diagnostic queries: duplicate open requests, orphaned tokens, tenant mismatches, out-of-order timestamps, and states missing corresponding timestamps.
 
-Sau khi xác định ý nghĩa từng nhóm dữ liệu, sửa có kiểm soát hoặc cách ly dữ liệu không hợp lệ. Không mặc định giữ token mới nhất rồi xóa phần còn lại, vì có thể vô hiệu hóa luồng hợp lệ hoặc mất bằng chứng cần thiết.
+After classifying each data group, repair under control or quarantine invalid records. Never blindly keep the latest token and delete the rest, as that may invalidate legitimate flows or destroy necessary evidence.
 
-Một số `CHECK` và khóa ngoại trong PostgreSQL có thể được thêm bằng `NOT VALID`, rồi `VALIDATE CONSTRAINT` sau khi xử lý dữ liệu lịch sử. Đây là cách tách việc áp dụng ràng buộc cho thay đổi mới khỏi lượt xác minh dữ liệu cũ, không phải cơ chế bỏ qua lỗi vĩnh viễn.
+In PostgreSQL, certain `CHECK` and foreign key constraints can be added with `NOT VALID`, followed by `VALIDATE CONSTRAINT` after historical data is cleaned. This separates enforcing the constraint on new writes from scanning old data, rather than permanently bypassing validation.
 
-Với unique index, cần có kế hoạch riêng. `CREATE UNIQUE INDEX CONCURRENTLY` có thể giảm ảnh hưởng lên ghi so với cách tạo thông thường, nhưng vẫn có chi phí, vẫn có thể thất bại và không chạy bên trong transaction block thông thường. Partial unique index được giữ dưới dạng index với predicate của nó; không áp dụng máy móc mọi cách gắn index thành unique constraint.
+For unique indexes, plan separately. `CREATE UNIQUE INDEX CONCURRENTLY` reduces write disruption compared to standard creation, yet it still incurs overhead, can fail, and cannot run inside a normal transaction block. Partial unique indexes remain indexes with their predicates; do not mechanically try to attach every index as a unique constraint.
 
-Triển khai nên phối hợp phiên bản ứng dụng với schema: xử lý các lỗi constraint dự kiến, chuyển đường ghi sang quy tắc mới, xác minh dữ liệu rồi mới loại bỏ logic tương thích cũ. Không thêm constraint thành công trên môi trường rỗng rồi coi đó là bằng chứng migration an toàn cho production.
+Rollouts should coordinate application versions with schema changes: handle expected constraint errors, migrate write paths to the new rules, validate data, and only then remove legacy compatibility logic. Never treat adding constraints successfully on an empty environment as proof of a safe production migration.
 
-## 13. Các tình huống dùng để đánh giá thiết kế
+## 13. Scenarios for evaluating the design
 
-Bảng sau là những tình huống kiểm chứng khi triển khai mô hình vào ứng dụng. Việc đưa chúng vào bài học không có nghĩa các ví dụ SQL đã được chạy trên hệ thống thực tế.
+The following table lists verification scenarios when implementing the model in an application. Including them in this lesson does not imply the SQL examples were executed against a live production system.
 
-| Tình huống | Kết quả mong đợi | Cơ chế chịu trách nhiệm |
+| Scenario | Expected outcome | Responsible mechanism |
 | --- | --- | --- |
-| Insert token tenant A trỏ tới request chỉ có ở tenant B | Bị từ chối | Khóa ngoại ghép |
-| Token dùng request đúng ID nhưng purpose khác | Bị từ chối | Khóa ngoại chứa purpose |
-| Insert token `USED` nhưng `used_at` rỗng | Bị từ chối | `ck_token_state_time` |
-| Insert hai token `ISSUED` cho cùng request | Chỉ một hàng được commit | Partial unique index |
-| Hai transaction cùng hoàn tất một request | Chỉ một thay đổi credential được commit | Thứ tự khóa, điều kiện update, receipt và transaction |
-| Token còn `ISSUED` nhưng đã quá hạn | Không thể tiêu thụ | Điều kiện thời gian trên thao tác ghi |
-| Token còn hạn nhưng request cha đã hết hạn | Không thể tiêu thụ | Kiểm tra thời hạn của request |
-| Lỗi cập nhật credential sau khi tạo receipt | Token, request và receipt đều rollback | Cùng transaction local |
-| Gửi lại token đã dùng với mật khẩu khác | Không thực hiện thay đổi mới | Điều kiện trạng thái và chính sách replay |
-| SQL tùy ý mở lại token `USED` | Phải bị chặn nếu yêu cầu tính bất biến ở database | Quyền ghi, procedure hoặc trigger bổ sung |
-| Tăng `auth_version` nhưng JWT không kiểm tra phiên bản | Session có thể còn dùng được | Thiếu cơ chế thực thi thu hồi ở lớp xác thực |
+| Insert token in tenant A pointing to request only in tenant B | Rejected | Composite foreign key |
+| Token uses right request ID but different purpose | Rejected | Foreign key including purpose |
+| Insert `USED` token with null `used_at` | Rejected | `ck_token_state_time` |
+| Insert two `ISSUED` tokens for the same request | Only one row commits | Partial unique index |
+| Two transactions concurrently complete one request | Only one credential change commits | Lock order, conditional update, receipt, and transaction |
+| Token still `ISSUED` but past expiration | Cannot be consumed | Time condition in write operation |
+| Token unexpired but parent request expired | Cannot be consumed | Request expiration check |
+| Credential update fails after receipt creation | Token, request, and receipt all roll back | Same local transaction |
+| Resubmit used token with a different password | No new change performed | State condition and replay policy |
+| Arbitrary SQL reopens `USED` token | Must be blocked if DB-level immutability required | Write privileges, procedures, or additional triggers |
+| Increment `auth_version` while JWT ignores version | Session may remain usable | Missing revocation enforcement in auth layer |
 
-Các tình huống đồng thời cần nhiều connection thực sự và điểm đồng bộ rõ ràng. Kiểm thử chỉ chạy tuần tự không chứng minh được khả năng phân xử race condition. Ngoài happy path, cần có lỗi giữa các bước để kiểm tra việc rollback, đặc biệt là sau khi token đổi trạng thái nhưng trước commit.
+Concurrency tests require multiple real connections and explicit synchronization points. Sequential tests alone cannot prove race-condition handling. Beyond the happy path, inject failures between steps to verify rollback, especially after token state changes but before commit.
 
-## 14. Những lỗi thiết kế thường gặp
+## 14. Common design mistakes
 
-| Lỗi | Hệ quả trong khôi phục tài khoản | Hướng sửa |
+| Mistake | Consequence in account recovery | Remediation |
 | --- | --- | --- |
-| Chỉ kiểm tra `exists` trong Java trước insert | Hai instance có thể cùng tạo hàng | Thêm unique constraint đúng phạm vi |
-| Dùng khóa ngoại chỉ có ID, bỏ tenant | Dữ liệu có thể vượt ranh giới tenant | Dùng khóa ghép và kiểm soát truy vấn |
-| Tưởng `CHECK` tự đánh giá lại khi thời gian trôi | Token quá hạn còn được chấp nhận | Kiểm tra thời hạn khi tiêu thụ |
-| `SELECT` token rồi `UPDATE` không điều kiện | Hai request cùng thấy token chưa dùng | Dùng cập nhật có điều kiện và transaction |
-| Commit token trước, đổi credential sau | Có thể mất token mà tài khoản chưa được khôi phục | Gộp transaction local hoặc giao thức phối hợp rõ ràng |
-| Dùng `ON CONFLICT DO NOTHING` rồi vẫn trả thành công | Che mất việc receipt hoặc thao tác chưa được tạo | Kiểm tra số hàng và ý nghĩa xung đột |
-| Coi unique digest là bảo đảm dùng một lần | Token vẫn có thể bị replay | Trạng thái, thao tác nguyên tử và binding mục đích |
-| Xóa hàng cũ để vượt unique violation | Mất dấu vết, khó phân tích sự cố | Đóng hoặc thu hồi theo vòng đời |
-| Bắt mọi lỗi constraint thành HTTP 500 kèm SQL | Lộ cấu trúc hoặc dữ liệu nhạy cảm | Phân loại lỗi nội bộ, trả thông báo có kiểm soát |
+| Checking `exists` in Java only before insert | Two instances can both create rows | Add properly scoped unique constraint |
+| Foreign key on ID only, omitting tenant | Data can cross tenant boundaries | Use composite keys and enforce query predicates |
+| Assuming `CHECK` re-evaluates as time passes | Expired tokens continue to be accepted | Check expiration during consumption |
+| `SELECT` token then unconditional `UPDATE` | Two requests both observe unused token | Use conditional updates and transactions |
+| Commit token first, change credential later | Token may be lost while account stays unrecovered | Combine in local transaction or explicit coordination protocol |
+| Using `ON CONFLICT DO NOTHING` and still returning success | Hides that receipt or action was not created | Check affected row count and conflict meaning |
+| Treating unique digest as single-use guarantee | Token can still be replayed | State, atomic operation, and purpose binding |
+| Deleting old rows to bypass unique violation | Loses audit trail, complicates incident investigation | Close or revoke per lifecycle |
+| Catching all constraint errors as HTTP 500 with SQL | Leaks schema structure or sensitive data | Classify errors internally, return controlled responses |
 
-Một thiết kế tốt đặt các quy tắc về dữ liệu tồn tại và hình dạng dữ liệu vào constraint, đặt quyết định dùng quyền khôi phục vào thao tác có điều kiện, rồi gắn thay đổi credential và kiểm soát session bằng ranh giới nhất quán. Khi đọc schema, người học phải chỉ ra được bất biến nào database đã bảo vệ và bất biến nào còn phụ thuộc vào đường ghi, chính sách rủi ro hoặc cơ chế xác thực.
+A sound design puts existence and data-shape rules into constraints, places recovery-authority consumption into conditional writes, and binds credential changes and session controls within consistent boundaries. When reading a schema, learners must be able to point out which invariants the database already protects and which still depend on write paths, risk policy, or authentication enforcement.

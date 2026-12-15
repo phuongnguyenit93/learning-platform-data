@@ -1,30 +1,30 @@
 # Test signature verification
 
-**Test signature verification** là hoạt động kiểm thử quá trình xác minh chữ ký số để bảo đảm hệ thống chỉ chấp nhận chữ ký hợp lệ được tạo bằng private key tương ứng, trên đúng dữ liệu, đúng thuật toán, đúng định dạng và đúng ngữ cảnh tin cậy. Kiểm thử cần bao phủ phép toán mật mã, cách chuẩn bị dữ liệu ký, nguồn gốc public key, chứng thư số, trạng thái khóa, xử lý lỗi và hành vi của ứng dụng khi chữ ký không hợp lệ.
+**Test signature verification** is the activity of testing digital signature verification to ensure the system accepts only valid signatures created by the corresponding private key, over the exact data, using the right algorithm, format, and trust context. Testing must cover cryptographic math, preparation of signed data, public key provenance, digital certificates, key states, error handling, and application behavior when signatures are invalid.
 
-Trong quản lý khóa mật mã, xác minh chữ ký là một điểm kiểm soát quan trọng: service có thể dùng public key để xác minh token, artifact, giao dịch, tài liệu hoặc thông điệp do một hệ thống khác ký. Một phép xác minh toán học thành công chưa đủ để kết luận dữ liệu được phép xử lý. Ứng dụng còn phải xác định public key có thuộc đúng issuer hay không, chứng thư có được tin cậy và còn hiệu lực không, thuật toán có được policy cho phép không, thông điệp có đúng audience/tenant và còn trong thời hạn không.
+In cryptographic key management, signature verification is a critical control point: a service may use a public key to verify tokens, artifacts, transactions, documents, or messages signed by another system. A mathematically successful verification is not enough to conclude data may be processed. The application must also determine whether the public key belongs to the right issuer, whether the certificate is trusted and valid, whether the algorithm is permitted by policy, and whether the message matches the expected audience/tenant and time window.
 
-Trong phạm vi **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS**, bài học kết nối chữ ký số, cặp khóa bất đối xứng, KMS/HSM, certificate/PKI, key rotation, access control, audit và testing. Mục tiêu là xây dựng bộ kiểm thử phát hiện lỗi xác minh, lỗi cấu hình và lỗi tích hợp trước khi chúng tạo ra quyết định bảo mật sai trong production.
+Within **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS**, this lesson connects digital signatures, asymmetric key pairs, KMS/HSM, certificates/PKI, key rotation, access control, auditing, and testing. The goal is to build a test suite that detects verification bugs, misconfigurations, and integration issues before they lead to faulty security decisions in production.
 
-## 1. Mục tiêu của kiểm thử signature verification
+## 1. Objectives of signature verification testing
 
-Một hệ thống xác minh chữ ký cần chứng minh được rằng:
+A signature verification system must prove that:
 
-- Dữ liệu không bị thay đổi kể từ khi được ký.
-- Chữ ký được tạo bởi private key tương ứng với public key đang dùng để xác minh.
-- Thuật toán, tham số, encoding và format chữ ký đúng với policy.
-- Public key được lấy từ nguồn tin cậy và gắn với đúng issuer/key identity.
-- Chứng thư và trust chain đáp ứng yêu cầu về thời gian, mục đích và trạng thái thu hồi.
-- Ứng dụng từ chối dữ liệu sai chữ ký, sai ngữ cảnh, sai audience hoặc đã hết hạn.
-- Lỗi từ KMS/HSM, certificate service hoặc key registry không làm hệ thống tự động chấp nhận request.
-- Rotation không làm mất khả năng xác minh chữ ký hợp lệ được tạo trước đó.
-- Audit ghi đủ bằng chứng cần thiết mà không tiết lộ private key, token hoặc dữ liệu nhạy cảm.
+- Data has not been altered since it was signed.
+- The signature was created by the private key corresponding to the public key used for verification.
+- The algorithm, parameters, encoding, and signature format comply with policy.
+- The public key comes from a trusted source and binds to the right issuer/key identity.
+- Certificates and trust chains meet timing, purpose, and revocation requirements.
+- The application rejects data with invalid signatures, wrong context, wrong audience, or expired validity.
+- Errors from KMS/HSM, certificate services, or key registries do not cause the system to auto-accept requests.
+- Rotation does not break verification of valid signatures created previously.
+- Audits capture sufficient evidence without disclosing private keys, tokens, or sensitive data.
 
-Kiểm thử không chỉ chạy một test với chữ ký đúng. Cần chứng minh các trường hợp sai đều bị từ chối và không có đường fallback làm suy yếu chính sách.
+Testing must not run only a single test with a valid signature. It must prove invalid cases are rejected and no fallback path weakens policy.
 
-## 2. Quy trình ký và xác minh chữ ký số
+## 2. Digital signing and verification flow
 
-Với chữ ký bất đối xứng, bên ký dùng private key để tạo chữ ký trên message hoặc digest theo thuật toán quy định. Bên nhận dùng public key tương ứng để xác minh. Private key phải được bảo vệ; public key có thể phân phối nhưng nguồn gốc và binding của nó vẫn phải được xác thực.
+With asymmetric signatures, the signer uses a private key to create a signature over a message or digest using a specified algorithm. The verifier uses the corresponding public key to verify. The private key must be protected; the public key can be distributed, though its provenance and binding must still be authenticated.
 
 ```mermaid
 flowchart TD
@@ -41,204 +41,204 @@ flowchart TD
     K --> M[Accept only if all policy checks pass]
 ```
 
-Một verification pipeline thường có các bước: parse envelope, chọn key reference, xác thực nguồn public key, kiểm tra thuật toán/format, tái tạo đúng bytes được ký, thực hiện phép xác minh và áp dụng policy nghiệp vụ. Thứ tự cụ thể phụ thuộc giao thức, nhưng không được bỏ qua bước xác thực key provenance hoặc ngữ cảnh chỉ vì phép toán chữ ký trả về `true`.
+A verification pipeline typically includes parsing the envelope, selecting the key reference, authenticating public key provenance, checking algorithm/format, reconstructing the exact signed bytes, performing cryptographic verification, and applying business policy. Exact ordering depends on the protocol, but key provenance or context checks must never be skipped simply because the signature math returns `true`.
 
-## 3. Chữ ký số bảo đảm điều gì và không bảo đảm điều gì?
+## 3. What do digital signatures guarantee and not guarantee?
 
-Chữ ký số có thể cung cấp bằng chứng về tính toàn vẹn của dữ liệu và việc chữ ký được tạo bằng private key tương ứng với public key. Khi key được gắn đáng tin với một identity, chữ ký còn hỗ trợ xác thực nguồn ký và non-repudiation theo mô hình pháp lý/vận hành phù hợp.
+Digital signatures can provide evidence of data integrity and that the signature was produced by the private key corresponding to a public key. When a key is reliably bound to an identity, signatures also support origin authentication and non-repudiation under an appropriate legal/operational model.
 
-Chữ ký số tự nó không bảo đảm:
+Digital signatures by themselves do not guarantee:
 
-- Dữ liệu là đúng về mặt nghiệp vụ hoặc người ký có thẩm quyền cho hành động đó.
-- Public key thuộc đúng người/issuer nếu key binding chưa được xác minh.
-- Thông điệp còn mới hoặc chưa từng được gửi lại (replay).
-- Certificate chưa bị thu hồi hoặc private key chưa bị compromise.
-- Nội dung được giữ bí mật; chữ ký không phải mã hóa.
-- Hệ thống đã kiểm tra audience, tenant, expiry, nonce hoặc transaction state.
-- Private key được bảo vệ an toàn chỉ vì phép xác minh thành công.
+- That data is business-valid or the signer is authorized for that action.
+- That the public key belongs to the right person/issuer if key binding has not been verified.
+- That the message is fresh or has not been replayed.
+- That the certificate has not been revoked or the private key has not been compromised.
+- That contents are confidential; signing is not encryption.
+- That the system checked audience, tenant, expiry, nonce, or transaction state.
+- That the private key is securely protected merely because verification succeeded.
 
-Do đó, test suite cần tách **cryptographic verification** khỏi **certificate/path validation** và **application authorization**. Mỗi lớp có kết quả và lỗi riêng.
+Therefore, the test suite must separate **cryptographic verification** from **certificate/path validation** and **application authorization**. Each layer has its own results and errors.
 
-## 4. Phân biệt các lớp xác minh
+## 4. Distinguishing verification layers
 
-| Lớp | Câu hỏi cần trả lời | Kiểm thử tiêu biểu |
+| Layer | Question to answer | Representative tests |
 |---|---|---|
-| Signature verification | Chữ ký có khớp với bytes và public key không? | Đúng chữ ký, dữ liệu bị sửa, sai public key, chữ ký malformed |
-| Key provenance | Public key có đến từ issuer/registry đáng tin không? | Sai issuer, key ID giả, key registry bị thay đổi |
-| Certificate path validation | Chứng thư có chain tới trust anchor và đáp ứng constraints không? | Chain sai, certificate hết hạn, key usage sai |
-| Revocation/time validation | Certificate/key có bị thu hồi hoặc không hợp lệ tại thời điểm cần xét không? | CRL/OCSP revoked/unknown/stale, thời gian sai |
-| Protocol validation | Envelope, algorithm identifier và encoding có đúng chuẩn không? | Header sai, algorithm downgrade, encoding không hợp lệ |
-| Application authorization | Người ký có được phép thực hiện hành động này trong ngữ cảnh hiện tại không? | Sai tenant, audience, scope, expiry, replay |
+| Signature verification | Does the signature match the bytes and public key? | Valid signature, altered data, wrong public key, malformed signature |
+| Key provenance | Did the public key come from a trusted issuer/registry? | Wrong issuer, spoofed key ID, altered key registry |
+| Certificate path validation | Does the certificate chain to a trust anchor and satisfy constraints? | Broken chain, expired certificate, wrong key usage |
+| Revocation/time validation | Is the certificate/key revoked or invalid at evaluation time? | CRL/OCSP revoked/unknown/stale, wrong time |
+| Protocol validation | Are the envelope, algorithm identifier, and encoding standard-compliant? | Invalid header, algorithm downgrade, invalid encoding |
+| Application authorization | Is the signer permitted to perform this action in the current context? | Wrong tenant, audience, scope, expiry, replay |
 
-Không gộp tất cả thành một boolean không có reason code. Trong code nội bộ, có thể dùng kết quả tổng hợp, nhưng telemetry và test cần biết lớp nào thất bại.
+Do not collapse everything into a boolean without a reason code. Internally, code may return a composite result, but telemetry and tests need to know which layer failed.
 
-## 5. Phân biệt signature với MAC và encryption
+## 5. Distinguishing signatures from MACs and encryption
 
-| Cơ chế | Khóa | Ai có thể xác minh? | Mục đích chính |
+| Mechanism | Keys | Who can verify? | Primary purpose |
 |---|---|---|---|
-| Digital signature | Private key ký, public key xác minh | Bất kỳ bên nào có public key tin cậy | Integrity và xác thực nguồn ký |
-| MAC/HMAC | Secret key dùng chung | Bên nắm secret key | Integrity và xác thực giữa các bên chia sẻ secret |
-| Encryption | Public/private hoặc secret key tùy cơ chế | Bên có quyền giải mã | Confidentiality |
+| Digital signature | Private key signs, public key verifies | Any party with the trusted public key | Integrity and origin authentication |
+| MAC/HMAC | Shared secret key | Parties holding the secret key | Integrity and authentication among secret-sharing parties |
+| Encryption | Public/private or secret key depending on scheme | Parties authorized to decrypt | Confidentiality |
 
-Không dùng test HMAC để thay thế test chữ ký bất đối xứng. HMAC verification không chứng minh ai trong số các bên giữ secret đã tạo MAC. Encryption thành công cũng không chứng minh dữ liệu có chữ ký hợp lệ.
+Do not use HMAC tests as a substitute for asymmetric signature tests. HMAC verification does not prove which party holding the secret generated the MAC. Successful encryption also does not prove data carries a valid signature.
 
-## 6. Chọn thuật toán và tham số đúng policy
+## 6. Choosing policy-compliant algorithms and parameters
 
-Verifier cần có allowlist thuật toán và tham số rõ ràng. Không để một trường `alg` do client gửi quyết định tùy ý thuật toán mà hệ thống sẽ chấp nhận.
+Verifiers need an explicit allowlist of algorithms and parameters. Do not let a client-sent `alg` field arbitrarily dictate which algorithm the system accepts.
 
-| Thuật toán | Điểm cần kiểm thử |
+| Algorithm | What to test |
 |---|---|
-| Ed25519 | Đúng key type, signature length/encoding, provider support và test vector |
-| ECDSA | Curve được phép, hash đúng, signature format DER hay raw theo giao thức, xử lý scalar ngoài miền |
-| RSA-PSS | Hash, MGF1 hash, salt length, trailer field và modulus/key size phù hợp |
-| RSA PKCS#1 v1.5 signature | Chỉ dùng khi policy/giao thức còn cho phép; kiểm tra DigestInfo/algorithm identifier và chống downgrade |
-| DSA | Chỉ kiểm thử cho hệ thống legacy nếu còn được phép; không tự chọn làm mặc định cho thiết kế mới |
+| Ed25519 | Exact key type, signature length/encoding, provider support, and test vectors |
+| ECDSA | Permitted curve, accurate hash, DER vs. raw signature format per protocol, out-of-range scalar handling |
+| RSA-PSS | Hash, MGF1 hash, salt length, trailer field, and appropriate modulus/key size |
+| RSA PKCS#1 v1.5 signature | Only when still permitted by policy/protocol; verify DigestInfo/algorithm identifier and downgrade protection |
+| DSA | Test only for legacy systems if still permitted; never choose as default for new designs |
 
-Thuật toán yếu hoặc đã bị loại khỏi policy như MD5/SHA-1 cho chữ ký mới phải bị từ chối theo cấu hình. Nếu hệ thống cần xác minh chữ ký lịch sử được tạo khi thuật toán còn được chấp nhận, cần có policy historical validation riêng với mốc thời gian và bằng chứng phù hợp; không mở lại thuật toán yếu cho request mới.
+Weak or deprecated algorithms such as MD5/SHA-1 for new signatures must be rejected by configuration. If the system must verify historical signatures created when an algorithm was still accepted, maintain a separate historical validation policy with appropriate cutoffs and evidence; never reopen weak algorithms for new requests.
 
-Với RSA-PSS, hai bên phải thống nhất hash, MGF1 và salt length. Với ECDSA, cùng một chữ ký có thể có encoding DER trong API mật mã nhưng encoding `R || S` cố định độ dài trong một số giao thức. Không được coi hai encoding là hoán đổi trực tiếp nếu chưa chuyển đổi và kiểm tra độ dài/range đúng chuẩn.
+For RSA-PSS, both sides must agree on hash, MGF1, and salt length. For ECDSA, the same signature may use DER encoding in crypto APIs but fixed-width `R || S` encoding in some protocols. Do not treat the two encodings as directly interchangeable without converting and checking lengths/ranges properly.
 
-## 7. Message bytes và canonicalization
+## 7. Message bytes and canonicalization
 
-Phần dữ liệu được xác minh phải đúng từng byte với phần dữ liệu đã ký. Nhiều lỗi không nằm trong thuật toán mà ở việc hai bên diễn giải cùng một đối tượng thành các byte khác nhau.
+The data being verified must match the signed data byte-for-byte. Many bugs lie not in the algorithm itself, but in two parties serializing the same object into different bytes.
 
-Các điểm cần kiểm thử:
+Points to test:
 
-- UTF-8 và Unicode normalization; ký tự nhìn giống nhau có thể có code point khác nhau.
-- CRLF và LF, whitespace, trailing newline và BOM.
-- Thứ tự field, escaping, số thập phân, exponent và null trong JSON.
-- Thứ tự header/payload và base64url padding trong giao thức như JWS.
-- URL normalization, query parameter ordering và percent encoding.
-- XML canonicalization, namespace và transform nếu dùng XML Signature.
-- Nội dung detached signature và cách liên kết signature với đúng file/message.
+- UTF-8 and Unicode normalization; visually identical characters can have different code points.
+- CRLF vs. LF, whitespace, trailing newlines, and BOM.
+- Field ordering, escaping, decimal numbers, exponents, and nulls in JSON.
+- Header/payload order and base64url padding in protocols like JWS.
+- URL normalization, query parameter ordering, and percent encoding.
+- XML canonicalization, namespaces, and transforms if using XML Signature.
+- Detached signature contents and how the signature binds to the right file/message.
 
-Không parse một JSON thành object rồi serialize lại bằng serializer tùy ý trước khi verify. Nếu giao thức định nghĩa canonical JSON, phải dùng đúng canonicalization algorithm và test vectors tương ứng. Nếu giao thức ký raw bytes, verifier phải dùng chính bytes đã nhận, không tự “làm sạch” hoặc chuẩn hóa nội dung.
+Do not parse JSON into an object and re-serialize it with an arbitrary serializer before verifying. If the protocol defines canonical JSON, use that exact canonicalization algorithm and corresponding test vectors. If the protocol signs raw bytes, the verifier must use the exact bytes received without "cleaning" or normalizing contents.
 
-Với structured message, nên có domain separation và ràng buộc ngữ cảnh. Ví dụ, chữ ký cho `payment-approval` không nên được tái sử dụng như chữ ký cho `user-login`. Có thể đưa protocol name, message type, version, tenant hoặc audience vào signed payload theo schema đã định nghĩa.
+For structured messages, include domain separation and context binding. For example, a signature for `payment-approval` should not be reusable as a signature for `user-login`. Protocol name, message type, version, tenant, or audience can be included in the signed payload per a defined schema.
 
-## 8. Key ID và nguồn gốc public key
+## 8. Key ID and public key provenance
 
-Trường `kid` hoặc key ID thường chỉ là gợi ý để tìm public key; bản thân nó không chứng minh key thuộc issuer. Verifier phải lấy key từ trust store, JWKS endpoint, certificate registry hoặc hệ thống quản lý khóa được cấu hình tin cậy.
+A `kid` or key ID field is usually only a lookup hint for locating a public key; by itself, it does not prove the key belongs to the issuer. The verifier must retrieve keys from a configured, trusted trust store, JWKS endpoint, certificate registry, or key management system.
 
-Kiểm thử cần bao gồm:
+Testing must cover:
 
-- Key ID tồn tại và map tới đúng public key.
-- Key ID không tồn tại hoặc đã bị thu hồi.
-- Hai key có ID trùng hoặc registry trả nhiều kết quả mơ hồ.
-- Attacker thay `kid` để trỏ sang key do attacker kiểm soát.
-- JWKS/certificate registry trả key từ issuer hoặc endpoint không được phép.
-- Cache key cũ sau rotation và cache poisoning.
-- Key metadata có purpose, algorithm, tenant và status phù hợp.
+- Key ID exists and maps to the right public key.
+- Non-existent or revoked key ID.
+- Duplicate key IDs or ambiguous multi-result registry responses.
+- Attacker changing `kid` to point to an attacker-controlled key.
+- JWKS/certificate registry returning keys from an unauthorized issuer or endpoint.
+- Stale key caching after rotation and cache poisoning.
+- Key metadata having appropriate purpose, algorithm, tenant, and status.
 
-Không tải public key từ URL tùy ý do token/message cung cấp. Với JWKS, URL nguồn phải được cấu hình hoặc xác thực theo issuer policy; kiểm soát redirect, TLS, hostname, cache và key-set version. Nếu `kid` không tìm thấy, không được tự thử tất cả key ở mọi tenant cho đến khi một key bất kỳ làm chữ ký hợp lệ.
+Do not fetch public keys from arbitrary URLs supplied inside a token/message. For JWKS, source URLs must be configured or validated against issuer policy; control redirects, TLS, hostnames, caching, and key-set versions. If `kid` is not found, never iterate through every key across all tenants until one makes the signature valid.
 
 ## 9. Certificate path validation
 
-Nếu public key được phân phối qua X.509 certificate, verifier thường cần kiểm tra certificate path tới trust anchor được cấu hình. Một certificate có chữ ký toán học đúng vẫn có thể không được tin cậy nếu chain sai hoặc certificate không dành cho mục đích đó.
+If public keys are distributed via X.509 certificates, the verifier generally needs to validate the certificate path up to a configured trust anchor. A certificate with a mathematically valid signature may still be untrusted if the chain is broken or the certificate is not intended for that purpose.
 
-Những thuộc tính cần kiểm tra:
+Attributes to verify:
 
-- Chain từ leaf tới intermediate và trust anchor.
-- Issuer/subject và chữ ký của từng certificate trong chain.
-- `notBefore` và `notAfter` theo thời điểm validation.
-- Basic Constraints và path length của CA certificate.
-- Key Usage và Extended Key Usage phù hợp với signing purpose.
-- Name constraints, certificate policy và algorithm constraints nếu áp dụng.
-- Public key algorithm, curve/modulus và key strength.
-- Trust anchor được cấu hình độc lập, không lấy từ message không tin cậy.
+- Chain from leaf through intermediate(s) to the trust anchor.
+- Issuer/subject and signature of every certificate in the chain.
+- `notBefore` and `notAfter` at validation time.
+- Basic Constraints and path length of CA certificates.
+- Key Usage and Extended Key Usage matching the signing purpose.
+- Name constraints, certificate policies, and algorithm constraints if applicable.
+- Public key algorithm, curve/modulus, and key strength.
+- Trust anchors configured independently, never taken from untrusted messages.
 
-Một leaf certificate dùng cho TLS server authentication không tự động phù hợp để ký code hoặc tài liệu. Test cần chứng minh EKU/Key Usage không phù hợp sẽ bị từ chối.
+A leaf certificate issued for TLS server authentication is not automatically suitable for code signing or document signing. Tests must prove unsuitable EKU/Key Usage values are rejected.
 
-## 10. Revocation và thời điểm xác minh
+## 10. Revocation and validation time
 
-Certificate có thể bị thu hồi trước ngày hết hạn. Tùy policy, verifier có thể dùng CRL, OCSP hoặc nguồn revocation khác. Phải kiểm thử trạng thái `revoked`, `good` và `unknown`, cũng như freshness và lỗi mạng.
+Certificates can be revoked before their expiration date. Depending on policy, verifiers may use CRL, OCSP, or another revocation source. Test `revoked`, `good`, and `unknown` states, as well as freshness and network errors.
 
-Các trường hợp cần kiểm thử:
+Cases to test:
 
-- Certificate đã bị revoke với reason code liên quan.
-- CRL hết hạn, sai issuer, chữ ký CRL sai hoặc CRL không chứa trạng thái cần thiết.
-- OCSP response sai chữ ký, sai responder, sai certificate ID hoặc đã quá `thisUpdate`/`nextUpdate`.
-- OCSP responder timeout hoặc không truy cập được.
-- Cache giữ trạng thái `good` sau khi certificate bị revoke.
-- Policy soft-fail hoặc hard-fail khi revocation service không khả dụng.
-- Chữ ký lịch sử cần đánh giá theo trusted timestamp tại thời điểm ký, nếu hệ thống hỗ trợ.
+- Revoked certificate with relevant reason codes.
+- Expired CRL, wrong issuer, invalid CRL signature, or CRL missing required status.
+- OCSP response with wrong signature, wrong responder, wrong certificate ID, or past `thisUpdate`/`nextUpdate`.
+- OCSP responder timeout or unreachability.
+- Cache retaining `good` status after certificate revocation.
+- Soft-fail or hard-fail policy when the revocation service is unavailable.
+- Historical signatures evaluated against a trusted timestamp at signing time, if supported.
 
-Không tự chọn soft-fail hay hard-fail chung cho mọi hệ thống. Quyết định phụ thuộc threat model, loại giao dịch và yêu cầu vận hành. Với thao tác có rủi ro cao, không nên âm thầm bỏ qua revocation check khi nguồn trạng thái không xác định.
+Do not choose soft-fail or hard-fail uniformly across all systems. The decision depends on threat model, transaction type, and operational requirements. For high-risk operations, do not silently skip revocation checks when status is indeterminate.
 
-## 11. Kiểm tra thời gian và replay protection
+## 11. Time checks and replay protection
 
-Chữ ký hợp lệ có thể được gửi lại nhiều lần. Chữ ký không tự cung cấp freshness hoặc chống replay.
+A valid signature can be replayed multiple times. Signatures do not inherently provide freshness or replay protection.
 
-Nếu giao thức yêu cầu, payload cần chứa và verifier phải kiểm tra:
+If the protocol requires it, the payload must contain and the verifier must check:
 
-- `issuedAt` hoặc timestamp có timezone rõ.
-- `expiresAt`/`exp` và clock skew được cho phép.
-- `nonce`, `jti`, sequence number hoặc transaction ID chưa được sử dụng.
-- `audience` đúng service nhận.
-- `issuer` đúng danh tính đã cấu hình.
-- `tenant`, subject và scope khớp với request hiện tại.
-- Message type/version đúng endpoint và nghiệp vụ.
+- `issuedAt` or timestamp with explicit timezone.
+- `expiresAt`/`exp` and allowed clock skew.
+- Unused `nonce`, `jti`, sequence number, or transaction ID.
+- `audience` matching the receiving service.
+- `issuer` matching the configured identity.
+- `tenant`, subject, and scope matching the current request.
+- Message type/version matching the endpoint and business operation.
 
-Test replay nên gửi lại đúng một message/chữ ký đã được chấp nhận và xác nhận request thứ hai bị từ chối khi protocol yêu cầu one-time use. Không nhầm test này với phép kiểm tra chữ ký: cùng một chữ ký có thể hợp lệ về mật mã nhưng không còn được phép dùng lại.
+Replay tests should resend an exact previously accepted message/signature and verify the second request is rejected when the protocol requires one-time use. Do not confuse this test with signature math validation: the same signature may be cryptographically valid yet no longer permitted for reuse.
 
-## 12. Tích hợp KMS/HSM khi ký và xác minh
+## 12. KMS/HSM integration for signing and verification
 
-Trong nhiều hệ thống, private key nằm trong KMS/HSM và ứng dụng chỉ nhận key handle hoặc gọi API `Sign`. Public key được lấy từ metadata/certificate và dùng để verify trong ứng dụng, hoặc verifier gọi một dịch vụ chuyên dụng.
+In many systems, private keys reside in KMS/HSM and applications only receive a key handle or call a `Sign` API. Public keys are retrieved from metadata/certificates and verified in the application, or the verifier calls a dedicated service.
 
-Kiểm thử tích hợp cần xác minh:
+Integration tests must verify:
 
-- Private key không bị export khỏi KMS/HSM khi không được phép.
-- Principal ký chỉ có quyền `Sign` trên đúng key/purpose.
-- Verifier chỉ lấy public key từ nguồn tin cậy và đúng version.
-- Algorithm/parameters trong request khớp key metadata và policy.
-- Provider trả signature đúng format mà consumer mong đợi.
-- Timeout sau khi provider đã ký không tạo ra trạng thái nghiệp vụ mơ hồ hoặc giao dịch lặp.
-- Permission denial, throttling, provider outage và key disabled được xử lý fail-closed.
-- Audit liên kết request ID, key ID/version, principal, algorithm và kết quả.
+- Private keys are not exported from KMS/HSM when disallowed.
+- Signing principals only have `Sign` permission on the right key/purpose.
+- Verifiers only fetch public keys from trusted sources and the right version.
+- Algorithms/parameters in requests match key metadata and policy.
+- Providers return signatures in the format consumers expect.
+- Timeouts after the provider has signed do not create ambiguous business states or duplicate transactions.
+- Permission denials, throttling, provider outages, and disabled keys fail-closed.
+- Audits link request ID, key ID/version, principal, algorithm, and outcome.
 
-Không mock toàn bộ KMS/HSM trong mọi cấp kiểm thử. Unit test có thể dùng fake adapter, nhưng cần integration test với sandbox hoặc thiết bị kiểm thử để phát hiện khác biệt về encoding, parameter, provider behavior và key policy.
+Do not mock KMS/HSM at every testing level. Unit tests may use fake adapters, but integration tests with a sandbox or test device are required to catch differences in encoding, parameters, provider behavior, and key policies.
 
-## 13. Key lifecycle, rotation và chữ ký lịch sử
+## 13. Key lifecycle, rotation, and historical signatures
 
-Rotation có thể tạo public key mới trong khi chữ ký cũ vẫn cần xác minh. Verifier cần biết key version nào đã ký message và có giữ được public key/certificate lịch sử trong thời hạn yêu cầu hay không.
+Rotation can introduce a new public key while older signatures still need verification. The verifier needs to know which key version signed the message and whether historical public keys/certificates remain retained for the required period.
 
-Một key registry nên lưu metadata như:
+A key registry should store metadata such as:
 
-| Thuộc tính | Ý nghĩa |
+| Attribute | Meaning |
 |---|---|
-| `keyId` / `kid` | Định danh ổn định để tra cứu |
-| `keyVersion` | Phiên bản cụ thể dùng để ký |
-| `algorithm` / `parameters` | Thuật toán và tham số được phép |
-| `purpose` | Code signing, document signing, token signing hoặc mục đích khác |
-| `issuer` / `owner` | Chủ thể chịu trách nhiệm và nguồn phát hành |
-| `status` | Active, verify-only, revoked, retired hoặc trạng thái nội bộ tương đương |
-| `validFrom` / `validUntil` | Khoảng thời gian được phép dùng theo policy |
-| `certificateRef` | Tham chiếu certificate/chain nếu có |
+| `keyId` / `kid` | Stable identifier for lookup |
+| `keyVersion` | Specific version used for signing |
+| `algorithm` / `parameters` | Allowed algorithm and parameters |
+| `purpose` | Code signing, document signing, token signing, or other purpose |
+| `issuer` / `owner` | Accountable entity and issuing source |
+| `status` | Active, verify-only, revoked, retired, or internal equivalent |
+| `validFrom` / `validUntil` | Permitted validity window per policy |
+| `certificateRef` | Certificate/chain reference if applicable |
 
-Khi rotation, thường có giai đoạn overlap: key mới được dùng để ký; key cũ chuyển sang verify-only để xác minh chữ ký lịch sử. Việc verify-only là policy ở application/registry; provider có thể có state khác. Nếu key bị compromise, chữ ký được tạo trong khoảng ảnh hưởng cần được đánh giá riêng, không mặc định hợp lệ chỉ vì public key vẫn có trong registry.
+During rotation, there is usually an overlap period: the new key is used for signing; the old key transitions to verify-only to verify historical signatures. Verify-only is an application/registry policy; providers may use different states. If a key is compromised, signatures created during the exposure window require separate assessment rather than being assumed valid merely because the public key remains in the registry.
 
-## 14. Các lớp kết quả và fail-closed behavior
+## 14. Result categories and fail-closed behavior
 
-Verifier nên phân biệt ít nhất các kết quả sau:
+The verifier should distinguish at least these outcomes:
 
-| Kết quả | Ý nghĩa | Hành vi |
+| Outcome | Meaning | Behavior |
 |---|---|---|
-| `VALID` | Phép toán chữ ký đúng và các policy bắt buộc đều đạt | Có thể tiếp tục bước nghiệp vụ |
-| `INVALID_SIGNATURE` | Chữ ký không khớp với message/public key | Từ chối |
-| `MALFORMED_INPUT` | Signature, envelope hoặc message không đúng format | Từ chối và ghi reason code |
-| `UNTRUSTED_KEY` | Không xác thực được nguồn public key | Từ chối |
-| `CERTIFICATE_INVALID` | Chain, validity, usage hoặc constraints không đạt | Từ chối |
-| `REVOKED` | Certificate/key bị thu hồi theo policy | Từ chối hoặc áp dụng historical validation riêng |
-| `UNKNOWN_KEY` | Không tìm thấy key version phù hợp | Từ chối; không thử nguồn tùy ý |
-| `UNSUPPORTED_ALGORITHM` | Algorithm/parameters không nằm trong allowlist | Từ chối |
-| `POLICY_REJECTED` | Chữ ký toán học đúng nhưng sai tenant, audience, purpose hoặc freshness | Từ chối |
-| `DEPENDENCY_UNAVAILABLE` | KMS, registry, OCSP hoặc CRL service không sẵn sàng | Không tự permit; áp dụng fallback đã phê duyệt nếu có |
+| `VALID` | Signature math passes and all mandatory policy checks pass | May proceed to business logic |
+| `INVALID_SIGNATURE` | Signature does not match message/public key | Reject |
+| `MALFORMED_INPUT` | Signature, envelope, or message format is invalid | Reject and log reason code |
+| `UNTRUSTED_KEY` | Public key provenance cannot be authenticated | Reject |
+| `CERTIFICATE_INVALID` | Chain, validity, usage, or constraints fail | Reject |
+| `REVOKED` | Certificate/key is revoked per policy | Reject or apply separate historical validation |
+| `UNKNOWN_KEY` | Matching key version not found | Reject; do not try arbitrary sources |
+| `UNSUPPORTED_ALGORITHM` | Algorithm/parameters outside allowlist | Reject |
+| `POLICY_REJECTED` | Signature math valid, but wrong tenant, audience, purpose, or freshness | Reject |
+| `DEPENDENCY_UNAVAILABLE` | KMS, registry, OCSP, or CRL service unavailable | Do not auto-permit; apply approved fallback if any |
 
-Không biến exception, timeout hoặc trạng thái `UNKNOWN` thành `VALID`. Nếu có fallback offline, phải giới hạn rõ nguồn key, cache age, loại operation và thời gian; mọi quyết định fallback cần audit.
+Never turn an exception, timeout, or `UNKNOWN` status into `VALID`. If an offline fallback exists, strictly scope key sources, cache age, operation types, and duration; all fallback decisions must be audited.
 
-## 15. Java: tạo và xác minh chữ ký Ed25519
+## 15. Java: creating and verifying Ed25519 signatures
 
-Ví dụ sau dùng JCA tạo một cặp khóa Ed25519 dùng riêng cho test, ký message và kiểm tra các trường hợp đúng, message bị sửa và sai public key. Private key chỉ tồn tại trong bộ nhớ của ví dụ; không dùng cách tạo khóa này để thay thế KMS/HSM trong production.
+The example below uses JCA to generate a test-only Ed25519 key pair, sign a message, and verify valid, tampered-message, and wrong-public-key cases. The private key exists only in memory for the example; do not use this key generation method to replace KMS/HSM in production.
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -304,15 +304,15 @@ public final class SignatureVerificationTestDemo {
 }
 ```
 
-Ví dụ cần Java 15 trở lên để dùng Ed25519 qua JCA. Nó minh họa phép toán chữ ký, chưa kiểm tra certificate chain, revocation, key provenance, audience, expiry hoặc replay. `verify` có thể ném `SignatureException` khi signature bytes malformed; lớp gọi cần chuyển lỗi đó thành kết quả từ chối có reason code, không được coi exception là thành công.
+This example requires Java 15 or later to use Ed25519 via JCA. It demonstrates signature math and does not yet check certificate chain, revocation, key provenance, audience, expiry, or replay. `verify` may throw `SignatureException` when signature bytes are malformed; callers must map that error to a rejection outcome with a reason code, never treating an exception as success.
 
-Trong production, `sign` nên được thay bằng adapter gọi KMS/HSM với key reference. Public key phải được lấy từ trust store hoặc registry đã xác thực. Không log private key, signature payload nhạy cảm hoặc toàn bộ token.
+In production, `sign` should be replaced by an adapter calling KMS/HSM with a key reference. Public keys must be retrieved from a validated trust store or registry. Do not log private keys, sensitive signature payloads, or entire tokens.
 
-## 16. Kiểm thử RSA-PSS và tham số
+## 16. Testing RSA-PSS and parameters
 
-RSA-PSS là ví dụ điển hình cho lỗi hai phía dùng cùng thuật toán tên gọi nhưng khác tham số. Verifier phải dùng đúng hash, MGF1 digest và salt length theo profile đã thỏa thuận.
+RSA-PSS is a classic example where two sides use the same named algorithm but different parameters. The verifier must use the exact hash, MGF1 digest, and salt length per the agreed profile.
 
-Ví dụ profile cần cố định:
+Example profile to fix:
 
 ```text
 Signature algorithm : RSASSA-PSS
@@ -323,92 +323,92 @@ Salt length         : 32 bytes
 Trailer field       : 1
 ```
 
-Test suite nên tạo chữ ký bằng đúng profile và xác minh thành công. Sau đó tạo các chữ ký với MGF1 digest khác, salt length khác hoặc thuật toán khác và xác nhận verifier từ chối. Không tự suy luận tham số từ signature bytes nếu giao thức yêu cầu cấu hình cố định.
+The test suite should generate a signature with the exact profile and verify it succeeds. Then generate signatures with a different MGF1 digest, different salt length, or different algorithm and confirm the verifier rejects them. Do not infer parameters from signature bytes when the protocol requires a fixed configuration.
 
-## 17. Kiểm thử format chữ ký và parser
+## 17. Testing signature formats and parsers
 
-Chữ ký có thể được truyền dưới dạng raw bytes, Base64, Base64URL, DER, JWS compact serialization hoặc định dạng đặc thù của ứng dụng. Lỗi parser có thể dẫn đến xác minh sai hoặc xử lý không nhất quán giữa các thành phần.
+Signatures may be transmitted as raw bytes, Base64, Base64URL, DER, JWS compact serialization, or custom application formats. Parser bugs can cause mis-verification or inconsistent handling across components.
 
-Các ca cần có:
+Cases to include:
 
-- Base64/Base64URL hợp lệ, padding đúng hoặc không padding theo chuẩn.
-- Ký tự ngoài alphabet, whitespace bất thường và padding thừa.
-- Byte array rỗng, quá ngắn, quá dài hoặc bị cắt giữa chừng.
-- DER có length encoding sai, trailing bytes hoặc integer không canonical.
-- ECDSA `r`/`s` bằng 0, âm hoặc lớn hơn order của curve.
-- JWS có segment thiếu, nhiều dấu chấm, header/payload rỗng hoặc JSON trùng field.
-- Algorithm identifier không khớp với key type hoặc policy.
-- Signature bị chuyển nhầm giữa DER và fixed-width raw encoding.
-- Parser nhận duplicate `kid`, `alg`, `crit` hoặc field có nhiều cách diễn giải.
+- Valid Base64/Base64URL, with required padding or unpadded per standard.
+- Characters outside the alphabet, unexpected whitespace, and excess padding.
+- Empty byte arrays, overly short, overly long, or truncated inputs.
+- DER with invalid length encodings, trailing bytes, or non-canonical integers.
+- ECDSA `r`/`s` equal to 0, negative, or greater than the curve order.
+- JWS with missing segments, extra dots, empty headers/payloads, or duplicate JSON fields.
+- Algorithm identifiers mismatching key type or policy.
+- Signatures confused between DER and fixed-width raw encoding.
+- Parsers receiving duplicate `kid`, `alg`, `crit`, or ambiguously interpretable fields.
 
-Parser phải giới hạn kích thước input và độ sâu cấu trúc để tránh resource exhaustion. Reject malformed input sớm, không thử nhiều parser/algorithm fallback tùy tiện.
+Parsers must enforce input size and structural depth limits to prevent resource exhaustion. Reject malformed input early rather than trying multiple fallback parsers or algorithms arbitrarily.
 
-## 18. Ma trận kiểm thử positive và negative
+## 18. Positive and negative test matrix
 
-Một test suite tối thiểu nên bao phủ các trường hợp sau:
+A minimum test suite should cover these cases:
 
-| Nhóm | Test case | Kết quả mong đợi |
+| Category | Test case | Expected outcome |
 |---|---|---|
-| Positive | Message đúng, signature đúng, public key tin cậy | Accept |
-| Integrity | Thay một byte trong message | Reject |
-| Signature | Thay một bit trong signature | Reject |
-| Key | Dùng public key khác | Reject |
-| Key lookup | `kid` không tồn tại | Reject với `UNKNOWN_KEY` |
-| Provenance | Key đến từ issuer không tin cậy | Reject |
-| Algorithm | Algorithm không nằm trong allowlist | Reject |
-| Parameter | RSA-PSS salt/MGF1 không đúng profile | Reject |
-| Format | Signature malformed/truncated | Reject có kiểm soát |
-| Certificate | Chain sai hoặc certificate hết hạn | Reject |
-| Key usage | EKU/Key Usage không dành cho signing purpose | Reject |
-| Revocation | Certificate bị revoke | Reject theo policy |
-| Freshness | Token hết hạn hoặc `issuedAt` ở tương lai ngoài clock skew | Reject |
-| Replay | Gửi lại nonce/jti đã dùng | Reject nếu protocol yêu cầu one-time use |
-| Context | Sai tenant, audience hoặc message type | Reject |
-| Rotation | Chữ ký mới dùng key mới; chữ ký lịch sử dùng key version cũ còn được phép | Accept đúng theo policy |
-| Retirement | Key đã retire khỏi signing nhưng còn verify-only | Verify lịch sử được phép; sign mới bị chặn |
-| Compromise | Key bị đánh dấu compromised | Reject theo incident policy hoặc historical assessment riêng |
-| Dependency | Registry/OCSP/KMS timeout | Không permit mặc định |
-| Audit | Signature invalid hoặc policy reject | Có event và reason code, không lộ secret |
+| Positive | Right message, right signature, trusted public key | Accept |
+| Integrity | Flip one byte in message | Reject |
+| Signature | Flip one bit in signature | Reject |
+| Key | Use different public key | Reject |
+| Key lookup | Non-existent `kid` | Reject with `UNKNOWN_KEY` |
+| Provenance | Key from untrusted issuer | Reject |
+| Algorithm | Algorithm outside allowlist | Reject |
+| Parameter | RSA-PSS salt/MGF1 mismatches profile | Reject |
+| Format | Malformed/truncated signature | Controlled rejection |
+| Certificate | Broken chain or expired certificate | Reject |
+| Key usage | EKU/Key Usage not for signing purpose | Reject |
+| Revocation | Revoked certificate | Reject per policy |
+| Freshness | Expired token or future `issuedAt` beyond clock skew | Reject |
+| Replay | Reused `nonce`/`jti` | Reject if protocol requires one-time use |
+| Context | Wrong tenant, audience, or message type | Reject |
+| Rotation | New signatures use new key; historical signatures use allowed old key version | Accept per policy |
+| Retirement | Key retired from signing but still verify-only | Historical verify permitted; new signing blocked |
+| Compromise | Key marked compromised | Reject per incident policy or separate historical assessment |
+| Dependency | Registry/OCSP/KMS timeout | Do not permit by default |
+| Audit | Invalid signature or policy rejection | Event and reason code logged, no secrets exposed |
 
-Test phải xác minh cả HTTP/API response, business side effect và audit. Ví dụ, một request bị reject không được tạo payment, phát hành token hoặc cập nhật trạng thái giao dịch.
+Tests must verify HTTP/API responses, business side effects, and audits. For example, a rejected request must not create a payment, issue a token, or update transaction state.
 
-## 19. Boundary, edge case và test vectors
+## 19. Boundaries, edge cases, and test vectors
 
-Ngoài test thông thường, cần kiểm thử biên của dữ liệu và thuật toán:
+Beyond standard tests, test data and algorithm boundaries:
 
-- Message rỗng, một byte, message rất lớn và đúng giới hạn tối đa.
-- Signature có độ dài hợp lệ tối thiểu/tối đa theo thuật toán.
-- Public key thiếu parameter, key type sai hoặc key object không được provider hỗ trợ.
-- Unicode composed/decomposed và nhiều newline/whitespace.
-- Timestamp tại đúng ranh giới `notBefore`, `notAfter`, `exp` và clock skew.
-- Certificate chain dài, thiếu intermediate hoặc có cross-signing.
-- Nhiều certificate/key cùng tên nhưng khác fingerprint.
-- Signature hợp lệ trên message type khác hoặc tenant khác.
-- Rotation xảy ra trong khi request đang xác minh và key registry được cập nhật.
+- Empty messages, one-byte messages, very large messages, and exact maximum size limits.
+- Signatures at minimum/maximum valid lengths for the algorithm.
+- Public keys missing parameters, wrong key types, or key objects unsupported by the provider.
+- Composed/decomposed Unicode and varied newlines/whitespace.
+- Timestamps at exact boundaries of `notBefore`, `notAfter`, `exp`, and clock skew.
+- Long certificate chains, missing intermediates, or cross-signing.
+- Multiple certificates/keys sharing a name but having different fingerprints.
+- Valid signatures applied to a different message type or tenant.
+- Rotation occurring mid-verification while the key registry is being updated.
 
-Ưu tiên test vector chuẩn từ đặc tả thuật toán và giao thức đang dùng. Lưu vector cùng metadata về algorithm, parameters, input bytes, public key và expected result. Không tự tạo toàn bộ vector bằng chính implementation đang kiểm thử vì cùng một bug có thể xuất hiện ở cả signer lẫn verifier.
+Prefer standard test vectors from the specifications of algorithms and protocols in use. Store vectors alongside metadata on algorithm, parameters, input bytes, public key, and expected result. Do not generate all vectors using the implementation under test, as the same bug may exist in both signer and verifier.
 
-## 20. Kiểm thử interoperability giữa provider
+## 20. Testing interoperability across providers
 
-Một hệ thống có thể ký bằng HSM vendor A, xác minh bằng Java provider B và được consumer khác xử lý qua một thư viện JWT/XML/COSE. Cần test chéo để phát hiện khác biệt format và parameter.
+A system may sign with HSM vendor A, verify with Java provider B, and be consumed by another service via a JWT/XML/COSE library. Cross-test to detect format and parameter discrepancies.
 
-Ma trận interoperability nên có:
+Interoperability matrix should include:
 
-| Signer | Verifier | Mục tiêu |
+| Signer | Verifier | Goal |
 |---|---|---|
-| JCA software provider | JCA provider khác | Xác nhận thuật toán/parameter và format tương thích |
-| KMS sandbox | Java verifier | Xác nhận encoding signature do KMS trả về |
-| HSM/PKCS#11 | Application verifier | Xác nhận key handle, mechanism và output format |
-| Service A | Service B | Xác nhận canonicalization và protocol envelope giống nhau |
-| Current version | Historical verifier | Xác minh chữ ký cũ theo key registry và policy lưu trữ |
+| JCA software provider | Another JCA provider | Confirm compatible algorithms/parameters and formats |
+| KMS sandbox | Java verifier | Confirm signature encoding returned by KMS |
+| HSM/PKCS#11 | Application verifier | Confirm key handle, mechanism, and output format |
+| Service A | Service B | Confirm identical canonicalization and protocol envelope |
+| Current version | Historical verifier | Verify old signatures per key registry and retention policy |
 
-Không so sánh byte signature của hai lần ký một cách tuyệt đối với thuật toán có tính ngẫu nhiên như ECDSA hoặc RSA-PSS nếu profile không đảm bảo deterministic output. Hãy xác minh từng chữ ký với public key và kiểm tra interoperability theo semantics, không đòi hai chữ ký khác lần phải giống byte-for-byte.
+Do not strictly compare signature bytes across two signing runs for randomized algorithms such as ECDSA or RSA-PSS if the profile does not guarantee deterministic output. Verify each signature against the public key and test interoperability semantically rather than demanding two distinct signing runs produce byte-for-byte identical outputs.
 
-## 21. Kiểm thử certificate validation trong Java
+## 21. Testing certificate validation in Java
 
-Phép xác minh chữ ký bằng `Signature` chỉ dùng public key được cung cấp. Nếu public key đến từ X.509 certificate, cần kiểm tra path riêng bằng PKIX. Một test certificate hợp lệ phải chain tới trust anchor được cấu hình trong test; các ca sai chain, expired, usage sai hoặc revocation phải bị từ chối.
+Signature verification via `Signature` only uses the provided public key. If the public key comes from an X.509 certificate, path validation must be performed separately via PKIX. A valid test certificate must chain to a trust anchor configured in the test; broken chains, expired certificates, wrong usages, or revocations must be rejected.
 
-Ví dụ khung kiểm thử path validation:
+Example path validation skeleton:
 
 ```java
 import java.security.cert.CertPath;
@@ -432,110 +432,110 @@ CertPathValidator validator = CertPathValidator.getInstance("PKIX");
 validator.validate(path, parameters);
 ```
 
-Đây là khung minh họa. Trong test thực tế, cần cung cấp certificate fixture, trust anchor riêng, cấu hình CRL/OCSP và clock validation phù hợp. `setRevocationEnabled(true)` không tự chứng minh mọi deployment đã có revocation behavior giống nhau; hãy cấu hình và kiểm thử `PKIXRevocationChecker` hoặc cơ chế revocation của ứng dụng theo provider/JDK đang dùng.
+This is an illustrative skeleton. In actual tests, provide certificate fixtures, dedicated trust anchors, CRL/OCSP configuration, and an appropriate validation clock. `setRevocationEnabled(true)` alone does not guarantee uniform revocation behavior across all deployments; configure and test `PKIXRevocationChecker` or the application's revocation mechanism for your target provider/JDK.
 
-Không đặt root CA production vào test fixture hoặc trust store dùng chung cho mọi test. Test phải dùng CA test riêng và bảo đảm certificate không thể được dùng ngoài môi trường kiểm thử.
+Do not place production root CAs into test fixtures or shared trust stores across all tests. Tests must use dedicated test CAs and ensure test certificates cannot be used outside the testing environment.
 
-## 22. Kiểm thử key rotation và verify-only overlap
+## 22. Testing key rotation and verify-only overlap
 
-Rotation test cần xác minh hành vi theo từng version:
+Rotation tests must verify behavior per version:
 
-1. Tạo key version mới và publish public key/certificate mới vào registry.
-2. Ký message mới bằng private key version mới.
-3. Xác minh message mới bằng public key version mới.
-4. Xác minh chữ ký lịch sử bằng public key version cũ trong thời hạn policy cho phép.
-5. Xác nhận key cũ không còn được dùng để ký message mới sau cutover.
-6. Kiểm tra cache, JWKS refresh, replica và consumer chậm cập nhật.
-7. Thu hồi hoặc retire key cũ theo policy và xác nhận hành vi historical validation.
-8. Kiểm tra rollback không khiến signer quay về version cũ ngoài ý muốn.
+1. Create a new key version and publish the new public key/certificate to the registry.
+2. Sign new messages with the new private key version.
+3. Verify new messages with the new public key version.
+4. Verify historical signatures with the old public key version within the policy window.
+5. Confirm the old key is no longer used to sign new messages after cutover.
+6. Test caches, JWKS refresh, replicas, and slow-updating consumers.
+7. Revoke or retire the old key per policy and verify historical validation behavior.
+8. Verify rollback does not accidentally revert the signer to the old version.
 
-Nếu key cũ bị compromise, historical signature không tự động đáng tin chỉ vì signature bytes hợp lệ. Cần xem thời điểm ký, trusted timestamp, phạm vi compromise và chính sách xác minh lịch sử. Với key signing không có timestamp tin cậy, có thể không xác định chắc chắn chữ ký được tạo trước hay sau thời điểm compromise.
+If the old key is compromised, historical signatures are not automatically trustworthy just because signature bytes validate. Assess signing timestamps, trusted timestamps, compromise scope, and historical validation policy. For signing keys lacking trusted timestamps, it may be impossible to establish with certainty whether a signature was created before or after compromise.
 
-## 23. Kiểm thử lỗi và độ sẵn sàng
+## 23. Testing failures and availability
 
-Verifier thường phụ thuộc key registry, JWKS, certificate service, OCSP/CRL, KMS/HSM hoặc cache. Cần fault injection có kiểm soát:
+Verifiers often depend on key registries, JWKS, certificate services, OCSP/CRL, KMS/HSM, or caches. Perform controlled fault injection:
 
-- Registry timeout hoặc trả dữ liệu không đầy đủ.
-- JWKS endpoint trả HTTP lỗi, JSON malformed, redirect không được phép hoặc key set rỗng.
-- Certificate chain fetch không lấy được intermediate.
-- OCSP responder timeout, trả `unknown` hoặc response sai chữ ký.
-- Cache stale, cache stampede hoặc cache poisoning.
-- HSM/KMS bị throttling hoặc key version bị disable giữa request.
-- Provider restart, network partition hoặc TLS certificate của provider hết hạn.
-- Audit sink mất kết nối trong lúc verifier từ chối chữ ký.
+- Registry timeout or incomplete responses.
+- JWKS endpoint returning HTTP errors, malformed JSON, disallowed redirects, or empty key sets.
+- Certificate chain fetch failing to retrieve intermediates.
+- OCSP responder timing out, returning `unknown`, or returning invalid signatures.
+- Stale caches, cache stampedes, or cache poisoning.
+- HSM/KMS throttling or key version disabled mid-request.
+- Provider restarts, network partitions, or expired provider TLS certificates.
+- Audit sink disconnecting while the verifier rejects a signature.
 
-Hệ thống phải có timeout, giới hạn retry và circuit breaker phù hợp. Khi không xác minh được key provenance hoặc trạng thái bắt buộc, không tự chuyển sang accept. Nếu có offline trust cache, phải giới hạn TTL, version và nguồn cập nhật; cảnh báo khi dùng cache cũ.
+The system must have appropriate timeouts, retry limits, and circuit breakers. When key provenance or mandatory status cannot be verified, do not default to accepting. If an offline trust cache exists, enforce strict limits on TTL, versions, and update sources; alert when serving from stale cache.
 
-## 24. Kiểm thử bảo mật parser và fuzzing
+## 24. Parser security testing and fuzzing
 
-Các parser của JWS, COSE, XML Signature hoặc format riêng có thể là bề mặt tấn công. Fuzzing nên tập trung vào input không hợp lệ và sự khác biệt giữa các parser.
+Parsers for JWS, COSE, XML Signature, or custom formats can be attack surfaces. Fuzzing should focus on invalid inputs and parser differentials.
 
-Các kỹ thuật hữu ích:
+Useful techniques:
 
-- Mutation fuzzing trên header, payload, signature, certificate và key ID.
-- Property-based tests cho canonicalization: cùng một logical message phải tạo bytes canonical nhất quán theo spec.
-- Differential testing giữa hai thư viện parser/verification độc lập.
-- Test duplicate JSON fields, unknown critical headers và algorithm confusion.
-- Giới hạn kích thước, số certificate trong chain, độ sâu JSON/XML và số lần fetch key.
-- XML Signature wrapping tests nếu ứng dụng dùng XMLDSig: đảm bảo ứng dụng xử lý đúng node đã được xác minh.
-- Kiểm tra timing/error messages không tiết lộ thông tin nhạy cảm về key registry hoặc cấu hình nội bộ.
+- Mutation fuzzing on headers, payloads, signatures, certificates, and key IDs.
+- Property-based tests for canonicalization: the same logical message must produce consistent canonical bytes per spec.
+- Differential testing across two independent parser/verification libraries.
+- Testing duplicate JSON fields, unknown critical headers, and algorithm confusion.
+- Limiting input size, certificate chain length, JSON/XML depth, and key fetch count.
+- XML Signature wrapping tests if using XMLDSig: ensure the application processes the exact node that was verified.
+- Checking that timing/error messages do not leak sensitive info about the key registry or internal configuration.
 
-Fuzz test phải chạy trong sandbox với key/certificate giả. Lưu seed gây lỗi và biến nó thành regression test sau khi sửa.
+Fuzz tests must run in a sandbox with dummy keys/certificates. Save failing seeds and convert them into regression tests after fixing.
 
-## 25. Audit và observability cho signature verification
+## 25. Auditing and observability for signature verification
 
-Audit event nên đủ để tái dựng quyết định mà không lưu bí mật:
+Audit events should suffice to reconstruct decisions without storing secrets:
 
-- Request/correlation ID và thời điểm.
-- Principal hoặc service thực hiện verification.
-- Key ID/version, issuer và certificate fingerprint khi phù hợp.
-- Algorithm, parameter profile và signature format.
-- Kết quả từng lớp: signature, provenance, certificate, revocation và application policy.
-- Reason code cho trường hợp reject/indeterminate.
-- Nguồn key registry/JWKS version và cache age.
-- Provider/crypto library version nếu cần phục vụ điều tra.
+- Request/correlation ID and timestamp.
+- Principal or service performing verification.
+- Key ID/version, issuer, and certificate fingerprint where appropriate.
+- Algorithm, parameter profile, and signature format.
+- Result of each layer: signature, provenance, certificate, revocation, and application policy.
+- Reason code for reject/indeterminate outcomes.
+- Source key registry/JWKS version and cache age.
+- Provider/crypto library version if needed for investigations.
 
-Không ghi private key, bearer token đầy đủ, plaintext nhạy cảm hoặc raw signature payload nếu không có mục đích và kiểm soát rõ. Với message nhạy cảm, log hash/correlation reference theo thiết kế thay vì nội dung.
+Do not log private keys, full bearer tokens, sensitive plaintexts, or raw signature payloads without clear purpose and controls. For sensitive messages, log hashes/correlation references per design instead of contents.
 
-Metrics nên theo dõi tỷ lệ valid/invalid, malformed input, unknown key, certificate expiry/revocation, algorithm rejection, registry/OCSP timeout, cache age, provider latency và số lần dùng historical key. Tăng đột biến signature invalid có thể là lỗi triển khai hoặc tấn công; cần phân biệt theo issuer, tenant, endpoint và reason code.
+Metrics should track valid/invalid rates, malformed inputs, unknown keys, certificate expiries/revocations, algorithm rejections, registry/OCSP timeouts, cache age, provider latency, and historical key usage counts. A sudden spike in invalid signatures may indicate a deployment bug or an attack; break down by issuer, tenant, endpoint, and reason code.
 
-## 26. Lỗi thường gặp khi kiểm thử signature verification
+## 26. Common mistakes when testing signature verification
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Chỉ test chữ ký hợp lệ | Không phát hiện verifier chấp nhận input sai | Bổ sung negative test và tamper test |
-| Tin `kid` mà không xác thực nguồn key | Attacker có thể đưa public key của mình | Key lookup chỉ từ registry/issuer tin cậy |
-| Chấp nhận algorithm từ header tùy ý | Algorithm confusion hoặc downgrade | Allowlist theo key metadata và protocol policy |
-| Parse rồi serialize message khác bytes đã ký | False reject hoặc xác minh nhầm nội dung | Canonicalization chính xác hoặc verify raw bytes |
-| Chỉ kiểm tra chữ ký, bỏ certificate path | Chấp nhận key không được tin cậy | Tách test signature và PKIX validation |
-| Bỏ qua revocation khi responder lỗi | Certificate bị thu hồi vẫn được chấp nhận | Policy soft/hard fail rõ ràng và test failure path |
-| Xem chữ ký hợp lệ là chống replay | Message cũ được dùng lại | Nonce, jti, sequence, audience và expiry |
-| Xóa public key cũ ngay khi rotation | Chữ ký lịch sử không xác minh được | Verify-only overlap và retention policy |
-| Dùng mock ở mọi cấp | Bỏ sót provider/encoding differences | Integration test KMS/HSM sandbox |
-| So sánh signature bytes giữa hai lần ký ngẫu nhiên | Test flaky hoặc kết luận sai | Verify từng chữ ký thay vì so byte output |
-| Catch mọi exception rồi trả true/default | Fail-open nghiêm trọng | Fail-closed và reason code rõ ràng |
-| Log toàn bộ token/message | Rò rỉ dữ liệu và credential | Data minimization và correlation reference |
+| Testing only valid signatures | Fails to detect verifier accepting invalid inputs | Add negative tests and tamper tests |
+| Trusting `kid` without verifying key provenance | Attacker can supply their own public key | Look up keys only from trusted registries/issuers |
+| Accepting arbitrary algorithms from headers | Algorithm confusion or downgrade | Allowlist by key metadata and protocol policy |
+| Parsing and re-serializing to different bytes | False rejections or verifying wrong content | Exact canonicalization or verify raw bytes |
+| Checking only signature, skipping certificate path | Accepts untrusted keys | Separate signature and PKIX validation tests |
+| Ignoring revocation when responder errors | Revoked certificates still accepted | Explicit soft/hard fail policy and test failure paths |
+| Treating a valid signature as replay protection | Old messages get replayed | Nonce, jti, sequence, audience, and expiry |
+| Deleting old public keys immediately on rotation | Historical signatures become unverifiable | Verify-only overlap and retention policy |
+| Mocking at every level | Misses provider/encoding differences | Integration tests against KMS/HSM sandbox |
+| Comparing signature bytes across randomized signing runs | Flaky tests or wrong conclusions | Verify each signature rather than comparing byte outputs |
+| Catching all exceptions and returning true/default | Severe fail-open flaw | Fail-closed with explicit reason codes |
+| Logging full tokens/messages | Leaks data and credentials | Data minimization and correlation references |
 
-## 27. Checklist kiểm thử signature verification
+## 27. Signature verification testing checklist
 
-Trước khi phát hành verifier, hãy xác nhận:
+Before releasing a verifier, confirm:
 
-- [ ] Đã xác định protocol, message bytes và canonicalization rule.
-- [ ] Algorithm và parameters được allowlist theo key purpose/type.
-- [ ] Có test vector chuẩn và test interoperability giữa signer/verifier.
-- [ ] Chữ ký đúng được chấp nhận; message bị sửa, chữ ký sai và public key sai bị từ chối.
-- [ ] Parser từ chối signature malformed, truncated, oversized và encoding sai.
-- [ ] `kid` chỉ dùng để tra cứu trong nguồn key tin cậy; không fetch URL tùy ý.
-- [ ] Certificate path, validity, Key Usage/EKU và trust anchor được kiểm tra riêng.
-- [ ] CRL/OCSP freshness, revoked, unknown, timeout và cache stale được kiểm thử.
-- [ ] Audience, issuer, tenant, expiry, nonce/jti và replay policy được xác minh.
-- [ ] Rotation overlap cho phép verify lịch sử nhưng chặn sign bằng key cũ sau cutover.
-- [ ] Compromised/revoked key có behavior rõ ràng cho current và historical signatures.
-- [ ] KMS/HSM private key không bị export; IAM chỉ cấp quyền đúng purpose/action.
-- [ ] Có integration test với provider sandbox hoặc HSM test device.
-- [ ] Có fault injection cho registry, OCSP/CRL, KMS/HSM và audit sink.
-- [ ] Có fuzz/property/differential tests cho parser và canonicalization.
-- [ ] Business side effect không xảy ra khi verification hoặc policy thất bại.
-- [ ] Audit/metrics có reason code và không chứa secret hoặc plaintext nhạy cảm.
+- [ ] Protocol, message bytes, and canonicalization rules are defined.
+- [ ] Algorithms and parameters are allowlisted by key purpose/type.
+- [ ] Standard test vectors and signer/verifier interoperability tests exist.
+- [ ] Valid signatures are accepted; modified messages, invalid signatures, and wrong public keys are rejected.
+- [ ] Parsers reject malformed, truncated, oversized, and mis-encoded signatures.
+- [ ] `kid` is only used for lookups in trusted key sources; no arbitrary URL fetching.
+- [ ] Certificate path, validity, Key Usage/EKU, and trust anchor are tested separately.
+- [ ] CRL/OCSP freshness, revoked, unknown, timeout, and stale cache are tested.
+- [ ] Audience, issuer, tenant, expiry, nonce/jti, and replay policy are verified.
+- [ ] Rotation overlap allows historical verification while blocking new signing with old keys after cutover.
+- [ ] Compromised/revoked keys have clear behavior for current and historical signatures.
+- [ ] KMS/HSM private keys are not exported; IAM grants permissions strictly per purpose/action.
+- [ ] Integration tests exist with a provider sandbox or HSM test device.
+- [ ] Fault injection covers registry, OCSP/CRL, KMS/HSM, and audit sink.
+- [ ] Fuzz/property/differential tests cover parsers and canonicalization.
+- [ ] Business side effects do not occur when verification or policy fails.
+- [ ] Audits/metrics include reason codes and contain no secrets or sensitive plaintext.
 
-Test signature verification cần chứng minh cả tính đúng của phép toán lẫn độ tin cậy của toàn bộ đường xác minh. Khi kiểm thử message bytes, thuật toán, key provenance, certificate path, revocation, freshness, rotation và provider failure như các lớp riêng, hệ thống có thể từ chối chữ ký sai một cách nhất quán mà vẫn xác minh được chữ ký hợp lệ trong vòng đời khóa. Đây là cơ sở để dùng chữ ký số an toàn cho token, artifact, tài liệu và giao dịch trong các hệ thống Java.
+Test signature verification must prove both mathematical correctness and the trustworthiness of the entire verification pipeline. By testing message bytes, algorithms, key provenance, certificate paths, revocation, freshness, rotation, and provider failures as distinct layers, systems can consistently reject invalid signatures while still verifying legitimate signatures across the key lifecycle. This is the foundation for safely using digital signatures for tokens, artifacts, documents, and transactions in Java systems.

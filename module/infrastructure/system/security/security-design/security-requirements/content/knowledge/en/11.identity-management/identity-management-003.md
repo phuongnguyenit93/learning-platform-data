@@ -1,94 +1,94 @@
 # Deprovisioning account
 
-## 1. Deprovisioning là kết quả thu hồi truy cập, không chỉ là một cờ trạng thái
+## 1. Deprovisioning is an access-revocation outcome, not merely a status flag
 
-**Deprovisioning account** là quá trình chấm dứt hoặc thu hẹp khả năng truy cập đã cấp cho một danh tính theo một phạm vi được xác định. Quá trình có thể được kích hoạt khi người dùng rời tổ chức, kết thúc hợp đồng, hết tư cách thành viên, chuyển nhiệm vụ hoặc có quyết định an toàn thông tin.
+**Account deprovisioning** is the process of terminating or narrowing the access granted to an identity within a defined scope. It may be triggered when a user leaves the organization, ends a contract, loses membership, changes duties, or upon an information security decision.
 
-Một hệ thống không thể kết luận đã deprovision thành công chỉ vì bảng tài khoản có active = false. Người dùng có thể vẫn giữ phiên ứng dụng, access token, API key, chứng thư, quyền trong hệ thống khác hoặc liên kết tải dữ liệu còn hiệu lực.
+A system cannot conclude that deprovisioning succeeded merely because an accounts table has `active = false`. The user may still retain valid application sessions, access tokens, API keys, certificates, permissions in other systems, or active data download links.
 
-Trong chương **Quản trị identity**, yêu cầu cần chuyển mục tiêu “người đã hết tư cách không còn truy cập được” thành những điều kiểm chứng được:
+In the **Identity management** chapter, requirements must turn the goal "people whose eligibility has ended can no longer access" into verifiable criteria:
 
-- Danh tính và phần quyền nào phải chấm dứt.
-- Sự kiện nào có thẩm quyền và thời điểm nào bắt đầu nghĩa vụ thu hồi.
-- Những nơi cấp hoặc sử dụng quyền cần được xử lý.
-- Thời hạn đóng từng đường truy cập.
-- Bằng chứng xác nhận, hành vi khi lỗi và người chịu trách nhiệm.
-- Cách giữ, chuyển giao hoặc xử lý dữ liệu sau khi quyền đã bị đóng.
+- Which identity and which slice of permissions must terminate.
+- Which event is authoritative and when the revocation obligation begins.
+- Where permissions are issued or used and therefore must be processed.
+- Deadlines for closing each access path.
+- Verification evidence, failure behavior, and accountable owners.
+- How data is retained, handed over, or processed after access is closed.
 
-Các thuật ngữ sau có liên quan nhưng không đồng nghĩa:
+The following terms are related but not synonymous:
 
-| Thao tác | Mục đích | Điều chưa được bảo đảm |
-| --- | --- | --- |
-| Disable account | Không cho sử dụng tài khoản theo cổng kiểm tra trạng thái | Phiên, token hoặc quyền cục bộ có thể vẫn sống |
-| Suspend | Tạm dừng trong một phạm vi, có thể chờ điều tra hoặc quyết định | Chưa nhất thiết kết thúc tư cách hoặc xử lý dữ liệu |
-| Revoke | Vô hiệu một credential, phiên, grant hoặc quyền cụ thể | Các đường truy cập khác có thể còn |
-| Deprovision | Đưa khả năng truy cập trong phạm vi về trạng thái đã yêu cầu và xác minh kết quả | Không tự có nghĩa dữ liệu đã bị xóa |
-| Delete | Xóa một bản ghi hoặc dữ liệu theo quy tắc đã duyệt | Không tự thu hồi mọi bí mật hoặc token từng phát hành |
-| Offboarding | Quy trình rời tổ chức gồm con người, thiết bị, dữ liệu và truy cập | Deprovisioning chỉ là một phần của quy trình rộng hơn |
+| Operation | Purpose | What is not guaranteed |
+|---|---|---|
+| Disable account | Disallow account usage at status-checking gates | Existing sessions, tokens, or local permissions may stay alive |
+| Suspend | Pause within a scope, potentially pending investigation or decision | Does not necessarily terminate eligibility or process data |
+| Revoke | Invalidate a specific credential, session, grant, or permission | Other access paths may remain |
+| Deprovision | Bring access in scope to the requested state and verify the result | Does not automatically mean data has been deleted |
+| Delete | Remove a record or data per approved rules | Does not automatically revoke all previously issued secrets or tokens |
+| Offboarding | Organization departure workflow covering people, devices, data, and access | Deprovisioning is only one part of a broader process |
 
-Bài này tập trung vào đặc tả yêu cầu bảo mật của deprovisioning. Các thời hạn và mô hình trong ví dụ là quyết định minh họa để học cách viết yêu cầu, không phải quy tắc mặc định cho mọi tổ chức.
+This lesson focuses on specifying security requirements for deprovisioning. The deadlines and models in examples are illustrative decisions for learning how to write requirements, not default rules for every organization.
 
-## 2. Bắt đầu từ tài sản và mô hình đe dọa
+## 2. Starting from assets and the threat model
 
-Xét một nền tảng học tập có nhiều tenant, tài khoản học viên, giảng viên, nhân viên hỗ trợ và tài khoản dịch vụ. Cùng một người có thể đồng thời là nhân viên của một tenant và học viên của một chương trình khác.
+Consider a multi-tenant learning platform with learner, instructor, support staff, and service accounts. The same person may simultaneously be an employee of one tenant and a learner in another program.
 
-Nguồn quản lý tư cách gửi sự kiện thay đổi; dịch vụ identity phối hợp thu hồi ở hệ thống định danh, ứng dụng, phiên, quyền cục bộ và các credential được cấp thêm.
+The eligibility source emits change events; the identity service coordinates revocation across the identity system, applications, sessions, local permissions, and additionally issued credentials.
 
-| Mã rủi ro | Tình huống | Tác động | Nhóm yêu cầu cần có |
-| --- | --- | --- | --- |
-| R-DP-01 | Tư cách đã chấm dứt nhưng đăng nhập vẫn được cấp | Phát sinh truy cập mới | Cổng cấp phiên và credential kiểm tra trạng thái hiệu lực |
-| R-DP-02 | Tài khoản bị khóa nhưng phiên/token cũ còn dùng được | Tiếp tục đọc hoặc sửa dữ liệu | Thu hồi tại nơi sử dụng quyền |
-| R-DP-03 | Có quyền cục bộ hoặc credential không nằm trong IdP | Đi vòng qua hệ thống định danh trung tâm | Kiểm kê và xử lý đầy đủ bề mặt truy cập |
-| R-DP-04 | Gán nhầm người hoặc phạm vi tenant | Khóa người hợp lệ hoặc để sót quyền cần thu hồi | Định danh ổn định và phạm vi rõ ràng |
-| R-DP-05 | Sự kiện cũ đến sau hoặc đồng bộ tạo lại tài khoản | Quyền đã đóng bị khôi phục | Phiên bản sự kiện, thứ tự hiệu lực và chặn phục hồi ngoài ý muốn |
-| R-DP-06 | Connector lỗi nhưng quy trình báo hoàn tất | Mất bằng chứng và còn đường truy cập | Xác minh kết quả, retry và trạng thái không xác định |
-| R-DP-07 | Người rời tổ chức biết secret dùng chung | Tiếp tục dùng danh tính khác | Đánh giá mức lộ, thay secret hoặc chặn đường sử dụng |
-| R-DP-08 | Xóa tài khoản làm mất quyền sở hữu và audit | Mất dữ liệu hoặc đứt dấu vết trách nhiệm | Chuyển giao dữ liệu và giữ tham chiếu danh tính |
-| R-DP-09 | Tác vụ, stream hoặc liên kết tiếp tục chạy | Truy cập kéo dài sau thời hạn | Điểm kiểm tra cho hoạt động đang diễn ra |
+| Risk ID | Scenario | Impact | Required control group |
+|---|---|---|---|
+| R-DP-01 | Eligibility ended yet logins still succeed | New access created | Session and credential issuance gates check effective state |
+| R-DP-02 | Account locked yet old sessions/tokens remain usable | Continued data reading or modification | Revoke where permissions are enforced |
+| R-DP-03 | Local permissions or credentials exist outside the IdP | Bypassing central identity system | Inventory and handle entire access surface |
+| R-DP-04 | Wrong person or tenant scope targeted | Locking legitimate user or missing permissions to revoke | Stable identifiers and explicit scope |
+| R-DP-05 | Stale event arrives late or sync recreates account | Closed access restored | Event versioning, effective ordering, and blocking unintended recreation |
+| R-DP-06 | Connector fails yet workflow reports completion | Lost evidence and open access path | Result verification, retries, and unknown state |
+| R-DP-07 | Departed user knows shared secrets | Continued access using another identity | Assess exposure, rotate secrets, or block usage paths |
+| R-DP-08 | Account deletion breaks ownership and audit | Data loss or broken accountability trail | Data handover and preserving identity references |
+| R-DP-09 | Jobs, streams, or links keep running | Access continues past deadline | Checkpoints for ongoing activities |
 
-Deprovisioning không lấy lại được dữ liệu mà một người đã tải hợp lệ trước đó. Yêu cầu phải phân biệt ngăn truy cập mới, dừng hoạt động còn sống và xử lý các bản dữ liệu do hệ thống còn kiểm soát. Không hứa thu hồi mọi bản sao ngoài phạm vi kỹ thuật.
+Deprovisioning cannot retrieve data someone validly downloaded earlier. Requirements must distinguish preventing new access, stopping live activities, and handling data copies still under system control. Do not promise to revoke copies outside technical control.
 
-## 3. Xác định đúng danh tính và phạm vi phải thu hồi
+## 3. Identifying the right identity and scope to revoke
 
-### 3.1. Dùng định danh ổn định thay vì tên hoặc email
+### 3.1. Use stable identifiers instead of names or emails
 
-Một yêu cầu thu hồi cần gắn với ID chủ thể ổn định trong đúng identity realm, tức không gian danh tính được quản lý. Email, username, tên hiển thị và mã nhân sự có thể đổi hoặc được cấp lại; không được dùng so khớp gần đúng để tự chọn tài khoản cần khóa.
+A revocation request must bind to a stable subject ID within the right identity realm, i.e., managed identity space. Email, username, display name, and employee ID may change or be reassigned; fuzzy matching must never be used to pick an account to lock.
 
-Hồ sơ ánh xạ tối thiểu nên xác định:
+A minimal mapping profile should specify:
 
-| Dữ kiện | Ý nghĩa |
-| --- | --- |
-| Subject ID và realm | Danh tính nội bộ cần xử lý |
-| Source identity reference | Bản ghi của nguồn có thẩm quyền |
-| Membership hoặc assignment ID | Tư cách hay nhiệm vụ cụ thể bị chấm dứt |
-| Tenant và phạm vi tài nguyên | Đơn vị và tập quyền bị ảnh hưởng |
-| Account references | Tài khoản tương ứng tại từng hệ thống đích |
-| Lifecycle generation | Thế hệ vòng đời để phân biệt các lần cấp lại hợp lệ |
-| Security holds | Các lệnh chặn đang có hiệu lực từ quy trình an toàn thông tin |
+| Data element | Meaning |
+|---|---|
+| Subject ID and realm | Internal identity to process |
+| Source identity reference | Record in the authoritative source |
+| Membership or assignment ID | Specific membership or duty being terminated |
+| Tenant and resource scope | Affected organizational unit and permission set |
+| Account references | Corresponding accounts in each target system |
+| Lifecycle generation | Lifecycle generation to distinguish valid re-grants |
+| Security holds | Active blocks from information security processes |
 
-Nếu ánh xạ không rõ, quy trình phải báo lỗi điều tra hoặc áp dụng biện pháp bảo vệ được phê duyệt theo rủi ro; không tự chọn tài khoản có email gần giống rồi báo thành công.
+If mapping is ambiguous, the workflow must raise an investigation error or apply a risk-approved protective measure; never pick an account with a similar email and report success.
 
-### 3.2. Chấm dứt một membership không mặc nhiên xóa toàn bộ identity
+### 3.2. Terminating one membership does not inherently delete the whole identity
 
-Ví dụ, một giảng viên hết hợp đồng ở tenant A nhưng vẫn là học viên ở tenant B. Yêu cầu có thể là:
+For example, an instructor's contract ends in tenant A while they remain a learner in tenant B. A requirement may state:
 
-> Thu hồi các role, phân công, phiên mang phạm vi nhân sự và credential được cấp cho tư cách ở tenant A. Giữ phần truy cập học viên ở tenant B nếu tư cách đó còn hợp lệ và không có lệnh chặn toàn cục.
+> Revoke roles, assignments, staff-scoped sessions, and credentials issued for the membership in tenant A. Preserve learner access in tenant B if that membership remains valid and no global hold exists.
 
-Việc thực thi cần xét token hoặc phiên chứa nhiều phạm vi. Có thể phải thu hồi phiên cũ rồi cho đăng nhập lại với quyền còn hợp lệ; không để token đa phạm vi giữ quyền A chỉ vì người dùng vẫn có quyền B.
+Execution must account for multi-scoped tokens or sessions. Old sessions may need revocation followed by re-authentication with remaining valid permissions; never let a multi-scoped token retain A's permissions just because the user still holds B's.
 
-Nếu quyết định yêu cầu đình chỉ toàn danh tính vì sự cố, phạm vi khác với chấm dứt một membership. Sự kiện phải biểu đạt được khác biệt này. Một nguồn quản lý nhân sự không được tự xóa quyền học viên độc lập chỉ vì hai tư cách cùng thuộc một người.
+If a decision requires suspending the entire identity due to an incident, its scope differs from ending a single membership. Events must express this distinction. An HR source must not automatically delete an independent learner entitlement merely because both memberships belong to one person.
 
-### 3.3. Quan hệ với tài khoản dịch vụ
+### 3.3. Relationship to service accounts
 
-Người tạo, người sở hữu và người biết credential của một tài khoản dịch vụ có thể là ba bên khác nhau. Không tự vô hiệu mọi tài khoản dịch vụ do người rời tổ chức từng tạo, vì có thể làm gián đoạn hệ thống không nằm trong phạm vi chấm dứt.
+The creator, owner, and credential holder of a service account may be three different parties. Do not automatically disable every service account a departed user once created, as that may disrupt systems outside the termination scope.
 
-Thay vào đó, cần xác định chủ sở hữu còn hợp lệ, ai đã biết secret và các quyền cần chuyển giao. Đổi tên người sở hữu không làm secret cũ mất tác dụng. Nếu người đã hết quyền biết một bí mật còn dùng được, phải đánh giá và đóng đường đó bằng thay secret, giới hạn sử dụng hoặc biện pháp có hiệu lực tương ứng.
+Instead, identify a valid remaining owner, who knows the secrets, and which permissions need handover. Changing the owner's name does not invalidate old secrets. If someone whose access ended knows a usable secret, assess and close that path via secret rotation, usage restriction, or an equivalently effective measure.
 
-Credential cá nhân như API key do người dùng tạo cho mình vẫn thuộc phạm vi thu hồi cá nhân, trừ khi có quyết định chuyển đổi sang danh tính dịch vụ với quyền và chủ sở hữu được duyệt riêng.
+Personal credentials such as user-created API keys still fall under personal revocation scope unless a separate decision converts them into a service identity with separately approved permissions and ownership.
 
-## 4. Đặc tả sự kiện kích hoạt và thẩm quyền
+## 4. Specifying trigger events and authority
 
-Một sự kiện minh họa:
+An illustrative event:
 
 ~~~json
 {
@@ -109,252 +109,252 @@ Một sự kiện minh họa:
 }
 ~~~
 
-Ngày và định danh chỉ là dữ liệu giả. Không có bí mật xác thực trong sự kiện. Hợp đồng cần quy định nguồn được phép thay đổi loại tư cách nào, cách xác minh nguồn, kiểm tra schema, phạm vi và chống sửa thông điệp.
+Dates and identifiers are mock data. No authentication secrets appear in the event. The contract must define which source may alter which membership types, source authentication, schema validation, scope, and message integrity.
 
-Các trường quan trọng gồm thời điểm có hiệu lực, revision của nguồn, lý do, phạm vi và bằng chứng phê duyệt nếu quy trình yêu cầu. Một email tự do hoặc request do chính tài khoản bị xử lý tự gửi không thay thế sự kiện có thẩm quyền.
+Key fields include effective timestamp, source revision, reason, scope, and approval evidence if required by workflow. A free-form email or a request submitted by the subject account itself does not substitute for an authoritative event.
 
-Với thay đổi theo lịch, hệ thống phải lưu kế hoạch bền vững và kích hoạt đúng mốc dù tiến trình khởi động lại. Nếu có quyết định hủy lịch hợp lệ trước mốc, phải ghi phiên bản mới và kiểm tra các lệnh chặn độc lập; không chỉ xóa một thông điệp trong hàng đợi.
+For scheduled changes, the system must durably persist the plan and trigger on time even across process restarts. If a valid schedule cancellation occurs before the deadline, record a new revision and check independent holds; do not merely delete a queued message.
 
-### 4.1. Xác định mốc bắt đầu đo
+### 4.1. Defining the measurement start point
 
-Trong tình huống mẫu, t0 là thời điểm tư cách phải mất hiệu lực theo nguồn có thẩm quyền. Với quyết định khẩn cấp có hiệu lực ngay, t0 là thời điểm quyết định được commit tại nguồn đó.
+In the sample scenario, `t0` is when the membership must lose effect according to the authoritative source. For immediate emergency decisions, `t0` is when the decision commits at that source.
 
-Các mốc bổ sung:
+Additional milestones:
 
 ~~~text
-t0        = thời điểm nghĩa vụ thu hồi có hiệu lực
-tReceive  = thời điểm hệ thống điều phối nhận sự kiện
-tGate     = thời điểm cổng cấp quyền mới đã bị chặn
-tClosed_i = thời điểm đường truy cập i được xác nhận đã đóng
-tClosed   = thời điểm mọi đường trong phạm vi đạt trạng thái yêu cầu
+t0        = time the revocation obligation takes effect
+tReceive  = time the orchestrator receives the event
+tGate     = time the new-grant issuance gate is blocked
+tClosed_i = time access path i is confirmed closed
+tClosed   = time all paths in scope reach the required state
 ~~~
 
-Sự kiện đến muộn không được đặt lại t0 thành tReceive để làm số đo đẹp hơn. Độ trễ nhận sự kiện là một phần cần theo dõi của toàn chuỗi. Nếu nguồn gửi một thay đổi hồi tố, báo rõ độ trễ và trường hợp vi phạm; không che khoảng truy cập đã tồn tại.
+Late-arriving events must not reset `t0` to `tReceive` to make metrics look better. Event ingestion latency is part of the end-to-end chain to monitor. If a source sends a retroactive change, explicitly report the delay and SLA breach; never hide the window during which access remained open.
 
-Đồng hồ và timestamp phải có quy ước UTC và chất lượng đồng bộ phù hợp. Revision dùng cho thứ tự thay đổi của một nguồn; timestamp hiển thị không tự giải quyết xung đột giữa nhiều nguồn.
+Clocks and timestamps must follow UTC conventions and appropriate synchronization quality. Revisions order changes from a single source; display timestamps alone do not resolve conflicts across multiple sources.
 
-## 5. Chuyển mục tiêu thành thời hạn và tiêu chí hoàn tất
+## 5. Turning objectives into deadlines and completion criteria
 
-Hồ sơ thời hạn minh họa của nền tảng:
+Illustrative platform deadline profile:
 
-| Phạm vi | Mục tiêu từ t0 | Điều phải chứng minh |
-| --- | --- | --- |
-| Cấp phiên hoặc credential mới dựa trên tư cách đã hết | Không quá 60 giây | Đăng nhập, refresh và cấp credential không tạo quyền mới của tư cách đó |
-| Truy cập thông thường đã tồn tại | Không quá 5 phút | Phiên, token và quyền cục bộ không còn cho thao tác thuộc phạm vi bị thu hồi |
-| Truy cập đặc quyền hoặc quyết định khẩn cấp | Không quá 60 giây | Mọi đường đặc quyền trong phạm vi mất tác dụng trong thời hạn |
-| Thông tin tiến độ | Khi từng bước đổi trạng thái | Có kết quả theo từng hệ thống, không chỉ một nhãn thành công chung |
-| Chuyển giao dữ liệu | Theo hạn nghiệp vụ được duyệt riêng | Không dùng việc chờ chuyển giao làm lý do giữ quyền của người đã hết tư cách |
+| Scope | Target from t0 | What must be proven |
+|---|---|---|
+| Issuing new sessions or credentials based on ended membership | No more than 60 seconds | Logins, refreshes, and credential issuance do not create new access for that membership |
+| Existing standard access | No more than 5 minutes | Sessions, tokens, and local permissions no longer allow actions in the revoked scope |
+| Privileged access or emergency decisions | No more than 60 seconds | All privileged paths in scope lose effect within the deadline |
+| Progress visibility | Whenever each step changes state | Per-system results exist, not just a single global success label |
+| Data handover | Per separately approved business deadline | Never use pending handover as a reason to keep a departed user's access open |
 
-Đây là mục tiêu thiết kế cần được thẩm định, chưa phải kết quả đo. Nếu hệ thống đích không có khả năng đáp ứng, phải thay kiến trúc, bổ sung điểm cưỡng chế hoặc ghi nhận khoảng trống; không tự tuyên bố hoàn tất.
+These are design targets needing validation, not measured outcomes. If a target system cannot meet them, change the architecture, add enforcement points, or document the gap; never falsely declare completion.
 
-Các đường dùng secret chung cũng nằm trong thời hạn đóng truy cập tương ứng. Nếu việc thay secret mất lâu hơn nhưng không có biện pháp ngăn người đã hết quyền sử dụng, mục tiêu thu hồi chưa đạt. Một kế hoạch thay khóa trong tương lai không phải bằng chứng rằng đường truy cập đã đóng.
+Paths using shared secrets also fall under corresponding access closure deadlines. If secret rotation takes longer without blocking the ineligible person from using it, the revocation goal is not met. A future key-rotation plan is not evidence that an access path is closed.
 
-Hai loại bằng chứng cần phân biệt:
+Two types of evidence must be distinguished:
 
-- **Lệnh đã được gửi hoặc nhận:** connector nhận request, hàng đợi đã có tác vụ hoặc API trả mã chấp nhận.
-- **Trạng thái hiệu lực đã được xác nhận:** hệ thống đích đã thực thi điều kiện chặn và có bằng chứng phù hợp tại nơi quyết định hoặc sử dụng quyền.
+- **Command sent or accepted:** connector received the request, queue holds the job, or API returned an accepted status.
+- **Effective state verified:** target system enforces the block and provides appropriate evidence at the policy decision or enforcement point.
 
-Thời điểm đóng cuối cùng không phải thời điểm gửi lệnh cuối cùng. Chỉ đo các bước thành công sẽ bỏ sót chính những đường nguy hiểm đang lỗi; trạng thái chưa biết phải vẫn xuất hiện trong báo cáo.
+The final closure timestamp is not when the last command was sent. Measuring only succeeded steps misses the exact dangerous paths that are failing; unknown states must still appear in reports.
 
-Với mục tiêu tối đa 5 phút, trung bình hoặc p95 dưới 5 phút không chứng minh mọi trường hợp đã đạt. Cần báo số trường hợp quá hạn, thời gian của chúng và những trường hợp chưa xác định được thời điểm đóng.
+For a 5-minute maximum target, an average or p95 under 5 minutes does not prove every case passed. Report the count of overdue cases, their durations, and cases with an undetermined closure time.
 
-## 6. Kiểm kê bề mặt truy cập cần deprovision
+## 6. Inventorying the access surface to deprovision
 
-| Bề mặt | Hành động cần xét | Sai lầm dễ gặp |
-| --- | --- | --- |
-| Hệ thống định danh trung tâm | Đóng tư cách, ngăn cấp bằng chứng hoặc phiên mới trong phạm vi | Chỉ khóa IdP rồi coi mọi ứng dụng đã đăng xuất |
-| Tài khoản cục bộ của ứng dụng | Vô hiệu đường đăng nhập và quyền nội bộ | Quên lối đăng nhập dự phòng |
-| Phiên trình duyệt và di động | Vô hiệu phiên hoặc phiên bản quyền tại nơi sử dụng | Chỉ xóa cookie trên một thiết bị |
-| Refresh token và grant | Chặn đổi token, thu hồi phạm vi được cấp | Chặn refresh nhưng bỏ access token đã phát hành |
-| Access token | Dừng chấp nhận trước thời hạn bằng cơ chế phù hợp | Chỉ kiểm tra chữ ký và bỏ trạng thái thu hồi |
-| API key, personal token | Vô hiệu tại bộ xác minh và mọi replica/cache liên quan | Xóa dòng quản lý nhưng cache vẫn nhận key |
-| Khóa SSH hoặc chứng thư | Thu hồi hoặc chặn quyền sử dụng trong các đích tương ứng | Coi xóa public key ở một máy là đủ |
-| Quyền cloud hoặc console quản trị | Thu hồi session và quyền ủy nhiệm còn hiệu lực | Chỉ bỏ một group ở nguồn |
-| MFA và bằng chứng phục hồi | Ngăn dùng để tái kích hoạt hoặc lấy credential mới | Reset mật khẩu trở thành đường phục hồi tư cách đã đóng |
-| Quyền chia sẻ và ủy quyền | Hủy grant, liên kết hoặc khả năng thực hiện thay trong phạm vi | Chỉ thu hồi role trực tiếp |
-| Job, stream, kết nối dài | Hủy hoặc đánh giá lại tại điểm kiểm tra đã định nghĩa | Chỉ chặn request mới |
-| File và đường tải do hệ thống kiểm soát | Chặn tải tiếp theo theo cam kết | Liên kết không kiểm tra lại vẫn dùng được |
-| Secret mà người dùng biết | Thay, thu hẹp hoặc chặn sử dụng theo đánh giá | Chuyển owner nhưng giữ nguyên bí mật |
+| Surface | Actions to consider | Common pitfalls |
+|---|---|---|
+| Central identity system | Close membership, prevent issuing new assertions or sessions in scope | Locking only the IdP and assuming all apps logged out |
+| Application local accounts | Disable login paths and internal permissions | Forgetting fallback login routes |
+| Browser and mobile sessions | Invalidate sessions or permission versions where used | Deleting cookies on only one device |
+| Refresh tokens and grants | Block token exchange, revoke granted scopes | Blocking refresh while leaving issued access tokens active |
+| Access tokens | Stop acceptance before expiry via appropriate mechanism | Checking only signature and ignoring revocation state |
+| API keys, personal tokens | Invalidate at verifier and all related replicas/caches | Deleting management row while caches still accept the key |
+| SSH keys or certificates | Revoke or block usage in corresponding targets | Assuming deleting a public key on one host suffices |
+| Cloud or admin console access | Revoke active sessions and delegated grants | Removing only one group at the source |
+| MFA and recovery factors | Prevent use for reactivation or obtaining new credentials | Letting password reset become a recovery path for closed membership |
+| Sharing and delegation rights | Cancel grants, links, or act-on-behalf capabilities in scope | Revoking only direct roles |
+| Jobs, streams, long-lived connections | Cancel or re-evaluate at defined checkpoints | Blocking only new requests |
+| System-controlled files and download paths | Block subsequent downloads per contract | Unchecked signed links remain usable |
+| User-known secrets | Rotate, narrow, or block usage per assessment | Transferring owner while keeping the same secret |
 
-Không phải hệ thống nào cũng có mọi bề mặt trong bảng. Yêu cầu là có danh mục có chủ sở hữu và chứng minh đường nào tồn tại, đường nào không thuộc phạm vi. “Không thấy trong màn hình quản trị” không phải bằng chứng không tồn tại.
+Not every system has every surface in the table. The requirement is an owner-backed inventory proving which paths exist and which are out of scope. "Not visible in the admin UI" is not proof of non-existence.
 
-Đối với token tự chứa như JWT, chữ ký hợp lệ và thời hạn chưa hết có thể khiến bộ nhận vẫn chấp nhận sau khi tài khoản đã bị khóa. Muốn đáp ứng thời hạn thu hồi, cần cơ chế như kiểm tra trạng thái/phiên bản quyền, danh sách thu hồi hoặc thời hạn token đủ ngắn với các điều kiện kiểm tra thực tế.
+For self-contained tokens like JWTs, valid signatures and unexpired timestamps may let recipients accept them after the account is locked. To meet revocation deadlines, use mechanisms such as status/permission-version checks, revocation lists, or token lifetimes short enough under actual verification conditions.
 
-Không mặc định logout đồng nghĩa thu hồi mọi credential. Logout trên thiết bị, logout tại hệ thống định danh và vô hiệu phiên ứng dụng là các tác động cần được xác định riêng.
+Do not assume logout equals revoking all credentials. Device logout, IdP logout, and application session invalidation are distinct effects that must be specified separately.
 
-## 7. Kiến trúc điều phối và trạng thái cần quan sát
+## 7. Orchestration architecture and observable states
 
-Một kiến trúc minh họa:
+An illustrative architecture:
 
 ~~~mermaid
 flowchart LR
-    S["Nguồn tư cách / quyết định an toàn thông tin"] --> O["Điều phối: kiểm tra phạm vi và revision"]
-    O --> J["Kế hoạch và tác vụ bền vững"]
-    J --> I["IdP và cổng cấp quyền"]
-    J --> A["Ứng dụng và quyền cục bộ"]
-    J --> T["Phiên, token, key và grant"]
-    J --> D["Dữ liệu, job và chủ sở hữu"]
-    I --> V["Xác minh kết quả theo đích"]
+    S["Membership source / security decision"] --> O["Orchestrator: validate scope and revision"]
+    O --> J["Durable plan and tasks"]
+    J --> I["IdP and grant gates"]
+    J --> A["Apps and local permissions"]
+    J --> T["Sessions, tokens, keys, and grants"]
+    J --> D["Data, jobs, and owners"]
+    I --> V["Per-target result verification"]
     A --> V
     T --> V
     D --> V
-    V --> R["Tiến độ, cảnh báo và audit"]
+    V --> R["Progress, alerts, and audit"]
 ~~~
 
-Không bắt buộc dùng một sản phẩm điều phối cụ thể. Dù dùng workflow engine hay mã ứng dụng, trạng thái phải bền vững và đủ để khôi phục sau lỗi.
+No specific orchestration product is mandated. Whether using a workflow engine or application code, state must be durable and sufficient for crash recovery.
 
-### 7.1. Tách trạng thái tài khoản khỏi trạng thái quy trình
+### 7.1. Separating account state from workflow state
 
-Trạng thái tài khoản tại điểm cấp quyền trả lời có được sử dụng tư cách đó hay không. Trạng thái quy trình trả lời đã làm và xác minh đến đâu. Không cho phép quy trình còn “đang chuyển giao dữ liệu” giữ tài khoản hoạt động nếu thời hạn thu hồi đã đến.
+Account state at the grant gate answers whether that membership may be used. Workflow state answers what has been executed and verified so far. Never allow a "data handover in progress" workflow state to keep an account active once the revocation deadline arrives.
 
-Một luồng trạng thái mẫu:
+A sample state flow:
 
 ~~~text
-RECEIVED -> VALIDATED -> SCHEDULED hoặc REVOKING
+RECEIVED -> VALIDATED -> SCHEDULED or REVOKING
 REVOKING -> VERIFYING -> ACCESS_CLOSED
 ACCESS_CLOSED -> DATA_PENDING -> COMPLETED
 ~~~
 
-Lỗi hoặc thiếu bằng chứng có thể tạo trạng thái ESCALATED hoặc ACCESS_PARTIAL, kèm các bước đang chặn hoàn tất. Chúng không phải cách diễn đạt khác của thành công.
+Failures or missing evidence may yield `ESCALATED` or `ACCESS_PARTIAL` alongside the steps blocking completion. Those are not alternate phrasings of success.
 
-Mỗi hệ thống đích có trạng thái riêng như PENDING, RUNNING, RETRYABLE_ERROR, UNKNOWN, VERIFIED. Mã chấp nhận request không đủ để chuyển ngay sang VERIFIED.
+Each target system has its own state such as `PENDING`, `RUNNING`, `RETRYABLE_ERROR`, `UNKNOWN`, `VERIFIED`. Request acceptance codes do not suffice to transition immediately to `VERIFIED`.
 
-ACCESS_CLOSED chỉ được dùng khi mọi đường truy cập trong phạm vi đã đạt điều kiện đóng. COMPLETED còn yêu cầu các nghĩa vụ dữ liệu và bàn giao thuộc quy trình đã hoàn tất. Nếu dự án chỉ theo dõi phần truy cập, tên và tiêu chí kết thúc phải nói rõ phạm vi đó.
+`ACCESS_CLOSED` is used only when every access path in scope meets closure criteria. `COMPLETED` additionally requires data and handover obligations within the workflow to finish. If a project tracks only access, its naming and completion criteria must clearly reflect that scope.
 
-### 7.2. Đừng gắn khôi phục quyền vào lỗi dọn dẹp
+### 7.2. Do not tie permission restoration to cleanup errors
 
-Nếu chuyển dữ liệu hoặc gửi thông báo thất bại, không tự bật lại quyền để “rollback toàn bộ quy trình”. Các bước thu hồi đã có hiệu lực cần được giữ. Khôi phục quyền là quyết định bảo mật riêng, không phải thao tác bù mặc định cho lỗi của một bước sau.
+If data transfer or notification fails, do not automatically re-enable permissions to "roll back the whole workflow." Revocation steps that have taken effect must remain. Restoring permissions is a separate security decision, not a default compensation for a later step's failure.
 
-Tác vụ phải có giới hạn retry, backoff và cảnh báo trước khi hết hạn. Hàng đợi lỗi cần có chủ sở hữu xử lý và khả năng truy vết; đưa tác vụ vào đó không làm nghĩa vụ thu hồi biến mất.
+Tasks must have bounded retries, backoff, and pre-deadline alerts. Error queues need handling owners and traceability; moving a task there does not erase the revocation obligation.
 
-## 8. Sự kiện trùng lặp, đến muộn và tái tạo tài khoản
+## 8. Duplicate events, late arrivals, and account recreation
 
-### 8.1. Idempotency phải gắn với tác động
+### 8.1. Idempotency must bind to effect
 
-Thông điệp có thể được gửi lại sau timeout. Hệ thống cần nhận diện event ID và trạng thái tác vụ để một quyết định không tạo nhiều tác động ngoài ý muốn. Gửi lại lệnh disable đã đạt trạng thái mong muốn có thể được coi là thành công sau khi xác nhận đúng tài khoản và thế hệ vòng đời.
+Messages may be redelivered after timeouts. The system must track event IDs and task state so one decision does not cause multiple unintended effects. Re-sending a disable command that already reached the desired state may succeed after confirming the right account and lifecycle generation.
 
-Tuy nhiên, idempotency không chỉ là bỏ qua mọi event ID từng thấy. Nếu tác vụ cũ chưa hoàn tất, lần xử lý lại phải tiếp tục hoặc kiểm tra kết quả, thay vì đánh dấu thành công vì sự kiện “đã nhận”.
+However, idempotency is not simply ignoring every previously seen event ID. If an earlier task did not finish, reprocessing must resume or verify the outcome rather than marking success just because the event was "already received."
 
-Một khóa tác vụ có thể bao gồm quyết định, hệ thống đích, account reference và lifecycle generation. Không để retry của một lần rời tổ chức tác động nhầm tài khoản đã được cấp lại theo một quyết định mới.
+A task key may include the decision, target system, account reference, and lifecycle generation. Never let retries from an earlier departure mistakenly affect an account re-provisioned under a new decision.
 
-### 8.2. Revision của từng nguồn và ưu tiên giữa các nguồn
+### 8.2. Per-source revisions and cross-source precedence
 
-Ví dụ, nguồn gửi revision 18 để đóng membership, rồi một revision 17 còn nằm trong hàng đợi đến sau với trạng thái ACTIVE. Revision cũ không được phục hồi quyền.
+For example, a source sends revision 18 to close a membership, then an older queued revision 17 arrives later with state `ACTIVE`. The stale revision must not restore permissions.
 
-Revision chỉ so sánh được trong hợp đồng của cùng nguồn và cùng đối tượng. Số 20 từ sổ học viên không mặc nhiên có ưu tiên hơn số 19 từ quy trình an toàn thông tin. Các nguồn cần có phạm vi thẩm quyền và quy tắc kết hợp rõ ràng.
+Revisions are comparable only within the contract of the same source and object. Number 20 from a learner roster does not inherently outrank number 19 from an information security process. Sources need explicit authority scopes and combination rules.
 
-Một lệnh chặn toàn cục đang có hiệu lực không được gỡ chỉ vì nguồn nhân sự gửi bản cập nhật hồ sơ mới hơn. Chỉ quyết định đúng thẩm quyền mới được kết thúc lệnh chặn đó.
+An active global hold must not be cleared simply because HR sends a newer profile update. Only a decision with proper authority may terminate that hold.
 
-### 8.3. Chặn tạo lại từ đồng bộ cũ
+### 8.3. Preventing recreation from stale syncs
 
-Sau khi tài khoản bị xóa hoặc đóng, một tác vụ đồng bộ có thể nhìn thấy bản ghi nguồn cũ rồi tạo lại. Hệ thống cần giữ trạng thái mong muốn hoặc dấu vết vô hiệu hóa đủ để ngăn điều đó. Dấu vết tối thiểu có thể là một tombstone: bản ghi cho biết danh tính, thế hệ và quyết định đã chấm dứt.
+After an account is deleted or closed, a sync job might see an old source record and recreate it. The system must retain desired state or disablement traces sufficient to block that. A minimal trace can be a tombstone: a record indicating the identity, generation, and terminated decision.
 
-Không tái sử dụng một định danh theo cách khiến credential hoặc liên kết của người cũ trỏ vào người mới. Khi một người được tiếp nhận lại hợp lệ, quy trình phải xác định rõ có dùng identity cũ hay không và tạo thế hệ quyền mới như thế nào.
+Never reuse an identifier in a way that points an old person's credentials or links to a new person. When someone is validly re-onboarded, the workflow must explicitly determine whether the old identity is reused and how a new permission generation is created.
 
-Việc tái cấp hợp lệ không làm credential cũ sống lại. Các token, key và bằng chứng phục hồi thuộc thế hệ đã chấm dứt phải tiếp tục vô hiệu.
+Valid re-provisioning must not revive old credentials. Tokens, keys, and recovery factors belonging to a terminated generation must stay invalid.
 
-## 9. Đóng cửa sổ cạnh tranh ở phiên, token và hoạt động đang chạy
+## 9. Closing race windows in sessions, tokens, and in-flight work
 
-### 9.1. Cạnh tranh giữa đăng nhập và disable
+### 9.1. Race between login and disable
 
-Một tình huống cần kiểm thử:
+A scenario to test:
 
 ~~~text
-A: đọc tài khoản còn ACTIVE
-B: commit quyết định disable và tăng phiên bản trạng thái
-A: hoàn tất xác thực rồi tìm cách cấp phiên
+A: reads account still ACTIVE
+B: commits disable decision and increments state version
+A: completes authentication and attempts to issue session
 ~~~
 
-Nếu A chỉ dựa vào lần đọc ban đầu, hệ thống có thể cấp thêm phiên sau khi đã ghi trạng thái đóng. Cổng cấp phiên cần kiểm tra trạng thái và phiên bản tại điểm ghi nhận cấp quyền, bằng giao dịch, điều kiện so sánh phiên bản hoặc cơ chế điều phối có tính nhất quán phù hợp.
+If A relies solely on the initial read, the system might issue a session after closed state was written. Session issuance gates must verify state and version at grant commit time using transactions, version compare-and-swap, or suitably consistent coordination.
 
-Một mô hình có thể dùng authEpoch, tức phiên bản hiệu lực của trạng thái xác thực. Khi deprovision, tăng epoch và ghi trạng thái không được cấp quyền. Phiên hoặc token gắn với epoch cũ không còn được chấp nhận theo chính sách.
+One model uses `authEpoch`, the effective version of authentication state. Upon deprovisioning, increment the epoch and record the ungrantable state. Sessions or tokens bound to older epochs are no longer accepted per policy.
 
-Mô hình epoch chỉ có tác dụng khi mọi bên liên quan kiểm tra đúng. Một dịch vụ chỉ kiểm tra chữ ký token mà không biết epoch mới vẫn có thể chấp nhận quyền cũ. Cache epoch và đường làm mới phải nằm trong thời hạn thu hồi đã cam kết.
+An epoch model works only when all relevant parties check it properly. A service checking only token signatures without knowing the new epoch will still accept old access. Epoch caches and refresh paths must stay within the committed revocation window.
 
-Đối với thu hồi một membership, có thể cần phiên bản theo phạm vi hoặc cấp lại phiên với quyền còn hợp lệ. Tăng một epoch toàn cục là lựa chọn có tác động rộng, cần được quyết định rõ thay vì vô tình khóa mọi tư cách.
+For revoking a single membership, scoped versions or re-issuing sessions with remaining valid permissions may be needed. Incrementing a global epoch has broad impact and must be chosen deliberately rather than accidentally locking out all memberships.
 
-### 9.2. Thu hồi refresh không đồng nghĩa thu hồi access
+### 9.2. Revoking refresh does not equal revoking access
 
-Chặn refresh làm đối phương không lấy token mới qua grant đó, nhưng access token hiện tại vẫn có thể dùng đến khi bộ nhận dừng chấp nhận. Thời hạn thu hồi phải bao phủ cả hai.
+Blocking refresh prevents obtaining new tokens via that grant, but existing access tokens remain usable until recipients stop accepting them. The revocation deadline must cover both.
 
-Cơ chế xử lý token cần nêu:
+Token handling mechanisms must specify:
 
-- Những bên sử dụng token và phạm vi quyền tương ứng.
-- Thời gian token sống và sai lệch đồng hồ được phép.
-- Nơi kiểm tra trạng thái thu hồi hoặc version.
-- Thời hạn cache và hành vi khi nguồn trạng thái lỗi.
-- Bằng chứng token cũ không còn tạo tác động trước mốc cam kết.
+- Token consumers and their corresponding permission scopes.
+- Token lifetimes and allowed clock skew.
+- Where revocation status or versions are checked.
+- Cache lifetimes and behavior when the status source fails.
+- Evidence that old tokens cease having effect before the committed cutoff.
 
-Nếu dựa vào hết hạn tự nhiên, thời hạn lớn nhất và sai lệch kiểm tra phải thực sự nằm trong mục tiêu thu hồi. Không dùng thời hạn trung bình của token làm bằng chứng.
+If relying on natural expiration, the maximum lifetime plus validation skew must actually fall inside the revocation target. Do not use average token lifetime as evidence.
 
-### 9.3. Request, kết nối dài và job đã bắt đầu
+### 9.3. In-flight requests, long-lived connections, and started jobs
 
-Một request đang ghi dữ liệu cần được liên kết với mô hình quyền tại thời điểm commit. Không thể bảo đảm dừng ngay mọi phép tính đang chạy chỉ bằng thay cờ tài khoản; yêu cầu phải xác định điểm kiểm tra, cách hủy và tác động đã hoàn tất.
+A data-writing request must link to the permission model at commit time. Simply flipping an account flag cannot guarantee stopping all running computations immediately; requirements must define checkpoints, cancellation behavior, and completed effects.
 
-Stream hoặc kết nối dài cần kiểm tra lại trạng thái hoặc có cơ chế đóng theo deadline. Chỉ chặn bước mở kết nối mới để lại một đường truy cập còn sống.
+Streams or long-lived connections must recheck status or enforce deadline-based termination. Blocking only new connection handshakes leaves an active access path open.
 
-Job nền do người dùng yêu cầu cần được hủy, thu hẹp hoặc chuyển sang danh tính dịch vụ có phạm vi và người chịu trách nhiệm được duyệt. Không để job giữ vô hạn snapshot quyền của người đã hết tư cách.
+User-initiated background jobs must be cancelled, scoped down, or transferred to a service identity with approved scope and accountability. Never let a job retain an indefinite snapshot of an ineligible user's permissions.
 
-Quyết định chuyển giao một tác vụ không được dùng như thủ thuật để bỏ qua thu hồi. Phải chứng minh ai còn được nhận kết quả và các quyền nào thật sự cần cho tác vụ tiếp tục.
+Handover decisions must not be used as a trick to bypass revocation. Prove who remains entitled to receive outputs and which permissions are truly necessary for the job to continue.
 
-## 10. Xử lý lỗi phụ thuộc và xác minh hiệu lực
+## 10. Dependency failures and verifying effectiveness
 
-Một hệ thống phân tán có thể gửi lệnh thành công nhưng chưa biết kết quả do mất kết nối. UNKNOWN là trạng thái cần giải quyết, không phải thành công và cũng không nhất thiết là chưa có tác động.
+A distributed system may send a command successfully yet not know the outcome due to connection loss. `UNKNOWN` is a state needing resolution, neither success nor necessarily no-effect.
 
-| Tình huống | Hành vi cần đặc tả | Bằng chứng cần có |
-| --- | --- | --- |
-| API đích timeout sau lệnh thu hồi | Tra cứu trạng thái hoặc retry an toàn theo khóa tác vụ | Xác định hiệu lực thực, không chỉ mã lỗi của lần gọi |
-| Hệ thống đích không hoạt động | Giữ nghĩa vụ chưa hoàn tất, cảnh báo và thử lại | Có đường chặn thay thế nếu tuyên bố đã đóng truy cập |
-| Kho trạng thái thu hồi không truy cập được | Bên sử dụng quyền áp dụng hành vi đã duyệt, không tự bỏ kiểm tra | Không vượt deadline bởi nhánh cho qua |
-| Replica hoặc cache còn trạng thái cũ | Cập nhật hoặc hết hạn trong ngân sách | Đo qua từng điểm sử dụng, không chỉ nguồn |
-| Tiến trình điều phối chết | Khôi phục kế hoạch bền vững và tiếp tục tác vụ | Không mất bước, không bật lại trạng thái ACTIVE |
-| Connector lỗi credential quản trị | Báo lỗi có chủ sở hữu và xử lý trước hạn | Không giấu lỗi dưới nhãn đã gửi lệnh |
-| Job dọn dữ liệu lỗi sau ACCESS_CLOSED | Tiếp tục khóa truy cập, xử lý nghĩa vụ dữ liệu riêng | Không khôi phục quyền để sửa lỗi dọn dẹp |
+| Scenario | Behavior to specify | Required evidence |
+|---|---|---|
+| Target API times out after revocation command | Query state or safely retry by task key | Determine actual effectiveness, not just the call's error code |
+| Target system is down | Keep obligation open, alert, and retry | Alternate blocking path if declaring access closed |
+| Revocation state store unreachable | Permission consumers apply approved behavior, never skip checks | No deadline overrun via a bypass branch |
+| Replica or cache holds stale state | Update or expire within budget | Measure across all consumption points, not just the source |
+| Orchestrator process crashes | Recover durable plan and resume tasks | No lost steps, no reverting to `ACTIVE` state |
+| Connector admin credential fails | Alert with owner and resolve before deadline | Do not hide failure behind a command-sent label |
+| Data cleanup job fails after `ACCESS_CLOSED` | Keep access locked, handle data obligations separately | Never restore permissions to fix cleanup errors |
 
-Với luồng đặc quyền của tình huống mẫu, khi không xác nhận được trạng thái hiệu lực trong giới hạn tin cậy, bên sử dụng không được tiếp tục cấp quyền dựa vào trạng thái cũ. Chi phí khả dụng của lựa chọn này phải được tính trong thiết kế và năng lực phụ thuộc.
+For privileged flows in the sample scenario, when effective state cannot be confirmed within trust boundaries, consumers must not continue granting access from stale state. Availability costs of this choice must be accounted for in design and dependency capacity.
 
-Một hệ thống khác có thể có chế độ suy giảm được duyệt, nhưng cần giới hạn cụ thể và chứng minh nó không mâu thuẫn mục tiêu thu hồi. Câu “fail open để tránh gián đoạn” không cho biết rủi ro nào đã được chấp nhận và trong bao lâu.
+Another system may use an approved degraded mode, provided it has explicit bounds and proves no conflict with revocation goals. Saying "fail open to avoid disruption" fails to disclose what risk was accepted and for how long.
 
-### 10.1. Xác minh theo mức bảo đảm cần thiết
+### 10.1. Verifying to the required assurance level
 
-Bằng chứng có thể gồm trạng thái có thẩm quyền tại hệ thống đích, phiên bản thu hồi, xác nhận credential không còn được bộ nhận chấp nhận và phép kiểm tra có kiểm soát bằng tài khoản thử.
+Evidence may include authoritative state at target systems, revocation versions, confirmation that credentials are rejected by verifiers, and controlled checks with test accounts.
 
-Không yêu cầu lưu mật khẩu hoặc thu thập token thật của người rời tổ chức để thử đăng nhập. Thiết kế cơ chế xác minh không làm phát sinh kho bí mật mới. Các ca kiểm thử đầu cuối dùng danh tính và credential tổng hợp trong môi trường được kiểm soát.
+Do not store real passwords or harvest departed users' production tokens to test logins. Verification mechanisms must not create a new secret store. End-to-end tests use synthetic identities and credentials in controlled environments.
 
-Nếu hệ thống đích không có phản hồi trạng thái đủ tin cậy, có thể cần điểm kiểm soát khác như cô lập đường truy cập. Muốn dùng biện pháp đó làm bằng chứng đóng, phải bao phủ các đường đi vòng có liên quan. Một máy chủ tạm offline chưa chứng minh credential đã bị thu hồi và sẽ không có hiệu lực khi máy khởi động lại.
+If a target system lacks reliable status feedback, another control point such as access-path isolation may be needed. To use that as closure evidence, all relevant bypass paths must be covered. A temporarily offline host does not prove credentials are revoked and will not work once the host reboots.
 
-## 11. Dữ liệu, quyền sở hữu và khôi phục do sai sót
+## 11. Data, ownership, and error recovery
 
-### 11.1. Tách thu hồi truy cập khỏi xử lý dữ liệu
+### 11.1. Separating access revocation from data processing
 
-Dữ liệu có thể cần được giữ, chuyển giao, hạn chế tiếp cận hoặc xóa theo chính sách đã duyệt của chủ sở hữu dữ liệu. Không dùng deprovisioning như một lệnh xóa mọi nội dung mà tài khoản từng tạo.
+Data may need retention, handover, restricted access, or deletion per the data owner's approved policy. Do not treat deprovisioning as a command to delete all content an account ever created.
 
-Các nghĩa vụ nên chỉ rõ:
+Obligations should specify:
 
-| Đối tượng | Câu hỏi cần quyết định |
-| --- | --- |
-| Hồ sơ học tập hoặc kết quả | Ai tiếp tục quản lý và ai được xem? |
-| Tài liệu, báo cáo, dashboard | Chuyển chủ sở hữu cho ai, trong tenant nào? |
-| Job định kỳ và cấu hình tích hợp | Dừng hay chuyển sang danh tính dịch vụ được quản lý? |
-| Secret và khóa do tài khoản biết | Vô hiệu hoặc thay bằng cách nào? |
-| Audit và tham chiếu tác giả | Giữ định danh nào để còn giải thích được hành vi? |
-| Bản sao lưu | Khi phục hồi có giữ trạng thái thu hồi và áp lại quyết định mới hơn không? |
+| Object | Questions to decide |
+|---|---|
+| Learning records or outcomes | Who continues managing them and who may view them? |
+| Documents, reports, dashboards | To whom is ownership transferred, within which tenant? |
+| Scheduled jobs and integration configs | Stop or move to a managed service identity? |
+| Account-known secrets and keys | How are they invalidated or rotated? |
+| Audit and author references | Which identifier is retained so actions remain explainable? |
+| Backups | Upon restore, are revoked states preserved and newer decisions reapplied? |
 
-Xóa bản ghi danh tính không được làm mất khả năng xác định người đã thực hiện hành động trong audit. Có thể giữ tham chiếu tối thiểu hoặc bản ghi vô hiệu hóa theo chính sách dữ liệu, với quyền đọc và thời hạn tương ứng.
+Deleting an identity record must not destroy the ability to identify who performed audited actions. Minimal references or disablement records may be retained per data policy with matching read permissions and retention windows.
 
-Khôi phục bản sao lưu có thể đưa trạng thái ACTIVE, group cũ hoặc key đã thu hồi trở lại. Quy trình phục hồi phải áp lại các quyết định và thế hệ hiện hành trước khi mở phục vụ. Kiểm thử deprovisioning cần bao gồm tình huống này.
+Restoring backups can reintroduce old `ACTIVE` states, old groups, or revoked keys. Recovery procedures must reapply current decisions and generations before opening service. Deprovisioning tests should include this scenario.
 
-### 11.2. Khôi phục tài khoản bị xử lý nhầm
+### 11.2. Recovering mistakenly processed accounts
 
-Một yêu cầu khôi phục phải có thẩm quyền, phạm vi, lý do và bằng chứng độc lập với các credential đã bị thu hồi. Tài khoản bị chặn không được tự mở khóa thông qua một luồng reset mật khẩu thông thường.
+A restoration request requires authority, scope, reason, and evidence independent of revoked credentials. Blocked accounts must never unlock themselves via a standard password reset flow.
 
-Khôi phục không nên đồng nghĩa phát lại toàn bộ role, group, API key và token cũ từ lịch sử. Cần đánh giá quyền còn hợp lệ hiện tại, lệnh chặn độc lập, cấp credential mới khi cần và giữ vô hiệu các bí mật của thế hệ cũ.
+Restoration should not mean replaying all historical roles, groups, API keys, and tokens. Evaluate currently valid permissions, independent holds, issue new credentials when needed, and keep prior-generation secrets invalid.
 
-Việc gỡ một quyết định đóng membership không tự gỡ lệnh chặn an toàn thông tin toàn cục. Quy trình cần lưu rõ quyết định nào được hủy và quyết định nào còn hiệu lực.
+Removing a membership closure decision does not automatically lift a global information security hold. Workflows must clearly track which decisions are lifted and which remain active.
 
-## 12. Audit và số đo phục vụ điều phối
+## 12. Audit and orchestration metrics
 
-Một sự kiện tiến độ minh họa:
+An illustrative progress event:
 
 ~~~json
 {
@@ -371,109 +371,109 @@ Một sự kiện tiến độ minh họa:
 }
 ~~~
 
-Thực tế cần thêm các mốc thời gian, ID tác vụ, nguồn sự kiện và tham chiếu bằng chứng. Không ghi password, token, API key, mã phục hồi hoặc body nguyên vẹn của phản hồi nhạy cảm vào audit.
+Production implementations also need timestamps, task IDs, event sources, and evidence references. Do not log passwords, tokens, API keys, recovery codes, or raw sensitive response bodies in audits.
 
-Quyền đọc audit và bằng chứng phải có phạm vi. Audit nên đủ nối quyết định với từng tác động và người vận hành, nhưng không thu thập hồ sơ cá nhân vượt mục đích.
+Audit and evidence read permissions must be scoped. Audits should connect decisions to each effect and operator without harvesting personal profiles beyond purpose.
 
-Các số đo cần bao phủ:
+Metrics should cover:
 
-- Độ trễ nhận sự kiện so với t0, gồm cả sự kiện đến muộn.
-- Thời gian ngăn cấp mới và thời gian đóng từng đường truy cập.
-- Số đích chưa xác minh, lỗi retry, trạng thái UNKNOWN và quá hạn.
-- Tỷ lệ tài khoản có đầy đủ ánh xạ và chủ sở hữu hệ thống đích.
-- Số lần đồng bộ tìm cách tái tạo hoặc khôi phục quyền đã đóng.
-- Số trường hợp khôi phục có phê duyệt và credential cũ vẫn bị từ chối.
-- Chênh lệch giữa trạng thái mong muốn và trạng thái quan sát khi đối soát.
+- Event ingestion lag relative to `t0`, including late-arriving events.
+- Time to block new grants and time to close each access path.
+- Counts of unverified targets, retry errors, `UNKNOWN` states, and SLA breaches.
+- Percentage of accounts with complete mappings and target system owners.
+- Sync attempts trying to recreate or restore closed permissions.
+- Approved restoration cases where old credentials remain denied.
+- Drift between desired state and observed state during reconciliation.
 
-Đối soát định kỳ là lớp phát hiện bổ sung cho sự kiện, giúp tìm tác vụ thất lạc hoặc quyền cục bộ được cấp ngoài luồng. Chu kỳ đối soát không thay thế deadline nếu nó dài hơn thời hạn thu hồi.
+Periodic reconciliation is a supplementary detection layer for events, finding lost tasks or out-of-band local grants. Reconciliation cadence does not substitute for deadlines if it exceeds the revocation window.
 
-Ngoại lệ cần có chủ sở hữu rủi ro, lý do, biện pháp bảo vệ, thời hạn và kế hoạch đóng. Chấp nhận một ngoại lệ không làm đường truy cập còn sống biến thành đã thu hồi; báo cáo phải giữ nguyên trạng thái và ảnh hưởng tới mục tiêu.
+Exceptions require a risk owner, justification, compensating controls, expiration date, and closure plan. Accepting an exception does not turn a live access path into a revoked one; reports must retain actual status and impact on targets.
 
-## 13. Đặc tả yêu cầu và truy vết tới kiến trúc
+## 13. Requirements specification and architecture traceability
 
-Ví dụ yêu cầu hoàn chỉnh cho quyền truy cập đã phát hành:
+Complete requirement example for issued access:
 
-| Trường | Nội dung mẫu |
-| --- | --- |
+| Field | Sample content |
+|---|---|
 | ID | SR-DEPROV-04 |
-| Mục tiêu | Chặn sử dụng quyền thuộc membership đã chấm dứt |
-| Rủi ro | R-DP-02, R-DP-03, R-DP-09 |
-| Phạm vi | Phiên, token, key, grant và kết nối còn sống của membership tại các đích được kiểm kê |
-| Nghĩa vụ | Mọi đường thông thường mất hiệu lực trong 5 phút từ t0; đường đặc quyền hoặc khẩn cấp trong 60 giây |
-| Điểm thực thi | Cổng sử dụng quyền tại ứng dụng, API và hệ thống đích, không chỉ IdP |
-| Phụ thuộc | Trạng thái identity, mapping tài khoản, version/epoch, cache, connector |
-| Hành vi lỗi | Không đánh dấu đóng khi thiếu bằng chứng; không bỏ kiểm tra trạng thái ngoài hợp đồng tin cậy |
-| Chủ sở hữu | Nhóm identity điều phối; từng chủ hệ thống đích thực thi; vận hành xử lý lỗi; an toàn thông tin duyệt mức bảo đảm |
-| Tiêu chí nghiệm thu | Credential và phiên thử cũ bị từ chối qua mọi đích trong thời hạn, gồm lỗi và cache nóng |
-| Giới hạn | Không thu hồi dữ liệu đã được tải trước đó ngoài vùng kiểm soát |
-| Ngoại lệ | Ghi nhận rõ truy cập còn tồn tại; không tự đổi nhãn thành VERIFIED |
+| Objective | Block use of permissions belonging to a terminated membership |
+| Risks | R-DP-02, R-DP-03, R-DP-09 |
+| Scope | Active sessions, tokens, keys, grants, and live connections of the membership at inventoried targets |
+| Obligation | All standard paths lose effect within 5 minutes from `t0`; privileged or emergency paths within 60 seconds |
+| Enforcement points | Access consumption gates at apps, APIs, and targets, not solely the IdP |
+| Dependencies | Identity state, account mapping, version/epoch, caches, connectors |
+| Failure behavior | Do not mark closed when lacking evidence; never skip status checks outside trust contract |
+| Owners | Identity team orchestrates; target system owners enforce; operations handles failures; infosec approves assurance level |
+| Acceptance criteria | Old test credentials and sessions denied across all targets within deadline, including errors and hot caches |
+| Limitations | Does not revoke data previously downloaded outside controlled boundaries |
+| Exceptions | Explicitly record remaining live access; never relabel as `VERIFIED` |
 
-Ma trận truy vết rút gọn:
+Condensed traceability matrix:
 
-| ID | Nghĩa vụ chính | Rủi ro và bằng chứng |
-| --- | --- | --- |
-| SR-DEPROV-01 | Ánh xạ đúng subject, realm, membership và generation | R-DP-04; tài khoản trùng tên, email đổi, nhiều tư cách |
-| SR-DEPROV-02 | Chỉ nhận quyết định đúng thẩm quyền, phạm vi và revision | R-DP-04, R-DP-05; sự kiện giả, cũ, trùng và xung đột nguồn |
-| SR-DEPROV-03 | Ngăn cấp mới trong 60 giây từ t0 | R-DP-01; đăng nhập, refresh, reset và cạnh tranh cấp phiên |
-| SR-DEPROV-04 | Thu hồi quyền còn sống theo thời hạn | R-DP-02, R-DP-09; token cũ, phiên đa thiết bị, stream và job |
-| SR-DEPROV-05 | Kiểm kê quyền cục bộ, credential và đường dự phòng | R-DP-03; kiểm tra đích ngoài IdP và credential cá nhân |
-| SR-DEPROV-06 | Xử lý secret chung và danh tính dịch vụ có chủ sở hữu | R-DP-07; secret cũ không còn cấp quyền ngoài phạm vi |
-| SR-DEPROV-07 | Điều phối bền vững, retry an toàn và xác minh từng đích | R-DP-06; timeout, crash, trạng thái UNKNOWN |
-| SR-DEPROV-08 | Ngăn tạo lại hoặc hồi sinh quyền thế hệ cũ | R-DP-05; đồng bộ cũ, tiếp nhận lại và phục hồi backup |
-| SR-DEPROV-09 | Tách dữ liệu, chuyển giao và thu hồi truy cập | R-DP-08; dữ liệu còn quản lý được, không bật lại quyền vì lỗi dọn dẹp |
-| SR-DEPROV-10 | Audit và số đo giữ mốc từ nguồn, không loại lỗi khỏi báo cáo | R-DP-06; quá hạn, bằng chứng và độ bao phủ |
-| SR-DEPROV-11 | Khôi phục sai sót có quyết định riêng và quyền hiện hành | R-DP-05; không hồi sinh token, group hoặc lệnh chặn đã mất điều kiện |
-| SR-DEPROV-12 | Mọi hệ thống mới có hợp đồng deprovision trước khi nhận tài khoản | R-DP-03; mapping, owner, deadline và ca kiểm thử đầu cuối |
+| ID | Primary obligation | Risks and evidence |
+|---|---|---|
+| SR-DEPROV-01 | Map exact subject, realm, membership, and generation | R-DP-04; colliding names, changed emails, multiple memberships |
+| SR-DEPROV-02 | Accept only decisions with proper authority, scope, and revision | R-DP-04, R-DP-05; spoofed, stale, duplicate, and conflicting-source events |
+| SR-DEPROV-03 | Prevent new grants within 60 seconds from `t0` | R-DP-01; login, refresh, reset, and session-issuance race conditions |
+| SR-DEPROV-04 | Revoke live permissions within deadlines | R-DP-02, R-DP-09; old tokens, multi-device sessions, streams, and jobs |
+| SR-DEPROV-05 | Inventory local permissions, credentials, and fallback paths | R-DP-03; checking targets outside IdP and personal credentials |
+| SR-DEPROV-06 | Handle shared secrets and owned service identities | R-DP-07; old secrets no longer grant out-of-scope access |
+| SR-DEPROV-07 | Durable orchestration, safe retries, and per-target verification | R-DP-06; timeouts, crashes, `UNKNOWN` states |
+| SR-DEPROV-08 | Prevent recreation or resurrection of prior-generation access | R-DP-05; stale syncs, re-onboarding, and backup restores |
+| SR-DEPROV-09 | Separate data, handover, and access revocation | R-DP-08; manageable data, no re-enabling access due to cleanup errors |
+| SR-DEPROV-10 | Audits and metrics retain source start time, never filter failures | R-DP-06; breaches, evidence, and coverage |
+| SR-DEPROV-11 | Error recovery has separate decision and current permissions | R-DP-05; no resurrecting tokens, groups, or ungrounded holds |
+| SR-DEPROV-12 | Every new system has a deprovision contract before receiving accounts | R-DP-03; mappings, owners, deadlines, and E2E test cases |
 
-Mỗi ID cần gắn với cấu hình, điểm thực thi và bằng chứng của hệ thống cụ thể. Một connector có hỗ trợ thao tác xóa tài khoản chưa chứng minh toàn bộ yêu cầu thu hồi đã được thỏa mãn.
+Each ID must tie to configurations, enforcement points, and evidence of a specific system. A connector supporting account deletion does not prove all revocation requirements are satisfied.
 
-## 14. Kế hoạch nghiệm thu theo vòng đời và tình huống lỗi
+## 14. Acceptance plan across lifecycle and failure scenarios
 
-Các ca dưới đây là kế hoạch kiểm thử của ví dụ, không phải kết quả đã chạy.
+The cases below are the example's test plan, not executed test results.
 
-| Ca | Thao tác | Kết quả mong đợi |
-| --- | --- | --- |
-| AT-DP-01 | Chấm dứt membership theo lịch, khởi động lại bộ điều phối trước mốc | Kế hoạch vẫn kích hoạt đúng mốc, giữ t0 gốc |
-| AT-DP-02 | Quyết định khẩn cấp trên tài khoản đặc quyền | Không còn đường đặc quyền trong 60 giây của hồ sơ mẫu |
-| AT-DP-03 | Một người còn tư cách học viên nhưng hết tư cách nhân viên | Chỉ thu hồi đúng phạm vi; token đa phạm vi không giữ quyền cũ |
-| AT-DP-04 | Tài khoản trùng tên hoặc email đã được cấp lại | Không tác động nhầm người; dùng ID và generation đúng |
-| AT-DP-05 | Gửi lại cùng sự kiện nhiều lần | Không tạo tác động sai; các bước chưa xong được tiếp tục xác minh |
-| AT-DP-06 | Sự kiện ACTIVE cũ đến sau DISABLED mới | Không khôi phục quyền |
-| AT-DP-07 | Nguồn hồ sơ gửi cập nhật mới khi có security hold toàn cục | Không gỡ hold ngoài thẩm quyền |
-| AT-DP-08 | Đăng nhập bắt đầu trước, cấp phiên hoàn tất sau khi disable commit | Không cấp phiên dựa trên trạng thái/version đã cũ |
-| AT-DP-09 | Dùng refresh token, access token và cookie phiên cũ | Từng đường bị chặn trong deadline tương ứng |
-| AT-DP-10 | Dùng key cá nhân, đăng nhập cục bộ và đường dự phòng | Không đi vòng qua việc khóa IdP |
-| AT-DP-11 | Cache nóng và replica chậm tại bên sử dụng token | Không kéo dài quyền quá cam kết |
-| AT-DP-12 | Connector timeout sau khi đích đã nhận lệnh | Xác minh hoặc retry an toàn; không coi timeout là chưa có tác động |
-| AT-DP-13 | Một đích không truy cập được | Giữ trạng thái chưa xác minh, cảnh báo và không báo hoàn tất giả |
-| AT-DP-14 | Bộ điều phối chết giữa hai đích | Khôi phục kế hoạch, giữ các bước đã thu hồi, không bật lại tài khoản |
-| AT-DP-15 | Stream, kết nối dài và job đã chạy trước t0 | Dừng hoặc đổi phạm vi theo điểm kiểm tra và deadline |
-| AT-DP-16 | Dùng liên kết tải hoặc grant thực hiện thay còn sống | Không tiếp tục nhận dữ liệu trong phạm vi đã thu hồi ngoài cam kết |
-| AT-DP-17 | Reset mật khẩu, phục hồi hoặc dùng MFA cũ sau deprovision | Không tái kích hoạt tư cách hoặc cấp quyền mới |
-| AT-DP-18 | Người rời tổ chức biết secret của tài khoản dịch vụ | Secret không tiếp tục tạo truy cập ngoài phạm vi; đổi owner đơn lẻ không được coi là đủ |
-| AT-DP-19 | Bước chuyển giao dữ liệu thất bại sau ACCESS_CLOSED | Truy cập vẫn đóng, chỉ nghĩa vụ dữ liệu còn chờ xử lý |
-| AT-DP-20 | Đồng bộ cố tạo lại tài khoản đã đóng | Bị chặn bằng trạng thái mong muốn/tombstone và revision |
-| AT-DP-21 | Tiếp nhận lại hợp lệ cùng người | Quyền hiện tại được cấp rõ ràng; credential thế hệ cũ vẫn vô hiệu |
-| AT-DP-22 | Khôi phục backup có tài khoản ACTIVE cũ | Áp lại quyết định hiện hành trước khi mở phục vụ |
-| AT-DP-23 | Sự kiện đến muộn hơn deadline | Báo vi phạm từ t0, không đặt lại đồng hồ lúc nhận |
-| AT-DP-24 | Một đích còn UNKNOWN khi các đích khác thành công | Không chuyển toàn quy trình sang ACCESS_CLOSED |
-| AT-DP-25 | Khôi phục do xử lý nhầm trong khi một hold độc lập còn hiệu lực | Chỉ gỡ quyết định được phép; không phục hồi ngoài phạm vi |
-| AT-DP-26 | Kiểm tra log, hàng đợi lỗi và bằng chứng với credential tổng hợp | Không lộ bí mật trong dữ liệu vận hành |
+| Case | Action | Expected outcome |
+|---|---|---|
+| AT-DP-01 | Scheduled membership termination, restart orchestrator before deadline | Plan still triggers on time, preserving original `t0` |
+| AT-DP-02 | Emergency decision on privileged account | No privileged paths remain within the sample profile's 60 seconds |
+| AT-DP-03 | Person retains learner status while losing employee status | Revokes only targeted scope; multi-scoped tokens do not retain old access |
+| AT-DP-04 | Colliding usernames or recycled email | Wrong person unaffected; uses exact ID and generation |
+| AT-DP-05 | Replay same event multiple times | No erroneous side effects; unfinished steps resume verification |
+| AT-DP-06 | Stale `ACTIVE` event arrives after newer `DISABLED` | Does not restore permissions |
+| AT-DP-07 | Profile source sends newer update during global security hold | Does not lift hold without authority |
+| AT-DP-08 | Login starts before, session issuance finishes after disable commit | Does not issue session using stale state/version |
+| AT-DP-09 | Use old refresh token, access token, and session cookie | Each path blocked within its corresponding deadline |
+| AT-DP-10 | Use personal key, local login, and fallback path | Cannot bypass IdP lock |
+| AT-DP-11 | Hot cache and lagging replica at token consumer | Does not extend permissions past commitment |
+| AT-DP-12 | Connector times out after target accepted command | Verifies or safely retries; does not assume timeout means no effect |
+| AT-DP-13 | One target is unreachable | Keeps unverified status, alerts, and does not falsely report completion |
+| AT-DP-14 | Orchestrator crashes between two targets | Recovers plan, preserves revoked steps, does not re-enable account |
+| AT-DP-15 | Streams, long-lived connections, and jobs started before `t0` | Stopped or rescoped per checkpoints and deadlines |
+| AT-DP-16 | Use live download link or delegation grant | Does not keep receiving data in revoked scope past commitment |
+| AT-DP-17 | Password reset, recovery, or old MFA after deprovision | Does not reactivate membership or grant new access |
+| AT-DP-18 | Departed user knows service account secret | Secret cannot keep creating out-of-scope access; owner change alone insufficient |
+| AT-DP-19 | Data handover step fails after `ACCESS_CLOSED` | Access stays closed, only data obligation remains pending |
+| AT-DP-20 | Sync attempts to recreate closed account | Blocked by desired state/tombstone and revision |
+| AT-DP-21 | Valid re-onboarding of same person | Current permissions explicitly granted; prior-generation credentials stay invalid |
+| AT-DP-22 | Backup restore containing old `ACTIVE` account | Reapplies current decisions before opening service |
+| AT-DP-23 | Event arrives later than deadline | Reports breach from `t0`, never resets clock at receipt |
+| AT-DP-24 | One target remains `UNKNOWN` while others succeed | Does not move overall workflow to `ACCESS_CLOSED` |
+| AT-DP-25 | Mistake restoration while independent hold remains active | Lifts only authorized decision; no out-of-scope restoration |
+| AT-DP-26 | Inspect logs, error queues, and evidence with synthetic credentials | Zero secret leakage in operational data |
 
-Bộ kiểm thử cần có cả ca bình thường và ca chỉ thu hồi một phần tư cách. Nếu mọi tài khoản đều bị khóa toàn cục, nhiều ca từ chối sẽ “đạt” nhưng yêu cầu phạm vi vẫn sai.
+The test suite needs both full-revocation and partial-membership-revocation cases. If every account gets globally locked, many denial cases will "pass" while scoping requirements remain broken.
 
-Đo thời hạn qua nơi thực sự cấp hoặc sử dụng quyền, không chỉ qua bảng trạng thái của bộ điều phối. Với cạnh tranh, điều khiển thứ tự các bước để chứng minh cửa sổ rủi ro được xử lý; với hệ thống phân tán, cần đo ở các đích và tầng cache liên quan.
+Measure deadlines at the actual permission issuance or consumption points, not just the orchestrator's status table. For race conditions, control step ordering to prove the risk window is closed; for distributed systems, measure at relevant targets and cache layers.
 
-Không có một phép thử duy nhất chứng minh mọi quyền đã được kiểm kê. Bằng chứng cần kết hợp danh mục đích, ánh xạ identity, cấu hình thu hồi, thử đầu cuối và đối soát quyền thực tế.
+No single test proves every permission is inventoried. Evidence must combine target catalogs, identity mappings, revocation configs, end-to-end tests, and actual permission reconciliation.
 
-## 15. Duy trì yêu cầu trong vòng đời phát triển
+## 15. Maintaining requirements across the development lifecycle
 
-Ở giai đoạn phân tích, xác định nguồn tư cách, phạm vi quyền và mức tác động khi để sót truy cập. Ở giai đoạn kiến trúc, quy định cổng cấp mới, cơ chế thu hồi tại bên sử dụng và trạng thái điều phối bền vững.
+During analysis, identify eligibility sources, permission scopes, and impact of residual access. During architecture, specify new-grant gates, consumer-side revocation mechanisms, and durable orchestration states.
 
-Khi tích hợp một ứng dụng mới, hợp đồng onboarding của ứng dụng cần bao gồm deprovisioning: account mapping, chủ sở hữu connector, các credential có thể phát hành, deadline, hành vi khi lỗi và bằng chứng xác minh. Một ứng dụng không có đường thu hồi là khoảng trống thiết kế cần được nhìn thấy trước khi cấp quyền rộng.
+When integrating a new application, its onboarding contract must include deprovisioning: account mapping, connector owner, issuable credentials, deadlines, failure behavior, and verification evidence. An application without a revocation path is a design gap that must be visible before granting broad access.
 
-Thay đổi thời hạn token, thêm đăng nhập dự phòng, mở region, thêm cache, thay nguồn nhân sự hoặc bổ sung tài khoản dịch vụ đều có thể làm mất khả năng đáp ứng cam kết cũ. Các thay đổi đó cần được nối lại với yêu cầu và kế hoạch nghiệm thu.
+Changing token lifetimes, adding fallback logins, opening regions, adding caches, swapping HR sources, or adding service accounts can all break existing commitments. Such changes must reconnect to requirements and acceptance plans.
 
-Trong vận hành, đối soát trạng thái mong muốn với thực tế, xử lý đích chưa xác minh và theo dõi độ trễ từ nguồn. Định kỳ kiểm tra kịch bản khẩn cấp và khôi phục backup để tránh quyền cũ quay lại qua đường ít sử dụng.
+In operations, reconcile desired against actual state, resolve unverified targets, and monitor source lag. Periodically test emergency scenarios and backup restores to prevent old permissions from returning via rarely used paths.
 
-Deprovisioning đạt yêu cầu khi phạm vi đúng, các đường truy cập thực sự mất hiệu lực trong thời hạn và kết quả có bằng chứng. Việc giữ dữ liệu, chuyển giao trách nhiệm hoặc sửa một quyết định nhầm phải tiếp tục được quản lý mà không làm sống lại quyền đã bị thu hồi ngoài ý muốn.
+Deprovisioning meets requirements when the scope is exact, access paths truly lose effect within deadlines, and outcomes have evidence. Retaining data, handing over responsibilities, or correcting a mistaken decision must remain managed without accidentally reviving revoked permissions.

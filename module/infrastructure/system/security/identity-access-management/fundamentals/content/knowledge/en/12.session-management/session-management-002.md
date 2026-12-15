@@ -1,50 +1,50 @@
-# Session identifier
+# Session Identifier
 
-**Session identifier**, thường viết là **session ID**, là giá trị giúp ứng dụng liên kết một yêu cầu với một phiên đã được thiết lập. Trong mô hình phiên lưu ở máy chủ, trình duyệt giữ session ID còn máy chủ giữ bản ghi tương ứng: chủ thể, trạng thái xác thực, thời điểm và các điều kiện sử dụng phiên.
+A **session identifier**, commonly written as **session ID**, is a value that helps an application associate a request with an established session. In a server-stored session model, the browser holds the session ID while the server holds the corresponding record: the subject, authentication state, timestamps, and conditions for using the session.
 
-Với cơ chế bearer thông thường, ai có session ID còn hiệu lực có thể gửi nó để sử dụng phiên. Vì vậy, dù mang tên “định danh”, giá trị này phải được bảo vệ như một bí mật truy cập, khác với mã người dùng có thể hiển thị công khai.
+In a typical bearer mechanism, anyone possessing a valid session ID can send it to use the session. Therefore, despite being called an "identifier," this value must be protected like an access secret, unlike a user ID that can be displayed publicly.
 
-Trong IAM, session ID giúp duy trì việc nhận diện người dùng sau đăng nhập, nhưng không tự chứng minh rằng mọi yêu cầu đều được phép. Máy chủ vẫn cần kiểm tra trạng thái tài khoản, mức xác thực, tenant và quyền trên tài nguyên. Bài này tập trung vào session ID mờ, được máy chủ tra cứu; các loại token có cấu trúc được phân biệt để tránh dùng sai khái niệm.
+In IAM, a session ID helps maintain user recognition after login, but does not by itself prove that every request is permitted. The server still needs to check account status, authentication level, tenant, and resource permissions. This lesson focuses on opaque session IDs looked up by the server; structured token types are distinguished to avoid conceptual misuse.
 
-## 1. Session ID khác các loại định danh nào?
+## 1. How Does a Session ID Differ from Other Identifiers?
 
-| Giá trị | Định danh điều gì? | Có thể dùng riêng nó để truy cập phiên không? |
+| Value | What Does It Identify? | Can It Be Used Alone to Access a Session? |
 |---|---|---|
-| User ID | Một người dùng hoặc chủ thể trong phạm vi hệ thống | Không nên; nó không phải bí mật xác thực |
-| Session ID dạng bearer | Một phiên đang được máy chủ quản lý | Có thể, nếu phiên còn hợp lệ và chính sách chấp nhận |
-| Request ID | Một yêu cầu để đối chiếu log hoặc trace | Không |
-| Mã tham chiếu phiên trên giao diện quản lý | Một bản ghi phiên để chọn xem hoặc thu hồi | Không, nếu được thiết kế tách khỏi bí mật truy cập |
-| Access token | Bằng chứng truy cập theo cơ chế cấp token | Phụ thuộc loại token và chính sách, không mặc nhiên là session ID |
+| User ID | A user or subject within the system scope | Should not; it is not an authentication secret |
+| Bearer-style session ID | A session managed by the server | Yes, if the session is still valid and policy accepts it |
+| Request ID | A request for correlating logs or traces | No |
+| Session reference code in management UI | A session record to select for viewing or revocation | No, if designed separately from the access secret |
+| Access token | Access evidence per a token issuance mechanism | Depends on token type and policy, not inherently a session ID |
 
-Một người dùng có thể có nhiều phiên: trình duyệt trên laptop, trình duyệt trên điện thoại và một phiên quản trị riêng. Không dùng `userId` làm session ID, vì như vậy vừa dễ đoán vừa không tách được vòng đời của từng phiên.
+A single user can have multiple sessions: a laptop browser, a phone browser, and a separate administrative session. Do not use `userId` as a session ID, because doing so is both predictable and unable to separate the lifecycle of each session.
 
-Tên cookie cũng không phải giá trị phiên. Trong `session=abc...`, `session` là tên còn `abc...` mới là giá trị cần bảo vệ. Đổi tên cookie không bù được việc giá trị dễ đoán hoặc bị ghi vào log.
+The cookie name is also not the session value. In `session=abc...`, `session` is the name while `abc...` is the value that needs protection. Renaming the cookie does not compensate for a predictable value or one that gets logged.
 
-Một JWT có thể chứa định danh token như `jti`; RFC 7519 định nghĩa đây là định danh của JWT, không tự quy định nó là một phiên ứng dụng hay cơ chế thu hồi phiên. Một token cũng cần được xác minh đầy đủ thay vì chỉ lấy một trường ID trong payload. [RFC 7519, mục 4.1.7](https://www.rfc-editor.org/rfc/rfc7519.html#section-4.1.7)
+A JWT may contain a token identifier such as `jti`; RFC 7519 defines this as the JWT's identifier, not as an application session or session revocation mechanism by itself. A token must also be fully verified rather than merely extracting an ID field from its payload. [RFC 7519, Section 4.1.7](https://www.rfc-editor.org/rfc/rfc7519.html#section-4.1.7)
 
-## 2. Cách session ID nối các yêu cầu HTTP
+## 2. How a Session ID Connects HTTP Requests
 
-HTTP không tự biết hai yêu cầu thuộc cùng một lần đăng nhập. Cookie là một cơ chế trao đổi trạng thái giữa máy chủ và trình duyệt: máy chủ gửi `Set-Cookie`, trình duyệt lưu và gửi lại cookie trong những yêu cầu phù hợp với phạm vi của nó. [RFC 6265 — HTTP State Management Mechanism](https://www.rfc-editor.org/rfc/rfc6265.html)
+HTTP does not inherently know that two requests belong to the same login. Cookies are a state exchange mechanism between server and browser: the server sends `Set-Cookie`, and the browser stores and sends back the cookie in requests matching its scope. [RFC 6265 — HTTP State Management Mechanism](https://www.rfc-editor.org/rfc/rfc6265.html)
 
 ```mermaid
 sequenceDiagram
-    participant B as Trình duyệt
-    participant A as Ứng dụng IAM
-    participant S as Kho phiên
-    B->>A: Hoàn tất xác thực theo chính sách
-    A->>A: Tạo session ID mới
-    A->>S: Lưu bản ghi phiên và dữ liệu tra cứu
-    A-->>B: Set-Cookie chứa session ID
-    B->>A: Yêu cầu tiếp theo kèm Cookie
-    A->>S: Tra cứu và kiểm tra phiên
-    S-->>A: Chủ thể và trạng thái phiên
-    A->>A: Kiểm tra quyền trên tài nguyên
-    A-->>B: Trả kết quả được phép
+    participant B as Browser
+    participant A as IAM Application
+    participant S as Session Store
+    B->>A: Complete authentication per policy
+    A->>A: Generate new session ID
+    A->>S: Save session record and lookup data
+    A-->>B: Set-Cookie containing session ID
+    B->>A: Subsequent request with Cookie
+    A->>S: Look up and validate session
+    S-->>A: Subject and session state
+    A->>A: Check permissions on resource
+    A-->>B: Return authorized result
 ```
 
-Trong mô hình này, session ID là một khóa tham chiếu mờ đối với khách. Trình duyệt không cần đọc vai trò, mức MFA hoặc thông tin tài khoản từ chính chuỗi ID.
+In this model, the session ID is an opaque reference key to the client. The browser does not need to read roles, MFA level, or account information from the ID string itself.
 
-Ví dụ bản ghi phía máy chủ:
+Example server-side record:
 
 ```text
 sessionLookupKey
@@ -53,47 +53,47 @@ subjectId
 tenantContext
 authenticationState
 authenticatedAt
-mfaVerifiedAt nếu có
+mfaVerifiedAt if applicable
 createdAt
 lastActivityAt
 absoluteExpiresAt
-revokedAt nếu có
-securityEpoch nếu thiết kế sử dụng
+revokedAt if applicable
+securityEpoch if used by design
 ```
 
-Các trường này là mô hình minh họa. Khi dùng framework, cần hiểu dữ liệu nào được framework quản lý và phần nào thuộc chính sách ứng dụng. Không tạo thêm một cơ chế song song chỉ vì ví dụ có tên trường khác.
+These fields are an illustrative model. When using a framework, it is necessary to understand which data is managed by the framework and which belongs to application policy. Do not build a parallel mechanism merely because an example has different field names.
 
-## 3. Khó đoán quan trọng hơn trông phức tạp
+## 3. Unpredictability Matters More Than Looking Complex
 
-Một session ID tốt cần được sinh từ nguồn ngẫu nhiên dành cho mật mã, có không gian đủ lớn và không để lộ thông tin có ích cho việc đoán. OWASP khuyến nghị ưu tiên cơ chế của framework; nếu tự tạo ID thì dùng CSPRNG với kích thước ít nhất 128 bit và bảo đảm không dùng trùng ID. [OWASP — Session ID Properties](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html#session-id-properties)
+A good session ID needs to be generated from a cryptographic random source, have a sufficiently large space, and not leak information useful for guessing. OWASP recommends preferring the framework's mechanism; if generating IDs yourself, use a CSPRNG with at least 128 bits and ensure IDs are not reused. [OWASP — Session ID Properties](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html#session-id-properties)
 
-Những giá trị sau không thích hợp làm bí mật phiên:
+The following values are unsuitable as session secrets:
 
 ```text
 user-10025
 username + timestamp
-counter tăng dần
-Base64(email + thời điểm đăng nhập)
-hash của một đầu vào dễ đoán
+incrementing counter
+Base64(email + login time)
+hash of a predictable input
 ```
 
-Base64 chỉ thay cách biểu diễn. Băm một số tăng dần bằng SHA-256 tạo ra chuỗi dài nhưng không tự bổ sung entropy cho đầu vào. Người biết quy luật vẫn có thể tính các ứng viên tương ứng.
+Base64 only changes the representation. Hashing an incrementing number with SHA-256 produces a long string but adds no entropy to the input. Someone who knows the pattern can still compute the corresponding candidates.
 
-**Entropy** ở đây phản ánh mức khó đoán của phần ngẫu nhiên. Nếu chuỗi có một tiền tố cố định hoặc phần định tuyến máy chủ, phần đó không được tính như các bit bí mật độc lập. Độ dài nhìn thấy của chuỗi và lượng ngẫu nhiên thực tế là hai điều khác nhau.
+**Entropy** here reflects the unpredictability of the random portion. If the string has a fixed prefix or server routing portion, that portion does not count as independent secret bits. The visible length of a string and the actual amount of randomness are two different things.
 
-Một mô hình ước lượng đơn giản: nếu ID phân bố đều trong không gian `2^b`, có `N` phiên hợp lệ và kẻ tấn công thực hiện `q` lần đoán độc lập, xác suất trúng ít nhất một phiên khi còn rất nhỏ xấp xỉ:
+A simple estimation model: if IDs are uniformly distributed in a space of `2^b`, there are `N` valid sessions, and an attacker makes `q` independent guesses, the probability of hitting at least one session when still very small is approximately:
 
 ```text
 P(hit) ≈ q × N / 2^b
 ```
 
-Công thức chỉ giúp hiểu quan hệ giữa số bit, số phiên và số lần thử. Nó không mô tả việc cookie bị đánh cắp: khi đã biết đúng giá trị, kẻ tấn công không cần đoán qua không gian đó.
+This formula only helps understand the relationship between bit count, session count, and trial count. It does not describe cookie theft: once the exact value is known, the attacker does not need to guess across that space.
 
-Khả năng trùng ID khi sinh nhiều phiên là một vấn đề khác với đoán trúng. Kho lưu nên có ràng buộc hoặc thao tác tạo mới không ghi đè bản ghi đã tồn tại. Nếu gặp trùng, sinh giá trị khác; không thay chủ thể của phiên cũ thành người vừa đăng nhập.
+The possibility of ID collision when generating many sessions is a separate issue from guessing correctly. The store should have constraints or creation operations that do not overwrite existing records. If a collision occurs, generate another value; do not replace the subject of the old session with the newly logged-in user.
 
-## 4. Ví dụ Java: sinh một giá trị ngẫu nhiên mờ
+## 4. Java Example: Generating an Opaque Random Value
 
-Đoạn mã dưới đây minh họa lấy 32 byte ngẫu nhiên và biểu diễn bằng Base64 URL không padding. Đây là ví dụ về dữ liệu đầu vào cho một thiết kế phiên, không phải hệ thống quản lý phiên hoàn chỉnh:
+The snippet below illustrates taking 32 random bytes and encoding them in URL-safe Base64 without padding. This is an example of input data for a session design, not a complete session management system:
 
 ```java
 import java.security.SecureRandom;
@@ -116,165 +116,165 @@ public final class SessionIdExample {
 }
 ```
 
-Với nguồn ngẫu nhiên phù hợp, 32 byte cung cấp 256 bit dữ liệu ngẫu nhiên; biểu diễn này có 43 ký tự. Các bit cố định do cách biểu diễn không tạo thêm entropy. Không cắt chuỗi xuống một độ dài ngắn tùy ý sau khi sinh.
+With a suitable random source, 32 bytes provide 256 bits of random data; this encoding has 43 characters. Fixed bits resulting from the encoding format add no extra entropy. Do not truncate the string to an arbitrary short length after generation.
 
-`SecureRandom` là API Java cung cấp bộ sinh ngẫu nhiên mạnh về mật mã. Dùng theo cơ chế seed của triển khai; không tự seed bằng giờ hiện tại hay một hằng số để làm kết quả “dễ kiểm tra”. [Java SE 21 — SecureRandom](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/security/SecureRandom.html)
+`SecureRandom` is the Java API providing a cryptographically strong random number generator. Use the implementation's seeding mechanism; do not manually seed it with the current time or a constant to make results "easy to test." [Java SE 21 — SecureRandom](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/security/SecureRandom.html)
 
-Đoạn mã không in ID ra màn hình. Một giá trị dùng thật không nên xuất hiện trong log, thông báo lỗi hoặc dữ liệu hỗ trợ kỹ thuật. Khi ứng dụng đã có session manager của container hoặc framework, ưu tiên cấu hình và sử dụng cơ chế đó thay vì thay ID của nó bằng hàm minh họa này.
+The snippet does not print the ID to the screen. A real value in use should not appear in logs, error messages, or technical support data. When the application already has a container or framework session manager, prefer configuring and using that mechanism rather than replacing its ID with this illustrative function.
 
-## 5. Cookie mang session ID cần có phạm vi rõ
+## 5. Cookies Carrying Session IDs Need Clear Scope
 
-Ví dụ cho một ứng dụng HTTPS dùng cookie theo host:
+Example for an HTTPS application using host-bound cookies:
 
 ```http
 Set-Cookie: __Host-session={opaque-session-id}; Path=/; Secure; HttpOnly; SameSite=Lax
 Cache-Control: no-store
 ```
 
-`{opaque-session-id}` là placeholder, không phải giá trị được phép dùng chung cho người dùng.
+`{opaque-session-id}` is a placeholder, not a value allowed to be shared among users.
 
-| Thuộc tính | Tác dụng chính |
+| Attribute | Primary Effect |
 |---|---|
-| `Secure` | Giới hạn gửi cookie qua kết nối an toàn theo quy tắc trình duyệt |
-| `HttpOnly` | Ngăn JavaScript đọc cookie qua các API cookie thông thường |
-| `SameSite` | Kiểm soát gửi cookie trong ngữ cảnh cùng site hoặc khác site |
-| `Path=/` | Xác định phạm vi đường dẫn gửi cookie |
-| Không có `Domain` | Giữ cookie theo host đã đặt nó |
+| `Secure` | Restricts sending the cookie over secure connections per browser rules |
+| `HttpOnly` | Prevents JavaScript from reading the cookie via standard cookie APIs |
+| `SameSite` | Controls sending the cookie in same-site or cross-site contexts |
+| `Path=/` | Defines the path scope for sending the cookie |
+| No `Domain` | Keeps the cookie bound to the host that set it |
 
-Trên trình duyệt hỗ trợ, tiền tố `__Host-` yêu cầu `Secure`, `Path=/` và không có `Domain`. `HttpOnly` được thêm riêng trong ví dụ. Hỗ trợ thuộc tính và tiền tố vẫn cần được xét theo môi trường khách. [MDN — Set-Cookie](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie)
+On supporting browsers, the `__Host-` prefix requires `Secure`, `Path=/`, and no `Domain`. `HttpOnly` is added separately in the example. Attribute and prefix support still needs to be evaluated for the client environment. [MDN — Set-Cookie](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie)
 
-`SameSite=Lax` là lựa chọn minh họa, không phải cấu hình đúng cho mọi luồng. Đăng nhập liên kết, frontend khác site hoặc callback theo phương thức khác có thể cần thiết kế riêng. Không đổi mọi cookie sang `SameSite=None` chỉ để chữa một lỗi đăng nhập mà chưa hiểu phạm vi; khi dùng `None` cần `Secure` theo yêu cầu trình duyệt hiện hành.
+`SameSite=Lax` is an illustrative choice, not the right configuration for every flow. Federated login, cross-site frontends, or callbacks using different methods may require dedicated designs. Do not switch all cookies to `SameSite=None` just to fix a login error without understanding the scope; when using `None`, `Secure` is required under current browser rules.
 
-`HttpOnly` không làm XSS trở nên vô hại: mã chạy trong trang vẫn có thể gửi yêu cầu bằng phiên hiện tại dù không đọc được giá trị cookie. Cookie tự gửi cũng khiến các thao tác thay đổi trạng thái cần biện pháp chống CSRF phù hợp. Thuộc tính cookie bổ sung bảo vệ nhưng không thay thế kiểm soát ứng dụng.
+`HttpOnly` does not render XSS harmless: code running in the page can still send requests using the current session even without reading the cookie value. Automatically sent cookies also mean state-changing operations need appropriate CSRF protections. Cookie attributes add defense but do not replace application controls.
 
-`Path` không phải ranh giới cấp quyền cho tài nguyên. Máy chủ vẫn phải kiểm tra quyền ở endpoint, không coi việc cookie được gửi đến một đường dẫn là bằng chứng người dùng được phép thực hiện mọi thao tác ở đó.
+`Path` is not an authorization boundary for resources. The server must still check permissions at the endpoint, not treat the fact that a cookie was sent to a path as proof that the user is allowed to perform every operation there.
 
-## 6. Chỉ chấp nhận cơ chế truyền ID đã thiết kế
+## 6. Only Accept the Designed ID Transmission Mechanism
 
-Không đặt session ID trong URL như:
+Do not place the session ID in URLs such as:
 
 ```text
 /profile?sessionId={secret}
 /account;jsessionid={secret}
 ```
 
-ID trong URL có thể đi vào lịch sử, liên kết được chia sẻ, bookmark hoặc hệ thống ghi log. URL rewriting cũng có thể tạo thêm cách nhận ID ngoài cookie mà nhóm phát triển không để ý.
+IDs in URLs can enter browser history, shared links, bookmarks, or logging systems. URL rewriting can also create an extra way to accept IDs outside cookies that the development team overlooks.
 
-Nếu ứng dụng chọn cookie là cơ chế quản lý phiên, cần kiểm tra cả những đường mà framework có thể chấp nhận để tránh vô tình tiếp nhận ID từ query string hoặc đường dẫn. Không chỉ nhìn cơ chế mà giao diện đang sử dụng.
+If the application chooses cookies as its session management mechanism, it is necessary to inspect all paths the framework might accept to avoid accidentally accepting IDs from query strings or URL paths. Do not only look at the mechanism the UI is using.
 
-Lưu bearer session ID trong `localStorage` làm nó có thể được JavaScript cùng origin đọc. Nếu không có yêu cầu thực sự cần JavaScript xử lý bí mật đó, một cookie `HttpOnly` được cấu hình phù hợp thường có lợi thế về giới hạn khả năng đọc trực tiếp. Dù chọn mô hình nào, vẫn cần bảo vệ khỏi XSS và quản lý vòng đời phía máy chủ.
+Storing a bearer session ID in `localStorage` makes it readable by same-origin JavaScript. Unless there is a genuine requirement for JavaScript to handle that secret, a properly configured `HttpOnly` cookie generally has advantages in limiting direct readability. Regardless of the chosen model, XSS protection and server-side lifecycle management are still needed.
 
-Một session ID không nên được gửi cho dịch vụ phân tích, công cụ ghi hình phiên, nền tảng hỗ trợ hoặc bên thứ ba không cần dùng nó. Các lớp reverse proxy, CDN, APM và error tracking cũng cần che cookie hoặc header chứa bí mật.
+A session ID should not be sent to analytics services, session replay tools, support platforms, or third parties that do not need to use it. Reverse proxies, CDNs, APMs, and error tracking layers must also mask cookies or headers containing secrets.
 
-## 7. Máy chủ phải xác minh điều gì ở mỗi yêu cầu?
+## 7. What Must the Server Verify on Every Request?
 
-Có cookie đúng tên không đồng nghĩa có phiên hợp lệ. Một luồng kiểm tra khái niệm:
-
-```text
-rawId = đọc cookie đúng cơ chế đã chọn
-nếu thiếu: xử lý như chưa có phiên
-nếu sai định dạng hoặc quá dài: từ chối theo chính sách
-
-session = tra cứu từ rawId bằng cơ chế của session manager
-nếu không tồn tại: không chấp nhận là phiên đã xác thực
-nếu đã thu hồi hoặc hết hạn: từ chối
-nếu tài khoản/ngữ cảnh bảo mật mất hiệu lực: xử lý theo chính sách
-nếu mức xác thực chưa đủ cho tài nguyên: yêu cầu bước bổ sung
-
-khôi phục chủ thể từ dữ liệu đáng tin cậy
-kiểm tra tenant, quyền và điều kiện nghiệp vụ
-cập nhật hoạt động hợp lệ theo chính sách
-```
-
-Session ID vẫn là đầu vào không đáng tin cậy. Cần giới hạn kích thước, cú pháp và xử lý dữ liệu bằng API an toàn. Không nối nó trực tiếp vào câu SQL, tên file hoặc lệnh hệ thống.
-
-Với ID phân biệt hoa thường, không tự chuyển sang chữ thường hoặc chuẩn hóa tùy tiện. Nếu dùng Base64, quy tắc mã hóa và giải mã phải nhất quán. Việc cắt chuỗi hoặc chấp nhận nhiều dạng không được thiết kế có thể làm sai ánh xạ.
-
-ID lạ không được tự tạo thành một phiên đã xác thực. Một ứng dụng có thể tạo phiên ẩn danh mới cho chức năng công khai, nhưng phải dùng ID do máy chủ sinh và giữ trạng thái ẩn danh. Không gắn quyền của một tài khoản vào ID do khách tự chọn.
-
-Không lấy `subjectId`, vai trò hoặc mức MFA từ dữ liệu khách gửi kèm chỉ vì ID đã tra cứu được. Những giá trị đó phải đến từ bản ghi phiên và cơ chế chính sách đáng tin cậy.
-
-Nếu kho phiên không truy cập được, đó là lỗi hạ tầng chứ chưa chắc là phiên hết hạn. Hệ thống cần xử lý theo thiết kế mà không cấp quyền khi chưa xác minh được. Không dùng dữ liệu tùy ý trong cookie như một phương án dự phòng để cho phép truy cập.
-
-## 8. Lưu session ID và giới hạn lộ dữ liệu phía máy chủ
-
-Kho phiên phải được bảo vệ vì dữ liệu trong đó có thể cho phép mạo danh. Một số hệ thống lưu ID nguyên bản trong kho được kiểm soát chặt; một thiết kế khác lưu một verifier hoặc digest để giảm khả năng dùng lại token khi chỉ lộ dữ liệu đọc.
-
-Ví dụ khái niệm cho một token ngẫu nhiên có entropy cao:
+Having a cookie with the right name does not mean having a valid session. A conceptual verification flow:
 
 ```text
-Trình duyệt giữ: rawSessionToken
-Máy chủ tra cứu bằng: SHA-256(rawSessionToken)
-Máy chủ lưu: dữ liệu phiên và digest, không lưu rawSessionToken cạnh digest
+rawId = read cookie from the chosen mechanism only
+if missing: treat as no session
+if malformed or too long: reject per policy
+
+session = look up from rawId via session manager mechanism
+if not found: do not accept as an authenticated session
+if revoked or expired: reject
+if account/security context is invalidated: handle per policy
+if authentication level is insufficient for resource: require additional step
+
+restore subject from trusted data
+check tenant, permissions, and business conditions
+update valid activity per policy
 ```
 
-Đây là lựa chọn kiến trúc, không phải chỉ thị thay cách lưu nội bộ của mọi framework. OWASP mô tả lưu verifier một chiều cho trường hợp cần giảm tác động của việc lộ kho đọc, và lưu ý hash nhanh có thể phù hợp cho bí mật ngẫu nhiên entropy cao. Điều này khác với mật khẩu do người dùng chọn. [OWASP — Server-Side Session Token Storage](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html#server-side-session-token-storage)
+The session ID is still untrusted input. Size and syntax must be bounded, and the data must be handled via safe APIs. Do not concatenate it directly into SQL queries, filenames, or system commands.
 
-Cần giữ đúng chiều sử dụng: khách gửi token nguyên bản, máy chủ mới tính dữ liệu tra cứu. Nếu máy chủ cũng chấp nhận chính digest như bearer token, việc lộ digest lại đủ để sử dụng phiên và lợi ích thiết kế bị mất.
+For case-sensitive IDs, do not automatically lowercase or arbitrarily normalize them. If Base64 is used, encoding and decoding rules must be consistent. Truncating strings or accepting multiple undesigned forms can cause erroneous mappings.
 
-Lưu một chiều không bảo vệ trước cookie đã bị lấy, quyền ghi vào kho hoặc việc ứng dụng bị chiếm quyền thực thi. Ngoài ra, một bản sao log vô tình ghi raw token cũng có thể làm mất lợi ích của cách lưu này.
+An unrecognized ID must not automatically create an authenticated session. An application may create a new anonymous session for public features, but must use a server-generated ID and maintain anonymous state. Do not bind an account's privileges to an ID chosen by the client.
 
-Đối với giao diện liệt kê thiết bị hoặc chức năng hỗ trợ, dùng mã tham chiếu riêng không có quyền xác thực. Endpoint thu hồi một phiên bằng mã tham chiếu vẫn phải kiểm tra chủ thể đang thao tác có quyền trên bản ghi đó.
+Do not take `subjectId`, roles, or MFA level from accompanying client-sent data simply because the ID was successfully looked up. Those values must come from the session record and trusted policy mechanisms.
 
-## 9. Đổi ID để ngăn session fixation
+If the session store is unreachable, that is an infrastructure failure rather than necessarily an expired session. The system needs to handle it as designed without granting access when verification cannot be performed. Do not use arbitrary data in cookies as a fallback to allow access.
 
-**Session fixation** xảy ra khi kẻ tấn công biết hoặc áp đặt một định danh từ trước, sau đó ứng dụng giữ nguyên định danh đó khi nạn nhân xác thực. Nếu ID cũ trở thành bằng chứng cho phiên đã đăng nhập, kẻ biết ID có thể dùng nó.
+## 8. Storing Session IDs and Limiting Server-Side Data Exposure
 
-Một mốc cần bảo vệ là chuyển từ phiên ẩn danh hoặc tiền xác thực sang phiên đầy đủ:
+The session store must be protected because data in it can allow impersonation. Some systems store the raw ID in a tightly controlled store; another design stores a verifier or digest to reduce token reuse capability if only read access is exposed.
+
+Conceptual example for a high-entropy random token:
 
 ```text
-Trước xác thực:
-    ID_old -> phiên ẩn danh hoặc chỉ được tiếp tục MFA
-
-Sau khi đủ điều kiện:
-    ID_new -> phiên được phép theo kết quả xác thực
-    ID_old -> không còn được dùng như phiên đã xác thực
+Browser holds: rawSessionToken
+Server looks up via: SHA-256(rawSessionToken)
+Server stores: session data and digest, without storing rawSessionToken alongside digest
 ```
 
-Việc đổi ID phải do cơ chế phiên thực hiện cùng với chuyển trạng thái bảo mật. Chỉ đặt cookie mới nhưng vẫn để ID cũ truy cập cùng phiên đầy đủ không giải quyết được việc người khác biết ID cũ.
+This is an architectural choice, not a directive to replace the internal storage of every framework. OWASP describes storing a one-way verifier when mitigating the impact of a read-only store leak, and notes that a fast hash can be suitable for high-entropy random secrets. This differs from user-chosen passwords. [OWASP — Server-Side Session Token Storage](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html#server-side-session-token-storage)
 
-Sau thay đổi mức đặc quyền hoặc kết quả xác thực nhạy cảm, cần áp dụng chính sách đổi ID và làm mất hiệu lực trạng thái cũ phù hợp. Không dùng một cờ MFA toàn cục khiến tất cả phiên của người dùng đều được nâng mức sau một challenge ở một trình duyệt.
+The direction of use must be preserved: the client sends the raw token, and only the server computes the lookup data. If the server also accepts the digest itself as a bearer token, leaking the digest becomes sufficient to use the session and the design benefit is lost.
 
-Trong Jakarta Servlet, `HttpServletRequest.changeSessionId()` đổi ID của phiên hiện có và trả ID mới. Gọi khi chưa có phiên sẽ gây lỗi theo hợp đồng API. Đây là thao tác đổi ID, không tự thay thế xác minh tài khoản hay chính sách đăng nhập. [Jakarta Servlet 6.1 — HttpServletRequest](https://jakarta.ee/specifications/servlet/6.1/apidocs/jakarta.servlet/jakarta/servlet/http/HttpServletRequest.html#changeSessionId())
+One-way storage does not protect against an already stolen cookie, write access to the store, or execution compromise of the application. Additionally, a log entry that accidentally records the raw token can negate the benefit of this storage approach.
 
-Ví dụ một thao tác API riêng lẻ:
+For device-listing UIs or support functions, use a separate reference code without authentication capability. An endpoint revoking a session by reference code must still verify that the acting subject has permission on that record.
+
+## 9. Rotating IDs to Prevent Session Fixation
+
+**Session fixation** occurs when an attacker knows or imposes an identifier beforehand, and then the application keeps that same identifier when the victim authenticates. If the old ID becomes evidence for the logged-in session, the party knowing the ID can use it.
+
+One boundary that must be protected is transitioning from an anonymous or pre-authenticated session to a full session:
+
+```text
+Before authentication:
+    ID_old -> anonymous session or only allowed to continue MFA
+
+After meeting conditions:
+    ID_new -> session permitted per authentication result
+    ID_old -> no longer usable as an authenticated session
+```
+
+ID rotation must be performed by the session mechanism together with the security state transition. Merely setting a new cookie while still letting the old ID access the same full session does not solve the issue of someone else knowing the old ID.
+
+After a privilege level change or sensitive authentication result, an appropriate ID rotation and old-state invalidation policy must be applied. Do not use a global MFA flag that elevates all of a user's sessions after a challenge in one browser.
+
+In Jakarta Servlet, `HttpServletRequest.changeSessionId()` changes the ID of the existing session and returns the new ID. Calling it when there is no session throws an error per the API contract. This is an ID rotation operation; it does not replace account verification or login policy. [Jakarta Servlet 6.1 — HttpServletRequest](https://jakarta.ee/specifications/servlet/6.1/apidocs/jakarta.servlet/jakarta/servlet/http/HttpServletRequest.html#changeSessionId())
+
+Example of a standalone API operation:
 
 ```java
-// Chỉ dùng tại điểm chuyển trạng thái đã được luồng xác thực cho phép.
-// request phải đang có một HttpSession hợp lệ.
+// Use only at a state transition point permitted by the authentication flow.
+// request must already have a valid HttpSession.
 request.changeSessionId();
 ```
 
-Khi dùng Spring Security, cơ chế chống fixation và lưu trạng thái xác thực phải đi theo session strategy và cấu hình tương ứng. Một controller tự tạo session hoặc tự đặt `subjectId` không mặc nhiên hoàn thành cơ chế đăng nhập của framework. [Spring Security — Authentication Persistence and Session Management](https://docs.spring.io/spring-security/reference/servlet/authentication/session-management.html)
+When using Spring Security, fixation protection and authentication state persistence must follow the corresponding session strategy and configuration. A controller manually creating a session or setting `subjectId` does not inherently complete the framework's login mechanism. [Spring Security — Authentication Persistence and Session Management](https://docs.spring.io/spring-security/reference/servlet/authentication/session-management.html)
 
-Trong môi trường nhiều yêu cầu song song, đổi ID còn cần xử lý các yêu cầu đang dùng ID cũ. Không duy trì một ánh xạ ID cũ sang phiên đã nâng quyền vô thời hạn để tránh lỗi giao diện. Nếu có khoảng chuyển tiếp, phải đánh giá rõ khả năng truy cập bằng ID cũ và phạm vi mà chính sách cho phép.
+In an environment with many concurrent requests, ID rotation also needs to handle in-flight requests using the old ID. Do not maintain an indefinite mapping from the old ID to the privilege-elevated session just to avoid UI errors. If a transition grace window exists, the ability to access via the old ID and the policy-permitted scope must be clearly evaluated.
 
-## 10. Hết hạn và thu hồi là thuộc tính phía máy chủ
+## 10. Expiration and Revocation Are Server-Side Properties
 
-Cookie có thể vẫn nằm trong trình duyệt sau khi bản ghi phiên không còn hợp lệ. Ngược lại, cookie biến mất khỏi một trình duyệt không có nghĩa bản sao session ID ở nơi khác đã bị thu hồi.
+A cookie may still sit in the browser after the session record is no longer valid. Conversely, a cookie disappearing from one browser does not mean copies of the session ID elsewhere have been revoked.
 
-Các thời điểm thường cần phân biệt:
+Timestamps or durations that usually need to be distinguished:
 
-| Thời điểm hoặc khoảng thời gian | Ý nghĩa |
+| Timestamp or Duration | Meaning |
 |---|---|
-| `createdAt` | Phiên gốc được thiết lập lúc nào |
-| `idIssuedAt` nếu cần | Định danh hiện tại được sinh hoặc đổi lúc nào |
-| Idle timeout | Giới hạn không có hoạt động được chính sách công nhận |
-| Absolute timeout | Giới hạn tổng thời gian phiên tồn tại |
-| `authenticatedAt` hoặc thời điểm xác minh bổ sung | Độ mới của bằng chứng xác thực |
-| `revokedAt` | Phiên đã bị thu hồi chủ động |
+| `createdAt` | When the original session was established |
+| `idIssuedAt` if needed | When the current identifier was generated or rotated |
+| Idle timeout | Limit of inactivity not recognized by policy |
+| Absolute timeout | Limit on total time the session exists |
+| `authenticatedAt` or additional verification time | Freshness of authentication evidence |
+| `revokedAt` | Session was actively revoked |
 
-Đổi session ID không nên tự đặt lại mốc bắt đầu giới hạn tuyệt đối nếu chính sách không cho phép. Nếu mỗi lần đổi ID kéo dài vô hạn tuổi thọ phiên, giới hạn tuyệt đối mất ý nghĩa.
+Rotating the session ID should not automatically reset the start timestamp of the absolute limit unless policy allows it. If every ID rotation indefinitely extends session lifetime, the absolute limit loses its meaning.
 
-Kiểm tra idle timeout trước khi cập nhật thời điểm hoạt động. Nếu vừa nhận yêu cầu đã luôn gán `lastActivityAt = now` rồi mới kiểm tra, phiên có thể không bao giờ bị coi là hết hạn do không hoạt động. Cũng cần xác định polling nền có được tính là hoạt động duy trì phiên hay không.
+Check the idle timeout before updating the activity timestamp. If upon receiving a request the system always sets `lastActivityAt = now` and checks afterward, a session may never be considered expired due to inactivity. It is also necessary to define whether background polling counts as session-maintaining activity.
 
-NIST xem việc duy trì phiên dựa trên bí mật phiên và yêu cầu quản lý giới hạn phiên, xác thực lại theo mức bảo đảm tương ứng. Không suy ra việc khách còn giữ cookie là đủ để tiếp tục một phiên đã hết điều kiện. [NIST SP 800-63B-4 — Session Management](https://pages.nist.gov/800-63-4/sp800-63b.html#session)
+NIST views session continuity as relying on a session secret and requires managing session limits and reauthentication per the corresponding assurance level. Do not infer that a client still holding a cookie is sufficient to continue a session whose conditions have expired. [NIST SP 800-63B-4 — Session Management](https://pages.nist.gov/800-63-4/sp800-63b.html#session)
 
-Cookie không có `Expires` hoặc `Max-Age` có thể được gọi là session cookie theo hành vi trình duyệt, nhưng không nên dùng việc đóng trình duyệt như cơ chế hết hạn bảo mật duy nhất. Khôi phục phiên trình duyệt và các hành vi khách khác cần được tính đến; máy chủ vẫn phải tự thực thi thời hạn.
+A cookie without `Expires` or `Max-Age` may be called a session cookie in terms of browser behavior, but closing the browser should not be used as the sole security expiration mechanism. Browser session restore and other client behaviors must be accounted for; the server must still enforce expiration itself.
 
-### Đăng xuất
+### Logout
 
-Một luồng đăng xuất cần làm mất hiệu lực phiên phía máy chủ và xóa cookie với phạm vi phù hợp. Ví dụ thao tác Servlet:
+A logout flow needs to invalidate the server-side session and delete the cookie with the matching scope. Example Servlet operation:
 
 ```java
 HttpSession session = request.getSession(false);
@@ -283,54 +283,54 @@ if (session != null) {
 }
 ```
 
-`invalidate()` làm mất hiệu lực `HttpSession` theo hợp đồng API. Ví dụ không đại diện cho toàn bộ logout của một framework hoặc việc thu hồi token ở hệ thống khác. [Jakarta Servlet 6.1 — HttpSession](https://jakarta.ee/specifications/servlet/6.1/apidocs/jakarta.servlet/jakarta/servlet/http/HttpSession.html#invalidate())
+`invalidate()` invalidates the `HttpSession` per the API contract. The example does not represent a framework's entire logout or token revocation in other systems. [Jakarta Servlet 6.1 — HttpSession](https://jakarta.ee/specifications/servlet/6.1/apidocs/jakarta.servlet/jakarta/servlet/http/HttpSession.html#invalidate())
 
-Cookie minh họa được xóa bằng cùng tên và phạm vi đã chọn:
+The illustrative cookie is deleted using the same name and chosen scope:
 
 ```http
 Set-Cookie: __Host-session=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=Lax
 ```
 
-Đăng xuất một phiên khác với đăng xuất mọi phiên của tài khoản. Tương tự, làm mất hiệu lực các yêu cầu tiếp theo không tự hoàn tác một giao dịch nghiệp vụ đã được chấp nhận trước thời điểm thu hồi.
+Logging out of one session is different from logging out of all sessions of an account. Similarly, invalidating subsequent requests does not automatically undo a business transaction that was already accepted prior to revocation.
 
-## 11. Nhiều máy chủ, nhiều ứng dụng và SSO
+## 11. Multiple Servers, Multiple Applications, and SSO
 
-Khi ứng dụng chạy trên nhiều node, một session ID hợp lệ phải được diễn giải nhất quán trong phạm vi triển khai. Các lựa chọn có thể là kho phiên dùng chung, sao chép trạng thái hoặc cơ chế định tuyến theo thiết kế.
+When an application runs across multiple nodes, a valid session ID must be interpreted consistently within the deployment scope. Options may include a shared session store, state replication, or routing mechanisms per design.
 
-Sticky session chỉ giúp một khách thường đến cùng node; nó không tự giải quyết sao lưu, thu hồi toàn cụm hoặc trường hợp node đó ngừng hoạt động. Nếu các node giữ cache, cần biết khoảng thời gian một trạng thái đã thu hồi còn có thể được chấp nhận.
+Sticky sessions only help a client typically reach the same node; they do not automatically solve backup, cluster-wide revocation, or what happens when that node goes down. If nodes keep caches, one must know the window during which a revoked state might still be accepted.
 
-Thông tin IP và User-Agent có thể giúp phát hiện bất thường nhưng không phải bằng chứng sở hữu phiên mạnh. IP có thể thay đổi khi chuyển mạng, còn một số thuộc tính có thể bị giả mạo. Ràng buộc cứng theo IP mà không xét bối cảnh dễ làm mất phiên hợp lệ.
+IP and User-Agent information can help detect anomalies but are not strong proof of session ownership. IP addresses can change when switching networks, and some attributes can be spoofed. Hard binding to IP without considering context easily breaks valid sessions.
 
-Trong SSO, phiên tại IdP và phiên tại mỗi ứng dụng thường là các trạng thái khác nhau. Không cần chia sẻ cùng bearer session ID hoặc mở cookie cho toàn bộ miền cha để có trải nghiệm đăng nhập chung. Luồng liên kết danh tính nên dùng giao thức và cơ chế tương ứng.
+In SSO, the session at the IdP and the session at each application are usually separate states. It is not necessary to share the same bearer session ID or open cookies to the entire parent domain to provide a unified login experience. Identity federation flows should use the appropriate protocols and mechanisms.
 
-Đăng xuất ứng dụng A không tự chứng minh phiên ở IdP, ứng dụng B hoặc access token của API đều đã bị thu hồi. Phải xác định phạm vi logout và cơ chế thông báo giữa các thành phần, rồi diễn đạt kết quả đúng với khả năng thực tế.
+Logging out of application A does not by itself prove that the session at the IdP, application B, or API access tokens have all been revoked. The logout scope and notification mechanism between components must be defined, and the results communicated accurately according to actual capability.
 
-## 12. Kiểm toán và những lỗi cần nhận ra
+## 12. Auditing and Mistakes to Recognize
 
-Các sự kiện tạo, đổi, hết hạn và thu hồi phiên giúp theo dõi vòng đời truy cập. Có thể dùng một mã tương quan riêng cho kiểm toán:
+Session creation, rotation, expiration, and revocation events help track the access lifecycle. A separate correlation code can be used for auditing:
 
 ```text
 eventType: SESSION_REVOKED
-sessionReference: mã tham chiếu không dùng làm bearer credential
-subjectId: chủ thể của phiên
-actorId: chủ thể thực hiện thao tác thu hồi
-reason: lý do được định nghĩa
-occurredAt: thời điểm xử lý
+sessionReference: reference code not used as bearer credential
+subjectId: session subject
+actorId: subject performing revocation
+reason: defined reason
+occurredAt: processing timestamp
 ```
 
-Không ghi toàn bộ session ID, cookie hoặc header xác thực vào log. Nhân viên cần xem lịch sử hỗ trợ không mặc nhiên cần quyền lấy bí mật phiên. Cần kiểm tra cả log ở proxy và công cụ quan sát, không chỉ lệnh ghi log trong mã ứng dụng.
+Do not log full session IDs, cookies, or authentication headers. Support staff who need to view history do not inherently need permission to obtain session secrets. Logs in proxies and observability tools must also be checked, not just logging calls in application code.
 
-Những tình huống sau giúp kiểm chứng thiết kế:
+The following scenarios help verify the design:
 
-1. ID do khách tự chọn không được nâng thành phiên đã xác thực.
-2. Sau đăng nhập hoặc chuyển mức cần đổi ID, giá trị cũ không dùng được như phiên đầy đủ.
-3. Xóa cookie ở một trình duyệt không phải bằng chứng duy nhất cho việc thu hồi phía máy chủ.
-4. Cookie còn tồn tại nhưng phiên đã hết hạn vẫn bị từ chối.
-5. Hai phiên của cùng tài khoản có thể được phân biệt và thu hồi theo phạm vi chính sách.
-6. Một ID hợp lệ không cho phép bỏ qua kiểm tra quyền hoặc vượt tenant.
-7. Log, trace, URL và dữ liệu hỗ trợ không chứa bearer session ID dùng thật.
-8. Kho phiên gặp lỗi không làm máy chủ chấp nhận một danh tính do khách tự khai.
-9. Thu hồi hoặc đổi ID có hành vi rõ trên mọi node và đối với yêu cầu đang chạy song song.
-10. Phiên SSO, phiên ứng dụng và token API được quản lý theo đúng ranh giới đã thiết kế.
+1. An ID chosen by the client is not elevated into an authenticated session.
+2. After login or a transition requiring ID rotation, the old value cannot be used as a full session.
+3. Deleting a cookie in one browser is not the sole evidence of server-side revocation.
+4. A cookie still exists, yet an expired session is still rejected.
+5. Two sessions of the same account can be distinguished and revoked according to policy scope.
+6. A valid ID does not allow bypassing permission checks or crossing tenants.
+7. Logs, traces, URLs, and support data do not contain real, active bearer session IDs.
+8. A session store failure does not cause the server to accept a client-claimed identity.
+9. Revocation or ID rotation behaves clearly across all nodes and for concurrent in-flight requests.
+10. SSO sessions, application sessions, and API tokens are managed within their designed boundaries.
 
-Một session identifier có giá trị bảo mật khi cả cách sinh, cách truyền và cách chấp nhận nó cùng giữ được điều kiện: khó đoán, không bị tiết lộ và chỉ đại diện cho một phiên còn được phép sử dụng trong phạm vi chính sách.
+A session identifier has security value when its generation, transmission, and acceptance together uphold these conditions: hard to guess, undisclosed, and representing only a session still permitted for use within policy scope.

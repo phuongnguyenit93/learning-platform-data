@@ -1,21 +1,21 @@
-# Không tin header identity từ client
+# Never Trust Client-Supplied Identity Headers
 
-> **Chương:** API gateway  
-> **Module:** SECURITY_TOKEN_SECURITY_FUNDAMENTALS — mô hình tin cậy và vòng đời token, JWT, opaque token, access/refresh token trong xác thực, phân quyền và OAuth 2.0/OIDC.
+> **Chapter:** API gateway  
+> **Module:** SECURITY_TOKEN_SECURITY_FUNDAMENTALS — trust models and token lifecycle, JWT, opaque tokens, access/refresh tokens in authentication, authorization, and OAuth 2.0/OIDC.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích vì sao các HTTP header như **X-User-Id**, **X-Role**, **X-Authenticated-User** hoặc **X-Forwarded-User** do client gửi không chứng minh được danh tính.
-2. Xác định ranh giới tin cậy giữa client, API gateway, identity provider và dịch vụ phía sau.
-3. Thiết kế luồng xác thực access token, kiểm tra claims/scope/audience, loại bỏ header giả và chuyển tiếp ngữ cảnh danh tính một cách an toàn.
-4. Phân biệt hai kiến trúc: backend tự kiểm tra access token và backend nhận ngữ cảnh danh tính từ gateway qua kênh đã xác thực.
-5. Kiểm thử các tình huống giả mạo danh tính, leo thang quyền, bypass gateway và cấu hình proxy sai.
+1. Explain why HTTP headers such as **X-User-Id**, **X-Role**, **X-Authenticated-User**, or **X-Forwarded-User** sent by a client do not prove identity.
+2. Identify trust boundaries among client, API gateway, identity provider, and backend services.
+3. Design access token verification flows, validate claims/scope/audience, strip spoofed headers, and propagate identity context safely.
+4. Distinguish two architectures: backends verifying access tokens directly vs. backends receiving identity context from the gateway over an authenticated channel.
+5. Test scenarios involving identity spoofing, privilege escalation, gateway bypass, and proxy misconfiguration.
 
-## 1. Vấn đề: Header có thể do bất kỳ client nào tự đặt
+## 1. The Problem: Any Client Can Set Any Header
 
-HTTP header là dữ liệu của request. Trên đường đi từ trình duyệt, ứng dụng di động, script hoặc một máy bên ngoài đến API gateway, client có thể tự thêm header với tên và giá trị tùy ý:
+HTTP headers are request data. On the path from a browser, mobile app, script, or external host to an API gateway, a client can add headers with arbitrary names and values:
 
 ~~~http
 GET /api/orders/me HTTP/1.1
@@ -25,94 +25,94 @@ X-Role: ADMIN
 X-Authenticated-User: alice
 ~~~
 
-Các chuỗi **1**, **ADMIN**, **alice** trong ví dụ trên chỉ là *lời khai của bên gửi*. Nếu gateway hoặc backend dùng chúng làm danh tính đã xác thực, kẻ tấn công có thể giả làm người dùng khác hoặc tự nhận quyền quản trị.
+The strings **1**, **ADMIN**, and **alice** in the example above are merely *assertions by the sender*. If the gateway or backend treats them as verified identity, an attacker can impersonate another user or claim administrator privileges.
 
-Một lỗi thường gặp:
+A common mistake:
 
 ~~~text
-Client tự đặt X-User-Id: victim
+Client sets X-User-Id: victim
          |
          v
-API gateway chuyển nguyên header
+API gateway forwards the header untouched
          |
          v
-Orders Service đọc X-User-Id và trả đơn hàng của victim
+Orders Service reads X-User-Id and returns victim's orders
 ~~~
 
-Lỗi không nằm ở tên header; lỗi nằm ở quyết định **tin dữ liệu chưa được chứng thực như một danh tính bảo mật**. Đổi tên thành **X-Internal-User**, **X-Auth-User** hay **X-Verified-Subject** cũng không an toàn nếu client vẫn có thể gửi giá trị đó và hệ thống vẫn tin nó.
+The flaw is not in the header name; the flaw lies in deciding to **trust unverified data as a security identity**. Renaming it to **X-Internal-User**, **X-Auth-User**, or **X-Verified-Subject** is equally unsafe if clients can still send that value and the system trusts it.
 
-### Phân biệt dữ liệu và bằng chứng xác thực
+### Separating Data from Authentication Proof
 
-| Thông tin nhận được | Có thể dùng để làm gì? | Điều kiện để tin cậy |
+| Received Information | What Can It Be Used For? | Conditions for Trust |
 |---|---|---|
-| **X-User-Id**, **X-Role** từ Internet | Dữ liệu request không tin cậy; thường phải loại bỏ | Không được dùng trực tiếp làm principal hoặc quyền |
-| **Authorization: Bearer ...** | Credential để bắt đầu bước xác thực | Phải xác minh token hợp lệ, đúng issuer, audience, thời hạn và quyền |
-| Claim **sub** trong JWT | Định danh chủ thể của token | Chỉ đáng tin sau khi kiểm tra chữ ký, thuật toán, issuer, audience và các ràng buộc liên quan |
-| Claim **scope/scp** hoặc quyền trong token | Dữ liệu đầu vào cho phân quyền | Chỉ dùng sau xác thực và ánh xạ theo chính sách API |
-| Header identity do gateway tạo | Ngữ cảnh danh tính cho dịch vụ tin cậy | Gateway phải tự xác thực nguồn danh tính, xóa giá trị client gửi; backend xác thực gateway và chặn truy cập bypass |
-| **X-Forwarded-For**, **Forwarded**, **X-Forwarded-Proto** | Thông tin proxy về IP/protocol gốc | Chỉ tin chuỗi proxy được quản lý; không thay thế xác thực người dùng |
+| **X-User-Id**, **X-Role** from the Internet | Untrusted request data; usually must be stripped | Must never be used directly as principal or permissions |
+| **Authorization: Bearer ...** | Credential to initiate authentication | Must verify valid token, right issuer, audience, expiration, and permissions |
+| Claim **sub** in a JWT | Token's subject identifier | Trustworthy only after verifying signature, algorithm, issuer, audience, and related constraints |
+| Claim **scope/scp** or permissions in a token | Input for authorization | Use only after authentication and mapping per API policy |
+| Gateway-generated identity header | Identity context for trusted services | Gateway must verify the identity source itself and strip client-sent values; backend authenticates gateway and blocks bypass access |
+| **X-Forwarded-For**, **Forwarded**, **X-Forwarded-Proto** | Proxy metadata about original IP/protocol | Trust only managed proxy chains; never replaces user authentication |
 
-**Nguyên tắc:** Hệ thống cần xác minh *ai đã xác nhận danh tính và bằng cách nào*, thay vì chỉ xem một request đang chứa tên người dùng nào.
+**Principle:** The system must verify *who confirmed the identity and how*, rather than merely looking at whatever username appears in a request.
 
-## 2. Ranh giới tin cậy trong kiến trúc API gateway
+## 2. Trust Boundaries in an API Gateway Architecture
 
 ~~~mermaid
 flowchart LR
-    C["Client / Internet<br/>Request + header tùy ý"] -->|HTTPS| G["API gateway<br/>Chặn header giả<br/>Xác thực access token"]
-    I["Authorization Server / IdP<br/>JWKS hoặc introspection"] -->|Thông tin xác minh| G
-    G -->|mTLS / mạng nội bộ có kiểm soát| S["Orders Service<br/>Kiểm tra nguồn + phân quyền"]
-    C -.->|"Giả mạo X-Role: ADMIN"| G
+    C["Client / Internet<br/>Request + arbitrary headers"] -->|HTTPS| G["API gateway<br/>Strip spoofed headers<br/>Verify access token"]
+    I["Authorization Server / IdP<br/>JWKS or introspection"] -->|Verification info| G
+    G -->|mTLS / controlled internal network| S["Orders Service<br/>Verify origin + authorize"]
+    C -.->|"Spoofed X-Role: ADMIN"| G
 ~~~
 
-Có ba ranh giới cần phân biệt:
+Three boundaries must be distinguished:
 
-- **Client → Gateway:** Mặc định mọi header do client kiểm soát đều không tin cậy. HTTPS bảo vệ request khi truyền đi, nhưng không biến header tự khai thành bằng chứng danh tính.
-- **Gateway → Backend:** Gateway có thể là thành phần thực thi xác thực, nhưng backend cần xác minh request thật sự đến từ gateway đáng tin cậy. Dịch vụ không được mở một đường truy cập khác khiến kẻ tấn công gửi thẳng header identity giả.
-- **IdP/Authorization Server → Gateway hoặc Backend:** JWT được xác minh bằng khóa/thuật toán phù hợp; opaque access token được kiểm tra qua cơ chế introspection được bảo vệ. Chỉ sau kiểm tra mới có thể tạo principal, scopes và ngữ cảnh tenant.
+- **Client → Gateway:** By default, all client-controlled headers are untrusted. HTTPS protects requests in transit, yet does not turn self-asserted headers into identity proof.
+- **Gateway → Backend:** The gateway may enforce authentication, yet backends must verify the request truly came from a trusted gateway. Services must not expose an alternate entry path letting attackers send spoofed identity headers directly.
+- **IdP/Authorization Server → Gateway or Backend:** JWTs are verified with appropriate keys/algorithms; opaque access tokens are checked via a protected introspection mechanism. Only after verification can principals, scopes, and tenant context be established.
 
-Một gateway được đặt ở phía trước tất cả API **chưa đủ** để đảm bảo ranh giới tin cậy. Nếu backend vẫn lộ ra Internet, ingress phụ, load balancer khác hoặc cổng debug chưa khóa, kẻ tấn công có thể bỏ qua gateway.
+Simply placing a gateway in front of all APIs **is not enough** to guarantee the trust boundary. If a backend remains exposed to the Internet, a secondary ingress, another load balancer, or an unclosed debug port, attackers can bypass the gateway.
 
-## 3. Kịch bản tấn công và hậu quả
+## 3. Attack Scenarios and Consequences
 
-### 3.1. Mạo danh người dùng (identity spoofing)
+### 3.1. Identity Spoofing
 
-Backend lấy ID người dùng từ header để truy vấn dữ liệu:
+A backend reads a user ID directly from a header to query data:
 
 ~~~java
-// Sai: người gọi có thể tự đặt X-User-Id.
+// Wrong: callers can set X-User-Id themselves.
 @GetMapping("/orders/me")
 public List<Order> myOrders(@RequestHeader("X-User-Id") String userId) {
     return orderService.findByOwner(userId);
 }
 ~~~
 
-Người dùng A chỉ cần đổi header thành ID của B để yêu cầu dữ liệu B, nếu không có bước kiểm tra khác. Đây có thể trở thành lỗi **broken object level authorization (BOLA/IDOR)**.
+User A simply changes the header to B's ID to request B's data if no further check exists. This becomes a **broken object level authorization (BOLA/IDOR)** vulnerability.
 
-### 3.2. Leo thang quyền (privilege escalation)
+### 3.2. Privilege Escalation
 
-Một dịch vụ dùng **X-Role: ADMIN** để cho phép thao tác quản trị. Client không có quyền vẫn có thể tự thêm header đó. Ngay cả khi gateway xác thực access token, việc giữ nguyên header quyền từ client vẫn có thể làm hỏng phân quyền.
+A service uses **X-Role: ADMIN** to permit administrative operations. Unprivileged clients can add that header themselves. Even if the gateway verifies an access token, leaving client-supplied role headers intact can subvert authorization.
 
-### 3.3. Nhầm nguồn danh tính giữa các proxy
+### 3.3. Identity Source Confusion Across Proxies
 
-Hệ thống nhiều lớp CDN → ingress → gateway → service có thể sử dụng cùng tên header. Nếu mỗi lớp **append**, **preserve** hoặc diễn giải header khác nhau, backend có thể chọn nhầm giá trị client đã gắn vào trước đó. Header trùng tên, khác chữ hoa/thường, nhiều giá trị hoặc cách xử lý dấu gạch dưới là các trường hợp phải kiểm thử theo stack thực tế.
+Multi-tier architectures like CDN → ingress → gateway → service may share header names. If layers **append**, **preserve**, or interpret headers differently, the backend may pick the client-attached value. Duplicate headers, differing casing, multi-valued headers, and underscore handling must all be tested against your actual stack.
 
-### 3.4. Bypass gateway và lạm dụng mạng nội bộ
+### 3.4. Gateway Bypass and Internal Network Abuse
 
-Một dịch vụ vốn chỉ tin **X-Verified-Subject** từ gateway được mở cổng trực tiếp qua Ingress khác. Kẻ tấn công gọi thẳng dịch vụ và gửi header này, khiến chính sách ở gateway bị bỏ qua. Việc đặt backend trong VPC, subnet riêng hoặc Kubernetes cluster là một lớp kiểm soát hữu ích nhưng không tự chứng minh danh tính thành phần gửi.
+A service configured to trust **X-Verified-Subject** from the gateway is inadvertently exposed directly through another Ingress. Attackers call the service directly and supply this header, bypassing gateway policies entirely. Placing backends inside a VPC, private subnet, or Kubernetes cluster is a useful control, yet does not itself prove the caller's identity.
 
-## 4. Luồng xử lý an toàn tại gateway
+## 4. Secure Request Handling Flow at the Gateway
 
-Gateway cần có quy trình rõ ràng, theo đúng thứ tự:
+The gateway needs a clear workflow in the right sequence:
 
-1. **Nhận request và chuẩn hóa header:** chặn request header lỗi, tên header không được hỗ trợ hoặc các dạng mơ hồ có thể gây khác biệt cách hiểu giữa gateway/backend.
-2. **Loại bỏ dữ liệu danh tính nội bộ do client cung cấp:** xóa tất cả header nội bộ mà hệ thống định dùng làm principal/quyền, kể cả trường hợp nhiều giá trị. Duy trì danh sách header cho từng ứng dụng, không chỉ một tên phổ biến.
-3. **Lấy credential hợp lệ:** ví dụ access token từ **Authorization: Bearer**; giới hạn nơi chấp nhận credential và xử lý trường hợp thiếu/trùng/không đúng định dạng.
-4. **Xác thực token:** kiểm tra chữ ký hoặc introspection, issuer, audience, thời gian và các chính sách có liên quan.
-5. **Tạo security principal từ kết quả đã xác thực:** lấy định danh người dùng hoặc client, scopes, tenant và các claim đã được cho phép; không lấy từ header identity trước đó.
-6. **Áp dụng chính sách tại gateway:** yêu cầu scope, route, quota và các điều kiện thích hợp. Backend vẫn cần kiểm tra quyền trên đối tượng/tài nguyên.
-7. **Chuyển tiếp an toàn:** hoặc giữ access token để backend tự xác thực, hoặc tạo header ngữ cảnh mới chỉ qua đường truyền có xác thực gateway; ghi log có chọn lọc, tránh lộ token.
+1. **Receive request and normalize headers:** reject malformed headers, unsupported header names, or ambiguities that cause divergent parsing between gateway and backend.
+2. **Strip client-supplied internal identity data:** remove all internal headers the system plans to use for principal/permissions, including multi-valued cases. Maintain a per-application header list rather than just one common name.
+3. **Extract a valid credential:** e.g., an access token from **Authorization: Bearer**; restrict accepted credential locations and handle missing/duplicate/malformed cases.
+4. **Verify the token:** validate signature or introspection, issuer, audience, timestamps, and relevant policies.
+5. **Construct the security principal from verified results:** take user or client identifier, scopes, tenant, and permitted claims; never read from prior identity headers.
+6. **Enforce gateway policies:** require scope, route, quota, and matching conditions. Backends must still enforce object/resource permissions.
+7. **Forward securely:** either preserve the access token for backend self-verification, or build fresh context headers only over a gateway-authenticated channel; log selectively without leaking tokens.
 
-Pseudocode minh họa:
+Illustrative pseudocode:
 
 ~~~text
 handle(request):
@@ -142,48 +142,48 @@ handle(request):
     if not permitted(claims.scopes, request.method, request.path):
         return 403
 
-    // Chỉ gateway được tạo ngữ cảnh này sau xác thực.
+    // Only the gateway may create this context after authentication.
     request["X-Verified-Subject"] = claims.sub
     request["X-Verified-Scope"] = normalize(claims.scopes)
 
     forward_to_backend_over_authenticated_channel(request)
 ~~~
 
-Pseudocode mô tả một phương án triển khai; **không đủ** nếu backend tin header từ mọi nguồn. Backend cần xác thực kết nối/danh tính workload của gateway (ví dụ mTLS) và không chấp nhận request đến từ bên ngoài qua đường khác. Nếu backend tự xác thực access token, có thể bỏ các header identity nội bộ và lấy principal trực tiếp từ token.
+The pseudocode illustrates one implementation approach; it is **insufficient** if the backend trusts headers from any source. The backend must authenticate the gateway's connection/workload identity (e.g., mTLS) and reject external requests arriving via other paths. If the backend verifies access tokens directly, internal identity headers can be omitted and the principal taken straight from the token.
 
-### Kiểm tra access token cụ thể
+### Concrete Access Token Verification
 
-Với **JWT access token**, tối thiểu cần:
+For **JWT access tokens**, verify at minimum:
 
-- Chỉ chấp nhận thuật toán đã cho phép và khóa xác thực gắn với issuer tin cậy; không lấy thuật toán tùy ý từ token để quyết định mức tin cậy.
-- Xác minh chữ ký, **iss**, **aud**, **exp**, **nbf** (nếu có), thời gian lệch cho phép ở mức hợp lý và các yêu cầu ứng dụng.
-- Hiểu **sub** là chủ thể được issuer định danh; không mặc định nó là một người dùng cuối nếu token cấp cho service/client.
-- Kiểm tra **scope/scp**, loại principal và tenant khi API có yêu cầu; không suy quyền quản trị chỉ từ tên người dùng.
-- Lưu ý JWT đã ký có thể còn hợp lệ đến khi hết hạn; khi cần thu hồi sớm, sử dụng chiến lược phù hợp như token ngắn hạn, kiểm tra trạng thái hoặc denylist có kiểm soát.
+- Accept only allowed algorithms and verification keys bound to a trusted issuer; never let an arbitrary token-specified algorithm dictate trust.
+- Verify signature, **iss**, **aud**, **exp**, **nbf** (if present), bounded clock skew, and application requirements.
+- Understand **sub** as the subject identified by the issuer; do not assume it is an end user if the token was issued to a service/client.
+- Verify **scope/scp**, principal type, and tenant when required by the API; never infer admin rights from usernames alone.
+- Keep in mind signed JWTs may remain valid until expiration; when early revocation is needed, apply suitable strategies such as short-lived tokens, status checks, or controlled denylists.
 
-Với **opaque access token**, resource server/gateway không thể tự suy claims từ chuỗi token; phải gọi **introspection** qua kênh bảo mật, xác nhận token đang active cùng issuer/resource/scope và áp dụng chính sách tương ứng.
+For **opaque access tokens**, resource servers/gateways cannot infer claims from the token string; call **introspection** over a secure channel, confirm the token is active along with issuer/resource/scope, and enforce corresponding policies.
 
-**ID token của OIDC không thay thế access token cho API.** ID token chủ yếu biểu thị kết quả xác thực tại client OIDC; API cần access token dành cho resource đó, với audience và quyền phù hợp. **Refresh token** dùng xin token mới ở endpoint được thiết kế cho việc này; không dùng như bearer credential gọi API nghiệp vụ.
+**OIDC ID tokens do not replace API access tokens.** ID tokens primarily represent the authentication result for an OIDC client; APIs need an access token issued for that resource, with matching audience and permissions. **Refresh tokens** request new tokens at the designated endpoint; never use them as bearer credentials to call business APIs.
 
-## 5. Hai chiến lược truyền danh tính đến backend
+## 5. Two Strategies for Propagating Identity to Backends
 
-| Tiêu chí | Backend tự xác thực access token | Gateway tạo trusted identity context |
+| Criterion | Backend Verifies Access Token Itself | Gateway Creates Trusted Identity Context |
 |---|---|---|
-| Nguồn principal | Backend kiểm tra JWT hoặc introspection | Gateway kiểm tra token và tạo ngữ cảnh |
-| Điểm mạnh | Backend tự thực thi kiểm tra token, giảm phụ thuộc vào header identity | Hợp với dịch vụ cũ, tập trung một phần tích hợp IdP |
-| Yêu cầu an toàn | Mỗi backend xác minh đúng issuer, audience, scope và quyền nghiệp vụ | Gateway phải xóa header client, bảo vệ hop bằng mTLS/workload identity, backend chỉ tin gateway |
-| Rủi ro cần chú ý | Cấu hình validator không đồng nhất giữa dịch vụ | Bypass gateway, spoof header nội bộ, thay đổi cấu hình proxy |
-| Phù hợp | Dịch vụ hiện đại có OAuth2 Resource Server | Hệ thống đã thống nhất hợp đồng identity context và quản lý ranh giới chặt chẽ |
+| Source of principal | Backend verifies JWT or introspection | Gateway verifies token and generates context |
+| Strengths | Backend enforces token checks itself, reducing reliance on identity headers | Fits legacy services; centralizes part of IdP integration |
+| Security requirements | Each backend verifies issuer, audience, scope, and business permissions properly | Gateway must strip client headers, protect hop with mTLS/workload identity; backend trusts only gateway |
+| Risks to watch | Inconsistent validator configs across services | Gateway bypass, spoofed internal headers, proxy config drift |
+| Best fit | Modern services with OAuth2 Resource Server | Systems with strict agreed identity-context contracts and tightly controlled boundaries |
 
-Cả hai đều yêu cầu **authorization tại nơi sử dụng dữ liệu**. Gateway có thể kiểm tra người gọi được phép truy cập tuyến **GET /orders/**; Orders Service vẫn phải xác minh đơn hàng cụ thể thuộc người gọi hoặc quyền được ủy nhiệm.
+Both approaches still require **authorization where data is used**. The gateway can check whether the caller may access **GET /orders/**; Orders Service must still verify that the specific order belongs to the caller or delegated permissions.
 
-Nếu gateway truyền ngữ cảnh thay vì token, nên dùng một hợp đồng rõ ràng gồm các trường được phép, phiên bản, issuer/origin và phạm vi sử dụng. Với nhiều hop hoặc miền tin cậy khác nhau, có thể dùng **signed identity assertion** ngắn hạn, có audience riêng cho backend và bảo vệ replay; chữ ký chỉ có ý nghĩa nếu backend xác minh đầy đủ. Tránh đưa access token hoặc JWT không cần thiết vào log, URL và header tùy biến.
+If the gateway passes context instead of tokens, use an explicit contract listing allowed fields, version, issuer/origin, and usage scope. Across multiple hops or trust domains, use a short-lived **signed identity assertion** with a backend-specific audience and replay protection; signatures matter only if backends verify them fully. Avoid putting unnecessary access tokens or JWTs into logs, URLs, and custom headers.
 
-## 6. Ví dụ cấu hình và code Java/Spring Security
+## 6. Java/Spring Security Configuration and Code Examples
 
-### 6.1. Tránh dùng header identity làm principal
+### 6.1. Avoiding Identity Headers as the Principal
 
-Cách viết an toàn hơn với Spring Boot sử dụng **OAuth2 Resource Server JWT** là lấy danh tính từ **Jwt** đã được Spring Security xác thực:
+A safer pattern with Spring Boot using **OAuth2 Resource Server JWT** is deriving identity from the **Jwt** verified by Spring Security:
 
 ~~~yaml
 spring:
@@ -232,13 +232,13 @@ class MeController {
 }
 ~~~
 
-Điều kiện của ví dụ: dự án có dependency **spring-boot-starter-oauth2-resource-server**, IdP phát JWT access token có issuer/audience phù hợp và quyền **orders.read** được chuyển thành authority **SCOPE_orders.read**. Đây là endpoint minh họa để thấy nguồn subject. Một endpoint trả đơn hàng thật còn phải giới hạn dữ liệu theo subject/tenant đã xác thực và chính sách nghiệp vụ.
+Conditions for this example: the project includes **spring-boot-starter-oauth2-resource-server**, the IdP issues JWT access tokens with matching issuer/audience, and the **orders.read** permission maps to authority **SCOPE_orders.read**. This endpoint merely illustrates the subject source. A real orders endpoint must also restrict data by verified subject/tenant and business rules.
 
-Kể cả khi request chứa **X-User-Id: administrator**, controller vẫn đọc **jwt.getSubject()** từ access token hợp lệ. Nếu dùng opaque token, cấu hình resource server introspection và lấy principal từ **Authentication** đã xác thực thay vì giả định kiểu **Jwt**.
+Even if a request includes **X-User-Id: administrator**, the controller reads **jwt.getSubject()** from the valid access token. With opaque tokens, configure resource server introspection and read the principal from the verified **Authentication** rather than assuming type **Jwt**.
 
-### 6.2. Vệ sinh header tại reverse proxy
+### 6.2. Sanitizing Headers at a Reverse Proxy
 
-Ví dụ NGINX dưới đây minh họa **xóa** các header danh tính inbound trên đường proxy; dấu nháy kép rỗng khiến NGINX không chuyển tiếp header tương ứng:
+The NGINX snippet below illustrates **stripping** inbound identity headers along the proxy path; empty quotes tell NGINX not to forward the corresponding header:
 
 ~~~nginx
 location /api/ {
@@ -253,54 +253,54 @@ location /api/ {
 }
 ~~~
 
-Đây **chỉ là bước vệ sinh header**, không tự thực hiện JWT verification, introspection, authorization hoặc bảo vệ kết nối đến backend. Trong hệ thống thực tế, phải cấu hình thêm bộ xác thực phù hợp tại gateway, rule truy cập trực tiếp backend, TLS/mTLS, danh sách header toàn diện và test theo phiên bản proxy sử dụng. Nếu gateway phải phát hành header ngữ cảnh, thao tác tạo header phải xảy ra **sau xác thực** và không được giữ giá trị client gửi trước đó.
+This is **only header sanitization**—it does not perform JWT verification, introspection, authorization, or backend link protection. Production systems must also configure proper gateway authentication, block direct backend access, enforce TLS/mTLS, maintain a comprehensive header list, and test against your exact proxy version. If the gateway emits context headers, header generation must happen **after authentication** and never retain client-sent values.
 
-## 7. Kiểm thử bảo mật cần có
+## 7. Required Security Tests
 
-Dưới đây là các ca kiểm thử có thể tự động hóa ở gateway và backend. Giả định **GET /api/orders/me** yêu cầu access token hợp lệ với scope **orders.read**, còn **POST /api/admin/reconcile** chỉ dành cho principal có quyền quản trị theo chính sách.
+Below are test cases you can automate against the gateway and backend. Assume **GET /api/orders/me** requires a valid access token with scope **orders.read**, and **POST /api/admin/reconcile** is restricted to principals holding administrative permissions per policy.
 
-| Ca thử | Đầu vào | Kết quả mong đợi |
+| Test Case | Input | Expected Outcome |
 |---|---|---|
-| Không có token, giả danh user | **X-User-Id: admin**, không gửi Authorization | **401 Unauthorized**, không trả dữ liệu |
-| Không có token, giả quyền | **X-Role: ADMIN**, không gửi Authorization | **401 Unauthorized** |
-| Token không hợp lệ/hết hạn | Bearer giả, JWT sai chữ ký hoặc hết hạn | **401 Unauthorized** |
-| Token hợp lệ, nhưng sai audience | Access token dành cho API khác | **401 Unauthorized** |
-| Token hợp lệ, thiếu scope | User token không có quyền admin + **X-Role: ADMIN** | **403 Forbidden**, không nâng quyền |
-| Token user A, giả header user B | Bearer A + **X-User-Id: B** | Dữ liệu/subject vẫn thuộc A; chính sách đối tượng được kiểm tra |
-| Dùng ID token gọi API | ID token OIDC thay cho access token đúng audience | Bị từ chối theo policy của resource server |
-| Gọi thẳng backend | Bỏ qua gateway, gửi **X-Verified-Subject: admin** | Kết nối bị chặn hoặc bị từ chối vì không có danh tính gateway hợp lệ |
-| Header nhiều giá trị/tên biến thể | Gửi trùng header, thay chữ hoa/thường hoặc encoding lạ | Không chọn nhầm giá trị từ client |
-| Gateway chuyển tiếp | Request hợp lệ qua đường chính thức | Backend nhận principal đúng từ token đã kiểm tra hoặc từ kênh gateway tin cậy |
+| No token, user spoofing | **X-User-Id: admin**, no Authorization | **401 Unauthorized**, no data returned |
+| No token, role spoofing | **X-Role: ADMIN**, no Authorization | **401 Unauthorized** |
+| Invalid/expired token | Fake Bearer, invalid JWT signature, or expired | **401 Unauthorized** |
+| Valid token, wrong audience | Access token meant for another API | **401 Unauthorized** |
+| Valid token, missing scope | User token without admin rights + **X-Role: ADMIN** | **403 Forbidden**, no privilege escalation |
+| User A token, spoofed user B header | Bearer A + **X-User-Id: B** | Data/subject stays A; object policy enforced |
+| ID token used to call API | OIDC ID token instead of right-audience access token | Rejected per resource server policy |
+| Direct call to backend | Bypass gateway, send **X-Verified-Subject: admin** | Connection blocked or rejected for lacking valid gateway identity |
+| Multi-valued/variant header names | Duplicate headers, mixed casing, or unusual encoding | Client-supplied value never selected |
+| Gateway forwarding | Valid request via official path | Backend receives correct principal from verified token or trusted gateway channel |
 
-Ví dụ gọi API để phát hiện lỗi tin header:
+Example API calls to uncover header-trust bugs:
 
 ~~~bash
-# Không có access token: việc giả danh bằng header không được có hiệu lực.
+# No access token: identity spoofing via headers must have no effect.
 curl -i "https://api.example.com/api/orders/me" \
   -H "X-User-Id: admin" \
   -H "X-Role: ADMIN"
 
-# Có access token người dùng thường: header không được nâng quyền.
+# Regular user access token: headers must not escalate privileges.
 curl -i -X POST "https://api.example.com/api/admin/reconcile" \
   -H "Authorization: Bearer <regular-user-access-token>" \
   -H "X-Role: ADMIN" \
   -H "X-Verified-Subject: admin"
 ~~~
 
-Lưu ý: **401** nghĩa là chưa có xác thực hợp lệ; **403** nghĩa là đã xác thực nhưng không đủ quyền. HTTP status thực tế phụ thuộc policy và quy ước API, nhưng tuyệt đối không được thành công chỉ nhờ header identity giả. Với ca bypass, phải thử bằng đường mạng độc lập đến backend chứ không chỉ gọi lại URL gateway.
+Note: **401** means missing/invalid authentication; **403** means authenticated yet lacking permission. Exact HTTP statuses depend on policy and API conventions, yet requests must never succeed solely on spoofed identity headers. For bypass tests, connect over an independent network path directly to the backend rather than calling the gateway URL again.
 
-### Những câu hỏi khi rà soát hệ thống
+### Questions for System Review
 
-- Những header nào đang làm thay đổi **Principal**, user ID, tenant hoặc role trong backend? Ai là bên đầu tiên được phép tạo chúng?
-- Gateway có **xóa toàn bộ giá trị inbound** của các header đó trước khi thêm giá trị đã xác minh không?
-- Gateway xác thực đúng **access token**, **iss**, **aud**, thời hạn, scope, và chống chấp nhận sai loại token không?
-- Backend có thể bị gọi trực tiếp qua Ingress, NodePort, cổng quản trị, service mesh hoặc route khác không?
-- Backend có nhận biết được **danh tính workload của gateway** trước khi tin identity context không?
-- Có test cho nhiều header trùng tên, case-insensitive names, nhiều proxy hop và tenant crossing không?
-- Log/trace có ghi **Authorization**, refresh token, cookie phiên hoặc các dữ liệu nhạy cảm không?
+- Which headers currently alter **Principal**, user ID, tenant, or roles in backends? Who is originally allowed to create them?
+- Does the gateway **strip all inbound values** of those headers before adding verified values?
+- Does the gateway properly verify **access tokens**, **iss**, **aud**, expiration, scope, and block wrong token types?
+- Can backends be called directly via another Ingress, NodePort, admin port, service mesh, or alternate route?
+- Do backends verify the **gateway's workload identity** before trusting identity context?
+- Are there tests for duplicate headers, case-insensitive names, multiple proxy hops, and tenant crossing?
+- Do logs/traces record **Authorization**, refresh tokens, session cookies, or sensitive data?
 
-## 8. Ghi nhớ
+## 8. Takeaways
 
-**Header identity từ client là dữ liệu không tin cậy.** Danh tính và quyền phải đến từ một credential được xác thực hoặc ngữ cảnh do thành phần đáng tin tạo ra sau xác thực. Gateway cần xóa header có thể giả mạo, kiểm tra access token phù hợp với API, truyền ngữ cảnh qua kênh được bảo vệ; backend phải xác thực nguồn, chống bypass và phân quyền đến từng tài nguyên.
+**Client-supplied identity headers are untrusted input.** Identity and permissions must come from an authenticated credential or context generated by a trusted component after authentication. The gateway must strip spoofable headers, validate API-appropriate access tokens, and transmit context over protected channels; backends must authenticate the origin, prevent bypasses, and authorize down to individual resources.
 
-Với hệ thống OAuth 2.0/OIDC, hãy luôn phân biệt **access token**, **ID token**, **refresh token**, **JWT** và **opaque token**. Cách token được biểu diễn không thay đổi nguyên tắc cốt lõi: *client không được tự quyết định danh tính mà server sẽ tin*.
+With OAuth 2.0/OIDC systems, always distinguish **access tokens**, **ID tokens**, **refresh tokens**, **JWTs**, and **opaque tokens**. How a token is encoded never changes the core principle: *clients must never dictate the identity that servers trust*.

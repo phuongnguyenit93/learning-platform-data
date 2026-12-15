@@ -1,130 +1,130 @@
-# TLS metadata và giới hạn quan sát nội dung: giám sát lưu lượng mã hóa đúng bằng chứng
+# TLS Metadata and Content Visibility Limits: Evidence-Based Monitoring of Encrypted Traffic
 
-Trong chương **Giám sát mạng và telemetry** của module **SECURITY_NETWORK_SECURITY**, phần lớn kết nối ứng dụng hiện đại sử dụng **TLS** để bảo vệ dữ liệu trên đường truyền. HTTP qua TLS (HTTPS), gRPC qua TLS, kết nối database bảo mật, các giao thức quản trị, cũng như HTTP/3 trên QUIC đều đặt câu hỏi khó cho đội Network Security: **cảm biến mạng có thể nhìn thấy gì, không thể nhìn thấy gì và từ metadata có thể suy ra điều gì đáng tin?**
+In the **Network Monitoring and Telemetry** chapter of the **SECURITY_NETWORK_SECURITY** module, most modern application connections rely on **TLS** to protect data in transit. HTTP over TLS (HTTPS), gRPC over TLS, secure database connections, administrative protocols, as well as HTTP/3 over QUIC all raise a core challenge for Network Security teams: **what can network sensors see, what can they not see, and what can be reliably inferred from metadata?**
 
-Một cảm biến đặt trên đường truyền có thể ghi lại **địa chỉ nguồn/đích, cổng, kích thước và thời điểm các gói tin**, và trong nhiều trường hợp quan sát được **ClientHello, một số trường TLS handshake hoặc những dấu vết của QUIC**. Nhưng nó thường **không thể đọc HTTP path, cookie, Authorization header, nội dung file hay response body** khi traffic được mã hóa và không có khóa/điểm giải mã được ủy quyền. Ngay cả một số metadata từng nhìn thấy trong TLS cũ cũng bị thu hẹp bởi **TLS 1.3, Encrypted ClientHello (ECH), session resumption và QUIC**.
+A sensor placed on the wire can capture **source/destination addresses, ports, packet sizes, and timestamps**, and in many cases can observe **ClientHello, certain TLS handshake fields, or QUIC artifacts**. Yet it typically **cannot read HTTP paths, cookies, Authorization headers, file contents, or response bodies** when traffic is encrypted and no authorized keys or decryption points exist. Even metadata visible in older TLS versions is increasingly narrowed by **TLS 1.3, Encrypted ClientHello (ECH), session resumption, and QUIC**.
 
-Điều nguy hiểm là đánh đồng **“metadata nhìn thấy”** với **“nội dung đã được giải mã”**, hoặc dùng một hostname/SNI/fingerprint để kết luận chắc chắn người dùng đã truy cập URL nào, tải dữ liệu gì hay có hành vi độc hại. Một hệ thống giám sát tốt phải phân biệt **quan sát trực tiếp, suy luận có điều kiện, dữ liệu không quan sát được và bằng chứng từ endpoint/application bổ sung**.
+The danger lies in equating **“visible metadata”** with **“decrypted content,”** or using a single hostname/SNI/fingerprint to assert with certainty which URL a user visited, what data they uploaded, or that malicious activity occurred. A sound monitoring system must separate **direct observation, conditional inference, unobservable data, and corroborating endpoint/application evidence**.
 
-**Mục tiêu bài học**
+**Lesson Objectives**
 
-- Vẽ đúng các điểm quan sát TLS tại **network TAP/SPAN, firewall, proxy/LB, endpoint và ứng dụng**.
-- So sánh metadata có thể thấy trong **TLS 1.2, TLS 1.3, TLS resumption, QUIC/HTTP/3 và ECH**.
-- Phân tích **SNI, ALPN, certificate details, TLS versions, cipher suites, supported groups, JA3/JA4-style fingerprints, IP/port/flow statistics** mà không phóng đại ý nghĩa.
-- Xác định ranh giới bảo mật của **TLS termination, TLS inspection, session-key logging và end-to-end encryption**.
-- Thiết kế pipeline **Zeek/Suricata/PCAP/NetFlow-IPFIX/firewall/DNS/EDR/app logs** để tương quan sự kiện một cách có thể kiểm chứng.
-- Đánh giá **metadata-based detection, false positives, privacy, ECH blind spots, asymmetric capture và sampling limitations**.
-- Xây dựng bộ **positive/negative tests, troubleshooting, case studies, incident runbook** cho môi trường có quyền quản trị.
+- Accurately map TLS observation points across **network TAP/SPAN, firewalls, proxies/LBs, endpoints, and applications**.
+- Compare observable metadata across **TLS 1.2, TLS 1.3, TLS resumption, QUIC/HTTP/3, and ECH**.
+- Analyze **SNI, ALPN, certificate details, TLS versions, cipher suites, supported groups, JA3/JA4-style fingerprints, and IP/port/flow statistics** without overstating their meaning.
+- Define security boundaries for **TLS termination, TLS inspection, session-key logging, and end-to-end encryption**.
+- Design pipelines combining **Zeek/Suricata/PCAP/NetFlow-IPFIX/firewall/DNS/EDR/app logs** for verifiable event correlation.
+- Evaluate **metadata-based detection, false positives, privacy, ECH blind spots, asymmetric capture, and sampling limitations**.
+- Construct **positive/negative tests, troubleshooting workflows, case studies, and incident runbooks** for authorized environments.
 
-Các ví dụ hostname có hậu tố **.example** và địa chỉ IP thuộc các dải tài liệu được dùng làm tình huống giả định, không đại diện cho dịch vụ thật.
+Example hostnames using the **.example** suffix and IP addresses from documentation ranges are hypothetical scenarios and do not represent real services.
 
-## 1. TLS bảo vệ những gì, và metadata khác plaintext ở đâu?
+## 1. What Does TLS Protect, and Where Does Metadata Differ from Plaintext?
 
-**Transport Layer Security (TLS)** giúp bảo vệ kênh giao tiếp bằng các cơ chế mã hóa, toàn vẹn và xác thực peer phù hợp với cấu hình. Khi client kiểm tra certificate và danh tính máy chủ đúng cách, kết nối HTTPS làm giảm nguy cơ một bên trên đường truyền đọc/chỉnh sửa nội dung ứng dụng.
+**Transport Layer Security (TLS)** protects communication channels using encryption, integrity protection, and peer authentication appropriate to configuration. When clients properly verify certificates and server identities, HTTPS connections reduce the risk of on-path observers reading or modifying application content.
 
-Tuy nhiên, một số phần của luồng giao tiếp vẫn phải xuất hiện **trước khi hình thành khóa mã hóa** hoặc tồn tại ở tầng IP/transport bên ngoài TLS.
+Nevertheless, parts of the exchange still appear **before encryption keys are established** or exist at the IP/transport layer outside TLS.
 
 ~~~mermaid
 flowchart LR
-    C["Client/ứng dụng"] --> N["Router / TAP / firewall"]
+    C["Client/application"] --> N["Router / TAP / firewall"]
     N --> S["TLS server"]
-    N -. "IP, port, packet sizes, timing, một số handshake metadata" .-> O["Passive sensor"]
-    C -. "Request + response plaintext trước TLS" .-> E["Client endpoint telemetry"]
+    N -. "IP, port, packet sizes, timing, some handshake metadata" .-> O["Passive sensor"]
+    C -. "Plaintext request + response before TLS" .-> E["Client endpoint telemetry"]
     S -. "TLS termination + application logs" .-> L["Server-side evidence"]
     O --> D["SIEM / correlation"]
     E --> D
     L --> D
 ~~~
 
-### 1.1. Bốn nhóm dữ liệu phải được đặt nhãn
+### 1.1. Four Data Categories That Must Be Labeled
 
-| Nhóm | Ví dụ | Mức khẳng định |
+| Category | Examples | Permitted Claim |
 | --- | --- | --- |
-| **Quan sát trực tiếp ngoài TLS** | IP/port, giao thức TCP/UDP, packet length, timestamps, TCP flags | Chứng minh packet/flow đã xuất hiện tại điểm capture |
-| **Handshake metadata có thể quan sát** | ClientHello fields, SNI và ALPN offered khi không được che, TLS phiên bản/hỗ trợ | Phụ thuộc phiên bản, mode, vị trí và việc ghi đủ handshake |
-| **Suy luận dựa trên metadata** | Đoán ứng dụng từ JA3/JA4, lưu lượng giống beaconing, phân nhóm client behavior | Là giả thuyết; cần confidence, baseline và xác minh bổ sung |
-| **Application content** | HTTP URL path, request body, cookie, token, uploaded file, database query | Thường **không khả dụng** với passive capture của kết nối TLS hợp lệ |
+| **Direct observation outside TLS** | IP/port, TCP/UDP protocol, packet lengths, timestamps, TCP flags | Proves packets/flows traversed the capture point |
+| **Observable handshake metadata** | ClientHello fields, exposed SNI and offered ALPN, TLS version/extensions | Depends on protocol version, mode, placement, and complete handshake capture |
+| **Metadata-based inference** | Guessing the application via JA3/JA4, beacon-like cadence, grouping client behavior | Hypothesis only; requires confidence score, baseline, and additional verification |
+| **Application content** | HTTP URL path, request body, cookies, tokens, uploaded files, database queries | Generally **unavailable** via passive capture of valid TLS connections |
 
-**Ví dụ:** cảm biến nhìn thấy client mở TCP tới 203.0.113.10:443 và ClientHello có SNI là **api.partner.example**. Nó có thể nói rằng **client đã đề nghị dùng hostname đó trong handshake**. Nó **không thể tự khẳng định** đã thực hiện POST tới **/v1/orders**, nhận HTTP 200, hay gửi 20 MB hồ sơ khách hàng.
+**Example:** a sensor sees a client open TCP to 203.0.113.10:443 with ClientHello SNI **api.partner.example**. It can state that **the client proposed that hostname during the handshake**. It **cannot establish on its own** that the client sent a POST to **/v1/orders**, received HTTP 200, or transmitted 20 MB of customer records.
 
-### 1.2. Confidentiality không có nghĩa không còn metadata
+### 1.2. Confidentiality Does Not Eliminate Metadata
 
-Mã hóa TLS không che toàn bộ IP headers và các đặc điểm quan sát ở ngoài TLS. Một observer vẫn có thể dùng **traffic analysis** để ước lượng connection duration, bytes, direction, RTT hoặc traffic burst, nhưng nội dung request vẫn không được xác định chắc chắn từ các đặc điểm đó.
+TLS encryption does not hide outer IP headers or external flow characteristics. An observer can still perform **traffic analysis** to estimate connection duration, bytes, direction, RTT, or bursts, yet exact request payloads remain unconfirmed from those characteristics alone.
 
-Ngoài ra, **metadata cũng nhạy cảm**: hostname, thời điểm kết nối và thiết bị/người dùng có thể tiết lộ hoạt động hoặc mối quan hệ. Bảo vệ quyền riêng tư phải áp cho cả metadata, không chỉ plaintext.
+Moreover, **metadata itself is sensitive**: hostnames, connection timestamps, and device/user mappings can reveal activities or relationships. Privacy protections must apply to metadata as well, not solely plaintext.
 
-### 1.3. Bối cảnh là điều kiện của mọi kết luận
+### 1.3. Context Is a Prerequisite for Every Conclusion
 
-Một bản ghi “TLS traffic to 203.0.113.10” cần thêm:
+A record stating “TLS traffic to 203.0.113.10” also needs:
 
-- **Điểm capture**: ở client LAN, trước NAT, sau NAT, trước proxy hay sau proxy?
-- **Protocol**: TLS/TCP hay QUIC/UDP, có kết nối dài hay nhiều connections?
-- **Handshake observed?** Có thấy ClientHello từ đầu hay chỉ midstream?
-- **TLS version and feature set**: có resumption/ECH không?
-- **Correlation**: DNS answer, endpoint process, ZTNA/proxy logs, app events?
+- **Capture point**: client LAN, pre-NAT, post-NAT, pre-proxy, or post-proxy?
+- **Protocol**: TLS/TCP or QUIC/UDP, long-lived session or many short connections?
+- **Handshake observed?** Was ClientHello seen from the start or only midstream?
+- **TLS version and feature set**: resumption or ECH present?
+- **Correlation**: DNS answers, endpoint process, ZTNA/proxy logs, app events?
 - **Coverage**: packet drops, sampling, asymmetric routing, timestamp skew?
 
-Không ghi bối cảnh sẽ biến một telemetry row thành bằng chứng dễ bị hiểu sai.
+Omitting context turns a telemetry row into evidence prone to misinterpretation.
 
-## 2. Điểm quan sát quyết định những gì nhìn thấy
+## 2. Observation Points Determine What Is Visible
 
-### 2.1. Passive TAP/SPAN trước điểm giải mã
+### 2.1. Passive TAP/SPAN Before the Decryption Point
 
 ~~~text
 Endpoint C  -- encrypted TLS -->  Switch TAP/SPAN  -- encrypted TLS -->  Server
                                       |
                                       +--> PCAP / NDR / IDS
 
-Thường quan sát:
-  IP/port, TCP/UDP, kích thước/timing,
-  handshake metadata chưa mã hóa nếu được capture.
+Typically observed:
+  IP/port, TCP/UDP, sizes/timing,
+  unencrypted handshake metadata when captured.
 
-Không tự quan sát:
+Not directly observed:
   HTTP path, Authorization header, POST body, response JSON.
 ~~~
 
-TAP/SPAN không mặc định có quyền giải mã TLS. Một số hệ thống IDS có **protocol metadata parsing** nhưng không có content visibility; việc nhãn “TLS inspection” trên sản phẩm không nhất thiết đồng nghĩa **giải mã tất cả HTTPS**.
+TAP/SPAN does not inherently possess TLS decryption capability. Some IDS platforms provide **protocol metadata parsing** without content visibility; a product feature labeled “TLS inspection” does not necessarily mean **all HTTPS is decrypted**.
 
-### 2.2. Sau TLS termination tại reverse proxy/LB
+### 2.2. Behind TLS Termination at a Reverse Proxy/LB
 
 ~~~mermaid
 flowchart LR
     C["Client"] -->|"TLS #1"| L["Reverse proxy / LB termination"]
-    L -->|"TLS #2 hoặc plaintext theo kiến trúc"| A["Backend application"]
-    L -. "HTTP method/path/headers có thể được quan sát tại đây" .-> W["Proxy/WAF logs"]
+    L -->|"TLS #2 or plaintext per architecture"| A["Backend application"]
+    L -. "HTTP method/path/headers observable here" .-> W["Proxy/WAF logs"]
     C -. "TLS #1 metadata" .-> P["Upstream passive sensor"]
     L -. "TLS #2 metadata" .-> Q["Backend passive sensor"]
 ~~~
 
-Nếu proxy **terminate TLS #1**, nó có thể quan sát HTTP requests theo cấu hình ứng dụng. Nhưng:
+If a proxy **terminates TLS #1**, it can observe HTTP requests per application configuration. However:
 
-- Một proxy **TLS passthrough** không nhìn được HTTP payload.
-- Nếu proxy **re-encrypt** tới backend, cảm biến sau proxy lại chỉ thấy TLS #2.
-- Logs có thể **không ghi body hoặc sensitive headers** vì data minimization.
-- Upstream observer thường thấy **proxy IP**, không còn IP client thật sau NAT nếu thiếu trusted forwarding/correlation.
+- A **TLS passthrough** proxy cannot read HTTP payloads.
+- If the proxy **re-encrypts** toward the backend, sensors behind the proxy see only TLS #2.
+- Logs may **omit bodies or sensitive headers** for data minimization.
+- Upstream observers often see the **proxy IP** rather than the true post-NAT client IP unless trusted forwarding/correlation exists.
 
-### 2.3. Endpoint/application telemetry
+### 2.3. Endpoint/Application Telemetry
 
-EDR, application gateway, browser instrumentation hoặc ứng dụng có thể biết **process, hostname, HTTP method, route, status và business operation** trước mã hóa hoặc sau giải mã. Nhưng nguồn dữ liệu này có **độ tin cậy và quyền truy cập khác nhau**, cũng có thể bị mất khi endpoint bị compromise.
+EDR, application gateways, browser instrumentation, or the application itself can see **process, hostname, HTTP method, route, status, and business operation** before encryption or after decryption. Yet these sources differ in **trust level and access permissions**, and can also be impaired if the endpoint is compromised.
 
-Kết luận có giá trị cao thường đến từ **kết hợp network + endpoint + server logs**, không giả định một nguồn bao phủ tất cả.
+High-confidence conclusions typically come from **combining network + endpoint + server logs**, never assuming one source covers everything.
 
-### 2.4. Network vantage thay đổi vì proxy, NAT và service mesh
+### 2.4. Network Vantage Changes Across Proxies, NAT, and Service Meshes
 
-| Vị trí đo | Source/dest nhìn thấy | Rủi ro hiểu sai |
+| Vantage Point | Observed Source/Dest | Risk of Misinterpretation |
 | --- | --- | --- |
-| **Trước NAT** | Client private IP → external IP | Không ánh xạ được public IP nếu thiếu NAT log |
-| **Sau NAT** | Public egress IP → external IP | Nhiều clients bị gộp thành một source |
-| **Trước forward proxy** | Client → proxy | Không nhất thiết thấy external IP trực tiếp |
-| **Sau forward proxy** | Proxy → external server | Identity của user bị ẩn nếu không có proxy audit |
-| **Trước TLS terminator** | Client TLS handshake và encrypted records | Không thấy HTTP body |
-| **Sau TLS terminator** | Backend connection mới | Client handshake nguyên thủy đã kết thúc |
-| **Service mesh sidecar/gateway** | Hop mTLS và workload proxy behavior | Một flow logic có thể thành nhiều TLS hops |
-| **Cloud flow log** | Aggregated flow/timing/counters | Không phải PCAP full handshake; có thể sampling |
+| **Pre-NAT** | Client private IP → external IP | Cannot map public IP back without NAT logs |
+| **Post-NAT** | Public egress IP → external IP | Multiple clients collapse into one source |
+| **Pre-forward proxy** | Client → proxy | Does not necessarily see the external IP directly |
+| **Post-forward proxy** | Proxy → external server | User identity is hidden without proxy audit logs |
+| **Pre-TLS terminator** | Client TLS handshake and encrypted records | HTTP body is not visible |
+| **Post-TLS terminator** | New backend connection | Original client handshake has ended |
+| **Service mesh sidecar/gateway** | mTLS hops and workload proxy behavior | One logical flow splits into multiple TLS hops |
+| **Cloud flow log** | Aggregated flow/timing/counters | Not a full-handshake PCAP; may use sampling |
 
-### 2.5. Đọc pipeline theo hop
+### 2.5. Reading the Pipeline Hop by Hop
 
-Một yêu cầu tới SaaS có thể trải qua:
+A request to a SaaS provider may traverse:
 
 ~~~text
 User process
@@ -135,13 +135,13 @@ User process
   -> SaaS origin
 ~~~
 
-Mỗi đoạn có thể là một kết nối khác nhau và **metadata không giữ nguyên end-to-end**. Hệ thống cần **session IDs, connection IDs, NAT mappings, proxy transaction IDs và UTC timestamps** để tương quan; không nối các dòng chỉ vì chúng có cùng TCP port 443.
+Each segment can be a distinct connection, and **metadata does not remain identical end-to-end**. The system requires **session IDs, connection IDs, NAT mappings, proxy transaction IDs, and UTC timestamps** for correlation; never join lines simply because they share TCP port 443.
 
-## 3. TLS 1.2 handshake: những trường có thể nhìn thấy
+## 3. TLS 1.2 Handshake: Fields Potentially Visible
 
-Trong nhiều **TLS 1.2 full handshakes** qua TCP, bản ghi ClientHello và phần lớn thông tin chứng thư của máy chủ được gửi **trước khi hai bên bắt đầu bảo vệ application traffic**. Vì vậy một passive sensor bắt đầu capture đúng thời điểm có thể phân tích chúng.
+In many **TLS 1.2 full handshakes** over TCP, the ClientHello and much of the server certificate exchange occur **before the parties begin protecting application traffic**. Consequently, a passive sensor capturing from the beginning can parse them.
 
-### 3.1. Luồng giản lược
+### 3.1. Simplified Flow
 
 ~~~mermaid
 sequenceDiagram
@@ -149,51 +149,51 @@ sequenceDiagram
     participant N as Passive sensor
     participant S as TLS server
     C->>S: ClientHello (SNI, ALPN offer, suites, extensions...)
-    Note over N: Có thể thấy ClientHello khi đi qua sensor
+    Note over N: Can observe ClientHello when traversing sensor
     S-->>C: ServerHello, Certificate, key exchange...
-    Note over N: TLS 1.2 full handshake thường lộ server certificate chain
-    C->>S: Key establishment + Finished (protected theo tiến trình)
+    Note over N: TLS 1.2 full handshake typically exposes server certificate chain
+    C->>S: Key establishment + Finished (progressively protected)
     S-->>C: Finished
     C<<->>S: Application Data (encrypted)
 ~~~
 
-Sơ đồ bỏ qua nhiều messages/biến thể. **TLS 1.2 resumption**, cipher suites và các kiểu key exchange có thể làm handshake khác đi; không khẳng định mọi phiên TLS 1.2 đều gửi certificate chain đầy đủ.
+This diagram omits many messages and variants. **TLS 1.2 resumption**, cipher suites, and key exchange methods alter the handshake; never assume every TLS 1.2 session sends a full certificate chain.
 
-### 3.2. Dữ liệu có thể có trong TLS 1.2
+### 3.2. Data Potentially Present in TLS 1.2
 
-| Trường | Thường quan sát được ở full handshake? | Diễn giải đúng |
+| Field | Usually Visible in Full Handshake? | Proper Interpretation |
 | --- | --- | --- |
-| **ClientHello version/cipher list/extensions** | Có | Những thuật toán/tính năng client đề xuất; không nhất thiết là thứ được chọn |
-| **SNI extension** | Có nếu client gửi | Hostname được client đề nghị; không phải HTTP URL |
-| **ALPN offered protocols** | Có nếu client gửi | Các giao thức ứng dụng đề xuất, như h2 và http/1.1 |
-| **ServerHello selected parameters** | Có trong TLS 1.2 | Tham số negotiated theo handshake |
-| **Server certificate chain** | Thường có trong full certificate handshake | Có thể trích issuer/SAN/validity; không xác nhận app operation |
-| **Encrypted application records** | Có packet và record metadata | Payload không đọc được nếu không có giải mã được ủy quyền |
-| **HTTP Host/path/body** | Không trong passive encrypted traffic | Cần điểm giải mã/ứng dụng logs |
+| **ClientHello version/cipher list/extensions** | Yes | Algorithms/features proposed by client; not necessarily selected |
+| **SNI extension** | Yes if sent by client | Hostname proposed by client; not an HTTP URL |
+| **ALPN offered protocols** | Yes if sent by client | Proposed application protocols, such as h2 and http/1.1 |
+| **ServerHello selected parameters** | Yes in TLS 1.2 | Parameters negotiated for the handshake |
+| **Server certificate chain** | Usually in full certificate handshake | Can extract issuer/SAN/validity; does not confirm app operations |
+| **Encrypted application records** | Packet and record metadata visible | Payload unreadable without authorized decryption |
+| **HTTP Host/path/body** | Not in passive encrypted traffic | Requires decryption point or application logs |
 
-### 3.3. Session resumption và những trường bị thiếu
+### 3.3. Session Resumption and Missing Fields
 
-TLS 1.2 có **abbreviated handshake/session resumption**. Một sensor có thể thấy handshake ít messages hơn và **không có Certificate message** mới. Nếu chỉ nhìn một connection được resumed mà kết luận “máy chủ không có certificate” là sai.
+TLS 1.2 supports **abbreviated handshakes/session resumption**. A sensor may see fewer handshake messages and **no fresh Certificate message**. Concluding “the server has no certificate” from a resumed connection is incorrect.
 
-Để suy ra certificate identity trong các kết nối resumed, cần **evidence từ initial authenticated handshake, endpoint/app logs hoặc inventory đáng tin**, đồng thời phải hiểu **session binding, ticket/caching và thời hạn**.
+To infer certificate identity on resumed connections, you need **evidence from the initial authenticated handshake, endpoint/app logs, or reliable inventory**, while accounting for **session binding, tickets/caching, and lifetimes**.
 
-### 3.4. Server certificate thấy được không đồng nghĩa đã được client tin
+### 3.4. Seeing a Server Certificate Does Not Mean the Client Trusted It
 
-Một passive sensor có thể đọc certificate chain được gửi trong TLS 1.2, nhưng không mặc nhiên biết:
+A passive sensor can read the certificate chain sent in TLS 1.2, yet cannot inherently know whether:
 
-- Client có **verify CA trust chain** không.
-- Client có kiểm tra **DNS hostname/IP SAN** không.
-- Client có bỏ qua lỗi certificate không.
-- Application có dùng **pinning** hoặc trust store riêng không.
-- Handshake có hoàn tất thành công và request có xảy ra không.
+- The client **verified the CA trust chain**.
+- The client checked **DNS hostname/IP SAN matching**.
+- The client ignored certificate errors.
+- The application used **pinning** or a custom trust store.
+- The handshake actually succeeded and an application request occurred.
 
-Certificate metadata là **đầu vào đánh giá**, không phải bằng chứng client đã xác thực server đúng cách.
+Certificate metadata is **an input for evaluation**, not proof that the client properly authenticated the server.
 
-## 4. TLS 1.3: metadata ngoài vẫn có, nhiều handshake fields đã được mã hóa
+## 4. TLS 1.3: Outer Metadata Remains, Many Handshake Fields Are Encrypted
 
-TLS 1.3 thay đổi đáng kể vị trí các messages được bảo vệ. **ClientHello ban đầu vẫn có các trường quan sát được** trong trường hợp không dùng ECH, nhưng sau ServerHello, phần lớn handshake tiếp theo (như **EncryptedExtensions, Certificate, CertificateVerify, Finished**) được mã hóa.
+TLS 1.3 substantially shifts where protection starts. The initial **ClientHello still exposes observable fields** when ECH is not used, but right after ServerHello, most subsequent handshake messages (such as **EncryptedExtensions, Certificate, CertificateVerify, Finished**) are encrypted.
 
-### 4.1. Sơ đồ quan sát
+### 4.1. Observation Diagram
 
 ~~~mermaid
 sequenceDiagram
@@ -201,126 +201,126 @@ sequenceDiagram
     participant O as Passive observer
     participant S as TLS 1.3 server
     C->>S: ClientHello (cleartext fields if no ECH)
-    Note over O: Quan sát thông tin ClientHello có thể có
+    Note over O: Observes available ClientHello fields
     S-->>C: ServerHello
-    Note over O: Quan sát phần ServerHello có thể có
+    Note over O: Observes available ServerHello fields
     S-->>C: EncryptedExtensions + Certificate + Finished (encrypted)
     C->>S: Finished (encrypted)
     C<<->>S: Application Data (encrypted)
-    Note over O: Không đọc server Certificate trong TLS 1.3 bình thường
+    Note over O: Cannot read server Certificate in standard TLS 1.3
 ~~~
 
-Sơ đồ là bản giản lược của **TLS 1.3 full handshake**; PSK, resumption, HelloRetryRequest và 0-RTT có thể thay thứ tự/mức quan sát.
+This diagram is a simplified **TLS 1.3 full handshake**; PSK, resumption, HelloRetryRequest, and 0-RTT alter message sequence and visibility.
 
-### 4.2. So sánh nhanh TLS 1.2 và TLS 1.3
+### 4.2. Quick Comparison of TLS 1.2 and TLS 1.3
 
-| Thành phần | TLS 1.2 full handshake điển hình | TLS 1.3 full handshake điển hình |
+| Component | Typical TLS 1.2 Full Handshake | Typical TLS 1.3 Full Handshake |
 | --- | --- | --- |
-| ClientHello ban đầu | Quan sát được nhiều fields | Quan sát được outer ClientHello khi chưa có ECH hoặc phần outer ECH |
-| SNI | Thường thấy nếu gửi | Thường thấy nếu không có ECH; inner SNI được bảo vệ khi ECH hoạt động |
-| Client ALPN offered | Thường thấy | Thường thấy nếu không bị che trong ECH inner |
-| Server selected ALPN | Có thể quan sát trong handshake TLS 1.2 | Nằm trong **EncryptedExtensions**, không đọc được bằng passive sensor thông thường |
-| Server certificate | Thường nhìn thấy trong full handshake | **Certificate message đã được mã hóa** |
-| HTTP content | Được mã hóa | Được mã hóa |
-| Session resumption | Có thể không lặp đầy đủ certificates | PSK/resumption có thể bỏ certificate handshake |
-| 0-RTT | Không có kiểu TLS 1.3 0-RTT | Có thể có early data, được mã hóa và có risk model riêng |
+| Initial ClientHello | Many fields observable | Outer ClientHello observable when no ECH or outer ECH fields |
+| SNI | Often visible if sent | Often visible without ECH; inner SNI protected when ECH is active |
+| Client ALPN offered | Often visible | Often visible unless hidden inside ECH inner |
+| Server selected ALPN | Observable in TLS 1.2 handshake | Inside **EncryptedExtensions**, unreadable by standard passive sensors |
+| Server certificate | Typically visible in full handshake | **Certificate message is encrypted** |
+| HTTP content | Encrypted | Encrypted |
+| Session resumption | May skip full certificates | PSK/resumption can omit certificate handshake |
+| 0-RTT | No TLS 1.3-style 0-RTT | May use early data, encrypted with a distinct risk model |
 
-**Điểm cốt lõi:** không thể dùng passive TLS 1.3 capture để trích ra server certificate như cách một công cụ thường làm với TLS 1.2 full handshake; nếu dashboard vẫn hiển thị certificate thì phải kiểm tra **nguồn khác** hoặc phương thức thu thập có quyền.
+**Key takeaway:** passive TLS 1.3 captures cannot extract server certificates the way tools commonly do for TLS 1.2 full handshakes; if a dashboard still shows certificates, check **other sources** or authorized collection methods.
 
-### 4.3. Legacy version marker và downgrade confusion
+### 4.3. Legacy Version Marker and Downgrade Confusion
 
-Trường **legacy_version** trong TLS 1.3 ClientHello/ServerHello không được dùng đơn độc để kết luận negotiated TLS version. TLS 1.3 báo hiệu phiên bản qua **supported_versions extension**; một parser cũ có thể gán nhãn TLS 1.2 sai vì chỉ nhìn legacy record/version fields.
+The **legacy_version** field in a TLS 1.3 ClientHello/ServerHello must not be used alone to determine the negotiated TLS version. TLS 1.3 signals version via the **supported_versions extension**; an outdated parser may mislabel sessions as TLS 1.2 by inspecting only legacy record/version fields.
 
-Để xây KPI “TLS 1.3 adoption”, cần:
+To build a “TLS 1.3 adoption” KPI, ensure:
 
-- Protocol parser hỗ trợ TLS 1.3.
-- Phân biệt **offered versions** và **negotiated version**.
-- Chú ý captured handshake đủ hay midstream.
-- Có thể phải kết hợp **server/proxy logs** nếu trường negotiated không quan sát được đáng tin.
+- Protocol parsers support TLS 1.3.
+- You distinguish **offered versions** from the **negotiated version**.
+- You account for full handshake capture versus midstream flows.
+- You incorporate **server/proxy logs** if negotiated fields are not reliably observable.
 
-### 4.4. Early data và 0-RTT
+### 4.4. Early Data and 0-RTT
 
-TLS 1.3 có cơ chế **0-RTT early data** trong những trường hợp resumption được hỗ trợ. Early data vẫn được mã hóa, nên sensor passive không đọc plaintext. Tuy nhiên, 0-RTT có **rủi ro replay** và application/server cần policy phù hợp cho các thao tác có side effects.
+TLS 1.3 supports **0-RTT early data** in supported resumption scenarios. Early data remains encrypted, so passive sensors cannot read plaintext. However, 0-RTT carries **replay risks**, requiring appropriate server/application policies for operations with side effects.
 
-Không dùng “không đọc được early data” để suy **không có request**; cũng không khẳng định mọi TLS 1.3 session đều dùng 0-RTT.
+Do not infer “no request occurred” because early data is unreadable; nor assume every TLS 1.3 session uses 0-RTT.
 
-## 5. Bảng mức quan sát theo giao thức và vị trí
+## 5. Observability Matrix by Protocol and Vantage
 
-| Thuộc tính | TLS 1.2 full trên TCP | TLS 1.3 trên TCP, không ECH | TLS 1.3 có ECH hoạt động | QUIC/HTTP/3 |
+| Attribute | TLS 1.2 Full over TCP | TLS 1.3 over TCP, No ECH | TLS 1.3 with Active ECH | QUIC/HTTP/3 |
 | --- | --- | --- | --- | --- |
-| IP/port/packet timing ngoài mã hóa | Thấy ở điểm capture | Thấy | Thấy | Thấy UDP/IP và QUIC envelope thích hợp |
-| ClientHello offered ciphers/extensions | Thường thấy | Thường thấy | Thấy **outer**, inner được che | Initial handshake có khả năng giải mã với hỗ trợ phiên bản, nhưng ECH vẫn che inner |
-| SNI hostname thực | Thấy nếu client gửi | Thấy nếu client gửi | **Không đáng tin từ outer SNI** | Có thể thấy khi không ECH và decode đúng Initial; ECH che inner |
-| ALPN offered thực | Thấy nếu gửi | Thấy nếu gửi | Inner có thể bị che | Có thể có trong Initial handshake nếu decode được và không ECH |
-| ALPN cuối cùng được chọn | Có thể thấy | Được mã hóa trong TLS 1.3 | Được bảo vệ | Được bảo vệ trong TLS handshake của QUIC |
-| Server certificate của full handshake | Thường thấy | Được mã hóa | Được mã hóa | Được mã hóa |
-| HTTP method/path/headers/body | Không | Không | Không | Không |
-| JA3/JA4-style fingerprint | Có nếu đủ handshake | Có tùy parser | Outer fingerprint có thể chỉ phản ánh ECH-facing features | Cần fingerprint model hỗ trợ QUIC và trạng thái ECH |
-| Packet/flow volume inference | Có | Có | Có | Có, nhưng migration/multiplexing thay đổi ý nghĩa |
+| Outer IP/port/packet timing | Seen at capture point | Seen | Seen | UDP/IP and QUIC envelope visible as appropriate |
+| ClientHello offered ciphers/extensions | Usually seen | Usually seen | Sees **outer**; inner hidden | Initial handshake decryptable with version support, but ECH still hides inner |
+| True SNI hostname | Seen if sent by client | Seen if sent by client | **Unreliable from outer SNI** | Visible without ECH if Initial decoded properly; ECH hides inner |
+| True offered ALPN | Seen if sent | Seen if sent | Inner may be hidden | May appear in Initial handshake if decoded and no ECH |
+| Final selected ALPN | Observable | Encrypted in TLS 1.3 | Protected | Protected within QUIC TLS handshake |
+| Full-handshake server certificate | Usually seen | Encrypted | Encrypted | Encrypted |
+| HTTP method/path/headers/body | No | No | No | No |
+| JA3/JA4-style fingerprint | Yes if handshake captured | Yes depending on parser | Outer fingerprint may reflect only ECH-facing features | Requires QUIC- and ECH-aware fingerprint models |
+| Packet/flow volume inference | Yes | Yes | Yes | Yes, though migration/multiplexing alters meaning |
 
-**Cảnh báo:** “Thấy” ở bảng là khả năng trong điều kiện **có packet capture đầy đủ và parser phù hợp**, không phải cam kết mọi deployment/phiên đều có giá trị đó. TLS 1.3 over TCP và TLS 1.3 handshake trong QUIC có cấu trúc truyền dẫn khác nhau.
+**Warning:** “Seen” in this table assumes **complete packet capture and a capable parser**, not a guarantee for every deployment or session. TLS 1.3 over TCP and TLS 1.3 handshakes inside QUIC use different transport framing.
 
-### 5.1. Không đồng nhất “handshake observed” và “application accessed”
+### 5.1. Do Not Equate “Handshake Observed” with “Application Accessed”
 
-Khi thấy ClientHello, có thể client:
+Seeing a ClientHello means the client might have:
 
-- Bị từ chối vì trust/TLS mismatch.
-- Bị rate-limit hoặc firewall/ngắt kết nối.
-- Chỉ thử connectivity/health check.
-- Hoàn thành TLS nhưng bị ứng dụng trả 401/403.
-- Mở HTTP/2 connection nhưng không gửi request nào đáng kể.
+- Been rejected due to trust/TLS mismatch.
+- Been rate-limited or disconnected by a firewall.
+- Merely run a connectivity/health check.
+- Completed TLS only to receive HTTP 401/403 from the app.
+- Opened an HTTP/2 connection without sending meaningful requests.
 
-Muốn kết luận đã truy cập tài nguyên, cần **handshake completion**, network outcome và **ứng dụng/proxy log** phù hợp.
+Concluding resource access requires **handshake completion**, network outcome, and appropriate **application/proxy logs**.
 
-## 6. TLS metadata inventory: trường nào hữu ích, giới hạn ở đâu?
+## 6. TLS Metadata Inventory: Useful Fields and Their Limits
 
-### 6.1. Network five-tuple và session metadata
+### 6.1. Network Five-Tuple and Session Metadata
 
-Một flow thường được mô tả bằng **source IP, source port, destination IP, destination port và transport protocol**. Bổ sung start/end, packets, bytes, TCP flags, direction và NAT mappings giúp nhóm flow.
+A flow is commonly described by **source IP, source port, destination IP, destination port, and transport protocol**. Adding start/end times, packet/byte counts, TCP flags, direction, and NAT mappings helps group flows.
 
-Giới hạn:
+Limitations:
 
-- NAT gộp nhiều người dùng thành cùng public IP.
-- DHCP/IP reuse và IPv6 privacy addresses làm ánh xạ thiết bị thay đổi.
-- HTTP/2 multiplex nhiều request trong một TLS/TCP connection.
-- QUIC connection migration/CID có thể duy trì logical connection khi five-tuple thay đổi.
-- Packet capture chỉ một chiều hoặc sampler không thấy toàn lưu lượng.
+- NAT aggregates many users behind one public IP.
+- DHCP/IP reuse and IPv6 privacy addresses cause device mappings to shift.
+- HTTP/2 multiplexes many requests inside one TLS/TCP connection.
+- QUIC connection migration/CID can keep a logical connection alive across five-tuple changes.
+- Unidirectional or sampled packet captures miss traffic.
 
-Không lấy số lượng TCP connections làm **số lượng HTTP requests**.
+Never treat TCP connection counts as **HTTP request counts**.
 
-### 6.2. TLS version và cryptographic parameters
+### 6.2. TLS Version and Cryptographic Parameters
 
-Metadata có thể hỗ trợ:
+Metadata can support:
 
-- Phát hiện **client còn đề xuất các phiên bản/cipher suites yếu**.
-- Kiểm tra baseline migration từ TLS 1.2 sang TLS 1.3.
-- Phát hiện handshake pattern bất thường ở nhóm server/clients.
-- Xây **inventory theo client family** khi có thêm endpoint/application evidence.
+- Detecting **clients still offering weak versions or cipher suites**.
+- Tracking baseline migrations from TLS 1.2 to TLS 1.3.
+- Spotting unusual handshake patterns across client/server cohorts.
+- Building **client-family inventories** when paired with endpoint/application evidence.
 
-Nhưng offered suites khác negotiated suite. Không tự báo “server dùng cipher X” chỉ vì ClientHello liệt kê X.
+However, offered suites differ from the negotiated suite. Do not report “server uses cipher X” simply because ClientHello lists X.
 
-### 6.3. SNI và ALPN offered
+### 6.3. SNI and Offered ALPN
 
-- **SNI**: hint hostname client muốn kết nối trước khi TLS được hình thành, khi không bị ECH che.
-- **ALPN offered list**: client đề xuất giao thức ứng dụng như **h2**, **http/1.1**, **h3** trong ngữ cảnh thích hợp.
-- **Selected ALPN**: giao thức hai bên thống nhất, có thể không quan sát trực tiếp trong TLS 1.3 passive capture.
+- **SNI**: hint of the hostname the client asks for prior to TLS setup, unless concealed by ECH.
+- **ALPN offered list**: application protocols proposed by the client, such as **h2**, **http/1.1**, or **h3** where applicable.
+- **Selected ALPN**: protocol agreed upon by both sides, often invisible in passive TLS 1.3 captures.
 
-Một ClientHello có h2 trong danh sách **không chứng minh** HTTP/2 được chọn. Nếu client gửi SNI là một hostname, chưa đủ chứng minh nó gửi đúng HTTP Host/:authority hoặc đi tới resource/business endpoint nào.
+A ClientHello listing h2 **does not prove** HTTP/2 was selected. A client sending a specific SNI does not prove it sent the matching HTTP Host/:authority header or accessed a particular resource/business endpoint.
 
-### 6.4. Record lengths, duration, timing
+### 6.4. Record Lengths, Duration, and Timing
 
-Kích thước/timing có thể giúp:
+Size/timing can help:
 
-- Ước lượng **volume outbound** theo host/service/network zone.
-- Nhận diện **định kỳ connection attempts**, retries hoặc burst traffic.
-- Phát hiện **large data transfer** khác baseline của một resource.
-- Gắn context cho **sudden destination changes** và incident time window.
+- Estimate **outbound volume** by host/service/network zone.
+- Spot **periodic connection attempts**, retries, or traffic bursts.
+- Detect **large data transfers** departing from a resource's baseline.
+- Provide timing context for **sudden destination changes** and incident windows.
 
-Hạn chế: cùng một mẫu có thể do **backup, video meeting, software updates, telemetry agent hoặc malware**. HTTP/2/3 multiplex, CDN, congestion, compression và padding có thể làm traffic-shape thay đổi mà nội dung không đổi.
+Limitations: identical patterns can result from **backups, video calls, software updates, telemetry agents, or malware**. HTTP/2/3 multiplexing, CDNs, congestion, compression, and padding reshape traffic without changing underlying content.
 
-### 6.5. Metadata nên được đặt nhãn confidence
+### 6.5. Metadata Should Carry Confidence Labels
 
-Ví dụ một normalized event:
+Example normalized event:
 
 ~~~json
 {
@@ -334,15 +334,15 @@ Ví dụ một normalized event:
 }
 ~~~
 
-Đây là **schema minh họa**, không phải output chuẩn từ một IDS. Mục đích là ngăn việc chuyển thông tin parser thẳng thành kết luận về hành vi người dùng.
+This is an **illustrative schema**, not standard output from any single IDS. Its goal is to prevent parser outputs from leaping straight to claims about user actions.
 
-## 7. SNI, ECH và vì sao hostname ngày càng khó quan sát
+## 7. SNI, ECH, and Why Hostnames Are Increasingly Hard to Observe
 
-### 7.1. SNI trong ClientHello truyền thống
+### 7.1. Traditional SNI in ClientHello
 
-**Server Name Indication (SNI)** là extension cho phép client nêu hostname mà nó muốn TLS server phục vụ. Trong trường hợp thông thường không dùng ECH, một passive observer có thể đọc được hostname đó từ ClientHello.
+**Server Name Indication (SNI)** is an extension allowing a client to declare which hostname it wants the TLS server to serve. Without ECH, a passive observer can read that hostname from ClientHello.
 
-Ví dụ:
+Example:
 
 ~~~text
 Client IP:       192.0.2.10
@@ -352,84 +352,84 @@ Observed SNI:    billing.partner.example
 Observed ALPN:   h2, http/1.1
 ~~~
 
-Chỉ từ dữ liệu này, có thể nói client **đề nghị** kết nối tới billing.partner.example. Không kết luận đã gọi URL **/invoices/2026**, không xác nhận server certificate đã được client verify và không biết response body.
+From this data alone, you can state that the client **proposed** connecting to billing.partner.example. Do not conclude it called URL **/invoices/2026**, verify that the client validated the server certificate, or claim knowledge of the response body.
 
-### 7.2. SNI không phải authentication
+### 7.2. SNI Is Not Authentication
 
-SNI do client cung cấp có thể:
+Client-supplied SNI may:
 
-- Không khớp certificate/hostname sau handshake, khiến TLS client từ chối.
-- Là giá trị bất thường hoặc cố ý giả mạo trong một probe.
-- Khác HTTP **Host/:authority** được truyền bên trong TLS trong một số tình huống.
-- Không xuất hiện vì client dùng IP literal, cấu hình riêng hoặc cơ chế bảo vệ hostname.
-- Được sử dụng với nhiều dịch vụ/CDN trên cùng IP.
+- Fail to match the server certificate/hostname after the handshake, causing the TLS client to abort.
+- Be an arbitrary or deliberately spoofed string during a probe.
+- Differ from the HTTP **Host/:authority** header sent inside TLS in certain scenarios.
+- Be absent because the client used an IP literal, custom configuration, or hostname-protection mechanism.
+- Be shared across multiple services/CDNs behind the same IP.
 
-Một hệ thống kiểm soát egress chỉ dựa trên SNI **không thay TLS server identity verification, DNS control hoặc network/application authorization**.
+Egress controls relying solely on SNI **do not replace TLS server identity verification, DNS controls, or network/application authorization**.
 
 ### 7.3. Encrypted ClientHello (ECH)
 
-**ECH** là cơ chế giúp mã hóa phần **ClientHelloInner** chứa các chi tiết nhạy cảm, bao gồm hostname thực trong SNI, khi client/server hỗ trợ và sử dụng đúng. Một observer bên ngoài có thể nhìn thấy **ClientHelloOuter** với những trường dành cho kết nối bên ngoài, nhưng **không nên coi outer SNI/public name là hostname ứng dụng thật**.
+**ECH** encrypts the **ClientHelloInner** containing sensitive details, including the true SNI hostname, when supported and enabled by client and server. An external observer can still see **ClientHelloOuter** fields intended for external routing, but **must not assume outer SNI/public name equals the real application hostname**.
 
 ~~~mermaid
 flowchart LR
-    C["TLS client"] --> O["ClientHelloOuter có thể nhìn thấy"]
-    C --> I["ClientHelloInner được mã hóa bằng ECH"]
+    C["TLS client"] --> O["Visible ClientHelloOuter"]
+    C --> I["ClientHelloInner encrypted via ECH"]
     I --> O
     O --> N["Passive network sensor"]
-    N --> D["Outer fields, IP/port/timing; inner SNI bị che"]
+    N --> D["Outer fields, IP/port/timing; inner SNI hidden"]
     O --> S["ECH-capable server/frontend"]
-    S --> X["Khôi phục inner context theo thiết kế ECH"]
+    S --> X["Recovers inner context per ECH design"]
 ~~~
 
-Sơ đồ chỉ giải thích **vùng quan sát**. Việc ECH được offer/accepted, retry config, public name, certificate handling và nội dung outer thay đổi theo implementation và cấu hình. Không tuyên bố tất cả TLS hiện nay đều có ECH hoặc một passive observer luôn xác định chắc chắn ECH đã được chấp nhận.
+This diagram illustrates only **visibility boundaries**. Whether ECH is offered/accepted, retry configs, public names, certificate handling, and outer content vary by implementation and setup. Never assume all modern TLS uses ECH or that passive observers can always verify ECH acceptance with certainty.
 
-### 7.4. Tác động tới giám sát
+### 7.4. Impact on Monitoring
 
-Nếu tổ chức trước đây xây rule:
+If an organization previously wrote a rule:
 
 ~~~text
 IF ClientHello SNI == blocked.example
 THEN raise critical alert
 ~~~
 
-thì ECH có thể khiến **hostname thực không xuất hiện** tại passive sensor. Điều này không có nghĩa client không truy cập domain đó, cũng không chứng minh người dùng cố tình tránh giám sát.
+then ECH can prevent the **true hostname from appearing** at the passive sensor. This neither means the client stopped visiting that domain nor proves deliberate evasion.
 
-Biện pháp phù hợp:
+Appropriate adaptations:
 
-1. Ghi rõ **SNI observed / absent / outer-only / unknown** theo khả năng parser.
-2. Dùng **managed DNS resolver/enterprise proxy/endpoint/application logs** khi có căn cứ và quyền.
-3. Áp **network egress controls** tới nơi bắt buộc như proxy/gateway, không chỉ dựa trên một chuỗi trong ClientHello.
-4. Đánh giá chính sách doanh nghiệp đối với **ECH** theo threat model và quyền riêng tư; không mặc định chặn toàn bộ lưu lượng mới chỉ vì không nhìn thấy SNI.
-5. Chuyển báo cáo từ **exact-domain visibility** sang những metric có thể được chứng minh khi hostname không quan sát được.
+1. Explicitly record **SNI observed / absent / outer-only / unknown** per parser capability.
+2. Rely on **managed DNS resolvers, enterprise proxies, endpoints, or application logs** where justified and authorized.
+3. Enforce **network egress controls** toward mandatory chokepoints like proxies/gateways rather than trusting a single ClientHello string.
+4. Evaluate corporate **ECH** policy based on threat model and privacy requirements; avoid reflexively blocking all traffic whenever SNI is hidden.
+5. Shift reporting from **exact-domain visibility** toward metrics demonstrably provable when hostnames are unobservable.
 
-### 7.5. Chặn ECH không tự phục hồi mọi visibility
+### 7.5. Blocking ECH Does Not Restore Full Visibility
 
-Các chiến lược vô hiệu hóa/chặn ECH có thể ảnh hưởng tới **compatibility, privacy, quy định, hiệu quả bảo mật và các giao thức khác**. Kể cả khi ClientHello còn cleartext, passive sensor vẫn không đọc được **HTTP body trong TLS**. Vì vậy, không nên quảng bá việc “tắt ECH” là cách quan sát toàn bộ nội dung HTTPS.
+Disabling or blocking ECH can impair **compatibility, privacy, regulatory posture, security protections, and other protocols**. Even with cleartext ClientHello, passive sensors still cannot read **HTTP bodies inside TLS**. Do not pitch “turning off ECH” as a way to inspect HTTPS payloads.
 
-## 8. DNS metadata và giới hạn khi dùng để suy hostname TLS
+## 8. DNS Metadata and Its Limits for Inferring TLS Hostnames
 
-**DNS logs** là nguồn bổ trợ nhưng không thay SNI hoặc application logs.
+**DNS logs** complement TLS metadata but do not replace SNI or application logs.
 
-### 8.1. Liên kết DNS và TLS có điều kiện
+### 8.1. Conditional Correlation Between DNS and TLS
 
-Một user query DNS cho **api.partner.example**, sau đó kết nối tới IP được trả về, có thể gợi ý ý định sử dụng host đó. Nhưng:
+A user querying DNS for **api.partner.example** and then connecting to a returned IP suggests intent to contact that host. However:
 
-- DNS cache/client cache có thể khiến **không xuất hiện query mới**.
-- Một IP CDN phục vụ **nhiều hostnames**.
-- Prefetch/speculative DNS lookup có thể diễn ra **mà không có connection**.
-- Client có thể dùng **DoH, DoT, DoQ, DNS proxy hoặc hardcoded IP** khác resolver doanh nghiệp.
-- Record TTL thấp hoặc DNS failover làm IP thay đổi rất nhanh.
-- Resolver logs có thể ghi **DNS resolver IP** thay vì đúng user khi nhiều clients cùng dùng forwarder.
+- DNS/client caching may eliminate **new DNS queries**.
+- A CDN IP serves **many hostnames**.
+- Prefetch or speculative DNS lookups can happen **without any subsequent connection**.
+- Clients may use **DoH, DoT, DoQ, DNS proxies, or hardcoded IPs** bypassing enterprise resolvers.
+- Short TTLs or DNS failover rotate IPs rapidly.
+- Resolver logs may record a **forwarder IP** rather than the true client when multiple clients share a forwarder.
 
-### 8.2. DoH/DoT/DoQ và quyền quan sát
+### 8.2. DoH/DoT/DoQ and Visibility Rights
 
-DNS-over-HTTPS (DoH), DNS-over-TLS (DoT) và DNS-over-QUIC (DoQ) mã hóa nội dung DNS trên các transports phù hợp. Passive sensor đặt giữa client và resolver có thể thấy **một kết nối mã hóa tới resolver** nhưng không tự đọc được các câu hỏi DNS bên trong.
+DNS-over-HTTPS (DoH), DNS-over-TLS (DoT), and DNS-over-QUIC (DoQ) encrypt DNS queries over their respective transports. Passive sensors between client and resolver see an **encrypted connection to the resolver** without reading embedded DNS questions.
 
-Tuy nhiên, DNS logs tại **resolver do tổ chức vận hành** có thể vẫn chứa truy vấn nếu nguồn đó thật sự nhận và ghi log hợp lệ. Đừng nói “DoH đồng nghĩa không ai có thể ghi DNS” hoặc “DoH luôn là hành vi tấn công”.
+Yet DNS logs at an **organization-operated resolver** can still record queries if that resolver receives and logs them legitimately. Avoid saying “DoH means nobody can log DNS” or “DoH is always an attack.”
 
-### 8.3. Domain attribution là suy luận có confidence
+### 8.3. Domain Attribution Is an Inference with Confidence
 
-Một mẫu event có thể:
+An example event:
 
 ~~~json
 {
@@ -448,17 +448,17 @@ Một mẫu event có thể:
 }
 ~~~
 
-Đây là **schema minh họa**, không phải bằng chứng tên miền cuối cùng đã được TLS xác minh. Nếu nhiều hostname cùng trỏ tới một IP và nhiều clients dùng NAT, attribution có thể yếu.
+This is an **illustrative schema**, not proof that the final domain was verified by TLS. When many hostnames share one IP and many clients share NAT, attribution confidence weakens.
 
-### 8.4. DNS + ECH không khôi phục plaintext
+### 8.4. DNS + ECH Does Not Recover Plaintext
 
-Ngay cả khi managed resolver biết hostname thực, network sensor không tự biết **HTTP URL path, request headers hay body**. DNS correlation chủ yếu hỗ trợ **resource attribution và policy analytics**, không phải HTTP content inspection.
+Even if a managed resolver knows the true hostname, network sensors still cannot learn **HTTP URL paths, request headers, or bodies**. DNS correlation mainly supports **resource attribution and policy analytics**, not HTTP content inspection.
 
-## 9. ALPN, extensions và version negotiation: đọc đúng handshake
+## 9. ALPN, Extensions, and Version Negotiation: Reading the Handshake Correctly
 
-### 9.1. ALPN offered khác selected protocol
+### 9.1. Offered ALPN Differs from Selected Protocol
 
-**Application-Layer Protocol Negotiation (ALPN)** cho phép client đề xuất giao thức application chạy trên TLS. Một ClientHello có thể liệt kê:
+**Application-Layer Protocol Negotiation (ALPN)** lets the client propose application protocols over TLS. ClientHello may list:
 
 ~~~text
 Offered ALPN:
@@ -466,95 +466,95 @@ Offered ALPN:
   http/1.1
 ~~~
 
-Không thể suy từ danh sách này rằng **HTTP/2 đã được chọn**. Với TLS 1.3, server-selected ALPN nằm trong **EncryptedExtensions** và không hiển thị cho passive observer nếu không có thông tin giải mã thích hợp.
+You cannot conclude from this list that **HTTP/2 was selected**. In TLS 1.3, server-selected ALPN resides inside **EncryptedExtensions** and is hidden from passive observers lacking decryption material.
 
-### 9.2. Nhận diện QUIC/HTTP/3 phải dùng đúng ngữ cảnh
+### 9.2. Identifying QUIC/HTTP/3 in Proper Context
 
-HTTP/3 thông thường chạy trên **QUIC**, QUIC bảo vệ giao tiếp dựa trên TLS 1.3 nhưng không đóng gói giống TLS records trên TCP. Parser chỉ nhận dạng **TCP port 443** có thể bỏ qua **UDP port 443**, dù UDP 443 không phải lúc nào cũng là QUIC.
+HTTP/3 typically runs over **QUIC**, which embeds TLS 1.3 handshake messages inside a different framing format rather than TLS records over TCP. Parsers watching only **TCP port 443** miss **UDP port 443**, though UDP 443 is not exclusively QUIC.
 
-Một client ALPN có **h3** trong QUIC handshake hỗ trợ nhận diện HTTP/3, nhưng vẫn phải phân biệt:
+Client ALPN containing **h3** inside a QUIC handshake supports identifying HTTP/3, yet analysts must still distinguish:
 
-- QUIC version/header parsing.
-- TLS handshake information qua CRYPTO frames.
-- Negotiation thành công vs chỉ đề xuất.
-- HTTP/3 request contents luôn nằm trong phần được bảo vệ.
+- QUIC version and header parsing.
+- TLS handshake state inside CRYPTO frames.
+- Successful negotiation versus mere offer.
+- HTTP/3 request content remaining encrypted.
 
-### 9.3. Cipher suites và extensions là tín hiệu, không phải định danh user
+### 9.3. Cipher Suites and Extensions Are Signals, Not User Identities
 
-TLS libraries, browser versions, OS stacks và middleboxes có fingerprint khác nhau. Nhưng nhiều người dùng có thể dùng **cùng TLS library**, và một client có thể thay thứ tự extension do cập nhật, GREASE hoặc randomization.
+TLS libraries, browser releases, OS stacks, and middleboxes exhibit varying fingerprints. Still, many users share **the same TLS library**, and clients alter extension order via updates, GREASE, or randomization.
 
-Không coi một danh sách cipher/extensions lạ là bằng chứng malware, đặc biệt khi không có **process identity, destination reputation, time-series baseline và application context**.
+Never treat an unusual cipher/extension list as proof of malware, especially without **process identity, destination reputation, time-series baselines, and application context**.
 
-## 10. QUIC: quan sát UDP, Initial và giới hạn sau handshake
+## 10. QUIC: Observing UDP, Initial Packets, and Post-Handshake Limits
 
-QUIC tích hợp TLS 1.3 handshake vào cơ chế truyền tải của mình. Dù QUIC mã hóa phần lớn packet payload, **một số thông tin trong header vẫn hỗ trợ định tuyến/connection management**.
+QUIC integrates the TLS 1.3 handshake directly into its transport protocol. Although QUIC encrypts most packet payloads, **selected header fields remain visible for routing and connection management**.
 
-### 10.1. Các trường network observer có thể thấy
+### 10.1. Fields Potentially Visible to Network Observers
 
-| Thuộc tính | Khả năng quan sát | Ghi chú |
+| Attribute | Observability | Notes |
 | --- | --- | --- |
-| **UDP source/destination IP/port** | Thấy tại điểm capture | UDP/443 phổ biến nhưng không đồng nghĩa QUIC trong mọi trường hợp |
-| **Packet length, timing, direction** | Thấy | Không xác định HTTP request body |
-| **QUIC version và một số header fields** | Có thể phân tích trong packets phù hợp | Version negotiation, long/short header khác nhau |
-| **Connection IDs** | Có thể quan sát ở những packets/headers thích hợp | Giúp liên hệ paths trong một số điều kiện; không phải user identity |
-| **TLS ClientHello trong QUIC Initial** | Có thể decode với parser hỗ trợ QUIC version | Initial protection của QUIC v1 không nhằm giữ bí mật trước passive observer; ECH vẫn che ClientHelloInner |
-| **Handshake/1-RTT protected payloads** | Không đọc được bởi passive sensor thông thường | QUIC mã hóa frames và HTTP/3 nội dung |
-| **HTTP/3 method/path/body** | Không | Cần endpoint/proxy/application telemetry có quyền |
+| **UDP source/destination IP/port** | Seen at capture point | UDP/443 is common but not synonymous with QUIC in every case |
+| **Packet length, timing, direction** | Seen | Does not identify HTTP request bodies |
+| **QUIC version and certain header fields** | Parseable in appropriate packets | Version negotiation, long vs short headers differ |
+| **Connection IDs** | Observable in relevant packets/headers | Helps track paths under certain conditions; not a user ID |
+| **TLS ClientHello in QUIC Initial** | Decodable with QUIC-version-aware parsers | QUIC v1 Initial protection is not meant for confidentiality against passive observers; ECH still hides ClientHelloInner |
+| **Handshake/1-RTT protected payloads** | Unreadable by standard passive sensors | QUIC encrypts frames and HTTP/3 content |
+| **HTTP/3 method/path/body** | No | Requires authorized endpoint/proxy/application telemetry |
 
-### 10.2. Điểm đặc biệt của QUIC Initial
+### 10.2. Specifics of QUIC Initial
 
-Với **QUIC version 1**, bí mật bảo vệ các Initial packets được dẫn xuất theo thuật toán từ những thông tin quan sát được trong Initial header. Vì vậy một công cụ phân tích có thể **bỏ Initial packet protection và đọc TLS ClientHello** mà không có private key của server, trong điều kiện packet và phiên bản được hỗ trợ.
+In **QUIC version 1**, secrets protecting Initial packets are algorithmically derived from observable data in the Initial header. Thus, an analyzer can **remove Initial packet protection and read TLS ClientHello** without the server private key, provided packets and versions are supported.
 
-Điều này **không áp dụng cho toàn bộ traffic QUIC**. Các giai đoạn handshake tiếp theo và 1-RTT application data được bảo vệ bằng secrets khác. Các QUIC versions/cấu hình cũng có thể thay cách diễn giải, nên không viết rule “QUIC Initial luôn đọc được mọi field”.
+This **does not extend to all QUIC traffic**. Subsequent handshake stages and 1-RTT application data use separate secrets. Other QUIC versions and configurations can alter parsing behavior, so never hardcode “QUIC Initial always exposes every field.”
 
-### 10.3. Connection migration và thay đổi five-tuple
+### 10.3. Connection Migration and Five-Tuple Changes
 
-QUIC có thể hỗ trợ **connection migration** hoặc đường mạng đổi giữa Wi-Fi/cellular, làm source IP/port thay đổi nhưng logical connection vẫn tồn tại theo cơ chế QUIC. Tính năng Connection ID có thể hỗ trợ endpoints định tuyến packet, nhưng:
+QUIC supports **connection migration** or path changes between Wi-Fi and cellular, altering source IP/port while keeping the logical connection intact. Connection IDs help endpoints route packets, however:
 
-- Không phải mọi connection sử dụng migration giống nhau.
-- CID có thể thay đổi vì privacy, routing hoặc rotation.
-- Không nên coi CID là **định danh người dùng lâu dài**.
-- L7 request count không thể suy trực tiếp từ số UDP five-tuples.
+- Not every connection performs migration identically.
+- CIDs may rotate for privacy or routing.
+- Never treat CID as a **long-term user identifier**.
+- L7 request counts cannot be inferred directly from UDP five-tuple counts.
 
-### 10.4. Multiplexing và packet-size analysis
+### 10.4. Multiplexing and Packet-Size Analysis
 
-HTTP/3 hỗ trợ nhiều streams trên một QUIC connection, đồng thời QUIC có ACK, retransmission và flow-control behavior riêng. Một burst UDP packets có thể chứa nhiều streams hoặc packetization khác nhau.
+HTTP/3 multiplexes multiple streams over one QUIC connection, alongside QUIC ACKs, retransmissions, and flow control. A UDP burst may carry multiple streams or varied packetization.
 
-**Bytes/packets lớn không chứng minh một file nhạy cảm đã bị upload.** Chỉ có thể nêu **outbound data volume bất thường so với baseline**, rồi dùng endpoint/app/audit evidence xác minh.
+**Large byte/packet counts do not prove sensitive files were uploaded.** You can only note **unusual outbound data volume relative to baseline**, then verify via endpoint/app/audit evidence.
 
-### 10.5. QUIC fallback và policy coverage
+### 10.5. QUIC Fallback and Policy Coverage
 
-Một browser có thể thử HTTP/3 qua QUIC rồi fallback sang HTTP/2 trên TLS/TCP nếu QUIC không dùng được. Một detection chỉ theo TCP ClientHello hoặc một firewall chỉ giám sát UDP/443 có thể:
+A browser may attempt HTTP/3 over QUIC and fall back to HTTP/2 over TLS/TCP if QUIC is blocked or fails. A detector monitoring only TCP ClientHello or a firewall inspecting only UDP/443 may:
 
-- Thấy hai connection attempts cho một phiên truy cập.
-- Bỏ sót flow ở transport còn lại.
-- Hiểu sai retransmission/fallback là beaconing.
+- See two connection attempts for a single logical visit.
+- Miss the fallback transport entirely.
+- Misread retransmissions/fallback as beaconing.
 
-Metric “TLS coverage” nên thống nhất scope **TLS-over-TCP và QUIC-based TLS** nếu ứng dụng yêu cầu.
+“TLS coverage” metrics should standardize scope across **both TLS-over-TCP and QUIC-based TLS** where applications use both.
 
-## 11. JA3, JA3S, JA4-style fingerprinting: dùng làm tín hiệu hỗ trợ
+## 11. JA3, JA3S, and JA4-Style Fingerprinting: Use as Supporting Signals
 
-**TLS fingerprinting** biến một tập trường ClientHello/handshake thành chuỗi/hash hoặc representation để nhóm các clients. Chẳng hạn **JA3** truyền thống sử dụng các trường như TLS version, cipher suites, extension list, elliptic-curve supported groups và EC point formats; các giá trị kiểu **GREASE** thường được loại theo quy tắc thuật toán.
+**TLS fingerprinting** transforms a set of ClientHello/handshake fields into a string/hash or structured representation to cluster clients. For example, traditional **JA3** uses fields like TLS version, cipher suites, extensions, elliptic-curve supported groups, and EC point formats; **GREASE** values are typically stripped per algorithm rules.
 
-### 11.1. Fingerprint giúp điều gì?
+### 11.1. What Fingerprints Help With
 
-- Phát hiện client family/thư viện TLS xuất hiện lần đầu trong môi trường.
-- Tìm flows có handshake profiles tương tự một mẫu đang điều tra.
-- Kết hợp với **destination/time/bytes/EDR process** để ưu tiên triage.
-- Phát hiện một server/service đột ngột có clients thuộc nhóm không thường thấy.
-- Theo dõi tác động cập nhật TLS stack/browser ở mức cohort.
+- Spotting client TLS libraries or families appearing for the first time in an environment.
+- Finding flows with handshake profiles similar to a sample under investigation.
+- Combining with **destination/time/bytes/EDR process** to prioritize triage.
+- Detecting a service suddenly receiving connections from an atypical client cohort.
+- Tracking the rollout impact of browser/TLS stack updates across cohorts.
 
-### 11.2. Những điều không thể kết luận
+### 11.2. What Fingerprints Cannot Prove
 
-- **JA3 hash không phải người dùng hoặc thiết bị duy nhất**.
-- Nhiều ứng dụng dùng chung library có thể cho fingerprint giống nhau.
-- Malware có thể **mô phỏng fingerprint browser**, hoặc benign tools có profile lạ.
-- Extension ordering/GREASE/randomization làm giá trị thay đổi.
-- Handshake visibility bị ảnh hưởng **ECH, QUIC, resumption, middleboxes**.
-- Server response fingerprint không cho thấy nội dung HTTP.
-- Cách tính JA4-style fingerprints và field definitions **phụ thuộc thuật toán/phiên bản/implementation**; đừng gộp các loại fingerprint khác nguồn mà không chuẩn hóa.
+- **A JA3 hash is not a unique user or device.**
+- Many unrelated applications share the same library and produce identical fingerprints.
+- Malware can **mimic browser fingerprints**, while benign tools can exhibit unusual profiles.
+- Extension ordering, GREASE, and randomization alter outputs.
+- Handshake visibility depends on **ECH, QUIC, resumption, and middleboxes**.
+- Server response fingerprints do not reveal HTTP payloads.
+- Exact calculation rules and field meanings for JA4-style fingerprints **depend on algorithm, version, and implementation**; never merge fingerprints across incompatible tools without normalization.
 
-### 11.3. Một detection yếu và một detection tốt hơn
+### 11.3. A Weak Detection vs a Better Detection
 
 ~~~text
 WEAK RULE:
@@ -568,111 +568,111 @@ BETTER HYPOTHESIS:
   THEN prioritize triage with confidence + evidence IDs.
 ~~~
 
-Hash và các field chỉ minh họa; không có mẫu hash cụ thể nào được tuyên bố độc hại.
+The hash and fields are illustrative only; no specific hash is declared malicious.
 
-### 11.4. Baseline và drift
+### 11.4. Baseline and Drift
 
-Fingerprint rule cần có:
+Fingerprint rules require:
 
-1. **Baseline period** theo OS/browser/library/app cohort.
-2. Cập nhật phiên bản TLS stack gây những thay đổi gì.
-3. Correlation với **process, certificate identity khi có nguồn hợp lệ, DNS, remote service**.
-4. False-positive review và test cases có nhãn.
-5. Time-to-live của IOC và rule owner.
+1. A **baseline period** per OS/browser/library/app cohort.
+2. Tracking how TLS stack version updates change signatures.
+3. Correlation with **process, certificate identity from valid sources, DNS, and remote service**.
+4. False-positive review and labeled test cases.
+5. IOC time-to-live (TTL) and rule ownership.
 
-Nếu gần như toàn bộ laptops vừa cập nhật browser, một fingerprint mới xuất hiện hàng loạt là **expected drift** cho tới khi có bằng chứng ngược lại, không phải chiến dịch tấn công được xác nhận.
+If nearly all laptops just updated their browsers, a widespread new fingerprint is **expected drift** unless independent evidence shows otherwise—not a confirmed attack campaign.
 
-### 11.5. JA4-style không giải quyết bài toán ECH hoàn toàn
+### 11.5. JA4-Style Does Not Completely Solve ECH
 
-Những phương pháp fingerprint ổn định hơn có thể giảm độ nhạy với extension ordering, nhưng **không giải mã ClientHelloInner hay application body**. Khi ECH được dùng, fingerprint từ outer fields phản ánh **outer handshake**, có thể không mang đủ đặc trưng của application client mà analytics kỳ vọng.
+More resilient fingerprint designs reduce sensitivity to extension reordering, yet they **do not decrypt ClientHelloInner or application bodies**. When ECH is active, fingerprints derived from outer fields reflect the **outer handshake**, potentially omitting distinguishing characteristics of the inner client expected by analytics.
 
-## 12. Giới hạn khi suy nội dung HTTP/API từ metadata TLS
+## 12. Limits on Inferring HTTP/API Content from TLS Metadata
 
-Một **HTTPS connection** có thể chứa:
+A single **HTTPS connection** can contain:
 
-- 0 HTTP requests do handshake/test/idle connection.
-- 1 hoặc nhiều HTTP/1.1 requests theo reuse semantics.
-- Nhiều HTTP/2 streams được multiplex.
-- Nhiều HTTP/3 streams trên QUIC.
-- Upload, download, long-polling hoặc WebSocket được bảo vệ.
+- 0 HTTP requests (handshake probe, health check, idle socket).
+- 1 or many HTTP/1.1 requests via connection reuse.
+- Multiple multiplexed HTTP/2 streams.
+- Multiple HTTP/3 streams over QUIC.
+- Uploads, downloads, long-polling, or protected WebSockets.
 
-Do vậy:
+Consequently:
 
-| Kết luận | Passive TLS metadata đủ chứng minh? | Bằng chứng bổ sung cần có |
+| Conclusion | Sufficient from Passive TLS Metadata? | Required Additional Evidence |
 | --- | --- | --- |
-| Client kết nối IP:port tại một thời điểm | Có nếu packet/flow capture đúng | NAT mapping nếu muốn biết endpoint thực |
-| Client đề xuất SNI hostname cụ thể | Có nếu trường quan sát được và parser đúng | Lưu ý ECH/outer SNI |
-| Client truy cập URL path cụ thể | **Không** | Authorized proxy/app access log hoặc endpoint telemetry |
-| User gửi Authorization token nào | **Không** | Không nên thu token raw; app auth event/log đã làm sạch |
-| Server trả HTTP 200/403 | **Không** | Proxy/app logs có quyền |
-| Có dữ liệu lớn đi ra external IP | Có thể ước lượng flow bytes | Hướng, NAT, retransmits, application context |
-| Dữ liệu đó là hồ sơ khách hàng | **Không** | DLP/app audit hoặc điều tra được phép, có kiểm soát dữ liệu |
-| TLS server certificate đã được client verify | **Không trực tiếp** | Client/server-side TLS validation result |
-| Connection hoàn tất một giao dịch thanh toán | **Không** | Business transaction audit và request correlation |
-| Traffic có biểu hiện beaconing | Có thể hình thành giả thuyết | Baseline, endpoint/process evidence, test khác |
+| Client connected to IP:port at a given time | Yes if packet/flow capture is accurate | NAT mapping to identify true endpoint |
+| Client proposed a specific SNI hostname | Yes if field observed and parser accurate | Note ECH/outer SNI caveats |
+| Client accessed a specific URL path | **No** | Authorized proxy/app access log or endpoint telemetry |
+| User sent a specific Authorization token | **No** | Avoid collecting raw tokens; sanitized app auth events/logs |
+| Server returned HTTP 200/403 | **No** | Authorized proxy/app logs |
+| Large data went out to an external IP | Flow bytes can be estimated | Direction, NAT, retransmits, application context |
+| The transferred data contained customer records | **No** | DLP/app audit or authorized investigation with data controls |
+| TLS server certificate was verified by client | **Not directly** | Client/server-side TLS validation results |
+| Connection completed a payment transaction | **No** | Business transaction audit and request correlation |
+| Traffic exhibits beacon-like periodicity | Can form a hypothesis | Baseline, endpoint/process evidence, other tests |
 
-**Quy tắc điều tra:** không chuyển một **inference** thành một **confirmed application action** nếu chưa có bằng chứng tại tầng ứng dụng hoặc endpoint.
+**Investigative rule:** never promote an **inference** into a **confirmed application action** without application-layer or endpoint evidence.
 
-## 13. TLS termination và giải mã: khi nào nội dung có thể được quan sát?
+## 13. TLS Termination and Decryption: When Can Content Be Observed?
 
-Quan sát nội dung ứng dụng chỉ có thể xảy ra tại nơi **có plaintext theo thiết kế** hoặc khi một hệ thống có **cơ chế giải mã được ủy quyền với vật liệu khóa và ngữ cảnh phù hợp**. Không nên coi private key máy chủ TLS là một “chìa khóa vạn năng” mở mọi phiên đã capture.
+Observing application content is only possible where **plaintext exists by design** or where a system possesses an **authorized decryption mechanism with appropriate key material and context**. Never treat a TLS server's private key as a “skeleton key” able to passively unlock every captured session.
 
-### 13.1. Bốn mô hình
+### 13.1. Four Models
 
-| Mô hình | Ai thấy nội dung? | Điều kiện và rủi ro |
+| Model | Who Sees Content? | Conditions and Risks |
 | --- | --- | --- |
-| **Passive metadata monitoring** | Không đọc HTTPS application content | Ít tác động đường dữ liệu, phụ thuộc handshake visibility |
-| **TLS termination tại reverse proxy/LB** | Proxy và backend sau termination theo kiến trúc | Proxy xử lý plaintext, cần log redaction, authorization và cert lifecycle |
-| **Forward-proxy TLS inspection** | Proxy được endpoint tin và được phép terminate rồi tạo TLS mới | Thay đổi trust boundary; yêu cầu chính sách, client trust và privacy governance |
-| **Endpoint-assisted decryption/diagnostics** | Authorized client/server diagnostic tooling được cung cấp session secrets trong lab | Session secrets cực nhạy cảm, chỉ dùng controlled scope và TTL |
+| **Passive metadata monitoring** | Does not read HTTPS application content | Minimal datapath impact; limited by handshake visibility |
+| **TLS termination at reverse proxy/LB** | Proxy and backend behind termination per architecture | Proxy handles plaintext; requires log redaction, authorization, cert lifecycle |
+| **Forward-proxy TLS inspection** | Proxy trusted and authorized by endpoints to terminate and re-originate TLS | Shifts trust boundaries; requires policy, client trust, privacy governance |
+| **Endpoint-assisted decryption/diagnostics** | Authorized client/server diagnostic tooling fed session secrets in lab | Session secrets are ultra-sensitive; restrict scope and TTL |
 
-### 13.2. TLS 1.3, forward secrecy và private key
+### 13.2. TLS 1.3, Forward Secrecy, and Private Keys
 
-TLS 1.3 sử dụng cơ chế trao đổi khóa hiện đại hướng tới **forward secrecy**; chỉ có **server certificate private key** thông thường không đủ để thụ động giải mã toàn bộ TLS 1.3 connections đã capture.
+TLS 1.3 mandates modern key-exchange mechanisms designed for **forward secrecy**; possessing only the **server certificate private key** is generally insufficient to passively decrypt captured TLS 1.3 connections.
 
-Với TLS 1.2, tính khả thi của giải mã từ server private key còn **phụ thuộc key exchange**: ví dụ một số legacy RSA key transport khác với các phiên ECDHE có forward secrecy. Không hướng dẫn vận hành dựa trên giả định “có certificate key thì đọc được mọi HTTPS”.
+In TLS 1.2, decryption feasibility using the server private key **depends on the key exchange**: legacy RSA key transport differs from ECDHE sessions providing forward secrecy. Never base operations on the assumption that “having the certificate key lets us read all HTTPS.”
 
-### 13.3. TLS key logging trong lab
+### 13.3. TLS Key Logging in Labs
 
-Một số TLS clients/browsers hỗ trợ xuất **session secrets** để phục vụ debug. Trong một **lab thuộc quyền quản trị**, analyst có thể kết hợp secrets và PCAP để xem traffic theo đúng phiên/giao thức được hỗ trợ.
+Some TLS clients/browsers support exporting **session secrets** for debugging. In an **authorized lab**, an analyst can pair session secrets with a PCAP to inspect supported traffic.
 
-Nhưng:
+However:
 
-- File session secrets có thể cho phép giải mã **dữ liệu nhạy cảm của nhiều phiên** trong phạm vi nó chứa.
-- Không bật thu keylog đại trà trên endpoints production.
-- Không tải secrets/PCAP lên dịch vụ bên ngoài không được phê duyệt.
-- Giới hạn người truy cập, phân vùng, mã hóa lưu trữ và **xóa theo thời hạn**.
-- Việc giải mã có thể vẫn không thành công nếu capture thiếu packets, library/QUIC version không được hỗ trợ hoặc secrets không khớp.
+- Session-secret files can decrypt **sensitive data across all sessions** within their scope.
+- Never enable bulk keylogging on production endpoints.
+- Never upload session secrets or PCAPs to unapproved external services.
+- Restrict access, isolate storage, encrypt at rest, and **enforce deletion TTLs**.
+- Decryption can still fail due to missing packets, unsupported library/QUIC versions, or mismatched secrets.
 
-Một **PCAP sau giải mã trong lab** không đại diện cho những gì IDS passive có thể quan sát ở production.
+A **lab-decrypted PCAP** does not reflect what a passive IDS observes in production.
 
-### 13.4. TLS inspection có thể ảnh hưởng chức năng
+### 13.4. TLS Inspection Can Break Functionality
 
-Khi một proxy thay đổi điểm TLS termination, nó có thể ảnh hưởng:
+Altering the TLS termination point via a proxy can disrupt:
 
-- **Client certificate/mTLS authentication** giữa app và external server.
-- **Certificate pinning**, custom trust stores và security controls của ứng dụng.
-- HTTP/2, HTTP/3, gRPC, WebSocket, streaming, ALPN và TLS negotiation.
-- Khả năng xác minh server identity, CA rotation và policy về TLS versions.
-- Quyền riêng tư, dữ liệu tài chính/y tế/nội bộ và pháp lý.
-- Băng thông, latency, resource capacity và availability của proxy.
+- **Client certificate/mTLS authentication** between an app and an external server.
+- **Certificate pinning**, custom trust stores, and application security controls.
+- HTTP/2, HTTP/3, gRPC, WebSocket, streaming, ALPN, and TLS negotiation.
+- Server identity verification, CA rotation, and TLS version policies.
+- Privacy, financial/healthcare/internal data protections, and compliance obligations.
+- Proxy throughput, latency, resource capacity, and availability.
 
-Không chấp nhận **insecure certificate verification** như một giải pháp cho lỗi inspection. Với trường hợp không thể inspection, nên dùng **endpoint/app telemetry, network policy và metadata phù hợp** thay vì tự động downgrade security.
+Never adopt **insecure certificate verification** as a workaround for inspection breakage. Where inspection cannot apply, rely on **endpoint/app telemetry, network policy, and appropriate metadata** instead of silently downgrading security.
 
-### 13.5. Log nội dung chỉ khi có mục đích rõ
+### 13.5. Log Content Only with Clear Purpose
 
-Một proxy có thể thấy HTTP headers và body, nhưng điều đó không có nghĩa nên lưu tất cả chúng. Ưu tiên:
+Even when a proxy sees HTTP headers and bodies, it should not store everything. Prefer:
 
-- **Request ID, authenticated principal, route/template, status, bytes, timing**.
-- Redact **tokens, passwords, cookies, card data và PII**.
-- Hạn chế logs chi tiết theo **incident, app, TTL và approval**.
-- Tách app business evidence khỏi raw network capture.
+- **Request ID, authenticated principal, route/template, status, bytes, and timing**.
+- Redacting **tokens, passwords, cookies, card data, and PII**.
+- Limiting detailed payload logs by **incident, application, TTL, and approval**.
+- Separating application business evidence from raw packet captures.
 
-**Có khả năng giải mã không đồng nghĩa có quyền thu thập nội dung.**
+**Having technical ability to decrypt does not grant authority to collect full content.**
 
-## 14. Thiết kế telemetry pipeline cho encrypted traffic
+## 14. Designing a Telemetry Pipeline for Encrypted Traffic
 
-Một kiến trúc kết hợp network và endpoint evidence có thể như sau:
+An architecture combining network and endpoint evidence can look like this:
 
 ~~~mermaid
 flowchart LR
@@ -688,61 +688,61 @@ flowchart LR
     S --> R["SOC triage / response"]
 ~~~
 
-### 14.1. Thu thập ở đúng vantage
+### 14.1. Collecting at the Right Vantage Points
 
-| Nguồn | Lợi ích | Giới hạn |
+| Source | Benefits | Limitations |
 | --- | --- | --- |
-| **TAP/SPAN hoặc cloud packet mirroring** | Quan sát packets/handshake tại đường mạng | Không thấy traffic không đi qua sensor; capture có thể drop/mirror sai |
-| **Zeek protocol logs** | Chuẩn hóa TLS/conn/DNS-related metadata khi parser nhận diện | Không tự giải mã HTTPS; log fields tùy phiên bản/protocol |
-| **Suricata EVE TLS/flow events** | TLS metadata, IDS events và flow telemetry | Khả năng parser/signature phụ thuộc phiên bản/cấu hình |
-| **NetFlow/IPFIX/sFlow** | Theo dõi hướng, bytes, packets, flows ở quy mô lớn | Sampling/aggregation, thường không có TLS ClientHello |
-| **Firewall/NAT logs** | Allow/deny path và public source mappings | NAT translation, log drops, không có HTTP payload |
-| **Managed DNS logs** | Domain queries/answers từ resolver được quản lý | Cache, DoH/DoT/DoQ và client-to-resolver mapping |
-| **Proxy/LB/WAF logs** | HTTP details nếu TLS terminate hợp lệ | Không phải mọi traffic đều qua proxy; sensitive data risk |
-| **EDR/app logs** | Process identity, user/operation, validation outcome | Endpoint tampering, permission/retention và coverage |
+| **TAP/SPAN or cloud packet mirroring** | Observes packets/handshakes on the network path | Misses traffic bypassing the sensor; captures can drop or mis-mirror |
+| **Zeek protocol logs** | Normalizes TLS/conn/DNS-related metadata when recognized | Does not decrypt HTTPS; field schemas vary by version/protocol |
+| **Suricata EVE TLS/flow events** | TLS metadata, IDS alerts, and flow telemetry | Parser/signature capability depends on version/config |
+| **NetFlow/IPFIX/sFlow** | Tracks direction, bytes, packets, flows at scale | Sampling/aggregation; typically lacks TLS ClientHello |
+| **Firewall/NAT logs** | Allow/deny verdicts and public source translations | NAT translations, log drops, no HTTP payloads |
+| **Managed DNS logs** | Domain queries/answers from managed resolvers | Caching, DoH/DoT/DoQ, and client-to-resolver attribution |
+| **Proxy/LB/WAF logs** | HTTP details where TLS is legitimately terminated | Not all traffic traverses proxies; sensitive data exposure risk |
+| **EDR/app logs** | Process identity, user/operation, validation outcomes | Endpoint tampering, permission/retention limits, coverage gaps |
 
-### 14.2. Chọn điểm capture để thấy hai chiều
+### 14.2. Placing Captures to See Both Directions
 
-Một TLS parser muốn ghép đúng handshake thường cần:
+A TLS parser reconstructing handshakes typically needs:
 
-- Thấy **client-to-server và server-to-client traffic** của cùng luồng.
-- Bắt đầu capture **trước handshake**, không chỉ midstream.
-- Không bị **packet loss, truncated snaplen** hoặc offload artifacts làm parser thiếu dữ liệu.
-- Đúng network namespace/virtual switch/vNIC/subnet.
-- Có timing đủ chính xác để correlate NAT/proxy/app events.
+- Both **client-to-server and server-to-client traffic** for the same flow.
+- Capture starting **before the handshake**, not midstream.
+- No **packet loss, truncated snaplen**, or NIC offload artifacts hiding data.
+- Placement on the right network namespace, virtual switch, vNIC, or subnet.
+- Synchronized timing accurate enough to correlate NAT, proxy, and app events.
 
-Trong mạng cloud, **asymmetric routing** có thể làm chỉ một chiều traffic đi qua sensor. Một gateway node có nhiều NIC hoặc overlay encapsulation có thể khiến capture nhìn thấy packet ở lớp khác dự kiến.
+In cloud environments, **asymmetric routing** may send only one direction past a sensor. Gateway nodes with multiple NICs or overlay encapsulation can also expose packets at a different layer than expected.
 
-### 14.3. Cân nhắc throughput và storage
+### 14.3. Throughput and Storage Tradeoffs
 
-**Full PCAP** hữu ích cho điều tra nhưng tiêu tốn storage và chứa nhiều metadata nhạy cảm. Có thể chia dữ liệu:
+**Full PCAP** is valuable for investigations but demands heavy storage and retains sensitive metadata. Tier data collection as follows:
 
-1. **Flow counters** luôn thu trong vùng quan trọng theo năng lực và chính sách.
-2. **TLS handshake metadata** khi parser và cảm biến có thể xử lý.
-3. **Small bounded PCAP windows** theo change/incident có phê duyệt.
-4. **Application audit events** giữ theo business/security retention.
+1. **Flow counters** continuously collected across critical zones within capacity and policy limits.
+2. **TLS handshake metadata** where parsers and sensors support it.
+3. **Small bounded PCAP windows** triggered for approved changes or incidents.
+4. **Application audit events** retained per business/security retention policy.
 
-Thiết kế **sampling, buffering, backpressure, packet drop metrics, log retention và loss alerts** trước khi công bố tỷ lệ quan sát.
+Design **sampling, buffering, backpressure, packet drop metrics, retention policies, and loss alerts** before publishing coverage claims.
 
-### 14.4. Detection coverage không thể cao hơn sensor coverage
+### 14.4. Detection Coverage Cannot Exceed Sensor Coverage
 
-Nếu chỉ **70% egress paths** đi qua một NDR sensor, detection metrics của sensor đó không được diễn giải là bao phủ toàn bộ doanh nghiệp. Dashboard cần hiển thị:
+If only **70% of egress paths** pass an NDR sensor, metrics from that sensor must not be portrayed as enterprise-wide coverage. Dashboards should track:
 
 - % **in-scope network paths instrumented**.
-- % packets/flows bị drop hoặc sample theo từng sensor.
-- % TLS connections có **ClientHello observed**.
-- % event được correlate với **user/device/process/resource**.
-- % flows **ECH suspected/observed, unknown SNI, QUIC vs TCP** theo cách phân loại và confidence được định nghĩa.
+- % packets/flows dropped or sampled per sensor.
+- % TLS connections with **ClientHello observed**.
+- % events correlated to **user/device/process/resource**.
+- % flows categorized as **ECH suspected/observed, unknown SNI, QUIC vs TCP** using documented definitions and confidence levels.
 
-**“Unknown” là dữ liệu chất lượng đo lường, không phải mặc định benign hay malicious.**
+**“Unknown” is a telemetry quality measurement, not automatically benign or malicious.**
 
-## 15. Zeek, Suricata và normalized event examples
+## 15. Zeek, Suricata, and Normalized Event Examples
 
-### 15.1. Zeek: conn.log và ssl.log
+### 15.1. Zeek: conn.log and ssl.log
 
-Trong nhiều triển khai Zeek, **conn.log** lưu connection-level telemetry, **ssl.log** có thể chứa TLS/SSL handshake-related fields; tùy plugin/version có thể có thông tin khác. Một số trường như **server_name, version, cipher, resumed, established** chỉ có khi parser/traffic hỗ trợ và không nên áp một schema cố định cho mọi version.
+In many Zeek deployments, **conn.log** records connection-level telemetry while **ssl.log** holds TLS/SSL handshake fields, varying by plugins and versions. Fields such as **server_name, version, cipher, resumed, established** appear only when parsers and traffic allow; never assume an identical schema across versions.
 
-Ví dụ **JSON đã chuẩn hóa để học**, không phải bản ghi Zeek thô:
+An **educational normalized JSON example** (not a raw Zeek log):
 
 ~~~json
 {
@@ -761,11 +761,11 @@ Ví dụ **JSON đã chuẩn hóa để học**, không phải bản ghi Zeek th
 }
 ~~~
 
-**Lưu ý:** trường **server_certificate_visible** là nhãn do pipeline gán để giải thích coverage; không tuyên bố Zeek luôn phát sinh field đó.
+**Note:** the **server_certificate_visible** field is a pipeline-added annotation explaining coverage; do not claim Zeek always emits that field.
 
-### 15.2. Suricata: EVE flow và TLS events
+### 15.2. Suricata: EVE Flow and TLS Events
 
-Suricata có thể ghi TLS event fields, flow metadata và alerts trong **EVE JSON** khi cấu hình và parser hỗ trợ. Một normalized example:
+Suricata can emit TLS fields, flow metadata, and alerts in **EVE JSON** when configured and supported by the parser. A normalized example:
 
 ~~~json
 {
@@ -788,31 +788,31 @@ Suricata có thể ghi TLS event fields, flow metadata và alerts trong **EVE JS
 }
 ~~~
 
-Đây **không phải schema EVE cam kết đúng mọi phiên bản**, đặc biệt trường **pipeline_annotations** là bổ sung do tổ chức tự định nghĩa. Kết hợp conn/flow/tls/events bằng **flow UID hoặc 5-tuple + time** với NAT/proxy caveats.
+This is **not a guaranteed schema for every EVE version**—particularly **pipeline_annotations**, which is custom pipeline metadata. Join conn/flow/tls events using **flow UID or 5-tuple + timestamp**, keeping NAT/proxy caveats in mind.
 
-### 15.3. Những fields không nên luôn có giá trị
+### 15.3. Fields That Should Not Always Be Populated
 
-Trong nhiều luồng thực, **SNI, version, certificate, handshake completion, ALPN, fingerprint** có thể thiếu vì:
+In many real flows, **SNI, version, certificate, handshake completion, ALPN, or fingerprint** may be null because:
 
-- Sensor chỉ thấy **midstream**.
-- TLS resumption/PSK.
-- ECH bảo vệ ClientHelloInner.
-- QUIC version/parser không được hỗ trợ.
-- Capture packet loss hoặc asymmetric path.
-- Client thực sự không gửi extension.
-- TLS được terminate tại proxy nằm trước cảm biến.
+- The sensor observed the connection **midstream**.
+- TLS resumption/PSK occurred.
+- ECH protected ClientHelloInner.
+- The QUIC version or parser was unsupported.
+- Packet loss or asymmetric routing occurred.
+- The client genuinely omitted the extension.
+- TLS was terminated at a proxy upstream of the sensor.
 
-Đừng suy “SNI null = attacker cố tình che giấu” khi chưa loại trừ các nguyên nhân lành tính.
+Never assume “null SNI = attacker intentionally hiding” without first ruling out benign explanations.
 
-## 16. Công cụ kiểm tra trong lab có ủy quyền
+## 16. Inspection Tools in Authorized Labs
 
-Mục tiêu của lab là **xác định metadata quan sát được** trên đường truyền của **hệ thống do người thực hiện sở hữu**, không phải thu thập plaintext hoặc credentials của người khác.
+Lab goals focus on **verifying observable metadata** on systems **owned or controlled by the operator**, never capturing plaintext or credentials belonging to others.
 
-### 16.1. Kiểm tra server TLS qua OpenSSL
+### 16.1. Inspecting a TLS Server with OpenSSL
 
 ~~~bash
-# Chỉ dùng với TLS endpoint lab/do tổ chức sở hữu.
-# Hostname .example ở đây phải được thay bằng hostname lab phù hợp.
+# Use only against an authorized lab/organization-owned TLS endpoint.
+# Replace the .example hostname here with an appropriate lab hostname.
 openssl s_client \
   -connect tls-lab.example:443 \
   -servername tls-lab.example \
@@ -821,12 +821,12 @@ openssl s_client \
   -brief
 ~~~
 
-Lệnh **s_client** chủ động đóng vai TLS client, có thể hiển thị thông tin negotiated protocol/certificate verification mà **client này nhìn thấy**. Đừng coi output của s_client là điều một passive sensor trên Internet sẽ thấy, đặc biệt với **TLS 1.3 encrypted Certificate**.
+The **s_client** tool acts as an active TLS client and displays protocol/certificate verification details visible to **that client**. Never mistake s_client output for what an Internet passive sensor sees—especially **encrypted certificates in TLS 1.3**.
 
-### 16.2. So sánh TLS versions trong lab
+### 16.2. Comparing TLS Versions in the Lab
 
 ~~~bash
-# Chỉ khi lab server hỗ trợ; đây là phép kiểm tra chủ động.
+# Only when supported by the lab server; this is an active test.
 openssl s_client -connect tls-lab.example:443 \
   -servername tls-lab.example -tls1_2 \
   -verify_hostname tls-lab.example -verify_return_error -brief
@@ -836,22 +836,22 @@ openssl s_client -connect tls-lab.example:443 \
   -verify_hostname tls-lab.example -verify_return_error -brief
 ~~~
 
-Nếu một phiên bản không được server hỗ trợ theo chính sách, handshake có thể thất bại **đúng dự kiến**. Không hạ cấu hình production chỉ để tạo “success” khi thử TLS cũ.
+If a server rejects an older version per policy, handshake failure is **expected behavior**. Never weaken production configurations just to obtain a “success” during legacy TLS testing.
 
-### 16.3. Thu metadata gói tin theo phạm vi hẹp
+### 16.3. Narrowly Scoped Packet Metadata Capture
 
 ~~~bash
-# Chỉ ở interface và mạng được phép, giới hạn 100 packets.
-# tcpdump tóm tắt packet headers, KHÔNG giải mã HTTPS payload.
+# Only on authorized interfaces/networks, bounded to 100 packets.
+# tcpdump summarizes packet headers; it does NOT decrypt HTTPS payloads.
 sudo tcpdump -i eth0 -nn -c 100 'tcp port 443 or udp port 443'
 ~~~
 
-Không capture ngẫu nhiên mọi interface/mọi user trên production. Nếu cần PCAP, phải có **change/incident authorization, thời gian, filter, storage/quyền và TTL**; một PCAP có thể chứa dữ liệu nhạy cảm ngay cả khi chủ yếu là TLS encrypted.
+Never capture arbitrarily across all production interfaces or users. Any required PCAP must have **change/incident authorization, bounded duration, filters, secure storage/permissions, and a deletion TTL**; PCAPs remain sensitive even when mostly TLS-encrypted.
 
-### 16.4. Xem TLS ClientHello trong capture đã được phép lưu
+### 16.4. Inspecting TLS ClientHello in an Authorized Capture
 
 ~~~bash
-# trace.pcapng được thu trong lab. Field names có thể tùy TShark version.
+# trace.pcapng captured inside the lab. Field names may vary by TShark version.
 tshark -r trace.pcapng \
   -Y 'tls.handshake.type == 1' \
   -T fields \
@@ -861,46 +861,46 @@ tshark -r trace.pcapng \
   -e tls.handshake.extensions_server_name
 ~~~
 
-Nếu output SNI trống:
+If the SNI output is empty, check:
 
-1. Capture có ClientHello phù hợp không?
-2. Traffic thật là **QUIC** hay TCP?
-3. Parser/version có hỗ trợ traffic không?
-4. SNI thực không được gửi hay ECH khiến inner hostname không hiện?
-5. Capture có packet loss hoặc snaplen không đủ?
+1. Does the capture contain an appropriate ClientHello?
+2. Is the traffic actually **QUIC** rather than TCP?
+3. Does your parser/version support the protocol?
+4. Was SNI genuinely omitted, or did ECH conceal the inner hostname?
+5. Did packet loss or an insufficient snaplen truncate the capture?
 
-Không “sửa” dữ liệu trống bằng cách giả định destination domain theo IP CDN.
+Never “fill in” missing values by guessing destination domains from CDN IPs.
 
 ### 16.5. TShark/Wireshark QUIC
 
 ~~~bash
-# Lab capture: liệt kê QUIC packets nếu dissector nhận dạng được.
+# Lab capture: list QUIC packets if recognized by the dissector.
 tshark -r trace.pcapng -Y 'quic' \
   -T fields -e frame.time_epoch -e ip.src -e ip.dst
 ~~~
 
-Kết quả phụ thuộc **version/dissector/keys và packet capture**. Một QUIC initial packet có thể được giải mã để thấy một số TLS handshake fields, nhưng HTTP/3 requests không hiện plaintext chỉ nhờ packet capture.
+Output depends on **version, dissectors, keys, and capture completeness**. A QUIC Initial packet may decode to reveal selected TLS handshake fields, while HTTP/3 requests remain protected against packet capture alone.
 
-### 16.6. Một bảng kết quả lab nên thu
+### 16.6. Expected Lab Test Matrix
 
-| Test | Hành động | Kỳ vọng passive observation |
+| Test | Action | Expected Passive Observation |
 | --- | --- | --- |
-| **L1 – TLS 1.2 full** | Kết nối tới server lab hỗ trợ TLS 1.2 | ClientHello; có thể thấy server certificate trong full handshake |
-| **L2 – TLS 1.3 full** | Kết nối mới TLS 1.3 | ClientHello nếu không ECH; certificate không hiện plaintext trong passive capture |
-| **L3 – Session resumption** | Reconnect bằng client lab có PSK/ticket | Handshake có thể rút gọn, metadata/cert thiếu |
-| **L4 – ECH capable test** | Dùng môi trường ECH lab thực sự hỗ trợ | Outer ClientHello; không kết luận outer SNI là inner hostname |
-| **L5 – QUIC/HTTP3** | Client và server lab hỗ trợ HTTP/3 | QUIC headers/Initial theo parser; không có HTTP plaintext |
-| **L6 – TLS termination** | Reverse proxy lab terminate TLS rồi log request ID | Proxy thấy HTTP metadata theo chính sách; upstream passive không |
-| **L7 – TLS trust failure** | Client test kết nối server cert không khớp hostname | Client-side verification failure; passive không thể tự kết luận user bỏ qua cert |
-| **L8 – Capture loss** | Giảm/cố ý bỏ qua ClientHello trong lab capture | Parser thiếu SNI/cert, gắn nhãn incomplete thay vì suspicious |
+| **L1 – TLS 1.2 full** | Connect to lab server supporting TLS 1.2 | ClientHello; server certificate may be visible in full handshake |
+| **L2 – TLS 1.3 full** | Fresh TLS 1.3 connection | ClientHello without ECH; certificate not plaintext in passive capture |
+| **L3 – Session resumption** | Reconnect with lab client using PSK/ticket | Abbreviated handshake; certificate/metadata may be absent |
+| **L4 – ECH-capable test** | Use an ECH-enabled lab environment | Outer ClientHello; do not treat outer SNI as inner hostname |
+| **L5 – QUIC/HTTP3** | HTTP/3-capable lab client and server | QUIC headers/Initial per parser; no plaintext HTTP |
+| **L6 – TLS termination** | Lab reverse proxy terminates TLS and logs request ID | Proxy sees HTTP metadata per policy; passive upstream does not |
+| **L7 – TLS trust failure** | Test client connects to mismatched server cert | Client-side verification error; passive capture cannot prove user bypassed cert |
+| **L8 – Capture loss** | Drop/intentionally omit ClientHello in lab capture | Parser misses SNI/cert and flags incomplete rather than suspicious |
 
-### 16.7. Không đánh đồng tool output và nguồn dữ liệu
+### 16.7. Do Not Confuse Tool Outputs Across Data Sources
 
-OpenSSL s_client là **active endpoint client**; tshark là **offline packet parser**; Zeek/Suricata có thể là **network sensors**; proxy/application logs là **sau TLS termination**. Những nguồn này có vantage khác nhau và câu trả lời của chúng **không mâu thuẫn** khi một nguồn thấy server certificate còn nguồn kia không.
+OpenSSL s_client is an **active endpoint client**; tshark is an **offline packet parser**; Zeek/Suricata act as **network sensors**; proxy/application logs sit **behind TLS termination**. Their vantage points differ, so it is **not contradictory** when one observes a server certificate and another does not.
 
-## 17. Data contract cho TLS telemetry
+## 17. Data Contract for TLS Telemetry
 
-### 17.1. Normalized schema minh họa
+### 17.1. Illustrative Normalized Schema
 
 ~~~json
 {
@@ -932,17 +932,17 @@ OpenSSL s_client là **active endpoint client**; tshark là **offline packet par
 }
 ~~~
 
-Đây là **event do pipeline tự định nghĩa**, không phải các fields mà Zeek/Suricata có thể bảo đảm đưa ra nguyên vẹn. Đặc biệt:
+This is a **custom pipeline event**, not fields guaranteed verbatim from Zeek/Suricata. Notably:
 
-- **ech_state=unknown** không có nghĩa ECH đã thất bại hoặc không được dùng.
-- **certificate_observed_from_passive_tls=false** khác **server không có certificate**.
-- **alpn_selected_observed=false** khác **ALPN không được negotiated**.
-- **content_decrypted=false** nghĩa event này không có plaintext payload, không phủ nhận app logs ở nơi khác.
-- **capture_loss_known=false** không chứng minh zero packet loss; chỉ có nghĩa chưa có evidence mất gói tại lúc ghi record.
+- **ech_state=unknown** does not mean ECH failed or was unused.
+- **certificate_observed_from_passive_tls=false** does not mean **the server lacks a certificate**.
+- **alpn_selected_observed=false** does not mean **ALPN was not negotiated**.
+- **content_decrypted=false** means this event lacks plaintext payloads, without ruling out app logs elsewhere.
+- **capture_loss_known=false** does not prove zero packet loss; it simply means no loss was reported at record creation.
 
-### 17.2. Hệ thống phân loại nguồn gốc trường
+### 17.2. Field Provenance Taxonomy
 
-Nên gắn provenance cho mỗi thông tin:
+Attach provenance to every attribute:
 
 ~~~text
 ip_tuple                  -> directly observed packet headers
@@ -954,35 +954,35 @@ tls_verified_by_client    -> endpoint/application TLS validation result
 business_data_transferred -> application/DLP evidence, not flow bytes alone
 ~~~
 
-Nếu telemetry chỉ có DNS inference, không ghi nó thành **observed_sni**. Nếu certificate được lấy từ **active scanning** hoặc inventory, không đánh dấu là **passive TLS 1.3 certificate**.
+If telemetry only has DNS inference, never write it into **observed_sni**. If a certificate comes from **active scanning** or inventory, never tag it as a **passive TLS 1.3 certificate**.
 
-### 17.3. Identity correlation và NAT
+### 17.3. Identity Correlation and NAT
 
-Một public egress IP có thể đại diện hàng nghìn endpoints. Muốn map flow về đúng device/process:
+One public egress IP can represent thousands of endpoints. To map flows accurately to devices/processes:
 
-1. Thu **client private source, NAT translation, precise timestamps**.
-2. Đồng bộ đồng hồ giữa sensor, NAT, DNS, EDR và proxy.
-3. Tương quan **connection/session IDs**, không chỉ hostname hoặc IP.
-4. Xử lý **IP reuse, port reuse, QUIC migration và proxy connection pooling**.
-5. Gắn **confidence và unknown** nếu không tìm được mapping đáng tin.
+1. Collect **client private source IPs, NAT translations, and precise timestamps**.
+2. Synchronize clocks across sensors, NAT, DNS, EDR, and proxies.
+3. Correlate using **connection/session IDs**, not solely hostnames or IPs.
+4. Handle **IP reuse, port reuse, QUIC migration, and proxy connection pooling**.
+5. Assign **confidence and unknown** whenever reliable mapping fails.
 
-**Không quy hành vi cho cá nhân chỉ từ shared NAT IP** nếu thiếu chứng cứ bổ sung.
+**Never attribute actions to an individual based solely on a shared NAT IP** without corroborating evidence.
 
-### 17.4. Data minimization và retention ngay tại schema
+### 17.4. Data Minimization and Retention at Schema Level
 
-Không đưa **raw cookies, access tokens, mật khẩu, client private keys, payload hoặc hồ sơ cá nhân** vào event chỉ để phục vụ dashboard. Tùy use case, có thể:
+Do not store **raw cookies, access tokens, passwords, client private keys, payloads, or personal records** in events intended for monitoring dashboards. Depending on use case:
 
-- Rút gọn/sanitize hostname nhạy cảm.
-- Hash/pseudonymize device/user identifiers theo chính sách.
-- Giữ **raw IP mappings** với RBAC và TTL ngắn hơn aggregated metrics.
-- Chặn xuất logs/PCAP sang môi trường không được ủy quyền.
-- Theo dõi **schema changes** để analysts không vô tình hiểu sai một field mới.
+- Truncate or sanitize sensitive hostnames.
+- Hash or pseudonymize device/user identifiers per policy.
+- Retain **raw IP mappings** under RBAC with shorter TTLs than aggregated metrics.
+- Block exporting logs or PCAPs to unauthorized environments.
+- Track **schema changes** so analysts do not misread redefined fields.
 
-## 18. Detection engineering trên traffic mã hóa
+## 18. Detection Engineering on Encrypted Traffic
 
-### 18.1. Thiết kế một detection như một giả thuyết kiểm chứng được
+### 18.1. Designing a Detection as a Testable Hypothesis
 
-Một detection nên ghi:
+A detection rule should document:
 
 ~~~text
 Threat hypothesis:
@@ -1002,57 +1002,57 @@ Conclusion:
   NOT confirmed data exfiltration without further evidence.
 ~~~
 
-### 18.2. Các tín hiệu kết hợp
+### 18.2. Combined Signal Families
 
-| Tín hiệu | Ý nghĩa có thể | False positives thường gặp |
+| Signal | Possible Meaning | Common False Positives |
 | --- | --- | --- |
-| **New destination country/ASN/IP** | Resource liên lạc với nơi chưa biết | CDN move, SaaS provider migration |
-| **Rare TLS fingerprint** | Client/library/automation mới | Browser/SDK update, enterprise proxy |
+| **New destination country/ASN/IP** | Resource contacting unfamiliar host | CDN shift, SaaS provider migration |
+| **Rare TLS fingerprint** | New client/library/automation | Browser/SDK update, enterprise proxy |
 | **Periodic small outbound flows** | Beacon-like communication | Health checks, telemetry, polling |
-| **Large outbound bytes** | Batch upload hoặc exfiltration hypothesis | Backup, approved sync, video, package publishing |
-| **SNI absent/outer-only** | Hạn chế visibility | ECH, no-SNI client, capture loss, session shape |
+| **Large outbound bytes** | Batch upload or exfiltration hypothesis | Backups, approved sync, video, package publishing |
+| **Absent/outer-only SNI** | Reduced visibility | ECH, no-SNI client, capture loss, session shape |
 | **Unusual TLS versions/ciphers** | Legacy/misconfigured client | Approved embedded systems, proxies |
-| **Repeated failed handshakes** | Scan, credential/TLS config issue | Certificate rotation/expiry, network outage |
-| **Traffic outside approved proxy** | Potential policy bypass | Missing route inventory, emergency exception |
+| **Repeated failed handshakes** | Scanning, credential/TLS config issue | Certificate rotation/expiry, network outage |
+| **Traffic bypassing approved proxy** | Potential policy bypass | Missing route inventory, emergency exception |
 | **New QUIC flows** | Protocol usage shift | Browser HTTP/3 rollout, CDN feature |
 
-**Một tín hiệu đơn lẻ hiếm khi đủ để khẳng định compromise.**
+**A single signal rarely suffices to establish compromise.**
 
-### 18.3. Tách detection classes
+### 18.3. Separating Detection Classes
 
-Có thể phân loại:
+Categorize findings cleanly:
 
-1. **Policy violation:** external connection ngoài approved egress path; có control objective rõ và negative test.
-2. **Operational anomaly:** TLS handshake failures, certificate chain issues tại proxy, DNS problems, QUIC fallback spikes.
-3. **Threat hypothesis:** suspicious destination, rare fingerprint, timing/volume pattern chưa được ứng dụng giải thích.
-4. **Confirmed malicious activity:** cần endpoint/app/incident evidence khẳng định hành động trái phép, không chỉ metadata.
+1. **Policy violation:** external connection outside approved egress path; backed by clear control objective and negative test.
+2. **Operational anomaly:** TLS handshake failures, proxy certificate chain issues, DNS failures, QUIC fallback spikes.
+3. **Threat hypothesis:** suspicious destination, rare fingerprint, or unexplained timing/volume patterns.
+4. **Confirmed malicious activity:** requires endpoint/application/incident evidence proving unauthorized behavior, never metadata alone.
 
-Dashboard phải hiển thị **confidence, event provenance và trạng thái triage** theo từng class.
+Dashboards must display **confidence, event provenance, and triage state** per class.
 
-### 18.4. Baseline theo cohort
+### 18.4. Cohort-Based Baselines
 
-Để tránh cảnh báo mỗi lần browser update, xây baseline theo:
+To avoid alert floods on every browser update, group baselines by:
 
 - Device OS/browser/approved app/SDK family.
-- Asset risk tier và network zone.
-- Human interactive vs server-to-server automation.
+- Asset risk tier and network zone.
+- Human interactive workloads vs server-to-server automation.
 - Hour/day/seasonality.
-- Transport protocol TCP/TLS vs QUIC.
-- Cloud CDN/SaaS destinations và approved egress patterns.
+- Transport protocol (TCP/TLS vs QUIC).
+- Cloud CDN/SaaS destinations and approved egress patterns.
 
-“Unusual” phải được so với một **cohort hợp lý**. Một máy backup truyền 200 GB mỗi đêm không nên được so với laptop nhân viên văn phòng rồi mặc định coi là exfiltration.
+“Unusual” must be measured against an **appropriate peer cohort**. A backup server transferring 200 GB nightly should never be compared against office laptops and flagged as exfiltration.
 
-### 18.5. Alert tuning không được che sensor gaps
+### 18.5. Alert Tuning Must Not Mask Sensor Gaps
 
-Nếu ECH khiến SNI coverage giảm, rule dựa trên exact SNI có thể tạo ít alerts hơn. Không diễn giải là **giảm malicious destinations**; phải hiển thị **visibility loss** và chuyển sang controls khác có hiệu lực.
+If ECH lowers SNI visibility, rules relying on exact SNI may fire fewer alerts. Never interpret that drop as **fewer malicious destinations**; display **visibility loss** explicitly and shift reliance to effective controls.
 
-Một mục tiêu detection tốt gồm **positive simulated cases, negative benign cases và coverage metrics**, không chỉ số alerts thấp.
+Strong detection goals combine **positive simulated cases, negative benign cases, and coverage metrics**, rather than chasing low alert counts.
 
-## 19. Đánh giá false positives, false negatives và concept drift
+## 19. Evaluating False Positives, False Negatives, and Concept Drift
 
-### 19.1. Không thể tính recall chỉ từ alerts
+### 19.1. You Cannot Compute Recall from Alerts Alone
 
-Với một bộ test có nhãn chuẩn:
+On a properly labeled evaluation set:
 
 \[
 \text{Precision} = \frac{TP}{TP+FP}
@@ -1062,121 +1062,121 @@ Với một bộ test có nhãn chuẩn:
 \text{Recall} = \frac{TP}{TP+FN}
 \]
 
-Trong đó **TP** là alert đúng, **FP** là alert nhầm và **FN** là hành vi đáng báo nhưng không được phát hiện.
+Where **TP** is true positive alerts, **FP** is false positive alerts, and **FN** is missed malicious/policy-violating events.
 
-Một sản phẩm chỉ ghi các alerts đã bắn **không tự biết FN trong production**. Cần **scenario simulations có quyền, ground-truth endpoint/app evidence hoặc incident hindsight** để đánh giá.
+A product recording only fired alerts **cannot inherently know FN in production**. Evaluating recall requires **authorized scenario simulations, ground-truth endpoint/app evidence, or incident retrospectives**.
 
-### 19.2. Ví dụ với bộ lab có nhãn
+### 19.2. Labeled Lab Example
 
-Một controlled exercise chứa:
+Suppose a controlled exercise contains:
 
-- **30** suspicious outbound scenarios thực sự cần alert theo policy.
-- Hệ thống phát hiện **24**; bỏ sót **6**.
-- Đồng thời có **8 alerts** trên traffic benign.
+- **30** suspicious outbound scenarios that policy requires alerting on.
+- The system detects **24** and misses **6**.
+- It also fires **8 alerts** on benign traffic.
 
-Kết quả trong bộ test:
+Results on this test set:
 
 - Precision = **24 / (24 + 8) = 75%**.
 - Recall = **24 / (24 + 6) = 80%**.
 
-Đây chỉ là **test-set results**, không phải tuyên bố production efficacy khi traffic/attacker behavior khác nhau.
+These are **test-set results only**, not claims of production efficacy when traffic mixes and attacker behavior change.
 
-### 19.3. False positives đặc biệt phổ biến với metadata
+### 19.3. False Positives Especially Common in Metadata
 
-| Detection | Tình huống benign tương tự | Cách giảm nhầm |
+| Detection | Similar Benign Scenario | Tuning Strategy |
 | --- | --- | --- |
-| **Beaconing theo chu kỳ** | Agent monitoring, EDR check-in, scheduled API polling | Correlate process owner, approved destinations |
-| **Rare JA3/JA4-style fingerprint** | SDK version mới, IoT embedded TLS | Cohort baseline, change inventory |
-| **High outbound byte ratio** | Cloud backup, log shipping, artifact upload | Business schedules, expected endpoints |
-| **Unknown SNI/ECH** | Privacy feature trong browser | Parser visibility status, ECH rollout context |
-| **TLS handshake failures tăng** | Certificate expiry, proxy health issue | Error type, change timeline, affected clients |
-| **UDP 443 volume tăng** | HTTP/3 adoption | QUIC parser và transport baseline |
+| **Periodic beaconing** | Monitoring agents, EDR check-ins, scheduled API polling | Correlate process owner, approved destinations |
+| **Rare JA3/JA4-style fingerprint** | New SDK version, embedded IoT TLS | Cohort baselines, change inventory |
+| **High outbound byte ratio** | Cloud backups, log shipping, artifact uploads | Business schedules, expected endpoints |
+| **Unknown SNI/ECH** | Browser privacy feature | Parser visibility status, ECH rollout context |
+| **Rising TLS handshake failures** | Certificate expiry, proxy health issue | Error classification, change timeline, affected clients |
+| **Rising UDP 443 volume** | HTTP/3 adoption | QUIC parser and transport baselines |
 | **New external IP/ASN** | SaaS/CDN load balancing, disaster recovery | Asset/partner DNS and approval records |
 
-### 19.4. Concept drift: model/rule bị lỗi thời
+### 19.4. Concept Drift: Models and Rules Age Out
 
-Môi trường thay đổi theo:
+Environments evolve continuously through:
 
-- TLS libraries/browser/OS updates.
-- ECH adoption hoặc thay đổi ClientHello layout.
-- HTTP/3 rollout và QUIC versions.
+- TLS library, browser, and OS updates.
+- ECH adoption or ClientHello layout shifts.
+- HTTP/3 rollouts and QUIC version changes.
 - CDN/DNS migrations.
-- Service mesh/gateway/inspection policy changes.
-- New fleet/IoT/SDK cohorts.
+- Service mesh, gateway, and inspection policy changes.
+- New device, IoT, or SDK cohorts.
 
-Nếu telemetry definition thay đổi (ví dụ parser bắt đầu gắn **outer_sni** thay vì **sni**), việc so sánh alerts qua hai kỳ có thể vô nghĩa. **Lưu parser version, schema version và detection rule version** cùng metric trend.
+If telemetry semantics shift (e.g., a parser starts populating **outer_sni** instead of **sni**), comparing alerts across two periods becomes meaningless. **Store parser version, schema version, and rule version** alongside metric trends.
 
-### 19.5. Đừng dùng detection accuracy để thay kiểm soát phòng ngừa
+### 19.5. Do Not Substitute Detection Accuracy for Preventive Controls
 
-Một rule có precision/recall tốt không thay **egress firewall, workload authorization, endpoint hardening và data-protection controls**. Các detection trên encrypted traffic có thể gợi ý investigation, còn yêu cầu “chặn direct Internet” nên kiểm tra ở **đường mạng thực**, không dựa vào dự đoán từ TLS fingerprint.
+High precision/recall on a rule does not replace **egress firewalls, workload authorization, endpoint hardening, and data-protection controls**. Encrypted traffic detections guide investigations, whereas requirements like “block direct Internet access” must be enforced on **actual network paths**, not inferred from TLS fingerprints.
 
-## 20. Threat model: những điều telemetry TLS có thể bỏ sót
+## 20. Threat Model: What TLS Telemetry Can Miss
 
-| Mối đe dọa/kịch bản | Metadata có thể gợi ý | Điều metadata không thể khẳng định | Control bổ trợ |
+| Threat/Scenario | What Metadata May Suggest | What Metadata Cannot Prove | Complementary Controls |
 | --- | --- | --- | --- |
-| **Data exfiltration qua HTTPS** | Egress bytes lớn, đích hiếm, time anomaly | File và nội dung bị gửi | DLP/app audit, EDR/process, least-privilege egress |
-| **Command and control qua TLS** | Periodic flows, fingerprint lạ, destination profile | Nội dung lệnh hoặc malware family | Endpoint detections, threat intel có kiểm chứng |
-| **Tạo TLS tới domain giả mạo** | Observed SNI, cert metadata ở TLS 1.2, DNS | Client đã verify cert đúng hay dữ liệu gì đã trao đổi | Endpoint TLS validation, DNS/proxy policy |
-| **ECH làm giảm hostname visibility** | Outer ClientHello/ECH-related fields nếu parser hỗ trợ | Hostname thật trong ClientHelloInner | Managed resolver, proxy/app logs có quyền |
-| **DoH/DoT che DNS queries** | Kết nối tới resolver được biết, timing | Những qname cụ thể | Managed DNS egress policy và resolver logs |
-| **QUIC migration/fallback** | UDP packets, CIDs, changed five-tuple | Một flow UDP là một HTTP request | QUIC-aware telemetry + app audit |
-| **Phishing site dùng CDN chung** | CDN IP/outer TLS metadata | Trang/URL người dùng đã mở | Browser/endpoint/web-proxy telemetry |
-| **TLS downgrade/misconfiguration** | Offered/selected params nếu quan sát đủ | Security posture toàn server chỉ từ một client | Approved active TLS validation, server config |
-| **Certificate-based mTLS misuse** | Handshake metadata không đủ với TLS 1.3 | Client cert identity/authorization trong mỗi request | Gateway/app mTLS auth logs |
-| **Insider access ngoài proxy** | Network flows ngoài approved route | Nội dung operation | Firewall route tests + app/EDR logs |
-| **Malicious traffic trong approved SaaS** | Traffic tới SaaS hợp lệ | User có quyền upload nội dung bất kỳ | SaaS audit, tenant/API policies, DLP |
-| **Proxy TLS inspection bypass** | Direct flows, transport switch | Mọi bypass đã được tìm thấy | Egress controls, test paths và telemetry coverage |
+| **Data exfiltration over HTTPS** | High egress bytes, rare destination, timing anomaly | Specific files or content exfiltrated | DLP/app audit, EDR/process, least-privilege egress |
+| **Command and control over TLS** | Periodic flows, odd fingerprint, destination profile | Command payloads or malware family | Endpoint detections, verified threat intel |
+| **TLS connection to spoofed domain** | Observed SNI, TLS 1.2 cert metadata, DNS | Whether client verified cert or what data crossed | Endpoint TLS validation, DNS/proxy policy |
+| **ECH reducing hostname visibility** | Outer ClientHello/ECH fields if supported by parser | Real hostname inside ClientHelloInner | Managed resolver, authorized proxy/app logs |
+| **DoH/DoT concealing DNS queries** | Connections to known resolvers, timing | Specific QNAMEs queried | Managed DNS egress policy and resolver logs |
+| **QUIC migration/fallback** | UDP packets, CIDs, changed five-tuples | Mapping one UDP flow to one HTTP request | QUIC-aware telemetry + app auditing |
+| **Phishing site behind shared CDN** | CDN IP/outer TLS metadata | Exact page/URL opened by user | Browser/endpoint/web-proxy telemetry |
+| **TLS downgrade/misconfiguration** | Offered/selected params if sufficiently observed | Whole server posture from a single client | Authorized active TLS checks, server config |
+| **Certificate-based mTLS misuse** | Handshake metadata insufficient in TLS 1.3 | Client cert identity/authorization per request | Gateway/app mTLS auth logs |
+| **Insider access bypassing proxy** | Network flows off approved routes | Operations performed inside sessions | Firewall route testing + app/EDR logs |
+| **Malicious actions via approved SaaS** | Traffic to legitimate SaaS IP/domain | Whether user was authorized to upload given data | SaaS audit logs, tenant/API policies, DLP |
+| **Proxy TLS inspection bypass** | Direct flows, transport switching | Whether all bypasses have been discovered | Egress controls, path tests, telemetry coverage |
 
-### 20.1. Threat model phải định nghĩa đối thủ và điểm quan sát
+### 20.1. Threat Models Must Define Adversary and Vantage
 
-Một insider có thể:
+An insider can:
 
-- Thực hiện request tới dịch vụ được phê duyệt bằng user account hợp lệ.
-- Dùng ứng dụng/cloud sync hợp lệ nhưng thao tác dữ liệu trái quyền.
-- Có quyền cài proxy/agent riêng hoặc sử dụng client libraries khác.
+- Issue requests to approved services using valid user accounts.
+- Operate legitimate cloud-sync apps while moving sensitive data improperly.
+- Have privileges to run custom proxies, agents, or TLS libraries.
 
-Metadata network có thể phát hiện **điều bất thường** nhưng **không tự phân loại authorized vs unauthorized business operation**. Cần role-based app logging và data authorization evidence.
+Network metadata can highlight **anomalies** yet **cannot natively distinguish authorized from unauthorized business operations**. Role-based application logging and data authorization evidence are required.
 
-### 20.2. Không đẩy trách nhiệm kiểm soát nội dung sang NDR duy nhất
+### 20.2. Do Not Offload Content Auditing Exclusively to NDR
 
-Nếu chính sách cần biết một user đã **xuất báo cáo payroll nào**, **gửi object nào lên storage** hoặc **gọi API method nhạy cảm nào**, nên đặt audit tại **ứng dụng/SaaS/API gateway**, nơi có danh tính nghiệp vụ và request context. NDR passive giúp giám sát **network-path integrity và traffic anomalies**, không thay audit logic nghiệp vụ.
+If policy requires knowing which user **exported a payroll report**, **uploaded an object to storage**, or **invoked a sensitive API method**, place auditing at the **application, SaaS platform, or API gateway**, where business identity and request context live. Passive NDR monitors **network-path integrity and traffic anomalies**, not business logic auditing.
 
-## 21. Case study 1: SNI visibility giảm sau khi một nhóm client bật ECH
+## 21. Case Study 1: SNI Visibility Drops After a Client Cohort Enables ECH
 
-### 21.1. Tình huống
+### 21.1. Scenario
 
-Một SOC dashboard theo dõi tỷ lệ kết nối TLS có SNI. Sau cập nhật browser và DNS configuration, tỷ lệ có hostname cụ thể giảm từ **91% xuống 66%** trong một nhóm clients, nhưng tổng encrypted connections không giảm tương ứng. Đội vận hành lo có chiến dịch “ẩn lưu lượng”.
+A SOC dashboard tracks the percentage of TLS connections carrying observable SNI. After browser and DNS configuration updates, specific-hostname visibility drops from **91% to 66%** within one client cohort, while total encrypted connection counts stay flat. Operations worries about a campaign to “hide traffic.”
 
-### 21.2. Evidence giả định
+### 21.2. Hypothetical Evidence
 
-| Evidence | Quan sát | Kết luận hợp lệ |
+| Evidence | Observation | Valid Conclusion |
 | --- | --- | --- |
-| **Client/browser rollout** | Một số browser cohorts vừa thay version | Có thay đổi phần mềm cùng thời điểm |
-| **Passive TLS logs** | Nhiều flows chỉ có outer handshake info hoặc SNI không dùng được | Độ quan sát hostname đã giảm |
-| **DNS managed logs** | Vẫn thấy domain resolutions cho tập clients được quản lý | Có thêm nguồn domain context, không chứng minh URL |
-| **Firewall flow logs** | Total IP/port traffic tương đối ổn định | Không có bằng chứng volume tương ứng tăng bất thường |
-| **Endpoint telemetry** | Browser processes trùng cohorts | Có ngữ cảnh benign đáng xem |
-| **ECH support/capture review** | Parser nhận diện theo khả năng hiện tại | Cần xác minh feature/handshake shape, không chỉ null SNI |
+| **Client/browser rollout** | Several browser cohorts recently updated versions | Software changes occurred at the same time |
+| **Passive TLS logs** | Many flows show only outer handshake info or unusable SNI | Hostname observability declined |
+| **Managed DNS logs** | Domain resolutions still appear for managed clients | Additional domain context exists; still does not prove URLs |
+| **Firewall flow logs** | Overall IP/port volume remains fairly steady | No matching surge in anomalous traffic volume |
+| **Endpoint telemetry** | Browser processes align with updated cohorts | Benign contextual explanation worth verifying |
+| **ECH support/capture review** | Parser recognizes ECH features per current capability | Verify handshake features/shapes rather than assuming from null SNI |
 
-### 21.3. Cách xử lý
+### 21.3. Response Approach
 
-1. Kiểm tra **sensor packet loss, parser version và ClientHello capture rate** trước khi quy mọi SNI null cho ECH.
-2. Phân loại **cleartext SNI / ECH outer only / no SNI sent / missing handshake / unknown**.
-3. So sánh theo **browser/OS cohorts** và thời điểm rollout, không gộp tất cả clients.
-4. Correlate **managed DNS/proxy/endpoint logs** trong phạm vi chính sách.
-5. Đánh giá những rule phụ thuộc exact SNI có **false-negative risk** tăng đến đâu.
-6. Chuyển một phần kiểm soát sang **proxy access policies, endpoint/app audit hoặc network allowlist**, thay vì cố đọc hostname không còn hiển thị.
-7. Cập nhật dashboard để không gọi **unknown SNI** là **confirmed malicious encrypted traffic**.
+1. Check **sensor packet loss, parser version, and ClientHello capture rates** before attributing every null SNI to ECH.
+2. Categorize flows into **cleartext SNI / ECH outer only / no SNI sent / missing handshake / unknown**.
+3. Compare by **browser/OS cohorts** and rollout timestamps rather than aggregating all clients blindly.
+4. Correlate **managed DNS, proxy, and endpoint logs** within policy boundaries.
+5. Assess how much **false-negative risk** increased on rules dependent on exact SNI.
+6. Shift appropriate controls to **proxy access policies, endpoint/app audits, or network allowlists** instead of fighting to read concealed hostnames.
+7. Update dashboards so **unknown SNI** is never labeled **confirmed malicious encrypted traffic**.
 
-**Bài học:** giảm **TLS hostname visibility** không đồng nghĩa tăng hành vi độc hại; phải đo **visibility change và detection coverage** riêng.
+**Lesson:** declining **TLS hostname visibility** does not equal rising malicious behavior; track **visibility shifts and detection coverage** separately.
 
-## 22. Case study 2: fingerprint đổi đồng loạt sau cập nhật TLS library
+## 22. Case Study 2: Fleet-Wide Fingerprint Shift After a TLS Library Update
 
-### 22.1. Tình huống
+### 22.1. Scenario
 
-Rule giám sát gắn “rare TLS fingerprint” với risk cao. Sau một đợt cập nhật client SDK, nhiều microservices có fingerprint mới và SOC nhận hàng trăm alerts.
+A monitoring rule scores a “rare TLS fingerprint” as high risk. Following a client SDK rollout, numerous microservices emit a new fingerprint, flooding the SOC with alerts.
 
-### 22.2. Các bước kiểm tra
+### 22.2. Verification Steps
 
 ~~~text
 Before:
@@ -1186,301 +1186,301 @@ After:
   Fleet version B -> ClientHello fingerprint family F2
 
 Same business services:
-  destinations, approved service identities và business operations
+  destinations, approved service identities and business operations
   largely unchanged according to independent evidence.
 ~~~
 
-- Xác minh **release/change records**, image hashes, software inventory và service owners.
-- Nhóm alerts theo **cohort**, không xem mỗi kết nối là một attacker khác.
-- Kiểm tra **destination reputation, new egress paths, volume và endpoint process**.
-- Xác định parser và fingerprint algorithm version có đổi không.
-- Chạy **benign positive samples** với SDK mới và **malicious-like negative simulations** trong lab.
-- Điều chỉnh rule để giữ giá trị phát hiện **unexplained process + unusual destination + flow anomaly**.
+- Verify **release/change records**, image hashes, software inventories, and service owners.
+- Cluster alerts by **cohort** rather than treating every connection as a distinct attacker.
+- Check **destination reputation, new egress paths, volume, and endpoint processes**.
+- Verify whether the parser or fingerprint algorithm version changed.
+- Test **benign positive samples** on the new SDK alongside **malicious-like negative simulations** in the lab.
+- Tune rules to preserve detection of **unexplained processes + unusual destinations + flow anomalies**.
 
-### 22.3. Rủi ro của điều chỉnh quá mức
+### 22.3. Risk of Over-Tuning
 
-Không whitelist mọi connection có fingerprint F2 trên mọi host; fingerprint đó có thể được **giả lập**. Whitelist chỉ trong scope **approved app/identity/process/route**, có owner và TTL.
+Never globally whitelist fingerprint F2 across all hosts; fingerprints can be **imitated**. Scope exceptions strictly to **approved apps, identities, processes, and routes**, with an owner and expiration TTL.
 
-**Bài học:** fingerprint là **đặc điểm handshake**, không phải proof of software identity hay maliciousness.
+**Lesson:** a fingerprint is a **handshake characteristic**, not proof of software identity or maliciousness.
 
-## 23. Case study 3: nhìn thấy 8 GB TLS outbound nhưng không biết file gì
+## 23. Case Study 3: Seeing 8 GB of Outbound TLS Without Knowing Which File
 
-### 23.1. Tình huống
+### 23.1. Scenario
 
-Một máy chủ gửi khoảng **8 GB encrypted outbound** tới IP thuộc một cloud storage provider trong một giờ ngoài khung giờ thường gặp. SOC mở incident nghi vấn data exfiltration.
+A server transmits roughly **8 GB of encrypted outbound traffic** to an IP owned by a cloud storage provider over one off-hours hour. The SOC opens an incident for suspected data exfiltration.
 
-### 23.2. Những gì biết và chưa biết
+### 23.2. What Is Known and Unknown
 
-**Có thể quan sát được:**
+**Observable:**
 
-- IP nguồn/đích, transport, thời gian, bytes/packet counters ở vị trí capture.
-- DNS/SNI metadata nếu có và đáng tin.
-- Kết nối có đi qua approved egress firewall/proxy không.
-- So sánh với baseline của máy chủ và business schedule.
+- Source/destination IPs, transport, timestamps, byte/packet counters at the capture point.
+- DNS/SNI metadata if present and reliable.
+- Whether traffic traversed the approved egress firewall/proxy.
+- Deviation from the server's baseline and business schedule.
 
-**Chưa thể kết luận chỉ từ passive TLS metadata:**
+**Cannot be concluded from passive TLS metadata alone:**
 
-- Có bao nhiêu file được upload, tên file là gì.
-- Có chứa dữ liệu cá nhân/bí mật hay không.
-- Business owner đã phê duyệt giao dịch chưa.
-- Server trả HTTP status nào, object storage account/tenant nào nhận dữ liệu.
+- How many files were uploaded or their filenames.
+- Whether personal or confidential data was included.
+- Whether the business owner authorized the transfer.
+- Which HTTP status codes returned, or which cloud tenant/account received the data.
 
-### 23.3. Quy trình điều tra
+### 23.3. Investigation Process
 
-1. Xác định **application/service owner, workload process và change calendar**.
-2. Correlate **EDR process + command lineage** với network flow timestamp.
-3. Xem **cloud object storage/SaaS audit logs** nếu endpoint thuộc quyền tổ chức hoặc partner có phối hợp chính thức.
-4. Kiểm tra **proxy/app upload logs** có business transaction/user identity nhưng không thu raw contents ngoài nhu cầu.
-5. Đánh giá **data classification và access entitlement** tại nguồn dữ liệu.
-6. Nếu có dấu hiệu trái quyền, áp **containment/revoke** theo IR và giữ log evidence.
-7. Ghi kết luận ở mức chính xác: **large encrypted transfer observed**, **likely approved backup**, hoặc **confirmed unauthorized file transfer** tùy bằng chứng.
+1. Identify the **application/service owner, workload process, and change calendar**.
+2. Correlate **EDR process + command lineage** with network flow timestamps.
+3. Inspect **cloud object storage/SaaS audit logs** if endpoints are org-owned or formally coordinated with a partner.
+4. Check **proxy/app upload logs** containing business transaction/user identity without capturing unnecessary raw content.
+5. Assess **data classification and access entitlements** on the source host.
+6. If unauthorized access is evidenced, execute **containment/credential revocation** per IR and preserve logs.
+7. Phrase conclusions precisely: **large encrypted transfer observed**, **likely approved backup**, or **confirmed unauthorized file transfer** as supported by evidence.
 
-**Bài học:** bytes outbound là **tín hiệu điều tra**, không phải bằng chứng file khách hàng đã bị đánh cắp.
+**Lesson:** outbound bytes are an **investigative lead**, not proof that customer files were stolen.
 
-## 24. Case study 4: chuyển lên TLS 1.3 làm dashboard chứng thư “biến mất”
+## 24. Case Study 4: TLS 1.3 Migration Causes Certificate Dashboards to “Disappear”
 
-### 24.1. Bối cảnh
+### 24.1. Context
 
-Một dashboard cũ trích issuer, SAN và ngày hết hạn từ **TLS 1.2 Certificate messages** trong PCAP. Sau khi hệ thống chuyển sang TLS 1.3, nhiều dòng certificate fields thành null; nhóm vận hành cho rằng server đang dùng certificate không hợp lệ.
+A legacy dashboard extracted issuer, SAN, and expiration dates from **TLS 1.2 Certificate messages** in PCAPs. After migrating services to TLS 1.3, certificate columns turned null; operators feared servers were serving invalid certificates.
 
-### 24.2. Giải thích
+### 24.2. Explanation
 
-Trong TLS 1.3, **Certificate message được mã hóa trong full handshake**. Passive sensor thường không còn thấy certificate details để điền trường như trong TLS 1.2.
+In TLS 1.3, the **Certificate message is encrypted during full handshakes**. Passive sensors normally lose visibility into certificate fields they used to read in TLS 1.2.
 
-**NULL certificate field ≠ server không gửi certificate**.
+**Null certificate field ≠ missing server certificate.**
 
-Ngoài ra, TLS resumption/PSK hoặc capture thiếu full handshake cũng làm certificate metadata không có ngay cả trong một số trường hợp trước đó.
+Additionally, TLS resumption/PSK or captures missing the full handshake also omit certificate metadata in earlier versions.
 
-### 24.3. Sửa hệ đo
+### 24.3. Fixing Measurement
 
-| Mục tiêu | Nguồn thích hợp |
+| Objective | Appropriate Source |
 | --- | --- |
 | **Server cert inventory** | Server config/PKI platform, reverse proxy/LB config, approved active TLS checks |
-| **TLS handshake behavior** | Passive sensor, client/server TLS logs |
+| **TLS handshake behavior** | Passive sensors, client/server TLS logs |
 | **Client certificate validation success** | Client/SDK/app or gateway trust-validation logs |
 | **Certificate expiry alerts** | Certificate management + endpoint checks |
-| **Certificate used by specific session** | Authenticated endpoint/proxy/session audit, với limitations |
+| **Certificate used by a specific session** | Authenticated endpoint/proxy/session audits, with documented limits |
 
-Ghi **field provenance**: certificate lấy từ approved active check, không từ passive TLS 1.3.
+Record **field provenance**: certificates come from approved active checks, not passive TLS 1.3 captures.
 
-**Bài học:** TLS 1.3 thay phạm vi dữ liệu có thể quan sát; không suy sự cố PKI từ sự biến mất của một trường telemetry.
+**Lesson:** TLS 1.3 alters observable telemetry; never infer a PKI outage merely because a telemetry field went blank.
 
-## 25. Case study 5: QUIC/HTTP3 rollout bị báo là tăng traffic đáng ngờ
+## 25. Case Study 5: QUIC/HTTP3 Rollout Alerted as Suspicious Traffic Surge
 
-### 25.1. Tình huống
+### 25.1. Scenario
 
-Một nhóm SaaS chuyển CDN sang HTTP/3. Trước đó flow analytics dựa chủ yếu trên **TLS over TCP 443**. Sau rollout, hệ thống thấy tăng đáng kể **UDP 443**, tăng “unknown protocol” và giảm tỷ lệ TLS SNI logged ở TCP.
+A SaaS team switches its CDN to HTTP/3. Previously, flow analytics focused mainly on **TLS over TCP 443**. Post-rollout, monitoring shows a sharp rise in **UDP 443**, growing “unknown protocol” rates, and falling TCP TLS SNI logging.
 
-### 25.2. Giả thuyết cần kiểm tra
+### 25.2. Hypotheses to Test
 
-- Clients có thực sự negotiated **QUIC/HTTP3** không?
-- QUIC Initial packets có được decoder hỗ trợ và capture đủ không?
-- QUIC connections có **migration/rebinding** làm đếm flows thay đổi không?
-- Clients có fallback sang TLS/TCP gây **duplicate attempts** không?
-- DNS/CDN destination set có thay đổi hợp lệ không?
-- Có **policy bypass** thực hay chỉ telemetry parser chưa được cấu hình cho UDP?
+- Are clients genuinely negotiating **QUIC/HTTP3**?
+- Are QUIC Initial packets fully captured and supported by the decoder?
+- Do QUIC connections undergo **migration/rebinding** altering flow counts?
+- Are clients falling back to TLS/TCP, generating **duplicate attempts**?
+- Did the DNS/CDN destination set change legitimately?
+- Is there an actual **policy bypass**, or simply an unconfigured UDP parser?
 
-### 25.3. Biện pháp
+### 25.3. Remediation Steps
 
-1. Cập nhật **monitoring inventory** bao phủ UDP 443 và QUIC theo parser capability.
-2. Gắn **transport type + QUIC version + initial visibility state** cho telemetry.
-3. So sánh traffic theo **logical app/service activity** khi có application evidence, không chỉ số five-tuples.
-4. Đánh giá **firewall/egress rules** cho TCP/UDP riêng, tránh giả định chính sách 443/TCP cũng áp cho 443/UDP.
-5. Thử **QUIC success và TCP fallback** với test endpoints thuộc quyền sở hữu.
-6. Cập nhật detection baselines và SOC runbook tránh alert storm vô nghĩa.
+1. Update **monitoring inventory** to cover UDP 443 and QUIC within parser capabilities.
+2. Tag telemetry with **transport type + QUIC version + initial visibility state**.
+3. Compare traffic by **logical app/service activity** when application evidence exists, not solely five-tuple counts.
+4. Evaluate **firewall/egress rules** independently for TCP and UDP, avoiding the assumption that 443/TCP policies automatically mirror 443/UDP.
+5. Test **QUIC success and TCP fallback** using owned test endpoints.
+6. Update detection baselines and SOC runbooks to prevent false alert storms.
 
-**Bài học:** giao thức thay đổi có thể làm **thay đổi hình dạng dữ liệu đo** mà không tự phản ánh thay đổi hành vi độc hại.
+**Lesson:** protocol transitions reshape **telemetry geometry** without necessarily indicating malicious activity.
 
-## 26. Case study 6: TLS inspection tạo lỗi mTLS và certificate pinning
+## 26. Case Study 6: TLS Inspection Breaks mTLS and Certificate Pinning
 
-### 26.1. Tình huống
+### 26.1. Scenario
 
-Đội Network Security bật proxy TLS inspection cho tất cả outbound HTTPS để tăng visibility. Một ứng dụng tài chính dùng **client certificate mTLS** tới partner, và một số mobile clients có **certificate pinning**. Sau thay đổi, các calls thất bại, trong khi dashboard proxy ghi nhiều “TLS errors”.
+Network Security turns on forward-proxy TLS inspection for all outbound HTTPS to gain visibility. A financial application relies on **client-certificate mTLS** to a partner, and mobile clients enforce **certificate pinning**. Calls begin failing while the proxy logs “TLS errors.”
 
-### 26.2. Nguyên nhân khả dĩ
+### 26.2. Possible Causes
 
-- TLS inspection proxy trình bày certificate riêng, khiến client không chấp nhận trust/pinning.
-- Client certificate authentication không được chuyển đúng theo mô hình TLS termination/re-origination.
-- ALPN/HTTP2/gRPC/streaming behavior không tương thích.
-- Partner yêu cầu end-to-end client identity mà proxy không được phép đại diện.
-- Gateway/proxy route hoặc SNI policy không hỗ trợ trường hợp cụ thể.
+- The inspection proxy presents its own CA certificate, failing client trust/pinning checks.
+- Client certificate authentication is not preserved across TLS termination/re-origination.
+- ALPN, HTTP/2, gRPC, or streaming semantics are incompatible.
+- The partner mandates end-to-end client identity that the proxy is not permitted to impersonate.
+- Gateway routing or SNI policies fail to handle the specific flow.
 
-### 26.3. Phương án phù hợp
+### 26.3. Appropriate Resolution
 
-1. Xác định **phân loại dữ liệu, mục tiêu inspection và trách nhiệm PKI** trước khi sửa.
-2. Kiểm tra **client/app TLS error**, trust store, pinning và mTLS requirements.
-3. Tách **traffic cần end-to-end TLS** khỏi vùng inspection có thể áp, theo exception được phê duyệt.
-4. Dùng **app/API audit, EDR, network metadata và partner logs** cho traffic không được terminate.
-5. Đo lại **authorized success rate, TLS error rate và security visibility coverage**; đừng chỉ đếm số HTTPS có body được giải mã.
-6. Không hướng dẫn client bỏ certificate verification chỉ để vượt proxy.
+1. Clarify **data classification, inspection goals, and PKI ownership** before altering configs.
+2. Inspect **client/app TLS errors**, trust stores, pinning rules, and mTLS constraints.
+3. Separate **traffic requiring end-to-end TLS** from inspectable zones via approved exceptions.
+4. Use **app/API audits, EDR, network metadata, and partner logs** for uninspected traffic.
+5. Re-measure **authorized success rates, TLS error rates, and visibility coverage**—not just raw count of decrypted HTTPS connections.
+6. Never instruct clients to disable certificate validation just to pass through a proxy.
 
-**Bài học:** tăng khả năng xem plaintext có thể làm giảm **tính toàn vẹn danh tính và availability** nếu đặt sai điểm trust boundary.
+**Lesson:** pursuing plaintext visibility can undermine **identity integrity and availability** if trust boundaries are placed incorrectly.
 
-## 27. KPI/SLI cho encrypted traffic visibility
+## 27. KPIs/SLIs for Encrypted Traffic Visibility
 
-Đo lường chất lượng telemetry phải trả lời hai câu hỏi khác nhau:
+Telemetry quality metrics must answer two separate questions:
 
-1. **Mạng đã thực sự được quan sát bao nhiêu?**
-2. **Trong phần đã quan sát, parser và pipeline hiểu được bao nhiêu với mức tin cậy nào?**
+1. **How much of the network is actually being observed?**
+2. **Within the observed portion, how much do parsers and pipelines understand, and at what confidence level?**
 
-### 27.1. Những metric quan trọng
+### 27.1. Key Metrics
 
-| Metric | Định nghĩa | Điều cần tránh |
+| Metric | Definition | Pitfalls to Avoid |
 | --- | --- | --- |
-| **Network path coverage** | % in-scope egress/ingress paths có sensor/flow source đúng vantage | Chỉ đếm số sensor đang online |
-| **Bidirectional capture coverage** | % test flows có cả hai hướng để correlate handshake | Dùng một chiều traffic và giả định đủ |
-| **ClientHello observation rate** | Connections đủ điều kiện có ClientHello captured / eligible full-handshake connections | Lấy mọi midstream flows vào denominator |
-| **TLS/QUIC parse success** | % supported test handshakes được parser nhận dạng đúng | Kết luận unknown protocol là malicious |
-| **Observed hostname availability** | % eligible handshakes có hostname được quan sát theo category | Gộp ECH outer hostname với real hostname |
-| **Observed certificate availability** | % cases mà expected passive certificate visible | Phạt TLS 1.3 vì certificate được mã hóa |
-| **Endpoint/process correlation** | % flows map đáng tin tới asset/process | Gán NAT IP cho một user cụ thể |
-| **Capture loss/drop rate** | Packets missed/overrun theo counters có thể đo | Giả sử drop=0 khi thiết bị không expose counters |
-| **Telemetry freshness** | Event-to-SIEM ingest delay, p95/p99 | Dùng ingest time làm event time |
-| **Schema/parser consistency** | % events có version/provenance/quality fields đúng | So trends khi parser đổi nghĩa trường |
-| **Detection scenario coverage** | % threat/test scenarios được thực hiện và có evidence | Dùng alert count làm recall |
-| **Alert review quality** | Precision/test recall, triage latency, open findings | Ưu tiên giảm alert bất kể visibility |
+| **Network path coverage** | % of in-scope egress/ingress paths with properly placed sensors/flow sources | Counting online sensors instead of path coverage |
+| **Bidirectional capture coverage** | % of test flows seeing both directions for handshake correlation | Capturing one direction and assuming sufficiency |
+| **ClientHello observation rate** | Eligible connections with captured ClientHello / eligible full-handshake connections | Including midstream flows in the denominator |
+| **TLS/QUIC parse success** | % of supported test handshakes correctly parsed | Treating unknown protocols as malicious |
+| **Observed hostname availability** | % of eligible handshakes with categorized hostname observation | Mixing ECH outer hostnames with true hostnames |
+| **Observed certificate availability** | % of cases where expected passive certificates are visible | Penalizing TLS 1.3 for encrypting certificates |
+| **Endpoint/process correlation** | % of flows reliably mapped to asset/process | Attributing NAT IPs to individual users |
+| **Capture loss/drop rate** | Packets missed/overrun via measurable counters | Assuming drop=0 when hardware exposes no counters |
+| **Telemetry freshness** | Event-to-SIEM ingest delay, p95/p99 | Substituting ingest time for event time |
+| **Schema/parser consistency** | % of events carrying proper version/provenance/quality fields | Comparing trends after parser field redefinitions |
+| **Detection scenario coverage** | % of threat/test scenarios executed with verifiable evidence | Equating alert volume with recall |
+| **Alert review quality** | Precision/test recall, triage latency, open findings | Suppressing alerts at the expense of visibility |
 
-### 27.2. Một tỷ lệ phải có denominator đúng
+### 27.2. Ratios Require Exact Denominators
 
-Ví dụ:
+Example:
 
 \[
 \text{ClientHello capture rate}
 =
-\frac{\text{eligible connections có ClientHello được quan sát}}
-{\text{eligible new TLS connections qua sensor}} \times 100\%
+\frac{\text{eligible connections with ClientHello observed}}
+{\text{eligible new TLS connections crossing sensor}} \times 100\%
 \]
 
-Định nghĩa **eligible** cần loại trừ hoặc phân lớp:
+Defining **eligible** means excluding or stratifying:
 
-- Connections bắt đầu trước khi sensor capture.
-- Lưu lượng không thuộc path mà sensor có nhiệm vụ thấy.
-- QUIC/TCP chưa có parser hỗ trợ hoặc được đo ở population khác.
-- Handshake chỉ có midstream/retransmitted partial packets.
+- Connections initiated before capture started.
+- Traffic outside paths assigned to the sensor.
+- Unsupported QUIC/TCP protocols measured in a separate population.
+- Midstream or retransmitted partial handshake packets.
 
-Không bỏ các trường hợp bị packet loss khỏi quality report; chúng nên được phản ánh trong **capture quality** chứ không âm thầm xóa để tỷ lệ đẹp.
+Never silently omit packet-loss events from quality reporting just to polish percentages; reflect them in **capture quality** metrics.
 
-### 27.3. Không lập KPI “% HTTPS được xem nội dung” mà thiếu phạm vi
+### 27.3. Avoid Unscoped KPIs Like “% HTTPS Decrypted”
 
-Một doanh nghiệp có thể cố tăng tỷ lệ TLS-decrypted connections bằng cách terminate thêm mọi traffic. Nhưng đó **không phải mục tiêu bảo mật phổ quát**: một số kết nối yêu cầu **end-to-end mTLS, pinning hoặc confidentiality**, và việc thu plaintext còn tạo rủi ro.
+Organizations sometimes chase higher TLS-decryption percentages by terminating everything. That is **not a universal security objective**: some connections require **end-to-end mTLS, pinning, or confidentiality**, and collecting plaintext increases risk.
 
-Một KPI tốt hơn cho từng resource class:
+Better per-resource-class KPIs:
 
-- **Monitoring objective đạt hay không?**
-- Đã có **network path metadata** đủ phát hiện bypass chưa?
-- Có **application audit** cho các operations nhạy cảm chưa?
-- Có **TLS identity verification evidence** ở endpoint phù hợp chưa?
-- Có chấp nhận risk/visibility exception được phê duyệt không?
+- **Is the monitoring objective met?**
+- Is **network path metadata** sufficient to catch bypasses?
+- Does **application auditing** cover sensitive operations?
+- Does **TLS identity validation evidence** exist at the right endpoint?
+- Are visibility/risk exceptions formally approved?
 
-### 27.4. Dashboard ví dụ
+### 27.4. Example Dashboard
 
-Các số sau **hoàn toàn minh họa**, không phải một hệ thống thật:
+The following numbers are **strictly illustrative**, not from a production environment:
 
-| Chỉ số | Giá trị giả định | Quyết định |
+| Indicator | Illustrative Value | Decision |
 | --- | ---: | --- |
-| In-scope egress paths instrumented | 18/20 = **90%** | Bổ sung 2 paths chưa có sensor |
-| TLS/TCP eligible full-handshake ClientHello capture | **96%** | Kiểm tra capture loss/route |
-| QUIC/UDP 443 paths có parser supported | **72%** | Ưu tiên nâng capability/sensor placement |
-| Known outer-only/ECH-affected hostname observations | **18%** | Cập nhật assumptions SNI-based detections |
-| Flow events correlate được tới endpoint/process | **81%** | Sửa NAT/EDR mapping và clock alignment |
-| Packet drops tại peak | **2,1%** | Sizing/mirroring/filtering review |
-| p95 log pipeline delay | **75 giây** | Điều tra collector/queue |
-| TLS certificate visibility trong TLS 1.3 passive flow | **Không áp dụng** | Dùng PKI/server-side source; không tính failure |
-| Confirmed critical direct egress bypass paths | **2** | Contain theo change/IR process |
-| Detection scenario tests đúng theo ground truth | **23/27** | Review 4 missed scenarios |
+| In-scope egress paths instrumented | 18/20 = **90%** | Instrument the 2 uncovered paths |
+| TLS/TCP eligible full-handshake ClientHello capture | **96%** | Investigate capture loss/routing |
+| QUIC/UDP 443 paths with parser support | **72%** | Prioritize parser/sensor placement |
+| Known outer-only/ECH-affected hostname observations | **18%** | Update assumptions in SNI-based detections |
+| Flow events correlated to endpoint/process | **81%** | Fix NAT/EDR mappings and clock alignment |
+| Peak packet drops | **2.1%** | Review sizing, mirroring, and filters |
+| p95 log pipeline delay | **75 seconds** | Investigate collectors/queues |
+| Passive TLS 1.3 certificate visibility | **N/A** | Use PKI/server sources; do not score as failure |
+| Confirmed critical direct egress bypass paths | **2** | Contain via change/IR processes |
+| Detection scenario tests passing against ground truth | **23/27** | Review the 4 missed scenarios |
 
-Dashboard nên hiển thị **coverage, unknown, false positives, parser version và risk findings**, không chỉ số lượng kết nối TLS.
+Dashboards should emphasize **coverage, unknowns, false positives, parser versions, and risk findings**, not just raw TLS connection counts.
 
-## 28. Quyền riêng tư và bảo vệ telemetry nhạy cảm
+## 28. Privacy and Protecting Sensitive Telemetry
 
-Ngay cả khi không có plaintext HTTP, metadata có thể tiết lộ **thói quen truy cập, hostname có tính riêng tư, quan hệ đối tác, vị trí mạng, thiết bị và thời điểm làm việc**. Trong một số môi trường, nó có thể là dữ liệu cá nhân hoặc dữ liệu được quản trị nghiêm ngặt.
+Even without plaintext HTTP, metadata can reveal **browsing habits, private hostnames, partner relationships, network locations, devices, and working hours**. Under many regimes, it constitutes personal or tightly governed data.
 
-### 28.1. Thu thập tối thiểu
+### 28.1. Minimal Collection
 
-- Chỉ thu **fields cần thiết** cho approved security objectives.
-- Không bật **full packet capture rộng** khi flow metadata đủ cho use case.
-- Nếu một điều tra yêu cầu PCAP chi tiết, đặt **thời gian, filter, owner, legal/privacy approval và TTL**.
-- Hạn chế truy cập user/device mappings, tên hostname nhạy cảm và incident notes.
-- Tách **aggregate dashboards** khỏi **raw event drill-down** theo role.
-- Chọn chính sách giữ lại dữ liệu theo tính nhạy cảm, nhu cầu điều tra và quy định áp dụng.
+- Collect only **fields needed** for approved security objectives.
+- Never enable **broad full-packet capture** when flow metadata meets the use case.
+- When an investigation demands detailed PCAPs, enforce **bounded windows, filters, owners, legal/privacy sign-off, and TTLs**.
+- Restrict access to user/device mappings, sensitive hostnames, and incident notes.
+- Separate **aggregate dashboards** from **raw event drill-downs** by role.
+- Set retention periods based on sensitivity, investigative need, and applicable regulations.
 
-### 28.2. Chuỗi bảo quản bằng chứng
+### 28.2. Evidentiary Chain of Custody
 
-Đối với một sự cố:
+For an incident:
 
-1. Ghi **sensor ID/capture point/collection time UTC**.
-2. Ghi **filter/scope, packet drop counters, sampling và tool/parser version**.
-3. Lưu file ở nơi có **access controls, encryption và integrity validation**.
-4. Nếu chia sẻ sample, làm sạch **IP/host/user fields** theo quy trình nhưng giữ khả năng truy vết bản gốc.
-5. Ghi **chain of custody** cho analyst access/exports khi cần.
-6. Không đưa **session secrets/keylogs/credentials** vào tài liệu công khai hoặc ticket hỗ trợ không phù hợp.
+1. Record **sensor ID, capture point, and UTC collection timestamps**.
+2. Record **filters/scope, packet drop counters, sampling settings, and tool/parser versions**.
+3. Store files with **access controls, encryption, and integrity verification**.
+4. When sharing samples, sanitize **IP/host/user fields** per procedure while maintaining traceability to originals.
+5. Maintain **chain of custody** logs for analyst access and exports when needed.
+6. Never paste **session secrets, keylogs, or credentials** into public docs or general support tickets.
 
-### 28.3. Metadata không phải danh tính chính xác của con người
+### 28.3. Metadata Is Not Exact Human Identity
 
-Một IP có thể là NAT/proxy/router; một SNI có thể được client tự khai; một JA3/JA4 có thể do hàng nghìn ứng dụng chia sẻ. Vì vậy không đưa ra **kết luận cá nhân đã truy cập nội dung cụ thể** từ một fingerprint hoặc domain alone.
+An IP may belong to NAT/proxy/router; an SNI may be self-declared by a client; a JA3/JA4 hash may be shared by thousands of apps. Never draw **conclusions that a specific person accessed specific content** from a fingerprint or domain alone.
 
-Cần correlate với **authenticated application/proxy/endpoint evidence** theo nguyên tắc cần biết và luật/chính sách áp dụng.
+Correlate with **authenticated application/proxy/endpoint evidence** under need-to-know principles and applicable policies/laws.
 
-### 28.4. Kiểm soát giải mã phải có mục tiêu cụ thể
+### 28.4. Scoped Control Over Decryption
 
-Nếu doanh nghiệp cân nhắc TLS interception:
+When evaluating TLS interception:
 
-- Xác định rõ **resource class**, căn cứ xử lý và mục đích (DLP, malware screening, enterprise policy).
-- Đánh giá **client cert/pinning, protocol compatibility, data residency và sensitive category exclusions**.
-- Bảo vệ **proxy CA private keys**, root-store distribution và certificate rotation.
-- Theo dõi false certificate errors, app failures, TLS downgrade incidents và latency overhead.
-- Có **exception process** cho traffic đòi end-to-end trust, không mặc định “không giải mã = độc hại”.
+- Define **resource classes**, lawful/policy basis, and objectives (DLP, malware scanning, corporate policy).
+- Assess **client certificates/pinning, protocol compatibility, data residency, and sensitive-category exclusions**.
+- Protect **proxy CA private keys**, root-store distribution, and certificate rotation.
+- Monitor false certificate errors, app breakages, TLS downgrade incidents, and latency overhead.
+- Maintain an **exception process** for traffic needing end-to-end trust rather than treating “un-decrypted = malicious.”
 
-## 29. Runbook điều tra encrypted traffic bất thường
+## 29. Runbook for Investigating Anomalous Encrypted Traffic
 
-### 29.1. Giai đoạn 1 — Xác nhận cảnh báo và mức dữ liệu có thể thấy
+### 29.1. Phase 1 — Validate Alert and Observable Data
 
-Thu:
+Gather:
 
 - **Incident ID, UTC time window, sensor/capture point, parser version**.
-- Network 5-tuple, NAT mappings, session/flow IDs, bytes, packet counts và hướng lưu lượng.
-- TLS/QUIC type/version và handshake completeness.
-- SNI field provenance: **observed clear / outer ECH / inferred DNS / unknown**.
-- ALPN offered vs selected khi có nguồn đúng.
-- Fingerprint algorithm/version và mức confidence.
-- Sensor loss, asymmetric routing, DNS/proxy/endpoint telemetry availability.
+- Network 5-tuple, NAT mappings, session/flow IDs, bytes, packet counts, and flow direction.
+- TLS/QUIC type/version and handshake completeness.
+- SNI provenance: **observed clear / outer ECH / inferred DNS / unknown**.
+- Offered vs selected ALPN from authoritative sources where available.
+- Fingerprint algorithm/version and confidence level.
+- Sensor drops, asymmetric routing, and DNS/proxy/endpoint telemetry availability.
 
-**Không gắn nhãn “confirmed exfiltration” từ bytes+SNI alone.**
+**Never label an incident “confirmed exfiltration” from bytes + SNI alone.**
 
-### 29.2. Giai đoạn 2 — Xác minh identity và business context
+### 29.2. Phase 2 — Verify Identity and Business Context
 
-1. Ánh xạ source qua **NAT mappings và endpoint inventory** với độ tin cậy phù hợp.
-2. Correlate **EDR process, binary signer/hash, service owner, approved deployment changes**.
-3. Xem **managed DNS, proxy/WAF, cloud network và application audit logs** trong thời gian tương ứng.
-4. Kiểm tra destination có thuộc **approved partner, CDN, SaaS, backup target** không.
-5. Xác định ứng dụng có **expected scheduled transfer/polling/telemetry job** không.
-6. Tìm những **bất thường độc lập**: privilege changes, process lineage, unexpected executable, app actions trái policy.
+1. Map the source via **NAT translations and endpoint inventory** with clear confidence.
+2. Correlate **EDR process, binary signer/hash, service owner, and approved deployment changes**.
+3. Inspect **managed DNS, proxy/WAF, cloud network, and application audit logs** within the matching window.
+4. Check whether the destination belongs to an **approved partner, CDN, SaaS provider, or backup target**.
+5. Determine whether the application runs **expected scheduled transfers, polling, or telemetry jobs**.
+6. Look for **independent anomalies**: privilege changes, unexpected process lineage, unknown executables, or policy-violating app actions.
 
-### 29.3. Giai đoạn 3 — Phân loại và containment
+### 29.3. Phase 3 — Classification and Containment
 
-| Phân loại | Hành động |
+| Classification | Action |
 | --- | --- |
-| **Benign/expected change** | Cập nhật app inventory/cohort baseline, đóng với evidence |
-| **Parser/visibility limitation** | Cập nhật dữ liệu quality và detection logic, không kết luận malicious |
-| **Network policy bypass** | Chặn/tái lập route/firewall ở điểm có hiệu lực, kiểm thử positive/negative |
-| **Credential or endpoint compromise suspected** | SOC phối hợp EDR/IAM, containment theo IR |
-| **Confirmed unauthorized transfer** | Quản lý evidence, credentials, source/app/sink theo incident plan |
-| **TLS trust failure** | Sửa CA/SAN/client configuration, không bỏ verification |
-| **Monitoring blind spot nghiêm trọng** | Bổ sung vantage/log source hoặc tạm thời compensating control |
+| **Benign/expected change** | Update app inventory/cohort baseline; close with supporting evidence |
+| **Parser/visibility limitation** | Update data quality metrics and detection logic; do not label malicious |
+| **Network policy bypass** | Block/fix routing/firewall at the effective enforcement point; run positive/negative checks |
+| **Suspected credential or endpoint compromise** | Coordinate SOC + EDR/IAM containment per IR plan |
+| **Confirmed unauthorized transfer** | Preserve evidence and secure credentials, source, app, and sink per incident plan |
+| **TLS trust failure** | Fix CA/SAN/client config; never disable verification |
+| **Critical monitoring blind spot** | Add vantage/log source or temporary compensating controls |
 
-Containment phải có **business impact review**. Không tự chặn toàn bộ HTTPS/QUIC hoặc tắt TLS security chỉ vì thiếu một trường quan sát.
+Containment requires a **business impact review**. Never block all HTTPS/QUIC or disable TLS security simply because an observed field is missing.
 
-### 29.4. Giai đoạn 4 — Khôi phục và kiểm chứng
+### 29.4. Phase 4 — Recovery and Verification
 
-- Đường đi hợp lệ đã được phục hồi theo SLO.
-- Direct trái quyền bị chặn tại **network/identity/policy enforcement** phù hợp.
-- Detection có **new negative/positive regression tests**.
-- Parser/log schema changes được version control và có owner.
-- Incident kết luận theo mức **observed, inferred, confirmed**, không trộn.
-- Dữ liệu nhạy cảm, PCAP và session secrets được xử lý/retained theo policy.
-- Telemetry quality và sensor coverage phục hồi nếu trước đó mất.
+- Legitimate paths restored within SLO.
+- Unauthorized direct paths blocked at the right **network/identity/policy enforcement** layers.
+- New **negative/positive regression tests** added to detections.
+- Parser/log schema updates version-controlled with owners assigned.
+- Incident report distinguishes **observed, inferred, and confirmed** statements cleanly.
+- Sensitive artifacts, PCAPs, and session secrets disposed or retained per policy.
+- Telemetry quality and sensor coverage restored if previously degraded.
 
-### 29.5. Mẫu báo cáo
+### 29.5. Report Template
 
 ~~~text
 Case ID / severity / time window UTC:
@@ -1498,47 +1498,47 @@ Validation tests, residual risk and owner:
 Privacy/access/retention controls applied:
 ~~~
 
-## 30. Ma trận kiểm thử độ chính xác và vùng mù
+## 30. Accuracy and Blind-Spot Test Matrix
 
-Chỉ dùng **lab/staging hoặc production test windows có ủy quyền**; không thu packet/traffic của bên thứ ba ngoài scope. Mục tiêu là kiểm chứng **quan sát và kết luận**, không tạo tấn công vào external services.
+Use only **authorized lab/staging environments or approved production test windows**; never capture third-party traffic out of scope. The objective is validating **observability and analytical conclusions**, not attacking external services.
 
-| Test | Setup có kiểm soát | Expected outcome |
+| Test | Controlled Setup | Expected Outcome |
 | --- | --- | --- |
-| **P1 – TLS 1.2 full** | Lab endpoint, full handshake | ClientHello và cert fields có thể thấy theo TLS 1.2 |
-| **P2 – TLS 1.3 full** | Lab endpoint, no ECH | ClientHello quan sát được, server Certificate mã hóa |
-| **N1 – TLS 1.3 cert visibility** | Passive sensor-only | Không dựng certificate metadata từ packet không chứa plaintext cert |
-| **P3 – Client TLS validation** | Test client + known CA/SAN | Client-side evidence chứng minh verify thành công |
-| **N2 – Wrong CA/SAN** | Lab server có cert sai | Client reject; sensor không tự suy từ capture |
-| **P4 – QUIC Initial parsing** | HTTP/3 lab, supported QUIC version | Initial handshake metadata có thể phân tích theo capability |
-| **N3 – QUIC content visibility** | Passive QUIC capture | Không claim HTTP/3 body/path |
-| **P5 – ECH protected hostname** | ECH-capable lab setup | Outer available; inner hostname không lộ |
-| **N4 – Unknown SNI behavior** | No SNI/midstream/ECH test cases | Pipeline phân loại đúng lý do/unknown |
-| **P6 – TLS resumption** | Client/server lab hỗ trợ session resume | Không báo “missing certificate means invalid” |
-| **P7 – Fingerprint baseline** | Multiple benign browsers/SDK versions | Fingerprint similarity và drift được hiểu đúng |
-| **N5 – Fingerprint false positive** | Approved SDK mới giống watchlist feature | Không kết luận malware nếu thiếu evidence |
-| **P8 – Proxy termination** | Approved lab reverse proxy | Proxy có HTTP context; passive upstream không |
-| **N6 – HTTPS body inference** | Lab requests khác URL/body nhưng traffic gần giống | Không tạo false claim về nội dung từ packet sizes |
-| **P9 – Managed DNS correlation** | Resolver logs và flow same endpoint | Attribution có timestamp/provenance |
-| **N7 – Shared CDN IP** | Hai hostname cùng destination IP | Pipeline không tự khẳng định domain từ IP alone |
-| **N8 – NAT multi-user** | Hai test clients chung public IP | Không gán flow sai user |
-| **N9 – Asymmetric path** | Lab sensor một chiều | Mark handshake completeness insufficient |
-| **P10 – Capture loss** | Controlled drops | Packet-loss metrics và quality flags tăng |
-| **P11 – Egress bypass** | Authorized direct route outside proxy | Firewall/flow telemetry phát hiện đúng path |
-| **P12 – TCP vs QUIC fallback** | Controlled browser/server | Metrics không đếm double logical operation từ hai attempts |
-| **P13 – Privacy** | Synthetic tokens/PII in lab requests | Sanitized logs không lưu secret raw |
-| **F1 – Sensor outage** | Lab collector disabled | Alert mất coverage; unknown được hiển thị |
+| **P1 – TLS 1.2 full** | Lab endpoint, full handshake | ClientHello and cert fields observable per TLS 1.2 |
+| **P2 – TLS 1.3 full** | Lab endpoint, no ECH | ClientHello observed; server Certificate encrypted |
+| **N1 – TLS 1.3 cert visibility** | Passive sensor-only | Does not fabricate cert metadata from encrypted packets |
+| **P3 – Client TLS validation** | Test client + known CA/SAN | Client-side evidence proves verification succeeded |
+| **N2 – Wrong CA/SAN** | Lab server with mismatched cert | Client rejects; passive sensor does not guess outcome |
+| **P4 – QUIC Initial parsing** | HTTP/3 lab, supported QUIC version | Initial handshake metadata parsed per tool capability |
+| **N3 – QUIC content visibility** | Passive QUIC capture | Never claims HTTP/3 body/path |
+| **P5 – ECH-protected hostname** | ECH-capable lab setup | Outer visible; inner hostname not exposed |
+| **N4 – Unknown SNI behavior** | No-SNI/midstream/ECH test cases | Pipeline accurately codes reason/unknown |
+| **P6 – TLS resumption** | Client/server lab supporting session resume | Does not alert “missing certificate means invalid” |
+| **P7 – Fingerprint baseline** | Multiple benign browsers/SDK versions | Fingerprint similarity and drift interpreted properly |
+| **N5 – Fingerprint false positive** | New approved SDK matching watchlist traits | Does not declare malware without additional evidence |
+| **P8 – Proxy termination** | Approved lab reverse proxy | Proxy holds HTTP context; upstream passive does not |
+| **N6 – HTTPS body inference** | Lab requests differing in URL/body with similar sizes | Makes no false content claims from packet sizes |
+| **P9 – Managed DNS correlation** | Resolver logs and flow from same endpoint | Attribution carries timestamp and provenance |
+| **N7 – Shared CDN IP** | Two hostnames sharing one destination IP | Pipeline does not claim exact domain from IP alone |
+| **N8 – NAT multi-user** | Two test clients sharing public IP | Does not misattribute flow to the wrong user |
+| **N9 – Asymmetric path** | Unidirectional lab sensor | Flags handshake completeness as insufficient |
+| **P10 – Capture loss** | Controlled packet drops | Packet-loss metrics and quality flags rise |
+| **P11 – Egress bypass** | Authorized direct route bypassing proxy | Firewall/flow telemetry catches the path |
+| **P12 – TCP vs QUIC fallback** | Controlled browser/server | Metrics do not double-count one logical visit |
+| **P13 – Privacy** | Synthetic tokens/PII in lab requests | Sanitized logs never persist raw secrets |
+| **F1 – Sensor outage** | Lab collector disabled | Coverage-loss alert fires; unknowns surfaced |
 
-### 30.1. Kiểm tra hai loại chất lượng
+### 30.1. Testing Both Control Quality and Telemetry Quality
 
-**Control-effectiveness tests** kiểm tra policy thực sự chặn direct egress, TLS verification đúng hoặc application authorization hoạt động. **Telemetry-quality tests** kiểm tra sensor có thấy đầy đủ đúng trường hay không.
+**Control-effectiveness tests** verify that policies block direct egress, TLS verification works, or application authorization holds. **Telemetry-quality tests** verify that sensors see expected fields accurately.
 
-Một telemetry-quality test PASS **không chứng minh security control PASS**. Ngược lại, TLS 1.3 giấu certificate khỏi passive observer là **hành vi giao thức đúng**, không phải giám sát lỗi nếu dashboard đánh nhãn trường đó **not observable by design**.
+A passing telemetry-quality test **does not prove a security control passed**. Conversely, TLS 1.3 hiding certificates from passive observers is **correct protocol behavior**, not a monitoring failure when dashboards label that field **not observable by design**.
 
-### 30.2. Hạn chế kết luận từ một test
+### 30.2. Limits of Generalizing from One Test
 
-Nếu một kết nối lab có SNI được trích đúng, không thể suy “100% TLS SNI coverage” cho production. Có thể còn **ECH, QUIC version khác, no-SNI clients, resumption, packet loss hoặc alternate routes**. Báo rõ **population, parser version, số trường hợp và unknowns**.
+Correctly extracting SNI from a lab connection never implies “100% TLS SNI coverage” in production. **ECH, varying QUIC versions, no-SNI clients, resumption, packet loss, and alternate paths** still apply. Document **population, parser version, test counts, and unknowns**.
 
-### 30.3. Checklist evidence cho một test
+### 30.3. Test Evidence Checklist
 
 ~~~text
 Test ID / authorized owner:
@@ -1555,160 +1555,160 @@ Pass/fail, limits, timestamp UTC:
 Remediation/rollback and owner:
 ~~~
 
-## 31. Những nhầm lẫn thường gặp
+## 31. Common Pitfalls
 
-1. **“HTTPS dùng TLS nên cảm biến mạng hoàn toàn không thấy gì.”** IP/port/timing, packet lengths và một số handshake metadata có thể còn nhìn thấy.
-2. **“Có SNI đồng nghĩa biết URL người dùng mở.”** SNI không chứa HTTP path/query/body.
-3. **“SNI là hostname chắc chắn server đã xác thực.”** Đây là hostname client đề nghị, không phải proof of certificate validation.
-4. **“SNI trống nghĩa client cố tình ẩn hành vi.”** Có thể do ECH, no-SNI, missing ClientHello, resumption hoặc capture lỗi.
-5. **“ECH che luôn địa chỉ IP và packet sizes.”** ECH bảo vệ ClientHelloInner, không tự mã hóa IP headers.
-6. **“Outer SNI trong ECH là hostname ứng dụng thực.”** Nó có thể chỉ là public-facing name, không phải inner hostname.
-7. **“DoH làm không ai còn biết DNS query.”** Resolver được phép nhận truy vấn vẫn có thể có server-side logs.
-8. **“DNS query chứng minh client đã mở website.”** Cache/prefetch và shared CDN làm attribution có điều kiện.
-9. **“TLS 1.3 gửi certificate plaintext như TLS 1.2.”** Certificate message của TLS 1.3 được mã hóa.
-10. **“Không thấy certificate trong capture nghĩa server không có certificate.”** Có thể do TLS 1.3, resumption hoặc packet loss.
-11. **“Server cert trong TLS 1.2 capture chứng minh client đã verify.”** Client verification là hành vi ở endpoint.
-12. **“Có server private key là giải mã được mọi TLS 1.3 PCAP.”** TLS 1.3 forward secrecy làm giả định này sai.
-13. **“TLS 1.2 full handshake và resumed handshake cho cùng metadata.”** Resumption có thể bỏ certificate exchange.
-14. **“TLS legacy_version=1.2 chứng minh negotiated version là 1.2.”** TLS 1.3 dùng supported_versions; parser cần đúng.
-15. **“Có ALPN h2 trong ClientHello nghĩa HTTP/2 chắc chắn được chọn.”** Offered list khác selected ALPN.
-16. **“Chọn ALPN ở TLS 1.3 luôn nhìn thấy từ passive capture.”** Server-selected ALPN được bảo vệ trong EncryptedExtensions.
-17. **“UDP 443 nào cũng là QUIC.”** Có thể là giao thức khác; cần parser/protocol evidence.
-18. **“QUIC Initial được giải mã nghĩa HTTP/3 body cũng đọc được.”** Initial khác protected application data.
-19. **“Một QUIC five-tuple là một user session cố định.”** Migration/rebinding/CID có thể làm tuple đổi.
-20. **“Số TCP connections tương đương số HTTP requests.”** Keepalive, HTTP/2/3 multiplex và resumption làm sai phép đếm.
-21. **“JA3/JA4 xác định duy nhất malware.”** Fingerprint dùng chung, thay đổi và có thể được mô phỏng.
-22. **“JA3 lạ chắc chắn đáng chặn.”** Browser/SDK updates có thể tạo fingerprint mới.
-23. **“JA4-style cải tiến có thể khôi phục ECH inner hostname.”** Không thể suy như vậy; đây vẫn là fingerprint.
-24. **“Large encrypted outbound bytes chứng minh dữ liệu nhạy cảm bị lấy.”** Chỉ là tín hiệu volume, cần app/EDR/DLP evidence.
-25. **“Periodic encrypted flows luôn là C2.”** Monitoring agents và application polling cũng định kỳ.
-26. **“Không có log ở IDS nghĩa không có kết nối.”** Route khác, packet drops, sampling, parser blind spots có thể là nguyên nhân.
-27. **“NetFlow/IPFIX tương đương full PCAP.”** Flow aggregation thường không có payload/handshake fields chi tiết.
-28. **“Proxy terminate TLS là passive observer có nội dung.”** Proxy có content context, cảm biến trước proxy vẫn không.
-29. **“Mọi kết nối qua forward proxy đều an toàn.”** Proxy auth/TLS policy và direct bypass cần kiểm tra riêng.
-30. **“TLS inspection luôn tăng bảo mật mà không ảnh hưởng ứng dụng.”** Có thể phá mTLS/pinning/gRPC/QUIC và privacy.
-31. **“Cứ tắt certificate verification để debug.”** Tắt xác minh peer làm suy yếu bảo mật.
-32. **“Có một PCAP sau giải mã là network observer luôn thấy plaintext.”** Lab keylog/termination là quyền quan sát đặc biệt.
-33. **“IP destination đủ biết domain người dùng truy cập.”** CDN/shared hosting và proxies làm suy luận không chắc chắn.
-34. **“Một NAT public IP chỉ là một user.”** Nhiều clients có thể chia sẻ egress IP.
-35. **“Chỉ dùng timestamp là đủ correlate endpoint/process.”** Cần NAT mapping, identities, session IDs và quality flags.
-36. **“Một sensor online nghĩa toàn bộ mạng được giám sát.”** Phải kiểm tra path coverage, asymmetric routing và captures.
-37. **“Bỏ unknown flows khỏi denominator giúp đo đúng.”** Che visibility gaps và làm đẹp tỷ lệ.
-38. **“SNI-based alert giảm chứng minh tấn công giảm.”** ECH và parser changes có thể làm giảm visibility.
-39. **“Metadata không phải dữ liệu nhạy cảm.”** Hostnames/timestamps/IPs có thể tiết lộ hành vi và người dùng.
-40. **“Log càng nhiều nội dung càng tốt.”** Raw tokens, cookies và payload làm tăng rủi ro dữ liệu.
-41. **“Mọi TLS failures là indicator of compromise.”** Certificate expiry, configuration errors và outage cũng tạo lỗi.
-42. **“Không cần log parser version.”** Version drift làm chỉ số trước/sau mất tính so sánh.
-43. **“Không có source process vẫn có thể kết luận actor cá nhân qua IP.”** NAT/shared hosts và endpoint mappings cần kiểm chứng.
-44. **“Có detector accuracy cao là không cần firewall.”** Detection và preventive enforcement khác nhau.
+1. **“HTTPS uses TLS, so network sensors see nothing at all.”** IP/port/timing, packet sizes, and certain handshake metadata remain observable.
+2. **“Having SNI means knowing the URL the user opened.”** SNI never contains HTTP path, query string, or body.
+3. **“SNI is a server-verified hostname.”** It is a client-proposed hint, not proof of certificate validation.
+4. **“Empty SNI means the client is trying to hide activity.”** It can stem from ECH, no-SNI clients, missing ClientHello, resumption, or capture loss.
+5. **“ECH also hides IP addresses and packet sizes.”** ECH protects ClientHelloInner, not outer IP headers.
+6. **“Outer SNI in ECH is the real application hostname.”** It may be just a public frontend name, not the inner hostname.
+7. **“DoH means nobody can know DNS queries anymore.”** Authorized resolvers handling the queries can still log them server-side.
+8. **“A DNS query proves the client opened the website.”** Caching, prefetching, and shared CDNs make attribution conditional.
+9. **“TLS 1.3 sends certificates in plaintext like TLS 1.2.”** TLS 1.3 encrypts the Certificate message.
+10. **“Missing certificate in capture means the server has no certificate.”** TLS 1.3, resumption, or packet loss can hide it.
+11. **“Server cert in a TLS 1.2 capture proves the client verified it.”** Client verification happens on the endpoint.
+12. **“Having the server private key decrypts every TLS 1.3 PCAP.”** TLS 1.3 forward secrecy invalidates that assumption.
+13. **“TLS 1.2 full and resumed handshakes yield identical metadata.”** Resumption can omit certificate exchanges.
+14. **“TLS legacy_version=1.2 proves the negotiated version is 1.2.”** TLS 1.3 uses supported_versions; parsers must support it.
+15. **“ALPN h2 in ClientHello guarantees HTTP/2 was selected.”** Offered lists differ from selected ALPN.
+16. **“Selected ALPN in TLS 1.3 is always visible passively.”** Server-selected ALPN is encrypted inside EncryptedExtensions.
+17. **“All UDP 443 traffic is QUIC.”** Other protocols can use it; verify via parser/protocol evidence.
+18. **“Decrypting QUIC Initial means HTTP/3 bodies are readable.”** Initial packets differ from 1-RTT protected application data.
+19. **“One QUIC five-tuple equals one fixed user session.”** Migration/rebinding/CIDs can change tuples mid-session.
+20. **“TCP connection count equals HTTP request count.”** Keepalives, HTTP/2/3 multiplexing, and resumption break 1:1 counting.
+21. **“JA3/JA4 uniquely identifies malware.”** Fingerprints are shared, shift over time, and can be mimicked.
+22. **“An unfamiliar JA3 definitely warrants blocking.”** Browser/SDK updates continuously generate new fingerprints.
+23. **“Improved JA4-style methods recover the ECH inner hostname.”** They remain fingerprints and cannot bypass encryption.
+24. **“Large outbound encrypted bytes prove sensitive data theft.”** Volume is only a signal requiring app/EDR/DLP evidence.
+25. **“Periodic encrypted flows are always C2.”** Monitoring agents and polling tasks are also periodic.
+26. **“No IDS log means no connection occurred.”** Alternate routes, drops, sampling, or parser gaps may hide traffic.
+27. **“NetFlow/IPFIX equals full PCAP.”** Aggregated flow records omit payloads and detailed handshake fields.
+28. **“If a proxy terminates TLS, passive upstream sensors see content.”** The proxy sees plaintext context; upstream passive sensors still do not.
+29. **“Every connection through a forward proxy is safe.”** Proxy auth, TLS policy, and direct bypass paths must still be checked.
+30. **“TLS inspection always improves security without side effects.”** It can break mTLS, pinning, gRPC, QUIC, and privacy.
+31. **“Just turn off certificate verification to debug.”** Disabling peer verification undermines TLS security.
+32. **“If we decrypted one PCAP in the lab, observers can always see plaintext.”** Lab keylogging and termination rely on privileged access.
+33. **“Destination IP suffices to know the domain accessed.”** Shared CDNs/hosting and proxies render IP-only attribution unreliable.
+34. **“One public NAT IP represents one user.”** Many clients often share an egress IP.
+35. **“Timestamps alone suffice to correlate endpoints/processes.”** You also need NAT mappings, identities, session IDs, and quality flags.
+36. **“An online sensor means the entire network is monitored.”** Verify path coverage, asymmetric routing, and capture health.
+37. **“Excluding unknown flows from denominators makes metrics accurate.”** That conceals blind spots and inflates scores.
+38. **“Fewer SNI-based alerts proves attacks decreased.”** ECH and parser shifts can shrink visibility instead.
+39. **“Metadata isn't sensitive data.”** Hostnames, timestamps, and IPs reveal user activity and identities.
+40. **“More raw payload logging is always better.”** Raw tokens, cookies, and bodies create major data risk.
+41. **“All TLS failures are indicators of compromise.”** Expired certs, misconfigurations, and outages cause errors too.
+42. **“Parser versions don't need logging.”** Version drift breaks historical comparability.
+43. **“Even without source process info, an IP proves the individual actor.”** NAT/shared hosts require endpoint correlation before blaming individuals.
+44. **“High detector accuracy makes firewalls unnecessary.”** Detection and preventive enforcement serve different functions.
 
-## 32. Bài tập vận dụng và gợi ý đáp án
+## 32. Applied Exercises and Suggested Answers
 
-### Bài 1 — SNI có đủ suy URL?
+### Exercise 1 — Is SNI Enough to Infer the URL?
 
-Một passive NDR log ghi source **192.0.2.10**, destination **203.0.113.20:443**, TLS 1.3, SNI **api.partner.example**, bytes outbound **4 MB**. Analyst viết “User đã POST dữ liệu khách hàng tới /upload”.
+A passive NDR log shows source **192.0.2.10**, destination **203.0.113.20:443**, TLS 1.3, SNI **api.partner.example**, outbound bytes **4 MB**. An analyst writes “User POSTed customer data to /upload.”
 
-**Gợi ý:** kết luận quá mức. Chỉ biết flow và SNI/volume tại capture; HTTP method/path/data type không đọc được. Cần application/proxy/EDR/DLP logs có thẩm quyền và correlation đáng tin.
+**Hint:** overreaching conclusion. Only flow, SNI, and volume at capture are known; HTTP method, path, and data type are unreadable. Authorized application/proxy/EDR/DLP logs and reliable correlation are required.
 
-### Bài 2 — TLS 1.2 và TLS 1.3 certificate
+### Exercise 2 — TLS 1.2 vs TLS 1.3 Certificates
 
-Hai servers lab sử dụng certificate hợp lệ. Trong TLS 1.2 full handshake, Wireshark thấy server Certificate, còn trong TLS 1.3 capture nó không hiển thị.
+Two lab servers hold valid certificates. In a TLS 1.2 full handshake, Wireshark displays the server Certificate, whereas in a TLS 1.3 capture it does not.
 
-**Gợi ý:** hành vi phù hợp vì TLS 1.3 mã hóa Certificate message. Không kết luận TLS 1.3 server thiếu certificate; dùng client-side validation/server PKI inventory.
+**Hint:** expected behavior because TLS 1.3 encrypts the Certificate message. Never conclude the TLS 1.3 server lacks a certificate; verify via client-side validation or server PKI inventory.
 
-### Bài 3 — Outer SNI với ECH
+### Exercise 3 — Outer SNI with ECH
 
-Một client dùng ECH. Sensor đọc outer SNI là một tên public frontend. Có thể xác nhận client đang truy cập hostname đó như application destination cuối cùng không?
+A client uses ECH. The sensor reads an outer SNI belonging to a public frontend name. Can you confirm the client accessed that hostname as its final application destination?
 
-**Gợi ý:** không. ECH bảo vệ ClientHelloInner chứa inner SNI; outer name không nhất thiết là hostname ứng dụng thật. Có thể dùng authorized DNS/endpoint telemetry, ghi provenance.
+**Hint:** no. ECH protects ClientHelloInner containing the inner SNI; the outer name is not necessarily the real application hostname. Use authorized DNS/endpoint telemetry and record provenance.
 
-### Bài 4 — Fingerprint lạ
+### Exercise 4 — Unfamiliar Fingerprint
 
-Sau khi rollout TLS SDK mới, 70% microservices xuất hiện JA3 fingerprint mới, nhưng destinations và app deployments khớp change record.
+After a new TLS SDK rollout, 70% of microservices emit a new JA3 fingerprint, while destinations and deployments match change records.
 
-**Gợi ý:** phân nhóm theo release/identity/process, so baseline và flow metrics, kiểm tra IOC độc lập. Không chặn mọi instance fingerprint mới; ghi drift và test các trường hợp thực sự xấu.
+**Hint:** group by release/identity/process, compare against baselines and flow metrics, and check independent IOCs. Never block all instances of a new fingerprint; document drift and keep testing real anomalies.
 
-### Bài 5 — QUIC Initial
+### Exercise 5 — QUIC Initial
 
-Sensor QUIC v1 đọc được một ClientHello trong Initial packets nhưng không thể xuất HTTP/3 request path.
+A QUIC v1 sensor reads ClientHello from Initial packets but fails to extract HTTP/3 request paths.
 
-**Gợi ý:** QUIC Initial packet protection không nhằm bảo mật against passive observation như 1-RTT; TLS handshake metadata có thể decode nhưng HTTP/3 contents được bảo vệ. Chú ý ECH inner.
+**Hint:** QUIC Initial protection is not designed to prevent passive observation the way 1-RTT traffic is; TLS handshake metadata may decode, while HTTP/3 contents remain protected. Also account for ECH inner.
 
-### Bài 6 — DNS và CDN
+### Exercise 6 — DNS and CDNs
 
-Một resolver log cho biết một endpoint hỏi DNS về **report.partner.example**, rồi endpoint gửi TLS tới IP CDN chung. Một hostname khác cũng dùng IP đó.
+A resolver log shows an endpoint querying DNS for **report.partner.example**, then initiating TLS to a shared CDN IP. Another hostname also uses that IP.
 
-**Gợi ý:** đây là DNS-to-flow inference với confidence phụ thuộc time window/cache/client mapping; không được coi IP alone chứng minh domain/URL. Correlate endpoint/proxy/active app evidence.
+**Hint:** this is a DNS-to-flow inference whose confidence depends on time window, caching, and client mapping; IP alone never proves domain or URL. Correlate endpoint, proxy, or active application evidence.
 
-### Bài 7 — mTLS và TLS interception
+### Exercise 7 — mTLS and TLS Interception
 
-Ứng dụng gọi partner bằng client certificate mTLS. Enterprise forward proxy muốn terminate TLS, khiến app handshake lỗi.
+An application authenticates to a partner via client-certificate mTLS. An enterprise forward proxy tries to terminate TLS, breaking the app handshake.
 
-**Gợi ý:** proxy đã thay trust boundary và có thể phá client certificate semantics/pinning. Xem mTLS/P KI design, scoped exclusions/approved alternatives, endpoint/app audit; không tắt certificate verification.
+**Hint:** the proxy altered the trust boundary and disrupted client-certificate semantics or pinning. Review mTLS/PKI architecture, scoped exclusions or approved alternatives, and endpoint/app auditing; never disable certificate verification.
 
-### Bài 8 — Không thấy ClientHello
+### Exercise 8 — Missing ClientHello
 
-NDR ghi một TCP 443 flow dài, không có ClientHello. SOC đánh nhãn “encrypted tunnel evasive”.
+NDR logs a long-lived TCP 443 flow without ClientHello. The SOC tags it “evasive encrypted tunnel.”
 
-**Gợi ý:** kiểm tra capture start time, midstream, sensor packet drops, NAT/asymmetric route, parser supported protocols và handshake. Không suy malicious từ field trống.
+**Hint:** check capture start timing, midstream starts, sensor packet drops, NAT/asymmetric routing, parser-supported protocols, and handshake completeness. Never infer malice from an empty field.
 
-### Bài 9 — Tính precision và recall
+### Exercise 9 — Calculating Precision and Recall
 
-Trong một bộ lab có nhãn, 24 suspicious scenarios được alert, 6 bị bỏ sót; 8 benign scenarios bị alert. Hãy tính precision/recall.
+On a labeled lab dataset, 24 suspicious scenarios triggered alerts, 6 were missed, and 8 benign scenarios triggered alerts. Calculate precision and recall.
 
-**Gợi ý:** TP=24, FN=6, FP=8. Precision = 24/32 = **75%**; recall = 24/30 = **80%** trên **bộ lab**, không tuyên bố đó là production efficacy.
+**Hint:** TP=24, FN=6, FP=8. Precision = 24/32 = **75%**; recall = 24/30 = **80%** on the **lab dataset**, not as a claim of production effectiveness.
 
-### Bài 10 — Xây hệ đo cho tổ chức đa vùng
+### Exercise 10 — Designing Measurement for a Multi-Zone Organization
 
-Một doanh nghiệp có office LAN, cloud VPCs, VPN remote, service mesh, SaaS và QUIC browser traffic. Hãy:
+An enterprise spans office LANs, cloud VPCs, remote VPNs, service meshes, SaaS, and QUIC browser traffic. Tasks:
 
-1. Vẽ **network vantage** trước/sau NAT, proxy và mesh gateway.
-2. Ghi **TLS 1.2/1.3/QUIC/ECH** fields nào mỗi sensor có thể thu.
-3. Tạo schema **source provenance + confidence + visibility status**.
-4. Thiết kế correlate **Zeek/Suricata, DNS, NAT, EDR và app logs**.
-5. Định nghĩa **sensor coverage, packet loss, handshake capture, unknown SNI, certificate observability**.
-6. Xây **negative tests** cho parser-missing, shared CDN IP, QUIC fallback và NAT reuse.
-7. Nêu policy **PCAP/session keylog/privacy** với retention và RBAC.
-8. Đưa ra quy tắc viết SOC conclusion phân biệt **observed, inferred, confirmed**.
+1. Map **network vantage points** pre/post-NAT, proxy, and mesh gateway.
+2. Specify which **TLS 1.2/1.3/QUIC/ECH** fields each sensor can capture.
+3. Define a schema with **source provenance + confidence + visibility status**.
+4. Design correlation across **Zeek/Suricata, DNS, NAT, EDR, and app logs**.
+5. Define KPIs for **sensor coverage, packet loss, handshake capture, unknown SNI, and certificate observability**.
+6. Build **negative tests** for missing parsers, shared CDN IPs, QUIC fallback, and NAT reuse.
+7. State policies for **PCAP, session keylogs, and privacy** with retention and RBAC.
+8. Establish SOC conclusion rules separating **observed, inferred, and confirmed**.
 
-**Gợi ý:** bắt đầu từ khả năng nhìn thấy ở mỗi điểm/hop rồi mới định nghĩa IOC/detection. Không chọn tool trước khi hiểu control objectives và trust boundary.
+**Hint:** start with what is observable at each hop before defining IOCs or detections. Never pick tools before clarifying control objectives and trust boundaries.
 
-## 33. Checklist triển khai giám sát TLS metadata
+## 33. TLS Metadata Monitoring Deployment Checklist
 
-| Câu hỏi | Bằng chứng cần có |
+| Question | Required Evidence |
 | --- | --- |
-| Tất cả in-scope ingress/egress paths đã được lập bản đồ? | Architecture, route/NAT/PEP diagrams |
-| Sensor nằm trước hay sau TLS termination? | Packet path và LB/proxy mode |
-| TLS 1.2, TLS 1.3 và QUIC/HTTP3 được nhận diện đúng? | Parser capability và test captures |
-| Có xử lý ECH outer/inner visibility đúng không? | ECH-specific test và schema labels |
-| Có phân biệt offered và negotiated TLS parameters/ALPN? | Protocol parser logic và validation |
-| Có dùng supported_versions thay legacy markers phù hợp? | TLS 1.3 handshake tests |
-| Certificate fields có provenance (passive/active/PKI)? | Data contract, source attributes |
-| TLS resumption/0-RTT được phân lớp đúng? | Handshake variant tests |
-| QUIC Initial và 1-RTT khác nhau trong parser? | Supported version tests, no plaintext assumptions |
-| SNI absent có nhiều lý do được mã hóa thành reason? | Visibility state, capture completeness |
-| DNS attribution không bị đánh nhãn observed SNI? | Separate inferred and observed fields |
-| TLS fingerprint được versioned và contextualized? | Algorithm version, cohort baseline |
-| NAT/proxy/mesh mapping đủ xác định endpoint? | NAT logs, proxy session IDs, EDR identities |
-| Sensor có capture cả hai chiều và packet-drop metrics? | Interface counters, end-to-end test |
-| Có kiểm thử IPv4/IPv6, UDP/TCP, multi-zone? | Coverage matrix và evidence |
-| Có đủ application evidence cho câu hỏi nội dung? | App/proxy audit, user/action/status |
-| Detection kết luận ở mức observed/inferred/confirmed? | Alert playbook và review records |
-| False positives/negatives có test samples có nhãn? | Scenario test set và metrics |
-| Metrics có denominator và unknown rõ? | Definitions + quality dashboard |
-| Policy bypass được chặn ở enforcement point phù hợp? | Firewall/PEP positive/negative tests |
-| TLS interception đã đánh giá mTLS/pinning/privacy? | Risk assessment, approval/exception |
-| PCAP/keylog có phạm vi, RBAC, retention? | Data-handling controls và audit |
-| Logs không chứa raw tokens/cookies trái chính sách? | Redaction checks và access review |
-| Parser/schema changes có regression tests và owner? | Versioned config và release validation |
-| Các findings có owner, severity và revalidation? | Incident/remediation tickets |
+| Are all in-scope ingress/egress paths mapped? | Architecture and route/NAT/PEP diagrams |
+| Are sensors positioned before or after TLS termination? | Packet paths and LB/proxy modes |
+| Are TLS 1.2, TLS 1.3, and QUIC/HTTP3 recognized properly? | Parser capabilities and test captures |
+| Is ECH outer/inner visibility handled accurately? | ECH-specific tests and schema labels |
+| Are offered vs negotiated TLS parameters/ALPN distinguished? | Protocol parser logic and validation |
+| Is supported_versions used appropriately instead of legacy markers? | TLS 1.3 handshake tests |
+| Do certificate fields include provenance (passive/active/PKI)? | Data contract and source attributes |
+| Are TLS resumption and 0-RTT classified correctly? | Handshake variant tests |
+| Do parsers separate QUIC Initial from 1-RTT traffic? | Version tests without plaintext assumptions |
+| Are multiple reasons coded for absent SNI? | Visibility state and capture completeness |
+| Is DNS attribution kept separate from observed SNI? | Distinct inferred and observed fields |
+| Are TLS fingerprints versioned and contextualized? | Algorithm versions and cohort baselines |
+| Are NAT/proxy/mesh mappings sufficient to identify endpoints? | NAT logs, proxy session IDs, EDR identities |
+| Do sensors capture both directions and track packet drops? | Interface counters and end-to-end tests |
+| Have IPv4/IPv6, UDP/TCP, and multi-zone paths been tested? | Coverage matrix and test evidence |
+| Does content-level investigation have application evidence? | App/proxy audits with user/action/status |
+| Do detections separate observed, inferred, and confirmed? | Alert playbooks and review records |
+| Are false positives/negatives evaluated on labeled samples? | Scenario test sets and metrics |
+| Do metrics define denominators and expose unknowns cleanly? | Metric definitions and quality dashboards |
+| Are policy bypasses blocked at effective enforcement points? | Firewall/PEP positive/negative tests |
+| Has TLS interception evaluated mTLS, pinning, and privacy? | Risk assessments and approvals/exceptions |
+| Are PCAPs/keylogs governed by scope, RBAC, and retention? | Data-handling controls and audits |
+| Are logs free of prohibited raw tokens/cookies? | Redaction checks and access reviews |
+| Do parser/schema updates carry regression tests and owners? | Versioned configs and release validation |
+| Do findings have owners, severities, and revalidation? | Incident/remediation tickets |
 
-## 34. Tổng kết
+## 34. Summary
 
-**TLS metadata và giới hạn quan sát nội dung** là một chủ đề nền tảng của **giám sát mạng và telemetry**. Passive network sensors có thể quan sát **địa chỉ/port, thời điểm, lưu lượng, một số trường handshake và đặc điểm fingerprint**, nhưng không nên bị nhầm với việc **đọc HTTP requests, API headers, dữ liệu tải lên hay application actions** trong các kết nối TLS/QUIC được mã hóa đúng cách.
+**TLS metadata and content visibility limits** are foundational to **network monitoring and telemetry**. Passive network sensors can observe **addresses, ports, timing, volumes, selected handshake fields, and fingerprint traits**, yet must never be mistaken for **reading HTTP requests, API headers, uploaded payloads, or application actions** over properly encrypted TLS/QUIC connections.
 
-Đặc biệt, **TLS 1.3 mã hóa server Certificate và selected ALPN**, **ECH che ClientHelloInner cùng hostname thực**, và **QUIC/HTTP3 thay transport, handshake parsing, multiplexing và connection tracking**. TLS 1.2 full handshake, TLS 1.3, session resumption và QUIC không có cùng mức observability. SNI, DNS, ALPN offered, JA3/JA4-style fingerprints và traffic timing là **tín hiệu để hình thành giả thuyết**, không phải bằng chứng chắc chắn về URL, nội dung, danh tính user hoặc hành vi độc hại.
+In particular, **TLS 1.3 encrypts server Certificates and selected ALPN**, **ECH protects ClientHelloInner including the true hostname**, and **QUIC/HTTP3 changes transport framing, handshake parsing, multiplexing, and connection tracking**. TLS 1.2 full handshakes, TLS 1.3, session resumption, and QUIC do not share uniform observability. SNI, DNS, offered ALPN, JA3/JA4-style fingerprints, and traffic timing are **signals for forming hypotheses**, never conclusive proof of URLs, content, user identities, or malicious intent.
 
-Trong hệ thống **SECURITY_NETWORK_SECURITY**, một mô hình giám sát đáng tin phải đặt cảm biến ở **đúng đường mạng**, công khai **packet loss/coverage/parser limitations**, tương quan **Zeek/Suricata/flow logs/DNS/firewall/NAT với EDR, proxy và application audit** theo thời gian/identity có thể kiểm chứng, và bảo vệ quyền riêng tư của telemetry. Khi nội dung ứng dụng cần được xác minh, phải tìm bằng chứng tại **điểm TLS termination hoặc endpoint có thẩm quyền**, không suy quá mức từ encrypted packets.
+Within **SECURITY_NETWORK_SECURITY**, trustworthy monitoring places sensors along the **right network paths**, discloses **packet loss, coverage, and parser limits**, correlates **Zeek/Suricata/flow logs/DNS/firewall/NAT with EDR, proxies, and application audits** over verifiable timestamps and identities, and safeguards telemetry privacy. Whenever application payloads must be verified, seek evidence at **authorized TLS termination points or endpoints**, rather than over-interpreting encrypted packets.
 
-Một kết quả điều tra hoặc dashboard được xem là có chất lượng khi phân biệt được **observed facts, inferred context, unknown fields và confirmed application events**, có **positive/negative tests, confidence/coverage metrics, chủ sở hữu và quy trình xử lý sự cố**. Đó là cách giám sát lưu lượng mã hóa có giá trị thực tế mà vẫn giữ đúng giới hạn kỹ thuật, bảo mật và quyền riêng tư.
+An investigation report or dashboard achieves high quality when it cleanly distinguishes **observed facts, inferred context, unknown fields, and confirmed application events**, backed by **positive/negative tests, confidence/coverage metrics, clear owners, and structured incident workflows**. That is how encrypted traffic monitoring delivers practical security value while respecting technical, cryptographic, and privacy boundaries.

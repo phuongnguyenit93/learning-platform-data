@@ -1,127 +1,127 @@
-# HR system trong nguồn dữ liệu nhân sự của IAM
+# HR system in IAM HR data sources
 
-## 1. HR system là gì và vì sao IAM cần đến nó?
+## 1. What is an HR system and why does IAM need it?
 
-**HR system (hệ thống nhân sự)** là hệ thống phục vụ quản lý dữ liệu và quy trình liên quan đến người lao động: tuyển dụng, hồ sơ nhân sự, quan hệ lao động, cơ cấu tổ chức, thay đổi vị trí, tạm nghỉ, nghỉ việc hoặc kết thúc hợp đồng. Trong nhiều tổ chức, **Human Resources Information System (HRIS)** hoặc **Human Capital Management (HCM)** là một nguồn dữ liệu có thẩm quyền (*authoritative source*) đối với những sự kiện nhân sự này.
+An **HR system (human resources system)** is a system used to manage data and processes related to workers: recruitment, personnel records, employment relationships, organizational structure, role changes, leaves of absence, terminations, or contract endings. In many organizations, a **Human Resources Information System (HRIS)** or **Human Capital Management (HCM)** is an *authoritative source* for these personnel events.
 
-Trong **Identity and Access Management (IAM)**, hệ thống nhân sự giúp xác định **ai có quan hệ hợp lệ với tổ chức, quan hệ đó bắt đầu hoặc thay đổi khi nào, và khi nào kết thúc**. Đây là đầu vào quan trọng của vòng đời danh tính **Joiner–Mover–Leaver (JML)**:
+In **Identity and Access Management (IAM)**, the HR system helps determine **who has a valid relationship with the organization, when that relationship starts or changes, and when it ends**. This is a critical input to the **Joiner–Mover–Leaver (JML)** identity lifecycle:
 
-- **Joiner:** nhân sự được tuyển dụng hoặc hợp đồng bắt đầu hiệu lực, kích hoạt tạo danh tính, chuẩn bị tài khoản và cấp quyền ban đầu phù hợp.
-- **Mover:** nhân sự thay đổi phòng ban, vai trò, người quản lý, địa điểm, loại hợp đồng hoặc phạm vi công việc, kích hoạt đánh giá và cập nhật quyền.
-- **Leaver:** quan hệ làm việc kết thúc, kích hoạt vô hiệu hóa truy cập và thu hồi những quyền không còn hợp lệ.
+- **Joiner:** personnel are hired or a contract takes effect, triggering identity creation, account preparation, and provisioning of appropriate initial access.
+- **Mover:** personnel change department, role, manager, location, contract type, or scope of work, triggering access evaluation and updates.
+- **Leaver:** the working relationship ends, triggering access disabling and revocation of permissions that are no longer valid.
 
-**HR system không phải IdP.** HRIS chủ yếu cung cấp dữ kiện về quan hệ nhân sự; **Identity Provider (IdP)** quản lý xác thực, trạng thái đăng nhập và các chính sách truy cập liên quan. **SSO** cho phép người dùng truy cập nhiều ứng dụng thông qua cơ chế đăng nhập liên kết; **SCIM** hoặc API provisioning có thể đồng bộ tài khoản và nhóm tới hệ thống đích. Các cơ chế này phối hợp với nhau nhưng giải quyết các trách nhiệm khác nhau.
+**An HR system is not an IdP.** The HRIS primarily provides facts about employment relationships; the **Identity Provider (IdP)** manages authentication, sign-in state, and related access policies. **SSO** allows users to access multiple applications via federated sign-in; **SCIM** or provisioning APIs can synchronize accounts and groups to target systems. These mechanisms work together but address different responsibilities.
 
-Ví dụ: phòng nhân sự ghi nhận ngày nghỉ chính thức của một nhân viên. Bản ghi này **chưa tự động khiến** phiên đăng nhập của người ấy bị thu hồi. IAM phải tiếp nhận sự kiện, áp dụng chính sách theo thời điểm hiệu lực, khóa danh tính ở IdP, xử lý các phiên/token và thu hồi quyền tại các hệ thống đích, rồi đối soát kết quả.
+For example: the HR department records an employee's official termination date. This record **does not automatically cause** that person's active login sessions to be revoked. IAM must ingest the event, apply policy according to the effective timestamp, lock the identity at the IdP, handle live sessions/tokens and revoke permissions in target systems, and then reconcile the results.
 
-## 2. Phân biệt HRIS, IdP, danh bạ và IGA
+## 2. Distinguishing HRIS, IdP, directories, and IGA
 
-| Hệ thống | Dữ liệu hoặc chức năng chủ yếu | Vai trò đối với vòng đời danh tính |
+| System | Primary data or function | Role in the identity lifecycle |
 |---|---|---|
-| **HRIS/HCM** | Hồ sơ nhân sự, mã lao động, trạng thái làm việc, tổ chức, người quản lý, thời điểm hiệu lực | Nguồn kích hoạt nhiều sự kiện Joiner–Mover–Leaver |
-| **ATS — Applicant Tracking System** | Ứng viên, tuyển dụng và quy trình nhận việc | Có thể tạo tín hiệu chuẩn bị tài khoản trước khi HRIS xác nhận nhân viên chính thức |
-| **Danh bạ / identity directory** | Định danh kỹ thuật, tên đăng nhập, nhóm, thuộc tính của tài khoản | Lưu và cung cấp thông tin danh tính để các hệ thống sử dụng |
-| **IdP** | Xác thực, MFA, đăng nhập liên kết, chính sách phiên | Kiểm soát khả năng đăng nhập của danh tính |
-| **IGA — Identity Governance and Administration** | Quy trình cấp quyền, phê duyệt, vai trò, access review, chứng cứ | Điều phối quyền truy cập và quản trị vòng đời |
-| **SCIM / provisioning connector** | Tạo, cập nhật, vô hiệu hóa tài khoản và nhóm theo khả năng hệ thống đích | Thi hành một phần thay đổi vòng đời ở ứng dụng |
-| **Ứng dụng nghiệp vụ** | Tài nguyên, dữ liệu, phiên cục bộ, vai trò hoặc quyền nội bộ | Thực thi quyền truy cập thực tế |
+| **HRIS/HCM** | Personnel records, worker ID, employment status, organization, manager, effective time | Trigger source for many Joiner–Mover–Leaver events |
+| **ATS — Applicant Tracking System** | Candidates, recruiting, and onboarding workflow | Can generate signals to prepare accounts before HRIS confirms an official employee |
+| **Directory / identity directory** | Technical identifiers, usernames, groups, account attributes | Stores and supplies identity information for systems to consume |
+| **IdP** | Authentication, MFA, federated sign-in, session policy | Controls whether an identity can sign in |
+| **IGA — Identity Governance and Administration** | Access request workflows, approvals, roles, access reviews, evidence | Orchestrates access rights and lifecycle governance |
+| **SCIM / provisioning connector** | Creates, updates, disables accounts and groups per target system capabilities | Enforces part of lifecycle changes in applications |
+| **Business applications** | Resources, data, local sessions, internal roles or permissions | Enforces actual access rights |
 
-Cần phân biệt **nguồn dữ liệu có thẩm quyền theo thuộc tính** với khái niệm “một cơ sở dữ liệu duy nhất đúng cho tất cả”. HRIS có thể là nguồn chuẩn về **trạng thái làm việc** nhưng không phải nơi quyết định liệu một người có được xem tài liệu mật, phê duyệt giao dịch hay sử dụng API sản xuất.
+It is necessary to distinguish an **authoritative data source per attribute** from the notion of "a single database that is true for everything." An HRIS can be the canonical source for **employment status**, but it is not the place that decides whether a person is allowed to view confidential documents, approve transactions, or use production APIs.
 
-Quyền nhạy cảm thường còn phụ thuộc vào chủ sở hữu dữ liệu, chính sách bảo mật, yêu cầu phê duyệt và quy tắc **RBAC/ABAC**. Dữ liệu HR là đầu vào cho quyết định, **không thay thế** toàn bộ quyết định phân quyền.
+Sensitive permissions often also depend on data owners, security policies, approval requirements, and **RBAC/ABAC** rules. HR data is an input to decisions; it **does not replace** the entire authorization decision.
 
-## 3. Kiến trúc tích hợp HR system với IAM
+## 3. Architecture for integrating an HR system with IAM
 
-Một thiết kế điển hình tách hệ thống nhân sự, lớp đồng bộ dữ liệu, bộ điều phối vòng đời và hệ thống thực thi quyền.
+A typical design separates the HR system, data synchronization layer, lifecycle orchestrator, and access enforcement systems.
 
 ```mermaid
 flowchart TD
-    A["HRIS / HCM: hồ sơ và sự kiện nhân sự"] -->|"API, webhook, batch, CDC nếu hỗ trợ"| B["Lớp tích hợp và chuẩn hóa"]
-    X["Nguồn có thẩm quyền khác: đối tác, nhà thầu"] -->|"Sự kiện và trạng thái"| B
-    B -->|"Kiểm tra schema, khóa định danh, hiệu lực"| C["Kho danh tính / bộ điều phối JML"]
-    C -->|"Tạo, khóa danh tính và thuộc tính"| D["IdP / directory"]
-    C -->|"Yêu cầu, phê duyệt, SoD"| E["IGA / access governance"]
-    E -->|"Entitlement và chính sách đã duyệt"| C
-    C -->|"SCIM / API provisioning"| F["Ứng dụng và dịch vụ đích"]
+    A["HRIS / HCM: personnel records and events"] -->|"API, webhook, batch, CDC if supported"| B["Integration and normalization layer"]
+    X["Other authoritative sources: partners, contractors"] -->|"Events and statuses"| B
+    B -->|"Schema validation, identity keys, effective time"| C["Identity store / JML orchestrator"]
+    C -->|"Create, lock identities and attributes"| D["IdP / directory"]
+    C -->|"Requests, approvals, SoD"| E["IGA / access governance"]
+    E -->|"Approved entitlements and policies"| C
+    C -->|"SCIM / provisioning API"| F["Target applications and services"]
     D -->|"SSO / federation"| F
-    C -->|"Sự kiện và kết quả"| G["Audit / monitoring"]
-    F -->|"Đối soát trạng thái thực tế"| G
-    G -->|"Sai lệch và ngoại lệ"| C
+    C -->|"Events and outcomes"| G["Audit / monitoring"]
+    F -->|"Reconcile actual state"| G
+    G -->|"Discrepancies and exceptions"| C
 ```
 
-Các bước xử lý có thể gồm:
+Processing steps may include:
 
-1. **Tiếp nhận:** đọc bản ghi HRIS hoặc nhận sự kiện thay đổi. Nguồn phải được xác thực và đường truyền được bảo vệ.
-2. **Chuẩn hóa:** ánh xạ các trường nghiệp vụ của HRIS sang mô hình danh tính dùng chung; xác định nguồn, loại quan hệ, phiên bản và thời điểm hiệu lực.
-3. **Nhận diện:** ánh xạ sự kiện với đúng danh tính IAM bằng khóa bền vững; phát hiện trùng lặp, dữ liệu thiếu hoặc mâu thuẫn.
-4. **Đánh giá chính sách:** xác định tạo, cập nhật, tạm khóa hay chấm dứt danh tính; tính các quyền cần cấp và cần thu hồi.
-5. **Thi hành:** cập nhật IdP, nhóm và ứng dụng đích; yêu cầu phê duyệt trước khi cấp quyền nhạy cảm.
-6. **Đối soát:** kiểm tra trạng thái thực tế, ghi nhận lỗi, retry theo chính sách và tạo yêu cầu xử lý ngoại lệ nếu cần.
+1. **Ingestion:** read HRIS records or receive change events. The source must be authenticated and the transport channel protected.
+2. **Normalization:** map HRIS business fields to a shared identity model; identify source, relationship type, version, and effective time.
+3. **Resolution:** map the event to the right IAM identity using a durable key; detect duplicates, missing data, or conflicts.
+4. **Policy evaluation:** determine whether to create, update, suspend, or terminate the identity; compute entitlements to grant and revoke.
+5. **Execution:** update the IdP, groups, and target applications; require approvals before granting sensitive access.
+6. **Reconciliation:** verify actual state, record errors, retry according to policy, and create exception handling tasks if needed.
 
-**Một sự kiện “đã xử lý” không đồng nghĩa một thay đổi quyền “đã hoàn tất”.** Chỉ khi hệ thống đích xác nhận hoặc quy trình đối soát kiểm chứng được trạng thái mong muốn thì IAM mới có đủ căn cứ đánh dấu kết quả hoàn tất.
+**An event being "processed" does not mean an access change is "completed."** Only when target systems confirm or the reconciliation process verifies the desired state does IAM have sufficient basis to mark the outcome complete.
 
-## 4. Dữ liệu nhân sự nào cần cho IAM?
+## 4. Which HR data does IAM need?
 
-IAM chỉ nên lấy **những trường cần thiết** cho xác định danh tính, áp dụng chính sách và quản lý quyền. Không nên đồng bộ mọi dữ liệu HR chỉ vì hệ thống có thể truy cập.
+IAM should only retrieve **the fields necessary** for identity resolution, policy application, and access management. Do not synchronize all HR data just because the system can access it.
 
-| Trường logic | Ví dụ minh họa | Tác dụng trong IAM | Lưu ý |
+| Logical field | Illustrative example | Purpose in IAM | Notes |
 |---|---|---|---|
-| `person_id` hoặc `worker_id` | `W-10284` | Khóa định danh bền vững xuyên suốt vòng đời | Không dùng tên hoặc email làm khóa duy nhất |
-| `employment_id` / `assignment_id` | `A-891` | Phân biệt nhiều hợp đồng hoặc vị trí của cùng một người | Một cá nhân có thể có nhiều quan hệ làm việc |
-| `worker_type` | `EMPLOYEE`, `CONTRACTOR` | Chọn chính sách dành cho nhân viên hoặc đối tác | Có thể cần nguồn ngoài HRIS cho nhà thầu |
-| `employment_status` | `PRE_HIRE`, `ACTIVE`, `TERMINATED` | Phát hiện các trạng thái quan hệ làm việc | Phải hiểu đúng ý nghĩa mã trạng thái của hệ nguồn |
-| `effective_from`, `effective_to` | Thời điểm UTC hoặc ngày theo múi giờ chính sách | Xác định khi nào cần thay đổi quyền | Phân biệt thời điểm ghi nhận và thời điểm hiệu lực |
-| `department_id`, `org_unit_id` | `FIN-02` | Ánh xạ nhóm và quyền nền | Mã ổn định tốt hơn tên phòng ban hiển thị |
-| `job_code` / `position_id` | `FIN-ANALYST` | Đầu vào xác định vai trò nghiệp vụ | Chức danh không tự động đủ để cấp đặc quyền |
-| `manager_worker_id` | `W-10007` | Tìm người quản lý để xác nhận, phê duyệt | Kiểm tra quản lý còn hiệu lực và tránh vòng quan hệ |
-| `cost_center` / `location_id` | `CC-42`, `HCM-01` | Thuộc tính phục vụ ABAC khi có chính sách | Không suy diễn quyền nhạy cảm chỉ từ một trường |
-| `source_system`, `record_version` | `HRIS-A`, `126` | Truy vết nguồn và chống xử lý sự kiện cũ | Cần quy tắc phiên bản theo từng định danh |
-| `event_type`, `event_id` | `WORKER_TRANSFERRED` | Xác định loại thay đổi và chống xử lý lặp | Event ID không thay thế kiểm tra trạng thái cuối |
+| `person_id` or `worker_id` | `W-10284` | Durable identifier key across the lifecycle | Do not use name or email as the unique key |
+| `employment_id` / `assignment_id` | `A-891` | Distinguish multiple contracts or positions for the same person | One individual may have multiple working relationships |
+| `worker_type` | `EMPLOYEE`, `CONTRACTOR` | Select policies for employees vs. partners | May require non-HRIS sources for contractors |
+| `employment_status` | `PRE_HIRE`, `ACTIVE`, `TERMINATED` | Detect working relationship states | Must understand the exact meaning of source system status codes |
+| `effective_from`, `effective_to` | UTC timestamp or date in policy time zone | Determine when access needs to change | Distinguish recorded time from effective time |
+| `department_id`, `org_unit_id` | `FIN-02` | Map groups and baseline access | Stable codes are better than display department names |
+| `job_code` / `position_id` | `FIN-ANALYST` | Input for determining business roles | Job title alone is not automatically sufficient to grant privileges |
+| `manager_worker_id` | `W-10007` | Find manager for verification and approvals | Verify manager is still active and avoid relationship cycles |
+| `cost_center` / `location_id` | `CC-42`, `HCM-01` | Attributes for ABAC when policies exist | Do not infer sensitive access from a single field |
+| `source_system`, `record_version` | `HRIS-A`, `126` | Source traceability and protection against stale events | Versioning rules are needed per identifier |
+| `event_type`, `event_id` | `WORKER_TRANSFERRED` | Identify change type and prevent duplicate processing | Event ID does not replace final state verification |
 
-Dữ liệu như lương, bệnh án, số giấy tờ cá nhân, thông tin gia đình hoặc địa chỉ nhà thường **không cần** cho workflow cấp tài khoản thông thường. Nếu phải sử dụng cho trường hợp đặc biệt, cần mục đích rõ ràng, căn cứ xử lý, giới hạn truy cập và thời hạn lưu giữ phù hợp.
+Data such as salary, medical records, national ID numbers, family information, or home addresses are usually **not needed** for routine account provisioning workflows. If required for a special case, there must be a clear purpose, processing basis, access restrictions, and appropriate retention period.
 
-### 4.1. Khóa danh tính và hợp đồng có thể thay đổi
+### 4.1. Identity keys and mutable contracts
 
-Một người có thể thay đổi họ tên, email, phòng ban hoặc được tuyển dụng lại. Vì vậy, **ID nhân sự bền vững** phải được phân biệt với **username** và **email hiển thị**. Tuy nhiên, không phải HRIS nào cũng bảo đảm `worker_id` được giữ nguyên khi tuyển lại hoặc khi hợp nhất pháp nhân. IAM cần xác minh điều này qua hợp đồng dữ liệu và có quy trình xử lý định danh trùng hoặc tái sử dụng.
+A person can change their full name, email, department, or be rehired. Therefore, a **durable HR ID** must be distinguished from a **username** and **display email**. However, not every HRIS guarantees that `worker_id` is preserved upon rehire or legal entity merger. IAM must verify this through the data contract and have procedures to handle duplicate or reused identifiers.
 
-Với tổ chức hỗ trợ đồng thời nhiều hợp đồng, mô hình dữ liệu nên tách:
+For organizations that support concurrent contracts, the data model should separate:
 
-- **Person:** chủ thể con người có định danh chung khi có bằng chứng hợp lệ.
-- **Employment/engagement:** từng quan hệ làm việc hoặc hợp tác, kèm ngày bắt đầu và kết thúc.
-- **Assignment:** vị trí, dự án, tổ chức hoặc phạm vi trách nhiệm theo từng giai đoạn.
-- **Digital identity/account:** tài khoản kỹ thuật được IAM quản lý trong IdP và ứng dụng.
+- **Person:** the human subject with a shared identifier when valid evidence exists.
+- **Employment/engagement:** each employment or collaboration relationship, with start and end dates.
+- **Assignment:** position, project, organizational unit, or scope of responsibility per period.
+- **Digital identity/account:** the technical account managed by IAM in the IdP and applications.
 
-Ví dụ người lao động có hai assignment đang hiệu lực: nếu một assignment kết thúc nhưng assignment còn lại vẫn hợp lệ, quy trình có thể chỉ thu hồi quyền của assignment đã kết thúc; không tự động xóa toàn bộ danh tính. Quyết định phải theo chính sách tổ chức và dữ liệu quan hệ làm việc thực tế.
+For example, a worker has two active assignments: if one assignment ends while the other remains valid, the workflow may revoke only the access of the ended assignment; it should not automatically delete the entire identity. Decisions must follow organizational policy and actual employment relationship data.
 
-### 4.2. Data contract giữa HR và IAM
+### 4.2. Data contract between HR and IAM
 
-Hai nhóm vận hành cần thống nhất một **hợp đồng dữ liệu** quy định rõ:
+Both operations teams need to agree on a **data contract** that clearly defines:
 
-- Trường nào bắt buộc, kiểu dữ liệu, giá trị cho phép và hệ thống có thẩm quyền.
-- Khóa đối soát và quy tắc nhận diện một người có nhiều hợp đồng hoặc được tuyển lại.
-- Sự kiện nào có nghĩa là **gia nhập**, **đổi vai trò**, **đình chỉ**, **tạm nghỉ**, **kết thúc**.
-- **Thời điểm hiệu lực** của sự kiện, múi giờ, chính sách cập nhật sớm và thay đổi hồi tố.
-- Tần suất truyền, thời gian trễ cho phép, khả năng khôi phục sự kiện mất và SLA xử lý lỗi.
-- Cách gửi cập nhật sửa sai, hủy quyết định nghỉ việc hoặc thay đổi lịch nghỉ.
-- Quyền truy cập vào dữ liệu HR và các bằng chứng lưu lại trong IAM.
+- Which fields are mandatory, data types, allowed values, and the authoritative system.
+- Reconciliation keys and matching rules for a person with multiple contracts or rehires.
+- Which events mean **join**, **role change**, **suspension**, **leave of absence**, and **termination**.
+- **Effective time** of events, time zones, early update policies, and retroactive changes.
+- Delivery frequency, acceptable latency, lost-event recovery capabilities, and error-handling SLAs.
+- How corrective updates, termination cancellations, or leave schedule changes are sent.
+- Access permissions to HR data and the evidence retained in IAM.
 
-Nếu cùng trường `status=INACTIVE` có thể mang nghĩa “tạm nghỉ” hoặc “đã chấm dứt hợp đồng” tùy HRIS, IAM **không được suy đoán**. Phải chuẩn hóa ý nghĩa trước khi kích hoạt hành động thu hồi phù hợp.
+If the same `status=INACTIVE` field can mean "on leave" or "contract terminated" depending on the HRIS, IAM **must not guess**. Meanings must be standardized before triggering the corresponding revocation action.
 
-## 5. Các cách nhận dữ liệu từ HR system
+## 5. Ways to receive data from an HR system
 
-Tùy sản phẩm và yêu cầu vận hành, HRIS có thể cung cấp các cơ chế tích hợp khác nhau:
+Depending on the product and operational requirements, an HRIS may offer different integration mechanisms:
 
-| Cơ chế | Đặc điểm | Điều cần thiết kế |
+| Mechanism | Characteristics | Design considerations |
 |---|---|---|
-| **API polling** | IAM định kỳ gọi API HRIS lấy thay đổi | Giới hạn tần suất, phân trang, checkpoint, phân quyền API |
-| **Webhook / event** | HRIS gửi thông báo khi dữ liệu thay đổi | Xác thực nguồn, chống phát lại, retry, giao hàng lặp |
-| **Batch / file export** | HRIS xuất danh sách theo lịch để IAM nhập | Bảo vệ tệp, mã hóa, kiểm tra tính đầy đủ và chậm trễ |
-| **Change Data Capture (CDC)** | Nhận thay đổi từ luồng dữ liệu nếu nền tảng cho phép | Tính nhất quán, quyền truy cập và hợp đồng schema |
-| **Kết hợp event + reconciliation** | Sự kiện xử lý nhanh, quét trạng thái định kỳ để phát hiện lệch | Cân bằng tốc độ và khả năng phục hồi khi sự kiện thất lạc |
+| **API polling** | IAM periodically calls the HRIS API to fetch changes | Rate limiting, pagination, checkpoints, API permissions |
+| **Webhook / event** | HRIS sends notifications when data changes | Source authentication, replay protection, retries, duplicate delivery |
+| **Batch / file export** | HRIS exports lists on a schedule for IAM import | File protection, encryption, completeness checks, latency |
+| **Change Data Capture (CDC)** | Receive changes from a data stream if the platform supports it | Consistency, access permissions, and schema contracts |
+| **Combined event + reconciliation** | Events processed fast, periodic state scans to detect drift | Balances speed and recovery when events are lost |
 
-Không có cơ chế nào bảo đảm tuyệt đối “exactly once” trong mọi tầng mạng và hệ thống đích. Thực tế thường cần **xử lý lặp an toàn (idempotency)**, có thể retry, phát hiện sự kiện cũ, đối soát trạng thái và cơ chế phục hồi lỗi.
+No mechanism guarantees absolute "exactly once" delivery across every network layer and target system. In practice, you usually need **idempotent processing**, retry capability, stale-event detection, state reconciliation, and error recovery mechanisms.
 
-Ví dụ sự kiện HR **minh họa**, chỉ chứa các trường IAM cần dùng:
+**Illustrative** HR event example containing only the fields IAM needs:
 
 ```json
 {
@@ -143,37 +143,37 @@ Ví dụ sự kiện HR **minh họa**, chỉ chứa các trường IAM cần d�
 }
 ```
 
-Trong ví dụ, **`occurred_at`** là lúc hệ thống ghi nhận sự kiện; **`effective_at`** là lúc thay đổi vai trò có hiệu lực. IAM phải dùng mốc hiệu lực theo chính sách để tránh cấp quyền mới quá sớm hoặc thu hồi quyền cũ sai thời điểm.
+In the example, **`occurred_at`** is when the system recorded the event; **`effective_at`** is when the role change takes effect. IAM must use the effective timestamp per policy to avoid granting new access too early or revoking old access at the wrong time.
 
-Nếu webhook chỉ thông báo “đối tượng đã thay đổi” mà không có đủ dữ liệu, IAM có thể dùng khóa do webhook cung cấp để gọi **API HRIS có thẩm quyền**, lấy snapshot mới rồi tính lại trạng thái mong muốn.
+If a webhook only notifies that "the object changed" without sufficient data, IAM can use the key provided by the webhook to call the **authoritative HRIS API**, fetch the latest snapshot, and recompute the desired state.
 
-## 6. Joiner: từ hồ sơ nhân sự đến tài khoản hợp lệ
+## 6. Joiner: from personnel record to valid account
 
-Khi nhân viên sắp bắt đầu làm việc, HRIS có thể phát hành bản ghi tuyển dụng hoặc sự kiện `HIRED` / `ONBOARDING_APPROVED`. Một quy trình Joiner nên:
+When an employee is about to start work, the HRIS may emit a hire record or a `HIRED` / `ONBOARDING_APPROVED` event. A Joiner workflow should:
 
-1. **Xác minh điều kiện:** hợp đồng đã được chấp thuận, ngày bắt đầu và loại quan hệ rõ ràng; đảm bảo bản ghi chưa bị hủy hoặc chưa có danh tính trùng.
-2. **Tạo hoặc liên kết danh tính:** ánh xạ person/worker ID sang identity ID ổn định trong IAM. Nếu tồn tại hồ sơ cũ, xử lý theo quy tắc tái tuyển hoặc thay đổi hợp đồng.
-3. **Chuẩn bị tài khoản:** tạo tài khoản IdP, áp dụng MFA, chính sách thiết bị và thông tin người quản lý; có thể đặt trạng thái chưa được đăng nhập trong giai đoạn chuẩn bị.
-4. **Tính quyền nền:** dùng vai trò, phòng ban, địa điểm và hợp đồng để tính tập quyền ban đầu theo RBAC hoặc thuộc tính ABAC.
-5. **Phê duyệt quyền đặc biệt:** quyền truy cập tài chính nhạy cảm, quản trị hệ thống hoặc dữ liệu bí mật phải có quy trình chủ sở hữu tài nguyên.
-6. **Kích hoạt đúng thời điểm:** cấp quyền khi quan hệ và các điều kiện bắt đầu có hiệu lực; không mặc nhiên cấp mọi quyền ngay khi HR mở hồ sơ.
-7. **Đối soát:** xác nhận trạng thái tài khoản, nhóm và quyền tại ứng dụng, ghi lỗi và ngoại lệ còn tồn tại.
+1. **Verify conditions:** the contract is approved, start date and relationship type are clear; ensure the record has not been canceled and there is no duplicate identity.
+2. **Create or link identity:** map the person/worker ID to a stable identity ID in IAM. If a prior record exists, handle it according to rehire or contract-change rules.
+3. **Prepare accounts:** create the IdP account, apply MFA, device policies, and manager info; it may be placed in a non-login state during preparation.
+4. **Compute baseline access:** use role, department, location, and contract to compute initial access under RBAC or ABAC attributes.
+5. **Approve special access:** sensitive financial access, system administration, or confidential data must go through a resource owner workflow.
+6. **Activate at the right time:** grant access when the relationship and start conditions take effect; do not grant all permissions by default as soon as HR opens a record.
+7. **Reconcile:** confirm account, group, and permission states in applications, logging errors and remaining exceptions.
 
-Một quyết định quan trọng là **pre-provisioning**: tạo sẵn tài khoản trước ngày nhận việc để chuẩn bị thiết bị và ứng dụng, nhưng vẫn chặn truy cập cho đến thời điểm hợp lệ. Thời điểm cấp quyền phải phụ thuộc chính sách, không tự giả định ngày nhập bản ghi HR là ngày làm việc.
+An important decision is **pre-provisioning**: creating accounts ahead of the start date to prepare devices and applications while still blocking login until the valid time. When access is granted must depend on policy, without assuming the HR record entry date is the start of work.
 
-**Ví dụ:** HRIS ghi nhận nhân viên B bắt đầu ngày 01/12. IAM có thể tạo tài khoản ngày 28/11 ở trạng thái chưa kích hoạt, gán các cấu hình ban đầu, và chỉ cho đăng nhập đúng lịch. Nếu HR hủy tuyển trước ngày bắt đầu, workflow phải hủy hoặc khóa tài khoản đã chuẩn bị và dọn các quyền đã gán.
+**Example:** HRIS records employee B starting on 01/12. IAM can create the account on 28/11 in an inactive state, assign initial configurations, and only allow login on schedule. If HR cancels the hire before the start date, the workflow must cancel or lock the prepared account and clean up assigned permissions.
 
-## 7. Mover: cập nhật tổ chức, quản lý và quyền đang có
+## 7. Mover: updating organization, manager, and existing access
 
-Mover không chỉ là “đổi chức danh”. Các sự kiện HR có thể làm thay đổi nhu cầu quyền:
+Mover is not just a "title change." HR events that can change access needs include:
 
-- Chuyển phòng ban, thay đổi đơn vị quản lý hoặc chuyển dự án.
-- Nhận vai trò mới, thay đổi trách nhiệm hoặc thăng chức.
-- Chuyển địa điểm, loại hợp đồng hoặc pháp nhân.
-- Đổi người quản lý, kéo theo luồng phê duyệt và chủ sở hữu quyền.
-- Tạm biệt phái sang một đơn vị khác rồi quay về.
+- Changing department, reporting unit, or project.
+- Taking on a new role, changing responsibilities, or getting promoted.
+- Changing location, contract type, or legal entity.
+- Changing manager, affecting approval chains and access ownership.
+- Temporary secondment to another unit and then returning.
 
-IAM phải tính **tập quyền mong muốn** từ trạng thái mới và so sánh với quyền hiệu lực hiện tại:
+IAM must compute the **desired access set** from the new state and compare it against currently effective access:
 
 ```text
 desired = base_access(new_role, new_org, current_policy)
@@ -192,217 +192,217 @@ for entitlement in revoke:
 reconcile_with_target_systems()
 ```
 
-Đây là **mã giả**. Quyền hiệu lực có thể đến từ nhóm IdP, role nội bộ, quyền gán trực tiếp, ABAC, tài khoản đặc quyền hoặc credential độc lập. Muốn phát hiện quyền tồn dư phải đối chiếu đủ các nguồn quyền liên quan.
+This is **pseudocode**. Effective access may come from IdP groups, internal roles, direct grants, ABAC, privileged accounts, or standalone credentials. Detecting residual access requires checking all relevant access sources.
 
-**Ví dụ chuyển vai trò:** nhân viên từ nhóm Kinh doanh chuyển sang Tài chính. HRIS cập nhật `department_id` và `job_code` có thời điểm hiệu lực. IAM thu hồi nhóm bán hàng, đánh giá quyền báo cáo tài chính mới và kiểm tra việc phân tách nhiệm vụ (*Separation of Duties — SoD*). Nếu nhân viên cần truy cập cả hai nhóm để bàn giao, quyền chồng lấn phải được phê duyệt có hạn và tự động hết hiệu lực.
+**Role change example:** an employee moves from Sales to Finance. HRIS updates `department_id` and `job_code` with an effective timestamp. IAM revokes sales groups, evaluates new financial reporting access, and checks **Separation of Duties (SoD)**. If the employee needs access to both groups for handover, overlapping access must have time-bound approval and automatically expire.
 
-**Chỉ thêm nhóm mới mà không thu hồi nhóm cũ** là lỗi thường gặp dẫn đến tích lũy quyền qua nhiều lần luân chuyển.
+**Only adding new groups without revoking old groups** is a common mistake leading to privilege accumulation across transfers.
 
-## 8. Leaver: nguồn chấm dứt quan hệ và thu hồi truy cập
+## 8. Leaver: termination source and access revocation
 
-Sự kiện nghỉ việc có tác động bảo mật lớn, nên cần nguồn được phép phát hành sự kiện, thời điểm hiệu lực, phân loại nghỉ việc và SLA xử lý rõ ràng.
+Termination events carry high security impact, so they require an authorized event source, effective time, termination classification, and clear processing SLAs.
 
-Quy trình điển hình:
+Typical workflow:
 
-1. **Xác nhận sự kiện Leaver:** nhận `termination_date` / `effective_at` và tình trạng chính thức; xử lý trường hợp hủy hoặc điều chỉnh quyết định.
-2. **Áp dụng đúng thời điểm:** với các trường hợp cần chấm dứt truy cập khẩn cấp, chính sách an ninh có thể yêu cầu khóa ngay khi nhận sự kiện có thẩm quyền; không đợi batch kế tiếp.
-3. **Khóa đường đăng nhập:** disable tài khoản tại IdP, xử lý SSO, VPN và các phương thức đăng nhập liên quan.
-4. **Thu hồi các phiên và credential:** hủy phiên khi hệ thống hỗ trợ, xử lý refresh/access token còn sống, API key, SSH key, chứng thư và tài khoản local.
-5. **Thu hồi entitlement:** xóa nhóm, role và quyền trực tiếp; deprovision ở SaaS qua SCIM/API khi hỗ trợ.
-6. **Chuyển giao tài nguyên:** xử lý dữ liệu, tác vụ, quyền sở hữu dự án, lịch và mailbox theo chính sách công ty.
-7. **Xác minh:** đối soát tài khoản và quyền tại từng đích; ghi nhận tác vụ lỗi để xử lý thủ công.
-8. **Lưu giữ và xóa theo chính sách:** không đồng nhất việc khóa ngay với xóa hoàn toàn bản ghi, vì có thể còn yêu cầu lưu giữ hồ sơ và dấu vết kiểm toán.
+1. **Confirm Leaver event:** receive `termination_date` / `effective_at` and official status; handle cancellation or adjustment of the decision.
+2. **Enforce at the right time:** for cases requiring urgent termination of access, security policy may require immediate locking upon receiving an authoritative event, without waiting for the next batch.
+3. **Lock login paths:** disable the account at the IdP, handle SSO, VPN, and related sign-in methods.
+4. **Revoke sessions and credentials:** terminate sessions where supported, handle live refresh/access tokens, API keys, SSH keys, certificates, and local accounts.
+5. **Revoke entitlements:** remove groups, roles, and direct permissions; deprovision in SaaS via SCIM/API where supported.
+6. **Transfer resources:** handle data, tasks, project ownership, calendars, and mailboxes per company policy.
+7. **Verify:** reconcile accounts and permissions at each target; record failed tasks for manual remediation.
+8. **Retain and delete per policy:** do not equate immediate locking with complete record deletion, as record retention and audit trail requirements may still apply.
 
-| Tầng | Tình huống quyền tồn dư | Kiểm soát |
+| Layer | Residual access scenario | Control |
 |---|---|---|
-| IdP | Tài khoản chưa được disable do thiếu sự kiện | Đồng bộ JML nhanh, retry và cảnh báo lỗi |
-| SSO / ứng dụng | Phiên cookie vẫn còn sau khi IdP khóa đăng nhập | Thu hồi phiên, timeout và kiểm tra ứng dụng đích |
-| SCIM / provisioning | Connector báo lỗi hoặc ứng dụng không hỗ trợ | Đối soát và quy trình manual deprovision |
-| API / công cụ kỹ thuật | Personal access token, SSH key hoặc credential riêng còn hoạt động | Kiểm kê, thu hồi/luân chuyển credential |
-| Quyền nội bộ | Nhóm đã gỡ nhưng role gán trực tiếp chưa thu hồi | So sánh quyền hiệu lực tại từng ứng dụng |
+| IdP | Account not disabled due to missing event | Fast JML sync, retries, and error alerts |
+| SSO / application | Cookie session remains after IdP login is locked | Session revocation, timeouts, and target app checks |
+| SCIM / provisioning | Connector returns error or app lacks support | Reconciliation and manual deprovision workflow |
+| API / engineering tools | Personal access tokens, SSH keys, or separate credentials remain active | Inventory, credential revocation/rotation |
+| Internal permissions | Group removed but directly assigned role not revoked | Compare effective permissions in each application |
 
-**HRIS xác nhận kết thúc quan hệ lao động là điều kiện kích hoạt, chưa phải bằng chứng truy cập đã bị chấm dứt.** Bằng chứng cuối cùng phải đến từ quy trình thực thi và kiểm tra thực tế.
+**HRIS confirming termination of employment is the trigger condition, not proof that access has been terminated.** Final proof must come from execution workflows and actual state verification.
 
-## 9. Những sự kiện ngoài ba nhóm JML cơ bản
+## 9. Events beyond the three basic JML groups
 
-Không phải thay đổi nào của HRIS cũng quy về “thêm, chuyển, nghỉ” đơn giản.
+Not every HRIS change reduces cleanly to "add, move, leave."
 
-### 9.1. Nghỉ phép dài hạn hoặc tạm đình chỉ
+### 9.1. Long-term leave or suspension
 
-Một người có thể còn quan hệ làm việc nhưng phải hạn chế truy cập trong thời gian nghỉ dài hạn hoặc đình chỉ. Phải phân biệt **`SUSPENDED`**, **`ON_LEAVE`** với **`TERMINATED`** bằng ngữ nghĩa được HR và an ninh thống nhất. Tái kích hoạt phải kiểm tra trạng thái mới, các chính sách và phê duyệt cần thiết.
+A person may retain an employment relationship while requiring access restrictions during long-term leave or suspension. **`SUSPENDED`**, **`ON_LEAVE`**, and **`TERMINATED`** must be distinguished with semantics agreed upon by HR and security. Reactivation must verify the new status, policies, and required approvals.
 
-### 9.2. Tái tuyển dụng (rehire)
+### 9.2. Rehire
 
-Người cũ có thể quay lại với một hợp đồng mới. IAM cần xác minh có đúng là cùng con người, có được tái sử dụng identity ID hay không và **không tự khôi phục các quyền cũ** vốn đã hết nhu cầu. Mặc định tính quyền cho vai trò hiện tại; chỉ giữ thông tin liên kết/kiểm toán theo chính sách.
+A former worker may return under a new contract. IAM must verify whether it is the same person, whether the identity ID may be reused, and **not automatically restore old permissions** that are no longer needed. By default, compute access for the current role; retain linkage/audit information only per policy.
 
-### 9.3. Thay đổi hiệu lực hồi tố
+### 9.3. Retroactive effective changes
 
-HR có thể sửa một sự kiện sau ngày hiệu lực (ví dụ chuyển phòng ban từ đầu tháng trước). IAM cần tính trạng thái hiện hành từ snapshot hoặc các sự kiện hợp lệ, tránh diễn giải sai theo thứ tự nhận thông điệp. Những ảnh hưởng đến quyền đã tồn tại trong khoảng thời gian trước đó cần được ghi nhận để rà soát.
+HR may correct an event after its effective date (for example, a department transfer effective from the start of last month). IAM must compute the current state from authoritative snapshots or valid events, avoiding misinterpretation based on message arrival order. Any impact on permissions that existed during the prior window should be logged for review.
 
-### 9.4. Nhân sự nhiều hợp đồng hoặc nhiều đơn vị
+### 9.4. Workers with multiple contracts or units
 
-Một cá nhân có thể giữ nhiều vị trí, hợp đồng hoặc vai trò đồng thời. Việc đóng một bản ghi hợp đồng không nhất thiết đồng nghĩa danh tính không còn hợp lệ. IAM cần chính sách xác định **khi nào tất cả quan hệ có thẩm quyền đã chấm dứt** và quyền nào gắn với từng quan hệ.
+An individual may hold multiple positions, contracts, or roles concurrently. Closing one contract record does not necessarily mean the identity is no longer valid. IAM needs a policy defining **when all authoritative relationships have ended** and which permissions belong to each relationship.
 
-### 9.5. Nhà thầu không do HRIS quản lý
+### 9.5. Contractors not managed by HRIS
 
-Một số tổ chức quản lý contractor qua **Vendor Management System (VMS)** hoặc hệ thống quản lý đối tác. Nếu HRIS không bao phủ nhóm này, IAM cần thêm nguồn có thẩm quyền, người bảo trợ nội bộ và ngày hết hạn. Không được coi “không có trong HRIS” là bằng chứng duy nhất để xóa một tài khoản khi nguồn sở hữu thuộc hệ thống khác.
+Some organizations manage contractors via a **Vendor Management System (VMS)** or partner management platform. If the HRIS does not cover this group, IAM needs to add an authoritative source, an internal sponsor, and an expiration date. "Not present in HRIS" must not be treated as the sole evidence to delete an account when ownership belongs to another system.
 
-## 10. Độ tin cậy của dữ liệu: thứ tự, trùng lặp và thời điểm
+## 10. Data reliability: ordering, duplicates, and timing
 
-Hệ thống tích hợp thường gặp dữ liệu thiếu, trễ, lặp hoặc đến sai thứ tự. Vì thế IAM cần thiết kế quy trình an toàn trước các tình huống này.
+Integration systems frequently encounter missing, delayed, duplicate, or out-of-order data. IAM must therefore design workflows resilient to these scenarios.
 
-### 10.1. Xử lý idempotent và sự kiện cũ
+### 10.1. Idempotent processing and stale events
 
-Ví dụ HRIS gửi hai lần `event_id=hr-event-000245`. Xử lý lần hai không được tạo thêm tài khoản mới hoặc cấp trùng entitlement. Nên lưu khóa sự kiện đã xử lý và theo dõi phiên bản dữ liệu nhân sự theo từng đối tượng.
+For example, HRIS sends `event_id=hr-event-000245` twice. Processing the second delivery must not create duplicate accounts or grant duplicate entitlements. Processed event keys should be stored, and HR data versions tracked per subject.
 
-Nếu phiên bản 127 đã áp dụng, nhưng thông điệp phiên bản 126 đến muộn, IAM không nên ghi đè trạng thái hiện hành bằng thông tin cũ. **Không chỉ so sánh timestamp một cách mù quáng** vì nhiều nguồn hoặc nhiều đối tượng có thể có cách phát hành thời gian khác nhau.
+If version 127 has already been applied, and a message for version 126 arrives late, IAM must not overwrite the current state with stale information. **Do not compare timestamps blindly**, because multiple sources or objects may emit timestamps differently.
 
-### 10.2. Thời gian và hiệu lực
+### 10.2. Timing and effective time
 
-Phân biệt rõ:
+Clearly distinguish:
 
-- **Event occurred at:** lúc hành động thay đổi được ghi nhận ở nguồn.
-- **Event received at:** lúc IAM nhận được thông điệp.
-- **Effective at:** lúc quan hệ hoặc vị trí thực sự có hiệu lực theo chính sách.
-- **Provisioned at / revoked at:** lúc hệ thống đích thực thi.
-- **Verified at:** lúc kết quả được kiểm tra thành công.
+- **Event occurred at:** when the change action was recorded at the source.
+- **Event received at:** when IAM received the message.
+- **Effective at:** when the relationship or position actually takes effect per policy.
+- **Provisioned at / revoked at:** when the target system executed the change.
+- **Verified at:** when the outcome was successfully verified.
 
-Mỗi loại mốc thời gian có mục đích khác nhau. Ghi nhận bằng UTC hoặc mốc thời gian có offset và áp dụng quy tắc lịch địa phương nhất quán khi cần.
+Each timestamp type serves a different purpose. Record them in UTC or with offsets, and apply consistent local calendar rules when required.
 
-### 10.3. Retry, queue lỗi và reconciliation
+### 10.3. Retries, dead-letter queues, and reconciliation
 
-Khi API đích không khả dụng, workflow cần retry với backoff, quản lý giới hạn gọi và tránh tạo trạng thái không nhất quán. Sau số lần lỗi được quy định, gửi vào hàng đợi lỗi hoặc tác vụ xử lý thủ công có người chịu trách nhiệm. Riêng **Leaver và quyền nhạy cảm** cần ưu tiên xử lý theo mức độ rủi ro.
+When a target API is unavailable, the workflow must retry with backoff, manage rate limits, and avoid creating inconsistent states. After a configured number of failures, route to an error queue or manual remediation task with an assigned owner. Specifically, **Leavers and sensitive access** must be prioritized by risk level.
 
-**Reconciliation** kiểm tra trạng thái đang có ở HRIS, IAM, IdP và ứng dụng, không chỉ tin kết quả của từng webhook. Ví dụ, bản ghi HR đã `TERMINATED` mà ứng dụng vẫn `ACTIVE` phải trở thành sai lệch cần xử lý.
+**Reconciliation** inspects actual state across HRIS, IAM, IdP, and applications rather than trusting individual webhook outcomes alone. For instance, an HR record marked `TERMINATED` while an application still shows `ACTIVE` must become a discrepancy requiring remediation.
 
 ```mermaid
 sequenceDiagram
     participant HR as HRIS
     participant IN as IAM ingestion
     participant IAM as IAM / IGA
-    participant APP as Ứng dụng đích
-    participant AUD as Kiểm toán / đối soát
+    participant APP as Target application
+    participant AUD as Audit / reconciliation
     HR->>IN: WORKER_TERMINATED (event_id, version, effective_at)
-    IN->>IN: Xác thực nguồn, khử trùng, chuẩn hóa
-    IN->>IAM: Trạng thái nhân sự đã xác nhận
+    IN->>IN: Authenticate source, deduplicate, normalize
+    IN->>IAM: Confirmed HR status
     IAM->>APP: Disable account / revoke access
-    alt Thành công
-        APP-->>IAM: Kết quả thực thi
-        IAM->>APP: Đọc lại trạng thái
-        APP-->>IAM: Không còn truy cập hiệu lực
-        IAM->>AUD: Ghi VERIFIED
-    else Lỗi hoặc chưa xác minh
-        APP-->>IAM: Lỗi / timeout
-        IAM->>AUD: Ghi PENDING hoặc FAILED, cảnh báo
-        IAM->>APP: Retry / xử lý ngoại lệ có kiểm soát
+    alt Success
+        APP-->>IAM: Execution result
+        IAM->>APP: Read back state
+        APP-->>IAM: No effective access remains
+        IAM->>AUD: Record VERIFIED
+    else Error or unverified
+        APP-->>IAM: Error / timeout
+        IAM->>AUD: Record PENDING or FAILED, alert
+        IAM->>APP: Controlled retry / exception handling
     end
 ```
 
-## 11. Chất lượng dữ liệu và kiểm soát vận hành
+## 11. Data quality and operational controls
 
-Một HRIS đúng vai trò nghiệp vụ nhưng dữ liệu không chính xác hoặc cập nhật quá muộn vẫn có thể khiến IAM cấp sai quyền. Nên theo dõi những chỉ số sau:
+An HRIS with the right business role but inaccurate or severely delayed data can still cause IAM to grant wrong permissions. The following metrics should be tracked:
 
-| Chỉ số | Câu hỏi kiểm soát | Hành động khi bất thường |
+| Metric | Control question | Action on anomaly |
 |---|---|---|
-| **Độ đầy đủ trường bắt buộc** | Có thiếu worker ID, status, effective date, người quản lý? | Chặn hoặc chuyển xét duyệt sự kiện không đủ điều kiện |
-| **Tỷ lệ trùng danh tính** | Một người có nhiều bản ghi không liên kết hoặc nhiều người dùng chung ID? | Điều tra đối soát và sửa nguồn dữ liệu |
-| **Độ trễ sự kiện JML** | Mất bao lâu từ hiệu lực tại HR đến khi IAM nhận? | Xác định nghẽn tích hợp, tăng cảnh báo sự kiện rủi ro |
-| **Độ trễ thu hồi** | Mất bao lâu từ Leaver đến khi mọi đích được xác minh? | Ưu tiên quyền đặc biệt nhạy cảm, xử lý mục tiêu chậm |
-| **Tỷ lệ provisioning xác minh thành công** | Bao nhiêu thay đổi đã được chứng thực tại đích? | Sửa connector, retry hoặc kiểm tra thủ công |
-| **Tài khoản mồ côi** | Có local account không gắn danh tính hoặc hợp đồng hợp lệ? | Xác minh owner và thu hồi nếu không còn căn cứ |
-| **Quyền tồn dư** | Actual entitlement có vượt quá tập quyền mong muốn? | Thu hồi, yêu cầu phê duyệt ngoại lệ hoặc sửa policy |
-| **Số hồ sơ HR/IAM không khớp** | Có worker terminated mà IdP còn active? | Điều tra ngay theo mức độ rủi ro |
+| **Required-field completeness** | Are worker ID, status, effective date, or manager missing? | Block or route incomplete events to review |
+| **Identity duplication rate** | Does one person have multiple unlinked records, or do multiple people share an ID? | Investigate reconciliation and fix source data |
+| **JML event latency** | How long from HR effective time until IAM receives it? | Identify integration bottlenecks, escalate alerts for high-risk events |
+| **Revocation latency** | How long from Leaver until all targets are verified? | Prioritize highly sensitive access, address slow targets |
+| **Verified provisioning rate** | How many changes have been verified at the target? | Fix connectors, retry, or inspect manually |
+| **Orphan accounts** | Are there local accounts without a valid identity or contract? | Verify owner and revoke if no basis remains |
+| **Residual access** | Do actual entitlements exceed desired access? | Revoke, require exception approval, or fix policy |
+| **HR/IAM record mismatches** | Are there terminated workers still active in the IdP? | Investigate immediately based on risk level |
 
-Tần suất review, SLA hoặc ngưỡng cảnh báo cần phù hợp quy mô, mức nhạy cảm và chính sách của tổ chức. Không có một SLA cố định phù hợp tất cả hệ thống và loại quan hệ.
+Review frequency, SLAs, or alert thresholds should match the organization's scale, sensitivity, and policies. No single fixed SLA fits every system and relationship type.
 
-## 12. Quyền riêng tư và an toàn dữ liệu nhân sự
+## 12. Privacy and security of HR data
 
-Dữ liệu HR thường nhạy cảm và có thể được bảo vệ bởi các yêu cầu pháp lý hoặc nội bộ. Hệ thống tích hợp IAM cần tuân thủ **nguyên tắc tối thiểu dữ liệu (data minimization)**:
+HR data is often sensitive and may be protected by legal or internal requirements. IAM integrations must adhere to **data minimization**:
 
-1. **Chỉ lấy thuộc tính IAM thực sự cần:** sử dụng ID bền vững, trạng thái, vị trí, vai trò và mốc hiệu lực thay vì sao chép toàn bộ hồ sơ nhân sự.
-2. **Giới hạn tài khoản tích hợp:** tài khoản đọc HRIS chỉ được đọc tập dữ liệu được duyệt; credential được bảo vệ và luân chuyển.
-3. **Bảo vệ đường truyền và lưu trữ:** dùng TLS và các biện pháp mã hóa/kiểm soát truy cập phù hợp.
-4. **Không đưa dữ liệu nhạy cảm vào log:** nhật ký nên ghi event ID, mã định danh kỹ thuật, trạng thái xử lý và lỗi cần thiết; tránh ghi hồ sơ hoàn chỉnh hay bí mật xác thực.
-5. **Phân quyền truy cập audit:** không phải mọi nhân viên hỗ trợ kỹ thuật đều cần đọc thông tin HR hoặc lịch sử thay đổi của người lao động.
-6. **Lưu giữ và xóa phù hợp:** xây dựng lịch lưu giữ dữ liệu và bằng chứng kiểm toán theo quy định áp dụng và nhu cầu nghiệp vụ.
-7. **Giám sát nguồn và phiên bản:** phát hiện thay đổi mapping, quyền API tích hợp và schema HRIS bất thường.
+1. **Fetch only attributes IAM truly needs:** use durable IDs, status, position, role, and effective timestamps rather than copying entire personnel files.
+2. **Restrict integration accounts:** the HRIS reader account may only read approved datasets; credentials must be protected and rotated.
+3. **Protect data in transit and at rest:** use TLS and appropriate encryption/access controls.
+4. **Keep sensitive data out of logs:** logs should record event IDs, technical identifiers, processing status, and necessary errors; avoid logging full records or authentication secrets.
+5. **Control access to audit data:** not every technical support staff member needs to read HR information or a worker's change history.
+6. **Retain and delete appropriately:** establish retention schedules for data and audit evidence per applicable regulations and business needs.
+7. **Monitor sources and versions:** detect abnormal mapping changes, integration API permissions, and HRIS schema changes.
 
-Nếu nhóm vận hành IAM cần kiểm tra một sự kiện thất bại, nên ưu tiên **ID sự kiện, mã lỗi, trạng thái trước/sau và trace ID** thay vì sao chép PII từ payload HRIS.
+If IAM operations need to inspect a failed event, prioritize **event ID, error codes, before/after state, and trace ID** rather than copying PII from the HRIS payload.
 
-## 13. Liên hệ giữa HR system và tài khoản dịch vụ
+## 13. Relationship between the HR system and service accounts
 
-**Tài khoản dịch vụ, workload identity, bot, CI/CD runner** không có quan hệ lao động theo nghĩa HR, nên không được quản lý bằng cách cố gán `employment_status` cho từng máy.
+**Service accounts, workload identities, bots, and CI/CD runners** do not have employment relationships in the HR sense, so they must not be managed by trying to assign an `employment_status` to each machine.
 
-Tuy vậy HRIS có thể liên quan **gián tiếp**: một service account có chủ sở hữu là nhân viên. Khi người sở hữu chuyển vai trò hoặc nghỉ việc, IAM cần xác định các service account và credential mà người ấy chịu trách nhiệm rồi thực hiện quy trình **đổi chủ sở hữu, rà soát quyền, luân chuyển bí mật** khi cần.
+However, the HRIS can relate **indirectly**: a service account has a human employee owner. When the owner changes roles or leaves, IAM must identify the service accounts and credentials they are responsible for and execute workflows for **ownership transfer, access review, and secret rotation** as needed.
 
-Ví dụ service account `finance-report-exporter` có owner là nhân viên đội Tài chính. Khi người đó rời công ty, workload vẫn có thể cần hoạt động. Do vậy giải pháp đúng thường là **chuyển ownership được duyệt và rà soát quyền**, không mặc nhiên xóa workload đang phục vụ nghiệp vụ quan trọng.
+For example, the service account `finance-report-exporter` is owned by an employee on the Finance team. When that person leaves the company, the workload may still need to operate. Therefore, the right solution is usually **approved ownership transfer and access review**, not blindly deleting a workload serving critical business functions.
 
-Đối với danh tính máy, nguồn có thẩm quyền có thể là **service catalog, CMDB, nền tảng workload hoặc hệ thống cấp danh tính máy**. Mỗi loại danh tính nên có nguồn sự thật và quy trình vòng đời riêng, liên kết với HRIS khi có trách nhiệm người sở hữu.
+For machine identities, the authoritative source may be a **service catalog, CMDB, workload platform, or machine identity issuance system**. Each identity type should have its own source of truth and lifecycle workflow, linked to the HRIS where human ownership responsibilities exist.
 
-## 14. Tình huống thực tế: một nhân viên chuyển phòng ban rồi nghỉ việc
+## 14. Practical scenario: an employee transfers departments and then leaves
 
-Giả sử nhân viên **Minh** đang làm việc tại bộ phận Kinh doanh. Dữ liệu HRIS ghi:
+Suppose employee **Minh** works in the Sales department. HRIS records:
 
-- `worker_id = W-4102`, trạng thái `ACTIVE`.
+- `worker_id = W-4102`, status `ACTIVE`.
 - `department_id = SALES`, `job_code = SALES-ANALYST`.
 - `manager_worker_id = W-3001`.
 
-IAM dùng dữ liệu này để tạo danh tính tại IdP, gán nhóm truy cập cổng nhân viên và quyền đọc báo cáo kinh doanh. Quyền xem danh sách khách hàng nhạy cảm phải có phê duyệt chủ sở hữu dữ liệu.
+IAM uses this data to create an identity in the IdP, assign the employee portal access group, and grant read access to sales reports. Access to view sensitive customer lists requires data owner approval.
 
-### Giai đoạn 1: Mover
+### Phase 1: Mover
 
-HRIS ghi nhận Minh chuyển sang Tài chính từ ngày 01/12. IAM nhận sự kiện trước ngày hiệu lực, lập kế hoạch:
+HRIS records Minh transferring to Finance effective 01/12. IAM receives the event before the effective date and plans:
 
-| Quyền | Khi còn ở Kinh doanh | Sau khi chuyển sang Tài chính | Tác vụ |
+| Access | While in Sales | After transfer to Finance | Action |
 |---|---|---|---|
-| Đăng nhập cổng nội bộ | Có | Có | Giữ quyền nền |
-| Đọc báo cáo bán hàng | Có | Không còn nhu cầu | Thu hồi khi đổi vai trò có hiệu lực |
-| Đọc báo cáo tài chính | Chưa có | Được phép khi duyệt | Cấp sau phê duyệt |
-| Xuất dữ liệu khách hàng | Ngoại lệ có hạn | Không | Thu hồi quyền và credential liên quan |
+| Internal portal sign-in | Yes | Yes | Retain baseline access |
+| Read sales reports | Yes | No longer needed | Revoke when role change takes effect |
+| Read financial reports | Not yet | Allowed upon approval | Grant after approval |
+| Export customer data | Time-bound exception | No | Revoke permission and related credentials |
 
-IAM đồng thời kiểm tra **SoD** để tránh tổ hợp quyền xung đột trong giai đoạn chuyển tiếp. Sau thao tác, IAM đối soát quyền thực tế ở các ứng dụng, đặc biệt các quyền gán trực tiếp ngoài nhóm IdP.
+IAM simultaneously checks **SoD** to prevent conflicting permission combinations during the transition. After execution, IAM reconciles actual permissions in applications, especially permissions assigned directly outside IdP groups.
 
-### Giai đoạn 2: Leaver
+### Phase 2: Leaver
 
-Đầu tháng sau, HRIS nhận quyết định nghỉ việc có hiệu lực từ ngày nhất định. IAM tính toán thời điểm khóa theo chính sách, sau đó:
+Early the next month, HRIS receives a termination decision effective on a specified date. IAM computes the lock time per policy, and then:
 
-- Vô hiệu hóa danh tính và đường đăng nhập tại IdP.
-- Thu hồi nhóm/role và các quyền truy cập nội bộ.
-- Thu hồi phiên, token, API key hoặc credential khác theo khả năng kiểm soát.
-- Kiểm tra ứng dụng dùng SCIM và cả ứng dụng có tài khoản local.
-- Chuyển giao chủ sở hữu service account nếu Minh đang là owner.
-- Lưu bằng chứng và cảnh báo nếu có đích vẫn báo tài khoản đang active.
+- Disables the identity and sign-in paths at the IdP.
+- Revokes groups/roles and internal access rights.
+- Revokes sessions, tokens, API keys, or other credentials within its control.
+- Checks both SCIM-integrated applications and applications with local accounts.
+- Transfers service account ownership if Minh is an owner.
+- Stores evidence and alerts if any target still reports an active account.
 
-Trường hợp này cho thấy **HRIS chịu trách nhiệm cung cấp dữ kiện về quan hệ lao động**, còn **IAM chịu trách nhiệm biến dữ kiện đó thành trạng thái truy cập hợp lệ**. Quyền tồn dư chỉ được phát hiện khi có đối soát trạng thái thực tế.
+This case shows that **HRIS is responsible for providing facts about the employment relationship**, while **IAM is responsible for turning those facts into a valid access state**. Residual access is only caught when actual state reconciliation is performed.
 
-## 15. Những lỗi triển khai thường gặp
+## 15. Common implementation mistakes
 
-| Lỗi | Tác động | Cách khắc phục |
+| Mistake | Impact | Remediation |
 |---|---|---|
-| Dùng email làm khóa đồng bộ chính | Thay email hoặc tái sử dụng email gây ghép nhầm tài khoản | Dùng khóa bền vững, quy tắc linking và kiểm tra trùng |
-| Đồng nhất `created_at` với `effective_at` | Cấp quyền sớm hoặc thu hồi sai thời điểm | Thiết kế mốc thời gian rõ ràng |
-| Chỉ xử lý Joiner và Leaver, bỏ Mover | Quyền cũ tích lũy khi đổi vai trò | Tính quyền mong muốn và thu hồi chênh lệch |
-| Coi mọi trạng thái `INACTIVE` là nghỉ việc | Tạm nghỉ hoặc đình chỉ bị xử lý sai | Chuẩn hóa từ điển trạng thái giữa HR và IAM |
-| Cấp role nhạy cảm trực tiếp từ `job_title` | Lạm quyền hoặc xung đột nhiệm vụ | RBAC/ABAC, phê duyệt và SoD |
-| Chỉ dựa trên webhook | Mất sự kiện làm trạng thái lệch lâu dài | Đối soát định kỳ với nguồn và đích |
-| Xử lý sự kiện lặp mà không idempotent | Tạo trùng tài khoản, cấp trùng tác vụ | Event ID, version, retry an toàn |
-| Xem IdP disable là toàn bộ offboarding | Còn phiên, token và tài khoản ứng dụng | Thu hồi ở từng lớp và xác minh thực tế |
-| Không quản lý contractor ngoài HRIS | Tài khoản không có owner hoặc hạn kết thúc | Bổ sung VMS/sponsor làm nguồn có thẩm quyền |
-| Đồng bộ toàn bộ hồ sơ nhân sự | Tăng rủi ro riêng tư và bề mặt tấn công | Data minimization và phân quyền dữ liệu |
+| Using email as the primary sync key | Email changes or reuse cause wrong account linking | Use durable keys, linking rules, and duplicate checks |
+| Equating `created_at` with `effective_at` | Premature provisioning or mistimed revocation | Design explicit timestamp semantics |
+| Handling only Joiner and Leaver, skipping Mover | Old permissions accumulate across role changes | Compute desired access and revoke the difference |
+| Treating every `INACTIVE` status as termination | Leave or suspension handled incorrectly | Standardize status dictionary between HR and IAM |
+| Granting sensitive roles directly from `job_title` | Excessive privilege or Segregation of Duties conflicts | RBAC/ABAC, approvals, and SoD |
+| Relying solely on webhooks | Lost events cause prolonged state drift | Periodic reconciliation with sources and targets |
+| Processing duplicate events non-idempotently | Duplicate accounts created, duplicate tasks triggered | Event IDs, versions, safe retries |
+| Treating IdP disable as complete offboarding | Sessions, tokens, and app accounts remain | Revoke at every layer and verify actual state |
+| Not managing contractors outside HRIS | Accounts lack owners or end dates | Add VMS/sponsor as authoritative source |
+| Synchronizing full personnel files | Increases privacy risk and attack surface | Data minimization and data access controls |
 
-## 16. Nguyên tắc thiết kế cần ghi nhớ
+## 16. Design principles to remember
 
-Một tích hợp HR system–IAM hiệu quả cần trả lời được các câu hỏi: **Nguồn nào xác nhận người này đang có quan hệ hợp lệ? Thay đổi nào có hiệu lực khi nào? Danh tính kỹ thuật nào tương ứng? Quyền nào cần cấp hoặc thu hồi? Cách nào xác minh ứng dụng đã thực hiện?**
+An effective HR system–IAM integration must answer: **Which source confirms this person has a valid relationship? Which change takes effect when? Which technical identity corresponds to them? Which permissions must be granted or revoked? How do we verify applications executed it?**
 
-Các nguyên tắc chính:
+Key principles:
 
-1. **HRIS là nguồn sự kiện nhân sự có thẩm quyền theo phạm vi**, không phải nguồn quyết định mọi quyền truy cập.
-2. **Tách danh tính con người, quan hệ lao động, assignment và tài khoản kỹ thuật** để xử lý chuyển vai trò, nhiều hợp đồng, tạm nghỉ và tái tuyển dụng.
-3. **Sử dụng khóa ổn định và hợp đồng dữ liệu rõ ràng**, phân biệt thời điểm ghi nhận, tiếp nhận và hiệu lực.
-4. **Gắn JML với cả cấp và thu hồi quyền:** Joiner thiết lập quyền đúng thời điểm; Mover giảm quyền cũ; Leaver chấm dứt mọi đường truy cập không còn hợp lệ.
-5. **Điều phối qua IAM/IGA, IdP, SSO, SCIM và ứng dụng đích**, xác minh quyền hiệu lực thay vì chỉ xác nhận lệnh đã gửi.
-6. **Bảo đảm vận hành chịu lỗi:** idempotency, retry, xử lý thứ tự, đối soát và cảnh báo theo mức độ rủi ro.
-7. **Giảm lộ dữ liệu nhân sự:** thu thập tối thiểu, bảo vệ tích hợp, kiểm soát audit và lưu giữ có mục đích.
-8. **Bao quát các nguồn ngoài HRIS:** contractor và service account cần nguồn sự thật, sponsor/owner và vòng đời tương ứng.
+1. **HRIS is an authoritative personnel event source within its scope**, not the decision-maker for all access rights.
+2. **Separate human identity, employment relationship, assignment, and technical account** to handle role changes, multiple contracts, leaves, and rehires.
+3. **Use stable keys and clear data contracts**, distinguishing recorded, received, and effective timestamps.
+4. **Tie JML to both granting and revoking access:** Joiner sets up timely access; Mover reduces old access; Leaver terminates all invalid access paths.
+5. **Orchestrate across IAM/IGA, IdP, SSO, SCIM, and target applications**, verifying effective access rather than just confirming commands were sent.
+6. **Ensure fault-tolerant operations:** idempotency, retries, ordering handling, reconciliation, and risk-based alerting.
+7. **Minimize HR data exposure:** minimal collection, integration protection, audit controls, and purposeful retention.
+8. **Cover non-HRIS sources:** contractors and service accounts require their own sources of truth, sponsors/owners, and lifecycles.
 
-**Kết luận:** HR system là một điểm khởi phát quan trọng của quản lý vòng đời danh tính, nhưng **IAM chỉ thực sự giảm được quyền truy cập tồn dư khi sự kiện nhân sự được chuyển thành hành động cấp/đổi/thu hồi và được xác minh tại các hệ thống đích**.
+**Conclusion:** The HR system is a critical starting point for identity lifecycle management, but **IAM only truly reduces residual access when personnel events are translated into grant/modify/revoke actions and verified at target systems**.

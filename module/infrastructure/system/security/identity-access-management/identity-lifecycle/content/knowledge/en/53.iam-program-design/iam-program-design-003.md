@@ -1,118 +1,118 @@
-# Xác định role model khi thiết kế chương trình IAM
+# Defining the Role Model in IAM Program Design
 
-Trong **Identity and Access Management (IAM)**, việc biết một nhân viên đang làm việc và có tài khoản tại ứng dụng vẫn chưa trả lời được câu hỏi quan trọng: **người đó cần những quyền nào để hoàn thành công việc, và vì sao?** Một *role model* (mô hình vai trò) giúp tổ chức chuyển yêu cầu nghiệp vụ thành các tập quyền có thể giải thích, phê duyệt, cấp phát, rà soát và thu hồi.
+In **Identity and Access Management (IAM)**, knowing that an employee is active and has an application account still does not answer the critical question: **what permissions does that person need to do their job, and why?** A *role model* helps the organization translate business requirements into permission sets that can be explained, approved, provisioned, reviewed, and revoked.
 
-Nếu không có mô hình vai trò rõ ràng, quyền thường được cấp bằng cách sao chép tài khoản của đồng nghiệp, thêm từng nhóm thủ công hoặc giữ lại quyền cũ sau khi chuyển bộ phận. Kết quả là quyền truy cập tồn dư (*privilege creep*), khó kiểm toán và khó tự động hóa vòng đời **Joiner–Mover–Leaver (JML)**.
+Without a clear role model, permissions are often granted by copying a colleague's account, manually adding groups one by one, or retaining old permissions after transferring departments. The result is residual access (*privilege creep*), difficult audits, and an inability to automate the **Joiner–Mover–Leaver (JML)** lifecycle.
 
-Bài học thuộc chương **Thiết kế chương trình IAM** của module `SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE`. Trọng tâm là xây dựng role model phù hợp với IdP, SSO, SCIM, **Role-Based Access Control (RBAC)**, **Attribute-Based Access Control (ABAC)**, tài khoản dịch vụ và yêu cầu kiểm toán xuyên suốt vòng đời danh tính.
+This lesson belongs to the **IAM Program Design** chapter of module `SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE`. Its focus is building a role model compatible with IdP, SSO, SCIM, **Role-Based Access Control (RBAC)**, **Attribute-Based Access Control (ABAC)**, service accounts, and audit requirements across the identity lifecycle.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **role, entitlement, permission, group, job title** và các thuộc tính danh tính.
-2. Thiết kế role catalog có owner, phạm vi tài nguyên, quy tắc gán vai trò, quyền đi kèm, thời hạn và chu kỳ rà soát.
-3. Chọn RBAC, ABAC hoặc mô hình kết hợp dựa trên mức độ ổn định của công việc và bối cảnh truy cập.
-4. Phân tích vai trò nghiệp vụ, vai trò ứng dụng, vai trò đặc quyền, vai trò cơ sở và các xung đột **Separation of Duties (SoD)**.
-5. Áp role model cho Joiner, Mover, Leaver, truy cập tạm thời, tài khoản dịch vụ và đối soát trạng thái quyền thực tế.
-6. Xác định cách đo chất lượng mô hình và nhận diện **role explosion**, quyền cấp trực tiếp ngoài chính sách hoặc vai trò không còn người sở hữu.
+1. Distinguish between **role, entitlement, permission, group, job title**, and identity attributes.
+2. Design a role catalog with owners, resource scope, assignment rules, bundled permissions, durations, and review cadences.
+3. Choose RBAC, ABAC, or a hybrid model based on job stability and access context.
+4. Analyze business roles, application roles, privileged roles, baseline roles, and **Separation of Duties (SoD)** conflicts.
+5. Apply the role model to Joiner, Mover, Leaver, temporary access, service accounts, and actual permission state reconciliation.
+6. Define metrics for model quality and identify **role explosion**, out-of-policy direct grants, or ownerless roles.
 
-## 2. Role model là gì?
+## 2. What Is a Role Model?
 
-**Role model** là tập quy tắc và cấu trúc mô tả những vai trò nào tồn tại, mỗi vai trò đại diện cho nhu cầu công việc gì, mang những quyền nào, ai được nhận vai trò, ai phê duyệt và khi nào vai trò phải được đánh giá hoặc thu hồi.
+A **role model** is the set of rules and structures describing which roles exist, what job need each role represents, what permissions it carries, who is eligible to receive it, who approves it, and when it must be reviewed or revoked.
 
-Điểm cốt lõi của role model là liên kết một quyết định cấp quyền với **lý do nghiệp vụ có thể kiểm chứng**. Ví dụ, “thành viên nhóm tài chính được xem báo cáo tổng hợp” rõ ràng hơn “cấp ba nhóm directory vì người trước đây cũng có ba nhóm đó”.
+The core of a role model is linking an access decision to a **verifiable business reason**. For example, "finance team members can view summary reports" is much clearer than "grant three directory groups because the predecessor also had those three groups."
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| **Job title / chức danh** | Thuộc tính nhân sự nói về vị trí công việc; không mặc nhiên là quyền. | `Finance Specialist`. |
-| **Identity attribute** | Thông tin danh tính dùng để đánh giá chính sách. | `departmentId=FIN`, `employmentStatus=ACTIVE`, `tenantId=VN`. |
-| **Permission / quyền thao tác** | Khả năng thực hiện một hành động trên tài nguyên. | `expense:approve` đối với một phiếu chi. |
-| **Entitlement / quyền được cấp** | Đơn vị quyền mà hệ thống hoặc IAM có thể gán, thu hồi hoặc rà soát; có thể là role đích, nhóm, policy, scope tài nguyên. | Thành viên `expense-approvers`, vai trò IAM trong cloud. |
-| **Technical / application role** | Tập entitlement ở một ứng dụng hoặc nền tảng cụ thể. | `EXPENSE_APP_APPROVER`. |
-| **Business role** | Nhóm quyền biểu diễn trách nhiệm nghiệp vụ, có thể ánh xạ đến nhiều hệ thống. | `FINANCE_ANALYST`. |
-| **Directory / IdP group** | Đối tượng nhóm kỹ thuật; có thể được dùng để truyền hoặc thực thi quyền nhưng không nhất thiết là role nghiệp vụ. | `grp-expense-approver-prod`. |
-| **Role assignment** | Quan hệ đã được phê duyệt hoặc tính hợp lệ giữa một danh tính và một role, thường có scope/thời hạn. | Nhân viên A nhận `FINANCE_ANALYST` cho tenant VN đến ngày xét duyệt. |
+| **Job title** | HR attribute describing job position; does not inherently equate to permissions. | `Finance Specialist`. |
+| **Identity attribute** | Identity information used to evaluate policies. | `departmentId=FIN`, `employmentStatus=ACTIVE`, `tenantId=VN`. |
+| **Permission** | Capability to perform an action on a resource. | `expense:approve` on an expense claim. |
+| **Entitlement** | Unit of access that a system or IAM can assign, revoke, or review; may be a target role, group, policy, or resource scope. | Membership in `expense-approvers`, IAM role in cloud. |
+| **Technical / application role** | Set of entitlements in a specific application or platform. | `EXPENSE_APP_APPROVER`. |
+| **Business role** | Group of permissions representing business accountability, which may map across multiple systems. | `FINANCE_ANALYST`. |
+| **Directory / IdP group** | Technical group object; can be used to transmit or enforce permissions, but is not necessarily a business role. | `grp-expense-approver-prod`. |
+| **Role assignment** | An approved or eligible relationship between an identity and a role, typically with scope/expiration. | Employee A receives `FINANCE_ANALYST` for tenant VN until the review date. |
 
-Một **role không nhất thiết trùng với job title**. Hai nhân viên cùng chức danh có thể thuộc các dự án hoặc tenant khác nhau và cần phạm vi dữ liệu khác nhau. Ngược lại, nhiều chức danh có thể cần một tập quyền chung. Role model phải thể hiện nhu cầu truy cập, không sao chép nguyên xi sơ đồ tổ chức.
+A **role does not necessarily match a job title**. Two employees with the same title may belong to different projects or tenants and require different data scopes. Conversely, multiple job titles may need a common permission set. A role model must represent access needs, not copy the org chart verbatim.
 
-### Mối quan hệ giữa danh tính, vai trò và quyền
+### Relationship Between Identity, Roles, and Permissions
 
 ~~~mermaid
 flowchart LR
-    S["Nguồn danh tính<br/>HRIS / VMS / service catalog"] --> I["Identity + thuộc tính<br/>trạng thái, đơn vị, tenant"]
-    I --> P["Chính sách gán role<br/>điều kiện + phê duyệt + SoD"]
-    P --> B["Business role<br/>trách nhiệm công việc"]
-    B --> T["Technical role<br/>ứng dụng / môi trường"]
-    T --> E["Entitlement<br/>nhóm, role đích, policy"]
-    E --> A["Ứng dụng / API / dữ liệu"]
-    P --> G["Quyết định ABAC<br/>theo ngữ cảnh và tài nguyên"]
+    S["Identity sources<br/>HRIS / VMS / service catalog"] --> I["Identity + attributes<br/>status, unit, tenant"]
+    I --> P["Role assignment policy<br/>eligibility + approval + SoD"]
+    P --> B["Business role<br/>job responsibility"]
+    B --> T["Technical role<br/>application / environment"]
+    T --> E["Entitlement<br/>group, target role, policy"]
+    E --> A["Applications / APIs / data"]
+    P --> G["ABAC decision<br/>by context and resource"]
     G --> A
-    A --> R["Đối soát quyền thực tế"]
+    A --> R["Actual permission reconciliation"]
     R --> P
 ~~~
 
-Sơ đồ thể hiện một cách tổ chức **logic**. Trong triển khai thực tế, có thể gán technical role trực tiếp cho trường hợp nhỏ, hoặc ứng dụng tự thực thi ABAC mà không đồng bộ đủ mọi role qua IdP. Dù chọn cấu trúc nào, quyền cuối cùng tại hệ thống đích vẫn cần được đối soát với chính sách.
+The diagram shows a **logical** organization. In actual implementations, technical roles can be assigned directly for small cases, or applications can enforce ABAC themselves without syncing every role through the IdP. Regardless of the structure chosen, final permissions in target systems still need to be reconciled against policy.
 
-## 3. Các quyết định cần làm rõ trước khi dựng role model
+## 3. Decisions to Clarify Before Building a Role Model
 
-### 3.1. Xác định chủ thể, tài nguyên và hành động
+### 3.1. Identify Subjects, Resources, and Actions
 
-Một vai trò có nghĩa khi gắn với phạm vi truy cập được mô tả chính xác:
+A role is meaningful when bound to a precisely described access scope:
 
-- **Chủ thể (subject):** nhân viên, nhà thầu, đối tác, service account hoặc workload nào sẽ sử dụng?
-- **Tài nguyên (resource):** ứng dụng, tenant, API, cơ sở dữ liệu, dự án hoặc tập dữ liệu nào được bảo vệ?
-- **Hành động (action):** đọc, tạo, sửa, phê duyệt, xuất dữ liệu, quản trị hoặc thay đổi chính sách?
-- **Ngữ cảnh (context):** tenant, môi trường production, thời gian, thiết bị, mức rủi ro hoặc quan hệ sở hữu nào giới hạn quyền?
-- **Nguồn điều kiện (authority):** hệ thống nào đáng tin cậy để xác nhận phòng ban, loại hợp đồng, trạng thái làm việc, chủ sở hữu dịch vụ?
+- **Subject:** which employees, contractors, partners, service accounts, or workloads will use it?
+- **Resource:** which applications, tenants, APIs, databases, projects, or datasets are protected?
+- **Action:** read, create, edit, approve, export data, administer, or modify policies?
+- **Context:** which tenant, production environment, time window, device, risk level, or ownership relationship restricts the permission?
+- **Condition authority:** which system is trusted to confirm department, contract type, employment status, or service owner?
 
-Ví dụ, `REPORT_VIEWER` không nên mặc nhiên có quyền xem mọi báo cáo của mọi công ty con. Một quyết định chính xác hơn là “đọc báo cáo tài chính đã được cho phép **trong tenant mà danh tính được gán**”.
+For example, `REPORT_VIEWER` should not implicitly grant permission to view all reports across all subsidiaries. A more precise decision is "read approved financial reports **within the tenant assigned to the identity**."
 
-### 3.2. Thống nhất phạm vi và mức chi tiết
+### 3.2. Align on Scope and Granularity
 
-Role có thể được định nghĩa cho toàn tổ chức, riêng ứng dụng, tenant, khu vực dữ liệu hoặc môi trường. Cần chọn đơn vị phù hợp với mô hình trách nhiệm:
+Roles can be defined organization-wide, per application, per tenant, per data region, or per environment. Choose the unit matching the accountability model:
 
-| Phạm vi | Ví dụ | Điểm cần chú ý |
+| Scope | Example | Key Consideration |
 |---|---|---|
-| Toàn tổ chức | `ALL_EMPLOYEES` nhận quyền nội bộ cơ sở | Chỉ chứa quyền tối thiểu, không mặc định quyền dữ liệu nhạy cảm. |
-| Theo chức năng nghiệp vụ | `FINANCE_ANALYST` | Owner nghiệp vụ xác nhận entitlement trong nhiều ứng dụng. |
-| Theo ứng dụng | `CRM_READ_ONLY` | Owner ứng dụng chịu trách nhiệm mapping sang quyền native. |
-| Theo tenant / đơn vị | `BILLING_APPROVER` với `tenantId=VN` | Ngăn quyền lan sang tenant khác. |
-| Theo dự án | `PROJECT_EDITOR` của dự án A | Xử lý khi tham gia/rời dự án; tránh tạo role tĩnh cho từng tổ hợp người–dự án nếu ABAC tốt hơn. |
-| Theo đặc quyền / thời gian | `PROD_DB_ADMIN` hiệu lực 1 giờ | Cần phê duyệt phù hợp, MFA/PAM/JIT và nhật ký sử dụng. |
+| Organization-wide | `ALL_EMPLOYEES` receives baseline internal access | Must contain only minimal permissions, never default sensitive data access. |
+| By business function | `FINANCE_ANALYST` | Business owner certifies entitlements across multiple applications. |
+| By application | `CRM_READ_ONLY` | Application owner is responsible for mapping to native permissions. |
+| By tenant / unit | `BILLING_APPROVER` with `tenantId=VN` | Prevent permissions from bleeding into other tenants. |
+| By project | `PROJECT_EDITOR` for Project A | Handle joining/leaving projects; avoid static roles per person–project pair if ABAC works better. |
+| By privilege / duration | `PROD_DB_ADMIN` valid for 1 hour | Requires appropriate approval, MFA/PAM/JIT, and usage logging. |
 
-### 3.3. Tách role khỏi trạng thái tài khoản
+### 3.3. Separate Roles from Account Status
 
-`employmentStatus=ACTIVE` có thể là điều kiện để một nhân viên đủ tư cách truy cập, nhưng **không tự trao role đặc quyền**. Tương tự, account đang `ACTIVE` ở IdP không chứng minh người dùng được phép giữ entitlement tại ứng dụng.
+`employmentStatus=ACTIVE` may be a prerequisite for an employee to be eligible for access, but it **does not automatically grant privileged roles**. Similarly, an `ACTIVE` account in the IdP does not prove the user is permitted to keep entitlements in an application.
 
-Ba lớp cần kiểm tra riêng:
+Three layers must be checked separately:
 
-1. **Danh tính hợp lệ:** có nguồn có thẩm quyền và trạng thái vòng đời phù hợp.
-2. **Role assignment hợp lệ:** đáp ứng điều kiện, phê duyệt, SoD, scope và thời hạn.
-3. **Quyền đang thực thi tại đích:** role/entitlement đã thực sự được cấp, còn hiệu lực hoặc được thu hồi.
+1. **Valid identity:** has an authoritative source and appropriate lifecycle status.
+2. **Valid role assignment:** satisfies eligibility, approval, SoD, scope, and expiration.
+3. **Active permissions at target:** the role/entitlement has actually been granted, remains valid, or has been revoked.
 
-## 4. Các nhóm role thường dùng
+## 4. Common Role Categories
 
-| Nhóm role | Mục đích | Ví dụ | Kiểm soát quan trọng |
+| Role Category | Purpose | Example | Key Controls |
 |---|---|---|---|
-| **Birthright / baseline** | Quyền cơ sở cần có khi thuộc một tập danh tính đã xác minh | `EMPLOYEE_BASIC` | Tối thiểu, chỉ cấp khi trạng thái hợp lệ, thu hồi khi Leaver. |
-| **Business role** | Đại diện trách nhiệm nghiệp vụ | `FINANCE_ANALYST` | Owner nghiệp vụ, catalog entitlement, rà soát theo công việc. |
-| **Application role** | Gắn với quyền trong một sản phẩm cụ thể | `EXPENSE_APP_APPROVER` | Mapping chính xác tới nhóm/permission tại ứng dụng. |
-| **Privileged role** | Cấp quyền quản trị hoặc thay đổi dữ liệu nhạy cảm | `PROD_DB_ADMIN` | Phê duyệt, MFA/PAM, JIT, thời hạn, ghi nhật ký và SoD. |
-| **Project / temporary role** | Truy cập cho một dự án, nhiệm vụ hoặc thời gian xác định | `PROJECT_A_REVIEWER` | Giới hạn scope và ngày hết hạn, gia hạn phải tái xác nhận. |
-| **Machine / workload role** | Quyền cho dịch vụ hoặc tiến trình | `REPORT_JOB_READER` | Gắn workload ID, owner dịch vụ, least privilege và credential ngắn hạn khi có thể. |
+| **Birthright / baseline** | Baseline permissions needed when belonging to a verified identity group | `EMPLOYEE_BASIC` | Minimal, granted only when status is valid, revoked on Leaver. |
+| **Business role** | Represents business accountability | `FINANCE_ANALYST` | Business owner, entitlement catalog, job-based reviews. |
+| **Application role** | Tied to permissions in a specific product | `EXPENSE_APP_APPROVER` | Accurate mapping to native groups/permissions in the app. |
+| **Privileged role** | Grants admin rights or sensitive data modification | `PROD_DB_ADMIN` | Approval, MFA/PAM, JIT, expiration, logging, and SoD. |
+| **Project / temporary role** | Access for a specific project, task, or timeframe | `PROJECT_A_REVIEWER` | Bounded scope and end date; renewal requires recertification. |
+| **Machine / workload role** | Permissions for a service or process | `REPORT_JOB_READER` | Bound to workload ID, service owner, least privilege, and short-lived credentials where possible. |
 
-**Birthright** không đồng nghĩa “mọi người nhận mọi ứng dụng”. Nó thường chỉ bao gồm những quyền nền tảng đủ an toàn, chẳng hạn truy cập cổng thông tin nội bộ theo nhóm danh tính tương ứng. Nhà thầu, khách hàng hoặc đối tác có baseline khác nhân viên; tránh cấp baseline cho tất cả tài khoản được tạo.
+**Birthright** does not mean "everyone gets every application." It typically includes only safe foundational access, such as internal portal access per identity group. Contractors, customers, or partners have different baselines than employees; avoid granting the same baseline to all created accounts.
 
-**Privileged role** không nên tồn tại vĩnh viễn chỉ vì người dùng từng cần quản trị. Khi điều kiện cho phép, hãy sử dụng truy cập theo phiên hoặc thời hạn rõ ràng; sau thời hạn, entitlement phải được gỡ ở hệ thống đích.
+**Privileged roles** should not persist forever simply because a user once needed admin rights. When conditions allow, use session-based or explicitly time-bound access; after expiration, entitlements must be removed in target systems.
 
-**Machine/workload role** là role kỹ thuật phục vụ dịch vụ, không phải business role dựa trên phòng ban của kỹ sư tạo tài khoản. Khi kỹ sư nghỉ việc, owner của dịch vụ phải được đánh giá/chuyển giao, còn việc giữ hay thu hồi role của workload dựa trên vòng đời dịch vụ và đánh giá rủi ro.
+**Machine/workload roles** are technical roles serving services, not business roles based on the creating engineer's department. When the engineer leaves, service ownership must be evaluated/transferred, while keeping or revoking the workload's role depends on the service lifecycle and risk assessment.
 
-## 5. Lựa chọn RBAC, ABAC hay mô hình kết hợp
+## 5. Choosing RBAC, ABAC, or a Hybrid Model
 
-### 5.1. RBAC — quyền đi qua vai trò
+### 5.1. RBAC — Permissions Through Roles
 
-**Role-Based Access Control (RBAC)** gán quyền cho role và gán role cho chủ thể. Ví dụ:
+**Role-Based Access Control (RBAC)** assigns permissions to roles and assigns roles to subjects. For example:
 
 ~~~text
 FINANCE_ANALYST
@@ -123,61 +123,61 @@ EMPLOYEE_BASIC
   -> VIEW_INTERNAL_PORTAL
 ~~~
 
-Khi một nhân viên được xác nhận giữ vai trò nghiệp vụ `FINANCE_ANALYST`, IAM có thể cấp các entitlement đã được duyệt trong catalog. RBAC phù hợp khi trách nhiệm công việc tương đối ổn định và nhiều người cần bộ quyền giống nhau.
+When an employee is confirmed in the business role `FINANCE_ANALYST`, IAM can provision the entitlements approved in the catalog. RBAC fits well when job responsibilities are relatively stable and many people need identical permission bundles.
 
-**Lợi ích:** quyền được tái sử dụng, dễ phê duyệt theo vai trò, giảm cấp từng permission riêng lẻ và dễ trả lời “vì sao người này có quyền?”. **Giới hạn:** nếu cứ tạo một role cho mọi tổ hợp phòng ban, tenant, dự án và tài nguyên, số lượng role có thể tăng mất kiểm soát (*role explosion*).
+**Benefits:** reusable permissions, easy role-based approval, fewer individual permission grants, and easy answers to "why does this person have access?". **Limitation:** creating a separate role for every combination of department, tenant, project, and resource can cause uncontrolled role growth (*role explosion*).
 
-### 5.2. ABAC — quyền phụ thuộc thuộc tính và ngữ cảnh
+### 5.2. ABAC — Permissions Dependent on Attributes and Context
 
-**Attribute-Based Access Control (ABAC)** quyết định truy cập dựa trên thuộc tính của chủ thể, tài nguyên, hành động và môi trường. Ví dụ một người mang role `EXPENSE_APPROVER` chỉ được phê duyệt khoản chi khi:
+**Attribute-Based Access Control (ABAC)** makes access decisions based on attributes of the subject, resource, action, and environment. For example, someone holding the role `EXPENSE_APPROVER` may approve an expense claim only when:
 
-- người dùng có trạng thái hợp lệ và không bị khóa bảo mật;
-- phiếu chi thuộc tenant mà người dùng được phân công;
-- số tiền nằm trong hạn mức phê duyệt;
-- người phê duyệt khác người tạo phiếu chi;
-- yêu cầu đáp ứng các điều kiện kiểm soát bổ sung.
+- the user has a valid status and is not under a security hold;
+- the expense claim belongs to a tenant assigned to the user;
+- the amount falls within their approval limit;
+- the approver is different from the claim requester;
+- the request satisfies any additional control conditions.
 
-Nhờ vậy, một role chung `EXPENSE_APPROVER` có thể kết hợp với `tenantId`, `approvalLimit` và `expense.requesterId` để tránh tạo hàng trăm role chỉ khác giới hạn dữ liệu.
+Thus, a single generic role `EXPENSE_APPROVER` can be combined with `tenantId`, `approvalLimit`, and `expense.requesterId` to avoid creating hundreds of roles differing only by data boundaries.
 
-### 5.3. Kết hợp RBAC + ABAC
+### 5.3. Combining RBAC + ABAC
 
-Trong nhiều chương trình IAM, mô hình thực tế là **hybrid**: RBAC mô tả *loại công việc được phép làm*, ABAC giới hạn *với tài nguyên nào và trong bối cảnh nào*.
+In many IAM programs, the practical model is **hybrid**: RBAC describes *what kind of work is permitted*, while ABAC restricts *on which resources and in what context*.
 
-| Vấn đề | RBAC thích hợp khi | ABAC thích hợp khi |
+| Aspect | RBAC Fits When | ABAC Fits When |
 |---|---|---|
-| Phân biệt công việc | Nhiều người cùng làm công việc ổn định | Quyền phụ thuộc điều kiện thay đổi liên tục. |
-| Phân vùng tenant/dự án | Ít scope, dễ quản lý bằng role gán kèm phạm vi | Nhiều tenant, dự án, resource có thuộc tính kiểm tra được. |
-| Hạn mức phê duyệt | Vài cấp quyền rõ ràng | Hạn mức theo cấp bậc, số tiền hoặc thuộc tính giao dịch. |
-| Phê duyệt và rà soát | Gán quyền theo business role dễ giải thích | Cần audit thuộc tính và chính sách đã dùng khi quyết định. |
-| Rủi ro | Quá nhiều role và quan hệ kế thừa | Thuộc tính sai, cũ, không có owner hoặc policy khó kiểm thử. |
+| Distinguishing job duties | Many people perform stable jobs | Access depends on continuously changing conditions. |
+| Tenant / project partitioning | Few scopes, easily managed via scoped role assignments | Many tenants, projects, and resources with inspectable attributes. |
+| Approval limits | A few clear permission tiers | Limits vary by rank, monetary amount, or transaction attributes. |
+| Approval and review | Business-role assignments are easy to explain | Need to audit attributes and policies used at decision time. |
+| Risk | Too many roles and inheritance chains | Incorrect, stale, ownerless attributes or hard-to-test policies. |
 
-Mô hình hybrid **không có nghĩa** mọi kiểm tra được thực thi ở IdP. Ứng dụng, API gateway hoặc hệ thống policy engine nơi truy cập xảy ra phải có khả năng nhận biết các thuộc tính và thực thi giới hạn tương ứng. Truyền role qua SSO chỉ cung cấp dữ kiện cho ứng dụng; ứng dụng vẫn cần tự thực thi quy tắc ủy quyền.
+A hybrid model **does not mean** every check is enforced at the IdP. The application, API gateway, or policy engine where access occurs must understand the attributes and enforce the corresponding limits. Passing roles via SSO only supplies facts to the application; the application must still enforce authorization rules itself.
 
-## 6. Ví dụ thiết kế role model cho nghiệp vụ chi phí
+## 6. Role Model Design Example for Expense Operations
 
-Giả sử doanh nghiệp dùng ứng dụng **ExpenseHub** với bốn trách nhiệm nghiệp vụ: nhân viên tạo yêu cầu chi, quản lý phê duyệt, nhân viên thanh toán và kiểm toán viên xem dữ liệu. Chính sách yêu cầu người thực hiện thanh toán không đồng thời là người phê duyệt cuối cùng cùng một khoản chi.
+Suppose an enterprise uses the **ExpenseHub** application with four business responsibilities: employees creating expense claims, managers approving claims, payment staff executing payouts, and auditors viewing data. Policy requires that the person executing payment cannot simultaneously be the final approver for the same expense.
 
-### 6.1. Ma trận quyền
+### 6.1. Permission Matrix
 
-| Role | Xem phiếu trong scope | Tạo phiếu | Phê duyệt phiếu | Thực hiện thanh toán | Xem audit log |
+| Role | View Claims in Scope | Create Claim | Approve Claim | Execute Payment | View Audit Log |
 |---|---:|---:|---:|---:|---:|
-| `EXPENSE_REQUESTER` | Có, phiếu của mình | Có | Không | Không | Không |
-| `EXPENSE_APPROVER` | Có, scope được giao | Không | Có, theo hạn mức | Không | Không |
-| `PAYMENT_EXECUTOR` | Có, khoản cần xử lý | Không | Không | Có | Không |
-| `EXPENSE_AUDITOR` | Có, scope kiểm toán | Không | Không | Không | Có, chỉ đọc |
+| `EXPENSE_REQUESTER` | Yes, own claims | Yes | No | No | No |
+| `EXPENSE_APPROVER` | Yes, assigned scope | No | Yes, within limit | No | No |
+| `PAYMENT_EXECUTOR` | Yes, items to process | No | No | Yes | No |
+| `EXPENSE_AUDITOR` | Yes, audit scope | No | No | No | Yes, read-only |
 
-Trong bảng, “Có” chỉ diễn tả **loại thao tác**. Hạn chế theo chủ sở hữu phiếu, tenant, hạn mức, trạng thái workflow và thời gian truy cập vẫn phải được policy ở nơi thực thi kiểm tra.
+In this table, "Yes" describes only the **operation type**. Restrictions by claim owner, tenant, amount limit, workflow state, and access window must still be checked by policy at the enforcement point.
 
-**Hai lớp SoD cần phân biệt:**
+**Two layers of SoD to distinguish:**
 
-- **Static SoD:** không cho một người giữ đồng thời các role xung đột, chẳng hạn `EXPENSE_APPROVER` và `PAYMENT_EXECUTOR` nếu đó là quy định tổ chức.
-- **Dynamic SoD:** một người có thể mang một role hợp lệ nhưng không được thực hiện hai bước xung đột trên **cùng giao dịch**, chẳng hạn người tạo phiếu không được tự phê duyệt phiếu của mình. Quy tắc này cần được ứng dụng hoặc workflow thực thi lúc thao tác.
+- **Static SoD:** prohibits one person from holding conflicting roles simultaneously, such as `EXPENSE_APPROVER` and `PAYMENT_EXECUTOR` if mandated by organizational rules.
+- **Dynamic SoD:** a person may hold a valid role yet cannot perform two conflicting steps on the **same transaction**—for example, the claim creator cannot approve their own claim. This rule must be enforced by the application or workflow at operation time.
 
-Chỉ kiểm tra xung đột giữa tên các role là chưa đủ để đảm bảo SoD trong quy trình nghiệp vụ.
+Checking only conflicts between role names is insufficient to guarantee SoD across business workflows.
 
-### 6.2. Phân biệt quyền nghiệp vụ và technical entitlement
+### 6.2. Distinguishing Business Permissions and Technical Entitlements
 
-Giả sử `EXPENSE_APPROVER` là business role. Để triển khai, IAM có thể ánh xạ nó sang:
+Suppose `EXPENSE_APPROVER` is a business role. For implementation, IAM might map it to:
 
 ~~~text
 Business role: EXPENSE_APPROVER
@@ -186,11 +186,11 @@ Business role: EXPENSE_APPROVER
             -> Permission: expense:approve
 ~~~
 
-Khi ứng dụng đổi tên group, business role có thể giữ nguyên nếu ý nghĩa nghiệp vụ không đổi. Nhóm IAM và application owner cập nhật mapping, kiểm tra kết quả và lưu lịch sử thay đổi. Không nên để bộ phận nhân sự phải biết tên mọi group kỹ thuật để phê duyệt quyền nghiệp vụ.
+If the application renames its group, the business role can remain unchanged as long as the business meaning stays the same. The IAM team and application owner update the mapping, verify the result, and record the change history. HR should not have to know every technical group name just to approve business access.
 
-### 6.3. Kết hợp role và điều kiện ABAC
+### 6.3. Combining Roles and ABAC Conditions
 
-Một policy minh họa:
+An illustrative policy:
 
 ~~~text
 ALLOW approve(expense) IF
@@ -206,32 +206,32 @@ ALLOW approve(expense) IF
 DEFAULT DENY
 ~~~
 
-Đây là **giả mã minh họa**, chưa phải policy có thể nạp trực tiếp vào sản phẩm. Quyết định truy cập còn có thể phụ thuộc MFA, phân quyền ủy nhiệm, rủi ro phiên, đơn vị tiền tệ và quy tắc phê duyệt nhiều cấp. Cần kiểm soát chất lượng thuộc tính `approvalLimit`, `approvalTenantId` và `requesterIdentityId`; nếu dữ liệu thiếu hoặc không đáng tin cậy, policy phải xử lý theo nguyên tắc an toàn phù hợp với tài nguyên.
+This is **illustrative pseudocode**, not a policy ready to load directly into a product. Access decisions may also depend on MFA, delegation, session risk, currency, and multi-level approval rules. Data quality for `approvalLimit`, `approvalTenantId`, and `requesterIdentityId` must be controlled; if data is missing or untrusted, the policy must handle it safely for the protected resource.
 
-## 7. Cách xây dựng role catalog
+## 7. How to Build a Role Catalog
 
-Role catalog là tài liệu quản trị chính thức cho từng role. Mỗi entry nên có ít nhất:
+A role catalog is the formal governance record for each role. Every entry should have at least:
 
-| Thuộc tính role | Ý nghĩa |
+| Role Attribute | Meaning |
 |---|---|
-| `roleId`, `displayName` | Mã ổn định và tên dễ hiểu; không dùng tên nhóm hiện tại làm mã nghiệp vụ nếu nhóm có thể đổi. |
-| `purpose`, `businessProcess` | Công việc nào cần role và quyết định nào cho phép cấp. |
-| `ownerTeam`, `approver` | Ai chịu trách nhiệm nghiệp vụ và ai xét yêu cầu. |
-| `scope` | Ứng dụng, tenant, tài nguyên, môi trường và giới hạn phù hợp. |
-| `eligibility` | Thuộc tính danh tính và điều kiện xác minh để được đề nghị/gán role. |
-| `entitlements` | Các quyền đích hoặc technical role cần provision. |
-| `conflictsWith`, `constraints` | SoD, ràng buộc không cùng tồn tại và giới hạn theo giao dịch. |
-| `approvalPolicy`, `duration` | Cấp tự động hay theo phê duyệt, thời hạn cấp, điều kiện gia hạn. |
-| `reviewCadence`, `reviewer` | Chu kỳ rà soát và người chứng nhận quyền. |
-| `riskTier`, `auditRequirements` | Mức rủi ro, bằng chứng, ghi log, MFA/PAM/JIT khi cần. |
-| `lifecycleStatus`, `version` | Draft, active, deprecated, retired; quản lý thay đổi. |
+| `roleId`, `displayName` | Stable identifier and readable name; do not use an existing group name as the business code if groups can change. |
+| `purpose`, `businessProcess` | Which job requires the role and which rationale justifies granting it. |
+| `ownerTeam`, `approver` | Who holds business accountability and who reviews requests. |
+| `scope` | Applicable applications, tenants, resources, environments, and boundaries. |
+| `eligibility` | Identity attributes and verification conditions to request/assign the role. |
+| `entitlements` | Target permissions or technical roles to provision. |
+| `conflictsWith`, `constraints` | SoD, mutual exclusion rules, and transaction-level limits. |
+| `approvalPolicy`, `duration` | Auto-grant vs. approval required, grant duration, renewal conditions. |
+| `reviewCadence`, `reviewer` | Review frequency and access certifier. |
+| `riskTier`, `auditRequirements` | Risk level, evidence, logging, and MFA/PAM/JIT where required. |
+| `lifecycleStatus`, `version` | Draft, active, deprecated, retired; change management. |
 
-Ví dụ YAML dưới đây giúp mô tả một role trong catalog. Tên hệ thống, mốc thời gian và enum chỉ là minh họa; không đại diện cho schema của công cụ IAM cụ thể.
+The YAML example below helps describe a role in the catalog. System names, durations, and enums are illustrative only; they do not represent any specific IAM tool's schema.
 
 ~~~yaml
 roleId: EXPENSE_APPROVER
-displayName: Người phê duyệt chi phí
-purpose: Phê duyệt yêu cầu chi trong phạm vi được phân công
+displayName: Expense Approver
+purpose: Approve expense requests within assigned scope
 ownerTeam: FinanceOperations
 scope:
   application: ExpenseHub
@@ -261,87 +261,87 @@ lifecycleStatus: ACTIVE
 version: 3
 ~~~
 
-Ở ví dụ này, điều kiện `eligiblePositionCodes` chỉ cho biết **ai đủ điều kiện yêu cầu hoặc được xem xét**. Vì `assignment.mode=APPROVAL_REQUIRED`, việc thuộc vị trí nhân sự phù hợp **không tự cấp role**. `maxDuration` là giới hạn thời gian của assignment; khi hết hiệu lực phải thực hiện thu hồi tại đích và xác nhận kết quả.
+In this example, `eligiblePositionCodes` only indicates **who is eligible to request or be considered**. Because `assignment.mode=APPROVAL_REQUIRED`, holding an eligible HR position **does not automatically grant the role**. `maxDuration` is the assignment time limit; upon expiration, revocation at the target must be executed and verified.
 
-## 8. Phương pháp phát hiện và thiết kế role
+## 8. Methods for Discovering and Designing Roles
 
-### 8.1. Top-down — bắt đầu từ nghiệp vụ
+### 8.1. Top-Down — Starting from the Business
 
-Làm việc với chủ quy trình, quản lý nghiệp vụ và owner ứng dụng để liệt kê nhiệm vụ cần thực hiện, tài nguyên bị tác động và ranh giới phê duyệt. Sau đó xác định tập entitlement tối thiểu cho mỗi nhóm nhiệm vụ.
+Work with process owners, business managers, and application owners to list tasks to be performed, impacted resources, and approval boundaries. Then determine the minimal entitlement set for each task group.
 
-Ví dụ, bộ phận tài chính phân biệt người **duyệt yêu cầu** với người **thực hiện thanh toán**. Phân tách này xuất phát từ kiểm soát nghiệp vụ trước khi nhóm IAM biết những permission kỹ thuật nào trong ExpenseHub đang thực hiện hai thao tác đó.
+For example, Finance separates the **request approver** from the **payment executor**. This separation originates from business controls before the IAM team even knows which technical permissions in ExpenseHub perform those two operations.
 
-**Ưu điểm:** role dễ giải thích và bám trách nhiệm nghiệp vụ. **Giới hạn:** có thể bỏ sót quyền kỹ thuật đang tồn tại nếu không kiểm kê quyền thực tế.
+**Advantage:** roles are easy to explain and align with business accountability. **Limitation:** can miss existing technical permissions if actual privileges are not inventoried.
 
-### 8.2. Bottom-up — phân tích quyền thực tế
+### 8.2. Bottom-Up — Analyzing Actual Permissions
 
-Thu thập group, permission, application role, access log, assignment và tần suất sử dụng từ các hệ thống trong account scope. Tìm những tập entitlement thường đi cùng nhau để đề xuất role.
+Collect groups, permissions, application roles, access logs, assignments, and usage frequencies from systems in account scope. Find entitlement sets that commonly appear together to propose roles.
 
-**Điểm cần kiểm tra:** tập quyền phổ biến chưa chắc là tập quyền đúng. Quyền cấp nhầm từ nhiều năm trước hoặc account được sao chép sẽ xuất hiện trong dữ liệu; không được mặc nhiên đưa chúng vào role chuẩn chỉ vì nhiều người đang giữ.
+**Checkpoint:** common permission clusters are not necessarily correct permission sets. Permissions misgranted years ago or copied across accounts will show up in the data; never include them in standard roles blindly just because many people hold them.
 
-### 8.3. Hybrid — khuyến nghị cho chương trình nhiều ứng dụng
+### 8.3. Hybrid — Recommended for Multi-Application Programs
 
-Một cách làm thực tế:
+A practical approach:
 
-1. Phân nhóm chủ thể và quy trình nghiệp vụ với owner.
-2. Xác định các nhiệm vụ phải tách biệt và tài nguyên nhạy cảm.
-3. Trích xuất entitlement đang tồn tại từ ứng dụng, cloud và directory.
-4. Đề xuất role theo trách nhiệm, dùng dữ liệu hiện tại để kiểm tra độ đầy đủ.
-5. Loại bỏ entitlement không cần thiết; rà soát quyền đặc biệt và SoD.
-6. Thử role trên dữ liệu mẫu trước khi cấp tự động hoặc di chuyển quyền cũ.
-7. Chốt owner, phê duyệt, mapping, vòng đời và cơ chế đối soát.
+1. Group subjects and business processes with owners.
+2. Identify tasks that must be separated and sensitive resources.
+3. Extract existing entitlements from applications, cloud, and directories.
+4. Propose roles by accountability, using current data to check completeness.
+5. Remove unnecessary entitlements; review special permissions and SoD.
+6. Test roles on sample data before automating grants or migrating legacy permissions.
+7. Finalize owners, approvals, mappings, lifecycle, and reconciliation mechanisms.
 
-Khi một role bao gồm nhiều technical role, hãy kiểm tra **quyền hiệu lực** sau mọi quan hệ kế thừa. Một thay đổi ở role con có thể mở rộng quyền của nhiều business role; quá trình phê duyệt thay đổi phải biết được tác động này.
+When a role includes multiple technical roles, inspect **effective permissions** across all inheritance relationships. Changing a child role can expand permissions for many business roles; change approval workflows must understand this blast radius.
 
-## 9. Quy tắc gán role và quyền thực tế
+## 9. Role Assignment Rules and Actual Permissions
 
-Thiết kế role model không kết thúc khi catalog đã có đủ tên. Cần mô tả đường đi từ **quyết định** đến **hành động provision** và **bằng chứng ở hệ thống đích**:
+Role model design does not end once the catalog has names. You must describe the path from **decision** to **provisioning action** and **evidence in target systems**:
 
 ~~~mermaid
 flowchart TD
-    A["Sự kiện nguồn / yêu cầu quyền"] --> B["Kiểm tra identity, thuộc tính và account scope"]
-    B --> C{"Đủ điều kiện role?"}
-    C -- "Không" --> D["Từ chối / ghi lý do"]
-    C -- "Có" --> E{"Vi phạm SoD hay policy?"}
-    E -- "Có" --> D
-    E -- "Không" --> F{"Cần phê duyệt?"}
-    F -- "Có" --> G["Approver hợp lệ quyết định"]
-    F -- "Không" --> H["Tạo role assignment có scope / expiry"]
-    G -- "Được duyệt" --> H
-    G -- "Từ chối" --> D
-    H --> I["Tính entitlement dự kiến"]
-    I --> J["Provision qua SCIM / API / PAM / IaC / manual"]
-    J --> K["Đọc lại quyền thực tế ở đích"]
-    K --> L{"Trạng thái khớp?"}
-    L -- "Có" --> M["Ghi audit và lịch rà soát"]
-    L -- "Không" --> N["Retry / xử lý sai lệch / ngoại lệ"]
+    A["Source event / access request"] --> B["Check identity, attributes, and account scope"]
+    B --> C{"Eligible for role?"}
+    C -- "No" --> D["Deny / record reason"]
+    C -- "Yes" --> E{"Violates SoD or policy?"}
+    E -- "Yes" --> D
+    E -- "No" --> F{"Approval required?"}
+    F -- "Yes" --> G["Authorized approver decides"]
+    F -- "No" --> H["Create role assignment with scope / expiry"]
+    G -- "Approved" --> H
+    G -- "Rejected" --> D
+    H --> I["Compute desired entitlements"]
+    I --> J["Provision via SCIM / API / PAM / IaC / manual"]
+    J --> K["Read back actual permissions at target"]
+    K --> L{"State matches?"}
+    L -- "Yes" --> M["Record audit and review schedule"]
+    L -- "No" --> N["Retry / handle drift / exception"]
     N --> K
 ~~~
 
-**SSO** giúp người dùng đăng nhập liên kết qua SAML/OIDC và có thể truyền role/claim; **SCIM** giúp tạo/sửa/vô hiệu hóa tài khoản và nhóm khi hệ thống đích hỗ trợ. Chúng không tự kiểm chứng role model có hợp lệ về nghiệp vụ hoặc người dùng đã được thu hồi mọi quyền. Khi ứng dụng cấp quyền trực tiếp ngoài IdP, phải đối soát trạng thái ở ứng dụng.
+**SSO** enables federated sign-in via SAML/OIDC and can pass roles/claims; **SCIM** creates/updates/disables accounts and groups where supported by the target system. Neither automatically verifies whether the role model is valid in business terms or whether all user permissions have been revoked. When applications grant permissions directly outside the IdP, state must be reconciled at the application.
 
-### Mẫu bảng ánh xạ role sang entitlement
+### Sample Role-to-Entitlement Mapping Table
 
-| Business role | Technical entitlement | Hệ thống/tenant | Phương thức | Owner xác nhận |
+| Business Role | Technical Entitlement | System / Tenant | Method | Confirming Owner |
 |---|---|---|---|---|
-| `EMPLOYEE_BASIC` | `internal-portal-user` | Portal/corp | SCIM/API | Workplace IT |
-| `FINANCE_ANALYST` | `reporting-finance-read` | Reporting/corp-prod | API | Finance Data Owner |
-| `EXPENSE_APPROVER` | `expense-approver` | ExpenseHub/corp-prod | SCIM/API | Finance Operations |
-| `PROD_DB_ADMIN` | DB privileged role theo phiên | DB/production | PAM/JIT | Infrastructure Security |
+| `EMPLOYEE_BASIC` | `internal-portal-user` | Portal / corp | SCIM/API | Workplace IT |
+| `FINANCE_ANALYST` | `reporting-finance-read` | Reporting / corp-prod | API | Finance Data Owner |
+| `EXPENSE_APPROVER` | `expense-approver` | ExpenseHub / corp-prod | SCIM/API | Finance Operations |
+| `PROD_DB_ADMIN` | Session-based DB privileged role | DB / production | PAM/JIT | Infrastructure Security |
 
-Role mapping cần bao gồm cả quyền **không** được cấp. Ví dụ `FINANCE_ANALYST` chỉ được đọc báo cáo đã duyệt và không có quyền thay đổi thông tin thanh toán. Với quyền nhạy cảm, cần thêm negative tests để chứng minh giới hạn thực thi.
+Role mappings must also cover permissions that are **not** granted. For example, `FINANCE_ANALYST` can only read approved reports and has no permission to modify payment details. For sensitive privileges, include negative tests to prove enforcement boundaries.
 
-## 10. Role model trong Joiner–Mover–Leaver
+## 10. Role Model in Joiner–Mover–Leaver
 
-### Joiner — cấp đúng quyền ban đầu
+### Joiner — Granting the Right Initial Access
 
-Khi HRIS/VMS xác nhận quan hệ hợp lệ và đến thời điểm hiệu lực, IAM lấy thuộc tính danh tính, xác định role cơ sở, tìm business role phù hợp và gửi những yêu cầu cần phê duyệt. Cần lưu bằng chứng nguồn, role assignment và hành động đã thực thi.
+When HRIS/VMS confirms a valid relationship and the effective time arrives, IAM retrieves identity attributes, determines baseline roles, identifies matching business roles, and submits requests requiring approval. Source evidence, role assignments, and executed actions must be recorded.
 
-Ví dụ: người mới vào bộ phận tài chính có thể được cấp `EMPLOYEE_BASIC` theo chính sách, còn `EXPENSE_APPROVER` chỉ được cấp sau phê duyệt. Không nên suy từ `departmentId=FIN` rằng ai cũng có quyền phê duyệt thanh toán.
+For example: a new Finance hire may receive `EMPLOYEE_BASIC` per policy, while `EXPENSE_APPROVER` is granted only after approval. Do not infer from `departmentId=FIN` that everyone needs payment approval rights.
 
-### Mover — tính lại quyền khi vai trò công việc đổi
+### Mover — Recalculating Permissions When Job Role Changes
 
-Khi phòng ban, chức danh, dự án, khu vực dữ liệu hoặc quan hệ hợp đồng thay đổi, IAM so sánh tập role **mong muốn** với tập role **hiện có**:
+When department, job title, project, data region, or contract relationship changes, IAM compares the **desired** role set with the **existing** role set:
 
 ~~~text
 previousRoles = validAssignmentsBeforeChange
@@ -362,149 +362,149 @@ for each roleToGrant:
 reconcileEffectiveAccessAndRecordAudit()
 ~~~
 
-Đây là giả mã. Thực tế cần xử lý nhiều role cùng cấp một entitlement: **chỉ thu hồi entitlement khi không còn căn cứ hợp lệ khác** để giữ nó. Việc tính khác biệt phải xét scope (tenant, dự án, môi trường), ngày hiệu lực, phê duyệt, quyền cấp trực tiếp và trạng thái ở đích. Với trường hợp có xung đột nguy hiểm, chính sách có thể yêu cầu **thu hồi quyền cũ và xác nhận trước khi cấp quyền mới** để tránh khoảng thời gian giữ cả hai quyền.
+This is pseudocode. In practice, handle multiple roles granting the same entitlement: **revoke an entitlement only when no other valid basis remains** to retain it. Diff calculation must account for scope (tenant, project, environment), effective dates, approvals, direct grants, and target state. For dangerous conflicts, policy may require **revoking old permissions and confirming removal before granting new ones** to avoid an overlap window holding both conflicting privileges.
 
-Ví dụ nhân viên chuyển từ người duyệt chi sang người thực hiện thanh toán. Nếu SoD không cho giữ đồng thời `EXPENSE_APPROVER` và `PAYMENT_EXECUTOR`, không thể chỉ thêm role mới rồi dự kiến xóa role cũ sau. Cần kiểm soát thứ tự thao tác và xác minh không còn quyền phê duyệt ở đích.
+For example, an employee moves from expense approver to payment executor. If SoD prohibits holding `EXPENSE_APPROVER` and `PAYMENT_EXECUTOR` simultaneously, you cannot simply add the new role and plan to delete the old one later. Control execution order and verify that approval permissions are gone at the target.
 
-### Leaver — thu hồi role theo toàn bộ đường cấp quyền
+### Leaver — Revoking Roles Across All Provisioning Paths
 
-Khi quan hệ lao động/hợp đồng kết thúc hoặc bị chấm dứt khẩn cấp, IAM phải xử lý tất cả assignment và entitlement thuộc account scope: vai trò tự động, vai trò phê duyệt thủ công, quyền tạm thời, nhóm IdP, quyền cloud trực tiếp và quyền trong ứng dụng cũ.
+When employment/contract ends or is terminated urgently, IAM must process all assignments and entitlements within account scope: automated roles, manually approved roles, temporary access, IdP groups, direct cloud permissions, and legacy application permissions.
 
-**Vô hiệu hóa IdP không chứng minh đã thu hồi mọi role.** Account local, token đã cấp, quyền trực tiếp tại ứng dụng hoặc tài khoản phụ có thể còn tồn tại. Sau hành động thu hồi cần đọc lại trạng thái ở đích hoặc có bằng chứng do owner xác nhận; trường hợp lỗi phải được theo dõi như ngoại lệ chưa hoàn tất.
+**Disabling the IdP does not prove all roles have been revoked.** Local accounts, issued tokens, direct application permissions, or secondary accounts may still exist. After revocation actions, read back target state or obtain owner-confirmed evidence; failures must be tracked as incomplete exceptions.
 
-### Lưu ý về tình trạng khóa bảo mật
+### Note on Security Hold Status
 
-HRIS có thể báo nhân viên vẫn `ACTIVE`, nhưng bộ phận an ninh đặt `securityHold=true`. Role assignment có thể vẫn tồn tại trong catalog cho mục đích quản trị, song quyền truy cập hiệu lực phải bị ngăn theo chính sách. Một event nhân sự mới không được tự ý gỡ khóa bảo mật; lệnh gỡ khóa phải tới từ chủ thể có thẩm quyền.
+HRIS may report the employee as still `ACTIVE`, while security sets `securityHold=true`. Role assignments may remain in the catalog for governance records, yet effective access must be blocked per policy. A new HR event must not arbitrarily lift a security hold; unlock commands must come from an authorized subject.
 
-## 11. SoD, least privilege và vai trò đặc quyền
+## 11. SoD, Least Privilege, and Privileged Roles
 
-### Static và dynamic Separation of Duties
+### Static and Dynamic Separation of Duties
 
-**SoD** bảo đảm một người hoặc một thực thể không có khả năng tự thực hiện toàn bộ chuỗi thao tác có xung đột lợi ích.
+**SoD** ensures a person or entity cannot independently execute an entire chain of conflicting operations:
 
-| Loại kiểm soát | Câu hỏi cần kiểm tra | Ví dụ |
+| Control Type | Check Question | Example |
 |---|---|---|
-| **Static SoD** | Có được sở hữu đồng thời hai role không? | Không cho cùng một người vừa duyệt chi vừa thanh toán nếu quy trình quy định. |
-| **Dynamic SoD** | Trong giao dịch hiện tại, người này có được thực hiện hành động không? | Người tạo phiếu không được phê duyệt chính phiếu đó. |
-| **Approval separation** | Người phê duyệt role có độc lập và đủ thẩm quyền không? | Người xin quyền không tự phê duyệt quyền đặc biệt của mình. |
-| **Privileged elevation** | Có bắt buộc nâng quyền theo thời gian và lý do cụ thể không? | Chỉ cấp admin production trong cửa sổ bảo trì đã duyệt. |
+| **Static SoD** | Is simultaneous ownership of two roles permitted? | Prohibit the same person from both approving expenses and executing payments if prohibited by policy. |
+| **Dynamic SoD** | On the current transaction, is this person allowed to act? | The claim creator cannot approve that same claim. |
+| **Approval separation** | Is the role approver independent and authorized? | Access requesters cannot self-approve their own special privileges. |
+| **Privileged elevation** | Is elevation time-bound and justified? | Grant production admin only during an approved maintenance window. |
 
-Các kiểm tra cần bao gồm **quyền hiệu lực**, kể cả role kế thừa, quyền cấp trực tiếp và nhóm động. Nếu hai role không xung đột tên nhưng cùng dẫn tới các permission xung đột, kiểm tra tên role đơn thuần sẽ bỏ sót SoD.
+Checks must cover **effective permissions**, including inherited roles, direct grants, and dynamic groups. If two roles have non-conflicting names yet both lead to conflicting permissions, checking role names alone will miss SoD.
 
-### Least privilege và giới hạn theo phạm vi
+### Least Privilege and Scope Restrictions
 
-Role nên cho phép **ít hành động và ít tài nguyên nhất** cần để hoàn thành nhiệm vụ. Đặc biệt, không nên tạo role `GLOBAL_ADMIN` chỉ để người dùng xem báo cáo ở một tenant. Khi có thể, kết hợp role theo chức năng với giới hạn ABAC về tenant, dự án, ownership hoặc thời gian.
+The **least privilege** principle requires granting only the minimum actions and resources needed to accomplish the task. In particular, do not create a `GLOBAL_ADMIN` role just so a user can view reports in one tenant. Whenever possible, combine functional roles with ABAC restrictions on tenant, project, ownership, or time.
 
-Với role đặc quyền, bổ sung MFA/phương thức xác thực mạnh, quản lý phiên, cấp quyền theo nhu cầu (JIT), expiry ngắn và nhật ký. Cơ chế break-glass phục vụ khôi phục khẩn cấp thường có quản trị riêng, không thể đơn giản sao chép vai trò quản trị thông thường.
+For privileged roles, add MFA/strong authentication, session management, Just-in-Time (JIT) elevation, short expirations, and logging. Break-glass mechanisms for emergency recovery require separate governance and cannot simply copy standard admin roles.
 
-### Quyền ngoại lệ
+### Exception Permissions
 
-Có thể có tình huống người dùng cần quyền ngoài role chuẩn. Ngoại lệ phải có **lý do nghiệp vụ, người phê duyệt, scope tài nguyên, thời điểm bắt đầu/kết thúc, bản ghi audit và trách nhiệm rà soát**. Không nên biến ngoại lệ tạm thời thành quyền vĩnh viễn chỉ vì không có quy trình tự thu hồi.
+Situations may arise where a user needs permissions outside standard roles. Exceptions must have a **business justification, approver, resource scope, start/end timestamps, audit record, and review accountability**. Do not let temporary exceptions become permanent access simply due to a lack of automated revocation workflows.
 
-Đối với ngoại lệ vi phạm SoD, cần có kiểm soát bù trừ được phê duyệt rõ ràng và theo quy định quản trị của tổ chức; không phải mọi vi phạm SoD đều có thể cho phép chỉ bằng một chữ ký.
+For exceptions that violate SoD, explicitly approved compensating controls are required in accordance with organizational governance rules; not every SoD violation can be waived with a single signature.
 
-## 12. Role dành cho tài khoản dịch vụ và workload
+## 12. Roles for Service Accounts and Workloads
 
-Đối với danh tính phi con người, **owner của dịch vụ, workload ID, môi trường, tài nguyên và mục đích** thường là thuộc tính quan trọng hơn job title hoặc department của một cá nhân.
+For non-human identities, **service owner, workload ID, environment, resources, and purpose** are generally more important attributes than an individual's job title or department.
 
-Giả sử một dịch vụ tạo báo cáo đêm cần đọc dữ liệu đã tổng hợp ở production. Role `REPORT_JOB_READER` có thể chỉ bao gồm:
+Suppose a nightly reporting service needs to read aggregated data in production. The role `REPORT_JOB_READER` might include only:
 
-- quyền đọc đúng dataset được duyệt;
-- quyền ghi log xử lý vào vùng riêng;
-- quyền truy cập secrets cần thiết cho công việc;
-- giới hạn theo workload identity và môi trường production.
+- read access to the exact approved dataset;
+- write access for processing logs to a dedicated area;
+- access to secrets required for the job;
+- restrictions by workload identity and production environment.
 
-Không nên cấp quyền database administrator hoặc toàn bộ cloud project chỉ vì việc cấp dễ hơn. Nếu nền tảng hỗ trợ workload federation hoặc credential ngắn hạn, mô hình này giúp giảm phụ thuộc vào khóa tĩnh.
+Do not grant database administrator rights or full cloud project access simply because it is easier to provision. If the platform supports workload federation or short-lived credentials, that model reduces reliance on static keys.
 
-Khi kỹ sư từng sở hữu workload nghỉ việc, IAM phải kích hoạt **rà soát và chuyển ownership**; nếu credential gắn với người đó, cần vô hiệu hóa hoặc luân chuyển phù hợp. Quyết định dừng workload role cần dựa trên vòng đời dịch vụ hoặc rủi ro hiện hữu, bởi tự động xóa role của dịch vụ chỉ vì kỹ sư rời công ty có thể gây gián đoạn sản xuất.
+When the engineer who previously owned the workload leaves, IAM must trigger **ownership review and transfer**; if credentials were tied to that person, disable or rotate them appropriately. Decisions to retire a workload role must be based on the service lifecycle or active risk, because automatically deleting a service's role just because an engineer left can cause production outages.
 
-## 13. Quản trị phiên bản và vòng đời của chính role
+## 13. Version Governance and Lifecycle of Roles Themselves
 
-Không chỉ **người dùng** có vòng đời; **role** cũng cần được quản lý:
+Not only **users** have a lifecycle; **roles** must also be managed:
 
-1. **Draft:** nêu mục đích, owner, entitlement, eligibility, SoD và đánh giá tác động.
-2. **Approved:** chủ quy trình, owner ứng dụng và bộ phận kiểm soát có liên quan xác nhận.
-3. **Active:** role được phép gán theo policy; mọi mapping có version.
-4. **Deprecated:** ngừng cấp mới; lập kế hoạch chuyển assignment sang role thay thế.
-5. **Retired:** xác nhận không còn assignment và entitlement phụ thuộc; lưu audit theo chính sách.
+1. **Draft:** state purpose, owner, entitlements, eligibility, SoD, and impact assessment.
+2. **Approved:** confirmed by process owner, application owner, and relevant control teams.
+3. **Active:** role is eligible for policy-based assignment; every mapping is versioned.
+4. **Deprecated:** stop new grants; plan migration of assignments to replacement roles.
+5. **Retired:** verify no assignments or dependent entitlements remain; retain audit history per policy.
 
-Thay đổi quyền trong một role có thể tác động tới **tất cả thành viên đang giữ role**, kể cả những người không gửi yêu cầu mới. Vì vậy cần phân tích tác động trước khi thêm quyền, kiểm thử SoD, có lịch triển khai, cơ chế rollback và đối soát quyền thực tế sau khi áp dụng.
+Changing permissions inside a role can affect **all members currently holding the role**, including those who did not submit a new request. Therefore, conduct impact analysis before adding permissions, test SoD, schedule rollout, prepare rollback, and reconcile actual permissions afterward.
 
-Một role không có owner hoặc không còn mục đích nghiệp vụ rõ ràng là ứng viên cần xem xét ngừng sử dụng. Không nên xóa role chỉ vì không thấy login gần đây nếu nó phục vụ quy trình chạy theo kỳ; cần đối chiếu nguồn nghiệp vụ và log hoạt động liên quan.
+A role without an owner or clear business purpose is a candidate for retirement review. Do not delete a role merely because no recent login appears if it serves periodic processes; cross-check business owners and relevant activity logs.
 
-## 14. Quy trình thực hành thiết kế role model
+## 14. Practical Process for Designing a Role Model
 
-Một dự án triển khai có thể theo các bước sau:
+An implementation project can follow these steps:
 
-| Bước | Việc thực hiện | Đầu ra |
+| Step | Activities | Output |
 |---|---|---|
-| **1. Xác định phạm vi** | Liệt kê nhóm danh tính, ứng dụng, tenant, privileged account, service account và nguồn vòng đời. | Bản đồ chủ thể, tài nguyên, owner và account scope. |
-| **2. Thu thập nhu cầu nghiệp vụ** | Phỏng vấn process owner, xác định chức năng và thao tác có xung đột. | Danh sách nhiệm vụ, action/resource và SoD. |
-| **3. Kiểm kê quyền hiện tại** | Lấy user–group–permission mapping, quyền cấp trực tiếp và quyền không sử dụng. | Entitlement inventory có nguồn và chủ sở hữu. |
-| **4. Đề xuất role** | Kết hợp top-down với bottom-up, phân tách business/technical/privileged role. | Role catalog ở trạng thái draft. |
-| **5. Thiết kế điều kiện** | Xác định eligibility, approval, ABAC, scope, expiry, inheritance và SoD. | Chính sách gán và kiểm tra truy cập. |
-| **6. Kiểm thử và pilot** | Chạy thử Joiner/Mover/Leaver, quyền hợp lệ và quyền phải từ chối. | Báo cáo test, danh sách sai lệch và đánh giá rủi ro. |
-| **7. Tích hợp triển khai** | Ánh xạ role vào IdP, SCIM/API, PAM, cloud/ứng dụng; xử lý legacy manual. | Provisioning flow có readback và audit. |
-| **8. Vận hành và tái đánh giá** | Rà soát role, entitlement, assignment, SoD, drift và role không còn owner. | Báo cáo governance, cải tiến và xử lý ngoại lệ. |
+| **1. Define scope** | List identity groups, applications, tenants, privileged accounts, service accounts, and lifecycle sources. | Map of subjects, resources, owners, and account scope. |
+| **2. Gather business needs** | Interview process owners; identify functions and conflicting operations. | List of tasks, actions/resources, and SoD rules. |
+| **3. Inventory current permissions** | Extract user–group–permission mappings, direct grants, and unused permissions. | Entitlement inventory with provenance and owners. |
+| **4. Propose roles** | Combine top-down and bottom-up; separate business/technical/privileged roles. | Draft role catalog. |
+| **5. Design conditions** | Define eligibility, approvals, ABAC, scope, expiry, inheritance, and SoD. | Assignment and access-check policies. |
+| **6. Test and pilot** | Dry-run Joiner/Mover/Leaver, allowed permissions, and denied permissions. | Test report, drift list, and risk assessment. |
+| **7. Integrate and deploy** | Map roles into IdP, SCIM/API, PAM, cloud/apps; address manual legacy apps. | Provisioning flows with readback and audit. |
+| **8. Operate and recertify** | Review roles, entitlements, assignments, SoD, drift, and ownerless roles. | Governance reports, improvements, and exception handling. |
 
-### Các tình huống cần kiểm thử
+### Test Scenarios Required
 
-Ít nhất nên có:
+At minimum, include:
 
-1. Joiner có đủ thuộc tính nhưng **chưa được phê duyệt** role nhạy cảm → không được cấp role.
-2. Joiner được duyệt role đọc báo cáo theo tenant A → không thể xem tenant B.
-3. Mover từ `EXPENSE_APPROVER` sang `PAYMENT_EXECUTOR` → không có khoảng thời gian giữ hai quyền xung đột.
-4. Leaver → role bị thu hồi tại cả IdP và ứng dụng; account local hoặc quyền cấp trực tiếp không bị bỏ sót.
-5. Role assignment hết hạn → quyền ở đích được thu hồi và xác minh.
-6. Đổi entitlement mapping của role → các thành viên hiện tại chỉ nhận quyền đã được owner chấp thuận.
-7. HRIS báo `ACTIVE` nhưng `securityHold=true` → không có truy cập hiệu lực.
-8. Workload owner nghỉ việc → yêu cầu chuyển owner và rà soát credential, không mất kiểm soát account dịch vụ.
-9. Sự kiện đến trễ/trùng hoặc SCIM/API trả lỗi → IAM không lặng lẽ xác nhận quyền đã thay đổi thành công.
+1. Joiner has eligible attributes but **lacks approval** for a sensitive role → role must not be granted.
+2. Joiner is approved for report-reading role in tenant A → cannot view tenant B.
+3. Mover from `EXPENSE_APPROVER` to `PAYMENT_EXECUTOR` → no overlap window holding both conflicting privileges.
+4. Leaver → roles revoked at both IdP and applications; local accounts or direct grants are not missed.
+5. Role assignment expires → permissions at target are revoked and verified.
+6. Role entitlement mapping changes → existing members receive only owner-approved permissions.
+7. HRIS reports `ACTIVE` while `securityHold=true` → no effective access.
+8. Workload owner leaves → triggers owner transfer and credential review without losing control of the service account.
+9. Late/duplicate events or SCIM/API errors → IAM does not silently mark permission changes as successful.
 
-## 15. Chỉ số đánh giá chất lượng role model
+## 15. Metrics for Evaluating Role Model Quality
 
-| Chỉ số | Ý nghĩa quản trị |
+| Metric | Governance Meaning |
 |---|---|
-| **Role coverage** | Tỷ lệ entitlement/assignment nằm trong role được phê duyệt so với quyền cấp trực tiếp chưa giải thích được. |
-| **Owner coverage** | Tỷ lệ role có owner nghiệp vụ và owner kỹ thuật còn hiệu lực. |
-| **Role assignment accuracy** | Tỷ lệ assignment đang tồn tại thỏa eligibility, scope, phê duyệt và expiry. |
-| **Privilege creep / Mover drift** | Quyền cũ còn lại sau thay đổi vai trò; đo cả số lượng và thời gian tồn dư. |
-| **SoD violation rate** | Các xung đột quyền thực tế hoặc giao dịch chưa được xử lý và phân loại rủi ro. |
-| **Role proliferation** | Số role mới, role chỉ có một thành viên, role gần trùng nhau hoặc role không có người dùng. |
-| **Access review completion** | Tỷ lệ review hoàn thành đúng hạn và hành động thu hồi được thực thi thật. |
-| **Leaver deprovision latency** | Thời gian từ mốc Leaver hiệu lực đến khi entitlement ở các đích được xác minh đã thu hồi. |
-| **Provisioning/reconciliation drift** | Chênh lệch giữa role/entitlement mong muốn và quyền thực tế tại ứng dụng. |
+| **Role coverage** | Ratio of entitlements/assignments governed by approved roles vs. unexplained direct grants. |
+| **Owner coverage** | Percentage of active roles with valid business and technical owners. |
+| **Role assignment accuracy** | Percentage of existing assignments meeting eligibility, scope, approval, and expiry. |
+| **Privilege creep / Mover drift** | Old permissions remaining after role changes; measure both count and residual duration. |
+| **SoD violation rate** | Unresolved permission or transaction conflicts, categorized by risk. |
+| **Role proliferation** | New roles, single-member roles, near-duplicate roles, or unused roles. |
+| **Access review completion** | Percentage of reviews completed on time with revocations actually executed. |
+| **Leaver deprovision latency** | Time from effective Leaver milestone until entitlements at targets are verified revoked. |
+| **Provisioning/reconciliation drift** | Discrepancy between desired roles/entitlements and actual permissions in applications. |
 
-Không nên tối ưu **số role càng ít càng tốt** mà bất chấp ý nghĩa nghiệp vụ; cũng không nên tối ưu **số role càng nhiều càng chi tiết**. Tiêu chí chính là các role đủ rõ để kiểm toán, ít trùng lặp, phản ánh công việc và có thể thực thi ổn định.
+Do not optimize for **as few roles as possible** at the expense of business meaning; nor optimize for **maximally granular roles**. The primary criterion is roles clear enough to audit, with minimal duplication, reflecting actual work, and enforceable reliably.
 
-## 16. Sai lầm thường gặp
+## 16. Common Pitfalls
 
-- **Role bằng chức danh nhân sự:** tự động gán đặc quyền cho mọi người có cùng job title, dù nhiệm vụ thực tế khác nhau.
-- **Role bằng group kỹ thuật:** không biết group cấp quyền gì, ai chịu trách nhiệm và vì sao một role cần nó.
-- **Sao chép entitlement hiện tại để tạo role chuẩn:** hợp thức hóa cả những quyền tồn dư từ lịch sử.
-- **Gộp mọi scope vào một role rộng:** `ADMIN` có quyền trên nhiều tenant hoặc production dù chỉ cần một môi trường.
-- **Role explosion:** mỗi tổ hợp chức danh–đơn vị–dự án thành một role riêng thay vì dùng ABAC hoặc role assignment có scope.
-- **Kế thừa role không kiểm tra quyền hiệu lực:** role cha hoặc nhóm lồng nhau có thể mang thêm quyền nguy hiểm.
-- **Chỉ kiểm tra SoD lúc cấp role:** bỏ sót xung đột phát sinh từ role kế thừa, quyền trực tiếp và giao dịch thực tế.
-- **Chỉ thêm role khi Mover:** quyền của vị trí cũ không được thu hồi, tích lũy thành privilege creep.
-- **Đánh dấu thu hồi thành công khi đã gửi SCIM:** ứng dụng đích có thể lỗi, chưa xử lý hoặc vẫn còn account local.
-- **Dùng role người dùng cho service account:** thay đổi nhân sự làm gián đoạn workload hoặc bỏ qua vòng đời đặc thù của dịch vụ.
-- **Không quản trị thay đổi role:** thêm một entitlement vào role có thể mở rộng quyền của hàng trăm người mà không có phê duyệt.
+- **Roles equal HR job titles:** automatically granting privileges to everyone with the same title even when actual duties differ.
+- **Roles equal technical groups:** no visibility into what permissions the group grants, who is accountable, or why a role needs it.
+- **Copying current entitlements to create standard roles:** legitimizing historical residual permissions.
+- **Bundling all scopes into one broad role:** `ADMIN` granting access across multiple tenants or production when only one environment is needed.
+- **Role explosion:** creating a dedicated role for every title–unit–project combination instead of using ABAC or scoped role assignments.
+- **Role inheritance without checking effective permissions:** parent roles or nested groups may carry dangerous extra permissions.
+- **Checking SoD only at role assignment time:** missing conflicts arising from inherited roles, direct grants, and actual transactions.
+- **Only adding roles on Mover:** permissions from the old position are not revoked, accumulating into privilege creep.
+- **Marking revocation successful upon sending SCIM:** the target app may fail, delay processing, or still hold local accounts.
+- **Using human roles for service accounts:** personnel changes disrupt workloads or bypass service-specific lifecycles.
+- **Ungoverned role changes:** adding one entitlement to a role can expand permissions for hundreds of people without approval.
 
-## 17. Bài tập áp dụng
+## 17. Applied Exercise
 
-Một công ty có hệ thống yêu cầu chi phí, công cụ báo cáo tài chính và môi trường cloud. Các nhóm người dùng gồm nhân viên thông thường, trưởng bộ phận, nhân viên thanh toán, kiểm toán nội bộ và kỹ sư vận hành. Doanh nghiệp có quy định người tạo khoản chi không được tự phê duyệt và người phê duyệt không được đồng thời thực hiện thanh toán. Một kỹ sư vận hành chỉ cần quyền quản trị cloud production trong thời gian khắc phục sự cố.
+A company has an expense claim system, a financial reporting tool, and a cloud environment. User groups include standard employees, department heads, payment staff, internal auditors, and operations engineers. Corporate policy dictates that claim creators cannot self-approve, and approvers cannot simultaneously execute payments. An operations engineer needs production cloud admin rights only during incident remediation.
 
-Hãy thiết kế role model ở mức đủ để đưa vào catalog:
+Design a role model detailed enough to enter into a catalog:
 
-1. Đề xuất **5–7 role** với `roleId`, mục đích, owner, entitlement và scope rõ ràng; tách ít nhất một business role và một technical role.
-2. Quy định vai trò nào cấp theo birthright, vai trò nào phải phê duyệt và vai trò nào cần expiry ngắn.
-3. Viết ít nhất **hai ràng buộc SoD**, gồm một static SoD và một dynamic SoD trên từng giao dịch.
-4. Minh họa điều kiện ABAC cho phê duyệt khoản chi theo tenant, hạn mức và người tạo phiếu.
-5. Trình bày quy trình Mover khi một nhân viên chuyển từ phê duyệt sang thanh toán, bảo đảm không giữ hai quyền xung đột trong quá trình chuyển.
-6. Mô tả cách IAM xác minh Leaver đã thu hồi quyền tại IdP, ứng dụng hỗ trợ SCIM và cloud cấp quyền trực tiếp.
-7. Đề xuất ba chỉ số đo lường để phát hiện role drift, SoD và quyền tồn dư.
+1. Propose **5–7 roles** with clear `roleId`, purpose, owner, entitlements, and scope; separate at least one business role and one technical role.
+2. Specify which roles are granted by birthright, which require approval, and which require short expiration.
+3. Write at least **two SoD constraints**, including one static SoD and one per-transaction dynamic SoD.
+4. Illustrate ABAC conditions for expense approval by tenant, monetary limit, and claim creator.
+5. Present the Mover workflow when an employee moves from approval to payment execution, ensuring both conflicting permissions are never held simultaneously during transition.
+6. Describe how IAM verifies Leaver has revoked permissions across the IdP, SCIM-enabled apps, and directly provisioned cloud permissions.
+7. Propose three metrics to detect role drift, SoD violations, and residual access.
 
-**Tiêu chí đánh giá:** mọi role có mục đích nghiệp vụ, owner, scope và tập quyền tối thiểu; eligibility không bị nhầm với phê duyệt; giới hạn tenant/tài nguyên được thực thi; có kiểm soát xung đột nhiệm vụ; Mover/Leaver dẫn đến thay đổi quyền thực tế và bằng chứng đối soát; account đặc quyền và phi con người có vòng đời phù hợp.
+**Evaluation criteria:** every role has a business purpose, owner, scope, and minimal permission set; eligibility is not confused with approval; tenant/resource limits are enforced; separation of duties controls exist; Mover/Leaver result in actual permission changes and reconciliation evidence; privileged and non-human accounts have appropriate lifecycles.
 
-Role model hoàn chỉnh giúp chương trình IAM giải thích **ai có quyền gì, vì sao có quyền đó, ai chịu trách nhiệm và khi nào quyền phải chấm dứt**. Khi các quy tắc này gắn chặt với nguồn danh tính, account scope và luồng JML, tổ chức mới có nền tảng đáng tin cậy để tự động hóa cấp quyền, kiểm toán và giảm quyền truy cập tồn dư.
+A complete role model enables the IAM program to explain **who has what permissions, why they have them, who is accountable, and when those permissions must end**. When these rules are tightly coupled with identity sources, account scope, and JML flows, the organization gains a trustworthy foundation for automating provisioning, auditing, and reducing residual access.

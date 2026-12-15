@@ -1,321 +1,321 @@
 # Service account interactive login
 
-Một service account được tạo để chạy tác vụ xử lý hóa đơn. Sau vài lần xử lý sự cố, đội vận hành bắt đầu dùng chính account đó để đăng nhập máy chủ, mở terminal và sửa dữ liệu. Tài khoản dành cho workload dần trở thành một tài khoản dùng chung của cả đội.
+A service account was created to run an invoice processing task. After several incident responses, operations began using that same account to log into servers, open terminals, and edit data. The workload account gradually became a shared team account.
 
-Dịch vụ vẫn chạy, nhưng một truy vấn mang tên service account có thể đến từ chương trình, từ một kỹ sư hay từ người đã lấy được credential. Khả năng phân biệt các nguồn hành động bị suy giảm, quyền của ứng dụng trở thành quyền thao tác tùy ý của người đang cầm credential.
+The service still runs, yet a query bearing the service account's name could come from the program, an engineer, or someone who obtained the credential. The ability to distinguish action sources degrades, and application permissions turn into arbitrary manual permissions for anyone holding the credential.
 
-Trong quản lý truy cập đặc quyền — Privileged Access Management, viết tắt là PAM — **service account interactive login** là vấn đề kiểm soát việc con người hoặc phiên tương tác sử dụng danh tính dành cho dịch vụ. Thiết kế cần bảo vệ ranh giới đó mà không vô tình chặn các kiểu đăng nhập mà workload thực sự cần.
+In Privileged Access Management (PAM), **service account interactive login** is the problem of controlling humans or interactive sessions using an identity meant for a service. The design must protect that boundary without accidentally blocking login types the workload genuinely needs.
 
-Bài học này tập trung vào việc nhận diện bề mặt đăng nhập, xây dựng chính sách, triển khai hạn chế theo nền tảng, kiểm thử và giữ bằng chứng vận hành. Tên account bắt đầu bằng `svc_` hay việc không có cửa sổ terminal đều chưa đủ chứng minh ranh giới đã được thực thi.
+This lesson focuses on identifying login surfaces, crafting policies, implementing platform-specific restrictions, testing, and retaining operational evidence. An account name starting with `svc_` or lacking a terminal window is insufficient proof that the boundary is enforced.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt đăng nhập tương tác, xác thực của dịch vụ và thao tác của con người dưới danh tính dịch vụ.
-- Lập ma trận đường truy cập được phép và bị cấm cho một service account.
-- Giải thích vì sao khóa password, chặn một giao thức hoặc tắt terminal chưa đủ.
-- Thiết kế đường chẩn đoán bằng danh tính cá nhân, quyền tối thiểu và bằng chứng truy vết.
-- Xây dựng quy trình ngoại lệ có thời hạn khi thật sự phải sử dụng danh tính runtime.
-- Kiểm tra cả việc truy cập bị từ chối và việc workload hợp lệ tiếp tục hoạt động.
+- Distinguish interactive logins, service authentication, and human operations under a service identity.
+- Build an allowed and denied access-path matrix for a service account.
+- Explain why locking passwords, blocking one protocol, or disabling terminals is insufficient.
+- Design diagnostic paths using personal identities, least privilege, and traceable evidence.
+- Establish a time-bound exception workflow when runtime identity usage is genuinely unavoidable.
+- Verify both that unauthorized access is denied and that legitimate workloads continue running.
 
-## 2. Interactive login nghĩa là gì?
+## 2. What does interactive login mean?
 
-Đăng nhập tương tác thường là phiên trong đó một người xác thực rồi điều khiển môi trường theo từng thao tác: đăng nhập console, mở desktop từ xa hoặc mở shell.
+Interactive login is typically a session in which a human authenticates and drives the environment step by step: console login, remote desktop, or opening a shell.
 
-Tuy nhiên, mục tiêu bảo vệ không nên dừng ở định nghĩa có màn hình hay có terminal. Điều cần kiểm soát rộng hơn là:
+However, protection goals should not stop at whether a screen or terminal exists. The broader control question is:
 
-> Ai có thể trực tiếp thực hiện hành động tùy ý dưới danh tính service account, qua đường nào và với bằng chứng nào?
+> Who can directly execute arbitrary actions under the service account identity, through which paths, and with what evidence?
 
-Một người chạy lệnh từ xa mà không yêu cầu terminal vẫn có thể sử dụng quyền của service account. Một người mở phiên database bằng credential của ứng dụng cũng đang sử dụng danh tính ứng dụng, dù không đăng nhập hệ điều hành.
+Someone running remote commands without requesting a terminal can still exercise service account privileges. Someone opening a database session with application credentials is also using the application identity, even without logging into the OS.
 
-Ngược lại, tiến trình dịch vụ xác thực tự động tới database không phải là phiên người dùng chỉ vì hệ thống đích tạo một phiên kết nối.
+Conversely, a service process authenticating automatically to a database is not a human session merely because the target system creates a connection session.
 
-Cần phân biệt hai lớp:
+Distinguish two layers:
 
-| Lớp xem xét | Câu hỏi | Ví dụ |
+| Inspection layer | Question | Example |
 | --- | --- | --- |
-| Kiểu đăng nhập do nền tảng phân loại | Đây là console, remote interactive, service, batch hay network? | Một dịch vụ được trình quản lý dịch vụ khởi động |
-| Mục đích và khả năng điều khiển | Ai đang ra quyết định và có thể làm gì dưới principal đó? | Một kỹ sư dùng credential runtime để sửa bản ghi |
+| Platform-classified login type | Is this console, remote interactive, service, batch, or network? | A service started by the service manager |
+| Purpose and control capability | Who makes decisions and what can they do under that principal? | An engineer using runtime credentials to edit records |
 
-Kiểu đăng nhập là dữ liệu kỹ thuật quan trọng. Nó không tự giải thích toàn bộ ý định hoặc mức quyền của người đang sử dụng đường truy cập.
+Login type is important technical data. It does not by itself explain the full intent or privilege level of the party using the access path.
 
-## 3. Bốn danh tính cần tách rõ
+## 3. Four identities to separate clearly
 
-Giả sử ứng dụng `invoice-worker` chạy ở production:
+Suppose the `invoice-worker` application runs in production:
 
-1. **Người vận hành** có tài khoản cá nhân để được xác thực và quy trách nhiệm.
-2. **Danh tính quản trị được nâng quyền** cho phép người đó thực hiện tác vụ đã được duyệt trong một khoảng thời gian.
-3. **Danh tính hệ điều hành của service** xác định quyền cục bộ của tiến trình.
-4. **Danh tính truy cập tài nguyên đích** xác định quyền với database, API hoặc kho lưu trữ.
+1. **The operator** has a personal account for authentication and accountability.
+2. **An elevated administrative identity** lets that person perform approved tasks within a time window.
+3. **The service's OS identity** determines the process's local permissions.
+4. **The target resource access identity** determines permissions on databases, APIs, or storage.
 
-Các lớp có thể liên quan nhưng không nên bị coi là một account duy nhất.
+These layers may relate, yet should not be treated as a single account.
 
-Một người được phép xem log không mặc nhiên được lấy credential runtime. Một account chạy service không mặc nhiên cần quyền RDP hoặc SSH. Một service không cần quyền quản trị máy chủ chỉ vì người vận hành đôi khi cần quyền đó để sửa sự cố.
+Someone allowed to view logs does not implicitly gain runtime credentials. An account running a service does not implicitly need RDP or SSH rights. A service does not need server admin rights merely because operators occasionally need those rights to resolve incidents.
 
-Nếu workload phải truy cập nhiều hệ thống bằng nhiều principal, chính sách interactive login phải xem xét từng principal. Chặn shell của user hệ điều hành không chặn việc sử dụng một API key đã bị sao chép.
+If a workload accesses multiple systems with multiple principals, interactive login policy must inspect every principal. Blocking an OS user's shell does not block using a copied API key.
 
-## 4. Vì sao hạn chế interactive login của service account?
+## 4. Why restrict service account interactive login?
 
-### 4.1. Giữ khả năng quy trách nhiệm
+### 4.1. Preserve accountability
 
-Nếu ba người cùng đăng nhập bằng `svc_invoice_prod`, log hệ thống đích có thể chỉ ghi `svc_invoice_prod`.
+If three people log in using `svc_invoice_prod`, target system logs may only record `svc_invoice_prod`.
 
-Một cổng PAM có thể bổ sung bằng chứng về người mở phiên, phê duyệt và nội dung thao tác. Tuy nhiên, điều đó không có nghĩa mọi đường truy cập trực tiếp khác tự được kiểm soát. Nếu credential có thể được dùng ngoài cổng, chuỗi quy trách nhiệm vẫn có khoảng trống.
+A PAM gateway can add evidence of who opened the session, approvals, and session actions. However, that does not mean all direct access paths are controlled. If credentials can be used outside the gateway, the accountability chain still has gaps.
 
-Ưu tiên để người vận hành sử dụng danh tính cá nhân và quyền phù hợp thay vì mượn danh tính của workload.
+Prefer operators using personal identities and appropriate permissions rather than borrowing the workload's identity.
 
-### 4.2. Giảm đường sử dụng credential bị lộ
+### 4.2. Reduce abuse paths for exposed credentials
 
-Credential runtime bị lộ đã là sự cố cần xử lý. Nếu account còn được phép mở shell hoặc desktop, kẻ tấn công có thêm cách dùng credential đó để điều khiển môi trường.
+An exposed runtime credential is already an incident to handle. If the account is also permitted to open shells or desktops, attackers gain extra ways to use that credential to control the environment.
 
-Chặn những đường không cần thiết giúp giảm bề mặt sử dụng. Nó không làm credential bị lộ trở nên vô hại: quyền API, database hoặc các tài nguyên khác vẫn phải được đánh giá.
+Blocking unnecessary paths shrinks the usable surface. It does not render exposed credentials harmless: API, database, or other resource permissions must still be evaluated.
 
-### 4.3. Tránh mở rộng quyền vì nhu cầu thao tác tay
+### 4.3. Avoid expanding privileges for manual tasks
 
-Một service chỉ cần đọc hàng đợi và ghi kết quả. Khi con người dùng account đó để sửa cấu hình, họ có thể yêu cầu cấp thêm quyền ghi file, quyền sửa database hoặc quyền quản lý tiến trình.
+A service only needs to read a queue and write results. When humans use that account to edit configs, they may request file write rights, database edit rights, or process management rights.
 
-Theo thời gian, phạm vi runtime tăng để phục vụ công việc của con người. Tách đường vận hành giúp quyền service bám sát nhiệm vụ tự động.
+Over time, runtime scope grows to serve human work. Separating operational paths keeps service permissions aligned with automated tasks.
 
-### 4.4. Giữ credential trong đường cấp phát dự kiến
+### 4.4. Keep credentials within intended delivery paths
 
-Mỗi lần gửi password qua tin nhắn, sao chép key sang laptop hoặc lưu token vào công cụ cá nhân đều tạo thêm nơi cần kiểm soát.
+Every time a password is sent over chat, a key is copied to a laptop, or a token is saved in a personal tool, another location requiring control is created.
 
-Quản lý credential qua vault hoặc nền tảng danh tính chỉ có hiệu quả nếu quyền đọc và cách sử dụng credential cũng được giới hạn. Không nên coi nút “checkout password” là đường vận hành mặc định chỉ vì sản phẩm PAM hỗ trợ.
+Managing credentials via a vault or identity platform works only when read permissions and credential usage are also restricted. Do not treat a “checkout password” button as the default operational path simply because a PAM product offers it.
 
-## 5. Chính sách mặc định và phạm vi áp dụng
+## 5. Default policy and applicability scope
 
-Một chính sách hợp lý có thể diễn đạt như sau:
+A sound policy can be stated as:
 
-> Service account chỉ được sử dụng qua các đường thực thi đã xác định cho workload. Đăng nhập tương tác và sử dụng trực tiếp bởi con người bị hạn chế theo khả năng nền tảng. Mọi ngoại lệ phải có người chịu trách nhiệm, phạm vi, thời hạn và bằng chứng.
+> Service accounts may only be used through execution paths defined for workloads. Interactive login and direct human usage are restricted per platform capabilities. Every exception must have an accountable owner, scope, time limit, and evidence.
 
-Chính sách cần nêu rõ:
+Policies should clearly specify:
 
-- Account nào thuộc phạm vi service account.
-- Workload, môi trường và máy nào được sử dụng account.
-- Kiểu đăng nhập hoặc đường xác thực được phép.
-- Kiểu đăng nhập hoặc đường xác thực bị cấm.
-- Ai quản lý cấu hình và credential.
-- Đường chẩn đoán thay thế cho người vận hành.
-- Cách cấp và thu hồi ngoại lệ.
-- Bằng chứng cần giữ và người kiểm tra kết quả.
+- Which accounts fall under service account scope.
+- Which workloads, environments, and hosts may use the account.
+- Permitted login types or authentication paths.
+- Prohibited login types or authentication paths.
+- Who manages configurations and credentials.
+- Alternative diagnostic paths for operators.
+- How exceptions are granted and revoked.
+- Evidence to retain and who verifies outcomes.
 
-Không áp dụng máy móc một cấu hình duy nhất cho mọi hệ thống. Một service chạy liên tục, một job theo lịch và một tích hợp chỉ gọi API có nhu cầu đăng nhập khác nhau.
+Do not mechanically apply a single configuration across every system. Continuous services, scheduled jobs, and API-only integrations have different login requirements.
 
-Account cũng không nên được phép dùng trên mọi máy chỉ vì nó là account dịch vụ của tổ chức. Phạm vi máy và workload được sử dụng là một ranh giới riêng.
+Nor should an account be allowed on every host merely because it is an organizational service account. Which hosts and workloads may use it is a separate boundary.
 
-## 6. Xây dựng ma trận đường truy cập
+## 6. Building an access-path matrix
 
-Trước khi thay đổi cấu hình, lập ma trận cho từng account hoặc nhóm account có cùng đặc tính.
+Before changing configs, build a matrix for each account or group of accounts with shared characteristics.
 
-Ví dụ minh họa cho `svc_invoice_prod`:
+Illustrative example for `svc_invoice_prod`:
 
-| Đường sử dụng | Nhu cầu thực tế | Quyết định thiết kế | Bằng chứng cần có |
+| Usage path | Actual need | Design decision | Required evidence |
 | --- | --- | --- | --- |
-| Trình quản lý dịch vụ khởi động tiến trình | Có | Cho phép đúng máy và cấu hình đã duyệt | Log khởi động và principal của tiến trình |
-| Bộ lập lịch chạy job dọn dẹp | Chưa rõ | Xác minh phụ thuộc trước khi quyết định | Hồ sơ job, quyền và chủ sở hữu |
-| Console cục bộ | Không | Từ chối | Kết quả thử từ chối và chính sách hiệu lực |
-| Desktop từ xa | Không | Từ chối | Log đường đăng nhập tương ứng |
-| SSH shell | Không | Từ chối | Kiểm thử SSH và cấu hình đang áp dụng |
-| SSH chạy lệnh không có terminal | Không | Từ chối nếu không thuộc tích hợp hợp lệ | Kiểm thử đúng đường lệnh từ xa |
-| API nghiệp vụ từ runtime | Có | Cho phép quyền tối thiểu | Principal, tài nguyên và kết quả ở hệ thống đích |
-| Công cụ cá nhân kết nối database bằng credential runtime | Không | Hạn chế bằng các lớp kiểm soát khả dụng | Quyền lấy credential, đường mạng và audit database |
-| Người vận hành đọc log bằng account riêng | Có | Cho phép theo vai trò | Định danh người, quyền và phạm vi log |
+| Service manager starts process | Yes | Allow on approved hosts and configs | Startup logs and process principal |
+| Scheduler runs cleanup job | Unclear | Verify dependencies before deciding | Job record, permissions, and owner |
+| Local console | No | Deny | Denial test result and effective policy |
+| Remote desktop | No | Deny | Logs for corresponding login path |
+| SSH shell | No | Deny | SSH tests and applied config |
+| Non-TTY remote SSH command | No | Deny unless part of valid integration | Tests on exact remote-command path |
+| Business API from runtime | Yes | Allow least privilege | Principal, resource, and target system outcomes |
+| Personal tool connecting to database with runtime credentials | No | Restrict using available control layers | Credential read rights, network path, and DB audit |
+| Operator reading logs via personal account | Yes | Allow per role | Human identity, permissions, and log scope |
 
-“Chưa rõ” là kết quả cần điều tra, không phải lý do để cho phép mọi đường. Nhưng cũng không nên chặn ngay trên production trước khi biết tác động tới job hoặc dịch vụ liên quan.
+“Unclear” is a finding needing investigation, not a reason to allow every path. Yet do not immediately block in production before knowing the impact on related jobs or services.
 
-Ma trận phải phản ánh cả đường chính và đường dự phòng, bao gồm host khôi phục, nút failover và tác vụ ít chạy.
+The matrix must reflect both primary and standby paths, including recovery hosts, failover nodes, and infrequent tasks.
 
-## 7. Kiểm soát trên Windows: phân biệt quyền đăng nhập
+## 7. Controls on Windows: distinguishing logon rights
 
-Trên Windows, quyền đăng nhập cục bộ, đăng nhập qua Remote Desktop, chạy như dịch vụ, chạy dạng batch và truy cập qua mạng là các quyền khác nhau. Chính sách phải bám vào nhu cầu thực tế của workload.
+On Windows, local logon, Remote Desktop logon, running as a service, running as a batch job, and network access are distinct rights. Policy must follow actual workload needs.
 
-Các tên quyền thường gặp gồm:
+Common right names include:
 
-| Nhóm quyền | Mục đích cần phân biệt |
-| --- | --- |
-| Log on locally / Deny log on locally | Đăng nhập tương tác tại máy |
-| Log on through Remote Desktop Services / quyền từ chối tương ứng | Phiên tương tác qua Remote Desktop |
-| Log on as a service / quyền từ chối tương ứng | Khởi chạy dưới cơ chế dịch vụ |
-| Log on as a batch job / quyền từ chối tương ứng | Thực thi qua cơ chế batch như tác vụ phù hợp |
-| Access this computer from the network / quyền từ chối tương ứng | Truy cập máy qua cơ chế mạng tương ứng |
+| Right group | Purpose to distinguish |
+|---|---|
+| Log on locally / Deny log on locally | Interactive login at the machine |
+| Log on through Remote Desktop Services / corresponding deny right | Interactive sessions via Remote Desktop |
+| Log on as a service / corresponding deny right | Launching via the service mechanism |
+| Log on as a batch job / corresponding deny right | Executing via batch mechanisms as appropriate tasks |
+| Access this computer from the network / corresponding deny right | Accessing the machine via corresponding network mechanisms |
 
-Bảng này giải thích sự khác biệt về phạm vi, không phải bộ cấu hình có thể áp dụng nguyên xi cho mọi máy.
+This table explains scope differences, not a configuration bundle to copy verbatim onto every host.
 
-### 7.1. Không đồng nhất “deny interactive” với vô hiệu hóa account
+### 7.1. Do not equate “deny interactive” with disabling the account
 
-Vô hiệu hóa account hoặc thu hồi mọi quyền đăng nhập có thể làm service ngừng hoạt động.
+Disabling an account or revoking all logon rights can stop the service from running.
 
-Mục tiêu là từ chối những kiểu đăng nhập không cần thiết trong khi duy trì kiểu đăng nhập hợp lệ. Ví dụ, service cần quyền chạy như dịch vụ nhưng không cần quyền mở desktop.
+The goal is denying unnecessary logon types while preserving legitimate logon types. For example, a service needs the log-on-as-a-service right without needing desktop login rights.
 
-Đối với job theo lịch, cần xác định cơ chế thực thi cụ thể. Không mặc định rằng mọi tác vụ tự động đều dùng cùng kiểu đăng nhập với service chạy liên tục.
+For scheduled jobs, identify the exact execution mechanism. Do not assume all automated tasks use the same logon type as continuously running services.
 
-### 7.2. Tính đến quyền hiệu lực và nhóm lồng nhau
+### 7.2. Account for effective rights and nested groups
 
-Một account có thể nhận quyền thông qua nhiều nhóm, chính sách máy và chính sách tập trung. Các quyền từ chối có thể làm quyền cho phép tương ứng không còn hiệu lực.
+An account may receive rights through multiple groups, local machine policies, and centralized policies. Deny rights can override corresponding allow rights.
 
-Do đó, cần đánh giá kết quả cuối cùng trên máy đích thay vì chỉ nhìn một nhóm vừa thêm. Một thay đổi trên nhóm lớn có thể ảnh hưởng nhiều service ngoài phạm vi dự kiến.
+Therefore, evaluate the resulting state on target machines rather than looking only at one newly added group. Changing a broad group can affect many services outside intended scope.
 
-Không dùng nhóm chứa toàn bộ người dùng hoặc toàn bộ account máy làm mục tiêu thay đổi nếu chưa xác định chính xác thành viên và hệ quả.
+Do not target groups containing all users or all service accounts without verifying exact members and consequences.
 
-### 7.3. Quyền network không phải bản sao của quyền interactive
+### 7.3. Network rights are not copies of interactive rights
 
-Một service có thể cần truy cập tài nguyên mạng. Từ chối đăng nhập tương tác không tự bao phủ mọi truy cập mạng; ngược lại, chặn quyền mạng quá rộng có thể làm workload mất truy cập hợp lệ.
+A service may need to access network resources. Denying interactive login does not automatically cover all network access; conversely, blocking network rights too broadly can break legitimate workload access.
 
-Cần thử đúng giao thức và hệ thống đích trong ma trận. Nếu workload dùng cơ chế nhận dạng khác nhau giữa máy cục bộ và máy từ xa, phải ghi lại principal mà phía từ xa thực sự thấy.
+Test exact protocols and target systems in the matrix. If a workload uses different identity representations locally vs. remotely, record the principal the remote side actually sees.
 
-### 7.4. Kiểm tra lại sau khi chính sách được áp dụng
+### 7.4. Re-verify after policy application
 
-Quy trình kiểm tra cần xác minh:
+Verification workflows must check:
 
-- Chính sách đã tới đúng máy.
-- Account và nhóm nhận cấu hình đúng.
-- Đăng nhập tương tác mới bị từ chối.
-- Dịch vụ và job hợp lệ khởi động được.
-- Các phiên hoặc tiến trình cũ được xử lý theo kế hoạch.
+- Policy reached the intended hosts.
+- Target accounts and groups received proper settings.
+- New interactive logins are denied.
+- Legitimate services and jobs start successfully.
+- Existing sessions or old processes are handled per plan.
 
-Một thay đổi chính sách không nhất thiết kết thúc mọi phiên đã tồn tại. Kế hoạch phải xem xét cả trạng thái mới và trạng thái đang chạy.
+A policy change does not necessarily terminate all existing sessions. Plans must account for both new states and running states.
 
-## 8. Kiểm soát trên Linux/Unix: shell, SSH và chuyển user
+## 8. Controls on Linux/Unix: shell, SSH, and user switching
 
-Ở môi trường Linux/Unix, nhiều lớp tham gia vào việc một người có thể thực hiện hành động dưới UID của service.
+In Linux/Unix environments, multiple layers affect whether someone can act under a service's UID.
 
-### 8.1. Shell không cho đăng nhập
+### 8.1. Non-login shells
 
-Một account dịch vụ có thể được đặt shell từ chối đăng nhập nếu workload không cần shell đăng nhập. Tên và đường dẫn chương trình như `nologin` phụ thuộc hệ thống.
+A service account can be assigned a non-login shell if the workload does not need a login shell. Specific names and paths like `nologin` depend on the system.
 
-Điều đó không đồng nghĩa tiến trình không thể chạy dưới UID đó. Trình quản lý dịch vụ có thể khởi động một executable trực tiếp mà không cần phiên đăng nhập tương tác.
+That does not mean processes cannot run under that UID. The service manager can launch an executable directly without an interactive login session.
 
-Cũng không được suy ngược rằng shell từ chối đăng nhập sẽ chặn mọi cơ chế thực thi. Một đường chạy tác vụ, subsystem hoặc công cụ quản trị có thể áp dụng cơ chế khác.
+Nor should you infer backwards that a non-login shell blocks all execution mechanisms. Task runners, subsystems, or administrative tools may use different mechanisms.
 
-### 8.2. Khóa password không phải thu hồi mọi credential
+### 8.2. Locking passwords does not revoke all credentials
 
-Khóa khả năng xác thực bằng password không tự động chứng minh rằng SSH key, chứng thư, token, quan hệ tin cậy hoặc quyền chuyển user đã bị vô hiệu hóa.
+Locking password authentication does not automatically prove SSH keys, certificates, tokens, trust relationships, or user-switching permissions are disabled.
 
-Cần đánh giá từng đường mà host thực sự bật. Không coi trạng thái password là kết luận cho toàn bộ account.
+Evaluate every path actually enabled on the host. Do not treat password status as a conclusion for the entire account.
 
-### 8.3. SSH có nhiều chế độ sử dụng
+### 8.3. SSH has multiple usage modes
 
-Phân biệt:
+Distinguish:
 
-- Shell tương tác.
-- Thực thi lệnh từ xa không cấp terminal.
-- Chuyển tiếp kết nối.
-- Chuyển tệp hoặc subsystem.
-- Các tích hợp tự động được cấu hình riêng.
+- Interactive shell.
+- Remote command execution without a TTY.
+- Connection forwarding.
+- File transfer or subsystems.
+- Custom configured automated integrations.
 
-Chỉ chặn cấp terminal không có nghĩa đã chặn lệnh từ xa. Chỉ chặn password không có nghĩa đã chặn key. Một luồng chuyển tệp tự động có thể cần thiết nhưng không nên vì thế được cấp shell tùy ý.
+Blocking TTY allocation alone does not mean remote commands are blocked. Blocking passwords alone does not mean keys are blocked. Automated file transfers may be needed, yet should not justify arbitrary shells.
 
-Cần đối chiếu cấu hình SSH hiệu lực, điều kiện theo account hoặc nguồn kết nối và cơ chế xác thực đang dùng. Nếu có ngoại lệ cho tích hợp, giới hạn đúng hành động và nguồn sử dụng mà nền tảng hỗ trợ.
+Reconcile effective SSH config, per-account or source-address conditions, and active authentication mechanisms. If exceptions exist for integrations, restrict exact actions and usage sources as supported by the platform.
 
-### 8.4. Quyền chuyển sang UID service
+### 8.4. Permissions to switch to the service UID
 
-Người có quyền phù hợp có thể dùng công cụ nâng quyền hoặc công cụ quản trị để chạy tiến trình dưới UID service mà không biết password của service.
+Someone with appropriate rights can use privilege elevation or administrative tools to run processes under the service UID without knowing the service's password.
 
-Bởi vậy, phải xem xét:
+Therefore, examine:
 
-- Ai được chuyển sang service account.
-- Được chạy lệnh nào.
-- Có được đưa tham số tùy ý hay biến môi trường nguy hiểm không.
-- Lệnh được phép có thể gọi shell, sửa script hoặc nạp plugin không.
-- Người đó có thể sửa executable hoặc file cấu hình mà service sẽ chạy không.
+- Who can switch to the service account.
+- Which commands can be run.
+- Whether arbitrary arguments or dangerous environment variables can be passed.
+- Whether allowed commands can spawn shells, edit scripts, or load plugins.
+- Whether that person can edit executables or config files the service runs.
 
-Một quyền “chỉ chạy script chẩn đoán” không còn hẹp nếu người được cấp quyền cũng sửa được script đó.
+A permission to “run diagnostic script only” is no longer narrow if the grantee can also edit that script.
 
-### 8.5. Quyền quản trị host là ranh giới mạnh hơn
+### 8.5. Host admin rights are a stronger boundary
 
-Quản trị viên hệ thống có thể có khả năng điều khiển tiến trình, đọc bộ nhớ hoặc thực thi dưới danh tính service. Không nên tuyên bố shell từ chối đăng nhập sẽ ngăn được mọi quản trị viên của host.
+System administrators may be able to control processes, read memory, or execute under the service identity. Do not claim a non-login shell stops all host administrators.
 
-Rủi ro này cần được kiểm soát bằng quản trị đặc quyền đối với host: danh tính cá nhân, nâng quyền đúng phạm vi, kiểm soát thay đổi, audit và cơ chế bảo vệ phù hợp.
+This risk must be controlled through host privileged access management: personal identities, properly scoped elevation, change control, audits, and appropriate protections.
 
-Hạn chế interactive login của service là một lớp trong thiết kế, không thay thế việc quản lý người có quyền quản trị nền tảng.
+Restricting service interactive login is one layer in the design, not a replacement for managing platform administrators.
 
-## 9. Container, cloud và các bề mặt ngoài hệ điều hành
+## 9. Containers, cloud, and non-OS surfaces
 
-Trong môi trường container hoặc cloud, service account có thể là danh tính logic của workload chứ không phải user có password để đăng nhập máy.
+In container or cloud environments, a service account may be a logical workload identity rather than a user with a password to log into a host.
 
-Tuy vậy, một người có thể:
+Even so, a human can:
 
-- Mở phiên thực thi bên trong container.
-- Sửa workload để chạy mã khác dưới cùng danh tính.
-- Gắn danh tính runtime vào một workload do họ kiểm soát.
-- Đọc secret đã được cấp cho ứng dụng.
-- Nhận token thông qua quyền sử dụng hoặc giả danh danh tính của workload.
-- Truy cập database bằng credential lấy được từ runtime.
+- Open an exec session inside a container.
+- Modify the workload to run different code under the same identity.
+- Attach the runtime identity to a workload they control.
+- Read secrets provisioned to the application.
+- Obtain tokens via permissions to use or impersonate the workload identity.
+- Access databases using credentials extracted from runtime.
 
-Những thao tác này không nhất thiết xuất hiện dưới nhãn “interactive login” truyền thống. Chúng vẫn có thể cho phép người sử dụng quyền của service.
+These operations do not always appear under the traditional “interactive login” label. They still allow humans to exercise service privileges.
 
-Cần quản lý riêng quyền truy cập console quản trị, thực thi trong workload, sửa manifest hoặc cấu hình, đọc secret và sử dụng danh tính. Quyền xem trạng thái một workload không nên mặc nhiên bao gồm các quyền đó.
+Separately manage rights to access management consoles, exec into workloads, edit manifests or configs, read secrets, and use identities. Permission to view a workload's status should not implicitly include those rights.
 
-Nếu principal có thể sửa mã mà workload chạy, nó có thể tác động đến cách quyền runtime được dùng. Vì vậy, chỉ chặn quyền lấy token trực tiếp chưa đủ khi đường sửa workload vẫn mở quá rộng.
+If a principal can alter code the workload runs, it can affect how runtime permissions are used. Blocking direct token-fetch rights alone is insufficient while workload-modification paths remain wide open.
 
-## 10. Đường vận hành thay thế cho đăng nhập bằng service account
+## 10. Operational paths replacing service account login
 
-Chính sách sẽ khó được duy trì nếu mọi sự cố đều buộc kỹ sư phải mượn credential runtime. Cần cung cấp công cụ phù hợp với các tác vụ thường gặp.
+Policy is hard to sustain if every incident forces engineers to borrow runtime credentials. Provide tools suited to common tasks.
 
-### 10.1. Quan sát trước khi can thiệp
+### 10.1. Observe before intervening
 
-Cung cấp khả năng xem:
+Provide visibility into:
 
-- Trạng thái tiến trình và health check.
-- Log ứng dụng đã loại bỏ secret.
-- Hàng đợi, checkpoint và mã lỗi.
-- Metadata về danh tính runtime, không phải giá trị token.
-- Sự kiện từ chối truy cập tại hệ thống đích.
+- Process status and health checks.
+- Application logs stripped of secrets.
+- Queues, checkpoints, and error codes.
+- Runtime identity metadata, not raw token values.
+- Access denial events at target systems.
 
-Quyền xem log phải xét dữ liệu nhạy cảm trong log, không mặc định cho phép toàn bộ người vận hành đọc mọi dữ liệu.
+Log viewing rights must consider sensitive data inside logs, rather than granting every operator read access to all data by default.
 
-### 10.2. Hành động vận hành có phạm vi rõ
+### 10.2. Scoped operational actions
 
-Ví dụ, một công cụ có thể cho phép:
+For example, tooling could allow:
 
 ```text
-Người vận hành xác thực bằng danh tính cá nhân
-    → yêu cầu restart invoice-worker
-    → kiểm tra quyền với đúng service và môi trường
-    → ghi người yêu cầu, lý do và mã thay đổi
-    → thực hiện thao tác đã định nghĩa
-    → ghi kết quả
+Operator authenticates with personal identity
+    → requests restart of invoice-worker
+    → checks permission for exact service and environment
+    → records requester, rationale, and change ID
+    → executes defined operation
+    → records outcome
 ```
 
-Đây là luồng khái niệm, không phải cấu hình sản phẩm.
+This is a conceptual flow, not a product configuration.
 
-Quyền restart cần được đánh giá cùng quyền sửa cấu hình, đường dẫn executable và nội dung mà service nạp. Nếu người vận hành có thể thay file được service chạy, restart có thể trở thành đường thực thi mã tùy ý.
+Restart rights must be evaluated alongside config-editing rights, executable paths, and content loaded by the service. If operators can replace files executed by the service, restart becomes an arbitrary code execution path.
 
-### 10.3. Chẩn đoán với danh tính riêng
+### 10.3. Diagnose using separate identities
 
-Nếu cần truy vấn dữ liệu hoặc kiểm tra API, có thể cấp cho người chẩn đoán quyền tạm thời trên tập tài nguyên cần thiết bằng danh tính cá nhân.
+If data queries or API checks are needed, grant diagnosticians temporary permissions on needed resources using their personal identities.
 
-Không mặc định cấp bản sao toàn bộ quyền runtime. Một câu hỏi như “service có đọc được bản ghi này không?” có thể cần phương pháp kiểm tra dưới đúng ngữ cảnh runtime, nhưng không nhất thiết cần một shell đầy đủ.
+Do not grant a copy of all runtime permissions by default. A question like “can the service read this record?” may need a test method under exact runtime context, yet does not necessarily require a full shell.
 
-Có thể xây dựng endpoint chẩn đoán hoặc tác vụ kiểm tra được kiểm soát. Chức năng đó phải có xác thực, phân quyền, giới hạn đầu vào và audit; không biến nó thành cửa thực thi lệnh bất kỳ.
+Controlled diagnostic endpoints or test tasks can be built. Such features need authentication, authorization, input limits, and auditing; do not turn them into arbitrary command-execution doors.
 
-## 11. Khi cần chẩn đoán dưới đúng danh tính runtime
+## 11. When diagnostics under the exact runtime identity are needed
 
-Một số lỗi chỉ xuất hiện khi ứng dụng chạy với đúng danh tính, host, mạng hoặc credential của nó. Thử bằng tài khoản quản trị có thể thành công và che khuất lỗi phân quyền thật.
+Some failures only reproduce when the app runs with its exact identity, host, network, or credentials. Testing with an admin account may succeed and mask real authorization errors.
 
-Nhu cầu này cần được giải quyết bằng một quy trình cụ thể.
+This need must be addressed via a specific workflow.
 
-### 11.1. Bắt đầu bằng kiểm tra ít quyền hơn
+### 11.1. Start with lower-privilege checks
 
-Trước tiên, xác định thông tin cần biết:
+First determine what information is needed:
 
-- Principal thực tế là gì?
-- Tài nguyên nào bị từ chối?
-- Credential có đúng nguồn, phạm vi và thời hạn không?
-- Yêu cầu được gửi từ đúng host hoặc workload không?
-- Chính sách nào có hiệu lực tại hệ thống đích?
-- Lỗi do xác thực, phân quyền hay kết nối?
+- What is the actual principal?
+- Which resource is denied?
+- Do credentials have the right source, scope, and validity?
+- Are requests sent from the right host or workload?
+- Which policy is effective at the target system?
+- Is the failure authentication, authorization, or connectivity?
 
-Những câu hỏi này thường có thể trả lời bằng metadata và audit, không cần biết password.
+These questions can often be answered via metadata and audits without knowing passwords.
 
-### 11.2. Ưu tiên tác vụ kiểm tra có giới hạn
+### 11.2. Prefer bounded diagnostic tasks
 
-Một tác vụ được kiểm soát có thể thực hiện đúng một phép thử dưới ngữ cảnh runtime, chẳng hạn đọc metadata của tài nguyên đã chỉ định, rồi trả kết quả đã được lọc.
+A controlled task can execute a single test under runtime context, such as reading metadata of a designated resource, then return filtered results.
 
-Cần giới hạn tài nguyên và thao tác; ghi nhận ai kích hoạt và bằng chứng thực thi; bảo đảm đầu vào không biến thành câu lệnh tùy ý hoặc đường đọc secret.
+Restrict resources and operations; log who triggered it and execution evidence; ensure inputs cannot turn into arbitrary commands or secret-reading paths.
 
-Mã giả minh họa:
+Illustrative pseudocode:
 
 ```text
 receive diagnostic_request from authenticated_operator
@@ -340,21 +340,21 @@ record(
 )
 ```
 
-Không truyền token runtime về cho người yêu cầu như một phần của kết quả kiểm tra.
+Never return runtime tokens to the requester as part of test results.
 
-### 11.3. Nếu vẫn phải mở phiên ngoại lệ
+### 11.3. When an exception session must still be opened
 
-Chỉ cấp quyền cần cho mục đích đã nêu. Xác định trước thời hạn, đường vào, người phê duyệt, điều kiện dừng và cách khôi phục chính sách.
+Grant only permissions needed for the stated purpose. Predefine expiration, entry point, approver, stop conditions, and policy restoration.
 
-Một phiên qua cổng PAM có thể giúp gắn người với hoạt động và lưu bằng chứng theo khả năng sản phẩm. Cần đồng thời kiểm soát đường truy cập trực tiếp để ngoại lệ không tạo thêm đường sử dụng lâu dài.
+A session through a PAM gateway helps tie humans to activities and capture evidence per product capabilities. Simultaneously control direct access paths so exceptions do not create lasting side doors.
 
-Nếu credential đã được tiết lộ cho người, việc đóng phiên không có nghĩa giá trị credential đã mất hiệu lực. Cần đánh giá thay hoặc thu hồi credential, phiên và token liên quan.
+If credentials were disclosed to humans, closing the session does not invalidate the credential value. Assess replacing or revoking related credentials, sessions, and tokens.
 
-## 12. Hồ sơ ngoại lệ có thời hạn
+## 12. Time-bound exception records
 
-Ngoại lệ nên phục vụ một tình huống cụ thể, không trở thành quy trình đăng nhập chung hằng ngày.
+Exceptions should serve specific situations, not become daily login routines.
 
-Ví dụ hồ sơ dưới đây là **mẫu tài liệu**, không phải cú pháp cấu hình của hệ thống PAM:
+The example record below is a **documentation template**, not PAM system configuration syntax:
 
 ```yaml
 interactive_access_exception:
@@ -362,7 +362,7 @@ interactive_access_exception:
   environment: production
   runtime_principal: svc_invoice_prod
   requester_identity: operator-example
-  reason: "Chẩn đoán lỗi truy cập tài nguyên dưới đúng ngữ cảnh runtime"
+  reason: "Diagnose resource access error under exact runtime context"
   approval_reference: change-example-42
   allowed_entry_point: controlled-administration-path
   allowed_actions:
@@ -385,102 +385,102 @@ interactive_access_exception:
     - verify-service-health
 ```
 
-Thời hạn trong tài liệu cần được thực thi bằng cơ chế phù hợp. Một ticket hết hạn không tự xóa nhóm quyền đã thêm hoặc kết thúc phiên còn sống.
+Documented deadlines must be enforced via appropriate mechanisms. An expired ticket does not automatically remove added permission groups or terminate live sessions.
 
-Với break-glass, vẫn cần người sử dụng được nhận diện, phạm vi truy cập và hậu kiểm. Tình huống khẩn cấp có thể thay đổi trình tự phê duyệt theo chính sách, nhưng không làm mất yêu cầu xử lý quyền tạm thời và bằng chứng.
+For break-glass, identified users, access scope, and post-review are still required. Emergencies may alter approval order per policy, yet do not remove requirements for temporary-access cleanup and evidence.
 
-## 13. Quy trình triển khai hạn chế an toàn
+## 13. Safe restriction rollout workflow
 
-### Bước 1: Xác định đúng account và chủ sở hữu
+### Step 1: Identify exact accounts and owners
 
-Ghi định danh ổn định của account, workload sử dụng, môi trường, host và người chịu trách nhiệm.
+Record stable account IDs, consuming workloads, environments, hosts, and accountable people.
 
-Không chỉ dựa vào tên hiển thị. Account trùng tên ở hai miền hoặc hai môi trường có thể là hai principal khác nhau.
+Do not rely solely on display names. Same-named accounts in two domains or two environments may be two different principals.
 
-### Bước 2: Kiểm kê đường sử dụng hiện tại
+### Step 2: Inventory current usage paths
 
-Kết hợp cấu hình và audit để nhận diện:
+Combine configs and audits to identify:
 
-- Service đang chạy.
-- Job theo lịch.
-- Đăng nhập console, desktop hoặc shell.
-- Lệnh từ xa và luồng chuyển tệp.
-- Công cụ hỗ trợ, script bảo trì và tác vụ ít chạy.
-- Quyền chuyển user hoặc sử dụng danh tính.
-- Credential được phân phối tới đâu.
+- Running services.
+- Scheduled jobs.
+- Console, desktop, or shell logins.
+- Remote commands and file transfer flows.
+- Helper tools, maintenance scripts, and infrequent tasks.
+- User-switching or identity-usage rights.
+- Where credentials are distributed.
 
-Không thu thập giá trị secret vào bảng kiểm kê. Chỉ cần thông tin vị trí quản lý, loại credential và chủ thể được phép sử dụng.
+Do not collect secret values into inventory sheets. Only record storage locations, credential types, and authorized principals.
 
-Việc không thấy log trong một khoảng thời gian ngắn không chứng minh đường truy cập không còn cần thiết. Đối chiếu lịch nghiệp vụ và tài liệu vận hành.
+Absence of logs over a short window does not prove an access path is no longer needed. Reconcile against business schedules and operational docs.
 
-### Bước 3: Hoàn thiện ma trận cho phép và từ chối
+### Step 3: Finalize the allow and deny matrix
 
-Để chủ workload xác nhận nhu cầu chức năng; chủ tài nguyên và bên quản trị danh tính xác nhận phạm vi quyền.
+Have workload owners confirm functional needs; have resource owners and identity admins confirm permission scope.
 
-Ghi rõ các phụ thuộc chưa được giải thích. Nếu tác vụ bảo trì đang dùng shell dưới service account, cần tạo đường thay thế hoặc xử lý ngoại lệ có phạm vi trước khi chặn.
+Document unexplained dependencies clearly. If maintenance tasks use shells under the service account, build replacement paths or scoped exceptions before blocking.
 
-### Bước 4: Thử nghiệm trên phạm vi đại diện
+### Step 4: Test on a representative scope
 
-Áp dụng cấu hình trên môi trường hoặc nhóm máy thử nghiệm được phép. Kiểm tra cả:
+Apply configs on authorized test environments or host groups. Check:
 
-- Khởi động mới, không chỉ tiến trình đã chạy sẵn.
-- Kết nối lại sau khi hết phiên hoặc thay credential.
-- Job theo lịch.
-- Failover hoặc khởi động ở nút khác.
-- Đăng nhập tương tác và các đường không có terminal.
-- Đường vận hành thay thế bằng danh tính cá nhân.
+- Fresh startups, not only already-running processes.
+- Reconnections after session expiry or credential changes.
+- Scheduled jobs.
+- Failover or startup on alternate nodes.
+- Interactive logins and non-TTY paths.
+- Alternative operational paths via personal identities.
 
-Nếu chỉ thử khi connection pool cũ vẫn hoạt động, có thể bỏ sót lỗi sẽ xuất hiện sau lần khởi động kế tiếp.
+Testing only while old connection pools stay alive can miss failures that appear on the next restart.
 
-### Bước 5: Triển khai theo đợt và quan sát
+### Step 5: Phased rollout and monitoring
 
-Ghi lại phiên bản chính sách, account và host đích, thời điểm hiệu lực, người thực hiện và điều kiện quay lui.
+Record policy versions, target accounts and hosts, effective times, executors, and rollback conditions.
 
-Không thay đổi đồng loạt nhiều lớp độc lập nếu điều đó làm khó xác định nguyên nhân khi service dừng. Chọn đợt triển khai phù hợp với khả năng quan sát và mức ảnh hưởng.
+Do not change multiple independent layers simultaneously if that makes pinpointing causes harder when a service stops. Choose rollout waves suited to observability and impact.
 
-Quay lui phải có phạm vi và thời hạn. Nếu cần phục hồi một quyền tương tác để bảo đảm dịch vụ, ghi nhận đó là ngoại lệ còn mở, không coi việc quay lui là kết thúc công việc.
+Rollbacks must be scoped and time-bound. If restoring an interactive right is needed to protect service availability, log it as an open exception rather than treating rollback as work completion.
 
-### Bước 6: Xác minh và đóng thay đổi
+### Step 6: Verify and close the change
 
-Xác nhận những đường không cần thiết đã bị từ chối, workload hợp lệ vẫn chạy và người vận hành sử dụng được công cụ thay thế.
+Confirm unneeded paths are denied, legitimate workloads still run, and operators can use alternative tooling.
 
-Rà soát phiên tồn tại, credential đã từng được phân phối và quyền tạm thời. Cập nhật hồ sơ account và hướng dẫn xử lý sự cố.
+Review existing sessions, previously distributed credentials, and temporary rights. Update account records and incident runbooks.
 
-## 14. Bộ kiểm thử nên có
+## 14. Recommended test suite
 
-Các phép thử phải được thực hiện trong phạm vi được phép và có kế hoạch tránh khóa nhầm account hoặc gây gián đoạn.
+Tests must occur within authorized scope and plan to avoid accidentally locking accounts or causing outages.
 
-| Phép thử | Kỳ vọng | Điều cần lưu ý |
+| Test | Expectation | Things to note |
 | --- | --- | --- |
-| Đăng nhập console bằng service account | Bị từ chối nếu không có nhu cầu | Kiểm tra đúng máy và chính sách hiệu lực |
-| Đăng nhập desktop từ xa | Bị từ chối nếu không có nhu cầu | Đây có thể là quyền khác với console |
-| Mở shell SSH | Bị từ chối nếu không có nhu cầu | Thử cơ chế xác thực thực tế, không chỉ password |
-| Chạy lệnh SSH không có terminal | Bị từ chối ngoài luồng được duyệt | Cấm terminal đơn thuần chưa đủ |
-| Chuyển sang UID service qua công cụ nâng quyền | Bị từ chối hoặc chỉ cho phép tác vụ đã định nghĩa | Kiểm tra cả script, tham số và quyền sửa file |
-| Khởi động lại service hợp lệ | Thành công dưới principal đúng | Không chỉ dựa vào tiến trình cũ |
-| Chạy job theo lịch | Thành công nếu đây là nhu cầu được duyệt | Kiểm tra kiểu đăng nhập và nguồn credential |
-| Lấy credential runtime bằng vai trò chỉ xem trạng thái | Bị từ chối | Quyền quan sát không nên bao gồm quyền đọc secret |
-| Mở phiên thực thi hoặc sửa workload bằng vai trò chỉ xem | Bị từ chối | Quan trọng với container và cloud |
-| Hết hạn ngoại lệ | Quyền mới bị từ chối và phiên cũ được xử lý theo thiết kế | Hết hạn ticket không đồng nghĩa hết phiên |
-| Kích hoạt tác vụ chẩn đoán hợp lệ | Thành công, có danh tính người và runtime | Không trả credential trong kết quả |
+| Console login with service account | Denied if no need | Verify target host and effective policy |
+| Remote desktop login | Denied if no need | May be a different right from console |
+| Open SSH shell | Denied if no need | Test actual auth mechanisms, not only password |
+| Run non-TTY SSH command | Denied outside approved flows | Blocking TTY alone is insufficient |
+| Switch to service UID via elevation tool | Denied or restricted to defined tasks | Check scripts, arguments, and file edit rights |
+| Restart legitimate service | Succeeds under right principal | Do not rely solely on old processes |
+| Run scheduled job | Succeeds if approved need | Verify logon type and credential source |
+| Fetch runtime credential with status-viewer role | Denied | Observability rights should not include secret read rights |
+| Open exec session or edit workload with viewer role | Denied | Critical for containers and cloud |
+| Exception expiration | New rights denied and old sessions handled per design | Ticket expiry does not equal session expiry |
+| Trigger valid diagnostic task | Succeeds, logging human and runtime identity | Never return credentials in results |
 
-Một phép thử “bị từ chối” cần ghi rõ đường truy cập, principal, phương thức và thời điểm. Không suy rộng một kết quả SSH password sang SSH key hoặc API token.
+A “denied” test must record access path, principal, method, and timestamp. Do not extrapolate an SSH password result to SSH keys or API tokens.
 
-Nếu cơ chế cho phép xác thực nhưng từ chối tạo phiên hoặc từ chối thao tác, cần ghi đúng giai đoạn bị chặn. Điều đó giúp phân biệt kiểm soát nào thực sự có hiệu lực.
+If a mechanism permits authentication yet denies session creation or operations, note the exact blocked stage. That clarifies which control actually took effect.
 
-## 15. Giám sát và bằng chứng điều tra
+## 15. Monitoring and forensic evidence
 
-Tối thiểu, cần liên kết được:
+At a minimum, link:
 
-- Principal của service.
-- Host hoặc workload liên quan.
-- Kiểu đăng nhập hoặc đường truy cập.
-- Nguồn kết nối khi hệ thống ghi nhận được.
-- Kết quả và thời điểm.
-- Người khởi tạo, nếu đi qua đường quản trị có nhận diện.
-- Mã phiên, mã thực thi hoặc mã thay đổi dùng để tương quan.
+- Service principal.
+- Involved host or workload.
+- Logon type or access path.
+- Connection source when logged by the system.
+- Result and timestamp.
+- Initiating human, if coming through an identified administrative path.
+- Session ID, execution ID, or change ID for correlation.
 
-Ví dụ sự kiện chuẩn hóa minh họa:
+Illustrative normalized event example:
 
 ```json
 {
@@ -499,111 +499,111 @@ Ví dụ sự kiện chuẩn hóa minh họa:
 }
 ```
 
-Không phải mọi nguồn log đều cung cấp đầy đủ trường trên. Đặc biệt, `operator_id` chỉ có ý nghĩa khi được nối từ nguồn xác thực đáng tin cậy; không được tự gán từ một chuỗi do người gọi nhập.
+Not every log source provides all these fields. In particular, `operator_id` is meaningful only when linked from a trusted authentication source; never assign it from a caller-supplied string.
 
-Các tín hiệu đáng điều tra gồm:
+Signals worth investigating include:
 
-- Service account đăng nhập tương tác lần đầu hoặc ngoài ngoại lệ được duyệt.
-- Đăng nhập từ máy quản trị cá nhân hoặc nguồn chưa được xác nhận.
-- Thay đổi shell, quyền đăng nhập, nhóm quyền hoặc khóa xác thực.
-- Người có quyền xem trạng thái bắt đầu đọc secret hoặc sử dụng danh tính runtime.
-- Phiên ngoại lệ vẫn hoạt động sau thời hạn.
-- Dịch vụ chuyển từ principal dự kiến sang principal khác.
-- Nhiều lần đăng nhập thất bại sau khi triển khai chính sách.
+- Service account logging in interactively for the first time or outside approved exceptions.
+- Logins from personal admin machines or unverified sources.
+- Changes to shells, logon rights, permission groups, or auth keys.
+- Users with status-view rights starting to read secrets or use runtime identities.
+- Exception sessions remaining active past expiration.
+- Services switching from expected principal to another principal.
+- Multiple failed logins following policy deployment.
 
-Không tự kết luận mọi lần thất bại đều là tấn công. Có thể tồn tại job hợp lệ bị bỏ sót. Cần xác minh nguồn và mục đích; không tự mở lại quyền rộng chỉ để làm cảnh báo biến mất.
+Do not assume every failure is an attack. Overlooked legitimate jobs may exist. Verify source and purpose; do not re-open broad rights just to make alerts vanish.
 
-Log phiên hoặc bản ghi màn hình có thể chứa dữ liệu nhạy cảm. Cần kiểm soát quyền xem, thời gian lưu và việc xuất bằng chứng. Password, token và private key không nên xuất hiện trong bản ghi chẩn đoán.
+Session logs or screen recordings may contain sensitive data. Control viewing access, retention periods, and evidence exports. Passwords, tokens, and private keys should not appear in diagnostic records.
 
-## 16. Xử lý khi phát hiện đăng nhập bất thường
+## 16. Handling detected anomalous logins
 
-Khi service account xuất hiện trong một phiên không được duyệt, mục tiêu là xác định phạm vi sử dụng và ngăn tiếp tục lạm dụng mà vẫn kiểm soát tác động tới dịch vụ.
+When a service account appears in an unapproved session, the goal is determining usage scope and stopping further abuse while controlling service impact.
 
-Quy trình cần phối hợp chủ workload, đội vận hành và người xử lý sự cố:
+Procedures must coordinate workload owners, operations, and incident responders:
 
-1. Xác định principal, đường vào, host, thời điểm và phiên liên quan.
-2. Bảo toàn log và bằng chứng cần thiết trước khi chúng bị ghi đè.
-3. Xác minh có ngoại lệ hợp lệ hay tác vụ tự động bị phân loại nhầm không.
-4. Giới hạn hoặc kết thúc đường truy cập không được phép theo kế hoạch ứng phó.
-5. Đánh giá credential nào đã bị lộ, quyền nào đã được sử dụng và tài nguyên nào bị tác động.
-6. Xử lý password, key, token, phiên còn sống và quan hệ tin cậy theo từng cơ chế.
-7. Kiểm tra sức khỏe workload và phục hồi qua đường được kiểm soát.
-8. Loại bỏ nguyên nhân khiến đường truy cập được mở quá rộng.
+1. Identify principal, entry point, host, timestamp, and related sessions.
+2. Preserve necessary logs and evidence before overwrite.
+3. Verify whether a valid exception exists or an automated task was misclassified.
+4. Restrict or terminate unauthorized access paths per response plan.
+5. Assess which credentials were exposed, which permissions were used, and which resources were impacted.
+6. Handle passwords, keys, tokens, active sessions, and trust relationships per mechanism.
+7. Verify workload health and recover via controlled paths.
+8. Eliminate root causes that left access paths overly broad.
 
-Không giả định đổi password sẽ thu hồi mọi token hoặc kết thúc mọi kết nối. Không giả định khóa account là thao tác không ảnh hưởng service. Quyết định cô lập cần dựa trên mức khẩn cấp và kế hoạch ứng phó đã được phê duyệt.
+Do not assume changing a password revokes all tokens or ends all connections. Do not assume locking an account has zero impact on services. Isolation decisions must rest on urgency and approved response plans.
 
-Nếu một người đã được phép dùng credential nhưng sử dụng ngoài phạm vi, vấn đề còn bao gồm thiết kế cấp quyền, khả năng truy cập ngoài cổng kiểm soát và bằng chứng về hành động. Chỉ nhắc người đó “không làm nữa” không tạo ra ranh giới kỹ thuật.
+If someone authorized to use credentials acted out of scope, issues also include authorization design, access outside control gateways, and action evidence. Merely telling that person “don't do it again” creates no technical boundary.
 
-## 17. Những lỗi thiết kế dễ gặp
+## 17. Common design mistakes
 
-### “Service account không có password nên không thể bị dùng tương tác”
+### “Service account has no password, so it cannot be used interactively”
 
-Account có thể dùng key, token, chứng thư hoặc được một chủ thể khác sử dụng thông qua quyền quản trị nền tảng. Cần kiểm tra toàn bộ đường xác thực và thực thi.
+Accounts may use keys, tokens, certificates, or be used by another principal via platform admin rights. Check all authentication and execution paths.
 
-### “Đã cấm terminal nên không chạy được lệnh”
+### “TTY is disabled, so commands cannot be run”
 
-Nhiều cơ chế thực thi không cần terminal. Phải kiểm tra khả năng chạy lệnh, chuyển tệp, sử dụng subsystem hoặc sửa workload theo đúng môi trường.
+Many execution mechanisms require no terminal. Check command execution, file transfer, subsystems, or workload modification in the target environment.
 
-### “Đã khóa shell nên không cần kiểm soát sudo hoặc công cụ quản trị”
+### “Shell is locked, so sudo or admin tools need no control”
 
-Người có quyền chạy tiến trình dưới UID service có thể không đi qua shell đăng nhập. Quyền nâng quyền và quyền sửa nội dung thực thi cần được đánh giá riêng.
+Someone allowed to launch processes under the service UID may bypass the login shell. Elevation rights and executable-content modification rights need separate evaluation.
 
-### “Cho phép account đăng nhập để dễ bảo trì, rồi dựa vào cam kết của đội”
+### “Allow account logins for easy maintenance, relying on team discipline”
 
-Cam kết không phân biệt được các phiên trong log và không ngăn credential bị dùng ngoài quy trình. Cần đường vận hành theo danh tính cá nhân và ngoại lệ được thực thi.
+Discipline cannot distinguish sessions in logs and does not stop out-of-process credential use. Provide personal-identity operational paths and enforced exceptions.
 
-### “Cấm mọi kiểu đăng nhập là cách chắc chắn nhất”
+### “Denying every login type is safest”
 
-Điều đó có thể chặn cả service hoặc job hợp lệ. Thiết kế đúng phải phân biệt đường không cần thiết với đường thực thi bắt buộc.
+That can block legitimate services or jobs. Proper design distinguishes unneeded paths from mandatory execution paths.
 
-### “Có PAM ghi hình thì cho dùng chung credential lâu dài cũng đủ”
+### “With PAM screen recording, sharing long-lived credentials is fine”
 
-Bản ghi giúp điều tra trong đường được ghi nhận. Nếu credential được mang ra ngoài hoặc có đường truy cập trực tiếp, việc ghi hình không bao phủ hoạt động đó.
+Recordings aid investigations along recorded paths. If credentials leave the gateway or direct access paths exist, recordings do not cover those activities.
 
-### “Một lần kiểm thử thành công chứng minh chính sách áp dụng toàn hệ thống”
+### “One passing test proves policy applies system-wide”
 
-Chính sách có thể khác giữa host, nhóm máy hoặc nút khôi phục. Phải xác định phạm vi kiểm chứng và xử lý sự khác biệt.
+Policies can differ across hosts, machine groups, or recovery nodes. Define verification scope and reconcile discrepancies.
 
-## 18. Bài tập tình huống
+## 18. Case study exercise
 
-Một account `svc_reconciliation` chạy dịch vụ đối soát và một job tổng hợp cuối tuần. Khi có lỗi, kỹ sư dùng account đó để đăng nhập từ xa, mở công cụ database và sửa trạng thái giao dịch.
+A `svc_reconciliation` account runs a reconciliation service and a weekend aggregation job. On errors, engineers use that account to log in remotely, open database tools, and fix transaction states.
 
-Account đang có quyền chạy dịch vụ, chạy job, mở phiên desktop và sửa nhiều bảng. Credential được lưu trong vault nhưng nhiều người được phép xem password. Hướng dẫn vận hành ghi: “Khi service lỗi, đăng nhập bằng account service để kiểm tra”.
+The account currently has rights to run services, run jobs, open desktop sessions, and edit many tables. Credentials are vaulted, yet many people can view the password. The runbook says: “When the service fails, log in as the service account to check”.
 
-### Yêu cầu
+### Requirements
 
-- Xác định những luồng nào là chức năng workload và những luồng nào là thao tác của người.
-- Đề xuất ma trận đăng nhập cho dịch vụ, job và người vận hành.
-- Thiết kế cách xem log, restart và chẩn đoán mà không mặc định cấp password runtime.
-- Xác định thứ tự thay đổi để không làm hỏng job cuối tuần.
-- Xây dựng ngoại lệ nếu có lỗi chỉ tái hiện được dưới đúng danh tính runtime.
-- Nêu bằng chứng cần có trước khi đóng thay đổi.
+- Identify which flows are workload functions and which are human operations.
+- Propose a login matrix for the service, job, and operators.
+- Design ways to view logs, restart, and diagnose without giving runtime passwords by default.
+- Determine change order so the weekend job does not break.
+- Build an exception for bugs reproducible only under the exact runtime identity.
+- List evidence required before closing the change.
 
-### Hướng phân tích
+### Analysis guide
 
-Đầu tiên, tách quyền chạy dịch vụ và job khỏi quyền thao tác desktop. Việc sửa trạng thái giao dịch là một hành động nghiệp vụ hoặc quản trị dữ liệu riêng, cần được phê duyệt và truy vết bằng danh tính cá nhân. Nó không nên trở thành quyền mặc định của account đối soát chỉ để thuận tiện.
+First, separate service and job execution rights from desktop operation rights. Fixing transaction states is a separate business or data-admin action requiring personal-identity approval and traceability. It should not become a default right of the reconciliation account merely for convenience.
 
-Tiếp theo, xác định dịch vụ và job có thực sự cần cùng principal không. Nếu phạm vi quyền hoặc vòng đời khác nhau đáng kể, cân nhắc tách danh tính. Nếu vẫn dùng chung theo thiết kế, phải kiểm chứng cả hai luồng trước khi thay quyền đăng nhập.
+Next, determine whether the service and job genuinely need the same principal. If permission scopes or lifecycles differ significantly, consider splitting identities. If shared by design, verify both flows before changing login rights.
 
-Đường vận hành mới cần cho phép xem log phù hợp, xem trạng thái và thực hiện thao tác giới hạn như restart. Những tác vụ sửa dữ liệu phải dùng quy trình riêng với quyền và bằng chứng rõ ràng.
+New operational paths must allow viewing appropriate logs, viewing status, and executing bounded operations like restarts. Data-repair tasks must use separate workflows with clear permissions and evidence.
 
-Chỉ thu hồi quyền desktop sau khi đường thay thế được thử nghiệm và có kế hoạch xử lý job cuối tuần. Không dùng kết quả dịch vụ chạy tốt vào ngày thường để kết luận job ít chạy cũng không bị ảnh hưởng.
+Revoke desktop rights only after replacement paths are tested and a plan covers the weekend job. Do not use a service running fine on weekdays to conclude infrequent weekend jobs are unaffected.
 
-Nếu cần chẩn đoán dưới danh tính runtime, ưu tiên một phép thử có giới hạn. Khi bắt buộc mở phiên, cấp ngoại lệ có thời hạn, gắn người thực hiện, kiểm soát đường vào và xử lý credential hoặc phiên sau sử dụng.
+If diagnostics under runtime identity are needed, prefer bounded test tasks. When opening a session is unavoidable, grant a time-bound exception tied to the executor, control entry points, and handle credentials or sessions post-use.
 
-Bằng chứng đóng thay đổi phải có cấu hình hiệu lực, thử từ chối các đường không cần thiết, kết quả dịch vụ và job chạy lại, việc thu hồi quyền xem credential không cần thiết, cùng hướng dẫn vận hành mới.
+Change-closure evidence must include effective config, deny tests on unneeded paths, rerun results for service and job, revocation of unneeded credential read rights, and updated runbooks.
 
-## 19. Tiêu chí hoàn thành
+## 19. Completion criteria
 
-Hạn chế interactive login của service account đạt yêu cầu khi:
+Service account interactive login restriction meets requirements when:
 
-- Mỗi đường đăng nhập hoặc sử dụng danh tính đều có mục đích được giải thích.
-- Console, desktop, shell và các đường thực thi tùy ý không cần thiết bị hạn chế bằng kiểm soát phù hợp.
-- Dịch vụ, job và truy cập tài nguyên hợp lệ vẫn hoạt động sau khởi động hoặc kết nối mới.
-- Người vận hành có đường làm việc bằng danh tính cá nhân và quyền đúng phạm vi.
-- Quyền đọc credential, chuyển user, sử dụng danh tính và sửa workload đã được xét cùng nhau.
-- Ngoại lệ có thời hạn được thực thi, được đóng và được kiểm chứng.
-- Log đủ để phân biệt hành động của người với hoạt động của workload ở mức hệ thống hỗ trợ.
-- Hồ sơ và thử nghiệm chỉ rõ giới hạn còn tồn tại, thay vì tuyên bố chặn toàn bộ từ một cấu hình đơn lẻ.
+- Every login path or identity usage has a documented purpose.
+- Console, desktop, shell, and unneeded arbitrary execution paths are restricted with appropriate controls.
+- Legitimate services, jobs, and resource accesses keep working after restarts or fresh connections.
+- Operators have work paths using personal identities and properly scoped permissions.
+- Credential reading, user switching, identity usage, and workload modification rights have been evaluated together.
+- Time-bound exceptions are enforced, closed, and verified.
+- Logs suffice to distinguish human actions from workload activity to the extent supported by systems.
+- Records and tests state remaining limitations explicitly rather than claiming total blocking from a single isolated config.
 
-Service account cần quyền để thực hiện nhiệm vụ đã được giao. Con người cần một đường quản trị có danh tính, phạm vi và bằng chứng riêng. Kiểm soát interactive login giữ hai nhu cầu đó rõ ràng, đồng thời tạo nền tảng cho least privilege, quản lý credential và ứng phó sự cố trong PAM.
+Service accounts need permissions to execute assigned tasks. Humans need administrative paths with separate identities, scopes, and evidence. Controlling interactive login keeps both needs clear while laying the groundwork for least privilege, credential management, and incident response in PAM.

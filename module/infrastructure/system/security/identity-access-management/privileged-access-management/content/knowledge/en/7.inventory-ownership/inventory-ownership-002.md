@@ -1,284 +1,284 @@
-# Business purpose
+# Business Purpose
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong chương **Inventory và ownership** của quản lý truy cập đặc quyền (**Privileged Access Management — PAM**), **business purpose** là mục đích công việc giải thích vì sao một danh tính, tài khoản hoặc đường truy cập đặc quyền cần tồn tại và được sử dụng.
+In the **Inventory and ownership** chapter of **Privileged Access Management (PAM)**, **business purpose** is the work-related rationale explaining why an identity, account, or privileged access path needs to exist and be used.
 
-Một danh mục chỉ có tên tài khoản, role và người quản lý chưa đủ để quyết định quyền nào cần giữ. Cần biết tài khoản phục vụ kết quả gì, thực hiện nhiệm vụ nào, trên tài nguyên nào và trong điều kiện nào. Thông tin này là cơ sở để áp dụng least privilege, JIT/JEA, quản lý credential và giám sát truy cập.
+A catalog containing only account names, roles, and managers is not enough to decide which privileges must be kept. It is necessary to know what outcome the account supports, what tasks it performs, on which resources, and under what conditions. This information forms the basis for applying least privilege, JIT/JEA, credential management, and access monitoring.
 
-Bài học tập trung vào tài khoản quản trị, tài khoản dịch vụ và truy cập tới hạ tầng nhạy cảm. Sau bài học, bạn có thể:
+This lesson focuses on administrative accounts, service accounts, and access to sensitive infrastructure. After this lesson, you can:
 
-- Viết mô tả business purpose cụ thể và kiểm chứng được.
-- Phân biệt mục đích công việc với mô tả kỹ thuật, ownership và quyết định cấp quyền.
-- Liên kết mục đích với danh tính, nhiệm vụ, tài nguyên và khả năng cần thiết.
-- Xác nhận mục đích bằng chủ sở hữu và bằng chứng phù hợp.
-- Xử lý mục đích chưa rõ, đã thay đổi hoặc hết hiệu lực mà vẫn xét phụ thuộc vận hành.
+- Write a specific and verifiable business purpose description.
+- Distinguish business purpose from technical descriptions, ownership, and access grant decisions.
+- Link purpose to identities, tasks, resources, and required capabilities.
+- Confirm purpose with appropriate owners and evidence.
+- Handle unclear, changed, or expired purposes while still accounting for operational dependencies.
 
-## 1. Business purpose trả lời câu hỏi nào?
+## 1. What Question Does Business Purpose Answer?
 
-Business purpose trả lời câu hỏi:
+Business purpose answers the question:
 
-> Tổ chức cần giữ hoặc sử dụng khả năng truy cập này để hoàn thành công việc gì?
+> What work does the organization need to keep or use this access capability to accomplish?
 
-Ví dụ, “tài khoản quản trị cơ sở dữ liệu” mô tả loại tài khoản hoặc sức mạnh kỹ thuật. Nó chưa giải thích công việc nào cần khả năng đó.
+For example, "database administration account" describes an account type or technical power. It does not explain which work requires that capability.
 
-Một mô tả có ích hơn là:
+A more useful description is:
 
-> Tài khoản phục vụ tác vụ sao lưu dữ liệu đơn hàng production và kiểm tra kết quả theo lịch vận hành đã được chấp nhận. Tác vụ cần truy cập đúng nguồn dữ liệu và kho sao lưu được giao; các thay đổi phân quyền không thuộc nhiệm vụ sao lưu thông thường.
+> The account supports production order data backup jobs and result verification on an approved operational schedule. The job requires access to the designated data source and assigned backup repository; permission changes are outside routine backup duties.
 
-Mô tả này tạo đầu vào cho phân tích quyền. Nó chưa khẳng định role hiện tại đã phù hợp, cũng chưa thay thế việc đánh giá cơ chế sao lưu cụ thể.
+This description provides input for privilege analysis. It does not assert that the current role is already appropriate, nor does it replace evaluating the specific backup mechanism.
 
-### Mục đích hợp lệ không làm mọi quyền trở nên hợp lệ
+### A Valid Purpose Does Not Make Every Privilege Valid
 
-Một tài khoản có nhu cầu công việc thực sự vẫn có thể được cấp quá nhiều quyền. Cần tách hai kết luận:
+An account with a genuine business need can still be granted excessive privileges. Two conclusions must be separated:
 
-1. Công việc có cần tồn tại và có cần một danh tính thực hiện không?
-2. Tập quyền, phạm vi, thời gian và điều kiện hiện tại có cần cho công việc đó không?
+1. Does the work need to exist, and does it need an identity to execute it?
+2. Are the current privilege set, scope, duration, and conditions necessary for that work?
 
-Nếu câu trả lời thứ nhất là có, câu trả lời thứ hai vẫn có thể là không. Business purpose giúp đánh giá quyền; nó không phải giấy phép giữ mọi đặc quyền đã cấp.
+Even if the first answer is yes, the second answer can still be no. Business purpose helps evaluate privileges; it is not a license to keep every granted privilege.
 
-## 2. Phân biệt những thông tin thường bị trộn lẫn
+## 2. Distinguishing Commonly Mixed Information
 
-| Thông tin | Câu hỏi chính | Ví dụ |
+| Information | Core Question | Example |
 | --- | --- | --- |
-| Business purpose | Công việc hoặc kết quả nào cần khả năng truy cập? | Duy trì khả năng khôi phục dữ liệu của dịch vụ đơn hàng |
-| Nhiệm vụ vận hành | Cần thực hiện những hoạt động gì? | Tạo bản sao lưu, kiểm tra kết quả, thực hiện diễn tập phục hồi đã lên kế hoạch |
-| Mô tả kỹ thuật | Thành phần hoạt động bằng cơ chế nào? | Job chạy trên máy chủ sao lưu và dùng danh tính dịch vụ |
-| Quyền cần thiết | Hành động nào trên tài nguyên nào là cần thiết? | Đọc nguồn đã giao và ghi bản sao lưu vào đích tương ứng |
-| Ownership | Ai chịu trách nhiệm xác nhận và duy trì thông tin? | Đội sở hữu dịch vụ phối hợp với đội nền tảng dữ liệu |
-| Quyết định cấp quyền | Quyền nào được chấp nhận, với giới hạn nào? | Role giới hạn cho tác vụ, có scope và điều kiện cụ thể |
-| Ngoại lệ | Vì sao chưa đạt kiểm soát mục tiêu và khi nào xử lý? | Chưa tách được một chức năng; có người chịu trách nhiệm và thời hạn |
+| Business purpose | What work or outcome requires the access capability? | Maintain data recoverability for the order service |
+| Operational task | Which activities need to be performed? | Create backups, verify results, execute planned recovery drills |
+| Technical description | By what mechanism does the component operate? | Job runs on backup server using a service identity |
+| Required privileges | Which actions on which resources are necessary? | Read designated source and write backups to the corresponding target |
+| Ownership | Who is responsible for confirming and maintaining the record? | Service-owning team coordinating with the data platform team |
+| Access grant decision | Which privileges are approved, with what constraints? | Task-scoped role with specific scope and conditions |
+| Exception | Why has the target control not been met, and when will it be resolved? | Unable to separate one function yet; has an accountable party and deadline |
 
-Một ghi chú “đã được trưởng nhóm đồng ý” không thay thế business purpose. Người đồng ý, phạm vi quyết định và bằng chứng nhu cầu đều cần rõ.
+A note saying "approved by team lead" does not replace a business purpose. Who approved, the scope of the decision, and evidence of need must all be clear.
 
-Tương tự, “dùng cho ứng dụng A” mới chỉ chỉ ra một bên sử dụng. Cần bổ sung ứng dụng thực hiện nhiệm vụ gì và vì sao nhiệm vụ cần truy cập vào tài nguyên đang xét.
+Similarly, "used for application A" only points to a consumer. It must be supplemented with what tasks the application performs and why those tasks need access to the resource in question.
 
-## 3. Liên kết từ mục đích tới khả năng truy cập
+## 3. Linking Purpose to Access Capabilities
 
-Có thể tổ chức thông tin theo chuỗi:
+Information can be organized along a chain:
 
 ```text
-Kết quả hoặc nhu cầu công việc
+Work outcome or business need
               |
               v
-Dịch vụ / quy trình được hỗ trợ
+Supported service / process
               |
               v
-Nhiệm vụ cụ thể
+Specific task
               |
               v
-Danh tính thực hiện
+Executing identity
               |
               v
-Hành động + tài nguyên + điều kiện
+Actions + resources + conditions
               |
               v
-Quyền và cơ chế PAM cần đánh giá
+Privileges and PAM controls to evaluate
 ```
 
-Ví dụ:
+Example:
 
 ```text
-Duy trì hoạt động của dịch vụ đơn hàng
-    -> Phát hành bản sửa lỗi đã được chấp nhận
-    -> Pipeline phát hành ứng dụng đơn hàng
-    -> Danh tính workload của pipeline
-    -> Cập nhật đúng ứng dụng trên production trong luồng phát hành
-    -> Đánh giá role, scope, điều kiện nhận danh tính và audit
+Maintain order service operations
+    -> Deploy approved bug fixes
+    -> Order application release pipeline
+    -> Pipeline workload identity
+    -> Update the specific application in production within the release flow
+    -> Evaluate role, scope, identity-assumption conditions, and audit
 ```
 
-Chuỗi liên kết cần đủ cụ thể để phân biệt nhiệm vụ với quyền ngoài nhiệm vụ. Nếu lý do chỉ là “vận hành hệ thống”, gần như mọi đặc quyền đều có thể được gắn vào mà không giải thích được sự cần thiết.
+The chain of links must be specific enough to distinguish the task from out-of-scope privileges. If the rationale is simply "system operations," almost any privilege could be attached without explaining necessity.
 
-### Một mục đích có thể dùng nhiều danh tính
+### One Purpose May Use Multiple Identities
 
-Tài khoản người vận hành, danh tính pipeline và tài khoản dịch vụ có thể cùng phục vụ một kết quả nhưng thực hiện nhiệm vụ khác nhau. Mỗi danh tính cần có liên kết tới phần việc của mình.
+Human operator accounts, pipeline identities, and service accounts may all serve one outcome while performing different tasks. Each identity must link to its own portion of the work.
 
-### Một danh tính có thể có nhiều mục đích
+### One Identity May Have Multiple Purposes
 
-Nếu một tài khoản phục vụ nhiều nhiệm vụ hợp lệ, hãy liệt kê riêng từng nhiệm vụ, phạm vi và chủ sở hữu liên quan. Không gộp thành “tài khoản dùng chung cho mọi việc”.
+If an account serves multiple valid tasks, list each task, scope, and related owner separately. Do not lump them into a "shared account for everything."
 
-Tập quyền đáp ứng nhiều mục đích cũng cần được đánh giá về khả năng kết hợp và phạm vi tác động. Tách danh tính có thể phù hợp khi các workload, môi trường hoặc trách nhiệm khác nhau, nhưng quyết định cần dựa trên nhu cầu và mô hình nền tảng.
+A privilege set serving multiple purposes must also be evaluated for combined capabilities and blast radius. Splitting identities may be appropriate when workloads, environments, or responsibilities differ, though the decision must rest on actual needs and the platform model.
 
-## 4. Thông tin cần có trong một mô tả mục đích
+## 4. Information Required in a Purpose Description
 
-Không nhất thiết đưa mọi chi tiết vào một câu dài. Có thể dùng một mô tả ngắn và các trường có cấu trúc.
+It is not necessary to cram every detail into one long sentence. A short summary paired with structured fields can be used.
 
-| Thành phần | Nội dung cần rõ | Câu hỏi kiểm tra |
+| Component | Content to Clarify | Verification Question |
 | --- | --- | --- |
-| Kết quả cần hỗ trợ | Dịch vụ hoặc công việc được duy trì | Nếu không có khả năng này, công việc nào bị ảnh hưởng? |
-| Nhiệm vụ | Hoạt động cụ thể của chủ thể | Chủ thể thực sự cần làm gì? |
-| Danh tính | Tài khoản hoặc workload liên quan | Đúng principal nào thực hiện nhiệm vụ? |
-| Tài nguyên và môi trường | Đích truy cập trong phạm vi | Có cần production, mọi ứng dụng hoặc toàn tổ chức không? |
-| Khả năng cần thiết | Các hành động ở mức có thể đối chiếu | Vì sao cần đọc, ghi, quản trị hoặc cấp quyền? |
-| Thời điểm và điều kiện | Chu kỳ, thời hạn, sự kiện hoặc điều kiện kích hoạt | Cần thường trực hay chỉ khi có nhiệm vụ? |
-| Chủ thể xác nhận | Bên hiểu nhu cầu và bên hiểu tài nguyên | Ai có thể giải thích và xác nhận thông tin? |
-| Bằng chứng | Tham chiếu công việc, cấu hình hoặc quyết định | Người review có thể đối chiếu ở đâu? |
-| Điều kiện kết thúc | Sự kiện khiến nhu cầu hết hiệu lực | Dự án, hợp đồng, migration hoặc workload kết thúc khi nào? |
+| Supported outcome | Service or work being maintained | Without this capability, what work is impacted? |
+| Task | Specific activity of the principal | What does the principal actually need to do? |
+| Identity | Related account or workload | Which exact principal performs the task? |
+| Resources and environment | In-scope access targets | Are production, all applications, or the whole org needed? |
+| Required capabilities | Actions at a comparable level | Why is read, write, admin, or permission grant needed? |
+| Timing and conditions | Interval, duration, events, or triggers | Is it needed continuously or only during the task? |
+| Confirming parties | Party understanding the need and party understanding the resource | Who can explain and confirm the information? |
+| Evidence | Work, configuration, or decision references | Where can a reviewer cross-check? |
+| End condition | Event rendering the need obsolete | When does the project, contract, migration, or workload end? |
 
-Không ép mọi công việc có cùng tần suất hoặc cùng ngày hết hạn. Một tài khoản dịch vụ dài hạn có thể có nhu cầu liên tục; một tài khoản migration có thể chỉ cần trong một giai đoạn. Cả hai đều cần cơ chế xem xét khi bối cảnh thay đổi.
+Do not force every job to have the same frequency or expiration date. A long-running service account may have an ongoing need; a migration account may only be needed for one phase. Both require review mechanisms when context changes.
 
-### Mẫu câu thực hành
+### Practical Sentence Template
 
-> [Danh tính hoặc nhóm thực hiện] cần [nhiệm vụ] để hỗ trợ [dịch vụ/kết quả], trên [tài nguyên và môi trường], trong [thời điểm hoặc điều kiện]. [Chủ sở hữu] xác nhận nhu cầu; [tham chiếu] cung cấp bằng chứng.
+> [Executing identity or group] needs [task] to support [service/outcome], on [resources and environment], under [timing or conditions]. [Owner] confirms the need; [reference] provides evidence.
 
-Đây là mẫu gợi ý, không phải yêu cầu sao chép nguyên xi. Nếu mô tả chỉ đọc lên được mà không giúp phân biệt quyền cần và quyền dư, cần bổ sung nội dung cụ thể.
+This is a suggested template, not a requirement to copy verbatim. If a description reads well on paper without helping distinguish necessary from excess privileges, more specific content is needed.
 
-## 5. Nhận diện mô tả quá chung hoặc sai trọng tâm
+## 5. Identifying Overly Broad or Misplaced Descriptions
 
-| Mô tả ban đầu | Vấn đề | Cách làm rõ |
+| Initial Description | Problem | How to Clarify |
 | --- | --- | --- |
-| “Cần admin để làm việc” | Dùng quyền hiện tại để giải thích chính quyền đó | Nêu nhiệm vụ, tài nguyên và hành động cần thiết |
-| “Đã có từ lâu” | Lịch sử tồn tại không chứng minh nhu cầu hiện tại | Xác nhận workload, chủ sở hữu và phần việc còn hoạt động |
-| “Dùng cho production” | Mới chỉ có môi trường | Nêu dịch vụ và công việc trên production |
-| “Để xử lý mọi sự cố” | Không có ranh giới hoặc điều kiện sử dụng | Nêu loại nhiệm vụ khẩn cấp, cơ chế kích hoạt và trách nhiệm |
-| “Ứng dụng yêu cầu full access” | Chưa chỉ ra căn cứ kỹ thuật | Phân tích thao tác thực tế và giới hạn có thể áp dụng |
-| “Theo yêu cầu kiểm toán” | Không rõ yêu cầu và hành động được hỗ trợ | Liên kết yêu cầu áp dụng với nhiệm vụ và bằng chứng cụ thể |
-| “Tài khoản của đội nền tảng” | Ownership bị dùng thay cho mục đích | Xác định nhiệm vụ mà đội dùng tài khoản để thực hiện |
+| "Needs admin to work" | Uses current privileges to justify themselves | State the task, resources, and required actions |
+| "Has existed for a long time" | Historical existence does not prove current need | Confirm active workload, owner, and ongoing work |
+| "Used for production" | Only states the environment | Specify the service and task in production |
+| "To handle all incidents" | No boundaries or usage conditions | Specify emergency task types, activation mechanism, and accountability |
+| "Application requires full access" | Does not indicate technical basis | Analyze actual operations and applicable constraints |
+| "Per audit requirement" | Unclear requirement and supported actions | Link applicable requirement to specific tasks and evidence |
+| "Platform team's account" | Ownership used instead of purpose | Identify the task the team uses the account to perform |
 
-Không cần biến mô tả thành một bản thiết kế đầy đủ. Tuy nhiên, mô tả phải đủ để đặt câu hỏi có ý nghĩa như “vì sao một job phát hành lại cần sửa IAM?” hoặc “vì sao tác vụ ứng dụng A cần credential của ứng dụng B?”.
+There is no need to turn the description into a full architecture design. However, it must be sufficient to raise meaningful questions such as "why does a release job need to modify IAM?" or "why does an application A task need application B's credentials?"
 
-## 6. Ai xác nhận business purpose?
+## 6. Who Confirms Business Purpose?
 
-Một người biết cách đăng nhập chưa chắc có đủ thẩm quyền hoặc ngữ cảnh để xác nhận toàn bộ nhu cầu. Có thể phân công theo trách nhiệm sau:
+Someone who knows how to log in does not necessarily have the authority or context to confirm the entire business need. Responsibilities can be assigned as follows:
 
-| Vai trò | Phần cần xác nhận |
+| Role | Portion to Confirm |
 | --- | --- |
-| Chủ sở hữu dịch vụ hoặc quy trình | Công việc có cần thiết và còn hiệu lực không |
-| Chủ sở hữu tài nguyên hoặc nền tảng | Phạm vi tài nguyên và cơ chế quyền có phù hợp không |
-| Nhóm vận hành hoặc phát triển | Tác vụ thực tế, lịch chạy và phụ thuộc |
-| Nhóm IAM/PAM | Danh tính, đường nhận quyền, credential và các kiểm soát truy cập |
-| Người có thẩm quyền chấp nhận ngoại lệ | Quyết định đối với rủi ro còn lại trong phạm vi được giao |
+| Service or process owner | Whether the work is necessary and still valid |
+| Resource or platform owner | Whether resource scope and permission mechanisms are appropriate |
+| Operations or development team | Actual tasks, run schedules, and dependencies |
+| IAM/PAM team | Identities, entitlement paths, credentials, and access controls |
+| Exception-approving authority | Decisions regarding residual risk within delegated scope |
 
-Quy mô tổ chức có thể khiến một đội đảm nhiệm nhiều vai trò. Với quyền nhạy cảm, cần mức xem xét độc lập phù hợp, đặc biệt khi người đề xuất cũng là người sẽ sử dụng quyền.
+Organizational size may result in one team wearing multiple hats. For sensitive privileges, appropriate independent review is needed, especially when the proposer is also the person who will use the privileges.
 
-Đội IAM/PAM có thể hỗ trợ chuẩn hóa hồ sơ, nhưng không nên tự bịa mục đích thay cho đội sở hữu công việc. Người quản lý vault cũng không mặc nhiên biết mọi workload đang sử dụng credential.
+The IAM/PAM team can help standardize records, but should not invent purposes on behalf of the work-owning team. Nor does the vault administrator inherently know every workload consuming a credential.
 
-### Trách nhiệm cần có khả năng duy trì
+### Accountability Must Remain Maintainable
 
-Nên liên kết tới đội hoặc chức năng chịu trách nhiệm và thông tin liên hệ còn hoạt động. Nếu dùng tên cá nhân, cần có quy trình cập nhật khi người đó chuyển vai trò hoặc rời tổ chức.
+Records should link to the accountable team or function and active contact details. If individual names are used, a process is needed to update them when the person changes roles or leaves the organization.
 
-Không tự động gán người tạo tài khoản làm chủ sở hữu hiện tại. Họ có thể chỉ thực hiện yêu cầu kỹ thuật trong quá khứ.
+Do not automatically assign the account creator as the current owner. They may simply have fulfilled a technical request in the past.
 
-## 7. Quy trình xây dựng và xác nhận mục đích
+## 7. Process for Establishing and Confirming Purpose
 
-### Bước 1: Xác định đúng đối tượng
+### Step 1: Identify the Exact Subject
 
-Ghi ID của danh tính, hệ thống nguồn, loại tài khoản và môi trường. Với tài khoản cục bộ hoặc tài khoản tại đích, cần đủ ngữ cảnh để tránh gộp những tài khoản cùng tên.
+Record the identity ID, source system, account type, and environment. For local or target-side accounts, capture enough context to avoid merging identically named accounts.
 
-Xác định hồ sơ đang mô tả mục đích của tài khoản, của một binding quyền hay của một đường truy cập. Các mức này liên quan nhưng không đồng nhất.
+Clarify whether the record describes the purpose of an account, a permission binding, or an access path. These levels are related but not identical.
 
-### Bước 2: Thu thập mô tả hiện có
+### Step 2: Gather Existing Descriptions
 
-Có thể đối chiếu yêu cầu tạo tài khoản, hồ sơ dịch vụ, cấu hình workload, tài liệu vận hành và lịch công việc. Đây là nguồn bằng chứng, chưa phải kết luận cuối cùng về nhu cầu hiện tại.
+Account creation requests, service catalogs, workload configurations, runbooks, and job schedules can be cross-checked. These are evidence sources, not final conclusions about current need.
 
-Nếu mô tả từ yêu cầu cũ không còn đúng với workload hiện tại, ghi rõ sự khác biệt thay vì sao chép lại để điền đủ trường.
+If a description from an old request no longer matches the current workload, document the discrepancy rather than copying it over just to fill fields.
 
-### Bước 3: Trao đổi theo nhiệm vụ
+### Step 3: Conduct Task-Focused Discussions
 
-Những câu hỏi hữu ích gồm:
+Useful questions include:
 
-- Tài khoản đang phục vụ dịch vụ hoặc quy trình nào?
-- Tác vụ nào cần quyền nhạy cảm và tác vụ nào chỉ cần quyền hẹp?
-- Tài nguyên nguồn, đích và môi trường nào nằm trong nhiệm vụ?
-- Lịch chạy hoặc điều kiện kích hoạt là gì?
-- Nếu không cấp quyền này, công việc nào không thực hiện được?
-- Có thể dùng danh tính, scope hoặc công cụ tác vụ hẹp hơn không?
-- Khi nào nhiệm vụ hoặc nhu cầu truy cập kết thúc?
+- Which service or process does the account currently serve?
+- Which tasks require sensitive privileges and which only require narrow privileges?
+- Which source resources, target resources, and environments are in scope?
+- What is the run schedule or trigger condition?
+- If these privileges are withheld, what work fails to run?
+- Can a narrower identity, scope, or task tool be used?
+- When does the task or access need end?
 
-Không dùng câu hỏi “còn cần admin không?” làm toàn bộ quá trình xác nhận.
+Do not use the question "do you still need admin?" as the entire confirmation process.
 
-### Bước 4: Đối chiếu với cấu hình và sử dụng
+### Step 4: Reconcile Against Configuration and Usage
 
-So sánh mô tả với quyền hiệu lực, workload sử dụng và audit trong khoảng có dữ liệu. Cần đánh dấu những hành động chưa giải thích được, tài nguyên ngoài phạm vi và khoảng trống quan sát.
+Compare the description against effective privileges, consuming workloads, and audit logs within available data windows. Flag unexplained actions, out-of-scope resources, and observation gaps.
 
-Không có log không chứng minh không có mục đích. Một job theo chu kỳ dài hoặc nhiệm vụ phục hồi có thể chưa xuất hiện trong khoảng quan sát. Ngược lại, hành động từng được thực hiện không tự chứng minh nó thuộc nhu cầu hợp lệ.
+An absence of logs does not prove an absence of purpose. A long-interval job or recovery task might not have appeared in the observation window. Conversely, an action having been performed before does not automatically prove it belongs to a valid need.
 
-### Bước 5: Ghi kết quả xác nhận
+### Step 5: Record Confirmation Results
 
-Lưu mô tả, phạm vi, bên xác nhận, thời điểm và tham chiếu bằng chứng. Tách các trạng thái chưa rõ hoặc có tranh chấp khỏi mục đích đã được xác nhận.
+Save the description, scope, confirming parties, timestamp, and evidence reference. Separate unclear or disputed states from confirmed purposes.
 
-### Bước 6: Bàn giao phần chênh lệch
+### Step 6: Hand Over Gaps
 
-Nếu nhu cầu hợp lệ nhưng quyền quá rộng, tạo đầu việc giảm quyền. Nếu mục đích đã hết, xác định phụ thuộc và kế hoạch kết thúc truy cập. Nếu chưa đủ dữ liệu, giao bên chịu trách nhiệm xác minh thay vì đánh dấu hoàn tất.
+If the need is valid but privileges are too broad, create a privilege-reduction work item. If the purpose has expired, identify dependencies and plan access termination. If data is insufficient, assign verification to the accountable party instead of marking complete.
 
-## 8. Áp dụng cho các loại tài khoản và truy cập
+## 8. Applying to Different Account and Access Types
 
-| Đối tượng | Mục đích cần làm rõ | Giới hạn cần đánh giá |
+| Subject | Purpose to Clarify | Constraints to Evaluate |
 | --- | --- | --- |
-| Tài khoản quản trị cá nhân | Nhiệm vụ vận hành mà người đó được giao | Dịch vụ, môi trường, hành động và thời gian cần quyền |
-| Tài khoản dịch vụ | Nhiệm vụ tự động và workload sử dụng | Danh tính thực thi, tài nguyên, credential và bên được điều khiển workload |
-| Tài khoản bên thứ ba | Công việc hỗ trợ hoặc bảo trì cụ thể | Hệ thống đích, thời gian, người bảo trợ và điều kiện giám sát |
-| Tài khoản migration | Chuyển đổi dữ liệu hoặc cấu hình trong một giai đoạn | Phạm vi nguồn/đích và điều kiện kết thúc |
-| Tài khoản khẩn cấp | Khôi phục khả năng vận hành trong tình huống xác định | Điều kiện sử dụng, trách nhiệm, bằng chứng và xử lý sau sử dụng |
-| Công cụ thực thi tác vụ đặc quyền | Một tập công việc được ủy quyền | Lệnh, tham số, đích và khả năng sửa chính công cụ |
+| Individual admin account | Operational duties assigned to that person | Services, environments, actions, and duration privileges are needed |
+| Service account | Automated tasks and consuming workloads | Executing identity, resources, credentials, and who controls the workload |
+| Third-party account | Specific support or maintenance work | Target systems, timeframe, sponsor, and monitoring conditions |
+| Migration account | Data or configuration transition during a phase | Source/target scope and termination conditions |
+| Emergency account | Restoring operational capability in defined scenarios | Usage conditions, accountability, evidence, and post-use handling |
+| Privileged task execution tool | A set of delegated tasks | Commands, parameters, targets, and ability to modify the tool itself |
 
-### Tài khoản quản trị của con người
+### Human Administrative Accounts
 
-“Nhân viên thuộc đội vận hành” chưa đủ để giữ toàn bộ quyền production. Cần xác định họ phụ trách hệ thống nào và loại tác vụ nào. Nếu chỉ cần thao tác nhạy cảm theo vụ việc, mục đích là đầu vào để xem xét cấp quyền tạm thời hoặc giao diện tác vụ hẹp.
+"Member of the operations team" is not enough to retain full production privileges. Identify which systems they oversee and what types of tasks they perform. If sensitive operations are only needed per incident, the purpose serves as input for evaluating temporary grants or narrow task interfaces.
 
-### Tài khoản dịch vụ
+### Service Accounts
 
-Mục đích cần gắn với workload thực tế. Nếu một principal dùng chung cho nhiều ứng dụng, liệt kê từng bên sử dụng và phần việc tương ứng. Không để mô tả “cho hệ thống tự động” che khuất tổng quyền của nhiều nhiệm vụ.
+Purpose must tie to actual workloads. If a principal is shared across multiple applications, list each consumer and its corresponding work. Do not let a "for system automation" description hide the aggregate privileges of multiple tasks.
 
-Với danh tính workload hoặc cơ chế do nền tảng quản lý, không cần giả định luôn có mật khẩu. Vẫn phải mô tả mục đích, quyền và điều kiện nhận danh tính.
+For workload identities or platform-managed mechanisms, do not assume a password always exists. Purpose, privileges, and identity-assumption conditions must still be described.
 
-### Truy cập bên thứ ba
+### Third-Party Access
 
-Cần có người bảo trợ và công việc cụ thể. Việc nhà cung cấp đã từng hỗ trợ hệ thống không tạo nhu cầu truy cập vô thời hạn. Thời hạn, phạm vi và điều kiện sử dụng phải gắn với công việc còn hiệu lực.
+An internal sponsor and specific work are required. A vendor having previously supported a system does not establish an indefinite access need. Duration, scope, and usage conditions must tie to active work.
 
-### Truy cập khẩn cấp
+### Emergency Access
 
-Mục đích có thể hợp lệ dù chưa được dùng gần đây. Cần mô tả loại tình huống phục hồi và cơ chế chịu trách nhiệm, thay vì đo nhu cầu chỉ bằng số lần đăng nhập.
+Purpose can be valid even if unused recently. Describe the recovery scenario type and accountability mechanism, rather than measuring need solely by login count.
 
-Đường khẩn cấp cũng phải khả dụng trong tình huống được thiết kế phục vụ. Một quy trình phụ thuộc hoàn toàn vào thành phần có thể đang hỏng cần được xem xét trong thiết kế phục hồi.
+The emergency path must also remain usable during the scenario it is designed to serve. A workflow that depends entirely on a component that may be broken must be evaluated in recovery design.
 
-## 9. Ví dụ xuyên suốt: tác vụ sao lưu dữ liệu đơn hàng
+## 9. End-to-End Example: Order Data Backup Task
 
-Một danh mục PAM có hồ sơ sau:
+A PAM catalog contains the following record:
 
 ```text
-Tài khoản: svc-order-backup
-Business purpose: Vận hành hệ thống
-Owner: Đội nền tảng
-Quyền hiện tại: Quản trị rộng trên nhiều cơ sở dữ liệu
-Credential: Được phân phối qua vault
+Account: svc-order-backup
+Business purpose: System operations
+Owner: Platform team
+Current privileges: Broad administration across multiple databases
+Credential: Distributed via vault
 ```
 
-Hồ sơ có thông tin kỹ thuật nhưng chưa giải thích quyền quản trị rộng phục vụ công việc gì.
+The record has technical details but fails to explain what work requires broad administrative privileges.
 
-### Làm rõ nhiệm vụ
+### Clarifying the Task
 
-Đội sở hữu dịch vụ xác nhận tài khoản dùng để chạy tác vụ sao lưu cơ sở dữ liệu đơn hàng production, ghi bản sao tới kho đã giao và ghi nhận kết quả. Thao tác phục hồi dữ liệu có quy trình riêng.
+The service-owning team confirms the account runs production order database backup jobs, writes copies to the assigned repository, and logs outcomes. Data restoration follows a separate procedure.
 
-Đội nền tảng xác nhận workload đang chạy, các tài nguyên phụ thuộc và cơ chế quyền của công cụ sao lưu. Audit trong khoảng quan sát phù hợp với tác vụ đã mô tả, nhưng chưa bao phủ mọi tình huống phục hồi.
+The platform team confirms the running workload, dependent resources, and the backup tool's permission mechanics. Audit logs in the observation window match the described task, though they do not cover every recovery scenario.
 
-### Mô tả mục đích sau khi xác nhận
+### Purpose Description After Confirmation
 
-> `svc-order-backup` phục vụ tác vụ sao lưu cơ sở dữ liệu đơn hàng production để duy trì khả năng khôi phục dịch vụ. Workload sao lưu cần truy cập nguồn dữ liệu đã chỉ định, ghi bản sao tới kho được giao và báo cáo kết quả theo lịch vận hành. Đội sở hữu dịch vụ xác nhận nhu cầu; đội nền tảng dữ liệu chịu trách nhiệm cơ chế thực thi. Phục hồi và thay đổi phân quyền được đánh giá qua nhiệm vụ riêng.
+> `svc-order-backup` supports production order database backup jobs to maintain service recoverability. The backup workload requires access to the designated data source, writes copies to the assigned repository, and reports outcomes on an operational schedule. The service-owning team confirms the need; the data platform team is responsible for the execution mechanism. Restoration and permission changes are evaluated under separate tasks.
 
-Mô tả mới không đưa ra một role kỹ thuật cố định cho mọi sản phẩm. Công cụ sao lưu cụ thể có thể cần các khả năng riêng; đội kỹ thuật phải đối chiếu với cơ chế thực tế.
+The new description does not prescribe a fixed technical role across all products. Specific backup tools may require particular capabilities; technical teams must cross-check against actual mechanics.
 
-### Đối chiếu quyền
+### Reconciling Privileges
 
-| Khả năng hiện tại | Liên hệ với mục đích | Bước tiếp theo |
+| Current Capability | Relation to Purpose | Next Step |
 | --- | --- | --- |
-| Truy cập nguồn dữ liệu đơn hàng | Có liên hệ trực tiếp | Xác định hành động tối thiểu mà công cụ sao lưu cần |
-| Ghi bản sao vào kho được giao | Có liên hệ trực tiếp | Xác nhận scope, đường ghi và kiểm tra kết quả |
-| Quản trị cơ sở dữ liệu ứng dụng khác | Chưa có nhu cầu được xác nhận | Tìm phụ thuộc; nếu không có, lập thay đổi loại bỏ |
-| Sửa IAM | Chưa thuộc nhiệm vụ sao lưu thông thường đã mô tả | Làm rõ nhu cầu riêng hoặc chuyển sang danh tính/quy trình phù hợp |
-| Xóa bản sao lưu | Không thể kết luận chỉ từ tên tác vụ | Xác định chính sách vòng đời, nhiệm vụ dọn dẹp và phân tách trách nhiệm cần thiết |
+| Access order data source | Directly related | Identify minimum actions the backup tool requires |
+| Write copies to assigned repository | Directly related | Confirm scope, write path, and result checks |
+| Administer other application databases | No confirmed need | Search for dependencies; if none, plan change to remove |
+| Modify IAM | Outside described routine backup task | Clarify separate need or move to appropriate identity/workflow |
+| Delete backups | Cannot conclude from task name alone | Determine lifecycle policy, cleanup task, and required separation of duties |
 
-Đây là lúc business purpose phát huy giá trị: nó tạo căn cứ để đặt câu hỏi cụ thể về từng khả năng. Nó không thay việc xác minh phụ thuộc, quyền hiệu lực hoặc khả năng tác vụ tiếp tục hoạt động sau thay đổi.
+This is where business purpose delivers value: it provides grounds to ask specific questions about each capability. It does not replace verifying dependencies, effective permissions, or whether the task continues working after changes.
 
-### Phát hiện mục đích cũ không còn đúng
+### Detecting an Obsolete Purpose
 
-Nếu sau này dịch vụ chuyển sang cơ chế sao lưu do nền tảng quản lý, tài khoản cũ cần được đánh giá lại. Không giữ mục đích “sao lưu đơn hàng” chỉ vì tài khoản vẫn tồn tại.
+If the service later moves to a platform-managed backup mechanism, the old account must be re-evaluated. Do not retain the "order backup" purpose simply because the account still exists.
 
-Trước khi kết thúc, xác nhận workload đã chuyển, các job phụ đã dừng, credential cũ được xử lý và không còn đường truy cập cần thiết bị bỏ sót.
+Before closing, verify that the workload has migrated, auxiliary jobs have stopped, old credentials are handled, and no required access paths were overlooked.
 
-## 10. Mẫu hồ sơ có cấu trúc
+## 10. Structured Record Template
 
-Ví dụ dưới đây là **mô hình hồ sơ minh họa**, không phải cấu hình cho một công cụ hay bộ field bắt buộc của mọi tổ chức:
+The example below is an **illustrative record model**, not a configuration for a specific tool or a mandatory field set for every organization:
 
 ```yaml
 purpose_record:
@@ -316,137 +316,137 @@ purpose_record:
     - verify-and-reduce-unrelated-database-administration
 ```
 
-`validation.state: confirmed` trong ví dụ chỉ nói mục đích đã được xác nhận. Mục `open_items` cho thấy quyền thực tế vẫn cần xử lý. Không gộp “mục đích hợp lệ”, “quyền phù hợp” và “kiểm soát đã áp dụng” thành một trạng thái duy nhất.
+`validation.state: confirmed` in the example only states that the purpose has been confirmed. `open_items` shows that actual privileges still require remediation. Do not collapse "valid purpose," "appropriate privileges," and "controls applied" into a single status.
 
-Các định danh và tham chiếu cần trỏ tới dữ liệu được quản lý. Không đưa mật khẩu, token, private key hoặc dữ liệu sản xuất không cần thiết vào trường mô tả mục đích.
+Identifiers and references must point to managed data. Do not place passwords, tokens, private keys, or unnecessary production data in purpose description fields.
 
-## 11. Dùng business purpose để lựa chọn kiểm soát PAM
+## 11. Using Business Purpose to Select PAM Controls
 
-| Nội dung mục đích cho biết | Quyết định có thể hỗ trợ | Câu hỏi xác nhận |
+| What Purpose Indicates | Decision It Can Support | Verification Question |
 | --- | --- | --- |
-| Một tập thao tác giới hạn | Least privilege hoặc JEA | Role, công cụ và tham số có thực sự chỉ cho phép tập thao tác đó không? |
-| Nhiệm vụ chỉ cần theo đợt | JIT hoặc quyền có thời hạn | Điều kiện kích hoạt, hết hạn và phiên còn hiệu lực được xử lý thế nào? |
-| Workload tự động ổn định | Danh tính riêng và cơ chế cấp credential phù hợp | Workload nào được nhận danh tính và trên scope nào? |
-| Nhiều mục đích khác nhau dùng chung danh tính | Xem xét tách danh tính | Có thể tách theo workload, môi trường hoặc trách nhiệm không? |
-| Công việc cần credential đặc quyền | Vault và quản lý vòng đời credential | Ai nhận được credential, có bản sao ngoài quản lý và bên phụ thuộc nào? |
-| Nhiệm vụ nhạy cảm cần truy vết | Audit, ghi phiên hoặc tương quan lần chạy | Có thể liên kết người/workload với hành động tại đích không? |
-| Nhu cầu phục hồi hoặc ngoại lệ | Cơ chế khẩn cấp và kiểm soát bù đắp | Khi nào dùng, ai chịu trách nhiệm và bằng chứng được lưu ở đâu? |
+| A bounded set of operations | Least privilege or JEA | Do the role, tool, and parameters truly permit only that set of operations? |
+| Task needed only intermittently | JIT or time-bound privileges | How are activation conditions, expiration, and active sessions handled? |
+| Stable automated workload | Dedicated identity and proper credential issuance | Which workload may assume the identity and over what scope? |
+| Multiple distinct purposes share an identity | Consider splitting identities | Can they be split by workload, environment, or responsibility? |
+| Work requires privileged credentials | Vault and credential lifecycle management | Who receives the credential, are there unmanaged copies, and what depends on it? |
+| Sensitive task requires traceability | Audit, session recording, or run correlation | Can the human/workload be linked to actions at the target? |
+| Recovery or exception needs | Emergency mechanisms and compensating controls | When is it used, who is accountable, and where is evidence stored? |
 
-Không chọn JIT chỉ vì mô tả có từ “tạm thời”. Cần xem cả quyền đủ điều kiện kích hoạt, khả năng sửa chính điều kiện và trạng thái quyền sau khi phiên kết thúc.
+Do not choose JIT solely because the description contains the word "temporary." Evaluate eligible activation privileges, ability to modify the conditions themselves, and permission state after the session ends.
 
-Không chọn JEA chỉ bằng cách đặt một script trước tài khoản quản trị. Nếu người dùng sửa được mã, tham số hoặc đích tùy ý, khả năng thực tế vẫn có thể vượt mục đích.
+Do not assume JEA simply by placing a script in front of an admin account. If users can freely alter code, parameters, or targets, actual capabilities can still exceed the purpose.
 
-Với workload, không mặc định mọi lần chạy đều cần một người phê duyệt tương tác. Điều kiện cấp quyền có thể dựa trên danh tính, môi trường và tác vụ đã được chấp nhận, miễn là những điều kiện đó được bảo vệ và đối chiếu với mục đích.
+For workloads, do not assume every run requires an interactive human approver. Grant conditions can rely on verified identity, environment, and approved tasks, provided those conditions are protected and reconciled against purpose.
 
-### Giám sát theo mục đích có thể phát hiện sai lệch
+### Purpose-Based Monitoring Can Detect Drift
 
-Nếu tài khoản sao lưu bắt đầu sửa IAM hoặc truy cập một cơ sở dữ liệu không thuộc scope, đây là dấu hiệu cần xác minh. Có thể đã phát sinh nhiệm vụ hợp lệ chưa được cập nhật; cũng có thể là cấu hình sai hoặc hành vi ngoài nhu cầu.
+If the backup account begins modifying IAM or accessing an out-of-scope database, that is a signal requiring verification. A valid new task might have emerged without updating records; it could also be a misconfiguration or out-of-scope behavior.
 
-Không tự coi mọi sai lệch là sự cố đã được chứng minh. Cần xem bối cảnh, bằng chứng và quy trình ứng phó phù hợp.
+Do not automatically treat every deviation as a proven incident. Context, evidence, and appropriate response workflows must be examined.
 
-## 12. Quản lý mục đích trong vòng đời
+## 12. Managing Purpose Across the Lifecycle
 
-Mục đích không phải trường điền một lần khi tạo tài khoản. Nó có thể thay đổi khi dịch vụ, nhân sự, kiến trúc hoặc bên sử dụng thay đổi.
+Purpose is not a field filled out once at account creation. It can change as services, personnel, architecture, or consumers change.
 
-Các sự kiện cần xem xét gồm:
+Events requiring review include:
 
-- Tạo tài khoản hoặc yêu cầu cấp thêm quyền nhạy cảm.
-- Workload đổi chức năng, môi trường hoặc tài nguyên đích.
-- Người dùng chuyển vai trò hoặc dịch vụ đổi chủ sở hữu.
-- Dự án, migration hoặc công việc bên thứ ba kết thúc.
-- Tài khoản được thêm bên sử dụng hoặc chuyển sang dùng chung.
-- Phát hiện hành động ngoài phạm vi mục đích.
-- Quy trình phục hồi hoặc cơ chế cấp credential thay đổi.
+- Account creation or requests for additional sensitive privileges.
+- Workload changing functionality, environment, or target resources.
+- User changing roles or service changing owners.
+- Project, migration, or third-party engagement ending.
+- Account gaining additional consumers or becoming shared.
+- Actions detected outside the purpose scope.
+- Recovery procedures or credential issuance mechanisms changing.
 
-### Trạng thái cần phản ánh sự thật
+### States Should Reflect Reality
 
-Có thể quản lý các trạng thái nội bộ như **chờ xác nhận**, **đã xác nhận**, **cần cập nhật**, **có tranh chấp** và **đã hết nhu cầu**. Tên trạng thái tùy hệ thống, nhưng phải phân biệt rõ các tình huống.
+Internal states such as **pending confirmation**, **confirmed**, **needs update**, **disputed**, and **no longer needed** can be managed. State names depend on the system, though situations must be clearly distinguished.
 
-Một ngày xác nhận mới không chứng minh nội dung đã được xem lại. Cần lưu ai xác nhận, họ dựa vào đâu và phần nào đã thay đổi.
+A recent confirmation date does not prove the content was actually reviewed. Record who confirmed it, what they relied on, and what changed.
 
-### Khi chưa tìm được mục đích
+### When Purpose Cannot Be Found
 
-Không bịa mô tả từ tên tài khoản hoặc role. Ghi rõ chưa xác định, tìm workload và chủ sở hữu, rồi giao trách nhiệm xác minh với mức ưu tiên phù hợp.
+Do not fabricate descriptions from account or role names. Record clearly as unidentified, locate the workload and owner, and assign verification with appropriate priority.
 
-Không rõ mục đích là một khoảng trống quản trị cần xử lý. Nó chưa tự chứng minh tài khoản không được dùng. Thu hồi ngay mà chưa xem phụ thuộc có thể làm gián đoạn dịch vụ.
+An unknown purpose is a governance gap to resolve. It does not by itself prove the account is unused. Revoking immediately without checking dependencies can disrupt services.
 
-### Khi mục đích đã hết
+### When Purpose Has Expired
 
-Cần xác nhận công việc thực sự kết thúc, lập kế hoạch thu hồi quyền và xử lý credential, token hoặc phiên liên quan theo cơ chế nền tảng. Nếu tài khoản phục vụ nhiều mục đích, chỉ kết thúc một mục đích chưa đủ để xóa toàn bộ tài khoản.
+Confirm that the work has truly ended, plan privilege revocation, and handle related credentials, tokens, or sessions per platform mechanisms. If the account serves multiple purposes, ending one purpose is not enough to delete the entire account.
 
-Thu hồi một binding cũng chưa bảo đảm khả năng đã mất nếu còn đường nhận quyền khác. Bằng chứng đóng việc phải phù hợp với mục tiêu thay đổi.
+Revoking one binding also does not guarantee capability is gone if other grant paths remain. Closure evidence must match the change objective.
 
-### Khi các bên không thống nhất
+### When Parties Disagree
 
-Nếu chủ sở hữu dịch vụ và chủ sở hữu tài nguyên có nhận định khác nhau, ghi nội dung bất đồng và chuyển tới bên có thẩm quyền quyết định. Không biến tình trạng chưa quyết định thành một mục đích đã được xác nhận.
+If the service owner and resource owner hold differing views, record the disagreement and escalate to an authorized decision-maker. Do not turn an undecided situation into a confirmed purpose.
 
-Nếu cần giữ quyền tạm thời, dùng hồ sơ ngoại lệ với lý do, scope, trách nhiệm, biện pháp bù đắp và thời hạn phù hợp.
+If temporary privileges must remain, use an exception record with rationale, scope, accountability, compensating controls, and an appropriate deadline.
 
-## 13. Bằng chứng, chất lượng dữ liệu và chỉ số
+## 13. Evidence, Data Quality, and Metrics
 
-Bằng chứng có thể gồm yêu cầu công việc, xác nhận của chủ sở hữu, tham chiếu cấu hình workload, kết quả review quyền và audit liên quan. Mỗi nguồn giải thích một phần; không có một nguồn duy nhất luôn thay thế mọi nguồn khác.
+Evidence may include work requests, owner confirmations, workload configuration references, access review outcomes, and relevant audit logs. Each source explains one piece; no single source always replaces all others.
 
-Nên lưu cả lịch sử thay đổi mục đích, người xác nhận và mốc thời gian. Dữ liệu này giúp kiểm toán hoặc điều tra vì sao một tài khoản có quyền tại thời điểm nhất định.
+Also retain purpose change history, confirming parties, and timestamps. This data helps audits or investigations explain why an account held privileges at a specific point in time.
 
-Mô tả có thể tiết lộ kiến trúc, tài nguyên nhạy cảm và quy trình phục hồi. Giới hạn quyền xem theo nhu cầu và chỉ lưu nội dung cần thiết. Không sao chép dữ liệu khách hàng, credential hoặc chi tiết nhạy cảm không phục vụ quyết định.
+Descriptions may reveal architecture, sensitive resources, and recovery procedures. Restrict read access on a need-to-know basis and store only necessary content. Do not copy customer data, credentials, or sensitive details that do not serve the decision.
 
-### Đo chất lượng thay vì chỉ đo trường có chữ
+### Measuring Quality Instead of Just Non-Empty Fields
 
-Các chỉ số có thể gồm:
+Metrics may include:
 
-- Tỷ lệ tài khoản trong phạm vi có mục đích đã được xác nhận và có chủ sở hữu.
-- Số mục đích cần cập nhật sau sự kiện thay đổi.
-- Số quyền nhạy cảm chưa liên kết được với nhiệm vụ hợp lệ.
-- Số mục đích đã hết nhưng quyền hoặc credential chưa được xử lý xong.
-- Số trường hợp chưa xác định được chủ sở hữu hoặc đang có tranh chấp.
+- Percentage of in-scope accounts with a confirmed purpose and owner.
+- Number of purposes needing updates after change events.
+- Number of sensitive privileges not linked to a valid task.
+- Number of expired purposes whose privileges or credentials remain unresolved.
+- Number of cases with unidentified owners or active disputes.
 
-Ví dụ minh họa, trong **40 tài khoản thuộc phạm vi review**:
+For example, out of **40 accounts in review scope**:
 
-| Trạng thái mục đích | Số tài khoản |
+| Purpose State | Account Count |
 | --- | --- |
-| Đã xác nhận, còn hiệu lực | 30 |
-| Đang chờ xác nhận | 5 |
-| Cần cập nhật | 3 |
-| Có tranh chấp | 2 |
+| Confirmed, still valid | 30 |
+| Pending confirmation | 5 |
+| Needs update | 3 |
+| Disputed | 2 |
 
-Tỷ lệ có mục đích đã xác nhận, còn hiệu lực trong tập này là **30/40 = 75%**. Tỷ lệ trường đã điền có thể cao hơn nhưng không phản ánh cùng chất lượng.
+The rate of confirmed, currently valid purposes in this set is **30/40 = 75%**. The rate of populated fields might be higher, yet fail to reflect the same quality.
 
-Tỷ lệ trên không chứng minh 75% quyền đã đúng hoặc 75% hạ tầng đã được kiểm kê. Cần ghi rõ mẫu số, đơn vị đo và phạm vi thu thập.
+This percentage does not prove 75% of privileges are correct or 75% of infrastructure is inventoried. Explicitly state the denominator, unit of measurement, and collection scope.
 
-## 14. Tình huống tự đánh giá
+## 14. Self-Assessment Scenario
 
-Một tài khoản `svc-data-move` có mục đích được ghi là “migration dữ liệu ứng dụng A”. Dự án migration đã kết thúc, nhưng audit vẫn cho thấy tài khoản chạy một job hàng tháng. Tài khoản còn quyền quản trị cả nguồn lẫn đích.
+An account `svc-data-move` has its recorded purpose as "application A data migration." The migration project has ended, yet audit logs still show the account running a monthly job. The account retains administrative privileges on both source and target.
 
-### Cần hỏi gì?
+### What Questions to Ask?
 
-1. Job hàng tháng phục vụ công việc nào và ai chịu trách nhiệm?
-2. Đây là phần còn lại của migration, một nhiệm vụ mới hay cấu hình không còn cần thiết?
-3. Job đang dùng đúng tài khoản này hay một principal khác có tên gần giống?
-4. Hành động nào và tài nguyên nào thực sự cần cho job?
-5. Có credential được phân phối cho bên sử dụng khác không?
-6. Cần thay đổi mục đích, tách danh tính, giảm quyền hay kết thúc truy cập?
+1. What work does the monthly job serve, and who is accountable?
+2. Is this a leftover from migration, a new task, or an obsolete configuration?
+3. Is the job using this exact account or another principal with a similar name?
+4. Which actions and resources are genuinely needed for the job?
+5. Are credentials distributed to other consumers?
+6. Should the purpose be updated, identities split, privileges reduced, or access terminated?
 
-### Phân tích mẫu
+### Sample Analysis
 
-Mục đích migration cũ không còn đủ để giải thích trạng thái hiện tại. Tuy nhiên, dữ liệu sử dụng cho thấy cần điều tra phụ thuộc trước khi thu hồi toàn bộ.
+The old migration purpose no longer suffices to explain the current state. However, usage data indicates dependencies must be investigated before revoking everything.
 
-Nếu job hàng tháng phục vụ nhu cầu mới hợp lệ, chủ sở hữu phải xác nhận mục đích mới. Cần đánh giá lại quyền thay vì chuyển nguyên role quản trị của migration sang công việc mới.
+If the monthly job serves a valid new need, the owner must confirm the new purpose. Privileges must be re-evaluated instead of carrying the migration's administrative role straight into the new work.
 
-Nếu job không còn cần thiết, lập kế hoạch dừng và thu hồi, bao gồm đường cấp credential và trạng thái truy cập ở đích. Nếu chưa xác định được công việc, ghi trạng thái chờ xác minh và bên chịu trách nhiệm.
+If the job is no longer needed, plan shutdown and revocation, including credential issuance paths and target access states. If the work cannot yet be identified, record a pending-verification status and an accountable party.
 
-Không chọn giữa hai cực “còn log nên giữ mọi quyền” và “dự án hết nên xóa ngay”. Quyết định cần dựa trên mục đích hiện tại, bằng chứng và phụ thuộc đã xác nhận.
+Avoid choosing between two extremes: "logs exist so keep all privileges" and "project ended so delete immediately." Decisions must rest on current purpose, evidence, and confirmed dependencies.
 
-## 15. Checklist cho một business purpose có thể sử dụng
+## 15. Checklist for a Usable Business Purpose
 
-- Nêu được công việc hoặc kết quả cần hỗ trợ.
-- Xác định nhiệm vụ và đúng danh tính thực hiện.
-- Có tài nguyên, môi trường và điều kiện đủ cụ thể.
-- Giải thích được nhu cầu, không lấy role hiện tại làm lý do.
-- Có chủ sở hữu và bên xác nhận phù hợp.
-- Có tham chiếu bằng chứng và thời điểm xác nhận.
-- Phân biệt mục đích hợp lệ với kết luận quyền đã phù hợp.
-- Có điều kiện xem xét lại hoặc kết thúc nhu cầu.
-- Đánh dấu phần chưa rõ và giao bước xác minh tiếp theo.
-- Không chứa credential hoặc dữ liệu nhạy cảm không cần thiết.
+- States the work or outcome to be supported.
+- Identifies the task and exact executing identity.
+- Specifies resources, environment, and conditions concretely enough.
+- Explains the business need without using the current role as justification.
+- Has an appropriate owner and confirming party.
+- Includes evidence references and confirmation timestamps.
+- Distinguishes a valid purpose from concluding that privileges are already appropriate.
+- Defines conditions for re-review or end of need.
+- Flags unclear items and assigns next verification steps.
+- Contains no credentials or unnecessary sensitive data.
 
-Business purpose giúp biến danh mục PAM thành cơ sở ra quyết định: **giữ khả năng nào, cho ai, để làm việc gì, trên phạm vi nào và trong điều kiện nào**. Khi mục đích được xác nhận và cập nhật theo vòng đời, việc giảm quyền, quản lý credential và lưu bằng chứng có cơ sở rõ ràng hơn.
+Business purpose turns the PAM catalog into a decision-making foundation: **which capabilities to keep, for whom, to do what work, over which scope, and under which conditions**. When purposes are confirmed and updated across the lifecycle, privilege reduction, credential management, and evidence retention have a much clearer basis.

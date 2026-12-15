@@ -1,74 +1,74 @@
-# AES-GCM: Mã hóa đối xứng có xác thực và quản lý khóa an toàn
+# AES-GCM: Authenticated Symmetric Encryption and Secure Key Management
 
-Khi mã hóa thông tin khách hàng, dữ liệu đơn hàng hoặc bản sao lưu, chỉ che giấu nội dung là chưa đủ. Hệ thống còn cần phát hiện bản mã bị sửa, tráo hoặc giải mã dưới ngữ cảnh không phù hợp. **AES-GCM (Advanced Encryption Standard – Galois/Counter Mode)** là chế độ mã hóa đối xứng có xác thực (*Authenticated Encryption with Associated Data*, viết tắt **AEAD**): cùng một phép mã hóa cung cấp **tính bí mật của plaintext** và **khả năng kiểm tra tính toàn vẹn, tính xác thực mật mã của ciphertext và dữ liệu liên kết**.
+When encrypting customer details, order data, or backups, hiding the contents alone is not enough. The system also needs to detect whether ciphertext has been tampered with, swapped, or decrypted under an improper context. **AES-GCM (Advanced Encryption Standard – Galois/Counter Mode)** is an authenticated symmetric encryption mode (*Authenticated Encryption with Associated Data*, abbreviated **AEAD**): a single encryption operation provides **plaintext confidentiality** along with **cryptographic integrity and authenticity checks for the ciphertext and associated data**.
 
-AES-GCM được sử dụng rộng rãi để bảo vệ dữ liệu ứng dụng, gói tin và bản ghi lưu trữ. Tuy nhiên, an toàn của AES-GCM phụ thuộc nghiêm ngặt vào cách quản lý **key material**, **nonce/IV**, **authentication tag** và **associated data (AAD)**. Đặc biệt, **tái sử dụng cùng nonce với cùng khóa AES-GCM có thể phá vỡ nghiêm trọng cả tính bí mật lẫn tính xác thực**.
+AES-GCM is widely used to protect application data, network packets, and stored records. However, the security of AES-GCM strictly depends on how **key material**, **nonce/IV**, **authentication tag**, and **associated data (AAD)** are managed. In particular, **reusing the same nonce with the same AES-GCM key can severely break both confidentiality and authenticity**.
 
-Trong mô-đun **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS**, bài này kết nối AES-GCM với vòng đời khóa từ tạo, cấp phát, lưu trữ, sử dụng, xoay vòng, thu hồi đến hủy; đồng thời giải thích vai trò của KMS/HSM, envelope encryption, kiểm soát truy cập và kiểm toán.
+In module **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS**, this lesson connects AES-GCM to the key lifecycle from generation, provisioning, storage, usage, rotation, and revocation to destruction; and explains the role of KMS/HSM, envelope encryption, access control, and auditing.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích AES-GCM là gì, nó bảo vệ những gì và khác gì so với chỉ mã hóa bằng AES-CBC.
-2. Phân biệt **khóa AES**, **nonce/IV**, **AAD**, **ciphertext** và **authentication tag**.
-3. Thiết kế nonce không trùng trong phạm vi **cùng khóa**, kể cả khi hệ thống có nhiều instance, retry và khôi phục sau sự cố.
-4. Mã hóa/giải mã AES-GCM bằng Java 17 với AAD và xử lý lỗi xác thực.
-5. Dùng AES-GCM cùng DEK, KEK, KMS/HSM và quy trình rotation/recovery mà không đánh đồng mã hóa dữ liệu với quản lý khóa.
+1. Explain what AES-GCM is, what it protects, and how it differs from plain AES-CBC encryption.
+2. Distinguish **AES key**, **nonce/IV**, **AAD**, **ciphertext**, and **authentication tag**.
+3. Design non-colliding nonces within the scope of **the same key**, even with multiple instances, retries, and crash recovery.
+4. Perform AES-GCM encryption/decryption in Java 17 with AAD and handle authentication failures.
+5. Use AES-GCM together with DEKs, KEKs, KMS/HSM, and rotation/recovery workflows without conflating data encryption with key management.
 
-## 2. AES-GCM là gì?
+## 2. What is AES-GCM?
 
-**AES** là thuật toán mã khối đối xứng sử dụng một khóa bí mật để mã hóa và giải mã. AES có **kích thước khối 128 bit**, hỗ trợ độ dài khóa **128, 192 hoặc 256 bit**. **GCM** là một chế độ vận hành của mã khối AES, kết hợp cơ chế kiểu **counter mode (CTR)** để mã hóa với phép xác thực dựa trên **GHASH** để tạo authentication tag.
+**AES** is a symmetric block cipher using one secret key to encrypt and decrypt. AES has a **128-bit block size** and supports **128-, 192-, or 256-bit** key lengths. **GCM** is a mode of operation for the AES block cipher that combines a **counter-mode (CTR)-like** mechanism for encryption with **GHASH**-based authentication to produce an authentication tag.
 
-Không gọi GCM là một thuật toán khóa bất đối xứng: cùng một **khóa bí mật AES** được sử dụng ở hai đầu mã hóa và giải mã. Thông số **AES-256-GCM** có nghĩa **khóa AES dài 256 bit**, còn kích thước khối của AES vẫn là 128 bit.
+Do not call GCM an asymmetric key algorithm: the exact same **AES secret key** is used at both encryption and decryption ends. The specification **AES-256-GCM** means a **256-bit AES key**, while the AES block size remains 128 bits.
 
-Một lần mã hóa AEAD có dạng khái niệm:
+Conceptual form of an AEAD operation:
 
 ~~~text
 Encrypt(
     key        = AES secret key,
-    nonce      = giá trị duy nhất với key này,
-    plaintext  = dữ liệu cần giữ bí mật,
-    aad        = dữ liệu cần xác thực nhưng không mã hóa
+    nonce      = unique value for this key,
+    plaintext  = data to keep confidential,
+    aad        = data to authenticate but not encrypt
 ) -> ciphertext + authenticationTag
 
 Decrypt(
     key, nonce, ciphertext, authenticationTag, aad
-) -> plaintext nếu xác thực thành công
-   -> lỗi xác thực nếu key/nonce/ciphertext/tag/aad không hợp lệ
+) -> plaintext if authentication succeeds
+   -> authentication error if key/nonce/ciphertext/tag/aad is invalid
 ~~~
 
-### 2.1. Hai cam kết bảo mật của AEAD
+### 2.1. Two security commitments of AEAD
 
-| Thuộc tính | AES-GCM thực hiện thế nào? | Giới hạn phải hiểu |
+| Property | How does AES-GCM achieve it? | Limits to understand |
 |---|---|---|
-| **Confidentiality – bí mật** | Che nội dung plaintext bằng khóa AES và nonce | Nonce trùng với cùng khóa có thể làm rò rỉ quan hệ giữa các plaintext |
-| **Integrity/authenticity – toàn vẹn và tính xác thực mật mã** | Authentication tag giúp phát hiện thay đổi dữ liệu được bảo vệ khi giải mã | Không chứng minh **danh tính người gửi** như một chữ ký số; các bên giữ cùng symmetric key đều có thể tạo tag |
-| **AAD binding – ràng buộc ngữ cảnh** | Dữ liệu AAD được đưa vào tính tag nhưng không được mã hóa | AAD không được giữ bí mật; cả hai phía phải dùng đúng cùng byte AAD |
-| **Replay resistance – chống phát lại** | **Không có sẵn** | Bản mã cũ nguyên vẹn có thể được phát lại và vẫn xác minh thành công; cần sequence ID/version/policy ở tầng ứng dụng |
+| **Confidentiality** | Hides plaintext content using the AES key and nonce | Reusing a nonce with the same key can leak relationships between plaintexts |
+| **Integrity/authenticity** | Authentication tag detects modifications to protected data upon decryption | Does not prove **sender identity** like a digital signature; all parties holding the same symmetric key can produce valid tags |
+| **AAD binding** | AAD data is included in tag computation without being encrypted | AAD is not kept secret; both sides must supply the exact same AAD bytes |
+| **Replay resistance** | **Not built in** | Intact old ciphertext can be replayed and still verify successfully; requires sequence IDs/versions/policies at the application layer |
 
-AES-GCM **không thay thế IAM, authorization, chữ ký số hoặc KMS**. Một người có quyền gọi dịch vụ giải mã có thể đọc plaintext qua API dù không thể lấy byte khóa từ HSM.
+AES-GCM **does not replace IAM, authorization, digital signatures, or KMS**. Someone authorized to call a decryption service can read plaintext via the API even if they cannot extract raw key bytes from an HSM.
 
-## 3. Năm thành phần cần quản lý chính xác
+## 3. Five components to manage accurately
 
-| Thành phần | Vai trò | Bí mật? | Lưu ý |
+| Component | Role | Secret? | Notes |
 |---|---|---|---|
-| **AES key** | Key material bí mật dùng để mã hóa và xác thực | **Có** | Dùng CSPRNG/KMS sinh; không ghi vào code, log hoặc metadata bản ghi |
-| **Nonce/IV** | Đầu vào biến đổi cho mỗi lần mã hóa với một khóa | Không | 96 bit (12 byte) là lựa chọn thông dụng của GCM; **phải duy nhất trong phạm vi cùng khóa** |
-| **Plaintext** | Dữ liệu cần bảo vệ | Thường có | Không ghi vào log hay phát cho bên chưa được cấp quyền |
-| **AAD** | Metadata được xác thực nhưng **không mã hóa** | Không theo cơ chế AEAD | Ví dụ tenant ID, loại dữ liệu, record ID, key ID/version theo quy tắc chuẩn hóa |
-| **Authentication tag** | Giá trị xác thực của bản mã và AAD | Không | Thông dụng 128 bit (16 byte); không bỏ qua kết quả xác minh tag |
-| **Ciphertext** | Dữ liệu sau mã hóa | Không phải khóa | Thường lưu cùng nonce, tag và metadata cần thiết |
+| **AES key** | Secret key material used to encrypt and authenticate | **Yes** | Generate using CSPRNG/KMS; do not put in code, logs, or record metadata |
+| **Nonce/IV** | Varying input for each encryption operation with a key | No | 96 bits (12 bytes) is the typical choice for GCM; **must be unique within the same key** |
+| **Plaintext** | Data to protect | Usually yes | Do not log or expose to unauthorized parties |
+| **AAD** | Metadata that is authenticated but **not encrypted** | Not by AEAD | E.g., tenant ID, data type, record ID, key ID/version following canonical rules |
+| **Authentication tag** | Authentication value for ciphertext and AAD | No | Commonly 128 bits (16 bytes); never ignore tag verification results |
+| **Ciphertext** | Encrypted data | Not a key | Commonly stored alongside nonce, tag, and required metadata |
 
-Nonce không phải khóa, cũng không cần che giấu. Tuy nhiên, **không được dùng lại nonce với cùng một khóa**, kể cả khi hai lần mã hóa có plaintext khác nhau hoặc diễn ra trên hai máy khác nhau. Tag có thể lưu cùng ciphertext; việc công bố tag không đồng nghĩa để lộ khóa.
+A nonce is not a key and does not need to be hidden. However, **never reuse a nonce with the same key**, even if two encryptions have different plaintexts or occur on different machines. The tag can be stored with the ciphertext; exposing the tag does not expose the key.
 
-### 3.1. Luồng mã hóa và giải mã
+### 3.1. Encryption and decryption flow
 
 ~~~mermaid
 flowchart LR
     P["Plaintext"] --> E["AES-GCM Encrypt"]
-    K["AES key bí mật"] --> E
-    N["Nonce duy nhất / key"] --> E
+    K["Secret AES key"] --> E
+    N["Unique nonce / key"] --> E
     A["AAD"] --> E
     E --> C["Ciphertext"]
     E --> T["Authentication tag"]
@@ -77,71 +77,71 @@ flowchart LR
     K --> D
     N --> D
     A --> D
-    D -->|Tag hợp lệ| OK["Plaintext"]
-    D -->|Tag sai| FAIL["Từ chối giải mã"]
+    D -->|Tag valid| OK["Plaintext"]
+    D -->|Tag invalid| FAIL["Reject decryption"]
 ~~~
 
-Ở Java/JCA, khi dùng **AES/GCM/NoPadding**, lệnh **Cipher.doFinal** khi mã hóa thường trả về **ciphertext ghép với tag** trong cùng mảng byte; cách đóng gói có thể khác giữa thư viện và giao thức. Nếu lưu một trường **ciphertextWithTag**, không tự giả định tag đã được lưu riêng.
+In Java/JCA, when using **AES/GCM/NoPadding**, calling **Cipher.doFinal** during encryption typically returns **ciphertext concatenated with the tag** in the same byte array; packaging may differ across libraries and protocols. If storing a **ciphertextWithTag** field, do not assume the tag is stored separately.
 
-### 3.2. Vì sao GCM không cần padding?
+### 3.2. Why does GCM not need padding?
 
-AES có kích thước khối 16 byte, nhưng GCM vận hành phần mã hóa theo kiểu counter stream nên xử lý được plaintext không chia hết cho 16 byte. Vì vậy Java dùng tên biến đổi **AES/GCM/NoPadding**. **NoPadding** không có nghĩa không kiểm tra toàn vẹn; GCM vẫn tạo và xác minh authentication tag.
+AES has a 16-byte block size, but GCM runs its encryption step in counter-stream fashion, so it handles plaintexts whose length is not a multiple of 16 bytes. That is why Java uses the transformation name **AES/GCM/NoPadding**. **NoPadding** does not mean integrity is unchecked; GCM still generates and verifies the authentication tag.
 
-## 4. Nonce/IV: điều kiện sống còn của AES-GCM
+## 4. Nonce/IV: the critical condition for AES-GCM
 
-Với một khóa AES cố định, GCM biến nonce và các counter thành luồng khóa dùng XOR với plaintext. Nếu lặp lại **cùng khóa + cùng nonce**, các luồng khóa sẽ trùng nhau. Khi đó hai ciphertext có thể bộc lộ quan hệ:
+With a fixed AES key, GCM turns the nonce and counters into a keystream XORed with plaintext. If **the same key + same nonce** repeat, the keystreams repeat. Two ciphertexts can then reveal the relationship:
 
 \[
 C_1 \oplus C_2 = P_1 \oplus P_2
 \]
 
-trong phần được mã hóa bằng cùng luồng khóa. Nếu một plaintext đã biết hoặc dễ đoán, kẻ tấn công có thể suy ra nội dung của plaintext khác. Tái sử dụng nonce còn gây hậu quả nghiêm trọng cho **xác thực GCM**, có thể dẫn tới giả mạo tag trong những điều kiện tấn công phù hợp. Vì vậy đây không phải lỗi “chỉ làm yếu bảo mật một chút”.
+for the portions encrypted with the same keystream. If one plaintext is known or guessable, an attacker can deduce the contents of the other plaintext. Nonce reuse also has severe consequences for **GCM authentication**, potentially enabling tag forgery under suitable attack conditions. Therefore this is not a bug that "only weakens security slightly."
 
-### 4.1. Nonce 96 bit và tag 128 bit
+### 4.1. 96-bit nonce and 128-bit tag
 
-- **Nonce 96 bit (12 byte)** là dạng phổ biến, được GCM xử lý hiệu quả và thuận lợi cho thiết kế tương thích.
-- **Tag 128 bit (16 byte)** là lựa chọn mặc định hợp lý trong nhiều hệ thống mới. Một số chuẩn cho phép độ dài tag khác, nhưng việc rút ngắn tag giảm biên độ chống giả mạo và chịu các giới hạn sử dụng nghiêm ngặt hơn.
-- Độ dài khóa AES 128 hoặc 256 bit **không tự bù được** cho lỗi trùng nonce; đổi từ AES-128 lên AES-256 không sửa được thiết kế nonce sai.
-- Nonce có thể được lưu công khai cạnh ciphertext. Điều quan trọng là **không trùng cho mỗi lần sử dụng cùng khóa**, không phải “nonce phải ngẫu nhiên tuyệt đối”.
+- **96-bit (12-byte) nonce** is the standard form, processed efficiently by GCM and favorable for interoperability.
+- **128-bit (16-byte) tag** is a sound default in most new systems. Some standards allow shorter tag lengths, but shortening the tag reduces anti-forgery margin and imposes stricter usage limits.
+- AES key lengths of 128 or 256 bits **cannot compensate** for nonce collision flaws; upgrading from AES-128 to AES-256 does not fix a broken nonce design.
+- Nonces can be stored publicly alongside ciphertext. What matters is **no collision per encryption under the same key**, not "absolute randomness of the nonce."
 
-### 4.2. Hai chiến lược cấp nonce phổ biến
+### 4.2. Two common nonce allocation strategies
 
-| Cách cấp nonce | Ưu điểm | Những điều kiện phải kiểm soát |
+| Nonce strategy | Pros | Conditions that must be controlled |
 |---|---|---|
-| **Ngẫu nhiên 96 bit bằng CSPRNG** | Đơn giản, không cần chia sẻ bộ đếm giữa các instance | Có xác suất va chạm tăng theo số lần mã hóa cùng khóa; phải giới hạn lượng invocation theo key và xoay key đúng hạn |
-| **Nonce xác định, không trùng (unique counter/sequence)** | Có thể chứng minh không trùng nếu cấp phát đúng | Phải phối hợp nhiều instance, persistence qua crash/restore, chống reset, rollover và trùng phạm vi prefix |
+| **96-bit random via CSPRNG** | Simple, no need to share counters across instances | Collision probability grows with encryption count under the same key; must cap invocations per key and rotate keys on time |
+| **Deterministic, non-repeating nonce (unique counter/sequence)** | Provably collision-free when allocated properly | Must coordinate across instances, persist across crashes/restores, prevent resets, rollover, and prefix overlap |
 
-Ví dụ bố trí nonce xác định 96 bit: một **prefix phân vùng duy nhất trong phạm vi khóa** kết hợp bộ đếm tăng đơn điệu. Nếu dùng hai instance, chúng không được tự chọn cùng prefix. Nếu restore snapshot khiến bộ đếm quay lùi, bản ghi mới có thể tái sử dụng nonce đã dùng trước đây. Cần cơ chế phân phối, lưu trạng thái bền vững và ngăn tái sử dụng sau failover.
+Example 96-bit deterministic nonce layout: a **unique partition prefix within the key's scope** combined with a monotonically increasing counter. If using two instances, they must never pick the same prefix independently. If restoring a snapshot rolls the counter back, new records could reuse a previously spent nonce. Allocation, durable state persistence, and post-failover reuse prevention are required.
 
-Khi dùng nonce random, xác suất va chạm tuân theo hiệu ứng *birthday*: về xấp xỉ, sau \(n\) lần mã hóa với một khóa, xác suất có ít nhất một cặp nonce 96 bit trùng nhau khoảng \(n(n-1)/2^{97}\) khi xác suất còn nhỏ. Do đó không có nghĩa “96 bit đủ để mã hóa vô hạn lần”. Hướng dẫn GCM như **NIST SP 800-38D** đặt các điều kiện và giới hạn số lần invocation tùy cách xây dựng IV; thiết kế production phải thực hiện giới hạn chặt hơn nếu chính sách hoặc nhà cung cấp yêu cầu.
+When using random nonces, collision probability follows the *birthday* effect: approximately, after \(n\) encryptions with one key, the probability of at least one 96-bit nonce collision is about \(n(n-1)/2^{97}\) while the probability remains small. Thus it is false that "96 bits is enough for unlimited encryptions." GCM guidance such as **NIST SP 800-38D** sets conditions and invocation limits depending on IV construction; production designs must enforce tighter limits when policies or providers require them.
 
-**Không tạo nonce bằng mỗi timestamp, ID người dùng, hash plaintext hoặc bộ đếm được reset khi khởi động.** Không tái sử dụng nonce cho một yêu cầu retry nếu retry thực sự thực hiện **lần mã hóa mới** với cùng khóa. Nếu cần xử lý retry, hãy lưu kết quả đã mã hóa như một thao tác idempotent hoặc cấp nonce mới an toàn.
+**Never generate nonces solely from timestamps, user IDs, plaintext hashes, or counters that reset on startup.** Do not reuse a nonce for a retry request if the retry actually performs a **new encryption** under the same key. To handle retries, either store the encrypted result idempotently or allocate a safe fresh nonce.
 
-### 4.3. Khi nào xoay khóa thay vì tăng nonce?
+### 4.3. When to rotate keys instead of incrementing nonces?
 
-Nonce chỉ cần duy nhất **trong phạm vi một khóa**: hai khóa AES khác nhau có thể dùng cùng giá trị nonce mà không tạo ra lỗi reuse cùng key. Nhưng vòng đời khóa phải có giới hạn số lần mã hóa và lượng dữ liệu theo chính sách. Khi sắp chạm giới hạn nonce, số lượng thao tác, thời gian sử dụng hoặc xuất hiện nghi vấn rò rỉ, hãy tạo **DEK/phiên bản khóa mới** và ngừng mã hóa mới bằng khóa cũ. Dữ liệu cũ vẫn cần cơ chế giải mã phù hợp.
+Nonces only need to be unique **within the scope of one key**: two distinct AES keys can use the same nonce value without causing a same-key reuse flaw. However, a key lifecycle must cap operation counts and data volume per policy. When approaching nonce limits, operation counts, lifetime limits, or suspected leakage, create a **new DEK/key version** and stop encrypting new data with the old key. Old data still needs a suitable decryption mechanism.
 
-## 5. AAD: ràng buộc dữ liệu mã hóa với đúng ngữ cảnh
+## 5. AAD: binding encrypted data to the right context
 
-**Associated Authenticated Data (AAD)** là dữ liệu được xác thực bởi GCM nhưng **không được mã hóa**. Phía giải mã phải cung cấp **chính xác chuỗi byte AAD đã dùng khi mã hóa**. Chỉ cần thay đổi một byte, kiểm tra tag sẽ thất bại với xác suất rất cao.
+**Associated Authenticated Data (AAD)** is data authenticated by GCM but **not encrypted**. The decrypting side must provide the **exact AAD byte sequence used during encryption**. Changing even a single byte causes tag verification to fail with overwhelming probability.
 
-Ví dụ một ciphertext chứa thông tin của khách hàng thuộc tenant A:
+Suppose a ciphertext holds customer information belonging to tenant A:
 
-| Trường | Đưa vào AAD? | Lý do |
+| Field | Include in AAD? | Rationale |
 |---|---|---|
-| **tenantId** | Có, nếu cần ràng buộc tenant | Ngăn bản mã dùng sai tenant khi ứng dụng xác thực đúng tenant |
-| **objectId / recordId** | Có, nếu cần ràng buộc vị trí dữ liệu | Hạn chế tráo ciphertext giữa các record khác nhau |
-| **keyId / keyVersion** | Có thể và thường hữu ích | Gắn phép xác thực với tham chiếu khóa/phiên bản được sử dụng |
-| **schemaVersion / formatVersion** | Nên có khi định dạng thay đổi theo thời gian | Ngăn parse nhầm các phiên bản nội dung |
-| **plaintext bí mật** | **Không** | AAD không được mã hóa; plaintext phải nằm trong đầu vào cần mã hóa |
+| **tenantId** | Yes, if tenant binding is needed | Prevents ciphertext misuse across tenants when the application validates the true tenant |
+| **objectId / recordId** | Yes, if data location binding is needed | Mitigates swapping ciphertext between different records |
+| **keyId / keyVersion** | Possible and often useful | Ties verification to the referenced key/version used |
+| **schemaVersion / formatVersion** | Recommended when formats evolve over time | Prevents mis-parsing different content versions |
+| **secret plaintext** | **No** | AAD is unencrypted; plaintext belongs in the encrypted input |
 
-**AAD không thay thế kiểm tra quyền.** Ví dụ request B gửi kèm giá trị tenantId=A không được phép để ứng dụng tự dùng AAD=A rồi giải mã dữ liệu của tenant A. Tenant phải được suy ra từ **danh tính đã xác thực** và chính sách truy cập, sau đó mới tạo AAD.
+**AAD does not replace authorization checks.** For instance, request B passing `tenantId=A` must not cause the application to blindly pass `AAD=A` and decrypt tenant A's data. The tenant must be derived from **authenticated identity** and access policy before constructing AAD.
 
-Thứ tự trường, encoding, kiểu số, chữ hoa/thường và cách biểu diễn JSON có thể làm byte AAD khác nhau. Với nhiều trường, nên dùng định dạng chuẩn hóa, **có version và có độ dài trường** hoặc một canonical encoding rõ ràng. Tránh ghép chuỗi bằng dấu phân cách tùy ý: nếu dữ liệu có chứa dấu phân cách, hai bộ giá trị khác nhau có thể thành cùng chuỗi.
+Field order, encoding, numeric types, letter casing, and JSON serialization can all alter AAD bytes. For multiple fields, use a normalized, **versioned, length-prefixed** format or a clear canonical encoding. Avoid joining strings with arbitrary delimiters: if data contains the delimiter, two distinct sets of values can produce the same byte string.
 
-## 6. Ví dụ Java 17: AES-256-GCM với AAD và xác minh tag
+## 6. Java 17 example: AES-256-GCM with AAD and tag verification
 
-Đoạn mã sử dụng **Java Cryptography Architecture (JCA)**, có thể chạy với JDK 17+. Ví dụ minh họa cấu trúc lưu trữ AES-GCM và cách ràng buộc **tenant, key ID, key version** vào AAD. Để dễ quan sát, chương trình sinh một khóa trong bộ nhớ; hệ thống production cần kết nối với bộ cấp phát khóa/KMS và kiểm soát quyền sử dụng thích hợp.
+The code uses **Java Cryptography Architecture (JCA)** and runs on JDK 17+. It demonstrates AES-GCM storage structure and binding **tenant, key ID, and key version** into AAD. For visibility, the program generates an in-memory key; production systems must integrate with a key issuer/KMS and enforce proper usage permissions.
 
 ~~~java
 import java.io.ByteArrayOutputStream;
@@ -159,7 +159,7 @@ import javax.crypto.spec.GCMParameterSpec;
 
 public final class AesGcmExample {
     private static final SecureRandom RANDOM = new SecureRandom();
-    private static final int NONCE_SIZE = 12; // 96 bit
+    private static final int NONCE_SIZE = 12; // 96 bits
     private static final int TAG_BITS = 128;
 
     public record EncryptedRecord(
@@ -169,8 +169,8 @@ public final class AesGcmExample {
             String ciphertextWithTagBase64
     ) {}
 
-    // AAD có cấu trúc ổn định: mỗi trường UTF-8 có prefix độ dài.
-    // Bên mã hóa và giải mã phải dùng cùng formatVersion và thứ tự trường.
+    // Stable structured AAD: each UTF-8 field is length-prefixed.
+    // Encryptor and decryptor must use the same formatVersion and field order.
     private static byte[] aad(String tenantId, String keyId,
                               String keyVersion) throws Exception {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
@@ -197,7 +197,7 @@ public final class AesGcmExample {
                 new GCMParameterSpec(TAG_BITS, nonce));
         cipher.updateAAD(aad(tenantId, keyId, keyVersion));
 
-        // Với JCA: ciphertext và authentication tag cùng trong byte[].
+        // With JCA: ciphertext and authentication tag are in the same byte[].
         byte[] ciphertextWithTag = cipher.doFinal(plaintext);
         return new EncryptedRecord(
                 keyId,
@@ -247,63 +247,63 @@ public final class AesGcmExample {
             System.out.println("Wrong tenant AAD rejected");
         }
 
-        // Không log demoDek.getEncoded(), raw DEK hay plaintext thực tế.
+        // Never log demoDek.getEncoded(), raw DEKs, or real plaintext.
     }
 }
 ~~~
 
-Lưu chương trình thành **AesGcmExample.java** và chạy bằng:
+Save the program as **AesGcmExample.java** and run:
 
 ~~~bash
 javac AesGcmExample.java
 java AesGcmExample
 ~~~
 
-Kết quả minh họa gồm plaintext đã khôi phục và dòng **Wrong tenant AAD rejected**. Nếu thay ciphertext, tag, nonce, key hoặc AAD, thao tác xác minh thông thường thất bại, trong JCA thường bằng **AEADBadTagException**.
+The sample output includes the recovered plaintext and **Wrong tenant AAD rejected**. Changing ciphertext, tag, nonce, key, or AAD normally causes verification to fail—in JCA typically via **AEADBadTagException**.
 
-### 6.1. Điều quan trọng khi chuyển từ demo sang production
+### 6.1. Critical points when moving from demo to production
 
-1. **Khóa mã hóa phải được resolve đúng.** Trong demo, hàm **decrypt** được truyền sẵn **resolvedDek**. Chuỗi **keyId** và **keyVersion** không tự tìm ra khóa, cũng không tự chứng minh người gọi được quyền giải mã. Tầng KMS/repository phải thực hiện resolve, kiểm tra tenant và authorization trước khi dùng khóa.
-2. **Nonce random không dành cho số lần mã hóa vô hạn.** Ví dụ tạo nonce ngẫu nhiên 12 byte cho mỗi lần, phù hợp demo. Hệ thống thực tế phải theo dõi/giới hạn số lần dùng **mỗi DEK**, có kế hoạch rotation hoặc cấp phát nonce xác định duy nhất.
-3. **AAD phải có cùng cách đóng gói ở hai phía.** Code dùng chuỗi UTF-8 có prefix độ dài và format version. Nếu đổi thuật toán, schema hoặc định dạng AAD, phải version hóa và duy trì khả năng đọc dữ liệu cũ.
-4. **Không trả plaintext trước khi xác minh xong tag.** Nếu thư viện/luồng xử lý cung cấp plaintext từng phần trước khi AEAD hoàn thành, không phát các byte chưa được xác thực ra API, file hoặc nghiệp vụ.
-5. **Tag thất bại phải được xử lý như lỗi xác thực.** Không thử tự giải mã bằng mode không xác thực, không bỏ qua lỗi tag, không in plaintext hay secret ra log.
-6. **String và byte[] chứa plaintext vẫn tồn tại trong bộ nhớ.** Ví dụ đơn giản không xử lý xóa dữ liệu nhạy cảm/GC. Hệ thống thực tế cần giảm thời gian sống của plaintext và hạn chế heap dump, trace, log.
-7. **AES-GCM không cung cấp chữ ký số.** Nếu bên nhận cần xác minh tác giả theo public key hoặc cần bằng chứng độc lập giữa các bên, có thể phải thêm chữ ký số hoặc một giao thức xác thực thích hợp.
+1. **Encryption keys must be resolved properly.** In the demo, **decrypt** is passed **resolvedDek** directly. The strings **keyId** and **keyVersion** neither locate the key themselves nor prove the caller is allowed to decrypt. The KMS/repository layer must perform resolution, tenant checks, and authorization before using the key.
+2. **Random nonces are not for unlimited encryptions.** The example generates a 12-byte random nonce per call, fine for a demo. Real systems must track/cap invocations **per DEK** and implement rotation or deterministic unique nonce allocation.
+3. **AAD must be packaged identically on both sides.** The code uses length-prefixed UTF-8 strings and a format version. If changing algorithms, schemas, or AAD formatting, version it and preserve the ability to read old data.
+4. **Never return plaintext before tag verification finishes.** If a streaming library/pipeline emits partial bytes before AEAD finishes, never release unauthenticated bytes to APIs, files, or business logic.
+5. **Tag failures must be handled as authentication errors.** Do not fall back to unauthenticated modes, ignore tag errors, or print plaintext or secrets to logs.
+6. **Strings and byte[] holding plaintext remain in memory.** The simple example does not clear sensitive data/GC. Real systems must minimize plaintext lifetime and restrict heap dumps, traces, and logs.
+7. **AES-GCM does not provide digital signatures.** If recipients need public-key author verification or independent proof between parties, digital signatures or an appropriate authentication protocol may need to be added.
 
-## 7. AES-GCM và envelope encryption với KMS/HSM
+## 7. AES-GCM and envelope encryption with KMS/HSM
 
-Trong thiết kế **envelope encryption**, ứng dụng dùng khóa **DEK (Data Encryption Key)** để AES-GCM mã hóa dữ liệu. Một khóa khác, **KEK (Key Encryption Key)**, bảo vệ DEK bằng cơ chế **wrap/unwrap** thích hợp. KEK thường được giữ và sử dụng trong KMS/HSM.
+In an **envelope encryption** design, the application uses a **DEK (Data Encryption Key)** to encrypt data with AES-GCM. Another key, a **KEK (Key Encryption Key)**, protects the DEK via an appropriate **wrap/unwrap** mechanism. The KEK is typically held and used inside a KMS/HSM.
 
 ~~~mermaid
 sequenceDiagram
-    participant App as Ứng dụng
-    participant KMS as KMS/HSM chứa KEK
+    participant App as Application
+    participant KMS as KMS/HSM holding KEK
     participant DB as Database/Object storage
     App->>KMS: GenerateDataKey(KEK ref, context)
-    KMS-->>App: Plaintext DEK + wrapped DEK (nếu API hỗ trợ)
+    KMS-->>App: Plaintext DEK + wrapped DEK (if API supports)
     App->>App: AES-GCM Encrypt(plaintext, DEK, nonce, AAD)
     App->>DB: ciphertext+tag, nonce, wrapped DEK, metadata
-    Note over App: Giảm thời gian plaintext DEK tồn tại trong bộ nhớ
-    App->>DB: Đọc bản ghi khi cần giải mã
+    Note over App: Minimize plaintext DEK lifetime in memory
+    App->>DB: Read record when decryption is needed
     DB-->>App: ciphertext+tag, nonce, wrapped DEK, metadata
     App->>KMS: Decrypt/Unwrap(wrapped DEK, context)
-    KMS-->>App: Plaintext DEK nếu được cấp quyền
+    KMS-->>App: Plaintext DEK if authorized
     App->>App: AES-GCM Decrypt + Verify(AAD, tag)
 ~~~
 
-Đây là luồng **minh họa cho API KMS cho phép trả plaintext DEK**, không phải mọi KMS/HSM đều hoạt động giống nhau. Trong một số mô hình, phép mã hóa/giải mã diễn ra ngay trong ranh giới tin cậy và ứng dụng chỉ nhận kết quả.
+This flow **illustrates KMS APIs that return a plaintext DEK**; not every KMS/HSM behaves identically. In some models, cryptographic operations run inside the trust boundary and the application receives only the result.
 
-| Thành phần lưu cùng bản ghi | Vai trò | Có phải key material? |
+| Component stored with record | Role | Is it key material? |
 |---|---|---|
-| **ciphertext + tag** | Dữ liệu được mã hóa và tag xác thực | Không |
-| **nonce** | Tham số của lần mã hóa GCM | Không |
-| **wrapped DEK** | Bản DEK được bảo vệ bằng KEK | **Có, ở dạng đã mã hóa** |
-| **keyId, keyVersion, algorithm, formatVersion** | Metadata xác định cách đọc/khôi phục | Không |
-| **AAD context** | Ngữ cảnh cần tái tạo chính xác khi giải mã | Không; thường có thể đọc rõ |
-| **KEK trong KMS/HSM** | Khóa bảo vệ DEK | **Có, bí mật** |
+| **ciphertext + tag** | Encrypted data and authentication tag | No |
+| **nonce** | Parameter for the GCM encryption operation | No |
+| **wrapped DEK** | DEK protected by the KEK | **Yes, in encrypted form** |
+| **keyId, keyVersion, algorithm, formatVersion** | Metadata identifying how to read/recover | No |
+| **AAD context** | Context to reconstruct identically upon decryption | No; typically readable in plaintext |
+| **KEK in KMS/HSM** | Key protecting DEKs | **Yes, secret** |
 
-Ví dụ bản ghi minh họa, toàn bộ chuỗi Base64 là **placeholder, không phải khóa thật**:
+Illustrative record example; all Base64 strings are **placeholders, not real keys**:
 
 ~~~json
 {
@@ -321,129 +321,129 @@ Ví dụ bản ghi minh họa, toàn bộ chuỗi Base64 là **placeholder, khô
 }
 ~~~
 
-**wrappedDek không phải một chuỗi metadata vô hại.** Nó là key material được bảo vệ; nếu KEK bị lộ hoặc bị lạm dụng quyền unwrap, DEK và dữ liệu đi kèm có thể bị ảnh hưởng. **Base64 chỉ là biểu diễn**, không phải bảo vệ mật mã.
+**wrappedDek is not harmless metadata.** It is protected key material; if the KEK is compromised or unwrap permissions are abused, the DEK and associated data can be exposed. **Base64 is merely an encoding**, not cryptographic protection.
 
-Nếu bản ghi chứa trường metadata như **keyId** và **objectId**, AAD nên ràng buộc các trường có ý nghĩa an ninh vào ciphertext và các giá trị ấy cần được đối chiếu với **ngữ cảnh đã xác thực**. Không lấy tenantId do request bất kỳ cung cấp rồi tự tin giải mã cho tenant đó. Nếu context của KMS cũng đóng vai trò AAD cho việc wrap DEK, phải khôi phục đúng context ấy khi unwrap; nó là lớp bảo vệ **khác** với AAD ở tầng AES-GCM của ứng dụng.
+If a record stores metadata fields like **keyId** and **objectId**, AAD should bind security-relevant fields to the ciphertext, and those values must be verified against the **authenticated context**. Never accept a tenantId from an arbitrary request and blindly decrypt for that tenant. If the KMS context also acts as AAD for DEK wrapping, reconstruct that exact context when unwrapping; it is a **separate** protection layer from the application's AES-GCM AAD.
 
-### 7.1. KMS/HSM giải quyết được điều gì?
+### 7.1. What does KMS/HSM solve?
 
-- **Quản lý material:** tạo/nhập khóa, cấm hoặc giới hạn export, thực thi wrap/unwrap, gán ID/phiên bản.
-- **Phân quyền:** cho phép thao tác theo service account, vai trò, tenant, mục đích, thời điểm và policy.
-- **Vòng đời:** kích hoạt, xoay vòng, vô hiệu hóa, lên lịch hủy theo khả năng dịch vụ.
-- **Kiểm toán:** ghi nhận việc sử dụng KEK, thay đổi policy, nhập/xuất và thao tác quản trị.
+- **Material management:** generating/importing keys, prohibiting or restricting export, executing wrap/unwrap, assigning IDs/versions.
+- **Access control:** allowing operations by service account, role, tenant, purpose, time, and policy.
+- **Lifecycle:** enabling, rotating, disabling, scheduling destruction per service capabilities.
+- **Auditing:** recording KEK usage, policy changes, imports/exports, and administrative actions.
 
-KMS/HSM **không tự bảo đảm** ứng dụng cấp nonce không trùng hoặc dựng AAD đúng cho AES-GCM bên ngoài. Ngược lại, một thuật toán AEAD triển khai đúng cũng không cứu được dữ liệu nếu API **Decrypt** bị cấp quyền quá rộng.
+KMS/HSM **does not automatically ensure** the application generates unique nonces or constructs correct AAD for external AES-GCM. Conversely, properly implemented AEAD will not save data if the **Decrypt** API is granted too broadly.
 
-## 8. Vòng đời khóa AES-GCM: tạo, dùng, xoay, thu hồi và hủy
+## 8. AES-GCM key lifecycle: generation, usage, rotation, revocation, and destruction
 
 ~~~mermaid
 flowchart TD
-    A["Tạo DEK ngẫu nhiên hoặc nhận từ KMS"] --> B["Đăng ký key ID, version, purpose, owner"]
-    B --> C["Lưu an toàn / wrap DEK bằng KEK"]
-    C --> D["Encrypt với nonce mới, AAD đúng, tag 128 bit"]
-    D --> E["Giám sát số lần dùng khóa, audit và cảnh báo"]
-    E --> F["Đến hạn rotation hoặc có sự cố"]
-    F --> G["Tạo DEK mới cho dữ liệu mới"]
-    G --> H["Giữ decrypt-only hoặc re-encrypt dữ liệu cũ"]
-    H --> I["Vô hiệu hóa khi hết phụ thuộc"]
-    I --> J["Hủy theo quy trình kiểm soát"]
+    A["Generate random DEK or obtain from KMS"] --> B["Register key ID, version, purpose, owner"]
+    B --> C["Store securely / wrap DEK with KEK"]
+    C --> D["Encrypt with fresh nonce, valid AAD, 128-bit tag"]
+    D --> E["Monitor key usage counts, audit, and alert"]
+    E --> F["Rotation due or incident occurs"]
+    F --> G["Create new DEK for new data"]
+    G --> H["Keep decrypt-only or re-encrypt old data"]
+    H --> I["Disable when no dependencies remain"]
+    I --> J["Destroy under controlled workflow"]
 ~~~
 
-| Sự kiện | Key material thay đổi? | Tác động đến AES-GCM |
+| Event | Key material changes? | Impact on AES-GCM |
 |---|---|---|
-| **Tạo DEK** | Có, sinh khóa bí mật mới | Đặt key ID/version, purpose, giới hạn sử dụng, nonce strategy |
-| **Encrypt dữ liệu mới** | Thường không | Phải cấp nonce mới **không trùng với khóa đó**, xác định AAD và ghi tag |
-| **Decrypt dữ liệu cũ** | Thường không | Cần đúng DEK, nonce, ciphertext, tag, AAD và quyền |
-| **Rotate DEK** | **Có**, tạo DEK khác | Bản mã mới dùng DEK mới; dữ liệu cũ vẫn gắn với DEK cũ cho đến khi re-encrypt |
-| **Rotate KEK** | **Có**, thay khóa bảo vệ DEK | Có thể **rewrap DEK** mà không thay DEK hoặc nonce/ciphertext dữ liệu |
-| **Disable/revoke quyền dùng khóa** | Không nhất thiết | Chặn Encrypt/Decrypt theo policy; lưu ý tác động đến dữ liệu cũ |
-| **Destroy key** | Có, mất khả năng dùng material | Mất DEK hoặc KEK cần thiết có thể khiến dữ liệu không giải mã được |
+| **Generate DEK** | Yes, new secret key generated | Set key ID/version, purpose, usage limits, nonce strategy |
+| **Encrypt new data** | Usually no | Must allocate a fresh nonce **unique to that key**, define AAD, and write tag |
+| **Decrypt old data** | Usually no | Requires right DEK, nonce, ciphertext, tag, AAD, and permissions |
+| **Rotate DEK** | **Yes**, new DEK created | New ciphertexts use new DEK; old data stays bound to old DEK until re-encrypted |
+| **Rotate KEK** | **Yes**, key protecting DEK changes | Can **rewrap DEK** without changing DEK or data nonces/ciphertexts |
+| **Disable/revoke key permissions** | Not necessarily | Blocks Encrypt/Decrypt per policy; note impact on old data |
+| **Destroy key** | Yes, material becomes unusable | Losing required DEK or KEK can render data undecryptable |
 
-**Rewrap không sửa lỗi trùng nonce đã xảy ra.** Rewrap chỉ thay đổi lớp bảo vệ DEK; nếu cùng DEK đã được dùng với nonce trùng, rủi ro vẫn tồn tại. Khi phát hiện nonce reuse hay nghi DEK lộ, cần ngừng dùng DEK cho mã hóa mới, tạo DEK mới và đánh giá dữ liệu bị ảnh hưởng, gồm khả năng cần mã hóa lại từ plaintext tin cậy.
+**Rewrapping does not fix past nonce collisions.** Rewrapping only changes the DEK protection layer; if the same DEK was used with duplicate nonces, the risk remains. When nonce reuse is detected or DEK exposure is suspected, stop using that DEK for new encryptions, create a new DEK, and assess affected data, including possibly re-encrypting from trusted plaintext.
 
-### 8.1. Rotation có hai tác vụ khác nhau
+### 8.1. Rotation has two distinct tasks
 
-1. **Thay DEK:** tạo khóa mã hóa dữ liệu mới. Mỗi ciphertext phải lưu đủ tham chiếu để tìm lại **DEK đúng**. Có thể chỉ dùng DEK mới cho dữ liệu mới hoặc re-encrypt dữ liệu cũ tùy chính sách.
-2. **Thay KEK:** đổi khóa bảo vệ DEK trong KMS/HSM. Thường thực hiện **unwrap rồi rewrap** an toàn hoặc API **ReEncrypt** do dịch vụ hỗ trợ. Khi đó AES-GCM ciphertext dữ liệu có thể giữ nguyên vì DEK không đổi.
+1. **Replacing the DEK:** generating a new data encryption key. Every ciphertext must store enough reference info to find the **right DEK** again. Policies determine whether the new DEK is used only for new data or old data is re-encrypted.
+2. **Replacing the KEK:** changing the DEK-wrapping key in KMS/HSM. Usually performed via safe **unwrap then rewrap** or a service-supported **ReEncrypt** API. Data AES-GCM ciphertexts can stay untouched since the DEK has not changed.
 
-Việc đổi một alias từ **v2** sang **v3** không đồng nghĩa tất cả bản mã cũ được tự động mã hóa lại. Hủy DEK cũ hoặc KEK cũ trước khi xác nhận khả năng khôi phục có thể gây mất dữ liệu.
+Switching an alias from **v2** to **v3** does not automatically re-encrypt all old ciphertexts. Destroying old DEKs or old KEKs before confirming recoverability can cause data loss.
 
-### 8.2. Multi-instance và hệ thống phân tán
+### 8.2. Multi-instance and distributed systems
 
-Đặc biệt thận trọng khi nhiều service instance cùng dùng một DEK:
+Exercise special caution when multiple service instances share one DEK:
 
-- Nếu nonce là **counter**, phải cấp phát không gian counter không trùng, lưu giá trị sau failover và chống reset do snapshot/restore.
-- Nếu nonce là **random**, phải bảo đảm CSPRNG đúng và **giới hạn tổng số lần mã hóa theo khóa** trên toàn hệ thống, không tính riêng từng máy.
-- Khi job retry/backfill, phải xác định có **mã hóa lại** hay **phát lại đúng ciphertext đã lưu**; nếu mã hóa lại, vẫn cần nonce mới.
-- Khi lưu dữ liệu, phải ghi **ciphertext, nonce, tag, key reference và định dạng** một cách nhất quán; cập nhật dở dang có thể làm dữ liệu không khôi phục được.
-- Khi rotate, nên có khoảng chuyển tiếp hỗ trợ khóa cũ để decrypt, nhưng kiểm soát không dùng khóa cũ cho encrypt mới theo chính sách.
+- If nonces are **counters**, allocate non-overlapping counter spaces, persist values across failovers, and prevent resets caused by snapshots/restores.
+- If nonces are **random**, ensure proper CSPRNG and **cap total encryptions per key** system-wide, not per machine.
+- For job retries/backfills, decide whether to **re-encrypt** or **replay the exact stored ciphertext**; if re-encrypting, a fresh nonce is still required.
+- When persisting data, write **ciphertext, nonce, tag, key reference, and format** atomically/consistently; partial updates can make data unrecoverable.
+- During rotation, provide a transition period supporting old keys for decryption while enforcing policy to prevent old keys from being used for new encryptions.
 
-## 9. Những lỗi AES-GCM thường gặp và cách phòng tránh
+## 9. Common AES-GCM mistakes and mitigations
 
-| Lỗi | Rủi ro | Biện pháp |
+| Mistake | Risk | Mitigation |
 |---|---|---|
-| **Tái sử dụng key + nonce** | Lộ quan hệ plaintext, có thể phá vỡ xác thực | Cấp nonce duy nhất theo key; giới hạn invocation; rotate DEK |
-| **Dùng AES-ECB hoặc CBC không xác thực để thay thế tạm thời** | Không có bảo đảm AEAD; có thể bị sửa bản mã hoặc phát sinh oracle tùy thiết kế | Dùng AES-GCM/AEAD được kiểm chứng; không tự tạo thuật toán kết hợp |
-| **Bỏ qua lỗi tag** | Dữ liệu bị sửa vẫn đi vào nghiệp vụ | Chỉ sử dụng plaintext sau khi xác thực hoàn tất |
-| **Không dùng AAD cho metadata nhạy về ngữ cảnh** | Bản mã có thể bị tráo giữa tenant/record nếu ứng dụng thiếu bảo vệ khác | Xác thực metadata cần ràng buộc; kiểm tra quyền độc lập |
-| **Dùng AAD làm nơi chứa bí mật** | Lộ thông tin vì AAD không được mã hóa | Đưa secret vào plaintext cần mã hóa |
-| **Truncate tag tùy ý** | Giảm khả năng chống giả mạo | Mặc định tag 128 bit và tuân thủ giới hạn chuẩn nếu cần giá trị khác |
-| **Lưu AES key trong Git, log, config không bảo vệ** | Mất bảo mật toàn bộ bản mã dùng khóa đó | Cấp key qua KMS/HSM, tránh plaintext export, secret scanning |
-| **Không lưu key ID/version hoặc nonce** | Không tìm được khóa/không đủ dữ liệu giải mã | Version hóa định dạng và lưu đủ tham chiếu |
-| **Cho mọi service account quyền unwrap DEK** | Một service bị chiếm có thể giải mã dữ liệu vượt phạm vi | Least privilege, tách tenant/purpose, audit và cảnh báo |
-| **Hủy KEK/DEK quá sớm** | Mất khả năng giải mã dữ liệu tồn lưu | Rewrap/re-encrypt, backup và thử restore trước khi hủy |
-| **Phát lại ciphertext hợp lệ** | AEAD vẫn giải mã thành công nhưng nghiệp vụ thực hiện lại giao dịch cũ | Dùng message ID, monotonic sequence, thời hạn, trạng thái xử lý |
-| **Nhầm tag với chữ ký số** | Giả định sai rằng bên thứ ba có thể chứng minh người gửi | Nếu cần xác thực bất đối xứng, thiết kế chữ ký số và phân phối public key tin cậy |
+| **Reusing key + nonce** | Leaks plaintext relationships, can break authenticity | Allocate unique nonces per key; cap invocations; rotate DEKs |
+| **Using AES-ECB or unauthenticated CBC as a temporary substitute** | No AEAD guarantees; ciphertext tampering or oracle risks depending on design | Use vetted AES-GCM/AEAD; never roll custom combinations |
+| **Ignoring tag errors** | Tampered data enters business processing | Use plaintext only after verification completes |
+| **Omitting context-sensitive metadata from AAD** | Ciphertexts can be swapped across tenants/records if other checks lack | Authenticate bound metadata; enforce independent authorization |
+| **Using AAD to store secrets** | Information leak because AAD is unencrypted | Place secrets in the encrypted plaintext |
+| **Arbitrarily truncating tags** | Reduces forgery resistance | Default to 128-bit tags and follow standard limits if shorter values are required |
+| **Storing AES keys in Git, logs, or unprotected configs** | Compromises all ciphertexts under that key | Provision via KMS/HSM, avoid plaintext export, run secret scanning |
+| **Omitting key ID/version or nonce** | Cannot locate key or missing inputs to decrypt | Version formats and persist complete references |
+| **Granting all service accounts DEK unwrap access** | One compromised service can decrypt out-of-scope data | Least privilege, separate by tenant/purpose, audit and alert |
+| **Destroying KEK/DEK too early** | Loses ability to decrypt stored data | Rewrap/re-encrypt, back up, and test restore before destruction |
+| **Replaying valid ciphertext** | AEAD decrypts successfully while business logic repeats old transactions | Use message IDs, monotonic sequences, expirations, and processed-state tracking |
+| **Confusing tags with digital signatures** | False assumption that a third party can prove sender identity | If asymmetric verification is needed, design digital signatures and trusted public key distribution |
 
-AES-GCM-SIV là một **chế độ AEAD khác** có các đặc tính giảm thiểu hậu quả của việc lỡ tái sử dụng nonce trong phạm vi thiết kế của nó. Không được coi nó là cách tùy ý đổi tên **AES/GCM/NoPadding** hoặc lý do để bỏ quản lý nonce; cần giao thức, thư viện và định dạng dữ liệu hỗ trợ phù hợp.
+AES-GCM-SIV is a **different AEAD mode** with properties that mitigate the impact of accidental nonce reuse within its design bounds. Do not treat it as an arbitrary rename of **AES/GCM/NoPadding** or an excuse to skip nonce management; it requires supporting protocols, libraries, and data formats.
 
-## 10. Tình huống kiến trúc: bảo vệ hồ sơ khách hàng
+## 10. Architectural scenario: protecting customer records
 
-Một hệ thống Java lưu hồ sơ khách hàng trên database, triển khai nhiều instance và dùng KMS để quản lý KEK. Thiết kế:
+A Java system stores customer records in a database, runs across multiple instances, and uses KMS to manage KEKs. Design:
 
-1. **Tạo khóa:** khi cần mã hóa một hồ sơ, dịch vụ nhận DEK theo quy trình đã được cấp quyền (ví dụ API **GenerateDataKey** trả DEK bản rõ tạm thời và wrapped DEK). KEK được bảo vệ trong KMS.
-2. **Định danh:** hồ sơ gắn với **key reference**, **formatVersion**, **tenantId**, **recordId** và các thuộc tính nghiệp vụ cần ràng buộc. Thiết kế lưu wrapped DEK riêng từng bản ghi hoặc theo lô tùy mô hình.
-3. **Mã hóa:** ứng dụng cấp nonce 96 bit phù hợp, tạo AAD có cấu trúc từ tenantId, recordId, key reference và formatVersion; thực hiện **AES-256-GCM**.
-4. **Lưu trữ:** ghi nguyên vẹn **nonce + ciphertextWithTag + wrapped DEK + key metadata**; không ghi plaintext DEK hoặc dữ liệu gốc vào log.
-5. **Giải mã:** lấy tenant từ danh tính đã xác thực, kiểm tra quyền đọc record, gọi KMS unwrap theo policy, tái tạo AAD từ nguồn tin cậy rồi xác minh tag trước khi sử dụng plaintext.
-6. **Kiểm toán:** ghi người gọi, operation, key reference, kết quả, timestamp và correlation ID. Không log DEK, dữ liệu khách hàng hoặc secret-bearing context.
-7. **Xoay vòng:** thay KEK bằng rewrap nếu cần; thay DEK khi đến hạn hoặc có sự cố, có kế hoạch chuyển đổi dữ liệu cũ. Bảo đảm dữ liệu backup vẫn có cách giải mã hoặc được chuyển đổi trước khi hủy khóa.
+1. **Key generation:** when encrypting a record, the service obtains a DEK via an authorized workflow (e.g., **GenerateDataKey** returning an ephemeral plaintext DEK and wrapped DEK). The KEK stays protected inside KMS.
+2. **Identification:** the record includes **key reference**, **formatVersion**, **tenantId**, **recordId**, and business attributes requiring binding. Depending on the model, wrapped DEKs are stored per record or per batch.
+3. **Encryption:** the application supplies a valid 96-bit nonce, builds structured AAD from tenantId, recordId, key reference, and formatVersion, and runs **AES-256-GCM**.
+4. **Storage:** store **nonce + ciphertextWithTag + wrapped DEK + key metadata** intact; never log plaintext DEKs or raw data.
+5. **Decryption:** derive tenant from authenticated identity, verify record read permissions, call KMS unwrap per policy, reconstruct AAD from trusted sources, and verify the tag before using plaintext.
+6. **Auditing:** log caller, operation, key reference, outcome, timestamp, and correlation ID. Never log DEKs, customer data, or secret-bearing context.
+7. **Rotation:** rotate KEK via rewrap as needed; rotate DEK upon expiration or incident, with a plan to migrate old data. Ensure backups remain decryptable or are migrated prior to key destruction.
 
-**Một thiết kế khác:** sinh một DEK cho một nhóm bản ghi thay vì mỗi record giúp giảm số lời gọi KMS, nhưng làm tăng phạm vi dữ liệu bị ảnh hưởng nếu DEK lộ và **tổng số lần mã hóa dùng cùng DEK**. Khi chọn phạm vi DEK, cần cân bằng hiệu năng, số lượng thao tác, quản trị nonce, quyền truy cập và mức độ nhạy cảm của dữ liệu.
+**Alternative design:** generating one DEK for a group of records instead of per record reduces KMS calls, but increases the blast radius if the DEK leaks and increases **total encryptions using the same DEK**. When choosing DEK scope, balance performance, operation counts, nonce governance, access control, and data sensitivity.
 
-## 11. Checklist thiết kế AES-GCM an toàn
+## 11. Secure AES-GCM design checklist
 
-1. **Chọn AEAD đúng:** dùng thư viện chuẩn, thuật toán AES-GCM được hỗ trợ, key size phù hợp và tag 128 bit.
-2. **Sinh/giữ khóa:** DEK được tạo bằng CSPRNG/KMS, không xuất/lưu raw key ngoài phạm vi cần thiết.
-3. **Chiến lược nonce:** bảo đảm duy nhất theo mỗi DEK, kể cả multi-instance, retry, restore và rotation; theo dõi giới hạn số lần dùng key.
-4. **AAD:** xác định trường nào phải xác thực, encoding chuẩn hóa và format version; không đưa secret vào AAD.
-5. **Ràng buộc tenant:** xác thực danh tính và kiểm tra quyền trước khi resolve key/unwrap; đối chiếu AAD với tenant/record thực tế.
-6. **Bản ghi:** lưu đủ nonce, ciphertext, tag, wrapped DEK nếu có, key ID/version và định dạng.
-7. **Xử lý lỗi:** thất bại tag nghĩa là phải từ chối; không trả plaintext chưa xác thực hoặc tự chuyển sang chế độ không xác thực.
-8. **Vòng đời:** phân biệt DEK rotation với KEK rewrap, chuẩn bị đường giải mã dữ liệu cũ và thời điểm hủy.
-9. **KMS/HSM:** giới hạn Encrypt/Decrypt/GenerateDataKey/Unwrap theo workload và purpose; audit thao tác quan trọng.
-10. **Kiểm thử an ninh:** kiểm tra sửa ciphertext, tag, nonce, tenant và key version đều bị phát hiện hoặc chặn phù hợp; kiểm tra không tái sử dụng nonce khi concurrency/retry.
+1. **Pick the right AEAD:** use standard libraries, supported AES-GCM algorithms, appropriate key sizes, and 128-bit tags.
+2. **Key generation/storage:** DEKs generated via CSPRNG/KMS; do not export/store raw keys beyond necessary scope.
+3. **Nonce strategy:** guarantee uniqueness per DEK across multi-instance, retries, restores, and rotations; monitor key usage limits.
+4. **AAD:** define fields requiring authentication, canonical encoding, and format versions; never put secrets in AAD.
+5. **Tenant binding:** authenticate identity and enforce permissions before key resolution/unwrap; validate AAD against actual tenant/record.
+6. **Record layout:** persist nonce, ciphertext, tag, wrapped DEK if used, key ID/version, and format.
+7. **Error handling:** tag failure means reject; never return unauthenticated plaintext or fall back to unauthenticated modes.
+8. **Lifecycle:** distinguish DEK rotation from KEK rewrap; prepare decryption paths for old data and destruction timing.
+9. **KMS/HSM:** restrict Encrypt/Decrypt/GenerateDataKey/Unwrap by workload and purpose; audit critical actions.
+10. **Security testing:** verify modified ciphertext, tag, nonce, tenant, and key version are detected or blocked appropriately; test against nonce reuse under concurrency/retries.
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-**Câu 1.** AES-256-GCM dùng khóa 256 bit. Có phải kích thước khối AES là 256 bit?
+**Question 1.** AES-256-GCM uses a 256-bit key. Is the AES block size 256 bits?
 
-**Trả lời:** **Không.** Kích thước khối AES luôn 128 bit; con số 256 chỉ độ dài khóa.
+**Answer:** **No.** The AES block size is always 128 bits; 256 refers solely to key length.
 
-**Câu 2.** Nonce 96 bit có cần được giữ kín như DEK không?
+**Question 2.** Does a 96-bit nonce need to be kept secret like a DEK?
 
-**Trả lời:** **Không.** Nonce có thể được lưu cùng ciphertext nhưng **phải không trùng với cùng DEK**.
+**Answer:** **No.** Nonces can be stored with ciphertext, but **must never repeat with the same DEK**.
 
-**Câu 3.** Nếu người dùng thay **tenantId** trong request, ứng dụng chỉ cần dùng tenantId đó làm AAD rồi giải mã?
+**Question 3.** If a user alters **tenantId** in a request, can the application simply use that tenantId as AAD and decrypt?
 
-**Trả lời:** **Không.** Tenant phải được xác thực từ danh tính và quyền truy cập; AAD chỉ ràng buộc mật mã dữ liệu với ngữ cảnh đã được kiểm tra.
+**Answer:** **No.** The tenant must be verified from identity and access control; AAD only cryptographically binds data to verified context.
 
-**Câu 4.** Sau khi rewrap DEK từ KEK-v1 sang KEK-v2, bản mã AES-GCM có tự dùng DEK mới không?
+**Question 4.** After rewrapping a DEK from KEK-v1 to KEK-v2, does AES-GCM ciphertext automatically switch to a new DEK?
 
-**Trả lời:** **Không.** Rewrap thay khóa **bảo vệ DEK**; DEK và bản mã dữ liệu vẫn giữ nguyên nếu không có re-encrypt.
+**Answer:** **No.** Rewrapping changes the key **protecting the DEK**; the DEK and data ciphertext remain unchanged unless re-encrypted.
 
-**Câu 5.** Một ciphertext hợp lệ bị gửi lại lần thứ hai cùng nonce, tag và AAD. GCM có tự từ chối vì replay không?
+**Question 5.** A valid ciphertext is resent a second time with the same nonce, tag, and AAD. Does GCM automatically reject it as a replay?
 
-**Trả lời:** **Không.** Nếu dữ liệu vẫn nguyên vẹn và khóa/đầu vào đúng, tag vẫn có thể hợp lệ. Chống replay là trách nhiệm của giao thức và logic nghiệp vụ, khác với yêu cầu nonce duy nhất khi **thực hiện các lần mã hóa**.
+**Answer:** **No.** If data is intact and key/inputs match, the tag still verifies. Replay protection is a protocol and business-logic responsibility, distinct from unique nonces during **encryption operations**.
 
-**Điểm cốt lõi:** AES-GCM bảo vệ **bí mật và tính xác thực mật mã của dữ liệu** khi khóa, nonce, AAD và tag được dùng đúng. Quản lý key material bằng DEK/KEK, KMS/HSM, IAM, audit và vòng đời rotation/recovery là phần không thể tách rời của một hệ thống AES-GCM an toàn.
+**Core takeaway:** AES-GCM protects **data confidentiality and cryptographic authenticity** when keys, nonces, AAD, and tags are used properly. Managing key material via DEK/KEK, KMS/HSM, IAM, auditing, and rotation/recovery lifecycles is an inseparable part of a secure AES-GCM system.

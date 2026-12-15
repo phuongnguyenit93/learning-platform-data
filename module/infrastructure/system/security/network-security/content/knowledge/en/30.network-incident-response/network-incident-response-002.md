@@ -1,31 +1,31 @@
-# Triage cảnh báo lưu lượng bất thường
+# Triaging anomalous traffic alerts
 
-**Triage cảnh báo lưu lượng bất thường** là quá trình tiếp nhận, xác minh, bổ sung ngữ cảnh và ưu tiên xử lý những tín hiệu mạng khác lệ thường hoặc vi phạm chính sách. Mục tiêu ban đầu **không phải khẳng định chắc chắn có tấn công**, mà là nhanh chóng trả lời: *Cảnh báo dựa trên bằng chứng gì? Luồng có thực sự xảy ra không? Nguồn và đích là ai? Có rủi ro đối với hệ thống hoặc dữ liệu nào? Bước an toàn tiếp theo là gì?*
+**Triaging anomalous traffic alerts** is the process of receiving, verifying, enriching with context, and prioritizing network signals that deviate from normal baselines or violate policy. The initial goal is **not to declare an attack with certainty**, but to quickly answer: *What evidence supports the alert? Did the flow actually occur? Who are the source and destination? What systems or data face risk? What is the safe next step?*
 
-Ví dụ, hệ thống giám sát phát hiện máy chủ ứng dụng truyền **1,2 GB qua HTTPS** trong một giờ, gấp nhiều lần baseline. Đây có thể là xuất dữ liệu trái phép, nhưng cũng có thể là backup được duyệt, phát hành artifact, đồng bộ báo cáo hoặc sự thay đổi của proxy/NAT làm số đếm khác đi. Một SOC analyst cần kiểm tra **chiều truyền, nguồn tiến trình, địa chỉ sau NAT, tài khoản đích, lịch công việc và quyền của chủ thể** trước khi phân loại.
+For example, monitoring detects an application server transferring **1.2 GB over HTTPS** in one hour, several times above baseline. This could be unauthorized data exfiltration, or it could be an approved backup, artifact release, report sync, or a proxy/NAT change altering counters. A SOC analyst must check **transfer direction, originating process, post-NAT address, destination account, job schedules, and principal privileges** before classifying.
 
-Trong chương **Ứng phó sự cố mạng** thuộc module **SECURITY_NETWORK_SECURITY**, bài học kết nối telemetry, packet capture, IDS/IPS, firewall, phân đoạn mạng, VPN/ZTNA, DNS, TLS, cloud/Kubernetes và kiểm soát egress. Đây là **bước ra quyết định có cấu trúc** giữa một detector và hoạt động incident response, không phải cuộc săn tìm mọi dấu hiệu đáng ngờ bằng mọi giá.
+In the **Network Incident Response** chapter of the **SECURITY_NETWORK_SECURITY** module, this lesson connects telemetry, packet capture, IDS/IPS, firewalls, network segmentation, VPN/ZTNA, DNS, TLS, cloud/Kubernetes, and egress controls. It is the **structured decision-making step** between a detector and incident response operations, not an indiscriminate hunt for every suspicious sign at any cost.
 
-> **Nguyên tắc:** Một **alert** là giả thuyết cần kiểm tra; một **observable** là dữ kiện được sensor ghi nhận; một **incident** là sự kiện hoặc tập sự kiện được xác định có ảnh hưởng/đe dọa cần ứng phó theo tiêu chí của tổ chức. Đừng dùng ba khái niệm này thay nhau.
+> **Principle:** An **alert** is a hypothesis requiring verification; an **observable** is a fact recorded by a sensor; an **incident** is an event or set of events determined to pose impact/threat requiring response under organizational criteria. Do not use these three terms interchangeably.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Trình bày mục tiêu, đầu vào, đầu ra và các quyết định của **network security alert triage**.
-2. Phân biệt **anomaly, detection, false positive, true positive, benign true positive, incident** và giới hạn bằng chứng.
-3. Đọc các trường cốt lõi của **firewall, NetFlow/IPFIX, IDS/IPS, DNS, proxy, TLS, VPN/ZTNA, EDR, cloud và Kubernetes**.
-4. Xác định **5-tuple, directionality, NAT, DHCP, identity, workload, thời gian và sensor placement** để tránh gán nhầm nguồn.
-5. Dùng **baseline theo ứng dụng, vai trò, thời điểm và kỳ vận hành** thay vì một ngưỡng cố định.
-6. Đánh giá riêng **mức độ chắc chắn (confidence)** và **mức độ ưu tiên/tác động (severity/priority)**.
-7. Triage những nhóm phổ biến: **scan, kết nối lặp/beacon-like, DNS bất thường, HTTPS upload, lateral movement, traffic spike và DDoS**.
-8. Thu thập chứng cứ tối thiểu, bảo toàn nguyên bản và quản lý **chain of custody** khi cần.
-9. Đưa ra quyết định **đóng cảnh báo, theo dõi, điều tra sâu, chuyển cấp hoặc containment** với quyền hạn rõ ràng.
-10. Dùng playbook, log mẫu, truy vấn phân tích và bộ kiểm thử synthetic để đánh giá chất lượng triage.
+1. Explain the goals, inputs, outputs, and decisions of **network security alert triage**.
+2. Distinguish **anomaly, detection, false positive, true positive, benign true positive, incident**, and evidentiary limits.
+3. Read core fields from **firewalls, NetFlow/IPFIX, IDS/IPS, DNS, proxies, TLS, VPN/ZTNA, EDR, cloud, and Kubernetes**.
+4. Determine **5-tuple, directionality, NAT, DHCP, identity, workload, timing, and sensor placement** to avoid misattributing sources.
+5. Use **baselines tailored by application, role, time window, and operational cycle** rather than static global thresholds.
+6. Evaluate **confidence** and **severity/priority** independently.
+7. Triage common categories: **scans, recurring/beacon-like connections, DNS anomalies, HTTPS uploads, lateral movement, traffic spikes, and DDoS**.
+8. Collect minimal evidence, preserve originals, and manage **chain of custody** when required.
+9. Make decisions to **close alerts, monitor, investigate deeply, escalate, or contain** within clear authority boundaries.
+10. Use playbooks, sample logs, analytical queries, and synthetic test suites to evaluate triage quality.
 
-## 2. Alert triage nằm ở đâu trong vòng đời ứng phó?
+## 2. Where does alert triage sit in the incident response lifecycle?
 
-Một vòng đời thực hành thường gồm **chuẩn bị → phát hiện/tiếp nhận → triage/xác minh → phân tích sâu → containment → loại bỏ nguyên nhân/phục hồi → lessons learned**. Những giai đoạn có thể chồng lấn, và containment khẩn cấp có thể được kích hoạt trước khi phân tích đầy đủ khi rủi ro rõ ràng và có thẩm quyền.
+A practical lifecycle typically includes **preparation → detection/intake → triage/verification → deep analysis → containment → eradication/recovery → lessons learned**. Phases can overlap, and emergency containment may be triggered prior to full analysis when risk is clear and authorized.
 
 ~~~mermaid
 flowchart TD
@@ -33,9 +33,9 @@ flowchart TD
     B --> C["Normalize evidence + deduplicate"]
     C --> D["Enrich: asset, identity, topology, baseline"]
     D --> E{"Enough reliable evidence?"}
-    E -->|"Không"| F["Collect bounded evidence / mark unknown"]
+    E -->|"No"| F["Collect bounded evidence / mark unknown"]
     F --> D
-    E -->|"Có"| G{"What is the risk and impact?"}
+    E -->|"Yes"| G{"What is the risk and impact?"}
     G -->|"Benign/known authorized"| H["Close with rationale + tuning"]
     G -->|"Unclear but meaningful"| I["Monitor or escalate investigation"]
     G -->|"Credible active threat"| J["Escalate / authorized containment"]
@@ -44,62 +44,62 @@ flowchart TD
     J --> K
 ~~~
 
-### 2.1. Triage khác hunting và forensic investigation
+### 2.1. Triage differs from hunting and forensic investigation
 
-| Hoạt động | Câu hỏi | Kỳ vọng đầu ra |
+| Activity | Question | Expected output |
 | --- | --- | --- |
-| **Detection** | Có tín hiệu phù hợp luật/thống kê không? | Alert chứa observable và rule |
-| **Triage** | Alert đáng tin/cần xử lý gấp không? | Classification, confidence, priority, owner, next action |
-| **Threat hunting** | Có hành vi chưa bị detector nhận diện không? | Giả thuyết, truy vấn, findings hoặc detection mới |
-| **Incident investigation** | Điều gì xảy ra, phạm vi/tác động đến đâu? | Timeline, affected assets, attack path, evidence |
-| **Containment/remediation** | Giảm tác động và xử lý nguyên nhân bằng cách nào? | Thay đổi được phê duyệt, xác minh, rollback |
-| **Content tuning** | Luật cảnh báo cần cải thiện thế nào? | Rule version, tests, coverage metrics |
+| **Detection** | Does a signal match a rule/statistical condition? | Alert containing observables and rule |
+| **Triage** | Is the alert credible/urgent to handle? | Classification, confidence, priority, owner, next action |
+| **Threat hunting** | Is there behavior missed by existing detectors? | Hypotheses, queries, findings, or new detections |
+| **Incident investigation** | What happened, and what is the scope/impact? | Timeline, affected assets, attack path, evidence |
+| **Containment/remediation** | How to reduce impact and fix the root cause? | Approved changes, verification, rollback |
+| **Content tuning** | How should alert rules be improved? | Rule version, tests, coverage metrics |
 
-**Triage không phải forensic attribution về con người hoặc động cơ.** Một kết nối tới một địa chỉ có uy tín xấu không đủ xác định người dùng cố ý liên quan đến hành vi đó.
+**Triage is not forensic attribution of human actors or intent.** A connection to an address with poor reputation is insufficient to determine intentional user involvement.
 
-### 2.2. Những kết quả triage có thể chấp nhận
+### 2.2. Acceptable triage outcomes
 
-- **Confirmed benign/authorized:** tín hiệu thật nhưng là workflow hợp lệ có bằng chứng.
-- **False positive/detection error:** luật, dữ liệu hoặc normalization sai.
-- **Suspicious, needs investigation:** chưa đủ để kết luận nhưng có rủi ro đáng kể.
-- **Likely/confirmed incident:** đủ bằng chứng theo tiêu chí tổ chức để kích hoạt response.
-- **Insufficient visibility:** không quan sát được field quan trọng; tạo nhiệm vụ bổ sung telemetry.
-- **Duplicate/related to existing case:** gộp để tránh phản ứng lặp.
+- **Confirmed benign/authorized:** true signal representing a legitimate workflow backed by evidence.
+- **False positive/detection error:** flawed rule, data, or normalization.
+- **Suspicious, needs investigation:** insufficient to conclude yet, but carries meaningful risk.
+- **Likely/confirmed incident:** sufficient evidence under organizational criteria to trigger response.
+- **Insufficient visibility:** critical fields unobservable; create a task to close the telemetry gap.
+- **Duplicate/related to existing case:** merge to avoid redundant response.
 
-**Thiếu bằng chứng không phải bằng chứng an toàn.** Đóng case vì “không có dữ liệu” chỉ phù hợp khi chính sách quy định và đã ghi rõ giới hạn quan sát/rủi ro.
+**Lack of evidence is not evidence of safety.** Closing a case for "no data" is only appropriate when policy permits and observation limits/risks are documented.
 
-## 3. Các loại lưu lượng bất thường và giả thuyết đối lập
+## 3. Types of anomalous traffic and competing hypotheses
 
-| Tín hiệu | Giả thuyết đáng ngờ | Giả thuyết hợp lệ cần loại trừ |
+| Signal | Suspicious hypothesis | Legitimate hypothesis to rule out |
 | --- | --- | --- |
-| Nhiều kết nối đến nhiều ports/hosts | Reconnaissance/lateral movement | Vulnerability scanner có ticket, monitoring |
-| Lưu lượng outbound cao | Data exfiltration | Backup, replication, artifact publish |
-| Nhiều inbound requests/TCP SYN | DoS/DDoS | Campaign, load test được duyệt, client retries |
-| Kết nối định kỳ tới domain lạ | Beaconing | Health check, telemetry agent, license check |
-| DNS queries tăng đột biến | DNS abuse/tunneling | Resolver loop, search-domain/ndots, retry |
-| TCP resets hoặc retransmissions nhiều | Chặn/gián đoạn do tấn công | Packet loss, MTU, backend overload |
-| Internal SSH/RDP/SMB tăng | Lateral movement | Admin patching, inventory/backup |
-| VPN/ZTNA session từ ngữ cảnh mới | Account misuse | Đi công tác, đổi ISP, roaming |
-| HTTPS tới cloud host mới | C2/exfil hoặc app mới | CDN shift, SaaS rollout, OS update |
-| IPv6 traffic mới không qua proxy | Unmonitored egress | Dual-stack enablement có change ticket |
+| Many connections to multiple ports/hosts | Reconnaissance/lateral movement | Ticketed vulnerability scanner, monitoring |
+| High outbound traffic | Data exfiltration | Backup, replication, artifact publish |
+| High inbound requests/TCP SYN | DoS/DDoS | Campaign, approved load test, client retries |
+| Periodic connections to unfamiliar domain | Beaconing | Health check, telemetry agent, license check |
+| Sudden spike in DNS queries | DNS abuse/tunneling | Resolver loop, search-domain/ndots, retries |
+| Frequent TCP resets or retransmissions | Attack-induced blocking/disruption | Packet loss, MTU, backend overload |
+| Increased internal SSH/RDP/SMB | Lateral movement | Admin patching, inventory/backup |
+| VPN/ZTNA session from new context | Account misuse | Business travel, ISP change, roaming |
+| HTTPS to new cloud host | C2/exfil or new app | CDN shift, SaaS rollout, OS update |
+| New IPv6 traffic bypassing proxy | Unmonitored egress | Dual-stack enablement with change ticket |
 
-Triage tốt **đặt ít nhất một giả thuyết lành tính bên cạnh giả thuyết đe dọa** và tìm dữ liệu có khả năng phân biệt chúng. Không phải để hạ mức độ cảnh giác, mà để tránh hành động sai từ detector đơn tín hiệu.
+Good triage **pairs at least one benign hypothesis alongside the threat hypothesis** and seeks data capable of distinguishing them. This is not to lower vigilance, but to prevent wrong actions driven by a single-signal detector.
 
-### 3.1. Phân loại theo trục
+### 3.1. Classification by axis
 
-- **Hướng:** inbound, outbound, east–west, host-to-pod, SaaS-to-SaaS.
-- **Tầng:** L3/L4 flow, DNS, TLS, HTTP/API, ứng dụng/dữ liệu.
-- **Phạm vi:** một thiết bị, một user, một workload, cả subnet/region hoặc cluster.
-- **Tính liên tục:** bùng nổ đột ngột, định kỳ, kéo dài, lặp trong nhiều ngày.
-- **Tác động:** availability, confidentiality, integrity, identity compromise hoặc policy gap.
+- **Direction:** inbound, outbound, east–west, host-to-pod, SaaS-to-SaaS.
+- **Layer:** L3/L4 flow, DNS, TLS, HTTP/API, application/data.
+- **Scope:** one device, one user, one workload, an entire subnet/region, or a cluster.
+- **Persistence:** sudden burst, periodic, sustained, recurring across days.
+- **Impact:** availability, confidentiality, integrity, identity compromise, or policy gap.
 
-Một đột biến traffic nội bộ tới database có thể quan trọng hơn một lượng lớn CDN traffic Internet thông thường, tùy dữ liệu và tài sản liên quan.
+An internal traffic spike to a database may matter far more than large normal Internet CDN traffic, depending on the data and assets involved.
 
-## 4. Intake: chuẩn hóa một cảnh báo ngay lúc tiếp nhận
+## 4. Intake: normalizing an alert immediately upon receipt
 
-Một alert không nên chỉ chứa dòng “Possible attack: high traffic”. Ít nhất phải có **định danh sự kiện, detector/rule, khoảng thời gian, nguồn/đích, loại quan sát, ngưỡng, mức độ tin cậy và liên kết tới evidence gốc**.
+An alert should never say merely "Possible attack: high traffic." At a minimum it must carry **event identifier, detector/rule, time window, source/destination, observation type, threshold, confidence level, and links to raw evidence**.
 
-### 4.1. Mẫu alert giả lập
+### 4.1. Synthetic alert sample
 
 ~~~json
 {
@@ -128,42 +128,42 @@ Một alert không nên chỉ chứa dòng “Possible attack: high traffic”. 
 }
 ~~~
 
-Địa chỉ **203.0.113.42** thuộc dải TEST-NET dành cho tài liệu; **không phải một đích Internet có thật cần kiểm tra**. Số lượng byte minh họa và chưa nói được dữ liệu đã chuyển thành công, người thực hiện, ứng dụng hay loại payload.
+The address **203.0.113.42** belongs to a documentation TEST-NET range; it is **not a real Internet target to investigate**. Byte counts are illustrative and do not indicate whether data transferred successfully, who initiated it, which application sent it, or payload contents.
 
-### 4.2. Các kiểm tra đầu tiên
+### 4.2. Initial checks
 
-1. Alert do **sensor/detector đáng tin** tạo? Có vấn đề parser hoặc deployment mới không?
-2. Timestamp ở **UTC hay local**, collector có time drift không?
-3. Source IP là **trước hay sau NAT**, pod IP hay node/public IP?
-4. Alert cho biết **observed bytes hay estimated/sample-weighted bytes**?
-5. Source/destination “client” được hiểu theo **session originator** hay interface traffic direction?
-6. Event có trùng với case khác, một scan được phê duyệt hoặc maintenance window không?
-7. Có **asset criticality, business owner và sensitivity** của hệ thống chưa?
-8. Có dấu hiệu dịch vụ đang gián đoạn hoặc data access đang tiếp tục không?
+1. Was the alert generated by a **trusted sensor/detector**? Are there parser issues or a recent deployment?
+2. Are timestamps in **UTC or local time**, and does the collector have time drift?
+3. Is the source IP **pre- or post-NAT**, a pod IP, or a node/public IP?
+4. Does the alert report **observed bytes or estimated/sample-weighted bytes**?
+5. Are "client" source/destination defined by **session originator** or interface traffic direction?
+6. Does the event overlap with another case, an approved scan, or a maintenance window?
+7. Do you have **asset criticality, business owner, and data sensitivity**?
+8. Are there signs of ongoing service disruption or active data access?
 
-### 4.3. Không tin mức severity của vendor như quyết định cuối
+### 4.3. Do not treat vendor severity as the final decision
 
-Một rule có severity **High** vì số lượng connections có thể là backup; một rule severity **Low** đến database chứa secrets lại có thể cần ưu tiên cao. **Giữ nguyên vendor severity làm dữ liệu đầu vào**, nhưng tạo **triage priority** dựa trên bằng chứng và bối cảnh.
+A **High** severity rule triggered by connection counts could be a backup; a **Low** severity rule touching a secrets database may warrant high priority. **Retain vendor severity as an input**, but compute **triage priority** from evidence and context.
 
-## 5. Telemetry sources: mỗi nguồn thấy gì?
+## 5. Telemetry sources: what does each source see?
 
-| Nguồn | Có thể biết | Không nên suy ra |
+| Source | What it can show | What must not be inferred |
 | --- | --- | --- |
-| **NetFlow/IPFIX/sFlow** | Endpoint IP/ports, flow metrics, protocol, sampling | HTTP URL/payload/user chắc chắn |
-| **Firewall/NAT** | Allow/deny, translation, session, zone | Transfer file hoặc application auth hoàn tất |
-| **IDS/IPS/NDR** | Signature/anomaly, packet fields, alerts | Một signature match luôn là incident |
-| **PCAP** | Packet headers và plaintext nếu có quyền/capture point | Luôn đọc được TLS 1.3 encrypted payload |
-| **DNS resolver** | Query, RCODE, DNS response, resolver/source | DNS query nghĩa là đã kết nối |
-| **Proxy/SWG** | CONNECT, host/URL/HTTP method khi quan sát, user, policy | CONNECT-only log luôn thấy HTTPS body |
-| **TLS metadata** | Handshake/version/SNI khi không bị che, timing | Luôn thấy server certificate hoặc true SNI |
-| **VPN/ZTNA** | Identity/session/device, tunnel/app assignment | Mọi traffic đã đi đúng enforcement path |
-| **Endpoint EDR** | Process, parent, network socket, device state | Mọi flow từ NAT chắc chắn thuộc một user |
-| **IAM/IdP** | Login/MFA/risk/group/identity changes | Login thành công nghĩa là ứng dụng đã được truy cập |
-| **Cloud flow/audit** | Cloud role/ENI/route, object/API actions | Tất cả Pod/application payload |
-| **Kubernetes/CNI** | Pod/namespace/node, policy verdict, service routing | Mọi CNI đều thực thi cùng NetworkPolicy |
-| **Application/DB** | Request/operation/tenant/object, HTTP status | Packet bị chặn trước ứng dụng |
+| **NetFlow/IPFIX/sFlow** | Endpoint IPs/ports, flow metrics, protocol, sampling | Definite HTTP URL/payload/user |
+| **Firewall/NAT** | Allow/deny, translation, sessions, zones | File transfer or application auth completion |
+| **IDS/IPS/NDR** | Signature/anomaly, packet fields, alerts | That every signature match is an incident |
+| **PCAP** | Packet headers and plaintext if authorized/captured properly | Always reading TLS 1.3 encrypted payloads |
+| **DNS resolver** | Query, RCODE, DNS response, resolver/source | That a DNS query means a connection occurred |
+| **Proxy/SWG** | CONNECT, host/URL/HTTP method when observed, user, policy | That CONNECT-only logs see HTTPS bodies |
+| **TLS metadata** | Handshake/version/SNI when unobscured, timing | Always seeing server certificates or true SNI |
+| **VPN/ZTNA** | Identity/session/device, tunnel/app assignment | That all traffic traversed the intended enforcement path |
+| **Endpoint EDR** | Process, parent, network socket, device state | That any flow from NAT belongs to a specific user |
+| **IAM/IdP** | Login/MFA/risk/group/identity changes | That successful login means an app was accessed |
+| **Cloud flow/audit** | Cloud role/ENI/route, object/API actions | Full Pod/application payloads |
+| **Kubernetes/CNI** | Pod/namespace/node, policy verdict, service routing | That every CNI enforces NetworkPolicy identically |
+| **Application/DB** | Request/operation/tenant/object, HTTP status | Packets blocked prior to reaching the app |
 
-### 5.1. Đặt sensor ở đâu quyết định giá trị
+### 5.1. Sensor placement determines value
 
 ~~~mermaid
 flowchart LR
@@ -181,145 +181,145 @@ flowchart LR
     DB -. "Business object context" .-> SOC
 ~~~
 
-Sơ đồ minh họa một số điểm; không phải mọi environment có path **NAT → proxy** theo đúng thứ tự này. Một proxy thường có thể nằm **trước NAT**, hoặc client dùng explicit proxy từ đầu; cloud private endpoint có thể bỏ qua Internet gateway. Vì vậy phải **xác minh actual packet path**, không mặc định sơ đồ là cấu hình của hệ thống.
+The diagram illustrates selected points; not every environment routes **NAT → proxy** in this exact order. A proxy often sits **before NAT**, or clients use an explicit proxy from the outset; cloud private endpoints can bypass Internet gateways entirely. Always **verify the actual packet path** rather than assuming the diagram reflects your environment.
 
-### 5.2. Sensor blind spots là dữ liệu quan trọng
+### 5.2. Sensor blind spots are critical data
 
-Không có firewall log có thể do **sampling, logging disabled, IPv6 path, private endpoint, policy bypass hoặc không có traffic**. Khi triage, nên ghi rõ trường nào **observed**, trường nào **inferred**, trường nào **unknown**.
+Missing firewall logs may stem from **sampling, disabled logging, IPv6 paths, private endpoints, policy bypass, or no traffic**. During triage, clearly distinguish **observed**, **inferred**, and **unknown** fields.
 
-### 5.3. Quy tắc tương quan
+### 5.3. Correlation rules
 
-Một sự kiện firewall và một sự kiện EDR chỉ được gắn cùng session nếu **source identity/device mapping, thời gian, địa chỉ/port và NAT context** khớp trong sai số được nêu. **Cùng public IP không đủ** để xác định cùng người dùng.
+A firewall event and an EDR event may be linked to the same session only if **source identity/device mapping, timing, address/port, and NAT context** align within documented tolerances. **Sharing a public IP is insufficient** to tie events to the same user.
 
-## 6. Baseline: bất thường so với điều gì?
+## 6. Baselines: anomalous compared to what?
 
-Anomaly không tồn tại độc lập; nó là độ lệch so với một **baseline hoặc policy kỳ vọng**. Một cơ sở dữ liệu có backup 50 GB ban đêm không thể dùng cùng ngưỡng outbound với laptop của nhà thầu chỉ đọc portal nội bộ.
+An anomaly does not exist in a vacuum; it is a deviation from an **expected baseline or policy**. A database running 50 GB nightly backups cannot share an outbound threshold with a contractor laptop reading an internal portal.
 
-### 6.1. Các chiều baseline
+### 6.1. Baseline dimensions
 
-| Chiều | Ví dụ | Tác dụng |
+| Dimension | Examples | Purpose |
 | --- | --- | --- |
-| Asset/role | API server, laptop, DNS resolver, CI runner | Mỗi loại có lưu lượng khác |
-| Time | Giờ hành chính, cuối tháng, patch Tuesday | Bắt seasonality |
-| Destination | Enterprise SaaS, partner API, unknown host | Phân biệt kênh được duyệt |
-| Protocol | DNS, HTTPS, SSH, SMB, QUIC | Ý nghĩa của bytes/flows khác nhau |
-| Direction | Client→server vs server→client | Phân biệt upload/download |
-| Identity/process | Backup service, browser, shell | Biết workflow tạo traffic |
-| Deployment/change | Upgrade, release, DR failover | Giải thích spike có owner |
-| Network zone | Prod VPC, DMZ, VPN, office | Trust boundary và độ nhạy khác |
+| Asset/role | API server, laptop, DNS resolver, CI runner | Each asset type has distinct traffic profiles |
+| Time | Business hours, month-end, Patch Tuesday | Captures seasonality |
+| Destination | Enterprise SaaS, partner API, unknown host | Distinguishes approved channels |
+| Protocol | DNS, HTTPS, SSH, SMB, QUIC | Bytes/flows mean different things |
+| Direction | Client→server vs server→client | Separates upload from download |
+| Identity/process | Backup service, browser, shell | Identifies traffic-generating workflow |
+| Deployment/change | Upgrade, release, DR failover | Explains owner-backed spikes |
+| Network zone | Prod VPC, DMZ, VPN, office | Trust boundaries and sensitivity differ |
 
-### 6.2. Bảng số liệu ví dụ
+### 6.2. Illustrative metrics table
 
-| Workload | P95 outbound trong 15 phút (giả lập) | Một observation | Cần triage |
+| Workload | P95 outbound in 15 min (synthetic) | One observation | Needs triage |
 | --- | ---: | ---: | --- |
-| Sales laptop | 150 MB | 1,2 GB | Đúng user/process/đích/data không? |
-| CI artifact publisher | 6 GB | 8 GB | Có release và artifact repo được duyệt không? |
-| Backup service | 120 GB | 128 GB | Lịch backup, bucket/role đúng không? |
-| DNS resolver | 2 triệu queries | 6 triệu queries | Retry loop, client mới hay abuse? |
-| Production API | 20.000 req/s | 32.000 req/s | Marketing launch, retry storm hay overload? |
+| Sales laptop | 150 MB | 1.2 GB | Right user/process/destination/data? |
+| CI artifact publisher | 6 GB | 8 GB | Approved release and artifact repo? |
+| Backup service | 120 GB | 128 GB | Right backup schedule, bucket/role? |
+| DNS resolver | 2 million queries | 6 million queries | Retry loop, new client, or abuse? |
+| Production API | 20,000 req/s | 32,000 req/s | Marketing launch, retry storm, or overload? |
 
-Các số chỉ phục vụ minh họa; **không phải threshold mặc định**. Detector nên có baseline đủ mẫu, chất lượng timestamp/sampling, version và workflow owners.
+Numbers are illustrative only; **they are not default thresholds**. Detectors need baselines with adequate sample sizes, verified timestamp/sampling quality, versioning, and workflow owners.
 
-### 6.3. Phân biệt volume, frequency và behavior
+### 6.3. Distinguishing volume, frequency, and behavior
 
-- **Volume anomaly:** bytes/packets tăng.
-- **Frequency anomaly:** nhiều connections/queries/requests bất thường.
-- **Distribution anomaly:** nhiều đích/ports/regions mới.
-- **Sequence anomaly:** data export, tạo archive, outbound upload nối tiếp.
-- **Authorization anomaly:** nguồn không được phép dù số bytes rất nhỏ.
+- **Volume anomaly:** bytes/packets increase.
+- **Frequency anomaly:** unusually high connections/queries/requests.
+- **Distribution anomaly:** many new destinations/ports/regions.
+- **Sequence anomaly:** data export, archive creation, followed by outbound upload.
+- **Authorization anomaly:** unauthorized source regardless of tiny byte count.
 
-Một secret nhỏ có thể đáng lo hơn nhiều GB video public được xuất bản hợp lệ. Không bắt mọi alert vượt ngưỡng bytes mới được xem xét.
+A small leaked secret can matter far more than gigabytes of legitimately published public video. Do not inspect alerts only when byte thresholds are exceeded.
 
-### 6.4. Baseline nhiễm và data drift
+### 6.4. Baseline poisoning and data drift
 
-Nếu một hành vi không hợp lệ đã xảy ra nhiều tuần, baseline có thể “học” nó thành bình thường. Hãy kết hợp **danh mục tài nguyên được phép, data classification, thay đổi cấu hình có duyệt và rule theo policy**, không chỉ anomaly statistics.
+If unauthorized behavior persists for weeks, statistical baselines can "learn" it as normal. Combine **approved resource inventories, data classifications, approved config changes, and policy rules**, rather than relying solely on anomaly statistics.
 
-## 7. Confidence, severity, priority và urgency
+## 7. Confidence, severity, priority, and urgency
 
-Một cảnh báo có thể **rất chắc chắn là traffic lạ** nhưng tác động thấp; ngược lại, một quan sát còn thiếu chứng cứ trên hệ thống cực kỳ quan trọng có thể vẫn cần kiểm tra gấp.
+An alert can show **very high confidence of unusual traffic** yet low impact; conversely, sparse evidence on a mission-critical system may still demand urgent inspection.
 
-### 7.1. Tách ba trục
+### 7.1. Separating three axes
 
-| Trục | Câu hỏi | Giá trị minh họa |
+| Axis | Question | Illustrative values |
 | --- | --- | --- |
-| **Confidence** | Bằng chứng có đáng tin không; có chắc phản ánh hành vi nghi vấn? | Low / Medium / High |
-| **Impact / Severity** | Nếu giả thuyết đúng, hệ thống và dữ liệu nào bị ảnh hưởng? | Informational / Low / Medium / High / Critical |
-| **Priority / Urgency** | Có cần hành động sớm tới đâu theo playbook và rủi ro đang diễn ra? | P1–P4 theo quy ước nội bộ |
+| **Confidence** | Is the evidence reliable; does it clearly reflect suspicious behavior? | Low / Medium / High |
+| **Impact / Severity** | If the hypothesis holds, which systems and data are affected? | Informational / Low / Medium / High / Critical |
+| **Priority / Urgency** | How soon must we act per playbooks and ongoing risk? | P1–P4 per internal convention |
 
-**Không có một bảng ánh xạ chung cho mọi SOC.** Việc cấp P1/P2 hoặc gọi SEV1/SEV2 phải phù hợp định nghĩa, giờ trực, SLA và thẩm quyền ứng phó của tổ chức.
+**No single mapping table fits every SOC.** Assigning P1/P2 or calling SEV1/SEV2 must align with organizational definitions, on-call hours, SLAs, and response authority.
 
-### 7.2. Các tiêu chí tăng priority
+### 7.2. Criteria that increase priority
 
-- Dấu hiệu **active exploitation, lateral movement** hoặc traffic vẫn đang tiếp tục.
-- Nguồn/đích là **identity provider, domain controller, database nhạy cảm, control plane, backup hệ thống hoặc firewall**.
-- Có bằng chứng **truy cập dữ liệu Restricted, credential use bất thường, unauthorized role change**.
-- Hành vi xuất hiện trên **nhiều endpoints hoặc nhiều vùng mạng** cùng thời gian.
-- Có **service degradation, DDoS, mất khả năng truy cập khách hàng**.
-- Asset **Internet-facing** hoặc có quyền cao; exploitability cao khi có lỗ hổng tương ứng.
-- Dữ liệu chứng cứ độc lập và không nằm trong approved workflow.
+- Signs of **active exploitation, lateral movement**, or ongoing traffic.
+- Source/destination involves an **identity provider, domain controller, sensitive database, control plane, backup system, or firewall**.
+- Evidence of **Restricted data access, abnormal credential use, or unauthorized role changes**.
+- Activity across **multiple endpoints or network zones** concurrently.
+- **Service degradation, DDoS, or customer access loss**.
+- **Internet-facing** or highly privileged asset; high exploitability if corresponding vulnerabilities exist.
+- Independent corroborating evidence outside any approved workflow.
 
-### 7.3. Tiêu chí giảm mức ưu tiên hợp lý
+### 7.3. Valid criteria for lowering priority
 
-- Có **approved change/load test/backup** khớp thời gian, user/service account, đích, protocol và volume.
-- Alert là **duplicate của case đã được xử lý**, không có thông tin mới.
-- Parser/sensor đã có lỗi confirmed gây duplicate/field swap.
-- Traffic tới môi trường lab cô lập, không có quyền tới production và có test owner.
+- An **approved change/load test/backup** matches time, user/service account, destination, protocol, and volume.
+- Alert is a **duplicate of an already handled case** with no new information.
+- Confirmed **parser/sensor bug** causing duplication/field swaps.
+- Traffic confined to an isolated lab environment with no production access and an identified test owner.
 
-**Không hạ priority chỉ vì IP đích thuộc nhà cung cấp lớn** hoặc traffic đi qua HTTPS hợp lệ.
+**Never lower priority solely because the destination IP belongs to a major cloud/provider** or traffic uses valid HTTPS.
 
-### 7.4. Ma trận ví dụ
+### 7.4. Example priority matrix
 
-| Confidence | Impact nếu đúng | Trạng thái ban đầu có thể chọn |
+| Confidence | Impact if true | Candidate initial action |
 | --- | --- | --- |
-| Low | Low | Enrich/monitor, chưa containment mạnh |
-| High | Low | Xác minh workflow, điều chỉnh rule nếu cần |
-| Low | Critical | Triage ưu tiên cao để bổ sung bằng chứng, bảo vệ tài sản |
-| High | Critical | Escalate ngay, containment theo playbook/thẩm quyền |
-| Medium | High | Investigate bounded, đặt mốc phản hồi và owner |
+| Low | Low | Enrich/monitor, no aggressive containment yet |
+| High | Low | Verify workflow, tune rule if needed |
+| Low | Critical | High-priority triage to gather evidence and protect asset |
+| High | Critical | Escalate immediately, contain per playbook/authority |
+| Medium | High | Bounded investigation, set response deadline and owner |
 
-Một case **Low confidence / Critical impact** không nên bị auto-close; nó đòi **xác minh sớm** chứ không mặc nhiên chặn toàn bộ hạ tầng.
+A **Low confidence / Critical impact** case must not be auto-closed; it calls for **prompt verification**, not blind infrastructure-wide blocking.
 
-## 8. Quy trình triage 15 phút đầu: ví dụ khung thời gian
+## 8. First 15 minutes triage flow: an illustrative timeframe
 
-**15 phút** ở đây chỉ là **khung luyện tập** để sắp xếp thao tác, không phải SLA bắt buộc hoặc cam kết một incident phải được xử lý xong trong thời gian đó. Với sự cố nghiêm trọng cần tuân thủ escalation SLA thực tế.
+**15 minutes** here is a **practice framework** to sequence actions, not a mandatory SLA or a promise that incidents resolve in that window. Severe incidents follow actual escalation SLAs.
 
-### Giai đoạn A – Tiếp nhận và bảo đảm liên lạc
+### Phase A – Intake and communication check
 
-1. Ghi alert ID, source detector, event window, asset/identity ban đầu.
-2. Xác định alert là **duplicate, suppression hoặc case có owner chưa**.
-3. Xem runbook/criticality của service; nếu có **gián đoạn lớn hoặc dấu hiệu tấn công đang diễn ra**, báo người trực theo quy định.
-4. Đặt **case owner**, timestamp và giới hạn phạm vi điều tra.
+1. Record alert ID, source detector, event window, and initial asset/identity.
+2. Check whether the alert is a **duplicate, suppressed item, or already owned case**.
+3. Review service runbook/criticality; if there is **major disruption or active attack signs**, notify on-call per policy.
+4. Set **case owner**, timestamp, and investigation boundaries.
 
-### Giai đoạn B – Xác minh telemetry
+### Phase B – Telemetry verification
 
-1. Mở record gốc để kiểm tra parser, timezone, bytes direction và field types.
-2. Kiểm tra source **pre/post NAT**, IP family, network zone và sensor vantage.
-3. Xác định service port/protocol và liệu gói tin có **được chấp nhận hay từ chối**.
-4. Kiểm tra baseline theo role và change calendar.
+1. Inspect the raw record for parser issues, timezone, byte direction, and field types.
+2. Check **pre/post-NAT** source, IP family, network zone, and sensor vantage.
+3. Verify service port/protocol and whether packets were **accepted or denied**.
+4. Check role-based baselines and the change calendar.
 
-### Giai đoạn C – Enrichment tối thiểu
+### Phase C – Minimal enrichment
 
-1. Map IP nguồn tới **asset, owner, device ID, Pod UID hoặc cloud instance** tại **thời điểm xảy ra**, không dùng snapshot hiện tại thay thế vô điều kiện.
-2. Map user/service identity từ VPN/IdP/EDR khi có bằng chứng đúng.
-3. Xác định đích là internal, SaaS approved tenant, public IP, partner hay unrecognized.
-4. Kiểm tra DNS, proxy/TLS metadata và các EDR/IDS findings gần thời điểm đó.
+1. Map source IP to **asset, owner, device ID, Pod UID, or cloud instance** at **the time of the event**, rather than relying unconditionally on current snapshots.
+2. Map user/service identity via VPN/IdP/EDR where valid evidence exists.
+3. Classify destination as internal, approved SaaS tenant, public IP, partner, or unrecognized.
+4. Inspect DNS, proxy/TLS metadata, and concurrent EDR/IDS findings.
 
-### Giai đoạn D – Quyết định triage ban đầu
+### Phase D – Initial triage decision
 
-Ghi một trong các kết quả:
+Record one of:
 
-- **Benign with evidence**: có owner/ticket và luồng khớp.
-- **Needs more evidence**: yêu cầu nguồn log hoặc người có quyền.
-- **Suspicious escalate**: có dấu hiệu rủi ro đáng kể.
-- **Immediate incident response**: thỏa tiêu chí nghiêm trọng theo playbook và thẩm quyền.
+- **Benign with evidence**: owner/ticket exists and flow matches.
+- **Needs more evidence**: request additional logs or authorized owner input.
+- **Suspicious escalate**: meaningful risk indicators present.
+- **Immediate incident response**: meets severe criteria per playbook and authority.
 
-Mọi quyết định cần **rationale, observed facts, unknowns, scope, case owner và next review time**. Không cần cố tạo một kết luận cuối ngay khi mới tiếp nhận.
+Every decision needs **rationale, observed facts, unknowns, scope, case owner, and next review time**. Do not force a final verdict immediately at intake.
 
-## 9. 5-tuple, directionality và trạng thái kết nối
+## 9. 5-tuple, directionality, and connection state
 
-### 9.1. 5-tuple là gì?
+### 9.1. What is a 5-tuple?
 
-Một flow TCP/UDP thường được nhận diện khái quát bằng:
+A TCP/UDP flow is generally identified by:
 
 ~~~text
 (source_ip, source_port, destination_ip, destination_port, transport_protocol)
@@ -328,46 +328,46 @@ Example (fictional):
 10.20.4.17:51243 -> 203.0.113.42:443 TCP
 ~~~
 
-Tùy collector còn có **interface, VLAN/VPC, VRF, zone, direction, flow start/end, TCP flags, packet/byte counters** và NAT fields. Trên IPv6, địa chỉ có thể thay đổi theo cơ chế cấp phát/temporary addresses.
+Depending on the collector, records may also include **interface, VLAN/VPC, VRF, zone, direction, flow start/end, TCP flags, packet/byte counters**, and NAT fields. On IPv6, addresses may rotate via assignment/temporary address mechanisms.
 
-### 9.2. Cần phân biệt connection originator và bytes direction
+### 9.2. Distinguish connection originator from byte direction
 
-Flow exporter khác nhau có thể định nghĩa **source/destination theo packet đầu tiên, flow direction hoặc interface observation**. Một counter gọi là **bytes_out** có thể là bytes **ra một interface**, không phải bytes **user upload**.
+Different flow exporters define **source/destination by first packet seen, flow direction, or interface observation**. A counter labeled **bytes_out** may measure bytes **leaving an interface**, not bytes **uploaded by a user**.
 
-Để không quy kết sai:
+To avoid misattribution:
 
-- Đọc schema thực và vị trí sensor.
-- Nếu cần upload analysis, tìm **client-to-server bytes** đã xác minh.
-- Nếu chỉ biết tổng, ghi **direction unknown**, không tự chia ngược.
-- Kiểm tra packet/flow sampling và aggregation.
-- Đối chiếu retransmissions, proxy reuse, HTTP/2 multiplexing khi đánh giá volume.
+- Read the actual schema and sensor placement.
+- For upload analysis, look for verified **client-to-server bytes**.
+- If only totals exist, record **direction unknown** rather than guessing split ratios.
+- Check packet/flow sampling and aggregation.
+- Account for retransmissions, proxy reuse, and HTTP/2 multiplexing when assessing volume.
 
-### 9.3. TCP flags và kết nối chưa hoàn thành
+### 9.3. TCP flags and incomplete connections
 
-| Quan sát | Giải thích có thể | Không được kết luận |
+| Observation | Possible explanation | Must not conclude |
 | --- | --- | --- |
-| SYN nhiều, SYN-ACK ít | Scan, firewall drop, backend unreachable, SYN flood | Đã đăng nhập hoặc khai thác thành công |
-| TCP handshake xong | Đường L4 tới listener hoạt động | HTTP request đã được chấp thuận |
-| RST nhiều | App đóng kết nối, firewall, policy, client retries | Mọi RST đều là tấn công |
-| Retransmissions tăng | Loss, congestion, path MTU, middlebox | Chắc chắn có malware |
-| FIN/ACK đóng bình thường | Connection hoàn tất ở L4 | File upload đã lưu thành công |
-| Connections ngắn liên tiếp | Health checks, retries, telemetry, scan | Đó chắc chắn là beacon |
+| High SYN, low SYN-ACK | Scan, firewall drop, unreachable backend, SYN flood | Successful login or exploitation |
+| TCP handshake completed | L4 path to listener works | HTTP request was accepted |
+| Frequent RSTs | App closing connections, firewall, policy, client retries | Every RST is an attack |
+| Rising retransmissions | Loss, congestion, path MTU, middlebox | Definite malware presence |
+| Normal FIN/ACK close | Connection finished at L4 | File upload saved successfully |
+| Short consecutive connections | Health checks, retries, telemetry, scan | Definitely C2 beaconing |
 
-**TCP handshake thành công không chứng minh TLS handshake, authentication hoặc application action thành công**.
+**A successful TCP handshake does not prove TLS handshake, authentication, or application action success.**
 
-### 9.4. UDP và QUIC
+### 9.4. UDP and QUIC
 
-UDP không có TCP handshake. Các cảm biến có thể **ước lượng phiên theo timeouts**; một UDP flow không có server response có nhiều cách giải thích. HTTP/3 thường dựa trên QUIC/UDP, nhưng không được đồng nhất mọi UDP 443 với HTTP/3 hoặc malicious traffic.
+UDP lacks a TCP handshake. Sensors **approximate sessions via timeouts**; a UDP flow without server response has many explanations. HTTP/3 commonly uses QUIC/UDP, but do not equate all UDP 443 with HTTP/3 or malicious traffic.
 
-### 9.5. Return path/asymmetry
+### 9.5. Return path / asymmetry
 
-Một sensor có thể chỉ nhìn **một chiều** do định tuyến bất đối xứng, load balancing hoặc mirror configuration. Nếu không thấy response, hãy kiểm tra **capture vantage và return route** trước khi kết luận đích không phản hồi.
+A sensor may observe only **one direction** due to asymmetric routing, load balancing, or mirror configuration. If responses are absent, verify **capture vantage and return route** before concluding the destination did not respond.
 
-## 10. NAT, DHCP, VPN và định danh đúng nguồn
+## 10. NAT, DHCP, VPN, and accurate source attribution
 
-### 10.1. Một public IP có thể đại diện hàng nghìn phiên
+### 10.1. One public IP can represent thousands of sessions
 
-Ở văn phòng hoặc VPC, nhiều endpoints đi qua **source NAT**. Từ firewall ngoài chỉ thấy cùng một egress IP; để truy nguồn cần **pre-NAT source, translated port, timestamp, zone** và thông tin DHCP/asset.
+In offices or VPCs, many endpoints traverse **source NAT**. An external firewall sees only one egress IP; tracing the source requires **pre-NAT source, translated port, timestamp, zone**, and DHCP/asset mappings.
 
 ~~~mermaid
 flowchart LR
@@ -379,462 +379,462 @@ flowchart LR
     B -. "EDR/device ID" .-> SOC
 ~~~
 
-Địa chỉ công khai trong sơ đồ thuộc các dải TEST-NET dùng minh họa. **Không suy một IP NAT là một user** hoặc coi địa chỉ trước NAT luôn còn được giữ trong cloud flow logs.
+Public addresses in the diagram belong to documentation TEST-NET ranges. **Never assume a NAT IP equals one user** or that pre-NAT addresses are always retained in cloud flow logs.
 
-### 10.2. DHCP và địa chỉ động
+### 10.2. DHCP and dynamic addressing
 
-IP **10.20.4.17** hôm nay có thể thuộc máy khác ngày trước. Khi tra DHCP/asset inventory, luôn dùng **time window của alert**, kết hợp MAC/host/device ID khi tin cậy, và cân nhắc MAC randomization.
+IP **10.20.4.17** today may have belonged to a different machine yesterday. When querying DHCP/asset inventory, always use the **alert's time window**, pairing with reliable MAC/host/device IDs while accounting for MAC randomization.
 
 ### 10.3. VPN/ZTNA identity
 
-VPN gateway có thể ánh xạ user với assigned pool IP; ZTNA broker có thể ghi user-resource-session. Nhưng:
+A VPN gateway can map a user to an assigned pool IP; a ZTNA broker can log user-resource-session records. However:
 
-- VPN login không tự chứng minh mọi flow từ endpoint đi qua VPN.
-- ZTNA allow/deny không tự kiểm soát **đường VPN hoặc public backend khác**.
-- Một service account hoặc shared privileged session không nên được gán cho người cụ thể khi chưa có audit phù hợp.
+- A VPN login does not prove all endpoint flows traverse the VPN.
+- ZTNA allow/deny does not automatically control **other VPN paths or public backends**.
+- Service accounts or shared privileged sessions should not be attributed to an individual without supporting audit trails.
 
-### 10.4. Containers và cloud workload
+### 10.4. Containers and cloud workloads
 
-Pod IP có thể được tái cấp khi Pods thay thế. Cloud autoscaling cũng thay instance/IP. Triage workload nên dùng **Pod UID, namespace, service account, cloud role, ENI/NIC, deployment revision và node**, tùy dữ liệu sẵn có; tránh chỉ ghi địa chỉ IP.
+Pod IPs are reassigned when Pods are replaced. Cloud autoscaling also churns instances/IPs. Workload triage should use **Pod UID, namespace, service account, cloud role, ENI/NIC, deployment revision, and node**, as available, rather than recording only an IP.
 
-### 10.5. Định danh phải có confidence
+### 10.5. Attribution requires confidence levels
 
-| Bằng chứng | Mức tin cậy thường có thể đạt |
+| Evidence | Typical achievable confidence |
 | --- | --- |
-| Public NAT IP không có mapping | Không đủ xác định người dùng |
-| Pre-NAT IP + matching DHCP lease | Gợi ý đúng device tại thời điểm, cần xác minh |
-| Device ID + EDR process/socket event | Mạnh hơn về process và endpoint |
-| IdP session + VPN assignment + timestamp | Có thể gắn user login và tunnel, không tự gắn mọi packet |
-| Pod UID + CNI flow + workload identity | Mạnh hơn về nguồn workload |
-| Proxy authenticated user + request ID | Mạnh hơn về request qua proxy, nếu auth chain đáng tin |
+| Public NAT IP without mapping | Insufficient to identify user |
+| Pre-NAT IP + matching DHCP lease | Suggests device at event time, needs corroboration |
+| Device ID + EDR process/socket event | Stronger evidence for process and endpoint |
+| IdP session + VPN assignment + timestamp | Links user login and tunnel, not automatically every packet |
+| Pod UID + CNI flow + workload identity | Stronger evidence for workload source |
+| Proxy-authenticated user + request ID | Stronger evidence for proxied requests if auth chain is trusted |
 
-Không ép kết luận khi chưa có bằng chứng; ghi **source_identity=unknown** thay vì điền tên người dựa vào một IP dùng chung.
+Do not force attribution without evidence; record **source_identity=unknown** instead of filling in a person's name from a shared IP.
 
-## 11. Triage DNS anomalies
+## 11. Triaging DNS anomalies
 
-DNS có thể báo sớm những thay đổi bất thường, nhưng **DNS query không đồng nghĩa một kết nối hay dữ liệu chuyển ra ngoài đã xảy ra**.
+DNS provides early signals of unusual changes, yet **a DNS query does not equate to an established connection or data exfiltration**.
 
-### 11.1. Triệu chứng thường thấy
+### 11.1. Common symptoms
 
-- Số lượng truy vấn tăng nhanh hoặc nhiều **NXDOMAIN/SERVFAIL**.
-- Nhiều hostname mới, subdomain dài hoặc có tính ngẫu nhiên.
-- Resolver queries tới domain thuộc diện cảnh báo uy tín thấp.
-- Client hỏi public resolver thay vì resolver được phê duyệt.
-- DNS response thay đổi, có dấu hiệu misrouting/cache poisoning trong bối cảnh phù hợp.
-- Nhiều queries tới một service sau rollout Kubernetes/ndots/search-domain.
+- Rapidly rising query counts or spikes in **NXDOMAIN/SERVFAIL**.
+- Many new hostnames, long subdomains, or high-entropy labels.
+- Resolver queries toward low-reputation alerted domains.
+- Clients querying public resolvers instead of approved resolvers.
+- Altered DNS responses indicating misrouting/cache poisoning in context.
+- Elevated queries to a service following Kubernetes/ndots/search-domain rollouts.
 
-### 11.2. Cần đối chiếu gì?
+### 11.2. What to correlate?
 
-| Dữ liệu | Mục đích |
+| Data | Purpose |
 | --- | --- |
-| Query name/type, RCODE, response timing | Xem mẫu lỗi và domain thực sự được hỏi |
-| Source client/device/Pod | Xác định app/process và phiên |
-| Resolver config/change logs | Có thay forwarder/search suffix/upstream không? |
-| DNS answers và TTL | Liên kết hostname/IP, không suy vĩnh viễn |
-| Flow/proxy sau DNS | Client có kết nối thật tới IP/host không? |
-| Kubernetes CoreDNS/NodeLocal metrics | Phân biệt search-domain retries và lỗi hạ tầng |
-| Approved service catalog | Domain mới có thuộc ứng dụng được cấp không? |
+| Query name/type, RCODE, response timing | View error patterns and actual queried domains |
+| Source client/device/Pod | Identify app/process and session |
+| Resolver config/change logs | Were forwarders/search suffixes/upstreams changed? |
+| DNS answers and TTL | Link hostname/IP without assuming permanence |
+| Post-DNS flow/proxy logs | Did the client actually connect to the IP/host? |
+| Kubernetes CoreDNS/NodeLocal metrics | Separate search-domain retries from infrastructure faults |
+| Approved service catalog | Does the new domain belong to an authorized app? |
 
-### 11.3. Không dùng độ dài subdomain như chứng cứ duy nhất
+### 11.3. Do not treat subdomain length as sole proof
 
-Hostname dài có thể đến từ telemetry, CDN, service discovery, tracking có chính sách riêng hoặc một hành vi đáng ngờ. **Cần baseline, process, query frequency, domain ownership và network flow corroboration**. Không mặc nhiên gọi đây là DNS tunneling.
+Long hostnames can originate from telemetry, CDNs, service discovery, proprietary tracking, or suspicious behavior. **Require baseline, process, query frequency, domain ownership, and network flow corroboration.** Never automatically label it DNS tunneling.
 
 ### 11.4. DNS over HTTPS/DoT
 
-Khi client dùng **DoH/DoT**, corporate DNS logs có thể không thấy query. Đây là **visibility gap** hoặc policy exception chứ không tự là bằng chứng ác ý. Kiểm tra approved resolver policy, endpoint agent/proxy observability, IPv4/IPv6 và việc có direct public resolver path không.
+When clients use **DoH/DoT**, corporate DNS logs may miss queries. This is a **visibility gap** or policy exception, not standalone malicious proof. Check approved resolver policies, endpoint agent/proxy observability, IPv4/IPv6, and whether direct public resolver paths exist.
 
-### 11.5. Câu hỏi khi phát hiện DNS spike
+### 11.5. Questions when a DNS spike occurs
 
-1. Lỗi RCODE là gì, có upstream outage không?
-2. Bao nhiêu clients tham gia?
-3. Có thay đổi DNS configuration hoặc ứng dụng?
-4. Truy vấn đến domains đã biết và được duyệt không?
-5. Có connections/HTTP requests thực tế theo sau không?
-6. Chỉ Pod trên một node hay cả cluster?
-7. Có tín hiệu EDR/IDS khác cùng thời điểm không?
+1. What are the RCODE errors, and is there an upstream outage?
+2. How many clients are involved?
+3. Were there DNS configuration or application changes?
+4. Are queries targeting known, approved domains?
+5. Do actual connections/HTTP requests follow?
+6. Is it isolated to Pods on one node or cluster-wide?
+7. Are there concurrent EDR/IDS signals?
 
-## 12. Triage HTTPS/TLS anomalies
+## 12. Triaging HTTPS/TLS anomalies
 
-HTTPS hợp lệ về mật mã không đồng nghĩa hợp lệ về **user/resource authorization**. Nhưng passive network monitoring cũng **không thể mặc nhiên đọc payload HTTPS**.
+Cryptographically valid HTTPS does not mean valid **user/resource authorization**. Equally, passive network monitoring **cannot automatically inspect HTTPS payloads**.
 
-### 12.1. Các tín hiệu có thể quan sát
+### 12.1. Observable signals
 
-- Destination IP/port, flow duration, bytes theo chiều khi có.
-- TLS version/handshake features và SNI **nếu không bị che**.
-- Domain do managed DNS/proxy ghi nhận, cần mapping theo thời điểm.
-- HTTP Host/path/method **chỉ khi có proxy/app observability được phép**.
-- EDR process và user context ở endpoint.
-- SaaS tenant/account audit và source data events khi tích hợp.
+- Destination IP/port, flow duration, directional bytes when available.
+- TLS version/handshake features and SNI **if unobscured**.
+- Domains logged by managed DNS/proxy, correlated by time.
+- HTTP Host/path/method **only when authorized proxy/app observability exists**.
+- Endpoint EDR process and user context.
+- SaaS tenant/account audit and source data events when integrated.
 
-### 12.2. Giới hạn TLS 1.3 và ECH
+### 12.2. TLS 1.3 and ECH limitations
 
-Trong TLS 1.3, **server certificate được mã hóa ở handshake**; passive observer không có TLS endpoint context không nên tự tuyên bố đã đọc certificate. **Encrypted ClientHello (ECH)** có thể che true target hostname; outer SNI không nhất thiết là ứng dụng thực.
+In TLS 1.3, **the server certificate is encrypted during the handshake**; passive observers lacking TLS endpoint context must not claim they read the certificate. **Encrypted ClientHello (ECH)** can conceal the true target hostname; the outer SNI is not necessarily the real destination application.
 
 ### 12.3. HTTPS upload anomaly
 
-Một flow **1,2 GB outbound** tới cloud provider có thể đáng chú ý. Để triage:
+A **1.2 GB outbound** flow to a cloud provider warrants attention. To triage:
 
-1. Xác minh **client-to-server bytes** và collector sampling.
-2. Gắn user/device/process; loại trừ NAT attribution sai.
-3. Kiểm tra approved **backup/release/ETL schedule**.
-4. Kiểm tra destination **tenant/account**, không chỉ IP/domain.
-5. Đối chiếu source **file/DB/object read/export events**.
-6. Kiểm tra SaaS audit: upload thành công? Chia sẻ ra ngoài? Bằng quyền nào?
-7. Đánh giá application authorization, data classification, người nhận và ticket.
+1. Verify **client-to-server bytes** and collector sampling.
+2. Bind user/device/process; rule out NAT misattribution.
+3. Check approved **backup/release/ETL schedules**.
+4. Identify the destination **tenant/account**, not just IP/domain.
+5. Correlate source **file/DB/object read/export events**.
+6. Check SaaS audit logs: did upload succeed? Shared externally? Under which permissions?
+7. Evaluate application authorization, data classification, recipient, and tickets.
 
-Nếu chỉ có TLS flow metadata, kết luận phù hợp là **unusual encrypted outbound flow** chứ không phải “đã chuyển tài liệu nhạy cảm”.
+With only TLS flow metadata, the accurate conclusion is an **unusual encrypted outbound flow**, not "sensitive documents were transferred."
 
 ### 12.4. Repeated short TLS connections
 
-Nhiều TLS sessions ngắn hoặc lặp lại có thể do **browser, retry, health check, telemetry, license check, misconfigured client hoặc beacon-like behavior**. Cần kiểm tra **periodicity, jitter, process lineage, destination stability, response sizes, app owner và related alerts**, không suy chỉ từ “mỗi 60 giây một lần”.
+Frequent short or periodic TLS sessions may stem from **browsers, retries, health checks, telemetry, license checks, misconfigured clients, or beacon-like behavior**. Examine **periodicity, jitter, process lineage, destination stability, response sizes, app owner, and related alerts**, rather than inferring solely from "every 60 seconds."
 
 ### 12.5. Protocol/port mismatch
 
-Không phải mọi TCP 443 đều là HTTPS, và HTTP/3 thường dùng QUIC/UDP 443. Một detector suy HTTP POST từ cổng 443 là sai nếu không có **HTTP-aware evidence**. Tương tự, không thấy HTTP path ở CONNECT-only proxy log không phải lỗi khi proxy chỉ làm tunnel.
+Not every TCP 443 flow is HTTPS, and HTTP/3 typically runs over QUIC/UDP 443. A detector inferring HTTP POST purely from port 443 is flawed without **HTTP-aware evidence**. Likewise, missing HTTP paths in CONNECT-only proxy logs is expected when the proxy only tunnels.
 
-## 13. Triage scan, port sweep và reconnaissance-like alerts
+## 13. Triaging scans, port sweeps, and reconnaissance-like alerts
 
-Một cảnh báo scan thường đến từ **nhiều kết nối tới ports/hosts**, tỷ lệ failed handshake cao, tăng số SYN hoặc IDS signature. Nhưng một **vulnerability scanner được ủy quyền, inventory agent, load balancer health check hoặc ứng dụng cấu hình sai** cũng có thể có hình dạng gần giống.
+Scan alerts usually trigger on **connections across many ports/hosts**, high failed-handshake ratios, SYN spikes, or IDS signatures. However, an **authorized vulnerability scanner, inventory agent, load balancer health check, or misconfigured app** can produce a similar footprint.
 
-### 13.1. Những metrics cần kiểm tra
+### 13.1. Metrics to inspect
 
-| Metric | Hữu ích để | Giới hạn |
+| Metric | Useful for | Limitations |
 | --- | --- | --- |
-| Distinct destination IPs | Nhìn mức phân tán theo hosts | Một service discovery tool hợp lệ cũng có thể thử nhiều hosts |
-| Distinct destination ports | Nhìn phạm vi nhiều services | Một application dùng port range hợp lệ |
-| SYN/SYN-ACK/reset ratios | Đánh giá kết nối hoàn chỉnh | Packet loss/firewall ảnh hưởng |
-| Sessions per minute | Phát hiện spike | Job có thể chạy định kỳ |
-| Source process/host identity | Liên kết công cụ hoặc user | NAT có thể che nguồn |
-| Target asset criticality | Ưu tiên kiểm tra | Không chứng minh khai thác |
-| Approved scan ticket/window | Giải thích hành vi hợp lệ | Ticket phải khớp source, scope, thời điểm |
+| Distinct destination IPs | Seeing host spread | Legitimate service discovery tools also probe many hosts |
+| Distinct destination ports | Seeing service breadth | Applications using legitimate port ranges |
+| SYN/SYN-ACK/reset ratios | Assessing connection completion | Affected by packet loss/firewalls |
+| Sessions per minute | Spotting spikes | Scheduled jobs run periodically |
+| Source process/host identity | Linking tool or user | NAT can obscure source |
+| Target asset criticality | Prioritizing checks | Does not prove exploitation |
+| Approved scan ticket/window | Explaining legitimate activity | Ticket must match source, scope, and timing |
 
-### 13.2. Phân biệt authorized vulnerability scanning
+### 13.2. Distinguishing authorized vulnerability scanning
 
-Một công cụ quản lý lỗ hổng hợp lệ nên có **source scanners, target scopes, owner, cửa sổ chạy và change ticket**. Nếu một Pod/endpoint không thuộc scanner inventory xuất hiện với pattern tương tự, vẫn cần triage.
+Legitimate vulnerability management tools should have documented **source scanners, target scopes, owners, run windows, and change tickets**. If a Pod/endpoint outside the scanner inventory exhibits the same pattern, it still requires triage.
 
-Không mặc định allowlist toàn bộ traffic từ scanner IP: khi scanner bị chiếm quyền hoặc cấu hình target sai, **approved identity + scope + time** mới là bằng chứng phù hợp.
+Never blindly allowlist all traffic from a scanner IP: if the scanner is compromised or mis-targeted, **approved identity + scope + time** provides the proper check.
 
-### 13.3. Gợi ý xử lý
+### 13.3. Recommended handling
 
-1. Xem **source zone, identity, process và owner**.
-2. So với scanner change calendar và targets được phê duyệt.
-3. Xác định có **successful sessions** tới hosts nhạy cảm không.
-4. Đối chiếu EDR/auth logs trên những hosts đích.
-5. Nếu có lateral activity và không thuộc kế hoạch, **escalate**.
-6. Không tiến hành scan đáp trả hoặc thử khai thác để “xác minh” nếu chưa được cấp quyền.
+1. Check **source zone, identity, process, and owner**.
+2. Compare against the scanner change calendar and approved targets.
+3. Determine if **successful sessions** reached sensitive hosts.
+4. Correlate EDR/auth logs on those target hosts.
+5. If unplanned lateral activity occurred, **escalate**.
+6. Never scan back or attempt exploitation to "verify" without authorization.
 
-### 13.4. Phân biệt probe với compromise
+### 13.4. Distinguishing probes from compromise
 
-Một SYN tới TCP 22 chỉ cho thấy thử kết nối ở L4. Ngay cả khi SSH banner xuất hiện, điều đó không chứng minh đã xác thực hoặc chiếm quyền. Cần **SSH authentication logs, EDR events và account/session evidence**.
+A SYN to TCP 22 shows only an L4 connection attempt. Even observing an SSH banner does not prove authentication or compromise. Check **SSH authentication logs, EDR events, and account/session evidence**.
 
-## 14. Triage beacon-like traffic và nghi vấn Command-and-Control
+## 14. Triaging beacon-like traffic and suspected Command-and-Control
 
-**Beacon-like traffic** thường là chuỗi kết nối tới một hoặc một nhóm đích với chu kỳ tương đối ổn định, nhưng nhiều tác vụ hợp lệ cũng có **heartbeat, health check, monitoring, software update, license polling**.
+**Beacon-like traffic** consists of recurring connections to one or more destinations at relatively steady intervals, though many benign tasks also perform **heartbeats, health checks, monitoring, software updates, and license polling**.
 
-### 14.1. Những đặc điểm để lập giả thuyết
+### 14.1. Characteristics for hypothesis building
 
-- Lặp theo chu kỳ, có/không có jitter.
-- Kích thước request/response tương đối nhỏ hoặc ổn định.
-- Destination domain/IP mới so với baseline.
-- Process phát sinh không phù hợp business role.
-- Sự kiện xuất hiện sau **suspicious execution/EDR alert**.
-- Có authentication failures, remote command activity hoặc data access ngay sau đó.
+- Periodic repetition, with or without jitter.
+- Relatively small or consistent request/response sizes.
+- Destination domain/IP new relative to baseline.
+- Originating process inconsistent with business role.
+- Activity appearing after **suspicious execution/EDR alerts**.
+- Followed closely by authentication failures, remote commands, or data access.
 
-**Không cần một “chu kỳ chuẩn” để kết luận beacon**. Thuật toán phát hiện periodicity phụ thuộc độ dài quan sát, missing samples và hành vi ứng dụng.
+**There is no "universal standard period" proving a beacon.** Periodicity algorithms depend on observation length, missing samples, and application behavior.
 
-### 14.2. Khi triage cần hỏi
+### 14.2. Triage questions
 
-1. Có **đúng một process entity ID** gắn các kết nối không?
-2. Domain/IP có thuộc nhà cung cấp ứng dụng/telemetry hợp lệ không?
-3. Có **license/update/health check** theo lịch không?
-4. Có file, registry, scheduled task hoặc service configuration mới tương ứng?
-5. EDR, DNS và proxy logs có cùng host, cùng thời điểm?
-6. Có dữ liệu/mẫu lệnh ở tầng ứng dụng mà sensor được quyền quan sát không?
-7. Traffic còn đang diễn ra, scope bao nhiêu endpoints?
+1. Does **a single process entity ID** own the connections?
+2. Does the domain/IP belong to a legitimate app/telemetry vendor?
+3. Is there a scheduled **license/update/health check**?
+4. Are there corresponding new files, registry keys, scheduled tasks, or service configs?
+5. Do EDR, DNS, and proxy logs align on the same host and timestamp?
+6. Are there application-layer payloads/commands within an authorized sensor's visibility?
+7. Is traffic ongoing, and how many endpoints are in scope?
 
-### 14.3. Không gán nhãn C2 chỉ từ reputation
+### 14.3. Do not label C2 from reputation alone
 
-Một IP có thể là cloud/CDN shared hosting; domain mới có thể thuộc tổ chức triển khai SaaS. Reputation và TLS fingerprints giúp **ưu tiên truy vấn**, không đủ làm attribution hay xác nhận malware.
+An IP may be shared cloud/CDN hosting; a newly registered domain may belong to an organization's SaaS rollout. Reputation and TLS fingerprints help **prioritize queries**, not establish attribution or confirm malware.
 
-### 14.4. Khi nên chuyển cấp
+### 14.4. When to escalate
 
-Nếu có **process trái phép, persistent execution artifact, outbound recurring connection tới infrastructure liên quan threat intel đã xác minh và hoạt động nội bộ trái quyền**, cần báo IR team theo threshold. Bảo toàn evidence trước khi thay đổi nếu điều kiện an toàn cho phép; containment khẩn cấp vẫn ưu tiên khi nguy cơ đang gây hại.
+If there is an **unauthorized process, persistent execution artifact, recurring outbound connection to verified threat-intel infrastructure, and unauthorized internal activity**, notify the IR team per threshold. Preserve evidence before making changes if safety permits; emergency containment still takes precedence during active harm.
 
-## 15. Triage east–west, lateral movement và truy cập đặc quyền
+## 15. Triaging east–west, lateral movement, and privileged access
 
-Trong môi trường nội bộ, **RDP/SSH/SMB/WinRM/database ports** có thể mang nghiệp vụ quản trị hợp lệ hoặc hoạt động di chuyển ngang sau xâm nhập. Không đánh đồng **kết nối qua port quản trị** với thành công đăng nhập.
+Internally, **RDP/SSH/SMB/WinRM/database ports** carry both legitimate administrative workflows and post-compromise lateral movement. Do not equate **connections to an admin port** with login success.
 
-### 15.1. Những dấu hiệu kết hợp
+### 15.1. Combined indicators
 
-| Quan sát | Bằng chứng bổ sung |
+| Observation | Supplementary evidence |
 | --- | --- |
-| Endpoint A bắt đầu kết nối tới nhiều server | Inventory role và change/patch ticket |
-| Nhiều SSH/RDP login failures | Host auth logs, source identity |
-| Một login thành công sau chuỗi thất bại | Identity owner, MFA/PAM, session context |
-| Access tới domain controller từ host không có nhu cầu | Firewall/EDR, AD audit, management zone policy |
-| SMB traffic từ user device đến database subnet | File-sharing workflow thật hay policy violation? |
-| Một privileged token/service account xuất hiện từ host mới | IAM/auth evidence và device posture |
-| Nhiều Pods gọi dịch vụ quản trị trên nodes | CNI flow/Pod UID, workload service account, host policies |
+| Endpoint A begins connecting to many servers | Inventory role and change/patch ticket |
+| Multiple SSH/RDP login failures | Host auth logs, source identity |
+| A successful login after a string of failures | Identity owner, MFA/PAM, session context |
+| Access to domain controller from a host with no business need | Firewall/EDR, AD audit, management zone policy |
+| SMB traffic from user device to database subnet | Real file-sharing workflow or policy violation? |
+| Privileged token/service account seen from new host | IAM/auth evidence and device posture |
+| Multiple Pods calling node management services | CNI flow/Pod UID, workload service account, host policies |
 
-### 15.2. Sử dụng microsegmentation như một lớp xác minh
+### 15.2. Using microsegmentation as a verification layer
 
-Nếu network policy quy định **sales laptops không được gọi production database TCP 5432**, dù chỉ một kết nối **allow** tới đích đó cũng có thể là **policy gap** đáng xem. Không cần chờ vượt bytes threshold.
+If network policy states **sales laptops must never call production database TCP 5432**, even a single **allowed** connection to that target is a **policy gap** worth investigating—do not wait for a byte threshold.
 
-### 15.3. Phân biệt hành vi admin được duyệt
+### 15.3. Distinguishing approved admin activity
 
-Một kỳ patching có thể tạo nhiều SSH/WinRM sessions. Cần xem:
+A patching cycle can generate numerous SSH/WinRM sessions. Check:
 
-- Access từ **bastion/PAM source** được phê duyệt hay laptop tùy ý?
-- Ticket/runbook có nêu targets và time window?
-- Session có step-up MFA/JIT theo chính sách không?
-- Auth thành công trên host nào, command/action nào theo audit sẵn có?
+- Was access from an approved **bastion/PAM source** or an arbitrary laptop?
+- Do tickets/runbooks list targets and time windows?
+- Did the session use step-up MFA/JIT per policy?
+- Which hosts saw successful auth, and what commands/actions appear in available audits?
 
-### 15.4. Rủi ro đặc biệt ở Kubernetes
+### 15.4. Kubernetes-specific risks
 
-Kubernetes **service account** không tự là danh tính user cho mọi lưu lượng, còn Pod IP có thể đổi theo deployment. Triage east–west cần **namespace, Pod UID, workload identity, NetworkPolicy/mesh policy verdict, node và hostNetwork exceptions**.
+A Kubernetes **service account** is not automatically a per-user identity across all traffic, and Pod IPs change across deployments. East–west triage needs **namespace, Pod UID, workload identity, NetworkPolicy/mesh policy verdicts, node, and hostNetwork exceptions**.
 
-### 15.5. Cẩn trọng khi containment
+### 15.5. Caution during containment
 
-Chặn SMB/DC, SSH bastion hay storage replication bừa bãi có thể làm toàn doanh nghiệp ngừng hoạt động. Với nghi vấn lateral movement, ưu tiên **isolate đúng endpoint/workload, revoke đúng credential hoặc tạo rule hẹp** theo IR owner và kế hoạch rollback.
+Indiscriminately blocking SMB/DCs, SSH bastions, or storage replication can halt enterprise operations. For suspected lateral movement, prioritize **isolating the specific endpoint/workload, revoking the specific credential, or adding narrow rules** under IR ownership with a rollback plan.
 
-## 16. Triage traffic spike, DoS và DDoS
+## 16. Triaging traffic spikes, DoS, and DDoS
 
-Một đột biến inbound requests/SYN/packets có thể là **traffic tăng hợp lệ, bot traffic, retry storm, misconfiguration hoặc DDoS**. Điều tra trước hết phải xác nhận **dịch vụ có mất khả dụng hay gần cạn capacity không**.
+A spike in inbound requests/SYNs/packets could be **legitimate traffic growth, bot traffic, a retry storm, misconfiguration, or DDoS**. Triage must first verify **whether the service is unavailable or nearing capacity exhaustion**.
 
-### 16.1. Tín hiệu mạng
+### 16.1. Network signals
 
-- Packets/second, bits/second, requests/second theo listener.
+- Packets/second, bits/second, requests/second per listener.
 - Concurrent connections, SYN backlog, accept queue, TLS handshake rate.
-- Load balancer 4xx/5xx, upstream resets, latency p95/p99.
-- Source ASN/geography/IP distribution nếu được phép sử dụng.
+- Load balancer 4xx/5xx, upstream resets, p95/p99 latency.
+- Source ASN/geography/IP distribution if authorized for use.
 - Cache hit ratio, WAF/rate-limit decisions.
-- Node CPU/network saturation và backend dependency health.
+- Node CPU/network saturation and backend dependency health.
 
-### 16.2. Các câu hỏi quan trọng
+### 16.2. Key questions
 
-1. Spike có tập trung vào **một hostname/path/API** không?
-2. Có change/campaign/flash sale hoặc load test được duyệt?
-3. App đã ghi nhận tăng traffic thật, hay chỉ firewall counter đổi?
-4. Có nhiều nguồn hay một faulty client retry liên tục?
-5. Có amplification/reflection pattern hoặc spoofed-source risk?
-6. Đã bật upstream DDoS/WAF/rate limiting ở đúng điểm chưa?
-7. Đường public IPv4/IPv6 có khác nhau?
-8. Có nguy cơ nhầm **đặt rate limit quá thấp** gây denial-of-service cho người dùng thật?
+1. Does the spike target **one hostname/path/API**?
+2. Is there an approved change, campaign, flash sale, or load test?
+3. Did the app observe real traffic growth, or did only a firewall counter change?
+4. Are there many sources or one faulty client retrying continuously?
+5. Is there an amplification/reflection pattern or spoofed-source risk?
+6. Are upstream DDoS/WAF/rate limits enabled at the right vantage point?
+7. Do public IPv4/IPv6 paths behave differently?
+8. Is there a risk of **setting rate limits too low**, causing a self-inflicted denial-of-service for real users?
 
-### 16.3. Phản ứng
+### 16.3. Response
 
-Nếu availability đang bị ảnh hưởng, escalate tới **SRE/on-call và network/security owner**. Áp mitigation thông qua upstream DDoS provider, WAF, rate limits hoặc LB theo playbook; đo **user impact và false positives**, giữ rollback. Không dùng việc thử flood để xác minh production đang chịu được bao nhiêu.
+If availability is impacted, escalate to **SRE/on-call and network/security owners**. Apply mitigations via upstream DDoS providers, WAF, rate limits, or LBs per playbook; measure **user impact and false positives**, and keep a rollback ready. Never launch flood tests to see how much production can withstand.
 
-### 16.4. Dữ liệu thiếu không phải tấn công
+### 16.4. Missing or skewed data is not an attack
 
-Một dashboard hiển thị bandwidth gấp đôi có thể do **đổi sampling interval, counter reset, metric duplication hoặc chuyển điểm quan sát**. Xác minh đơn vị và collector trước khi tuyên bố traffic thật tăng.
+A dashboard showing doubled bandwidth may stem from **changing sampling intervals, counter resets, metric duplication, or moving an observation point**. Verify units and collectors before declaring real traffic growth.
 
-## 17. Triage outbound spikes và nghi vấn data exfiltration
+## 17. Triaging outbound spikes and suspected data exfiltration
 
-**Outbound spikes** đáng xem khi dữ liệu được truyền ra một vùng/tài khoản không có quyền. Nhưng **volume không đủ** để kết luận exfiltration, đặc biệt với HTTPS.
+**Outbound spikes** merit investigation when data goes to an unauthorized region or account. Yet **volume alone is insufficient** to prove exfiltration, particularly over HTTPS.
 
-### 17.1. Quy trình tương quan theo nguồn
+### 17.1. Source-based correlation workflow
 
 ~~~mermaid
 flowchart TD
     FLOW["Large outbound flow"] --> DIR{"Upload direction verified?"}
-    DIR -->|"Không"| META["Normalize counters, sampling and NAT"]
-    DIR -->|"Có"| WHO["Resolve device/user/workload/process"]
+    DIR -->|"No"| META["Normalize counters, sampling and NAT"]
+    DIR -->|"Yes"| WHO["Resolve device/user/workload/process"]
     META --> WHO
     WHO --> DEST["Verify SaaS service AND account/tenant"]
     DEST --> DATA["Check data source read/export + classification"]
     DATA --> APP{"Approved business transfer?"}
-    APP -->|"Có và đầy đủ evidence"| ALLOW["Document authorized workflow"]
-    APP -->|"Không rõ"| REVIEW["Investigate, preserve evidence"]
+    APP -->|"Yes with full evidence"| ALLOW["Document authorized workflow"]
+    APP -->|"Unclear"| REVIEW["Investigate, preserve evidence"]
     APP -->|"Unauthorized and active"| IR["Authorized block/contain + impact assessment"]
 ~~~
 
-### 17.2. HTTPS nhìn thấy gì?
+### 17.2. What does HTTPS expose?
 
-Passive network sensors có thể thấy **IP/port/timing/bytes** nhưng không mặc nhiên thấy **HTTP POST, URL, file hay nội dung TLS**. Để xác minh cần:
+Passive network sensors see **IP/port/timing/bytes** without automatically seeing **HTTP POSTs, URLs, files, or TLS content**. Verification requires:
 
-- Proxy/SWG L7 logs nếu proxy là TLS endpoint được phép.
+- Proxy/SWG L7 logs if the proxy is an authorized TLS termination point.
 - Endpoint file/process events.
-- Cloud/SaaS tenant/account audit.
-- Database/export logs hoặc app data access.
-- DLP classifier và data labels khi có source đáng tin.
+- Cloud/SaaS tenant/account audits.
+- Database/export logs or app data access records.
+- DLP classifiers and data labels from trusted sources.
 
-**Một cloud provider uy tín không đồng nghĩa account đích là của doanh nghiệp.** Enterprise/personal tenants có thể dùng cùng một domain.
+**A reputable cloud provider does not mean the destination account belongs to the enterprise.** Enterprise and personal tenants can share the same domain.
 
-### 17.3. Khi nào cần điều tra khẩn?
+### 17.3. When is urgent investigation required?
 
-Nếu có **sensitive data access**, destination account không được duyệt, upload có bằng chứng hoàn tất và source identity/process đáng ngờ, hãy escalate sớm. Mức độ tác động còn phụ thuộc **dữ liệu nào thực sự chuyển, quyền người nhận, khả năng share và policy/contract**.
+If there is **sensitive data access**, an unapproved destination account, evidence of completed upload, and a suspicious source identity/process, escalate early. Actual impact also depends on **which data actually moved, recipient permissions, sharing settings, and policy/contract terms**.
 
-### 17.4. Không bỏ sót transfers không qua Internet
+### 17.4. Do not overlook non-Internet transfers
 
-Một workload cloud có thể copy object sang **cross-account private endpoint** hoặc SaaS-to-SaaS integration. Employee proxy sẽ không thấy các sự kiện đó; dùng **cloud IAM/storage audit và SaaS API logs**.
+A cloud workload can copy objects to a **cross-account private endpoint** or SaaS-to-SaaS integration. Employee proxies will miss those events; inspect **cloud IAM/storage audits and SaaS API logs**.
 
-### 17.5. Không truy cập tài khoản đích trái phép
+### 17.5. Do not access destination accounts without authorization
 
-Nếu nghi dữ liệu đã được chuyển tới tài khoản cá nhân, SOC không được tự truy cập/xóa dữ liệu ở account đó khi không có thẩm quyền. Phối hợp **legal/privacy, data owner, vendor response** và incident process.
+If data is suspected of moving to a personal account, the SOC must never independently access or delete data in that account without authority. Coordinate with **legal/privacy, data owners, vendor response**, and incident processes.
 
-## 18. Correlate với IDS/IPS, EDR, identity và threat intelligence
+## 18. Correlating with IDS/IPS, EDR, identity, and threat intelligence
 
-### 18.1. Signature match là gì?
+### 18.1. What is a signature match?
 
-IDS/IPS có thể báo vì packet/flow khớp signature. **Signature alert không tự chứng minh exploit thành công**: có thể là probe, payload vô hại trong lab, false positive, rule quá rộng hoặc traffic đã bị firewall drop.
+IDS/IPS alerts when packets/flows match a signature. **A signature alert does not by itself prove successful exploitation**: it may be a probe, benign lab payload, false positive, overly broad rule, or traffic already dropped by a firewall.
 
-### 18.2. Bốn câu hỏi khi xem IDS event
+### 18.2. Four questions for IDS events
 
-1. Signature ID/version/metadata và **nội dung rule** mô tả điều gì?
-2. Sensor có thấy traffic **trước hay sau firewall**, một hay hai chiều?
-3. Action **alert/drop/reject** là quyết định ở đâu; traffic đã tới đích chưa?
-4. Host/app logs có evidence của **successful authentication, process execution, file access, unexpected service response** không?
+1. What are the signature ID/version/metadata, and what does the **rule logic** actually match?
+2. Did the sensor see traffic **before or after the firewall**, unidirectionally or bidirectionally?
+3. Where was **alert/drop/reject** enforced; did traffic reach the destination?
+4. Do host/app logs show evidence of **successful authentication, process execution, file access, or unexpected service responses**?
 
-### 18.3. EDR bổ sung process lineage
+### 18.3. EDR adds process lineage
 
-EDR có thể liên kết socket với **process, parent process, command context, signer, user/device, persistence findings** tùy khả năng. Một alert network kết hợp EDR process anomaly thường đáng điều tra hơn network flow đơn lẻ.
+EDR can link sockets to **processes, parent processes, command context, signers, users/devices, and persistence findings** depending on capability. A network alert paired with an EDR process anomaly generally warrants higher scrutiny than an isolated network flow.
 
-**Không suy một process có chữ ký hợp lệ là không thể bị lạm dụng**, hoặc một unsigned process chắc chắn độc hại.
+**Never assume a validly signed process cannot be abused**, nor that an unsigned process is automatically malicious.
 
-### 18.4. Identity và privileged events
+### 18.4. Identity and privileged events
 
-Xem:
+Check:
 
-- IdP sign-in và MFA result, nhưng không lưu token/credentials trong case.
-- VPN/ZTNA session assignment.
-- Privileged access approval/JIT events.
-- Role/group changes và cloud IAM API actions.
-- Authentication successes/failures từ host/app liên quan.
+- IdP sign-in and MFA outcomes, without storing tokens/credentials in the case.
+- VPN/ZTNA session assignments.
+- Privileged access approvals/JIT events.
+- Role/group changes and cloud IAM API actions.
+- Authentication successes/failures on involved hosts/apps.
 
-**Một IdP login hợp lệ không chứng minh ứng dụng đích đã cấp quyền dữ liệu**. Cần app authorization evidence riêng.
+**A valid IdP login does not prove the target app authorized data access.** Separate app authorization evidence is needed.
 
 ### 18.5. Threat intelligence
 
-Reputation feeds, known malicious infrastructure hoặc indicator lists có thể giúp enrichment. Trước khi dùng làm bằng chứng mạnh:
+Reputation feeds, known malicious infrastructure, or indicator lists aid enrichment. Before treating them as strong evidence:
 
-- Kiểm tra **feed timestamp, confidence, TTL, false-positive history**.
-- Xem IP có thuộc **shared CDN/cloud** không.
-- Xác nhận indicator có phù hợp **network layer và observation time**.
-- Tránh tự suy attribution tới một nhóm tấn công từ một IP hoặc fingerprint.
+- Check **feed timestamps, confidence, TTL, and false-positive history**.
+- Check if the IP belongs to **shared CDN/cloud** infrastructure.
+- Confirm the indicator matches the **network layer and observation window**.
+- Avoid attributing to a threat group from a single IP or fingerprint.
 
-### 18.6. Kết hợp độc lập, không cộng lặp
+### 18.6. Independent corroboration, not duplicate counting
 
-Một network flow được nhiều sensors sao chép thành ba alerts **không phải ba bằng chứng độc lập**. Ngược lại, **EDR process event + database export audit + proxy upload** có thể cung cấp các góc nhìn độc lập hơn.
+One network flow copied into three alerts by three sensors is **not three independent pieces of evidence**. Conversely, **an EDR process event + database export audit + proxy upload** offer genuinely independent perspectives.
 
-## 19. Cloud, Kubernetes, service mesh và telemetry phân tán
+## 19. Cloud, Kubernetes, service mesh, and distributed telemetry
 
-### 19.1. Cloud egress/inbound không đi qua một gateway duy nhất
+### 19.1. Cloud egress/ingress does not traverse a single gateway
 
-Một VPC/VNet có thể có **Internet NAT gateway, private endpoint, peering, load balancer, transit gateway hoặc service-to-service API**. Security group và subnet ACL cũng có điểm enforcement khác CNI policy.
+A VPC/VNet may contain **Internet NAT gateways, private endpoints, peering, load balancers, transit gateways, or service-to-service APIs**. Security groups and subnet ACLs also enforce at points distinct from CNI policies.
 
-Khi alert xuất phát từ cloud:
+When an alert originates in the cloud:
 
-1. Xác định **account, region, VPC/VNet, subnet, NIC/ENI, instance/Pod và cloud role**.
-2. Kiểm tra route tables/security groups/network ACL đã thay lúc nào.
-3. Đối chiếu cloud flow logs với **cloud API audit và service logs**.
-4. Ghi rõ log là **accepted/rejected traffic** hay chỉ sampled flows.
-5. Kiểm tra **IPv6 và private endpoint** nếu Internet egress monitor không thấy.
+1. Identify **account, region, VPC/VNet, subnet, NIC/ENI, instance/Pod, and cloud role**.
+2. Check when route tables/security groups/network ACLs last changed.
+3. Correlate cloud flow logs with **cloud API audits and service logs**.
+4. Note whether logs show **accepted/rejected traffic** or sampled flows only.
+5. Check **IPv6 and private endpoints** if Internet egress monitors see nothing.
 
 ### 19.2. Kubernetes attribution
 
-Một packet từ **10.244.2.17** có thể thuộc Pod A tại thời điểm alert nhưng Pod đó đã bị thay; tra cứu hiện tại có thể trả Pod khác. Cần:
+A packet from **10.244.2.17** may have belonged to Pod A at alert time, but that Pod may already be replaced; a current lookup could return a different Pod. Collect:
 
-- **Pod UID, namespace, name, node và workload controller** tại event time.
-- CNI/eBPF/OVS policy verdict hoặc flow log khi có.
-- **ServiceAccount/workload identity** và PodSecurity/admission context.
-- Service VIP/EndpointSlice và NAT translation, kể cả kube-proxy replacement.
-- hostNetwork/secondary interfaces và direct-node paths.
+- **Pod UID, namespace, name, node, and workload controller** at event time.
+- CNI/eBPF/OVS policy verdicts or flow logs when available.
+- **ServiceAccount/workload identity** and PodSecurity/admission context.
+- Service VIP/EndpointSlice and NAT translations, including kube-proxy replacements.
+- `hostNetwork`/secondary interfaces and direct-node paths.
 
 ### 19.3. Service mesh
 
-Trong mesh, một proxy hoặc dataplane có thể báo **mTLS peer identity, source/destination service, routing outcome và authorization verdict**. Nhưng:
+In a mesh, proxies or dataplanes report **mTLS peer identity, source/destination service, routing outcome, and authorization verdict**. However:
 
-- Mesh mTLS thành công không chứng minh **API user authorization**.
-- Một HTTP 403 có thể do **mesh policy hoặc backend**, cần log theo request ID.
-- Không phải mọi Pod/port đều tham gia mesh hoặc được same policy kiểm soát.
-- Sidecar/ambient/waypoint modes có policy hooks và coverage khác nhau.
+- Mesh mTLS success does not prove **API user authorization**.
+- An HTTP 403 could originate from **mesh policy or the backend**; trace by request ID.
+- Not every Pod/port is enrolled in the mesh or governed by the same policy.
+- Sidecar/ambient/waypoint modes have differing policy hooks and coverage.
 
-### 19.4. Container/image update là false positive phổ biến
+### 19.4. Container/image updates as common false positives
 
-CI/CD rollout, image pull, service discovery change, backup snapshot, autoscaling và health probes có thể tăng flow counts. Gắn **deployment revision, change ticket và owner** vào timeline để phân biệt thay đổi hợp lệ với lạm dụng.
+CI/CD rollouts, image pulls, service discovery updates, backup snapshots, autoscaling, and health probes all increase flow counts. Attach **deployment revision, change ticket, and owner** to timelines to distinguish legitimate changes from abuse.
 
-### 19.5. Node-level saturation và dịch vụ nền
+### 19.5. Node-level saturation and background services
 
-Một host có thể thấy nhiều **TCP retries hoặc DNS timeouts** do node bị overload, conntrack full hoặc CNI agent lỗi. Trước khi gọi đó là tấn công, kiểm tra **node metrics, kernel/network errors và service health** theo quyền được cấp.
+A host may exhibit **TCP retries or DNS timeouts** due to node overload, full conntrack tables, or CNI agent faults. Before calling it an attack, check **node metrics, kernel/network errors, and service health** under granted privileges.
 
-## 20. Thu thập packet capture và bảo toàn chứng cứ
+## 20. Packet capture collection and evidence preservation
 
-**Packet capture (PCAP)** có thể hỗ trợ xác minh flags, packet timing, retransmissions, protocol fields và network path. Nhưng chỉ thu được những packets đi qua **đúng capture point**, và dữ liệu TLS mã hóa không tự thành plaintext.
+**Packet capture (PCAP)** helps verify flags, packet timing, retransmissions, protocol fields, and network paths. Yet it only captures packets traversing the **exact capture point**, and encrypted TLS data does not magically become plaintext.
 
-### 20.1. Quyết định có cần PCAP không?
+### 20.1. Deciding whether PCAP is needed
 
-Không phải alert nào cũng cần bắt gói. Dùng logs hiện có khi đủ; cân nhắc PCAP nếu:
+Not every alert warrants packet capture. Use existing logs when sufficient; consider PCAP if you need to:
 
-- Cần phân biệt **handshake/transport failure** với ứng dụng lỗi.
-- Phải xác minh **direction, retransmission, NAT, route asymmetry**.
-- IDS alert có packet evidence nhưng parser không rõ.
-- Cần phục vụ forensic workflow với quyền phê duyệt.
+- Distinguish **handshake/transport failures** from application errors.
+- Verify **direction, retransmissions, NAT, or route asymmetry**.
+- Clarify an IDS alert containing packet evidence where parser output is ambiguous.
+- Support an authorized forensic workflow.
 
-**PCAP có thể chứa credentials, cookies, nội dung plaintext của giao thức khác HTTPS và dữ liệu cá nhân**. Chỉ capture trong phạm vi đã duyệt, giới hạn host/port/time và lưu giữ có kiểm soát.
+**PCAPs can contain credentials, cookies, plaintext payloads from non-HTTPS protocols, and personal data.** Capture only within authorized scope, bounded by host/port/time, under controlled retention.
 
-### 20.2. Ví dụ kiểm tra PCAP lab đã có sẵn
+### 20.2. Example inspection of an existing lab PCAP
 
-Các lệnh **chỉ đọc file capture lab**, không khởi động bắt packet mới:
+Commands **only read an existing lab capture file**; they do not start live packet sniffing:
 
 ~~~bash
-# File được giả định do lab tạo hợp lệ: lab-traffic.pcapng.
-# Xem thống kê/metadata trước khi đi sâu.
+# File assumed to be legitimately generated by the lab: lab-traffic.pcapng.
+# Inspect statistics/metadata before diving deeper.
 capinfos lab-traffic.pcapng
 
-# Đọc TCP SYN/ACK/RST để xác minh trạng thái kết nối.
+# Read TCP SYN/ACK/RST to verify connection state.
 tshark -r lab-traffic.pcapng \
   -Y 'tcp.flags.syn == 1 || tcp.flags.reset == 1' \
   -T fields -e frame.time -e ip.src -e ip.dst \
   -e tcp.srcport -e tcp.dstport -e tcp.flags
 
-# Xem truy vấn DNS nếu thực sự có DNS packets trong file.
+# Inspect DNS queries if plaintext DNS packets are actually present in the file.
 tshark -r lab-traffic.pcapng \
   -Y 'dns.flags.response == 0' \
   -T fields -e frame.time -e ip.src -e dns.qry.name
 ~~~
 
-Lệnh minh họa dùng **Wireshark/TShark và capinfos nếu đã cài**. Không đảm bảo mọi pcapng chứa IPv4, TCP hoặc DNS plaintext; với IPv6, cần dùng **ipv6.src/ipv6.dst** và hiểu capture flags. **Không in toàn payload hoặc secrets** lên màn hình/ticket chỉ để tra header.
+Examples use **Wireshark/TShark and capinfos if installed**. Not every pcapng contains IPv4, TCP, or plaintext DNS; for IPv6, use **ipv6.src/ipv6.dst** and understand capture flags. **Never print full payloads or secrets** onto screens or tickets just to inspect headers.
 
-### 20.3. Capture scope tối thiểu nếu đã được phê duyệt
+### 20.3. Minimal capture scope when authorized
 
-Nếu forensic lead yêu cầu thu gói mới, xác định trước:
+If the forensic lead requests a new capture, define upfront:
 
-1. **Mục đích chính xác** và incident ID.
-2. Source/destination/port/protocol và khoảng thời gian.
-3. Capture point, interface, mirror direction và topology.
-4. Băng thông và rủi ro mất packet/cạn disk.
-5. Quyền lưu file, encryption và retention.
-6. Cách ghi **start/end time, operator, hash** và đường chuyển chứng cứ.
+1. **Exact purpose** and incident ID.
+2. Source/destination/port/protocol and time window.
+3. Capture point, interface, mirror direction, and topology.
+4. Bandwidth and packet-drop/disk-exhaustion risks.
+5. File storage permissions, encryption, and retention.
+6. How **start/end time, operator, hash**, and transfer chain will be recorded.
 
-Không tự thu traffic của toàn mạng, chiếm quyền trên hosts hoặc gửi bản capture chứa dữ liệu nhạy cảm sang dịch vụ ngoài tổ chức.
+Do not capture network-wide traffic, seize host access without authority, or upload captures containing sensitive data to external services.
 
 ### 20.4. Chain of custody
 
-Khi có yêu cầu pháp chứng, case record nên lưu:
+When forensic rigor is required, the case record should track:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| Evidence ID | Định danh duy nhất và incident liên quan |
-| Source | Hệ thống/sensor/interface/capture scope |
-| Collector | Người/hệ thống thu và quyền được cấp |
-| Acquisition time | Mốc UTC và time synchronization context |
-| Integrity hash | Ví dụ SHA-256 của file evidence |
-| Storage location | Kho kiểm soát truy cập, encryption và retention |
-| Transfers | Ai nhận, khi nào, vì mục đích gì |
-| Transformations | Parser/filter/tool version, giữ bản gốc |
+| Evidence ID | Unique identifier and linked incident |
+| Source | System/sensor/interface/capture scope |
+| Collector | Person/system collecting and granted privileges |
+| Acquisition time | UTC timestamp and time synchronization context |
+| Integrity hash | e.g., SHA-256 of the evidence file |
+| Storage location | Access-controlled, encrypted vault and retention |
+| Transfers | Who received it, when, and for what purpose |
+| Transformations | Parser/filter/tool version, preserving the original |
 
-**Hash xác minh tính toàn vẹn file từ lúc hash được tạo, không tự chứng minh sensor đã thấy mọi packet hoặc timestamp chính xác.** Bản đã lọc/đã cắt phải được phân biệt với original evidence.
+**A hash proves file integrity from the moment the hash was computed; it does not prove the sensor captured every packet or that timestamps were accurate.** Filtered or sliced copies must be kept distinct from original evidence.
 
-### 20.5. Cảnh giác với packet reassembly
+### 20.5. Beware of packet reassembly artifacts
 
-Fragmentation, TCP retransmission, capture loss, out-of-order packets và TLS/HTTP multiplexing ảnh hưởng việc dựng lại stream. Không kết luận một file đã truyền hoàn tất từ vài packets nếu thiếu **application/receiver evidence**.
+Fragmentation, TCP retransmissions, capture drops, out-of-order packets, and TLS/HTTP multiplexing affect stream reconstruction. Never conclude a file transferred completely from a few packets without **application/receiver evidence**.
 
-## 21. SIEM correlation và truy vấn minh họa
+## 21. SIEM correlation and illustrative queries
 
-Triage có thể dùng các phép tổng hợp nhỏ, có giới hạn về time window để tránh query chi phí lớn hoặc làm quá tải hệ thống log. Các mẫu sau **chỉ là pseudo SQL trên schema đã chuẩn hóa**, không phải truy vấn chạy được ở mọi SIEM.
+Triage can use small, time-bounded aggregations to avoid expensive queries or overloading log systems. The patterns below are **pseudo-SQL over a normalized schema**, not queries guaranteed to run on every SIEM.
 
-### 21.1. Schema logic
+### 21.1. Logical schema
 
 ~~~text
 normalized_network_events(
@@ -856,12 +856,12 @@ normalized_network_events(
 )
 ~~~
 
-Nếu **bytes_client_to_server, identity_id hoặc src_ip_original** không được cung cấp, phải để NULL/unknown. **Không chuyển bytes total thành upload bytes** chỉ để có số đưa vào dashboard.
+If **bytes_client_to_server, identity_id, or src_ip_original** are unavailable, leave them NULL/unknown. **Never relabel total bytes as upload bytes** just to populate a dashboard metric.
 
-### 21.2. Phát hiện nguồn kết nối tới nhiều đích
+### 21.2. Detecting sources connecting to many targets
 
 ~~~sql
--- PSEUDO SQL, chạy trên synthetic/authorized analytics dataset.
+-- PSEUDO SQL, executed on synthetic/authorized analytics datasets.
 SELECT
     src_ip_original,
     COUNT(DISTINCT dst_ip) AS distinct_hosts,
@@ -875,12 +875,12 @@ WHERE timestamp_utc >= :window_start_utc
 GROUP BY src_ip_original;
 ~~~
 
-**Không tự gán scan chỉ vì distinct_hosts cao**. Kết quả cần ghép scanner inventory, backup/monitoring job và TCP outcomes. Dữ liệu pre-NAT thiếu có thể làm attribution sai.
+**Do not automatically label high distinct_hosts as a scan.** Cross-check scanner inventories, backup/monitoring jobs, and TCP outcomes. Missing pre-NAT data causes misattribution.
 
-### 21.3. Tổng hợp upload bytes đã xác minh
+### 21.3. Aggregating verified upload bytes
 
 ~~~sql
--- PSEUDO SQL, chỉ dùng field direction được collector xác minh.
+-- PSEUDO SQL, using only collector-verified direction fields.
 SELECT
     asset_id,
     identity_id,
@@ -895,11 +895,11 @@ WHERE timestamp_utc >= :window_start_utc
 GROUP BY asset_id, identity_id, dst_ip, dst_port;
 ~~~
 
-Trước khi SUM, phải **deduplicate cùng session từ sensors trùng** và hiểu sampling/multiplexing. Không gọi tổng số byte này là **data exfiltration amount**.
+Before running SUM, **deduplicate identical sessions reported by overlapping sensors** and account for sampling/multiplexing. Never call this sum the **confirmed data exfiltration amount**.
 
-### 21.4. Truy vấn đối chiếu theo thời gian
+### 21.4. Time-window correlation queries
 
-Một sequence triage có thể dùng window:
+A triage sequence can use windows like:
 
 ~~~text
 T-15m..T:
@@ -914,25 +914,25 @@ T-30m..T+15m:
   Change calendar and asset owner approvals
 ~~~
 
-Các cửa sổ chỉ là **điểm bắt đầu**, phải thay theo latency logs, event delays và threat scenario. Một account token bị dùng nhiều ngày có thể yêu cầu lookback dài hơn sau khi được escalation phê duyệt.
+These windows are **starting points**; adjust for log latency, event delays, and threat scenarios. An account token abused over multiple days may require a longer lookback after escalation approval.
 
 ### 21.5. Time normalization
 
-- Chuyển timestamps sang UTC và giữ **original timezone** nếu có.
-- Ghi **ingestion time** riêng với **event time**.
-- Kiểm tra clock drift của node/collector, NTP status.
-- Tính đến delayed SaaS API audit, batching và flow expiration.
-- Không nối sự kiện chỉ vì hai timestamps in ra giống nhau khi clocks chưa đồng bộ.
+- Convert timestamps to UTC while preserving **original timezones** if available.
+- Track **ingestion time** separately from **event time**.
+- Check node/collector clock drift and NTP status.
+- Account for delayed SaaS API audits, batching, and flow expiration.
+- Never link events merely because two printed timestamps match when clocks are unsynchronized.
 
-### 21.6. Tránh tìm kiếm vô hạn
+### 21.6. Avoid unbounded searches
 
-Đặt **query scope** theo case và nguồn dữ liệu. Nếu cần mở rộng toàn tổ chức, nêu giả thuyết và xin thẩm quyền theo IR process, không tùy tiện lấy toàn bộ traffic hoặc hồ sơ người dùng.
+Scope **queries** by case and data source. If an organization-wide sweep is needed, state the hypothesis and obtain authorization per the IR process rather than pulling all traffic or user records indiscriminately.
 
-## 22. Hồ sơ triage: checklist và chuẩn báo cáo
+## 22. Triage records: checklists and reporting standards
 
-Một case được người khác tiếp nhận phải phân biệt rõ **observed fact**, **inference**, **unknown**, **decision** và **next action**.
+A case handed off to another responder must clearly separate **observed fact**, **inference**, **unknown**, **decision**, and **next action**.
 
-### 22.1. Mẫu case record
+### 22.1. Sample case record
 
 ~~~yaml
 networkIncidentTriageCase:
@@ -983,95 +983,95 @@ networkIncidentTriageCase:
     retention: follow-approved-policy
 ~~~
 
-YAML này là **hồ sơ giả lập trung lập với sản phẩm**, không phải cấu hình cho SIEM hoặc API incident management. Các trường thiếu được để **unknown**, tránh điền thông tin đoán từ IP/domain.
+This YAML is a **vendor-neutral synthetic record**, not a SIEM or incident-management API config. Missing fields remain **unknown**, avoiding guesses from IPs/domains.
 
-### 22.2. Checklist trước khi quyết định
+### 22.2. Pre-decision checklist
 
-| Câu hỏi | Trạng thái cần ghi |
+| Question | Status to record |
 | --- | --- |
-| Alert có thực sự xảy ra? | Confirmed observation / parser issue |
-| Sensor thấy đúng đường traffic? | Vantage và visibility limits |
-| Source identity được xác minh? | Verified / suspected / unknown |
-| Destination/resource được xác minh? | Service, account/tenant nếu có |
-| Baseline và business change có liên quan? | Matched / not matched / unknown |
-| Có thêm evidence độc lập? | EDR, IdP, DNS, proxy, app, cloud |
-| Traffic có thành công không? | L4 / TLS / app outcome phân biệt |
-| Có tác động/hoạt động vẫn tiếp tục? | Scope và urgency |
-| Có quyền containment ngay không? | Playbook/approval/owner |
-| Evidence đã được bảo vệ? | Source, timestamp, hash nếu cần |
+| Did the alert actually occur? | Confirmed observation / parser issue |
+| Does the sensor see the right traffic path? | Vantage and visibility limits |
+| Is source identity verified? | Verified / suspected / unknown |
+| Is destination/resource verified? | Service, account/tenant if available |
+| Are baselines and business changes relevant? | Matched / not matched / unknown |
+| Is there independent corroborating evidence? | EDR, IdP, DNS, proxy, app, cloud |
+| Did the traffic succeed? | L4 / TLS / app outcomes distinguished |
+| Is impact/activity ongoing? | Scope and urgency |
+| Is there authority for immediate containment? | Playbook/approval/owner |
+| Is evidence preserved? | Source, timestamp, hash if needed |
 
-### 22.3. Cách viết kết luận chuẩn
+### 22.3. Writing accurate conclusions
 
-Ví dụ **không nên viết**:
+Example of what **not** to write:
 
-> Máy user-42 đã gửi 1,2 GB dữ liệu khách hàng cho hacker qua HTTPS.
+> User-42's machine sent 1.2 GB of customer data to a hacker over HTTPS.
 
-Nếu evidence chỉ từ flow collector, phù hợp hơn là:
+If evidence comes only from a flow collector, write instead:
 
-> Collector ghi nhận một luồng TCP/443 với khoảng 1,2 GB theo chiều client→server trong khung thời gian đã nêu, cao hơn baseline. Nguồn người dùng, loại dữ liệu và tài khoản đích chưa được xác minh. Đã yêu cầu correlation NAT/EDR/proxy và data owner review.
+> The collector recorded a TCP/443 flow of approximately 1.2 GB client→server during the stated window, exceeding baseline. Source user, data classification, and destination account remain unverified. Requested NAT/EDR/proxy correlation and data owner review.
 
-### 22.4. Không đưa bí mật vào ticket
+### 22.4. Keep secrets out of tickets
 
-Tránh ghi **access tokens, cookies, SSH keys, private keys, password, raw PII, file payload** vào hệ thống incident ticket hoặc chat không được bảo vệ. Nếu evidence nhạy cảm cần lưu trữ, dùng kho chuyên dụng với ACL, mã hóa, retention và access audit.
+Avoid pasting **access tokens, cookies, SSH keys, private keys, passwords, raw PII, or file payloads** into incident tickets or unprotected chat. If sensitive evidence must be retained, store it in a dedicated vault with ACLs, encryption, retention, and access auditing.
 
-## 23. Escalation và containment: lựa chọn đúng với độ chắc chắn
+## 23. Escalation and containment: matching actions to certainty
 
-Triage giúp xác định **đội nào có quyền phản ứng và nên làm gì**, không cho phép analyst tự động sửa production firewall, cô lập host hoặc vô hiệu user khi chưa có policy/phê duyệt.
+Triage determines **which team holds response authority and what should be done**; it does not empower analysts to arbitrarily alter production firewalls, isolate hosts, or disable users without policy/approval.
 
-### 23.1. Phân quyền thực hành
+### 23.1. Operational role separation
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 | --- | --- |
-| **SOC L1/Triage** | Intake, verify, enrich, case record, priority ban đầu |
-| **SOC L2/Incident analyst** | Correlation sâu hơn, hypotheses, forensic coordination |
-| **Network/SRE** | Firewall/route/LB/DNS diagnostics và thay đổi hạ tầng được duyệt |
-| **Endpoint/Identity team** | EDR containment, account/token revocation theo thẩm quyền |
-| **Cloud/Kubernetes team** | CNI/cloud IAM/network policy, Pod/node changes có kiểm soát |
-| **Application/Data owner** | Xác minh workflow, data class, business authorization/impact |
-| **Incident commander** | Ưu tiên, quyết định phối hợp, stakeholder/communications |
-| **Legal/Privacy** | Nghĩa vụ thông báo, bảo mật chứng cứ, quyền riêng tư khi liên quan |
+| **SOC L1/Triage** | Intake, verify, enrich, case record, initial priority |
+| **SOC L2/Incident analyst** | Deeper correlation, hypotheses, forensic coordination |
+| **Network/SRE** | Firewall/route/LB/DNS diagnostics and approved infrastructure changes |
+| **Endpoint/Identity team** | Authorized EDR containment, account/token revocation |
+| **Cloud/Kubernetes team** | Controlled CNI/cloud IAM/network policy, Pod/node changes |
+| **Application/Data owner** | Workflow verification, data class, business authorization/impact |
+| **Incident commander** | Prioritization, coordination decisions, stakeholder/communications |
+| **Legal/Privacy** | Notification obligations, evidence confidentiality, privacy compliance |
 
-### 23.2. Các phương án giảm thiểu theo rủi ro
+### 23.2. Risk-calibrated mitigation options
 
-- **Block đích/port cụ thể** nếu có evidence và firewall policy thích hợp.
-- **Quarantine một endpoint/workload** thay vì khóa cả subnet khi nghi compromise.
-- **Revoke một token/session hoặc role** thay vì disable toàn tổ chức.
-- **Rate-limit/WAF/DDoS mitigation** ở upstream cho availability event.
-- **Disable external share hoặc cloud IAM grant cụ thể** qua quyền được cấp.
-- **Isolate backup, identity hoặc management servers** chỉ sau đánh giá hậu quả vận hành.
+- **Block specific destination/port** when backed by evidence and appropriate firewall policy.
+- **Quarantine a single endpoint/workload** rather than locking an entire subnet on suspected compromise.
+- **Revoke a specific token/session or role** rather than disabling an entire organization.
+- **Upstream rate-limit/WAF/DDoS mitigation** for availability events.
+- **Disable a specific external share or cloud IAM grant** under granted privileges.
+- **Isolate backup, identity, or management servers** only after assessing operational consequences.
 
-### 23.3. Kiểm tra blast radius và rollback
+### 23.3. Blast-radius and rollback checks
 
-Trước thay đổi, ghi:
+Before making changes, document:
 
-1. Nhóm người dùng/service nào sẽ bị ảnh hưởng?
-2. Rule áp **nguồn/đích/protocol/port/zone/IP family** nào?
-3. Có backend dùng chung IP/CDN hoặc NAT không?
-4. Lưu lượng hợp lệ nào có thể bị chặn?
-5. Có cách quan sát hiệu lực deny và báo lỗi khách hàng không?
-6. Ai phê duyệt và khi nào rollback?
+1. Which user groups/services will be impacted?
+2. Which **source/destination/protocol/port/zone/IP family** does the rule target?
+3. Are there backends sharing the same IP/CDN or NAT?
+4. What legitimate traffic might be blocked?
+5. How will deny effectiveness and customer error impact be observed?
+6. Who approves and when is rollback triggered?
 
-Không chặn một IP cloud shared hosting chỉ vì một event nếu nó phục vụ nhiều ứng dụng hợp lệ mà chưa cân nhắc tác động.
+Do not block a shared cloud-hosting IP over one event if it serves multiple legitimate apps without assessing the impact.
 
-### 23.4. Nếu threat đang gây hại ngay
+### 23.4. When a threat is causing immediate harm
 
-Theo quy trình khẩn cấp có sẵn, **đẩy ưu tiên lên incident commander/IR** và triển khai containment trong phạm vi được phân quyền; đừng đợi có đủ mọi log rồi mới báo. Đồng thời bảo toàn evidence tối thiểu trong khả năng.
+Follow existing emergency procedures: **escalate priority to the incident commander/IR** and deploy containment within delegated authority; do not wait for every single log before notifying. Simultaneously preserve minimal evidence where feasible.
 
-### 23.5. Xác minh sau containment
+### 23.5. Post-containment verification
 
-Một biện pháp có hiệu lực khi:
+A control is effective when:
 
-- Luồng bị nghi ngờ bị **chặn hoặc giảm rõ ràng ở đúng điểm**.
-- Hệ thống hợp lệ không bị gián đoạn ngoài mức được duyệt.
-- Không còn **đường bypass khác**: VPN, IPv6, cloud private route, NodePort, proxy khác.
-- Tài khoản/credential đang bị lạm dụng không còn quyền.
-- Logs và case timeline ghi thay đổi, owner, bằng chứng, rollback.
+- The suspected flow is **clearly blocked or reduced at the intended point**.
+- Legitimate systems suffer no unapproved disruption.
+- No **alternate bypass paths** remain: VPN, IPv6, cloud private routes, NodePort, alternate proxies.
+- Abused accounts/credentials no longer hold privileges.
+- Logs and the case timeline record the change, owner, evidence, and rollback.
 
-## 24. Quy trình ra quyết định và automation có giới hạn
+## 24. Decision workflows and bounded automation
 
-Automation hữu ích để **chuẩn hóa enrichment, deduplication, asset lookup, baseline retrieval** và giảm thời gian triage. Nhưng action nguy hiểm cần giới hạn theo quyền, confidence và impact.
+Automation helps **standardize enrichment, deduplication, asset lookups, and baseline retrieval**, shortening triage time. However, high-risk actions must be gated by authority, confidence, and impact.
 
-### 24.1. Giả mã triage phòng vệ
+### 24.1. Defensive triage pseudocode
 
 ~~~text
 function triageNetworkAlert(alert):
@@ -1120,88 +1120,88 @@ function triageNetworkAlert(alert):
     return MONITOR_AND_COLLECT_BOUNDED_EVIDENCE
 ~~~
 
-### 24.2. Automation không nên tự suy đoán
+### 24.2. What automation must not assume
 
-- Không tạo **data exfil confirmed** chỉ từ bytes cao.
-- Không gán một user từ **shared NAT public IP**.
-- Không coi **TLS SNI luôn hiện rõ** trong ECH hoặc TLS 1.3 metadata thiếu.
-- Không coi IDS signature **block** là bằng chứng exploit thành công.
-- Không coi **DNS query** là HTTP connection.
-- Không tự khóa người dùng chỉ vì một score anomaly thiếu evidence.
+- Do not mark **data exfil confirmed** solely from high byte counts.
+- Do not attribute a user from a **shared NAT public IP**.
+- Do not assume **TLS SNI is always visible** with ECH or missing TLS 1.3 metadata.
+- Do not treat an IDS signature **block** as proof of successful exploitation.
+- Do not equate a **DNS query** with an HTTP connection.
+- Do not auto-lock users solely on an anomaly score lacking evidence.
 
 ### 24.3. Rule governance
 
-Mỗi automation/rule nên có **owner, version, test cases, approval, exception process, timeout, data retention, metrics và rollback**. Với action như isolate endpoint, IAM revoke hoặc cloud firewall change, cần **explicitly authorized playbook** và audit.
+Every automation/rule needs an **owner, version, test cases, approval, exception process, timeout, data retention, metrics, and rollback**. Actions like endpoint isolation, IAM revocation, or cloud firewall updates require an **explicitly authorized playbook** and auditing.
 
-### 24.4. Khi phản ứng phải ngừng tự động
+### 24.4. When automated response must stop
 
-Nên yêu cầu human approval hoặc incident commander khi:
+Require human approval or the incident commander when:
 
-- Cần chặn broad subnet, shared proxy/CDN hoặc core infrastructure.
-- Cần tác động tới identity provider, database backup hoặc critical workloads.
-- Event identity/data source chưa đáng tin.
-- Policy action có thể dẫn đến data loss hoặc outage.
-- Sự cố liên quan nghĩa vụ pháp lý và điều tra nhân sự.
+- Broad subnets, shared proxies/CDNs, or core infrastructure would be blocked.
+- Identity providers, database backups, or critical workloads would be affected.
+- Event identity/data sources are unreliable.
+- Policy actions could trigger data loss or outages.
+- Incidents involve legal obligations or personnel investigations.
 
-## 25. Runbook: cảnh báo HTTPS outbound cao từ production application
+## 25. Runbook: high outbound HTTPS alert from a production application
 
-**Tình huống giả lập:** SIEM báo một application server **10.20.4.17** có khoảng **1,2 GB theo chiều client→server qua TCP 443** đến một public address trong 15 phút. Alert được gắn mức ưu tiên trung bình, còn hệ thống vận hành bình thường. Người trực chưa biết đây là backup hợp lệ hay data transfer trái quyền.
+**Simulated scenario:** SIEM reports application server **10.20.4.17** sent roughly **1.2 GB client→server over TCP 443** to a public address within 15 minutes. The alert is medium priority, and systems remain healthy. The on-call analyst does not yet know whether this is a valid backup or unauthorized data transfer.
 
-### 25.1. Bước 1 – Xác nhận sự kiện
+### 25.1. Step 1 – Verify the event
 
-1. Kiểm tra **flow start/end, direction, units, sampling, duplicate**.
-2. Đối chiếu **firewall accept/deny và actual NAT translation**.
-3. Xác định server đúng là **application server ở event time** bằng asset/cloud inventory.
-4. Xem **sensor vantage** và traffic có thể đi qua proxy/NAT nào.
-5. Ghi dữ liệu chưa quan sát: **HTTP method, file names, tenant account, data class**.
+1. Check **flow start/end, direction, units, sampling, and duplicates**.
+2. Cross-check **firewall accept/deny and actual NAT translations**.
+3. Confirm the server was indeed the **application server at event time** via asset/cloud inventory.
+4. Inspect **sensor vantage** and which proxies/NATs traffic could traverse.
+5. Note unobserved data: **HTTP method, file names, tenant account, data class**.
 
-Nếu collector thực ra chỉ ghi tổng bytes của cả hai chiều hoặc source IP là NAT shared, **hạ confidence của attribution**, không tiếp tục khẳng định “server upload 1,2 GB” như một fact.
+If the collector actually logged bidirectional total bytes or the source IP is a shared NAT, **lower attribution confidence** and stop asserting "server uploaded 1.2 GB" as fact.
 
-### 25.2. Bước 2 – Xác định workflow
+### 25.2. Step 2 – Identify the workflow
 
-Hỏi application owner/SRE:
+Ask the application owner/SRE:
 
-- Có backup, scheduled export, build artifact, patch/update hoặc data sync lúc đó không?
-- Service account, deployment revision và job schedule nào tạo traffic?
-- Có thay đổi DNS/CDN/provider account gần thời điểm đó không?
-- Đích được duyệt là **đúng SaaS tenant/cloud account** hay chỉ provider domain?
-- Có business transfer ticket/contract/data owner approval không?
+- Was a backup, scheduled export, build artifact, patch/update, or data sync running then?
+- Which service account, deployment revision, and job schedule generated the traffic?
+- Were there recent DNS/CDN/provider account changes?
+- Is the approved destination the **right SaaS tenant/cloud account** rather than just the provider domain?
+- Is there a business transfer ticket/contract/data owner approval?
 
-Không cần gửi toàn bộ packet capture cho business owner nếu chỉ cần xác minh ticket hoặc application log.
+You do not need to send full packet captures to a business owner when verifying a ticket or application log suffices.
 
-### 25.3. Bước 3 – Correlate telemetry
+### 25.3. Step 3 – Correlate telemetry
 
-| Dấu hiệu | Nguồn | Diễn giải |
+| Signal | Source | Interpretation |
 | --- | --- | --- |
-| Process mở socket TCP 443 | EDR/node/app | Gắn traffic với process hoặc workload |
-| Data export/read trước kết nối | DB/object/file audit | Có thể có nguồn dữ liệu liên quan |
-| Request tới storage account nào | Proxy/SaaS API | Phân biệt enterprise/personal account |
-| Upload hoàn tất | Application/SaaS object audit | Bằng chứng truyền thành công mạnh hơn L4 |
-| Có cloud IAM change trước đó | Cloud audit | Khả năng mở quyền mới |
-| Có EDR alert khác | Endpoint telemetry | Tăng rủi ro process/session |
-| Có proxy/VPN/IPv6 path thay thế | Network inventory | Loại trừ đường ngoài sensor |
+| Process opening TCP 443 socket | EDR/node/app | Ties traffic to process or workload |
+| Data export/read preceding connection | DB/object/file audit | Possible related data source |
+| Target storage account | Proxy/SaaS API | Distinguishes enterprise vs personal accounts |
+| Upload completion | Application/SaaS object audit | Stronger proof of completed transfer than L4 |
+| Prior cloud IAM change | Cloud audit | Possible new permission grant |
+| Other EDR alerts | Endpoint telemetry | Elevates process/session risk |
+| Alternate proxy/VPN/IPv6 paths | Network inventory | Rules out out-of-sensor paths |
 
-### 25.4. Bước 4 – Quyết định
+### 25.4. Step 4 – Decision
 
-**Nhánh A: Authorized transfer.** Job backup đã duyệt, identity đúng, destination account đúng, dữ liệu đúng class và time window. Ghi benign true positive; tune baseline theo **job/owner/destination**, không allow mọi HTTPS.
+**Branch A: Authorized transfer.** Approved backup job, right identity, right destination account, matching data class and time window. Record benign true positive; tune baseline by **job/owner/destination** without allowlisting all HTTPS.
 
-**Nhánh B: Suspicious, chưa đủ bằng chứng.** Chỉ có flow lớn và đích cloud chung. Giữ case investigating, bổ sung app/identity/audit, không kết luận exfil.
+**Branch B: Suspicious, insufficient evidence.** Only high flow volume to a generic cloud target. Keep case in investigating status, collect app/identity/audit context, and do not declare exfiltration.
 
-**Nhánh C: Credible unauthorized transfer.** Sensitive data read/export + account ngoài quyền + upload success + không có approval, có thể tiếp tục. Escalate IR, đề xuất **block account/destination hoặc revoke đúng identity** theo thẩm quyền; xác định phạm vi dữ liệu và legal/privacy obligations.
+**Branch C: Credible unauthorized transfer.** Sensitive data read/export + unauthorized account + upload success + no approval, potentially ongoing. Escalate to IR, propose **blocking the account/destination or revoking the specific identity** per authority; determine data scope and legal/privacy obligations.
 
-### 25.5. Bước 5 – Sau containment
+### 25.5. Step 5 – Post-containment
 
-- Xác minh transfer trái quyền ngừng theo **network/proxy/SaaS logs**.
-- Kiểm tra không còn **cloud private endpoint, IPv6 hay VPN bypass** phù hợp case.
-- Không làm gián đoạn những backups hợp lệ ngoài phạm vi.
-- Bảo toàn evidence, ghi owner/rule/version/thời điểm.
-- Tạo follow-up để sửa **excess permissions, tenant restriction, logging gap**.
+- Verify unauthorized transfers ceased via **network/proxy/SaaS logs**.
+- Check for **cloud private endpoint, IPv6, or VPN bypasses** applicable to the case.
+- Avoid disrupting legitimate out-of-scope backups.
+- Preserve evidence and record owner/rule/version/timestamps.
+- Open follow-ups to fix **excess permissions, tenant restrictions, and logging gaps**.
 
-## 26. Case study: DDoS hay traffic spike hợp lệ?
+## 26. Case study: DDoS or legitimate traffic spike?
 
-Một API thương mại điện tử có traffic tăng từ **3.000 req/s lên 20.000 req/s** trong vài phút, đồng thời latency p99 tăng và HTTP 503 xuất hiện. WAF báo số rule matches tăng. Network team nhận alert **Possible DDoS**.
+An e-commerce API jumps from **3,000 req/s to 20,000 req/s** within minutes, while p99 latency spikes and HTTP 503s appear. The WAF reports elevated rule matches. The network team receives a **Possible DDoS** alert.
 
-### 26.1. Dữ liệu ban đầu
+### 26.1. Initial data
 
 ~~~json
 {
@@ -1220,48 +1220,48 @@ Một API thương mại điện tử có traffic tăng từ **3.000 req/s lên 
 }
 ~~~
 
-### 26.2. Những giả thuyết đối lập
+### 26.2. Competing hypotheses
 
-1. **Campaign traffic hợp lệ** do marketing launch nhưng capacity thấp.
-2. **Client retry storm** từ SDK bị lỗi hoặc backend 503 khiến retries tăng.
-3. **Bot/abusive application traffic** gây tải bất thường.
-4. **Network-layer DDoS** tới listener.
-5. **Monitoring error** do thay collector hoặc duplicate metrics.
+1. **Legitimate campaign traffic** from a marketing launch outstripping capacity.
+2. **Client retry storm** from a buggy SDK or backend 503s triggering aggressive retries.
+3. **Bot/abusive application traffic** creating abnormal load.
+4. **Network-layer DDoS** hitting the listener.
+5. **Monitoring error** from a collector change or duplicate metrics.
 
-### 26.3. Điều tra theo thứ tự
+### 26.3. Ordered investigation
 
-1. Xác nhận request counts/bytes trên **CDN/LB, gateway và backend** có nhất quán không.
-2. Hỏi marketing/release owner về **launch ticket và load forecast**.
-3. Kiểm tra top paths, response codes, request methods, user session patterns (trong phạm vi log).
-4. Đối chiếu backend CPU, connection pools, database saturation, error budgets.
-5. Kiểm tra WAF **rule verdicts**, false-positive rate và geographic distribution.
-6. Kiểm tra retry metrics, client versions và ứng dụng có tự tạo loop không.
-7. Xem lượng traffic từ **một nguồn so với nhiều nguồn**, song không dùng geography làm chứng cứ duy nhất.
-8. Đánh giá rate-limit scope: per user/token/IP có đúng với NAT/proxy context không?
+1. Verify whether request counts/bytes match consistently across **CDN/LB, gateway, and backend**.
+2. Ask marketing/release owners about **launch tickets and load forecasts**.
+3. Inspect top paths, response codes, request methods, and user session patterns (within log scope).
+4. Check backend CPU, connection pools, database saturation, and error budgets.
+5. Inspect WAF **rule verdicts**, false-positive rates, and geographic distribution.
+6. Check retry metrics, client versions, and whether the application is self-looping.
+7. Examine **single-source vs distributed** traffic volume, without using geography as sole evidence.
+8. Evaluate rate-limit scope: does per-user/token/IP fit the NAT/proxy context?
 
-### 26.4. Quyết định và phản ứng
+### 26.4. Decision and response
 
-Nếu backend đang quá tải nghiêm trọng, ưu tiên khôi phục **availability** theo playbook. Biện pháp có thể gồm **upstream mitigation, autoscaling hợp lệ, cache, rate limits có kiểm soát, disable faulty release hoặc retry backoff**. Không cần xác nhận chắc chắn mọi request là tấn công trước khi xử lý suy giảm dịch vụ.
+If the backend is severely overloaded, prioritize restoring **availability** per playbook. Measures may include **upstream mitigation, valid autoscaling, caching, controlled rate limits, disabling a faulty release, or retry backoff**. Do not wait to prove every request is malicious before mitigating service degradation.
 
-**Đối với traffic hợp lệ bị WAF chặn nhầm**, cần điều chỉnh cụ thể rule có evidence, không tắt WAF toàn bộ. Đối với volumetric attack confirmed, phối hợp nhà cung cấp DDoS và incident commander.
+**For legitimate traffic falsely blocked by WAF**, tune the specific rule with evidence rather than disabling the entire WAF. For a confirmed volumetric attack, coordinate with the DDoS provider and incident commander.
 
-### 26.5. Kết luận case minh họa
+### 26.5. Illustrative case conclusion
 
-Sau correlation, giả định phát hiện **campaign traffic hợp lệ** cộng với **client retry bug** làm tăng tải. Case được phân loại **benign traffic spike với availability incident**: không có bằng chứng DDoS, nhưng có sự cố vận hành cần remediation. Đây là ví dụ cho thấy **không phải incident nào có network anomaly cũng là security attack**, và vẫn cần hành động khắc phục.
+Following correlation, investigation finds **legitimate campaign traffic** compounded by a **client retry bug** amplifying load. The case is classified as a **benign traffic spike with an availability incident**: no evidence of DDoS, yet an operational incident requiring remediation. This demonstrates that **not every network-anomaly incident is a security attack**, and still requires corrective action.
 
 ### 26.6. Lessons learned
 
-- Đồng bộ calendar marketing/release với SOC/SRE.
-- Theo dõi retry/backoff, rate limits và backend saturation.
-- Giữ evidence tách biệt cho **request load, WAF decisions và service health**.
-- Xây tiêu chí severity theo **user impact**, không chỉ tần suất alert.
-- Kiểm tra positive và negative test của WAF/rate limits sau tuning.
+- Sync marketing/release calendars with SOC/SRE.
+- Monitor retries/backoff, rate limits, and backend saturation.
+- Keep separate evidence for **request load, WAF decisions, and service health**.
+- Base severity criteria on **user impact**, not alert frequency alone.
+- Run positive and negative tests on WAF/rate limits after tuning.
 
-## 27. Case study: truy cập RDP/SMB tăng sau một VPN session
+## 27. Case study: increased RDP/SMB access after a VPN session
 
-Một VPN gateway báo user đăng nhập từ thiết bị mới được đăng ký. Ít phút sau, firewall thấy cùng assigned VPN IP mở nhiều kết nối tới các hệ thống thuộc subnet quản trị qua TCP 3389 và 445. Một NDR rule tạo alert **Possible lateral movement**.
+A VPN gateway logs a user signing in from a newly registered device. Minutes later, the firewall observes the same assigned VPN IP opening multiple connections to systems in the admin subnet over TCP 3389 and 445. An NDR rule raises a **Possible lateral movement** alert.
 
-### 27.1. Fact ban đầu
+### 27.1. Initial facts
 
 ~~~text
 Alert ID:           LAB-LATERAL-014
@@ -1275,286 +1275,286 @@ EDR signal:         pending
 Environment:        authorized synthetic lab
 ~~~
 
-Các ports chỉ là **dịch vụ thường gặp**, không khẳng định đã truy cập Windows host thành công.
+The ports indicate **common services**, not confirmation of successful Windows host access.
 
-### 27.2. Tách ba tầng
+### 27.2. Separating three layers
 
-| Tầng | Quan sát cần lấy | Không suy ra |
+| Layer | Observations needed | Do not infer |
 | --- | --- | --- |
-| VPN | IdP/MFA, assigned IP, device, session ID | Mọi flow chắc chắn do user tương tác |
-| Network | Source→targets/ports, SYN/ACK/reset, firewall verdict | Đã đăng nhập RDP/SMB |
-| Host/app | Windows/SSH auth events, PAM tickets, EDR process | Mọi login là thao tác trái phép |
+| VPN | IdP/MFA, assigned IP, device, session ID | Every flow is definitely interactive user activity |
+| Network | Source→targets/ports, SYN/ACK/reset, firewall verdict | Successful RDP/SMB login |
+| Host/app | Windows/SSH auth events, PAM tickets, EDR processes | Every login is unauthorized activity |
 
-### 27.3. Hai giả thuyết
+### 27.3. Two hypotheses
 
-**Giả thuyết lành tính:** Một quản trị viên đang thực hiện **inventory/patching** theo lịch bằng managed device và đi qua PAM/bastion đã duyệt.
+**Benign hypothesis:** An administrator is performing scheduled **inventory/patching** from a managed device via an approved PAM/bastion.
 
-**Giả thuyết rủi ro:** Một user account/session hoặc endpoint bị compromise, cố thử truy cập quản trị ngoài quyền, có thể dẫn tới lateral movement.
+**Risk hypothesis:** A compromised user account/session or endpoint is attempting unauthorized administrative access, potentially leading to lateral movement.
 
-### 27.4. Phương pháp phân biệt
+### 27.4. Method to differentiate
 
-1. Map assigned VPN IP theo **session timestamp**, không theo trạng thái hiện tại.
-2. Xác định device ID, posture và MFA/session authentication.
-3. Kiểm tra tickets/PAM và targets thực tế được phép.
-4. Ghi network outcomes (SYN-only, established, denied).
-5. Xem host auth logs để phân biệt **login success/failure**.
-6. Xem EDR trên source để biết **process lineage và user context**.
-7. Xem các hoạt động tương tự ở nhiều destinations/users.
-8. Kiểm tra privileged role/group mới được cấp hoặc thay đổi policy.
+1. Map the assigned VPN IP by **session timestamp**, not current state.
+2. Identify device ID, posture, and MFA/session authentication.
+3. Check tickets/PAM approvals and authorized target lists.
+4. Record network outcomes (SYN-only, established, denied).
+5. Inspect host auth logs to separate **login success from failure**.
+6. Inspect EDR on the source for **process lineage and user context**.
+7. Check for similar activity across additional destinations/users.
+8. Check for newly granted privileged roles/groups or policy changes.
 
-### 27.5. Phản ứng giả định
+### 27.5. Hypothetical response
 
-Nếu tickets và host logs chứng minh authorized patching, đóng **benign with evidence** và cập nhật scan/maintenance correlation. Nếu phát hiện **unauthorized successful privileged login** hoặc process compromise, escalate IR và đề xuất **revoke session/credential, isolate đúng endpoint, protect targets** theo thẩm quyền.
+If tickets and host logs confirm authorized patching, close as **benign with evidence** and update scan/maintenance correlation. If **unauthorized successful privileged login** or process compromise is found, escalate to IR and propose **revoking the session/credential, isolating the specific endpoint, and protecting targets** per authority.
 
-### 27.6. Bài học
+### 27.6. Lesson learned
 
-Một alert “RDP/SMB spike” nằm ở **network layer**. Muốn xác nhận **lateral movement**, phải kết hợp identity, authentication, host activity và business context. Chặn toàn bộ cổng 445 trong production chỉ từ một alert có thể làm hỏng AD/file-sharing workloads.
+An "RDP/SMB spike" alert lives at the **network layer**. Confirming **lateral movement** requires combining identity, authentication, host activity, and business context. Blocking port 445 across production based on one alert can break AD/file-sharing workloads.
 
-## 28. Ma trận kiểm thử triage trong lab được cấp phép
+## 28. Authorized lab triage test matrix
 
-Các tình huống sau chỉ sử dụng **synthetic logs, test endpoints, PCAP được tạo trong lab có quyền và dữ liệu không nhạy cảm**. Không quét máy chủ bên thứ ba, không làm DDoS, không gửi dữ liệu thật ra ngoài, không thử đánh cắp phiên hoặc thực hiện khai thác. Các ca liên quan tới scan, malware-like behavior, exfiltration hoặc DDoS nên được **mô phỏng bằng records/traffic test giới hạn** thay vì tạo tấn công thật.
+The scenarios below use only **synthetic logs, test endpoints, authorized lab PCAPs, and non-sensitive data**. Never scan third-party servers, launch DDoS, exfiltrate real data, hijack sessions, or run real exploits. Cases involving scans, malware-like activity, exfiltration, or DDoS should be **simulated using bounded test records/traffic** rather than real attacks.
 
-### 28.1. Các ca kiểm thử
+### 28.1. Test cases
 
-| Mã | Tình huống | Kết quả triage mong đợi |
+| Code | Scenario | Expected triage outcome |
 | --- | --- | --- |
-| T-01 | Alert có source/destination/timestamp đầy đủ | Intake và case ID được tạo chính xác |
-| T-02 | Collector đổi trường bytes mà parser chưa cập nhật | Phát hiện parser issue; không suy data exfil |
-| T-03 | Cùng flow xuất hiện ở 2 sensors | Deduplicate, không gấp đôi lượng traffic |
-| T-04 | Event time UTC khác ingestion time | Timeline tách hai mốc đúng |
-| T-05 | Source IP chỉ là public NAT shared | Identity=unknown cho đến khi có NAT mapping |
-| T-06 | Pre-NAT + source port + timestamp khớp NAT event | Gắn đúng endpoint với confidence có căn cứ |
-| T-07 | DHCP lease đổi owner sau thời điểm alert | Tra source tại event time, không lấy owner hiện tại |
-| T-08 | VPN pool IP đã cấp cho user khác ở thời điểm khác | Phân biệt VPN session IDs và timestamps |
-| T-09 | IPv6 temporary address thuộc cùng endpoint lab | Correlate IPv6/device đúng, không suy từ IPv4 |
-| T-10 | Pod IP tái sử dụng sau redeployment | Dùng Pod UID/namespace/node tại thời điểm |
-| T-11 | Server backup lớn theo change ticket | Benign true positive với approved workflow |
-| T-12 | Developer publish artifact theo lịch | Baseline theo role/process giảm false positive |
-| T-13 | Laptop upload lớn ngoài lịch, tenant unknown | Suspicious/needs enrichment; chưa kết luận exfil |
-| T-14 | File lab Restricted upload tới unapproved test account có audit success | Tăng confidence và escalate theo policy |
-| T-15 | File lab Secret nhỏ ra test account chưa duyệt | Không bỏ qua do volume thấp |
-| T-16 | Flow 1 GB nhưng client-to-server direction unknown | Không gọi 1 GB là upload confirmed |
-| T-17 | DNS query tới domain mới, không có network flow | Không khẳng định kết nối xảy ra |
-| T-18 | CoreDNS queries tăng do search-domain/ndots | Phân biệt retry/search behavior với abuse |
-| T-19 | DNS SERVFAIL tăng vì upstream resolver outage | Network incident/availability, không suy DNS attack |
-| T-20 | Approved DoH resolver dùng bởi app đã phê duyệt | Visibility limit có ghi nhận, không tự gắn malicious |
-| T-21 | TLS 1.3 passive record thiếu server certificate | Không bịa cert evidence từ ciphertext |
-| T-22 | ECH-enabled lab traffic không lộ true SNI | Detection không phụ thuộc true hostname quan sát thụ động |
-| T-23 | CONNECT-only proxy log cho HTTPS | Không suy HTTP POST/file content |
-| T-24 | HTTP/2 nhiều requests trên một TLS flow | Không đồng nhất một flow với một upload |
-| T-25 | UDP 443 test traffic | Ghi transport/protocol theo bằng chứng, không suy HTTPS 100% |
-| T-26 | Nhiều TCP SYN tới các hosts trong scope scanner lab | So với scanner ticket và source identity |
-| T-27 | Scan-like pattern từ host không nằm trong scanner inventory | Escalate/enrich, không kết luận exploit success |
-| T-28 | SYN nhiều nhưng không thấy SYN-ACK vì asymmetric route | Kiểm tra vantage/return path trước kết luận |
-| T-29 | TCP handshake thành công nhưng application 403 | Tách network reachability và app authorization |
-| T-30 | Failed SSH logins từ host không được phép | Ghép host logs/identity và network flow |
-| T-31 | RDP connections từ bastion đúng lịch patch | Benign with PAM/ticket evidence |
-| T-32 | RDP connections từ endpoint mới, privileged login thành công trái scope | Escalate incident và cân nhắc containment |
-| T-33 | Beacon-like interval của approved monitoring agent | Baseline/process owner giải thích |
-| T-34 | Recurring outbound connections + EDR alert không liên quan baseline | Investigation có priority phù hợp |
-| T-35 | Flow tới cloud CDN IP có reputation thay đổi | Không gán malware chỉ từ IP reputation |
-| T-36 | Public API request spike đồng thời marketing campaign | Phân biệt traffic hợp lệ với abuse |
-| T-37 | Retry storm do client SDK bug | Availability case, sửa retry/backoff |
-| T-38 | CDN/WAF chặn requests nhưng backend không ghi nhận | Xác định deny ở edge, không tự kết luận exploit |
-| T-39 | WAF rule false positive làm khách hàng lỗi | Review rule, canary và rollback đúng scope |
-| T-40 | DDoS-like synthetic metrics ảnh hưởng availability | Escalate SRE/network/IR theo severity |
-| T-41 | Cloud private endpoint copy object mẫu cross-account | Dựa IAM/object audit, không chỉ Internet gateway |
-| T-42 | SaaS-to-SaaS transfer test không có flow tại office firewall | Nhận diện coverage gap và SaaS API logs |
-| T-43 | Kubernetes Pod egress bất thường nhưng shared node NAT | Correlate CNI flow với Pod UID/workload identity |
-| T-44 | Kubernetes hostNetwork traffic khác Pod-based policy | Ghi host-specific coverage limit |
-| T-45 | Firewall flow count tăng do sampling configuration | Xác minh schema và multiplier |
-| T-46 | PCAP lab bị mất packets hoặc thiếu reverse direction | Không kết luận dựa trên stream thiếu |
-| T-47 | Two alerts same source nhưng unrelated application paths | Không merge case chỉ theo IP NAT |
-| T-48 | High-impact asset, evidence còn yếu | Ưu tiên enrichment sớm mà không auto-block |
-| T-49 | Confirmed malicious-like event trong lab với containment giả lập | Escalation, owner, evidence và rollback đúng |
-| T-50 | Playbook muốn chặn shared CDN IP | Bắt buộc blast-radius/human approval |
-| T-51 | User/device được disable giữa phiên test | Đo session termination thực và log |
-| T-52 | Source logs chứa test credentials vô tình | Redaction và data handling, không đưa vào ticket |
-| T-53 | Evidence export được hash, copy và lọc | Ghi original/derivative riêng, chain of custody |
-| T-54 | Triage workflow có alarm duplicate và parser issue | MTTT cải thiện mà không mất trường hợp thật |
-| T-55 | Rule tuning làm giảm false positive nhưng cũng mất negative test | Không được deploy khi security acceptance fail |
+| T-01 | Alert has complete source/destination/timestamp | Intake and case ID created accurately |
+| T-02 | Collector renames bytes field before parser update | Parser issue detected; do not infer data exfil |
+| T-03 | Same flow seen by 2 sensors | Deduplicated, traffic volume not doubled |
+| T-04 | Event UTC time differs from ingestion time | Timeline separates both timestamps accurately |
+| T-05 | Source IP is shared public NAT only | Identity=unknown until NAT mapping is obtained |
+| T-06 | Pre-NAT + source port + timestamp match NAT event | Linked to right endpoint with justified confidence |
+| T-07 | DHCP lease changed owner after alert time | Look up source at event time, not current owner |
+| T-08 | VPN pool IP assigned to another user later | Distinguish VPN session IDs and timestamps |
+| T-09 | IPv6 temporary address on same lab endpoint | Correlate IPv6/device properly; do not infer from IPv4 |
+| T-10 | Pod IP reused after redeployment | Use Pod UID/namespace/node at event time |
+| T-11 | Large server backup with change ticket | Benign true positive with approved workflow |
+| T-12 | Developer publishes artifact on schedule | Role/process baseline reduces false positive |
+| T-13 | Unscheduled large laptop upload, unknown tenant | Suspicious/needs enrichment; do not declare exfil yet |
+| T-14 | Restricted lab file uploaded to unapproved test account with audit success | Raise confidence and escalate per policy |
+| T-15 | Small Secret lab file sent to unapproved test account | Do not ignore due to low volume |
+| T-16 | 1 GB flow with unknown client-to-server direction | Do not label 1 GB as confirmed upload |
+| T-17 | DNS query to new domain with no network flow | Do not assert a connection occurred |
+| T-18 | CoreDNS queries rise due to search-domain/ndots | Separate retry/search behavior from abuse |
+| T-19 | DNS SERVFAIL spike from upstream resolver outage | Network/availability incident, do not infer DNS attack |
+| T-20 | Approved DoH resolver used by approved app | Document visibility limit, do not auto-flag malicious |
+| T-21 | TLS 1.3 passive record lacks server certificate | Do not fabricate cert evidence from ciphertext |
+| T-22 | ECH-enabled lab traffic hides true SNI | Detection does not rely on passive true hostname |
+| T-23 | CONNECT-only proxy log for HTTPS | Do not infer HTTP POST/file content |
+| T-24 | Multiple HTTP/2 requests over one TLS flow | Do not equate one flow with one upload |
+| T-25 | UDP 443 test traffic | Log transport/protocol by evidence, do not assume 100% HTTPS |
+| T-26 | Multiple TCP SYNs to hosts in lab scanner scope | Match against scanner ticket and source identity |
+| T-27 | Scan-like pattern from host outside scanner inventory | Escalate/enrich, do not conclude exploit success |
+| T-28 | Many SYNs without SYN-ACK due to asymmetric route | Check vantage/return path before concluding |
+| T-29 | TCP handshake succeeds but application returns 403 | Separate network reachability from app authorization |
+| T-30 | Failed SSH logins from unauthorized host | Correlate host logs/identity with network flow |
+| T-31 | RDP connections from bastion on patch schedule | Benign with PAM/ticket evidence |
+| T-32 | RDP connections from new endpoint, out-of-scope privileged login success | Escalate incident and consider containment |
+| T-33 | Beacon-like interval from approved monitoring agent | Baseline/process owner explains it |
+| T-34 | Recurring outbound connections + unrelated EDR alert | Investigate with appropriate priority |
+| T-35 | Flow to cloud CDN IP with shifting reputation | Do not label malware from IP reputation alone |
+| T-36 | Public API request spike coinciding with marketing campaign | Distinguish legitimate traffic from abuse |
+| T-37 | Retry storm from client SDK bug | Availability case, fix retry/backoff |
+| T-38 | CDN/WAF blocks requests; backend records nothing | Confirm edge deny, do not infer exploit |
+| T-39 | WAF rule false positive breaks customers | Review rule, canary, and scope-accurate rollback |
+| T-40 | DDoS-like synthetic metrics degrade availability | Escalate SRE/network/IR per severity |
+| T-41 | Cloud private endpoint copies sample object cross-account | Rely on IAM/object audit, not just Internet gateway |
+| T-42 | SaaS-to-SaaS transfer test absent from office firewall | Recognize coverage gap and check SaaS API logs |
+| T-43 | Anomalous Kubernetes Pod egress behind shared node NAT | Correlate CNI flow with Pod UID/workload identity |
+| T-44 | Kubernetes `hostNetwork` traffic bypasses Pod policy | Document host-specific coverage limit |
+| T-45 | Firewall flow count jumps due to sampling config | Verify schema and multiplier |
+| T-46 | Lab PCAP has packet drops or missing reverse direction | Do not draw conclusions from incomplete stream |
+| T-47 | Two alerts share source IP via NAT across unrelated apps | Do not merge cases solely on NAT IP |
+| T-48 | High-impact asset with weak evidence | Prioritize early enrichment without auto-blocking |
+| T-49 | Confirmed malicious-like lab event with simulated containment | Proper escalation, owner, evidence, and rollback |
+| T-50 | Playbook attempts blocking shared CDN IP | Enforce blast-radius/human approval gate |
+| T-51 | User/device disabled mid-session in test | Measure actual session termination and logs |
+| T-52 | Source logs accidentally contain test credentials | Redact and handle properly; keep out of tickets |
+| T-53 | Evidence export hashed, copied, and filtered | Track original/derivative separately, chain of custody |
+| T-54 | Triage workflow has duplicate alarms and parser issue | MTTT improves without missing true cases |
+| T-55 | Rule tuning cuts false positives but fails negative test | Block deployment when security acceptance fails |
 
-### 28.2. Các yêu cầu nghiệm thu
+### 28.2. Acceptance requirements
 
-Đối với mỗi test, báo cáo tối thiểu:
+For each test, report at a minimum:
 
-1. **Environment/scope được cấp phép**, test owner và case ID.
-2. Detector/rule version, sensor vantage và original event link.
-3. Source/destination fields và **semantics của IP/NAT/bytes/timestamp**.
-4. Asset/user/workload identity ở thời điểm sự kiện, kèm confidence.
-5. Một giả thuyết benign và một giả thuyết cần cảnh giác khi thích hợp.
-6. Corroborating sources hoặc lý do chưa có.
-7. **Observed facts / inferred findings / unknowns** được tách riêng.
-8. Severity/priority và lý do.
-9. Quyết định: close/monitor/investigate/escalate/approved containment.
-10. Evidence integrity/privacy handling và next review point.
+1. **Authorized environment/scope**, test owner, and case ID.
+2. Detector/rule version, sensor vantage, and original event link.
+3. Source/destination fields and **semantics of IP/NAT/bytes/timestamps**.
+4. Asset/user/workload identity at event time, with confidence.
+5. One benign hypothesis and one suspicious hypothesis where applicable.
+6. Corroborating sources or reason for absence.
+7. **Observed facts / inferred findings / unknowns** separated clearly.
+8. Severity/priority and rationale.
+9. Decision: close/monitor/investigate/escalate/approved containment.
+10. Evidence integrity/privacy handling and next review point.
 
-### 28.3. Negative tests phải chứng minh điều gì?
+### 28.3. What must negative tests prove?
 
-Một detector chưa tốt nếu chỉ phát hiện lưu lượng **bình thường tăng** mà bỏ qua **truy cập trái policy dù bytes thấp**, hoặc nếu nó chặn mọi job backup. Cần kiểm thử:
+A detector is weak if it only catches **benign volume increases** while missing **policy-violating low-byte access**, or if it blocks every backup job. Test that:
 
-- **True suspicious activity** được ưu tiên phù hợp.
-- **Benign spike** được xác minh, không bị containment bừa bãi.
-- **Telemetry thiếu** được đánh dấu unknown và tạo nhiệm vụ thu thập.
-- **Attribution sai do NAT/Pod IP** bị phát hiện trước kết luận.
-- **Security controls** không vô tình bị bypass sau tuning.
+- **True suspicious activity** is prioritized appropriately.
+- **Benign spikes** are verified rather than indiscriminately contained.
+- **Missing telemetry** is flagged unknown and generates a collection task.
+- **NAT/Pod-IP misattribution** is caught before conclusions are drawn.
+- **Security controls** are not inadvertently bypassed after tuning.
 
-### 28.4. Đo hiệu quả quy trình
+### 28.4. Measuring process effectiveness
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| **MTTA** – Mean Time to Acknowledge | Thời gian tiếp nhận alert |
-| **Time to initial triage decision** | Thời gian tới phân loại đầu tiên |
-| **MTTD** – Mean Time to Detect | Độ trễ từ hoạt động tới detection |
-| **MTTC** – Mean Time to Contain | Độ trễ tới containment có hiệu lực |
-| **False-positive rate/precision** | Chất lượng rule trong cases đã review |
-| **Escalation accuracy** | Cases chuyển cấp đủ bằng chứng và đúng đối tượng |
-| **Attribution coverage** | % events có nguồn đúng asset/user/workload |
-| **Telemetry visibility gaps** | DNS/TLS/IPv6/cloud/private endpoint chưa được thấy |
-| **Duplicate alert ratio** | Nhiễu do rule và multi-sensor |
-| **Case documentation completeness** | Khả năng handoff/audit |
-| **Business impact from false containment** | Chất lượng quyết định và rollback |
+| **MTTA** – Mean Time to Acknowledge | Time to pick up an alert |
+| **Time to initial triage decision** | Time to initial classification |
+| **MTTD** – Mean Time to Detect | Lag from activity to detection |
+| **MTTC** – Mean Time to Contain | Lag until effective containment |
+| **False-positive rate/precision** | Rule accuracy across reviewed cases |
+| **Escalation accuracy** | Escalated cases with solid evidence and right targets |
+| **Attribution coverage** | % of events mapped to accurate asset/user/workload |
+| **Telemetry visibility gaps** | Unseen DNS/TLS/IPv6/cloud/private endpoint paths |
+| **Duplicate alert ratio** | Noise from overlapping rules and sensors |
+| **Case documentation completeness** | Handoff and audit readiness |
+| **Business impact from false containment** | Decision and rollback quality |
 
-**Các chỉ số có thể bị méo nếu định nghĩa hoặc data sources không nhất quán.** Ví dụ giảm số alerts bằng cách tắt logging không phải cải thiện detection.
+**Metrics can be distorted if definitions or data sources are inconsistent.** For example, reducing alert counts by disabling logging is not an improvement in detection.
 
-## 29. Sai lầm thường gặp và câu hỏi tự kiểm tra
+## 29. Common pitfalls and self-check questions
 
-### 29.1. Những sai lầm cần tránh
+### 29.1. Pitfalls to avoid
 
-| Sai lầm | Vì sao nguy hiểm | Thay thế |
+| Pitfall | Why it is dangerous | Alternative |
 | --- | --- | --- |
-| “Alert High = Incident High” | Severity do detector đặt không xét asset/context | Tách confidence, impact và priority |
-| “Traffic spike là tấn công” | Backup, campaign, retry và deployment đều tạo spike | Baseline + change/owner review |
-| “Không có log nghĩa là không có traffic” | Blind spot, sampling, alternate routes | Ghi visibility limit và kiểm tra paths |
-| “IP NAT là danh tính user” | Nhiều endpoints cùng public IP | NAT/DHCP/IdP/EDR correlation theo thời điểm |
-| “Pod IP hiện tại luôn là Pod lúc alert” | IP có thể tái sử dụng | Pod UID và time-based workload inventory |
-| “Bytes_out luôn là upload bytes” | Interface/sensor semantics khác nhau | Verified client-to-server direction |
-| “Một flow TCP 443 nghĩa là HTTP POST” | TLS payload mã hóa, cổng không định danh app | Proxy/app L7 evidence |
-| “TCP handshake thành công nghĩa là login thành công” | L4 không xác minh auth | Host/application authentication logs |
-| “DNS query nghĩa là request tới server” | Resolve có thể không theo sau bởi connection | Flow/proxy/app corroboration |
-| “TLS 1.3 luôn lộ server certificate” | Certificate handshake đã mã hóa | Đọc đúng phiên bản và vantage |
-| “ECH vẫn cho thấy hostname thật” | Outer SNI có thể khác true destination | Alternative endpoint/proxy telemetry |
-| “Reputation xấu chứng minh malware” | Shared hosting và feed stale | Corroborate process/behavior/source |
-| “Heartbeat định kỳ chắc chắn là C2” | Monitoring/license checks cũng định kỳ | Process, owner, baseline và EDR |
-| “RDP/SMB connections = lateral success” | Port reachability khác authentication | PAM/host auth and EDR evidence |
-| “IDS signature = exploit successful” | Có thể chỉ thấy probe hoặc drop | Host/application aftermath |
-| “Proxy CONNECT cho thấy URL/body” | Tunnel-only không giải mã | Ghi đúng visibility |
-| “Chặn toàn bộ CDN IP để dừng một flow” | Nhiều ứng dụng dùng chung IP | Rule hẹp và blast-radius review |
-| “NAT traffic luôn qua Internet SWG” | Cloud/private/IPv6/VPN routes khác | Inventory network paths |
-| “DDoS dashboard cao thì phải block mọi nguồn” | Legitimate spikes và false positives | SRE + WAF/DDoS provider policy |
-| “Asset criticality thấp nên bỏ mọi signal” | Có thể là staging foothold/lateral path | Xem exposure/relationships/context |
-| “Một score mô hình thay thế điều tra” | Bias, stale baseline và missing data | Explainable evidence/human review |
-| “Không cần giữ original evidence” | Khó đối chiếu parser/filter hoặc chain of custody | Original + derivative + hash |
-| “Cứ lấy full PCAP của toàn công ty” | Privacy/credential/risk quá lớn | Bounded capture và approval |
-| “Containment luôn tốt, không cần rollback” | Có thể ngắt backup/identity/core services | Owner, impact, narrow change, rollback |
-| “Tuning giảm alert volume là thành công” | Có thể mất true-positive detections | Positive/negative acceptance tests |
-| “Ứng dụng trả 403 nghĩa là firewall chặn” | Có thể là mesh/app authz | Layer-specific policy verdict |
+| "High Alert = High Incident" | Detector severity ignores asset/context | Separate confidence, impact, and priority |
+| "Traffic spike equals attack" | Backups, campaigns, retries, deploys create spikes | Baselines + change/owner review |
+| "No logs means no traffic" | Blind spots, sampling, alternate paths | Document visibility limits and check paths |
+| "NAT IP is user identity" | Many endpoints share a public IP | Time-aligned NAT/DHCP/IdP/EDR correlation |
+| "Current Pod IP was Pod at alert time" | IPs are reused | Pod UID and time-based workload inventory |
+| "Bytes_out always means upload bytes" | Interface/sensor semantics differ | Verified client-to-server direction |
+| "TCP 443 flow means HTTP POST" | TLS payload encrypted; port does not prove app | Proxy/app L7 evidence |
+| "Successful TCP handshake means login succeeded" | L4 does not verify auth | Host/application authentication logs |
+| "DNS query means server request happened" | Resolution may not be followed by a connection | Flow/proxy/app corroboration |
+| "TLS 1.3 always exposes server certificate" | Handshake certificate is encrypted | Respect protocol version and vantage |
+| "ECH still reveals true hostname" | Outer SNI can differ from real target | Alternate endpoint/proxy telemetry |
+| "Bad reputation proves malware" | Shared hosting and stale feeds | Corroborate process/behavior/source |
+| "Periodic heartbeat must be C2" | Monitoring/license checks are also periodic | Process, owner, baseline, and EDR |
+| "RDP/SMB connections = lateral success" | Port reachability differs from authentication | PAM/host auth and EDR evidence |
+| "IDS signature = successful exploit" | May only observe a probe or dropped packet | Host/application aftermath |
+| "Proxy CONNECT shows URL/body" | Tunnel-only mode does not decrypt | Record visibility accurately |
+| "Block entire CDN IP to stop one flow" | Many apps share that IP | Narrow rule and blast-radius review |
+| "NAT traffic always hits Internet SWG" | Cloud/private/IPv6/VPN routes differ | Inventory network paths |
+| "High DDoS dashboard means block all sources" | Legitimate spikes and false positives | SRE + WAF/DDoS provider policy |
+| "Low asset criticality means ignore signals" | Could be staging foothold/lateral path | Assess exposure/relationships/context |
+| "A model score replaces investigation" | Bias, stale baselines, missing data | Explainable evidence/human review |
+| "No need to keep original evidence" | Hard to audit parsers/filters or chain of custody | Original + derivative + hash |
+| "Capture full PCAP company-wide" | Extreme privacy/credential/capacity risk | Bounded capture and approval |
+| "Containment is always good, no rollback needed" | Can break backups/identity/core services | Owner, impact, narrow change, rollback |
+| "Tuning down alert volume equals success" | May drop true-positive detections | Positive/negative acceptance tests |
+| "App 403 means firewall blocked it" | Could be mesh/app authz | Layer-specific policy verdict |
 
-### 29.2. Câu hỏi ôn tập
+### 29.2. Review questions
 
-**Câu 1.** Vì sao một cảnh báo chưa phải là một incident?  
-*Gợi ý:* Alert chỉ là tín hiệu; cần đánh giá bối cảnh, tác động và tiêu chí ứng phó.
+**Q1.** Why is a single alert not yet an incident?  
+*Hint:* An alert is only a signal; it requires context, impact evaluation, and organizational response criteria.
 
-**Câu 2.** Confidence và severity có khác nhau không?  
-*Gợi ý:* Một cái nói độ chắc của bằng chứng, một cái nói tác động nếu giả thuyết đúng.
+**Q2.** How do confidence and severity differ?  
+*Hint:* One expresses certainty of evidence; the other expresses potential impact if the hypothesis is true.
 
-**Câu 3.** Một TCP flow lớn qua 443 có chứng minh upload file không?  
-*Gợi ý:* Không. Cần direction, proxy/app events, transfer completion và data evidence.
+**Q3.** Does a large TCP flow over port 443 prove a file upload?  
+*Hint:* No. You need direction, proxy/app events, transfer completion, and data evidence.
 
-**Câu 4.** Tại sao phải dùng NAT mapping theo thời gian thay vì chỉ public IP?  
-*Gợi ý:* Shared NAT có nhiều endpoints, port translations thay đổi.
+**Q4.** Why must time-aligned NAT mappings be used rather than just public IPs?  
+*Hint:* Shared NAT aggregates multiple endpoints, and port translations rotate over time.
 
-**Câu 5.** Nếu chỉ nhìn một chiều packet do asymmetric routing, có thể kết luận không có response không?  
-*Gợi ý:* Không. Kiểm tra capture vantage và return path.
+**Q5.** If you see only one packet direction due to asymmetric routing, can you conclude there was no response?  
+*Hint:* No. Verify capture vantage and the return path.
 
-**Câu 6.** DNS query tới hostname lạ xác nhận gì?  
-*Gợi ý:* Chỉ xác nhận query được sensor thấy, không nhất thiết kết nối hay transfer.
+**Q6.** What does a DNS query to an unfamiliar hostname confirm?  
+*Hint:* Only that the sensor observed the query—not necessarily a connection or transfer.
 
-**Câu 7.** Tại sao SNI không thể luôn dùng làm hostname thật?  
-*Gợi ý:* TLS visibility, ECH và proxy-side connection behavior.
+**Q7.** Why can SNI not always be relied upon as the true hostname?  
+*Hint:* TLS visibility, ECH, and proxy-side connection behavior.
 
-**Câu 8.** Một IDS signature match có chứng minh exploit success không?  
-*Gợi ý:* Không. Phải xem firewall disposition, host/app logs và outcome.
+**Q8.** Does an IDS signature match prove exploit success?  
+*Hint:* No. Check firewall disposition, host/app logs, and actual outcome.
 
-**Câu 9.** Khi phát hiện nhiều SSH/RDP attempts, nguồn nào giúp xác minh login thành công?  
-*Gợi ý:* Authentication/PAM/host logs, EDR process.
+**Q9.** When many SSH/RDP attempts are observed, which sources confirm login success?  
+*Hint:* Authentication/PAM/host logs and EDR process records.
 
-**Câu 10.** Vì sao một cloud provider domain uy tín chưa bảo đảm transfer hợp lệ?  
-*Gợi ý:* Unapproved tenant/account và dữ liệu ngoài quyền.
+**Q10.** Why does a reputable cloud provider domain not guarantee a transfer is legitimate?  
+*Hint:* Unapproved tenants/accounts and unauthorized data movement.
 
-**Câu 11.** Đối với DDoS alert, business SLO có vai trò gì?  
-*Gợi ý:* Availability/latency và customer impact quyết định urgency.
+**Q11.** What role do business SLOs play during a DDoS alert?  
+*Hint:* Availability/latency and customer impact drive urgency.
 
-**Câu 12.** Một Pod IP hiện tại có thể dùng để xác định Pod lúc alert tuần trước không?  
-*Gợi ý:* IP tái sử dụng; tra Pod UID/node/time.
+**Q12.** Can a current Pod IP identify which Pod triggered an alert last week?  
+*Hint:* IPs are reused; check Pod UID/node/time.
 
-**Câu 13.** Tại sao cần giữ bản gốc của PCAP?  
-*Gợi ý:* Parser/filter có thể thay; chain of custody và integrity.
+**Q13.** Why preserve the original PCAP?  
+*Hint:* Parsers/filters change; needed for chain of custody and integrity.
 
-**Câu 14.** Khi nào nên escalate ngay dù confidence chưa cao?  
-*Gợi ý:* Critical asset, active harm/availability impact hoặc IR emergency criteria.
+**Q14.** When should you escalate immediately even if confidence is low?  
+*Hint:* Critical assets, active harm/availability impact, or IR emergency criteria.
 
-**Câu 15.** Vì sao không nên tự block IP CDN từ một alert đơn lẻ?  
-*Gợi ý:* Shared hosting, business blast radius và false positives.
+**Q15.** Why avoid auto-blocking a CDN IP from a single alert?  
+*Hint:* Shared hosting, business blast radius, and false positives.
 
-**Câu 16.** Một alert còn thiếu user identity có được tự điền tên người từ public IP không?  
-*Gợi ý:* Không; ghi unknown và bổ sung NAT/IdP/EDR mapping.
+**Q16.** If an alert lacks user identity, may you fill in a name from the public IP?  
+*Hint:* No; mark unknown and enrich with NAT/IdP/EDR mappings.
 
-**Câu 17.** Benign true positive khác false positive thế nào?  
-*Gợi ý:* Tín hiệu thực và khớp rule nhưng workflow hợp lệ so với detector/parser sai.
+**Q17.** How does a benign true positive differ from a false positive?  
+*Hint:* A real signal matching a rule from a legitimate workflow vs a faulty detector/parser.
 
-**Câu 18.** Tại sao ít alerts hơn không nhất thiết là detection tốt hơn?  
-*Gợi ý:* Có thể do tắt logging hoặc làm rule bỏ lọt tình huống thật.
+**Q18.** Why do fewer alerts not necessarily mean better detection?  
+*Hint:* Could stem from disabled logging or rules missing real threats.
 
-**Câu 19.** Zero Trust/VPN logs có đủ để biết dữ liệu nào đã bị export không?  
-*Gợi ý:* Cần application/database/SaaS audit và authorization.
+**Q19.** Are Zero Trust/VPN logs enough to know which data was exported?  
+*Hint:* You need application/database/SaaS audits and authorization context.
 
-**Câu 20.** Một case triage hoàn chỉnh cần những nhóm thông tin nào?  
-*Gợi ý:* Observed, inferred, unknown, confidence, priority, decision, evidence, owner/next action.
+**Q20.** What information groups belong in a complete triage case?  
+*Hint:* Observed, inferred, unknown, confidence, priority, decision, evidence, and owner/next action.
 
-### 29.3. Bài tập kiến trúc và quy trình
+### 29.3. Architecture and workflow exercise
 
-Một tổ chức có **hai data centers, Kubernetes cluster production, một VPC cloud, người dùng VPN/ZTNA, một API public và hệ thống ERP/database**. SOC nhận đồng thời:
+An organization runs **two data centers, a production Kubernetes cluster, a cloud VPC, VPN/ZTNA users, a public API, and an ERP/database system**. The SOC receives simultaneously:
 
-- Alert A: application Pod tăng HTTPS outbound gấp 8 lần.
-- Alert B: một VPN client thử nhiều RDP/SMB connections tới subnet quản trị.
-- Alert C: public API request rate tăng, latency và HTTP 503 cũng tăng.
-- Alert D: CoreDNS queries tăng mạnh và NXDOMAIN nhiều.
+- Alert A: an application Pod's outbound HTTPS spikes 8x.
+- Alert B: a VPN client tries multiple RDP/SMB connections to the admin subnet.
+- Alert C: public API request rate rises alongside latency and HTTP 503s.
+- Alert D: CoreDNS queries spike with many NXDOMAINs.
 
-Hãy thực hiện:
+Perform the following:
 
-1. Xác định **asset owner, network paths và trust boundaries** của từng alert.
-2. Tách **source identity, destination, protocol, timestamps, bytes direction, NAT**.
-3. Liệt kê ít nhất **ba benign explanations** và **ba risk explanations** cho từng cảnh báo.
-4. Vẽ sơ đồ sensor coverage: **EDR, IDS/IPS, flow, DNS, proxy, IAM, cloud audit, CNI, application**.
-5. Chỉ rõ field nào **không quan sát được** do TLS/collector/identity limitations.
-6. Thiết kế enrichment trong time window thích hợp, có clock drift handling.
-7. Xếp confidence và priority riêng cho từng case; giải thích vì sao.
-8. Xác định những bằng chứng cần trước khi gọi một luồng là **data exfiltration, lateral success hoặc DDoS**.
-9. Viết pseudo SQL tổng hợp flows hoặc xác minh identity mapping theo nguồn có thẩm quyền.
-10. Xác định lúc nào cần PCAP và phạm vi capture được phê duyệt.
-11. Đề xuất ít nhất **hai containment options hẹp** cho mỗi tình huống rủi ro cao.
-12. Nêu tác động/rollback của firewall rule, session revoke và rate-limit.
-13. Tạo mẫu case record chứa **facts, inference, unknowns, owner, priority, evidence**.
-14. Viết tối thiểu **10 positive/negative tests** với synthetic records.
-15. Đề xuất các cải tiến telemetry/alert tuning cùng KPI trước-sau.
+1. Identify **asset owners, network paths, and trust boundaries** for each alert.
+2. Separate **source identity, destination, protocol, timestamps, byte direction, and NAT**.
+3. List at least **three benign explanations** and **three risk explanations** per alert.
+4. Diagram sensor coverage: **EDR, IDS/IPS, flow, DNS, proxy, IAM, cloud audit, CNI, application**.
+5. Specify which fields are **unobservable** due to TLS/collector/identity limits.
+6. Design enrichment within an appropriate time window with clock drift handling.
+7. Assign confidence and priority separately per case and justify why.
+8. Define required evidence before calling a flow **data exfiltration, lateral success, or DDoS**.
+9. Write pseudo-SQL aggregating flows or verifying identity mappings from authoritative sources.
+10. Determine when PCAP is needed and its approved capture scope.
+11. Propose at least **two narrow containment options** for each high-risk scenario.
+12. Describe the impact/rollback of a firewall rule, session revocation, and rate limit.
+13. Build a case record template containing **facts, inference, unknowns, owner, priority, evidence**.
+14. Write at least **10 positive/negative tests** using synthetic records.
+15. Propose telemetry/alert-tuning improvements with before-and-after KPIs.
 
-**Tiêu chí đạt:** các quyết định triage có dữ liệu nguồn đáng tin, có giải thích rõ, đủ bằng chứng để người tiếp nhận tiếp tục; không gán incident/exfil từ một tín hiệu đơn lẻ; những hành động tác động production phải đúng thẩm quyền và có đánh giá rủi ro.
+**Passing criteria:** triage decisions rely on trustworthy source data, clear rationale, and sufficient evidence for handoff; never declare incidents/exfiltration from one signal alone; actions impacting production obey authorization and risk review.
 
-## 30. Những điều cần ghi nhớ
+## 30. Key takeaways
 
-- **Triage là giai đoạn ra quyết định có cấu trúc giữa detection và incident response.** Một alert chưa tự là incident.
-- **Tách observed facts, inferred findings và unknowns**; không điền user, HTTP method hoặc data class từ những field chưa quan sát.
-- **Confidence khác impact/severity/priority**. Một dấu hiệu chưa chắc trên critical asset vẫn có thể cần điều tra nhanh.
-- **Đặt sensor đúng điểm và hiểu schema** quan trọng hơn nhìn dashboard đẹp: flow direction, NAT, sampling, packet loss và timezone có thể làm đổi kết luận.
-- **Baseline phải theo vai trò, app, thời điểm, dữ liệu, đích nhận và change context**, không dùng một ngưỡng lưu lượng cho toàn doanh nghiệp.
-- **NetFlow/firewall, DNS, TLS, proxy, IDS/IPS, EDR, IdP, cloud/Kubernetes và application logs** cung cấp các mảnh bằng chứng khác nhau; không nguồn nào đủ cho mọi câu hỏi.
-- **TCP handshake, DNS query, IDS signature hoặc TLS connection không chứng minh truy cập dữ liệu hay khai thác thành công.**
-- **TLS 1.3/ECH/HTTP/3 ảnh hưởng visibility**, nên không suy passive sensor luôn thấy certificate, true SNI hoặc HTTPS request body.
-- **Định danh nguồn phải dựa NAT/DHCP/VPN/EDR/Pod UID theo event time**; một public IP/Pod IP dùng chung hoặc tái sử dụng không phải user identity.
-- **Scan, beacon-like traffic, lateral movement, DoS và HTTPS exfil đều có benign explanations cần kiểm tra**, đồng thời vẫn phải xem xét rủi ro hoạt động.
-- **PCAP là chứng cứ có giới hạn**, cần capture scope được phê duyệt, bảo vệ dữ liệu nhạy cảm, giữ nguyên bản và chain of custody khi cần.
-- **Containment phải tương xứng với độ chắc và tác động**, có incident owner, thẩm quyền, kế hoạch rollback và kiểm tra các đường bypass.
-- **Giảm số alert không đồng nghĩa tăng an toàn**; tuning phải giữ positive/negative tests và theo dõi visibility gaps, false positives và business impact.
-- **Báo cáo triage tốt nói rõ điều đã biết, điều chưa biết, vì sao ưu tiên và bước tiếp theo**, giúp SOC/IR/SRE phối hợp mà không phải lặp lại điều tra.
-- **Chỉ kiểm thử trên lab và dữ liệu synthetic hoặc hệ thống được cấp quyền**, không dùng scan, exploit, flood hay thu thập dữ liệu nhạy cảm ngoài phạm vi.
+- **Triage is the structured decision step between detection and incident response.** An alert is not automatically an incident.
+- **Separate observed facts, inferred findings, and unknowns**; never fill in users, HTTP methods, or data classes from unobserved fields.
+- **Confidence differs from impact/severity/priority.** An uncertain signal on a critical asset may still require rapid inspection.
+- **Sensor placement and schema comprehension** matter more than pretty dashboards: flow direction, NAT, sampling, packet loss, and timezones can flip conclusions.
+- **Baselines must match role, app, time, data, destination, and change context**, never a single enterprise-wide bandwidth limit.
+- **NetFlow/firewall, DNS, TLS, proxy, IDS/IPS, EDR, IdP, cloud/Kubernetes, and application logs** provide different puzzle pieces; no single source answers everything.
+- **A TCP handshake, DNS query, IDS signature, or TLS connection does not prove data access or successful exploitation.**
+- **TLS 1.3/ECH/HTTP/3 affect visibility**, so never assume passive sensors always see certificates, true SNI, or HTTPS request bodies.
+- **Source attribution must use event-time NAT/DHCP/VPN/EDR/Pod UID mappings**; shared or reused public/Pod IPs are not user identities.
+- **Scans, beacon-like traffic, lateral movement, DoS, and HTTPS exfil all have benign explanations to check**, alongside operational risk assessment.
+- **PCAP is bounded evidence**, requiring approved capture scope, protection of sensitive data, preservation of originals, and chain of custody when needed.
+- **Containment must be proportional to certainty and impact**, with an incident owner, authorization, rollback plan, and bypass checks.
+- **Fewer alerts do not equal better security**; tuning must maintain positive/negative tests and track visibility gaps, false positives, and business impact.
+- **Good triage reports state what is known, unknown, why prioritized, and next steps**, letting SOC/IR/SRE coordinate without duplicating investigation.
+- **Test only in labs with synthetic data or authorized systems**; never scan, exploit, flood, or collect sensitive data out of scope.

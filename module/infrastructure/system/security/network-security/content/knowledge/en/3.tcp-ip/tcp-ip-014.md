@@ -1,197 +1,197 @@
-# Network namespace trong TCP/IP và an ninh mạng
+# Network Namespaces in TCP/IP and Network Security
 
-Trong Linux, nhiều ứng dụng có thể chạy trên cùng một kernel nhưng cần nhìn thấy những môi trường mạng khác nhau. Ví dụ, hai container cùng chạy dịch vụ tại cổng TCP `8080`, một nhóm workload chỉ được giao tiếp với nhau, hoặc một kỹ sư cần dựng mạng thử nghiệm mà không thay đổi bảng định tuyến của hệ thống đang hoạt động. **Network namespace** (không gian tên mạng) là cơ chế ở mức kernel giúp tạo những góc nhìn mạng riêng như vậy.
+On Linux, multiple applications can run on the same kernel while needing to see completely different network environments. For instance, two containers might both bind TCP port `8080`, a group of workloads might be restricted to talking only with one another, or an engineer might build a test network without altering the live system's routing table. A **network namespace** is the kernel-level mechanism that creates such isolated network views.
 
-Khác với việc chỉ đặt địa chỉ IP khác nhau cho hai tiến trình, network namespace tách các đối tượng thuộc ngăn xếp mạng của Linux: interface, IP, route, neighbor table, cổng lắng nghe và một phần quan trọng của trạng thái firewall. Mỗi namespace có thể hoạt động như một **ngăn xếp TCP/IP độc lập về mặt logic**; muốn có lưu lượng giữa các namespace, người quản trị phải thiết lập đường nối và chính sách phù hợp.
+Rather than merely assigning different IP addresses to two processes, a network namespace separates objects of the Linux network stack: interfaces, IPs, routes, neighbor tables, listening ports, and a substantial portion of firewall state. Each namespace operates as a **logically independent TCP/IP stack**; for traffic to flow between namespaces, administrators must create links and appropriate policies.
 
-Trong module **SECURITY_NETWORK_SECURITY**, việc hiểu network namespace giúp phân tích phân đoạn mạng, firewall, IDS/IPS, VPN, DNS, mạng container, cloud và cách một gói tin đi qua các ranh giới tin cậy. Tuy nhiên, namespace là một **cơ chế cô lập**, không tự nó tạo thành môi trường an toàn đầy đủ trước tác nhân có đặc quyền hoặc cấu hình sai.
+Within module **SECURITY_NETWORK_SECURITY**, understanding network namespaces helps analyze network segmentation, firewalls, IDS/IPS, VPNs, DNS, container networking, cloud infrastructure, and how packets cross trust boundaries. However, a namespace is an **isolation mechanism**, not a complete security boundary against privileged actors or misconfiguration.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích network namespace là gì và phân biệt với tiến trình, host, VLAN, VRF và container.
-2. Xác định những thành phần TCP/IP được tách theo namespace và những thành phần không tự động được tách.
-3. Theo dõi đường đi của gói tin qua cặp `veth`, Linux bridge, route và firewall.
-4. Tự tạo một mô hình hai namespace trong lab, kiểm tra kết nối, đọc cấu hình và dọn dẹp.
-5. Phân tích giới hạn bảo mật, đặc quyền và các cách workload có thể giao tiếp vượt ngoài namespace.
-6. Lựa chọn điểm đặt kiểm soát và thu thập bằng chứng khi điều tra sự cố kết nối container.
+1. Explain what a network namespace is and distinguish it from a process, host, VLAN, VRF, and container.
+2. Identify which TCP/IP components are separated per namespace and which are not automatically separated.
+3. Trace packet paths across `veth` pairs, Linux bridges, routes, and firewalls.
+4. Create a two-namespace lab setup, verify connectivity, inspect settings, and clean up safely.
+5. Analyze security limitations, privileges, and ways workloads can communicate outside a namespace.
+6. Choose control enforcement points and collect evidence when investigating container connectivity issues.
 
-## 1. Network namespace là gì?
+## 1. What Is a Network Namespace?
 
-Linux hỗ trợ nhiều loại namespace để các tiến trình nhìn thấy những tập tài nguyên khác nhau. **Network namespace** phân chia ngăn xếp mạng: tiến trình trong namespace A nhìn thấy interface, địa chỉ, route, socket và quy tắc mạng thuộc namespace A; tiến trình trong namespace B nhìn thấy các đối tượng tương ứng của B.
+Linux supports multiple namespace types so processes see distinct resource sets. A **network namespace** partitions the network stack: processes in namespace A see interfaces, addresses, routes, sockets, and network rules belonging to namespace A; processes in namespace B see those of B.
 
-Mỗi tiến trình Linux thuộc một network namespace tại một thời điểm. Những tiến trình cùng namespace chia sẻ môi trường mạng đó. Khi hệ thống khởi động, các tiến trình thường ở namespace mạng mặc định của host (hay còn gọi là *initial network namespace*). Các namespace mới có thể được tạo và tiến trình được chạy bên trong bằng công cụ như `ip netns` hoặc API Linux.
+Each Linux process belongs to one network namespace at a time. Processes in the same namespace share that network environment. At boot, processes normally reside in the host's default network namespace (also called the *initial network namespace*). New namespaces can be created and processes executed inside them via tools like `ip netns` or Linux APIs.
 
-### Hình dung đơn giản
+### Simple Visualization
 
 ```mermaid
 flowchart TB
-    subgraph H["Cùng một Linux kernel / host"]
+    subgraph H["Same Linux kernel / host"]
         subgraph N1["Network namespace A"]
-            P1["Tiến trình A"]
+            P1["Process A"]
             S1["lo, IP A, socket A"]
-            R1["Route, neighbor, firewall A"]
+            R1["Routes, neighbors, firewall A"]
             P1 --> S1 --> R1
         end
         subgraph N2["Network namespace B"]
-            P2["Tiến trình B"]
+            P2["Process B"]
             S2["lo, IP B, socket B"]
-            R2["Route, neighbor, firewall B"]
+            R2["Routes, neighbors, firewall B"]
             P2 --> S2 --> R2
         end
-        subgraph NH["Network namespace host"]
-            IF["Interface host / bridge"]
-            RH["Route và chính sách host"]
+        subgraph NH["Host network namespace"]
+            IF["Host interfaces / bridge"]
+            RH["Host routes and policies"]
         end
     end
-    R1 <-->|"veth hoặc kết nối được cấu hình"| IF
-    IF <-->|"veth hoặc kết nối được cấu hình"| R2
+    R1 <-->|"veth or configured link"| IF
+    IF <-->|"veth or configured link"| R2
     IF --- RH
 ```
 
-Sơ đồ mô tả **cách tổ chức logic** của các đối tượng mạng. Kernel vẫn là kernel chung, và các đường nối giữa các namespace không tồn tại tự động chỉ vì tạo namespace.
+The diagram shows the **logical organization** of network objects. The kernel remains shared, and links between namespaces do not exist automatically just because namespaces were created.
 
-Các thuộc tính đáng nhớ:
+Key properties to remember:
 
-- Hai tiến trình ở hai namespace khác nhau có thể cùng bind `0.0.0.0:8080` mà không xung đột cổng với nhau, nếu không có xung đột ngay trong từng namespace.
-- `127.0.0.1` chỉ vòng về ngăn xếp mạng của namespace hiện tại. Một tiến trình trong A không thể truy cập dịch vụ chỉ bind `127.0.0.1` của B bằng cách kết nối `127.0.0.1` từ A.
-- Một interface mạng thông thường nằm trong **một network namespace tại một thời điểm**. Có thể chuyển đầu interface sang namespace khác, hoặc nối các namespace bằng cặp `veth`.
-- Namespace mới thường có interface `lo` nhưng cần được bật; không tự có đường ra Internet, default route hay DNS hoạt động.
-- Chia sẻ cùng kernel đồng nghĩa lỗ hổng kernel, đặc quyền quá rộng hoặc quyền thao tác namespace có thể làm suy yếu ranh giới cô lập.
+- Two processes in different namespaces can both bind `0.0.0.0:8080` without port collision, provided there is no collision within each namespace.
+- `127.0.0.1` loops back only within the current namespace's stack. A process in A cannot reach a service bound only to `127.0.0.1` in B by connecting to `127.0.0.1` from A.
+- A normal network interface resides in **one network namespace at a time**. Interfaces can be moved into another namespace, or namespaces can be connected via `veth` pairs.
+- A new namespace typically has an `lo` interface that starts down and must be brought up; it has no automatic Internet egress, default route, or working DNS.
+- Sharing the same kernel means kernel vulnerabilities, overly broad privileges, or namespace manipulation rights can weaken isolation boundaries.
 
-## 2. Đối tượng TCP/IP nào được tách riêng?
+## 2. Which TCP/IP Objects Are Isolated?
 
-| Đối tượng | Trong network namespace | Hệ quả vận hành và bảo mật |
+| Object | Inside a Network Namespace | Operational and Security Implications |
 | --- | --- | --- |
-| Interface mạng | Mỗi namespace nhìn thấy interface được gắn cho mình, gồm `lo`, `veth`, interface vật lý nếu được chuyển vào. | Không thấy interface của namespace khác theo giao diện mạng thông thường. |
-| Địa chỉ IPv4/IPv6 | Gắn với interface thuộc namespace đó. | Hai namespace có thể sử dụng dải địa chỉ giống nhau nếu thiết kế kết nối phù hợp. |
-| Bảng route và policy routing | Mỗi namespace có tuyến và quy tắc định tuyến riêng. | Route trong host không tự xuất hiện trong namespace mới. |
-| Neighbor cache | ARP (IPv4) và Neighbor Discovery (IPv6) gắn với ngữ cảnh mạng tương ứng. | Phân tích địa chỉ MAC/IP phải đúng namespace. |
-| Socket TCP/UDP và cổng lắng nghe | Socket thuộc ngữ cảnh mạng mà nó được tạo; phạm vi bind/port có tính theo namespace. | `ss -lntup` cần chạy đúng namespace để quan sát dịch vụ. |
-| Interface loopback | Mỗi namespace có `lo` riêng. | `localhost` của A khác `localhost` của B. |
-| Firewall/netfilter | Nhiều bảng, chain, trạng thái conntrack và quy tắc được duy trì theo namespace. | Chính sách bên trong namespace và chính sách tại host/bridge có thể ảnh hưởng các đoạn đường đi khác nhau. |
-| Trạng thái TCP/IP khác | Nhiều sysctl `net.*`, thiết lập protocol, thiết bị tunnel có phạm vi theo namespace. | Cần xác minh từng sysctl/thiết bị thay vì mặc định mọi tham số đều độc lập. |
-| Process/PID, file system, user identity | **Không được cô lập chỉ bằng network namespace.** | Cần PID, mount, user namespace, cgroups và cơ chế bảo vệ khác theo mô hình triển khai. |
-| Tệp cấu hình như `/etc/resolv.conf` | Là tệp trên file system; không tự tách chỉ vì tạo netns. | DNS có thể bị cấu hình nhầm khi ứng dụng dùng resolver chung. |
+| Network interfaces | Each namespace sees only interfaces attached to it, including `lo`, `veth`, or moved physical NICs. | Interfaces in other namespaces are not visible via normal interface listings. |
+| IPv4/IPv6 addresses | Bound to interfaces inside that namespace. | Two namespaces can even use identical IP ranges if connectivity is designed accordingly. |
+| Routing & policy routing tables | Each namespace has its own routes and routing rules. | Host routes do not automatically appear inside a new namespace. |
+| Neighbor cache | ARP (IPv4) and Neighbor Discovery (IPv6) are scoped to that network context. | MAC/IP analysis must run in the exact namespace. |
+| TCP/UDP sockets & listeners | Sockets belong to the network context where created; bind/port scopes are per-namespace. | `ss -lntup` must run inside the right namespace to observe services. |
+| Loopback interface | Each namespace has its own `lo`. | A's `localhost` differs from B's `localhost`. |
+| Firewall/netfilter | Many tables, chains, conntrack state, and rules are maintained per namespace. | Policies inside the namespace and on the host/bridge can affect different segments of the path. |
+| Other TCP/IP state | Many `net.*` sysctls, protocol settings, and tunnel devices are namespace-scoped. | Verify individual sysctls/devices rather than assuming every parameter is independent. |
+| Process/PID, filesystem, user identity | **Not isolated by network namespaces alone.** | Require PID, mount, user namespaces, cgroups, and other protections per deployment model. |
+| Config files like `/etc/resolv.conf` | Filesystem objects; not automatically separated just by creating a netns. | DNS may be misconfigured if apps share a common resolver file. |
 
-Khi quan sát bằng `/proc/<PID>/ns/net`, những tiến trình cùng network namespace thường có định danh inode namespace tương ứng. Đây là cách biết tiến trình đang thuộc không gian mạng nào, kể cả khi namespace không có tên được tạo bằng `ip netns add`.
+When inspecting `/proc/<PID>/ns/net`, processes in the same network namespace share the same namespace inode identifier. This shows which network space a process belongs to, even for unnamed namespaces not created via `ip netns add`.
 
-### Tách giao diện khác với tách tiến trình
+### Interface Separation vs. Process Separation
 
-`ip netns` cung cấp **tên tiện dụng** cho các network namespace được quản lý. Trong khi đó, tiến trình có thể được đặt vào một namespace không có tên qua runtime container hoặc API. Vì vậy danh sách `ip netns list` không nhất thiết hiển thị *tất cả* namespace mà kernel hiện có.
+`ip netns` provides **convenient names** for managed network namespaces. Meanwhile, processes can be placed into unnamed namespaces by container runtimes or APIs. Thus `ip netns list` does not necessarily list *all* network namespaces currently alive in the kernel.
 
-Một namespace cũng có thể tiếp tục tồn tại khi còn tiến trình hoặc tham chiếu giữ nó, dù tên quản lý đã bị xóa. Khi dọn dẹp, cần biết tiến trình nào còn đang chạy trong namespace.
+A namespace also remains alive as long as any process or reference holds it open, even if its management name was deleted. Before cleanup, check which processes are still running inside the namespace.
 
-## 3. Network namespace liên quan gì đến ngăn xếp TCP/IP?
+## 3. How Do Network Namespaces Relate to the TCP/IP Stack?
 
-Network namespace thay đổi **bối cảnh xử lý** của gói tin: interface nhận gói, route được tra cứu, quy tắc firewall được xét, neighbor nào được phân giải và socket nào có thể nhận gói. Nó không định nghĩa lại IP hay TCP.
+A network namespace changes the **processing context** of packets: which interface receives the packet, which routing table is consulted, which firewall rules apply, which neighbors are resolved, and which sockets can receive traffic. It does not redefine IP or TCP.
 
-Với một gói từ chương trình trong namespace A:
+For a packet sent by a program in namespace A:
 
-1. Ứng dụng tạo socket và gửi dữ liệu; kernel dùng ngữ cảnh mạng liên quan đến socket.
-2. Ngăn xếp IP tra cứu địa chỉ đích, policy routing, route và interface đi ra **của A**.
-3. Nếu đích đi qua interface `veth`, gói được chuyển sang đầu bên kia của cặp `veth`.
-4. Đầu đối diện có thể nằm ở namespace host, nơi bridge, router, firewall hoặc tunnel tiếp tục xử lý gói.
-5. Sau khi qua đường nối đến namespace B, kernel xử lý ở giao diện của B, áp dụng chính sách liên quan và đưa đến socket phù hợp tại B.
+1. The app opens a socket and sends data; the kernel uses the socket's network context.
+2. The IP stack looks up the destination address, policy routing, routes, and outgoing interface **of A**.
+3. If the destination goes out a `veth` interface, the packet emerges at the other end of the `veth` pair.
+4. The peer end may sit in the host namespace, where a bridge, router, firewall, or tunnel handles the packet next.
+5. After crossing to namespace B, the kernel processes the packet on B's interface, applies relevant policies, and delivers it to B's socket.
 
-Một chi tiết rất quan trọng: nếu A **không có route** đến địa chỉ đích, việc host có thể route đến đích đó không đủ để kết nối thành công. A cần route ra gateway hoặc mạng đích của riêng nó; sau đó gateway/host cần xử lý gói theo chính sách.
+A crucial detail: if A **has no route** to the destination IP, the fact that the host can route to it is insufficient. A needs its own route to a gateway or destination network; the gateway/host then forwards per policy.
 
-### `localhost` là riêng cho từng namespace
+### `localhost` Is Private to Each Namespace
 
-Giả sử tiến trình A bind `127.0.0.1:9000` trong namespace A. Khi tiến trình B ở namespace B kết nối `127.0.0.1:9000`, B chỉ tìm dịch vụ trong namespace B. B sẽ không tới dịch vụ A, dù cùng host vật lý.
+Suppose process A binds `127.0.0.1:9000` inside namespace A. When process B in namespace B connects to `127.0.0.1:9000`, B looks only inside namespace B. B will not reach service A, even on the same physical host.
 
-Nếu muốn B truy cập A, phải có giao diện kết nối, địa chỉ có thể định tuyến và dịch vụ A bind tới địa chỉ phù hợp, đồng thời firewall cho phép. Việc bind `0.0.0.0` trong A là bind trên **mọi địa chỉ IPv4 hiện có của A**, không có nghĩa tự động công khai trên mọi interface của host.
+For B to reach A, there must be a connecting interface, routable addresses, A bound to an appropriate address, and firewall rules permitting the flow. Binding `0.0.0.0` inside A binds **all IPv4 addresses present in A**, not all host interfaces automatically.
 
-## 4. Veth: sợi dây ảo nối hai namespace
+## 4. Veth: The Virtual Cable Linking Two Namespaces
 
-`veth` (*virtual Ethernet*) là một **cặp interface Ethernet ảo**. Gói đi vào một đầu sẽ xuất hiện ở đầu còn lại. Mỗi đầu có thể nằm trong namespace khác nhau.
+`veth` (*virtual Ethernet*) is a **pair of virtual Ethernet interfaces**. A packet entering one end emerges on the other end. Each end can reside in a different namespace.
 
 ```text
-Namespace A                   Namespace host                   Namespace B
- 10.200.0.11                      Linux bridge                  10.200.0.12
-    │                                 br-nslab                        │
+Namespace A                   Host Namespace                   Namespace B
+ 10.200.0.11                    Linux bridge                   10.200.0.12
+    │                             br-nslab                         │
  veth-ns-a ──[veth pair]── vh-ns-a ──┬── vh-ns-b ──[veth pair]── veth-ns-b
                                      │
-                              Chuyển tiếp Ethernet
+                            Ethernet forwarding
 ```
 
-Một `veth` đôi cho phép nối điểm tới điểm; Linux bridge có thể gắn nhiều đầu `veth` để tạo một miền L2. Nếu dùng router L3 ở host thay vì bridge, các namespace có thể sử dụng các subnet riêng; lúc đó cần route và có thể cần bật IPv4/IPv6 forwarding ở nơi đóng vai trò router.
+A `veth` pair provides a point-to-point link; a Linux bridge can attach multiple `veth` ends to form a Layer 2 domain. If using an L3 router on the host instead of a bridge, namespaces can use separate subnets; that requires routes and typically enabling IPv4/IPv6 forwarding wherever routing occurs.
 
-### `veth` và bridge không phải firewall
+### `veth` and Bridges Are Not Firewalls
 
-Bridge học MAC và chuyển frame Ethernet theo bảng FDB. Việc các interface cùng bridge là một **đường kết nối** giữa các namespace, không tự bảo đảm rằng máy này bị chặn truy cập máy kia.
+Bridges learn MACs and forward Ethernet frames using an FDB table. Placing interfaces on the same bridge creates a **connectivity path** between namespaces—it does not block one host from accessing another.
 
-Để kiểm soát truy cập, cần áp dụng chính sách tại các vị trí thực sự nhìn thấy đường đi: firewall trong namespace, host firewall, cơ chế lọc trên bridge, eBPF, hoặc distributed firewall/CNI. Trên Linux, lưu lượng bridge có thể đi qua các netfilter hook khác nhau tùy cấu hình và module như `br_netfilter`; không nên kết luận mọi gói bridge đều đi qua chain IPv4 `FORWARD` của host.
+To enforce access control, apply policies where traffic actually passes: firewalls inside namespaces, host firewalls, bridge filtering, eBPF, or distributed/CNI firewalls. On Linux, bridged traffic traverses different netfilter hooks depending on configuration and modules such as `br_netfilter`; do not assume all bridged packets pass through the host's IPv4 `FORWARD` chain.
 
-## 5. Lab: tạo hai network namespace và kiểm tra kết nối
+## 5. Lab: Creating Two Network Namespaces and Testing Connectivity
 
-Mô hình bên dưới phục vụ học tập trên **máy Linux hoặc VM lab mà bạn có quyền quản trị**. Các lệnh tạo và xóa những namespace/interface thử nghiệm; không chạy trên host sản xuất nếu chưa rà soát tên và các thành phần hiện có. Chúng yêu cầu quyền `root` hoặc capability thích hợp như `CAP_NET_ADMIN`.
+The setup below is for study on a **Linux machine or lab VM you are authorized to administer**. Commands create and delete test namespaces/interfaces; do not run on production hosts without checking existing names and components. They require `root` privileges or capabilities such as `CAP_NET_ADMIN`.
 
-Mục tiêu: tạo namespace `ns-lab-a`, `ns-lab-b` và bridge `br-nslab` trong host; nối mỗi namespace tới bridge bằng một cặp `veth`, đặt hai IP trong cùng mạng `10.200.0.0/24`, sau đó ping từ A sang B. Đây là mạng lab nội bộ; ví dụ **không thiết lập Internet/NAT**.
+Goal: create namespaces `ns-lab-a`, `ns-lab-b`, and bridge `br-nslab` on the host; link each namespace to the bridge with a `veth` pair, assign two IPs in `10.200.0.0/24`, and ping from A to B. This is an internal lab network; the example **does not configure Internet/NAT**.
 
-### 5.1. Sơ đồ mục tiêu
+### 5.1. Target Topology
 
 ```mermaid
 flowchart LR
     subgraph A["Network namespace ns-lab-a"]
-       APP1["Socket ứng dụng"]
+       APP1["Application socket"]
        V1["veth-ns-a<br/>10.200.0.11/24"]
        APP1 --> V1
     end
     subgraph HOST["Host network namespace"]
        H1["vh-ns-a"]
-       BR["br-nslab<br/>Linux bridge L2"]
+       BR["br-nslab<br/>L2 Linux bridge"]
        H2["vh-ns-b"]
        H1 --- BR --- H2
     end
     subgraph B["Network namespace ns-lab-b"]
        V2["veth-ns-b<br/>10.200.0.12/24"]
-       APP2["Socket ứng dụng"]
+       APP2["Application socket"]
        V2 --> APP2
     end
     V1 <--> H1
     H2 <--> V2
 ```
 
-### 5.2. Tạo namespace và bridge
+### 5.2. Create Namespaces and Bridge
 
-Các lệnh dưới đây giả định bạn chạy shell với quyền quản trị; nếu chưa có, sử dụng phương thức nâng quyền được phép trong lab.
+Commands below assume a privileged shell; otherwise use an authorized elevation method in your lab.
 
 ```bash
-# Tạo hai network namespace có tên
+# Create two named network namespaces
 sudo ip netns add ns-lab-a
 sudo ip netns add ns-lab-b
 
-# Tạo Linux bridge trong network namespace của host
+# Create a Linux bridge in the host network namespace
 sudo ip link add br-nslab type bridge
 sudo ip link set br-nslab up
 
-# Kiểm tra danh sách namespace
+# Verify namespace list
 ip netns list
 ```
 
-Sau khi tạo, các namespace chưa có kết nối với bridge. Mỗi namespace có interface loopback riêng, thường đang ở trạng thái `DOWN`.
+Right after creation, the namespaces are not connected to the bridge yet. Each namespace has its own loopback interface, typically in `DOWN` state.
 
-### 5.3. Tạo hai cặp `veth` và gắn vào bridge
+### 5.3. Create Two `veth` Pairs and Attach to Bridge
 
 ```bash
-# Cặp veth cho namespace A
+# veth pair for namespace A
 sudo ip link add veth-ns-a type veth peer name vh-ns-a
 sudo ip link set veth-ns-a netns ns-lab-a
 sudo ip link set vh-ns-a master br-nslab
 sudo ip link set vh-ns-a up
 
-# Cặp veth cho namespace B
+# veth pair for namespace B
 sudo ip link add veth-ns-b type veth peer name vh-ns-b
 sudo ip link set veth-ns-b netns ns-lab-b
 sudo ip link set vh-ns-b master br-nslab
 sudo ip link set vh-ns-b up
 ```
 
-Đầu `veth-ns-a` giờ thuộc namespace A nên không xuất hiện trong `ip link show` của host; muốn xem phải chạy lệnh trong A. Tương tự với B. Hai đầu `vh-ns-a` và `vh-ns-b` nằm phía host, làm cổng trên bridge.
+The `veth-ns-a` end now resides inside namespace A and no longer appears in the host's `ip link show`; inspect it by running commands inside A. Same for B. Both `vh-ns-a` and `vh-ns-b` remain on the host side as bridge ports.
 
-### 5.4. Cấu hình loopback, IP và bật interface
+### 5.4. Configure Loopback, IPs, and Bring Interfaces Up
 
 ```bash
 # Namespace A
@@ -205,64 +205,64 @@ sudo ip netns exec ns-lab-b ip addr add 10.200.0.12/24 dev veth-ns-b
 sudo ip netns exec ns-lab-b ip link set veth-ns-b up
 ```
 
-Đặt IP có prefix `/24` làm kernel tự tạo connected route cho `10.200.0.0/24` trong mỗi namespace. Vì hai máy ở cùng subnet L2 nối bởi bridge, lab này **không cần default route, bật IP forwarding ở host hay NAT**.
+Assigning an IP with a `/24` prefix makes the kernel automatically create a connected route for `10.200.0.0/24` in each namespace. Since both hosts sit on the same L2 subnet linked by a bridge, this lab **needs no default route, host IP forwarding, or NAT**.
 
-### 5.5. Quan sát ngăn xếp TCP/IP riêng của từng namespace
+### 5.5. Inspect Each Namespace's Independent TCP/IP Stack
 
 ```bash
-# Kiểm tra địa chỉ, route, neighbor và socket trong namespace A
+# Inspect addresses, routes, neighbors, and sockets in namespace A
 sudo ip netns exec ns-lab-a ip -brief address
 sudo ip netns exec ns-lab-a ip route
 sudo ip netns exec ns-lab-a ip neigh
 sudo ip netns exec ns-lab-a ss -lntu
 
-# Thử kết nối từ A sang B
+# Test connectivity from A to B
 sudo ip netns exec ns-lab-a ping -c 3 10.200.0.12
 
-# Xem lại neighbor cache sau khi trao đổi lưu lượng
+# Re-check neighbor cache after traffic exchange
 sudo ip netns exec ns-lab-a ip neigh show
 
-# Quan sát cổng bridge tại host
+# Inspect bridge ports on the host
 bridge link show
 ```
 
-Kết quả mong đợi: có route trực tiếp tới `10.200.0.0/24` qua `veth-ns-a`, ping tới `10.200.0.12` thành công nếu môi trường không có policy bổ sung ngăn ICMP, và neighbor cache trong A có thể xuất hiện MAC của B.
+Expected result: a direct route to `10.200.0.0/24` via `veth-ns-a`, ping to `10.200.0.12` succeeds unless additional lab policies block ICMP, and A's neighbor cache shows B's MAC.
 
-Thử quan sát loopback trong hai namespace:
+Try inspecting loopback inside both namespaces:
 
 ```bash
 sudo ip netns exec ns-lab-a ip address show lo
 sudo ip netns exec ns-lab-b ip address show lo
 ```
 
-Cả hai đều có `lo`, nhưng đây là hai interface khác nhau. Bạn có thể dùng `ip netns exec ns-lab-a ss -lnt` và lệnh tương tự với B để so sánh danh sách TCP listener; mặc định chưa có dịch vụ ứng dụng nào được tạo bởi lab.
+Both have `lo`, yet they are separate interfaces. You can run `ip netns exec ns-lab-a ss -lnt` and the equivalent in B to compare TCP listeners; by default no app services were started by the lab.
 
-### 5.6. Quan sát đường gói tin
+### 5.6. Observe the Packet Path
 
-Nếu máy lab có `tcpdump` và bạn được phép thu thập gói, mở terminal thứ nhất:
+If the lab host has `tcpdump` and you are authorized to capture packets, open Terminal 1:
 
 ```bash
 sudo tcpdump -ni vh-ns-a icmp
 ```
 
-Trong terminal thứ hai:
+In Terminal 2:
 
 ```bash
 sudo ip netns exec ns-lab-a ping -c 3 10.200.0.12
 ```
 
-Tại đầu `vh-ns-a` ở host, bạn có thể quan sát request/reply ICMP đi qua cặp `veth`. Nếu không thấy gói, kiểm tra interface capture đúng, trạng thái `UP`, bridge membership và cơ chế offload/filter tại môi trường lab. Trên những hệ thống có traffic thực, packet capture có thể chứa dữ liệu nhạy cảm; chỉ thu thập trong phạm vi được cấp quyền.
+At host-side `vh-ns-a`, you can observe ICMP requests/replies traversing the `veth` pair. If no packets appear, verify the capture interface, `UP` state, bridge membership, and any offload/filter mechanisms in the lab. On systems carrying real traffic, packet captures may contain sensitive data; capture only within authorized scope.
 
-### 5.7. Dọn dẹp đúng các tài nguyên của lab
+### 5.7. Clean Up Lab Resources Properly
 
-Thoát mọi shell/tiến trình đang chạy trong `ns-lab-a` và `ns-lab-b` trước khi xóa. Có thể kiểm tra:
+Exit any shells/processes running inside `ns-lab-a` and `ns-lab-b` before deleting them. Check with:
 
 ```bash
 sudo ip netns pids ns-lab-a
 sudo ip netns pids ns-lab-b
 ```
 
-Khi không còn tiến trình lab đang dùng các namespace, xóa chúng rồi xóa bridge:
+Once no lab processes hold the namespaces, delete them and remove the bridge:
 
 ```bash
 sudo ip netns del ns-lab-a
@@ -270,273 +270,272 @@ sudo ip netns del ns-lab-b
 sudo ip link del br-nslab
 ```
 
-Khi interface `veth` trong namespace bị hủy, cặp `veth` tương ứng cũng bị dỡ. Nếu vẫn còn tiến trình giữ namespace, `ip netns del` có thể xóa tên quản lý nhưng namespace chưa bị giải phóng hoàn toàn ngay. Không giết tiến trình hoặc xóa namespace khác không thuộc lab.
+Destroying the `veth` inside a namespace automatically tears down its peer `veth` end. If a process still holds a namespace reference, `ip netns del` removes the management name while the namespace remains alive until processes exit. Never kill processes or delete namespaces not belonging to the lab.
 
-## 6. Từ L2 đến L3: khi nào cần routing và NAT?
+## 6. From L2 to L3: When Are Routing and NAT Needed?
 
-Lab trên dùng một bridge L2, vì vậy các IP cùng `10.200.0.0/24` có thể trao đổi trực tiếp qua ARP và forwarding Ethernet. Trong hệ thống thực, hai namespace có thể ở **khác subnet**, ví dụ A `10.201.1.0/24` và B `10.201.2.0/24`. Khi đó cần một router hoặc gateway, cùng tuyến đi và tuyến về phù hợp.
+The lab above uses an L2 bridge, so IPs in `10.200.0.0/24` communicate directly via ARP and Ethernet forwarding. In real systems, two namespaces may be in **different subnets**, e.g., A `10.201.1.0/24` and B `10.201.2.0/24`. That requires a router or gateway along with valid outbound and return routes.
 
-Nếu host làm router, cần:
+If the host acts as router, you need:
 
-1. Interface phía host trong từng subnet hoặc router/tunnel phù hợp; chỉ có một bridge không tự tạo gateway L3.
-2. Route trong mỗi namespace hướng tới gateway và route trở về phía đích.
-3. IP forwarding được bật ở namespace thực sự đóng vai trò chuyển tiếp.
-4. Firewall cho phép lưu lượng `FORWARD` cần thiết, gồm cả chiều phản hồi phù hợp stateful policy.
+1. Host-side interfaces in each subnet or an appropriate router/tunnel; a bridge alone does not create an L3 gateway.
+2. Routes inside each namespace pointing to the gateway, plus return routes toward destinations.
+3. IP forwarding enabled in the namespace performing routing.
+4. Firewall policies permitting required `FORWARD` flows, including return paths under stateful policies.
 
-**NAT không bắt buộc** để hai subnet nội bộ nói chuyện với nhau nếu chúng định tuyến được. NAT thường được dùng khi nhiều namespace dùng địa chỉ private cần truy cập Internet qua IP nguồn của host, hoặc khi cần xử lý trùng địa chỉ/điều kiện mạng cụ thể. Cả NAT lẫn tunnel không thay thế được phân quyền và firewall.
+**NAT is not mandatory** for two internal subnets to communicate if they are mutually routable. NAT is commonly used when private-addressed namespaces need Internet access via the host's source IP, or to resolve address overlaps/specific network constraints. Neither NAT nor tunnels replace authorization and firewalls.
 
-Ví dụ luồng đơn giản trong mô hình có gateway là:
+Simple flow in a gateway setup:
 
 ```text
-Tiến trình A
-   │  Gói IP nguồn 10.201.1.11, đích 10.201.2.12
-Namespace A: chọn default route hoặc route đích
+Process A
+   │  IP packet src 10.201.1.11, dst 10.201.2.12
+Namespace A: select default route or target route
    │
-veth A → Router/Gateway trong host hoặc namespace router
-   │  Route lookup + policy FORWARD + (NAT nếu thiết kế có)
+veth A → Router/Gateway on host or router namespace
+   │  Route lookup + FORWARD policy + (NAT if designed)
 veth B
    │
-Namespace B: policy tại đầu nhận → socket ứng dụng B
+Namespace B: receive-side policy → app B socket
 ```
 
-Một chiều có route chưa đủ: firewall stateful, route trở về hoặc các chính sách NAT/conntrack có thể khiến kết nối thất bại. Khi đọc log phải phân biệt gói trước NAT và sau NAT, interface nhận và interface gửi, cũng như namespace đang giữ bảng conntrack.
+Having a route in one direction is insufficient: stateful firewalls, missing return routes, or NAT/conntrack rules can break connectivity. When reading logs, distinguish pre-NAT from post-NAT packets, incoming vs. outgoing interfaces, and which namespace owns the conntrack table.
 
-## 7. DNS trong network namespace: điểm rất dễ hiểu sai
+## 7. DNS in Network Namespaces: An Easily Misunderstood Point
 
-Network namespace quản lý giao diện và đường đi của gói DNS, nhưng **không tự tạo một file `/etc/resolv.conf` riêng**. Trình resolver trong ứng dụng vẫn đọc các tệp cấu hình theo filesystem/mount namespace mà tiến trình nhìn thấy.
+A network namespace governs interfaces and DNS packet routing, yet **does not create a separate `/etc/resolv.conf` file**. Application resolvers still read config files from the filesystem/mount namespace visible to the process.
 
-Công cụ `ip netns exec <tên>` của iproute2 có cơ chế hỗ trợ cấu hình theo namespace: các tệp ở `/etc/netns/<tên>/` có thể được đưa vào vị trí tương ứng trong `/etc` của tiến trình chạy lệnh thông qua mount namespace. Khi dùng container runtime, DNS có thể được cấu hình theo cách khác.
+The iproute2 utility `ip netns exec <name>` includes per-namespace config support: files under `/etc/netns/<name>/` are bind-mounted over `/etc` for the executed command via a mount namespace. Container runtimes configure DNS through their own mechanisms.
 
-Những lỗi thường gặp:
+Common mistakes:
 
-- Namespace đã ping được IP nhưng không phân giải được tên do resolver trỏ tới địa chỉ không thể tiếp cận.
-- `127.0.0.53` hoặc `127.0.0.1` trong `resolv.conf` chỉ có ý nghĩa nếu DNS stub thực sự lắng nghe tại loopback của **chính namespace đó** (hoặc có cơ chế phù hợp).
-- Namespace có route tới DNS nhưng firewall/ACL chặn UDP/TCP 53, DNS-over-TLS/HTTPS hoặc lưu lượng resolver khác.
-- Khi kết nối VPN hoặc overlay, split DNS, domain search và route tới DNS nội bộ có thể cần cấu hình riêng.
+- A namespace can ping IPs yet cannot resolve names because the resolver points to an unreachable address.
+- `127.0.0.53` or `127.0.0.1` in `resolv.conf` works only if a DNS stub actually listens on loopback inside **that exact namespace** (or another routing mechanism exists).
+- The namespace has a route to DNS yet a firewall/ACL blocks UDP/TCP 53, DNS-over-TLS/HTTPS, or other resolver traffic.
+- Over VPNs or overlays, split DNS, search domains, and routes to internal DNS may require separate setup.
 
-Quy trình kiểm tra: xác định DNS server mà tiến trình đọc được; kiểm tra đường tới IP DNS từ đúng namespace; xác minh resolver đang chạy ở đâu; cuối cùng đối chiếu chính sách bảo vệ DNS và log liên quan. Không tự chỉnh DNS của host để chữa một namespace khi chưa biết nơi cấu hình được quản lý.
+Inspection steps: check which DNS server the process reads; test reachability to that DNS IP from inside the exact namespace; verify where the resolver is actually listening; then check DNS security policies and logs. Do not edit host DNS blindly to fix one namespace without knowing where config is managed.
 
-## 8. Tích hợp với container, Kubernetes và cloud
+## 8. Integration with Containers, Kubernetes, and Cloud
 
-### 8.1. Container
+### 8.1. Containers
 
-Một container runtime có thể tạo network namespace cho container rồi đưa một đầu `veth` vào đó, cấu hình địa chỉ IP, route và kết nối đầu còn lại tới bridge, router, overlay hoặc mạng cloud. Tuy nhiên, **container không chỉ là network namespace**: PID namespace, mount namespace, user namespace, cgroups, seccomp, AppArmor/SELinux và cấu hình capability cùng góp phần cô lập.
+A container runtime can create a network namespace for a container, place one `veth` end inside it, assign IP and routes, and attach the other end to a bridge, router, overlay, or cloud network. Still, **a container is more than a network namespace**: PID namespaces, mount namespaces, user namespaces, cgroups, seccomp, AppArmor/SELinux, and capability limits all contribute to isolation.
 
-Hai container có thể có namespace mạng riêng, hoặc được cấu hình để **chia sẻ một network namespace**. Khi chia sẻ, chúng nhìn thấy cùng interface, địa chỉ và phạm vi cổng TCP/UDP; `localhost` và các listener cũng nằm trong mạng chung đó.
+Two containers can have separate network namespaces or be configured to **share one network namespace**. When shared, they share interfaces, IPs, and TCP/UDP port space; `localhost` and listeners reside in that common network.
 
 ### 8.2. Kubernetes
 
-Trong mô hình pod thông dụng, các container cùng một **Pod** chia sẻ network namespace, địa chỉ IP pod và port space. Sidecar và ứng dụng chính có thể giao tiếp qua `localhost`. Các Pod khác nhau thường có không gian mạng riêng, dù đường chuyển tiếp cụ thể phụ thuộc CNI.
+In the standard Pod model, containers within one **Pod** share a network namespace, Pod IP, and port space. Sidecars and main apps can talk over `localhost`. Different Pods normally have separate network spaces, though exact forwarding depends on the CNI.
 
-Ví dụ:
+Examples:
 
-- Container A trong Pod P bind `127.0.0.1:15000`; container B **cùng Pod P** có thể kết nối tới endpoint đó.
-- Container của Pod Q không thể coi `127.0.0.1:15000` là dịch vụ của Pod P; nó nhìn thấy loopback của Q.
-- Hai container trong cùng Pod P không thể cùng bind cùng một địa chỉ/cổng TCP một cách thông thường; chúng chia sẻ port space của Pod.
+- Container A in Pod P binds `127.0.0.1:15000`; Container B **in the same Pod P** can connect to that endpoint.
+- A container in Pod Q cannot treat `127.0.0.1:15000` as Pod P's service; it sees Q's own loopback.
+- Two containers in the same Pod P normally cannot bind the same TCP IP/port; they share Pod P's port space.
 
-Có nhiều CNI triển khai mạng Pod bằng route trực tiếp, bridge, overlay như VXLAN/Geneve hoặc eBPF. **Network namespace không quyết định CNI sử dụng overlay**; đó là hai cơ chế ở tầng khác nhau. Kubernetes `NetworkPolicy` cũng không tự có hiệu lực nếu CNI không hỗ trợ thực thi, và phạm vi bảo vệ phụ thuộc chính sách và datapath cụ thể.
+CNIs implement Pod networking via direct routing, bridges, overlays like VXLAN/Geneve, or eBPF. **Network namespaces do not dictate whether a CNI uses an overlay**; they operate at different layers. Likewise, Kubernetes `NetworkPolicy` has no effect if the CNI does not enforce it, and exact protection depends on the policy and datapath.
 
-Chế độ `hostNetwork: true` làm Pod dùng namespace mạng của node; đây là khác biệt quan trọng về địa chỉ, cổng và bề mặt tấn công. Việc tiến trình Pod có thể quản trị mạng host hay không còn phụ thuộc đặc quyền/capability và nhiều lớp bảo vệ khác.
+`hostNetwork: true` places a Pod into the node's network namespace—a major difference in addressing, ports, and attack surface. Whether a Pod process can reconfigure host networking also depends on privileges/capabilities and other defense layers.
 
-### 8.3. Overlay, VPN và cloud
+### 8.3. Overlays, VPNs, and Cloud
 
-Network namespace hoạt động **bên trong một kernel Linux**. Overlay như VXLAN/Geneve, VPN như WireGuard/IPsec hoặc mạng ảo do cloud điều khiển có thể cung cấp đường kết nối giữa các host/site. Một giao diện tunnel có thể được tạo hoặc chuyển vào network namespace, nhưng tunnel vẫn cần underlay reachability và chính sách bảo mật.
+Network namespaces operate **inside one Linux kernel**. Overlays like VXLAN/Geneve, VPNs like WireGuard/IPsec, or cloud virtual networks connect across hosts/sites. A tunnel interface can be created in or moved into a network namespace, though the tunnel still relies on underlay reachability and security policies.
 
-Ví dụ một Pod ở node A có namespace mạng riêng, chuyển gói qua `veth`/CNI; node A có thể đóng gói gói đó vào VXLAN để đi qua IP fabric tới node B. Như vậy có nhiều lớp:
+For example, a Pod on Node A has its own netns, sending packets out `veth`/CNI; Node A may encapsulate them into VXLAN across an IP fabric to Node B. Multiple layers apply:
 
 ```text
-Ứng dụng → TCP/IP trong network namespace của Pod
-         → veth / policy CNI
-         → tunnel overlay (nếu CNI sử dụng)
-         → IP underlay giữa node A và node B
-         → giải tunnel → veth / network namespace Pod đích
+Application → TCP/IP inside Pod's network namespace
+            → veth / CNI policy
+            → overlay tunnel (if used by CNI)
+            → underlay IP between Node A and Node B
+            → decapsulation → veth / target Pod network namespace
 ```
 
-Vì thế khi phân tích lưu lượng, cần tách rõ `Pod IP`, `node IP`, interface veth, tunnel endpoint và chính sách thực sự xử lý gói ở mỗi chặng.
+Thus, when analyzing traffic, separate `Pod IP`, `node IP`, veth interfaces, tunnel endpoints, and the policies enforced at each hop.
 
-## 9. Network namespace có phải ranh giới bảo mật hoàn chỉnh?
+## 9. Is a Network Namespace a Complete Security Boundary?
 
-**Không.** Nó làm giảm mức độ một tiến trình nhìn thấy và tương tác trực tiếp với ngăn xếp mạng khác, nhưng có thể có nhiều đường kết nối hợp lệ hoặc bị cấu hình quá rộng. Khả năng cô lập và tác động của một tiến trình còn phụ thuộc quyền, kernel và các lớp bảo vệ còn lại.
+**No.** It narrows what a process can see and interact with directly on other network stacks, yet valid or overly permissive connectivity paths may still exist. Actual isolation and blast radius also depend on privileges, the kernel, and remaining security layers.
 
-| Giả định dễ sai | Thực tế cần kiểm tra |
+| Common Fallacy | Reality to Verify |
 | --- | --- |
-| “Khác namespace thì không thể giao tiếp.” | `veth`, bridge, route, VPN, overlay, proxy hoặc socket/IPC được cấu hình có thể tạo đường trao đổi dữ liệu. |
-| “Namespace riêng nghĩa là đã phân đoạn mạng an toàn.” | Phân đoạn yêu cầu policy cụ thể cho nguồn, đích, giao thức, danh tính và lưu lượng east-west. |
-| “Mọi interface đều bị giấu nên host không thấy traffic.” | Host có thể quan sát tại đầu `veth`, bridge, tunnel hoặc điểm khác tùy datapath/quyền. |
-| “Có namespace riêng nên không cần phân quyền.” | Tiến trình có quyền/capability lớn hoặc cấu hình quản lý host quá rộng vẫn có thể làm thay đổi mạng. |
-| “Cổng 8080 của namespace A đã công khai từ Internet.” | Phải có đường route/NAT/proxy/service mapping và firewall phù hợp mới tới được từ ngoài. |
-| “Container có network namespace riêng thì đã an toàn.” | Cần bảo vệ kernel, capability, mount/user/PID namespace, image, secrets và workload policy. |
-| “Tên DNS trong namespace là riêng.” | Tệp resolver và dịch vụ DNS phải được bố trí hợp lý; netns chỉ điều khiển đường kết nối mạng. |
+| "Different namespaces cannot communicate." | Configured `veth`, bridges, routes, VPNs, overlays, proxies, or sockets/IPC can carry data between them. |
+| "Separate namespace means secure segmentation." | Segmentation requires explicit policies on sources, destinations, protocols, identities, and east–west flows. |
+| "Interfaces are hidden so the host can't see traffic." | Host may observe at `veth` peers, bridges, tunnels, or elsewhere depending on datapath/privileges. |
+| "Having a separate namespace removes the need for permissions." | Processes with broad capabilities or weak host management can alter networking. |
+| "Port 8080 in namespace A is already exposed to the Internet." | Appropriate routing/NAT/proxy/service mapping and firewall rules are needed for external reachability. |
+| "A container with its own netns is secure." | Must still harden kernel, capabilities, mount/user/PID namespaces, images, secrets, and workload policies. |
+| "DNS names inside a namespace are isolated." | Resolver files and DNS services must be arranged intentionally; netns only handles network paths. |
 
-### Đặc quyền và khả năng thao tác mạng
+### Privileges and Network Manipulation
 
-Tạo và quản trị interface, route hoặc firewall thường yêu cầu `CAP_NET_ADMIN` trong ngữ cảnh user namespace sở hữu network namespace, hoặc quyền tương ứng được hệ thống cho phép. `ip netns exec` thông thường cần khả năng nhập namespace và thực thi lệnh theo quyền hiện tại. Cơ chế user namespace cho phép một số mô hình không cần quyền root toàn hệ thống, nhưng không đồng nghĩa mọi thao tác tạo netns/veth đều được phép trong mọi môi trường.
+Creating and administering interfaces, routes, or firewalls generally requires `CAP_NET_ADMIN` within the user namespace owning the network namespace, or corresponding system permissions. `ip netns exec` typically requires permission to enter the namespace and execute commands under current privileges. User namespaces allow certain unprivileged models, though not every environment permits arbitrary netns/veth creation.
 
-Một workload được cấp `CAP_NET_ADMIN` có thể sửa route hoặc firewall trong namespace mà capability đó có hiệu lực; nếu được chia sẻ namespace mạng với workload khác, ảnh hưởng có thể lan tới những tiến trình chia sẻ. Với môi trường nhạy cảm, dùng least privilege, hạn chế host networking, bảo vệ API/runtime và tránh cấp capability mạng không cần thiết.
+A workload granted `CAP_NET_ADMIN` can alter routes or firewall rules inside the namespace where that capability applies; if sharing a network namespace with other workloads, changes affect all co-located processes. In sensitive environments, enforce least privilege, restrict host networking, harden runtime/API access, and avoid unneeded network capabilities.
 
-### Bề mặt tấn công nên đưa vào threat model
+### Attack Surface for Threat Modeling
 
-1. **Giao diện kết nối:** endpoint nào nối namespace vào host, mạng khác hoặc Internet?
-2. **Vùng tin cậy:** ai được phép đi qua bridge, router, gateway, Service và CNI policy?
-3. **Kiểm soát danh tính:** workload dùng token, quyền hệ điều hành hay identity nào để gọi dịch vụ đích?
-4. **Đặc quyền quản trị:** ai tạo namespace, chuyển interface, thêm route, thay firewall hoặc sửa cấu hình CNI?
-5. **Quan sát xâm nhập:** IDS/IPS đặt tại host/bridge/eBPF/Pod có thấy được traffic trước hoặc sau đóng gói/mã hóa không?
-6. **Hạn chế thoát ra ngoài:** workload có thể truy cập DNS, metadata endpoint của cloud, Internet và các mạng quản trị ở mức nào?
-7. **Giới hạn kernel chung:** có dùng policy giảm capability, syscall, file system và tài nguyên để hạn chế tác động khi tiến trình bị chiếm không?
+1. **Connectivity interfaces:** which endpoints bridge the namespace to the host, other networks, or the Internet?
+2. **Trust boundaries:** who is allowed across bridges, routers, gateways, Services, and CNI policies?
+3. **Identity controls:** which tokens, OS permissions, or workload identities authenticate service calls?
+4. **Admin privileges:** who can create namespaces, move interfaces, add routes, change firewalls, or edit CNI configs?
+5. **Intrusion visibility:** can IDS/IPS on the host/bridge/eBPF/Pod inspect traffic before or after encapsulation/encryption?
+6. **Egress restrictions:** to what extent can workloads reach DNS, cloud metadata endpoints, the Internet, and management networks?
+7. **Shared kernel limits:** are capabilities, syscalls, filesystems, and resources restricted to contain compromised processes?
 
-Với dịch vụ nhạy cảm, lớp kiểm soát cấp ứng dụng như xác thực, ủy quyền và TLS/mTLS vẫn quan trọng. Mạng riêng là một điều kiện của thiết kế bảo mật, không phải bằng chứng rằng request từ mạng đó đã đáng tin.
+For sensitive services, application-layer controls like authentication, authorization, and TLS/mTLS remain essential. Private networks are one condition of secure design, not proof that incoming requests are trustworthy.
 
-## 10. Firewall, conntrack và chính sách theo từng chặng
+## 10. Firewalls, Conntrack, and Per-Hop Policies
 
-Không có một “firewall namespace” duy nhất chi phối toàn bộ đường gói tin từ container đến Internet. Quy tắc có thể tồn tại tại nhiều điểm:
+No single "namespace firewall" governs the entire path from container to Internet. Rules can exist at multiple points:
 
-- **Trong namespace nguồn:** filter trên traffic đi ra, định tuyến nội bộ hoặc policy CNI thực thi ở endpoint.
-- **Tại host hoặc namespace router:** `FORWARD`, NAT, conntrack, bridge filtering, `tc`/eBPF; chính xác hook nào được dùng phụ thuộc datapath.
-- **Trong namespace đích:** lọc input hoặc egress/ingress policy ở interface đích.
-- **Ngoài host:** firewall vật lý, gateway cloud, security group, ACL, IDS/IPS và mạng đối tác.
+- **Inside source namespace:** outbound traffic filters, local routing, or endpoint-enforced CNI policy.
+- **At host or router namespace:** `FORWARD`, NAT, conntrack, bridge filtering, `tc`/eBPF; exact hooks depend on datapath.
+- **Inside destination namespace:** input filters or ingress/egress policies on the target interface.
+- **Off-host:** physical firewalls, cloud gateways, security groups, ACLs, IDS/IPS, and partner networks.
 
-Nhiều bảng/chain netfilter và trạng thái conntrack có **phạm vi theo network namespace**. Khi muốn đọc firewall của container, chạy lệnh với đúng namespace và quyền thích hợp; đọc `nft list ruleset` ở host không mặc nhiên phản ánh mọi rule trong namespace khác.
+Many netfilter tables/chains and conntrack state are **scoped per network namespace**. To inspect a container's firewall, run commands in the right namespace with proper privileges; `nft list ruleset` on the host does not automatically display rules in other namespaces.
 
-Ví dụ lệnh **chỉ đọc trạng thái**:
+**Read-only** inspection commands:
 
 ```bash
-# Hiển thị socket, route và quy tắc nftables trong namespace A
+# Display sockets, routes, and nftables rules inside namespace A
 sudo ip netns exec ns-lab-a ss -lntu
 sudo ip netns exec ns-lab-a ip route
 sudo ip netns exec ns-lab-a nft list ruleset
 
-# Hiển thị ruleset ở namespace host để đối chiếu
+# Display host ruleset for comparison
 sudo nft list ruleset
 ```
 
-Lệnh `nft` có thể chưa được cài, hoặc hệ thống đang dùng iptables/legacy backend, eBPF hay firewall do runtime quản lý. Không thấy rule trong namespace A **không đồng nghĩa** gói không bị lọc ở nơi khác. Đặt câu hỏi theo hướng “gói có đi qua hook/policy nào trên đường thực tế?” và xác nhận với counter/log.
+`nft` may not be installed, or the system may use iptables/legacy backends, eBPF, or runtime-managed firewalls. Seeing no rules inside namespace A **does not mean** packets are unfiltered elsewhere. Ask "which hooks/policies does the packet traverse along the actual path?" and verify with counters/logs.
 
-### Tình huống: namespace A không đi được Internet
+### Scenario: Namespace A Cannot Reach the Internet
 
-Đầu tiên kiểm tra A có địa chỉ và default route chưa; sau đó xem gateway có route/forwarding hay không, NAT có cần không, policy `FORWARD` có chặn không, DNS có hoạt động không. Nếu ping IP public được nhưng gọi tên miền lỗi, ưu tiên kiểm tra resolver và DNS path. Nếu dùng tunnel VPN/overlay, kiểm tra tuyến tới tunnel peer, tunnel state và MTU tương ứng.
+First verify A has an address and default route; next verify the gateway has routes and forwarding enabled, whether NAT is needed, whether `FORWARD` policy blocks traffic, and whether DNS works. If pinging a public IP works while domain names fail, inspect resolvers and DNS paths. Over VPN/overlay tunnels, check routes to the tunnel peer, tunnel state, and MTU.
 
-## 11. Quan sát mạng và xử lý sự cố từ đúng namespace
+## 11. Observing Networks and Troubleshooting from the Right Namespace
 
-Một lỗi thường gặp là chạy toàn bộ lệnh trên host rồi kết luận dịch vụ trong container không lắng nghe hoặc không có route. Do network namespace có bảng socket và route riêng, cần xác định **đúng namespace mà tiến trình thuộc về**.
+A common mistake is running all commands on the host and concluding a container service isn't listening or lacks routes. Because each network namespace maintains its own socket and routing tables, identify the **exact namespace the process belongs to**.
 
-### 11.1. Tìm network namespace của tiến trình
+### 11.1. Finding a Process's Network Namespace
 
-Nếu biết PID của một tiến trình thuộc quyền kiểm tra, có thể xem tham chiếu namespace:
+Given the PID of a process you are authorized to inspect, check its namespace reference:
 
 ```bash
-# Thay 12345 bằng PID thực của tiến trình trong phạm vi được quản trị
+# Replace 12345 with an actual PID within authorized scope
 readlink /proc/12345/ns/net
 
-# So sánh với namespace mạng của shell hiện tại
+# Compare with the current shell's network namespace
 readlink /proc/self/ns/net
 ```
 
-Kết quả thường có dạng `net:[inode]`. Nếu giống nhau, hai tiến trình có cùng network namespace tại thời điểm kiểm tra. Để xem trạng thái từ namespace của một tiến trình có thể dùng `nsenter` với quyền phù hợp:
+Output typically looks like `net:[inode]`. If identical, both processes share the same network namespace at inspection time. To inspect network state from inside that process's namespace, use `nsenter` with appropriate privileges:
 
 ```bash
-# Chỉ đọc cấu hình mạng trong netns của PID được phép quan sát
+# Read-only inspection inside the target PID's netns
 sudo nsenter --target 12345 --net ip -brief address
 sudo nsenter --target 12345 --net ip route
 sudo nsenter --target 12345 --net ss -lntup
 ```
 
-Khi chọn `nsenter --net`, tiến trình mới vào network namespace của PID được chỉ định; các namespace khác (mount/user/PID...) không tự động giống PID đó. Vì vậy đường dẫn file, danh sách PID hoặc quyền vẫn có thể khác với tiến trình gốc.
+With `nsenter --net`, the command enters only the target PID's network namespace; other namespaces (mount/user/PID...) do not automatically match that PID. File paths, PID listings, and permissions may therefore differ from the target process.
 
-### 11.2. Trình tự điều tra theo mô hình TCP/IP
+### 11.2. Investigation Order by TCP/IP Model
 
-| Triệu chứng | Kiểm tra trong namespace nguồn | Kiểm tra bên ngoài namespace |
+| Symptom | Check Inside Source Namespace | Check Outside Namespace |
 | --- | --- | --- |
-| `connect: Network is unreachable` | Địa chỉ IP, route, default gateway, policy routing. | Host/gateway có kết nối tới đích chưa. |
-| `Connection refused` | Đúng IP/port không, service có listen, trạng thái TCP socket. | NAT/proxy có trỏ sai port; firewall dùng REJECT hay không. |
-| Kết nối timeout | Route, neighbor, local policy, source IP, retransmission. | Đầu `veth`, bridge, FORWARD/ACL, route trở về, security group. |
-| Ping IP được nhưng tên miền lỗi | DNS resolver, `resolv.conf`, route tới DNS, UDP/TCP 53. | Resolver thực sự nằm ở đâu và có cho phép truy cập không. |
-| Namespace A truy cập được dịch vụ B nhưng không ngược lại | Route về, firewall hai chiều, dịch vụ bind đúng interface. | NAT/conntrack, stateful policy, route bất đối xứng. |
-| Gói nhỏ qua được, gói lớn lỗi | MTU interface, PMTUD, TCP MSS. | MTU bridge, tunnel encapsulation, ICMP cần cho PMTUD. |
-| IDS tại host thiếu thông tin ứng dụng | Quan sát trước encapsulation hoặc tại endpoint nếu được phép. | Vị trí sensor, overlay, TLS/VPN và khả năng giải mã. |
-| Hai workload lẽ ra bị cô lập nhưng truy cập được nhau | Route và policy workload/CNI, listener đích. | Bridge, inter-VRF gateway, hostNetwork, proxy và đường bypass. |
+| `connect: Network is unreachable` | IP address, routes, default gateway, policy routing. | Does host/gateway have reachability to destination? |
+| `Connection refused` | Right IP/port, service listening, TCP socket state. | Is NAT/proxy pointing to wrong port; is a firewall using REJECT? |
+| Connection timeout | Route, neighbors, local policy, source IP, retransmissions. | `veth` peer, bridge, FORWARD/ACLs, return route, security groups. |
+| IP ping works, domain fails | DNS resolver, `resolv.conf`, route to DNS, UDP/TCP 53. | Where does the resolver actually sit and is access allowed? |
+| Namespace A reaches B, B cannot reach A | Return route, bidirectional firewall, service bound to right interface. | NAT/conntrack, stateful policy, asymmetric routing. |
+| Small packets pass, large packets fail | Interface MTU, PMTUD, TCP MSS. | Bridge MTU, tunnel encapsulation, ICMP needed for PMTUD. |
+| Host IDS misses app details | Observe prior to encapsulation or at endpoint if permitted. | Sensor placement, overlays, TLS/VPN, and decryption capabilities. |
+| Two supposedly isolated workloads talk | Workload/CNI routes and policies, target listener. | Bridges, inter-VRF gateways, hostNetwork, proxies, bypass paths. |
 
-### 11.3. Đọc flow theo từng chặng
+### 11.3. Tracing Flows Hop by Hop
 
-Khi xử lý một yêu cầu `A:client → B:443`, hãy ghi lại: IP/port nguồn-đích, namespace A, tên interface đi ra, đầu `veth` ở host, bridge/router, interface vào B và namespace B. Quan sát counter, flow log hoặc packet capture ở nơi có quyền. Một packet capture tại host có thể thấy **outer packet** nếu CNI dùng overlay, trong khi capture ở đầu `veth` gần Pod thường thấy **inner packet**.
+When troubleshooting `A:client → B:443`, document: source/dest IP & port, namespace A, outgoing interface, host-side `veth` peer, bridge/router, incoming interface on B, and namespace B. Check counters, flow logs, or captures where authorized. A host-level capture may see the **outer packet** if the CNI uses an overlay, whereas a Pod-near `veth` capture normally sees the **inner packet**.
 
-Sơ đồ đường đi để gắn bằng chứng:
+Path diagram for attaching evidence:
 
 ```text
-Ứng dụng A
-  │  (1) Socket TCP và route trong netns A
+Application A
+  │  (1) TCP socket and routes in netns A
   ▼
 veth A
-  │  (2) Đầu veth ở host: frame/packet trước tunnel
+  │  (2) Host-side veth: frame/packet before tunnel
   ▼
 Bridge / Router / CNI / eBPF
-  │  (3) Policy, conntrack, NAT; có thể encapsulation overlay
+  │  (3) Policy, conntrack, NAT; possible overlay encapsulation
   ▼
 Underlay / Cloud network
-  │  (4) Route, tunnel peer, security group, firewall
+  │  (4) Routes, tunnel peers, security groups, firewalls
   ▼
-Host đích → veth B
-  │  (5) Decapsulation/policy tại datapath đích
+Target host → veth B
+  │  (5) Decapsulation/policy on destination datapath
   ▼
-netns B → socket ứng dụng B
+netns B → App B socket
 ```
 
-Thứ tự của NAT, tunnel, policy và điểm hook cụ thể thay đổi theo runtime/CNI. Vì vậy sơ đồ là **khung phân tích**, cần đối chiếu triển khai thực tế trước khi khẳng định một rule được áp dụng ở bước nào.
+The exact order of NAT, tunneling, policies, and hooks varies by runtime/CNI. Treat this diagram as an **analytical framework** and verify against your actual deployment before stating where a rule executes.
 
-## 12. Những hiểu lầm và lỗi cấu hình phổ biến
+## 12. Common Misconceptions and Config Errors
 
-1. **Quên bật `lo`:** nhiều dịch vụ dùng `localhost`; loopback đang `DOWN` có thể khiến ứng dụng thất bại dù interface `veth` hoạt động.
-2. **Chỉ cấu hình IP mà không bật `veth`:** cả hai đầu kết nối cần được bật và gắn đúng bridge/route.
-3. **Nhầm địa chỉ host với địa chỉ namespace:** `ip address` chạy ở host không thấy các IP trong namespace khác.
-4. **Giả định namespace tự có mạng ngoài:** không có default route, gateway, forwarding/NAT thì gói không tự tới Internet.
-5. **Nhầm DNS với reachability:** ping IP tốt không chứng minh resolver đang trỏ đúng DNS server.
-6. **Lạm dụng quyền mạng:** cấp `CAP_NET_ADMIN`, `privileged` hoặc host networking không cần thiết làm tăng bề mặt tấn công.
-7. **Tin rằng mọi traffic qua host `FORWARD`:** bridge datapath, `br_netfilter`, eBPF hoặc offload có thể thay đổi nơi thực thi policy.
-8. **Nghĩ khác namespace là khác kernel:** các namespace vẫn chia sẻ Linux kernel và các tài nguyên không được namespace đó cô lập.
-9. **Quên kiểm tra chiều về:** TCP cần luồng hai chiều; return route, NAT và stateful firewall đều quan trọng.
-10. **Không quản lý vòng đời:** xóa tên namespace khi còn tiến trình có thể để lại namespace chưa được giải phóng; script cleanup phải xác định tài nguyên chính xác.
+1. **Forgetting to bring `lo` up:** many services use `localhost`; a `DOWN` loopback breaks apps even when `veth` works.
+2. **Configuring IP without setting `veth` up:** both link ends must be `UP` and attached to the right bridge/routes.
+3. **Confusing host addresses with namespace addresses:** `ip address` on the host does not display IPs inside other namespaces.
+4. **Assuming a namespace gets external connectivity automatically:** without a default route, gateway, and forwarding/NAT, packets won't reach the Internet.
+5. **Confusing DNS with reachability:** pinging an IP does not prove the resolver points to the right DNS server.
+6. **Over-granting network privileges:** giving `CAP_NET_ADMIN`, `privileged`, or host networking unnecessarily expands attack surface.
+7. **Assuming all traffic hits host `FORWARD`:** bridge datapaths, `br_netfilter`, eBPF, or offloads can change where policies apply.
+8. **Thinking separate namespaces mean separate kernels:** namespaces still share the Linux kernel and unisolated resources.
+9. **Forgetting to verify the return path:** TCP requires bidirectional flows; return routes, NAT, and stateful firewalls all matter.
+10. **Neglecting lifecycle cleanup:** deleting a namespace name while processes remain leaves the namespace allocated; cleanup scripts must target resources cleanly.
 
-## 13. Bài tập tình huống: hai dịch vụ trong cùng một host
+## 13. Case Study Exercise: Two Services on the Same Host
 
-Một công ty vận hành ứng dụng đặt hàng và công cụ quản trị trên cùng máy Linux:
+A company runs an ordering app and an admin tool on the same Linux server:
 
-- `orders` ở network namespace riêng, IP `10.80.1.10`, dịch vụ HTTP `8080`.
-- `admin` ở network namespace khác, IP `10.80.2.10`, giao diện quản trị `8443`.
-- Host làm router giữa hai subnet. Ứng dụng đặt hàng cần gọi API quản trị giới hạn trên TCP `8443`, nhưng công cụ quản trị không được truy cập vào cổng database `5432` của `orders`.
-- Một kỹ sư nhận thấy `orders` không phân giải được `internal.example.test`, trong khi vẫn ping được IP gateway của host.
-- IDS triển khai trên card mạng vật lý của host không ghi nhận traffic giữa `orders` và `admin`.
+- `orders` sits in its own network namespace, IP `10.80.1.10`, HTTP service `8080`.
+- `admin` sits in another network namespace, IP `10.80.2.10`, admin UI `8443`.
+- The host routes between the two subnets. Ordering needs to call a restricted admin API on TCP `8443`, while the admin tool must not reach `orders`'s database port `5432`.
+- An engineer notices `orders` cannot resolve `internal.example.test` yet can ping the host gateway IP.
+- An IDS on the host's physical NIC logs zero traffic between `orders` and `admin`.
 
-### Yêu cầu phân tích
+### Analysis Tasks
 
-1. Hãy vẽ đường đi từ socket `orders` đến `admin:8443`, ghi rõ những interface và namespace cần kiểm tra.
-2. Vì sao hai dịch vụ có thể chạy cùng cổng TCP nếu nằm ở hai network namespace khác nhau?
-3. Firewall cần đặt ở đâu để chặn `admin → orders:5432` mà vẫn cho phép luồng API đúng mục đích? Có đường bypass nào cần xem xét?
-4. Hãy đưa ra ít nhất ba nguyên nhân có thể khiến phân giải DNS lỗi dù ping gateway thành công.
-5. Vì sao IDS trên card vật lý có thể không thấy kết nối giữa hai namespace? Bạn sẽ bổ sung sensor/telemetry ở đâu?
-6. Những quyền nào không nên cấp cho tiến trình nếu nó không cần tự thay đổi interface, route và firewall?
+1. Trace the path from an `orders` socket to `admin:8443`, naming the interfaces and namespaces to inspect.
+2. Why can two services use the same TCP port if placed in separate network namespaces?
+3. Where must the firewall sit to block `admin → orders:5432` while allowing the intended API flow? Are there any bypass paths to check?
+4. Give at least three possible causes for DNS resolution failing while gateway ping succeeds.
+5. Why might the physical-NIC IDS miss traffic between the two namespaces? Where would you add sensors/telemetry?
+6. Which privileges should not be granted to a process that does not need to modify interfaces, routes, or firewalls?
 
-### Hướng giải tham khảo
+### Reference Solutions
 
-| Vấn đề | Phân tích | Kiểm chứng/hành động |
+| Issue | Analysis | Verification / Action |
 | --- | --- | --- |
-| Luồng `orders → admin:8443` | Route của `orders` gửi tới veth/gateway host, host forward sang subnet `admin`, sau đó tới socket nghe tại `10.80.2.10:8443`. | Đọc `ip route` trong từng netns, route/forwarding host, listener và rule thực tế ở từng chặng. |
-| Hai dịch vụ trùng port | Socket và port binding được quản lý theo network namespace. | So sánh `ss -lnt` ở từng netns; cùng port không có nghĩa cùng IP/đường truy cập. |
-| Chặn `admin → orders:5432` | Chính sách phân đoạn tại host router hoặc distributed/endpoint firewall cần deny cụ thể và kiểm soát mọi đường nối. | Kiểm thử từ subnet `admin`, xem counter/log; đảm bảo không có bridge hoặc proxy bypass. |
-| DNS lỗi | `resolv.conf` dùng DNS loopback của host, DNS server không route được, firewall chặn port hoặc tên miền nội bộ cần split DNS. | Đọc resolver mà tiến trình thấy, thử kết nối tới DNS theo đúng IP/namespace, kiểm tra log DNS. |
-| IDS không thấy lưu lượng | Hai namespace trao đổi nội bộ qua veth/route trong host; gói có thể không đi ra card vật lý. | Đặt quan sát tại `veth`, bridge, host routing path, CNI/eBPF hoặc endpoint theo quyền và mục tiêu giám sát. |
-| Quyền quá rộng | Tiến trình bình thường không cần `CAP_NET_ADMIN` hay quyền quản trị host để xử lý HTTP. | Giới hạn capability, user/mount namespace phù hợp và policy host/runtime. |
+| Flow `orders → admin:8443` | `orders` route sends via veth/host gateway, host forwards to `admin` subnet, reaching listener on `10.80.2.10:8443`. | Read `ip route` in each netns, host routes/forwarding, listeners, and active rules at each hop. |
+| Same port on two services | Sockets and port bindings are scoped per network namespace. | Compare `ss -lnt` per netns; identical port does not mean shared IP or access path. |
+| Block `admin → orders:5432` | Segmentation policy on host router or distributed/endpoint firewall must explicitly deny and cover all links. | Test from `admin` subnet, inspect counters/logs; ensure no bridge or proxy bypass exists. |
+| DNS failure | `resolv.conf` uses host loopback DNS, DNS server unroutable, firewall blocks DNS port, or internal domain needs split DNS. | Check process's resolver, test DNS connectivity from that IP/namespace, inspect DNS logs. |
+| IDS misses traffic | Two namespaces communicate internally via veth/host routing; packets need not exit the physical NIC. | Place visibility on `veth`, bridge, host routing path, CNI/eBPF, or endpoints per authority and goals. |
+| Over-broad privileges | Normal HTTP apps do not need `CAP_NET_ADMIN` or host network admin rights. | Drop capabilities, apply user/mount namespaces and host/runtime policies. |
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Network namespace có làm mỗi tiến trình dùng một Linux kernel riêng không?
-2. Vì sao `127.0.0.1` trong namespace A không tự truy cập được `127.0.0.1` của namespace B?
-3. Một đầu `veth` có thể vừa nằm ở host vừa nằm trong namespace A tại cùng thời điểm không?
-4. Khi nào chỉ cần bridge, khi nào phải có routing, và NAT có luôn bắt buộc không?
-5. Vì sao `ip netns list` có thể không hiển thị một namespace mà tiến trình container đang sử dụng?
-6. Dùng `nft list ruleset` trên host có bảo đảm xem được mọi rule trong network namespace của Pod không?
-7. Network namespace tự tách file `/etc/resolv.conf` không? Công cụ nào có thể giúp cấu hình theo tên namespace?
-8. Hai container trong cùng Pod Kubernetes có chia sẻ `localhost` và port space không?
-9. Vì sao cần phân đoạn, firewall và xác thực ứng dụng dù mỗi workload đã có netns riêng?
-10. Nếu một namespace ping IP đích được nhưng kết nối API timeout, bạn sẽ thu thập bằng chứng ở những chặng nào?
+1. Does a network namespace give each process its own separate Linux kernel?
+2. Why can `127.0.0.1` in namespace A not reach `127.0.0.1` in namespace B by default?
+3. Can one `veth` end reside in both the host and namespace A simultaneously?
+4. When is a bridge alone sufficient, when is routing required, and is NAT always mandatory?
+5. Why might `ip netns list` omit a namespace used by a container process?
+6. Does running `nft list ruleset` on the host guarantee seeing every rule inside a Pod's network namespace?
+7. Does a network namespace automatically isolate `/etc/resolv.conf`? Which tool helps manage per-named-namespace configs?
+8. Do two containers inside the same Kubernetes Pod share `localhost` and port space?
+9. Why are segmentation, firewalls, and application authentication still needed even when each workload has its own netns?
+10. If a namespace can ping a target IP yet API calls time out, at which hops would you gather evidence?
 
-**Ghi nhớ:** Network namespace giúp Linux duy trì các ngăn xếp TCP/IP logic riêng trên cùng kernel. `veth`, bridge, router, tunnel và CNI tạo đường kết nối giữa các ngăn xếp đó; routing và firewall quyết định gói được đi đâu; quyền của tiến trình, chính sách phân đoạn và giám sát quyết định mức độ an toàn. Khi đánh giá hoặc xử lý sự cố, hãy luôn xác định **đúng namespace, đúng interface, đúng đường đi và đúng điểm thực thi policy**.
-
+**Key takeaway:** Network namespaces enable Linux to maintain logically separate TCP/IP stacks on one shared kernel. `veth`, bridges, routers, tunnels, and CNIs connect those stacks; routing and firewalls decide where packets travel; process privileges, segmentation policies, and monitoring determine security posture. When evaluating or troubleshooting, always verify **the exact namespace, interface, path, and policy enforcement point**.

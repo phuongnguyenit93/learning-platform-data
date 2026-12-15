@@ -1,294 +1,294 @@
-# Hạn chế khi dùng điện thoại làm phương án khôi phục dự phòng (Telephony fallback restrictions)
+# Telephony fallback restrictions
 
-Khi người dùng không nhận được SMS hoặc không còn dùng được phương thức xác thực chính, hệ thống có thể đề xuất một phương án dự phòng qua điện thoại. Thao tác này ảnh hưởng trực tiếp đến ranh giới bảo vệ tài khoản: một lỗi chuyển tin không được tự biến thành quyền dùng phương thức yếu hơn hoặc bỏ qua bằng chứng còn thiếu.
+When users do not receive an SMS or can no longer use their primary authentication method, a system may offer a fallback option over telephony. This action directly impacts account protection boundaries: a delivery failure must never turn into permission to use a weaker method or skip missing evidence.
 
-Trong chương **SMS Voice Recovery** của module `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, bài học này trình bày cách giới hạn fallback qua SMS và cuộc gọi thoại. Mục tiêu là hỗ trợ người mất mật khẩu, MFA, passkey hoặc thiết bị xác thực bằng một luồng có kiểm soát, đồng thời giảm nguy cơ chiếm đoạt tài khoản, lạm dụng gửi mã và né giới hạn session.
+In the **SMS Voice Recovery** chapter of the `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY` module, this lesson covers restricting fallback across SMS and voice calls. The goal is to assist users who lost their password, MFA, passkey, or authentication device via a controlled flow while reducing risks of account takeover, code-sending abuse, and session limit bypasses.
 
-## 1. Phân biệt ba loại chuyển phương án
+## 1. Distinguish three types of fallback transitions
 
-Thuật ngữ *telephony fallback* thường bị dùng chung cho các thay đổi có mức ảnh hưởng khác nhau:
+The term *telephony fallback* is often used indiscriminately for changes with very different impacts:
 
-| Loại thay đổi | Ví dụ | Quyết định cần có |
+| Transition type | Example | Decision required |
 | --- | --- | --- |
-| Chuyển tuyến chuyển tin | Đổi nhà cung cấp SMS vì một tuyến gặp lỗi | Tuyến mới có được phép xử lý cùng dữ liệu và giữ đúng hợp đồng challenge không? |
-| Chuyển kênh trong mạng điện thoại | Từ SMS sang cuộc gọi đến số đã liên kết | Cuộc gọi có được phép trong ngữ cảnh này, với cùng ràng buộc xác minh không? |
-| Chuyển phương thức chứng minh | Không dùng được passkey nên yêu cầu khôi phục bằng SMS | Bằng chứng qua điện thoại có đủ cho mục đích này hay cần quy trình mạnh hơn? |
+| Delivery route failover | Switch SMS providers because one route errors | Is the new route permitted to process the same data and uphold the challenge contract? |
+| Channel switch within telephony | From SMS to voice call to the bound number | Is voice permitted in this context under the same verification constraints? |
+| Evidence method fallback | Cannot use passkey, so requesting SMS recovery | Is telephony evidence sufficient for this purpose, or is a stronger process required? |
 
-Đổi tuyến hoặc đổi kênh là thay đổi cách chuyển một bằng chứng. Chuyển từ passkey sang SMS có thể thay đổi cả thuộc tính an ninh của bằng chứng. Ba trường hợp này không nên được xử lý bằng một cờ chung như `fallback=true`.
+Switching routes or channels changes how one piece of evidence is delivered. Switching from a passkey to SMS can alter the security properties of the evidence itself. These three cases should not be handled with a single generic flag like `fallback=true`.
 
-Cũng cần tách **không nhận được tin** với **không còn kiểm soát số điện thoại**. Một cuộc gọi có thể giúp khi SMS bị chậm nhưng người dùng vẫn nhận cuộc gọi ở số đã đăng ký. Cuộc gọi đến chính số đó không giải quyết việc số đã bị chiếm SIM, chuyển quyền nhận hoặc cấp lại cho người khác.
+Also separate **not receiving messages** from **no longer controlling the phone number**. A voice call can help when SMS is delayed while the user still answers calls at the registered number. Calling that same number does not solve a SIM swap, transferred control, or number reassignment.
 
-## 2. Ngăn fallback trở thành đường hạ mức xác minh
+## 2. Prevent fallback from becoming a verification downgrade path
 
-Kẻ tấn công có thể chủ động báo mất thiết bị, bỏ qua bước passkey, gửi nhiều yêu cầu thất bại hoặc khai rằng không nhận được SMS. Những hành vi đó chưa chứng minh danh tính và không tự tạo quyền sử dụng phương thức dự phòng.
+Attackers can intentionally report a lost device, skip the passkey step, submit multiple failed requests, or claim they never received SMS. Those actions do not prove identity and do not automatically grant access to fallback methods.
 
-Một thiết kế nguy hiểm là:
+A dangerous design is:
 
 ```text
-Nếu phương thức chính thất bại ba lần:
-    cho phép SMS khôi phục mọi loại tài khoản;
-    nếu SMS tiếp tục thất bại thì gọi đến số người yêu cầu nhập.
+If primary method fails three times:
+    allow SMS recovery for every account type;
+    if SMS continues failing, call the number entered by the requester.
 ```
 
-Với thiết kế này, kẻ tấn công chỉ cần tạo đủ lỗi để đi tới đường yếu hơn. Số lần thất bại trở thành điều kiện mở khóa quyền thay vì tín hiệu cần kiểm soát.
+With this design, an attacker simply generates enough failures to reach the weaker path. Failure counts become a condition that unlocks authority rather than a signal requiring control.
 
-Thiết kế cần giữ các ràng buộc sau:
+Designs must preserve these constraints:
 
-- Mục đích khôi phục vẫn giữ nguyên khi chuyển phương án.
-- Yêu cầu về bằng chứng do chính sách tài khoản quyết định, không do số lần chuyển tin thất bại quyết định.
-- Phương thức dự phòng phải được phê duyệt cho đúng loại tài khoản và thao tác.
-- Những bằng chứng còn thiếu không được tự đánh dấu hoàn thành khi bật fallback.
-- Endpoint web, ứng dụng di động, API cũ và công cụ hỗ trợ phải thực thi cùng giới hạn nghiệp vụ.
+- The recovery purpose remains unchanged across fallback transitions.
+- Evidence requirements are dictated by account policy, not by delivery failure counts.
+- Fallback methods must be approved for the specific account tier and operation.
+- Missing evidence must never be auto-marked complete when enabling fallback.
+- Web endpoints, mobile apps, legacy APIs, and support tools must enforce identical business boundaries.
 
-OWASP mô tả fallback yếu và endpoint cũ thiếu kiểm soát là nguồn gây hạ mức MFA. Hướng dẫn của OWASP yêu cầu kiểm soát việc chuyển từ phương thức chống phishing sang phương thức có mức bảo đảm thấp hơn bằng chính sách được ghi nhận rõ. [OWASP: MFA Downgrade Attacks](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html#mfa-downgrade-attacks).
+OWASP identifies weak fallbacks and under-protected legacy endpoints as sources of MFA downgrade attacks. OWASP guidance requires governing switches from phishing-resistant methods to lower-assurance methods via explicitly documented policy. [OWASP: MFA Downgrade Attacks](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html#mfa-downgrade-attacks).
 
-SMS và cuộc gọi đến cùng số chia sẻ nhiều rủi ro. Hoàn thành cả hai không tự tạo thành hai yếu tố độc lập. Tương tự, việc đổi nhà cung cấp gửi không làm một OTP nhập tay trở thành bằng chứng chống phishing như passkey.
+SMS and voice calls to the same number share many risks. Completing both does not automatically form two independent factors. Similarly, switching delivery providers does not turn a manually entered OTP into phishing-resistant evidence like a passkey.
 
-NIST coi xác thực ngoài băng qua mạng điện thoại công cộng là phương thức bị hạn chế. Trong phạm vi áp dụng của tiêu chuẩn, việc chấp nhận phương thức này cần đánh giá rủi ro, cung cấp lựa chọn không bị hạn chế phù hợp và có kế hoạch chuyển đổi. Không nên diễn giải một cơ chế fallback qua điện thoại là tự đáp ứng toàn bộ yêu cầu khôi phục của NIST. [NIST SP 800-63B, Restricted Authenticators](https://pages.nist.gov/800-63-4/sp800-63b.html#restricted-authenticators).
+NIST treats out-of-band authentication over the public switched telephone network as restricted. Within the standard's scope of application, accepting this method requires risk assessment, providing appropriate unrestricted options, and having a migration plan. Do not interpret a telephony fallback mechanism as automatically fulfilling all NIST recovery requirements. [NIST SP 800-63B, Restricted Authenticators](https://pages.nist.gov/800-63-4/sp800-63b.html#restricted-authenticators).
 
-## 3. Xác định rõ trường hợp được phép và bị từ chối
+## 3. Clearly define allowed and denied scenarios
 
-Bảng sau là chính sách minh họa cho một sản phẩm; không phải danh sách cấm chung cho mọi hệ thống:
+The table below is an illustrative policy for one product, not a universal prohibition list for all systems:
 
-| Ngữ cảnh | Có thể cho fallback qua điện thoại? | Điều kiện hoặc hướng xử lý |
+| Context | Can telephony fallback be offered? | Conditions or handling direction |
 | --- | --- | --- |
-| SMS chậm, số đã đăng ký còn hiệu lực, thao tác thông thường | Có thể | Người dùng chủ động yêu cầu, đủ thời gian chờ, còn ngân sách, rủi ro cho phép |
-| Đổi nhà cung cấp cho cùng số và cùng mục đích | Có thể | Tuyến được phê duyệt, giữ giới hạn và trạng thái challenge |
-| Người dùng mất quyền nhận ở số đã đăng ký | Không giải quyết bằng cách gọi cùng số | Chuyển sang bằng chứng độc lập hoặc quy trình khôi phục khác |
-| Yêu cầu gọi đến số mới do người đang bị khóa ngoài khai báo | Không | Cần quy trình liên kết số hoặc xác minh độc lập trước |
-| Có tín hiệu chiếm SIM, chuyển số đáng ngờ hoặc số bị báo mất | Không tự chuyển SMS sang thoại | Đánh giá rủi ro của cả nhóm phương thức dựa trên số đó |
-| Khôi phục tài khoản quản trị, gỡ MFA hoặc thay yếu tố bảo vệ quan trọng | Không tự cho phép chỉ vì kênh chính lỗi | Cần chính sách và bằng chứng mạnh hơn cho đúng thao tác |
-| Đã hết lượt nhập mã hoặc ngân sách gửi | Không dùng đổi kênh để mở thêm lượt | Giữ bộ đếm, thời gian chờ và hướng khôi phục phù hợp |
-| Hệ thống kiểm tra rủi ro không trả kết quả | Phụ thuộc chính sách dữ liệu chưa xác định | Không mặc định cho phép vì thiếu dữ liệu |
+| SMS delayed, registered number valid, standard action | Possible | User explicitly requests, cooldown met, budget remains, risk permits |
+| Switching providers for same number and purpose | Possible | Approved route, preserving quotas and challenge state |
+| User lost access to registered number | Not solved by calling same number | Route to independent evidence or another recovery process |
+| Request to call a new number entered by locked-out user | No | Requires prior number-binding flow or independent verification |
+| SIM swap signal, suspicious port, or reported lost number | Do not auto-switch SMS to voice | Assess risk of the entire method group relying on that number |
+| Admin account recovery, MFA removal, or critical factor replacement | Not auto-permitted just because primary channel failed | Requires stronger policy and evidence suited to the exact action |
+| Code attempts or send budget exhausted | Never switch channels to unlock extra attempts | Preserve counters, cooldowns, and appropriate recovery paths |
+| Risk evaluation system returns no result | Depends on undetermined-data policy | Never allow by default due to missing data |
 
-Không nên áp dụng một chuỗi cố định như “SMS lỗi thì luôn gọi” cho mọi tài khoản. Tài khoản thông thường, tài khoản có dữ liệu nhạy cảm và tài khoản có quyền quản trị có thể có yêu cầu khôi phục khác nhau.
+Never apply a rigid chain like "if SMS fails, always call" across all accounts. Standard accounts, accounts holding sensitive data, and privileged administrative accounts can carry distinct recovery requirements.
 
-Cũng không nên tự động tạo nhiều tin hoặc cuộc gọi chỉ để người dùng đủ điều kiện thấy nút fallback. Khoảng chờ và điều kiện chuyển kênh phải có mục đích rõ ràng; số lần thử không phải bằng chứng an ninh.
+Also avoid automatically firing multiple texts or calls just to qualify users to see a fallback button. Cooldowns and channel-switching conditions must serve clear purposes; attempt counts are not security evidence.
 
-## 4. Ràng buộc số nhận và loại đường dây
+## 4. Bind receiving numbers and line types
 
-Máy chủ phải chọn đích từ các liên kết khôi phục đã được phê duyệt, thay vì tin trường `phoneNumber` trong yêu cầu fallback. Một liên kết cần có định danh nội bộ, trạng thái, thời điểm xác minh và phiên bản để phát hiện thay đổi.
+The server must pick destinations from approved recovery bindings rather than trusting a `phoneNumber` field inside the fallback request. A binding needs an internal ID, state, verification timestamp, and version to detect changes.
 
-Các kiểm tra quan trọng gồm:
+Critical checks include:
 
-1. Số nhận còn thuộc liên kết khôi phục được phép của tài khoản.
-2. Liên kết không bị gỡ, đình chỉ hoặc thay thế trong lúc luồng đang chạy.
-3. Challenge tham chiếu đúng phiên bản liên kết.
-4. Kênh thoại hoặc SMS được phép cho loại đường dây và tuyến đang dùng.
-5. Quốc gia đích, nhóm số và tuyến cước nằm trong phạm vi vận hành được phê duyệt.
+1. The receiving number still belongs to a permitted recovery binding for the account.
+2. The binding was not removed, suspended, or replaced while the flow ran.
+3. The challenge references the exact binding version.
+4. Voice or SMS is allowed for the active line type and route.
+5. Destination country, number range, and cost tier fall within approved operational scope.
 
-Số mới được xác minh chỉ chứng minh người yêu cầu tiếp cận số mới. Nó không tự chứng minh quyền gắn số mới vào tài khoản cũ. Việc đổi số cần quyền từ một phiên đủ mạnh hoặc một quy trình khôi phục riêng đã được phê duyệt.
+Verifying a new number only proves the requester has access to that new number. It does not prove authority to attach the new number to the old account. Changing numbers requires authorization from a sufficiently strong session or a separate approved recovery process.
 
-Số VoIP, số bàn, tổng đài chung, số có máy nhánh hoặc số nhận tạm thời có đặc điểm khác nhau. Sản phẩm có thể hạn chế một số loại đường dây theo mô hình rủi ro, nhưng không nên tuyên bố mọi số VoIP đều gian lận hoặc mọi số di động đều an toàn. Dữ liệu phân loại đường dây cũng có thể thiếu hoặc thay đổi.
+VoIP numbers, landlines, shared PBXs, extension lines, and disposable numbers carry distinct properties. Products may restrict certain line types per risk models, though they should avoid claiming every VoIP number is fraudulent or every mobile number is safe. Line-type data can also be missing or change.
 
-Mã quốc gia của số đích dùng để kiểm soát tuyến gửi; vị trí IP của trình duyệt là một tín hiệu khác. Không thể thay việc kiểm tra đích cuộc gọi bằng kiểm tra người gọi đang truy cập từ quốc gia nào.
+The destination number's country code controls sending routes; the browser's IP location is a separate signal. Checking which country the caller connects from cannot replace checking the call destination.
 
-## 5. Giới hạn riêng của cuộc gọi thoại
+## 5. Controls specific to voice calls
 
-Cuộc gọi dự phòng có những điểm cần kiểm soát ngoài các ràng buộc chung của OTP:
+Fallback voice calls require controls beyond generic OTP constraints:
 
-| Tình huống | Hạn chế cần có |
+| Scenario | Required restriction |
 | --- | --- |
-| Cuộc gọi vào hộp thư thoại | Tránh để mã được đọc và lưu lại tự động khi chưa có tương tác của người nhận |
-| Số có chuyển tiếp cuộc gọi | Không giả định người bắt máy đang giữ thiết bị đã đăng ký |
-| Tổng đài hoặc điện thoại dùng chung | Không giả định người nghe là chủ tài khoản chỉ vì cuộc gọi đã kết nối |
-| Bên nhận giữ cuộc gọi quá lâu hoặc yêu cầu lặp liên tục | Giới hạn thời lượng, số lần đọc lại và số cuộc gọi theo chính sách |
-| Người gọi đến bộ phận hỗ trợ hiển thị số quen thuộc | Không dùng Caller ID làm bằng chứng sở hữu tài khoản |
-| Nhà cung cấp báo `ANSWERED` hoặc `COMPLETED` | Chỉ ghi nhận trạng thái chuyển tin, không đánh dấu xác minh thành công |
+| Call hits voicemail | Prevent automated code playback and storage without recipient interaction |
+| Number has call forwarding | Do not assume whoever answers holds the registered device |
+| PBX or shared phone | Do not assume the listener is the account owner solely because the call connected |
+| Recipient holds call too long or requests repeated replays | Cap duration, replay count, and call count per policy |
+| Caller to support displays a familiar number | Never use Caller ID as proof of account ownership |
+| Provider reports `ANSWERED` or `COMPLETED` | Record delivery status only; do not mark verification successful |
 
-Có thể yêu cầu người nhận bấm một phím được chọn trước khi hệ thống đọc mã, nhằm giảm nguy cơ để mã trong hộp thư thoại tự động. Tài liệu Twilio Verify mô tả cơ chế yêu cầu bấm một chữ số ngẫu nhiên trước khi đọc token. Tuy nhiên, tương tác bàn phím chỉ cho thấy có bên phản hồi cuộc gọi; đó chưa phải xác minh danh tính chủ tài khoản. [Twilio: Voice verification channel](https://www.twilio.com/docs/verify/authentication-channels#voice).
+Requiring the recipient to press a chosen key before the system reads the code can reduce the risk of leaving codes in automated voicemails. Twilio Verify documentation describes prompting for a random digit press before speaking the token. However, keypad interaction only shows someone responded to the call; it is not account owner identity verification. [Twilio: Voice verification channel](https://www.twilio.com/docs/verify/authentication-channels#voice).
 
-Trong luồng minh họa của bài, người nhận vẫn phải nhập OTP vào đúng ngữ cảnh khôi phục trên ứng dụng. Việc bấm phím để nghe mã không được thay cho bước nhập mã này. Nếu sản phẩm xây dựng một giao thức xác minh hoàn toàn trong cuộc gọi, giao thức đó cần được thiết kế và đánh giá riêng, không kế thừa quyền chỉ từ callback cuộc gọi đã hoàn tất.
+In this lesson's illustrative flow, the recipient must still enter the OTP into the matching recovery context in the application. Pressing a key to hear the code must never replace this code-entry step. If a product builds an entirely in-call verification protocol, that protocol must be designed and evaluated separately rather than inheriting authority solely from call-completion callbacks.
 
-Không ghi âm cuộc gọi chứa mã theo mặc định. Nếu dịch vụ có lưu âm thanh, bản ghi hoặc bản chuyển lời thành văn bản, cần đánh giá nguy cơ lộ bí mật, quyền truy cập và thời gian lưu; tránh để OTP đi vào công cụ phân tích hội thoại hoặc log hỗ trợ.
+Never record calls containing codes by default. If the service stores audio, recordings, or transcripts, evaluate secret exposure risks, access controls, and retention; keep OTPs out of conversation analytics or support logs.
 
-Khả năng tiếp cận cũng cần được tính đến. Người khiếm thính, người không thể nhận cuộc gọi hoặc người đang dùng thiết bị không hỗ trợ tương tác bàn phím cần có lựa chọn phù hợp. Phương án thay thế vẫn phải đáp ứng yêu cầu bằng chứng của thao tác, thay vì bỏ bước xác minh để giảm khó khăn sử dụng.
+Accessibility must also be considered. Deaf or hard-of-hearing users, people unable to answer voice calls, or users on devices lacking keypad interaction need suitable alternatives. Alternative paths must still satisfy the operation's evidence requirements rather than dropping verification steps to reduce friction.
 
-## 6. Đánh giá rủi ro trước và sau khi chuyển kênh
+## 6. Evaluate risk before and after switching channels
 
-Một quyết định fallback có thời điểm hiệu lực. Nó không nên là giấy phép dùng mãi dù số điện thoại, chính sách hoặc tình trạng tài khoản đã thay đổi.
+A fallback decision has an expiration window. It must never act as a permanent license when the phone number, policy, or account state has changed.
 
-Đánh giá ít nhất các nhóm thông tin sau:
+Evaluate at least these information groups:
 
-- Mức nhạy cảm của tài khoản và mục đích: đặt lại mật khẩu, thay MFA, đăng ký passkey mới hoặc khôi phục quyền quản trị.
-- Tuổi và trạng thái của liên kết số, thay đổi số trong tài khoản, sự kiện mất số hoặc nghi bị chiếm quyền nhận.
-- Tín hiệu nhà mạng nếu có: thay SIM, chuyển số, chuyển tiếp hoặc phân loại đường dây phù hợp phạm vi dữ liệu được cung cấp.
-- Nguồn yêu cầu, hành vi mở nhiều luồng, đổi kênh liên tục và lịch sử thất bại bất thường.
-- Tình trạng tuyến gửi, ngân sách còn lại và khả năng thực thi giới hạn của hệ thống.
+- Account sensitivity and purpose: password reset, MFA replacement, new passkey registration, or admin privilege recovery.
+- Age and state of the phone binding, account number changes, loss events, or suspected receipt hijacking.
+- Carrier signals when available: SIM swap, porting, forwarding, or line-type classification within provided data coverage.
+- Request origin, opening multiple flows, rapid channel switching, and anomalous failure histories.
+- Route health, remaining budgets, and system limit enforcement capability.
 
-Mỗi tín hiệu cần có nguồn, thời điểm quan sát và trạng thái chất lượng dữ liệu. Không có kết quả kiểm tra chiếm SIM không có nghĩa là đã kiểm tra và không thấy chiếm SIM.
+Every signal needs provenance, observation timestamp, and data-quality status. Having no SIM-swap check result does not mean a check ran and found no swap.
 
-Có thể biểu diễn kết quả rủi ro bằng ba trạng thái:
+Risk outcomes can be represented using three states:
 
-| Trạng thái | Ý nghĩa đối với fallback |
+| State | Meaning for fallback |
 | --- | --- |
-| Đủ điều kiện theo chính sách | Có thể tiếp tục qua các cổng giới hạn còn lại |
-| Có dấu hiệu không chấp nhận được | Từ chối phương án điện thoại hoặc yêu cầu bằng chứng độc lập |
-| Chưa xác định | Áp dụng quy tắc cho dữ liệu thiếu; không tự chuyển thành “an toàn” |
+| Eligible per policy | May proceed through remaining rate-limit gates |
+| Unacceptable indicators present | Deny telephony option or require independent evidence |
+| Undetermined | Apply missing-data rules; never flip to "safe" automatically |
 
-Đối với thao tác nhạy cảm cần tín hiệu cụ thể, khi dịch vụ rủi ro gặp lỗi, có thể tạm ngừng fallback điện thoại và mở hướng xác minh khác đã được thiết kế trước. Không cần khóa mọi hoạt động của tài khoản hoặc chặn các phương thức mạnh vẫn dùng được.
+For sensitive operations requiring specific signals, when the risk service fails, telephony fallback can be suspended while opening another pre-designed verification path. Avoid locking all account activity or blocking strong methods that remain usable.
 
-Nếu số bị gỡ sau khi người dùng yêu cầu cuộc gọi nhưng trước khi công việc được gửi, bộ xử lý phải phát hiện liên kết không còn hợp lệ. Nếu rủi ro tăng sau khi đã nghe mã nhưng trước lúc cấp quyền khôi phục, chính sách cần được đánh giá lại ở điểm cấp quyền. Mã đúng không xóa một tín hiệu rủi ro mới xuất hiện.
+If the number is removed after requesting a call but before dispatch, the worker must detect the binding is no longer valid. If risk escalates after hearing the code but before granting recovery authority, policy must be re-evaluated at the authorization point. A valid code does not erase newly arrived risk signals.
 
-## 7. Giữ chung hạn mức và thời hạn qua các kênh
+## 7. Share quotas and expirations across channels
 
-Chuyển từ SMS sang thoại không được tạo một bộ đếm độc lập cho phép người yêu cầu vượt tổng ngân sách. Cần phân biệt:
+Switching from SMS to voice must never create an independent counter allowing requesters to exceed total budgets. Distinguish:
 
-| Loại giới hạn | Phạm vi áp dụng |
+| Limit type | Enforcement scope |
 | --- | --- |
-| Số lần chuyển mã | Cộng dồn SMS và cuộc gọi trong cùng luồng hoặc challenge logic |
-| Số cuộc gọi | Giới hạn bổ sung riêng cho kênh thoại |
-| Số lần chuyển kênh | Ngăn vòng lặp SMS → thoại → SMS để né chính sách |
-| Số lần nhập sai | Giữ xuyên suốt bước chứng minh, có giới hạn tổng hợp theo tài khoản |
-| Thời hạn challenge và luồng | Không bắt đầu lại chỉ vì đổi tuyến hoặc đổi kênh |
-| Ngân sách tài khoản, số nhận và chi phí | Cộng dồn qua nhiều luồng và nhà cung cấp |
+| Code deliveries | Cumulative across SMS and voice within the same flow or logical challenge |
+| Voice calls | Additional cap dedicated to the voice channel |
+| Channel switches | Prevent SMS → voice → SMS loops evading policy |
+| Failed code entries | Preserved across the proof step, with aggregate account-level limits |
+| Challenge and flow TTL | Never restarted solely because routes or channels changed |
+| Account, destination, and cost budgets | Cumulative across multiple flows and providers |
 
-Một cấu hình minh họa có thể cho tối đa ba lần chuyển mã, trong đó không quá một cuộc gọi, và chỉ cho một lần chuyển SMS sang thoại. Challenge sống năm phút từ lúc cấp đầu; tổng cộng tối đa năm lần nhập sai cho bước đang thực hiện; yêu cầu cuộc gọi chỉ được xem xét sau ít nhất 60 giây và vẫn phải qua chính sách rủi ro. Các giá trị này là giả định học tập, không phải ngưỡng bắt buộc của tiêu chuẩn.
+An illustrative configuration might permit at most three code deliveries, including no more than one voice call, and only one SMS-to-voice switch. The challenge lives five minutes from initial issuance; at most five total failed entries for the active step; voice calls are considered only after at least 60 seconds and still pass risk policy. These values are educational assumptions, not mandatory standard thresholds.
 
-Với cấu hình đó, sau hai lần SMS, người dùng chỉ còn tối đa một lần chuyển mã. Bật thoại không tạo thêm ba lần gửi. Nếu đã dùng hết năm lượt nhập sai, đổi kênh không khôi phục lượt đoán. Mở luồng mới cũng phải qua các giới hạn tổng hợp theo tài khoản và số nhận.
+Under that configuration, after two SMS sends, the user has at most one delivery left. Enabling voice does not mint three extra sends. If all five entry attempts are spent, switching channels does not restore guesses. Opening a new flow remains subject to aggregate account and destination limits.
 
-Có hai cách quản lý mã khi chuyển kênh, nhưng cần chọn rõ:
+Two ways exist to manage codes when switching channels, but one must be chosen explicitly:
 
-| Cách | Ràng buộc phải giữ |
+| Approach | Constraints to maintain |
 | --- | --- |
-| Giữ cùng mã trong một challenge logic | Cùng thời hạn, cùng lượt thử còn lại; thành công một lần làm mọi bản sao mất hiệu lực |
-| Cấp phiên bản mã mới | Vô hiệu phiên bản cũ nguyên tử; giữ các bộ đếm tổng hợp và mốc kết thúc cứng của luồng |
+| Keep the same code within one logical challenge | Same TTL and remaining attempts; one success invalidates all copies |
+| Issue a new code generation | Atomically invalidate old generation; preserve aggregate counters and hard flow deadline |
 
-Không được để việc đổi nhà cung cấp vô tình tạo nhiều bộ mã cùng được chấp nhận. Nếu nhà cung cấp quản lý mã, ứng dụng phải biết chính xác định danh xác minh nào còn hiệu lực và từ chối kết quả không thuộc phiên bản được chấp nhận. Nếu không thể thực thi hợp đồng này, không nên mở tuyến fallback đó.
+Never allow provider switching to accidentally create multiple concurrently accepted code sets. Where providers manage codes, the application must know exactly which verification ID remains valid and reject results outside the accepted generation. If this contract cannot be enforced, do not expose that fallback route.
 
-Yêu cầu lặp do mất phản hồi mạng phải dùng cùng khóa idempotency. Cùng một thao tác logic chỉ giữ chỗ ngân sách và tạo công việc gọi một lần. Một thao tác chủ động mới vẫn phải vượt qua khoảng chờ và mọi giới hạn hiện hành.
+Duplicate requests from lost network responses must reuse the same idempotency key. One logical action reserves budget and queues a call job once only. A genuinely new user action must still clear cooldowns and all active limits.
 
-## 8. Thực thi quyết định tại máy chủ
+## 8. Enforce decisions server-side
 
-Ẩn nút “Gọi cho tôi” chưa đủ để bảo vệ endpoint. Client có thể gọi API trực tiếp, nên máy chủ phải tự xác định những kênh được phép ở từng ngữ cảnh.
+Hiding a "Call me" button is insufficient to protect the endpoint. Clients can invoke APIs directly, so the server must determine permitted channels for every context.
 
-Một yêu cầu minh họa chỉ nêu kênh mong muốn, không cho đổi đích nhận:
+An illustrative request states only the desired channel without allowing destination overrides:
 
 ```http
 POST /account-recovery/flows/{flowId}/telephony-fallback
 Content-Type: application/json
-Idempotency-Key: <khoa-cua-mot-thao-tac-nguoi-dung>
+Idempotency-Key: <key-for-one-user-action>
 
 {
-  "challengeId": "<tham-chieu-challenge>",
+  "challengeId": "<challenge-reference>",
   "targetChannel": "VOICE"
 }
 ```
 
-`VOICE` ở đây là giá trị trong hợp đồng ứng dụng minh họa, không phải tên tham số của một nhà cung cấp cụ thể. Máy chủ chọn số, tuyến và các tùy chọn gửi từ dữ liệu đã được phê duyệt.
+`VOICE` here is a value in an illustrative application contract, not a parameter name for a specific provider. The server selects the number, route, and sending options from approved records.
 
-Quá trình chấp nhận yêu cầu cần thực hiện theo thứ tự có kiểm soát:
+Request acceptance must follow a controlled sequence:
 
-1. Kiểm tra hình dạng yêu cầu và ràng buộc với đúng ngữ cảnh luồng; bảo vệ yêu cầu dùng cookie khỏi giả mạo phù hợp.
-2. Nạp tài khoản, challenge, mục đích, liên kết số và trạng thái hiện hành.
-3. Đối chiếu khóa idempotency với fingerprint gồm luồng, challenge, đích nội bộ, phiên bản liên kết và kênh.
-4. Xác định chính sách có cho phép phương án này và còn bằng chứng nào cần có.
-5. Kiểm tra rủi ro, khoảng chờ, thời hạn và các giới hạn tổng hợp.
-6. Giữ chỗ ngân sách, ghi chuyển trạng thái và công việc gửi bằng thao tác phối hợp nguyên tử.
-7. Sau khi ghi dữ liệu thành công, bộ xử lý mới gọi nhà cung cấp ngoài giao dịch nghiệp vụ.
+1. Validate request shape and binding to the exact flow context; apply anti-CSRF protection for cookie-authenticated requests.
+2. Load account, challenge, purpose, phone binding, and current states.
+3. Match the idempotency key against a fingerprint containing flow, challenge, internal destination, binding version, and channel.
+4. Check whether policy permits this option and which evidence remains required.
+5. Verify risk, cooldown, expiration, and aggregate limits.
+6. Reserve budget, record state transition, and queue the delivery job in an atomic coordinated operation.
+7. Only after persisting state successfully does the worker call the provider outside the business transaction.
 
-Việc kiểm tra và ghi nhận phải được bảo vệ khỏi yêu cầu đồng thời trên nhiều instance. Không dùng cách “đọc còn một lượt, gọi nhà cung cấp, rồi mới trừ lượt”: hai yêu cầu có thể cùng thấy một lượt còn lại và đều tạo cuộc gọi.
+Checks and updates must be protected against concurrent requests across multiple instances. Never use "read one remaining attempt, call provider, then decrement": two requests can both read one remaining attempt and both place calls.
 
-Có thể dùng giao dịch cơ sở dữ liệu hoặc cơ chế điều phối tương đương cho challenge, hạn mức và công việc gửi. Kết quả của một hàm kiểm tra chính sách dựa trên ảnh chụp dữ liệu chưa đủ để bảo đảm quyền gửi; cần kiểm tra lại các điều kiện có thể thay đổi tại thao tác giữ chỗ.
+A database transaction or equivalent coordinator can manage the challenge, quotas, and delivery job. A policy check result based on a stale snapshot is insufficient to guarantee send permission; re-verify mutable conditions inside the reservation operation.
 
-## 9. Lỗi nhà cung cấp không được làm mất các ràng buộc
+## 9. Provider failures must not break constraints
 
-Mạng điện thoại và dịch vụ chuyển mã có thể trả trạng thái chậm, trùng hoặc không xác định. Cần xử lý lỗi theo trạng thái nghiệp vụ thay vì suy luận rằng mỗi lỗi là một quyền gửi tiếp.
+Telecom networks and delivery services can return delayed, duplicate, or unknown statuses. Handle errors according to business state rather than inferring that every failure grants another send.
 
-| Sự kiện | Cách xử lý phù hợp |
+| Event | Appropriate handling |
 | --- | --- |
-| SMS chưa có báo cáo giao tin | Có thể xét fallback theo thời gian chờ và chính sách; không coi sự im lặng là bằng chứng SMS chắc chắn chưa tới |
-| API gửi timeout | Giữ trạng thái chưa xác định và hạn mức đã giữ chỗ; đối soát hoặc thử lại cùng định danh khi hỗ trợ |
-| Một cuộc gọi đã được ghi nhận nhưng bộ xử lý khởi động lại | Nhận diện công việc lặp, tránh tạo một thao tác gọi mới không kiểm soát |
-| Callback cuộc gọi báo hoàn tất | Chỉ cập nhật trạng thái chuyển tin; không cấp quyền khôi phục |
-| Callback SMS cũ đến sau khi chuyển kênh | Không tạo thêm lượt thử, không phục hồi phiên bản mã bị thu hồi |
-| Challenge hết hạn khi công việc còn chờ | Bỏ qua lần chuyển chưa thực hiện; không tự gia hạn mã |
-| Kho kiểm soát hạn mức không khả dụng | Tạm ngừng việc tạo lần gửi mới nếu không bảo đảm được giới hạn; giữ các hướng xác minh khác đủ điều kiện |
+| SMS lacks delivery report | May consider fallback based on elapsed wait and policy; never treat silence as proof SMS failed to arrive |
+| Send API times out | Keep unknown status and reserved quota; reconcile or retry with same ID when supported |
+| Call recorded but worker restarts | Detect duplicate job; avoid spawning an uncontrolled new call operation |
+| Call callback reports completion | Update delivery status only; grant no recovery authority |
+| Stale SMS callback arrives after channel switch | Grant no extra attempts; never revive revoked code generations |
+| Challenge expires while job waits | Drop pending delivery; never auto-extend codes |
+| Rate-limit store unavailable | Pause creating new sends if limits cannot be enforced; preserve other eligible verification paths |
 
-Fallback có thể được phép trong lúc chưa biết chắc SMS đã giao hay chưa, nếu chính sách đã tính đến tình huống hai bản chuyển cùng đến. Khi đó, ngân sách của lần SMS vẫn được giữ và hợp đồng mã phải xử lý được cả hai bản. Không cần giả vờ rằng tuyến đầu đã hủy chắc chắn mới cho người dùng đi tiếp.
+Fallback may be permitted while SMS delivery remains uncertain, provided policy accounts for both deliveries arriving. In that case, the SMS send budget stays consumed and the code contract handles both copies. There is no need to pretend the first route definitely cancelled before letting the user proceed.
 
-Công việc gửi bền vững giúp tránh mất liên hệ giữa dữ liệu nghiệp vụ và yêu cầu chuyển mã, nhưng không tự bảo đảm nhà cung cấp chỉ thực hiện đúng một lần. Cần tận dụng idempotency hoặc đối soát khi có, giới hạn thử lại và chấp nhận khả năng chuyển trùng trong phạm vi đã kiểm soát nếu nhà cung cấp không hỗ trợ bảo đảm mạnh hơn.
+Durable delivery jobs prevent losing track between business data and delivery requests, yet they do not guarantee the provider executes exactly once. Leverage idempotency or reconciliation where available, bound retries, and tolerate duplicate deliveries within controlled limits if the provider offers no stronger guarantee.
 
-Trước khi gọi, bộ xử lý kiểm tra challenge còn hiệu lực, phiên bản số còn đúng, kênh chưa bị tắt và công việc chưa bị hủy. Nếu cuộc gọi đã được nhà cung cấp khởi tạo, không nên hứa có thể ngăn mọi lần đọc mã sau khi người dùng xác minh ở kênh khác. Hàng rào quyết định vẫn là endpoint xác minh: mã đã dùng hoặc hết hạn phải bị từ chối.
+Prior to placing the call, the worker checks the challenge is active, the number version matches, the channel is enabled, and the job is uncancelled. Once a provider initiates a call, avoid promising to prevent every code playback after the user verifies on another channel. The decisive gate remains the verification endpoint: used or expired codes must be rejected.
 
-Giới hạn chi phí cần được thực thi ở cả ứng dụng và cấu hình nhà cung cấp: chỉ bật kênh đang sử dụng, chỉ mở vùng đích cần thiết, giới hạn số cuộc gọi, thời lượng và tần suất theo chính sách. Twilio nêu toll fraud là tình huống bị lợi dụng để tạo nhiều cuộc gọi tới số có cước cao, đồng thời khuyến nghị tắt kênh không dùng và kiểm soát đích gửi. [Twilio: Preventing Fraud in Verify](https://www.twilio.com/docs/verify/preventing-toll-fraud).
+Cost limits must be enforced in both application logic and provider settings: enable only active channels, open only needed destination regions, and cap call counts, duration, and frequency per policy. Twilio cites toll fraud as exploiting systems to place calls to high-rate numbers, recommending disabling unused channels and restricting destinations. [Twilio: Preventing Fraud in Verify](https://www.twilio.com/docs/verify/preventing-toll-fraud).
 
-Kiểm tra nguồn callback theo cơ chế của nhà cung cấp, đối chiếu định danh lần gửi và xử lý lặp an toàn. Dữ liệu từ client như `smsFailed=true` hay `callCompleted=true` chỉ là đầu vào chưa tin cậy, không được dùng để bỏ chính sách hoặc xác minh thành công.
+Authenticate callback sources per provider schemes, reconcile delivery IDs, and process duplicates safely. Client inputs like `smsFailed=true` or `callCompleted=true` are untrusted data and must never bypass policy or count as verification success.
 
-## 10. Giới hạn quyền sau khi xác minh qua fallback
+## 10. Scope authority after fallback verification
 
-Cho phép thực hiện cuộc gọi chỉ là quyền chuyển một challenge. Nhận cuộc gọi, nghe mã và nhập đúng mã cũng chưa tự hoàn tất mọi điều kiện khôi phục.
+Permitting a call only authorizes delivering a challenge. Answering a call, hearing a code, and entering the right code do not automatically fulfill all recovery prerequisites.
 
-Một mô hình cần tách các kết quả sau:
+A model should separate these outcomes:
 
 ```text
-FALLBACK_DELIVERY_ALLOWED  -> Được chuyển mã qua kênh đã phê duyệt
-TELEPHONY_EVIDENCE_PASSED  -> Đã hoàn thành bằng chứng qua điện thoại
-RECOVERY_POLICY_SATISFIED -> Đã đủ các điều kiện cho mục đích khôi phục
-RECOVERY_ACTION_COMPLETED -> Đã thực hiện đúng thao tác được cho phép
+FALLBACK_DELIVERY_ALLOWED  -> Permitted to deliver code via approved channel
+TELEPHONY_EVIDENCE_PASSED  -> Telephony evidence step completed
+RECOVERY_POLICY_SATISFIED -> All conditions for the recovery purpose met
+RECOVERY_ACTION_COMPLETED -> Exact permitted action executed
 ```
 
-Không được nhảy trực tiếp từ trạng thái cuộc gọi đã kết nối sang khôi phục tài khoản. Cũng không tự gộp bằng chứng SMS và thoại cùng số để đánh dấu đủ hai yếu tố.
+Never jump straight from a connected call status to account recovery. Nor combine SMS and voice evidence on the same number to count as two factors.
 
-Khi đủ điều kiện, quyền tiếp tục cần có thời hạn ngắn, gắn với tài khoản, luồng và một mục đích cụ thể. Quyền đặt lại mật khẩu không đồng thời cho phép gỡ MFA, đổi email hoặc thêm passkey. Khôi phục khi mất khóa xác thực có thể dẫn tới đăng ký khóa mới theo quy trình riêng, không phải tái tạo khóa riêng từ mã điện thoại.
+When eligible, continuation authority must be short-lived and bound to the account, flow, and one specific purpose. Password reset authority must not simultaneously permit removing MFA, changing email, or adding a passkey. Recovering from lost authentication keys may lead to enrolling a new key via a separate process, not reconstructing private keys from telephony codes.
 
-Tại thời điểm hoàn tất, kiểm tra lại liên kết số và các điều kiện rủi ro cần thiết. Nếu có thời gian chờ bắt buộc trước thay đổi nhạy cảm, việc chuyển sang thoại hoặc đổi tuyến không được bỏ khoảng chờ đó. Hết thời gian chờ cũng không thay thế một bằng chứng độc lập còn thiếu.
+At completion, re-check the phone binding and necessary risk conditions. If a mandatory waiting period applies before sensitive changes, switching to voice or changing routes must not bypass that delay. Completing a waiting period also does not replace missing independent evidence.
 
-Việc xử lý session và refresh token phải gắn với sự kiện hoàn tất hoặc bằng chứng nguy cơ cụ thể. Không tự thu hồi mọi phiên chỉ vì ai đó xin gọi dự phòng nhiều lần; hành vi đó có thể bị người ngoài cố tình tạo ra. Sau khôi phục, thực hiện chính sách đăng nhập và các yếu tố còn hiệu lực phù hợp với thay đổi đã được phê duyệt.
+Handling sessions and refresh tokens must tie to actual completion events or specific threat evidence. Never revoke all sessions simply because someone requested fallback calls repeatedly; outsiders can intentionally trigger that behavior. Post-recovery, enforce login policies and remaining active factors aligned with the approved change.
 
-Thông báo an ninh nên đi qua các kênh đã đăng ký thích hợp. Nếu số điện thoại đang bị nghi chiếm, chỉ thông báo về chính số đó sẽ không giúp chủ tài khoản phát hiện sự cố qua một kênh độc lập.
+Security alerts should go out via appropriate registered channels. If the phone number is suspected compromised, alerting only that number fails to notify the account owner through an independent channel.
 
-## 11. Ngoại lệ vận hành và trải nghiệm người dùng
+## 11. Operational exceptions and user experience
 
-Khi có sự cố diện rộng của tuyến SMS, biện pháp vận hành hợp lý là sử dụng tuyến hoặc phương thức dự phòng đã được phê duyệt, đồng thời giữ các điều kiện xác minh. Một cờ xử lý sự cố không được tự cho mọi tài khoản bỏ MFA hoặc gọi đến số mới.
+During widespread SMS route outages, sound operational response uses approved backup routes or methods while preserving verification requirements. An incident flag must never automatically let all accounts skip MFA or call newly supplied numbers.
 
-Nếu cần ngoại lệ, nên ghi rõ phạm vi tài khoản, mục đích, thời hạn, bằng chứng thay thế, người chịu trách nhiệm và điều kiện thu hồi. Ngoại lệ không được xuất phát chỉ từ câu nói “khách hàng đang rất cần truy cập” hoặc việc nhân viên hỗ trợ thấy một Caller ID quen thuộc.
+If exceptions are needed, document account scope, purpose, expiration, substitute evidence, accountable owner, and revocation triggers. Exceptions must never stem merely from "the customer urgently needs access" or a support agent seeing a familiar Caller ID.
 
-Bộ phận hỗ trợ phải dùng cùng chính sách với luồng tự phục vụ. Giao diện hỗ trợ có thể đề xuất tuyến khác hoặc đưa người dùng sang quy trình xác minh đã định nghĩa; không nên cung cấp một nút bỏ mọi hạn mức, đổi số và hoàn tất khôi phục trong cùng thao tác thiếu bằng chứng.
+Support tools must enforce the exact same policy as self-service flows. Support UIs can propose alternative routes or steer users into defined verification processes; never provide a button that bypasses all quotas, swaps numbers, and finishes recovery in one unverified action.
 
-Đối với người dùng, giao diện cần giải thích được:
+For users, the interface should clearly explain:
 
-- Khi nào có thể yêu cầu cuộc gọi và cuộc gọi sẽ đến kênh đã đăng ký nào, trong phạm vi được phép hiển thị.
-- Việc chuyển kênh có giữ mã hay làm mã trước mất hiệu lực.
-- Thời hạn hiện tại của mã và số bước còn phải hoàn thành.
-- Hướng xử lý khi không còn kiểm soát số hoặc không thể dùng cuộc gọi.
+- When a call can be requested and which registered channel it targets, within disclosure policies.
+- Whether switching channels retains the existing code or invalidates the previous one.
+- Current code expiration and how many steps remain.
+- How to proceed if they no longer control the number or cannot answer calls.
 
-Không cần tiết lộ lý do rủi ro nội bộ như sự kiện thay SIM, danh sách chặn tuyến hoặc tình trạng tồn tại của tài khoản cho người chưa được xác minh. Có thể cung cấp thông báo chung và hướng tiếp tục phù hợp. Các mã HTTP, thời điểm chờ và danh sách phương thức trả ra cũng phải tránh tạo tín hiệu dò tài khoản.
+Avoid exposing internal risk reasons such as SIM swap events, route blocklists, or account existence to unverified callers. Provide generic messages and suitable next steps. HTTP status codes, cooldown timings, and returned method lists must also avoid creating account enumeration signals.
 
-Nếu không được phép dùng điện thoại dự phòng, hãy cung cấp phương án mạnh khác đã đăng ký, mã khôi phục đã lưu hoặc đường hỗ trợ được kiểm soát khi sản phẩm có hỗ trợ. Không được cam kết luôn phục hồi được tài khoản khi không còn bằng chứng đủ tin cậy, nhưng cũng không nên biến việc từ chối riêng kênh điện thoại thành khóa toàn bộ các phương thức đang hợp lệ.
+If telephony fallback is disallowed, offer other registered strong methods, saved recovery codes, or controlled support paths when supported by the product. Never promise accounts are always recoverable when reliable evidence is gone, yet avoid letting a telephony-only denial lock out all other valid methods.
 
-## 12. Ví dụ diễn tiến và các thuộc tính cần kiểm chứng
+## 12. Walkthrough example and properties to verify
 
-Giả sử một tài khoản học tập có số khôi phục đã liên kết ổn định. Chính sách minh họa cho phép tối đa ba lần chuyển mã, không quá một cuộc gọi và một lần chuyển từ SMS sang thoại. Challenge được cấp lúc `09:00:00`, hết hạn lúc `09:05:00`, có tổng cộng năm lượt nhập sai. Trong ví dụ này, SMS và thoại chuyển cùng mã của một challenge logic.
+Assume a learning account has a stably linked recovery number. Illustrative policy permits up to three code deliveries, at most one voice call, and one SMS-to-voice switch. A challenge is issued at `09:00:00`, expires at `09:05:00`, with five total failed attempts. In this example, SMS and voice deliver the same code for one logical challenge.
 
-| Thời điểm | Sự kiện | Kết quả mong đợi |
+| Timestamp | Event | Expected outcome |
 | --- | --- | --- |
-| `09:00:00` | Ghi nhận lần SMS đầu | Đã dùng một lần chuyển mã; hạn dùng là `09:05:00` |
-| `09:00:30` | Người dùng xin gọi trước khoảng chờ 60 giây | Chưa được gọi; không tạo công việc thoại |
-| `09:01:00` | Người dùng chủ động xin gọi, còn đủ ngân sách và điều kiện | Ghi nhận một cuộc gọi; tổng số lần chuyển mã là hai |
-| `09:01:01` | Client lặp lại cùng thao tác do mất phản hồi | Trả kết quả đã ghi nhận; không thêm cuộc gọi |
-| `09:01:20` | Cuộc gọi được bắt máy, người nhận bấm phím để nghe mã | Chưa có bằng chứng OTP được xác minh |
-| `09:01:40` | Người dùng nhập sai một lần | Còn bốn lượt nhập sai; đổi kênh không đặt lại bộ đếm |
-| `09:02:00` | Người dùng nhập đúng mã trong luồng | Tiêu thụ challenge một lần và đánh giá các điều kiện khôi phục còn lại |
-| `09:02:10` | Tin SMS đến muộn | Bản sao chứa mã đã dùng; không có thêm quyền xác minh |
+| `09:00:00` | Initial SMS recorded | One code delivery used; expiration is `09:05:00` |
+| `09:00:30` | User requests call before 60s cooldown | Not called yet; no voice job created |
+| `09:01:00` | User explicitly requests call, budget and rules met | One call recorded; total code deliveries is two |
+| `09:01:01` | Client retries same action due to lost response | Returns recorded outcome; no extra call placed |
+| `09:01:20` | Call answered, recipient presses key to hear code | OTP verification evidence not yet recorded |
+| `09:01:40` | User enters wrong code once | Four failed attempts left; channel switch did not reset counter |
+| `09:02:00` | User enters valid code in flow | Challenge consumed once; remaining recovery conditions evaluated |
+| `09:02:10` | Delayed SMS arrives | Duplicate carries already-used code; grants no extra verification |
 
-Nếu cùng yêu cầu đó thuộc tài khoản quản trị đang khôi phục MFA và có tín hiệu chiếm SIM, bảng thời gian trên không tự làm cuộc gọi trở nên được phép. Chính sách phải chuyển người yêu cầu sang bằng chứng phù hợp với tình huống rủi ro. Tương tự, nếu người dùng không còn nhận được ở số đã liên kết, thay đích gọi bằng một số mới không phải cách hoàn thành luồng này.
+If the same request belonged to an admin account recovering MFA with a SIM swap signal present, the timeline above would not make the voice call permissible. Policy must route the requester to evidence matching the risk scenario. Likewise, if the user can no longer receive messages/calls at the bound number, replacing the call destination with a new number is not how this flow completes.
 
-Những tình huống sau cần được kiểm chứng khi triển khai:
+Verify the following scenarios during implementation:
 
-| Tình huống | Thuộc tính cần giữ |
+| Scenario | Property to preserve |
 | --- | --- |
-| Bỏ qua giao diện và gọi thẳng endpoint thoại | Máy chủ vẫn kiểm tra toàn bộ điều kiện fallback |
-| Tạo đủ lỗi passkey hoặc báo mất thiết bị | Không tự mở quyền khôi phục bằng điện thoại |
-| Hai instance đồng thời nhận yêu cầu chuyển kênh | Chỉ giữ chỗ số lần gửi và số lần chuyển kênh cho phép |
-| Khóa idempotency được dùng lại với đích nội bộ hoặc kênh khác | Bị từ chối do fingerprint không khớp |
-| Đã hết lượt nhập mã ở SMS rồi chọn thoại | Không được cấp thêm lượt đoán |
-| Chuyển giữa nhiều nhà cung cấp | Không tạo các bộ mã độc lập cùng mở quyền khôi phục |
-| Số nhận bị đổi hoặc gỡ trong khi công việc đang chờ | Không chuyển mã hoặc cấp quyền dựa trên liên kết cũ |
-| Callback báo đã giao hoặc đã bắt máy | Không được coi là xác minh OTP thành công |
-| Dịch vụ rủi ro hoặc kho hạn mức lỗi | Không mặc định bỏ kiểm soát để tiếp tục gọi |
-| Tạo luồng mới hoặc đổi thiết bị | Giới hạn tổng hợp tài khoản, số nhận và chi phí vẫn còn hiệu lực |
-| Có bằng chứng SMS và thoại cùng số | Không được tính thành hai yếu tố độc lập |
-| Tuyến bị tắt do sự cố hoặc phát hiện lạm dụng | Công việc chưa gửi phải kiểm tra lại điều kiện; phương thức mạnh khác vẫn có thể dùng theo chính sách |
+| Bypass UI and call voice endpoint directly | Server still enforces all fallback conditions |
+| Trigger enough passkey failures or report lost device | Does not automatically unlock telephony recovery |
+| Two instances concurrently receive channel switch requests | Reserves only permitted send and channel-switch counts |
+| Idempotency key reused with different internal destination or channel | Rejected due to fingerprint mismatch |
+| Exhausted SMS code attempts then choosing voice | Grants no additional guessing attempts |
+| Switching across multiple providers | Never creates independent code sets both unlocking recovery |
+| Destination number changed or removed while job pending | Never delivers codes or grants authority from old binding |
+| Callback reports delivered or answered | Never treated as successful OTP verification |
+| Risk service or quota store fails | Never drops controls by default to keep calling |
+| Spawning new flows or switching devices | Aggregate account, destination, and cost limits remain enforced |
+| Both SMS and voice evidence on same number | Never counted as two independent factors |
+| Route disabled due to outage or abuse detection | Unsent jobs re-check eligibility; other strong methods remain usable per policy |
 
-Theo dõi số yêu cầu fallback, lý do quyết định nội bộ, số cuộc gọi, tỷ lệ nhập mã thành công, độ trễ, chi phí và thay đổi phương thức sau khôi phục giúp nhận ra lỗi vận hành hoặc lạm dụng. Dùng tham chiếu nội bộ, che bớt số nhận và tránh ghi OTP hoặc token vào dữ liệu quan sát. Chính sách cần được xem lại khi cấu hình nhà cung cấp, tuyến vận hành hoặc mức nhạy cảm của tài khoản thay đổi để phương án dự phòng tiếp tục giữ đúng ranh giới xác minh.
+Monitoring fallback request counts, internal decision reasons, call counts, code verification success rates, latencies, costs, and post-recovery method changes helps surface operational faults or abuse. Use internal references, mask destination numbers, and keep OTPs or tokens out of observability data. Policies should be reviewed whenever provider configs, operational routes, or account sensitivity levels change so fallback options continue preserving verification boundaries.

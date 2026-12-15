@@ -1,298 +1,298 @@
-# Non-interactive authentication
+# Non-Interactive Authentication
 
-## 1. Xác thực không tương tác là gì?
+## 1. What Is Non-Interactive Authentication?
 
-**Non-interactive authentication** là quá trình một chương trình chứng minh danh tính mà không yêu cầu con người trực tiếp nhập mật khẩu, mã OTP hoặc chấp thuận đăng nhập ở mỗi lần thực thi. Chương trình có thể là dịch vụ chạy liên tục, batch job, tác vụ theo lịch hoặc pipeline triển khai.
+**Non-interactive authentication** is the process by which a program proves its identity without requiring a human to directly enter a password, OTP code, or approve a login on each execution. The program can be a continuously running service, batch job, scheduled task, or deployment pipeline.
 
-Trong IAM, **service account** là một tài khoản hoặc principal dành cho phần mềm sử dụng khi thực hiện nhiệm vụ. Chẳng hạn, tác vụ `report-exporter` chạy mỗi đêm để đọc dữ liệu tổng hợp và ghi báo cáo vào kho lưu trữ. Tác vụ phải tự xác thực với những hệ thống đó, ngay cả khi không có nhân viên trực ca đăng nhập.
+In IAM, a **service account** is an account or principal for software to use when performing tasks. For instance, the `report-exporter` task runs nightly to read aggregated data and write reports to a storage repository. The task must authenticate to those systems on its own, even when no on-call engineer is logged in.
 
-Không tương tác không có nghĩa là không xác thực, không kiểm soát hoặc không có người chịu trách nhiệm. Con người vẫn cần phê duyệt việc tạo tài khoản, xác định quyền, quản lý cấu hình tin cậy và xử lý sự cố. Điểm khác biệt là bằng chứng xác thực cho từng lần chạy được cung cấp và kiểm tra bằng cơ chế tự động.
+Non-interactive does not mean unauthenticated, uncontrolled, or unaccountable. Humans must still approve account creation, define permissions, manage trust configurations, and handle incidents. The difference is that authentication proof for each execution is supplied and verified through automated mechanisms.
 
-Một thiết kế tốt phải trả lời được bốn câu hỏi:
+A sound design must answer four questions:
 
-- Chương trình đang chạy dưới danh tính nào?
-- Dựa vào bằng chứng nào để tin rằng nó được phép sử dụng danh tính đó?
-- Danh tính này được truy cập tài nguyên nào và thực hiện hành động gì?
-- Khi nhiệm vụ kết thúc hoặc bị xâm nhập, quyền sử dụng danh tính được chấm dứt ra sao?
+- Under which identity is the program running?
+- Based on what evidence is it trusted to use that identity?
+- Which resources can this identity access and which actions can it perform?
+- When the task ends or is compromised, how is permission to use that identity terminated?
 
-## 2. Phân biệt tài khoản, workload, credential và quyền
+## 2. Distinguishing Account, Workload, Credential, and Permission
 
-Không nên đồng nhất service account với một mật khẩu đặt trong file cấu hình. Tài khoản biểu diễn danh tính; credential chỉ là một phương tiện để chứng minh hoặc sử dụng danh tính đó.
+Do not equate a service account with a password placed in a configuration file. The account represents an identity; a credential is merely a means to prove or use that identity.
 
-| Thành phần | Vai trò | Ví dụ |
+| Component | Role | Example |
 |---|---|---|
-| Workload | Chương trình hoặc phiên thực thi đang hoạt động | Một lần chạy batch xuất báo cáo |
-| Service account | Principal được hệ thống nhận diện và cấp quyền | `svc:prod:report-exporter` |
-| Credential hoặc assertion | Bằng chứng dùng trong quá trình xác thực hoặc đổi token | Chứng thư, chữ ký bằng khóa riêng, assertion từ nền tảng |
-| Access token | Credential truy cập tài nguyên trong phạm vi và thời hạn nhất định | Token dành cho dịch vụ lưu trữ báo cáo |
-| Chính sách phân quyền | Quyết định hành động nào được cho phép | Chỉ ghi vào vùng báo cáo đã chỉ định |
+| Workload | Active program or execution instance | A batch run exporting reports |
+| Service account | Principal recognized and granted permissions by the system | `svc:prod:report-exporter` |
+| Credential or assertion | Proof used during authentication or token exchange | Certificate, private-key signature, platform assertion |
+| Access token | Credential for accessing resources within a given scope and lifetime | Token scoped for the report storage service |
+| Authorization policy | Determines which actions are permitted | Write only to the designated report area |
 
-Một service account có thể tồn tại lâu hơn nhiều so với từng credential của nó. Việc xoay khóa hoặc cấp token mới không nhất thiết tạo ra tài khoản mới. Ngược lại, xóa một file secret trên một máy không đồng nghĩa tài khoản đã bị vô hiệu hóa hoặc mọi bản sao credential đã mất hiệu lực.
+A service account can outlive each of its individual credentials by far. Rotating keys or issuing new tokens does not necessarily create a new account. Conversely, deleting a secret file on one machine does not mean the account is disabled or all copies of the credential have lost validity.
 
-Danh tính cục bộ và danh tính từ xa cũng có thể khác nhau. Một tiến trình chạy dưới tài khoản hệ điều hành chuyên dụng có thể bị hạn chế truy cập file trên máy, nhưng điều đó không tự làm nó được xác thực với một API ở máy khác. Cần chỉ rõ cơ chế chuyển từ ngữ cảnh thực thi sang bằng chứng mà hệ thống đích chấp nhận.
+Local and remote identities can also differ. A process running under a dedicated OS account may have restricted local file access, yet that alone does not authenticate it to an API on another machine. You must specify the mechanism that translates execution context into proof accepted by the target system.
 
-## 3. Xác thực có tương tác và không tương tác
+## 3. Interactive vs. Non-Interactive Authentication
 
-| Khía cạnh | Có tương tác | Không tương tác |
+| Aspect | Interactive | Non-interactive |
 |---|---|---|
-| Chủ thể thường gặp | Người dùng đang đăng nhập | Workload hoặc tác vụ tự động |
-| Bằng chứng có thể sử dụng | Mật khẩu, passkey, MFA, phiên người dùng | Secret, khóa, chứng thư, assertion hoặc danh tính nền tảng |
-| Cách xử lý challenge | Người dùng thực hiện thao tác | Chương trình xử lý theo giao thức được hỗ trợ |
-| Vòng đời hoạt động | Thường gắn với phiên làm việc của người dùng | Gắn với lần chạy hoặc vòng đời workload |
-| Trách nhiệm quản trị | Chủ tài khoản và đơn vị quản lý người dùng | Owner nghiệp vụ, nhóm vận hành và quản trị IAM |
+| Typical subject | Logged-in human user | Workload or automated task |
+| Usable proof | Password, passkey, MFA, user session | Secret, key, certificate, assertion, or platform identity |
+| Challenge handling | User performs the action | Program handles it per supported protocol |
+| Operational lifecycle | Usually tied to a user working session | Tied to execution run or workload lifecycle |
+| Governance accountability | Account holder and user-management unit | Business owner, operations team, and IAM administrators |
 
-Một service account không có người dùng ngồi chờ để nhập OTP. Giải pháp không phải là lấy tài khoản cá nhân, tắt MFA rồi cất mật khẩu vào pipeline. Cách đó làm trộn danh tính con người với phần mềm và khiến tự động hóa phụ thuộc vào vòng đời của một nhân viên.
+A service account has no human sitting and waiting to type an OTP. The solution is not to take a personal account, disable MFA, and store its password in a pipeline. Doing so mixes human and software identities and ties automation to one employee's lifecycle.
 
-Thay vào đó, cần dùng loại principal và cơ chế xác thực được thiết kế cho workload. MFA vẫn có thể bảo vệ những thao tác của người quản trị như đăng nhập hệ thống quản lý, phê duyệt quyền hoặc thay đổi cấu hình cấp credential. Bản thân workload chứng minh danh tính bằng cơ chế máy có thể thực hiện, chẳng hạn sở hữu khóa hoặc được nền tảng thực thi xác nhận.
+Instead, use a principal type and authentication mechanism designed for workloads. MFA can still protect human administrative actions such as logging into management consoles, approving permissions, or modifying credential-issuance configurations. The workload itself proves identity using machine-executable mechanisms, such as key possession or verification by the execution platform.
 
-Một phiên trình duyệt còn hiệu lực không biến một luồng đăng nhập dành cho con người thành phương án tự động hóa bền vững. Script điều khiển trình duyệt để nhập mật khẩu hoặc lưu cookie của nhân viên vẫn mang các rủi ro của tài khoản và phiên người dùng đó.
+An active browser session does not turn a human login flow into a durable automation approach. Scripts driving a browser to type passwords or saving an employee's cookies still inherit the risks of that user's account and session.
 
-## 4. Luồng xác thực cơ bản
+## 4. Basic Authentication Flow
 
-Một luồng không tương tác thường có ba giai đoạn: nhận diện workload ban đầu, cấp bằng chứng truy cập và xác minh tại tài nguyên.
+A non-interactive flow typically has three phases: initial workload identification, access-proof issuance, and verification at the resource.
 
 ```mermaid
 sequenceDiagram
     participant W as Batch workload
-    participant P as Nền tảng thực thi
-    participant I as Hệ thống cấp token
-    participant R as Dịch vụ tài nguyên
-    W->>P: Yêu cầu bằng chứng cho workload hiện tại
-    P-->>W: Bằng chứng gắn với ngữ cảnh thực thi
-    W->>I: Xuất trình bằng chứng, yêu cầu token cho tài nguyên
-    I->>I: Kiểm tra quan hệ tin cậy và quyền nhận danh tính
-    I-->>W: Access token có giới hạn
-    W->>R: Gọi API với access token
-    R->>R: Xác minh token và kiểm tra quyền
-    R-->>W: Kết quả hoặc từ chối
+    participant P as Execution platform
+    participant I as Token issuing system
+    participant R as Resource service
+    W->>P: Request proof for current workload
+    P-->>W: Proof bound to execution context
+    W->>I: Present proof, request token for resource
+    I->>I: Verify trust relationship and eligibility for identity
+    I-->>W: Scoped access token
+    W->>R: Call API with access token
+    R->>R: Verify token and check permissions
+    R-->>W: Result or denial
 ```
 
-Đây là một mô hình minh họa dùng danh tính nền tảng, không phải giao thức bắt buộc cho mọi hệ thống. Với cơ chế khác, workload có thể trình secret hoặc ký yêu cầu bằng khóa riêng. Dù dùng cách nào, phải có một điểm khởi đầu tin cậy.
+This is an illustrative model using platform identity, not a mandatory protocol for all systems. Under other mechanisms, the workload might present a secret or sign a request with a private key. Whichever approach is used, there must be a trusted starting point.
 
-**Bootstrap trust** là vấn đề xác lập niềm tin ban đầu đó. Nếu chương trình cần đăng nhập vào secret store để lấy mật khẩu, nó phải có bằng chứng nào để đăng nhập vào secret store? Chuyển secret từ file này sang kho khác không tự giải quyết bootstrap; cần một phương thức cấp quyền truy cập kho, chẳng hạn danh tính nền tảng hoặc credential ban đầu được provision an toàn.
+**Bootstrap trust** is the problem of establishing that initial trust. If a program must log into a secret store to fetch a password, what proof does it have to log into the secret store? Moving a secret from one file to another store does not solve bootstrap on its own; a mechanism to grant store access is needed, such as a platform identity or a securely provisioned initial credential.
 
-Quyền nhận credential và quyền dùng tài nguyên là hai ranh giới liên quan nhưng khác nhau. Một workload chỉ nên được nhận đúng danh tính đã chỉ định; danh tính đó chỉ nên có các quyền cần thiết tại tài nguyên đích.
+Permission to obtain credentials and permission to use resources are two related yet distinct boundaries. A workload should only be allowed to obtain its designated identity; that identity should only hold the permissions required at the target resource.
 
-## 5. Các phương thức xác thực không tương tác
+## 5. Non-Interactive Authentication Methods
 
-### 5.1. Mật khẩu hoặc shared secret
+### 5.1. Passwords or shared secrets
 
-Một số hệ thống chấp nhận username/password của service account, client secret hoặc API key. Chương trình cung cấp giá trị bí mật theo cơ chế mà hệ thống hỗ trợ.
+Some systems accept a service account username/password, client secret, or API key. The program supplies the secret value using the mechanism supported by the system.
 
-Ưu điểm là dễ tích hợp với nhiều hệ thống, nhưng secret có thể bị sao chép và sử dụng từ nơi khác nếu không có ràng buộc bổ sung. Mỗi bản sao trong máy chủ, pipeline, file backup hoặc máy cá nhân làm tăng khó khăn khi thu hồi.
+The advantage is easy integration with many systems, but secrets can be copied and used elsewhere without additional constraints. Every copy across servers, pipelines, backup files, or personal laptops increases the difficulty of revocation.
 
-Nếu phải sử dụng shared secret, cần:
+If shared secrets must be used, you should:
 
-- Cấp credential riêng cho từng ứng dụng và môi trường có quyền hoặc vòng đời khác nhau.
-- Lưu trữ trong cơ chế quản lý secret có kiểm soát truy cập, thay vì mã nguồn hoặc image.
-- Chỉ phân phối cho workload cần sử dụng và tránh lưu bản sao không cần thiết.
-- Truyền qua kênh được bảo vệ, có rotation và cách thu hồi đã xác định.
-- Theo dõi việc sử dụng mà không ghi giá trị secret vào log.
+- Issue separate credentials for each application and environment with distinct permissions or lifecycles.
+- Store them in an access-controlled secret management mechanism, rather than in source code or images.
+- Distribute them only to workloads that need them and avoid unnecessary copies.
+- Transmit over protected channels, with defined rotation and revocation procedures.
+- Monitor usage without logging secret values.
 
-Secret là phương tiện xác thực, không phải nơi định nghĩa toàn bộ quyền. Một API key riêng cho chương trình vẫn phải được gắn với chính sách truy cập phù hợp; tính ngẫu nhiên hoặc độ dài của key không thay thế least privilege.
+A secret is an authentication mechanism, not where all permissions are defined. A dedicated API key for a program must still be bound to an appropriate access policy; key randomness or length does not replace least privilege.
 
-### 5.2. Khóa bất đối xứng và chứng thư
+### 5.2. Asymmetric keys and certificates
 
-Workload giữ khóa riêng và chứng minh khả năng sử dụng khóa đó. Bên xác minh dùng khóa công khai hoặc chuỗi chứng thư phù hợp để kiểm tra bằng chứng. Ví dụ, workload có thể dùng chứng thư client trong mTLS hoặc ký một assertion theo giao thức được hệ thống hỗ trợ.
+The workload holds a private key and proves its ability to use that key. The verifier uses the corresponding public key or certificate chain to validate the proof. For instance, the workload can use a client certificate in mTLS or sign an assertion under a protocol supported by the system.
 
-Khóa riêng không cần được gửi trực tiếp cho bên xác minh, nhưng vẫn phải được bảo vệ. Nếu kẻ tấn công có thể đọc khóa hoặc gọi chức năng ký với quyền của workload, họ có thể khai thác quyền tương ứng. Kho khóa có hỗ trợ phần cứng hoặc khóa không xuất được giúp giảm một số rủi ro, nhưng không tự ngăn mọi hành vi lạm dụng từ tiến trình đã bị chiếm quyền.
+The private key does not need to be sent directly to the verifier, yet it still requires protection. If an attacker can read the key or invoke signing capabilities with the workload's permissions, they can exploit the corresponding privileges. Hardware-backed key stores or non-exportable keys reduce certain risks, though they do not prevent abuse from an already-compromised process.
 
-Chứng thư công khai không phải secret. Tuy nhiên, chỉ có một chứng thư hợp lệ cũng không đủ để mạo danh: giao thức cần kiểm tra bằng chứng sở hữu khóa riêng tương ứng. Việc kiểm tra thời hạn, trust anchor và ánh xạ danh tính vẫn là trách nhiệm của hệ thống xác minh.
+A public certificate is not a secret. However, holding a valid certificate alone is insufficient to impersonate: the protocol must verify proof of possession of the corresponding private key. Checking expiration, trust anchors, and identity mapping remains the verifying system's responsibility.
 
-Rotation bao gồm cả việc cấp credential mới và bảo đảm bên nhận nhận diện được khóa hoặc chứng thư mới. Xoay chứng thư của một workload khác với thay đổi CA hoặc trust store của cả hệ thống.
+Rotation includes issuing new credentials and ensuring the receiving party recognizes the new key or certificate. Rotating a single workload's certificate differs from changing a system-wide CA or trust store.
 
 ### 5.3. OAuth client credentials
 
-Trong luồng client credentials, một client xác thực với authorization server để nhận access token theo quyền của chính client đó. Luồng này phù hợp với nhiều tình huống máy gọi API mà không có người dùng tham gia trực tiếp.
+In the client credentials flow, a client authenticates to an authorization server to obtain an access token under the client's own permissions. This flow suits many machine-to-machine API calls with no direct user involvement.
 
-Client có thể xác thực bằng secret hoặc cơ chế khác được authorization server hỗ trợ. Vì vậy, sử dụng client credentials không bắt buộc đồng nghĩa với việc mỗi ứng dụng phải cất một mật khẩu dài hạn.
+A client may authenticate with a secret or another mechanism supported by the authorization server. Thus, using client credentials does not necessarily mean every application must store a long-lived password.
 
-Cần phân biệt:
+Distinguish among:
 
-- **Xác thực client**: authorization server kiểm tra client nào đang yêu cầu token.
-- **Cấp token**: authorization server quyết định audience, phạm vi và thời hạn được cấp.
-- **Xác minh tại API**: resource server kiểm tra token và quyết định quyền đối với request cụ thể.
+- **Client authentication:** the authorization server verifies which client is requesting a token.
+- **Token issuance:** the authorization server decides the granted audience, scope, and lifetime.
+- **Verification at the API:** the resource server validates the token and determines permissions for the specific request.
 
-Workload đề nghị một scope không có nghĩa là tự được cấp scope đó. Quyền phải nằm trong chính sách cho phép và được resource server kiểm tra. Token của client cũng không mặc nhiên đại diện cho một người dùng đã đăng nhập.
+A workload requesting a scope does not mean it automatically gets that scope. Permissions must fall within allowed policy and be verified by the resource server. A client token also does not implicitly represent a logged-in user.
 
-Không giả định mọi luồng client credentials đều cung cấp refresh token. Chương trình phải dùng cơ chế làm mới hoặc xin lại token mà authorization server thực sự hỗ trợ, thay vì thiết kế dựa vào một refresh token chưa được cấp.
+Do not assume every client credentials flow provides a refresh token. Programs must use the renewal or re-issuance mechanism actually supported by the authorization server, rather than designing around an unissued refresh token.
 
-### 5.4. Managed identity và workload federation
+### 5.4. Managed identity and workload federation
 
-Một nền tảng thực thi có thể cấp bằng chứng cho workload dựa trên danh tính và ngữ cảnh được nền tảng quản lý. Ứng dụng dùng bằng chứng đó để lấy token, thay vì tự giữ một shared secret dài hạn do nhóm phát triển phân phối.
+An execution platform can issue proof to a workload based on an identity and context managed by the platform. The application uses that proof to obtain tokens, instead of holding a long-lived shared secret distributed by developers.
 
-Với workload federation, một hệ thống có thể tin bằng chứng từ hệ thống khác theo cấu hình đã phê duyệt. Ví dụ, một pipeline triển khai được phép đổi assertion do nền tảng CI phát hành thành credential ngắn hạn của một tài khoản triển khai.
+With workload federation, one system can trust proof from another system per approved configuration. For example, a deployment pipeline may exchange an assertion issued by a CI platform for short-lived credentials of a deployment account.
 
-Quan hệ tin cậy cần ràng buộc cụ thể những yếu tố mà nền tảng hỗ trợ, chẳng hạn issuer, subject, audience, repository, môi trường hoặc nhánh triển khai. Tin mọi workload do một issuer phát hành có thể cho phép những chương trình ngoài dự định nhận cùng danh tính đặc quyền.
+Trust relationships must bind the specific attributes supported by the platform, such as issuer, subject, audience, repository, environment, or deployment branch. Trusting every workload issued by an issuer can allow unintended programs to obtain the same privileged identity.
 
-“Không phân phối secret dài hạn cho ứng dụng” không có nghĩa hệ thống không còn credential hoặc không còn khả năng bị đánh cắp token. Token ngắn hạn vẫn cần được bảo vệ; môi trường thực thi và quyền nhận danh tính vẫn là ranh giới an ninh quan trọng.
+"Not distributing long-lived secrets to the application" does not mean there are no credentials or no risk of token theft. Short-lived tokens still require protection; the execution environment and eligibility to obtain identities remain critical security boundaries.
 
-## 6. Chọn phương thức theo khả năng của hệ thống
+## 6. Choosing a Method Based on System Capabilities
 
-| Tình huống | Cách tiếp cận có thể phù hợp | Điểm cần kiểm tra |
+| Scenario | Potentially suitable approach | Points to check |
 |---|---|---|
-| Workload chạy trên nền tảng có danh tính quản lý | Nhận credential qua danh tính nền tảng | Workload nào được gắn danh tính và có thể truy cập cơ chế cấp token |
-| Pipeline ở một nền tảng, tài nguyên ở nơi khác | Federation để nhận token ngắn hạn | Điều kiện issuer, subject, audience và ranh giới runner |
-| Hệ thống dùng PKI sẵn có | Chứng thư hoặc cơ chế ký được hỗ trợ | Bảo vệ khóa riêng, mapping principal và rotation |
-| API chấp nhận OAuth | Client credentials hoặc luồng workload được hỗ trợ | Client authentication, audience, scope và kiểm tra tại API |
-| Hệ thống cũ chỉ nhận mật khẩu | Tài khoản chuyên dụng và quản lý secret | Phân phối, rotation, giới hạn quyền và kế hoạch thay thế |
+| Workload runs on a platform with managed identity | Obtain credentials via platform identity | Which workloads have the identity attached and can reach the token mechanism |
+| Pipeline on one platform, resources elsewhere | Federation to obtain short-lived tokens | Issuer, subject, audience conditions, and runner boundaries |
+| System has an existing PKI | Certificates or supported signing mechanisms | Private key protection, principal mapping, and rotation |
+| API accepts OAuth | Client credentials or supported workload flow | Client authentication, audience, scope, and API-side validation |
+| Legacy system only accepts passwords | Dedicated account and managed secrets | Distribution, rotation, permission limits, and replacement plan |
 
-Lựa chọn phụ thuộc khả năng của nền tảng, tài nguyên đích và yêu cầu vận hành. Không nên thêm một proxy hoặc một bộ chuyển đổi credential mà chưa xác định nó đang trở thành bên được tin cậy nào, giữ secret gì và có thể cấp quyền cho ai.
+The choice depends on platform capabilities, target resources, and operational requirements. Do not introduce a proxy or credential adapter without determining which trusted entity it becomes, which secrets it holds, and whom it can grant access to.
 
-Nếu cơ chế nền tảng yêu cầu nhận token từ một endpoint cục bộ, cần kiểm soát workload nào có thể gọi endpoint đó. Một lỗ hổng cho phép ứng dụng truy cập tài nguyên nội bộ tùy ý có thể dẫn tới đánh cắp credential từ môi trường thực thi. Danh tính nền tảng vẫn cần được kết hợp với cách ly workload và quyền tối thiểu.
+If the platform mechanism requires fetching tokens from a local endpoint, control which workloads can call that endpoint. A vulnerability allowing arbitrary internal resource requests by an application can lead to credential theft from the execution environment. Platform identity still needs to be combined with workload isolation and least privilege.
 
-## 7. Ví dụ: batch job xuất báo cáo
+## 7. Example: Report Export Batch Job
 
-Giả sử `report-exporter` chạy hằng đêm với hai nhiệm vụ: đọc dữ liệu đã tổng hợp từ dịch vụ báo cáo và ghi file kết quả vào vùng lưu trữ dành riêng cho nó. Nó không cần đọc dữ liệu khách hàng thô hoặc xóa báo cáo đã lưu.
+Suppose `report-exporter` runs nightly with two tasks: reading aggregated data from the reporting service and writing output files to its dedicated storage area. It does not need to read raw customer data or delete stored reports.
 
-### 7.1. Thiết kế danh tính và quyền
+### 7.1. Identity and permission design
 
-Định danh logic của service account là `svc:prod:report-exporter`. Môi trường development sử dụng một principal khác, với tài nguyên và credential riêng.
+The logical identifier of the service account is `svc:prod:report-exporter`. The development environment uses a different principal with its own resources and credentials.
 
-| Đích truy cập | Quyền cần thiết | Quyền không cần cấp |
+| Access target | Required permissions | Unneeded permissions |
 |---|---|---|
-| Dịch vụ dữ liệu tổng hợp | Đọc tập dữ liệu báo cáo đã chỉ định | Đọc dữ liệu thô hoặc quản trị người dùng |
-| Kho lưu trữ báo cáo | Ghi vào vùng dành cho exporter | Xóa dữ liệu, quản trị policy hoặc truy cập vùng khác |
-| Hệ thống cấp credential | Nhận token cho những đích đã phê duyệt | Nhận credential của service account khác |
+| Aggregated data service | Read designated reporting dataset | Read raw data or administer users |
+| Report storage repository | Write to the exporter's designated area | Delete data, administer policies, or access other areas |
+| Credential issuing system | Obtain tokens for approved targets | Obtain credentials of other service accounts |
 
-Đây là mô hình quyền ở mức khái niệm; tên action cụ thể phụ thuộc sản phẩm. “Ghi” cũng phải được làm rõ: có cho ghi đè file cũ hay chỉ tạo file mới? Nếu cần lưu trữ bất biến, cần policy hoặc cơ chế của kho lưu trữ đáp ứng yêu cầu đó, không chỉ dựa vào tên role.
+This is a conceptual permission model; exact action names depend on the product. "Write" must also be clarified: does it allow overwriting existing files or only creating new ones? If immutable storage is needed, repository policies or mechanisms must satisfy that requirement rather than relying solely on a role name.
 
-### 7.2. Trình tự thực thi
+### 7.2. Execution sequence
 
 ```text
-1. Scheduler khởi động workload trong môi trường đã phê duyệt.
-2. Workload lấy bằng chứng cho danh tính thực thi của chính nó.
-3. Hệ thống cấp token kiểm tra quyền nhận service account tương ứng.
-4. Workload nhận token dành cho dịch vụ dữ liệu tổng hợp.
-5. Dịch vụ dữ liệu xác minh token và quyền đọc tập dữ liệu.
-6. Workload nhận token phù hợp cho dịch vụ lưu trữ.
-7. Dịch vụ lưu trữ xác minh token và quyền ghi đúng vùng báo cáo.
-8. Workload ghi nhận kết quả nghiệp vụ và kết thúc.
+1. Scheduler starts the workload in an approved environment.
+2. Workload obtains proof for its own execution identity.
+3. Token issuing system checks eligibility to assume the corresponding service account.
+4. Workload receives a token scoped for the aggregated data service.
+5. Data service verifies the token and dataset read permission.
+6. Workload obtains an appropriate token for the storage service.
+7. Storage service verifies the token and write permission to the exact report area.
+8. Workload records the business outcome and exits.
 ```
 
-Không dùng token dành cho dịch vụ dữ liệu để gọi kho lưu trữ nếu kho không phải audience được cấp. Cũng không chỉ dựa vào tên file trong request để xác định quyền; dịch vụ đích phải kiểm tra tài nguyên thực tế được truy cập.
+Do not reuse a token issued for the data service to call the storage repository if the repository is not a granted audience. Nor rely solely on the filename in a request to determine permissions; the target service must validate the actual resource accessed.
 
-### 7.3. Vòng lặp xử lý token
+### 7.3. Token handling loop
 
-Mã giả sau minh họa hành vi của workload, không phải cấu hình hay API của một nhà cung cấp cụ thể:
+The following pseudocode illustrates workload behavior, not configuration or API for a specific provider:
 
 ```text
 token = credentialProvider.obtainFor(targetResource)
 
-if token không còn đủ hiệu lực cho request dự kiến:
+if token is no longer valid enough for the intended request:
     token = credentialProvider.obtainFreshFor(targetResource)
 
 response = callResourceOverProtectedChannel(token, request)
 
-if response cho biết credential bị từ chối:
-    phân loại lỗi theo contract của API
-    chỉ làm mới và thử lại có giới hạn nếu lỗi có thể phục hồi
+if response indicates credential rejected:
+    classify error per API contract
+    refresh and retry with bounds only if the error is recoverable
 
-if response cho biết thiếu quyền:
-    ghi sự kiện với principal và action
-    kết thúc bằng lỗi phân quyền
+if response indicates insufficient permissions:
+    log event with principal and action
+    fail with authorization error
 ```
 
-Làm mới token không sửa được một policy thiếu quyền. Retry vô hạn khi gặp lỗi xác thực hoặc phân quyền chỉ làm tăng tải và che giấu nguyên nhân. Với thao tác ghi, retry còn phải tuân thủ quy tắc idempotency để tránh tạo dữ liệu trùng khi kết quả lần gọi trước chưa rõ.
+Refreshing a token will not fix a policy lacking permissions. Infinite retries on authentication or authorization errors only add load and mask root causes. For write operations, retries must also respect idempotency rules to avoid duplicating data when the prior call's outcome is unknown.
 
-Nếu job chạy lâu hơn thời hạn token, credential provider cần hỗ trợ làm mới trong khi job còn được phép hoạt động. Thời hạn token giới hạn quyền sử dụng token; nó không tự bảo đảm thời điểm kết thúc của tiến trình hoặc chặn các token mới nếu workload vẫn được cấp quyền nhận chúng.
+If a job runs longer than a token's lifetime, the credential provider must support refreshing while the job remains authorized to operate. Token lifetime bounds token usage; it does not guarantee process termination time or block new tokens if the workload remains authorized to request them.
 
-## 8. Xác minh ở phía tài nguyên
+## 8. Verification on the Resource Side
 
-Một chương trình không được coi là đáng tin chỉ vì không có giao diện đăng nhập. Resource server vẫn phải xác minh credential bằng cơ chế mà nó hỗ trợ.
+A program must not be considered trusted merely because it has no login UI. The resource server must still verify credentials using the mechanism it supports.
 
-Với access token dạng JWT, các kiểm tra thường bao gồm chữ ký theo cấu hình tin cậy, issuer, audience, thời hạn và các claim bắt buộc. Chỉ giải mã payload để đọc tên service account không phải xác thực. JWT có chữ ký cũng không mặc nhiên mã hóa nội dung, nên không đưa secret hoặc dữ liệu nhạy cảm không cần thiết vào payload.
+For JWT access tokens, checks typically include signature against trusted configuration, issuer, audience, expiration, and required claims. Simply decoding the payload to read a service account name is not authentication. A signed JWT does not automatically encrypt its contents, so do not put secrets or unnecessary sensitive data in the payload.
 
-Với opaque token, hệ thống cần dùng cơ chế xác minh hoặc introspection phù hợp; một chuỗi trông giống token không tự trở thành bằng chứng hợp lệ. Với chứng thư, cần kiểm tra chuỗi tin cậy, thời hạn, mục đích sử dụng và danh tính, đồng thời xác minh bằng chứng sở hữu khóa qua giao thức tương ứng.
+For opaque tokens, the system must use an appropriate verification or introspection mechanism; a token-looking string does not become valid proof on its own. For certificates, check the trust chain, validity period, intended usage, and identity, while verifying proof of key possession through the corresponding protocol.
 
-Sau xác thực, resource server phải thực thi authorization cho action và tài nguyên. Ví dụ, `report-exporter` có credential hợp lệ vẫn phải bị từ chối nếu nó yêu cầu đổi policy của kho báo cáo. Thông tin tenant hoặc vùng lưu trữ do caller tự truyền phải được đối chiếu với quyền đã cấp.
+After authentication, the resource server must enforce authorization for the action and resource. For instance, `report-exporter` with a valid credential must still be denied if it requests changing the report repository's policy. Tenant or storage-area values supplied by the caller must be reconciled against granted permissions.
 
-Nếu workload hành động thay mặt người dùng, cần một contract ủy quyền rõ ràng để giữ được thông tin người dùng và actor khi cần. Token chỉ đại diện cho service account không chứng minh rằng bất kỳ người dùng cụ thể nào đã được phép thực hiện hành động đó.
+If a workload acts on behalf of a user, an explicit delegation contract is needed to preserve user and actor information where required. A token representing only the service account does not prove any specific user was authorized to perform that action.
 
-## 9. Bảo vệ credential trong quá trình chạy
+## 9. Protecting Credentials at Runtime
 
-Credential có thể bị lộ không chỉ trong mã nguồn mà còn qua log, tham số dòng lệnh, biến môi trường, crash dump, file tạm, cache hoặc artifact của pipeline.
+Credentials can leak not only through source code, but also through logs, command-line arguments, environment variables, crash dumps, temporary files, caches, or pipeline artifacts.
 
-Không có một phương thức truyền secret nào tự an toàn trong mọi môi trường. Biến môi trường có thể tiện sử dụng nhưng vẫn có khả năng xuất hiện trong thông tin chẩn đoán hoặc bị tiến trình có đủ quyền đọc. File secret cần quyền truy cập phù hợp và vòng đời rõ ràng. Credential trong bộ nhớ vẫn có thể bị khai thác nếu chính tiến trình đã bị kiểm soát.
+No single secret-delivery method is inherently safe in every environment. Environment variables can be convenient yet may appear in diagnostic data or be read by sufficiently privileged processes. Secret files require appropriate file permissions and clear lifecycles. In-memory credentials can still be extracted if the process itself is compromised.
 
-Một số nguyên tắc thực tế:
+Practical principles include:
 
-- Không ghi nguyên password, token, API key hoặc private key vào log và trace.
-- Tránh truyền secret qua tham số dòng lệnh nếu có thể bị hiển thị trong thông tin tiến trình.
-- Không đóng gói credential vào source control, image, file cấu hình mẫu hoặc artifact phát hành.
-- Chỉ cho workload cần thiết truy cập credential provider hoặc secret store tương ứng.
-- Hạn chế sao chép credential giữa máy, môi trường và các bước pipeline.
-- Bảo vệ cả kênh truyền lẫn cơ chế xác thực máy chủ; không tắt kiểm tra chứng thư để khắc phục lỗi kết nối.
+- Do not log raw passwords, tokens, API keys, or private keys in logs and traces.
+- Avoid passing secrets via command-line arguments if they can appear in process listings.
+- Do not package credentials into source control, images, sample config files, or release artifacts.
+- Grant access to credential providers or secret stores only to workloads that require it.
+- Limit copying credentials across machines, environments, and pipeline steps.
+- Protect both the transport channel and server authentication; do not disable certificate validation to work around connection errors.
 
-Trong CI/CD, cần phân biệt mã được tin cậy và mã đến từ nguồn chưa được phê duyệt. Nếu một runner chạy mã tùy ý cùng quyền lấy token triển khai production, credential ngắn hạn vẫn có thể bị lạm dụng ngay trong thời gian job hoạt động. Điều kiện federation và quyền runner phải phản ánh ranh giới tin cậy đó.
+In CI/CD, distinguish trusted code from code coming from unapproved sources. If a runner executes arbitrary code with permission to obtain production deployment tokens, short-lived credentials can still be abused while the job is active. Federation conditions and runner permissions must reflect that trust boundary.
 
-## 10. Vòng đời service account và khả năng thu hồi
+## 10. Service Account Lifecycle and Revocability
 
-### 10.1. Owner và phạm vi sử dụng
+### 10.1. Owner and usage scope
 
-Mỗi service account cần có owner chịu trách nhiệm, mục đích rõ ràng, những workload được sử dụng và tập quyền tương ứng. Owner có thể là nhóm quản lý ứng dụng; không nên để tài khoản trở thành tài sản không ai nhận trách nhiệm khi người tạo ban đầu chuyển công việc.
+Every service account needs an accountable owner, a clear purpose, designated consuming workloads, and a corresponding permission set. The owner can be an application management team; an account must not become an unowned asset when its original creator changes roles.
 
-Không dùng một service account cho mọi ứng dụng trong tổ chức. Phân tách theo mục đích, môi trường hoặc ranh giới quyền giúp thu hồi và điều tra có chọn lọc. Tuy nhiên, không nhất thiết tạo principal cho mọi lần chạy nếu danh tính logic chung đã phù hợp; có thể ghi thêm run ID hoặc instance ID để truy vết.
+Do not use one service account for every application in the organization. Separating by purpose, environment, or permission boundary enables selective revocation and investigation. However, it is unnecessary to create a principal for every single run when a shared logical identity fits; a run ID or instance ID can be logged for traceability.
 
-### 10.2. Rotation và làm mới
+### 10.2. Rotation and renewal
 
-Shared secret hoặc khóa cần có cách thay thế được thử nghiệm và kiểm soát. Một giai đoạn chuyển tiếp có thể cho phép credential cũ và mới cùng tồn tại trong thời gian hạn chế, nhưng credential cũ phải được thu hồi sau khi chuyển đổi hoàn tất.
+Shared secrets or keys need a tested and controlled replacement mechanism. A transition period may allow old and new credentials to coexist for a limited duration, but old credentials must be revoked once transition completes.
 
-Token ngắn hạn cần được làm mới trước khi hết hạn theo chính sách. Cache token nên có khóa phân biệt đúng đích, danh tính và các thuộc tính liên quan; không dùng nhầm token của principal hoặc audience khác. Cần phối hợp các lần refresh để nhiều luồng hoặc replica không đồng loạt gây tải lên hệ thống cấp token.
+Short-lived tokens should be refreshed prior to expiration per policy. Token caches should key on the target, identity, and relevant attributes; never accidentally reuse a token for a different principal or audience. Coordinate refreshes so multiple threads or replicas do not cause thundering-herd load on the token issuer.
 
-Đồng bộ thời gian và độ lệch đồng hồ được phép giúp tránh việc một bên coi token chưa có hiệu lực hoặc đã hết hạn ngoài dự kiến. Không giải quyết lỗi đồng hồ bằng cách bỏ kiểm tra thời hạn.
+Time synchronization and allowed clock skew help prevent one side from viewing a token as not yet valid or already expired unexpectedly. Do not solve clock issues by disabling expiration checks.
 
-### 10.3. Khi không còn nhu cầu sử dụng hoặc nghi bị xâm nhập
+### 10.3. When no longer needed or compromise is suspected
 
-Ngừng một job theo lịch không đủ để bảo đảm quyền đã chấm dứt. Cần xem xét cả tài khoản, credential đang có, quyền nhận token mới và quyền trên các tài nguyên đích.
+Stopping a scheduled job is not enough to ensure access has ended. You must examine the account, existing credentials, permission to request new tokens, and permissions at target resources.
 
-Một trình tự xử lý có thể gồm:
+A response sequence may include:
 
-1. Ngăn workload không còn được phép tiếp tục hoạt động hoặc nhận credential mới.
-2. Thu hồi secret, khóa hoặc quan hệ federation liên quan theo phạm vi sự cố.
-3. Gỡ các quyền không còn cần tại tài nguyên, hoặc áp dụng chính sách từ chối theo cơ chế hỗ trợ.
-4. Đánh giá những token hoặc phiên đã được cấp và cách chấm dứt chúng.
-5. Kiểm tra log để xác định hành động đã thực hiện và xác nhận trạng thái sau thay đổi.
+1. Prevent the workload from continuing to run or obtain new credentials.
+2. Revoke related secrets, keys, or federation relationships per incident scope.
+3. Remove unneeded permissions at resources, or apply deny policies per supported mechanisms.
+4. Assess issued tokens or sessions and how to terminate them.
+5. Check logs to identify actions taken and confirm post-change state.
 
-Vô hiệu hóa tài khoản không phải lúc nào cũng làm mọi access token đã cấp mất hiệu lực tức thì. Token được xác minh offline có thể vẫn được chấp nhận đến khi hết hạn nếu bên nhận không có cơ chế thu hồi bổ sung. Vì vậy, thời hạn token, cách xác minh và phương án phản ứng sự cố phải được thiết kế cùng nhau.
+Disabling an account does not always invalidate all issued access tokens instantaneously. Tokens verified offline may continue to be accepted until expiration if the verifier lacks additional revocation mechanisms. Therefore, token lifetimes, verification methods, and incident response plans must be designed together.
 
-Nếu hệ thống cấp token đang lỗi, workload có thể dùng credential cache còn hợp lệ theo chính sách; không tiếp tục dùng credential đã hết hạn hoặc bỏ xác thực để duy trì job. Khi không thể xác minh danh tính, tài nguyên phải từ chối truy cập theo contract của nó.
+If the token-issuing system is temporarily unavailable, workloads may continue using valid cached credentials per policy; do not use expired credentials or skip authentication to keep a job running. When identity cannot be verified, the resource must deny access per its contract.
 
-## 11. Kiểm toán và các lỗi thường gặp
+## 11. Auditing and Common Mistakes
 
-Một bản ghi kiểm toán hữu ích cần cho biết principal đã được xác thực, workload hoặc lần chạy liên quan, action, tài nguyên, kết quả và thời điểm. Tùy yêu cầu, có thể ghi phương thức xác thực, issuer hoặc định danh credential không bí mật. Log không được chứa chính giá trị credential.
+A useful audit record should state the authenticated principal, related workload or run, action, resource, outcome, and timestamp. Depending on requirements, authentication method, issuer, or a non-secret credential identifier may be recorded. Logs must never contain the credential value itself.
 
-Tên job hoặc run ID do caller khai báo có thể hỗ trợ liên kết sự kiện, nhưng không thay thế danh tính đã được hệ thống xác minh. Cần phân biệt dữ liệu tự khai báo với security context đáng tin cậy.
+Caller-supplied job names or run IDs can aid event correlation, but do not replace system-verified identity. Distinguish self-declared data from trustworthy security context.
 
-| Lỗi | Vì sao nguy hiểm? | Cách cải thiện |
+| Mistake | Why is it dangerous? | How to improve |
 |---|---|---|
-| Dùng tài khoản cá nhân cho batch | Phụ thuộc nhân sự, khó phân biệt hành vi người và máy | Service account chuyên dụng với owner rõ ràng |
-| Tắt MFA của người dùng để chạy script | Làm yếu luồng xác thực dành cho con người | Cơ chế workload được nền tảng hỗ trợ |
-| Một credential dùng cho mọi môi trường | Lộ ở development có thể ảnh hưởng production | Tách danh tính, credential và tài nguyên |
-| Cấp quyền quản trị để tránh job lỗi | Phạm vi ảnh hưởng khi bị chiếm quyền quá lớn | Xác định action và tài nguyên tối thiểu |
-| Đưa secret vào image hoặc artifact | Secret đi theo mọi bản sao triển khai | Cấp credential tại thời điểm chạy theo quyền |
-| Tin mọi assertion từ một issuer | Workload ngoài dự định có thể nhận danh tính | Ràng buộc subject, audience và ngữ cảnh được phép |
-| Retry mọi lỗi bằng cách xin token mới | Che giấu lỗi policy và gây tải không cần thiết | Phân loại lỗi, retry có giới hạn |
-| Chỉ dừng scheduler khi thu hồi | Credential hoặc quyền có thể còn sử dụng được | Kiểm tra cả vòng đời account, token và policy |
+| Using personal accounts for batch jobs | Staff dependency, hard to distinguish human vs. machine activity | Dedicated service account with clear owner |
+| Disabling user MFA to run scripts | Weakens human authentication flows | Platform-supported workload mechanism |
+| One credential across all environments | Leak in development can impact production | Separate identities, credentials, and resources |
+| Granting admin permissions to avoid job failures | Blast radius upon compromise is far too large | Define minimal actions and resources |
+| Baking secrets into images or artifacts | Secrets travel with every deployment copy | Issue credentials at runtime per permissions |
+| Trusting every assertion from an issuer | Unintended workloads can acquire the identity | Constrain subject, audience, and allowed context |
+| Retrying every error by requesting new tokens | Masks policy errors and creates unnecessary load | Classify errors, apply bounded retries |
+| Only stopping the scheduler when revoking | Credentials or permissions may remain usable | Check account, token, and policy lifecycles together |
 
-## 12. Bài tập áp dụng
+## 12. Applied Exercise
 
-Một tổ chức có job xuất báo cáo hằng đêm, pipeline triển khai production và một tích hợp cũ chỉ chấp nhận username/password. Cả ba đang dùng chung tài khoản do một nhân viên tạo ra.
+An organization has a nightly report export job, a production deployment pipeline, and a legacy integration that only accepts username/password. All three are sharing a single account created by an employee.
 
-Hãy đề xuất thiết kế mới bằng cách:
+Propose a redesigned architecture by:
 
-1. Tách các principal theo mục đích và môi trường, chỉ định owner cho từng principal.
-2. Chọn cơ chế xác thực tự động phù hợp với khả năng từng hệ thống và nêu nguồn bootstrap trust.
-3. Xác định tài nguyên và action tối thiểu cho từng nhiệm vụ.
-4. Giải thích điều kiện nào cho phép pipeline nhận danh tính triển khai production.
-5. Thiết kế rotation cho tích hợp cũ và làm mới token cho workload dùng token ngắn hạn.
-6. Mô tả cách thu hồi quyền khi pipeline bị xâm nhập, bao gồm token đã được cấp.
-7. Xác định thông tin cần ghi vào log và thông tin phải được che giấu.
+1. Separating principals by purpose and environment, assigning an owner to each principal.
+2. Selecting an automated authentication mechanism suited to each system's capabilities and stating the source of bootstrap trust.
+3. Defining minimal resources and actions for each task.
+4. Explaining which conditions permit the pipeline to obtain the production deployment identity.
+5. Designing rotation for the legacy integration and token refresh for workloads using short-lived tokens.
+6. Describing how to revoke access if the pipeline is compromised, including already-issued tokens.
+7. Identifying what audit information to log and which fields must be masked.
 
-Một phương án hợp lý có thể dùng danh tính nền tảng cho job báo cáo, federation có điều kiện cho pipeline và secret được quản lý cho tích hợp cũ. Ba phương án không cần dùng cùng một loại credential, nhưng đều phải có danh tính riêng, quyền rõ ràng, vòng đời có thể quản lý và bằng chứng kiểm toán.
+A reasonable solution might use platform identity for the reporting job, conditional federation for the pipeline, and a managed secret for the legacy integration. The three approaches do not need the same credential type, yet all must have distinct identities, clear permissions, manageable lifecycles, and audit evidence.
 
-## 13. Các điểm cần ghi nhớ
+## 13. Key Takeaways
 
-Xác thực không tương tác cho phép phần mềm chứng minh danh tính tự động; nó không loại bỏ trách nhiệm quản trị hay yêu cầu xác thực. Service account biểu diễn principal, credential cung cấp bằng chứng và policy quyết định quyền truy cập.
+Non-interactive authentication lets software prove identity automatically; it does not eliminate governance accountability or authentication requirements. The service account represents the principal, credentials provide proof, and policies decide access permissions.
 
-Thiết kế cần làm rõ nguồn tin cậy ban đầu, giới hạn ai được nhận credential, bảo vệ bằng chứng trong quá trình chạy và kiểm tra quyền tại tài nguyên. Credential ngắn hạn giúp giới hạn rủi ro theo thời gian, trong khi phân tách danh tính, least privilege, thu hồi và kiểm toán giúp giới hạn phạm vi ảnh hưởng trong toàn bộ vòng đời tự động hóa.
+Designs must clarify initial trust sources, restrict who can obtain credentials, protect proof at runtime, and check permissions at resources. Short-lived credentials help bound time-based risk, while identity separation, least privilege, revocation, and auditing bound blast radius across the entire automation lifecycle.

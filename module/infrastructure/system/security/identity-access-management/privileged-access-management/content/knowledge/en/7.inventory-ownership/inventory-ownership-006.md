@@ -1,146 +1,146 @@
-# Associated credential
+# Associated Credential
 
-Trong inventory của hệ thống quản lý truy cập đặc quyền (Privileged Access Management — PAM), biết một tài khoản tồn tại chưa đủ để quản lý an toàn việc sử dụng nó. Cần biết tài khoản xác thực bằng phương tiện nào, credential được lưu hoặc quản lý ở đâu, dịch vụ nào đang sử dụng và ai chịu trách nhiệm khi phải luân chuyển hoặc thu hồi.
+In a Privileged Access Management (PAM) inventory, knowing an account exists is not enough to safely manage its usage. You must know which authentication factor the account uses, where credentials are stored or managed, which services consume them, and who is accountable when rotation or revocation is required.
 
-**Associated credential** trong bài này được hiểu là credential được liên kết với một danh tính, tài nguyên hoặc mục đích sử dụng đã xác định trong inventory. Tùy sản phẩm, trường hoặc đối tượng mang tên này có thể có cách triển khai khác nhau; điều quan trọng là biểu diễn đúng quan hệ và vòng đời, không chỉ ghi một chuỗi tên credential.
+**Associated credential** in this lesson refers to a credential linked to a defined identity, resource, or usage purpose in the inventory. Depending on the product, fields or objects bearing this name may be implemented differently; what matters is accurately representing relationships and lifecycles rather than merely recording a credential name string.
 
-Trong chương **Inventory và ownership**, liên kết này giúp quản lý tài khoản quản trị, tài khoản dịch vụ và danh tính hạ tầng nhạy cảm xuyên suốt quá trình kiểm kê, cấp quyền tối thiểu, JIT/JEA, lưu trong vault khi phù hợp, luân chuyển, giám sát và thu thập bằng chứng kiểm toán.
+In the **Inventory and ownership** chapter, this linkage supports managing administrative accounts, service accounts, and sensitive infrastructure identities across inventory, least-privilege granting, JIT/JEA, vault storage where appropriate, rotation, monitoring, and audit evidence collection.
 
-## 1. Phân biệt danh tính, credential và quyền
+## 1. Distinguishing Identity, Credential, and Privileges
 
-Ba khái niệm thường đi cùng nhau nhưng có vai trò khác nhau:
+Three concepts often appear together yet serve distinct roles:
 
-| Khái niệm | Câu hỏi cần trả lời | Ví dụ |
+| Concept | Question to Answer | Example |
 | --- | --- | --- |
-| Danh tính hoặc principal | Hệ thống đang xác thực ai? | Tài khoản quản trị, service account, service principal, danh tính workload |
-| Credential | Bằng chứng hoặc cơ chế xác thực nào được dùng? | Mật khẩu, khóa SSH, chứng thư kèm khả năng sử dụng khóa riêng, API key, token |
-| Quyền | Sau xác thực, danh tính được làm gì và trên đâu? | Khởi động lại dịch vụ, đọc dữ liệu, quản lý policy trong scope cụ thể |
+| Identity or principal | Who is the system authenticating? | Admin account, service account, service principal, workload identity |
+| Credential | Which authentication proof or mechanism is used? | Password, SSH key, certificate with private key usage capability, API key, token |
+| Privileges | After authentication, what can the identity do and where? | Restart service, read data, manage policies within a specific scope |
 
-Liên kết một credential với tài khoản không tự cấp quyền mới cho tài khoản đó. Ngược lại, một credential của danh tính mạnh vẫn có tác động lớn dù bản ghi inventory chỉ hiển thị một tên đơn giản.
+Linking a credential to an account does not automatically grant new privileges to that account. Conversely, a credential for a powerful identity still carries high impact even if the inventory record displays only a simple name.
 
-Một người có thể đăng nhập PAM bằng danh tính cá nhân, được duyệt một tác vụ, rồi PAM sử dụng credential của tài khoản đích để thực hiện tác vụ. Cần giữ riêng người yêu cầu, danh tính thực thi và credential được dùng để có thể truy vết đầy đủ.
+A user may log into PAM with an individual identity, get approved for a task, and have PAM use the target account's credential to execute the task. The requester, executing identity, and used credential must remain separate to preserve full traceability.
 
-### 1.1. Loại dữ liệu nào là credential
+### 1.1. What Data Counts as a Credential
 
-| Loại | Thành phần cần quản lý | Điểm cần phân biệt |
+| Type | Components to Manage | Key Distinction |
 | --- | --- | --- |
-| Mật khẩu tài khoản | Bí mật và phiên bản hiện hành ở nơi quản lý phù hợp | Tên tài khoản không phải mật khẩu |
-| Khóa SSH | Khóa riêng hoặc cơ chế sử dụng khóa; quan hệ với khóa công khai được chấp nhận | Chỉ có public key chưa đủ để xác thực như bên giữ private key |
-| Chứng thư dùng xác thực | Chứng thư, danh tính được chứng thực và nơi thực hiện thao tác bằng khóa riêng | Chứng thư công khai không đồng nghĩa khóa riêng được phép xuất ra |
-| API key hoặc client secret | Vật liệu bí mật, định danh key và điều kiện sử dụng | Client ID thường là định danh, không thay thế client secret |
-| Access token hoặc refresh token | Loại token, nơi cấp, đối tượng nhận, thời hạn và cơ chế thu hồi | Hai loại token có vòng đời và khả năng sử dụng khác nhau |
-| Danh tính liên kết hoặc credential ngắn hạn | Quan hệ tin cậy, nguồn cấp và điều kiện phát hành | Không nhất thiết có một bí mật dài hạn để lưu trong vault |
+| Account password | Secret and active version at appropriate management location | Username is not the password |
+| SSH key | Private key or key-usage mechanism; relationship to accepted public keys | Having only the public key is insufficient to authenticate as the private key holder |
+| Authentication certificate | Certificate, certified identity, and where private key operations occur | A public certificate does not mean the private key may be exported |
+| API key or client secret | Secret material, key identifier, and usage conditions | Client ID is usually an identifier, not a substitute for client secret |
+| Access token or refresh token | Token type, issuer, audience, lifetime, and revocation mechanism | The two token types have different lifecycles and usage capabilities |
+| Federated identity or short-lived credential | Trust relationship, issuer, and issuance conditions | Does not necessarily involve a long-lived secret stored in a vault |
 
-Một số khóa được giữ trong HSM hoặc cơ chế phần cứng và không xuất được. Inventory nên tham chiếu tới khóa và quyền sử dụng nó, không yêu cầu sao chép vật liệu khóa chỉ để hoàn thiện bản ghi.
+Some keys are held in an HSM or hardware mechanism and cannot be exported. Inventory should reference the key and permission to use it, without requiring copying key material just to complete a record.
 
-Với workload sử dụng danh tính được nền tảng quản lý, mục tiêu kiểm kê là biết cách workload nhận và dùng thông tin xác thực. Không tạo thêm mật khẩu tĩnh chỉ vì mẫu inventory có trường credential.
+For workloads using platform-managed identities, the inventory goal is knowing how the workload receives and uses authentication info. Do not create extra static passwords solely because an inventory template has a credential field.
 
-## 2. Mô hình hóa quan hệ liên kết
+## 2. Modeling Association Relationships
 
-Một mô hình đơn giản có thể thể hiện như sau:
+A simple model can be expressed as follows:
 
 ```text
-Người vận hành --yêu cầu tác vụ qua--> PAM
-PAM hoặc workload --sử dụng--> Credential
-Credential --xác thực cho--> Principal
-Principal --có quyền trên--> Tài nguyên đích
-Credential --được quản lý tại--> Vault / nền tảng cấp / phần cứng bảo vệ khóa
-Chủ quản --chịu trách nhiệm về--> Principal và vòng đời sử dụng credential
+Operator --requests task via--> PAM
+PAM or workload --uses--> Credential
+Credential --authenticates--> Principal
+Principal --holds privileges on--> Target resource
+Credential --managed at--> Vault / issuing platform / key protection hardware
+Owner --accountable for--> Principal and credential usage lifecycle
 ```
 
-Đây là những loại quan hệ khác nhau. Người được phép yêu cầu một phiên quản trị không mặc nhiên được xem mật khẩu của tài khoản đích. Người quản lý metadata cũng không mặc nhiên được giải mã bí mật hoặc sửa quyền của principal.
+These are distinct relationship types. Someone permitted to request an administrative session is not implicitly permitted to view the target account's password. Someone managing metadata is likewise not implicitly allowed to decrypt secrets or alter principal privileges.
 
-### 2.1. Quan hệ nhiều-nhiều
+### 2.1. Many-to-Many Relationships
 
-Một principal có thể có nhiều credential: hai API key trong giai đoạn chuyển đổi, nhiều chứng thư hoặc nhiều khóa SSH. Một credential cũng có thể đang được nhiều consumer sử dụng, chẳng hạn hai instance ứng dụng và một tác vụ theo lịch.
+One principal may hold multiple credentials: two API keys during rotation overlap, multiple certificates, or multiple SSH keys. One credential may also be used by multiple consumers, such as two application instances and a scheduled job.
 
-Cần mô hình hóa riêng:
+Model separately:
 
-- Principal được credential xác thực cho.
-- Tài nguyên hoặc dịch vụ chấp nhận credential.
-- Workload, ứng dụng hoặc công cụ thực sự sử dụng credential.
-- Nơi quản lý và phiên bản vật liệu xác thực.
-- Quan hệ phụ thuộc cần cập nhật khi credential thay đổi.
+- Which principal the credential authenticates.
+- Which resources or services accept the credential.
+- Which workloads, applications, or tools actually consume the credential.
+- Where the authentication material is managed and its versions.
+- Dependent relationships needing updates when the credential changes.
 
-Hai máy chủ có tài khoản cục bộ cùng tên vẫn có thể là hai principal khác nhau. Không ghép credential chỉ theo username hoặc tên dịch vụ. Cần có định danh nguồn, môi trường, tenant/domain hoặc máy đích phù hợp.
+Two servers with identically named local accounts can still be two distinct principals. Do not join credentials solely by username or service name. Appropriate source identifiers, environments, tenants/domains, or target hosts are required.
 
-Việc nhiều tài khoản tình cờ dùng cùng một mật khẩu cũng không biến chúng thành một danh tính dùng chung hợp lệ. Đó là vấn đề tái sử dụng bí mật cần được đánh giá riêng, không phải lý do hợp nhất inventory theo giá trị bí mật.
+Multiple accounts accidentally sharing the same password also do not turn them into a single valid shared identity. That is a secret-reuse issue requiring separate evaluation, not a reason to merge inventory records by secret value.
 
-### 2.2. Credential xác thực cho tài khoản và credential hỗ trợ quản trị
+### 2.2. Account Authentication Credentials vs. Management Support Credentials
 
-Một quy trình PAM có thể cần một credential để đăng nhập tài khoản đích, một danh tính khác để đổi mật khẩu hoặc một tài khoản phục hồi khi mất đồng bộ. Các liên kết này cần ghi rõ mục đích.
+A PAM workflow may require one credential to log into the target account, another identity to change passwords, or a recovery account when out of sync. These links must explicitly state their purpose.
 
-Không coi credential dùng để luân chuyển hoặc khôi phục là credential của chính tài khoản đích. Chúng có thể thuộc principal khác và có quyền mạnh hơn. Cần kiểm kê phạm vi quyền, chủ quản và phụ thuộc của từng principal.
+Do not treat credentials used for rotation or recovery as credentials of the target account itself. They may belong to different principals with stronger privileges. Privilege scopes, owners, and dependencies of each principal must be inventoried.
 
-Nếu mọi credential đều phụ thuộc vào một tài khoản hỗ trợ duy nhất, tài khoản đó có thể trở thành điểm ảnh hưởng lớn. Quan hệ quản trị ngược hoặc vòng phụ thuộc cũng cần được nhận diện để tránh tình huống mất khả năng luân chuyển khi một credential hết hiệu lực.
+If every credential depends on a single support account, that account becomes a high-impact single point. Reverse management relationships or circular dependencies must also be identified to prevent losing rotation capability when a credential expires.
 
-## 3. Metadata nên có trong inventory
+## 3. Metadata to Include in Inventory
 
-Bản ghi inventory nên lưu thông tin liên kết và quản trị; vật liệu bí mật được bảo vệ bằng cơ chế chuyên dụng phù hợp.
+Inventory records should store linkage and governance metadata; secret material is protected by appropriate dedicated mechanisms.
 
-| Nhóm thông tin | Nội dung gợi ý | Mục đích |
+| Information Category | Suggested Content | Purpose |
 | --- | --- | --- |
-| Định danh | Credential ID nội bộ, ID nguồn, loại credential | Phân biệt đối tượng và đối chiếu qua các hệ thống |
-| Principal | ID tài khoản, tenant/domain, loại danh tính | Xác định credential xác thực cho ai |
-| Phạm vi | Tài nguyên chấp nhận, môi trường, ứng dụng | Tránh dùng nhầm giữa production và môi trường khác |
-| Mục đích | Đăng nhập, runtime, triển khai, luân chuyển hoặc phục hồi | Phân biệt vai trò của các credential liên quan |
-| Nơi quản lý | Tham chiếu secret, key handle hoặc nguồn cấp danh tính | Tìm đúng nơi quản lý mà không sao chép bí mật |
-| Phiên bản | ID phiên bản hoặc metadata key tương ứng khi có | Truy vết giai đoạn chuyển đổi |
-| Consumer | Workload, instance, tác vụ theo lịch, công cụ vận hành | Đánh giá phụ thuộc và tác động luân chuyển |
-| Ownership | Chủ quản chịu trách nhiệm, nhóm vận hành, đầu mối dự phòng | Biết ai quyết định và ai thực hiện |
-| Vòng đời | Trạng thái, thời hạn, lần xác minh hoặc luân chuyển gần nhất | Phát hiện quá hạn hoặc chưa hoàn tất chuyển đổi |
-| Kiểm soát | Chính sách truy xuất, phê duyệt, phiên PAM và log liên quan | Kiểm soát sử dụng và lưu bằng chứng |
+| Identifier | Internal credential ID, source ID, credential type | Distinguish objects and cross-check across systems |
+| Principal | Account ID, tenant/domain, identity type | Identify whom the credential authenticates |
+| Scope | Accepting resources, environment, application | Avoid misusing across production and other environments |
+| Purpose | Login, runtime, deployment, rotation, or recovery | Distinguish roles of related credentials |
+| Management location | Secret reference, key handle, or identity issuer | Locate the exact management store without copying secrets |
+| Version | Version ID or corresponding key metadata when available | Trace transition phases |
+| Consumers | Workloads, instances, scheduled jobs, operational tools | Assess dependencies and rotation impact |
+| Ownership | Accountable owner, operations team, backup contact | Know who decides and who executes |
+| Lifecycle | State, expiration, last verified or rotated timestamp | Detect overdue items or incomplete transitions |
+| Controls | Retrieval policies, approvals, PAM sessions, and related logs | Control usage and retain evidence |
 
-Tham chiếu logic tới một secret và tham chiếu phiên bản có mục đích khác nhau. Một consumer có thể lấy phiên bản được đánh dấu hiện hành hoặc bị ghim vào phiên bản cụ thể. Inventory phải phản ánh cách sử dụng thực tế, vì cập nhật phiên bản hiện hành trong vault chưa chắc làm consumer đổi theo.
+A logical reference to a secret and a version reference serve different purposes. A consumer may fetch the version marked current or be pinned to a specific version. Inventory must reflect actual usage, because updating the current version in a vault does not guarantee consumers switch over.
 
-Không dùng giá trị mật khẩu, token, private key hoặc bản mã bí mật sao chép từ nơi khác làm trường định danh. Cũng không tạo hash mật khẩu để so khớp credential trong inventory: việc đó tạo thêm dữ liệu nhạy cảm và có thể gây rủi ro dò đoán ngoại tuyến.
+Never use passwords, tokens, private keys, or copied ciphertext as identifier fields. Also do not generate password hashes to match credentials in inventory: doing so creates additional sensitive data and introduces offline guessing risks.
 
-## 4. Gán ownership cho liên kết credential
+## 4. Assigning Ownership to Credential Links
 
-Ownership cần thể hiện trách nhiệm thực tế, không chỉ một địa chỉ email được điền vào biểu mẫu.
+Ownership must reflect real accountability, not merely an email address filled into a form.
 
-| Vai trò | Trách nhiệm chính |
+| Role | Primary Responsibility |
 | --- | --- |
-| Chủ quản danh tính hoặc dịch vụ | Xác nhận nhu cầu tồn tại, phạm vi sử dụng và quyết định ngừng dùng |
-| Chủ workload sử dụng | Xác định consumer, cách nhận credential, cập nhật và xác minh sau thay đổi |
-| Đội vận hành PAM hoặc vault | Quản lý cơ chế lưu, cấp phát, luân chuyển và bằng chứng theo phân quyền |
-| Chủ hệ thống đích | Xác nhận phương thức xác thực, quyền và khả năng vô hiệu hóa credential |
-| Bộ phận quản trị chính sách | Xác định điều kiện sử dụng, ngoại lệ, rà soát và phân tách nhiệm vụ |
+| Identity or service owner | Confirms need to exist, usage scope, and retirement decisions |
+| Consuming workload owner | Identifies consumers, secret delivery methods, updates, and post-change verification |
+| PAM or vault operations team | Manages storage, issuance, rotation, and evidence per authorization |
+| Target system owner | Confirms authentication methods, privileges, and credential invalidation capability |
+| Policy governance unit | Defines usage conditions, exceptions, reviews, and separation of duties |
 
-Một tổ chức có thể gộp một số vai trò, nhưng phải giữ rõ ai quyết định, ai thực hiện và ai xác minh. Không mặc định người tạo bản ghi trở thành chủ quản lâu dài.
+An organization may combine some roles, while keeping clear who decides, who executes, and who verifies. Do not default the record creator into becoming the long-term owner.
 
-Việc gán owner trong inventory không tự cấp quyền truy xuất bí mật. Khi đổi owner hoặc nhóm vận hành, quyền vào vault, quyền quản trị ở đích và quyền yêu cầu phiên cần được rà soát theo quy trình riêng.
+Assigning an owner in inventory does not automatically grant secret retrieval access. When owners or operations teams change, vault access, target admin rights, and session request permissions must be reviewed through separate workflows.
 
-Với tài khoản dịch vụ, nên có đầu mối là nhóm chịu trách nhiệm vận hành và cơ chế tìm người đang trực. Khi người phụ trách chuyển việc, ownership phải được bàn giao mà không làm mất lịch sử hoặc phụ thuộc ứng dụng.
+For service accounts, maintain an operations team contact and a way to reach the on-call person. When a custodian changes roles, ownership must be handed over without losing history or application dependencies.
 
-Nếu chưa xác nhận được owner, ghi trạng thái cần xác minh và ưu tiên theo tác động. Không tự xóa credential của một dịch vụ đang chạy chỉ vì trường owner còn trống.
+If an owner has not yet been confirmed, record a pending-verification status and prioritize by impact. Do not unilaterally delete a running service's credentials solely because the owner field is blank.
 
-## 5. Xác minh một association có đúng hay không
+## 5. Verifying Whether an Association Is Accurate
 
-Một liên kết chỉ dựa trên tên secret gần giống tên tài khoản có độ tin cậy thấp. Cần đối chiếu nhiều nguồn:
+A link based solely on a secret name resembling an account name has low confidence. Cross-check multiple sources:
 
-1. **Danh tính:** credential được phát hành hoặc cấu hình cho principal nào, trong tenant/domain hay hệ thống nào.
-2. **Đích xác thực:** tài nguyên hoặc dịch vụ nào chấp nhận credential và bằng cơ chế nào.
-3. **Nơi quản lý:** tham chiếu có trỏ đúng đối tượng, môi trường và phiên bản hay không.
-4. **Consumer:** workload nào tham chiếu credential, có cache hoặc ghim phiên bản không.
-5. **Ownership:** chủ quản đã xác nhận mục đích và các phụ thuộc hay chưa.
-6. **Hiệu lực:** trạng thái tại nơi cấp hoặc đích xác thực có khớp với inventory không.
+1. **Identity:** which principal the credential was issued or configured for, in which tenant/domain or system.
+2. **Authentication target:** which resource or service accepts the credential and via what mechanism.
+3. **Management location:** whether the reference points to the right object, environment, and version.
+4. **Consumers:** which workloads reference the credential, and whether caching or version pinning exists.
+5. **Ownership:** whether the owner confirmed the purpose and dependencies.
+6. **Validity:** whether status at the issuer or authentication target matches inventory.
 
-Có thể thu thập bằng chứng từ metadata của vault, cấu hình tham chiếu của ứng dụng, khai báo triển khai, pipeline, danh tính workload và log sử dụng được phép. Không cần sao chép nội dung secret vào tập dữ liệu discovery.
+Evidence can be gathered from vault metadata, application reference configs, deployment manifests, pipelines, workload identities, and authorized usage logs. Secret values do not need to be copied into discovery datasets.
 
-Nếu cần xác minh xác thực thực tế, thực hiện trong phạm vi được cho phép bằng thao tác tối thiểu, có khả năng nhận diện đúng principal và không làm thay đổi nghiệp vụ. Không suy ra một credential có quyền quản trị chỉ vì xác thực thành công; quyền sau xác thực phải được đánh giá riêng.
+If live authentication verification is needed, perform it within authorized scope using minimal operations capable of identifying the exact principal without altering business state. Do not infer a credential holds administrative rights solely because authentication succeeds; post-authentication privileges must be evaluated separately.
 
-### 5.1. Ghi nhận độ tin cậy và dữ liệu thiếu
+### 5.1. Recording Confidence and Missing Data
 
-Nên phân biệt các trạng thái như đã xác nhận, mới suy ra từ cấu hình và chưa xác minh. Một consumer không xuất hiện trong log có thể chưa chạy trong khoảng quan sát hoặc log chưa bao phủ đầy đủ.
+Distinguish states such as confirmed, inferred from configuration, and unverified. A consumer absent from logs may not have executed during the observation window, or logs may lack full coverage.
 
-Việc xóa credential khỏi cấu hình một instance cũng chưa chứng minh toàn bộ hệ thống đã ngừng dùng. Còn có thể có instance khác, tác vụ theo lịch, bản triển khai cũ hoặc công cụ phục hồi đang giữ tham chiếu.
+Removing a credential from one instance's config also does not prove the entire system stopped using it. Other instances, scheduled jobs, old deployments, or recovery tools may still hold references.
 
-Thời điểm “last rotated” chỉ có giá trị khi biết nó phản ánh thao tác nào. Một pipeline đã cập nhật metadata không chứng minh mật khẩu ở đích đã đổi hoặc mọi consumer đã nhận phiên bản mới.
+A "last rotated" timestamp is only meaningful when you know which action it reflects. A pipeline updating metadata does not prove the password changed at the target or all consumers received the new version.
 
-### 5.2. Ví dụ metadata liên kết
+### 5.2. Example Association Metadata
 
-Đoạn YAML dưới đây minh họa một mô hình nội bộ. Các định danh đều là ví dụ và không phải schema của một sản phẩm PAM cụ thể.
+The YAML snippet below illustrates an internal model. All identifiers are examples and not the schema of any specific PAM product.
 
 ```yaml
 credential_id: cred-payments-db-prod-01
@@ -163,151 +163,151 @@ lifecycle_state: active
 association_state: confirmed
 ```
 
-Bản ghi không chứa mật khẩu. Hai consumer có cách nhận credential khác nhau; việc chuyển phiên bản có thể cần hai quy trình cập nhật khác nhau. Các ID tham chiếu cần trỏ tới đối tượng có thông tin cụ thể và được kiểm soát trong inventory thực tế.
+The record contains no passwords. Two consumers receive credentials differently; switching versions may require two separate update workflows. Reference IDs must point to objects with concrete details controlled in the actual inventory.
 
-Trong một mô hình dùng danh tính workload ngắn hạn, bản ghi có thể tham chiếu nguồn cấp và chính sách phát hành thay cho `storage_ref` kiểu vault. Không dùng một giá trị giả trong trường secret chỉ để làm cho mọi loại danh tính có cùng hình thức.
+In a model using short-lived workload identities, records may reference the issuer and issuance policy instead of a vault-style `storage_ref`. Do not insert dummy values into secret fields merely to force all identity types into the same shape.
 
-## 6. Luân chuyển theo đồ thị phụ thuộc
+## 6. Rotating by Dependency Graph
 
-Associated credential giúp trả lời câu hỏi quan trọng trước khi luân chuyển: đổi credential này sẽ ảnh hưởng tới những principal, tài nguyên và consumer nào?
+Associated credentials help answer the critical question before rotation: which principals, resources, and consumers will changing this credential affect?
 
-### 6.1. Chuẩn bị
+### 6.1. Preparation
 
-Trước thay đổi, cần xác nhận owner, phương thức xác thực, cơ chế cập nhật tại đích, tất cả consumer đã biết, thời điểm tác vụ định kỳ chạy và khả năng kiểm tra sức khỏe ứng dụng.
+Before changing, confirm the owner, authentication method, target update mechanism, all known consumers, scheduled job runtimes, and application health-check capabilities.
 
-Cần biết đích hỗ trợ nhiều credential cùng lúc hay chỉ một credential hiện hành. Có hệ thống cho phép chồng lấn key cũ và mới trong giai đoạn chuyển tiếp; có hệ thống đổi mật khẩu sẽ làm credential cũ không còn dùng được cho lần xác thực mới ngay theo cơ chế của nó.
+Determine whether the target supports multiple simultaneous credentials or only one active credential. Some systems allow overlapping old and new keys during transitions; others immediately invalidate the old credential for new logins as soon as the password changes.
 
-Không áp dụng một thứ tự chung như “luôn ghi vault trước” hoặc “luôn đổi ở đích trước” cho mọi backend. Trình tự phải phù hợp với khả năng của đích, cách consumer nhận secret và kế hoạch xử lý mất đồng bộ.
+Do not apply a universal order such as "always update vault first" or "always update target first" across all backends. The sequence must fit target capabilities, consumer secret delivery, and out-of-sync recovery plans.
 
-### 6.2. Áp dụng và chuyển consumer
+### 6.2. Applying and Switching Consumers
 
-Một luồng tổng quát có thể gồm:
+A general flow may include:
 
-1. Tạo kế hoạch thay đổi và ghi nhận credential cùng phiên bản đang dùng.
-2. Tạo hoặc cập nhật credential theo cơ chế được hệ thống đích hỗ trợ.
-3. Cập nhật nơi quản lý và phân phối theo trình tự đã thiết kế.
-4. Chuyển từng consumer sang phiên bản mới, có kiểm soát cache, kết nối và tiến trình.
-5. Xác minh danh tính, kết nối và chức năng nghiệp vụ cần thiết.
-6. Thu hồi credential cũ khi các điều kiện chuyển đổi đã đạt.
-7. Kiểm tra credential cũ không còn được chấp nhận cho mục đích đã thu hồi và cập nhật bằng chứng.
+1. Create a change plan and record the active credential and version.
+2. Create or update the credential via the mechanism supported by the target system.
+3. Update the management and distribution store according to the designed sequence.
+4. Switch each consumer to the new version, controlling caches, connections, and processes.
+5. Verify identity, connectivity, and required business functionality.
+6. Revoke the old credential once transition conditions are met.
+7. Verify the old credential is no longer accepted for the revoked purpose and update evidence.
 
-Các bước này có thể cần phối hợp khác nhau giữa các backend. Nếu đích và vault không có giao dịch chung, phải có trạng thái chuyển đổi, cơ chế đối soát và xử lý khi một bên thành công còn bên kia lỗi.
+These steps may require different coordination across backends. If target and vault lack a shared transaction, maintain transition states, reconciliation mechanisms, and handling when one side succeeds while the other fails.
 
-### 6.3. Không đánh đồng đổi secret với hoàn tất luân chuyển
+### 6.3. Do Not Equate Secret Change with Rotation Completion
 
-Nếu ứng dụng giữ credential trong bộ nhớ hoặc pool kết nối, cập nhật vault không tự làm nó nhận secret mới. Một tác vụ chạy mỗi đêm có thể chỉ lộ lỗi vào lần thực thi sau.
+If an application holds credentials in memory or connection pools, updating the vault does not automatically make it pick up the new secret. A nightly job might only fail on its next run.
 
-Tương tự, một kết nối đã xác thực có thể còn tồn tại sau khi mật khẩu đổi. Với khóa SSH, bỏ public key khỏi nơi chấp nhận khóa không tự đóng mọi phiên đã mở. Việc thu hồi token hoặc credential khác cũng cần dựa vào cơ chế thực tế của nền tảng.
+Similarly, an already authenticated connection may persist after a password change. For SSH keys, removing a public key from accepted keys does not automatically close open sessions. Revoking tokens or other credentials must likewise rely on actual platform mechanics.
 
-Tiêu chí hoàn tất nên bao gồm consumer đã chuyển, hoạt động hợp lệ được xác minh, credential cũ bị vô hiệu hóa theo yêu cầu và các phiên hoặc token còn tồn tại được xử lý hoặc quản lý rõ ràng.
+Completion criteria should include consumers switched, valid operations verified, old credentials invalidated as required, and remaining sessions or tokens handled or explicitly managed.
 
-Nếu phải quay lui, không mặc định có thể phục hồi credential cũ đã bị thu hồi hoặc nghi bị lộ. Có thể cần phát hành credential khác, cập nhật lại consumer và tiếp tục đối soát. Quyết định phải cân bằng phục hồi dịch vụ với trạng thái an ninh hiện tại.
+If rollback is needed, do not assume a revoked or potentially compromised old credential can be restored. Issuing another credential, updating consumers again, and continuing reconciliation may be necessary. Decisions must balance service recovery against current security posture.
 
-## 7. Liên kết với least privilege, JIT và JEA
+## 7. Linking to Least Privilege, JIT, and JEA
 
-Quyền xem metadata, quyền sử dụng credential và quyền đọc giá trị bí mật nên được phân biệt. Một người có thể được phép yêu cầu khởi động lại dịch vụ mà không cần biết mật khẩu của service account.
+Permission to view metadata, permission to use a credential, and permission to read secret values should be distinguished. Someone may be allowed to request a service restart without knowing the service account password.
 
-Với phiên do PAM điều phối, cần ràng buộc credential với đúng principal, tài nguyên và tác vụ được duyệt. Không để một credential dành cho môi trường thử nghiệm được tự chuyển sang production vì cùng tên tài khoản hoặc cùng nhãn ứng dụng.
+For PAM-brokered sessions, bind the credential to the exact approved principal, resource, and task. Do not allow a test-environment credential to be switched over to production due to matching account names or application tags.
 
-JIT giới hạn thời gian được phép sử dụng quyền, còn JEA giới hạn hành động. Nếu người dùng được xem một bí mật dài hạn trong cửa sổ JIT, việc hết cửa sổ không làm người đó quên bí mật hoặc tự làm bí mật mất hiệu lực tại đích.
+JIT limits how long privileges may be used, while JEA limits actions. If a user can view a long-lived secret during a JIT window, window expiration does not make the user forget the secret or automatically invalidate the secret on the target.
 
-Vì vậy, cần xác định riêng:
+Therefore, determine separately:
 
-- Người dùng có được nhận giá trị bí mật hay chỉ được PAM thực hiện tác vụ bằng credential.
-- Credential có thể được dùng trực tiếp ngoài đường truy cập được quản lý hay không.
-- Thời hạn và khả năng thu hồi ở đích có khớp với yêu cầu truy cập không.
-- Phiên hoặc token được tạo ra có còn sống sau khi quyền JIT kết thúc không.
+- Whether users receive the secret value or PAM executes the task using the credential on their behalf.
+- Whether the credential can be used directly outside the managed access path.
+- Whether target-side lifetimes and revocation capabilities match access requirements.
+- Whether created sessions or tokens outlive JIT grant expiration.
 
-Với token ngắn hạn, không nhất thiết tạo một bản ghi inventory thủ công cho từng token được phát hành. Có thể quản lý nguồn cấp, danh tính, audience, chính sách phát hành và cơ chế liên kết log theo mô hình phù hợp. Giá trị token không cần xuất hiện trong inventory để truy vết.
+For short-lived tokens, creating manual inventory records per issued token is unnecessary. Instead, manage the issuer, identity, audience, issuance policy, and log correlation mechanisms appropriately. Token values never need to appear in inventory for traceability.
 
-Refresh token hoặc credential dùng để cấp token khác là một phụ thuộc quan trọng. Thu hồi nguồn cấp không bảo đảm mọi token đã phát hành đều mất hiệu lực ngay; cần kiểm tra thời hạn và cơ chế đánh giá hoặc thu hồi tương ứng.
+Refresh tokens or credentials used to mint other tokens are critical dependencies. Revoking the issuer does not guarantee all already-issued tokens lose validity immediately; check lifetimes and corresponding evaluation or revocation mechanisms.
 
-## 8. Theo dõi trạng thái liên kết và thu hồi
+## 8. Tracking Association and Revocation States
 
-Trạng thái inventory cần phản ánh mức xác minh, không chỉ ý định của người thao tác. Có thể định nghĩa các trạng thái nội bộ như sau:
+Inventory states should reflect verification levels rather than operator intent alone. Internal states can be defined such as:
 
-| Trạng thái minh họa | Ý nghĩa |
+| Illustrative State | Meaning |
 | --- | --- |
-| Đã phát hiện | Có bằng chứng về credential hoặc tham chiếu, chưa đủ thông tin liên kết |
-| Đã xác nhận association | Đã xác minh principal, mục đích, nơi quản lý và owner trong phạm vi biết được |
-| Đang sử dụng | Có hiệu lực hoặc được sử dụng theo bằng chứng tại thời điểm quan sát |
-| Đang chuyển đổi | Các phiên bản hoặc consumer đang trong quá trình luân chuyển |
-| Chờ xác minh thu hồi | Có quyết định ngừng dùng nhưng chưa đủ bằng chứng ở đích |
-| Đã xác minh thu hồi | Đã xác nhận vô hiệu hóa theo cơ chế và phạm vi quy định |
-| Đã kết thúc vòng đời | Không còn nhu cầu sử dụng; phụ thuộc, thu hồi và hồ sơ đã được xử lý |
+| Discovered | Evidence of credential or reference exists, insufficient linkage info |
+| Association confirmed | Verified principal, purpose, management location, and owner within known scope |
+| In use | Active or used per evidence at observation time |
+| Transitioning | Versions or consumers currently undergoing rotation |
+| Pending revocation verification | Decision to retire exists, insufficient target-side evidence |
+| Revocation verified | Invalidation confirmed per defined mechanism and scope |
+| End of lifecycle | No longer needed; dependencies, revocation, and records handled |
 
-Đây không phải trạng thái chuẩn chung; cần định nghĩa tiêu chí vào, ra và bằng chứng cho từng trạng thái trong triển khai.
+These are not universal standard states; entry, exit, and evidence criteria must be defined for each state during implementation.
 
-### 8.1. Xóa tham chiếu không phải thu hồi credential
+### 8.1. Deleting a Reference Is Not Credential Revocation
 
-Xóa một bản ghi trong inventory không làm key ở cloud hoặc mật khẩu ở cơ sở dữ liệu hết hiệu lực. Xóa secret khỏi vault cũng không nhất thiết vô hiệu hóa phương tiện xác thực tại hệ thống đích.
+Deleting an inventory record does not expire a cloud key or database password. Deleting a secret from a vault also does not necessarily disable authentication material on the target system.
 
-Quy trình ngừng dùng cần xác định nơi credential được chấp nhận, các bản phân phối hợp lệ, consumer, phiên và thông tin xác thực phát sinh. Chỉ chuyển trạng thái sang đã thu hồi khi có bằng chứng theo hợp đồng của cơ chế đích.
+Retirement workflows must identify where the credential is accepted, valid distributions, consumers, sessions, and derived auth material. Transition to revoked only with evidence matching the target mechanism's contract.
 
-Nếu không còn truy cập được hệ thống đích để kiểm chứng, phải giữ rõ trạng thái chưa xác minh hoặc rủi ro còn tồn tại. Không dùng việc mất liên lạc làm bằng chứng rằng credential không còn hoạt động.
+If the target system is no longer reachable to verify, maintain an explicit unverified or residual-risk state. Do not treat loss of connectivity as proof that the credential no longer works.
 
-### 8.2. Xử lý khi nghi lộ bí mật
+### 8.2. Handling Suspected Compromise
 
-Khi credential bị nghi lộ, associated credential giúp xác định nhanh principal, quyền, tài nguyên và consumer chịu ảnh hưởng. Cần nối thông tin này với log để đánh giá những phiên hoặc token đã được tạo.
+When a credential is suspected compromised, associated credentials quickly identify affected principals, privileges, resources, and consumers. Join this info with logs to evaluate sessions or tokens already created.
 
-Trình tự xử lý có thể khác luân chuyển định kỳ: mức độ sự cố có thể đòi hỏi vô hiệu hóa ngay dù gây gián đoạn. Người có thẩm quyền cần quyết định theo tác động, kế hoạch ứng phó và khả năng khôi phục. Inventory cung cấp bản đồ phụ thuộc và bằng chứng cho quyết định đó.
+The handling sequence may differ from scheduled rotation: incident severity may demand immediate invalidation despite disruption. Authorized parties must decide based on impact, response plans, and recoverability. Inventory supplies the dependency map and evidence for that decision.
 
-Không chỉ tạo secret mới rồi bỏ quên bản cũ còn hợp lệ. Đồng thời, tránh xóa bằng chứng cần thiết khi cập nhật liên kết hoặc kết thúc phiên.
+Do not merely generate a new secret and forget the old valid one. At the same time, avoid deleting needed evidence when updating links or ending sessions.
 
-## 9. Ví dụ: một credential, ba consumer
+## 9. Example: One Credential, Three Consumers
 
-Giả sử principal `svc-payment-db` được dùng để ghi dữ liệu thanh toán. Credential tương ứng được quản lý trong vault và được ba consumer sử dụng:
+Suppose principal `svc-payment-db` is used to write payment data. The corresponding credential is managed in the vault and consumed by three consumers:
 
-- Hai instance của API nhận secret khi khởi động.
-- Một tác vụ đối soát ban đêm nhận secret từ cấu hình triển khai.
+- Two API instances receive the secret at startup.
+- One nightly reconciliation job receives the secret from deployment configuration.
 
-Nếu inventory chỉ ghi hai instance API, đội vận hành có thể cập nhật chúng thành công, thu hồi mật khẩu cũ rồi cho rằng luân chuyển hoàn tất. Tác vụ ban đêm sau đó có thể thất bại vì vẫn sử dụng phiên bản cũ.
+If inventory only lists the two API instances, operations may update them successfully, revoke the old password, and assume rotation is complete. The nightly job could later fail because it still uses the old version.
 
-Một bản association đầy đủ hơn cần mô tả cả ba consumer, cách mỗi consumer nhận secret, có cần khởi động lại hoặc triển khai lại hay không, thời điểm xác minh và owner tương ứng.
+A fuller association record must describe all three consumers, how each receives secrets, whether restarts or redeployments are needed, verification timestamps, and corresponding owners.
 
-Quy trình thay đổi cần xét khả năng của cơ sở dữ liệu:
+Change workflows must consider database capabilities:
 
-- Nếu hỗ trợ cơ chế chuyển đổi có thời gian chồng lấn, phải giới hạn thời gian chồng lấn và xác minh việc vô hiệu hóa credential cũ.
-- Nếu chỉ có một mật khẩu hiện hành, cần trình tự cập nhật và phương án phối hợp phù hợp với ứng dụng.
+- If overlapping transition periods are supported, bound the overlap window and verify invalidation of the old credential.
+- If only one active password is allowed, design an update sequence and coordination plan suited to the applications.
 
-Không kéo dài vô hạn credential cũ chỉ để chờ một tác vụ hiếm chạy. Có thể dùng phép kiểm chứng an toàn được cho phép, lập lịch xác minh hoặc tổ chức cửa sổ thay đổi phù hợp. Khi chưa đủ bằng chứng, trạng thái cần thể hiện chuyển đổi chưa hoàn tất.
+Do not extend old credentials indefinitely waiting for a rare job to run. Authorized safe verification checks, scheduled verification, or suitable change windows can be used. While evidence is incomplete, status must reflect an incomplete transition.
 
-Nếu owner dịch vụ thay đổi trong quá trình này, việc bàn giao cần gồm kế hoạch, trạng thái từng consumer, phiên bản đang dùng và quyết định thu hồi. Đổi một email liên hệ không đủ để chuyển giao trách nhiệm vận hành.
+If the service owner changes mid-process, the handover must include the plan, per-consumer states, active versions, and revocation decisions. Changing a contact email is insufficient to transfer operational accountability.
 
-## 10. Bằng chứng sử dụng và thay đổi
+## 10. Usage and Change Evidence
 
-Để phục vụ kiểm toán và ứng phó sự cố, cần nối các sự kiện bằng credential ID hoặc định danh tương quan phù hợp, không bằng giá trị bí mật.
+For auditing and incident response, correlate events using credential ID or suitable correlation identifiers, never secret values.
 
-Một chuỗi bằng chứng hữu ích gồm:
+A useful evidence chain includes:
 
-- Ai hoặc workload nào yêu cầu sử dụng credential, thông qua cơ chế nào.
-- Principal đích, tài nguyên và mục đích được duyệt.
-- ID credential, phiên bản hoặc định danh key phù hợp với cơ chế.
-- Quyết định truy cập, thời điểm, kết quả và tham chiếu phiên PAM nếu có.
-- Ai phê duyệt, thực hiện và xác minh việc luân chuyển hoặc thu hồi.
-- Trạng thái cập nhật của từng consumer và kết quả xác minh tại đích.
+- Which user or workload requested credential usage, and via which mechanism.
+- Target principal, resource, and approved purpose.
+- Credential ID, version, or key identifier appropriate to the mechanism.
+- Access decision, timestamp, outcome, and PAM session reference if applicable.
+- Who approved, executed, and verified rotation or revocation.
+- Update state of each consumer and target-side verification outcomes.
 
-Không bật log debug có thể ghi token, mật khẩu hoặc private key chỉ để tìm lỗi association. Thông tin đường dẫn nội bộ, tên secret và cấu trúc tài nguyên cũng cần được giới hạn người xem theo nhu cầu.
+Do not enable debug logging that could capture tokens, passwords, or private keys just to troubleshoot association issues. Internal paths, secret names, and resource structures must also be restricted on a need-to-know basis.
 
-Giữ lịch sử thay đổi owner, principal, nơi quản lý và mục đích sử dụng. Nếu một tham chiếu được đổi sang secret khác hoặc principal khác, cần phát hiện và đánh giá lại association, không coi đó là cập nhật tên hiển thị thông thường.
+Retain change history for owner, principal, management location, and usage purpose. If a reference switches to a different secret or principal, detect and re-evaluate the association rather than treating it as a routine display-name update.
 
-## 11. Tiêu chí kiểm chứng và rà soát
+## 11. Verification and Review Criteria
 
-Khi xây dựng quy trình inventory, có thể dùng các tình huống sau để kiểm chứng cách mô hình hoạt động. Đây là gợi ý kiểm thử cho triển khai, không phải kết quả của một hệ thống cụ thể.
+When building inventory workflows, use the following scenarios to verify how the model behaves. These are implementation test suggestions, not outcomes of a specific system.
 
-| Tình huống | Điều cần đạt |
+| Scenario | Requirement to Meet |
 | --- | --- |
-| Hai tài khoản cùng tên ở hai môi trường | Không ghép sai principal hoặc secret |
-| Một principal có nhiều key hợp lệ | Theo dõi từng credential và mục đích sử dụng |
-| Một secret được nhiều workload tham chiếu | Thể hiện được các consumer và cách cập nhật |
-| Consumer ghim phiên bản cũ | Không kết luận đã chuyển chỉ vì phiên bản hiện hành đổi |
-| Có khóa riêng không xuất được | Dùng tham chiếu và quyền sử dụng, không yêu cầu sao chép khóa |
-| Workload dùng federation hoặc token ngắn hạn | Không tạo bí mật tĩnh không cần thiết |
-| Owner chuyển việc | Có bàn giao và rà soát quyền quản trị liên quan |
-| Xóa secret nhưng backend vẫn chấp nhận credential | Chưa đánh dấu thu hồi hoàn tất |
-| Collector thiếu dữ liệu consumer hoặc đích | Thể hiện giới hạn và trạng thái cần xác minh |
-| Consumer chuyển xong nhưng phiên cũ còn tồn tại | Đánh giá phần truy cập còn lại theo yêu cầu thu hồi |
+| Two identically named accounts in two environments | Do not mismatch principals or secrets |
+| One principal with multiple valid keys | Track each credential and usage purpose |
+| One secret referenced by multiple workloads | Represent consumers and update procedures |
+| Consumer pinned to old version | Do not conclude transitioned solely because current version changed |
+| Non-exportable private key exists | Use references and usage rights; never require copying the key |
+| Workload uses federation or short-lived tokens | Do not create unnecessary static secrets |
+| Owner changes roles | Perform handover and review related administrative privileges |
+| Secret deleted while backend still accepts credential | Do not mark revocation complete |
+| Collector lacks consumer or target data | Represent limitations and pending-verification state |
+| Consumers switched but old sessions persist | Evaluate remaining access per revocation requirements |
 
-Rà soát định kỳ nên tập trung vào association chưa xác nhận, credential không có owner hợp lệ, consumer chưa rõ, phiên bản cũ còn được dùng, ngoại lệ quá hạn và độ mới của bằng chứng. Khi tính tỷ lệ bao phủ, cần nói rõ mẫu số là tập credential đã biết hay toàn bộ phạm vi đã được discovery.
+Periodic reviews should focus on unconfirmed associations, credentials without valid owners, unknown consumers, old versions still in use, overdue exceptions, and evidence freshness. When calculating coverage rates, clarify whether the denominator is known credentials or the entire discovered scope.
 
-Một associated credential được quản lý tốt phải nối được phương tiện xác thực với đúng danh tính, đích, consumer, nơi quản lý và trách nhiệm. Chính các quan hệ đó giúp PAM luân chuyển và thu hồi có kiểm chứng, đồng thời tránh để một trường tham chiếu trong inventory che khuất credential còn hoạt động ngoài quy trình.
+A well-managed associated credential links authentication material to the right identity, target, consumers, management location, and accountability. Those exact relationships enable PAM to perform verifiable rotation and revocation while preventing an inventory reference field from hiding credentials still active outside the workflow.

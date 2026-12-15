@@ -1,30 +1,30 @@
-# Test wrong token type
+# Testing Wrong Token Type
 
-Một API có thể nhận được token hợp lệ về mặt mật mã nhưng sai mục đích sử dụng. Ví dụ, ID token được ký đúng bởi Identity Provider, refresh token vẫn còn hiệu lực hoặc access token dành cho một API khác. Nếu Resource Server chỉ kiểm tra chữ ký hay chỉ giải mã được JWT rồi chấp nhận, hệ thống có thể nhầm một loại token thành loại khác và cấp quyền sai.
+An API can receive a token that is cryptographically valid yet intended for a completely different purpose. Examples include an ID token validly signed by the Identity Provider, a still-active refresh token, or an access token meant for another API. If the Resource Server only checks the signature or merely verifies that a JWT decodes, the system can mistake one token type for another and grant improper access.
 
-Bài học này thuộc chương **Testing token security** của module **SECURITY_TOKEN_SECURITY_FUNDAMENTALS**. Mục tiêu là thiết kế và thực hiện kiểm thử để chứng minh mỗi endpoint chỉ chấp nhận đúng loại token theo hợp đồng OAuth 2.0/OIDC: access token cho Resource Server, refresh token cho Token Endpoint khi thực hiện refresh grant, và ID token cho client OIDC dùng để xác minh kết quả đăng nhập.
+This lesson belongs to the **Testing token security** chapter of the **SECURITY_TOKEN_SECURITY_FUNDAMENTALS** module. The goal is to design and execute tests proving each endpoint accepts only the exact token type defined by the OAuth 2.0/OIDC contract: access tokens for Resource Servers, refresh tokens for the Token Endpoint during a refresh grant, and ID tokens for OIDC clients verifying login outcomes.
 
-## 1. Wrong token type là lỗi gì?
+## 1. What Is the Wrong Token Type Vulnerability?
 
-**Wrong token type** xảy ra khi một thành phần nhận token hợp lệ ở một ngữ cảnh nhưng lại dùng token đó ở ngữ cảnh khác. Đây là dạng nhầm lẫn hoặc thay thế token (token confusion/substitution). Rủi ro tăng lên khi cùng một issuer phát hành nhiều loại JWT và chúng dùng chung khóa ký, cấu trúc claim hoặc thư viện xác minh.
+**Wrong token type** occurs when a component receives a token valid in one context and accepts it in a different context. This is a form of token confusion or token substitution. The risk increases when the same issuer emits multiple JWT types sharing signing keys, claim structures, or verification libraries.
 
-Ví dụ một hệ thống có ba endpoint:
+Consider a system with three endpoints:
 
-| Endpoint | Credential đúng | Credential sai cần từ chối |
+| Endpoint | Valid Credential | Wrong Credentials to Reject |
 | --- | --- | --- |
-| `GET /api/orders` | Access token được cấp cho `orders-api` | ID token, refresh token, access token của API khác |
-| `POST /oauth/token` với `grant_type=refresh_token` | Refresh token còn hiệu lực và gắn đúng client/grant | ID token, access token, refresh token đã thu hồi hoặc đã bị replay |
-| OIDC client callback | ID token hợp lệ cho đúng `client_id`, issuer và flow | Access token hoặc refresh token bị dùng thay ID token |
+| `GET /api/orders` | Access token issued for `orders-api` | ID token, refresh token, access token for another API |
+| `POST /oauth/token` with `grant_type=refresh_token` | Valid refresh token bound to the right client/grant | ID token, access token, revoked or replayed refresh token |
+| OIDC client callback | Valid ID token for the right `client_id`, issuer, and flow | Access token or refresh token submitted instead of an ID token |
 
-Một JWT có ba phần và giải mã thành JSON không có nghĩa nó là access token. Chữ ký hợp lệ chỉ chứng minh token được ký bởi khóa tương ứng và nội dung không bị sửa kể từ khi ký. Nó không tự chứng minh token được cấp cho endpoint hiện tại.
+A JWT having three parts and decoding into JSON does not make it an access token. A valid signature only proves the token was signed by the corresponding key and has not been altered since signing. It does not by itself prove the token was issued for the current endpoint.
 
-## 2. Phân biệt loại token trước khi viết test
+## 2. Distinguish Token Types Before Writing Tests
 
-### 2.1. Access token
+### 2.1. Access Token
 
-Access token là credential mà client gửi đến Resource Server để truy cập tài nguyên. Nó có thể là JWT hoặc opaque token. API phải xác minh token theo hợp đồng của issuer và chính API đó, gồm issuer, audience/resource, thời hạn, trạng thái hiệu lực, loại token và scope/quyền cần thiết.
+An access token is the credential a client sends to a Resource Server to access resources. It may be a JWT or an opaque token. The API must verify the token against the issuer's and API's own contract, including issuer, audience/resource, lifetime, active state, token type, and required scopes/permissions.
 
-Ví dụ JWT access token theo profile RFC 9068:
+Example JWT access token following the RFC 9068 profile:
 
 ~~~json
 {
@@ -47,13 +47,13 @@ Ví dụ JWT access token theo profile RFC 9068:
 }
 ~~~
 
-Đây là payload minh họa cho môi trường test; các giá trị thời gian phải được thay bằng thời gian phù hợp với clock của test. Khi áp dụng RFC 9068, JWT access token phải được ký và Resource Server phải kiểm tra header `typ` là `at+jwt` hoặc `application/at+jwt`. Prefix `application/` được khuyến nghị bỏ đi. Profile còn quy định kiểm tra các claim và thuộc tính khác; không chỉ dựa vào `typ`.
+This is an illustrative payload for a test environment; timestamps must be replaced to match the test clock. When applying RFC 9068, JWT access tokens must be signed and the Resource Server must verify that the `typ` header is `at+jwt` or `application/at+jwt`. The `application/` prefix is recommended to be omitted. The profile also mandates checking other claims and properties; do not rely solely on `typ`.
 
-### 2.2. ID token
+### 2.2. ID Token
 
-ID token thuộc OpenID Connect. Nó thông báo kết quả xác thực cho OIDC client (Relying Party), với `aud` xác định client hoặc các client được nhận token. Client dùng ID token để xác minh issuer, subject, audience, thời gian và các ràng buộc của flow như `nonce` khi có yêu cầu.
+ID tokens belong to OpenID Connect. They communicate authentication results to an OIDC client (Relying Party), with `aud` identifying the client or clients permitted to receive the token. The client uses the ID token to verify issuer, subject, audience, timestamps, and flow bindings such as `nonce` when required.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -66,72 +66,72 @@ Ví dụ:
 }
 ~~~
 
-ID token có thể có chữ ký đúng và chứa cùng `sub` với access token. Tuy nhiên, `aud=web-client` không phải `aud=orders-api`. Gửi ID token đến API phải bị từ chối, kể cả khi API và OIDC client tin cùng một issuer hoặc dùng chung khóa xác minh.
+An ID token may have a valid signature and the exact same `sub` as an access token. However, `aud=web-client` is not `aud=orders-api`. Sending an ID token to the API must be rejected, even when the API and OIDC client trust the same issuer or share verification keys.
 
-### 2.3. Refresh token
+### 2.3. Refresh Token
 
-Refresh token được gửi đến Authorization Server tại Token Endpoint để xin access token mới theo grant và chính sách đã cấp. Client không gửi refresh token như Bearer credential đến Resource Server.
+A refresh token is sent to the Authorization Server at the Token Endpoint to obtain new access tokens under the granted authorization and policy. Clients must never send refresh tokens as Bearer credentials to a Resource Server.
 
-Refresh token thường là opaque string, nhưng cách biểu diễn phụ thuộc hệ thống. Vì vậy, không thể kết luận loại token chỉ bằng cách đếm dấu chấm hoặc nhìn chuỗi có giống JWT hay không. Authorization Server phải quản lý trạng thái, client binding, rotation và thu hồi theo thiết kế.
+Refresh tokens are commonly opaque strings, though representation depends on the system. Thus, you cannot determine token type simply by counting dots or looking at whether a string resembles a JWT. The Authorization Server must manage state, client binding, rotation, and revocation by design.
 
-### 2.4. Opaque access token
+### 2.4. Opaque Access Token
 
-Opaque access token không để Resource Server tự giải mã payload. Resource Server có thể xác minh bằng token introspection qua kênh được bảo vệ. Response thường có `active`, `aud`, `scope`, `iss` hoặc metadata liên quan tùy issuer và cấu hình.
+Opaque access tokens do not allow the Resource Server to decode a payload locally. The Resource Server can verify them via token introspection over a protected channel. The response usually includes `active`, `aud`, `scope`, `iss`, or related metadata depending on the issuer and configuration.
 
-Không được hiểu `active=true` là token phù hợp với mọi API. Token còn hiệu lực vẫn có thể dành cho resource khác hoặc cho mục đích khác. Hãy kiểm tra audience, scope, client/resource context và các metadata phân biệt access token theo hợp đồng của Authorization Server. `token_type_hint` trong yêu cầu introspection chỉ là gợi ý xử lý, không phải bằng chứng xác nhận loại token.
+Do not interpret `active=true` as meaning the token fits every API. An active token may still be intended for another resource or another purpose. Validate audience, scope, client/resource context, and metadata distinguishing access tokens per the Authorization Server's contract. `token_type_hint` in an introspection request is only a processing hint, not proof confirming the token type.
 
-## 3. Hợp đồng xác minh loại token
+## 3. Token Type Verification Contract
 
-Trước khi viết test, xác định chính xác quy tắc của hệ thống. Không có một claim tùy biến duy nhất được mọi nhà cung cấp OAuth/OIDC dùng giống nhau.
+Before writing tests, determine the system's exact rules. No single custom claim is used uniformly by every OAuth/OIDC provider.
 
-| Thuộc tính | Ý nghĩa khi xác minh | Lưu ý kiểm thử |
+| Attribute | Verification Meaning | Testing Notes |
 | --- | --- | --- |
-| `typ` trong JWT header | Khai báo kiểu nội dung/profile JWT | Chỉ có ý nghĩa khi profile yêu cầu kiểm tra; với RFC 9068, kiểm tra `at+jwt` hoặc `application/at+jwt` |
-| `iss` | Issuer đã phát hành token | Phải thuộc issuer được cấu hình tin cậy |
-| `aud` | Resource hoặc client được nhận token | Access token phải dành cho API hiện tại; ID token dành cho OIDC client |
-| `exp`, `nbf`, `iat` | Thời gian hiệu lực và thời điểm phát hành | Kiểm tra theo clock và clock skew đã cấu hình |
-| `scope` | Quyền truy cập được cấp | Không dùng sự hiện diện của `scope` để tự kết luận token là access token |
-| `token_use` hoặc `token_type` | Claim phân biệt loại token theo nhà cung cấp | Chỉ dùng nếu issuer quy định rõ; đây thường là claim riêng, không mặc định là chuẩn chung |
-| `client_id`, `sub`, `jti` | Client, subject và định danh token theo profile | Kiểm tra theo hợp đồng; không thay thế issuer/audience/type validation |
+| `typ` in JWT header | Declares JWT media/profile type | Meaningful only when required by profile; under RFC 9068, verify `at+jwt` or `application/at+jwt` |
+| `iss` | Issuer that minted the token | Must belong to a configured trusted issuer |
+| `aud` | Resource or client intended to receive the token | Access token must target the current API; ID token targets the OIDC client |
+| `exp`, `nbf`, `iat` | Validity window and issuance timestamp | Check against configured clock and clock skew |
+| `scope` | Granted access permissions | Never use the mere presence of `scope` to infer a token is an access token |
+| `token_use` or `token_type` | Provider-specific claim distinguishing token class | Use only if explicitly specified by the issuer; typically vendor-specific, not a universal standard |
+| `client_id`, `sub`, `jti` | Client, subject, and token identifier per profile | Check per contract; does not replace issuer/audience/type validation |
 
-Nếu Authorization Server triển khai JWT access token theo RFC 9068, Resource Server phải kiểm tra `typ` và các yêu cầu của profile đó. Nếu issuer dùng profile riêng, Resource Server phải xác minh đúng bộ claim/header do issuer quy định. Không được tự thêm giả định rằng mọi access token đều có claim `token_use=access`.
+If the Authorization Server implements JWT access tokens per RFC 9068, the Resource Server must verify `typ` and that profile's requirements. If the issuer uses a custom profile, the Resource Server must verify the exact header/claim set defined by that issuer. Never assume on your own that every access token carries `token_use=access`.
 
-RFC 8725 khuyến nghị dùng explicit typing cho JWT mới và yêu cầu các loại JWT khác nhau của cùng issuer phải có quy tắc xác minh loại trừ lẫn nhau. Có thể kết hợp nhiều tín hiệu: `typ`, tập claim bắt buộc, giá trị `aud` khác nhau, issuer riêng hoặc khóa riêng. Một tín hiệu đơn lẻ không nên được xem là toàn bộ chính sách.
+RFC 8725 recommends explicit typing for new JWTs and requires different JWT types from the same issuer to have mutually exclusive validation rules. Multiple signals may be combined: `typ`, required claim sets, distinct `aud` values, separate issuers, or separate keys. A single signal should not be treated as the entire policy.
 
-## 4. Thiết kế test matrix
+## 4. Designing the Test Matrix
 
-Với Resource Server `orders-api`, hãy chuẩn bị ít nhất các trường hợp sau:
+For Resource Server `orders-api`, prepare at least the following cases:
 
-| Mã | Token gửi đến API | Điều kiện | Kết quả mong đợi |
+| Code | Token Sent to API | Condition | Expected Result |
 | --- | --- | --- | --- |
-| WT-01 | Access token hợp lệ | Đúng issuer, type, audience, thời gian và scope | Cho qua xác thực; endpoint trả kết quả theo quyền |
-| WT-02 | ID token hợp lệ | Chữ ký đúng nhưng `aud=web-client` hoặc sai profile access token | `401 invalid_token` |
-| WT-03 | Refresh token còn hiệu lực | Token được cấp để refresh tại Token Endpoint | `401 invalid_token` |
-| WT-04 | Access token của `billing-api` | Sai audience | `401 invalid_token` |
-| WT-05 | JWT có `typ` sai hoặc thiếu | API yêu cầu RFC 9068 | `401 invalid_token` |
-| WT-06 | JWT có `token_use=id` | Issuer quy định claim này cho ID token | `401 invalid_token` |
-| WT-07 | Token sai issuer | Issuer không nằm trong cấu hình tin cậy | `401 invalid_token` |
-| WT-08 | Token hết hạn hoặc chưa đến `nbf` | Ngoài thời gian hiệu lực | `401 invalid_token` |
-| WT-09 | Token chữ ký sai hoặc dùng thuật toán không được phép | Không thỏa chính sách xác minh | `401 invalid_token` |
-| WT-10 | Opaque access token hợp lệ | Introspection active, audience đúng, scope đủ | Cho qua xác thực; endpoint trả kết quả theo quyền |
-| WT-11 | Opaque token active nhưng sai audience hoặc sai mục đích | Metadata không phù hợp API | `401 invalid_token` |
-| WT-12 | Access token đúng loại nhưng thiếu scope | Danh tính/token hợp lệ, quyền không đủ | `403 insufficient_scope` |
+| WT-01 | Valid access token | Correct issuer, type, audience, timestamps, and scope | Passes authentication; endpoint returns result per permissions |
+| WT-02 | Valid ID token | Valid signature, but `aud=web-client` or violates access token profile | `401 invalid_token` |
+| WT-03 | Active refresh token | Token issued for refreshing at the Token Endpoint | `401 invalid_token` |
+| WT-04 | Access token for `billing-api` | Wrong audience | `401 invalid_token` |
+| WT-05 | JWT with wrong or missing `typ` | API enforces RFC 9068 | `401 invalid_token` |
+| WT-06 | JWT with `token_use=id` | Issuer specifies this claim for ID tokens | `401 invalid_token` |
+| WT-07 | Wrong-issuer token | Issuer not in trusted configuration | `401 invalid_token` |
+| WT-08 | Expired or not-yet-valid token (`nbf`) | Outside validity window | `401 invalid_token` |
+| WT-09 | Invalid signature or disallowed algorithm | Fails verification policy | `401 invalid_token` |
+| WT-10 | Valid opaque access token | Introspection active, valid audience, sufficient scope | Passes authentication; endpoint returns result per permissions |
+| WT-11 | Active opaque token with wrong audience or purpose | Metadata unsuitable for this API | `401 invalid_token` |
+| WT-12 | Access token of right type lacking scope | Valid identity/token, insufficient permissions | `403 insufficient_scope` |
 
-Ở Token Endpoint, bổ sung test riêng cho refresh grant:
+At the Token Endpoint, add separate tests for the refresh grant:
 
-| Mã | Yêu cầu | Kết quả mong đợi |
+| Code | Request | Expected Result |
 | --- | --- | --- |
-| RT-01 | `grant_type=refresh_token` với refresh token hợp lệ, đúng client và chưa bị thu hồi | Cấp access token mới theo chính sách |
-| RT-02 | Gửi access token vào trường `refresh_token` | Từ chối grant, thường là `invalid_grant` |
-| RT-03 | Gửi ID token vào trường `refresh_token` | Từ chối grant, thường là `invalid_grant` |
-| RT-04 | Refresh token hết hạn, bị thu hồi hoặc không thuộc client | Từ chối grant |
-| RT-05 | Dùng lại refresh token cũ sau rotation | Phát hiện replay và áp dụng chính sách thu hồi/token family |
+| RT-01 | `grant_type=refresh_token` with valid, client-matching, unrevoked refresh token | Mints a new access token per policy |
+| RT-02 | Sending an access token in `refresh_token` parameter | Reject grant, typically `invalid_grant` |
+| RT-03 | Sending an ID token in `refresh_token` parameter | Reject grant, typically `invalid_grant` |
+| RT-04 | Expired, revoked, or wrong-client refresh token | Reject grant |
+| RT-05 | Reusing an old refresh token after rotation | Detect replay and apply revocation/token-family policy |
 
-Mã lỗi cụ thể tại Token Endpoint cần tuân theo hợp đồng OAuth của Authorization Server. Không áp dụng máy móc mã lỗi Resource Server cho Token Endpoint.
+Exact error codes at the Token Endpoint must follow the Authorization Server's OAuth contract. Do not mechanically apply Resource Server error codes to the Token Endpoint.
 
-## 5. Kiểm thử JWT type validation trong Spring Security
+## 5. Testing JWT Type Validation in Spring Security
 
-Giả sử API dùng Spring Security OAuth 2.0 Resource Server và issuer phát hành JWT access token theo RFC 9068. Ngoài xác minh issuer và thời gian, Resource Server cần kiểm tra audience và loại JWT. Ví dụ validator dưới đây minh họa kiểm tra header `typ`:
+Suppose an API uses Spring Security OAuth 2.0 Resource Server and the issuer issues JWT access tokens per RFC 9068. Beyond verifying issuer and timestamps, the Resource Server must verify audience and JWT type. The validator below illustrates checking the `typ` header:
 
 ~~~java
 import org.springframework.security.oauth2.core.OAuth2Error;
@@ -165,7 +165,7 @@ public final class AccessTokenTypeValidator
 }
 ~~~
 
-Ghép validator loại token với validator issuer, thời gian và audience:
+Compose the token-type validator with issuer, timestamp, and audience validators:
 
 ~~~java
 @Bean
@@ -211,15 +211,15 @@ JwtDecoder jwtDecoder() {
 }
 ~~~
 
-Đây là ví dụ cho issuer tuân thủ RFC 9068. Ngoài issuer, thời gian, audience và `typ`, ví dụ còn kiểm tra sự hiện diện của các claim bắt buộc `sub`, `client_id`, `iat` và `jti`; validator thực tế cần theo đầy đủ profile và chính sách của issuer. Cần import các lớp Spring Security tương ứng và cấu hình thuật toán ký được chấp nhận theo chính sách của hệ thống. Nếu issuer không triển khai RFC 9068, hãy thay validator bằng quy tắc token type trong hợp đồng thực tế; không bật kiểm tra `at+jwt` một cách tùy tiện cho mọi JWT.
+This example targets an RFC 9068-compliant issuer. In addition to issuer, timestamps, audience, and `typ`, the example checks the presence of required claims `sub`, `client_id`, `iat`, and `jti`; an actual validator should cover the full issuer profile and policy. Import the corresponding Spring Security classes and configure accepted signing algorithms per system policy. If the issuer does not implement RFC 9068, replace the validator with the token-type rules in the real contract; do not arbitrarily turn on `at+jwt` checks for every JWT.
 
-Validator phải được gọi trong luồng xác minh thật của Resource Server. Chỉ decode JWT bằng thư viện hoặc chỉ kiểm tra `typ` trước khi xác minh chữ ký là không đủ.
+The validator must run inside the Resource Server's real verification flow. Merely decoding a JWT with a library or checking `typ` before verifying the signature is not enough.
 
-## 6. Viết integration test qua HTTP filter chain
+## 6. Writing Integration Tests Through the HTTP Filter Chain
 
-Một lỗi thường gặp trong test là dùng helper tạo `JwtAuthenticationToken` trực tiếp rồi cho rằng đã kiểm thử xác minh chữ ký và loại token. Ví dụ `SecurityMockMvcRequestPostProcessors.jwt()` hữu ích để kiểm thử phân quyền/controller với một principal đã được dựng sẵn, nhưng nó có thể bỏ qua bước giải mã và xác minh JWT thực tế. Vì vậy, cần có integration test gửi bearer token được ký bằng khóa test qua đúng filter chain.
+A common testing mistake is using a helper that builds a `JwtAuthenticationToken` directly and assuming signature and token-type verification have been tested. For instance, `SecurityMockMvcRequestPostProcessors.jwt()` is great for testing authorization/controllers with a pre-built principal, yet it bypasses real JWT decoding and verification. Therefore, include integration tests sending bearer tokens signed with test keys through the real filter chain.
 
-Ví dụ cấu trúc kiểm thử:
+Example test structure:
 
 ~~~java
 @SpringBootTest
@@ -279,42 +279,42 @@ class WrongTokenTypeIntegrationTest {
 }
 ~~~
 
-`signedTestJwt` là test fixture cần tự triển khai bằng private key chỉ dành cho test, tạo claim và header đúng với từng kịch bản. Với ví dụ trên, fixture phải tạo JWT có chữ ký hợp lệ theo public key mà decoder test tin cậy. Đối với ID token, có thể dùng cùng khóa test để chứng minh rằng **chữ ký đúng nhưng token vẫn sai loại**. Không dùng private key production hoặc token thật của người dùng trong test.
+`signedTestJwt` is a test fixture helper you implement using a test-only private key, producing matching claims and headers for each scenario. In this example, the fixture must produce a JWT validly signed against the public key trusted by the test decoder. For the ID token, use the same test key to prove that **even with a valid signature, the token is still the wrong type**. Never use production private keys or real user tokens in tests.
 
-Nếu dùng `token_use` trong test fixture, hãy giữ nhất quán với validator đã cấu hình. Đoạn validator RFC 9068 ở mục trước phân biệt bằng `typ`; claim `token_use` trong fixture chỉ có ý nghĩa nếu ứng dụng có validator riêng cho claim đó. Không để test dữ liệu và validator mô tả hai hợp đồng khác nhau.
+If using `token_use` in test fixtures, keep it consistent with the configured validator. The RFC 9068 validator in the previous section distinguishes tokens via `typ`; a `token_use` claim in the fixture only matters if the application has a dedicated validator for it. Do not let test fixtures and validators describe two different contracts.
 
-Nên tách ba lớp test:
+Separate tests into three layers:
 
-1. **Unit test validator:** kiểm tra từng tổ hợp header/claim, bao gồm typ đúng, sai, thiếu, audience đúng/sai và issuer không hợp lệ.
-2. **Integration test Resource Server:** gửi JWT có chữ ký qua HTTP filter chain, kiểm tra decoder, validator và response thực tế.
-3. **Authorization test:** sau khi token đã được xác thực, kiểm tra scope/role và quyền trên endpoint. Có thể dùng helper dựng principal cho nhóm test này nếu mục tiêu không phải xác minh token.
+1. **Validator unit tests:** test every header/claim combination, including valid, wrong, and missing `typ`, valid/wrong audience, and invalid issuer.
+2. **Resource Server integration tests:** send signed JWTs through the HTTP filter chain and inspect decoder, validator, and real responses.
+3. **Authorization tests:** once the token is authenticated, verify scopes/roles and endpoint permissions. Principal-building helpers are fine here when token verification is not the test target.
 
-## 7. Kiểm thử opaque token và introspection
+## 7. Testing Opaque Tokens and Introspection
 
-Với opaque access token, Resource Server gọi introspection endpoint bằng thông tin xác thực của chính Resource Server. Test cần mô phỏng response introspection và xác minh API chỉ chấp nhận token có trạng thái, audience và quyền phù hợp.
+For opaque access tokens, the Resource Server calls the introspection endpoint using its own client credentials. Tests must stub introspection responses and verify the API accepts only tokens with matching state, audience, and permissions.
 
-| Response introspection | Kết quả ở `orders-api` |
+| Introspection Response | Result at `orders-api` |
 | --- | --- |
-| `active=false` | Từ chối |
-| `active=true`, `aud=orders-api`, scope đủ | Cho qua xác thực và tiếp tục phân quyền |
-| `active=true`, `aud=billing-api` | Từ chối |
-| `active=true` nhưng thiếu metadata cần thiết theo hợp đồng | Từ chối an toàn |
-| `active=true` nhưng token được issuer xác định là refresh token | Từ chối |
-| Introspection endpoint timeout hoặc lỗi xác thực | Không coi lỗi là token hợp lệ; áp dụng chính sách fail-closed cho xác minh |
+| `active=false` | Reject |
+| `active=true`, `aud=orders-api`, sufficient scope | Pass authentication and proceed to authorization |
+| `active=true`, `aud=billing-api` | Reject |
+| `active=true` but missing metadata required by contract | Reject safely |
+| `active=true` but issuer identifies the token as a refresh token | Reject |
+| Introspection endpoint timeout or auth failure | Never treat errors as valid tokens; apply fail-closed verification policy |
 
-Nếu Authorization Server trả thêm trường riêng để nhận diện token class, Resource Server phải kiểm tra trường đó theo hợp đồng. `active` chỉ biểu thị trạng thái hoạt động theo định nghĩa của Authorization Server; nó không thay thế việc xác định token có dành cho resource đang gọi hay không. Bảo vệ kết nối introspection bằng TLS và không ghi token thô vào log.
+If the Authorization Server returns an additional field identifying token class, the Resource Server must verify that field per contract. `active` only indicates active status as defined by the Authorization Server; it does not replace verifying whether the token is meant for the called resource. Protect introspection connections with TLS and never log raw tokens.
 
-Mock introspection server nên có test cho cả response hợp lệ, inactive, thiếu trường, sai audience, lỗi HTTP và timeout. Đừng chỉ mock response `active=true` trong tất cả test, vì như vậy không kiểm tra được nhánh từ chối.
+A mock introspection server should cover valid responses, inactive responses, missing fields, wrong audiences, HTTP errors, and timeouts. Never stub only `active=true` across all tests, as that leaves rejection paths untested.
 
-## 8. Kiểm tra response và phân biệt lỗi xác thực với lỗi phân quyền
+## 8. Checking Responses and Separating Auth Errors from Permission Errors
 
-Đối với Bearer token gửi đến Resource Server:
+For Bearer tokens sent to a Resource Server:
 
-- Không có thông tin xác thực: thường trả `401 Unauthorized` và Bearer challenge phù hợp.
-- Token hết hạn, bị thu hồi, sai chữ ký, sai loại hoặc sai audience: trả `401 Unauthorized` với `invalid_token` theo RFC 6750.
-- Access token đúng loại và hợp lệ nhưng thiếu scope cần thiết: trả `403 Forbidden` với `insufficient_scope`.
+- Missing credentials: typically returns `401 Unauthorized` with an appropriate Bearer challenge.
+- Expired, revoked, bad-signature, wrong-type, or wrong-audience token: returns `401 Unauthorized` with `invalid_token` per RFC 6750.
+- Right-type, valid access token lacking required scope: returns `403 Forbidden` with `insufficient_scope`.
 
-Ví dụ response khi token không hợp lệ:
+Example response for an invalid token:
 
 ~~~http
 HTTP/1.1 401 Unauthorized
@@ -322,72 +322,72 @@ WWW-Authenticate: Bearer error="invalid_token"
 Cache-Control: no-store
 ~~~
 
-Ví dụ response khi thiếu quyền:
+Example response for insufficient permission:
 
 ~~~http
 HTTP/1.1 403 Forbidden
 WWW-Authenticate: Bearer error="insufficient_scope", scope="orders:read"
 ~~~
 
-Không đưa nguyên token, chữ ký, khóa, claim nhạy cảm hoặc chi tiết nội bộ của validator vào response cho client. Log nội bộ có thể ghi mã lý do đã chuẩn hóa, request/correlation ID và endpoint; phải che token và dữ liệu nhạy cảm.
+Never include raw tokens, signatures, keys, sensitive claims, or internal validator details in client responses. Internal logs may capture normalized reason codes, request/correlation IDs, and endpoints; tokens and sensitive data must be masked.
 
-## 9. Những lỗi kiểm thử và triển khai thường gặp
+## 9. Common Testing and Implementation Mistakes
 
-### Chỉ kiểm tra chữ ký
+### Checking Only the Signature
 
-ID token và access token có thể cùng được ký bởi một issuer. Nếu API chỉ xác minh chữ ký, ID token có nguy cơ được chấp nhận. Test phải dùng ID token có chữ ký hợp lệ để chứng minh validator kiểm tra cả loại token và audience.
+ID tokens and access tokens may be signed by the same issuer. If an API only verifies signatures, an ID token risks being accepted. Tests must submit a validly signed ID token to prove the validator checks both token type and audience.
 
-### Chỉ kiểm tra payload có `scope`
+### Checking Only Whether Payload Has `scope`
 
-Sự hiện diện của `scope` không phải bằng chứng độc lập rằng token là access token. Hãy kiểm tra token profile, issuer, audience và các ràng buộc khác. Kiểm tra scope là bước phân quyền sau khi token đã vượt qua xác thực.
+The presence of `scope` is not independent proof that a token is an access token. Validate token profile, issuer, audience, and other constraints. Scope checking is an authorization step performed after the token passes authentication.
 
-### Chỉ kiểm tra `typ` mà bỏ qua chữ ký
+### Checking `typ` While Skipping the Signature
 
-JWT header có thể được đọc trước khi xác minh, nhưng attacker có thể tự tạo header `typ=at+jwt`. Chỉ dùng header sau khi toàn bộ JWT được xác minh bằng khóa và thuật toán tin cậy; validator type là một phần của pipeline xác minh.
+The JWT header can be read prior to verification, yet an attacker can forge `typ=at+jwt`. Only use header values after the entire JWT is verified with a trusted key and algorithm; the type validator is part of the verification pipeline.
 
-### Chấp nhận mọi audience của cùng issuer
+### Accepting Any Audience from the Same Issuer
 
-Một issuer có thể phát hành token cho nhiều API và client. Nếu `orders-api` nhận token dành cho `billing-api`, hệ thống mắc lỗi token redirect/substitution. Test sai audience phải đi qua cùng cấu hình decoder như production.
+One issuer can mint tokens for many APIs and clients. If `orders-api` accepts a token intended for `billing-api`, the system suffers from token redirect/substitution. Wrong-audience tests must run against the same decoder configuration as production.
 
-### Nhầm `token_type` trong OAuth response với loại JWT
+### Confusing `token_type` in OAuth Responses with JWT Type
 
-Giá trị `token_type=Bearer` trong token response mô tả cách client sử dụng access token trong Authorization header. Nó không thay thế JWT header `typ` và cũng không chứng minh một chuỗi JWT cụ thể là access token.
+`token_type=Bearer` in a token response describes how the client presents the access token in the Authorization header. It does not replace the JWT `typ` header, nor does it prove a given JWT string is an access token.
 
-### Tin `token_type_hint` trong introspection
+### Trusting `token_type_hint` in Introspection
 
-Đây là gợi ý cho Authorization Server về loại token đang được introspect. Server có thể bỏ qua gợi ý hoặc phải tìm theo cách khác. Resource Server vẫn phải xác minh response thực tế và audience/context.
+This is merely a hint to the Authorization Server about the type of token being introspected. The server may ignore the hint or locate the token differently. The Resource Server must still verify the actual response and audience/context.
 
-### Dùng test helper bỏ qua bước xác minh
+### Using Test Helpers That Bypass Verification
 
-Nếu mọi test chỉ dựng principal đã xác thực sẵn, cấu hình decoder sai có thể không bị phát hiện. Duy trì ít nhất một bộ integration test gửi token có chữ ký qua filter chain và một bộ test introspection thực tế ở mức contract.
+If every test builds a pre-authenticated principal, decoder misconfigurations can go undetected. Maintain at least one integration test suite sending signed tokens through the filter chain and one contract-level introspection test suite.
 
-## 10. Checklist trước khi hoàn thành test suite
+## 10. Checklist Before Finalizing the Test Suite
 
-- [ ] Đã liệt kê các endpoint và loại token mà mỗi endpoint chấp nhận.
-- [ ] Có test access token hợp lệ cho đúng API.
-- [ ] Có test ID token hợp lệ về chữ ký nhưng sai mục đích/audience đối với API.
-- [ ] Có test refresh token bị gửi đến Resource Server.
-- [ ] Có test access token bị gửi vào refresh grant tại Token Endpoint.
-- [ ] Có test sai/thiếu `typ` khi triển khai RFC 9068.
-- [ ] Có test sai issuer, audience, thời hạn, chữ ký và thuật toán.
-- [ ] Có test opaque token với active, audience, scope và trạng thái sai.
-- [ ] Có test token đúng loại nhưng thiếu scope để phân biệt `403` với `401`.
-- [ ] Integration test chạy qua decoder/introspection và security filter chain thật của ứng dụng.
-- [ ] Test dùng khóa và token fixture dành riêng cho môi trường test.
-- [ ] Log và response không làm lộ bearer token hoặc dữ liệu xác thực.
+- [ ] Listed endpoints and the exact token type each endpoint accepts.
+- [ ] Tested a valid access token intended for the target API.
+- [ ] Tested a validly signed ID token whose purpose/audience does not target the API.
+- [ ] Tested a refresh token submitted to the Resource Server.
+- [ ] Tested an access token submitted to the refresh grant at the Token Endpoint.
+- [ ] Tested wrong/missing `typ` when implementing RFC 9068.
+- [ ] Tested wrong issuer, audience, timestamps, signature, and algorithms.
+- [ ] Tested opaque tokens with active, audience, scope, and invalid states.
+- [ ] Tested a right-type token lacking scope to distinguish `403` from `401`.
+- [ ] Integration tests run through the application's real decoder/introspection and security filter chain.
+- [ ] Tests use keys and token fixtures dedicated to the test environment.
+- [ ] Logs and responses do not leak bearer tokens or authentication credentials.
 
-## 11. Tình huống tổng hợp
+## 11. Synthesis Scenario
 
-`orders-api` và OIDC client `web-client` cùng tin issuer `https://identity.example.test/`. Một người dùng đăng nhập thành công. Client nhận ID token có chữ ký hợp lệ, `aud=web-client`, `sub=user-123`; đồng thời nhận access token có `typ=at+jwt` và `aud=orders-api`. Vì hai token cùng issuer và cùng subject, lập trình viên gửi ID token đến `GET /api/orders` và thấy chữ ký xác minh thành công.
+`orders-api` and OIDC client `web-client` both trust issuer `https://identity.example.test/`. A user logs in successfully. The client receives a validly signed ID token with `aud=web-client`, `sub=user-123`, along with an access token with `typ=at+jwt` and `aud=orders-api`. Because both share the same issuer and subject, a developer sends the ID token to `GET /api/orders` and sees signature verification succeed.
 
-**Kết quả đúng:** API phải từ chối ID token với `401 invalid_token` vì token không tuân theo access-token profile và audience không dành cho `orders-api`. Khi gửi access token hợp lệ, API tiếp tục kiểm tra scope `orders:read` và quyền truy cập tài nguyên. Nếu access token hợp lệ nhưng thiếu scope, API trả `403 insufficient_scope`. Refresh token chỉ được gửi đến Token Endpoint để xin access token mới; nó không được dùng thay access token khi gọi API.
+**Correct result:** the API must reject the ID token with `401 invalid_token` because it does not match the access-token profile and its audience does not target `orders-api`. When sending the valid access token, the API proceeds to check scope `orders:read` and resource permissions. If the access token is valid yet lacks scope, the API returns `403 insufficient_scope`. The refresh token may only be sent to the Token Endpoint to obtain new access tokens; it must never substitute for an access token when calling the API.
 
-Hãy viết test sao cho ba kết quả này được kiểm chứng qua pipeline thực tế. Một test chỉ chứng minh “JWT có chữ ký đúng” chưa chứng minh hệ thống đã kiểm tra “đúng loại token cho đúng endpoint”.
+Write tests so that these three outcomes are verified across the real pipeline. A test proving only "the JWT has a valid signature" does not prove the system checks "the right token type for the right endpoint".
 
-## 12. Tài liệu chuẩn tham khảo
+## 12. Reference Standards
 
-- [RFC 9068 — JSON Web Token (JWT) Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068.html): định nghĩa profile JWT access token, header `typ` và yêu cầu xác minh tại Resource Server.
-- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725.html): explicit typing, audience validation và quy tắc xác minh loại trừ lẫn nhau để chống nhầm lẫn JWT.
-- [RFC 6750 — The OAuth 2.0 Authorization Framework: Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750.html): cách gửi Bearer access token và phản hồi `invalid_token`/`insufficient_scope`.
-- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662.html): xác minh trạng thái và metadata của opaque token.
-- [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html): cấu trúc và cách xác minh ID token tại OIDC client.
+- [RFC 9068 — JSON Web Token (JWT) Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068.html): defines the JWT access token profile, `typ` header, and Resource Server validation requirements.
+- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725.html): explicit typing, audience validation, and mutually exclusive validation rules against JWT confusion.
+- [RFC 6750 — The OAuth 2.0 Authorization Framework: Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750.html): sending Bearer access tokens and `invalid_token`/`insufficient_scope` responses.
+- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662.html): verifying opaque token status and metadata.
+- [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html): structure and validation of ID tokens at OIDC clients.

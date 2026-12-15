@@ -1,97 +1,97 @@
-# Đánh dấu sensitive asset
+# Marking Sensitive Assets
 
-## Mục tiêu
+## Objectives
 
-Sensitive asset là tài sản cần được bảo vệ ở mức cao hơn vì việc truy cập, tiết lộ, sửa đổi, mất tính sẵn sàng hoặc sử dụng sai mục đích có thể gây tác động đáng kể. Tài sản nhạy cảm không chỉ là dữ liệu cá nhân hay bí mật. Nó còn gồm credential, khóa mã hóa, danh tính đặc quyền, hệ thống điều khiển, cấu hình bảo mật, bản sao lưu, pipeline phát hành và dịch vụ có quyền truy cập vào nhiều tài sản khác.
+A sensitive asset is an asset requiring higher protection because unauthorized access, disclosure, modification, loss of availability, or misuse can cause significant impact. Sensitive assets are not limited to personal data or secrets. They also include credentials, encryption keys, privileged identities, control systems, security configurations, backups, release pipelines, and services holding access to many other assets.
 
-Đánh dấu sensitive asset giúp nhóm nhận diện tài sản cần ưu tiên khi lập sơ đồ bề mặt tấn công, thiết kế case study, đánh giá đường tấn công và chọn biện pháp kiểm soát. Một nhãn có ích phải gắn với định danh tài sản, lý do phân loại, chủ sở hữu, phạm vi sử dụng và yêu cầu bảo vệ. Nếu chỉ gắn nhãn “sensitive” mà không mô tả tác động hoặc quyền liên quan, nhóm khó dùng nhãn để ra quyết định.
+Marking sensitive assets helps teams identify priority assets when mapping the attack surface, designing case studies, evaluating attack paths, and selecting controls. A useful label must tie to an asset identifier, classification rationale, owner, usage scope, and protection requirements. Simply labeling something "sensitive" without describing impact or related permissions makes the label hard to use for decisions.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Nhận diện dữ liệu, danh tính, bí mật và hạ tầng cần được đánh dấu nhạy cảm.
-- Phân biệt mức nhạy cảm của tài sản với mức độ quan trọng về vận hành.
-- Gắn nhãn nhất quán dựa trên tác động, luồng dữ liệu và quyền truy cập.
-- Dùng nhãn để xác định ranh giới tin cậy, ưu tiên kiểm soát và xây dựng case study.
-- Rà soát nhãn khi tài sản, mục đích sử dụng hoặc luồng dữ liệu thay đổi.
+- Identify data, identities, secrets, and infrastructure that must be marked sensitive.
+- Distinguish asset sensitivity from operational criticality.
+- Apply consistent labels based on impact, data flows, and access permissions.
+- Use labels to identify trust boundaries, prioritize controls, and build case studies.
+- Review labels when assets, usage purposes, or data flows change.
 
-## 1. Tại sao cần đánh dấu sensitive asset?
+## 1. Why Mark Sensitive Assets?
 
-Trong một hệ thống lớn, không phải mọi tài sản đều có cùng giá trị hoặc cùng hậu quả khi bị xâm phạm. Một bucket chứa dữ liệu công khai có thể có yêu cầu khác với kho lưu hồ sơ khách hàng; một máy chủ kiểm thử có thể ít quan trọng hơn hệ thống định danh; một service account có quyền phát hành phần mềm có thể trở thành điểm khởi đầu để tác động đến nhiều dịch vụ.
+In a large system, not every asset carries the same value or consequence upon compromise. A bucket holding public data has different requirements from a customer profile store; a test server may be less critical than an identity system; a service account with software-release permissions can serve as a pivot point affecting many services.
 
-Nhãn nhạy cảm cung cấp ngữ cảnh để:
+Sensitivity labels provide context to:
 
-- Ưu tiên tài sản cần bảo vệ, giám sát và kiểm thử.
-- Xác định đường tấn công dẫn đến dữ liệu, credential hoặc hệ thống có tác động cao.
-- Đặt yêu cầu xác thực, phân quyền, mã hóa, logging, backup và kiểm soát thay đổi phù hợp.
-- Phát hiện luồng dữ liệu đi qua vùng hoặc nhà cung cấp không được phê duyệt.
-- Xác định phạm vi sự cố và thứ tự containment, khôi phục.
-- Thiết kế case study có mục tiêu rõ ràng và tiêu chí đánh giá thực tế.
+- Prioritize assets for protection, monitoring, and testing.
+- Identify attack paths leading to high-impact data, credentials, or systems.
+- Set appropriate authentication, authorization, encryption, logging, backup, and change-control requirements.
+- Detect data flows crossing unapproved zones or providers.
+- Determine incident scope and the order of containment and recovery.
+- Design case studies with clear objectives and realistic evaluation criteria.
 
-Đánh dấu không phải là kiểm soát bảo mật tự thân. Nhãn chỉ tạo giá trị khi được dùng trong policy, quy trình vận hành và công cụ quản lý tài sản.
+Marking is not a security control by itself. Labels deliver value only when consumed by policies, operational processes, and asset management tools.
 
-## 2. Nhận diện các nhóm sensitive asset
+## 2. Identifying Sensitive Asset Groups
 
-Hãy tìm tài sản theo dữ liệu, danh tính, khả năng thực thi và vai trò trong kiến trúc. Một tài sản có thể thuộc nhiều nhóm.
+Look for assets across data, identities, execution capabilities, and architectural roles. One asset may belong to multiple groups.
 
-| Nhóm tài sản | Ví dụ | Tác động nếu bị xâm phạm |
+| Asset Group | Examples | Impact If Compromised |
 |---|---|---|
-| Dữ liệu nhạy cảm | Hồ sơ khách hàng, dữ liệu thanh toán, thông tin nhân sự, dữ liệu định vị | Tiết lộ, sửa đổi, mất quyền riêng tư hoặc vi phạm nghĩa vụ |
-| Bí mật và khóa | Password, API key, token, private key, khóa mã hóa | Chiếm quyền truy cập, giả mạo hoặc giải mã dữ liệu |
-| Danh tính đặc quyền | Tài khoản quản trị, service principal, break-glass account | Thay đổi cấu hình, tạo danh tính hoặc truy cập nhiều hệ thống |
-| Hệ thống trọng yếu | Identity provider, payment service, control plane, backup platform | Gián đoạn dịch vụ hoặc mở rộng quyền kiểm soát |
-| Tài sản phát hành | Source repository, CI runner, signing key, artifact registry | Phát hành mã hoặc artifact bị can thiệp |
-| Cấu hình bảo mật | Firewall policy, IAM policy, KMS policy, security baseline | Làm suy yếu nhiều lớp kiểm soát cùng lúc |
-| Bằng chứng và log | Audit log, incident evidence, forensic image | Mất khả năng điều tra hoặc làm sai lệch kết luận |
-| Tài sản vật lý/OT | Thiết bị điều khiển, gateway công nghiệp, hệ thống giám sát | Tác động đến hoạt động vật lý và an toàn vận hành |
+| Sensitive data | Customer profiles, payment data, HR records, location data | Disclosure, modification, privacy loss, or compliance breach |
+| Secrets and keys | Passwords, API keys, tokens, private keys, encryption keys | Unauthorized access, impersonation, or data decryption |
+| Privileged identities | Admin accounts, service principals, break-glass accounts | Config changes, identity creation, or multi-system access |
+| Critical systems | Identity provider, payment service, control plane, backup platform | Service disruption or escalated control |
+| Release assets | Source repositories, CI runners, signing keys, artifact registries | Compromised code or tampered artifacts released |
+| Security configurations | Firewall policies, IAM policies, KMS policies, security baselines | Weakening multiple control layers simultaneously |
+| Evidence and logs | Audit logs, incident evidence, forensic images | Loss of investigative capability or altered conclusions |
+| Physical/OT assets | Control devices, industrial gateways, monitoring systems | Impact on physical operations and operational safety |
 
-Không chỉ đánh dấu nơi lưu dữ liệu. Xác định cả bản sao, cache, queue, log, export, môi trường phân tích, bản backup và nơi dữ liệu được xử lý. Một tập dữ liệu có thể trở nên nhạy cảm khi kết hợp với dữ liệu khác, dù từng trường riêng lẻ không nhạy cảm.
+Do not mark only primary data stores. Identify copies, caches, queues, logs, exports, analytics environments, backups, and processing locations. A dataset can become sensitive when combined with other data, even if individual fields are not sensitive on their own.
 
-## 3. Phân biệt sensitivity, criticality và exposure
+## 3. Distinguishing Sensitivity, Criticality, and Exposure
 
-Ba thuộc tính này liên quan nhưng không thay thế nhau:
+These three attributes are related but do not replace one another:
 
-- **Sensitivity (độ nhạy cảm):** mức tác động khi dữ liệu hoặc khả năng truy cập bị tiết lộ, sửa đổi hay sử dụng sai.
-- **Criticality (mức độ trọng yếu):** mức tác động đến hoạt động nếu tài sản ngừng hoạt động hoặc không còn đáng tin cậy.
-- **Exposure (mức phơi lộ):** mức độ tài sản có thể được tiếp cận từ Internet, đối tác, mạng nội bộ hoặc danh tính khác.
+- **Sensitivity:** the level of impact if data or access capability is disclosed, altered, or misused.
+- **Criticality:** the level of operational impact if the asset becomes unavailable or untrustworthy.
+- **Exposure:** the degree to which the asset can be reached from the Internet, partners, internal networks, or other identities.
 
-Ví dụ, kho backup có thể có sensitivity rất cao vì chứa bản sao dữ liệu, criticality cao vì cần cho khôi phục, nhưng exposure thấp nếu được cô lập. Một API công khai có thể có exposure cao nhưng chỉ trả dữ liệu công khai; nó vẫn cần bảo vệ chống lạm dụng tài nguyên, dù sensitivity của dữ liệu thấp. Một service account có thể không chứa dữ liệu nhưng có criticality cao do quyền triển khai.
+For example, a backup repository may have very high sensitivity because it stores data copies, high criticality because it is needed for recovery, yet low exposure if properly isolated. A public API may have high exposure yet return only public data; it still needs resource-abuse protection despite low data sensitivity. A service account may hold no data yet carry high criticality due to deployment privileges.
 
-Không gộp ba thuộc tính thành một nhãn duy nhất. Ghi riêng để policy có thể quyết định chính xác hơn. Khi đánh giá đường tấn công, kết hợp sensitivity của đích, quyền của danh tính, exposure của điểm vào và khả năng di chuyển ngang.
+Do not collapse these three attributes into one label. Record them separately so policies can make sharper decisions. When assessing attack paths, combine target sensitivity, identity privileges, entry-point exposure, and lateral movement potential.
 
-## 4. Xây dựng thang phân loại
+## 4. Building a Classification Scale
 
-Tổ chức nên định nghĩa thang phân loại ngắn, dễ hiểu và có tiêu chí áp dụng thống nhất. Ví dụ:
+Organizations should define a concise, understandable classification scale with consistent application criteria. Example:
 
-| Mức | Diễn giải | Ví dụ minh họa |
+| Level | Description | Illustrative Example |
 |---|---|---|
-| Public | Được phép công khai; việc tiết lộ không gây tác động đáng kể | Tài liệu marketing đã xuất bản |
-| Internal | Chỉ dùng trong tổ chức; tiết lộ có thể gây bất tiện hoặc lộ thông tin vận hành | Sơ đồ hệ thống nội bộ không chứa bí mật |
-| Confidential | Tiết lộ hoặc sửa đổi có thể gây thiệt hại đáng kể | Hợp đồng, dữ liệu khách hàng, cấu hình dịch vụ |
-| Restricted | Tác động rất cao; cần quyền truy cập và giám sát nghiêm ngặt | Private key, credential quản trị, dữ liệu định danh đặc biệt |
+| Public | Authorized for public release; disclosure causes no significant impact | Published marketing materials |
+| Internal | Internal use only; disclosure may cause inconvenience or reveal operational details | Internal system diagrams without secrets |
+| Confidential | Disclosure or modification could cause significant harm | Contracts, customer data, service configurations |
+| Restricted | Very high impact; requires strict access control and monitoring | Private keys, admin credentials, special identifying data |
 
-Tên mức và tiêu chí phải phù hợp chính sách thực tế. Không tự gán mức pháp lý cho dữ liệu khi chưa có căn cứ. Nếu tài sản có nhiều loại dữ liệu, áp dụng yêu cầu cao nhất phù hợp với nội dung thực tế hoặc tách vùng lưu trữ để áp dụng policy riêng.
+Level names and criteria must match actual policy. Do not self-assign legal classifications to data without basis. If an asset holds multiple data types, apply the highest requirement matching actual contents or segregate storage to enforce separate policies.
 
-Đối với hạ tầng, dùng thêm nhãn criticality và exposure. Ví dụ, một máy chủ xử lý dữ liệu Restricted có thể mang `sensitivity=restricted`, `criticality=high` và `exposure=internal`. Nhãn phải mô tả trạng thái hiện tại và có ngày đánh giá để tránh thông tin cũ.
+For infrastructure, also use criticality and exposure labels. For example, a server processing Restricted data may carry `sensitivity=restricted`, `criticality=high`, and `exposure=internal`. Labels must reflect current state and include an assessment date to avoid stale information.
 
-## 5. Quy trình đánh dấu tài sản
+## 5. Asset Marking Workflow
 
-Thực hiện theo một quy trình có thể lặp lại:
+Follow a repeatable process:
 
-1. **Xác định tài sản:** dùng inventory, cloud account, repository, data catalog, identity provider, network map và danh sách tích hợp.
-2. **Xác định nội dung và chức năng:** tài sản lưu, xử lý, truyền hoặc kiểm soát dữ liệu và quyền gì?
-3. **Phân tích tác động:** điều gì xảy ra nếu bị tiết lộ, sửa đổi, xóa, chiếm quyền hoặc ngừng hoạt động?
-4. **Truy vết luồng:** dữ liệu đến từ đâu, đi qua service nào, được lưu ở đâu và chia sẻ với ai?
-5. **Đánh giá quyền:** danh tính nào có thể đọc, ghi, quản trị, xuất dữ liệu hoặc thay đổi policy?
-6. **Gán nhãn:** chọn sensitivity, criticality, exposure và các thuộc tính nghiệp vụ phù hợp.
-7. **Gán trách nhiệm:** xác định owner, người phân loại, người phê duyệt và thời điểm rà soát.
-8. **Áp dụng policy:** liên kết nhãn với kiểm soát truy cập, mã hóa, logging, backup, retention và quy trình thay đổi.
-9. **Xác minh:** kiểm tra nhãn hiển thị đúng trong catalog và được các công cụ tiêu thụ.
+1. **Identify assets:** use inventories, cloud accounts, repositories, data catalogs, identity providers, network maps, and integration lists.
+2. **Identify contents and functions:** what data and permissions does the asset store, process, transmit, or control?
+3. **Analyze impact:** what happens upon disclosure, modification, deletion, takeover, or outage?
+4. **Trace flows:** where does data originate, which services process it, where is it stored, and with whom is it shared?
+5. **Assess permissions:** which identities can read, write, administer, export data, or change policies?
+6. **Assign labels:** select sensitivity, criticality, exposure, and appropriate business attributes.
+7. **Assign accountability:** identify owner, classifier, approver, and review schedule.
+8. **Apply policies:** tie labels to access control, encryption, logging, backups, retention, and change management.
+9. **Verify:** confirm labels display accurately in the catalog and are consumed by tooling.
 
-Khi có nhiều nhóm cùng sở hữu dữ liệu hoặc dịch vụ, thống nhất người chịu trách nhiệm cuối cùng. Người vận hành có thể cung cấp thông tin kỹ thuật, nhưng chủ sở hữu dữ liệu hoặc nghiệp vụ cần xác nhận tác động và mục đích sử dụng.
+When multiple teams share ownership of data or services, agree on the final accountable owner. Operators can provide technical facts, while data or business owners must confirm impact and intended use.
 
-## 6. Thiết kế metadata và nhãn
+## 6. Designing Metadata and Labels
 
-Nhãn nên có cấu trúc máy đọc được để policy và công cụ tự động sử dụng. Ví dụ minh họa:
+Labels should follow a machine-readable structure for policies and automation. Illustrative example:
 
 ```yaml
 asset_id: data-platform.customer-profile
@@ -118,92 +118,92 @@ review:
   review_due: 2027-05-28
 ```
 
-Đây là ví dụ cấu trúc, không phải schema bắt buộc cho mọi hệ thống. Chỉ lưu metadata cần thiết; không đưa dữ liệu thật, credential hoặc chi tiết có thể mở đường truy cập vào trường nhãn. Dùng giá trị được chuẩn hóa, kiểm tra tính hợp lệ và xác định cách xử lý khi trường bắt buộc bị thiếu.
+This is a structural example, not a mandatory schema for every system. Store only necessary metadata; never place real data, credentials, or details enabling access into label fields. Use standardized values, validate inputs, and define handling when required fields are missing.
 
-Nhãn cần gắn với định danh ổn định như asset ID, resource ID hoặc repository ID. Tên hiển thị có thể thay đổi, nên không dùng tên thân thiện làm khóa duy nhất. Với tài sản tạm thời hoặc được tạo tự động, kế thừa nhãn từ template hoặc policy của workload và xác minh lại sau khi tạo.
+Labels must attach to stable identifiers like asset ID, resource ID, or repository ID. Display names can change, so never use friendly names as the sole key. For ephemeral or auto-provisioned assets, inherit labels from workload templates or policies and re-verify after creation.
 
-## 7. Dùng nhãn trong thiết kế case study
+## 7. Using Labels in Case Study Design
 
-Khi xây dựng case study về attack surface, nhãn giúp người học hiểu đâu là mục tiêu cần bảo vệ và vì sao một đường tấn công có mức độ nghiêm trọng khác nhau. Tác giả case study nên:
+When building an attack surface case study, labels help learners see what targets need protection and why attack paths vary in severity. Case study authors should:
 
-- Chọn một số sensitive asset có vai trò rõ trong kịch bản, chẳng hạn data store, identity provider, signing key hoặc backup.
-- Ghi sensitivity, criticality và exposure riêng cho từng tài sản.
-- Xác định chủ sở hữu, danh tính được phép truy cập và luồng dữ liệu liên quan.
-- Vẽ ranh giới tin cậy giữa điểm vào, service trung gian và sensitive asset.
-- Nêu rõ bằng chứng để người học có thể xác định tài sản nhạy cảm, thay vì chỉ tiết lộ nhãn trong đề bài.
-- Xây dựng tiêu chí đánh giá: phát hiện đúng tài sản, lý giải tác động, truy vết đường truy cập và đề xuất kiểm soát phù hợp.
+- Select several sensitive assets with clear scenario roles, such as data stores, identity providers, signing keys, or backups.
+- Document sensitivity, criticality, and exposure separately for each asset.
+- Identify owners, authorized identities, and related data flows.
+- Draw trust boundaries between entry points, intermediary services, and sensitive assets.
+- Provide clear evidence so learners can identify sensitive assets rather than simply giving away labels in the prompt.
+- Define grading criteria: accurately spotting assets, explaining impact, tracing access paths, and proposing appropriate controls.
 
-Không đưa bí mật thật hoặc dữ liệu cá nhân thật vào case study. Dùng dữ liệu giả lập, định danh tổng hợp và cấu hình đã loại bỏ thông tin nhạy cảm. Nếu case study dựa trên hệ thống thật, loại bỏ thông tin có thể nhận diện người dùng, tổ chức, endpoint hoặc credential.
+Never put real secrets or real personal data into case studies. Use synthetic data, fictional identifiers, and sanitized configurations. If a case study is modeled on a real system, strip details that could identify users, organizations, endpoints, or credentials.
 
-## 8. Ví dụ: đánh dấu tài sản trong hệ thống thanh toán
+## 8. Example: Marking Assets in a Payment System
 
-Một nền tảng thanh toán có các tài sản: API nhận giao dịch, dịch vụ xử lý, kho hồ sơ khách hàng, cơ sở dữ liệu giao dịch, service account, signing key và pipeline phát hành. Nhóm phân loại như sau:
+A payment platform has these assets: transaction ingestion API, processing service, customer profile store, transaction database, service account, signing key, and release pipeline. The team classifies them as follows:
 
-| Tài sản | Sensitivity | Criticality | Exposure | Lý do |
+| Asset | Sensitivity | Criticality | Exposure | Rationale |
 |---|---|---|---|---|
-| API nhận giao dịch | Internal/Confidential theo dữ liệu | High | Internet | Điểm vào công khai, có thể kích hoạt giao dịch |
-| Kho hồ sơ khách hàng | Confidential | High | Internal | Chứa dữ liệu liên hệ và tham chiếu tài khoản |
-| Cơ sở dữ liệu giao dịch | Restricted | Critical | Internal | Ghi nhận giao dịch và trạng thái thanh toán |
-| Service account triển khai | Restricted | Critical | Internal | Có quyền thay đổi workload production |
-| Signing key | Restricted | Critical | Restricted | Có thể ký artifact hoặc thông điệp tin cậy |
-| Pipeline phát hành | Internal | Critical | Internal | Có thể tạo và phân phối mã đến production |
+| Transaction ingestion API | Internal/Confidential depending on data | High | Internet | Public entry point capable of initiating transactions |
+| Customer profile store | Confidential | High | Internal | Holds contact details and account references |
+| Transaction database | Restricted | Critical | Internal | Records transactions and payment states |
+| Deployment service account | Restricted | Critical | Internal | Holds privileges to alter production workloads |
+| Signing key | Restricted | Critical | Restricted | Can sign artifacts or trusted messages |
+| Release pipeline | Internal | Critical | Internal | Can build and distribute code to production |
 
-Khi xây dựng case study, tác giả có thể tạo đường tấn công từ API công khai đến service xử lý, sau đó đến service account hoặc kho dữ liệu. Người học cần xác định rằng API có exposure cao, nhưng signing key và danh tính triển khai có thể tạo tác động rộng hơn nếu bị chiếm quyền. Bài tập yêu cầu truy vết quyền, xác định ranh giới tin cậy và đề xuất giảm quyền, tách secret, kiểm soát phát hành cùng logging.
+When authoring the case study, the author can construct an attack path from the public API to the processing service, and then to the service account or data store. Learners should recognize that while the API has high exposure, the signing key and deployment identity could produce broader impact if compromised. The exercise requires tracing privileges, identifying trust boundaries, and proposing least privilege, secret separation, release controls, and logging.
 
-## 9. Duy trì nhãn khi tài sản thay đổi
+## 9. Maintaining Labels as Assets Change
 
-Phân loại tài sản không phải công việc làm một lần. Rà soát nhãn khi:
+Asset classification is not a one-time task. Review labels when:
 
-- Dữ liệu mới được thêm, kết hợp hoặc chuyển sang mục đích sử dụng khác.
-- Service được mở ra Internet hoặc kết nối với đối tác.
-- Danh tính nhận thêm quyền, token scope hoặc khả năng quản trị.
-- Dữ liệu được sao chép sang cache, log, backup, analytics hoặc môi trường khác.
-- Tài sản được chuyển chủ sở hữu, thay nhà cung cấp hoặc thay đổi kiến trúc.
-- Có sự cố cho thấy mức nhạy cảm hoặc tác động đã bị đánh giá thấp.
+- New data is added, combined, or repurposed.
+- A service is exposed to the Internet or connected to a partner.
+- An identity receives additional permissions, token scopes, or administrative rights.
+- Data is copied to caches, logs, backups, analytics, or another environment.
+- An asset changes ownership, provider, or architecture.
+- An incident reveals sensitivity or impact was underestimated.
 
-Thiết lập chu kỳ rà soát theo mức nhạy cảm và tốc độ thay đổi. Tài sản Restricted hoặc Critical cần được rà soát thường xuyên hơn. Có thể tự động phát hiện drift qua cloud tag, data catalog, IAM policy và cấu hình pipeline; khi nhãn không khớp policy, tạo cảnh báo cho owner.
+Set review cadences based on sensitivity and rate of change. Restricted or Critical assets need more frequent reviews. Drift can be detected automatically via cloud tags, data catalogs, IAM policies, and pipeline configs; alert owners when labels violate policy.
 
-Khi hạ mức nhạy cảm, cần có bằng chứng dữ liệu đã được loại bỏ, ẩn danh hoặc thay đổi mục đích sử dụng theo quy định. Không hạ nhãn chỉ vì tài sản ít được truy cập hoặc đã chuyển sang một nhóm khác.
+When downgrading sensitivity, require evidence that data was removed, anonymized, or repurposed per policy. Never downgrade a label simply because an asset is infrequently accessed or transferred to another team.
 
-## 10. Áp dụng kiểm soát theo nhãn
+## 10. Enforcing Controls Based on Labels
 
-Nhãn nên dẫn đến hành động cụ thể. Ví dụ:
+Labels should drive concrete actions. Examples:
 
-| Thuộc tính | Kiểm soát có thể áp dụng |
+| Attribute | Applicable Controls |
 |---|---|
-| Sensitivity cao | Mã hóa, phân quyền chi tiết, masking, giới hạn export và audit truy cập |
-| Criticality cao | Backup/restore được kiểm thử, giám sát sẵn sàng và quy trình thay đổi chặt |
-| Exposure Internet | Bảo vệ biên, xác thực mạnh, rate limit, kiểm thử định kỳ và giám sát lưu lượng |
-| Credential Restricted | Secret manager, rotation, quyền tối thiểu và hạn chế truy cập trực tiếp |
-| Signing key Restricted | Hardware-backed protection khi phù hợp, dual control và audit ký |
-| Evidence nhạy cảm | Lưu trữ bất biến, kiểm soát truy cập và chain of custody |
+| High sensitivity | Encryption, fine-grained access control, masking, export limits, and access auditing |
+| High criticality | Tested backup/restore, availability monitoring, and strict change processes |
+| Internet exposure | Perimeter protection, strong authentication, rate limits, periodic testing, and traffic monitoring |
+| Restricted credentials | Secret manager, rotation, least privilege, and restricted direct access |
+| Restricted signing keys | Hardware-backed protection where appropriate, dual control, and signing audits |
+| Sensitive evidence | Immutable storage, access control, and chain of custody |
 
-Policy cần có hành vi rõ khi nhãn thiếu, sai hoặc không hợp lệ. Với tài sản mới chưa được phân loại, có thể áp dụng mặc định thận trọng cho đến khi owner xác nhận. Tránh cho phép mọi người tự gắn nhãn thấp hơn để vượt qua kiểm soát.
+Policies must specify behavior when labels are missing, wrong, or invalid. For newly created unclassified assets, apply conservative defaults until the owner confirms. Avoid allowing arbitrary self-downgrading of labels to bypass controls.
 
-## 11. Sai lầm thường gặp
+## 11. Common Mistakes
 
-- **Chỉ đánh dấu dữ liệu:** bỏ sót danh tính, khóa, pipeline và cấu hình có quyền rộng. Phân loại cả tài sản hỗ trợ và tài sản kiểm soát.
-- **Gộp sensitivity với criticality:** không phân biệt thiệt hại do lộ dữ liệu với thiệt hại do ngừng dịch vụ. Ghi riêng từng thuộc tính.
-- **Dùng nhãn quá chung:** “important” không chỉ ra yêu cầu bảo vệ. Dùng taxonomy và tiêu chí rõ ràng.
-- **Không gắn owner:** không ai chịu trách nhiệm xác nhận và cập nhật nhãn. Gán owner kỹ thuật và chủ sở hữu nghiệp vụ.
-- **Không truy vết bản sao:** dữ liệu nhạy cảm có thể xuất hiện trong log, cache và backup. Theo dõi toàn bộ vòng đời dữ liệu.
-- **Tin nhãn do người dùng tự khai:** có thể sai hoặc bị hạ mức. Đối chiếu với nguồn dữ liệu và policy tự động.
-- **Không rà soát khi exposure đổi:** tài sản nội bộ có thể trở thành public sau thay đổi mạng. Kích hoạt phân loại lại khi cấu hình thay đổi.
-- **Đưa dữ liệu thật vào case study:** tạo thêm rủi ro tiết lộ. Dùng dữ liệu giả lập và loại bỏ định danh thật.
+- **Marking only data:** misses identities, keys, pipelines, and configurations with broad rights. Classify supporting and control assets as well.
+- **Merging sensitivity with criticality:** fails to distinguish data-exposure damage from outage damage. Record each attribute separately.
+- **Using vague labels:** "important" specifies no protection requirements. Use a clear taxonomy and criteria.
+- **Omitting owners:** nobody is accountable for confirming and updating labels. Assign technical and business owners.
+- **Not tracing copies:** sensitive data can appear in logs, caches, and backups. Track the entire data lifecycle.
+- **Trusting user-declared labels:** may be erroneous or downgraded. Reconcile against data sources and automated policies.
+- **Not reviewing when exposure changes:** internal assets can become public after network changes. Trigger reclassification on config changes.
+- **Putting real data into case studies:** introduces disclosure risk. Use synthetic data and remove real identifiers.
 
-## 12. Checklist đánh dấu sensitive asset
+## 12. Sensitive Asset Marking Checklist
 
-- [ ] Xác định tài sản dữ liệu, danh tính, bí mật, hạ tầng và phát hành.
-- [ ] Ghi định danh ổn định, loại tài sản và chủ sở hữu.
-- [ ] Đánh giá tác động khi tiết lộ, sửa đổi, mất sẵn sàng hoặc bị chiếm quyền.
-- [ ] Ghi riêng sensitivity, criticality và exposure.
-- [ ] Truy vết dữ liệu, bản sao, consumer và quyền truy cập.
-- [ ] Gán nhãn theo taxonomy đã được tổ chức phê duyệt.
-- [ ] Liên kết nhãn với policy kiểm soát có thể thực thi.
-- [ ] Xác minh nhãn trong inventory và công cụ quản lý.
-- [ ] Dùng dữ liệu giả lập khi đưa tài sản vào case study.
-- [ ] Rà soát nhãn khi dữ liệu, quyền, owner hoặc exposure thay đổi.
+- [ ] Data, identity, secret, infrastructure, and release assets are identified.
+- [ ] Stable identifiers, asset types, and owners are recorded.
+- [ ] Impact of disclosure, modification, loss of availability, or takeover is assessed.
+- [ ] Sensitivity, criticality, and exposure are recorded separately.
+- [ ] Data, copies, consumers, and access rights are traced.
+- [ ] Labels follow an organization-approved taxonomy.
+- [ ] Labels are linked to enforceable control policies.
+- [ ] Labels are verified in inventories and management tooling.
+- [ ] Synthetic data is used when placing assets into case studies.
+- [ ] Labels are reviewed when data, permissions, owners, or exposure change.
 
-## Kết luận
+## Conclusion
 
-Đánh dấu sensitive asset tạo ra ngữ cảnh cần thiết để ưu tiên bảo vệ những tài sản có tác động lớn. Nhãn hữu ích phải dựa trên nội dung, quyền, luồng dữ liệu và mức phơi lộ; phân biệt độ nhạy cảm với mức độ trọng yếu; có owner và được liên kết với policy cụ thể. Khi nhãn được duy trì theo thay đổi và dùng nhất quán trong case study, tổ chức có thể xác định đường tấn công đến tài sản quan trọng và chọn biện pháp giảm thiểu dựa trên tác động thực tế.
+Marking sensitive assets creates the context needed to prioritize protection for high-impact assets. Useful labels must rest on contents, permissions, data flows, and exposure; distinguish sensitivity from criticality; have owners; and connect to concrete policies. When labels are maintained across changes and used consistently in case studies, organizations can map attack paths to critical assets and select mitigations grounded in real impact.

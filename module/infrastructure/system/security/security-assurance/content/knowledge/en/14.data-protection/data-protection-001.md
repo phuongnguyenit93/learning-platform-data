@@ -1,66 +1,66 @@
-# Phân loại dữ liệu
+# Data Classification
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích **data classification (phân loại dữ liệu)** và phân biệt nó với **data discovery, data labeling, data inventory, data categorization, data retention** và **data loss prevention (DLP)**.
-- Xây dựng các mức phân loại phù hợp với **giá trị tài sản, loại dữ liệu, khả năng gây hại khi lộ/sửa/mất và các nghĩa vụ áp dụng**, không coi một bảng nhãn duy nhất là toàn bộ chính sách bảo vệ dữ liệu.
-- Phân loại dữ liệu của nền tảng học tập: giáo trình công khai, tài khoản, tiến độ, bảng điểm, hồ sơ định danh, chứng chỉ, secrets, log, bản sao lưu và dữ liệu xuất.
-- Thiết kế vòng đời **nhận diện → gán owner → xác định mức/nhãn → thực thi controls → kiểm chứng → xem lại → lưu giữ/xóa**; xử lý dữ liệu dẫn xuất, bản sao và chuyển giao qua trust boundary.
-- Viết yêu cầu bảo mật và thiết kế controls truy cập, mã hóa, logging, chia sẻ, export, sao lưu, retention theo **classification** và bối cảnh sử dụng.
-- Sử dụng Java/Spring Boot để minh họa việc **lấy nhãn từ nguồn tin cậy ở server**, thực thi quyền theo tài nguyên và kiểm thử những đường dữ liệu nhạy cảm.
-- Đánh giá hiệu lực của chương trình phân loại bằng **Claim – Argument – Evidence**, hồ sơ kiểm chứng, finding, khắc phục và đo lường liên tục.
+- Explain **data classification** and distinguish it from **data discovery, data labeling, data inventory, data categorization, data retention**, and **data loss prevention (DLP)**.
+- Establish classification levels aligned with **asset value, data types, potential harm upon disclosure/modification/loss, and applicable obligations**, without treating a single label table as the entire data protection policy.
+- Classify learning platform data: public syllabi, accounts, progress, gradebooks, identity verification records, certificates, secrets, logs, backups, and exported data.
+- Design the lifecycle **discover -> assign owner -> determine level/label -> enforce controls -> verify -> review -> retain/delete**; handle derived data, copies, and transfers across trust boundaries.
+- Write security requirements and design access, encryption, logging, sharing, export, backup, and retention controls based on **classification** and usage context.
+- Use Java/Spring Boot to illustrate **obtaining labels from a server-side trusted source**, enforcing resource-level authorization, and testing sensitive data paths.
+- Evaluate the effectiveness of a classification program using **Claim - Argument - Evidence**, verification records, findings, remediation, and continuous measurement.
 
-## 1. Phân loại dữ liệu là gì và vì sao cần?
+## 1. What Is Data Classification and Why Is It Needed?
 
-**Phân loại dữ liệu** là quá trình xác định một tập dữ liệu hoặc tài sản dữ liệu cần được **bảo vệ và xử lý theo những yêu cầu nào**, dựa trên bản chất, mục đích sử dụng, hậu quả nếu dữ liệu bị truy cập, tiết lộ, chỉnh sửa, mất hoặc sử dụng trái phép, cùng các ràng buộc áp dụng. Kết quả thường được thể hiện bằng **mức phân loại** (classification level), **nhãn** (label), **thuộc tính** và **quy tắc xử lý** có thể áp dụng cho các bản sao/luồng dữ liệu.
+**Data classification** is the process of determining **which protection and handling requirements** apply to a dataset or data asset based on its nature, intended purpose, the consequences of unauthorized access, disclosure, modification, loss, or misuse, and applicable constraints. The result is typically expressed as a **classification level**, **label**, **attributes**, and **handling rules** applicable to data copies and data flows.
 
-Ví dụ trong nền tảng học tập:
+Examples in the learning platform:
 
-- Trang giới thiệu khóa học đã được cho phép công bố có thể thuộc lớp **công khai**.
-- Hướng dẫn thao tác dành riêng cho nhân viên có thể là **nội bộ**.
-- Tiến độ học tập gắn với một học viên là **dữ liệu cá nhân**, thường cần hạn quyền truy cập và không được coi là công khai chỉ vì xuất hiện trong một báo cáo.
-- Bảng điểm cá nhân hoặc hồ sơ xác minh danh tính có thể cần **bảo vệ cao hơn**, tùy ngữ cảnh rủi ro và nghĩa vụ.
-- Khóa ký token, mật khẩu cơ sở dữ liệu và khóa mã hóa là **secrets**; dù không phải dữ liệu học viên, chúng có thể cần lớp bảo vệ nghiêm ngặt nhất vì quyền truy cập vào chúng có thể gây tác động rộng.
+- A course overview page approved for publication may fall under the **public** class.
+- Operational guides intended exclusively for staff may be **internal**.
+- Learning progress tied to a learner is **personal data**, typically requiring restricted access and must not be treated as public merely because it appears in a report.
+- Individual gradebooks or identity verification records may require **higher protection**, depending on risk context and obligations.
+- Token signing keys, database passwords, and encryption keys are **secrets**; although not learner data, they may require the strictest protection tier because access to them can cause widespread impact.
 
-Phân loại không trực tiếp chặn một request trái quyền. Nó cung cấp **quy tắc quyết định control nào phải áp dụng** và giúp người kiểm tra xác định **evidence nào là bắt buộc**. Một bảng dữ liệu được dán nhãn `RESTRICTED` mà mọi tài khoản đều có thể đọc không thể được xem là đã bảo vệ đúng.
+Classification does not directly block an unauthorized request. It provides **the rules determining which controls must be applied** and helps reviewers identify **which evidence is required**. A data table labeled `RESTRICTED` that every account can read cannot be considered properly protected.
 
-Trong module **SECURITY_SECURITY_ASSURANCE**, phân loại là cầu nối giữa **mục tiêu bảo mật, risk assessment, chính sách/chuẩn, security controls, test, audit và khắc phục**. Khi kết luận rằng “dữ liệu nhạy cảm đã được bảo vệ”, nhóm phải chỉ ra dữ liệu nào nằm trong phạm vi, vì sao được xếp loại đó, control nào thực thi và kiểm chứng gì hỗ trợ kết luận.
+In the **SECURITY_SECURITY_ASSURANCE** module, classification serves as the bridge between **security objectives, risk assessment, policies/standards, security controls, testing, audit, and remediation**. When concluding that "sensitive data is protected," the team must show which data is in scope, why it received that classification, which controls enforce it, and what verification supports the conclusion.
 
-### 1.1. Những thuật ngữ liên quan nhưng không tương đương
+### 1.1. Related Terms That Are Not Equivalent
 
-| Khái niệm | Câu hỏi được giải quyết | Ví dụ |
+| Concept | Question Addressed | Example |
 | --- | --- | --- |
-| **Data discovery** | Dữ liệu nằm ở đâu, được tạo/nhận qua luồng nào? | Tìm bảng `learner_progress`, CSV export, cache, logs và object storage. |
-| **Data inventory/catalog** | Có những tài sản dữ liệu nào, ai sở hữu, đang được dùng ở đâu? | Catalog có ID, owner, môi trường, nguồn, bản sao và data flow. |
-| **Data categorization** | Dữ liệu thuộc nhóm hoặc chủ đề gì? | Hồ sơ học viên, điểm, thông tin thanh toán, secrets, logs. |
-| **Data classification** | Cần mức bảo vệ và hạn chế xử lý nào dựa trên tác động/ràng buộc? | `PUBLIC`, `INTERNAL`, `CONFIDENTIAL`, `RESTRICTED`. |
-| **Data labeling/tagging** | Làm sao gắn kết quả phân loại để hệ thống và con người nhận biết? | Metadata `classification: CONFIDENTIAL`, cloud tag hoặc nhãn trên tài liệu. |
-| **Data handling standard** | Với từng loại dữ liệu được phép tạo, xem, lưu, truyền, export và xóa như thế nào? | CSV bảng điểm phải hạn quyền, quản lý thời hạn tải và lưu. |
-| **DLP** | Có thể phát hiện/ngăn một số đường dữ liệu rời phạm vi được phép không? | Cảnh báo khi người dùng tải dữ liệu nhạy cảm ra kênh không được duyệt. |
-| **Retention/disposal** | Lưu trong bao lâu và xóa/ẩn danh ra sao khi hết mục đích? | Tự xóa export hết hạn, quản lý bản sao và backup theo chính sách. |
+| **Data discovery** | Where does the data reside, and through which flows is it created/received? | Finding the `learner_progress` table, CSV exports, caches, logs, and object storage. |
+| **Data inventory/catalog** | What data assets exist, who owns them, and where are they used? | A catalog with IDs, owners, environments, sources, copies, and data flows. |
+| **Data categorization** | Which group or subject area does the data belong to? | Learner profiles, grades, payment information, secrets, logs. |
+| **Data classification** | What protection level and handling restrictions are needed based on impact/constraints? | `PUBLIC`, `INTERNAL`, `CONFIDENTIAL`, `RESTRICTED`. |
+| **Data labeling/tagging** | How is the classification result attached so systems and humans can recognize it? | Metadata `classification: CONFIDENTIAL`, cloud tags, or document labels. |
+| **Data handling standard** | How may each data type be created, viewed, stored, transmitted, exported, and deleted? | Gradebook CSVs must restrict access and manage download/storage expiry. |
+| **DLP** | Can certain data paths leaving the authorized boundary be detected/prevented? | Alerting when a user downloads sensitive data to an unapproved channel. |
+| **Retention/disposal** | How long is it retained, and how is it deleted/anonymized once its purpose ends? | Auto-deleting expired exports, managing copies and backups per policy. |
 
-**Một mã nhãn không thay thế sự hiểu biết về dữ liệu.** Cùng nhãn `CONFIDENTIAL` có thể áp dụng cho bảng điểm và tài liệu hợp đồng, nhưng yêu cầu nghiệp vụ, cơ sở xử lý và quyền xem thực tế khác nhau.
+**A label code does not replace understanding the data.** The same `CONFIDENTIAL` label may apply to gradebooks and contract documents, yet their business requirements, processing bases, and actual viewing permissions differ.
 
-## 2. Tiêu chí xác định mức độ bảo vệ
+## 2. Criteria for Determining the Level of Protection
 
-Đánh giá dữ liệu theo nhiều chiều thay vì chỉ hỏi “có PII hay không”. Các chiều thường gồm:
+Evaluate data across multiple dimensions rather than only asking "does it contain PII?" Typical dimensions include:
 
-1. **Confidentiality (bí mật):** nếu người không có quyền xem dữ liệu, hậu quả cho cá nhân, tổ chức và đối tác là gì?
-2. **Integrity (toàn vẹn):** nếu dữ liệu bị sửa sai, có ảnh hưởng đến điểm số, chứng chỉ, quyền truy cập hay quyết định nghiệp vụ không?
-3. **Availability (sẵn sàng):** mất dữ liệu hoặc không thể truy cập trong một khoảng thời gian gây gián đoạn gì?
-4. **Privacy và mục đích xử lý:** dữ liệu có thể liên kết tới người cụ thể? Thuộc loại nhạy cảm hoặc chịu yêu cầu xử lý riêng nào?
-5. **Legal/contractual obligations:** có yêu cầu về bảo vệ, vị trí, chuyển giao, lưu giữ, xóa hoặc giới hạn bên nhận không?
-6. **Tác động khi kết hợp và suy luận:** dữ liệu không nhạy cảm khi đứng riêng có trở nên nhận diện được khi kết hợp không?
-7. **Tính độc quyền/giá trị nghiệp vụ:** lộ đề thi chưa công bố, thuật toán chấm điểm hoặc chiến lược sản phẩm gây thiệt hại gì?
-8. **Độ phơi bày, quy mô và vòng đời:** dữ liệu có được công bố theo kế hoạch, export hàng loạt, gửi nhà cung cấp, lưu ở log/backup không?
+1. **Confidentiality:** If an unauthorized party views the data, what are the consequences for individuals, the organization, and partners?
+2. **Integrity:** If the data is improperly modified, does it affect grades, certificates, access permissions, or business decisions?
+3. **Availability:** What disruption does losing data or losing access for a period of time cause?
+4. **Privacy and processing purpose:** Can the data be linked to a specific person? Does it fall into a sensitive category or specific processing requirements?
+5. **Legal/contractual obligations:** Are there requirements on protection, residency, transfer, retention, deletion, or recipient restrictions?
+6. **Combination and inference impact:** Does data that is non-sensitive in isolation become identifiable when combined?
+7. **Proprietary/business value:** What harm results from leaking unpublished exam questions, grading algorithms, or product strategy?
+8. **Exposure, scale, and lifecycle:** Is the data scheduled for publication, bulk exported, sent to vendors, or stored in logs/backups?
 
-### 2.1. Không gộp mọi thuộc tính vào một điểm duy nhất
+### 2.1. Do Not Collapse All Attributes into a Single Score
 
-Một bảng điểm có thể có **yêu cầu bí mật cao** do dữ liệu cá nhân, đồng thời **yêu cầu toàn vẹn rất cao** vì thay điểm có thể ảnh hưởng kết quả đào tạo. Dữ liệu backup phục vụ vận hành có thể đòi **khả năng phục hồi** cao dù không được truy cập thường xuyên.
+A gradebook may have **high confidentiality requirements** due to personal data while also having **very high integrity requirements** because altering grades can impact academic outcomes. Operational backup data may require high **recoverability** even if it is not accessed frequently.
 
-Tổ chức có thể dùng **mức classification chính** để biểu diễn yêu cầu bí mật và **các thuộc tính rủi ro độc lập** cho integrity/availability/privacy:
+An organization can use a **primary classification level** to represent confidentiality requirements alongside **independent risk attributes** for integrity/availability/privacy:
 
 ```text
 Data asset: learner-grade-records
@@ -72,124 +72,124 @@ Retention rule: linked-to-approved-policy
 Owner: academic-records-owner
 ```
 
-Đây là **cấu trúc minh họa**, không phải một tiêu chuẩn bắt buộc. Nếu chỉ dùng một cột “mức nhạy cảm”, phải làm rõ nó biểu diễn điều gì và không dùng nó thay thế đánh giá các mục tiêu bảo mật khác.
+This is an **illustrative structure**, not a mandatory standard. If only a single "sensitivity level" column is used, it must be made clear what it represents and it must not be used as a substitute for evaluating other security objectives.
 
-## 3. Ví dụ hệ thống bốn mức phân loại
+## 3. Example of a Four-Tier Classification System
 
-Một tổ chức có thể thiết kế **bốn mức** như dưới đây, với yêu cầu bảo vệ tăng dần. **Tên và số mức chỉ là ví dụ về taxonomy nội bộ**, không phải quy tắc pháp lý áp dụng cho mọi nơi.
+An organization may design **four tiers** as shown below, with increasing protection requirements. **Tier names and counts are only examples of an internal taxonomy**, not universal legal rules applicable everywhere.
 
-| Mức | Mô tả phạm vi | Ví dụ có điều kiện | Nguyên tắc xử lý |
+| Level | Scope Description | Conditional Examples | Handling Principles |
 | --- | --- | --- | --- |
-| **PUBLIC – Công khai** | Được chủ dữ liệu cho phép công bố rộng rãi; không còn hạn chế công bố thuộc phạm vi này. | Trang khóa học/FAQ đã duyệt xuất bản. | Bảo đảm toàn vẹn nội dung, kiểm soát thay đổi; không tự coi tài liệu “chưa gắn nhãn” là PUBLIC. |
-| **INTERNAL – Nội bộ** | Phục vụ vận hành, chưa được phép chia sẻ công khai; hậu quả tiết lộ thường thấp hơn dữ liệu nhạy cảm. | Hướng dẫn nội bộ, lịch triển khai chưa công bố. | Giới hạn cho nhân sự/tài khoản có nhu cầu, kênh chia sẻ được duyệt. |
-| **CONFIDENTIAL – Mật** | Lộ hoặc dùng sai có thể gây tác động đáng kể cho cá nhân/tổ chức. | Tiến độ gắn định danh, bảng điểm cá nhân, thông tin khách hàng theo bối cảnh. | Phân quyền theo tài nguyên, kiểm soát export/chia sẻ, bảo vệ lưu/truyền và audit thích hợp. |
-| **RESTRICTED – Hạn chế đặc biệt** | Rủi ro/hậu quả cao hoặc có nghĩa vụ, mục đích và đối tượng truy cập đặc biệt. | Tập dữ liệu identity proofing nhạy cảm, khóa ký, secret production, một số dữ liệu chưa công bố quan trọng. | Quyền rất hẹp, kiểm soát hành động nhạy cảm, bảo vệ khóa/secret, giám sát và quản trị ngoại lệ chặt. |
+| **PUBLIC** | Authorized by the data owner for broad public release; no publication restrictions remain within this scope. | Approved and published course pages/FAQs. | Ensure content integrity and change control; never automatically treat "unlabeled" documents as PUBLIC. |
+| **INTERNAL** | Supports operations, not authorized for public sharing; disclosure impact is generally lower than sensitive data. | Internal guides, unpublished rollout schedules. | Restrict to personnel/accounts with a need, using approved sharing channels. |
+| **CONFIDENTIAL** | Disclosure or misuse may cause significant impact to individuals or the organization. | Identifiable learning progress, individual gradebooks, customer information depending on context. | Resource-level authorization, export/sharing controls, appropriate protection at rest/in transit, and suitable auditing. |
+| **RESTRICTED** | High risk/consequence or subject to special obligations, purposes, and access audiences. | Sensitive identity proofing datasets, signing keys, production secrets, certain critical unpublished data. | Very narrow permissions, sensitive-action controls, key/secret protection, strict monitoring and exception governance. |
 
-### 3.1. Các quy tắc nền tảng của taxonomy
+### 3.1. Foundational Taxonomy Rules
 
-- **Không có nhãn không có nghĩa là PUBLIC**. Tài sản chưa phân loại cần trạng thái `UNCLASSIFIED` hoặc `PENDING_REVIEW`, với quy tắc xử lý tạm thời bảo thủ tương xứng rủi ro.
-- **PUBLIC phải là quyết định công bố hợp lệ**: một file PDF chưa công bố trong repository nội bộ không tự là dữ liệu công khai.
-- **Tác nhân và hành động vẫn quan trọng**: một dữ liệu `CONFIDENTIAL` không có nghĩa mọi nhân viên đăng nhập đều đọc được; cần need-to-know, phân quyền và mục đích.
-- **Dữ liệu thuộc diện kiểm soát đặc biệt có thể cần nhiều nhãn**: ví dụ `CONFIDENTIAL` + `PERSONAL_DATA` + `ACADEMIC_RECORD`.
-- **Chủ dữ liệu phải hiểu bối cảnh nghiệp vụ**, không chỉ công cụ scan định dạng chuỗi hoặc tên bảng.
-- **Hạ mức chỉ bằng quy trình được duyệt**, có đánh giá rủi ro, mục đích, người quyết định và bằng chứng; không để người tạo một bản sao tự chọn nhãn thấp để chia sẻ.
+- **No label does not mean PUBLIC.** Unclassified assets need an `UNCLASSIFIED` or `PENDING_REVIEW` state, with conservative interim handling rules commensurate with risk.
+- **PUBLIC must be a valid publication decision:** An unpublished PDF in an internal repository does not automatically become public data.
+- **Actors and actions still matter:** `CONFIDENTIAL` data does not mean every signed-in employee can read it; need-to-know, authorization, and purpose are required.
+- **Data under special control may require multiple labels:** For example, `CONFIDENTIAL` + `PERSONAL_DATA` + `ACADEMIC_RECORD`.
+- **Data owners must understand business context**, not rely solely on tools scanning string patterns or table names.
+- **Downgrading only via an approved process**, with risk assessment, purpose, decision-maker, and evidence; do not allow a copy creator to self-assign a lower label to share it.
 
-### 3.2. Ví dụ phân loại theo từng tài sản
+### 3.2. Classification Examples by Asset
 
-| Tài sản dữ liệu | Nhãn gợi ý | Bối cảnh cần xét trước khi chốt |
+| Data Asset | Suggested Label | Context to Consider Before Finalizing |
 | --- | --- | --- |
-| Tên khóa học đã xuất bản | `PUBLIC` | Đã được phép công bố, không kèm thông tin nội bộ chưa duyệt. |
-| Kế hoạch bảo trì chưa công bố | `INTERNAL` | Có đường truy cập nhạy cảm, thông tin hạ tầng hoặc lịch an ninh không? |
-| Dữ liệu tiến độ học viên có ID | `CONFIDENTIAL` | Có thông tin cá nhân hoặc khả năng liên kết định danh, số lượng bản ghi? |
-| File CSV bảng điểm cả lớp | `CONFIDENTIAL` hoặc cao hơn theo bối cảnh | Quy mô, người nhận, trường dữ liệu, mục đích xuất và thời hạn. |
-| Hồ sơ xác minh danh tính, tài liệu nhạy cảm | `RESTRICTED` trong ví dụ | Loại bằng chứng, khả năng tổn hại, retention và các ràng buộc xử lý. |
-| Secret ký JWT production | `RESTRICTED` | Có thể dùng để giả mạo danh tính/token nếu bị lộ; phải quản lý secret riêng. |
-| Access log HTTP | `INTERNAL` hoặc cao hơn | Có chứa user ID, IP, token, tham số hoặc dữ liệu nhạy cảm không? |
-| Backup cơ sở dữ liệu học viên | Theo dữ liệu chứa bên trong, thường ít nhất `CONFIDENTIAL` | Backup giữ cả dữ liệu đã xóa, keys, index và nhiều bản ghi hơn màn hình. |
-| Báo cáo thống kê lớp đã được tổng hợp | Phải đánh giá trước khi gọi `PUBLIC` | Kích thước nhóm, nguy cơ suy ra danh tính từ các ô nhỏ hoặc dữ liệu liên kết. |
+| Published course title | `PUBLIC` | Approved for publication, not accompanied by unapproved internal details. |
+| Unpublished maintenance plan | `INTERNAL` | Does it contain sensitive access paths, infrastructure details, or security schedules? |
+| Learner progress data with ID | `CONFIDENTIAL` | Does it contain personal data or re-identification linkability, and what is the record volume? |
+| Full-class gradebook CSV file | `CONFIDENTIAL` or higher depending on context | Scale, recipients, data fields, export purpose, and expiry. |
+| Identity verification records, sensitive documents | `RESTRICTED` in example | Evidence type, potential harm, retention, and handling constraints. |
+| Production JWT signing secret | `RESTRICTED` | Can be used to forge identities/tokens if leaked; must be managed via dedicated secrets management. |
+| HTTP access logs | `INTERNAL` or higher | Does it contain user IDs, IPs, tokens, query parameters, or sensitive data? |
+| Learner database backup | Based on contained data, typically at least `CONFIDENTIAL` | Backups retain deleted records, keys, indexes, and more rows than UI screens. |
+| Aggregated class statistics report | Must be evaluated before calling `PUBLIC` | Group size, risk of inferring identities from small cells or linked data. |
 
-Các nhãn trên là **gợi ý cho tình huống học**. Chủ tài sản và các bên quản trị rủi ro phải quyết định theo taxonomy, ngữ cảnh, nghĩa vụ và phương pháp của tổ chức.
+The labels above are **suggestions for learning scenarios**. Asset owners and risk governance stakeholders must decide according to the organization's taxonomy, context, obligations, and methodology.
 
-## 4. Discover và lập danh mục dữ liệu trước khi gán nhãn
+## 4. Discovering and Inventorying Data Before Labeling
 
-Không thể bảo vệ một cách có hệ thống nếu tổ chức không biết dữ liệu đang **ở đâu, tồn tại bao nhiêu bản sao và đi qua những hệ thống nào**. Data inventory là nền tảng cho cả phân loại và kiểm chứng.
+Systematic protection is impossible if an organization does not know **where data resides, how many copies exist, and which systems it traverses**. Data inventory is the foundation for both classification and verification.
 
-### 4.1. Các vị trí thường bị bỏ sót
+### 4.1. Commonly Overlooked Locations
 
-- **Cơ sở dữ liệu chính:** bảng học viên, kết quả học tập, quan hệ đăng ký, bảng quyền và audit.
-- **Dịch vụ thứ cấp:** search index, cache, kho analytics, data warehouse và bản sao dùng để lập báo cáo.
-- **Object storage:** CSV, PDF, ảnh hồ sơ, tệp đính kèm, file export, tệp chờ cleanup.
-- **Thông điệp và queue:** payload job nền, dead-letter queue và event replay.
-- **Logs và traces:** URL chứa ID, request body, response body, exception stack, debug snapshots.
-- **Backups và snapshots:** bản sao có thể tồn tại lâu hơn dữ liệu đang chạy.
-- **Máy của nhân sự:** file CSV đã tải, tài liệu gửi qua email/chat, ticket đính kèm.
-- **Nhà cung cấp và đối tác:** xác minh danh tính, analytics, e-mail delivery, lưu trữ và hệ thống báo cáo bên ngoài.
-- **Môi trường phát triển/test:** bản sao dữ liệu thật được dùng để kiểm thử hoặc phân tích.
+- **Primary databases:** Learner tables, academic results, enrollment relationships, permissions, and audit tables.
+- **Secondary services:** Search indexes, caches, analytics stores, data warehouses, and reporting replicas.
+- **Object storage:** CSVs, PDFs, profile images, attachments, export files, and files awaiting cleanup.
+- **Messages and queues:** Background job payloads, dead-letter queues, and event replay stores.
+- **Logs and traces:** URLs containing IDs, request bodies, response bodies, exception stack traces, debug snapshots.
+- **Backups and snapshots:** Copies that may outlive active production data.
+- **Staff workstations:** Downloaded CSV files, documents sent via email/chat, ticket attachments.
+- **Vendors and partners:** Identity verification, analytics, email delivery, storage, and external reporting systems.
+- **Development/test environments:** Copies of production data used for testing or analysis.
 
-Với mỗi tài sản, cần xác định **owner, custodian/operator, người xử lý, classification, nguồn, vị trí, purpose, retention, danh sách bản sao, trust boundaries và điểm chuyển giao**.
+For each asset, identify the **owner, custodian/operator, processors, classification, source, locations, purpose, retention, copy list, trust boundaries, and transfer points**.
 
-### 4.2. Bản đồ luồng dữ liệu cho một chức năng export
+### 4.2. Data Flow Map for an Export Feature
 
 ```mermaid
 flowchart LR
-    U["Giáo viên / trình duyệt"] -->|"Yêu cầu export"| API["Progress API"]
-    API -->|"Kiểm quyền theo lớp"| AUTH["Course authorization"]
-    API -->|"Đọc dữ liệu CONFIDENTIAL"| DB[("Academic database")]
-    API -->|"Tạo job có nhãn"| Q["Job queue"]
+    U["Instructor / browser"] -->|"Export request"| API["Progress API"]
+    API -->|"Class-scoped authz check"| AUTH["Course authorization"]
+    API -->|"Read CONFIDENTIAL data"| DB[("Academic database")]
+    API -->|"Create labeled job"| Q["Job queue"]
     Q --> W["Export worker"]
-    W -->|"Ghi CSV và metadata"| ST[("Private object storage")]
-    U -->|"Tải file được phép"| DL["Download endpoint"]
-    DL -->|"Kiểm quyền, trạng thái, hạn"| ST
-    API -->|"Audit event tối thiểu"| LOG[("Audit log sink")]
-    W -->|"Telemetry không chứa CSV"| LOG
+    W -->|"Write CSV and metadata"| ST[("Private object storage")]
+    U -->|"Download authorized file"| DL["Download endpoint"]
+    DL -->|"Check permission, state, expiry"| ST
+    API -->|"Minimal audit event"| LOG[("Audit log sink")]
+    W -->|"Telemetry without CSV"| LOG
 ```
 
-Cần hỏi: **CSV đã nhận nhãn đúng chưa? Queue có chứa bản ghi thật không? Worker dùng quyền storage nào? File xóa khi hết hạn ra sao? URL tải bị chia sẻ ngoài ý muốn có còn truy cập được?** Một nhãn trong DB chưa đủ nếu export sang object storage rồi mất metadata.
+Questions to ask: **Did the CSV receive the correct label? Does the queue contain actual records? What storage permissions does the worker use? How are files deleted upon expiration? If a download URL is unintentionally shared, is it still accessible?** A label in the DB is insufficient if exporting to object storage strips the metadata.
 
-### 4.3. Phát hiện tự động và review bằng con người
+### 4.3. Automated Discovery and Human Review
 
-Công cụ có thể tìm tên cột, pattern định danh, mẫu secrets hoặc loại file để **gợi ý classification**. Nhưng:
+Tools can inspect column names, identifier patterns, secret patterns, or file types to **suggest classifications**. However:
 
-- Một chuỗi giống số định danh có thể là dữ liệu test hoặc dữ liệu thật; công cụ cần ngữ cảnh.
-- Dữ liệu cá nhân có thể không theo pattern, ví dụ nội dung tự do, ảnh hoặc tổ hợp thuộc tính.
-- Một báo cáo đã tổng hợp có thể vẫn suy ra người cụ thể khi nhóm quá nhỏ.
-- Dữ liệu đánh dấu thấp trong bảng nguồn có thể trở nên nhạy cảm khi ghép với bảng khác.
+- A string resembling an ID number could be test data or real data; tools need context.
+- Personal data may not follow a pattern, such as free-form text, images, or combinations of attributes.
+- An aggregated report may still reveal a specific individual when groups are too small.
+- Data marked low-sensitivity in a source table may become sensitive when joined with another table.
 
-Vì thế nên kết hợp **scanner/discovery → gợi ý → owner review → quyết định → gắn nhãn → giám sát thay đổi**, không để detection heuristic tự quyết mọi trường hợp có hậu quả lớn.
+Therefore, combine **scanner/discovery -> suggestion -> owner review -> decision -> labeling -> change monitoring**, rather than letting detection heuristics autonomously decide high-consequence cases.
 
-## 5. Phân loại theo vòng đời và dữ liệu dẫn xuất
+## 5. Lifecycle Classification and Derived Data
 
-Classification không phải một thao tác chỉ làm lúc tạo bảng mới. Nó phải đi theo **dữ liệu thật** khi dữ liệu được tạo, sao chép, biến đổi, tổng hợp, lưu trữ, chia sẻ và xóa.
+Classification is not a one-time task performed only when creating a new table. It must follow the **actual data** as it is created, copied, transformed, aggregated, stored, shared, and deleted.
 
-### 5.1. Những thời điểm dễ thay đổi mức rủi ro
+### 5.1. Moments When Risk Levels Frequently Shift
 
-| Hoạt động | Rủi ro với classification | Biện pháp cần xem xét |
+| Activity | Classification Risk | Controls to Consider |
 | --- | --- | --- |
-| Thu thập | Form nhận thêm trường nhạy cảm không được khai báo. | Review purpose/schema, owner phê duyệt thay đổi mức và retention. |
-| Xử lý nội bộ | Join hai dataset làm xuất hiện thuộc tính nhận dạng mới. | Đánh giá lại dữ liệu dẫn xuất và đối tượng truy cập. |
-| Ghi log | Debug log vô tình chép số định danh hoặc token. | Log allowlist, masking/redaction, kiểm tra payload thực. |
-| Cache/queue | Dữ liệu được lưu tại nơi không có label, TTL hoặc quyền phù hợp. | Cấu hình hạn lưu, quyền, encryption và kiểm soát payload. |
-| Export/download | Bản sao rời DB và được tải ra file riêng. | Gán nhãn, permission theo job/tệp, quản lý URL và vòng đời file. |
-| Chia sẻ vendor | Trust boundary, chủ xử lý và ràng buộc đổi. | Thẩm định vendor, hợp đồng/điều kiện xử lý, quyền và audit. |
-| Backup/restore | Bản sao có data/keys cũ, được phục hồi sang môi trường khác. | Bảo vệ backup, kiểm tra restore, phân loại môi trường đích. |
-| Ẩn danh/tổng hợp | Có thể vẫn tái nhận diện hoặc suy luận cá nhân. | Đánh giá hiệu lực xử lý, quy mô nhóm, dữ liệu kết hợp và giới hạn sử dụng. |
-| Lưu giữ/xóa | Dữ liệu hết mục đích nhưng vẫn nằm ở snapshots hoặc export. | Retention/deletion policy, chứng cứ xóa theo phạm vi và ngoại lệ lưu hợp lệ. |
+| Collection | Forms capture additional undeclared sensitive fields. | Purpose/schema review, owner approval for level and retention changes. |
+| Internal processing | Joining two datasets creates new identifying attributes. | Re-evaluate derived data and authorized audience. |
+| Logging | Debug logs accidentally record ID numbers or tokens. | Log allowlist, masking/redaction, actual payload inspection. |
+| Cache/queue | Data stored in locations lacking proper labels, TTL, or permissions. | Configure retention limits, permissions, encryption, and payload controls. |
+| Export/download | Copies leave the DB and are downloaded as separate files. | Labeling, job/file-level permissions, URL management, and file lifecycle. |
+| Vendor sharing | Trust boundary, data controller/processor, and constraints change. | Vendor vetting, processing contracts/terms, permissions, and auditing. |
+| Backup/restore | Copies contain old data/keys and are restored to a lower-trust environment. | Protect backups, test restores, classify target environments. |
+| Anonymization/aggregation | Re-identification or inference of individuals may still remain possible. | Evaluate transformation effectiveness, group size, joined data, and usage limits. |
+| Retention/deletion | Data outlives its purpose yet remains in snapshots or exports. | Retention/deletion policy, scoped deletion evidence, and valid retention exceptions. |
 
-### 5.2. Quy tắc cho bản sao và dữ liệu dẫn xuất
+### 5.2. Rules for Copies and Derived Data
 
-Một **quy tắc bảo thủ hữu ích** là: bản sao chứa nội dung nhạy cảm phải kế thừa ít nhất **yêu cầu bảo vệ tương ứng**, trừ khi có đánh giá và biến đổi đủ điều kiện để gán mức mới. Tuy nhiên, không thể chỉ lấy `max(level)` một cách máy móc cho mọi phép biến đổi:
+A **useful conservative rule** is: a copy containing sensitive content must inherit at least **the corresponding protection requirements**, unless a qualified assessment and transformation justify assigning a new level. However, you cannot mechanically apply `max(level)` to every transformation:
 
-- **Sao chép thuần túy:** CSV chứa toàn bộ điểm có thể cần bảo vệ tương ứng bản ghi gốc.
-- **Kết hợp hai nguồn:** dữ liệu dẫn xuất có thể **nhạy cảm hơn** từng nguồn riêng lẻ do tăng khả năng suy luận định danh.
-- **Tổng hợp:** báo cáo tổng hợp đủ điều kiện có thể ít nhạy cảm hơn, nhưng phải kiểm chứng nguy cơ suy luận/ngược dữ liệu và các hạn chế áp dụng.
-- **Che hoặc thay thế định danh (pseudonymization):** vẫn có thể liên kết lại nếu tồn tại khóa ánh xạ hoặc tổ hợp thuộc tính; không tự gọi là công khai.
-- **Ẩn danh hóa đủ hiệu quả:** có thể mở cơ hội phân loại lại theo mục đích, nhưng phải có đánh giá tính không thể nhận diện hợp lý trong bối cảnh dữ liệu và công nghệ liên quan.
+- **Direct copy:** A CSV containing all grades generally requires protection corresponding to the source records.
+- **Combining two sources:** Derived data may be **more sensitive** than each individual source due to increased identity inference capability.
+- **Aggregation:** Properly aggregated reports may be less sensitive, but inference/reverse-engineering risks and applicable constraints must be verified.
+- **Masking or identifier substitution (pseudonymization):** Can still be re-linked if a mapping key or attribute combination exists; do not automatically call it public.
+- **Sufficiently effective anonymization:** May allow reclassification by purpose, but requires assessing reasonable non-identifiability within the relevant data and technology context.
 
-**Không đồng nhất encryption với hạ mức classification**: ciphertext bảo vệ dữ liệu trong một số tình huống, nhưng dữ liệu sau giải mã vẫn có yêu cầu xử lý ban đầu và rủi ro có thể quay lại nếu khóa/đầu cuối bị chiếm.
+**Do not equate encryption with downgrading classification:** ciphertext protects data in certain scenarios, but decrypted data retains its original handling requirements and risk can return if keys or endpoints are compromised.
 
-### 5.3. Nhãn phải đi theo dữ liệu qua ranh giới tin cậy
+### 5.3. Labels Must Follow Data Across Trust Boundaries
 
-Một hệ thống tốt cần quyết định **nhãn được lan truyền như thế nào** từ DB sang API, job queue, object storage, analytics và đối tác. Ví dụ, nếu API tạo CSV lớp học, metadata của job có thể giữ:
+A sound system must decide **how labels propagate** from the DB to APIs, job queues, object storage, analytics, and partners. For example, if an API generates a class CSV, the job metadata can retain:
 
 ```text
 export_id       : internal stable reference
@@ -201,29 +201,29 @@ course_scope    : server-validated course ID
 expires_at      : approved download/storage expiry
 ```
 
-Metadata phải được **thiết lập ở backend từ catalog và policy tin cậy**, không tin trường `classification` do client tự gửi. Việc lưu metadata mà không thực thi storage permissions, authz hoặc TTL vẫn là bảo vệ không đầy đủ.
+Metadata must be **set on the backend from trusted catalogs and policies**, never trusting a client-supplied `classification` field. Storing metadata without enforcing storage permissions, authorization, or TTL remains incomplete protection.
 
-## 6. Ánh xạ classification sang security controls
+## 6. Mapping Classification to Security Controls
 
-Các mức phân loại chỉ có ý nghĩa khi tạo được sự khác biệt trong **hành vi vận hành và khả năng kiểm tra**. Ma trận dưới đây là **ví dụ về policy nội bộ**, không phải yêu cầu phổ quát:
+Classification levels are only meaningful when they create measurable differences in **operational behavior and verifiability**. The matrix below is an **example of an internal policy**, not a universal requirement:
 
-| Kiểm soát | PUBLIC | INTERNAL | CONFIDENTIAL | RESTRICTED |
+| Control | PUBLIC | INTERNAL | CONFIDENTIAL | RESTRICTED |
 | --- | --- | --- | --- | --- |
-| **Công bố** | Chỉ sau khi có quyết định xuất bản. | Không tự công khai. | Chia sẻ đúng đối tượng và mục đích được duyệt. | Giới hạn đặc biệt và phê duyệt bổ sung theo chính sách. |
-| **Access control** | Kiểm soát thay đổi nội dung. | Tài khoản nội bộ có nhu cầu. | Least privilege, quyền theo tài nguyên và ngữ cảnh. | Quyền rất hẹp, theo dõi đặc quyền và cân nhắc SoD/JIT. |
-| **Data transfer** | Kênh phù hợp và bảo toàn integrity. | Kênh chia sẻ được phê duyệt. | Bảo vệ đường truyền, kiểm tra người nhận/đích và phạm vi. | Hạn chế đích, tăng kiểm chứng nguồn/đích và giám sát. |
-| **At rest** | Bảo vệ toàn vẹn và khả dụng theo nhu cầu. | Controls lưu trữ phù hợp. | Mã hóa/kiểm soát truy cập phù hợp với policy và threat model. | Quản trị khóa nghiêm ngặt, truy cập đặc biệt và giám sát hoạt động. |
-| **Logging** | Ghi thay đổi nội dung khi cần. | Truy vết hành vi quản trị. | Audit truy cập/hành động nhạy cảm, không log dữ liệu thô không cần. | Audit chặt, cảnh báo đường truy cập/di chuyển trái phạm vi. |
-| **Export/retention** | Theo chính sách công bố. | Theo nhu cầu nghiệp vụ. | Export có hạn, dữ liệu tối thiểu, quy tắc chia sẻ và xóa. | Chỉ export khi có căn cứ và điều kiện được duyệt; theo dõi đặc biệt. |
-| **Incident handling** | Xử lý sửa nội dung/gián đoạn. | Đánh giá phơi bày nội bộ. | Ưu tiên bảo vệ dữ liệu cá nhân/tài sản và điều tra truy cập. | Chuyển cấp và kiểm soát ảnh hưởng theo mức rủi ro cao. |
+| **Publication** | Only after a publication decision. | Not publicly exposed by default. | Shared only with approved audience and purpose. | Special restrictions and additional approval per policy. |
+| **Access control** | Content change control. | Internal accounts with a business need. | Least privilege, resource- and context-scoped permissions. | Very narrow permissions, privileged monitoring, and consider SoD/JIT. |
+| **Data transfer** | Appropriate channels and integrity preservation. | Approved sharing channels. | Protect in transit, verify recipient/destination and scope. | Restrict destinations, heighten source/destination verification and monitoring. |
+| **At rest** | Protect integrity and availability as needed. | Appropriate storage controls. | Encryption/access controls aligned with policy and threat model. | Strict key governance, restricted access, and activity monitoring. |
+| **Logging** | Log content changes when needed. | Trace administrative actions. | Audit sensitive access/actions; avoid logging unnecessary raw data. | Strict auditing, alerts on out-of-scope access or movement paths. |
+| **Export/retention** | Per publication policy. | Per business need. | Time-bound exports, minimal data, sharing and deletion rules. | Export only with approved justification and conditions; special tracking. |
+| **Incident handling** | Address content tampering/disruption. | Assess internal exposure. | Prioritize protecting personal data/assets and investigating access. | Escalate and contain impact per high-risk severity. |
 
-Không có quy tắc rằng dữ liệu công khai thì **không cần security**: tính toàn vẹn của trang public, chống sửa trái phép, availability và chống phát tán nội dung giả vẫn quan trọng.
+There is no rule stating that public data **needs no security**: integrity of public pages, preventing unauthorized tampering, availability, and preventing distribution of forged content remain critical.
 
-### 6.1. Hai lớp kiểm soát phải phân biệt
+### 6.1. Two Control Layers That Must Be Distinguished
 
-**Classification decision** nói “tài sản này cần bảo vệ ở mức nào”. **Authorization decision** nói “chủ thể này có được phép hành động này trên tài sản này không”. Chủ thể là giáo viên đã đăng nhập vẫn không có quyền xuất điểm của lớp khác dù cả hai lớp có nhãn `CONFIDENTIAL`.
+A **classification decision** states "what level of protection this asset requires." An **authorization decision** states "is this subject permitted to perform this action on this asset?" A subject who is an authenticated instructor still has no permission to export grades for another class even though both classes carry the `CONFIDENTIAL` label.
 
-Một cơ chế nên xét:
+A decision model to consider:
 
 ```text
 ALLOW = identity_is_trusted
@@ -232,85 +232,85 @@ ALLOW = identity_is_trusted
         AND context_is_permitted
 ```
 
-Đây là **mô hình quyết định**, không phải mã hoàn chỉnh. Nếu dịch vụ không lấy được nhãn hoặc quan hệ quyền từ nguồn tin cậy, cần xử lý `UNKNOWN/INSUFFICIENT_EVIDENCE` theo policy, không tự gán `PUBLIC` để tiếp tục.
+This is a **decision model**, not complete code. If a service cannot retrieve the label or permission relationship from a trusted source, it must handle `UNKNOWN/INSUFFICIENT_EVIDENCE` according to policy—never default to `PUBLIC` to proceed.
 
-### 6.2. Data minimization khác classification
+### 6.2. Data Minimization Differs from Classification
 
-Giảm lượng dữ liệu xử lý thường giảm hậu quả khi xảy ra sự cố, nhưng một trường dữ liệu rất nhạy cảm vẫn có thể được bảo vệ ở mức cao dù chỉ có một bản ghi. Ngược lại, việc export hàng triệu bản ghi có thể làm tăng tác động so với đọc một hồ sơ, dù các bản ghi có cùng nhãn.
+Reducing the volume of processed data generally lowers incident impact, yet a highly sensitive data field may still require high protection even for a single record. Conversely, exporting millions of records can increase impact compared to reading one record, even when all records share the same label.
 
-Vì vậy cần kết hợp **phân loại theo loại/tác động dữ liệu** và **giới hạn theo số lượng, mục đích, phạm vi người nhận và hành động**.
+Therefore, combine **classification by data type/impact** with **limits by volume, purpose, recipient scope, and action**.
 
-## 7. Quản trị, trách nhiệm và quy trình quyết định
+## 7. Governance, Responsibilities, and Decision Process
 
-### 7.1. Ai làm gì?
+### 7.1. Who Does What?
 
-| Vai trò | Trách nhiệm chính | Bằng chứng và quyết định |
+| Role | Primary Responsibility | Evidence and Decisions |
 | --- | --- | --- |
-| **Data owner / business owner** | Hiểu mục đích, loại dữ liệu, tác động nghiệp vụ; phê duyệt mức/đối tượng xử lý theo thẩm quyền. | Classification decision, lý do, danh sách người dùng hợp lệ. |
-| **Data steward/custodian** | Duy trì catalog, lineage, chất lượng metadata và phân phối chính sách xử lý. | Inventory, nhãn, cập nhật dữ liệu và kiểm tra completeness. |
-| **Security/Risk** | Xác định threat scenarios, policy, risk limits, biện pháp bảo vệ và khoảng trống. | Risk assessment, control mapping, escalation. |
-| **Privacy/Legal/Compliance** | Đánh giá nghĩa vụ xử lý dữ liệu theo bối cảnh, giới hạn mục đích, lưu giữ/chia sẻ. | Yêu cầu áp dụng, nhận xét và phê duyệt khi cần. |
-| **Developer/architect** | Thiết kế metadata, access control, luồng export, masking/logging theo classification. | Design, code review, integration tests. |
-| **Operator/platform** | Quản lý IAM, bucket policy, encryption, backup, monitoring và cấu hình runtime. | IaC, runtime snapshots, drift checks. |
-| **Assurance reviewer/auditor** | Xác minh chất lượng classification, phạm vi, hiệu lực controls và evidence. | Kết luận PASS/FAIL/thiếu evidence, findings, test samples. |
-| **Risk owner** | Quyết định xử lý residual risk thuộc thẩm quyền và các ngoại lệ khi được policy cho phép. | Risk decision, điều kiện và hạn xem lại. |
+| **Data owner / business owner** | Understands purpose, data types, business impact; approves classification and authorized processors within authority. | Classification decision, rationale, authorized user list. |
+| **Data steward/custodian** | Maintains catalog, lineage, metadata quality, and distributes handling policies. | Inventory, labels, data updates, and completeness checks. |
+| **Security/Risk** | Identifies threat scenarios, policies, risk limits, safeguards, and gaps. | Risk assessment, control mapping, escalation. |
+| **Privacy/Legal/Compliance** | Evaluates contextual data processing obligations, purpose limitation, retention/sharing. | Applicable requirements, reviews, and approvals when needed. |
+| **Developer/architect** | Designs metadata, access control, export flows, and masking/logging per classification. | Design, code review, integration tests. |
+| **Operator/platform** | Manages IAM, bucket policies, encryption, backups, monitoring, and runtime configuration. | IaC, runtime snapshots, drift checks. |
+| **Assurance reviewer/auditor** | Verifies classification quality, scope, control effectiveness, and evidence. | PASS/FAIL/insufficient evidence conclusions, findings, test samples. |
+| **Risk owner** | Decides residual risk treatment within authority and policy-permitted exceptions. | Risk decision, conditions, and review deadline. |
 
-Một cá nhân có thể có nhiều vai trò trong đội nhỏ, nhưng **tự hạ classification rồi tự duyệt mở truy cập** có thể tạo xung đột lợi ích. Cần mức độc lập và kiểm soát bù trừ phù hợp rủi ro.
+One individual may hold multiple roles in a small team, but **self-downgrading classification and self-approving broader access** creates a conflict of interest. Appropriate independence and compensating controls aligned with risk are required.
 
-### 7.2. Quy trình phân loại theo các bước
+### 7.2. Step-by-Step Classification Process
 
-1. **Xác định mục đích và asset:** dữ liệu được tạo/nhận để làm gì, ai có quyền quyết định?
-2. **Discover/inventory:** tìm nơi tồn tại, các bản sao, loại dữ liệu, luồng, hệ thống nhận và môi trường.
-3. **Đánh giá hậu quả và nghĩa vụ:** confidentiality, integrity, availability, privacy, hợp đồng và dữ liệu kết hợp.
-4. **Chọn class/attributes:** theo taxonomy được duyệt; ghi lý do và độ không chắc chắn.
-5. **Review/phê duyệt:** data owner, Security/Privacy và vai trò có thẩm quyền theo mức độ.
-6. **Gắn nhãn và phân phối:** cập nhật catalog, metadata của dataset/export và hướng dẫn xử lý cho các hệ thống liên quan.
-7. **Ánh xạ controls:** IAM, authorization, encryption, logging, retention, DLP, backup và quản trị khóa theo requirement.
-8. **Kiểm chứng design/runtime:** tests và cấu hình thực phản ánh nhãn và chính sách; ghi evidence theo phiên bản/môi trường.
-9. **Theo dõi thay đổi:** tạo trigger khi thêm trường, thay mục đích, tạo bản sao, chuyển vendor, công bố báo cáo hoặc phát hiện incident.
-10. **Reclassification/disposal:** xem xét lại theo thẩm quyền, xử lý dữ liệu dẫn xuất, bản sao, retention và lưu dấu vết quyết định.
+1. **Identify purpose and asset:** Why is the data created/received, and who has decision authority?
+2. **Discover/inventory:** Locate where it exists, copies, data types, flows, receiving systems, and environments.
+3. **Assess consequences and obligations:** Confidentiality, integrity, availability, privacy, contracts, and combined data.
+4. **Select class/attributes:** According to the approved taxonomy; record rationale and uncertainty.
+5. **Review/approve:** Data owner, Security/Privacy, and authorized roles based on severity.
+6. **Label and distribute:** Update catalog, dataset/export metadata, and handling guidance for relevant systems.
+7. **Map controls:** IAM, authorization, encryption, logging, retention, DLP, backup, and key governance per requirements.
+8. **Verify design/runtime:** Tests and actual configurations reflect labels and policies; record evidence by version/environment.
+9. **Monitor changes:** Establish triggers when adding fields, changing purpose, creating copies, onboarding vendors, publishing reports, or detecting incidents.
+10. **Reclassification/disposal:** Review under authority, handle derived data, copies, and retention, and preserve decision audit trails.
 
 ```mermaid
 flowchart TD
-    A["Discover tài sản + owner"]
-    B["Đánh giá dữ liệu, tác động, nghĩa vụ"]
+    A["Discover asset + owner"]
+    B["Assess data, impact, obligations"]
     C["Classification + attributes"]
-    D["Review và phê duyệt"]
-    E["Gắn label vào catalog / hệ thống"]
+    D["Review and approval"]
+    E["Attach label to catalog / systems"]
     F["Controls: IAM, crypto, export, logs, retention"]
-    G["Test, audit và runtime evidence"]
-    H{"Mức bảo vệ đạt và evidence đủ?"}
-    I["Theo dõi drift và thay đổi dữ liệu"]
-    J["Finding / thiếu evidence / sửa / chuyển cấp"]
-    K["Tái phân loại hoặc xóa theo policy"]
+    G["Test, audit, and runtime evidence"]
+    H{"Protection adequate and evidence sufficient?"}
+    I["Monitor drift and data changes"]
+    J["Finding / missing evidence / fix / escalate"]
+    K["Reclassify or delete per policy"]
     A --> B --> C --> D --> E --> F --> G --> H
-    H -->|Có| I
-    H -->|Không hoặc chưa rõ| J --> F
-    I -->|Đổi mục đích, sơ đồ, nơi lưu| B
-    I -->|Hết hạn lưu hoặc declassify có căn cứ| K
+    H -->|Yes| I
+    H -->|No or unclear| J --> F
+    I -->|Purpose, schema, or storage changed| B
+    I -->|Retention expired or justified declassification| K
 ```
 
-## 8. Thực thi classification trong Java/Spring Boot
+## 8. Enforcing Classification in Java/Spring Boot
 
-### 8.1. Bối cảnh nghiệp vụ
+### 8.1. Business Context
 
-Ứng dụng `learning-progress-api` cung cấp `POST /api/courses/{courseId}/grades/exports` để giáo viên xuất bảng điểm. Dữ liệu điểm được gắn `CONFIDENTIAL` theo catalog; một tập hồ sơ xác minh danh tính có thể thuộc `RESTRICTED` và **không** được export bằng chức năng này.
+The `learning-progress-api` application exposes `POST /api/courses/{courseId}/grades/exports` for instructors to export gradebooks. Grade data is tagged `CONFIDENTIAL` in the catalog; an identity verification record set may be classified as `RESTRICTED` and must **not** be exported through this feature.
 
-**Các yêu cầu kiểm chứng minh họa:**
+**Illustrative verification requirements:**
 
-| ID | Yêu cầu | Kiểm chứng |
+| ID | Requirement | Verification |
 | --- | --- | --- |
-| `DP-CLASS-01` | Mỗi dataset xử lý ở production phải có owner, classification và purpose do nguồn tin cậy quản lý. | Catalog review và reconciliation với dữ liệu/runtime. |
-| `DP-AUTHZ-02` | Export dữ liệu điểm chỉ được thực hiện bởi chủ thể có quyền với lớp và hành động cụ thể. | Test lớp được phân công/không được phân công; test tài nguyên chéo. |
-| `DP-HAND-03` | Dataset `RESTRICTED` không được xuất qua đường báo cáo thông thường nếu thiếu điều kiện phê duyệt riêng. | Test từ chối, kiểm tra cấu hình và workflow approval theo policy. |
-| `DP-EXPORT-04` | Tệp xuất được gán nhãn, giới hạn truy cập và lưu trong hạn được duyệt; không có đường tải công khai ngoài policy. | Review storage IAM, URL/download tests, TTL/cleanup và logs. |
-| `DP-LOG-05` | Audit event phải có định danh và kết quả xử lý nhưng không sao chép dữ liệu bảng điểm hay secret không cần thiết. | Test log end-to-end, kiểm tra payload/retention/quyền. |
+| `DP-CLASS-01` | Every dataset processed in production must have an owner, classification, and purpose managed by a trusted source. | Catalog review and reconciliation against data/runtime. |
+| `DP-AUTHZ-02` | Exporting grade data may only be performed by a subject authorized for that specific class and action. | Test assigned/unassigned classes; cross-resource tests. |
+| `DP-HAND-03` | `RESTRICTED` datasets must not be exported via standard reporting paths without separate approval conditions. | Denial tests, configuration inspection, and policy approval workflow check. |
+| `DP-EXPORT-04` | Exported files are labeled, access-restricted, and retained within approved expiry; no unauthorized public download paths exist. | Storage IAM review, URL/download tests, TTL/cleanup, and logs. |
+| `DP-LOG-05` | Audit events must record identifiers and processing outcomes without copying gradebook contents or unnecessary secrets. | End-to-end log test, payload/retention/permission checks. |
 
-Các ID và tiêu chí là **ví dụ học tập**, không phải điều khoản chuẩn bên ngoài.
+These IDs and criteria are **educational examples**, not external standard clauses.
 
-### 8.2. Model phân loại và enforcement phía server
+### 8.2. Classification Model and Server-Side Enforcement
 
-Ví dụ Java mô tả những mức phân loại:
+Java example illustrating classification levels:
 
 ```java
 public enum DataClass {
@@ -328,7 +328,7 @@ public record DataAssetLabel(
 ) {}
 ```
 
-Nhãn thực tế phải được lưu/đọc từ **nguồn có quyền quản trị**. Một enum chỉ định nghĩa kiểu dữ liệu, không tự bảo vệ các hàng trong database. Ví dụ Spring Security đặt điểm kiểm tra ở service:
+Actual labels must be stored/read from an **authoritative governance source**. An enum only defines a data type; it does not protect database rows on its own. Spring Security example placing a check at the service layer:
 
 ```java
 @Configuration
@@ -350,7 +350,7 @@ class CourseGradeExportService {
 }
 ```
 
-`gradeExportPolicy` là **bean giả định**; nó không được chỉ kiểm `hasRole('TEACHER')`, mà phải xác minh quyền theo lớp, dữ liệu, nhãn và hành động ở server. Một minh họa về logic ra quyết định:
+`gradeExportPolicy` is an **illustrative bean**; it must not merely check `hasRole('TEACHER')`, but verify class-level, data, label, and action permissions on the server. An illustration of decision logic:
 
 ```java
 @Component("gradeExportPolicy")
@@ -375,22 +375,22 @@ class GradeExportPolicy {
 
         DataAssetLabel label = labels.forCourseGrades(courseId);
         if (label == null || label.classification() == null) {
-            return false; // Không tự xem dữ liệu chưa phân loại là PUBLIC.
+            return false; // Never treat unclassified data as PUBLIC.
         }
 
-        // Chính sách ví dụ chỉ cho luồng này xuất dữ liệu CONFIDENTIAL.
+        // Example policy only permits this flow to export CONFIDENTIAL data.
         return label.classification() == DataClass.CONFIDENTIAL;
     }
 }
 ```
 
-Các repository, DTO và chính sách là **mã minh họa**, không phải API dựng sẵn. Ở hệ thống thật phải xem tenant, vai trò, mục đích, phiên đã xác thực, nguồn danh tính ổn định, trạng thái khóa tài khoản và phân quyền tải kết quả. Nếu dataset `RESTRICTED`, ví dụ **từ chối ở luồng thông thường**, thay vì “hạ nhãn” để cho phép export.
+These repositories, DTOs, and policies are **illustrative code**, not ready-made APIs. Production systems must consider tenant, role, purpose, authenticated session, stable identity source, account lock status, and download-result authorization. If a dataset is `RESTRICTED`, the example **denies it in the standard flow** rather than "downgrading the label" to allow export.
 
-**Giới hạn quan trọng:** `@PreAuthorize` chỉ bảo vệ những lời gọi đi qua proxy và điểm thực thi liên quan; không thay thế kiểm quyền khi worker xử lý job, khi tải tệp hay khi truy cập trực tiếp storage. Metadata client gửi như `classification=PUBLIC` **không** được dùng để ghi đè nhãn từ catalog.
+**Important limitation:** `@PreAuthorize` only protects calls passing through the proxy and the relevant enforcement point; it does not replace authorization checks when a worker processes the job, when downloading the file, or when accessing storage directly. Client-sent metadata such as `classification=PUBLIC` must **never** override catalog labels.
 
-### 8.3. Kiểm thử positive và negative
+### 8.3. Positive and Negative Testing
 
-Giả sử fixtures xác định lớp `42` có dữ liệu `CONFIDENTIAL`, giáo viên `teacher-a` được phân công, `teacher-b` không được phân công; lớp `99` chứa dữ liệu ngoài scope export tiêu chuẩn:
+Assume fixtures define class `42` as having `CONFIDENTIAL` data, instructor `teacher-a` as assigned, `teacher-b` as unassigned; class `99` contains data outside the standard export scope:
 
 ```java
 @SpringBootTest
@@ -425,76 +425,76 @@ class GradeExportClassificationIT {
 }
 ```
 
-Ví dụ giả định Spring Security/MockMvc, controller, fixture và method security đã được cấu hình. `csrf()` là thành phần kiểm thử khi ứng dụng sử dụng CSRF protection. Với test cuối, fixture phải đảm bảo **teacher-a thực sự có quyền với lớp 99** nhưng dataset bị phân loại `RESTRICTED`; nếu không, test có thể trả `403` chỉ vì thiếu quyền theo lớp và **không chứng minh classification gate hoạt động**.
+The example assumes Spring Security/MockMvc, controllers, fixtures, and method security are configured. `csrf()` is a test component when the application uses CSRF protection. For the last test, fixtures must ensure **`teacher-a` actually has permission for class 99** while the dataset is classified `RESTRICTED`; otherwise, the test could return `403` merely due to missing class assignment and **fail to prove the classification gate works**.
 
-Cần thêm ca: nhãn **không tồn tại/không chắc chắn**, dữ liệu vừa nâng mức, đổi owner, export batch, job cũ, download `exportId` của người khác, quyền bị thu hồi và tệp đã hết hạn. Kiểm tra rằng **job không được tạo và dữ liệu không rò qua response/log** trong các ca từ chối. Test ở ứng dụng không kiểm chứng được chính sách bucket/IAM nên vẫn phải xác minh trên hạ tầng.
+Additional test cases are needed: **missing/uncertain** label, recently upgraded data, owner change, batch export, stale jobs, downloading another user's `exportId`, revoked permissions, and expired files. Verify that **no job is created and no data leaks in responses/logs** in denial cases. Application-level tests cannot verify bucket/IAM policies, so infrastructure verification is still required.
 
-## 9. Bảo vệ log, cache, backups và các bản sao khó nhìn thấy
+## 9. Protecting Logs, Caches, Backups, and Hard-to-See Copies
 
-### 9.1. Logs và observability
+### 9.1. Logs and Observability
 
-Logs có thể chứa **định danh người dùng, địa chỉ mạng, token, query string, nội dung request, stack trace và thông tin tài sản**. Một log sink không tự có nhãn thấp chỉ vì tên là `application.log`.
+Logs can contain **user identifiers, network addresses, tokens, query strings, request bodies, stack traces, and asset details**. A log sink does not automatically have a low classification simply because it is named `application.log`.
 
-Nên thiết kế:
+Design practices:
 
-- **Allowlist** các trường audit cần thiết (subject ref, action, resource ref, outcome, timestamp, correlation ID).
-- Tránh log credential, token, nội dung bảng điểm hoặc tài liệu proofing ở dạng thô.
-- Hạn chế quyền xem/sửa/xóa logs theo nhiệm vụ; bảo vệ luồng truyền và lưu trữ.
-- Thiết lập thời hạn lưu và xem cả log trong backup, export dashboard, ticket và hệ thống bên ngoài.
-- Kiểm thử từ **event nguồn đến log sink**, xác nhận payload không chứa dữ liệu cấm và alert về pipeline lỗi.
+- **Allowlist** required audit fields (subject ref, action, resource ref, outcome, timestamp, correlation ID).
+- Avoid logging credentials, tokens, gradebook contents, or proofing documents in raw form.
+- Restrict log read/modify/delete permissions by duty; protect log transit and storage.
+- Establish retention limits and account for logs in backups, dashboard exports, tickets, and external systems.
+- Test from **source event to log sink**, confirming payloads contain no prohibited data and alerting on pipeline failures.
 
-**Masking** hỗ trợ giảm phơi bày nhưng không đảm bảo ẩn danh; nếu vẫn nối được bản ghi tới người dùng qua ID, logs có thể vẫn là dữ liệu cá nhân.
+**Masking** helps reduce exposure but does not guarantee anonymization; if records can still be linked to users via IDs, logs may still constitute personal data.
 
-### 9.2. Cache và queue
+### 9.2. Caches and Queues
 
-Một queue có job export có thể mang dữ liệu gốc hoặc chỉ tham chiếu tới tài nguyên. Trong mọi trường hợp cần:
+An export job queue may carry source data or only resource references. In all cases:
 
-- Phân loại payload và metadata theo dữ liệu có thể bị lộ.
-- Giới hạn quyền produce/consume, DLQ, debug viewer và reprocess.
-- Không ghi toàn bộ payload vào error logs mặc định.
-- Thiết lập TTL/retention phù hợp, kiểm soát replay và kiểm tra sau khi thay schema.
-- Đánh giá trường hợp quyền người dùng thay đổi **sau khi job đã vào queue** nhưng trước khi worker xử lý.
+- Classify payloads and metadata according to the data that could be exposed.
+- Restrict produce/consume permissions, DLQ, debug viewers, and reprocessing.
+- Do not write full payloads to error logs by default.
+- Configure appropriate TTL/retention, control replays, and inspect after schema changes.
+- Evaluate cases where user permissions change **after a job enters the queue** but before the worker processes it.
 
-### 9.3. Backups và môi trường kiểm thử
+### 9.3. Backups and Testing Environments
 
-Backup **không ít nhạy cảm hơn** dữ liệu gốc chỉ vì được mã hóa hoặc lưu offline. Nó có thể chứa cả các bản ghi đã xóa khỏi hệ thống chính. Cần phân quyền, mã hóa/khóa, retention, thử restore và kiểm soát việc phục hồi vào môi trường ít bảo vệ hơn.
+Backups are **no less sensitive** than source data merely because they are encrypted or stored offline. They may contain records already deleted from the primary system. Apply authorization, encryption/key management, retention, restore testing, and controls against restoring into less-protected environments.
 
-Không nên sao chép nguyên dữ liệu học viên thật vào test/staging khi không cần. Có thể sử dụng **dữ liệu tổng hợp giả lập**, dữ liệu test tự tạo hoặc biến đổi được đánh giá phù hợp. Nếu cần dữ liệu thực vì mục tiêu kiểm chứng, phải có căn cứ, môi trường và controls tương xứng.
+Do not copy raw real learner data into test/staging unnecessarily. Use **synthetic mock data**, self-generated test data, or properly evaluated transformations. If real data is needed for verification, ensure justification, environment isolation, and commensurate controls.
 
-## 10. Mã hóa, ẩn danh hóa và DLP: vai trò và giới hạn
+## 10. Encryption, Anonymization, and DLP: Roles and Limitations
 
-### 10.1. Encryption không phải classification
+### 10.1. Encryption Is Not Classification
 
-Mã hóa khi truyền hoặc khi lưu có thể giảm nguy cơ dữ liệu bị đọc trên một số đường tấn công. Nhưng:
+Encryption in transit or at rest can reduce the risk of data being read along certain attack paths. However:
 
-- Dịch vụ có khóa giải mã và quyền truy cập quá rộng vẫn có thể làm lộ dữ liệu.
-- Mã hóa không xác định dữ liệu được phép gửi tới **người nhận nào**.
-- Dữ liệu bị sửa có thể cần cơ chế bảo vệ tính toàn vẹn/xác thực riêng tùy thiết kế, không chỉ mã hóa.
-- Keys và secrets cần chủ, phân quyền, xoay/thu hồi, audit và kiểm chứng phục hồi; khóa bị lộ có thể làm mất hiệu lực lợi ích mã hóa.
+- A service holding decryption keys and overly broad permissions can still leak data.
+- Encryption does not determine **which recipients** are authorized to receive data.
+- Modified data may require separate integrity/authentication mechanisms depending on design, not encryption alone.
+- Keys and secrets require owners, authorization, rotation/revocation, auditing, and recovery verification; compromised keys negate encryption benefits.
 
-Vì vậy, **phân loại quyết định yêu cầu bảo vệ**, còn encryption là một trong nhiều controls để đáp ứng chúng.
+Thus, **classification determines protection requirements**, while encryption is one of several controls to satisfy them.
 
-### 10.2. Pseudonymization, anonymization và aggregation
+### 10.2. Pseudonymization, Anonymization, and Aggregation
 
-| Phương pháp | Ví dụ | Điều phải kiểm tra |
+| Technique | Example | What Must Be Checked |
 | --- | --- | --- |
-| **Masking** | Chỉ hiển thị một phần địa chỉ email trên UI. | Trường đầy đủ có còn trong API, log hoặc export không? |
-| **Pseudonymization** | Thay mã học viên bằng token có bảng ánh xạ riêng. | Có thể tái liên kết? Ai giữ mapping? Dữ liệu kết hợp có nhận dạng được không? |
-| **Anonymization** | Biến đổi dữ liệu đủ để không thể nhận diện một cách hợp lý theo bối cảnh đánh giá. | Đánh giá nguy cơ tái nhận diện, nguồn phụ trợ và tính ổn định theo thời gian. |
-| **Aggregation** | Thống kê tỷ lệ hoàn thành theo nhóm. | Nhóm nhỏ hoặc so sánh nhiều báo cáo có suy ra điểm cá nhân không? |
-| **Synthetic data** | Tạo hồ sơ giả phục vụ integration test. | Dữ liệu có vô tình sao chép thuộc tính thật hoặc tiết lộ dữ liệu huấn luyện không? |
+| **Masking** | Displaying only part of an email address on the UI. | Does the full field still exist in APIs, logs, or exports? |
+| **Pseudonymization** | Replacing learner IDs with tokens backed by a separate mapping table. | Can it be re-linked? Who holds the mapping? Can combined data re-identify individuals? |
+| **Anonymization** | Transforming data sufficiently to prevent reasonable identification within the assessed context. | Assess re-identification risk, auxiliary sources, and stability over time. |
+| **Aggregation** | Computing completion rate statistics by group. | Can small groups or comparing multiple reports infer individual scores? |
+| **Synthetic data** | Generating mock profiles for integration testing. | Does generated data accidentally copy real attributes or leak training data? |
 
-**Không tự gán PUBLIC** sau khi xóa một cột `full_name`. Tổ hợp lớp học nhỏ, điểm số, mốc thời gian hoặc mã có thể cho phép tái nhận diện. Phải có review phù hợp mục đích và nguy cơ dựa trên tập dữ liệu thực.
+**Do not automatically mark data `PUBLIC`** after deleting a `full_name` column. Small classes, grades, timestamps, or codes can enable re-identification. A review tailored to the purpose and risk based on the actual dataset is required.
 
-### 10.3. DLP là một lớp kiểm soát bổ trợ
+### 10.3. DLP as a Supplementary Control Layer
 
-DLP có thể phát hiện hoặc chặn một số trường hợp sao chép/chia sẻ dữ liệu theo nhãn, pattern hoặc kênh. Nhưng nó có thể bỏ sót file đã mã hóa, ảnh, bản ghi đã biến đổi hoặc luồng nghiệp vụ không được quan sát. Vì vậy vẫn cần **authorization ở nguồn, data minimization, chia quyền đích, giám sát export và đào tạo/xử lý ngoại lệ**.
+DLP can detect or block certain cases of copying/sharing data based on labels, patterns, or channels. However, it may miss encrypted files, images, transformed records, or unobserved business flows. Therefore, **source authorization, data minimization, destination privilege separation, export monitoring, and training/exception handling** remain necessary.
 
-## 11. Hồ sơ phân loại và bằng chứng kiểm toán
+## 11. Classification Records and Audit Evidence
 
-### 11.1. Một bản ghi metadata được quản lý
+### 11.1. A Managed Metadata Record
 
-Mẫu YAML sau là **ví dụ học tập**, không phải output scanner đã xác minh:
+The following YAML sample is an **educational example**, not verified scanner output:
 
 ```yaml
 asset_id: "academic-grades-v1"
@@ -536,134 +536,134 @@ reassess_on:
   - "Vendor, data flow or retention change"
 ```
 
-Không ghi `PASS` chỉ vì YAML có nhãn. Bằng chứng cần **tồn tại**, có nguồn gốc, thời gian, phiên bản, môi trường, phạm vi, kết quả và người kiểm tra. Metadata cũng có thể chứa thông tin hệ thống nhạy cảm; cần bảo vệ quyền đọc và sửa phù hợp.
+Do not mark `PASS` merely because YAML contains labels. Evidence must **exist** with provenance, timestamp, version, environment, scope, results, and reviewer. Metadata itself may contain sensitive system details; protect read and write permissions appropriately.
 
-### 11.2. Claim – Argument – Evidence
+### 11.2. Claim - Argument - Evidence
 
-**Claim:** “Trên bản phát hành `R` và các luồng đã kiểm kê, dữ liệu điểm học viên được phân loại nhất quán theo policy đã phê duyệt; những đường đọc, export, lưu file và logging có controls phù hợp với nhãn và quyền nghiệp vụ.”
+**Claim:** "In release `R` and inventoried flows, learner grade data is classified consistently per approved policy; read, export, file storage, and logging paths have controls aligned with labels and business permissions."
 
 **Argument:**
 
-1. Inventory bao phủ các nguồn, bản sao và data flows thuộc phạm vi, có owner và quyết định classification được quản lý.
-2. Các bản sao/dẫn xuất giữ nhãn hoặc được đánh giá lại có căn cứ, không tự hạ nhãn khi export.
-3. Ứng dụng thực thi **phân quyền theo tài nguyên** cùng các quy tắc xử lý theo classification ở server.
-4. Queue, worker, storage, logging và retention có controls tương ứng, được kiểm chứng trên môi trường mục tiêu.
-5. Findings, ngoại lệ và dữ liệu chưa phân loại được ghi riêng, không làm báo cáo tổng thể có vẻ đạt nếu chưa đủ bằng chứng.
+1. The inventory covers in-scope sources, copies, and data flows, with managed owners and classification decisions.
+2. Copies/derived data preserve labels or are re-evaluated with justification, without self-downgrading on export.
+3. The application enforces **resource-level authorization** and classification handling rules on the server.
+4. Queues, workers, storage, logging, and retention have corresponding controls verified in the target environment.
+5. Findings, exceptions, and unclassified data are tracked separately, preventing an overall passing appearance when evidence is lacking.
 
 **Evidence matrix:**
 
-| Nội dung cần chứng minh | Bằng chứng gợi ý | Giới hạn cần nêu |
+| What Must Be Proven | Suggested Evidence | Limitations to State |
 | --- | --- | --- |
-| Coverage của dữ liệu | Inventory, nguồn discovery, đối chiếu schema/asset, bản đồ data flow. | Scanner có thể bỏ sót cache, local export, vendor hoặc dữ liệu không cấu trúc. |
-| Nhãn/owner hợp lệ | Quyết định owner, taxonomy revision, lý do và review thay đổi. | Nhãn có thể lỗi thời khi dữ liệu kết hợp hoặc thay mục đích. |
-| Phân quyền dữ liệu | Negative/positive authorization tests theo user, role, class, tenant và resource. | Test pass trên staging chưa chứng minh production hoặc các endpoint phụ. |
-| Export và bản sao | Job metadata, bucket policy, IAM runtime, URL/download/TTL/cleanup tests. | Tệp tải về máy người dùng có đường xử lý riêng cần đánh giá. |
-| Logging/retention | Event-to-sink tests, payload review, lifecycle jobs và kết quả xóa. | Không thấy dữ liệu trong một mẫu log không chứng minh mọi đường ghi an toàn. |
-| Quy trình/quyết định | Owner approvals, exceptions, findings và re-tests. | Chữ ký/approval không thay thế kiểm tra hiệu lực kỹ thuật. |
+| Data coverage | Inventory, discovery sources, schema/asset reconciliation, data flow maps. | Scanners may miss caches, local exports, vendors, or unstructured data. |
+| Valid labels/owners | Owner decisions, taxonomy revision, rationale, and change reviews. | Labels can become stale when data is combined or purposes change. |
+| Data authorization | Negative/positive authorization tests across user, role, class, tenant, and resource. | Passing tests in staging do not prove production or secondary endpoints. |
+| Exports and copies | Job metadata, bucket policies, runtime IAM, URL/download/TTL/cleanup tests. | Files downloaded to user devices have separate handling paths requiring evaluation. |
+| Logging/retention | Event-to-sink tests, payload reviews, lifecycle jobs, and deletion results. | Absence of sensitive data in a log sample does not prove all logging paths are safe. |
+| Process/decisions | Owner approvals, exceptions, findings, and re-tests. | Signatures/approvals do not replace technical effectiveness checks. |
 
-**Giới hạn claim:** Nếu chưa rà soát kho analytics hoặc toàn bộ bản sao export cũ, không được kết luận “mọi bản sao dữ liệu nhạy cảm đều được phân loại đúng”. Có thể đưa ra claim hẹp cho phạm vi đã xác minh và ghi rõ `INSUFFICIENT_EVIDENCE` ở phần còn lại.
+**Claim limitations:** If the analytics warehouse or all legacy export copies have not been reviewed, do not conclude "all copies of sensitive data are properly classified." Issue a narrow claim for the verified scope and explicitly record `INSUFFICIENT_EVIDENCE` for the remainder.
 
-## 12. Kiểm tra liên tục, audit và quản lý sai lệch
+## 12. Continuous Verification, Audit, and Deviation Management
 
-### 12.1. Phân biệt thiết kế, triển khai và hoạt động
+### 12.1. Distinguishing Design, Implementation, and Operation
 
-| Lớp assurance | Câu hỏi | Cách kiểm tra |
+| Assurance Layer | Question | How to Verify |
 | --- | --- | --- |
-| **Design effectiveness** | Taxonomy và handling rules có giảm đúng rủi ro của tài sản không? | Risk/threat review, policy mapping, data-flow và control design. |
-| **Implementation** | Nhãn và controls có được áp dụng ở các điểm dữ liệu thật đi qua không? | Code/config review, metadata propagation, IAM/storage policies. |
-| **Operating effectiveness** | Khi chạy thực, request trái quyền, export, log, backup và retention có đáp ứng không? | Security tests, runtime evidence, log end-to-end, audit sampling. |
-| **Continuous assurance** | Khi schema, chức năng, vendor hoặc luật/chuẩn áp dụng đổi, kết luận có được xem lại không? | Change triggers, drift detection, finding, remediation, re-test. |
+| **Design effectiveness** | Do the taxonomy and handling rules appropriately mitigate asset risks? | Risk/threat review, policy mapping, data-flow and control design. |
+| **Implementation** | Are labels and controls applied at the points actual data traverses? | Code/config review, metadata propagation, IAM/storage policies. |
+| **Operating effectiveness** | In live operation, do unauthorized requests, exports, logs, backups, and retention respond properly? | Security tests, runtime evidence, end-to-end logs, audit sampling. |
+| **Continuous assurance** | When schemas, features, vendors, or applicable laws/standards change, are conclusions revisited? | Change triggers, drift detection, findings, remediation, re-test. |
 
-### 12.2. Trạng thái kết luận
+### 12.2. Conclusion States
 
-| Trạng thái | Nghĩa | Xử lý |
+| State | Meaning | Handling |
 | --- | --- | --- |
-| **PASS trong phạm vi** | Có bằng chứng phù hợp cho yêu cầu classification/handling ở bản và môi trường đã kiểm. | Ghi rõ scope, thời điểm, residual risk và tiếp tục giám sát. |
-| **FAIL** | Phát hiện sai lệch đã được kiểm chứng, ví dụ file `CONFIDENTIAL` bị truy cập công khai. | Tạo finding, đánh giá tác động, cô lập/khắc phục theo thẩm quyền, re-test. |
-| **INSUFFICIENT_EVIDENCE** | Dữ liệu chưa được kiểm kê, nhãn không xác định hoặc test/runtime thiếu thông tin. | Xác định owner và bổ sung bằng chứng; chưa kết luận đạt. |
-| **EXCEPTION_APPLIED** | Có quyết định sai khác nội bộ hợp lệ trong phạm vi và thời hạn được phép. | Theo dõi residual risk/compensating controls, không gộp với PASS. |
+| **PASS within scope** | Appropriate evidence exists for classification/handling requirements in the tested release and environment. | Record scope, timestamp, residual risk, and continue monitoring. |
+| **FAIL** | Verified deviation detected, e.g., a `CONFIDENTIAL` file is publicly accessible. | Create finding, assess impact, contain/remediate under authority, re-test. |
+| **INSUFFICIENT_EVIDENCE** | Data is uninventoried, labels are unknown, or test/runtime information is missing. | Identify owner and collect evidence; do not conclude PASS. |
+| **EXCEPTION_APPLIED** | Valid internal deviation decision exists within permitted scope and duration. | Track residual risk/compensating controls; do not merge into PASS. |
 
-Một file bị lộ nhãn `CONFIDENTIAL` ở nơi công khai là **control failure** đã có bằng chứng; nhưng chưa thể tự khẳng định đã có người ngoài truy cập hoặc dữ liệu bị khai thác nếu chưa điều tra. Cần bảo toàn log, xác định thời gian/phạm vi phơi bày và kích hoạt incident response khi có căn cứ.
+A `CONFIDENTIAL`-labeled file exposed in a public location is a verified **control failure**; however, one cannot automatically assert that external actors accessed or exploited the data without investigation. Preserve logs, determine the exposure window/scope, and trigger incident response when warranted.
 
-### 12.3. Khi nào phải phân loại lại hoặc kiểm tra lại?
+### 12.3. When Must Reclassification or Re-verification Occur?
 
-- Thêm cột, bảng, ảnh, hồ sơ hoặc loại dữ liệu mới vào ứng dụng.
-- Hợp nhất nguồn dữ liệu hoặc thay thuật toán tạo báo cáo làm tăng khả năng suy luận định danh.
-- Thêm export, cache, queue, analytics, backup, nhà cung cấp hoặc vùng lưu trữ.
-- Thay quyền, role, tenant, IdP, bucket policy hoặc nguồn classification metadata.
-- Dữ liệu trước đây nội bộ được quyết định công bố hoặc mục đích xử lý thay đổi.
-- Phát hiện data loss, log chứa secrets, sai lệch IAM hoặc retention chưa thực thi.
-- Ban hành taxonomy, chuẩn handling hoặc nghĩa vụ mới có ảnh hưởng tới tài sản.
+- Adding new columns, tables, images, records, or data types to the application.
+- Merging data sources or changing report generation algorithms that increase identity inference capability.
+- Adding exports, caches, queues, analytics, backups, vendors, or storage regions.
+- Changing permissions, roles, tenants, IdP, bucket policies, or classification metadata sources.
+- Deciding to publish previously internal data or changing the processing purpose.
+- Detecting data loss, secrets in logs, IAM drift, or unenforced retention.
+- Issuing a new taxonomy, handling standard, or obligation affecting the asset.
 
-Không nên dùng kết quả classification từ nhiều năm trước như kết luận hiện tại khi luồng dữ liệu đã thay đổi đáng kể.
+Do not rely on classification results from years ago as current conclusions when data flows have changed significantly.
 
-## 13. Đo lường chương trình phân loại
+## 13. Measuring the Classification Program
 
-| KPI/KRI | Câu hỏi quản trị | Cần diễn giải thận trọng |
+| KPI/KRI | Governance Question | Caution in Interpretation |
 | --- | --- | --- |
-| Tỷ lệ tài sản trong phạm vi có owner, classification và purpose được duyệt | Có biết ai chịu trách nhiệm và xử lý theo chính sách nào không? | Tỷ lệ chỉ đúng nếu inventory đủ bao phủ. |
-| Số tài sản `UNCLASSIFIED` hoặc không rõ owner | Khoảng trống quản trị đang ở đâu? | Không gán mặc định PUBLIC để làm KPI xanh. |
-| Tỷ lệ luồng export có metadata/label và review quyền tải | Nhãn có theo dữ liệu qua bản sao quan trọng không? | Có metadata không chứng minh IAM/TTL thực sự hoạt động. |
-| Số trường hợp nhãn nguồn và dữ liệu đích không khớp | Có mất nhãn khi biến đổi/chuyển giao không? | Cần phân biệt declassification hợp lệ và drift trái phép. |
-| Tỷ lệ thay đổi schema/luồng dữ liệu đã trigger reclassification review | Classification có theo kịp thay đổi không? | Phải kiểm population từ changes ngoài Git, như vendor config. |
-| Số log/export/backup chứa dữ liệu ngoài chính sách | Có vi phạm data minimization hoặc handling rules không? | Scanner có false positive/negative, cần xác minh. |
-| Số finding DLP, lưu giữ hoặc IAM quá hạn | Việc phát hiện đã chuyển thành xử lý chưa? | Ít findings không chứng minh ít rủi ro nếu detection yếu. |
-| Tỷ lệ kiểm tra xóa/retention đạt theo scope | Dữ liệu được dọn đúng sau khi hết mục đích không? | Cần xem bản sao, index, queue, backup và bên nhận theo phạm vi. |
-| Số ngoại lệ phân loại/handling sắp hết hạn | Sai khác tạm có đang được theo dõi không? | Ngoại lệ vẫn có residual risk, không tính thành PASS kỹ thuật. |
+| % of in-scope assets with approved owner, classification, and purpose | Do we know who is accountable and which policy governs handling? | The percentage is only accurate if inventory coverage is sufficient. |
+| Count of `UNCLASSIFIED` or ownerless assets | Where are the governance gaps? | Never default to PUBLIC just to turn KPIs green. |
+| % of export flows with metadata/labels and download permission review | Do labels follow data across critical copies? | Having metadata does not prove IAM/TTL actually work. |
+| Count of source-label vs. destination-data mismatches | Are labels lost during transformation/transfer? | Distinguish valid declassification from unauthorized drift. |
+| % of schema/data-flow changes triggering reclassification review | Does classification keep pace with changes? | Must inspect populations from changes outside Git, such as vendor configs. |
+| Count of logs/exports/backups containing out-of-policy data | Are data minimization or handling rules violated? | Scanners have false positives/negatives and require verification. |
+| Count of overdue DLP, retention, or IAM findings | Is detection leading to remediation? | Few findings do not prove low risk if detection is weak. |
+| % of scoped deletion/retention checks passing | Is data cleaned up properly after purpose expiration? | Must check copies, indexes, queues, backups, and recipients within scope. |
+| Count of classification/handling exceptions nearing expiry | Are temporary deviations being tracked? | Exceptions still carry residual risk and do not count as technical PASS. |
 
-Nên ưu tiên **chỉ số gắn hành động**: đối tượng có rủi ro cao nhưng chưa phân loại, bản sao vượt chính sách, quyền truy cập thừa và thời gian xử lý finding. Một dashboard “100% assets labeled” không có giá trị nếu nó chỉ đếm tài sản mà scanner dễ thấy.
+Prioritize **actionable metrics**: high-risk unclassified objects, out-of-policy copies, excessive access permissions, and finding remediation times. A dashboard showing "100% assets labeled" is meaningless if it only counts assets easily seen by a scanner.
 
-## 14. Những sai lầm thường gặp
+## 14. Common Mistakes
 
-| Sai lầm | Hệ quả | Cách cải thiện |
+| Mistake | Consequence | How to Improve |
 | --- | --- | --- |
-| “Cứ có PII là RESTRICTED, không cần xem bối cảnh.” | Taxonomy không phản ánh tác động, mục đích và controls thực tế. | Xem loại dữ liệu, hậu quả, quy mô, nghĩa vụ và các thuộc tính bổ sung. |
-| “Không gắn nhãn nghĩa là PUBLIC.” | Dữ liệu chưa review bị chia sẻ rộng. | Dùng `UNCLASSIFIED/PENDING_REVIEW` với quy tắc xử lý tạm thời bảo thủ. |
-| “Tên file/bảng quyết định classification.” | Mất thông tin nhạy cảm trong payload/log không có tên gợi ý. | Discovery và review nội dung/luồng dữ liệu theo phạm vi được phép. |
-| “Dán nhãn CONFIDENTIAL là bảo vệ xong.” | IAM, API và bucket vẫn có thể mở quyền. | Ánh xạ labels sang controls và test effective permissions. |
-| “Mã hóa giúp hạ nhãn thành PUBLIC.” | Endpoint có khóa hoặc user hợp lệ vẫn có thể lộ dữ liệu. | Giữ yêu cầu xử lý của nội dung; đánh giá encryption như control riêng. |
-| “CSV xuất ra không còn thuộc chính sách của DB.” | Bản sao mất nhãn, quyền hoặc TTL. | Propagate label, owner, purpose, storage policy và audit. |
-| “Aggregate là ẩn danh tuyệt đối.” | Nhóm nhỏ hoặc kết hợp nguồn giúp tái nhận diện. | Đánh giá re-identification theo ngữ cảnh và phê duyệt phân loại lại. |
-| “Token đã che trong log nên log không chứa dữ liệu cá nhân.” | ID, IP, query, correlation và thông tin khác vẫn liên kết cá nhân. | Kiểm tra payload, giảm dữ liệu và bảo vệ log sink. |
-| “Backup mã hóa không cần hạn truy cập.” | Tài khoản/khóa bị lộ có thể làm lộ toàn bộ dữ liệu nguồn. | IAM, key management, retention, restore drill và giám sát. |
-| “Scanner PASS nghĩa là không còn dữ liệu nhạy cảm ngoài catalog.” | Công cụ không bao phủ tất cả vị trí/format. | Đối soát discovery, sampling và nguồn nghiệp vụ. |
-| “Đã sửa source code nên production hết rủi ro.” | Bản triển khai, policy cloud hoặc file export cũ vẫn có thể sai. | Kiểm tra runtime, remediation và các bản sao. |
-| “Một ngoại lệ được duyệt làm control FAIL thành PASS.” | Báo cáo che residual risk. | Ghi ngoại lệ có phạm vi/hạn riêng; re-test trước khi xác nhận khắc phục. |
+| "Any PII is RESTRICTED, no need to check context." | Taxonomy fails to reflect actual impact, purpose, and controls. | Examine data type, consequences, scale, obligations, and supplementary attributes. |
+| "No label means PUBLIC." | Unreviewed data gets broadly shared. | Use `UNCLASSIFIED/PENDING_REVIEW` with conservative interim handling rules. |
+| "File/table name determines classification." | Sensitive info missed in payloads/logs without obvious names. | Discover and review actual content/data flows within authorized scope. |
+| "Labeling it CONFIDENTIAL means protection is done." | IAM, APIs, and buckets may still leave access open. | Map labels to controls and test effective permissions. |
+| "Encryption allows downgrading the label to PUBLIC." | Endpoints with keys or valid users can still expose data. | Retain content handling requirements; evaluate encryption as a separate control. |
+| "Exported CSVs no longer fall under DB policies." | Copies lose labels, permissions, or TTL. | Propagate labels, owners, purposes, storage policies, and auditing. |
+| "Aggregates are strictly anonymous." | Small groups or combined sources enable re-identification. | Evaluate re-identification contextually and approve reclassification. |
+| "Tokens are masked in logs so logs contain no personal data." | IDs, IPs, queries, correlation IDs, and other details still link to individuals. | Inspect payloads, minimize data, and protect log sinks. |
+| "Encrypted backups need no access restrictions." | Compromised accounts/keys can expose the entire source dataset. | Apply IAM, key management, retention, restore drills, and monitoring. |
+| "Scanner PASS means no sensitive data exists outside the catalog." | Tools do not cover every location or format. | Cross-check discovery, sampling, and business sources. |
+| "Source code is fixed so production risk is gone." | Live deployments, cloud policies, or old export files may still be misconfigured. | Verify runtime, remediation, and existing copies. |
+| "An approved exception turns a control FAIL into PASS." | Reporting hides residual risk. | Record scoped/time-bound exceptions separately; re-test before confirming remediation. |
 
-## 15. Bài tập tình huống: phân loại dữ liệu khi thêm chức năng báo cáo
+## 15. Case Study Exercise: Classifying Data When Adding a Reporting Feature
 
-**Bối cảnh:** nền tảng học tập Spring Boot lưu hồ sơ học viên, điểm, dữ liệu đăng ký khóa học và chứng chỉ. Đội sản phẩm phát hành chức năng “Báo cáo cho giáo viên”:
+**Context:** A Spring Boot learning platform stores learner profiles, grades, course enrollments, and certificates. The product team releases an "Instructor Reporting" feature:
 
-1. Bảng điểm trong DB được gắn `CONFIDENTIAL`, nhưng CSV export **không có classification metadata**.
-2. API chỉ kiểm role `TEACHER`, không xác minh quyền trên lớp; một người có thể thay `courseId` để yêu cầu báo cáo lớp khác.
-3. Export worker ghi CSV vào bucket có chính sách quyền đọc rộng hơn DB. URL tải có hiệu lực dài hơn nhu cầu và không có cơ chế thu hồi khi giáo viên mất phân công.
-4. Để debug lỗi export, ứng dụng log toàn bộ payload chứa mã học viên, điểm và địa chỉ email.
-5. Nhóm analytics ghép bảng điểm với dữ liệu tham gia buổi học; sau đó gọi báo cáo tổng hợp là `PUBLIC` vì đã bỏ cột họ tên.
-6. Bản sao DB production được đưa sang staging để test, không có owner hoặc retention rõ ràng.
-7. Dashboard catalog vẫn báo “100% classified” vì chỉ đếm các bảng trong DB chính.
+1. The grades table in the DB is labeled `CONFIDENTIAL`, but the exported CSV **has no classification metadata**.
+2. The API only checks the `TEACHER` role without verifying class assignment; someone can change `courseId` to request another class's report.
+3. The export worker writes CSVs to a bucket with broader read permissions than the DB. Download URLs remain valid longer than needed and have no revocation mechanism when an instructor loses assignment.
+4. To debug export errors, the application logs the full payload containing learner IDs, grades, and email addresses.
+5. The analytics team joins gradebooks with session attendance data, then labels the summary report `PUBLIC` because the full-name column was removed.
+6. A production DB copy is moved to staging for testing without a clear owner or retention period.
+7. The catalog dashboard still reports "100% classified" because it only counts tables in the primary DB.
 
-### 15.1. Yêu cầu thực hành
+### 15.1. Practical Requirements
 
-1. Lập inventory tối thiểu cho **DB, API, queue/job, CSV, bucket, log, analytics, backup và staging**, chỉ ra owner, data flow và trust boundary.
-2. Đề xuất classification và các attributes cần giữ cho từng tài sản; giải thích vì sao bản sao CSV hoặc DB staging không tự hạ nhãn.
-3. Viết ít nhất **năm risk scenarios** về confidentiality, integrity, privacy, data retention hoặc availability.
-4. Thiết kế lại phân quyền **theo lớp** và classification gate, bao gồm trường hợp dữ liệu `RESTRICTED` hoặc chưa có nhãn.
-5. Định nghĩa các controls kiểm chứng được cho object storage, URL tải, log payload, queue và dữ liệu analytics tổng hợp.
-6. Chọn ít nhất **sáu phép kiểm tích cực/tiêu cực** và nêu evidence cần giữ: API authz, nhãn bản sao, IAM runtime, thời hạn download, logging, xóa và re-identification review.
-7. Viết **Claim – Argument – Evidence** cho lời khẳng định “dữ liệu bảng điểm chỉ được chia sẻ cho người có quyền” và nêu rõ phần chưa được chứng minh.
-8. Dashboard “100% classified” có còn đáng tin? Hãy thiết kế lại **mẫu số population** và các chỉ số để bao phủ bản sao/dẫn xuất.
-9. Nếu phát hiện một CSV đã bị đặt ở bucket công khai, xác định trạng thái control, điều tra cần thiết và vai trò được thông báo. Có đủ cơ sở tuyên bố đã xảy ra rò rỉ thực tế chưa?
+1. Build a minimal inventory for **DB, API, queue/job, CSV, bucket, logs, analytics, backup, and staging**, identifying owners, data flows, and trust boundaries.
+2. Propose classifications and attributes to preserve for each asset; explain why CSV copies or the staging DB do not automatically downgrade.
+3. Write at least **five risk scenarios** covering confidentiality, integrity, privacy, data retention, or availability.
+4. Redesign **class-scoped** authorization and a classification gate, including handling `RESTRICTED` or unlabeled data.
+5. Define verifiable controls for object storage, download URLs, log payloads, queues, and aggregated analytics data.
+6. Select at least **six positive/negative tests** and specify required evidence: API authorization, copy labels, runtime IAM, download expiry, logging, deletion, and re-identification review.
+7. Draft **Claim - Argument - Evidence** for the assertion "gradebook data is only shared with authorized parties" and explicitly state what remains unproven.
+8. Is the "100% classified" dashboard still trustworthy? Redesign the **population denominator** and metrics to cover copies and derived data.
+9. If a CSV is discovered in a public bucket, determine the control status, required investigation, and roles to notify. Is there sufficient basis yet to declare an actual data breach?
 
-### 15.2. Gợi ý tự đối chiếu
+### 15.2. Self-Check Guidance
 
-- **Metadata nguồn không tự lan sang CSV, queue, logs hoặc staging**; cần cơ chế propagation và review dữ liệu dẫn xuất.
-- `TEACHER` là role chức năng, không chứng minh quyền với một `courseId`; server phải kiểm tra quan hệ phân công còn hiệu lực.
-- Bucket, URL tải và worker IAM phải được kiểm tra **độc lập với quyền API**; file export còn tồn tại sau khi thu hồi quyền là rủi ro riêng.
-- Xóa họ tên khỏi dữ liệu analytics **chưa đủ chứng minh ẩn danh**, đặc biệt với nhóm học viên nhỏ hoặc dữ liệu kết hợp.
-- Log payload chứa bảng điểm cần xử lý như dữ liệu nhạy cảm, không thể xem `application.log` là nội bộ mức thấp theo tên file.
-- Kết quả “100%” chỉ đúng nếu đã xác định **population đầy đủ**, bao gồm những bản sao và hệ thống nhận dữ liệu. Thiếu bản sao là `INSUFFICIENT_EVIDENCE` cho claim bao phủ toàn bộ.
-- Nếu đã kiểm chứng bucket có public read trái chính sách, đó là **FAIL** của control trong phạm vi; cần xác định thời gian phơi bày và điều tra truy cập, không tự khẳng định có người đã tải file nếu chưa có căn cứ.
+- **Source metadata does not automatically propagate to CSVs, queues, logs, or staging**; propagation mechanisms and derived-data reviews are needed.
+- `TEACHER` is a functional role and does not prove permission for a specific `courseId`; the server must check active assignment relationships.
+- Buckets, download URLs, and worker IAM must be tested **independently of API permissions**; export files persisting after permission revocation pose a distinct risk.
+- Removing full names from analytics data is **insufficient to prove anonymization**, especially for small learner cohorts or joined datasets.
+- Log payloads containing gradebooks must be handled as sensitive data; `application.log` cannot be treated as low-tier internal data based on its filename.
+- A "100%" result is only valid if the **full population** is defined, including copies and downstream receiving systems. Missing copies mean `INSUFFICIENT_EVIDENCE` for a comprehensive coverage claim.
+- If a bucket is verified to allow unauthorized public read, that is a **FAIL** of the scoped control; determine the exposure window and investigate access without asserting someone downloaded the file unless evidence supports it.
 
-## Tổng kết
+## Summary
 
-**Phân loại dữ liệu** là quyết định có căn cứ về **mức bảo vệ và điều kiện xử lý của từng tài sản dữ liệu** dựa trên nội dung, mục đích, tác động và nghĩa vụ. Nó chỉ hữu ích khi có **inventory đáng tin → taxonomy và owner → nhãn/thuộc tính → propagation qua data flow → security controls thực thi → test/audit runtime → khắc phục và tái đánh giá**. Trong **security assurance**, một nhãn `CONFIDENTIAL` hoặc dashboard “đã phân loại” chỉ là một phần bằng chứng; kết luận đáng tin phải chứng minh rằng dữ liệu và **mọi bản sao trong phạm vi** thực sự được truy cập, truyền, lưu giữ và xóa theo các yêu cầu tương ứng.
+**Data classification** is a justified decision regarding **the protection level and handling conditions of each data asset** based on content, purpose, impact, and obligations. It is only effective when supported by **a reliable inventory -> taxonomy and owners -> labels/attributes -> propagation across data flows -> enforced security controls -> runtime testing/audits -> remediation and reassessment**. In **security assurance**, a `CONFIDENTIAL` label or a "classified" dashboard is only a fraction of the evidence; a credible conclusion must demonstrate that the data and **all in-scope copies** are actually accessed, transmitted, retained, and deleted in accordance with the corresponding requirements.

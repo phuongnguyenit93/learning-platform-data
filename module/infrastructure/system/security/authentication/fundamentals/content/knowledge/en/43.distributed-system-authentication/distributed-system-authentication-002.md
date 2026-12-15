@@ -1,118 +1,118 @@
-# Clock skew
+# Clock Skew
 
-> **Chương:** Authentication trong distributed system  
+> **Chapter:** Authentication in Distributed Systems  
 > **Module:** SECURITY_AUTHENTICATION_FUNDAMENTALS  
-> **Trọng tâm:** Hiểu sai lệch đồng hồ giữa các máy và tác động của nó tới token, chứng chỉ, MFA, session, chữ ký request, chống replay và audit trong hệ thống phân tán.
+> **Focus:** Understanding clock discrepancies across machines and their impact on tokens, certificates, MFA, sessions, request signing, replay protection, and auditing in distributed systems.
 
-## 1. Clock skew là gì?
+## 1. What is Clock Skew?
 
-**Clock skew** là độ lệch giữa thời gian mà các hệ thống khác nhau đang quan sát. Hai máy có thể cùng dùng UTC nhưng đồng hồ vẫn khác nhau vài mili giây, vài giây hoặc lâu hơn. Độ lệch có thể đến từ sai số phần cứng, cấu hình đồng bộ, mạng, máy ảo bị suspend/resume, lỗi time source hoặc thao tác chỉnh giờ.
+**Clock skew** is the difference in time observed by different systems. Two machines may both use UTC yet still have clocks that differ by milliseconds, seconds, or longer. The discrepancy can stem from hardware inaccuracy, synchronization settings, networking, VM suspend/resume events, time source errors, or manual clock adjustments.
 
-Ví dụ, Authorization Server phát hành JWT lúc 10:00:00 với thời hạn đến 10:05:00. Resource Server đang chạy chậm 40 giây so với Authorization Server có thể tiếp tục chấp nhận token lâu hơn dự kiến. Ngược lại, nếu Resource Server chạy nhanh hơn 40 giây, nó có thể từ chối token trước thời điểm hết hạn theo đồng hồ của issuer.
+For example, an Authorization Server issues a JWT at 10:00:00 valid until 10:05:00. A Resource Server running 40 seconds behind the Authorization Server may continue accepting the token longer than intended. Conversely, if the Resource Server runs 40 seconds ahead, it may reject the token before its expiration time according to the issuer's clock.
 
-Trong distributed system, thời gian thường được dùng để quyết định credential còn hiệu lực hay không. Một sai lệch nhỏ có thể gây lỗi đăng nhập ngẫu nhiên giữa các node; một sai lệch lớn hoặc bị attacker điều khiển có thể mở rộng cửa sổ replay, kéo dài hiệu lực credential đã hết hạn hoặc làm hỏng quá trình thu hồi.
+In distributed systems, time is frequently used to decide whether a credential is still valid. A small discrepancy can cause intermittent login failures across nodes; a large or attacker-controlled discrepancy can widen replay windows, extend the validity of expired credentials, or break revocation processes.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt wall clock, monotonic clock, offset, drift và uncertainty.
-- Giải thích vì sao các node trong một hệ thống không có cùng thời điểm tuyệt đối.
-- Hiểu tác động của clock skew tới JWT, OIDC, certificate, TOTP, Kerberos và request signing.
-- Chọn tolerance hợp lý mà không mở rộng quá mức cửa sổ credential.
-- Thiết kế đồng bộ thời gian có giám sát và nguồn tin cậy.
-- Phân biệt thời gian dùng để xác thực với thời gian dùng để đo duration.
-- Kiểm thử lệch giờ, clock rollback, suspend/resume và lỗi time source.
+- Distinguish wall clocks, monotonic clocks, offset, drift, and uncertainty.
+- Explain why nodes in a system do not share an exact simultaneous point in time.
+- Understand the impact of clock skew on JWTs, OIDC, certificates, TOTP, Kerberos, and request signing.
+- Choose reasonable tolerances without overly expanding credential acceptance windows.
+- Design monitored time synchronization with trusted sources.
+- Distinguish time used for authentication from time used to measure durations.
+- Test clock skew, clock rollbacks, suspend/resume, and time source failures.
 
-## 2. Wall clock, monotonic clock và các loại sai lệch
+## 2. Wall Clocks, Monotonic Clocks, and Types of Discrepancy
 
-Không phải mọi loại clock đều phù hợp cho mọi mục đích.
+Not every type of clock is suitable for every purpose.
 
-| Khái niệm | Ý nghĩa | Dùng cho |
+| Concept | Meaning | Used For |
 |---|---|---|
-| Wall clock / realtime clock | Thời gian lịch mà hệ điều hành biểu diễn, thường quy về UTC | JWT exp/iat, certificate validity, TOTP, audit timestamp |
-| Monotonic clock | Bộ đếm chỉ tiến về phía trước trong phạm vi clock được định nghĩa | Timeout, elapsed duration, retry delay, đo latency |
-| Offset | Chênh lệch thời điểm giữa hai clock tại một thời điểm quan sát | Đánh giá máy chạy nhanh/chậm |
-| Drift | Tốc độ sai lệch tăng dần theo thời gian do clock không chạy đúng tốc độ tham chiếu | Dự báo sai lệch nếu không đồng bộ |
-| Jitter | Dao động của phép đo offset hoặc độ trễ | Đánh giá chất lượng đồng bộ |
-| Uncertainty | Biên độ không chắc chắn của ước lượng thời gian | Quyết định tolerance và độ tin cậy |
-| Clock step | Thay đổi wall clock đột ngột | Có thể làm timestamp nhảy tiến hoặc lùi |
-| Clock slew | Điều chỉnh tốc độ clock trong một khoảng thời gian | Đồng bộ dần, hạn chế nhảy thời gian |
+| Wall clock / realtime clock | Calendar time represented by the OS, typically referenced to UTC | JWT `exp`/`iat`, certificate validity, TOTP, audit timestamps |
+| Monotonic clock | A counter that only moves forward within the defined clock scope | Timeouts, elapsed durations, retry delays, latency measurement |
+| Offset | Difference in time between two clocks at a point of observation | Assessing whether a machine runs fast/slow |
+| Drift | Rate at which discrepancy grows over time because a clock does not run at the reference rate | Predicting skew in the absence of synchronization |
+| Jitter | Variation in offset or delay measurements | Assessing synchronization quality |
+| Uncertainty | Margin of uncertainty in time estimation | Deciding tolerances and trustworthiness |
+| Clock step | Abrupt change to the wall clock | Can cause timestamps to jump forward or backward |
+| Clock slew | Adjusting clock speed over a period of time | Gradual synchronization, avoiding time jumps |
 
-### Wall clock có thể nhảy
+### Wall Clocks Can Jump
 
-Wall clock có thể được điều chỉnh bởi dịch vụ đồng bộ thời gian, quản trị viên, hypervisor hoặc cấu hình hệ điều hành. Vì vậy, không nên dùng phép trừ hai lần đọc wall clock để đo timeout hoặc thời gian chạy nếu ứng dụng cần duration ổn định.
+Wall clocks can be adjusted by time synchronization services, administrators, hypervisors, or OS configuration. Therefore, subtracting two wall clock readings should not be used to measure timeouts or elapsed execution time if the application needs stable durations.
 
-### Monotonic clock không thay thế UTC
+### Monotonic Clocks Do Not Replace UTC
 
-Monotonic clock phù hợp để đo một khoảng thời gian trong cùng môi trường thực thi, nhưng không phải timestamp lịch có thể so sánh trực tiếp giữa nhiều máy. Giá trị monotonic của hai host không có cùng epoch và không nên được gửi như thời điểm phát hành token.
+Monotonic clocks are suitable for measuring time intervals within the same execution environment, but they are not calendar timestamps that can be compared directly across multiple machines. Monotonic values from two hosts do not share an epoch and should not be sent as token issuance times.
 
-Quy tắc thực tế:
+Practical rules:
 
-- Dùng UTC wall clock cho thời điểm phát hành, hết hạn và audit.
-- Dùng monotonic clock cho timeout, elapsed time và backoff.
-- Không dùng timezone hoặc giờ địa phương làm cơ sở kiểm tra credential.
-- Không giả định monotonic clock của mọi nền tảng xử lý suspend/sleep giống nhau; kiểm tra semantics của hệ điều hành và runtime.
+- Use UTC wall clocks for issuance times, expirations, and audits.
+- Use monotonic clocks for timeouts, elapsed time, and backoff.
+- Do not use timezones or local time as the basis for credential checks.
+- Do not assume monotonic clocks across all platforms handle suspend/sleep identically; verify OS and runtime semantics.
 
-## 3. Vì sao đồng hồ giữa các node bị lệch?
+## 3. Why Do Clocks Drift Apart Across Nodes?
 
-Các nguyên nhân thường gặp:
+Common causes include:
 
-- Oscillator phần cứng có sai số và thay đổi theo nhiệt độ, tuổi thiết bị.
-- Máy khởi động lâu hoặc mất kết nối time source.
-- NTP server không sẵn sàng, cấu hình sai hoặc bị truy vấn qua đường mạng bất ổn.
-- VM bị pause, snapshot, migrate hoặc resume.
-- Container phụ thuộc clock của host; lỗi đồng bộ host ảnh hưởng nhiều container.
-- Máy có nhiều time source xung đột.
-- Quản trị viên chỉnh giờ thủ công hoặc hệ thống tự đồng bộ sai.
-- Network latency và asymmetric routing làm phép đo offset kém chính xác.
-- Leap second hoặc cơ chế leap smear khác nhau giữa nhà cung cấp.
+- Hardware oscillators have tolerances and vary with temperature and device age.
+- Long machine boot times or loss of connectivity to time sources.
+- Unavailable, misconfigured, or unstable network paths to NTP servers.
+- VMs being paused, snapshotted, migrated, or resumed.
+- Containers relying on the host clock; host synchronization errors affect multiple containers.
+- Machines configured with multiple conflicting time sources.
+- Manual clock adjustments by administrators or erroneous automated sync.
+- Network latency and asymmetric routing reducing offset measurement accuracy.
+- Leap seconds or differing leap smear mechanisms across providers.
 
-Một cluster có thể có các node lệch nhau dù tất cả đều hiển thị cùng timezone. Timezone chỉ thay đổi cách hiển thị giờ; nó không sửa offset của clock.
+Nodes in a cluster can still be out of sync even if all display the same timezone. A timezone only changes how time is formatted; it does not fix clock offset.
 
-## 4. NTP, PTP và nguồn thời gian tin cậy
+## 4. NTP, PTP, and Trusted Time Sources
 
 ### NTP
 
-Network Time Protocol (NTP) đồng bộ clock qua mạng bằng cách trao đổi timestamp với time server. NTP ước lượng offset và round-trip delay, rồi điều chỉnh clock theo thuật toán của client.
+Network Time Protocol (NTP) synchronizes clocks over a network by exchanging timestamps with time servers. NTP estimates offset and round-trip delay, then adjusts the clock according to the client's algorithm.
 
-Các khái niệm thường gặp:
+Common concepts:
 
-- **Stratum:** khoảng cách logic tới nguồn tham chiếu; số stratum thấp hơn không tự động chứng minh nguồn chính xác hoặc đáng tin hơn.
-- **Offset:** ước lượng clock local nhanh/chậm bao nhiêu so với peer.
-- **Delay:** độ trễ đo được của trao đổi.
-- **Jitter:** độ biến động của các phép đo.
-- **Reachability:** khả năng liên lạc với peer theo các lần poll.
+- **Stratum:** logical distance to a reference source; a lower stratum number does not automatically prove a source is more accurate or trustworthy.
+- **Offset:** estimated amount by which the local clock is fast/slow relative to a peer.
+- **Delay:** measured round-trip delay of the exchange.
+- **Jitter:** variability across measurements.
+- **Reachability:** ability to reach the peer across poll intervals.
 
-Không nên chỉ cấu hình một NTP server bất kỳ trên Internet rồi mặc định thời gian chính xác. Chọn time source được tổ chức quản lý, cấu hình nhiều nguồn độc lập khi phù hợp và giám sát trạng thái đồng bộ.
+Do not simply configure an arbitrary NTP server on the Internet and assume time is accurate. Select organization-managed time sources, configure multiple independent sources when appropriate, and monitor synchronization status.
 
-### NTS và bảo vệ nguồn thời gian
+### NTS and Protecting Time Sources
 
-NTP thông thường không mặc nhiên xác thực mọi nguồn thời gian. Kẻ tấn công có thể cố làm sai lệch phản hồi, giả mạo nguồn hoặc gây từ chối đồng bộ. Network Time Security (NTS) bổ sung cơ chế xác thực và bảo vệ trao đổi NTP dựa trên TLS và cơ chế xác thực gói tin.
+Standard NTP does not inherently authenticate every time source. Attackers may attempt to skew responses, spoof sources, or deny synchronization. Network Time Security (NTS) adds authentication and protection to NTP exchanges based on TLS and packet authentication mechanisms.
 
-Nếu nền tảng hỗ trợ, cân nhắc NTS hoặc cơ chế bảo vệ tương đương. Nếu không, giới hạn nguồn NTP bằng network policy, firewall và cấu hình peer tin cậy; giám sát thay đổi bất thường và tránh để máy chủ thời gian nội bộ có thể bị truy cập/chỉnh sửa tùy tiện.
+Where supported by the platform, consider NTS or equivalent protections. Otherwise, restrict NTP sources via network policies, firewalls, and trusted peer configurations; monitor anomalous changes and prevent internal time servers from being arbitrarily accessed or modified.
 
 ### PTP
 
-Precision Time Protocol (PTP, IEEE 1588) có thể cung cấp đồng bộ chính xác hơn trong môi trường có hỗ trợ phần cứng và mạng phù hợp, chẳng hạn hệ thống công nghiệp hoặc trung tâm dữ liệu cần độ chính xác cao. PTP đòi hỏi thiết kế grandmaster, boundary clock/transparent clock và hạ tầng tương thích; không phải lựa chọn mặc định cho mọi ứng dụng web.
+Precision Time Protocol (PTP, IEEE 1588) can provide higher-precision synchronization in environments with compatible hardware and networking support, such as industrial systems or data centers requiring high accuracy. PTP requires grandmaster, boundary clock/transparent clock design and compatible infrastructure; it is not the default choice for every web application.
 
-### Nguồn thời gian là một phần của trust boundary
+### Time Sources Are Part of the Trust Boundary
 
-Nếu hệ thống dựa vào thời gian để chấp nhận token hoặc chứng chỉ, time source có ảnh hưởng trực tiếp đến quyết định bảo mật. Hãy quản lý quyền thay đổi cấu hình NTP/PTP, xác thực nguồn khi có thể, phân vùng mạng, giám sát offset và có quy trình xử lý khi nguồn thời gian bị nghi compromise.
+If a system relies on time to accept tokens or certificates, the time source directly affects security decisions. Manage permissions to change NTP/PTP configurations, authenticate sources where possible, segment networks, monitor offsets, and maintain a response procedure if a time source is suspected of compromise.
 
-## 5. Clock skew ảnh hưởng đến JWT như thế nào?
+## 5. How Does Clock Skew Affect JWTs?
 
-JWT có thể chứa các claim thời gian:
+JWTs may contain time claims:
 
-- iat (Issued At): thời điểm token được phát hành.
-- nbf (Not Before): token không được chấp nhận trước thời điểm này.
-- exp (Expiration Time): token không được chấp nhận tại hoặc sau thời điểm hết hạn.
+- `iat` (Issued At): when the token was issued.
+- `nbf` (Not Before): the token must not be accepted before this time.
+- `exp` (Expiration Time): the token must not be accepted at or after this expiration time.
 
-Theo semantics của JWT, resource server kiểm tra thời gian hiện tại so với nbf và exp. Một số thư viện hỗ trợ **clock tolerance/leeway** để bù sai lệch nhỏ giữa issuer và verifier.
+Under JWT semantics, the resource server compares the current time against `nbf` and `exp`. Some libraries support **clock tolerance/leeway** to absorb small discrepancies between issuer and verifier.
 
-### Ví dụ
+### Example
 
-Issuer phát token:
+An issuer issues a token:
 
 ~~~json
 {
@@ -125,335 +125,335 @@ Issuer phát token:
 }
 ~~~
 
-Nếu resource server chạy nhanh hơn issuer 45 giây, nó có thể thấy token chưa đến nbf ngay sau khi token vừa được phát hành. Nếu server chạy chậm, nó có thể chấp nhận token sau exp theo thời gian thực của issuer.
+If the resource server runs 45 seconds ahead of the issuer, it may consider the token not yet at `nbf` right after issuance. If the server runs behind, it may accept the token past `exp` relative to the issuer's actual time.
 
-### Chọn leeway
+### Choosing Leeway
 
-- Đồng bộ clock trước, dùng leeway chỉ để hấp thụ sai lệch nhỏ còn lại.
-- Chọn tolerance dựa trên số liệu offset thực tế và mức rủi ro.
-- Không dùng leeway lớn để che giấu NTP hỏng hoặc host không đồng bộ.
-- Áp dụng nhất quán cho nbf và exp; cân nhắc kiểm tra iat ở profile ứng dụng.
-- Không kéo dài lifetime token chỉ vì node có clock sai.
-- Theo dõi số lần token bị từ chối do thời gian và so sánh giữa node.
+- Synchronize clocks first; use leeway only to absorb small residual discrepancies.
+- Choose tolerance based on measured offset metrics and risk level.
+- Do not use large leeway to mask broken NTP or unsynchronized hosts.
+- Apply consistently to `nbf` and `exp`; consider checking `iat` in the application profile.
+- Do not extend token lifetimes just because nodes have bad clocks.
+- Track token rejections due to time and compare across nodes.
 
-Leeway là một phần của cửa sổ chấp nhận credential. Nếu cho phép sai lệch 2 phút, token có thể được chấp nhận sớm hoặc muộn thêm khoảng thời gian tương ứng theo cách thư viện định nghĩa. Hãy đọc semantics cụ thể của thư viện đang dùng.
+Leeway is part of the credential acceptance window. Allowing a 2-minute skew means a token may be accepted earlier or later by the corresponding margin as defined by the library. Read the exact semantics of the library in use.
 
-### Xác minh JWT vẫn phải đầy đủ
+### JWT Verification Must Still Be Complete
 
-Clock hợp lý không thay thế xác minh chữ ký. Resource server vẫn phải kiểm tra thuật toán, key, issuer, audience, thời hạn và quyền. Không decode token rồi tin exp hoặc sub khi chưa xác minh chữ ký.
+Reasonable clocks do not replace signature verification. Resource servers must still check algorithm, key, issuer, audience, expiration, and permissions. Never decode a token and trust `exp` or `sub` without verifying the signature.
 
-## 6. Clock skew trong OAuth 2.0 và OpenID Connect
+## 6. Clock Skew in OAuth 2.0 and OpenID Connect
 
-OAuth/OIDC dùng nhiều timestamp và nonce/state có vòng đời khác nhau:
+OAuth/OIDC uses multiple timestamps and nonces/states with different lifecycles:
 
-- Authorization code có thời hạn ngắn và thường dùng một lần.
-- Access token có thời điểm hết hạn.
-- ID token có iat và exp, đôi khi có auth_time.
-- Refresh token có chính sách lifetime/rotation riêng.
-- OIDC nonce và OAuth state liên kết request với callback, không thay thế kiểm tra thời gian hoặc replay.
+- Authorization codes have short lifetimes and are typically single-use.
+- Access tokens have expiration times.
+- ID tokens contain `iat` and `exp`, and sometimes `auth_time`.
+- Refresh tokens have separate lifetime/rotation policies.
+- OIDC `nonce` and OAuth `state` bind requests to callbacks, and do not replace time or replay checks.
 
-### Các lỗi có thể gặp
+### Potential Errors
 
-- Backend từ chối ID token vì iat có vẻ nằm trong tương lai.
-- Resource server từ chối access token sớm do clock chạy nhanh.
-- Một node chấp nhận token đã hết hạn vì clock chạy chậm.
-- Authorization code hết hạn ở token endpoint nhưng client nghĩ vẫn còn hiệu lực.
-- Callback hợp lệ bị lỗi ngẫu nhiên khi các node xử lý có clock lệch khác nhau.
+- The backend rejects an ID token because `iat` appears to be in the future.
+- A resource server rejects an access token early due to a fast clock.
+- A node accepts an expired token because its clock runs slow.
+- An authorization code expires at the token endpoint while the client thinks it is still valid.
+- Valid callbacks fail intermittently when handling nodes have differing clock skew.
 
-### Thiết kế
+### Design
 
-- Đồng bộ thời gian trên browser-facing backend, callback handler, authorization server và resource server.
-- Kiểm tra token tại server bằng thư viện OIDC/OAuth đã được kiểm chứng.
-- Dùng thời hạn code/token ngắn theo threat model, nhưng bảo đảm hạ tầng clock đáp ứng.
-- Không tái sử dụng authorization code nếu đổi code thất bại; xử lý retry theo protocol.
-- Lưu state/nonce theo session và kiểm tra đúng request, không chỉ dựa trên timestamp.
-- Ghi reason code và node ID để xác định lỗi do clock hay do token.
+- Synchronize time across browser-facing backends, callback handlers, authorization servers, and resource servers.
+- Validate tokens server-side using vetted OIDC/OAuth libraries.
+- Use short code/token lifetimes per the threat model, ensuring clock infrastructure can support them.
+- Do not reuse an authorization code if code exchange fails; handle retries per protocol.
+- Store `state`/`nonce` per session and verify against the exact request rather than relying solely on timestamps.
+- Log reason codes and node IDs to distinguish clock errors from token errors.
 
-## 7. Clock skew và chứng chỉ số
+## 7. Clock Skew and Digital Certificates
 
-X.509 certificate có khoảng hiệu lực:
+X.509 certificates have a validity period:
 
-- notBefore: chứng chỉ bắt đầu có hiệu lực.
-- notAfter: chứng chỉ hết hiệu lực.
+- `notBefore`: when the certificate becomes valid.
+- `notAfter`: when the certificate expires.
 
-TLS client/server kiểm tra thời gian hiện tại so với khoảng này. Nếu client chạy nhanh, chứng chỉ mới có thể bị coi là chưa có hiệu lực. Nếu client chạy chậm, chứng chỉ hết hạn có thể vẫn được chấp nhận theo clock sai.
+TLS clients/servers check current time against this range. If a client runs fast, a newly issued certificate may be deemed not yet valid. If a client runs slow, an expired certificate may still be accepted due to the wrong clock.
 
-### Ví dụ
+### Example
 
-Một chứng chỉ được CA cấp với notBefore lúc 12:00 UTC. Một node có đồng hồ sớm hơn 90 giây có thể từ chối chứng chỉ mới khi handshake xảy ra ngay sau thời điểm cấp.
+A CA issues a certificate with `notBefore` at 12:00 UTC. A node whose clock is 90 seconds fast may reject the new certificate when a handshake occurs immediately after issuance.
 
-### Biện pháp
+### Mitigations
 
-- Đồng bộ thời gian trên host, container node và thiết bị TLS termination.
-- Theo dõi certificate expiry và cảnh báo trước hạn.
-- Khi triển khai certificate mới, cân nhắc khoảng overlap hợp lý giữa chứng chỉ cũ và mới.
-- Không đặt notBefore quá xa trong tương lai chỉ để bù clock skew nếu không có lý do PKI rõ ràng.
-- Không bỏ qua kiểm tra validity để khắc phục lỗi đồng hồ.
-- Xác minh chain, hostname, EKU, key usage và trạng thái thu hồi theo policy.
+- Synchronize time across hosts, container nodes, and TLS termination devices.
+- Monitor certificate expiry and alert before expiration.
+- When deploying new certificates, consider a reasonable overlap window between old and new certificates.
+- Do not set `notBefore` unnecessarily far in the past just to compensate for clock skew without a clear PKI reason.
+- Do not bypass validity checks to fix clock errors.
+- Verify chain, hostname, EKU, key usage, and revocation status per policy.
 
-Certificate overlap xử lý chuyển đổi vòng đời, còn clock tolerance xử lý sai số thời gian; hai biện pháp không thay thế nhau.
+Certificate overlap handles lifecycle transitions, whereas clock tolerance handles time discrepancies; the two controls do not replace each other.
 
-## 8. Clock skew trong TOTP và MFA
+## 8. Clock Skew in TOTP and MFA
 
-Time-based One-Time Password (TOTP, RFC 6238) tính mã từ secret và time counter chia thời gian thành các bước cố định, thường là 30 giây theo cấu hình phổ biến. Authenticator và server phải có thời gian đủ gần nhau để sinh cùng mã trong cửa sổ được chấp nhận.
+Time-based One-Time Passwords (TOTP, RFC 6238) compute codes from a secret and a time counter that divides time into fixed steps, commonly 30 seconds in typical configurations. The authenticator and server must have sufficiently close clocks to generate the same code within the accepted window.
 
-### Tại sao lệch giờ gây lỗi?
+### Why Does Skew Cause Failures?
 
-Nếu điện thoại chạy nhanh hoặc chậm nhiều bước, mã người dùng nhìn thấy có thể không khớp với bước mà server đang kiểm tra. Người dùng có thể nhập đúng mã được app hiển thị nhưng login vẫn thất bại.
+If a phone runs ahead or behind by multiple steps, the code the user sees may not match the step the server is checking. Users may enter the exact code displayed in their app and still fail to log in.
 
-### Cửa sổ chấp nhận
+### Acceptance Window
 
-Server có thể kiểm tra step hiện tại và một số step lân cận để hấp thụ sai lệch nhỏ. Cửa sổ càng rộng thì trải nghiệm càng dễ chịu, nhưng khoảng thời gian một mã có thể được chấp nhận càng dài.
+The server may check the current step and a few adjacent steps to absorb minor skew. A wider window improves usability, but lengthens the period during which a code remains acceptable.
 
-Thiết kế an toàn:
+Secure design:
 
-- Đồng bộ thời gian server bằng nguồn đáng tin.
-- Giữ cửa sổ TOTP nhỏ theo threat model và cấu hình đã kiểm thử.
-- Giới hạn số lần thử và rate limit theo account/device/risk.
-- Không cho phép dùng lại một mã đã chấp nhận trong cùng step nếu policy yêu cầu chống replay.
-- Theo dõi lỗi TOTP theo node, vùng và loại thiết bị.
-- Cung cấp hướng dẫn sửa thời gian tự động trên authenticator thay vì nới cửa sổ vô hạn.
+- Synchronize server time with trusted sources.
+- Keep the TOTP window small per the threat model and tested configuration.
+- Limit attempts and rate-limit per account/device/risk.
+- Disallow reusing an already-accepted code within the same step if policy requires replay protection.
+- Monitor TOTP failures by node, region, and device type.
+- Provide instructions to enable automatic time correction on authenticators rather than widening the window indefinitely.
 
-### TOTP và HOTP
+### TOTP and HOTP
 
-HOTP dùng counter tăng dần thay vì thời gian. Clock skew không ảnh hưởng trực tiếp đến HOTP như TOTP, nhưng server và authenticator phải quản lý counter đồng bộ; một cửa sổ look-ahead quá rộng cũng có thể tăng rủi ro dò mã.
+HOTP uses an incrementing counter instead of time. Clock skew does not directly affect HOTP as it does TOTP, though server and authenticator must keep counters synchronized; an overly wide look-ahead window can also increase code-guessing risk.
 
-## 9. Clock skew trong Kerberos và giao thức xác thực dựa trên timestamp
+## 9. Clock Skew in Kerberos and Timestamp-Based Authentication Protocols
 
-Kerberos dùng timestamp trong authenticator để chống replay. Client và KDC/service cần đồng hồ đủ gần nhau. Nhiều triển khai có cấu hình maximum clock skew; một số môi trường mặc định khoảng vài phút, nhưng giá trị chính xác phụ thuộc implementation và policy.
+Kerberos uses timestamps inside authenticators to prevent replay. Clients and KDCs/services require sufficiently close clocks. Many implementations configure a maximum clock skew; some environments default to a few minutes, though exact values depend on implementation and policy.
 
-Nếu lệch vượt ngưỡng, request có thể bị từ chối với lỗi clock skew. Nếu nới ngưỡng quá lớn, attacker có thêm thời gian để phát lại authenticator bị lấy cắp, tùy cơ chế cache và replay detection.
+If skew exceeds the threshold, requests may be rejected with a clock skew error. Widening the threshold too much gives attackers more time to replay stolen authenticators, depending on caching and replay detection mechanisms.
 
-Biện pháp:
+Mitigations:
 
-- Đồng bộ client, KDC và service.
-- Giữ maximum skew theo tiêu chuẩn/policy của môi trường.
-- Không tắt replay cache để chữa lỗi lệch giờ.
-- Kiểm tra trạng thái NTP và thời gian của VM/domain controller.
-- Ghi log có node, principal và thời điểm; không ghi secret ticket.
+- Synchronize clients, KDCs, and services.
+- Keep maximum skew aligned with environment standards/policies.
+- Never disable the replay cache to work around clock skew errors.
+- Check NTP status and clock health on VMs and domain controllers.
+- Log node, principal, and timestamp; do not log ticket secrets.
 
-Các giao thức ký request như AWS-style signed requests hoặc HTTP Message Signatures cũng có thể dùng timestamp để giới hạn freshness. Cần tuân theo profile của giao thức, không suy ra một cửa sổ chấp nhận chung cho mọi hệ thống.
+Request signing protocols such as AWS-style signed requests or HTTP Message Signatures can also use timestamps to bound freshness. Follow each protocol's profile rather than assuming a single universal acceptance window for all systems.
 
-## 10. Timestamp và chống replay
+## 10. Timestamps and Replay Protection
 
-Timestamp thường được dùng để giới hạn thời gian một request đã ký còn hợp lệ. Tuy nhiên, timestamp đơn lẻ không bảo đảm request chỉ được dùng một lần.
+Timestamps are often used to limit how long a signed request remains valid. However, a timestamp alone does not guarantee a request can only be used once.
 
-### Ví dụ request signing
+### Request Signing Example
 
-Client ký method, path, body digest và timestamp. Server chấp nhận nếu timestamp nằm trong cửa sổ cho phép. Nếu attacker lấy được request đã ký và gửi lại trong cửa sổ đó, chữ ký vẫn hợp lệ trừ khi có cơ chế chống replay bổ sung.
+A client signs the method, path, body digest, and timestamp. The server accepts the request if the timestamp falls within the allowed window. If an attacker captures the signed request and replays it within that window, the signature remains valid unless additional anti-replay controls exist.
 
-### Các lớp bảo vệ
+### Defense Layers
 
-- Timestamp hoặc creation time có cửa sổ freshness nhỏ.
-- Nonce hoặc request ID duy nhất.
-- Replay cache lưu nonce đã dùng trong suốt cửa sổ chấp nhận.
-- Idempotency key cho hành động nghiệp vụ có thể retry.
-- Ràng buộc chữ ký với method, path, body và các header quan trọng.
-- Giới hạn audience/service nhận.
-- Xác thực sender bằng key/certificate phù hợp.
+- Timestamps or creation times with a narrow freshness window.
+- Nonces or unique request IDs.
+- A replay cache storing used nonces throughout the acceptance window.
+- Idempotency keys for business actions that may be retried.
+- Binding the signature to the method, path, body, and critical headers.
+- Restricting the receiving audience/service.
+- Authenticating the sender using an appropriate key/certificate.
 
-Nonce store cần xử lý atomicity và race condition. Nếu hai node cùng nhận nonce lần đầu gần như đồng thời, một hệ thống cache không nhất quán có thể cho cả hai request đi qua. Với thao tác nhạy cảm, cần một cơ chế lưu/claim nonce có tính nguyên tử trên phạm vi các node.
+The nonce store must handle atomicity and race conditions. If two nodes receive the same nonce for the first time nearly simultaneously, an inconsistent cache might let both requests pass. For sensitive actions, an atomic mechanism to store/claim nonces across nodes is required.
 
-### Đừng nhầm idempotency với authentication
+### Do Not Confuse Idempotency With Authentication
 
-Idempotency key giúp ngăn xử lý nghiệp vụ lặp khi client retry. Nó không chứng minh caller là ai và không thay thế chữ ký, token hoặc authorization. Một attacker có thể tự tạo idempotency key nếu API không xác thực request.
+An idempotency key prevents duplicate business processing when a client retries. It does not prove who the caller is and does not replace signatures, tokens, or authorization. An attacker could generate their own idempotency key if the API does not authenticate requests.
 
-## 11. Clock skew trong session và token lifecycle
+## 11. Clock Skew in Session and Token Lifecycles
 
-Session có thể được quản lý bằng timestamp server-side hoặc token tự chứa.
+Sessions can be managed via server-side timestamps or self-contained tokens.
 
-### Server-side session
+### Server-Side Sessions
 
-Session store thường lưu created_at, last_seen_at, expires_at hoặc thời điểm hết hạn idle. Nếu nhiều app node có clock lệch, node này có thể coi session hết hạn trong khi node khác còn chấp nhận.
+Session stores typically record `created_at`, `last_seen_at`, `expires_at`, or idle expiration timestamps. If multiple app nodes have skewed clocks, one node may consider a session expired while another still accepts it.
 
-Biện pháp:
+Mitigations:
 
-- Đồng bộ clock trên mọi node.
-- Dùng một nguồn thời gian nhất quán ở session store khi phù hợp.
-- Với timeout duration, dùng monotonic clock trong process để đo elapsed time.
-- Với session state chia sẻ, quy định rõ timestamp và clock authority.
-- Tránh cập nhật last_seen_at theo request nền vô hạn.
+- Synchronize clocks across all nodes.
+- Use a single consistent time source at the session store when appropriate.
+- For timeout durations, use monotonic clocks in-process to measure elapsed time.
+- For shared session state, clearly define timestamps and clock authority.
+- Avoid endlessly extending `last_seen_at` on background requests.
 
-### JWT và refresh token
+### JWTs and Refresh Tokens
 
-JWT access token thường tự chứa thời điểm hết hạn. Refresh token thường được quản lý trong database hoặc authorization server với trạng thái rotation/revocation. Nếu node dùng clock khác nhau, access token có thể bị chấp nhận không đồng nhất; nếu refresh token được kiểm tra theo timestamp, vấn đề tương tự có thể xảy ra.
+JWT access tokens are typically self-contained with expiration timestamps. Refresh tokens are usually managed in a database or authorization server with rotation/revocation state. If nodes have different clocks, access tokens may be accepted inconsistently; if refresh tokens are validated against timestamps, similar issues arise.
 
-Không cộng leeway ở mọi tầng một cách độc lập. Nếu gateway, resource server và cache đều thêm tolerance, tổng cửa sổ chấp nhận có thể lớn hơn dự kiến. Tài liệu hóa clock policy thống nhất và kiểm thử end-to-end.
+Do not add leeway independently at every tier. If the gateway, resource server, and cache each add tolerance, the combined acceptance window can become larger than intended. Document a unified clock policy and test end-to-end.
 
-## 12. Timezone, daylight saving và leap second
+## 12. Timezones, Daylight Saving, and Leap Seconds
 
-### Timezone không phải clock synchronization
+### Timezones Are Not Clock Synchronization
 
-UTC+7 và UTC là hai cách biểu diễn cùng một thời điểm với offset khác nhau. Việc đổi timezone không làm đồng hồ chính xác hơn. Dùng UTC/Unix time cho protocol timestamp; chỉ chuyển sang timezone địa phương khi hiển thị.
+UTC+7 and UTC represent the same instant with different offsets. Changing a timezone does not make a clock more accurate. Use UTC/Unix time for protocol timestamps; convert to local timezone only for display.
 
-### Daylight saving time
+### Daylight Saving Time
 
-Daylight saving làm giờ địa phương nhảy tiến/lùi ở một số khu vực. Nếu ứng dụng lưu hoặc so sánh giờ địa phương thay vì instant UTC, có thể xuất hiện timestamp trùng hoặc không tồn tại. Không dùng local time để kiểm tra exp, certificate validity hoặc TOTP.
+Daylight saving causes local time to jump forward or backward in certain regions. If an application stores or compares local time instead of UTC instants, duplicate or nonexistent timestamps can occur. Never use local time to check `exp`, certificate validity, or TOTP.
 
-### Leap second và leap smear
+### Leap Seconds and Leap Smear
 
-Leap second có thể được xử lý khác nhau giữa hệ điều hành, time service và cloud provider. Một số nhà cung cấp dùng leap smear để phân bổ điều chỉnh trong một khoảng thời gian; hai hệ thống dùng cách khác nhau có thể lệch nhau tạm thời.
+Leap seconds may be handled differently across operating systems, time services, and cloud providers. Some providers use leap smear to spread the adjustment over a window; two systems using different approaches can diverge temporarily.
 
-Không tự cộng/trừ một giây trong logic authentication. Dùng time service của nền tảng, thư viện thời gian chuẩn và hiểu chính sách leap handling của các host. Khi triển khai nhiều cloud/region, xác nhận chúng có cách xử lý tương thích.
+Do not manually add/subtract one second in authentication logic. Use platform time services and standard time libraries, and understand host leap-handling policies. When deploying across multiple clouds/regions, confirm compatible handling.
 
-## 13. Clock rollback và time manipulation
+## 13. Clock Rollback and Time Manipulation
 
-Clock rollback xảy ra khi wall clock bị chỉnh lùi. Clock jump forward xảy ra khi đồng hồ nhảy tiến đột ngột. Cả hai đều có thể ảnh hưởng authentication:
+Clock rollback occurs when the wall clock is moved backward. A clock jump forward occurs when the clock leaps ahead abruptly. Both can affect authentication:
 
-- Clock lùi có thể làm token hoặc certificate hết hạn bị coi là còn hiệu lực.
-- Clock tiến có thể làm token/session/certificate hợp lệ bị từ chối.
-- TOTP có thể sinh step cũ hoặc step tương lai.
-- Nonce/replay cache dựa trên timestamp có thể giữ hoặc xóa record sai thời điểm.
-- Audit log có thể xuất hiện sự kiện không theo thứ tự.
-- Job scheduler có thể chạy lặp hoặc bỏ qua công việc.
+- A backward clock can make expired tokens or certificates appear valid.
+- A forward clock can cause valid tokens, sessions, or certificates to be rejected.
+- TOTP can generate past or future steps.
+- Timestamp-based nonce/replay caches may retain or evict records at the wrong times.
+- Audit logs may contain out-of-order events.
+- Job schedulers may run jobs repeatedly or skip them.
 
-### Phòng vệ
+### Defenses
 
-- Phát hiện thay đổi wall clock vượt ngưỡng và phát cảnh báo.
-- Dùng monotonic clock cho timeout và retry.
-- Không cho ứng dụng tự chỉnh system clock.
-- Giới hạn quyền quản trị time service.
-- Dùng NTS hoặc nguồn thời gian được bảo vệ khi hỗ trợ.
-- Khi clock không đáng tin, từ chối hành động bảo vệ hoặc chuyển sang trạng thái degraded có kiểm soát.
-- Không tự động nới token leeway, certificate check hoặc TOTP window khi thấy nhiều lỗi.
+- Detect wall clock jumps exceeding thresholds and raise alerts.
+- Use monotonic clocks for timeouts and retries.
+- Do not allow applications to alter the system clock.
+- Restrict administrative privileges on time services.
+- Use NTS or protected time sources where supported.
+- When clocks are untrustworthy, reject protected actions or transition to a controlled degraded state.
+- Do not automatically widen token leeway, certificate checks, or TOTP windows upon seeing spikes in errors.
 
-Một clock rollback lớn nên được xem là sự kiện vận hành và có thể là tín hiệu bảo mật. Điều tra nguồn thay đổi trước khi khôi phục dịch vụ.
+A large clock rollback should be treated as an operational event and potentially a security signal. Investigate the source of the change before restoring service.
 
-## 14. Thời gian trong audit và thứ tự sự kiện
+## 14. Time in Audits and Event Ordering
 
-Timestamp giúp tìm kiếm và tương quan sự kiện, nhưng không phải lúc nào cũng đủ để xác định thứ tự chính xác giữa các node. Hai sự kiện có thể được ghi cùng timestamp hoặc lệch nhau vì clock offset và network delay.
+Timestamps aid searching and correlating events, though they are not always sufficient to determine exact ordering across nodes. Two events may be recorded with the same timestamp or out of order due to clock offset and network delay.
 
-Audit nên lưu khi phù hợp:
+Audits should record where appropriate:
 
 - UTC timestamp.
 - Node/region/service ID.
-- Event ID duy nhất.
+- Unique event ID.
 - Correlation/trace ID.
-- Principal, actor, action và kết quả.
+- Principal, actor, action, and outcome.
 - Authentication method/context.
-- Nguồn thời gian hoặc trạng thái đồng bộ nếu phục vụ điều tra.
+- Time source or sync status when useful for investigation.
 
-Không ghi access token, session cookie, password, OTP hoặc private key vào audit. Nếu cần thứ tự nhân quả, dùng event sequence, database commit order, message offset hoặc trace relationship thay vì chỉ so sánh wall clock.
+Do not log access tokens, session cookies, passwords, OTPs, or private keys in audits. When causal ordering is needed, use event sequences, database commit order, message offsets, or trace relationships rather than comparing wall clocks alone.
 
-## 15. Thiết kế clock tolerance có căn cứ
+## 15. Designing Evidence-Based Clock Tolerance
 
-Tolerance là khoảng sai lệch mà hệ thống chấp nhận. Không có một con số chung an toàn cho mọi giao thức.
+Tolerance is the margin of discrepancy a system accepts. There is no single safe number across all protocols.
 
-### Cách chọn
+### How to Choose
 
-1. Đo offset, jitter và uncertainty thực tế của các node/region.
-2. Xác định clock source và mức độ tin cậy.
-3. Xác định credential nào đang được kiểm tra và hậu quả khi chấp nhận sớm/muộn.
-4. Xác định replay window, lifetime và yêu cầu latency.
-5. Chọn tolerance nhỏ nhất đáp ứng vận hành bình thường.
-6. Đặt cảnh báo khi offset tiến gần tolerance.
-7. Kiểm thử với clock nhanh, chậm, nhảy tiến, nhảy lùi và time source outage.
-8. Review sau khi thay đổi hạ tầng hoặc thư viện.
+1. Measure actual offset, jitter, and uncertainty across nodes/regions.
+2. Identify clock sources and their trust levels.
+3. Identify which credential is being checked and the impact of accepting it early/late.
+4. Determine replay windows, lifetimes, and latency requirements.
+5. Select the smallest tolerance that satisfies normal operations.
+6. Set alerts when offset approaches tolerance.
+7. Test with fast clocks, slow clocks, forward jumps, backward jumps, and time source outages.
+8. Review after infrastructure or library changes.
 
-### Ví dụ định hướng, không phải giá trị mặc định
+### Indicative Guidance, Not Default Values
 
-| Cơ chế | Điều cần cân nhắc |
+| Mechanism | Considerations |
 |---|---|
-| JWT exp/nbf | Leeway nhỏ so với token lifetime; xác định rõ thư viện áp dụng cho claim nào |
-| TOTP | Chỉ cho phép số step lân cận giới hạn; ưu tiên sửa clock thiết bị |
-| Kerberos | Theo maximum skew của realm/implementation và replay cache |
-| Signed request | Theo freshness window của protocol, nonce và idempotency |
-| Certificate | Đồng bộ host; xử lý notBefore/expiry đúng PKI, không bỏ validation |
-| Session timeout | Dùng monotonic cho duration; timestamp chia sẻ theo clock authority |
+| JWT `exp`/`nbf` | Small leeway relative to token lifetime; clarify which claims the library applies it to |
+| TOTP | Allow only a limited number of adjacent steps; prioritize fixing device clocks |
+| Kerberos | Follow realm/implementation maximum skew and keep replay cache active |
+| Signed requests | Align with protocol freshness window, nonces, and idempotency |
+| Certificates | Synchronize hosts; enforce `notBefore`/expiry per PKI without skipping validation |
+| Session timeout | Use monotonic clocks for durations; follow clock authority for shared timestamps |
 
-Không đặt tolerance lớn chỉ để che lỗi đồng bộ. Nếu node lệch nhiều hơn giới hạn, cần sửa time service hoặc đưa node ra khỏi traffic bảo vệ.
+Do not set large tolerances just to hide sync errors. If a node drifts beyond limits, fix the time service or remove the node from protected traffic.
 
-## 16. Monitoring và vận hành
+## 16. Monitoring and Operations
 
-Các chỉ số nên theo dõi:
+Metrics to monitor:
 
-- Offset của từng host so với time source.
-- Root dispersion/uncertainty hoặc metric tương đương do time daemon cung cấp.
-- NTP/PTP source reachability và trạng thái synchronization.
-- Clock step/slew event và thay đổi cấu hình time service.
-- Số lần JWT bị từ chối do nbf/exp/iat.
-- Tỷ lệ TOTP thất bại theo region/device.
-- TLS handshake failure do certificate validity.
+- Each host's offset relative to its time source.
+- Root dispersion/uncertainty or equivalent metrics provided by the time daemon.
+- NTP/PTP source reachability and synchronization status.
+- Clock step/slew events and time service configuration changes.
+- Count of JWT rejections due to `nbf`/`exp`/`iat`.
+- TOTP failure rate by region/device.
+- TLS handshake failures due to certificate validity.
 - Kerberos clock skew errors.
-- Request signature rejected do timestamp/freshness.
-- Chênh lệch thời gian giữa issuer và resource server.
+- Request signature rejections due to timestamp/freshness.
+- Time discrepancy between issuers and resource servers.
 
-### Phân tích lỗi
+### Failure Analysis
 
-Khi nhiều request lỗi thời gian:
+When multiple requests fail with time errors:
 
-1. So sánh UTC time và offset của các node liên quan.
-2. Kiểm tra node nào phát hành credential và node nào xác minh.
-3. Kiểm tra time source, reachability, NTP logs và clock step.
-4. So sánh timestamp credential với thời điểm xác minh theo từng node.
-5. Kiểm tra leeway/window đang cấu hình trong từng service.
-6. Đưa node lệch quá mức ra khỏi traffic nếu cần.
-7. Khôi phục đồng bộ, xác minh bằng request thử và theo dõi tỷ lệ lỗi.
+1. Compare UTC time and offsets across involved nodes.
+2. Identify which node issued the credential and which node verified it.
+3. Check time sources, reachability, NTP logs, and clock steps.
+4. Compare credential timestamps against verification time per node.
+5. Inspect leeway/windows configured in each service.
+6. Remove excessively drifted nodes from traffic if necessary.
+7. Restore synchronization, verify with test requests, and monitor error rates.
 
-Không yêu cầu người dùng reset password hoặc đăng ký lại MFA ngay khi chưa xác định lỗi do credential hay do clock.
+Do not ask users to reset passwords or re-enroll MFA before determining whether failures stem from credentials or clocks.
 
-## 17. Kiểm thử clock skew
+## 17. Testing Clock Skew
 
-Kiểm thử trong môi trường cô lập hoặc test harness có khả năng mô phỏng clock. Không chỉnh giờ production để thử.
+Test in isolated environments or test harnesses capable of simulating clocks. Never alter production clocks to test.
 
-| Trường hợp | Kết quả mong đợi |
+| Case | Expected Result |
 |---|---|
-| Issuer và verifier đồng bộ | Token hợp lệ được chấp nhận |
-| Verifier chạy nhanh hơn trong tolerance | Token được xử lý theo leeway đã định |
-| Verifier chạy chậm hơn trong tolerance | Token expiry được xử lý theo leeway đã định |
-| Offset vượt tolerance | Credential bị từ chối và có metric/reason code |
-| Token chưa đến nbf | Bị từ chối |
-| Token đã qua exp | Bị từ chối theo clock policy |
-| iat nằm xa trong tương lai | Bị từ chối nếu profile kiểm tra issued-at plausibility |
-| Certificate chưa tới notBefore | TLS validation từ chối |
-| Certificate đã qua notAfter | TLS validation từ chối |
-| TOTP lệch một step | Kết quả theo cửa sổ nhỏ đã cấu hình |
-| TOTP lệch nhiều step | Bị từ chối và hướng dẫn sửa clock thiết bị |
-| TOTP code đã được dùng lại | Replay protection từ chối nếu policy yêu cầu |
-| Kerberos authenticator lệch quá giới hạn | KDC/service từ chối; replay cache vẫn hoạt động |
-| Signed request timestamp cũ | Bị từ chối |
-| Signed request nonce đã dùng | Bị từ chối hoặc xử lý idempotent theo policy |
-| Clock wall time nhảy lùi | Timeout vẫn không tăng ngược; cảnh báo được phát |
-| Clock wall time nhảy tiến | Credential/session không bị gia hạn ngoài ý muốn |
-| VM suspend rồi resume | Đồng bộ lại và xử lý session/token đúng policy |
-| NTP source không khả dụng | Alert; node xử lý theo degraded policy, không tự nới tolerance |
-| Hai NTP source bất đồng | Phát hiện outlier và không âm thầm chọn nguồn sai |
-| Leap smear khác nhau | Sai lệch được quan sát và nằm trong giới hạn được thiết kế |
-| Nhiều node cùng nhận nonce | Chỉ một request được claim nếu nonce phải dùng một lần |
-| Audit event từ node lệch giờ | Có node/event ID để điều tra thứ tự nhân quả |
+| Issuer and verifier synchronized | Valid tokens are accepted |
+| Verifier fast within tolerance | Tokens are handled per defined leeway |
+| Verifier slow within tolerance | Token expiry is handled per defined leeway |
+| Offset exceeds tolerance | Credential is rejected with metric/reason code |
+| Token before `nbf` | Rejected |
+| Token past `exp` | Rejected per clock policy |
+| `iat` far in the future | Rejected if profile validates issued-at plausibility |
+| Certificate before `notBefore` | TLS validation rejects |
+| Certificate past `notAfter` | TLS validation rejects |
+| TOTP off by one step | Outcome follows configured small window |
+| TOTP off by many steps | Rejected with prompt to fix device clock |
+| TOTP code reused | Replay protection rejects if policy requires |
+| Kerberos authenticator skew exceeds limit | KDC/service rejects; replay cache remains active |
+| Signed request stale timestamp | Rejected |
+| Signed request reused nonce | Rejected or handled idempotently per policy |
+| Wall clock jumps backward | Timeouts do not reverse; alerts are emitted |
+| Wall clock jumps forward | Credentials/sessions are not unintentionally extended |
+| VM suspend then resume | Resynchronizes and handles sessions/tokens per policy |
+| NTP source unavailable | Alert; node follows degraded policy without widening tolerance |
+| Two NTP sources disagree | Outlier detected without silently picking the wrong source |
+| Differing leap smear | Observed discrepancy remains within designed bounds |
+| Multiple nodes receive same nonce | Only one request claims it if nonce must be single-use |
+| Audit events from skewed nodes | Node/event IDs present to investigate causal order |
 
-### Bài tập
+### Exercises
 
-1. Cho issuer phát JWT có lifetime 5 phút và verifier chạy nhanh hơn 30 giây. Giải thích khi nào token có thể bị từ chối sớm.
-2. Cho verifier chạy chậm hơn 60 giây. Phân tích rủi ro khi token đã hết hạn theo issuer nhưng verifier vẫn chấp nhận.
-3. Thiết kế TOTP window nhỏ và giải thích trade-off giữa usability và replay exposure.
-4. Mô phỏng hai node cùng nhận một signed request có nonce giống nhau; xác định vì sao replay cache phải atomic.
-5. Đề xuất dashboard thể hiện offset, synchronization status và authentication failures theo region.
+1. An issuer issues a JWT with a 5-minute lifetime and a verifier runs 30 seconds fast. Explain when the token may be rejected early.
+2. A verifier runs 60 seconds slow. Analyze the risk when a token has expired per the issuer yet the verifier still accepts it.
+3. Design a small TOTP window and explain the trade-off between usability and replay exposure.
+4. Simulate two nodes simultaneously receiving a signed request with the same nonce; explain why the replay cache must be atomic.
+5. Propose a dashboard showing offsets, synchronization status, and authentication failures by region.
 
-## 18. Checklist thiết kế clock cho authentication
+## 18. Clock Design Checklist for Authentication
 
-- [ ] Phân biệt wall clock và monotonic clock.
-- [ ] Dùng UTC cho protocol timestamp; không dùng local timezone để xác minh credential.
-- [ ] Mọi node authentication/resource server có time source được quản lý.
-- [ ] NTP/PTP được cấu hình và giám sát; nguồn thời gian có trust controls.
-- [ ] Có nhiều nguồn độc lập hoặc cơ chế phát hiện outlier khi phù hợp.
-- [ ] Dùng NTS hoặc bảo vệ tương đương khi nền tảng hỗ trợ.
-- [ ] Đo offset, jitter và uncertainty thay vì chỉ nhìn giờ hiển thị.
-- [ ] JWT kiểm tra exp/nbf và các claim thời gian theo profile.
-- [ ] Leeway nhỏ, thống nhất và dựa trên số liệu thực tế.
-- [ ] Certificate validity không bị bỏ qua để chữa lỗi clock.
-- [ ] TOTP window được giới hạn và có rate limit/replay protection.
-- [ ] Kerberos maximum skew và replay cache được giữ đúng policy.
-- [ ] Signed request có freshness, nonce và idempotency phù hợp.
-- [ ] Session duration dùng monotonic clock khi đo elapsed time.
-- [ ] Clock rollback/jump tạo cảnh báo và không tự nới tolerance.
-- [ ] Async job và cache expiry có semantics thời gian được tài liệu hóa.
-- [ ] Audit lưu UTC, node ID và event/correlation ID; không chỉ dựa vào timestamp để sắp thứ tự.
-- [ ] Kiểm thử fast/slow clock, step, suspend/resume, source outage và leap handling.
-- [ ] Có quy trình đưa node lệch quá mức ra khỏi traffic và phục hồi đồng bộ.
+- [ ] Distinguish wall clocks and monotonic clocks.
+- [ ] Use UTC for protocol timestamps; never use local timezones to verify credentials.
+- [ ] Every authentication/resource server node has a managed time source.
+- [ ] NTP/PTP is configured and monitored; time sources have trust controls.
+- [ ] Multiple independent sources or outlier detection mechanisms exist where appropriate.
+- [ ] Use NTS or equivalent protections when supported by the platform.
+- [ ] Measure offset, jitter, and uncertainty rather than just looking at displayed time.
+- [ ] JWT checks `exp`/`nbf` and time claims per profile.
+- [ ] Leeway is small, consistent, and grounded in measured metrics.
+- [ ] Certificate validity is never bypassed to fix clock issues.
+- [ ] TOTP windows are bounded with rate limiting and replay protection.
+- [ ] Kerberos maximum skew and replay caches follow policy.
+- [ ] Signed requests have appropriate freshness, nonces, and idempotency.
+- [ ] Session durations use monotonic clocks when measuring elapsed time.
+- [ ] Clock rollbacks/jumps trigger alerts and never automatically widen tolerance.
+- [ ] Async jobs and cache expiries have documented time semantics.
+- [ ] Audits log UTC, node IDs, and event/correlation IDs; do not rely solely on timestamps for ordering.
+- [ ] Test fast/slow clocks, steps, suspend/resume, source outages, and leap handling.
+- [ ] Maintain procedures to drain excessively drifted nodes from traffic and restore sync.
 
-## Ghi nhớ
+## Key Takeaways
 
-Clock skew là sai lệch thời gian giữa các thành phần và có thể làm token, certificate, TOTP, Kerberos, session hoặc signed request bị từ chối sai hoặc được chấp nhận quá lâu. Dùng UTC wall clock cho thời điểm credential; dùng monotonic clock cho duration. Đồng bộ bằng time source được quản lý, giám sát offset và không coi timezone là giải pháp.
+Clock skew is time discrepancy between components and can cause tokens, certificates, TOTP, Kerberos, sessions, or signed requests to be wrongly rejected or accepted for too long. Use UTC wall clocks for credential timestamps; use monotonic clocks for durations. Synchronize with managed time sources, monitor offsets, and never treat timezones as a fix.
 
-Clock tolerance phải nhỏ, thống nhất và dựa trên số liệu. JWT vẫn cần xác minh chữ ký; TOTP và signed request vẫn cần giới hạn replay; certificate validity không được bỏ qua. Khi thời gian không đáng tin, điều tra và phục hồi time service thay vì mở rộng cửa sổ chấp nhận credential.
+Clock tolerances must be small, consistent, and evidence-based. JWTs still need signature verification; TOTP and signed requests still need replay limits; certificate validity must never be skipped. When time is untrustworthy, investigate and restore the time service rather than widening credential acceptance windows.

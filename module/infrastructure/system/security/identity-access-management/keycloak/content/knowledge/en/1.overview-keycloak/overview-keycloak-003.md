@@ -1,214 +1,214 @@
-# Đăng nhập một lần, xác thực và phân quyền trong hệ thống
+# Single Sign-On, Authentication, and Authorization in the System
 
-Một nhân viên mở cổng nhân sự, xem hóa đơn rồi truy cập hệ thống hỗ trợ khách hàng. Cả ba ứng dụng có thể dùng Keycloak làm điểm đăng nhập tập trung. Người dùng thường chỉ nhập thông tin xác thực ở lần đầu, nhưng quyền xem hồ sơ nhân sự, duyệt hóa đơn hay xử lý yêu cầu hỗ trợ vẫn phải được xét riêng trong từng ứng dụng.
+An employee opens the HR portal, views invoices, and then accesses the customer support system. All three applications can use Keycloak as a centralized login point. Users typically only enter credentials the first time, yet permissions to view HR records, approve invoices, or handle support tickets must still be evaluated independently in each application.
 
-Để thiết kế đúng, cần tách ba câu hỏi: **người gọi là ai**, **có cần xác thực lại hay không** và **người gọi được thực hiện thao tác nào trên tài nguyên nào**. Keycloak giúp tập trung danh tính và chính sách đăng nhập; các ứng dụng và API tiếp tục chịu trách nhiệm thực thi quyền truy cập của chúng.
+To design this properly, you need to separate three questions: **who the caller is**, **whether re-authentication is required**, and **which action the caller may perform on which resource**. Keycloak helps centralize identities and login policies; applications and APIs remain responsible for enforcing their own access permissions.
 
-## 1. Ba khái niệm có quan hệ nhưng khác trách nhiệm
+## 1. Three Related Concepts with Distinct Responsibilities
 
-| Khái niệm | Câu hỏi cần trả lời | Ví dụ trong hệ thống |
+| Concept | Question to answer | System example |
 | --- | --- | --- |
-| Xác thực — authentication | Người dùng hoặc dịch vụ có chứng minh được danh tính không? | Nhân viên đăng nhập bằng mật khẩu và OTP tại Keycloak |
-| Đăng nhập một lần — Single Sign-On, SSO | Kết quả xác thực trước có thể được dùng cho một ứng dụng khác trong phạm vi tin cậy không? | Mở ứng dụng hóa đơn sau khi đã đăng nhập cổng nhân sự |
-| Phân quyền — authorization | Danh tính này có được phép làm thao tác hiện tại trên tài nguyên cụ thể không? | Chỉ người có quyền duyệt và đúng đơn vị mới được duyệt hóa đơn |
+| Authentication | Can the user or service prove its identity? | Employee logs in with password and OTP at Keycloak |
+| Single Sign-On — SSO | Can a prior authentication result be reused for another application within a trust scope? | Opening the invoicing app after already logging into the HR portal |
+| Authorization | Is this identity permitted to perform the current action on a specific resource? | Only users with approval rights in the right unit may approve an invoice |
 
-Xác thực thành công không tạo ra quyền truy cập mọi nơi. SSO cũng không có nghĩa là tất cả ứng dụng dùng một cookie, một token hay một tập quyền giống nhau.
+Successful authentication does not grant access everywhere. SSO also does not mean all applications share a single cookie, a single token, or an identical set of permissions.
 
-Ví dụ, Lan đã đăng nhập thành công và có quyền `invoice-view`. Khi Lan gọi thao tác duyệt hóa đơn, API vẫn phải từ chối nếu thiếu `invoice-approve`, dù phiên SSO còn hiệu lực.
+For example, Lan logged in successfully and has the `invoice-view` permission. When Lan calls the approve-invoice operation, the API must still reject it if `invoice-approve` is missing, even while the SSO session remains valid.
 
-## 2. Keycloak đứng ở đâu trong kiến trúc?
+## 2. Where Does Keycloak Sit in the Architecture?
 
-Trong một tích hợp OIDC thông thường, Keycloak đóng vai trò OpenID Provider và authorization server. Ứng dụng tương tác với Keycloak dưới danh tính client đã đăng ký. API bảo vệ tài nguyên nhận access token và thực hiện kiểm tra phù hợp trước khi cho truy cập. Với SAML, ứng dụng tích hợp như một Service Provider và nhận assertion theo giao thức tương ứng.
+In a typical OIDC integration, Keycloak acts as the OpenID Provider and authorization server. Each application interacts with Keycloak under a registered client identity. The resource-protecting API receives an access token and performs appropriate validation before granting access. With SAML, the application integrates as a Service Provider and receives protocol assertions.
 
-Keycloak hỗ trợ OAuth 2.0, OpenID Connect và SAML để tích hợp ứng dụng thuộc nhiều nền tảng. Việc đăng ký client và bật hỗ trợ giao thức trong ứng dụng là hai phần riêng của tích hợp. Xem [hướng dẫn tích hợp ứng dụng và dịch vụ của Keycloak](https://www.keycloak.org/securing-apps/overview).
+Keycloak supports OAuth 2.0, OpenID Connect, and SAML for integrating applications across many platforms. Registering a client and enabling protocol support in the application are two separate parts of the integration. See [Keycloak Securing Applications and Services](https://www.keycloak.org/securing-apps/overview).
 
 ```mermaid
 flowchart LR
-    U[Người dùng và trình duyệt] --> A[Ứng dụng nhân sự]
-    U --> B[Ứng dụng hóa đơn]
-    A <-->|OIDC hoặc SAML| K[Keycloak]
-    B <-->|OIDC hoặc SAML| K
-    B -->|Access token| R[API hóa đơn]
-    R --> P[Kiểm tra quyền và dữ liệu nghiệp vụ]
+    U[User and browser] --> A[HR application]
+    U --> B[Invoicing application]
+    A <-->|OIDC or SAML| K[Keycloak]
+    B <-->|OIDC or SAML| K
+    B -->|Access token| R[Invoicing API]
+    R --> P[Check permissions and business data]
 ```
 
-Một hệ thống có thể dùng ứng dụng web, ứng dụng di động, công cụ dòng lệnh và các dịch vụ tự động cùng kết nối tới nền tảng danh tính. Mỗi loại client có khả năng bảo vệ credential và cách tương tác khác nhau; không sao chép cấu hình một client sang tất cả loại ứng dụng.
+A system may have web apps, mobile apps, CLI tools, and automated services all connecting to the identity platform. Each client type has different capabilities for protecting credentials and different interaction patterns; do not copy one client configuration across all application types.
 
-Các thành phần cần phân biệt:
+Components to distinguish:
 
-- **Realm**: phạm vi quản lý người dùng, client, role và nhiều chính sách xác thực của Keycloak. SSO giữa các ứng dụng thông thường được thiết kế trong cùng realm; không mặc định lan sang realm khác.
-- **Client**: đăng ký của ứng dụng hoặc dịch vụ với Keycloak, gồm các thông tin như giao thức và địa chỉ chuyển hướng hợp lệ.
-- **Người dùng**: danh tính có thể được quản lý trực tiếp hoặc liên kết với nguồn danh tính khác.
-- **Resource server/API**: nơi giữ dữ liệu và thực thi chính sách truy cập tài nguyên.
+- **Realm**: Keycloak's management scope for users, clients, roles, and many authentication policies. SSO across applications is normally designed within the same realm; it does not extend to other realms by default.
+- **Client**: Registration of an application or service in Keycloak, containing details such as protocol and valid redirect URIs.
+- **User**: Identity managed directly or linked from another identity source.
+- **Resource server/API**: Component holding data and enforcing resource access policies.
 
-## 3. Xác thực: chứng minh danh tính theo chính sách
+## 3. Authentication: Proving Identity According to Policy
 
-Một lần đăng nhập có thể gồm nhiều bước, chẳng hạn nhập mật khẩu, xác nhận OTP, dùng WebAuthn hoặc chuyển tới nhà cung cấp danh tính bên ngoài. Cấu hình cụ thể phụ thuộc chính sách và khả năng được bật trên môi trường đang dùng.
+A login may involve multiple steps, such as entering a password, confirming an OTP, using WebAuthn, or redirecting to an external identity provider. The exact setup depends on the policies and capabilities enabled in the environment.
 
-Keycloak điều phối luồng xác thực và quản lý kết quả theo phiên. Ứng dụng không cần tự thu mật khẩu Keycloak trong một form riêng khi sử dụng luồng chuyển hướng tiêu chuẩn. Điều này giúp giảm số nơi tiếp xúc với credential, nhưng ứng dụng vẫn phải xử lý callback và phiên của chính nó an toàn.
+Keycloak orchestrates the authentication flow and manages the resulting session state. Applications do not need to collect Keycloak passwords in their own form when using standard redirect flows. This reduces the number of places exposed to credentials, though the application must still handle callbacks and its own sessions securely.
 
-Phải phân biệt hai đối tượng được xác thực:
+Two authenticated subjects must be distinguished:
 
-| Đối tượng | Bằng chứng điển hình | Ý nghĩa |
+| Subject | Typical evidence | Meaning |
 | --- | --- | --- |
-| Người dùng | Mật khẩu, OTP, WebAuthn hoặc kết quả từ IdP liên kết | Xác định người đang sử dụng ứng dụng |
-| Client | Client secret hoặc phương thức xác thực client phù hợp | Xác định ứng dụng đang trao đổi với server |
+| User | Password, OTP, WebAuthn, or result from a linked IdP | Identifies the person using the application |
+| Client | Client secret or appropriate client authentication method | Identifies the application communicating with the server |
 
-Client được xác thực thành công không đồng nghĩa có một người dùng vừa đăng nhập. Tác vụ máy với máy có thể sử dụng danh tính dịch vụ và quyền được cấp cho chính dịch vụ đó, không có phiên trình duyệt của con người.
+Successful client authentication does not mean a human user just logged in. Machine-to-machine jobs may use a service identity and permissions granted to the service itself, without a human browser session.
 
-Đồng thời, một phiên đã xác thực bằng mật khẩu chưa chắc đáp ứng yêu cầu của thao tác nhạy cảm. Ví dụ chuyển tiền có thể cần xác thực mới hoặc mức xác thực cao hơn. Khi thiết kế cơ chế step-up, phải gắn yêu cầu của thao tác với bằng chứng mà ứng dụng kiểm chứng được; không chỉ kiểm tra rằng người dùng từng bật MFA.
+At the same time, a session authenticated with a password may not meet the requirements of a sensitive operation. For example, transferring funds might require fresh authentication or a higher authentication level. When designing step-up mechanisms, bind the operation's requirement to verifiable evidence; do not merely check whether the user had MFA enabled at some point.
 
-## 4. SSO hoạt động qua phiên tập trung như thế nào?
+## 4. How Does SSO Work Through a Centralized Session?
 
-Giả sử cổng nhân sự và ứng dụng hóa đơn cùng tin cậy một realm Keycloak.
+Suppose the HR portal and the invoicing application both trust the same Keycloak realm.
 
-### Lần đầu mở cổng nhân sự
+### First Time Opening the HR Portal
 
-1. Người dùng truy cập cổng nhân sự và chưa có phiên ứng dụng.
-2. Cổng chuyển trình duyệt tới endpoint đăng nhập của Keycloak theo giao thức được cấu hình.
-3. Keycloak yêu cầu người dùng hoàn thành xác thực.
-4. Sau khi xác thực thành công, Keycloak thiết lập trạng thái phiên SSO và trả kết quả về client.
-5. Client kiểm chứng phản hồi, hoàn tất trao đổi cần thiết và tạo phiên cục bộ của cổng nhân sự.
+1. The user accesses the HR portal and has no application session yet.
+2. The portal redirects the browser to Keycloak's login endpoint according to the configured protocol.
+3. Keycloak requires the user to complete authentication.
+4. After successful authentication, Keycloak establishes SSO session state and returns the result to the client.
+5. The client verifies the response, completes any necessary exchange, and creates the HR portal's local session.
 
-Với Authorization Code Flow, kết quả trả về trình duyệt là authorization code. Client trao đổi code tại token endpoint; access token và ID token không phải là một giá trị duy nhất dùng thay thế cho nhau.
+With the Authorization Code Flow, the result returned via the browser is an authorization code. The client exchanges the code at the token endpoint; the access token and ID token are not a single interchangeable value.
 
-### Sau đó mở ứng dụng hóa đơn
+### Subsequently Opening the Invoicing Application
 
-1. Ứng dụng hóa đơn chưa có phiên cục bộ nên vẫn bắt đầu yêu cầu đăng nhập riêng tới Keycloak.
-2. Khi trình duyệt tới Keycloak, server có thể nhận ra phiên SSO còn hợp lệ.
-3. Nếu chính sách và yêu cầu hiện tại cho phép, Keycloak hoàn tất đăng nhập mà không yêu cầu nhập lại credential.
-4. Ứng dụng hóa đơn kiểm chứng kết quả rồi thiết lập phiên cục bộ của chính nó.
+1. The invoicing application has no local session yet, so it still initiates its own login request to Keycloak.
+2. When the browser reaches Keycloak, the server may recognize an active, valid SSO session.
+3. If current policies and request parameters allow, Keycloak completes the login without prompting for credentials again.
+4. The invoicing application verifies the result and then establishes its own local session.
 
-**SSO tái sử dụng trạng thái xác thực tại điểm danh tính trung tâm.** Ứng dụng thứ hai vẫn tham gia giao thức và có phiên riêng. Không cần chia sẻ cookie phiên của cổng nhân sự cho ứng dụng hóa đơn.
+**SSO reuses authentication state at the central identity point.** The second application still participates in the protocol and maintains its own session. There is no need to share the HR portal's session cookie with the invoicing application.
 
 ```mermaid
 sequenceDiagram
-    participant U as Trình duyệt
-    participant A as Cổng nhân sự
+    participant U as Browser
+    participant A as HR portal
     participant K as Keycloak
-    participant B as Ứng dụng hóa đơn
-    U->>A: Truy cập lần đầu
-    A-->>U: Chuyển tới Keycloak
-    U->>K: Yêu cầu đăng nhập
-    K-->>U: Yêu cầu xác thực
-    U->>K: Hoàn tất xác thực
-    K-->>U: Kết quả về client A
+    participant B as Invoicing app
+    U->>A: Initial access
+    A-->>U: Redirect to Keycloak
+    U->>K: Login request
+    K-->>U: Authentication prompt
+    U->>K: Complete authentication
+    K-->>U: Result for client A
     U->>A: Callback
-    A-->>U: Phiên ứng dụng A
-    U->>B: Mở ứng dụng B
-    B-->>U: Chuyển tới Keycloak
-    U->>K: Yêu cầu đăng nhập, có phiên SSO
-    K-->>U: Kết quả về client B nếu chính sách cho phép
+    A-->>U: Application A session
+    U->>B: Open application B
+    B-->>U: Redirect to Keycloak
+    U->>K: Login request with SSO session
+    K-->>U: Result for client B if policy allows
     U->>B: Callback
-    B-->>U: Phiên ứng dụng B
+    B-->>U: Application B session
 ```
 
-Có phiên SSO không bảo đảm luôn bỏ qua mọi tương tác. Người dùng có thể phải xác thực lại, chấp thuận yêu cầu, thực hiện required action hoặc đáp ứng mức xác thực mới. Phiên hết hạn và các hạn chế của trình duyệt cũng ảnh hưởng trải nghiệm; đặc biệt, không đánh đồng chuyển hướng đăng nhập thông thường với silent SSO trong iframe.
+Having an SSO session does not guarantee skipping every interaction. The user might have to re-authenticate, grant consent, complete a required action, or satisfy a new authentication level. Expired sessions and browser restrictions also affect the experience; in particular, do not equate standard login redirects with silent SSO inside an iframe.
 
-## 5. Ba vòng đời cần quản lý riêng
+## 5. Three Lifecycles That Must Be Managed Separately
 
-| Thành phần | Vai trò | Điều không nên suy ra |
+| Component | Role | What must not be assumed |
 | --- | --- | --- |
-| Phiên SSO tại Keycloak | Giữ trạng thái đăng nhập trung tâm và quan hệ với các client | Phiên này còn thì mọi API đều cho phép truy cập |
-| Phiên cục bộ của ứng dụng | Ghi nhận trạng thái của người dùng trong một ứng dụng | Xóa cookie ứng dụng chắc chắn đã kết thúc SSO |
-| Token | Mang bằng chứng danh tính hoặc quyền truy cập theo loại token | Token hết hạn đồng nghĩa người dùng phải nhập lại mật khẩu ngay |
+| Keycloak SSO session | Holds central login state and client associations | While this exists, all APIs permit access |
+| Application local session | Records user state inside a single application | Deleting the app cookie definitely ended SSO |
+| Token | Carries identity or access evidence by token type | Token expiration means the user must re-enter a password immediately |
 
-Phiên SSO có thể còn trong khi access token đã hết hạn. Tùy luồng và cấu hình, client có thể lấy token mới bằng cơ chế thích hợp. Ngược lại, một JWT access token đã phát hành có thể vẫn được API chấp nhận đến khi hết hạn nếu API chỉ xác minh cục bộ và không có cơ chế vô hiệu hóa bổ sung.
+The SSO session may still be active while an access token has expired. Depending on the flow and configuration, the client can obtain a new token via the appropriate mechanism. Conversely, an already-issued JWT access token can continue being accepted by an API until expiration if the API only validates locally without an additional invalidation mechanism.
 
-Vì vậy, thiết kế logout phải trả lời rõ: kết thúc phiên ứng dụng nào, phiên Keycloak nào và các client khác được thông báo bằng cách nào. Việc đổi mật khẩu, thu hồi phiên và tác động tới token đã phát hành cần được kiểm chứng theo loại token, chính sách và cách API xác minh.
+Therefore, logout design must answer clearly: which application sessions terminate, which Keycloak session terminates, and how other clients are notified. Password changes, session revocation, and effects on issued tokens must be verified according to token type, policy, and how APIs validate tokens.
 
-Keycloak có cơ chế quản lý phiên, thời hạn phiên/token, cùng role và group. Các cấu hình này phải được đối chiếu với cách ứng dụng sử dụng chúng thay vì coi mọi vòng đời là một. Tham khảo các phần quản lý phiên và role trong [Server Administration Guide](https://www.keycloak.org/docs/latest/server_admin/index.html).
+Keycloak provides mechanisms for managing sessions, session/token lifetimes, as well as roles and groups. These settings must be aligned with how applications consume them rather than treating all lifecycles as one. Refer to the session and role management sections in the [Server Administration Guide](https://www.keycloak.org/docs/latest/server_admin/index.html).
 
-## 6. Phân quyền: từ role đến quyết định trên tài nguyên
+## 6. Authorization: From Roles to Resource-Level Decisions
 
-Keycloak có thể quản lý role cấp realm, role của từng client và group. Các thông tin được đưa vào token phụ thuộc cấu hình và phạm vi được cấp. API phải biết chính xác claim nào mang ý nghĩa gì trong hợp đồng tích hợp của mình.
+Keycloak can manage realm-level roles, client-specific roles, and groups. Which information is placed into tokens depends on configuration and granted scopes. APIs must know exactly what each claim means in their integration contract.
 
-Ví dụ đơn giản:
+Simple example:
 
-| Chủ thể | Quyền | Phạm vi dữ liệu | Hành vi được phép |
+| Principal | Permission | Data scope | Permitted behavior |
 | --- | --- | --- | --- |
-| Nhân viên kế toán | `invoice-view` | Đơn vị được phân công | Đọc hóa đơn của đơn vị |
-| Người duyệt | `invoice-approve` | Đơn vị được phân công, dưới hạn mức | Duyệt hóa đơn phù hợp |
-| Dịch vụ báo cáo | `report-read` | Dữ liệu tổng hợp được cấp | Đọc dữ liệu phục vụ báo cáo |
+| Accounting staff | `invoice-view` | Assigned unit | Read invoices for that unit |
+| Approver | `invoice-approve` | Assigned unit, under limit | Approve eligible invoices |
+| Reporting service | `report-read` | Granted aggregate data | Read data for reporting |
 
-Một role thường chỉ là một phần của quyết định. API còn phải kiểm tra chủ sở hữu, tenant, hạn mức và trạng thái nghiệp vụ. Người có `invoice-approve` của đơn vị A không được duyệt hóa đơn đơn vị B chỉ vì URL chứa một ID hợp lệ.
+A role is usually only one part of the decision. The API must also check ownership, tenant, limits, and business state. Someone holding `invoice-approve` for Unit A must not approve an invoice for Unit B merely because the URL contains a valid ID.
 
 ```text
 approveInvoice(caller, invoice):
-    yêu cầu access token hợp lệ cho API hóa đơn
-    yêu cầu caller có quyền invoice-approve
-    yêu cầu caller được truy cập đơn vị sở hữu invoice
-    yêu cầu invoice đang ở trạng thái chờ duyệt
-    yêu cầu số tiền nằm trong hạn mức caller
-    cho phép thao tác và ghi audit event phù hợp
+    require valid access token for the invoicing API
+    require caller has invoice-approve permission
+    require caller can access the unit owning the invoice
+    require invoice is in pending-approval state
+    require amount is within caller's limit
+    allow operation and record appropriate audit event
 ```
 
-Đây là mã giả mô tả chính sách, không phải mã xác minh token để sao chép trực tiếp vào production. Các điều kiện phải được thực thi tại phía server cho mọi đường truy cập liên quan.
+This is pseudocode describing policy, not token verification code to copy directly into production. Conditions must be enforced server-side across all relevant access paths.
 
-Nếu dùng Keycloak Authorization Services, hệ thống có thêm mô hình tài nguyên, phạm vi và chính sách để tổ chức quyết định quyền. Tuy nhiên, ứng dụng/API vẫn phải tích hợp việc đánh giá và thực thi; bật tính năng tại Keycloak không tự bảo vệ các endpoint chưa được nối vào cơ chế đó.
+If Keycloak Authorization Services is used, the system gains a model of resources, scopes, and policies to organize permission decisions. However, the application/API must still integrate evaluation and enforcement; enabling the feature in Keycloak does not automatically protect endpoints not wired into that mechanism.
 
-## 7. Token và phiên không thay thế việc kiểm tra tại API
+## 7. Tokens and Sessions Do Not Replace API-Side Checks
 
-Trong tích hợp OIDC, cần giữ đúng mục đích của mỗi bằng chứng:
+In an OIDC integration, preserve the proper purpose of each artifact:
 
-- **ID token** hướng tới client để cung cấp kết quả xác thực người dùng. Không sử dụng mặc định như access token để gọi mọi API.
-- **Access token** phục vụ truy cập resource server trong phạm vi được cấp. API phải kiểm tra token theo hợp đồng của mình.
-- **Refresh token**, nếu được cấp cho luồng đó, dùng tại token endpoint để lấy token mới. Không đưa refresh token tới API nghiệp vụ.
+- **ID token** is targeted at the client to deliver the user authentication result. Do not use it by default as an access token to call APIs.
+- **Access token** serves resource server access within granted scopes. APIs must validate the token according to their contract.
+- **Refresh token**, when issued for the flow, is used at the token endpoint to obtain new tokens. Do not send refresh tokens to business APIs.
 
-Với access token dạng JWT, việc giải mã payload chỉ giúp đọc dữ liệu; chưa chứng minh token đáng tin. API cần xác minh chữ ký bằng khóa tin cậy, issuer, audience mong đợi, thời hạn và những ràng buộc liên quan của hồ sơ giao thức. Sau đó mới dùng claim đáng tin làm đầu vào cho quyết định phân quyền.
+For JWT access tokens, decoding the payload only lets you read data; it does not prove the token is trustworthy. The API must verify the signature with a trusted key, the issuer, the expected audience, expiration, and relevant constraints of the protocol profile. Only then should trusted claims be used as inputs to authorization decisions.
 
-Token hợp lệ về mặt mật mã vẫn có thể không đủ quyền cho thao tác. Token được phát hành cho API A cũng không mặc nhiên hợp lệ tại API B. Không dùng một `client_id` xuất hiện trong payload làm bằng chứng rằng audience đã đúng.
+A cryptographically valid token may still lack sufficient permissions for an action. A token issued for API A is also not implicitly valid at API B. Do not use a `client_id` appearing in the payload as proof that the audience is right.
 
-Trường hợp token thiếu, hết hạn hoặc không hợp lệ thường tương ứng lỗi xác thực như HTTP 401. Trường hợp đã xác định danh tính hợp lệ nhưng không đủ quyền thường tương ứng HTTP 403. Cách trả lỗi cuối cùng còn phụ thuộc giao thức và thiết kế API; thông điệp không nên làm lộ token hoặc dữ liệu nhạy cảm.
+Missing, expired, or invalid tokens typically correspond to an authentication error such as HTTP 401. A validly identified principal lacking sufficient permissions typically corresponds to HTTP 403. The final error format depends on the protocol and API design; error messages must not leak tokens or sensitive data.
 
-## 8. Tình huống xuyên suốt: cổng nhân sự và ứng dụng hóa đơn
+## 8. End-to-End Scenario: HR Portal and Invoicing Application
 
-Giả sử Lan thuộc phòng kinh doanh, có quyền xem hồ sơ cá nhân và xem hóa đơn của nhóm. Minh thuộc kế toán và có thêm quyền duyệt hóa đơn trong hạn mức.
+Suppose Lan is in sales, permitted to view personal profiles and view team invoices. Minh is in accounting and also has invoice approval permission within a limit.
 
-| Tình huống | Xác thực/SSO | Kết quả phân quyền mong đợi |
+| Scenario | Authentication / SSO | Expected authorization outcome |
 | --- | --- | --- |
-| Lan mở cổng nhân sự lần đầu | Hoàn tất xác thực theo chính sách | Đọc hồ sơ được phép |
-| Lan mở ứng dụng hóa đơn ngay sau đó | Có thể dùng phiên SSO, không nhập lại credential | Chỉ đọc hóa đơn thuộc phạm vi của Lan |
-| Lan gọi API duyệt hóa đơn | Phiên hoặc token vẫn có thể hợp lệ | Từ chối vì thiếu quyền duyệt |
-| Minh duyệt hóa đơn đơn vị khác | Đã đăng nhập và có role duyệt | Từ chối vì sai phạm vi dữ liệu |
-| Minh duyệt khoản vượt hạn mức | Đã đăng nhập | Yêu cầu quy trình phù hợp hoặc từ chối theo nghiệp vụ |
-| Một token có chữ ký đúng nhưng sai audience gọi API | Có token từ Keycloak | Từ chối ngay ở bước xác minh token |
+| Lan opens HR portal for the first time | Completes authentication per policy | Reads permitted profile |
+| Lan opens invoicing app immediately after | Can use SSO session without re-entering credentials | Reads only invoices within Lan's scope |
+| Lan calls the approve-invoice API | Session or token may still be valid | Denied due to missing approval permission |
+| Minh approves an invoice from another unit | Logged in and holds approval role | Denied due to out-of-scope data |
+| Minh approves an amount above limit | Logged in | Requires appropriate workflow or denied per business rules |
+| A token with valid signature but wrong audience calls API | Token from Keycloak | Rejected immediately at token validation step |
 
-Bảng này thể hiện lợi ích của việc tách lớp: thay đổi trải nghiệm SSO không làm mất kiểm soát truy cập, còn thay đổi quy tắc duyệt hóa đơn không buộc từng ứng dụng xây lại hệ thống mật khẩu.
+This table illustrates the benefit of separation of layers: changing the SSO experience does not break access control, and changing invoice approval rules does not force every application to rebuild its password system.
 
-## 9. Những nhầm lẫn dễ làm hỏng thiết kế
+## 9. Common Confusions That Break Designs
 
-### Chỉ ẩn nút trên giao diện là đã phân quyền
+### Simply Hiding a UI Button Is Authorization
 
-Ẩn nút giúp trải nghiệm rõ hơn, nhưng người gọi vẫn có thể gửi HTTP request trực tiếp. API phải kiểm tra quyền độc lập với giao diện.
+Hiding buttons improves clarity, yet callers can still send direct HTTP requests. APIs must check permissions independently of the UI.
 
-### SSO có nghĩa là chia sẻ một access token giữa mọi ứng dụng
+### SSO Means Sharing One Access Token Across All Applications
 
-Mỗi client có cấu hình và phạm vi riêng. Token phải phù hợp đối tượng nhận và mục đích sử dụng. Việc tái sử dụng token rộng hơn thiết kế làm tăng phạm vi ảnh hưởng khi token bị lộ.
+Each client has its own configuration and scopes. Tokens must match the intended recipient and purpose. Reusing a token more broadly than designed increases the blast radius if a token is exposed.
 
-### Đăng nhập thành công thì được tin mọi claim trong mọi token
+### Successful Login Means Trusting Every Claim in Every Token
 
-Phải kiểm chứng token đúng loại, đúng issuer và đúng nơi nhận trước khi sử dụng claim. Không tin token lấy từ URL tùy ý hoặc chỉ vì payload trông giống dữ liệu của Keycloak.
+You must verify the token's type, issuer, and intended recipient before consuming claims. Do not trust tokens grabbed from arbitrary URLs or merely because the payload resembles Keycloak data.
 
-### Xóa phiên ở Keycloak làm mọi JWT lập tức biến mất
+### Deleting a Session in Keycloak Makes Every JWT Disappear Instantly
 
-Token đã phát hành là dữ liệu mà client có thể còn giữ. Hiệu lực thực tế phụ thuộc thời hạn và cơ chế xác minh/thu hồi. Các thao tác đặc quyền cần thiết kế riêng mức độ cập nhật quyền có thể chấp nhận.
+Issued tokens are data that clients may still hold. Effective validity depends on expiration and validation/revocation mechanisms. Privileged operations need explicit design around acceptable permission freshness.
 
-### Mọi hệ thống dùng Keycloak đều tự có cùng SSO
+### Every System Using Keycloak Automatically Shares the Same SSO
 
-Realm, client, trust relationship, luồng đăng nhập và môi trường trình duyệt đều phải khớp thiết kế. Các realm độc lập không tự chia sẻ phiên chỉ vì chạy trên cùng cụm server.
+Realm, clients, trust relationships, login flows, and browser environments must all align with the design. Independent realms do not automatically share sessions merely because they run on the same server cluster.
 
-## 10. Tự kiểm tra mô hình trước khi cấu hình
+## 10. Pre-Configuration Model Self-Check
 
-Với một ứng dụng bất kỳ, hãy trả lời các câu hỏi sau:
+For any application, answer the following questions:
 
-1. Ai là người dùng, client và API giữ tài nguyên?
-2. Keycloak xác thực người dùng trực tiếp hay liên kết tới IdP khác?
-3. Các ứng dụng nào cùng tham gia phạm vi SSO và bằng chứng tin cậy của chúng là gì?
-4. Ứng dụng tạo phiên cục bộ ở đâu, thời hạn bao lâu và logout tác động tới những phiên nào?
-5. API kỳ vọng issuer, audience và loại token nào?
-6. Quyền nào đến từ role/claim, điều kiện nào chỉ có trong dữ liệu nghiệp vụ?
-7. Quyết định truy cập được thực thi tại vị trí nào ở phía server?
-8. Khi người dùng bị khóa, role bị thu hồi hoặc token bị lộ, mất bao lâu để yêu cầu mới bị từ chối?
+1. Who are the users, clients, and resource-holding APIs?
+2. Does Keycloak authenticate users directly or broker to another IdP?
+3. Which applications participate in the SSO scope and what is their trust evidence?
+4. Where does the application create local sessions, how long do they last, and which sessions does logout affect?
+5. Which issuer, audience, and token type does the API expect?
+6. Which permissions come from roles/claims, and which conditions exist only in business data?
+7. At what server-side point is the access decision enforced?
+8. When a user is locked, a role is revoked, or a token is exposed, how long does it take before new requests are rejected?
 
-Một mô hình đạt yêu cầu phải giải thích được cả trường hợp được phép và bị từ chối. Đặc biệt, cần kiểm chứng tình huống người dùng đã đăng nhập, token còn hợp lệ nhưng truy cập sai tài nguyên: đó là nơi ranh giới giữa xác thực, SSO và phân quyền bộc lộ rõ nhất.
+A sound model must explain both allowed and denied cases. In particular, verify the case where a user is logged in with a valid token yet accesses the wrong resource: that is where the boundary between authentication, SSO, and authorization shows most clearly.

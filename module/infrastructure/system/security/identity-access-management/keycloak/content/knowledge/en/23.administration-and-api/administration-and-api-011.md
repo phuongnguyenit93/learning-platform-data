@@ -1,146 +1,146 @@
-# Audit các thay đổi quản trị cùng người khởi tạo
+# Auditing Administrative Changes and Tracing the Initiator
 
-Khi một quyền bị cấp nhầm, một client đổi redirect URI hoặc một IdP bị thay cấu hình, đội vận hành cần biết ai đã thực hiện, tác động đến tài nguyên nào, lúc nào và kết quả ra sao. Chỉ biết trạng thái cấu hình hiện tại không đủ giải thích lịch sử dẫn đến trạng thái đó.
+When a permission is misassigned, a client's redirect URI changes, or an IdP configuration is altered, operations teams must know who performed the change, which resource was affected, when it happened, and what the result was. Knowing only the current configuration state cannot explain the history that produced it.
 
-Keycloak có **admin events** để ghi nhận hoạt động quản trị qua những giao diện được hỗ trợ. Muốn biến các sự kiện này thành dấu vết điều tra hữu ích, cần phân biệt actor với target, hiểu quyền hạn của bằng chứng và nối được danh tính máy với người khởi tạo ở những hệ thống gọi thay.
+Keycloak provides **admin events** to record administrative activity through supported interfaces. Turning these events into a useful investigative trail requires distinguishing actor from target, understanding the evidentiary limits, and linking machine identities back to human initiators in proxy-calling systems.
 
-Bài học tham chiếu Keycloak 26.8.2, áp dụng cho quản trị thủ công, CLI, pipeline và portal đa nền tảng, không phụ thuộc Java hoặc Spring.
+This lesson references Keycloak 26.8.2 and applies to manual administration, CLI, pipelines, and cross-platform portals, independent of Java or Spring.
 
-## 1. Một bản ghi audit cần trả lời những câu hỏi nào?
+## 1. What Questions Must an Audit Record Answer?
 
-| Câu hỏi | Dữ liệu cần có |
+| Question | Required data |
 |---|---|
-| Thay đổi ở đâu? | Môi trường, deployment/cụm, realm và tenant liên quan nếu có |
-| Danh tính nào gọi thao tác? | User/service account, auth realm, client và nguồn kết nối |
-| Con người hoặc tiến trình nào khởi tạo? | Actor từ portal, pipeline run hoặc tác vụ tự động đã được xác thực |
-| Tài nguyên nào bị tác động? | Loại tài nguyên, ID/đường dẫn và mapping tên tại thời điểm đó |
-| Thao tác gì? | Loại thao tác, request hoặc diff đã được giới hạn |
-| Khi nào? | Thời điểm sự kiện và thời điểm hệ thống audit nhận được |
-| Kết quả gì? | Thành công, lỗi, trạng thái chưa xác định và bằng chứng đối chiếu |
-| Vì sao? | Mã thay đổi hoặc lý do theo quy trình, nếu hệ thống có quản lý |
+| Where did the change happen? | Environment, deployment/cluster, realm, and tenant if applicable |
+| Which identity invoked the operation? | User/service account, auth realm, client, and connection source |
+| Which human or process initiated it? | Authenticated actor from portal, pipeline run, or automated task |
+| Which resource was affected? | Resource type, ID/path, and name mapping at that point in time |
+| What operation occurred? | Operation type, request, or bounded diff |
+| When did it occur? | Event timestamp and audit system ingestion timestamp |
+| What was the outcome? | Success, error, uncertain status, and reconciliation evidence |
+| Why did it occur? | Change ticket ID or process reason, if governed by the system |
 
-Không phải mọi trường này đều do Keycloak tự sinh. Lý do nghiệp vụ, ticket, người bấm nút ở portal hoặc phiên bản cấu hình triển khai thường thuộc hệ thống điều phối bên ngoài.
+Not all of these fields are generated automatically by Keycloak. Business justification, tickets, which human clicked a button in a portal, or deployment configuration versions typically live in external orchestration systems.
 
-Cần ghi nguồn của từng dữ liệu thay vì ghép mọi thứ thành một bản ghi trông như đều là thông tin gốc của Keycloak.
+Record the provenance of each piece of data rather than merging everything into a single record that looks entirely native to Keycloak.
 
-## 2. Phân biệt admin events với các nguồn quan sát khác
+## 2. Distinguish Admin Events from Other Observability Sources
 
-| Nguồn | Điều nó giúp chứng minh | Giới hạn |
+| Source | What it helps prove | Limitations |
 |---|---|---|
-| Admin events | Thao tác quản trị được endpoint ghi nhận | Không tự là lịch sử mọi thay đổi ngoài API được hỗ trợ |
-| User/authentication events | Đăng nhập, cấp token hoặc hoạt động xác thực tương ứng | Không thay admin event cho thay đổi cấu hình |
-| HTTP access log | Request, nguồn và mã HTTP theo cấu hình log | Có thể không có actor hoặc nội dung thay đổi đủ chi tiết |
-| Audit portal/pipeline | Người khởi tạo, run, ý định và kết quả điều phối | Cần liên kết đúng với thao tác thật tại Keycloak |
-| Snapshot/diff cấu hình | Trạng thái được ghi nhận trước hoặc sau | Không tự xác định ai đã sửa và có thể không nhất quán nguyên tử |
-| Log/audit ứng dụng | Tác động nghiệp vụ sau thay đổi quyền | Không thay lịch sử quản trị danh tính |
+| Admin events | Administrative operations recorded by supported endpoints | Not automatically a history of changes outside supported APIs |
+| User/authentication events | Logins, token issuances, or corresponding auth activity | Do not replace admin events for configuration changes |
+| HTTP access logs | Requests, sources, and HTTP status codes per log config | May lack actor context or detailed change contents |
+| Portal/pipeline audits | Initiator, run, intent, and orchestration outcomes | Must link accurately to the real operation at Keycloak |
+| Configuration snapshots/diffs | State recorded before or after | Do not automatically identify who edited and may not be atomically consistent |
+| Application logs/audits | Business impact after permission changes | Do not replace identity administration history |
 
-Không mặc định mọi lần đọc GET, mọi thao tác ở endpoint khác hoặc mọi sửa đổi trực tiếp database đều có admin event tương ứng. Cần kiểm chứng độ bao phủ của những đường quản trị đang dùng.
+Do not assume every GET read, every operation on alternative endpoints, or every direct database edit emits a corresponding admin event. Verify coverage across the administrative paths in use.
 
-Nếu một thay đổi không xuất hiện, các khả năng gồm chưa bật lưu, đã bị xóa/hết thời gian giữ theo cơ chế áp dụng, pipeline thu thập lỗi hoặc thao tác đi qua đường không được thu thập. “Không thấy event” chưa đủ kết luận không có thay đổi.
+If a change does not appear, possibilities include saving disabled, expired/purged retention per configured mechanism, a failed collection pipeline, or an uncaptured execution path. "No event seen" is not sufficient proof that no change happened.
 
-## 3. Bật audit trước khi có sự cố
+## 3. Enable Auditing Before an Incident Occurs
 
-Trong cấu hình Events của realm, mở phần Admin events settings và bật **Save events**. Đánh giá riêng tùy chọn **Include representation** tùy yêu cầu và dữ liệu có thể xuất hiện.
+In a realm's Events settings, open Admin events settings and enable **Save events**. Evaluate the **Include representation** option separately depending on requirements and data sensitivity.
 
-Keycloak mô tả Admin Console thực hiện các thao tác bằng REST interface và admin events ghi nhận những lời gọi quản trị tương ứng. Quy trình cấu hình được trình bày trong [Auditing admin events](https://www.keycloak.org/docs/26.8.2/server_admin/index.html#_admin_events).
+Keycloak notes that the Admin Console performs operations via its REST interface and admin events record corresponding administrative calls. Configuration steps are outlined in [Auditing admin events](https://www.keycloak.org/docs/26.8.2/server_admin/index.html#_admin_events).
 
-### 3.1. Lưu trong Keycloak và chuyển ra kho tập trung là hai lớp
+### 3.1. Storing Inside Keycloak vs. Shipping Centrally Are Two Layers
 
-Việc event xuất hiện trong Admin Console không tự chứng minh hệ thống log tập trung đã nhận và lập chỉ mục nó. Nếu dùng listener/logging hoặc tiến trình đọc API, cần kiểm chứng đường thu thập riêng.
+Events appearing in the Admin Console do not prove your centralized logging platform has received and indexed them. If using a listener/logging integration or an API-polling process, verify that collection pipeline separately.
 
-Ngược lại, có log máy chủ không bảo đảm admin event đã được lưu để truy vấn lại qua API. Cần biết rõ những đường đang được bật và chúng phục vụ mục đích nào.
+Conversely, having server logs does not guarantee admin events are persisted for API queries. Know clearly which pipelines are enabled and what purpose each serves.
 
-Trong triển khai nhiều realm, cấu hình audit phải được quản lý theo phạm vi realm. Không kiểm tra một realm thử rồi kết luận production hoặc những realm mới tạo đều đã có cùng thiết lập.
+In multi-realm deployments, audit settings must be managed per realm. Never inspect one test realm and assume production or newly created realms share the same configuration.
 
-### 3.2. Kiểm chứng bằng thao tác ít ảnh hưởng
+### 3.2. Verify Using a Low-Impact Operation
 
-Trên môi trường phù hợp, dùng một danh tính thử có quyền giới hạn để sửa một thuộc tính không nhạy cảm của đối tượng thử, rồi đọc lại event và dữ liệu đích.
+In an appropriate environment, use a limited-privilege test identity to modify a non-sensitive attribute on a test object, then read back both the event and target data.
 
-Kiểm tra actor, realm, resource path, operation, thời gian và representation nếu được bật. Thử thêm một thao tác bị từ chối để xem nguồn nào ghi nhận nó. Không giả định mọi failure ở lớp proxy, xác thực hoặc phân quyền đều tạo cùng một admin event.
+Inspect actor, realm, resource path, operation, timestamp, and representation if enabled. Also test a denied operation to observe which sources record it. Do not assume every failure at the proxy, authentication, or authorization layer generates identical admin events.
 
-## 4. Đọc đúng actor và tài nguyên đích
+## 4. Reading Actor and Target Resource Accurately
 
-Trong AdminEventRepresentation, những trường quan trọng gồm `time`, `realmId`, `authDetails`, `operationType`, `resourceType`, `resourcePath`, `representation` và `error` theo phiên bản. `authDetails` có thể chứa realm, client, user và IP của ngữ cảnh xác thực. Schema được mô tả trong [Admin REST API representations](https://www.keycloak.org/docs-api/26.8.1/rest-api/index.html#_admineventrepresentation).
+In `AdminEventRepresentation`, key fields include `time`, `realmId`, `authDetails`, `operationType`, `resourceType`, `resourcePath`, `representation`, and `error` per version. `authDetails` can include realm, client, user, and IP of the authentication context. Schema details are documented in [Admin REST API representations](https://www.keycloak.org/docs-api/26.8.1/rest-api/index.html#_admineventrepresentation).
 
-| Dữ liệu | Cách hiểu |
+| Field | How to interpret |
 |---|---|
-| `realmId` của event | Realm có thao tác/tài nguyên đang được ghi nhận |
-| `authDetails.realmId` | Ngữ cảnh realm của danh tính quản trị |
-| `authDetails.userId` | Danh tính quản trị đã xác thực thực hiện lời gọi |
-| `authDetails.clientId` | Client liên quan ngữ cảnh xác thực; cần hiểu kiểu định danh theo output thực tế |
-| `resourcePath` | Tài nguyên hoặc thao tác đích, thường chứa ID nội bộ |
-| `operationType` | Loại thao tác quản trị được ghi nhận |
-| `error` | Thông tin lỗi khi nguồn event có ghi nhận |
+| Event `realmId` | Realm whose operation/resource is being recorded |
+| `authDetails.realmId` | Realm context of the administrative identity |
+| `authDetails.userId` | Authenticated administrative identity executing the call |
+| `authDetails.clientId` | Client involved in auth context; verify identifier type against actual output |
+| `resourcePath` | Target resource or operation, usually containing internal IDs |
+| `operationType` | Type of recorded administrative operation |
+| `error` | Error detail when recorded by the event source |
 
-### 4.1. User trong authDetails không nhất thiết là user bị sửa
+### 4.1. User in `authDetails` Is Not Necessarily the Modified User
 
-Nếu quản trị viên Lan sửa role của Bình, actor là Lan; target là Bình hoặc quan hệ role mapping của Bình. Tìm event với `authUser=Binh` không phải cách tìm mọi lần người khác thay đổi tài khoản Bình.
+If administrator Lan modifies Binh's roles, the actor is Lan; the target is Binh or Binh's role-mapping relationship. Searching events with `authUser=Binh` will not find changes others made to Binh's account.
 
-Trong quản trị từ master realm sang realm khác, auth realm và realm bị tác động cũng có thể khác nhau. Giữ cả hai để tránh ghép sai danh tính có cùng tên hoặc ID trong những ngữ cảnh khác.
+When administering another realm from the `master` realm, the auth realm and target realm may also differ. Preserve both to avoid miscorrelating identities sharing the same name or ID across different contexts.
 
-### 4.2. Tên hiển thị không thay ID lịch sử
+### 4.2. Display Names Do Not Replace Historical IDs
 
-Client, user, group hoặc organization có thể đổi tên, bị xóa rồi tạo lại. Cần lưu định danh và mapping tên tại thời điểm quan sát khi điều tra yêu cầu điều đó.
+Clients, users, groups, or organizations can be renamed, deleted, and recreated. Persist identifiers and point-in-time name mappings when investigations require them.
 
-Không lấy tên hiện tại rồi ghi ngược vào mọi event cũ như thể tên đó đã luôn tồn tại. Dữ liệu enrichment phải phân biệt “tên tại thời điểm event” với “tên tra cứu hiện tại”.
+Never overwrite old events retroactively with current display names as if those names always existed. Data enrichment must distinguish "name at event time" from "current lookup name."
 
-## 5. Người gọi API và người khởi tạo có thể khác nhau
+## 5. API Caller and Initiator Can Be Different
 
-### 5.1. Thao tác trực tiếp của quản trị viên
+### 5.1. Direct Administrator Operations
 
-Khi người quản trị dùng danh tính riêng trên Admin Console hoặc CLI, actor trong ngữ cảnh xác thực có thể liên kết trực tiếp với người đó. Tuy nhiên vẫn phải phân biệt danh tính sử dụng credential với con người thực tế: tài khoản dùng chung hoặc credential bị lộ làm giảm khả năng quy trách nhiệm.
+When an administrator uses a personal identity in the Admin Console or CLI, the actor in the authentication context may tie directly to that person. Even then, distinguish the credential-using identity from the actual human: shared accounts or compromised credentials degrade accountability.
 
-Vì vậy tài khoản quản trị cá nhân, MFA phù hợp và quản lý phiên là một phần của chất lượng audit, không chỉ là biện pháp ngăn truy cập.
+Individual administrative accounts, appropriate MFA, and session management are therefore integral to audit quality, not merely access prevention controls.
 
-### 5.2. Portal dùng service account gọi thay
+### 5.2. Portals Calling via Service Account
 
-Giả sử Lan đăng nhập portal nội bộ để mời thành viên. Portal dùng `tenant-admin-automation` gọi Admin REST API. Keycloak thấy danh tính máy đã xác thực, không tự biết người bấm nút là Lan.
+Suppose Lan logs into an internal portal to invite a member. The portal uses `tenant-admin-automation` to call the Admin REST API. Keycloak sees the authenticated machine identity; it does not automatically know Lan clicked the button.
 
-Cần giữ hai lớp:
+Preserve both layers:
 
 ```text
-Actor nghiệp vụ đã xác thực: Lan tại portal
-Actor gọi Keycloak: service account tenant-admin-automation
+Authenticated business actor: Lan in the portal
+Keycloak-calling actor: service account tenant-admin-automation
 ```
 
-Portal phải ghi actor từ session/token đã xác minh, target, tenant, request/run ID và kết quả. Không nhận header `X-Requested-By` do caller tự đặt rồi xem nó là bằng chứng người khởi tạo.
+The portal must log the actor from the verified session/token, target, tenant, request/run ID, and outcome. Never accept a caller-supplied `X-Requested-By` header as proof of the initiator.
 
-Cũng không thêm một query parameter tên người dùng vào request Keycloak rồi giả định admin event sẽ tự ghi nó như actor chuẩn. Bổ sung metadata và liên kết audit phải dựa trên cơ chế thật đã được kiểm chứng.
+Also do not append a username query parameter to Keycloak requests assuming admin events will automatically record it as the authoritative actor. Metadata enrichment and audit linkage must rely on real, verified mechanisms.
 
-### 5.3. Pipeline và công việc tự động
+### 5.3. Pipelines and Automated Jobs
 
-Một service account có thể chạy theo lịch hoặc theo một pipeline do người kích hoạt. Lưu run ID, phiên bản kế hoạch/cấu hình và nguồn kích hoạt đáng tin khi có.
+A service account may run on a schedule or within a human-triggered pipeline. Log the run ID, plan/config version, and trusted trigger source when available.
 
-Không gán tên người sở hữu service account thành người thực hiện mọi thay đổi. Nếu không xác định được con người cho một lần chạy tự động, ghi rõ đây là tác vụ theo lịch hoặc actor chưa xác định ở lớp đó.
+Never attribute every automated change to the service account's owner. If no human initiator exists for a scheduled run, record it explicitly as a scheduled job or unknown initiator at that layer.
 
-## 6. Representation không tự là diff trước và sau
+## 6. Representation Is Not Automatically a Before/After Diff
 
-`Include representation` giúp lưu JSON gửi qua Admin REST API theo cơ chế endpoint. Nó không mặc định tạo một bản chụp đầy đủ trước thay đổi và một bản chụp đầy đủ sau thay đổi.
+`Include representation` saves JSON sent through the Admin REST API per endpoint behavior. It does not automatically produce a full pre-change snapshot and a full post-change snapshot.
 
-Ví dụ một request chỉ gửi một field không mô tả toàn bộ trạng thái tài nguyên. Một operation thay role mapping cũng có thể có cấu trúc khác với representation của user. Không suy ra mọi field thiếu trong event đều đã bị xóa.
+For instance, a request updating a single field does not describe full resource state. A role-mapping operation also has a different structure from a user representation. Never assume fields omitted from an event representation were deleted.
 
-### 6.1. Khi cần before/after
+### 6.1. When Before/After Evidence Is Needed
 
-Một controller hoặc quy trình triển khai có thể ghi:
+A controller or deployment workflow can record:
 
-1. Những field liên quan đã đọc trước thao tác.
-2. Desired change đã được giới hạn và che dữ liệu nhạy cảm.
-3. Kết quả request.
-4. Trạng thái đọc lại sau thao tác.
+1. Relevant fields read before the operation.
+2. Desired change, bounded and sanitized of sensitive data.
+3. Request outcome.
+4. State read back after the operation.
 
-Cần ghi rõ đây là bằng chứng bổ sung của controller. Một cặp GET trước/GET sau không tự là snapshot nguyên tử nếu có người khác sửa xen giữa. Chỉ sử dụng cơ chế version/conditional update khi endpoint thật sự hỗ trợ; nếu không, nêu giới hạn cạnh tranh của kết luận.
+Explicitly label this as supplemental controller evidence. A GET-before/GET-after pair is not an atomic snapshot if someone else edits concurrently between them. Rely on version/conditional update mechanisms only where the endpoint truly supports them; otherwise, state the concurrency limitations of your conclusion.
 
-### 6.2. Giới hạn dữ liệu nhạy cảm và kích thước
+### 6.2. Bound Sensitive Data and Size
 
-Representation có thể chứa dữ liệu cá nhân, thuộc tính cấu hình và giá trị nhạy cảm tùy thao tác. Không mặc định mọi secret đã được che hoàn hảo trong mọi nguồn và mọi phiên bản.
+Representations can contain personal data, configuration attributes, and sensitive values depending on the operation. Do not assume all secrets are perfectly masked across all sources and versions.
 
-Loại bearer token, credential và dữ liệu không cần thiết trước khi đưa sang kho quan sát khi thiết kế cho phép. Việc che ở log agent không xóa bản gốc nếu bản đó đã được lưu trong database Keycloak; cần đánh giá từng điểm lưu.
+Strip bearer tokens, credentials, and unnecessary data before shipping to observability stores where design allows. Redacting at a log agent does not erase originals if Keycloak already stored them in its database; evaluate each storage location.
 
-Nếu representation bị giới hạn độ dài hoặc không được thu, báo cáo phải thể hiện thiếu nội dung. Không coi một field trống hoặc bị cắt như bằng chứng request không có thay đổi đáng kể.
+If a representation is truncated or omitted, reports must state the missing content. Never treat an empty or truncated field as proof the request made no substantial change.
 
-## 7. Chuẩn hóa bản ghi và giữ nguồn dữ liệu rõ ràng
+## 7. Normalize Records While Keeping Data Provenance Clear
 
-Ví dụ sau là schema do hệ thống audit thiết kế, không phải JSON nguyên gốc của Keycloak:
+The example below is an audit-system schema, not raw Keycloak JSON:
 
 ```json
 {
@@ -171,25 +171,25 @@ Ví dụ sau là schema do hệ thống audit thiết kế, không phải JSON n
 }
 ```
 
-Nếu pipeline chưa có bằng chứng liên kết tin cậy, không điền một initiator giả chỉ vì hai sự kiện gần nhau về thời gian. Có thể để trống và ghi giới hạn đối chiếu.
+If a pipeline lacks reliable linkage evidence, never fabricate an initiator merely because two events occurred close in time. Leave it blank and note correlation limits.
 
-Giữ bản gốc ở phạm vi được bảo vệ khi chính sách yêu cầu; bản chuẩn hóa phục vụ tìm kiếm không được âm thầm thay đổi nghĩa của trường gốc.
+Preserve raw originals in protected storage when policy requires; normalization for search must never silently alter the meaning of original fields.
 
-### 7.1. Event time và ingestion time khác nhau
+### 7.1. Event Time and Ingestion Time Differ
 
-Collector có thể gửi muộn sau gián đoạn, khiến event cũ xuất hiện mới trên dashboard. Cần dùng đúng trường thời gian khi điều tra.
+Collectors may ship late after outages, causing older events to appear fresh on dashboards. Use the right timestamp field during investigations.
 
-Đồng bộ đồng hồ giúp đối chiếu, nhưng hai event có cùng timestamp ở hai node không chứng minh thứ tự tuyệt đối. Với thao tác đồng thời, cần thêm ID, sequence trong đúng phạm vi hoặc bằng chứng từ controller nếu có.
+Clock synchronization helps correlation, yet identical timestamps across two nodes do not prove absolute ordering. For concurrent actions, rely on IDs, scoped sequences, or controller evidence where available.
 
-### 7.2. Request ID không tự xuất hiện trong mọi event
+### 7.2. Request IDs Do Not Appear Automatically in Every Event
 
-Một gateway có trace ID không có nghĩa admin event luôn sao chép trace đó. Cần kiểm chứng cách truyền và ghi ở từng thành phần.
+A gateway generating a trace ID does not mean admin events automatically copy that trace. Verify propagation and logging in each component.
 
-Event ID, HTTP request ID, pipeline run ID và token ID là các định danh khác nhau. Chỉ nối chính xác khi có khóa chung đã xác nhận; nếu chỉ cùng actor, target và thời gian, kết quả là đối chiếu theo bối cảnh với mức tin cậy tương ứng.
+Event ID, HTTP request ID, pipeline run ID, and token ID are distinct identifiers. Link them definitively only via a verified shared key; matching purely on actor, target, and time yields contextual correlation with a corresponding confidence level.
 
-## 8. Truy vấn admin events bằng API
+## 8. Querying Admin Events via API
 
-Ví dụ đọc các event có actor cụ thể trong realm đích:
+Example reading events for a specific actor in a target realm:
 
 ```bash
 curl --silent --show-error --fail-with-body --get \
@@ -202,86 +202,86 @@ curl --silent --show-error --fail-with-body --get \
   --data-urlencode 'max=100'
 ```
 
-Thay placeholder bằng ID actor phù hợp. Token reader có quyền đọc cần thiết trong phạm vi, không cần quyền xóa event chỉ để điều tra.
+Replace the placeholder with the appropriate actor ID. The reader token needs scoped read permissions—not event deletion rights merely to investigate.
 
-Endpoint còn có bộ lọc theo auth realm/client/IP, loại operation, loại tài nguyên và resource path theo phiên bản. Xem [Admin events API](https://www.keycloak.org/docs-api/26.8.1/rest-api/index.html#_realms_admin).
+Depending on version, the endpoint also filters by auth realm/client/IP, operation type, resource type, and resource path. See [Admin events API](https://www.keycloak.org/docs-api/26.8.1/rest-api/index.html#_realms_admin).
 
-Nếu đang điều tra ai sửa một user, đừng bắt đầu bằng cách lọc `authUser` là user bị sửa. Tìm theo target/resource path và khoảng thời gian phù hợp trước, rồi xem actor trong kết quả.
+When investigating who modified a user, do not begin by filtering `authUser` for the modified user. Search by target/resource path and appropriate time window first, then inspect the actor in the results.
 
-### 8.1. Thu thập định kỳ cần tránh mất bản ghi
+### 8.1. Periodic Collection Must Avoid Missing Records
 
-Offset không phải checkpoint bất biến của một luồng event đang tăng. Khi polling, cần cửa sổ thời gian chồng lấn, chống trùng theo định danh phù hợp và xử lý event đến trễ. Không chỉ lưu `first=1000` rồi coi lần sau có thể tiếp tục đúng từ đó trong mọi điều kiện.
+Offsets are not immutable checkpoints over a growing event stream. When polling, use overlapping time windows, deduplicate by appropriate identifiers, and handle late-arriving events. Never store `first=1000` and assume the next poll can always resume cleanly from there.
 
-Khi nguồn không cung cấp event ID hoặc khóa duy nhất phù hợp, chiến lược chống trùng phải được thiết kế cẩn thận. Hai thao tác thật có thể có nội dung giống nhau; hash một số field rồi bỏ mọi bản ghi trùng có thể làm mất sự kiện hợp lệ.
+When the source lacks an event ID or unique key, design deduplication carefully. Two genuine operations can carry identical payloads; hashing a subset of fields and dropping all matches can discard legitimate events.
 
-Kết quả rỗng chỉ có ý nghĩa sau khi request thành công và schema đúng. `403`, timeout hoặc lỗi parse không được đổi thành `[]` rồi báo không có thay đổi.
+An empty result is meaningful only after a successful request with valid schema. `403`, timeouts, or parse errors must never become `[]` and report zero changes.
 
-## 9. Bảo vệ kho audit khỏi mất hoặc sửa ngoài ý định
+## 9. Protect Audit Stores Against Loss or Unintended Modification
 
-Người có quyền sửa Keycloak có thể đồng thời có khả năng đổi cấu hình audit hoặc xóa dữ liệu event nếu được cấp quyền rộng. Vì vậy kho event nội bộ không nên mặc định được coi là bằng chứng độc lập chống sửa xóa.
+Someone permitted to administer Keycloak may simultaneously be able to alter audit settings or delete event data if granted broad permissions. Therefore, internal event stores should not by default be treated as tamper-resistant independent evidence.
 
-Cần thiết kế quyền đọc, quyền thay cấu hình và quyền xóa dữ liệu audit phù hợp. Với yêu cầu lưu lâu hoặc bảo toàn mạnh hơn, chuyển bản ghi đến hệ thống tập trung có cơ chế bảo vệ tương ứng.
+Design appropriate separation among read permissions, audit configuration changes, and audit data deletion. For long retention or stronger integrity guarantees, ship records to a centralized system with corresponding protections.
 
-Các yếu tố vận hành cần xem:
+Operational factors to check:
 
-| Yếu tố | Điều cần xác định |
+| Factor | What to verify |
 |---|---|
-| Thu từ nhiều node | Không bỏ sót một node hoặc đường quản trị |
-| Pipeline lỗi | Có buffer, cảnh báo và cơ chế phục hồi theo thiết kế |
-| Độ trễ | Theo dõi thời gian từ event đến kho tìm kiếm |
-| Retention | Thời hạn của từng kho và cơ chế dọn thực tế |
-| Tính toàn vẹn | Quyền ghi/xóa, lịch sử truy cập và cơ chế bảo toàn phù hợp |
-| Phạm vi xem | Dữ liệu audit có thể nhạy cảm giữa tenant và đội vận hành |
+| Multi-node collection | No node or admin path missed |
+| Pipeline failure | Buffering, alerting, and recovery mechanisms per design |
+| Latency | Track lag from event emission to searchable storage |
+| Retention | Retention window per store and actual purge mechanics |
+| Integrity | Write/delete permissions, access logs, and preservation controls |
+| Viewing scope | Audit data can be sensitive across tenants and ops teams |
 
-Không lấy một tùy chọn expiration của user events rồi giả định admin events hoặc kho tập trung có cùng thời hạn. Đối chiếu cấu hình và cơ chế dọn của từng loại dữ liệu trong phiên bản triển khai.
+Do not read an expiration setting for user events and assume admin events or centralized stores share that exact retention. Check configuration and purge mechanics for each data type in the deployed version.
 
-Một dashboard không có event không chứng minh hệ thống không có thay đổi nếu pipeline đã ngừng hoạt động. Cần kiểm tra sức khỏe thu thập, lỗi parse, dữ liệu bị loại và tình trạng dung lượng.
+A dashboard showing zero events does not prove zero changes occurred if the pipeline stopped. Monitor collector health, parse failures, dropped records, and storage capacity.
 
-## 10. Những thay đổi nên được theo dõi sát
+## 10. Changes Warranting Close Monitoring
 
-Danh sách phụ thuộc phạm vi hệ thống, nhưng thường gồm:
+The list depends on system scope, but typically includes:
 
-- Cấp hoặc gỡ role quản trị; sửa composite/group có quyền mạnh.
-- Thay authentication flow, MFA hoặc nguồn xác thực.
-- Sửa client redirect URI, mapper, scope hoặc credential.
-- Liên kết/gỡ IdP, đổi trust và mapping danh tính.
-- Impersonation và thao tác với tài khoản nhạy cảm theo các nguồn event tương ứng.
-- Xóa realm, organization hoặc nhiều user.
-- Thay cấu hình audit, listener hoặc thao tác dọn event.
+- Granting or revoking admin roles; modifying composites/groups with strong privileges.
+- Altering authentication flows, MFA, or authentication sources.
+- Editing client redirect URIs, mappers, scopes, or credentials.
+- Linking/unlinking IdPs, changing trust, and modifying identity mappings.
+- Impersonation and actions on sensitive accounts across corresponding event sources.
+- Deleting realms, organizations, or bulk users.
+- Modifying audit settings, listeners, or event purge operations.
 
-Không chỉ cảnh báo theo tên role. Quyền mạnh có thể được cấp gián tiếp qua composite hoặc group membership. Một thay đổi mapper cũng có thể làm nhiều user nhận quyền mới mà không có request role mapping trực tiếp cho từng người.
+Do not alert solely on role names. Strong privileges can be granted indirectly via composites or group memberships. A mapper edit can also grant new permissions to many users without per-user role-mapping requests.
 
-Cảnh báo cần gắn với ngữ cảnh: thay đổi có run/ticket hợp lệ không, actor có thường làm thao tác này không, target có đúng phạm vi không và sau đó có xuất hiện hành vi nhạy cảm hay không.
+Alerts need context: does the change have a valid run/ticket, does the actor routinely perform this action, is the target in scope, and did sensitive activity follow?
 
-## 11. Ví dụ điều tra quyền bị cấp ngoài dự kiến
+## 11. Example Investigation: Unexpectedly Granted Permission
 
-Giả sử một user bất ngờ thực hiện được thao tác quản trị khóa học.
+Suppose a user unexpectedly succeeds at a course-administration operation.
 
-1. **Xác nhận hành vi tại API.** Chủ thể nào, tenant nào, quyền nào đã được dùng và thao tác có thực sự thành công không.
-2. **Xác định đường có quyền.** Role trực tiếp, group, composite, mapper hoặc nguồn quyền khác có thể giải thích khả năng đó.
-3. **Tìm admin event tác động đến tài nguyên liên quan.** Không chỉ tìm event sửa user; còn xem group, composite, client scope và mapper.
-4. **Đọc actor được xác thực.** Nếu là service account, tìm run/controller record tương ứng thay vì gán tên một người theo suy đoán.
-5. **Đối chiếu thay đổi và trạng thái.** Representation cho biết request được ghi nhận; snapshot/diff và readback bổ sung để xác định kết quả thực tế.
-6. **Xác định cửa sổ ảnh hưởng.** Token, session và cache có thể khiến quyền cũ hoặc mới được sử dụng ở các thời điểm khác nhau.
-7. **Ghi kết luận cùng giới hạn.** Phân biệt điều đã được chứng minh, mối liên hệ có khả năng cao và phần chưa xác định.
+1. **Confirm behavior at the API.** Which principal, tenant, and permission were used, and did the operation actually succeed?
+2. **Trace the permission path.** Direct roles, groups, composites, mappers, or other grant sources that could explain that capability.
+3. **Locate admin events affecting related resources.** Do not look only at user-edit events; inspect groups, composites, client scopes, and mappers.
+4. **Identify the authenticated actor.** If a service account, locate the corresponding run/controller record rather than guessing a human name.
+5. **Reconcile changes and state.** Representations show the recorded request; snapshots/diffs and readbacks establish actual outcomes.
+6. **Determine the impact window.** Tokens, sessions, and caches can cause old or new permissions to take effect at different times.
+7. **Document conclusions and limits.** Separate proven facts, high-probability links, and undetermined gaps.
 
-Một kết luận tốt có thể là: “Service account của pipeline đã cập nhật composite lúc T; pipeline run ghi Lan là người kích hoạt; user nhận quyền qua group và API ghi nhận một thao tác được cho phép sau đó.” Kết luận này có cơ sở hơn việc nhìn một role hiện tại rồi khẳng định chính user đã tự cấp quyền.
+A sound conclusion reads: "Pipeline service account updated the composite at time T; pipeline run records Lan as trigger; user inherited permission via group and the API recorded an allowed operation thereafter." That is far better grounded than seeing a current role and asserting the user granted it to themselves.
 
-## 12. Kiểm chứng audit trước khi cần dùng làm bằng chứng
+## 12. Verify Auditing Before Needing It as Evidence
 
-Các tình huống nên thử trên môi trường phù hợp:
+Scenarios to test in an appropriate environment:
 
-| Tình huống | Điều cần xác nhận |
+| Scenario | What to confirm |
 |---|---|
-| User quản trị riêng sửa đối tượng thử | Actor và target được phân biệt đúng |
-| Service account gọi API | Ghi đúng danh tính máy; không tự suy ra người khởi tạo |
-| Portal/pipeline gọi thay | Có bằng chứng liên kết actor nghiệp vụ với lời gọi thật |
-| Quản trị từ realm khác | Auth realm và target realm được giữ đúng |
-| Thay đổi gián tiếp qua group/composite | Có thể truy dấu đến quyền hiệu lực |
-| Representation tắt hoặc bị giới hạn | Hệ thống nêu rõ giới hạn, không dựng diff giả |
-| Collector mất kết nối rồi phục hồi | Event đến trễ/trùng được xử lý đúng |
-| Actor thử thao tác ngoài quyền | Biết nguồn nào ghi nhận failure và nguồn nào không |
-| Thay cấu hình audit hoặc dọn event | Có kiểm soát và khả năng nhận biết theo thiết kế |
-| Xóa/đổi tên tài nguyên | Event cũ vẫn có định danh và enrichment không sai lịch sử |
+| Personal admin user edits test object | Actor and target distinguished accurately |
+| Service account calls API | Machine identity logged; human initiator not guessed |
+| Portal/pipeline acts on behalf of user | Evidence links business actor to real call |
+| Administration from another realm | Auth realm and target realm preserved accurately |
+| Indirect change via group/composite | Traceable to effective permissions |
+| Representation disabled or truncated | System states limitation; does not fabricate diffs |
+| Collector disconnects then recovers | Delayed/duplicate events handled properly |
+| Actor attempts out-of-scope operation | Know which sources record failures and which do not |
+| Audit settings changed or events purged | Controlled and detectable per design |
+| Resource deleted/renamed | Historical events retain identifiers without falsifying history |
 
-Audit hữu ích khi nối được thay đổi quản trị với danh tính đã xác thực và nguồn khởi tạo có thể kiểm chứng, đồng thời giữ rõ giới hạn của dữ liệu. Bật Save events là điểm bắt đầu; chất lượng điều tra còn phụ thuộc độ bao phủ, liên kết danh tính, bảo vệ dữ liệu và khả năng chứng minh kết quả thực tế của thao tác.
+Auditing delivers value when it ties administrative changes to authenticated identities and verifiable initiators while keeping data limitations explicit. Enabling Save events is the starting point; investigative quality also depends on coverage, identity linkage, data protection, and proving real operational outcomes.

@@ -1,66 +1,66 @@
-# TOTP, HOTP và chính sách OTP
+# TOTP, HOTP, and OTP policy
 
-Một mã gồm sáu chữ số có thể thay đổi sau mỗi khoảng thời gian hoặc sau mỗi lần thiết bị sinh mã. Hai cách đó tương ứng với TOTP và HOTP. Chúng cùng dựa vào một secret dùng chung, nhưng khác ở dữ liệu làm mã thay đổi và cách máy chủ giữ đồng bộ với thiết bị.
+A six-digit code can change after each time interval or after each time a device generates a code. Those two approaches correspond to TOTP and HOTP. Both rely on a shared secret, but differ in the input that makes the code change and how the server stays synchronized with the device.
 
-Trong Keycloak, chọn loại OTP mới chỉ là một phần của thiết kế. Cần thống nhất thuật toán, số chữ số, cửa sổ chấp nhận, chống dùng lại, giới hạn thử sai, cách đăng ký credential và vị trí yêu cầu OTP trong authentication flow.
+In Keycloak, choosing the OTP type is only part of the design. You must align the algorithm, number of digits, acceptance window, replay prevention, attempt limits, credential enrollment, and where OTP is required in the authentication flow.
 
-Bài học giải thích cơ chế và các quyết định vận hành này trong bối cảnh nền tảng quản lý danh tính tập trung, áp dụng cho nhiều loại ứng dụng và ngôn ngữ tích hợp.
+This lesson explains these mechanisms and operational decisions in the context of a centralized identity management platform, applicable across application types and integration languages.
 
-## 1. OTP là kết quả ngắn từ một secret dài
+## 1. An OTP is a short output derived from a long secret
 
-OTP là viết tắt của one-time password. Với HOTP và TOTP, thiết bị và bên xác minh có thông tin cần thiết để tính ra cùng một mã mà không phải gửi secret ở mỗi lần đăng nhập.
+OTP stands for one-time password. With HOTP and TOTP, the device and verifier possess the information needed to compute the same code without sending the secret on every login.
 
-Các thành phần chính:
+Main components:
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| Secret `K` | Khóa bí mật dùng chung của credential |
-| Moving factor | Giá trị làm mã thay đổi: bộ đếm hoặc bước thời gian |
-| HMAC | Tính giá trị xác thực từ secret và moving factor |
-| Truncation | Rút kết quả thành một giá trị số |
-| Số chữ số `d` | Quyết định độ dài mã hiển thị |
+| Secret `K` | Shared secret key of the credential |
+| Moving factor | Value causing codes to change: a counter or time step |
+| HMAC | Computes an authentication value from the secret and moving factor |
+| Truncation | Extracts a numeric value from the result |
+| Number of digits `d` | Determines displayed code length |
 
-Mã người dùng gõ là đầu ra ngắn, không phải secret. Biết một mã không có nghĩa đã biết toàn bộ secret; ngược lại, có secret thì có thể tạo các mã tương ứng cho nhiều lần xác thực cho đến khi credential bị thay đổi hoặc thu hồi.
+The code the user types is a short output, not the secret. Knowing one code does not mean knowing the entire secret; conversely, possessing the secret enables generating corresponding codes for many authentications until the credential is replaced or revoked.
 
-Đó là lý do QR đăng ký OTP và chuỗi secret cần được bảo vệ như thông tin xác thực dài hạn. Một ảnh chụp QR có thể cho phép người khác tạo bản sao của phương thức OTP.
+That is why OTP enrollment QR codes and secret strings must be protected like long-term credentials. A screenshot of a QR code can allow someone else to clone the OTP method.
 
-### OTP không đồng nghĩa mọi loại mã gửi một lần
+### OTP does not mean every one-time code
 
-TOTP/HOTP là mã do một bộ sinh và bên xác minh tính từ secret. Mã được gửi qua email hoặc SMS có thể dùng một cơ chế cấp, lưu và kiểm tra khác. Không áp dụng công thức đồng bộ counter hoặc thời gian của TOTP/HOTP cho mọi loại mã chỉ vì chúng cùng được gọi là OTP.
+TOTP/HOTP codes are computed from a secret by a generator and verifier. Codes sent via email or SMS may use an entirely different issuance, storage, and verification mechanism. Do not apply TOTP/HOTP counter or time-sync rules to every kind of code merely because they are all called OTPs.
 
-## 2. HOTP: mã thay đổi theo bộ đếm
+## 2. HOTP: code changing by counter
 
-HOTP dùng một bộ đếm `C` làm moving factor. Ở mức khái niệm:
-
-```text
-HOTP(K, C, d) = lấy d chữ số từ kết quả HMAC và dynamic truncation
-```
-
-Trong HOTP gốc của RFC 4226, thuật toán dùng HMAC-SHA-1; counter được biểu diễn theo quy tắc của chuẩn. Không dùng cách nối chuỗi tùy ý như `SHA1(secret + counter)` để thay thế. [RFC 4226 về HOTP](https://www.rfc-editor.org/rfc/rfc4226.html).
-
-Thiết bị sinh mã và máy chủ cần biết mốc counter tương ứng. Nếu thiết bị đã sinh thêm mã nhưng người dùng chưa đăng nhập, counter phía thiết bị có thể đi trước máy chủ.
+HOTP uses a counter `C` as its moving factor. Conceptually:
 
 ```text
-Thiết bị: C = 41 → sinh mã
-          C = 42 → sinh mã nhưng không sử dụng
-          C = 43 → người dùng gửi mã
-
-Máy chủ: đang kỳ vọng mốc kế tiếp từ vùng counter đã lưu
-         cần tìm trong cửa sổ cho phép và đồng bộ sau khi khớp
+HOTP(K, C, d) = extract d digits from HMAC result and dynamic truncation
 ```
 
-Một triển khai HOTP cần:
+In the original RFC 4226 HOTP specification, the algorithm uses HMAC-SHA-1 and the counter is encoded according to the standard's rules. Do not substitute an arbitrary concatenation like `SHA1(secret + counter)`. [RFC 4226 on HOTP](https://www.rfc-editor.org/rfc/rfc4226.html).
 
-1. Một phạm vi tìm hữu hạn để xử lý thiết bị đi trước.
-2. Cập nhật trạng thái counter sau khi xác minh thành công.
-3. Ngăn việc quay lại chấp nhận mã đã tiêu thụ ngoài chính sách.
-4. Xử lý đồng thời sao cho hai request không cùng dùng một trạng thái cũ để tạo hai kết quả không mong muốn.
+The generator device and server must track matching counter positions. If the device generates extra codes without the user logging in, the device's counter can move ahead of the server.
 
-HOTP không phụ thuộc đồng hồ để tạo moving factor. Tuy nhiên, mã chưa được tiêu thụ không tự hết hạn chỉ vì đã qua 30 giây như TOTP. Các giới hạn của phiên login hoặc chính sách khác vẫn có thể làm yêu cầu cụ thể hết hiệu lực.
+```text
+Device: C = 41 → code generated
+        C = 42 → code generated but unused
+        C = 43 → user submits code
 
-### Ví dụ kiểm tra theo chuẩn
+Server: expects next position from stored counter state
+        must search within allowed window and resynchronize after match
+```
 
-Với secret thử nghiệm là các byte ASCII của chuỗi `12345678901234567890`, HMAC-SHA-1 và sáu chữ số:
+An HOTP implementation needs:
+
+1. A bounded look-ahead range to handle devices moving ahead.
+2. Updating the counter state after successful verification.
+3. Preventing acceptance of already-consumed codes outside policy.
+4. Concurrency handling so two requests cannot use the same stale state to produce unintended outcomes.
+
+HOTP does not rely on a clock for its moving factor. However, an unconsumed code does not automatically expire after 30 seconds like TOTP. Login session limits or other policies may still invalidate a specific request.
+
+### Standard verification example
+
+With a test secret consisting of the ASCII bytes of `12345678901234567890`, HMAC-SHA-1, and six digits:
 
 | Counter | HOTP |
 |---:|---|
@@ -68,27 +68,27 @@ Với secret thử nghiệm là các byte ASCII của chuỗi `12345678901234567
 | 1 | `287082` |
 | 2 | `359152` |
 
-Đây là dữ liệu công khai trong bộ test của RFC, chỉ dùng để kiểm tra triển khai. Không dùng secret này cho tài khoản thật. [Test vectors của RFC 4226](https://www.rfc-editor.org/rfc/rfc4226.html).
+These are public values from the RFC test vectors, used only to verify implementations. Never use this secret for real accounts. [RFC 4226 test vectors](https://www.rfc-editor.org/rfc/rfc4226.html).
 
-## 3. TOTP: dùng bước thời gian làm bộ đếm
+## 3. TOTP: using time steps as the counter
 
-TOTP xây trên cơ chế HOTP nhưng lấy moving factor từ thời gian:
+TOTP builds on HOTP but derives the moving factor from time:
 
 ```text
 T = floor((UnixTime - T0) / X)
 TOTP = HOTP(K, T)
 ```
 
-Trong đó:
+Where:
 
-- `UnixTime` là thời gian hiện tại theo số giây từ Unix epoch.
-- `T0` là mốc bắt đầu tính.
-- `X` là độ dài một time step, tính bằng giây.
-- `floor` là lấy phần nguyên xuống.
+- `UnixTime` is the current time in seconds since the Unix epoch.
+- `T0` is the start epoch.
+- `X` is the length of one time step in seconds.
+- `floor` rounds down to an integer.
 
-RFC 6238 mô tả bước mặc định 30 giây và cho phép dùng họ HMAC phù hợp với profile đã thống nhất. Thiết bị và bên xác minh phải dùng cùng các tham số. [RFC 6238 về TOTP](https://www.rfc-editor.org/rfc/rfc6238.html).
+RFC 6238 specifies a default 30-second step and permits HMAC family algorithms matching an agreed profile. Both device and verifier must use the same parameters. [RFC 6238 on TOTP](https://www.rfc-editor.org/rfc/rfc6238.html).
 
-Ví dụ với `T0 = 0`, `X = 30`:
+Example with `T0 = 0`, `X = 30`:
 
 ```text
 UnixTime = 59  → T = 1
@@ -97,232 +97,232 @@ UnixTime = 89  → T = 2
 UnixTime = 90  → T = 3
 ```
 
-Trong cùng một time step, đầu ra của cùng credential là như nhau. Điều đó là đặc tính của cách sinh mã; nó không đồng nghĩa máy chủ phải chấp nhận cùng mã nhiều lần.
+Within the same time step, the output for the same credential is identical. That is a property of code generation; it does not mean the server must accept the same code multiple times.
 
 ```mermaid
 flowchart LR
-    Time[Thời gian Unix] --> Step[Tính time step T]
-    Secret[Secret credential K] --> HMAC[HMAC và truncation]
+    Time[Unix time] --> Step[Compute time step T]
+    Secret[Credential secret K] --> HMAC[HMAC and truncation]
     Step --> HMAC
-    HMAC --> OTP[Mã d chữ số]
+    HMAC --> OTP[d-digit code]
 ```
 
-TOTP dùng thời gian tuyệt đối, không dùng chuỗi giờ theo múi giờ hiển thị. Việc đổi định dạng đồng hồ trên giao diện không sửa được một thiết bị có thời gian hệ thống bị lệch.
+TOTP uses absolute time, not display-timezone clock strings. Changing a UI clock format will not fix a device with skewed system time.
 
-## 4. So sánh TOTP và HOTP theo vấn đề cần quản lý
+## 4. Comparing TOTP and HOTP by management concerns
 
-| Tiêu chí | TOTP | HOTP |
+| Criterion | TOTP | HOTP |
 |---|---|---|
-| Moving factor | Bước thời gian | Bộ đếm |
-| Nguyên nhân lệch thường gặp | Đồng hồ hoặc độ trễ nhập/truyền | Thiết bị sinh thêm mã chưa dùng |
-| Trạng thái đồng bộ chính | Thời gian và chính sách cửa sổ | Counter được lưu và cập nhật |
-| Khi nào mã đổi? | Khi sang bước thời gian mới | Theo tiến trình counter của bộ sinh |
-| Vòng đời mã | Bị giới hạn bởi thời gian và chính sách | Phụ thuộc counter, tiêu thụ và chính sách liên quan |
-| Điều cần thử ở cụm máy chủ | Đồng hồ, cửa sổ, chống dùng lại | Cập nhật counter nguyên tử và đồng bộ |
-| Trải nghiệm | Phải nhập trong khoảng thời gian chấp nhận | Không cần chạy theo một time step ngắn |
+| Moving factor | Time step | Counter |
+| Common cause of drift | Clock skew or entry/transmission delay | Device generating extra unused codes |
+| Primary sync state | Time and window policy | Stored and updated counter |
+| When does the code change? | Upon entering a new time step | As the generator's counter advances |
+| Code lifetime | Bounded by time and policy | Depends on counter, consumption, and related policy |
+| What to test in a cluster | Clocks, window, replay prevention | Atomic counter updates and synchronization |
+| User experience | Must enter within accepted time range | No rush against a short time step |
 
-Không đánh giá an toàn chỉ bằng nhãn TOTP hay HOTP. Cửa sổ quá rộng, thử sai không giới hạn, secret bị lộ hoặc quy trình khôi phục yếu đều có thể làm suy giảm cả hai.
+Do not judge security solely by the label TOTP or HOTP. An overly wide window, unlimited guessing attempts, leaked secrets, or weak recovery can undermine either one.
 
-TOTP thường thuận tiện với ứng dụng xác thực phổ biến vì không cần người dùng tự đồng bộ counter. HOTP có thể phù hợp với loại thiết bị và quy trình dùng counter cụ thể, nhưng cần quản lý trạng thái đó có chủ đích.
+TOTP is often convenient with common authenticator apps because users do not manually sync counters. HOTP can fit specific devices and counter-based workflows, provided that state is managed deliberately.
 
-## 5. Chính sách OTP ở Keycloak
+## 5. OTP policy in Keycloak
 
-Chính sách OTP trong realm điều khiển các tham số được dùng cho việc cấu hình và xác minh OTP theo tính năng được hỗ trợ. Tài liệu Keycloak mô tả các trường như loại OTP, hash algorithm, số chữ số, cửa sổ chấp nhận, period cho TOTP và initial counter cho HOTP. [OTP Policy trong Keycloak](https://www.keycloak.org/docs/latest/server_admin/).
+The realm's OTP policy controls the parameters used for configuring and verifying OTPs according to supported features. Keycloak documentation describes fields such as OTP type, hash algorithm, number of digits, look-around window, period for TOTP, and initial counter for HOTP. [OTP Policy in Keycloak](https://www.keycloak.org/docs/latest/server_admin/).
 
-| Trường hoặc nhóm cấu hình | Quyết định cần hiểu |
+| Field or config group | Decision to understand |
 |---|---|
-| Loại OTP | Dùng TOTP hay HOTP |
-| OTP hash algorithm | Thuật toán HMAC tương thích giữa bên sinh và bên xác minh |
-| Number of digits | Độ dài mã người dùng nhập |
-| Look around window | Phạm vi moving factor được thử khi xác minh |
-| OTP token period | Độ dài time step của TOTP |
-| Initial counter | Counter ban đầu cho HOTP |
-| Reusable code, khi phiên bản hỗ trợ | Có cho chấp nhận lại mã TOTP còn trong cửa sổ hay không |
+| OTP Type | Use TOTP or HOTP |
+| OTP hash algorithm | HMAC algorithm compatible between generator and verifier |
+| Number of digits | Length of code user enters |
+| Look around window | Range of moving factors tried during verification |
+| OTP token period | TOTP time step length |
+| Initial counter | Starting counter for HOTP |
+| Reusable code, when supported by version | Whether to accept a TOTP code again within the window |
 
-Giao diện và giá trị được hỗ trợ có thể khác theo phiên bản. Cần đối chiếu với phiên bản Keycloak đang triển khai, ứng dụng tạo mã và credential thực tế của người dùng.
+UI and supported values can vary by version. Check against your deployed Keycloak version, generator apps, and users' actual credentials.
 
-### Thuật toán phải tương thích
+### Algorithms must be compatible
 
-Các lựa chọn SHA1, SHA256 hoặc SHA512 trong ngữ cảnh này chỉ họ hàm dùng với HMAC của OTP. Chúng không có nghĩa đem secret đi băm như một mật khẩu rồi cắt lấy chữ số.
+Options like SHA1, SHA256, or SHA512 in this context specify the hash family used with OTP HMAC. They do not mean hashing a secret like a password and taking digits.
 
-Không mặc định mọi bộ sinh OTP hoặc thiết bị đều thực hiện đúng mọi lựa chọn có trên giao diện máy chủ. Khi thay thuật toán, kiểm tra việc đăng ký, sinh mã, xác minh và khôi phục trên những bộ sinh thực sự được tổ chức hỗ trợ.
+Do not assume every OTP generator or device implements every option shown in the server UI. When changing algorithms, test enrollment, generation, verification, and recovery across the generators your organization actually supports.
 
-Độ dài đầu ra ngắn và số lượt thử vẫn là các yếu tố trực tiếp của tấn công đoán mã online. Đổi thuật toán mà không quản lý các yếu tố ấy không tự giải quyết rủi ro đoán mã.
+Short output length and attempt limits remain the direct drivers of online code guessing. Changing the hash algorithm without managing those factors does not solve guessing risk.
 
-### Chính sách không phải bản cập nhật từ xa cho bộ sinh
+### Policy is not a remote update to generators
 
-Thay period hoặc số chữ số ở realm không tự sửa cấu hình đã nằm trong thiết bị người dùng. Cần biết credential đang giữ tham số nào, thay đổi phía server áp dụng ra sao và có cần đăng ký lại không.
+Changing the period or digit count in a realm does not update settings already stored in users' devices. You must know which parameters existing credentials hold, how server changes apply, and whether re-enrollment is needed.
 
-Vì vậy, mọi thay đổi chính sách ảnh hưởng khả năng tương tác cần có thử nghiệm cho credential cũ và credential mới, kế hoạch chuyển đổi và đường khôi phục. Không chỉ kiểm tra một tài khoản vừa đăng ký sau thay đổi.
+Therefore, any policy change affecting interoperability requires testing both old and new credentials, a transition plan, and a recovery path—not just checking one newly enrolled account.
 
-## 6. Cửa sổ TOTP: độ dễ dùng và số mã được chấp nhận
+## 6. TOTP window: usability vs. number of accepted codes
 
-Nếu thiết bị và máy chủ đều hoàn toàn đồng bộ, có thể so mã với time step hiện tại. Trong thực tế, người dùng có thể bắt đầu gõ sát thời điểm đổi mã hoặc đồng hồ thiết bị lệch một khoảng nhỏ.
+If device and server are perfectly synchronized, only the current time step would need checking. In practice, users may start typing near a rollover boundary or device clocks may drift slightly.
 
-Một cửa sổ cho phép xét các bước lân cận giúp giảm từ chối nhầm. Ví dụ minh họa với cửa sổ đối xứng `w = 1`:
-
-```text
-Máy chủ đang ở bước T = 100
-Các bước được xét: 99, 100, 101
-```
-
-Với period 30 giây, đó là ba time step ứng viên. Tài liệu Keycloak dùng ví dụ cửa sổ 1 cho tổng vùng ba bước thời gian. Tuy nhiên, không diễn giải thành “mỗi mã luôn còn đúng 90 giây kể từ lúc người dùng nhìn thấy nó”. Thời gian còn được chấp nhận còn tùy vị trí trong time step, độ lệch và trạng thái đã sử dụng.
-
-### Tác động đến đoán mã
-
-Một mã sáu chữ số có khoảng một triệu giá trị có thể biểu diễn; tám chữ số có khoảng một trăm triệu. Nếu máy chủ đồng thời xét nhiều moving factor, có thể tồn tại nhiều đầu ra được chấp nhận ở một lần thử.
-
-Một ước lượng đơn giản cho xác suất đoán trúng ở một lần là:
+An acceptance window checking neighboring steps reduces false rejections. Example with symmetric window `w = 1`:
 
 ```text
-số đầu ra ứng viên khác nhau / 10^d
+Server is at step T = 100
+Candidate steps checked: 99, 100, 101
 ```
 
-Nếu xét ba đầu ra sáu chữ số khác nhau, xấp xỉ là `3 / 1.000.000` cho một lần đoán ngẫu nhiên. Đây chỉ là mô hình minh họa; việc dùng lại, xung đột đầu ra, số lượt thử và các kiểm soát khác làm thay đổi tình huống thực tế.
+With a 30-second period, that covers three candidate time steps. Keycloak documentation uses a window of 1 as an example spanning three time intervals. However, do not interpret this as "every code always remains valid for exactly 90 seconds from when the user sees it." Remaining acceptance time depends on position within the step, clock skew, and whether it has been used.
 
-Cửa sổ rộng hơn làm tăng khả năng chấp nhận sai lệch nhưng cũng tăng phạm vi mã có thể được thử khớp. Khi nhiều người dùng báo OTP sai, ưu tiên kiểm tra đồng hồ, tham số và độ trễ trước khi tăng cửa sổ trên toàn realm.
+### Impact on guessing
 
-## 7. Cửa sổ HOTP và đồng bộ counter
+A six-digit code has one million possible values; an eight-digit code has one hundred million. If the server checks multiple moving factors simultaneously, multiple outputs may be accepted on a single attempt.
 
-Với HOTP, vấn đề thường là bộ sinh đi trước máy chủ. Ví dụ, người dùng bấm nút sinh mã nhiều lần nhưng chỉ gửi mã cuối.
-
-Máy chủ có thể tìm trong một phạm vi counter cho phép. Nếu tìm được mã ở counter phù hợp, trạng thái cần tiến đến mốc sau mã đã được chấp nhận theo cơ chế triển khai.
+A simple estimate of random single-attempt guess probability is:
 
 ```text
-Server kỳ vọng: counter 20
-Thiết bị đang gửi mã ở counter 23
-Cửa sổ có bao phủ 23 không?
-  Có    → có thể xác minh và đồng bộ theo chính sách
-  Không → cần quy trình đồng bộ hoặc khôi phục phù hợp
+distinct candidate outputs / 10^d
 ```
 
-Không tăng cửa sổ lên rất lớn như một cách thay thế quản lý counter. Nó làm tăng số mã được thử và chi phí xác minh, đồng thời có thể che một vấn đề cấp phát hoặc sử dụng thiết bị.
+Checking three distinct six-digit outputs gives roughly `3 / 1,000,000` for a random guess. This is only an illustrative model; reuse, output collisions, attempt limits, and other controls alter the real risk.
 
-Trong môi trường nhiều node, cần thử hai yêu cầu cùng dùng một mã HOTP. Việc cập nhật counter phải có hiệu lực nhất quán. Nếu hai node cùng đọc counter cũ rồi cùng cho phép một mã, tính dùng một lần có thể không đạt kỳ vọng.
+A wider window increases tolerance for drift but also widens the set of codes a guess can match. When multiple users report invalid OTPs, check clocks, parameters, and latency before widening the realm-wide window.
 
-Không tự đặt counter lùi về một giá trị bất kỳ để làm một mã cũ hoạt động. Thao tác đồng bộ và thu hồi credential cần theo đúng quy trình được hỗ trợ và có bằng chứng về chủ thể yêu cầu.
+## 7. HOTP window and counter synchronization
 
-## 8. Mã sinh giống nhau không đồng nghĩa được phép dùng lại
+With HOTP, the common issue is the generator advancing ahead of the server—for example, a user presses the generate button several times and submits only the last code.
 
-Với TOTP, hai lần mở ứng dụng trong cùng time step có thể hiển thị cùng mã. Máy chủ có thể vẫn từ chối lượt nhập thứ hai sau khi mã đã được dùng thành công.
-
-Tài liệu Keycloak hiện có lựa chọn Reusable code và mô tả mặc định không cho tái sử dụng, trừ khi quản trị viên cho phép. Do đó, không dùng nhận định cũ “TOTP luôn không giữ trạng thái và luôn được dùng lại trong một period” như một quy tắc cho mọi triển khai. [Cấu hình TOTP của Keycloak](https://www.keycloak.org/docs/latest/server_admin/index.html).
-
-Cần phân biệt:
+The server can search within a permitted counter range. Once a code matches at an eligible counter, state must advance past the accepted code according to the implementation's mechanism.
 
 ```text
-Sinh mã:
-  K và T không đổi → đầu ra có thể giống nhau
-
-Chấp nhận mã:
-  còn phụ thuộc cửa sổ, trạng thái đã dùng,
-  tài khoản, phiên và chính sách của bên xác minh
+Server expects: counter 20
+Device sends code at counter 23
+Does the window cover 23?
+  Yes → can verify and synchronize per policy
+  No  → requires appropriate resync or recovery workflow
 ```
 
-Nếu người dùng đăng nhập liên tiếp ở hai nơi và mã còn trên màn hình đã bị tiêu thụ, trải nghiệm có thể cần chờ mã tiếp theo. Không bật tái sử dụng chỉ để xử lý triệu chứng mà chưa đánh giá chính sách chống phát lại.
+Do not widen the window excessively as a substitute for counter management. It increases checked codes and verification cost while masking provisioning or device-usage issues.
 
-NIST SP 800-63B-4 yêu cầu bên xác minh chỉ chấp nhận một OTP một lần trong thời hạn hiệu lực để chống replay, đồng thời kiểm soát số lần thử sai. Nếu triển khai có yêu cầu tuân theo tiêu chí này, cấu hình và hành vi thực tế phải được kiểm tra tương ứng. [Hướng dẫn OTP của NIST](https://pages.nist.gov/800-63-4/sp800-63b.html).
+In multi-node environments, test two concurrent requests submitting the same HOTP code. Counter updates must take effect consistently. If two nodes both read the old counter and both accept a code, single-use guarantees may fail.
 
-## 9. Đăng ký credential và yêu cầu OTP khi đăng nhập
+Do not arbitrarily roll a counter backward to make an old code work. Credential resync and revocation operations must follow supported procedures with verification of the requester.
 
-Chính sách OTP mô tả cách OTP hoạt động. Nó không tự chứng minh mọi người dùng đều được yêu cầu OTP ở mọi đường đăng nhập.
+## 8. Identical generated codes do not mean reuse is allowed
 
-Có hai nhiệm vụ riêng:
+With TOTP, opening an app twice in the same time step displays the same code. The server can still reject the second entry after the code has been used successfully.
 
-1. **Đăng ký**: tạo secret, đưa cấu hình cho bộ sinh, kiểm tra thiết lập và lưu credential theo cơ chế Keycloak.
-2. **Xác thực**: flow yêu cầu người dùng chứng minh bằng credential OTP theo chính sách.
+Current Keycloak documentation includes a Reusable code option and states reuse is disabled by default unless enabled by an administrator. Therefore, do not treat the old claim "TOTP is always stateless and always reusable within a period" as a universal rule. [Keycloak TOTP configuration](https://www.keycloak.org/docs/latest/server_admin/index.html).
+
+Distinguish between:
+
+```text
+Code generation:
+  K and T unchanged → output can be identical
+
+Code acceptance:
+  also depends on window, used state,
+  account, session, and verifier policy
+```
+
+If a user logs in consecutively at two places and the code still on screen was already consumed, UX may require waiting for the next code. Do not enable reuse merely to mask a symptom without evaluating anti-replay policy.
+
+NIST SP 800-63B-4 requires verifiers to accept an OTP only once within its validity period to prevent replay, while also limiting failed attempts. If your deployment must meet this criterion, actual configuration and behavior must be verified accordingly. [NIST OTP guidance](https://pages.nist.gov/800-63-4/sp800-63b.html).
+
+## 9. Credential enrollment and requiring OTP at login
+
+An OTP policy defines how OTP works. It does not prove every user is required to provide OTP on every login path.
+
+There are two separate responsibilities:
+
+1. **Enrollment**: generate secret, provision the generator, verify setup, and store the credential via Keycloak mechanisms.
+2. **Authentication**: flow requires the user to prove possession with an OTP credential per policy.
 
 ```mermaid
 flowchart TB
-    Policy[OTP Policy] --> Enroll[Quy trình Configure OTP]
-    Enroll --> Credential[Credential gắn với tài khoản]
-    Credential --> Verify[OTP Form trong flow phù hợp]
-    Flow[Requirement và nhánh flow] --> Verify
-    Verify --> Result[Kết quả xác thực]
+    Policy[OTP Policy] --> Enroll[Configure OTP process]
+    Enroll --> Credential[Credential bound to account]
+    Credential --> Verify[OTP Form in appropriate flow]
+    Flow[Flow requirements and branches] --> Verify
+    Verify --> Result[Authentication outcome]
 ```
 
-Một người chưa có OTP có thể bị đưa sang đăng ký, được bỏ qua một nhóm Conditional hoặc bị từ chối tùy thiết kế. Cần lựa chọn và kiểm thử rõ; không suy hành vi chỉ từ việc realm có OTP Policy.
+A user without OTP may be routed to enrollment, skipped in a Conditional group, or rejected depending on design. Make an intentional choice and test it; do not infer behavior merely because the realm has an OTP Policy.
 
-Việc tự đăng ký một OTP mới sau khi nhập mật khẩu không chứng minh người dùng đã sở hữu yếu tố đó từ trước. Nếu client nhạy cảm yêu cầu yếu tố đã được cấp trước, cần chính sách onboarding và xác thực phù hợp.
+Self-enrolling a new OTP right after entering a password does not prove prior possession of that factor. If sensitive clients require a pre-provisioned factor, design onboarding and authentication policies accordingly.
 
-SSO cũng cần được xét riêng. Một nhánh Cookie có thể tái sử dụng phiên mà không hiển thị OTP Form trong lượt mới. Yêu cầu MFA, độ mới xác thực hoặc step-up phải được biểu diễn theo cơ chế tương ứng, không chỉ bằng sự hiện diện của OTP trong một nhánh.
+SSO must also be evaluated separately. A Cookie branch can reuse a session without showing the OTP Form on a new visit. MFA requirements, authentication recency, or step-up must be expressed through appropriate mechanisms, not merely by OTP's presence in one branch.
 
-## 10. Bảo vệ secret và quy trình thay thiết bị
+## 10. Protecting secrets and device replacement procedures
 
-Bên xác minh cần secret hoặc khả năng sử dụng secret để tính đầu ra OTP. Không thể coi nó giống một mật khẩu chỉ cần lưu hash một chiều rồi vẫn tính TOTP/HOTP theo cùng cơ chế.
+The verifier needs the secret or access to use the secret to compute OTP outputs. It cannot be treated like a password stored as a one-way hash while still computing TOTP/HOTP via the same mechanism.
 
-Các lớp cần xem xét gồm:
+Layers to review include:
 
-- Quyền truy cập kho credential và cơ sở dữ liệu.
-- Bảo vệ bản sao lưu, bản export, công cụ hỗ trợ và môi trường thử nghiệm.
-- Kênh TLS khi đăng ký và gửi mã.
-- Tránh log secret, QR, mã OTP và dữ liệu nhạy cảm trong URL hoặc telemetry.
-- Chính sách đồng bộ hoặc sao lưu của ứng dụng tạo mã.
-- Quy trình thu hồi khi mất thiết bị hoặc nghi secret đã bị sao chép.
+- Access controls on credential stores and databases.
+- Protection of backups, exports, support tools, and test environments.
+- TLS channels during enrollment and code submission.
+- Avoiding logging secrets, QR codes, OTP codes, or sensitive data in URLs or telemetry.
+- Sync or backup policies of authenticator apps.
+- Revocation procedures when a device is lost or a secret is suspected copied.
 
-Không giả định một lớp mã hóa cụ thể đã tồn tại chỉ vì credential được quản lý bởi Keycloak. Cần kiểm tra các cơ chế bảo vệ trong triển khai và giới hạn quyền truy cập thực tế.
+Do not assume a specific encryption layer exists merely because Keycloak manages the credential. Verify actual protection mechanisms in your deployment and actual access boundaries.
 
-### Một secret trên hai thiết bị vẫn là một credential bị sao chép
+### One secret on two devices is still a cloned credential
 
-Nếu cùng một secret được nhập vào hai bộ sinh, chúng có thể tạo cùng chuỗi mã theo cùng tham số. Đó không mặc nhiên là hai credential có thể thu hồi độc lập.
+If the same secret is imported into two generators, both can produce the same code sequence under the same parameters. That does not automatically create two independently revocable credentials.
 
-Khi cần quản lý từng thiết bị riêng, xem khả năng đăng ký nhiều credential và định danh của chúng theo tính năng được hỗ trợ. Nếu secret chung đã lộ, xóa ứng dụng trên một thiết bị không làm các bản sao khác mất khả năng sinh mã.
+When per-device management is needed, examine multi-credential enrollment and credential identifiers per supported features. If a shared secret is exposed, deleting the app on one device does not stop other copies from generating codes.
 
-### Khôi phục không được biến thành bỏ MFA
+### Recovery must not become MFA bypass
 
-Mất OTP cần một đường khôi phục đã được thiết kế: phương thức dự phòng đã cấp, quy trình xác minh phù hợp hoặc quản trị credential theo chính sách tổ chức.
+Losing an OTP requires a designed recovery path: a pre-issued fallback method, an appropriate verification procedure, or credential administration per organizational policy.
 
-Không chỉ xóa OTP rồi cho nhập mật khẩu để tự cấp yếu tố mới đối với mọi trường hợp mà không đánh giá bằng chứng. Quy trình thay yếu tố cần bảo vệ đúng mức vì nó quyết định ai được gắn một secret mới vào tài khoản.
+Do not simply delete OTP and let password entry self-issue a new factor in every case without evaluating evidence. Factor replacement procedures must be properly protected because they govern who gets to bind a new secret to an account.
 
-## 11. Giới hạn thử sai và giới hạn chống phishing
+## 11. Attempt limits and phishing-resistance boundaries
 
-OTP có đầu ra ngắn nên cần kiểm soát việc đoán mã online. Một chính sách vận hành phải bao gồm số lần thử, khoảng chờ, cơ chế khóa phù hợp và quan sát được lỗi. Không chỉ giới hạn theo IP vì nhiều nguồn có thể cùng thử một tài khoản, còn nhiều người dùng hợp lệ có thể chia sẻ một địa chỉ mạng.
+OTP has short outputs, requiring online guessing controls. An operational policy must include attempt limits, wait intervals, appropriate lockout mechanisms, and failure visibility. Do not limit solely by IP, as many sources can target one account while many legitimate users share one network address.
 
-Nếu dùng cơ chế brute-force detection của Keycloak, kiểm tra nó được bật và áp dụng đúng các đường xác thực liên quan. Thử nghiệm bằng tài khoản lab có ngưỡng được biết trước để phân biệt mã sai, khóa tạm thời và sự cố đồng bộ.
+If using Keycloak's brute-force detection, verify it is enabled and applies across relevant authentication paths. Test with lab accounts having known thresholds to distinguish wrong codes, temporary lockouts, and synchronization errors.
 
-OTP nhập thủ công cũng không tự chống được phishing. Một trang giả có thể lấy mã và chuyển tiếp kịp thời đến dịch vụ thật. Cửa sổ ngắn và chống dùng lại làm giảm một số cơ hội nhưng không gắn mã với origin hoặc hành động cụ thể mà người dùng tưởng đang xác thực.
+Manually entered OTPs also do not inherently resist phishing. A fake site can capture the code and relay it in real time to the real service. Short windows and single-use checks narrow some opportunities but do not bind the code to the specific origin or action the user believes they are authenticating.
 
-NIST phân loại OTP là phương thức không có tính chống phishing. Khi yêu cầu bảo vệ cần ràng buộc với nhà cung cấp xác thực, phải xem phương thức phù hợp như WebAuthn cùng chính sách sử dụng của hệ thống. [OTP và phishing resistance theo NIST](https://pages.nist.gov/800-63-4/sp800-63b.html).
+NIST classifies OTP as non-phishing-resistant. When protection requires binding to the authentication provider, evaluate appropriate methods like WebAuthn alongside system usage policies. [OTP and phishing resistance per NIST](https://pages.nist.gov/800-63-4/sp800-63b.html).
 
-Đừng nhầm khả năng sinh mã khi điện thoại offline với quyền truy cập offline của OAuth. Bộ sinh TOTP/HOTP có thể hoạt động không mạng, nhưng người dùng vẫn cần gửi bằng chứng đến Keycloak để hệ thống xác minh lượt đăng nhập.
+Do not confuse offline code generation on a phone with OAuth offline access. A TOTP/HOTP generator works without network connectivity, yet the user still must submit proof to Keycloak for the system to verify the login.
 
-## 12. Kiểm thử chính sách OTP có thể tái lập
+## 12. Reproducible OTP policy testing
 
-| Ca thử | Kết quả cần xác minh |
+| Test case | Result to verify |
 |---|---|
-| TOTP đúng ở giữa time step | Được chấp nhận khi các điều kiện khác hợp lệ |
-| Gửi sát ranh giới đổi mã | Xử lý theo cửa sổ đã cấu hình |
-| Đồng hồ lệch trong và ngoài cửa sổ | Chấp nhận hoặc từ chối đúng phạm vi |
-| Cùng mã TOTP sau một lần thành công | Hành vi đúng chính sách chống dùng lại |
-| HOTP đi trước vài counter | Đồng bộ đúng trong phạm vi cho phép |
-| HOTP vượt cửa sổ | Không mở rộng tìm kiếm vô hạn |
-| Hai request đồng thời dùng một mã | Không tạo kết quả trái chính sách một lần |
-| Mã có chữ số 0 đầu | Không làm mất chữ số do xử lý như số nguyên trên giao diện |
-| Sai thuật toán, số chữ số hoặc period | Từ chối và có thể chẩn đoán cấu hình |
-| Credential cũ sau đổi chính sách | Có kết quả tương thích hoặc đường chuyển đổi đã định |
-| Người chưa có OTP | Đăng ký, bỏ qua hay từ chối đúng chính sách flow |
-| Nhiều lần sai | Giới hạn thử và trạng thái khóa hoạt động như thiết kế |
-| Mất thiết bị hoặc thu hồi credential | Mã từ secret cũ không tiếp tục được chấp nhận ngoài ý định |
-| SSO còn hiệu lực | Yêu cầu MFA/step-up không bị suy sai từ việc không thấy form |
+| Valid TOTP mid-step | Accepted when other conditions are valid |
+| Submitted near step boundary | Handled according to configured window |
+| Clock skew inside and outside window | Accepted or rejected within expected bounds |
+| Same TOTP code after success | Behavior matches reuse policy |
+| HOTP ahead by a few counters | Synchronizes within allowed range |
+| HOTP beyond window | Does not search unboundedly |
+| Two concurrent requests with one code | Does not violate single-use policy |
+| Code with leading zero | Leading digit not stripped by integer parsing in UI |
+| Mismatched algorithm, digits, or period | Rejected and diagnosable |
+| Old credentials after policy change | Compatible outcome or defined migration path |
+| User without OTP | Enrolls, skips, or rejected per flow policy |
+| Multiple wrong attempts | Attempt limits and lockout states behave as designed |
+| Lost device or revoked credential | Codes from old secret are no longer unintentionally accepted |
+| Active SSO session | MFA/step-up requirement not misinferred from form absence |
 
-Với TOTP, bài kiểm thử cần kiểm soát thời gian hoặc ghi nhận chính xác time step. Một test gõ mã ở cuối chu kỳ có thể không ổn định nếu không tính thời gian truyền và cửa sổ chấp nhận.
+For TOTP, tests must control time or record exact time steps. Typing a code near the end of a cycle can be flaky without accounting for transit time and acceptance windows.
 
-Với HOTP, cần khôi phục fixture counter đúng cách sau từng ca. Không tái sử dụng một bản dữ liệu thử đã bị tiến counter rồi so với kỳ vọng ban đầu.
+For HOTP, restore counter fixtures properly after each case. Do not reuse test data whose counter has advanced and compare against initial expectations.
 
-Khi có nhiều node, chạy các ca chống dùng lại và đồng bộ qua những node khác nhau. Đồng thời kiểm tra đồng hồ và khả năng cập nhật trạng thái, thay vì chỉ thử liên tiếp trên một kết nối cố định.
+With multiple nodes, run replay and synchronization tests across different nodes. Also check clocks and state propagation instead of testing sequentially over one sticky connection.
 
-## 13. Chẩn đoán khi người dùng báo mã luôn sai
+## 13. Diagnosing when users report codes are always wrong
 
-Có thể kiểm tra theo thứ tự:
+Check in order:
 
-1. Xác nhận đúng tài khoản và đúng credential trên bộ sinh.
-2. Xác nhận TOTP hay HOTP, tránh dùng nhầm loại.
-3. Kiểm tra thời gian hệ thống với TOTP hoặc counter với HOTP.
-4. Đối chiếu thuật toán, số chữ số và period của credential thực tế.
-5. Kiểm tra mã đã được dùng, cửa sổ và trạng thái giới hạn thử sai.
-6. Kiểm tra credential có bị thu hồi, thay thế hoặc thay chính sách không.
-7. Kiểm tra lỗi authentication session hoặc flow trước khi quy toàn bộ cho phép tính OTP.
+1. Confirm the right account and right credential in the generator.
+2. Confirm TOTP vs. HOTP to avoid type mismatch.
+3. Check system time for TOTP or counter state for HOTP.
+4. Compare algorithm, digits, and period of the actual credential.
+5. Check whether the code was already used, window bounds, and attempt-limit state.
+6. Check if the credential was revoked, replaced, or affected by policy changes.
+7. Inspect authentication session or flow errors before blaming OTP math.
 
-Không yêu cầu người dùng gửi ảnh QR hoặc secret để tiện hỗ trợ. Bằng chứng chẩn đoán nên là loại credential, cấu hình không bí mật, mốc thời gian, mã lỗi đã làm sạch và thông tin về đường xác thực.
+Do not ask users to send QR images or secrets for support convenience. Diagnostic evidence should be credential type, non-secret settings, timestamps, sanitized error codes, and authentication path details.
 
-Một chính sách OTP tốt phối hợp đúng ba phần: bộ sinh và Keycloak thống nhất tham số, flow yêu cầu bằng chứng đúng đối tượng, và vận hành kiểm soát secret, replay, thử sai cùng khôi phục. TOTP và HOTP là cơ chế tạo mã; hiệu quả MFA còn phụ thuộc cách các phần ấy được ghép thành một vòng đời xác thực hoàn chỉnh.
+A solid OTP policy coordinates three parts: generator and Keycloak agree on parameters, the flow requires proof from the right subjects, and operations controls secrets, replay, guessing attempts, and recovery. TOTP and HOTP are code-generation mechanisms; MFA effectiveness still depends on how those parts assemble into a complete authentication lifecycle.

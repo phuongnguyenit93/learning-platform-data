@@ -1,149 +1,149 @@
 # Protected Users
 
-## 1. Mục tiêu và tình huống sử dụng
+## 1. Objectives and usage scenarios
 
-Một tài khoản quản trị Windows có thể có mật khẩu mạnh nhưng vẫn bị lạm dụng nếu thông tin xác thực xuất hiện trên máy đã bị kiểm soát. Vì vậy, bảo vệ tài khoản đặc quyền không chỉ là giữ bí mật mật khẩu trong vault; còn phải kiểm soát cách tài khoản xác thực, nơi nó được sử dụng và những dấu vết xác thực còn lại sau phiên làm việc.
+A Windows administrative account may have a strong password and still be abused if authentication material appears on a compromised machine. Therefore, protecting privileged accounts is not only keeping password secrets in a vault; it also requires controlling how the account authenticates, where it is used, and what authentication artifacts remain after the session ends.
 
-Trong Active Directory Domain Services (AD DS), **Protected Users** là nhóm bảo mật dùng để áp dụng các giới hạn xác thực cho tài khoản người dùng. Nhóm không cấp thêm quyền quản trị. Tài khoản vẫn cần được phân quyền riêng đối với máy, dịch vụ và tác vụ mà người dùng phải thực hiện. Đây là một lớp bảo vệ credential trong thiết kế PAM của Windows. [Microsoft Learn — Protected Users](https://learn.microsoft.com/en-us/windows-server/security/credentials-protection-and-management/protected-users-security-group).
+In Active Directory Domain Services (AD DS), **Protected Users** is a security group used to apply authentication restrictions to user accounts. The group does not grant additional administrative permissions. Accounts still need separate authorization for the machines, services, and tasks the user must perform. This is a credential protection layer in Windows PAM design. [Microsoft Learn — Protected Users](https://learn.microsoft.com/en-us/windows-server/security/credentials-protection-and-management/protected-users-security-group).
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt bảo vệ credential với cấp quyền và quản lý phiên.
-- Đánh giá một tài khoản quản trị cá nhân có phù hợp để đưa vào nhóm hay không.
-- Chuẩn bị thử nghiệm có bằng chứng, tiêu chí dừng và đường khôi phục.
-- Đọc kết quả xác thực thay vì chỉ kiểm tra membership.
-- Đưa thay đổi vào quy trình PAM có chủ sở hữu, phê duyệt và theo dõi ngoại lệ.
+- Distinguish credential protection from privilege granting and session management.
+- Evaluate whether an individual administrative account is suitable for inclusion in the group.
+- Prepare testing with evidence, stop criteria, and a recovery path.
+- Read authentication outcomes rather than merely checking membership.
+- Integrate the change into a PAM workflow with owners, approvals, and exception tracking.
 
-**Tình huống xuyên suốt:** doanh nghiệp sử dụng miền `corp.example`, máy quản trị `PAW01`, máy đích `SRV01` và tài khoản quản trị cá nhân `adm.pam.lab`. Đội PAM muốn bảo vệ tài khoản này mà không làm gián đoạn quy trình vận hành. Các tên máy và tài khoản trong bài chỉ là dữ liệu lab.
+**Recurring scenario:** an enterprise uses the `corp.example` domain, administrative machine `PAW01`, target machine `SRV01`, and individual administrative account `adm.pam.lab`. The PAM team wants to protect this account without disrupting operational workflows. Machine and account names in this lesson are lab data only.
 
-## 2. Cơ chế cần hiểu
+## 2. Mechanisms to understand
 
-### 2.1. Hai nơi thực thi
+### 2.1. Two enforcement points
 
-Cần đánh giá đồng thời máy đăng nhập và domain controller (DC), vì chỉ nhìn danh sách nhóm không cho biết toàn bộ đường xác thực đã được bảo vệ.
+Both the logon machine and the domain controller (DC) must be evaluated together, because looking only at the group list does not indicate whether the entire authentication path is protected.
 
-| Nơi thực thi | Hạn chế chính |
+| Enforcement point | Key restrictions |
 | --- | --- |
-| Máy đăng nhập hỗ trợ tính năng | Hạn chế lưu credential cho WDigest, CredSSP, NTLM và khóa Kerberos dài hạn; không tạo bộ xác minh cho đăng nhập offline. |
-| DC trong miền đáp ứng yêu cầu | Chặn NTLM, DES/RC4 trong Kerberos preauthentication và delegation; TGT có giới hạn ban đầu bốn giờ. |
+| Logon machine supporting the feature | Restricts caching credentials for WDigest, CredSSP, NTLM, and long-term Kerberos keys; does not create a verifier for offline logon. |
+| DC in a domain meeting requirements | Blocks NTLM, DES/RC4 in Kerberos preauthentication, and delegation; TGT has a four-hour initial limit. |
 
-Bảo vệ phía máy đăng nhập có hiệu lực khi người dùng đăng nhập mới. Không xem việc thêm nhóm là bằng chứng đã thay đổi các phiên cũ. [Microsoft Learn — cơ chế Protected Users](https://learn.microsoft.com/en-us/windows-server/security/credentials-protection-and-management/protected-users-security-group).
+Client-side logon-machine protections take effect when the user signs in anew. Do not treat adding the group as proof that existing sessions have changed. [Microsoft Learn — Protected Users mechanisms](https://learn.microsoft.com/en-us/windows-server/security/credentials-protection-and-management/protected-users-security-group).
 
-Hệ quả vận hành là phải xác định một mốc thử nghiệm rõ ràng: thay đổi membership, chờ dữ liệu miền nhất quán, đóng phiên lab cũ, đăng nhập lại rồi thực hiện tác vụ. Nếu dùng lại cửa sổ quản trị đã mở trước thay đổi, kết quả khó phản ánh đúng trạng thái cần kiểm chứng.
+The operational consequence is that a clear test boundary must be set: change membership, wait for domain data consistency, close old lab sessions, sign in again, and then perform the task. Reusing an administrative window opened before the change will not accurately reflect the state being verified.
 
-### 2.2. Bốn giờ không phải thời gian được cấp quyền
+### 2.2. Four hours is not the privilege grant duration
 
-TGT là vé Kerberos dùng trong quá trình xin vé cho dịch vụ. Với Protected Users, giới hạn TGT và khả năng gia hạn bị ràng buộc ở mức 240 phút. [Microsoft Learn — giới hạn TGT](https://learn.microsoft.com/en-us/windows-server/security/credentials-protection-and-management/protected-users-security-group).
+A TGT is the Kerberos ticket used in the process of requesting service tickets. For Protected Users, TGT lifetime and renewal capability are bounded at 240 minutes. [Microsoft Learn — TGT limits](https://learn.microsoft.com/en-us/windows-server/security/credentials-protection-and-management/protected-users-security-group).
 
-Không dùng giá trị này làm bộ đếm kết thúc phiên PAM. Trong thiết kế vận hành cần phân biệt:
+Do not use this value as a PAM session termination timer. Operational design must distinguish:
 
-- Thời gian được duyệt thực hiện thay đổi.
-- Thời gian tài khoản có quyền đối với tài nguyên.
-- Thời gian vé xác thực còn dùng được.
-- Thời gian phiên hoặc kết nối ứng dụng còn tồn tại.
+- Duration approved for performing the change.
+- Duration the account holds permissions on resources.
+- Duration the authentication ticket remains usable.
+- Duration the application session or connection remains alive.
 
-Nếu yêu cầu nghiệp vụ là “quyền sửa cấu hình hết hiệu lực sau 30 phút”, hãy thiết kế cơ chế thu hồi quyền và xử lý phiên tương ứng. Không suy ra điều đó từ tuổi thọ TGT.
+If the business requirement is "configuration modification rights expire after 30 minutes," design the corresponding privilege revocation and session handling mechanisms. Do not infer that behavior from TGT lifetime.
 
-### 2.3. Bảo vệ credential không đồng nghĩa bảo vệ mọi hành vi
+### 2.3. Protecting credentials does not mean protecting all actions
 
-Trong mô hình đe dọa của bài học, một phiên quản trị đang hoạt động vẫn là tài sản nhạy cảm. Quy trình PAM cần kiểm soát tác vụ và máy đích ngay cả khi đường xác thực đã đáp ứng yêu cầu.
+In this lesson's threat model, an active administrative session remains a sensitive asset. PAM workflows must control tasks and target machines even when the authentication path meets requirements.
 
-Ví dụ, người vận hành được phép sửa một dịch vụ nhưng vô tình chạy script ngoài phạm vi. Membership Protected Users không phải cơ chế phê duyệt script. Cần kết hợp quyền tối thiểu, giới hạn lệnh, quản lý thay đổi và quan sát phiên theo nhu cầu thực tế.
+For example, an operator allowed to modify one service might accidentally run an out-of-scope script. Protected Users membership is not a script approval mechanism. Least privilege, command restrictions, change management, and session observation must be combined according to actual need.
 
-## 3. Điều kiện và phạm vi tài khoản
+## 3. Prerequisites and account scope
 
-### 3.1. Nền tảng và khóa AES
+### 3.1. Platform and AES keys
 
-Trước triển khai, xác nhận domain functional level từ Windows Server 2012 R2 trở lên, thiết bị đăng nhập thuộc nền tảng được hỗ trợ và tài khoản có khóa AES dùng được. Với tài khoản cũ hoặc di chuyển miền, cần kiểm tra lịch sử đổi mật khẩu; thay đổi cờ thuật toán không tự tạo ra khóa còn thiếu. [Microsoft Learn — cấu hình tài khoản được bảo vệ](https://learn.microsoft.com/en-us/windows-server/security/windows-authentication/how-to-configure-protected-accounts).
+Before rollout, confirm domain functional level Windows Server 2012 R2 or later, supported client platforms, and usable AES keys on the account. For older or domain-migrated accounts, check password-change history; changing algorithm flags does not automatically generate missing keys. [Microsoft Learn — configuring protected accounts](https://learn.microsoft.com/en-us/windows-server/security/windows-authentication/how-to-configure-protected-accounts).
 
-Đây là ba câu hỏi khác nhau:
+These are three separate questions:
 
-1. Chính sách cho phép thuật toán nào?
-2. Tài khoản thực sự có vật liệu khóa tương ứng chưa?
-3. Lần xác thực đang kiểm tra đã sử dụng gì?
+1. Which algorithms does policy allow?
+2. Does the account actually possess the corresponding key material?
+3. What did the specific authentication event under review use?
 
-Không kết luận câu thứ ba từ một ảnh chụp cấu hình. Nếu thay đổi mật khẩu là một phần của kế hoạch, phải phối hợp với vault và quy trình quản lý credential; không ghi mật khẩu vào script hoặc hồ sơ kiểm thử.
+Do not infer the third answer from a configuration snapshot. If a password change is part of the plan, coordinate with the vault and credential management process; do not write passwords into scripts or test records.
 
-### 3.2. Chọn người dùng, không chọn mọi principal có quyền
+### 3.2. Select user accounts, not every privileged principal
 
-Không đưa tài khoản dịch vụ hoặc tài khoản máy tính vào Protected Users. Microsoft cũng cảnh báo việc đưa đồng loạt tài khoản đặc quyền vào nhóm có thể khiến đội quản trị mất đường truy cập. [Microsoft Learn — lựa chọn tài khoản](https://learn.microsoft.com/en-us/windows-server/security/windows-authentication/how-to-configure-protected-accounts).
+Do not add service accounts or computer accounts to Protected Users. Microsoft also warns that adding all privileged accounts to the group indiscriminately can cause the administrative team to lose access paths. [Microsoft Learn — account selection](https://learn.microsoft.com/en-us/windows-server/security/windows-authentication/how-to-configure-protected-accounts).
 
-Đề xuất phân loại cho bài lab:
+Suggested classification for the lab:
 
-| Loại danh tính | Quyết định triển khai |
+| Identity type | Deployment decision |
 | --- | --- |
-| Tài khoản quản trị cá nhân, tác vụ tương tác đã kiểm kê | Ứng viên cho pilot. |
-| Tài khoản người dùng đang chạy dịch vụ hoặc scheduled task | Tách trách nhiệm danh tính trước khi đánh giá tiếp. |
-| Tài khoản dịch vụ, gMSA hoặc máy tính | Thiết kế cơ chế bảo vệ riêng theo loại danh tính. |
-| Tài khoản phục hồi khẩn cấp | Đánh giá trong thiết kế break-glass; không đưa vào đợt thay đổi hàng loạt. |
-| Tài khoản quản trị chưa có chủ sở hữu hoặc mục đích rõ | Hoàn thiện kiểm kê trước khi thay đổi xác thực. |
+| Individual administrative account, interactive tasks inventoried | Candidate for pilot. |
+| User account running services or scheduled tasks | Separate identity responsibilities before further evaluation. |
+| Service account, gMSA, or computer account | Design separate protection mechanisms per identity type. |
+| Emergency recovery account | Evaluate inside break-glass design; do not include in bulk waves. |
+| Administrative account without clear owner or purpose | Complete inventory before altering authentication. |
 
-Bảng trên là phương án tổ chức triển khai, không phải danh sách quyền mặc định của Windows. Đội PAM phải chịu trách nhiệm xác định chủ sở hữu và hậu quả nếu từng tài khoản không sử dụng được.
+This table is a rollout organization approach, not a default Windows permission list. The PAM team is responsible for identifying owners and consequences if each account becomes unusable.
 
-### 3.3. Kiểm kê đường làm việc thực tế
+### 3.3. Inventory actual working paths
 
-Với `adm.pam.lab`, hãy liệt kê cả thao tác thường dùng và thao tác hiếm nhưng quan trọng:
+For `adm.pam.lab`, list both common tasks and rare but critical ones:
 
-- Công cụ quản trị, máy nguồn, máy đích và tên kết nối.
-- Đường qua jump host, proxy hoặc bộ trung gian PAM.
-- Thao tác truy cập tài nguyên thứ hai từ một phiên từ xa.
-- Ứng dụng cũ, script và tác vụ định kỳ vô tình dùng chung danh tính.
-- Ca làm việc dài, mất kết nối DC và quy trình phục hồi.
+- Administrative tools, source machines, target machines, and connection names.
+- Paths via jump hosts, proxies, or PAM intermediaries.
+- Operations accessing a second resource from a remote session.
+- Legacy applications, scripts, and periodic tasks inadvertently sharing the identity.
+- Long shifts, DC connectivity loss, and recovery procedures.
 
-Đừng chỉ hỏi “tài khoản có đăng nhập được không?”. Câu hỏi cần trả lời là “người vận hành có hoàn thành đúng các tác vụ đã được duyệt qua đúng đường được bảo vệ không?”.
+Do not ask only "can the account log on?". The question to answer is "can the operator complete the exact approved tasks through the exact protected path?".
 
-## 4. Đặt Protected Users vào kiến trúc PAM
+## 4. Placing Protected Users in PAM architecture
 
-Một luồng triển khai tham khảo:
+A reference rollout flow:
 
 ```mermaid
 flowchart LR
-    A[Kiểm kê tài khoản và tác vụ] --> B[Phê duyệt quyền tối thiểu]
-    B --> C[Chọn máy và đường quản trị]
-    C --> D[Kiểm chứng Protected Users]
-    D --> E[Thực hiện phiên được duyệt]
-    E --> F[Thu hồi quyền và đối soát bằng chứng]
+    A[Inventory accounts and tasks] --> B[Approve least privilege]
+    B --> C[Select administrative machine and path]
+    C --> D[Verify Protected Users]
+    D --> E[Execute approved session]
+    E --> F[Revoke privilege and reconcile evidence]
 ```
 
-Protected Users nằm trong bước kiểm chứng danh tính và xác thực. Các bước khác cần có cơ chế riêng:
+Protected Users sits in the identity verification and authentication step. Other steps require their own mechanisms:
 
-| Nhu cầu PAM | Thành phần cần thiết kế |
+| PAM need | Component to design |
 | --- | --- |
-| Ai được làm việc gì | Nhóm quyền, ACL và vai trò có phạm vi cụ thể. |
-| Khi nào được sử dụng quyền | Phê duyệt, JIT và cơ chế hết hạn quyền. |
-| Tác vụ nào được phép chạy | JEA hoặc cơ chế giới hạn tác vụ phù hợp. |
-| Credential được lưu và đổi ra sao | Vault, chủ sở hữu và quy trình luân chuyển. |
-| Phiên có tuân thủ yêu cầu không | Nhật ký, giám sát, ghi hình khi cần và đối soát thay đổi. |
-| Khi đường quản trị gặp lỗi | Runbook khôi phục và break-glass đã diễn tập. |
+| Who can do what | Scoped permission groups, ACLs, and roles. |
+| When privileges can be used | Approvals, JIT, and privilege expiration mechanisms. |
+| Which tasks can run | JEA or appropriate task-restriction mechanisms. |
+| How credentials are stored and changed | Vault, owner, and rotation workflows. |
+| Whether the session complies | Logs, monitoring, recording when needed, and change reconciliation. |
+| When the admin path fails | Drilled recovery and break-glass runbooks. |
 
-### 4.1. Hạn chế nơi sử dụng tài khoản
+### 4.1. Restricting where accounts are used
 
-Nếu mục tiêu là chỉ cho một nhóm quản trị sử dụng các máy quản trị được chọn, cần đánh giá Authentication Policies và Authentication Policy Silos. Các cơ chế này cho phép áp dụng điều kiện xác thực theo tài khoản, thiết bị và dịch vụ; chúng bổ sung một chiều kiểm soát khác với membership Protected Users. [Microsoft Learn — Authentication Policies và Silos](https://learn.microsoft.com/en-us/windows-server/security/credentials-protection-and-management/authentication-policies-and-authentication-policy-silos).
+If the goal is to allow an administrative group to use only selected administrative machines, evaluate Authentication Policies and Authentication Policy Silos. These mechanisms apply authentication conditions by account, device, and service; they add a different control dimension from Protected Users membership. [Microsoft Learn — Authentication Policies and Silos](https://learn.microsoft.com/en-us/windows-server/security/credentials-protection-and-management/authentication-policies-and-authentication-policy-silos).
 
-Đề xuất thực hành là ghi rõ hai quyết định trong hồ sơ thiết kế: tài khoản được bảo vệ bằng cơ chế nào và được phép sử dụng ở đâu. Tránh gộp hai quyết định thành một ô “đã bật bảo mật”.
+A practical recommendation is to document two decisions separately in the design record: which mechanism protects the account, and where it is permitted to be used. Avoid merging two decisions into one "security enabled" checkbox.
 
-### 4.2. RDP và đường qua bộ trung gian
+### 4.2. RDP and paths through an intermediary
 
-Với RDP, phải xác định chế độ kết nối thực tế. Không suy ra tất cả kết nối đều thành công hoặc thất bại chỉ từ tên “RDP”.
+For RDP, identify the actual connection mode. Do not infer that all connections succeed or fail simply from the name "RDP."
 
-Remote Credential Guard là một lựa chọn cần đánh giá riêng: nó sử dụng Kerberos và chuyển yêu cầu xác thực về phía thiết bị nguồn thay vì đưa credential đến máy đích. Nó có yêu cầu triển khai và không cho phép fallback NTLM. [Microsoft Learn — Remote Credential Guard](https://learn.microsoft.com/en-us/windows/security/identity-protection/remote-credential-guard).
+Remote Credential Guard is an option to evaluate separately: it uses Kerberos and redirects authentication requests back to the source device instead of sending credentials to the target machine. It has deployment prerequisites and does not allow NTLM fallback. [Microsoft Learn — Remote Credential Guard](https://learn.microsoft.com/en-us/windows/security/identity-protection/remote-credential-guard).
 
-Trong lab, kiểm thử đúng phiên bản client, chính sách máy đích và đường qua sản phẩm PAM dự kiến sử dụng. Nếu bộ trung gian tạo phiên Windows bằng một danh tính khác, bằng chứng của tài khoản `adm.pam.lab` không đủ để kết luận phiên cuối đã được bảo vệ. Phải truy vết danh tính thực tế tại từng chặng.
+In the lab, test the exact client version, target machine policy, and path through the planned PAM product. If an intermediary creates a Windows session using a different identity, evidence from `adm.pam.lab` is not enough to conclude the final session is protected. You must trace the actual identity at every hop.
 
-## 5. Chuẩn bị pilot có thể khôi phục
+## 5. Preparing a recoverable pilot
 
-Các lệnh bên dưới là ví dụ để chạy trong lab AD được cấp quyền. Chúng không tự tạo tài khoản hoặc cấp quyền quản trị. Không chạy toàn bộ nội dung như một script duy nhất: mỗi bước cần đọc kết quả trước khi tiếp tục.
+The commands below are examples to run in an authorized AD lab. They do not create accounts or grant administrative privileges on their own. Do not run the entire contents as a single script: inspect the output of each step before continuing.
 
-Chuẩn bị:
+Preparation:
 
-- Một tài khoản quản trị lab có tác vụ thử nghiệm rõ ràng.
-- Một người hoặc tài khoản vận hành thay đổi membership độc lập với đối tượng thử.
-- Quyền đọc AD và quyền sửa nhóm được cấp theo nhiệm vụ.
-- Công cụ Active Directory PowerShell trên máy quản trị.
-- Kết nối tới DC và quyền truy cập log phù hợp.
-- Kế hoạch khôi phục đã kiểm chứng trước khi đóng phiên quản trị đang dùng.
+- A lab administrative account with clear test tasks.
+- An operator or operational account modifying membership independently of the test object.
+- AD read and group-modification permissions granted per task.
+- Active Directory PowerShell tools on the administrative machine.
+- Connectivity to a DC and appropriate log access.
+- A verified recovery plan before closing the active administrative session.
 
-### 5.1. Thu thập thông tin nền
+### 5.1. Collecting baseline information
 
 ```powershell
 Import-Module ActiveDirectory
@@ -171,13 +171,13 @@ $pamUser |
                   msDS-SupportedEncryptionTypes, MemberOf
 ```
 
-`Get-ADDomain` cho phép chọn miền và DC dùng để truy vấn; output có các thuộc tính như DomainMode và DomainSID. [Microsoft Learn — Get-ADDomain](https://learn.microsoft.com/en-us/powershell/module/activedirectory/get-addomain?view=windowsserver2025-ps).
+`Get-ADDomain` allows selecting the domain and DC used for the query; output includes attributes such as DomainMode and DomainSID. [Microsoft Learn — Get-ADDomain](https://learn.microsoft.com/en-us/powershell/module/activedirectory/get-addomain?view=windowsserver2025-ps).
 
-Lưu kết quả liên quan vào hồ sơ thay đổi theo chính sách nội bộ. Với mỗi giá trị, ghi cả thời điểm và DC truy vấn. Đặc biệt, không dùng riêng `msDS-SupportedEncryptionTypes` để chứng minh lần xác thực thực tế đã dùng AES.
+Save relevant outputs to the change record per internal policy. For each value, record both timestamp and queried DC. In particular, do not rely solely on `msDS-SupportedEncryptionTypes` to prove an actual authentication used AES.
 
-### 5.2. Xác định đúng nhóm
+### 5.2. Identifying the right group
 
-RID của Protected Users là `525`. Dùng SID của miền kết hợp RID giúp tránh dựa vào tên hiển thị khi vận hành trên các môi trường khác nhau. [Microsoft Learn — thuộc tính nhóm](https://learn.microsoft.com/en-us/windows-server/security/credentials-protection-and-management/protected-users-security-group).
+The RID of Protected Users is `525`. Using the domain SID combined with the RID avoids relying on display names across different environments. [Microsoft Learn — group attributes](https://learn.microsoft.com/en-us/windows-server/security/credentials-protection-and-management/protected-users-security-group).
 
 ```powershell
 $pamProtectedSid = '{0}-525' -f $pamDomain.DomainSID.Value
@@ -190,9 +190,9 @@ Get-ADGroupMember -Identity $pamGroup.DistinguishedName -Server $pamDc |
     Select-Object Name, SamAccountName, ObjectClass, SID
 ```
 
-Người vận hành kiểm tra output trước khi thay đổi. Nếu miền hoặc SID không khớp hồ sơ pilot, dừng bước này để sửa thông tin định vị; không tìm một nhóm có tên gần giống rồi tiếp tục.
+The operator inspects the output before making changes. If the domain or SID does not match the pilot record, stop here to correct locating information; do not search for a similarly named group and continue.
 
-### 5.3. Xem trước rồi thêm đúng tài khoản
+### 5.3. Previewing and then adding the right account
 
 ```powershell
 $pamMembershipChange = @{
@@ -203,7 +203,7 @@ $pamMembershipChange = @{
 
 Add-ADGroupMember @pamMembershipChange -WhatIf
 
-# Chỉ thực hiện sau khi đối chiếu đúng nhóm và tài khoản lab.
+# Run only after verifying the exact lab group and account.
 Add-ADGroupMember @pamMembershipChange -Confirm
 
 Get-ADGroupMember -Identity $pamGroup.DistinguishedName -Server $pamDc |
@@ -211,15 +211,15 @@ Get-ADGroupMember -Identity $pamGroup.DistinguishedName -Server $pamDc |
     Select-Object SamAccountName, SID
 ```
 
-`Add-ADGroupMember` hỗ trợ chỉ định nhóm, thành viên và DC; `-WhatIf` dùng để xem trước thao tác. [Microsoft Learn — Add-ADGroupMember](https://learn.microsoft.com/en-us/powershell/module/activedirectory/add-adgroupmember?view=windowsserver2025-ps).
+`Add-ADGroupMember` supports specifying group, members, and DC; `-WhatIf` previews the operation. [Microsoft Learn — Add-ADGroupMember](https://learn.microsoft.com/en-us/powershell/module/activedirectory/add-adgroupmember?view=windowsserver2025-ps).
 
-Readback ở đây chứng minh thay đổi membership tại DC đã chọn. Để kiểm tra hành vi, tiếp tục với đăng nhập mới và xác định DC thực sự tham gia xác thực. Nếu chưa rõ trạng thái replication, không dùng một lần thử mâu thuẫn để kết luận cơ chế bị vô hiệu.
+Readback here proves the membership change on the selected DC. To test behavior, proceed with a fresh logon and identify which DC actually participates in authentication. If replication status is unclear, do not use a contradictory test attempt to conclude the mechanism is disabled.
 
-## 6. Kiểm thử hành vi và thu thập bằng chứng
+## 6. Testing behavior and collecting evidence
 
-### 6.1. Kiểm tra ngữ cảnh phiên
+### 6.1. Checking session context
 
-Trong phiên mới của tài khoản lab trên `PAW01`:
+In a new session of the lab account on `PAW01`:
 
 ```powershell
 whoami
@@ -228,36 +228,36 @@ klist tgt
 klist
 ```
 
-`klist` hiển thị vé Kerberos của phiên hiện tại; `klist tgt` xem TGT, gồm thông tin thời gian. Cần kiểm tra đúng phiên đăng nhập, đặc biệt khi có nhiều cửa sổ chạy dưới các danh tính khác nhau. [Microsoft Learn — klist](https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/klist).
+`klist` displays Kerberos tickets for the current session; `klist tgt` views the TGT, including timing information. Verify you are checking the right logon session, especially when multiple windows run under different identities. [Microsoft Learn — klist](https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/klist).
 
-Đề xuất ghi bằng chứng gồm tên người dùng, máy nguồn, thời điểm đăng nhập, thời điểm bắt đầu và kết thúc vé. Không sao chép dữ liệu nhạy cảm của phiên sang kênh không được quản lý.
+Recommended evidence includes username, source machine, logon timestamp, and ticket start and end times. Do not copy sensitive session data to unmanaged channels.
 
-Không dùng `klist purge` như bước mặc định trong production. Lệnh này xóa vé của phiên được chọn và có thể làm gián đoạn truy cập. Đăng xuất rồi đăng nhập lại trong phiên lab được kiểm soát thường tạo mốc kiểm thử dễ đối soát hơn. [Microsoft Learn — tác động của klist purge](https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/klist).
+Do not use `klist purge` as a default step in production. This command deletes tickets for the selected session and can disrupt access. Signing out and signing back in within a controlled lab session usually creates an easier-to-reconcile test boundary. [Microsoft Learn — impact of klist purge](https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/klist).
 
-### 6.2. Ma trận kiểm thử đề xuất
+### 6.2. Recommended test matrix
 
-Đây là ma trận do bài học đề xuất cho pilot, cần điều chỉnh theo các tác vụ thực tế:
+This is a lesson-proposed matrix for a pilot, to be adapted to actual tasks:
 
-| Mã | Phép thử | Bằng chứng cần giữ |
+| ID | Test | Evidence to retain |
 | --- | --- | --- |
-| P1 | Đăng nhập mới từ máy quản trị đã chọn. | Danh tính, membership hiệu lực, DC và mốc thời gian. |
-| P2 | Thực hiện một tác vụ được cấp quyền tới tên dịch vụ hợp lệ. | Tác vụ hoàn thành, tài nguyên đúng và giao thức quan sát được. |
-| P3 | Thử đường cũ đã xác nhận phụ thuộc NTLM trong lab. | Lỗi tương ứng, log phía nguồn và DC, không lặp vô hạn. |
-| P4 | Thử thao tác nhiều chặng cần thiết cho vận hành. | Danh tính tại từng chặng và bước đầu tiên khác kỳ vọng. |
-| P5 | Thử kịch bản ca làm việc kéo dài. | Vé và hành vi ứng dụng quanh mốc phải xác thực lại. |
-| P6 | Diễn tập khôi phục tài khoản lab. | Thao tác được ghi nhận, readback membership và kết quả đăng nhập mới. |
+| P1 | New logon from the selected administrative machine. | Identity, effective membership, DC, and timestamps. |
+| P2 | Perform an authorized task against a valid service name. | Task completion, correct resource, and observed protocol. |
+| P3 | Attempt an old path confirmed in lab to depend on NTLM. | Corresponding error, client and DC logs, no infinite retry loop. |
+| P4 | Test multi-hop operations required for operations. | Identity at each hop and the first step differing from expectations. |
+| P5 | Test a long-shift scenario. | Tickets and application behavior around re-authentication boundaries. |
+| P6 | Drill recovery of the lab account. | Recorded operation, membership readback, and new logon result. |
 
-Với P3, không cần tạo lưu lượng tấn công hoặc thu thập hash. Mục đích là xác minh đường sử dụng cũ có còn đáp ứng yêu cầu sau thay đổi hay không. Chọn tài nguyên thử riêng để tránh ảnh hưởng tài khoản thật.
+For P3, there is no need to generate attack traffic or capture hashes. The purpose is to verify whether the old usage path still meets requirements after the change. Choose dedicated test resources to avoid affecting real accounts.
 
-Đừng dùng kết nối bằng địa chỉ IP làm bằng chứng duy nhất cho một giao thức. Ghi nhận cách ứng dụng kết nối, tên dịch vụ và log thực tế; không đồng nhất hình thức địa chỉ với kết luận xác thực.
+Do not use connecting by IP address as sole proof of a protocol. Record how the application connects, the service name, and actual logs; do not equate address syntax with authentication conclusions.
 
-### 6.3. Đọc log xác thực
+### 6.3. Reading authentication logs
 
-Event 4768 trên DC liên quan đến yêu cầu/cấp TGT. Với hệ thống đã có schema mới, có thể có thêm trường về khóa khả dụng và preauthentication. Không xem riêng `TicketEncryptionType` của TGT là bằng chứng đầy đủ về khóa dài hạn của người dùng; phân biệt trường của vé, session key và preauthentication. [Microsoft Learn — Event 4768](https://learn.microsoft.com/en-us/windows/security/threat-protection/auditing/event-4768).
+Event 4768 on a DC relates to TGT requests/issuance. On systems with newer schemas, additional fields on available keys and preauthentication may appear. Do not treat the TGT's `TicketEncryptionType` alone as full proof of the user's long-term keys; distinguish ticket, session key, and preauthentication fields. [Microsoft Learn — Event 4768](https://learn.microsoft.com/en-us/windows/security/threat-protection/auditing/event-4768).
 
-Event 4776 giúp nhận diện credential validation qua NTLM; với tài khoản miền, nơi xác thực có thẩm quyền là DC. Event này không tự cung cấp đầy đủ máy đích của chuỗi kết nối. [Microsoft Learn — Event 4776](https://learn.microsoft.com/en-us/windows/security/threat-protection/auditing/event-4776).
+Event 4776 helps identify credential validation via NTLM; for domain accounts, the authoritative validator is the DC. This event does not by itself supply the full target machine of the connection chain. [Microsoft Learn — Event 4776](https://learn.microsoft.com/en-us/windows/security/threat-protection/auditing/event-4776).
 
-Ví dụ truy vấn một cửa sổ thời gian hẹp trên DC được chọn:
+Example querying a narrow time window on the selected DC:
 
 ```powershell
 $pamSince = (Get-Date).AddMinutes(-20)
@@ -270,78 +270,78 @@ Get-WinEvent -ComputerName $pamDc -FilterHashtable @{
     Select-Object TimeCreated, MachineName, Id, Message
 ```
 
-Ví dụ này phục vụ điều tra trong phạm vi lab, không phải bộ phân tích tự động. Máy truy vấn phải được phép đọc log từ xa, đường kết nối phải hoạt động và audit liên quan phải được cấu hình. Khi xây parser, đọc trường XML theo tên và phiên bản event thay vì vị trí cố định trong chuỗi Message.
+This example is for lab investigation, not a production automated parser. The querying machine must be permitted to read logs remotely, connectivity must work, and relevant auditing must be configured. When building parsers, read XML fields by name and event version rather than fixed positions in the Message string.
 
-Có thể xem các channel liên quan tính năng bằng:
+Feature-related channels can be viewed with:
 
 ```powershell
 Get-WinEvent -ListLog '*ProtectedUser*' |
     Select-Object LogName, IsEnabled, RecordCount
 ```
 
-Đội vận hành cần xác nhận channel tồn tại và trạng thái thu thập trước pilot. “Không thấy event” chỉ là quan sát; cần loại trừ sai máy, sai thời gian, chưa bật log hoặc chưa có phép thử tương ứng trước khi đưa ra kết luận.
+Operations should verify channel existence and collection status before the pilot. "No events seen" is only an observation; rule out wrong machine, wrong time range, disabled logging, or missing test attempts before drawing conclusions.
 
-### 6.4. Mẫu ghi nhận một phép thử
+### 6.4. Template for recording a test
 
 ```text
 Change: PAM-LAB-017
-Tai khoan: CORP\adm.pam.lab
-May nguon: PAW01
-Tai nguyen dich: SRV01.corp.example
-Cong cu / che do ket noi: <ghi chinh xac>
-Thoi diem bat dau va ket thuc: <kem mui gio>
-DC quan sat: <ten DC>
-Tac vu da duyet: <hanh dong va pham vi>
-Ket qua ung dung: <thanh cong / that bai>
-Bang chung xac thuc: <event, truong du lieu, ve cua dung phien>
-Ket luan: <dat / khong dat / chua du bang chung>
-Nguoi doi soat: <chu so huu phep thu>
+Account: CORP\adm.pam.lab
+Source machine: PAW01
+Target resource: SRV01.corp.example
+Tool / connection mode: <record exactly>
+Start and end timestamps: <with timezone>
+Observed DC: <DC name>
+Approved task: <action and scope>
+Application outcome: <success / failure>
+Authentication evidence: <events, fields, tickets of the exact session>
+Conclusion: <pass / fail / insufficient evidence>
+Reconciler: <test owner>
 ```
 
-Mẫu ghi nhận phải nối được hành động ở ứng dụng với quan sát xác thực. Hai ảnh chụp không có tài khoản, máy và thời gian tương ứng không đủ tạo thành một chuỗi bằng chứng đáng tin cậy.
+The record must link the application action to the authentication observation. Two screenshots lacking matching account, machine, and timestamp do not form a trustworthy evidence chain.
 
-## 7. Xử lý sự cố theo từng lớp
+## 7. Layer-by-layer troubleshooting
 
-Khi một tác vụ thất bại sau pilot, không mặc định nguyên nhân là mật khẩu sai hoặc hệ thống PAM hỏng. Đầu tiên dựng lại đường đi:
+When a task fails after a pilot, do not assume the cause is a wrong password or a broken PAM system. First reconstruct the path:
 
 ```text
-Danh tính -> máy nguồn -> công cụ -> tên dịch vụ ->
-DC xác thực -> máy đích -> tác vụ được cấp quyền
+Identity -> source machine -> tool -> service name ->
+authenticating DC -> target machine -> authorized task
 ```
 
-Sau đó kiểm tra theo thứ tự để tránh thay đổi nhiều yếu tố cùng lúc:
+Then check in order to avoid changing multiple factors at once:
 
-| Biểu hiện | Câu hỏi cần trả lời | Hướng xử lý |
+| Symptom | Question to answer | Remediation direction |
 | --- | --- | --- |
-| Không đăng nhập mới được | Đúng tài khoản, đúng miền, đủ điều kiện khóa và liên lạc DC chưa? | Đối chiếu lần thất bại với log; dùng đường khôi phục đã chuẩn bị. |
-| Đăng nhập được nhưng một công cụ lỗi | Công cụ đang dùng đường xác thực nào? | So sánh cấu hình và log của công cụ đó với phép thử đã đạt. |
-| Chỉ thao tác qua jump host lỗi | Danh tính có thay đổi ở chặng trung gian không? | Đội PAM truy vết phiên từ đầu tới cuối. |
-| Bước thứ hai của tác vụ nhiều chặng lỗi | Có phụ thuộc delegation hoặc danh tính khác không? | Thiết kế lại đường tác vụ; không mở quyền rộng chỉ để thử. |
-| Kết quả khác nhau giữa các máy | Khác chính sách, phiên cũ, DC hay phiên bản công cụ? | Lập bảng khác biệt rồi thử lại một thay đổi có kiểm soát. |
-| Có lỗi sau thời gian làm việc dài | Mốc lỗi liên hệ thế nào với vé và phiên ứng dụng? | Xác định hành vi xác thực lại theo đúng tác vụ. |
+| Cannot sign in anew | Right account, right domain, key prerequisites met, and DC reachable? | Reconcile failure against logs; use prepared recovery path. |
+| Signed in, but one tool fails | Which authentication path is that tool using? | Compare configuration and logs of that tool with passing tests. |
+| Only operations via jump host fail | Did the identity change at the intermediate hop? | PAM team traces the session end-to-end. |
+| Second step of multi-hop task fails | Does it depend on delegation or another identity? | Redesign the task path; do not open broad permissions just to test. |
+| Results differ across machines | Differences in policy, old session, DC, or tool version? | Tabulate differences and re-test one controlled change. |
+| Error after long working hours | How does failure time relate to tickets and app sessions? | Determine re-authentication behavior for that exact task. |
 
-Một quy tắc điều tra hữu ích là giữ riêng ba kết luận: đã xác định lỗi, đã khắc phục trong lab và đã đủ bằng chứng để triển khai rộng. Không nâng cấp kết luận chỉ vì lần thử mới nhất thành công.
+A helpful investigative rule is to keep three conclusions separate: error identified, fixed in lab, and enough evidence for broad rollout. Do not promote a conclusion just because the latest attempt succeeded.
 
-### Ví dụ phân tích
+### Analysis example
 
-Giả sử pilot có ba quan sát:
+Suppose the pilot has three observations:
 
-1. Tác vụ từ `PAW01` tới `SRV01` hoàn thành.
-2. Tác vụ qua bộ trung gian `JUMP01` thất bại.
-3. Hồ sơ hiện tại chưa ghi danh tính mà bộ trung gian sử dụng ở máy đích.
+1. Task from `PAW01` to `SRV01` completed.
+2. Task through intermediary `JUMP01` failed.
+3. Current records do not document which identity the intermediary uses on the target machine.
 
-Chưa đủ cơ sở kết luận toàn bộ đường PAM tương thích hoặc không tương thích. Bước tiếp theo là ghi lại cấu hình phiên và danh tính ở `JUMP01`, sau đó thu bằng chứng cho cùng một tác vụ. Nếu bộ trung gian thay đổi danh tính, phải đánh giá danh tính đó riêng.
+There is not yet enough basis to conclude the entire PAM path is compatible or incompatible. The next step is to record the session configuration and identity at `JUMP01`, then collect evidence for the same task. If the intermediary changes the identity, that identity must be evaluated separately.
 
-Trong tình huống này, thêm quyền quản trị cho tài khoản hoặc đưa cả đội ra khỏi nhóm đều không giải quyết khoảng trống bằng chứng.
+In this situation, adding admin privileges to the account or removing the whole team from the group does not resolve the evidence gap.
 
-## 8. Khôi phục và quản lý ngoại lệ
+## 8. Recovery and exception management
 
-Khôi phục phải là một phần của kế hoạch trước pilot. Người thực hiện cần một phiên quản trị độc lập còn sử dụng được, hồ sơ thay đổi và phạm vi tài khoản cụ thể.
+Recovery must be part of the pre-pilot plan. The executor needs an independent administrative session that remains usable, a change record, and a specific account scope.
 
-Ví dụ xem trước rồi gỡ đúng tài khoản lab:
+Example previewing and then removing the exact lab account:
 
 ```powershell
-# Chạy từ phiên quản trị độc lập đã được chuẩn bị.
+# Run from the prepared independent administrative session.
 $pamMembershipRollback = @{
     Identity = $pamGroup.DistinguishedName
     Members  = $pamUser.DistinguishedName
@@ -356,69 +356,69 @@ Get-ADGroupMember -Identity $pamGroup.DistinguishedName -Server $pamDc |
     Select-Object SamAccountName, SID
 ```
 
-`Remove-ADGroupMember` hỗ trợ gỡ thành viên theo danh tính chính xác; các tùy chọn xem trước và xác nhận giúp đối chiếu thao tác. [Microsoft Learn — Remove-ADGroupMember](https://learn.microsoft.com/en-us/powershell/module/activedirectory/remove-adgroupmember?view=windowsserver2025-ps).
+`Remove-ADGroupMember` supports removing members by exact identity; preview and confirmation options help reconcile the operation. [Microsoft Learn — Remove-ADGroupMember](https://learn.microsoft.com/en-us/powershell/module/activedirectory/remove-adgroupmember?view=windowsserver2025-ps).
 
-Nếu kết quả lọc trống, xác minh lệnh truy vấn thực sự thành công. Sau đó kiểm tra các DC liên quan theo kế hoạch replication và thử một phiên mới. Không coi thao tác gỡ membership là bằng chứng mọi trạng thái của phiên cũ đã được khôi phục ngay.
+If the filtered result is empty, verify that the query actually succeeded. Then check relevant DCs per the replication plan and test a new session. Do not treat removing membership as proof that every state of old sessions has been restored immediately.
 
-Đối với ngoại lệ kéo dài, hồ sơ nên có:
+For extended exceptions, records should include:
 
-- Tác vụ nghiệp vụ cần duy trì và người chịu trách nhiệm.
-- Bằng chứng về điểm không tương thích.
-- Tài khoản và tài nguyên bị ảnh hưởng.
-- Biện pháp giảm rủi ro tạm thời, chẳng hạn thu hẹp máy nguồn hoặc phạm vi quyền.
-- Ngày hết hạn và kế hoạch loại bỏ phụ thuộc.
-- Tiêu chí đưa tài khoản trở lại diện bảo vệ.
+- Business task to maintain and accountable owner.
+- Evidence of incompatibility.
+- Affected accounts and resources.
+- Temporary risk-reduction measures, such as narrowing source machines or privilege scope.
+- Expiration date and dependency-removal plan.
+- Criteria to return the account under protection.
 
-Nếu có dấu hiệu credential đã bị lộ, xử lý theo quy trình ứng phó sự cố. Thay đổi membership chỉ giải quyết cấu hình nhóm; nó không thay thế điều tra, vô hiệu hóa quyền truy cập hoặc luân chuyển credential theo đánh giá sự cố.
+If there are signs credentials were exposed, handle via incident response procedures. Changing membership only alters group configuration; it does not replace investigation, disabling access, or rotating credentials per incident assessment.
 
-## 9. Mở rộng triển khai và vận hành
+## 9. Scaling deployment and operations
 
-Sau một pilot đạt, đội PAM có thể chia đợt theo đường tác vụ thay vì chỉ theo số lượng tài khoản. Ví dụ: nhóm quản trị dùng cùng máy nguồn và công cụ đi trước; nhóm có nhiều chặng hoặc phụ thuộc ứng dụng cũ đi sau.
+After a successful pilot, the PAM team can sequence waves by task path rather than solely by account count. For example: admin groups using the same source machine and tools go first; groups with multiple hops or legacy app dependencies go later.
 
-Mỗi đợt nên có một bảng theo dõi:
+Each wave should have a tracking table:
 
-| Trường | Mục đích |
+| Field | Purpose |
 | --- | --- |
-| Tài khoản và chủ sở hữu | Biết ai chịu trách nhiệm trước và sau thay đổi. |
-| Tác vụ đã kiểm thử | Tránh suy rộng từ một công cụ sang toàn bộ công việc. |
-| Máy nguồn, máy đích, bộ trung gian | Giữ được cấu trúc đường truy cập. |
-| Kết quả và tham chiếu bằng chứng | Cho phép người khác kiểm tra lại kết luận. |
-| Ngoại lệ và ngày hết hạn | Tránh biến phương án tạm thành cấu hình vô thời hạn. |
-| Lần kiểm tra gần nhất | Nhận diện bằng chứng đã cũ sau thay đổi hệ thống. |
+| Account and owner | Know who is accountable before and after the change. |
+| Tested tasks | Avoid generalizing from one tool to all work. |
+| Source machine, target machine, intermediary | Preserve access-path structure. |
+| Outcome and evidence reference | Allow others to verify conclusions. |
+| Exceptions and expiration date | Prevent temporary workarounds from becoming permanent config. |
+| Last verification time | Identify stale evidence after system changes. |
 
-Các chỉ số vận hành đề xuất gồm tỷ lệ tài khoản có chủ sở hữu, tỷ lệ đường tác vụ đã được kiểm chứng và số ngoại lệ quá hạn. Tỷ lệ membership chỉ có ý nghĩa khi đi kèm mẫu số đúng và bằng chứng hành vi.
+Recommended operational metrics include percentage of accounts with owners, percentage of task paths verified, and number of overdue exceptions. Membership percentage is meaningful only with the right denominator and behavioral evidence.
 
-Khi đổi sản phẩm PAM, phiên bản RDP client, máy quản trị hoặc luồng truy cập, hãy xác định phép thử nào cần chạy lại. Bằng chứng của một kiến trúc cũ không tự chứng minh kiến trúc mới có cùng tính chất bảo vệ.
+When changing the PAM product, RDP client version, administrative machine, or access flow, determine which tests must be re-run. Evidence from an old architecture does not automatically prove the new architecture retains the same protective properties.
 
-## 10. Bài tập tự thực hành
+## 10. Self-practice exercises
 
-### Bài tập: quyết định có mở rộng pilot hay không
+### Exercise: deciding whether to expand the pilot
 
-Đội vận hành báo cáo:
+The operations team reports:
 
-- Tài khoản lab đã xuất hiện trong đúng nhóm trên DC được chọn.
-- Một tác vụ quản trị trực tiếp hoàn thành.
-- Chưa thử đường qua bộ trung gian đang dùng trong production.
-- Chưa diễn tập khôi phục.
-- Có ảnh `klist` nhưng chưa ghi nó thuộc phiên nào.
+- Lab account appeared in the right group on the selected DC.
+- One direct administrative task completed.
+- Path through the intermediary used in production has not been tested.
+- Recovery has not been drilled.
+- Screenshot of `klist` exists, but does not record which session it belonged to.
 
-Hãy viết quyết định triển khai và danh sách bằng chứng còn thiếu.
+Write the deployment decision and the list of missing evidence.
 
-**Gợi ý giải:** chưa mở rộng chỉ từ các dữ kiện này. Yêu cầu gắn ảnh vé với đúng phiên, kiểm thử đường bộ trung gian và diễn tập khôi phục. Tác vụ trực tiếp thành công là bằng chứng hữu ích cho đúng đường đó, không phải chứng nhận cho mọi đường truy cập.
+**Solution hint:** do not expand based solely on these facts. Require tying the ticket screenshot to the exact session, testing the intermediary path, and drilling recovery. A successful direct task is useful evidence for that exact path, not certification for all access paths.
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-1. Vì sao membership không chứng minh tài khoản chỉ có quyền tối thiểu?
-2. Cần phân biệt những mốc thời gian nào khi thiết kế một phiên được duyệt?
-3. Vì sao tài khoản người dùng chạy scheduled task cần được kiểm kê trước pilot?
-4. Khi một tác vụ qua jump host lỗi, bạn cần biết danh tính ở những chặng nào?
-5. Một event hoặc ảnh chụp cần thêm ngữ cảnh gì để trở thành bằng chứng sử dụng được?
-6. Sau rollback membership, cần kiểm chứng gì trước khi kết luận đã phục hồi?
+1. Why does membership not prove an account has least privilege?
+2. Which time boundaries must be distinguished when designing an approved session?
+3. Why must user accounts running scheduled tasks be inventoried before the pilot?
+4. When a task through a jump host fails, at which hops do you need to know the identity?
+5. What context does an event or screenshot need to become usable evidence?
+6. After membership rollback, what must be verified before concluding recovery is complete?
 
-**Định hướng trả lời:** giải thích bằng tài khoản, tác vụ, máy nguồn, máy đích, phiên và thời điểm cụ thể. Một thiết kế PAM tốt phải nối được chính sách mong muốn với hành vi quan sát được và có người chịu trách nhiệm cho cả hai.
+**Answer guidance:** explain using specific accounts, tasks, source machines, target machines, sessions, and timestamps. A good PAM design must link intended policy with observed behavior and have an accountable owner for both.
 
-## 11. Điểm cần ghi nhớ
+## 11. Takeaways
 
-Protected Users là một lớp bảo vệ xác thực cho tài khoản người dùng trong AD DS. Để sử dụng hiệu quả trong Windows PAM, hãy chọn đúng danh tính, thử đúng đường truy cập, giữ bằng chứng của phiên mới và chuẩn bị khôi phục trước khi mở rộng.
+Protected Users is an authentication protection layer for user accounts in AD DS. To use it effectively in Windows PAM, select the right identities, test the right access paths, retain evidence of new sessions, and prepare recovery before expanding.
 
-Mục tiêu của triển khai không chỉ là thêm thành viên vào một nhóm. Mục tiêu là người quản trị thực hiện đúng công việc qua một đường truy cập đã được kiểm chứng, với quyền phù hợp, khả năng quan sát và quy trình xử lý khi điều kiện vận hành thay đổi.
+The goal of deployment is not merely adding members to a group. The goal is for administrators to perform the right work through a verified access path, with appropriate privileges, observability, and procedures to handle changing operational conditions.

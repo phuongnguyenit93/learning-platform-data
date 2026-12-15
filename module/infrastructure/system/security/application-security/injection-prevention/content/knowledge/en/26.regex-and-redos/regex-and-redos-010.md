@@ -1,34 +1,34 @@
-# Test pathological input — kiểm thử đầu vào bệnh lý để phát hiện Regex DoS (ReDoS)
+# Testing pathological inputs — testing adversarial inputs to detect Regex DoS (ReDoS)
 
-> **Chương:** Regex và ReDoS  
-> **Bài học:** Test pathological input  
-> **Phạm vi:** Application Security — Injection Prevention  
-> **Mục tiêu thực hành:** Kiểm thử regex trên dữ liệu không tin cậy **có giới hạn và cách ly**, không tạo tải không kiểm soát.
+> **Chapter:** Regex and ReDoS  
+> **Lesson:** Test pathological input  
+> **Scope:** Application Security — Injection Prevention  
+> **Practical goal:** Test regexes on untrusted data **with bounds and isolation**, without generating uncontrolled load.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau khi học xong, bạn có thể:
+After completing this lesson, you can:
 
-1. Giải thích vì sao regex có thể xử lý dữ liệu đúng nhanh nhưng chậm bất thường với **near-miss input**.
-2. Nhận diện nhóm **nested quantifiers, overlapping alternatives, ambiguous repetitions, unanchored search** và một số cấu trúc có rủi ro **catastrophic hoặc polynomial backtracking**.
-3. Thiết kế bộ **pathological inputs nhỏ, có trần rõ ràng**, cùng ca hợp lệ, không hợp lệ, boundary, Unicode và dữ liệu dài.
-4. Đo thời gian bằng đồng hồ monotonic, so sánh xu hướng theo độ dài input và tránh kết luận sai từ một phép đo.
-5. Dùng **process isolation/timeout thực sự**, không dựa vào việc đo thời gian sau khi regex đã chạy xong.
-6. Phân biệt engine **backtracking** với engine có bảo đảm thực thi tuyến tính trong phạm vi tính năng nhất định; biết giới hạn của JavaScript, Python, Java, .NET, Go và Rust.
-7. Kiểm thử ở **đúng API và điểm sử dụng thực tế**: full match, prefix/search, validation, extraction, parser chain, gateway, batch processing và log pipeline.
-8. Thiết kế CI, fuzzing/property-based tests, regression corpus, resource budgets và giám sát production mà không biến bài kiểm thử thành chính nguồn DoS.
+1. Explain why a regex can process valid data quickly yet slow down dramatically on **near-miss inputs**.
+2. Identify **nested quantifiers, overlapping alternatives, ambiguous repetitions, unanchored searches**, and structures carrying **catastrophic or polynomial backtracking** risk.
+3. Design a suite of **small, explicitly capped pathological inputs**, alongside valid, invalid, boundary, Unicode, and long-data cases.
+4. Measure time using monotonic clocks, compare trends across input lengths, and avoid false conclusions from single measurements.
+5. Use **process isolation/real timeouts**, rather than measuring time after the regex has already finished running.
+6. Distinguish **backtracking** engines from engines offering linear-time guarantees within defined feature sets; know the limits of JavaScript, Python, Java, .NET, Go, and Rust.
+7. Test at the **exact API and real usage site**: full match, prefix/search, validation, extraction, parser chains, gateways, batch processing, and log pipelines.
+8. Design CI, fuzzing/property-based tests, regression corpora, resource budgets, and production monitoring without turning tests into the DoS source itself.
 
-## 1. Pathological input là gì?
+## 1. What is a pathological input?
 
-Trong bài toán kiểm thử regex, **pathological input** là đầu vào khiến một pattern hoặc engine thực hiện khối lượng công việc **lớn bất thường** so với độ dài và mục đích của dữ liệu. Nó có thể chỉ gồm một ký tự lặp lại và một ký tự sai ở cuối.
+In regex testing, a **pathological input** is an input that forces a pattern or engine to perform **abnormally large work** relative to the data's length and purpose. It can consist simply of a repeated character and a single wrong character at the end.
 
-Ví dụ một biểu thức có nested quantifiers:
+Example expression with nested quantifiers:
 
 ```regex
 ^(a+)+$
 ```
 
-Các chuỗi:
+Strings:
 
 ```text
 aaaa
@@ -36,7 +36,7 @@ aaaaa
 aaaaaa
 ```
 
-có thể khớp nhanh. Nhưng chuỗi gần giống, có ký tự không được phép ở cuối:
+can match quickly. Yet nearly identical strings with a disallowed trailing character:
 
 ```text
 aaaa!
@@ -44,30 +44,30 @@ aaaaa!
 aaaaaa!
 ```
 
-buộc một số engine **backtracking** thử nhiều cách phân chia các ký tự `a` vào những lần lặp khác nhau trước khi kết luận thất bại.
+force certain **backtracking** engines to try many ways of partitioning the `a` characters across repetitions before concluding failure.
 
-**Không phải cứ có ký tự lạ hay input dài là pathological.** Tính bệnh lý phụ thuộc **sự tương tác giữa pattern, input, engine, API matching và các giới hạn tài nguyên**.
+**Strange characters or long inputs alone do not make an input pathological.** Pathology arises from **the interaction among pattern, input, engine, matching API, and resource limits**.
 
-### Kết quả học tập quan trọng nhất
+### Most important learning outcome
 
-Đừng chỉ test **các chuỗi hợp lệ**. Hãy test **chuỗi suýt hợp lệ nhưng sai tại điểm làm engine phải xét nhiều phương án**, trong một **sandbox có deadline và input cap**.
+Do not test only **valid strings**. Test **nearly valid strings failing precisely where the engine must consider many choices**, inside a **sandbox with deadlines and input caps**.
 
-## 2. ReDoS là lỗi gì trong module Injection Prevention?
+## 2. Where does ReDoS fit in the Injection Prevention module?
 
-**Regular Expression Denial of Service (ReDoS)** xảy ra khi việc áp dụng regex đối với dữ liệu do đối tượng ít tin cậy kiểm soát tiêu tốn CPU/thời gian quá lớn, dẫn đến chậm xử lý, cạn worker hoặc từ chối dịch vụ.
+**Regular Expression Denial of Service (ReDoS)** occurs when applying a regex to data controlled by a low-trust party consumes excessive CPU/time, causing slowdowns, worker exhaustion, or denial of service.
 
-ReDoS có liên hệ với injection ở ranh giới **dữ liệu → interpreter**: regex engine diễn giải pattern rồi xử lý input dưới các quy tắc matching của nó. Tuy nhiên, **ReDoS không đồng nghĩa regex injection**:
+ReDoS relates to injection at the **data → interpreter** boundary: the regex engine interprets a pattern and processes input under its matching rules. However, **ReDoS is not synonymous with regex injection**:
 
-- **Regex injection:** User có thể ảnh hưởng **pattern source** hoặc options/flags, làm thay đổi ngữ nghĩa tìm kiếm.
-- **ReDoS với pattern cố định:** User chỉ cần kiểm soát **input string**, pattern có cấu trúc mơ hồ là đủ gây chậm.
-- **Regex injection dẫn tới ReDoS:** User được nối vào pattern và có thể làm sinh pattern có chi phí bất thường.
-- **Đường xử lý khác:** Một thư viện parser/validator/route matching có thể dùng regex ngầm; ứng dụng không gọi `RegExp` trực tiếp nhưng vẫn có đường ReDoS.
+- **Regex injection:** Users can influence **pattern source** or options/flags, changing search semantics.
+- **ReDoS with a fixed pattern:** Users only need to control the **input string**; an ambiguous pattern structure suffices to cause slowdown.
+- **Regex injection leading to ReDoS:** Users are concatenated into the pattern and can introduce an abnormally costly pattern.
+- **Indirect paths:** A parser/validator/route-matching library may use regex under the hood; the application never calls `RegExp` directly yet still exposes a ReDoS path.
 
-Các vấn đề khác như SQL injection, XSS, command injection cũng cần phòng vệ theo ngữ cảnh; **output encoding không sửa được regex có độ phức tạp xấu**.
+Other flaws like SQL injection, XSS, and command injection also require context-specific defenses; **output encoding does not fix a poorly structured regex**.
 
-## 3. Vì sao cần test pathological input riêng?
+## 3. Why test pathological inputs specifically?
 
-Nhiều bài test thông thường kiểm tra tính đúng:
+Typical tests verify functional correctness:
 
 ```text
 "abc" -> valid
@@ -76,19 +76,19 @@ Nhiều bài test thông thường kiểm tra tính đúng:
 "" -> invalid
 ```
 
-Nhưng chúng không kiểm tra độ phức tạp khi độ dài tăng. Một pattern có thể pass hàng trăm unit tests và chỉ bị kẹt khi:
+Yet they do not check complexity as length grows. A pattern can pass hundreds of unit tests and hang only when:
 
-- Người dùng nhập chuỗi lặp dài với suffix không khớp.
-- Một request JSON chứa một field “gần giống” identifier/email/URL.
-- Một log line dài xuất hiện cuối file, không có delimiter kỳ vọng.
-- Một API gửi hàng nghìn giá trị cần validate.
-- Một regex search được áp lên text dài mà không có anchor/giới hạn.
-- Một hệ thống xử lý message queue liên tục gặp vài input cùng dạng.
-- Một rule do quản trị viên cấu hình có overlapping alternatives.
+- A user enters a long repeated string with a non-matching suffix.
+- A JSON request contains a field "nearly looking like" an identifier/email/URL.
+- A long log line appears at the end of a file missing an expected delimiter.
+- An API submits thousands of values for validation.
+- A search regex runs on long text without anchors/limits.
+- A message-queue worker repeatedly encounters inputs of that shape.
+- An admin-configured rule contains overlapping alternatives.
 
-**Kiểm thử an toàn cần đánh giá cả tính đúng lẫn độ tăng chi phí theo kích thước**, không chỉ kết quả `true/false`.
+**Security testing must evaluate both correctness and cost growth with size**, not just `true/false` outcomes.
 
-## 4. Luồng gây ReDoS và chỗ đặt kiểm thử
+## 4. ReDoS flow and where to place tests
 
 ```mermaid
 flowchart TD
@@ -96,55 +96,55 @@ flowchart TD
     B --> C[Decode / normalize / build field]
     C --> D[Regex API]
     E[Pattern + flags + engine] --> D
-    D --> F{Chi phí xử lý theo n}
-    F -->|Trong ngân sách| G[Accept / reject / extract]
-    F -->|Quá lớn| H[CPU spike / worker stall / timeout]
+    D --> F{Processing cost in n}
+    F -->|Within budget| G[Accept / reject / extract]
+    F -->|Too large| H[CPU spike / worker stall / timeout]
     I[Input caps + safer grammar] --> D
     J[Engine selection + isolated timeout] --> D
     K[CI corpus + metrics] --> F
 ```
 
-Cần ghi nhận **cả nguồn input, cách xây regex, engine và API được gọi**. Đo một regex riêng lẻ có thể không phản ánh đúng behavior nếu production:
+Capture **input source, how the regex is built, engine, and the exact API called**. Measuring an isolated regex may misrepresent behavior if production:
 
-- Dùng `search` thay vì `fullmatch`.
-- Thực hiện normalization/decode trước khi match.
-- Chạy nhiều pattern liên tiếp.
-- Dùng global scanning hoặc replace trên toàn file.
-- Không giới hạn số field/record được xử lý.
-- Dùng engine/version khác với môi trường benchmark.
+- Uses `search` instead of `fullmatch`.
+- Normalizes/decodes before matching.
+- Runs multiple patterns sequentially.
+- Uses global scanning or replace across entire files.
+- Fails to bound the number of processed fields/records.
+- Uses a different engine/version than the benchmark environment.
 
-## 5. Độ phức tạp tuyến tính, đa thức và hàm mũ
+## 5. Linear, polynomial, and exponential complexity
 
-Gọi `n` là độ dài input, với pattern và engine đã cố định.
+Let `n` be input length, with pattern and engine fixed.
 
-| Hành vi | Dạng thời gian mang tính minh họa | Ý nghĩa khi n tăng |
+| Behavior | Illustrative time form | Meaning as n grows |
 | --- | --- | --- |
-| Gần tuyến tính | `O(n)` | Input gấp đôi, chi phí thường tăng tương ứng |
-| Đa thức | `O(n²)`, `O(n³)` | Input gấp đôi có thể tăng nhiều lần |
-| Hàm mũ | `O(2^n)` hoặc tương tự | Thêm vài ký tự có thể làm chi phí tăng mạnh |
-| Chi phí có overhead cố định lớn | `setup + match` | Cần phân biệt compile/khởi tạo với match |
+| Near-linear | `O(n)` | Doubling input typically scales cost proportionally |
+| Polynomial | `O(n²)`, `O(n³)` | Doubling input can multiply cost severalfold |
+| Exponential | `O(2^n)` or similar | Adding a few characters can spike cost dramatically |
+| High fixed overhead | `setup + match` | Must separate compile/startup from matching |
 
-**Độ phức tạp của regex không chỉ là ký hiệu pattern.** Engine có thể tối ưu hóa, cắt nhánh, dùng DFA/NFA hoặc một thuật toán khác; một số construct như backreference/backtracking có thể phá kỳ vọng tuyến tính.
+**Regex complexity is not just pattern notation.** Engines can optimize, prune branches, use DFA/NFA, or use different algorithms; constructs like backreferences/backtracking can break linear expectations.
 
-Vì vậy, khi nói một regex “có nguy cơ exponential” cần nêu **engine/API và họ input**. Một phép đo đơn lẻ không đủ để chứng minh một độ phức tạp tiệm cận.
+Therefore, when calling a regex "potentially exponential", state the **engine/API and input family**. A single measurement cannot prove an asymptotic complexity bound.
 
-## 6. Backtracking và sự bùng nổ nhánh lựa chọn
+## 6. Backtracking and branch explosion
 
-Regex engine kiểu **backtracking** thử các khả năng khác nhau khi đường khớp hiện tại thất bại. Với pattern có nhiều cách chia một đoạn input thành các nhóm lặp, số đường thử có thể tăng rất nhanh.
+A **backtracking** regex engine tries alternative paths when the current path fails. For patterns offering many ways to divide an input segment into repeated groups, trial paths can surge rapidly.
 
-Ví dụ:
+Example:
 
 ```regex
 ^(a+)+$
 ```
 
-Đối với chuỗi chỉ có `a`, engine có thể hoàn thành khi tìm được một cách ghép thành công. Với `a` lặp và `!` ở cuối, engine có thể phải thử lại nhiều cách trước khi thất bại.
+For strings of only `a`s, the engine finishes as soon as it finds one valid split. For repeated `a`s ending with `!`, the engine may retry many splits before failing.
 
-**Mẫu pathological không nhất thiết cần payload đặc biệt**: đôi khi chỉ là một dấu chấm than cuối chuỗi. Phần thú vị nằm ở **giao điểm giữa pattern và input**, không ở ký tự `!`.
+**Pathological samples do not need exotic payloads**: sometimes just a trailing exclamation mark suffices. The key lies at the **intersection of pattern and input**, not the `!` character itself.
 
-### Thử nghiệm có trần nhỏ
+### Small-capped trials
 
-Chỉ cần các giá trị nhỏ như:
+Small values suffice:
 
 ```text
 a x 4 + !
@@ -154,39 +154,39 @@ a x 10 + !
 a x 12 + !
 ```
 
-để quan sát xu hướng trong môi trường cách ly. **Không tăng n vô hạn**, không thử với production endpoint và không dùng benchmark này như công cụ gây tải. Một engine có thể tối ưu khiến các mốc nhỏ chưa thấy chậm; khi đó dùng static analysis và chọn pattern an toàn hơn, không nhất thiết tăng lên mức nguy hiểm.
+to observe scaling trends in an isolated environment. **Do not grow n unboundedly**, never test against production endpoints, and never use this benchmark as a load-generation tool. An engine may optimize small lengths so slowdowns do not appear yet; in that case, use static analysis and choose safer patterns rather than scaling up to dangerous sizes.
 
-## 7. Near-miss input: đúng tiền tố, sai hậu tố
+## 7. Near-miss inputs: valid prefix, invalid suffix
 
-Một đặc điểm của nhiều ReDoS cases là input:
+A hallmark of many ReDoS cases is an input that:
 
-1. Thỏa các phần lặp/nhánh trong pattern.
-2. Có **đủ nhiều cách phân tích**.
-3. **Thất bại muộn** ở suffix, anchor hoặc điều kiện bắt buộc.
+1. Satisfies repeated/branched parts of the pattern.
+2. Admits **many ways to parse**.
+3. **Fails late** at a suffix, anchor, or mandatory condition.
 
-Ví dụ một pattern email-like không phù hợp:
+Example of an unsuitable email-like pattern:
 
 ```regex
 ^([a-z]+)+@example[.]test$
 ```
 
-Một chuỗi `abc@example.test` có thể khớp nhanh. Một họ input bệnh lý có thể có nhiều chữ cái trước `@` nhưng không có suffix cuối đúng, làm một số backtracking engines thử nhiều cách chia phần `([a-z]+)+`.
+`abc@example.test` matches fast. A pathological input family can have many letters before `@` without the right trailing suffix, making certain backtracking engines try numerous splits of `([a-z]+)+`.
 
-**Không dùng pattern này để validate email trong ứng dụng thật.** Regex email domain tổng quát khó đúng theo toàn bộ chuẩn; nghiệp vụ nên dùng parser phù hợp, giới hạn độ dài và xác minh email khi cần. Ví dụ chỉ nhằm giải thích cách tạo *near-miss*.
+**Never use this pattern to validate emails in real apps.** General email regexes rarely capture full standards accurately; business logic should use proper parsers, length limits, and email verification when needed. The example merely shows how *near-misses* arise.
 
-### Ba loại input nên có trong corpus
+### Three input categories to keep in a corpus
 
-| Nhóm | Ví dụ khái niệm | Mục tiêu |
+| Group | Conceptual example | Purpose |
 | --- | --- | --- |
-| Match thành công | Tiền tố và hậu tố đều đúng | Đo fast-path và tính đúng |
-| Fail sớm | Ký tự đầu đã sai | Đo đường lỗi đơn giản |
-| Fail muộn / near-miss | Phần lặp đúng nhưng suffix cuối sai | Tìm backtracking bệnh lý |
+| Successful match | Both prefix and suffix valid | Measure fast-path and correctness |
+| Fail early | First character already invalid | Measure simple failure path |
+| Fail late / near-miss | Repeated prefix valid, trailing suffix invalid | Surface pathological backtracking |
 
-Nếu chỉ dùng input ngẫu nhiên, bộ fuzz có thể hiếm khi tự tạo đúng cấu trúc “gần khớp” để lộ vấn đề.
+Random-only fuzzers rarely stumble upon the exact "nearly matching" shape needed to expose the bug.
 
-## 8. Nested quantifiers: dấu hiệu cần review
+## 8. Nested quantifiers: a sign requiring review
 
-Các mẫu có lượng từ lồng nhau đôi khi cần chú ý:
+Patterns with nested quantifiers merit scrutiny:
 
 ```regex
 (a+)+
@@ -194,73 +194,73 @@ Các mẫu có lượng từ lồng nhau đôi khi cần chú ý:
 ([A-Za-z]*)*
 ```
 
-Nhưng không thể kết luận **mọi nested quantifier chắc chắn gây ReDoS**: anchors, alphabet, suffix, tính mơ hồ, engine optimizations và input đều ảnh hưởng.
+Yet one cannot conclude **every nested quantifier automatically causes ReDoS**: anchors, alphabets, suffixes, ambiguity, engine optimizations, and inputs all matter.
 
-**Câu hỏi review:**
+**Review questions:**
 
-- Một đoạn input có nhiều cách chia thành các lần lặp không?
-- Các lần lặp có thể nhận cùng ký tự không?
-- Pattern có đoạn suffix bắt buộc khiến engine thất bại muộn không?
-- Có anchor `^`/`$` hoặc dùng `fullmatch` phù hợp để tránh nhiều điểm bắt đầu không?
-- Input từ user có thể dài và chủ động điều khiển cấu trúc lặp không?
-- Engine có dùng backtracking không và có timeout/budget hiệu lực không?
+- Can an input segment be split across iterations in multiple ways?
+- Can nested iterations consume the same characters?
+- Does the pattern have a mandatory suffix causing late failure?
+- Are `^`/`$` anchors or `fullmatch` used properly to prevent multiple start positions?
+- Can user inputs be long and actively drive the repeated structure?
+- Does the engine backtrack, and are effective timeouts/budgets enforced?
 
-**Ưu tiên** rewrite grammar thành một lượng từ duy nhất hoặc một parser/tokenizer chuyên dụng, thay vì tìm cách “escape input” để chữa pattern có cấu trúc bất lợi.
+**Prefer** rewriting grammars to a single quantifier or dedicated parser/tokenizer instead of trying to "escape inputs" to fix a poorly structured pattern.
 
-## 9. Overlapping alternatives: các nhánh nhận cùng ký tự
+## 9. Overlapping alternatives: branches accepting the same characters
 
-Một ví dụ giáo khoa:
+Textbook example:
 
 ```regex
 ^(a|aa)+$
 ```
 
-Chuỗi `aaaa!` có thể khơi gợi nhiều cách phân chia giữa nhánh `a` và `aa` rồi thất bại ở cuối.
+`aaaa!` can trigger many ways to split between `a` and `aa` before failing at the end.
 
-**Không chỉ tìm dấu `+` lồng nhau.** Một phép lặp qua các alternatives có overlap cũng có thể làm số trường hợp lựa chọn tăng.
+**Do not look only for nested `+` signs.** Repetition over overlapping alternatives can also multiply choice counts.
 
-Các dấu hiệu khác:
+Other warning signs:
 
 ```regex
 ^(x|xx)+y$
 ^([A-Za-z]+|[A-Za-z0-9]+)+$
 ```
 
-Ở pattern thứ hai, các nhánh có tập ký tự giao nhau; độ phức tạp cụ thể còn tùy engine, anchors và input.
+In the second pattern, branches share overlapping character sets; exact complexity depends on engine, anchors, and input.
 
-### Hướng cải tiến
+### Improvement approaches
 
-- Làm các nhánh **mutually exclusive** nếu grammar cho phép.
-- Tách validation thành nhiều bước rõ kiểu thay vì một regex nhiều lựa chọn mơ hồ.
-- Dùng character class hoặc parser có state tuyến tính.
-- Có thể dùng atomic groups/possessive quantifiers ở engine hỗ trợ, nhưng phải kiểm tra **semantics**, vì việc cắt backtracking có thể làm thay đổi tập chuỗi được chấp nhận.
-- Dùng engine có bảo đảm tuyến tính khi pattern thuộc subset hỗ trợ.
+- Make branches **mutually exclusive** if grammar permits.
+- Split validation into clear typed steps instead of one ambiguous multi-branch regex.
+- Use character classes or linear-state parsers.
+- Atomic groups/possessive quantifiers may be used in supporting engines, provided **semantics** are verified because pruning backtracking can alter accepted strings.
+- Use engines with linear-time guarantees when patterns fit the supported subset.
 
-## 10. Super-linear không có nghĩa chỉ có exponential
+## 10. Super-linear does not mean exponential only
 
-Một pattern có thể không bùng nổ kiểu `2^n` nhưng vẫn chậm khi input lớn.
+A pattern need not explode at `2^n` to still bog down on large inputs.
 
-Ví dụ cấu trúc có thể tạo nhiều điểm bắt đầu và nhiều lần quét:
+Example structure capable of many start positions and repeated scans:
 
 ```regex
 a.*b
 ```
 
-Nếu dùng `search` trên một chuỗi dài có nhiều `a` nhưng không có `b`, một số backtracking implementations có thể thử từ nhiều vị trí và quét phần còn lại nhiều lần. Chi phí còn phụ thuộc optimization của engine.
+When calling `search` on a long string with many `a`s and no `b`, some backtracking implementations retry from many offsets and scan the remainder repeatedly. Exact cost depends on engine optimizations.
 
-Một cấu trúc đáng review khác:
+Another construct worth reviewing:
 
 ```regex
 ^.*a.*b.*$
 ```
 
-Khi input có nhiều ký tự thuộc phần `.*` nhưng không có một thành phần bắt buộc, việc phân chia giữa các wildcard có thể gây thử lại nhiều phương án.
+When input has many characters matching `.*` yet lacks a required element, shifting boundaries across wildcards can trigger repeated retries.
 
-**Không suy ra runtime chỉ từ việc nhìn có `.*`**. Công cụ kiểm thử phải dùng đúng engine và tình huống matching, nhưng static analysis giúp ưu tiên pattern cần đánh giá.
+**Do not infer runtime purely by spotting `.*`**. Testing must target the actual engine and match scenario, though static analysis helps prioritize patterns for evaluation.
 
-## 11. Full match, prefix match và unanchored search
+## 11. Full match, prefix match, and unanchored search
 
-Một pattern có thể hành xử khác giữa:
+A pattern can behave differently across:
 
 ```python
 re.match(pattern, value)
@@ -268,16 +268,16 @@ re.search(pattern, value)
 re.fullmatch(pattern, value)
 ```
 
-Trong Python:
+In Python:
 
-- `match` tìm sự khớp tại đầu chuỗi, **không nhất thiết yêu cầu hết chuỗi**.
-- `search` tìm một vị trí trong chuỗi nơi có match.
-- `fullmatch` yêu cầu toàn bộ chuỗi khớp.
-- Anchors `^`/`$` có semantics cần kiểm tra, đặc biệt với newline và flags; `$` trong nhiều engine có thể khớp trước newline kết thúc.
+- `match` checks at the start of the string, **not necessarily reaching the end**.
+- `search` finds a match anywhere in the string.
+- `fullmatch` requires the entire string to match.
+- Anchors `^`/`$` have semantics requiring checks, especially around newlines and flags; `$` in many engines can match before a trailing newline.
 
-Khi validate một identifier, thường dùng **fullmatch** hoặc anchors tuyệt đối phù hợp engine. Không chỉ để giảm rủi ro ReDoS: prefix acceptance có thể gây bypass validation.
+When validating an identifier, typically use **fullmatch** or engine-appropriate absolute anchors. Not just for ReDoS: prefix acceptance can cause validation bypasses.
 
-Ví dụ:
+Example:
 
 ```python
 import re
@@ -291,43 +291,43 @@ def valid_id(value: object) -> bool:
     )
 ```
 
-Hàm còn phải được dùng sau khi áp **input size limit** ở request schema; giới hạn số ký tự trong regex không tự bảo đảm mọi tầng decode/normalization hay mọi field khác đều được giới hạn.
+The function must still run after enforcing **input size limits** in the request schema; length limits inside a regex do not automatically bound decoding/normalization layers or other fields.
 
-## 12. Flags có thể thay đổi tính đúng và chi phí
+## 12. Flags can change both correctness and cost
 
-Các flags thường gặp:
+Common flags:
 
 - Case-insensitive matching.
-- Multiline mode cho `^`/`$`.
-- Dot-all mode khiến `.` khớp newline.
+- Multiline mode for `^`/`$`.
+- Dot-all mode letting `.` match newlines.
 - Unicode/casefold normalization.
-- Global searching hoặc replace-all.
+- Global searching or replace-all.
 - Engine-specific modes/optimizations.
 
-Ví dụ:
+Example:
 
 ```javascript
 const pattern = /^[a-z0-9_-]{1,64}$/i;
 ```
 
-Pattern này có thể có **Unicode case folding semantics** khác `[A-Za-z0-9_-]` không flags trong các engine/modes. Nếu business chỉ cần ASCII identifier, dùng character class cụ thể, không chỉ dựa vào `i` hoặc locale-agnostic assumptions.
+This pattern can have different **Unicode case-folding semantics** than unflagged `[A-Za-z0-9_-]` across engines/modes. If business logic only wants ASCII identifiers, use an explicit character class rather than relying on `i` or locale-agnostic assumptions.
 
-**Test phải ghi rõ** pattern source, flags, engine version và method. Cùng pattern text nhưng khác flags/method có thể cho kết quả hoặc chi phí khác.
+**Tests must record** pattern source, flags, engine version, and match method. Identical pattern text with different flags/methods can yield different outcomes or costs.
 
-## 13. Input decoding, normalization và độ dài thực tế
+## 13. Input decoding, normalization, and actual length
 
-Input từ URL, JSON, HTML form hoặc message queue có thể được:
+Input from URLs, JSON, HTML forms, or message queues may undergo:
 
-1. URL percent-decoded.
-2. JSON string decoded.
-3. Unicode-normalized.
-4. Trimmed hoặc casefolded.
-5. Concatenated từ nhiều fields.
-6. Đưa vào regex.
+1. URL percent-decoding.
+2. JSON string decoding.
+3. Unicode normalization.
+4. Trimming or casefolding.
+5. Concatenation across fields.
+6. Passing to regex.
 
-Một byte cap ở HTTP layer **không thay** character/code-point cap tại regex nếu pipeline tạo ra chuỗi lớn hơn do decompression hoặc mapping. Ngược lại, `len`/`length` trong mỗi ngôn ngữ có thể đếm code points, code units hoặc bytes khác nhau.
+An HTTP-layer byte cap **does not replace** a character/code-point cap at the regex if decompression or mapping expands strings. Conversely, `len`/`length` in different languages can count code points, code units, or bytes differently.
 
-### Một pipeline minh họa
+### Illustrative pipeline
 
 ```text
 HTTP body bytes
@@ -336,192 +336,192 @@ JSON parser
     ↓
 String value
     ↓
-Unicode normalization nếu hợp đồng cần
+Unicode normalization if contract requires
     ↓
 Length + type validation
     ↓
 Regex match
 ```
 
-**Validate đúng representation sẽ đưa vào engine.** Đừng đo một chuỗi “nguyên bản” rồi production lại regex-match dữ liệu sau decode/normalize khác với tập test.
+**Validate the exact representation fed into the engine.** Never benchmark a "raw" string if production matches data after decoding/normalizing differently from your test set.
 
-Với Unicode, test các nhóm:
+For Unicode, test:
 
-- ASCII bình thường.
-- Ký tự kết hợp (combining marks).
-- Nhiều code points biểu diễn hình thức giống nhau.
-- Emoji/surrogate pairs theo môi trường.
-- Line separators và control chars.
-- Rất nhiều ký tự không thuộc alphabet cho phép.
+- Plain ASCII.
+- Combining characters (combining marks).
+- Multiple code-point sequences producing identical visuals.
+- Emojis/surrogate pairs per environment.
+- Line separators and control chars.
+- Long strings of out-of-alphabet characters.
 
-**Không cố dùng một regex phức tạp để giải quyết normalization, authorization và parsing cùng lúc**.
+**Never cram normalization, authorization, and parsing into a single complex regex**.
 
-## 14. Pattern do user cung cấp khác input do user cung cấp
+## 14. User-supplied patterns vs. user-supplied inputs
 
-Đối với `new RegExp(rawPattern)` hoặc `re.compile(rawPattern)`, người dùng kiểm soát **ngữ pháp regex**, không chỉ dữ liệu. Đây là một vấn đề quyền riêng.
+With `new RegExp(rawPattern)` or `re.compile(rawPattern)`, users control **regex grammar**, not just data. This is a distinct authorization concern.
 
 Anti-pattern:
 
 ```javascript
-// KHÔNG NÊN cho khách hàng tự gửi arbitrary regex nếu chỉ cần search literal.
+// AVOID letting clients send arbitrary regexes when only literal search is needed.
 const regex = new RegExp(req.query.pattern);
 return regex.test(documentText);
 ```
 
-Nếu người dùng chỉ cần tìm một chuỗi literal, **đừng đưa nó vào regex**:
+If users only need to search for a literal string, **keep it out of regex**:
 
 ```javascript
 const term = String(req.query.term ?? "");
-if (term.length > 100) throw new Error("Từ khóa quá dài");
+if (term.length > 100) throw new Error("Search term too long");
 
 const found = documentText.includes(term);
 ```
 
-Nếu sản phẩm thật sự cho viết regex:
+If the product genuinely permits authoring regexes:
 
-- Dùng engine/restricted syntax phù hợp hoặc service riêng có sandbox.
-- Đặt limits cho pattern length, input length, match count và time.
-- Có policy về lookarounds, backreferences, nested repetitions hoặc các construct không được hỗ trợ.
-- Không cho user chọn flags tùy ý không được review.
-- Phân quyền chức năng, giới hạn số rule và độ phức tạp compile.
-- Không chỉ escape HTML/SQL rồi đưa input vào regex source.
+- Use an appropriate engine/restricted syntax or a dedicated sandboxed service.
+- Cap pattern length, input length, match count, and execution time.
+- Enforce policies on lookarounds, backreferences, nested repetitions, or unsupported constructs.
+- Disallow unreviewed arbitrary user-chosen flags.
+- Authorize the feature, limiting rule counts and compilation complexity.
+- Never merely HTML/SQL-escape input before passing it into regex source.
 
-### Escaping literal không sửa mọi ReDoS
+### Literal escaping does not fix all ReDoS
 
-Nếu bạn buộc phải chèn literal vào một pattern do ứng dụng sở hữu, dùng regex escape helper chính thức của runtime, không tự viết thay thế vài ký tự. Nhưng **escaping input chỉ ngăn thay đổi pattern syntax**; một pattern cố định mơ hồ vẫn có thể ReDoS trên input không tin cậy.
+If you must insert a literal into an app-owned pattern, use the runtime's official regex escaping helper rather than hand-writing a partial character replacement. Yet **escaping input only prevents altering pattern syntax**; an ambiguous fixed pattern can still suffer ReDoS on untrusted inputs.
 
-## 15. Xây pathological corpus có kiểm soát
+## 15. Building a controlled pathological corpus
 
-Một corpus ban đầu nên bao phủ:
+An initial corpus should cover:
 
-| Nhóm input | Cách tạo | Mục đích |
+| Input group | How to generate | Purpose |
 | --- | --- | --- |
-| Empty | Chuỗi rỗng | Kiểm tra boundary |
-| Small valid | Đúng grammar, ngắn | Positive test |
-| Small invalid | Sai từ ký tự đầu | Negative baseline |
-| Long valid | Đúng grammar, gần cap | Performance bình thường |
-| Near-miss suffix | Phần lặp hợp lệ, sai cuối | Phơi bày backtracking |
-| Near-miss prefix | Sai đầu, đúng phần còn lại | Test anchors và search |
-| Repeated ambiguous tokens | Nhiều chuỗi giống nhau | Test alternative overlap |
-| Delimiter missing | Thiếu separator/terminator | Test quét đến cuối |
-| Multiple possible start positions | Từ khóa lặp, thiếu suffix | Test search superlinearity |
-| Unicode mix | Ký tự kết hợp, non-ASCII | Kiểm tra normalization/flags |
+| Empty | Empty string | Check boundary |
+| Small valid | Grammar-valid, short | Positive test |
+| Small invalid | Fails at first character | Negative baseline |
+| Long valid | Grammar-valid, near cap | Normal performance |
+| Near-miss suffix | Valid repeated prefix, wrong ending | Expose backtracking |
+| Near-miss prefix | Wrong start, valid remainder | Test anchors and search |
+| Repeated ambiguous tokens | Many identical chunks | Test alternative overlap |
+| Delimiter missing | Missing separator/terminator | Test scanning to the end |
+| Multiple possible start positions | Repeated starter, missing suffix | Test search superlinearity |
+| Unicode mix | Combining marks, non-ASCII | Check normalization/flags |
 | Control/line breaks | `\r`, `\n`, tabs | Validate semantics |
-| Overlong input | Vượt limit rõ ràng | Phải reject trước regex |
-| Many items | Nhiều phần tử cùng ngắn | Giới hạn tổng cost |
-| Stored/second-order | Value từ DB/queue | Kiểm tra lúc sử dụng |
-| Regex pattern input | Pattern dài/feature lạ | Kiểm soát compile và permission |
+| Overlong input | Explicitly exceeds limit | Must reject before regex |
+| Many items | Many short elements | Bound total cost |
+| Stored/second-order | Values from DB/queue | Validate at point of use |
+| Regex pattern input | Long patterns/exotic features | Control compilation and permissions |
 
-**Corpus nên lưu cả kỳ vọng về kết quả và performance policy.** Chỉ có danh sách “chuỗi độc hại” không đủ vì một pattern thay đổi có thể khiến chuỗi đó trở thành hợp lệ hoặc không còn pathological.
+**The corpus should store both expected outcomes and performance policies.** A raw list of "bad strings" alone is insufficient because a pattern edit can make a string valid or non-pathological.
 
-## 16. Sinh họ input với n nhỏ thay vì một payload khổng lồ
+## 16. Generating input families with small n rather than one giant payload
 
-Khi muốn kiểm tra xu hướng, tạo nhiều input có cùng **cấu trúc** và kích thước tăng dần.
+To check scaling trends, generate inputs sharing the **same structure** with gradually increasing size.
 
 ```python
 def near_miss(n: int) -> str:
     if not isinstance(n, int) or not 1 <= n <= 14:
-        raise ValueError("Chỉ dùng n nhỏ trong fixture này")
+        raise ValueError("Use only small n in this fixture")
     return "a" * n + "!"
 
 samples = [near_miss(n) for n in (4, 6, 8, 10, 12, 14)]
 ```
 
-Mỗi mẫu có cùng ký tự cuối không hợp lệ. Nếu chi phí tăng rất nhanh khi `n` tăng, điều đó là **tín hiệu** cần điều tra trong đúng engine. Không cần đẩy n lên hàng nghìn hoặc triệu.
+Each sample ends with the same invalid character. If cost climbs rapidly as `n` increases, that is a **signal** to investigate in that exact engine. There is no need to push n into the thousands or millions.
 
-### Vì sao phải đặt cap ngay trong generator?
+### Why enforce the cap inside the generator itself?
 
-- Tránh sơ suất thay range test thành giá trị nguy hiểm.
-- Giúp test reviewable: giới hạn được nhìn thấy trong code.
-- Ngăn CI worker hoặc laptop bị kẹt khi pattern đổi.
-- Cho phép regression với một corpus ổn định.
-- Làm rõ bài test chỉ nhằm **đánh giá hành vi**, không tạo tải tấn công.
+- Prevents accidentally changing a test range into a dangerous size.
+- Keeps tests reviewable: bounds are visible right in code.
+- Prevents stalling CI workers or developer laptops when patterns change.
+- Enables regression tracking on a stable corpus.
+- Makes clear the test is for **evaluating behavior**, not generating attack load.
 
-**Dừng ngay** nếu một mẫu nhỏ đã có thời gian bất thường hoặc timeout. Đừng tăng n để “xem khi nào thật sự treo”.
+**Stop immediately** if a small sample already shows abnormal duration or hits a timeout. Never increase n just to "see when it truly hangs".
 
-## 17. Tách test kết quả và test hiệu năng
+## 17. Separating correctness tests from performance tests
 
-Một unit test nghiệp vụ nên trả lời:
-
-```text
-Giá trị này hợp lệ hay không?
-```
-
-Một performance/security test trả lời:
+A functional unit test answers:
 
 ```text
-Bộ kiểm tra có trả lời trong ngân sách tài nguyên
-khi nhận những chuỗi có hình dạng khó xử lý hay không?
+Is this value valid or not?
 ```
 
-Nên tách:
+A performance/security test answers:
 
-- **Correctness suite:** nhiều ca chức năng, chạy thường xuyên, chủ yếu nhỏ.
-- **Pathological regression suite:** số ca có kiểm soát, có deadline/cách ly.
-- **Engine compatibility suite:** chạy khi nâng runtime/library.
-- **Fuzz/property suite:** khám phá nhiều cấu trúc input, có giới hạn tổng thời gian.
+```text
+Does the checker respond within the resource budget
+when given difficult-to-process string shapes?
+```
 
-Không đưa một benchmark chi phí cao vào từng test của mọi pull request nếu nó làm CI chậm hoặc tăng rủi ro DoS cho máy build. Chọn test ngắn có trần, và dành những thử nghiệm dài hơn cho môi trường kiểm thử được cách ly/giám sát.
+Separate into:
 
-## 18. Đo thời gian: monotonic clock và nhiều lần đo
+- **Correctness suite:** broad functional cases, run frequently, mostly small.
+- **Pathological regression suite:** controlled cases with deadlines/isolation.
+- **Engine compatibility suite:** run when upgrading runtimes/libraries.
+- **Fuzz/property suite:** explores diverse input shapes with a total time cap.
 
-Khi đo một phép so khớp, dùng đồng hồ **monotonic**, ví dụ:
+Do not embed heavy benchmarks inside every pull request's unit suite if they slow CI or risk stalling build agents. Keep PR tests small and capped, reserving deeper runs for isolated/monitored test environments.
+
+## 18. Measuring time: monotonic clocks and multiple runs
+
+When timing a match, use a **monotonic** clock, such as:
 
 - Python: `time.perf_counter_ns()`.
 - JavaScript/Node: `performance.now()`.
 - Java: `System.nanoTime()`.
 - .NET: `Stopwatch`.
-- Go: `time.Now()` / `time.Since()` với monotonic component khi phù hợp.
+- Go: `time.Now()` / `time.Since()` using its monotonic component where applicable.
 
-Không dùng timestamp wall-clock thuần để suy duration, vì điều chỉnh đồng hồ có thể gây sai.
+Never rely on pure wall-clock timestamps to compute duration, as clock adjustments can skew readings.
 
-### Những yếu tố gây nhiễu
+### Sources of noise
 
-- JIT warmup hoặc JIT optimization.
-- Regex compile/cache.
-- CPU frequency scaling và máy CI dùng chung.
+- JIT warmup or JIT optimization.
+- Regex compilation/caching.
+- CPU frequency scaling and shared CI hosts.
 - Scheduling, GC, memory pressure.
-- Khởi tạo worker/process.
-- Đọc file, network, log I/O.
-- Sự khác nhau giữa Unicode và ASCII inputs.
-- Engine/version/flags và match method.
+- Worker/process startup.
+- File, network, or log I/O.
+- Differences between Unicode and ASCII inputs.
+- Engine/version/flags and match method.
 
-Vì thế cần đo nhiều lần, ghi median/p95 theo mục tiêu, ghi rõ build/runtime và không rút kết luận về Big-O chỉ từ một kết quả.
+Therefore, measure across multiple runs, record median/p95 appropriately, log the build/runtime, and never deduce Big-O from a single run.
 
-**Cảnh báo:** Đo `end - start` sau khi `regex.match` kết thúc **không phải timeout**. Một pathological match có thể chặn luôn dòng code đo `end`. Phải có watchdog ở **ranh giới cách ly**.
+**Warning:** Measuring `end - start` after `regex.match` returns **is not a timeout**. A pathological match can prevent execution from ever reaching the `end` measurement line. Watchdogs must sit at an **isolation boundary**.
 
-## 19. Ngân sách thực thi: soft signal và hard deadline
+## 19. Execution budgets: soft signals vs. hard deadlines
 
-Một hệ thống nên phân biệt:
+A system should distinguish:
 
-| Giới hạn | Ví dụ | Nó bảo vệ gì? |
+| Limit | Example | What does it protect? |
 | --- | --- | --- |
-| **Input cap** | Tối đa 256 ký tự cho username | Tránh input lớn/ngoài hợp đồng |
-| **Pattern cap** | Rule admin không quá độ dài cho phép | Giảm chi phí compile/rule abuse |
-| **Match timeout** | API regex hỗ trợ deadline thực | Chặn match kéo dài nếu engine thực thi được |
-| **Process timeout** | Parent giám sát child, kill nếu quá hạn | Cô lập và giới hạn thời gian cả process |
-| **Request timeout** | Gateway/app cắt request | Không luôn dừng CPU đang bị regex chiếm |
-| **Memory/CPU quota** | Container/cgroup/job sandbox | Giảm blast radius |
-| **Concurrency cap** | Số worker/matches đồng thời | Không để hàng loạt input làm cạn hệ thống |
-| **Total work budget** | Số fields × số regex × input length | Giảm lạm dụng nhiều lần gọi |
+| **Input cap** | Max 256 characters for username | Blocks oversized/out-of-contract inputs |
+| **Pattern cap** | Admin rules within max length | Reduces compile cost/rule abuse |
+| **Match timeout** | Regex API enforces real deadline | Stops long matches if engine supports it |
+| **Process timeout** | Parent monitors child, kills on expiry | Isolates and bounds whole process duration |
+| **Request timeout** | Gateway/app aborts request | Does not always stop regex-occupied CPU |
+| **Memory/CPU quota** | Container/cgroup/job sandbox | Shrinks blast radius |
+| **Concurrency cap** | Max concurrent workers/matches | Prevents floods from exhausting system |
+| **Total work budget** | Fields × regexes × input length | Curbs cumulative multi-call abuse |
 
-**Không đánh đồng request timeout với hủy được một regex đang chạy.** Nếu engine đang chặn đồng bộ trong cùng thread, HTTP client rời đi hoặc server gửi 504 không bảo đảm CPU đã ngừng làm việc.
+**Never equate request timeouts with cancelling a running regex.** If the engine blocks synchronously on the same thread, the HTTP client leaving or the server returning 504 does not guarantee CPU work stopped.
 
-### Ví dụ về hiệu ứng cộng dồn
+### Cumulative effect example
 
-Một regex tuyến tính vẫn có thể tiêu tốn lớn nếu:
+A linear-time regex can still be expensive if:
 
 ```text
-10.000 fields × 100 rules × 1.000 characters
+10,000 fields × 100 rules × 1,000 characters
 ```
 
-Đây là tổng chi phí lớn dù mỗi phép match đơn lẻ có thể là `O(n)`. Do đó **số item và số lần match** cũng là phần của input contract.
+Total cost is large even if each single match is `O(n)`. Hence **item count and match invocation count** are part of the input contract.
 
-## 20. Python re: không có match timeout tích hợp
+## 20. Python `re`: no built-in match timeout
 
-Thư viện chuẩn `re` của Python có API như `compile`, `search`, `match`, `fullmatch`, `findall` và `sub`. Nó không cung cấp một tham số **per-match timeout phổ quát** cho các lời gọi đó.
+Python's standard `re` library provides APIs like `compile`, `search`, `match`, `fullmatch`, `findall`, and `sub`. It provides no **universal per-match timeout** parameter for those calls.
 
-Ví dụ **đo có trần nhỏ**, chỉ phù hợp trong sandbox cách ly:
+Example **small-capped measurement**, suitable only in an isolated sandbox:
 
 ```python
 import re
@@ -531,7 +531,7 @@ PATTERN = re.compile(r"^(a+)+$")
 
 def probe_once(n: int) -> tuple[bool, int]:
     if not 1 <= n <= 14:
-        raise ValueError("Fixture vượt giới hạn")
+        raise ValueError("Fixture exceeds limit")
     value = "a" * n + "!"
 
     started = perf_counter_ns()
@@ -540,15 +540,15 @@ def probe_once(n: int) -> tuple[bool, int]:
     return matched, elapsed_ns
 ```
 
-**Đây là phép đo, không phải cơ chế bảo vệ khỏi treo.** Khi regex đắt hơn dự kiến, code có thể không bao giờ đi tới dòng đo thời gian cuối. Không chạy trên production request thread.
+**This is a measurement, not hang protection.** When a regex is slower than expected, execution may never reach the trailing timer line. Never run on production request threads.
 
-**Khuyến nghị khi Python `re` xử lý untrusted input:** Ưu tiên pattern không mơ hồ, giới hạn input, và cho những thử nghiệm có nguy cơ hãy dùng **process isolation** với timeout thực. Không dựa vào `asyncio.wait_for` hoặc thread timeout để chắc chắn dừng một synchronous regex call không hợp tác.
+**Recommendation when Python `re` handles untrusted input:** Prefer unambiguous patterns, cap inputs, and for risky tests use **process isolation** with real timeouts. Do not rely on `asyncio.wait_for` or thread timeouts to reliably stop a non-cooperative synchronous regex call.
 
-## 21. Python: test qua tiến trình con với deadline
+## 21. Python: testing via child process with deadline
 
-Một mẫu educational gồm **hai tệp**. Test harness gọi worker qua `subprocess.run`, không đưa raw pattern hoặc OS command từ user vào shell.
+An educational **two-file** pattern. The test harness spawns a worker via `subprocess.run`, never passing raw user patterns or OS commands through a shell.
 
-**Tệp giả định: `regex_probe_worker.py`**
+**Hypothetical file: `regex_probe_worker.py`**
 
 ```python
 import json
@@ -585,7 +585,7 @@ if __name__ == "__main__":
     main()
 ```
 
-**Tệp giả định: `test_regex_probe.py`**
+**Hypothetical file: `test_regex_probe.py`**
 
 ```python
 import json
@@ -610,21 +610,21 @@ def test_pathological_family_is_bounded(n):
     assert result["elapsed_ns"] >= 0
 ```
 
-Chạy từ một project/test environment nơi module `regex_probe_worker` có thể import được. `subprocess.run(..., timeout=...)` sẽ xử lý việc dừng child process khi hết thời gian chờ theo API; parent không bị chặn vô hạn bởi một phép `re.fullmatch` chạy trong child.
+Run from a project/test environment where `regex_probe_worker` is importable. `subprocess.run(..., timeout=...)` handles terminating the child process upon timeout per API; the parent is never blocked indefinitely by an `re.fullmatch` inside the child.
 
-**Lưu ý kỹ thuật:**
+**Technical notes:**
 
-- Timeout ở `subprocess` bao gồm tiến trình con và độ trễ scheduling; việc tạo process không có bảo đảm deadline tuyệt đối trong mọi OS.
-- Ví dụ đặt `n ≤ 14` có chủ đích, không tự nới input cho tới khi thấy máy chậm.
-- Dùng sandbox với CPU/memory limits và không cấp file/network credentials nếu test pattern ngoài tin cậy.
-- Không khởi chạy subprocess cho mọi request production theo ví dụ educational; thiết kế thực có thể dùng service/worker pool với quota và lifecycle riêng.
-- Không dùng `shell=True` để thực thi chuỗi từ user.
-- `capture_output=True` cần output limit hoặc worker output cố định, tránh producer không tin cậy tạo dữ liệu lớn.
-- Ghi rõ trên CI rằng test này là **bounded regression**, không phải bài kiểm tra khả năng chịu tấn công với payload lớn.
+- `subprocess` timeouts include child startup and scheduling delay; process creation provides no hard real-time deadline on every OS.
+- The example intentionally sets `n ≤ 14`; do not raise input sizes until the machine slows down.
+- Use sandboxes with CPU/memory limits and grant no file/network credentials when testing untrusted patterns.
+- Do not spawn a subprocess per production request as in this educational demo; real architectures use dedicated worker pools/services with quotas and lifecycles.
+- Never use `shell=True` to execute user strings.
+- `capture_output=True` needs output caps or fixed worker output so untrusted producers cannot emit huge streams.
+- Mark this in CI as a **bounded regression test**, not a large-payload attack resilience test.
 
-## 22. Python regex bên thứ ba và timeout
+## 22. Third-party Python `regex` and timeouts
 
-Thư viện Python `regex` (khác `re` của standard library) có hỗ trợ **timeout cho các thao tác matching** theo phiên bản/API. Ví dụ minh họa:
+The Python `regex` library (distinct from standard library `re`) supports **timeouts on matching operations** per version/API. Illustrative example:
 
 ```python
 import regex
@@ -633,40 +633,40 @@ PATTERN = regex.compile(r"^(a+)+$")
 
 def guarded_check(value: str) -> bool:
     if not isinstance(value, str) or len(value) > 128:
-        raise ValueError("Input quá dài")
+        raise ValueError("Input too long")
 
     try:
         return PATTERN.fullmatch(value, timeout=0.02) is not None
     except TimeoutError as exc:
-        raise ValueError("Regex vượt thời gian cho phép") from exc
+        raise ValueError("Regex exceeded allowed time") from exc
 ```
 
-**Cần kiểm tra tài liệu của phiên bản đang dùng** để xác nhận đơn vị timeout, exception type, tương tác với GIL và đường xử lý cụ thể. Ví dụ chỉ minh họa một API có timeout, không phải cam kết về mọi bản `regex`.
+**Verify documentation for the exact version in use** to confirm timeout units, exception types, GIL interaction, and execution paths. This example only illustrates an API supporting timeouts, not a guarantee across all `regex` releases.
 
-Dù có timeout:
+Even with timeouts:
 
-- Một match có thể dừng ở ngưỡng nhưng nhiều request vẫn gây tải.
-- Cần size limits và rate/concurrency controls.
-- Pattern phức tạp cần review; timeout là **defense-in-depth**.
-- Đừng nuốt timeout exception rồi vô hạn retry cùng input.
-- Có thể cần process isolation cho rule tùy ý hoặc sandbox quan trọng.
+- Individual matches may stop at the threshold while concurrent requests still create load.
+- Size limits and rate/concurrency controls remain required.
+- Complex patterns still need review; timeout is **defense-in-depth**.
+- Never swallow timeout exceptions and infinitely retry the same input.
+- Process isolation may still be needed for arbitrary rules or critical sandboxes.
 
-## 23. JavaScript RegExp: test có thể chặn event loop
+## 23. JavaScript `RegExp`: `test` can block the event loop
 
-JavaScript `RegExp.prototype.test` thường chạy đồng bộ. Trong trình duyệt, một regex chậm trên **main thread** có thể làm UI treo; trong Node.js, nó có thể làm **event loop** mất khả năng phục vụ các request khác.
+JavaScript `RegExp.prototype.test` typically runs synchronously. In browsers, a slow regex on the **main thread** freezes the UI; in Node.js, it prevents the **event loop** from serving other requests.
 
 ```javascript
-// KHÔNG NÊN chạy pattern mơ hồ trên raw input dài ở event loop.
+// AVOID running ambiguous patterns on long raw inputs on the event loop.
 const ambiguous = /^(a+)+$/;
 const accepted = ambiguous.test(untrustedText);
 ```
 
-### Không có per-match deadline tiêu chuẩn trên RegExp thông thường
+### No standard per-match deadline on ordinary `RegExp`
 
-Một đoạn như:
+Code such as:
 
 ```javascript
-// Đây KHÔNG phải cách ép regex dừng sau 20 ms.
+// This is NOT a way to force regex to stop after 20 ms.
 const started = performance.now();
 const matched = ambiguous.test(untrustedText);
 if (performance.now() - started > 20) {
@@ -674,21 +674,21 @@ if (performance.now() - started > 20) {
 }
 ```
 
-chỉ phát hiện **sau khi test đã trả về**. Nếu nó đang chặn event loop, callback timeout từ `setTimeout` cũng không được chạy cho tới khi thread rảnh.
+only detects slowness **after `test` returns**. While it blocks the event loop, `setTimeout` callbacks cannot run until the thread frees up.
 
-### Phòng vệ
+### Defenses
 
-1. Pattern an toàn hoặc parser tuyến tính cho field đơn giản.
-2. Input length cap **trước** lời gọi `test`/`exec`/`replace`.
-3. Không biên dịch raw user pattern khi không cần.
-4. Nếu có chức năng regex tùy ý, dùng **Worker/worker thread** cách ly, có watchdog từ parent và giới hạn tài nguyên.
-5. Hạn chế concurrency và vòng lặp match.
-6. Benchmark có kiểm soát trên đúng engine V8/browser version.
-7. Không coi một client disconnect hay Promise timeout là bảo đảm worker CPU đã dừng.
+1. Safe patterns or linear-time parsers for simple fields.
+2. Input length caps **before** calling `test`/`exec`/`replace`.
+3. Never compile raw user patterns unnecessarily.
+4. If arbitrary regex features exist, use isolated **Workers/worker threads** with parent watchdogs and resource limits.
+5. Limit concurrency and matching loops.
+6. Run controlled benchmarks on the actual V8/browser version.
+7. Never treat client disconnects or Promise timeouts as proof worker CPU stopped.
 
-## 24. Browser Worker: cách ly synchronous regex khỏi UI chính
+## 24. Browser Worker: isolating synchronous regex from the main UI
 
-Ví dụ gồm hai phần chỉ để minh họa **kiến trúc watchdog**.
+A two-part example solely illustrating **watchdog architecture**.
 
 **`regex-worker.js`:**
 
@@ -757,23 +757,23 @@ function runBoundedRegexProbe(n, deadlineMs = 200) {
 }
 ```
 
-**Quan trọng:** Parent watchdog sống ở main thread khác với worker. `worker.terminate()` có thể kết thúc worker để không giữ UI ở trạng thái bị chặn, nhưng giới hạn CPU/memory và behavior termination phụ thuộc platform. Không tạo hàng trăm workers đồng thời; dùng pool và quota khi sản phẩm thật cần đánh giá regex của người dùng.
+**Important:** The parent watchdog lives on the main thread separate from the worker. `worker.terminate()` can stop the worker so the UI stays unblocked, yet CPU/memory bounds and termination behavior depend on platform. Never spawn hundreds of concurrent workers; use pools and quotas when products genuinely evaluate user regexes.
 
-Ví dụ sử dụng n rất nhỏ. Nó không có mục đích kiểm tra tải lớn và không dùng raw user-supplied regex ở UI thread.
+This example uses very small `n`. It does not intend heavy load testing and never runs raw user-supplied regexes on the UI thread.
 
-## 25. Node.js worker_threads: chú ý CPU của worker vẫn cùng máy
+## 25. Node.js `worker_threads`: note worker CPU shares the same machine
 
-Trong Node.js, `worker_threads` cho phép chạy JavaScript ở thread riêng, giảm nguy cơ một synchronous match chặn **event loop chính**. Parent có thể đặt watchdog và gọi `worker.terminate()`.
+In Node.js, `worker_threads` runs JavaScript on separate threads, lowering the risk of synchronous matching blocking the **main event loop**. Parents can set watchdogs and call `worker.terminate()`.
 
-Tuy nhiên:
+However:
 
-- Worker vẫn tiêu thụ CPU/memory của cùng process/máy.
-- Quá nhiều workers có thể gây DoS tổng thể.
-- Resource limits của worker không thay tất cả OS quotas.
-- Một phần native/library behavior có thể khác dự kiến.
-- Với pattern do khách hàng nhập, **process/container isolation** có thể thích hợp hơn worker thread trong cùng process.
+- Workers still consume CPU/memory on the same process/machine.
+- Spawning too many workers can still cause overall DoS.
+- Worker `resourceLimits` do not replace all OS quotas.
+- Certain native/library behaviors may differ from expectations.
+- For customer-entered patterns, **process/container isolation** can be stronger than worker threads in the same process.
 
-Vì vậy production cần:
+Hence production requires:
 
 ```text
 Incoming request
@@ -791,11 +791,11 @@ Worker isolation + deadline
 Result / timeout / cleanup
 ```
 
-Bảo vệ quyền và quota theo principal/tenant. Không cho một tenant gửi nhiều regex jobs để chiếm toàn bộ worker pool.
+Enforce permissions and quotas per principal/tenant. Prevent any single tenant from flooding jobs to occupy the entire worker pool.
 
-## 26. Java: Pattern và Matcher không có deadline phổ quát
+## 26. Java: `Pattern` and `Matcher` lack a universal deadline
 
-Java `java.util.regex.Pattern` và `Matcher` có nhiều khả năng mạnh, gồm backreferences và lookarounds; cần review chi phí khi dùng input không tin cậy.
+Java `java.util.regex.Pattern` and `Matcher` offer powerful features including backreferences and lookarounds; review cost when processing untrusted inputs.
 
 ```java
 import java.util.regex.Pattern;
@@ -813,24 +813,24 @@ public final class SafeIdentifier {
 }
 ```
 
-Hàm này sử dụng grammar đơn giản, pre-compiled pattern và input length cap. `Matcher.matches()` yêu cầu khớp toàn chuỗi.
+This function uses a simple grammar, pre-compiled pattern, and input length cap. `Matcher.matches()` requires matching the full string.
 
-### Cảnh báo về Future timeout
+### Warning about Future timeouts
 
-Đặt `matcher.matches()` trong `ExecutorService` rồi gọi `future.get(50, MILLISECONDS)` **không bảo đảm** tác vụ regex bên dưới thực sự dừng khi gọi `future.cancel(true)`. Java regex matching không nhất thiết kiểm tra interrupt theo cách đáp ứng kỳ vọng.
+Running `matcher.matches()` inside an `ExecutorService` and calling `future.get(50, MILLISECONDS)` **does not guarantee** the underlying regex task actually stops upon `future.cancel(true)`. Java regex matching does not necessarily poll interrupts as expected.
 
-Do đó nếu test một pattern có nguy cơ nghiêm trọng:
+Therefore, when testing high-risk patterns:
 
-- Chạy **separate process** với deadline từ parent và có thể kill.
-- Hoặc dùng engine/thiết kế có bảo đảm phù hợp.
-- Không để một thread pool dùng chung chứa nhiều match bị treo.
-- Đặt caps cho input/pattern/count và giới hạn process resources.
+- Run in a **separate process** with a parent deadline and kill capability.
+- Or use an engine/design with appropriate guarantees.
+- Never let a shared thread pool accumulate hung matches.
+- Cap input/pattern/count and bound process resources.
 
-Không quảng bá `Thread.stop` hay thread interruption như cách giải quyết ReDoS an toàn.
+Do not promote `Thread.stop` or thread interruption as a safe ReDoS fix.
 
-## 27. Java: JUnit cho chuỗi near-miss và giới hạn
+## 27. Java: JUnit for near-miss strings and limits
 
-Một test **chức năng an toàn** nên kiểm tra cả chuỗi chỉ sai ở cuối:
+A **safe functional** test should cover strings failing only at the end:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -860,15 +860,15 @@ final class SafeIdentifierTest {
 }
 ```
 
-Các test này chứng minh đúng grammar/boundary của `SafeIdentifier`; không tự chứng minh mọi `Pattern` trong ứng dụng không có ReDoS.
+These tests verify the grammar/boundaries of `SafeIdentifier`; they do not automatically prove every `Pattern` in the app is free of ReDoS.
 
-Muốn test pathological patterns trên `java.util.regex`, dùng harness **trong process con** và dữ liệu có trần, tương tự cách ly Python ở mục 21. Không dùng mỗi `assertTimeoutPreemptively` như cam kết thread/matcher chắc chắn ngừng tiêu thụ CPU trong mọi trường hợp.
+To test pathological patterns on `java.util.regex`, use a **child-process harness** with capped data, similar to the Python isolation in Section 21. Never rely on `assertTimeoutPreemptively` alone as proof the underlying thread/matcher reliably stops burning CPU in every case.
 
-## 28. .NET: Regex timeout và NonBacktracking
+## 28. .NET: Regex timeouts and NonBacktracking
 
-.NET cung cấp tham số **match timeout** khi tạo `Regex` hoặc gọi API có hỗ trợ timeout.
+.NET provides a **match timeout** parameter when creating `Regex` or calling timeout-enabled APIs.
 
-Ví dụ:
+Example:
 
 ```csharp
 using System;
@@ -898,11 +898,11 @@ public static class SafeId
 }
 ```
 
-**Lưu ý:** Timeout ở đây là **defense-in-depth**, không thay input cap. Timeout nhỏ có thể gây false negatives trên máy quá tải; phải chọn theo SLA, xác minh môi trường và telemetry. Không lặng lẽ bỏ qua mọi timeout nếu nó là tín hiệu có thể cần điều tra.
+**Note:** Timeout here is **defense-in-depth**, not a replacement for input caps. Tight timeouts can cause false negatives on overloaded machines; choose per SLA, verify in target environments, and emit telemetry. Never silently discard timeouts when they may indicate a problem needing investigation.
 
 ### `RegexOptions.NonBacktracking`
 
-Trong các bản .NET hiện đại có hỗ trợ (ví dụ .NET 7+), `RegexOptions.NonBacktracking` dùng engine non-backtracking cho những pattern thuộc subset khả dụng. Nó tránh nhiều kiểu catastrophic backtracking nhưng **không hỗ trợ tất cả construct** của engine mặc định, ví dụ backreferences và lookarounds thuộc nhóm không tương thích.
+In supporting modern .NET versions (e.g., .NET 7+), `RegexOptions.NonBacktracking` uses a non-backtracking engine for patterns in its supported subset. It avoids many forms of catastrophic backtracking, yet **does not support every construct** of the default engine—for instance, backreferences and lookarounds are incompatible.
 
 ```csharp
 var safeRegex = new Regex(
@@ -911,13 +911,13 @@ var safeRegex = new Regex(
     TimeSpan.FromMilliseconds(50));
 ```
 
-Đừng tự thêm `NonBacktracking` vào regex phức tạp mà không test compilation, match semantics và behavior trong version .NET mục tiêu. Tốt nhất vẫn là thiết kế pattern đơn giản cho nghiệp vụ.
+Do not blindly add `NonBacktracking` to complex regexes without testing compilation, match semantics, and behavior on the target .NET version. Keeping patterns business-simple remains best.
 
-## 29. Go regexp: engine có bảo đảm tuyến tính theo input
+## 29. Go `regexp`: engine with linear-time guarantees in input size
 
-Package chuẩn `regexp` của Go dựa trên họ thuật toán RE2 và được thiết kế tránh backtracking mơ hồ dẫn tới thời gian hàm mũ kiểu PCRE, với pattern cố định và trong phạm vi ngôn ngữ regex được hỗ trợ.
+Go's standard `regexp` package builds on the RE2 algorithm family and is designed to avoid ambiguous backtracking leading to PCRE-style exponential runtime, for fixed patterns within its supported regex language.
 
-Ví dụ:
+Example:
 
 ```go
 package validation
@@ -936,21 +936,21 @@ func IsValidID(value string) bool {
 }
 ```
 
-**Giới hạn quan trọng:**
+**Important limitations:**
 
-- Tuyến tính theo input với một regex đã cố định **không có nghĩa chi phí bằng 0**.
-- Nhiều pattern, rất dài, nhiều captures, lượng rule lớn hoặc rất nhiều match vẫn có thể tiêu tốn tài nguyên.
-- `len(value)` trong Go đếm **bytes UTF-8**, không phải code points. Với ID ASCII như trên là hợp lý; với Unicode contract khác cần cách đếm phù hợp.
-- RE2-style syntax không hỗ trợ một số construct như backreferences/lookarounds; đừng cố tự mô phỏng chúng bằng một chuỗi regex backtracking không kiểm soát.
-- Khi pattern do user cung cấp, vẫn phải giới hạn độ dài, complexity, compile count và quyền.
+- Linear in input for a fixed regex **does not mean zero cost**.
+- Many patterns, very long patterns, many captures, large rule counts, or massive match counts still consume resources.
+- `len(value)` in Go counts **UTF-8 bytes**, not code points. For ASCII IDs above, this works; other Unicode contracts need appropriate counting.
+- RE2-style syntax excludes constructs like backreferences/lookarounds; do not try to emulate them using uncontrolled backtracking regexes.
+- When patterns are user-supplied, still limit length, complexity, compile counts, and permissions.
 
-Chính sách input size, rate limit và công việc tổng vẫn cần thiết.
+Input-size policies, rate limits, and total-work caps remain necessary.
 
-## 30. Rust regex và các engine tuyến tính
+## 30. Rust `regex` and linear-time engines
 
-Thư viện `regex` phổ biến trong Rust ưu tiên thuật toán có thời gian tìm kiếm được bảo đảm theo kích thước input trong những giới hạn kỹ thuật/feature nó hỗ trợ, tránh các tính năng đòi backtracking không giới hạn như backreferences và lookarounds.
+Rust's popular `regex` library prioritizes algorithms with guaranteed search time in input size within its supported technical/feature limits, omitting constructs needing unbounded backtracking such as backreferences and lookarounds.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```rust
 use regex::Regex;
@@ -966,74 +966,74 @@ fn valid_id(input: &str) -> bool {
 }
 ```
 
-Trong production, compile regex **một lần** rồi tái sử dụng, thay vì `Regex::new` ở mỗi request. Ví dụ trên tập trung vào ngữ pháp, không tối ưu vòng đời object.
+In production, compile the regex **once** and reuse it rather than calling `Regex::new` per request. The example above focuses on syntax rather than object lifecycle optimization.
 
-Với các engine tuyến tính, vẫn có vấn đề về:
+With linear-time engines, concerns still remain around:
 
-- Chi phí compile.
-- Kích thước pattern và automata.
+- Compilation cost.
+- Pattern and automaton size.
 - Memory allocations.
-- Số lần match và số regex rules.
-- Input rất dài và tài nguyên của process.
-- Semantics Unicode và options.
+- Match counts and regex rule counts.
+- Very long inputs and process resources.
+- Unicode semantics and options.
 
-**Kết luận:** Engine tuyến tính loại một lớp ReDoS quan trọng, nhưng **không miễn trừ việc đặt resource budgets**.
+**Conclusion:** Linear-time engines eliminate a major class of ReDoS, yet **do not exempt you from resource budgets**.
 
-## 31. PCRE/PCRE2: giới hạn nội bộ và trách nhiệm của caller
+## 31. PCRE/PCRE2: internal limits and caller responsibilities
 
-Những engine thuộc họ PCRE/PCRE2 thường có nhiều tính năng mạnh như lookarounds, backreferences và backtracking. Chúng cung cấp một số **giới hạn tài nguyên có thể cấu hình** theo phiên bản/binding, ví dụ match limit, depth limit hoặc heap limit.
+Engines in the PCRE/PCRE2 family offer rich features like lookarounds, backreferences, and backtracking. They provide configurable **resource limits** per version/binding, such as match limits, depth limits, or heap limits.
 
-Nhưng phải phân biệt:
+Distinguish carefully:
 
-- **Match limit** có thể giới hạn số bước hoặc đơn vị công việc mà engine đếm, **không tự là deadline theo đồng hồ thực**.
-- **Depth limit** chỉ điều chỉnh một dạng độ sâu xử lý nhất định, không thay input size cap.
-- Tên API/giá trị/đơn vị khác nhau giữa PCRE, PCRE2 và bindings của ngôn ngữ.
-- JIT compilation và optimizations có thể thay hành vi quan sát.
-- Failure codes phải được xử lý thành **rejection có kiểm soát**, không retry vô hạn.
+- **Match limits** bound engine-counted steps or work units, **not real wall-clock deadlines**.
+- **Depth limits** tune a specific form of internal processing depth, not input size caps.
+- API names, values, and units differ across PCRE, PCRE2, and language bindings.
+- JIT compilation and optimizations can alter observed behavior.
+- Failure codes must be handled as **controlled rejections**, never infinite retries.
 
-Nếu hệ thống dùng PHP `preg_match`, một wrapper libpcre hoặc runtime dùng PCRE ngầm, cần kiểm tra **phiên bản thực, options, giới hạn và error handling**. Đừng suy rằng “PHP đã có giới hạn backtracking” đồng nghĩa mọi pattern/input không thể gây chậm.
+If a system uses PHP `preg_match`, a libpcre wrapper, or a PCRE-backed runtime, verify **the exact version, options, limits, and error handling**. Never assume "PHP already has a backtracking limit" means no pattern/input can cause slowdowns.
 
-### Thứ tự phòng vệ
+### Defense ordering
 
-1. Rewrite pattern hoặc dùng parser phù hợp.
-2. Giới hạn input/pattern và tổng số match.
-3. Cấu hình match/depth/heap limits theo engine.
-4. Cách ly các rule có quyền hạn rộng; áp deadline ngoài.
-5. Test bằng corpus bệnh lý nhỏ và monitor.
-6. Dừng/deny an toàn khi vượt quota.
+1. Rewrite patterns or use appropriate parsers.
+2. Bound input/pattern sizes and total matches.
+3. Configure engine match/depth/heap limits.
+4. Isolate broad-privilege rules; enforce external deadlines.
+5. Test with small pathological corpora and monitor.
+6. Safely stop/deny on quota exceedance.
 
-## 32. Fuzzing: tạo trường hợp gần khớp, không chỉ random bytes
+## 32. Fuzzing: generating near-matches, not just random bytes
 
-**Fuzzing** tạo nhiều input khác nhau để tìm lỗi hoặc nhánh ít được test. Với ReDoS, fuzzer chỉ tạo random bytes có thể hầu hết **fail sớm**, bỏ lỡ near-miss.
+**Fuzzing** generates diverse inputs to uncover bugs or under-tested paths. For ReDoS, a fuzzer emitting purely random bytes will mostly **fail early**, missing near-misses.
 
-Hãy hướng generator về **grammar của pattern**:
+Guide generators toward the **pattern's grammar**:
 
-- Sinh phần đầu được pattern chấp nhận.
-- Lặp một token hoặc một đoạn có alternatives overlap.
-- Thay delimiter hoặc suffix cuối khiến full match thất bại.
-- Sinh các độ dài tăng có trần.
-- Thêm một ký tự sai ở đầu/giữa/cuối.
-- Thử các nhóm Unicode/whitespace/normalization phù hợp.
-- Đổi flags và API match nếu sản phẩm hỗ trợ nhiều chế độ.
-- Với parser chain, thử input sau URL decoding/normalization.
+- Generate valid prefixes accepted by the pattern.
+- Repeat tokens or segments with overlapping alternatives.
+- Alter trailing delimiters or suffixes so full match fails.
+- Generate bounded ascending lengths.
+- Insert one invalid character at the start, middle, or end.
+- Exercise relevant Unicode/whitespace/normalization groups.
+- Vary flags and match APIs if the product supports multiple modes.
+- For parser chains, test inputs after URL decoding/normalization.
 
-Ví dụ định hướng generator:
+Illustrative guided generator:
 
 ```python
 def generate_near_misses():
     for n in (2, 4, 6, 8, 10, 12):
-        yield "a" * n + "!"   # Sai ở hậu tố.
-        yield "!" + "a" * n   # Sai ở tiền tố.
-        yield "a" * n         # Trường hợp khớp.
+        yield "a" * n + "!"   # Fails at suffix.
+        yield "!" + "a" * n   # Fails at prefix.
+        yield "a" * n         # Matching case.
 ```
 
-**Không phải mọi input này đều gây chậm**, và không nên ép chúng làm chậm. Chúng là **corpus** giúp phát hiện thay đổi thuật toán khi pattern/engine thay đổi.
+**Not every one of these inputs will cause slowdown**, nor should you force them to. They serve as a **corpus** to catch algorithmic shifts when patterns or engines change.
 
-Một fuzzer an toàn có max examples, max size, max wall time, process/container quotas và khả năng dừng ngay khi phát hiện timeout.
+A safe fuzzer enforces max examples, max size, max wall time, process/container quotas, and immediate halt upon hitting a timeout.
 
-## 33. Property-based testing bằng Hypothesis
+## 33. Property-based testing with Hypothesis
 
-Với Python, `Hypothesis` có thể tạo các input trong một phạm vi nhỏ. Ví dụ kiểm tra **hàm validate ID đơn giản** thay vì chạy một pattern mơ hồ không cách ly:
+In Python, `Hypothesis` can generate inputs within a small range. Example testing **a simple ID validator** rather than running an unisolated ambiguous pattern:
 
 ```python
 import re
@@ -1065,25 +1065,25 @@ def test_validator_agrees_with_contract(value: str) -> None:
     assert actual == expected
 ```
 
-Test này so sánh validator với **một oracle đơn giản không dùng regex**. Nó kiểm tra tính đúng và giúp phát hiện khác biệt Unicode/whitespace, không phải phép chứng minh thời gian tuyến tính.
+This test compares the validator against **a simple non-regex oracle**. It checks correctness and catches Unicode/whitespace discrepancies rather than proving linear runtime.
 
-### Property test cho pathological inputs
+### Property tests for pathological inputs
 
-Nếu muốn fuzz một pattern nghi ngờ, hãy gọi **isolated probe** có deadline như ở mục 21. Không gọi raw backtracking regex với input kích thước không giới hạn ngay trong tiến trình test runner: framework test có deadline đo sau khi lời gọi kết thúc cũng không bảo đảm ngắt được native/synchronous matching.
+To fuzz a suspect pattern, invoke an **isolated probe** with a deadline as in Section 21. Never feed unboundedly sized inputs directly into a raw backtracking regex in the test runner process: test frameworks measuring time after the call finishes cannot guarantee halting native/synchronous matching.
 
-Cần ghi seed/corpus của input gây timeout, nhưng không tự tăng payload hoặc tự replay payload nặng trên mọi PR.
+Record seeds/corpora of timing-out inputs, without auto-scaling payloads or replaying heavy payloads on every PR.
 
-## 34. Differential testing: so với parser hoặc engine khác
+## 34. Differential testing: comparing against parsers or other engines
 
-**Differential testing** có thể so sánh:
+**Differential testing** can compare:
 
-- Regex cũ và regex sau khi rewrite.
-- Regex validator và một parser/type-based implementation.
-- Engine backtracking và engine tuyến tính **nếu pattern thuộc subset chung**.
-- Runtime version cũ và mới.
-- Input normalization trước/sau thay đổi.
+- Old regex vs. rewritten regex.
+- Regex validator vs. parser/type-based implementation.
+- Backtracking engine vs. linear-time engine **when patterns belong to a shared subset**.
+- Old vs. new runtime versions.
+- Input normalization before vs. after a change.
 
-Ví dụ business chỉ cho lowercase ASCII ID dài 1–64 ký tự:
+Example where business permits only 1–64-character lowercase ASCII IDs:
 
 ```python
 def is_valid_id_without_regex(value: object) -> bool:
@@ -1095,90 +1095,90 @@ def is_valid_id_without_regex(value: object) -> bool:
     )
 ```
 
-So kết quả trên một corpus nhiều nhóm. Nếu khác, đừng vội chọn engine “nhanh hơn”; hãy tìm xem **hợp đồng chấp nhận input thực sự là gì**.
+Compare outputs across a multi-group corpus. When discrepancies arise, never blindly pick the "faster" engine; investigate what **the true input acceptance contract** is.
 
-**Không dùng kết quả của một engine khác làm oracle tuyệt đối** khi feature như lookaround, captures, Unicode casefold hoặc anchors có semantics khác. Chỉ so khi định nghĩa cùng một grammar rõ ràng.
+**Never treat another engine's output as an absolute oracle** when lookarounds, captures, Unicode casefolding, or anchors differ in semantics. Compare only when a shared grammar is clearly defined.
 
-## 35. Benchmark an toàn: đo xu hướng, không benchmark bằng việc treo CI
+## 35. Safe benchmarking: measuring trends without hanging CI
 
-Một bảng kết quả có thể trình bày:
+A result table can report:
 
-| n | Pattern/engine | Median match time | Kết quả | Trạng thái |
+| n | Pattern/engine | Median match time | Result | Status |
 | --- | --- | --- | --- | --- |
-| 4 | `pattern-A` / runtime X | Theo phép đo | reject | pass |
-| 6 | `pattern-A` / runtime X | Theo phép đo | reject | pass |
-| 8 | `pattern-A` / runtime X | Theo phép đo | reject | pass |
-| 10 | `pattern-A` / runtime X | Theo phép đo | reject | pass |
-| 12 | `pattern-A` / runtime X | Theo phép đo | reject | pass |
-| 14 | `pattern-A` / runtime X | Theo phép đo | reject/timeout | investigate |
+| 4 | `pattern-A` / runtime X | Per measurement | reject | pass |
+| 6 | `pattern-A` / runtime X | Per measurement | reject | pass |
+| 8 | `pattern-A` / runtime X | Per measurement | reject | pass |
+| 10 | `pattern-A` / runtime X | Per measurement | reject | pass |
+| 12 | `pattern-A` / runtime X | Per measurement | reject | pass |
+| 14 | `pattern-A` / runtime X | Per measurement | reject/timeout | investigate |
 
-**Bảng chỉ là mẫu báo cáo; không có số thời gian giả định.** Khi điền số thực, ghi engine/version, CPU, mẫu input, chính sách timeout, warmup và số lần đo.
+**This table is only a reporting template; no synthetic timings are assumed.** When populating real numbers, record engine/version, CPU, sample inputs, timeout policies, warmup, and trial counts.
 
-### Nhìn slope, đừng chỉ nhìn một mốc
+### Look at the slope, not just a single data point
 
-Nếu input tăng tuyến tính mà thời gian tăng ngày càng nhanh, đó là tín hiệu. Tuy nhiên:
+If input grows linearly while runtime accelerates faster and faster, that is a warning sign. However:
 
-- Với n rất nhỏ, overhead JIT/clock có thể chi phối.
-- Với test quá ngắn, time resolution và CPU noise dễ tạo ratio giả.
-- Với n quá lớn, nguy cơ tự DoS cao.
-- Không đủ dữ liệu để chứng minh đúng `O(n²)` hay `O(2^n)` chỉ từ vài điểm.
+- At very small n, JIT/clock overhead can dominate.
+- For ultra-short tests, timer resolution and CPU noise easily produce spurious ratios.
+- At overly large n, self-DoS risk rises.
+- A handful of points cannot distinguish exact `O(n²)` from `O(2^n)`.
 
-Kết hợp **static reasoning, bounded measurement và behavioral tests**. Khi phát hiện pattern có dấu hiệu catastrophic, **sửa pattern trước** thay vì cố chứng minh nó có thể chạy chậm bao lâu.
+Combine **static reasoning, bounded measurements, and behavioral tests**. Upon spotting catastrophic patterns, **fix the pattern first** instead of trying to prove just how slowly it can run.
 
-## 36. Chọn ngưỡng CI: tuyệt đối, tương đối và deadline
+## 36. Choosing CI thresholds: absolute, relative, and deadlines
 
-Không có ngưỡng thời gian chung phù hợp mọi dự án.
+No single timing threshold suits every project.
 
-Có thể dùng:
+Options include:
 
-- **Hard deadline:** child test bị kill nếu vượt tổng thời gian.
-- **Absolute budget:** với input kích thước đã định, thời gian match không vượt ngưỡng đã benchmark trên dedicated runner.
-- **Relative trend:** so các độ dài tăng trong môi trường ít nhiễu.
-- **Work budget:** số input × số regex × kích thước tối đa.
-- **SLA:** latency của cả request/job vẫn nằm trong ngân sách.
+- **Hard deadline:** child test is killed if total duration exceeds cap.
+- **Absolute budget:** for a fixed input size, match time stays under a benchmarked threshold on a dedicated runner.
+- **Relative trend:** compare ascending lengths in low-noise environments.
+- **Work budget:** input count × regex count × max size.
+- **SLA:** overall request/job latency stays within budget.
 
-**Nên tránh test quá giòn** như “mỗi regex luôn chạy dưới 1ms trên mọi máy CI” bởi build chung, JIT và clock jitter có thể làm fail ngẫu nhiên.
+**Avoid brittle tests** such as "every regex always finishes under 1ms on every CI machine" because shared builds, JIT, and clock jitter cause random failures.
 
-### Gợi ý policy regression
+### Suggested regression policy
 
-1. Giữ pathological corpus **nhỏ và cố định** trong PR CI.
-2. Test trên một engine/version được pin.
-3. Dùng isolation/deadline để test không treo vô hạn.
-4. Ghi metric vào artifact của CI, nhưng không chỉ phán pass/fail bằng một ratio nhỏ.
-5. Có profile benchmark riêng trên runner ổn định cho thay đổi regex quan trọng.
-6. Nâng runtime/library phải chạy lại corpus, vì engine optimizations có thể thay.
-7. Nếu timeout hoặc slope bất thường, coi là **security regression cần review**.
-8. Không tự chạy thử tải nặng lên môi trường dùng chung.
+1. Keep the PR CI pathological corpus **small and fixed**.
+2. Test on a pinned engine/version.
+3. Use isolation/deadlines so tests never hang indefinitely.
+4. Archive metrics as CI artifacts rather than gating solely on narrow timing ratios.
+5. Maintain separate benchmark profiles on stable runners for major regex changes.
+6. Re-run the corpus on runtime/library upgrades since engine optimizations change.
+7. Treat timeouts or abnormal slopes as **security regressions needing review**.
+8. Never run heavy load trials on shared environments.
 
-## 37. Static analysis giúp ưu tiên, không phải bằng chứng cuối cùng
+## 37. Static analysis helps prioritize, not deliver final proof
 
-Các công cụ phân tích mã có thể cảnh báo:
+Code analysis tools can flag:
 
 - Nested quantifiers.
 - Overlapping alternatives/repetitions.
-- Regex được compile từ dữ liệu bên ngoài.
-- Regex hoạt động trên chuỗi dài không giới hạn.
-- Đường dùng `search` hoặc global replace với pattern phức tạp.
-- Regex do người dùng cấu hình.
-- Đường gọi thư viện có thể sử dụng regex ngầm.
+- Regexes compiled from external data.
+- Regexes operating on unboundedly long strings.
+- Code paths using `search` or global replace with complex patterns.
+- User-configured regexes.
+- Library call paths using regexes implicitly.
 
-Các công cụ SAST, CodeQL, Semgrep hoặc regex complexity analyzers có thể hữu ích tùy ngôn ngữ và ruleset.
+SAST, CodeQL, Semgrep, or regex complexity analyzers can help depending on language and rulesets.
 
-**Giới hạn:**
+**Limitations:**
 
-- Static analysis có false positives.
-- Một pattern nhìn đơn giản có thể có vấn đề với engine/input cụ thể.
-- Một nested pattern có thể được engine tối ưu hoặc bị giới hạn bởi schema rất hẹp.
-- Không biết chính xác user input cap, business validation hoặc request rate nếu thiếu data-flow.
-- Một regex nằm trong dependency có thể không được quy tắc source-level phát hiện.
+- Static analysis has false positives.
+- Simple-looking patterns can still misbehave on specific engines/inputs.
+- Nested patterns may be optimized by an engine or tightly bounded by narrow schemas.
+- Tools may miss user input caps, business validation, or request rates without full data-flow tracking.
+- Regexes inside dependencies may escape source-level rules.
 
-Hướng kết hợp: **inventory → static triage → bounded test → rewrite/engine choice → CI regression**.
+Combined workflow: **inventory → static triage → bounded testing → rewrite/engine choice → CI regression**.
 
-## 38. Kiểm thử property “reject before match”
+## 38. Testing the "reject before match" property
 
-Một bất biến an toàn hữu ích là **input vượt hạn mức phải bị từ chối trước khi chạy regex**.
+A useful safety invariant is **over-limit inputs are rejected before executing the regex**.
 
-Ví dụ Python:
+Python example:
 
 ```python
 import re
@@ -1211,13 +1211,13 @@ def test_valid_boundary_accepted():
     assert validate_name("a" * 64)
 ```
 
-Trong mã này, regex khá đơn giản và có giới hạn độ dài nội bộ, nhưng **type/size check ở đầu** khiến policy hiển thị rõ và tránh các xử lý đắt khác trong pipeline.
+Here the regex itself is simple and internally length-bounded, yet **upfront type/size checks** make the policy explicit and skip costlier downstream work.
 
-**Không coi input cap là cách hợp thức hóa pattern catastrophic**: ở một pattern rất mơ hồ, ngay cả chuỗi trong giới hạn tương đối nhỏ cũng có thể tiêu tốn bất thường. Chọn pattern/engine an toàn mới là giải pháp chính.
+**Never treat input caps as an excuse for catastrophic patterns**: on highly ambiguous patterns, even strings inside moderate limits can burn excessive resources. Choosing safe patterns/engines remains primary.
 
-## 39. Kiểm thử trên API thực, không chỉ gọi regex helper
+## 39. Testing the real API, not only the regex helper
 
-Một ứng dụng có thể có helper an toàn, nhưng endpoint lại áp pattern sau một chuỗi biến đổi:
+An application may have a safe helper yet invoke patterns downstream of transformations:
 
 ```text
 POST /import
@@ -1233,96 +1233,96 @@ Validate each field with regex
 Persist and emit audit
 ```
 
-Những lỗi có thể xuất hiện:
+Bugs that can surface:
 
-- Size cap đặt ở compressed bytes, còn field sau giải nén rất lớn.
-- Một field có giới hạn nhưng danh sách chứa hàng chục nghìn fields.
-- Regex chạy nhiều lần trong nhiều middleware.
-- Một service dùng `fullmatch` nhưng service khác dùng `search`.
-- Một phiên bản library dùng pattern cũ.
-- Payload được cache và worker xử lý lại sau khi đã thay validation policy.
+- Size cap enforced on compressed bytes while decompressed fields grow huge.
+- Single field bounded yet arrays contain tens of thousands of fields.
+- Regex executed repeatedly across multiple middlewares.
+- One service uses `fullmatch` while another uses `search`.
+- One library version still runs an old pattern.
+- Payloads get cached and re-processed by workers after validation policies changed.
 
-**Integration test** cần đi qua cùng các bước decode, schema và validation thực tế; xác minh response time/quota và rollback/cancellation khi input bị từ chối.
+**Integration tests** must traverse actual decoding, schema, and validation steps; verify response times/quotas and rollback/cancellation on rejection.
 
-Dùng fixture an toàn, isolated test server và rate limit. Không gửi test pathological nặng tới production hoặc dịch vụ của bên thứ ba.
+Use safe fixtures, isolated test servers, and rate limits. Never send heavy pathological tests to production or third-party services.
 
-## 40. Multi-tenant fairness và tổng chi phí matching
+## 40. Multi-tenant fairness and total matching cost
 
-Một API có thể cho mỗi user tối đa 100 search rules và 1000 text items. Ngay cả khi mỗi match chạy nhanh, tổng công việc có thể lớn:
+An API might allow each user up to 100 search rules and 1,000 text items. Even if every individual match runs fast, total work can be large:
 
 ```text
 rules × items × average input length
 ```
 
-**Nguyên tắc:**
+**Principles:**
 
-- Giới hạn số rule và item mỗi request.
-- Giới hạn chiều dài mỗi field sau normalization.
-- Hạn chế số lượng regex compiled/pattern changes.
-- Có concurrency quotas theo tenant/principal.
-- Rate limit API và batch jobs.
-- Dùng queue/cancellation cho công việc tốn kém.
-- Không để một tenant chạy hết worker pool.
-- Theo dõi tổng CPU/latency theo pattern ID và endpoint, không theo raw user payload.
+- Limit rule counts and item counts per request.
+- Cap each field's length post-normalization.
+- Limit regex compilations/pattern updates.
+- Enforce per-tenant/principal concurrency quotas.
+- Rate-limit APIs and batch jobs.
+- Use queues/cancellation for expensive work.
+- Prevent one tenant from starving the worker pool.
+- Track total CPU/latency by pattern ID and endpoint, never by raw user payload.
 
-Quy tắc này quan trọng ngay cả khi dùng Go/Rust regex tuyến tính. **Thuật toán tuyến tính vẫn có thể thành DoS khi khối lượng đầu vào không giới hạn.**
+This applies even with linear-time Go/Rust regexes. **Linear algorithms can still cause DoS under unbounded input volume.**
 
-## 41. Những đường regex ẩn trong framework và thư viện
+## 41. Hidden regex paths in frameworks and libraries
 
-Không phải mọi ReDoS xuất hiện từ dòng code `re.compile` hoặc `new RegExp`. Các thư viện có thể dùng regex trong:
+Not all ReDoS stems from explicit `re.compile` or `new RegExp` lines. Libraries can invoke regexes in:
 
 - URL routing, slug validation, input masks.
-- Markdown/HTML processing và syntax highlighting.
+- Markdown/HTML processing and syntax highlighting.
 - Email/phone/date validation.
 - Header/log parsing.
 - CSV/text splitting.
-- Template filters và text transforms.
+- Template filters and text transforms.
 - Search/highlighting.
-- Data import và background processing.
-- File name parsing và command output matching.
-- Open-source dependencies hoặc user-defined rules.
+- Data imports and background jobs.
+- Filename parsing and command-output matching.
+- Open-source dependencies or user-defined rules.
 
-### Cách inventory thực tế
+### Practical inventory approach
 
-1. Tìm regex API trong code và dependency code quan trọng.
-2. Kiểm tra nơi nhận untrusted text hoặc untrusted pattern.
-3. Xác định engine/flags/version của thư viện.
-4. Tìm caps tại boundary và tình huống repeated match.
-5. Kiểm tra security advisories khi nâng dependency.
-6. Viết integration test cho public API của thư viện, không chỉ regex snippet.
-7. Theo dõi latency khi xử lý những loại input dài hoặc delimiter sai.
-8. Nếu không thay được regex bên trong dependency, dùng size/time/concurrency limits và ưu tiên cập nhật thư viện.
+1. Search for regex APIs in application code and critical dependencies.
+2. Inspect sites receiving untrusted text or untrusted patterns.
+3. Identify the library's exact engine/flags/version.
+4. Look for boundary caps and repeated matching loops.
+5. Check security advisories when upgrading dependencies.
+6. Write integration tests against the library's public API, not isolated regex snippets.
+7. Monitor latency on long inputs or missing-delimiter strings.
+8. When internal dependency regexes cannot be patched directly, apply size/time/concurrency caps and prioritize upgrading the library.
 
-**Không cần đoán rằng mọi dependency có ReDoS.** Tìm đường dữ liệu cụ thể và kiểm thử có cơ sở.
+**Do not guess blindly that every dependency has ReDoS.** Trace concrete data paths and test systematically.
 
-## 42. Case study: slug và label trong nền tảng học tập
+## 42. Case study: slugs and labels in a learning platform
 
-Giả sử một hệ thống cho phép tạo tài liệu với `slug`, `displayLabel` và `searchQuery` từ người dùng.
+Suppose a system lets users create documents with user-supplied `slug`, `displayLabel`, and `searchQuery`.
 
-### Thiết kế ban đầu
+### Initial design
 
-Một validator dùng:
+A validator used:
 
 ```regex
 ^([a-z0-9_-]+)+$
 ```
 
-trên `slug`. Nó có nested repetition mơ hồ. API không giới hạn kích thước field trước khi kiểm tra. Một request có chuỗi chỉ sai ở ký tự cuối có thể làm engine backtracking tiêu tốn nhiều thời gian.
+on `slug`. It contains ambiguous nested repetition. The API did not bound field size beforehand. A request ending with one invalid character could keep a backtracking engine busy for a long time.
 
-### Thiết kế mới
+### New design
 
-1. **Schema:** `slug` là ASCII lowercase, digits, underscores, hyphens; độ dài 1–64.
-2. **Pattern:** dùng grammar đơn giản `[a-z0-9_-]{1,64}` với `fullmatch`.
-3. **Input cap:** kiểm tra loại và chiều dài sau parse, trước regex.
-4. **Label:** nếu chỉ dùng hiển thị, không regex phức tạp; giới hạn độ dài, dùng output encoding đúng HTML sink.
-5. **Search query:** coi như literal text; không cho raw RegExp trừ chức năng có phân quyền/guard riêng.
-6. **Batch import:** giới hạn số bản ghi, tổng bytes và concurrency.
-7. **Worker:** validate lại stored data trước khi xử lý, không tin rằng DB tự an toàn.
-8. **Telemetry:** ghi `pattern_id`, độ dài input theo bucket, duration và outcome, không log nguyên input nhạy cảm.
-9. **Tests:** valid boundary, near-miss, Unicode, newline, overlong, many items và CI regression.
-10. **Rollout:** so sánh grammar cũ/mới trên corpus nghiệp vụ, kiểm tra false negatives trước khi phát hành.
+1. **Schema:** `slug` is lowercase ASCII letters, digits, underscores, hyphens; length 1–64.
+2. **Pattern:** use simple grammar `[a-z0-9_-]{1,64}` with `fullmatch`.
+3. **Input cap:** verify type and length after parsing, prior to regex.
+4. **Label:** if display-only, skip complex regex; cap length and apply HTML-sink output encoding.
+5. **Search query:** treat as literal text; disallow raw `RegExp` except in a separately authorized/guarded feature.
+6. **Batch import:** cap record counts, total bytes, and concurrency.
+7. **Worker:** revalidate stored data before processing rather than trusting DB contents.
+8. **Telemetry:** record `pattern_id`, bucketed input length, duration, and outcome without logging sensitive raw inputs.
+9. **Tests:** valid boundaries, near-misses, Unicode, newlines, overlong inputs, many items, and CI regressions.
+10. **Rollout:** compare old/new grammars on business corpora and check for false negatives before releasing.
 
-Ví dụ Python:
+Python example:
 
 ```python
 import re
@@ -1331,184 +1331,179 @@ SLUG = re.compile(r"[a-z0-9_-]{1,64}", re.ASCII)
 
 def validate_slug(value: object) -> str:
     if not isinstance(value, str):
-        raise ValueError("Slug phải là string")
+        raise ValueError("Slug must be a string")
     if not 1 <= len(value) <= 64:
-        raise ValueError("Độ dài slug không hợp lệ")
+        raise ValueError("Invalid slug length")
     if SLUG.fullmatch(value) is None:
-        raise ValueError("Slug ngoài grammar")
+        raise ValueError("Slug outside grammar")
     return value
 ```
 
-**Không chỉ thay một regex khác rồi tuyên bố an toàn**: còn cần tổng chi phí, request rate, permission và kiểm thử trên runtime đang dùng.
+**Never merely swap in another regex and declare victory**: also account for total cost, request rates, permissions, and runtime-specific tests.
 
-## 43. Sơ đồ lựa chọn chiến lược cho regex đầu vào không tin cậy
+## 43. Strategy decision diagram for regex on untrusted input
 
 ```mermaid
 flowchart TD
-    A[Cần kiểm tra chuỗi input] --> B{Có cần regex?}
-    B -->|Không| C[Parser / enum / token checker]
-    B -->|Có| D{Pattern do ai quyết định?}
-    D -->|Ứng dụng| E[Rewrite grammar đơn giản]
-    D -->|Người dùng| F[Restricted engine / sandbox + quota]
+    A[Need to validate input string] --> B{Is regex needed?}
+    B -->|No| C[Parser / enum / token checker]
+    B -->|Yes| D{Who defines the pattern?}
+    D -->|Application| E[Rewrite simple grammar]
+    D -->|User| F[Restricted engine / sandbox + quotas]
     E --> G[Input cap + fullmatch]
     F --> G
     G --> H[Static review + pathological corpus]
     H --> I[Isolation + deadline tests]
     I --> J[CI + production metrics]
-    J --> K{Vượt budget?}
-    K -->|Có| L[Reject/fix pattern; không tăng input test]
-    K -->|Không| M[Release có giám sát]
+    J --> K{Budget exceeded?}
+    K -->|Yes| L[Reject/fix pattern; do not scale test input]
+    K -->|No| M[Release with monitoring]
 ```
 
-Một trình tự phù hợp: **loại bỏ regex không cần thiết → giảm ambiguity → giới hạn input/work → test đúng engine → giám sát**. Timeout và sandbox là phòng vệ bổ sung, không phải cái cớ giữ pattern có catastrophic backtracking.
+A sound sequence: **remove unnecessary regex → reduce ambiguity → bound input/work → test on the real engine → monitor**. Timeouts and sandboxes are supplemental defenses, never excuses to keep catastrophic backtracking patterns.
 
-## 44. Telemetry khi một regex chậm bất thường
+## 44. Telemetry when a regex runs abnormally slow
 
-Tại runtime, có thể thu thập:
+At runtime, collect:
 
-- `pattern_id` hằng số hoặc hash/version cho rule, không log raw user pattern nếu có secret.
-- Endpoint/job loại nào đang chạy.
-- `input_length_bucket`, không bắt buộc raw input.
+- Constant `pattern_id` or rule hash/version; avoid logging raw user patterns containing secrets.
+- Endpoint/job type executing.
+- `input_length_bucket`, without needing raw input.
 - `match_duration_ms`.
 - `outcome`: matched, not_matched, timed_out, rejected_by_limit.
-- Số lần match, tổng work budget của request.
-- Worker queue depth, CPU utilization, timeout count.
-- Tenant/principal ID từ auth context khi phục vụ fairness.
-- Engine/runtime/library version dùng trong deployment.
+- Match counts and total request work budget.
+- Worker queue depth, CPU utilization, timeout counts.
+- Tenant/principal ID from auth context for fairness tracking.
+- Deployed engine/runtime/library version.
 
-### Không tạo điểm yếu mới từ logging
+### Avoid creating new weaknesses via logging
 
-Không log toàn bộ pathological payload, vì nó có thể chứa PII, secrets, newlines hoặc dữ liệu dùng gây log injection. Dùng **structured logging** với typed fields và length buckets; log contents chỉ khi thật cần và được phân quyền/che dữ liệu.
+Do not log entire pathological payloads, as they can carry PII, secrets, newlines, or log-injection payloads. Use **structured logging** with typed fields and length buckets; log contents only when strictly needed, authorized, and redacted.
 
-**Không cho user tự gửi `pattern_id`/`duration_ms` để tạo tín hiệu giám sát giả.** Các fields phải được app/monitoring system xác định.
+**Never let users supply `pattern_id`/`duration_ms` to forge monitoring signals.** Fields must be populated by the application/monitoring layer.
 
-## 45. Bộ câu hỏi code review cho một regex nghi ngờ
+## 45. Code review questions for a suspect regex
 
-Với mỗi regex được áp lên dữ liệu ngoài tin cậy, hãy hỏi:
+For every regex applied to low-trust data, ask:
 
-1. **Pattern giải quyết nghiệp vụ gì?** Có cần regex không?
-2. **Ai kiểm soát pattern và flags?** User, admin, config hay developer?
-3. **Ai kiểm soát input?** Request, webhook, stored data, document, log hay AI tool?
-4. **API nào?** Full match, partial search, find-all, replace, split hay global regex?
-5. **Engine nào, version nào?** Backtracking hay automata có guarantees?
-6. **Có nhóm lặp nested, alternatives overlap, wildcard ambiguous không?**
-7. **Có prefix/near-miss khiến match thất bại muộn không?**
-8. **Có nhiều điểm khởi đầu khi search unanchored không?**
-9. **Input size cap nằm trước regex thật không?**
-10. **Có giới hạn số field, số lần match, số rule và output size không?**
-11. **Có timeout thực sự và isolation cho đường có rủi ro không?**
-12. **Có test pathological corpus với n nhỏ và expected outcome không?**
-13. **Có warmup/benchmark đáng tin, không đo wall-clock sai không?**
-14. **Có regression khi nâng engine/library không?**
-15. **Có dùng auth context/tenant quota cho chức năng tùy biến regex không?**
-16. **Timeout/invalid input có được fail closed, không retry vòng lặp không?**
-17. **Có log duration/outcome an toàn, không log raw payload không?**
-18. **Có đường đi qua nhiều parser/normalization/regex calls không?**
+1. **What business problem does the pattern solve?** Is regex actually needed?
+2. **Who controls the pattern and flags?** User, admin, config, or developer?
+3. **Who controls the input?** Request, webhook, stored data, document, log, or AI tool?
+4. **Which API?** Full match, partial search, find-all, replace, split, or global regex?
+5. **Which engine and version?** Backtracking or automata with guarantees?
+6. **Are there nested repeats, overlapping alternatives, or ambiguous wildcards?**
+7. **Is there a prefix/near-miss causing late match failure?**
+8. **Are there many starting offsets in unanchored searches?**
+9. **Does the input size cap run before the actual regex?**
+10. **Are field counts, match counts, rule counts, and output sizes bounded?**
+11. **Are real timeouts and isolation enforced on risky paths?**
+12. **Are small-n pathological corpora tested with expected outcomes?**
+13. **Are warmups/benchmarks reliable, avoiding flawed wall-clock timing?**
+14. **Are regressions checked on engine/library upgrades?**
+15. **Are auth contexts/tenant quotas enforced on custom regex features?**
+16. **Do timeouts/invalid inputs fail closed without retry loops?**
+17. **Are durations/outcomes logged safely without raw payloads?**
+18. **Do inputs pass through multiple chained parsers/normalizers/regex calls?**
 
-Nếu không trả lời được engine, input cap và thực tế matching API, chưa đủ cơ sở kết luận regex an toàn trước ReDoS.
+If you cannot answer the engine, input cap, and actual matching API, you lack sufficient basis to declare the regex safe against ReDoS.
 
-## 46. Ma trận kiểm thử pathological input
+## 46. Pathological input test matrix
 
-| Trường hợp | Loại test | Kết quả mong đợi |
+| Case | Test type | Expected outcome |
 | --- | --- | --- |
-| Empty string | Correctness | Hợp lệ/không theo grammar |
-| Chuỗi hợp lệ ngắn | Correctness | Pass đúng |
-| Chuỗi sai từ ký tự đầu | Correctness | Reject |
-| Chuỗi chỉ sai ký tự cuối | Near-miss | Reject trong budget |
-| Lặp một token 4–14 lần | Bounded complexity | Không hang runner |
-| Nested repetition nguy hiểm | Isolated regression | Timeout/review nếu quá hạn |
-| Overlapping alternatives | Isolated regression | Không vượt budget hoặc rewrite |
-| Unanchored search không có suffix | Bounded search | Không chi phí bất thường |
-| Input đúng ở max length | Boundary | Kết quả đúng |
-| Input hơn max length | Early rejection | Reject trước regex |
-| Nhiều field ngắn trong array | Total work | Capped number of items |
-| Unicode combining marks | Unicode semantics | Đúng hợp đồng |
-| Emoji / surrogate pairs | Length handling | Kiểm soát code unit/code point |
-| `\r`, `\n`, tab | Field semantics | Reject hoặc handle đúng loại dữ liệu |
-| Mixed-case + casefold flag | Engine behavior | Kết quả đúng |
-| Pattern source từ client | Pattern policy | Không raw compile nếu ngoài quyền |
-| Runtime version thay đổi | Compatibility | Kết quả/cost không hồi quy |
-| AbortSignal/Promise timeout | JS behavior | Không coi là ngắt được sync regex |
-| Worker/process bị timeout | Isolation | Dừng child, cleanup tài nguyên |
-| Dotnet Regex timeout | Engine-specific | Bắt exception, fail closed |
-| RegexOptions.NonBacktracking unsupported construct | Compile | Fail rõ; không âm thầm fallback |
-| Go/Rust regex với input dài | Resource limits | Vẫn áp size/work quota |
-| Stored value từ DB | Second-order | Revalidate tại sink |
-| Worker pool nhiều tenant | Fairness | Không cạn queue/concurrency |
-| Error log chứa raw input | Logging | Không rò PII hoặc log forging |
-| CI chạy trên máy yếu | Test robustness | Có hard deadline, không treo |
-| SIEM dashboard nhận kết quả | Downstream | Không tự diễn giải data như code |
+| Empty string | Correctness | Accepted/rejected per grammar |
+| Short valid string | Correctness | Passes accurately |
+| Fails at first character | Correctness | Rejected |
+| Fails only at last character | Near-miss | Rejected within budget |
+| Token repeated 4–14 times | Bounded complexity | Does not hang runner |
+| Dangerous nested repetition | Isolated regression | Times out/reviewed if over budget |
+| Overlapping alternatives | Isolated regression | Stays within budget or rewritten |
+| Unanchored search missing suffix | Bounded search | No abnormal cost |
+| Input at exact max length | Boundary | Accurate result |
+| Input over max length | Early rejection | Rejected before regex |
+| Many short fields in array | Total work | Item count capped |
+| Unicode combining marks | Unicode semantics | Matches contract |
+| Emojis / surrogate pairs | Length handling | Code-unit/code-point bounds enforced |
+| `\r`, `\n`, tab | Field semantics | Rejected or handled per data type |
+| Mixed-case + casefold flag | Engine behavior | Accurate result |
+| Client-supplied pattern source | Pattern policy | No raw compile if unauthorized |
+| Runtime version change | Compatibility | Results/cost do not regress |
+| AbortSignal/Promise timeout | JS behavior | Never assumed to interrupt sync regex |
+| Worker/process timeout | Isolation | Child stopped, resources cleaned up |
+| .NET Regex timeout | Engine-specific | Catches exception, fails closed |
+| `RegexOptions.NonBacktracking` unsupported construct | Compilation | Fails explicitly; no silent fallback |
+| Go/Rust regex on long input | Resource limits | Size/work quotas still enforced |
+| DB-stored value | Second-order | Revalidated at sink |
+| Multi-tenant worker pool | Fairness | Queues/concurrency do not starve |
+| Error log with raw input | Logging | No PII leaks or log forging |
+| CI on slower runners | Test robustness | Hard deadlines enforced, no hangs |
+| SIEM dashboard consuming results | Downstream | Never interprets data as code |
 
-**Lưu ý:** Dòng “timeout” là **phát hiện vấn đề cần sửa**; nó không phải điều kiện “ứng dụng đã an toàn” chỉ vì test cuối cùng cũng dừng. Release gate nên yêu cầu pattern hợp lệ trong ngân sách và không có dấu hiệu catastrophic growth.
+**Note:** A "timeout" row **flags an issue to fix**; it never means "the app is safe" merely because the test eventually halted. Release gates should require valid patterns to stay within budget with no signs of catastrophic growth.
 
-## 47. Những ngộ nhận thường gặp
+## 47. Common misconceptions
 
-| Ngộ nhận | Cách hiểu đúng |
+| Misconception | Correct understanding |
 | --- | --- |
-| “Regex không nhận code từ user nên không thể bị tấn công.” | Input do user kiểm soát vẫn có thể gây ReDoS với pattern cố định. |
-| “Test input hợp lệ và input sai ngắn là đủ.” | Cần near-miss dài có trần và benchmark. |
-| “Chỉ regex nested quantifiers mới gây vấn đề.” | Overlapping alternatives, unanchored searches và cấu trúc khác cũng đáng review. |
-| “Có `.*` nghĩa là chắc chắn exponential.” | Phải xét grammar, engine, API và input. |
-| “Regex khác nào cũng chạy như nhau.” | Engine/flags/version khác nhau về thuật toán và semantics. |
-| “Đo elapsed time sau match là đã đặt timeout.” | Nếu match kẹt, phép đo cuối không chạy. |
-| “`Promise.race` hoặc HTTP timeout dừng synchronous RegExp.” | Không đảm bảo dừng CPU trên event loop. |
-| “Future.cancel(true) chắc chắn dừng Java regex.” | Regex thread không nhất thiết honor interruption. |
-| “Một pattern có length cap nên không thể DoS.” | Với ambiguity cao, cap vẫn có thể quá lớn; còn tổng work. |
-| “Go/Rust regex tuyến tính không cần limits.” | Vẫn có input, compile, memory và nhiều lần match. |
-| “Input được escaped nên không còn ReDoS.” | Escaping literal không sửa pattern cố định mơ hồ. |
-| “Một lần test nhanh chứng minh Big-O tuyến tính.” | Cần static reasoning, corpus và engine-specific evidence. |
-| “Tăng n tới khi timeout mới đáng tin.” | Có thể tự DoS; dùng n nhỏ, deadline, dừng sớm. |
-| “Property-based testing tự tìm được near-miss.” | Fuzzer nên có grammar-aware generators. |
-| “Đổi engine không cần regression chức năng.” | Các tính năng/Unicode/anchors có thể khác. |
-| “Timeout là đủ, không cần sửa regex.” | Timeout chỉ giảm blast radius, không sửa gốc. |
-| “Chỉ cần chống ReDoS ở HTTP endpoint.” | Stored data, job, imports và thư viện bên thứ ba cũng có thể gọi regex. |
-| “Log input gây chậm để điều tra là vô hại.” | Có thể lộ dữ liệu và log injection; dùng structured telemetry. |
+| "Regex takes no user code, so it can't be attacked." | User-controlled input can still trigger ReDoS on fixed patterns. |
+| "Testing valid inputs and short invalid ones is enough." | Bounded long near-misses and benchmarks are needed. |
+| "Only nested quantifiers cause problems." | Overlapping alternatives, unanchored searches, and other shapes also merit review. |
+| "Having `.*` guarantees exponential behavior." | Must evaluate grammar, engine, API, and inputs. |
+| "All regexes run identically everywhere." | Engines/flags/versions differ in algorithms and semantics. |
+| "Measuring elapsed time post-match acts as a timeout." | If matching hangs, trailing measurement code never executes. |
+| "`Promise.race` or HTTP timeouts stop synchronous RegExp." | Does not guarantee halting CPU work on the event loop. |
+| "`Future.cancel(true)` reliably stops Java regex." | Regex threads do not necessarily honor interruption. |
+| "Length-capped patterns cannot cause DoS." | With high ambiguity, even within-cap lengths can be costly; also total work matters. |
+| "Linear Go/Rust regexes need no limits." | Input, compilation, memory, and repeated matching still apply. |
+| "Escaped inputs eliminate ReDoS." | Escaping literals does not fix ambiguous fixed patterns. |
+| "One fast test proves linear Big-O." | Static reasoning, corpora, and engine-specific evidence are needed. |
+| "Scaling n until timeout is the only reliable check." | Risks self-DoS; use small n, deadlines, and stop early. |
+| "Property-based testing automatically finds near-misses." | Fuzzers need grammar-aware generators. |
+| "Swapping engines needs no functional regressions." | Features/Unicode/anchors can differ. |
+| "Timeouts are enough—no need to fix the regex." | Timeouts only contain blast radius, not root causes. |
+| "Only defend HTTP endpoints against ReDoS." | Stored data, jobs, imports, and third-party libraries also call regexes. |
+| "Logging slow inputs for debugging is harmless." | Can leak data and enable log injection; use structured telemetry. |
 
-## 48. Checklist kiểm thử an toàn trước release
+## 48. Pre-release safety testing checklist
 
-- [ ] Đã xác định mọi regex ở đường xử lý dữ liệu không tin cậy?
-- [ ] Đã biết pattern source, flags, engine/version và match API thực tế?
-- [ ] Đã xác nhận regex thực sự cần thiết thay vì parser/enum/token checker?
-- [ ] Đã review nested repetitions, overlap, wildcard và unanchored search?
-- [ ] Đã thiết kế near-miss corpus với mẫu thất bại muộn?
-- [ ] Đã có valid/invalid/boundary/Unicode/control-char tests?
-- [ ] Đã giới hạn input length sau parse/normalize và trước regex?
-- [ ] Đã giới hạn số input fields, số regex rules và match count?
-- [ ] Đã chặn raw user pattern hoặc áp restricted engine/sandbox nếu nghiệp vụ cần?
-- [ ] Đã đánh giá **đúng** engine, flags và match mode trong production?
-- [ ] Phép đo có dùng monotonic clock và môi trường có ghi nhận?
-- [ ] Có process/worker isolation với watchdog cho test nguy cơ cao?
-- [ ] Không dựa vào Promise/asyncio/Future cancellation như bảo đảm regex sync sẽ dừng?
-- [ ] Có deadline, memory/CPU quota và max n cho harness?
-- [ ] Test dừng ngay khi gặp timeout thay vì tăng payload?
-- [ ] Có phân biệt match time với compile/startup overhead?
-- [ ] Có test engine behavior khi pattern sai hoặc feature unsupported?
-- [ ] Có kiểm thử total work budget, concurrency và fairness theo tenant?
-- [ ] Có dự phòng khi timeout: fail closed, cleanup, không retry vô hạn?
-- [ ] Có regression corpus khi update runtime/dependency?
-- [ ] Có SAST/static review kết hợp behavioral test, không tin hoàn toàn một bên?
-- [ ] Có integration tests trên API/job thực, sau decode và normalization?
-- [ ] Có monitoring latency, timeout rate, worker occupancy và dropped jobs?
-- [ ] Logs dùng structured fields và không lưu raw payload nhạy cảm?
-- [ ] Release criteria được định nghĩa, không dựa vào một số millisec từ máy dev?
-- [ ] Nếu sửa regex, đã kiểm thử lại tập input được chấp nhận và từ chối?
+- [ ] Identified every regex on untrusted data paths?
+- [ ] Identified actual pattern source, flags, engine/version, and match API?
+- [ ] Confirmed regex is genuinely required instead of parsers/enums/token checkers?
+- [ ] Reviewed nested repetitions, overlaps, wildcards, and unanchored searches?
+- [ ] Built a near-miss corpus with late-failing samples?
+- [ ] Included valid/invalid/boundary/Unicode/control-char tests?
+- [ ] Bounded input length post-parse/normalize and prior to regex?
+- [ ] Bounded input field counts, regex rule counts, and match counts?
+- [ ] Blocked raw user patterns or applied restricted engines/sandboxes if needed?
+- [ ] Evaluated the **exact** production engine, flags, and match mode?
+- [ ] Used monotonic clocks for timing and recorded environment details?
+- [ ] Enforced process/worker isolation with watchdogs for high-risk tests?
+- [ ] Avoided relying on Promise/asyncio/Future cancellation to stop sync regexes?
+- [ ] Set deadlines, memory/CPU quotas, and max n for harnesses?
+- [ ] Halted tests immediately upon timeout rather than scaling payloads?
+- [ ] Separated match time from compile/startup overhead?
+- [ ] Tested engine behavior on invalid patterns or unsupported features?
+- [ ] Tested total work budgets, concurrency, and per-tenant fairness?
+- [ ] Handled timeouts safely: fail closed, clean up, no infinite retries?
+- [ ] Maintained regression corpora across runtime/dependency updates?
+- [ ] Combined SAST/static review with behavioral tests rather than trusting one alone?
+- [ ] Added integration tests on real APIs/jobs post-decoding and normalization?
+- [ ] Monitored latency, timeout rates, worker occupancy, and dropped jobs?
+- [ ] Used structured logging without storing sensitive raw payloads?
+- [ ] Defined release criteria not reliant on raw millisecond numbers from dev laptops?
+- [ ] Re-tested accepted and rejected input sets whenever regexes were edited?
 
-## 49. Ghi nhớ
+## 49. Key takeaways
 
-**Test pathological input** là kiểm thử những chuỗi có hình dạng khiến regex phải cân nhắc rất nhiều cách khớp, đặc biệt **gần khớp nhưng thất bại muộn**. Những ca này giúp phát hiện **catastrophic và super-linear backtracking** mà unit tests chức năng thông thường không tìm thấy.
+**Testing pathological inputs** means exercising string shapes that force regexes to weigh vast numbers of matching paths, especially **nearly matching yet failing late**. These cases uncover **catastrophic and super-linear backtracking** missed by ordinary functional unit tests.
 
-Quy trình đáng tin cậy:
+A reliable workflow:
 
-1. **Tìm đúng ranh giới:** user input, pattern, flags, engine và điểm gọi match.
-2. **Tạo corpus có kiểm soát:** valid, fail-early, near-miss, boundary và Unicode; độ dài nhỏ với trần rõ.
-3. **Đo nhưng không đánh cược:** monotonic timing, nhiều lần đo, kết hợp static analysis; dùng process/worker isolation và hard deadline.
-4. **Sửa gốc:** đơn giản hóa grammar, loại bỏ ambiguous repetition, dùng typed validator/parser hoặc engine tuyến tính phù hợp.
-5. **Giới hạn tổng chi phí:** input length, rule count, matches, concurrency, quota/tenant fairness.
-6. **Duy trì bảo vệ:** unit/integration/CI regression và structured telemetry về latency/timeouts mà không lộ dữ liệu.
+1. **Locate exact boundaries:** user inputs, patterns, flags, engines, and match call sites.
+2. **Build controlled corpora:** valid, fail-early, near-miss, boundary, and Unicode inputs; small lengths with explicit ceilings.
+3. **Measure without gambling:** monotonic timing, multiple runs, paired with static analysis; use process/worker isolation and hard deadlines.
+4. **Fix the root cause:** simplify grammars, eliminate ambiguous repetitions, and use typed validators/parsers or suitable linear-time engines.
+5. **Cap total cost:** input lengths, rule counts, matches, concurrency, and tenant fairness quotas.
+6. **Sustain defenses:** unit/integration/CI regressions and structured latency/timeout telemetry without leaking data.
 
-**Bất biến quan trọng:** **Chuỗi dữ liệu ngoài không được phép khiến trình thông dịch regex thực hiện lượng công việc không tương xứng hoặc vượt ngân sách tài nguyên mà hệ thống đã chấp thuận.** Phát hiện điều đó phải diễn ra trong kiểm thử có cách ly, không phải bằng cách tạo tải không giới hạn trên môi trường phục vụ người dùng.
-
-
-
-
-
+**Core invariant:** **External data strings must never force a regex interpreter to perform disproportionate work or exceed approved system resource budgets.** Discovering that must happen in isolated tests, never by generating unbounded load against live user-facing environments.

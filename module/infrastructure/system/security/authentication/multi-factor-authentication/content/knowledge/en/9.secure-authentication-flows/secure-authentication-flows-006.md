@@ -1,130 +1,130 @@
-# Phân biệt xác thực đăng nhập và xác nhận nội dung giao dịch
+# Distinguishing Login Authentication from Transaction Content Confirmation
 
-Một người đăng nhập bằng passkey, vân tay hoặc mật khẩu kết hợp mã OTP. Dịch vụ xác nhận họ có quyền sử dụng tài khoản và tạo một phiên. Nhưng ngay sau đó, có một yêu cầu chuyển **5.000.000 VND** đến người nhận mới. **Việc đã đăng nhập không tự chứng minh người đó muốn thực hiện khoản chuyển tiền ấy**, càng không chứng minh họ đã nhìn thấy và đồng ý đúng **số tiền, người nhận và tài khoản nguồn**.
+Someone logs in with a passkey, fingerprint, or password plus OTP. The service verifies they have authority to use the account and creates a session. Immediately afterward, a request arrives to transfer **5,000,000 VND** to a new recipient. **Having logged in does not automatically prove the person wants to make that transfer**, much less that they saw and agreed to the exact **amount, recipient, and source account**.
 
-Phân biệt hai loại bằng chứng là nền tảng của luồng xác thực an toàn:
+Separating these two forms of evidence is foundational to secure authentication flows:
 
-- **Xác thực đăng nhập (login authentication):** chứng minh người yêu cầu truy cập kiểm soát danh tính hoặc authenticator đã đăng ký, ở mức bảo đảm và thời điểm nhất định.
-- **Xác nhận nội dung giao dịch (transaction confirmation/authorization):** chứng minh một người có thẩm quyền **đã xem và đồng ý với hành động cụ thể, trên đúng dữ liệu cốt lõi**, trước khi hệ thống thực thi.
+- **Login authentication:** proves the claimant controls a registered identity or authenticator at a given assurance level and timestamp.
+- **Transaction confirmation/authorization:** proves an authorized person **reviewed and agreed to the specific action, on the exact core data**, before execution.
 
-Bài thuộc chương **Thiết kế luồng xác thực an toàn** của module **SECURITY_AUTHENTICATION_MULTI_FACTOR_AUTHENTICATION**, với mục tiêu **hiểu bản chất xác thực đa yếu tố và các yếu tố liên quan**. Nội dung là **kiến thức an toàn thông tin tổng quát**, không phụ thuộc ngôn ngữ lập trình, framework, ứng dụng ngân hàng hay dịch vụ định danh cụ thể.
+This lesson belongs to the **Secure Authentication Flow Design** chapter of module **SECURITY_AUTHENTICATION_MULTI_FACTOR_AUTHENTICATION**, aiming to **understand the nature of multi-factor authentication and related factors**. Its content is **general information security knowledge**, independent of specific programming languages, frameworks, banking apps, or identity services.
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Tách biệt **xác thực danh tính, quyền thực hiện, mức bảo đảm của phiên và ý định giao dịch**.
-2. Nhận diện vì sao “MFA đã qua” không đồng nghĩa “giao dịch đã được người dùng chấp thuận”.
-3. Thiết kế luồng xác nhận theo **đúng loại hành động, đối tượng, giá trị, phiên, thời hạn và phiên bản dữ liệu**.
-4. Phân tích các đe dọa như **chiếm phiên, thay dữ liệu sau xác nhận, chuyển tiếp OTP, phê duyệt mù quáng và giả giao diện**.
-5. Hiểu **giới hạn của WebAuthn, TOTP và push** khi dùng làm bằng chứng xác nhận nội dung.
-6. Đề xuất kiểm thử và ghi nhận bằng chứng đủ để điều tra, nhưng không làm lộ dữ liệu xác thực.
+1. Separate **identity authentication, execution permissions, session assurance level, and transaction intent**.
+2. Recognize why "MFA passed" does not mean "transaction approved by the user."
+3. Design confirmation flows bound to **action type, target, value, session, expiration, and data version**.
+4. Analyze threats such as **session hijacking, post-confirmation data tampering, OTP relay, blind approval, and UI spoofing**.
+5. Understand **limitations of WebAuthn, TOTP, and push** as transaction-content confirmation evidence.
+6. Propose tests and audit evidence sufficient for investigation without exposing authentication secrets.
 
-## 1. Xác thực, phân quyền và xác nhận ý định là ba việc khác nhau
+## 1. Authentication, Authorization, and Intent Confirmation Are Three Distinct Tasks
 
-Một hệ thống xử lý hành động quan trọng phải trả lời **ba câu hỏi riêng**:
+A system handling high-consequence actions must answer **three separate questions**:
 
-| Câu hỏi | Hoạt động | Bằng chứng hoặc kiểm tra |
+| Question | Activity | Evidence or Check |
 | --- | --- | --- |
-| **Ai đang truy cập?** | Authentication | Authenticator, chữ ký WebAuthn, mật khẩu/OTP, thời điểm và mức bảo đảm |
-| **Người đó được làm gì?** | Authorization | Vai trò, tài nguyên, hạn mức, phạm vi quyền, điều kiện nghiệp vụ |
-| **Người đó muốn thực hiện chính xác việc gì?** | Transaction confirmation | Nội dung được hiển thị và xác nhận, yêu cầu đang chờ, ràng buộc vào đúng nội dung sẽ thực thi |
+| **Who is accessing?** | Authentication | Authenticator, WebAuthn signature, password/OTP, timestamp, and assurance level |
+| **What are they allowed to do?** | Authorization | Roles, resources, limits, permission scope, business rules |
+| **What exactly do they intend to execute?** | Transaction confirmation | Displayed and confirmed content, pending request, binding to exact data about to execute |
 
-Ví dụ một quản trị viên đăng nhập thành công bằng khóa bảo mật:
+For example, an administrator logs in successfully with a security key:
 
-- Điều này có thể **chứng minh danh tính phiên**.
-- Quy tắc quyền hạn quyết định họ **có quyền cấp vai trò** hay không.
-- Phần xác nhận hành động phải làm rõ họ đang **cấp vai trò nào, cho tài khoản nào, trong phạm vi nào**.
+- That can **prove session identity**.
+- Authorization rules determine whether they **have permission to grant roles**.
+- Action confirmation must make clear **which role they are granting, to which account, and with what scope**.
 
-Không nên dùng một nút **“Đồng ý”** không có ngữ cảnh để thay thế cả ba kiểm tra. Ngược lại, không phải mọi thao tác cũng cần yêu cầu xác nhận giao dịch riêng: chính sách phải dựa trên **tác động và rủi ro**.
+Never use a contextless **"Agree"** button to stand in for all three checks. Conversely, not every trivial action needs separate transaction confirmation: policy must follow **impact and risk**.
 
-### MFA không tự giải quyết ý định
+### MFA Does Not Inherently Solve Intent
 
-MFA kết hợp bằng chứng thuộc những nhóm như **kiến thức, sở hữu, sinh trắc học**, hoặc một authenticator mật mã có cơ chế user verification phù hợp. Những bằng chứng đó giúp trả lời **ai đang xác thực**, nhưng **không tự mã hóa danh sách giao dịch mà người đó đã đọc và đồng ý**.
+MFA combines evidence across categories such as **knowledge, possession, biometrics**, or a cryptographic authenticator with suitable user verification. That evidence helps answer **who is authenticating**, yet **does not automatically encode the transaction list the person read and approved**.
 
-Đây là giới hạn của bài toán, không phải một lỗi mặc định của MFA.
+This is a property of the problem space, not a default bug in MFA.
 
-## 2. Hai luồng nhìn gần giống nhưng mục tiêu khác nhau
+## 2. Two Flows That Look Similar Yet Serve Different Goals
 
-| Thành phần | Đăng nhập | Xác nhận giao dịch |
+| Element | Login | Transaction Confirmation |
 | --- | --- | --- |
-| Mục tiêu | Cấp hoặc làm mới **phiên truy cập** | Cho phép **một hành động cụ thể** |
-| Đối tượng | Danh tính, authenticator, dịch vụ | Hành động, tài nguyên, giá trị, đối tượng nhận |
-| Nội dung hiển thị | Dịch vụ và yêu cầu đăng nhập | **Từng chi tiết quyết định**: ví dụ số tiền, người nhận |
-| Bằng chứng cần kiểm | Challenge/credential/OTP và chính sách xác thực | Quyền, độ mới xác thực, **nội dung đã chấp thuận** và trạng thái yêu cầu |
-| Hệ quả | Có session/token với quyền phù hợp | Thay đổi dữ liệu, chuyển tiền, thêm người nhận, cấp quyền |
-| Giới hạn tái sử dụng | Theo vòng đời phiên và chính sách tái xác thực | Thường **rất hẹp**: một giao dịch hoặc một phạm vi đã xác định |
+| Goal | Issue or refresh an **access session** | Authorize **one specific action** |
+| Subject / Target | Identity, authenticator, service | Action, resource, value, recipient |
+| Displayed content | Service and login prompt | **Each decisive detail**: e.g., amount, recipient |
+| Evidence to verify | Challenge/credential/OTP and auth policy | Permissions, auth freshness, **approved content**, and request state |
+| Outcome | Session/token with appropriate privileges | Data mutation, money transfer, adding recipient, granting privilege |
+| Reuse boundary | Per session lifecycle and reauthentication policy | Typically **very narrow**: one transaction or defined scope |
 
-### Ví dụ sai
+### Flawed Example
 
-Người dùng nhập đúng TOTP sau khi bấm “Xác minh”. Server ghi **mfa_passed = true** rồi cho phép mọi giao dịch trong thời gian dài.
+A user enters a valid TOTP after clicking "Verify." The server records **mfa_passed = true** and allows arbitrary transactions for an extended period.
 
-Rủi ro: một client độc hại có thể cố lợi dụng trạng thái đó để gửi **lệnh khác**, với người nhận hoặc số tiền khác, mà không có bằng chứng người dùng đã thấy nội dung mới.
+Risk: a malicious client can exploit that state to submit a **different command**, with a different recipient or amount, without proof the user ever saw the new content.
 
-### Ví dụ đúng về nguyên tắc
+### Principled Correct Example
 
-Server tạo **một yêu cầu đang chờ (pending transaction)** cho đúng người nhận và số tiền, hiển thị dữ liệu chính xác, yêu cầu xác nhận với mức bảo đảm phù hợp, rồi **chỉ thực thi chính yêu cầu đó** nếu nội dung, quyền và bằng chứng vẫn còn hợp lệ.
+The server creates **a pending transaction** for the exact recipient and amount, displays accurate data, requires confirmation at the appropriate assurance level, and **executes only that exact request** if content, permissions, and evidence remain valid.
 
-**Mấu chốt:** chứng minh **quyền dùng phiên** và chứng minh **sự đồng ý với nội dung thực thi** không thể đánh đồng.
+**Key takeaway:** proving **authority to use a session** and proving **consent to executed content** must not be conflated.
 
-## 3. Những hành động cần xác nhận nội dung
+## 3. Actions That Require Content Confirmation
 
-Không chỉ có chuyển tiền. Bất kỳ hành động nào có hậu quả lớn hoặc khó đảo ngược đều có thể cần lớp xác nhận có ngữ cảnh:
+It is not just money transfers. Any action with major or hard-to-reverse consequences may need a contextual confirmation layer:
 
-| Nhóm | Ví dụ | Nội dung thiết yếu phải rõ |
+| Category | Examples | Essential Content to Make Clear |
 | --- | --- | --- |
-| **Thanh toán** | Chuyển khoản, thanh toán hóa đơn, rút tài sản | Số tiền, tiền tệ, tài khoản nguồn, người nhận, phí quan trọng |
-| **Đổi kênh khôi phục** | Thay email/số điện thoại dùng phục hồi | Kênh cũ, kênh mới, hệ quả tới đăng nhập |
-| **Thay bảo mật** | Tắt MFA, thêm passkey, đổi mật khẩu | Loại thay đổi, authenticator/kênh bị ảnh hưởng |
-| **Cấp đặc quyền** | Thêm quản trị viên, đổi vai trò | Người được cấp, vai trò, phạm vi, thời hạn |
-| **Ủy quyền ứng dụng** | Cấp OAuth scope cho ứng dụng khác | Danh tính ứng dụng, quyền yêu cầu, dữ liệu truy cập |
-| **Xuất hoặc xóa dữ liệu** | Tải dữ liệu lớn, xóa vĩnh viễn | Tập dữ liệu, phạm vi, hậu quả/khả năng hoàn tác |
-| **Đổi cấu hình vận hành** | Tắt giám sát, thay khóa, sửa chính sách | Tài nguyên và phạm vi tác động |
+| **Payments** | Funds transfer, bill payment, asset withdrawal | Amount, currency, source account, recipient, material fees |
+| **Recovery channel changes** | Changing recovery email/phone | Old channel, new channel, login impact |
+| **Security changes** | Disabling MFA, adding passkey, changing password | Change type, affected authenticator/channel |
+| **Privilege grants** | Adding admin, changing roles | Grantee, role, scope, duration |
+| **App authorization** | Granting OAuth scopes to another app | App identity, requested permissions, accessible data |
+| **Data export or deletion** | Bulk download, permanent deletion | Dataset, scope, consequences/reversibility |
+| **Operational config changes** | Disabling monitoring, rotating keys, editing policies | Resource and blast radius |
 
-Ngưỡng và biện pháp cụ thể phụ thuộc nghiệp vụ/pháp lý. **Không phải mọi giao dịch nhỏ đều phải dùng cùng mức xác nhận như quản trị đặc quyền**, nhưng mọi giao dịch đã được xác nhận phải được thực thi **đúng nội dung mà chính sách yêu cầu xác nhận**.
+Exact thresholds and controls depend on business/regulatory needs. **Not every minor transaction needs the same confirmation bar as privileged admin changes**, yet every confirmed transaction must execute the **exact content policy required to be confirmed**.
 
-## 4. Mô hình đe dọa: phiên hợp lệ nhưng giao dịch sai ý định
+## 4. Threat Model: Valid Session Yet Wrong Transaction Intent
 
-Giả định tình huống: kẻ tấn công có thể **điều khiển một phiên đã được xác thực**, hoặc khiến người dùng xác thực một hành động khác với điều họ tưởng. Điều đó khác với việc kẻ tấn công đánh cắp mật khẩu rồi không vượt được MFA.
+Assume an attacker can **control an authenticated session**, or trick a user into authenticating an action different from what they expect. That differs from stealing a password and failing to bypass MFA.
 
-Các tài sản cần bảo vệ:
+Assets to protect:
 
-- Phiên đăng nhập và token.
-- Thông tin giao dịch trước khi xác nhận.
-- Quyền và hạn mức của tài khoản.
-- Kết quả xác thực tăng cường nếu có.
-- Trạng thái giao dịch: đang chờ, được chấp thuận, thực thi, từ chối.
-- Nhật ký kiểm toán và khả năng hoàn tác/phản ứng sự cố.
+- Login sessions and tokens.
+- Transaction details prior to confirmation.
+- Account permissions and limits.
+- Step-up authentication results, if any.
+- Transaction states: pending, approved, executed, rejected.
+- Audit logs and reversibility/incident-response capabilities.
 
 ~~~mermaid
 flowchart TD
-    A[Người dùng đã đăng nhập] --> B[Soạn hành động cụ thể]
-    B --> C[Server chuẩn hóa và kiểm quyền]
-    C --> D[Hiển thị nội dung cần xác nhận]
-    D --> E[Step-up hoặc xác nhận theo chính sách]
-    E --> F{Bằng chứng đúng giao dịch?}
-    F -- Không --> G[Từ chối, hủy hoặc xác minh lại]
-    F -- Có --> H[Kiểm nội dung bất biến và quyền lần cuối]
-    H --> I{Còn hợp lệ?}
-    I -- Không --> G
-    I -- Có --> J[Thực thi đúng một lần]
-    J --> K[Ghi audit và thông báo]
+    A[Logged-in user] --> B[Compose specific action]
+    B --> C[Server canonicalizes and checks permissions]
+    C --> D[Display content to confirm]
+    D --> E[Step-up or confirmation per policy]
+    E --> F{Evidence matches exact transaction?}
+    F -- No --> G[Reject, cancel, or re-verify]
+    F -- Yes --> H[Final check on immutable content and permissions]
+    H --> I{Still valid?}
+    I -- No --> G
+    I -- Yes --> J[Execute exactly once]
+    J --> K[Log audit and notify]
 ~~~
 
-### Điểm kẻ tấn công có thể nhắm
+### Points an Attacker May Target
 
-1. **Trước hiển thị:** sửa dữ liệu yêu cầu ở client hoặc qua một thành phần không tin cậy.
-2. **Trong hiển thị:** thay thông điệp để người dùng tưởng đang phê duyệt đăng nhập thay vì chuyển tiền.
-3. **Trong xác minh:** lừa nhập OTP hoặc phê duyệt push cho giao dịch của kẻ khác.
-4. **Sau xác minh:** đổi người nhận/số tiền nhưng vẫn dùng kết quả xác thực cũ.
-5. **Khi thực thi:** dùng cùng một phê duyệt hai lần hoặc vượt hạn mức do xử lý đồng thời.
-6. **Sau thực thi:** che dấu vết, tạo token/quyền mới hoặc ngăn thông báo.
+1. **Before display:** tampering with request data on the client or via an untrusted component.
+2. **During display:** altering messages so the user thinks they are approving a login rather than a transfer.
+3. **During verification:** tricking the user into entering an OTP or approving push for an attacker's transaction.
+4. **After verification:** changing recipient/amount while reusing old authentication results.
+5. **At execution:** reusing one approval twice or exceeding limits via concurrency.
+6. **Post-execution:** hiding traces, minting new tokens/privileges, or suppressing notifications.
 
-Mô hình này cho thấy chỉ tăng sức mạnh đăng nhập **không thay thế** kiểm soát tính toàn vẹn giao dịch.
+This model shows that strengthening login alone **does not replace** transaction integrity controls.
 
-## 5. Ví dụ xuyên suốt: chuyển tiền tới người nhận mới
+## 5. End-to-End Example: Transferring to a New Recipient
 
-Giả sử người dùng muốn chuyển **2.500.000 VND** từ tài khoản **A-001** sang **B-002**. Đây là dữ liệu minh họa, không phải tài khoản thật.
+Suppose a user wants to transfer **2,500,000 VND** from account **A-001** to **B-002**. These are illustrative values, not real accounts.
 
-### Nội dung nghiệp vụ cần xác nhận
+### Business Content to Confirm
 
 ~~~yaml
 transaction:
@@ -138,115 +138,115 @@ transaction:
   state: "pending_confirmation"
 ~~~
 
-Khi hiển thị, hệ thống nên trình bày rõ:
+When displaying, the system should present clearly:
 
-> Bạn đang chuyển **2.500.000 VND** từ **A-001** đến **B-002**. Chỉ xác nhận nếu chính bạn vừa tạo yêu cầu và các thông tin đều đúng.
+> You are transferring **2,500,000 VND** from **A-001** to **B-002**. Confirm only if you initiated this request and all details are accurate.
 
-**Không được hiển thị B-002 nhưng thực thi C-999.** Cũng không được xem xác minh “đăng nhập thành công” là bằng chứng người dùng đã duyệt B-002.
+**Never display B-002 yet execute C-999.** Nor treat "login succeeded" verification as proof the user approved B-002.
 
-### Bốn bước kiểm tra độc lập
+### Four Independent Checks
 
-1. **Tài khoản:** phiên thuộc đúng chủ thể có quyền với A-001.
-2. **Quyền:** tài khoản được phép chuyển số tiền trong hạn mức, tới người nhận này.
-3. **Bằng chứng xác nhận:** đáp ứng yêu cầu xác thực/step-up và gắn với **tx-EXAMPLE-01**.
-4. **Tính nhất quán:** nội dung thực thi **khớp phiên bản đã được người dùng xác nhận**.
+1. **Account:** session belongs to a subject authorized for A-001.
+2. **Authorization:** account is allowed to transfer that amount within limits to this recipient.
+3. **Confirmation proof:** satisfies authentication/step-up requirements and binds to **tx-EXAMPLE-01**.
+4. **Consistency:** executed content **matches the version confirmed by the user**.
 
-Nếu bất kỳ điều kiện nào không đạt, giao dịch chưa được phép hoàn tất.
+If any condition fails, the transaction must not complete.
 
-## 6. Ràng buộc giao dịch: chính xác phải gắn những gì?
+## 6. Transaction Binding: What Exactly Must Be Bound?
 
-**Transaction binding** là việc làm cho kết quả xác nhận chỉ hợp lệ với **một tập dữ liệu giao dịch đã xác định**.
+**Transaction binding** ensures a confirmation result is valid only for **a defined set of transaction data**.
 
-Tùy nghiệp vụ, tập dữ liệu này có thể gồm:
+Depending on the domain, this dataset may include:
 
-- **Action type:** chuyển tiền, đổi người nhận, tạo API token, cấp quyền.
-- **Subject/account:** tài khoản yêu cầu và phạm vi quyền.
-- **Destination:** người nhận, tài nguyên bị đổi hoặc người được cấp quyền.
-- **Quantity/value:** số tiền, tiền tệ, hạn mức, đơn vị, ngày hiệu lực.
-- **Material terms:** phí, thời hạn, quyền truy cập dữ liệu, điều kiện không thể đảo ngược.
-- **Transaction ID và phiên bản dữ liệu:** để gắn với một yêu cầu cụ thể.
-- **Session/principal và policy:** người và phương thức được phép xác nhận.
-- **Thời hạn cùng trạng thái:** pending, approved, executed, canceled, expired.
+- **Action type:** transfer, change recipient, mint API token, grant privilege.
+- **Subject/account:** requesting account and permission scope.
+- **Destination:** recipient, modified resource, or privilege grantee.
+- **Quantity/value:** amount, currency, limit, units, effective date.
+- **Material terms:** fees, duration, data access rights, irreversibility conditions.
+- **Transaction ID and data version:** to tie to one specific request.
+- **Session/principal and policy:** permitted approver and method.
+- **Expiry and state:** pending, approved, executed, canceled, expired.
 
-Một số chi tiết **không có ý nghĩa quyết định** (ví dụ vị trí nút trên giao diện) không cần đưa vào dữ liệu giao dịch. Ngược lại, thay **một ký tự trong tài khoản người nhận** có thể thay bản chất hành động và phải vô hiệu phê duyệt cũ.
+Non-decisive details (e.g., UI button placement) do not need binding. Conversely, changing **a single character in the recipient account** alters the action's nature and must invalidate prior approval.
 
-### Không ràng buộc chỉ bằng giao diện
+### Never Bind Only via the UI
 
-Một hộp thoại hiển thị số tiền là **biện pháp cho người dùng đọc**, chưa chứng minh server sẽ thực thi chính số đó. Server phải có cơ chế ràng buộc dữ liệu đã hiển thị/xác nhận với dữ liệu dùng khi commit.
+A dialog showing the amount is a **mechanism for human reading**, not proof the server will execute that exact figure. The server must bind displayed/confirmed data to the data used at commit time.
 
-Không đặt **số tiền/người nhận chỉ trong hidden input do client kiểm soát** rồi tin rằng chúng không thể đổi.
+Never place **amount/recipient solely in client-controlled hidden inputs** and assume they cannot be altered.
 
-## 7. Chuẩn hóa dữ liệu trước khi xác nhận
+## 7. Canonicalizing Data Before Confirmation
 
-Để kiểm giao dịch không bị thay thế, hệ thống cần thống nhất **cách biểu diễn dữ liệu cốt lõi**.
+To check that a transaction was not swapped, the system needs a unified **representation of core data**.
 
-Ví dụ các biểu diễn:
+For example, representations:
 
 - **2.500.000 VND**
 - **2500000 VND**
 - **2,500,000 VND**
 
-có thể cùng là một giá trị tiền, nhưng nếu hệ thống so chuỗi chưa chuẩn hóa, có thể xuất hiện lỗi khác nhau giữa giá trị **được xem**, **được xác nhận** và **được thực thi**.
+may mean the same monetary value, yet comparing un-canonicalized strings can introduce mismatches between what is **viewed**, **confirmed**, and **executed**.
 
-Những nguyên tắc:
+Principles:
 
-1. Dùng **đơn vị tiền, mức làm tròn và kiểu số chính xác** phù hợp nghiệp vụ; tránh sai lệch số tiền do phép tính dấu phẩy động.
-2. Chuẩn hóa và xác minh **định danh người nhận**, không chỉ tên hiển thị có thể trùng.
-3. Xử lý thống nhất mã tiền tệ, tài khoản nguồn, phí và phiên bản điều khoản.
-4. Đề phòng nhầm lẫn ký tự trong tên hoặc định danh người nhận; hiển thị phần nhận diện có ý nghĩa.
-5. Giữ một **snapshot giao dịch đã chuẩn hóa** trên server; nếu dùng hash, cần định nghĩa chính xác phép tuần tự hóa/canonicalization.
-6. Bất kỳ thay đổi nào của dữ liệu **có ảnh hưởng tới quyết định** đều phải làm mất hiệu lực phê duyệt trước đó.
+1. Use **exact currency units, rounding rules, and numeric types** fit for the domain; avoid amount drift from floating-point math.
+2. Canonicalize and verify **real recipient identifiers**, not merely collision-prone display names.
+3. Handle currency codes, source accounts, fees, and term versions uniformly.
+4. Guard against lookalike characters in recipient names or IDs; display meaningful identifiers.
+5. Keep a **canonicalized transaction snapshot** on the server; if hashing, strictly define serialization/canonicalization.
+6. Any change to **decision-affecting** data must invalidate prior approvals.
 
-### Hash giao dịch có giải quyết hết không?
+### Does a Transaction Hash Solve Everything?
 
-Hàm băm có thể giúp server phát hiện nội dung đã thay đổi:
+Hashing helps the server detect modified bytes:
 
 ~~~text
 digest = SHA-256(canonical_transaction_bytes)
 ~~~
 
-Nhưng **hash không chứng minh người dùng đã nhìn thấy dữ liệu rõ ràng và đáng tin**. Nó chỉ giúp kiểm rằng hai bộ byte được so là giống nhau. Nếu trình duyệt bị mã độc sửa nội dung hiển thị nhưng server dùng snapshot khác, một hash đúng trên server vẫn có thể phản ánh **giao dịch mà người dùng không chủ ý**.
+Yet **a hash does not prove the user saw clear, trustworthy data**. It only checks that two compared byte sequences match. If browser malware alters displayed content while the server uses a different snapshot, a matching hash on the server can still reflect a **transaction the user never intended**.
 
-Cần cả **ràng buộc dữ liệu phía server** và **giao diện xác nhận nội dung đáng tin** theo mức rủi ro.
+Both **server-side data binding** and **trustworthy content-confirmation UI** are needed according to risk level.
 
-## 8. Luồng xác nhận an toàn với pending transaction
+## 8. Secure Confirmation Flow with Pending Transactions
 
-Một mô hình vận hành phổ biến là tạo **pending transaction** rồi chuyển trạng thái có kiểm soát.
+A common operational pattern is creating a **pending transaction** and transitioning states under strict control.
 
 ~~~mermaid
 sequenceDiagram
-    participant U as Người dùng
+    participant U as User
     participant C as Client
-    participant S as Dịch vụ giao dịch
+    participant S as Transaction Service
     participant A as Authenticator
-    U->>C: Nhập giao dịch
-    C->>S: Gửi dữ liệu
-    S->>S: Chuẩn hóa, kiểm quyền, tạo pending transaction
-    S-->>C: Thông tin cốt lõi để người dùng kiểm tra
-    U->>C: Chọn xác nhận
-    S->>A: Challenge/step-up gắn với pending ID và policy
-    A-->>U: Yêu cầu xác minh đúng ngữ cảnh
-    U->>A: Xác minh/phê duyệt
-    A-->>S: Phản hồi xác thực
-    S->>S: Kiểm bằng chứng và nội dung chưa đổi
-    S->>S: Kiểm lại quyền, hạn mức, trạng thái
-    S->>S: Chuyển trạng thái và thực thi đúng một lần
-    S-->>U: Kết quả và thông báo
+    U->>C: Enter transaction
+    C->>S: Submit data
+    S->>S: Canonicalize, check permissions, create pending transaction
+    S-->>C: Core details for user review
+    U->>C: Choose confirm
+    S->>A: Challenge/step-up bound to pending ID and policy
+    A-->>U: Context-specific verification prompt
+    U->>A: Verify/approve
+    A-->>S: Auth response
+    S->>S: Verify proof and unchanged content
+    S->>S: Recheck permissions, limits, state
+    S->>S: Transition state and execute once
+    S-->>U: Result and notification
 ~~~
 
-Các giai đoạn:
+Phases:
 
-**Giai đoạn 1 – Khởi tạo.** Server chuẩn hóa dữ liệu và xác minh người dùng có quyền đề nghị hành động.
+**Phase 1 – Initiation.** Server canonicalizes data and verifies the user is allowed to propose the action.
 
-**Giai đoạn 2 – Hiển thị.** Giao diện cho biết chính xác nội dung cốt lõi sẽ được thực hiện. Không che chi tiết quan trọng dưới một nhãn “Xác minh”.
+**Phase 2 – Display.** UI presents the exact core content to be executed. Do not hide critical details behind a generic "Verify" label.
 
-**Giai đoạn 3 – Xác thực hoặc xác nhận.** Theo chính sách, người dùng sử dụng authenticator phù hợp; kết quả liên kết với **pending ID**, phiên và phiên bản dữ liệu.
+**Phase 3 – Authentication or Confirmation.** Per policy, user uses an eligible authenticator; result links to **pending ID**, session, and data version.
 
-**Giai đoạn 4 – Thực thi.** Server kiểm lại các điều kiện, chuyển trạng thái **nguyên tử**, không dùng dữ liệu mới do client tự gửi để thay thế giao dịch đã duyệt.
+**Phase 4 – Execution.** Server rechecks conditions and transitions state **atomically**, never letting fresh client-submitted data overwrite the approved transaction.
 
-**Giai đoạn 5 – Hậu kiểm.** Ghi nhận kết quả, thông báo và cung cấp cơ chế rà soát/đối soát hoặc hủy theo khả năng của nghiệp vụ.
+**Phase 5 – Post-check.** Record outcome, notify, and provide review/reconciliation or reversal mechanisms per business capability.
 
-### Các trạng thái nên rõ ràng
+### States Should Be Explicit
 
 ~~~text
 draft
@@ -267,418 +267,418 @@ executing
 completed     failed / requires_reconciliation
 ~~~
 
-Không được xem **pending** là **đã thực thi**, hoặc xem **người dùng đã nhập OTP** là kết quả thực thi thành công.
+Never treat **pending** as **executed**, nor treat **user entered OTP** as successful execution.
 
-## 9. Step-up authentication có vai trò gì?
+## 9. What Role Does Step-Up Authentication Play?
 
-**Step-up authentication** yêu cầu bằng chứng **mới hơn hoặc mạnh hơn** ở thời điểm người dùng chuẩn bị thực hiện hành động nhạy cảm. Nó có thể cần thiết khi:
+**Step-up authentication** requires **fresher or stronger** evidence right when a user prepares a sensitive action. It may be required when:
 
-- Phiên đã tồn tại lâu hoặc mức xác thực ban đầu thấp.
-- Hành động có hậu quả lớn.
-- Có dấu hiệu rủi ro thiết bị, phiên hoặc hành vi.
-- Người dùng muốn thay MFA, kênh khôi phục hoặc quyền quản trị.
-- Quy định/ngành yêu cầu xác thực mạnh hơn cho thao tác cụ thể.
+- The session has lived a long time or initial authentication was weak.
+- The action has high consequences.
+- Device, session, or behavioral risk signals appear.
+- The user wants to change MFA, recovery channels, or admin privileges.
+- Regulations/industry standards mandate stronger authentication for a specific operation.
 
-Nhưng cần phân biệt:
+Distinguish carefully:
 
-- **Reauthentication:** kiểm lại danh tính; có thể dùng cùng mức phương thức.
-- **Step-up:** nâng hoặc làm mới mức bảo đảm theo yêu cầu hành động.
-- **Transaction confirmation:** gắn sự chấp thuận với **đúng nội dung hành động**.
+- **Reauthentication:** re-verifying identity; may use the same method tier.
+- **Step-up:** raising or refreshing assurance level per action requirement.
+- **Transaction confirmation:** binding consent to **exact action content**.
 
-**Một bước step-up thành công vẫn chưa chắc là transaction confirmation.** Nếu user verification chỉ nói “Bạn có muốn đăng nhập không?”, nó không xác minh người dùng đã đồng ý với khoản chuyển tiền hay quyền cấp cho ứng dụng.
+**A successful step-up is still not necessarily transaction confirmation.** If user verification only asks "Do you want to log in?", it does not verify the user agreed to a transfer or app permission grant.
 
-### Khi nào có thể sử dụng lại bằng chứng xác thực?
+### When Can Authentication Evidence Be Reused?
 
-Chính sách có thể cho phép một phiên **đủ mạnh và đủ mới** thực hiện một số hành động trong phạm vi cho phép. Điều đó không đồng nghĩa mọi xác minh được cấp một **quyền chung để duyệt mọi giao dịch**.
+Policy may allow a **sufficiently strong and fresh** session to perform certain permitted actions within bounds. That does not mean every verification gets a **blanket right to approve every transaction**.
 
-Đối với hành động khó đảo ngược, nên ưu tiên **phạm vi rất hẹp** và xác nhận nội dung cụ thể, kể cả khi phiên đăng nhập trước đó đã đạt MFA mạnh.
+For hard-to-reverse actions, prefer **very narrow scope** and specific content confirmation, even if the login session already achieved strong MFA.
 
-## 10. OTP dùng một lần không tự ràng buộc nội dung
+## 10. One-Time OTPs Do Not Inherently Bind Content
 
-Một mã TOTP hoặc SMS OTP có thể giúp xác nhận người dùng kiểm soát một phương tiện đã đăng ký, nhưng **mã nhập tay không tự có thông tin về người nhận hoặc số tiền**.
+A TOTP or SMS OTP helps confirm the user controls a registered factor, yet **a manually entered code carries no information about recipient or amount**.
 
-Ví dụ:
+Example:
 
-- Trang đăng nhập yêu cầu mã OTP.
-- Giao dịch chuyển tiền cũng yêu cầu một mã OTP.
-- Người dùng chỉ thấy dòng **“Nhập mã để tiếp tục”**.
+- Login page asks for an OTP.
+- Money transfer also asks for an OTP.
+- The user sees only **"Enter code to continue."**
 
-Người dùng có thể tưởng họ đang xác minh đăng nhập, trong khi server dùng mã cho một giao dịch. Cùng một kiểu giao diện không đủ để biểu đạt **ý định**.
+The user may think they are verifying login while the server applies the code to a transaction. Identical UI prompts cannot convey **intent**.
 
-### OTP có ràng buộc theo giao dịch
+### Transaction-Bound OTPs
 
-Một dịch vụ có thể phát mã riêng cho một **pending transaction**, gắn mã với ID, thời hạn và nội dung đã chuẩn hóa trên server. Đây là cải thiện vì **mã của giao dịch A không thể tự dùng cho giao dịch B**.
+A service can issue a dedicated code for a **pending transaction**, tying the code to its ID, expiration, and server-canonicalized content. That is an improvement because **transaction A's code cannot apply to transaction B**.
 
-Nhưng hai điều vẫn phải tách:
+Yet two questions remain separate:
 
-1. **Verifier chứng minh mã đúng với giao dịch nào?**
-2. **Người dùng có thực sự xem và hiểu giao dịch ấy không?**
+1. **Which transaction does the verifier prove the code matches?**
+2. **Did the user actually inspect and understand that transaction?**
 
-Một trang giả hoặc cuộc gọi lừa đảo vẫn có thể khiến người dùng **cung cấp mã dành cho một giao dịch không mong muốn**. Cơ chế này có thể giảm nhầm luồng/replay nhưng **không mặc nhiên thành phishing-resistant authentication hoặc chứng minh ý định không thể tranh cãi**.
+A spoofed site or social-engineering phone call can still trick the user into **reading out a code meant for an unwanted transaction**. This mechanism reduces cross-flow/replay errors, yet **does not automatically provide phishing-resistant authentication or indisputable intent proof**.
 
-### SMS và email còn có rủi ro riêng
+### SMS and Email Carry Specific Risks
 
-SMS chịu ảnh hưởng bởi **SIM swap, chuyển hướng tin nhắn và thay số**. Mã qua email phụ thuộc **mức bảo vệ mailbox/phiên email** và có thể không phải yếu tố độc lập. Cần bảo vệ **kênh đăng ký, thay đổi và recovery**, không chỉ độ dài mã.
+SMS is vulnerable to **SIM swap, message forwarding, and number porting**. Email codes depend on **mailbox/email-session security** and may not constitute an independent factor. Protect **enrollment, change, and recovery channels**, not merely code length.
 
-## 11. Push approval: xác minh đăng nhập hay phê duyệt giao dịch?
+## 11. Push Approval: Login Verification or Transaction Approval?
 
-Một yêu cầu push **“Approve/Deny”** có thể dễ bị nhầm nếu người dùng đồng thời đăng nhập và thực hiện các thao tác khác nhau.
+An **"Approve/Deny"** push prompt is easily confused if a user simultaneously logs in and runs different operations.
 
-| Lời nhắc | Người dùng biết được gì? | Vấn đề |
+| Prompt | What Does the User Learn? | Issue |
 | --- | --- | --- |
-| **“Bạn có muốn chấp nhận không?”** | Gần như không biết hành động | Quá mơ hồ |
-| **“Đăng nhập vào dịch vụ X?”** | Có ngữ cảnh đăng nhập | Chưa xác nhận giao dịch |
-| **“Chuyển 2.500.000 VND đến B-002?”** | Có thông tin giao dịch cốt lõi | Còn phải đảm bảo server ràng buộc đúng nội dung |
-| **“Cho ứng dụng Y đọc email và tệp?”** | Có phạm vi ủy quyền | Cần đảm bảo ứng dụng/scopes được kiểm chứng và policy cho phép |
+| **"Do you want to accept?"** | Almost nothing about the action | Too vague |
+| **"Log in to service X?"** | Login context only | Does not confirm a transaction |
+| **"Transfer 2,500,000 VND to B-002?"** | Core transaction details | Still requires server-side binding to exact content |
+| **"Allow app Y to read email and files?"** | Authorization scope | Must verify app/scopes and policy permission |
 
-**Number matching** giảm nguy cơ bấm chấp nhận mù quáng trong nhiều luồng MFA, nhưng **không tự chứng minh nguồn gốc website hoặc nội dung giao dịch**. Nếu người dùng đang tương tác với trang giả, họ vẫn có thể bị dụ xác nhận challenge của kẻ tấn công.
+**Number matching** lowers blind-approval risk in many MFA flows, yet **does not prove website origin or transaction content**. If a user interacts with a phishing site, they can still be lured into confirming the attacker's challenge.
 
-### Chống push fatigue
+### Countering Push Fatigue
 
-- Giới hạn số yêu cầu phê duyệt chưa hoàn tất.
-- Cho từ chối và báo cáo **“Không phải tôi”**.
-- Hiển thị loại hành động, ngữ cảnh, thời gian và dữ liệu quan trọng.
-- Không lặp push vô hạn khi người dùng đã từ chối.
-- Phát hiện chấp nhận sau nhiều lần từ chối và dấu hiệu đăng nhập bất thường.
+- Cap uncompleted approval requests.
+- Allow denying and reporting **"Not me."**
+- Show action type, context, time, and critical data.
+- Stop sending infinite pushes once a user denies.
+- Detect approvals following multiple denials and abnormal login signals.
 
-Không giao toàn bộ trách nhiệm cho người dùng; hệ thống phải **không cấp quyền** khi challenge sai, hết hạn, bị từ chối hoặc không đúng giao dịch.
+Never shift all responsibility onto the user; the system must **grant no access** when the challenge is wrong, expired, denied, or mismatched with the transaction.
 
-## 12. WebAuthn/FIDO2: chống phishing nhưng không tự ký nội dung giao dịch
+## 12. WebAuthn/FIDO2: Phishing-Resistant Yet Does Not Automatically Sign Transaction Content
 
-**WebAuthn** dùng **khóa riêng** của authenticator để ký một phản hồi gắn với **challenge** và thông tin dịch vụ. Về nguyên lý, một assertion được ký trên:
+**WebAuthn** uses the authenticator's **private key** to sign a response bound to a **challenge** and service metadata. In principle, an assertion signs:
 
 ~~~text
 authenticatorData || SHA-256(clientDataJSON)
 ~~~
 
-Trong đó:
+Where:
 
-- **clientDataJSON** chứa loại thao tác, challenge và **origin**.
-- **authenticatorData** chứa **RP ID hash**, các cờ user presence/user verification và dữ liệu liên quan.
-- **Chữ ký** được kiểm bằng khóa công khai của credential đã đăng ký.
+- **clientDataJSON** contains operation type, challenge, and **origin**.
+- **authenticatorData** contains **RP ID hash**, user presence/user verification flags, and related data.
+- **Signature** is verified against the registered credential's public key.
 
-Nhờ ràng buộc **challenge – origin – RP ID**, WebAuthn chống được nhiều kiểu chuyển tiếp mã/phishing từ trang giả khác dịch vụ. Một passkey có **user verification** phù hợp có thể hỗ trợ chính sách MFA với mức bảo đảm cao.
+Because of **challenge – origin – RP ID** binding, WebAuthn defeats many code-relay/phishing attacks from spoofed domains. A passkey with appropriate **user verification** supports high-assurance MFA policies.
 
-Tuy nhiên, **assertion WebAuthn tiêu chuẩn không tự chứa một bản giao dịch người dùng đã nhìn thấy**, chẳng hạn người nhận B-002 và số tiền 2.500.000 VND.
+However, a **standard WebAuthn assertion does not automatically contain human-read transaction text**, such as recipient B-002 and amount 2,500,000 VND.
 
-### Có thể gắn challenge với pending transaction không?
+### Can a Challenge Be Bound to a Pending Transaction?
 
-Có thể thiết kế **server-side challenge binding**:
+You can design **server-side challenge binding**:
 
-1. Server tạo pending transaction với nội dung chuẩn hóa.
-2. Tạo một challenge duy nhất và liên kết nó với **pending transaction ID, phiên và phiên bản nội dung**.
-3. Yêu cầu xác thực WebAuthn với challenge đó.
-4. Server kiểm chữ ký, origin, RP ID, user verification và trạng thái challenge.
-5. Trước khi commit, server kiểm **nội dung giao dịch không đổi** và ràng buộc vẫn đúng.
+1. Server creates a pending transaction with canonicalized content.
+2. Generates a unique challenge and links it to **pending transaction ID, session, and content version**.
+3. Requests WebAuthn authentication with that challenge.
+4. Server checks signature, origin, RP ID, user verification, and challenge state.
+5. Before commit, server verifies **transaction content is unchanged** and bindings still hold.
 
-Điều này giúp **chữ ký xác thực không bị áp sang một pending transaction khác**. Nhưng **không có nghĩa authenticator đã hiển thị, hiểu hoặc ký một văn bản giao dịch mà người dùng đọc được**.
+This ensures the **authentication signature cannot be transplanted onto another pending transaction**. However, it **does not mean the authenticator displayed, parsed, or signed human-readable transaction text**.
 
-### Trusted display và transaction signing
+### Trusted Display and Transaction Signing
 
-Với yêu cầu bảo đảm cao, hệ thống có thể cần **kênh hiển thị đáng tin, độc lập hoặc cơ chế xác nhận/ký giao dịch có ngữ cảnh được bảo vệ**. Mục tiêu là chứng minh người dùng **thực sự được trình bày đúng dữ liệu** trước khi phê duyệt.
+For high assurance, systems may require an **independent trusted display channel or protected contextual transaction-signing mechanism**. The aim is proving the user **was genuinely presented with accurate data** prior to approval.
 
-Một màn hình có thể bị thao túng bởi mã độc/XSS không có cùng mức tin cậy như một thiết bị chuyên dùng với giao diện hiển thị và giao thức được thiết kế cho giao dịch. Tuy vậy, một thiết bị thứ hai cũng không tự đáng tin nếu cùng tài khoản đồng bộ hoặc ứng dụng bị xâm nhập.
+A screen modifiable by malware/XSS lacks the same trust as a dedicated device with a display and protocol built for transactions. Even so, a second device is not automatically trustworthy if tied to a synced account or compromised app.
 
-**Không quảng cáo “dùng WebAuthn” như một bảo đảm tự động rằng mọi giao dịch đã được ký theo ý định người dùng.** Cần đánh giá cơ chế transaction authorization riêng.
+**Never market "uses WebAuthn" as an automatic guarantee that every transaction was signed per user intent.** Evaluate transaction authorization mechanisms separately.
 
-## 13. Bảo vệ khỏi sửa dữ liệu sau xác nhận: TOCTOU
+## 13. Protecting Against Post-Confirmation Data Tampering: TOCTOU
 
-**Time-of-check to time-of-use (TOCTOU)** xảy ra khi dữ liệu được kiểm tra ở một thời điểm, nhưng đã thay đổi trước khi thực thi.
+**Time-of-check to time-of-use (TOCTOU)** happens when data is checked at one moment, then changed before execution.
 
-Ví dụ:
+Example:
 
-1. Server tạo pending transaction đến **B-002**.
-2. Người dùng đọc và phê duyệt **B-002**.
-3. Trước commit, dữ liệu yêu cầu bị sửa thành **C-999**.
-4. Nếu server chỉ kiểm rằng **“đã xác thực”**, lệnh mới có thể được thực thi sai.
+1. Server creates pending transaction to **B-002**.
+2. User reads and approves **B-002**.
+3. Before commit, request data changes to **C-999**.
+4. If server checks only **"is authenticated"**, the altered command can execute wrongly.
 
-**Biện pháp:**
+**Mitigations:**
 
-- Lưu **snapshot bất biến** hoặc phiên bản giao dịch đã chuẩn hóa trên server.
-- Liên kết bằng chứng xác nhận với **transaction ID + version/digest**.
-- Nếu bất kỳ trường có ảnh hưởng quyết định nào đổi, **vô hiệu phê duyệt cũ**.
-- Kiểm lại quyền, hạn mức và trạng thái tài nguyên **ngay trước commit**.
-- Thực thi bằng một thao tác **nguyên tử/transactional** hoặc cơ chế phù hợp hệ thống.
-- Phân biệt lỗi đã thực thi với lỗi phản hồi, tránh vô ý thực thi lần hai khi retry.
+- Store an **immutable snapshot** or canonicalized transaction version on the server.
+- Bind confirmation proof to **transaction ID + version/digest**.
+- If any decision-affecting field changes, **invalidate the old approval**.
+- Recheck permissions, limits, and resource state **right before commit**.
+- Execute via an **atomic/transactional** operation or system-appropriate equivalent.
+- Distinguish already-executed errors from response-delivery errors to avoid duplicate execution on retry.
 
-Một **hash** có thể giúp phát hiện thay đổi byte nhưng không thay thế **kiểm nội dung hiển thị**.
+A **hash** helps detect byte modifications, but does not replace **verifying displayed content**.
 
-## 14. Chống dùng lại một xác nhận cho nhiều giao dịch
+## 14. Preventing Reuse of One Confirmation Across Multiple Transactions
 
-Một vấn đề khác là **replay** hoặc xử lý đồng thời: người dùng xác nhận một giao dịch, nhưng yêu cầu giống nhau được gửi lại nhiều lần.
+Another issue is **replay** or concurrent handling: a user confirms one transaction, yet the same request is sent multiple times.
 
-### Các điều kiện cần có
+### Required Conditions
 
-- **Transaction ID** định danh giao dịch.
-- **Challenge/approval ID** gắn với đúng hành động.
-- **Trạng thái** được cập nhật một chiều theo quy tắc.
-- **Thời hạn** của challenge/phê duyệt.
-- **Ràng buộc tài khoản, phiên và phương thức** được xác minh.
-- **Idempotency key** hoặc cơ chế tương đương ở lớp thực thi để retry không tạo giao dịch kép.
-- **Kiểm tra nguyên tử** trước khi chuyển pending → executing/completed.
+- **Transaction ID** identifying the transaction.
+- **Challenge/approval ID** bound to the exact action.
+- **State** updated monotonically per rules.
+- **Expiration** on the challenge/approval.
+- Verified **account, session, and method bindings**.
+- **Idempotency key** or equivalent at execution layer so retries do not duplicate transactions.
+- **Atomic check** before transitioning pending → executing/completed.
 
-Ví dụ định hướng:
+Illustrative pattern:
 
 ~~~text
 pending_confirmation
     |
-    | bằng chứng hợp lệ, đúng nội dung, còn hạn
+    | valid proof, exact content, unexpired
     v
 confirmed
     |
-    | cấp quyền thực thi đúng một lần
+    | authorize execution exactly once
     v
 executing -> completed
 
-Yêu cầu lặp cho cùng action ID:
-    -> trả trạng thái/kết quả đã biết
-    -> KHÔNG thực thi hành động mới
+Repeated request for same action ID:
+    -> return known state/outcome
+    -> DO NOT execute a new action
 ~~~
 
-Không nên dùng một kết quả **mfa_passed** không giới hạn phạm vi để duyệt cả giao dịch A và giao dịch B. Nếu sản phẩm chủ động cho phép xác nhận theo lô, **phạm vi lô, từng đối tượng và dữ liệu cốt lõi phải được xác định rõ và được người dùng hiểu**.
+Never use an unscoped **mfa_passed** outcome to approve both transaction A and transaction B. If a product intentionally supports batch confirmation, **batch scope, individual targets, and core data must be explicitly defined and understood by the user**.
 
-## 15. Ranh giới quyền và phân tách trách nhiệm
+## 15. Privilege Boundaries and Separation of Duties
 
-Ngay cả khi có xác nhận nội dung, hệ thống vẫn phải kiểm tra **authorization**.
+Even with content confirmation, the system must still check **authorization**.
 
-Ví dụ một nhân viên được quyền **đề nghị** thanh toán nhưng không được tự mình **phê duyệt** khoản vượt hạn mức. MFA mạnh chứng minh danh tính nhân viên; nó **không thay đổi vai trò**.
+For example, an employee authorized to **propose** a payment may not **approve** payments above a threshold themselves. Strong MFA proves the employee's identity; it **does not alter their role**.
 
-Một quy trình có thể yêu cầu:
+A workflow may require:
 
-- Người lập đề nghị khác người duyệt.
-- Người duyệt có vai trò/phạm vi phù hợp.
-- Người duyệt xem đúng nội dung cuối cùng và thay đổi nếu có.
-- Bằng chứng xác nhận gắn với **người duyệt thực tế**, không dùng session của người lập.
-- Phê duyệt riêng cho **mỗi cấp** nếu tổ chức yêu cầu.
-- Khi quyền người duyệt thay đổi hoặc bị thu hồi trước commit, hệ thống kiểm tra lại.
+- Proposer differs from approver.
+- Approver holds an eligible role/scope.
+- Approver sees the exact final content and any modifications.
+- Confirmation proof binds to the **actual approver**, not the proposer's session.
+- Separate approval at **each tier** if organizational policy requires.
+- If the approver's permissions change or are revoked before commit, the system rechecks.
 
-### OAuth consent là trường hợp liên quan nhưng không đồng nhất
+### OAuth Consent Is a Related Yet Distinct Case
 
-Một hộp thoại **“Cho ứng dụng bên thứ ba đọc email”** là **quyết định cấp quyền**, không phải đăng nhập MFA. Người dùng có thể đăng nhập bằng passkey nhưng vẫn bị lừa **đồng ý các OAuth scopes nguy hiểm**.
+A prompt **"Allow third-party app to read email"** is an **authorization grant decision**, not login MFA. Users can log in with a passkey and still be tricked into **approving dangerous OAuth scopes**.
 
-Cần xác minh **danh tính ứng dụng, nhà phát hành khi phù hợp, phạm vi quyền, dữ liệu và hiệu lực của grant**, cùng chính sách phê duyệt của tổ chức. Đừng xem hoàn tất login MFA là bằng chứng người dùng đã đồng ý mọi quyền ứng dụng.
+Verify **app identity, publisher where appropriate, permission scope, data, and grant validity**, alongside organizational approval policy. Never treat completing login MFA as proof the user consented to all app permissions.
 
-## 16. Chọn mức bảo đảm theo rủi ro, không áp một quy tắc cho mọi việc
+## 16. Selecting Assurance by Risk, Never One Rule for Everything
 
-| Tình huống | Nguy cơ chính | Hướng bảo vệ |
+| Scenario | Primary Risk | Protection Direction |
 | --- | --- | --- |
-| Xem nội dung thông thường | Chiếm phiên, đọc trái phép | Phiên được bảo vệ, phân quyền |
-| Đổi địa chỉ liên hệ ít nhạy cảm | Hồ sơ sai | Reauthentication/step-up theo rủi ro và chính sách |
-| Đổi email/số khôi phục | Mất tài khoản lâu dài | Step-up đủ mạnh, chứng minh quyền thay đổi, thông báo kênh cũ |
-| Thêm hoặc xóa MFA | Chiếm quyền đăng nhập tương lai | Xác thực lại/step-up bằng yếu tố đã tin cậy, audit và recovery an toàn |
-| Chuyển tiền đến người nhận mới | Mất tiền do thay đích | Hiển thị người nhận/số tiền, binding, xác nhận và kiểm soát gian lận |
-| Cấp quyền quản trị | Mở rộng đặc quyền | Phishing-resistant MFA khi phù hợp, quyền tối thiểu và phê duyệt độc lập |
-| Xóa dữ liệu không thể khôi phục | Mất dữ liệu vĩnh viễn | Xác nhận nội dung/phạm vi, chính sách bảo vệ, có thể yêu cầu thời gian chờ |
+| Viewing routine content | Session hijack, unauthorized read | Protected session, authorization |
+| Changing low-sensitivity contact info | Inaccurate profile | Reauthentication/step-up per risk and policy |
+| Changing recovery email/phone | Long-term account takeover | Strong step-up, authority proof, old-channel notification |
+| Adding or removing MFA | Future login takeover | Reauthentication/step-up with trusted factor, audit, and safe recovery |
+| Transferring to a new recipient | Financial loss via destination swap | Display recipient/amount, binding, confirmation, and fraud controls |
+| Granting admin privileges | Privilege escalation | Phishing-resistant MFA when appropriate, least privilege, and independent approval |
+| Irreversible data deletion | Permanent data loss | Confirm content/scope, safeguard policies, optional waiting period |
 
-**Tín hiệu IP, vị trí và device posture giúp đánh giá rủi ro**, nhưng không tự biến thành yếu tố MFA. Risk score thấp không phải lý do bỏ yêu cầu tối thiểu cho một giao dịch có hậu quả cao.
+**IP, location, and device posture signals aid risk assessment**, yet never become MFA factors themselves. A low risk score is no reason to waive minimum safeguards for high-consequence transactions.
 
-**Không có một thời hạn “vừa step-up xong” phù hợp mọi hệ thống.** Độ mới được phép phụ thuộc vào tài khoản, thao tác, chính sách, độ tin cậy phiên và yêu cầu ngành.
+**No single "just stepped up" duration fits every system.** Permitted freshness depends on account, operation, policy, session trust, and industry requirements.
 
-## 17. Giao diện xác nhận phải nói đúng sự thật
+## 17. Confirmation UI Must Tell the Truth
 
-Người dùng không thể xác nhận đúng điều mà họ **không được nhìn thấy hoặc không thể hiểu**.
+Users cannot accurately confirm what they **cannot see or understand**.
 
-Một màn hình xác nhận tốt:
+A sound confirmation screen:
 
-1. Nêu rõ **đây là đăng nhập hay một giao dịch/hành động nhạy cảm**.
-2. Hiển thị **người nhận/đối tượng, số tiền/quyền, tiền tệ và thông tin cốt lõi**.
-3. Không giấu dữ liệu quyết định sau một đường dẫn hoặc màn hình khác không liên quan.
-4. Phân biệt nút **Xác nhận** và **Hủy**, tránh mặc định chấp nhận.
-5. Không dùng ngôn ngữ gây áp lực kiểu “bấm ngay để tránh khóa tài khoản”.
-6. Thể hiện nếu dữ liệu thay đổi thì xác nhận phải **được thực hiện lại**.
-7. Hỗ trợ khả năng tiếp cận: trình đọc màn hình, hiển thị phù hợp và phương thức thay thế an toàn.
-8. Không tiết lộ dữ liệu không cần thiết trên **màn hình khóa của thông báo push**.
-9. Có cách báo cáo **“Tôi không khởi tạo hành động này”**.
+1. States clearly **whether this is a login or a sensitive transaction/action**.
+2. Displays **recipient/target, amount/privileges, currency, and core details**.
+3. Never hides decisive data behind a link or unrelated screen.
+4. Distinguishes **Confirm** and **Cancel** buttons, avoiding default auto-accept.
+5. Avoids pressuring language like "click now to avoid account lock."
+6. Shows that if data changes, confirmation must be **performed again**.
+7. Supports accessibility: screen readers, readable formatting, and safe fallback methods.
+8. Avoids leaking unnecessary data on **push notification lock screens**.
+9. Provides a way to report **"I did not initiate this action."**
 
-### Giới hạn của UI
+### Limits of UI
 
-Dữ liệu hiển thị qua một client bị xâm nhập có thể **khác dữ liệu server đang giữ**. Xác nhận “đã hiển thị” cần được đánh giá theo mức tin cậy của kênh trình bày, không chỉ dựa vào giả định rằng browser luôn trung thực.
+Data rendered through a compromised client may **differ from server-held data**. Claiming "was displayed" must be weighed against the presentation channel's trustworthiness, not merely assuming browsers are always honest.
 
-Giao diện rõ ràng làm giảm phê duyệt nhầm, nhưng **không thay kiểm tra ràng buộc phía server**.
+Clear UI reduces accidental approvals, yet **does not replace server-side binding checks**.
 
-## 18. Nhật ký kiểm toán: chứng minh được điều gì đã xảy ra?
+## 18. Audit Logs: Proving What Happened?
 
-Đối với giao dịch nhạy cảm, log nên đủ để tái dựng:
+For sensitive transactions, logs should suffice to reconstruct:
 
-- **Ai** yêu cầu và ai phê duyệt.
-- **Loại hành động** và định danh tài nguyên.
-- **Phiên và mức xác thực** được sử dụng.
-- **Pending transaction ID, phiên bản hoặc digest** của nội dung đã xác nhận.
-- **Thời gian** khởi tạo, xác minh, hết hạn, thực thi.
-- **Trạng thái cuối** và lý do từ chối nếu có.
-- **Các thay đổi sau phê duyệt**, nếu tồn tại.
-- **Thông báo người dùng** hoặc phê duyệt độc lập theo chính sách.
+- **Who** requested and who approved.
+- **Action type** and resource identifier.
+- **Session and authentication level** used.
+- **Pending transaction ID, version, or digest** of confirmed content.
+- **Timestamps** of initiation, verification, expiration, and execution.
+- **Final status** and rejection reason if any.
+- **Post-approval changes**, if any occurred.
+- **User notifications** or independent approvals per policy.
 
-### Không biến log thành kho bí mật
+### Never Turn Logs into a Secret Vault
 
-**Không ghi OTP, mật khẩu, PIN, seed TOTP, khóa riêng, recovery code hoặc cookie/token phiên vào log.** Đối với người nhận, số tài khoản và dữ liệu nghiệp vụ, có thể cần **che bớt, phân quyền và retention phù hợp**.
+**Never write OTPs, passwords, PINs, TOTP seeds, private keys, recovery codes, or session cookies/tokens into logs.** For recipients, account numbers, and business data, **masking, access controls, and proper retention** may be required.
 
-Lưu một **transaction digest** giúp đối chiếu nội dung nhưng không chứng minh người dùng chắc chắn đã đọc nội dung ấy trên thiết bị đáng tin. Cần thể hiện đúng **độ mạnh và giới hạn của bằng chứng** trong hồ sơ kiểm toán.
+Storing a **transaction digest** helps match content, yet does not prove the user definitely read that content on a trusted device. Reflect the exact **strength and limitations of evidence** in audit records.
 
-Một hoạt động được log là **“MFA success”** chỉ nói xác thực thành công theo policy; nó không thay thế bản ghi **“transaction tx-... đã được phê duyệt với các trường nào”**.
+An event logged as **"MFA success"** only states authentication passed policy; it does not replace a record stating **"transaction tx-... was approved with which fields."**
 
-## 19. Ma trận kiểm thử luồng xác thực và xác nhận giao dịch
+## 19. Test Matrix for Authentication and Transaction Confirmation Flows
 
-Dùng môi trường và dữ liệu **được phép**. Không thử các tình huống với giao dịch thật hoặc tài khoản người dùng khi chưa được ủy quyền.
+Use **authorized** environments and data. Never test scenarios against real transactions or unauthorized user accounts.
 
-| Trường hợp | Kết quả mong đợi |
+| Case | Expected Outcome |
 | --- | --- |
-| Đăng nhập thành công nhưng chưa yêu cầu giao dịch | Có phiên, **không tự có phê duyệt giao dịch** |
-| Client gửi yêu cầu giao dịch nhạy cảm không qua trang xác nhận | Server áp policy, không tự thực thi |
-| Giao dịch A được duyệt, giao dịch B chưa duyệt | B không được dùng bằng chứng của A |
-| Số tiền đổi sau phê duyệt | Phê duyệt cũ bị vô hiệu; cần xác nhận lại |
-| Người nhận đổi sau phê duyệt | Phê duyệt cũ bị vô hiệu; cần xác nhận lại |
-| Phê duyệt cho tài khoản X dùng ở tài khoản Y | Từ chối |
-| Step-up hết hạn | Không dùng để xác nhận yêu cầu mới ngoài policy |
-| Challenge đã tiêu thụ | Không được sử dụng lại |
-| Hai yêu cầu thực thi đồng thời cùng transaction ID | Chỉ một tác động nghiệp vụ hợp lệ |
-| Retry do mạng lỗi sau khi server đã thực thi | Trả kết quả/trạng thái phù hợp, không chuyển tiền lần hai |
-| Quyền phê duyệt bị thu hồi trước commit | Kiểm lại authorization và từ chối |
-| Mã OTP đúng nhưng không thuộc pending action | Không tự duyệt pending action khác |
-| Number matching đúng nhưng hành động trình bày sai | Không kết luận đã có xác nhận nội dung đáng tin |
-| WebAuthn đăng nhập hợp lệ nhưng không có transaction binding | Không mặc nhiên coi đã duyệt khoản tiền |
-| Phiên bị thu hồi trong lúc pending | Không tiếp tục dùng phê duyệt không còn hợp lệ |
-| Hành động được người dùng hủy | Không thực thi; trạng thái hủy được lưu |
-| Nội dung hiển thị thiếu người nhận hoặc số tiền | Luồng xác nhận giao dịch phải bị coi là không đạt thiết kế |
-| Risk engine không khả dụng | Không bỏ chính sách xác thực/xác nhận bắt buộc |
-| OAuth scope/ứng dụng thay đổi trong lúc chờ | Yêu cầu xác nhận lại theo scope mới |
-| Log có OTP/seed/token hoặc dữ liệu không được phép | Test bảo mật FAIL |
+| Login succeeds, no transaction requested | Session exists, **no implicit transaction approval** |
+| Client submits sensitive transaction bypassing confirmation page | Server enforces policy, refuses auto-execution |
+| Transaction A approved, Transaction B unapproved | B cannot use A's proof |
+| Amount changed after approval | Old approval invalidated; re-confirmation required |
+| Recipient changed after approval | Old approval invalidated; re-confirmation required |
+| Approval for account X used on account Y | Rejected |
+| Step-up expired | Cannot confirm new requests outside policy |
+| Challenge already consumed | Cannot be reused |
+| Two concurrent execution requests for same transaction ID | At most one valid business effect |
+| Network retry after server already executed | Returns appropriate status/result, does not transfer twice |
+| Approver privileges revoked before commit | Recheck authorization and reject |
+| Valid OTP code not belonging to pending action | Does not auto-approve another pending action |
+| Valid number matching yet wrong action displayed | Do not conclude trustworthy content confirmation occurred |
+| Valid login WebAuthn without transaction binding | Do not assume monetary transfer approved |
+| Session revoked while pending | Do not continue using invalid approval |
+| Action canceled by user | Not executed; canceled state persisted |
+| Displayed content omits recipient or amount | Transaction confirmation flow fails design review |
+| Risk engine unavailable | Mandatory auth/confirmation policy not waived |
+| OAuth scopes/app changed while pending | Require re-confirmation for new scopes |
+| Logs contain OTPs/seeds/tokens or prohibited data | Security test FAILS |
 
-**Kiểm thử cả API và giao diện.** Đừng chỉ xác nhận rằng nút “Chuyển tiền” hiển thị modal MFA; API vẫn phải từ chối những yêu cầu không có bằng chứng hợp lệ.
+**Test both API and UI.** Do not merely verify that clicking "Transfer" opens an MFA modal; the API must still reject requests lacking valid evidence.
 
-## 20. Tình huống vận dụng
+## 20. Applied Scenarios
 
-### Tình huống A — MFA mạnh, người nhận sai
+### Scenario A — Strong MFA, Wrong Recipient
 
-Người dùng đăng nhập bằng passkey. Giao diện xác nhận chuyển tiền tới **B-002**, nhưng server nhận yêu cầu tới **C-999**.
+A user logs in with a passkey. The confirmation screen shows transfer to **B-002**, yet the server receives a request to **C-999**.
 
-**Phân tích:** đăng nhập mạnh không sửa được việc dữ liệu giao dịch không nhất quán. Hệ thống phải kiểm lại snapshot đã được xác nhận và từ chối thay đổi.
+**Analysis:** strong login cannot fix inconsistent transaction data. The system must verify the confirmed snapshot and reject the alteration.
 
-### Tình huống B — Người dùng chỉ tưởng đang đăng nhập
+### Scenario B — User Thinks They Are Only Logging In
 
-Một thông báo trên điện thoại ghi “Xác minh tài khoản”, nhưng thực tế liên quan tới thêm một người nhận thanh toán mới.
+A phone prompt says "Verify account," whereas it actually relates to adding a new payout recipient.
 
-**Phân tích:** thiếu ngữ nghĩa hành động; rủi ro bị lừa phê duyệt. Thông báo và challenge phải gắn với **mục đích thật**, hiển thị nội dung cốt lõi và không cho dùng lại như xác minh đăng nhập chung.
+**Analysis:** missing action semantics; approval-trick risk. Notifications and challenges must bind to the **real purpose**, display core content, and never be reusable like generic login verification.
 
-### Tình huống C — Một lần duyệt được gửi hai lần
+### Scenario C — One Approval Submitted Twice
 
-Sau khi người dùng xác nhận chuyển khoản, trình duyệt gặp lỗi mạng và gửi lại request.
+After confirming a transfer, the browser hits a network error and retries the request.
 
-**Phân tích:** cần idempotency, trạng thái giao dịch và kiểm soát đồng thời. Nếu lệnh đã thực thi, gửi lại không được tạo khoản chuyển thứ hai.
+**Analysis:** requires idempotency, transaction states, and concurrency control. If already executed, retries must never create a second transfer.
 
-### Tình huống D — Quản trị viên xác thực đúng nhưng không đủ quyền
+### Scenario D — Admin Properly Authenticated Yet Lacking Permission
 
-Nhân viên có passkey với UV hợp lệ muốn cấp quyền hệ thống vượt thẩm quyền.
+An employee with a valid UV passkey tries to grant system privileges beyond their authority.
 
-**Phân tích:** xác thực mạnh xác minh danh tính, không trao quyền mới. Server phải từ chối hoặc chuyển quy trình phê duyệt độc lập.
+**Analysis:** strong authentication verifies identity, not new privileges. The server must deny or route to independent approval.
 
-### Tình huống E — Mã OTP dành riêng nhưng người dùng vẫn bị lừa
+### Scenario E — Dedicated OTP Yet User Still Tricked
 
-Một mã OTP được gửi để xác nhận thay đổi thông tin bảo mật, nhưng người dùng tưởng đây là mã “hủy lỗi”, nên đọc cho người gọi tự xưng hỗ trợ.
+An OTP is sent to confirm security settings changes, yet the user is fooled into thinking it is an "error cancellation" code and reads it to a caller impersonating support.
 
-**Phân tích:** ràng buộc mã với một pending action giảm dùng nhầm luồng nhưng không tự bảo đảm **ý định**. Cần nội dung thông báo rõ, đào tạo không tiết lộ OTP, phương thức chống phishing và kiểm soát hỗ trợ.
+**Analysis:** binding a code to one pending action stops cross-flow misuse, yet does not guarantee **intent**. Clear notification wording, training never to share OTPs, phishing-resistant methods, and support controls are needed.
 
-### Tình huống F — Giao dịch qua thiết bị đáng ngờ
+### Scenario F — Transaction from Suspicious Device
 
-Người dùng xác thực FIDO hợp lệ, nhưng endpoint có cảnh báo xâm nhập nghiêm trọng.
+A user completes valid FIDO authentication, yet the endpoint triggers critical compromise alerts.
 
-**Phân tích:** bằng chứng xác thực vẫn có thể đúng, trong khi **kênh hiển thị hoặc thực thi không còn đáng tin**. Chính sách có thể hạn chế/từ chối và yêu cầu kênh xác nhận đáng tin hơn.
+**Analysis:** auth proof may be valid while the **display or execution channel is no longer trustworthy**. Policy may restrict/deny and demand a more trustworthy confirmation channel.
 
-### Tình huống G — OAuth consent sau đăng nhập
+### Scenario G — OAuth Consent Post-Login
 
-Người dùng đã MFA thành công rồi chấp thuận cho ứng dụng lạ quyền đọc email và tệp.
+A user passes MFA and then grants a sketchy app permission to read email and files.
 
-**Phân tích:** **phê duyệt cấp quyền** là quyết định khác với đăng nhập. Cần kiểm ứng dụng, scopes, policy và grant; không dùng login success để khẳng định quyền đã được cấp với ý định đúng.
+**Analysis:** **permission grant approval** differs from login. Verify app, scopes, policy, and grant; never use login success to claim permissions were granted with valid intent.
 
-## 21. Khi phát hiện giao dịch không được chủ tài khoản chấp thuận
+## 21. When an Unapproved Transaction Is Detected
 
-Phản ứng cần xem cả **tài khoản và hành động cụ thể**, không chỉ reset mật khẩu.
+Response must address both **the account and the specific action**, not merely reset passwords.
 
-1. **Dừng hoặc hủy** pending transactions còn có thể hủy; đánh giá khả năng chặn thực thi/đối soát nếu giao dịch đã bắt đầu.
-2. **Thu hồi phiên và token** nghi bị chiếm theo chính sách, yêu cầu xác thực lại.
-3. **Kiểm tra authenticator và recovery**: có yếu tố mới, kênh khôi phục mới hoặc thay đổi quyền không?
-4. **Đối chiếu bản ghi giao dịch**: nội dung draft, snapshot đã xác nhận, challenge/approval, dữ liệu commit, thời điểm.
-5. **Kiểm tra quyền và hành động sau đó**: token API, OAuth grants, thao tác lặp hoặc giao dịch liên quan.
-6. **Bảo toàn bằng chứng tối thiểu** phục vụ điều tra, không đưa OTP, seed hoặc token vào ticket.
-7. **Thông báo người dùng qua kênh tin cậy** và thực hiện quy trình tranh chấp/khôi phục được phê duyệt.
-8. **Sửa nguyên nhân gốc**: TOCTOU, chấp nhận approval sai phiên, giao diện mơ hồ, thiếu kiểm server-side hoặc đường fallback yếu.
+1. **Halt or cancel** cancelable pending transactions; assess stopping execution/reconciliation if already started.
+2. **Revoke sessions and tokens** suspected compromised per policy, requiring reauthentication.
+3. **Inspect authenticators and recovery:** were new factors, recovery channels, or permission changes added?
+4. **Reconcile transaction records:** draft content, confirmed snapshot, challenge/approval, commit data, timestamps.
+5. **Audit subsequent privileges and actions:** API tokens, OAuth grants, repeated operations, or related transactions.
+6. **Preserve minimal evidence** for investigation without placing OTPs, seeds, or tokens into tickets.
+7. **Notify the user over a trusted channel** and run approved dispute/recovery procedures.
+8. **Fix root cause:** TOCTOU, accepting wrong-session approvals, vague UI, missing server-side checks, or weak fallbacks.
 
-**Không hứa có thể đảo ngược mọi giao dịch.** Khả năng thu hồi hoặc hoàn tác phụ thuộc loại hành động, trạng thái xử lý và quy định nghiệp vụ.
+**Never promise every transaction can be reversed.** Reversibility depends on action type, processing state, and business rules.
 
-## 22. Bài tập tự đánh giá
+## 22. Self-Assessment Exercises
 
-**Bài 1.** Một người đăng nhập bằng mật khẩu + TOTP. Vì sao điều đó không tự chứng minh họ đồng ý chuyển tiền tới người nhận mới?
+**Exercise 1.** Someone logs in with password + TOTP. Why does that not automatically prove they agree to transfer funds to a new recipient?
 
-**Bài 2.** So sánh authentication, authorization và transaction confirmation khi một quản trị viên cấp quyền cho tài khoản khác.
+**Exercise 2.** Compare authentication, authorization, and transaction confirmation when an admin grants privileges to another account.
 
-**Bài 3.** Liệt kê các trường cốt lõi cần xác nhận trước một lệnh chuyển **2.500.000 VND**. Trường nào bắt buộc phải xác nhận lại nếu thay đổi?
+**Exercise 3.** List the core fields to confirm before transferring **2,500,000 VND**. Which fields must trigger re-confirmation if altered?
 
-**Bài 4.** Một giao dịch đổi người nhận sau khi người dùng xác minh. Phân tích rủi ro TOCTOU và cách sử dụng transaction version hoặc digest.
+**Exercise 4.** A transaction changes recipient after user verification. Analyze the TOCTOU risk and how to use transaction versions or digests.
 
-**Bài 5.** Server chỉ lưu **mfa_passed = true** trong phiên. Hãy nêu vì sao thiết kế này có thể không đủ cho xác nhận giao dịch.
+**Exercise 5.** The server stores only **mfa_passed = true** in the session. State why this design can be inadequate for transaction confirmation.
 
-**Bài 6.** Một mã OTP chỉ dùng được cho pending ID A, nhưng người dùng bị lừa nhập mã. Ràng buộc pending ID đã giúp gì và chưa giúp gì?
+**Exercise 6.** An OTP is valid only for pending ID A, yet a user is tricked into entering it. What did pending ID binding solve, and what did it fail to solve?
 
-**Bài 7.** Một assertion WebAuthn hợp lệ có chữ ký, challenge, origin và RP ID đúng. Nó có tự chứng minh người dùng nhìn thấy số tiền không? Vì sao?
+**Exercise 7.** A valid WebAuthn assertion has the right signature, challenge, origin, and RP ID. Does it automatically prove the user saw the monetary amount? Why or why not?
 
-**Bài 8.** Một lượt chuyển khoản đã thực thi nhưng kết nối bị ngắt trước khi client nhận phản hồi. Hãy mô tả cơ chế ngăn thực thi hai lần khi retry.
+**Exercise 8.** A transfer executes yet the connection drops before the client gets the response. Describe a mechanism preventing double execution on retry.
 
-**Bài 9.** Một nhân viên có MFA mạnh nhưng không có quyền duyệt giao dịch vượt hạn mức. Hệ thống nên xử lý như thế nào?
+**Exercise 9.** An employee has strong MFA yet lacks permission to approve over-limit transactions. How should the system handle it?
 
-**Bài 10.** Đề xuất một ma trận test gồm các trường hợp: đúng nội dung, sai người nhận, sai số tiền, approval hết hạn, sai phiên, replay, race condition và quyền bị thu hồi.
+**Exercise 10.** Propose a test matrix covering: exact content, wrong recipient, wrong amount, expired approval, wrong session, replay, race condition, and revoked permission.
 
-### Gợi ý các kết luận đúng
+### Suggested Core Conclusions
 
-- **Login MFA** xác minh danh tính/credential cho phiên; **transaction confirmation** xác minh ý định đối với nội dung cụ thể.
-- **Step-up** có thể nâng mức bảo đảm nhưng **không tự ràng buộc dữ liệu giao dịch**.
-- **WebAuthn** chống phishing cho dịch vụ/origin, nhưng assertion tiêu chuẩn **không tự ký một bản nội dung giao dịch mà người dùng đã đọc**.
-- **Bằng chứng xác nhận** phải gắn đúng tài khoản, pending ID, nội dung/phiên bản, thời hạn và được thực thi một lần.
-- **Authorization** luôn cần được kiểm lại ngay trước hành động, không suy ra quyền từ việc MFA thành công.
+- **Login MFA** verifies identity/credential for a session; **transaction confirmation** verifies intent for specific content.
+- **Step-up** raises assurance yet **does not automatically bind transaction data**.
+- **WebAuthn** resists phishing for service/origin, yet standard assertions **do not automatically sign human-read transaction content**.
+- **Confirmation proof** must bind to exact account, pending ID, content/version, expiration, and execute once.
+- **Authorization** must always be rechecked right before execution, never inferred from MFA success.
 
-## 23. Checklist thiết kế và nghiệm thu
+## 23. Design and Acceptance Checklist
 
-- [ ] Phân biệt rõ **đăng nhập, phân quyền, step-up và xác nhận giao dịch** trong policy.
-- [ ] Hành động nhạy cảm được nhận diện bằng **chính sách server-side**, không phụ thuộc nhãn do client gửi.
-- [ ] Nội dung cốt lõi của giao dịch được **chuẩn hóa và lưu snapshot/phiên bản** phía server.
-- [ ] Người dùng được thấy đúng **loại hành động, đối tượng, số tiền/quyền và hậu quả**.
-- [ ] Xác nhận có **transaction/pending ID, thời hạn và trạng thái** rõ.
-- [ ] Bằng chứng xác nhận gắn đúng **tài khoản, phiên, phương thức và nội dung**.
-- [ ] Nội dung thay đổi sau xác nhận **bắt buộc xác nhận lại**.
-- [ ] Không chỉ dựa vào một cờ chung **mfa_passed** để thực thi mọi hành động.
-- [ ] WebAuthn được hiểu đúng là **xác thực gắn với dịch vụ**, không tự thành giao thức ký giao dịch.
-- [ ] OTP và push không bị quảng cáo là **chống phishing tuyệt đối**.
-- [ ] Kênh hiển thị giao dịch được đánh giá theo mức tin cậy; với rủi ro cao có thể cần trusted display/phê duyệt độc lập.
-- [ ] Server kiểm lại **authorization, hạn mức và trạng thái tài nguyên** trước commit.
-- [ ] Chống replay, double-submit và race condition; có cơ chế idempotency cho retry.
-- [ ] Phiên bị thu hồi hoặc credential bị thu hồi không tự tiếp tục phê duyệt pending action.
-- [ ] Enrollment, fallback và recovery không tạo đường vòng yếu hơn yêu cầu xác nhận.
-- [ ] Có audit đủ phân biệt **bằng chứng đăng nhập** với **bằng chứng duyệt hành động cụ thể**.
-- [ ] Không đưa OTP, mật khẩu, seed, private key hoặc token vào log.
-- [ ] Giao diện có phương án từ chối, báo cáo hành động lạ và hỗ trợ khả năng tiếp cận.
-- [ ] Kiểm thử **API, UI, lỗi mạng, thay dữ liệu, sai phiên, thời hạn và hủy bỏ**.
-- [ ] Phản ứng sự cố có cách rà soát giao dịch, phiên, authenticator và quyền đã cấp.
+- [ ] Policy clearly separates **login, authorization, step-up, and transaction confirmation**.
+- [ ] Sensitive actions are identified by **server-side policy**, never client-supplied labels.
+- [ ] Core transaction content is **canonicalized and stored as a snapshot/version** server-side.
+- [ ] Users see the exact **action type, target, amount/privileges, and consequences**.
+- [ ] Confirmations carry explicit **transaction/pending ID, expiration, and state**.
+- [ ] Confirmation proof binds to the exact **account, session, method, and content**.
+- [ ] Content changes after confirmation **mandate re-confirmation**.
+- [ ] Never rely solely on a generic **mfa_passed** flag to execute arbitrary actions.
+- [ ] WebAuthn is accurately understood as **service-bound authentication**, not automatically a transaction-signing protocol.
+- [ ] OTP and push are not marketed as **absolute phishing resistance**.
+- [ ] Display channels are assessed for trustworthiness; high risk may require trusted display/independent approval.
+- [ ] Server rechecks **authorization, limits, and resource state** before commit.
+- [ ] Protects against replay, double-submit, and race conditions; provides idempotency for retries.
+- [ ] Revoked sessions or revoked credentials cannot keep approving pending actions.
+- [ ] Enrollment, fallback, and recovery create no bypasses weaker than confirmation requirements.
+- [ ] Audits distinguish **login evidence** from **specific action approval evidence**.
+- [ ] Keep OTPs, passwords, seeds, private keys, and tokens out of logs.
+- [ ] UI provides cancellation, suspicious-action reporting, and accessibility support.
+- [ ] Tested **API, UI, network failures, data tampering, wrong sessions, expiration, and cancellation**.
+- [ ] Incident response includes reviewing transactions, sessions, authenticators, and granted privileges.
 
-## 24. Tổng kết
+## 24. Summary
 
-**Đăng nhập thành công trả lời “ai đã xác thực?”; xác nhận giao dịch trả lời “người có thẩm quyền đã đồng ý với chính xác hành động gì?”.** Đây là hai bảo đảm liên quan nhưng không thay thế nhau.
+**Successful login answers "who authenticated?"; transaction confirmation answers "did an authorized person agree to this exact action?".** These are related assurances that do not replace each other.
 
-Một luồng giao dịch an toàn cần:
+A secure transaction flow requires:
 
-- Xác thực danh tính và kiểm **phân quyền**.
-- Hiển thị **nội dung giao dịch cốt lõi** cho người dùng.
-- Yêu cầu **step-up hoặc phương thức xác nhận phù hợp** với mức rủi ro.
-- **Ràng buộc bằng chứng** với đúng pending transaction, tài khoản, phiên và dữ liệu bất biến.
-- Kiểm lại điều kiện và **thực thi đúng một lần**.
-- Ghi audit, thông báo và có quy trình xử lý khi phát hiện gian lận.
+- Authenticating identity and checking **authorization**.
+- Displaying **core transaction content** to the user.
+- Requiring **step-up or confirmation methods matching** risk level.
+- **Binding evidence** to the exact pending transaction, account, session, and immutable data.
+- Rechecking conditions and **executing exactly once**.
+- Logging audits, notifying, and maintaining fraud-response workflows.
 
-**Điều cần nhớ nhất:** *Một chữ ký WebAuthn hợp lệ, mã OTP đúng hoặc thông báo push được chấp nhận không tự chứng minh người dùng đã xem và đồng ý đúng người nhận, số tiền hay phạm vi quyền. Sự đồng ý phải được thiết kế thành một bằng chứng có ngữ cảnh, có phạm vi và có ràng buộc với đúng hành động.*
+**Most important takeaway:** *A valid WebAuthn signature, correct OTP, or approved push notification does not automatically prove the user reviewed and agreed to the exact recipient, amount, or privilege scope. Consent must be engineered as contextual, scoped, action-bound evidence.*
 
-### Tài liệu định hướng
+### Guidance References
 
-- **NIST Digital Identity Guidelines, SP 800-63B:** phương thức xác thực, tái xác thực, bảo đảm và quản lý phiên.
-- **OWASP Authentication Cheat Sheet:** xác thực lại cho hoạt động nhạy cảm và bảo vệ phiên.
-- **OWASP Multifactor Authentication Cheat Sheet:** MFA, push/OTP, nguy cơ bypass và khôi phục.
-- **W3C WebAuthn / FIDO Alliance:** chữ ký challenge, origin/RP ID, user verification và giới hạn của assertion đăng nhập.
-- **Tiêu chuẩn hoặc quy định giao dịch thuộc lĩnh vực áp dụng:** các yêu cầu cụ thể về xác thực mạnh, liên kết động với nội dung, lưu vết và khả năng khiếu nại.
+- **NIST Digital Identity Guidelines, SP 800-63B:** authentication methods, reauthentication, assurance, and session management.
+- **OWASP Authentication Cheat Sheet:** reauthentication for sensitive operations and session protection.
+- **OWASP Multifactor Authentication Cheat Sheet:** MFA, push/OTP, bypass risks, and recovery.
+- **W3C WebAuthn / FIDO Alliance:** challenge signatures, origin/RP ID, user verification, and limits of login assertions.
+- **Applicable domain transaction standards or regulations:** specific mandates for strong authentication, dynamic content linking, audit trails, and dispute handling.
 
-Khi xây hệ thống thực tế, hãy đối chiếu **phiên bản tiêu chuẩn hiện hành, yêu cầu pháp lý và mô hình đe dọa của tổ chức**. Những ví dụ trong bài là mô hình học tập, không phải cấu hình bắt buộc cho mọi dịch vụ.
+When building real systems, verify against **current standard versions, legal requirements, and your organization's threat model**. Examples in this lesson are educational models, not mandatory configurations for every service.

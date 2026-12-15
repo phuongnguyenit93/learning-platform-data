@@ -1,240 +1,240 @@
-# Contractor trong IAM: quản lý danh tính nhà thầu xuyên suốt vòng đời truy cập
+# Contractor in IAM: Managing Contractor Identities Throughout the Access Lifecycle
 
-Trong **Identity and Access Management (IAM)**, *Contractor* là một **chủ thể con người** làm việc cho tổ chức theo hợp đồng, thỏa thuận dịch vụ hoặc nhiệm vụ có giới hạn, nhưng thường không có quan hệ lao động giống nhân viên chính thức. Contractor có thể là chuyên gia tư vấn, lập trình viên thuê ngoài, kỹ thuật viên bảo trì, kiểm toán viên độc lập hoặc nhân sự của một nhà cung cấp dịch vụ. Tùy chính sách và pháp luật áp dụng, ranh giới giữa contractor, temporary worker, partner và employee có thể khác nhau; điều quan trọng trong IAM là **căn cứ quan hệ công việc, người chịu trách nhiệm, quyền cần thiết và thời hạn hợp lệ**.
+In **Identity and Access Management (IAM)**, a *Contractor* is a **human subject** working for the organization under a contract, service agreement, or limited engagement, generally without the same employment relationship as a permanent employee. A Contractor may be a consultant, outsourced developer, maintenance technician, independent auditor, or personnel from a service vendor. Depending on policy and applicable law, the boundary between contractor, temporary worker, partner, and employee may vary; what matters in IAM is **the basis of the work relationship, the accountable person, the required permissions, and the valid duration**.
 
-Bài học thuộc chương **Chủ thể và vai trò**, trong mô-đun quản lý vòng đời danh tính **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE**. Nội dung liên hệ trực tiếp với quy trình **Joiner–Mover–Leaver (JML)**: xác minh nhà thầu, thiết lập danh tính, tạo tài khoản, cấp quyền theo nhiệm vụ, rà soát, thay đổi hoặc gia hạn hợp đồng, rồi thu hồi quyền truy cập kịp thời. Các cơ chế **IdP, SSO, SCIM, RBAC/ABAC, kiểm toán** và quản trị tài khoản dịch vụ cùng tham gia kiểm soát rủi ro **quyền truy cập tồn dư**.
+This lesson belongs to the **Subjects and Roles** chapter in the identity lifecycle management module **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE**. Its content connects directly to the **Joiner–Mover–Leaver (JML)** process: verifying the contractor, establishing identity, creating accounts, granting task-based permissions, reviewing, modifying or extending contracts, and revoking access on time. **IdP, SSO, SCIM, RBAC/ABAC, auditing**, and service account governance work together to control the risk of **residual access permissions**.
 
-**Ý tưởng trung tâm:** Contractor có thể cần quyền truy cập sâu vào hệ thống để thực hiện công việc hợp lệ. Tuy nhiên, quyền đó phải **gắn với cá nhân, nhiệm vụ, người bảo trợ, phạm vi dữ liệu và thời hạn được phê duyệt**; không nên mặc định kéo dài chỉ vì tài khoản vẫn tồn tại.
+**Core idea:** A Contractor may need deep access to systems to perform legitimate work. However, that access must be **tied to an individual, an engagement, a sponsor, a data scope, and an approved duration**; it should not persist by default merely because the account still exists.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt contractor với employee, partner và service account dưới góc nhìn IAM.
-2. Xác định các dữ liệu cần có để quản lý danh tính nhà thầu: người thật, đơn vị cung cấp, hợp đồng, người bảo trợ, dự án, trạng thái và mốc hiệu lực.
-3. Thiết kế hành trình **onboarding → cấp quyền → thay đổi/gia hạn → offboarding** gắn với JML và nguồn dữ liệu có thẩm quyền.
-4. Chọn cơ chế phù hợp giữa **federated identity/SSO**, tài khoản được tổ chức quản lý, provisioning qua SCIM/API và phân quyền RBAC/ABAC.
-5. Nhận diện rủi ro từ quyền cấp thủ công, tài khoản mồ côi, hợp đồng hết hạn, token/phiên tồn tại và đặc quyền không còn phục vụ dự án.
-6. Đề xuất quy trình phê duyệt, kiểm toán và các chỉ số để chứng minh rằng quyền nhà thầu được cấp và thu hồi thực sự.
+1. Distinguish contractors from employees, partners, and service accounts from an IAM perspective.
+2. Identify the data required to manage contractor identities: real person, vendor organization, contract, sponsor, project, status, and effective dates.
+3. Design the journey **onboarding → provisioning → change/extension → offboarding** tied to JML and authoritative data sources.
+4. Select appropriately among **federated identity/SSO**, organization-managed accounts, provisioning via SCIM/API, and RBAC/ABAC authorization.
+5. Recognize risks from manually granted permissions, orphaned accounts, expired contracts, lingering tokens/sessions, and privileges that no longer serve a project.
+6. Propose approval workflows, auditing, and metrics to prove that contractor access is genuinely granted and revoked.
 
-## 2. Contractor là chủ thể nào?
+## 2. What Kind of Subject Is a Contractor?
 
-Trong một yêu cầu truy cập, **chủ thể (subject)** là thực thể đang thực hiện hành động. Với nhà thầu, subject thường là **một cá nhân đã được xác định**, sử dụng danh tính và phương thức xác thực được tổ chức chấp nhận. Danh tính này có thể được thể hiện bởi tài khoản nội bộ hoặc tài khoản ở IdP của tổ chức đối tác.
+In an access request, the **subject** is the entity performing the action. For a contractor, the subject is usually **an identified individual**, using an identity and authentication method accepted by the organization. This identity may be represented by an internal account or an account in the partner organization's IdP.
 
-| Loại chủ thể | Đặc điểm chính | Ví dụ | Cách quản lý đáng chú ý |
+| Subject Type | Key Characteristics | Example | Notable Management Points |
 |---|---|---|---|
-| **Employee** | Làm việc theo quan hệ nhân sự của tổ chức | Nhân viên vận hành chính thức | Thường lấy biến cố vòng đời từ HR |
-| **Contractor** | Cá nhân làm việc theo nhiệm vụ/hợp đồng có thời hạn | Chuyên gia bên ngoài triển khai hệ thống | Cần sponsor, đơn vị/hợp đồng, phạm vi và ngày kết thúc |
-| **Partner user** | Người dùng thuộc tổ chức hợp tác có quyền vào tài nguyên dùng chung | Nhân viên đại lý vào cổng đối tác | Cần ranh giới tổ chức, dữ liệu đối tác và chính sách chia sẻ |
-| **Service account / workload identity** | Danh tính không phải con người, được ứng dụng hoặc tác vụ sử dụng | Tiến trình đồng bộ hóa đơn | Cần chủ sở hữu kỹ thuật, bí mật/token, quyền máy đến máy và vòng đời riêng |
+| **Employee** | Works under the organization's HR employment relationship | Full-time operations staff | Lifecycle events typically come from HR |
+| **Contractor** | Individual working on a time-bound engagement/contract | External specialist deploying a system | Requires sponsor, vendor/contract, scope, and end date |
+| **Partner user** | User from a collaborating organization with access to shared resources | Dealer employee accessing a partner portal | Requires organizational boundaries, partner data isolation, and sharing policies |
+| **Service account / workload identity** | Non-human identity used by an application or job | Invoice synchronization process | Requires technical owner, secrets/tokens, machine-to-machine permissions, and dedicated lifecycle |
 
-Các loại này có thể **giao nhau trong thực tế**. Ví dụ, một chuyên gia của đối tác có thể là contractor đối với dự án nội bộ và đồng thời đăng nhập qua IdP của đối tác. IAM không nên suy đoán mức quyền chỉ từ một nhãn `contractor`.
+These categories can **overlap in practice**. For example, a partner specialist may act as a contractor for an internal project while logging in via the partner's IdP. IAM should not infer permission levels solely from a `contractor` label.
 
-### Danh tính khác với tài khoản, vai trò và hợp đồng
+### Identity Differs from Account, Role, and Contract
 
-Bốn khái niệm liên quan nhưng không đồng nhất:
+Four related but non-identical concepts:
 
-- **Danh tính (identity):** Bản ghi đại diện cho một cá nhân được xác minh và liên kết đến quan hệ công việc.
-- **Tài khoản (account):** Bản ghi đăng nhập hoặc quyền sử dụng tại IdP, ứng dụng, kho mã nguồn hay nền tảng đám mây.
-- **Vai trò/quyền (role/entitlement):** Những hành động và tài nguyên mà cá nhân được phép sử dụng.
-- **Hợp đồng/nhiệm vụ (engagement):** Cơ sở nghiệp vụ xác định lý do, phạm vi và thời hạn hợp lệ của truy cập.
+- **Identity:** A record representing a verified individual linked to a work relationship.
+- **Account:** A login or usage record in an IdP, application, source repository, or cloud platform.
+- **Role/entitlement:** The actions and resources an individual is allowed to use.
+- **Engagement:** The business basis defining the reason, scope, and valid timeframe for access.
 
-Một nhà thầu có thể có **một hồ sơ danh tính** nhưng nhiều tài khoản trong các ứng dụng. Một hợp đồng có thể có nhiều cá nhân, song **không nên dùng một tài khoản chung cho tất cả** chỉ vì các cá nhân thuộc cùng nhà cung cấp.
+A contractor may have **one identity profile** yet multiple accounts across applications. A contract may involve multiple individuals, yet **one shared account should not be used for all of them** merely because they belong to the same vendor.
 
-## 3. Điều kiện đầu vào để quản lý Contractor
+## 3. Input Requirements for Managing Contractors
 
-Khác với nhân viên mà nguồn biến cố thường đến từ hệ thống HR, hồ sơ nhà thầu có thể do **Vendor Management System (VMS)**, quản lý hợp đồng, bộ phận mua sắm, đội dự án hoặc hệ thống quản lý nhân sự bên ngoài cung cấp. Tổ chức cần quy định **nguồn nào có thẩm quyền** cho từng thuộc tính; không mặc định mọi thông tin do nhà cung cấp gửi đều được tin cậy.
+Unlike employees whose event source typically comes from HR, contractor profiles may be supplied by a **Vendor Management System (VMS)**, contract management, procurement, project teams, or external workforce management systems. The organization must specify **which source is authoritative** for each attribute; do not assume all information submitted by a vendor is trusted.
 
-| Thuộc tính | Ví dụ | Mục đích trong IAM |
+| Attribute | Example | Purpose in IAM |
 |---|---|---|
-| Định danh nhà thầu | ID nội bộ ổn định và ánh xạ tới định danh bên ngoài | Tránh tạo bản ghi trùng, hỗ trợ đối soát |
-| Người được xác minh | Họ tên và bằng chứng/điều kiện xác minh phù hợp chính sách | Liên kết quyền với đúng cá nhân |
-| Tổ chức cung cấp | Công ty cung ứng hoặc cá nhân độc lập | Phân biệt ranh giới trách nhiệm và nguồn xác thực |
-| **Sponsor** | Quản lý dự án nội bộ chịu trách nhiệm | Phê duyệt nhu cầu, xác nhận quyền và xử lý khi nhiệm vụ thay đổi |
-| Engagement / dự án | Mã hợp đồng, dự án, mô tả công việc | Giải thích vì sao quyền tồn tại |
-| Trạng thái | Pending, active, suspended, ended… | Xác định liệu danh tính có đủ điều kiện truy cập |
-| Ngày bắt đầu và kết thúc | Mốc hiệu lực được phê duyệt | Kích hoạt/thu hồi tự động và lập lịch rà soát |
-| Phạm vi/độ nhạy dữ liệu | Dự án A, môi trường kiểm thử, dữ liệu đã khử định danh | Tính chính sách truy cập |
-| Người phê duyệt/owner dữ liệu | Chủ sở hữu ứng dụng hoặc dữ liệu | Quyết định các quyền ngoài gói tiêu chuẩn |
-| Điều kiện bảo mật | MFA, thiết bị, đào tạo/chấp thuận chính sách nếu được yêu cầu | Kiểm tra khả năng đáp ứng điều kiện truy cập |
+| Contractor identifier | Stable internal ID and mapping to external ID | Avoid duplicate records, support reconciliation |
+| Verified individual | Full name and verification evidence/conditions per policy | Bind permissions to the right individual |
+| Supplying organization | Vendor company or independent individual | Clarify accountability boundaries and authentication source |
+| **Sponsor** | Accountable internal project manager | Approve need, certify access, and act when engagement changes |
+| Engagement / project | Contract ID, project, statement of work | Explain why access exists |
+| Status | Pending, active, suspended, ended… | Determine whether the identity is eligible for access |
+| Start and end dates | Approved effective dates | Automate activation/revocation and schedule reviews |
+| Scope/data sensitivity | Project A, test environment, de-identified data | Compute access policies |
+| Approver/data owner | Application or data owner | Decide permissions outside standard packages |
+| Security conditions | MFA, device, training/policy acceptance if required | Verify capability to satisfy access conditions |
 
-**Nguyên tắc dữ liệu:** Chỉ thu thập và giữ thông tin cần thiết cho mục đích danh tính và an toàn; áp dụng quy tắc bảo vệ, quyền truy cập và thời hạn lưu phù hợp. Không nhất thiết phải sao chép toàn bộ tài liệu hợp đồng hoặc giấy tờ định danh vào hệ thống IAM.
+**Data principle:** Collect and retain only data needed for identity and security purposes; apply appropriate protection rules, access controls, and retention limits. It is not necessary to copy entire contract documents or identity papers into the IAM system.
 
-### Sponsor không phải chỉ là một ô metadata
+### A Sponsor Is Not Just a Metadata Field
 
-Sponsor là **đầu mối chịu trách nhiệm nghiệp vụ** trong tổ chức. Vai trò này thường gồm:
+The sponsor is the **accountable business point of contact** within the organization. This role typically includes:
 
-- Xác nhận nhà thầu còn phục vụ nhiệm vụ nào và đến ngày nào.
-- Phê duyệt hoặc đề xuất cấp quyền theo phạm vi có căn cứ.
-- Xem xét quyền khi nhiệm vụ thay đổi, hợp đồng gia hạn hoặc cá nhân rời dự án.
-- Xử lý trường hợp nhà cung cấp thông báo thay người hoặc chấm dứt hợp tác sớm.
-- Hỗ trợ kiểm toán và chứng nhận lại quyền thuộc phạm vi bảo trợ.
+- Confirming which engagement the contractor still serves and until what date.
+- Approving or recommending access grants within a justified scope.
+- Reviewing permissions when duties change, the contract extends, or the individual leaves the project.
+- Handling cases where the vendor notifies of a replacement or early termination.
+- Supporting audits and access recertification within the sponsored scope.
 
-Nếu sponsor nghỉ việc hoặc chuyển vị trí, IAM cần **chuyển giao ownership** và xử lý các danh tính nhà thầu bị thiếu người chịu trách nhiệm. Sponsor trống không nên trở thành lý do để kéo dài quyền vô thời hạn.
+If a sponsor leaves or transfers roles, IAM must **transfer ownership** and handle contractor identities lacking an accountable person. An empty sponsor field must never become a reason to extend access indefinitely.
 
-## 4. Mô hình định danh và xác thực cho Contractor
+## 4. Identification and Authentication Models for Contractors
 
-Không có một cách đăng nhập duy nhất phù hợp với mọi nhà thầu. Có thể chọn theo độ tin cậy của đối tác, độ nhạy tài nguyên, khả năng quản trị và yêu cầu hỗ trợ.
+No single sign-in method fits every contractor. Choices depend on partner trustworthiness, resource sensitivity, governance capabilities, and support requirements.
 
-### 4.1. Tài khoản do tổ chức quản lý
+### 4.1. Organization-Managed Accounts
 
-Tổ chức tạo tài khoản contractor trong IdP hoặc hệ thống tài khoản riêng do mình quản lý.
+The organization creates a contractor account in its own managed IdP or dedicated account directory.
 
-**Ưu điểm:** Chủ động áp dụng MFA, chính sách truy cập có điều kiện, vô hiệu hóa tài khoản và thống kê truy cập theo chuẩn nội bộ.  
-**Thách thức:** Cần quy trình xác minh, cấp phát, hỗ trợ và thu hồi tài khoản; nguy cơ giữ tài khoản sau khi hợp đồng kết thúc.
+**Advantages:** Full control to enforce MFA, conditional access policies, account disabling, and access telemetry according to internal standards.  
+**Challenges:** Requires verification, provisioning, support, and revocation processes; risk of retaining accounts after contracts end.
 
-### 4.2. Danh tính liên kết qua IdP bên ngoài
+### 4.2. Federated Identity via External IdP
 
-Nhà thầu đăng nhập bằng tài khoản do tổ chức cung cấp dịch vụ quản lý, thông qua **federation/SSO** dựa trên cơ chế tin cậy được cấu hình phù hợp.
+The contractor signs in with an account managed by their service provider organization via **federation/SSO** based on an appropriately configured trust relationship.
 
-**Ưu điểm:** Giảm số lượng thông tin đăng nhập độc lập, có thể tận dụng bước xác thực và quản lý người dùng ở tổ chức nguồn.  
-**Thách thức:** Tổ chức nhận truy cập vẫn phải quyết định **được làm gì, trên tài nguyên nào và đến khi nào**. Không nên mặc định rằng đối tác đã xác minh người dùng ở mức đáp ứng yêu cầu nội bộ; cần quy định mức bảo đảm danh tính, MFA, chứng nhận thuộc tính, xử lý khi bên ngoài thay đổi tài khoản và cơ chế chặn truy cập tại hệ thống nhận.
+**Advantages:** Reduces independent credentials and can leverage user authentication and management at the source organization.  
+**Challenges:** The resource-owning organization must still decide **what can be done, on which resources, and until when**. Do not assume the partner verifies users at a level meeting internal requirements; specify identity assurance levels, MFA, attribute claims, handling of external account changes, and access blocking at the receiving system.
 
-**Lưu ý:** Dù dùng tài khoản liên kết, ứng dụng vẫn có thể lưu **tài khoản/nhóm/role cục bộ**, phiên và token riêng. Đăng nhập SSO thành công không thay thế kiểm tra quyền và thu hồi.
+**Note:** Even with federated accounts, applications may still store **local accounts/groups/roles**, sessions, and separate tokens. Successful SSO login does not replace authorization checks and revocation.
 
-### 4.3. Tài khoản trong ứng dụng đích
+### 4.3. Accounts in the Target Application
 
-Một số hệ thống chỉ cho phép tạo tài khoản contractor cục bộ hoặc hỗ trợ một tập nhỏ API quản trị. Khi không thể tích hợp hoàn toàn với IdP/SCIM, cần quy trình thay thế có **chủ sở hữu, hạn xử lý, bước xác minh đã cấp/thu hồi và đối soát định kỳ**.
+Some systems only allow creating local contractor accounts or support a limited set of administrative APIs. When full IdP/SCIM integration is impossible, an alternative process is required with **an owner, deadline, verified grant/revocation steps, and periodic reconciliation**.
 
-Tránh giải quyết vấn đề bằng cách dùng chung một tài khoản admin hoặc để mật khẩu trong tài liệu dự án.
+Avoid solving this by sharing an admin account or storing passwords in project documents.
 
-### 4.4. Chọn mô hình theo rủi ro
+### 4.4. Choosing a Model by Risk
 
-| Tình huống | Phương án cân nhắc | Kiểm soát bắt buộc theo chính sách |
+| Scenario | Options to Consider | Mandatory Policy Controls |
 |---|---|---|
-| Chuyên gia ngoài đọc tài liệu dự án | Tài khoản khách mời hoặc federation | MFA phù hợp, hạn hợp đồng, phân vùng dữ liệu |
-| Nhà thầu dùng nhiều ứng dụng nội bộ | IdP/SSO + provisioning tự động nếu hỗ trợ | Gói quyền theo nhiệm vụ, đối soát trạng thái ứng dụng |
-| Chuyên gia cần thao tác production | Quyền đặc quyền tạm thời/JIT + kiểm soát phiên phù hợp | Phê duyệt, giới hạn thao tác, ghi vết, tự thu hồi |
-| Đối tác không có IdP đạt yêu cầu | Tài khoản nội bộ được quản lý | Xác minh, MFA, thiết bị/chính sách truy cập, thời hạn |
-| Hệ thống legacy không có SCIM | Quy trình quản lý tài khoản riêng có theo dõi | Kiểm chứng cấp/thu hồi và rà soát quyền cục bộ |
+| External specialist reading project docs | Guest account or federation | Appropriate MFA, contract end date, data partitioning |
+| Contractor using multiple internal apps | IdP/SSO + automated provisioning if supported | Engagement-based access bundles, target state reconciliation |
+| Specialist needing production operations | Temporary/JIT privileges + appropriate session controls | Approval, operation limits, audit trail, automatic revocation |
+| Partner without a compliant IdP | Managed internal account | Verification, MFA, device/access policy, time limit |
+| Legacy system without SCIM | Tracked standalone account process | Verification of grant/revocation and local permission review |
 
-## 5. Vòng đời Joiner–Mover–Leaver của nhà thầu
+## 5. Contractor Joiner–Mover–Leaver Lifecycle
 
-**JML áp dụng cho contractor, nhưng biến cố gốc phải phản ánh hợp đồng và nhiệm vụ, không chỉ hồ sơ nhân viên.** Một contractor có thể chuyển giữa hai dự án, thay sponsor, gia hạn hợp đồng hoặc bị thu hồi quyền trước ngày kết thúc dự kiến.
+**JML applies to contractors, but root events must reflect contracts and engagements, not just employee records.** A contractor can move between two projects, change sponsors, extend a contract, or have access revoked before the planned end date.
 
-| Biến cố | Dữ liệu kích hoạt | IAM cần làm | Kết quả cần kiểm chứng |
+| Event | Trigger Data | What IAM Must Do | Outcomes to Verify |
 |---|---|---|---|
-| **Joiner** | Hợp đồng/nhiệm vụ được duyệt và đến mốc bắt đầu | Xác minh, tạo danh tính/tài khoản, áp điều kiện bảo mật, cấp quyền tối thiểu | Đúng cá nhân truy cập được đúng nhiệm vụ |
-| **Mover – đổi dự án** | Chuyển team, dự án, scope hoặc sponsor | Tính lại quyền và kiểm tra SoD; thêm quyền mới và thu hồi quyền cũ | Không tồn tại quyền từ dự án trước nếu không còn căn cứ |
-| **Extension – gia hạn** | Hợp đồng và thời hạn mới được phê duyệt | Xác minh lại sponsor, nhu cầu và mọi ngoại lệ; cập nhật expiry phù hợp | Quyền chỉ duy trì trong phạm vi còn hợp lệ |
-| **Suspension** | Tạm ngừng nhiệm vụ hoặc có yêu cầu kiểm soát | Tạm dừng truy cập theo chính sách, bảo toàn thông tin cần thiết để xử lý | Không thể sử dụng quyền đang bị đình chỉ |
-| **Leaver** | Hết hợp đồng, thôi dự án, bị thay người hoặc chấm dứt sớm | Thu hồi ứng dụng, nhóm, phiên, token, quyền chia sẻ và tài khoản liên quan | Đường truy cập đã hết điều kiện không còn hiệu lực |
-| **Rejoiner** | Cá nhân trở lại với hợp đồng mới | Xác minh quan hệ mới, đánh giá lại quyền | Không tự khôi phục quyền lỗi thời |
+| **Joiner** | Approved contract/engagement reaching start date | Verify, create identity/account, enforce security conditions, grant least privilege | Right individual can access only the right engagement |
+| **Mover – project change** | Team, project, scope, or sponsor change | Recompute access and check SoD; add new access and revoke old access | No permissions remain from previous project without justification |
+| **Extension** | New contract and duration approved | Reconfirm sponsor, need, and all exceptions; update expiry appropriately | Access remains only within valid scope |
+| **Suspension** | Engagement paused or control hold requested | Suspend access per policy; preserve records needed for investigation | Suspended permissions cannot be used |
+| **Leaver** | Contract ends, leaves project, replaced, or early termination | Revoke apps, groups, sessions, tokens, shared access, and related accounts | Ineligible access paths no longer work |
+| **Rejoiner** | Individual returns under a new contract | Verify new relationship, re-evaluate permissions | Do not automatically restore stale permissions |
 
-### Sơ đồ vòng đời
+### Lifecycle Diagram
 
 ~~~mermaid
 flowchart TD
-    A["Nguồn có thẩm quyền<br/>VMS / hợp đồng / sponsor"] --> B{"Hồ sơ và nhiệm vụ hợp lệ?"}
-    B -->|Không| X["Chờ bổ sung / từ chối cấp quyền"]
-    B -->|Có| C["Xác minh và liên kết danh tính"]
-    C --> D["Tạo/cập nhật tài khoản<br/>IdP / SCIM / API / quy trình thay thế"]
-    D --> E["Áp RBAC/ABAC<br/>phạm vi + thời hạn + phê duyệt"]
-    E --> F["Kiểm chứng quyền tại ứng dụng"]
-    F --> G["Rà soát liên tục"]
-    G --> H{"Biến cố mới?"}
-    H -->|Đổi nhiệm vụ| I["Tính lại và thay thế quyền"]
+    A["Authoritative source<br/>VMS / contracts / sponsor"] --> B{"Valid profile and engagement?"}
+    B -->|No| X["Await info / deny provisioning"]
+    B -->|Yes| C["Verify and link identity"]
+    C --> D["Create/update account<br/>IdP / SCIM / API / alternative process"]
+    D --> E["Apply RBAC/ABAC<br/>scope + duration + approvals"]
+    E --> F["Verify permissions at application"]
+    F --> G["Continuous review"]
+    G --> H{"New event?"}
+    H -->|Engagement change| I["Recompute and replace permissions"]
     I --> F
-    H -->|Gia hạn hợp lệ| J["Xác minh, cập nhật expiry<br/>và rà soát quyền"]
+    H -->|Valid extension| J["Verify, update expiry<br/>and review permissions"]
     J --> F
-    H -->|Tạm ngừng| K["Đình chỉ quyền"]
+    H -->|Suspension| K["Suspend access"]
     K --> G
-    H -->|Kết thúc| L["Thu hồi tài khoản, quyền, phiên/token"]
-    L --> M["Đối soát từng hệ thống<br/>và lưu bằng chứng"]
-    H -->|Chưa có| G
+    H -->|Termination| L["Revoke accounts, permissions, sessions/tokens"]
+    L --> M["Reconcile each system<br/>and retain evidence"]
+    H -->|None| G
 ~~~
 
-**Điểm dễ bị bỏ sót:** “Hợp đồng chưa hết hạn” không bảo đảm mọi quyền cấp trước đó vẫn cần thiết. Nếu nhà thầu đã ngừng tham gia dự án A nhưng tiếp tục làm dự án B, quyền A phải được đánh giá và thu hồi tại mốc thay đổi phù hợp.
+**Common oversight:** "Contract has not expired" does not guarantee all previously granted permissions are still needed. If a contractor stopped working on Project A while continuing on Project B, Project A permissions must be evaluated and revoked at the appropriate change point.
 
-### 5.1. Joiner: xác minh rồi mới mở truy cập
+### 5.1. Joiner: Verify Before Enabling Access
 
-Một trình tự onboarding có thể gồm:
+An onboarding sequence may include:
 
-1. Tiếp nhận yêu cầu từ sponsor hoặc nguồn hợp đồng có thẩm quyền; kiểm tra tình trạng hợp đồng, ngày bắt đầu và danh sách người được phép tham gia.
-2. Xác minh danh tính cá nhân theo mức độ phù hợp với tài nguyên sẽ truy cập; xử lý trường hợp tên/email trùng hoặc nhà thầu từng tham gia trước đó.
-3. Gán định danh nội bộ ổn định, liên kết với engagement và sponsor; ghi thời hạn và phạm vi được duyệt.
-4. Tạo/cập nhật tài khoản tại IdP, nhóm/role nền tảng và ứng dụng đích khi đủ điều kiện.
-5. Đảm bảo phương thức xác thực đáp ứng chính sách, chẳng hạn MFA, thiết bị/điều kiện phiên nếu cần.
-6. Kiểm tra thực tế rằng cá nhân được truy cập đúng tài nguyên, đồng thời **không** sở hữu đặc quyền ngoài yêu cầu.
-7. Thông báo đường đăng nhập chính thức, quy trình hỗ trợ và thời hạn quyền.
+1. Receive request from sponsor or authoritative contract source; check contract status, start date, and authorized personnel roster.
+2. Verify the individual's identity to a level matching the resources to be accessed; handle name/email collisions or returning contractors.
+3. Assign a stable internal identifier linked to the engagement and sponsor; record approved duration and scope.
+4. Create/update accounts in the IdP, baseline groups/roles, and target applications once prerequisites are met.
+5. Ensure authentication methods satisfy policy, such as MFA and device/session conditions if needed.
+6. Verify in practice that the individual can access the right resources while **not** holding privileges beyond requirements.
+7. Communicate official sign-in path, support process, and access expiration.
 
-Không nên cấp quyền production trước ngày hiệu lực chỉ vì hồ sơ đã nhập xong. Nếu phải chuẩn bị tài khoản trước, có thể tạo ở trạng thái **chưa được phép sử dụng tài nguyên** cho tới khi đủ điều kiện.
+Do not grant production permissions prior to the effective date merely because profile entry finished early. If pre-provisioning is needed, create the account in a state **not yet permitted to access resources** until conditions are met.
 
-### 5.2. Mover: thay đổi phạm vi mà không tích lũy quyền
+### 5.2. Mover: Changing Scope Without Accumulating Permissions
 
-Ví dụ, nhà thầu từ **dự án Migration** chuyển sang **dự án Analytics**. Cần tính lại quyền:
+For example, a contractor moves from **Project Migration** to **Project Analytics**. Permissions must be recomputed:
 
 ~~~text
-Quyền đang có:
-- đọc log của dịch vụ migration
-- ghi cấu hình môi trường migration-staging
+Current permissions:
+- read logs of migration service
+- write configuration of migration-staging environment
 
-Quyền mong muốn cho Analytics:
-- đọc báo cáo tổng hợp đã được cấp phép
-- không có quyền sửa cấu hình migration
+Desired permissions for Analytics:
+- read authorized summary reports
+- no permission to edit migration configuration
 
-Hành động:
-- thêm quyền đọc báo cáo Analytics
-- thu hồi quyền log/cấu hình Migration không còn căn cứ
-- đối soát lại nhóm, quyền trực tiếp, token và vai trò ở từng ứng dụng
+Actions:
+- add Analytics report read permission
+- revoke unjustified Migration log/configuration permissions
+- reconcile groups, direct permissions, tokens, and roles in each application
 ~~~
 
-Chỉ thêm nhóm mới mà giữ nguyên nhóm cũ tạo ra **quyền tích lũy (*permission creep*)**. Nguy cơ càng lớn khi contractor tham gia nhiều dự án liên tiếp.
+Only adding new groups while keeping old ones creates **permission creep**. This risk increases when contractors work on consecutive projects.
 
-### 5.3. Gia hạn: quyền không tự kéo dài
+### 5.3. Extension: Permissions Do Not Self-Extend
 
-Một hợp đồng được gia hạn không đồng nghĩa mọi đặc quyền nên được gia hạn. Cần kiểm tra:
+An extended contract does not mean every privilege should be extended. Check:
 
-- Hợp đồng mới đã được phê duyệt, mốc thời gian có hiệu lực và danh tính có trùng đúng người không.
-- Sponsor có còn chịu trách nhiệm và nhu cầu đã thay đổi hay chưa.
-- Vai trò, tài nguyên, mức nhạy cảm và SoD có còn phù hợp.
-- Quyền ngoại lệ/JIT, token, key hay truy cập production có cần phê duyệt lại không.
+- Whether the new contract is approved, timestamps are valid, and identity maps to the exact individual.
+- Whether the sponsor remains accountable and needs have changed.
+- Whether roles, resources, sensitivity levels, and SoD remain appropriate.
+- Whether exception/JIT access, tokens, keys, or production access require re-approval.
 
-Mô hình an toàn hơn là **gia hạn có căn cứ rõ ràng**, thay vì tự tăng thời hạn khi không có biến cố đáng tin cậy. Nếu chưa xác nhận gia hạn trước mốc hết hiệu lực, IAM cần tuân thủ chính sách thu hồi/đình chỉ đã đặt ra.
+A safer model is **explicitly justified extension**, rather than auto-extending durations without a trusted event. If an extension is not confirmed before expiry, IAM must enforce the established revocation/suspension policy.
 
-### 5.4. Leaver: chấm dứt quyền thực tế
+### 5.4. Leaver: Terminating Effective Access
 
-Khi hợp đồng kết thúc hoặc nhà thầu thôi dự án, IAM phải chủ động xử lý:
+When a contract ends or a contractor leaves a project, IAM must proactively process:
 
-1. Đánh dấu engagement/danh tính không còn đủ điều kiện ở nguồn có thẩm quyền.
-2. Vô hiệu hóa hoặc thu hồi nhóm/role ứng dụng phù hợp chính sách.
-3. Hủy hoặc cho hết hiệu lực các **phiên, access token, refresh token, khóa/API credential** mà contractor được phép sở hữu hoặc có thể sử dụng, theo cơ chế từng hệ thống.
-4. Xóa hoặc chuyển giao quyền truy cập tài liệu, kho mã, dự án cloud, ticket, vault, kết nối máy từ xa và các thư mục chia sẻ.
-5. Chuyển giao quyền sở hữu công việc/dữ liệu cần thiết cho người có thẩm quyền; bảo toàn log và bản ghi phục vụ kiểm toán theo quy định.
-6. Đối soát trạng thái sau thu hồi; xử lý các ứng dụng lỗi provisioning, tài khoản cục bộ hoặc quyền cấp trực tiếp.
+1. Mark the engagement/identity as ineligible in the authoritative source.
+2. Disable or revoke application groups/roles per policy.
+3. Invalidate or expire **sessions, access tokens, refresh tokens, and API keys/credentials** owned or usable by the contractor, according to each system's mechanisms.
+4. Remove or transfer access to documents, code repositories, cloud projects, tickets, vaults, remote access, and shared folders.
+5. Transfer ownership of necessary work/data to authorized personnel; preserve logs and records for auditing as required.
+6. Reconcile post-revocation state; handle applications with provisioning errors, local accounts, or directly granted permissions.
 
-**Phải phân biệt thu hồi quyền với xóa dữ liệu.** Việc giữ log, hồ sơ thanh toán hay nội dung công việc có thể tuân theo nghĩa vụ lưu giữ riêng. Không tự xóa chứng cứ hoặc tài sản dự án chỉ để hoàn tất offboarding.
+**Distinguish access revocation from data deletion.** Retaining logs, billing records, or work artifacts may follow separate retention obligations. Do not arbitrarily delete evidence or project assets just to complete offboarding.
 
-## 6. Phân quyền nhà thầu bằng RBAC và ABAC
+## 6. Authorizing Contractors with RBAC and ABAC
 
-**RBAC (Role-Based Access Control)** gắn tập quyền với vai trò. **ABAC (Attribute-Based Access Control)** áp các điều kiện dựa vào thuộc tính chủ thể, tài nguyên, hành động và ngữ cảnh. Đối với contractor, kết hợp cả hai thường giúp tránh cấp một vai trò quá rộng.
+**RBAC (Role-Based Access Control)** binds permission sets to roles. **ABAC (Attribute-Based Access Control)** applies conditions based on subject, resource, action, and context attributes. For contractors, combining both usually helps avoid granting an overly broad role.
 
-### 6.1. Ví dụ gói vai trò
+### 6.1. Example Role Packages
 
-| Vai trò nghiệp vụ | Quyền tối thiểu tiêu biểu | Giới hạn cần xét |
+| Business Role | Typical Least-Privilege Permissions | Constraints to Consider |
 |---|---|---|
-| `contractor_project_reader` | Đọc tài liệu của dự án được giao | Không thấy tài liệu dự án khác |
-| `contractor_dev` | Đọc/ghi mã nguồn trong repo và nhánh được phê duyệt | Không tự có quyền quản trị tổ chức Git |
-| `contractor_support` | Xem ticket và log liên quan khách hàng/dịch vụ phụ trách | Giới hạn tenant, dữ liệu nhạy cảm và thời hạn |
-| `contractor_auditor` | Đọc bằng chứng kiểm toán trong cửa sổ cho phép | Không sửa hoặc xóa bằng chứng |
-| `contractor_ops_jit` | Thực hiện thao tác vận hành nhạy cảm khi được kích hoạt tạm thời | Phê duyệt, MFA/step-up, thời hạn và log riêng |
+| `contractor_project_reader` | Read documents for assigned project | Cannot see other projects' documents |
+| `contractor_dev` | Read/write code in approved repos and branches | Does not automatically get Git org admin rights |
+| `contractor_support` | View tickets and logs for assigned customers/services | Limit tenant, sensitive data, and duration |
+| `contractor_auditor` | Read audit evidence within allowed window | Cannot modify or delete evidence |
+| `contractor_ops_jit` | Perform sensitive ops tasks when temporarily activated | Approval, MFA/step-up, duration, and dedicated logging |
 
-Tên vai trò chỉ là ví dụ thiết kế; mỗi tổ chức cần ánh xạ sang quyền thực tế ở ứng dụng và API. Không nên tạo một vai trò chung `contractor_full_access` cho mọi nhà thầu.
+Role names are design examples only; each organization must map them to actual application and API permissions. Do not create a generic `contractor_full_access` role for all contractors.
 
-### 6.2. Thuộc tính hỗ trợ ABAC
+### 6.2. Attributes Supporting ABAC
 
-Một quyết định truy cập có thể phụ thuộc vào:
+An access decision can depend on:
 
-- **Chủ thể:** `identity_type=contractor`, `engagement_status=active`, `sponsor_status=active`, `approved_projects`, `role`.
-- **Tài nguyên:** `project_id`, `classification`, `environment`, `owner`.
-- **Hành động:** `read`, `write`, `deploy`, `approve`.
-- **Ngữ cảnh:** Thời gian hiệu lực, mức xác thực phiên, trạng thái thiết bị hoặc kết quả đánh giá rủi ro theo chính sách.
+- **Subject:** `identity_type=contractor`, `engagement_status=active`, `sponsor_status=active`, `approved_projects`, `role`.
+- **Resource:** `project_id`, `classification`, `environment`, `owner`.
+- **Action:** `read`, `write`, `deploy`, `approve`.
+- **Context:** Valid timeframe, session assurance level, device posture, or policy-based risk evaluation.
 
-Ví dụ chính sách ở dạng **mã giả minh họa**, không phải policy triển khai hoàn chỉnh:
+Example policy in **illustrative pseudocode**, not a complete production policy:
 
 ~~~python
 def can_read_project_report(user, report, session, now):
-    # Thiếu dữ liệu hoặc điều kiện cần thiết => từ chối
+    # Missing data or required conditions => deny
     if user.identity_type != "contractor":
         return False
     if user.engagement_status != "active":
@@ -254,257 +254,257 @@ def can_read_project_report(user, report, session, now):
     return True
 ~~~
 
-Trong hệ thống thật cần bổ sung kiểm tra phân loại dữ liệu, xung đột quyền, khả năng thu hồi tức thời, lỗi đồng bộ và quyền kế thừa. **Thực thi phía máy chủ/API** là cần thiết: việc chỉ ẩn nút trên giao diện không ngăn được yêu cầu API trực tiếp.
+Real systems must additionally check data classification, conflicting permissions, immediate revocation capability, synchronization errors, and inherited permissions. **Server-side/API enforcement** is essential: merely hiding a UI button does not block direct API requests.
 
-### 6.3. Quyền đặc quyền và phân tách nhiệm vụ
+### 6.3. Privileged Access and Separation of Duties
 
-Nhà thầu vận hành hệ thống đôi khi cần quyền có thể làm gián đoạn dịch vụ. Khi đó có thể sử dụng:
+Contractors operating systems sometimes need permissions that can disrupt services. Controls to consider include:
 
-- **Privileged Access Management (PAM)** để kiểm soát phiên đặc quyền và chứng cứ sử dụng nếu nền tảng hỗ trợ.
-- **Just-in-Time (JIT) access**: chỉ kích hoạt quyền trong cửa sổ được duyệt, tự động hết hạn.
-- **Step-up authentication** cho thao tác rủi ro cao.
-- **Separation of Duties (SoD)**: nhà thầu không được tự cấp, tự phê duyệt và tự xác nhận việc sử dụng cùng một quyền khi chính sách cấm.
-- **Scope theo môi trường:** Quyền ở staging không tự chuyển thành quyền production.
+- **Privileged Access Management (PAM)** to control privileged sessions and usage evidence where supported.
+- **Just-in-Time (JIT) access**: activate privileges only during an approved window, expiring automatically.
+- **Step-up authentication** for high-risk operations.
+- **Separation of Duties (SoD)**: a contractor must not self-provision, self-approve, and self-certify usage of the same privilege when prohibited by policy.
+- **Environment scoping:** Staging permissions must not automatically translate into production permissions.
 
-Những biện pháp này cần dựa trên mức độ rủi ro và khả năng hệ thống, thay vì áp một quy trình giống nhau cho mọi nhu cầu.
+These measures should be calibrated to risk levels and system capabilities rather than forcing the exact same workflow on every need.
 
-## 7. IdP, SSO, SCIM và ứng dụng đích phối hợp như thế nào?
+## 7. How IdP, SSO, SCIM, and Target Applications Work Together
 
-Có ba lớp thường bị nhầm:
+Three distinct layers are often confused:
 
-1. **Xác thực (authentication):** Người đang đăng nhập có chứng minh được danh tính hay không, thường do IdP/SSO và MFA hỗ trợ.
-2. **Cấp phát (provisioning):** Đã tạo/cập nhật tài khoản, nhóm hoặc thông tin nhà thầu ở ứng dụng đích hay chưa; SCIM/API có thể hỗ trợ tự động hóa.
-3. **Ủy quyền (authorization):** Người đó có được thực hiện một hành động cụ thể trên tài nguyên cụ thể hay không, do chính sách và ứng dụng quyết định.
+1. **Authentication:** Whether the signing-in person proves their identity, typically supported by IdP/SSO and MFA.
+2. **Provisioning:** Whether the contractor's account, groups, or profile have been created/updated in the target application; SCIM/API can help automate this.
+3. **Authorization:** Whether that person is allowed to perform a specific action on a specific resource, decided by policy and the application.
 
 ~~~mermaid
 flowchart LR
-    V["VMS / nguồn hợp đồng<br/>Sponsor + ngày hiệu lực"] --> I["IAM Lifecycle<br/>Quyền mong muốn"]
-    I --> P["IdP / federation / SSO<br/>Xác thực và nhóm"]
-    I --> S["SCIM / API / quy trình thay thế<br/>Cấp phát & thu hồi"]
-    P --> A["Ứng dụng<br/>Kiểm tra quyền nghiệp vụ"]
+    V["VMS / contract source<br/>Sponsor + effective dates"] --> I["IAM Lifecycle<br/>Desired permissions"]
+    I --> P["IdP / federation / SSO<br/>Authentication and groups"]
+    I --> S["SCIM / API / alternative process<br/>Provisioning & revocation"]
+    P --> A["Application<br/>Business authorization checks"]
     S --> A
-    A --> R["Readback / đối soát<br/>Quyền thực tế"]
+    A --> R["Readback / reconciliation<br/>Actual permissions"]
     R --> I
-    I --> L["Nhật ký / bằng chứng kiểm toán"]
+    I --> L["Logs / audit evidence"]
     A --> L
 ~~~
 
-**SCIM là giao thức đồng bộ danh tính**, không phải cam kết rằng mọi ứng dụng đều hỗ trợ đầy đủ create/update/deactivate/delete, đồng bộ nhóm và thu hồi phiên. Mỗi tích hợp cần được kiểm tra khả năng và kết quả thực tế. Với federation, tổ chức nhận vẫn cần áp đặt phạm vi và thời hạn truy cập riêng.
+**SCIM is an identity synchronization protocol**, not a guarantee that every application fully supports create/update/deactivate/delete, group syncing, and session revocation. Every integration must be tested for capability and actual outcomes. With federation, the receiving organization must still enforce its own access scope and duration.
 
-### Lỗi minh họa: tài khoản đã khóa ở IdP nhưng quyền vẫn tồn tại
+### Illustrative Failure: Account Locked in IdP but Access Persists
 
-Một nhà thầu đã bị vô hiệu hóa ở IdP nhưng còn **phiên ứng dụng cũ**, **token truy cập độc lập**, **tài khoản local** hoặc **API key** do nhà thầu quản lý. Trong một số hệ thống, các đường truy cập này có thể còn hiệu lực đến khi hết hạn hoặc bị thu hồi riêng.
+A contractor was disabled in the IdP yet retains an **old application session**, **independent access token**, **local account**, or contractor-managed **API key**. In some systems, these access paths remain valid until expiration or explicit separate revocation.
 
-Vì vậy, điều kiện hoàn thành Leaver phải dựa trên **quyền truy cập thực tế không còn hiệu lực trong phạm vi cần thu hồi**, thay vì chỉ kiểm tra một cờ `disabled=true` ở IdP.
+Therefore, Leaver completion criteria must rest on **effective access no longer being valid within the revocation scope**, rather than merely checking a `disabled=true` flag in the IdP.
 
-## 8. Quản trị ngoại lệ và quyền truy cập tạm thời
+## 8. Governing Exceptions and Temporary Access
 
-Không thể dự đoán mọi nhiệm vụ bằng gói quyền chuẩn. Contractor có thể cần truy cập khẩn cấp để xử lý sự cố, kiểm thử đặc biệt hoặc đọc tập dữ liệu ngoài scope ban đầu. Ngoại lệ hợp lệ vẫn cần cấu trúc.
+Not every task can be predicted by standard role packages. A contractor may need emergency access to troubleshoot an incident, run special tests, or read a dataset outside initial scope. Valid exceptions still require structure.
 
-Một yêu cầu ngoại lệ tốt nên ghi:
+A well-formed exception request should capture:
 
-| Trường | Ví dụ | Ý nghĩa |
+| Field | Example | Meaning |
 |---|---|---|
-| Người yêu cầu và danh tính | Contractor C-1042 | Tránh quyền dùng chung vô danh |
-| Sponsor và owner dữ liệu | Quản lý dự án và chủ dữ liệu | Người chịu trách nhiệm nghiệp vụ |
-| Mục đích | Phân tích lỗi dịch vụ trong lần triển khai | Liên kết quyền với nhiệm vụ |
-| Hành động/tài nguyên | Đọc log dịch vụ X ở production | Giới hạn quyền |
-| Thời gian | Từ lúc kích hoạt đến mốc hết hạn được duyệt | Tránh ngoại lệ vĩnh viễn |
-| Điều kiện | MFA, thiết bị, kết nối và giám sát phù hợp | Giảm rủi ro |
-| Phê duyệt và bằng chứng | Quyết định, người duyệt, mã yêu cầu | Có thể kiểm toán |
-| Hoàn tất | Trạng thái thu hồi đã xác nhận | Khép kín vòng đời |
+| Requester and identity | Contractor C-1042 | Avoid anonymous shared permissions |
+| Sponsor and data owner | Project manager and data owner | Business-accountable parties |
+| Purpose | Analyze service error during release | Tie access to a task |
+| Action/resource | Read production logs of service X | Bound permissions |
+| Timeframe | From activation to approved expiry | Prevent permanent exceptions |
+| Conditions | Appropriate MFA, device, connection, and monitoring | Reduce risk |
+| Approval and evidence | Decision, approver, request ID | Auditable |
+| Closure | Confirmed revocation status | Close the lifecycle |
 
-Đối với trường hợp khẩn cấp, tổ chức có thể đặt quy trình phê duyệt nhanh hơn nhưng vẫn phải có **nhật ký, owner, giới hạn thời gian và bước hậu kiểm**. Không biến trường hợp khẩn cấp thành lý do duy trì quyền admin sau sự cố.
+For emergencies, the organization may establish a faster approval workflow, yet must still require **logging, an owner, time limits, and post-incident review**. Do not turn emergencies into an excuse to keep admin permissions after an incident ends.
 
-## 9. Nhận diện và xử lý quyền truy cập tồn dư
+## 9. Identifying and Remediating Residual Access
 
-**Residual access** là quyền vẫn tồn tại dù không còn căn cứ hợp lệ từ hợp đồng, dự án, vai trò hoặc chính sách. Với contractor, rủi ro này đáng chú ý vì các thay đổi hợp đồng và nhà cung cấp có thể diễn ra ngoài hệ thống nhân sự chính.
+**Residual access** is access that persists without a valid basis from a contract, project, role, or policy. For contractors, this risk is heightened because contract and vendor changes can occur outside the core HR system.
 
-Những nguồn tạo quyền tồn dư thường gặp:
+Common sources of residual access:
 
-| Nguồn sai lệch | Ví dụ | Kiểm soát khắc phục |
+| Source of Drift | Example | Corrective Control |
 |---|---|---|
-| Không quản lý ngày hết hạn | Nhà thầu kết thúc hợp đồng nhưng tài khoản vẫn active | Expiry bắt buộc và tác vụ thu hồi theo nguồn có thẩm quyền |
-| Gia hạn vô điều kiện | Gia hạn hợp đồng kéo dài cả quyền admin cũ | Rà soát scope và phê duyệt lại quyền nhạy cảm |
-| Chuyển dự án chỉ thêm quyền | Quyền repo/dữ liệu dự án A vẫn giữ khi sang B | Tính lại tập quyền mong muốn, thu hồi quyền cũ |
-| Cấp quyền trực tiếp ngoài IAM | Owner tài liệu chia sẻ trực tiếp cho email cá nhân | Kiểm kê quyền trực tiếp và quy tắc chia sẻ |
-| Nhóm lồng nhau và vai trò kế thừa | Xóa một nhóm nhưng quyền vẫn đến từ nhóm khác | Phân tích nguồn quyền hiệu dụng |
-| SCIM/API lỗi một phần | IdP đã cập nhật, ứng dụng chưa xử lý | Theo dõi lỗi, retry có kiểm soát, readback |
-| Phiên/token còn hiệu lực | Ứng dụng không hủy phiên khi tài khoản mất quyền | Xác định cơ chế chặn/thu hồi phiên-token từng đích |
-| Tài khoản dịch vụ bị dùng chung | Nhà thầu biết secret vẫn còn hoạt động | Kiểm kê, chuyển ownership, xoay vòng/thu hồi secret theo mức độ phơi lộ |
-| Không còn sponsor | Quản lý dự án nghỉ việc, không ai tái chứng nhận | Quy trình chuyển sponsor, escalation và xử lý quyền thiếu owner |
-| Tái gia nhập dùng lại quyền cũ | Hợp đồng mới nhưng vai trò cũ tự khôi phục | Tính quyền theo engagement mới |
+| Unmanaged expiration dates | Contractor ends contract yet account stays active | Mandatory expiry and revocation jobs driven by authoritative source |
+| Unconditional extensions | Extending contract also extends old admin rights | Re-evaluate scope and re-approve sensitive access |
+| Project transfer only adds access | Project A repo/data rights kept after moving to B | Recompute desired permission set, revoke old rights |
+| Direct grants outside IAM | Document owner shares directly with personal email | Inventory direct permissions and sharing rules |
+| Nested groups and inherited roles | Removing one group leaves access via another group | Analyze sources of effective permissions |
+| Partial SCIM/API failures | IdP updated, application did not process | Track failures, controlled retries, readback |
+| Lingering sessions/tokens | App does not terminate sessions on account loss | Identify per-target session/token blocking/revocation mechanisms |
+| Shared service accounts | Contractor still knows active secret | Inventory, transfer ownership, rotate/revoke secrets per exposure |
+| Missing sponsor | Project manager left, nobody recertifies | Sponsor transfer workflow, escalation, and unowned-access handling |
+| Rehire reuses old rights | New contract auto-restores previous roles | Compute permissions from new engagement |
 
-**Nguyên tắc đối soát:** So sánh tập quyền **mong muốn** theo chính sách với quyền **hiệu dụng** trên từng ứng dụng. Cần tính đến các nguồn cấp quyền hợp lệ đồng thời: role, nhóm, cấp trực tiếp, chia sẻ tài nguyên và ngoại lệ. Chỉ xóa một nhóm không đủ để khẳng định một quyền đã biến mất.
+**Reconciliation principle:** Compare **desired** permissions per policy against **effective** permissions in each application. Account for all concurrent valid grant sources: roles, groups, direct grants, resource shares, and exceptions. Removing a single group is insufficient to prove a permission has disappeared.
 
-### Đối soát tập quyền minh họa
+### Illustrative Permission Reconciliation
 
 ~~~text
 Contractor: C-1042
-Engagement: Project-A (đã kết thúc)
+Engagement: Project-A (ended)
 
-Quyền mong muốn: {}
-Quyền thực tế:
+Desired permissions: {}
+Actual permissions:
     git/project-A/read
     cloud/staging/deploy
     docs/project-A/read
 
-Sai lệch cần xử lý:
+Discrepancies to remediate:
     git/project-A/read
     cloud/staging/deploy
     docs/project-A/read
 
-Sau thu hồi:
-    readback ứng dụng + kiểm tra đường truy cập liên quan
-    lưu trạng thái COMPLETED khi mọi hạng mục bắt buộc đều đã xác minh
+Post-revocation:
+    application readback + verify related access paths
+    record COMPLETED status only when all mandatory items are verified
 ~~~
 
-Nếu nhà thầu có **hợp đồng thứ hai còn hiệu lực**, không nên xóa máy móc mọi tài khoản/quyền. Phải xác định chính xác **quyền nào còn được quan hệ nào bảo trợ**, rồi thu hồi các quyền không còn căn cứ. Đây là lý do nên tách **identity**, **engagement** và **entitlement** trong mô hình dữ liệu.
+If the contractor has a **second active engagement**, do not mechanically delete all accounts/permissions. Accurately determine **which permissions are still sponsored by which relationship**, and revoke only those lacking justification. This is why **identity**, **engagement**, and **entitlement** should be separated in the data model.
 
-## 10. Kiểm toán, rà soát và chứng nhận lại quyền
+## 10. Auditing, Review, and Access Recertification
 
-Với contractor, việc kiểm toán nên trả lời được:
+For contractors, auditing should be able to answer:
 
-- **Ai** là cá nhân đứng sau yêu cầu, tài khoản hay phiên đã sử dụng?
-- **Vì sao** người đó được truy cập? Hợp đồng, dự án và sponsor nào là căn cứ?
-- **Quyền gì** đã được phê duyệt và có hiệu lực tại thời điểm nào?
-- **Ai duyệt**, áp dụng chính sách nào, có ngoại lệ hay xung đột SoD không?
-- **Khi nào** quyền thay đổi/hết hạn, và kết quả thu hồi ở từng ứng dụng thế nào?
-- **Có còn lối truy cập khác** qua tài khoản local, nhóm kế thừa, chia sẻ trực tiếp, token hoặc key không?
+- **Who** is the individual behind the request, and which account or session was used?
+- **Why** did that person have access? Which contract, project, and sponsor formed the basis?
+- **What permissions** were approved and effective at what time?
+- **Who approved** them, which policy applied, and were there exceptions or SoD conflicts?
+- **When** did access change/expire, and what were revocation outcomes in each application?
+- **Are other access paths left** via local accounts, inherited groups, direct shares, tokens, or keys?
 
-### 10.1. Access review cần đủ ngữ cảnh
+### 10.1. Access Reviews Need Sufficient Context
 
-Một màn hình rà soát quyền nhà thầu nên cung cấp ít nhất:
+A contractor access review screen should provide at least:
 
-| Thông tin | Vì sao cần |
+| Information | Why Needed |
 |---|---|
-| Danh tính, tổ chức cung cấp, engagement | Phân biệt đúng người và đúng hợp đồng |
-| Sponsor/owner hiện hành | Xác định người chịu trách nhiệm xác nhận |
-| Trạng thái và ngày kết thúc | Phát hiện quyền đã quá hạn |
-| Ứng dụng, vai trò, quyền hiệu dụng | Biết phạm vi thực sự được truy cập |
-| Nguồn cấp và lý do quyền | Phân biệt role chuẩn, cấp trực tiếp và ngoại lệ |
-| Thời điểm sử dụng gần nhất nếu đáng tin cậy | Hỗ trợ đánh giá quyền không còn cần thiết |
-| Quyền nhạy cảm, môi trường và SoD | Ưu tiên xem xét rủi ro cao |
-| Quyết định giữ/sửa/thu hồi và bằng chứng kết quả | Kiểm chứng hành động sau review |
+| Identity, vendor organization, engagement | Distinguish the right person and right contract |
+| Current sponsor/owner | Identify the person accountable for certifying |
+| Status and end date | Spot already-expired permissions |
+| Application, role, effective permissions | Know the actual accessible scope |
+| Grant source and justification | Distinguish standard roles, direct grants, and exceptions |
+| Last used timestamp if reliable | Help evaluate unneeded permissions |
+| Sensitive rights, environment, and SoD | Prioritize high-risk review |
+| Keep/modify/revoke decision and outcome evidence | Verify post-review actions |
 
-Một lượt “approve tất cả” không có bằng chứng về nhu cầu hiện tại không chứng minh quyền đã đúng. Sponsor phải có khả năng **từ chối, yêu cầu thu hồi, thay đổi hạn** và theo dõi quyết định đã được thực thi.
+A blanket "approve all" click without evidence of current need does not prove access is right. Sponsors must be able to **deny, request revocation, modify expiration**, and track that decisions were executed.
 
-### 10.2. Các chỉ số có ích
+### 10.2. Useful Metrics
 
-| Chỉ số | Cách hiểu | Lưu ý |
+| Metric | Interpretation | Notes |
 |---|---|---|
-| Tỷ lệ contractor có sponsor hợp lệ | Số contractor đang hoạt động có owner / tổng số contractor đang hoạt động | Owner phải là người thực sự chịu trách nhiệm |
-| Tỷ lệ engagement có hạn rõ ràng | Số engagement có start/end được xác nhận / tổng số engagement | Hạn tài khoản không được vượt căn cứ hợp lệ |
-| Thời gian cấp quyền hợp lệ | Từ mốc được phép cấp đến lúc quyền dùng được | Đo cả ứng dụng, không chỉ IdP |
-| Thời gian thu hồi sau Leaver | Từ mốc yêu cầu thu hồi đến lúc quyền thực tế không còn hiệu lực | Định nghĩa rõ phạm vi session/token/local account |
-| Số quyền quá hạn/tồn dư | Entitlement không có engagement/chính sách hợp lệ | Xét quyền kế thừa và ngoại lệ |
-| Tỷ lệ lỗi đồng bộ được xử lý | Sự kiện SCIM/API lỗi có readback khắc phục / tổng sự kiện lỗi | Không coi gửi lệnh là đã thành công |
-| Tỷ lệ access review có hành động hoàn tất | Quyền đã giữ/sửa/thu hồi và xác minh / quyền đến kỳ | Tách quyết định và triển khai |
+| Rate of contractors with valid sponsor | Active contractors with owner / total active contractors | Owner must be genuinely accountable |
+| Rate of engagements with explicit end date | Engagements with confirmed start/end / total engagements | Account expiry must not exceed valid basis |
+| Valid access provisioning time | From eligible-to-grant time to usable access | Measure applications too, not just IdP |
+| Leaver revocation time | From revocation request to effective access blocked | Clearly define scope of sessions/tokens/local accounts |
+| Overdue/residual permissions count | Entitlements lacking valid engagement/policy | Include inherited rights and exceptions |
+| Sync error remediation rate | Failed SCIM/API events resolved with readback / total errors | Do not equate sending a command with success |
+| Access review completion with action | Permissions kept/modified/revoked and verified / permissions due | Separate decision from implementation |
 
-Không có một ngưỡng SLA chung phù hợp cho mọi môi trường. Độ khẩn cấp thu hồi phụ thuộc vào chính sách, mức nhạy cảm và rủi ro; tuy nhiên, phải có **mốc kiểm soát rõ ràng, đo được và được giám sát**.
+No single SLA threshold fits every environment. Revocation urgency depends on policy, sensitivity, and risk; however, there must be **explicit, measurable, and monitored control targets**.
 
-## 11. Tình huống thực tế: contractor vận hành nền tảng trong sáu tuần
+## 11. Real-World Scenario: Infrastructure Operations Contractor for Six Weeks
 
-**Bối cảnh:** Một chuyên gia ngoài tên An được thuê hỗ trợ tối ưu hạ tầng cho dự án Orion trong sáu tuần. Sponsor là quản lý vận hành nội bộ. An cần xem log và dashboard của môi trường staging, có thể cần thao tác restart một dịch vụ production nếu phát sinh sự cố và được phê duyệt.
+**Context:** An external specialist named An is hired to support infrastructure optimization for Project Orion for six weeks. The sponsor is an internal operations manager. An needs to view logs and dashboards in the staging environment and may need to restart a production service if an incident occurs and approval is granted.
 
-### Thiết kế không phù hợp
+### Unsuitable Design
 
-- Cấp một tài khoản admin chung cho mọi nhà thầu trong dự án.
-- Gán quyền quản trị production ngay từ ngày đầu để “đỡ xin lại”.
-- Không ghi sponsor hoặc ngày hết hạn của quyền.
-- Đăng nhập SSO thành công thì coi như đủ an toàn, không kiểm tra role trong ứng dụng.
-- Kết thúc dự án chỉ vô hiệu hóa tài khoản ở IdP, bỏ sót quyền chia sẻ log, token và phiên ứng dụng.
+- Provision a shared admin account for all contractors on the project.
+- Grant production admin rights from day one to "avoid asking again."
+- Omit recording a sponsor or permission expiration date.
+- Treat successful SSO login as sufficient security without checking application roles.
+- At project end, only disable the IdP account while overlooking log shares, tokens, and application sessions.
 
-Hậu quả là khó truy vết ai đã thao tác, đặc quyền được giữ quá lâu và có thể tồn tại các đường truy cập ngoài quy trình thu hồi.
+Consequences include lost individual accountability, overly long privilege retention, and access paths outside revocation workflows.
 
-### Thiết kế phù hợp hơn
+### Better Design
 
-**Bước 1 – Xác minh:** Nhận yêu cầu từ nguồn hợp đồng có thẩm quyền, xác nhận An là đúng cá nhân, sponsor và cửa sổ sáu tuần.
+**Step 1 – Verification:** Receive request from authoritative contract source; confirm An is the right individual, the sponsor, and the six-week window.
 
-**Bước 2 – Thiết lập danh tính:** Tạo hoặc liên kết danh tính riêng cho An, dùng SSO/federation và cơ chế MFA phù hợp; gắn engagement `Orion-Operations` với ngày hết hạn.
+**Step 2 – Identity setup:** Create or link an individual identity for An using SSO/federation and appropriate MFA; attach the `Orion-Operations` engagement with an expiration date.
 
-**Bước 3 – Cấp quyền nền tảng:** Gán quyền **đọc log/dashboard staging của Orion**. Không cho đọc dữ liệu dự án khác và không mặc định có quyền restart production.
+**Step 3 – Baseline access:** Grant permission to **read Orion staging logs/dashboards**. Do not allow reading other projects' data and do not grant production restart rights by default.
 
-**Bước 4 – Quyền nhạy cảm:** Khi có sự cố, An yêu cầu quyền restart đúng dịch vụ với mục đích, cửa sổ thời gian ngắn và phê duyệt của người có thẩm quyền. Dùng JIT/PAM nếu có và kiểm tra hành động ở ứng dụng/API.
+**Step 4 – Sensitive access:** During an incident, An requests restart permission for the specific service with justification, a short time window, and authorized approval. Use JIT/PAM if available and audit actions at the application/API.
 
-**Bước 5 – Đối soát:** IAM kiểm tra quyền hiện có, quyền mới được cấp, thông tin phiên/token và kết quả ở từng ứng dụng; ghi vết thao tác.
+**Step 5 – Reconciliation:** IAM verifies existing permissions, newly granted permissions, session/token info, and outcomes in each application; records action trails.
 
-**Bước 6 – Mover/Extension:** Nếu An chuyển sang dự án khác hoặc hợp đồng gia hạn, sponsor phải xác nhận lại quyền, thời hạn và mọi ngoại lệ. Quyền Orion không tự đi theo hợp đồng mới.
+**Step 6 – Mover/Extension:** If An moves to another project or extends the contract, the sponsor must reconfirm permissions, duration, and any exceptions. Orion permissions do not automatically follow into the new contract.
 
-**Bước 7 – Leaver:** Khi sáu tuần kết thúc, hệ thống thu hồi các quyền thuộc engagement Orion, chặn phiên và credential cần thiết, chuyển giao công việc rồi xác minh ở ứng dụng đích. Nếu An còn engagement khác hợp lệ, giữ riêng các quyền thực sự thuộc engagement ấy.
+**Step 7 – Leaver:** When six weeks end, the system revokes permissions tied to the Orion engagement, blocks necessary sessions and credentials, hands over work, and verifies at target applications. If An holds another valid engagement, preserve only the permissions genuinely belonging to that engagement.
 
-**Điểm kiểm tra quan trọng:** Không thể kết luận an toàn chỉ vì An không còn đăng nhập mới qua IdP. IAM phải kiểm tra các quyền và đường truy cập khác có thể vẫn hoạt động.
+**Critical checkpoint:** Safety cannot be concluded merely because An can no longer initiate new logins via the IdP. IAM must inspect other permissions and access paths that might still remain active.
 
-## 12. Những quyết định thiết kế thường gây tranh luận
+## 12. Commonly Debated Design Decisions
 
-### Có bắt buộc mọi contractor dùng tài khoản nội bộ không?
+### Must Every Contractor Use an Internal Account?
 
-Không nhất thiết. **Federation** có thể phù hợp khi có cơ chế tin cậy và các điều kiện xác thực, quản trị, thu hồi đáp ứng yêu cầu. Tài khoản nội bộ có thể phù hợp khi tổ chức cần quyền kiểm soát trực tiếp hoặc đối tác không đáp ứng điều kiện. Dù chọn cách nào, **authorization và thời hạn hợp đồng** vẫn thuộc trách nhiệm hệ thống nhận truy cập.
+Not necessarily. **Federation** can fit when trust mechanisms and authentication, governance, and revocation conditions meet requirements. Internal accounts can fit when the organization needs direct control or the partner fails to meet requirements. Either way, **authorization and contract duration** remain the responsibility of the access-receiving system.
 
-### Có nên xóa ngay toàn bộ danh tính khi hợp đồng kết thúc?
+### Should All Identities Be Deleted Immediately When a Contract Ends?
 
-Cần **thu hồi truy cập kịp thời** theo chính sách. Việc xóa hẳn bản ghi danh tính, dữ liệu giao dịch hoặc log có thể bị ràng buộc bởi quy định lưu giữ, điều tra và kiểm toán. Có thể giữ hồ sơ cần thiết ở trạng thái không còn truy cập, với bảo vệ dữ liệu phù hợp.
+Access must be **revoked on time** per policy. Permanently deleting identity records, transaction data, or logs may be constrained by retention, investigation, and audit rules. Necessary records can be kept in a no-access state with appropriate data protection.
 
-### Một người ký nhiều hợp đồng thì nên có bao nhiêu danh tính?
+### If One Person Signs Multiple Contracts, How Many Identities Should They Have?
 
-Nên thiết kế để có thể **liên kết các engagement với đúng cá nhân** mà vẫn truy vết rõ từng quyền. Không suy luận người là cùng một chỉ từ email hiển thị; các hệ thống liên kết nên dựa trên định danh và bằng chứng đáng tin cậy. Một danh tính có thể phục vụ nhiều engagement, nhưng quyền và ngày hết hạn cần gắn với từng căn cứ. Thiết kế cụ thể tùy kiến trúc IdP và chính sách tổ chức.
+Design so that **engagements link to the right individual** while still tracing each permission clearly. Do not infer two records are the same person solely from display email; linked systems should rely on trusted identifiers and evidence. One identity can serve multiple engagements, provided permissions and expiration dates bind to each basis. Specific design depends on IdP architecture and organizational policy.
 
-### Nhà thầu có thể dùng tài khoản dịch vụ để chạy tác vụ không?
+### Can Contractors Use Service Accounts to Run Jobs?
 
-Có thể được giao trách nhiệm đối với một **service account** của hệ thống, nhưng không nên đồng nhất tài khoản dịch vụ với danh tính cá nhân. Tài khoản máy cần owner kỹ thuật, quyền tối thiểu, quản lý credential và kiểm toán riêng. Khi nhà thầu rời đi, phải rà soát khả năng họ còn biết, sở hữu hoặc sử dụng bí mật/token liên quan; xoay vòng hoặc thu hồi khi chính sách và rủi ro yêu cầu.
+They may be assigned responsibility for a system's **service account**, yet a service account must never be conflated with a personal identity. Machine accounts need a technical owner, least privilege, credential management, and dedicated auditing. When a contractor departs, review whether they knew, held, or used related secrets/tokens; rotate or revoke when policy and risk require.
 
-## 13. Bài tập tự kiểm tra
+## 13. Self-Check Exercises
 
-### Tình huống A: Nhà thầu chuyển dự án
+### Scenario A: Contractor Transfers Projects
 
-Công ty đối tác cử Bình làm dự án A trong hai tháng. Sau một tháng, Bình được chuyển sang dự án B. Tài khoản Bình vẫn active, có quyền đọc kho mã của A và được bổ sung quyền sửa kho mã của B.
+A partner firm assigns Binh to Project A for two months. After one month, Binh moves to Project B. Binh's account remains active, retains read access to Project A's code repo, and gains write access to Project B's code repo.
 
-**Câu hỏi:** Vì sao đây là một dấu hiệu cần điều tra? IAM cần làm gì?
+**Question:** Why is this a signal requiring investigation? What must IAM do?
 
-**Gợi ý:** Phải xác định engagement A đã kết thúc hay còn nhiệm vụ hợp lệ, rồi **thu hồi quyền A không còn căn cứ**. Không nên suy ra rằng tài khoản còn active thì mọi quyền cũ đều hợp lệ. Cần kiểm tra nhóm, quyền trực tiếp, quyền kế thừa, repo và token, sau đó đối soát.
+**Hint:** Determine whether engagement A has ended or still has valid duties, then **revoke unjustified Project A permissions**. Do not assume an active account makes all old permissions valid. Check groups, direct permissions, inherited permissions, repos, and tokens, then reconcile.
 
-### Tình huống B: Hợp đồng hết hạn nhưng SSO vẫn có phiên
+### Scenario B: Contract Expires but SSO Still Has an Active Session
 
-Hà là chuyên gia kiểm thử bên ngoài. Hợp đồng kết thúc vào thứ Sáu. Thứ Hai, tài khoản tại IdP đã bị disable, nhưng Hà vẫn có thể dùng một phiên đang mở trong công cụ quản lý dự án.
+Ha is an external QA specialist. Her contract ends on Friday. On Monday, her IdP account is disabled, yet Ha can still use an open session in the project management tool.
 
-**Câu hỏi:** Quy trình Leaver đã hoàn tất chưa? Cần khắc phục ở đâu?
+**Question:** Is the Leaver process complete? Where must fixes occur?
 
-**Gợi ý:** Chưa thể coi là hoàn tất nếu đường truy cập cần thu hồi vẫn hoạt động. Cần kiểm tra ứng dụng quản lý dự án, phiên và token của ứng dụng, khả năng thu hồi phiên hoặc chặn truy cập ở tầng ứng dụng, quyền cục bộ và bằng chứng readback.
+**Hint:** It cannot be considered complete while access paths requiring revocation still work. Inspect the project management application, its sessions and tokens, application-layer session revocation or access blocking capabilities, local permissions, and readback evidence.
 
-### Tình huống C: Nhà thầu giữ tài khoản máy
+### Scenario C: Contractor Holds a Machine Account
 
-Một contractor từng quản trị pipeline CI/CD bằng secret được lưu trong cấu hình dự án. Hợp đồng kết thúc nhưng pipeline vẫn chạy bình thường.
+A contractor previously managed a CI/CD pipeline using a secret stored in project configuration. The contract ended, yet the pipeline continues running normally.
 
-**Câu hỏi:** Có cần xóa ngay service account không? Rủi ro nào còn lại?
+**Question:** Should the service account be deleted immediately? What risks remain?
 
-**Gợi ý:** Không nên xóa tùy tiện nếu tài khoản là một phụ thuộc sản xuất hợp lệ. Cần chuyển ownership, xác định nhà thầu có biết/kiểm soát secret nào, xoay vòng hoặc thu hồi secret theo rủi ro, rà soát quyền và nhật ký truy cập. Danh tính máy tiếp tục tồn tại chỉ khi có chủ sở hữu và mục đích hợp lệ.
+**Hint:** Do not delete arbitrarily if the account is a valid production dependency. Transfer ownership, identify which secrets the contractor knew/controlled, rotate or revoke secrets per risk, and review permissions and access logs. A machine identity should continue existing only with a valid owner and purpose.
 
-### Câu hỏi củng cố
+### Consolidation Questions
 
-1. Sponsor khác người phê duyệt quyền truy cập như thế nào?
-2. Tại sao SCIM đã cập nhật thành công vẫn chưa chắc ứng dụng chặn được mọi phiên cũ?
-3. Contractor đã gia hạn hợp đồng có được tự gia hạn toàn bộ quyền admin không?
-4. Thế nào là quyền tồn dư khi một người có hai engagement đang hoạt động?
-5. Những bằng chứng tối thiểu nào cho thấy quy trình Leaver đã hoàn tất?
+1. How does a sponsor differ from an access approver?
+2. Why might a successful SCIM update still fail to block all old sessions in an application?
+3. Should a contractor whose contract was extended automatically retain all admin permissions?
+4. What constitutes residual access when a person has two active engagements?
+5. What minimum evidence shows that the Leaver process is complete?
 
-Hãy giải thích câu trả lời dựa trên **căn cứ cấp quyền, trạng thái thực tế tại hệ thống và phạm vi từng engagement**.
+Explain your answers based on **provisioning basis, actual system state, and per-engagement scope**.
 
-## 14. Checklist triển khai quản lý Contractor trong IAM
+## 14. Implementation Checklist for Managing Contractors in IAM
 
-Trước khi cấp hoặc duy trì quyền cho một nhà thầu, cần xác minh:
+Before granting or maintaining permissions for a contractor, verify:
 
-- [ ] **Danh tính:** Đúng cá nhân, có cách liên kết định danh đáng tin cậy và không dùng tài khoản chung.
-- [ ] **Căn cứ:** Có hợp đồng/nhiệm vụ hợp lệ từ nguồn có thẩm quyền, dự án và mục đích rõ ràng.
-- [ ] **Owner:** Có sponsor còn trách nhiệm, chủ sở hữu dữ liệu và đường escalation.
-- [ ] **Thời gian:** Ngày bắt đầu/kết thúc được định nghĩa; gia hạn phải được phê duyệt và kiểm tra lại.
-- [ ] **Phân quyền:** Chỉ có hành động, tài nguyên, môi trường và dữ liệu phục vụ nhiệm vụ; RBAC/ABAC/SoD áp dụng phù hợp.
-- [ ] **Xác thực:** IdP/SSO hoặc tài khoản được quản lý, MFA và chính sách phiên đáp ứng yêu cầu.
-- [ ] **Provisioning:** SCIM/API hoặc quy trình thay thế được theo dõi; quyền thực tế được đọc lại.
-- [ ] **Thay đổi:** Chuyển dự án/sponsor sẽ tính lại cả quyền cần cấp và quyền cần thu hồi.
-- [ ] **Đặc quyền:** Quyền nhạy cảm có phê duyệt, thời hạn và ghi vết; ưu tiên JIT/PAM khi phù hợp.
-- [ ] **Offboarding:** Thu hồi tài khoản, nhóm, quyền trực tiếp, truy cập chia sẻ, phiên, token và credential liên quan.
-- [ ] **Danh tính máy:** Tài khoản dịch vụ nhà thầu từng vận hành có owner mới, quyền phù hợp và credential được xử lý.
-- [ ] **Kiểm toán:** Có bằng chứng về biến cố JML, người duyệt, trạng thái từng ứng dụng, kết quả đối soát và quyền tồn dư.
-- [ ] **Rà soát:** Định kỳ xác nhận engagement, sponsor và các entitlement nhạy cảm vẫn còn cần thiết.
+- [ ] **Identity:** Right individual, reliable identity linking, and no shared accounts.
+- [ ] **Basis:** Valid contract/engagement from an authoritative source, clear project and purpose.
+- [ ] **Owner:** Active sponsor, data owner, and escalation path.
+- [ ] **Timeframe:** Start/end dates defined; extensions must be approved and re-verified.
+- [ ] **Authorization:** Only actions, resources, environments, and data serving the engagement; RBAC/ABAC/SoD applied appropriately.
+- [ ] **Authentication:** IdP/SSO or managed account, MFA, and session policies meet requirements.
+- [ ] **Provisioning:** SCIM/API or alternative process tracked; actual permissions read back.
+- [ ] **Changes:** Switching project/sponsor recomputes both permissions to grant and permissions to revoke.
+- [ ] **Privileges:** Sensitive access has approval, duration, and audit trail; prefer JIT/PAM when appropriate.
+- [ ] **Offboarding:** Revoke accounts, groups, direct permissions, shared access, sessions, tokens, and related credentials.
+- [ ] **Machine identities:** Service accounts previously operated by the contractor have a new owner, appropriate permissions, and handled credentials.
+- [ ] **Auditing:** Evidence of JML events, approvers, per-application state, reconciliation results, and residual access.
+- [ ] **Reviews:** Periodically certify that engagements, sponsors, and sensitive entitlements remain needed.
 
-**Ghi nhớ:** Contractor trong IAM không chỉ là “một tài khoản ngoài công ty”. Đó là **một danh tính con người gắn với quan hệ công việc có thể thay đổi hoặc chấm dứt**, được quản trị bằng **nguồn xác thực đáng tin, sponsor, phạm vi quyền, thời hạn và bằng chứng thu hồi**. Thiết kế đúng vòng đời Joiner–Mover–Leaver, phối hợp IdP/SSO/SCIM với RBAC/ABAC và đối soát quyền hiệu dụng là nền tảng để giảm **quyền truy cập tồn dư** mà vẫn giúp nhà thầu làm việc đúng nhiệm vụ.
+**Key Takeaway:** A Contractor in IAM is not just "an account outside the company." It is **a human identity tied to a work relationship that can change or end**, governed through **trusted verification sources, a sponsor, permission scope, time limits, and revocation evidence**. Properly designing the Joiner–Mover–Leaver lifecycle, coordinating IdP/SSO/SCIM with RBAC/ABAC, and reconciling effective permissions form the foundation for reducing **residual access permissions** while enabling contractors to do their legitimate work.

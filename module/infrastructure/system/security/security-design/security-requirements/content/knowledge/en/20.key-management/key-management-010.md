@@ -1,187 +1,187 @@
 # Key destruction
 
-## 1. Hủy khóa là kết thúc một khả năng mật mã
+## 1. Key destruction is ending a cryptographic capability
 
-Key destruction là việc làm cho key material không còn sử dụng hoặc khôi phục được trong phạm vi và theo mức bảo đảm đã xác định. Nó là một bước của vòng đời khóa, có thể phục vụ việc kết thúc sử dụng, giảm rủi ro hoặc làm dữ liệu mã hóa không còn khả năng được giải mã theo mô hình đã chọn.
+Key destruction is rendering key material unusable or unrecoverable within a defined scope and assurance level. It is a lifecycle step that may serve end-of-use retirement, risk reduction, or making encrypted data unreadable under a chosen model.
 
-Một thao tác mang tên delete không tự chứng minh mục tiêu đó đã đạt. Nó có thể chỉ xóa alias, xóa một tài nguyên quản lý, đặt lịch, vô hiệu hóa quyền sử dụng hoặc xóa một bản sao trong khi bản khác còn tồn tại.
+An operation named `delete` does not prove that objective was reached. It may merely delete an alias, delete a management resource, schedule deletion, disable usage permissions, or delete one copy while another remains.
 
-Trong thiết kế yêu cầu bảo mật, câu “xóa khóa khi không cần nữa” cần được chuyển thành nghĩa vụ cụ thể: khóa và phiên bản nào, dữ liệu nào phụ thuộc, bản sao nào còn giữ khả năng sử dụng, ai được quyết định và bằng chứng nào cho thấy quy trình đã hoàn tất.
+In security requirements design, saying "delete keys when no longer needed" must translate into concrete obligations: which key and version, which dependent data, which copies still retain usability, who decides, and what evidence proves the procedure completed.
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt destruction với rotation, retirement, revoke, disable và xóa metadata.
-- Xác định phạm vi key material, DEK, KEK, replica, backup và các bản sao rõ.
-- Đánh giá điều kiện cần để tuyên bố cryptographic erasure trong một phạm vi dữ liệu.
-- Thiết kế quy trình chuẩn bị, phê duyệt, chờ, thực hiện và xác minh.
-- Viết yêu cầu bảo mật cùng tiêu chí nghiệm thu mà không nhầm lỗi truy cập với bằng chứng khóa đã bị hủy.
+- Distinguish destruction from rotation, retirement, revocation, disabling, and deleting metadata.
+- Scope key material, DEKs, KEKs, replicas, backups, and plaintext copies.
+- Evaluate conditions required to claim cryptographic erasure across a data scope.
+- Design workflows for preparation, approval, waiting periods, execution, and verification.
+- Write security requirements and acceptance criteria without confusing access errors with proof a key was destroyed.
 
-## 2. Các hành động có tên gần nhau nhưng ý nghĩa khác nhau
+## 2. Similarly named actions with distinct meanings
 
-| Hành động | Mục tiêu điển hình | Điều không tự chứng minh |
+| Action | Typical goal | What it does not prove automatically |
 | --- | --- | --- |
-| Retirement | Ngừng dùng khóa cho tác vụ mới theo policy | Dữ liệu cũ đã không thể giải mã |
-| Rotation | Chuyển sang material hoặc phiên bản mới theo cơ chế | Khóa cũ đã bị hủy hoặc mọi bản mã đã được di chuyển |
-| Revoke quyền | Ngăn một chủ thể sử dụng khóa theo quyền hiện hành | Xóa material hoặc DEK đã cấp cho chủ thể đó |
-| Disable | Chặn sử dụng theo trạng thái của nền tảng | Không thể enable hoặc phục hồi theo cơ chế |
-| Schedule destruction | Đưa vào tiến trình hủy sau điều kiện hoặc thời gian chờ | Material đã bị hủy ngay lúc yêu cầu được chấp nhận |
-| Destroy material | Hủy material trong ranh giới thực hiện | Mọi bản sao bên ngoài ranh giới cũng đã biến mất |
-| Delete alias hoặc metadata | Gỡ định danh hoặc thông tin quản lý | Không còn đường dùng material thực tế |
+| Retirement | Stop using key for new tasks per policy | Old data can no longer be decrypted |
+| Rotation | Switch to new material or version per mechanism | Old key was destroyed or all ciphertexts migrated |
+| Revoke permissions | Block a principal from using the key under current rights | Erased material or DEKs issued to that principal |
+| Disable | Block usage per platform state | Cannot be re-enabled or recovered per mechanism |
+| Schedule destruction | Enter destruction queue after conditions or wait window | Material destroyed immediately when request accepted |
+| Destroy material | Destroy material inside execution boundary | All copies outside the boundary vanished too |
+| Delete alias or metadata | Remove identifier or management info | No actual paths to use material remain |
 
-Tên trạng thái và API phụ thuộc sản phẩm. Quy trình phải ánh xạ mục tiêu của tổ chức tới ý nghĩa thật của cơ chế đang dùng, thay vì suy ra từ nhãn trên giao diện.
+State names and APIs depend on the product. Procedures must map organizational goals to the real semantics of the mechanism in use rather than inferring from UI labels.
 
-### 2.1. Không sử dụng được không đồng nghĩa đã hủy
+### 2.1. Unusable does not equate to destroyed
 
-Một thao tác giải mã có thể thất bại vì thiếu quyền, lỗi mạng, sai context, khóa đang disable hoặc bản mã bị hỏng. Những kết quả này chưa phân biệt được khóa đã bị hủy với khóa chỉ tạm thời không truy cập được.
+A decryption operation may fail due to missing permissions, network errors, wrong context, a disabled key, or corrupted ciphertext. Those outcomes do not distinguish a destroyed key from one that is temporarily unreachable.
 
-Bằng chứng destruction cần dựa vào trạng thái và sự kiện có thẩm quyền, quy trình của cơ chế lưu giữ material cùng phạm vi bản sao đã được đánh giá. Không chỉ ghi lại một exception rồi kết luận không thể phục hồi.
+Destruction evidence must rest on authoritative state and events, the material storage mechanism's procedure, and evaluated copy scope. Never simply log an exception and conclude unrecoverability.
 
-### 2.2. Không còn nhìn thấy tài nguyên không đủ
+### 2.2. Resource no longer visible is insufficient
 
-Một khóa không xuất hiện trong danh sách của một tài khoản có thể do bộ lọc, quyền hoặc ranh giới quản lý. Nếu material được nhập từ ngoài, giữ trong một hệ thống khác hoặc có replica, việc không thấy tài nguyên đó chưa nói đủ về các bản sao.
+A key absent from an account's listing may be hidden by filters, permissions, or management boundaries. If material was imported externally, held in another system, or replicated, not seeing that resource says nothing conclusive about other copies.
 
-Ngược lại, một nền tảng có thể giữ metadata cho mục đích audit sau khi material đã bị hủy. Sự tồn tại của tên hoặc version không tự có nghĩa material vẫn sử dụng được.
+Conversely, a platform may retain metadata for audit purposes after material was destroyed. The continued existence of a name or version does not mean material remains usable.
 
-## 3. Mục tiêu bảo mật và rủi ro
+## 3. Security objectives and risks
 
-### 3.1. Vì sao cần hủy khóa?
+### 3.1. Why destroy keys?
 
-Các mục tiêu có thể gồm kết thúc vòng đời một khóa không còn nhiệm vụ, loại bỏ khả năng sử dụng ngoài thời hạn hoặc thực hiện một thiết kế xóa bằng mật mã. Mỗi mục tiêu dẫn tới một phạm vi và bộ điều kiện khác nhau.
+Goals may include retiring a key whose duty ended, eliminating out-of-window usability, or implementing a cryptographic erasure design. Each goal yields a different scope and set of conditions.
 
-Khung sanitization xem việc làm cho dữ liệu mục tiêu không còn khả năng truy cập với mức nỗ lực xác định là mục tiêu cần được quản lý, không chỉ một thao tác giao diện. [NIST SP 800-88 Rev. 2, Guidelines for Media Sanitization](https://csrc.nist.gov/pubs/sp/800/88/r2/final).
+Sanitization frameworks treat rendering target data inaccessible at a defined effort level as a managed goal, not just a UI action. [NIST SP 800-88 Rev. 2, Guidelines for Media Sanitization](https://csrc.nist.gov/pubs/sp/800/88/r2/final).
 
-Không nên dùng một chứng nhận hoặc trạng thái chung của sản phẩm để bỏ qua việc xác định dữ liệu và các bản sao trong chính kiến trúc đang triển khai.
+Do not rely on a generic product certification or state to skip identifying data and copies in your actual deployed architecture.
 
-### 3.2. Hai nhóm rủi ro đối lập
+### 3.2. Two opposing risk groups
 
-| Nếu làm thiếu | Nếu hủy nhầm hoặc quá sớm |
+| If done insufficiently | If destroyed mistakenly or prematurely |
 | --- | --- |
-| Material vẫn ở backup hoặc hệ thống ngoài | Dữ liệu cần giữ không còn phục hồi được |
-| Cache còn DEK rõ để tiếp tục đọc | Dịch vụ, job hoặc container không thể hoạt động |
-| Một đường bọc khóa khác vẫn mở cùng DEK | Mất khả năng kiểm tra hoặc khôi phục theo nhiệm vụ |
-| Imported material có thể được nạp lại | Tác động tới tenant hoặc dữ liệu không thuộc yêu cầu |
-| Báo cáo hoàn tất trước khi hết thời gian chờ | Mất khóa trước khi migration thật sự đầy đủ |
+| Material remains in backups or external systems | Data requiring retention becomes unrecoverable |
+| Caches retain plaintext DEKs and keep reading | Services, jobs, or containers cannot operate |
+| Another key-wrapping path still opens the same DEK | Loss of required inspection or recovery capability |
+| Imported material can be reloaded | Impacts tenants or data outside the request |
+| Completion reported before wait window expires | Key lost before migration actually finishes |
 
-Quy trình phải giảm cả hai nhóm rủi ro. Đó là lý do hủy khóa không nên chỉ dựa vào một tác vụ tự động thấy “không có request gần đây”.
+Procedures must mitigate both risk groups. That is why key destruction must never rely solely on an automated job seeing "no recent requests."
 
-### 3.3. Hủy sau khi lộ khóa không thu hồi dữ liệu đã bị đọc
+### 3.3. Destruction after compromise does not recall already-read data
 
-Nếu một bên đã sao chép key material hoặc plaintext, hủy bản do tổ chức quản lý không làm bản của bên đó tự biến mất. Hủy khóa cũng không đảo ngược thông tin đã bị trích xuất.
+If an adversary already copied key material or plaintext, destroying organization-managed copies does not make the adversary's copy vanish. Destroying keys also does not undo already-extracted information.
 
-Ứng phó khóa bị ảnh hưởng cần xử lý quyền, danh tính, dữ liệu mới, dữ liệu cũ và phạm vi lộ lọt theo bằng chứng. Không dùng destruction như tên khác của toàn bộ quy trình ứng phó sự cố.
+Responding to an affected key requires addressing permissions, identities, new data, old data, and leak scope per evidence. Never use destruction as another name for the entire incident response workflow.
 
-## 4. Xác định đúng đối tượng cần hủy
+## 4. Identifying the exact target for destruction
 
-### 4.1. Key resource, key version và material
+### 4.1. Key resources, key versions, and material
 
-Một tài nguyên quản lý có thể chứa nhiều version hoặc thế hệ material. Một alias có thể đổi đích. Một phiên bản có thể có nhiều bản sao theo mô hình nền tảng.
+A managed resource can contain multiple versions or material generations. An alias can change targets. A version can have multiple copies under the platform model.
 
-Hồ sơ destruction cần dùng định danh bất biến hoặc tham chiếu có thể xác minh chính xác, kèm môi trường, phạm vi, phiên bản và nguồn material. Không chỉ ghi một alias có thể bị thay đổi giữa lúc duyệt và lúc thực hiện.
+Destruction records must use immutable identifiers or precisely verifiable references, alongside environment, scope, version, and material origin. Never record only an alias that could shift between approval and execution.
 
-Nếu thao tác có nghĩa hủy toàn tài nguyên và mọi thế hệ, phải kiểm tra tác động ở mức đó. Nếu chỉ hủy một version, không báo rằng mọi version của khóa đã biến mất.
+If an operation destroys the entire resource and all generations, assess impact at that level. If destroying only one version, never report that all versions of the key vanished.
 
-### 4.2. DEK và KEK
+### 4.2. DEKs and KEKs
 
-Trong envelope encryption:
+In envelope encryption:
 
-- Data Encryption Key, gọi tắt DEK, dùng để bảo vệ dữ liệu.
-- Key Encryption Key, gọi tắt KEK, bảo vệ hoặc bọc DEK theo cơ chế.
-- Wrapped DEK là biểu diễn DEK đã được bảo vệ, không phải plaintext DEK.
+- Data Encryption Key, abbreviated DEK, protects data.
+- Key Encryption Key, abbreviated KEK, protects or wraps DEKs per mechanism.
+- Wrapped DEK is the protected representation of a DEK, not a plaintext DEK.
 
-Hủy KEK có thể loại một đường mở DEK. Nhưng nếu DEK rõ còn trong cache hoặc được bọc dưới một KEK khác, đường đó vẫn cần được tính.
+Destroying a KEK may eliminate one path to open a DEK. Yet if plaintext DEKs remain in caches or wrapped under another KEK, those paths still count.
 
-Hủy một bản wrapped DEK ở bản ghi hiện tại không làm bản wrapped DEK ở backup tự mất hiệu lực khi KEK vẫn dùng được. Điều này quan trọng khi mục tiêu là xóa một người dùng hoặc một tập dữ liệu nhỏ.
+Deleting one wrapped DEK on a live record does not invalidate wrapped DEKs in backups while the KEK remains usable. This matters when the goal is erasing a single user or small dataset.
 
-### 4.3. Phạm vi bản sao cần kiểm kê
+### 4.3. Copy scope requiring inventory
 
-| Nơi có thể còn khả năng sử dụng | Câu hỏi cần trả lời |
+| Place where usability may persist | Question to answer |
 | --- | --- |
-| KMS hoặc HSM chính | Material hay version nào thật sự bị tác động? |
-| Replica, vùng dự phòng | Có material hoặc quyền sử dụng độc lập còn tồn tại không? |
-| Nguồn nhập khóa | Tổ chức hoặc bên ngoài còn giữ material gốc không? |
-| Backup HSM hoặc escrow | Có đường phục hồi material từ bản sao đó không? |
-| Cache ứng dụng | Có DEK rõ hoặc bí mật phiên còn được dùng không? |
-| Image, snapshot, dump | Trạng thái bộ nhớ hoặc tệp có chứa bản sao rõ không? |
-| Bản wrapped DEK khác | Có thể mở cùng DEK bằng một khóa còn lại không? |
-| Dữ liệu rõ sau giải mã | Có bản xuất, log hoặc bản sao dữ liệu ngoài phạm vi mã hóa không? |
+| Primary KMS or HSM | Which material or version is actually impacted? |
+| Replicas, standby regions | Do independent material or usage rights still exist? |
+| Key import source | Does the organization or an outsider still hold original material? |
+| HSM backups or escrow | Is there a path recovering material from that copy? |
+| Application caches | Are plaintext DEKs or session secrets still usable? |
+| Images, snapshots, dumps | Does memory state or files contain plaintext copies? |
+| Other wrapped DEK copies | Can the same DEK be opened using another remaining key? |
+| Post-decryption plaintext data | Are there exports, logs, or data copies outside encryption scope? |
 
-Kiểm kê cần dựa trên cách cấp phát và sử dụng thật. Không tự kết luận mọi nơi đều có key material; cũng không bỏ qua một nơi chỉ vì bản sao đó không nằm trong bảng quản lý khóa chính.
+Inventories must reflect actual provisioning and usage patterns. Neither blindly assume every location holds key material nor ignore a location merely because that copy sits outside the primary key management table.
 
-## 5. Điều kiện để tuyên bố xóa bằng mật mã
+## 5. Conditions for claiming cryptographic erasure
 
-### 5.1. Xác định dữ liệu mục tiêu trước
+### 5.1. Identify target data first
 
-Cryptographic erasure sử dụng việc loại bỏ khả năng sử dụng khóa cần thiết để làm dữ liệu mã hóa không còn truy cập được theo mô hình đã định nghĩa. Nó không đồng nghĩa ghi đè mọi byte ciphertext hoặc xóa mọi metadata.
+Cryptographic erasure relies on eliminating the usability of required keys to make encrypted data inaccessible under a defined model. It does not equate to overwriting every ciphertext byte or deleting all metadata.
 
-Trước khi áp dụng, cần xác định dữ liệu nào được mã hóa, cơ chế và khóa nào bảo vệ nó, các bản sao nào cùng nằm trong mục tiêu và các đường khôi phục nào vẫn tồn tại.
+Before applying it, identify which data is encrypted, which mechanisms and keys protect it, which copies fall inside the target, and which recovery paths still exist.
 
-Nếu một phần dữ liệu đã từng được lưu rõ hoặc có bản xuất độc lập, hủy khóa của bản mã không xóa phần đó. Yêu cầu phải có phạm vi đúng thay vì tuyên bố toàn bộ dữ liệu đã biến mất.
+If any portion of the data was ever saved in plaintext or exported independently, destroying the ciphertext's key does not erase that portion. Requirements must state accurate scope rather than claiming all data vanished.
 
-### 5.2. Mọi đường khôi phục cần được xét
+### 5.2. Every recovery path must be evaluated
 
 ```mermaid
 flowchart LR
-    A[KEK cũ còn dùng được và wrapped DEK trong backup] --> D[Khả năng lấy DEK rõ]
-    B[KEK khác còn dùng được và DEK đã được bọc lại] --> D
-    C[DEK rõ còn trong cache hoặc bản sao] --> D
-    D --> E[Khả năng đọc dữ liệu mã hóa bằng DEK đó]
+    A[Old KEK still usable and wrapped DEK in backup] --> D[Ability to obtain plaintext DEK]
+    B[Another KEK still usable and rewrapped DEK] --> D
+    C[Plaintext DEK remains in cache or copy] --> D
+    D --> E[Ability to read data encrypted with that DEK]
 ```
 
-Mỗi nhánh là một đường khôi phục khái niệm, có thể gồm nhiều điều kiện thực tế. Chặn một nhánh không tự chặn hai nhánh còn lại.
+Each branch is a conceptual recovery path that may involve multiple practical conditions. Blocking one branch does not automatically block the remaining two.
 
-Thiết kế destruction phải loại bỏ các đường còn hiệu lực trong phạm vi mục tiêu hoặc ghi rõ phần chưa đáp ứng. Không đổi nhãn thành “đã xóa bằng mật mã” khi vẫn còn một đường được quản lý có thể đọc lại dữ liệu đó.
+Destruction designs must eliminate active paths within target scope or document unmet parts explicitly. Never relabel as "cryptographically erased" while any managed path can still read that data.
 
-### 5.3. Rewrap không phải re-encrypt dữ liệu
+### 5.3. Rewrap is not data re-encryption
 
-Bọc lại cùng DEK dưới KEK mới giữ nguyên khả năng dùng DEK để đọc dữ liệu. Nó có thể là bước migration hợp lệ khi vẫn cần giữ dữ liệu, nhưng không phải cách làm chính dữ liệu đó không thể đọc được.
+Rewrapping the same DEK under a new KEK preserves the ability to use that DEK to read data. It can be a valid migration step when data must be kept, not a way to render that very data unreadable.
 
-Nếu mục tiêu là loại KEK cũ mà giữ dữ liệu, rewrap có thể phục vụ mục tiêu đó khi được thiết kế đúng. Nếu mục tiêu là xóa dữ liệu, việc tạo đường mở DEK mới lại phải được đánh giá như một đường còn tồn tại.
+If the goal is retiring an old KEK while keeping data, rewrapping can serve that goal when designed properly. If the goal is erasing data, creating a new path to open the DEK must be evaluated as a remaining active path.
 
-### 5.4. Độ hạt của khóa quyết định độ hạt hủy
+### 5.4. Key granularity dictates destruction granularity
 
-Nếu một DEK hoặc KEK chung là đường duy nhất mở dữ liệu của nhiều người, hủy nó có thể ảnh hưởng toàn bộ tập đó. Không thể tuyên bố hủy riêng dữ liệu của một người bằng cách hủy khóa chung mà bỏ qua người còn lại.
+If one shared DEK or KEK is the sole path opening many users' data, destroying it impacts that entire set. You cannot claim erasure of one user's data by destroying a shared key while ignoring everyone else.
 
-Muốn hủy theo người dùng, tài liệu hoặc tenant, có thể cần phân vùng khóa và giao thức từ trước, hoặc migration dữ liệu cần giữ sang phạm vi khác. Mức phân vùng có chi phí vận hành và phải phù hợp mô hình dữ liệu.
+To destroy per user, document, or tenant, partition keys and protocols upfront, or migrate retained data to another scope beforehand. Partitioning carries operational cost and must match the data model.
 
-Một thiết kế giữ global KEK và chỉ xóa wrapped DEK khỏi bản ghi hiện tại vẫn phải xử lý wrapped DEK trong backup. Xóa ở tầng ứng dụng và xóa bằng mật mã là hai cam kết khác nhau.
+A design keeping a global KEK and deleting only wrapped DEKs from live records must still address wrapped DEKs inside backups. Application-layer deletion and cryptographic erasure are distinct commitments.
 
-## 6. Hiểu đúng cơ chế của nền tảng
+## 6. Understand exact platform mechanisms
 
-### 6.1. Ví dụ AWS KMS
+### 6.1. AWS KMS example
 
-AWS KMS phân biệt đặt lịch với việc khóa thực sự được xóa. Với cơ chế customer managed key được tài liệu mô tả, có khoảng chờ 7–30 ngày; trạng thái chờ không phải bằng chứng bước hủy cuối đã hoàn tất. Cần đối chiếu trạng thái, loại khóa và các điều kiện riêng của keystore hoặc replica. [AWS KMS, Delete an AWS KMS key](https://docs.aws.amazon.com/kms/latest/developerguide/deleting-keys.html).
+AWS KMS distinguishes scheduling from actual key deletion. For documented customer managed keys, a 7–30 day waiting period applies; pending status is not evidence the final destruction step completed. Reconcile status, key type, and specific keystore or replica conditions. [AWS KMS, Delete an AWS KMS key](https://docs.aws.amazon.com/kms/latest/developerguide/deleting-keys.html).
 
-Khoảng chờ của một sản phẩm không phải thời hạn chung cho mọi nền tảng. Lịch thực tế và thời điểm kết thúc cần lấy từ nguồn có thẩm quyền, có múi giờ và đơn vị thời gian rõ.
+One product's waiting window is not a universal duration for all platforms. Actual schedules and completion times must come from authoritative sources with explicit time zones and units.
 
-### 6.2. Ví dụ Google Cloud KMS
+### 6.2. Google Cloud KMS example
 
-Cloud KMS có cơ chế đặt lịch destruction cho key version. Hủy material khác với xóa tên hoặc metadata; trạng thái còn trong thời gian chờ có thể được restore theo cơ chế, trong khi trường hợp material nhập từ ngoài cần xét khả năng re-import. [Google Cloud KMS, destroy and restore key versions](https://docs.cloud.google.com/kms/docs/destroy-restore).
+Cloud KMS provides scheduled destruction for key versions. Material destruction differs from deleting names or metadata; versions in the pending window can be restored per mechanism, while externally imported material requires assessing re-import capability. [Google Cloud KMS, destroy and restore key versions](https://docs.cloud.google.com/kms/docs/destroy-restore).
 
-Một hệ thống dùng nhiều provider cần ánh xạ riêng cho từng loại tài nguyên. Không xây một trạng thái nội bộ tên `DELETED` rồi mặc định mọi provider đã đạt cùng mức kết thúc.
+A multi-provider system must map each resource type individually. Never build an internal `DELETED` status and assume every provider reached the same termination state.
 
-### 6.3. Imported material và external keystore
+### 6.3. Imported material and external keystores
 
-Với AWS KMS, `DeleteImportedKeyMaterial` làm material nhập không còn dùng được tại đó nhưng có thể được phục hồi bằng cách nhập lại cùng material theo cơ chế. Nó khác với hủy toàn bộ tài nguyên khóa theo quy trình tương ứng. [AWS KMS DeleteImportedKeyMaterial](https://docs.aws.amazon.com/kms/latest/APIReference/API_DeleteImportedKeyMaterial.html).
+In AWS KMS, `DeleteImportedKeyMaterial` makes imported material unusable there yet allows restoring by re-importing identical material per mechanism. It differs from destroying the entire key resource via the corresponding workflow. [AWS KMS DeleteImportedKeyMaterial](https://docs.aws.amazon.com/kms/latest/APIReference/API_DeleteImportedKeyMaterial.html).
 
-Nếu material gốc vẫn do một tổ chức khác hoặc một hệ thống ngoài giữ, phạm vi destruction cần bao gồm nguồn đó khi mục tiêu yêu cầu. Không báo rằng material toàn cục đã bị hủy chỉ vì một bản trong KMS không còn sử dụng được.
+If original material remains held by another organization or external system, destruction scope must cover that source when required by goals. Never report material globally destroyed simply because one copy inside KMS stopped working.
 
-Tương tự, xóa một tài nguyên KMS trỏ tới external key không tự hủy khóa bên ngoài. Phải kiểm tra ranh giới giữ material và điều kiện của đúng kiến trúc. [AWS KMS, lưu ý đối với external key store](https://docs.aws.amazon.com/kms/latest/developerguide/deleting-keys.html#deleting-keys-external-key-store).
+Similarly, deleting a KMS resource pointing to an external key does not destroy the external key. Verify material boundaries and conditions of the exact architecture. [AWS KMS, notes for external key stores](https://docs.aws.amazon.com/kms/latest/developerguide/deleting-keys.html#deleting-keys-external-key-store).
 
-### 6.4. Khóa bất đối xứng có người dùng ngoài KMS
+### 6.4. Asymmetric keys with external users
 
-Public key có thể đã được phân phối cho các bên ngoài. Nếu họ tiếp tục mã hóa bằng public key sau khi private key không còn phục vụ giải mã, có thể tạo thêm dữ liệu không thể đọc theo đường chính.
+Public keys may have been distributed externally. If consumers continue encrypting with the public key after the private key stops serving decryption, unreadable data can accumulate along primary paths.
 
-Quy trình ngừng sử dụng cần thông báo và thay đổi những consumer đó, không chỉ chờ log gọi KMS. Việc một consumer dùng public key cục bộ không nhất thiết tạo một lời gọi tới KMS để hệ thống phát hiện.
+Retirement workflows must notify and transition those consumers rather than relying solely on KMS call logs. A consumer using a public key locally does not necessarily emit a KMS call the system can observe.
 
-Với khóa ký, nhu cầu giữ public key và dữ liệu xác minh lịch sử có thể tiếp tục sau khi private signing key kết thúc sử dụng. Hủy private key không tự thu hồi mọi chữ ký hoặc token từng được phát hành; chính sách chấp nhận kết quả cũ cần được quản lý riêng.
+For signing keys, needs to retain public keys and historical verification data may continue after private signing keys end usage. Destroying a private key does not automatically revoke previously issued signatures or tokens; acceptance policies for old outputs must be managed separately.
 
-## 7. Quy trình hủy có thể kiểm soát
+## 7. Controllable destruction workflow
 
-### 7.1. Bước 1 — Lập hồ sơ chính xác
+### 7.1. Step 1 — Build an accurate dossier
 
-Hồ sơ cần nêu lý do, owner, dữ liệu chịu ảnh hưởng, loại khóa, định danh bất biến, phiên bản, môi trường và phương pháp dự định. Không dùng một yêu cầu chung như “xóa khóa cũ của tenant”.
+Dossiers must state reason, owner, impacted data, key type, immutable identifier, version, environment, and intended method. Never use generic requests like "delete old tenant keys."
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ```yaml
 requestId: destroy-request-example-17
@@ -200,383 +200,383 @@ requiredEvidence:
   - retained-data-readback
 ```
 
-Đây là mẫu nội dung hồ sơ, không phải schema của một công cụ hoặc yêu cầu thực thi hủy. Hồ sơ không chứa key material, mật khẩu hoặc một bản sao khóa dùng được làm “bằng chứng”.
+This is a dossier content sample, not a tool schema or command to execute destruction. Dossiers contain no key material, passwords, or usable key copies as "evidence."
 
-### 7.2. Bước 2 — Ngừng tạo phụ thuộc mới
+### 7.2. Step 2 — Stop creating new dependencies
 
-Trước khi đánh giá không còn phụ thuộc, cần ngăn khóa tiếp tục được dùng cho dữ liệu hoặc chữ ký mới theo mục tiêu. Alias, client, job và bên nhận public key phải được xử lý theo kiến trúc.
+Before concluding no dependencies remain, block the key from serving new data or signatures per target. Aliases, clients, jobs, and public-key recipients must be handled per architecture.
 
-Nếu workload còn phát hành bản mã bằng khóa cũ trong thời gian migration, kết quả rà soát có thể hết hiệu lực ngay sau khi được lập. Cần quy tắc khóa phạm vi thay đổi hoặc kiểm tra lại đủ để tránh cuộc đua đó.
+If workloads keep issuing ciphertexts under the old key during migration, review findings can expire right after creation. Change-locking rules or re-verification must prevent that race.
 
-Ngừng tác vụ mới không mặc nhiên chặn tác vụ đọc cũ. Quyền và trạng thái trong giai đoạn chuyển tiếp phải được đặc tả riêng.
+Stopping new writes does not automatically block historical reads. Transition-phase permissions and states must be specified separately.
 
-### 7.3. Bước 3 — Xác định phụ thuộc và dữ liệu phải giữ
+### 7.3. Step 3 — Identify dependencies and retained data
 
-Cần phân loại:
+Classify:
 
-- Dữ liệu thuộc mục tiêu không còn phải phục hồi theo quyết định đã có thẩm quyền.
-- Dữ liệu vẫn cần sử dụng hoặc giữ khả năng phục hồi.
-- Backup, snapshot hoặc bản sao chưa biết rõ quan hệ khóa.
-- Bản sao material hoặc DEK rõ cần xử lý riêng.
+- Target data no longer needing recovery per authoritative decision.
+- Data still requiring active use or recoverability.
+- Backups, snapshots, or copies with unclear key relationships.
+- Material copies or plaintext DEKs needing separate handling.
 
-Không xếp nhóm chưa biết thành “không còn phụ thuộc”. Nếu thiếu bằng chứng quan trọng, hồ sơ chưa sẵn sàng cho bước không thể đảo ngược.
+Never classify unknowns as "no remaining dependencies." If critical evidence is missing, the dossier is not ready for irreversible steps.
 
-### 7.4. Bước 4 — Migration dữ liệu cần giữ
+### 7.4. Step 4 — Migrate data requiring retention
 
-Nếu dữ liệu phải tiếp tục đọc, cần chọn rewrap, re-encrypt hoặc một cơ chế chuyển đổi phù hợp. Hoàn tất không chỉ là job báo thành công; phải có bằng chứng đọc dữ liệu theo đường mới mà không dựa vào khả năng sẽ bị hủy.
+If data must remain readable, select rewrap, re-encryption, or an appropriate conversion mechanism. Completion is not just a job reporting success; provide readback evidence over the new path without relying on capabilities slated for destruction.
 
-Các backup cũ cần một quyết định rõ: được di chuyển, hết vòng đời trước khi hủy, không còn yêu cầu phục hồi, hoặc được xử lý bằng một phương án khác đã chấp thuận. Không giữ một backup buộc phải đọc bằng khóa cũ rồi vẫn báo khóa sẵn sàng hủy.
+Old backups require explicit decisions: migrated, expired prior to destruction, no longer needing recovery, or handled via another approved option. Never keep a backup readable only by the old key and still mark the key ready for destruction.
 
-Nếu mục tiêu là xóa bằng mật mã một phần dữ liệu, migration phần cần giữ phải không tạo một đường khôi phục ngoài chủ đích cho phần cần xóa.
+If the goal is cryptographically erasing a subset of data, migrating the retained subset must not accidentally create a recovery path for the subset slated for erasure.
 
-### 7.5. Bước 5 — Kiểm tra khả năng ngừng sử dụng
+### 7.5. Step 5 — Verify ability to stop usage
 
-Có thể dùng giai đoạn disable hoặc hạn chế sử dụng có thể khôi phục khi nền tảng hỗ trợ và quy trình cho phép. Quan sát lỗi giúp tìm phụ thuộc còn sót.
+A reversible disable or usage-restriction phase may be used when supported by platform and workflow. Observing errors helps catch leftover dependencies.
 
-Nhưng không có lỗi trong một khoảng ngắn chưa đủ cho công việc chạy theo tháng, quý hoặc khi phục hồi thảm họa. Cache đang nóng cũng có thể che việc ứng dụng vẫn cần khóa khi khởi động lại.
+Yet zero errors over a short window is insufficient for monthly, quarterly, or disaster-recovery tasks. Warm caches can also hide that applications still need the key on restart.
 
-Cần chọn thời gian và các luồng kiểm tra dựa trên mô hình sử dụng, không dựa vào một số ngày quan sát áp dụng cho mọi khóa.
+Choose observation windows and test flows based on usage patterns rather than a fixed day count applied across all keys.
 
-### 7.6. Bước 6 — Phê duyệt hành động cụ thể
+### 7.6. Step 6 — Approve the concrete action
 
-Người phê duyệt cần nhìn thấy tài nguyên, version, dữ liệu giữ và xóa, phạm vi bản sao, thời điểm, điều kiện dừng và kết quả dự kiến. Phê duyệt không nên là một quyền mở cho bất kỳ khóa nào mà alias có thể trỏ tới sau đó.
+Approvers must see the resource, version, retained vs. deleted data, copy scope, timestamps, stop conditions, and expected outcome. Approvals must never be open-ended rights for whichever key an alias happens to point to later.
 
-Có thể tách người đề xuất, người xác minh và người thực hiện theo rủi ro. Những quyền cho phép tự thay policy, đổi đích hoặc hủy bằng một đường khác cũng phải nằm trong đánh giá quản trị.
+Proposers, verifiers, and executors can be separated by risk. Permissions allowing self-editing policies, switching targets, or destroying via another path must also enter governance reviews.
 
-### 7.7. Bước 7 — Đặt lịch và quản lý thời gian chờ
+### 7.7. Step 7 — Schedule and manage waiting periods
 
-Nếu provider dùng khoảng chờ, trạng thái nội bộ nên thể hiện đang chờ. Cần có owner theo dõi lịch, cảnh báo phụ thuộc mới và xử lý yêu cầu hủy lịch khi còn hợp lệ.
+Where providers enforce waiting windows, internal status should show pending. An owner must monitor schedules, alert on new dependencies, and handle valid cancellation requests.
 
-Không đánh dấu hoàn tất destruction ngay sau một phản hồi chấp nhận schedule. Trong thời gian chờ, theo dõi cả thay đổi đích, bản sao, policy và ứng dụng có thể tạo lại phụ thuộc.
+Never mark destruction complete immediately after a schedule-accepted response. Throughout the waiting window, watch target changes, copies, policies, and applications that could recreate dependencies.
 
-Hủy lịch hoặc thay đổi kế hoạch cần có dấu vết. Không để một thao tác quản trị khác âm thầm khôi phục material hoặc enable đường sử dụng trái quyết định hiện tại.
+Schedule cancellations or plan changes require audit trails. Never let another admin operation silently restore material or enable usage contrary to the current decision.
 
-### 7.8. Bước 8 — Xác minh bước hủy cuối và đóng hồ sơ
+### 7.8. Step 8 — Verify final destruction and close the dossier
 
-Sau thời điểm dự kiến, đối chiếu trạng thái và sự kiện của nguồn có thẩm quyền, cùng các bản sao thuộc phạm vi. Nếu một phần chưa xác minh được, giữ trạng thái chờ xác minh hoặc hoàn tất một phần theo hợp đồng thay vì ghi thành công toàn bộ.
+After the scheduled timestamp, reconcile authoritative source states and events alongside in-scope copies. If a portion cannot be verified, retain pending-verification or partial-completion state per contract instead of recording total success.
 
-Cần xác nhận dữ liệu phải giữ vẫn đọc được theo đường mới và mục tiêu hủy đáp ứng các điều kiện đã đặt. Metadata cần cho audit phải được giữ ở nơi không phụ thuộc vào chính tài nguyên vừa bị hủy.
+Confirm retained data still reads along the new path and destruction goals satisfy set conditions. Audit metadata must live independently of the destroyed resource itself.
 
-Đóng hồ sơ chỉ sau khi các điều kiện và bằng chứng bắt buộc đã có kết quả rõ. Không dùng việc hết deadline vận hành để suy ra thao tác không thể đảo ngược đã thành công.
+Close the dossier only once mandatory conditions and evidence yield clear outcomes. Never treat passing an operational deadline as proof an irreversible action succeeded.
 
-## 8. Đồng thời, retry và lỗi không rõ kết quả
+## 8. Concurrency, retries, and ambiguous outcomes
 
-### 8.1. Gắn phê duyệt với đúng đích
+### 8.1. Bind approvals to the exact target
 
-Giữa lúc rà soát và thực hiện, alias có thể thay đổi, version mới có thể được tạo hoặc owner có thể đổi. Tác vụ cần kiểm tra lại định danh bất biến và trạng thái mong đợi trước hành động.
+Between review and execution, aliases can shift, new versions appear, or owners change. Tasks must re-check immutable identifiers and expected states prior to acting.
 
-Nếu nền tảng hỗ trợ điều kiện hoặc phiên bản cấu hình, dùng cơ chế phù hợp để ngăn hành động dựa trên dữ liệu cũ. Nếu không có, orchestration phải có ràng buộc thay đổi và kiểm tra lại theo mức rủi ro.
+Where platforms support conditional checks or config versions, use them to block acting on stale data. Otherwise, orchestration requires change locks and re-checks aligned with risk.
 
-Không tự tìm “khóa mới nhất có cùng tên” để thay cho đích đã được duyệt.
+Never auto-select "latest key with the same name" in place of the approved target.
 
-### 8.2. Retry không được mở rộng mục tiêu
+### 8.2. Retries must not broaden the target
 
-Nếu yêu cầu hủy hoặc đặt lịch bị timeout, bước tiếp theo là đối soát trạng thái của cùng tài nguyên và thao tác theo cơ chế provider. Không chọn một target khác chỉ vì lần trước chưa có response.
+If a destroy or schedule request times out, the next step reconciles state of that exact resource and operation per provider mechanism. Never pick another target merely because the prior call lacked a response.
 
-Một retry có thể nhận trạng thái đã schedule, đã hủy hoặc không tìm thấy. Mỗi kết quả phải được diễn giải cùng bằng chứng, quyền của caller và trạng thái trước đó. Không coi mọi lỗi không tìm thấy là thành công.
+A retry may observe scheduled, destroyed, or not-found status. Each outcome must be interpreted alongside evidence, caller rights, and prior state. Never treat every not-found error as success.
 
-### 8.3. Quy trình bị ngắt giữa chừng
+### 8.3. Interrupted mid-flight workflows
 
-Nếu có nhiều replica hoặc kho giữ material, một bước thành công không đảm bảo các bước khác cũng hoàn tất. Hồ sơ cần theo dõi từng đối tượng và khả năng còn lại.
+Across multiple replicas or material stores, one step succeeding does not guarantee others finished. Dossiers must track individual objects and remaining capabilities.
 
-Khôi phục quy trình phải tiếp tục từ bằng chứng đã xác minh, không tự lặp mọi thao tác hoặc phục hồi lại material chỉ để đưa workflow về một trạng thái dễ nhìn.
+Workflow recovery must resume from verified evidence rather than blindly repeating all operations or restoring material solely to return workflows to a clean-looking state.
 
-### 8.4. Không có rollback chung sau bước cuối
+### 8.4. No generic rollback after the final step
 
-Trước bước không thể đảo ngược, có thể có các lựa chọn theo cơ chế như hủy lịch hoặc enable lại trong phạm vi phê duyệt. Sau khi material cần thiết thực sự không còn, không được hứa sẽ phục hồi bằng một backup chưa được đánh giá.
+Prior to the irreversible step, options like canceling a schedule or re-enabling within approved scope may exist. Once required material is genuinely gone, never promise recovery from an unverified backup.
 
-Nếu vẫn còn bản sao dùng được để phục hồi, điều đó có thể hữu ích cho một mục tiêu vận hành khác nhưng cũng có nghĩa tuyên bố destruction phải xét lại phạm vi. Khả năng phục hồi và cam kết hủy không thể được mô tả bằng hai giả định mâu thuẫn.
+If a usable recovery copy remains, that may serve another operational goal—yet it also means destruction claims must revise their scope. Recoverability and destruction commitments cannot rely on mutually contradictory assumptions.
 
-## 9. Cache, backup và dữ liệu lịch sử
+## 9. Caches, backups, and historical data
 
-### 9.1. Cache DEK có thể kéo dài khả năng đọc
+### 9.1. DEK caches can prolong readability
 
-Một ứng dụng có DEK rõ trong cache có thể tiếp tục giải mã dữ liệu cục bộ ngay cả khi KEK không còn dùng được tại KMS. Yêu cầu cần xác định cách ngừng workload, làm mất hiệu lực cache hoặc xử lý bộ nhớ theo khả năng nền tảng.
+An application holding plaintext DEKs in cache can continue decrypting locally even after the KEK stops working in KMS. Requirements must define how workloads stop, caches invalidate, or memory is handled per platform capability.
 
-Không tuyên bố xóa sạch mọi bản sao chỉ từ một lệnh xóa cache nếu có dump, snapshot hoặc bản sao ngoài phạm vi đã biết. Bằng chứng phải ghi rõ ranh giới và mức bảo đảm.
+Never claim all copies are wiped solely from a cache-clear command if dumps, snapshots, or copies exist outside known scope. Evidence must state exact boundaries and assurance levels.
 
-### 9.2. Backup không phải ngoại lệ tự động
+### 9.2. Backups are not automatic exceptions
 
-Nếu backup còn đường khôi phục material, nó thuộc đánh giá destruction. Nếu chỉ có ciphertext và không còn đường mở khóa đáp ứng điều kiện, cần lưu lại bằng chứng của mô hình đó thay vì coi backup luôn nguy hiểm hoặc luôn an toàn.
+If a backup retains a path to recover material, it belongs in destruction assessments. If only ciphertexts remain with no key-opening path meeting conditions, record evidence of that model rather than treating backups as always dangerous or always safe.
 
-Một kho backup cũng có chính sách dữ liệu và vòng đời riêng. Hủy khóa không thay việc xử lý metadata hoặc dữ liệu rõ không nằm trong cơ chế mã hóa mục tiêu.
+Backup stores also carry their own data policies and lifecycles. Destroying keys does not replace handling metadata or plaintext residing outside the target encryption mechanism.
 
-### 9.3. Dữ liệu còn nghĩa vụ giữ
+### 9.3. Data with retention obligations
 
-Nếu tổ chức đã xác định một yêu cầu giữ hoặc bảo toàn dữ liệu, cần kiểm tra liệu hủy khóa có làm mất khả năng đáp ứng yêu cầu đó hay không. Quyết định thuộc owner và quy trình quản trị có thẩm quyền của sản phẩm.
+Where the organization defined a data-retention or preservation requirement, verify whether key destruction breaks the ability to meet it. Decisions belong to owners and authoritative product governance.
 
-Không tự coi “đã hết thời gian dùng khóa để mã hóa mới” là “được phép mất mọi dữ liệu cũ”. Cryptoperiod, thời hạn lưu dữ liệu và khả năng kiểm tra lịch sử có thể khác nhau.
+Never equate "encryption window for new data expired" with "allowed to lose all old data." Cryptoperiods, data retention periods, and historical auditability can differ.
 
-### 9.4. Chữ ký và xác minh lịch sử
+### 9.4. Signatures and historical verification
 
-Private key không còn cần cho ký mới có thể đến giai đoạn hủy, nhưng thông tin xác minh lịch sử có thể vẫn cần giữ theo thiết kế. Public key không phải bí mật cần hủy cùng cách với private key.
+Private keys no longer needed for new signing may reach destruction, while historical verification info may still need retention per design. Public keys are not secrets requiring destruction the same way as private keys.
 
-Nếu mục tiêu là ngừng chấp nhận một token hoặc chữ ký đã có, cần cơ chế chấp nhận, hết hạn hoặc thu hồi riêng. Hủy private key ngăn khả năng ký tiếp trong phạm vi kiểm soát, không tự làm mọi kết quả đã phát hành mất hiệu lực.
+If the goal is halting acceptance of existing tokens or signatures, dedicated acceptance, expiration, or revocation mechanisms are needed. Destroying private keys stops further signing within controlled scope, without automatically invalidating every previously issued output.
 
-## 10. Bằng chứng và audit
+## 10. Evidence and audit
 
-### 10.1. Tách chấp nhận yêu cầu khỏi kết quả cuối
+### 10.1. Separate request acceptance from final outcome
 
-Một hồ sơ có thể có nhiều sự kiện khác nhau:
+A dossier may capture distinct events:
 
 ```text
 REQUESTED
 DEPENDENCIES_REVIEWED
 APPROVED
 SCHEDULED
-CANCELLED, nếu có
+CANCELLED, if applicable
 DESTRUCTION_EXECUTED
 POSTCONDITIONS_VERIFIED
 CLOSED
 ```
 
-Đây là các mốc khái niệm, không phải tên trạng thái bắt buộc của provider. Mốc `SCHEDULED` không thay cho `DESTRUCTION_EXECUTED`; mốc thực hiện cũng chưa tự chứng minh mọi bản sao thuộc phạm vi đã được xử lý.
+These are conceptual milestones, not mandatory provider state names. `SCHEDULED` does not substitute for `DESTRUCTION_EXECUTED`; execution likewise does not prove all in-scope copies were handled.
 
-Nếu quy trình chỉ đạt một phần, hồ sơ phải thể hiện đúng phần đó. Không gộp mọi bước vào một cờ `deleted=true` làm mất khả năng phân biệt chờ, thất bại và hoàn tất.
+If a workflow finishes partially, the dossier must reflect that exact portion. Never collapse all steps into a `deleted=true` flag that hides pending, failed, and completed states.
 
-### 10.2. Nội dung hồ sơ cần giữ
+### 10.2. Dossier contents to retain
 
-Một hồ sơ có thể gồm:
+A dossier may include:
 
-- Request ID, owner và lý do của quyết định.
-- Định danh bất biến của tài nguyên, version và môi trường.
-- Mục tiêu dữ liệu, phạm vi bản sao và các ngoại lệ còn lại.
-- Bằng chứng phụ thuộc, migration và khả năng đọc dữ liệu cần giữ.
-- Chủ thể đề xuất, duyệt, thực hiện và thay đổi kế hoạch.
-- Thời điểm yêu cầu, lịch dự kiến và thời điểm xác minh thực tế.
-- Sự kiện hoặc xác nhận của cơ chế giữ material.
-- Kết quả hậu kiểm và điều kiện đóng hồ sơ.
+- Request ID, owner, and decision rationale.
+- Immutable resource identifiers, versions, and environment.
+- Data target, copy scope, and remaining exceptions.
+- Evidence of dependencies, migration, and readability of retained data.
+- Principals proposing, approving, executing, and modifying plans.
+- Request timestamp, scheduled timestamp, and actual verification timestamp.
+- Events or confirmations from material-holding mechanisms.
+- Post-check outcomes and dossier closure conditions.
 
-Không lưu một bản khóa dùng được hoặc plaintext DEK trong hồ sơ để làm “bằng chứng đúng khóa”. Định danh và metadata phù hợp phải đủ để truy vết mà không tạo thêm đường phục hồi bí mật trái mục tiêu.
+Never store a usable key copy or plaintext DEK inside the dossier as "proof of the right key." Appropriate identifiers and metadata must suffice for traceability without creating an off-goal secret recovery path.
 
-### 10.3. Hai câu hỏi cần trả lời
+### 10.3. Two questions to answer
 
-Câu hỏi thứ nhất: thao tác hủy đã được cơ chế có thẩm quyền thực hiện với đúng target chưa?
+First question: did an authoritative mechanism execute destruction against the exact target?
 
-Câu hỏi thứ hai: sau thao tác đó, mục tiêu bảo mật trong phạm vi dữ liệu và bản sao đã xác định có đạt không?
+Second question: afterward, did the security objective hold across the defined data and copy scope?
 
-Một API có thể trả trạng thái cuối phù hợp cho một version, trong khi mục tiêu xóa bằng mật mã vẫn chưa đạt vì còn DEK ở nơi khác. Ngược lại, mục tiêu ngừng khả năng sử dụng một tài nguyên quản lý có thể đã đạt dù metadata phục vụ audit còn tồn tại theo thiết kế.
+An API may return the right terminal state for a version while cryptographic erasure remains unmet because DEKs sit elsewhere. Conversely, halting usability of a managed resource may succeed even while audit metadata persists by design.
 
-### 10.4. Bảo vệ và giữ được bằng chứng
+### 10.4. Protecting and preserving evidence
 
-Bằng chứng nên nằm ngoài tài nguyên khóa bị hủy và có quyền truy cập, tính toàn vẹn cùng vòng đời phù hợp. Người có quyền hủy không nên mặc nhiên có quyền xóa dấu vết ngoài mô hình quản trị đã chấp thuận.
+Evidence should live outside the destroyed key resource with appropriate access controls, integrity, and lifecycle. Someone authorized to destroy keys should not automatically hold rights to erase trails outside approved governance.
 
-Với dịch vụ do bên khác vận hành, mức xác minh có thể dựa vào trạng thái, sự kiện, tài liệu cơ chế và cam kết hoặc xác nhận phù hợp. Phải nêu ranh giới tin cậy đó; client không thể tự đọc toàn bộ thiết bị của provider để chứng minh từng byte đã được xử lý.
+For externally operated services, verification may rely on status, events, mechanism docs, and appropriate attestations or confirmations. State that trust boundary explicitly; clients cannot inspect every physical provider device to prove individual bytes were wiped.
 
-Không hứa mức bằng chứng lớn hơn khả năng quan sát và cơ chế thực tế. Nếu còn phần không xác minh được, phải ghi rõ và xử lý theo yêu cầu thay vì che bằng một nhãn hoàn tất chung.
+Never promise evidence stronger than actual observability and mechanisms support. If something remains unverifiable, document and address it per requirements rather than masking it with a generic completion label.
 
-## 11. Chuyển thành yêu cầu bảo mật có thể kiểm chứng
+## 11. Translating into verifiable security requirements
 
-### 11.1. Viết rõ hành động, target và điều kiện
+### 11.1. Specify action, target, and conditions clearly
 
-Yêu cầu yếu:
+Weak requirement:
 
-> Khóa hết hạn phải bị xóa an toàn.
+> Expired keys must be securely deleted.
 
-Câu này không cho biết hết hạn cho tác vụ nào, xóa version hay cả tài nguyên, dữ liệu nào phải giữ và có những bản sao nào còn dùng được.
+This fails to state expired for which task, deleting a version or the whole resource, which data must be retained, and which copies remain usable.
 
-Yêu cầu rõ hơn:
+Clearer requirement:
 
-> Trước khi hủy material thuộc target đã xác định, hệ thống phải ngăn phát sinh phụ thuộc mới, xác minh dữ liệu cần giữ đã có đường phục hồi được chấp thuận và kiểm kê mọi bản sao material hoặc DEK thuộc phạm vi mục tiêu. Quy trình phải có phê duyệt gắn với định danh bất biến, phân biệt giai đoạn chờ với thực hiện cuối và chỉ đóng hồ sơ sau khi các hậu điều kiện cùng bằng chứng bắt buộc đã được xác minh.
+> Before destroying material belonging to a defined target, the system must block new dependencies, verify retained data has an approved recovery path, and inventory all material or DEK copies within target scope. The workflow requires approvals bound to immutable identifiers, separates pending from final execution, and closes dossiers only after mandatory postconditions and evidence are verified.
 
-Cần bổ sung profile phương pháp, các mốc thời gian, owner và phạm vi dữ liệu thật của sản phẩm.
+Supplement with actual product method profiles, timelines, owners, and data scopes.
 
-### 11.2. Bộ yêu cầu minh họa
+### 11.2. Illustrative requirements set
 
-| Mã | Yêu cầu | Bằng chứng dự kiến |
+| Code | Requirement | Expected evidence |
 | --- | --- | --- |
-| KD-01 | Mỗi yêu cầu hủy phải xác định mục tiêu, owner, dữ liệu và target bất biến | Hồ sơ target và phạm vi được duyệt |
-| KD-02 | Phân biệt version, material, tài nguyên và alias theo nền tảng | Ánh xạ hành động nội bộ với cơ chế provider |
-| KD-03 | Ngăn phụ thuộc mới trước khi kết luận sẵn sàng hủy | Cấu hình ghi mới và ca cạnh tranh |
-| KD-04 | Dữ liệu cần giữ phải có đường đọc hoặc phục hồi không cần khả năng sẽ bị hủy | Bằng chứng migration và readback có kiểm soát |
-| KD-05 | Phạm vi phải bao gồm replica, material gốc, backup, cache và đường bọc khác có liên quan | Danh mục bản sao và đường khôi phục |
-| KD-06 | Tuyên bố xóa bằng mật mã chỉ được phát hành khi các điều kiện của phạm vi mục tiêu đã đạt | Hồ sơ điều kiện và hậu kiểm |
-| KD-07 | Quyền hủy, duyệt, thay policy và hủy lịch phải được quản lý theo mô hình nhiệm vụ | Policy hiệu lực và đường đạt quyền gián tiếp |
-| KD-08 | Phê duyệt phải gắn với đúng target; thay alias hoặc version không được tự đổi đích thực hiện | Ca target thay đổi giữa các bước |
-| KD-09 | Trạng thái chờ, thực hiện và xác minh phải riêng; schedule không phải hoàn tất | Sự kiện và chuyển trạng thái |
-| KD-10 | Retry và phục hồi workflow phải đối soát cùng target, không mở rộng phạm vi | Ca timeout và quy trình bị ngắt |
-| KD-11 | Bằng chứng phải tồn tại độc lập với khóa và không chứa material dùng được | Schema hồ sơ, quyền và lưu giữ |
-| KD-12 | Không hủy khi còn phụ thuộc chưa rõ hoặc điều kiện giữ dữ liệu chưa được giải quyết | Ca chặn trước bước không thể đảo ngược |
-| KD-13 | Cache và trạng thái bộ nhớ phải có cách xử lý theo mức bảo đảm đã chọn | Ca sử dụng DEK trước và sau mốc hiệu lực |
-| KD-14 | Public key, kết quả ký và dữ liệu lịch sử phải có policy riêng sau khi private key kết thúc | Hồ sơ consumer và kiểm tra lịch sử |
-| KD-15 | Destruction không được dùng thay cho đánh giá dữ liệu hoặc material đã bị sao chép trái phép | Hồ sơ sự cố và giới hạn tuyên bố |
+| KD-01 | Every destruction request specifies goal, owner, data, and immutable target | Approved target and scope dossier |
+| KD-02 | Distinguish versions, material, resources, and aliases per platform | Mapping internal actions to provider mechanisms |
+| KD-03 | Block new dependencies before concluding ready for destruction | New write config and concurrency cases |
+| KD-04 | Retained data has read/recovery paths independent of capabilities slated for destruction | Migration evidence and controlled readback |
+| KD-05 | Scope includes replicas, original material, backups, caches, and other wrapping paths | Copy catalog and recovery paths |
+| KD-06 | Cryptographic erasure claims issued only when target-scope conditions are met | Conditions dossier and post-checks |
+| KD-07 | Destruction, approval, policy-edit, and cancellation rights governed by duty | Effective policies and indirect privilege paths |
+| KD-08 | Approvals bind to exact target; shifting aliases or versions never silently changes target | Cases where target shifts mid-workflow |
+| KD-09 | Pending, executed, and verified states remain separate; scheduled is not complete | Events and state transitions |
+| KD-10 | Retries and workflow recovery reconcile exact target without expanding scope | Timeout and interrupted workflow cases |
+| KD-11 | Evidence persists independently of keys and contains no usable material | Dossier schema, permissions, and retention |
+| KD-12 | Never destroy while unclear dependencies or data-retention conditions remain unresolved | Blocking cases prior to irreversible steps |
+| KD-13 | Caches and memory state have handling aligned to chosen assurance level | DEK usage cases before and after effective cutoffs |
+| KD-14 | Public keys, signed outputs, and historical data have dedicated policies after private key ends | Consumer dossiers and historical checks |
+| KD-15 | Destruction never replaces assessing unauthorized copied data or material | Incident dossiers and claim boundaries |
 
-Các mã là ví dụ tổ chức đặc tả, không phải mã tiêu chuẩn. “Mọi bản sao” phải được gắn với một ranh giới có thể kiểm kê và đánh giá; không nên dùng câu tuyệt đối nhưng không có bằng chứng thực hiện.
+Codes are specification organization examples, not standard codes. "All copies" must attach to an inventoryable, evaluable boundary; avoid absolute phrasing lacking execution evidence.
 
-### 11.3. Truy vết từ rủi ro tới bằng chứng
+### 11.3. Tracing from risk to evidence
 
 ```text
-Tài sản: khả năng truy cập một tập dữ liệu mã hóa đã kết thúc vòng đời
+Asset: access capability to an encrypted dataset that reached end of lifecycle
     ↓
-Mối đe dọa: chỉ xóa tài nguyên chính nhưng backup hoặc DEK cache vẫn đọc được
+Threat: deleting only the primary resource while backups or DEK caches still read data
     ↓
-Yêu cầu: kiểm kê đường khôi phục, xử lý bản sao và xác minh hậu điều kiện
+Requirement: inventory recovery paths, handle copies, and verify postconditions
     ↓
-Thiết kế: target bất biến, quản lý trạng thái riêng và bằng chứng từng nơi
+Design: immutable targets, separate state tracking, and per-location evidence
     ↓
-Nghiệm thu: các đường thuộc phạm vi không còn phục hồi dữ liệu mục tiêu;
-dữ liệu phải giữ vẫn đọc được theo đường đã phê duyệt
+Acceptance: in-scope paths no longer recover target data;
+retained data remains readable via approved paths
 ```
 
-Một rủi ro khác là mất dữ liệu không thuộc yêu cầu. Rủi ro đó cần bằng chứng về độ hạt khóa, migration và target đúng, không chỉ kiểm tra rằng một lời gọi decrypt đã thất bại.
+Another risk is losing data outside the request. That risk requires evidence on key granularity, migration, and exact targets—not merely checking that one decrypt call failed.
 
-## 12. Tiêu chí nghiệm thu
+## 12. Acceptance criteria
 
-Phần này mô tả bằng chứng cần thu thập khi triển khai, không tuyên bố đã thực hiện hủy hoặc kiểm thử trên một hệ thống cụ thể.
+This section describes evidence to collect during implementation; it does not claim destruction or testing ran on any concrete system.
 
-### 12.1. Dùng môi trường và dữ liệu thử phù hợp
+### 12.1. Use appropriate test environments and data
 
-Nghiệm thu nên có khóa và dữ liệu chuyên dụng, có thể xác định trước quan hệ giữa target, bản sao và dữ liệu. Không dùng khóa production hoặc dữ liệu cần giữ để tạo một bài thử không thể đảo ngược.
+Acceptance testing should use dedicated keys and data with pre-defined relationships among targets, copies, and datasets. Never use production keys or retained data for an irreversible test.
 
-Ca kiểm tra quyền hoặc điều kiện có thể dùng các cơ chế đánh giá được nền tảng hỗ trợ; ca destruction thực cần tài nguyên thử và quy trình tương ứng. Không giả định một chế độ mô phỏng tự chứng minh toàn bộ hậu điều kiện sau hủy.
+Permission or condition checks can use platform-supported evaluation mechanisms; actual destruction cases require test resources and matching workflows. Do not assume a dry-run mode proves all post-destruction postconditions.
 
-### 12.2. Ma trận trường hợp
+### 12.2. Test case matrix
 
-| Trường hợp | Thiết lập | Kết quả cần chứng minh |
+| Case | Setup | Outcome to prove |
 | --- | --- | --- |
-| Target hợp lệ | Đúng tài nguyên, version và điều kiện | Chỉ tác động phạm vi đã duyệt |
-| Sai principal | Danh tính không có quyền hủy | Không thay trạng thái hoặc material trái phép |
-| Alias đổi đích | Thay ánh xạ sau rà soát | Không tự hủy target mới chưa được duyệt |
-| Phụ thuộc còn hoạt động | Job hoặc client vẫn cần khóa | Quy trình chặn hoặc xử lý theo điều kiện trước bước cuối |
-| Ghi mới trong migration | Workload cố tạo phụ thuộc mới | Không tạo bản mã mới ngoài kế hoạch chuyển tiếp |
-| Dữ liệu cần giữ | Một phần đã migration | Đọc được mà không cần khả năng bị hủy |
-| Shared key | Target và dữ liệu không thuộc mục tiêu dùng chung khóa | Phát hiện phạm vi ảnh hưởng và không hủy ngoài chủ đích |
-| Chỉ schedule | Provider đã nhận lịch | Hồ sơ vẫn đang chờ, không báo material đã bị hủy |
-| Hủy lịch hợp lệ | Trước bước cuối và đúng quyền | Có trạng thái và audit đúng; không báo hoàn tất destruction |
-| Material nhập còn bản gốc | Có đường nạp lại phù hợp | Tuyên bố phạm vi phản ánh đúng khả năng phục hồi |
-| Replica hoặc external store | Một nơi còn khả năng sử dụng | Không báo hủy toàn bộ chỉ từ kết quả nơi chính |
-| DEK rõ trong cache | KMS không dùng được nhưng cache còn | Phát hiện khả năng đọc còn lại và xử lý theo mục tiêu |
-| Timeout giữa workflow | Không biết response thao tác | Đối soát đúng target, không chọn đích khác |
-| Trạng thái cuối | Có nguồn xác nhận tương ứng | Kết hợp bằng chứng thực hiện với hậu điều kiện |
-| Audit | Khóa hoặc metadata chính không còn | Hồ sơ độc lập vẫn truy vết được mà không chứa bí mật |
-| Restore backup | Phục hồi dữ liệu hoặc trạng thái liên quan | Không khôi phục lại đường trái với cam kết hủy |
+| Valid target | Exact resource, version, and conditions | Impacts only approved scope |
+| Wrong principal | Identity lacking destruction permission | Cannot alter states or material unauthorizedly |
+| Alias target changed | Remap alias after review | Does not auto-destroy unapproved new target |
+| Active dependencies | Jobs or clients still need key | Workflow blocks or handles conditions prior to final step |
+| New writes during migration | Workloads try creating new dependencies | No new ciphertexts outside transition plan |
+| Retained data | Subset already migrated | Readable without needing capabilities being destroyed |
+| Shared key | Target and non-target data share a key | Detects blast radius and avoids unintended destruction |
+| Scheduled only | Provider accepted schedule | Dossier stays pending; never reports material destroyed |
+| Valid cancellation | Before final step with proper rights | Accurate state and audit; never reports destruction complete |
+| Imported material retains source | Re-import path exists | Scope claims accurately reflect recoverability |
+| Replica or external store | One location retains usability | Does not report full destruction from primary outcome alone |
+| Plaintext DEK in cache | KMS unusable yet cache stays warm | Detects remaining readability and handles per goal |
+| Mid-workflow timeout | Unknown operation response | Reconciles exact target without picking another |
+| Terminal state | Matching authoritative source exists | Combines execution evidence with postconditions |
+| Audit | Primary key or metadata gone | Independent dossier remains traceable without secrets |
+| Backup restore | Restore data or related state | Never reinstates paths violating destruction commitment |
 
-### 12.3. Kiểm tra cơ chế lỗi đúng nguyên nhân
+### 12.3. Verify failure reasons accurately
 
-Sau destruction, việc mở bản mã thử phải được đánh giá trong điều kiện caller và context được xác định. Nếu thất bại chỉ vì tài khoản thử thiếu quyền, kết quả đó không phân biệt được material còn hay đã mất.
+Post-destruction, test ciphertext opening must be evaluated under defined caller and context conditions. If failure occurs merely because the test account lacked permission, that result does not distinguish whether material remains or vanished.
 
-Cần phối hợp bằng chứng trạng thái có thẩm quyền với ca chức năng trong môi trường thử. Không khôi phục quyền hoặc material thật chỉ để ép một ca test qua bước cần thiết.
+Combine authoritative state evidence with functional tests in the test environment. Never restore real permissions or material solely to force a test past a required step.
 
-Một ca control với dữ liệu được giữ dưới cơ chế mới có thể giúp chứng minh hệ thống đọc vẫn hoạt động, thay vì toàn bộ ứng dụng đang lỗi mạng hoặc cấu hình.
+A control test using data retained under the new mechanism helps confirm read systems still function rather than failing globally due to network or config issues.
 
-### 12.4. Kiểm tra cache và backup theo mô hình
+### 12.4. Test caches and backups per model
 
-Với cache, xác định những điều kiện như instance đang nóng, khởi động mới, hết hạn cache hoặc snapshot phục hồi. Không chỉ thử trên một instance chưa từng nhận DEK.
+For caches, test warm instances, fresh boots, cache expirations, and restored snapshots. Never test solely on a fresh instance that never held a DEK.
 
-Với backup, dùng bản thử có quan hệ khóa rõ để xác nhận phương án được chọn. Nếu một bản backup vẫn cần khóa cũ theo yêu cầu giữ, đó là một phụ thuộc phải giải quyết, không phải một kết quả thất bại có thể bỏ qua.
+For backups, use test copies with known key relationships to confirm chosen plans. If a backup still needs the old key under retention requirements, that is a dependency to resolve, not a failed check to ignore.
 
-### 12.5. Những bằng chứng chưa đủ
+### 12.5. Insufficient evidence
 
-- Không có request gần đây chưa chứng minh không còn job định kỳ hoặc nhu cầu phục hồi.
-- Khóa không xuất hiện trong danh sách chưa chứng minh material đã bị hủy.
-- Một lỗi AccessDenied chưa chứng minh không còn đường giải mã.
-- Schedule thành công chưa chứng minh hết thời gian chờ hoặc bước cuối đã chạy.
-- Hủy ở vùng chính chưa chứng minh replica và nguồn material ngoài đã được xử lý.
-- Xóa một wrapped DEK chưa chứng minh backup không giữ bản khác.
-- DEK đã rời cache hiện tại chưa chứng minh không có dump hoặc snapshot liên quan.
-- Hủy private key ký chưa chứng minh mọi chữ ký cũ đã bị thu hồi.
+- No recent requests does not prove no scheduled jobs or recovery needs remain.
+- A key missing from listings does not prove material was destroyed.
+- One `AccessDenied` error does not prove no decryption path remains.
+- Successful scheduling does not prove the waiting period elapsed or final execution ran.
+- Destruction in the primary region does not prove replicas and external sources were handled.
+- Deleting one wrapped DEK does not prove backups hold no other copies.
+- A DEK leaving current cache does not prove no dumps or snapshots exist.
+- Destroying a signing private key does not prove all old signatures were revoked.
 
-Bằng chứng cần ghi rõ giới hạn. Một kết luận có phạm vi được chứng minh tốt có giá trị hơn một lời tuyên bố không còn bản sao nào nhưng không biết các bản sao từng được tạo ở đâu.
+Evidence must state limits explicitly. A well-scoped proven conclusion holds greater value than claiming zero copies remain anywhere when copy creation locations were never tracked.
 
-## 13. Các sai lầm thiết kế thường gặp
+## 13. Common design mistakes
 
-### 13.1. Xóa alias rồi báo hủy khóa
+### 13.1. Deleting an alias and reporting key destruction
 
-Alias là định vị quản lý. Material có thể vẫn có tài nguyên và đường sử dụng khác. Cần đối chiếu đối tượng thực sự bị tác động.
+Aliases are management pointers. Material may still have other resources and usage paths. Reconcile the actual impacted object.
 
-### 13.2. Rotate xong thì xóa ngay khóa cũ
+### 13.2. Immediately deleting old keys right after rotation
 
-Dữ liệu lịch sử hoặc DEK đã bọc vẫn có thể phụ thuộc khóa cũ. Rotation không chứng minh migration hay hết thời hạn giữ.
+Historical data or wrapped DEKs may still depend on old keys. Rotation proves neither completed migration nor expired retention.
 
-### 13.3. Hủy khóa chung để xóa một đối tượng nhỏ
+### 13.3. Destroying a shared key to erase a small object
 
-Độ hạt khóa có thể lớn hơn độ hạt yêu cầu. Cần đánh giá dữ liệu ngoài mục tiêu và thiết kế lại đường bảo vệ hoặc migration trước.
+Key granularity may exceed deletion granularity. Assess out-of-target data and redesign protection or migrate beforehand.
 
-### 13.4. Giữ một bản sao khóa trong hồ sơ hủy
+### 13.4. Keeping a copy of the key inside the destruction dossier
 
-Bản sao đó có thể phá chính mục tiêu không thể khôi phục. Bằng chứng nên dựa trên định danh, sự kiện và xác nhận thích hợp, không tạo thêm material dùng được.
+That copy can defeat the unrecoverability objective itself. Evidence should rely on identifiers, events, and proper confirmations without creating extra usable material.
 
-### 13.5. Tin vào quan sát khi cache còn nóng
+### 13.5. Trusting observations while caches are warm
 
-Ứng dụng không gọi KMS vì có DEK cache không chứng minh khóa không còn cần. Cần kiểm tra các vòng đời phù hợp, kể cả khởi động và phục hồi.
+Applications skipping KMS calls due to DEK caches do not prove keys are unneeded. Test across relevant lifecycles, including restarts and recoveries.
 
-### 13.6. Cho automation tự mở rộng target
+### 13.6. Letting automation auto-expand targets
 
-Tìm mọi khóa có một prefix hoặc tự chọn version mới nhất có thể vượt quá đối tượng đã được rà soát. Target và thay đổi liên quan phải được kiểm soát rõ.
+Matching all keys by prefix or auto-picking the latest version can exceed reviewed objects. Targets and related changes must be explicitly controlled.
 
-### 13.7. Hủy vội khi có sự cố
+### 13.7. Destroying hastily during incidents
 
-Có thể cần nhanh chóng ngừng sử dụng hoặc thu hồi quyền, nhưng destruction không thay đánh giá phạm vi, dữ liệu phải giữ và bản sao đã bị lộ. Một hành động không thể đảo ngược có thể làm mất bằng chứng hoặc dữ liệu cần phục hồi nếu không có kế hoạch.
+Rapidly stopping usage or revoking permissions may be needed, yet destruction does not replace assessing scope, retained data, and exposed copies. Irreversible actions without a plan can destroy evidence or data needed for recovery.
 
-## 14. Vận hành và vòng đời hồ sơ
+## 14. Operations and dossier lifecycle
 
-### 14.1. Duy trì trạng thái chưa hoàn tất một cách trung thực
+### 14.1. Maintain incomplete states honestly
 
-Quy trình cần owner cho các yêu cầu đang chờ, thất bại hoặc không đủ bằng chứng. Deadline bị vượt phải tạo sự kiện điều phối, không tự đổi thành hoàn tất.
+Workflows need owners for pending, failed, or under-evidenced requests. Missed deadlines must raise coordination events rather than auto-flipping to complete.
 
-Các số liệu hữu ích có thể gồm yêu cầu chờ theo tuổi, phụ thuộc chưa giải quyết, lịch hủy sắp tới và hồ sơ thiếu hậu kiểm. Phạm vi và mẫu số phải rõ để không biến số lịch đã tạo thành số khóa đã được hủy.
+Useful metrics include pending requests by age, unresolved dependencies, upcoming destruction schedules, and dossiers missing post-checks. Scope and denominators must stay clear so scheduled counts are never presented as destroyed key counts.
 
-### 14.2. Đối soát sau thay đổi kiến trúc
+### 14.2. Reconcile after architectural changes
 
-Thêm replica, thay KMS, bật cache DEK hoặc thay cơ chế backup làm thay đổi đường khôi phục. Kế hoạch destruction đã lập trước thay đổi cần được đánh giá lại.
+Adding replicas, swapping KMS, enabling DEK caches, or changing backups alters recovery paths. Pre-change destruction plans must be re-evaluated.
 
-Một nguồn imported material mới cũng thay đổi tập chủ thể và hệ thống cần tham gia. Không giữ nguyên kết luận “không export được” từ kiến trúc cũ khi đã có một nguồn material bên ngoài.
+New imported material sources also alter participating principals and systems. Never keep a "non-exportable" conclusion from an old architecture once an external material source exists.
 
-### 14.3. Xử lý hủy nhầm
+### 14.3. Handling accidental destruction
 
-Trước khi qua bước cuối, dùng cơ chế dừng hoặc hủy lịch theo quyền và trạng thái thực tế. Sau đó, cần đánh giá khả năng còn lại theo provider và bản sao đã biết; không hứa khả năng khôi phục chưa được chứng minh.
+Before passing the final step, use stop or cancel-schedule mechanisms per actual permissions and states. Afterward, assess remaining capabilities per provider and known copies; never promise unproven recoverability.
 
-Sự cố phải xác định dữ liệu, dịch vụ, người dùng và nghĩa vụ vận hành bị ảnh hưởng. Bất kỳ đường phục hồi còn lại cũng cần được ghi vào đánh giá về phạm vi destruction, thay vì đồng thời khẳng định material không thể khôi phục và vẫn chắc chắn có backup để cứu.
+Incidents must identify impacted data, services, users, and operational obligations. Any remaining recovery path must also feed back into destruction scope assessments, rather than simultaneously claiming material is unrecoverable and guaranteeing backups can save it.
 
-### 14.4. Kiểm soát quyền thay đổi quy trình
+### 14.4. Control permissions to alter the workflow
 
-Người có thể bỏ bước phê duyệt, thay target hoặc xóa hồ sơ có thể phá bảo đảm dù không trực tiếp giữ key material. Cần xem orchestration, pipeline và bằng chứng như một phần của ranh giới bảo mật.
+Anyone able to skip approvals, swap targets, or delete dossiers can break guarantees even without holding raw key material. Treat orchestration, pipelines, and evidence as part of the security boundary.
 
-Quyền khẩn cấp cần phạm vi, thời hạn và audit theo chính sách. Không để một cờ force biến mọi yêu cầu chưa rõ phụ thuộc thành sẵn sàng hủy.
+Emergency permissions require policy-aligned scope, time limits, and audits. Never let a force flag mark requests with unclear dependencies as ready for destruction.
 
-## 15. Mẫu đặc tả ngắn
+## 15. Short specification template
 
 ```text
 ID: SEC-KEY-DESTRUCTION-RETIRED-DATASET
 
-Mục tiêu:
-Kết thúc khả năng sử dụng material thuộc target xác định và, nếu được
-chọn, đáp ứng mục tiêu xóa bằng mật mã cho tập dữ liệu đã được phê duyệt.
+Goal:
+End usability of material belonging to a defined target and, where selected,
+satisfy cryptographic erasure goals for an approved dataset.
 
 Target:
-Định danh bất biến, version/material generation, môi trường, loại khóa,
-nguồn material và ranh giới giữ bản sao. Không chỉ dùng alias.
+Immutable identifier, version/material generation, environment, key type,
+material origin, and copy-retention boundaries. Never rely solely on aliases.
 
-Điều kiện trước:
-Ngừng phụ thuộc mới; dữ liệu cần giữ có đường phục hồi phù hợp;
-phụ thuộc, replica, backup, imported source, DEK cache và đường bọc khác
-đã được đánh giá. Phần chưa rõ không được coi là không còn cần.
+Preconditions:
+New dependencies halted; retained data has appropriate recovery paths;
+dependencies, replicas, backups, imported sources, DEK caches, and other wrapping
+paths evaluated. Unknowns are never treated as unneeded.
 
-Quyền và phê duyệt:
-Quyết định gắn với target, thời điểm và kết quả cụ thể; quyền đề xuất,
-duyệt, thực hiện và hủy lịch được quản lý theo rủi ro.
+Permissions and approvals:
+Decisions bound to exact target, timestamp, and concrete outcomes; propose, approve,
+execute, and cancel-schedule rights governed by risk.
 
-Thực hiện:
-Ánh xạ đúng cơ chế provider. Trạng thái schedule và chờ khác trạng thái
-hủy cuối. Retry đối soát cùng đối tượng, không tự retarget.
+Execution:
+Map accurately to provider mechanisms. Schedule and pending states differ from
+final destruction. Retries reconcile the same object, never auto-retarget.
 
-Hậu điều kiện:
-Có bằng chứng cơ chế đã hoàn tất trong phạm vi; các đường khôi phục
-thuộc mục tiêu được xử lý; dữ liệu phải giữ vẫn đọc được theo thiết kế.
-Chỉ tuyên bố xóa bằng mật mã khi các điều kiện của mục tiêu đó đã đạt.
+Postconditions:
+Evidence shows mechanism completed within scope; in-scope recovery paths handled;
+retained data remains readable per design. Claim cryptographic erasure only when
+all conditions of that goal are met.
 
-Bằng chứng:
-Giữ request, approval, target, dependency review, sự kiện cuối và kết quả
-hậu kiểm ở nơi độc lập. Không lưu key material hoặc DEK rõ trong hồ sơ.
+Evidence:
+Store request, approval, target, dependency review, terminal event, and post-check
+results independently. Never store key material or plaintext DEKs in dossiers.
 
-Hành vi chưa đạt:
-Giữ trạng thái chờ, thất bại hoặc hoàn tất một phần theo hợp đồng.
-Không coi lỗi quyền, không tìm thấy hoặc hết deadline là thành công tự động.
+Failure behavior:
+Keep pending, failed, or partially complete states per contract.
+Never treat permission errors, not-found errors, or expired deadlines as auto-success.
 
-Chủ sở hữu:
-Owner dữ liệu xác định nhu cầu giữ; owner khóa quản lý target và phương
-pháp; vận hành thực hiện vòng đời; nhóm kiểm tra xác minh bằng chứng theo
-mức độc lập đã được chọn.
+Owners:
+Data owner defines retention needs; key owner manages target and method;
+operations executes lifecycle; verification team validates evidence per chosen
+level of independence.
 ```
 
-Key destruction cần được thiết kế theo khả năng khôi phục dữ liệu và phạm vi material thực tế, không chỉ theo tên lệnh xóa. Một quy trình có giá trị khi nó chứng minh đúng target đã được xử lý, các phụ thuộc đã được giải quyết và tuyên bố hoàn tất không vượt quá bằng chứng mà hệ thống có.
+Key destruction must be designed around real data recoverability and material scope, not merely delete command names. A workflow has value when it proves the exact target was handled, dependencies were resolved, and completion claims never exceed the evidence the system holds.

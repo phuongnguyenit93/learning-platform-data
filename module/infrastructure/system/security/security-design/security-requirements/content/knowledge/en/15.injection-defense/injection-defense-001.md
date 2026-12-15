@@ -1,22 +1,22 @@
 # SQL injection
 
-## 1. SQL injection bắt đầu ở ranh giới giữa dữ liệu và câu lệnh
+## 1. SQL injection begins at the boundary between data and statement
 
-Một API tìm tài liệu nhận tên tài liệu từ người dùng. Lập trình viên muốn thêm giá trị đó vào điều kiện `WHERE`, nhưng lại nối trực tiếp vào chuỗi SQL. Khi giá trị đầu vào chứa ký tự có ý nghĩa trong ngôn ngữ SQL, database có thể hiểu một phần dữ liệu thành điều kiện hoặc cấu trúc truy vấn.
+A document search API receives a document title from the user. The developer wants to add that value to a `WHERE` condition, but concatenates it directly into the SQL string. When the input value contains characters that have meaning in the SQL language, the database can interpret part of the data as a condition or query structure.
 
-**SQL injection** là lỗi khiến dữ liệu không đáng tin cậy có khả năng thay đổi cú pháp hoặc logic của câu lệnh SQL mà ứng dụng thực thi.
+**SQL injection** is a vulnerability that enables untrusted data to alter the syntax or logic of an SQL statement executed by the application.
 
-Nguồn dữ liệu không chỉ là ô nhập trên giao diện. Nó có thể đến từ query parameter, JSON, header, file import, message queue, hệ thống đối tác hoặc một bản ghi đã được lưu trong database. Điều quyết định là dữ liệu đó được sử dụng thế nào tại nơi xây dựng câu lệnh.
+The data source is not limited to UI input fields. It can come from query parameters, JSON, headers, imported files, message queues, partner systems, or a record already stored in the database. What determines the risk is how that data is used at the point where the statement is constructed.
 
-Trong thiết kế yêu cầu bảo mật, mục tiêu không nên chỉ là “chặn chuỗi có dấu nháy”. Cần thiết lập một bất biến:
+In security requirements design, the goal should not be limited to “blocking strings with quotes.” An invariant must be established:
 
-> Dữ liệu không đáng tin cậy không được trở thành cú pháp SQL. Cấu trúc truy vấn do ứng dụng kiểm soát; giá trị động được truyền bằng cơ chế binding phù hợp.
+> Untrusted data must not become SQL syntax. Query structure is controlled by the application; dynamic values are passed using an appropriate binding mechanism.
 
-Bất biến này cần được giữ ở mọi đường đi tới database, bao gồm API chính, báo cáo, tác vụ nền, chức năng quản trị và stored procedure.
+This invariant must hold on every path to the database, including primary APIs, reports, background jobs, administrative functions, and stored procedures.
 
-## 2. Ví dụ nhỏ: điều kiện tenant bị vô hiệu hóa
+## 2. Minimal example: tenant condition bypassed
 
-Giả sử mỗi tài liệu thuộc một tenant và người dùng chỉ được tìm tài liệu trong tenant đã xác thực. Đây là cách xây truy vấn không an toàn:
+Suppose each document belongs to a tenant and a user is only allowed to search documents within their authenticated tenant. Here is an unsafe way to build the query:
 
 ~~~java
 String sql =
@@ -25,13 +25,13 @@ String sql =
         + " AND title = '" + requestedTitle + "'";
 ~~~
 
-Với tên tài liệu bình thường, chuỗi SQL có vẻ đúng. Nhưng nếu `requestedTitle` là:
+With a normal document title, the SQL string looks right. However, if `requestedTitle` is:
 
 ~~~text
 x' OR '1'='1
 ~~~
 
-Câu lệnh trở thành:
+The statement becomes:
 
 ~~~sql
 SELECT id, title
@@ -40,72 +40,72 @@ WHERE tenant_id = 42
   AND title = 'x' OR '1'='1'
 ~~~
 
-Với ưu tiên toán tử SQL thông thường, biểu thức trên có nghĩa tương đương:
+Under standard SQL operator precedence, the expression above has the equivalent meaning:
 
 ~~~sql
 WHERE (tenant_id = 42 AND title = 'x')
    OR ('1' = '1')
 ~~~
 
-Nhánh luôn đúng có thể làm truy vấn trả về tài liệu ngoài tenant 42 nếu tài khoản database và các lớp kiểm soát khác cho phép.
+The always-true branch can cause the query to return documents outside tenant 42 if the database account and other control layers allow it.
 
-Ví dụ này không cần thực thi nhiều câu lệnh, không cần dấu chấm phẩy và không cần mở thêm kết nối. Vì thế, tắt tính năng multiple statements không xử lý tận gốc SQL injection.
+This example does not require executing multiple statements, does not require a semicolon, and does not require opening another connection. Therefore, disabling multiple statements does not address the root cause of SQL injection.
 
-Dấu nháy trong dữ liệu cũng có thể hoàn toàn hợp lệ. Một tiêu đề như `O'Reilly guide` phải được xử lý như dữ liệu thông thường khi đáp ứng yêu cầu nghiệp vụ. Cấm dấu nháy để che lỗi nối chuỗi vừa gây mất chức năng vừa không tạo được một ranh giới an toàn có thể chứng minh.
+Quotes in data can also be completely valid. A title like `O'Reilly guide` must be handled as ordinary data when required by business functionality. Forbidding quotes to mask string concatenation flaws both breaks functionality and fails to establish a provable security boundary.
 
-Các chuỗi trong bài chỉ dùng để giải thích và xây tiêu chí kiểm chứng trên môi trường được phép, không phải hướng dẫn chạy truy vấn trên hệ thống ngoài phạm vi kiểm soát.
+The strings in this lesson are used solely for explanation and building verification criteria in an authorized environment, not as instructions for running queries against systems outside your scope of control.
 
-## 3. Từ lỗi kỹ thuật đến rủi ro nghiệp vụ
+## 3. From technical flaw to business risk
 
-Tác động phụ thuộc vào truy vấn, quyền database, kiến trúc và dữ liệu. Không phải lỗ hổng nào cũng có mọi hậu quả, nhưng đặc tả cần xét những khả năng phù hợp với hệ thống.
+Impact depends on the query, database privileges, architecture, and data. Not every vulnerability carries every consequence, but the specification must examine the possibilities relevant to the system.
 
-| Nhóm tác động | Ví dụ trong nền tảng tài liệu | Điều cần bảo vệ |
+| Impact category | Example in the document platform | What needs protection |
 |---|---|---|
-| Mất bí mật | Đọc tài liệu của tenant khác | Phân vùng dữ liệu và quyền đọc |
-| Mất toàn vẹn | Thay trạng thái tài liệu hoặc metadata trái phép | Quyền ghi và quy tắc nghiệp vụ |
-| Bỏ qua kiểm soát | Làm điều kiện kiểm tra không còn đúng | Luồng xác thực/phân quyền |
-| Mất sẵn sàng | Truy vấn tiêu tốn tài nguyên hoặc khóa dữ liệu | Giới hạn tài nguyên và vận hành |
-| Lộ cấu trúc | Error response chứa bảng, cột, query hoặc thông tin kết nối | Bề mặt thông tin lỗi |
-| Lan rộng sự cố | Tài khoản runtime có quyền quản trị rộng | Phạm vi quyền của tài khoản kết nối |
+| Loss of confidentiality | Reading another tenant's documents | Data partitioning and read permissions |
+| Loss of integrity | Unauthorized modification of document status or metadata | Write permissions and business rules |
+| Control bypass | Invalidating a check condition | Authentication/authorization flows |
+| Loss of availability | Resource-intensive queries or data locking | Resource and operational limits |
+| Schema disclosure | Error responses containing tables, columns, queries, or connection info | Error information surface |
+| Incident blast radius | Runtime account holding broad administrative privileges | Scope of permissions on the connection account |
 
-SQL injection khác với lỗi phân quyền thuần túy. Một truy vấn được bind đúng vẫn có thể trả dữ liệu tenant khác nếu ứng dụng nhận `tenant_id` từ client mà không kiểm tra quyền. Ngược lại, có kiểm tra quyền ở controller không cứu được một repository cho phép input thay đổi câu lệnh.
+SQL injection differs from a pure authorization flaw. A properly bound query can still return another tenant's data if the application accepts `tenant_id` from the client without checking permissions. Conversely, having authorization checks in the controller cannot rescue a repository that lets input alter the statement.
 
-Vì vậy cần hai điều kiện độc lập:
+Therefore, two independent conditions are required:
 
-1. Câu lệnh giữ được ranh giới giữa code và data.
-2. Câu lệnh và luồng nghiệp vụ chỉ truy cập tài nguyên mà chủ thể được phép.
+1. The statement preserves the boundary between code and data.
+2. The statement and business flow access only resources the principal is authorized for.
 
-## 4. Nhìn theo luồng source–sink
+## 4. Viewing through the source–sink flow
 
-Một cách phân tích hữu ích là lần theo dữ liệu từ nguồn tới điểm thực thi:
+A useful analysis approach is tracing data from its source to the point of execution:
 
 ~~~mermaid
 flowchart LR
-    A[HTTP, file, queue, dữ liệu đã lưu] --> B[Parse và kiểm tra nghiệp vụ]
-    B --> C[Service xác định tenant và quyền]
-    C --> D[Repository hoặc query builder]
-    D --> E[SQL template và parameter binding]
-    E --> F[Driver và database]
+    A[HTTP, file, queue, stored data] --> B[Parse and business validation]
+    B --> C[Service resolves tenant and permissions]
+    C --> D[Repository or query builder]
+    D --> E[SQL template and parameter binding]
+    E --> F[Driver and database]
 ~~~
 
-**Source** là nơi dữ liệu ngoài vùng tin cậy đi vào luồng. **Sink** là API hoặc cơ chế khiến SQL được thực thi.
+**Source** is where data from outside the trust boundary enters the flow. **Sink** is the API or mechanism that causes SQL to be executed.
 
-Các sink cần kiểm soát có thể gồm:
+Sinks that must be controlled can include:
 
-- `Statement.executeQuery` và các hàm execute tương tự.
-- `Connection.prepareStatement` khi chuỗi SQL đã được xây bằng dữ liệu không đáng tin.
-- Native query của ORM.
-- JPQL/HQL được dựng bằng nối chuỗi.
-- SQL động bên trong stored procedure.
-- Công cụ báo cáo tạo truy vấn từ cấu hình do người dùng hoặc đối tác cung cấp.
+- `Statement.executeQuery` and similar execute methods.
+- `Connection.prepareStatement` when the SQL string was already constructed using untrusted data.
+- ORM native queries.
+- JPQL/HQL built using string concatenation.
+- Dynamic SQL inside stored procedures.
+- Reporting tools that generate queries from configurations supplied by users or partners.
 
-Một chuỗi không trở nên đáng tin chỉ vì nó đã đi qua hàm validation, đã được đưa vào một object hoặc đã được đọc từ database. Cần xem nó có còn khả năng đi vào phần cú pháp hay không.
+A string does not become trusted merely because it passed a validation function, was placed into an object, or was read from a database. You must examine whether it can still enter the syntax portion.
 
-Đường đi ít gặp cũng phải có owner: export ban đêm, tiện ích hỗ trợ khách hàng và một API quản trị nội bộ có thể dùng cùng dữ liệu nhưng xây SQL theo cách khác.
+Infrequently used paths must also have owners: nightly exports, customer support utilities, and an internal administrative API may use the same data while constructing SQL differently.
 
-## 5. Biện pháp chính: parameterized query
+## 5. Primary defense: parameterized query
 
-Câu lệnh có tham số giữ cấu trúc SQL tách khỏi các giá trị động.
+A parameterized statement keeps SQL structure separate from dynamic values.
 
 ~~~sql
 SELECT id, title
@@ -115,32 +115,32 @@ WHERE tenant_id = ?
 ORDER BY id
 ~~~
 
-Ứng dụng bind tenant và title vào đúng vị trí. Một giá trị chứa dấu nháy hoặc chữ `OR` vẫn được xử lý như giá trị, không thành mệnh đề SQL mới.
+The application binds the tenant and title at the proper positions. A value containing quotes or the word `OR` is still processed as a value, not as a new SQL clause.
 
-OWASP khuyến nghị dùng parameterized query cho dữ liệu động; các phần cấu trúc không thể bind như tên cột hoặc chiều sắp xếp cần được chọn từ mapping cố định do ứng dụng sở hữu. Tự escape toàn bộ input là cách dễ sai và không nên làm cơ chế bảo vệ chính. [OWASP SQL Injection Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/SQL_Injection_Prevention_Cheat_Sheet.html#primary-defenses)
+OWASP recommends using parameterized queries for dynamic data; unbindable structural parts such as column names or sort directions must be selected from a fixed mapping owned by the application. Manually escaping all input is error-prone and should not serve as the primary defense mechanism. [OWASP SQL Injection Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/SQL_Injection_Prevention_Cheat_Sheet.html#primary-defenses)
 
-Có hai điểm phải kiểm tra đồng thời:
+Two points must be checked simultaneously:
 
-- Chuỗi template được tạo từ những thành phần nào?
-- Giá trị không đáng tin được truyền qua bind API hay đã bị ghép vào template trước đó?
+- Which components make up the template string?
+- Are untrusted values passed through the bind API, or were they already concatenated into the template beforehand?
 
-Tên class `PreparedStatement` không tự bảo đảm an toàn nếu chuỗi SQL truyền vào đã chứa input nối trực tiếp.
+The class name `PreparedStatement` does not guarantee safety if the SQL string passed in already contains directly concatenated input.
 
-### Một cách dùng PreparedStatement vẫn sai
+### A way PreparedStatement is still misused
 
 ~~~java
 String sql =
         "SELECT id FROM document WHERE title = '" + requestedTitle + "'";
 
 try (PreparedStatement statement = connection.prepareStatement(sql)) {
-    // SQL đã chứa input trong phần cú pháp trước khi tới đây.
+    // The SQL already contains input in its syntax portion before reaching here.
     statement.executeQuery();
 }
 ~~~
 
-Việc gọi `prepareStatement` sau khi nối chuỗi không thể khôi phục ranh giới đã mất.
+Calling `prepareStatement` after string concatenation cannot restore a boundary that was already lost.
 
-### Ví dụ JDBC với binding
+### JDBC example with binding
 
 ~~~java
 import java.sql.Connection;
@@ -197,23 +197,23 @@ public final class DocumentRepository {
 }
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- SQL template không phụ thuộc nội dung của `requestedTitle`.
-- `setLong` và `setString` truyền giá trị theo kiểu tương ứng.
-- Tenant là phạm vi đã được xác định bởi lớp xác thực/phân quyền; tham số của method không tự chứng minh người gọi có quyền chọn tenant đó.
-- Resource JDBC được đóng bằng try-with-resources.
-- Pagination, hạn mức kết quả và timeout vẫn cần thiết kế theo yêu cầu vận hành của endpoint.
+- The SQL template does not depend on the contents of `requestedTitle`.
+- `setLong` and `setString` pass values using the corresponding types.
+- The tenant is a scope already established by the authentication/authorization layer; a method parameter does not by itself prove the caller has permission to choose that tenant.
+- JDBC resources are closed via try-with-resources.
+- Pagination, result caps, and timeouts still need to be designed according to the endpoint's operational requirements.
 
-JDBC mô tả `PreparedStatement` và các setter có kiểu cho tham số. Việc chọn kiểu cần tương thích với kiểu SQL thực tế và cấu hình driver. [Java PreparedStatement](https://docs.oracle.com/en/java/javase/21/docs/api/java.sql/java/sql/PreparedStatement.html)
+JDBC specifies `PreparedStatement` and typed setters for parameters. Type selection must be compatible with the actual SQL type and driver configuration. [Java PreparedStatement](https://docs.oracle.com/en/java/javase/21/docs/api/java.sql/java/sql/PreparedStatement.html)
 
-Không cần hứa rằng mọi driver đều gửi cùng một dạng wire protocol hoặc luôn dùng cùng kế hoạch thực thi. Yêu cầu bảo mật là sử dụng đúng cơ chế binding được driver hỗ trợ, với template không bị input chi phối ngoài những nhánh cấu trúc đã kiểm soát.
+There is no need to promise that every driver sends the same wire protocol format or always uses the same execution plan. The security requirement is to use the proper binding mechanism supported by the driver, with a template not influenced by input outside controlled structural branches.
 
-## 6. Những phần không thể thay bằng dấu hỏi
+## 6. Parts that cannot be replaced with a question mark
 
-Parameter binding chủ yếu dành cho **giá trị**. Không dùng placeholder để cho người dùng chọn tùy ý từ khóa, tên bảng hoặc một đoạn biểu thức SQL.
+Parameter binding is primarily for **values**. Do not use placeholders to let users arbitrarily choose keywords, table names, or an SQL expression fragment.
 
-Ví dụ sau không có nghĩa “sắp xếp theo cột mà client gửi”:
+The following example does not mean “sort by the column sent by the client”:
 
 ~~~sql
 SELECT id, title
@@ -222,24 +222,24 @@ WHERE tenant_id = ?
 ORDER BY ?
 ~~~
 
-Tùy database, nó có thể là lỗi hoặc sắp xếp theo một giá trị/biểu thức hằng; nó không phải cơ chế bind identifier tổng quát.
+Depending on the database, this may cause an error or sort by a constant value/expression; it is not a general-purpose identifier binding mechanism.
 
-Những phần cần phân biệt:
+Parts that must be distinguished:
 
-| Thành phần động | Cách thiết kế |
+| Dynamic component | Design approach |
 |---|---|
-| Tên hoặc giá trị tìm kiếm | Bind bằng tham số |
-| Tenant ID, resource ID | Bind và kiểm tra phạm vi quyền |
-| Tên cột sort | Mapping từ lựa chọn hữu hạn sang tên cột cố định |
-| `ASC` / `DESC` | Enum hoặc mapping cố định |
-| Tên bảng theo loại báo cáo | Mapping cố định và kiểm tra quyền dùng loại báo cáo |
-| Danh sách `IN` | Placeholder cho từng giá trị hoặc cơ chế collection được hỗ trợ |
-| Điều kiện filter | Mô hình filter có kiểu và tập toán tử được phép |
-| Raw `WHERE` hoặc raw SQL | Không nhận như dữ liệu thông thường của API nghiệp vụ |
+| Search name or value | Bind via parameter |
+| Tenant ID, resource ID | Bind and check permission scope |
+| Sort column name | Map from a finite set of choices to fixed column names |
+| `ASC` / `DESC` | Enum or fixed mapping |
+| Table name by report type | Fixed mapping and permission check to use the report type |
+| `IN` list | Placeholder per value or supported collection mechanism |
+| Filter condition | Typed filter model and allowed set of operators |
+| Raw `WHERE` or raw SQL | Do not accept as ordinary business API data |
 
-### Mapping cho sắp xếp
+### Mapping for sorting
 
-Giả sử API chỉ cho phép sort theo ID hoặc thời điểm tạo:
+Suppose the API only allows sorting by ID or creation time:
 
 ~~~java
 enum DocumentSort {
@@ -266,7 +266,7 @@ enum DocumentSort {
 }
 ~~~
 
-Repository có thể ghép fragment từ enum vào template; dữ liệu tìm kiếm vẫn bind:
+The repository can append the fragment from the enum to the template; search data remains bound:
 
 ~~~java
 String sql = """
@@ -278,40 +278,40 @@ String sql = """
         """ + sort.sqlFragment();
 ~~~
 
-Chuỗi `sort.sqlFragment()` là hằng do ứng dụng sở hữu, không phải raw giá trị từ request. Luồng parse phải xử lý thiếu/null theo contract trước khi đi vào enum.
+The `sort.sqlFragment()` string is a constant owned by the application, not a raw value from the request. The parsing flow must handle missing/null values per contract before entering the enum.
 
-Một regex cho phép `[A-Za-z_]+` không thay thế mapping này: nó có thể chặn ký tự cú pháp nhưng vẫn cho client chọn một cột mà endpoint không được phép truy cập. Identifier hợp lệ về cú pháp không đồng nghĩa được phép sử dụng.
+A regex allowing `[A-Za-z_]+` does not replace this mapping: it can block syntax characters yet still let the client choose a column the endpoint is not authorized to access. A syntactically valid identifier does not equate to permission to use it.
 
-Quoting identifier bằng hàm của database cũng không tự giới hạn người dùng chỉ chọn các bảng/cột được nghiệp vụ cho phép. Kiểm soát cấu trúc và kiểm soát quyền phải cùng tồn tại.
+Quoting identifiers with a database function also does not automatically restrict users to selecting only business-permitted tables/columns. Structural control and authorization control must coexist.
 
-## 7. IN, LIKE và filter động
+## 7. IN, LIKE, and dynamic filters
 
-### Danh sách IN
+### IN lists
 
-Không nối trực tiếp một chuỗi CSV từ client:
+Do not directly concatenate a CSV string from the client:
 
 ~~~java
-// Không an toàn nếu requestedIds là raw string từ request.
+// Unsafe if requestedIds is a raw string from the request.
 String sql = "SELECT id FROM document WHERE id IN (" + requestedIds + ")";
 ~~~
 
-Một phương án là parse thành danh sách có kiểu, giới hạn số phần tử và sinh số placeholder tương ứng. Nội dung giá trị không được dùng để tạo chuỗi SQL.
+One option is to parse into a typed list, cap the element count, and generate the corresponding number of placeholders. The value contents must not be used to build the SQL string.
 
 ~~~text
-Danh sách [11, 27, 35]
+List [11, 27, 35]
     -> SQL fragment: IN (?, ?, ?)
-    -> bind lần lượt 11, 27, 35
+    -> bind 11, 27, 35 in order
 ~~~
 
-Cần đặc tả cả danh sách rỗng, giá trị trùng, kiểu số không hợp lệ và số phần tử tối đa. Với API minh họa có thể chọn tối đa 100 ID; con số thực tế phải phù hợp giới hạn driver/database và nhu cầu vận hành.
+You must specify empty lists, duplicate values, invalid numeric types, and maximum element count. For the illustrative API, a maximum of 100 IDs can be chosen; the actual number must fit driver/database limits and operational needs.
 
-Placeholder được tạo từ **số lượng phần tử đã giới hạn**, không phải từ việc “lọc ký tự nguy hiểm” trong CSV.
+Placeholders are generated from the **bounded element count**, not by “filtering dangerous characters” in CSV.
 
-Một số stack hỗ trợ collection binding hoặc SQL array. Chọn cơ chế đúng với thư viện và database triển khai; không giả định mọi API JDBC đều mở rộng một tham số thành nhiều phần tử `IN`.
+Some stacks support collection binding or SQL arrays. Choose the mechanism appropriate to the library and deployed database; do not assume every JDBC API expands a single parameter into multiple `IN` elements.
 
 ### LIKE
 
-Binding vẫn cần được dùng khi tìm theo mẫu:
+Binding must still be used for pattern matching:
 
 ~~~java
 String sql = """
@@ -325,18 +325,18 @@ statement.setLong(1, authorizedTenantId);
 statement.setString(2, "%" + searchTerm + "%");
 ~~~
 
-Nối `"%"` vào một **giá trị tham số** khác với nối input vào chuỗi SQL. Tuy nhiên, `%` và `_` có ý nghĩa wildcard trong `LIKE`. Nếu nghiệp vụ yêu cầu tìm literal, cần escape wildcard theo quy tắc và `ESCAPE` clause phù hợp dialect; đây là xử lý ngữ nghĩa pattern, không phải tự escape dấu nháy để xây SQL.
+Concatenating `"%"` into a **parameter value** differs from concatenating input into the SQL string. However, `%` and `_` have wildcard semantics in `LIKE`. If business logic requires literal matching, wildcards must be escaped according to rules and an `ESCAPE` clause appropriate to the dialect; this handles pattern semantics, not manually escaping quotes to build SQL.
 
-Không đặt placeholder vào bên trong chuỗi literal:
+Do not place a placeholder inside a string literal:
 
 ~~~sql
--- Không phải cách bind term cho tìm kiếm chứa:
+-- Not the way to bind a term for a contains search:
 WHERE title LIKE '%?%'
 ~~~
 
-### Filter và biểu thức logic
+### Filters and logical expressions
 
-Nếu API hỗ trợ kết hợp filter, nên parse thành cấu trúc có kiểu:
+If the API supports combining filters, they should be parsed into a typed structure:
 
 ~~~text
 field = status
@@ -344,22 +344,22 @@ operator = equals
 value = PUBLISHED
 ~~~
 
-Server ánh xạ field và operator sang một tập hữu hạn; chỉ value được bind. Không nhận raw biểu thức `WHERE` rồi cố kiểm tra bằng danh sách từ khóa cấm.
+The server maps field and operator to a finite set; only value is bound. Do not accept raw `WHERE` expressions and attempt to validate them with a forbidden keyword list.
 
-Cũng cần giữ đúng nhóm điều kiện:
+Condition grouping must also be preserved properly:
 
 ~~~sql
 WHERE tenant_id = ?
   AND (status = ? OR status = ?)
 ~~~
 
-Một query không có injection vẫn có thể rò dữ liệu nếu builder bỏ ngoặc và làm `OR` thoát khỏi phạm vi tenant. Tính đúng logic truy vấn là yêu cầu riêng cần nghiệm thu.
+A query without injection can still leak data if the builder omits parentheses and lets `OR` escape the tenant scope. Query logic correctness is a separate requirement that must be verified.
 
-## 8. ORM và query language không tự miễn nhiễm
+## 8. ORMs and query languages are not inherently immune
 
-ORM giúp tổ chức truy cập dữ liệu nhưng vẫn có các điểm nhận chuỗi truy vấn. Nếu nối input vào JPQL/HQL hoặc native SQL, lỗi ranh giới code–data có thể xuất hiện ở tầng đó.
+ORMs help organize data access, yet still expose points that accept query strings. If input is concatenated into JPQL/HQL or native SQL, code–data boundary flaws can arise at that layer.
 
-Ví dụ không an toàn:
+Unsafe example:
 
 ~~~java
 String jpql =
@@ -369,7 +369,7 @@ String jpql =
 entityManager.createQuery(jpql, DocumentEntity.class).getResultList();
 ~~~
 
-Cách dùng named parameter:
+Using named parameters:
 
 ~~~java
 List<DocumentEntity> documents = entityManager
@@ -385,23 +385,23 @@ List<DocumentEntity> documents = entityManager
         .getResultList();
 ~~~
 
-Tên entity và property trong ví dụ là giả định của mô hình ứng dụng. `setParameter` truyền giá trị cho tham số truy vấn; nó không biến một chuỗi JPQL đã nối input thành an toàn. Jakarta Persistence cung cấp API tạo query và bind tham số để triển khai cách tách này. [Jakarta EntityManager](https://jakarta.ee/specifications/persistence/3.2/apidocs/jakarta.persistence/jakarta/persistence/EntityManager.html), [Jakarta Query](https://jakarta.ee/specifications/persistence/3.2/apidocs/jakarta.persistence/jakarta/persistence/Query.html)
+The entity and property names in the example are assumptions of the application model. `setParameter` passes a value for a query parameter; it does not make a JPQL string with concatenated input safe. Jakarta Persistence provides APIs to create queries and bind parameters to implement this separation. [Jakarta EntityManager](https://jakarta.ee/specifications/persistence/3.2/apidocs/jakarta.persistence/jakarta/persistence/EntityManager.html), [Jakarta Query](https://jakarta.ee/specifications/persistence/3.2/apidocs/jakarta.persistence/jakarta/persistence/Query.html)
 
-Khi dùng Criteria API hoặc query builder:
+When using Criteria API or query builders:
 
-- Kiểm tra giá trị đi qua API biểu diễn value/parameter.
-- Field động phải được ánh xạ sang property do server cho phép.
-- Không truyền raw SQL fragment từ request qua một API có tên như `expression` hoặc `raw`.
-- Native query cần cùng tiêu chuẩn như JDBC.
-- Nếu framework nhận đối tượng sort từ client, kiểm tra cơ chế chuyển property sang biểu thức thay vì giả định mọi cấu hình đều an toàn.
+- Verify values pass through APIs representing values/parameters.
+- Dynamic fields must be mapped to properties permitted by the server.
+- Do not pass raw SQL fragments from requests through an API named `expression` or `raw`.
+- Native queries require the same standard as JDBC.
+- If the framework accepts a sort object from the client, inspect the mechanism converting properties into expressions rather than assuming every configuration is safe.
 
-OWASP có ví dụ parameterization cho JDBC và JPA/Hibernate. Cơ chế cụ thể phụ thuộc stack, nhưng điểm chung là giá trị được truyền riêng khỏi nội dung query. [OWASP Query Parameterization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Query_Parameterization_Cheat_Sheet.html)
+OWASP provides parameterization examples for JDBC and JPA/Hibernate. Specific mechanisms depend on the stack, but the common principle is that values are passed separately from query content. [OWASP Query Parameterization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Query_Parameterization_Cheat_Sheet.html)
 
-Một hàm repository được framework tạo tự động có thể an toàn cho value, trong khi một method native query bổ sung bên cạnh lại không an toàn. Đơn vị đánh giá là từng đường xây và thực thi truy vấn, không phải nhãn “dự án dùng ORM”.
+An auto-generated framework repository method may be safe for values, while an adjacent custom native query method is unsafe. The unit of evaluation is each query construction and execution path, not the label “the project uses an ORM.”
 
-## 9. Stored procedure: lời gọi an toàn chưa đủ
+## 9. Stored procedures: a safe call is not enough
 
-Một lời gọi có tham số tới stored procedure bảo vệ ranh giới ở lời gọi đó:
+A parameterized call to a stored procedure protects the boundary at that call site:
 
 ~~~java
 try (var statement = connection.prepareCall(
@@ -412,183 +412,183 @@ try (var statement = connection.prepareCall(
 }
 ~~~
 
-Tuy nhiên, bên trong procedure vẫn có thể nối giá trị đầu vào vào SQL động. Khi đó, outer call đã bind đúng nhưng sink bên trong vẫn nhận dữ liệu như cú pháp.
+However, inside the procedure, input values can still be concatenated into dynamic SQL. In that case, the outer call was bound properly, yet the inner sink still receives data as syntax.
 
-Yêu cầu cần bao trùm:
+Requirements must cover:
 
-1. Lời gọi procedure dùng binding.
-2. Procedure ưu tiên SQL tĩnh với tham số của procedure.
-3. Nếu thực sự cần dynamic SQL, giá trị bên trong tiếp tục được bind bằng cơ chế của database.
-4. Identifier động được chọn từ mapping cố định, không chỉ quote rồi cho phép truy cập mọi object.
-5. Quyền thực thi và quyền hiệu lực của procedure được xác định rõ.
+1. Procedure calls use binding.
+2. Procedures prefer static SQL with procedure parameters.
+3. If dynamic SQL is genuinely needed, internal values continue to be bound using the database's mechanism.
+4. Dynamic identifiers are selected from a fixed mapping, not merely quoted to allow access to arbitrary objects.
+5. Execution privileges and effective privileges of the procedure are explicitly defined.
 
-Cần xét cả procedure chạy với quyền người gọi hoặc quyền chủ sở hữu tùy database. Một procedure có quyền cao có thể tăng đáng kể tác động khi xây SQL không an toàn.
+You must consider whether a procedure runs with invoker rights or owner rights depending on the database. A highly privileged procedure can substantially amplify impact when constructing unsafe SQL.
 
-Không nên cấp role quản trị rộng cho tài khoản ứng dụng chỉ để “gọi procedure cho tiện”. Đặc tả phải ghi những procedure được phép gọi và những object cần truy cập.
+Broad administrative roles should not be granted to the application account just to “call procedures conveniently.” The specification must list permitted procedures and required target objects.
 
-## 10. Second-order SQL injection: dữ liệu đã lưu vẫn là dữ liệu
+## 10. Second-order SQL injection: stored data is still data
 
-Một lỗi có thể không xuất hiện ngay lúc nhận input:
+A flaw might not manifest immediately when input is received:
 
 ~~~text
-Bước 1: Người dùng gửi tên hoặc cấu hình báo cáo.
-Bước 2: Ứng dụng lưu dữ liệu bằng parameterized INSERT.
-Bước 3: Job nền đọc lại dữ liệu.
-Bước 4: Job nối dữ liệu vào SQL để tạo báo cáo.
-Bước 5: Database diễn giải dữ liệu đó như cú pháp.
+Step 1: User submits a name or report configuration.
+Step 2: Application stores the data via a parameterized INSERT.
+Step 3: Background job reads the data back.
+Step 4: Job concatenates the data into SQL to generate a report.
+Step 5: Database interprets that data as syntax.
 ~~~
 
-Bước 2 an toàn không làm bước 4 an toàn. Đây là dạng lỗi thường được gọi là **second-order SQL injection**: dữ liệu được lưu trước rồi mới trở thành nguy cơ khi sử dụng ở một truy vấn khác.
+Step 2 being safe does not make step 4 safe. This pattern is commonly called **second-order SQL injection**: data is stored first and only becomes a risk when used in another query later.
 
-Ví dụ một bảng cấu hình có cột `saved_filter_value`. Cột này chứa dữ liệu, không được tự trở thành một đoạn `WHERE` vì nó “đã ở trong database”.
+For example, a configuration table has a column `saved_filter_value`. This column holds data; it must not automatically become a `WHERE` fragment simply because it is “already in the database.”
 
-Các nguồn dễ bị bỏ sót:
+Sources easily overlooked:
 
-| Nguồn đã lưu | Sink về sau cần kiểm soát |
+| Stored source | Downstream sink to control |
 |---|---|
-| Tên hiển thị hoặc tên tài liệu | Truy vấn báo cáo dựng bằng nối chuỗi |
-| File CSV import | Job đối soát đọc lại rồi tạo SQL |
-| Cấu hình từ hệ thống đối tác | Query builder cho export |
-| Giá trị do quản trị viên nhập | Stored procedure hoặc công cụ hỗ trợ |
-| Message queue được lưu để retry | Worker xây lại query khi xử lý lại |
+| Display name or document title | Report queries built via concatenation |
+| Imported CSV file | Reconciliation job reading back and building SQL |
+| Configuration from partner system | Export query builder |
+| Values entered by administrator | Stored procedures or support tools |
+| Message queue persisted for retry | Worker rebuilding query on reprocessing |
 
-Nếu sản phẩm thực sự có chức năng để người có quyền viết SQL, đó là một capability riêng với mô hình tin cậy và phạm vi thực thi riêng. Không nên ngụy trang nó thành một trường filter thông thường rồi dùng cùng tài khoản database với ứng dụng nghiệp vụ.
+If the product genuinely features a capability for authorized users to write SQL, that is a separate capability with its own trust model and execution scope. It should not be disguised as a regular filter field sharing the business application's database account.
 
-Yêu cầu chống injection cần kiểm chứng ở **mỗi lần dùng dữ liệu tại sink**, không chỉ ở lần đầu dữ liệu đi qua API.
+Injection defense requirements must be verified at **every use of data at a sink**, not only when data first passes through an API.
 
-## 11. Input validation, escaping và WAF nằm ở đâu?
+## 11. Where do input validation, escaping, and WAFs fit?
 
-### Validation là lớp bổ sung
+### Validation as a supplementary layer
 
-Validation giúp xác định dữ liệu có ý nghĩa cho nghiệp vụ:
+Validation helps determine whether data makes sense for business logic:
 
-- Resource ID có kiểu và phạm vi hợp lệ.
-- Page size nằm trong giới hạn.
-- Tên tài liệu không vượt độ dài đã chọn.
-- Sort key thuộc enum.
-- Filter operator nằm trong tập được hỗ trợ.
+- Resource ID has a valid type and range.
+- Page size is within limits.
+- Document title does not exceed the chosen length.
+- Sort key belongs to the enum.
+- Filter operator is within the supported set.
 
-Nhưng validation không thay thế binding cho text hợp lệ. Một tên hợp lệ có dấu nháy không nên cần một ngoại lệ nối chuỗi đặc biệt.
+However, validation does not replace binding for valid text. A valid name containing a quote should not require a special string-concatenation exception.
 
-Parse một ID thành `long` có thể loại bỏ nhiều biểu diễn không hợp lệ ở trường đó, nhưng không cho phép cả hệ thống bỏ parameterization hoặc bỏ kiểm tra quyền trên ID.
+Parsing an ID into a `long` can eliminate many invalid representations for that field, but it does not allow the whole system to drop parameterization or skip authorization checks on the ID.
 
-### Tự escape dấu nháy
+### Manual quote escaping
 
-Một hàm như `replace("'", "''")` không phải giải pháp tổng quát cho mọi vị trí SQL. Nó phụ thuộc dialect, encoding và ngữ cảnh; còn identifier, số, biểu thức và SQL động phía sau không được giải quyết bởi một hàm xử lý string literal.
+A function like `replace("'", "''")` is not a general-purpose solution for every SQL context. It depends on dialect, encoding, and context; meanwhile identifiers, numbers, expressions, and downstream dynamic SQL are not addressed by a string-literal helper.
 
-Nếu code đã escape giá trị rồi tiếp tục bind, dữ liệu có thể bị lưu sai vì escape được coi là nội dung literal. Không nên trộn cơ chế theo thói quen mà không xác định điểm xây câu lệnh.
+If code escapes a value and then binds it, data may be stored incorrectly because the escape sequence is treated as literal content. Mechanisms must not be mixed out of habit without identifying the statement construction point.
 
-### WAF và bộ lọc từ khóa
+### WAFs and keyword filters
 
-WAF có thể góp phần phát hiện hoặc tạm hạn chế một số mẫu tấn công trong khi khắc phục, nhưng không chứng minh rằng query construction đã an toàn.
+A WAF can contribute to detecting or temporarily mitigating certain attack patterns during remediation, but it does not prove that query construction is safe.
 
-Danh sách cấm `SELECT`, `UNION`, `OR`, dấu nháy hoặc dấu chấm phẩy có thể:
+Blocklists for `SELECT`, `UNION`, `OR`, quotes, or semicolons can:
 
-- Chặn dữ liệu hợp lệ.
-- Bỏ sót ngữ cảnh hoặc biểu diễn khác.
-- Không áp dụng cho job nền, import hoặc dữ liệu đã lưu.
-- Tạo cảm giác đã xử lý lỗi trong khi sink vẫn nối chuỗi.
+- Block legitimate data.
+- Miss other contexts or representations.
+- Fail to apply to background jobs, imports, or stored data.
+- Create a false sense of resolution while the sink still concatenates strings.
 
-Yêu cầu chính phải đặt tại nơi thực thi: value bind đúng, cấu trúc từ mapping tin cậy, quyền database phù hợp.
+The primary requirement must sit at the point of execution: properly bound values, structure from trusted mappings, and appropriate database privileges.
 
-### Tắt multiple statements
+### Disabling multiple statements
 
-Có thể là một lựa chọn hardening theo driver/stack, nhưng một câu `SELECT` bị thay đổi logic vẫn có thể làm lộ dữ liệu. Không dùng cấu hình này như bằng chứng duy nhất cho yêu cầu chống SQL injection.
+This can be a hardening option depending on the driver/stack, but a single `SELECT` whose logic is altered can still leak data. Do not use this setting as sole evidence for SQL injection defense requirements.
 
-## 12. Quyền database và giới hạn tác động
+## 12. Database privileges and blast-radius limitation
 
-Ngăn injection tại sink là mục tiêu chính. Đồng thời, quyền database cần giới hạn tác động nếu một đường đi bị bỏ sót.
+Preventing injection at the sink is the primary goal. At the same time, database privileges must limit impact if a path is missed.
 
-Đối với nền tảng tài liệu minh họa:
+For the illustrative document platform:
 
-- Service chỉ tìm tài liệu không cần quyền sửa schema.
-- Role chạy migration được tách khỏi role runtime.
-- Quyền đọc/ghi giới hạn ở object và thao tác ứng dụng thực sự cần.
-- Chức năng báo cáo không tự dùng tài khoản quản trị.
-- Khả năng truy cập filesystem, extension, tác vụ hệ điều hành hoặc kết nối ra ngoài của database được kiểm soát theo nhu cầu triển khai.
-- Secret kết nối được cấp và quản lý cho đúng workload.
+- A service that only searches documents does not need schema modification rights.
+- Migration roles are separated from runtime roles.
+- Read/write permissions are restricted to objects and operations the application truly needs.
+- Reporting functions do not default to using an administrative account.
+- Database access to the filesystem, extensions, OS tasks, or outbound connections is controlled per deployment requirements.
+- Connection secrets are provisioned and managed for the specific workload.
 
-Quyền chỉ đọc vẫn có thể cho phép rò dữ liệu rộng nếu đọc mọi tenant. Vì vậy “read-only” không tương đương với “an toàn với injection”.
+Read-only permission can still allow broad data leakage if it reads across all tenants. Therefore, “read-only” does not equate to “safe from injection.”
 
-Tương tự, một flag read-only trong API kết nối không nên được coi là ranh giới cấp quyền duy nhất. Cần xác minh quyền thực tế được database thực thi.
+Similarly, a read-only flag in a connection API should not be treated as the sole authorization boundary. Actual privileges enforced by the database must be verified.
 
 ### Multi-tenancy
 
-Có thể dùng tenant predicate trong ứng dụng, view, chính sách row-level hoặc cơ chế phù hợp khác. Với mỗi cách, cần biết:
+Tenant predicates in the application, views, row-level policies, or other suitable mechanisms can be used. For each approach, you need to know:
 
-- Tenant context đến từ đâu?
-- Ai có thể thay đổi context đó?
-- Quyền nào có thể bỏ qua chính sách?
-- Connection pool có làm context của request trước còn lại không?
-- Các tác vụ nền và báo cáo có đi qua cùng cơ chế không?
+- Where does tenant context come from?
+- Who can modify that context?
+- Which privileges can bypass the policy?
+- Can the connection pool leave context over from a previous request?
+- Do background jobs and reports go through the same mechanism?
 
-Không nên tuyên bố có row-level security là không cần parameterization. Nó là một cơ chế giới hạn truy cập cần được cấu hình và nghiệm thu độc lập.
+Do not claim that having row-level security eliminates the need for parameterization. It is an access-limiting mechanism that must be independently configured and verified.
 
-### Giới hạn tài nguyên
+### Resource limits
 
-Timeout truy vấn, page size tối đa và giới hạn số phần tử filter có thể giảm nguy cơ tiêu tốn tài nguyên. Chúng không thay thế việc giữ cấu trúc câu lệnh.
+Query timeouts, maximum page sizes, and limits on filter elements can reduce resource exhaustion risks. They do not replace preserving statement structure.
 
-Một truy vấn bind đúng vẫn có thể quá đắt, còn một truy vấn injection không cần chạy lâu để làm lộ dữ liệu. Hai loại yêu cầu phải được theo dõi riêng.
+A properly bound query can still be too expensive, while an injected query does not need to run long to leak data. The two requirement types must be tracked separately.
 
-## 13. Error handling và quan sát
+## 13. Error handling and observability
 
-Khi truy vấn thất bại, response cho client không nên chứa raw SQL, tên bảng/cột nội bộ, stack trace, URL kết nối hoặc credential.
+When a query fails, the response to the client must not contain raw SQL, internal table/column names, stack traces, connection URLs, or credentials.
 
-Một response minh họa:
+An illustrative response:
 
 ~~~json
 {
   "code": "DATA_ACCESS_FAILURE",
-  "message": "Không thể xử lý yêu cầu.",
+  "message": "Unable to process request.",
   "requestId": "req-7c81"
 }
 ~~~
 
-Lỗi validation có thể dùng mã và thông báo phù hợp riêng. Không nên biến mọi lỗi thành response thành công hoặc trả “không có dữ liệu” để che lỗi vận hành.
+Validation errors can use their own appropriate codes and messages. Do not turn every error into a success response or return “no data” to mask operational failures.
 
-Nội bộ có thể ghi nhận:
+Internally, the following can be logged:
 
 - Request/trace ID.
-- Tên thao tác hoặc query template ID.
-- Service và thành phần thực thi.
-- Phân loại lỗi đủ phục vụ điều tra.
-- Thời gian xử lý và trạng thái thất bại.
-- Tenant/principal ID theo quyền truy cập log và chính sách dữ liệu.
+- Operation name or query template ID.
+- Executing service and component.
+- Error classification sufficient for investigation.
+- Processing duration and failure status.
+- Tenant/principal ID subject to log access controls and data policy.
 
-Không mặc định ghi mọi parameter hoặc SQL đã nội suy đầy đủ. Tiêu đề, địa chỉ, thông tin nhận dạng và secret có thể nằm trong tham số. Công cụ APM/driver logging cũng cần được cấu hình phù hợp, không chỉ logger của ứng dụng.
+Do not log every parameter or fully interpolated SQL by default. Titles, addresses, identifiers, and secrets may appear in parameters. APM/driver logging tools must also be configured properly, not just the application logger.
 
-Dữ liệu ghi log phải được xử lý theo định dạng log để input chứa newline hay ký tự điều khiển không tạo bản ghi giả.
+Logged data must be handled according to the log format so input containing newlines or control characters does not forge entries.
 
-Cảnh báo số lỗi cú pháp tăng có thể hữu ích, nhưng “không thấy lỗi SQL” không chứng minh không có injection. Một truy vấn bị thay đổi logic có thể hoàn toàn hợp lệ và trả kết quả bình thường.
+Alerts on spikes in syntax errors can be useful, but “seeing no SQL errors” does not prove there is no injection. A query with altered logic can be completely valid and return normal results.
 
-## 14. Viết yêu cầu có thể nghiệm thu
+## 14. Writing verifiable requirements
 
-Câu “hệ thống chống SQL injection” chưa đủ để giao cho đội triển khai. Cần nêu phạm vi và bằng chứng.
+Saying “the system prevents SQL injection” is not enough to hand over to an implementation team. Scope and evidence must be stated.
 
-| ID | Yêu cầu mẫu | Bằng chứng dự kiến |
+| ID | Sample requirement | Expected evidence |
 |---|---|---|
-| SQLI-01 | Mọi giá trị không đáng tin đi vào SQL/JPQL/HQL được bind bằng API được hỗ trợ | Rà soát source–sink và mẫu truy vấn ở từng đường truy cập dữ liệu |
-| SQLI-02 | Không có raw input được ghép vào template trước khi prepare | Kiểm tra nơi tạo template, không chỉ nơi gọi execute |
-| SQLI-03 | Identifier, sort direction và operator động lấy từ mapping cố định | Đối chiếu mapping và các lựa chọn bị từ chối |
-| SQLI-04 | Mỗi truy vấn tài liệu áp dụng tenant/resource scope đã được xác thực | Ca cùng input ở hai tenant và ca ID ngoài quyền |
-| SQLI-05 | Native query, stored procedure và tác vụ nền chịu cùng tiêu chuẩn binding | Danh mục sink bao gồm cả đường ít được gọi |
-| SQLI-06 | Giá trị đã lưu không được đưa lại vào SQL như cú pháp | Ca lưu rồi sử dụng ở báo cáo/export |
-| SQLI-07 | Runtime role không có quyền quản trị hoặc quyền ngoài nhu cầu đã phê duyệt | Kiểm tra grants và các thao tác bị database từ chối |
-| SQLI-08 | Response không lộ raw SQL, stack trace hoặc credential | Ca lỗi database trong môi trường kiểm chứng |
-| SQLI-09 | Logging/tracing tuân theo chính sách che dữ liệu tham số | Kiểm tra log ở ứng dụng, driver và APM |
-| SQLI-10 | Mỗi đường query mới hoặc thay đổi có bằng chứng giữ ranh giới code–data | Review và ca regression gắn với query path |
-| SQLI-11 | Danh sách ID/filter có giới hạn kiểu, kích thước và hành vi khi rỗng | Các ca rỗng, vượt giới hạn, sai kiểu và nhiều phần tử |
-| SQLI-12 | Test không chỉ kiểm tra status code mà kiểm tra dữ liệu và hiệu ứng | So sánh tập row, tenant, quyền và thay đổi dữ liệu |
+| SQLI-01 | Every untrusted value entering SQL/JPQL/HQL is bound via supported APIs | Source–sink review and query samples across every data access path |
+| SQLI-02 | No raw input is concatenated into the template before prepare | Inspection of template construction sites, not just execute call sites |
+| SQLI-03 | Dynamic identifiers, sort directions, and operators come from fixed mappings | Mapping review and rejected choice cases |
+| SQLI-04 | Every document query applies an authenticated tenant/resource scope | Cases with same input across two tenants and unauthorized ID cases |
+| SQLI-05 | Native queries, stored procedures, and background jobs meet the same binding standard | Sink inventory including infrequently invoked paths |
+| SQLI-06 | Stored values are not reintroduced into SQL as syntax | Store-then-use cases in reporting/export |
+| SQLI-07 | Runtime role holds no administrative or unapproved excess privileges | Grant inspection and operations denied by the database |
+| SQLI-08 | Responses do not expose raw SQL, stack traces, or credentials | Database error cases in a verification environment |
+| SQLI-09 | Logging/tracing complies with parameter masking policy | Inspection of logs across application, driver, and APM |
+| SQLI-10 | Every new or modified query path has evidence preserving the code–data boundary | Reviews and regression cases tied to query paths |
+| SQLI-11 | ID/filter lists enforce type, size, and empty-input behavior | Empty, over-limit, wrong-type, and multi-element cases |
+| SQLI-12 | Tests check not just status codes but returned data and side effects | Comparison of row sets, tenants, permissions, and data mutations |
 
-Một yêu cầu có thể được viết đầy đủ hơn như sau:
+A requirement can be written more completely as follows:
 
-> Với chức năng tìm tài liệu và export tương ứng, title và các giá trị filter phải được truyền bằng binding. Sort key được ánh xạ từ tập lựa chọn đã công bố sang fragment cố định. Kết quả chỉ gồm tài liệu trong tenant và phạm vi quyền của chủ thể đã xác thực, kể cả khi đầu vào chứa ký tự có ý nghĩa SQL hoặc đã được lưu trước đó.
+> For document search and corresponding export functionality, title and filter values must be passed via binding. Sort keys are mapped from the published selection set to fixed fragments. Results must contain only documents within the authenticated principal's tenant and permission scope, even when input contains SQL-significant characters or was previously stored.
 
-Các bằng chứng trong bảng là kế hoạch nghiệm thu cho thiết kế. Chúng chưa phải kết luận rằng một hệ thống cụ thể hoặc nội dung bài đã trải qua QA.
+The evidence items in the table are a design verification plan. They are not a conclusion that a specific system or lesson content has undergone QA.
 
-## 15. Thiết kế ca kiểm chứng an toàn và có ý nghĩa
+## 15. Designing safe and meaningful verification cases
 
-Không cần dùng dữ liệu production để kiểm chứng một repository. Có thể tạo fixture tổng hợp:
+Production data is not needed to verify a repository. Synthetic fixtures can be created:
 
 ~~~text
 Tenant A:
@@ -599,134 +599,134 @@ Tenant B:
   document 91: "Internal plan"
 ~~~
 
-Tất cả nội dung là dữ liệu giả. Dùng môi trường được phép kiểm thử, giới hạn phạm vi và bảo đảm có cách quan sát dữ liệu trước/sau.
+All content is dummy data. Use an authorized test environment, limit scope, and ensure a way to observe data before and after.
 
-### 15.1. Dữ liệu hợp lệ có dấu nháy
+### 15.1. Valid data containing quotes
 
-**Given:** tenant A có tài liệu tên `O'Reilly guide`.
+**Given:** tenant A has a document titled `O'Reilly guide`.
 
-**When:** người được phép trong tenant A tìm đúng tiêu đề.
+**When:** an authorized user in tenant A searches for the exact title.
 
-**Then:** hệ thống tìm đúng tài liệu, không lỗi cú pháp và không cần client tự escape dấu nháy.
+**Then:** the system finds the exact document without syntax errors and without requiring the client to manually escape quotes.
 
-Ca này giúp phát hiện biện pháp “cấm dấu nháy” làm mất chức năng hợp lệ.
+This case detects “forbid quotes” defenses that break legitimate functionality.
 
-### 15.2. Chuỗi trông như biểu thức SQL
+### 15.2. Strings resembling SQL expressions
 
-**Given:** fixture không có tài liệu mang tên `x' OR '1'='1`.
+**Given:** the fixture has no document titled `x' OR '1'='1`.
 
-**When:** client dùng chính chuỗi đó làm giá trị tìm kiếm.
+**When:** the client sends that exact string as the search value.
 
-**Then:** nó được xử lý như title literal theo contract; không biến thành điều kiện luôn đúng, không trả dữ liệu tenant B.
+**Then:** it is handled as a literal title per contract; it does not become an always-true condition and does not return tenant B data.
 
-Không chỉ kiểm tra HTTP 200. Một implementation có lỗ hổng cũng có thể trả 200 với quá nhiều dữ liệu.
+Do not check only HTTP 200. A vulnerable implementation can also return 200 with excessive data.
 
-### 15.3. Cấu trúc sort ngoài mapping
+### 15.3. Sort structure outside mapping
 
-**Given:** API chỉ cho `id_asc` và `created_desc`.
+**Given:** the API permits only `id_asc` and `created_desc`.
 
-**When:** client gửi một giá trị sort khác.
+**When:** the client sends a different sort value.
 
-**Then:** API từ chối theo contract trước khi giá trị đó được ghép vào SQL. Không có nhánh fallback sử dụng raw string để “hỗ trợ linh hoạt”.
+**Then:** the API rejects it per contract before that value is appended to SQL. There is no fallback branch using a raw string to “support flexibility.”
 
-### 15.4. Đường đi second-order
+### 15.4. Second-order path
 
-**Given:** một giá trị chứa dấu nháy và đoạn văn bản giống SQL được lưu hợp lệ như dữ liệu.
+**Given:** a value containing quotes and SQL-like text is legitimately stored as data.
 
-**When:** job export đọc lại giá trị đó và thực hiện truy vấn.
+**When:** an export job reads that value back and executes a query.
 
-**Then:** giá trị vẫn được bind; không thay đổi query structure, không mở rộng phạm vi dữ liệu và không làm biến đổi bản ghi ngoài dự kiến.
+**Then:** the value remains bound; it does not alter query structure, expand data scope, or mutate unintended records.
 
-### 15.5. Binding nhưng sai phân quyền
+### 15.5. Bound parameter but broken authorization
 
-**Given:** truy vấn resource ID đã bind đúng.
+**Given:** the resource ID query is properly bound.
 
-**When:** người dùng tenant A yêu cầu ID 91 thuộc tenant B.
+**When:** a tenant A user requests ID 91 belonging to tenant B.
 
-**Then:** không trả tài liệu tenant B. Ca này xác nhận rằng parameterization và authorization được thực hiện đồng thời.
+**Then:** tenant B's document is not returned. This case confirms that parameterization and authorization are enforced simultaneously.
 
-### 15.6. Stored procedure hoặc native query
+### 15.6. Stored procedure or native query
 
-**Given:** API gọi một procedure/native query có tham số.
+**Given:** the API invokes a parameterized procedure/native query.
 
-**When:** input đi qua cả outer call và SQL bên trong.
+**When:** input flows through both the outer call and the internal SQL.
 
-**Then:** kiểm chứng mọi sink giữ được binding; không coi outer call an toàn là đủ bằng chứng cho phần nội bộ.
+**Then:** verify that all sinks preserve binding; do not treat a safe outer call as sufficient evidence for the internal logic.
 
-### 15.7. Quyền database
+### 15.7. Database privileges
 
-**Given:** role runtime của chức năng tìm kiếm.
+**Given:** the runtime role of the search function.
 
-**When:** kiểm tra quyền theo danh mục thao tác được phép và không được phép.
+**When:** permissions are checked against the catalog of permitted and prohibited operations.
 
-**Then:** quyền vượt nhu cầu bị database từ chối. Việc kiểm tra nên dùng thao tác kiểm chứng không phá hủy trong môi trường đã chuẩn bị, thay vì thử xóa dữ liệu thật.
+**Then:** excess privileges are denied by the database. Verification should use non-destructive checks in a prepared environment rather than attempting to delete real data.
 
-### 15.8. Danh sách, pattern và điều kiện OR
+### 15.8. Lists, patterns, and OR conditions
 
-Cần ca riêng cho:
+Dedicated cases are needed for:
 
-- `IN` với danh sách rỗng và vượt số phần tử.
-- `LIKE` với ký tự wildcard khi contract yêu cầu literal.
-- Filter `OR` không thoát khỏi tenant predicate.
-- Hai trạng thái hoặc nhiều nhánh filter được kết hợp đúng ngoặc.
-- Pagination không làm mất các điều kiện quyền trong một nhánh query khác.
+- `IN` with an empty list and exceeding element count.
+- `LIKE` with wildcard characters when the contract requires literal matching.
+- `OR` filters not escaping the tenant predicate.
+- Two statuses or multiple filter branches combined with proper parentheses.
+- Pagination not dropping permission conditions in another query branch.
 
-Kết quả mong đợi phải bao gồm tập dữ liệu và hiệu ứng nghiệp vụ, không chỉ việc câu lệnh “chạy được”.
+Expected outcomes must include the result dataset and business effects, not merely that the statement “ran without error.”
 
-## 16. Đánh giá bằng chứng từ nhiều lớp
+## 16. Evaluating evidence across multiple layers
 
-Không có một công cụ duy nhất chứng minh mọi đường đi đều an toàn.
+No single tool proves every path is safe.
 
-| Loại bằng chứng | Giúp xác nhận | Giới hạn |
+| Evidence type | Helps confirm | Limitation |
 |---|---|---|
-| Rà soát source–sink | Value đi vào đâu, template có bị nối input không | Có thể bỏ sót code sinh động hoặc procedure |
-| Unit/regression cho builder | Mapping và grouping logic đúng | Không thay thế kiểm chứng driver/database thật |
-| Integration test | Binding và quyền trên stack triển khai hoạt động đúng | Chỉ bao phủ fixture và path đã kiểm tra |
-| SAST | Phát hiện một số luồng nối chuỗi hoặc API nguy hiểm | Có false positive/negative |
-| Dynamic testing | Phát hiện hành vi bất thường từ API | Khó thấy toàn bộ tác vụ nền và second-order |
-| Kiểm tra grants | Giới hạn tác động của database role | Không chứng minh query construction an toàn |
-| Quan sát log/trace | Hỗ trợ điều tra và phát hiện sự cố | Không có cảnh báo không đồng nghĩa không có lỗi |
+| Source–sink review | Where values enter, whether templates concatenate input | Can miss dynamically generated code or procedures |
+| Unit/regression for builder | Correct mapping and grouping logic | Does not replace verification against real driver/database |
+| Integration test | Binding and permissions work on the deployed stack | Covers only tested fixtures and paths |
+| SAST | Detects some string concatenation flows or dangerous APIs | Has false positives/negatives |
+| Dynamic testing | Detects anomalous behavior from APIs | Hard to cover all background jobs and second-order paths |
+| Grant inspection | Limits database role impact | Does not prove query construction is safe |
+| Log/trace observation | Supports investigation and incident detection | Absence of alerts does not mean absence of flaws |
 
-Một kết luận có sức thuyết phục thường nối ba thứ: danh mục đường query, bằng chứng giữ ranh giới code–data và kết quả kiểm tra phạm vi truy cập.
+A convincing conclusion typically connects three things: a query path inventory, evidence preserving the code–data boundary, and access-scope test results.
 
-Không nên yêu cầu “không có dấu nháy trong SQL log” để nghiệm thu. Dữ liệu hợp lệ có dấu nháy vẫn có thể xuất hiện trong log đã được render bởi công cụ quan sát; điều cần biết là nó được bind như value hay được ghép thành cú pháp.
+Do not require “no quotes in SQL logs” for acceptance. Valid data containing quotes may still appear in logs rendered by observability tools; what matters is whether it was bound as a value or concatenated into syntax.
 
-## 17. Khi phát hiện một đường truy vấn không an toàn
+## 17. When an unsafe query path is discovered
 
-Một kế hoạch khắc phục có thể gồm:
+A remediation plan may include:
 
-1. Xác định các source và mọi sink liên quan, bao gồm đường export, batch và dữ liệu đã lưu.
-2. Chuyển value sang binding; thay phần cấu trúc bằng mapping hoặc query model có kiểu.
-3. Kiểm tra tenant/resource scope và grouping logic trong query mới.
-4. Xác minh runtime role và loại bỏ quyền ngoài nhu cầu theo quy trình quản lý quyền.
-5. Bổ sung ca regression cho nguyên nhân cụ thể và dữ liệu hợp lệ dễ bị chặn nhầm.
-6. Kiểm tra response và logging không làm lộ thêm dữ liệu.
-7. Đánh giá phạm vi dữ liệu có thể đã bị truy cập hoặc thay đổi theo bằng chứng vận hành.
+1. Identify all sources and every related sink, including export, batch, and stored data paths.
+2. Move values to binding; replace structural parts with mappings or a typed query model.
+3. Verify tenant/resource scope and grouping logic in the new query.
+4. Verify the runtime role and remove excess privileges per privilege management processes.
+5. Add regression cases for the specific root cause and legitimate data easily blocked by mistake.
+6. Verify responses and logging do not leak additional data.
+7. Assess the scope of data that may have been accessed or modified based on operational evidence.
 
-Nếu dùng WAF hoặc tạm tắt một chức năng để giảm phơi lộ trong lúc xử lý, cần owner và điều kiện gỡ biện pháp tạm. Không coi một pattern filter vừa thêm là bằng chứng hoàn tất sửa lỗi tại sink.
+If a WAF or temporary feature disablement is used to reduce exposure during remediation, establish an owner and removal criteria. Do not treat a newly added filter pattern as proof of completed remediation at the sink.
 
-Thay đổi query cũng cần giữ nguyên hành vi hợp lệ: Unicode, dấu nháy, trường null và filter được hỗ trợ. Một bản vá làm mọi truy vấn lỗi không phải là kết quả an toàn có thể đưa vào vận hành.
+Query changes must also preserve valid behavior: Unicode, quotes, null fields, and supported filters. A patch that causes every query to fail is not a safe outcome ready for production.
 
-## 18. Những nhận định cần tránh
+## 18. Assumptions to avoid
 
-| Nhận định | Vấn đề |
+| Assumption | Problem |
 |---|---|
-| “Có PreparedStatement nên an toàn” | Template có thể đã nối input trước khi prepare |
-| “Chỉ người quản trị nhập nên đáng tin” | Quyền quản trị không biến dữ liệu thành cú pháp được phép |
-| “Dữ liệu từ database là dữ liệu sạch” | Có thể gây second-order injection |
-| “Dùng ORM là không có SQL injection” | JPQL/HQL/native query vẫn có điểm nối chuỗi |
-| “Stored procedure luôn an toàn” | Nội bộ có thể xây dynamic SQL không bind |
-| “Cấm dấu nháy là đủ” | Sai ngữ cảnh, dễ bỏ sót và chặn dữ liệu hợp lệ |
-| “Tắt nhiều statement là đủ” | Một statement có thể bị đổi logic |
-| “Identifier đúng regex thì được dùng” | Đúng cú pháp không đồng nghĩa có quyền chọn object đó |
-| “Role read-only không có rủi ro” | Vẫn có thể đọc dữ liệu vượt phạm vi |
-| “Không có lỗi SQL nên không bị injection” | Câu lệnh bị thay đổi có thể hợp lệ hoàn toàn |
-| “Bind tenant ID thì đã có phân quyền” | Tenant do client tự chọn vẫn có thể không được phép |
-| “Chỉ cần test API đồng bộ” | Batch, report, import và retry có thể có sink khác |
+| “Using PreparedStatement makes it safe” | Template may already concatenate input before prepare |
+| “Only admins enter it so it's trusted” | Admin privilege does not turn data into permitted syntax |
+| “Data from the database is clean” | Can cause second-order injection |
+| “Using an ORM means no SQL injection” | JPQL/HQL/native queries still have concatenation points |
+| “Stored procedures are always safe” | Internals may construct unbound dynamic SQL |
+| “Blocking quotes is enough” | Context-dependent, easily bypassed, and blocks valid data |
+| “Disabling multiple statements is enough” | A single statement can still have its logic altered |
+| “Identifier matches regex so it's fine to use” | Valid syntax does not equate to permission to select that object |
+| “Read-only role carries no risk” | Can still read data beyond authorized scope |
+| “No SQL errors means no injection” | An altered statement can be completely valid |
+| “Binding tenant ID provides authorization” | A client-chosen tenant may still be unauthorized |
+| “Only synchronous APIs need testing” | Batch, reports, imports, and retries may have different sinks |
 
-## 19. Bài tập áp dụng
+## 19. Applied exercise
 
-Thiết kế chức năng tìm tài liệu có các input:
+Design a document search feature with the following inputs:
 
 ~~~json
 {
@@ -737,14 +737,14 @@ Thiết kế chức năng tìm tài liệu có các input:
 }
 ~~~
 
-Hãy tạo một đặc tả đáp ứng các câu hỏi:
+Create a specification answering these questions:
 
-1. Tenant và principal lấy từ đâu, ai được chọn phạm vi tìm kiếm?
-2. Giá trị nào được bind và cấu trúc nào chỉ được lấy từ mapping?
-3. `IN` rỗng, nhiều phần tử và filter `OR` được xử lý thế nào?
-4. Dấu nháy và Unicode hợp lệ trong title có hoạt động không?
-5. Job export dùng lại input đã lưu có giữ cùng ranh giới không?
-6. Runtime role cần những quyền database nào?
-7. Bằng chứng nào xác nhận không trả dữ liệu tenant khác và không đổi query logic?
+1. Where do tenant and principal come from, and who can select the search scope?
+2. Which values are bound and which structures come strictly from mappings?
+3. How are empty `IN` lists, multiple elements, and `OR` filters handled?
+4. Do quotes and valid Unicode in title work properly?
+5. Does an export job reusing stored input preserve the same boundary?
+6. Which database permissions does the runtime role need?
+7. What evidence confirms no other tenant's data is returned and query logic is unaltered?
 
-Đặc tả tốt cho SQL injection giúp người triển khai xác định được nguồn dữ liệu, điểm thực thi, cấu trúc truy vấn được phép và cách kiểm chứng. Khi dữ liệu luôn ở vị trí dữ liệu, cấu trúc do ứng dụng kiểm soát và quyền truy cập được thực thi độc lập, yêu cầu chống SQL injection mới có thể được triển khai và nghiệm thu rõ ràng.
+A good specification for SQL injection enables implementers to identify data sources, execution points, permitted query structures, and verification methods. Only when data stays in data positions, structure is controlled by the application, and access rights are enforced independently can SQL injection defense requirements be clearly implemented and verified.

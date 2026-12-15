@@ -1,30 +1,30 @@
-# Nguyên tắc tối thiểu hóa dữ liệu nhận dạng cá nhân trong claims
+# Principle of Minimizing Personally Identifiable Data in Claims
 
-## 1. Vì sao cần tối thiểu hóa dữ liệu trong JWT?
+## 1. Why Minimize Data in JWTs?
 
-JSON Web Token (JWT) là định dạng mang claims giữa các bên. Một claim có thể mô tả chủ thể, bên phát hành, đối tượng nhận, thời gian hiệu lực, phạm vi truy cập hoặc một thuộc tính riêng của ứng dụng.
+JSON Web Token (JWT) is a format for carrying claims between parties. A claim can describe a subject, issuer, audience, validity window, access scope, or an application-specific attribute.
 
-Việc đưa thông tin vào JWT rất thuận tiện: resource server có thể đọc claims để xử lý request mà không cần gọi dịch vụ hồ sơ cho mọi thuộc tính. Tuy nhiên, mỗi claim được thêm vào cũng làm tăng lượng dữ liệu được phát tán cùng token.
+Putting information into a JWT is convenient: a resource server can read claims to handle a request without calling a profile service for every attribute. However, every added claim also increases the amount of data distributed along with the token.
 
-Một access token có thể đi qua trình duyệt, ứng dụng di động, API gateway, reverse proxy, resource server, hệ thống ghi log, công cụ giám sát và nhiều dịch vụ nội bộ. Token có thể được lưu trong bộ nhớ, cache, trace hoặc bản sao phục vụ chẩn đoán. Nếu payload chứa email, số điện thoại, địa chỉ, ngày sinh hoặc thông tin nhạy cảm, tất cả các điểm có quyền đọc token đều có khả năng tiếp cận dữ liệu đó.
+An access token may pass through browsers, mobile apps, API gateways, reverse proxies, resource servers, logging systems, monitoring tools, and many internal services. Tokens can be stored in memory, caches, traces, or diagnostic copies. If the payload contains an email address, phone number, home address, birth date, or sensitive information, every point with read access to the token can potentially access that data.
 
-**Tối thiểu hóa dữ liệu trong claims** nghĩa là chỉ đưa vào token những thông tin cần thiết cho mục đích và bên nhận cụ thể, với mức chi tiết và thời gian tồn tại phù hợp.
+**Minimizing data in claims** means including in the token only the information necessary for the specific purpose and recipient, at an appropriate level of granularity and lifetime.
 
-Mục tiêu không chỉ là làm token ngắn hơn. Cách thiết kế này giúp giảm số hệ thống có thể tiếp cận dữ liệu cá nhân, giảm tác động nếu token bị rò rỉ, hạn chế khả năng liên kết hoạt động giữa dịch vụ, tránh phát tán hồ sơ không cần thiết và giảm dữ liệu lỗi thời.
+The goal is not merely shorter tokens. This design reduces the number of systems exposed to personal data, reduces the blast radius if a token leaks, limits cross-service activity correlation, prevents unnecessary profile dissemination, and reduces stale data.
 
-## 2. JWT có chữ ký không đồng nghĩa với payload được giữ bí mật
+## 2. A Signed JWT Does Not Mean the Payload Is Kept Secret
 
-### JWS ký dữ liệu, không mã hóa payload
+### JWS Signs Data, Not Encrypts the Payload
 
-JWT thường được biểu diễn bằng JWS Compact Serialization:
+JWTs are commonly represented using JWS Compact Serialization:
 
 ~~~text
 BASE64URL(header).BASE64URL(payload).signature
 ~~~
 
-Base64URL chỉ là cách mã hóa biểu diễn dữ liệu để truyền tải. Bất kỳ bên nào có token đều có thể decode header và payload mà không cần khóa ký. Chữ ký giúp phát hiện nội dung bị sửa và xác minh nguồn phát hành theo khóa tin cậy; nó không che giấu claims.
+Base64URL is merely a data representation encoding for transport. Any party holding the token can decode the header and payload without the signing key. The signature enables detecting tampered content and verifying the issuer against a trusted key; it does not conceal claims.
 
-Ví dụ payload sau có thể đọc được khi token là JWS:
+For example, the following payload is readable when the token is a JWS:
 
 ~~~json
 {
@@ -36,61 +36,61 @@ Ví dụ payload sau có thể đọc được khi token là JWS:
 }
 ~~~
 
-Không nên giả định những giá trị này bí mật chỉ vì JWT có chữ ký hợp lệ.
+Do not assume these values are secret just because the JWT carries a valid signature.
 
-### JWE cung cấp mã hóa, nhưng không thay thế tối thiểu hóa
+### JWE Provides Encryption, but Does Not Replace Minimization
 
-JWE bảo vệ tính bí mật của nội dung đối với những bên không có khóa giải mã. Tuy nhiên, bên nhận được phép giải mã vẫn đọc được claims; token vẫn có thể bị lưu trữ, sao chép hoặc chuyển tiếp; dữ liệu có thể xuất hiện trong log sau khi giải mã; và khóa giải mã bị lộ có thể làm lộ nội dung của token còn lưu.
+JWE protects payload confidentiality against parties lacking the decryption key. However, authorized decrypting recipients can still read the claims; tokens can still be stored, copied, or forwarded; data may appear in logs after decryption; and a compromised decryption key can expose the contents of retained tokens.
 
-Mã hóa là một lớp bảo vệ bổ sung khi cần, không phải lý do để đưa mọi dữ liệu hồ sơ vào token. Nguyên tắc tốt vẫn là không phát tán dữ liệu mà bên nhận không cần.
+Encryption is an additional layer of protection when needed, not a reason to pack full profile data into tokens. The sound principle remains not distributing data that the recipient does not need.
 
-## 3. Xác định mục đích trước khi thêm claim
+## 3. Determine Purpose Before Adding a Claim
 
-Trước khi thêm một claim, hãy trả lời bốn câu hỏi:
+Before adding a claim, answer four questions:
 
-1. **Mục đích:** Claim này phục vụ xác thực, định tuyến, authorization hay hiển thị hồ sơ?
-2. **Bên nhận:** Chính xác resource server hoặc client nào cần giá trị này?
-3. **Mức cần thiết:** Bên nhận có thể hoàn thành tác vụ bằng một định danh ít tiết lộ hơn hoặc bằng API tra cứu không?
-4. **Thời gian:** Giá trị cần tồn tại trong suốt thời hạn token hay chỉ cần tại một thời điểm xử lý?
+1. **Purpose:** Does this claim serve authentication, routing, authorization, or profile display?
+2. **Recipient:** Exactly which resource server or client needs this value?
+3. **Necessity:** Can the recipient complete its task using a less revealing identifier or an API lookup?
+4. **Duration:** Does the value need to persist for the entire token lifetime, or is it needed only at one processing point?
 
-Nếu một claim chỉ hữu ích cho giao diện người dùng, nó thường không cần nằm trong access token gửi đến nhiều API. Nếu resource server chỉ cần biết người gọi có quyền đọc hóa đơn, nó thường không cần biết họ tên, ngày sinh, địa chỉ nhà hoặc số điện thoại.
+If a claim is only useful to the user interface, it usually does not belong in an access token sent to multiple APIs. If a resource server only needs to know whether the caller is authorized to read invoices, it generally does not need full name, birth date, home address, or phone number.
 
-| Mục đích | Dữ liệu thường cần | Dữ liệu thường không cần |
+| Purpose | Typically Needed Data | Typically Unnecessary Data |
 | --- | --- | --- |
-| Xác thực chủ thể | Issuer, subject identifier, audience, thời gian và loại token | Địa chỉ nhà, ngày sinh, số giấy tờ |
-| Authorization tại API | Scope hoặc quyền cần cho resource cụ thể; định danh subject khi cần audit | Hồ sơ cá nhân đầy đủ, ảnh đại diện, số điện thoại |
-| Hiển thị hồ sơ | Các thuộc tính giao diện thực sự cần và được cho phép | Toàn bộ hồ sơ được nhúng sẵn vào mọi access token |
+| Subject authentication | Issuer, subject identifier, audience, timestamps, and token type | Home address, birth date, government ID number |
+| API authorization | Scope or permissions needed for the specific resource; subject ID when audit requires | Full personal profile, avatar image, phone number |
+| Profile display | UI attributes genuinely required and permitted | Entire profile pre-embedded in every access token |
 
-Một token có thể phục vụ nhiều mục đích, nhưng khi đó cần xác định rõ audience và profile. Không nên gửi một access token có đầy đủ hồ sơ người dùng đến mọi resource server chỉ để tránh một lần gọi API.
+A token may serve multiple purposes, but in that case the audience and profile must be clearly defined. Do not send an access token containing a full user profile to every resource server merely to avoid a single API call.
 
-## 4. Phân biệt claim giao thức với dữ liệu hồ sơ
+## 4. Distinguish Protocol Claims from Profile Data
 
-Một số claims có vai trò trong giao thức và kiểm tra token; một số khác là dữ liệu nhận dạng cá nhân hoặc dữ liệu nghiệp vụ.
+Some claims serve protocol and token validation roles; others represent personally identifiable data or business attributes.
 
-| Claim hoặc nhóm dữ liệu | Vai trò thường gặp | Cân nhắc quyền riêng tư |
+| Claim or Data Group | Common Role | Privacy Consideration |
 | --- | --- | --- |
-| `iss` | Nhận diện issuer | Thường cần để xác minh nguồn phát hành; có thể tiết lộ hệ thống định danh đang dùng |
-| `aud` | Xác định bên nhận dự kiến | Giới hạn token theo resource/client cụ thể |
-| `exp`, `nbf`, `iat` | Kiểm tra thời gian | Thường cần cho vòng đời token; timestamp có thể tiết lộ thời điểm hoạt động |
-| `sub` | Định danh chủ thể trong phạm vi issuer | Có thể là dữ liệu cá nhân giả danh nếu có thể liên kết về một người |
-| `jti` | Định danh token cụ thể | Có thể hỗ trợ truy vết; tránh dùng lại như định danh người dùng ổn định |
-| `scope` | Phạm vi truy cập | Có thể tiết lộ vai trò, quan hệ hoặc loại nghiệp vụ mà người dùng tham gia |
-| `roles`, `groups` | Quyền hoặc nhóm nghiệp vụ | Có thể tiết lộ chức vụ, đơn vị, quan hệ lao động hoặc đặc điểm nhạy cảm |
-| `email`, `phone_number` | Thông tin liên hệ | Là dữ liệu cá nhân trực tiếp; chỉ đưa vào khi bên nhận thực sự cần |
-| `name`, `given_name`, `family_name` | Tên nhận dạng | Có thể nhận diện trực tiếp; thường chỉ cần ở client hiển thị hồ sơ |
-| `birthdate`, `address` | Thông tin cá nhân | Có thể có mức độ nhạy cảm cao trong nhiều bối cảnh; tránh phát tán rộng |
-| Số định danh, mã nhân viên, mã khách hàng | Định danh trong hệ thống khác | Có thể cho phép liên kết dữ liệu giữa các hệ thống |
-| Thông tin sức khỏe, sinh trắc học, tài chính | Dữ liệu nhạy cảm hoặc có rủi ro cao | Không nhúng vào access token thông thường |
+| `iss` | Identifies the issuer | Usually needed for origin verification; may disclose the identity system in use |
+| `aud` | Identifies the intended recipient | Scopes the token to specific resources/clients |
+| `exp`, `nbf`, `iat` | Time validation | Usually needed for token lifecycle; timestamps can reveal activity timing |
+| `sub` | Subject identifier within the issuer scope | Can be pseudonymous personal data if linkable back to a person |
+| `jti` | Specific token identifier | Can aid tracing; avoid reusing as a stable user identifier |
+| `scope` | Access scope | Can disclose roles, relationships, or business types the user participates in |
+| `roles`, `groups` | Permissions or business groups | Can disclose job title, unit, employment ties, or sensitive traits |
+| `email`, `phone_number` | Contact details | Direct personal data; include only when truly needed by the recipient |
+| `name`, `given_name`, `family_name` | Identifying names | Can directly identify individuals; typically needed only by profile-displaying clients |
+| `birthdate`, `address` | Personal information | Can carry high sensitivity in many contexts; avoid broad distribution |
+| National ID, employee ID, customer ID | Identifiers in other systems | Can enable cross-system data linking |
+| Health, biometric, financial info | Sensitive or high-risk data | Do not embed in standard access tokens |
 
-Không phải mọi claim ngoài bảy registered claims cốt lõi đều là dữ liệu cá nhân; ngược lại, một claim có tên kỹ thuật hoặc được mã hóa vẫn có thể là dữ liệu cá nhân nếu có thể liên kết với một người.
+Not every claim outside the seven core registered claims is personal data; conversely, a claim with a technical name or encoded value can still constitute personal data if it can be linked to an individual.
 
-## 5. Tối thiểu hóa claim `sub`
+## 5. Minimizing the `sub` Claim
 
-`sub` thường là định danh chủ thể. Nó không nhất thiết phải là email, số điện thoại, tên đăng nhập hoặc mã nhân viên có ý nghĩa bên ngoài.
+`sub` is typically the subject identifier. It does not have to be an email address, phone number, username, or externally meaningful employee ID.
 
-### Dùng định danh opaque thay vì thông tin nhận dạng trực tiếp
+### Use Opaque Identifiers Instead of Direct Identifying Info
 
-Ví dụ không nên dùng:
+Example to avoid:
 
 ~~~json
 {
@@ -98,7 +98,7 @@ Ví dụ không nên dùng:
 }
 ~~~
 
-Ví dụ ít tiết lộ hơn:
+Less revealing example:
 
 ~~~json
 {
@@ -106,39 +106,39 @@ Ví dụ ít tiết lộ hơn:
 }
 ~~~
 
-Giá trị opaque không chứa thông tin nhận dạng trực tiếp trong chuỗi. Resource server có thể dùng nó làm khóa tra cứu trong hệ thống có thẩm quyền nếu được phép.
+An opaque value does not contain directly identifying information in the string itself. Resource servers can use it as a lookup key in an authoritative system if authorized.
 
-Tuy nhiên, một định danh opaque vẫn có thể là dữ liệu cá nhân giả danh nếu tổ chức có thể liên kết nó với một cá nhân. Không được coi việc thay email bằng ID ngẫu nhiên là đã ẩn danh hoàn toàn.
+However, an opaque identifier may still be pseudonymous personal data if the organization can link it to an individual. Replacing an email with a random ID must not be treated as complete anonymization.
 
-### Phạm vi duy nhất của `sub`
+### Uniqueness Scope of `sub`
 
-Trong JWT, ý nghĩa của subject cần được diễn giải trong ngữ cảnh issuer. Không nên giả định một giá trị subject là định danh toàn cầu độc lập với issuer.
+In JWT, the meaning of subject must be interpreted within the context of the issuer. Never assume a subject value is a globally unique identifier independent of the issuer.
 
-Khi cần định danh subject giữa nhiều issuer, hãy sử dụng cặp issuer và subject đã xác minh hoặc một cơ chế ánh xạ được kiểm soát. Không dùng email làm khóa liên kết mặc định vì email có thể thay đổi, được tái cấp hoặc khác cách chuẩn hóa giữa hệ thống.
+When identifying a subject across multiple issuers, use the verified `(issuer, subject)` pair or a controlled mapping mechanism. Do not use email as a default linking key because emails can change, be reassigned, or differ in normalization across systems.
 
-### Pairwise subject identifier trong OpenID Connect
+### Pairwise Subject Identifiers in OpenID Connect
 
-OpenID Connect hỗ trợ public và pairwise subject identifier. Pairwise subject giúp một OpenID Provider cấp subject khác nhau cho các client hoặc sector khác nhau, giảm khả năng các bên phối hợp dùng subject để liên kết hoạt động của cùng một người dùng.
+OpenID Connect supports public and pairwise subject identifiers. Pairwise subjects allow an OpenID Provider to issue different subjects for different clients or sectors, reducing the ability of colluding parties to use the subject to correlate a single user's activities.
 
-| Client/Sector | Subject nhận được |
+| Client/Sector | Received Subject |
 | --- | --- |
-| Ứng dụng cửa hàng | `sub = pairwise-a81f...` |
-| Cổng hỗ trợ | `sub = pairwise-5d20...` |
-| Ứng dụng nhân sự | `sub = pairwise-9c73...` |
+| Store app | `sub = pairwise-a81f...` |
+| Support portal | `sub = pairwise-5d20...` |
+| HR app | `sub = pairwise-9c73...` |
 
-Các giá trị trên chỉ là minh họa. Việc sử dụng pairwise subject cần được hỗ trợ và cấu hình ở OpenID Provider; ứng dụng không thể tự giả định mọi issuer đều cung cấp cơ chế này.
+These values are illustrative only. Using pairwise subjects requires support and configuration at the OpenID Provider; applications cannot unilaterally assume every issuer provides this mechanism.
 
-Pairwise identifier giảm liên kết trực tiếp giữa client, nhưng không tự bảo đảm ẩn danh. Nhà cung cấp định danh vẫn có thể ánh xạ các giá trị về cùng một tài khoản, và các thuộc tính khác trong token có thể làm lộ mối liên hệ.
+Pairwise identifiers reduce direct cross-client linkability, but do not guarantee anonymity on their own. The identity provider can still map the values back to the same account, and other attributes in the token may expose the connection.
 
-### Không dùng hash email như định danh ẩn danh
+### Do Not Use Email Hashes as Anonymous Identifiers
 
-Hash một email thông thường không tự làm dữ liệu trở nên vô danh. Email có không gian giá trị dễ đoán; kẻ tấn công có thể tạo danh sách email phổ biến, hash chúng rồi đối chiếu.
+Simply hashing an email address does not make data anonymous. Emails have a predictable value space; attackers can compile lists of common emails, hash them, and match them.
 
-Nếu cần pseudonymous identifier, hãy ưu tiên ID ngẫu nhiên hoặc cơ chế ánh xạ có kiểm soát. Nếu dùng HMAC có khóa bí mật, cần quản lý vòng đời khóa, phạm vi liên kết và khả năng xoay vòng. Dù dùng cách nào, định danh vẫn có thể là dữ liệu cá nhân giả danh nếu có thể tái liên kết.
+If a pseudonymous identifier is required, prefer random IDs or controlled mapping mechanisms. If using HMAC with a secret key, manage key lifecycle, linking scope, and rotation capability. Regardless of method, an identifier remains pseudonymous personal data if it can be re-linked.
 
-## 6. Tránh đưa toàn bộ hồ sơ người dùng vào JWT
+## 6. Avoid Putting Full User Profiles into JWTs
 
-Một anti-pattern thường gặp là nhúng một object hồ sơ lớn vào access token:
+A common anti-pattern is embedding a large profile object in an access token:
 
 ~~~json
 {
@@ -160,18 +160,18 @@ Một anti-pattern thường gặp là nhúng một object hồ sơ lớn vào a
 }
 ~~~
 
-Những vấn đề của thiết kế này:
+Problems with this design:
 
-- Mọi resource server nhận token đều có thể đọc hồ sơ, dù chỉ một API cần một thuộc tính.
-- Thay đổi tên, email, số điện thoại hoặc đơn vị không cập nhật token đã phát hành.
-- Token lớn hơn, tăng chi phí truyền tải, parse, log và lưu trữ.
-- Nhiều bản sao của cùng dữ liệu cá nhân được tạo ra ở nhiều hệ thống.
-- Việc xóa hoặc sửa dữ liệu ở hồ sơ gốc không xóa các bản sao trong token đã phát hành.
-- Dữ liệu hồ sơ có thể vô tình được dùng cho quyết định authorization ngoài mục đích ban đầu.
+- Every resource server receiving the token can read the profile, even if only one API needs a single attribute.
+- Changes to name, email, phone number, or department do not update already-issued tokens.
+- Larger tokens increase transmission, parsing, logging, and storage overhead.
+- Multiple copies of the same personal data are created across many systems.
+- Deleting or updating data in the source profile does not purge copies in already-issued tokens.
+- Profile data might inadvertently be used for authorization decisions beyond its intended purpose.
 
-### Thiết kế thay thế
+### Alternative Design
 
-Access token chỉ mang định danh và quyền tối thiểu cần thiết:
+The access token carries only the minimal identifier and permissions needed:
 
 ~~~json
 {
@@ -184,49 +184,49 @@ Access token chỉ mang định danh và quyền tối thiểu cần thiết:
 }
 ~~~
 
-Khi giao diện cần tên hiển thị hoặc ảnh đại diện, client gọi endpoint hồ sơ/UserInfo phù hợp với quyền được cấp. Resource server hóa đơn chỉ nhận các claims cần để xác minh và xử lý nghiệp vụ hóa đơn.
+When the UI needs a display name or avatar, the client calls the appropriate profile/UserInfo endpoint with the granted permissions. The invoices resource server receives only the claims required to verify and process invoice operations.
 
-## 7. Phân biệt ID Token và Access Token
+## 7. Distinguish ID Token and Access Token
 
-OpenID Connect ID Token và OAuth access token có mục đích khác nhau:
+OpenID Connect ID Tokens and OAuth access tokens serve different purposes:
 
-- **ID Token** truyền thông tin xác thực về người dùng đến OpenID Connect client.
-- **Access token** cho phép client truy cập resource server theo phạm vi được cấp.
+- **ID Token** conveys authentication information about the user to the OpenID Connect client.
+- **Access token** enables the client to access resource servers within the granted scope.
 
-Không nên dùng ID Token như access token hoặc gửi một access token giàu thông tin hồ sơ đến mọi API.
+Do not use an ID Token as an access token, nor send a profile-rich access token to every API.
 
 ### ID Token
 
-ID Token có các claims cốt lõi như `iss`, `sub`, `aud`, `exp` và `iat`. Các claims hồ sơ như `name`, `email`, `picture`, `phone_number` và `address` là dữ liệu tùy chọn theo yêu cầu và quyền được cấp.
+An ID Token includes core claims such as `iss`, `sub`, `aud`, `exp`, and `iat`. Profile claims like `name`, `email`, `picture`, `phone_number`, and `address` are optional data based on request and granted permissions.
 
-Chỉ yêu cầu và phát hành những claims mà client cần. Nếu client chỉ cần xác định người dùng đã đăng nhập, không nhất thiết phải đưa email, số điện thoại và địa chỉ vào ID Token.
+Request and issue only the claims the client needs. If the client only needs to confirm that the user is signed in, there is no need to include email, phone number, and address in the ID Token.
 
-### UserInfo endpoint
+### UserInfo Endpoint
 
-OpenID Connect cung cấp UserInfo endpoint để client lấy claims về người dùng theo access token và quyền tương ứng. Cách này cho phép tách thông tin hồ sơ khỏi token dùng để gọi nhiều resource server.
+OpenID Connect provides the UserInfo endpoint so clients can retrieve user claims using an access token and corresponding scopes. This keeps profile details separated from tokens used to invoke multiple resource servers.
 
-Ví dụ:
+Example:
 
-1. Client nhận ID Token với subject và các claims xác thực cần thiết.
-2. Client cần hiển thị tên người dùng và ảnh đại diện.
-3. Client gọi UserInfo endpoint với quyền phù hợp.
-4. OpenID Provider chỉ trả các claims được yêu cầu và được phép.
+1. The client receives an ID Token with the subject and necessary authentication claims.
+2. The client needs to display the user's name and avatar.
+3. The client calls the UserInfo endpoint with the appropriate scope.
+4. The OpenID Provider returns only the requested and permitted claims.
 
-UserInfo không tự động làm mọi dữ liệu an toàn; client vẫn phải bảo vệ response, cache và log. Nhưng nó giúp giới hạn bên nhận và thời điểm truy cập dữ liệu hồ sơ.
+UserInfo does not automatically make all data safe; the client must still protect responses, caches, and logs. However, it helps restrict recipients and the timing of profile data access.
 
-## 8. Tối thiểu hóa claims trong access token
+## 8. Minimizing Claims in Access Tokens
 
-Access token thường được gửi đến resource server, vì vậy cần gắn claims với đúng tài nguyên và hành động.
+Access tokens are typically sent to resource servers, so claims should be tied to the right resource and action.
 
-### Audience restriction
+### Audience Restriction
 
-Đặt `aud` cho resource server hoặc nhóm resource được dự kiến nhận token. Tránh một access token có audience quá rộng chỉ vì tiện sử dụng lại.
+Set `aud` to the resource server or resource group intended to receive the token. Avoid an overly broad audience on an access token merely for reuse convenience.
 
-Nếu token dành cho API hóa đơn, API báo cáo không nên chấp nhận token đó chỉ vì cùng issuer phát hành. Audience restriction giúp giới hạn nơi token được sử dụng và giảm phát tán claims đến dịch vụ không liên quan.
+If a token is intended for the invoices API, the reporting API must not accept it simply because the same issuer signed it. Audience restriction limits where tokens can be used and reduces claim propagation to unrelated services.
 
-### Scope hẹp
+### Narrow Scopes
 
-Chỉ cấp các scope cần thiết cho tác vụ:
+Grant only the scopes needed for the task:
 
 ~~~json
 {
@@ -234,115 +234,115 @@ Chỉ cấp các scope cần thiết cho tác vụ:
 }
 ~~~
 
-Tránh cấp một chuỗi scope rộng như `admin`, `all` hoặc toàn bộ quyền của người dùng nếu client chỉ cần đọc một loại tài nguyên.
+Avoid issuing broad scope strings such as `admin`, `all`, or the user's full permission set if the client only needs to read one resource type.
 
-Scope cũng có thể tiết lộ thông tin về công việc hoặc quan hệ của chủ thể. Chỉ đưa những scope mà resource server cần kiểm tra; tránh nhúng toàn bộ danh sách permission chi tiết nếu có thể tra cứu policy hiện tại.
+Scopes can also disclose information about the subject's job or relationships. Include only scopes that the resource server needs to evaluate; avoid embedding a full detailed permission list if current policy can be queried.
 
-### Claims theo tài nguyên
+### Resource-Scoped Claims
 
-Một API có thể cần `tenant_id` hoặc `client_id` để giới hạn phạm vi. Chỉ đưa chúng vào token khi cần cho quyết định tại resource server và định nghĩa rõ ý nghĩa, nguồn phát hành, kiểu dữ liệu và audience.
+An API may need `tenant_id` or `client_id` to bound scope. Include them in the token only when needed for resource server decisions, with clearly defined semantics, issuing source, data type, and audience.
 
-Không đưa toàn bộ danh sách tenant, project, customer hoặc tài nguyên người dùng có thể truy cập vào token nếu API chỉ xử lý một tenant/resource trong request hiện tại.
+Do not include the full list of tenants, projects, customers, or resources a user can access in the token if the API processes only a single tenant/resource in the current request.
 
-## 9. Dữ liệu không nên nhúng vào access token thông thường
+## 9. Data That Should Not Be Embedded in Standard Access Tokens
 
-Các nhóm dữ liệu dưới đây thường không cần thiết trong bearer access token:
+The following data categories are generally unnecessary in bearer access tokens:
 
-| Nhóm dữ liệu | Ví dụ | Vì sao nên tránh |
+| Data Category | Examples | Why to Avoid |
 | --- | --- | --- |
-| Bí mật xác thực | Mật khẩu, password hash, OTP seed, recovery code | Token không phải kho bí mật; lộ token có thể làm lộ credential hoặc giúp chiếm tài khoản |
-| Khóa và secret | Private key, API key, client secret, refresh token khác | Đây là credential có quyền riêng; không nhúng vào claims |
-| Thông tin liên hệ | Email cá nhân, số điện thoại, địa chỉ nhà | Thường không cần cho authorization tại API |
-| Định danh chính phủ | Số căn cước, hộ chiếu, mã số thuế cá nhân | Có thể gây hậu quả lớn khi rò rỉ hoặc bị liên kết |
-| Dữ liệu sức khỏe | Chẩn đoán, hồ sơ điều trị, thông tin bảo hiểm sức khỏe | Có thể thuộc nhóm dữ liệu nhạy cảm và cần kiểm soát truy cập nghiêm ngặt |
-| Sinh trắc học | Ảnh khuôn mặt gốc, mẫu vân tay, voiceprint | Không nên phát tán trong token; có rủi ro khó thay đổi khi bị lộ |
-| Dữ liệu tài chính | Số tài khoản, số thẻ, số dư, lịch sử giao dịch | Không cần thiết cho đa số quyết định xác thực và có thể tạo rủi ro tài chính |
-| Hồ sơ nhân sự | Lương, đánh giá, tình trạng hợp đồng, quan hệ quản lý | Dễ tiết lộ thông tin lao động ngoài mục đích |
-| Vị trí chi tiết | Tọa độ liên tục, lịch sử di chuyển, địa chỉ thường trú | Có thể tiết lộ thói quen và vị trí cá nhân |
-| Hồ sơ đầy đủ | Toàn bộ profile, danh sách quan hệ và lịch sử hoạt động | Phát tán quá mức và khó cập nhật/thu hồi bản sao |
+| Authentication secrets | Passwords, password hashes, OTP seeds, recovery codes | Tokens are not secret vaults; token leaks can expose credentials or enable account takeover |
+| Keys and secrets | Private keys, API keys, client secrets, other refresh tokens | These are privileged credentials; never embed in claims |
+| Contact details | Personal email, phone number, home address | Usually unnecessary for API authorization |
+| Government IDs | National ID numbers, passports, personal tax IDs | Can cause severe harm if leaked or linked |
+| Health data | Diagnoses, treatment records, health insurance info | Often sensitive data requiring strict access controls |
+| Biometrics | Raw facial images, fingerprint templates, voiceprints | Should not be distributed in tokens; high risk because unchangeable if compromised |
+| Financial data | Account numbers, card numbers, balances, transaction history | Unnecessary for most auth decisions and creates financial risk |
+| HR records | Salary, evaluations, contract status, reporting lines | Easily discloses employment data outside intended scope |
+| Granular location | Continuous coordinates, movement history, residential address | Can reveal personal habits and whereabouts |
+| Full profiles | Complete profile, relationship lists, activity history | Excessive distribution and difficult to update/revoke copies |
 
-Nếu một nghiệp vụ thật sự cần dữ liệu thuộc các nhóm này, hãy thiết kế một luồng truy cập riêng với xác thực, authorization, audit, retention và kiểm soát bên nhận phù hợp. Không dùng việc nhúng vào JWT làm đường tắt.
+If a business workflow genuinely requires data from these categories, design a dedicated access flow with appropriate authentication, authorization, auditing, retention, and recipient controls. Do not use JWT embedding as a shortcut.
 
-## 10. Claim tùy chỉnh cần có schema và giới hạn rõ ràng
+## 10. Custom Claims Need Clear Schemas and Boundaries
 
-Claims tùy chỉnh như `tenant_id`, `department`, `customer_tier` hoặc `risk_level` có thể hữu ích, nhưng cần định nghĩa mục đích, bên nhận, nguồn dữ liệu, kiểu dữ liệu, mức độ nhạy cảm, thời gian giá trị còn đúng và hành vi khi claim thiếu, sai kiểu hoặc lỗi thời.
+Custom claims such as `tenant_id`, `department`, `customer_tier`, or `risk_level` can be useful, but require defining purpose, recipient, data source, data type, sensitivity level, validity duration, and behavior when missing, mistyped, or stale.
 
-Ví dụ, `department: "Finance"` có thể tiết lộ đơn vị làm việc. Nếu API chỉ cần quyết định người dùng có thể đọc invoice hay không, một scope cụ thể có thể đủ và tiết lộ ít hơn.
+For example, `department: "Finance"` can reveal a person's organizational unit. If the API only needs to decide whether the user can read invoices, a specific scope may suffice and disclose less.
 
-### Không đưa dữ liệu suy diễn nhạy cảm vào claims
+### Do Not Put Sensitive Inferred Data into Claims
 
-Không nên nhúng thuộc tính suy diễn như xu hướng sức khỏe, quan điểm, mức độ rủi ro cá nhân, tình trạng tài chính hoặc đặc điểm nhạy cảm chỉ vì hệ thống có thể tính ra chúng.
+Avoid embedding inferred attributes such as health predispositions, viewpoints, personal risk scores, financial status, or sensitive traits merely because the system can compute them.
 
-Nếu một thuộc tính được dùng cho quyết định tự động, cần đánh giá mục đích, cơ sở xử lý, tính chính xác, khả năng giải thích, quyền truy cập và tác động đối với cá nhân. JWT chỉ là phương tiện truyền dữ liệu, không làm cho việc thu thập hoặc sử dụng thuộc tính đó trở nên hợp lệ.
+If an attribute is used for automated decisions, evaluate its purpose, basis for processing, accuracy, explainability, access rights, and impact on individuals. JWT is merely a transport container; it does not legitimize collecting or using that attribute.
 
-## 11. Claims có thể lỗi thời và làm tăng rủi ro riêng tư
+## 11. Claims Can Become Stale and Increase Privacy Risk
 
-Claims trong JWT là snapshot tại thời điểm phát hành. Nếu thông tin hồ sơ thay đổi, token cũ vẫn giữ giá trị cũ cho đến khi hết hạn hoặc bị từ chối.
+Claims in a JWT are a snapshot at issuance time. If profile details change, old tokens retain old values until they expire or are rejected.
 
-Ví dụ:
+Examples:
 
-- Người dùng đổi email nhưng token cũ vẫn chứa email trước đó.
-- Người dùng đổi số điện thoại nhưng nhiều API tiếp tục nhìn thấy số cũ.
-- Người dùng chuyển phòng ban nhưng token cũ còn chứa đơn vị trước đó.
-- Người dùng rút lại quyền xử lý dữ liệu cho một mục đích, nhưng token cũ vẫn mang claim liên quan.
+- A user changes their email, yet old tokens still contain the previous email.
+- A user changes their phone number, yet multiple APIs continue seeing the old number.
+- A user transfers departments, yet old tokens still contain the prior unit.
+- A user withdraws consent for processing data for a given purpose, yet old tokens still carry related claims.
 
-Điều này có thể gây hiển thị sai thông tin, gửi dữ liệu đến sai địa chỉ liên hệ, quyết định nghiệp vụ dựa trên thuộc tính không còn đúng hoặc tiếp tục xử lý dữ liệu sau khi mục đích đã thay đổi.
+This can cause displaying inaccurate information, sending communications to wrong contacts, making business decisions based on outdated attributes, or continuing data processing after purpose changes.
 
-Đối với dữ liệu thay đổi thường xuyên, hãy cân nhắc chỉ đưa định danh ổn định vào token và truy vấn dữ liệu hiện tại từ nguồn có thẩm quyền. Nếu vẫn cần claim snapshot, đặt thời hạn token và cơ chế invalidation phù hợp với độ mới dữ liệu yêu cầu.
+For frequently changing data, consider placing only a stable identifier in the token and querying current data from an authoritative source. If snapshot claims remain necessary, align token lifetime and invalidation mechanisms with required data freshness.
 
-## 12. Tối thiểu hóa cả metadata và khả năng liên kết
+## 12. Minimize Metadata and Linkability as Well
 
-Không chỉ các claim như email hay số điện thoại mới có thể ảnh hưởng quyền riêng tư.
+Not only claims like email or phone number affect privacy.
 
-### Định danh ổn định
+### Stable Identifiers
 
-Một `sub` ổn định được gửi đến nhiều resource server có thể giúp các dịch vụ liên kết request của cùng một người dùng. Điều này có thể cần thiết cho audit hoặc authorization, nhưng phải có lý do và phạm vi rõ ràng.
+A stable `sub` sent to multiple resource servers enables services to link requests from the same user. This may be necessary for auditing or authorization, but must have an explicit justification and scope.
 
-### `jti` và dữ liệu quan sát
+### `jti` and Telemetry Data
 
-`jti` giúp định danh một token cụ thể và hỗ trợ denylist hoặc audit. Không nên dùng cùng một `jti` cho nhiều token hoặc dùng `jti` như mã định danh người dùng. Tránh ghi raw token vào log; nếu cần tương quan sự kiện, dùng định danh sự kiện riêng hoặc fingerprint có kiểm soát.
+`jti` identifies a specific token and supports denylists or auditing. Do not reuse the same `jti` across multiple tokens or use `jti` as a user identifier. Avoid logging raw tokens; if event correlation is needed, use a dedicated event identifier or controlled fingerprint.
 
-### Timestamp
+### Timestamps
 
-`iat`, `auth_time` hoặc các claim thời gian khác có thể tiết lộ thời điểm đăng nhập hay hoạt động. Chỉ phát hành khi profile hoặc bên nhận cần chúng. Không thêm timestamp chi tiết cho mục đích phân tích nếu có thể thực hiện ở hệ thống analytics được kiểm soát riêng.
+`iat`, `auth_time`, or other time claims can reveal login or activity times. Issue them only when required by the profile or recipient. Do not add granular timestamps solely for analytics if that can be handled in a separately controlled analytics system.
 
-### Scope và role
+### Scopes and Roles
 
-Danh sách quyền có thể tiết lộ vai trò, quan hệ công việc hoặc loại dịch vụ mà người dùng sử dụng. Hãy giới hạn token theo audience và chỉ mang quyền cần thiết cho resource server.
+Permission lists can expose roles, work relationships, or types of services a user uses. Restrict tokens by audience and carry only permissions needed by the resource server.
 
-## 13. Tối thiểu hóa dữ liệu trong toàn bộ vòng đời token
+## 13. Data Minimization Across the Entire Token Lifecycle
 
-Việc giảm claims khi phát hành là chưa đủ nếu các hệ thống sau đó lưu và ghi log toàn bộ token.
+Reducing claims at issuance is insufficient if downstream systems subsequently store and log the entire token.
 
-| Giai đoạn | Rủi ro | Biện pháp |
+| Stage | Risk | Mitigation |
 | --- | --- | --- |
-| Thu thập dữ liệu | Thu thập nhiều thuộc tính hơn mục đích cần | Xác định mục đích và trường dữ liệu trước khi thiết kế claims |
-| Phát hành token | Nhúng cả profile hoặc dữ liệu nhạy cảm | Allowlist claims theo token profile và audience |
-| Truyền token | Token đi qua nhiều hệ thống | Dùng HTTPS, audience hẹp và hạn chế bên nhận |
-| Xác minh token | Nhiều dịch vụ có thể đọc payload | Chỉ cấp token cho resource server cần claims đó |
-| Ghi log/trace | Token hoặc payload bị ghi nguyên vẹn | Redact Authorization header, cookie và token; không log raw JWT |
-| Cache | Bản sao token/claims tồn tại lâu | Giới hạn cache, retention và quyền truy cập |
-| Hỗ trợ/điều tra | Token xuất hiện trong ticket, screenshot hoặc bản dump | Dùng dữ liệu đã che/mã tham chiếu thay vì token thật |
-| Hết hạn/thu hồi | Bản sao đã phát hành vẫn tồn tại | TTL ngắn phù hợp, thu hồi khi cần và chính sách xóa dữ liệu ở hệ thống lưu trữ |
+| Data collection | Collecting more attributes than needed for the purpose | Define purpose and fields before designing claims |
+| Token issuance | Embedding full profiles or sensitive data | Allowlist claims per token profile and audience |
+| Token transmission | Token traverses many systems | Use HTTPS, narrow audiences, and restrict recipients |
+| Token verification | Multiple services can read the payload | Issue tokens only to resource servers needing those claims |
+| Logging/tracing | Full token or payload written verbatim | Redact Authorization headers, cookies, and tokens; never log raw JWTs |
+| Caching | Copies of tokens/claims persist long | Limit cache, retention, and access controls |
+| Support/investigation | Tokens appear in tickets, screenshots, or dumps | Use masked data or reference IDs instead of real tokens |
+| Expiration/revocation | Issued copies still persist | Appropriately short TTLs, revocation when needed, and storage deletion policies |
 
-Không nên ghi toàn bộ payload để debug. Nếu cần chẩn đoán, ghi các trường không nhạy cảm như loại token, issuer đã cấu hình, audience, kết quả validation và mã tương quan. Ngay cả các trường này cũng cần đánh giá khả năng liên kết và retention.
+Do not log full payloads for debugging. When diagnostics are needed, log non-sensitive fields such as token type, configured issuer, audience, validation outcome, and correlation ID. Even those fields require linkability and retention review.
 
-## 14. Dữ liệu tối thiểu hóa không có nghĩa là bỏ qua kiểm tra authorization
+## 14. Data Minimization Does Not Mean Skipping Authorization Checks
 
-Giảm claims không đồng nghĩa resource server được phép suy đoán quyền. Nếu token không mang đủ thông tin để quyết định, resource server phải lấy dữ liệu từ nguồn có thẩm quyền hoặc từ chối request.
+Reducing claims does not mean a resource server may guess permissions. If a token lacks sufficient information to decide, the resource server must fetch data from an authoritative source or reject the request.
 
-Ví dụ:
+Examples:
 
-- Nếu token chỉ có `sub`, API không được tự suy ra người dùng là admin.
-- Nếu API cần kiểm tra quyền phê duyệt hiện tại, hãy truy vấn policy hiện tại hoặc dùng claim quyền có thời hạn phù hợp.
-- Nếu token có `tenant_id`, vẫn phải kiểm tra tenant đó có khớp với tài nguyên được truy cập.
-- Nếu token không có claim tùy chọn, không tự gán giá trị mặc định có đặc quyền.
+- If a token carries only `sub`, the API must not infer that the user is an admin.
+- If an API must check current approval rights, query current policy or use a suitably short-lived permission claim.
+- If a token carries `tenant_id`, still verify that the tenant matches the resource being accessed.
+- If a token omits an optional claim, never assign a privileged default value.
 
-Tối thiểu hóa cần đi cùng mô hình authorization rõ ràng: claim nào được dùng, claim nào chỉ là thông tin tham khảo và dữ liệu nào phải được kiểm tra lại.
+Minimization must pair with an explicit authorization model: which claims are authoritative, which are informational, and which data must be re-verified.
 
-## 15. Ví dụ thiết kế trước và sau
+## 15. Before-and-After Design Example
 
-### Trước: token mang quá nhiều dữ liệu
+### Before: Token Carrying Excessive Data
 
 ~~~json
 {
@@ -362,15 +362,15 @@ Tối thiểu hóa cần đi cùng mô hình authorization rõ ràng: claim nào
 }
 ~~~
 
-Các vấn đề:
+Issues:
 
-- Email được dùng làm định danh và xuất hiện ở nhiều nơi.
-- Token chứa thông tin liên hệ và ngày sinh mà API đơn hàng không cần.
-- Audience bao gồm nhiều API với mục đích khác nhau.
-- Danh sách role/permission tiết lộ nhiều thông tin và có thể lỗi thời.
-- Token có thể bị sao chép đến các thành phần không cần hồ sơ nhân sự.
+- Email is used as an identifier and appears in multiple places.
+- The token contains contact info and birth date unnecessary for the orders API.
+- The audience spans multiple APIs with distinct purposes.
+- Role/permission lists expose excessive details and can go stale.
+- The token can be copied to components that do not need HR profiles.
 
-### Sau: token riêng cho API đơn hàng
+### After: Token Scoped for the Orders API
 
 ~~~json
 {
@@ -383,94 +383,94 @@ Các vấn đề:
 }
 ~~~
 
-API đơn hàng nhận một định danh giả danh, audience cụ thể và scope cần thiết. Nếu cần tên người nhận hàng, địa chỉ giao hàng hoặc dữ liệu hồ sơ, API lấy chúng từ hệ thống nghiệp vụ có quyền truy cập phù hợp cho đơn hàng đó.
+The orders API receives a pseudonymous identifier, specific audience, and necessary scope. If it needs a recipient name, shipping address, or profile data, the API retrieves it from the business system with appropriate authorization for that order.
 
-Token sau không tự động phù hợp với mọi hệ thống. Nếu API cần thêm claim như tenant hoặc client, chỉ thêm khi có lý do, schema và kiểm tra rõ ràng.
+The revised token does not automatically suit every system. If an API requires additional claims such as tenant or client, add them only with clear justification, schema, and validation checks.
 
-## 16. Quy trình đánh giá một claim trước khi phát hành
+## 16. Pre-Issuance Claim Assessment Process
 
-Với từng claim dự kiến đưa vào token:
+For each claim planned for inclusion in a token:
 
-1. Ghi mục đích sử dụng và bên nhận.
-2. Xác định claim có được chuẩn giao thức yêu cầu hay chỉ là dữ liệu tiện lợi.
-3. Phân loại dữ liệu: định danh trực tiếp, định danh giả danh, thông tin liên hệ, dữ liệu nhạy cảm, quyền hoặc metadata.
-4. Đánh giá khả năng liên kết claim với các dữ liệu khác.
-5. Xác định bên nhận có thể dùng một ID opaque hoặc lookup thay thế không.
-6. Giới hạn audience và scope để không phát tán claim rộng hơn.
-7. Đặt thời hạn phù hợp với độ mới của dữ liệu.
-8. Xác định cách claim xuất hiện trong log, cache, trace và công cụ hỗ trợ.
-9. Kiểm tra claim có cần thiết ở mọi request hay chỉ một luồng hiếm.
-10. Ghi lại quyết định, người phê duyệt và thời điểm cần xem xét lại.
+1. Document the intended use and recipient.
+2. Determine whether the claim is required by a protocol standard or merely added for convenience.
+3. Classify the data: direct identifier, pseudonymous identifier, contact info, sensitive data, permissions, or metadata.
+4. Assess the claim's linkability with other data.
+5. Determine whether the recipient can use an opaque ID or lookup instead.
+6. Restrict audience and scope so the claim is not distributed more broadly.
+7. Set a lifetime matching data freshness needs.
+8. Identify how the claim will appear in logs, caches, traces, and support tools.
+9. Check whether the claim is needed on every request or only a rare flow.
+10. Record the decision, approver, and scheduled review date.
 
-| Câu hỏi | Nếu câu trả lời là “không” |
+| Question | If the Answer Is "No" |
 | --- | --- |
-| Bên nhận có thực sự cần claim này không? | Loại bỏ claim |
-| Mục đích đã được xác định và hợp lệ chưa? | Không phát hành cho đến khi làm rõ |
-| Có thể dùng định danh ít tiết lộ hơn không? | Thay bằng định danh opaque/pairwise phù hợp |
-| Claim có giới hạn đúng audience không? | Tách token/profile hoặc thu hẹp audience |
-| Claim có thể thay đổi trong thời hạn token không? | Rút ngắn TTL hoặc lấy dữ liệu hiện tại từ API |
-| Claim có thể xuất hiện trong log/trace không? | Bổ sung redaction và kiểm thử |
-| Bên nhận có schema và quy tắc xử lý rõ không? | Không phát hành claim tùy chỉnh cho đến khi có hợp đồng |
+| Does the recipient truly need this claim? | Remove the claim |
+| Is the purpose clearly defined and valid? | Do not issue until clarified |
+| Can a less revealing identifier be used? | Replace with an appropriate opaque/pairwise identifier |
+| Is the claim scoped to the right audience? | Split tokens/profiles or narrow the audience |
+| Can the claim remain accurate throughout token lifetime? | Shorten TTL or fetch current data from an API |
+| Is the claim safe from exposure in logs/traces? | Add redaction and testing |
+| Does the recipient have a clear schema and handling rules? | Do not issue custom claims until a contract exists |
 
-## 17. Kiểm thử quyền riêng tư của JWT
+## 17. Testing JWT Privacy
 
-Kiểm thử nên xác nhận không chỉ chữ ký và claims hợp lệ mà cả việc token không chứa dữ liệu vượt quá mục đích.
+Testing should verify not only valid signatures and claims, but also that tokens do not contain data exceeding their purpose.
 
-| Trường hợp | Kỳ vọng | Mục tiêu |
+| Test Case | Expectation | Objective |
 | --- | --- | --- |
-| Access token cho API đơn hàng | Chỉ có claims cần cho xác minh và xử lý đơn hàng | Claim allowlist |
-| Token không cần email | Không phát hành claim `email` | Loại dữ liệu hồ sơ dư thừa |
-| Token không cần số điện thoại/ngày sinh/địa chỉ | Các claim này không xuất hiện | PII minimization |
-| Subject identifier gửi đến nhiều client | Dùng pairwise subject nếu issuer/profile hỗ trợ và yêu cầu riêng tư cần | Giảm liên kết |
-| Dùng email làm `sub` | Bị phát hiện trong review/schema policy | Tránh định danh trực tiếp |
-| Hash email được mô tả là anonymous ID | Review từ chối giả định ẩn danh | Tránh re-identification |
-| Access token có audience quá rộng | Từ chối phát hành hoặc kiểm thử không đạt | Audience restriction |
-| Token có scope không cần thiết | Từ chối hoặc loại scope dư thừa | Least privilege |
-| Log ở CDN/proxy | Không chứa token hoặc PII; trường nhạy cảm được redact | Log privacy |
-| Analytics/error reporting | Không thu thập URL hoặc payload chứa credential/PII | Telemetry privacy |
-| Thông tin hồ sơ thay đổi | API đọc dữ liệu mới từ nguồn hiện tại hoặc token cũ hết hiệu lực theo TTL | Claim freshness |
-| Người dùng rút lại quyền xử lý dữ liệu | Token/claim và cache liên quan được xử lý theo policy | Consent/state change |
-| JWE được dùng | Bên nhận và dữ liệu bên trong vẫn được tối thiểu hóa | Không phụ thuộc mã hóa để overshare |
-| Token hết hạn | Bản sao cache/log được xử lý theo retention policy | Data lifecycle |
-| Claim tùy chỉnh sai kiểu hoặc ngoài schema | Verifier từ chối hoặc xử lý theo profile, không suy đoán | Schema validation |
+| Access token for orders API | Contains only claims needed for order verification and processing | Claim allowlist |
+| Token not requiring email | Does not issue `email` claim | Remove redundant profile data |
+| Token not requiring phone/birthdate/address | Those claims are absent | PII minimization |
+| Subject identifier sent to multiple clients | Uses pairwise subject if supported by issuer/profile and privacy requires | Reduce linkability |
+| Using email as `sub` | Flagged in review/schema policy | Avoid direct identifiers |
+| Email hash labeled as anonymous ID | Review rejects anonymity assumption | Prevent re-identification |
+| Access token with overly broad audience | Issuance rejected or test fails | Audience restriction |
+| Token with unnecessary scopes | Rejected or excess scopes stripped | Least privilege |
+| Logs at CDN/proxy | No tokens or PII present; sensitive fields redacted | Log privacy |
+| Analytics/error reporting | Does not collect URLs or payloads containing credentials/PII | Telemetry privacy |
+| Profile information changes | API reads fresh data from current source or old token expires per TTL | Claim freshness |
+| User withdraws data processing consent | Relevant tokens/claims and caches handled per policy | Consent/state change |
+| JWE is used | Recipients and inner data remain minimized | Do not rely on encryption to overshare |
+| Token expires | Cached/logged copies handled per retention policy | Data lifecycle |
+| Custom claim mistyped or outside schema | Verifier rejects or handles per profile without guessing | Schema validation |
 
-## 18. Những hiểu lầm thường gặp
+## 18. Common Misconceptions
 
-| Hiểu lầm | Thực tế |
+| Misconception | Reality |
 | --- | --- |
-| JWT đã ký thì payload bí mật | JWS payload thường đọc được bằng Base64URL decode |
-| Chỉ email và số điện thoại mới là dữ liệu cá nhân | ID giả danh, subject, timestamp, role và tổ hợp metadata cũng có thể liên kết với cá nhân |
-| Hash email là ẩn danh | Email dễ đoán; hash không khóa có thể bị dò và đối chiếu |
-| JWE cho phép nhúng toàn bộ hồ sơ | Bên nhận giải mã vẫn đọc được; dữ liệu vẫn có thể bị lưu hoặc log |
-| Mọi API đều nên nhận cùng một JWT | Audience và claims nên giới hạn theo resource/purpose |
-| Nhúng profile giúp giảm số lần gọi API nên luôn tốt hơn | Đổi lại là phát tán, stale data, token lớn và nhiều bản sao |
-| `sub` chỉ là mã kỹ thuật nên không phải dữ liệu cá nhân | Nếu có thể liên kết về người dùng, nó vẫn có thể là dữ liệu cá nhân giả danh |
-| Claim đã phát hành sẽ tự cập nhật khi hồ sơ đổi | JWT giữ nguyên nội dung đã ký cho đến khi hết hạn hoặc bị từ chối |
-| Ít claims hơn nghĩa là ít kiểm tra hơn | Resource server vẫn phải xác minh token và quyết định authorization đầy đủ |
+| Signed JWTs have secret payloads | JWS payloads are generally readable via Base64URL decode |
+| Only emails and phone numbers are personal data | Pseudonymous IDs, subjects, timestamps, roles, and metadata combinations can also link to individuals |
+| Hashing an email makes it anonymous | Emails are predictable; unkeyed hashes can be brute-forced and matched |
+| JWE allows embedding the full profile | Decrypting recipients can still read it; data can still be stored or logged |
+| Every API should receive the same JWT | Audiences and claims should be scoped by resource/purpose |
+| Embedding profiles reduces API calls so it is always better | The trade-off is over-distribution, stale data, oversized tokens, and multiple copies |
+| `sub` is just a technical code so it is not personal data | If it can be linked back to a user, it can still be pseudonymous personal data |
+| Issued claims update automatically when profiles change | JWTs retain signed content until expiration or rejection |
+| Fewer claims mean fewer checks | Resource servers must still verify the token and enforce full authorization |
 
-## 19. Nguyên tắc cần ghi nhớ
+## 19. Key Principles to Remember
 
-1. Chỉ đưa vào JWT những claims cần cho mục đích và bên nhận cụ thể.
-2. JWS cung cấp tính toàn vẹn, không mã hóa payload; Base64URL không phải mã hóa bí mật.
-3. JWE bảo vệ nội dung khỏi bên không có khóa giải mã nhưng không thay thế tối thiểu hóa dữ liệu.
-4. Dùng `sub` opaque hoặc pairwise khi phù hợp; không dùng email/số điện thoại làm subject mặc định.
-5. Pseudonymization không đồng nghĩa anonymization; ID giả danh vẫn có thể là dữ liệu cá nhân.
-6. Không nhúng toàn bộ hồ sơ người dùng, dữ liệu sức khỏe, sinh trắc học, tài chính, bí mật xác thực hoặc khóa riêng vào access token thông thường.
-7. Phân biệt ID Token, Access Token và UserInfo; mỗi loại có bên nhận và mục đích riêng.
-8. Giới hạn audience, scope và custom claims theo resource/purpose.
-9. Dữ liệu thay đổi thường xuyên nên được lấy từ nguồn hiện tại thay vì snapshot dài hạn trong JWT.
-10. Redact raw JWT và claims nhạy cảm khỏi log, trace, analytics và ticket hỗ trợ.
-11. Xem xét cả khả năng liên kết từ `sub`, `jti`, timestamp, scope và tổ hợp metadata.
-12. Đánh giá claim theo vòng đời: thu thập, phát hành, truyền tải, sử dụng, lưu trữ, hết hạn và xóa.
+1. Include in JWTs only the claims needed for a specific purpose and recipient.
+2. JWS provides integrity, not payload encryption; Base64URL is not secret encryption.
+3. JWE protects content from parties lacking the decryption key, but does not replace data minimization.
+4. Use opaque or pairwise `sub` when appropriate; do not use email/phone as default subjects.
+5. Pseudonymization is not anonymization; pseudonymous IDs can still be personal data.
+6. Do not embed full user profiles, health, biometric, financial data, authentication secrets, or private keys in standard access tokens.
+7. Distinguish ID Tokens, Access Tokens, and UserInfo; each has its own recipients and purpose.
+8. Restrict audience, scope, and custom claims per resource/purpose.
+9. Frequently changing data should be fetched from current sources rather than stored as long-lived JWT snapshots.
+10. Redact raw JWTs and sensitive claims from logs, traces, analytics, and support tickets.
+11. Consider linkability from `sub`, `jti`, timestamps, scopes, and metadata combinations.
+12. Evaluate claims across their lifecycle: collection, issuance, transmission, use, storage, expiration, and deletion.
 
-### Tài liệu chuẩn tham khảo
+### Standard References
 
-- [RFC 7519 — JSON Web Token](https://www.rfc-editor.org/rfc/rfc7519): cấu trúc JWT và registered claims.
-- [RFC 7516 — JSON Web Encryption](https://www.rfc-editor.org/rfc/rfc7516): bảo vệ tính bí mật của nội dung JWE.
-- [OpenID Connect Core 1.0, mục 5 và 8](https://openid.net/specs/openid-connect-core-1_0.html): standard claims, scopes, UserInfo và subject identifier.
-- [RFC 7643 — SCIM Core Schema](https://www.rfc-editor.org/rfc/rfc7643): ví dụ về schema thuộc tính người dùng và phân loại dữ liệu.
-- [GDPR, Điều 5(1)(c)](https://eur-lex.europa.eu/eli/reg/2016/679/oj): nguyên tắc data minimisation trong phạm vi áp dụng.
-- [GDPR, Điều 25](https://eur-lex.europa.eu/eli/reg/2016/679/oj): data protection by design and by default trong phạm vi áp dụng.
-- [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): hạn chế ghi log dữ liệu nhạy cảm và credential.
+- [RFC 7519 — JSON Web Token](https://www.rfc-editor.org/rfc/rfc7519): JWT structure and registered claims.
+- [RFC 7516 — JSON Web Encryption](https://www.rfc-editor.org/rfc/rfc7516): JWE content confidentiality protection.
+- [OpenID Connect Core 1.0, Sections 5 and 8](https://openid.net/specs/openid-connect-core-1_0.html): standard claims, scopes, UserInfo, and subject identifiers.
+- [RFC 7643 — SCIM Core Schema](https://www.rfc-editor.org/rfc/rfc7643): examples of user attribute schemas and data classification.
+- [GDPR, Article 5(1)(c)](https://eur-lex.europa.eu/eli/reg/2016/679/oj): data minimization principle where applicable.
+- [GDPR, Article 25](https://eur-lex.europa.eu/eli/reg/2016/679/oj): data protection by design and by default where applicable.
+- [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): restricting logging of sensitive data and credentials.
 
-**Kết luận:** JWT nên mang lượng thông tin tối thiểu để đúng bên nhận thực hiện đúng mục đích. Hãy ưu tiên định danh giả danh, audience hẹp và scope tối thiểu; lấy dữ liệu hồ sơ từ endpoint có kiểm soát khi thực sự cần. Chữ ký và mã hóa bảo vệ token theo những cách khác nhau, nhưng không thay thế trách nhiệm giảm dữ liệu cá nhân được phát tán trong toàn bộ vòng đời token.
+**Conclusion:** A JWT should carry the minimum amount of information needed for the right recipient to fulfill the right purpose. Prefer pseudonymous identifiers, narrow audiences, and minimal scopes; retrieve profile data from controlled endpoints when truly required. Signatures and encryption protect tokens in different ways, but neither replaces the responsibility to minimize personal data distributed across the entire token lifecycle.

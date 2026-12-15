@@ -1,188 +1,188 @@
 # Backup classification
 
-## 1. Backup classification là gì và vì sao quan trọng?
+## 1. What is backup classification and why does it matter?
 
-**Backup classification** là quá trình **xác định, gắn nhãn và duy trì mức bảo vệ đối với các bản sao dự phòng, snapshot, restore point, archive phục vụ phục hồi và những bản dữ liệu liên quan**, dựa trên **nội dung thật, nguồn, phạm vi người có thể truy cập, mục đích phục hồi và tác động nếu bị lộ, sửa đổi hoặc không thể khôi phục**. Backup cần được coi là **một tài sản dữ liệu có chủ sở hữu và vòng đời**, không phải sản phẩm phụ vô hại của hạ tầng.
+**Backup classification** is the process of **identifying, labeling, and maintaining the protection level for backups, snapshots, restore points, recovery archives, and related data copies**, based on **actual content, source, scope of accessible principals, recovery purpose, and impact if exposed, modified, or unrecoverable**. A backup must be treated as **a data asset with an owner and a lifecycle**, not a harmless byproduct of infrastructure.
 
-Ví dụ: cơ sở dữ liệu khách hàng chứa email, địa chỉ giao hàng, lịch sử đơn và ảnh giấy tờ thuộc các loại nhạy cảm khác nhau. Một snapshot toàn database có thể giữ **tất cả các loại ấy**, ngay cả khi trên hệ thống production ứng dụng chỉ cho một nhân viên đọc một số trường. Nếu đội vận hành đánh nhãn bản snapshot là “INTERNAL vì chỉ SRE dùng”, nhãn ấy có thể **thấp hơn mức nhạy cảm của dữ liệu thực tế**. Khi backup được copy tới một tài khoản DR hoặc môi trường test, sai nhãn sẽ lan sang IAM, KMS, logging, retention và quyền restore.
+For example: a customer database contains email addresses, delivery addresses, order history, and identity document images across different sensitivity categories. A full-database snapshot may retain **all of those categories**, even if on the production system the application only allows an employee to read certain fields. If operations labels the snapshot as "INTERNAL because only SREs use it", that label may be **lower than the sensitivity of the actual data**. When the backup is copied to a DR account or test environment, the wrong label propagates to IAM, KMS, logging, retention, and restore permissions.
 
-Bài **“Backup classification”** thuộc chương **Backup và bản sao** của module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**. Module đào tạo thiết kế chính sách phân loại và tối thiểu hóa dữ liệu từ kiểm kê, gắn nhãn nhạy cảm đến xác định mục đích sử dụng và phạm vi chia sẻ; người học áp dụng **masking, hạn chế thu thập, retention, xóa dữ liệu và bảo vệ log, bản sao, dữ liệu kiểm thử trong toàn bộ vòng đời**. Ở đây, phân loại backup là cầu nối giữa **data inventory, storage security, disaster recovery, quyền truy cập, thời hạn lưu và data deletion**.
+The lesson **"Backup classification"** belongs to the **Backups and copies** chapter of the **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION** module. The module trains designing classification and data minimization policies from inventory and sensitivity labeling to defining purpose of use and sharing scope; learners apply **masking, collection limitation, retention, data deletion, and protection of logs, copies, and test data throughout the entire lifecycle**. Here, backup classification is the bridge between **data inventory, storage security, disaster recovery, access permissions, retention periods, and data deletion**.
 
-**Nguyên tắc chính:** **backup chứa dữ liệu nhạy cảm vẫn là dữ liệu nhạy cảm, kể cả khi đã mã hóa, nén, đặt ở môi trường offline hoặc không được dùng thường xuyên**. Phân loại không chỉ nhìn vào tên file backup, loại môi trường hay đội quản trị, mà phải xét **bản dữ liệu có thể khôi phục được** và **các khóa/đường khôi phục có thể khiến bản ấy trở nên đọc được**.
+**Key principle:** **a backup containing sensitive data remains sensitive data, even when encrypted, compressed, placed offline, or infrequently used**. Classification cannot look solely at the backup filename, environment type, or administering team; it must consider **the recoverable dataset** and **the keys/recovery paths that can render that copy readable**.
 
-### Kết quả học tập
+### Learning outcomes
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **nhãn của dữ liệu nguồn, nhãn của backup artifact, nhãn của backup set và yêu cầu phục hồi (RPO/RTO)**.
-2. Xây **backup inventory** có source, tenant, classification, category, copy/restore lineage, owner và retention rule.
-3. Áp nguyên tắc **conservative inherited classification** khi một snapshot chứa dữ liệu nhiều nhãn; xác định khi nào sự phân tách thực sự cho phép granular labels.
-4. Phân loại **database backup, VM/disk snapshot, object version, file archive, cache persistence, SaaS export, log/event retention và bản DR**.
-5. Đánh giá tác động của **encryption at rest, envelope encryption, KMS/DEK/KEK, key grants và key lifetime** lên việc bảo vệ bản backup.
-6. Thiết kế **IAM và separation of duties** cho create, list, read, copy, restore, export, delete và thay retention của backup.
-7. Không nhầm **RPO/RTO, business criticality, retention, legal hold, immutability và data sensitivity**.
-8. Thiết kế **restore vào vùng cách ly, kiểm tra nhãn/quyền/purpose/erasure ledger** trước khi đưa dữ liệu trở lại phục vụ.
-9. Xử lý **data deletion, legal hold, crypto-erasure và residual copies** một cách có chứng cứ và giới hạn rõ.
-10. Viết policy YAML, mã giả và test matrix cho backup classification, drift và restore.
-11. Theo dõi metrics về coverage, label propagation, copy inventory, encryption, key dependencies, retention và restore verification.
-12. Trình bày sự khác biệt giữa **backup đã có nhãn** và **backup được kiểm soát đúng trên toàn bộ vòng đời**.
+1. Distinguish **source data labels, backup artifact labels, backup set labels, and recovery requirements (RPO/RTO)**.
+2. Build a **backup inventory** with source, tenant, classification, category, copy/restore lineage, owner, and retention rule.
+3. Apply the **conservative inherited classification** principle when a snapshot contains data with multiple labels; determine when true separation permits granular labels.
+4. Classify **database backups, VM/disk snapshots, object versions, file archives, cache persistence, SaaS exports, log/event retention, and DR copies**.
+5. Evaluate the impact of **encryption at rest, envelope encryption, KMS/DEK/KEK, key grants, and key lifetime** on backup protection.
+6. Design **IAM and separation of duties** for create, list, read, copy, restore, export, delete, and retention modification of backups.
+7. Avoid confusing **RPO/RTO, business criticality, retention, legal hold, immutability, and data sensitivity**.
+8. Design **restore into an isolated zone, verifying labels/permissions/purpose/erasure ledger** before returning data to service.
+9. Handle **data deletion, legal hold, crypto-erasure, and residual copies** with evidence and clear boundaries.
+10. Write policy YAML, pseudocode, and a test matrix for backup classification, drift, and restore.
+11. Track metrics on coverage, label propagation, copy inventory, encryption, key dependencies, retention, and restore verification.
+12. Explain the difference between **a labeled backup** and **a backup properly controlled throughout its entire lifecycle**.
 
-## 2. Backup classification khác backup operation
+## 2. Backup classification vs. backup operation
 
-Backup operation trả lời các câu hỏi: **Sao lưu khi nào? Định dạng gì? RPO và RTO ra sao? Restore được không?** Backup classification trả lời: **Bản backup chứa dữ liệu gì? Nhạy cảm đến mức nào? Ai được đọc/giải mã/restore? Được copy tới vùng nào? Bao lâu phải bảo vệ và disposition ra sao?**
+Backup operation answers the questions: **When to back up? What format? What are RPO and RTO? Can it be restored?** Backup classification answers: **What data does the backup contain? How sensitive is it? Who may read/decrypt/restore it? Which regions/zones may it be copied to? How long must it be protected and what is its disposition?**
 
-| Câu hỏi | Lớp quản lý chính | Ví dụ |
+| Question | Primary management layer | Example |
 | --- | --- | --- |
-| Chọn dữ liệu nào để backup | Business continuity + data owner | Database đơn hàng và object chứng từ |
-| Nhãn và loại nhạy cảm | Classification/data governance | CONFIDENTIAL/personal_contact, RESTRICTED/identity_document |
-| Backup ở đâu và có những bản nào | Storage/catalog/DR | Snapshot ở primary region, replica ở recovery account |
-| Bao lâu tạo một restore point | RPO và lịch sao lưu | Theo business-approved recovery objectives |
-| Bao lâu phục hồi được | RTO và restore process | Thực hiện drill, có key và service dependency |
-| Ai có thể giải mã một bản | KMS/IAM và application/data policy | Recovery principal có grant đúng scope |
-| Ai được dùng dữ liệu sau restore | Current authorization và purpose | Service user/case/tenant được phép |
-| Backup phải giữ đến khi nào | Records/retention/hold | Record class và backup retention schedule |
-| Backup được hủy như thế nào | Lifecycle/disposition | Hết retention, hold review, xóa versions/key dependences |
-| Backup đã được khôi phục đúng chưa | DR verification | Restore cô lập, kiểm integrity, schema và current controls |
+| Which data to back up | Business continuity + data owner | Orders database and evidence document objects |
+| Sensitivity label and category | Classification/data governance | CONFIDENTIAL/personal_contact, RESTRICTED/identity_document |
+| Where backups live and which copies exist | Storage/catalog/DR | Snapshot in primary region, replica in recovery account |
+| How often to create a restore point | RPO and backup schedule | Per business-approved recovery objectives |
+| How fast to recover | RTO and restore process | Drill execution, with keys and service dependencies |
+| Who can decrypt a copy | KMS/IAM and application/data policy | Recovery principal with properly scoped grant |
+| Who may use data after restore | Current authorization and purpose | Authorized service user/case/tenant |
+| Until when must the backup be kept | Records/retention/hold | Record class and backup retention schedule |
+| How is the backup destroyed | Lifecycle/disposition | Retention expiry, hold review, deleting versions/key dependencies |
+| Has the backup been restored properly | DR verification | Isolated restore, integrity, schema, and current controls check |
 
-### 2.1. Nhãn CONFIDENTIAL không phải độ ưu tiên phục hồi
+### 2.1. A CONFIDENTIAL label is not a recovery priority
 
-Một backup chứa dữ liệu PUBLIC có thể **cực kỳ quan trọng đối với tính sẵn sàng**, trong khi một file RESTRICTED hiếm được sử dụng có thể có RPO khác. **Confidentiality classification** và **availability/criticality tier** là hai chiều độc lập; nên quản lý chúng song song mà không gộp vào một trường “priority”.
+A backup containing PUBLIC data can be **critically important for availability**, while a rarely used RESTRICTED file may have a different RPO. **Confidentiality classification** and **availability/criticality tier** are two independent dimensions; they should be managed in parallel rather than collapsed into a single "priority" field.
 
-### 2.2. Đã mã hóa không làm dữ liệu thành PUBLIC
+### 2.2. Being encrypted does not make data PUBLIC
 
-Mã hóa giảm khả năng đọc nội dung trong một số tình huống, nhưng backup vẫn **chứa dữ liệu nguồn** và có thể được giải mã nếu có key/quyền. Không hạ nhãn từ RESTRICTED xuống INTERNAL chỉ vì **server-side encryption=true**, KMS có rotation, hay file được nén/đổi đuôi.
+Encryption reduces content readability in certain scenarios, but the backup still **contains the source data** and can be decrypted if keys/permissions are held. Do not downgrade a label from RESTRICTED to INTERNAL merely because **server-side encryption=true**, KMS has rotation, or the file is compressed/renamed.
 
-### 2.3. Backup là nơi lưu, không là vùng miễn trừ
+### 2.3. A backup is a storage location, not an exemption zone
 
-Dữ liệu không cần thu thập hoặc không cần giữ không tự trở thành hợp lệ khi nằm trong backup. Quy tắc **purpose limitation, minimization, retention, copy governance và deletion** vẫn áp dụng, dù cách thực thi trên snapshot immutable có thể khác primary database.
+Data that should not be collected or retained does not become valid by sitting in a backup. **Purpose limitation, minimization, retention, copy governance, and deletion** rules still apply, even though enforcement on immutable snapshots may differ from a primary database.
 
-## 3. Thuật ngữ và mô hình tài sản backup
+## 3. Terminology and backup asset model
 
-Để phân loại đúng, cần phân biệt các đơn vị:
+To classify accurately, distinguish the following units:
 
-| Khái niệm | Mô tả | Ví dụ |
+| Concept | Description | Example |
 | --- | --- | --- |
-| **Source asset** | Nguồn dữ liệu được backup | Database khách hàng, bucket chứng từ |
-| **Recovery point** | Điểm thời gian có thể khôi phục | Snapshot tại mốc T |
-| **Backup artifact** | Đơn vị lưu vật lý/logic | Full backup file, incremental segment |
-| **Backup set / chain** | Tập artifact phụ thuộc nhau để restore | Full backup + incrementals + logs |
-| **Backup copy** | Bản sao của artifact hoặc chain | Cross-region hoặc offline copy |
-| **Backup manifest** | Metadata nguồn, phạm vi, thời điểm, dependencies | File catalog và checksums |
-| **Source classification** | Nhãn/category của record hoặc dataset | CONFIDENTIAL / personal_contact |
-| **Effective backup classification** | Nhãn bảo vệ áp cho backup artifact/set | RESTRICTED nếu chứa identity_document |
-| **Restore target** | Môi trường khôi phục | Isolated restore sandbox hoặc production DR |
-| **Derived restored copy** | Dữ liệu mới được tạo bởi restore | DB restored, extracted files, logs |
-| **Key dependency** | Key versions cần để đọc chain | Wrapped DEK, KEK/KMS grant |
-| **Deletion/tombstone ledger** | Trạng thái xóa/thu hồi áp khi restore | Safe asset refs và version |
-| **Retention/hold** | Cơ chế giữ theo policy/nghĩa vụ | Backup retention và scoped preservation |
-| **Evidence** | Bằng chứng kiểm tra control | Label manifest, config, scan, restore test |
+| **Source asset** | Data source being backed up | Customer database, evidence document bucket |
+| **Recovery point** | Point in time that can be recovered | Snapshot at time T |
+| **Backup artifact** | Physical/logical storage unit | Full backup file, incremental segment |
+| **Backup set / chain** | Set of interdependent artifacts needed to restore | Full backup + incrementals + logs |
+| **Backup copy** | Copy of an artifact or chain | Cross-region or offline copy |
+| **Backup manifest** | Metadata of source, scope, timestamp, dependencies | Catalog file and checksums |
+| **Source classification** | Label/category of record or dataset | CONFIDENTIAL / personal_contact |
+| **Effective backup classification** | Protection label applied to backup artifact/set | RESTRICTED if containing identity_document |
+| **Restore target** | Recovery environment | Isolated restore sandbox or production DR |
+| **Derived restored copy** | New data created by restore | Restored DB, extracted files, logs |
+| **Key dependency** | Key versions needed to read the chain | Wrapped DEK, KEK/KMS grant |
+| **Deletion/tombstone ledger** | Deletion/revocation state applied at restore | Safe asset refs and version |
+| **Retention/hold** | Preservation mechanism per policy/obligation | Backup retention and scoped preservation |
+| **Evidence** | Proof of control verification | Label manifest, config, scan, restore test |
 
-### 3.1. Một backup set có thể gồm nhiều artifacts
+### 3.1. A backup set can comprise multiple artifacts
 
-Nếu **full backup** chứa các record từ nhiều nhãn và các incremental logs chứa thay đổi nhạy cảm hơn, **khả năng restore của cả chain** có thể phụ thuộc cả các phần. Không chỉ nhìn tên full backup đầu tiên hoặc một file incremental riêng lẻ để kết luận nhãn của **toàn restore set**.
+If a **full backup** contains records across multiple labels and incremental logs contain more sensitive changes, the **restorability of the entire chain** may depend on all parts. Do not look only at the name of the first full backup or a single incremental file to conclude the label of the **entire restore set**.
 
-### 3.2. Một artifact có thể thuộc nhiều restore points
+### 3.2. An artifact can belong to multiple restore points
 
-Chunk deduplication, incremental forever và shared backup repositories có thể **dùng chung blocks** giữa các recovery points. Việc xóa một manifest không chứng minh block vật lý đã được thu gom. Metadata classification và deletion phải xét **reachability/dependency graph**, không giả mỗi restore point có một file độc lập.
+Chunk deduplication, incremental forever, and shared backup repositories can **share blocks** across recovery points. Deleting a manifest does not prove the physical blocks have been garbage-collected. Classification metadata and deletion must examine the **reachability/dependency graph**, not assume each restore point has an independent file.
 
-### 3.3. Metadata của backup cũng cần kiểm soát
+### 3.3. Backup metadata also requires control
 
-Manifest có thể lộ **tên database, tenant, object key, email trong filename, nơi đặt backup, key alias, lịch backup và cấu trúc ứng dụng**. Không đưa full manifest/raw paths vào bảng public chỉ vì payload đã mã hóa.
+A manifest can expose **database names, tenants, object keys, emails in filenames, backup locations, key aliases, backup schedules, and application structure**. Do not place full manifests/raw paths in public tables merely because the payload is encrypted.
 
-## 4. Backup classification bắt đầu từ data inventory
+## 4. Backup classification starts from the data inventory
 
-Không có **data map và classification đáng tin ở nguồn**, một job backup chỉ nhìn thấy volume/directory khó biết dữ liệu bên trong. Nên nối **business asset catalog → technical source → backup job → recovery point → copies/restore chain → retention/keys**.
+Without a **reliable data map and classification at the source**, a backup job seeing only volumes/directories can hardly know what data lies inside. Connect **business asset catalog → technical source → backup job → recovery point → copies/restore chain → retention/keys**.
 
-| Thuộc tính inventory | Ý nghĩa |
+| Inventory attribute | Meaning |
 | --- | --- |
-| backup_set_safe_ref | Định danh ổn định, không lộ PII |
-| source_asset_refs | Dataset, bucket, table, volume, file tree đã được phê duyệt |
-| source_owner/steward | Người quyết định purpose/nhãn và chấp thuận backup |
-| classification_version | Nhãn có hiệu lực và thời điểm đánh giá |
+| backup_set_safe_ref | Stable identifier, not exposing PII |
+| source_asset_refs | Approved dataset, bucket, table, volume, file tree |
+| source_owner/steward | Decides purpose/label and approves backup |
+| classification_version | Effective label and assessment timestamp |
 | category_tags | personal_contact, identity_document, financial_record, authentication_secret... |
-| tenant_scope | Single tenant, mixed tenants hoặc UNKNOWN |
+| tenant_scope | Single tenant, mixed tenants, or UNKNOWN |
 | backup_artifact_refs | Full, incremental, WAL/log, snapshots |
 | copy_inventory | Cross-account, cross-region, offsite, archive, restore copies |
-| storage_domain/region | Nơi lưu và residency scope |
+| storage_domain/region | Storage location and residency scope |
 | key_domain/versions | DEK/KEK/KMS grants, encryption profile |
 | access_policy_version | Create/read/restore/export/delete role scope |
-| purpose_ref | Backup/DR và nghĩa vụ khác có căn cứ |
-| backup_retention_rule | Retention/anchor theo backup class và nghĩa vụ |
-| source_deletion_ledger_ref | Cách áp các bản xóa/sửa sau restore |
-| hold_ref | Hold thuộc phạm vi nếu có |
-| restore_capability/status | Test restore và conditions được xác minh |
-| verification_time | Khi nào kiểm tra nhãn và cấu hình gần nhất |
-| evidence_refs | Kết quả đối chiếu, không raw payload |
+| purpose_ref | Backup/DR and other justified obligations |
+| backup_retention_rule | Retention/anchor by backup class and obligation |
+| source_deletion_ledger_ref | How deletions/corrections are applied after restore |
+| hold_ref | Scoped hold if present |
+| restore_capability/status | Restore test and verified conditions |
+| verification_time | When labels and config were last checked |
+| evidence_refs | Reconciliation results, no raw payload |
 
-### 4.1. Không lấy folder name làm evidence phân loại
+### 4.1. Do not use folder names as classification evidence
 
-Tên như **prod-backup**, **internal-snapshot**, **encrypted-daily** hay **test-copy** không chứng minh nội dung và mức nhạy cảm. Cần metadata có provenance từ **source catalog và phạm vi thực tế**; nếu không đủ thì gắn **UNKNOWN và bảo vệ thận trọng**, lên lịch phân loại lại.
+Names such as **prod-backup**, **internal-snapshot**, **encrypted-daily**, or **test-copy** do not prove content or sensitivity level. Require metadata with provenance from the **source catalog and actual scope**; if insufficient, mark **UNKNOWN and protect conservatively**, scheduling reclassification.
 
-### 4.2. Data catalog có thể sai hoặc thiếu
+### 4.2. The data catalog can be wrong or incomplete
 
-Một snapshot volume có thể chứa **application logs, temporary dumps, crash reports, secrets, dữ liệu từng xóa và file người dùng tải lên** không có trong bảng phân loại chính thức. Cần kiểm kê các path/buckets/schema của volume, phát hiện drift bằng metadata/content inspection được phê duyệt, và không coi catalog đã đầy đủ là sự thật tuyệt đối.
+A volume snapshot can contain **application logs, temporary dumps, crash reports, secrets, previously deleted data, and user-uploaded files** absent from the formal classification table. Inventory the volume's paths/buckets/schemas, detect drift via approved metadata/content inspection, and do not treat a populated catalog as absolute truth.
 
-### 4.3. Nhiều tenant trong một snapshot
+### 4.3. Multiple tenants in a single snapshot
 
-Một database multi-tenant khi backup toàn khối tạo artifact **nhiều tenant**. Backup principal có thể thấy tất cả nếu có decrypt và restore quyền rộng. Phải gắn **mixed-tenant** và đánh giá **blast radius, split restore, data residency và access grants**, không coi một tenant-scoped application ACL là đủ cho snapshot cấp volume.
+When backed up as a whole, a multi-tenant database produces a **multi-tenant** artifact. A backup principal can see all of them if it has broad decrypt and restore permissions. Mark it **mixed-tenant** and evaluate **blast radius, split restore, data residency, and access grants**, rather than assuming a tenant-scoped application ACL suffices for a volume-level snapshot.
 
-## 5. Nhãn nguồn và nhãn backup: kế thừa nhưng cần kiểm tra phạm vi
+## 5. Source labels and backup labels: inherit, but verify scope
 
-Một quy tắc khởi đầu thường phù hợp là: **backup phải được bảo vệ ít nhất tương xứng với dữ liệu nhạy cảm nhất mà nó chứa, trong phạm vi có thể cùng được đọc/restore bởi một quyền**. Đây là một **mặc định bảo thủ** giúp tránh hạ nhãn sai. Tuy nhiên việc gắn “max label” một cách cơ học cho mọi mô hình cũng có thể quá đơn giản nếu dữ liệu được phân tách rõ ràng.
+A generally suitable starting rule is: **a backup must be protected at least commensurately with the most sensitive data it contains, within the scope that can be jointly read/restored by a single permission**. This is a **conservative default** that avoids improper downgrading. However, mechanically applying "max label" to every model can be overly simplistic if data is genuinely separated.
 
-### 5.1. Ví dụ quy tắc kế thừa
+### 5.1. Examples of inheritance rules
 
-| Nội dung backup | Nhãn nguồn | Nhãn bảo vệ khởi tạo |
+| Backup content | Source label | Initial protection label |
 | --- | --- | --- |
-| Public brochure published only | PUBLIC | PUBLIC hoặc nhãn vận hành phù hợp khác nếu có metadata nội bộ |
-| Internal operational config không secret | INTERNAL | Ít nhất INTERNAL |
-| Customer contact records | CONFIDENTIAL | Ít nhất CONFIDENTIAL |
-| Ảnh giấy tờ + contact cùng dump | RESTRICTED + CONFIDENTIAL | RESTRICTED cho dump có quyền đọc chung |
-| Authentication secret + unrelated data | RESTRICTED | RESTRICTED; ưu tiên tách secret trước backup |
-| File không xác định loại dữ liệu | UNKNOWN | Chưa cho hạ mức, áp bảo vệ tạm và review |
-| Bản đã redacted/synthetic được kiểm chứng | Theo content output | Đánh giá lại output, không tự hạ nhãn chỉ vì tên “masked” |
+| Public brochure published only | PUBLIC | PUBLIC or another appropriate operational label if internal metadata is present |
+| Internal operational config without secrets | INTERNAL | At least INTERNAL |
+| Customer contact records | CONFIDENTIAL | At least CONFIDENTIAL |
+| Identity document images + contact in the same dump | RESTRICTED + CONFIDENTIAL | RESTRICTED for a dump with shared read permission |
+| Authentication secret + unrelated data | RESTRICTED | RESTRICTED; prioritize separating secrets before backup |
+| File with unidentified data type | UNKNOWN | Disallow downgrade, apply temporary protection and review |
+| Verified redacted/synthetic copy | Per output content | Re-evaluate output; do not downgrade solely because of a "masked" name |
 
-Thang **PUBLIC/INTERNAL/CONFIDENTIAL/RESTRICTED/UNKNOWN** trong bài là taxonomy minh họa, **không phải chuẩn pháp lý phổ quát**. Tổ chức phải xác định chính sách nhãn, precedence và nghĩa vụ từ thực tế.
+The **PUBLIC/INTERNAL/CONFIDENTIAL/RESTRICTED/UNKNOWN** scale in this lesson is an illustrative taxonomy, **not a universal legal standard**. The organization must define label policy, precedence, and obligations from actual context.
 
-### 5.2. Khi nào không cần một nhãn duy nhất cho cả repository?
+### 5.2. When is a single label not needed for an entire repository?
 
-Nếu repository chứa **các backup sets tách biệt thật sự** theo encryption/key domains, IAM, restore permissions, metadata và lifecycle, có thể quản lý nhãn **ở từng backup set/compartment** thay vì áp nhãn cao nhất lên mọi resource cùng tài khoản. Nhưng nếu một principal có thể **list/read/copy/restore toàn bộ artifacts**, ranh giới ấy có thể không đủ; phải đánh giá quyền và key thực tế trước khi kết luận.
+If a repository holds **genuinely separated backup sets** by encryption/key domains, IAM, restore permissions, metadata, and lifecycle, labels can be managed **per backup set/compartment** instead of applying the highest label to every resource in the account. However, if a principal can **list/read/copy/restore all artifacts**, that boundary may be insufficient; actual permissions and keys must be evaluated before concluding.
 
-### 5.3. Mã hóa tách biệt không tự chứng minh phân tách
+### 5.3. Separate encryption alone does not prove separation
 
-Nếu customer A và customer B dùng các DEK khác nhau nhưng **cùng recovery role có thể giải mã cả hai**, xét blast radius vẫn là mixed-tenant. Ngược lại, nếu data sets được chia dưới **IAM, KMS, physical/logical isolation và restore controls độc lập**, granularity nhãn có thể tinh hơn. Quyết định phải kèm **bằng chứng kỹ thuật và owner approval**.
+If customer A and customer B use different DEKs, but **the same recovery role can decrypt both**, the blast radius is still mixed-tenant. Conversely, if datasets are divided under **independent IAM, KMS, physical/logical isolation, and restore controls**, label granularity can be finer. The decision must be accompanied by **technical evidence and owner approval**.
 
-### 5.4. Backup nhạy cảm hơn nguồn được khai báo
+### 5.4. Backup more sensitive than declared source
 
-Một bản dump có thể chứa **deleted records, historical columns, raw logs hoặc credentials** mà catalog nguồn hiện tại không còn ghi nhận. Kết quả inspection có thể yêu cầu nâng effective backup classification hoặc khóa cách dùng. Không tự hạ nhãn vì source vừa được đánh giá lại ở mức thấp nếu artifact cũ vẫn chứa nội dung cũ.
+A dump may contain **deleted records, historical columns, raw logs, or credentials** that the current source catalog no longer records. Inspection results may require raising the effective backup classification or restricting usage. Do not downgrade an old artifact merely because the source was recently re-evaluated at a lower level if the old artifact still contains old content.
 
-## 6. Phân loại đa chiều: confidentiality, integrity, availability và compliance
+## 6. Multi-dimensional classification: confidentiality, integrity, availability, and compliance
 
-Một nhãn confidentiality không đủ diễn tả tất cả đặc tính cần bảo vệ backup. Có thể quản lý **nhiều thuộc tính độc lập**:
+A single confidentiality label is insufficient to express all backup protection attributes. **Multiple independent attributes** can be managed:
 
-| Chiều | Câu hỏi | Ví dụ control |
+| Dimension | Question | Control example |
 | --- | --- | --- |
-| **Confidentiality** | Lộ backup có tiết lộ PII, hồ sơ, secret? | IAM, key domains, encryption, isolation |
-| **Integrity** | Backup bị sửa làm khôi phục dữ liệu giả hay nhiễm mã độc? | Checksums, signatures, immutable copies, validation |
-| **Availability/recoverability** | Không restore được gây ảnh hưởng gì? | RPO/RTO, copies, DR drill, key recovery |
-| **Privacy/processing purpose** | Backup có được giữ/restore cho mục đích này? | Purpose, minimization, processing restrictions |
-| **Data residency/transfer** | Backup được phép ở region/processor nào? | Placement policy, approved cloud/account |
-| **Retention/disposition** | Giữ đến khi nào, hold nào đang áp? | Record rules, backup lifecycle, expiration |
-| **Operational resilience** | Bị ransomware/xóa nhầm có còn bản an toàn? | Immutability, isolated copies, separation of duties |
-| **Tenant isolation** | Một restore có thể chứa mấy tenant? | Split restore, access grants, scoped recovery |
-| **Evidence quality** | Điều gì đã được xác minh và khi nào? | Inventory reconciliation, restore tests, control scans |
+| **Confidentiality** | Does backup exposure disclose PII, records, secrets? | IAM, key domains, encryption, isolation |
+| **Integrity** | Could backup tampering restore falsified data or malware? | Checksums, signatures, immutable copies, validation |
+| **Availability/recoverability** | What is the impact if unrecoverable? | RPO/RTO, copies, DR drills, key recovery |
+| **Privacy/processing purpose** | May the backup be retained/restored for this purpose? | Purpose, minimization, processing restrictions |
+| **Data residency/transfer** | Which regions/processors may hold the backup? | Placement policy, approved cloud/account |
+| **Retention/disposition** | Until when to retain, which holds apply? | Record rules, backup lifecycle, expiration |
+| **Operational resilience** | After ransomware/accidental deletion, is a safe copy intact? | Immutability, isolated copies, separation of duties |
+| **Tenant isolation** | How many tenants can a single restore expose? | Split restore, access grants, scoped recovery |
+| **Evidence quality** | What has been verified and when? | Inventory reconciliation, restore tests, control scans |
 
-### 6.1. RPO/RTO không quyết định nhãn PII
+### 6.1. RPO/RTO do not determine PII labels
 
-**RPO (Recovery Point Objective)** là mục tiêu mức dữ liệu chấp nhận mất khi phục hồi; **RTO (Recovery Time Objective)** là mục tiêu thời gian đưa dịch vụ trở lại hoạt động. Một backup RESTRICTED không mặc định cần RPO “0” hay giữ lâu hơn. Những quyết định ấy phải dựa trên **business criticality và nghĩa vụ**, không chỉ mức nhạy cảm.
+**RPO (Recovery Point Objective)** is the target acceptable data-loss window upon recovery; **RTO (Recovery Time Objective)** is the target time to bring the service back online. A RESTRICTED backup does not by default require an RPO of "0" or longer retention. Those decisions must be based on **business criticality and obligations**, not sensitivity alone.
 
-### 6.2. Thời hạn retention không nằm trong label
+### 6.2. Retention periods do not live inside the label
 
-Một bản RESTRICTED của hồ sơ kiểm tra có thể cần xóa sớm khi hết mục đích, trong khi chứng từ CONFIDENTIAL có nghĩa vụ giữ dài hơn. **Classification chi phối cách bảo vệ**, còn retention cần **record class, purpose, anchor, luật/hợp đồng áp dụng và hold** đã được duyệt.
+A RESTRICTED copy of verification records may require early deletion once its purpose ends, whereas CONFIDENTIAL financial records may carry a longer retention obligation. **Classification governs protection**, while retention requires an approved **record class, purpose, anchor, applicable law/contract, and hold**.
 
-## 7. Quy trình xác định effective backup classification
+## 7. Workflow to determine effective backup classification
 
-Một luồng thực tế gồm nhiều điểm quyết định và kiểm chứng.
+A practical flow comprises multiple decision and verification points.
 
 ~~~mermaid
 flowchart TD
@@ -202,65 +202,65 @@ flowchart TD
     DRIFT --> SCOPE
 ~~~
 
-### 7.1. Bước 1 — Xác minh data sources
+### 7.1. Step 1 — Verify data sources
 
-Lấy sources từ **backup service và hạ tầng thực tế**, đối chiếu với data catalog. Một backup có thể bao gồm **các tables mới, WAL, hidden files hoặc object versions** ngoài bản thiết kế. Không dựa chỉ vào giao diện cấu hình job mà bỏ qua actual recovery chain.
+Pull sources from the **backup service and actual infrastructure**, reconciling against the data catalog. A backup may include **new tables, WAL, hidden files, or object versions** outside the original design. Do not rely solely on the job configuration UI while ignoring the actual recovery chain.
 
-### 7.2. Bước 2 — Tổng hợp classification và category
+### 7.2. Step 2 — Aggregate classification and categories
 
-Gắn **tập category** và effective classification ở mức artifact/set. Với một snapshot có **RESTRICTED/identity_document và CONFIDENTIAL/personal_contact**, backup cần cơ chế bảo vệ tương xứng RESTRICTED khi hai loại cùng đọc được qua một quyền. Giữ category tags để policy không mất thông tin đặc thù, ví dụ authentication_secret cần xử lý riêng.
+Attach the **category set** and effective classification at the artifact/set level. For a snapshot with **RESTRICTED/identity_document and CONFIDENTIAL/personal_contact**, the backup needs protections commensurate with RESTRICTED whenever both can be read under one permission. Keep category tags so policy does not lose specific handling needs—for example, `authentication_secret` requires dedicated handling.
 
-### 7.3. Bước 3 — Đánh giá khả năng cô lập
+### 7.3. Step 3 — Evaluate isolation capability
 
-Kiểm tra:
-- Có thật sự **separate datasets/partitions/backup artifacts** không?
-- Restore của phần A có thể tình cờ truy cập phần B không?
-- **KMS decrypt grants** có tách theo team/tenant/key domain không?
-- Snapshot/key/metadata có bị copy qua cùng cross-account role không?
-- Quyền admin/backup operator có **bypass controls** nào?
-- Đường restore có cần data owner approval hoặc chỉ một service token?
-- Encryption có **integrity/authentication** trong profile phù hợp không?
+Check:
+- Are there genuinely **separate datasets/partitions/backup artifacts**?
+- Can restoring part A accidentally access part B?
+- Are **KMS decrypt grants** separated by team/tenant/key domain?
+- Are snapshots/keys/metadata copied through the same cross-account role?
+- Can admin/backup operator permissions **bypass any controls**?
+- Does the restore path require data owner approval or just a service token?
+- Does encryption include **integrity/authentication** in an approved profile?
 
-Nếu không đủ bằng chứng, áp bảo vệ bảo thủ và báo **UNKNOWN segmentation**, không cố tối ưu nhãn thấp.
+If evidence is insufficient, apply conservative protection and report **UNKNOWN segmentation**, rather than optimizing for a lower label.
 
-### 7.4. Bước 4 — Ràng buộc policy với actual copy
+### 7.4. Step 4 — Bind policy to the actual copy
 
-Nhãn phải được gắn với **immutable backup ID, version, source snapshot time, content scope và key/region reference**. Thay đổi nhãn của source hôm nay không tự thay byte trong recovery point được tạo hôm qua.
+Labels must be bound to the **immutable backup ID, version, source snapshot time, content scope, and key/region reference**. Changing a source label today does not automatically alter the bytes in a recovery point created yesterday.
 
-### 7.5. Bước 5 — Kiểm tra drift định kỳ
+### 7.5. Step 5 — Monitor drift periodically
 
-Khi có **new table, new data category, new producer, new tenant, cache dump, storage replication hoặc thay retention**, cần phân loại lại những backup bị ảnh hưởng và **reconcile old copies**. Không dùng việc “job chạy thành công” thay cho classification evidence.
+When there is a **new table, new data category, new producer, new tenant, cache dump, storage replication, or retention change**, reclassify affected backups and **reconcile old copies**. Do not use "job succeeded" as classification evidence.
 
-## 8. Khi backup trộn nhiều mức nhạy cảm
+## 8. When a backup mixes multiple sensitivity levels
 
-**Mixed-classification backup** là tình huống một artifact/set có các loại dữ liệu với yêu cầu bảo vệ khác nhau.
+A **mixed-classification backup** occurs when an artifact/set contains data types with different protection requirements.
 
-| Tình huống | Thiết kế cần xem xét |
+| Scenario | Design considerations |
 | --- | --- |
-| Full DB chứa PUBLIC và RESTRICTED | Bảo vệ theo mức cao nhất có thể đọc chung |
-| Volume có DB + secrets/config | Xét RESTRICTED/authentication_secret và giảm secret có trong volume |
-| Multi-tenant backup | Tenant scope, quyền restore, region và blast radius |
+| Full DB containing PUBLIC and RESTRICTED | Protect at the highest jointly readable level |
+| Volume with DB + secrets/config | Treat as RESTRICTED/authentication_secret and minimize secrets on volume |
+| Multi-tenant backup | Tenant scope, restore permissions, region, and blast radius |
 | Data lake snapshots | Table/column labels, query result cache, derived copies |
-| Dev environment backup | Không vì tên DEV mà hạ nhãn production PII |
-| SaaS backup export | Provider/tenant controls, retention và key domain |
-| Incremental chain có record mới nhạy cảm | Đánh giá chain/restore point, không chỉ full base |
-| Archive chứa file mã hóa mật khẩu | Không biết content thì **UNSCANNABLE**, cần review bảo thủ |
+| Dev environment backup | Do not downgrade production PII because the environment is named DEV |
+| SaaS backup export | Provider/tenant controls, retention, and key domain |
+| Incremental chain with new sensitive records | Evaluate chain/restore point, not just the full base |
+| Archive containing password-encrypted files | If content is unknown, mark **UNSCANNABLE** and require conservative review |
 
-### 8.1. Vì sao “max label” có ích nhưng chưa đủ?
+### 8.1. Why "max label" is useful but not sufficient
 
-“Lấy nhãn cao nhất” là cách bảo thủ cho một file dump **không thể tách quyền đọc**. Nhưng hai backup sets độc lập trong cùng service có thể cần **nhãn và lifecycle khác nhau**, tránh lưu RESTRICTED lâu chỉ vì một artifact khác trong repository. Granularity có thể quyết định bằng chứng **separation + access + keys + restore paths**, không chỉ cấu trúc tên folder.
+"Take the highest label" is a conservative approach for a dump file **whose read permissions cannot be separated**. However, two independent backup sets in the same service may need **different labels and lifecycles**, avoiding retaining RESTRICTED data for long periods solely because of another artifact in the repository. Granularity should be decided with evidence of **separation + access + keys + restore paths**, not merely folder naming structure.
 
-### 8.2. Nên tách backup set khi nào?
+### 8.2. When should backup sets be split?
 
-Nếu một backup trộn **ảnh giấy tờ ngắn hạn** với **chứng từ tài chính cần giữ dài**, cả hai có thể bị giữ đến ngày dài nhất vì snapshot không xóa một record được. Thiết kế tách **storage domains, backup jobs, encryption/key groups hoặc restore sets** có thể giúp giảm retention overhang và tránh xung đột disposition. Đánh giá trade-off về **transaction consistency, RPO, restore dependencies và chi phí vận hành**.
+If a backup mixes **short-lived identity document images** with **financial records requiring long retention**, both could end up retained until the latest date because a snapshot cannot delete a single record. Designing split **storage domains, backup jobs, encryption/key groups, or restore sets** can reduce retention overhang and avoid disposition conflicts. Evaluate trade-offs in **transaction consistency, RPO, restore dependencies, and operational cost**.
 
-### 8.3. Nội dung không phân tích được
+### 8.3. Unanalyzable content
 
-Backup encrypted bằng key không khả dụng, compressed archive lạ hoặc format proprietary có thể khiến scanner không đọc được. **Không thấy PII ≠ không có PII**. Dùng catalog nguồn, manifest, key/restore provenance và trạng thái **UNSCANNABLE/UNKNOWN**; không yêu cầu hạ nhãn để hệ thống backup chạy tiếp.
+Backups encrypted with an unavailable key, unfamiliar compressed archives, or proprietary formats can prevent scanners from reading content. **Not seeing PII ≠ no PII**. Use source catalog, manifest, key/restore provenance, and **UNSCANNABLE/UNKNOWN** status; do not demand a label downgrade just to keep the backup system running.
 
-## 9. Inventory kiến trúc backup: primary, replica, DR và các bản sao khác
+## 9. Backup architecture inventory: primary, replica, DR, and other copies
 
-Một sơ đồ giúp nhận rõ ranh giới truy cập/di chuyển dữ liệu.
+A diagram helps clarify access and data-movement boundaries.
 
 ~~~mermaid
 flowchart TD
@@ -284,367 +284,367 @@ flowchart TD
     W --> LIFE[Retention, hold, deletion and drift monitoring]
 ~~~
 
-### 9.1. Đếm actual physical copies
+### 9.1. Count actual physical copies
 
-Một job backup có thể tạo **full backup, incremental logs, snapshots, cross-region copy, replication, immutable offsite copy và restore test copy**. Chỉ ghi “một backup” trong inventory có thể bỏ sót phần lớn risk surface.
+A single backup job may produce **a full backup, incremental logs, snapshots, cross-region copies, replication, immutable offsite copies, and restore test copies**. Recording only "one backup" in the inventory can omit most of the risk surface.
 
-### 9.2. Không phải mọi replica là backup độc lập
+### 9.2. Not every replica is an independent backup
 
-Một **synchronous replica** có thể phản ánh xóa nhầm hoặc ransomware gần như ngay lập tức, không giúp khôi phục một mốc cũ. Một backup có **point-in-time recovery/immutability** có thể đáp ứng mục tiêu khác. Phân loại cả hai là data copies nhưng **recovery capability** phải đánh giá riêng.
+A **synchronous replica** can mirror accidental deletion or ransomware almost immediately and cannot recover a prior point in time. A backup with **point-in-time recovery/immutability** serves a different objective. Classify both as data copies, but evaluate **recovery capability** separately.
 
-### 9.3. Backups của secondary systems
+### 9.3. Backups of secondary systems
 
-Search, vector index, observability store, data warehouse và SaaS integrations có thể có backup riêng. Bản đã dẫn xuất không mặc nhiên PUBLIC. Catalog phải theo **source → derivative → backup của derivative**, tránh chỉ quản lý backup của primary DB.
+Search, vector indexes, observability stores, data warehouses, and SaaS integrations may have their own backups. Derived copies are not PUBLIC by default. The catalog must trace **source → derivative → backup of derivative**, rather than managing only primary DB backups.
 
-## 10. Database backups: full, incremental, WAL và logical dumps
+## 10. Database backups: full, incremental, WAL, and logical dumps
 
-| Loại | Chứa gì | Rủi ro classification |
+| Type | What it contains | Classification risk |
 | --- | --- | --- |
-| **Logical dump** | Schema, records, đôi khi grants/functions/metadata | Full raw rows, tenant mixing, plain exports |
-| **Physical full backup** | Pages/files/metadata ở một thời điểm | Historical/deleted data và file-level scope |
-| **Incremental/differential** | Các thay đổi kể từ mốc tham chiếu | Chain phụ thuộc, nhãn có thể thay theo dữ liệu mới |
-| **WAL/binlog/CDC segments** | Thông tin ghi/đổi/xóa để replay | Có thể chứa before/after values, PII/secret |
-| **Read replica snapshot** | Bản thứ cấp tại một thời điểm | Region, key và grants khác primary |
-| **Data warehouse export** | Tập dữ liệu phục vụ phân tích | Kết quả join, nhóm nhỏ và cross-tenant exposure |
+| **Logical dump** | Schema, records, sometimes grants/functions/metadata | Full raw rows, tenant mixing, plain exports |
+| **Physical full backup** | Pages/files/metadata at a point in time | Historical/deleted data and file-level scope |
+| **Incremental/differential** | Changes since reference point | Dependent chain; label may change with new data |
+| **WAL/binlog/CDC segments** | Write/modify/delete info for replay | May contain before/after values, PII/secrets |
+| **Read replica snapshot** | Secondary copy at a point in time | Different region, keys, and grants from primary |
+| **Data warehouse export** | Analytical dataset | Join outputs, small groups, and cross-tenant exposure |
 
-### 10.1. Một record đã xóa vẫn có thể còn trong backup cũ
+### 10.1. A deleted record may still exist in older backups
 
-Database primary không còn row nhưng **backup được tạo trước lúc xóa**, physical pages, transaction logs hoặc incremental chain có thể vẫn chứa nó. Classification của bản cũ phải dựa trên **nội dung tại thời điểm backup**, không hạ theo source hiện tại.
+The primary database no longer has the row, yet **backups created before deletion**, physical pages, transaction logs, or incremental chains may still contain it. Classification of older copies must be based on **content at backup time**, not downgraded to match the current source.
 
-### 10.2. WAL/binlog retention cũng là lưu dữ liệu
+### 10.2. WAL/binlog retention is also data storage
 
-Log phục vụ PITR có thể giữ **số điện thoại/giá trị cũ, SQL parameter hoặc ảnh chứng từ tùy hệ thống**, nên có quyền, encryption, copy và retention riêng. Không coi WAL “chỉ metadata”, và không công khai transaction logs để debug.
+Logs for PITR may retain **phone numbers/old values, SQL parameters, or document images depending on the system**, and thus require their own permissions, encryption, copies, and retention. Do not treat WAL as "metadata only", and do not expose transaction logs publicly for debugging.
 
-### 10.3. Backup DB có quyền rộng hơn user app
+### 10.3. DB backups carry broader access than application users
 
-Một DB dump thường bỏ qua **row-level business authorization** vì nó chứa mọi row được backup. Vì vậy, **restore/grant backup** không được dựa chỉ trên policy của web app; yêu cầu dedicated recovery roles, access approval, isolation và masking/minimization khi dùng bản restore cho mục đích khác.
+A DB dump generally bypasses **row-level business authorization** because it contains every backed-up row. Consequently, **backup restore/grants** must not rely solely on web-app policies; require dedicated recovery roles, access approval, isolation, and masking/minimization when using restored copies for other purposes.
 
-## 11. Object storage, file backups và object versioning
+## 11. Object storage, file backups, and object versioning
 
-Một backup object có thể chứa **ảnh giấy tờ, PDF, DOCX, ZIP, audio/video, metadata EXIF, thumbnail, OCR và những object versions cũ**. Classification cần bao quát **body + metadata + version + storage tier + replication**.
+An object backup may contain **document images, PDFs, DOCX, ZIPs, audio/video, EXIF metadata, thumbnails, OCR, and older object versions**. Classification must cover **body + metadata + version + storage tier + replication**.
 
-### 11.1. Object version và delete marker
+### 11.1. Object versions and delete markers
 
-Với versioned storage, thao tác DELETE có thể chỉ tạo một **delete marker** làm object “biến mất” khỏi GET mặc định nhưng **noncurrent versions còn tồn tại**. Backup classification và deletion inventory phải xét **mọi version nằm trong restore scope**, không chỉ phiên bản hiện hành.
+In versioned storage, a DELETE operation may only create a **delete marker** that hides the object from default GETs while **noncurrent versions remain**. Backup classification and deletion inventory must account for **every version within restore scope**, not just the current version.
 
-### 11.2. Metadata có thể chứa PII/secret
+### 11.2. Metadata can contain PII/secrets
 
-Tên file, object key, tag, custom metadata, EXIF/GPS, PDF XMP hoặc tài liệu lồng có thể tiết lộ dữ liệu. Đừng gắn label PUBLIC cho một encrypted ZIP chỉ dựa vào filename; cũng không dump full object paths vào logs và tickets.
+Filenames, object keys, tags, custom metadata, EXIF/GPS, PDF XMP, or embedded documents can disclose sensitive data. Never label an encrypted ZIP as PUBLIC based solely on its filename; likewise, do not dump full object paths into logs and tickets.
 
-### 11.3. Staging và snapshot tạm
+### 11.3. Staging and temporary snapshots
 
-Quarantine upload, temporary extraction, archive staging và re-encryption intermediate files là các **bản sao** có thể được backup vô tình. Hệ thống nên tránh backup staging nếu không có nhu cầu, hoặc áp classification/TTL/IAM tương xứng khi bắt buộc.
+Upload quarantine, temporary extraction, archive staging, and re-encryption intermediate files are **copies** that can be backed up inadvertently. Systems should exclude staging from backup when unneeded, or apply commensurate classification/TTL/IAM when required.
 
-### 11.4. Signed URLs và quyền đọc
+### 11.4. Signed URLs and read permissions
 
-Một signed URL giúp truy cập tạm theo object/operation/time nhưng **bearer link có thể được chuyển tiếp**, và TTL của link không đồng nghĩa object đã xóa. Với backup RESTRICTED cần xem khả năng **authorized proxy, deny public access, KMS grants, download limits và audit**; tránh full signed URLs trong logs.
+A signed URL grants temporary access scoped by object/operation/time, but a **bearer link can be forwarded**, and link TTL expiry does not mean the object is deleted. For RESTRICTED backups, evaluate **authorized proxies, deny public access, KMS grants, download limits, and audit**; avoid full signed URLs in logs.
 
-## 12. VM/disk snapshot, Kubernetes và môi trường runtime
+## 12. VM/disk snapshots, Kubernetes, and runtime environments
 
-Một disk/VM snapshot có thể chứa **nhiều dữ liệu hơn ứng dụng dự định**: filesystem temp, swap, logs, crash dump, SSH keys, environment secrets, databases, app caches và container volumes. Classification không thể dựa vào namespace name.
+A disk/VM snapshot may hold **more data than the application intended**: temp filesystem, swap, logs, crash dumps, SSH keys, environment secrets, databases, app caches, and container volumes. Classification cannot rely on namespace names.
 
-| Nguồn snapshot | Dữ liệu có thể xuất hiện | Bảo vệ cần xem xét |
+| Snapshot source | Data that may appear | Protection to consider |
 | --- | --- | --- |
-| VM boot disk | Config, logs, secrets, cached tokens | Image hygiene, keys, access và retention |
+| VM boot disk | Config, logs, secrets, cached tokens | Image hygiene, keys, access, and retention |
 | Data disk | Database, files, WAL, deleted pages | Highest relevant category, key/recovery plan |
 | Kubernetes PV | Workload files/DB state | Namespace/tenant identity, storage class, snapshot grants |
-| Container layer/image | Config và secrets do build sai | Không đưa secrets vào image, scan registry |
-| Temporary workspace | Dumps, export files, notebooks | Exclusion hoặc bounded cleanup |
-| Memory snapshot | Plaintext, credentials, session data | Trường hợp nhạy cảm; hạn scope/rights |
-| CI runner artifact | Test logs, screenshots, coverage, stack traces | Synthetic data và artifact TTL |
+| Container layer/image | Config and secrets from bad builds | Keep secrets out of images, scan registry |
+| Temporary workspace | Dumps, export files, notebooks | Exclusion or bounded cleanup |
+| Memory snapshot | Plaintext, credentials, session data | Highly sensitive; restrict scope/rights |
+| CI runner artifact | Test logs, screenshots, coverage, stack traces | Synthetic data and artifact TTL |
 | VDI/desktop image | Local cache, profile files, downloads | Device/user data classes, location |
 
-### 12.1. Snapshot block-level không biết data category
+### 12.1. Block-level snapshots do not know data categories
 
-Một block snapshot có thể không thể phân tích theo field ngay lúc tạo. Cần **source mapping, application inventory, volume labels và periodic validated restore/inspection** trong môi trường an toàn. Không tự gán INTERNAL chỉ vì backup tool không có chức năng content classification.
+A block snapshot cannot necessarily be parsed by field at creation time. Rely on **source mapping, application inventory, volume labels, and periodic validated restore/inspection** in a secure environment. Do not assign INTERNAL simply because the backup tool lacks content classification.
 
-### 12.2. Khuyến khích giảm dữ liệu trước khi snapshot
+### 12.2. Encourage data minimization before snapshotting
 
-Đừng giữ **raw production dump trong /tmp**, crash dumps chứa secrets hay files xuất tạm rồi kỳ vọng backup classification xử lý mọi rủi ro. **Data minimization ở nguồn** giúp giảm độ nhạy và phạm vi bản sao dài hạn.
+Do not leave **raw production dumps in /tmp**, crash dumps with secrets, or temporary export files and expect backup classification to solve every risk. **Data minimization at the source** reduces sensitivity and the scope of long-lived copies.
 
-## 13. SaaS backups, external processors và địa điểm lưu thực tế
+## 13. SaaS backups, external processors, and actual storage locations
 
-Backup có thể được tạo bởi **nhà cung cấp SaaS, CRM, ticketing, email, managed database, AI service hoặc bên cung cấp backup-as-a-service**, không chỉ do đội SRE trực tiếp vận hành.
+Backups may be created by **SaaS providers, CRM, ticketing, email, managed databases, AI services, or backup-as-a-service vendors**, not only by internal SRE teams.
 
-### 13.1. Những câu hỏi bắt buộc với provider
+### 13.1. Mandatory questions for providers
 
-- **Provider/entity và tenant** nào giữ bản, có subprocessor không?
-- Họ sao lưu **payload, logs, attachments, model inputs, audit, search index** nào?
-- Bản sao ở **region/country** nào, có cross-region DR không?
-- Ai có **list/read/restore/export/decrypt** và cơ chế hỗ trợ khách?
-- Classification của data source được **kế thừa/chuyển** thế nào?
-- Có **encryption at rest/in transit**, key custody và KMS grants nào?
-- Thời hạn giữ **active, deleted, backup, support snapshots** là gì?
-- Khi khách yêu cầu xóa/correction, provider xử lý **backups và restore** thế nào?
-- Có **certification/evidence** về cấu hình đúng tenant, không chỉ tính năng chung?
-- Có cơ chế **data return/exit và verified disposition** khi chấm dứt hợp đồng không?
+- Which **provider/entity and tenant** holds the copy, and are there subprocessors?
+- Which **payloads, logs, attachments, model inputs, audits, and search indexes** do they back up?
+- In which **region/country** do copies reside, and is there cross-region DR?
+- Who has **list/read/restore/export/decrypt** access, including customer support mechanisms?
+- How is source data classification **inherited/propagated**?
+- What **encryption at rest/in transit**, key custody, and KMS grants exist?
+- What are the retention periods for **active, deleted, backup, and support snapshots**?
+- When a customer requests deletion/correction, how does the provider handle **backups and restores**?
+- Is there **certification/evidence** of the specific tenant configuration, not just general product features?
+- Is there a **data return/exit and verified disposition** mechanism upon contract termination?
 
-### 13.2. Approved domain khác approved tenant
+### 13.2. Approved domain differs from approved tenant
 
-Một nhà cung cấp được duyệt cho CRM không mặc nhiên được phép nhận **một snapshot toàn bộ hệ thống sản xuất** qua workspace cá nhân. Recipient policy cần xét **tenant/account, feature, purpose, data categories và retention**, không chỉ hostname.
+A vendor approved for CRM is not automatically authorized to receive **a snapshot of the entire production system** via a personal workspace. Recipient policy must inspect **tenant/account, feature, purpose, data categories, and retention**, not just hostname.
 
-### 13.3. Không tự suy luật từ tên mức nhãn
+### 13.3. Do not infer legal rules from label names
 
-Nhãn RESTRICTED không tự buộc sao lưu tại một country cụ thể nếu chưa có nghĩa vụ/contract áp dụng được xác minh. Ngược lại dữ liệu nhãn INTERNAL có thể bị giới hạn nơi đặt bởi điều khoản hợp đồng. Privacy/Legal/Records xác định **residency và transfer conditions** theo trường hợp thực.
+A RESTRICTED label does not automatically mandate backup in a specific country unless an applicable verified obligation/contract requires it. Conversely, INTERNAL data may face placement restrictions under contractual clauses. Privacy/Legal/Records determine **residency and transfer conditions** per actual case.
 
-## 14. Encryption at rest: cơ chế bảo vệ, không phải thay nhãn
+## 14. Encryption at rest: a protection mechanism, not a label replacement
 
-Encryption của backup giúp giảm nguy cơ đọc byte từ media hoặc repository trong những tình huống nhất định. Nhưng khi một recovery principal có **restore/decrypt grants**, dữ liệu có thể thành plaintext. **Confidentiality label của nội dung không được hạ do encryption**.
+Backup encryption reduces the risk of reading bytes from media or repositories in certain scenarios. However, when a recovery principal holds **restore/decrypt grants**, the data becomes plaintext. **Content confidentiality labels must not be downgraded due to encryption.**
 
-| Lớp bảo vệ | Bảo vệ chủ yếu | Không tự bảo đảm |
+| Protection layer | Primary protection | Does not automatically guarantee |
 | --- | --- | --- |
-| Storage-side encryption | Object/volume ciphertext theo dịch vụ | Người có quyền read/decrypt vẫn xem dữ liệu |
-| Database TDE | Data files/pages theo DB engine | Logical dump, query result và API output |
-| Backup-client encryption | Trước khi ghi lên repository | Key storage, plaintext temp, restore role |
-| Envelope encryption | DEK cho payload, KEK bảo vệ DEK | Object/tenant/action authorization |
-| TLS/mTLS | Data in transit giữa endpoints đáng tin | Payload sau khi đến bên nhận |
-| AEAD/integrity | Phát hiện sửa ciphertext nếu dùng đúng | Nội dung nghiệp vụ đúng hay không |
-| Immutable storage | Hạn sửa/xóa bản theo chính sách | Không ngăn đọc, copy hoặc sai mục đích |
+| Storage-side encryption | Object/volume ciphertext per service | Principals with read/decrypt still view data |
+| Database TDE | Data files/pages per DB engine | Logical dumps, query results, and API output |
+| Backup-client encryption | Before writing to repository | Key storage, plaintext temp, restore role |
+| Envelope encryption | DEK for payload, KEK protects DEK | Object/tenant/action authorization |
+| TLS/mTLS | Data in transit between trusted endpoints | Payload after reaching recipient |
+| AEAD/integrity | Detects ciphertext tampering if used properly | Whether business content is valid |
+| Immutable storage | Restricts copy modification/deletion per policy | Does not prevent reading, copying, or misuse |
 
-### 14.1. KMS key policy và IAM đều cần đánh giá
+### 14.1. Both KMS key policy and IAM must be evaluated
 
-Một backup có thể dùng key alias riêng nhưng cùng role được phép **decrypt mọi bản và copy cross-account**. Cần kiểm **principal → key grants → backup set → restore target**, kể cả emergency/admin paths. Một cột encrypted=true không có nghĩa least privilege đúng.
+A backup may use a dedicated key alias while the same role is permitted to **decrypt every copy and copy cross-account**. Check **principal → key grants → backup set → restore target**, including emergency/admin paths. A column showing `encrypted=true` does not mean least privilege is properly enforced.
 
-### 14.2. Key scope và tenant isolation
+### 14.2. Key scope and tenant isolation
 
-Tách DEK/KEK theo domain có thể giảm phạm vi sự cố nếu được triển khai đầy đủ; nhưng backup có **mixed-tenant plaintext** và operator có quyền tất cả keys vẫn cần được coi theo rủi ro tổng. Không đặt tin cậy vào alias/path name thay kiểm tra grants thật.
+Separating DEKs/KEKs by domain can limit incident scope if fully implemented; however, a backup containing **mixed-tenant plaintext** where an operator has access to all keys must still be treated according to aggregate risk. Do not trust alias/path names in place of verifying actual grants.
 
-### 14.3. AEAD và metadata có xác thực
+### 14.3. AEAD and authenticated metadata
 
-Nếu dùng encryption ở lớp ứng dụng, nên sử dụng **cryptographic profile/library được duyệt**, quản trị **nonce uniqueness, authentication tag, AAD/backup identity và key version**. Không tự xây thuật toán mã hóa vì backup quá lớn hoặc muốn tiết kiệm CPU. Backup chain integrity và key recovery phải được **test restore**, không chỉ check config.
+If encrypting at the application layer, use an **approved cryptographic profile/library**, managing **nonce uniqueness, authentication tags, AAD/backup identity, and key versions**. Do not roll custom encryption algorithms because backups are large or to save CPU. Backup chain integrity and key recovery must be **restore-tested**, not merely config-checked.
 
-## 15. DEK, KEK, key rotation, rewrap và restore dependencies
+## 15. DEK, KEK, key rotation, rewrap, and restore dependencies
 
-Backup có thể phải được phục hồi nhiều năm sau khi ứng dụng đã rotate key. Muốn vừa bảo vệ bí mật vừa bảo đảm restore, cần inventory **ciphertext ↔ DEK ↔ wrapped key ↔ KEK version ↔ KMS/backup key store**.
+A backup may need to be restored years after the application has rotated keys. To protect secrecy while ensuring recoverability, maintain an inventory of **ciphertext ↔ DEK ↔ wrapped key ↔ KEK version ↔ KMS/backup key store**.
 
-### 15.1. Các thao tác không giống nhau
+### 15.1. Operations that are not equivalent
 
-| Thao tác | Tác dụng chính | Điều không được suy |
+| Operation | Primary effect | Must not be assumed |
 | --- | --- | --- |
-| **Rotate KEK** | Đưa key version mới vào sử dụng | Ciphertext cũ tự dùng key mới |
-| **Rewrap DEK** | Thay KEK bảo vệ DEK mà không thay plaintext | Backup không còn phụ thuộc old key ở mọi nơi |
-| **Re-encrypt data** | Tạo ciphertext mới dưới key/cấu hình mới | Các old copies tự biến mất |
-| **Disable key** | Hạn thao tác decrypt theo provider semantics | Key material đã bị hủy |
-| **Schedule key deletion** | Lên lịch hủy key | Đã thực sự bị xóa trong thời gian chờ |
-| **Destroy key material** | Có thể làm ciphertext không đọc được nếu key độc lập và không bản khác | Mọi plaintext/export đã bị xóa |
-| **Revoke a role** | Ngăn identity đó decrypt mới | Dữ liệu đã phục hồi/download thu hồi được |
+| **Rotate KEK** | Introduces new key version for use | Old ciphertexts automatically use the new key |
+| **Rewrap DEK** | Changes KEK protecting DEK without changing plaintext | Backup no longer depends on old keys anywhere |
+| **Re-encrypt data** | Produces new ciphertext under new key/config | Old copies automatically disappear |
+| **Disable key** | Restricts decrypt operations per provider semantics | Key material has been destroyed |
+| **Schedule key deletion** | Schedules key destruction | Already deleted during the waiting period |
+| **Destroy key material** | Can render ciphertext unreadable if key is independent and no other copies exist | All plaintext/exports have been deleted |
+| **Revoke a role** | Prevents that identity from new decrypts | Previously restored/downloaded data is recalled |
 
-### 15.2. Không hủy key cũ quá sớm
+### 15.2. Do not destroy old keys prematurely
 
-Nếu một immutable backup cần old KEK để restore hợp lệ, hủy key ngay sau rotation có thể biến backup thành **không thể khôi phục**. Trước retirement, cần xem **backup chain, legal hold, retention deadline, DR drills, alternate key copies và recoverability requirements**.
+If an immutable backup needs an old KEK for valid recovery, destroying the key right after rotation can render the backup **unrecoverable**. Before retirement, review **backup chains, legal holds, retention deadlines, DR drills, alternate key copies, and recoverability requirements**.
 
-### 15.3. Không giữ key cũ mãi mà không có mục đích
+### 15.3. Do not keep old keys forever without purpose
 
-Giữ khả năng decrypt vô thời hạn cũng tạo risk. Key lifecycle phải gắn **mốc hết nhu cầu backup + hold + verified migration**, và có evidence cho việc key no longer referenced. Đừng dùng “backup có thể cần” như lý do giữ mọi key version không hạn định.
+Retaining decryption capability indefinitely also creates risk. Key lifecycles must be tied to **end of backup need + holds + verified migration**, with evidence that the key is no longer referenced. Do not use "a backup might need it" as an excuse to retain every key version indefinitely.
 
-## 16. IAM và phân quyền thao tác trên backup
+## 16. IAM and permission separation for backup operations
 
-Một backup chứa raw records có thể vượt qua những giới hạn đọc mà ứng dụng đặt ở cấp hàng/trường. Vì vậy cần **separate identities và permissions** cho các hành động khác nhau, không gộp mọi quyền vào role “BackupAdmin”.
+A backup containing raw records can bypass row- or field-level read restrictions enforced by the application. Therefore, **separate identities and permissions** are required for different actions, rather than bundling all rights into a "BackupAdmin" role.
 
-| Action | Quyền cần xem xét | Rủi ro nếu quá rộng |
+| Action | Permissions to review | Risk if overly broad |
 | --- | --- | --- |
-| Discover/list | Xem inventory và metadata safe refs | Lộ data map, tenant/secret-related paths |
-| Start backup | Chạy job cho source được duyệt | Backup nhầm dataset ngoài purpose |
-| Read/download artifact | Tiếp cận ciphertext hoặc payload sau giải mã | Bulk exfiltration qua full snapshot |
-| Copy/cross-region | Tạo bản ở domain khác | Residency, unknown processor và key grant |
-| Change label/metadata | Cập nhật effective classification | Hạ mức bảo vệ sai làm nới IAM |
-| Restore to sandbox | Giải mã và tạo bản production data ở môi trường mới | Raw PII sang dev/test |
-| Restore to production | Thay dữ liệu/khôi phục hệ thống thực | Hồi sinh record đã xóa và ACL cũ |
-| Change retention | Rút ngắn/kéo dài thời hạn giữ | Xóa chứng cứ hoặc giữ dữ liệu quá hạn |
-| Apply/release hold | Giữ/bỏ bảo tồn | Trái nghĩa vụ hoặc không disposition |
-| Delete backup | Loại recovery point | Ransomware/insider xóa khả năng phục hồi |
-| Manage keys | Cấp decrypt, rotate, retire | Người có quyền hạ tầng đọc mọi backup |
-| Audit recovery | Xem metadata/verification | Không cần raw payload để kiểm soát |
+| Discover/list | View inventory and safe metadata refs | Exposes data map, tenant/secret-related paths |
+| Start backup | Run job for approved source | Accidentally back up out-of-purpose datasets |
+| Read/download artifact | Access ciphertext or decrypted payload | Bulk exfiltration via full snapshot |
+| Copy/cross-region | Create copy in another domain | Residency, unknown processor, and key grants |
+| Change label/metadata | Update effective classification | Improper downgrade loosens IAM |
+| Restore to sandbox | Decrypt and create production data copy in new environment | Raw PII leaking into dev/test |
+| Restore to production | Replace data/recover live system | Resurrection of deleted records and stale ACLs |
+| Change retention | Shorten/extend retention period | Evidence deletion or over-retention |
+| Apply/release hold | Retain/release preservation | Obligation violation or missed disposition |
+| Delete backup | Remove recovery point | Ransomware/insider destroys recoverability |
+| Manage keys | Grant decrypt, rotate, retire | Infrastructure admin reads all backups |
+| Audit recovery | View metadata/verification | Does not need raw payload to audit |
 
-### 16.1. Nguyên tắc bốn mắt và least privilege
+### 16.1. Four-eyes principle and least privilege
 
-Với các backup RESTRICTED hoặc shared multi-tenant, cân nhắc **separation of duties** giữa người vận hành job, người duyệt restore, người cấp quyền KMS và người phê duyệt xuất dữ liệu ra ngoài. Một SRE có thể cần restore infrastructure nhưng không cần **đọc trực tiếp ảnh giấy tờ/PII**. Cơ chế break-glass nếu cần phải có **scope, time limit, lý do, audit và review sau sử dụng**.
+For RESTRICTED or shared multi-tenant backups, consider **separation of duties** among job operators, restore approvers, KMS grantors, and external export approvers. An SRE may need to restore infrastructure without **directly reading ID images/PII**. Any break-glass mechanism must enforce **scope, time limit, justification, audit, and post-use review**.
 
-### 16.2. Thẩm quyền khôi phục không đồng nghĩa thẩm quyền tái sử dụng dữ liệu
+### 16.2. Restore authority does not equal data reuse authority
 
-Một bản restore để thử DR phải được dùng cho **approved recovery test**, không biến thành data source phục vụ BI/AI training hoặc debug tiện lợi. IAM trên restored database có thể cần **chặn normal users và external integrations** cho đến khi policy kiểm tra xong.
+A restore executed for a DR drill must be used solely for the **approved recovery test**, not turned into a convenient data source for BI/AI training or debugging. IAM on the restored database may need to **block normal users and external integrations** until policy checks pass.
 
-### 16.3. Đừng tin tag tự khai để cấp quyền decrypt
+### 16.3. Do not trust self-asserted tags to grant decrypt permissions
 
-Nếu một restore request có thể tự khai label=INTERNAL hoặc recipient=approved, attacker có thể hạ policy. Classification và recipient phải đến từ **registry/version có thẩm quyền** và kiểm tra trên **đúng backup ID/recovery point**.
+If a restore request can declare `label=INTERNAL` or `recipient=approved`, an attacker can downgrade policy. Classification and recipient must come from an **authoritative versioned registry** and be checked against the **exact backup ID/recovery point**.
 
-## 17. Backup classification điều khiển storage placement và copy policy
+## 17. Backup classification drives storage placement and copy policy
 
-Quyết định **nơi được phép đặt backup** dựa trên nhãn/category kết hợp **purpose, tenant, residency, recovery need và processor**.
+Decide **where backups may be placed** based on label/category combined with **purpose, tenant, residency, recovery need, and processor**.
 
-| Thuộc tính | Chính sách cần trả lời |
+| Attribute | Policy question to answer |
 | --- | --- |
-| Approved account/project | Ai vận hành và có quyền cấp thêm identities? |
-| Approved region | Backup/cross-region copy có được đặt ở đó không? |
-| Storage class/tier | Tier archive có cho phép retention và restore phù hợp? |
-| Network path | Truyền qua private link, TLS/mTLS, hay đường có kiểm soát? |
-| Key domain | Khi copy region có giữ/enforce key grant và integrity không? |
-| Shared repository | Có trộn nhiều tenants/labels; ai có thể restore tất cả? |
-| Offsite/air-gapped | Physical/logical isolation được kiểm chứng ra sao? |
-| Immutable vault | Ai có thể đổi lock/retention, kể cả privileged admin? |
-| Deletion workflow | Có xóa từng record/version được không? Nếu không, lịch residual? |
-| Vendor/subprocessor | Có thẩm quyền, mục đích, hợp đồng, địa điểm và evidence? |
-| Monitoring | Copies, retention, access/drift có được phát hiện? |
+| Approved account/project | Who administers it and can provision additional identities? |
+| Approved region | Are backups/cross-region copies allowed there? |
+| Storage class/tier | Does the archive tier support required retention and restore? |
+| Network path | Transferred over private link, TLS/mTLS, or controlled path? |
+| Key domain | When copying cross-region, are key grants and integrity preserved/enforced? |
+| Shared repository | Are multiple tenants/labels mixed; who can restore everything? |
+| Offsite/air-gapped | How is physical/logical isolation verified? |
+| Immutable vault | Who can alter locks/retention, including privileged admins? |
+| Deletion workflow | Can individual records/versions be deleted? If not, residual schedule? |
+| Vendor/subprocessor | Is there authority, purpose, contract, location, and evidence? |
+| Monitoring | Are copies, retention, and access/drift detected? |
 
-### 17.1. Cross-region không tự đạt compliance
+### 17.1. Cross-region does not automatically achieve compliance
 
-Một bản ở region thứ hai có thể cải thiện resilience nhưng **vi phạm placement restriction** nếu chưa được duyệt hoặc cần xử lý pháp lý riêng. Không hứa “backup ở trong nước” chỉ vì primary DB ở đúng vùng; kiểm **actual backup vault, replicas, offsite copies, logs, key services và DR restore site**.
+A copy in a second region may improve resilience yet **violate a placement restriction** if unapproved or requiring separate legal handling. Do not promise "backups stay in-country" just because the primary DB is in the right region; verify the **actual backup vault, replicas, offsite copies, logs, key services, and DR restore site**.
 
-### 17.2. Data egress vẫn là sharing
+### 17.2. Data egress is still sharing
 
-Copy snapshot tới tài khoản bên ngoài hoặc export sang backup service mới là một **data transfer**, cần purpose và recipient approval. **Backup classification** phải được truyền cùng artifact, không chỉ sau khi bên nhận đã tải xong.
+Copying a snapshot to an external account or exporting to a new backup service is a **data transfer**, requiring purpose and recipient approval. **Backup classification** must be propagated alongside the artifact, not after the recipient has already downloaded it.
 
-### 17.3. Không tự động sao chép toàn bộ backup set
+### 17.3. Do not automatically copy the entire backup set
 
-Nếu chỉ có subset cần DR ở region khác, hãy xem **scope tối thiểu và khả năng selective restore**. Tuy nhiên phân mảnh không nên làm mất **consistency giữa các database** hoặc kéo dài RTO vượt nhu cầu; đánh giá trade-off với Product, SRE và Data owner.
+If only a subset requires DR in another region, examine **minimum scope and selective restore capability**. However, fragmentation must not break **cross-database consistency** or push RTO past requirements; evaluate trade-offs with Product, SRE, and Data Owners.
 
-## 18. Immutability, offline backup và ransomware
+## 18. Immutability, offline backups, and ransomware
 
-**Immutable/retention-locked backup** có thể giảm nguy cơ backup bị xóa hoặc sửa bởi ransomware/insider trong phạm vi cấu hình hỗ trợ. **Offline/air-gapped copy** có thể giảm một số đường tấn công mạng. Hai tính năng này bổ sung cho khả năng phục hồi, nhưng **không làm backup ít nhạy cảm hoặc tự tuân thủ quyền xóa dữ liệu**.
+**Immutable/retention-locked backups** can reduce the risk of backups being deleted or modified by ransomware/insiders within supported configuration limits. **Offline/air-gapped copies** can reduce certain network attack paths. These features bolster recoverability, but **do not make backups less sensitive or automatically compliant with data deletion rights**.
 
-### 18.1. Phân biệt các loại bảo vệ
+### 18.1. Distinguishing protection mechanisms
 
-| Cơ chế | Mục tiêu | Giới hạn |
+| Mechanism | Goal | Limitation |
 | --- | --- | --- |
-| Object lock/immutability | Ngăn sửa/xóa version trong thời hạn | Có thể gây residual copies khó xóa từng record |
-| Separate backup account | Giảm blast radius từ primary compromise | Shared IAM/KMS roles vẫn có thể nối quyền |
-| Offline/air-gap | Hạn truy cập liên tục qua mạng | Restore cần bảo vệ media/transport và keys |
-| Write-once media | Bảo vệ integrity trong khoảng thời gian | Không giải quyết oversharing khi phục hồi |
-| MFA/delete approval | Hạn xóa backup trái phép | Không giảm sensitivity của content |
-| Malware-safe isolated restore | Kiểm tra phục hồi mà chưa phát ra production | Scanner không phát hiện được mọi mã độc |
-| Deduplicated backup | Giảm storage footprint | Shared blocks và reference graph phức tạp khi xóa |
+| Object lock/immutability | Prevent version modification/deletion during window | Can leave residual copies hard to delete per record |
+| Separate backup account | Reduce blast radius from primary compromise | Shared IAM/KMS roles can still bridge permissions |
+| Offline/air-gap | Limit continuous network access | Restore requires protecting media/transport and keys |
+| Write-once media | Protect integrity over a timeframe | Does not solve oversharing upon recovery |
+| MFA/delete approval | Restrict unauthorized backup deletion | Does not lower content sensitivity |
+| Malware-safe isolated restore | Validate recovery before releasing to production | Scanners do not detect all malware |
+| Deduplicated backup | Reduce storage footprint | Shared blocks and complex reference graphs on deletion |
 
-### 18.2. Tính bất biến và retention có thể xung đột
+### 18.2. Immutability and retention can conflict
 
-Nếu snapshot immutable trộn **dữ liệu identity ngắn hạn** với **hồ sơ pháp lý phải giữ dài**, việc giữ cả snapshot dài có thể làm retention của identity kéo theo không cần thiết. Nên **thiết kế phân đoạn backup theo record class/purpose từ đầu** và chọn lock window trên cơ sở đã duyệt, không đặt một policy mặc định dài nhất cho mọi backup.
+If an immutable snapshot mixes **short-lived identity data** with **legal records requiring long retention**, keeping the entire snapshot long-term can unnecessarily extend identity data retention. **Design backup segmentation by record class/purpose from the start** and choose lock windows on an approved basis rather than setting one maximum default policy for all backups.
 
-### 18.3. Không tự tắt immutability để xử lý một yêu cầu xóa
+### 18.3. Do not disable immutability solely to handle a deletion request
 
-Một thao tác thay lock có thể phá khả năng khôi phục an toàn khi đang có tấn công hoặc trái hold. Data deletion cần **đánh giá nghĩa vụ, schedule, isolated access, restore safeguards**, cùng owner/risk acceptance cho residual copies. Không coi “hệ thống không hỗ trợ xóa sớm” là lý do giữ mọi bản vô hạn.
+Altering a lock can undermine safe recoverability during an active attack or violate a hold. Data deletion requires **evaluating obligations, schedules, isolated access, and restore safeguards**, along with owner/risk acceptance for residual copies. Do not treat "the system does not support early deletion" as a reason to keep all copies indefinitely.
 
-### 18.4. Bảo vệ chống ransomware không thay integrity checks
+### 18.4. Ransomware protection does not replace integrity checks
 
-Một backup immutable **có thể đã được tạo sau khi nguồn nhiễm ransomware hoặc dữ liệu bị sửa**. Cần malware/integrity validation, recovery point selection, app consistency và **clean-room restore** trước khi production serve.
+An immutable backup **may have been created after the source was infected by ransomware or data was tampered with**. Perform malware/integrity validation, recovery point selection, application consistency checks, and **clean-room restore** before serving production.
 
-## 19. Retention của backup: rule khác nhãn và khác retention nguồn
+## 19. Backup retention: rules distinct from labels and source retention
 
-**Backup retention** là lịch giữ recovery points/copies theo mục đích phục hồi và nghĩa vụ phù hợp. Nó có thể **khác retention của logical source records**, nhưng phải được thiết kế để không tự cho phép sử dụng lại dữ liệu đã hết mục đích.
+**Backup retention** is the schedule for keeping recovery points/copies for approved recovery purposes and obligations. It may **differ from logical source record retention**, but must be designed so it does not implicitly permit reusing data whose purpose has expired.
 
-### 19.1. Thành phần một retention rule
+### 19.1. Components of a retention rule
 
 1. **Backup class**: full, incremental, PITR logs, archive, offsite vault.
-2. **Source record classes** và mức nhạy cảm tại thời điểm tạo.
-3. **Recovery purpose** và RPO/RTO tương ứng.
-4. **Retention anchor**: create time, recovery point, business event hoặc quyết định được duyệt.
-5. **Duration hoặc review condition** theo policy/contract, không tự suy số ngày pháp lý.
+2. **Source record classes** and sensitivity levels at creation time.
+3. **Recovery purpose** and corresponding RPO/RTO.
+4. **Retention anchor**: creation time, recovery point, business event, or approved decision.
+5. **Duration or review condition** per policy/contract, without inventing statutory day counts.
 6. **Copy/region applicability**: primary, secondary, immutable, third-party.
-7. **Immutability/hold constraints** có phạm vi.
-8. **Expiry/disposition action** và xử lý manifest/shared chunks.
-9. **Restore safeguards** đối với records đã delete/correct/restrict.
-10. **Evidence owner, policy version và verification method**.
+7. **Scoped immutability/hold constraints**.
+8. **Expiry/disposition action** and handling of manifests/shared chunks.
+9. **Restore safeguards** for deleted/corrected/restricted records.
+10. **Evidence owner, policy version, and verification method**.
 
-### 19.2. Ví dụ minh họa
+### 19.2. Illustrative example
 
-Một nguồn chứa customer contact có thể cần xử lý dữ liệu khi đơn giao hoàn tất; backup khôi phục hệ thống có recovery points riêng theo chính sách. Điều đúng không phải xóa mọi backup tức thì mà là **có căn cứ giữ, hạn sử dụng, không dùng dữ liệu cũ cho purpose mới, kiểm xóa/correction khi restore và disposition backup theo lịch được duyệt**. Không tự tuyên bố đây là miễn trừ pháp lý; Privacy/Legal/Records quyết định nghĩa vụ áp dụng.
+A source containing customer contact details may require disposition once order delivery completes; system recovery backups maintain separate recovery points per policy. The right approach is not deleting all backups immediately, but **having a valid basis for retention, limiting usage, preventing reuse of old data for new purposes, enforcing deletions/corrections on restore, and disposing of backups on an approved schedule**. Do not declare this a legal exemption on your own; Privacy/Legal/Records determine applicable obligations.
 
-### 19.3. Retention của incremental chain
+### 19.3. Retention of incremental chains
 
-Nếu một restore point cần **full base + incrementals + logs**, không thể xóa base trước mà vẫn bảo đảm phục hồi các points sau. Lifecycle manager phải biết **dependency graph**; nếu muốn rút ngắn chain, cần synthetic full/compaction được xác minh rồi mới disposition phần cũ.
+If a restore point requires **full base + incrementals + logs**, the base cannot be deleted early while still guaranteeing recovery of later points. The lifecycle manager must understand the **dependency graph**; to shorten a chain, create a verified synthetic full/compaction before disposing of older parts.
 
-### 19.4. Deduplication và physical deletion
+### 19.4. Deduplication and physical deletion
 
-Một backup set hết hạn có thể chỉ xóa **manifest/reference**, trong khi blocks vẫn được tham chiếu từ set khác. Không khẳng định physical purge đã xảy ra trước khi storage garbage collection có evidence; đồng thời không xóa blocks còn cần cho restore point hợp lệ.
+An expired backup set may remove only its **manifest/reference**, while blocks remain referenced by another set. Do not assert physical purge occurred before storage garbage collection provides evidence; equally, do not delete blocks still needed by valid restore points.
 
-## 20. Legal hold, preservation và scope của backup
+## 20. Legal hold, preservation, and backup scope
 
-Có thể có nghĩa vụ **giữ một số record hoặc recovery points** vì điều tra/tranh chấp/records requirements. Hold phải có **thẩm quyền, phạm vi, mục đích, thời hạn review và quyền truy cập riêng**.
+There may be an obligation to **preserve certain records or recovery points** for investigations/disputes/records requirements. Holds must have **authority, scope, purpose, review deadline, and dedicated access permissions**.
 
-| Yếu tố | Yêu cầu |
+| Element | Requirement |
 | --- | --- |
-| Hold reference | Safe ID, không nhét raw subject description vào tag |
-| Authority | Người/đơn vị có thẩm quyền áp và gỡ |
-| Data scope | Record classes, asset IDs, tenants, versions và timeframe |
-| Preservation target | Backup artifact/set/chain nào thật sự chứa scope |
-| Read restrictions | Hold không cấp quyền sử dụng hoặc xuất dữ liệu mới |
-| Key dependencies | Key versions nào cần giữ để đọc chứng cứ hợp lệ |
-| Expiry/review | Mốc review, release và action sau release |
-| Evidence | Ai thay đổi hold, khi nào, scope được xác minh |
-| Over-preservation | Tập data nào bị giữ rộng hơn scope, giảm thế nào |
+| Hold reference | Safe ID; do not put raw subject descriptions in tags |
+| Authority | Person/unit authorized to apply and release |
+| Data scope | Record classes, asset IDs, tenants, versions, and timeframe |
+| Preservation target | Which backup artifact/set/chain actually contains the scope |
+| Read restrictions | A hold does not grant permission to use or export data for new purposes |
+| Key dependencies | Which key versions must be retained to read valid evidence |
+| Expiry/review | Review date, release criteria, and post-release action |
+| Evidence | Who modified the hold, when, and verified scope |
+| Over-preservation | Which data subset is retained broader than scope, and how to minimize |
 
-### 20.1. Backup granularity ảnh hưởng khả năng giữ đúng phạm vi
+### 20.1. Backup granularity affects ability to hold strictly within scope
 
-Nếu chỉ có bản **full tenant snapshot**, giữ một record có thể kéo theo nhiều dữ liệu không liên quan. Khi đó cần ghi rõ **technical limitation, protection controls, review date và remediation plan**, không tự coi toàn bộ tenant đã có lý do giữ vô hạn.
+If only a **full-tenant snapshot** exists, preserving one record can pull in much unrelated data. Document the **technical limitation, protection controls, review date, and remediation plan** rather than treating the entire tenant as having an indefinite retention basis.
 
-### 20.2. Gỡ hold không tự phục hồi dữ liệu
+### 20.2. Releasing a hold does not restore data to active use
 
-Một record từng bị soft-delete trước hold sẽ **không tự trở lại ACTIVE** khi hold được gỡ. Cần đánh giá current retention/deletion state và tiến hành disposition đã bị trì hoãn trong phạm vi thích hợp.
+A record that was soft-deleted prior to a hold will **not automatically return to ACTIVE** when the hold is released. Evaluate current retention/deletion state and execute deferred disposition within appropriate scope.
 
-### 20.3. Preservation không là permission để huấn luyện AI
+### 20.3. Preservation is not permission for AI training
 
-Bản sao được giữ vì nghĩa vụ điều tra không mặc nhiên được khai thác cho analytics hoặc AI. Purpose của **recovery/preservation** khác **reuse/secondary processing**; recipient và quyền phải được duyệt riêng.
+Copies preserved for investigative obligations may not by default be mined for analytics or AI. The purpose of **recovery/preservation** differs from **reuse/secondary processing**; recipients and permissions must be approved separately.
 
-## 21. Data deletion và backup classification: xóa nguồn không xóa snapshot cũ
+## 21. Data deletion and backup classification: deleting source does not delete old snapshots
 
-Một record bị xóa ở production có thể còn ở recovery point được tạo trước đó, log PITR, SaaS backup hoặc exports. **Backup classification cần giữ nguyên tính nhạy cảm của bản cũ** cho đến khi nó thực sự được disposition hoặc được biến đổi có kiểm chứng.
+A record deleted in production may still remain in earlier recovery points, PITR logs, SaaS backups, or exports. **Backup classification must preserve the sensitivity of historical copies** until they are actually disposed of or undergo verified transformation.
 
-### 21.1. Phân biệt các trạng thái
+### 21.1. Distinguishing states
 
-| Trạng thái | Điều đã xảy ra | Điều chưa chắc |
+| State | What has happened | What remains uncertain |
 | --- | --- | --- |
-| SOURCE_SOFT_DELETED | Primary ngừng normal use theo policy | Payload đã hard-purged |
-| SOURCE_PURGED | Nguồn đã xóa theo cơ chế của nó | Backup còn dữ liệu hay không |
-| BACKUP_CONTAINS_HISTORICAL_COPY | Recovery point trước mốc xóa vẫn có raw record | Có được phép restore/use hay không |
-| BACKUP_PROTECTED_PENDING_EXPIRY | Backup giữ theo policy, hạn quyền | Đã physical deletion |
-| BACKUP_EXPIRED | Đến hạn disposition backup | Có thể còn locks/blocks/versions |
-| BACKUP_DISPOSITION_PENDING | Đang xóa references/objects/key dependencies | Kết quả đã verified |
-| BACKUP_DISPOSED_VERIFIED | Đã xác nhận xử lý trong scope định nghĩa | Mọi bản ngoài phạm vi đều không còn |
-| RESIDUAL_COPY_DECLARED | Có copy còn vì hold/immutable/provider/unknown | Đã xóa hoàn tất mọi nơi |
+| SOURCE_SOFT_DELETED | Primary stopped normal use per policy | Whether payload is hard-purged |
+| SOURCE_PURGED | Source deleted per its mechanism | Whether backups still contain data |
+| BACKUP_CONTAINS_HISTORICAL_COPY | Pre-deletion recovery point still has raw record | Whether restore/use is permitted |
+| BACKUP_PROTECTED_PENDING_EXPIRY | Backup retained per policy, permissions restricted | Whether physical deletion occurred |
+| BACKUP_EXPIRED | Backup reached disposition due date | Whether locks/blocks/versions remain |
+| BACKUP_DISPOSITION_PENDING | Removing references/objects/key dependencies | Whether outcome is verified |
+| BACKUP_DISPOSED_VERIFIED | Disposition confirmed within defined scope | Whether copies outside scope remain |
+| RESIDUAL_COPY_DECLARED | Copy remains due to hold/immutable/provider/unknown | Whether deleted everywhere |
 
-### 21.2. Deletion ledger trước khi restore
+### 21.2. Deletion ledger before restore
 
-Khi khôi phục snapshot từ trước mốc xóa, **không phục vụ ngay restored DB**. Phải đối chiếu **current deletion, correction, classification, consent/purpose restrictions và ACL** rồi xử lý dữ liệu cần hạn/xóa trước khi kết nối ứng dụng. Nếu deletion ledger không thể kiểm tra, recovery environment cần bị **quarantine** hoặc phục vụ theo mode hạn chế đã được duyệt.
+When restoring a snapshot from before a deletion timestamp, **do not serve the restored DB immediately**. Reconcile against the **current deletion, correction, classification, consent/purpose restrictions, and ACLs**, and process data requiring restriction/deletion before connecting applications. If the deletion ledger cannot be verified, the recovery environment must remain **quarantined** or operate only in an approved restricted mode.
 
-### 21.3. Backup có thể còn nhưng không được tái sử dụng
+### 21.3. Backups may persist but must not be reused
 
-Một backup được phép giữ tạm để phục hồi không tự cho phép **đưa những record đã xóa vào production use**, export sang BI, dùng làm test dataset hay training AI. Phân biệt **existence of protected backup** với **permission to process restored records**.
+A backup legitimately retained temporarily for recovery does not authorize **returning deleted records to production use**, exporting to BI, using as a test dataset, or training AI. Distinguish **existence of a protected backup** from **permission to process restored records**.
 
-### 21.4. Không giả xóa mọi bản bằng lệnh revoke token
+### 21.4. Do not fake deletion across all copies by revoking a token
 
-Hủy signed URL, thu hồi IAM hoặc disable key có thể ngăn một số đường đọc trong khi physical artifacts vẫn tồn tại. Báo trạng thái **access revoked, copy retained, key disabled/deletion pending** cụ thể, tránh ghi “all bytes removed”.
+Canceling a signed URL, revoking IAM, or disabling a key may block certain read paths while physical artifacts remain. Report specific states—**access revoked, copy retained, key disabled/deletion pending**—instead of writing "all bytes removed".
 
-## 22. Crypto-erasure và giới hạn xóa backup bằng key destruction
+## 22. Crypto-erasure and limits of backup deletion via key destruction
 
-**Cryptographic erasure** có thể làm ciphertext không thể giải mã nếu **tất cả key material thiết yếu** bị hủy trong một mô hình có độ hạt phù hợp và không có bản plaintext ngoài phạm vi. Nó không phải phím “xóa toàn bộ backup” chung.
+**Cryptographic erasure** can render ciphertext undecryptable if **all essential key material** is destroyed under a model with suitable granularity and no out-of-scope plaintext copies exist. It is not a universal "delete all backups" button.
 
-### 22.1. Điều kiện trước khi xem xét
+### 22.1. Preconditions before considering
 
-- Backup chain có **DEK/KEK riêng** cho record/dataset cần disposition không?
-- Có **old key versions, wrapped DEK copies, imported key material, key backups** còn sử dụng?
-- Những dữ liệu **hợp lệ khác** có phụ thuộc cùng key không?
-- Có **plaintext exports, logs, restored DB, external copies** nào?
-- KMS provider định nghĩa **disable, schedule deletion và actual destruction** ra sao?
-- Backup đang bị **hold, immutable retention hoặc cần phục hồi theo nghĩa vụ**?
-- Có bằng chứng cho **key scope, destroyed state và ciphertext inventory**?
-- Có approval từ Data owner/Security/Records khi hủy không thể đảo ngược?
+- Does the backup chain have a **separate DEK/KEK** for the record/dataset requiring disposition?
+- Are **old key versions, wrapped DEK copies, imported key material, or key backups** still usable?
+- Does **other valid data** depend on the same key?
+- Are there **plaintext exports, logs, restored DBs, or external copies**?
+- How does the KMS provider define **disable, schedule deletion, and actual destruction**?
+- Is the backup under **hold, immutable retention, or required recovery obligation**?
+- Is there evidence for **key scope, destroyed state, and ciphertext inventory**?
+- Is there approval from Data Owner/Security/Records for irreversible destruction?
 
-### 22.2. Phản ví dụ về key granularity
+### 22.2. Counterexample on key granularity
 
-Một DEK chung bảo vệ backup của 40.000 tài khoản. Người dùng A yêu cầu erasure; hủy DEK làm **40.000 tài khoản không thể phục hồi**, trong khi raw export của A đã được gửi tới đối tác vẫn tồn tại. Đây **không phải xóa đúng scope**.
+A shared DEK protects backups of 40,000 accounts. User A requests erasure; destroying the DEK makes **all 40,000 accounts unrecoverable**, while a raw export of A sent to a partner still exists. That is **not properly scoped deletion**.
 
-### 22.3. Rotation, rewrap, re-encryption khác erasure
+### 22.3. Rotation, rewrap, and re-encryption differ from erasure
 
-- **Rotation** đưa key version mới vào dùng, không tự làm old backups không đọc được.
-- **Rewrap** đổi wrapping key cho DEK, không xóa raw copies.
-- **Re-encryption** tạo ciphertext mới, nhưng old ciphertext cần disposition.
-- **Key destruction** chỉ hỗ trợ erasure khi dependencies và bản sao đã được xác minh.
+- **Rotation** introduces a new key version for use; it does not make old backups unreadable.
+- **Rewrap** changes the wrapping key for a DEK; it does not delete raw copies.
+- **Re-encryption** creates new ciphertext, while old ciphertext still requires disposition.
+- **Key destruction** supports erasure only when dependencies and copies have been verified.
 
-Không xóa key cũ vì “chúng ta đã rotate” nếu DR restore còn cần nó; cũng không giữ key cũ vô thời hạn nếu mọi dữ liệu phụ thuộc đã hết mục đích.
+Do not delete old keys simply because "we rotated" if DR restore still needs them; equally, do not retain old keys indefinitely once all dependent data's purpose has ended.
 
-## 23. Restore: biến backup nhạy cảm thành dữ liệu hoạt động trở lại
+## 23. Restore: turning sensitive backups back into live data
 
-**Restore** không chỉ đọc backup; nó **tạo một bản dữ liệu mới** có thể được truy vấn, index, cache, export và chia sẻ tiếp. Một backup đã được phân loại và mã hóa đúng có thể trở nên rủi ro nếu phục hồi vào môi trường có **quyền rộng, logging raw hoặc không cập nhật erasure ledger**.
+**Restore** does not merely read a backup; it **creates a new data copy** that can be queried, indexed, cached, exported, and further shared. A properly classified and encrypted backup can become risky if restored into an environment with **broad permissions, raw logging, or an unapplied erasure ledger**.
 
-### 23.1. Quy trình restore an toàn
+### 23.1. Safe restore workflow
 
 ~~~mermaid
 flowchart TD
@@ -662,139 +662,139 @@ flowchart TD
     REGISTER --> RETAIN[Retention and cleanup of restore environment]
 ~~~
 
-### 23.2. Các trường hợp phục hồi khác nhau
+### 23.2. Different recovery scenarios
 
-| Restore purpose | Có thể cho gì? | Không được suy |
+| Restore purpose | What may be permitted | What must not be assumed |
 | --- | --- | --- |
-| Production DR | Khôi phục dịch vụ được duyệt theo current policy | ACL/consent/deletion trong snapshot cũ vẫn hợp lệ |
-| Integrity drill | Kiểm chain/records trong isolated environment | Được phép dùng raw data cho development |
-| Point-in-time investigation | Chỉ phạm vi chứng cứ có authority | Mọi người có thể xem entire snapshot |
-| Data migration | Chuyển schema/service có purpose hợp lệ | Được tạo bản export ngoài retention |
-| Test/staging debugging | Ưu tiên synthetic/sanitized data | Backup production được restore tự do |
-| Selective record recovery | Khôi phục tài sản theo yêu cầu được duyệt | Được restore record đã erasure hoặc không còn purpose |
+| Production DR | Recover approved service under current policy | ACLs/consent/deletions in old snapshot remain valid |
+| Integrity drill | Verify chain/records in isolated environment | Raw data permitted for development |
+| Point-in-time investigation | Only evidence scope with authority | Everyone may view entire snapshot |
+| Data migration | Move schema/service with valid purpose | Exports created outside retention allowed |
+| Test/staging debugging | Prefer synthetic/sanitized data | Production backup freely restorable |
+| Selective record recovery | Recover asset per approved request | Erased or out-of-purpose records may be restored |
 
-### 23.3. Current policy thắng snapshot permission
+### 23.3. Current policy overrides snapshot permissions
 
-Một snapshot có thể chứa user role, API tokens, labels và object permissions cũ. Trước serving cần **reconcile current identity/tenant/record authorization**, thu hồi credential cũ nếu cần, không phát dữ liệu dựa trên grant trong snapshot. Với restore vào vùng khác, phải đánh giá **residency và recipient**.
+A snapshot may hold old user roles, API tokens, labels, and object permissions. Before serving, **reconcile current identity/tenant/record authorization**, revoke old credentials if needed, and do not serve data based on grants inside the snapshot. For restores into another region, evaluate **residency and recipients**.
 
-### 23.4. Backup metadata không chứng minh restore success
+### 23.4. Backup metadata does not prove restore success
 
-Một backup job báo SUCCESS có thể vẫn **thiếu incremental logs, mất key cũ, corrupt file, restore target không đủ quyền hoặc không đạt application consistency**. Cần thử restore thật trong scope được duyệt và verify các use cases nghiệp vụ tối thiểu.
+A backup job reporting SUCCESS may still **lack incremental logs, miss old keys, have corrupt files, lack restore target permissions, or fail application consistency**. Perform actual restore tests within approved scope and verify minimum business use cases.
 
-## 24. Kiểm thử phục hồi, RPO/RTO và security cùng lúc
+## 24. Testing recovery, RPO/RTO, and security together
 
-### 24.1. Không chỉ test đọc được một file
+### 24.1. Do not test only reading a single file
 
-Một restore drill nên kiểm:
+A restore drill should check:
 
-1. **Manifest và chain completeness**: base, increments, logs, object versions.
-2. **Key access**: correct KMS domain, wrapped DEK và old versions.
-3. **Integrity**: checksums/authentication tags, schema và row counts phù hợp.
-4. **Application consistency**: transaction status, relations, event offset theo nghiệp vụ.
-5. **Source classification**: labels/categories/version còn bảo vệ đúng sau restore.
-6. **Authorization**: current principal, tenant/record scope và field projection.
-7. **Erasure/correction**: deleted records không tự sống lại, corrected values được áp.
-8. **Secrets**: tokens trong backup cũ không tự trở thành credentials hoạt động.
-9. **Malware/ransomware safety**: isolated validation trước cutover.
-10. **Location/recipient**: restored data đúng region/project/processor được duyệt.
-11. **Logs/APM**: restore tooling không dump raw PII/secret vào trace.
-12. **Temporary copies**: bản drill, extracted files và screenshots được dọn đúng thời hạn.
-13. **RPO/RTO observed**: đo thực tế, không chỉ đọc tài liệu SLA.
-14. **Evidence**: pass/fail/unknown, blockers và owner.
+1. **Manifest and chain completeness**: base, increments, logs, object versions.
+2. **Key access**: correct KMS domain, wrapped DEKs, and old versions.
+3. **Integrity**: checksums/authentication tags, schema, and expected row counts.
+4. **Application consistency**: transaction states, relations, business event offsets.
+5. **Source classification**: labels/categories/versions remain properly protected post-restore.
+6. **Authorization**: current principals, tenant/record scope, and field projection.
+7. **Erasure/correction**: deleted records do not resurrect, corrected values are applied.
+8. **Secrets**: tokens in old backups do not become active credentials.
+9. **Malware/ransomware safety**: isolated validation prior to cutover.
+10. **Location/recipient**: restored data resides in approved region/project/processor.
+11. **Logs/APM**: restore tooling does not dump raw PII/secrets into traces.
+12. **Temporary copies**: drill instances, extracted files, and screenshots are cleaned up on time.
+13. **RPO/RTO observed**: measured in practice, not just read from SLA docs.
+14. **Evidence**: pass/fail/unknown, blockers, and owners.
 
-### 24.2. Recovery failure cũng là security risk
+### 24.2. Recovery failure is also a security risk
 
-Một backup được khóa cực kỳ chặt nhưng **không ai có thể giải mã khi thảm họa** khiến tổ chức mất khả năng phục hồi. Cần cân bằng **least privilege và key continuity** qua tested break-glass/recovery flows, không nới IAM permanent để cho tiện.
+A backup locked down so tightly that **no one can decrypt it during a disaster** destroys organizational recoverability. Balance **least privilege and key continuity** via tested break-glass/recovery flows rather than loosening permanent IAM for convenience.
 
-### 24.3. Đúng RTO nhưng sai privacy vẫn là thất bại
+### 24.3. Meeting RTO while failing privacy is still a failure
 
-Nếu restore hoàn tất nhanh nhưng đưa trở lại **PII đã xóa hoặc revoked access**, DR kết quả chưa thể gọi là PASS toàn diện. Nên báo riêng **recovery functional outcome**, **security/privacy conformity** và **residual exceptions**.
+If a restore finishes quickly yet brings back **deleted PII or revoked access**, the DR outcome cannot be called a full PASS. Report **recovery functional outcome**, **security/privacy conformity**, and **residual exceptions** separately.
 
-## 25. Drift và thay đổi nhãn sau khi backup đã tạo
+## 25. Drift and label changes after backup creation
 
-Nguồn dữ liệu có thể đổi **classification, schema, retention, owner, region và purpose** theo thời gian. Một backup artifact đã tạo không tự cập nhật bytes hoặc policy.
+Data sources can change **classification, schema, retention, owner, region, and purpose** over time. An already-created backup artifact does not automatically update its bytes or policy.
 
-### 25.1. Những tình huống phải đánh giá lại
+### 25.1. Situations requiring re-evaluation
 
-| Thay đổi | Tác động đến backup |
+| Change | Impact on backup |
 | --- | --- |
-| Cột mới chứa PII | Incremental/full backup mới có category khác |
-| File ảnh giấy tờ xuất hiện trong bucket INTERNAL | Tăng effective backup label hoặc tách domain |
-| Dataset được hạ nhãn sau redaction | Old backups có raw data vẫn phải bảo vệ theo nội dung cũ |
-| Tenant mới vào shared DB | Snapshot chuyển multi-tenant; blast radius tăng |
-| KMS grants được mở rộng | Segmentation trước kia có thể không còn thật |
-| Cross-region replica mới | Residency/processor/retention thay đổi |
-| Thay source retention rule | Old backup copies cần review disposition |
-| Erasure request được xử lý | Restore phải áp ledger, backup historical copy vẫn được đánh giá |
-| Bật snapshots cho logs/AI | Sinh copy thuộc data category nhạy cảm mới |
-| Thay object versioning/dedup | Copy graph và deletion semantics thay đổi |
-| Vendor SaaS đổi backup config | Retention và location cần evidence mới |
-| OS/container backup thêm secrets | Backup classification và secret governance cần cập nhật |
+| New column containing PII | New incremental/full backups have different categories |
+| ID document image appears in INTERNAL bucket | Raise effective backup label or split domain |
+| Dataset downgraded after redaction | Old backups with raw data must stay protected per old content |
+| New tenant added to shared DB | Snapshot becomes multi-tenant; blast radius increases |
+| KMS grants broadened | Earlier segmentation may no longer hold |
+| New cross-region replica | Residency/processor/retention changes |
+| Source retention rule changed | Old backup copies require disposition review |
+| Erasure request processed | Restore must apply ledger; historical backup copy still assessed |
+| Snapshots enabled for logs/AI | Creates copies in new sensitive data categories |
+| Object versioning/dedup changed | Copy graph and deletion semantics change |
+| SaaS vendor changes backup config | Retention and location require fresh evidence |
+| OS/container backup adds secrets | Backup classification and secret governance must update |
 
-### 25.2. Label propagation có version
+### 25.2. Versioned label propagation
 
-Nhãn backup cần lưu **source classification version, assessed_at, artifact version và reason**. Một source vừa đổi nhãn không đủ để tự đánh dấu mọi old backup là đã được xử lý đúng. **Reclassification job** phải đối chiếu content scope và historical state.
+Backup labels should record **source classification version, assessed_at, artifact version, and reason**. A recent source label change is insufficient to mark all old backups as compliant. A **reclassification job** must reconcile content scope and historical state.
 
-### 25.3. Không tự hạ nhãn backup cũ
+### 25.3. Do not automatically downgrade old backups
 
-Nếu database production đã loại số định danh, backup 6 tháng trước có thể **vẫn chứa số định danh**. Không hạ backup cũ theo nhãn mới trừ khi có **transform/re-encryption/segregation** được kiểm chứng hoặc artifact đã disposition.
+If the production database removes national ID numbers, a backup from six months ago may **still contain national ID numbers**. Do not downgrade old backups to match the new label unless **verified transformation/re-encryption/segregation** occurred or the artifact has been disposed of.
 
-### 25.4. Detect drift bằng multiple sources
+### 25.4. Detect drift using multiple sources
 
-Dùng **catalog metadata, infrastructure inventory, backup manifests, IAM/KMS policy observations, file/content samples có thẩm quyền và restore tests**. Scanner thấy “no PII” không chứng minh file không có PII do giới hạn parser/OCR/encryption; ghi confidence/coverage.
+Use **catalog metadata, infrastructure inventory, backup manifests, IAM/KMS policy observations, authorized file/content samples, and restore tests**. A scanner showing "no PII" does not prove a file has no PII due to parser/OCR/encryption limits; record confidence/coverage.
 
-## 26. Content inspection, sampled verification và quyền riêng tư
+## 26. Content inspection, sampled verification, and privacy
 
-Backup classification có thể kết hợp **source metadata** với **content inspection theo phạm vi được cho phép** để phát hiện nhãn sai, hidden secrets, archive nội dung hỗn hợp. Tuy nhiên scanner có thể tạo **bản plaintext tạm, index, OCR và logs**, tăng rủi ro mới.
+Backup classification can combine **source metadata** with **authorized-scope content inspection** to detect mislabeling, hidden secrets, and mixed-content archives. However, scanners can create **temporary plaintext copies, indexes, OCR, and logs**, introducing new risks.
 
-### 26.1. Quy tắc thiết kế scanner
+### 26.1. Scanner design rules
 
-- Ưu tiên **manifest/source-catalog evidence** khi có độ tin cậy đủ; scan bổ sung để tìm outliers.
-- Khi cần scan nội dung, dùng **isolated authorized environment**, không phục hồi vào dev laptop.
-- Hạn **CPU/memory/time, archive depth, file count, decompress size** và parser attack surface.
-- Với backup mã hóa không có quyền giải mã, không bypass IAM để scan cho đủ KPI; dùng review có thẩm quyền.
-- Không lưu **raw matched text, plaintext secret, full filenames chứa PII** trong findings mặc định.
-- Đánh dấu **UNSCANNABLE/LOW_CONFIDENCE** riêng với PASS.
-- Dùng **synthetic data** cho test detector; không đưa raw production backup vào SaaS “AI classifier” chưa duyệt.
-- OCR/text extraction có **lifecycle và delete controls** riêng.
-- Bảo vệ fingerprint/index vì vẫn có thể cho phép liên kết tới record/cá nhân.
-- Không kết luận “backup sạch” chỉ dựa trên số regex matches bằng 0.
+- Prefer **manifest/source-catalog evidence** when confidence is sufficient; use scanning to supplement and catch outliers.
+- When content scanning is needed, use an **isolated authorized environment**, not restoring onto a dev laptop.
+- Bound **CPU/memory/time, archive depth, file count, decompressed size**, and parser attack surface.
+- For encrypted backups without decrypt permission, do not bypass IAM just to hit scan KPIs; use authorized review.
+- Do not store **raw matched text, plaintext secrets, or full filenames containing PII** in default findings.
+- Mark **UNSCANNABLE/LOW_CONFIDENCE** separately from PASS.
+- Use **synthetic data** to test detectors; do not send raw production backups to unapproved SaaS "AI classifiers".
+- OCR/text extraction outputs need their own **lifecycle and deletion controls**.
+- Protect fingerprints/indexes since they can still allow linkage to records/individuals.
+- Never conclude "backup is clean" based solely on zero regex matches.
 
-### 26.2. False positives và false negatives
+### 26.2. False positives and false negatives
 
-Một dãy số trùng pattern định danh không chắc là định danh thật; một ảnh có giấy tờ nhưng OCR sai có thể không bị detector flag. Với classification rủi ro cao, kết hợp **provenance, category registry, known source schema, scanner confidence và human review có scope**.
+A digit sequence matching an ID pattern is not necessarily a real ID; an image containing an ID document with poor OCR may go unflagged by detectors. For high-risk classification, combine **provenance, category registry, known source schema, scanner confidence, and scoped human review**.
 
-### 26.3. Reviewer có cần xem raw backup không?
+### 26.3. Does a reviewer need to view the raw backup?
 
-Trong nhiều trường hợp reviewer chỉ cần **tên data category, backup set ID, policy conflicts, size/regions/key grants và confidence**; quyền xem raw phải được cấp riêng theo vụ việc, không cung cấp restore toàn bộ production để “duyệt nhãn”.
+In many cases a reviewer only needs **data category names, backup set ID, policy conflicts, size/regions/key grants, and confidence**; raw access must be granted per case rather than providing a full production restore just to "approve a label".
 
-## 27. Test/staging và copy phục vụ development
+## 27. Test/staging and development copies
 
-Một hành vi rủi ro là restore **production backup vào staging/dev** vì dễ debug. Backup classification phải theo nguồn và content, **không tự giảm mức nhạy cảm khi đổi environment**.
+A risky habit is restoring **production backups into staging/dev** for debugging convenience. Backup classification must follow source and content, **never automatically lowering sensitivity when changing environments**.
 
-### 27.1. Thứ tự ưu tiên dữ liệu thử nghiệm
+### 27.1. Order of preference for test data
 
-1. **Synthetic fixtures** đúng schema và edge cases.
-2. **Generated pseudonymous data** có đánh giá liên kết và purpose.
-3. **Approved de-identified/sanitized dataset** đã được xác minh output thực.
-4. **Production backup exception** chỉ khi thật sự cần và có owner, duration, equivalent controls, minimization và cleanup.
+1. **Synthetic fixtures** matching schema and edge cases.
+2. **Generated pseudonymous data** with linkage and purpose assessment.
+3. **Approved de-identified/sanitized dataset** whose actual output is verified.
+4. **Production backup exception** only when genuinely required and backed by owner, duration, equivalent controls, minimization, and cleanup.
 
-### 27.2. Môi trường restore tạm vẫn cần inventory
+### 27.2. Temporary restore environments still require inventory
 
-Khi tạo database restored, temp object, query result cache, search index, notebooks và bug screenshots, đó là **new copies**. Phải đăng ký owner/purpose, label, IAM, region, retention và disposition; cleanup chỉ chạy DELETE database mà bỏ video/log vẫn còn raw data.
+Creating a restored database, temp objects, query result caches, search indexes, notebooks, and bug screenshots produces **new copies**. Register owner/purpose, label, IAM, region, retention, and disposition; cleanup that runs only `DELETE` on the database while leaving videos/logs behind still retains raw data.
 
-### 27.3. Redaction không tự biến thành anonymization
+### 27.3. Redaction does not automatically equal anonymization
 
-Che email bằng dấu sao, hash số điện thoại hoặc thay tên bằng token có thể vẫn cho phép re-identification khi ghép nguồn. Hãy **đánh giá output thực, metadata, hidden content và linkability** trước khi cho phép snapshot đã sanitize vào môi trường nhãn thấp.
+Masking emails with asterisks, hashing phone numbers, or replacing names with tokens can still permit re-identification when joined across sources. **Evaluate actual output, metadata, hidden content, and linkability** before admitting a sanitized snapshot into a lower-labeled environment.
 
-## 28. Policy-as-code cho Backup classification
+## 28. Policy-as-code for backup classification
 
-YAML sau chỉ là **mẫu minh họa policy registry nội bộ**, không phải cú pháp có thể nạp nguyên vẹn vào một sản phẩm cloud/backup cụ thể. Các giá trị approved/reviewed chỉ là **references giả định**; cần owner và bản phê duyệt thực trước production.
+The YAML below is an **illustrative internal policy registry template**, not syntax directly loadable into a specific cloud/backup product. Values like approved/reviewed are **placeholder references**; real owners and formal approvals are required before production.
 
 ~~~yaml
 policy_id: classification-backup-coverage-v3
 service: SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION
-chapter: Backup và bản sao
+chapter: Backups and copies
 topic: Backup classification
 policy_version: 3
 state: APPROVED_POLICY
@@ -930,24 +930,24 @@ review_triggers:
   - restore_drill_or_security_incident
 ~~~
 
-### 28.1. YAML là policy intent, không phải attestation
+### 28.1. YAML is policy intent, not attestation
 
-Rule **mixed_unsegmented_backup: PROTECT_AT_HIGHEST_EFFECTIVE_SENSITIVITY** phải được chuyển thành **IAM, KMS, actual encryption, storage placement, network controls, retention và restore approval**. Không coi flag protected=true là chứng minh trên mọi object version.
+The rule `mixed_unsegmented_backup: PROTECT_AT_HIGHEST_EFFECTIVE_SENSITIVITY` must be translated into **IAM, KMS, actual encryption, storage placement, network controls, retention, and restore approval**. Do not treat a `protected=true` flag as proof across every object version.
 
-### 28.2. POLICY_APPROVED khác CONTROLS_APPLIED
+### 28.2. POLICY_APPROVED differs from CONTROLS_APPLIED
 
-Nên ghi các trạng thái: **CLASSIFICATION_ASSESSED, BACKUP_SET_CREATED, COPY_RECONCILED, KEYS_VERIFIED, RESTORE_TESTED, RETENTION_APPLIED, DELETION_VERIFIED**. Một policy YAML approved chưa bảo đảm mọi backup lịch sử tuân thủ.
+Record distinct states: **CLASSIFICATION_ASSESSED, BACKUP_SET_CREATED, COPY_RECONCILED, KEYS_VERIFIED, RESTORE_TESTED, RETENTION_APPLIED, DELETION_VERIFIED**. An approved policy YAML does not guarantee every historical backup complies.
 
-### 28.3. Quy tắc exception phải hẹp
+### 28.3. Exception rules must be narrow
 
-Exception cho backup legacy cần **backup IDs/region/tenant scope, owner, reason, approver, expiry/review và compensating controls**. Không cho exception tự bỏ nghĩa vụ bắt buộc hoặc lan sang mọi backup mới.
+Legacy backup exceptions require **backup IDs/region/tenant scope, owner, reason, approver, expiry/review, and compensating controls**. Do not let an exception waive mandatory obligations or bleed into all new backups.
 
-## 29. Pseudocode: tính nhãn hiệu lực và kiểm soát tạo backup
+## 29. Pseudocode: computing effective labels and controlling backup creation
 
-Đoạn Python-like dưới đây là **mã giả để học**, không kết nối hệ thống thật. Nó nhấn mạnh cách **lấy dữ liệu nguồn có thẩm quyền, tổng hợp phạm vi thực, xử lý UNKNOWN/mixed sources và kiểm tra điểm đến trước khi tạo bản sao**.
+The Python-like snippet below is **learning pseudocode**, not connected to a real system. It highlights **fetching authoritative source data, aggregating actual scope, handling UNKNOWN/mixed sources, and checking the destination before creating a copy**.
 
 ~~~python
-# Ví dụ một taxonomy được tổ chức phê duyệt:
+# Example taxonomy approved by the organization:
 LABEL_RANK = {
     "PUBLIC": 0,
     "INTERNAL": 1,
@@ -961,7 +961,7 @@ def classify_backup_set(job_ref, services):
     if job is None or not job.enabled:
         return {"decision": "DENY", "reason": "unknown_job"}
 
-    # Không dựa vào tên folder hoặc nhãn do request client tự khai.
+    # Do not rely on folder names or labels self-asserted by the client request.
     sources = services.discovery.actual_included_sources(job)
     if not sources or not services.discovery.scope_is_complete(sources, job):
         return {"decision": "REVIEW", "reason": "incomplete_source_scope"}
@@ -987,11 +987,11 @@ def classify_backup_set(job_ref, services):
         tenants.update(asset.tenant_scope_refs)
         lineage.append(asset.safe_ref)
 
-    # Mặc định bảo thủ khi cả set có thể được đọc bằng cùng quyền.
+    # Conservative default when the entire set can be read under the same permissions.
     highest = max(labels, key=lambda name: LABEL_RANK[name])
 
     if services.segmentation.verified_independent_compartments(job):
-        # Trường hợp đặc biệt: phân loại từng compartment riêng.
+        # Special case: classify each compartment individually.
         return services.segmentation.classify_each_compartment(
             job, sources, categories, tenants
         )
@@ -1036,21 +1036,21 @@ def authorize_backup_creation(job_ref, target_ref, services):
     }
 ~~~
 
-### 29.1. Vì sao không tính nhãn từ phần trăm RESTRICTED?
+### 29.1. Why not compute the label from the percentage of RESTRICTED records?
 
-Nếu 99,9% records PUBLIC nhưng 0,1% chứa authentication secrets, một restore principal có thể đọc **toàn bộ** và tiết lộ secrets. Không thể coi bản backup là PUBLIC nhờ tỷ lệ trung bình. Nếu dữ liệu được **tách thật sự** và quyền đọc có ranh giới riêng, đánh giá theo compartment có bằng chứng.
+If 99.9% of records are PUBLIC but 0.1% contain authentication secrets, a restore principal can read **everything** and expose the secrets. A backup cannot be treated as PUBLIC via an average ratio. If data is **genuinely separated** with distinct read boundaries, evaluate per compartment with evidence.
 
-### 29.2. UNKNOWN không phải nhãn thấp
+### 29.2. UNKNOWN is not a low label
 
-Mã giả trả REVIEW khi nguồn không có nhãn/categorization đủ tin cậy; trong vận hành thực tế có thể cho phép **tạo bản sao vào quarantine bảo thủ** để tránh mất khả năng phục hồi nếu policy đã duyệt đường đó. Không tự bỏ qua job như lỗi kỹ thuật không có owner, và không coi unknown bằng PUBLIC.
+The pseudocode returns REVIEW when sources lack sufficiently trusted labels/categorization; in real operations, **creating a copy into conservative quarantine** may be permitted to avoid losing recoverability if policy approves that path. Do not silently drop the job as an unowned technical error, and do not equate unknown with PUBLIC.
 
-### 29.3. Không tin scan result một mình
+### 29.3. Do not trust a scan result alone
 
-Ngay cả khi scanner có kết quả “sạch”, phải xét **source content scope, hidden data, old versions, labels và parser limitations**. Hạn quyền và key grants phải dựa vào **đúng backup artifact/recovery point**, không dùng một cờ chung của job trong năm trước.
+Even when a scanner reports "clean", consider **source content scope, hidden data, old versions, labels, and parser limitations**. Permission restrictions and key grants must bind to the **exact backup artifact/recovery point**, rather than relying on a generic job flag from last year.
 
-## 30. Pseudocode: kiểm soát restore theo backup classification
+## 30. Pseudocode: controlling restore using backup classification
 
-Mã giả tiếp theo minh họa **authorization riêng cho restore**, điều kiện vùng cô lập và đối chiếu **deletion/correction/ACL hiện tại** trước khi mở phục vụ.
+The next pseudocode illustrates **separate authorization for restore**, isolated-zone preconditions, and reconciliation of **current deletion/correction/ACLs** before opening serving.
 
 ~~~python
 def request_classified_restore(actor, backup_ref, target_ref, reason, services):
@@ -1080,7 +1080,7 @@ def request_classified_restore(actor, backup_ref, target_ref, reason, services):
     if not services.keys.dependencies_and_grants_verified(backup, target):
         return {"decision": "REVIEW", "reason": "key_dependency"}
 
-    # Restore trước hết vào environment cách ly, không mở production traffic.
+    # Restore first into an isolated environment; do not open production traffic.
     run = services.restore.create_isolated_run(
         backup_ref=backup.safe_ref,
         backup_version=backup.version,
@@ -1101,7 +1101,7 @@ def release_restored_data(run_ref, services):
     if not services.security.validate_clean_restore(run):
         return {"decision": "QUARANTINE", "reason": "safety_validation"}
 
-    # Mốc xóa/sửa/quyền phải là hiện hành, không dùng snapshot ledger cũ.
+    # Erasure/correction/permission state must be current, not the old snapshot ledger.
     ledger = services.lifecycle.current_authoritative_ledger(run.source_scope)
     if ledger is None or not services.lifecycle.reconcile_restored_copy(run, ledger):
         return {"decision": "QUARANTINE", "reason": "erasure_or_acl_unknown"}
@@ -1115,19 +1115,19 @@ def release_restored_data(run_ref, services):
     return {"decision": "RELEASED_IN_APPROVED_SCOPE"}
 ~~~
 
-### 30.1. Production implementation còn gì?
+### 30.1. What else is needed in production implementation?
 
-- **TOCTOU/races:** classification, hold, deletion, principal rights và target posture có thể đổi giữa approval và release; cần version binding và revalidation sát điểm mở traffic.
-- **Distributed consistency:** dữ liệu phục hồi có thể tạo nhiều DB/index/cache; không thể dùng một giao dịch SQL cho mọi external resources.
-- **Data quality:** một backup có integrity hash đúng vẫn có thể chứa record nghiệp vụ sai hoặc ransomware đã được ghi từ trước.
-- **Sensitive logs:** restore command, SQL errors, object URLs, debug dumps và alert samples có thể tự tạo raw copies.
-- **Access environment:** một sandbox không public chưa chắc có đủ host-level isolation, approved region hoặc key grants hẹp.
-- **Cleanup:** xóa tài nguyên restore tạm, temp files, query caches, malware scan products và test screenshots sau drill.
-- **Holds/retention:** không xóa bảo tồn hợp lệ hoặc hủy key làm backup còn phải giữ không phục hồi được.
+- **TOCTOU/races:** classification, holds, deletions, principal rights, and target posture can change between approval and release; use version binding and revalidation right before opening traffic.
+- **Distributed consistency:** restored data can populate multiple DBs/indexes/caches; a single SQL transaction cannot span all external resources.
+- **Data quality:** a backup with a valid integrity hash can still hold flawed business records or previously written ransomware.
+- **Sensitive logs:** restore commands, SQL errors, object URLs, debug dumps, and alert samples can create raw copies themselves.
+- **Access environment:** a non-public sandbox does not guarantee sufficient host-level isolation, approved region, or narrow key grants.
+- **Cleanup:** remove temporary restore resources, temp files, query caches, malware scan products, and test screenshots after drills.
+- **Holds/retention:** do not delete valid preservations or destroy keys that render still-required backups unrecoverable.
 
-## 31. Manifest và evidence mẫu
+## 31. Sample manifest and evidence
 
-Một backup manifest nên chứa **thông tin đủ để kiểm soát, không nhét raw PII/secret**. Ví dụ JSON sau chỉ minh họa **structured metadata**, không phải output của provider thật.
+A backup manifest should contain **enough information to enforce controls without stuffing raw PII/secrets**. The JSON example below only illustrates **structured metadata**, not real provider output.
 
 ~~~json
 {
@@ -1170,374 +1170,362 @@ Một backup manifest nên chứa **thông tin đủ để kiểm soát, không 
 }
 ~~~
 
-### 31.1. Không đưa timestamps/địa điểm không có bằng chứng
+### 31.1. Do not record timestamps/locations without evidence
 
-Trong production, các trường **restore_test_result, unverified_locations, encrypted_at_rest_verified** phải được lấy từ **kiểm tra thực tế của đúng backup version và thời điểm**. Không tạo trạng thái PASS bằng cách lấy default của nhà cung cấp hoặc sao chép kết quả backup set khác.
+In production, fields like **restore_test_result, unverified_locations, and encrypted_at_rest_verified** must come from **actual checks of the exact backup version and timestamp**. Do not fabricate PASS status from provider defaults or by copying results from another backup set.
 
-### 31.2. Manifest có thể nhạy cảm
+### 31.2. Manifests can be sensitive
 
-Ngay cả JSON metadata không chứa số điện thoại, nó vẫn hé lộ **có dữ liệu identity_document, kiểu hạ tầng, key dependency và recovery vault**. Manifest cần **IAM, audit và retention** phù hợp; không công bố cho tất cả nhân viên.
+Even without phone numbers, JSON metadata reveals **the presence of identity_document data, infrastructure topology, key dependencies, and recovery vaults**. Manifests require appropriate **IAM, audit, and retention**; do not publish them to all staff.
 
-### 31.3. Evidence nên phân biệt các lớp
+### 31.3. Evidence should distinguish verification layers
 
-**POLICY_CONFIGURED, ACTUAL_CONFIGURATION_VERIFIED, CONTENT_SCOPE_VERIFIED, RESTORE_TESTED, DELETION_RECONCILED và RECIPIENT_CONFIRMED** là các chứng cứ khác nhau. Một bản mã hóa thành công chưa chứng minh restore pass; một restore pass chưa chứng minh đã xử lý historical erasure.
+**POLICY_CONFIGURED, ACTUAL_CONFIGURATION_VERIFIED, CONTENT_SCOPE_VERIFIED, RESTORE_TESTED, DELETION_RECONCILED, and RECIPIENT_CONFIRMED** are distinct forms of evidence. Successful encryption does not prove a restore passes; a passing restore does not prove historical erasure was reconciled.
 
-## 32. Threat model: vì sao backup classification sai gây hại?
+## 32. Threat model: why wrong backup classification causes harm
 
-| Mối đe dọa/sai lệch | Kịch bản | Control |
+| Threat / mismatch | Scenario | Control |
 | --- | --- | --- |
-| **Underclassification** | Snapshot có giấy tờ nhưng gắn INTERNAL | Source+content category propagation, conservative handling |
-| **Mixed-tenant exfiltration** | Một role giải mã backup của mọi tenant | IAM/key segmentation, restore scope |
-| **Backup read escalation** | DBA có quyền direct full dump ngoài nhiệm vụ | Separation of duties và approval |
-| **Copy to unapproved region** | Cross-region job bật mặc định | Destination/transfer approval |
-| **Unmanaged vendor backup** | Sao lưu sang tài khoản cá nhân/SaaS | Recipient/tenant inventory và DLP controls |
-| **Plaintext temporary dump** | Backup agent để file ở /tmp | Minimize temp, permissions và cleanup |
-| **Metadata leakage** | File name/object key chứa customer PII | Safe refs, metadata allowlist |
-| **Key sprawl** | Wrapped DEK/key backups không kiểm soát | Key dependencies, grants và lifecycle |
-| **Key destruction too early** | Backup còn phải giữ nhưng old KEK bị hủy | Key retirement review và restore drill |
-| **Excessive immutability** | Raw PII bị giữ không cần do lock quá dài | Class/purpose-specific backup grouping |
-| **Ransomware backup deletion** | Attacker xóa primary và recovery vault | Isolated/immutable copy, privileged access |
-| **Immutable contaminated backup** | Backup của dữ liệu đã nhiễm mã độc | Isolated validation, restore point selection |
-| **Backup poisoning** | Khôi phục snapshot bị sửa | Integrity/authentication và chain verification |
-| **Restore resurrection** | Hồi sinh record đã disposition | Current deletion/correction ledger |
-| **Stale ACL** | Role cũ từ snapshot được phục hồi | Current identity/authorization reapplication |
-| **Test-data leak** | Production backup phục hồi lên staging | Synthetic default, special approval/cleanup |
-| **Hidden derived copies** | Search/vector/log backups bị bỏ khỏi inventory | Source-to-copy lineage và discovery |
-| **Misleading delete proof** | Expired manifest còn dedup shared blocks | Dependency/GC verification |
-| **Unknown encrypted archive** | Scanner đọc không được và gắn PASS | UNSCANNABLE/REVIEW |
-| **Legal hold scope inflation** | Một hồ sơ giữ cả multi-tenant snapshot quá lâu | Scoped preservation, segmentation/expiry plan |
-| **Backup chain gap** | Incremental thiếu base hoặc old logs | Restore test và dependency validation |
-| **Credential reuse** | Token trong snapshot được khôi phục và vẫn active | Revoke/rotate plus restore secret validation |
-| **Wrong label on copied artifact** | Cross-region copy mất metadata label | Copy reclassification/evidence |
-| **Observability duplications** | Scanner log full matched PII | Metadata-only audit and temp cleanup |
-| **Improper backup minimization** | Snapshot gồm cả debug dumps không cần | Source exclusions/data contract review |
+| **Underclassification** | Snapshot contains IDs but is labeled INTERNAL | Source+content category propagation, conservative handling |
+| **Mixed-tenant exfiltration** | One role decrypts backups of all tenants | IAM/key segmentation, isolated restore, tenant approval |
+| **Backup poisoning** | Restoring a tampered snapshot | Integrity/authentication and chain verification |
+| **Restore resurrection** | Reviving disposed records | Current deletion/correction ledger |
+| **Stale ACL** | Old roles from snapshot are restored | Current identity/authorization reapplication |
+| **Test-data leak** | Production backup restored to staging | Synthetic default, special approval/cleanup |
+| **Hidden derived copies** | Search/vector/log backups omitted from inventory | Source-to-copy lineage and discovery |
+| **Misleading delete proof** | Expired manifest still has dedup shared blocks | Dependency/GC verification |
+| **Unknown encrypted archive** | Scanner cannot read it and marks PASS | UNSCANNABLE/REVIEW |
+| **Legal hold scope inflation** | One case holds an entire multi-tenant snapshot too long | Scoped preservation, segmentation/expiry plan |
+| **Backup chain gap** | Incremental missing base or old logs | Restore test and dependency validation |
+| **Credential reuse** | Token in snapshot is restored while still active | Revoke/rotate plus restore secret validation |
+| **Wrong label on copied artifact** | Cross-region copy loses label metadata | Copy reclassification/evidence |
+| **Observability duplications** | Scanner logs full matched PII | Metadata-only audit and temp cleanup |
+| **Improper backup minimization** | Snapshot includes unneeded debug dumps | Source exclusions/data contract review |
 
-### 32.1. Ưu tiên theo rủi ro thật
+### 32.1. Prioritize by real risk
 
-Không chấm mọi thiếu sót như nhau. Một full-tenant RESTRICTED backup readable bởi principal ngoài quyền, một DR copy thiếu key phục hồi hoặc backup có chứa credentials sống cần ưu tiên theo **exposure, exploitability, blast radius, recovery impact và nghĩa vụ**. Một missing label của bản test synthetic có thể xử lý qua luồng khác, nhưng vẫn cần evidence.
+Do not score every gap equally. A full-tenant RESTRICTED backup readable by an unauthorized principal, a DR copy missing recovery keys, or a backup holding live credentials must be prioritized by **exposure, exploitability, blast radius, recovery impact, and obligations**. A missing label on a synthetic test copy can follow a different workflow, yet still requires evidence.
 
-## 33. Negative tests và positive tests cho Backup classification
+## 33. Negative tests and positive tests for Backup classification
 
-| Test | Kỳ vọng |
+| Test | Expected |
 | --- | --- |
-| Snapshot chứa RESTRICTED nhưng tag INTERNAL | Effective label không được hạ |
-| Backup mới chứa field PII không có trong catalog | UNKNOWN/REVIEW và phát hiện drift |
-| Client tự khai backup_label=PUBLIC | Không tin client metadata |
-| Full backup mixed CONFIDENTIAL + RESTRICTED | Bảo vệ theo mức cao nhất khi không tách được |
-| Phân tách theo folder nhưng KMS role chung decrypt tất cả | Không xác nhận independent segmentation |
-| Một key alias riêng nhưng grants wildcard | Fail key-scope verification |
-| Cross-tenant snapshot được chia sẻ với user một tenant | DENY direct read/restore |
-| Copy sang region chưa được duyệt | BLOCK/REVIEW dù encrypted |
-| Copy sang SaaS personal tenant | BLOCK/REVIEW dù hostname vendor có hợp đồng |
-| Backup source label vừa giảm sau sanitization | Old artifact vẫn giữ label phù hợp content cũ |
-| Backup job thêm table mới | Reassessment bắt buộc |
-| Backup unscannable vì encrypted archive | Không auto-clean/auto-PUBLIC |
-| Regex detector thấy 0 matches | Không suy dữ liệu không nhạy cảm |
-| Snapshot object version cũ không có encryption profile mới | Actual-version check phát hiện |
-| Default bucket encryption bật | Không tự mark toàn history encrypted |
-| Backup scanner lưu raw match trong alert | Privacy test FAIL |
-| Temporary restore dump nằm trong /tmp không hạn quyền | FAIL; cleanup/encryption/IAM |
-| Backup manifest ghi full customer names trong filenames | Metadata minimization FAIL |
-| Backup job success nhưng thiếu incremental | Restore drill FAIL |
-| Restore thiếu old KEK | Không mark recoverable |
-| Key rotate thành công | Không coi old backup đã tự re-encrypt |
-| Key destroy khi record đang hold | Chặn irreversible action |
-| KMS decrypt granted cho broad admin | Least privilege review FAIL |
-| Ransomware xóa backup copy cùng role với production | Separation/immutability resilience test FAIL |
-| Snapshot immutable nhưng chứa malware | Isolated validation chặn release |
-| Recovered DB có deleted records từ trước deletion | Reapply current erasure ledger |
-| Restored DB có stale ACL/admin grants | Không cho serve trước current policy |
-| DR restore vào không đúng data residency region | DENY/REVIEW |
-| Recovery test tạo new copy nhưng không đăng ký catalog | Copy inventory reconciliation FAIL |
-| Restore production vào staging không approval | DENY, synthetic default |
-| Content redacted nhưng hidden PDF text chưa xóa | Derived backup vẫn nhạy cảm |
-| OCR/transcript có PII nhưng source backup bị giảm nhãn | Derived classification test FAIL |
-| Data warehouse backup không thuộc inventory | Coverage UNKNOWN |
-| SaaS provider báo xóa nhưng chỉ ACK request | PENDING, không VERIFIED |
-| Backup retention hết, dedup block còn referenced | Không claim physical deletion khi chưa đủ evidence |
-| Incremental chain base bị xóa sớm | Restore dependency check chặn |
-| Object delete marker còn noncurrent versions | Không ghi mọi version purged |
-| Signed download URL TTL hết nhưng backup object còn | Không tính đã disposition |
-| Legal hold một file nhưng giữ toàn tenant quá lâu | Scope/exception review |
-| Restore test successful nhưng raw data nằm trong CI artifacts | Data minimization test FAIL |
-| Event replay sau restore làm sống lại record đã xóa | Deletion guard chặn |
-| Key alias/region thay giữa approval và restore | Revalidate before release |
-| DLP export ngoài purpose từ restored DB | Restore-use controls DENY |
-| Audit ghi đầy đủ plaintext backup policy document | Metadata-only evidence test |
-| Backup copy bị thiếu label sau cross-account replicate | Copy reconciliation và reapply label |
-| Backup device offline không thể kiểm chứng state | UNKNOWN, không tự ghi PASS |
-| Job bị tắt do lưu quá nhiều dữ liệu | Availability and business continuity positive test cần phát hiện |
+| Snapshot contains RESTRICTED but tagged INTERNAL | Effective label must not be downgraded |
+| New backup contains PII field missing from catalog | UNKNOWN/REVIEW and drift detected |
+| Client self-declares backup_label=PUBLIC | Do not trust client metadata |
+| Full backup mixing CONFIDENTIAL + RESTRICTED | Protect at highest level when inseparable |
+| Folder separation but shared KMS role decrypts all | Do not confirm independent segmentation |
+| Dedicated key alias but wildcard grants | Fail key-scope verification |
+| Cross-tenant snapshot shared with single-tenant user | DENY direct read/restore |
+| Copy to unapproved region | BLOCK/REVIEW even if encrypted |
+| Copy to SaaS personal tenant | BLOCK/REVIEW even if vendor hostname has a contract |
+| Backup source label downgraded after sanitization | Old artifact retains label matching old content |
+| Backup job adds new table | Mandatory reassessment |
+| Backup unscannable due to encrypted archive | No auto-clean/auto-PUBLIC |
+| Regex detector finds 0 matches | Do not infer data is non-sensitive |
+| Old snapshot object version lacks new encryption profile | Actual-version check detects |
+| Default bucket encryption enabled | Do not auto-mark entire history encrypted |
+| Backup scanner stores raw match in alert | Privacy test FAIL |
+| Temporary restore dump in /tmp without restricted permissions | FAIL; cleanup/encryption/IAM |
+| Backup manifest writes full customer names in filenames | Metadata minimization FAIL |
+| Backup job succeeds but missing incremental | Restore drill FAIL |
+| Restore lacks old KEK | Do not mark recoverable |
+| Key rotation succeeds | Do not assume old backups auto re-encrypted |
+| Key destroyed while record is under hold | Block irreversible action |
+| KMS decrypt granted to broad admin | Least privilege review FAIL |
+| Ransomware deletes backup copy using production role | Separation/immutability resilience test FAIL |
+| Immutable snapshot contains malware | Isolated validation blocks release |
+| Recovered DB has deleted records from before deletion | Reapply current erasure ledger |
+| Restored DB has stale ACLs/admin grants | Disallow serving before current policy |
+| DR restore into wrong data residency region | DENY/REVIEW |
+| Recovery test creates new copy without catalog registration | Copy inventory reconciliation FAIL |
+| Restore production to staging without approval | DENY, synthetic default |
+| Redacted content leaves hidden PDF text unremoved | Derived backup remains sensitive |
+| OCR/transcript has PII while source backup was downgraded | Derived classification test FAIL |
+| Data warehouse backup missing from inventory | Coverage UNKNOWN |
+| SaaS provider reports deletion with request ACK only | PENDING, not VERIFIED |
+| Backup retention expires, dedup block still referenced | Do not claim physical deletion without evidence |
+| Incremental chain base deleted early | Restore dependency check blocks |
+| Object delete marker leaves noncurrent versions | Do not mark all versions purged |
+| Signed download URL TTL expires while backup object remains | Do not count as disposed |
+| Legal hold on one file keeps entire tenant too long | Scope/exception review |
+| Restore test passes but raw data lands in CI artifacts | Data minimization test FAIL |
+| Event replay after restore resurrects deleted record | Deletion guard blocks |
+| Key alias/region changes between approval and restore | Revalidate before release |
+| DLP export outside purpose from restored DB | Restore-use controls DENY |
+| Audit logs full plaintext backup policy document | Metadata-only evidence test |
+| Backup copy lacks label after cross-account replication | Copy reconciliation and reapply label |
+| Offline backup device cannot have state verified | UNKNOWN, do not auto-mark PASS |
+| Job disabled due to storing excessive data | Availability and business continuity positive test must detect |
 
-### 33.1. Positive tests để chứng minh khả năng phục hồi
+### 33.1. Positive tests to prove recoverability
 
-- Backup đúng scope với category/label được xác minh và **đầy đủ manifest**.
-- Approved DR role tạo/copy backup theo policy, **không có quyền đọc raw nếu không cần**.
-- Mixed data được tách thành artifacts **có IAM/key/restore segregation được test**, cho phép phân loại granular.
-- Encryption hoạt động với đúng version, recovery test có **key continuity và application consistency**.
-- Tài liệu phải giữ theo legal hold được preserve đúng scope, không vô tình bị purge.
-- Backup cũ hết retention được disposition nhưng không phá chain của recovery point còn hiệu lực.
-- Restore vào isolated target, reapply current deletion/ACL/label và chỉ phục vụ sau khi PASS.
-- Post-drill restore copies, scan outputs và logs được dọn theo purpose/retention.
-- Chính sách không ngăn công việc khôi phục hợp lệ vượt SLO chỉ vì thiếu thiết kế review.
+- Backup within approved scope has verified category/label and **complete manifest**.
+- Approved DR role creates/copies backups per policy, **without raw read access when unnecessary**.
+- Mixed data separated into artifacts **with tested IAM/key/restore segregation**, enabling granular classification.
+- Encryption works with exact versions; recovery test proves **key continuity and application consistency**.
+- Records under legal hold are preserved within scope, not accidentally purged.
+- Expired backups are disposed of without breaking chains of valid recovery points.
+- Restore into isolated target reapplies current deletion/ACL/labels and serves only after PASS.
+- Post-drill restore copies, scan outputs, and logs are cleaned up per purpose/retention.
+- Policies do not block legitimate recovery beyond SLOs simply due to missing review design.
 
-### 33.2. Test matrix phải có metadata kỹ thuật
+### 33.2. Test matrix must include technical metadata
 
-Ghi **backup artifact/version, source scope, category, tenant count, key domain/version, region, restore mode, expected state, actual result và evidence freshness**. Không cần lưu screenshots/raw production PII để chứng minh scanner đã chạy; sử dụng synthetic fixtures hoặc secure evidence theo thẩm quyền.
+Record **backup artifact/version, source scope, category, tenant count, key domain/version, region, restore mode, expected state, actual result, and evidence freshness**. Avoid storing screenshots/raw production PII to prove a scanner ran; use synthetic fixtures or authorized secure evidence.
 
-## 34. Metrics cho Backup classification và mức độ bao phủ
+## 34. Metrics for Backup classification and coverage
 
-| Chỉ số | Công thức/nguồn | Không nên đánh đồng |
+| Metric | Formula/source | Must not be equated with |
 | --- | --- | --- |
-| **Classified recovery points** | Artifacts có effective label có provenance / toàn recovery points | Tag client tự khai không là verified |
-| **Backup set category coverage** | Sets có category tags đúng scope / sets cần | Label cao không thay data category |
-| **Mixed-class risk** | Mixed unsegmented sets được đánh giá / toàn mixed sets | Tách folder không là security segmentation |
-| **Physical-copy inventory coverage** | Copies có nơi/owner/lineage xác minh / copies phát hiện | Shadow copies có thể còn UNKNOWN |
-| **Sensitive encryption coverage** | Artifacts/versions có actual evidence / scope phải bảo vệ | Default encrypt không bảo đảm quá khứ |
-| **KMS grant conformity** | Key grants pass least privilege / grants trong scope | Alias không tương đương quyền |
-| **Restore-chain integrity** | Recovery points pass test / points được thử đúng policy | Job success không là restore pass |
-| **Restore privacy correctness** | Drills pass erasure/ACL/label reconcile / drills cần | Restore fast không là privacy pass |
-| **Region placement compliance** | Verified copies đúng approved region / copies trong scope | Primary location khác backup location |
-| **Backup retention compliance** | Copies trong rule/hold được xác minh / copies cần | Immutability không tự hợp thức retention |
-| **Copy amplification** | Physical/derived recovery copies per logical backup set | Không coi mọi DR copy là dư thừa |
-| **Residual historical data** | Bản chứa deleted records theo policy/age | Không tự suy tất cả vi phạm, cần context |
-| **Orphan backup age** | Artifact không owner/retention hoặc hết hạn chưa xử lý | Không chỉ nhìn tổng storage bytes |
-| **Key retirement readiness** | Old key versions có dependency assessment / old versions cần review | Rotation không là disposal |
-| **Scanner unknown rate** | Unscannable/unknown artifacts / artifacts assessed | Không đưa UNKNOWN vào PASS |
-| **Exception aging** | Tuổi/owner của scope chưa đạt controls | Approval hết hạn không hợp lệ |
-| **Restore-copy cleanup** | Test copies disposed verified / copies đã tạo | Thoát sandbox không là xóa data |
-| **Actual RPO/RTO** | Observed restore results so với objectives | Độc lập label confidentiality |
-| **Evidence freshness** | Assessment còn trong review window / assets trong scope | Snapshot evidence không là real time |
+| **Classified recovery points** | Artifacts with provenance-backed effective label / total recovery points | Client self-asserted tags are not verified |
+| **Backup set category coverage** | Sets with accurately scoped category tags / sets required | High label does not replace data category |
+| **Mixed-class risk** | Assessed mixed unsegmented sets / total mixed sets | Folder separation is not security segmentation |
+| **Physical-copy inventory coverage** | Copies with verified location/owner/lineage / discovered copies | Shadow copies may remain UNKNOWN |
+| **Sensitive encryption coverage** | Artifacts/versions with actual evidence / scope requiring protection | Default encryption does not guarantee history |
+| **KMS grant conformity** | Key grants passing least privilege / in-scope grants | Alias does not equal permissions |
+| **Restore-chain integrity** | Recovery points passing test / points tested per policy | Job success is not restore pass |
+| **Restore privacy correctness** | Drills passing erasure/ACL/label reconcile / required drills | Fast restore is not privacy pass |
+| **Region placement compliance** | Verified copies in approved region / in-scope copies | Primary location differs from backup location |
+| **Backup retention compliance** | Copies verified under rule/hold / required copies | Immutability does not validate retention |
+| **Copy amplification** | Physical/derived recovery copies per logical backup set | Do not treat every DR copy as redundant |
+| **Residual historical data** | Copies holding deleted records by policy/age | Do not assume all are violations; requires context |
+| **Orphan backup age** | Artifacts lacking owner/retention or expired unaddressed | Do not look only at total storage bytes |
+| **Key retirement readiness** | Old key versions with dependency assessment / old versions needing review | Rotation is not disposal |
+| **Scanner unknown rate** | Unscannable/unknown artifacts / assessed artifacts | Do not fold UNKNOWN into PASS |
+| **Exception aging** | Age/owner of scopes missing controls | Expired approvals are invalid |
+| **Restore-copy cleanup** | Test copies verified disposed / copies created | Exiting sandbox is not deleting data |
+| **Actual RPO/RTO** | Observed restore results vs. objectives | Independent of confidentiality label |
+| **Evidence freshness** | Assessments within review window / in-scope assets | Snapshot evidence is not real-time |
 
-### 34.1. Ví dụ báo coverage đúng mẫu số
+### 34.1. Example of denominator-accurate coverage reporting
 
-Giả sử catalog có **120 backup sets**: **90** có effective labels/provenance còn hiệu lực, **15** đang chờ reclassification vì source mới, **10** không thể inspect được nhưng có nguồn/manifest chưa đủ, và **5** chưa tìm được owner. Khi đó **verified classification coverage = 90/120 = 75%**. Không được báo 100% vì chỉ lấy 90 sets đã kiểm làm mẫu số.
+Suppose the catalog has **120 backup sets**: **90** have valid effective labels/provenance, **15** are awaiting reclassification due to new sources, **10** are uninspectable with incomplete source/manifest, and **5** have no identified owner. Then **verified classification coverage = 90/120 = 75%**. Never report 100% by using only the 90 checked sets as the denominator.
 
-Trong số 90 đã phân loại, **20** chứa RESTRICTED, **30** CONFIDENTIAL, **40** INTERNAL/PUBLIC (minh họa). Để biết encryption compliance của 20 RESTRICTED, phải kiểm **actual artifact/version/key grants**, không suy từ 90 nhãn.
+Among the 90 classified sets, **20** contain RESTRICTED, **30** CONFIDENTIAL, **40** INTERNAL/PUBLIC (illustrative). To determine encryption compliance for the 20 RESTRICTED sets, inspect **actual artifacts/versions/key grants**, rather than inferring from the 90 labels.
 
-### 34.2. Số lượng backup không đồng nghĩa mức rủi ro
+### 34.2. Backup count does not equal risk level
 
-Một backup full DB có 500.000 records có thể ảnh hưởng hơn hàng nghìn small test fixtures. Nên phân nhóm theo **classification, categories, tenants, bytes, key grants, accessibility, age và copy locations**, không chỉ đếm số jobs/restore points.
+One full-DB backup with 500,000 records can have far greater impact than thousands of small test fixtures. Group by **classification, categories, tenants, bytes, key grants, accessibility, age, and copy locations**, not just job/restore-point counts.
 
-### 34.3. Khi so sánh RPO/RTO
+### 34.3. When comparing RPO/RTO
 
-Đừng lấy khả năng khôi phục nhanh của RESTRICTED backup làm chứng minh privacy. Dashboard nên có **recovery posture** và **data protection posture** riêng; có thể cùng màu trạng thái tổng hợp chỉ khi từng điều kiện quan trọng đã kiểm chứng.
+Do not use fast recovery of a RESTRICTED backup as proof of privacy. Dashboards should track **recovery posture** and **data protection posture** separately; an aggregate green status is justified only when each critical condition has been verified.
 
-## 35. Governance và quyền sở hữu Backup classification
+## 35. Governance and ownership of Backup classification
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 | --- | --- |
 | **Business/Product owner** | Criticality, RPO/RTO, approved recovery purpose |
-| **Data owner** | Source classification/category, phạm vi backup và xử lý exceptions |
-| **Data steward** | Inventory/lineage, provenance và reclassification |
+| **Data owner** | Source classification/category, backup scope, and exception handling |
+| **Data steward** | Inventory/lineage, provenance, and reclassification |
 | **Security architect/DLP owner** | Threat model, label inheritance, key/copy policy |
-| **IAM/KMS owner** | Decrypt grants, key version recovery và retirement |
-| **Backup/Storage team** | Artifact/chain inventory, lock, replication, lifecycle |
+| **IAM/KMS owner** | Decrypt grants, key version recovery, and retirement |
+| **Backup/Storage team** | Artifact/chain inventory, locks, replication, lifecycle |
 | **DBA/Application team** | Consistent backups, schemas, data contracts, restore validation |
-| **SRE/Disaster Recovery** | Recovery drills, cutover, RPO/RTO và isolated target |
-| **Privacy/Legal/Records** | Retention/hold/erasure, placement và external processors |
-| **Cloud/Network team** | Cross-account/region access và storage isolation |
+| **SRE/Disaster Recovery** | Recovery drills, cutover, RPO/RTO, and isolated targets |
+| **Privacy/Legal/Records** | Retention/hold/erasure, placement, and external processors |
+| **Cloud/Network team** | Cross-account/region access and storage isolation |
 | **Data/AI teams** | Derived copies, vector/search backups, raw training/test misuse |
-| **Partner/Provider owner** | SaaS contract, tenant, location và deletion evidence |
+| **Partner/Provider owner** | SaaS contract, tenant, location, and deletion evidence |
 | **Incident Response** | Ransomware/backup exfiltration, containment, preservation |
-| **Control assessor** | Evidence, UNKNOWN classification, remediation và drift |
+| **Control assessor** | Evidence, UNKNOWN classification, remediation, and drift |
 
-### 35.1. Approval theo hành động
+### 35.1. Action-based approval
 
-Có quyền **start backup** không tự có quyền **download/export/restore raw data**. Có quyền chỉnh cloud config không tự có quyền **hạ nhãn, tắt retention lock hoặc hủy old KEK**. Các action nhạy cảm cần **scope, approver, identity, reason, time và audit** phù hợp.
+Having permission to **start a backup** does not grant permission to **download/export/restore raw data**. Having permission to edit cloud config does not grant permission to **downgrade labels, disable retention locks, or destroy old KEKs**. Sensitive actions require appropriate **scope, approver, identity, reason, duration, and audit**.
 
 ### 35.2. Review triggers
 
-Rà soát khi thêm **data category, field PII, tenant, database, object storage, encryption key, restore region, SaaS processor, dedup algorithm, backup format, new volume, cache/AI index, retention/hold rule**; hoặc có incident, restore failure, drift và orphan copies.
+Review whenever adding a **data category, PII field, tenant, database, object storage, encryption key, restore region, SaaS processor, dedup algorithm, backup format, new volume, cache/AI index, or retention/hold rule**; or upon incidents, restore failures, drift, and orphan copies.
 
-### 35.3. Exception có thời hạn và owner
+### 35.3. Time-bound, owned exceptions
 
-Backup legacy có thể thiếu column-level classification hoặc giữ immutable archive trộn nhiều data classes. Exception phải chỉ rõ **backup set IDs/versions, categories, destination, missing evidence, protective controls, owner, deadline và remediation**, không trở thành tuyên bố compliant.
+Legacy backups may lack column-level classification or hold immutable archives mixing data classes. Exceptions must specify **backup set IDs/versions, categories, destination, missing evidence, protective controls, owner, deadline, and remediation**, never serving as a compliance claim.
 
-## 36. Case study: snapshot hỗn hợp được đánh nhãn quá thấp
+## 36. Case study: under-classified mixed snapshot
 
-**Bối cảnh:** một nền tảng thương mại có CustomerService, ShipmentService, Support, Billing, bucket lưu ảnh định danh, Kafka/DLQ, vector index cho AI Support và backup service. Đội SRE thực hiện **nightly full snapshot** của một VM database và một object storage bucket. Trong đó có:
+**Context:** A commerce platform runs CustomerService, ShipmentService, Support, Billing, an identity-image bucket, Kafka/DLQ, a vector index for AI Support, and a backup service. The SRE team runs a **nightly full snapshot** of a database VM and an object storage bucket. Contents include:
 
-- **Email/địa chỉ/số điện thoại khách** (CONFIDENTIAL/personal_contact).
-- **Ảnh giấy tờ, OCR và chứng cứ khiếu nại** (RESTRICTED/identity_document).
-- **Event logs với một số API credentials từng được ghi nhầm** (RESTRICTED/authentication_secret).
-- **Backup của Search/vector index**, có chunks liên kết tới source document.
-- **Hồ sơ giao dịch** có retention/hold riêng.
+- **Customer email/address/phone** (CONFIDENTIAL/personal_contact).
+- **ID images, OCR, and dispute evidence** (RESTRICTED/identity_document).
+- **Event logs containing some accidentally logged API credentials** (RESTRICTED/authentication_secret).
+- **Backups of the search/vector index**, holding chunks linked to source documents.
+- **Transaction records** with separate retention/holds.
 
-Một dashboard cloud hiển thị encryption enabled. Backup được gắn nhãn **INTERNAL** vì “chỉ SRE quản lý”. Backup job tự copy tới cross-region account dùng role chung với staging. Một developer dùng recovery point để tạo test DB; dữ liệu production tiếp tục tồn tại ở test. Khi khách gửi yêu cầu xóa, production source được xử lý nhưng backup từ trước ngày xóa vẫn có records. Hệ thống chưa có deletion ledger trong restore workflow; một lần DR drill khiến records đã xóa xuất hiện lại ở search.
+A cloud dashboard displays `encryption enabled`. Backups are labeled **INTERNAL** because "only SRE manages them". The backup job auto-copies to a cross-region account using a role shared with staging. A developer uses a recovery point to spin up a test DB; production data persists in test. When a customer requests deletion, the production source is processed, but pre-deletion backups still hold the records. The restore workflow lacks a deletion ledger; a DR drill causes deleted records to reappear in search.
 
-### 36.1. Phân tích nguyên nhân
+### 36.1. Root-cause analysis
 
-| Thành phần | Gap | Khắc phục |
+| Component | Gap | Remediation |
 | --- | --- | --- |
-| Snapshot labeling | Dựa vào người vận hành, không data source | Verified labels và actual content scope |
-| Mixed RESTRICTED/CONFIDENTIAL | Một role restore toàn bộ | Bảo vệ theo highest readable sensitivity hoặc tách domain |
-| Secrets trong logs | Backup lưu bản sao credentials | Source log minimization, secret revoke và clean backup strategy |
-| Shared staging key/grants | Key permission quá rộng | Independent IAM/KMS grant, scoped recovery roles |
-| Cross-region copy | Chưa có data placement approval | Recipient/region/contract registry |
-| Dev restore | Sao production thành test ngoài purpose | Synthetic fixtures, authorized exception và cleanup |
-| AI vector backup | Derived copies không có nhãn/lineage | Classify/index and source deletion propagation |
-| Erasure after snapshot | Restore tạo lại hồ sơ đã xóa | Current deletion/correction/ACL reconcile |
-| Retention lock | Giữ cả giấy tờ ngắn hạn quá lâu | Backup segmentation/approved lifecycle review |
-| Job success = compliance | Không kiểm recoverability và privacy | Isolated restore drill, actual-version evidence |
-| Dashboard encrypted | Không kiểm IAM/key grants | Key/version scope audits |
-| Missing copy inventory | Không thấy test copies và provider copies | Copy discovery/reconciliation |
+| Snapshot labeling | Relied on operator role, not data source | Verified labels and actual content scope |
+| Mixed RESTRICTED/CONFIDENTIAL | One role restores everything | Protect at highest readable sensitivity or split domains |
+| Secrets in logs | Backups hold copies of credentials | Source log minimization, secret revocation, and clean backup strategy |
+| Shared staging key/grants | Overly broad key permissions | Independent IAM/KMS grants, scoped recovery roles |
+| Cross-region copy | Lacks data placement approval | Recipient/region/contract registry |
+| Dev restore | Copying production to test outside purpose | Synthetic fixtures, authorized exceptions, and cleanup |
+| AI vector backup | Derived copies lack labels/lineage | Classify/index and source deletion propagation |
+| Erasure after snapshot | Restore recreates deleted records | Current deletion/correction/ACL reconciliation |
+| Retention lock | Retains short-lived IDs too long | Backup segmentation/approved lifecycle review |
+| Job success = compliance | Untested recoverability and privacy | Isolated restore drills, actual-version evidence |
+| Dashboard encrypted | Unchecked IAM/key grants | Key/version scope audits |
+| Missing copy inventory | Blind to test copies and provider copies | Copy discovery/reconciliation |
 
-### 36.2. Kế hoạch cải thiện theo giai đoạn
+### 36.2. Phased remediation plan
 
-1. **Containment:** hạn immediate unnecessary read/copy/restore grants của backup hiện có, không tự phá backup cần cho DR/hold.
-2. **Inventory:** liệt kê full/incremental, object versions, cross-region vault, staging, AI/search backup, logs và test restores.
-3. **Classification:** liên kết verified labels/categories với từng source, tính effective classification cho backup sets.
-4. **Segmentation assessment:** xem có thể tách evidence/credentials, database/contact data và tài sản cần giữ lâu theo storage/key/retention domain hay không.
-5. **Source minimization:** ngừng đưa secrets vào logs, raw contact không cần vào events, và test backup của dữ liệu production.
-6. **IAM/KMS review:** hạn quyền decrypt/copy/restore; xác minh independent grants và key versions.
-7. **Placement:** review approved cross-account/region và bên nhận.
-8. **Retention:** thiết kế class-specific schedules, hold và chain-aware expiration; công bố limitations cho immutable copies cũ.
-9. **Restore safeguards:** isolated restore, reapply current deletion/correction/ACL/labels, test search/RAG không hồi sinh.
-10. **Provider tests:** kiểm backup manifests và actual encryption versions, không chỉ default config.
-11. **Evidence/metrics:** các backup chưa xác minh phải ghi UNKNOWN với owner và deadline.
-12. **Rollout:** pilot trên representative restore sets, canary, DR tests; không làm mất khả năng khôi phục hoạt động hợp lệ.
+1. **Containment:** restrict immediate unnecessary read/copy/restore grants on existing backups without breaking backups needed for DR/holds.
+2. **Inventory:** enumerate full/incremental sets, object versions, cross-region vaults, staging, AI/search backups, logs, and test restores.
+3. **Classification:** bind verified source labels/categories to each source and compute effective classification for backup sets.
+4. **Segmentation assessment:** evaluate separating evidence/credentials, database/contact data, and long-retention assets by storage/key/retention domain.
+5. **Source minimization:** stop logging secrets, omit unnecessary raw contacts from events, and eliminate routine backups of production test copies.
+6. **IAM/KMS review:** restrict decrypt/copy/restore permissions; verify independent grants and key versions.
+7. **Placement:** review approved cross-account/region targets and recipients.
+8. **Retention:** design class-specific schedules, holds, and chain-aware expiration; declare limitations for old immutable copies.
+9. **Restore safeguards:** isolated restore, reapply current deletion/correction/ACL/labels, verify search/RAG do not resurrect data.
+10. **Provider tests:** verify backup manifests and actual encryption versions, not just default config.
+11. **Evidence/metrics:** mark unverified backups UNKNOWN with an owner and deadline.
+12. **Rollout:** pilot on representative restore sets, canary, DR tests; avoid disrupting legitimate operational recoverability.
 
-### 36.3. Không có một giải pháp cực đoan duy nhất
+### 36.3. No single extreme solution
 
-Xóa tất cả backup để “không còn PII” làm mất khả năng phục hồi và có thể phá nghĩa vụ giữ. Ngược lại giữ mọi snapshot mãi vì “ransomware” tạo retention overhang. Thiết kế tốt **chọn recovery scope, phân loại và phân tách nhãn, kiểm soát key/restore, giữ có căn cứ và disposition có evidence**.
+Deleting all backups to "have zero PII" destroys recoverability and can breach retention obligations. Conversely, keeping every snapshot forever for "ransomware" creates retention overhang. Good design **selects recovery scope, classifies and separates labels, controls keys/restores, retains with valid basis, and disposes with evidence**.
 
-### 36.4. Kết quả báo cáo phù hợp
+### 36.4. Appropriate reporting
 
-Có thể nói: “Các backup sets đã được lập danh mục và gắn verified classification theo source; các bản trộn RESTRICTED được bảo vệ ở domain tương ứng. Khôi phục chỉ qua isolated approval; dữ liệu bị xóa được reconcile trước khi phục vụ. Một số immutable recovery points còn tới hạn theo policy và được công bố là residual copies.” Không nên nói “đã xóa mọi byte” khi backup vẫn chứa lịch sử.
+One may state: "Backup sets have been cataloged and assigned source-verified classifications; sets mixing RESTRICTED data are protected in the corresponding domain. Restores proceed only through isolated approval; deleted data is reconciled prior to serving. Certain immutable recovery points remain until policy expiry and are declared as residual copies." Do not claim "all bytes deleted" while historical backups remain.
 
-## 37. Bài tập thực hành và đáp án định hướng
+## 37. Practical exercise and solution guide
 
-### 37.1. Đề bài
+### 37.1. Prompt
 
-Một công ty có sáu nguồn:
+A company has six sources:
 - **A:** Customer contact database — CONFIDENTIAL/personal_contact.
 - **B:** Identity-document bucket — RESTRICTED/identity_document.
-- **C:** Financial invoices — CONFIDENTIAL/financial_record với retention riêng.
-- **D:** Search/vector index chứa derived customer summaries — nhãn phải đánh giá theo nội dung thực.
-- **E:** Application logs có thông tin authentication secret vô tình — RESTRICTED/authentication_secret.
+- **C:** Financial invoices — CONFIDENTIAL/financial_record with separate retention.
+- **D:** Search/vector index containing derived customer summaries — label must be assessed from actual content.
+- **E:** Application logs accidentally containing authentication secrets — RESTRICTED/authentication_secret.
 - **F:** Public product catalog — PUBLIC/published.
 
-Backup pipeline gồm **full snapshots, incremental logs, cross-region replicas, immutable copy, deduplication repository và monthly restore test**. Một recovery role có decrypt trên mọi set; DR staging có network mở; nhãn của backup được lấy từ folder. Khi xóa hồ sơ khách, source purge chạy nhưng restore tháng sau làm khách xuất hiện lại trong cache. Backup vault đặt ở region khác chưa được duyệt; đội vận hành định hủy old KEK sau rotation.
+The backup pipeline includes **full snapshots, incremental logs, cross-region replicas, immutable copies, a deduplication repository, and monthly restore tests**. A single recovery role has decrypt access across all sets; DR staging has open networking; backup labels are taken from folder names. After deleting a customer record, source purge runs, yet next month's restore brings the customer back into cache. The backup vault is in an unapproved region; operations plans to destroy the old KEK after rotation.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Lập source→backup→copy data map cho A–F, kể cả các bản từ D/E.
-2. Xác định effective classification của **unsegmented full snapshot** chứa A+B+C+E và giải thích căn cứ.
-3. Nêu khi nào có thể gắn nhãn **per-compartment** thay vì nhãn chung; kiểm quyền KMS/restore.
-4. Phân biệt **RPO, RTO, confidentiality, integrity, residency và retention**.
-5. Lập metadata manifest có **backup ref, source refs, category, label version, tenant, key/version, region, copies, hold, expiry, evidence**.
-6. Thiết kế **backup create/copy/restore authorization** với least privilege.
-7. Nêu vì sao **encrypted=true** không đủ để cấp phép staging restore.
-8. Viết luồng **isolated restore và current deletion/ACL/label reconciliation** trước production cutover.
-9. Giải thích khi nào không được hủy old KEK, sự khác nhau giữa rotation và crypto-erasure.
-10. Đề xuất cách giảm **secret-in-logs** và unnecessary backup copies.
-11. Thiết kế retention của full/incremental/dedup artifacts có hold và chain dependencies.
-12. Viết tối thiểu 15 tests: drift, mixed labels, unknown archive, wrong region, IAM, key, restore, replay, immutability, PII logs.
-13. Đặt KPI về **classification coverage, KMS grants, unknown copies, restore correctness, retention và orphan backups**.
-14. Viết báo cáo chính xác khi backup chứa deleted records vẫn còn theo lịch.
+1. Build a source→backup→copy data map for A–F, including derivatives from D/E.
+2. Determine the effective classification of an **unsegmented full snapshot** containing A+B+C+E and explain why.
+3. State when **per-compartment** labeling can replace a single shared label; inspect KMS/restore permissions.
+4. Distinguish **RPO, RTO, confidentiality, integrity, residency, and retention**.
+5. Draft a metadata manifest containing **backup ref, source refs, category, label version, tenant, key/version, region, copies, hold, expiry, evidence**.
+6. Design **backup create/copy/restore authorization** with least privilege.
+7. Explain why **encrypted=true** is insufficient to permit a staging restore.
+8. Write the **isolated restore and current deletion/ACL/label reconciliation** flow prior to production cutover.
+9. Explain when the old KEK must not be destroyed, and the difference between rotation and crypto-erasure.
+10. Propose ways to reduce **secrets-in-logs** and unnecessary backup copies.
+11. Design retention for full/incremental/dedup artifacts with holds and chain dependencies.
+12. Write at least 15 tests covering drift, mixed labels, unknown archive, wrong region, IAM, keys, restore, replay, immutability, and PII logs.
+13. Define KPIs for **classification coverage, KMS grants, unknown copies, restore correctness, retention, and orphan backups**.
+14. Write an accurate status report when backups still retain deleted records per schedule.
 
-### 37.2. Đáp án định hướng
+### 37.2. Guided answers
 
-**Câu 1–3:** Full snapshot trộn A+B+C+E có thể đọc chung qua một role nên cần bảo vệ **ít nhất RESTRICTED**, với category tags personal_contact, identity_document, financial_record, authentication_secret. F có thể backup riêng. Nhãn per-compartment chỉ hợp lý nếu **content, IAM, keys, restore paths và lifecycle** thật sự tách biệt được, có evidence.
+**Questions 1–3:** A full snapshot mixing A+B+C+E can be jointly read through one role and must be protected at **least at RESTRICTED**, carrying category tags `personal_contact`, `identity_document`, `financial_record`, `authentication_secret`. F can be backed up separately. Per-compartment labeling is valid only if **content, IAM, keys, restore paths, and lifecycle** are genuinely segregated with evidence.
 
-**Câu 4–5:** RPO/RTO là mục tiêu phục hồi, không là confidentiality label. Manifest cần source/copy provenance và backup point version; không nhét raw customer identifiers vào object names hoặc audit metadata.
+**Questions 4–5:** RPO/RTO are recovery objectives, not confidentiality labels. The manifest requires source/copy provenance and backup point version; do not place raw customer identifiers in object names or audit metadata.
 
-**Câu 6–8:** Tách quyền tạo backup, copy, decrypt, restore và production release; staging restore dùng restricted isolated target, không cho raw data ra dev/AI. Reapply current deletion/correction/ACL/label ledger, check integrity, key versions và scope trước khi serve.
+**Questions 6–8:** Separate backup creation, copy, decrypt, restore, and production release permissions; staging restores use a restricted isolated target without exposing raw data to dev/AI. Reapply the current deletion/correction/ACL/label ledger, checking integrity, key versions, and scope before serving.
 
-**Câu 9–11:** Old KEK có thể vẫn cần để giải mã immutable backups; key destruction cần dependency/hold/recovery review. Không giữ logs chứa active secrets; revoke/rotate bị lộ khi cần, scrub ở nguồn, hạn copies. Retention phải biết chain/versions/dedup references và scoped holds.
+**Questions 9–11:** Old KEKs may still be required to decrypt immutable backups; key destruction needs dependency/hold/recovery review. Do not retain logs containing active secrets; revoke/rotate exposed ones as needed, scrub at source, and restrict copies. Retention must account for chains/versions/dedup references and scoped holds.
 
-**Câu 12–14:** Test wrong tenant, missing label, mixed snapshot, unsupported/UNSCANNABLE, wrong region, broad decrypt grants, cached deleted records, replay resurrect, restore old snapshot, key destroy, corrupted incremental, expired manifest, dedup references, logs/AI/traces, staging raw copy và provider acknowledgment. Dashboard ghi verified/unknown/pending riêng; old backups còn có căn cứ phải báo **protected historical copies pending policy expiry**, không khẳng định đã erasure hoàn toàn.
+**Questions 12–14:** Test wrong tenant, missing label, mixed snapshot, unsupported/UNSCANNABLE, wrong region, broad decrypt grants, cached deleted records, replay resurrection, old snapshot restore, key destruction, corrupted incremental, expired manifest, dedup references, logs/AI/traces, staging raw copy, and provider acknowledgment. Dashboards report verified/unknown/pending separately; justified old backups must be reported as **protected historical copies pending policy expiry**, rather than claiming complete erasure.
 
-## 38. Những hiểu lầm thường gặp
+## 38. Common misconceptions
 
-| Hiểu lầm | Vì sao sai | Cách sửa |
+| Misconception | Why it is wrong | Correction |
 | --- | --- | --- |
-| “Backup của hệ thống INTERNAL thì backup INTERNAL.” | Nội dung có thể RESTRICTED | Source-derived effective classification |
-| “Encrypted backup thì tự giảm một cấp nhãn.” | Người có key vẫn đọc raw | Giữ nhãn và xét KMS/IAM |
-| “Chỉ SRE dùng nên không có PII.” | Người quản trị không quyết định content | Data categories + owner |
-| “Data catalog có nhãn là đã đủ.” | Snapshot có hidden/deleted/log data ngoài catalog | Actual scope/manifest/inspection |
-| “Một folder = một compartment.” | Shared role/key vẫn đọc tất cả | Independence evidence |
-| “Backup job PASS là restore PASS.” | Có thể thiếu chain/key/consistency | Restore drill |
-| “RPO ngắn nghĩa dữ liệu nhạy cảm cao.” | Availability khác confidentiality | Multi-dimensional classifications |
-| “RESTRICTED phải giữ lâu nhất.” | Retention theo purpose/record class | Separate retention rules |
-| “Version mới đã mã hóa; bản cũ cũng đạt.” | Old versions có config khác | Actual object-version checks |
-| “Key alias riêng là quyền riêng.” | Grants có thể vẫn wildcard | KMS policy review |
-| “Rotate key nghĩa đã xóa old data.” | Old copies cần old key | Key dependencies, erasure conditions |
-| “Một key hủy là xóa một hồ sơ.” | Shared key có nhiều records | Key granularity và plaintext inventory |
-| “Immutable backup an toàn tuyệt đối.” | Có thể chứa mã độc/PII quá hạn | Isolated validation, retention review |
-| “Air-gapped backup không cần classification.” | Khi restore vẫn lộ dữ liệu | Access/transport/key controls |
-| “Replica luôn là independent backup.” | Có thể đồng bộ xóa nhầm | Recovery-point/immutability testing |
-| “Soft delete source đã xóa backup.” | Recovery points lịch sử còn record | Restore erasure ledger + lifecycle |
-| “URL hết hạn nghĩa backup đã xóa.” | Object còn tồn tại | Object version disposition |
-| “Delete marker xóa mọi version.” | Noncurrent versions vẫn có thể còn | Version inventory |
-| “Xóa manifest là xóa dedup blocks.” | Shared chunks còn referenced | Chain/GC evidence |
-| “Restore để test không phải tạo data copy.” | Staging có raw PII và logs | New-copy governance/cleanup |
-| “AI embeddings chắc không có PII.” | Có thể linkable và chứa metadata | Derived classification và deletion |
-| “Scanner thấy 0 match nghĩa sạch.” | OCR/parser/encryption limitations | Multi-signal evidence/UNKNOWN |
-| “SaaS được duyệt là mọi tenant được phép.” | Workspace/purpose khác | Recipient/tenant approval |
-| “Provider ACK nghĩa đã xóa.” | Có thể chỉ nhận request | Verified disposition state |
-| “Mọi backup cùng retention cho tiện.” | Copy trộn purposes/holds | Granular scheduling/segmentation |
-| “Chỉ backup production DB là đủ inventory.” | Logs, search, vector, SaaS đều có backup | Copy graph |
-| “Bản restore giữ ACL trong snapshot là chính xác.” | User/quyền/deletion có thể đổi | Current policy reconciliation |
-| “Một KPI 100% từ các bản đã scan đủ.” | Unknown copies bị loại khỏi mẫu số | Full inventory with unknowns |
-| “Policy YAML tức là mọi backup compliant.” | Cấu hình/runtime/historical versions có thể lệch | Adapter + runtime readback/evidence |
+| "Backup of an INTERNAL system is INTERNAL." | Content may be RESTRICTED | Source-derived effective classification |
+| "Encrypted backups automatically drop one label tier." | Key holders still read raw data | Keep label and evaluate KMS/IAM |
+| "Only SREs use it so there is no PII." | Administrator role does not dictate content | Data categories + owner |
+| "Catalog labels alone are enough." | Snapshots hold hidden/deleted/log data outside catalog | Actual scope/manifest/inspection |
+| "One folder = one compartment." | Shared roles/keys still read everything | Independence evidence |
+| "Backup job PASS means restore PASS." | Chains/keys/consistency may be broken | Restore drill |
+| "Short RPO means high sensitivity." | Availability differs from confidentiality | Multi-dimensional classifications |
+| "RESTRICTED must be kept longest." | Retention follows purpose/record class | Separate retention rules |
+| "New version encrypted means old versions comply." | Old versions may have different configs | Actual object-version checks |
+| "Separate key alias means separate permissions." | Grants may still be wildcarded | KMS policy review |
+| "Rotating a key deletes old data." | Old copies need old keys | Key dependencies, erasure conditions |
+| "Destroying one key deletes one record." | Shared keys cover many records | Key granularity and plaintext inventory |
+| "Immutable backups are completely safe." | Can hold malware or overdue PII | Isolated validation, retention review |
+| "Air-gapped backups need no classification." | Restoration still exposes data | Access/transport/key controls |
+| "Replicas are always independent backups." | Can propagate accidental deletions | Recovery-point/immutability testing |
+| "Source soft delete deleted the backup." | Historical recovery points still hold records | Restore erasure ledger + lifecycle |
+| "Expired URL means backup deleted." | Underlying object remains | Object version disposition |
+| "Delete marker removes all versions." | Noncurrent versions can remain | Version inventory |
+| "Deleting a manifest deletes dedup blocks." | Shared chunks remain referenced | Chain/GC evidence |
+| "Test restore does not create a data copy." | Staging holds raw PII and logs | New-copy governance/cleanup |
+| "AI embeddings surely contain no PII." | Can be linkable and hold metadata | Derived classification and deletion |
+| "Scanner finds 0 matches means clean." | OCR/parser/encryption limits | Multi-signal evidence/UNKNOWN |
+| "Approved SaaS means any tenant is permitted." | Workspaces/purposes differ | Recipient/tenant approval |
+| "Provider ACK means deleted." | May mean request received only | Verified disposition state |
+| "Give all backups the same retention for convenience." | Copies mix purposes/holds | Granular scheduling/segmentation |
+| "Inventorying only production DB backups suffices." | Logs, search, vector, SaaS all have backups | Copy graph |
+| "Restored snapshot preserves accurate ACLs." | Users/permissions/deletions may have changed | Current policy reconciliation |
+| "100% KPI from scanned copies suffices." | Unknown copies dropped from denominator | Full inventory with unknowns |
+| "Policy YAML means all backups are compliant." | Config/runtime/historical versions can drift | Adapter + runtime readback/evidence |
 
-## 39. Checklist triển khai Backup classification
+## 39. Backup classification implementation checklist
 
-- [ ] Mỗi backup source có **owner, steward, verified label/category, purpose và record class**.
-- [ ] Backup được quản lý như **data asset riêng**, không chỉ cron job.
-- [ ] Inventory phân biệt **full/incremental/WAL/object versions/VM snapshot/SaaS copy/restore tests**.
-- [ ] Có source→artifact→chain→copy→restore→derived lineage.
-- [ ] Effective backup label phản ánh **nội dung thật tại recovery point**, không tên folder.
-- [ ] Mọi backup **UNKNOWN/UNSCANNABLE** có bảo vệ tạm và owner review.
-- [ ] Mixed-class unsegmented backup được bảo vệ theo highest readable sensitivity.
-- [ ] Nếu phân loại granular, có bằng chứng **IAM/key/restore/content/retention segmentation**.
-- [ ] Category tags riêng không bị mất khi chỉ giữ một nhãn tổng hợp.
-- [ ] Tenant scope và mixed-tenant blast radius được kiểm chứng.
-- [ ] Phân biệt **confidentiality, integrity, availability, residency, purpose và retention**.
-- [ ] RPO/RTO theo nghiệp vụ, không suy từ mức RESTRICTED.
-- [ ] Các storage domain, region/account/processor được duyệt theo nguồn và bản sao.
-- [ ] Copy cross-region/cross-account có revalidation của recipient, key và label.
-- [ ] Không tự coi secondary replica là independent recovery point.
-- [ ] Actual encryption at-rest và in-transit được kiểm chứng theo **artifact/version**.
-- [ ] Key/DEK/KEK versions, wrapping dependencies và grants được inventory.
-- [ ] KMS/restore roles không có quyền decrypt wildcard ngoài scope.
-- [ ] Tách quyền create, list, read, copy, restore, delete và change retention.
-- [ ] Break-glass có thời hạn, reason, approval và post-review.
-- [ ] Immutability/air-gap chống ransomware theo capability thật; không gọi là xóa/privacy.
-- [ ] Retention của backup có purpose, anchor, version, hold và chain dependencies.
-- [ ] Multi-purpose datasets có kế hoạch tách backup sets để giảm over-retention.
-- [ ] Legal hold có phạm vi, reviewer, key preservation và action sau release.
-- [ ] Xóa source không tự được ghi là backup đã xóa.
-- [ ] Object version/delete marker/dedup references có disposition semantics rõ.
-- [ ] Deletion/correction/ACL/label ledger luôn áp cho restored copies trước serve.
-- [ ] Restore vào **isolated authorized environment**, không đưa raw production sang dev mặc định.
-- [ ] Restore test kiểm integrity, chain completeness, key continuity và application consistency.
-- [ ] Test quyền, privacy, residency, malware và deletion propagation sau restore.
-- [ ] Source/backup label changes kích hoạt reclassification old/new artifacts theo nội dung.
-- [ ] Logs, alerts, manifests và key metadata không lộ raw PII/secret.
-- [ ] Scanner có parser/resource limits, isolated environment và false-negative handling.
-- [ ] Backup unscannable không được tính vào clean/verified labels.
-- [ ] AI/RAG, search, observability, analytics và SaaS backups nằm trong copy inventory.
-- [ ] Test/staging chủ yếu dùng synthetic, production exception có owner/TTL/cleanup.
-- [ ] Restore tạo mới DB/cache/index/temp được đăng ký, có retention và deletion.
-- [ ] Old KEK retirement yêu cầu verified dependency review và DR results.
-- [ ] Provider confirmation khác nhận request/ACK; chưa chắc mọi bytes đã disposition.
-- [ ] Metrics có mẫu số đủ **known, UNKNOWN, expired, orphan, vendor và historical copies**.
-- [ ] Không gọi kết quả backup job là verification toàn diện.
-- [ ] Positive tests chứng minh recoverability và legitimate business continuity.
-- [ ] Negative tests bao phủ wrong label, mixed tenant, IAM/KMS, region, replay, erasure và immutable backup.
-- [ ] Exceptions time-bound, scope hẹp và remediation có trách nhiệm.
-- [ ] Báo cáo tách POLICY_APPROVED, ACTUAL_CONTROLS_VERIFIED, RESTORE_TESTED, DISPOSITION_VERIFIED.
-- [ ] Data owner, Security, Privacy/Records và SRE cùng review khi thêm data/category/storage/provider.
-- [ ] Khi chưa thể xác minh, báo **UNKNOWN hoặc residual copy**, không tự tuyên bố đạt.
+- [ ] Every backup source has an **owner, steward, verified label/category, purpose, and record class**.
+- [ ] Backups are governed as **distinct data assets**, not merely cron jobs.
+- [ ] Inventory distinguishes **full/incremental/WAL/object versions/VM snapshots/SaaS copies/restore tests**.
+- [ ] Lineage covers source→artifact→chain→copy→restore→derived.
+- [ ] Effective backup labels reflect **actual content at the recovery point**, not folder names.
+- [ ] All **UNKNOWN/UNSCANNABLE** backups have temporary protection and owner review.
+- [ ] Mixed-class unsegmented backups are protected at highest readable sensitivity.
+- [ ] If granularly classified, **IAM/key/restore/content/retention segmentation** evidence exists.
+- [ ] Individual category tags are preserved rather than lost under one summary label.
+- [ ] Tenant scope and mixed-tenant blast radius are verified.
+- [ ] **Confidentiality, integrity, availability, residency, purpose, and retention** are distinguished.
+- [ ] RPO/RTO follow business need, not inferred from RESTRICTED level.
+- [ ] Storage domains, regions/accounts/processors are approved for source and copies.
+- [ ] Cross-region/cross-account copies revalidate recipient, keys, and labels.
+- [ ] Secondary replicas are not assumed to be independent recovery points.
+- [ ] Actual encryption at rest and in transit is verified per **artifact/version**.
+- [ ] Key/DEK/KEK versions, wrapping dependencies, and grants are inventoried.
+- [ ] KMS/restore roles lack out-of-scope wildcard decrypt permissions.
+- [ ] Create, list, read, copy, restore, delete, and retention-change permissions are separated.
+- [ ] Break-glass access is time-bounded, justified, approved, and post-reviewed.
+- [ ] Immutability/air-gapping resists ransomware per real capability; never called deletion/privacy.
+- [ ] Backup retention specifies purpose, anchor, version, holds, and chain dependencies.
+- [ ] Multi-purpose datasets have plans to split backup sets to reduce over-retention.
+- [ ] Legal holds specify scope, reviewer, key preservation, and post-release action.
+- [ ] Source deletion is never recorded as backup deletion.
+- [ ] Object versions/delete markers/dedup references have explicit disposition semantics.
+- [ ] Current deletion/correction/ACL/label ledger always applies to restored copies before serving.
+- [ ] Restores target an **isolated authorized environment**, not default raw production into dev.
+- [ ] Restore tests verify integrity, chain completeness, key continuity, and application consistency.
+- [ ] Permissions, privacy, residency, malware, and deletion propagation are tested post-restore.
+- [ ] Source/backup label changes trigger content-based reclassification of old/new artifacts.
+- [ ] Logs, alerts, manifests, and key metadata do not expose raw PII/secrets.
+- [ ] Scanners enforce parser/resource limits, isolated environments, and false-negative handling.
+- [ ] Unscannable backups are excluded from clean/verified label counts.
+- [ ] AI/RAG, search, observability, analytics, and SaaS backups are in the copy inventory.
+- [ ] Test/staging prioritizes synthetic data; production exceptions have owner/TTL/cleanup.
+- [ ] Newly created restore DBs/caches/indexes/temps are registered with retention and deletion.
+- [ ] Old KEK retirement requires verified dependency review and DR results.
+- [ ] Provider confirmation is distinguished from request receipt/ACK; bytes may not be disposed.
+- [ ] Metrics include full denominators covering **known, UNKNOWN, expired, orphan, vendor, and historical copies**.
+- [ ] Backup job results are never treated as comprehensive verification.
+- [ ] Positive tests prove recoverability and legitimate business continuity.
+- [ ] Negative tests cover wrong labels, mixed tenants, IAM/KMS, regions, replay, erasure, and immutable backups.
+- [ ] Exceptions are time-bound, narrowly scoped, and have accountable remediation.
+- [ ] Reporting separates POLICY_APPROVED, ACTUAL_CONTROLS_VERIFIED, RESTORE_TESTED, DISPOSITION_VERIFIED.
+- [ ] Data owner, Security, Privacy/Records, and SRE jointly review when adding data/categories/storage/providers.
+- [ ] When unverifiable, report **UNKNOWN or residual copy**, never claiming compliance.
 
-## 40. Tổng kết: phân loại backup để bảo vệ cả những bản chưa bao giờ được mở
+## 40. Summary: classify backups to protect even copies never opened
 
-Một backup có thể ít được truy cập nhưng lại chứa **phạm vi dữ liệu rộng nhất, nhiều tenant nhất, lịch sử dài nhất và quyền khôi phục mạnh nhất** của hệ thống. Vì vậy, Backup classification phải xuất phát từ **dữ liệu thực sự nằm trong recovery point và những nguồn/versions tạo nên nó**, rồi dẫn tới **storage placement, IAM, KMS, key lifetime, retention, immutability, restore workflow và deletion assurance**.
+A backup may be rarely accessed yet contain the system's **broadest data scope, most tenants, longest history, and strongest recovery privileges**. Backup classification must therefore originate from the **actual data inside the recovery point and the sources/versions creating it**, driving **storage placement, IAM, KMS, key lifetime, retention, immutability, restore workflows, and deletion assurance**.
 
-Thiết kế đúng không chỉ gắn nhãn RESTRICTED lên một file snapshot. Nó còn phải biết **ai có thể giải mã/copy/restore**, những bản sao ở **region, vault, SaaS, immutable archive và test environment** nào, và cách bảo đảm **record đã xóa, sai hoặc đổi quyền không được phục hồi vào trạng thái sử dụng trái policy**. Nhiệm vụ của người thiết kế là cân bằng **khả năng phục hồi có căn cứ** với **nguyên tắc lưu tối thiểu và kết thúc vòng đời**, không tối ưu một chiều bằng cách giữ tất cả hoặc xóa tất cả.
+Proper design does more than stick a RESTRICTED tag onto a snapshot file. It tracks **who can decrypt/copy/restore**, which copies exist across **regions, vaults, SaaS, immutable archives, and test environments**, and how to ensure **deleted, corrected, or permission-changed records are not restored into unauthorized use**. The designer's task is to balance **justified recoverability** with **minimization and end-of-lifecycle principles**, avoiding one-sided optimization that keeps everything or deletes everything.
 
-**Ghi nhớ:** **Backup đã mã hóa vẫn giữ phân loại theo nội dung nhạy cảm của nó.** Với snapshot trộn nhiều dữ liệu, hãy **bảo vệ theo mức nhạy cảm cao nhất có thể đọc chung**, trừ khi sự phân tách theo content/IAM/keys/restore/lifecycle được kiểm chứng. **RPO/RTO, retention, legal hold, encryption và classification là các quyết định khác nhau.** Restore phải diễn ra trong môi trường có quyền và **tái áp deletion/correction/ACL/label hiện hành trước khi phục vụ**. Chỉ khẳng định một backup được bảo vệ hoặc đã disposition trong **phạm vi có bằng chứng thực tế**, không suy từ folder name, policy file, job success hay cờ encrypted=true.
-
-
+**Remember:** **Encrypted backups retain classification according to their sensitive content.** For snapshots mixing multiple datasets, **protect at the highest jointly readable sensitivity**, unless content/IAM/key/restore/lifecycle separation is verified. **RPO/RTO, retention, legal hold, encryption, and classification are distinct decisions.** Restores must occur in an authorized environment and **reapply current deletion/correction/ACL/labels prior to serving**. Assert a backup is protected or disposed of only within the **scope backed by actual evidence**, never inferring from folder names, policy files, job success, or an `encrypted=true` flag.

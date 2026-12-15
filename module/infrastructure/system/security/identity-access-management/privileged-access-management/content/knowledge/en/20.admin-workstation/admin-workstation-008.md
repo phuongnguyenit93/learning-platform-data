@@ -1,227 +1,227 @@
-# Screen capture control trên máy trạm quản trị đặc quyền
+# Screen Capture Control on Privileged Admin Workstations
 
-## 1. Screen capture control là gì?
+## 1. What is screen capture control?
 
-**Screen capture control** là tập biện pháp quản lý việc nội dung hiển thị bị chuyển thành ảnh, video hoặc luồng chia sẻ màn hình. Trong môi trường PAM, nội dung đó có thể xuất hiện trong SSH client, desktop quản trị, trình duyệt, công cụ database hoặc ứng dụng quản trị cục bộ trên PAW.
+**Screen capture control** is the set of measures managing how displayed content is turned into images, video, or screen-sharing streams. In a PAM environment, that content may appear in an SSH client, administrative desktop, browser, database tool, or local administrative application on the PAW.
 
-Mục tiêu có thể gồm:
+Objectives may include:
 
-- Giảm khả năng người dùng tạo bản sao ngoài luồng của dữ liệu nhạy cảm.
-- Hạn chế công cụ hoặc tiến trình không được phép ghi lại màn hình.
-- Kiểm soát việc chia sẻ nội dung phiên cho bên khác.
-- Tạo dấu nhận diện phù hợp khi nội dung được hiển thị hoặc xuất có phép.
-- Giữ recording kiểm toán trong một kho được quản lý.
-- Cung cấp đường lấy bằng chứng chẩn đoán mà không phát tán dữ liệu thừa.
+- Reducing the ability of users to create out-of-band copies of sensitive data.
+- Restricting unauthorized tools or processes from recording the screen.
+- Controlling sharing of session content with other parties.
+- Generating appropriate identifying marks when content is displayed or exported with permission.
+- Keeping audit recordings inside a managed repository.
+- Providing a path to gather diagnostic evidence without spreading extraneous data.
 
-Một chức năng chặn screenshot không tự ngăn mọi cách ghi lại thông tin. Nội dung mà con người có thể nhìn thấy vẫn có thể bị chụp bằng thiết bị bên ngoài hoặc được ghi nhớ, chép lại.
+A screenshot-blocking feature does not automatically prevent all ways of recording information. Content visible to a human can still be photographed by an external device or memorized and transcribed.
 
-Do đó, cần thiết kế theo phạm vi có thể thực thi và kiểm chứng, không dùng một nhãn “anti-screenshot” để khẳng định dữ liệu không thể rời môi trường quản trị.
+Therefore, designs must reflect what is actually enforceable and verifiable, rather than using an “anti-screenshot” label to assert data cannot leave the administrative environment.
 
-## 2. Những hình thức ghi lại màn hình cần phân biệt
+## 2. Forms of screen recording to distinguish
 
-| Hình thức | Nguồn tạo bản sao | Điều cần quản lý |
+| Form | Source creating the copy | What needs management |
 |---|---|---|
-| Ảnh chụp một cửa sổ | Ứng dụng hoặc chức năng OS | Nội dung, nơi lưu và quyền sử dụng |
-| Ảnh toàn màn hình | Chức năng hệ thống hoặc công cụ khác | Nhiều cửa sổ, nhiều màn hình và dữ liệu ngoài phiên |
-| Video màn hình | Công cụ ghi hình | Luồng dữ liệu liên tục và storage |
-| Chia sẻ trong cuộc họp | Ứng dụng hội nghị | Người xem, khả năng ghi lại và phạm vi chia sẻ |
-| Hỗ trợ từ xa | Công cụ điều khiển endpoint | Quyền xem, thao tác và lưu bản ghi |
-| Capture tại host hoặc nền tảng ảo hóa | Thành phần ngoài guest | Ranh giới mà guest không tự kiểm soát được |
-| Ảnh hoặc video bằng camera ngoài | Thiết bị độc lập | Ngoài phạm vi của kiểm soát screenshot trên OS |
-| Recording PAM | Gateway, proxy hoặc thành phần ghi nhận được thiết kế | Mục đích bằng chứng, quyền xem và vòng đời dữ liệu |
+| Single-window capture | Application or OS feature | Content, storage location, and usage rights |
+| Full-screen capture | System feature or another tool | Multiple windows, multiple monitors, and off-session data |
+| Screen video | Recording tool | Continuous data stream and storage |
+| Sharing in meetings | Conferencing application | Viewers, recording capability, and sharing scope |
+| Remote support | Endpoint control tool | Viewing, control, and recording retention permissions |
+| Capture at host or virtualization platform | Component outside guest | Boundary the guest cannot control on its own |
+| Photo or video via external camera | Independent device | Outside the scope of OS screenshot controls |
+| PAM recording | Designed gateway, proxy, or recording component | Evidentiary purpose, viewing rights, and data lifecycle |
 
-Ngoài ảnh chính, nội dung có thể xuất hiện trong preview, thumbnail, màn hình chuyển ứng dụng hoặc dữ liệu hỗ trợ. Khả năng kiểm soát những bề mặt đó phụ thuộc ứng dụng, OS và display stack.
+Beyond primary images, content can appear in previews, thumbnails, app-switcher screens, or assistive data. Control over those surfaces depends on the application, OS, and display stack.
 
-Trước khi đặt policy, phải biết mình đang kiểm soát hình thức nào và ở đâu.
+Before setting policy, know which form is being controlled and where.
 
-## 3. Phân biệt chặn capture với recording kiểm toán
+## 3. Distinguishing capture blocking from audit recording
 
-### 3.1. Hai mục đích khác nhau
+### 3.1. Two distinct purposes
 
-Chặn capture thường nhằm giảm bản sao do người dùng hoặc công cụ ngoài luồng tạo ra. Recording PAM nhằm tạo bằng chứng hoạt động qua một cơ chế đã được quản lý.
+Capture blocking generally aims to reduce copies made by users or out-of-band tools. PAM recording aims to create activity evidence through a managed mechanism.
 
-Một thiết kế có thể đồng thời yêu cầu:
+A design may simultaneously require:
 
 ~~~text
-Không cho công cụ thông thường chụp nội dung phiên.
-Vẫn ghi nhận phiên qua đường kiểm toán được phép.
-Chỉ cho người có thẩm quyền truy xuất recording.
+Do not allow ordinary tools to capture session content.
+Still record the session via an authorized audit path.
+Allow only authorized parties to retrieve recordings.
 ~~~
 
-Ba yêu cầu này phải được kiểm chứng riêng.
+These three requirements must be verified separately.
 
-### 3.2. Vị trí ghi nhận có ý nghĩa
+### 3.2. Recording location matters
 
-Recording có thể lấy dữ liệu tại gateway, phía server, endpoint hoặc một thành phần khác. Một cơ chế bảo vệ capture có thể làm đường ghi nhận cùng dùng bề mặt đó nhận nội dung trống, trong khi đường khác vẫn nhìn thấy.
+Recording may capture data at the gateway, server side, endpoint, or another component. A capture-protection mechanism may cause a recording path using that same surface to receive blank content while another path still sees it.
 
-Ngược lại, watermark phủ ở client có thể xuất hiện trong screenshot tại client nhưng không nằm trong recording lấy trước điểm phủ đó.
+Conversely, a client-side watermark overlay may appear in a client screenshot yet be absent from a recording captured upstream of that overlay point.
 
-Không mặc định recording luôn được miễn trừ, luôn đầy đủ hoặc luôn có watermark. Phải xác định vị trí tạo dữ liệu và kiểm tra kết quả thật.
+Do not assume recordings are always exempt, always complete, or always watermarked. Determine where data is captured and verify the real result.
 
-### 3.3. Recording cũng chứa dữ liệu nhạy cảm
+### 3.3. Recordings also contain sensitive data
 
-Nếu màn hình có secret hoặc thông tin khách hàng, recording có thể lưu lại chúng. Việc dữ liệu nằm trong kho kiểm toán không làm mất nhu cầu giới hạn người xem, tải xuống và lưu giữ.
+If the screen contains secrets or customer data, recordings may capture them. Data residing in an audit store does not remove the need to restrict viewers, downloads, and retention.
 
-Cần quản lý quyền đối với bản ghi, nguồn phát hành liên kết, bản sao hỗ trợ và bản đã được che dữ liệu. Đường kiểm toán không nên trở thành một kênh lấy secret dễ dàng hơn đường phiên.
+Permissions for recordings, link-sharing sources, support copies, and redacted copies must be managed. The audit path should not become an easier channel to extract secrets than the session path itself.
 
-## 4. Mô hình đe dọa và ranh giới thực thi
+## 4. Threat model and enforcement boundaries
 
-Các tình huống có thể cần giải quyết gồm:
+Scenarios that may need addressing include:
 
-- Người dùng vô tình đính kèm screenshot chứa dữ liệu thật vào ticket.
-- Người dùng chia sẻ toàn bộ màn hình trong một cuộc họp không phù hợp.
-- Một tiến trình trên endpoint ghi lại nội dung phiên.
-- Một bên hỗ trợ có quyền xem hoặc điều khiển PAW quá rộng.
-- Dữ liệu chẩn đoán được lưu ở thư mục tự đồng bộ.
-- Nội dung được capture ở host của VM hoặc ở client của remote desktop.
-- Một người dùng có chủ đích tạo bản sao ngoài quy trình.
+- A user accidentally attaching a screenshot containing real data to a ticket.
+- A user sharing the entire screen in an inappropriate meeting.
+- A process on the endpoint recording session contents.
+- A support party having overly broad PAW viewing or control rights.
+- Diagnostic data saved to an auto-syncing folder.
+- Content captured on the VM host or on the remote desktop client.
+- A user intentionally creating copies outside the process.
 
-Mức kiểm soát phụ thuộc thành phần có thẩm quyền với bề mặt hiển thị. Ví dụ:
+Control effectiveness depends on the component with authority over the display surface. For example:
 
-- Ứng dụng có thể đánh dấu nội dung theo khả năng nền tảng.
-- OS hoặc agent có thể áp dụng policy cho một số đường capture.
-- Gateway có thể kiểm soát nội dung và chức năng trong phiên được môi giới.
-- Tổ chức có thể quản lý công cụ hội nghị hoặc hỗ trợ từ xa.
-- Guest không tự bảo vệ được mọi hoạt động của host đang điều khiển nó.
-- Website không tự kiểm soát được mọi công cụ của OS chỉ bằng JavaScript.
+- Applications can flag content per platform capabilities.
+- The OS or an agent can apply policy to certain capture paths.
+- Gateways can control content and features within brokered sessions.
+- Organizations can manage conferencing or remote-support tools.
+- A guest cannot protect itself against all actions of the host controlling it.
+- A website cannot control all OS tools using JavaScript alone.
 
-Người dùng có quyền quản trị cao trên endpoint hoặc thành phần bị kiểm soát có thể làm suy giảm một số cơ chế. Vì vậy, least privilege trên PAW và bảo vệ chuỗi quản lý vẫn cần thiết.
+Users with high administrative privileges on the endpoint or controlled component can weaken several mechanisms. Thus, least privilege on the PAW and protection of the management chain remain necessary.
 
-## 5. Các lớp kiểm soát bổ sung cho nhau
+## 5. Complementary control layers
 
-### 5.1. Giảm nội dung nhạy cảm trước khi hiển thị
+### 5.1. Reduce sensitive content before display
 
-Dữ liệu chưa được đưa tới màn hình sẽ ít phụ thuộc hơn vào việc chặn capture.
+Data never sent to the screen relies less on capture blocking.
 
-Các lựa chọn theo nhu cầu và khả năng gồm:
+Options per need and capability include:
 
-- Không hiển thị secret nếu gateway có thể sử dụng thay người dùng.
-- Chỉ cấp role và tập dữ liệu cần cho tác vụ.
-- Dùng dữ liệu chẩn đoán đã được giảm thiểu.
-- Che trường nhạy cảm ở nguồn trước khi render.
-- Không đưa token hoặc mật khẩu vào command output không cần thiết.
-- Hạn chế khả năng mở tùy ý dữ liệu nhạy cảm ngoài công việc.
+- Do not display secrets if the gateway can use them on the user's behalf.
+- Grant only the role and dataset required for the task.
+- Use minimized diagnostic data.
+- Mask sensitive fields at the source before rendering.
+- Avoid putting tokens or passwords into unnecessary command output.
+- Limit arbitrary opening of sensitive data outside the task.
 
-Che một trường trong giao diện không tự chặn quyền đọc dữ liệu qua API hoặc công cụ khác. Cần đánh giá quyền thực tế và các đường xuất.
+Masking a field in the UI does not automatically block reading data via APIs or other tools. Actual permissions and export paths must be evaluated.
 
-### 5.2. Hạn chế capture tại ứng dụng hoặc OS
+### 5.2. Restrict capture at application or OS level
 
-Một số nền tảng có cơ chế để ứng dụng hoặc hệ thống yêu cầu bảo vệ bề mặt hiển thị. Hiệu lực phụ thuộc tổ hợp ứng dụng, phiên bản, compositor, công cụ capture và cách triển khai.
+Some platforms provide mechanisms for apps or the system to request display-surface protection. Effectiveness depends on the combination of app, version, compositor, capture tool, and deployment.
 
-Cần kiểm tra từng trường hợp hỗ trợ. Không suy từ một screenshot bị đen rằng mọi công cụ video, remote support, preview và đường host capture đều đã bị chặn.
+Each supported case must be tested. Do not infer from one black screenshot that all video tools, remote support, previews, and host-capture paths are blocked.
 
-Một trang web vô hiệu menu chuột phải, chọn văn bản hoặc một phím tắt không tự tạo kiểm soát screenshot trên toàn thiết bị.
+A web page disabling the right-click menu, text selection, or one shortcut key does not create device-wide screenshot control.
 
-### 5.3. Giới hạn công cụ và quyền trên PAW
+### 5.3. Restrict tools and privileges on the PAW
 
-Giới hạn phần mềm, extension và quyền quản trị cục bộ có thể giảm khả năng chạy công cụ ghi hình ngoài policy.
+Restricting software, extensions, and local administrative privileges can reduce the ability to run capture tools outside policy.
 
-Tuy nhiên, chỉ cấm một tên ứng dụng không đủ nếu người dùng có thể chạy chương trình tương đương hoặc thay policy. Cần quản lý nguồn phần mềm, danh tính tiến trình theo khả năng nền tảng và quyền can thiệp vào agent.
+However, banning one application name is insufficient if users can run equivalent programs or alter policy. Manage software origin, process identity per platform capability, and permissions to tamper with agents.
 
-Các công cụ được phép như hội nghị hoặc hỗ trợ từ xa cũng cần được xem xét; chúng có thể có khả năng chia sẻ hoặc ghi màn hình phục vụ công việc hợp lệ.
+Permitted tools such as conferencing or remote support must also be reviewed; they may include screen-sharing or recording features serving legitimate work.
 
-### 5.4. Kiểm soát nơi nhận và vòng đời dữ liệu
+### 5.4. Control destinations and data lifecycle
 
-Dù một bản capture được phép, vẫn cần quyết định:
+Even when a capture is allowed, decide:
 
-- Được lưu ở đâu?
-- Ai được xem và tải?
-- Có được gửi ra ngoài không?
-- Có tự đồng bộ tới dịch vụ khác không?
-- Giữ bao lâu theo mục đích đã xác định?
-- Xử lý bản sao và sự cố chia sẻ nhầm ra sao?
+- Where is it stored?
+- Who may view and download it?
+- May it be sent externally?
+- Does it auto-sync to other services?
+- How long is it kept per defined purpose?
+- How are copies and accidental-sharing incidents handled?
 
-Chặn một phím chụp màn hình không giải quyết các bản đã tồn tại từ trước hoặc được tạo qua luồng được phép.
+Blocking a screenshot key does not address pre-existing copies or copies created via permitted flows.
 
-## 6. Watermark: nhận diện và răn đe có giới hạn
+## 6. Watermarking: bounded identification and deterrence
 
-### 6.1. Watermark có thể chứa gì?
+### 6.1. What can a watermark contain?
 
-Theo nhu cầu và policy, watermark có thể sử dụng:
+Per need and policy, watermarks may use:
 
-- Định danh người dùng ở mức phù hợp.
-- Mã phiên ngắn có thể đối chiếu.
-- Target hoặc nhãn phân loại.
-- Thời điểm cùng múi giờ hoặc quy ước hiển thị.
-- Nhãn môi trường như production.
+- An appropriate-level user identifier.
+- A short correlatable session reference.
+- Target or classification label.
+- Timestamp with timezone or display convention.
+- Environment label such as production.
 
-Không đưa credential, token hoặc dữ liệu cá nhân không cần thiết vào watermark. Watermark có thể bị chụp lại và phát tán cùng ảnh.
+Do not include credentials, tokens, or unnecessary personal data in watermarks. Watermarks can be captured and distributed along with the image.
 
-Cần chọn vị trí, độ tương phản và tần suất hiển thị phù hợp để vừa nhận diện được vừa không che mất thông tin vận hành quan trọng.
+Choose placement, contrast, and display frequency carefully to stay identifiable without obscuring critical operational details.
 
-### 6.2. Watermark không tự ngăn capture
+### 6.2. Watermarks do not prevent capture on their own
 
-Watermark có thể hỗ trợ xác định ngữ cảnh của một ảnh, nhưng người dùng vẫn có thể tạo bản sao. Một ảnh có thể bị cắt, chỉnh sửa hoặc sao chép từ nguồn khác.
+Watermarks can help establish the context of an image, yet users can still create copies. An image can be cropped, edited, or copied from another source.
 
-Do đó, watermark không phải bằng chứng mật mã rằng một cá nhân cụ thể đã chụp hoặc phát tán ảnh. Cần đối chiếu session, quyền truy cập, nguồn ảnh và các bằng chứng khác.
+Therefore, a watermark is not cryptographic proof that a specific individual captured or leaked an image. One must correlate sessions, access rights, image origin, and other evidence.
 
-### 6.3. Vị trí phủ ảnh hưởng phạm vi
+### 6.3. Overlay position affects scope
 
-Watermark phía client, gateway và ứng dụng đích có thể xuất hiện trong những bản capture khác nhau.
+Client-side, gateway-side, and target-application watermarks can appear in different captures.
 
-Cần xác minh:
+Verify:
 
-- Có nằm trong ảnh toàn màn hình và ảnh cửa sổ không?
-- Có xuất hiện khi thay kích thước hoặc chuyển màn hình không?
-- Có nằm trong recording ở điểm thu thập đang dùng không?
-- Có làm lộ thông tin nhận diện quá mức cho người xem hỗ trợ không?
-- Có cản trở thao tác hoặc khả năng tiếp cận giao diện không?
+- Does it appear in full-screen and window captures?
+- Does it persist when resizing or switching monitors?
+- Does it appear in recordings at the collection point in use?
+- Does it over-expose identifying info to support viewers?
+- Does it obstruct operations or UI accessibility?
 
-Không dùng một lần thử trên một màn hình làm bằng chứng cho mọi topology.
+Do not treat a single test on one monitor as proof across all topologies.
 
-## 7. Kiến trúc tham chiếu với PAM và PAW
+## 7. Reference architecture with PAM and PAW
 
 ~~~mermaid
 flowchart LR
-    U["Quản trị viên"] --> W["PAW được quản lý"]
-    W --> P["PAM: danh tính và policy phiên"]
-    P --> G["Gateway hoặc proxy"]
-    G --> T["Target và quyền hiệu lực"]
-    M["Nguồn quản lý endpoint"] --> W
-    C["Policy capture theo khả năng"] --> W
-    G --> R["Recording được quản lý"]
-    W --> E["Sự kiện endpoint"]
+    U["Administrator"] --> W["Managed PAW"]
+    W --> P["PAM: identity and session policy"]
+    P --> G["Gateway or proxy"]
+    G --> T["Target and effective privileges"]
+    M["Endpoint management source"] --> W
+    C["Capability-based capture policy"] --> W
+    G --> R["Managed recording"]
+    W --> E["Endpoint events"]
     P --> E
-    R --> A["Truy xuất bằng chứng theo thẩm quyền"]
-    X["Luồng xuất dữ liệu được duyệt"] --> A
+    R --> A["Authorized evidence retrieval"]
+    X["Approved data-export flow"] --> A
 ~~~
 
-Sơ đồ thể hiện các vai trò logic. Không phải mọi sản phẩm đều có đủ khả năng hoặc kiểm soát ở cùng vị trí.
+The diagram shows logical roles. Not every product provides all capabilities or controls in the exact same places.
 
-Các câu hỏi cần trả lời:
+Questions to answer:
 
-1. Thành phần nào áp dụng capture control?
-2. Nó nhận policy từ nguồn nào?
-3. PAM có biết policy đã áp dụng đúng không?
-4. Nếu không xác minh được, có mở phiên mới không?
-5. Recording lấy dữ liệu ở đâu và có bị ảnh hưởng không?
-6. Ngoại lệ được thực thi cho đúng phiên hay mở rộng toàn thiết bị?
-7. Quyền sửa policy và quyền lấy recording được quản lý ra sao?
+1. Which component applies capture control?
+2. From which source does it receive policy?
+3. Does PAM know whether policy was properly applied?
+4. If unverifiable, is a new session allowed to open?
+5. Where does recording capture data and is it affected?
+6. Are exceptions enforced per session or widened device-wide?
+7. How are permissions to edit policies and retrieve recordings governed?
 
-Một trường trạng thái do client tự gửi không đủ chứng minh control đang hoạt động. Cần dùng dữ liệu có nguồn, độ mới và mức tin cậy phù hợp với nền tảng.
+A client self-reported status field is insufficient to prove the control is active. Use data with origin, freshness, and trust suited to the platform.
 
-## 8. Thiết kế policy theo nội dung và công việc
+## 8. Designing policies by content and task
 
-Không phải mọi nội dung quản trị cần cùng một mức hạn chế. Có thể phân biệt:
+Not all administrative content requires the same level of restriction. Distinctions can be made:
 
-| Phạm vi | Ý định policy minh họa |
+| Scope | Illustrative policy intent |
 |---|---|
-| Màn hình có secret hoặc dữ liệu nhạy cảm | Ưu tiên giảm hiển thị, hạn chế capture trong phạm vi hỗ trợ |
-| Phiên chẩn đoán không có dữ liệu thật | Có thể cho luồng xuất bằng chứng được quản lý |
-| Hỗ trợ vendor | Giới hạn người xem, kênh chia sẻ và tập nội dung |
-| Recording kiểm toán | Thu thập theo phạm vi cần thiết, truy xuất có thẩm quyền |
-| Tác vụ khẩn cấp | Ngoại lệ rõ chủ thể, phiên, mục đích và thời hạn |
+| Screens with secrets or sensitive data | Prioritize display minimization, restrict capture within supported scope |
+| Diagnostic sessions without real data | Can allow a managed evidence-export flow |
+| Vendor support | Restrict viewers, sharing channels, and content set |
+| Audit recording | Collect within needed scope, retrieve with proper authority |
+| Urgent tasks | Exceptions explicit in subject, session, purpose, and duration |
 
-Nguồn phân loại target hoặc nội dung cần được quản lý. Không cho người dùng tự đổi nhãn từ “nhạy cảm” sang “thông thường” rồi bỏ điều kiện.
+Classification sources for targets or content must be managed. Do not let users self-change a label from “sensitive” to “standard” and bypass conditions.
 
-Policy cũng cần có hành vi khi thiếu khả năng hỗ trợ. Nếu một phiên bắt buộc có capture control nhưng client không đáp ứng, cần chọn luồng khác phù hợp hoặc xử lý ngoại lệ đúng thẩm quyền.
+Policies also need fallback behavior when support is missing. If a session requires capture control yet the client cannot meet it, choose another suitable path or handle an exception under proper authority.
 
-Không ghi “đã áp dụng” chỉ vì đã gửi một cấu hình tới agent mà chưa biết kết quả.
+Do not mark “applied” solely because a configuration was sent to an agent without knowing the outcome.
 
-## 9. Policy minh họa
+## 9. Illustrative policy
 
 ~~~yaml
-# Mã giả thể hiện ý định; không phải cấu hình sản phẩm.
+# Pseudocode expressing intent; not a product configuration.
 policy:
   id: privileged-screen-content-example
   applies_to:
@@ -260,235 +260,235 @@ policy:
     require_authority_and_expiry: true
 ~~~
 
-Mỗi trường cần được ánh xạ thành khả năng cụ thể. Nếu control chỉ hỗ trợ một ứng dụng hoặc một đường capture, phạm vi policy phải phản ánh đúng giới hạn.
+Each field must map to a concrete capability. If a control supports only one application or one capture path, policy scope must accurately reflect that limitation.
 
-Một watermark bật không thay capture control bắt buộc. Một bản ghi kiểm toán tạo thành công cũng không chứng minh người dùng không có bản capture khác.
+An enabled watermark does not replace mandatory capture control. A successfully created audit recording also does not prove the user has no other captures.
 
-Khi trạng thái chuyển sang không xác minh được trong phiên, cần áp dụng hành vi đã thiết kế cho cấp mới, resume và phiên hiện hữu. Không mặc định một kiểm tra ban đầu vẫn có hiệu lực vô hạn.
+When status becomes unverifiable mid-session, apply designed behavior for new grants, resumes, and existing sessions. Do not assume an initial check remains valid indefinitely.
 
-## 10. Luồng xuất ảnh chẩn đoán được phép
+## 10. Approved diagnostic image-export flow
 
-Người vận hành đôi khi cần gửi ảnh lỗi cho nhóm hỗ trợ. Nếu chỉ cấm mọi ảnh mà không có đường phù hợp, họ có thể tìm cách chuyển thông tin ngoài quy trình.
+Operators sometimes need to send error screenshots to support teams. If all images are banned without a workable alternative, they may seek out-of-process ways to move information.
 
-Một luồng có thể gồm:
+A flow may include:
 
-1. Xác định vấn đề cần minh họa và nơi nhận.
-2. Chọn nội dung tối thiểu, tránh chụp toàn bộ desktop.
-3. Dùng dữ liệu giả hoặc một màn hình chẩn đoán đã giảm thiểu nếu có.
-4. Tạo bằng chứng qua cơ chế được phép.
-5. Loại bỏ dữ liệu nhạy cảm trước khi xuất tới nơi nhận.
-6. Kiểm tra bản xuất cuối cùng.
-7. Lưu ảnh ở kho có quyền truy cập và vòng đời phù hợp.
-8. Ghi tham chiếu tới yêu cầu hoặc sự cố.
+1. Identify the issue to illustrate and the recipient.
+2. Select minimal content, avoiding full-desktop captures.
+3. Use synthetic data or a minimized diagnostic screen where available.
+4. Generate evidence through a permitted mechanism.
+5. Remove sensitive data before exporting to the recipient.
+6. Inspect the final export.
+7. Store the image in a repository with suitable access permissions and lifecycle.
+8. Record a reference to the request or incident.
 
-### 10.1. Che dữ liệu phải xét bản gốc
+### 10.1. Redaction must account for originals
 
-Nếu một screenshot chứa secret đã được lưu vào thư mục đồng bộ, việc che ở một bản đính kèm sau đó không tự xóa bản gốc hoặc bản đã đồng bộ.
+If a screenshot containing a secret was already saved to a synced folder, redacting a later attachment does not automatically remove the original or synced copies.
 
-Cần biết quá trình capture tạo những tệp tạm, clipboard, bản xem trước hay backup nào. Nếu có thể, giảm dữ liệu trước khi tạo ảnh sẽ giảm các bản nhạy cảm phát sinh.
+Know which temp files, clipboards, previews, or backups the capture process creates. When possible, minimize data before capturing to reduce sensitive copies generated.
 
-### 10.2. Kiểm tra bản đã che
+### 10.2. Verify the redacted copy
 
-Một lớp phủ trong tài liệu hoặc annotation có thể không đồng nghĩa dữ liệu bên dưới đã bị loại khỏi artifact cuối cùng. Cần kiểm tra định dạng xuất, lớp nội dung, metadata và những phần còn đọc được theo công cụ thực tế.
+An overlay in a document or annotation does not necessarily mean underlying data was removed from the final artifact. Inspect export formats, content layers, metadata, and remaining readable portions per actual tool.
 
-Không chỉ dựa vào việc “nhìn thấy một hình chữ nhật che trên màn hình soạn thảo”. Bản được gửi đi phải được xác minh riêng.
+Do not rely solely on “seeing a masking rectangle on the editor screen”. The deliverable being sent out must be verified independently.
 
-### 10.3. Ưu tiên bằng chứng đúng mục đích
+### 10.3. Prefer purpose-fit evidence
 
-Một mã lỗi hoặc đoạn log đã được giảm thiểu có thể đủ cho chẩn đoán mà không cần screenshot chứa nhiều dữ liệu xung quanh.
+An error code or minimized log snippet may suffice for diagnostics without a screenshot carrying surrounding data.
 
-Log cũng có thể chứa secret, nên vẫn cần kiểm tra. Mục tiêu là cung cấp đúng thông tin cần thiết, không đơn thuần thay ảnh bằng một tệp khác có cùng mức lộ dữ liệu.
+Logs can also contain secrets, so review remains necessary. The goal is providing only needed information, not merely swapping an image for another file with the same exposure level.
 
-## 11. Chia sẻ màn hình và hỗ trợ từ xa
+## 11. Screen sharing and remote support
 
-### 11.1. Người xem là một phần của phạm vi
+### 11.1. Viewers are part of scope
 
-Một phiên PAM chỉ cấp quyền cho kỹ sư đang thao tác không tự cho mọi người trong cuộc họp quyền xem nội dung target.
+A PAM session granted only to the operating engineer does not automatically authorize everyone in a meeting to view target contents.
 
-Cần xác định ai được tham gia, nội dung nào được chia sẻ và khả năng ghi lại của nền tảng hỗ trợ. Một cuộc họp có thể được ghi hoặc có người dùng tạo bản sao ngoài môi trường của tổ chức.
+Define who may attend, what content is shared, and recording capabilities of the conferencing platform. A meeting could be recorded or participants could make copies outside the organization's environment.
 
-Chia sẻ một cửa sổ thay vì toàn màn hình có thể giảm dữ liệu ngoài công việc, nhưng hiệu lực và nội dung hiển thị thực tế vẫn cần kiểm tra.
+Sharing one window instead of the whole screen can reduce off-task data, yet effectiveness and actual visible contents still require verification.
 
-### 11.2. Công cụ hỗ trợ có quyền cao
+### 11.2. High-privilege support tools
 
-Remote support có thể xem màn hình, điều khiển input, truyền tệp hoặc ghi hình. Quyền quản trị công cụ đó có thể ảnh hưởng trực tiếp PAW và phiên đặc quyền.
+Remote support can view screens, control input, transfer files, or record video. Administrative rights over that tool can directly affect PAWs and privileged sessions.
 
-Cần kiểm soát chủ thể, thời gian, tác vụ và bằng chứng của đường hỗ trợ. Không tạo một ngoại lệ toàn bộ cho mọi công cụ mang nhãn “support”.
+Control subject, time, tasks, and evidence for the support path. Do not create a blanket exception for every tool labeled “support”.
 
-### 11.3. Khả năng tiếp cận và công việc hợp lệ
+### 11.3. Accessibility and legitimate work
 
-Một số người dùng cần công cụ hỗ trợ tiếp cận giao diện. Một số công cụ có thể đọc dữ liệu theo cơ chế khác với capture pixel.
+Some users need UI accessibility tools. Some tools read data through mechanisms other than pixel capture.
 
-Không tự vô hiệu tất cả công cụ hỗ trợ chỉ để đạt một nhãn kiểm soát. Cần hiểu nhu cầu, quyền, luồng dữ liệu và cách áp dụng policy phù hợp.
+Do not disable all assistive tools blindly just to satisfy a control label. Understand needs, permissions, data flows, and how to apply appropriate policy.
 
-Hạn chế screenshot không tự hạn chế mọi đường đọc text hoặc dữ liệu ứng dụng. Phạm vi kiểm soát phải được mô tả đúng.
+Restricting screenshots does not automatically restrict every path reading text or application data. Control scope must be described accurately.
 
-## 12. Ví dụ xuyên suốt: chẩn đoán qua phiên database
+## 12. End-to-end example: diagnostics via database session
 
-### 12.1. Bối cảnh
+### 12.1. Context
 
-Linh cần chẩn đoán lỗi kết nối trên một database production. Role được cấp chỉ cho tác vụ chẩn đoán đã kiểm chứng. Một số màn hình có thể hiển thị định danh người dùng và thông tin cấu hình nhạy cảm.
+Linh needs to diagnose connection errors on a production database. The granted role allows only vetted diagnostic tasks. Some screens may display user identifiers and sensitive configuration details.
 
-Policy của tình huống yêu cầu:
+Scenario policy requires:
 
-- Mở từ PAW được quản lý.
-- Dùng PAM và MFA theo điều kiện của công việc.
-- Không xuất credential.
-- Hạn chế capture bằng khả năng được hỗ trợ và kiểm chứng.
-- Watermark gắn với phiên.
-- Recording kiểm toán ở đường đã được quản lý.
-- Bằng chứng gửi hỗ trợ đi qua luồng giảm thiểu dữ liệu.
+- Opening from a managed PAW.
+- Using PAM and MFA per task conditions.
+- No credential disclosure.
+- Restricting capture using supported, verified capabilities.
+- Session-bound watermark.
+- Audit recording on a managed path.
+- Evidence sent to support going through a data-minimization flow.
 
-### 12.2. Trước khi mở
+### 12.2. Before opening
 
-PAM đánh giá danh tính, entitlement, phê duyệt và nguồn thiết bị. Thành phần có thẩm quyền kiểm tra trạng thái capture control trong phạm vi hỗ trợ.
+PAM evaluates identity, entitlement, approval, and device source. The authoritative component checks capture control status within supported scope.
 
-Nếu chưa xác minh được control mà policy bắt buộc, không coi watermark là vật thay thế. Công việc cần một đường đáp ứng hoặc một ngoại lệ đã được quyết định đúng thẩm quyền.
+If a policy-mandated control cannot be verified, do not treat a watermark as a substitute. Work needs a compliant path or an exception decided under proper authority.
 
-### 12.3. Trong phiên
+### 12.3. During the session
 
-Linh chỉ mở màn hình cần cho chẩn đoán. Credential được gateway sử dụng mà không đưa lên màn hình.
+Linh opens only screens needed for diagnostics. Credentials are used by the gateway without appearing on screen.
 
-Nếu một công cụ tại target tự hiển thị token trong output, đó là một vấn đề cần xử lý dù screenshot bị hạn chế. Token có thể đã đi vào recording hoặc các nguồn log khác.
+If a target-side tool prints a token in output itself, that remains an issue to address even when screenshots are restricted. The token may have entered recordings or other log sources.
 
-Recording được kiểm tra ở đường của nó; không suy rằng các hạn chế endpoint không ảnh hưởng chỉ vì vị trí ghi nhận khác nhau trên sơ đồ.
+Recordings are verified on their own path; do not assume endpoint restrictions have no effect merely because the recording point appears elsewhere on the diagram.
 
-### 12.4. Nhu cầu gửi ảnh
+### 12.4. Need to send an image
 
-Nhóm hỗ trợ yêu cầu hình minh họa lỗi. Linh tạo bằng chứng qua luồng được phép, chỉ lấy phần thông tin cần thiết và kiểm tra bản xuất đã giảm thiểu.
+Support requests an illustration of the error. Linh generates evidence via the permitted flow, takes only needed information, and inspects the minimized export.
 
-Không mở rộng policy cho phép capture mọi cửa sổ trong cả ngày chỉ để đáp ứng một yêu cầu ảnh. Nếu có ngoại lệ kỹ thuật, nó phải giới hạn đúng người, phiên, nội dung và thời gian theo khả năng.
+Do not widen policy to allow capturing all windows all day merely to fulfill one image request. If a technical exception exists, it must be limited to the exact user, session, content, and duration as enforceable.
 
-### 12.5. Kết thúc
+### 12.5. Completion
 
-Phiên được đóng theo vòng đời PAM. Ngoại lệ được thu hồi, ảnh chẩn đoán nằm ở kho đã định và quyền xem recording được giới hạn.
+The session closes per PAM lifecycle. Exceptions are revoked, diagnostic images sit in the designated repository, and recording viewing rights are restricted.
 
-Đóng phiên không tự xóa những ảnh hoặc bản ghi đã được tạo trước đó. Các artifact đó có vòng đời riêng.
+Closing the session does not automatically delete images or recordings created earlier. Those artifacts have their own lifecycle.
 
-## 13. Ngoại lệ và tình huống không hỗ trợ
+## 13. Exceptions and unsupported scenarios
 
-Một ngoại lệ capture cần có:
+A capture exception must include:
 
-- Nhu cầu và lý do không dùng được luồng thông thường.
-- Danh tính, thiết bị, target và phiên.
-- Loại nội dung được phép tạo bản sao.
-- Công cụ và nơi nhận.
-- Thời hạn và điều kiện kết thúc.
-- Người có thẩm quyền.
-- Bằng chứng về bật, dùng và thu hồi ngoại lệ.
+- The need and why the standard flow cannot be used.
+- Identity, device, target, and session.
+- Types of content permitted to be copied.
+- Tools and destination.
+- Expiration and termination conditions.
+- Authorized decision maker.
+- Evidence of enabling, using, and revoking the exception.
 
-Không chỉ ghi “cho phép chụp màn hình” mà không nêu phạm vi.
+Do not write merely “allow screenshots” without stating scope.
 
-Nếu nền tảng chỉ có khả năng bật/tắt ở cấp thiết bị, phải đánh giá đúng phạm vi mở rộng đó. Không tuyên bố đã giới hạn theo phiên nếu sản phẩm không thực thi được.
+If the platform can only toggle at the device level, accurately assess that widened scope. Do not claim per-session restriction if the product cannot enforce it.
 
-Sự cố agent, cập nhật OS, thay client hoặc failover có thể làm thay đổi hỗ trợ. Cần có hành vi khi control mất hiệu lực và kiểm chứng sau thay đổi.
+Agent failures, OS updates, client changes, or failovers can alter support. Behavior when controls lose effectiveness and verification after changes are needed.
 
-Ngoại lệ hết hạn không nên phụ thuộc duy nhất vào một người nhớ tắt lại. Cần cơ chế vòng đời và đối chiếu kết quả phù hợp.
+Exception expiration should not depend solely on someone remembering to turn it off. Lifecycle mechanisms and outcome reconciliation are required.
 
-## 14. Kiểm chứng trên cấu hình thực tế
+## 14. Verifying on actual configurations
 
-Kiểm chứng nên dùng dữ liệu giả, marker nhận diện và môi trường trong phạm vi được phép. Không hiển thị secret production chỉ để thử tính năng capture.
+Verification should use mock data, identifying markers, and environments within authorized scope. Do not display production secrets merely to test capture features.
 
-| Tình huống | Nội dung cần kiểm chứng |
+| Scenario | What to verify |
 |---|---|
-| Chụp cửa sổ bằng chức năng OS được hỗ trợ | Nội dung được hạn chế đúng như policy |
-| Chụp toàn màn hình | Không suy kết quả từ thử nghiệm cửa sổ |
-| Công cụ ghi video được cho phép trong môi trường | Hành vi khớp phạm vi kiểm soát thực tế |
-| Chia sẻ cửa sổ hoặc màn hình trong công cụ họp | Nội dung người xem nhận được đã được kiểm tra |
-| Nhiều màn hình, thay kích thước, chuyển cửa sổ | Control và watermark không mất ngoài ý định |
-| Preview hoặc thumbnail có liên quan | Giới hạn và phần còn hiển thị được biết rõ |
-| Phiên remote desktop hoặc ứng dụng từ xa | Kiểm tra ở cả điểm tạo nội dung và client liên quan |
-| Host của VM có khả năng capture | Giới hạn ranh giới guest được ghi đúng |
-| Recording PAM | Đủ nội dung cần thiết, không bị trống ngoài ý định |
-| Watermark ở recording và ảnh được phép | Có ở đúng điểm thu thập, đọc được và không che tác vụ |
-| Resume từ client khác | Điều kiện nguồn và capture control được đánh giá lại |
-| Agent mất trạng thái hoặc bị sửa trái phép | Có khả năng phát hiện và hành vi theo policy |
-| Ngoại lệ hết hạn | Không còn quyền mở rộng ngoài thời hạn |
-| Xuất ảnh đã che | Không còn nội dung cần loại khỏi bản cuối theo kiểm tra |
-| Công cụ hỗ trợ tiếp cận | Công việc cần thiết vẫn thực hiện theo thiết kế phù hợp |
+| Window capture via supported OS feature | Content is restricted exactly per policy |
+| Full-screen capture | Do not infer outcome from window testing |
+| Permitted video-recording tools in environment | Behavior matches actual control scope |
+| Window or screen sharing in meeting tool | Content viewers receive has been checked |
+| Multiple monitors, resizing, switching windows | Controls and watermarks do not drop unintentionally |
+| Relevant previews or thumbnails | Limitations and still-visible portions are clearly known |
+| Remote desktop or remote app sessions | Tested at both content-creation point and relevant clients |
+| VM host with capture capability | Guest boundary limitations accurately documented |
+| PAM recording | Contains necessary content, not blank unintentionally |
+| Watermarks in recordings and permitted images | Present at right collection points, readable, and non-obstructive |
+| Resuming from a different client | Source conditions and capture controls re-evaluated |
+| Agent loses status or is tampered with | Detection capability and policy-compliant behavior exist |
+| Expired exception | No extended privileges beyond expiration |
+| Exporting redacted image | No content needing removal remains in final copy per check |
+| Accessibility tools | Necessary work remains performable per suitable design |
 
-Một lần capture không thành công có thể do quyền công cụ, lỗi phần mềm hoặc control đang hoạt động. Cần đối chiếu nguồn và kết quả, không chỉ dựa vào một thông báo lỗi.
+A failed capture could stem from tool permissions, software bugs, or an active control. Reconcile source and outcome rather than relying on a single error message.
 
-Không có event capture cũng không chứng minh không ai đã chụp. Một số đường có thể không được instrumentation quan sát, và camera ngoài không tạo sự kiện screenshot của OS.
+Having no capture events also does not prove no one captured anything. Some paths may not be observed by instrumentation, and external cameras do not generate OS screenshot events.
 
-## 15. Bằng chứng và ứng phó khi có bản sao ngoài luồng
+## 15. Evidence and response when out-of-band copies occur
 
-### 15.1. Bằng chứng vận hành
+### 15.1. Operational evidence
 
-Các dữ kiện có thể cần liên kết gồm:
+Facts that may need linking include:
 
 ~~~text
-Người dùng và thiết bị.
-Request, grant và session.
-Target, phân loại và policy áp dụng.
-Phiên bản và trạng thái control trong phạm vi hỗ trợ.
-Thời điểm đánh giá, áp dụng và thay đổi.
-Watermark hoặc tham chiếu phiên.
-Sự kiện capture được quan sát nếu nền tảng có dữ liệu.
-Ngoại lệ và kết quả thu hồi.
-Recording và artifact xuất qua luồng được phép.
-Giới hạn quan sát.
+User and device.
+Request, grant, and session.
+Target, classification, and applied policy.
+Control version and status within supported scope.
+Evaluation, application, and change timestamps.
+Watermark or session reference.
+Observed capture events if the platform provides data.
+Exceptions and revocation outcomes.
+Recordings and artifacts exported via permitted flows.
+Observation limitations.
 ~~~
 
-Log cần tránh lưu chính nội dung nhạy cảm không cần thiết. Không chụp thêm ảnh chứa secret vào ticket chỉ để chứng minh một ảnh trước đó đã bị lộ.
+Logs should avoid storing sensitive content itself unnecessarily. Do not take another screenshot containing secrets into a ticket merely to prove an earlier image leaked.
 
-### 15.2. Khi phát hiện chia sẻ nhầm hoặc capture trái policy
+### 15.2. When accidental sharing or policy-violating capture is detected
 
-Cần xác định nội dung, người có thể tiếp cận, nơi lưu, thời điểm và phạm vi bản sao theo bằng chứng hiện có.
+Determine content, potential recipients, storage locations, timing, and copy scope based on available evidence.
 
-Các hành động trong thẩm quyền có thể gồm hạn chế liên kết chia sẻ, xử lý quyền truy cập kho, bảo toàn dữ liệu điều tra và đánh giá credential hoặc dữ liệu có thể đã lộ.
+Authorized actions may include restricting sharing links, adjusting repository access, preserving investigative data, and assessing potentially exposed credentials or data.
 
-Thu hồi một liên kết không tự chứng minh mọi người nhận đã mất các bản tải về. Nếu secret đã xuất hiện, xóa ảnh không làm secret tự trở lại bí mật; cần xử lý vòng đời credential theo tình huống.
+Revoking a link does not automatically prove recipients lost downloaded copies. If secrets appeared, deleting the image does not restore secrecy; handle credential lifecycle per situation.
 
-Không kết luận một người phát tán ảnh chỉ từ watermark mang tên họ. Cần đối chiếu các khả năng truy cập và nguồn bằng chứng.
+Do not conclude a specific person leaked an image solely from a watermark bearing their name. Reconcile access possibilities and evidence sources.
 
-### 15.3. Quản lý bản ghi và bản dẫn xuất
+### 15.3. Managing recordings and derived copies
 
-Recording gốc, bản che dữ liệu và ảnh trích xuất có thể có quyền và mục đích khác nhau. Cần giữ liên kết nhưng không tự cấp người xem bản che quyền lấy bản gốc.
+Original recordings, redacted copies, and extracted images may have different permissions and purposes. Keep linkage without automatically granting viewers of redacted copies access to originals.
 
-Quyền xem, xuất và xử lý vòng đời artifact cần được ghi nhận theo thiết kế. Mọi người có quyền vận hành phiên không mặc nhiên có quyền tải toàn bộ recording.
+Viewing, export, and lifecycle handling permissions for artifacts must be documented by design. Not everyone authorized to operate a session inherently has permission to download full recordings.
 
-## 16. Chỉ số và sai lầm thường gặp
+## 16. Metrics and common pitfalls
 
-Các chỉ số có thể hỗ trợ đánh giá gồm:
+Metrics that can support evaluation include:
 
-- Phiên thuộc diện yêu cầu có control đã được xác minh trong phạm vi hỗ trợ.
-- Client, ứng dụng hoặc topology chưa được kiểm chứng.
-- Ngoại lệ quá hạn hoặc có phạm vi rộng.
-- Trường hợp dữ liệu nhạy cảm bị hiển thị không cần thiết.
-- Artifact hỗ trợ không đi qua kho được quản lý.
-- Recording bị thiếu, trống hoặc chứa dữ liệu thừa.
-- Quyền tải recording quá rộng.
-- Sự kiện capture được quan sát và kết quả xử lý liên quan.
+- Sessions requiring controls that were verified within supported scope.
+- Unverified clients, applications, or topologies.
+- Expired or overly broad exceptions.
+- Cases where sensitive data was displayed unnecessarily.
+- Support artifacts bypassing managed repositories.
+- Missing, blank, or over-retaining recordings.
+- Overly broad recording-download permissions.
+- Observed capture events and related handling outcomes.
 
-Mẫu số phải rõ. Tỷ lệ control bật trên một nhóm PAW không đại diện cho vendor dùng client khác, máy host ngoài phạm vi hoặc mọi đường quản trị.
+The denominator must be explicit. Control enablement rates on one group of PAWs do not represent vendors using other clients, out-of-scope hosts, or all administrative paths.
 
-| Sai lầm | Hệ quả | Hướng xử lý |
+| Mistake | Consequence | Remediation direction |
 |---|---|---|
-| Chặn phím screenshot là coi đã chặn capture | Bỏ sót công cụ và đường khác | Kiểm chứng theo từng bề mặt được hỗ trợ |
-| Website chặn chuột phải được coi là bảo vệ OS | Ranh giới thực thi bị hiểu sai | Xác định quyền kiểm soát của ứng dụng và thiết bị |
-| Watermark được coi là ngăn rò rỉ | Bản sao vẫn có thể được tạo | Dùng như một lớp nhận diện có giới hạn |
-| Capture control được coi là không ảnh hưởng recording | Có thể mất bằng chứng cần thiết | Kiểm tra đường ghi nhận độc lập |
-| Có recording là coi không cần bảo vệ màn hình | Dữ liệu vẫn có thể được lấy ngoài luồng | Kết hợp giảm hiển thị và kiểm soát capture |
-| Che ảnh sau khi bản gốc đã đồng bộ | Bản nhạy cảm có thể còn ở nơi khác | Quản lý toàn bộ luồng tạo và lưu artifact |
-| Mọi công cụ hỗ trợ đều được miễn trừ | Mở đường ghi hình rộng | Ngoại lệ theo chủ thể, mục đích và phạm vi |
-| Guest được coi là kiểm soát host capture | Bỏ qua thành phần có quyền cao hơn | Đánh giá chuỗi tin cậy |
-| Không có event là coi không có capture | Vượt quá khả năng quan sát | Ghi đúng giới hạn và đối chiếu nguồn khác |
-| Watermark là bằng chứng duy nhất quy trách nhiệm | Có thể kết luận sai | Liên kết session, quyền và nguồn artifact |
+| Blocking a screenshot key and assuming capture is blocked | Misses other tools and paths | Verify per supported display surface |
+| Website blocking right-click treated as OS protection | Enforcement boundary misunderstood | Identify app vs. device control authority |
+| Watermark treated as preventing leaks | Copies can still be made | Use as a bounded identification layer |
+| Capture control assumed not to affect recording | Could lose needed evidence | Verify recording path independently |
+| Having recording treated as no need for screen protection | Data can still be taken out-of-band | Combine display minimization and capture control |
+| Redacting image after original already synced | Sensitive copy may remain elsewhere | Manage entire artifact creation and storage flow |
+| All support tools exempted | Opens broad recording paths | Scope exceptions by subject, purpose, and scope |
+| Guest assumed to control host capture | Overlooks higher-privilege component | Evaluate trust chain |
+| No events treated as no capture | Exceeds observability bounds | Document limitations accurately and correlate other sources |
+| Watermark treated as sole attribution proof | Risk of false conclusions | Link session, privileges, and artifact origin |
 
-## 17. Bài tập áp dụng
+## 17. Practice exercise
 
-Một đội dùng PAW để mở phiên production. Họ chặn một phím screenshot nhưng vẫn cho phần mềm họp chia sẻ toàn màn hình. Watermark chỉ xuất hiện ở một góc client, còn recording được lấy ở gateway trước điểm phủ. Khi cần hỗ trợ, người dùng chụp ảnh chứa dữ liệu thật rồi che bằng annotation trong một tài liệu, sau đó gửi cho vendor. Bản gốc đã nằm trong thư mục đồng bộ.
+A team uses PAWs to open production sessions. They block one screenshot key yet still allow conferencing software to share the full screen. Watermarks appear only in one corner on the client, while recording is captured at the gateway before the overlay point. When support is needed, users capture images containing real data, mask them using annotations in a document, and send them to the vendor. The originals are already in a synced folder.
 
-Hãy phân tích:
+Analyze:
 
-1. Những đường capture và người xem nào cần được kiểm kê?
-2. Vì sao chặn một phím không chứng minh mọi bản sao đều bị ngăn?
-3. Watermark nằm ở đâu và xuất hiện trong artifact nào?
-4. Recording cần được kiểm tra và bảo vệ ra sao?
-5. Quy trình xuất ảnh có những bản tạm hoặc bản gốc nào?
-6. Làm thế nào xác minh bản che cuối cùng trước khi gửi?
-7. Ngoại lệ hỗ trợ cần giới hạn theo các chiều nào?
-8. Nếu credential xuất hiện trong ảnh, xóa ảnh đã và chưa giải quyết điều gì?
+1. Which capture paths and viewers need to be inventoried?
+2. Why does blocking one key not prove all copies are prevented?
+3. Where does the watermark reside and in which artifacts does it appear?
+4. How must recordings be verified and protected?
+5. Which temporary or original copies does the image-export process create?
+6. How can the final redacted copy be verified before sending?
+7. Along which dimensions must support exceptions be restricted?
+8. If credentials appeared in the image, what does deleting the image resolve and fail to resolve?
 
-Một thiết kế đạt mục tiêu cần nêu rõ nội dung nào được hiển thị, lớp nào kiểm soát capture, bản ghi nào được phép tồn tại và cách xác minh kết quả. Giá trị của screen capture control nằm ở phạm vi thực thi có bằng chứng, kết hợp với quyền hẹp và quản lý dữ liệu trong toàn bộ vòng đời phiên.
+A design meeting the objective must explicitly state what content is displayed, which layer controls capture, which recordings may exist, and how outcomes are verified. The value of screen capture control lies in an evidenced enforcement scope combined with narrow privileges and data management across the entire session lifecycle.

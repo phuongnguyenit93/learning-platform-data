@@ -1,85 +1,85 @@
-# Federation metadata: dữ liệu cấu hình cho liên kết danh tính
+# Federation Metadata: Configuration Data for Identity Federation
 
-## 1. Federation metadata là gì?
+## 1. What Is Federation Metadata?
 
-**Federation metadata** là dữ liệu mô tả một bên tham gia liên kết danh tính và những thông tin kỹ thuật cần để tích hợp với bên đó: định danh, vai trò, endpoint, khóa công khai, khả năng giao thức và một số điều kiện liên quan.
+**Federation metadata** is data describing a party participating in identity federation and the technical information required to integrate with that party: identifiers, roles, endpoints, public keys, protocol capabilities, and related conditions.
 
-Trong một tích hợp, ứng dụng cần biết kết quả xác thực đến từ ai, phải gửi người dùng đến đâu, nhận phản hồi tại đâu và kiểm tra bằng khóa nào. Metadata giúp truyền những thông tin này theo một cấu trúc có thể xử lý được, thay vì chỉ trao đổi thủ công từng giá trị.
+In an integration, an application needs to know whom authentication results come from, where to send users, where to receive responses, and which keys to verify with. Metadata conveys this information in a machine-processable structure, rather than exchanging individual values solely by hand.
 
-Ví dụ, một ứng dụng doanh nghiệp tích hợp IdP của công ty An Phú. Khi IdP thay khóa ký hoặc thay endpoint theo kế hoạch, ứng dụng cần cập nhật cấu hình tương ứng. Nếu hai bên chỉ giữ một bản email cũ, việc đăng nhập có thể gián đoạn hoặc cấu hình tin cậy có thể không còn phù hợp.
+For example, an enterprise application integrates An Phu company's IdP. When the IdP performs a planned signing-key rotation or endpoint change, the application must update its corresponding configuration. If both sides keep only an old email, sign-ins can break or the trust configuration can become stale.
 
-Metadata giải quyết vấn đề **mô tả và phân phối cấu hình**, nhưng không tự chứng minh rằng bên được mô tả là một đối tác đáng tin. Việc chấp nhận nguồn metadata phải bắt đầu từ một quan hệ tin cậy được thiết lập bằng quy trình phù hợp.
+Metadata solves the problem of **describing and distributing configuration**, but does not on its own prove that the described party is a trusted partner. Accepting a metadata source must begin from a trust relationship established through an appropriate process.
 
-Có thể tách ba lớp:
+Three layers can be separated:
 
-| Lớp | Vai trò |
+| Layer | Role |
 | --- | --- |
-| Metadata | Mô tả bên tham gia, endpoint, khóa và khả năng |
-| Cấu hình tin cậy cục bộ | Quyết định nguồn nào được chấp nhận, kiểm tra ra sao và trong phạm vi nào |
-| Thông điệp khi đăng nhập | Mang kết quả của một giao dịch xác thực cụ thể, cần được kiểm tra theo giao thức |
+| Metadata | Describes participants, endpoints, keys, and capabilities |
+| Local trust configuration | Decides which sources are accepted, how they are verified, and within what scope |
+| Sign-in messages | Carry results of a specific authentication transaction, requiring protocol verification |
 
-Tải và đọc được metadata không đồng nghĩa đã hoàn thành xác minh một lần đăng nhập.
+Downloading and reading metadata does not equate to having completed verification of a sign-in attempt.
 
-## 2. Metadata không phải token, hồ sơ người dùng hay chính sách cấp quyền
+## 2. Metadata Is Not a Token, User Profile, or Authorization Policy
 
-Metadata thường mô tả **hệ thống hoặc thực thể giao thức**, không phải một nhân viên cụ thể.
+Metadata typically describes **systems or protocol entities**, not a specific employee.
 
-| Dữ liệu | Ví dụ | Mục đích |
+| Data | Example | Purpose |
 | --- | --- | --- |
-| Metadata của IdP hoặc nhà cung cấp OIDC | Định danh bên phát hành, endpoint, địa chỉ lấy khóa | Thiết lập và duy trì tích hợp |
-| Metadata của SP hoặc cấu hình đăng ký client | Định danh ứng dụng, điểm nhận phản hồi, phương thức được đăng ký | Xác định ứng dụng tham gia và các điều kiện liên quan |
-| Assertion hoặc ID Token | Chủ thể, bên phát hành, bên nhận, thời gian hiệu lực | Cung cấp kết quả trong một giao dịch xác thực |
-| Thuộc tính người dùng | Phòng ban, nhóm, tên hiển thị | Cung cấp dữ liệu danh tính theo phạm vi đã thống nhất |
-| Chính sách phân quyền | Ai được thao tác gì trên tài nguyên nào | Quyết định quyền truy cập |
+| IdP or OIDC provider metadata | Issuer identifier, endpoints, key retrieval address | Establish and maintain integration |
+| SP metadata or client registration config | Application identifier, callback endpoints, registered methods | Identify participating application and related conditions |
+| Assertion or ID Token | Subject, issuer, recipient, validity period | Provide the result within an authentication transaction |
+| User attributes | Department, groups, display name | Supply identity data within the agreed scope |
+| Authorization policy | Who may perform what actions on which resources | Decide access permissions |
 
-Metadata có thể mô tả khả năng hỗ trợ thuộc tính hoặc thuật toán, nhưng không tự cấp các quyền nghiệp vụ cho người dùng.
+Metadata may describe supported attributes or algorithms, yet does not automatically grant business permissions to users.
 
-Tương tự, một danh sách thuật toán được nhà cung cấp công bố không bắt buộc ứng dụng phải chấp nhận toàn bộ. Cấu hình cục bộ cần lựa chọn những phương án đáp ứng chính sách của tích hợp.
+Similarly, a list of algorithms published by a provider does not force the application to accept all of them. Local configuration must select options that satisfy the integration's policy.
 
-Không trao đổi private key hoặc client secret như một phần của tài liệu metadata công khai. Khóa công khai và thông tin chứng thư dùng để kiểm tra có vai trò khác với bí mật dùng để ký, giải mã hoặc xác thực client.
+Do not exchange private keys or client secrets as part of public metadata documents. Public keys and certificate information used for verification serve a different role from secrets used for signing, decryption, or client authentication.
 
-## 3. Các câu hỏi metadata giúp trả lời
+## 3. Questions Metadata Helps Answer
 
-Một bộ dữ liệu tích hợp thường hỗ trợ trả lời:
+An integration dataset typically helps answer:
 
-- Bên này được định danh bằng giá trị nào?
-- Bên này đóng vai trò IdP, SP, nhà cung cấp OIDC hay client?
-- Endpoint nào dùng để bắt đầu xác thực, trao đổi kết quả hoặc nhận phản hồi?
-- Giao thức và cách vận chuyển thông điệp nào được hỗ trợ?
-- Khóa công khai nào được công bố cho mục đích ký hoặc mã hóa tương ứng?
-- Có thông tin về thời hạn metadata, chính sách cache hoặc cơ chế cập nhật không?
-- Ai quản lý nguồn dữ liệu và ai chịu trách nhiệm khi có thay đổi?
+- By what value is this party identified?
+- Does this party act as an IdP, SP, OIDC provider, or client?
+- Which endpoint is used to initiate authentication, exchange results, or receive callbacks?
+- Which protocols and message transports are supported?
+- Which public keys are published for corresponding signing or encryption purposes?
+- Is there information on metadata expiration, caching policy, or update mechanisms?
+- Who manages the data source and who is responsible when changes occur?
 
-Tên trường, hình thức biểu diễn và mức độ bắt buộc khác nhau giữa SAML và OIDC. Không nên lấy schema của một giao thức rồi áp dụng nguyên cho giao thức còn lại.
+Field names, representations, and mandatory levels differ between SAML and OIDC. One should not take one protocol's schema and apply it directly to the other protocol.
 
-Một nguyên tắc quan trọng là **định danh không đồng nghĩa với endpoint**. Một URI dùng làm định danh thực thể có thể không phải nơi cần gọi để đăng nhập hoặc tải cấu hình. Ứng dụng phải dùng trường đúng mục đích.
+An important principle is that **identifiers are not endpoints**. A URI serving as an entity identifier may not be the address to call for sign-in or configuration downloads. Applications must use each field for its intended purpose.
 
-## 4. SAML metadata
+## 4. SAML Metadata
 
-SAML metadata thường được biểu diễn bằng XML. Nó có thể mô tả một thực thể hoặc một tập hợp nhiều thực thể, với các vai trò giao thức khác nhau.
+SAML metadata is typically represented in XML. It can describe a single entity or a collection of multiple entities with different protocol roles.
 
-### 4.1. Những thành phần thường gặp
+### 4.1. Common Elements
 
-| Thành phần | Ý nghĩa |
+| Element | Meaning |
 | --- | --- |
-| EntityDescriptor | Mô tả một thực thể SAML |
-| entityID | Định danh của thực thể |
-| IDPSSODescriptor | Mô tả vai trò IdP phục vụ đăng nhập liên kết |
-| SPSSODescriptor | Mô tả vai trò SP |
-| SingleSignOnService | Endpoint và binding cho dịch vụ đăng nhập của IdP |
-| AssertionConsumerService — ACS | Điểm SP nhận kết quả theo binding tương ứng |
-| SingleLogoutService | Thông tin dịch vụ đăng xuất nếu được công bố |
-| KeyDescriptor | Thông tin khóa công khai cho mục đích được mô tả |
-| NameIDFormat | Các dạng định danh chủ thể được công bố hỗ trợ |
-| validUntil, cacheDuration | Thông tin về tính hợp lệ hoặc thời gian cache theo ngữ nghĩa của SAML metadata |
+| EntityDescriptor | Describes a SAML entity |
+| entityID | Identifier of the entity |
+| IDPSSODescriptor | Describes the IdP role supporting federated sign-in |
+| SPSSODescriptor | Describes the SP role |
+| SingleSignOnService | Endpoint and binding for the IdP's sign-in service |
+| AssertionConsumerService — ACS | Point where the SP receives results per corresponding binding |
+| SingleLogoutService | Logout service details if published |
+| KeyDescriptor | Public key details for the described purpose |
+| NameIDFormat | Subject identifier formats advertised as supported |
+| validUntil, cacheDuration | Validity or cache duration info per SAML metadata semantics |
 
-**Binding** mô tả cách thông điệp giao thức được vận chuyển. Hai endpoint cùng phục vụ một vai trò nhưng dùng binding khác nhau không được coi là có thể thay thế tùy ý.
+**Binding** describes how protocol messages are transported. Two endpoints serving the same role using different bindings must not be treated as arbitrarily interchangeable.
 
-SP và IdP có metadata riêng. SP cần biết endpoint và khóa phù hợp của IdP; IdP cần biết định danh SP và những điểm nhận phản hồi được phép của SP. Việc import một phía không tự chứng minh phía còn lại đã có đủ cấu hình.
+The SP and IdP have separate metadata. The SP needs the IdP's endpoints and appropriate keys; the IdP needs the SP's identifier and permitted response-receiving endpoints. Importing one side does not prove the other side has complete configuration.
 
-### 4.2. Ví dụ metadata IdP được rút gọn
+### 4.2. Trimmed IdP Metadata Example
 
-Đoạn sau chỉ minh họa cấu trúc. Phần chứng thư là chỗ giữ chỗ, không phải metadata sẵn sàng triển khai:
+The snippet below illustrates structure only. The certificate section is a placeholder, not deployment-ready metadata:
 
 ```xml
 <md:EntityDescriptor
@@ -102,53 +102,53 @@ SP và IdP có metadata riêng. SP cần biết endpoint và khóa phù hợp c�
 </md:EntityDescriptor>
 ```
 
-Trong ví dụ:
+In the example:
 
-- `entityID` định danh IdP; không nên tự coi nó là endpoint xử lý mọi yêu cầu.
-- `Location` là địa chỉ của dịch vụ đăng nhập được công bố.
-- `Binding` xác định cách dùng endpoint đó trong giao thức.
-- `KeyDescriptor` công bố thông tin khóa phục vụ mục đích ký trong ví dụ.
+- `entityID` identifies the IdP; it should not be treated as the endpoint handling all requests.
+- `Location` is the address of the advertised sign-in service.
+- `Binding` specifies how that endpoint is used in the protocol.
+- `KeyDescriptor` publishes key details for signing purposes in the example.
 
-Một triển khai vẫn cần kiểm tra đầy đủ metadata, chính sách tin cậy và thông điệp giao thức thực tế. Parse XML thành công chỉ chứng minh tài liệu có thể đọc ở mức nào đó.
+An implementation still must fully verify metadata, trust policies, and actual protocol messages. Successfully parsing XML proves only that the document is readable at some level.
 
-### 4.3. Chứng thư trong metadata và chứng thư TLS
+### 4.3. Certificates in Metadata and TLS Certificates
 
-Chứng thư hoặc khóa công khai dùng để kiểm tra chữ ký SAML có vai trò khác với chứng thư TLS của website.
+Certificates or public keys used to verify SAML signatures serve a different role from a website's TLS certificate.
 
-TLS bảo vệ kết nối đến endpoint theo cơ chế của nó. Chữ ký thông điệp hoặc chữ ký metadata bảo vệ dữ liệu theo quan hệ tin cậy tương ứng. Không nên suy ra rằng có TLS hợp lệ là đủ để tin mọi assertion hoặc mọi khóa do endpoint cung cấp.
+TLS protects the connection to the endpoint according to its mechanisms. Message signatures or metadata signatures protect data according to the corresponding trust relationship. One should not deduce that having valid TLS suffices to trust every assertion or every key supplied by an endpoint.
 
-Cách đánh giá chứng thư ký trong SAML phụ thuộc mô hình tin cậy, profile và chính sách của triển khai. Không mặc định rằng mọi chứng thư trong metadata đều phải được xử lý như chứng thư TLS từ một CA công cộng, hoặc mọi sản phẩm đều áp dụng cùng quy tắc thời hạn chứng thư.
+How signing certificates in SAML are evaluated depends on the deployment's trust model, profile, and policy. Do not assume every certificate in metadata must be handled like a TLS certificate from a public CA, or that every product applies identical certificate expiration rules.
 
-### 4.4. Metadata có chữ ký
+### 4.4. Signed Metadata
 
-Metadata có thể được ký bởi thực thể phát hành hoặc một đơn vị phân phối metadata được tin cậy. Khi đó bên nhận cần biết trước khóa hoặc chuỗi tin cậy dùng để xác minh chữ ký metadata.
+Metadata can be signed by the issuing entity or a trusted metadata distributor. In that case, the receiving party needs to know in advance the key or trust chain used to verify the metadata signature.
 
-Khóa ký metadata không nhất thiết là cùng khóa dùng để ký assertion. Hai nhiệm vụ cần được phân biệt trong cấu hình và quy trình vận hành.
+The metadata signing key is not necessarily the same key used to sign assertions. The two duties must be distinguished in configuration and operational workflows.
 
-Nếu tài liệu tự kèm một khóa rồi dùng chính khóa chưa được tin cậy đó để chứng minh “tài liệu đáng tin”, vòng kiểm tra chưa thiết lập được nguồn tin cậy ban đầu. Cần một điểm tin cậy có từ trước hoặc một quy trình xác minh ngoài tài liệu.
+If a document embeds a key and uses that same untrusted key to prove "the document is trustworthy," verification fails to establish an initial root of trust. A pre-established trust anchor or an out-of-band verification process is required.
 
-Với tập hợp nhiều thực thể, còn cần xác định đơn vị phát hành có thẩm quyền mô tả những thực thể nào và ứng dụng được phép sử dụng những thực thể nào. Không nên biến việc tin một nguồn tổng hợp thành chấp nhận mọi đối tác cho mọi tenant.
+For aggregates containing multiple entities, it is also necessary to specify which entities the publisher has authority to describe and which entities the application is permitted to consume. Trusting an aggregate source should not turn into accepting every partner for every tenant.
 
-## 5. OIDC discovery và tài liệu cấu hình nhà cung cấp
+## 5. OIDC Discovery and Provider Configuration Documents
 
-Trong OpenID Connect, discovery có thể cung cấp tài liệu cấu hình JSON mô tả nhà cung cấp. Địa chỉ tài liệu được xác định theo quy tắc discovery tương ứng với issuer; không nên tự thay các quy tắc đó bằng nối chuỗi URL tùy ý.
+In OpenID Connect, discovery can provide a JSON configuration document describing the provider. The document address is determined per discovery rules relative to the issuer; one should not replace those rules with arbitrary URL string concatenation.
 
-Các field thường gặp gồm:
+Common fields include:
 
-| Field | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| issuer | Định danh nhà cung cấp; liên quan đến kiểm tra issuer trong thông điệp |
-| authorization_endpoint | Endpoint bắt đầu yêu cầu xác thực/ủy quyền theo giao thức |
-| token_endpoint | Endpoint trao đổi theo các grant/flow được hỗ trợ |
-| jwks_uri | Địa chỉ công bố tập khóa JWK |
-| response_types_supported | Các loại phản hồi được công bố hỗ trợ |
-| subject_types_supported | Các kiểu định danh subject được hỗ trợ |
-| id_token_signing_alg_values_supported | Các thuật toán ký ID Token được công bố hỗ trợ |
-| token_endpoint_auth_methods_supported | Các phương thức xác thực client tại token endpoint được công bố |
+| issuer | Provider identifier; tied to issuer checks in messages |
+| authorization_endpoint | Endpoint to start authentication/authorization requests per protocol |
+| token_endpoint | Endpoint for exchanges per supported grants/flows |
+| jwks_uri | Location publishing the JWK key set |
+| response_types_supported | Response types advertised as supported |
+| subject_types_supported | Subject identifier types supported |
+| id_token_signing_alg_values_supported | ID Token signing algorithms advertised as supported |
+| token_endpoint_auth_methods_supported | Client authentication methods advertised at the token endpoint |
 
-Không phải mọi field đều có cùng điều kiện bắt buộc trong mọi profile. Tài liệu discovery cũng không thay thế các cấu hình riêng của client, chẳng hạn redirect URI đã được đăng ký hay bí mật xác thực client.
+Not all fields carry the same mandatory status across all profiles. The discovery document also does not replace client-specific configurations, such as registered redirect URIs or client authentication secrets.
 
-Ví dụ minh họa một tài liệu đã rút gọn:
+Illustrative trimmed document example:
 
 ```json
 {
@@ -163,236 +163,236 @@ Ví dụ minh họa một tài liệu đã rút gọn:
 }
 ```
 
-Đây là ví dụ dữ liệu, không phải khuyến nghị lựa chọn một thuật toán hoặc phương thức xác thực client cho mọi ứng dụng.
+This is a data example, not a recommendation for choosing an algorithm or client authentication method for every application.
 
-### 5.1. Issuer phải khớp với bên được cấu hình
+### 5.1. Issuer Must Match the Configured Party
 
-Ứng dụng cần đối chiếu issuer nhận được với issuer mà mình dự kiến tích hợp theo quy tắc của giao thức. Không nên chấp nhận một bên khác chỉ vì chuỗi định danh có phần đầu giống nhau hoặc cùng tên miền gần giống.
+The application must match the received issuer against the issuer it expects to integrate with per protocol rules. One should not accept a different party merely because the identifier string shares a prefix or a similar-looking domain name.
 
-Một issuer có thể bao gồm path và có ngữ nghĩa riêng trong hệ thống nhiều tenant. Chuẩn hóa tùy ý, bỏ path hoặc tự sửa dấu phân cách có thể làm sai ranh giới danh tính. Dùng thư viện và quy tắc so khớp của giao thức thay vì so khớp gần đúng.
+An issuer can include a path and carry distinct semantics in multi-tenant systems. Arbitrary normalization, stripping paths, or altering delimiters can distort identity boundaries. Use protocol matching libraries and rules instead of approximate matching.
 
-### 5.2. Endpoint có thể nằm ở miền khác
+### 5.2. Endpoints May Reside on a Different Domain
 
-Một nhà cung cấp có thể công bố endpoint hoặc địa chỉ khóa ở hostname khác với hostname trong issuer. Điều này không tự là sai; cần đánh giá theo cấu hình, nguồn discovery và chính sách tích hợp.
+A provider may publish endpoints or key addresses on a hostname different from the hostname in the issuer. This is not automatically wrong; it must be evaluated against configuration, discovery source, and integration policy.
 
-Ngược lại, cùng hostname cũng không tự chứng minh một URL là endpoint được phép. Quyết định phải dựa trên bộ cấu hình được chấp nhận, không chỉ một phép so sánh tên miền đơn giản.
+Conversely, sharing the same hostname does not prove a URL is an authorized endpoint. Decisions must rest on the accepted configuration set, not merely a simple domain-name comparison.
 
-## 6. JWKS là gì và có quan hệ gì với discovery?
+## 6. What Is JWKS and How Does It Relate to Discovery?
 
-**JSON Web Key Set — JWKS** là tập hợp các khóa được biểu diễn theo cấu trúc JWK. Tài liệu OIDC discovery có thể chỉ đến tập khóa này qua `jwks_uri`.
+A **JSON Web Key Set — JWKS** is a collection of keys represented in the JWK structure. The OIDC discovery document may point to this key set via `jwks_uri`.
 
-JWKS có thể công bố nhiều khóa, chẳng hạn trong giai đoạn chuyển khóa. Các trường thường gặp trong một JWK bao gồm loại khóa, định danh khóa và thông tin công khai cần cho thao tác mật mã tương ứng.
+A JWKS can publish multiple keys, such as during key transitions. Common fields in a JWK include key type, key identifier, and public information needed for the corresponding cryptographic operations.
 
-`kid` là định danh hỗ trợ lựa chọn khóa. Nó không tự là bằng chứng tin cậy, không cần được coi là duy nhất trên toàn bộ mọi issuer và không thay thế việc kiểm tra chữ ký.
+`kid` is an identifier aiding key selection. It is not proof of trust on its own, need not be considered globally unique across all issuers, and does not replace signature verification.
 
-Có thể hình dung:
+One can visualize:
 
 ```text
-Issuer đã được ứng dụng chấp nhận
-    -> tài liệu discovery được kiểm tra
-    -> jwks_uri thuộc cấu hình được chấp nhận
-    -> tập khóa công khai của issuer
-    -> chọn khóa phù hợp theo quy tắc và chính sách
-    -> kiểm tra thông điệp cùng các ràng buộc giao thức
+Issuer accepted by the application
+    -> verified discovery document
+    -> jwks_uri belongs to accepted configuration
+    -> issuer's public key set
+    -> select matching key per rules and policy
+    -> verify message along with protocol constraints
 ```
 
-Một token tự khai báo một `kid` hoặc một URL khóa không được quyền tự mở rộng tập bên phát hành đáng tin. Việc lấy khóa phải gắn với issuer và cấu hình tin cậy đã xác định.
+A token self-declaring a `kid` or a key URL must not have authority to expand the set of trusted issuers. Key retrieval must remain tied to the defined issuer and trust configuration.
 
-JWKS cũng không thay thế các kiểm tra như audience, thời gian, loại token và liên kết giao dịch. Kiểm tra được chữ ký mới chỉ là một phần của việc chấp nhận thông điệp.
+JWKS also does not replace checks such as audience, timestamps, token type, and transaction binding. Verifying a signature is only one part of accepting a message.
 
-## 7. Tiếp nhận metadata mà không làm mất ranh giới tin cậy
+## 7. Ingesting Metadata Without Breaking Trust Boundaries
 
-Một quy trình tiếp nhận có thể được tổ chức như sau:
+An ingestion workflow can be organized as follows:
 
 ```mermaid
 flowchart TD
-    A["Xác định đối tác, tenant, môi trường và vai trò"] --> B["Xác minh nguồn metadata theo quy trình"]
-    B --> C["Tải hoặc nhận tài liệu trong phạm vi cho phép"]
-    C --> D["Kiểm tra định dạng, nguồn bảo vệ và tính hợp lệ"]
-    D --> E["Đối chiếu định danh, endpoint, khóa và khả năng"]
-    E --> F["Chọn cấu hình phù hợp chính sách cục bộ"]
-    F --> G["Áp dụng có kiểm soát và kiểm tra tích hợp"]
-    G --> H["Theo dõi cập nhật, thời hạn và thay đổi khóa"]
+    A["Identify partner, tenant, environment, and role"] --> B["Verify metadata source per procedure"]
+    B --> C["Fetch or receive document within permitted scope"]
+    C --> D["Validate format, origin protection, and validity"]
+    D --> E["Match identifiers, endpoints, keys, and capabilities"]
+    E --> F["Select configuration matching local policy"]
+    F --> G["Apply with controls and test integration"]
+    G --> H["Monitor updates, expiration, and key changes"]
 ```
 
-### 7.1. Xác định đúng bên và đúng môi trường
+### 7.1. Identify the Right Party and Environment
 
-Trước khi import cần biết tài liệu thuộc:
+Before importing, it is necessary to know which of the following the document belongs to:
 
-- Đúng tổ chức hoặc đối tác.
-- Đúng tenant, nếu nhà cung cấp có nhiều tenant.
-- Đúng môi trường test hoặc production.
-- Đúng vai trò IdP, SP hoặc nhà cung cấp OIDC.
-- Đúng ứng dụng hoặc nhóm tích hợp trong phạm vi được cho phép.
+- The right organization or partner.
+- The right tenant, if the provider is multi-tenant.
+- The right environment, test or production.
+- The right role: IdP, SP, or OIDC provider.
+- The right application or integration group within permitted scope.
 
-Hai môi trường có tên gần giống nhau có thể có issuer, entityID, client hoặc khóa khác nhau. Copy metadata test sang production mà không kiểm tra có thể làm gián đoạn hoặc mở rộng sai phạm vi chấp nhận danh tính.
+Two similarly named environments can have different issuers, entityIDs, clients, or keys. Copying test metadata into production without verification can break sign-in or wrongly expand identity acceptance scope.
 
-Tên file như `production-metadata.xml` không phải bằng chứng về môi trường. Cần đối chiếu nội dung với nguồn cấu hình đã được xác minh.
+A filename like `production-metadata.xml` is not proof of environment. Contents must be matched against verified configuration sources.
 
-### 7.2. Xác minh nguồn phân phối
+### 7.2. Verify the Distribution Source
 
-Metadata có thể được nhận qua file hoặc tải từ một URL đã xác định. Tùy giao thức và mô hình tin cậy, việc xác minh có thể dựa vào nguồn HTTPS được thiết lập đúng, chữ ký metadata với khóa tin cậy có trước hoặc quy trình trao đổi được quản lý.
+Metadata may be received via file or downloaded from a defined URL. Depending on the protocol and trust model, verification may rely on a properly established HTTPS source, a metadata signature with a pre-trusted key, or a managed exchange process.
 
-Một checksum hỗ trợ biết hai bản tài liệu có giống nhau không. Nếu checksum và tài liệu cùng được lấy từ một nguồn chưa tin cậy, checksum không tự chứng minh nguồn phát hành.
+A checksum helps verify whether two document copies match. If the checksum and the document are both fetched from an untrusted source, the checksum does not prove the issuing origin.
 
-Không lấy một URL bất kỳ từ đầu vào người dùng rồi cho máy chủ tải và import ngay. Ngoài vấn đề tin cậy, chức năng tải metadata còn phải kiểm soát truy cập mạng ra ngoài, chuyển hướng, đích nội bộ và giới hạn tài nguyên xử lý theo thiết kế của hệ thống.
+Do not take an arbitrary URL from user input and let the server immediately download and import it. Beyond trust issues, metadata-fetching features must control outbound network access, redirects, internal destinations, and processing resource limits per system design.
 
-### 7.3. Kiểm tra tài liệu trước khi áp dụng
+### 7.3. Inspect the Document Before Applying
 
-Các nhóm kiểm tra cần cân nhắc gồm:
+Check groups to consider include:
 
-| Nhóm kiểm tra | Ví dụ |
+| Check Group | Example |
 | --- | --- |
-| Định dạng | JSON/XML hợp lệ và đúng cấu trúc cần thiết |
-| An toàn bộ phân tích | Giới hạn kích thước, cấu trúc; xử lý XML không cho đầu vào không tin cậy truy xuất tài nguyên ngoài ngoài thiết kế |
-| Nguồn và bảo vệ | Kênh nhận đúng, chữ ký metadata được xác minh khi mô hình yêu cầu |
-| Định danh | Issuer/entityID khớp bên và môi trường dự kiến |
-| Endpoint | Đúng vai trò, binding, địa chỉ và chính sách mạng |
-| Khóa | Đúng mục đích, kiểu khóa và điều kiện chính sách |
-| Khả năng giao thức | Có phương án tương thích mà ứng dụng được phép sử dụng |
-| Thời gian | Metadata còn hợp lệ theo cơ chế áp dụng |
-| Phạm vi | Không tự thêm tenant, đối tác hoặc vai trò ngoài phạm vi tích hợp |
+| Format | Valid JSON/XML with required structure |
+| Parser safety | Size and structure limits; XML processing preventing untrusted input from accessing unintended external resources |
+| Origin and protection | Right receiving channel, metadata signature verified when model requires |
+| Identifiers | Issuer/entityID matches expected party and environment |
+| Endpoints | Right role, binding, address, and network policy |
+| Keys | Right purpose, key type, and policy conditions |
+| Protocol capabilities | Compatible options that the application is permitted to use |
+| Time | Metadata still valid per applicable mechanism |
+| Scope | Does not add tenants, partners, or roles outside integration scope |
 
-Không phải cứ field mới xuất hiện là phải bật tính năng tương ứng. Metadata công bố khả năng, trong khi ứng dụng quyết định những khả năng được sử dụng trong tích hợp cụ thể.
+Just because a new field appears does not mean the corresponding feature must be enabled. Metadata advertises capabilities, while the application decides which capabilities are used in a specific integration.
 
-### 7.4. Giữ cấu hình cục bộ có chủ sở hữu
+### 7.4. Keep Local Configuration Under Ownership
 
-Cần xác định ai được sửa issuer, entityID, endpoint, khóa, cơ chế lấy metadata và điều kiện tự động áp dụng. Những thay đổi này có thể ảnh hưởng đến khả năng giả mạo danh tính hoặc làm gián đoạn đăng nhập.
+It is necessary to define who may edit issuers, entityIDs, endpoints, keys, metadata-fetching mechanisms, and automatic-application conditions. These changes can affect identity spoofing risks or break sign-in.
 
-Thông tin nhận qua metadata cũng không nên tự ghi đè mọi quy tắc cục bộ. Ví dụ, một danh sách capability rộng hơn không được âm thầm mở thuật toán mà chính sách ứng dụng chưa cho phép.
+Information received via metadata should also not automatically overwrite all local rules. For example, a broader capability list must not silently enable an algorithm not yet permitted by application policy.
 
-## 8. Metadata thay đổi theo thời gian
+## 8. Metadata Changes Over Time
 
-### 8.1. File import thủ công và URL cập nhật tự động
+### 8.1. Manual File Import vs. Automatic URL Updates
 
-| Cách sử dụng | Điểm thuận lợi | Điều phải quản lý |
+| Usage Method | Advantage | What Must Be Managed |
 | --- | --- | --- |
-| Import file tĩnh | Dễ lưu bản đã xem xét và kiểm soát thời điểm thay đổi | Dễ bị bỏ quên khi khóa hoặc endpoint đổi |
-| Cập nhật từ URL | Có thể nhận thay đổi có kế hoạch mà không trao lại file mỗi lần | Phải quản lý nguồn, cache, kiểm tra và hành vi khi cập nhật lỗi |
-| Kết hợp | Có thể lưu bản đã kiểm tra cùng cơ chế nhận cập nhật | Cần rõ bản nào đang áp dụng và cách xử lý khác biệt |
+| Static file import | Easy to save reviewed version and control change timing | Easy to overlook when keys or endpoints change |
+| URL updates | Can receive planned changes without exchanging files each time | Must manage source, caching, validation, and update-failure behavior |
+| Hybrid | Can store verified copy alongside update reception mechanism | Must clarify which version is active and how diffs are handled |
 
-Tự động hóa không loại bỏ trách nhiệm quản trị. Cần quy định thay đổi nào có thể được áp dụng theo cơ chế đã được chấp thuận, thay đổi nào phải được xử lý riêng và bằng chứng nào được giữ lại.
+Automation does not remove governance responsibility. It is necessary to specify which changes may be applied via an approved mechanism, which changes require separate handling, and which evidence is retained.
 
-Ví dụ, thêm khóa mới trong nguồn tin cậy theo kế hoạch có thể là một phần của cơ chế chuyển khóa tự động. Thay đổi issuer sang một tổ chức khác là một thay đổi quan hệ danh tính, không nên bị xem như một lần refresh thông thường.
+For example, adding a new key in a trusted source on schedule can be part of an automated key-rollover mechanism. Changing the issuer to a different organization is an identity-relationship change and should not be treated as a routine refresh.
 
-### 8.2. Cache không phải thời hạn token
+### 8.2. Caching Is Not Token Lifetime
 
-Một hệ thống có thể giữ các khoảng thời gian khác nhau:
+A system can maintain different intervals:
 
-- Thời hạn hợp lệ của metadata.
-- Khoảng cache hoặc lịch refresh metadata.
-- Khoảng cache tập khóa.
-- Thời hạn hiệu lực của assertion hoặc token.
-- Thời hạn phiên ứng dụng.
+- Metadata validity period.
+- Metadata cache or refresh schedule.
+- Key-set cache interval.
+- Assertion or token validity period.
+- Application session lifetime.
 
-Các giá trị này không tự bằng nhau và không thay thế cho nhau.
+These values are not automatically equal and do not substitute for one another.
 
-Trong SAML metadata, `validUntil` và `cacheDuration` có vai trò khác nhau: thông tin về hiệu lực không đồng nhất với hướng dẫn thời gian cache. Cần áp dụng ngữ nghĩa tương ứng và cả ràng buộc của cấu trúc chứa, nếu có.
+In SAML metadata, `validUntil` and `cacheDuration` serve different roles: validity information is not identical to cache-duration guidance. Appropriate semantics must be applied along with any enclosing-structure constraints, if present.
 
-Không tự áp một field `validUntil` kiểu SAML vào OIDC discovery rồi cho rằng đó là một field chuẩn chung cho mọi nhà cung cấp. Với discovery và JWKS, cơ chế cache còn liên quan đến phản hồi HTTP, thư viện, cấu hình và chính sách của triển khai.
+Do not force a SAML-style `validUntil` field onto OIDC discovery and treat it as a universal standard field across all providers. With discovery and JWKS, caching mechanisms also involve HTTP responses, libraries, configuration, and deployment policies.
 
-### 8.3. Khi không tải được bản mới
+### 8.3. When a New Copy Cannot Be Fetched
 
-Nếu refresh tạm thời thất bại, hệ thống có thể có một bản đã kiểm tra trước đó. Việc tiếp tục sử dụng bản đó cần nằm trong giới hạn hợp lệ và chính sách đã xác định, không kéo dài vô hạn chỉ để tránh lỗi đăng nhập.
+If a refresh temporarily fails, the system may hold a previously verified copy. Continuing to use that copy must stay within defined validity bounds and policies, rather than extending indefinitely merely to avoid sign-in errors.
 
-Cần phân biệt:
+Distinctions must be drawn among:
 
-- Chưa có bản tin cậy nào để bắt đầu.
-- Có bản đang còn hợp lệ nhưng refresh tạm thời lỗi.
-- Bản đang có đã hết hiệu lực hoặc vượt giới hạn sử dụng.
-- Nhận được bản mới nhưng bản đó không vượt qua kiểm tra.
-- Có thông báo sự cố yêu cầu loại bỏ một khóa hoặc nguồn tin cậy.
+- Having no trusted copy to begin with.
+- Having a still-valid copy while refresh temporarily fails.
+- Existing copy has expired or exceeded usage limits.
+- Receiving a new copy that fails validation.
+- Receiving an incident notice requiring removal of a key or trust source.
 
-Một bản mới lỗi không nên làm bản đang hợp lệ bị ghi đè bằng dữ liệu rỗng. Ngược lại, giữ bản cũ không phải cách xử lý phù hợp nếu khóa trong bản đó đã bị xác nhận lộ và phải ngừng tin cậy.
+A faulty new copy should not overwrite a valid active copy with empty data. Conversely, retaining an old copy is not the right response if a key in it has been confirmed compromised and must no longer be trusted.
 
-## 9. Chuyển khóa trong federation
+## 9. Key Rollover in Federation
 
-**Key rollover** là quá trình thay khóa mà vẫn bảo đảm các bên sử dụng đúng khóa cần thiết trong giai đoạn chuyển đổi.
+**Key rollover** is the process of changing keys while ensuring parties continue using the right required keys during the transition period.
 
-### 9.1. Chuyển khóa ký có kế hoạch
+### 9.1. Planned Signing-Key Rollover
 
-Giả sử IdP đang ký bằng khóa K1 và muốn chuyển sang K2. Một kế hoạch khái niệm có thể là:
+Suppose an IdP is signing with key K1 and wants to transition to K2. A conceptual plan can be:
 
-1. Công bố khóa công khai K2 qua cơ chế metadata hoặc tập khóa được tin cậy.
-2. Xác nhận các bên nhận có thể nhận biết và sử dụng K2.
-3. Bắt đầu ký các thông điệp mới bằng K2 theo kế hoạch.
-4. Duy trì khả năng kiểm tra các thông điệp hợp lệ còn dùng K1 trong khoảng chuyển đổi phù hợp.
-5. Loại bỏ K1 khi các điều kiện về thông điệp cũ, cache và chính sách đã được đáp ứng.
-6. Xác minh các node và bên nhận đã có trạng thái mong muốn.
+1. Publish public key K2 through the trusted metadata or key-set mechanism.
+2. Confirm receiving parties can recognize and use K2.
+3. Begin signing new messages with K2 per schedule.
+4. Maintain ability to verify valid messages still using K1 during an appropriate transition window.
+5. Remove K1 once conditions regarding old messages, caches, and policies are met.
+6. Verify nodes and receiving parties reflect the desired state.
 
-Đây là nguyên tắc điều phối, không phải một lịch thời gian cố định cho mọi hệ thống. Khoảng chồng lấn phụ thuộc thời hạn thông điệp, tần suất cập nhật, độ trễ phân phối, chính sách khóa và khả năng của các bên.
+This is a coordination principle, not a fixed timeline for every system. Overlap duration depends on message lifetimes, update frequency, distribution latency, key policy, and party capabilities.
 
-Metadata có thể đồng thời công bố nhiều khóa. Bên nhận không nên tự chọn “khóa đầu tiên” cho mọi thông điệp nếu giao thức và dữ liệu khóa đòi hỏi cách chọn khác.
+Metadata may publish multiple keys simultaneously. Receiving parties should not arbitrarily pick the "first key" for every message if the protocol and key data call for a different selection method.
 
-### 9.2. Không nhầm chuyển khóa thường kỳ với sự cố lộ khóa
+### 9.2. Do Not Confuse Routine Rollover with Key Compromise
 
-Nếu K1 bị xâm phạm, việc tiếp tục chấp nhận K1 chỉ để duy trì tính liên tục có thể tiếp tục cho phép thông điệp giả được chấp nhận.
+If K1 is compromised, continuing to accept K1 just to preserve continuity can continue allowing forged messages to be accepted.
 
-Xử lý sự cố cần xác định phạm vi ngừng tin cậy, cách cập nhật các bên nhận và tác động đến token hoặc phiên đã hình thành. Việc loại một khóa khỏi tài liệu nguồn không chứng minh mọi node đã ngừng dùng khóa cache.
+Incident response needs to define the scope of trust cessation, how to update receiving parties, and impacts on already-formed tokens or sessions. Removing a key from a source document does not prove all nodes have stopped using a cached key.
 
-Cũng không nên tự suy rằng xóa khóa kiểm tra sẽ kết thúc mọi phiên ứng dụng. Phiên có thể đã được tạo sau khi token được kiểm tra và có vòng đời độc lập.
+Nor should one infer that deleting a verification key ends all application sessions. Sessions may have been created after tokens were verified and carry independent lifecycles.
 
-### 9.3. Khóa ký và khóa mã hóa có chiều sử dụng khác nhau
+### 9.3. Signing Keys and Encryption Keys Have Opposite Usage Directions
 
-Với chữ ký, bên phát hành giữ private key để ký; bên kiểm tra cần thông tin khóa công khai phù hợp.
+For signatures, the issuer holds the private key to sign; the verifier needs the corresponding public key information.
 
-Với thông điệp được mã hóa cho một bên nhận, bên gửi sử dụng thông tin khóa công khai của bên nhận; bên nhận cần giữ private key tương ứng để giải mã.
+For messages encrypted to a recipient, the sender uses the recipient's public key information; the recipient needs to hold the corresponding private key to decrypt.
 
-Vì vậy, thời điểm công bố khóa, thời điểm bắt đầu dùng khóa mới và thời gian giữ private key cũ có thể khác nhau giữa chuyển khóa ký và chuyển khóa mã hóa. Không áp nguyên một kế hoạch cho cả hai mục đích mà không kiểm tra luồng sử dụng.
+Therefore, key publication timing, when to begin using the new key, and how long to retain the old private key can differ between signing-key rollover and encryption-key rollover. Do not apply a single plan verbatim to both purposes without checking the usage flow.
 
-## 10. Ví dụ xử lý thay đổi metadata của một đối tác
+## 10. Example: Handling a Partner's Metadata Change
 
-Ứng dụng quản lý dự án đang chấp nhận IdP An Phú trong tenant của An Phú. Bản metadata mới có ba thay đổi:
+A project management application accepts An Phu's IdP within An Phu's tenant. New metadata contains three changes:
 
-| Thay đổi | Câu hỏi cần xử lý |
+| Change | Questions to Handle |
 | --- | --- |
-| Thêm khóa ký K2, giữ K1 | Có đúng kế hoạch chuyển khóa và đúng nguồn cập nhật không? Các bên nhận đã cập nhật chưa? |
-| Đổi endpoint đăng nhập | Đích mới có thuộc thay đổi được cho phép, đúng giao thức và chính sách mạng không? |
-| Đổi issuer/entityID | Đây có phải thay đổi định danh có chủ ý không? Có ảnh hưởng liên kết tài khoản và ranh giới tenant không? |
+| Added signing key K2, kept K1 | Does this match the key rollover plan and the right update source? Have receiving parties updated? |
+| Changed sign-in endpoint | Is the new target an authorized change, matching protocol and network policies? |
+| Changed issuer/entityID | Is this an intentional identifier change? Does it affect account links and tenant boundaries? |
 
-Không nên coi ba thay đổi này có cùng tác động.
+These three changes should not be treated as having identical impact.
 
-Thêm khóa theo cơ chế được quản lý khác với thay bên phát hành. Nếu ứng dụng dùng cặp issuer và subject để liên kết người dùng, đổi issuer có thể làm người dùng xuất hiện như một danh tính khác. Quy trình cần thiết kế việc chuyển liên kết phù hợp, không tự gộp lại bằng email.
+Adding a key via a managed mechanism differs from changing the issuer. If the application uses the issuer and subject pair to link users, changing the issuer can make users appear as different identities. Workflows need proper link migration design rather than automatically merging by email.
 
-Một hồ sơ thay đổi nên lưu:
+A change record should preserve:
 
 ```text
-Đối tác và tenant: An Phú
-Môi trường: production
-Nguồn metadata: địa chỉ hoặc kênh đã được xác minh
-Bản đang áp dụng: mã phiên bản hoặc dấu vết nội dung
-Bản đề xuất: thời điểm nhận và kết quả kiểm tra
-Khác biệt: định danh, endpoint, khóa, capability, thời hạn
-Quyết định áp dụng: căn cứ và người/cơ chế có thẩm quyền
-Kết quả: thời điểm áp dụng, node đã nhận và kiểm tra tích hợp
-Vấn đề còn lại: lỗi, giới hạn quan sát và người phụ trách
+Partner and tenant: An Phu
+Environment: production
+Metadata source: verified address or channel
+Active version: version ID or content digest
+Proposed version: reception timestamp and validation results
+Diff: identifiers, endpoints, keys, capabilities, expiration
+Decision to apply: rationale and authorized person/mechanism
+Outcome: application timestamp, nodes updated, and integration checks
+Remaining issues: errors, observability limits, and owner
 ```
 
-Dấu vết nội dung như hash hỗ trợ so sánh và truy vết thay đổi. Nó không thay thế việc xác minh nguồn tài liệu hoặc chữ ký khi mô hình tin cậy yêu cầu.
+Content digests such as hashes assist in comparing and tracing changes. They do not replace verifying the document source or signature when required by the trust model.
 
-Khả năng quay lại bản cấu hình trước có thể hữu ích khi thay đổi vận hành lỗi. Tuy nhiên, không quay lại một khóa hoặc nguồn đã bị ngừng tin cậy do sự cố chỉ vì bản cũ từng hoạt động.
+Ability to roll back to a previous configuration can be useful when operational changes fail. However, do not roll back to a key or source whose trust was revoked due to an incident simply because the old version used to work.
 
-## 11. Chẩn đoán các lỗi thường gặp
+## 11. Diagnosing Common Errors
 
-| Hiện tượng | Khả năng cần kiểm tra | Điều không nên làm |
+| Symptom | Possibilities to Check | What Not to Do |
 | --- | --- | --- |
-| Đăng nhập lỗi sau khi IdP đổi khóa | Cache khóa cũ, cập nhật chưa đến mọi node, lựa chọn khóa sai | Tắt kiểm tra chữ ký để cho đăng nhập qua |
-| Một số node đăng nhập được, một số node lỗi | Trạng thái metadata/JWKS hoặc thời điểm refresh khác nhau | Kết luận token ngẫu nhiên đúng sai mà không đối chiếu node |
-| Issuer không khớp | Sai tenant, môi trường, nguồn discovery hoặc cấu hình định danh | Bỏ qua issuer hoặc đổi sang phép so khớp gần đúng |
-| Không tìm được khóa theo kid | Chuyển khóa, cache chưa cập nhật, thông điệp không thuộc nguồn được phép | Tải khóa từ bất kỳ URL nào thông điệp chỉ ra |
-| Phản hồi về sai ứng dụng | Sai client, entityID, ACS hoặc đăng ký redirect URI | Mở mọi địa chỉ nhận để né lỗi |
-| Metadata tải được nhưng xác minh nguồn thất bại | Sai chữ ký, khóa tin cậy, tài liệu bị thay đổi hoặc nguồn không đúng | Chấp nhận chỉ vì XML/JSON đọc được |
-| Đăng nhập vẫn hoạt động sau khi xóa khóa nguồn | Cache còn giữ khóa hoặc phiên ứng dụng đã tồn tại | Suy rằng thao tác nguồn đã thu hồi mọi truy cập |
-| Token đúng chữ ký nhưng bị từ chối | Audience, thời gian, giao dịch, loại token hoặc điều kiện khác không hợp lệ | Bỏ các kiểm tra còn lại vì chữ ký đã đúng |
+| Sign-in fails after IdP changes keys | Stale key cache, update not reaching all nodes, wrong key selection | Disable signature checks to let sign-ins pass |
+| Some nodes sign in fine, some fail | Metadata/JWKS state or refresh timing differs | Conclude tokens randomly pass/fail without comparing nodes |
+| Issuer mismatch | Wrong tenant, environment, discovery source, or identifier config | Ignore issuer or switch to approximate matching |
+| Key not found by kid | Key rollover, stale cache, message not from permitted source | Fetch keys from whatever URL the message points to |
+| Response delivered to wrong application | Wrong client, entityID, ACS, or redirect URI registration | Open all callback addresses to dodge the error |
+| Metadata downloads but source verification fails | Wrong signature, trusted key, altered document, or wrong source | Accept merely because XML/JSON parses |
+| Sign-in still works after deleting source key | Cache still retains key or application session already exists | Infer that the source action revoked all access |
+| Token has valid signature but is rejected | Invalid audience, time, transaction, token type, or other condition | Drop remaining checks because signature passed |
 
-Một `kid` chưa biết có thể xuất hiện do chuyển khóa hợp lệ nhưng cũng có thể đến từ đầu vào không hợp lệ. Cơ chế refresh cần có giới hạn và gắn với nguồn cấu hình đã chấp nhận, tránh để mỗi đầu vào lạ gây tải metadata không kiểm soát.
+An unknown `kid` can appear from a legitimate key rollover, or from invalid input. Refresh mechanisms must be rate-limited and bound to the accepted configuration source, avoiding letting every unknown input trigger uncontrolled metadata fetches.
 
-Nhật ký vận hành nên ghi được bên tích hợp, thời điểm refresh, phiên bản hoặc dấu vết nội dung, loại thay đổi và kết quả kiểm tra. Không cần ghi private key, client secret, assertion hoặc token đầy đủ để chẩn đoán đa số lỗi cấu hình.
+Operational logs should record the integrated party, refresh time, version or content digest, change type, and verification result. There is no need to log private keys, client secrets, full assertions, or full tokens to diagnose most configuration errors.
 
-## 12. Những điều cần giữ rõ trong mô hình
+## 12. Key Points to Keep Clear in the Model
 
-Federation metadata mô tả cấu hình của các bên tham gia; quan hệ tin cậy cục bộ quyết định phần mô tả nào được chấp nhận và sử dụng.
+Federation metadata describes the configuration of participating parties; local trust relationships determine which parts of that description are accepted and used.
 
-SAML metadata, OIDC discovery và JWKS liên quan với cùng bài toán tích hợp nhưng có schema và vai trò riêng. Discovery có thể chỉ đến JWKS; JWKS cung cấp khóa; thông điệp đăng nhập vẫn phải được kiểm tra đầy đủ theo giao thức.
+SAML metadata, OIDC discovery, and JWKS relate to the same integration problem yet have distinct schemas and roles. Discovery can point to JWKS; JWKS supplies keys; sign-in messages still must be fully verified per protocol.
 
-Việc cập nhật metadata cần bảo đảm đúng nguồn, đúng định danh, đúng phạm vi và khả năng xử lý thay đổi theo thời gian. Một tích hợp hoạt động ổn định đòi hỏi quản lý cả bản đang áp dụng, lịch chuyển khóa, cache, lỗi cập nhật và các phiên hoặc token có vòng đời độc lập.
+Updating metadata must ensure the right source, right identifiers, right scope, and the ability to handle changes over time. A stable integration requires managing the active version, key rollover schedules, caches, update failures, and sessions or tokens with independent lifecycles.

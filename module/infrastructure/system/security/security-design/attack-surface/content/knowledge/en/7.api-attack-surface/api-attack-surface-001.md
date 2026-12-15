@@ -1,187 +1,187 @@
-# API inventory: kiểm kê giao diện lập trình ứng dụng
+# API inventory: inventorying application programming interfaces
 
-**API inventory** là danh mục có cấu trúc về các giao diện lập trình ứng dụng mà tổ chức cung cấp, sử dụng hoặc phụ thuộc vào. Danh mục ghi nhận API thuộc hệ thống nào, được truy cập qua địa chỉ và giao thức nào, có những operation nào, ai chịu trách nhiệm, danh tính nào được phép gọi, dữ liệu nào được trao đổi và phiên bản nào còn được hỗ trợ.
+An **API inventory** is a structured catalog of the application programming interfaces that an organization provides, consumes, or depends on. The catalog records which system an API belongs to, which address and protocol it is accessed over, which operations it exposes, who is responsible for it, which identities are permitted to call it, what data is exchanged, and which versions remain supported.
 
-Trong quản lý bề mặt tấn công, API là điểm vào trực tiếp đến logic nghiệp vụ và dữ liệu. API có thể công khai cho khách hàng, dành riêng cho đối tác, chỉ dùng nội bộ hoặc được gọi bởi ứng dụng di động, frontend, workload và pipeline. Một endpoint không xuất hiện trên website vẫn có thể được gọi trực tiếp. Một API cũ có thể tiếp tục hoạt động sau khi giao diện người dùng đã chuyển sang phiên bản mới. Nếu chỉ kiểm kê website và máy chủ, tổ chức có thể bỏ sót các điểm vào này.
+In attack surface management, APIs are direct entry points to business logic and data. APIs may be public to customers, dedicated to partners, internal-only, or called by mobile apps, frontends, workloads, and pipelines. An endpoint that does not appear on a website can still be called directly. An old API can continue operating after the user interface has moved to a new version. If an organization only inventories websites and servers, it may miss these entry points.
 
-API inventory cần trả lời được: tổ chức có API nào; từng API gồm những operation nào; ai có thể gọi; dữ liệu và tài nguyên nào bị tác động; API được triển khai ở đâu; và ai chịu trách nhiệm duy trì hoặc ngừng nó. Danh mục tốt giúp phát hiện API không rõ chủ sở hữu, endpoint thử nghiệm công khai, phiên bản lỗi thời, quyền quá rộng và tích hợp bên thứ ba không còn cần thiết.
+An API inventory must answer: which APIs the organization has; which operations each API comprises; who can call them; which data and resources are affected; where each API is deployed; and who is responsible for maintaining or retiring it. A good catalog helps detect APIs with unclear owners, public test endpoints, outdated versions, overly broad permissions, and third-party integrations that are no longer needed.
 
-## API inventory bao gồm những gì?
+## What does an API inventory include?
 
-Không nên xem API inventory chỉ là danh sách URL. Một API có thể có nhiều route, phương thức, operation, schema và cơ chế xác thực khác nhau. Mỗi operation có thể đọc hoặc thay đổi một loại tài nguyên khác nhau.
+An API inventory should not be treated merely as a list of URLs. One API can have many routes, methods, operations, schemas, and authentication mechanisms. Each operation can read or modify a different type of resource.
 
-| Thành phần | Nội dung | Ví dụ |
+| Component | Content | Example |
 |---|---|---|
-| API product hoặc service | Nhóm API phục vụ một sản phẩm hoặc miền nghiệp vụ | Customer API, Order API, Identity API |
-| API host và base path | Hostname, cổng, base URL và đường dẫn gốc | api.example.com/v1 |
-| Endpoint / route | Đường dẫn nhận request | /orders/{orderId} |
-| Operation | Tổ hợp phương thức hoặc hành động trên endpoint | GET order, PATCH order, cancel order |
-| Giao thức và kiểu API | Cách client giao tiếp | REST/HTTP, GraphQL, gRPC, SOAP, WebSocket |
-| Phiên bản | Phiên bản contract hoặc API đang được cung cấp | v1, v2, schema version |
-| Authentication | Cách xác minh caller | OAuth 2.0, OIDC session, API key, mTLS |
-| Authorization | Quyền cần có để gọi operation và truy cập tài nguyên | Scope orders.read, quyền trên order thuộc tenant |
-| Request/response schema | Dữ liệu đầu vào, đầu ra và lỗi | JSON schema, GraphQL type, Protocol Buffers |
-| Backend và phụ thuộc | Dịch vụ, database hoặc nhà cung cấp được gọi | Order service, payment provider |
-| Chủ sở hữu và vòng đời | Nhóm chịu trách nhiệm, trạng thái và thời hạn hỗ trợ | Nhóm API Platform, active, deprecated |
+| API product or service | Group of APIs serving a product or business domain | Customer API, Order API, Identity API |
+| API host and base path | Hostname, port, base URL, and root path | api.example.com/v1 |
+| Endpoint / route | Path receiving requests | /orders/{orderId} |
+| Operation | Combination of method or action on an endpoint | GET order, PATCH order, cancel order |
+| Protocol and API style | How clients communicate | REST/HTTP, GraphQL, gRPC, SOAP, WebSocket |
+| Version | Contract or API version currently provided | v1, v2, schema version |
+| Authentication | How the caller is verified | OAuth 2.0, OIDC session, API key, mTLS |
+| Authorization | Permissions required to call an operation and access resources | Scope orders.read, permission on tenant's order |
+| Request/response schema | Input, output, and error data | JSON schema, GraphQL type, Protocol Buffers |
+| Backend and dependencies | Services, databases, or providers called | Order service, payment provider |
+| Owner and lifecycle | Responsible team, status, and support deadline | API Platform team, active, deprecated |
 
-Một endpoint có thể có nhiều operation. Ví dụ, đường dẫn /orders/{orderId} có thể hỗ trợ GET để đọc, PATCH để cập nhật và DELETE để xóa hoặc hủy. Mỗi operation có quyền, dữ liệu, tác động và kiểm soát khác nhau. Vì vậy, inventory nên ghi nhận ở mức operation khi các quyền hoặc hành vi không giống nhau.
+One endpoint can have multiple operations. For example, the `/orders/{orderId}` path may support GET to read, PATCH to update, and DELETE to delete or cancel. Each operation has different permissions, data, impact, and controls. Therefore, the inventory should record at the operation level when permissions or behaviors differ.
 
-## Phân loại API theo giao thức và cách sử dụng
+## Classifying APIs by protocol and usage
 
-Các loại API khác nhau có hình thức khám phá và kiểm soát riêng.
+Different API types have distinct discovery methods and controls.
 
-| Loại API | Đặc điểm | Nội dung cần kiểm kê |
+| API Type | Characteristics | What to Inventory |
 |---|---|---|
-| REST / HTTP | Tài nguyên được truy cập qua path và HTTP method | Host, route, method, query/path parameter, request/response, status và auth |
-| GraphQL | Client gửi query hoặc mutation đến một endpoint, thường là một route chung | Schema, query, mutation, field, resolver, quyền ở cấp object/field và giới hạn độ phức tạp |
-| gRPC | Gọi method trên service qua HTTP/2, thường dùng Protocol Buffers | Service, RPC method, message type, reflection, interceptor, mTLS và quyền method |
-| SOAP | Trao đổi message XML, thường mô tả bằng WSDL | Service, operation, binding, schema, endpoint và chính sách xác thực |
-| WebSocket | Kết nối lâu dài, hai chiều sau bước handshake | URL, handshake, origin, xác thực lúc kết nối, loại message và quyền theo message |
-| Webhook | Một hệ thống gửi HTTP request đến endpoint của hệ thống khác khi có sự kiện | Nguồn gửi, chữ ký, secret tham chiếu, loại sự kiện, retry, chống replay và đích nhận |
-| API nội bộ và service-to-service | Giao tiếp giữa workload hoặc dịch vụ | Caller identity, service discovery, network path, quyền workload và dữ liệu |
-| API bất đồng bộ / event-driven | Giao tiếp qua message broker hoặc event channel | Topic, queue, producer, consumer, schema, quyền publish/subscribe và retention |
+| REST / HTTP | Resources are accessed via paths and HTTP methods | Host, route, method, query/path parameters, request/response, status, and auth |
+| GraphQL | Clients send queries or mutations to an endpoint, usually a shared route | Schema, query, mutation, field, resolver, object/field-level permissions, and complexity limits |
+| gRPC | Invokes methods on a service over HTTP/2, usually using Protocol Buffers | Service, RPC method, message type, reflection, interceptor, mTLS, and method permissions |
+| SOAP | Exchanges XML messages, usually described with WSDL | Service, operation, binding, schema, endpoint, and authentication policy |
+| WebSocket | Long-lived, bidirectional connection after a handshake step | URL, handshake, origin, connection-time authentication, message types, and per-message permissions |
+| Webhook | One system sends HTTP requests to another system's endpoint when an event occurs | Sender source, signature, secret reference, event types, retries, replay protection, and destination |
+| Internal and service-to-service APIs | Communication between workloads or services | Caller identity, service discovery, network path, workload permissions, and data |
+| Asynchronous / event-driven APIs | Communication via a message broker or event channel | Topic, queue, producer, consumer, schema, publish/subscribe permissions, and retention |
 
-Không phải mọi giao diện đều có dạng URL REST. GraphQL có thể gom nhiều chức năng vào một endpoint; gRPC định danh operation bằng service và method; WebSocket trao đổi nhiều loại message trong một kết nối; webhook là điểm nhận request từ hệ thống bên ngoài. Inventory cần mô tả đúng giao diện và hành vi thực tế của từng loại.
+Not every interface has the form of a REST URL. GraphQL can bundle many functions into a single endpoint; gRPC identifies operations by service and method; WebSocket exchanges multiple message types over one connection; webhooks are endpoints receiving requests from external systems. The inventory must accurately describe the interface and actual behavior of each type.
 
-## Phân biệt API inventory, API specification và API gateway
+## Distinguishing API inventory, API specification, and API gateway
 
-Ba thành phần này thường được dùng cùng nhau nhưng không thay thế nhau:
+These three components are often used together, but they do not replace one another:
 
-| Thành phần | Vai trò | Giới hạn |
+| Component | Role | Limitations |
 |---|---|---|
-| API inventory | Danh mục quản trị toàn bộ API, operation, chủ sở hữu, mức phơi lộ, dữ liệu, quyền và vòng đời | Cần tổng hợp và đối soát từ nhiều nguồn |
-| API specification | Mô tả contract kỹ thuật, chẳng hạn OpenAPI, GraphQL schema, Protobuf hoặc WSDL | Có thể lỗi thời, thiếu endpoint nội bộ hoặc khác trạng thái đang chạy |
-| API gateway | Điểm quản lý lưu lượng, xác thực, định tuyến, quota và log cho các API đi qua gateway | Không nhất thiết quan sát mọi API nội bộ, endpoint trực tiếp hoặc giao tiếp ngoài gateway |
+| API inventory | Governance catalog of all APIs, operations, owners, exposure levels, data, permissions, and lifecycle | Needs aggregation and reconciliation across multiple sources |
+| API specification | Technical contract description, such as OpenAPI, GraphQL schema, Protobuf, or WSDL | May be outdated, miss internal endpoints, or differ from runtime state |
+| API gateway | Point for managing traffic, authentication, routing, quotas, and logs for APIs passing through the gateway | Does not necessarily observe every internal API, direct endpoint, or traffic bypassing the gateway |
 
-Một file OpenAPI có thể mô tả đầy đủ contract của một API nhưng không cho biết ai là chủ sở hữu nghiệp vụ, API có còn được sử dụng hay không, dữ liệu có nhạy cảm không hoặc API có đang được triển khai ngoài gateway không. Ngược lại, gateway có thể ghi nhận lưu lượng thực tế nhưng không thể hiện đầy đủ các operation chưa được gọi trong thời gian quan sát.
+An OpenAPI file may fully describe an API's contract, but it does not indicate who the business owner is, whether the API is still used, whether the data is sensitive, or whether the API is deployed outside the gateway. Conversely, a gateway can record actual traffic, yet fail to capture operations that were not invoked during the observation window.
 
-Inventory nên liên kết tới specification và gateway configuration, đồng thời ghi nguồn, thời điểm và trạng thái xác minh của từng thông tin.
+The inventory should link to specifications and gateway configurations, while also recording the source, timestamp, and verification status of each piece of information.
 
-## Vì sao API là một phần quan trọng của attack surface?
+## Why are APIs a critical part of the attack surface?
 
-API thường thực hiện thao tác trực tiếp trên tài nguyên và dữ liệu. Một lỗi ở API có thể tác động đến nhiều người dùng hoặc hệ thống tích hợp mà không cần truy cập giao diện web.
+APIs often perform direct operations on resources and data. A flaw in an API can affect many users or integrated systems without requiring access to a web interface.
 
-Các tình huống thường cần xem xét:
+Scenarios that typically require review:
 
-- **API không được kiểm kê:** endpoint do nhóm phát triển tạo riêng, API thử nghiệm hoặc API nội bộ bị công khai ngoài dự kiến.
-- **Shadow API:** API đang hoạt động nhưng không xuất hiện trong danh mục hoặc quy trình quản trị chính thức.
-- **Zombie API:** phiên bản hoặc endpoint cũ vẫn hoạt động sau khi sản phẩm đã chuyển sang API mới.
-- **Phân quyền theo đối tượng không đầy đủ:** caller có thể truy cập bản ghi của người dùng hoặc tenant khác bằng cách thay ID.
-- **Phân quyền theo chức năng không đầy đủ:** người dùng có thể gọi operation quản trị dù giao diện không hiển thị chức năng đó.
-- **Lộ dữ liệu quá mức:** response trả về nhiều trường hơn nhu cầu hoặc chứa dữ liệu nội bộ.
-- **Xác thực yếu hoặc credential tồn tại lâu:** API key dùng chung, token có scope rộng hoặc secret không rõ chủ sở hữu.
-- **Giới hạn tài nguyên không phù hợp:** truy vấn lớn, phân trang không giới hạn, batch operation hoặc GraphQL query phức tạp gây tiêu thụ tài nguyên.
-- **Webhook không được xác minh:** request giả mạo hoặc bị phát lại có thể kích hoạt xử lý nghiệp vụ.
-- **API bên thứ ba có quyền rộng:** tích hợp có thể đọc hoặc thay đổi dữ liệu vượt quá mục đích ban đầu.
+- **Uninventoried APIs:** endpoints created independently by a development team, test APIs, or internal APIs unexpectedly exposed publicly.
+- **Shadow APIs:** active APIs that do not appear in the official catalog or governance process.
+- **Zombie APIs:** old versions or endpoints that remain active after the product has migrated to a new API.
+- **Insufficient object-level authorization:** callers can access records belonging to another user or tenant by changing an ID.
+- **Insufficient function-level authorization:** users can invoke administrative operations even though the UI does not display those functions.
+- **Excessive data exposure:** responses return more fields than necessary or contain internal data.
+- **Weak authentication or long-lived credentials:** shared API keys, overly broad token scopes, or secrets with unclear owners.
+- **Inadequate resource limits:** large queries, unbounded pagination, batch operations, or complex GraphQL queries causing resource consumption.
+- **Unverified webhooks:** forged or replayed requests can trigger business processing.
+- **Over-privileged third-party APIs:** integrations can read or modify data beyond their original purpose.
 
-Một API có thể được thiết kế đúng nhưng vẫn là tài sản quan trọng cần bảo vệ. Việc phát hiện API không đồng nghĩa phát hiện lỗ hổng; cần xác minh quyền, dữ liệu, cấu hình, mức tiếp cận và mục đích nghiệp vụ.
+An API can be properly designed and still be a critical asset requiring protection. Discovering an API does not equate to discovering a vulnerability; permissions, data, configuration, accessibility, and business purpose must be verified.
 
-## Nguồn dữ liệu để khám phá API
+## Data sources for API discovery
 
-Không có một nguồn duy nhất phản ánh đầy đủ API trong toàn bộ tổ chức. Kết hợp nguồn khai báo, nguồn cấu hình và nguồn quan sát để tìm cả API dự kiến lẫn API đang hoạt động.
+No single source reflects all APIs across an entire organization. Combine declarative sources, configuration sources, and observational sources to find both expected APIs and active APIs.
 
-| Nguồn | Dữ liệu có thể thu thập | Giới hạn cần lưu ý |
+| Source | Collectible Data | Limitations to Note |
 |---|---|---|
-| API catalog / developer portal | API được công bố, mô tả, owner và tài liệu | Có thể thiếu API nội bộ hoặc API được tạo ngoài quy trình |
-| OpenAPI / Swagger | Host, path, method, parameter, schema, security scheme | Specification có thể cũ hoặc không khớp runtime |
-| GraphQL schema | Type, query, mutation, field và quan hệ | Không cho biết chắc mọi field đang được triển khai hoặc ai có quyền |
-| Protobuf / gRPC definition | Service, RPC method và message | Có thể không bao gồm service nội bộ hoặc reflection bị tắt |
-| WSDL / SOAP contract | Service và operation SOAP | Cần đối chiếu endpoint đang hoạt động |
-| API gateway / ingress | Route, upstream, policy, auth và lưu lượng | Có thể bỏ sót traffic đi thẳng đến backend |
-| Source code và repository | Route, controller, router, resolver, handler và middleware | Code chưa chắc đã được triển khai; cần liên kết với build và môi trường |
-| Service mesh / service discovery | Giao tiếp service-to-service và workload | Phạm vi quan sát phụ thuộc nền tảng và cấu hình |
-| DNS, TLS và cloud inventory | Hostname, load balancer, API endpoint và tài nguyên đích | Không thể hiện đầy đủ operation và quyền |
-| Log và telemetry | Request thực tế, caller, method, status, latency và lỗi | Chỉ phản ánh thời gian quan sát; có thể thiếu traffic hiếm |
-| Client application | Endpoint được frontend, mobile app hoặc SDK gọi | Có thể chứa endpoint cũ hoặc môi trường khác |
-| Hồ sơ đối tác và nhà cung cấp | API tích hợp, quyền, dữ liệu trao đổi và đầu mối | Cần đối chiếu với cấu hình kỹ thuật hiện hành |
+| API catalog / developer portal | Published APIs, descriptions, owners, and documentation | May miss internal APIs or APIs created outside the process |
+| OpenAPI / Swagger | Host, path, method, parameter, schema, security scheme | Specifications may be outdated or not match runtime |
+| GraphQL schema | Types, queries, mutations, fields, and relationships | Does not guarantee every field is deployed or show who has permissions |
+| Protobuf / gRPC definition | Services, RPC methods, and messages | May exclude internal services or have reflection disabled |
+| WSDL / SOAP contract | SOAP services and operations | Needs reconciliation against active endpoints |
+| API gateway / ingress | Routes, upstreams, policies, auth, and traffic | May miss traffic going directly to backends |
+| Source code and repositories | Routes, controllers, routers, resolvers, handlers, and middleware | Code may not be deployed yet; needs linking to builds and environments |
+| Service mesh / service discovery | Service-to-service communication and workloads | Observation scope depends on platform and configuration |
+| DNS, TLS, and cloud inventory | Hostnames, load balancers, API endpoints, and target resources | Does not fully show operations and permissions |
+| Logs and telemetry | Actual requests, callers, methods, statuses, latency, and errors | Only reflects the observation window; may miss rare traffic |
+| Client applications | Endpoints called by frontends, mobile apps, or SDKs | May contain old endpoints or different environments |
+| Partner and vendor records | Integrated APIs, permissions, exchanged data, and points of contact | Needs reconciliation against current technical configurations |
 
-Nguồn thụ động như API spec, cấu hình gateway, repository và log thường là điểm bắt đầu phù hợp. Việc kiểm tra chủ động cần giới hạn ở endpoint, môi trường và tài khoản đã được phê duyệt.
+Passive sources such as API specs, gateway configurations, repositories, and logs are usually suitable starting points. Active testing must be limited to approved endpoints, environments, and accounts.
 
-## Thiết kế bản ghi API inventory
+## Designing an API inventory record
 
-Một bản ghi nên đủ chi tiết để trả lời API làm gì, ai gọi được, dữ liệu nào đi qua và ai chịu trách nhiệm.
+A record should be detailed enough to answer what the API does, who can call it, what data passes through it, and who is responsible for it.
 
-| Trường | Nội dung cần ghi |
+| Field | Information to Record |
 |---|---|
-| API ID | Định danh ổn định trong inventory |
-| Tên API / service | Tên sản phẩm hoặc miền nghiệp vụ |
-| API type | REST, GraphQL, gRPC, SOAP, WebSocket, webhook hoặc async |
-| Host / base URL | Hostname, port, base path và môi trường |
-| Endpoint / operation | Path và method, GraphQL operation/field, gRPC method hoặc event |
-| Version | Contract version, route version hoặc schema version |
-| Exposure | Public, partner, internal, management hoặc restricted |
-| Owner | Nhóm nghiệp vụ, nhóm kỹ thuật và đầu mối vận hành |
-| Consumer / caller | Frontend, mobile app, partner, service account hoặc workload |
-| Authentication | OAuth/OIDC, API key, mTLS, session, workload identity hoặc cơ chế khác |
-| Authorization | Role, scope, policy, object/tenant rule và quyền theo operation |
-| Data classification | Loại dữ liệu nhận/trả, mức nhạy cảm và mục đích xử lý |
-| Request/response contract | Schema, content type, parameter, response và error model |
-| Backend / dependency | Service, database, queue, storage hoặc provider được gọi |
-| Rate limit / quota | Giới hạn theo caller, operation hoặc tài nguyên |
-| Logging / monitoring | Audit event, metric, trace và cảnh báo |
-| Lifecycle status | Proposed, active, deprecated, sunset hoặc retired |
-| Source / evidence | Specification, gateway, code, log, owner confirmation |
-| Last verified | Thời điểm xác minh gần nhất và độ tin cậy |
+| API ID | Stable identifier in the inventory |
+| API / service name | Product or business domain name |
+| API type | REST, GraphQL, gRPC, SOAP, WebSocket, webhook, or async |
+| Host / base URL | Hostname, port, base path, and environment |
+| Endpoint / operation | Path and method, GraphQL operation/field, gRPC method, or event |
+| Version | Contract version, route version, or schema version |
+| Exposure | Public, partner, internal, management, or restricted |
+| Owner | Business team, technical team, and operations point of contact |
+| Consumer / caller | Frontend, mobile app, partner, service account, or workload |
+| Authentication | OAuth/OIDC, API key, mTLS, session, workload identity, or other mechanism |
+| Authorization | Roles, scopes, policies, object/tenant rules, and per-operation permissions |
+| Data classification | Input/output data types, sensitivity levels, and processing purposes |
+| Request/response contract | Schema, content type, parameters, responses, and error model |
+| Backend / dependency | Services, databases, queues, storage, or providers called |
+| Rate limit / quota | Limits by caller, operation, or resource |
+| Logging / monitoring | Audit events, metrics, traces, and alerts |
+| Lifecycle status | Proposed, active, deprecated, sunset, or retired |
+| Source / evidence | Specification, gateway, code, logs, owner confirmation |
+| Last verified | Most recent verification time and confidence level |
 
-Không phải mọi API type đều sử dụng tất cả các trường giống nhau. Với webhook, cần ghi nguồn gửi, loại sự kiện và cơ chế xác minh chữ ký. Với GraphQL, cần ghi query/mutation và quyền theo field hoặc resolver. Với gRPC, cần ghi service/method và message schema. Giữ một bộ trường chung để tìm kiếm, sau đó bổ sung trường riêng theo loại API.
+Not every API type uses all the same fields. For webhooks, record the sender source, event types, and signature verification mechanism. For GraphQL, record queries/mutations and field- or resolver-level permissions. For gRPC, record services/methods and message schemas. Maintain a common set of fields for searching, then supplement with fields specific to each API type.
 
-### Phân biệt API, endpoint và operation
+### Distinguishing API, endpoint, and operation
 
-- **API** là giao diện hoặc nhóm contract phục vụ một mục đích nghiệp vụ hay kỹ thuật.
-- **Endpoint** là địa chỉ hoặc route nơi client gửi yêu cầu.
-- **Operation** là hành động cụ thể được thực hiện trên endpoint hoặc service.
+- **API** is an interface or group of contracts serving a business or technical purpose.
+- **Endpoint** is the address or route where clients send requests.
+- **Operation** is a specific action performed on an endpoint or service.
 
-Ví dụ, Order API có thể cung cấp endpoint /orders/{orderId} với operation GET để đọc và PATCH để cập nhật. GET có thể chỉ trả thông tin đơn hàng; PATCH có thể thay đổi trạng thái hoặc địa chỉ giao hàng. Hai operation cần đánh giá quyền, validation, audit và tác động riêng.
+For example, an Order API might provide the endpoint `/orders/{orderId}` with a GET operation to read and a PATCH operation to update. GET may only return order details; PATCH may change the status or shipping address. The two operations require separate evaluation of permissions, validation, auditing, and impact.
 
-Với GraphQL, một endpoint /graphql có thể phục vụ nhiều query và mutation. Vì thế, đếm endpoint đơn thuần sẽ đánh giá thấp số lượng chức năng. Cần ghi nhận schema, operation quan trọng, resolver và quy tắc phân quyền ở cấp field/object.
+With GraphQL, a single `/graphql` endpoint can serve many queries and mutations. Therefore, simply counting endpoints underestimates the number of functions. The schema, key operations, resolvers, and field/object-level authorization rules must be recorded.
 
-## Quy trình xây dựng và duy trì API inventory
+## Process for building and maintaining an API inventory
 
-### 1. Xác định phạm vi
+### 1. Define the scope
 
-Ghi rõ sản phẩm, tổ chức, môi trường, tài khoản cloud, domain, network, đối tác và loại giao thức thuộc phạm vi. Xác định API public, partner, internal, management và API do bên thứ ba quản lý. Ghi rõ tài sản ngoài phạm vi cùng lý do và người chịu trách nhiệm xác nhận.
+Clearly record the products, organizations, environments, cloud accounts, domains, networks, partners, and protocol types in scope. Identify public, partner, internal, management, and third-party-managed APIs. Document out-of-scope assets along with the rationale and the person responsible for confirmation.
 
-Không suy rộng quyền kiểm tra từ hostname hoặc IP dùng chung. Một API được gọi qua CDN hoặc nền tảng của nhà cung cấp có thể nằm trên hạ tầng nhiều khách hàng; cần xác minh quyền sở hữu và phạm vi trước khi kiểm tra chủ động.
+Do not extrapolate testing authorization from a shared hostname or IP. An API accessed via a CDN or vendor platform may reside on multi-tenant infrastructure; ownership and scope must be verified before active testing.
 
-### 2. Thu thập từ specification và cấu hình
+### 2. Collect from specifications and configurations
 
-Tập hợp OpenAPI, GraphQL schema, Protobuf, WSDL, gateway route, ingress rule, service mesh configuration và source route. Ghi phiên bản, môi trường, nguồn và ngày cập nhật. Đối chiếu file specification với cấu hình triển khai để xác định contract nào đang được sử dụng.
+Gather OpenAPI files, GraphQL schemas, Protobuf definitions, WSDLs, gateway routes, ingress rules, service mesh configurations, and source routes. Record the version, environment, source, and update date. Reconcile specification files with deployment configurations to determine which contracts are actually in use.
 
-### 3. Thu thập từ lưu lượng và client
+### 3. Collect from traffic and clients
 
-Dùng log, tracing, API analytics, frontend, mobile app và SDK để tìm các API đang được gọi. Chỉ thu thập metadata cần thiết như route, method, caller, status, thời điểm và môi trường; tránh sao chép token hoặc payload chứa dữ liệu nhạy cảm vào inventory.
+Use logs, tracing, API analytics, frontends, mobile apps, and SDKs to discover APIs being called. Collect only necessary metadata such as route, method, caller, status, timestamp, and environment; avoid copying tokens or payloads containing sensitive data into the inventory.
 
-Lưu lượng thực tế giúp phát hiện endpoint không có trong spec. Tuy nhiên, endpoint không xuất hiện trong log không có nghĩa endpoint không tồn tại; có thể nó chỉ được gọi theo mùa vụ, bởi tác vụ nền hoặc trong tình huống hiếm.
+Actual traffic helps uncover endpoints missing from specs. However, an endpoint not appearing in logs does not mean it does not exist; it may only be called seasonally, by background jobs, or in rare scenarios.
 
-### 4. Chuẩn hóa và hợp nhất
+### 4. Normalize and merge
 
-Chuẩn hóa hostname, base path, method, version, API type, môi trường và định danh service. Liên kết các nguồn theo API ID, service ID, gateway route, repository và backend. Giữ lại nguồn gốc và thời điểm của từng trường.
+Normalize hostnames, base paths, methods, versions, API types, environments, and service identifiers. Link sources by API ID, service ID, gateway route, repository, and backend. Preserve the origin and timestamp of each field.
 
-Không hợp nhất hai API chỉ vì có cùng path hoặc tên. Chúng có thể thuộc tenant, môi trường, phiên bản hoặc hệ thống khác nhau. Khi dữ liệu mâu thuẫn, ghi trạng thái chờ xác minh và dùng nguồn có thẩm quyền cho từng thuộc tính.
+Do not merge two APIs merely because they share the same path or name. They may belong to different tenants, environments, versions, or systems. When data conflicts, record a pending-verification status and use the authoritative source for each attribute.
 
-### 5. Gắn owner, consumer và mục đích
+### 5. Assign owner, consumer, and purpose
 
-Mỗi API cần có nhóm chịu trách nhiệm kỹ thuật và đầu mối nghiệp vụ. Ghi những ứng dụng, đối tác hoặc workload đang gọi API; mục đích; loại dữ liệu trao đổi; hợp đồng hoặc thỏa thuận liên quan; và đầu mối liên hệ khi có sự cố.
+Every API must have a responsible technical team and a business point of contact. Record which applications, partners, or workloads call the API; the purpose; the types of data exchanged; relevant contracts or agreements; and incident contacts.
 
-API không có owner hoặc không rõ consumer cần được đưa vào danh sách xác minh. Không xóa API chỉ vì không nhận diện được; có thể có tác vụ định kỳ hoặc đối tác hợp lệ đang phụ thuộc.
+APIs without an owner or with unclear consumers must be placed on a verification list. Do not delete an API simply because it cannot be identified; a scheduled job or valid partner may still depend on it.
 
-### 6. Ghi nhận xác thực, phân quyền và dữ liệu
+### 6. Document authentication, authorization, and data
 
-Xác định caller được nhận diện bằng cách nào, token hoặc certificate được phát hành bởi ai, scope/role nào cần thiết và backend kiểm tra quyền ra sao. Ghi dữ liệu đầu vào, đầu ra, loại dữ liệu nhạy cảm, backend và luồng dữ liệu qua các ranh giới tin cậy.
+Determine how callers are identified, who issues tokens or certificates, which scopes/roles are required, and how the backend checks permissions. Record input data, output data, sensitive data types, backends, and data flows across trust boundaries.
 
-Đặc biệt kiểm tra quyền trên từng đối tượng và tenant. API có thể xác thực caller đúng nhưng vẫn cho phép đọc nhầm bản ghi nếu chỉ dựa vào ID do client cung cấp.
+Specifically check object-level and tenant-level permissions. An API may authenticate the caller properly yet still allow reading the wrong record if it relies solely on a client-supplied ID.
 
-### 7. Đánh giá trạng thái và vòng đời
+### 7. Assess status and lifecycle
 
-Phân loại API đang hoạt động, mới đề xuất, deprecated, chuẩn bị sunset hoặc đã retired. Ghi phiên bản được hỗ trợ, thời hạn ngừng, consumer còn phụ thuộc và cách chuyển đổi. Kiểm tra endpoint cũ còn được route, DNS, gateway hoặc backend công bố không.
+Classify APIs as active, proposed, deprecated, pending sunset, or retired. Record supported versions, retirement deadlines, remaining dependent consumers, and migration paths. Check whether old endpoints are still exposed by routes, DNS, gateways, or backends.
 
-### 8. Xác minh và cập nhật liên tục
+### 8. Continuously verify and update
 
-Đối chiếu inventory với cấu hình runtime, log, owner và consumer. Cập nhật khi thêm endpoint, thay schema, đổi quyền, thêm đối tác, chuyển backend hoặc ngừng phiên bản. Định kỳ báo cáo API không có owner, API không xuất hiện trong spec, API cũ còn hoạt động và API có dữ liệu nhạy cảm nhưng thiếu kiểm soát.
+Reconcile the inventory with runtime configurations, logs, owners, and consumers. Update it when adding endpoints, changing schemas, modifying permissions, onboarding partners, migrating backends, or retiring versions. Periodically report unowned APIs, APIs missing from specs, old active APIs, and APIs handling sensitive data without adequate controls.
 
-## Sơ đồ quan hệ API và tài sản
+## API and asset relationship diagram
 
-API là điểm kết nối giữa client, danh tính, dịch vụ và dữ liệu. Nên biểu diễn quan hệ này để hiểu đường đi của request và tác động nếu một thành phần bị xâm phạm.
+APIs connect clients, identities, services, and data. These relationships should be modeled to understand request paths and the impact if a component is compromised.
 
 ~~~mermaid
 flowchart LR
@@ -198,150 +198,150 @@ flowchart LR
     GW --> LOG[API logs / traces]
 ~~~
 
-Với mỗi quan hệ, nên ghi nguồn, đích, caller identity, giao thức, quyền, dữ liệu, nguồn bằng chứng và thời điểm xác minh. Ví dụ, quan hệ Partner system gọi Order API cần thể hiện partner identity, scope, endpoint được phép, dữ liệu trao đổi và cơ chế xác minh request.
+For each relationship, record the source, destination, caller identity, protocol, permissions, data, evidence source, and verification timestamp. For example, the relationship where a Partner system calls the Order API should show the partner identity, scopes, permitted endpoints, exchanged data, and request verification mechanism.
 
-## Ví dụ: inventory cho Order API
+## Example: inventory for an Order API
 
-Một nền tảng thương mại điện tử có API phục vụ website, ứng dụng di động và đối tác vận chuyển. Order API hỗ trợ đọc đơn, cập nhật địa chỉ giao hàng và hủy đơn.
+An e-commerce platform has APIs serving a website, mobile app, and shipping partners. The Order API supports reading orders, updating shipping addresses, and canceling orders.
 
-| API / operation | Caller | Quyền cần có | Dữ liệu / tác động | Câu hỏi cần xác minh |
+| API / operation | Caller | Required Permissions | Data / Impact | Questions to Verify |
 |---|---|---|---|---|
-| GET /orders | Web, mobile | orders.read | Danh sách đơn của caller | Có lọc theo customer và tenant ở backend không? |
-| GET /orders/{orderId} | Web, mobile | orders.read + quyền trên order | Chi tiết đơn và địa chỉ | Có kiểm tra caller sở hữu hoặc được ủy quyền cho order không? |
-| PATCH /orders/{orderId} | Web, mobile | orders.update + điều kiện nghiệp vụ | Thay đổi thông tin đơn | Có giới hạn trường được sửa và trạng thái hợp lệ không? |
-| POST /orders/{orderId}/cancel | Web, mobile | orders.cancel | Hủy đơn, có thể tác động thanh toán và vận chuyển | Có kiểm tra trạng thái, chống gửi lặp và ghi audit không? |
-| POST /partner/shipping-events | Đối tác vận chuyển | Partner identity và quyền sự kiện | Cập nhật trạng thái giao hàng | Có xác minh chữ ký, nguồn gửi và chống replay không? |
+| GET /orders | Web, mobile | orders.read | Caller's list of orders | Does the backend filter by customer and tenant? |
+| GET /orders/{orderId} | Web, mobile | orders.read + permission on order | Order details and address | Is caller ownership or delegation for the order checked? |
+| PATCH /orders/{orderId} | Web, mobile | orders.update + business conditions | Modifies order details | Are editable fields and valid states restricted? |
+| POST /orders/{orderId}/cancel | Web, mobile | orders.cancel | Cancels order; may impact payment and shipping | Are state checks, replay/idempotency protection, and auditing enforced? |
+| POST /partner/shipping-events | Shipping partner | Partner identity and event permissions | Updates shipping status | Are signature, sender source, and replay protection verified? |
 
-Inventory không chỉ ghi các path. Nó liên kết từng operation với caller, quyền, dữ liệu, tác động nghiệp vụ và backend. Khi phát hiện một API không có trong specification, nhóm có thể xác minh liệu đó là endpoint hợp lệ, endpoint cũ hay API phát sinh ngoài quy trình.
+An inventory does not just list paths. It links each operation to callers, permissions, data, business impact, and backends. When an API not present in the specification is discovered, the team can verify whether it is a valid endpoint, a legacy endpoint, or an out-of-process API.
 
-## Kiểm soát bảo mật cần phản ánh trong inventory
+## Security controls to reflect in the inventory
 
-### Authentication và credential
+### Authentication and credentials
 
-Ghi rõ API dùng OAuth/OIDC, mTLS, API key, session hay workload identity. Với token, ghi issuer, audience, scope, thời hạn và cơ chế thu hồi. Với API key hoặc certificate, ghi chủ sở hữu, nơi lưu, phạm vi và lịch luân chuyển; không lưu giá trị bí mật trong inventory.
+Specify whether the API uses OAuth/OIDC, mTLS, API keys, sessions, or workload identity. For tokens, record issuer, audience, scopes, lifetime, and revocation mechanism. For API keys or certificates, record the owner, storage location, scope, and rotation schedule; do not store secret values in the inventory.
 
-Ưu tiên danh tính riêng cho từng consumer và credential có phạm vi, thời hạn phù hợp. Tránh dùng một API key chung cho nhiều ứng dụng hoặc đối tác vì khó truy vết và thu hồi riêng lẻ.
+Prefer distinct identities per consumer and credentials with appropriate scopes and lifetimes. Avoid using a shared API key across multiple applications or partners because it hinders traceability and individual revocation.
 
-### Authorization ở cấp operation và object
+### Operation-level and object-level authorization
 
-Xác minh quyền cho từng operation, object và tenant. Không dựa vào việc endpoint đã yêu cầu đăng nhập. API cần kiểm tra caller có quyền trên đúng tài nguyên và đúng hành động hay không. Quyền nên được áp dụng ở backend hoặc lớp policy tin cậy, không phụ thuộc vào client.
+Verify permissions for every operation, object, and tenant. Do not rely on the fact that an endpoint requires login. The API must check whether the caller has permission for the exact resource and action. Permissions should be enforced in the backend or a trusted policy layer, independent of the client.
 
-### Validation và schema
+### Validation and schemas
 
-Ghi nhận schema đầu vào, kiểu dữ liệu, giới hạn kích thước, định dạng, trường bắt buộc và quy tắc nghiệp vụ. Kiểm tra dữ liệu đầu vào ở server; không tin dữ liệu chỉ vì client đã kiểm tra. Response nên chỉ chứa trường cần thiết cho consumer.
+Document input schemas, data types, size limits, formats, required fields, and business rules. Validate input data on the server; do not trust data simply because the client validated it. Responses should only contain fields necessary for the consumer.
 
-### Rate limit và kiểm soát tài nguyên
+### Rate limiting and resource controls
 
-Xác định quota theo consumer, user, IP, operation hoặc tài nguyên. Với GraphQL, cân nhắc giới hạn độ sâu, độ phức tạp, alias, batch và pagination. Với endpoint tìm kiếm hoặc xuất dữ liệu, giới hạn kích thước và thời gian xử lý phù hợp.
+Define quotas by consumer, user, IP, operation, or resource. For GraphQL, consider limits on depth, complexity, aliases, batching, and pagination. For search or export endpoints, apply appropriate size and processing-time limits.
 
-### Webhook và message integrity
+### Webhooks and message integrity
 
-Ghi nguồn gửi, cơ chế xác minh chữ ký hoặc chứng thư, timestamp, nonce/event ID, chính sách retry và chống xử lý lặp. Không chỉ dựa vào địa chỉ IP nguồn nếu nền tảng cung cấp cơ chế xác minh mật mã đáng tin cậy. Xác minh trạng thái nghiệp vụ trước khi áp dụng sự kiện.
+Record the sender source, signature or certificate verification mechanism, timestamp, nonce/event ID, retry policy, and duplicate-processing prevention. Do not rely solely on source IP addresses if the platform provides reliable cryptographic verification. Verify business state before applying events.
 
-### Logging và monitoring
+### Logging and monitoring
 
-Theo dõi caller, operation, kết quả, thời điểm, request ID, lỗi xác thực/phân quyền, quota và hành động thay đổi dữ liệu. Tránh ghi token, API key, mật khẩu hoặc payload nhạy cảm nguyên văn. Log cần đủ ngữ cảnh để truy vết nhưng phải tuân theo chính sách bảo vệ dữ liệu.
+Track caller, operation, outcome, timestamp, request ID, authentication/authorization failures, quotas, and data-modifying actions. Avoid logging tokens, API keys, passwords, or verbatim sensitive payloads. Logs need enough context for traceability while complying with data protection policies.
 
-### Transport và network exposure
+### Transport and network exposure
 
-Ghi nhận TLS, mTLS nếu có, public/private exposure, ingress/egress, gateway, allowlist và kết nối giữa các vùng. API nội bộ vẫn cần xác thực và phân quyền; vị trí trong mạng riêng không tự chứng minh caller đáng tin cậy.
+Record TLS, mTLS if applicable, public/private exposure, ingress/egress, gateways, allowlists, and inter-zone connections. Internal APIs still require authentication and authorization; residing on a private network does not itself prove the caller is trustworthy.
 
-## Shadow API, zombie API và quản lý phiên bản
+## Shadow APIs, zombie APIs, and version management
 
-**Shadow API** là API đang được sử dụng hoặc triển khai nhưng chưa được quản lý trong inventory chính thức. Nó có thể xuất hiện khi nhóm sản phẩm tự tạo endpoint, một dịch vụ triển khai trực tiếp không qua gateway hoặc tài liệu không được cập nhật.
+A **Shadow API** is an API currently in use or deployed that is not yet managed in the official inventory. It can appear when product teams create endpoints independently, a service deploys directly without passing through a gateway, or documentation is not updated.
 
-**Zombie API** là API hoặc phiên bản cũ vẫn còn hoạt động sau khi không còn được dự kiến sử dụng. API này có thể thiếu kiểm soát mới, dùng schema cũ hoặc tiếp tục trả dữ liệu cho client đã lỗi thời.
+A **Zombie API** is an old API or version that remains active after it is no longer intended for use. This API may lack newer controls, use old schemas, or continue returning data to outdated clients.
 
-Để quản lý:
+To manage them:
 
-1. Đối chiếu API specification với gateway, ingress, source code và log runtime.
-2. Xác định API nào đang hoạt động nhưng không có trong catalog.
-3. Xác định phiên bản cũ không còn consumer hợp lệ nhưng vẫn được route.
-4. Liên hệ owner và consumer để xác minh phụ thuộc, thời hạn chuyển đổi và tác động.
-5. Đặt lịch deprecated/sunset rõ ràng, thông báo consumer và theo dõi việc chuyển đổi.
-6. Sau khi ngừng, thu hồi credential, route, DNS, policy và tài nguyên liên quan; xác minh endpoint không còn được phục vụ.
+1. Reconcile API specifications with gateways, ingress, source code, and runtime logs.
+2. Identify which APIs are active but missing from the catalog.
+3. Identify old versions that no longer have valid consumers yet remain routed.
+4. Contact owners and consumers to verify dependencies, migration deadlines, and impact.
+5. Set a clear deprecation/sunset schedule, notify consumers, and track migration.
+6. After retirement, revoke credentials, routes, DNS, policies, and related resources; verify the endpoint is no longer served.
 
-Không xóa một API chỉ vì log không ghi nhận request trong thời gian ngắn. Consumer có thể chạy theo chu kỳ dài, chỉ hoạt động khi có sự kiện hoặc nằm ở đối tác. Cần xác minh với owner trước khi ngừng.
+Do not delete an API simply because logs show no requests over a short period. Consumers may run on long cycles, operate only on specific events, or reside with partners. Always verify with the owner before decommissioning.
 
-## Ưu tiên rủi ro API
+## Prioritizing API risks
 
-Khi inventory có nhiều API, ưu tiên theo mức phơi lộ, quyền, dữ liệu và tác động:
+When an inventory contains many APIs, prioritize by exposure, permissions, data, and impact:
 
-- API công khai hoặc dành cho đối tác xử lý dữ liệu nhạy cảm.
-- Operation có thể thay đổi quyền, thanh toán, trạng thái giao dịch hoặc cấu hình.
-- API quản trị, API cấp credential hoặc API triển khai.
-- API có quyền truy cập chéo tenant hoặc truy cập nhiều loại tài nguyên.
-- API cũ, shadow API, zombie API hoặc API không có owner.
-- Webhook có thể kích hoạt tác vụ nghiệp vụ nhưng thiếu xác minh nguồn hoặc chống replay.
-- GraphQL hoặc API tìm kiếm có khả năng tạo truy vấn tốn tài nguyên.
-- API có token scope rộng, credential dùng chung hoặc thiếu giới hạn caller.
+- Public or partner-facing APIs handling sensitive data.
+- Operations capable of modifying permissions, payments, transaction states, or configurations.
+- Administrative APIs, credential-issuing APIs, or deployment APIs.
+- APIs with cross-tenant access or access to multiple resource types.
+- Legacy APIs, shadow APIs, zombie APIs, or unowned APIs.
+- Webhooks capable of triggering business jobs that lack source verification or replay protection.
+- GraphQL or search APIs capable of generating resource-intensive queries.
+- APIs with broad token scopes, shared credentials, or missing caller restrictions.
 
-Đánh giá cả khả năng tiếp cận, mức nhạy dữ liệu, quyền hiệu lực, độ quan trọng nghiệp vụ, kiểm soát hiện tại và độ tin cậy của bằng chứng. API nội bộ có thể có mức rủi ro cao nếu workload gọi nó có quyền rộng hoặc nếu API có thể thay đổi dữ liệu trọng yếu.
+Evaluate accessibility, data sensitivity, effective permissions, business criticality, current controls, and evidence confidence. An internal API can carry high risk if the calling workload has broad privileges or if the API can alter critical data.
 
-| Mức ưu tiên | Dấu hiệu gợi ý | Hành động |
+| Priority Level | Indicative Signs | Action |
 |---|---|---|
-| Khẩn cấp | API có dấu hiệu bị lạm dụng hoặc lộ dữ liệu; operation có thể gây tác động lớn | Kích hoạt quy trình ứng phó, giới hạn truy cập và bảo toàn bằng chứng |
-| Cao | Public/partner API xử lý dữ liệu nhạy cảm, quyền rộng hoặc thiếu kiểm soát quan trọng | Gán owner, xác minh quyền và lập kế hoạch khắc phục ưu tiên |
-| Trung bình | API có thiếu sót trong schema, quota, logging hoặc vòng đời nhưng phạm vi tác động hạn chế | Đưa vào kế hoạch cải thiện có thời hạn |
-| Thấp | API có mục đích rõ, quyền giới hạn, kiểm soát và giám sát phù hợp | Duy trì theo dõi và rà soát theo chu kỳ |
+| Critical | API shows signs of abuse or data leakage; operation can cause major impact | Activate incident response, restrict access, and preserve evidence |
+| High | Public/partner API handling sensitive data, broad permissions, or missing critical controls | Assign owner, verify permissions, and schedule priority remediation |
+| Medium | API has gaps in schema, quota, logging, or lifecycle, but limited impact scope | Place in a time-bound improvement plan |
+| Low | API has clear purpose, restricted permissions, appropriate controls, and monitoring | Maintain monitoring and periodic reviews |
 
-Các mức này là khung tham khảo. Tổ chức cần quy định tiêu chí, thời hạn xử lý và người có quyền chấp nhận rủi ro.
+These levels are a reference framework. Organizations must define their own criteria, remediation SLAs, and individuals authorized to accept risk.
 
-## Kiểm thử API trong phạm vi được phép
+## Testing APIs within authorized scope
 
-Trước khi kiểm thử, xác nhận danh sách host, base path, phiên bản, operation, tài khoản, vai trò, dữ liệu thử nghiệm, giới hạn tải và thời gian. Với API của đối tác hoặc nhà cung cấp, cần có phê duyệt tương ứng. Không dùng credential thật ngoài phạm vi hoặc thử truy cập dữ liệu của người dùng khác.
+Before testing, confirm the list of hosts, base paths, versions, operations, accounts, roles, test data, load limits, and time windows. For partner or vendor APIs, obtain corresponding approvals. Do not use real out-of-scope credentials or attempt to access other users' data.
 
-Một vòng kiểm tra có thể gồm:
+A verification cycle may include:
 
-- Đối chiếu endpoint và operation đang hoạt động với inventory và specification.
-- Xác minh request không có danh tính hoặc có token không hợp lệ bị từ chối.
-- Dùng các tài khoản và đối tượng thử nghiệm để kiểm tra quyền theo chức năng, object và tenant.
-- Kiểm tra schema, kiểu dữ liệu, trường dư thừa và response có trả dữ liệu quá mức không.
-- Xác minh rate limit, pagination, giới hạn batch và cách xử lý lỗi.
-- Với webhook, xác minh chữ ký, timestamp, event ID và hành vi khi nhận sự kiện lặp.
-- Kiểm tra log có ghi nhận caller và hành động mà không lưu secret hoặc payload nhạy cảm không.
-- Ghi kết quả, bằng chứng, phạm vi chưa kiểm tra và owner xử lý.
+- Reconciling active endpoints and operations with the inventory and specifications.
+- Verifying that unauthenticated requests or invalid tokens are rejected.
+- Using test accounts and test objects to check function-level, object-level, and tenant-level permissions.
+- Checking schemas, data types, extraneous fields, and whether responses return excessive data.
+- Verifying rate limits, pagination, batch limits, and error handling.
+- For webhooks, verifying signatures, timestamps, event IDs, and behavior on duplicate events.
+- Checking whether logs record callers and actions without storing secrets or sensitive payloads.
+- Recording results, evidence, untested scope, and remediation owners.
 
-Chỉ dùng phương thức và dữ liệu nằm trong phạm vi. Không thực hiện fuzzing, tải lớn, khai thác hoặc thay đổi dữ liệu production nếu chưa được phê duyệt riêng.
+Use only in-scope methods and data. Do not perform fuzzing, heavy load testing, exploitation, or production data modifications without explicit separate approval.
 
-## Duy trì API inventory theo thay đổi
+## Maintaining the API inventory across changes
 
-API thay đổi khi thêm chức năng, đổi schema, chuyển backend, thay consumer hoặc ngừng phiên bản. Nên cập nhật inventory khi:
+APIs change when functions are added, schemas change, backends migrate, consumers change, or versions are retired. The inventory should be updated when:
 
-- Có API product, host, route, method, GraphQL field, gRPC method hoặc webhook mới.
-- Thay đổi authentication, scope, role, policy hoặc certificate.
-- Thêm dữ liệu nhạy cảm, thay đổi response schema hoặc quyền trên object.
-- Thêm consumer, đối tác hoặc workload mới.
-- Chuyển gateway, ingress, backend, cloud account hoặc network zone.
-- Đánh dấu deprecated, sunset hoặc retired cho một phiên bản.
-- Phát hiện endpoint trong log hoặc runtime nhưng không có trong catalog.
+- A new API product, host, route, method, GraphQL field, gRPC method, or webhook is added.
+- Authentication, scopes, roles, policies, or certificates change.
+- Sensitive data is added, or response schemas or object permissions change.
+- A new consumer, partner, or workload is added.
+- Gateways, ingress, backends, cloud accounts, or network zones change.
+- A version is marked deprecated, sunset, or retired.
+- An endpoint is discovered in logs or runtime that is missing from the catalog.
 
-Có thể tích hợp API inventory vào thiết kế API, pull request, CI validation, API gateway registration và quy trình release. Mỗi thay đổi cần owner xác nhận contract, quyền, dữ liệu, consumer và kế hoạch tương thích. Định kỳ đối soát spec, gateway, runtime và danh mục để phát hiện drift.
+The API inventory can be integrated into API design, pull requests, CI validation, API gateway registration, and release processes. Every change requires the owner to confirm contracts, permissions, data, consumers, and compatibility plans. Periodically reconcile specs, gateways, runtime, and the catalog to detect drift.
 
-Các chỉ số hữu ích gồm số API và operation đã xác minh, tỷ lệ API có owner, tỷ lệ API có specification cập nhật, số API không qua gateway, số shadow/zombie API, số phiên bản quá hạn hỗ trợ, số API có dữ liệu nhạy cảm chưa được phân loại và thời gian xử lý phát hiện không có owner.
+Useful metrics include the number of verified APIs and operations, percentage of APIs with owners, percentage of APIs with up-to-date specifications, number of APIs bypassing the gateway, number of shadow/zombie APIs, number of versions past support deadlines, number of APIs with unclassified sensitive data, and time to resolve unowned findings.
 
-## Những nhầm lẫn thường gặp
+## Common misconceptions
 
-- **API inventory chỉ cần liệt kê URL.** Cần ghi operation, quyền, caller, dữ liệu, backend và vòng đời.
-- **OpenAPI là inventory đầy đủ.** Specification có thể cũ hoặc bỏ sót API nội bộ, webhook, GraphQL và traffic ngoài gateway.
-- **API sau firewall là an toàn.** API nội bộ vẫn cần xác thực, phân quyền, validation và giám sát.
-- **Có token nghĩa là được phép truy cập mọi object.** Token xác minh hoặc mô tả quyền ở một phạm vi; backend vẫn phải kiểm tra quyền trên tài nguyên cụ thể.
-- **Một endpoint tương đương một chức năng.** Một endpoint REST có thể có nhiều method; GraphQL có thể có nhiều operation trên một route.
-- **Không có request trong log nghĩa là API không dùng.** Tác vụ hiếm, lịch chạy dài hoặc consumer đối tác có thể không xuất hiện trong cửa sổ quan sát.
-- **API cũ tự ngừng khi frontend chuyển phiên bản.** Backend có thể tiếp tục phục vụ route và credential cũ.
-- **API key có thể dùng chung nếu chỉ nội bộ.** Dùng chung làm khó truy vết, giới hạn quyền và thu hồi khi một consumer bị xâm phạm.
-- **Kiểm thử API chỉ cần kiểm tra status code.** Cần xem quyền, dữ liệu, tác động nghiệp vụ, schema, quota và bằng chứng.
+- **An API inventory only needs to list URLs.** Operations, permissions, callers, data, backends, and lifecycle must be recorded.
+- **OpenAPI is a complete inventory.** Specifications can be outdated or miss internal APIs, webhooks, GraphQL, and traffic bypassing the gateway.
+- **APIs behind a firewall are safe.** Internal APIs still require authentication, authorization, validation, and monitoring.
+- **Having a token means access to all objects is permitted.** A token verifies identity or describes permissions within a scope; the backend must still check permissions on specific resources.
+- **One endpoint equals one function.** A REST endpoint can have multiple methods; GraphQL can have multiple operations on a single route.
+- **No requests in logs means the API is unused.** Rare jobs, long schedules, or partner consumers may not appear within the observation window.
+- **Old APIs stop automatically when the frontend switches versions.** Backends may continue serving old routes and credentials.
+- **API keys can be shared if internal only.** Sharing makes traceability, permission scoping, and revocation difficult when one consumer is compromised.
+- **API testing only needs to check status codes.** Permissions, data, business impact, schemas, quotas, and evidence must be examined.
 
-## Tự kiểm tra
+## Self-check
 
-1. Phân biệt API, endpoint và operation. Vì sao cần kiểm kê ở mức operation?
-2. Vì sao API specification và API gateway không đủ để thay thế inventory?
-3. Những nguồn nào giúp phát hiện API đang hoạt động nhưng không có trong catalog?
-4. Shadow API và zombie API khác nhau như thế nào?
-5. Cần kiểm soát gì đối với API nhận webhook từ đối tác?
-6. Vì sao API nội bộ vẫn cần xác thực và phân quyền theo object/tenant?
-7. Những thay đổi nào cần kích hoạt cập nhật API inventory?
+1. Distinguish between an API, an endpoint, and an operation. Why is it necessary to inventory at the operation level?
+2. Why are API specifications and API gateways insufficient to replace an inventory?
+3. Which sources help detect active APIs that are missing from the catalog?
+4. How do shadow APIs and zombie APIs differ?
+5. What controls are needed for APIs receiving webhooks from partners?
+6. Why do internal APIs still require authentication and object/tenant-level authorization?
+7. What changes should trigger an API inventory update?
 
-## Kết luận
+## Conclusion
 
-API inventory là danh mục quản trị các API, endpoint và operation cùng chủ sở hữu, consumer, giao thức, phiên bản, quyền, dữ liệu và phụ thuộc. Để phản ánh đúng bề mặt tấn công, cần kết hợp specification, gateway, source code, log, client và cấu hình runtime; sau đó chuẩn hóa, xác minh, phân loại mức phơi lộ và duy trì vòng đời. Khi từng operation được nối với caller, quyền và dữ liệu, tổ chức có thể phát hiện shadow/zombie API, giảm quyền dư thừa, ưu tiên kiểm thử có phạm vi và kiểm soát thay đổi tốt hơn.
+An API inventory is a governance catalog of APIs, endpoints, and operations along with their owners, consumers, protocols, versions, permissions, data, and dependencies. To accurately reflect the attack surface, combine specifications, gateways, source code, logs, clients, and runtime configurations; then normalize, verify, classify exposure, and maintain the lifecycle. When every operation is linked to callers, permissions, and data, organizations can uncover shadow/zombie APIs, reduce excessive permissions, prioritize scoped testing, and control changes more effectively.

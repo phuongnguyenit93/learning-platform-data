@@ -1,254 +1,254 @@
-# Các điều kiện khiến tài khoản không đủ điều kiện khôi phục
+# Ineligible Account Conditions
 
-## 1. Xác định đúng câu hỏi về điều kiện khôi phục
+## 1. Asking the Right Question About Recovery Eligibility
 
-**Tài khoản không đủ điều kiện — ineligible account — là tài khoản mà chính sách không cho phép thực hiện một thao tác khôi phục cụ thể trong ngữ cảnh và thời điểm đang xét.** Kết luận này cần gắn với mục đích, phương thức và thẩm quyền của luồng, thay vì chỉ là một cờ chung `canRecover=false`.
+**An ineligible account is an account for which policy does not permit executing a specific recovery operation within the context and time under consideration.** This conclusion must be tied to the flow's purpose, method, and authority, rather than being a single generic flag `canRecover=false`.
 
-Trong module `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, người dùng có thể mất mật khẩu, MFA, passkey hoặc thiết bị xác thực. Mục tiêu là giúp đúng người lấy lại quyền kiểm soát bằng một quy trình an toàn. Tuy nhiên, việc người dùng mất phương tiện không tự tạo quyền khôi phục nếu tài khoản đã kết thúc, bị ngăn bởi quyết định có thẩm quyền hoặc không thuộc phạm vi của luồng đang gọi.
+In the `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY` module, users may lose a password, MFA, passkey, or authentication device. The goal is to help the right person regain control through a secure process. However, losing an authentication factor does not create a right to recover if the account has ended, is blocked by an authoritative decision, or falls outside the scope of the invoked flow.
 
-Ví dụ:
+For example:
 
-- Một tài khoản đã xóa không được tự sống lại qua biểu mẫu quên mật khẩu.
-- Một tài khoản đăng nhập hoàn toàn qua nhà cung cấp danh tính không nhất thiết được đặt mật khẩu cục bộ.
-- Một tài khoản bị vô hiệu hóa bởi tổ chức không được tự mở lại chỉ vì người yêu cầu nhận được OTP.
-- Một tài khoản đang hoạt động nhưng không còn bằng chứng phù hợp có thể cần quy trình khác, thay vì được kết luận là tài khoản bị cấm khôi phục vĩnh viễn.
+- A deleted account must not be resurrected through a forgot-password form.
+- An account that signs in exclusively through an identity provider should not necessarily be allowed to set a local password.
+- An account disabled by an organization must not be automatically reopened just because a requester received an OTP.
+- An active account that lacks suitable remaining evidence may need a different process rather than being marked permanently banned from recovery.
 
-Một quyết định có ý nghĩa cần trả lời:
+A meaningful decision must answer:
 
 ```text
-Tài khoản nào?
-Khôi phục quyền gì?
-Qua phương thức và kênh nào?
-Theo chính sách nào?
-Tại thời điểm nào?
-Ai hoặc thành phần nào có quyền cho phép tiếp tục?
+Which account?
+Recovering which privilege?
+Via which method and channel?
+Under which policy?
+At which point in time?
+Who or which component has authority to allow proceeding?
 ```
 
-“Không đủ điều kiện cho luồng tự phục vụ đặt lại MFA” và “không có bất kỳ đường xử lý nào” là hai kết luận khác nhau. Hệ thống không nên đánh đồng chúng.
+"Ineligible for the self-service MFA reset flow" and "no handling route exists at all" are two different conclusions. The system must not conflate them.
 
-## 2. Phân biệt điều kiện tài khoản với bằng chứng và lỗi vận hành
+## 2. Separating Account Eligibility from Evidence and Operational Errors
 
-### 2.1. Các loại kết quả cần tách riêng
+### 2.1. Result Categories That Must Be Separated
 
-| Kết quả nội bộ minh họa | Ý nghĩa | Hướng xử lý |
+| Illustrative Internal Outcome | Meaning | Handling Direction |
 | --- | --- | --- |
-| `ELIGIBLE` | Tài khoản thuộc phạm vi được xem xét cho luồng này | Tiếp tục kiểm tra bằng chứng và các điều kiện còn lại |
-| `INELIGIBLE` | Có một quy tắc có thẩm quyền ngăn thao tác được yêu cầu | Không phát hành hoặc sử dụng quyền để vượt quy tắc |
-| `DEFERRED` | Chưa được thực hiện lúc này do hạn chế tạm thời | Nêu điều kiện đánh giá lại trong ngữ cảnh được phép |
-| `ALTERNATE_FLOW_REQUIRED` | Luồng hiện tại không được phép hoặc không phù hợp, có luồng khác được định nghĩa | Chuyển đúng quy trình có kiểm soát |
-| `EVIDENCE_REQUIRED` | Tài khoản có thể được khôi phục nhưng bằng chứng hiện có chưa đủ | Yêu cầu bằng chứng phù hợp, không tự cấp quyền |
-| `UNDETERMINED` | Thiếu dữ liệu có thẩm quyền hoặc lỗi dịch vụ nên chưa thể kết luận | Không cho thao tác nhạy cảm đi qua; xử lý lỗi và đánh giá lại |
+| `ELIGIBLE` | The account falls within the scope eligible for consideration in this flow | Continue checking evidence and remaining conditions |
+| `INELIGIBLE` | An authoritative rule prohibits the requested operation | Do not issue or use authority to override the rule |
+| `DEFERRED` | Cannot be performed right now due to a temporary restriction | Specify re-evaluation conditions within permitted context |
+| `ALTERNATE_FLOW_REQUIRED` | The current flow is not permitted or not suitable; another defined flow exists | Route to the appropriate controlled process |
+| `EVIDENCE_REQUIRED` | The account can be recovered, but available evidence is insufficient | Request suitable evidence; do not auto-authorize |
+| `UNDETERMINED` | Authoritative data is missing or a service error prevents a conclusion | Do not allow sensitive operations through; handle error and re-evaluate |
 
-Các tên trên là quy ước học thuật để diễn đạt sự khác nhau, không bắt buộc triển khai đúng các enum này.
+These names are academic conventions to express distinctions, not mandatory enum definitions.
 
-Đặc biệt, `ELIGIBLE` không có nghĩa đã xác minh đúng người. Nó chỉ nói tài khoản và thao tác không bị loại ở lớp điều kiện đang xét. Sau đó vẫn phải xác minh danh tính, hiệu lực token, giới hạn thử, chính sách rủi ro và các điều kiện cấp quyền.
+In particular, `ELIGIBLE` does not mean the right person has been verified. It only indicates that the account and operation are not excluded at the eligibility layer under evaluation. Identity verification, token validity, attempt limits, risk policies, and authorization conditions must still follow.
 
-### 2.2. Các trường hợp dễ bị phân loại sai
+### 2.2. Cases Commonly Misclassified
 
-| Sự kiện | Có thể kết luận tài khoản không đủ điều kiện ngay không? | Lý do |
+| Event | Can the account immediately be deemed ineligible? | Reason |
 | --- | --- | --- |
-| Người dùng nhập sai OTP | Không | Đây thường là thất bại bằng chứng hoặc tiêu hao ngân sách |
-| Token đã hết hạn | Không | Token không còn dùng được, tài khoản có thể vẫn được tạo yêu cầu mới theo chính sách |
-| Dịch vụ trạng thái tài khoản bị timeout | Không | Chưa biết điều kiện hiện tại; không nên ghi sai là tài khoản bị cấm |
-| Một email không khớp tài khoản nào | Không nên coi là trạng thái của một tài khoản có thật | Đây là không xác định được chủ thể phù hợp |
-| Tài khoản đã xóa, luồng là đặt lại mật khẩu thông thường | Có thể từ chối theo quy tắc vòng đời đã định nghĩa | Mục đích của luồng không bao gồm phục hồi tài khoản đã xóa |
-| Chính sách yêu cầu kênh khác | Luồng hiện tại có thể không đủ điều kiện | Chưa chứng minh mọi luồng đều bị cấm |
+| User enters a wrong OTP | No | This is typically an evidence failure or budget consumption |
+| Token has expired | No | The token is no longer usable; the account may still initiate a new request per policy |
+| Account-status service times out | No | Current eligibility is unknown; do not misrecord the account as banned |
+| An email matches no account | Should not be treated as a real account's state | No matching subject could be resolved |
+| Deleted account, standard password-reset flow | May be denied under defined lifecycle rules | The flow's purpose does not include restoring deleted accounts |
+| Policy requires a different channel | The current flow may be ineligible | It does not prove all flows are prohibited |
 
-Nếu gộp tất cả vào “tài khoản không đủ điều kiện”, đội hỗ trợ sẽ khó hướng dẫn, số liệu bị lệch và cơ chế tự động có thể khóa nhầm người dùng sau một sự cố hạ tầng.
+Lumping all of these into "account ineligible" makes guidance difficult for support teams, skews metrics, and can cause automated mechanisms to lock out users mistakenly after an infrastructure incident.
 
-## 3. Các điều kiện loại trừ theo vòng đời và thẩm quyền
+## 3. Exclusion Conditions by Lifecycle and Authority
 
-### 3.1. Tài khoản đã kết thúc hoặc không còn chủ thể hợp lệ
+### 3.1. Terminated Accounts or No Valid Subject
 
-Tài khoản đã xóa về mặt nghiệp vụ thường không được phép dùng luồng khôi phục thông thường để nhận lại quyền truy cập. Việc còn một hàng dữ liệu, bản sao lưu hoặc phương tiện cũ không thay đổi quyết định vòng đời.
+Business-deleted accounts are generally not permitted to use standard recovery flows to regain access. Residual database rows, backups, or old credentials do not alter the lifecycle decision.
 
-Nếu sản phẩm hỗ trợ phục hồi tài khoản đã xóa, đó phải là một thao tác riêng với phạm vi, thời hạn, bằng chứng và thẩm quyền rõ ràng. Không để token quên mật khẩu tự chuyển trạng thái tài khoản về hoạt động.
+If the product supports restoring deleted accounts, that must be a separate operation with explicit scope, deadline, evidence, and authority. Never let a forgot-password token automatically flip an account back to active.
 
-Cũng cần phân biệt tài khoản đã yêu cầu xóa với tài khoản đã xóa. Nếu có thời gian chờ và khả năng hủy, việc hủy phải theo luồng đã định nghĩa. Đăng nhập, đổi mật khẩu hay hoàn tất khôi phục không được âm thầm hủy ý định xóa.
+Accounts pending deletion must also be distinguished from deleted accounts. If there is a grace period and cancellation capability, cancellation must follow its defined flow. Signing in, changing a password, or completing recovery must not silently cancel a deletion request.
 
-Tài khoản đăng ký lại bằng cùng email cần có quan hệ định danh riêng theo thiết kế. Token hoặc quyết định khôi phục của tài khoản cũ không được áp vào tài khoản mới chỉ vì chuỗi email giống nhau.
+Re-registering with the same email requires an explicit identity relationship by design. Tokens or recovery decisions from an old account must not carry over to a new account merely because the email string matches.
 
-### 3.2. Tài khoản bị vô hiệu hóa hoặc đình chỉ
+### 3.2. Disabled or Suspended Accounts
 
-Một nhãn như `DISABLED`, `SUSPENDED` hay `LOCKED` chưa đủ để suy ra mọi quyết định. Cần biết lý do, phạm vi và chủ thể có quyền gỡ.
+A label such as `DISABLED`, `SUSPENDED`, or `LOCKED` is insufficient to infer every decision. You must know the reason, scope, and who has authority to lift it.
 
-Ví dụ:
+For example:
 
-| Tình trạng | Quyết định có thể phù hợp | Điều không được tự suy ra |
+| Condition | Potentially Appropriate Decision | What Must Not Be Assumed |
 | --- | --- | --- |
-| Khóa tạm do nhiều lần đăng nhập sai | Có thể cho khôi phục như một đường hợp lệ, tùy chính sách | Không phải mọi tài khoản khóa đều bị cấm khôi phục |
-| Vô hiệu hóa bởi quản trị tổ chức | Có thể cấm tự phục vụ hoặc chuyển sang quản trị có thẩm quyền | OTP đúng không tự gỡ quyết định tổ chức |
-| Hạn chế vì nghi chiếm đoạt | Có thể yêu cầu quy trình chứng minh mạnh hơn hoặc tạm ngừng thao tác | Một session cũ không đủ chứng minh hạn chế nên bị xóa |
-| Đình chỉ toàn bộ quyền sử dụng | Có thể không cho khôi phục dẫn tới cấp quyền sử dụng | Đổi bí mật không mặc nhiên kích hoạt lại |
-| Chỉ chặn một kênh bị nghi lộ | Có thể cấm kênh đó nhưng vẫn cho kênh khác đủ điều kiện | Không cần mặc định cấm toàn bộ tài khoản |
+| Temporary lock from repeated failed logins | May allow recovery as a valid route, depending on policy | Not every locked account is barred from recovery |
+| Disabled by organization administration | May block self-service or route to authorized administrators | A valid OTP does not override an organizational decision |
+| Restricted due to suspected compromise | May require stronger verification or pause operations | An old session does not prove the restriction should be removed |
+| Full suspension of usage rights | May disallow recovery leading to usage grants | Rotating a secret does not automatically reactivate the account |
+| Only one suspected-compromised channel blocked | May block that channel while permitting another eligible channel | No need to ban the entire account by default |
 
-Đây là các lựa chọn cần được chính sách xác định, không phải các quy tắc giống nhau cho mọi dịch vụ.
+These are policy choices to define explicitly, not uniform rules across every service.
 
-Một thiết kế có thể cho phép thay một bí mật để giảm rủi ro trong khi tài khoản vẫn bị vô hiệu hóa. Khi đó, phạm vi quyền chỉ được phép thay bí mật; không được cấp session sử dụng hoặc xóa quyết định vô hiệu hóa như một tác dụng phụ.
+A design may allow rotating a compromised secret to reduce risk while the account remains disabled. In that case, authorization must be scoped strictly to secret rotation; no active session may be issued and the disabled status must not be cleared as a side effect.
 
-### 3.3. Điều kiện do tổ chức hoặc hệ thống sở hữu tài khoản quyết định
+### 3.3. Conditions Determined by an Organization or Owning System
 
-Trong môi trường tổ chức, quyền khôi phục có thể chịu ràng buộc bởi đơn vị quản lý tài khoản, tenant hoặc nhà cung cấp danh tính. Cần xác định nguồn nào có thẩm quyền cho từng điều kiện.
+In organizational environments, recovery rights may be constrained by an administrative unit, tenant, or identity provider. The authoritative source for each condition must be identified.
 
-Ví dụ, một người đã rời tổ chức vẫn có thể giữ điện thoại chứa passkey cũ. Bằng chứng sở hữu phương tiện không tự chứng minh họ còn quyền sử dụng tài khoản của tổ chức.
+For example, a person who has left an organization may still hold a phone containing an old passkey. Proof of possession of that factor does not prove they retain authorization to use the organization's account.
 
-Ngược lại, một nhân viên hỗ trợ ứng dụng không nên có quyền gỡ mọi hạn chế do tổ chức đặt ra chỉ bằng thao tác “reset MFA”. Quyền xử lý sự cố, quyền thay phương tiện và quyền kích hoạt tài khoản phải được phân định.
+Conversely, an application support agent should not have authority to clear every organization-imposed restriction simply via an "MFA reset" action. Incident-handling authority, factor-replacement authority, and account-activation authority must be separated.
 
-## 4. Tài khoản không thuộc phạm vi của luồng đang gọi
+## 4. Accounts Outside the Scope of the Invoked Flow
 
-### 4.1. Tài khoản dùng nhà cung cấp danh tính bên ngoài
+### 4.1. Accounts Using an External Identity Provider
 
-Nếu ứng dụng không quản lý mật khẩu cục bộ cho một tài khoản, endpoint đặt lại mật khẩu cục bộ không nên tự tạo mật khẩu để đáp ứng yêu cầu. Điều đó có thể mở một đường đăng nhập mới ngoài quyết định của tổ chức.
+If the application does not manage a local password for an account, a local password-reset endpoint should not create a password to satisfy a request. Doing so can open a new authentication path outside organizational decisions.
 
-Hướng xử lý có thể là chuyển tới quy trình được phép của nhà cung cấp danh tính hoặc quản trị tổ chức. Đích chuyển tiếp cần do hệ thống xác định từ cấu hình có thẩm quyền, không lấy tùy ý từ dữ liệu client.
+Appropriate handling may redirect to an authorized workflow at the identity provider or organization administrator. Redirect targets must be determined by the system from authoritative configuration, never taken arbitrarily from client input.
 
-Không phải mọi tài khoản liên kết đều giống nhau. Một số sản phẩm cho phép cả đăng nhập cục bộ lẫn liên kết. Điều kiện cần dựa vào cấu hình thực tế của đúng tài khoản và thao tác, thay vì chỉ nhìn có một liên kết danh tính ngoài rồi cấm tất cả.
+Not all federated accounts are alike. Some products permit both local and federated sign-in. Eligibility must rely on the actual configuration of the specific account and operation, rather than seeing an external identity link and blocking everything.
 
-### 4.2. Tài khoản đặc quyền, tài khoản dịch vụ và chủ thể khác người dùng thông thường
+### 4.2. Privileged Accounts, Service Accounts, and Non-Human Subjects
 
-Chính sách có thể yêu cầu một quy trình riêng cho quản trị viên đặc quyền hoặc tài khoản phục vụ vận hành. Khi đó, tài khoản không đủ điều kiện cho một biểu mẫu tự phục vụ phổ thông, nhưng vẫn có thể có đường xử lý được phê duyệt.
+Policy may require a dedicated process for privileged administrators or operational accounts. In that case, the account is ineligible for a generic self-service form, though it may still have an approved handling route.
 
-Tài khoản dịch vụ hay workload có thể không có khái niệm chủ hộp thư cá nhân giống người dùng. Không dùng việc một nhân viên nhận được email làm bằng chứng đủ để cấp lại khóa cho workload có quyền lớn.
+Service accounts or workloads may have no concept of an individual mailbox owner like human users do. Receiving an email by an employee must not serve as sufficient evidence to reissue keys for a high-privilege workload.
 
-Cần mô tả rõ loại chủ thể, người được phép yêu cầu và quyền có thể khôi phục. Không để một checkbox “đây là tài khoản của tôi” biến mọi loại chủ thể thành tài khoản cá nhân.
+Subject types, permitted requesters, and recoverable privileges must be explicitly defined. Never let a "this is my account" checkbox turn every subject type into a personal account.
 
-### 4.3. Tài khoản chưa hoàn tất đăng ký
+### 4.3. Accounts With Incomplete Registration
 
-Một bản ghi đang chờ xác minh email hoặc hoàn tất đăng ký chưa chắc đã có đầy đủ quan hệ tài khoản để thực hiện luồng khôi phục thông thường.
+A record awaiting email verification or registration completion may not yet have full account relationships needed for standard recovery flows.
 
-Nếu nhận email đủ để chuyển tài khoản từ chưa xác minh sang hoạt động, cần bảo đảm quy trình không vô tình giữ lại bí mật hoặc phương tiện do một người khác đã cài trước. Đây là vấn đề về ngữ nghĩa hoàn tất đăng ký và quyền sở hữu, không chỉ về việc gửi được một liên kết.
+If receiving an email suffices to transition an account from unverified to active, the flow must ensure it does not accidentally retain secrets or factors pre-configured by someone else. This is a matter of onboarding semantics and ownership, not just whether a link can be delivered.
 
-Sản phẩm cần chọn rõ: tiếp tục xác minh đăng ký, khởi động lại đăng ký có kiểm soát hay dùng một quy trình khác. Không coi “quên mật khẩu” là cách bỏ qua mọi điều kiện onboarding.
+The product must choose clearly: continue registration verification, restart registration cleanly, or use a dedicated flow. Never treat "forgot password" as a way to bypass onboarding requirements.
 
-### 4.4. Không có phương tiện phù hợp với mục đích được yêu cầu
+### 4.4. Lacking a Method Matching the Requested Purpose
 
-Một tài khoản chỉ có passkey không nhất thiết có mật khẩu để đặt lại. Tương tự, tài khoản không có đăng ký MFA tương ứng không nên được xử lý như thể đang thay thế một phương tiện đó.
+A passkey-only account does not necessarily have a password to reset. Likewise, an account without an enrolled MFA method should not be processed as if replacing that factor.
 
-Nếu sản phẩm cho phép thêm loại phương tiện mới sau một quy trình khôi phục, quyền thêm phải được phê duyệt rõ. Endpoint “đặt lại” không nên âm thầm biến thành “thêm một cách đăng nhập mới”.
+If the product allows adding a new method type after a recovery flow, the permission to add must be explicitly approved. A "reset" endpoint should not silently turn into "add a new way to sign in."
 
-## 5. Các hạn chế tạm thời và bằng chứng chưa đủ
+## 5. Temporary Restrictions and Insufficient Evidence
 
-### 5.1. Tạm dừng không đồng nghĩa cấm vĩnh viễn
+### 5.1. Temporary Holds Do Not Mean Permanent Bans
 
-Các tình huống có thể dẫn tới trì hoãn gồm:
+Situations that may cause deferral include:
 
-- Một khoảng chờ có chủ đích sau thay đổi bảo mật.
-- Yêu cầu khôi phục khác đang xử lý và có quy tắc xử lý xung đột.
-- Ngân sách phát hành hoặc xác minh tạm thời đã hết.
-- Một hạn chế an ninh có điều kiện đánh giá lại.
-- Bước phê duyệt có thẩm quyền chưa hoàn tất.
+- An intentional waiting period after a security change.
+- Another in-progress recovery request subject to conflict rules.
+- Temporarily exhausted issuance or verification budget.
+- A security restriction with a re-evaluation condition.
+- An authoritative approval step not yet completed.
 
-Cần ghi rõ phạm vi bị trì hoãn và điều kiện xét lại. “Đợi thêm” không phải một quy tắc đủ nếu không biết đợi tới mốc nào hoặc sự kiện nào.
+The deferred scope and re-evaluation conditions must be recorded explicitly. "Wait longer" is not a complete rule without knowing until what milestone or event to wait.
 
-Khi hết thời gian chờ, phải đánh giá lại trạng thái và điều kiện còn lại. Không tự cho phép mọi thao tác chỉ vì đồng hồ đã qua hạn; tài khoản có thể đã bị xóa, bằng chứng có thể hết hiệu lực hoặc hạn chế khác vẫn còn.
+When the wait expires, remaining state and conditions must be re-evaluated. Do not automatically permit every operation just because the clock ran out; the account may have been deleted, evidence may have expired, or another restriction may still apply.
 
-### 5.2. Mất kênh không tự chứng minh quyền chọn kênh mới
+### 5.2. Losing a Channel Does Not Prove Authority to Choose a New One
 
-Người dùng có thể không còn email, số điện thoại, mã dự phòng hay thiết bị cũ. Điều đó cho thấy luồng hiện tại có thể không hoàn tất được, không chứng minh rằng một địa chỉ mới do người yêu cầu nhập nên được tin ngay.
+Users may no longer have their old email, phone number, backup codes, or device. That indicates the current flow may not be completable; it does not prove that a new address entered by the requester should immediately be trusted.
 
-Nếu có quy trình thay thế, cần định nghĩa bằng chứng và thẩm quyền tương ứng. Nếu không có bằng chứng được chấp nhận hoặc sản phẩm không hỗ trợ một đường phù hợp, hệ thống phải từ chối cấp quyền thay vì hạ yêu cầu xác minh chỉ để kết thúc yêu cầu.
+If an alternative workflow exists, its required evidence and authority must be defined. If no accepted evidence is available or the product does not support a suitable route, the system must deny authorization rather than lowering verification requirements just to close the request.
 
-Cũng không nên ghi một hạn chế vĩnh viễn vào tài khoản chỉ vì một người không xác thực nói rằng họ đã mất mọi phương tiện. Tác nhân có thể sử dụng lời khai đó để gây gián đoạn cho nạn nhân.
+Nor should a permanent restriction be placed on an account simply because an unauthenticated person claims they lost all methods. Adversaries can use such claims to disrupt victims.
 
-### 5.3. Không để cơ chế chống lạm dụng khóa nạn nhân tùy ý
+### 5.3. Do Not Let Anti-Abuse Controls Arbitrarily Lock Out Victims
 
-Nếu một số request sai từ endpoint công khai đủ khiến tài khoản mất quyền khôi phục vĩnh viễn, người biết email có thể làm nạn nhân bị từ chối dịch vụ.
+If a handful of failed requests to a public endpoint is enough to permanently strip recovery rights from an account, anyone knowing the email can cause a denial of service against the victim.
 
-Giới hạn thử cần có phạm vi và thời gian phù hợp, kết hợp nhiều chiều và đường xử lý an toàn cho người dùng hợp lệ. Phân biệt tiêu hao lượt của một challenge với quyết định vô hiệu hóa tài khoản.
+Attempt limits need appropriate scope and duration, combining multiple dimensions and safe handling routes for legitimate users. Distinguish exhausting attempts on a single challenge from a decision to disable the account.
 
-Việc chuyển luồng hoặc tạo request mới cũng không được đặt lại vô hạn ngân sách đoán. Bảo vệ khả năng khôi phục hợp lệ và chống bot phải được giải quyết cùng nhau.
+Switching flows or creating new requests must also not reset guessing budgets indefinitely. Protecting legitimate recoverability and stopping bots must be solved together.
 
-### 5.4. Tín hiệu rủi ro không phải kết luận danh tính
+### 5.4. Risk Signals Are Not Identity Conclusions
 
-IP lạ, thiết bị mới hoặc vị trí khác có thể làm tăng yêu cầu xác minh. Chúng không tự chứng minh người dùng là kẻ tấn công. Một người mất điện thoại thường phải dùng thiết bị khác để khôi phục.
+An unfamiliar IP, new device, or different location may raise verification requirements. They do not by themselves prove the user is an attacker. Someone who lost their phone typically must use a different device to recover.
 
-Ngược lại, thiết bị quen thuộc không nên ghi đè một quyết định đã xóa hoặc vô hiệu hóa tài khoản. Tín hiệu rủi ro và điều kiện có thẩm quyền phải có cách kết hợp rõ ràng, không lấy một điểm số thuận lợi để bỏ qua điều kiện cấm.
+Conversely, a familiar device should not override a deletion or disablement decision on the account. Risk signals and authoritative conditions must combine explicitly, never using a favorable score to bypass a prohibition.
 
-## 6. Mô hình quyết định và thứ tự ưu tiên
+## 6. Decision Model and Precedence
 
-### 6.1. Đầu vào cần có nguồn có thẩm quyền
+### 6.1. Inputs Require Authoritative Sources
 
-Một lần đánh giá có thể cần các nhóm dữ liệu:
+An evaluation may require these data groups:
 
-| Nhóm dữ liệu | Ví dụ | Nguồn không nên tin thay thế |
+| Data Group | Examples | Untrusted Sources Never to Substitute |
 | --- | --- | --- |
-| Danh tính tài khoản | ID nội bộ, tenant, loại chủ thể | Email hoặc ID tùy ý do client tự khẳng định |
-| Vòng đời | Hoạt động, đang xóa, đã xóa | Cờ trạng thái trong trình duyệt |
-| Hạn chế | Lý do, phạm vi, chủ thể ban hành, revision | Một boolean do trang hỗ trợ tự tính |
-| Phương thức đăng nhập | Cục bộ, liên kết, phương tiện đã đăng ký | Tên nút mà người dùng bấm |
-| Chính sách | Mục đích, nhóm tài khoản, quy tắc chuyển tiếp | Phiên bản client tự chọn |
-| Trạng thái bảo mật hiện tại | Mốc thu hồi, thay đổi gần đây, yêu cầu đang xử lý | Ảnh chụp cũ không được kiểm tra độ mới |
-| Bằng chứng | Loại, ràng buộc, kết quả và thời điểm xác minh | Lời khai “đã xác minh” từ client |
+| Account identity | Internal ID, tenant, subject type | Arbitrary email or ID asserted by the client |
+| Lifecycle | Active, deleting, deleted | Status flags in the browser |
+| Restrictions | Reason, scope, issuing authority, revision | A boolean computed by a support page |
+| Authentication methods | Local, federated, enrolled factors | Label of the button the user clicked |
+| Policy | Purpose, account group, routing rules | Client-selected policy version |
+| Current security state | Revocation watermark, recent changes, pending requests | Stale snapshots not checked for freshness |
+| Evidence | Type, bindings, verification result and timestamp | "Verified" claims from the client |
 
-Nếu dữ liệu quan trọng không đọc được hoặc không còn đủ mới theo bảo đảm đã định nghĩa, không nên mặc định tài khoản đủ điều kiện. Cần trả một kết quả chưa xác định hoặc xử lý suy giảm đã được phê duyệt.
+If critical data cannot be read or is no longer sufficiently fresh under defined guarantees, do not default the account to eligible. Return an undetermined outcome or follow approved degraded handling.
 
-Sự thiếu dữ liệu cũng không được biến thành một lệnh đánh dấu tài khoản vĩnh viễn không đủ điều kiện. Khi dịch vụ phục hồi, yêu cầu có thể được đánh giá lại từ dữ liệu có thẩm quyền.
+Missing data must also not turn into permanently marking an account ineligible. Once the service recovers, the request can be re-evaluated from authoritative data.
 
-### 6.2. Kết hợp nhiều quy tắc mà không ghi đè hạn chế
+### 6.2. Combining Multiple Rules Without Overriding Restrictions
 
-Một tài khoản có thể đồng thời có khóa tạm đăng nhập, hạn chế quản trị và yêu cầu xóa. Việc xử lý xong một điều kiện không tự gỡ các điều kiện còn lại.
+An account may simultaneously have a temporary login lock, an administrative restriction, and a deletion request. Resolving one condition does not automatically clear the remaining conditions.
 
-Ví dụ:
+For example:
 
 ```text
-Đã nhận OTP đúng
-    không xóa quyết định vô hiệu hóa của tổ chức
+Valid OTP received
+    does not erase an organizational disablement decision
 
-Đã hết thời gian chờ
-    không bỏ qua trạng thái đã xóa
+Waiting period elapsed
+    does not override deleted status
 
-Đã đổi sang thiết bị quen thuộc
-    không khôi phục kênh đã bị thu hồi
+Switched to a familiar device
+    does not restore a revoked channel
 
-Đã được nhân viên hỗ trợ xác nhận một bằng chứng
-    không tự cho phép tạo loại phương tiện bị chính sách cấm
+Support agent verified one piece of evidence
+    does not permit creating a factor type prohibited by policy
 ```
 
-Quy tắc cấm có thẩm quyền phải được thực thi trong phạm vi mà nó chi phối. Một điều kiện cho phép ở phạm vi hẹp không được ghi đè lệnh cấm rộng hơn chỉ vì được chạy sau trong mã nguồn.
+Authoritative prohibitions must be enforced across the scope they govern. A narrow-scope allow condition must not override a broader prohibition merely because it runs later in code.
 
-Ngược lại, lệnh cấm một kênh không nên tự mở rộng thành cấm mọi mục đích nếu chính sách không quy định như vậy. Cần giữ nguyên phạm vi để tránh vừa mở quyền sai vừa chặn nhầm.
+Conversely, a restriction on a single channel should not automatically expand into banning every purpose unless policy states so. Scopes must be preserved to avoid both mis-granting privileges and wrongly blocking users.
 
-### 6.3. Mã giả minh họa
+### 6.3. Illustrative Pseudocode
 
 ```text
 evaluateEligibility(accountReference, purpose, flow, context):
     account = resolveAuthoritativeAccount(accountReference)
 
-    nếu không xác định được tài khoản phù hợp:
-        trả kết quả nội bộ không tìm thấy chủ thể
-        ánh xạ sang phản hồi công khai không tiết lộ tài khoản
+    if no matching account can be resolved:
+        return internal outcome subject_not_found
+        map to a non-enumerating public response
 
     policy = selectServerControlledPolicy(account, purpose, flow)
     facts = loadRequiredCurrentFacts(account, policy)
 
-    nếu không đủ dữ liệu bắt buộc để đánh giá:
-        trả UNDETERMINED, không cấp quyền
+    if mandatory evaluation data is unavailable:
+        return UNDETERMINED, grant no authority
 
-    nếu có quy tắc cấm mục đích đang yêu cầu:
-        trả INELIGIBLE với phạm vi và lý do nội bộ
+    if an authoritative rule prohibits the requested purpose:
+        return INELIGIBLE with internal scope and reason
 
-    nếu có hạn chế tạm thời liên quan:
-        trả DEFERRED với điều kiện đánh giá lại
+    if a relevant temporary restriction applies:
+        return DEFERRED with reevaluation condition
 
-    nếu flow hiện tại không được phép:
-        nếu có luồng thay thế được chính sách cho phép:
-            trả ALTERNATE_FLOW_REQUIRED
-        nếu không:
-            trả INELIGIBLE cho flow và mục đích đang xét
+    if the current flow is not permitted:
+        if a policy-permitted alternate flow exists:
+            return ALTERNATE_FLOW_REQUIRED
+        else:
+            return INELIGIBLE for the evaluated flow and purpose
 
-    nếu bằng chứng hiện tại chưa đủ:
-        trả EVIDENCE_REQUIRED
+    if current evidence is insufficient:
+        return EVIDENCE_REQUIRED
 
-    trả ELIGIBLE cho đúng tài khoản, mục đích và ngữ cảnh đã đánh giá
+    return ELIGIBLE for the evaluated account, purpose, and context
 ```
 
-Thứ tự này là ví dụ của một chính sách, không phải thuật toán phổ quát. Hệ thống thực cần định nghĩa cách xử lý khi nhiều điều kiện cùng đúng và lý do nào được chọn để hiển thị cho từng đối tượng.
+This ordering is an example of one policy, not a universal algorithm. A real system must define how multiple simultaneously true conditions are handled and which reason is selected for display to each audience.
 
-Một kết quả `ELIGIBLE` tại đây vẫn không phải quyền truy cập. Nó cần được kết hợp với quyết định xác minh và cấp quyền ở điểm thực hiện thao tác.
+An `ELIGIBLE` outcome here is still not access permission. It must be combined with verification and authorization decisions at the point of execution.
 
-### 6.4. Kết quả có phạm vi và thời điểm
+### 6.4. Scoped and Timestamped Decisions
 
-Thay vì chỉ lưu một boolean, có thể mô tả kết quả bằng:
+Rather than storing only a boolean, an evaluation result can be described by:
 
 ```text
 decision_id
@@ -266,147 +266,147 @@ permitted_next_step
 reevaluation_condition
 ```
 
-Đây là mô hình dữ liệu khái niệm. Không nhất thiết mọi trường phải thành cột riêng, nhưng ý nghĩa tương ứng cần có trong thiết kế.
+This is a conceptual data model. Not every field must be a separate column, but the corresponding semantics must exist in the design.
 
-Không nên trao kết quả này cho client rồi tin vô thời hạn. Nếu cần một quyết định có thể dùng lại, phải ràng buộc đúng đối tượng, mục đích, thời hạn, tính toàn vẹn và điều kiện kiểm tra lại. Thời điểm vừa đánh giá không bảo đảm tài khoản sẽ không thay đổi ngay sau đó.
+This result should not be handed to the client and trusted indefinitely. If a decision needs to be reusable, it must be bound to the right subject, purpose, expiration, integrity, and re-check conditions. A recent evaluation timestamp does not guarantee the account will not change immediately afterward.
 
-## 7. Thực thi điều kiện ở mọi điểm tạo quyền
+## 7. Enforcing Eligibility at Every Authorization Point
 
-### 7.1. Không chỉ kiểm tra ở biểu mẫu đầu tiên
+### 7.1. Do Not Check Only on the First Form
 
-Các điểm sau có thể cần đánh giá hoặc xác nhận lại điều kiện liên quan:
+The following points may require evaluating or re-confirming relevant conditions:
 
-1. Khi tiếp nhận và lựa chọn luồng có thể dùng.
-2. Trước khi phát hành bằng chứng hoặc token cho một tài khoản.
-3. Khi chấp nhận bằng chứng khôi phục.
-4. Khi cấp quyền thiết lập phương tiện.
-5. Khi thực hiện thay đổi cuối.
-6. Khi cấp session hoặc quyền sử dụng sau khôi phục.
+1. Upon intake and selecting usable flows.
+2. Before issuing challenges or tokens for an account.
+3. When accepting recovery evidence.
+4. When authorizing factor enrollment.
+5. When applying the final change.
+6. When issuing a post-recovery session or usage rights.
 
-Mức kiểm tra tại từng điểm phụ thuộc kiến trúc và tác động của thao tác. Điều không được phép là chỉ kiểm tra một lần ở giao diện rồi cho mọi endpoint sau tin ảnh chụp đó.
+The depth of checking at each point depends on architecture and operation impact. What is unacceptable is checking once in the UI and letting all subsequent endpoints trust that snapshot.
 
-Nếu người dùng đi qua API di động, công cụ hỗ trợ hoặc một luồng khác, các quyết định có thẩm quyền vẫn phải được áp dụng. Một đường ít được dùng không nên trở thành nơi bỏ qua điều kiện tài khoản.
+If a user arrives via a mobile API, support tooling, or an alternate flow, authoritative decisions must still apply. A rarely used path must not become a bypass around account eligibility rules.
 
-### 7.2. Token đúng nhưng tài khoản đã không còn đủ điều kiện
+### 7.2. Valid Token When the Account Is No Longer Eligible
 
-Giả sử request được tạo khi tài khoản hoạt động. Token còn thời hạn, chưa dùng và đúng mục đích. Trước khi token được sử dụng, quản trị có thẩm quyền vô hiệu hóa tài khoản.
+Suppose a request is created while the account is active. The token is unexpired, unused, and matches the purpose. Before the token is used, an authorized administrator disables the account.
 
-Nếu chính sách hiện tại cấm thao tác đó cho tài khoản bị vô hiệu hóa, token phải bị từ chối hoặc chuyển sang quy trình tương ứng. Thời hạn token chỉ là một điều kiện, không phải cam kết rằng mọi quyền khôi phục sẽ giữ nguyên tới lúc hết hạn.
+If current policy forbids that operation for disabled accounts, the token must be rejected or routed to the appropriate process. Token lifetime is only one condition, not a guarantee that all recovery privileges remain intact until expiration.
 
-Điều tương tự áp dụng khi tài khoản bị xóa, phương tiện bị thu hồi hoặc có quyết định bảo mật mới. Token không nên chứa một bản sao `eligible=true` rồi được dùng để bỏ qua nguồn trạng thái hiện hành.
+The same applies when an account is deleted, a factor is revoked, or a new security decision occurs. Tokens must not carry an `eligible=true` copy used to bypass the authoritative current state.
 
-### 7.3. Tránh lỗi kiểm tra xong rồi trạng thái đổi
+### 7.3. Preventing Check-Then-State-Change Races
 
-Một kịch bản chạy đua:
+A race scenario:
 
 ```text
-T1: Recovery đọc tài khoản đang hoạt động
-T2: Quản trị ghi hạn chế cấm khôi phục
-T3: Recovery thay MFA theo ảnh chụp ở T1
+T1: Recovery reads account as active
+T2: Administration writes a restriction prohibiting recovery
+T3: Recovery replaces MFA based on the T1 snapshot
 ```
 
-Nếu yêu cầu là hạn chế tại T2 phải ngăn thay đổi tại T3, lần ghi cuối cần kiểm tra điều kiện có thẩm quyền tương ứng. Có thể dùng revision trạng thái, mốc bảo mật, cập nhật có điều kiện hoặc cơ chế phối hợp phù hợp.
+If the requirement is that the restriction at T2 must prevent the change at T3, the final write must verify the corresponding authoritative conditions. State revisions, security watermarks, conditional updates, or suitable coordination mechanisms can be used.
 
-Một giao dịch cục bộ không tự làm dữ liệu ở hệ thống quản trị bên ngoài trở nên nhất quán. Với cache, thông điệp đồng bộ hoặc nhiều dịch vụ, cần nêu độ trễ và bảo đảm thực tế. Nếu không thể xác nhận điều kiện bắt buộc còn phù hợp, không tự cho thao tác nhạy cảm đi qua.
+A local transaction does not automatically make data in an external administrative system consistent. With caches, asynchronous messaging, or multiple services, specify propagation delays and practical guarantees. If mandatory conditions cannot be confirmed as still satisfied, do not let sensitive operations proceed.
 
-Khi bị xung đột, đánh giá lại hoặc từ chối theo chính sách. Không sửa trạng thái tài khoản về `ACTIVE` để làm cho giao dịch khôi phục thành công.
+On conflict, re-evaluate or reject per policy. Never mutate account state back to `ACTIVE` just to make a recovery transaction succeed.
 
-### 7.4. Thu hồi quyền đã cấp và xử lý phần còn lại
+### 7.4. Revoking Issued Authority and Handling Residual State
 
-Khi tài khoản trở thành không đủ điều kiện, cần xác định các token, quyền thiết lập và request đang chạy bị ảnh hưởng. Cơ chế vô hiệu hóa có thể dựa vào trạng thái lưu, mốc thu hồi hoặc điều kiện kiểm tra tại điểm sử dụng.
+When an account becomes ineligible, identify affected in-flight tokens, setup grants, and active requests. Invalidation mechanisms may rely on stored state, revocation watermarks, or point-of-use checks.
 
-Một quyền đã phát hành nhưng chưa dùng không nên tiếp tục cấp thay đổi chỉ vì không có tác vụ nền nào kịp xóa nó. Điểm sử dụng phải tôn trọng cơ chế thu hồi đã thiết kế.
+An issued but unused grant must not continue authorizing changes simply because no background job has purged it yet. Usage points must honor designed revocation mechanisms.
 
-Nếu thay đổi đã hoàn tất trước hạn chế, xử lý session, phương tiện và hậu quả là một quyết định riêng theo thẩm quyền hiện tại. Không coi việc ghi một lý do từ chối mới là tự động đảo ngược mọi thao tác trước đó.
+If a change completed before a restriction took effect, handling sessions, factors, and aftermath is a separate decision under current authority. Recording a new denial reason does not automatically roll back prior operations.
 
-## 8. Phản hồi an toàn và đường xử lý tiếp theo
+## 8. Safe Responses and Next Handling Routes
 
-### 8.1. Tách lý do nội bộ khỏi thông điệp công khai
+### 8.1. Separating Internal Reasons from Public Messages
 
-Một endpoint công khai không nên cho biết ngay rằng email thuộc tài khoản đã xóa, bị đình chỉ hay đang thuộc một tenant cụ thể.
+A public endpoint should not immediately reveal that an email belongs to a deleted account, a suspended account, or a specific tenant.
 
-Ví dụ thông điệp tiếp nhận:
+Example intake message:
 
-> Nếu thông tin phù hợp với một phương thức được hỗ trợ, hướng dẫn tiếp theo sẽ được gửi qua kênh tương ứng.
+> If the information matches a supported method, next instructions will be sent through the corresponding channel.
 
-Câu chữ cụ thể cần phù hợp sản phẩm và trạng thái thực. Không được hứa sẽ gửi nếu hệ thống không có ý định gửi; một thông điệp điều kiện phải phản ánh đúng ý nghĩa điều kiện đó.
+Exact wording should fit the product and actual behavior. Never promise to send instructions if the system has no intention of sending them; a status message must reflect what that status actually means.
 
-Tính riêng tư cần xét cả mã HTTP, cấu trúc phản hồi, thời gian xử lý, hành vi giới hạn và các endpoint truy vấn trạng thái. Chỉ dùng cùng một câu trên giao diện chưa đủ nếu API trả một mã lý do riêng cho từng trạng thái tài khoản.
+Privacy also requires considering HTTP status codes, response structure, processing timing, rate-limiting behavior, and status-query endpoints. Using the same UI text is insufficient if the API returns a distinct reason code per account state.
 
-Ở backend vẫn cần lý do cụ thể để điều tra. Ẩn thông tin với người không có quyền không có nghĩa xóa khả năng giải thích quyết định.
+In the backend, specific reasons are still needed for investigation. Hiding details from unauthorized callers does not mean eliminating decision explainability.
 
-### 8.2. Thông tin chi tiết theo đúng quyền được biết
+### 8.2. Detailed Guidance Matched to Authorization to Know
 
-Trong một ngữ cảnh đã được xác minh phù hợp, có thể cần hướng dẫn cụ thể hơn:
+Within an appropriately verified context, more specific guidance may be needed:
 
-| Kết quả | Nội dung có thể phù hợp trong ngữ cảnh được phép |
+| Outcome | Content Potentially Appropriate in Authorized Context |
 | --- | --- |
-| Luồng cục bộ không hỗ trợ tài khoản | Chỉ tới quy trình đăng nhập hoặc quản trị có thẩm quyền |
-| Cần bổ sung bằng chứng | Nêu bước tiếp theo và giới hạn của quyền hiện tại |
-| Đang chờ điều kiện thời gian | Nêu mốc hoặc điều kiện đánh giá lại mà hệ thống thực thi |
-| Có hạn chế quản trị | Hướng tới chủ thể có quyền xem và xử lý hạn chế |
-| Không còn đường được hỗ trợ | Nêu giới hạn rõ, không hứa có thể lấy lại bằng mọi cách |
-| Chưa xác định do lỗi vận hành | Thông báo chưa thể xử lý và hướng kiểm tra lại an toàn |
+| Local flow does not support the account | Direct to the authoritative sign-in or administrative process |
+| Additional evidence required | State next step and scope limits of current authority |
+| Awaiting time condition | State the milestone or re-evaluation condition enforced by the system |
+| Administrative restriction present | Direct to the party authorized to view and handle the restriction |
+| No supported route remains | State boundaries clearly without promising recovery by all means |
+| Undetermined due to operational error | Notify that processing is temporarily unavailable and provide safe retry guidance |
 
-Ngay cả ở đây, không cần tiết lộ toàn bộ dữ liệu điều tra hay mọi quy tắc chống gian lận. Quyền nhận thông tin phải tách khỏi quyền thay đổi tài khoản.
+Even here, full investigation data or all anti-fraud rules do not need to be exposed. The right to receive information must remain separate from the right to modify the account.
 
-### 8.3. Hỗ trợ thủ công không phải quyền ghi đè mọi điều kiện
+### 8.3. Manual Support Is Not Authority to Override Every Condition
 
-Một quy trình hỗ trợ cần biết:
+A support procedure must specify:
 
-- Nhân viên được xem lý do nào.
-- Bằng chứng nào được thu thập và chấp nhận.
-- Ai có quyền gỡ từng loại hạn chế.
-- Quyết định nào cần phê duyệt khác.
-- Quyền nào được cấp sau khi xử lý.
+- Which reasons an agent may view.
+- Which evidence is collected and accepted.
+- Who has authority to lift each restriction type.
+- Which decisions require additional approval.
+- Which privileges are granted after handling.
 
-Nếu tổ chức chưa kích hoạt lại tài khoản, việc hỗ trợ xác minh đúng người không tự khôi phục tư cách thành viên. Nếu tài khoản đã xóa và không có quy trình phục hồi được phép, không nên dùng nút reset mật khẩu để mở đường quay lại.
+If an organization has not reactivated an account, support verifying the right person does not automatically restore membership. If an account is deleted and has no permitted restoration flow, a password-reset button must not be used to reopen a backdoor.
 
-Không yêu cầu người dùng gửi mật khẩu, OTP đang dùng hoặc mã dự phòng cho nhân viên như cách chứng minh mặc định. Quy trình chứng minh cần được thiết kế riêng, giảm thu thập bí mật và có khả năng kiểm tra.
+Do not ask users to send passwords, active OTPs, or backup codes to support staff as a default verification method. Verification processes must be purposefully designed, minimize secret collection, and remain auditable.
 
-## 9. Các tình huống minh họa
+## 9. Illustrative Scenarios
 
-### 9.1. Mất MFA nhưng tài khoản bị vô hiệu hóa bởi tổ chức
+### 9.1. Lost MFA on an Organization-Disabled Account
 
-Bình mất điện thoại chứa MFA và vẫn kiểm soát email. Tổ chức đã vô hiệu hóa tài khoản trước đó vì Bình không còn quyền sử dụng hệ thống.
+Binh lost the phone containing MFA and still controls the email. The organization previously disabled the account because Binh no longer has permission to use the system.
 
-Bình nhận được mã email không làm thay đổi quyền sử dụng. Nếu chính sách cấm tự phục vụ trong tình trạng đó, backend không cấp quyền thay MFA dẫn tới đăng nhập. Quy trình tổ chức, nếu có, phải quyết định việc kích hoạt và quyền được cấp.
+Binh receiving an email code does not alter usage rights. If policy prohibits self-service in that state, the backend does not grant MFA replacement leading to sign-in. Organizational workflows, if any exist, must govern reactivation and granted rights.
 
-Ở đây, vấn đề không chỉ là “MFA có được đặt lại không”. Cần ngăn việc đặt lại phương tiện âm thầm khôi phục quyền thành viên hoặc session.
+Here, the question is not merely "can MFA be reset." Silently restoring membership or sessions through factor reset must be prevented.
 
-### 9.2. Tài khoản hoạt động nhưng luồng đặt mật khẩu cục bộ không được phép
+### 9.2. Active Account Where Local Password Flow Is Disallowed
 
-Chi đăng nhập qua nhà cung cấp danh tính do tổ chức quản lý. Ứng dụng không cho tài khoản này có mật khẩu cục bộ.
+Chi signs in through an identity provider managed by the organization. The application does not allow this account to have a local password.
 
-Khi Chi dùng biểu mẫu quên mật khẩu của ứng dụng, kết quả cho luồng cục bộ là không phù hợp hoặc cần luồng khác. Backend không tạo một mật khẩu mới chỉ vì Chi kiểm soát email.
+When Chi uses the application's forgot-password form, the result for the local flow is ineligible or alternate-flow-required. The backend does not create a new password just because Chi controls the email.
 
-Nếu định tuyến tới nhà cung cấp danh tính, ứng dụng chọn đích từ cấu hình đáng tin cậy. Người yêu cầu không được chèn một URL khác để biến hướng dẫn khôi phục thành chuyển hướng phishing.
+If routing to the identity provider, the application chooses the destination from trusted configuration. Requesters must not inject a different URL to turn recovery guidance into a phishing redirect.
 
-### 9.3. Token hợp lệ nhưng tài khoản đã bị xóa
+### 9.3. Valid Token After the Account Was Deleted
 
-Dũng được cấp token khi tài khoản còn hoạt động. Sau đó một quyết định xóa có hiệu lực. Dũng hoặc người giữ token mở liên kết trước hạn hết token.
+Dung was issued a token while the account was active. Afterward, a deletion decision took effect. Dung or a token holder opens the link before token expiration.
 
-Token không được phép đặt lại mật khẩu rồi ghi tài khoản về hoạt động. Nếu có một quy trình phục hồi tài khoản đã xóa, người yêu cầu phải đi qua đúng quy trình đó, với điều kiện và thẩm quyền riêng.
+The token must not be permitted to reset the password and write the account back to active. If a restoration workflow for deleted accounts exists, the requester must go through that specific workflow with its dedicated conditions and authority.
 
-Nếu sau này một tài khoản mới dùng cùng email được tạo, token của tài khoản cũ không được áp vào tài khoản mới.
+If a new account is later created with the same email, tokens from the old account must not apply to the new account.
 
-### 9.4. Lỗi đọc trạng thái không phải tài khoản bị cấm
+### 9.4. Status-Read Error Is Not a Banned Account
 
-Hà đủ bằng chứng nhưng dịch vụ quản lý hạn chế đang lỗi. Backend chưa xác nhận được tài khoản có bị một quyết định chặn hiện hành hay không.
+Ha has sufficient evidence, but the restriction-management service is failing. The backend cannot confirm whether the account has an active blocking decision.
 
-Không tự cho phép vì bằng chứng đã tốt. Đồng thời, không ghi `account_permanently_ineligible=true` chỉ để kết thúc request. Kết quả phù hợp là chưa xác định, ngăn thao tác nhạy cảm theo chính sách và đánh giá lại khi có dữ liệu.
+Do not auto-allow because the evidence looks good. At the same time, do not record `account_permanently_ineligible=true` merely to close the request. The proper outcome is undetermined, blocking the sensitive operation per policy and re-evaluating once data is available.
 
-### 9.5. Bot cố tiêu hao khả năng khôi phục
+### 9.5. Bot Attempting to Exhaust Recovery Capability
 
-Một bot biết email của Mai, tạo request rồi nhập sai liên tục. Nếu hệ thống gắn mọi sai OTP thành lệnh cấm tài khoản vĩnh viễn, bot đã đạt mục tiêu mà không cần đoán đúng.
+A bot knows Mai's email, initiates requests, and continuously submits wrong codes. If the system turns every wrong OTP into a permanent account ban, the bot succeeds without guessing correctly.
 
-Thiết kế cần giới hạn lượt thử có kiểm soát, giữ lịch sử lạm dụng cần thiết qua request mới và có hướng xử lý an toàn cho Mai. Không nới vô hạn lượt đoán, cũng không dùng lời khai từ nguồn công khai để tước quyền khôi phục lâu dài của nạn nhân.
+The design needs controlled attempt limits, preserving necessary abuse history across new requests while offering safe handling for Mai. Neither allow unlimited guesses nor let unauthenticated public input strip long-term recoverability from a victim.
 
-## 10. Dấu vết quyết định và quan sát vận hành
+## 10. Decision Trails and Operational Observability
 
-### 10.1. Ghi lý do có cấu trúc
+### 10.1. Structured Reason Recording
 
-Có thể dùng mã lý do nội bộ như:
+Internal reason codes can look like:
 
 ```text
 ACCOUNT_LIFECYCLE_BLOCKS_PURPOSE
@@ -418,42 +418,42 @@ REQUIRED_EVIDENCE_NOT_AVAILABLE
 AUTHORITATIVE_STATE_UNAVAILABLE
 ```
 
-Đây là các tên minh họa cho mã lý do trong hệ thống khôi phục. Mã lý do cần đi kèm phạm vi và kết quả để tránh hiểu mọi lý do đều là `INELIGIBLE`.
+These are illustrative names for reason codes in a recovery system. Reason codes should accompany scope and outcome so that not every reason is misread as `INELIGIBLE`.
 
-Dấu vết nên đủ cho việc xác định tài khoản nội bộ, mục đích, luồng, phiên bản chính sách, trạng thái hoặc revision liên quan, thời điểm và quyết định. Không ghi OTP, token, mật khẩu hay bằng chứng nhạy cảm không cần thiết.
+Audit trails should suffice to identify the internal account, purpose, flow, policy version, relevant state or revision, timestamp, and decision. Do not log OTPs, tokens, passwords, or unnecessary sensitive evidence.
 
-Nếu có nhiều hạn chế, cần lưu đủ để giải thích vì sao gỡ một hạn chế vẫn chưa cho phép tiếp tục. Việc chọn một lý do hiển thị chính không nên làm mất các điều kiện còn hiệu lực.
+When multiple restrictions exist, retain enough detail to explain why clearing one restriction still does not allow proceeding. Picking one primary display reason should not drop remaining active conditions.
 
-### 10.2. Tách số liệu từ chối và chưa xác định
+### 10.2. Separating Denials from Undetermined Outcomes
 
-Các nhóm đáng theo dõi gồm:
+Worthwhile categories to monitor include:
 
-- Bị loại bởi vòng đời hoặc hạn chế có thẩm quyền.
-- Chuyển sang quy trình khác.
-- Thiếu bằng chứng.
-- Tạm hoãn do ngân sách hoặc điều kiện thời gian.
-- Chưa xác định vì lỗi đọc trạng thái hoặc chính sách.
-- Bị từ chối tại điểm cuối do điều kiện đã thay đổi.
+- Excluded by lifecycle or authoritative restriction.
+- Routed to an alternate flow.
+- Missing evidence.
+- Deferred due to budget or time conditions.
+- Undetermined due to state or policy read errors.
+- Rejected at the final step because conditions changed.
 
-Nếu số `UNDETERMINED` tăng sau một lỗi hạ tầng, không nên báo rằng người dùng đột nhiên vi phạm điều kiện khôi phục nhiều hơn. Nếu số từ chối ở API cũ thấp bất thường, cần xét khả năng đường đó bỏ qua quy tắc, thay vì vội coi là trải nghiệm tốt hơn.
+If `UNDETERMINED` spikes after an infrastructure failure, do not report that users suddenly began failing eligibility rules more often. If rejections on an older API are unusually low, investigate whether that path bypasses rules rather than assuming it offers a better experience.
 
-Theo dõi theo nhóm và loại luồng trong phạm vi dữ liệu được phép. Không xuất chi tiết trạng thái tài khoản ra dashboard công khai hoặc phản hồi ẩn danh.
+Track metrics by category and flow type within permitted data boundaries. Do not expose account status details on public dashboards or in anonymous responses.
 
-## 11. Các thuộc tính cần giữ trong đặc tả
+## 11. Properties to Preserve in the Specification
 
-| Tình huống | Thuộc tính cần bảo đảm |
+| Situation | Property to Guarantee |
 | --- | --- |
-| Tài khoản đủ điều kiện nhưng người yêu cầu chưa có bằng chứng | Không cấp quyền chỉ dựa vào kết quả eligibility |
-| Tài khoản bị một quyết định cấm thao tác có thẩm quyền | Token đúng hoặc thiết bị quen thuộc không bỏ qua quyết định |
-| Tài khoản chỉ bị cấm một kênh | Không tự suy cấm mọi luồng, cũng không tự cho phép kênh khác chưa được phê duyệt |
-| Tài khoản liên kết không có đường mật khẩu cục bộ được phép | Không tạo thêm cách đăng nhập bằng endpoint reset |
-| Tài khoản đang đăng ký dở | Không dùng recovery để bỏ qua ngữ nghĩa xác minh và sở hữu tài khoản |
-| Thời gian chờ kết thúc | Đánh giá lại các điều kiện còn lại trước khi cấp quyền |
-| Dữ liệu có thẩm quyền không đọc được | Không mặc định cho phép và không gắn lệnh cấm vĩnh viễn sai |
-| Trạng thái đổi sau lần đánh giá đầu | Điểm cấp quyền hoặc ghi thay đổi thực thi điều kiện hiện hành theo bảo đảm đã định |
-| Hỗ trợ thủ công tham gia | Chỉ chủ thể đúng thẩm quyền mới gỡ được hạn chế tương ứng |
-| Bot gửi sai bằng chứng hàng loạt | Không dễ biến lỗi công khai thành mất quyền khôi phục vĩnh viễn của nạn nhân |
-| Tài khoản cũ đã xóa, email được dùng lại | Không áp token hoặc quyết định của tài khoản cũ vào chủ thể mới |
-| Người không xác thực dò trạng thái | Không nhận được lý do nội bộ hoặc thông tin tài khoản ngoài quyền được biết |
+| Account is eligible but requester lacks evidence | Do not authorize based solely on eligibility result |
+| Account has an authoritative prohibition on the operation | Valid token or familiar device does not bypass the decision |
+| Account has only one channel banned | Do not infer all flows are banned, nor allow unapproved channels |
+| Federated account without permitted local password route | Do not create a new login method via reset endpoint |
+| Account with incomplete onboarding | Do not use recovery to bypass verification and ownership semantics |
+| Waiting period expires | Re-evaluate remaining conditions before granting authority |
+| Authoritative data is unreadable | Do not default to allow and do not assign a false permanent ban |
+| State changes after initial evaluation | Authorization or write step enforces current conditions per defined guarantees |
+| Manual support intervenes | Only properly authorized actors can lift the corresponding restriction |
+| Bot submits bulk invalid evidence | Public errors cannot easily cause permanent loss of victim recovery rights |
+| Old account deleted, email reused | Do not apply old account's tokens or decisions to the new subject |
+| Unauthenticated caller probes status | Receives no internal reasons or account details beyond authorized scope |
 
-Điều kiện không đủ khôi phục cần được mô hình hóa thành một quyết định có phạm vi, lý do và nguồn thẩm quyền. Khi đó, hệ thống mới có thể từ chối đúng thao tác, hướng người dùng tới đường phù hợp và ngăn một token hợp lệ trở thành cách vượt qua vòng đời hay hạn chế của tài khoản.
+Ineligible account conditions must be modeled as decisions carrying scope, reason, and authoritative source. Only then can a system accurately deny prohibited operations, direct users to appropriate paths, and prevent a valid token from becoming a bypass around account lifecycle or restrictions.

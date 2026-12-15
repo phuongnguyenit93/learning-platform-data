@@ -1,110 +1,110 @@
 # Key management permission
 
-## Mục tiêu bài học
+## Lesson objectives
 
-Trong chương Application privilege của module Privileged Access Management (PAM), **key management permission** là tập quyền quyết định ai hoặc workload nào được sử dụng khóa mật mã, quản trị khóa và thay đổi các điều kiện cấp quyền đó. Đây là một dạng quyền đặc biệt của ứng dụng: một API giải mã, một tác vụ ký hoặc một thay đổi policy khóa đều có thể tạo tác động lớn dù người gọi không đăng nhập vào máy chủ bằng tài khoản quản trị.
+In the Application privilege chapter of the Privileged Access Management (PAM) module, **key management permission** is the set of permissions determining who or which workload is allowed to use cryptographic keys, administer keys, and alter those authorization conditions. This is a special application privilege: a decryption API, a signing task, or a key policy change can all create major impact even when the caller does not log into servers with an administrative account.
 
-Bài học tập trung vào thiết kế phân quyền và vận hành. Các tên hành động, policy và mã giả bên dưới là mô hình minh họa, không phải API hay cú pháp cấu hình của một sản phẩm KMS, HSM hoặc vault cụ thể.
+This lesson focuses on authorization design and operations. Action names, policies, and pseudocode below are illustrative models, not APIs or configuration syntax of a specific KMS, HSM, or vault product.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt quyền sử dụng khóa với quyền quản trị và quyền cấp lại quyền.
-- Thiết kế quyền theo principal, hành động, khóa, môi trường và mục đích nghiệp vụ.
-- Áp dụng least privilege, JIT, phân tách nhiệm vụ và dual control cho thao tác nhạy cảm.
-- Tích hợp quyền khóa vào ứng dụng mà không biến backend thành một dịch vụ giải mã tùy ý.
-- Xử lý rotation, thu hồi quyền, khôi phục và xóa khóa dựa trên phụ thuộc thực tế.
-- Thu thập bằng chứng kiểm toán mà không đưa khóa hoặc dữ liệu rõ vào log.
+- Distinguish key-usage permissions from key-administration and re-delegation permissions.
+- Design permissions by principal, action, key, environment, and business purpose.
+- Apply least privilege, JIT, separation of duties, and dual control for sensitive operations.
+- Integrate key permissions into applications without turning the backend into an arbitrary decryption service.
+- Handle rotation, permission revocation, recovery, and key deletion based on actual dependencies.
+- Collect audit evidence without placing keys or plaintext data into logs.
 
-## 1. Vì sao quyền với khóa là quyền đặc biệt?
+## 1. Why are permissions on keys privileged?
 
-Giả sử dữ liệu khách hàng được mã hóa trong cơ sở dữ liệu. Nhóm quản trị cơ sở dữ liệu không được đọc dữ liệu rõ. Nếu một thành viên của nhóm này có thể tự cấp quyền giải mã trên khóa bảo vệ dữ liệu, sự phân tách trên chỉ còn mang tính hình thức.
+Suppose customer data is encrypted in a database. The database administration team is not permitted to read plaintext data. If a member of this team can self-grant decryption permission on the key protecting that data, the separation becomes merely formal.
 
-Tương tự, tài khoản vận hành có thể không được gọi API giải mã, nhưng lại được sửa policy của khóa để bổ sung chính nó vào danh sách được giải mã. Quyền sửa policy tạo ra đường leo thang quyền tương đương hoặc mạnh hơn quyền sử dụng khóa trực tiếp.
+Similarly, an operations account might not be permitted to call the decryption API, yet be allowed to edit the key's policy to add itself to the decryption allowlist. Policy-edit permission creates an escalation path equivalent to or stronger than direct key-usage permission.
 
-Vì vậy, phạm vi phân tích phải bao gồm ba lớp:
+Therefore, analysis scope must cover three layers:
 
-1. **Sử dụng khóa:** mã hóa, giải mã, ký, xác minh hoặc tạo vật liệu khóa phục vụ một luồng xử lý.
-2. **Quản trị vòng đời:** tạo khóa, thay đổi trạng thái sử dụng, rotation, khôi phục và xóa.
-3. **Quản trị thẩm quyền:** sửa policy, cấp grant, thay đổi nhóm được tin cậy hoặc đổi cấu hình định tuyến đến khóa.
+1. **Key usage:** encrypting, decrypting, signing, verifying, or generating key material serving a processing flow.
+2. **Lifecycle administration:** creating keys, changing usage state, rotating, recovering, and deleting.
+3. **Authority administration:** editing policies, issuing grants, changing trusted groups, or changing routing configuration to keys.
 
-Một workload được phép sử dụng khóa không mặc nhiên được quản trị khóa. Một người quản trị khóa cũng không nên mặc nhiên được sử dụng dữ liệu mà khóa bảo vệ.
+A workload allowed to use a key is not implicitly allowed to administer the key. A key administrator should also not implicitly be allowed to use the data the key protects.
 
-### Khóa mật mã khác credential truy cập dịch vụ quản lý khóa
+### Cryptographic keys differ from credentials accessing the key management service
 
-Credential có thể là token hoặc chứng nhận giúp workload xác thực tới KMS. Khóa mật mã là vật liệu dùng cho hoạt động mật mã. Hai đối tượng liên quan nhưng có vòng đời và quyền khác nhau:
+Credentials may be tokens or certificates helping a workload authenticate to the KMS. Cryptographic keys are material used for cryptographic operations. The two objects are related, yet have different lifecycles and permissions:
 
-- Đổi token truy cập KMS không đồng nghĩa đã thay khóa mã hóa dữ liệu.
-- Rotation khóa mã hóa không tự động thu hồi credential bị lộ.
-- Lưu credential KMS trong vault không bảo đảm policy KMS đã theo least privilege.
-- Credential ngắn hạn vẫn nguy hiểm nếu nó được phép giải mã mọi khóa trong môi trường production.
+- Rotating a KMS access token does not mean data-encryption keys changed.
+- Rotating an encryption key does not automatically revoke compromised credentials.
+- Storing KMS credentials in a vault does not ensure KMS policies follow least privilege.
+- Short-lived credentials remain dangerous if permitted to decrypt every key in production.
 
-PAM cần kiểm soát cả danh tính truy cập và khả năng thực hiện hành động sau khi danh tính đã được xác thực.
+PAM must control both access identity and the ability to perform actions after identity is authenticated.
 
-## 2. Phân loại quyền theo khả năng thực tế
+## 2. Classifying permissions by actual capability
 
-Không nên đánh giá một quyền chỉ qua tên như “read”, “admin” hay “operator”. Hãy xác định hành động đó có thể tạo ra dữ liệu gì, thay đổi ai được truy cập và làm gián đoạn hệ thống nào.
+Do not evaluate a permission solely by names like "read," "admin," or "operator." Determine what data that action can produce, who can access it, and which systems it can disrupt.
 
-| Nhóm hành động minh họa | Khả năng tạo ra | Rủi ro cần kiểm soát |
+| Illustrative action group | Capability created | Risk needing control |
 |---|---|---|
-| Encrypt hoặc wrap | Mã hóa dữ liệu hoặc bọc một khóa khác | Lạm dụng tài nguyên; dùng sai khóa hoặc sai miền dữ liệu |
-| Decrypt hoặc unwrap | Khôi phục dữ liệu rõ hoặc khóa ở lớp bên dưới | Đọc dữ liệu nhạy cảm; mở rộng phạm vi truy cập thực tế |
-| Sign | Tạo chữ ký bằng khóa riêng | Ký giao dịch, token hoặc artifact trái thẩm quyền |
-| Verify hoặc đọc public key | Kiểm tra chữ ký hoặc lấy thành phần công khai | Hiểu sai ý nghĩa tin cậy; dùng nhầm phiên bản hoặc mục đích khóa |
-| Generate data key | Tạo khóa dữ liệu, có thể kèm bản rõ tùy giao diện | Làm lộ khả năng giải mã dữ liệu được bảo vệ bằng khóa đó |
-| Create hoặc import | Tạo khóa, đưa vật liệu khóa vào hệ thống | Tạo khóa ngoài quy trình; sai nguồn gốc hoặc sai môi trường |
-| Thay đổi policy hoặc grant | Thay đổi ai có thể dùng hay quản trị khóa | Tự cấp quyền; mở quyền xuyên nhóm, xuyên môi trường |
-| Thay đổi alias hoặc cấu hình tham chiếu | Đổi khóa mà ứng dụng sẽ sử dụng | Chuyển luồng mã hóa hoặc ký sang khóa khác |
-| Rotate hoặc thay phiên bản hoạt động | Thay đổi vật liệu dùng cho thao tác mới | Hiểu nhầm rằng dữ liệu cũ đã được chuyển đổi hoặc quyền cũ đã bị thu hồi |
-| Disable | Dừng một số khả năng sử dụng khóa | Gây gián đoạn chức năng phụ thuộc |
-| Lập lịch xóa hoặc xóa | Loại bỏ khả năng sử dụng khóa về sau | Mất khả năng khôi phục dữ liệu nếu không còn vật liệu cần thiết |
-| Export, backup hoặc restore | Di chuyển hoặc phục hồi vật liệu và trạng thái khóa nếu hệ thống hỗ trợ | Tạo đường truy cập nằm ngoài kiểm soát trực tuyến |
+| Encrypt or wrap | Encrypt data or wrap another key | Resource abuse; using wrong key or wrong data domain |
+| Decrypt or unwrap | Recover plaintext data or underlying keys | Reading sensitive data; expanding effective access scope |
+| Sign | Create signatures using a private key | Signing transactions, tokens, or artifacts without authority |
+| Verify or read public key | Verify signatures or fetch public component | Misinterpreting trust meaning; using wrong key version or purpose |
+| Generate data key | Create data keys, possibly with plaintext depending on interface | Exposing ability to decrypt data protected by that key |
+| Create or import | Create keys, bring key material into the system | Out-of-process key creation; wrong provenance or wrong environment |
+| Edit policy or grant | Change who can use or administer keys | Self-granting permissions; opening access across teams or environments |
+| Edit alias or reference config | Swap which key an application uses | Switching encryption or signing flows to another key |
+| Rotate or change active version | Change material used for new operations | Misassuming old data was converted or old permissions were revoked |
+| Disable | Stop certain key-usage capabilities | Disrupting dependent functions |
+| Schedule deletion or delete | Eliminate future key-usage capability | Losing data recoverability if needed material no longer exists |
+| Export, backup, or restore | Move or recover key material and state if supported | Creating access paths outside online controls |
 
-Các hệ thống không cung cấp tất cả hành động giống nhau. Có loại khóa không cho export khóa riêng hoặc vật liệu khóa qua giao diện thông thường. Thiết kế quyền phải dựa vào khả năng mà sản phẩm thực sự cung cấp, thay vì giả định mọi khóa đều có thể tải xuống hoặc mọi thao tác backup đều tương đương export bản rõ.
+Not all systems provide the exact same actions. Some key types do not allow exporting private keys or key material through regular interfaces. Permission design must rely on capabilities the product actually provides, rather than assuming every key can be downloaded or every backup equals plaintext export.
 
-### Quyền mã hóa và giải mã không đối xứng về tác động
+### Encryption and decryption permissions are asymmetric in impact
 
-Một dịch vụ thu thập dữ liệu có thể chỉ cần mã hóa để lưu trữ. Cấp thêm quyền giải mã “cho tiện” làm thay đổi ranh giới bảo mật: khi dịch vụ bị chiếm quyền, kẻ tấn công có thể đọc lại dữ liệu đã được bảo vệ.
+A data-ingestion service may only need encryption for storage. Granting decryption permission "for convenience" alters the security boundary: if the service is compromised, attackers can read back protected data.
 
-Ngược lại, quyền mã hóa cũng không phải quyền vô hại. Một dịch vụ dùng sai khóa có thể tạo dữ liệu mà hệ thống đích không giải mã được. Vì vậy, mọi quyền vẫn cần giới hạn theo khóa, môi trường và chức năng.
+Conversely, encryption permission is not harmless either. A service using the wrong key can produce data the target system cannot decrypt. Thus, every permission still needs limits by key, environment, and function.
 
-Quyền ký cần được đánh giá riêng. Không nên suy luận rằng một dịch vụ có quyền giải mã thì cũng được ký, hoặc được ký một loại thông điệp thì được ký mọi dữ liệu đầu vào.
+Signing permissions must be evaluated separately. Do not infer that a service allowed to decrypt is also allowed to sign, or that being allowed to sign one message type permits signing any input data.
 
-## 3. Hiểu đường đi của dữ liệu khi dùng envelope encryption
+## 3. Understanding data flow in envelope encryption
 
-Trong một thiết kế envelope encryption, dữ liệu thường được mã hóa bằng một data key. Data key được bảo vệ bằng một khóa ở lớp quản lý khóa. Đây là mô hình để phân tích quyền; chi tiết thực hiện phụ thuộc giải pháp được chọn.
+In an envelope encryption design, data is typically encrypted with a data key. The data key is protected by a key in the key management layer. This is a model for analyzing permissions; implementation details depend on the chosen solution.
 
 ```text
-Workload được xác thực
+Authenticated workload
     |
-    | yêu cầu được giới hạn theo key ID và ngữ cảnh
+    | request bounded by key ID and context
     v
-Dịch vụ quản lý khóa
+Key management service
     |
-    | cho phép mở data key đã được bọc
+    | allows unwrapping wrapped data key
     v
-Data key bản rõ trong vùng xử lý được phép
+Plaintext data key inside permitted processing area
     |
-    | giải mã đối tượng nghiệp vụ
+    | decrypt business object
     v
-Dữ liệu rõ đến đúng người hoặc tác vụ đã được cấp quyền
+Plaintext reaches exact authorized person or task
 ```
 
-Từ sơ đồ này có ba hệ quả.
+From this diagram follow three consequences.
 
-**Thứ nhất, quyền unwrap một data key có thể trao khả năng đọc nhiều bản ghi.** Nếu nhiều đối tượng dùng chung data key, phạm vi ảnh hưởng không chỉ bằng một lần gọi KMS. Phải hiểu đơn vị bảo vệ của dữ liệu để xác định blast radius.
+**First, permission to unwrap a data key can grant ability to read many records.** If multiple objects share a data key, blast radius is larger than a single KMS call. Understand the data's unit of protection to determine blast radius.
 
-**Thứ hai, thu hồi quyền ở KMS không lấy lại được dữ liệu đã xuất ra.** Nó có thể ngăn những lần sử dụng khóa tiếp theo, nhưng không xóa bản rõ, data key hoặc kết quả ký mà principal đã nhận trước đó.
+**Second, revoking permission in KMS does not take back already-exported data.** It can prevent subsequent key usages, yet does not erase plaintext, data keys, or signature results a principal already received.
 
-**Thứ ba, cache làm thay đổi thời gian thu hồi có hiệu lực đối với ứng dụng.** Nếu ứng dụng còn giữ data key bản rõ trong bộ nhớ, việc thu hồi quyền gọi KMS không nhất thiết chặn ngay các thao tác dùng cache. Cần giới hạn thời gian tồn tại, phạm vi cache và cách dừng workload trong quy trình ứng phó sự cố.
+**Third, caching changes when revocation takes effect for applications.** If an application keeps plaintext data keys in memory, revoking KMS call permissions does not necessarily immediately block operations using the cache. Limit cache lifetime, cache scope, and how workloads are stopped in incident response procedures.
 
-Không đưa data key bản rõ vào log, cấu hình, ticket, shell history hay tệp tạm để hỗ trợ vận hành. Nếu xuất hiện lỗi giải mã, thông tin cần điều tra là key ID, phiên bản liên quan, mã lỗi và correlation ID, không phải nội dung khóa.
+Do not place plaintext data keys in logs, configurations, tickets, shell history, or temp files to aid operations. When decryption errors occur, investigative details needed are key ID, relevant version, error code, and correlation ID, not key contents.
 
-## 4. Mô hình hóa một yêu cầu quyền khóa
+## 4. Modeling a key permission request
 
-Một mô hình đơn giản là:
+A simple model is:
 
 ```text
-Yêu cầu = (
+Request = (
   principal,
   action,
   key_id,
@@ -116,140 +116,140 @@ Yêu cầu = (
 )
 ```
 
-Trong đó:
+Where:
 
-- **Principal** là danh tính con người hoặc workload đã được xác thực.
-- **Action** là một hành động cụ thể như decrypt, sign hoặc sửa policy.
-- **Key ID** là định danh khóa được kiểm soát, không chỉ một chuỗi do client tùy ý gửi.
-- **Environment** phân biệt các ranh giới như phát triển, thử nghiệm và production.
-- **Application** xác định dịch vụ nào đang sử dụng quyền.
-- **Business scope** giới hạn tenant, tập dữ liệu, đối tượng hoặc loại giao dịch.
-- **Operation ID** liên kết quyền với yêu cầu nghiệp vụ và bằng chứng thực thi.
-- **Conditions** có thể gồm thời hạn, phương thức xác thực, trạng thái phê duyệt và nguồn truy cập được tin cậy.
+- **Principal** is the authenticated human or workload identity.
+- **Action** is a specific operation such as decrypt, sign, or edit policy.
+- **Key ID** is a controlled key identifier, not just an arbitrary client-sent string.
+- **Environment** distinguishes boundaries such as development, testing, and production.
+- **Application** identifies which service is using the permission.
+- **Business scope** restricts tenant, dataset, object, or transaction type.
+- **Operation ID** links permission to business request and execution evidence.
+- **Conditions** may include expiration, authentication method, approval state, and trusted access origin.
 
-Một quyết định cho phép chỉ đúng khi các thuộc tính quan trọng được xác minh từ nguồn có thẩm quyền. Không lấy tenant, role, trạng thái phê duyệt hoặc môi trường chỉ từ một header mà người gọi có thể sửa.
+An allow decision is only valid when critical attributes are verified from authoritative sources. Do not take tenant, role, approval status, or environment solely from a header callers can edit.
 
-### Phải kiểm tra cả quyền ứng dụng và quyền trên khóa
+### Both application permissions and key permissions must be checked
 
-Giả sử dịch vụ hồ sơ có quyền kỹ thuật giải mã dữ liệu của nhiều tenant. API của dịch vụ vẫn phải kiểm tra người gọi có được đọc hồ sơ cụ thể hay không.
+Suppose the records service has technical permission to decrypt multi-tenant data. The service's API must still check whether the caller is allowed to read the specific record.
 
 ```text
-Người gọi được phép đọc hồ sơ X?
+Is caller allowed to read record X?
     |
-    +-- Không --> Từ chối trước khi giải mã
+    +-- No --> Deny before decrypting
     |
-    +-- Có --> Workload có quyền dùng khóa bảo vệ X?
+    +-- Yes --> Does workload have permission to use key protecting X?
                   |
-                  +-- Không --> Từ chối
+                  +-- No --> Deny
                   |
-                  +-- Có --> Giải mã trong luồng nghiệp vụ được phép
+                  +-- Yes --> Decrypt within allowed business flow
 ```
 
-KMS xác thực workload không thay thế được kiểm tra quyền sở hữu đối tượng trong ứng dụng. Nếu backend chỉ kiểm tra “token hợp lệ” rồi giải mã mọi ciphertext do client gửi, nó có thể trở thành một dịch vụ giải mã trái phạm vi nghiệp vụ.
+KMS authenticating the workload does not replace object-ownership checks in the application. If the backend only checks "valid token" and decrypts any client-sent ciphertext, it can become a decryption service outside business scope.
 
-Cũng không nên trao cho người dùng cuối credential KMS rộng để họ tự thực thi thao tác mà ứng dụng lẽ ra phải kiểm soát.
+Also do not hand end users broad KMS credentials to let them directly execute operations the application ought to control.
 
-## 5. Thiết kế vai trò và phân tách nhiệm vụ
+## 5. Role design and separation of duties
 
-Ma trận dưới đây là điểm xuất phát cho một hệ thống giả định. Mỗi ô “giới hạn” phải được cụ thể hóa thành khóa, môi trường, hành động và điều kiện có thể kiểm chứng.
+The matrix below is a starting point for a hypothetical system. Each "limited" cell must be made concrete as verifiable keys, environments, actions, and conditions.
 
-| Vai trò | Sử dụng mật mã | Quản trị vòng đời | Thay đổi quyền | Xem bằng chứng |
+| Role | Cryptographic usage | Lifecycle admin | Permission changes | View evidence |
 |---|---|---|---|---|
-| Dịch vụ tiếp nhận dữ liệu | Encrypt theo khóa được giao | Không | Không | Chỉ telemetry cần thiết của chính nó |
-| Dịch vụ đọc nghiệp vụ | Decrypt theo luồng được giao | Không | Không | Chỉ telemetry cần thiết của chính nó |
-| Dịch vụ ký artifact | Sign theo miền thông điệp được giao | Không | Không | Sự kiện của luồng ký |
-| Nhóm vận hành khóa | Không mặc định | Giới hạn theo runbook | Không tự cấp quyền sử dụng | Có giới hạn |
-| Nhóm quản trị policy | Không mặc định | Không mặc định | Thay đổi có phê duyệt và kiểm soát leo thang | Có giới hạn |
-| Người phê duyệt nghiệp vụ | Không | Không | Chỉ phê duyệt trong thẩm quyền | Bằng chứng liên quan |
-| Kiểm toán viên | Không | Không | Không | Chỉ đọc dữ liệu kiểm toán được phép |
-| Người ứng cứu khẩn cấp | Theo phiên JIT được phê duyệt | Theo sự cố | Theo quy trình khẩn cấp | Theo phạm vi sự cố |
+| Data-ingestion service | Encrypt under assigned key | No | No | Only its own needed telemetry |
+| Business-read service | Decrypt under assigned flow | No | No | Only its own needed telemetry |
+| Artifact-signing service | Sign within assigned message domain | No | No | Events of signing flow |
+| Key operations team | Not by default | Limited per runbook | No self-granting usage permissions | Limited |
+| Policy admin team | Not by default | Not by default | Approved changes with escalation controls | Limited |
+| Business approver | No | No | Approves only within authority | Relevant evidence |
+| Auditor | No | No | No | Read-only permitted audit data |
+| Incident responder | Per approved JIT session | Per incident | Per emergency workflow | Per incident scope |
 
-Một role có quyền sửa policy và quyền tự gán role cho chính mình có thể phá vỡ ma trận này. Phải phân tích toàn bộ đường cấp quyền, bao gồm quản trị danh tính, pipeline triển khai policy và quyền thay đổi nhóm.
+A role with permission to edit policies and self-assign roles can break this matrix. Analyze all permission-granting paths, including identity administration, policy deployment pipelines, and group-modification permissions.
 
-### Dual control phải tạo ra hai quyết định độc lập
+### Dual control must produce two independent decisions
 
-Đối với việc mở quyền giải mã production, xóa khóa hoặc phục hồi vật liệu khóa, có thể yêu cầu hai bên độc lập tham gia. Cần kiểm tra:
+For opening production decryption permissions, deleting keys, or recovering key material, two independent parties may be required to participate. Check:
 
-- Người yêu cầu không tự phê duyệt yêu cầu của mình.
-- Người phê duyệt có thẩm quyền với đúng khóa và mục đích.
-- Hai tài khoản thực sự thuộc hai chủ thể độc lập trong mô hình kiểm soát.
-- Phê duyệt gắn với chính xác hành động và tham số được thực thi.
-- Thay đổi phạm vi sau khi phê duyệt làm mất hiệu lực phê duyệt cũ.
-- Pipeline triển khai không có đường ghi trực tiếp bỏ qua phê duyệt.
+- Requesters do not self-approve their own requests.
+- Approvers hold authority over the exact key and purpose.
+- The two accounts truly belong to two independent principals in the control model.
+- Approvals bind to the exact action and executed parameters.
+- Changing scope after approval invalidates old approvals.
+- Deployment pipelines have no direct write path bypassing approval.
 
-Hai lần bấm nút bởi cùng một người hoặc hai role mà cùng một principal tự chuyển qua lại không tạo ra sự phân tách nhiệm vụ có ý nghĩa.
+Clicking a button twice by the same person or two roles between which a single principal switches freely does not create meaningful separation of duties.
 
-## 6. Các lớp policy và đường leo thang cần rà soát
+## 6. Policy layers and escalation paths to review
 
-Một triển khai có thể kết hợp policy danh tính, policy trên khóa, grant, role workload và ràng buộc môi trường. Quy tắc kết hợp phụ thuộc sản phẩm; không được mặc định rằng chỉ cần nhìn một policy là biết quyền hiệu lực.
+A deployment may combine identity policies, key policies, grants, workload roles, and environment constraints. Combination rules depend on the product; do not assume inspecting one policy reveals effective permissions.
 
-Khi cấp quyền, hãy trả lời được:
+When granting permissions, be able to answer:
 
-1. Principal nào có thể xác thực hoặc chuyển sang role được cấp quyền?
-2. Policy nào cho phép hành động trên khóa?
-3. Grant hoặc cơ chế ủy quyền nào bổ sung quyền?
-4. Ràng buộc nào giới hạn ngữ cảnh và nguồn yêu cầu?
-5. Ai có thể sửa các lớp kiểm soát trên?
-6. Bằng chứng nào chứng minh principal có hoặc không có quyền tại thời điểm thực thi?
+1. Which principals can authenticate or assume the granted role?
+2. Which policies allow the action on the key?
+3. Which grants or delegation mechanisms add permissions?
+4. Which constraints limit context and request origin?
+5. Who can edit the above control layers?
+6. What evidence proves the principal did or did not hold permission at execution time?
 
-### Các quyền gián tiếp thường bị bỏ sót
+### Indirect permissions frequently overlooked
 
-- **Sửa alias:** có thể làm ứng dụng mới ghi dữ liệu bằng một khóa khác.
-- **Sửa tag dùng cho phân quyền:** có thể làm khóa hoặc principal rơi vào một tập quyền rộng hơn.
-- **Tạo grant:** có thể mở đường sử dụng khóa mà không sửa policy chính.
-- **Thay workload identity:** có thể giúp một dịch vụ khác nhận role đang được phép giải mã.
-- **Sửa pipeline:** có thể triển khai mã thu thập dữ liệu rõ bằng chính quyền hợp lệ của ứng dụng.
-- **Restore từ backup:** có thể khôi phục cả trạng thái cấp quyền cũ nếu quy trình không rà soát lại.
+- **Editing aliases:** can cause new applications to write data using a different key.
+- **Editing tags used for authorization:** can place keys or principals into a broader permission set.
+- **Creating grants:** can open key-usage paths without modifying the main policy.
+- **Changing workload identity:** can let another service receive a role permitted to decrypt.
+- **Editing pipelines:** can deploy code collecting plaintext using the application's own valid permissions.
+- **Restoring from backup:** can restore old permission states as well if procedures do not re-review.
 
-Các khả năng này không phải lúc nào cũng tồn tại hoặc có cùng ý nghĩa trong mọi sản phẩm. Điều cần làm là lập bản đồ những đường thực tế dẫn đến quyền sử dụng khóa, thay vì chỉ kiểm tra một danh sách role.
+These capabilities do not always exist or carry identical semantics across all products. What is needed is mapping actual paths leading to key-usage permissions, rather than merely checking a role list.
 
-### Khóa production và khóa thử nghiệm
+### Production keys and test keys
 
-Không dùng quyền truy cập khóa production để giải quyết lỗi trong môi trường phát triển. Cần tách các ranh giới danh tính và policy phù hợp, sử dụng dữ liệu thử nghiệm và tránh cấp wildcard chỉ vì nhiều khóa có cùng tiền tố tên.
+Do not use production key access permissions to troubleshoot bugs in development environments. Separate identity and policy boundaries appropriately, use test data, and avoid granting wildcards merely because multiple keys share a name prefix.
 
-Tên khóa hoặc alias có chứa “prod” không tự tạo ra ranh giới. Ranh giới phải được thực thi bằng cấu hình quyền, tài khoản hoặc miền quản trị tương ứng.
+A key name or alias containing "prod" does not by itself create a boundary. Boundaries must be enforced via appropriate permission configurations, accounts, or administrative domains.
 
-## 7. JIT cho quyền sử dụng và quản trị khóa
+## 7. JIT for key usage and administration permissions
 
-Không phải mọi lần giải mã nghiệp vụ đều cần một người phê duyệt. Một dịch vụ chạy liên tục thường cần quyền workload ổn định nhưng hẹp, gắn với chức năng của nó và được rà soát định kỳ. Ngược lại, thao tác đặc biệt của con người như giải mã phục vụ sự cố hoặc sửa policy production phù hợp với quyền JIT.
+Not every business decryption requires a human approver. Continuously running services usually need stable yet narrow workload permissions tied to their functions and reviewed periodically. Conversely, special human operations such as incident decryption or editing production policies fit JIT permissions.
 
-Một phiên cấp quyền JIT nên có:
+A JIT grant session should have:
 
-| Thuộc tính | Ví dụ minh họa |
+| Attribute | Illustrative example |
 |---|---|
-| Chủ thể | Người vận hành đã xác thực tăng cường |
-| Mục đích | Điều tra một sự cố đã được ghi nhận |
-| Hành động | Đọc kết quả giải mã của tập đối tượng đã chọn |
-| Tài nguyên | Một key ID và danh sách đối tượng liên quan |
-| Thời hạn | Khoảng thời gian ngắn do quy trình quy định |
-| Giới hạn | Số đối tượng hoặc ngân sách thao tác phù hợp |
-| Phê duyệt | Người có thẩm quyền nghiệp vụ và bảo mật theo mức rủi ro |
-| Kết thúc | Tự hết hạn, thu hồi sớm và xác minh quyền hiệu lực |
+| Principal | Operator with enhanced authentication |
+| Purpose | Investigate a recorded incident |
+| Action | Read decryption results of selected object set |
+| Resource | One key ID and related object list |
+| Expiration | Short period defined by procedure |
+| Limits | Appropriate object count or operation budget |
+| Approval | Authorized business and security approvers per risk level |
+| Termination | Auto-expire, early revoke, and verify effective permissions |
 
-Quyền hết hạn phải được kiểm tra tại thời điểm thực thi, không chỉ tại lúc mở màn hình. Đối với job chạy dài, cần quy định rõ khi nào nó phải xin lại quyền và cách dừng an toàn khi phạm vi cấp quyền không còn hợp lệ.
+Expired permissions must be checked at execution time, not only when opening a screen. For long-running jobs, clearly specify when they must re-request permission and how to stop safely when the grant scope is no longer valid.
 
-### Break-glass không đồng nghĩa phát hành khóa bản rõ
+### Break-glass does not mean issuing plaintext keys
 
-Quy trình khẩn cấp có thể cho phép một hành động khôi phục được kiểm soát mà không cung cấp vật liệu khóa cho người vận hành. Nên ưu tiên giao diện thao tác, role và runbook đã giới hạn thay vì mở shell quản trị rồi để người dùng tự gọi mọi API.
+Emergency workflows can allow a controlled recovery action without handing key material to operators. Prefer restricted operation interfaces, roles, and runbooks instead of opening an admin shell and letting users call any API.
 
-Đường khẩn cấp phải được diễn tập. Nếu việc truy cập PAM phụ thuộc vào chính hệ thống đang hỏng, cần có cơ chế dự phòng được thiết kế trước, xác thực độc lập phù hợp và khả năng đối soát bằng chứng sau khi khôi phục. Không biến việc mất một thành phần thành lý do bỏ toàn bộ kiểm soát.
+Emergency paths must be rehearsed. If PAM access depends on the very system that broke, have a pre-designed fallback mechanism, appropriate independent authentication, and post-recovery evidence reconciliation capability. Do not turn one component's outage into a reason to drop all controls.
 
-## 8. Đưa quyền khóa vào luồng ứng dụng
+## 8. Integrating key permissions into application flows
 
-Xét API xuất hồ sơ nhạy cảm trong một hệ thống nhiều tenant. Workload xuất dữ liệu có thể dùng khóa, nhưng người yêu cầu phải có quyền xuất đúng tập hồ sơ. Một phê duyệt xuất dữ liệu không được biến thành quyền gọi decrypt tùy ý.
+Consider a sensitive-record export API in a multi-tenant system. The export workload can use keys, yet the requester must have permission to export the exact record set. A data-export approval must not turn into permission to call decrypt arbitrarily.
 
-Luồng hợp lý gồm:
+A sound flow includes:
 
-1. Xác thực người yêu cầu và suy ra tenant từ ngữ cảnh tin cậy.
-2. Tải đối tượng và xác minh quyền nghiệp vụ với từng đối tượng.
-3. Xác định key ID từ metadata được bảo vệ của đối tượng.
-4. Ràng buộc phê duyệt vào operation ID, tập đối tượng, hành động và đích nhận.
-5. Kiểm tra quyền còn hiệu lực ngay trước mỗi đơn vị công việc nhạy cảm.
-6. Gọi dịch vụ khóa bằng danh tính workload đã được giới hạn.
-7. Chỉ chuyển kết quả tới đích được phê duyệt.
-8. Ghi bằng chứng, xử lý retry và kết thúc quyền tạm thời nếu có.
+1. Authenticate requester and derive tenant from trusted context.
+2. Load objects and verify business permissions on each object.
+3. Determine key ID from protected object metadata.
+4. Bind approval to operation ID, object set, action, and recipient destination.
+5. Check permission still active right before each sensitive unit of work.
+6. Call key service using bounded workload identity.
+7. Transfer results only to approved destination.
+8. Log evidence, handle retries, and close temporary permissions if any.
 
-Mã giả sau mô tả ranh giới kiểm soát, không phải thư viện mật mã có thể đưa vào production:
+The following pseudocode describes control boundaries, not a cryptographic library ready for production:
 
 ```text
 function exportApprovedRecords(session, operationId):
@@ -298,28 +298,28 @@ function exportApprovedRecords(session, operationId):
     finishOperationAtomically(operation.id, lease)
 ```
 
-Việc bắt đầu thao tác một cách nguyên tử nhằm tránh hai worker cùng tiêu thụ một quyền phê duyệt một lần. Tuy nhiên, nó không tự làm cho KMS, nơi lưu trạng thái job và đích nhận trở thành một giao dịch duy nhất.
+Starting the operation atomically prevents two workers from consuming a single-use approval concurrently. However, it does not by itself turn KMS, job state storage, and the delivery destination into a single transaction.
 
-Cần thiết kế thêm checkpoint và idempotency cho việc giao dữ liệu. Khi timeout sau khi đích nhận đã lưu kết quả, retry không được xuất thêm ngoài phạm vi đã duyệt. Nếu quyền hết hạn giữa job, dừng phần chưa xử lý và ghi trạng thái có thể đối soát; không giả định toàn bộ thao tác đã được rollback.
+Additional checkpoints and idempotency must be designed for data delivery. When a timeout occurs after the destination saved results, retries must not export additional items outside the approved scope. If permissions expire mid-job, stop unprocessed portions and record reconcilable state; do not assume the entire operation rolled back.
 
-Trong triển khai thực, dữ liệu rõ và data key cần được giữ trong phạm vi xử lý nhỏ nhất, không bị ghi log, không bị giữ lại bởi cache hoặc chẩn đoán ngoài ý muốn. Khả năng xóa chắc chắn mọi bản sao trong bộ nhớ phụ thuộc runtime; không hứa rằng một lệnh gán biến hoặc thu gom bộ nhớ đã xóa hoàn toàn dữ liệu nhạy cảm.
+In actual implementation, plaintext data and data keys must be kept in the smallest possible processing scope, unlogged, and not retained by unintended caches or diagnostics. The ability to reliably wipe all memory copies depends on runtime; do not promise that variable reassignment or garbage collection completely erased sensitive data.
 
-## 9. Ràng buộc ngữ cảnh và tránh dùng khóa sai mục đích
+## 9. Binding context and avoiding key misuse
 
-Nhiều thiết kế hỗ trợ ngữ cảnh gắn với phép mã hóa hoặc điều kiện sử dụng khóa. Cần phân biệt:
+Many designs support context attached to encryption operations or key-usage conditions. Distinguish:
 
-- **Ngữ cảnh mật mã:** dữ liệu được liên kết với ciphertext để kiểm tra khi giải mã, tùy cơ chế được sử dụng.
-- **Ngữ cảnh phân quyền:** thuộc tính mà policy dùng để quyết định cho phép hoặc từ chối.
-- **Ngữ cảnh nghiệp vụ:** tenant, đối tượng, mục đích và thẩm quyền của người gọi.
+- **Cryptographic context:** data bound to ciphertext for verification on decryption, depending on the mechanism used.
+- **Authorization context:** attributes policies use to decide allow or deny.
+- **Business context:** tenant, object, purpose, and caller authority.
 
-Ba lớp có thể hỗ trợ nhau nhưng không tự thay thế cho nhau.
+The three layers can support each other, yet do not automatically substitute for each other.
 
-Ví dụ, một giá trị tenant gắn với ciphertext giúp phát hiện việc thay đổi ngữ cảnh nếu cơ chế mã hóa đã ràng buộc giá trị đó. Nó không chứng minh người gọi được đọc tenant ấy. Ứng dụng vẫn phải xác minh quyền và xây dựng ngữ cảnh từ metadata tin cậy.
+For example, a tenant value attached to ciphertext helps detect context tampering if the encryption mechanism binds that value. It does not prove the caller is allowed to read that tenant. The application must still verify permissions and construct context from trusted metadata.
 
-Một mẫu cấu hình khái niệm:
+A conceptual configuration template:
 
 ```yaml
-# Mô hình giảng dạy; không phải cấu hình triển khai của nhà cung cấp.
+# Teaching model; not a vendor deployment configuration.
 principal: workload:invoice-reader
 action: decrypt
 keyIds:
@@ -335,313 +335,313 @@ delegation:
   allowKeyExport: false
 ```
 
-Policy thực tế chỉ thực thi được những thuộc tính mà hệ thống hỗ trợ và xác minh được. Một KMS không biết “hóa đơn đã được người dùng cho phép đọc” chỉ vì ứng dụng gửi chuỗi purpose. Kiểm tra quyền nghiệp vụ phải nằm ở thành phần có đủ thông tin và không bị bỏ qua.
+Real policies can enforce only attributes the system supports and verifies. A KMS does not know "this invoice was authorized for the user to read" merely because the application sends a purpose string. Business permission checks must reside in the component with sufficient information and must not be bypassed.
 
-### Không đưa bí mật vào ngữ cảnh
+### Do not put secrets into context
 
-Tên trường nghe như metadata không có nghĩa là nội dung được giữ bí mật. Các giá trị ngữ cảnh có thể xuất hiện trong log, truy vết hoặc dữ liệu vận hành.
+Field names sounding like metadata do not mean contents are kept secret. Context values can appear in logs, traces, or operational data.
 
-Không dùng mật khẩu, token, dữ liệu cá nhân trực tiếp hoặc nội dung hồ sơ làm ngữ cảnh nếu không có thiết kế bảo vệ phù hợp. Sử dụng định danh tối thiểu và quy định rõ ai được đọc metadata.
+Do not use passwords, tokens, direct personal data, or record contents as context without appropriate protective design. Use minimal identifiers and clearly specify who may read metadata.
 
-### Tách mục đích của khóa
+### Separate key purposes
 
-Nếu cùng một quyền ký cho phép phát hành cả artifact phần mềm lẫn thông điệp xác nhận giao dịch, việc kiểm soát nghiệp vụ sẽ khó hơn. Có thể tách khóa hoặc tách miền sử dụng, giao diện ký và policy để giảm phạm vi ảnh hưởng.
+If the same signing permission allows releasing both software artifacts and transaction-confirmation messages, business control becomes harder. Keys or usage domains, signing interfaces, and policies can be separated to reduce blast radius.
 
-Dịch vụ ký không nên nhận một blob tùy ý rồi ký bằng bất kỳ key ID do client chọn. Nó cần xác minh loại thông điệp, cấu trúc, nguồn dữ liệu, mục đích sử dụng và quyền người gọi trước khi dùng khóa.
+A signing service should not accept an arbitrary blob and sign it with any client-chosen key ID. It must verify message type, structure, data source, usage purpose, and caller permission before using the key.
 
-## 10. Quyền theo vòng đời khóa
+## 10. Permissions across the key lifecycle
 
-### 10.1. Tạo và đưa khóa vào sử dụng
+### 10.1. Creating and activating keys
 
-Trước khi cấp quyền cho workload, cần xác định:
+Before granting workload permissions, determine:
 
-- Chủ sở hữu chịu trách nhiệm về mục đích của khóa.
-- Nhóm vận hành và nhóm phê duyệt thay đổi.
-- Môi trường, ứng dụng và loại dữ liệu được phép sử dụng.
-- Hành động mật mã cần thiết.
-- Cách ứng dụng tham chiếu khóa và kiểm soát thay đổi tham chiếu.
-- Nhu cầu phục hồi, thời gian giữ dữ liệu và bằng chứng cần lưu.
+- Owner accountable for the key's purpose.
+- Operations team and change-approval team.
+- Permitted environments, applications, and data types.
+- Required cryptographic actions.
+- How applications reference the key and control reference changes.
+- Recovery needs, data retention periods, and evidence to store.
 
-Không nên tạo khóa rồi cấp quyền toàn bộ cho một nhóm chung để “hoàn thiện policy sau”. Khoảng thời gian mở quyền ban đầu vẫn là một khoảng thời gian có rủi ro thực tế.
+Do not create a key and grant full permissions to a shared group to "refine policy later." That initial open-permission window remains a window of real risk.
 
-Nếu quy trình bootstrap bắt buộc có quyền rộng tạm thời, phải xác định principal chịu trách nhiệm, điều kiện kết thúc và bằng chứng xác minh quyền đã được thu hẹp trước khi nhận dữ liệu thật.
+If a bootstrap process unavoidably requires broad temporary permissions, identify the accountable principal, termination conditions, and verification evidence that permissions were narrowed before receiving real data.
 
 ### 10.2. Rotation
 
-Rotation thay đổi vật liệu khóa hoặc phiên bản được sử dụng cho các thao tác mới theo cơ chế của hệ thống. Nó không mặc nhiên:
+Rotation changes key material or the version used for new operations per system mechanisms. It does not implicitly:
 
-- Viết lại mọi ciphertext cũ.
-- Thu hồi quyền của principal đang được cho phép.
-- Làm cho dữ liệu rõ đã bị lộ trở nên bí mật trở lại.
-- Xóa các bản backup đang phụ thuộc khóa cũ.
-- Cập nhật đúng mọi ứng dụng và mọi tham chiếu khóa.
+- Rewrite all old ciphertexts.
+- Revoke permissions of currently allowed principals.
+- Make exposed plaintext secret again.
+- Delete backups depending on old keys.
+- Accurately update all applications and all key references.
 
-Cần phân biệt ba công việc:
+Distinguish three tasks:
 
-| Công việc | Câu hỏi cần trả lời |
+| Task | Question to answer |
 |---|---|
-| Rotation vật liệu hoặc phiên bản | Thao tác mới dùng vật liệu nào? |
-| Chuyển dữ liệu hoặc bọc lại data key | Dữ liệu cũ còn phụ thuộc vật liệu nào? |
-| Thu hồi thẩm quyền | Principal nào còn được gọi hành động nào? |
+| Material or version rotation | Which material do new operations use? |
+| Data migration or data-key re-wrapping | Which material does old data still depend on? |
+| Authority revocation | Which principals may still invoke which actions? |
 
-Trong envelope encryption, bọc lại data key và mã hóa lại toàn bộ dữ liệu là hai thao tác khác nhau. Việc nào phù hợp phụ thuộc mô hình khóa, nguyên nhân thay đổi và khả năng của hệ thống.
+In envelope encryption, re-wrapping data keys and re-encrypting all data are two different operations. Which is appropriate depends on the key model, reason for change, and system capabilities.
 
-Một thay đổi định kỳ khác với xử lý nghi ngờ lộ vật liệu khóa. Không dùng cùng một checklist “đã rotate” để kết luận cả hai tình huống đã được xử lý.
+A periodic change differs from handling suspected key-material compromise. Do not use the same "rotated" checklist to conclude both scenarios are resolved.
 
-### 10.3. Disable và thu hồi quyền
+### 10.3. Disabling and revoking permissions
 
-Thu hồi quyền của một principal nhằm ngăn chủ thể đó tiếp tục sử dụng khóa. Disable khóa có thể ảnh hưởng tất cả principal và mọi workload phụ thuộc. Hai thao tác không tương đương về phạm vi tác động.
+Revoking a principal's permission aims to prevent that principal from continuing to use the key. Disabling a key can affect all principals and all dependent workloads. The two operations are not equivalent in impact scope.
 
-Khi một workload bị chiếm quyền, cần cân nhắc theo bằng chứng:
+When a workload is compromised, consider based on evidence:
 
-1. Dừng hoặc cô lập nguồn thực thi bị xâm nhập.
-2. Thu hồi credential, role, phiên truy cập và grant liên quan theo khả năng hệ thống.
-3. Kiểm tra các đường tái cấp quyền mà principal hoặc bên điều khiển nó còn nắm giữ.
-4. Đánh giá data key, dữ liệu rõ và kết quả ký đã có thể bị truy xuất.
-5. Xác định có cần disable khóa, đổi khóa, chuyển dữ liệu hay thay cơ chế tin cậy hay không.
-6. Xác minh từ các đường gọi thực tế rằng quyền đã bị chặn.
+1. Stop or isolate the compromised execution source.
+2. Revoke related credentials, roles, access sessions, and grants per system capabilities.
+3. Check re-granting paths still held by the principal or its controller.
+4. Assess data keys, plaintext, and signing results that could have been retrieved.
+5. Determine whether to disable keys, change keys, migrate data, or alter trust mechanisms.
+6. Verify from actual call paths that permissions are blocked.
 
-Không mặc định việc sửa một policy có hiệu lực đồng thời tại mọi cache, phiên và thành phần. Thời gian hội tụ, credential còn sống và vật liệu đã được lấy ra phải được đưa vào kế hoạch ứng phó.
+Do not assume editing a policy takes effect simultaneously across all caches, sessions, and components. Convergence time, live credentials, and already-extracted material must enter the response plan.
 
-### 10.4. Xóa khóa
+### 10.4. Deleting keys
 
-Xóa khóa có thể làm mất khả năng khôi phục dữ liệu được bảo vệ nếu không còn vật liệu cần thiết ở bất kỳ nơi phục hồi hợp lệ nào. Đây là thao tác có thể gây hậu quả lâu dài và cần quyền riêng.
+Deleting a key can cause loss of ability to recover protected data if needed material no longer exists in any valid recovery location. This operation can cause long-lasting consequences and requires separate permissions.
 
-Trước khi xóa, cần đối soát:
+Before deleting, reconcile:
 
-- Dữ liệu trực tuyến còn phụ thuộc khóa.
-- Backup, snapshot, bản lưu trữ và các bản sao được phép.
-- Job chạy chậm hoặc thông điệp trong hàng đợi vẫn tham chiếu khóa cũ.
-- Nhu cầu giải mã lịch sử hoặc xác minh chữ ký theo nghiệp vụ.
-- Nghĩa vụ lưu giữ và quy trình phê duyệt của tổ chức.
-- Khả năng hủy lịch xóa, phục hồi và giới hạn thời gian nếu sản phẩm hỗ trợ.
+- Online data still depending on the key.
+- Backups, snapshots, archives, and permitted copies.
+- Slow jobs or queued messages still referencing the old key.
+- Business needs for historical decryption or signature verification.
+- Organizational retention obligations and approval workflows.
+- Deletion-cancellation, recovery, and waiting-period capabilities if supported by the product.
 
-“Không có lưu lượng tuần qua” không đủ chứng minh khóa không còn phụ thuộc. Một bản sao lưu theo năm có thể chưa từng được truy cập trong khoảng đó.
+"No traffic in the past week" is insufficient to prove a key has no remaining dependencies. An annual backup may never have been accessed during that window.
 
-Đối với chữ ký, khả năng xác minh lịch sử còn phụ thuộc việc lưu public key, định danh phiên bản và thông tin tin cậy cần thiết. Không đồng nhất việc ngừng ký mới với việc xóa mọi bằng chứng xác minh cũ.
+For signatures, historical verification capability also depends on retaining public keys, version identifiers, and necessary trust information. Do not equate stopping new signing with deleting all old verification evidence.
 
-### 10.5. Backup và restore
+### 10.5. Backup and restore
 
-Nếu hệ thống hỗ trợ backup vật liệu khóa, cần kiểm soát quyền tạo, chuyển, lưu, phục hồi và phê duyệt bản backup. Vật liệu đã được bảo vệ trong backup vẫn phải chịu kiểm soát truy cập.
+If the system supports backing up key material, control permissions to create, transfer, store, restore, and approve backups. Key material protected in backups remains subject to access controls.
 
-Diễn tập restore cần kiểm tra cả:
+Restore drills must also verify:
 
-- Dữ liệu có thể được sử dụng lại đúng mục đích hay không.
-- Policy và grant sau khôi phục có phù hợp trạng thái hiện tại hay không.
-- Khóa có bị phục hồi vào môi trường hoặc miền quản trị sai hay không.
-- Người thực hiện có thể tự tạo một bản sao ngoài kiểm soát hay không.
+- Whether data can be reused for its intended purpose.
+- Whether policies and grants post-restore fit current state.
+- Whether keys were restored into the wrong environment or administrative domain.
+- Whether the executor can create an uncontrolled copy themselves.
 
-Khả năng khôi phục về mặt kỹ thuật không đồng nghĩa đã khôi phục đúng ranh giới quyền.
+Technical recoverability does not equate to restoring exact permission boundaries.
 
-## 11. Bằng chứng kiểm toán cho hoạt động với khóa
+## 11. Audit evidence for key operations
 
-Mục tiêu là trả lời được: ai hoặc workload nào đã làm gì, với khóa nào, theo thẩm quyền nào, vào lúc nào và kết quả ra sao.
+The goal is to answer: who or which workload did what, with which key, under what authority, at what time, and with what outcome.
 
-| Dữ liệu bằng chứng | Ý nghĩa |
+| Evidence data | Meaning |
 |---|---|
-| Event ID và correlation ID | Liên kết quyết định ứng dụng, PAM, KMS và nơi nhận kết quả |
-| Principal và workload identity | Xác định chủ thể yêu cầu và chủ thể thực thi |
-| Hành động và key ID | Biết quyền cụ thể đã được sử dụng |
-| Phiên bản khóa nếu có và được cung cấp | Truy ngược vật liệu liên quan đến thao tác |
-| Tenant hoặc định danh phạm vi tối thiểu | Đối soát ranh giới nghiệp vụ mà không lộ nội dung |
-| Operation ID, approval ID hoặc JIT session ID | Chứng minh căn cứ cấp quyền |
-| Phiên bản policy hoặc định danh cấu hình | Điều tra quyền hiệu lực tại thời điểm xảy ra sự kiện |
-| Thời điểm, kết quả và mã lỗi | Xác định được cho phép, bị từ chối hoặc thất bại kỹ thuật |
-| Đích nhận kết quả đối với thao tác xuất | Kiểm tra dữ liệu có đi tới nơi đã được duyệt hay không |
-| Chủ thể thay đổi policy và chi tiết thay đổi | Tìm đường mở rộng quyền trước sự kiện |
+| Event ID and correlation ID | Links application decisions, PAM, KMS, and result destinations |
+| Principal and workload identity | Identifies requesting principal and executing principal |
+| Action and key ID | Knows exact permission used |
+| Key version if present and provided | Traces material involved in operation |
+| Minimal tenant or scope identifier | Reconciles business boundaries without leaking content |
+| Operation ID, approval ID, or JIT session ID | Proves basis for authorization |
+| Policy version or config identifier | Investigates effective permissions at event time |
+| Timestamp, outcome, and error code | Determines allowed, denied, or technical failure |
+| Result destination for export operations | Checks whether data went to approved destination |
+| Principal changing policy and change details | Finds permission-expansion paths prior to event |
 
-Không phải mọi hệ thống đều cung cấp toàn bộ trường. Thiết kế ứng dụng và nền tảng cần bổ sung metadata liên kết ở nơi thích hợp, đồng thời ghi rõ phần bằng chứng nào còn thiếu.
+Not all systems provide every field. Application and platform design must supplement linkage metadata where appropriate, while explicitly documenting which evidence remains missing.
 
-### Những nội dung không được ghi vào log
+### Content that must not be logged
 
-- Vật liệu khóa, data key bản rõ hoặc khóa riêng.
-- Credential dùng để xác thực tới dịch vụ khóa.
-- Dữ liệu rõ được giải mã.
-- Toàn bộ payload nhạy cảm của yêu cầu ký hoặc xuất dữ liệu.
-- Bản dump bộ nhớ hoặc exception có chứa dữ liệu nhạy cảm ngoài ý muốn.
+- Key material, plaintext data keys, or private keys.
+- Credentials used to authenticate to the key service.
+- Decrypted plaintext data.
+- Full sensitive payloads of signing or data-export requests.
+- Memory dumps or exceptions unintentionally containing sensitive data.
 
-Ngay cả ciphertext và định danh đối tượng cũng có thể là dữ liệu cần bảo vệ. Chỉ ghi những trường thực sự cần thiết, áp dụng quyền đọc và thời hạn lưu phù hợp.
+Even ciphertexts and object identifiers can be data needing protection. Log only truly necessary fields, applying appropriate read permissions and retention limits.
 
-### Cảnh báo nên gắn với hành vi có ý nghĩa
+### Alerts should tie to meaningful behavior
 
-Một vài tín hiệu hữu ích:
+A few useful signals:
 
-- Principal quản trị policy tự xuất hiện trong tập được giải mã.
-- Grant mới cấp cho một workload ngoài danh sách đã phê duyệt.
-- Nhiều lần giải mã trên khóa production từ một danh tính vốn chỉ dùng ở thử nghiệm.
-- Thay alias, sau đó lưu lượng ký hoặc mã hóa chuyển sang một khóa mới.
-- Số lượng thao tác nhạy cảm tăng bất thường so với chức năng của workload.
-- Yêu cầu xóa khóa khi vẫn còn phụ thuộc đã được đăng ký.
-- Có thao tác khóa thành công nhưng không tìm thấy operation ID nghiệp vụ tương ứng.
+- Policy-admin principal appearing in the decryption-permitted set.
+- New grant issued to a workload outside the approved list.
+- Multiple decryptions on production keys from an identity normally used only in testing.
+- Alias changed, followed by signing or encryption traffic shifting to a new key.
+- Unusual spikes in sensitive operations compared to the workload's function.
+- Key deletion request while registered dependencies remain.
+- Successful key operation without a matching business operation ID.
 
-Một cảnh báo cần kèm người chịu trách nhiệm và cách điều tra. Chỉ tạo log mà không liên kết với quy trình xử lý sẽ khó phát hiện việc lạm dụng quyền hợp lệ.
+Alerts need accountable owners and investigation procedures. Merely generating logs without linking to handling workflows struggles to detect abuse of valid permissions.
 
-## 12. Tình huống thực tế: xuất dữ liệu hỗ trợ điều tra
+## 12. Practical scenario: exporting data for investigation
 
-### Bối cảnh
+### Context
 
-Hệ thống quản lý hóa đơn có ba thành phần:
+An invoice management system has three components:
 
-- Invoice writer chỉ mã hóa dữ liệu mới bằng khóa được giao.
-- Invoice reader giải mã trong luồng đọc hóa đơn sau kiểm tra quyền nghiệp vụ.
-- Support export xử lý các yêu cầu xuất có phê duyệt phục vụ điều tra.
+- Invoice writer only encrypts new data using an assigned key.
+- Invoice reader decrypts in the invoice-reading flow after business permission checks.
+- Support export handles approved export requests serving investigations.
 
-Một nhân viên hỗ trợ cần xuất ba hóa đơn thuộc một tenant để kiểm tra lỗi. Người này không được cấp credential KMS và không được chọn key ID tùy ý.
+A support agent needs to export three invoices belonging to one tenant to investigate an error. This person is not issued KMS credentials and cannot arbitrarily pick key IDs.
 
-### Thiết kế quyền
+### Permission design
 
-Invoice writer không có quyền decrypt. Invoice reader không có quyền sửa policy, tạo grant hoặc xóa khóa. Support export có danh tính workload riêng, chỉ hoạt động với các khóa thuộc phạm vi đã thiết kế và phải kiểm tra yêu cầu được duyệt trước khi gọi phép giải mã.
+Invoice writer has no decrypt permission. Invoice reader has no permission to edit policies, create grants, or delete keys. Support export has a separate workload identity, operates only with keys within designed scope, and must verify approved requests before calling decryption.
 
-Người hỗ trợ tạo yêu cầu ghi rõ ba định danh hóa đơn, mục đích và đích nhận kết quả. Người có thẩm quyền phê duyệt kế hoạch bất biến. Một lần thay đổi danh sách hóa đơn hoặc đích nhận phải tạo kế hoạch mới và xin lại phê duyệt.
+The support agent creates a request specifying the three invoice IDs, purpose, and result destination. An authorized approver approves the immutable plan. Changing the invoice list or destination must create a new plan and request fresh approval.
 
-Mã hóa luồng vận chuyển hoặc lưu file xuất không thay thế việc kiểm tra đích nhận. Nếu file mã hóa được gửi cho người không được phép có khóa giải mã file, ranh giới quyền vẫn bị phá vỡ.
+Encrypting the transport stream or saved export file does not replace checking the destination. If an encrypted file is sent to someone unauthorized who holds the file decryption key, permission boundaries are still broken.
 
-### Cách đối soát
+### How to reconcile
 
-Sau khi job hoàn thành, bằng chứng phải chỉ ra:
+After the job completes, evidence must show:
 
-1. Chính xác ba hóa đơn đã được cho phép.
-2. Những hành động sử dụng khóa tương ứng với operation ID.
-3. Đích nhận kết quả khớp với kế hoạch được phê duyệt.
-4. Job không xử lý thêm đối tượng khi retry.
-5. Quyền tạm thời đã kết thúc nếu có cấp JIT.
+1. Exactly three invoices were permitted.
+2. Key-usage actions corresponded to the operation ID.
+3. Result destination matched the approved plan.
+4. The job did not process extra objects on retry.
+5. Temporary permissions ended if JIT was granted.
 
-Không yêu cầu log chứa nội dung hóa đơn để chứng minh các điểm này.
+Logs do not need to contain invoice contents to prove these points.
 
-### Khi workload bị chiếm quyền
+### When a workload is compromised
 
-Nếu support export bị chiếm quyền, các kiểm tra trong chính process có thể bị vô hiệu hóa. Đây là lý do không chỉ dựa vào kiểm tra ứng dụng: cần giới hạn quyền KMS của workload, cô lập môi trường thực thi và giảm quyền mạng, triển khai, đọc dữ liệu nguồn theo chức năng.
+If support export is compromised, checks inside the process itself can be disabled. This is why relying solely on application checks is insufficient: restrict the workload's KMS permissions, isolate execution environments, and reduce network, deployment, and source-data read permissions by function.
 
-Nếu một workload vẫn có thể đọc mọi ciphertext và giải mã bằng mọi khóa, phạm vi ảnh hưởng còn rộng dù API của nó được thiết kế đẹp. Phải nhìn cả khả năng của danh tính nền tảng khi mã ứng dụng không còn đáng tin.
+If a workload can still read all ciphertexts and decrypt with any key, blast radius remains large even with a well-designed API. Look at platform identity capabilities when application code is no longer trustworthy.
 
-## 13. Bài thực hành thiết kế quyền trong môi trường thử nghiệm
+## 13. Practical exercise designing permissions in a test environment
 
-Mục tiêu của bài thực hành là kiểm chứng ranh giới quyền, không phải thử xóa khóa thật hoặc sao chép vật liệu khóa production. Dùng dữ liệu giả và các danh tính thử nghiệm được cô lập.
+The goal of this exercise is to verify permission boundaries, not to test deleting real keys or copying production key material. Use fake data and isolated test identities.
 
-### Bước 1: Lập danh mục
+### Step 1: Inventory
 
-Tạo một bản thiết kế gồm các đối tượng giả:
+Create a design consisting of fake objects:
 
 ```text
-Khóa:
+Keys:
   key:invoice-test
   key:unrelated-test
 
-Principal:
+Principals:
   workload:writer-test
   workload:reader-test
   workload:export-test
   human:operator-test
   human:approver-test
 
-Đối tượng nghiệp vụ:
-  invoice-A thuộc tenant-A
-  invoice-B thuộc tenant-B
+Business objects:
+  invoice-A in tenant-A
+  invoice-B in tenant-B
 
-Quyền dự kiến:
-  writer-test: encrypt với key:invoice-test
-  reader-test: decrypt với key:invoice-test qua luồng đọc hợp lệ
-  export-test: decrypt trong một operation đã được duyệt
-  operator-test: thao tác vận hành cụ thể theo runbook
-  approver-test: phê duyệt nhưng không tự thực thi giải mã
+Intended permissions:
+  writer-test: encrypt with key:invoice-test
+  reader-test: decrypt with key:invoice-test via valid read flow
+  export-test: decrypt within an approved operation
+  operator-test: specific operational tasks per runbook
+  approver-test: approve without executing decryption themselves
 ```
 
-Chọn một cơ chế quản lý khóa phù hợp với môi trường sẵn có, rồi ánh xạ từng quyền khái niệm sang khả năng thực tế của cơ chế đó. Không sao chép cấu hình minh họa như một policy chạy được.
+Choose a key management mechanism suited to the available environment, then map each conceptual permission to the mechanism's actual capabilities. Do not copy illustrative configurations as runnable policies.
 
-### Bước 2: Xác định kiểm soát ở từng lớp
+### Step 2: Identify controls at each layer
 
-Với mỗi quyền, ghi rõ ai kiểm tra:
+For each permission, document who checks:
 
-- Nền tảng danh tính kiểm tra workload hoặc con người.
-- Dịch vụ khóa kiểm tra hành động trên key ID.
-- Ứng dụng kiểm tra tenant và đối tượng.
-- Quy trình phê duyệt kiểm tra mục đích và phạm vi.
-- Hệ thống job kiểm tra thời hạn, idempotency và trạng thái thực thi.
-- Hệ thống bằng chứng liên kết các sự kiện.
+- Identity platform checks workload or human.
+- Key service checks action on key ID.
+- Application checks tenant and object.
+- Approval workflow checks purpose and scope.
+- Job system checks expiration, idempotency, and execution state.
+- Evidence system links events.
 
-Một thuộc tính không có thành phần nào kiểm tra là một lỗ hổng thiết kế, dù nó đã xuất hiện trong tài liệu.
+An attribute checked by no component is a design flaw, even if it appears in documentation.
 
-### Bước 3: Kiểm chứng các tình huống
+### Step 3: Verify scenarios
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected result |
 |---|---|
-| Writer mã hóa dữ liệu thử bằng khóa được giao | Cho phép |
-| Writer gọi decrypt | Từ chối |
-| Reader dùng khóa không liên quan | Từ chối |
-| Người dùng tenant-A đọc invoice-B | Ứng dụng từ chối trước khi gọi giải mã |
-| Client sửa header tenant để khớp invoice-B | Không thay đổi quyền hiệu lực |
-| Export chạy đúng kế hoạch và còn hạn | Cho phép trong phạm vi kế hoạch |
-| Export thêm một hóa đơn sau phê duyệt | Từ chối hoặc yêu cầu phê duyệt mới |
-| Export thay đích nhận | Từ chối hoặc yêu cầu phê duyệt mới |
-| Hai worker cùng bắt đầu một operation một lần | Không tạo hai lần thực thi ngoài thiết kế |
-| Job retry sau khi đã giao một phần dữ liệu | Không giao trùng hoặc vượt phạm vi đã duyệt |
-| Người vận hành tự cấp grant để giải mã | Bị chặn bởi phân tách quyền |
-| Quyền JIT hết hạn trước thao tác nhạy cảm tiếp theo | Dừng thao tác đó và ghi bằng chứng |
-| Thu hồi quyền workload rồi gọi lại qua đường thực tế | Bị chặn sau khi các cơ chế thu hồi liên quan có hiệu lực |
-| Tìm kiếm log của các lần chạy | Có metadata đối soát, không có khóa hoặc dữ liệu rõ |
+| Writer encrypts test data using assigned key | Allow |
+| Writer calls decrypt | Deny |
+| Reader uses unrelated key | Deny |
+| Tenant-A user reads invoice-B | Application denies before calling decryption |
+| Client edits tenant header to match invoice-B | Does not change effective permissions |
+| Export runs per valid plan within expiration | Allow within plan scope |
+| Export adds an invoice post-approval | Deny or require new approval |
+| Export changes destination | Deny or require new approval |
+| Two workers concurrently start a single-use operation | Does not create two executions outside design |
+| Job retries after partial data delivery | Does not duplicate delivery or exceed approved scope |
+| Operator self-grants to decrypt | Blocked by permission separation |
+| JIT permission expires before next sensitive operation | Stop that operation and record evidence |
+| Revoke workload permission and re-call via real path | Blocked after relevant revocation mechanisms take effect |
+| Search logs of runs | Has reconciliation metadata, no keys or plaintext |
 
-Đối với trường hợp thu hồi, cần ghi thời điểm thay đổi, các phiên hoặc cache còn hiệu lực và thời điểm thử lại. Nếu vẫn thành công, phân biệt một đường cấp quyền còn sót với độ trễ hoặc vật liệu đã cache; không kết luận ngay dựa vào một dòng policy.
+For revocation cases, record change time, active sessions or caches, and retry time. If still succeeding, distinguish a leftover permission path from latency or cached material; do not conclude immediately based on a single policy line.
 
-### Bước 4: Hoàn thiện bằng chứng
+### Step 4: Finalize evidence
 
-Kết quả thực hành nên có:
+Exercise results should include:
 
-- Ma trận principal, hành động, khóa và phạm vi.
-- Danh sách các đường có thể cấp lại quyền.
-- Một operation thành công và một số trường hợp bị từ chối có correlation ID.
-- Cách thu hồi và xác minh quyền.
-- Danh sách phụ thuộc trước rotation, disable hoặc xóa.
-- Những giới hạn mà môi trường thử nghiệm chưa chứng minh được.
+- Matrix of principals, actions, keys, and scopes.
+- List of paths capable of re-granting permissions.
+- One successful operation and several denied cases with correlation IDs.
+- How permissions are revoked and verified.
+- Dependency list prior to rotation, disable, or deletion.
+- Limitations that the test environment has not yet proven.
 
-Không cần đưa secret, data key hay dữ liệu rõ vào báo cáo để làm bằng chứng.
+Do not put secrets, data keys, or plaintext into the report as evidence.
 
-## 14. Lỗi thường gặp và cách sửa thiết kế
+## 14. Common mistakes and design fixes
 
-### Cấp quyền toàn bộ vì ứng dụng dùng nhiều khóa
+### Granting full permissions because the application uses many keys
 
-Một wildcard giải quyết nhanh vấn đề cấu hình nhưng mở rộng blast radius. Thay vào đó, xác định tập khóa mà từng chức năng cần dùng, cơ chế cập nhật tập đó và quyền của người được sửa cơ chế cập nhật.
+A wildcard solves configuration quickly yet expands blast radius. Instead, define the key set each function needs, the mechanism updating that set, and who may modify that update mechanism.
 
-Khi thật sự cần quyền theo thuộc tính, phải bảo vệ cả thuộc tính và chủ thể có thể thay đổi thuộc tính. Một policy dựa vào tag không an toàn hơn nếu workload tự gắn tag để mở quyền cho nó.
+When attribute-based permissions are truly needed, protect both attributes and principals able to alter attributes. A policy relying on tags is no safer if the workload tags itself to open permissions.
 
-### Cho rằng quản trị khóa không thể đọc dữ liệu
+### Assuming key administrators cannot read data
 
-Nếu người quản trị có thể sửa mọi policy, tự gán quyền hoặc phục hồi khóa vào nơi khác, họ có thể có khả năng tiếp cận dữ liệu gián tiếp. Cần hạn chế đường tự cấp quyền và đặt các thay đổi nhạy cảm dưới kiểm soát độc lập.
+If administrators can edit any policy, self-assign permissions, or restore keys elsewhere, they may gain indirect data access capabilities. Restrict self-grant paths and place sensitive changes under independent control.
 
-### Dùng chung danh tính giữa writer và reader
+### Sharing identity between writer and reader
 
-Danh tính chung làm mất khả năng cấp quyền mã hóa mà không cấp giải mã, đồng thời giảm khả năng quy trách nhiệm. Tách danh tính theo chức năng khi cần tách quyền và vận hành vòng đời riêng.
+Shared identity loses the ability to grant encryption without decryption, while reducing accountability. Separate identities by function when separating permissions and operating separate lifecycles.
 
-### Cho rằng HSM tự giải quyết phân quyền ứng dụng
+### Assuming an HSM solves application authorization by itself
 
-Một cơ chế bảo vệ khóa có thể giúp giữ vật liệu khóa trong ranh giới được quản lý. Nó không tự biết người dùng cuối có được đọc hóa đơn hoặc ký giao dịch cụ thể hay không.
+A key-protection mechanism helps keep key material inside a managed boundary. It does not automatically know whether an end user is allowed to read a specific invoice or sign a specific transaction.
 
-Nếu principal hợp lệ được quyền yêu cầu phép toán nhạy cảm quá rộng, việc khóa không bị export vẫn chưa ngăn được lạm dụng chức năng.
+If a valid principal is allowed to request overly broad sensitive operations, non-exportable keys still do not prevent functional abuse.
 
-### Đồng nhất rotation với thu hồi và xử lý lộ dữ liệu
+### Equating rotation with revocation and data-exposure response
 
-Rotation có thể là một bước, nhưng còn phải xem quyền principal, phiên truy cập, dữ liệu đã giải mã, vật liệu đã cache và phụ thuộc khóa cũ. Biên bản ứng phó phải ghi kết quả của từng việc, không chỉ một dấu “đã rotate”.
+Rotation can be one step, yet you must also examine principal permissions, access sessions, already-decrypted data, cached material, and old-key dependencies. Incident response reports must record outcomes for each item, not just a "rotated" mark.
 
-### Xóa khóa để ngăn một người truy cập
+### Deleting keys to block one person's access
 
-Nếu mục tiêu là chặn một principal, hãy đánh giá thu hồi quyền và dừng nguồn truy cập trước. Xóa khóa có thể làm tất cả workload mất khả năng xử lý dữ liệu và không lấy lại được bản rõ đã bị sao chép.
+If the goal is blocking one principal, evaluate permission revocation and stopping access sources first. Deleting keys can cause all workloads to lose data-processing capability and cannot retrieve already-copied plaintext.
 
-### Log toàn bộ request để dễ điều tra
+### Logging full requests for easier investigation
 
-Request có thể chứa dữ liệu nhạy cảm, token hoặc vật liệu khóa. Thiết kế log theo danh sách trường được phép ghi, có che giấu dữ liệu và kiểm soát quyền đọc. Kiểm tra cả lỗi và đường debug, không chỉ đường thành công.
+Requests can contain sensitive data, tokens, or key material. Design logs with an allowlist of loggable fields, data masking, and read access controls. Check error and debug paths too, not just success paths.
 
-## 15. Các câu hỏi cần trả lời trước khi cấp quyền
+## 15. Questions to answer before granting permissions
 
-Trước một thay đổi quyền với khóa, người thiết kế nên trả lời được:
+Before a key permission change, designers should be able to answer:
 
-1. Principal cần đúng phép toán nào và vì chức năng gì?
-2. Quyền áp dụng với key ID, môi trường và tập dữ liệu nào?
-3. Dữ liệu rõ hoặc kết quả ký sẽ đi tới đâu?
-4. Ai kiểm tra quyền nghiệp vụ mà dịch vụ khóa không thể biết?
-5. Principal có đường tự sửa policy, tạo grant hoặc thay danh tính để mở rộng quyền không?
-6. Quyền là quyền workload thường xuyên hay quyền thao tác của con người cần JIT?
-7. Khi thu hồi, còn phiên, cache hoặc vật liệu nào có thể tiếp tục được sử dụng?
-8. Ai phê duyệt thay đổi vòng đời và ai xác minh phụ thuộc?
-9. Bằng chứng có đủ để đối soát nhưng không làm lộ secret không?
-10. Khi một workload bị chiếm quyền, ranh giới bên ngoài process còn giới hạn được phạm vi ảnh hưởng thế nào?
+1. Which exact operation does the principal need and for which function?
+2. Which key IDs, environments, and datasets does the permission apply to?
+3. Where will plaintext or signature results go?
+4. Who checks business permissions the key service cannot know?
+5. Does the principal have a path to edit policies, create grants, or swap identities to expand permissions?
+6. Is this a standing workload permission or a human operation needing JIT?
+7. Upon revocation, which sessions, caches, or materials can continue being used?
+8. Who approves lifecycle changes and who verifies dependencies?
+9. Is evidence sufficient for reconciliation without exposing secrets?
+10. If a workload is compromised, how do boundaries outside the process still limit blast radius?
 
-Một thiết kế key management permission tốt làm rõ được cả quyền trực tiếp lẫn đường cấp lại quyền. Nó gắn thao tác mật mã với mục đích ứng dụng, giới hạn thẩm quyền theo phạm vi cần thiết và duy trì bằng chứng xuyên suốt vòng đời khóa.
+A sound key management permission design clarifies both direct permissions and re-delegation paths. It ties cryptographic operations to application purpose, bounds authority to needed scope, and maintains evidence throughout the key lifecycle.

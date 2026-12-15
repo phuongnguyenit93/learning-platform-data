@@ -1,18 +1,18 @@
-# Filename thành option: Khi tên tệp bị chương trình hiểu là tham số điều khiển
+# Filename as Option: When a Filename Is Interpreted by a Program as a Control Parameter
 
-## 1. Vấn đề cốt lõi
+## 1. Core Problem
 
-**Argument injection** xảy ra khi dữ liệu không tin cậy được đưa vào danh sách đối số của một chương trình nhưng lại bị **chương trình đích diễn giải thành option, chế độ chạy hoặc chỉ thị**, thay vì dữ liệu thông thường. Một trường hợp kinh điển là **filename bắt đầu bằng dấu gạch ngang (`-`)**: tiện ích dòng lệnh có thể hiểu tên tệp thành một option.
+**Argument injection** occurs when untrusted data is placed into a program's argument list yet is **interpreted by the target program as an option, execution mode, or directive** rather than ordinary data. A classic case is a **filename starting with a dash (`-`)**: a command-line utility may interpret the filename as an option.
 
-Xét ứng dụng cần tìm văn bản trong tệp có tên `-notes.txt`. Nếu gọi chương trình tìm kiếm như sau:
+Consider an application needing to search for text inside a file named `-notes.txt`. If it invokes the search program as follows:
 
 ```text
 grep -F needle -notes.txt
 ```
 
-trên nhiều tiện ích POSIX, chuỗi `-notes.txt` nằm ở vị trí operand nhưng bắt đầu bằng `-` nên có thể bị parser option xử lý như **một nhóm option không hợp lệ** hoặc **option có nghĩa khác**. Tệp có thật hay không không giải quyết được sự nhập nhằng đó.
+on many POSIX utilities, the string `-notes.txt` sits in an operand position yet starts with `-`, so the option parser may process it as **an invalid option bundle** or **an option with a different meaning**. Whether the file actually exists does not resolve that ambiguity.
 
-Điểm đặc biệt: lỗi này **không cần shell injection**. Ngay cả khi ứng dụng gọi:
+Notably, this bug **does not require shell injection**. Even when the application calls:
 
 ```python
 import subprocess
@@ -23,9 +23,9 @@ subprocess.run(
 )
 ```
 
-thì `filename` vẫn có thể bị **chính `grep`** coi là một option nếu nó bắt đầu bằng dấu `-`. `shell=False` đảm bảo shell không phân tích ký tự điều khiển lệnh theo cách thông thường, **không đảm bảo chương trình đích hiểu mọi đối số là dữ liệu**.
+`filename` can still be treated by **`grep` itself** as an option if it starts with `-`. `shell=False` ensures the shell does not parse command control characters in the usual way; it **does not guarantee the target program treats every argument as data**.
 
-Khi chương trình hỗ trợ quy ước option terminator `--`, có thể dùng:
+When the program supports the `--` option terminator convention, you can use:
 
 ```python
 subprocess.run(
@@ -35,76 +35,76 @@ subprocess.run(
 )
 ```
 
-Ở đây `--` kết thúc phần option của `grep`; `filename` được đặt ở phần operand. Ngoài ra, `-e` gắn nghĩa **pattern** cho đối số `needle`. Tuy nhiên `--` không phải bảo đảm phổ quát cho mọi CLI, và một filename đúng bằng `-` có thể vẫn mang nghĩa **standard input** với một số công cụ.
+Here `--` ends `grep`'s option section; `filename` is placed in the operand section. Additionally, `-e` assigns the **pattern** role to the `needle` argument. However, `--` is not a universal guarantee across all CLIs, and a filename equal to `-` may still mean **standard input** to some tools.
 
-Bài thuộc chương **Argument injection** trong module `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION`. Module học các lỗ hổng khi dữ liệu không tin cậy bị diễn giải như lệnh, truy vấn hoặc cú pháp thực thi trong SQL/NoSQL, OS command, LDAP, XPath, template, XSS và prompt injection, cùng các biện pháp tham số hóa, output encoding, kiểm thử và phòng vệ đúng ngữ cảnh. Trong bài này, **sink cụ thể** là *bộ phân tích command-line arguments của chương trình con*; tên tệp chỉ là dữ liệu khi ta đảm bảo chương trình tiếp nhận nó theo vai trò dữ liệu.
+This lesson belongs to the **Argument injection** chapter in the `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION` module. The module covers vulnerabilities where untrusted data is interpreted as commands, queries, or execution syntax across SQL/NoSQL, OS command, LDAP, XPath, template, XSS, and prompt injection, along with parameterization, output encoding, testing, and context-aware defense. In this lesson, the **specific sink** is *the child program's command-line argument parser*; a filename is data only when we ensure the program receives it in the data role.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài học, người đọc có thể:
+After this lesson, readers can:
 
-1. Phân biệt **shell command injection**, **argument/option injection** và **path traversal**.
-2. Giải thích lý do một filename bắt đầu bằng `-` có thể bị hiểu là option dù đã gọi API argument list.
-3. Áp dụng `--`, option nhận giá trị tường minh, cách biểu diễn đường dẫn không nhập nhằng và allowlist theo tài liệu của **CLI cụ thể**.
-4. Hiểu các trường hợp `--` không được hỗ trợ hoặc không đủ, gồm filename `-`, Windows, response-file và bộ thông dịch thứ hai.
-5. Kiểm tra tên tệp, file path, quyền đọc/ghi, symlink, giới hạn tài nguyên và tính toàn vẹn của executable.
-6. Viết unit/integration test với những tên tệp vô hại nhưng dễ bị parser hiểu thành option.
+1. Distinguish **shell command injection**, **argument/option injection**, and **path traversal**.
+2. Explain why a filename starting with `-` can be interpreted as an option even when calling an argument-list API.
+3. Apply `--`, options taking explicit values, unambiguous path representations, and allowlists per the **specific CLI's** documentation.
+4. Understand cases where `--` is unsupported or insufficient, including filename `-`, Windows, response files, and secondary interpreters.
+5. Validate filenames, file paths, read/write permissions, symlinks, resource limits, and executable integrity.
+6. Write unit/integration tests using benign filenames that option parsers easily mistake for options.
 
-## 2. Tách hai tầng phân tích: shell và chương trình đích
+## 2. Separating Two Parsing Layers: The Shell and the Target Program
 
-Hệ thống có thể có **hai bộ phân tích cú pháp độc lập**:
+A system may have **two independent parsers**:
 
-- **Shell parser**: nếu chạy `sh -c`, `bash -c`, `cmd /c` hoặc một API có `shell=True`, shell có thể hiểu `;`, pipe, redirect, substitution, dấu nháy và nhiều ký tự điều khiển khác.
-- **CLI option parser**: sau khi tiến trình được tạo, chương trình đích có thể xử lý các đối số bắt đầu bằng `-`, `--` hoặc, với một số tiện ích Windows, `/` làm option.
+- **Shell parser**: if running `sh -c`, `bash -c`, `cmd /c`, or an API with `shell=True`, the shell can interpret `;`, pipes, redirects, substitutions, quotes, and many other control characters.
+- **CLI option parser**: after the process is created, the target program may treat arguments starting with `-`, `--`, or—for some Windows utilities—`/` as options.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```mermaid
 flowchart TD
-    A["Client chọn file: -notes.txt"] --> B["Ứng dụng tạo tiến trình"]
-    B --> C{"Có gọi shell không?"}
-    C -->|"Có"| D["Shell phân tích command string"]
-    C -->|"Không"| E["OS/API truyền argv"]
-    D --> F["Chương trình con nhận các đối số"]
+    A["Client selects file: -notes.txt"] --> B["Application creates process"]
+    B --> C{"Invoke shell?"}
+    C -->|"Yes"| D["Shell parses command string"]
+    C -->|"No"| E["OS/API passes argv"]
+    D --> F["Child program receives arguments"]
     E --> F
-    F --> G{"CLI parser hiểu tên file là gì?"}
-    G -->|"Option"| H["Thay đổi hành vi, lỗi hoặc thao tác ngoài ý định"]
-    G -->|"Operand đúng nghĩa"| I["Mở tệp theo chính sách ứng dụng"]
-    J["Dấu -- / cách biểu diễn path / API phù hợp"] --> G
+    F --> G{"What does CLI parser treat filename as?"}
+    G -->|"Option"| H["Altered behavior, error, or unintended action"]
+    G -->|"Proper operand"| I["Opens file per application policy"]
+    J["-- marker / path representation / suitable API"] --> G
 ```
 
-**Argument list không biến mất khi có CLI parser.** Khi gọi `subprocess.run(["/usr/bin/grep", ..., filename], shell=False)`, thông thường shell không xử lý chuỗi trong `filename`. Nhưng sau đó `grep` vẫn có thể phân loại đối số như `-n`, `--help` hoặc một giá trị đặc biệt.
+**An argument list does not remove the CLI parser.** When calling `subprocess.run(["/usr/bin/grep", ..., filename], shell=False)`, the shell normally does not process the string in `filename`. Yet `grep` afterward can still classify an argument like `-n`, `--help`, or a special value.
 
-### 2.1. Ví dụ các loại đối số
+### 2.1. Examples of Argument Types
 
-| Đối số | Cách một số CLI có thể hiểu | Điều cần chú ý |
+| Argument | How some CLIs may interpret it | What to watch out for |
 | --- | --- | --- |
-| `report.txt` | Operand/tên file | Vẫn cần quyền truy cập |
-| `-notes.txt` | Một chuỗi option ngắn | Có thể không được coi là filename |
-| `--help` | Option trợ giúp | Có thể thay đổi luồng xử lý |
-| `-o` | Option yêu cầu giá trị | Có thể làm chương trình dùng đối số kế tiếp làm giá trị option |
-| `--output=...` | Option dài có giá trị | Có thể thay đổi đích ghi nếu chương trình hỗ trợ |
-| `-` | Thường là stdin/stdout trong một số công cụ | `--` có thể không biến nó thành file literal |
-| `./-notes.txt` | Đường dẫn bắt đầu bằng `.` | Với parser chỉ nhận option khi argv bắt đầu `-`, thường được xem là operand |
-| `/srv/reports/-notes.txt` | Đường dẫn tuyệt đối POSIX | Bắt đầu bằng `/`, không phải `-`; còn phải xét quyền và symlink |
+| `report.txt` | Operand/filename | Still requires access permissions |
+| `-notes.txt` | A bundle of short options | May not be treated as a filename |
+| `--help` | Help option | May alter execution flow |
+| `-o` | Option requiring a value | May make the program take the next argument as the option value |
+| `--output=...` | Long option with value | May change the write destination if supported by the program |
+| `-` | Often stdin/stdout in some tools | `--` may not turn it into a literal file |
+| `./-notes.txt` | Path starting with `.` | For parsers checking only leading `-` on argv, usually treated as an operand |
+| `/srv/reports/-notes.txt` | POSIX absolute path | Starts with `/`, not `-`; must still consider permissions and symlinks |
 
-Bảng chỉ minh họa các quy tắc phổ biến trên POSIX. **Không phải mọi chương trình đều chấp nhận `--`, hoặc diễn giải `-` và dấu `/` giống nhau.** Phải kiểm tra tài liệu và hành vi của chương trình trong phiên bản thực tế.
+The table only illustrates common POSIX conventions. **Not every program accepts `--`, or interprets `-` and `/` the same way.** Verify the documentation and behavior of the program in the actual deployed version.
 
-## 3. Một tên tệp bình thường có thể trở thành option như thế nào?
+## 3. How Can an Ordinary Filename Become an Option?
 
-Giả sử API cho phép người dùng chọn tên một báo cáo đã tải lên. Một tệp được đặt tên `--help` có thể tồn tại hợp lệ trong hệ thống tệp POSIX. Nhưng lời gọi:
+Suppose an API lets users select the name of an uploaded report. A file named `--help` can validly exist in a POSIX filesystem. Yet the call:
 
 ```python
-# Ví dụ sai về ranh giới đối số:
+# Wrong example regarding argument boundary:
 subprocess.run(
     ["/usr/bin/grep", "-F", "invoice", "--help"],
     shell=False,
 )
 ```
 
-không đảm bảo `grep` sẽ mở tệp có tên `--help`. Nhiều công cụ hiểu đối số ấy là yêu cầu hiển thị trợ giúp. Ở ví dụ này, tác động chủ yếu là **thay đổi hành vi**; trong một công cụ khác, một option có thể ảnh hưởng đến đầu ra, đường ghi, cấu hình hoặc các thao tác nhạy cảm hơn.
+does not guarantee `grep` will open the file named `--help`. Many tools interpret that argument as a request to print help. In this example, the impact is primarily **altered behavior**; in another tool, an option might affect output, write paths, configuration, or more sensitive operations.
 
-Với quy ước được `grep` hỗ trợ:
+With the convention supported by `grep`:
 
 ```python
 subprocess.run(
@@ -115,11 +115,11 @@ subprocess.run(
 )
 ```
 
-`--` làm rõ rằng `--help` sau đó là một **file operand**. Ví dụ giả định thư mục làm việc được server kiểm soát, tệp tồn tại và đã được kiểm tra quyền; bản thân `cwd` không thay thế authorization.
+`--` clarifies that `--help` afterward is a **file operand**. The example assumes the working directory is server-controlled, the file exists, and permissions were checked; `cwd` itself does not replace authorization.
 
-### 3.1. Vì sao cách phòng này khác shell quoting?
+### 3.1. Why Does This Defense Differ from Shell Quoting?
 
-Giả sử ta gọi:
+Suppose we invoke:
 
 ```python
 subprocess.run(
@@ -128,43 +128,43 @@ subprocess.run(
 )
 ```
 
-Dấu nháy đơn tự thêm vào đối số có thể trở thành **ký tự literal trong filename**, không có ý nghĩa shell quoting khi không qua shell. Công cụ sẽ tìm một tên khác hoặc lỗi, chứ không có bằng chứng rằng dấu nháy làm an toàn option parser.
+Manually added single quotes in the argument can become **literal characters in the filename**, carrying no shell-quoting meaning when bypassing a shell. The tool will look for a different name or fail, rather than proving quotes make the option parser safe.
 
-Đừng dùng `shlex.quote` để “escape” đối số rồi đưa kết quả vào argument list. `shlex.quote` nhằm hỗ trợ một số ngữ cảnh POSIX shell khi bắt buộc tạo chuỗi shell; nó **không thay thế** `--` hoặc kiểm tra semantics của CLI.
+Do not use `shlex.quote` to "escape" arguments and pass the result into an argument list. `shlex.quote` is meant to support certain POSIX shell contexts when building a shell string is unavoidable; it **does not replace** `--` or CLI semantics checks.
 
-### 3.2. Phân biệt loại option
+### 3.2. Distinguishing Option Types
 
-Nhiều parser phân loại:
+Many parsers classify:
 
-- **Short option:** `-n`, `-v`; một số hỗ trợ ghép thành nhóm.
+- **Short option:** `-n`, `-v`; some support bundling into groups.
 - **Long option:** `--help`, `--verbose`.
-- **Option có giá trị:** ví dụ `-o output.txt` hoặc `--output=output.txt` nếu công cụ hỗ trợ.
-- **Operand:** file, pattern, URL hoặc tên tài nguyên mà ứng dụng muốn xử lý.
-- **Option terminator:** `--`, ở nhiều tiện ích đánh dấu không phân tích thêm option trong các đối số sau.
+- **Option with value:** e.g., `-o output.txt` or `--output=output.txt` if supported by the tool.
+- **Operand:** file, pattern, URL, or resource name the application wants processed.
+- **Option terminator:** `--`, which in many utilities signals not parsing further options in subsequent arguments.
 
-Một tên tệp đặt nhầm vào vùng option có thể tạo **lỗi vận hành**, làm thay đổi tác vụ, hoặc gây hệ quả nghiêm trọng nếu tool có quyền ghi/đọc/nhập cấu hình. Vì vậy không thể phân loại tất cả argument injection chỉ là “chương trình báo sai option”.
+A filename misplaced in the option region can cause **operational errors**, alter the task, or yield severe consequences if the tool can write, read, or load configs. Therefore, you cannot classify all argument injections merely as "the program reports an invalid option".
 
-## 4. Bối cảnh thực tế tên tệp đến từ đâu?
+## 4. In Real Contexts, Where Do Filenames Come From?
 
-Tên tệp không tin cậy có thể đi qua nhiều lớp trước khi tới CLI:
+Untrusted filenames can travel through multiple layers before reaching a CLI:
 
-1. **Upload:** tên gốc của tệp trong form multipart hoặc metadata upload.
-2. **Kho object:** key hoặc display name được lưu kèm tệp.
-3. **Cơ sở dữ liệu:** tên báo cáo, tên attachment, cấu hình người dùng.
-4. **Giải nén archive:** tên thành viên của ZIP/TAR do nguồn ngoài cung cấp.
-5. **Webhook hoặc API đối tác:** tên file hoặc path được gửi qua JSON.
-6. **Thư mục dùng chung:** tài khoản hoặc tiến trình khác có khả năng tạo tệp.
-7. **Tác vụ nền:** job lấy lại tên từ queue/db sau khi request ban đầu đã kết thúc.
+1. **Upload:** original filename in a multipart form or upload metadata.
+2. **Object store:** key or display name stored alongside the file.
+3. **Database:** report name, attachment name, user settings.
+4. **Archive extraction:** member names inside a ZIP/TAR supplied by an external source.
+5. **Webhooks or partner APIs:** filename or path sent via JSON.
+6. **Shared directories:** another account or process capable of creating files.
+7. **Background jobs:** a job retrieving names from a queue/DB after the initial request ended.
 
-Một lỗi phổ biến là ứng dụng **lưu tên an toàn bằng SQL parameterization**, rồi nhiều giờ sau truyền tên đó vào một chương trình con không có quy tắc phân biệt operand/option. Lỗi ở lần sử dụng sau gọi là **second-order argument injection**. Dữ liệu đã nằm trong database không tự trở nên đáng tin cậy cho CLI.
+A common mistake is when an application **stores the name safely with SQL parameterization**, then hours later passes that name into a child program without rules separating operands from options. The vulnerability on later use is called **second-order argument injection**. Data already sitting in the database does not automatically become trustworthy for a CLI.
 
-Đặc biệt, một hệ thống cho upload tệp có thể lưu tệp với **tên nội bộ ngẫu nhiên**, đồng thời giữ tên gốc chỉ để hiển thị. Cách tách này giúp giảm khả năng tên do người dùng chọn đi thẳng đến filesystem/CLI, nhưng vẫn phải bảo vệ tên khi hiển thị HTML, log hoặc xuất file.
+In particular, a file-upload system can store files under a **random internal name** while keeping the original name strictly for display. This separation reduces the chance a user-chosen name reaches the filesystem/CLI directly, though the name must still be protected when rendering HTML, logs, or exporting files.
 
-## 5. Biện pháp 1: dùng `--` đúng vị trí khi CLI hỗ trợ
+## 5. Measure 1: Use `--` in the Right Position When the CLI Supports It
 
-Nhiều tiện ích Unix/POSIX và GNU hỗ trợ `--` để kết thúc phần options.
+Many Unix/POSIX and GNU utilities support `--` to end the options section.
 
-### 5.1. Đặt ranh giới giữa option cố định và file operand
+### 5.1. Placing a Boundary Between Fixed Options and File Operands
 
 ```python
 from subprocess import run
@@ -181,101 +181,101 @@ argv = [
 run(argv, cwd="/srv/reports", shell=False, check=False)
 ```
 
-Trong ví dụ:
+In the example:
 
-- `/usr/bin/grep` là executable cố định.
-- `-F` yêu cầu tìm chuỗi literal.
-- `-n` yêu cầu thêm số dòng.
-- `-e` nói rõ đối số kế tiếp là **search pattern**, kể cả khi nó có hình dạng option.
-- `--` đánh dấu các đối số sau đó là **file operands**.
-- `-notes.txt` được đưa dưới dạng một string đối số, không phải fragment của command string.
+- `/usr/bin/grep` is the fixed executable.
+- `-F` requests literal string matching.
+- `-n` requests line numbers.
+- `-e` explicitly states the next argument is the **search pattern**, even if it looks like an option.
+- `--` marks subsequent arguments as **file operands**.
+- `-notes.txt` is passed as an argument string, not a command string fragment.
 
-Cần xác minh tool có thật sự hỗ trợ `--`; không sao chép giả định này sang mọi chương trình. Khi tool có nhiều nhóm tham số hoặc subcommand, phải xét **parser nào** nhận `--` và nó có áp dụng tại vị trí đã đặt không.
+Verify that the tool genuinely supports `--`; do not copy this assumption to every program. When a tool has multiple parameter groups or subcommands, check **which parser** receives `--` and whether it takes effect at the placed position.
 
-### 5.2. `--` không làm file `-` thành tệp literal ở mọi CLI
+### 5.2. `--` Does Not Turn the `-` File into a Literal File in Every CLI
 
-Trong nhiều công cụ Unix, operand `-` có ý nghĩa đặc biệt: **đọc từ stdin** hoặc **ghi ra stdout**. Ví dụ một công cụ có thể xử lý `-` như stdin ngay cả khi nó xuất hiện sau `--`. Tên tệp literal `-` cần biểu diễn bằng một đường dẫn như `./-` hoặc một đường dẫn tuyệt đối đã được phép, nếu ngữ nghĩa công cụ hỗ trợ.
+In many Unix tools, the `-` operand has special meaning: **read from stdin** or **write to stdout**. For example, a tool may treat `-` as stdin even when it appears after `--`. A literal file named `-` must be represented via a path like `./-` or an allowed absolute path, if the tool's semantics support it.
 
 ```text
-Tên tệp trên đĩa: -
-Đối số có thể mang nghĩa stdin: -
-Biểu diễn như đường dẫn trong thư mục hiện tại: ./-
+Filename on disk: -
+Argument that can mean stdin: -
+Represented as a path in the current directory: ./-
 ```
 
-Điểm quan trọng là **ngôn ngữ operand** cũng có thể có ký hiệu đặc biệt, không chỉ vùng option.
+The key point is that **operand languages** can also have special symbols, not only the option region.
 
-### 5.3. `--` không thể sửa script interpreter ở tầng kế tiếp
+### 5.3. `--` Cannot Fix a Script Interpreter at the Next Layer
 
-Ví dụ:
+Example:
 
 ```python
-# VẪN CÓ RỦI RO nếu raw_script không tin cậy.
+# STILL RISKY if raw_script is untrusted.
 subprocess.run(
     ["/bin/sh", "-c", raw_script, "--"],
     shell=False,
 )
 ```
 
-Dù API ngoài không gọi shell để phân tích một command string, **chính executable `/bin/sh`** được chọn và option `-c` yêu cầu nó diễn giải `raw_script` như mã lệnh. Một `--` ở cuối không biến script source thành dữ liệu an toàn.
+Even though the outer API does not invoke a shell to parse a command string, **the executable `/bin/sh` itself** is selected and `-c` tells it to interpret `raw_script` as command code. A trailing `--` does not turn script source into safe data.
 
-Để bảo vệ đúng, cần biết **chương trình đích có tự gọi trình thông dịch khác không**, và từng đối số của nó được parse theo ngữ pháp nào.
+To defend properly, know **whether the target program itself invokes another interpreter**, and by which grammar each of its arguments is parsed.
 
-## 6. Biện pháp 2: biểu diễn file bằng đường dẫn không bắt đầu bằng `-`
+## 6. Measure 2: Represent Files with Paths Not Starting with `-`
 
-Nếu chương trình không có `--` nhưng quy tắc option parser phân biệt theo ký tự đầu, có thể biểu diễn một tệp tương đối bằng:
+If a program lacks `--` yet its option parser rules check the leading character, a relative file can be represented as:
 
 ```text
-Tên trong thư mục hiện tại: -notes.txt
-Đường dẫn tương đối:        ./-notes.txt
+Name in current directory: -notes.txt
+Relative path:             ./-notes.txt
 ```
 
-Nhiều CLI POSIX sẽ thấy `./-notes.txt` bắt đầu bằng `.`, không phải `-`, và coi nó là operand. Tương tự, một đường dẫn tuyệt đối POSIX do server xác định như `/srv/reports/-notes.txt` không bắt đầu bằng dấu gạch ngang.
+Many POSIX CLIs see `./-notes.txt` starts with `.`, not `-`, and treat it as an operand. Similarly, a server-determined POSIX absolute path like `/srv/reports/-notes.txt` does not start with a dash.
 
-**Điều kiện và giới hạn:**
+**Conditions and limitations:**
 
-- Công cụ phải thực sự nhận **file path**, không xử lý đối số theo một ngôn ngữ khác.
-- `cwd` phải là thư mục đã biết, được kiểm soát; không thể chỉ thêm `./` vào một path bất kỳ và cho rằng an toàn.
-- Đường dẫn tuyệt đối chỉ tránh sự nhập nhằng **bắt đầu bằng `-`** ở POSIX; không phải xác minh quyền hoặc chống symlink/TOCTOU.
-- Trên Windows, một số tiện ích xem `/` là tiền tố option; không mang nguyên mẹo POSIX sang Windows mà không kiểm tra.
-- Với file name đúng là `-`, `./-` cũng có thể tránh quy ước stdin, nếu CLI thực sự mở đường dẫn này.
-- Nếu công cụ phân tích các ký tự đặc biệt **bên trong** operand, mẹo đổi cách biểu diễn path có thể không đủ.
+- The tool must truly accept a **file path**, not process the argument in another language.
+- `cwd` must be a known, controlled directory; you cannot just prepend `./` to any arbitrary path and assume it is safe.
+- An absolute path only avoids ambiguity **starting with `-`** on POSIX; it does not verify permissions or stop symlinks/TOCTOU.
+- On Windows, some utilities treat `/` as an option prefix; never port POSIX tricks straight to Windows without testing.
+- For a filename literally named `-`, `./-` can also avoid the stdin convention if the CLI actually opens that path.
+- If the tool parses special characters **inside** operands, changing path representation may be insufficient.
 
-Không có quy tắc “mọi filename đều có thể sửa bằng cách gắn `./`”. Cách an toàn phụ thuộc **giao diện được chương trình hỗ trợ**.
+There is no rule that "every filename can be fixed by prepending `./`". The safe approach depends on the **interface supported by the program**.
 
-## 7. Biện pháp 3: tách filename hiển thị khỏi tên lưu trữ nội bộ
+## 7. Measure 3: Separate Display Filenames from Internal Storage Names
 
-Một hệ thống upload nên xem tên gốc là **metadata không tin cậy**. Thay vì lưu tệp với tên người dùng khai báo rồi truyền trực tiếp tên đó cho CLI, có thể:
+An upload system should treat original names as **untrusted metadata**. Instead of saving files under user-declared names and passing those names directly to a CLI, do:
 
 ```text
-Tên gốc người dùng gửi:
+User-submitted original name:
   --help
 
-ID do server sinh:
+Server-generated ID:
   f_8d3a7f0c...
 
-Tên lưu trữ:
+Stored path:
   /srv/app/uploads/f_8d3a7f0c.bin
 
-Tên hiển thị:
+Display name:
   --help
 ```
 
-Bằng cách đó, file path mà các công cụ dùng được **server quyết định**. Mô hình dữ liệu có thể lưu `originalFilename`, `storageKey`, `ownerId` và các thuộc tính kiểm soát quyền riêng.
+That way, the file paths tools use are **server-decided**. The data model can store `originalFilename`, `storageKey`, `ownerId`, and separate access-control attributes.
 
-Để tránh biến tên hiển thị thành lệnh hoặc XSS tại nơi khác:
-- Dùng HTML output encoding/DOM text API khi hiển thị `originalFilename`.
-- Không ghi log raw filename không giới hạn nếu có thể chứa newline/control characters.
-- Không sử dụng tên hiển thị làm đường dẫn tệp mà không qua ánh xạ và kiểm tra quyền.
-- Không cho user chọn đường dẫn lưu trữ nội bộ hoặc thay đổi `storageKey` đã được cấp.
-- Không cho các hệ thống bên ngoài dựa vào format của tên lưu trữ nếu đó là chi tiết triển khai.
+To avoid turning the display name into commands or XSS elsewhere:
+- Use HTML output encoding/DOM text APIs when displaying `originalFilename`.
+- Do not log raw unbounded filenames if they may contain newlines/control characters.
+- Do not use the display name as a file path without mapping and authorization checks.
+- Do not let users pick internal storage paths or alter an issued `storageKey`.
+- Do not let external systems rely on the storage name format if it is an implementation detail.
 
-Đây là biện pháp giảm bề mặt rủi ro mạnh, nhưng **không loại bỏ mọi argument injection** nếu một đường gọi khác lại sử dụng tên gốc hoặc công cụ nhận các options tùy ý.
+This strongly reduces the risk surface, yet **does not eliminate all argument injection** if another call path uses the original name or the tool accepts arbitrary options.
 
-## 8. Biện pháp 4: dùng API thư viện thay cho chương trình dòng lệnh
+## 8. Measure 4: Use Library APIs Instead of Command-Line Programs
 
-Nếu chức năng chỉ cần đọc file, tính hash, chuyển đổi dữ liệu đơn giản hoặc tìm chuỗi, nên xem xét **API trong tiến trình**. Khi không có CLI parser, không còn khả năng filename bị CLI hiểu thành option ở đường đi đó.
+If functionality only needs to read files, compute hashes, perform simple data conversions, or search strings, consider **in-process APIs**. Without a CLI parser, there is no chance a filename is mistaken for an option on that path.
 
-Ví dụ Python tính SHA-256 bằng thư viện chuẩn:
+Python example computing SHA-256 with the standard library:
 
 ```python
 from hashlib import sha256
@@ -289,15 +289,15 @@ def hash_authorized_file(path: Path) -> str:
     return digest.hexdigest()
 ```
 
-**Giả định:** `path` đã được server ánh xạ từ tài nguyên được phép và kiểm tra filesystem security. Hàm không xác thực chủ sở hữu, không hạn kích thước/file time và không giải quyết symlink race tự động. Nhưng nó không đưa tên file vào một argument parser bên ngoài.
+**Assumptions:** `path` was mapped by the server from an authorized resource and checked for filesystem security. The function does not verify ownership, cap size/file time, or automatically resolve symlink races. Yet it does not feed the filename into an external argument parser.
 
-Nếu cần chương trình con vì hiệu năng hoặc tính năng đặc thù, dùng **executable cố định + argument list + semantics operand được xác minh**, thay vì quay lại ghép chuỗi shell.
+If a child program is needed for performance or specialized features, use **fixed executable + argument list + verified operand semantics** instead of falling back to shell string concatenation.
 
-## 9. Python: xây lời gọi kiểm soát tên tệp
+## 9. Python: Building Calls That Control Filenames
 
-Giả sử chức năng tìm từ khóa literal trong báo cáo văn bản thuộc quyền người dùng. Server nhận **report ID**, không nhận đường dẫn tùy ý. Ứng dụng tra metadata từ repository và lấy `Path` đã được kiểm tra quyền.
+Suppose a feature searches for a literal keyword in text reports belonging to a user. The server receives a **report ID**, not an arbitrary path. The application looks up metadata from a repository and retrieves an authorization-checked `Path`.
 
-### 9.1. Định nghĩa builder chỉ chấp nhận path đã duyệt
+### 9.1. Define a Builder Accepting Only Approved Paths
 
 ```python
 from dataclasses import dataclass
@@ -314,8 +314,8 @@ def build_grep_args(report: AuthorizedReport, needle: str) -> list[str]:
     if type(needle) is not str or not (1 <= len(needle) <= 100):
         raise ValueError("Invalid search term")
 
-    # Giả định report.path được repository cấp sau kiểm tra quyền.
-    # Không nhận AuthorizedReport được tự tạo trực tiếp từ HTTP JSON.
+    # Assumes report.path was issued by the repository after permission checks.
+    # Never accept an AuthorizedReport constructed directly from HTTP JSON.
     return [
         "/usr/bin/grep",
         "-F",
@@ -338,41 +338,41 @@ def search_in_report(report: AuthorizedReport, needle: str) -> list[str]:
         check=False,
     )
     if completed.returncode == 1:
-        return []  # Theo quy tắc exit code của grep: không có dòng khớp.
+        return []  # Per grep exit code rules: no matching lines.
     if completed.returncode != 0:
         raise RuntimeError("Search process failed")
     return completed.stdout.splitlines()
 ```
 
-Cách này có các lớp rõ ràng:
+This approach has clear layers:
 
-1. **Không nối command string:** các phần được truyền là đối số riêng biệt.
-2. **Binary cố định:** `/usr/bin/grep` không đến từ client.
-3. **Option cố định:** `-F`, `-n`, `-e` do server chọn.
-4. **Pattern là dữ liệu:** `-e` nói rõ đối số sau là pattern, `-F` yêu cầu literal matching.
-5. **Filename là operand:** `--` được `grep` hỗ trợ để kết thúc phần options.
-6. **Nguồn filename được kiểm soát:** `report.path` là kết quả tra cứu tài nguyên đã cấp quyền.
-7. **Timeout và exit code:** ứng dụng xử lý không tìm thấy khác với lỗi tiến trình.
+1. **No command string concatenation:** components are passed as separate arguments.
+2. **Fixed binary:** `/usr/bin/grep` does not come from the client.
+3. **Fixed options:** `-F`, `-n`, `-e` are chosen by the server.
+4. **Pattern is data:** `-e` explicitly marks the next argument as the **search pattern**, and `-F` enforces literal matching.
+5. **Filename is an operand:** `--` is supported by `grep` to end the options section.
+6. **Controlled filename source:** `report.path` comes from an authorized resource lookup.
+7. **Timeout and exit codes:** the application handles not-found differently from process errors.
 
-**Các giới hạn cần bổ sung trong production:** `capture_output` tích lũy dữ liệu trong bộ nhớ; cần hạn kích thước file/output, tài nguyên, thời gian, concurrency và streaming khi cần. `AuthorizedReport` là kiểu minh họa, không phải chứng chỉ không thể giả mạo; caller phải lấy nó từ một dịch vụ/repository đã xác thực và không cho handler tự khởi tạo từ path do user gửi.
+**Limits to add in production:** `capture_output` accumulates data in memory; file/output size limits, resources, duration, concurrency, and streaming are needed when appropriate. `AuthorizedReport` is an illustrative type, not an unforgeable capability token; callers must obtain it from an authenticated service/repository and never let handlers instantiate it directly from user-submitted paths.
 
-### 9.2. Không gọi `str(filename)` khi chưa kiểm tra cách CLI nhận operand
+### 9.2. Do Not Call `str(filename)` Without Checking How the CLI Accepts Operands
 
-Một đối tượng `Path` có thể trỏ tới tên `--help`, chứa ký tự xuống dòng hoặc đường dẫn tới file khác tenant. `str(path)` chỉ đổi đối tượng Python thành chuỗi; nó **không tạo an toàn về cú pháp CLI hoặc quyền**.
+A `Path` object can point to a name `--help`, contain newline characters, or point to another tenant's file. `str(path)` only converts a Python object to a string; it **creates no safety regarding CLI syntax or permissions**.
 
 ```python
-# SAI: biến path thành string không kiểm soát parser option.
+# WRONG: converting path to string without controlling the option parser.
 subprocess.run(
     ["/usr/bin/grep", "-F", needle, str(request_path)],
     shell=False,
 )
 ```
 
-Hãy kiểm tra **chỗ đặt `--`, cách công cụ đọc filename và nguồn `request_path`**. Đừng tự thêm dấu nháy shell quanh path vì argument list không cần shell quoting.
+Check **placement of `--`, how the tool reads filenames, and the source of `request_path`**. Do not add shell quotes around the path since an argument list needs no shell quoting.
 
-### 9.3. Nếu file nằm ngay thư mục làm việc?
+### 9.3. What If the File Resides Directly in the Working Directory?
 
-Một ví dụ chỉ để minh họa option terminator với filename tương đối:
+An example purely illustrating the option terminator with a relative filename:
 
 ```python
 subprocess.run(
@@ -383,11 +383,11 @@ subprocess.run(
 )
 ```
 
-Ở đây `--help` là tên file có thể tồn tại trong `/srv/reports`. **Bảo mật thư mục `cwd` và quyền với file vẫn là việc riêng**; không mở bất kỳ thư mục nào do client chọn chỉ để chạy ví dụ này.
+Here `--help` is a filename that may exist in `/srv/reports`. **Securing the `cwd` directory and file permissions remains a separate responsibility**; never open arbitrary client-chosen directories just to run this pattern.
 
-## 10. Node.js: `execFile`/`spawn` vẫn cần chú ý option
+## 10. Node.js: `execFile`/`spawn` Still Require Option Awareness
 
-### 10.1. Dùng `execFile` với đối số tách biệt
+### 10.1. Using `execFile` with Separate Arguments
 
 ```javascript
 import { execFile } from "node:child_process";
@@ -411,9 +411,9 @@ function searchReport(needle, approvedPath, callback) {
 }
 ```
 
-`execFile` tránh thực thi command string qua shell theo chế độ mặc định, còn `--`/`-e` giải quyết **ngữ nghĩa đối số của `grep`**. Không chỉ thay `exec` bằng `execFile` rồi giữ một input tự do ở vị trí option.
+`execFile` avoids executing command strings through a shell by default, while `--`/`-e` handles **`grep`'s argument semantics**. Never merely swap `exec` for `execFile` while leaving an arbitrary input in an option position.
 
-### 10.2. Dùng `spawn` khi cần streaming
+### 10.2. Using `spawn` When Streaming Is Needed
 
 ```javascript
 import { spawn } from "node:child_process";
@@ -428,13 +428,13 @@ const child = spawn(
   }
 );
 
-// Production cần xử lý error/close, stdout/stderr,
-// timeout, output limit và hủy child process.
+// Production must handle error/close, stdout/stderr,
+// timeouts, output limits, and child process termination.
 ```
 
-Nếu đổi thành `shell: true` hoặc cho client gửi toàn bộ array options, mô hình bảo vệ thay đổi đáng kể. Phải kiểm tra cả **quyền truy cập file**, **tính nguyên vẹn executable** và **ngân sách tài nguyên**.
+Switching to `shell: true` or letting clients send the entire options array alters the security model significantly. Check **file permissions**, **executable integrity**, and **resource budgets** as well.
 
-## 11. Java, Go và .NET: cùng nguyên tắc, khác API
+## 11. Java, Go, and .NET: Same Principles, Different APIs
 
 ### 11.1. Java `ProcessBuilder`
 
@@ -453,9 +453,9 @@ List<String> argv = List.of(
 Process process = new ProcessBuilder(argv).start();
 ```
 
-`ProcessBuilder` nhận danh sách đối số, nhưng nếu một phần tử là filename bắt đầu bằng `-` ở vị trí option, chương trình vẫn có thể hiểu sai. Ví dụ đưa `"--help"` làm filename mà **thiếu `"--"`** không được Java tự sửa.
+`ProcessBuilder` takes an argument list, yet if an element is a dash-prefixed filename in an option position, the program can still misinterpret it. For instance, passing `"--help"` as a filename **without `"--"`** is not automatically fixed by Java.
 
-Nếu ứng dụng chạy `new ProcessBuilder("/bin/sh", "-c", commandString)`, thì dù API nhận list, nó vẫn gọi shell để parse `commandString`. Trường hợp này cần được review như **shell injection**, không phải chỉ option injection.
+If the application runs `new ProcessBuilder("/bin/sh", "-c", commandString)`, even though the API accepts a list, it still invokes a shell to parse `commandString`. That case must be reviewed as **shell injection**, not merely option injection.
 
 ### 11.2. Go `exec.CommandContext`
 
@@ -485,7 +485,7 @@ func Search(ctx context.Context, needle, path string) ([]byte, error) {
 }
 ```
 
-Ví dụ nhấn mạnh cấu trúc `argv` và deadline. Trong môi trường thật, `CombinedOutput` giữ cả output trong RAM; cần hạn kích thước và phân biệt exit code `1` của grep (không tìm thấy) với lỗi cần báo. `path` phải do hệ thống tra từ tài nguyên có quyền, không nhận trực tiếp từ một string client khai.
+The example emphasizes `argv` structure and deadlines. In real environments, `CombinedOutput` holds all output in RAM; cap size and distinguish grep's exit code `1` (not found) from errors to report. `path` must be resolved by the system from authorized resources, never taken directly from a client-supplied string.
 
 ### 11.3. .NET `ProcessStartInfo.ArgumentList`
 
@@ -510,119 +510,119 @@ using var process = Process.Start(start)
     ?? throw new InvalidOperationException("Cannot start process");
 ```
 
-`ArgumentList` tránh tự quoting từng đối số, nhưng không bỏ qua parser option của executable. Đoạn minh họa chưa xử lý stdout/stderr, timeout, cancellation và output limit; một implementation thật phải quản lý các phần đó.
+`ArgumentList` avoids manually quoting each argument, yet does not bypass the executable's option parser. The snippet does not yet handle stdout/stderr, timeouts, cancellation, and output limits; a real implementation must manage those parts.
 
-## 12. Khi `--` không được hỗ trợ hoặc có nhiều tầng parser
+## 12. When `--` Is Unsupported or Multiple Parser Layers Exist
 
-Không nên mặc định chỉ cần thêm `--` cho bất kỳ CLI nào. Một số công cụ:
+Do not assume simply adding `--` works for every CLI. Some tools:
 
-- Không hỗ trợ option terminator.
-- Có parser con theo subcommand, mỗi parser có quy tắc riêng.
-- Dùng dấu `/` làm option trên Windows.
-- Dùng `-` mang nghĩa stdin/stdout kể cả sau khi kết thúc options.
-- Nhận một argument biểu diễn **script, expression, URI, response file** hoặc định dạng cấu hình thứ hai.
-- Có option làm thay đổi cách diễn giải những argument tiếp theo.
-- Cho chương trình con sử dụng một ngôn ngữ khác để diễn giải dữ liệu (chẳng hạn regex, shell hoặc remote command).
+- Do not support an option terminator.
+- Have sub-parsers per subcommand, each with its own rules.
+- Use `/` as an option prefix on Windows.
+- Treat `-` as stdin/stdout even after options end.
+- Accept an argument representing a **script, expression, URI, response file**, or second configuration format.
+- Have options that alter how subsequent arguments are interpreted.
+- Let child programs use another language to interpret data (such as regexes, shells, or remote commands).
 
-Trong những trường hợp này, thứ tự ưu tiên:
+In such cases, priority order:
 
-1. **Không dùng CLI** nếu có API/thư viện an toàn hơn cho cùng nghiệp vụ.
-2. Tìm option/hình thức **khai báo operand tường minh** theo tài liệu của đúng chương trình/phiên bản.
-3. Nếu có thể, đưa file qua **đường dẫn do server tạo không nhập nhằng**; không tự chọn `./` khi path chưa được xác minh.
-4. Sử dụng **allowlist option và mã nghiệp vụ** thay vì nhận flags tự do.
-5. Nếu CLI có nhiều tầng parsing, kiểm tra cả tầng phụ; không coi argument list bên ngoài là toàn bộ ranh giới bảo mật.
-6. Nếu không thể ràng buộc semantics an toàn, **không mở tính năng cho input tự do**.
+1. **Avoid the CLI** if a safer API/library exists for the same business task.
+2. Find an **explicit operand declaration** option/form per the documentation of the exact program/version.
+3. If possible, pass files via **unambiguous server-generated paths**; do not blindly prepend `./` when the path is unverified.
+4. Use **option allowlists and business codes** instead of accepting arbitrary flags.
+5. If the CLI has multiple parsing layers, check secondary layers too; never treat the outer argument list as the entire security boundary.
+6. If safe semantics cannot be constrained, **do not expose the feature to arbitrary input**.
 
-### 12.1. Biểu thức và response-file khác filename
+### 12.1. Expressions and Response Files Differ from Filenames
 
-Một chương trình có thể cho một operand bắt đầu bằng `@` mang nghĩa “đọc danh sách đối số từ file”, hoặc cho một operand chứa một biểu thức/script. Trong trường hợp đó, việc chặn filename bắt đầu `-` **không đủ**, và `--` chỉ có thể ảnh hưởng phần option parser.
+A program may treat an operand starting with `@` as "read argument list from file", or treat an operand as an expression/script. In that case, blocking filenames starting with `-` is **insufficient**, and `--` may only affect the option parser section.
 
-Đây không phải quy tắc chung của mọi CLI. Phải xác định **ngữ pháp của chính công cụ đích**, rồi quyết định có cần chuyển đổi tên, dùng một API riêng, hoặc giới hạn đầu vào.
+This is not a universal rule across all CLIs. Determine **the target tool's exact grammar**, then decide whether to transform names, use a separate API, or restrict input.
 
-## 13. Windows và dấu `/`: không áp dụng máy móc mẹo POSIX
+## 13. Windows and `/`: Do Not Apply POSIX Tricks Mechanically
 
-Trong nhiều công cụ Windows, đối số bắt đầu bằng `/` cũng có thể được hiểu là option. Trên Windows, `CreateProcess` truyền một command-line string và thư viện cấp cao thường xây nó từ argument list theo quy tắc quoting; một số chương trình tự parse theo quy ước riêng.
+In many Windows tools, arguments starting with `/` can also be interpreted as options. On Windows, `CreateProcess` passes a command-line string and high-level libraries normally build it from an argument list using quoting rules; some programs parse by their own conventions.
 
-Điều cần nhớ:
+Points to remember:
 
-- **Không coi `--` là giao thức chung của mọi executable Windows**.
-- Không chuyển thẳng thủ thuật `./-file` sang Windows mà không biết chương trình nhận path thế nào.
-- Không gọi `cmd.exe /c` hoặc PowerShell `-Command` với string tạo từ dữ liệu người dùng.
-- Cẩn thận với tệp `.bat`/`.cmd`, vì việc chạy có thể đi qua command interpreter tùy API/môi trường.
-- Kiểm tra filename `-file`, path chứa khoảng trắng, dấu nháy, backslash, Unicode và tên dành riêng của Windows theo quy tắc filesystem/ứng dụng.
-- Nếu dịch vụ triển khai đa nền tảng, **kiểm thử trên từng nền tảng**; một bài test thành công trên Linux không chứng minh Windows cũng dùng cùng option parser.
+- **Do not treat `--` as a universal protocol across all Windows executables**.
+- Do not port `./-file` tricks straight to Windows without knowing how the program accepts paths.
+- Do not invoke `cmd.exe /c` or PowerShell `-Command` with strings built from user data.
+- Be cautious with `.bat`/`.cmd` files, as execution can pass through a command interpreter depending on the API/environment.
+- Test `-file` filenames, paths with spaces, quotes, backslashes, Unicode, and Windows reserved names per filesystem/application rules.
+- If the service deploys cross-platform, **test on every platform**; a test passing on Linux does not prove Windows uses the same option parser.
 
-**“Đường dẫn tuyệt đối luôn tránh option injection” là nhận định quá rộng**. Tùy CLI, path bắt đầu bằng `/` có thể có nghĩa option, hoặc tool có cách phân tích operand khác. Phải đoán ít, kiểm chứng nhiều.
+**"Absolute paths always prevent option injection" is overly broad.** Depending on the CLI, a path starting with `/` can carry option meaning, or the tool may parse operands differently. Guess less, verify more.
 
-## 14. Input validation: đừng biến việc lọc ký tự thành chính sách duy nhất
+## 14. Input Validation: Do Not Make Character Filtering the Only Policy
 
-Một số nhóm cố chống argument injection bằng cách xóa dấu gạch ngang đầu tên tệp:
+Some teams try to stop argument injection by stripping leading dashes from filenames:
 
 ```python
-# Không phải giải pháp tổng quát:
+# Not a general solution:
 sanitized = raw_filename.lstrip("-")
 ```
 
-Cách này có thể:
+This approach can:
 
-- Làm tên tệp khác đi, dẫn đến chọn sai file hoặc trùng tên.
-- Không giải quyết các option khác theo quy ước chương trình đích.
-- Bỏ sót file được lưu từ trước hoặc lấy từ nguồn khác.
-- Không xác định người dùng có quyền đọc/ghi tài nguyên.
-- Không kiểm soát symlink, path traversal, stdin sentinel hay thứ tự parse.
+- Alter the filename, leading to picking the wrong file or name collisions.
+- Fail to address other options per the target program's conventions.
+- Miss previously stored files or names from other sources.
+- Fail to check whether the user has read/write permissions for the resource.
+- Fail to control symlinks, path traversal, stdin sentinels, or parse order.
 
-**Validation nên xác định hợp đồng nghiệp vụ.** Ví dụ, nếu API chỉ cho người dùng chọn report bằng ID dạng `R-123`, hãy kiểm tra ID theo schema, tra dữ liệu trong repository, rồi lấy đường dẫn nội bộ. Không cần cho client gửi một filename gốc để executable tự tìm file.
+**Validation should define the business contract.** For example, if the API only lets users select reports by an ID like `R-123`, validate the ID against a schema, look up data in the repository, and retrieve the internal path. There is no need to let clients send an original filename for the executable to locate files directly.
 
-Nếu phải chấp nhận tên từ nguồn ngoài, cần quy định rõ:
-- Độ dài/byte encoding, ký tự điều khiển và dấu phân cách đường dẫn.
-- Sự tồn tại và tính duy nhất; chính sách tên trùng.
-- Không chấp nhận tên dẫn đến tài nguyên ngoài phạm vi được phép.
-- Không dùng tên người dùng gửi để chọn executable hoặc option.
-- Khả năng lưu trữ tên bất kỳ dưới **storage key do server sinh**, thay vì biến đổi tên gốc tùy tiện.
+If external names must be accepted, explicitly specify:
+- Length/byte encoding, control characters, and path separators.
+- Existence and uniqueness; duplicate-name policy.
+- Rejection of names leading to resources outside permitted scope.
+- Never using user-submitted names to choose executables or options.
+- Storing arbitrary names under a **server-generated storage key** instead of mutating original names arbitrarily.
 
-### 14.1. Đừng tin tên sau khi đã “sanitize” ở một sink khác
+### 14.1. Do Not Trust a Name After It Was "Sanitized" for Another Sink
 
-Tên file đã HTML-escape có thể an toàn khi được hiển thị dưới dạng văn bản HTML, nhưng hoàn toàn không chứng minh an toàn để làm CLI operand. Tương tự, SQL binding khi lưu tên tệp vào database không khiến việc dùng tên sau đó trong CLI trở nên an toàn.
+A filename that has been HTML-escaped may be safe when displayed as HTML text, yet provides zero proof of safety as a CLI operand. Similarly, SQL binding when saving a filename into a database does not make subsequent use of that name in a CLI safe.
 
-**Phòng vệ theo ngữ cảnh** là nội dung xuyên suốt module: mỗi parser mới đều cần quy tắc riêng để giữ dữ liệu khỏi thành cú pháp.
+**Context-aware defense** is a recurring theme of the module: every new parser needs its own rules to keep data from becoming syntax.
 
-## 15. Quyền truy cập tệp: option safety không phải authorization
+## 15. File Access Permissions: Option Safety Is Not Authorization
 
-Một file có tên `report.txt` hoàn toàn không giống option nhưng vẫn có thể nằm ngoài quyền của người gọi.
+A file named `report.txt` looks nothing like an option yet may still lie outside the caller's permissions.
 
-Ví dụ API:
+Example API:
 
 ```text
 GET /reports/R-42/search?q=invoice
 ```
 
-Để bảo vệ đúng, server cần:
+To protect properly, the server must perform:
 
-1. **Authentication:** xác minh principal từ session/token hợp lệ.
-2. **Authorization:** kiểm tra principal được phép đọc report `R-42`, trong đúng tenant/ACL.
-3. **Resource lookup:** tra file path nội bộ từ metadata được kiểm soát.
-4. **File access:** mở/đưa path vào công cụ theo chính sách path và filesystem.
-5. **Safe argv:** executable và options cố định; operand không thể thành option.
-6. **Output safety:** kết quả được giới hạn, không trả field/line ngoài quyền; escape khi hiển thị HTML.
+1. **Authentication:** verify the principal from a valid session/token.
+2. **Authorization:** check the principal is allowed to read report `R-42`, within the right tenant/ACL.
+3. **Resource lookup:** resolve the internal file path from controlled metadata.
+4. **File access:** open/pass the path to the tool per path and filesystem policies.
+5. **Safe argv:** fixed executable and options; operands cannot become options.
+6. **Output safety:** results are bounded, returning no out-of-scope fields/lines; escape when rendering HTML.
 
-Một tên file bắt đầu bằng `-` và được bảo vệ bằng `--` chỉ giải quyết **một cách parse CLI**, không giải quyết quyền. Ngược lại, quyền đọc report không cho phép lấy path của report đưa vào chuỗi shell tùy ý.
+A filename starting with `-` protected by `--` solves only **one CLI parsing issue**, not permissions. Conversely, read permission on a report does not justify putting the report's path into an arbitrary shell string.
 
-### 15.1. Với thao tác ghi hoặc xóa càng cần kiểm soát riêng
+### 15.1. Write or Delete Operations Need Even Stricter Controls
 
-Nhiều CLI có khả năng ghi file, đổi tên, tạo archive hoặc xóa tài nguyên. Nếu filename bị hiểu thành option, hậu quả có thể vượt xa một kết quả tìm kiếm sai. Khi thực hiện thao tác ghi:
+Many CLIs can write files, rename, create archives, or delete resources. If a filename is mistaken for an option, consequences can go far beyond a wrong search result. When performing write operations:
 
-- Chỉ cho người dùng thực hiện **action** họ được phép.
-- Chọn output directory và tên lưu trữ do server quản lý.
-- Không cho client quyết định flags ảnh hưởng ghi/xóa.
-- Xác minh phạm vi file nguồn và đích, chính sách overwrite và trạng thái hiện hành.
-- Sử dụng giao dịch/khóa/cơ chế tạm phù hợp với tính nguyên tử.
-- Chạy công cụ bằng tài khoản OS tối thiểu và môi trường giới hạn.
+- Only allow users to perform **actions** they are authorized for.
+- Choose server-managed output directories and storage names.
+- Never let clients decide flags affecting writes/deletes.
+- Verify scope of source and destination files, overwrite policy, and current state.
+- Use transactions/locks/temporary staging suitable for atomicity.
+- Run the tool under a minimal OS account and restricted environment.
 
-**Một CLI quyền root/admin không phải công cụ thông thường cho input web**. Đặc quyền quá rộng khiến một lỗi chọn option hoặc path có tác động lớn hơn.
+**A root/admin CLI is not an ordinary tool for web input.** Overly broad privileges magnify the impact of an option or path mistake.
 
-## 16. Symlink và TOCTOU: đường dẫn hợp lệ hôm nay chưa chắc còn đúng lúc mở
+## 16. Symlinks and TOCTOU: A Path Valid Today May Not Stay Valid When Opened
 
-Một cách kiểm tra path thường thấy:
+A common path check:
 
 ```python
 from pathlib import Path
@@ -643,81 +643,81 @@ def resolve_candidate(name: str) -> Path:
     return candidate
 ```
 
-Ví dụ trên giảm một số rủi ro path traversal/symlink ở **thời điểm kiểm tra**, với Python hỗ trợ `Path.is_relative_to`. Nhưng đây **không phải giải pháp hoàn chỉnh** cho tài nguyên mà người khác có thể thay đổi đồng thời:
+This example reduces some path traversal/symlink risks at **check time**, with Python supporting `Path.is_relative_to`. Yet this is **not a complete solution** for resources others can modify concurrently:
 
-- Một attacker có quyền ghi thư mục có thể thay symlink/file entry **sau lúc kiểm tra và trước lúc CLI mở**.
-- Việc `resolve()` trả path dưới ROOT không tự cấp quyền đọc tài liệu theo tenant/ACL.
-- Nếu đường dẫn được mở lại bởi tiến trình khác, có thể xảy ra **TOCTOU (time-of-check/time-of-use)**.
+- An attacker with directory write permission can swap a symlink/file entry **after the check and before the CLI opens it**.
+- `resolve()` returning a path under `ROOT` does not automatically grant tenant/ACL read permission for the document.
+- If the path is re-opened by another process, **TOCTOU (time-of-check/time-of-use)** can occur.
 
-Trong môi trường adversarial, cân nhắc mở tài nguyên qua API phù hợp để tránh chạy lại path resolution, sử dụng directory/file descriptor, chính sách symlink, thư mục cô lập không cho người dùng khác ghi, hoặc sao chép nội dung đã được cho phép vào một vùng làm việc được kiểm soát. Nếu CLI bắt buộc nhận path, phải đánh giá khả năng an toàn giữa bước chọn path và bước nó mở file.
+In adversarial environments, consider opening resources through APIs that avoid re-running path resolution, using directory/file descriptors, symlink policies, isolated directories non-writable by other users, or copying authorized contents into a controlled workspace. If the CLI must accept a path, assess safety between path selection and file opening.
 
-Đừng chỉ giải quyết dấu `-` đầu tên rồi bỏ qua các ranh giới quan trọng hơn.
+Do not merely solve leading `-` and ignore more critical boundaries.
 
-## 17. Xử lý theo lô: một filename không an toàn có thể làm hỏng cả job
+## 17. Batch Processing: One Unsafe Filename Can Break the Whole Job
 
-Nhiều ứng dụng không gọi tool cho một file mà xử lý **danh sách file**. Một tên bắt đầu bằng `-` trong số hàng trăm file có thể bị diễn giải thành option, khiến job dừng hoặc thay đổi hành vi.
+Many applications do not invoke a tool on one file, but process a **list of files**. A single name starting with `-` among hundreds of files can be interpreted as an option, halting the job or altering behavior.
 
-Ví dụ:
+Example:
 
 ```python
-# RỦI RO: filename từ kho dữ liệu được đưa vào vùng option.
+# RISKY: filenames from a data store are placed in the option region.
 argv = ["/usr/bin/some-tool", *file_names]
 ```
 
-An toàn hơn phải bắt đầu từ **hợp đồng của chương trình**:
+Safer design must start from the **program's contract**:
 
-- Sắp xếp options cố định trước operands.
-- Thêm `--` ở vị trí công cụ hỗ trợ.
-- Biến file names thành các path đã qua tra cứu quyền, không dùng metadata gốc.
-- Giới hạn số tệp và tổng kích thước.
-- Không cho client chọn `some-tool` hoặc danh sách flags tự do.
-- Kiểm tra output/exit code/rollback cho một phần job thất bại.
-- Với thao tác ghi/xóa, tách từng tài nguyên và kiểm tra quyền độc lập.
+- Place fixed options before operands.
+- Add `--` where supported by the tool.
+- Turn filenames into paths resolved from permission lookups, not raw metadata.
+- Cap file count and total size.
+- Never let clients pick `some-tool` or an arbitrary flags list.
+- Check output/exit codes/rollback for partial job failures.
+- For write/delete operations, separate each resource and check permissions independently.
 
-### 17.1. `xargs -0` giải quyết lỗi phân tách, không tự giải quyết option parser
+### 17.1. `xargs -0` Fixes Delimiter Splitting, Not the Option Parser
 
-Trong POSIX, `find -print0` và `xargs -0` thường được dùng để xử lý filename có khoảng trắng hoặc newline một cách nhất quán. Nhưng **việc phân tách tên tệp đúng** không có nghĩa chương trình ở phía sau `xargs` sẽ không coi filename bắt đầu bằng `-` là option.
+In POSIX, `find -print0` and `xargs -0` are often used to handle filenames with spaces or newlines consistently. However, **splitting filenames accurately** does not mean the downstream program after `xargs` won't treat a dash-prefixed filename as an option.
 
-Nếu dùng tool theo lô, vẫn phải kiểm tra option terminator hoặc API nhận file operands của **chương trình được gọi**. Đây là hai lớp độc lập:
+When using tools in batches, still verify the option terminator or file-operand API of the **invoked program**. These are two independent layers:
 
-- **Tokenization:** một tên tệp có khoảng trắng/newline vẫn là một đối số.
-- **Semantic parsing:** đối số đó được hiểu là file hay option?
+- **Tokenization:** a filename with spaces/newlines remains one argument.
+- **Semantic parsing:** is that argument interpreted as a file or an option?
 
-### 17.2. Đừng xây shell glob từ input
+### 17.2. Do Not Build Shell Globs from Input
 
-Một số script dùng pattern như `*.txt` hoặc tham số đường dẫn từ người dùng trong shell expansion. Nếu business chỉ cho tìm file theo loại, nên dùng API filesystem để liệt kê dưới thư mục đã kiểm soát, lọc theo schema, rồi đưa **từng path đã kiểm tra** vào API library hoặc CLI có operand boundary. Không ghép pattern do user chọn thành script shell.
+Some scripts use patterns like `*.txt` or user-supplied path parameters in shell expansion. If business logic only allows finding files by type, use filesystem APIs to list under a controlled directory, filter against a schema, and pass **each validated path** to a library API or a CLI with operand boundaries. Never concatenate user-chosen patterns into shell scripts.
 
-## 18. Kiểm thử: cần tạo file thật có tên giống option
+## 18. Testing: Create Real Files Named Like Options
 
-Một test chỉ nhìn thấy `shell=False` không đủ để chứng minh phòng được filename-as-option. Hãy kiểm tra **argv cuối cùng**, parser option thực tế và phạm vi tài nguyên.
+A test checking only `shell=False` is insufficient to prove filename-as-option is prevented. Check the **final argv**, actual option parser, and resource scope.
 
-### 18.1. Ma trận ca thử
+### 18.1. Test Case Matrix
 
-| Tình huống | Điều cần kiểm tra | Kỳ vọng |
+| Scenario | What to verify | Expectation |
 | --- | --- | --- |
-| `report.txt` | Operand thông thường | Được xử lý nếu có quyền |
-| `-notes.txt` | Filename bắt đầu `-` | Không bị đọc thành nhóm option |
-| `--help` | Trùng option dài phổ biến | Được coi là tên file, không hiển thị help |
-| `-n` | Trùng option ngắn | Được coi là tên file nếu file được phép |
-| `-` | Quy ước stdin/stdout | Phân biệt filename literal với sentinel |
-| `./-notes.txt` | Prefix path POSIX | Hành vi đúng với tool đích |
-| Filename có khoảng trắng | Phân tách argv | Vẫn là một operand |
-| Filename chứa dấu nháy hoặc chấm phẩy | Shell injection boundary | Không gọi shell để diễn giải |
-| Filename chứa newline | Tokenization và log | Không tách operand hoặc làm giả log |
-| Pattern tìm kiếm `-n` | Pattern thành option | `-e` hoặc cách khai báo pattern tường minh |
-| CLI không hỗ trợ `--` | Compatibility | Có phương án khác hoặc từ chối chức năng |
-| Client chọn option `--output` | Allowlist options | Không đưa flag tùy ý vào CLI |
-| File thuộc tenant khác | Authorization | Không chạy thao tác trên file đó |
-| Symlink dẫn ra ngoài root | Path isolation | Bị từ chối hoặc xử lý qua cơ chế an toàn |
-| File đổi sau preflight | TOCTOU | Không mở ngoài phạm vi cho phép |
-| Tool chạy quá lâu | Availability | Timeout và cleanup |
-| Tool trả quá nhiều output | Resource limit | Giới hạn lượng dữ liệu |
-| Tên file từ database cũ | Second-order injection | Không bỏ qua validation/argv builder |
-| Chạy trên Windows | Parser khác POSIX | Test riêng theo executable đích |
+| `report.txt` | Normal operand | Processed if authorized |
+| `-notes.txt` | Filename starting with `-` | Not parsed as a bundle of options |
+| `--help` | Matches common long option | Treated as filename, does not print help |
+| `-n` | Matches short option | Treated as filename if authorized |
+| `-` | Stdin/stdout convention | Distinguishes literal filename from sentinel |
+| `./-notes.txt` | POSIX path prefix | Correct behavior with target tool |
+| Filename with spaces | argv separation | Remains a single operand |
+| Filename with quotes or semicolons | Shell injection boundary | No shell invoked to interpret |
+| Filename with newline | Tokenization and logging | Does not split operand or forge logs |
+| Search pattern `-n` | Pattern as option | `-e` or explicit pattern declaration |
+| CLI does not support `--` | Compatibility | Alternative approach or feature rejected |
+| Client picks option `--output` | Option allowlist | Arbitrary flags not passed to CLI |
+| File belongs to another tenant | Authorization | Operation does not run on that file |
+| Symlink leading outside root | Path isolation | Rejected or handled via safe mechanism |
+| File swapped after preflight | TOCTOU | Does not open outside permitted scope |
+| Tool runs too long | Availability | Timeout and cleanup |
+| Tool returns excessive output | Resource limits | Output volume capped |
+| Filename from old database | Second-order injection | Does not bypass validation/argv builder |
+| Running on Windows | Parser differs from POSIX | Tested specifically for target executable |
 
-### 18.2. Unit test: bất biến của argument list
+### 18.2. Unit Tests: Argument List Invariants
 
-Giả sử có builder đơn giản, nhận một path đã được repository trả về:
+Suppose we have a simple builder receiving a repository-returned path:
 
 ```python
 def build_search_argv(pattern: str, approved_file: str) -> list[str]:
@@ -737,9 +737,9 @@ def build_search_argv(pattern: str, approved_file: str) -> list[str]:
     ]
 ```
 
-Hàm này chỉ xây argv, **không chứng minh** `approved_file` đã được cấp quyền. Trong hệ thống thật, nó phải được gọi sau một bước resource lookup/authorization, không nhận path trực tiếp từ HTTP.
+This function only builds argv and **does not prove** `approved_file` is authorized. In a real system, it must be called after a resource lookup/authorization step, never taking paths straight from HTTP.
 
-Test với pytest:
+Tests with pytest:
 
 ```python
 import pytest
@@ -768,11 +768,11 @@ def test_bad_pattern_rejected(bad_pattern):
         build_search_argv(bad_pattern, "report.txt")
 ```
 
-Các test này xác nhận **một cấu trúc argv đã định**. Riêng trường hợp filename `-`, test chỉ chứng minh vị trí trong argv; phải có test tích hợp để thấy tool có đọc stdin hay xử lý file literal theo ngữ nghĩa riêng.
+These tests verify a **defined argv structure**. For filename `-`, the test only proves position in argv; integration tests are needed to see whether the tool reads stdin or treats the literal file by its own semantics.
 
-### 18.3. Integration test với filename `--help` vô hại
+### 18.3. Integration Test with a Benign `--help` Filename
 
-Ví dụ dưới đây dành cho hệ POSIX có `/usr/bin/grep` và pytest, chạy trong **thư mục test riêng do bộ test tạo**:
+The example below targets POSIX systems with `/usr/bin/grep` and pytest, running in an **isolated test directory created by the test suite**:
 
 ```python
 import subprocess
@@ -793,67 +793,67 @@ def test_grep_reads_file_named_like_option(tmp_path):
     assert result.stdout == "needle\n"
 ```
 
-Ở đây, file `--help` có thật trong `tmp_path`. Nếu thiếu `--`, công cụ có thể chọn xử lý option trợ giúp thay vì mở file. Test không cần chạy lệnh nguy hiểm hay dùng dữ liệu production.
+Here, a real file `--help` exists in `tmp_path`. Without `--`, the tool could choose to process the help option instead of opening the file. The test needs no dangerous commands or production data.
 
-**Cần điều chỉnh test theo nền tảng:** không mặc định `/usr/bin/grep` có ở Windows, không mặc định mọi CLI có `--`, và kiểm tra dấu kết thúc dòng theo môi trường nếu dùng công cụ khác.
+**Adapt tests per platform:** do not assume `/usr/bin/grep` exists on Windows, do not assume every CLI has `--`, and verify line endings per environment when using other tools.
 
-### 18.4. Test quyền và tác động
+### 18.4. Permission and Side-Effect Tests
 
-Ngoài kiểm tra option boundary, cần test:
+Beyond testing the option boundary, verify:
 
-1. User A không thể đọc file thuộc user/tenant B, dù filename hợp lệ và không bắt đầu `-`.
-2. Input do client gửi không thể đổi executable, flags và output directory.
-3. Một file name được lấy lại từ database không đi qua đường gọi `shell=True`.
-4. File symlink, đường dẫn bên ngoài, file bị thay đổi đồng thời được xử lý theo chính sách.
-5. Tool không chạy khi authorization thất bại; không tạo file phụ/tạm trái phép.
-6. Timeout, output limit, cleanup và quota hoạt động khi file lớn hoặc lệnh lỗi.
-7. Stderr/stdout không tiết lộ path, token, secret hoặc nội dung ngoài quyền.
-8. Nếu có bước render HTML hoặc tạo file tải xuống, dữ liệu đầu ra được encode và kiểm tra quyền riêng.
+1. User A cannot read a file belonging to user/tenant B, even with a valid filename not starting with `-`.
+2. Client-submitted input cannot alter executable, flags, or output directory.
+3. A filename retrieved from the database never flows through a `shell=True` call path.
+4. Symlinks, external paths, and concurrently modified files are handled per policy.
+5. The tool does not run when authorization fails; no unauthorized auxiliary/temp files are created.
+6. Timeouts, output limits, cleanup, and quotas work on large files or failing commands.
+7. Stderr/stdout do not disclose paths, tokens, secrets, or unauthorized content.
+8. If HTML rendering or file download follows, output data is encoded and checked for permissions separately.
 
-Một test thành công với `--help` không chứng minh tất cả các đường gọi khác đều có `--`. Hãy tìm và kiểm thử **mọi điểm gọi CLI có filename hoặc operand từ dữ liệu ngoài**.
+One passing test with `--help` does not prove all other call paths have `--`. Locate and test **every CLI invocation receiving filenames or operands from external data**.
 
-## 19. Tình huống tổng hợp: hệ thống nén tệp upload
+## 19. Comprehensive Scenario: Uploaded File Compression System
 
-Một dịch vụ cho người dùng upload file và tạo gói archive. Người dùng có thể đặt tên tệp bất kỳ, trong đó có `--help` hoặc `-notes.txt`. Sau upload, background worker duyệt danh sách tên gốc rồi gọi tiện ích nén từ command line.
+A service lets users upload files and create archive bundles. Users can name files anything, including `--help` or `-notes.txt`. After upload, a background worker iterates over the list of original names and calls a compression utility from the command line.
 
-**Thiết kế có nguy cơ:**
+**Risky design:**
 
 ```python
-# Không nên: filename của user được ghép vào command string.
+# Do not use: user filename is concatenated into a command string.
 command = "archive-tool --create " + raw_filename
 subprocess.run(command, shell=True)
 ```
 
-Ngay cả khi sửa thành:
+Even when changed to:
 
 ```python
-# Giảm shell injection, nhưng chưa xử lý filename thành option.
+# Reduces shell injection, yet does not address filename-as-option.
 subprocess.run(
     ["/opt/app/bin/archive-tool", "--create", raw_filename],
     shell=False,
 )
 ```
 
-vẫn phải biết `archive-tool` có hỗ trợ option terminator không, có hiểu operand đặc biệt không, và có thể đọc/ghi những vùng tệp nào.
+you still must know whether `archive-tool` supports an option terminator, recognizes special operands, and which file regions it can read/write.
 
-**Thiết kế phù hợp hơn:**
+**Better design:**
 
-1. Tại upload, **lưu file với storage key do server sinh**; tên gốc chỉ là metadata.
-2. Xác thực chủ thể và kiểm tra quyền tạo archive từ **đúng tập file được phép**.
-3. Chọn file qua ID/repository thay vì nhận raw path từ request.
-4. Nếu vẫn dùng CLI, xác định exact syntax của tool; đặt option cố định và `--` nếu tool thực sự hỗ trợ.
-5. Truyền từng path như một argument, không nối command string.
-6. Không cho input quyết định output archive path hay các flags của công cụ.
-7. Chạy worker trong thư mục cô lập, quyền tối thiểu, tránh symlink không tin cậy.
-8. Giới hạn số file, tổng dung lượng, thời gian, đầu ra và số job đồng thời.
-9. Theo dõi exit code, cleanup và quyền truy cập file archive khi người dùng tải.
-10. Kiểm thử file thật có tên `--help`, `-notes.txt` và file thuộc tenant khác.
+1. Upon upload, **store files with server-generated storage keys**; original names are metadata only.
+2. Authenticate the principal and verify permission to create an archive from **the exact allowed file set**.
+3. Select files via ID/repository rather than taking raw paths from requests.
+4. If still using a CLI, verify the tool's exact syntax; place fixed options and `--` if genuinely supported.
+5. Pass each path as a single argument, never concatenating a command string.
+6. Never let input decide the output archive path or tool flags.
+7. Run workers in an isolated directory with least privilege, avoiding untrusted symlinks.
+8. Limit file count, total size, duration, output, and concurrent jobs.
+9. Monitor exit codes, cleanup, and access permissions on the archive file when users download it.
+10. Test real files named `--help`, `-notes.txt`, and files belonging to another tenant.
 
-Nếu tool **không hỗ trợ truyền an toàn các file name mà sản phẩm phải chấp nhận**, cân nhắc dùng thư viện tạo archive trong tiến trình hoặc sao chép file vào thư mục làm việc dưới **tên nội bộ được kiểm soát**, sau đó cho tool thao tác trên những tên đó.
+If the tool **does not support safely passing the filenames the product must accept**, consider using an in-process archive library or copying files into a working directory under **controlled internal names**, then letting the tool operate on those names.
 
-### Bài tập suy luận
+### Reasoning Exercise
 
-Một endpoint gọi:
+An endpoint invokes:
 
 ```python
 subprocess.run(
@@ -862,47 +862,47 @@ subprocess.run(
 )
 ```
 
-Hãy trả lời:
+Answer:
 
-1. Vì sao `shell=False` vẫn chưa đủ nếu `upload_filename` là `--help`?
-2. Nếu `user_query` là `-n`, tại sao nó cũng có thể bị hiểu thành option?
-3. Ở `grep`, `-e` và `--` có vai trò khác nhau như thế nào?
-4. Khi filename đúng là `-`, điều gì cần kiểm tra thêm về stdin sentinel?
-5. Nếu người dùng không có quyền với upload đó, liệu thêm `--` có giải quyết được không?
-6. Nếu chương trình là một công cụ Windows nhận `/` làm option, cần đổi cách kiểm thử ra sao?
-7. Khi tệp được phép nằm trong thư mục attacker có quyền ghi, `resolve()` có đủ bảo vệ TOCTOU?
-8. Nếu cần tìm từ khóa trên file văn bản, có thể bỏ CLI bằng API thư viện nào để giảm attack surface?
+1. Why is `shell=False` still insufficient if `upload_filename` is `--help`?
+2. If `user_query` is `-n`, why can it also be interpreted as an option?
+3. In `grep`, how do `-e` and `--` play different roles?
+4. When the filename is literally `-`, what else must be checked regarding the stdin sentinel?
+5. If the user lacks permission for that upload, does adding `--` solve it?
+6. If the program is a Windows tool taking `/` as an option prefix, how must testing change?
+7. When an allowed file sits in an attacker-writable directory, is `resolve()` enough to protect against TOCTOU?
+8. If searching keywords in text files, which library API can eliminate the CLI to reduce attack surface?
 
-**Gợi ý hướng xử lý:** dùng ID thay raw filename; xác thực/ủy quyền trước; chọn executable cố định; đưa search term thành một argument tường minh; kết thúc phần option khi công cụ hỗ trợ; lấy file path từ kho nội bộ đáng tin; kiểm tra parser/OS, tài nguyên và kết quả.
+**Suggested solution direction:** use IDs instead of raw filenames; authenticate/authorize first; choose a fixed executable; pass search term as an explicit argument; end the option section when supported by the tool; fetch file paths from a trusted internal store; check parser/OS, resources, and results.
 
-## 20. Checklist code review
+## 20. Code Review Checklist
 
-Khi có một filename hoặc path đi vào lệnh ngoài, hãy kiểm tra:
+When a filename or path enters an external command, check:
 
-1. **Nguồn dữ liệu:** request, upload, archive, DB, webhook hay queue?
-2. **Executable:** có cố định, thuộc quyền server và bảo vệ khỏi thay thế không?
-3. **Shell:** có điểm nào chạy `shell=True`, `sh -c`, `cmd /c` hoặc PowerShell script không?
-4. **Argument list:** input có được truyền thành từng đối số, không ghép thành command string không?
-5. **Option parser:** CLI hỗ trợ `--` không? Dấu này đặt đúng vị trí và cấp parser chưa?
-6. **Tên file `-`:** có được coi là stdin/stdout sentinel không?
-7. **Đường dẫn:** có cần `./` hoặc path nội bộ tuyệt đối, và việc đó có đúng trên OS mục tiêu không?
-8. **Operand semantics:** chương trình còn có response file, regex, script, URL, config hoặc cú pháp phụ không?
-9. **Input schema:** client có gửi raw filename/path/flags, hay chỉ ID và enum nghiệp vụ?
-10. **Authorization:** user có quyền với từng file, thao tác read/write/export không?
-11. **Filesystem:** containment, symlink, thư mục người khác ghi được và TOCTOU đã được xử lý phù hợp chưa?
-12. **OS privilege:** child process có chạy quyền tối thiểu và môi trường giới hạn không?
-13. **Availability:** giới hạn file size, số file, output, timeout, concurrency và cleanup đã có chưa?
-14. **Testing:** có test `-notes.txt`, `--help`, `-`, filename chứa khoảng trắng/newline, path ngoài quyền và Windows khi cần không?
-15. **Second-order flow:** filename lấy lại từ DB hoặc queue có còn dùng qua cùng builder an toàn không?
+1. **Data source:** request, upload, archive, DB, webhook, or queue?
+2. **Executable:** is it fixed, server-owned, and protected from replacement?
+3. **Shell:** does anything run `shell=True`, `sh -c`, `cmd /c`, or PowerShell scripts?
+4. **Argument list:** is input passed as individual arguments rather than joined into a command string?
+5. **Option parser:** does the CLI support `--`? Is it in the right position and parser level?
+6. **Filename `-`:** could it be treated as a stdin/stdout sentinel?
+7. **Paths:** is `./` or an internal absolute path needed, and does that hold on the target OS?
+8. **Operand semantics:** does the program also have response files, regexes, scripts, URLs, configs, or secondary syntax?
+9. **Input schema:** do clients send raw filenames/paths/flags, or only IDs and business enums?
+10. **Authorization:** does the user have permission for each file and read/write/export operation?
+11. **Filesystem:** are containment, symlinks, other-writable directories, and TOCTOU handled appropriately?
+12. **OS privilege:** does the child process run with least privilege and a restricted environment?
+13. **Availability:** are limits on file size, file count, output, timeout, concurrency, and cleanup in place?
+14. **Testing:** are `-notes.txt`, `--help`, `-`, filenames with spaces/newlines, unauthorized paths, and Windows (when needed) tested?
+15. **Second-order flow:** do filenames retrieved from DB or queues still go through the same safe builder?
 
-**Không có một dấu hiệu đơn lẻ như `shell=False`, `--` hay “đã sanitize filename” đủ để chứng minh hệ thống an toàn.** Phải hiểu bộ parser của chương trình, tài nguyên được xử lý và quyền của tác vụ.
+**No single indicator like `shell=False`, `--`, or "filename sanitized" suffices to prove a system safe.** You must understand the program's parser, the resources processed, and the task's permissions.
 
-## 21. Tổng kết
+## 21. Summary
 
-**Filename thành option** là một dạng **argument injection**: một tên tệp không tin cậy được truyền đến CLI nhưng bị **chương trình đích** hiểu như một flag hoặc chỉ thị, không như operand. Lỗi này có thể xảy ra **ngay cả khi không dùng shell** và đã truyền argument list.
+**Filename as option** is a form of **argument injection**: an untrusted filename passed to a CLI is interpreted by the **target program** as a flag or directive rather than an operand. This vulnerability can occur **even without a shell** and when passing an argument list.
 
-Biện pháp quan trọng là: **giữ executable và options dưới quyền kiểm soát của server; truyền input qua argument list; sử dụng `--` khi chương trình hỗ trợ; biểu diễn path không nhập nhằng; hoặc tránh CLI bằng thư viện**. Đặc biệt cần phân biệt `--` với tên file literal `-`, và kiểm tra các ngôn ngữ đối số thứ cấp cùng khác biệt hệ điều hành.
+Key measures are: **keep executable and options under server control; pass input via argument lists; use `--` when supported by the program; represent paths unambiguously; or avoid CLIs via libraries**. In particular, distinguish `--` from the literal filename `-`, and verify secondary argument languages as well as OS differences.
 
-Sau cùng, **an toàn cú pháp không phải authorization**. Dù CLI nhận đúng một file operand, ứng dụng vẫn phải kiểm tra user được phép đọc/ghi file đó, giới hạn path/symlink/race, thực thi với quyền tối thiểu và kiểm soát thời gian, bộ nhớ, đầu ra.
+Finally, **syntactic safety is not authorization**. Even when the CLI properly receives a file operand, the application must verify the user is allowed to read/write that file, restrict paths/symlinks/races, execute with least privilege, and control time, memory, and output.
 
-Khi review, hãy hỏi: **“Đối số mà ứng dụng gọi là filename có chắc được chương trình đích hiểu như một tệp, hay parser của nó vẫn có thể hiểu giá trị đó thành một option hoặc lệnh khác?”**
+During review, ask: **"Is the argument the application calls a filename guaranteed to be interpreted by the target program as a file, or can its parser still interpret that value as an option or another command?"**

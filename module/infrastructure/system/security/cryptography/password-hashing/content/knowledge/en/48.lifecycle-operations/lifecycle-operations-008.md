@@ -1,197 +1,197 @@
-# Rà soát định kỳ password hashing
+# Periodic Password Hashing Review
 
-Rà soát định kỳ giúp xác nhận hệ thống vẫn lưu và xác minh mật khẩu theo chính sách bảo mật hiện hành khi thuật toán, thư viện, phần cứng, lưu lượng và yêu cầu vận hành thay đổi. Một cấu hình từng phù hợp có thể trở nên quá yếu khi năng lực phần cứng tăng, quá tốn tài nguyên sau khi thay đổi hạ tầng, hoặc không còn được thư viện hỗ trợ. Rà soát đều đặn giúp phát hiện những thay đổi này trước khi chúng gây ra sự cố hoặc làm chậm quá trình nâng cấp hash.
+Periodic reviews confirm that a system still stores and verifies passwords under current security policy as algorithms, libraries, hardware, traffic, and operational requirements evolve. A configuration that once fit can become too weak as hardware speeds up, too resource-heavy after infrastructure changes, or unsupported by its library. Regular reviews catch these shifts before they cause incidents or stall hash upgrades.
 
-Hoạt động rà soát cần xem toàn bộ vòng đời: tạo mật khẩu và hash mới, lưu metadata, xác minh khi đăng nhập, nâng cấp hash cũ, quản lý salt/pepper, bảo vệ endpoint xác thực, giám sát và khôi phục. Kết quả phải chỉ ra cấu hình nào còn phù hợp, rủi ro nào cần xử lý, ai chịu trách nhiệm và thời hạn hoàn tất.
+Review activities must examine the entire lifecycle: password creation and new hashes, metadata storage, login verification, legacy hash upgrades, salt/pepper management, auth endpoint protection, monitoring, and recovery. Outcomes must identify which configs remain valid, which risks need remediation, who is accountable, and completion deadlines.
 
-## 1. Xác định lịch và các sự kiện kích hoạt rà soát
+## 1. Setting Review Cadence and Triggers
 
-Không có một chu kỳ duy nhất phù hợp với mọi hệ thống. Chọn lịch dựa trên mức độ quan trọng của dịch vụ, tốc độ thay đổi, yêu cầu kiểm toán, thời gian phát hiện sự cố và khả năng của nhóm vận hành. Có thể tổ chức rà soát theo nhiều nhịp:
+No single cadence fits every system. Choose a schedule based on service criticality, rate of change, audit requirements, incident detection times, and operations team capacity. Reviews can be organized across multiple cadences:
 
-| Nhịp rà soát | Nội dung phù hợp |
+| Review cadence | Appropriate scope |
 |---|---|
-| Liên tục hoặc theo ngày | Cảnh báo lỗi verify, độ trễ KDF, worker bão hòa, lỗi kho credential, lỗi truy cập pepper và dấu hiệu lạm dụng đăng nhập |
-| Theo tháng | Xem xu hướng hash legacy, lỗi rehash, thay đổi bất thường trong phân bố thuật toán, cảnh báo và capacity |
-| Theo quý hoặc theo chu kỳ kiểm soát nội bộ | Đối chiếu cấu hình runtime với chính sách, quyền truy cập, dependency, benchmark và tiến độ khắc phục |
-| Hằng năm hoặc theo chu kỳ đánh giá rủi ro | Rà soát lại chính sách, mục tiêu chi phí KDF, yêu cầu pháp lý/hợp đồng, kế hoạch phục hồi và phạm vi hỗ trợ thuật toán |
+| Continuous or daily | Verification error alerts, KDF latency, worker saturation, credential store errors, pepper access failures, and login abuse signals |
+| Monthly | Trends in legacy hashes, rehash errors, unusual shifts in algorithm distribution, alerts, and capacity |
+| Quarterly or per internal control cycle | Reconciling runtime configs against policy, access rights, dependencies, benchmarks, and remediation progress |
+| Annual or per risk assessment cycle | Re-evaluating policy, KDF cost targets, legal/contractual obligations, recovery plans, and algorithm support scope |
 
-Các mốc trên chỉ là ví dụ để thiết kế lịch. Chủ sở hữu hệ thống cần phê duyệt chu kỳ thực tế và rút ngắn khi mức rủi ro hoặc tốc độ thay đổi yêu cầu.
+These intervals are examples for scheduling. System owners must approve actual cadences and shorten them when risk levels or rates of change demand it.
 
-Ngoài lịch cố định, cần kích hoạt rà soát khi có một trong các sự kiện sau:
+Beyond fixed schedules, trigger a review when any of the following events occur:
 
-- Có lỗ hổng hoặc khuyến cáo bảo mật ảnh hưởng tới KDF, thư viện, runtime, hệ điều hành hoặc thành phần xác thực.
-- Thay đổi Argon2id, bcrypt, scrypt, PBKDF2, tham số chi phí, định dạng lưu hoặc phiên bản thư viện.
-- Thay đổi loại máy, CPU, bộ nhớ, container limit, concurrency, autoscaling hoặc nền tảng triển khai.
-- Tỷ lệ đăng nhập, độ trễ, hàng đợi KDF, lỗi OOM hoặc tỷ lệ bị rate limit thay đổi đáng kể.
-- Phát hiện rò rỉ password hash, pepper, token, session hoặc có sự cố credential.
-- Thay đổi chính sách mật khẩu, MFA, rate limit, yêu cầu khách hàng, tiêu chuẩn hoặc nghĩa vụ pháp lý.
-- Có thay đổi lớn về số người dùng, địa lý, mô hình đăng nhập hoặc tích hợp bên thứ ba.
+- Vulnerabilities or security advisories affect the KDF, library, runtime, OS, or auth components.
+- Changes to Argon2id, bcrypt, scrypt, PBKDF2, cost parameters, storage formats, or library versions.
+- Changes to machine types, CPU, memory, container limits, concurrency, autoscaling, or deployment platforms.
+- Significant shifts in login rates, latency, KDF queues, OOM errors, or rate-limit hit rates.
+- Detection of leaked password hashes, peppers, tokens, sessions, or credential incidents.
+- Changes to password policies, MFA, rate limits, customer requirements, standards, or legal obligations.
+- Major shifts in user counts, regions, login patterns, or third-party integrations.
 
-Một đợt rà soát ngoài lịch không cần đợi đến kỳ kế tiếp nếu sự kiện mới làm thay đổi đáng kể rủi ro.
+An out-of-cycle review must not wait until the next scheduled date if a new event significantly alters risk.
 
-## 2. Chuẩn bị phạm vi và nguồn dữ liệu
+## 2. Preparing Scope and Data Sources
 
-Trước khi bắt đầu, ghi rõ dịch vụ, môi trường, thời điểm đánh giá, phiên bản phần mềm, người tham gia và các hệ thống phụ thuộc. Xác định câu hỏi cần trả lời và bằng chứng nào có thể hỗ trợ kết luận.
+Before starting, specify the service, environment, review timestamp, software versions, participants, and dependent systems. Define the questions to answer and what evidence supports conclusions.
 
-Nguồn dữ liệu thường gồm:
+Common data sources include:
 
-- Chính sách password hashing, tiêu chuẩn nội bộ và hồ sơ phê duyệt tham số.
-- Cấu hình mong muốn trong repository/IaC và báo cáo cấu hình thực tế từ runtime.
-- Phiên bản thư viện, lockfile, SBOM, image/container và bản ghi triển khai.
-- Thống kê tổng hợp về thuật toán, phiên bản, tham số và số lượng hash legacy.
-- Kết quả benchmark KDF trên phần cứng đại diện và số liệu production đã loại dữ liệu nhạy cảm.
-- Metric về verify, rehash, CPU, memory, hàng đợi, rate limit, timeout và lỗi dependency.
-- Bằng chứng quyền truy cập database, secret manager, KMS/HSM và audit log đã làm sạch.
-- Báo cáo kiểm thử, sự cố trước đây, runbook và danh sách hành động còn mở.
+- Password hashing policy, internal standards, and parameter approval records.
+- Desired configurations in repositories/IaC and actual configuration reports from runtime.
+- Library versions, lockfiles, SBOMs, images/containers, and deployment records.
+- Aggregate statistics on algorithms, versions, parameters, and legacy hash counts.
+- KDF benchmark results on representative hardware and sanitized production metrics.
+- Metrics on verification, rehashing, CPU, memory, queues, rate limits, timeouts, and dependency errors.
+- Database, secrets manager, and KMS/HSM access permissions evidence and sanitized audit logs.
+- Test reports, past incidents, runbooks, and open action item lists.
 
-Không cần xuất password hash, salt, mật khẩu, pepper hoặc token thật để thực hiện rà soát. Dùng số liệu tổng hợp, báo cáo runtime an toàn và test fixture riêng. Nếu phải xem một bản ghi để điều tra lỗi cụ thể, dùng quy trình truy cập có kiểm soát và không đưa giá trị bí mật vào báo cáo.
+You do not need to export real password hashes, salts, passwords, peppers, or tokens to run a review. Use aggregate statistics, safe runtime reports, and dedicated test fixtures. If a specific record must be inspected to troubleshoot a bug, use controlled access procedures and omit secret values from reports.
 
-## 3. Rà soát thuật toán và tham số KDF
+## 3. Reviewing Algorithms and KDF Parameters
 
-Kiểm tra thuật toán được dùng cho mật khẩu mới và những thuật toán còn tồn tại trong dữ liệu cũ. Đánh giá cả tính phù hợp về bảo mật lẫn khả năng vận hành.
+Inspect the algorithms used for new passwords alongside those remaining in legacy data. Evaluate both security suitability and operational viability.
 
-| Thuật toán | Nội dung cần rà soát |
+| Algorithm | Items to review |
 |---|---|
-| Argon2id | Phiên bản, memory cost, time cost, parallelism, độ dài salt/digest và giới hạn bộ nhớ theo worker |
-| bcrypt | Prefix/phiên bản, cost factor, giới hạn độ dài đầu vào theo byte của thư viện và hành vi với chuỗi dài |
-| scrypt | `N`, `r`, `p`, memory requirement, giới hạn tài nguyên và định dạng lưu |
-| PBKDF2 | PRF, iteration count, salt, độ dài đầu ra và yêu cầu của môi trường tương thích hoặc module mật mã được phê duyệt |
+| Argon2id | Version, memory cost, time cost, parallelism, salt/digest lengths, and per-worker memory limits |
+| bcrypt | Prefix/version, cost factor, library byte-length input limit, and behavior on long strings |
+| scrypt | `N`, `r`, `p`, memory requirements, resource bounds, and storage format |
+| PBKDF2 | PRF, iteration count, salt, output length, and compatibility environment or approved crypto module requirements |
 
-Argon2id thường là lựa chọn ưu tiên cho triển khai mới khi môi trường và thư viện hỗ trợ phù hợp. bcrypt, scrypt hoặc PBKDF2 có thể vẫn cần thiết do tương thích, hệ thống cũ hoặc yêu cầu của môi trường triển khai. Quyết định giữ hoặc chuyển thuật toán phải được ghi rõ lý do, giới hạn và kế hoạch chuyển đổi.
+Argon2id is typically preferred for new deployments where well supported by the environment and libraries. bcrypt, scrypt, or PBKDF2 may remain necessary for compatibility, legacy systems, or deployment environment mandates. Decisions to keep or switch algorithms must document rationale, bounds, and transition plans.
 
-Không dựa vào tên thuật toán để kết luận cấu hình an toàn. Tham số phải được đối chiếu với giá trị ứng dụng thực sự truyền vào thư viện và với mục tiêu chi phí đã được phê duyệt. Xác minh các điểm sau:
+Do not conclude a configuration is safe from the algorithm name alone. Parameters must be checked against what the application actually passes to the library and against approved cost targets. Verify:
 
-- Tham số hiện hành có còn đáp ứng chính sách và hướng dẫn bảo mật đang áp dụng không?
-- Giá trị trong cấu hình mong muốn có khớp runtime ở mọi instance và vùng triển khai không?
-- Tham số có được lưu cùng hash để verify đúng cấu hình lúc tạo không?
-- Thư viện có thay đổi mặc định, cách diễn giải tham số hoặc giới hạn đầu vào sau lần nâng cấp gần nhất không?
-- Có hash dùng thuật toán hoặc tham số thấp hơn mà hệ thống vẫn cho phép xác minh không?
-- Có giới hạn trên để dữ liệu hash bị sửa không thể yêu cầu KDF tiêu thụ tài nguyên vô hạn không?
+- Do current parameters still satisfy active policies and security guidance?
+- Do desired configuration values match runtime across all instances and deployment regions?
+- Are parameters stored with the hash to verify using the creation-time configuration?
+- Did the library alter defaults, parameter interpretation, or input bounds after the last upgrade?
+- Are there hashes with weaker algorithms or parameters that the system still permits for verification?
+- Are upper bounds enforced so tampered hash records cannot force unbounded KDF resource usage?
 
-Nếu thay đổi tham số, thực hiện benchmark trên phần cứng đại diện, đo thời gian và bộ nhớ ở tải bình thường lẫn tải cao, sau đó đánh giá concurrency và năng lực worker. Mục tiêu là tăng chi phí chống đoán ngoại tuyến trong giới hạn vẫn phục vụ đăng nhập ổn định. Không tăng memory cost hoặc time cost chỉ dựa trên một con số tham khảo mà chưa đo trên môi trường thực tế.
+If changing parameters, benchmark on representative hardware, measure latency and memory under normal and peak load, and evaluate concurrency and worker capacity. The goal is raising offline guessing cost within limits that sustain stable logins. Never raise memory cost or time cost solely based on a reference number without measuring in a realistic environment.
 
-## 4. Rà soát salt, pepper và quản lý khóa
+## 4. Reviewing Salt, Pepper, and Key Management
 
-Salt cần được tạo ngẫu nhiên bằng nguồn ngẫu nhiên mật mã, riêng cho từng mật khẩu và được lưu cùng metadata hash. Trong kỳ rà soát, xác minh ứng dụng dùng API salt của thư viện đã chọn, định dạng hash giữ được salt và không có logic tự tạo salt bằng timestamp, ID người dùng hoặc PRNG không mật mã.
+Salts must be randomly generated using a cryptographic random source, unique per password, and stored with hash metadata. During review, verify the application uses the chosen library's salt API, the hash format preserves salts, and no custom logic builds salts from timestamps, user IDs, or non-cryptographic PRNGs.
 
-Nếu hệ thống dùng pepper, kiểm tra:
+If the system uses a pepper, check:
 
-- Pepper nằm ngoài kho password hash và được lưu trong secret manager, KMS hoặc HSM phù hợp.
-- Chỉ service/role cần thiết có quyền sử dụng pepper; quyền đọc hoặc thao tác khóa được rà soát định kỳ.
-- Không có pepper hoặc key material trong source code, image, biến log, dump database hay evidence bundle.
-- Có phiên bản hóa, audit trail, quy trình xoay vòng và cách xử lý hash gắn với pepper cũ.
-- Có phương án ứng phó khi KMS/HSM không khả dụng hoặc khóa bị nghi lộ.
+- Pepper resides outside the password hash store in a suitable secrets manager, KMS, or HSM.
+- Only required services/roles have permission to use the pepper; key read or usage permissions are reviewed periodically.
+- No peppers or key material appear in source code, images, log variables, database dumps, or evidence bundles.
+- Versioning, audit trails, rotation procedures, and handling of hashes tied to old peppers exist.
+- Contingency plans exist for KMS/HSM unavailability or suspected key compromise.
 
-Xoay vòng pepper cần kế hoạch tương thích với hash hiện có. Vì hệ thống không thể khôi phục mật khẩu rõ từ hash, việc chuyển pepper thường cần thực hiện khi người dùng đăng nhập thành công và có mật khẩu đầu vào, hoặc theo quy trình đặt lại mật khẩu. Không xóa pepper cũ trước khi xác định các bản ghi còn phụ thuộc nó và hoàn tất kế hoạch chuyển đổi.
+Pepper rotation requires a compatibility plan for existing hashes. Because the system cannot recover plaintext passwords from hashes, switching peppers usually requires waiting for successful user logins where the input password is available, or following a password reset workflow. Never delete an old pepper before identifying dependent records and completing the transition plan.
 
-## 5. Đánh giá định dạng lưu và thư viện
+## 5. Evaluating Storage Formats and Libraries
 
-Rà soát định dạng hash như một phần của khả năng duy trì lâu dài. Mỗi bản ghi cần chứa hoặc tham chiếu rõ thuật toán, phiên bản, tham số, salt và digest. Xác minh parser chỉ chấp nhận định dạng/thuật toán được hỗ trợ và kiểm tra tham số trong giới hạn chính sách trước khi chạy KDF.
+Review hash formats as part of long-term maintainability. Every record must contain or unambiguously reference the algorithm, version, parameters, salt, and digest. Verify the parser accepts only supported formats/algorithms and validates parameters within policy bounds before running the KDF.
 
-Các câu hỏi nên đặt ra:
+Questions to ask:
 
-- Có định dạng legacy nào không còn được duy trì hoặc có parser không còn được hỗ trợ?
-- Database có cột quá ngắn, collation hoặc tầng serialization có thể cắt cụt/biến đổi chuỗi hash không?
-- Có sự khác nhau giữa định dạng trong repository, runtime và dữ liệu thực tế không?
-- Phiên bản thư viện hiện tại có bản vá bảo mật và còn được nhà cung cấp duy trì không?
-- Dependency có nguồn phát hành tin cậy, lockfile và quy trình cập nhật rõ ràng không?
-- Nâng cấp thư viện có giữ khả năng verify các hash đã tạo trước đó không?
+- Are there legacy formats that are unmaintained or whose parsers are no longer supported?
+- Could short database columns, collations, or serialization layers truncate or alter hash strings?
+- Are there discrepancies between formats in repositories, runtime, and actual stored data?
+- Does the current library version have security patches and active vendor/maintainer support?
+- Do dependencies have trusted release sources, lockfiles, and clear update processes?
+- Do library upgrades preserve the ability to verify previously created hashes?
 
-Khi cập nhật thư viện, kiểm tra release note, advisory và thay đổi hành vi parser/verify. Chạy test vector tổng hợp cho mọi định dạng đang hỗ trợ. Nếu thư viện ngừng hỗ trợ một định dạng cũ, cần lập lộ trình migration hoặc reset password có thời hạn; không xóa hỗ trợ đột ngột khi vẫn còn tài khoản phụ thuộc.
+When updating libraries, review release notes, advisories, and parser/verify behavior changes. Run synthetic test vectors for every supported format. If a library drops support for a legacy format, establish a time-bounded migration or password reset roadmap; never abruptly delete support while accounts still depend on it.
 
-## 6. Rà soát hash legacy và tiến độ rehash
+## 6. Reviewing Legacy Hashes and Rehash Progress
 
-Hash legacy là các bản ghi dùng thuật toán, phiên bản hoặc tham số không còn là cấu hình mục tiêu. Lập báo cáo phân bố theo thuật toán và policy version để biết số lượng còn lại, tốc độ chuyển đổi và nhóm tài khoản chưa được nâng cấp.
+Legacy hashes are records using algorithms, versions, or parameters that are no longer the target configuration. Build distribution reports by algorithm and policy version to track remaining counts, conversion rates, and un-upgraded cohorts.
 
-Một quy trình nâng cấp điển hình:
+A typical upgrade flow:
 
-1. Khi đăng nhập, xác minh mật khẩu bằng định dạng cũ còn được hỗ trợ.
-2. Sau khi xác minh thành công, kiểm tra `needs_rehash` so với chính sách hiện hành.
-3. Nếu cần, tạo hash mới từ mật khẩu rõ vừa được người dùng nhập, dùng salt mới và tham số hiện hành.
-4. Cập nhật bản ghi có điều kiện để không ghi đè thay đổi mật khẩu xảy ra đồng thời.
-5. Ghi metric tổng hợp về kết quả rehash và cập nhật phân bố hash.
-6. Đặt mốc kết thúc hỗ trợ cho định dạng cũ và xác định cách xử lý tài khoản không hoạt động.
+1. At login, verify the password using a still-supported legacy format.
+2. After verification succeeds, check `needs_rehash` against current policy.
+3. If needed, compute a new hash from the freshly entered plaintext password with a fresh salt and current parameters.
+4. Update the record conditionally to avoid overwriting concurrent password changes.
+5. Emit aggregate metrics on rehash outcomes and update hash distributions.
+6. Set an end-of-support milestone for old formats and define inactive account handling.
 
-Không thể chuyển đổi trực tiếp hash cũ sang hash mới nếu không có mật khẩu gốc. Với tài khoản lâu không đăng nhập, đánh giá thời hạn tương thích và phương án yêu cầu đặt lại mật khẩu. Nếu thuật toán cũ quá yếu hoặc định dạng có lỗi nghiêm trọng, có thể cần biện pháp khẩn cấp thay vì tiếp tục chờ đăng nhập tự nhiên.
+Old hashes cannot be directly converted to new hashes without the original password. For accounts that have not logged in for a long time, evaluate compatibility windows and password reset triggers. If the legacy algorithm is too weak or its format has critical flaws, emergency action may be needed rather than waiting for natural logins.
 
-Theo dõi tối thiểu:
+Track at minimum:
 
-- Tổng số hash theo thuật toán và phiên bản chính sách.
-- Tỷ lệ hash legacy trên tổng số tài khoản có credential.
-- Số lượt rehash thành công, thất bại và bị bỏ qua.
-- Số tài khoản chưa hoạt động còn phụ thuộc định dạng cũ.
-- Thời gian dự kiến để hoàn tất migration theo tốc độ hiện tại.
+- Total hashes by algorithm and policy version.
+- Legacy hash share out of all accounts with credentials.
+- Successful, failed, and skipped rehash counts.
+- Inactive accounts still relying on legacy formats.
+- Estimated time to complete migration at current rates.
 
-Không dùng email, user ID, hash, salt hoặc token làm nhãn metric. Báo cáo theo nhóm và số liệu tổng hợp để tránh lộ dữ liệu cá nhân và cardinality quá cao.
+Never use email, user ID, hash, salt, or token as metric labels. Report by cohorts and aggregate counts to prevent personal data exposure and excessive cardinality.
 
-## 7. Rà soát hiệu năng và năng lực phục vụ
+## 7. Reviewing Performance and Serving Capacity
 
-Chi phí KDF phải đủ cao để làm chậm đoán mật khẩu ngoại tuyến nhưng không làm máy chủ cạn tài nguyên khi nhiều người đăng nhập đồng thời. Đánh giá cả thời gian thực thi và bộ nhớ, đặc biệt với Argon2id và scrypt.
+KDF cost must be high enough to slow offline password guessing without exhausting server resources under concurrent logins. Evaluate both execution time and memory, especially with Argon2id and scrypt.
 
-| Chỉ số | Câu hỏi rà soát |
+| Metric | Review question |
 |---|---|
-| Verify latency p50/p95/p99 | Độ trễ có nằm trong mục tiêu dịch vụ và có tăng sau thay đổi không? |
-| CPU và memory | Có worker nào bão hòa, swap hoặc OOM không? |
-| Số verify đồng thời | Concurrency có phù hợp memory cost và giới hạn worker không? |
-| Queue depth và timeout | Hàng đợi có tăng kéo dài hoặc làm người dùng không thể đăng nhập không? |
-| Rate limit decisions | Request bất thường có bị giới hạn trước khi chạy KDF không? |
-| Error rate | Có lỗi từ thư viện, kho hash, KMS/HSM hoặc cập nhật rehash không? |
+| Verify latency p50/p95/p99 | Is latency within service targets, and did it rise after changes? |
+| CPU and memory | Are any workers saturating, swapping, or hitting OOM? |
+| Concurrent verifications | Does concurrency fit memory cost and worker limits? |
+| Queue depth and timeouts | Are queues growing continuously or preventing users from logging in? |
+| Rate limit decisions | Are anomalous requests blocked before running the KDF? |
+| Error rate | Are errors coming from libraries, hash stores, KMS/HSM, or rehash updates? |
 
-Rà soát vị trí áp dụng rate limit và giới hạn tổng số phép verify đồng thời. Request bị chặn nên bị từ chối trước khi thực hiện phép băm tốn tài nguyên. Kiểm tra nhiều chiều theo tài khoản, nguồn gửi và toàn dịch vụ; chỉ giới hạn theo IP có thể không phát hiện tấn công phân tán, còn chỉ giới hạn theo tài khoản có thể bị lợi dụng để khóa tài khoản người khác.
+Review where rate limits and global concurrent verification caps sit. Blocked requests should be rejected before executing resource-heavy hashing. Inspect across multiple dimensions—account, source, and global service; IP-only limits miss distributed attacks, while account-only limits can be abused to lock out legitimate users.
 
-Nếu latency tăng, đối chiếu thời điểm thay đổi KDF, rollout, phần cứng, autoscaling, lưu lượng và dependency. Không tự ý giảm tham số KDF trong production chỉ để giảm tải. Nếu cần thay đổi khẩn cấp, ghi nhận rủi ro, phê duyệt, thời hạn và kế hoạch phục hồi tham số bảo vệ.
+If latency rises, correlate against KDF change timestamps, rollouts, hardware, autoscaling, traffic, and dependencies. Never unilaterally reduce KDF parameters in production merely to shed load. If an emergency change is needed, document risk, approvals, expiration, and a plan to restore protective parameters.
 
-## 8. Rà soát toàn bộ luồng xác thực
+## 8. Reviewing the End-to-End Authentication Flow
 
-Đánh giá password hashing trong bối cảnh ứng dụng sử dụng nó. Một KDF phù hợp không đủ nếu luồng đăng nhập có thể bị bỏ qua, rò rỉ thông tin hoặc cấp session không an toàn.
+Evaluate password hashing within the context of the application using it. A strong KDF is insufficient if the login flow can be bypassed, leaks info, or issues sessions insecurely.
 
-Kiểm tra các bước:
+Check these steps:
 
-- Đăng ký và đổi mật khẩu gọi đúng hàm tạo hash với cấu hình hiện hành.
-- Đăng nhập dùng hàm verify của thư viện; không so sánh hash tự xây dựng hoặc dùng mã hóa có thể đảo ngược.
-- Thông báo lỗi không tiết lộ tài khoản có tồn tại hay không.
-- Rate limit, MFA và cơ chế phát hiện bất thường hoạt động trên các endpoint đăng nhập, khôi phục và tích hợp liên quan.
-- Session ID được xoay sau xác thực hoặc nâng quyền; quy trình thu hồi session/token có thể được thực hiện khi credential bị lộ.
-- Quy trình reset password dùng token một lần, có thời hạn và không ghi token vào log.
-- Các endpoint phụ, API cũ, mobile API và luồng SSO không bỏ qua kiểm soát đã phê duyệt.
-- Log và telemetry không chứa mật khẩu, hash đầy đủ, pepper, cookie hoặc bearer token.
+- Registration and password change call the proper hash creation function with current configuration.
+- Login uses the library's verification function; no homegrown hash comparisons or reversible encryption.
+- Error messages never disclose whether an account exists.
+- Rate limits, MFA, and anomaly detection operate across login, recovery, and related integration endpoints.
+- Session IDs rotate upon authentication or privilege elevation; session/token revocation can execute when credentials are exposed.
+- Password reset uses single-use, time-bounded tokens and never logs tokens.
+- Secondary endpoints, legacy APIs, mobile APIs, and SSO flows do not bypass approved controls.
+- Logs and telemetry contain no passwords, full hashes, peppers, cookies, or bearer tokens.
 
-Thử nghiệm trên môi trường kiểm thử bằng tài khoản giả. Nếu phát hiện đường xác thực bỏ qua rate limit hoặc dùng một chính sách hash cũ ngoài dự kiến, ghi nhận như một phát hiện cần xử lý và xác định phạm vi tài khoản/endpoint bị ảnh hưởng.
+Test in a staging/test environment using dummy accounts. If an auth path bypasses rate limits or uses an unexpected legacy hash policy, log it as an actionable finding and scope affected accounts/endpoints.
 
-## 9. Rà soát quyền truy cập, giám sát và ứng phó sự cố
+## 9. Reviewing Access Rights, Monitoring, and Incident Response
 
-Kiểm tra ai có quyền đọc kho credential, thay đổi cấu hình KDF, truy cập pepper, triển khai dịch vụ và xuất audit log. Tách biệt quyền phát triển, phê duyệt, triển khai và quản trị dữ liệu nhạy cảm khi phù hợp. Xác nhận quyền tạm thời được thu hồi sau khi hoàn thành nhiệm vụ.
+Check who holds permissions to read credential stores, alter KDF configs, access peppers, deploy services, and export audit logs. Separate development, approval, deployment, and sensitive data administration roles as appropriate. Confirm temporary access is revoked once tasks finish.
 
-Đánh giá dashboard và cảnh báo có bao phủ các tín hiệu sau không:
+Evaluate whether dashboards and alerts cover these signals:
 
-- Tỷ lệ lỗi nội bộ khi verify tăng hoặc xuất hiện parse failure.
-- Độ trễ p95/p99, số verify đồng thời, hàng đợi và OOM của worker KDF.
-- Lỗi đọc/ghi kho hash và lỗi truy cập pepper/KMS/HSM.
-- Tỷ lệ rate limit, thất bại đăng nhập và hành vi credential stuffing bất thường.
-- Rehash thất bại hoặc tỷ lệ hash legacy không giảm theo kế hoạch.
-- Mất metric, exporter hoặc pipeline audit.
+- Spikes in internal verification errors or parse failures.
+- p95/p99 latency, concurrent verifications, queues, and KDF worker OOMs.
+- Hash store read/write failures and pepper/KMS/HSM access failures.
+- Rate-limit trigger rates, login failures, and anomalous credential stuffing behavior.
+- Rehash failures or legacy hash ratios stalling against plan.
+- Missing metrics, exporters, or audit pipelines.
 
-Kiểm tra runbook xử lý hash database bị lộ, pepper bị lộ, session/token bị đánh cắp, thư viện KDF có lỗ hổng và sự cố cạn tài nguyên. Diễn tập ít nhất các bước xác định phạm vi, thu hồi session/token, đổi hoặc đặt lại mật khẩu khi cần, bảo vệ evidence, thông báo người dùng và xác nhận hệ thống đã phục hồi.
+Inspect runbooks for compromised hash databases, exposed peppers, stolen sessions/tokens, vulnerable KDF libraries, and resource-exhaustion incidents. Rehearse at least scoping, revoking sessions/tokens, changing or resetting passwords when needed, preserving evidence, notifying users, and confirming system recovery.
 
-## 10. Quy trình thực hiện một kỳ rà soát
+## 10. Process for Executing a Review Cycle
 
-Một kỳ rà soát có thể triển khai theo trình tự sau:
+A review cycle can follow this sequence:
 
-1. **Mở kỳ rà soát:** xác định phạm vi, người chịu trách nhiệm, thời gian, trigger và yêu cầu cần đối chiếu.
-2. **Thu thập dữ liệu:** lấy policy, cấu hình runtime, dependency, metric, test report và audit evidence đã làm sạch.
-3. **Đối chiếu:** so sánh cấu hình thực tế với chính sách, kiểm tra thuật toán, tham số, salt/pepper, định dạng và phiên bản thư viện.
-4. **Đánh giá vận hành:** xem hiệu năng, concurrency, rate limit, lỗi xác minh, rehash và hash legacy.
-5. **Kiểm tra kiểm soát:** rà soát quyền, logging, cảnh báo, retention và runbook sự cố.
-6. **Phân loại phát hiện:** ghi mức độ, phạm vi, bằng chứng, tác động và nguyên nhân có thể.
-7. **Lập kế hoạch xử lý:** gán owner, deadline, biện pháp tạm thời, phương án rollout/rollback và tiêu chí đóng.
-8. **Phê duyệt và lưu hồ sơ:** người có thẩm quyền xác nhận kết quả, ngoại lệ và rủi ro chấp nhận.
-9. **Theo dõi đến khi đóng:** kiểm tra bằng chứng khắc phục, cập nhật trạng thái và đưa phát hiện tồn đọng sang kỳ kế tiếp.
+1. **Open review cycle:** define scope, owner, timeframe, triggers, and baseline requirements to audit against.
+2. **Collect data:** gather policies, runtime configs, dependencies, metrics, test reports, and sanitized audit evidence.
+3. **Reconcile:** compare actual configs against policy, verifying algorithms, parameters, salts/peppers, formats, and library versions.
+4. **Operational evaluation:** review performance, concurrency, rate limits, verify errors, rehashing, and legacy hashes.
+5. **Control check:** review permissions, logging, alerts, retention, and incident runbooks.
+6. **Classify findings:** record severity, scope, evidence, impact, and probable root causes.
+7. **Plan remediation:** assign owners, deadlines, interim mitigations, rollout/rollback plans, and closure criteria.
+8. **Approve and archive:** authorized owners sign off on findings, exceptions, and accepted risks.
+9. **Track to closure:** verify remediation evidence, update status, and carry over open findings to the next cycle.
 
-Không đánh dấu một phát hiện đã đóng chỉ vì pull request đã merge. Cần xác minh thay đổi đã triển khai đúng môi trường, cấu hình runtime đã khớp và kiểm thử sau triển khai đã đạt.
+Never mark a finding closed simply because a pull request merged. Verify the change deployed to the target environment, runtime configs match, and post-deployment tests passed.
 
-## 11. Mẫu biên bản rà soát
+## 11. Review Report Template
 
-Có thể dùng mẫu sau để lưu kết quả. Các trường trong ngoặc vuông phải được điền bằng dữ liệu thực tế đã xác minh.
+The following template can store review outcomes. Fields in brackets must be populated with verified real data.
 
 ```yaml
 review:
@@ -230,34 +230,34 @@ next_review:
   date_or_trigger: "[date or event]"
 ```
 
-Đây là mẫu hồ sơ, không phải kết quả rà soát đã thực hiện. Không điền giá trị suy đoán hoặc dùng ví dụ làm bằng chứng production. Tài liệu cần liên kết tới report, commit, deployment ID, dashboard và test run tương ứng; các tham chiếu phải cho phép người kiểm tra truy xuất đúng nguồn.
+This is a record template, not a completed review result. Do not fill in speculative values or treat example text as production evidence. Documents must link to corresponding reports, commits, deployment IDs, dashboards, and test runs; references must let auditors trace back to exact sources.
 
-## 12. Đánh giá và ưu tiên phát hiện
+## 12. Assessing and Prioritizing Findings
 
-Phân loại phát hiện theo tác động và khả năng khai thác, không chỉ theo số lượng lỗi. Một hash dùng thuật toán nhanh hoặc thiếu salt riêng có thể là rủi ro cao nếu kho credential có khả năng bị truy cập. Một cảnh báo latency nhỏ nhưng kéo dài có thể trở thành vấn đề sẵn sàng dịch vụ khi lưu lượng tăng.
+Classify findings by impact and exploitability, not just bug count. A fast hashing algorithm or missing per-record salt can be high risk if the credential store is potentially accessible. A small but persistent latency warning can escalate into an availability incident as traffic grows.
 
-| Mức độ | Ví dụ | Cách xử lý |
+| Severity | Examples | Handling |
 |---|---|---|
-| Critical | Pepper hoặc credential store bị lộ; thuật toán lưu mật khẩu không an toàn trên diện rộng; xác thực bị vô hiệu hóa | Kích hoạt quy trình sự cố, ngăn truy cập tiếp diễn và xử lý ngay theo kế hoạch ứng phó |
-| High | Tham số KDF thấp hơn chính sách, parser cho phép tham số không giới hạn, endpoint xác thực bỏ qua rate limit | Đặt thời hạn khắc phục ngắn, biện pháp tạm thời và xác minh sau triển khai |
-| Medium | Migration hash legacy chậm, alert thiếu một tín hiệu, quyền truy cập chưa được rà soát đầy đủ | Lập kế hoạch có owner/deadline và theo dõi tới kỳ tiếp theo |
-| Low | Tài liệu chưa cập nhật, metadata evidence thiếu trường không ảnh hưởng trực tiếp tới bảo vệ | Bổ sung trong chu kỳ quản lý tài liệu và kiểm soát |
+| Critical | Pepper or credential store exposed; insecure password storage algorithm broadly deployed; authentication bypassed | Trigger incident response, halt ongoing access, and remediate immediately per response plan |
+| High | KDF parameters below policy, parser permits unbounded parameters, auth endpoint bypasses rate limits | Set short remediation deadlines, interim mitigations, and post-deployment verification |
+| Medium | Slow legacy hash migration, alert missing a signal, access rights not fully reviewed | Plan with owner/deadline and track into the next cycle |
+| Low | Outdated docs, evidence metadata missing non-protective fields | Address within documentation and control maintenance cycles |
 
-Mức độ cụ thể phải theo quy trình phân loại rủi ro của tổ chức. Nếu chấp nhận ngoại lệ, ghi người phê duyệt, lý do, rủi ro còn lại, kiểm soát bù, thời hạn hết hiệu lực và điều kiện xem xét lại. Ngoại lệ không nên tự động kéo dài qua các kỳ rà soát.
+Specific severities must follow the organization's risk classification framework. If accepting an exception, record approver, rationale, residual risk, compensating controls, expiration date, and re-evaluation conditions. Exceptions must not automatically roll over across review cycles.
 
-## 13. Tiêu chí hoàn tất một kỳ rà soát
+## 13. Review Cycle Completion Criteria
 
-Một kỳ rà soát có thể được xem là hoàn tất khi:
+A review cycle is complete when:
 
-- Phạm vi, trigger, thời gian, owner và phiên bản chính sách được ghi rõ.
-- Thuật toán, phiên bản thư viện và tham số runtime đã được đối chiếu với chính sách.
-- Salt, pepper và quyền truy cập khóa được kiểm tra theo thiết kế thực tế.
-- Định dạng lưu, parser, giới hạn tham số và khả năng tương thích hash legacy được đánh giá.
-- Benchmark và số liệu production cho thấy KDF vẫn đáp ứng mục tiêu bảo mật và năng lực phục vụ.
-- Tiến độ rehash, lỗi verify, rate limit và các endpoint xác thực phụ đã được xem xét.
-- Logging, cảnh báo, retention, quyền truy cập và runbook sự cố đã được rà soát.
-- Mọi phát hiện có mức độ, evidence, owner, deadline và tiêu chí đóng.
-- Ngoại lệ được phê duyệt có thời hạn và kiểm soát bù phù hợp.
-- Kết quả được lưu trong kho evidence có kiểm soát và có lịch hoặc trigger cho kỳ tiếp theo.
+- Scope, triggers, timeframe, owner, and policy version are clearly recorded.
+- Algorithms, library versions, and runtime parameters have been reconciled against policy.
+- Salts, peppers, and key access permissions are inspected against actual design.
+- Storage formats, parsers, parameter bounds, and legacy hash compatibility are evaluated.
+- Benchmarks and production metrics show the KDF still meets security and serving-capacity goals.
+- Rehash progress, verification errors, rate limits, and secondary auth endpoints are reviewed.
+- Logging, alerting, retention, access rights, and incident runbooks are reviewed.
+- Every finding has severity, evidence, owner, deadline, and closure criteria.
+- Approved exceptions have expiration dates and appropriate compensating controls.
+- Results are archived in a controlled evidence repository with a scheduled date or trigger for the next cycle.
 
-Rà soát định kỳ biến chính sách password hashing thành một kiểm soát sống theo sự thay đổi của hệ thống. Khi kết quả được gắn với cấu hình runtime, số liệu vận hành và hành động có người chịu trách nhiệm, tổ chức có thể duy trì khả năng chống đoán mật khẩu ngoại tuyến mà vẫn bảo đảm luồng đăng nhập hoạt động ổn định.
+Periodic reviews turn password hashing policy into a living control aligned with system evolution. When outcomes tie directly to runtime configs, operational metrics, and owned actions, organizations maintain offline password-guessing resistance while keeping login flows reliable.

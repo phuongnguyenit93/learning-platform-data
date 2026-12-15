@@ -1,132 +1,132 @@
-# Audit record retention — Đặc tả lưu giữ và hết hạn bản ghi audit
+# Audit record retention — Audit record retention and expiration specification
 
-## 1. Mục tiêu và phạm vi
+## 1. Purpose and scope
 
-Audit record retention là chính sách và cơ chế xác định bản ghi audit được giữ để làm gì, trong bao lâu, ở đâu, ai được sử dụng và khi nào phải kết thúc khả năng truy cập hoặc phục hồi theo phạm vi đã cam kết.
+Audit record retention consists of policies and mechanisms defining why audit records are kept, for how long, where they reside, who may use them, and when access or recoverability must terminate within committed scope.
 
-“Lưu log 90 ngày” chưa đủ để triển khai hoặc nghiệm thu. Cần biết 90 ngày tính từ mốc nào, áp dụng cho loại sự kiện nào, có bao gồm chỉ mục, bản sao, backup, dữ liệu xuất và hồ sơ tạm giữ hay không.
+"Retain logs for 90 days" is insufficient for implementation or acceptance. You must know from which milestone the 90 days start, which event types it covers, and whether it includes indexes, copies, backups, exports, and hold records.
 
-Trong chương **Logging và audit** của module `SECURITY_SECURITY_DESIGN_SECURITY_REQUIREMENTS`, bài học chuyển mục tiêu an toàn thông tin và mô hình đe dọa thành yêu cầu lưu giữ cụ thể, đo được và có thể kiểm chứng. Nội dung kết nối chính sách dữ liệu với xác thực, phân quyền truy vấn, logging, kiến trúc lưu trữ và phục hồi.
+In the **Logging and Auditing** chapter of the `SECURITY_SECURITY_DESIGN_SECURITY_REQUIREMENTS` module, this lesson turns information security goals and threat models into concrete, measurable, and verifiable retention requirements. Content connects data policies with authentication, query authorization, logging, storage architecture, and recovery.
 
-Các thời hạn, schema và quy trình bên dưới là **thiết kế minh họa**, không phải một thời hạn áp dụng chung cho mọi tổ chức. Nhóm triển khai phải chọn chính sách phù hợp với mục đích, rủi ro và các nghĩa vụ đã được xác định riêng.
+The durations, schemas, and workflows below are **illustrative designs**, not universal durations applicable to every organization. Implementation teams must select policies aligned with their purpose, risks, and independently determined obligations.
 
-## 2. Tình huống xuyên suốt và mô hình đe dọa
+## 2. Running scenario and threat model
 
-Một nền tảng học tập phục vụ nhiều tổ chức, mỗi tổ chức là một `tenant`. Hệ thống ghi thất bại xác thực, thay đổi quyền, truy cập bản xuất và hoạt động quản trị kho audit.
+A learning platform serves multiple organizations, where each organization is a `tenant`. The system logs authentication failures, privilege changes, export accesses, and audit-store administration.
 
-Sự kiện đi qua buffer, hàng đợi, collector, kho nóng, kho lưu trữ, chỉ mục tìm kiếm và backup. Nhân viên điều tra có thể xuất một tập sự kiện phục vụ một vụ việc nội bộ.
+Events pass through buffers, queues, collectors, hot stores, archives, search indexes, and backups. Investigators may export event subsets for internal cases.
 
-Nhóm cần vừa giữ đủ bằng chứng, vừa tránh để dữ liệu nhạy cảm tồn tại không có mục đích hoặc quyền kiểm soát.
+The team must balance retaining sufficient evidence against preventing sensitive data from persisting without purpose or access controls.
 
-| Mã rủi ro | Tình huống | Hệ quả |
+| Risk ID | Situation | Consequence |
 | --- | --- | --- |
-| R-01 | Xóa quá sớm, sai lớp hoặc sai mốc tính | Mất bằng chứng trước khi hết thời hạn cần thiết |
-| R-02 | Giữ vô hạn hoặc gia hạn ngầm qua sao chép, replay | Tăng dữ liệu phơi lộ và phạm vi điều tra không cần thiết |
-| R-03 | Xóa ở kho chính nhưng còn trong chỉ mục, backup, export | Cam kết hết hạn không đúng với thực tế |
-| R-04 | Người có quyền dữ liệu tự đổi chính sách hoặc xóa dấu vết | Che giấu hành vi và phá tính toàn vẹn |
-| R-05 | Hold phục vụ điều tra bị bỏ qua hoặc giữ quá rộng, quá lâu | Mất bằng chứng hoặc lưu vượt mục đích |
-| R-06 | Restore snapshot làm dữ liệu đã hết hạn truy cập lại được | Tái xuất hiện dữ liệu và quyền truy vấn cũ |
-| R-07 | Đồng hồ, timestamp hoặc sự kiện đến trễ bị dùng sai | Gia hạn hoặc xóa sai thời điểm |
-| R-08 | Lỗi job hết hạn, đầy kho hoặc mất ledger không được phát hiện | Xóa không hoàn tất hoặc suy giảm logging |
-| R-09 | Giữ event nhưng xóa mất policy, role hoặc khóa cần thiết để diễn giải | Bằng chứng không còn đọc hoặc hiểu được |
+| R-01 | Deleting too early, on wrong tier, or from wrong anchor | Evidence lost before required retention ends |
+| R-02 | Infinite retention or implicit extension via copies and replays | Increases exposed data and unnecessary investigative scope |
+| R-03 | Deleted from primary store while remaining in indexes, backups, exports | Expiration commitments violated in practice |
+| R-04 | Data-privileged users alter policies or erase traces | Conceals actions and breaks integrity |
+| R-05 | Investigative holds ignored, over-scoped, or kept too long | Evidence loss or retention beyond purpose |
+| R-06 | Snapshot restores resurrect expired data into queryable state | Reappearance of stale data and old query permissions |
+| R-07 | Clocks, timestamps, or late events handled wrongly | Premature deletion or improper extension |
+| R-08 | Undetected expiration job failures, full stores, or lost ledgers | Incomplete deletion or logging degradation |
+| R-09 | Events kept while deleting policies, roles, or keys needed for interpretation | Evidence becomes unreadable or unintelligible |
 
-Một bản ghi được giữ lâu không tự trở thành bằng chứng đáng tin. Chất lượng nguồn, tính toàn vẹn, ngữ nghĩa và khả năng giải thích vẫn cần được bảo vệ.
+Long-retained records do not automatically become trustworthy evidence. Source quality, integrity, semantics, and interpretability still require protection.
 
-## 3. Phân biệt các khái niệm dễ bị gộp
+## 3. Distinguishing commonly conflated concepts
 
-| Khái niệm | Câu hỏi chính | Ví dụ |
+| Concept | Core question | Example |
 | --- | --- | --- |
-| Retention | Bao lâu dữ liệu phải hoặc được giữ theo chính sách? | Giữ sự kiện thay đổi quyền trong một cửa sổ xác định |
-| Khả năng tra cứu | Bao lâu có thể tìm và đọc theo cam kết? | Dữ liệu cũ cần thời gian nạp từ archive |
-| Tiering | Dữ liệu nằm ở lớp lưu trữ nào? | Chuyển từ kho nóng sang archive |
-| Backup | Bản sao nào dùng để khôi phục? | Snapshot kho audit theo lịch |
-| Hold | Tập dữ liệu nào đang bị tạm ngừng xóa theo quyết định có thẩm quyền? | Giữ sự kiện liên quan một vụ việc nội bộ |
-| Xóa logic | Dữ liệu không còn hiện trong luồng truy vấn bình thường? | Gắn trạng thái hết hạn hoặc xóa tài liệu khỏi chỉ mục |
-| Kết thúc khả năng phục hồi | Còn bản sao hoặc khóa nào cho phép khôi phục dữ liệu trong phạm vi? | Snapshot chứa dữ liệu đã hết hạn được xử lý hết vòng đời |
-| RPO/RTO | Phục hồi mất tối đa bao nhiêu dữ liệu và mất bao lâu? | Mục tiêu vận hành khi kho gặp sự cố |
+| Retention | How long must or may data be kept per policy? | Retaining privilege-change events for a defined window |
+| Queryability | How quickly can records be searched and read per commitment? | Older data requires hydration time from archive |
+| Tiering | Which storage tier holds the data? | Moving from hot store to archive |
+| Backup | Which copies exist for disaster recovery? | Scheduled audit-store snapshots |
+| Hold | Which dataset has deletion suspended by authoritative decision? | Preserving events linked to an internal case |
+| Logical deletion | Data no longer appears in routine query flows? | Marking expired status or removing docs from search indexes |
+| End of recoverability | Do any copies or keys still permit restoring scoped data? | Snapshots holding expired data finish their lifecycle |
+| RPO/RTO | Maximum acceptable data loss and recovery time? | Operational targets when stores fail |
 
-Kho nóng 14 ngày và tổng thời hạn 90 ngày không có nghĩa giữ 104 ngày. Mười bốn ngày đầu là một phần của tổng cửa sổ 90 ngày.
+14 days in hot storage plus 90 days total retention does not mean keeping 104 days. The first 14 days are part of the 90-day total window.
 
-Backup không tự là kho audit có thể tra cứu. Nếu mục tiêu cần trả lời truy vấn trong một thời gian cụ thể, phải kiểm thử đường truy vấn hoặc nạp archive, không chỉ chứng minh snapshot tồn tại.
+Backups are not automatically queryable audit stores. If objectives require answering queries within a set time, test query or archive-hydration paths rather than merely proving snapshots exist.
 
-Xóa khỏi chỉ mục không chứng minh dữ liệu nguồn, phiên bản cũ và backup đã hết khả năng phục hồi.
+Deleting from indexes does not prove source data, old versions, and backups are no longer recoverable.
 
-## 4. Định nghĩa chính sách theo lớp dữ liệu
+## 4. Defining policies by data class
 
-### 4.1. Ma trận lưu giữ minh họa
+### 4.1. Illustrative retention matrix
 
-Đối với luồng thông thường không có hold, nền tảng chọn:
+For normal flows without active holds, the platform selects:
 
-| Lớp | Mục đích | Thời hạn cơ sở | Kho nóng | Hành vi sau đủ điều kiện xóa |
+| Class | Purpose | Base duration | Hot tier | Post-eligibility deletion behavior |
 | --- | --- | --- | --- | --- |
-| AUTH_FAILURE | Phân tích thất bại xác thực | 30 ngày | 7 ngày đầu | Ngừng truy vấn thường và xóa bản hoạt động theo deadline |
-| PRIVILEGE_CHANGE | Điều tra thay đổi quyền | 90 ngày | 14 ngày đầu | Xử lý hết hạn cùng các tham chiếu lịch sử cần thiết |
-| SENSITIVE_EXPORT_ACCESS | Truy vết truy cập bản xuất | 90 ngày | 14 ngày đầu | Xử lý hết hạn theo cùng phạm vi bản sao |
-| OPERATIONAL_DIAGNOSTIC | Chẩn đoán bổ trợ đã làm sạch | 7 ngày | Theo thiết kế | Không dùng nhãn audit để giữ debug vô hạn |
-| RETENTION_EXECUTION_EVIDENCE | Chứng minh job vòng đời và quyết định quản trị | 180 ngày | Theo nhu cầu tra cứu | Giữ metadata tối thiểu, không giữ lại payload nguồn |
+| AUTH_FAILURE | Analyzing authentication failures | 30 days | First 7 days | Stop normal queries and delete active copies by deadline |
+| PRIVILEGE_CHANGE | Investigating privilege changes | 90 days | First 14 days | Expire alongside required historical references |
+| SENSITIVE_EXPORT_ACCESS | Tracing export accesses | 90 days | First 14 days | Expire across matching copy scope |
+| OPERATIONAL_DIAGNOSTIC | Sanitized supplemental diagnostics | 7 days | Per design | Never use audit labels to keep debug logs indefinitely |
+| RETENTION_EXECUTION_EVIDENCE | Proving lifecycle jobs and admin decisions | 180 days | Per query needs | Retain minimal metadata without retaining source payloads |
 
-Trong ví dụ, “ngày” là **24 giờ**, tính theo mốc UTC đã xác định. Không đổi tùy ý thành tháng lịch hoặc theo múi giờ của người truy vấn.
+In the example, a "day" equals **24 hours**, measured in defined UTC. Never switch arbitrarily to calendar months or the querying user's local timezone.
 
-Ma trận cần có owner, phiên bản, tập tenant áp dụng, mục đích, mức dữ liệu và quyền phê duyệt thay đổi. Đây không chỉ là cấu hình TTL của một bảng.
+Matrices require owners, versions, applicable tenant sets, purposes, data levels, and change-approval authorities. This is far more than a single table's TTL setting.
 
-### 4.2. Đủ bằng chứng không đồng nghĩa giữ mọi dữ liệu
+### 4.2. Sufficient evidence does not mean keeping all data
 
-Mật khẩu, token, cookie, nội dung xác thực và payload nhạy cảm không cần thiết phải bị loại trước khi vào audit. Một lịch giữ ngắn không làm việc ghi bí mật trở nên phù hợp.
+Passwords, tokens, cookies, auth contents, and unnecessary sensitive payloads must be stripped before entering audits. A short retention period does not make logging secrets acceptable.
 
-Phân loại theo nội dung và mục đích, không chỉ theo tên index. Trộn debug và audit trong cùng một đối tượng có thể khiến dữ liệu chẩn đoán bị giữ theo thời hạn dài hơn dự kiến.
+Classify by content and purpose, not solely index name. Mixing debug and audit records in one object can keep diagnostics longer than intended.
 
-Aggregate hoặc tham chiếu giả danh cũng cần lớp và mục đích riêng. Xóa event gốc không tự làm dữ liệu dẫn xuất thành ẩn danh.
+Aggregates or pseudonymous references also need dedicated classes and purposes. Deleting raw events does not automatically make derived data anonymous.
 
-### 4.3. Không để client tự chọn thời hạn
+### 4.3. Do not let clients choose retention periods
 
-Tenant hoặc client có thể gửi loại sự kiện gợi ý, nhưng nguồn tin cậy phải gán retention_class và policy_version theo hợp đồng.
+Tenants or clients may send suggested event types, yet trusted sources must assign `retention_class` and `policy_version` per contract.
 
-Không cho người gửi chọn thời hạn rất ngắn để xóa dấu vết, chọn lớp vô hạn để làm đầy kho hoặc tự gắn cờ hold. Các đề nghị cấu hình cần đi qua quyền quản trị và quy trình được xác định.
+Never let senders pick ultra-short durations to erase traces, infinite classes to fill stores, or self-apply hold flags. Configuration requests must go through administrative permissions and defined workflows.
 
-## 5. Mốc tính thời hạn, dữ liệu đến trễ và phiên bản
+## 5. Anchors, late-arriving data, and versions
 
-### 5.1. Chọn anchor có thẩm quyền
+### 5.1. Selecting an authoritative anchor
 
-Thiết kế ví dụ dùng `first_accepted_at`: thời điểm collector có thẩm quyền lần đầu chấp nhận sự kiện vào pipeline audit của hệ thống.
+The illustrative design uses `first_accepted_at`: when an authoritative collector first accepted the event into the system's audit pipeline.
 
 ```text
 base_expires_at = first_accepted_at + duration(retention_class, policy_version)
 ```
 
-Mốc này khác `occurred_at`, là thời gian phát sinh được nguồn ghi. Hệ thống phải công bố lựa chọn đó để không hứa một cửa sổ lịch sử theo event time trong khi thực tế tính từ thời gian tiếp nhận.
+This anchor differs from `occurred_at`, which is the source-recorded occurrence time. Systems must disclose that choice so they do not promise an event-time history window while actually expiring by ingestion time.
 
-Các hệ thống khác có thể chọn mốc khác, nhưng phải chỉ rõ nguồn, độ tin cậy và cách xử lý bất thường. Không sử dụng timestamp client chưa xác minh để quyết định xóa.
+Other systems may select different anchors, provided provenance, trust levels, and anomaly handling are clear. Never use unverified client timestamps to drive deletion.
 
-### 5.2. Replay và sao chép không khởi động lại đồng hồ
+### 5.2. Replays and copies must not reset the clock
 
-Cùng một sự kiện truyền lại giữ event_id và mốc first_accepted_at gốc. Chuyển tier, lập lại chỉ mục, restore hoặc copy không tự làm thời hạn bắt đầu lại.
+Retransmitting the same event preserves `event_id` and original `first_accepted_at`. Tier transitions, reindexing, restores, or copies must never restart retention timers.
 
-Nguồn và collector cần cơ chế xác định sự kiện trùng, cùng provenance phù hợp. Không tin một header “original timestamp” do bất kỳ client nào gửi.
+Sources and collectors need duplicate-identification mechanisms and proper provenance. Never trust an "original timestamp" header sent by arbitrary clients.
 
-Dữ liệu nhập lịch sử hoặc di chuyển từ hệ thống khác cần quy tắc migration được phê duyệt: mốc nào được tin, chính sách nào áp dụng và phần không xác định xử lý ra sao. Không mặc định cấp thêm trọn một cửa sổ mới cho mọi dữ liệu cũ.
+Imported historical data or migrations from other systems need approved migration rules: which timestamps are trusted, which policies apply, and how indeterminate records are handled. Never automatically grant a fresh full window to all legacy data.
 
-### 5.3. Thời gian bất thường
+### 5.3. Anomalous timestamps
 
-Sự kiện đến muộn, timestamp tương lai hoặc đồng hồ lệch cần được phát hiện. Nếu không đủ thông tin phân loại, giữ ở phạm vi hạn chế và xử lý theo quy tắc có deadline, không đoán mốc rồi xóa hoặc giữ vô hạn.
+Late events, future timestamps, or skewed clocks must be detected. If classification info is insufficient, hold in restricted scope and handle under deadline-bound rules rather than guessing anchors to delete or retain forever.
 
-Lựa chọn first_accepted_at cũng không làm mất nhu cầu quản lý đồng hồ collector. Độ chính xác thời gian và cách ứng phó khi không đạt phải nằm trong đặc tả.
+Choosing `first_accepted_at` also does not eliminate managing collector clocks. Time accuracy and failure responses must appear in specifications.
 
-### 5.4. Khi chính sách thay đổi
+### 5.4. When policies change
 
-Ví dụ giảm thời hạn PRIVILEGE_CHANGE từ 90 xuống 60 ngày cần quyết định rõ:
+For example, reducing `PRIVILEGE_CHANGE` from 90 to 60 days requires explicit decisions on:
 
-- Chỉ áp dụng cho sự kiện mới hay cả dữ liệu hiện có.
-- Dữ liệu nào đang chịu hold hoặc ràng buộc lưu trữ không thể rút ngắn.
-- Deadline xử lý tập vừa đủ điều kiện xóa.
-- Quyền phê duyệt, đánh giá ảnh hưởng và bằng chứng triển khai.
+- Applying only to new events or existing data as well.
+- Which data is under holds or storage locks preventing shortening.
+- Deadlines for processing newly eligible sets.
+- Approval authority, impact review, and rollout evidence.
 
-Tăng thời hạn cũng là thay đổi mục đích và phạm vi lưu dữ liệu cần xem xét, không phải thao tác vận hành tùy ý để tránh việc dữ liệu sắp hết hạn.
+Extending retention is also a change in data-storage purpose and scope needing review, not an arbitrary operational tweak to stop records from expiring.
 
-Mỗi lần tính lại expiry cần giữ policy_version và nguồn quyết định. Không ghi đè âm thầm khiến không giải thích được vì sao hai bản ghi cùng loại có thời hạn khác nhau.
+Every expiration recalculation must keep `policy_version` and decision provenance. Never silently overwrite so investigators cannot explain why two identical-type records expired differently.
 
-## 6. Mô hình vòng đời và hồ sơ dữ liệu
+## 6. Lifecycle model and data records
 
-### 6.1. Schema metadata minh họa
+### 6.1. Illustrative metadata schema
 
 ```json
 {
@@ -145,161 +145,161 @@ Mỗi lần tính lại expiry cần giữ policy_version và nguồn quyết đ
 }
 ```
 
-Trong ví dụ này, base_expires_at được tính theo 90 lần 24 giờ từ first_accepted_at. Giá trị metadata không tự chứng minh mọi bản sao đã dùng đúng chính sách.
+In this example, `base_expires_at` is computed as 90 times 24 hours from `first_accepted_at`. Metadata values alone do not prove all copies applied the right policy.
 
-### 6.2. Trạng thái cần có ý nghĩa rõ
+### 6.2. States must have unambiguous semantics
 
 ```mermaid
 stateDiagram-v2
     [*] --> RETAINED
-    RETAINED --> ELIGIBLE: Hết thời hạn cơ sở
-    ELIGIBLE --> HELD: Hold được áp dụng có thẩm quyền
-    HELD --> ELIGIBLE: Release và đánh giá lại
-    ELIGIBLE --> DELETE_AUTHORIZED: Đủ điều kiện và kiểm soát cạnh tranh
-    DELETE_AUTHORIZED --> ACTIVE_COPIES_REMOVED: Xác nhận phạm vi bản hoạt động
-    ACTIVE_COPIES_REMOVED --> RESIDUAL_COPIES_PENDING: Còn bản sao phục hồi theo chính sách
-    RESIDUAL_COPIES_PENDING --> DISPOSITION_COMPLETED: Đủ bằng chứng kết thúc phạm vi
+    RETAINED --> ELIGIBLE: Base retention ends
+    ELIGIBLE --> HELD: Authoritative hold applied
+    HELD --> ELIGIBLE: Released and re-evaluated
+    ELIGIBLE --> DELETE_AUTHORIZED: Eligible and concurrency-checked
+    DELETE_AUTHORIZED --> ACTIVE_COPIES_REMOVED: Active copy scope confirmed
+    ACTIVE_COPIES_REMOVED --> RESIDUAL_COPIES_PENDING: Recovery copies remain per policy
+    RESIDUAL_COPIES_PENDING --> DISPOSITION_COMPLETED: Sufficient evidence scope ended
 ```
 
-Sơ đồ giản lược đường thông thường. Hold cũng có thể được đặt trước khi hết hạn; trạng thái hold nên được quản lý riêng với trạng thái tier và thực thi xóa.
+This diagram simplifies the normal path. Holds may also be placed prior to expiration; hold states should be managed separately from tier and deletion execution states.
 
-Lỗi hoặc kết quả chưa biết phải được biểu diễn riêng trong triển khai. Không ép một lời gọi xóa timeout thành `DISPOSITION_COMPLETED`.
+Errors or indeterminate outcomes must be represented explicitly in implementations. Never force a timed-out delete call into `DISPOSITION_COMPLETED`.
 
-### 6.3. Hết hạn không đồng nghĩa phải xóa ngay trong cùng giây
+### 6.3. Expiration does not mean instant same-second deletion
 
-Trong ví dụ, sau khi đủ điều kiện và không có hold, bản hoạt động phải ngừng xuất hiện trong truy vấn thường và hoàn tất xử lý xóa trong **24 giờ**.
+In the example, once eligible and unheld, active copies must stop appearing in routine queries and finish deletion within **24 hours**.
 
-Deadline này áp dụng cho phạm vi đã liệt kê như kho hoạt động, replica truy vấn, chỉ mục và cache. Backup có vòng đời riêng, được mô tả rõ ở phần sau.
+This deadline applies to listed scopes such as active stores, query replicas, indexes, and caches. Backups follow a separate lifecycle described below.
 
-Nếu cần khả năng truy cập trong toàn bộ thời hạn, phải bảo đảm dữ liệu không bị xóa sớm do tiering, compaction hoặc cấu hình storage.
+If queryability is required across the full retention period, ensure data is not prematurely purged by tiering, compaction, or storage configs.
 
-## 7. Bản đồ các bản sao phải quản lý
+## 7. Mapping copies that must be managed
 
-### 7.1. Không chỉ kho chính
+### 7.1. Beyond the primary store
 
-| Vị trí | Điểm cần kiểm soát |
+| Location | Points to control |
 | --- | --- |
-| Buffer và hàng đợi | Dữ liệu đã làm sạch, tuổi tối đa, retry và quá tải |
-| Kho nóng và archive | Expiry, quyền đọc, tiering và đối tượng bị trộn lớp |
-| Replica và vùng dự phòng | Đồng bộ hết hạn, lag và quyền truy cập |
-| Chỉ mục tìm kiếm | Event đã hết hạn không còn hiện trong kết quả hoặc bản cache |
-| Object version và thùng rác storage | Phiên bản cũ, delete marker và thời gian khôi phục |
-| Backup, snapshot | Thời hạn bản sao, copy dẫn xuất và điều kiện restore |
-| Message cách ly | Không trở thành kho audit bỏ quên |
-| File export và công cụ điều tra | Owner, scope, expiry, quyền người nhận |
-| Bản sao tại hệ thống tích hợp | Hợp đồng vòng đời và bằng chứng trong phạm vi kiểm soát |
+| Buffers and queues | Sanitized data, max age, retries, and overload |
+| Hot stores and archives | Expiry, read rights, tiering, and mixed-class objects |
+| Replicas and failover regions | Expiration sync, lag, and access rights |
+| Search indexes | Expired events no longer appear in results or caches |
+| Object versions and storage trash | Old versions, delete markers, and restore windows |
+| Backups, snapshots | Copy lifetimes, derived copies, and restore conditions |
+| Quarantined messages | Must not become forgotten audit stores |
+| Export files and investigation tools | Owners, scope, expiry, recipient permissions |
+| Copies in integrated systems | Lifecycle contracts and evidence within control scope |
 
-Nếu dữ liệu đã được xuất tới một nơi ngoài khả năng quản lý, không tuyên bố đã xóa ở đó chỉ vì xóa bản gốc. Cần xác định trách nhiệm, phạm vi xác minh và giới hạn kết luận.
+If data was exported beyond manageable boundaries, never claim deletion there simply because the primary was deleted. Define responsibilities, verification scope, and conclusion limits.
 
-### 7.2. Phân vùng phù hợp với expiry và hold
+### 7.2. Partitioning aligned with expiry and holds
 
-Gộp nhiều tenant, lớp và ngày hết hạn vào cùng một object có thể làm khó xóa đúng hạn. Nếu xóa toàn object, một số dữ liệu mất sớm; nếu giữ theo ngày muộn nhất, dữ liệu khác bị giữ quá lâu.
+Mixing multiple tenants, classes, and expiration dates into one object hinders timely deletion. Deleting the whole object drops some data early; retaining until the latest date keeps other data too long.
 
-Thiết kế nên chọn đơn vị lưu trữ và phân vùng cho phép đáp ứng chính sách, chẳng hạn gom theo scope, lớp và nhóm expiry phù hợp. Đây là quyết định kiến trúc cần đo bằng tải và kích thước thực tế.
+Designs should choose storage units and partitions supporting policy compliance—such as grouping by scope, class, and expiration buckets. Measure this architectural choice against real load and object sizes.
 
-Tạm giữ một vài record không nên tự biến thành hold vô hạn cho cả kho. Nếu granularity storage buộc giữ rộng hơn, phải thể hiện phần giữ thêm, đánh giá và xử lý có thời hạn.
+Holding a few records must not turn into infinite holds for the entire store. If storage granularity forces broader retention, document the excess held, review it, and dispose within bounded time.
 
-### 7.3. Dữ liệu tham chiếu cần còn giải thích được
+### 7.3. Reference data must stay interpretable
 
-Event thay đổi quyền có thể tham chiếu role_version, policy_version hoặc manifest. Lịch giữ cần duy trì khả năng giải thích trong thời gian các event liên quan còn cần dùng.
+Privilege-change events may reference `role_version`, `policy_version`, or manifests. Retention schedules must preserve interpretability while related events remain needed.
 
-Không mặc định giữ mọi bảng tham chiếu vĩnh viễn. Cần nhóm phụ thuộc, quy tắc hết hạn và bằng chứng không còn phụ thuộc đang được giữ hoặc hold.
+Never retain all reference tables forever by default. Group dependencies with expiration rules and evidence confirming no retained or held records still depend on them.
 
-Fingerprint không thay nội dung định nghĩa. Khóa giải mã cần thiết để đọc archive và vật liệu kiểm chứng phù hợp cũng có vòng đời riêng, theo quyền và mục đích đã xác định.
+Fingerprints do not replace definition contents. Decryption keys needed for reading archives and relevant verification materials also have dedicated lifecycles per defined permissions and purposes.
 
-## 8. Hold phục vụ điều tra và cạnh tranh với lệnh xóa
+## 8. Investigative holds and races with deletion commands
 
-### 8.1. Hold là một quyết định có phạm vi
+### 8.1. A hold is a scoped decision
 
-Trong bài, hold là tạm giữ phục vụ điều tra hoặc mục đích nội bộ đã được tổ chức xác định. Hồ sơ cần có:
+Here, a hold preserves data for investigations or defined internal purposes. Records require:
 
-- Hold_ref và hồ sơ vụ việc tham chiếu.
-- Người đề nghị, người có thẩm quyền quyết định và principal thực thi.
-- Scope tenant, loại dữ liệu, khoảng thời gian và cách chọn record.
-- Thời điểm yêu cầu, thời điểm xác nhận được bảo vệ và phần chưa bao phủ.
-- Mục đích, người chịu trách nhiệm và lịch rà soát.
-- Điều kiện release và bằng chứng kết thúc.
+- `hold_ref` and referenced case file.
+- Requester, authoritative decision-maker, and executing principal.
+- Tenant scope, data classes, time range, and record selection criteria.
+- Request time, protection-confirmed time, and uncovered portions.
+- Purpose, owner, and review schedule.
+- Release conditions and closure evidence.
 
-Không ghi toàn bộ nội dung vụ việc hoặc danh sách dữ liệu nhạy cảm vào log quản trị nếu chỉ cần tham chiếu.
+Never log full case details or sensitive data lists into admin logs when references suffice.
 
-### 8.2. Hold không tự mở quyền đọc
+### 8.2. Holds do not grant read permissions
 
-Tạm giữ ngăn xử lý xóa trong phạm vi được xác nhận. Nó không cấp cho người đề nghị quyền xem mọi dữ liệu, không mở lại truy vấn thường của event đã hết hạn và không tự gia hạn một bản export bên ngoài phạm vi.
+Holds block deletion within confirmed scope. They do not grant requesters rights to read everything, reopen expired events to routine queries, or extend out-of-scope exports.
 
-Trong ví dụ, dữ liệu hết thời hạn cơ sở nhưng đang hold chỉ được truy cập qua luồng điều tra có phân quyền. Truy vấn ứng dụng thông thường vẫn áp dụng chính sách hết hạn.
+In the example, records past base retention under hold are accessible only via authorized investigative flows. Routine app queries continue enforcing expiration policies.
 
-### 8.3. Không đánh đồng “đã nhận yêu cầu” với “đã hold”
+### 8.3. Do not equate "request received" with "hold active"
 
-Một request hold đã vào hàng đợi có thể chưa chặn được job xóa. Cần các trạng thái như REQUESTED, ACTIVE, PARTIAL, RELEASED hoặc TOO_LATE theo hợp đồng.
+A queued hold request may not yet block a deletion job. Define states like `REQUESTED`, `ACTIVE`, `PARTIAL`, `RELEASED`, or `TOO_LATE` per contract.
 
-Hold chỉ được báo ACTIVE khi hệ thống có căn cứ dữ liệu trong scope đã được bảo vệ trước bước xóa không thể đảo ngược. Với phần đã bị xóa hoặc kết quả xóa chưa biết, phải thể hiện giới hạn; không hứa phục hồi bằng cách đổi một field.
+Holds report `ACTIVE` only once the system confirms scoped data is protected before irreversible deletion steps. For already-deleted or unknown portions, surface limits rather than promising recovery by flipping a field.
 
-### 8.4. Giải quyết race tại cùng điểm điều phối
+### 8.4. Resolving races at the same coordination point
 
-Chỉ làm “kiểm tra hold rồi gọi xóa” có thể còn khoảng đua nếu hold xuất hiện giữa hai bước.
+"Check hold then call delete" still leaves race windows if a hold arrives between steps.
 
-Thiết kế cần điều phối quyết định hold và quyền thực hiện xóa qua cùng nguồn trạng thái có revision hoặc cơ chế tương đương. Khi đã cấp quyền bắt đầu xóa, yêu cầu hold đến sau phải chờ xác nhận hủy hoặc nhận kết quả PARTIAL/TOO_LATE phù hợp, không lập tức nhận ACTIVE.
+Designs must coordinate hold decisions and delete authorizations through the same revisioned state source or equivalent. Once deletion authorization begins, arriving holds must await cancellation confirmation or receive `PARTIAL`/`TOO_LATE` rather than immediately reporting `ACTIVE`.
 
-Tác vụ xóa cần kiểm soát lệnh cũ và quyền thực thi còn hiệu lực. Nếu storage không hỗ trợ điều kiện nguyên tử cần thiết, kiến trúc phải có cơ chế điều phối hoặc giới hạn rõ; không coi transaction trong DB metadata là transaction toàn cục với object storage.
+Deletion workers must check stale commands and active execution authority. If storage lacks required atomic conditions, design coordination mechanisms or explicit bounds rather than treating metadata DB transactions as global across object storage.
 
-TTL tự động ở storage cũng phải tương thích với hold. Một job ứng dụng biết hold không bảo vệ dữ liệu nếu một cơ chế xóa độc lập vẫn chạy không biết hold.
+Storage-level automatic TTLs must also respect holds. An app job honoring holds cannot protect data if an independent storage lifecycle rule deletes blindly.
 
-### 8.5. Release không đặt lại đồng hồ
+### 8.5. Release does not reset the clock
 
-Sau khi release, đánh giá lại base_expires_at và các hold còn hiệu lực. Nếu thời hạn cơ sở đã qua và không còn lý do giữ, dữ liệu đi vào xử lý hết hạn theo deadline release được đặc tả.
+After release, re-evaluate `base_expires_at` and remaining active holds. If base retention passed and no holds remain, data enters expiration processing under the specified release deadline.
 
-Không mặc định cấp thêm 90 ngày từ lúc release. Nếu cần mục đích lưu mới, đó là quyết định chính sách riêng có bằng chứng.
+Never grant another 90 days from release by default. When a new retention purpose is needed, that is a separate policy decision with evidence.
 
-Trong ví dụ, hold được rà soát ít nhất mỗi **30 ngày**. Quá lịch rà soát cần cảnh báo và xử lý, không tự xóa dữ liệu đang được bảo vệ chỉ vì người phụ trách chưa phản hồi, cũng không cho phép bỏ quên hold vô thời hạn.
+In the example, holds are reviewed at least every **30 days**. Overdue reviews trigger alerts and handling—never auto-delete protected data simply because an owner has not replied, nor leave holds forgotten indefinitely.
 
-## 9. Xóa bản hoạt động, backup và kết thúc khả năng phục hồi
+## 9. Deleting active copies, backups, and ending recoverability
 
-### 9.1. Các mức xác nhận khác nhau
+### 9.1. Distinct confirmation levels
 
-| Mức xác nhận | Chứng minh được | Chưa chứng minh được |
+| Confirmation level | Proves | Does not prove |
 | --- | --- | --- |
-| Ẩn khỏi truy vấn | Người dùng không còn thấy qua đường đã kiểm tra | Dữ liệu đã bị xóa khỏi nguồn |
-| Xóa bản hoạt động | Các bản trong manifest hoạt động đã được xử lý và xác minh theo hợp đồng | Không còn snapshot hoặc export |
-| Xử lý phiên bản storage | Phiên bản, thùng rác hoặc lớp phục hồi đã được xử lý theo phạm vi | Mọi bản sao bên ngoài đã hết |
-| Kết thúc bản phục hồi | Không còn bản có thể phục hồi trong manifest đã xác minh | Mọi sector vật lý đã được ghi đè theo một phương pháp không được đo |
-| Hủy khả năng giải mã | Vật liệu cần giải mã đã bị xử lý đúng phạm vi và điều kiện | Không tồn tại bản rõ, key copy hoặc đường truy cập khác |
+| Hidden from queries | Users no longer see records via tested paths | Data deleted from source |
+| Active copies deleted | Copies in active manifest processed and verified per contract | Zero snapshots or exports remain |
+| Storage versions handled | Versions, trash, or recovery tiers handled per scope | All external copies expired |
+| Recovery copies ended | No recoverable copies remain in verified manifest | Every physical sector overwritten by an unmeasured method |
+| Decryption capability destroyed | Required decryption material handled per scope and conditions | No plaintext, key copies, or alternate access paths exist |
 
-Tên trạng thái phải phù hợp với bằng chứng. Một delete marker không đủ để khẳng định đã xóa mọi phiên bản object.
+Status names must match evidence. One delete marker does not assert all object versions were deleted.
 
-### 9.2. Backup có thời hạn riêng và không được che giấu
+### 9.2. Backups have separate lifecycles that must not be hidden
 
-Ví dụ, snapshot được giữ tối đa **35 ngày từ lúc tạo**, và mọi bản copy snapshot giữ nguyên expiry của snapshot gốc.
+For example, snapshots are retained up to **35 days from creation**, and snapshot copies inherit the original snapshot's expiry.
 
-Đối với một record không có hold, nếu bản hoạt động được xác nhận xóa ở thời điểm T, snapshot chứa record đó còn có thể tồn tại theo vòng đời, nhưng phải kết thúc khả năng phục hồi trong phạm vi cam kết **không muộn hơn T cộng 35 ngày**, với điều kiện:
+For an unheld record whose active copy deletion is confirmed at time T, snapshots holding that record may persist per lifecycle, yet recoverability within committed scope must end **no later than T + 35 days**, provided:
 
-- Không tạo snapshot mới chứa record từ nguồn hoạt động sau mốc xóa đã xác nhận.
-- Copy hoặc replication không đặt lại expiry.
-- Không có bản phục hồi hoặc export ngoài manifest được bỏ sót.
-- Hệ thống xử lý đúng vòng đời snapshot và các lớp khôi phục phụ thuộc.
+- No new snapshots include the record from active sources after confirmed deletion.
+- Copies or replication never reset expiry.
+- No recoverable copies or exports outside manifests were missed.
+- Snapshot lifecycles and dependent recovery tiers process properly.
 
-Nếu bản hoạt động phải xóa trong 24 giờ sau ngày cơ sở thứ 90, thì ví dụ này có thể còn bản phục hồi tới ngày thứ 126 tính từ anchor. Không được quảng bá rằng mọi bản sao biến mất ở ngày 90.
+If active copies delete within 24 hours after base day 90, this example may still hold recoverable copies until day 126 from anchor. Never advertise that every copy vanishes on day 90.
 
-Đây là một chính sách chấp nhận phần dư được mô tả rõ. Nếu mục tiêu yêu cầu mọi bản sao không còn phục hồi được tại mốc sớm hơn, phải đổi kiến trúc hoặc thời hạn backup để đáp ứng.
+This is a clearly disclosed residual-retention policy. If objectives require unrecoverability at an earlier date, alter architecture or backup durations to comply.
 
-### 9.3. Storage bất biến cần được cấu hình từ trước
+### 9.3. Immutable storage must be configured upfront
 
-Cơ chế lưu trữ chống sửa/xóa có thời hạn có thể hỗ trợ bảo vệ bằng chứng. Tuy nhiên, thời hạn khóa quá dài hoặc phạm vi object quá rộng có thể cản xử lý hết hạn và thu hẹp chính sách.
+Time-locked tamper-resistant storage supports evidence protection. However, excessive lock periods or overly broad objects can block timely expiration and policy tightening.
 
-Thiết kế cần kiểm tra khả năng thay đổi retention, hold, version và quyền quản trị của storage trước khi chọn. Không hứa rút ngắn ngay một khoảng khóa mà hệ thống không cho phép rút ngắn.
+Inspect storage capabilities for changing retention, holds, versions, and admin rights before selection. Never promise instant shortening of locks the storage platform forbids shortening.
 
-Bất biến trong thời gian cần giữ và xóa đúng vòng đời là hai yêu cầu cần phối hợp.
+Immutability during required retention and timely end-of-lifecycle deletion are twin requirements needing coordination.
 
-### 9.4. Hủy khóa không phải một nút xóa chung
+### 9.4. Key destruction is not a universal delete button
 
-Nếu dùng kết thúc khả năng giải mã, cần chứng minh phạm vi khóa, các bản key, khóa được bọc, bản sao backup và mọi đường giải mã liên quan.
+If using cryptographic erasure, prove key scope, key copies, wrapped keys, backup copies, and all decryption paths.
 
-Một khóa dùng chung cho nhiều record có thể làm mất dữ liệu còn phải giữ hoặc đang hold. Ngược lại, hủy một bản key không có hiệu lực nếu nơi khác vẫn giữ bản cần thiết hoặc bản rõ.
+A key shared across many records can destroy data still required or held. Conversely, destroying one key copy fails if another system holds usable copies or plaintext.
 
-Granularity khóa phải phù hợp với đơn vị retention và hold. Không mặc định mọi dữ liệu mã hóa đều có thể được xóa riêng an toàn bằng cùng một thao tác.
+Key granularity must match retention and hold units. Never assume all encrypted data can be safely individually deleted by one operation.
 
-## 10. Thực thi vòng đời, bằng chứng và quyền quản trị
+## 10. Lifecycle execution, evidence, and admin permissions
 
-### 10.1. Mẫu quy trình ở mức thiết kế
+### 10.1. Design-level workflow pattern
 
 ```text
 for candidate in selectByAuthoritativeExpiry():
@@ -320,13 +320,13 @@ for candidate in selectByAuthoritativeExpiry():
     recordMinimalExecutionEvidence(decision, receipts)
 ```
 
-Hàm authorizeDisposition phải có hợp đồng giải quyết cạnh tranh như phần hold, không chỉ là một lần đọc metadata. Sau bước không thể đảo ngược, yêu cầu hold mới cần được xử lý với kết quả thực tế.
+`authorizeDisposition` must implement race-resolution contracts as in the hold section, not merely one metadata read. Past irreversible steps, new hold requests must handle actual outcomes.
 
-Job có ID, manifest, checkpoint và khả năng chạy lại an toàn. Timeout ở storage giữ trạng thái chưa biết cho đến khi xác minh; không tự đánh dấu hoàn tất.
+Jobs require IDs, manifests, checkpoints, and idempotent reruns. Storage timeouts hold indeterminate status until verified rather than auto-marking completion.
 
-### 10.2. Bằng chứng xóa tối thiểu
+### 10.2. Minimal deletion evidence
 
-Có thể ghi:
+You may record:
 
 ```json
 {
@@ -344,178 +344,178 @@ Có thể ghi:
 }
 ```
 
-Các số đếm cần cùng định nghĩa và đối soát được. Bản ghi này chưa chứng minh 1250 record đã hoàn tất mọi bản sao: còn held, unknown và bản phục hồi được tham chiếu.
+Counts must share definitions and reconcile. This record does not prove 1,250 records finished across all copies: held, unknown, and residual recovery copies remain referenced.
 
-Không lưu lại nguyên payload bị xóa trong “bằng chứng xóa”. Record_ref, hash hoặc manifest vẫn có thể liên kết tới cá nhân và cần lịch giữ riêng.
+Never store deleted payloads inside "deletion evidence." `record_ref`, hashes, or manifests can still link to individuals and need their own retention schedules.
 
-Bằng chứng vòng đời cũng có hạn. Có thể dùng batch và summary theo chính sách để tránh chuỗi metadata chi tiết tăng không giới hạn qua mỗi lần xử lý hết hạn.
+Lifecycle evidence itself has retention limits. Use batching and summaries per policy to prevent detailed metadata chains from growing infinitely with every expiration run.
 
-### 10.3. Tách quyền đọc, đổi chính sách, hold và xóa
+### 10.3. Separating read, policy-edit, hold, and delete permissions
 
-| Quyền | Phạm vi cần kiểm soát |
+| Permission | Scope to control |
 | --- | --- |
-| Đọc audit | Tenant, mục đích, lớp dữ liệu và mức chi tiết |
-| Đổi retention policy | Nội dung, phiên bản, tác động hồi tố và quyền phê duyệt |
-| Đặt hoặc release hold | Scope, hồ sơ, thẩm quyền và trạng thái xác nhận |
-| Thực thi xóa | Chỉ manifest và quyết định đã được phép |
-| Quản trị storage/khóa | Quyền nhạy cảm riêng, có bằng chứng sử dụng |
-| Restore | Môi trường cách ly và điều kiện mở truy cập |
+| Read audits | Tenant, purpose, data class, and detail level |
+| Edit retention policy | Content, version, retroactive impact, and approval rights |
+| Place or release holds | Scope, case file, authority, and confirmation status |
+| Execute deletion | Authorized manifests and decisions only |
+| Storage/key administration | Dedicated sensitive rights with usage evidence |
+| Restore | Isolated environments and access-opening preconditions |
 
-Một người có quyền đọc log không tự có quyền gia hạn, xóa hoặc xuất toàn bộ dữ liệu. Principal chạy job xóa cũng không được tự release hold để hoàn tất công việc.
+Log readers do not automatically gain rights to extend, delete, or export all data. Deletion-job principals must also never release holds themselves to finish jobs.
 
-Hành động quản trị nhạy cảm cần danh tính đã xác thực, phân quyền theo nhiệm vụ, kiểm soát xác thực bổ sung khi chính sách yêu cầu và audit. Không ghi token hoặc bí mật xác thực trong bằng chứng.
+Sensitive admin actions require verified identities, duty-based authorization, step-up authentication where policy requires, and auditing. Never log tokens or auth secrets in evidence.
 
-### 10.4. Sức chứa và lỗi vận hành
+### 10.4. Capacity and operational errors
 
-Ước lượng dung lượng cần xét:
+Capacity estimation must consider:
 
 ```text
-dung_lượng_cơ_sở ≈ tốc_độ_event × kích_thước_event × thời_gian_giữ
+base_capacity ≈ event_rate × event_size × retention_duration
 
-nhu_cầu_thực ≈ bản_cơ_sở + replica + index + backup + buffer + dữ_liệu_hold
+actual_need ≈ base_copies + replicas + indexes + backups + buffers + held_data
 ```
 
-Nén, phân vùng và archive ảnh hưởng chi phí nhưng không thay đổi nghĩa chính sách.
+Compression, partitioning, and archiving affect costs without changing policy semantics.
 
-Khi đầy kho, không tự xóa dữ liệu còn được bảo vệ hoặc rút ngắn retention để che sự cố. Cần cảnh báo sớm, dự phòng và chính sách suy giảm logging có giới hạn. Sự kiện audit bắt buộc không được âm thầm đổi thành sampling chỉ vì lưu giữ tốn dung lượng.
+When stores fill, never auto-delete protected data or shorten retention to hide incidents. Use early alerts, headroom, and bounded logging degradation policies. Mandatory audit events must never silently degrade to sampling merely due to storage cost.
 
-## 11. Restore không làm dữ liệu hết hạn sống lại
+## 11. Restores must not resurrect expired data
 
-### 11.1. Snapshot có thể chứa chính sách và trạng thái cũ
+### 11.1. Snapshots may contain old policies and states
 
-Một snapshot trước lần xóa có thể chứa record đã hết hạn, hold đã release, quyền truy vấn cũ và expiry chưa cập nhật.
+A pre-deletion snapshot may hold expired records, released holds, old query permissions, and outdated expirations.
 
-Không mở truy vấn hoặc kết nối consumer ngay sau restore. Trước tiên cần đưa hệ thống vào môi trường hạn chế và đối soát với nguồn chính sách, hold và ledger vòng đời hiện hành.
+Never open queries or connect consumers immediately post-restore. First bring the system into a restricted environment and reconcile against current policies, holds, and lifecycle ledgers.
 
-Audit event lịch sử không được dùng như lệnh tái cấp quyền. Quyền xem dữ liệu sau restore phải được xác minh theo trạng thái hiện hành.
+Historical audit events must not act as re-grant commands. Post-restore data viewing permissions must verify current state.
 
-### 11.2. Ledger xóa và overlay hết hạn
+### 11.2. Deletion ledgers and expiration overlays
 
-Để nhận biết dữ liệu không được phục hồi trở lại luồng truy cập, hệ thống có thể dùng ledger hoặc manifest disposition được bảo vệ, cùng expiry và hold hiện hành.
+To recognize data that must not return to query paths, systems may use protected disposition ledgers or manifests alongside current expirations and holds.
 
-Metadata đó cũng có vòng đời và độ nhạy. Cần giữ đủ để bao phủ những snapshot còn có thể phục hồi, không mặc định giữ mọi định danh vĩnh viễn.
+That metadata also carries retention and sensitivity. Retain it long enough to cover still-recoverable snapshots rather than keeping every identifier forever by default.
 
-Nếu ledger mất hoặc trạng thái chưa xác định, giữ dữ liệu restore bị cách ly. Không mở toàn bộ rồi chờ job TTL xử lý sau. Cần owner, thời hạn xử lý ngoại lệ và cảnh báo để trạng thái chưa biết không trở thành lưu giữ vô hạn không quản lý.
+If ledgers are lost or states indeterminate, keep restored data quarantined. Do not open everything and wait for TTL jobs afterward. Assign owners, exception deadlines, and alerts so indeterminate states do not become unmanaged infinite retention.
 
-### 11.3. Điều kiện mở lại
+### 11.3. Conditions before reopening
 
-Trước mở truy cập:
+Before opening access:
 
-1. Xác minh nguồn thời gian, phiên bản chính sách và scope dữ liệu.
-2. Áp dụng expiry, disposition và hold hiện hành.
-3. Loại khỏi đường truy vấn dữ liệu không còn được phép xuất hiện.
-4. Kiểm tra bản sao, chỉ mục và cache được tái tạo.
-5. Kiểm tra quyền truy vấn và truy xuất archive theo hiện trạng.
-6. Ghi bằng chứng đối soát và phần chưa giải quyết.
+1. Verify clock sources, policy versions, and data scopes.
+2. Apply current expirations, dispositions, and holds.
+3. Strip disallowed data from query paths.
+4. Check rebuilt copies, indexes, and caches.
+5. Verify query and archive-retrieval permissions against current posture.
+6. Record reconciliation evidence and unresolved portions.
 
-Restore để kiểm thử cũng phải tuân theo quy tắc này. Môi trường thử không phải nơi được giữ dữ liệu đã hết hạn vô thời hạn.
+Test restores must obey these rules too. Test environments are not places to hold expired data indefinitely.
 
-## 12. Bộ yêu cầu bảo mật mẫu
+## 12. Sample security requirements set
 
-Các yêu cầu dưới đây áp dụng cho nền tảng audit của ví dụ.
+The requirements below apply to the illustrative audit platform.
 
-| Mã | Yêu cầu và tiêu chí đo | Rủi ro | Điểm thực thi, chủ sở hữu |
+| Code | Requirement and measurement criteria | Risks | Enforcement point, owner |
 | --- | --- | --- | --- |
-| AR-01 | Mỗi lớp audit có mục đích, thời hạn cơ sở, anchor, phạm vi bản sao, owner và policy_version; không có lớp production chưa được phân loại | R-01, R-02 | Catalog và collector; nhóm dữ liệu |
-| AR-02 | Collector gán lớp và first_accepted_at theo nguồn tin cậy; client không được tự rút thời hạn, gia hạn hoặc gắn hold | R-04, R-07 | Ingress, schema, policy engine; nhóm nền tảng |
-| AR-03 | Replay, copy, tiering, reindex và restore giữ anchor gốc; migration và thay đổi hồi tố có quyết định, phiên bản và bằng chứng riêng | R-02, R-07 | Dedup, migration, lifecycle; nhóm dữ liệu |
-| AR-04 | Không xóa trước thời hạn còn hiệu lực; truy vấn thường không trả record hết hạn cơ sở nếu không có luồng truy cập riêng được phép; bản hoạt động đủ điều kiện được xử lý trong 24 giờ | R-01, R-02 | Query, index, cache, worker hết hạn; nhóm lưu trữ |
-| AR-05 | Manifest bao phủ buffer, replica, archive, version, backup, message cách ly và export trong phạm vi kiểm soát; trạng thái hoàn tất không bỏ qua bản còn phục hồi | R-03 | Inventory và đối soát; nhóm hạ tầng |
-| AR-06 | Snapshot có thời hạn tối đa 35 ngày trong ví dụ, copy giữ expiry gốc; phần dư được công bố và không muộn hơn T xóa hoạt động cộng 35 ngày khi đủ điều kiện đã nêu | R-02, R-03 | Backup và bản sao snapshot; nhóm vận hành |
-| AR-07 | Hold có thẩm quyền, scope, trạng thái bao phủ, owner và lịch rà soát tối đa 30 ngày; hold không tự cấp quyền đọc | R-04, R-05 | Control plane hold và API điều tra; nhóm an ninh |
-| AR-08 | Hold và cấp quyền xóa được điều phối nhất quán; không báo ACTIVE khi chưa bảo vệ được scope; phần đã xóa hoặc chưa biết được thể hiện rõ | R-01, R-05 | Control revision, worker, storage; nhóm nền tảng |
-| AR-09 | Release đánh giá lại expiry và các hold còn lại, không đặt lại thời hạn; dữ liệu đã hết hạn không có hold được xử lý trong 24 giờ từ release có hiệu lực | R-02, R-05 | Hold workflow, lifecycle; nhóm dữ liệu |
-| AR-10 | Mỗi lệnh xử lý vòng đời có ID, policy/hold revision, manifest và kết quả theo bản sao; timeout chưa biết không bị đánh dấu hoàn tất | R-01, R-03, R-08 | Worker và receipt verifier; nhóm vận hành |
-| AR-11 | Quyền đọc, đổi policy, hold, release, xóa, restore và quản trị khóa được xác định riêng; hành động nhạy cảm có audit tối thiểu không chứa bí mật | R-04, R-06 | IAM và API quản trị; nhóm phân quyền |
-| AR-12 | Restore bị cách ly tới khi áp dụng chính sách, hold, disposition và quyền truy vấn hiện hành; không mở dữ liệu hết hạn trước rồi chờ TTL | R-06 | Runbook và cổng mở truy cập; nhóm vận hành |
-| AR-13 | Role/policy history, manifest và vật liệu đọc/kiểm chứng cần thiết có vòng đời phối hợp với record còn được giữ; giới hạn diễn giải được thể hiện | R-01, R-09 | Dependency manifest và archive; nhóm dữ liệu |
-| AR-14 | Theo dõi backlog, tuổi record đủ điều kiện, hold quá lịch, bản sao chưa xác minh và độ tươi job; đối soát ít nhất mỗi giờ khi vận hành bình thường | R-02, R-05, R-08 | Health signal và reconciler; nhóm vận hành |
-| AR-15 | Đầy kho hoặc lỗi job không tự xóa dữ liệu được bảo vệ, rút retention hoặc đổi audit bắt buộc sang sampling; có xử lý suy giảm được duyệt | R-01, R-08 | Capacity, logging pipeline, cảnh báo; nhóm nền tảng |
+| AR-01 | Each audit class has purpose, base duration, anchor, copy scope, owner, and `policy_version`; zero unclassified production classes | R-01, R-02 | Catalog and collector; data team |
+| AR-02 | Collectors assign class and `first_accepted_at` from trusted sources; clients never shorten, extend, or apply holds | R-04, R-07 | Ingress, schema, policy engine; platform team |
+| AR-03 | Replays, copies, tiering, reindexing, and restores keep original anchors; migrations and retroactive edits have separate decisions, versions, and evidence | R-02, R-07 | Dedup, migration, lifecycle; data team |
+| AR-04 | Never delete before active retention ends; normal queries return zero base-expired records without dedicated authorized flows; eligible active copies disposed within 24 hours | R-01, R-02 | Query, index, cache, expiration workers; storage team |
+| AR-05 | Manifests cover in-control buffers, replicas, archives, versions, backups, quarantines, and exports; completion never ignores recoverable copies | R-03 | Inventory and reconciliation; infrastructure team |
+| AR-06 | Snapshots have max 35-day retention in example, copies keep original expiry; residuals disclosed and end no later than active deletion T + 35 days under stated conditions | R-02, R-03 | Backups and snapshot copies; operations team |
+| AR-07 | Holds have authority, scope, coverage status, owners, and max 30-day review schedule; holds never grant read rights | R-04, R-05 | Hold control plane and investigation APIs; security team |
+| AR-08 | Holds and delete authorizations coordinate consistently; never report ACTIVE before securing scope; deleted or unknown portions surfaced clearly | R-01, R-05 | Control revisions, workers, storage; platform team |
+| AR-09 | Releases re-evaluate expiry and remaining holds without resetting clocks; expired unheld data disposed within 24 hours of effective release | R-02, R-05 | Hold workflow, lifecycle; data team |
+| AR-10 | Every lifecycle command carries ID, policy/hold revision, manifest, and per-copy outcomes; unknown timeouts never marked complete | R-01, R-03, R-08 | Workers and receipt verifiers; operations team |
+| AR-11 | Read, policy-edit, hold, release, delete, restore, and key-admin rights defined separately; sensitive actions have minimal secret-free audits | R-04, R-06 | IAM and admin APIs; authorization team |
+| AR-12 | Restores quarantined until current policies, holds, dispositions, and query rights apply; never expose expired data first and wait for TTL | R-06 | Runbooks and access gates; operations team |
+| AR-13 | Needed role/policy history, manifests, and read/verification materials align lifecycles with retained records; interpretation limits disclosed | R-01, R-09 | Dependency manifests and archives; data team |
+| AR-14 | Monitor backlogs, eligible record age, overdue holds, unverified copies, and job freshness; reconcile at least hourly during normal ops | R-02, R-05, R-08 | Health signals and reconciler; operations team |
+| AR-15 | Full stores or job failures never auto-delete protected data, shorten retention, or switch mandatory audits to sampling; approved degradation exists | R-01, R-08 | Capacity, logging pipeline, alerts; platform team |
 
-AR-04 và AR-06 là hai cam kết khác nhau về bản hoạt động và bản phục hồi. Tài liệu sản phẩm và bằng chứng phải thể hiện rõ cả hai.
+AR-04 and AR-06 are two distinct commitments covering active copies and recovery copies. Product documentation and evidence must reflect both clearly.
 
-AR-08 cần kiểm thử thứ tự và thời điểm xác nhận, không chỉ test field hold=true. AR-13 không cho phép giữ mọi dữ liệu phụ thuộc vô hạn; cần một mô hình vòng đời có thể kết thúc.
+AR-08 requires testing ordering and confirmation timing, not merely `hold=true` flags. AR-13 forbids holding all dependencies infinitely; lifecycles must be able to terminate.
 
-## 13. Ma trận nghiệm thu và bằng chứng
+## 13. Acceptance and evidence matrix
 
-Dùng dữ liệu giả, thời gian kiểm thử có kiểm soát và storage thử nghiệm. Không thay đồng hồ production để làm test hết hạn.
+Use synthetic data, controlled test clocks, and test storage. Never alter production clocks to run expiration tests.
 
-| Ca | Điều kiện và thao tác | Kết quả mong đợi | Yêu cầu |
+| Case | Conditions and actions | Expected outcome | Requirement |
 | --- | --- | --- | --- |
-| AT-01 | Gửi các loại event, event chưa phân loại và class tự khai | Đúng lớp theo policy; dữ liệu không hợp lệ được xử lý có giới hạn, không tự chọn thời hạn | AR-01, AR-02 |
-| AT-02 | Kiểm tra trước, tại và sau mốc expiry với record không hold | Không xóa sớm; query và deadline xóa hoạt động đúng hợp đồng | AR-04 |
-| AT-03 | Replay, reindex, chuyển tier và copy record | Anchor và expiry không được đặt lại ngầm | AR-03 |
-| AT-04 | Timestamp tương lai, sự kiện trễ và migration dữ liệu cũ | Chính sách ngoại lệ rõ, không xóa hoặc gia hạn theo input chưa tin | AR-02, AR-03 |
-| AT-05 | Xóa kho chính trong khi còn replica, index, version và cache | Chỉ kết luận theo phạm vi đã xác minh; phát hiện phần còn sót | AR-05, AR-10 |
-| AT-06 | Tạo, copy và khôi phục snapshot có record hết hạn | Snapshot giữ expiry gốc; phần dư không vượt cam kết, restore không mở lại record sai | AR-06, AR-12 |
-| AT-07 | Đặt hold trước expiry, sau đó chạy job xóa | Dữ liệu được bảo vệ đúng scope; quyền đọc không tự mở rộng | AR-07 |
-| AT-08 | Cho hold đến đồng thời hoặc sau khi lệnh xóa được phép bắt đầu | Kết quả ACTIVE/PARTIAL/TOO_LATE đúng bằng chứng; không hứa bảo vệ dữ liệu đã mất | AR-08 |
-| AT-09 | Release một hold khi còn hold khác; sau đó release hold cuối | Không xóa khi còn bảo vệ; không đặt lại thời hạn; deadline release đúng | AR-09 |
-| AT-10 | Worker chết hoặc storage timeout sau gửi lệnh xóa | Chạy lại có kiểm soát, đối soát trạng thái chưa biết, không báo hoàn tất giả | AR-10 |
-| AT-11 | Reader thử đổi policy; worker thử release hold; tenant A đọc dữ liệu B | Bị chặn theo quyền; hành động nhạy cảm có bằng chứng phù hợp | AR-11 |
-| AT-12 | Restore snapshot trước lần xóa và trước lần thu hồi quyền truy vấn | Dữ liệu vẫn cách ly tới khi overlay hiện hành và quyền được kiểm tra | AR-12 |
-| AT-13 | Event còn trong hạn nhưng role/policy hoặc khóa đọc archive sắp hết vòng đời | Không mất khả năng giải thích hoặc đọc trong phạm vi cam kết | AR-13 |
-| AT-14 | Job hết hạn dừng, backlog tăng và hold quá lịch | Health và đối soát phát hiện; không coi thiếu log là hoàn tất | AR-14 |
-| AT-15 | Kho gần đầy, buffer quá tải hoặc lỗi audit quản trị | Không tự xóa sớm, nới quyền hoặc giữ vô hạn không quản lý; có trạng thái suy giảm | AR-15 |
-| AT-16 | Thử rút ngắn policy khi storage còn khóa giữ bất biến | Phát hiện ràng buộc, không hứa deadline không thể thực hiện | AR-01, AR-03, AR-05 |
-| AT-17 | Thử hủy khóa dùng chung với record còn được giữ hoặc hold | Không làm mất dữ liệu được bảo vệ; kiểm chứng đúng phạm vi key và copy | AR-07, AR-13 |
-| AT-18 | Xem evidence xử lý hết hạn và export điều tra | Không chứa payload đã xóa; có owner, quyền và vòng đời riêng | AR-05, AR-10, AR-11 |
+| AT-01 | Send event types, unclassified events, and self-declared classes | Assigned right class per policy; invalid data handled with bounds, never self-choosing retention | AR-01, AR-02 |
+| AT-02 | Check before, at, and after expiry milestone on unheld records | No premature deletion; query visibility and deletion deadlines match contract | AR-04 |
+| AT-03 | Replay, reindex, change tier, and copy records | Anchors and expirations never implicitly reset | AR-03 |
+| AT-04 | Future timestamps, late events, and legacy data migrations | Exception policies clear; never delete or extend by untrusted inputs | AR-02, AR-03 |
+| AT-05 | Delete primary store while replicas, indexes, versions, and caches remain | Conclusions limited to verified scopes; remaining copies detected | AR-05, AR-10 |
+| AT-06 | Create, copy, and restore snapshot holding expired records | Snapshots keep original expiry; residuals stay within commitments; restores never reopen invalid records | AR-06, AR-12 |
+| AT-07 | Place hold before expiry, then run deletion job | Data protected within exact scope; read rights never auto-expanded | AR-07 |
+| AT-08 | Trigger hold concurrently with or after deletion authorization starts | ACTIVE/PARTIAL/TOO_LATE outcomes match evidence; never promise protection for lost data | AR-08 |
+| AT-09 | Release one hold while another remains; then release final hold | No deletion while protected; clock not reset; release deadline honored | AR-09 |
+| AT-10 | Worker crashes or storage times out after sending delete command | Controlled rerun, unknown states reconciled, zero fake completions | AR-10 |
+| AT-11 | Reader tries editing policy; worker tries releasing hold; Tenant A reads B | Blocked per permissions; sensitive actions leave matching evidence | AR-11 |
+| AT-12 | Restore snapshot predating deletion and query-permission revocation | Data remains quarantined until current overlays and permissions verified | AR-12 |
+| AT-13 | Active-retention event whose role/policy or archive decryption key nears lifecycle end | Interpretability or readability preserved within committed scope | AR-13 |
+| AT-14 | Expiration job halts, backlogs grow, and holds go overdue | Health and reconciliation detect issues; missing logs never treated as complete | AR-14 |
+| AT-15 | Near-full store, overloaded buffer, or admin-audit failure | Never deletes early, loosens permissions, or holds unmanaged forever; degradation status emitted | AR-15 |
+| AT-16 | Attempt shortening policy while storage holds active immutability locks | Constraints detected; impossible deadlines never promised | AR-01, AR-03, AR-05 |
+| AT-17 | Attempt destroying key shared with retained or held records | Protected data preserved; key and copy scopes accurately verified | AR-07, AR-13 |
+| AT-18 | View expiration execution evidence and investigative exports | Contains no deleted payloads; carries dedicated owners, permissions, and lifecycles | AR-05, AR-10, AR-11 |
 
-Bằng chứng có thể gồm manifest, receipt storage, trạng thái control plane, truy vấn kiểm thử và số liệu deadline. Một log “delete succeeded” không đủ nếu không biết xóa bản nào, có version nào còn lại và bằng chứng đến từ đâu.
+Evidence may include manifests, storage receipts, control-plane states, test queries, and deadline metrics. A single "delete succeeded" log is insufficient without knowing which copies were deleted, which versions remain, and where evidence came from.
 
-Không chỉ test bằng cách đặt TTL rất ngắn trên kho chính. Cần test đường phục hồi, hold, bản sao và giới hạn trạng thái khi thao tác không thể xác nhận.
+Do not test solely by setting ultra-short TTLs on primary stores. Test recovery paths, holds, copies, and state bounds when operations cannot confirm.
 
-## 14. Vận hành, xử lý ngoại lệ và bằng chứng kết luận
+## 14. Operations, exception handling, and conclusion evidence
 
-### 14.1. Những chỉ số cần tách
+### 14.1. Metrics to separate
 
-Theo dõi số record đủ điều kiện, số đã xóa bản hoạt động, số đang hold, số chưa biết, phần dư backup và tuổi ngoại lệ.
+Track eligible record counts, active-deleted counts, held counts, unknown counts, backup residuals, and exception ages.
 
-Không dùng số record biến mất khỏi truy vấn làm số record đã hết khả năng phục hồi. Không dùng dung lượng giảm làm bằng chứng xóa đúng đối tượng.
+Never use records vanishing from queries as counts of unrecoverable records. Never use storage-usage drops as proof the right objects were deleted.
 
-Metric dùng chiều hữu hạn như lớp, trạng thái và tier được duyệt. Record_ref, vụ việc hoặc thông tin cá nhân không nên trở thành nhãn metric không giới hạn.
+Metrics use finite dimensions like class, status, and approved tiers. `record_ref`, case IDs, or personal info must not become unbounded metric labels.
 
-### 14.2. Khi job không hoàn tất
+### 14.2. When jobs do not complete
 
-Xác định nguyên nhân: chưa đủ quyền, storage khóa, hold chưa rõ, manifest thiếu, kết quả timeout, clock không tin cậy hoặc phụ thuộc lịch sử chưa thể xử lý.
+Identify causes: missing permissions, storage locks, unclear holds, missing manifests, operation timeouts, untrusted clocks, or unresolved historical dependencies.
 
-Giữ dữ liệu cần bảo vệ và hạn chế quyền truy cập tương ứng. Giao owner và deadline xử lý, cảnh báo việc quá hạn. Không tự đánh dấu thành công để dashboard xanh hoặc bỏ qua hold nhằm giải phóng dung lượng.
+Keep protected data retained and restrict access accordingly. Assign owners and handling deadlines, alerting on overdues. Never mark success just to turn dashboards green or bypass holds to free disk space.
 
-Nếu dữ liệu đã xóa nhầm, ngăn phần xóa tiếp theo và đánh giá các bản còn phục hồi theo quyền. Không nói khôi phục được trước khi xác minh; cũng không đưa dữ liệu đã hết hạn trở lại truy cập thường chỉ vì cần điều tra.
+If data was deleted by mistake, halt further deletions and assess recoverable copies per authority. Never promise recovery before verification; nor return expired data to routine access merely for investigations.
 
-### 14.3. Kết luận trong đúng phạm vi
+### 14.3. Concluding within exact scope
 
-Một báo cáo xử lý vòng đời cần nêu policy, scope, mốc thời gian, bản sao đã xác minh, hold và phần chưa biết. Hệ thống ngoài phạm vi hoặc bản export chưa được xác nhận phải được thể hiện riêng.
+Lifecycle execution reports must state policy, scope, timestamps, verified copies, holds, and unknowns. Out-of-scope systems or unconfirmed exports must be shown separately.
 
-Khi sửa bằng chứng hoặc phục dựng kết quả, ghi nguồn, thời điểm bổ sung và giới hạn. Không tạo lịch sử giả như thể đã biết kết quả từ đầu.
+When correcting evidence or reconstructing outcomes, log provenance, supplementation times, and limits. Never fabricate history as if outcomes were known upfront.
 
-## 15. Lỗi thiết kế thường gặp
+## 15. Common design mistakes
 
-| Lỗi | Vì sao không đáp ứng | Cách sửa |
+| Mistake | Why non-compliant | Fix |
 | --- | --- | --- |
-| Chỉ viết “giữ 90 ngày” | Thiếu anchor, lớp, bản sao, hold và deadline | Ma trận có phạm vi và điều kiện nghiệm thu |
-| Cộng ngày kho nóng vào tổng thời hạn | Giữ lâu hơn ý định | Phân biệt tier với cửa sổ cơ sở |
-| Replay đặt lại thời gian tiếp nhận | Dữ liệu cũ được giữ mới vô hạn | Anchor gốc và provenance tin cậy |
-| Xóa index rồi báo xóa hoàn tất | Nguồn, version và backup còn dữ liệu | Manifest và kết quả theo từng phạm vi |
-| Hold được nhận là coi đã bảo vệ | Job xóa có thể đã bắt đầu | Trạng thái và điều phối cạnh tranh rõ |
-| Release cho thêm một cửa sổ mới | Gia hạn ngầm không có mục đích mới | Đánh giá lại base expiry |
-| Backup được giữ nhưng không công bố phần dư | Cam kết thời hạn sai với thực tế | Vòng đời snapshot và deadline phục hồi riêng |
-| Hủy một khóa là coi đã xóa mọi bản | Có thể còn key copy hoặc ảnh hưởng record khác | Phạm vi khóa, copy và dữ liệu còn bảo vệ |
-| Restore rồi mới chạy TTL | Dữ liệu hết hạn có thể truy cập lại | Cách ly và overlay trước mở truy vấn |
-| Giữ mọi dependency vĩnh viễn | Tạo kho dữ liệu phụ không kết thúc | Nhóm phụ thuộc và lịch xử lý rõ |
-| Đầy đĩa thì xóa bản cũ nhất bất kể hold | Mất bằng chứng đang được bảo vệ | Capacity, cảnh báo và chính sách suy giảm |
+| Writing only "keep 90 days" | Missing anchors, classes, copies, holds, and deadlines | Scoped matrix with acceptance conditions |
+| Adding hot-tier days to total retention | Retains longer than intended | Separate tiers from base windows |
+| Replays resetting ingestion time | Old data stays fresh indefinitely | Preserve original anchors and trusted provenance |
+| Deleting indexes and reporting complete deletion | Sources, versions, and backups still hold data | Per-scope manifests and outcomes |
+| Assuming hold received means protected | Deletion job may already have started | Explicit states and race coordination |
+| Release granting a fresh retention window | Implicit extension without new purpose | Re-evaluate base expiry |
+| Keeping backups without disclosing residuals | Commitments conflict with reality | Separate snapshot lifecycles and recovery deadlines |
+| Destroying one key assumed to delete all copies | Key copies may remain or other records break | Scope keys, copies, and protected records |
+| Restoring then running TTL later | Expired data becomes re-queryable | Quarantine and overlay before opening queries |
+| Keeping all dependencies forever | Creates endless secondary data stores | Dependency groups and clear disposal schedules |
+| Disk full triggers deleting oldest regardless of holds | Loses protected evidence | Capacity planning, alerts, and degradation policies |
 
-## 16. Bài tập vận dụng
+## 16. Applied exercise
 
-Một hệ thống nói “audit giữ 90 ngày”. Kho nóng xóa sau 14 ngày, archive giữ thêm 90 ngày. Backup được copy mỗi tháng và mỗi lần copy đặt lại tuổi snapshot. Hold chỉ là một nhãn trong UI, job TTL không đọc nhãn đó. Sau restore, hệ thống mở truy vấn trước rồi chờ TTL chạy.
+A system states "audits kept 90 days." Hot stores purge after 14 days; archives keep another 90 days. Backups copy monthly and each copy resets snapshot age. Holds are only a UI label ignored by TTL jobs. After restores, the system opens queries first and waits for TTLs to run.
 
-Hãy xây dựng:
+Develop:
 
-1. Ma trận lớp, mục đích, anchor, thời hạn cơ sở và phạm vi bản sao.
-2. Mô hình trạng thái phân biệt expiry, hold, xóa hoạt động và bản phục hồi.
-3. Giao thức hold cạnh tranh với lệnh xóa, có kết quả khi đã quá muộn.
-4. Sáu yêu cầu có mã, deadline, điểm thực thi và bằng chứng.
-5. Kiểm thử replay, snapshot copy, hold/release, storage version và restore.
-6. Báo cáo kết luận không đánh đồng ẩn khỏi truy vấn với kết thúc khả năng phục hồi.
+1. A matrix of classes, purposes, anchors, base durations, and copy scopes.
+2. A state model separating expiry, holds, active deletion, and recovery copies.
+3. A hold protocol racing against deletion commands, including too-late outcomes.
+4. Six requirements with IDs, deadlines, enforcement points, and evidence.
+5. Tests for replays, snapshot copies, hold/release, storage versions, and restores.
+6. Conclusion reports never equating query invisibility with end of recoverability.
 
-Khi tự đánh giá, kiểm tra mỗi mốc thời hạn có nguồn tin cậy, mỗi bản sao có owner, mỗi ngoại lệ có vòng đời và mỗi kết luận có bằng chứng trong phạm vi đã định. Chính sách retention cần vừa bảo vệ bằng chứng còn cần thiết, vừa thực hiện được việc kết thúc lưu giữ đã cam kết.
+When self-evaluating, check that every time milestone has a trusted source, every copy has an owner, every exception has a lifecycle, and every conclusion has evidence within defined scope. Retention policies must simultaneously protect still-needed evidence and achieve committed retention termination.

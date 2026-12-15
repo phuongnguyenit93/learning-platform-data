@@ -1,142 +1,142 @@
-# Tỷ lệ access review trong IAM: đo mức hoàn tất rà soát quyền truy cập
+# Access Review Rate in IAM: Measuring Access Review Completion
 
-**Tỷ lệ access review** (*access review completion rate*) cho biết **bao nhiêu mục quyền truy cập thuộc phạm vi cần rà soát đã được người có thẩm quyền xem xét và đưa ra quyết định hợp lệ** trong một kỳ. Đây là chỉ số của nhóm **IAM metrics**, thường được dùng để đánh giá chương trình *access certification* hoặc *access recertification*: quyền hiện có còn cần thiết, đúng người, đúng vai trò và đúng chính sách hay không.
+**Access review rate** (*access review completion rate*) indicates **how many in-scope access items requiring review have been examined by an authorized reviewer with a valid decision recorded** within a period. This is an **IAM metrics** indicator commonly used to evaluate an *access certification* or *access recertification* program: whether existing permissions remain necessary, assigned to the right person, aligned with the right role, and compliant with policy.
 
-Trong mô-đun **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE**, access review kết nối trực tiếp với vòng đời danh tính **Joiner–Mover–Leaver (JML)**. Dữ liệu danh tính và tài khoản có thể đến từ **Identity Provider (IdP)**, **Single Sign-On (SSO)**, nguồn nhân sự, ứng dụng đích và các luồng cấp phát **SCIM**. Tiêu chí xét duyệt dựa vào chủ sở hữu tài nguyên, mô hình **RBAC/ABAC**, quyền đặc quyền và mức độ rủi ro. Quy trình review giúp phát hiện quyền dư thừa, nhưng quyết định thu hồi chỉ thực sự giảm rủi ro khi được **thực thi và xác minh** tại hệ thống đích.
+In the **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE** module, access reviews connect directly to the **Joiner–Mover–Leaver (JML)** identity lifecycle. Identity and account data may come from the **Identity Provider (IdP)**, **Single Sign-On (SSO)**, HR sources, target applications, and **SCIM** provisioning flows. Review criteria rely on resource owners, **RBAC/ABAC** models, privileged permissions, and risk levels. The review process uncovers excessive access, but a revocation decision only genuinely reduces risk when **executed and verified** at the target system.
 
-Bài học tập trung vào cách thiết kế KPI, xác định đúng tử số/mẫu số, đo đúng hạn và chất lượng kết quả, dựng dashboard, xử lý các tình huống thường gặp và tránh báo cáo 100% review trong khi vẫn còn quyền truy cập tồn dư.
+This lesson focuses on designing the KPI, accurately defining numerators and denominators, measuring timeliness and decision quality, building dashboards, handling common scenarios, and avoiding reporting 100% review completion while residual access still remains.
 
-## 1. Access review là gì?
+## 1. What is an access review?
 
-**Access review** là quá trình người có trách nhiệm xem xét quyền đã được cấp cho một chủ thể số và quyết định quyền đó **được giữ lại, sửa đổi, thu hồi hoặc xử lý theo ngoại lệ được phê duyệt**. Việc đánh giá phải căn cứ nhu cầu công việc, vai trò hiện tại, thuộc tính của chủ thể, chính sách và mức rủi ro.
+An **access review** is the process in which an accountable person inspects permissions granted to a digital subject and decides whether those permissions are **retained, modified, revoked, or handled under an approved exception**. Evaluations must be grounded in job need, current role, subject attributes, policy, and risk level.
 
-Một mục rà soát có thể tương ứng với **một account trong ứng dụng**, **một vai trò**, **một entitlement cụ thể**, hoặc **một tổ hợp identity–resource–permission**. Chương trình phải chọn một **đơn vị đếm thống nhất** trước khi tạo chiến dịch. Chẳng hạn, nếu mục đích là rà soát quyền hiệu lực chi tiết, đơn vị có thể là một cặp identity–entitlement tại một hệ thống; nếu mục đích là chứng nhận cả gói role, đơn vị có thể là một role assignment.
+A review item may correspond to **an application account**, **a role**, **a specific entitlement**, or **an identity–resource–permission tuple**. The program must choose one **consistent counting unit** before launching a campaign. For instance, if the goal is reviewing fine-grained effective permissions, the unit may be an identity–entitlement pair on a system; if the goal is certifying an entire role bundle, the unit may be a role assignment.
 
-Phân biệt những khái niệm gần nhau:
+Distinguishing closely related concepts:
 
-| Khái niệm | Câu hỏi chính | Kết quả mong đợi |
+| Concept | Core question | Expected outcome |
 |---|---|---|
-| **Access review** | Những quyền đang tồn tại có còn phù hợp không? | Quyết định có thẩm quyền, có bằng chứng và thời hạn |
-| **Provisioning** | Quyền được yêu cầu đã được cấp đúng và đủ chưa? | Account/quyền mới xuất hiện tại hệ thống đích |
-| **Deprovisioning** | Quyền không còn hợp lệ đã bị gỡ bỏ chưa? | Quyền/account/token được thu hồi hoặc vô hiệu hóa có xác minh |
-| **Access monitoring** | Ai thực sự đã đăng nhập, thực thi hành động nào? | Sự kiện xác thực, sử dụng tài nguyên, cảnh báo |
-| **Privileged access review** | Quyền quản trị/nhạy cảm có còn cần thiết không? | Chứng nhận, giảm quyền hoặc thu hồi quyền đặc quyền |
+| **Access review** | Are currently existing permissions still appropriate? | Authorized decision, with evidence and deadline |
+| **Provisioning** | Were requested permissions granted accurately and completely? | New account/permissions appear in target system |
+| **Deprovisioning** | Were permissions no longer valid actually removed? | Verified revocation or disablement of permissions/accounts/tokens |
+| **Access monitoring** | Who actually logged in and performed which actions? | Authentication events, resource usage, alerts |
+| **Privileged access review** | Are administrative/sensitive permissions still needed? | Certification, privilege reduction, or revocation of privileged access |
 
-**Review hoàn tất không đồng nghĩa quyền đã được thu hồi.** Ví dụ, người quản lý chọn “Revoke” đúng hạn nhưng tác vụ SCIM bị lỗi. Mục review đã có quyết định, song việc xử lý quyền tồn dư vẫn chưa xong. Vì vậy, dashboard nên có ít nhất **completion rate** và **remediation rate** tách biệt.
+**Review completion does not mean permissions have been revoked.** For example, a manager selects "Revoke" on time, but the SCIM task fails. The review item has a decision, yet handling the residual access is not finished. Therefore, the dashboard should separate at least **completion rate** and **remediation rate**.
 
-## 2. Phạm vi review và các đối tượng cần tính
+## 2. Review scope and entities to include
 
-Một chiến dịch (*review campaign*) có thể diễn ra hàng tháng, hàng quý, theo sự kiện thay đổi vai trò hoặc theo mức độ rủi ro. Các tiêu chí phạm vi cần công bố gồm:
+A *review campaign* may run monthly, quarterly, upon role-change events, or by risk tier. Scope criteria to publish include:
 
-- **Chủ thể:** nhân viên, nhà thầu, người dùng ngoài tổ chức, danh tính đặc quyền, tài khoản dịch vụ, bot và workload identity.
-- **Tài nguyên:** ứng dụng, cơ sở dữ liệu, nhóm thư mục, vai trò cloud, repository, kho dữ liệu nhạy cảm, khóa API và các quyền trực tiếp/gián tiếp.
-- **Loại quyền:** vai trò RBAC, chính sách ABAC, membership nhóm, entitlement ứng dụng, quyền admin, quyền tạm thời và ủy quyền.
-- **Chu kỳ:** snapshot các quyền tại thời điểm chốt (*scope cutoff*), ngày mở chiến dịch, hạn review và hạn xử lý quyết định thu hồi.
-- **Chủ thể phê duyệt:** manager, application owner, data owner hoặc người được ủy quyền đúng chính sách; tránh trường hợp tự phê duyệt quyền của chính mình khi có xung đột lợi ích.
+- **Subjects:** employees, contractors, external users, privileged identities, service accounts, bots, and workload identities.
+- **Resources:** applications, databases, directory groups, cloud roles, repositories, sensitive data stores, API keys, and direct/indirect permissions.
+- **Permission types:** RBAC roles, ABAC policies, group memberships, application entitlements, admin rights, temporary access, and delegations.
+- **Cycle:** snapshot of permissions at cutoff (*scope cutoff*), campaign open date, review deadline, and remediation deadline for revocation decisions.
+- **Approvers:** manager, application owner, data owner, or policy-compliant delegate; prevent self-approval of one's own permissions where conflicts of interest exist.
 
-Có nhiều cách gán quyền cho một người. Ví dụ, một entitlement đọc dữ liệu được cấp trực tiếp và thông qua nhóm lồng nhau. **Không tự cộng hai đường cấp phát thành hai mục quyền hiệu lực** nếu chiến dịch đã định nghĩa đơn vị là một quyền hiệu lực duy nhất; ngược lại, nếu mục tiêu là dọn từng đường cấp quyền, có thể tạo hai *grant-path review items* riêng. Cả hai cách đều hợp lý khi đơn vị đếm, khóa chống trùng và mục tiêu quản trị nhất quán.
+There are multiple ways permissions are granted to a person. For example, a data-read entitlement is granted both directly and via nested groups. **Do not automatically add two grant paths into two effective-permission items** if the campaign defines the unit as one unique effective permission; conversely, if the goal is cleaning up individual grant paths, two separate *grant-path review items* can be created. Both approaches are valid when counting units, deduplication keys, and governance goals are consistent.
 
-Một review item nên có khóa bền vững, ví dụ:
+A review item should have a persistent key, for example:
 
 ```text
 review_item_id = campaign_id + canonical_identity_id
                  + target_system_id + entitlement_id + grant_path_id
 ```
 
-Đây là ví dụ về **khóa logic** cho chiến dịch đếm theo từng đường cấp quyền. Nếu chiến dịch đếm theo quyền hiệu lực, phải bỏ hoặc chuẩn hóa `grant_path_id` để không đếm trùng. Email, tên hiển thị và username không nên là khóa duy nhất vì có thể thay đổi hoặc tái sử dụng.
+This is an example of a **logical key** for a campaign counting per grant path. If the campaign counts per effective permission, drop or normalize `grant_path_id` to avoid double counting. Email, display name, and username should not serve as unique keys because they can change or be reused.
 
-### Scope phải có mốc chốt
+### Scope must have a cutoff
 
-Tại thời điểm mở chiến dịch, hãy cố định hoặc phiên bản hóa **danh sách item cần xét**. Nếu một nhân viên nghỉ việc hay bị gỡ quyền giữa kỳ, item ban đầu không được biến mất khỏi lịch sử mà không có quyết định hoặc quy tắc loại trừ có bằng chứng. Ngược lại, quyền được cấp mới sau mốc chốt có thể đi vào một chiến dịch khác hoặc một luồng review theo sự kiện; không nên âm thầm thêm vào mẫu số kỳ đã công bố.
+At campaign launch, freeze or version the **list of items to review**. If an employee leaves or has permissions removed mid-cycle, the initial item must not vanish from history without a decision or evidenced exclusion rule. Conversely, permissions newly granted after the cutoff can go into another campaign or an event-driven review flow; they should not be silently added to an already published period denominator.
 
-Ngoại lệ hợp lệ, như quyền đã bị thu hồi trước mốc chốt, entitlement trùng do import hoặc tài nguyên không thuộc phạm vi chiến dịch, phải có **lý do, người xác nhận và dấu thời gian**. Không loại các item khó review chỉ vì chưa xác định được người duyệt; đó thường là một vấn đề quản trị cần được đo riêng.
+Valid exclusions—such as permissions revoked prior to cutoff, duplicate entitlements from import, or resources outside campaign scope—must have **reason, confirmer, and timestamp**. Do not exclude hard-to-review items just because an approver has not yet been identified; that is usually a governance gap that should be measured separately.
 
-## 3. Định nghĩa tỷ lệ access review cơ bản
+## 3. Defining the baseline access review rate
 
-Giả sử một chiến dịch đã xác định được tập \(S\) gồm các **review item hợp lệ trong phạm vi** tại thời điểm chốt. Một item được coi là **completed** khi có quyết định cuối cùng hợp lệ, người duyệt được phân quyền, thời điểm quyết định và bằng chứng kèm theo.
+Suppose a campaign has established the set \(S\) of **in-scope eligible review items** at cutoff. An item is considered **completed** when it has a valid final decision, an authorized reviewer, a decision timestamp, and accompanying evidence.
 
-Các quyết định thường gặp:
+Common decisions:
 
-| Quyết định | Nghĩa nghiệp vụ | Khi nào tính hoàn tất review? |
+| Decision | Business meaning | When counted as review complete? |
 |---|---|---|
-| **Retain / Approve** | Tiếp tục giữ quyền vì còn nhu cầu hợp lệ | Khi người có thẩm quyền xác nhận và có bằng chứng |
-| **Revoke** | Gỡ bỏ quyền không còn cần thiết | Khi quyết định thu hồi đã được ghi hợp lệ; thực thi thu hồi đo riêng |
-| **Modify** | Giảm/chỉnh phạm vi quyền | Khi quyết định sửa đổi đủ rõ để triển khai, có lý do và người duyệt |
-| **Approved exception** | Tạm giữ quyền có rủi ro theo ngoại lệ | Chỉ khi ngoại lệ được phê duyệt đúng thẩm quyền, có phạm vi, thời hạn và kiểm soát bổ sung cần thiết |
-| **Pending / In review** | Chưa có quyết định cuối | Không tính hoàn tất |
-| **Delegated / Escalated** | Đã chuyển người xử lý | Chưa tính hoàn tất cho đến khi có quyết định hợp lệ |
-| **System auto-closed** | Hệ thống tự đóng theo cấu hình | Chỉ tính nếu chính sách cho phép rõ ràng và có bằng chứng quyết định hợp lệ; không mặc nhiên coi là đã chứng nhận |
+| **Retain / Approve** | Keep permission because legitimate need remains | When confirmed by authorized reviewer with evidence |
+| **Revoke** | Remove permission no longer needed | When revocation decision is validly recorded; revocation execution is measured separately |
+| **Modify** | Reduce/adjust permission scope | When modification decision is clear enough to implement, with reason and reviewer |
+| **Approved exception** | Temporarily retain risky permission under exception | Only when exception is properly authorized, with scope, expiration, and required compensating controls |
+| **Pending / In review** | No final decision yet | Not counted complete |
+| **Delegated / Escalated** | Transferred to another handler | Not counted complete until a valid decision exists |
+| **System auto-closed** | System closed automatically per configuration | Counted only if policy explicitly allows it and valid decision evidence exists; do not assume certification by default |
 
-Ký hiệu:
+Notation:
 
-- \(N_{\text{scope}}\): số item hợp lệ thuộc \(S\).
-- \(N_{\text{completed}}(t)\): số item có quyết định cuối cùng hợp lệ vào hoặc trước thời điểm báo cáo \(t\).
+- \(N_{\text{scope}}\): number of eligible items in \(S\).
+- \(N_{\text{completed}}(t)\): number of items with a valid final decision on or before reporting time \(t\).
 
-Khi đó:
+Then:
 
 \[
 \boxed{\text{Access review completion rate}(t)=
 \frac{N_{\text{completed}}(t)}{N_{\text{scope}}}\times100\%}
 \]
 
-**Nếu mẫu số bằng 0**, báo cáo **N/A** và ghi rõ không có item thuộc phạm vi; không mặc định hoàn thành 100%.
+**If the denominator is 0**, report **N/A** and note there are no in-scope items; do not default to 100% completion.
 
-Ví dụ, chiến dịch có 200 item hợp lệ. Đến thời điểm báo cáo:
+Example: a campaign has 200 eligible items. By reporting time:
 
-| Kết quả | Số item | Tính hoàn tất? |
+| Outcome | Items | Counted complete? |
 |---|---:|---|
-| Retain có phê duyệt | 118 | Có |
-| Revoke đã quyết định | 42 | Có |
-| Modify đã quyết định | 18 | Có |
-| Ngoại lệ đã phê duyệt hợp lệ | 2 | Có |
-| Chưa được duyệt / đang xử lý | 20 | Chưa |
-| **Tổng** | **200** | **180 hoàn tất** |
+| Approved Retain | 118 | Yes |
+| Decided Revoke | 42 | Yes |
+| Decided Modify | 18 | Yes |
+| Validly approved exception | 2 | Yes |
+| Pending review / in progress | 20 | No |
+| **Total** | **200** | **180 completed** |
 
 \[
 \text{Completion rate}=
 \frac{118+42+18+2}{200}\times100\%=90\%.
 \]
 
-Con số 90% thể hiện **tiến độ quyết định review**. Nó **không có nghĩa 90% quyền an toàn**, không bảo đảm 42 quyền được yêu cầu thu hồi đã thực sự biến mất và cũng không có nghĩa 20 item còn mở đều mang rủi ro bằng nhau.
+The 90% figure reflects **review decision progress**. It **does not mean 90% of permissions are safe**, does not guarantee the 42 permissions marked for revocation have actually disappeared, and does not mean the 20 open items carry equal risk.
 
-## 4. Những biến thể KPI phải tách rõ
+## 4. KPI variants that must be kept distinct
 
-Từ dữ liệu review, tổ chức thường tính thêm các chỉ số khác. Không dùng chung một tên “tỷ lệ access review” cho tất cả chúng.
+From review data, organizations often calculate other metrics. Do not use the same label "access review rate" for all of them.
 
-| KPI | Tử số | Mẫu số | Diễn giải |
+| KPI | Numerator | Denominator | Interpretation |
 |---|---|---|---|
-| **Completion rate** | Item đã có quyết định hợp lệ tại thời điểm chốt | Toàn bộ item thuộc phạm vi chiến dịch | Mức hoàn tất review |
-| **On-time review rate** | Item có quyết định hợp lệ **trước hoặc đúng deadline** | Item thuộc phạm vi **đã đến hạn** | Mức tuân thủ thời hạn review |
-| **Coverage rate** | Identity/account/entitlement được đưa vào ít nhất một review phù hợp | Tổng đối tượng **phải** được review theo chính sách | Chương trình có bỏ sót phạm vi không? |
-| **Revocation / modification decision rate** | Item được quyết định revoke/modify | Item đã có quyết định hợp lệ, hoặc toàn bộ item nếu báo cáo chỉ rõ | Tỷ lệ item bị phát hiện cần điều chỉnh |
-| **Remediation completion rate** | Hành động thu hồi/sửa quyền đã **thực thi và xác minh** | Hành động phát sinh từ quyết định review phải xử lý | Mức thực thi các quyết định |
-| **Overdue review rate** | Item đã quá hạn nhưng chưa có quyết định | Item thuộc phạm vi đã đến hạn | Tồn đọng review quá hạn |
+| **Completion rate** | Items with valid decision at cutoff | All in-scope campaign items | Review completion progress |
+| **On-time review rate** | Items with valid decision **on or before deadline** | In-scope items **already due** | Review deadline compliance |
+| **Coverage rate** | Identities/accounts/entitlements included in at least one appropriate review | Total entities **required** to be reviewed per policy | Is the program missing scope? |
+| **Revocation / modification decision rate** | Items decided revoke/modify | Items with valid decision, or all items if report specifies | Rate of items found needing adjustment |
+| **Remediation completion rate** | Revocation/modification actions **executed and verified** | Actions generated from review decisions requiring execution | Execution level of decisions |
+| **Overdue review rate** | Items past deadline without a decision | In-scope items already due | Overdue review backlog |
 
-### 4.1. Đúng hạn khác hoàn tất
+### 4.1. On time differs from complete
 
-Giả sử trong 200 item ở ví dụ trên, đến hạn review đã qua và có:
+Suppose of the 200 items in the example above, the review deadline has passed and:
 
-- 166 item có quyết định hợp lệ trước hoặc đúng deadline.
-- 14 item chỉ được quyết định sau deadline.
-- 20 item vẫn chưa có quyết định tại thời điểm chốt.
+- 166 items had valid decisions on or before the deadline.
+- 14 items were decided only after the deadline.
+- 20 items still had no decision at cutoff time.
 
-**Completion rate hiện tại:** \(180/200=90\%\).
+**Current completion rate:** \(180/200=90\%\).
 
 **On-time review rate:** \(166/200=83\%\).
 
-Vì vậy, tổ chức có thể tăng completion từ 83% lên 90% bằng cách xử lý 14 item trễ, nhưng **tỷ lệ đúng hạn lịch sử vẫn là 83%**. Không được sửa ngày deadline hoặc ghi lùi thời điểm review để làm thay đổi kết luận về SLA.
+Thus, the organization can raise completion from 83% to 90% by processing the 14 late items, yet the **historical on-time rate remains 83%**. Never modify deadline dates or backdate review timestamps to alter SLA conclusions.
 
-Nếu báo cáo được chốt **trước deadline**, cần phân biệt item **chưa đến hạn** với item **đã quá hạn**, hoặc chỉ tính on-time trên cohort các item đã đến hạn tại thời điểm chốt. Một item chưa đến hạn và chưa hoàn tất **không phải** overdue.
+If a report is cut off **before the deadline**, distinguish items **not yet due** from **overdue** items, or compute on-time only on the cohort of items already due at cutoff. An incomplete item not yet past its deadline is **not** overdue.
 
-### 4.2. Coverage khác completion
+### 4.2. Coverage differs from completion
 
-Một ứng dụng có 1.000 quyền thuộc diện phải review nhưng quá trình trích xuất chỉ đưa 800 quyền vào chiến dịch. Nếu cả 800 được duyệt, completion rate có thể đạt **100%**, nhưng **coverage mới đạt 80%** theo tiêu chí đơn vị đếm quyền. Đây là lý do phải đối soát inventory của IdP/ứng dụng với scope chiến dịch.
+An application has 1,000 permissions subject to mandatory review, yet extraction brings only 800 permissions into the campaign. If all 800 are reviewed, the completion rate can reach **100%**, but **coverage is only 80%** under the permission-unit criterion. This is why IdP/application inventories must be reconciled against campaign scope.
 
-**Coverage denominator** phải là toàn bộ đối tượng bắt buộc review được xác định theo chính sách ở một thời điểm. Hệ thống không được dùng chính danh sách 800 item đã thu thập làm mẫu số coverage rồi tự công bố 100%.
+The **coverage denominator** must be the entire set of entities required to be reviewed under policy at a point in time. The system must not use the list of 800 collected items as the coverage denominator and self-report 100%.
 
-### 4.3. Quyết định Revoke chưa phải remediation
+### 4.3. A Revoke decision is not yet remediation
 
-Nếu 42 item có quyết định “Revoke” và 18 item “Modify”, hệ thống có **60 hành động cần xử lý** (trong ví dụ, mỗi quyết định tạo một hành động). Giả sử 47 hành động được xác minh đúng hạn, 7 được xác minh trễ và 6 vẫn mở:
+If 42 items have a "Revoke" decision and 18 items "Modify", the system has **60 actions to execute** (in this example, one decision generates one action). Suppose 47 actions are verified on time, 7 are verified late, and 6 remain open:
 
 \[
 \text{Remediation completion rate}=
@@ -145,59 +145,59 @@ Nếu 42 item có quyết định “Revoke” và 18 item “Modify”, hệ th
 
 \[
 \text{On-time remediation rate}=
-\frac{47}{60}\times100\%\approx78{,}33\%.
+\frac{47}{60}\times100\%\approx78.33\%.
 \]
 
-Các hành động đó phải có **deadline xử lý riêng**; không lấy hạn review thay cho hạn thu hồi nếu hai cam kết khác nhau. Một quyết định có thể tạo nhiều tác vụ hệ thống đích; cần chọn đơn vị hành động độc lập, bảo đảm phân nhóm và chống đếm trùng trước khi tính.
+Those actions must have **separate execution deadlines**; do not use the review deadline for the revocation deadline if the two commitments differ. One decision may generate multiple target-system tasks; choose an independent action unit and ensure grouping and deduplication before calculating.
 
-## 5. Access review nằm ở đâu trong Joiner–Mover–Leaver?
+## 5. Where does access review sit in Joiner–Mover–Leaver?
 
-### Joiner: kiểm tra quyền ban đầu và ngoại lệ
+### Joiner: checking initial permissions and exceptions
 
-Sau khi xác minh nhân sự, IdP có thể tạo identity, SSO cho đăng nhập và SCIM/API cấp account tới ứng dụng. Chính sách RBAC/ABAC quyết định role hoặc entitlement theo chức năng. Dữ liệu cấp quyền ban đầu cần được lưu để phục vụ review định kỳ hoặc review theo rủi ro.
+After HR verification, the IdP can create an identity, SSO enables login, and SCIM/APIs provision accounts to applications. RBAC/ABAC policies determine roles or entitlements by job function. Initial grant data should be retained for periodic or risk-based reviews.
 
-Đối với các quyền ngoại lệ, quyền quản trị hoặc quyền tạm cấp trong giai đoạn onboarding, có thể yêu cầu review sớm hơn chu kỳ thông thường. Người duyệt cần đánh giá quyền đó có phù hợp công việc thực tế, thời hạn và nguyên tắc **least privilege** hay không.
+For exceptions, administrative permissions, or temporary onboarding grants, an earlier review than the normal cycle may be required. Reviewers must evaluate whether the permission fits actual job duties, expiration, and the **least privilege** principle.
 
-**Ví dụ:** Một người mới vào nhóm kế toán được cấp role chuẩn nhưng có thêm quyền xuất tất cả dữ liệu khách hàng do cấu hình sai. Quy trình cấp phát có thể đã chạy “thành công”; access review phải nhận diện quyền bổ sung không phù hợp, yêu cầu thu hồi và kiểm tra đã xử lý.
+**Example:** A new joiner in Accounting receives the standard role plus export permission for all customer data due to a misconfiguration. Provisioning may have run "successfully"; access review must identify the inappropriate extra permission, require revocation, and verify completion.
 
-### Mover: rà soát quyền cũ và quyền mới
+### Mover: reviewing old and new permissions
 
-Khi một nhân viên chuyển vai trò, mục tiêu là bảo đảm **quyền mới đủ cho công việc** và **quyền cũ không còn cần thiết được gỡ**. Access review theo sự kiện Mover có thể ưu tiên các quyền chồng chéo giữa hai vị trí, quyền quản trị, quyền dữ liệu nhạy cảm và xung đột **Segregation of Duties (SoD)**.
+When an employee transfers roles, the objective is ensuring **new permissions suffice for the job** and **old permissions no longer needed are removed**. Event-driven Mover access reviews can prioritize overlapping permissions between the two roles, administrative rights, sensitive data access, and **Segregation of Duties (SoD)** conflicts.
 
-**Ví dụ:** Người dùng từ nhóm mua hàng chuyển sang kiểm soát thanh toán. Vai trò mới cho phép kiểm tra giao dịch, còn quyền tạo nhà cung cấp ở vai trò cũ cần thu hồi để tránh xung đột nhiệm vụ. Nếu review chỉ xác nhận quyền mới mà bỏ quyền cũ, completion rate có thể cao nhưng vẫn tồn tại rủi ro SoD.
+**Example:** A user moves from Procurement to Payment Control. The new role allows reviewing transactions, while vendor-creation permission from the old role must be revoked to avoid conflicting duties. If the review only confirms new permissions while ignoring old ones, the completion rate may be high while SoD risk persists.
 
-### Leaver: review hỗ trợ phát hiện sót, không thay thế thu hồi khẩn cấp
+### Leaver: reviews aid gap detection, never replace urgent revocation
 
-Khi người dùng nghỉ việc hoặc hợp đồng đối tác kết thúc, hệ thống phải chủ động vô hiệu hóa identity, thu hồi account/quyền/token theo thời hạn. **Không được đợi đến kỳ access review tiếp theo mới xử lý Leaver.**
+When a user leaves or a partner contract ends, the system must proactively disable the identity and revoke accounts/permissions/tokens within deadlines. **Never wait until the next access review cycle to handle a Leaver.**
 
-Review có thể phát hiện các account cục bộ, kết nối bên thứ ba, role cũ hoặc quyền ủy quyền còn tồn tại dù IdP đã disable identity. Các trường hợp này cần chuyển sang quy trình **deprovisioning** với người chịu trách nhiệm và bằng chứng xác minh. Chỉ số review đo việc **phát hiện/quyết định**; KPI deprovisioning đo việc **thu hồi đúng hạn**.
+Reviews can catch local accounts, third-party connections, old roles, or delegated rights that still exist even though the IdP disabled the identity. These cases must be routed to **deprovisioning** with an accountable owner and verification evidence. Review metrics measure **detection/decision**; deprovisioning KPIs measure **timely revocation**.
 
-### Danh tính dịch vụ và workload
+### Service and workload identities
 
-Service account, bot, API client và workload identity thường không có người sử dụng trực tiếp nhưng có quyền truy cập dài hạn hoặc phạm vi rộng. Review cần ghi rõ **technical owner**, **business owner**, ứng dụng phụ thuộc, credential đang hoạt động, thời hạn và tính cần thiết của từng quyền.
+Service accounts, bots, API clients, and workload identities often lack a direct human operator yet hold long-lived or broad permissions. Reviews must record **technical owner**, **business owner**, dependent applications, active credentials, expiration, and necessity of each permission.
 
-Với danh tính phi con người (*non-human identity — NHI*), “không thấy người đăng nhập” không chứng minh quyền không dùng, vì dịch vụ có thể xác thực bằng token, certificate hoặc workload federation. Quyết định cần dựa trên dependency, usage log phù hợp và kiến trúc truy cập. Một NHI không xác định được owner phải được **escalate và kiểm soát** thay vì tự động “Retain”.
+For non-human identities (*non-human identity — NHI*), "no human login observed" does not prove a permission is unused, as services can authenticate with tokens, certificates, or workload federation. Decisions must rely on dependencies, appropriate usage logs, and access architecture. An NHI without an identifiable owner must be **escalated and controlled** rather than automatically marked "Retain."
 
-## 6. Thiết kế quy trình review có thể kiểm toán
+## 6. Designing an auditable review workflow
 
-Một chu kỳ review điển hình:
+A typical review cycle:
 
 ```mermaid
 flowchart TD
-    A[HRIS / IdP / ứng dụng / service inventory] --> B[Chuẩn hóa identity-account-entitlement]
-    B --> C[Đối soát scope và chốt review items]
-    C --> D[Gán reviewer và deadline]
-    D --> E{Reviewer đánh giá}
-    E -->|Retain| F[Ghi quyết định hợp lệ]
-    E -->|Revoke / Modify| G[Tạo tác vụ remediation]
-    E -->|Cần ngoại lệ| H[Phê duyệt ngoại lệ có thời hạn]
-    E -->|Thiếu dữ liệu| I[Escalate / cập nhật owner]
+    A[HRIS / IdP / applications / service inventory] --> B[Normalize identity-account-entitlement]
+    B --> C[Reconcile scope and lock review items]
+    C --> D[Assign reviewer and deadline]
+    D --> E{Reviewer evaluates}
+    E -->|Retain| F[Record valid decision]
+    E -->|Revoke / Modify| G[Create remediation task]
+    E -->|Needs exception| H[Approve time-bound exception]
+    E -->|Missing data| I[Escalate / update owner]
     I --> E
     H --> F
-    G --> J[SCIM / API / IAM / ứng dụng đích]
-    J --> K[Đối soát quyền thực tế và lưu bằng chứng]
+    G --> J[SCIM / API / IAM / target application]
+    J --> K[Reconcile actual permissions and save evidence]
     K --> F
-    C --> L[(Kho snapshot và event audit)]
+    C --> L[(Snapshot and audit event store)]
     D --> L
     F --> L
     G --> L
@@ -205,45 +205,45 @@ flowchart TD
     L --> M[Completion / on-time / coverage / remediation dashboard]
 ```
 
-Sơ đồ cho thấy **quyết định review** và **xác minh remediation** có thể được theo dõi tách biệt. Trong hệ thống thực, một quyết định “Revoke” có thể được ghi hoàn tất ở bước đánh giá trước khi tác vụ hệ thống đích hoàn thành; không phải chờ K rồi mới tính item đã có quyết định review. Nếu tổ chức chọn khái niệm *campaign closed* chỉ sau remediation, cần đặt tên và công bố định nghĩa KPI khác.
+The diagram shows that **review decisions** and **remediation verification** can be tracked separately. In a real system, a "Revoke" decision can be recorded as complete at the evaluation step before the target system task completes; there is no need to wait for K before counting the item as having a review decision. If an organization defines *campaign closed* only after remediation, name and publish a distinct KPI definition.
 
-Một bộ dữ liệu tối thiểu:
+Minimum dataset:
 
-| Trường | Vai trò |
+| Field | Role |
 |---|---|
-| `campaign_id`, `review_item_id` | Định danh chiến dịch và mục review, chống đếm trùng |
-| `canonical_identity_id`, `identity_type` | Liên kết người dùng, nhà thầu hoặc NHI với nguồn chủ thể chuẩn |
-| `account_id`, `target_system_id`, `entitlement_id` | Xác định chính xác quyền và ứng dụng |
-| `grant_path`, `privilege_level`, `risk_level` | Truy vết quyền trực tiếp/gián tiếp, độ nhạy và ưu tiên |
-| `reviewer_id`, `reviewer_role` | Người có thẩm quyền quyết định; kiểm soát trường hợp tự phê duyệt |
-| `scope_cutoff_at`, `assigned_at`, `due_at` | Định nghĩa phạm vi chiến dịch, thời điểm giao việc và hạn |
-| `decision`, `decided_at`, `decision_reason` | Quyết định cuối, dấu thời gian và lý do |
-| `exception_id`, `exception_expires_at` | Truy vết ngoại lệ có thời hạn; không biến ngoại lệ thành quyền thường trực |
-| `remediation_task_id`, `remediation_due_at`, `verified_at` | Liên kết việc thu hồi/sửa quyền và bằng chứng hoàn tất |
-| `snapshot_at`, `source_system`, `correlation_id` | Tái lập báo cáo, nguồn dữ liệu và chuỗi sự kiện kiểm toán |
+| `campaign_id`, `review_item_id` | Identify campaign and review item, prevent double counting |
+| `canonical_identity_id`, `identity_type` | Link user, contractor, or NHI to canonical subject source |
+| `account_id`, `target_system_id`, `entitlement_id` | Pinpoint exact permission and application |
+| `grant_path`, `privilege_level`, `risk_level` | Trace direct/indirect grants, sensitivity, and priority |
+| `reviewer_id`, `reviewer_role` | Authorized decision maker; control self-approval |
+| `scope_cutoff_at`, `assigned_at`, `due_at` | Define campaign scope, assignment time, and deadline |
+| `decision`, `decided_at`, `decision_reason` | Final decision, timestamp, and rationale |
+| `exception_id`, `exception_expires_at` | Trace time-bound exceptions; do not turn exceptions into permanent access |
+| `remediation_task_id`, `remediation_due_at`, `verified_at` | Link permission revocation/modification and completion evidence |
+| `snapshot_at`, `source_system`, `correlation_id` | Reproduce reports, data sources, and audit event chains |
 
-Để dữ liệu đáng tin, mỗi quyết định nên được ghi dưới dạng **sự kiện kiểm toán** có danh tính reviewer, trạng thái/phạm vi quyền lúc xét, thời điểm, lý do và nguồn chứng cứ. Nếu người duyệt thay đổi quyết định, cần giữ lịch sử trước đó, không âm thầm ghi đè.
+To keep data reliable, every decision should be logged as an **audit event** containing reviewer identity, permission state/scope at review time, timestamp, rationale, and evidence source. If a reviewer changes a decision, preserve prior history rather than silently overwriting it.
 
-### Ai nên là reviewer?
+### Who should be the reviewer?
 
-- **Line manager** xác nhận nhu cầu công việc và thay đổi vai trò.
-- **Application/data owner** hiểu hệ quả của quyền truy cập vào tài nguyên cụ thể.
-- **Security/IAM** định nghĩa chính sách, phân nhóm rủi ro, SoD và kiểm tra độc lập.
-- **Service owner** xác nhận phụ thuộc và quyền của NHI.
+- **Line manager** confirms job need and role changes.
+- **Application/data owner** understands the impact of access to specific resources.
+- **Security/IAM** defines policies, risk tiers, SoD, and independent checks.
+- **Service owner** confirms dependencies and NHI permissions.
 
-Không phải mọi quyền đều phù hợp để line manager tự duyệt: quyền đặc quyền, môi trường production hoặc dữ liệu nhạy cảm có thể đòi hỏi owner chuyên trách hoặc nhiều tầng phê duyệt. Nếu reviewer vắng mặt, cần có cơ chế chuyển giao và escalation có audit; chuyển tiếp nhiệm vụ **không phải** là một quyết định hoàn tất.
+Not every permission is suitable for a line manager to approve alone: privileged rights, production environments, or sensitive data may require specialized owners or multi-tier approvals. If a reviewer is absent, an audited delegation and escalation mechanism is needed; forwarding a task **is not** a completed decision.
 
-## 7. Ví dụ SQL tính completion và on-time review
+## 7. SQL example for completion and on-time review
 
-Giả sử nền tảng đã có bảng snapshot PostgreSQL `iam_access_review_item_snapshot`. Mỗi dòng là **một `review_item_id` duy nhất cho một `campaign_id` và `snapshot_at`**, gồm các trường:
+Suppose the platform has a PostgreSQL snapshot table `iam_access_review_item_snapshot`. Each row is **one unique `review_item_id` for a given `campaign_id` and `snapshot_at`**, containing fields:
 
-- `in_scope`: đã xác định theo quy tắc phạm vi và ngoại lệ được phép.
-- `review_status`: `completed` chỉ khi có quyết định cuối cùng hợp lệ, đủ thẩm quyền và bằng chứng.
-- `decided_at`: thời điểm quyết định hợp lệ; NULL nếu chưa hoàn tất.
-- `due_at`: deadline đã tính theo chính sách và lưu phiên bản.
-- `identity_type`: `human` hoặc `non_human`.
+- `in_scope`: determined by scope rules and authorized exclusions.
+- `review_status`: `completed` only when a valid, authorized, evidenced final decision exists.
+- `decided_at`: timestamp of the valid decision; NULL if incomplete.
+- `due_at`: deadline computed per policy and versioned.
+- `identity_type`: `human` or `non_human`.
 
-Truy vấn sau tính **completion rate tại thời điểm chốt** và **on-time rate trên những item đã đến hạn** của một chiến dịch. Ngày và mã chiến dịch chỉ là dữ liệu minh họa:
+The query below computes the **completion rate at cutoff** and **on-time rate on due items** for a campaign. Dates and campaign codes are illustrative data only:
 
 ```sql
 WITH scoped_items AS (
@@ -303,77 +303,77 @@ FROM metrics
 ORDER BY identity_type;
 ```
 
-**Điều kiện áp dụng:** snapshot phải lưu **trạng thái đúng tại thời điểm chốt**; nếu chỉ đọc bảng trạng thái hiện tại, kết quả tái tính lịch sử có thể sai khi item được duyệt muộn hoặc deadline bị cập nhật. Với item có nhiều lần quyết định, phải xác định **quyết định hợp lệ dùng để chứng nhận hoàn tất** theo quy trình, giữ lịch sử thay đổi và chỉ đưa một dòng/item vào snapshot.
+**Applicability conditions:** snapshots must store **the exact state at the cutoff timestamp**; reading only a current-state table can distort historical recalculation when items are decided late or deadlines are updated. For items with multiple decisions, identify the **valid decision used to certify completion** per workflow, preserve change history, and include only one row per item in the snapshot.
 
-Truy vấn cũng giả định `due_at` không NULL cho item đã gán SLA; các item thiếu hạn cần được xử lý như **lỗi chất lượng dữ liệu** chứ không tự loại khỏi mẫu số để làm đẹp on-time rate. Có thể thêm cột đếm `due_at IS NULL` để báo cáo riêng. Với việc hoàn tất đúng tại thời điểm deadline, dùng `decided_at <= due_at` để tính đúng hạn. Khi mẫu số bằng 0, `NULLIF` cho ra NULL, hiển thị **N/A** trên dashboard.
+The query also assumes `due_at` is non-NULL for SLA-assigned items; items missing deadlines must be treated as **data quality errors** rather than excluded from the denominator to embellish the on-time rate. A column counting `due_at IS NULL` can be added to report separately. Completing right at the deadline timestamp uses `decided_at <= due_at` to count as on time. When the denominator is 0, `NULLIF` yields NULL, displayed as **N/A** on the dashboard.
 
-Muốn tính **coverage**, phải truy vấn thêm inventory tổng thể của quyền nằm trong chính sách bắt buộc review; bảng item trong chiến dịch **không đủ** để chứng minh scope đã bao phủ hết.
+To calculate **coverage**, you must also query the broader inventory of permissions subject to mandatory review policy; the campaign item table alone **is insufficient** to prove scope covered everything.
 
-## 8. Rủi ro thường gặp khi diễn giải chỉ số
+## 8. Common pitfalls when interpreting metrics
 
-Một tỷ lệ review cao chỉ cho biết mức thực hiện **một phần** của chương trình kiểm soát. Các yếu tố sau có thể làm KPI tốt trên giấy nhưng rủi ro thực tế vẫn cao.
+A high review rate indicates execution of **only one part** of the control program. The following factors can make KPIs look good on paper while real risk remains high.
 
-| Dấu hiệu | Vấn đề tiềm ẩn | Kiểm soát bổ sung |
+| Signal | Underlying issue | Additional control |
 |---|---|---|
-| 100% review completed, 75% coverage | 25% quyền bắt buộc bị bỏ khỏi chiến dịch | Đối chiếu IAM với inventory ứng dụng và NHI |
-| 100% review completed, nhiều quyết định Revoke còn pending | Quyền tồn dư chưa được xử lý | Theo dõi remediation đến khi xác minh thu hồi |
-| Mọi item tự động nhận “Retain” trước deadline | Chứng nhận hình thức, thiếu đánh giá | Yêu cầu lý do, mẫu kiểm tra chất lượng và escalation |
-| Reviewer tự duyệt quyền admin của chính mình | Xung đột lợi ích | Phân tách trách nhiệm và chỉ định reviewer độc lập |
-| Item “exception” không có ngày hết hạn | Giữ quyền nhạy cảm vô thời hạn | Ngoại lệ có owner, thời hạn, phạm vi và tái đánh giá |
-| Tỷ lệ review tăng khi scope giảm mạnh | Bỏ sót application/tenant/entitlement | Cố định snapshot, theo dõi biến động scope |
-| Reviewer duyệt trên thông tin vai trò cũ | Dữ liệu Mover/Leaver không cập nhật | Liên kết HRIS, IdP và thông tin chủ sở hữu hiện hành |
-| Account tồn tại ngoài SSO hoặc ứng dụng legacy | Quyền không hiện diện trong dữ liệu IdP | Inventory ứng dụng đích và reconciliation |
-| NHI không có owner nhưng vẫn đánh dấu completed | Quyết định thiếu trách nhiệm | Xác lập owner hoặc chuyển tuyến kiểm soát |
+| 100% review completed, 75% coverage | 25% of mandatory permissions omitted from campaign | Reconcile IAM with application and NHI inventories |
+| 100% review completed, many Revoke decisions still pending | Residual access not yet remediated | Track remediation through verified revocation |
+| All items auto-receive "Retain" before deadline | Rubber-stamping, lack of evaluation | Require rationale, quality audit sampling, and escalation |
+| Reviewer self-approves own admin rights | Conflict of interest | Segregation of duties and assign independent reviewers |
+| "Exception" items lack expiration dates | Sensitive permissions held indefinitely | Exceptions have owner, expiration, scope, and reassessment |
+| Review rate increases as scope drops sharply | Omitted applications/tenants/entitlements | Freeze snapshots, monitor scope fluctuations |
+| Reviewer evaluates using stale role info | Mover/Leaver data not updated | Link HRIS, IdP, and current owner records |
+| Accounts exist outside SSO or in legacy apps | Permissions invisible in IdP data | Target application inventory and reconciliation |
+| NHI lacks owner yet marked completed | Decision lacks accountability | Establish owner or escalate to control queue |
 
-Thành tích “đúng hạn” có thể mâu thuẫn với chất lượng quyết định nếu reviewer được khuyến khích nhấn phê duyệt hàng loạt cho xong. Để hạn chế, theo dõi tỷ lệ item bị đổi quyết định sau QA, số trường hợp SoD, số quyền đặc quyền giữ lại thiếu lý do và số ngoại lệ quá hạn. Không nên dùng một chỉ số duy nhất làm thước đo tuyệt đối về an toàn IAM.
+"On-time" performance can conflict with decision quality if reviewers are incentivized to bulk-approve to finish quickly. To mitigate this, track post-QA decision reversal rates, SoD instances, privileged permissions retained without rationale, and overdue exceptions. Never use a single metric as an absolute measure of IAM security.
 
-### Dữ liệu và bằng chứng được kiểm soát như thế nào?
+### How are data and evidence governed?
 
-Báo cáo tổng hợp có thể hiển thị số liệu theo nhóm và mức rủi ro; danh sách chi tiết cần giới hạn theo quyền của reviewer và auditor. Tránh phát tán dữ liệu định danh hoặc quyền truy cập nhạy cảm vào email, file tạm không được quản lý. Khi hệ thống ghi log, cần lưu lịch sử quyết định, thay đổi người duyệt, kết quả remediation và thông tin chứng minh đã xác minh tại hệ thống đích.
+Summary reports can display figures by group and risk tier; detailed lists must be restricted to reviewer and auditor permissions. Avoid distributing sensitive identity or access data in emails or unmanaged temporary files. When the system writes logs, retain decision history, reviewer changes, remediation results, and evidence proving verification at the target system.
 
-Các quyền quản trị có thể được đánh giá bằng kiểm tra sâu hơn, nhưng đây là **quy tắc theo rủi ro** do tổ chức định nghĩa, không phải một ngưỡng phần trăm áp dụng cho mọi doanh nghiệp.
+Administrative permissions may be evaluated with deeper checks, yet this is a **risk-based rule** defined by the organization, not a single percentage threshold applicable to every enterprise.
 
-## 9. Thiết kế dashboard và mục tiêu vận hành
+## 9. Dashboard design and operational targets
 
-Một dashboard dễ sử dụng nên có:
+A usable dashboard should include:
 
-1. **Scope:** số item thuộc phạm vi, số identity, hệ thống và entitlement đã bao phủ; tỷ lệ coverage so với danh mục bắt buộc.
-2. **Progress:** completed, pending, delegated, escalated và những mục sắp đến hạn.
-3. **Timeliness:** completed on time, completed late, overdue open, deadline gần nhất và thời điểm chốt.
-4. **Decision distribution:** retain, revoke, modify, exception approved; phân theo người duyệt, ứng dụng và mức rủi ro.
-5. **Remediation:** cần xử lý, đã xác minh, còn mở, đã quá hạn; nêu đường dẫn đến bằng chứng.
-6. **Risk:** quyền đặc quyền, xung đột SoD, NHI thiếu owner, các quyền gắn identity đã nghỉ việc và item thiếu dữ liệu.
+1. **Scope:** count of in-scope items, covered identities, systems, and entitlements; coverage rate against mandatory catalog.
+2. **Progress:** completed, pending, delegated, escalated, and items approaching deadline.
+3. **Timeliness:** completed on time, completed late, overdue open, nearest deadline, and cutoff timestamp.
+4. **Decision distribution:** retain, revoke, modify, exception approved; sliced by reviewer, application, and risk tier.
+5. **Remediation:** requiring action, verified, still open, overdue; with links to evidence.
+6. **Risk:** privileged access, SoD conflicts, NHIs missing owners, permissions attached to departed identities, and items missing data.
 
-Ví dụ chính sách mục tiêu (*Service Level Objective — SLO*) có thể đặt “ít nhất 95% review item hợp lệ đã đến hạn trong quý được quyết định đúng hạn”. **95% chỉ là ví dụ**, phải dựa vào tần suất chiến dịch, mức rủi ro, nguồn lực và cam kết của tổ chức. Với quyền đặc quyền, một item chưa quyết định đúng hạn có thể cần escalation ngay, dù tỷ lệ tổng vẫn trên ngưỡng.
+An example Service Level Objective (*SLO*) might be set as "at least 95% of eligible review items due in the quarter are decided on time." **95% is only an example** and must be based on campaign cadence, risk tier, resources, and organizational commitments. For privileged access, a single item not decided on time may require immediate escalation even if the overall rate remains above threshold.
 
-Khi completion rate giảm, đừng chỉ gửi nhắc nhở hàng loạt. Hãy kiểm tra các nguyên nhân: reviewer nghỉ việc, phân quyền reviewer sai, dữ liệu quyền quá khó hiểu, inventory chưa đầy đủ, hàng đợi phê duyệt tích lũy, thiếu SLA hoặc connector chưa cập nhật trạng thái. Từ kết quả này mới chọn tự động nhắc hạn, bổ sung thông tin cho reviewer, cải thiện mapping dữ liệu hoặc điều chỉnh quy trình chuyển tuyến.
+When completion rates drop, do not just send bulk reminders. Investigate root causes: reviewer departed, wrong reviewer assignment, overly cryptic permission descriptions, incomplete inventory, accumulating approval queues, missing SLAs, or connectors not updating state. Based on those findings, choose automated reminders, richer context for reviewers, better data mapping, or adjusted escalation paths.
 
-## 10. Câu hỏi tự kiểm tra
+## 10. Self-check questions
 
-**Câu 1.** Một chiến dịch có 150 item hợp lệ; 120 item đã có quyết định cuối cùng đúng thẩm quyền, 20 đang chờ reviewer và 10 đã được chuyển cấp nhưng chưa có quyết định. Completion rate là bao nhiêu?
+**Question 1.** A campaign has 150 eligible items; 120 items have authorized final decisions, 20 are awaiting reviewers, and 10 were escalated without a decision yet. What is the completion rate?
 
-**Đáp án:** \(120/150\times100\%=80\%\). Các item chuyển cấp chưa có quyết định vẫn thuộc nhóm chưa hoàn tất.
+**Answer:** \(120/150\times100\%=80\%\). Escalated items without decisions remain in the incomplete bucket.
 
-**Câu 2.** Trong 150 item thuộc phạm vi, 105 quyết định đúng hạn, 15 quyết định trễ và 30 chưa hoàn tất sau deadline. On-time rate là bao nhiêu? Completion rate hiện tại?
+**Question 2.** Out of 150 in-scope items, 105 were decided on time, 15 were decided late, and 30 remain incomplete past the deadline. What is the on-time rate? What is the current completion rate?
 
-**Đáp án:** On-time \(=105/150=70\%\); completion hiện tại \(=(105+15)/150=80\%\). Hoàn tất muộn không sửa được tỷ lệ đúng hạn lịch sử.
+**Answer:** On-time \(=105/150=70\%\); current completion \(=(105+15)/150=80\%\). Late completion cannot alter historical on-time rates.
 
-**Câu 3.** Dashboard ghi 100% review completed đối với 800 entitlement, nhưng inventory cho thấy 1.000 entitlement thuộc chính sách bắt buộc review. Cần báo cáo thêm chỉ số gì?
+**Question 3.** The dashboard shows 100% review completed across 800 entitlements, yet inventory shows 1,000 entitlements subject to mandatory review policy. What additional metric must be reported?
 
-**Đáp án:** **Coverage rate = 800/1.000 = 80%**. Completion của những item đã đưa vào chiến dịch không phản ánh mức bao phủ quyền bắt buộc.
+**Answer:** **Coverage rate = 800/1,000 = 80%**. Completion of items brought into the campaign does not reflect coverage of mandatory permissions.
 
-**Câu 4.** Reviewer chọn “Revoke” cho role quản trị, nhưng SCIM báo lỗi và ứng dụng vẫn còn quyền. Item review đã hoàn tất chưa? Quyền đã được thu hồi chưa?
+**Question 4.** A reviewer selects "Revoke" for an admin role, but SCIM reports an error and the application still holds the permission. Is the review item complete? Has the permission been revoked?
 
-**Đáp án:** Item review **có thể đã hoàn tất** nếu quyết định hợp lệ đã được ghi; remediation **chưa hoàn tất** vì chưa có bằng chứng thu hồi thực tế. Hai chỉ số phải được theo dõi riêng.
+**Answer:** The review item **may be complete** if a valid decision was recorded; remediation is **incomplete** because there is no evidence of actual revocation. Both metrics must be tracked separately.
 
-**Câu 5.** Một nhân viên chuyển bộ phận, được cấp quyền mới qua RBAC nhưng còn quyền cũ trên ứng dụng legacy. Access review cần làm gì?
+**Question 5.** An employee transfers departments, receives new permissions via RBAC, yet retains old permissions in a legacy application. What should the access review do?
 
-**Đáp án:** Rà soát quyền cũ theo nhu cầu vị trí mới, xác định quyền không còn phù hợp, ghi quyết định thu hồi, tạo nhiệm vụ deprovisioning và kiểm tra ứng dụng đích đã thực sự gỡ quyền.
+**Answer:** Review old permissions against the new role's needs, identify permissions no longer appropriate, record a revocation decision, generate a deprovisioning task, and verify the target application actually removed the permissions.
 
-**Câu 6.** Một service account không có owner nhưng đã từng dùng API 90 ngày trước. Có nên mặc định Retain để chiến dịch đạt 100% đúng hạn?
+**Question 6.** A service account has no owner but used an API 90 days ago. Should it default to Retain so the campaign reaches 100% on time?
 
-**Đáp án:** **Không.** Cần xác minh dependency và owner, chuyển cấp người có thẩm quyền, đánh giá phạm vi quyền theo rủi ro, rồi mới quyết định. Thiếu owner là vấn đề quản trị phải thể hiện trong dashboard.
+**Answer:** **No.** Verify dependencies and owner, escalate to an authorized party, evaluate permission scope by risk, and then decide. A missing owner is a governance issue that must be surfaced on the dashboard.
 
-## Ghi nhớ
+## Key takeaways
 
-**Tỷ lệ access review** thường chỉ **tỷ lệ review item thuộc phạm vi đã có quyết định cuối hợp lệ**, theo một snapshot và đơn vị đếm nhất quán. Muốn diễn giải đúng, phải công bố **completion, on-time, coverage và remediation** dưới các tên riêng; xử lý rõ item pending và ngoại lệ; kiểm tra reviewer có thẩm quyền; lưu bằng chứng quyết định và thực thi thu hồi. Access review kết nối **Joiner–Mover–Leaver** với IdP, SSO, SCIM, RBAC/ABAC, tài khoản dịch vụ và quy trình kiểm toán để giúp giảm **quyền truy cập tồn dư**, nhưng bản thân một quyết định review chưa phải bằng chứng quyền đã được gỡ ở ứng dụng đích.
+**Access review rate** typically refers to the **proportion of in-scope review items with a valid final decision**, measured against a consistent snapshot and counting unit. To interpret properly, publish **completion, on-time, coverage, and remediation** under distinct names; handle pending items and exceptions transparently; verify reviewer authority; and retain decision and revocation execution evidence. Access review connects **Joiner–Mover–Leaver** with IdP, SSO, SCIM, RBAC/ABAC, service accounts, and audit workflows to help reduce **residual access**, though a review decision by itself is not yet proof that permissions were removed in the target application.

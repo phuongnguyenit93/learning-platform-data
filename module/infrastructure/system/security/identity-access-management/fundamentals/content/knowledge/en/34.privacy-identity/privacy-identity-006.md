@@ -1,112 +1,112 @@
-# PII trong token
+# PII in Tokens
 
-## 1. Token có thể mang cả quyền truy cập lẫn thông tin về con người
+## 1. Tokens Can Carry Both Access Permissions and Information About People
 
-Trong IAM, token thường được dùng để biểu diễn kết quả xác thực hoặc quyền truy cập. Tuy nhiên, các claims bên trong token cũng có thể tiết lộ thông tin về người dùng: họ tên, email, số điện thoại, mã nhân viên, đơn vị công tác hoặc nhóm mà người đó tham gia.
+In IAM, tokens are commonly used to represent authentication outcomes or access permissions. However, claims inside a token can also disclose information about a user: full name, email, phone number, employee ID, organizational unit, or groups they belong to.
 
-Trong bài này, **PII — Personally Identifiable Information** được hiểu theo góc nhìn thiết kế kỹ thuật: thông tin có thể nhận diện một cá nhân hoặc liên kết với cá nhân khi kết hợp dữ liệu khác. Không chỉ những trường có tên rõ ràng như `email` mới đáng quan tâm. Một `sub` ổn định, định danh phiên hoặc mã thiết bị cũng có thể giúp nối các hoạt động về cùng một người.
+In this lesson, **PII — Personally Identifiable Information** is understood from a technical design perspective: information that can identify an individual or be linked to an individual when combined with other data. Not only explicitly named fields like `email` matter. A stable `sub`, session identifier, or device ID can also help correlate activities back to the same person.
 
-Khi token đồng thời là bearer credential, việc làm lộ token có hai loại tác động. Bên nhận ngoài dự kiến có thể đọc thông tin được chứa trong token, và trong điều kiện token còn dùng được, có thể sử dụng nó để gọi tài nguyên. Giảm PII không làm bearer token trở thành dữ liệu được phép công khai.
+When a token is also a bearer credential, exposing the token has two kinds of impact. An unintended recipient can read the information contained in the token, and while the token remains usable, can use it to call resources. Reducing PII does not make a bearer token safe to disclose publicly.
 
-Ví dụ, một API xem báo cáo chỉ cần biết chủ thể, phạm vi truy cập và tenant. Nếu access token còn chứa địa chỉ nhà và số định danh cá nhân, mỗi lần gọi API lại mang theo dữ liệu không phục vụ quyết định truy cập đó. Gateway, tracing và hệ thống xử lý lỗi có thể tiếp tục tạo thêm các bản sao ngoài dự kiến.
+For example, a report-viewing API only needs to know the subject, access scope, and tenant. If the access token also contains home address and national ID number, every API call carries data that does not serve that access decision. Gateways, tracing, and error-handling systems may continue creating unintended copies.
 
-## 2. Nhận diện những claims có rủi ro riêng tư
+## 2. Identifying Claims with Privacy Risk
 
-### 2.1. Dữ liệu trực tiếp và dữ liệu có thể liên kết
+### 2.1. Direct Data and Linkable Data
 
-| Nhóm dữ liệu | Ví dụ trong claims | Rủi ro cần xem xét |
+| Data Category | Examples in Claims | Risks to Consider |
 |---|---|---|
-| Định danh trực tiếp | Họ tên, email, số điện thoại, số định danh cá nhân | Nhận diện và liên hệ với một người |
-| Định danh nội bộ | `sub`, mã nhân viên, mã khách hàng | Liên kết token với hồ sơ hoặc các lần truy cập |
-| Thông tin tổ chức | Phòng ban, chức danh, đơn vị, người quản lý | Suy ra vị trí và quan hệ trong tổ chức |
-| Thuộc tính nhân khẩu hoặc hồ sơ | Ngày sinh, địa chỉ, thông tin sức khỏe | Tiết lộ dữ liệu không liên quan tới API nhận token |
-| Nhóm và quyền | `groups`, `roles`, `entitlements` | Suy ra trách nhiệm công việc hoặc quan hệ nhạy cảm |
-| Thông tin phiên và thiết bị | Session ID, mã thiết bị, địa chỉ IP | Liên kết hành vi hoặc bối cảnh sử dụng |
-| Metadata thời gian và token | Thời điểm xác thực, thời điểm phát hành, `jti` | Hỗ trợ nối sự kiện và nhận biết mẫu hoạt động |
+| Direct identifiers | Full name, email, phone number, national ID | Identifying and contacting a person |
+| Internal identifiers | `sub`, employee ID, customer ID | Linking tokens to profiles or access events |
+| Organizational info | Department, job title, unit, manager | Inferring position and relationships in the organization |
+| Demographic or profile attributes | Date of birth, address, health info | Disclosing data unrelated to the API receiving the token |
+| Groups and permissions | `groups`, `roles`, `entitlements` | Inferring job duties or sensitive affiliations |
+| Session and device info | Session ID, device ID, IP address | Correlating behavior or usage context |
+| Timing and token metadata | Auth timestamp, issuance timestamp, `jti` | Supporting event correlation and recognizing activity patterns |
 
-Không phải mọi giá trị trong các nhóm trên đều có mức nhạy cảm như nhau. Cần đánh giá bên nhận có biết gì thêm, dữ liệu được kết hợp với nguồn nào và ai có khả năng truy cập token. Một mã nội bộ khó hiểu vẫn có thể nhận diện người dùng khi hệ thống nhận có bảng ánh xạ tương ứng.
+Not every value in these categories carries the same sensitivity. Assess what else the recipient knows, which sources the data can be combined with, and who can access the token. An opaque-looking internal code can still identify a user if the receiving system holds the corresponding mapping table.
 
-Tên nhóm cũng có thể tiết lộ nhiều hơn quyền thao tác. Chẳng hạn, một group mang tên dự án chưa công bố hoặc chương trình hỗ trợ nhân viên có thể bộc lộ thông tin tổ chức hoặc cá nhân. Vì vậy, không nên phát hành toàn bộ membership directory vào mọi token chỉ để ứng dụng tự chọn phần cần dùng.
+Group names can also reveal more than operational permissions. For instance, a group named after an unannounced project or an employee assistance program can disclose organizational or personal details. Therefore, do not issue the entire directory membership into every token just so applications can pick what they need.
 
-### 2.2. Những dữ liệu không nên biến thành claims tiện dụng
+### 2.2. Data That Should Never Become Convenient Claims
 
-Không đưa mật khẩu, OTP, mã khôi phục, khóa bí mật hoặc refresh token vào claims của một token khác. Nếu ứng dụng cần thực hiện một thao tác thay mặt người dùng, phải dùng cơ chế ủy quyền phù hợp thay vì nhét thông tin xác thực gốc vào payload.
+Do not put passwords, OTPs, recovery codes, secret keys, or refresh tokens into claims of another token. If an application needs to perform an action on a user's behalf, use an appropriate delegation mechanism instead of stuffing raw credentials into a payload.
 
-Trường `email_verified` chỉ diễn tả kết quả theo ngữ nghĩa của nhà cung cấp. Nó không biến email thành khóa nhận diện bất biến hoặc tự chứng minh người dùng đã được xác minh danh tính ở mọi mức bảo đảm. Tương tự, một claim tự đặt tên `trusted_user` không có ý nghĩa bảo mật nếu chưa xác định ai phát hành và điều kiện nào tạo ra giá trị đó.
+The `email_verified` field only expresses an outcome under the provider's semantics. It does not turn email into an immutable identifier key or prove the user has been identity-proofed at every assurance level. Similarly, a custom claim named `trusted_user` has no security meaning unless who issued it and which conditions produced that value are defined.
 
-## 3. Ký, mã hóa và che giấu cấu trúc là các thuộc tính khác nhau
+## 3. Signing, Encryption, and Obfuscating Structure Are Different Properties
 
-### 3.1. JWT được ký thường vẫn đọc được payload
+### 3.1. A Signed JWT Usually Still Has a Readable Payload
 
-JWT là một định dạng biểu diễn claims; bản thân việc sử dụng JWT không bảo đảm tính bí mật. Với JWT được bảo vệ bằng JWS nhưng không mã hóa, payload thường được mã hóa dạng base64url và bên có token có thể giải mã biểu diễn đó để đọc JSON. Không cần khóa ký để đọc phần payload này.
+JWT is a format for representing claims; using JWT does not by itself guarantee confidentiality. For a JWT protected with JWS without encryption, the payload is typically base64url-encoded and anyone holding the token can decode that representation to read the JSON. No signing key is needed to read this payload section.
 
-Chữ ký hoặc MAC hỗ trợ kiểm tra tính toàn vẹn và nguồn phát hành theo cơ chế đang dùng. Chúng không ngăn bên đã nhận token đọc claims. Việc một chuỗi token dài và khó nhìn bằng mắt không phải một biện pháp bảo vệ PII.
+A signature or MAC supports integrity and issuer verification under the mechanism used. They do not prevent someone who already holds the token from reading claims. The fact that a token string looks long and unreadable to the naked eye is not a PII protection measure.
 
-Giải mã biểu diễn payload cũng không đồng nghĩa xác minh token. Một JSON đọc được có thể là dữ liệu do kẻ khác tạo. Hệ thống chỉ được tin claims sau khi hoàn thành kiểm tra mật mã, issuer, audience, thời hạn, loại token và những điều kiện của protocol hoặc profile tương ứng.
+Decoding the payload representation also does not constitute verifying the token. Readable JSON could be data crafted by someone else. The system may trust claims only after completing cryptographic, issuer, audience, expiration, token type, and corresponding protocol or profile checks.
 
-### 3.2. So sánh các hình thức thường gặp
+### 3.2. Comparing Common Forms
 
-| Hình thức | Bên cầm token có thể đọc claims như thế nào? | Giới hạn cần nhớ |
+| Form | How Can a Token Holder Read Claims? | Limits to Remember |
 |---|---|---|
-| JWT ký, không mã hóa | Thường có thể đọc payload trực tiếp sau khi giải mã base64url | Chữ ký không cung cấp tính bí mật |
-| JWT mã hóa bằng JWE | Cần khả năng giải mã phù hợp để đọc plaintext | Bên giải mã hợp lệ vẫn thấy dữ liệu; plaintext có thể tiếp tục bị ghi log |
-| Opaque hoặc reference token | Không có payload claims công khai để client tự giải mã theo dạng JWT | Chuỗi token vẫn là credential; backend hoặc introspection vẫn có thể trả dữ liệu quá mức |
-| Kênh truyền dùng TLS | Bảo vệ dữ liệu trên từng kết nối được bảo vệ | Không ngăn ứng dụng, proxy kết thúc TLS hoặc log đọc dữ liệu sau khi nhận |
+| Signed, unencrypted JWT | Can typically read payload directly after base64url decoding | Signatures do not provide confidentiality |
+| Encrypted JWT using JWE | Requires appropriate decryption capability to read plaintext | Authorized decryptors still see data; plaintext may still be logged |
+| Opaque or reference token | No public claims payload for client self-decoding in JWT style | Token string is still a credential; backend or introspection may still return excessive data |
+| Transport using TLS | Protects data on each protected connection | Does not prevent applications, TLS-terminating proxies, or logs from reading data upon receipt |
 
-JWE không phải lý do để đưa mọi thông tin vào token. Cần quản lý bên nhận, khóa giải mã và cách bảo vệ dữ liệu sau giải mã. Nếu một hệ thống không cần ngày sinh, việc mã hóa ngày sinh rồi vẫn cấp quyền giải mã cho hệ thống đó chưa giải quyết việc chia sẻ dư thừa.
+JWE is not a reason to put everything into a token. You still have to manage recipients, decryption keys, and how data is protected after decryption. If a system does not need date of birth, encrypting date of birth while still granting that system decryption permission does not solve redundant sharing.
 
-RFC 7519 nêu vấn đề thông tin nhạy cảm trong JWT và mô tả các biện pháp bảo vệ; việc không đưa thông tin nhạy cảm không cần thiết vào JWT là cách trực tiếp để giảm rủi ro riêng tư. [RFC 7519, mục 12 — Privacy Considerations](https://www.rfc-editor.org/rfc/rfc7519.html#section-12).
+RFC 7519 notes the issue of sensitive information in JWTs and describes safeguards; omitting unnecessary sensitive information from JWTs is a direct way to reduce privacy risk. [RFC 7519, Section 12 — Privacy Considerations](https://www.rfc-editor.org/rfc/rfc7519.html#section-12).
 
-## 4. Phân biệt mục đích của từng loại token
+## 4. Distinguishing the Purpose of Each Token Type
 
-### 4.1. ID token
+### 4.1. ID Token
 
-Trong OIDC, ID token giúp client xác minh kết quả xác thực và nhận claims theo contract với OpenID Provider. Nó không phải một hồ sơ người dùng được phép chuyển tiếp cho mọi API. Một ứng dụng có thể cần tên hiển thị để cá nhân hóa giao diện, trong khi API nghiệp vụ phía sau không cần trường đó.
+In OIDC, the ID token helps the client verify the authentication result and receive claims under its contract with the OpenID Provider. It is not a user profile meant to be forwarded to every API. An application may need a display name to personalize its UI, while downstream business APIs do not need that field.
 
-Các claims được nhận từ ID token cũng cần được sử dụng đúng phạm vi. Khi liên kết danh tính, phải xem chủ thể trong phạm vi issuer đã xác minh. Không trộn tài khoản từ các issuer khác nhau chỉ vì chúng có cùng một chuỗi `sub` hoặc email giống nhau.
+Claims received from an ID token must also be used within proper scope. When linking identities, treat the subject within the scope of the verified issuer. Do not merge accounts from different issuers merely because they share the same `sub` string or the same email.
 
-### 4.2. Access token
+### 4.2. Access Token
 
-Access token phục vụ truy cập tài nguyên. Bên phát hành cần quyết định thông tin nào resource server cần để xác thực token và đánh giá quyền. Thông tin hồ sơ chỉ nên được đưa vào khi có mục đích cụ thể tại resource server đó.
+Access tokens serve resource access. The issuer must decide what information the resource server needs to validate the token and evaluate permissions. Profile information should only be included when there is a specific purpose at that resource server.
 
-Client không nên phụ thuộc tùy tiện vào việc giải mã access token để lấy tên hoặc email cho giao diện. Token có thể là opaque, được mã hóa hoặc thay đổi contract theo hệ thống đích. Nếu chức năng cần thông tin hồ sơ, sử dụng nguồn và cơ chế được thiết kế cho mục đích đó với quyền phù hợp.
+Clients should not arbitrarily rely on decoding access tokens to extract names or emails for the UI. Tokens may be opaque, encrypted, or change contracts per target system. If a feature needs profile information, use a source and mechanism designed for that purpose with appropriate permissions.
 
-Scope thể hiện phạm vi ủy quyền theo contract, nhưng không tự định nghĩa đầy đủ danh sách claims được phép phát hành. Cấu hình phát hành claims vẫn cần được kiểm soát riêng. API cũng phải kiểm tra quyền trên đúng tài nguyên và tenant, không chỉ kiểm tra token có một scope chung.
+Scopes express authorization scope per contract, but do not completely define the list of claims allowed to be issued. Claim release configuration still needs independent control. APIs must also check permissions on the specific resource and tenant, not merely check that the token carries a generic scope.
 
-### 4.3. Refresh token
+### 4.3. Refresh Token
 
-Refresh token được client gửi tới authorization server theo luồng tương ứng để xin token mới. Không gửi nó tới các API nghiệp vụ hoặc ghi vào sự kiện phân tích. Dù refresh token có hay không có cấu trúc tự đọc được, vẫn phải bảo vệ nó như một credential theo mô hình hệ thống.
+Refresh tokens are sent by the client to the authorization server in the corresponding flow to request new tokens. Do not send them to business APIs or record them in analytics events. Whether a refresh token has a self-readable structure or not, protect it as a credential per the system model.
 
-Một thiết kế không cần giải mã refresh token để xây hồ sơ người dùng. Nếu nhà cung cấp có cấu trúc nội bộ cho loại token này, client không nên tự coi cấu trúc đó là API dữ liệu được hỗ trợ.
+A design should not decode refresh tokens to construct a user profile. If a provider has an internal structure for this token type, clients should not treat that structure as a supported data API.
 
-## 5. Thiết kế claims theo bên nhận và quyết định cần thực hiện
+## 5. Designing Claims by Recipient and Decision to Be Made
 
-### 5.1. Đặt câu hỏi cho từng claim
+### 5.1. Questioning Each Claim
 
-Trước khi thêm claim, cần xác định:
+Before adding a claim, determine:
 
-1. Bên nhận cụ thể nào cần claim và để thực hiện quyết định gì?
-2. Có thể dùng một thuộc tính ít chi tiết hơn hoặc tra cứu theo nhu cầu không?
-3. Ai ngoài bên nhận chính có thể thấy token trên đường đi và khi vận hành?
-4. Giá trị cần mới tới mức nào, và điều gì xảy ra khi nó thay đổi?
-5. Claim là yêu cầu của protocol, profile hay chỉ là cấu hình tùy chọn?
+1. Which specific recipient needs the claim and to make which decision?
+2. Can a less granular attribute or an on-demand lookup be used?
+3. Who besides the primary recipient can see the token in transit and during operations?
+4. How fresh must the value be, and what happens when it changes?
+5. Is the claim required by the protocol or profile, or is it only optional configuration?
 
-Giảm dữ liệu tùy chọn không có nghĩa là xóa các trường bảo mật mà profile yêu cầu. Chẳng hạn, không được bỏ kiểm tra audience hoặc thời hạn chỉ để làm token ngắn hơn. Một định danh chủ thể có thể cần cho kiểm soát quyền dù vẫn có giá trị liên kết hành vi và phải được bảo vệ.
+Reducing optional data does not mean removing security fields required by the profile. For example, do not drop audience or expiration checks just to shorten a token. A subject identifier may be required for access control even though it still has behavioral correlation value and must be protected.
 
-### 5.2. Ví dụ payload quá rộng
+### 5.2. Example of an Overly Broad Payload
 
-JSON dưới đây là dữ liệu giả để phân tích thiết kế, không phải token có thể sử dụng. Các trường như `home_address` chỉ là ví dụ claims do hệ thống tự định nghĩa.
+The JSON below is mock data for design analysis, not a usable token. Fields like `home_address` are merely examples of custom system-defined claims.
 
 ```json
 {
   "iss": "https://auth.example.test",
   "sub": "employee-1042",
   "aud": "https://reports-api.example.test",
-  "name": "Nguoi Dung Demo",
+  "name": "Demo User",
   "email": "demo-user@example.test",
   "phone_number": "+000-DEMO-ONLY",
   "birthdate": "1990-01-01",
-  "home_address": "Dia chi gia lap",
+  "home_address": "Simulated address",
   "department": "internal-project-team",
   "groups": ["reports-readers", "private-project-members"],
   "scope": "reports:read",
@@ -115,9 +115,9 @@ JSON dưới đây là dữ liệu giả để phân tích thiết kế, không 
 }
 ```
 
-Giả sử reports API chỉ cần xác định chủ thể và kiểm tra quyền đọc báo cáo trong phạm vi được phép. Khi đó, ngày sinh, địa chỉ nhà và số điện thoại không hỗ trợ quyết định này. Danh sách mọi nhóm còn tiết lộ thông tin không liên quan tới tài nguyên báo cáo.
+Suppose the reports API only needs to identify the subject and check permission to read reports within the permitted scope. In that case, date of birth, home address, and phone number do not support this decision. Listing every group also reveals information unrelated to the report resource.
 
-Một payload được thu hẹp cho tình huống đó có thể như sau:
+A narrowed payload for that scenario could look like:
 
 ```json
 {
@@ -132,88 +132,88 @@ Một payload được thu hẹp cho tình huống đó có thể như sau:
 }
 ```
 
-Đây chỉ là minh họa payload, không bao gồm header, chữ ký hoặc toàn bộ xử lý token. Các mốc thời gian giả định chỉ phục vụ ví dụ. Việc dùng một profile cụ thể phải tuân thủ đầy đủ yêu cầu của profile đó.
+This illustrates only the payload, excluding headers, signatures, or full token handling. Placeholder timestamps are for example only. Using a specific profile must comply fully with that profile's requirements.
 
-`sub` trong ví dụ vẫn có thể liên kết hoạt động về cùng chủ thể. Đổi một mã nhân viên thành mã khó đọc không biến dữ liệu thành vô danh. Nếu dùng định danh theo phạm vi bên nhận, cần có cơ chế phát hành và ánh xạ được thiết kế rõ ràng; không để mỗi dịch vụ tùy ý tự đổi khóa rồi làm sai liên kết tài khoản.
+`sub` in the example can still correlate activity to the same subject. Changing an employee ID to an opaque code does not make the data anonymous. If using recipient-scoped identifiers, there must be a clearly designed issuance and mapping mechanism; do not let individual services arbitrarily alter keys and break account linking.
 
-`jti` là định danh token, không phải bằng chứng người gọi giữ khóa riêng hoặc tự động ngăn replay. Tương tự, audience restriction giúp resource server từ chối token không dành cho mình nhưng không mã hóa các claims hoặc ngăn mọi thành phần đã nhận token đọc payload.
+`jti` is a token identifier, not proof that the caller holds a private key or automatic replay prevention. Similarly, audience restriction helps a resource server reject tokens not meant for it, but does not encrypt claims or prevent every component receiving the token from reading the payload.
 
-### 5.3. Tra cứu theo nhu cầu cũng cần tối thiểu hóa
+### 5.3. On-Demand Lookups Also Need Minimization
 
-Nếu API thỉnh thoảng cần một thuộc tính bổ sung, có thể cân nhắc truy vấn nguồn có thẩm quyền qua cơ chế được bảo vệ. Cách này có thể giảm việc đưa thuộc tính đó vào mọi token, nhưng tạo thêm yêu cầu về phân quyền truy vấn, độ sẵn sàng, độ trễ và cache.
+If an API occasionally needs an additional attribute, consider querying an authoritative source through a protected mechanism. This can reduce placing that attribute in every token, but introduces requirements around query authorization, availability, latency, and caching.
 
-Không thay một token nhiều PII bằng một endpoint cho phép mọi dịch vụ đọc toàn bộ hồ sơ. Với opaque token, introspection response cũng cần giới hạn dữ liệu theo quyền và nhu cầu của resource server. Nếu response đó được ghi nguyên vẹn vào log, dữ liệu vẫn bị nhân bản dù client không tự đọc được token.
+Do not replace a PII-heavy token with an endpoint allowing every service to read the entire profile. With opaque tokens, introspection responses must also restrict data per the resource server's permissions and needs. If that response is logged verbatim, data is still duplicated even though the client cannot decode the token itself.
 
-RFC 9068 mô tả các lựa chọn bảo vệ dữ liệu nhạy cảm trong JWT access token, bao gồm mã hóa, bỏ claims nhạy cảm hoặc dùng opaque access token thay cho profile JWT. Lựa chọn cần phù hợp ranh giới tin cậy của hệ thống. [RFC 9068, mục 6 — Privacy Considerations](https://www.rfc-editor.org/rfc/rfc9068.html#section-6).
+RFC 9068 describes options for protecting sensitive data in JWT access tokens, including encryption, omitting sensitive claims, or using opaque access tokens instead of the JWT profile. The choice must fit the system's trust boundaries. [RFC 9068, Section 6 — Privacy Considerations](https://www.rfc-editor.org/rfc/rfc9068.html#section-6).
 
-## 6. Những đường rò rỉ thường bị bỏ sót
+## 6. Frequently Overlooked Leak Paths
 
-### 6.1. URL, log và công cụ hỗ trợ
+### 6.1. URLs, Logs, and Support Tools
 
-Đưa bearer token vào URL có thể làm token xuất hiện trong lịch sử trình duyệt, access log hoặc công cụ xử lý URL. Trong luồng gọi API dùng bearer token, nên dùng phương thức truyền được protocol hỗ trợ phù hợp, thường là `Authorization` header qua TLS, thay vì đặt token trong query string. Header cũng cần được loại khỏi log và báo cáo lỗi; chỉ đổi vị trí truyền không đủ nếu middleware ghi mọi header.
+Putting bearer tokens in URLs can expose tokens in browser history, access logs, or URL-processing tools. In API call flows using bearer tokens, use a protocol-supported transmission method, typically the `Authorization` header over TLS, rather than placing tokens in query strings. Headers must also be excluded from logs and error reports; changing transmission placement is insufficient if middleware logs all headers.
 
-RFC 6750 chỉ rõ rủi ro khi bearer token xuất hiện trong URL và khuyến nghị tránh đưa bearer token vào URL trang. [RFC 6750, mục 5.3 — Summary of Recommendations](https://www.rfc-editor.org/rfc/rfc6750.html#section-5.3).
+RFC 6750 highlights the risk of bearer tokens appearing in URLs and recommends avoiding placing bearer tokens in page URLs. [RFC 6750, Section 5.3 — Summary of Recommendations](https://www.rfc-editor.org/rfc/rfc6750.html#section-5.3).
 
-Không dán token thật vào website giải mã công khai, ticket, chat nhóm, ảnh chụp màn hình hoặc tài liệu minh họa. Nếu cần đọc cấu trúc, dùng dữ liệu giả hoặc công cụ nội bộ phù hợp. Một công cụ chỉ hiển thị payload vẫn có thể là nơi tiếp nhận toàn bộ credential nếu người dùng gửi nguyên token lên đó.
+Do not paste real tokens into public decoding websites, tickets, team chats, screenshots, or documentation examples. If you need to inspect structure, use mock data or appropriate internal tools. A tool that claims only to display the payload can still become a collection point for full credentials if users submit real tokens to it.
 
-### 6.2. Gateway và dịch vụ phía sau
+### 6.2. Gateways and Downstream Services
 
-Một luồng có thể đi qua trình duyệt, backend, gateway, API và dịch vụ phụ thuộc. Cần xác định thành phần nào nhận token gốc, thành phần nào kết thúc TLS, thành phần nào có thể ghi log và token nào thực sự dành cho dịch vụ phụ thuộc.
+A flow may traverse browsers, backends, gateways, APIs, and dependent services. Determine which components receive the original token, which terminate TLS, which may log, and which token is actually intended for downstream services.
 
-Không mặc định chuyển tiếp cùng một token qua mọi chặng. Nếu API phía sau cần token khác với audience hoặc phạm vi khác, phải dùng cơ chế được hệ thống hỗ trợ để có credential phù hợp. Sao chép claims tùy ý từ một token sang header nội bộ không tự duy trì được tính xác thực của claims.
+Do not blindly forward the same token across every hop. If a downstream API needs a different token with a different audience or scope, use a system-supported mechanism to obtain appropriate credentials. Arbitrarily copying claims from a token into internal headers does not preserve the authenticity of those claims on its own.
 
-Không gửi toàn bộ token tới hệ thống analytics chỉ để liên kết request. Có thể dùng correlation ID riêng và các trường sự kiện đã được lựa chọn. Nếu dùng tham chiếu token hoặc định danh giả để điều tra, cần đánh giá khả năng liên kết và bảo vệ dữ liệu đó theo mục đích sử dụng.
+Do not send entire tokens to analytics systems just to correlate requests. Use a dedicated correlation ID and selected event fields. If using token references or pseudonymous identifiers for investigation, evaluate linkability and protect that data per its usage purpose.
 
-### 6.3. Trình duyệt và cache
+### 6.3. Browsers and Caches
 
-Token được gửi tới trình duyệt nằm trong phạm vi quan sát của client và các thành phần có quyền truy cập phù hợp tại đó. Việc chọn nơi lưu cần xem xét mô hình đe dọa của ứng dụng, bao gồm script, extension, XSS, session và CSRF theo kiến trúc đang dùng. Không có một vị trí lưu duy nhất tự giải quyết mọi rủi ro PII.
+Tokens sent to the browser lie within the observation scope of the client and components with appropriate access there. Choosing where to store them must consider the application's threat model, including scripts, extensions, XSS, sessions, and CSRF under the architecture in use. No single storage location solves all PII risks on its own.
 
-Nếu một mô hình backend giữ token phía máy chủ, cần bảo vệ phiên kết nối trình duyệt với backend và giới hạn dữ liệu trả về. Việc chuyển token khỏi JavaScript không có tác dụng giảm chia sẻ nếu backend vẫn đưa toàn bộ claims vào một API hồ sơ công khai cho client.
+If a backend model holds tokens server-side, protect the browser-to-backend session and restrict returned data. Moving tokens out of JavaScript does not reduce sharing if the backend still exposes all claims through a client-accessible profile API.
 
-## 7. Thời hạn token không phải thời hạn tồn tại của mọi bản sao PII
+## 7. Token Expiration Is Not the Lifetime of Every PII Copy
 
-### 7.1. Hết hạn sử dụng không làm payload tự biến mất
+### 7.1. Expiration Does Not Erase the Payload
 
-`exp` giới hạn thời gian chấp nhận token theo quy tắc xác minh. Nó không xóa token khỏi file log, cache, backup hoặc ảnh chụp đã được tạo. Một JWT ký không mã hóa dù hết hạn vẫn có thể được đọc để thấy email hay dữ liệu cá nhân trong payload.
+`exp` limits how long a token is accepted under validation rules. It does not delete tokens from log files, caches, backups, or snapshots already created. An expired unencrypted signed JWT can still be read to reveal emails or personal data in the payload.
 
-Vì vậy, thời gian sống ngắn có thể giảm cửa sổ lạm dụng credential nhưng không thay thế việc giảm claims và kiểm soát lưu giữ. Không nên giữ toàn bộ token trong log rồi dựa vào `exp` để cho rằng thông tin bên trong đã hết rủi ro riêng tư.
+Therefore, short lifetimes reduce the credential misuse window but do not replace minimizing claims and controlling retention. Do not keep entire tokens in logs and rely on `exp` to assume the information inside has lost all privacy risk.
 
-### 7.2. Claims có thể trở nên lỗi thời
+### 7.2. Claims Can Become Stale
 
-Email, chức danh, nhóm và quyền có thể thay đổi sau khi token được phát hành. Token tự chứa dữ liệu thường biểu diễn một snapshot tại thời điểm phát hành, trừ khi hệ thống có thêm bước kiểm tra trạng thái hiện hành.
+Emails, job titles, groups, and permissions can change after a token is issued. Self-contained tokens typically represent a snapshot at issuance time unless the system adds a current-state check.
 
-Khi thu hồi quyền hoặc cập nhật hồ sơ, cần hiểu token cũ còn được chấp nhận tới khi nào và các bên nhận đã cache thông tin gì. Cơ chế có thể bao gồm thời hạn phù hợp, kiểm tra trạng thái trực tuyến, thu hồi theo khả năng của nền tảng hoặc xác minh lại quyết định quyền. Không mặc định sửa hồ sơ trong directory đã thay đổi mọi token đang lưu hành.
+When revoking permissions or updating profiles, understand how long old tokens remain accepted and what information recipients have cached. Mechanisms may include appropriate lifetimes, online state checks, platform-supported revocation, or re-verifying permission decisions. Do not assume updating a profile in the directory immediately changes all tokens in circulation.
 
-Khi bỏ một claim khỏi cấu hình phát hành, token mới có thể không còn trường đó, nhưng token cũ và bản sao đã lưu vẫn cần được xử lý theo vòng đời tương ứng. Rotation khóa cũng không tự xóa những bản plaintext đã được đọc hoặc ghi lại trước đó.
+When removing a claim from issuance configuration, new tokens may no longer carry that field, while legacy tokens and stored copies still need handling under their respective lifecycles. Key rotation also does not delete plaintext copies read or recorded previously.
 
-## 8. Quy trình kiểm soát và xử lý khi phát hiện chia sẻ quá mức
+## 8. Control and Remediation Process When Over-Sharing Is Detected
 
-Một quy trình thiết kế có thể bắt đầu từ việc kiểm kê từng loại token, bên phát hành, bên nhận và luồng truyền. Sau đó, lập danh sách claims theo mục đích, giữ các yêu cầu bảo mật của protocol và loại các trường tùy chọn không cần cho bên nhận.
+A design process can begin by inventorying each token type, issuer, recipient, and transmission flow. Then list claims by purpose, keep protocol security requirements, and drop optional fields unneeded by the recipient.
 
-Cần kiểm tra cả cấu hình thực tế: token mẫu bằng dữ liệu giả, log ở gateway, tracing, error reporter, introspection response và API trả thông tin hồ sơ. Chỉ xem cấu hình ở authorization server có thể bỏ sót việc một thành phần khác đang lưu nguyên token.
+Check actual configuration too: sample tokens using synthetic data, gateway logs, tracing, error reporters, introspection responses, and profile APIs. Looking only at authorization server configuration can miss another component storing raw tokens.
 
-Khi phát hiện token thật bị lộ, đánh giá đồng thời khả năng sử dụng credential và dữ liệu đã bị tiết lộ. Tùy khả năng nền tảng, có thể cần vô hiệu hóa hoặc hạn chế token bị ảnh hưởng, xử lý phiên liên quan, sửa nguồn rò rỉ và kiểm tra các bản sao trong hệ thống vận hành. Quy trình xử lý bằng chứng cần giữ khả năng điều tra mà không tiếp tục phát tán nguyên token.
+When real tokens are found exposed, assess both credential usability and disclosed data simultaneously. Depending on platform capabilities, you may need to invalidate or restrict affected tokens, handle related sessions, fix the leak source, and inspect copies in operational systems. Evidence handling must preserve investigation capability without continuing to spread raw tokens.
 
-Nếu vấn đề là claims được chia sẻ quá rộng nhưng chưa có bằng chứng rò rỉ credential, vẫn cần điều chỉnh contract và xác định bên nhận đã lưu gì. Tránh thay đổi claims một cách thiếu phối hợp làm hỏng liên kết tài khoản hoặc quyết định quyền. Có thể chuyển đổi theo giai đoạn với mapping rõ ràng và xác minh bên nhận không còn phụ thuộc vào trường bị loại bỏ.
+If the issue is overly broad claim sharing without evidence of credential leakage, still adjust the contract and determine what recipients have stored. Avoid uncoordinated claim changes that break account linking or authorization decisions. Transition in phases with clear mapping and verify recipients no longer depend on removed fields.
 
-## 9. Tự kiểm tra cách hiểu
+## 9. Self-Check
 
-**Token đã được ký có giấu email trong payload không?**
+**Does a signed token hide the email inside its payload?**
 
-Không nếu token chỉ được ký mà không mã hóa. Chữ ký bảo vệ tính toàn vẹn theo cơ chế dùng, còn bên có token vẫn có thể đọc payload thông thường của JWT ký.
+No, if the token is only signed and not encrypted. Signing protects integrity per the mechanism used, while anyone holding the token can still read the standard payload of a signed JWT.
 
-**Token không chứa tên hoặc email có còn rủi ro riêng tư không?**
+**Does a token without name or email still pose a privacy risk?**
 
-Có. `sub`, thông tin nhóm, thiết bị hoặc định danh phiên có thể liên kết hoạt động với một người khi kết hợp dữ liệu khác. Token còn có thể là credential cần được bảo vệ khỏi sử dụng trái phép.
+Yes. `sub`, group info, device info, or session identifiers can correlate activity to a person when combined with other data. A token can also be a credential that must be protected from unauthorized use.
 
-**JWT đã hết hạn có thể được giữ công khai để debug không?**
+**Can expired JWTs be kept publicly for debugging?**
 
-Không nên. Hết hạn không xóa thông tin trong payload hoặc bảo đảm token không còn giá trị trong mọi cấu hình lỗi. Dùng dữ liệu giả và sự kiện debug đã loại thông tin không cần thiết.
+They should not be. Expiration does not erase information in the payload or guarantee the token has no value under any misconfiguration. Use synthetic data and debug events stripped of unnecessary information.
 
-**Opaque token có tự bảo đảm hệ thống không chia sẻ PII quá mức không?**
+**Does an opaque token automatically guarantee the system is not over-sharing PII?**
 
-Không. Nó hạn chế khả năng tự đọc claims từ chuỗi token, nhưng introspection, API hồ sơ, backend và log vẫn có thể tiết lộ dữ liệu dư. Cần kiểm soát toàn bộ luồng dữ liệu và bên nhận.
+No. It restricts reading claims directly from the token string, but introspection, profile APIs, backends, and logs can still disclose redundant data. Control the entire data flow and recipients.
 
-**Một thiết kế token phù hợp với quyền riêng tư cần đạt điều gì?**
+**What should a privacy-aligned token design achieve?**
 
-Token cung cấp đủ thông tin cho mục đích xác thực hoặc truy cập đã xác định, có bên nhận và vòng đời rõ ràng, đồng thời giảm claims không cần thiết. Mọi thành phần nhận token vẫn phải bảo vệ credential, xác minh đúng protocol và hạn chế dữ liệu được lưu hoặc chuyển tiếp.
+Tokens provide sufficient information for a defined authentication or access purpose, have clear recipients and lifecycles, and reduce unnecessary claims. Every component receiving tokens must still protect credentials, validate the protocol properly, and restrict data stored or forwarded.

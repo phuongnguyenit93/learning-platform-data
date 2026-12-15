@@ -1,112 +1,112 @@
-# Transaction integrity — Đặc tả tính toàn vẹn của giao dịch nghiệp vụ
+# Transaction integrity — Specifying Business Transaction Integrity
 
-## 1. Toàn vẹn giao dịch cần bảo vệ điều gì?
+## 1. What Must Transaction Integrity Protect?
 
-Transaction integrity là khả năng bảo đảm một giao dịch tạo ra đúng thay đổi đã được cho phép, với dữ liệu và điều kiện hợp lệ, không bị thực hiện thiếu, thừa, sửa nội dung hoặc lặp ngoài chủ đích.
+Transaction integrity is the ability to ensure a transaction produces the exact permitted changes, with valid data and conditions, without under-execution, over-execution, content tampering, or unintended repetition.
 
-Một giao dịch nghiệp vụ có thể bao gồm nhiều thao tác kỹ thuật: ghi đơn hàng, giữ tồn kho, ghi nhận thanh toán, cập nhật số dư, tạo sự kiện và gửi thông báo. Tính toàn vẹn cần được đánh giá trên toàn bộ kết quả nghiệp vụ, không chỉ trên một câu lệnh SQL.
+A business transaction may span multiple technical operations: recording an order, reserving stock, recording payment, updating balances, creating events, and sending notifications. Integrity must be evaluated across the entire business outcome, not on a single SQL statement alone.
 
-Trong module `SECURITY_SECURITY_DESIGN_SECURITY_REQUIREMENTS`, mục tiêu là chuyển các rủi ro như sửa số tiền, chi lặp, ghi nhận một phần hoặc mất giao dịch đã xác nhận thành yêu cầu đo được và có thể kiểm chứng.
+In module `SECURITY_SECURITY_DESIGN_SECURITY_REQUIREMENTS`, the goal is to turn risks such as altered amounts, duplicate payouts, partial posting, or lost confirmed transactions into measurable and verifiable requirements.
 
-Một yêu cầu đầy đủ cần làm rõ:
+A complete requirement must clarify:
 
-- Ai được thực hiện giao dịch và trên những tài nguyên nào?
-- Nội dung nào đã được kiểm tra, xác nhận hoặc phê duyệt?
-- Bất biến dữ liệu nào phải đúng sau mỗi kết quả được chấp nhận?
-- Những thay đổi nào phải cùng thành công hoặc cùng không có hiệu lực?
-- Cạnh tranh, retry, timeout và khởi động lại được xử lý thế nào?
-- Khi giao dịch trải qua nhiều hệ thống, trạng thái chưa rõ được đối soát ra sao?
-- Dữ liệu và bằng chứng nào chứng minh kết quả thực tế khớp quyết định được phép?
+- Who may execute the transaction and on which resources?
+- What content was validated, confirmed, or approved?
+- Which data invariants must hold after each accepted outcome?
+- Which changes must succeed together or take no effect together?
+- How are concurrency, retries, timeouts, and restarts handled?
+- When transactions span multiple systems, how are unclear states reconciled?
+- Which data and evidence prove the actual outcome matches the permitted decision?
 
-Các giá trị số trong bài chỉ phục vụ ví dụ thiết kế và nghiệm thu. Chúng không phải ngưỡng bắt buộc cho mọi sản phẩm.
+Numeric values in this lesson serve only as design and acceptance examples. They are not mandatory thresholds for every product.
 
-## 2. Phân biệt các lớp toàn vẹn
+## 2. Distinguishing Layers of Integrity
 
-| Lớp | Mục tiêu | Điều chưa tự được bảo đảm |
+| Layer | Objective | What Is Not Automatically Guaranteed |
 | --- | --- | --- |
-| Toàn vẹn truyền dữ liệu | Nội dung không bị sửa ngoài ý muốn trên đường truyền theo cơ chế bảo vệ | Số tiền client gửi có thể vẫn sai về nghiệp vụ |
-| Kiểm tra đầu vào | Kiểu, miền giá trị và cấu trúc hợp lệ | Người gửi có được thực hiện giao dịch đó không |
-| Xác thực và phân quyền | Đúng chủ thể, đúng quyền với thao tác và đối tượng | Nội dung có còn khớp bản đã xác nhận không |
-| Kiểm chứng trạng thái | Thao tác phù hợp với trạng thái hiện hành | Các thay đổi nhiều bản ghi có cùng commit không |
-| Transaction của kho dữ liệu | Cung cấp đặc tính nhất quán, cô lập và bền vững theo cơ chế cấu hình | Ứng dụng đã mô hình hóa đúng bất biến và phụ thuộc ngoài chưa |
-| Toàn vẹn nghiệp vụ đầu cuối | Kết quả thực tế khớp giao dịch được phép, không thiếu/thừa/lặp | Cần phối hợp tất cả các lớp trên |
+| Data-in-transit integrity | Content is not unintentionally altered in transit per protection mechanism | Client-sent amounts may still be wrong in business terms |
+| Input validation | Valid types, value ranges, and structure | Whether sender is authorized to perform that transaction |
+| Authentication and authorization | Right subject, right permissions for action and object | Whether content still matches confirmed version |
+| State validation | Operation aligns with current state | Whether multi-record mutations commit together |
+| Data store transactions | Provides consistency, isolation, and durability per configuration | Whether application modeled invariants and external dependencies correctly |
+| End-to-end business integrity | Actual outcome matches permitted transaction without gaps, extras, or duplicates | Requires coordinating all layers above |
 
-Một bản ghi có chữ ký hoặc checksum đúng vẫn có thể mô tả việc chuyển tiền sai người nhận. Một transaction DB commit thành công vẫn có thể commit giá do client tự chọn nếu ứng dụng tin sai nguồn dữ liệu.
+A record with a valid signature or checksum can still describe transferring money to the wrong recipient. A DB transaction committing successfully can still commit client-chosen prices if the application trusts the wrong data source.
 
-Do đó, toàn vẹn giao dịch bao gồm cả **tính đúng của quyết định**, **tính đúng của thay đổi** và **khả năng kiểm chứng kết quả**.
+Therefore, transaction integrity encompasses **correctness of decision**, **correctness of mutation**, and **verifiability of outcome**.
 
-## 3. Ví dụ xuyên suốt: chuyển giá trị nội bộ
+## 3. Running Example: Internal Value Transfer
 
-Xét dịch vụ chuyển giá trị giữa các tài khoản trong cùng tenant và cùng đồng tiền. Trong ví dụ ban đầu, tài khoản, số dư phục vụ quyết định và sổ giao dịch nằm trong cùng một ranh giới transaction của kho dữ liệu có thẩm quyền.
+Consider a service transferring value between accounts within the same tenant and currency. In the initial example, accounts, decision-serving balances, and transaction ledgers reside inside the same transaction boundary of an authoritative data store.
 
-Giả định:
+Assumptions:
 
-- Không cho phép số dư khả dụng âm.
-- Máy chủ xác định nguồn, đích, số tiền, phí và quy tắc được áp dụng.
-- Người dùng phải có quyền sử dụng tài khoản nguồn.
-- Tài khoản nhận và tài khoản thu phí phải hợp lệ.
-- Nội dung được xác nhận không được thay đổi trước khi thực hiện.
-- Một lệnh chuyển logic không được tạo nhiều lần hạch toán ngoài chính sách.
+- Negative available balances are disallowed.
+- The server determines source, destination, amount, fees, and applicable rules.
+- Users must have permission to use the source account.
+- Recipient and fee-collection accounts must be valid.
+- Confirmed content must not change prior to execution.
+- One logical transfer command must not produce multiple postings outside policy.
 
-Ví dụ số liệu theo đơn vị nhỏ nhất được ứng dụng quy định:
+Example figures in the application-defined minor unit:
 
-| Tài khoản | Trước giao dịch | Thay đổi | Sau giao dịch |
+| Account | Before Transaction | Change | After Transaction |
 | --- | --- | --- | --- |
-| Nguồn | 50.000 | -10.100 | 39.900 |
-| Nhận | 7.000 | +10.000 | 17.000 |
-| Thu phí | 300 | +100 | 400 |
-| Tổng | 57.300 | 0 | 57.300 |
+| Source | 50,000 | -10,100 | 39,900 |
+| Recipient | 7,000 | +10,000 | 17,000 |
+| Fee collection | 300 | +100 | 400 |
+| Total | 57,300 | 0 | 57,300 |
 
-Đây là ví dụ chuyển nội bộ có phí được ghi nhận trong cùng hệ thống. Các sản phẩm khác có thể có cấu trúc sổ khác, nhưng phải xác định rõ các bên được ghi nhận và bất biến tương ứng.
+This is an internal transfer example with fees recorded in the same system. Other products may use different ledger structures, but must explicitly define posted parties and corresponding invariants.
 
-### 3.1. Các bất biến cốt lõi
+### 3.1. Core Invariants
 
 ```text
-Tổng các bút toán của giao dịch theo cùng đồng tiền = 0.
+Sum of transaction ledger entries in the same currency = 0.
 
-Tổng ghi nợ nguồn = số tiền chuyển + phí được phép.
+Total source debit = transfer amount + permitted fee.
 
-Không tài khoản nào bị ghi nợ ngoài phạm vi đã được cho phép.
+No account is debited outside permitted scope.
 
-Số dư khả dụng không âm nếu chính sách không cho phép thấu chi.
+Available balance is non-negative if policy forbids overdrafts.
 
-Một giao dịch logic không được có nhiều kết quả hạch toán trái chính sách.
+A logical transaction must not have multiple posting outcomes contrary to policy.
 
-Kết quả SUCCESS chỉ được trả khi điều kiện commit và độ bền được yêu cầu đã đạt.
+SUCCESS is returned only when required commit and durability conditions are met.
 ```
 
-Tổng bằng không chưa chứng minh giao dịch đúng. Một giao dịch chuyển đủ số tiền nhưng sang nhầm tài khoản vẫn cân bằng. Vì vậy cần kiểm tra cả số liệu, danh tính đối tượng, nội dung được phép và quan hệ giữa các bản ghi.
+A zero sum does not prove a transaction is right. A transaction transferring the right amount to the wrong account still balances. Thus, verify figures, object identities, permitted content, and relationships across records.
 
-### 3.2. Phạm vi mở rộng
+### 3.2. Extended Scope
 
-Khi gọi cổng thanh toán ngoài hoặc chuyển sang hệ thống khác, không thể mặc định transaction DB cục bộ bao phủ cả bên ngoài. Phần mở rộng này cần định danh ổn định, trạng thái chờ, đối soát và cơ chế xử lý tác dụng phụ riêng.
+When calling external payment gateways or crossing into other systems, a local DB transaction cannot be assumed to cover the external side. This extension requires stable identifiers, pending states, reconciliation, and dedicated side-effect handling.
 
-Bài học sẽ tách rõ bảo đảm trong một kho dữ liệu với bảo đảm của giao dịch nghiệp vụ nhiều hệ thống.
+This lesson clearly separates guarantees within one data store from guarantees across multi-system business transactions.
 
-## 4. Từ mô hình đe dọa đến yêu cầu
+## 4. From Threat Model to Requirements
 
-| Kịch bản | Vi phạm có thể xảy ra | Hướng yêu cầu |
+| Scenario | Potential Violation | Requirement Direction |
 | --- | --- | --- |
-| Client sửa số tiền, phí hoặc người nhận | Thực hiện khác nội dung được phép | Máy chủ tính lại và ràng buộc xác nhận với snapshot giao dịch |
-| Người dùng thay ID tài khoản nguồn | Ghi nợ tài sản không thuộc quyền | Phân quyền theo đối tượng, tenant và quyền hiện hành |
-| Hai lệnh cùng đọc số dư cũ | Chi vượt khả dụng | Kiểm tra và giữ/ghi nợ bằng cơ chế cạnh tranh phù hợp |
-| Lỗi giữa ghi nợ và ghi có | Kết quả một phần | Các thay đổi bắt buộc phải cùng commit |
-| Timeout rồi gửi lại | Hạch toán hoặc thanh toán hai lần | Idempotency và chống lặp theo định danh nghiệp vụ |
-| Mất phản hồi sau commit | Client tưởng thất bại và tạo lệnh khác | Trạng thái truy vấn được và hợp đồng retry rõ ràng |
-| Cập nhật DB xong nhưng chưa gửi sự kiện | Hệ thống sau không nhận được giao dịch | Ghi ý định phát sự kiện bền vững cùng commit khi cần |
-| Bên ngoài đã xử lý nhưng nội bộ chưa biết | Gửi lại gây tác dụng phụ lặp | Trạng thái chưa rõ và đối soát theo cùng định danh |
-| Sửa lịch sử để che sai lệch | Mất khả năng truy vết | Quyền sửa hạn chế, lưu dấu vết và bút toán điều chỉnh theo chính sách |
-| Khôi phục dữ liệu cũ | Mất giao dịch đã xác nhận hoặc phát lại tác vụ | Mục tiêu độ bền, recovery và đối soát tương thích |
+| Client modifies amount, fee, or recipient | Executes different content than permitted | Server recomputes and binds confirmation to transaction snapshot |
+| User alters source account ID | Debits an asset outside permissions | Object, tenant, and current-permission authorization |
+| Two commands both read stale balance | Spends past available funds | Check and hold/debit using appropriate concurrency mechanism |
+| Failure between debit and credit | Partial outcome | Mandatory changes must commit together |
+| Timeout followed by retry | Double posting or payment | Idempotency and deduplication by business identity |
+| Lost response after commit | Client assumes failure and creates another command | Queryable state and clear retry contract |
+| DB updated before emitting event | Downstream system misses transaction | Persist event-emission intent with commit when needed |
+| External processed but internal unaware | Resending creates duplicate side effects | Unclear state and reconciliation under same identity |
+| Altering history to hide discrepancy | Loss of traceability | Restricted edit permissions, trails, and adjustment entries per policy |
+| Restoring stale backup | Loses confirmed transactions or replays tasks | Compatible durability, recovery, and reconciliation targets |
 
-Các kịch bản phải được liên kết tới tài sản và chức năng cụ thể. Câu “dùng transaction để an toàn” chưa xác định được rủi ro nào đã được xử lý và rủi ro nào còn tồn tại.
+Scenarios must link to specific assets and functions. Saying "use transactions to be safe" fails to specify which risks are mitigated and which remain.
 
-## 5. Ràng buộc nội dung được cho phép với nội dung thực hiện
+## 5. Binding Permitted Content to Executed Content
 
-### 5.1. Máy chủ tạo nội dung chuẩn
+### 5.1. Server Creates Canonical Content
 
-Không dùng trực tiếp tổng tiền, phí hoặc trạng thái do client tính để ra quyết định cuối. Client có thể gửi đề nghị, còn máy chủ phải xác minh hoặc tính lại từ nguồn có thẩm quyền.
+Never rely directly on client-computed totals, fees, or state for final decisions. Clients may submit proposals, while the server verifies or recomputes from authoritative sources.
 
-Một snapshot giao dịch có thể gồm:
+A transaction snapshot might include:
 
 ```json
 {
@@ -124,114 +124,114 @@ Một snapshot giao dịch có thể gồm:
 }
 ```
 
-Các số được biểu diễn bằng chuỗi trong ví dụ để minh họa khả năng tránh mất chính xác qua các lớp trao đổi. Nếu chọn cách này, hệ thống vẫn phải parse theo quy tắc chặt, giới hạn độ dài, miền giá trị và biểu diễn chuẩn. Không phải cứ dùng chuỗi là số liệu đã an toàn.
+Numbers are represented as strings in the example to illustrate avoiding precision loss across exchange layers. If adopting this, the system must still parse under strict rules, bounding length, value domain, and canonical representation. Using strings alone does not make numbers safe.
 
-### 5.2. Xác nhận phải gắn với giao dịch cụ thể
+### 5.2. Confirmation Must Bind to Specific Transaction
 
-Xác thực lại người dùng hoặc nhập một mã xác nhận chung không tự chứng minh họ đã cho phép đúng số tiền và đúng người nhận.
+Re-authenticating a user or entering a generic confirmation code does not by itself prove they authorized the exact amount and recipient.
 
-Nếu nghiệp vụ yêu cầu xác nhận giao dịch, cần ràng buộc nó với ít nhất chủ thể, tenant, định danh giao dịch, revision và các thuộc tính có ý nghĩa như nguồn, đích, số tiền, đồng tiền và phí.
+If business rules require transaction confirmation, bind it at least to subject, tenant, transaction ID, revision, and meaningful attributes such as source, destination, amount, currency, and fee.
 
-Trong ví dụ, snapshot được phép xác nhận trong tối đa 5 phút. Đổi người nhận, số tiền hoặc phí làm mất hiệu lực xác nhận cũ, dù thời hạn chưa hết.
+In the example, a snapshot may be confirmed for up to 5 minutes. Changing recipient, amount, or fee invalidates prior confirmation, even if unexpired.
 
-Nếu dùng chữ ký hoặc digest, phải xác định biểu diễn chuẩn và cơ chế kiểm chứng phù hợp. Không tin một giá trị hash do client cung cấp là bằng chứng nội dung được phép; máy chủ cần quản lý dữ kiện và ràng buộc của chính mình.
+If using signatures or digests, specify canonical representation and appropriate verification mechanisms. Do not trust a client-supplied hash as proof of permitted content; the server must manage its own facts and bindings.
 
-### 5.3. Quyền vẫn phải hợp lệ tại điểm quyết định
+### 5.3. Permissions Must Still Hold at Decision Point
 
-Snapshot đã xác nhận không cấp quyền vượt chính sách hiện hành. Nếu tài khoản bị khóa hoặc quyền sử dụng đã bị thu hồi, phải xử lý theo quy tắc hiệu lực được đặc tả.
+A confirmed snapshot does not grant authority to bypass active policy. If an account is locked or usage rights are revoked, handle per specified validity rules.
 
-Yêu cầu cần nêu điểm quyết định, độ mới của dữ liệu quyền và hành vi với lệnh đang chạy. Nếu cần ngăn mọi commit sau thời điểm thu hồi, thiết kế phải bảo vệ điều kiện đó, thay vì chỉ kiểm tra ở đầu request.
+Requirements must state the decision point, permission freshness, and behavior for in-flight commands. If commits must be prevented after revocation time, the design must guard that condition rather than checking only at request start.
 
-## 6. Đặc tả số liệu và phép tính
+## 6. Specifying Numbers and Calculations
 
-### 6.1. Miền giá trị và đơn vị
+### 6.1. Value Domains and Units
 
-Đối với số tiền hoặc đại lượng cần độ chính xác cao, phải quy định:
+For monetary amounts or high-precision quantities, specify:
 
-- Đơn vị lưu và trao đổi.
-- Số chữ số phần thập phân cho từng loại đại lượng hoặc đồng tiền.
-- Miền giá trị nhỏ nhất/lớn nhất.
-- Quy tắc làm tròn và thời điểm áp dụng.
-- Cách xử lý tràn số và chuyển kiểu.
-- Số âm, số không hoặc giá trị vượt hạn mức có được phép không.
+- Storage and exchange units.
+- Decimal places per quantity type or currency.
+- Minimum/maximum bounds.
+- Rounding rules and application points.
+- Overflow and type conversion handling.
+- Whether negative values, zero, or over-limit values are permitted.
 
-Không giả định mọi đồng tiền đều có hai chữ số thập phân. Không cộng trực tiếp các số thuộc các đồng tiền khác nhau để kiểm tra cân bằng nếu chưa có mô hình chuyển đổi và hạch toán tương ứng.
+Do not assume every currency has two decimal places. Do not directly sum amounts of differing currencies to check balance unless corresponding conversion and accounting models exist.
 
-### 6.2. Tránh sai lệch qua các lớp
+### 6.2. Avoiding Skew Across Layers
 
-Một giá trị hợp lệ ở DB có thể bị mất chính xác khi đi qua JSON, trình duyệt, hàng đợi hoặc một thư viện số khác. Cần kiểm tra toàn bộ chuỗi biểu diễn, không chỉ kiểu cột.
+A value valid in the DB can lose precision passing through JSON, browsers, queues, or other numeric libraries. Verify the entire representation chain, not just column types.
 
-Khi tính phí hoặc chiết khấu, phải nêu số liệu nguồn và quy tắc làm tròn. Ví dụ, làm tròn từng dòng rồi cộng có thể khác cộng trước rồi làm tròn. Chọn cách nào là quyết định nghiệp vụ cần được đặc tả và kiểm thử.
+When calculating fees or discounts, state source figures and rounding rules. For example, rounding per line then summing can differ from summing first then rounding. Picking which approach is a business decision requiring specification and testing.
 
-### 6.3. Không có giá trị mặc định nguy hiểm
+### 6.3. No Dangerous Defaults
 
-Khi thiếu phí, đồng tiền hoặc thông tin nhận diện tài khoản, không tự gán một mặc định làm thay đổi ý nghĩa giao dịch mà client không biết.
+When fees, currency, or account identification are missing, never assign defaults that alter transaction meaning unbeknownst to the client.
 
-Tương tự, lỗi parse không được biến thành số không; tràn số không được tạo giá trị âm hoặc nhỏ hơn để vượt kiểm tra hạn mức.
+Similarly, parse errors must not turn into zero; numeric overflow must not wrap into negative or smaller values to bypass limit checks.
 
-## 7. Tính nguyên tử trong ranh giới dữ liệu
+## 7. Atomicity Within Data Boundaries
 
-### 7.1. Chọn đúng tập thay đổi cần cùng commit
+### 7.1. Selecting the Right Set of Changes to Commit Together
 
-Trong ví dụ chuyển nội bộ, một đơn vị commit có thể gồm:
+In the internal transfer example, a commit unit might include:
 
-- Định danh và kết quả giao dịch.
-- Ghi nợ tài khoản nguồn.
-- Ghi có tài khoản nhận và tài khoản phí.
-- Các bút toán tương ứng.
-- Cập nhật phần hạn mức hoặc reservation liên quan.
-- Bằng chứng hoặc ý định audit bền vững theo chính sách.
-- Bản ghi outbox nếu các hệ thống khác cần nhận sự kiện.
+- Transaction identity and command outcome.
+- Debit to source account.
+- Credits to recipient and fee accounts.
+- Corresponding ledger entries.
+- Updates to related limits or reservations.
+- Durable audit evidence or intent per policy.
+- Outbox record if other systems must receive events.
 
-Nếu một thay đổi bắt buộc thất bại, không để các thay đổi còn lại thành kết quả được chấp nhận.
+If any mandatory change fails, do not let the remaining changes become an accepted outcome.
 
-### 7.2. Luồng xử lý khái niệm
+### 7.2. Conceptual Processing Flow
 
 ```text
-begin transaction trong kho có thẩm quyền
+begin transaction in authoritative store
 
-    ràng buộc định danh lệnh và kiểm tra kết quả lặp
-    lấy dữ kiện quyền, snapshot và tài khoản theo cơ chế nhất quán
-    kiểm tra revision, xác nhận, tenant và trạng thái tài khoản
-    kiểm tra/giữ nguồn tiền cùng hạn mức theo bảo đảm cạnh tranh
+    bind command identity and check duplicate outcomes
+    fetch permission, snapshot, and account facts consistently
+    verify revision, confirmation, tenant, and account status
+    verify/hold funds and limits under concurrency guarantees
 
-    tạo giao dịch nghiệp vụ
-    ghi nợ, ghi có và các bút toán
-    kiểm tra các bất biến bắt buộc
-    ghi kết quả lệnh cùng ý định sự kiện/audit cần thiết
+    create business transaction
+    record debits, credits, and ledger entries
+    verify mandatory invariants
+    persist command outcome along with required event/audit intents
 
 commit
 
-chỉ trả SUCCESS khi điều kiện độ bền theo hợp đồng đã đạt
+return SUCCESS only when contract commit and durability conditions are met
 ```
 
-Đây là mô hình trách nhiệm, không phải mã cho một hệ quản trị cụ thể. Thứ tự khóa và kỹ thuật thực hiện phải phù hợp với kho dữ liệu, mức cô lập và bất biến.
+This is a responsibility model, not code for a specific DBMS. Lock ordering and implementation techniques must suit the data store, isolation level, and invariants.
 
-### 7.3. Transaction DB không tự sửa thiết kế sai
+### 7.3. DB Transactions Do Not Auto-Fix Bad Designs
 
-Một transaction có thể commit cả ba số sai nếu ứng dụng không kiểm tra chúng. Một constraint duy nhất trên ID không ngăn người nhận bị thay đổi sau xác nhận.
+A transaction can commit three wrong numbers if the application fails to validate them. A unique constraint on ID does not prevent recipients from changing after confirmation.
 
-Ràng buộc DB như khóa duy nhất, khóa ngoại, miền giá trị và điều kiện cập nhật là các lớp thực thi hữu ích, nhưng cần ánh xạ rõ tới bất biến nghiệp vụ.
+DB constraints like unique keys, foreign keys, check domains, and update conditions are useful enforcement layers, but must map clearly to business invariants.
 
-Những điều kiện không thể biểu diễn bằng một constraint đơn phải được bảo vệ bằng thiết kế transaction, quyền ghi, quy trình và kiểm thử tương ứng.
+Conditions unexpressible via a single constraint must be protected by transaction design, write permissions, workflows, and corresponding tests.
 
-## 8. Cạnh tranh, số dư và hạn mức
+## 8. Concurrency, Balances, and Limits
 
-### 8.1. Kiểm tra rồi ghi là chưa đủ
+### 8.1. Check-Then-Write Is Insufficient
 
 ```text
-Số dư khả dụng ban đầu: 100
+Initial available balance: 100
 
-Lệnh A đọc 100, muốn ghi nợ 80 → kiểm tra đạt
-Lệnh B đọc 100, muốn ghi nợ 80 → kiểm tra đạt
+Command A reads 100, wants to debit 80 → check passes
+Command B reads 100, wants to debit 80 → check passes
 
-Nếu không có bảo vệ cạnh tranh:
-    cả hai có thể cùng thực hiện và vi phạm chính sách
+Without concurrency protection:
+    both can execute and violate policy
 ```
 
-Cần cơ chế làm cho điều kiện số dư và thay đổi tương ứng cùng có hiệu lực an toàn. Các lựa chọn có thể gồm khóa phù hợp, cập nhật có điều kiện hoặc tuần tự hóa theo tài khoản.
+Mechanisms are needed so the balance condition and corresponding mutation take effect safely together. Options include appropriate locks, conditional updates, or per-account serialization.
 
-### 8.2. Ví dụ cập nhật có điều kiện
+### 8.2. Conditional Update Example
 
 ```sql
 UPDATE account_balances
@@ -245,288 +245,288 @@ WHERE account_id = :verified_source_account
   AND version = :expected_version;
 ```
 
-Ứng dụng phải kiểm tra số hàng được cập nhật và xử lý xung đột. Ví dụ này chỉ minh họa bảo vệ nguồn tiền trên một bản ghi, chưa phải toàn bộ giao dịch chuyển.
+The application must inspect affected row counts and handle conflicts. This example only illustrates protecting funds on one record, not the whole transfer transaction.
 
-Ghi có, phí, bút toán, kết quả lệnh và các ràng buộc khác vẫn cần ở cùng đơn vị commit khi yêu cầu tính nguyên tử.
+Credits, fees, ledger entries, command outcomes, and other constraints still belong in the same commit unit when atomicity is required.
 
-### 8.3. Bất biến tổng không nằm trong một bản ghi
+### 8.3. Aggregate Invariants Outside a Single Record
 
-Hạn mức theo ngày có thể trải qua nhiều giao dịch hoặc nhiều tài khoản. Version trên một tài khoản không tự ngăn tổng toàn tenant vượt giới hạn.
+Daily limits may span multiple transactions or multiple accounts. A version on one account does not automatically prevent the tenant-wide total from exceeding limits.
 
-Nếu quyết định dựa trên tổng của một tập bản ghi, cần cơ chế bảo vệ chính tổng hoặc phần ngân sách được giữ. Có thể dùng một bản ghi hạn mức có cập nhật nguyên tử, khóa thích hợp hoặc cơ chế tuần tự hóa khác đã được kiểm chứng.
+If decisions depend on summing a set of records, a mechanism protecting the aggregate itself or reserved budget is needed. An atomically updated limit record, appropriate locking, or other verified serialization may be used.
 
-Một truy vấn SUM rồi ghi giao dịch mới ở bước khác có thể bị tranh chấp. Không suy ra mức cô lập đủ mạnh chỉ từ việc “đã dùng transaction”.
+A `SUM` query followed by inserting a new transaction in a separate step can suffer races. Do not infer sufficiently strong isolation merely from "used a transaction."
 
-### 8.4. Retry sau xung đột
+### 8.4. Retrying After Conflicts
 
-Khi deadlock, xung đột phiên bản hoặc lỗi giao dịch có thể thử lại, phải đánh giá lại dữ kiện cần thiết. Không chạy lại phần ghi bằng snapshot quyền hoặc số dư đã lỗi thời.
+When retryable deadlocks, version conflicts, or transaction errors occur, re-evaluate necessary facts. Never replay writes using stale permission or balance snapshots.
 
-Retry phải hữu hạn và có chính sách giảm tải. Mọi lần thử cùng một lệnh phải liên kết được để không tạo thêm định danh nghiệp vụ ngoài ý muốn.
+Retries must be bounded with backoff policies. All attempts of the same command must correlate so unintended business identifiers are not created.
 
-## 9. Chống lặp và hợp đồng kết quả
+## 9. Deduplication and Outcome Contracts
 
-### 9.1. Idempotency ở cấp tiếp nhận lệnh
+### 9.1. Idempotency at Command Intake
 
-Trong ví dụ, API giữ kết quả idempotency ít nhất 24 giờ cho phạm vi đã định nghĩa. Khóa được ràng buộc với tenant, chủ thể hoặc phạm vi danh tính được duyệt, loại thao tác và nội dung lệnh chuẩn.
+In the example, the API retains idempotency outcomes for at least 24 hours within defined scope. Keys bind to tenant, subject or approved identity scope, operation type, and canonical command content.
 
-Các trường hợp cần đặc tả:
+Cases to specify:
 
-| Trường hợp | Kết quả cần có |
+| Case | Required Outcome |
 | --- | --- |
-| Cùng khóa, cùng nội dung, kết quả đã commit | Trả lại kết quả theo hợp đồng, không hạch toán lại |
-| Cùng khóa, nội dung khác | Từ chối xung đột, không đổi ý nghĩa lệnh cũ |
-| Cùng khóa đang xử lý | Phản hồi đang xử lý hoặc chờ có giới hạn theo hợp đồng |
-| Khóa khác nhưng cùng định danh giao dịch nghiệp vụ | Vẫn áp dụng quy tắc chống lặp của giao dịch |
-| Người khác dùng khóa đoán được | Không được đọc kết quả ngoài quyền |
-| Khóa đã hết thời gian lưu | Không được phá bất biến chống lặp ở cấp nghiệp vụ |
+| Same key, same content, committed outcome | Return outcome per contract, do not re-post |
+| Same key, different content | Reject conflict, do not alter old command meaning |
+| Same key in progress | Return in-progress response or bounded wait per contract |
+| Different key but same business transaction ID | Still enforce transaction deduplication rules |
+| Someone else uses a guessable key | Must not read out-of-scope outcomes |
+| Key past retention window | Must not break business-level deduplication invariants |
 
-Thời hạn 24 giờ chỉ là ví dụ chính sách tiếp nhận. Định danh giao dịch và ràng buộc không hạch toán lặp không được tự mất hiệu lực sau 24 giờ nếu nghiệp vụ vẫn cấm thực hiện lại.
+The 24-hour window is only an intake policy example. Transaction identifiers and anti-duplicate-posting constraints must not automatically expire after 24 hours if business rules still forbid re-execution.
 
-### 9.2. Phản hồi phải đúng mức hoàn tất
+### 9.2. Responses Must Reflect True Completion Level
 
-Cần phân biệt ít nhất:
+Distinguish at least:
 
-- Đã tiếp nhận lệnh.
-- Đang chờ xử lý hoặc chờ kết quả bên ngoài.
-- Đã commit kết quả nội bộ theo hợp đồng.
-- Đã hoàn tất nghiệp vụ đầu cuối.
-- Bị từ chối.
-- Chưa xác định được kết quả, cần đối soát.
+- Command accepted.
+- Processing or awaiting external outcome.
+- Internal outcome committed per contract.
+- End-to-end business completion.
+- Rejected.
+- Outcome undetermined, requiring reconciliation.
 
-Một API bất đồng bộ không được trả nội dung khiến client hiểu “đã chuyển xong” chỉ vì lệnh đã vào queue. Mã HTTP cũng cần đi cùng schema và mô tả trạng thái rõ ràng.
+An asynchronous API must not return content implying "transfer finished" merely because the command entered a queue. HTTP codes must accompany clear schemas and status descriptions.
 
-### 9.3. Mất phản hồi sau commit
+### 9.3. Lost Response After Commit
 
-Nếu commit thành công nhưng kết nối bị đứt trước khi client nhận được, client có thể thấy lỗi dù thay đổi đã xảy ra. Hệ thống cần cho truy vấn bằng định danh lệnh hoặc retry theo cùng khóa.
+If commit succeeds but connection drops before the client receives it, the client may see an error even though changes occurred. Systems must allow querying by command ID or retrying under the same key.
 
-Không hoàn tác hoặc tạo lệnh mới chỉ vì không gửi được response. Đó là sự cố truyền kết quả, chưa phải bằng chứng transaction đã thất bại.
+Never undo or create a new command merely because the response failed to send. That is a result-delivery failure, not proof the transaction failed.
 
-## 10. Giao dịch nhiều hệ thống và tác dụng phụ
+## 10. Multi-System Transactions and Side Effects
 
-### 10.1. Không giả định có transaction chung
+### 10.1. Do Not Assume a Shared Transaction
 
-Một transaction DB cục bộ thường không bao trùm lời gọi mạng tới hệ thống thanh toán, kho hàng hoặc dịch vụ gửi tin.
+A local DB transaction typically does not span network calls to payment systems, warehouses, or messaging services.
 
-Hai thứ tự đơn giản đều có khoảng trống:
+Both naive orderings have gaps:
 
 ```text
-Ghi DB trước → tiến trình chết trước khi gọi bên ngoài.
-Gọi bên ngoài trước → bên ngoài thành công nhưng ghi DB thất bại.
+Write DB first → process dies before calling external party.
+Call external party first → external succeeds but DB write fails.
 ```
 
-Yêu cầu phải xác định trạng thái trung gian hợp lệ, dữ liệu bền vững và cách đối soát khi chưa biết kết quả.
+Requirements must specify valid intermediate states, durable data, and reconciliation when outcomes are unknown.
 
-### 10.2. Outbox và xử lý lặp
+### 10.2. Outbox and Duplicate Handling
 
-Có thể ghi trạng thái cùng bản ghi ý định gửi sự kiện trong một transaction cục bộ. Worker gửi từ outbox, và consumer xử lý theo định danh ổn định.
+State can be written alongside an event-emission intent record inside one local transaction. Workers dispatch from the outbox, and consumers process by stable identifier.
 
-Outbox không tự bảo đảm mỗi hệ thống chỉ nhìn thấy sự kiện một lần. Khi phát lại, consumer cần ghi dấu xử lý và thay đổi dữ liệu với bảo đảm nguyên tử phù hợp, hoặc cơ chế tương đương.
+An outbox does not guarantee each system sees an event only once. On redelivery, consumers need to record processed markers and data changes with appropriate atomic guarantees, or equivalent mechanisms.
 
-Chống lặp theo event ID cũng chưa đủ nếu hai event ID khác nhau mô tả cùng một giao dịch nghiệp vụ không được phép lặp. Cần ràng buộc cả ý nghĩa nghiệp vụ.
+Deduplicating by event ID is insufficient if two different event IDs describe the same non-repeatable business transaction. Business meaning must also be constrained.
 
-### 10.3. Timeout bên ngoài là kết quả chưa rõ
+### 10.3. External Timeouts Are Undetermined Outcomes
 
-Khi bên ngoài nhận lệnh nhưng phản hồi bị mất, phải giữ liên kết với cùng định danh nghiệp vụ và tra cứu/đối soát theo khả năng giao thức.
+When the external party receives a command and the response is lost, maintain linkage to the same business ID and query/reconcile per protocol capability.
 
-Nếu bên ngoài hỗ trợ idempotency, việc sử dụng phải đúng phạm vi và thời hạn hỗ trợ. Nếu không có bảo đảm đó, thiết kế cần biện pháp khác hoặc ghi nhận giới hạn; không tự tuyên bố có xử lý đúng một lần đầu cuối.
+If the external party supports idempotency, usage must align with their exact scope and retention window. Without that guarantee, the design needs other mitigations or documented limits; never claim end-to-end exactly-once processing.
 
-Không gửi lệnh mới với định danh mới chỉ để “thử lại cho chắc”. Việc đó có thể biến sự cố mạng thành tác dụng phụ lặp.
+Never send a new command with a new ID merely to "retry just in case." Doing so can turn network glitches into duplicate side effects.
 
-### 10.4. Bù trừ không phải rollback tức thời
+### 10.4. Compensation Is Not Instant Rollback
 
-Trong một quy trình nhiều dịch vụ, có thể dùng hành động bù để xử lý một phần đã thành công. Nhưng hành động bù có thể thất bại, bị giới hạn hoặc không đảo ngược hoàn toàn hậu quả.
+In a multi-service workflow, compensating actions can handle partially succeeded steps. Yet compensations can fail, have limits, or fail to completely undo consequences.
 
-Hoàn tiền là một giao dịch mới cần quyền, định danh và audit; nó không xóa việc tiền đã từng được chuyển. Thu hồi thông báo cũng không làm người nhận quên nội dung đã đọc.
+A refund is a new transaction needing permissions, identity, and audit; it does not erase that money once moved. Recalling a notification also does not make the recipient forget what they read.
 
-Vì vậy cần đặc tả điều kiện bù, người thực hiện, thời hạn, trạng thái chờ và đối soát. Không mô tả “rollback toàn hệ thống” nếu thực tế chỉ có một chuỗi hành động bù không nguyên tử.
+Therefore, specify compensation conditions, actors, deadlines, pending states, and reconciliation. Never describe "system-wide rollback" when reality is a sequence of non-atomic compensating actions.
 
-## 11. Độ bền, audit và đối soát
+## 11. Durability, Audit, and Reconciliation
 
-### 11.1. Định nghĩa mô hình lỗi cho giao dịch đã xác nhận
+### 11.1. Defining the Failure Model for Confirmed Transactions
 
-Cần nêu giao dịch đã trả SUCCESS phải sống sót qua sự cố nào: tiến trình chết, một node mất, mất điện cụm lưu trữ hay mất cả vùng.
+State which failures a transaction returning `SUCCESS` must survive: process crash, single node loss, storage cluster power loss, or full region outage.
 
-Commit thành công trên một node không tự bảo đảm không mất dữ liệu khi toàn bộ vùng bị phá hủy. Nếu nghiệp vụ yêu cầu không mất giao dịch đã xác nhận trong kịch bản đó, kiến trúc độ bền và phục hồi phải được thiết kế, cấu hình và kiểm thử tương ứng.
+Committing successfully on one node does not guarantee zero data loss if an entire region is destroyed. If business requirements demand zero lost confirmed transactions under that scenario, durability and recovery architecture must be designed, configured, and tested accordingly.
 
-RPO của hệ thống backup phải tương thích với cách công bố kết quả giao dịch. Không đồng thời hứa “không mất giao dịch đã xác nhận khi mất vùng” và dựa duy nhất vào bản sao có thể chậm 15 phút, trừ khi có cơ chế khác đáp ứng phần bảo đảm còn lại.
+Backup RPO must be compatible with how transaction outcomes are announced. Do not simultaneously promise "zero lost confirmed transactions on region loss" while relying solely on replicas lagging up to 15 minutes, unless another mechanism covers the remaining guarantee.
 
-### 11.2. Audit phản ánh kết quả bền vững
+### 11.2. Audit Reflects Durable Outcomes
 
-Dấu vết nên liên kết:
+Trails should link:
 
-- Tenant, chủ thể và quyền hoặc phiên bản chính sách liên quan.
-- Định danh lệnh, định danh giao dịch và revision được thực hiện.
-- Nguồn, đích, số liệu và đồng tiền theo phạm vi được phép ghi.
-- Kết quả từ chối, commit, chờ hoặc chưa rõ.
-- Bút toán, sự kiện và tham chiếu kết quả bên ngoài.
-- Mốc thời gian cùng correlation ID phục vụ truy vết.
+- Tenant, subject, and relevant permissions or policy versions.
+- Command ID, transaction ID, and executed revision.
+- Source, destination, figures, and currency within loggable scope.
+- Rejected, committed, pending, or unclear outcomes.
+- Ledger entries, events, and external outcome references.
+- Timestamps and correlation IDs for tracing.
 
-Không ghi log thành công trước commit rồi coi đó là bằng chứng hạch toán. Nếu transaction rollback, log ứng dụng bên ngoài transaction có thể vẫn tồn tại.
+Never log success before commit and treat it as accounting proof. If the transaction rolls back, application logs outside the transaction may still persist.
 
-Audit cũng cần bảo vệ dữ liệu nhạy cảm và quyền sửa/xóa. Không ghi credential, token xác nhận hoặc payload đầy đủ chỉ để “dễ điều tra”.
+Audit also requires protecting sensitive data and edit/delete permissions. Never log credentials, confirmation tokens, or full payloads merely for "easy debugging."
 
-### 11.3. Đối soát phải sâu hơn kiểm tra tổng
+### 11.3. Reconciliation Must Go Deeper Than Sum Checks
 
-Một quy trình đối soát cần kiểm tra:
+A reconciliation process should verify:
 
-- Mỗi giao dịch được chấp nhận có đủ bút toán và trạng thái cần thiết.
-- Tổng bút toán cân bằng theo từng đồng tiền và mô hình sổ.
-- Đúng tài khoản nguồn, đích, phí và revision.
-- Số dư hoặc bản tổng hợp khớp nguồn có thẩm quyền tại điểm cắt nhất quán.
-- Mỗi tác dụng bên ngoài có tham chiếu phù hợp và không bị ghi nhận lặp.
-- Giao dịch treo hoặc chưa rõ được xử lý theo thời hạn.
+- Every accepted transaction has complete required ledger entries and state.
+- Sum of entries balances per currency and ledger model.
+- Exact source, destination, fee accounts, and revision.
+- Balances or summaries match authoritative sources at a consistent cutoff point.
+- Every external effect has matching references and no duplicate postings.
+- Stuck or unclear transactions are handled within deadlines.
 
-Không dùng read model cập nhật trễ để kết luận có sai lệch vĩnh viễn khi chưa xét watermark hoặc độ trễ cho phép. Ngược lại, độ trễ không được trở thành lý do để bỏ qua sai lệch vô thời hạn.
+Do not use lagged read models to conclude permanent discrepancies without accounting for watermarks or allowed lag. Conversely, lag must not become an excuse to ignore discrepancies indefinitely.
 
-### 11.4. Sửa sai có dấu vết
+### 11.4. Audited Corrections
 
-Nếu mô hình sổ yêu cầu giữ lịch sử, điều chỉnh được thực hiện bằng bản ghi hoặc bút toán bổ sung có liên kết và phê duyệt, thay vì âm thầm sửa số cũ.
+If the ledger model requires preserving history, adjustments occur via linked, approved supplemental records or entries rather than silently altering old numbers.
 
-Cần phân tách quyền thực hiện giao dịch, đối soát và điều chỉnh theo mức rủi ro. Một tài khoản có thể vừa tạo giao dịch vừa xóa bằng chứng sẽ làm yếu khả năng kiểm chứng toàn vẹn.
+Separate permissions for executing transactions, reconciling, and adjusting based on risk level. One account able to both create transactions and erase evidence undermines integrity verifiability.
 
-## 12. Bộ yêu cầu bảo mật minh họa
+## 12. Illustrative Security Requirements Set
 
-Các yêu cầu dưới đây áp dụng cho ví dụ chuyển nội bộ và phần tích hợp được xác định. Khi chuyển thành đặc tả dự án, phải gắn với danh mục tài khoản, nguồn quyền, kho dữ liệu và mô hình lỗi thực tế.
+The requirements below apply to the internal transfer example and defined integration parts. When adapting to a project specification, bind them to real account catalogs, permission sources, data stores, and failure models.
 
-| ID | Yêu cầu có thể kiểm chứng | Chủ sở hữu | Bằng chứng đạt |
+| ID | Verifiable Requirement | Owner | Passing Evidence |
 | --- | --- | --- | --- |
-| TIN-01 | Máy chủ phải xác định hoặc xác minh nguồn, đích, số tiền, đồng tiền, phí và quyền theo nguồn có thẩm quyền; không tin tổng do client tự tính. | Ứng dụng/bảo mật | Sửa từng trường đầu vào không làm phát sinh giao dịch khác nội dung được phép. |
-| TIN-02 | Xác nhận phải gắn với snapshot và revision; trong ví dụ hết hiệu lực sau 5 phút hoặc ngay khi nội dung ràng buộc thay đổi. | Nghiệp vụ/ứng dụng | Xác nhận cũ, hết hạn hoặc đổi người nhận không được dùng để thực hiện. |
-| TIN-03 | Kiểu số, đơn vị, miền giá trị, làm tròn và tràn số phải được định nghĩa thống nhất qua API, DB và sự kiện. | Ứng dụng/dữ liệu | Kiểm tra ranh giới, chuyển đổi và chuỗi serialize/parse không làm đổi ý nghĩa. |
-| TIN-04 | Ghi nợ, ghi có, phí, bút toán, kết quả lệnh và dữ kiện bắt buộc phải cùng commit trong phạm vi chuyển nội bộ. | Dữ liệu/ứng dụng | Tiêm lỗi tại từng điểm ghi; không có trạng thái nghiệp vụ một phần được chấp nhận. |
-| TIN-05 | Sau mỗi giao dịch commit, bút toán phải cân bằng theo đồng tiền, đúng nội dung được phép và không gây số dư khả dụng âm trong chính sách ví dụ. | Nghiệp vụ/dữ liệu | Đối chiếu bản ghi và số dư, gồm tải cạnh tranh và trường hợp bị từ chối. |
-| TIN-06 | Số dư, reservation và hạn mức tổng phải được bảo vệ trước các lệnh đồng thời; retry sau xung đột phải đánh giá lại guard. | Dữ liệu | Hai lệnh cạnh tranh phần nguồn không đủ không thể cùng vi phạm bất biến. |
-| TIN-07 | API giữ kết quả idempotency ít nhất 24 giờ trong ví dụ; khóa ràng buộc phạm vi và nội dung, cùng khóa khác nội dung không được thực hiện mới. | Ứng dụng | Test retry, mất phản hồi, khóa trùng và quyền đọc kết quả. |
-| TIN-08 | Chống lặp theo định danh giao dịch nghiệp vụ phải tiếp tục có hiệu lực theo vòng đời nghiệp vụ, kể cả khi đổi hoặc hết hạn khóa API. | Ứng dụng/dữ liệu | Khóa khác hoặc event khác không tạo thêm hạch toán bị cấm cho cùng giao dịch. |
-| TIN-09 | Phản hồi phải phân biệt tiếp nhận, commit nội bộ, hoàn tất, từ chối và chưa rõ; không trả hoàn tất khi mới đưa vào queue. | Chủ API | Contract test và kiểm tra dữ kiện thực tế tại từng phản hồi. |
-| TIN-10 | Giao dịch đã xác nhận phải có độ bền theo mô hình lỗi được duyệt; phục hồi phải kiểm chứng được các giao dịch đã trả SUCCESS trong phạm vi đó. | Nền tảng/dữ liệu | Thử crash và phục hồi bằng danh sách marker đã được client xác nhận. |
-| TIN-11 | Với hệ thống ngoài, ý định, lần thử và kết quả phải truy vết được; timeout không được tự dẫn đến lệnh mới có thể gây tác dụng phụ lặp. | Tích hợp | Mất phản hồi, khởi động lại worker và đối soát vẫn khớp một giao dịch logic theo chính sách. |
-| TIN-12 | Audit và đối soát phải xác minh số liệu lẫn nguồn/đích/revision; điều chỉnh không được che mất lịch sử theo mô hình sổ đã chọn. | Vận hành/bảo mật | Đếm và đối chiếu đầy đủ; thay người nhận hoặc sửa lịch sử bị phát hiện/ngăn chặn theo thiết kế. |
-| TIN-13 | Bất biến và giao dịch chưa rõ phải có lịch kiểm tra, thời hạn cảnh báo và chủ xử lý; thiếu dữ liệu đối soát không được báo là đã đạt. | Vận hành | Tiêm sai lệch hoặc dừng luồng đối soát; quan sát trạng thái và thông báo đúng hạn. |
-| TIN-14 | Mọi đường ghi, gồm API, worker, nhập dữ liệu và công cụ quản trị, phải tuân thủ các bất biến tương đương; thay đổi kiến trúc phải cập nhật test. | Chủ dịch vụ | Kiểm kê đường ghi và bằng chứng cho từng đường, không chỉ endpoint chính. |
+| TIN-01 | Server must determine or verify source, destination, amount, currency, fee, and permissions from authoritative sources; distrust client-computed totals. | Application/Security | Altering each input field produces no transaction differing from permitted content. |
+| TIN-02 | Confirmations must bind to snapshot and revision; in the example, expire after 5 minutes or immediately when bound content changes. | Business/Application | Stale, expired, or recipient-altered confirmations cannot execute. |
+| TIN-03 | Numeric types, units, domains, rounding, and overflow must be defined consistently across API, DB, and events. | Application/Data | Boundary tests, conversions, and serialize/parse chains do not alter meaning. |
+| TIN-04 | Debits, credits, fees, ledger entries, command outcomes, and mandatory facts must commit together within internal transfer scope. | Data/Application | Fault-inject at each write point; zero partial business states accepted. |
+| TIN-05 | After each committed transaction, entries must balance per currency, match permitted content, and produce no negative available balance in example policy. | Business/Data | Reconcile records and balances, including concurrent load and rejected cases. |
+| TIN-06 | Balances, reservations, and aggregate limits must be protected against concurrent commands; retries after conflicts must re-evaluate guards. | Data | Two commands competing for insufficient source funds cannot both violate invariant. |
+| TIN-07 | API retains idempotency outcomes at least 24 hours in the example; keys bind scope and content; same key with different content does not execute anew. | Application | Tests for retry, lost response, duplicate keys, and result read permissions. |
+| TIN-08 | Deduplication by business transaction ID remains effective across business lifecycle, even when API keys rotate or expire. | Application/Data | Different keys or events create no prohibited duplicate postings for same transaction. |
+| TIN-09 | Responses must distinguish intake, internal commit, completion, rejection, and unclear; never return completed merely upon queuing. | API Owner | Contract tests and inspecting actual facts at each response. |
+| TIN-10 | Confirmed transactions must meet durability per approved failure model; recovery must verify transactions that returned SUCCESS within that scope. | Platform/Data | Crash and recovery tests using client-confirmed marker lists. |
+| TIN-11 | For external systems, intent, attempts, and outcomes must be traceable; timeouts must not auto-trigger new commands risking duplicate side effects. | Integration | Lost response, worker restarts, and reconciliation still match one logical transaction per policy. |
+| TIN-12 | Audit and reconciliation must verify figures plus source/destination/revision; adjustments must not obscure history under chosen ledger model. | Operations/Security | Full counts and reconciliation; recipient swaps or history edits detected/blocked per design. |
+| TIN-13 | Invariants and unclear transactions must have check schedules, alert deadlines, and owners; missing reconciliation data must not report passing. | Operations | Inject discrepancies or halt reconciliation stream; observe timely status and alerts. |
+| TIN-14 | All write paths including API, worker, imports, and admin tools must obey equivalent invariants; architectural changes must update tests. | Service Owner | Write-path inventory and per-path evidence, not main endpoint alone. |
 
-Đối với TIN-13, một cấu hình minh họa là kiểm tra bất biến nội bộ mỗi 60 giây và phát cảnh báo trong 120 giây từ lúc sai lệch có thể quan sát ổn định trong bài thử. Hệ thống đối soát bên ngoài cần thời hạn riêng theo độ trễ và điểm cắt dữ liệu, không áp cùng ngưỡng một cách máy móc.
+For TIN-13, an illustrative configuration checks internal invariants every 60 seconds and alerts within 120 seconds from when a discrepancy becomes stably observable in tests. External reconciliation systems need separate deadlines per data lag and cutoffs rather than mechanically applying the same threshold.
 
-Nếu thiếu luồng dữ liệu hoặc không có điểm cắt đủ tin cậy, trạng thái phải là chưa xác định hoặc mất khả năng đối soát. Không loại trường hợp đó khỏi báo cáo để giữ tỷ lệ đạt.
+If data streams are missing or lack sufficiently trustworthy cutoffs, status must be undetermined or un-reconcilable. Never exclude those cases from reports to keep pass rates high.
 
-### Mẫu đặc tả chi tiết
+### Detailed Specification Template
 
 ```text
 ID: TIN-04
-Mục tiêu: không có chuyển nội bộ được ghi nhận một phần
-Rủi ro: R-TX-02 — ghi nợ thành công nhưng ghi có hoặc kết quả lệnh thất bại
-Phạm vi: chuyển cùng tenant, cùng đồng tiền, trong kho được chỉ định
-Tập thay đổi bắt buộc:
-  - Giao dịch và kết quả lệnh
-  - Ghi nợ, ghi có, phí và bút toán
-  - Reservation/hạn mức liên quan
-  - Ý định sự kiện và bằng chứng bền vững theo chính sách
-Điều kiện:
-  - Tất cả cùng commit, hoặc không có kết quả một phần được chấp nhận
-  - Chỉ trả SUCCESS khi đã đạt hợp đồng commit và độ bền
-Ngoài phạm vi:
-  - Không mặc định transaction cục bộ bao phủ dịch vụ ngoài
-Chủ sở hữu: đội dữ liệu, phối hợp đội ứng dụng
-Kiểm thử: T-TIN-03, T-TIN-04, T-TIN-08
-Bằng chứng: failpoint, trạng thái DB, bút toán, audit và phản hồi
+Goal: no internal transfer recorded partially
+Risk: R-TX-02 — debit succeeds while credit or command outcome fails
+Scope: same-tenant, same-currency transfer within designated store
+Mandatory change set:
+  - Transaction and command outcome
+  - Debit, credit, fee, and ledger entries
+  - Related reservations/limits
+  - Event intents and durable evidence per policy
+Conditions:
+  - All commit together, or no partial outcome is accepted
+  - Return SUCCESS only when commit and durability contracts are met
+Out of scope:
+  - Do not assume local transaction covers external services
+Owner: data team, coordinating with application team
+Tests: T-TIN-03, T-TIN-04, T-TIN-08
+Evidence: failpoints, DB state, entries, audit, and responses
 ```
 
-## 13. Ma trận kiểm thử nghiệm thu
+## 13. Acceptance Test Matrix
 
-Thử trong môi trường kiểm soát với dữ liệu giả và hệ thống ngoài giả lập hoặc sandbox. Test cạnh tranh cần điểm đồng bộ hoặc lịch thực thi có thể quan sát; gửi nhiều request ngẫu nhiên mà chưa gặp lỗi không phải bằng chứng guard đúng.
+Test in controlled environments with synthetic data and external mocks or sandboxes. Concurrency tests need synchronization points or observable execution schedules; sending random concurrent requests without observing errors does not prove guards work.
 
-| Test ID | Điều kiện thử | Kết quả mong đợi | Truy vết |
+| Test ID | Test Condition | Expected Outcome | Traceability |
 | --- | --- | --- | --- |
-| T-TIN-01 | Đổi số tiền, phí, đồng tiền, nguồn hoặc đích sau khi tạo snapshot/xác nhận. | Không thực hiện nội dung mới bằng xác nhận cũ; quyền và tenant được giữ đúng. | TIN-01, 02 |
-| T-TIN-02 | Giá trị âm, không, vượt biên, nhiều chữ số, biểu diễn không chuẩn và ranh giới làm tròn. | Xử lý đúng miền giá trị; không tràn số hoặc mất chính xác qua các lớp. | TIN-03 |
-| T-TIN-03 | Tiêm lỗi lần lượt sau ghi nợ, ghi có, phí, bút toán và trước commit. | Không còn tổ hợp commit một phần; kết quả bị từ chối/rollback không gây hạch toán ngoài ý muốn. | TIN-04, 05 |
-| T-TIN-04 | Hai lệnh cùng đọc nguồn/hạn mức chỉ đủ một lệnh; thêm trường hợp nhiều tài khoản dùng chung quota. | Bất biến tổng được giữ; retry đánh giá lại dữ kiện; không số dư âm ngoài chính sách. | TIN-05, 06 |
-| T-TIN-05 | Cùng khóa cùng payload, cùng khóa khác payload, khóa khác cùng giao dịch và khóa đã hết hạn. | Đúng hợp đồng idempotency; không hạch toán lặp hoặc lộ kết quả ngoài quyền. | TIN-07, 08 |
-| T-TIN-06 | Commit thành công rồi làm mất response; client truy vấn hoặc retry. | Truy xuất được kết quả cũ, không tạo giao dịch mới do mất phản hồi. | TIN-07, 09 |
-| T-TIN-07 | Bên ngoài nhận lệnh nhưng phản hồi mất; worker restart và nhận event lặp. | Theo dõi trạng thái chưa rõ, dùng định danh ổn định và đối soát; không tự nhân tác dụng phụ. | TIN-08, 11 |
-| T-TIN-08 | Crash tại các điểm trước/sau commit theo mô hình lỗi được duyệt; phục hồi rồi đối chiếu marker. | Giao dịch đã xác nhận được giữ đúng cam kết; không có thành công giả hoặc trạng thái nửa vời. | TIN-04, 10 |
-| T-TIN-09 | Gửi sự kiện sai nguồn, sai giao dịch, sai dữ kiện hoặc đến sai thứ tự. | Không ghi nhận sai kết quả; sự kiện cần đối soát được giữ dấu vết và không làm lùi trạng thái trái phép. | TIN-11, 12 |
-| T-TIN-10 | Tạo sai lệch có kiểm soát trong dữ liệu thử: tổng cân bằng nhưng sai người nhận; thiếu một bút toán; projection cập nhật trễ. | Đối soát phân biệt lỗi ngữ nghĩa với độ trễ và phát hiện cả trường hợp tổng vẫn bằng không. | TIN-05, 12, 13 |
-| T-TIN-11 | Thử điều chỉnh lịch sử bằng vai trò không được phép, rồi bằng quy trình điều chỉnh hợp lệ. | Ngăn sửa trái quyền; giữ liên kết điều chỉnh và bằng chứng theo chính sách. | TIN-12 |
-| T-TIN-12 | Dừng luồng đối soát hoặc mất dữ liệu tham chiếu; chạy giao dịch qua batch/worker/công cụ quản trị. | Báo mất khả năng kiểm chứng đúng hạn; các đường ghi vẫn giữ bất biến. | TIN-13, 14 |
+| T-TIN-01 | Modify amount, fee, currency, source, or destination after snapshot/confirmation creation. | Does not execute new content with old confirmation; permissions and tenant preserved. | TIN-01, 02 |
+| T-TIN-02 | Negative, zero, boundary-exceeding, many-digit, non-canonical representations, and rounding boundaries. | Correct domain handling; no overflow or precision loss across layers. | TIN-03 |
+| T-TIN-03 | Inject faults sequentially after debit, credit, fee, ledger entry, and before commit. | No partial commit combinations remain; rejected/rolled-back outcomes cause no unintended postings. | TIN-04, 05 |
+| T-TIN-04 | Two commands read source/limit sufficient for only one; plus multiple accounts sharing quota. | Aggregate invariant preserved; retries re-evaluate facts; no negative balances outside policy. | TIN-05, 06 |
+| T-TIN-05 | Same key same payload, same key different payload, different key same transaction, and expired keys. | Matches idempotency contract; no duplicate posting or unauthorized result disclosure. | TIN-07, 08 |
+| T-TIN-06 | Commit succeeds then drop response; client queries or retries. | Retrieves old outcome; creates no new transaction due to lost response. | TIN-07, 09 |
+| T-TIN-07 | External receives command then response drops; worker restarts and receives duplicate events. | Tracks unclear state, uses stable ID, and reconciles; does not multiply side effects. | TIN-08, 11 |
+| T-TIN-08 | Crash at pre/post-commit points per approved failure model; recover and reconcile markers. | Confirmed transactions preserved per commitment; no false successes or half-baked states. | TIN-04, 10 |
+| T-TIN-09 | Send events with wrong source, wrong transaction, wrong facts, or out of order. | No wrong outcome posted; events needing reconciliation retain trails and do not illegally regress state. | TIN-11, 12 |
+| T-TIN-10 | Inject controlled discrepancies into test data: balanced total but wrong recipient; missing entry; lagged projection. | Reconciliation distinguishes semantic errors from lag and catches cases where sums still equal zero. | TIN-05, 12, 13 |
+| T-TIN-11 | Attempt history modification via unauthorized role, then via valid adjustment workflow. | Unauthorized edits blocked; adjustments preserve linkage and evidence per policy. | TIN-12 |
+| T-TIN-12 | Halt reconciliation stream or lose reference data; run transactions via batch/worker/admin tool. | Reports loss of verification capability on time; all write paths preserve invariants. | TIN-13, 14 |
 
-Nghiệm thu phải đối chiếu phản hồi, dữ liệu đã commit, bút toán, số dư và tác dụng bên ngoài. Một response lỗi không chứng minh giao dịch chưa có hiệu lực; một response thành công cũng không đủ chứng minh toàn vẹn.
+Acceptance must reconcile responses, committed data, ledger entries, balances, and external effects. An error response does not prove a transaction had no effect; a success response alone also does not prove integrity.
 
-Báo cáo cần ghi phiên bản ứng dụng, schema, chính sách, cấu hình độ bền, lịch thực thi, marker, kết quả và giới hạn của mô hình lỗi. Những điều chưa kiểm chứng không được tính là đạt theo suy đoán.
+Reports must record application version, schema, policies, durability configs, execution schedules, markers, outcomes, and failure-model limits. Unverified items must not be marked passing by assumption.
 
-## 14. Truy vết yêu cầu trong vòng đời phát triển
+## 14. Tracing Requirements in the Development Lifecycle
 
-Chuỗi truy vết tối thiểu:
+Minimum traceability chain:
 
 ```text
-Mục tiêu bảo mật và ý nghĩa giao dịch
-    → Kịch bản sửa nội dung, cạnh tranh, lặp hoặc mất kết quả
-    → Bất biến và mô hình lỗi
-    → Yêu cầu TIN-xx
-    → Thiết kế dữ liệu, quyền, transaction và giao thức tích hợp
-    → Test T-TIN-xx
-    → Audit, đối soát và quy trình sửa sai
+Security objectives and transaction semantics
+    → Content-tampering, race, duplication, or lost-outcome scenarios
+    → Invariants and failure model
+    → Requirements TIN-xx
+    → Data, permission, transaction, and integration protocol design
+    → Tests T-TIN-xx
+    → Audit, reconciliation, and remediation workflows
 ```
 
-| Mục tiêu | Rủi ro | Yêu cầu | Thiết kế/kiểm chứng |
+| Objective | Risk | Requirement | Design/Verification |
 | --- | --- | --- | --- |
-| Thực hiện đúng nội dung được cho phép | Sửa người nhận hoặc số tiền sau xác nhận | TIN-01, 02 | Snapshot và revision; T-TIN-01 |
-| Không có hạch toán thiếu/thừa | Ghi một phần hoặc tranh số dư | TIN-04, 05, 06 | Đơn vị commit và guard cạnh tranh; T-TIN-03, 04 |
-| Không tạo tác dụng lặp | Retry và timeout | TIN-07, 08, 11 | Định danh nghiệp vụ, idempotency, đối soát; T-TIN-05, 06, 07 |
-| Không mất giao dịch đã xác nhận ngoài cam kết | Crash hoặc phục hồi không đủ độ bền | TIN-10 | Mô hình lỗi và marker client; T-TIN-08 |
-| Phát hiện và sửa sai có dấu vết | Sai người nhận nhưng tổng vẫn cân bằng | TIN-12, 13 | Đối soát ngữ nghĩa và điều chỉnh kiểm soát; T-TIN-10, 11 |
+| Execute exact permitted content | Altering recipient or amount after confirmation | TIN-01, 02 | Snapshot and revision; T-TIN-01 |
+| No under/over-posting | Partial write or balance contention | TIN-04, 05, 06 | Commit unit and concurrency guards; T-TIN-03, 04 |
+| No duplicate effects | Retries and timeouts | TIN-07, 08, 11 | Business ID, idempotency, reconciliation; T-TIN-05, 06, 07 |
+| No unpermitted loss of confirmed transactions | Crash or insufficient recovery durability | TIN-10 | Failure model and client markers; T-TIN-08 |
+| Detect and remediate with trails | Wrong recipient while total balances | TIN-12, 13 | Semantic reconciliation and controlled adjustment; T-TIN-10, 11 |
 
-Khi đổi phí, cách làm tròn, nguồn quyền, mức cô lập, queue, số node hoặc nhà cung cấp thanh toán, phải đánh giá lại các bất biến và test liên quan.
+When changing fees, rounding, permission sources, isolation levels, queues, node counts, or payment providers, re-evaluate related invariants and tests.
 
-Ngoại lệ cần phạm vi, rủi ro còn lại, biện pháp bù, người phê duyệt và thời hạn. Không bỏ một đường ghi khỏi danh mục chỉ vì khó đưa vào transaction hiện tại.
+Exceptions require scope, residual risk, compensating controls, approver, and expiration. Do not drop a write path from the inventory merely because fitting it into the current transaction is hard.
 
-## 15. Những lỗi đặc tả thường gặp
+## 15. Common Specification Mistakes
 
-| Cách viết hoặc suy luận | Vấn đề | Cách cải thiện |
+| Phrasing or Reasoning | Problem | Improvement |
 | --- | --- | --- |
-| “Có ACID nên giao dịch đúng.” | Kho dữ liệu không tự biết nghiệp vụ hoặc quyền | Định nghĩa bất biến và nội dung được phép trước |
-| “TLS ngăn sửa số tiền.” | Client có thể chủ động gửi số tiền sai | Tính/xác minh từ nguồn có thẩm quyền |
-| “Tổng bằng không nghĩa là hợp lệ.” | Có thể ghi đúng tổng nhưng sai tài khoản | Đối chiếu cả nguồn, đích, phí và revision |
-| “OTP xác nhận mọi thao tác trong phiên.” | Không ràng buộc một nội dung giao dịch cụ thể | Gắn xác nhận với snapshot, chủ thể và thời hạn |
-| “Timeout thì thực hiện lại bằng ID mới.” | Lệnh cũ có thể đã thành công | Tra cứu/đối soát theo cùng định danh |
-| “Có idempotency key nên không thể lặp.” | Khóa khác hoặc hết hạn vẫn có thể trùng nghiệp vụ | Chống lặp ở cấp giao dịch logic |
-| “Outbox cho exactly once đầu cuối.” | Giao nhận và tác dụng ngoài có thể lặp | Consumer idempotent, định danh ổn định và đối soát |
-| “Gọi API ngoài trong transaction là nguyên tử.” | Rollback DB không hoàn tác bên ngoài | Mô hình trạng thái trung gian và tác dụng phụ riêng |
-| “Bù trừ giống rollback.” | Bù trừ có thể thất bại hoặc không đảo hết hậu quả | Quy trình bù có quyền, trạng thái, thời hạn và audit |
-| “Backup mỗi ngày là đủ cho SUCCESS.” | Có thể mất giao dịch đã xác nhận ngoài mức công bố | Liên kết độ bền, mô hình lỗi và recovery |
+| "ACID makes transactions right." | Data store does not know business rules or permissions | Define invariants and permitted content first |
+| "TLS prevents amount tampering." | Clients can proactively send wrong amounts | Compute/verify from authoritative sources |
+| "Zero sum means valid." | Right totals can post to wrong accounts | Reconcile source, destination, fees, and revision |
+| "OTP confirms all session actions." | Does not bind to specific transaction content | Bind confirmation to snapshot, subject, and expiration |
+| "On timeout, retry with a new ID." | Old command may have succeeded | Lookup/reconcile under the same identifier |
+| "Idempotency key prevents all duplicates." | Different keys or expired keys can duplicate business intent | Deduplicate at logical transaction level |
+| "Outbox gives end-to-end exactly once." | Delivery and external effects can repeat | Idempotent consumers, stable IDs, and reconciliation |
+| "Calling external API in transaction is atomic." | DB rollback does not undo external party | Dedicated intermediate state and side-effect model |
+| "Compensation equals rollback." | Compensation can fail or not fully undo consequences | Compensation workflow with permissions, states, deadlines, and audit |
+| "Daily backups suffice for SUCCESS." | Can lose confirmed transactions beyond published level | Align durability, failure model, and recovery |
 
-## 16. Bài tập áp dụng
+## 16. Practice Exercise
 
-Một nền tảng bán hàng cho phép tạo đơn, áp khuyến mãi, giữ tồn kho và thanh toán qua bên ngoài. Client gửi tổng tiền; worker retry khi timeout. Một số đơn bị ghi nhận thanh toán hai lần, trong khi một số khác đã thu tiền nhưng không có sự kiện hoàn tất.
+A commerce platform allows creating orders, applying promotions, reserving stock, and paying via an external party. Clients send totals; workers retry on timeout. Some orders record payment twice, while others captured funds yet lack completion events.
 
-Hãy thực hiện:
+Perform the following:
 
-1. Xác định nội dung giao dịch do máy chủ quyết định và nội dung cần người dùng xác nhận.
-2. Viết năm bất biến, gồm tổng tiền, hạn mức khuyến mãi, tồn kho và thanh toán không lặp.
-3. Chỉ ra tập thay đổi có thể cùng commit và các tác dụng ngoài ranh giới transaction.
-4. Thiết kế định danh lệnh, định danh nghiệp vụ, idempotency và trạng thái chưa rõ.
-5. Viết sáu yêu cầu có ID, phạm vi, điều kiện đạt, chủ sở hữu và bằng chứng.
-6. Thiết kế test cho sửa tổng tiền, chiếm lượt khuyến mãi đồng thời, lỗi trước/sau commit và mất phản hồi của bên thanh toán.
-7. Đề xuất đối soát phát hiện đơn đúng tổng nhưng sai người nhận, đơn đã thu tiền nhưng thiếu sự kiện và tác dụng lặp.
-8. Nêu cam kết độ bền cho giao dịch đã trả thành công trong mô hình lỗi được chọn.
+1. Identify transaction content decided by the server versus content needing user confirmation.
+2. Write five invariants covering totals, promo limits, stock, and non-duplicate payment.
+3. Point out the set of changes committable together versus effects outside transaction boundaries.
+4. Design command identity, business identity, idempotency, and unclear state.
+5. Write six requirements with IDs, scope, pass conditions, owner, and evidence.
+6. Design tests for altered totals, concurrent promo claiming, pre/post-commit faults, and lost payment provider responses.
+7. Propose reconciliation detecting orders with right totals but wrong recipients, captured orders missing events, and duplicate effects.
+8. State durability commitments for transactions returning success under a chosen failure model.
 
-Đáp án tốt cần giải thích vì sao các bất biến vẫn đúng khi có cạnh tranh và lỗi, thay vì chỉ liệt kê công nghệ như DB, queue hoặc cache.
+A strong answer must explain why invariants hold under concurrency and failures, rather than merely listing technologies such as DB, queue, or cache.
 
-## 17. Checklist chấp nhận yêu cầu
+## 17. Requirements Acceptance Checklist
 
-- Ý nghĩa giao dịch, chủ thể, nguồn và đích đã được xác định rõ chưa?
-- Số tiền, phí, đơn vị và quy tắc làm tròn có nguồn có thẩm quyền không?
-- Xác nhận có gắn với đúng nội dung và revision không?
-- Quyền và trạng thái có còn hợp lệ tại điểm quyết định không?
-- Tập thay đổi phải cùng commit đã đầy đủ chưa?
-- Số dư và hạn mức tổng có được bảo vệ trước cạnh tranh không?
-- Retry có kiểm tra lại guard và giữ cùng ý nghĩa giao dịch không?
-- Idempotency API và chống lặp nghiệp vụ có được đặc tả riêng không?
-- Phản hồi có phân biệt tiếp nhận, commit, hoàn tất và chưa rõ không?
-- Tác dụng ngoài có định danh ổn định và đường đối soát không?
-- Độ bền của SUCCESS có tương thích với mô hình lỗi và recovery không?
-- Audit và đối soát có phát hiện sai ngữ nghĩa, không chỉ sai tổng không?
-- Điều chỉnh có quyền, liên kết và dấu vết thay vì che lịch sử không?
-- Test có kiểm tra dữ liệu và tác dụng thực tế trên mọi đường ghi không?
+- Are transaction semantics, subject, source, and destination clearly defined?
+- Do amounts, fees, units, and rounding rules have authoritative sources?
+- Does confirmation bind to exact content and revision?
+- Do permissions and states remain valid at decision time?
+- Is the set of changes that must commit together complete?
+- Are balances and aggregate limits protected against concurrency?
+- Do retries re-check guards and preserve the same transaction meaning?
+- Are API idempotency and business deduplication specified separately?
+- Do responses distinguish intake, commit, completion, and unclear?
+- Do external effects have stable identifiers and reconciliation paths?
+- Is durability of `SUCCESS` compatible with the failure model and recovery?
+- Do audit and reconciliation catch semantic errors, not only sum errors?
+- Do adjustments have authorization, linkage, and trails instead of hiding history?
+- Do tests verify actual data and effects across every write path?
 
-Tính toàn vẹn giao dịch được bảo đảm bằng việc ràng buộc quyết định được phép với thay đổi thực tế, giữ các bất biến qua cạnh tranh và lỗi, đồng thời cung cấp bằng chứng đủ để phát hiện và xử lý mọi kết quả chưa khớp.
+Transaction integrity is ensured by binding permitted decisions to actual changes, preserving invariants across concurrency and failures, and providing sufficient evidence to detect and resolve any mismatched outcomes.

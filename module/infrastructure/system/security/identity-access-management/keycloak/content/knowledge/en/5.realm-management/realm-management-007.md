@@ -1,108 +1,108 @@
-# Thiết lập ngôn ngữ, giao diện và thông tin hiển thị
+# Configuring Language, Theme, and Display Information
 
-Ngôn ngữ và giao diện là phần người dùng nhìn thấy khi hệ thống chuyển họ đến Keycloak. Một trang đăng nhập rõ ràng giúp người dùng nhận ra đang đăng nhập vào dịch vụ nào, hiểu các bước MFA hoặc xác minh email và xử lý lỗi đúng cách. Những lựa chọn này cần được quản lý cùng cấu hình realm, thay vì chỉnh riêng một màn hình rồi giả định mọi bề mặt khác đã đồng bộ.
+Language and UI are what users see when systems redirect them to Keycloak. A clear login page helps users recognize which service they are signing into, understand MFA or email verification steps, and handle errors properly. These choices must be managed alongside realm configuration, rather than tweaking one screen and assuming every other surface is synchronized.
 
-Bài học trình bày cách tổ chức locale, theme và tên hiển thị trong realm. Nội dung tập trung vào trải nghiệm danh tính dùng chung cho nhiều ứng dụng, không phụ thuộc ngôn ngữ hay framework của client.
+This lesson explains how to organize locales, themes, and display names within a realm. It focuses on a shared identity experience across multiple applications, independent of client language or framework.
 
-## 1. Phân biệt định danh kỹ thuật với thông tin hiển thị
+## 1. Distinguishing Technical Identifiers from Display Information
 
-Một realm có thể mang tên kỹ thuật `workforce` nhưng hiển thị với người dùng là `Cổng nhân viên`. Một client có thể có Client ID `expense-web` nhưng tên hiển thị là `Quản lý chi phí`.
+A realm may carry the technical name `workforce` while displaying `Employee Portal` to users. A client may have Client ID `expense-web` while its display name is `Expense Management`.
 
-| Thuộc tính | Ví dụ | Tác động chính |
-| --- | --- | --- |
-| Realm name | `workforce` | URL endpoint, issuer và định danh realm |
-| Realm display name | `Cổng nhân viên` | Nội dung được theme sử dụng để hiển thị |
-| Client ID | `expense-web` | Định danh client trong giao thức và cấu hình |
-| Client name | `Quản lý chi phí` | Nhãn dễ hiểu trên các bề mặt có sử dụng nó |
-| Locale | `vi` hoặc `en` | Ngôn ngữ thông điệp theo hỗ trợ và cách chọn locale |
-| Theme | Bộ giao diện đã được triển khai | Trang, style, tài nguyên và thông điệp của bề mặt tương ứng |
+| Attribute | Example | Primary Impact |
+|---|---|---|
+| Realm name | `workforce` | Endpoint URLs, issuer, and realm identifier |
+| Realm display name | `Employee Portal` | Content used by the theme for display |
+| Client ID | `expense-web` | Client identifier in protocol and configuration |
+| Client name | `Expense Management` | Friendly label on surfaces that display it |
+| Locale | `vi` or `en` | Message language per support and locale selection |
+| Theme | Deployed UI bundle | Pages, styles, assets, and messages of corresponding surfaces |
 
-Đổi display name không có nghĩa đổi issuer. Ngược lại, đổi realm name có thể ảnh hưởng URL và các ứng dụng đã cấu hình tin issuer cũ.
+Changing the display name does not change the issuer. Conversely, changing the realm name can affect URLs and applications configured to trust the old issuer.
 
-Ví dụ:
+For example:
 
 ```text
 Realm name:
 workforce
 
 Display name:
-Cổng nhân viên
+Employee Portal
 
 Issuer:
 https://identity.example.com/realms/workforce
 ```
 
-Không đổi realm name thành một chuỗi có dấu chỉ để làm tiêu đề trang đẹp hơn. Dùng trường hiển thị cho mục đích hiển thị và giữ định danh kỹ thuật ổn định theo kế hoạch quản trị.
+Do not change a realm name to an accented string just to make a page title look nicer. Use the display field for display purposes and keep technical identifiers stable per governance plan.
 
-## 2. Xác định những bề mặt cần đồng bộ
+## 2. Identifying Surfaces That Need Synchronization
 
-Một trải nghiệm Keycloak có nhiều bề mặt:
+A Keycloak experience spans multiple surfaces:
 
-- Trang đăng nhập và các bước của authentication flow.
-- Trang đăng ký hoặc bổ sung thông tin tài khoản.
-- Các hành động như đổi mật khẩu, cấu hình MFA và xác minh email.
-- Account Console của người dùng.
-- Email gửi từ realm.
-- Admin Console phục vụ quản trị, nếu cần tùy chỉnh và phiên bản hỗ trợ.
+- Login pages and authentication flow steps.
+- Registration or profile completion pages.
+- Actions such as password change, MFA setup, and email verification.
+- The user's Account Console.
+- Emails sent by the realm.
+- The Admin Console for administration, if customization is needed and supported by the version.
 
-Không phải mọi bề mặt đều dùng cùng bộ tài nguyên hoặc có cùng khả năng tùy chỉnh. Các loại theme khả dụng, tên theme và cơ chế mở rộng cần được đối chiếu với phiên bản đã triển khai.
+Not all surfaces use the same asset bundle or offer the same customization capabilities. Available theme types, theme names, and extension mechanisms must be verified against the deployed version.
 
-Một thay đổi ở Login Theme không nên được xem là đã đổi Account Console hoặc mọi email. Tương tự, đổi realm đang chọn trong Admin Console không có nghĩa tất cả chi tiết của giao diện quản trị đều lấy theme từ realm đích đó; cần kiểm chứng bề mặt và ngữ cảnh thực tế.
+A change to the Login Theme should not be assumed to change the Account Console or all emails. Likewise, switching the selected realm in the Admin Console does not mean all parts of the admin UI pull themes from that target realm; verify actual surfaces and contexts.
 
-### 2.1. Ghi rõ phạm vi của một thay đổi giao diện
+### 2.1. Explicitly Scoping a UI Change
 
-Ví dụ yêu cầu “đổi sang tiếng Việt” cần được làm rõ thành các kết quả cụ thể:
+For example, a request to "switch to Vietnamese" should be clarified into concrete outcomes:
 
 ```text
-Trang đăng nhập có tiếng Việt
-Thông báo lỗi quan trọng có tiếng Việt
-Required actions được dịch
-Email xác minh có tiêu đề và nội dung phù hợp
-Account Console có ngôn ngữ mong muốn nếu thuộc phạm vi
-Các client nghiệp vụ vẫn quản lý ngôn ngữ của ứng dụng theo thiết kế riêng
+Login page is in Vietnamese
+Key error messages are in Vietnamese
+Required actions are translated
+Verification emails have appropriate subjects and bodies
+Account Console has the desired language if in scope
+Business clients continue managing their own application UI language per design
 ```
 
-Keycloak không tự dịch giao diện của ứng dụng nghiệp vụ chỉ vì realm đã đổi ngôn ngữ mặc định.
+Keycloak does not automatically translate a business application's UI simply because the realm changed its default language.
 
-## 3. Chuẩn bị chính sách locale
+## 3. Preparing a Locale Policy
 
-Trước khi bật đa ngôn ngữ, chọn:
+Before enabling internationalization, decide:
 
-1. Những ngôn ngữ nào tổ chức hỗ trợ.
-2. Ngôn ngữ mặc định khi chưa có lựa chọn phù hợp.
-3. Người dùng có được chọn ngôn ngữ không.
-4. Những bề mặt nào đã có bản dịch đủ dùng.
-5. Ai chịu trách nhiệm cập nhật bản dịch khi nâng cấp.
+1. Which languages the organization supports.
+2. Default language when no matching preference exists.
+3. Whether users may choose their language.
+4. Which surfaces already have adequate translations.
+5. Who is responsible for updating translations during upgrades.
 
-Một kế hoạch lab có thể là:
+A lab plan might be:
 
-| Hạng mục | Lựa chọn |
-| --- | --- |
+| Item | Choice |
+|---|---|
 | Realm | `workforce-lab` |
-| Ngôn ngữ hỗ trợ | Tiếng Việt và tiếng Anh khi theme có đủ tài nguyên |
-| Ngôn ngữ mặc định | Tiếng Việt nếu bản dịch tương ứng đã sẵn sàng |
-| Theme đăng nhập | Theme được chọn và kiểm chứng trong phiên bản lab |
-| Theme email | Bộ email đã kiểm tra với cùng thuật ngữ |
-| Thuật ngữ thống nhất | Đăng nhập, đăng xuất, tài khoản, mã xác thực, xác minh email |
+| Supported languages | Vietnamese and English when themes have complete assets |
+| Default language | Vietnamese if corresponding translations are ready |
+| Login theme | Theme selected and verified in lab version |
+| Email theme | Email bundle verified with matching terminology |
+| Consistent terminology | Log in, log out, account, verification code, email verification |
 
-Không chỉ thêm mã ngôn ngữ vào cấu hình rồi kỳ vọng nội dung tự được dịch. Locale được cấu hình phải có tài nguyên thông điệp tương ứng hoặc một cơ chế bổ sung bản dịch phù hợp.
+Do not just add a language code to settings and expect content to translate itself. Configured locales must have corresponding message bundles or a proper translation extension mechanism.
 
-Nếu bản Keycloak hoặc theme hiện có chưa cung cấp tiếng Việt, cần triển khai bản dịch được kiểm soát trước khi công bố là ngôn ngữ hỗ trợ đầy đủ.
+If your Keycloak release or theme does not yet provide Vietnamese, deploy controlled translations before announcing it as a fully supported language.
 
-## 4. Bật đa ngôn ngữ trong realm
+## 4. Enabling Internationalization in a Realm
 
-Trong Admin Console:
+In the Admin Console:
 
-1. Chọn đúng realm ứng dụng.
-2. Mở phần thiết lập ngôn ngữ hoặc internationalization của realm.
-3. Bật khả năng đa ngôn ngữ nếu cần.
-4. Chọn danh sách locale được hỗ trợ.
-5. Chọn locale mặc định nằm trong danh sách phù hợp.
-6. Lưu cấu hình rồi mở một lần đăng nhập mới để kiểm tra.
+1. Select the right application realm.
+2. Open the realm's localization or internationalization settings.
+3. Enable internationalization if needed.
+4. Select the list of supported locales.
+5. Select a default locale within the appropriate list.
+6. Save configuration and open a fresh login to test.
 
-Tên tab có thể tương tự `Localization`, `Internationalization` hoặc được đặt cùng thiết lập theme tùy phiên bản. Kết quả cần xác nhận là danh sách locale và default locale của realm, không phải chỉ một ô chọn đã được bật.
+Tab names may be `Localization`, `Internationalization`, or grouped with theme settings depending on version. What must be verified is the realm's supported locales list and default locale, not just a single checked toggle.
 
-Một phần thuộc tính cấu hình realm có thể thể hiện ý định như sau:
+A subset of realm attributes can express intent like this:
 
 ```json
 {
@@ -112,82 +112,82 @@ Một phần thuộc tính cấu hình realm có thể thể hiện ý định n
 }
 ```
 
-Đây là phần minh họa cấu hình, không phải payload đầy đủ để nhập đè lên realm. Chỉ sử dụng `vi` khi tài nguyên tiếng Việt cho những bề mặt cần thiết đã được cung cấp và kiểm chứng.
+This is an illustrative configuration snippet, not a full payload to overwrite a realm. Use `vi` only when Vietnamese resources for required surfaces are provided and verified.
 
-### 4.1. Locale có thể đến từ nhiều nguồn
+### 4.1. Locale Can Come from Multiple Sources
 
-Keycloak có thể xét các nguồn lựa chọn ngôn ngữ như:
+Keycloak may consider language selection sources such as:
 
-- Lựa chọn của người dùng trên giao diện.
-- Tham số locale được hỗ trợ trong yêu cầu.
-- Thuộc tính hoặc lựa chọn ngôn ngữ đã gắn với người dùng.
-- Cookie liên quan đến lựa chọn locale.
-- `ui_locales` trong yêu cầu OIDC.
-- Header `Accept-Language` của trình duyệt.
-- Ngôn ngữ mặc định của realm.
+- User selection in the UI.
+- Supported locale parameter in the request.
+- Language attribute or preference stored on the user.
+- Cookie associated with locale selection.
+- `ui_locales` in the OIDC request.
+- Browser `Accept-Language` header.
+- Realm default language.
 
-Thứ tự ưu tiên và cách fallback cần được xác nhận với phiên bản và cơ chế chọn locale đang dùng. Không kết luận cấu hình default locale sai chỉ vì một user cũ vẫn thấy ngôn ngữ đã chọn trước đó.
+Precedence order and fallback behavior must be confirmed against the version and locale selector mechanism in use. Do not conclude the default locale configuration is broken simply because an existing user still sees a previously selected language.
 
-Một lần thử có giá trị là so sánh hồ sơ mới với hồ sơ đã từng chọn ngôn ngữ, đồng thời xem yêu cầu thực tế mà client gửi.
+A valid test compares a fresh browser profile with a profile that previously chose a language, while inspecting the actual request sent by the client.
 
-### 4.2. `vi` và một biến thể vùng không tự tương đương mọi nơi
+### 4.2. `vi` and Regional Variants Are Not Automatically Equivalent Everywhere
 
-Mã ngôn ngữ và mã vùng cần được dùng nhất quán với tập tài nguyên của theme. Ví dụ, một cấu hình chỉ cung cấp `vi` không nên được giả định có mọi biến thể mà một client có thể gửi.
+Language and region codes must match theme resource bundles consistently. For example, a setup providing only `vi` should not be assumed to contain every variant a client might send.
 
-Cần kiểm tra fallback khi trình duyệt gửi một lựa chọn không có trong danh sách hỗ trợ. Kết quả mong muốn là một ngôn ngữ hợp lệ theo chính sách, không phải trang lỗi hoặc thông điệp bị thiếu.
+Test fallback when a browser sends an unsupported option. The desired outcome is a valid policy-compliant language, not an error page or missing message keys.
 
-## 5. Client có thể gợi ý ngôn ngữ
+## 5. Clients Can Hint Language Preferences
 
-Một client OIDC có thể gửi `ui_locales` để diễn đạt ưu tiên ngôn ngữ. Ví dụ, phần tham số liên quan có thể là:
+An OIDC client can send `ui_locales` to express language preference. For example, the relevant parameter segment may be:
 
 ```text
 ui_locales=vi en
 ```
 
-Đây chỉ là một phần của authorization request; một yêu cầu thực tế vẫn cần những tham số và kiểm tra của luồng đã chọn, như client, redirect URI, state và PKCE khi áp dụng.
+This is only part of an authorization request; a real request still needs parameters and checks for the chosen flow, such as client, redirect URI, state, and PKCE where applicable.
 
-`ui_locales` là gợi ý được xử lý theo khả năng và cấu hình của hệ thống. Nó không cho phép client yêu cầu một bản dịch chưa tồn tại hoặc bỏ qua danh sách locale được hỗ trợ.
+`ui_locales` is a hint processed according to system capabilities and configuration. It does not allow a client to request a nonexistent translation or bypass the supported locales list.
 
-Một số triển khai cũng sử dụng tham số chọn locale như `kc_locale` trên các đường đi được hỗ trợ. Cần dùng theo ngữ cảnh của Keycloak, không tự thêm vào mọi URL callback và mặc định nó có cùng tác dụng.
+Some deployments also use locale selection parameters like `kc_locale` on supported paths. Use it within Keycloak's intended context; do not append it to every callback URL assuming it has the same effect.
 
-### 5.1. Ngôn ngữ ứng dụng và ngôn ngữ Keycloak
+### 5.1. Application Language vs. Keycloak Language
 
-Ứng dụng có thể cho người dùng chọn tiếng Anh trong khi Keycloak có default locale là tiếng Việt. Để giảm chuyển đổi gây khó hiểu, nhóm tích hợp cần thống nhất cách ứng dụng gợi ý locale và cách lưu lựa chọn người dùng.
+An application may let users pick English while Keycloak defaults to Vietnamese. To minimize jarring switches, integration teams should align how the application hints locale and how user choices are persisted.
 
-Locale không phải bằng chứng phân quyền. Một request có `ui_locales=vi` không chứng minh người gọi thuộc một tenant, một quốc gia hoặc một tổ chức cụ thể.
+Locale is not authorization evidence. A request with `ui_locales=vi` does not prove the caller belongs to a particular tenant, country, or organization.
 
-## 6. Chọn theme theo từng loại bề mặt
+## 6. Choosing Themes by Surface Type
 
-Trong phần thiết lập theme của realm, chọn các theme khả dụng cho bề mặt cần dùng. Những nhóm thường gặp gồm login, account, email và giao diện quản trị theo khả năng phiên bản.
+In the realm's theme settings, select available themes for needed surfaces. Common categories include login, account, email, and admin UI per version capabilities.
 
-| Nhóm | Cần kiểm tra |
-| --- | --- |
-| Login | Đăng nhập, lỗi, đăng ký, MFA, required actions và chuyển hướng liên quan |
-| Account | Thông tin tài khoản, bảo mật tài khoản và trải nghiệm người dùng được cung cấp |
-| Email | Tiêu đề, nội dung, link, bản HTML và bản văn bản nếu được cung cấp |
-| Admin | Khả năng hỗ trợ, phạm vi áp dụng và tính tương thích khi nâng cấp |
+| Category | What to Check |
+|---|---|
+| Login | Login, errors, registration, MFA, required actions, and related redirects |
+| Account | Account profile, account security, and provided user experience |
+| Email | Subject, body, links, HTML and plain-text versions if provided |
+| Admin | Supportability, scope of applicability, and upgrade compatibility |
 
-Theme có tên trong cấu hình chưa chắc đã có trên mọi node. Khi chạy cụm, tài nguyên phải được triển khai đồng nhất để một request đổi node không dẫn đến thiếu giao diện hoặc thiếu bản dịch.
+A theme named in configuration is not guaranteed to exist on every node. When clustered, resources must be deployed uniformly so a request hitting a different node does not cause missing UI or missing translations.
 
-### 6.1. Bắt đầu từ theme được hỗ trợ
+### 6.1. Start from a Supported Theme
 
-Với lần cấu hình đầu, chọn theme có sẵn trong bản phân phối và quan sát luồng đầy đủ trước khi thêm tùy chỉnh. Điều này tạo một mốc so sánh khi sau đó xuất hiện lỗi style, script hoặc thông điệp.
+For initial setup, choose a built-in distribution theme and observe the full flow before adding customizations. This establishes a baseline if style, script, or message errors appear later.
 
-Nếu dùng theme riêng:
+If using a custom theme:
 
-- Có phiên bản và người chịu trách nhiệm.
-- Chỉ bổ sung hoặc ghi đè những gì cần thiết.
-- Kiểm tra với bản Keycloak mục tiêu.
-- Phân phối cùng một bản tài nguyên tới mọi node.
-- Có phương án chuyển lại theme đã biết hoạt động khi cần.
+- Version it and assign an owner.
+- Add or override only what is necessary.
+- Test against the target Keycloak version.
+- Distribute the exact same asset build to all nodes.
+- Maintain a rollback path to a known-working theme when needed.
 
-Không sao chép một thư mục theme từ phiên bản cũ sang phiên bản mới rồi coi việc trang đầu vẫn mở được là bằng chứng tương thích đầy đủ.
+Do not copy a theme directory from an old version to a new version and treat the first page loading as proof of full compatibility.
 
-## 7. Tổ chức thông điệp dịch
+## 7. Organizing Translation Messages
 
-Các theme Keycloak có thể dùng các bundle thông điệp để biểu diễn văn bản theo locale. Tên file, key và cơ chế nạp phải phù hợp với theme và phiên bản đang dùng.
+Keycloak themes can use message bundles to represent text per locale. File names, keys, and loading mechanisms must match the theme and version in use.
 
-Một ví dụ nội dung tiếng Việt cho các key thông dụng của giao diện đăng nhập:
+An example of Vietnamese content for common login UI keys:
 
 ```properties
 doLogIn=Đăng nhập
@@ -195,182 +195,182 @@ usernameOrEmail=Tên đăng nhập hoặc email
 doForgotPassword=Quên mật khẩu?
 ```
 
-Các key cần được đối chiếu với template hoặc tài nguyên thực tế. Thêm một key không được theme sử dụng sẽ không tự thay đổi giao diện.
+Keys must match actual templates or resources. Adding an unused key in the theme will not alter the UI.
 
-### 7.1. Giữ nguyên placeholder có ý nghĩa
+### 7.1. Preserve Meaningful Placeholders
 
-Một thông điệp có thể chứa placeholder để chèn tên realm, thời gian hoặc giá trị khác. Bản dịch phải bảo toàn các placeholder và quy tắc định dạng liên quan.
+A message may contain placeholders to insert realm names, durations, or other values. Translations must preserve placeholders and formatting rules.
 
-Ví dụ về ý tưởng:
+Conceptual example:
 
 ```text
-Mẫu gốc: Một hành động cần hoàn tất trong {0} phút
-Bản dịch phải giữ {0} để hệ thống chèn thời gian thực tế
+Source template: An action must be completed within {0} minutes
+Translation must keep {0} so the system inserts the actual duration
 ```
 
-Không thay placeholder bằng một con số cố định chỉ vì trong lần thử đầu nó có giá trị đó. Nếu chính sách thời gian thay đổi, nội dung cố định có thể gây hiểu nhầm.
+Do not replace a placeholder with a hardcoded number just because it had that value during the first test. If time policy changes, hardcoded text becomes misleading.
 
-### 7.2. Thuật ngữ phải thống nhất giữa các bước
+### 7.2. Terminology Must Be Consistent Across Steps
 
-Nếu trang đăng nhập gọi là “mã xác thực”, email gọi là “mật mã”, còn trang MFA gọi là “mã dùng một lần”, người dùng có thể không biết chúng có cùng nghĩa hay không.
+If the login page calls it "verification code", the email calls it "passcode", and the MFA page calls it "one-time code", users may not know if they mean the same thing.
 
-Chọn thuật ngữ phù hợp cho từng khái niệm:
+Choose clear terms for each concept:
 
-- Mật khẩu của tài khoản.
-- Mã dùng một lần từ thiết bị hoặc ứng dụng xác thực.
-- Mã khôi phục nếu có chức năng tương ứng.
-- Liên kết xác minh email.
-- Phiên đăng nhập.
+- Account password.
+- One-time code from an authenticator device or app.
+- Recovery codes if supported.
+- Email verification link.
+- Login session.
 
-Không gộp mọi loại credential thành một từ để làm câu ngắn hơn. Nội dung rõ giúp giảm lỗi thao tác và yêu cầu hỗ trợ.
+Do not collapse all credential types into one generic word just to shorten sentences. Clear wording reduces user errors and support tickets.
 
-### 7.3. Không làm thông báo lỗi tiết lộ quá mức
+### 7.3. Do Not Make Error Messages Overly Verbose
 
-Tùy chính sách của luồng, thông báo có thể cố ý không xác nhận một tài khoản có tồn tại hay không. Khi dịch hoặc tùy chỉnh, giữ mức tiết lộ phù hợp.
+Depending on flow policy, messages may intentionally avoid confirming whether an account exists. When translating or customizing, preserve the appropriate disclosure level.
 
-Không đổi một lỗi chung thành “email này đã tồn tại và đang bị khóa” nếu luồng ban đầu không cho phép công bố thông tin đó cho người gọi chưa xác thực.
+Do not rewrite a generic error into "this email already exists and is locked" if the original flow does not permit disclosing that information to unauthenticated callers.
 
-## 8. Thiết lập tên hiển thị và nội dung nhận diện
+## 8. Setting Display Names and Brand Identity Content
 
-Một trang đăng nhập nên giúp người dùng nhận ra ngữ cảnh đang xác thực. Các thành phần có thể gồm:
+A login page should help users recognize the authentication context. Elements may include:
 
-- Tên tổ chức hoặc dịch vụ.
-- Tên realm dễ hiểu nếu phù hợp.
-- Logo được tổ chức cho phép sử dụng.
-- Một mô tả ngắn về mục đích cổng đăng nhập.
-- Đường dẫn hỗ trợ đúng địa chỉ.
-- Thông tin pháp lý hoặc quyền riêng tư theo yêu cầu của hệ thống.
+- Organization or service name.
+- Clear realm display name if appropriate.
+- Logo authorized by the organization.
+- A brief description of the login portal's purpose.
+- Accurate support link.
+- Legal or privacy notices required by the system.
 
-Tên hiển thị cần phản ánh đúng dịch vụ. Không dùng một thương hiệu hoặc lời cam kết làm người dùng hiểu nhầm về tổ chức đang yêu cầu credential.
+Display names must accurately reflect the service. Do not use branding or promises that mislead users about which organization is requesting credentials.
 
-### 8.1. Display name và HTML hiển thị
+### 8.1. Plain Text Display Name vs. HTML Display Name
 
-Keycloak có thể cung cấp trường display name dạng văn bản và trường hiển thị có HTML theo khả năng theme. Ưu tiên văn bản thuần nếu chỉ cần đặt tên.
+Keycloak may provide both a plain text display name field and an HTML display field depending on theme capabilities. Prefer plain text when only setting a name.
 
-Nếu dùng HTML:
+If using HTML:
 
-- Chỉ cho người có trách nhiệm phù hợp sửa nội dung.
-- Giới hạn markup ở nhu cầu đã được kiểm tra.
-- Không chèn dữ liệu đầu vào không tin cậy vào HTML hiển thị.
-- Kiểm tra cách theme xử lý escaping và các chính sách bảo vệ liên quan.
+- Restrict editing to responsible personnel.
+- Limit markup to verified needs.
+- Never insert untrusted input into display HTML.
+- Verify theme escaping behavior and related protection policies.
 
-Không nới lỏng chính sách trình duyệt hoặc cho phép script tùy ý chỉ để đặt một logo hay đổi màu tiêu đề. Tài nguyên theme là một phần đáng tin cậy của trang đang nhận credential.
+Do not weaken browser policies or allow arbitrary scripts just to place a logo or style a heading. Theme assets are a trusted part of pages collecting credentials.
 
-### 8.2. Tên client và trang đồng ý
+### 8.2. Client Names and Consent Screens
 
-Nếu hệ thống sử dụng màn hình đồng ý hoặc bề mặt liệt kê ứng dụng, tên client cần có ý nghĩa với người dùng. `expense-web-prod-02` có thể hữu ích cho vận hành nhưng không phải lúc nào cũng phù hợp làm tên dịch vụ hiển thị.
+If the system uses consent screens or application listing surfaces, client names need to be meaningful to users. `expense-web-prod-02` may be useful for operations, but is not always suitable as a user-facing service name.
 
-Có thể giữ Client ID kỹ thuật ổn định và dùng trường tên để diễn đạt ứng dụng dễ hiểu. Kiểm tra bề mặt thực tế sử dụng trường nào trước khi kết luận thay đổi đã áp dụng.
+Keep the technical Client ID stable and use the name field to present a readable application label. Verify which field the actual surface renders before concluding a change took effect.
 
-## 9. Kiểm tra email như một phần của giao diện
+## 9. Testing Emails as Part of the Interface
 
-Email xác minh, cập nhật mật khẩu hoặc thông báo hành động thường là một phần của luồng tài khoản. Bản dịch và thương hiệu của email cần đồng bộ với trang mà link dẫn tới.
+Verification, password update, or action emails are often part of the account flow. Email translations and branding should match the pages those links lead to.
 
-Kiểm tra:
+Check:
 
-- Ngôn ngữ được chọn cho người nhận theo cơ chế đang dùng.
-- Tiêu đề ngắn gọn và đúng hành động.
-- Nội dung mô tả đúng tác dụng của link.
-- Hostname và HTTPS của link đúng môi trường.
-- Thời hạn được biểu diễn đúng với chính sách thực tế.
-- Bản HTML đọc được trên các client thư cần hỗ trợ.
-- Bản văn bản vẫn có đủ ý nghĩa nếu được cung cấp.
+- Language chosen for the recipient per the mechanism in use.
+- Concise subject matching the action.
+- Body accurately describing what the link does.
+- Link hostname and HTTPS matching the environment.
+- Expiration presented accurately per actual policy.
+- HTML version readable in supported mail clients.
+- Plain-text version meaningful if provided.
 
-Ngôn ngữ email có thể không chỉ phụ thuộc vào một header của request hiện tại. Khi hành động được khởi tạo bởi quản trị viên hoặc tiến trình nền, cần kiểm tra locale của user, cấu hình và fallback tương ứng.
+Email language may not depend solely on a current request header. When an action is triggered by an administrator or background process, check user locale, configuration, and corresponding fallbacks.
 
-Không thử bản dịch email bằng cách chỉ đọc file thông điệp. Gửi một thư lab thực tế sẽ phát hiện thêm lỗi định dạng, placeholder hoặc URL.
+Do not test email translations just by reading message files. Sending a real lab email uncovers formatting, placeholder, or URL issues.
 
-## 10. Khả năng truy cập và hiển thị đa thiết bị
+## 10. Accessibility and Multi-Device Rendering
 
-Một theme đẹp ở màn hình lớn có thể khó dùng trên điện thoại hoặc khi người dùng phóng to chữ. Kiểm tra ít nhất:
+A theme that looks good on a large monitor may be hard to use on a phone or when text is zoomed. Check at least:
 
-- Điều hướng bằng bàn phím và vị trí focus.
-- Nhãn có thể hiểu được cho trường nhập.
-- Thông báo lỗi có gắn rõ với trường hoặc hành động.
-- Độ tương phản và khả năng đọc ở kích thước chữ lớn.
-- Bố cục khi bản dịch dài hơn câu gốc.
-- Màn hình nhỏ và chiều hiển thị khác nhau theo ngôn ngữ cần hỗ trợ.
-- Công cụ đọc màn hình trong phạm vi yêu cầu sản phẩm.
+- Keyboard navigation and focus indicators.
+- Understandable labels for input fields.
+- Error messages clearly associated with fields or actions.
+- Contrast and readability at large font sizes.
+- Layout when translated strings are longer than source strings.
+- Small screens and layout directions for supported languages.
+- Screen readers within product requirements.
 
-Không dùng màu sắc làm dấu hiệu duy nhất của lỗi. Không che hoặc làm biến mất chức năng quan trọng như chọn phương thức xác thực chỉ để giữ bố cục gọn.
+Do not rely on color alone as an error indicator. Do not hide or drop critical functions like authentication method selection just to keep the layout compact.
 
-Việc đổi theme cũng cần giữ nguyên ý nghĩa các bước bảo mật. Một nút “Tiếp tục” và một nút “Hủy đăng nhập” không nên được làm giống nhau đến mức người dùng dễ thao tác nhầm.
+Theme changes must also preserve the clarity of security actions. A "Continue" button and a "Cancel login" button should not look so similar that users easily misclick.
 
-## 11. Ma trận kiểm thử locale và theme
+## 11. Locale and Theme Test Matrix
 
-| Tình huống | Kết quả cần xác nhận |
-| --- | --- |
-| Hồ sơ trình duyệt mới, không có ưu tiên ngôn ngữ phù hợp | Dùng fallback hợp lệ của realm |
-| User chọn tiếng Việt trên giao diện | Các bước tiếp theo dùng locale theo cơ chế đã thiết kế |
-| User cũ đã chọn tiếng Anh | Hành vi đúng ưu tiên locale, không nhầm với lỗi default |
-| Client gửi `ui_locales` có locale được hỗ trợ | Xử lý ưu tiên theo cơ chế và cấu hình của phiên bản |
-| Client gửi locale chưa hỗ trợ | Fallback hợp lệ, không có thông điệp trống |
-| Đăng nhập sai hoặc thiếu trường | Thông báo dịch đúng và không tiết lộ quá mức |
-| MFA, đổi mật khẩu, xác minh email | Có đủ bản dịch cho các bước thuộc phạm vi |
-| Email khởi tạo từ người dùng và từ quản trị | Ngôn ngữ và link đúng ngữ cảnh |
-| Chuyển request giữa các node | Theme và thông điệp đồng nhất |
-| Tải lại sau một lần cập nhật theme | Không bị trộn tài nguyên cũ và mới ngoài kế hoạch cache |
-| Nâng cấp Keycloak | Những bề mặt và thông điệp quan trọng vẫn hoạt động |
-| Điện thoại, bàn phím và chữ phóng lớn | Thao tác hoàn tất được và nội dung dễ hiểu |
+| Scenario | Expected Result to Confirm |
+|---|---|
+| Fresh browser profile, no matching language preference | Uses valid realm fallback |
+| User selects Vietnamese in the UI | Subsequent steps use locale per designed mechanism |
+| Existing user previously chose English | Precedence behaves properly, not mistaken for default bug |
+| Client sends `ui_locales` with supported locale | Priority handled per version mechanism and config |
+| Client sends unsupported locale | Valid fallback, no blank message keys |
+| Wrong login or missing field | Properly translated message without excessive disclosure |
+| MFA, password change, email verification | Translations present for all in-scope steps |
+| User-initiated and admin-initiated emails | Language and links match context |
+| Requests switching across nodes | Theme and messages remain consistent |
+| Reload after a theme update | No unintended mix of old and new assets due to cache |
+| Keycloak upgrade | Key surfaces and messages continue working |
+| Mobile, keyboard, and zoomed text | Actions can be completed and text remains clear |
 
-Để kiểm tra fallback, ghi lại locale gửi từ client, header trình duyệt và lựa chọn cũ trong hồ sơ. Nếu không kiểm soát các nguồn này, hai lần thử có thể dùng dữ liệu đầu vào khác nhau mà người học không nhận ra.
+To test fallback, record the locale sent by the client, browser headers, and prior profile selections. Without controlling these inputs, two runs may use different data without the learner noticing.
 
-## 12. Chẩn đoán lỗi thường gặp
+## 12. Diagnosing Common Errors
 
-### Đổi default locale nhưng giao diện không đổi
+### Changed Default Locale but UI Did Not Change
 
-Kiểm tra lựa chọn đã lưu của user, cookie, tham số client và các nguồn ưu tiên khác. Thử bằng hồ sơ mới để tách cấu hình mặc định khỏi trạng thái đã có.
+Check saved user preferences, cookies, client parameters, and other priority sources. Test with a fresh profile to separate default configuration from existing state.
 
-### Chỉ một phần trang được dịch
+### Only Part of the Page Is Translated
 
-Kiểm tra locale có đủ bundle cho theme đang dùng không, key có đúng không và có fallback về ngôn ngữ khác không. Một label tùy chỉnh trong template có thể không đi qua cơ chế thông điệp.
+Check whether the locale has a complete bundle for the active theme, whether keys match, and whether fallback to another language occurs. Hardcoded labels in custom templates may bypass the message bundle mechanism.
 
-### Một node hiển thị giao diện cũ
+### One Node Shows the Old UI
 
-Kiểm tra bản tài nguyên thực sự được triển khai trên node đó và chính sách cache. Không chỉnh thủ công từng node thành các phiên bản khác nhau; đưa chúng về cùng một artifact đã được quản lý.
+Check the actual asset artifact deployed on that node and cache policies. Do not manually patch individual nodes into divergent states; bring them back to the same managed artifact.
 
-### Đổi Login Theme nhưng Account Console không đổi
+### Changed Login Theme but Account Console Did Not Change
 
-Kiểm tra loại theme và bề mặt tương ứng. Hai giao diện có thể dùng những bộ tài nguyên hoặc cơ chế mở rộng khác nhau.
+Check theme types and corresponding surfaces. The two UIs may use different resource bundles or extension mechanisms.
 
-### Email có ngôn ngữ khác trang đăng nhập
+### Email Language Differs from Login Page
 
-Xem nguồn locale của user và cách email được khởi tạo, đồng thời kiểm tra theme email có tài nguyên của locale đó không.
+Check the user's locale source and how the email was triggered, as well as whether the email theme contains resources for that locale.
 
-### Tên hiển thị đã đổi nhưng issuer không đổi
+### Display Name Changed but Issuer Did Not
 
-Đây là hành vi phù hợp với sự tách biệt giữa display name và realm name. Không đổi issuer chỉ để đồng bộ một nhãn giao diện.
+This is expected behavior reflecting the separation between display name and realm name. Do not change the issuer just to match a UI label.
 
-### Theme lỗi sau nâng cấp
+### Theme Breaks After Upgrade
 
-So sánh thay đổi ở theme gốc, template, tài nguyên và key thông điệp của phiên bản mục tiêu. Dùng theme đã biết hoạt động để khôi phục khả năng đăng nhập theo quy trình, rồi sửa và kiểm tra lại bản tùy chỉnh.
+Compare changes in the base theme, templates, assets, and message keys in the target version. Switch to a known-working theme to restore login availability per process, then fix and retest customizations.
 
-## 13. Quản lý thay đổi giao diện như một phần triển khai
+## 13. Managing UI Changes as Part of Deployment
 
-Theme và bản dịch nên được lưu phiên bản, có người sở hữu và đi qua kiểm tra phù hợp. Một thay đổi script hoặc template có thể ảnh hưởng trực tiếp đến trang đang xử lý credential và hành động tài khoản.
+Themes and translations should be version-controlled, owned, and properly tested. A script or template change can directly impact pages handling credentials and account actions.
 
-Quy trình hợp lý gồm:
+A sound workflow includes:
 
-1. Xác định bề mặt và locale bị tác động.
-2. Cập nhật tài nguyên trong một bản quản lý được.
-3. Thử ở realm hoặc môi trường staging phù hợp.
-4. Kiểm tra các luồng chính và các trạng thái lỗi.
-5. Phân phối đồng nhất tới các node.
-6. Kiểm tra cache và hành vi sau triển khai.
-7. Giữ phương án quay lại bản theme đã hoạt động.
+1. Identify affected surfaces and locales.
+2. Update assets in a managed release.
+3. Test in an appropriate staging realm or environment.
+4. Verify primary flows and error states.
+5. Distribute uniformly across nodes.
+6. Verify caching and post-deployment behavior.
+7. Keep a rollback plan to a working theme build.
 
-Không tắt cache phát triển trên toàn bộ môi trường sản xuất chỉ để một lần sửa CSS xuất hiện nhanh hơn. Cách phát hành tài nguyên và vô hiệu hóa cache phải phù hợp với phiên bản và quy trình triển khai.
+Never disable development caches across production just to make a CSS tweak show up faster. Asset publishing and cache invalidation must match version and deployment procedures.
 
-## 14. Tiêu chí hoàn thành
+## 14. Completion Criteria
 
-Một cấu hình đạt yêu cầu khi:
+A configuration meets expectations when:
 
-- Realm name, display name và issuer được phân biệt rõ.
-- Danh sách locale và fallback phù hợp với tài nguyên đã có.
-- Login, account, email và quản trị được kiểm tra đúng phạm vi cần tùy chỉnh.
-- Các thông điệp quan trọng thống nhất thuật ngữ, giữ placeholder và không tiết lộ quá mức.
-- Theme hoạt động trên những thiết bị và cách tương tác cần hỗ trợ.
-- Mọi node phục vụ cùng một bản tài nguyên đã được quản lý.
-- Có bằng chứng kiểm tra và cách khôi phục khi thay đổi gây lỗi.
+- Realm name, display name, and issuer are clearly distinguished.
+- Supported locales and fallbacks align with available resources.
+- Login, account, email, and admin surfaces are tested within customization scope.
+- Key messages use consistent terminology, preserve placeholders, and avoid over-disclosure.
+- Themes work across required devices and interaction modes.
+- All nodes serve the exact same managed asset build.
+- Verification evidence and rollback steps exist if a change causes issues.
 
-Ngôn ngữ và giao diện tốt giúp người dùng hiểu đúng hệ thống đang yêu cầu xác thực và hành động cần thực hiện. Khi đi cùng định danh kỹ thuật ổn định và quy trình triển khai rõ ràng, những thay đổi hiển thị có thể cải thiện trải nghiệm mà vẫn giữ nguyên ranh giới tin cậy của realm và các ứng dụng.
+Good language and UI help users accurately recognize the system requesting authentication and the actions they need to take. Combined with stable technical identifiers and clear deployment procedures, visual changes improve user experience while keeping realm and application trust boundaries intact.

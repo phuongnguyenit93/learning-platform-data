@@ -1,168 +1,168 @@
-# Token exchange và giới hạn audience hoặc quyền
+# Token Exchange and Restricting Audience or Permissions
 
-Khi một API gọi tiếp một API khác thay mặt người dùng, chuyển nguyên access token ban đầu có thể làm lộ nhiều quyền hơn cần thiết. Token dành cho dịch vụ đơn hàng không nên mặc nhiên trở thành thông tin xác thực dùng được ở dịch vụ thanh toán, báo cáo và quản trị.
+When an API calls another API on behalf of a user, forwarding the original access token directly may expose more permissions than necessary. A token intended for the order service should not by default become a valid credential at the payment, reporting, and administration services.
 
-Token exchange cho phép một client yêu cầu hệ thống cấp quyền phát hành token khác dựa trên token hiện có và chính sách cho phép. Giá trị an ninh của cơ chế này phụ thuộc vào **ai được đổi**, **token đầu vào được chấp nhận trong ngữ cảnh nào**, **token đầu ra dành cho ai** và **quyền nào thực sự được phát hành**.
+Token exchange allows a client to request the authorization server to issue another token based on an existing token and an authorization policy. The security value of this mechanism depends on **who is allowed to exchange**, **under what context the input token is accepted**, **whom the output token is intended for**, and **which permissions are actually issued**.
 
-Bài này tập trung vào thiết kế giới hạn audience và quyền trong Keycloak, độc lập với ngôn ngữ hoặc framework của các dịch vụ sử dụng token.
+This lesson focuses on designing audience and permission restrictions in Keycloak, independent of the programming language or framework of the services consuming the tokens.
 
-## 1. Phân biệt các vai trò trong một lần exchange
+## 1. Distinguishing Roles in an Exchange
 
-Một tình huống minh họa:
+An illustrative scenario:
 
 ```text
-Người dùng → ứng dụng web → API đơn hàng → API tồn kho
+User → web application → Order API → Inventory API
                               │
-                              │ gửi yêu cầu đổi token
+                              │ sends token exchange request
                               ▼
                            Keycloak
                               │
-                              └→ token dành cho API tồn kho
+                              └→ token intended for Inventory API
 ```
 
-Các vai trò cần phân biệt:
+Roles to distinguish:
 
-| Vai trò | Trong ví dụ | Trách nhiệm |
+| Role | In the example | Responsibility |
 |---|---|---|
-| Chủ thể được đại diện | Người dùng | Có quyền nghiệp vụ phù hợp |
-| Client ban đầu | Ứng dụng web | Nhận token qua luồng được phép |
-| Client yêu cầu exchange | API đơn hàng | Chứng minh danh tính client và yêu cầu token theo chính sách |
-| Authorization server | Keycloak | Kiểm tra yêu cầu và quyết định nội dung token mới |
-| Resource server đích | API tồn kho | Xác minh token và thực thi quyền đối với tài nguyên |
+| Represented subject | User | Holds the appropriate business permissions |
+| Initial client | Web application | Obtains the token through an allowed flow |
+| Requester client | Order API | Proves client identity and requests a token under policy |
+| Authorization server | Keycloak | Validates the request and determines the contents of the new token |
+| Target resource server | Inventory API | Verifies the token and enforces permissions on resources |
 
-API đơn hàng vừa đóng vai trò resource server khi nhận yêu cầu từ web, vừa đóng vai trò OAuth client khi yêu cầu exchange. Hai vai trò không làm quyền của chúng tự động tương đương.
+The Order API acts both as a resource server when receiving requests from the web app and as an OAuth client when requesting an exchange. Having both roles does not automatically make their permissions equivalent.
 
-RFC 8693 định nghĩa cơ chế yêu cầu token mới tại token endpoint. `subject_token` biểu diễn chủ thể liên quan; `audience` chỉ bên nhận mong muốn, còn `scope` chỉ phạm vi yêu cầu. Chuẩn định nghĩa giao thức, còn quyết định tin cậy và cấp quyền thuộc chính sách triển khai. [RFC 8693](https://www.rfc-editor.org/rfc/rfc8693.html).
+RFC 8693 defines the mechanism for requesting a new token at the token endpoint. `subject_token` represents the relevant subject; `audience` indicates the intended recipient, and `scope` specifies the requested scope. The specification defines the protocol, while trust and authorization decisions belong to the deployment policy. [RFC 8693](https://www.rfc-editor.org/rfc/rfc8693.html).
 
-## 2. Token exchange không đồng nghĩa với tự động giảm quyền
+## 2. Token Exchange Does Not Automatically Mean Downscoping
 
-Một giả định nguy hiểm là “đã đổi token thì token mới luôn ít quyền hơn”. Token exchange là cơ chế phát hành; kết quả phụ thuộc vào cấu hình và chính sách. Token mới có thể có audience khác, claims khác hoặc quyền khác với token đầu vào.
+A dangerous assumption is that "once a token is exchanged, the new token always has fewer permissions." Token exchange is an issuance mechanism; the outcome depends on configuration and policy. The new token may have a different audience, different claims, or different permissions than the input token.
 
-Nếu mục tiêu là giảm quyền, phải biến mục tiêu đó thành điều kiện được thực thi và kiểm thử. Ví dụ:
+If the goal is to reduce permissions, that goal must be turned into enforced and tested conditions. For example:
 
 ```text
-Audience đầu ra thuộc tập đích được duyệt cho client yêu cầu.
+The output audience belongs to the approved target set for the requester client.
 
-Quyền đầu ra chỉ phục vụ thao tác cần thiết tại đích.
+Output permissions serve only the operation required at the target.
 
-Người dùng không có quyền nghiệp vụ thì exchange hoặc API đích phải từ chối.
+If the user lacks the business permission, either the exchange or the target API must reject it.
 
-Đổi token không tạo đường truy cập sang tenant khác.
+Token exchange does not create an access path to another tenant.
 ```
 
-Một token chỉ có một audience vẫn có thể quá nhiều quyền bên trong audience đó. Một token có scope tên `read` vẫn có thể chứa role quản trị hoặc bị API diễn giải sai. Giảm số audience và giảm quyền là hai kiểm soát liên quan nhưng riêng biệt.
+A token with only a single audience can still carry too many permissions within that audience. A token with a scope named `read` can still contain an administrative role or be misinterpreted by an API. Reducing audiences and reducing permissions are two related but separate controls.
 
-## 3. Phân biệt các biến thể token exchange của Keycloak
+## 3. Distinguishing Keycloak Token Exchange Variants
 
-Keycloak có các triển khai và khả năng hỗ trợ khác nhau theo phiên bản. Trước khi cấu hình, xác định đang dùng **Standard token exchange** hay cơ chế **Legacy**, lộ trình được hỗ trợ và phạm vi sử dụng. Không trộn ví dụ cấu hình quyền của hai cơ chế.
+Keycloak has different implementations and support capabilities depending on the version. Before configuring, determine whether you are using **Standard token exchange** or the **Legacy** mechanism, along with the supported roadmap and scope of use. Do not mix permission configuration examples from the two mechanisms.
 
-Với Standard V2 được mô tả trong tài liệu hiện hành, requester là confidential client cần bật khả năng exchange và xác thực client; luồng nội bộ dùng access token trong cùng realm. `audience` lọc audience có thể được tạo từ cấu hình scope, không tự thêm đích mới; `scope` có thể yêu cầu optional scopes. Vì vậy, không suy ra output là tập con của input. [Hướng dẫn token exchange của Keycloak](https://www.keycloak.org/securing-apps/token-exchange).
+With Standard V2 described in current documentation, the requester is a confidential client that must have exchange capability enabled and authenticate as a client; the internal flow uses an access token within the same realm. `audience` filters audiences that can be generated from the scope configuration rather than adding new targets on its own; `scope` may request optional scopes. Therefore, do not assume the output is a subset of the input. [Keycloak Token Exchange Guide](https://www.keycloak.org/securing-apps/token-exchange).
 
-Tên công tắc, loại token được hỗ trợ, điều kiện chấp nhận subject token và khả năng liên quan delegation có thể thay đổi. Hãy khóa kế hoạch vào đúng phiên bản triển khai và kiểm tra hướng dẫn tương ứng trước khi dùng một ví dụ trên môi trường thật.
+Toggle names, supported token types, conditions for accepting a subject token, and delegation-related capabilities may change. Lock the plan to the exact deployment version and check the corresponding guide before using an example in a real environment.
 
-Đặc biệt, không mặc định khả năng đổi token nội bộ cũng cho phép đổi token từ issuer ngoài, đổi sang mọi giao thức hoặc thay danh tính người dùng tùy ý. Mỗi trường hợp cần được đánh giá như một ranh giới tin cậy riêng.
+In particular, do not assume that internal token exchange capability also allows exchanging tokens from external issuers, exchanging into any protocol, or changing user identity arbitrarily. Each case must be evaluated as a separate trust boundary.
 
-## 4. Audience và quyền trả lời hai câu hỏi khác nhau
+## 4. Audience and Permissions Answer Two Different Questions
 
-### 4.1. Audience: token được trình cho dịch vụ nào?
+### 4.1. Audience: Which Service Is the Token Presented To?
 
-Claim `aud` thể hiện bên nhận dự kiến của token theo hợp đồng được triển khai. API cần kiểm tra audience của chính mình, cùng các điều kiện tin cậy khác.
+The `aud` claim represents the intended recipient of the token under the deployed contract. An API must verify its own audience along with other trust conditions.
 
-Ví dụ thiết kế mong muốn:
+Desired design example:
 
 ```text
-Token đầu vào API đơn hàng:
+Input token to the Order API:
   aud = order-api
 
-Token dùng để gọi API tồn kho:
+Token used to call the Inventory API:
   aud = inventory-api
 ```
 
-API tồn kho phải từ chối token chỉ dành cho API đơn hàng. Nếu mọi API chỉ kiểm tra chữ ký từ cùng một issuer và bỏ qua audience, việc tách token theo đích sẽ không đạt mục đích an ninh.
+The Inventory API must reject a token intended only for the Order API. If every API only verifies the signature from the same issuer and ignores the audience, separating tokens by target will fail its security purpose.
 
-Audience là ràng buộc ở lớp giao thức; nó không thay thế kiểm tra quyền nghiệp vụ. Có token dành cho `inventory-api` không tự cho phép người dùng xóa kho hoặc xem dữ liệu của tenant khác.
+Audience is a protocol-layer constraint; it does not replace business authorization checks. Holding a token intended for `inventory-api` does not automatically allow the user to delete inventory or view another tenant's data.
 
-### 4.2. Scope, role và claims: được làm gì tại đích?
+### 4.2. Scope, Roles, and Claims: What Is Allowed at the Target?
 
-Các hệ thống có thể dùng scope, client role, realm role hoặc claims khác để biểu diễn quyền. Cần xác định API đích thực thi điều kiện nào.
+Systems may use scopes, client roles, realm roles, or other claims to represent permissions. Identify which conditions the target API enforces.
 
-| Khái niệm | Ví dụ minh họa | Điều cần kiểm tra |
+| Concept | Illustrative example | What to check |
 |---|---|---|
-| Audience | `inventory-api` | API chỉ nhận token đúng đích |
-| Scope nghiệp vụ | `inventory.read` | Chỉ thao tác cần thiết được phép |
-| Client role | Role đọc tồn kho của client đích | Không có role ghi hoặc quản trị ngoài dự kiến |
-| Realm role | Role nghiệp vụ dùng chung | Không vô tình được API coi là quyền quản trị |
-| Claim tenant | Định danh tenant theo hợp đồng | Phải ràng buộc với tài nguyên truy cập |
-| Thuộc tính hồ sơ | Bộ phận hoặc tổ chức | Không được tin như quyền nếu chính sách không quy định |
+| Audience | `inventory-api` | The API only accepts tokens intended for the right target |
+| Business scope | `inventory.read` | Only the required operation is permitted |
+| Client role | Inventory read role of the target client | No unexpected write or admin roles |
+| Realm role | Shared business role | Not inadvertently treated as an admin permission by the API |
+| Tenant claim | Contract-defined tenant identifier | Must be bound to the accessed resource |
+| Profile attribute | Department or organization | Must not be trusted as a permission unless policy specifies |
 
-`scope` trong OAuth, client scope của Keycloak và role scope mapping là những khái niệm liên quan nhưng không phải cùng một thứ. Cần lần theo cấu hình phát hành đến quyết định thực tế ở API, tránh suy ra quyền chỉ từ một chuỗi scope.
+OAuth `scope`, Keycloak client scopes, and role scope mappings are related concepts, not the same thing. Trace the issuance configuration all the way to the actual decision in the API, avoiding inferring permissions solely from a scope string.
 
-### 4.3. Realm role hoặc dữ liệu không gắn client có thể vẫn cần kiểm soát
+### 4.3. Realm Roles or Non-Client-Scoped Data May Still Need Control
 
-Đừng coi lọc audience là cơ chế tự loại mọi claim không cần thiết. Sau exchange, kiểm tra toàn bộ dữ liệu liên quan đến quyền và riêng tư trong token đầu ra: role dùng chung, group, tenant và thuộc tính tùy chỉnh.
+Do not treat audience filtering as a mechanism that automatically strips all unnecessary claims. After exchange, inspect all permission- and privacy-related data in the output token: shared roles, groups, tenant, and custom attributes.
 
-Nếu API chỉ cần quyền đọc tồn kho, việc mang thêm dữ liệu hồ sơ hoặc nhóm quản trị vẫn có thể là sai thiết kế dù audience đã đúng.
+If an API only needs inventory read access, carrying extra profile data or administrative groups can still be a design flaw even when the audience is correct.
 
-## 5. Thiết kế chính sách giảm quyền
+## 5. Designing a Least-Privilege Policy
 
-### 5.1. Dùng mô hình giao nhau làm mục tiêu thiết kế
+### 5.1. Using an Intersection Model as a Design Target
 
-Về mặt nghiệp vụ, có thể đặt yêu cầu:
+From a business perspective, you can state the requirement:
 
 ```text
-Quyền cho phép tại đích
-  ⊆ quyền hợp lệ của người dùng
-     ∩ quyền được phép qua client yêu cầu
-     ∩ quyền đích chấp nhận
-     ∩ quyền cần cho tác vụ hiện tại
+Permitted rights at target
+  ⊆ valid rights of the user
+     ∩ rights permitted through the requester client
+     ∩ rights accepted by the target
+     ∩ rights needed for the current task
 ```
 
-Đây là điều kiện thiết kế, không phải công thức mặc định mà mọi cấu hình Keycloak tự thực thi. Các tập quyền có thể được biểu diễn khác nhau trong token đầu vào và đầu ra; muốn so sánh phải hiểu ý nghĩa nghiệp vụ, không chỉ so chuỗi ký tự.
+This is a design condition, not a default formula automatically enforced by every Keycloak configuration. Permission sets may be represented differently in input and output tokens; comparing them requires understanding business semantics, not just matching strings.
 
-Ví dụ, `order-process` ở một hệ thống có thể được ánh xạ sang `inventory.read` ở hệ thống khác theo chính sách được duyệt. Ngược lại, hai scope cùng tên `read` có thể mang ý nghĩa và phạm vi tài nguyên khác nhau.
+For example, `order-process` in one system might be mapped to `inventory.read` in another under an approved policy. Conversely, two scopes both named `read` may carry different meanings and resource scopes.
 
-### 5.2. Áp dụng chính sách downscoping khi có nhu cầu
+### 5.2. Applying Downscoping Policies When Needed
 
-Keycloak có policy executor `downscope-assertion-grant-enforcer` trong các phiên bản được tài liệu hóa để giới hạn scope khi Standard token exchange. Hướng dẫn cũng mô tả ngoại lệ đối với một số client scope bắt buộc không hiện trong chuỗi scope. Cần kiểm tra đúng phiên bản, cấu hình và hành vi thực tế trước khi áp dụng. [Downscoping trong Server Administration Guide](https://www.keycloak.org/docs/26.6.4/server_admin/#_client_scopes_downscoping).
+Keycloak includes the `downscope-assertion-grant-enforcer` policy executor in documented versions to restrict scopes during Standard token exchange. The guide also notes exceptions for certain required client scopes that do not appear in the scope string. Verify the exact version, configuration, and actual behavior before applying it. [Downscoping in the Server Administration Guide](https://www.keycloak.org/docs/26.6.4/server_admin/#_client_scopes_downscoping).
 
-Một cơ chế giới hạn scope vẫn không thay thế kiểm tra audience, role hiệu lực, tenant và quyền ở resource server. Sau khi bật chính sách, phải có ca thử cố yêu cầu scope vượt phạm vi để chứng minh nó bị từ chối.
+A scope-limiting mechanism still does not replace audience, effective role, tenant, and authorization checks at the resource server. After enabling the policy, include a test case that attempts to request an out-of-scope permission to prove it is rejected.
 
-### 5.3. Hạn chế cấu hình mặc định của requester
+### 5.3. Restricting the Requester's Default Configuration
 
-Khi xây dựng client yêu cầu exchange, xem xét:
+When building a requester client for exchange, review:
 
-- Default client scopes có phát hành dữ liệu hoặc quyền không cần thiết không.
-- Optional scopes nào thực sự được phép sử dụng.
-- Role scope mapping có bị rộng hơn yêu cầu không.
-- Mapper nào thêm audience, role hoặc thuộc tính nhạy cảm.
-- Client có quyền quản trị hoặc quyền dịch vụ không liên quan không.
-- Client nào có thể thay cấu hình này và nhật ký thay đổi được giữ ở đâu.
+- Whether default client scopes emit unnecessary data or permissions.
+- Which optional scopes are actually permitted for use.
+- Whether role scope mappings are broader than required.
+- Which mappers add audiences, roles, or sensitive attributes.
+- Whether the client has unrelated administrative or service permissions.
+- Who can modify this configuration and where change logs are retained.
 
-Một tham số `scope` ngắn trong request không bảo đảm output tối thiểu nếu cấu hình mặc định vẫn rộng.
+A short `scope` parameter in the request does not guarantee minimal output if the default configuration remains broad.
 
-## 6. Ví dụ luồng đơn hàng gọi tồn kho
+## 6. Example Order-to-Inventory Flow
 
-### 6.1. Yêu cầu nghiệp vụ
+### 6.1. Business Requirements
 
-Người dùng Lan được xem tồn kho của tenant A, nhưng không được sửa tồn kho. API đơn hàng cần đọc tồn kho để hiển thị khả năng cung ứng. Nó không cần gửi token ban đầu tới mọi dịch vụ nội bộ.
+User Lan is allowed to view inventory for tenant A, but not to modify inventory. The Order API needs to read inventory to display availability. It does not need to forward the original token to every internal service.
 
-Thiết kế mong muốn:
+Desired design:
 
-| Thành phần | Yêu cầu |
+| Component | Requirement |
 |---|---|
-| Subject token | Hợp lệ cho API đơn hàng theo chính sách đầu vào |
-| Requester | Client `order-api`, có khả năng exchange được giới hạn |
-| Đích | Client đại diện `inventory-api` |
-| Quyền đầu ra | Chỉ quyền đọc cần thiết theo hợp đồng |
-| Tenant | Vẫn là tenant A, được API đích kiểm tra với tài nguyên |
-| Thời hạn | Ngắn và phù hợp tác vụ; được xác nhận từ token thực tế |
-| Lưu trữ | Giữ token trong phạm vi cần thiết, không ghi log |
+| Subject token | Valid for the Order API under the input policy |
+| Requester | Client `order-api`, with restricted exchange capability |
+| Target | Client representing `inventory-api` |
+| Output permissions | Only the read permissions required under the contract |
+| Tenant | Remains tenant A, checked by the target API against the resource |
+| Lifetime | Short and appropriate for the task; verified from the actual token |
+| Storage | Keep the token within required scope, do not log it |
 
-Đây là mô hình giả định cần được chuyển thành cấu hình cụ thể. Việc người dùng được xem tồn kho phải được chứng minh bằng dữ liệu quyền hợp lệ, không phát sinh chỉ vì API đơn hàng gửi tên audience.
+This is a hypothetical model that must be translated into concrete configuration. A user's permission to view inventory must be proven by valid authorization data, not granted merely because the Order API sent an audience name.
 
-### 6.2. Request minh họa
+### 6.2. Illustrative Request
 
-Ví dụ dưới đây mô tả hình dạng yêu cầu, dùng placeholder và không phải lệnh chứa thông tin xác thực có thể chạy trực tiếp:
+The example below illustrates the request shape using placeholders and is not a command with directly runnable credentials:
 
 ```http
 POST /realms/business/protocol/openid-connect/token HTTP/1.1
@@ -179,13 +179,13 @@ audience=inventory-api&
 scope=inventory.read
 ```
 
-Các giá trị cần được mã hóa form đúng cách; phương thức xác thực client phải là phương thức đã cấu hình. Không đưa client secret hoặc subject token thật vào lịch sử shell, tệp chia sẻ hay log HTTP.
+Values must be properly form-encoded; the client authentication method must match what is configured. Do not put real client secrets or subject tokens into shell history, shared files, or HTTP logs.
 
-Các tham số `grant_type`, `subject_token`, `subject_token_type`, `requested_token_type`, `audience` và `scope` thuộc mô hình yêu cầu của RFC 8693. Có tham số trong chuẩn không đồng nghĩa mọi sản phẩm hỗ trợ nó hoặc có cùng chính sách. [Yêu cầu token exchange trong RFC 8693](https://www.rfc-editor.org/rfc/rfc8693.html#section-2.1).
+The parameters `grant_type`, `subject_token`, `subject_token_type`, `requested_token_type`, `audience`, and `scope` belong to the request model of RFC 8693. A parameter existing in the specification does not imply every product supports it or shares the same policy. [Token exchange request in RFC 8693](https://www.rfc-editor.org/rfc/rfc8693.html#section-2.1).
 
-### 6.3. Output phải được kiểm chứng
+### 6.3. Output Must Be Verified
 
-Một bản tóm tắt **mong muốn** để kiểm tra có thể là:
+An **expected** summary for testing might look like:
 
 ```json
 {
@@ -199,135 +199,135 @@ Một bản tóm tắt **mong muốn** để kiểm tra có thể là:
 }
 ```
 
-Đây là báo cáo kiểm thử tự định nghĩa, không phải payload token thật. Không giả định request trên tự tạo chính xác kết quả này. Cấu hình scope, mapper, role và chính sách phải được kiểm tra để biến kỳ vọng thành sự thật.
+This is a self-defined test report, not an actual token payload. Do not assume the request above automatically produces this exact result. Scope, mapper, role, and policy configurations must be verified to turn the expectation into reality.
 
-Nếu exchange thành công nhưng output có thêm audience hoặc quyền ngoài yêu cầu, ca kiểm thử vẫn thất bại theo chính sách tối thiểu đã đặt ra.
+If the exchange succeeds but the output contains additional audiences or permissions beyond what was requested, the test case still fails under the defined least-privilege policy.
 
-## 7. Xác minh tại API đích
+## 7. Verification at the Target API
 
-API tồn kho phải thực hiện ít nhất các nhóm kiểm tra phù hợp với token và hợp đồng của nó:
+The Inventory API must perform at least the verification groups appropriate to its token and contract:
 
-1. Token đến từ issuer được tin cậy và xác minh tính toàn vẹn đúng cơ chế.
-2. Thuật toán và nguồn khóa phù hợp chính sách.
-3. Audience chứa đích mà API yêu cầu.
-4. Token còn hiệu lực theo thời gian và dung sai đã định.
-5. Chủ thể và ngữ cảnh danh tính được diễn giải đúng.
-6. Scope/role cho phép thao tác cụ thể.
-7. Tenant, quyền sở hữu hoặc điều kiện tài nguyên được thỏa mãn.
+1. The token comes from a trusted issuer and its integrity is verified with the proper mechanism.
+2. Signing algorithm and key source comply with policy.
+3. Audience contains the target required by the API.
+4. The token is still valid within the defined lifetime and clock skew tolerance.
+5. Subject and identity context are interpreted correctly.
+6. Scope/roles permit the specific operation.
+7. Tenant, ownership, or resource conditions are satisfied.
 
-Một token có chữ ký hợp lệ không chứng minh người dùng có quyền với mọi đối tượng. Ví dụ, quyền `inventory.read` vẫn phải được kết hợp với ràng buộc kho thuộc tenant A nếu đó là mô hình nghiệp vụ.
+A token with a valid signature does not prove the user has access to every object. For example, the `inventory.read` permission must still be combined with the constraint that the warehouse belongs to tenant A if that is the business model.
 
-Không dùng ID token làm access token của API chỉ vì nó có chữ ký hợp lệ. Loại token và mục đích sử dụng phải phù hợp hợp đồng.
+Do not use an ID token as an API access token just because it has a valid signature. Token type and intended use must match the contract.
 
-## 8. Ngăn client trở thành cầu nối cấp quyền ngoài dự kiến
+## 8. Preventing a Client from Becoming an Unintended Privilege Bridge
 
-### 8.1. Chứng minh caller có quyền yêu cầu exchange
+### 8.1. Proving the Caller Is Authorized to Request Exchange
 
-Xác thực client và quyền exchange là hai lớp cần đánh giá. Biết một client là ai chưa đủ để cho nó yêu cầu token cho mọi người dùng và mọi đích.
+Client authentication and exchange authorization are two layers to evaluate. Knowing who a client is does not suffice to let it request tokens for every user and every target.
 
-Một chính sách nên xác định:
+A policy should define:
 
-- Những requester nào được tham gia.
-- Subject token nào được chấp nhận cho requester đó.
-- Những audience nào có thể được yêu cầu.
-- Những scope/quyền nào được phát hành.
-- Loại token, thời hạn và ngữ cảnh nào được phép.
-- Những trường hợp phải từ chối hoặc cần xác thực bổ sung.
+- Which requesters are allowed to participate.
+- Which subject tokens are accepted for that requester.
+- Which audiences may be requested.
+- Which scopes/permissions may be issued.
+- Which token types, lifetimes, and contexts are permitted.
+- Which cases must be rejected or require additional authentication.
 
-Không thay một ràng buộc khó cấu hình bằng quyền quản trị rộng hoặc khả năng impersonation tùy ý. Điều đó có thể mở một bề mặt rủi ro lớn hơn nhiều so với bài toán gọi API ban đầu.
+Do not replace a hard-to-configure constraint with broad administrative rights or arbitrary impersonation capabilities. Doing so can open a much larger risk surface than the original API call problem.
 
-### 8.2. Tránh confused deputy
+### 8.2. Avoiding Confused Deputy
 
-Một dịch vụ có quyền riêng mạnh có thể bị lợi dụng nếu nó nhận yêu cầu của người dùng rồi dùng quyền của mình để thực hiện thao tác mà người dùng không được phép làm.
+A service with strong privileges of its own can be abused if it accepts a user request and uses its own privileges to perform an operation the user is not permitted to perform.
 
-Token exchange chỉ giúp nếu chính sách và API giữ được ràng buộc giữa chủ thể, requester, thao tác và tài nguyên. Nếu API đơn hàng đổi được token có quyền ghi tồn kho cho mọi người dùng chỉ vì tài khoản dịch vụ của nó có quyền cao, thiết kế đã không đạt mục tiêu thay mặt người dùng có giới hạn.
+Token exchange helps only if the policy and API preserve the binding among subject, requester, operation, and resource. If the Order API can exchange for a token with inventory write permission for any user merely because its service account is highly privileged, the design fails the goal of bounded delegation on behalf of the user.
 
-Phải phân biệt tác vụ **thay mặt người dùng** với tác vụ **dịch vụ tự thực hiện bằng danh tính của mình**. Hai loại có mô hình kiểm toán và phân quyền khác nhau; không chọn ngẫu nhiên loại nào dễ lấy token hơn.
+Distinguish operations performed **on behalf of a user** from operations the **service performs under its own identity**. The two types have different audit and authorization models; do not pick whichever is easier to obtain a token for.
 
-## 9. Delegation, impersonation và dấu vết chủ thể
+## 9. Delegation, Impersonation, and Subject Trail
 
-Trong một chuỗi gọi dịch vụ, cần biết người dùng nào được đại diện và dịch vụ nào thực hiện hành động. Đừng suy ra đầy đủ chuỗi này từ một claim duy nhất hoặc chỉ từ `sub`.
+In a service call chain, it is necessary to know which user is represented and which service is performing the action. Do not infer this entire chain from a single claim or solely from `sub`.
 
-RFC 8693 phân biệt impersonation với delegation và mô tả `act` để biểu diễn actor trong JWT khi mô hình tương ứng được sử dụng. Việc token cụ thể có thể hiện actor hay không phụ thuộc vào triển khai và chính sách. [Ngữ nghĩa delegation và impersonation](https://www.rfc-editor.org/rfc/rfc8693.html#section-1.1).
+RFC 8693 distinguishes impersonation from delegation and describes `act` to represent the actor in a JWT when the corresponding model is used. Whether a specific token represents the actor depends on the implementation and policy. [Delegation and impersonation semantics](https://www.rfc-editor.org/rfc/rfc8693.html#section-1.1).
 
-Trong Keycloak, phải xác nhận khả năng của đúng cơ chế và phiên bản. Không mặc định tham số hoặc claim được mô tả trong RFC sẽ tự xuất hiện khi chỉ bật token exchange.
+In Keycloak, confirm the capabilities of the exact mechanism and version. Do not assume parameters or claims described in the RFC will automatically appear simply by enabling token exchange.
 
-Nếu ứng dụng cần quy trách nhiệm, thiết kế audit có thể kết hợp danh tính người dùng từ token đã xác minh, danh tính dịch vụ theo hợp đồng và correlation ID độc lập. Không ghi toàn bộ token để làm bằng chứng về chuỗi gọi.
+If the application needs accountability, audit design can combine the user identity from the verified token, the service identity per contract, and an independent correlation ID. Do not log full tokens as evidence of the call chain.
 
-## 10. Thời hạn, refresh, cache và thu hồi
+## 10. Lifetime, Refresh, Caching, and Revocation
 
-### 10.1. Đặt giới hạn thời gian như một yêu cầu kiểm thử
+### 10.1. Setting Time Limits as a Testable Requirement
 
-Nếu chính sách yêu cầu token mới không sống lâu hơn một giới hạn nhất định, ghi rõ điều kiện và kiểm tra `exp` thực tế theo phiên bản/cấu hình. Không mặc định vòng đời token đầu ra luôn bị chặn bởi thời điểm hết hạn của subject token.
+If policy requires the new token not to outlive a specific limit, document the condition explicitly and verify the actual `exp` for the version/configuration. Do not assume the output token lifetime is always capped by the subject token's expiration.
 
-Không tự thêm một tham số tên có vẻ hợp lý để yêu cầu thời hạn nếu giao thức và Keycloak không hỗ trợ nó. Dùng cơ chế được tài liệu hóa và xác minh output.
+Do not invent a plausible-looking parameter name to request a lifetime if the protocol and Keycloak do not support it. Use documented mechanisms and verify the output.
 
-### 10.2. Refresh token mở rộng bài toán
+### 10.2. Refresh Tokens Expand the Problem Space
 
-Một tác vụ ngắn thường chỉ cần access token phù hợp. Nếu cấp thêm khả năng refresh, phải xem xét cách lưu, luân chuyển, thu hồi, thời gian sống và quyền tiếp tục phát hành token sau tác vụ ban đầu.
+A short-lived task typically only needs an appropriate access token. If refresh capability is also issued, examine storage, rotation, revocation, lifetime, and ongoing token issuance authority after the initial task.
 
-Không yêu cầu refresh token theo thói quen khi không có nhu cầu rõ ràng. Những tùy chọn được hỗ trợ phải được xác nhận với cơ chế exchange đang dùng.
+Do not request refresh tokens out of habit when there is no clear need. Supported options must be confirmed against the exchange mechanism in use.
 
-### 10.3. Cache phải gắn đúng ngữ cảnh
+### 10.3. Caching Must Be Context-Bound
 
-Nếu cache token đã đổi để giảm tải, khóa cache phải phân biệt mọi điều kiện ảnh hưởng đến quyền, chẳng hạn chủ thể, realm/issuer, requester, audience, scope và tenant theo thiết kế. Không cache một token có quyền rộng rồi dùng lại cho người dùng khác.
+If caching exchanged tokens to reduce load, the cache key must distinguish every condition affecting authorization, such as subject, realm/issuer, requester, audience, scope, and tenant according to the design. Never cache a broad token and reuse it for another user.
 
-Giữ thời hạn cache trong giới hạn hiệu lực và chính sách, kiểm soát truy cập bộ nhớ/kho cache và không đưa token vào log khi cache hit/miss. Cần có kế hoạch khi quyền hoặc trạng thái tài khoản thay đổi.
+Keep cache TTL within token validity and policy bounds, control access to cache memory/storage, and avoid logging tokens on cache hit/miss. Have a plan for when permissions or account status change.
 
-### 10.4. Thu hồi token gốc không phải một lời hứa chung về mọi token mới
+### 10.4. Revoking the Original Token Is Not a Blanket Promise for All New Tokens
 
-Không mặc định thu hồi token đầu vào hoặc kết thúc một phiên sẽ làm mọi token đã trao đổi lập tức bị từ chối tại mọi API. Cần kiểm tra chuỗi thu hồi, loại token, phiên và cách resource server xác minh trong đúng triển khai.
+Do not assume revoking the input token or ending a session will cause all exchanged tokens to be immediately rejected at every API. Inspect the revocation chain, token types, sessions, and how resource servers verify tokens in the actual deployment.
 
-Đặc biệt, API xác minh access token tại chỗ có thể tiếp tục chấp nhận token còn hạn theo chính sách của nó. Nếu cần ngắt truy cập nhanh, phải thiết kế và diễn tập toàn bộ cơ chế tương ứng.
+In particular, an API verifying access tokens locally may continue accepting unexpired tokens according to its policy. If rapid access termination is required, design and rehearse the full corresponding mechanism.
 
-## 11. Ma trận kiểm thử audience và quyền
+## 11. Audience and Permission Test Matrix
 
-| Ca | Điều kiện | Kỳ vọng theo chính sách mẫu |
+| Case | Condition | Expected per sample policy |
 |---|---|---|
-| T01 | Requester hợp lệ, user có quyền đọc, đích được duyệt | Token đầu ra đúng audience và quyền tối thiểu |
-| T02 | Sai thông tin xác thực client | Từ chối |
-| T03 | Client không được phép exchange | Từ chối |
-| T04 | Subject token không hợp lệ, hết hạn hoặc sai nguồn | Từ chối theo kiểm tra của hệ thống |
-| T05 | Subject token không đáp ứng quan hệ với requester | Từ chối |
-| T06 | Yêu cầu audience ngoài phạm vi | Không phát hành quyền truy cập ngoài chính sách |
-| T07 | Yêu cầu thêm scope vượt giới hạn downscoping đã đặt | Từ chối hoặc không cấp phần vượt theo hợp đồng đã định; kiểm chứng chính xác hành vi |
-| T08 | Không gửi audience | Kiểm tra output để phát hiện audience mặc định rộng ngoài yêu cầu |
-| T09 | Chỉ quyền đọc nhưng yêu cầu thao tác ghi | API đích từ chối |
-| T10 | Token đích tồn kho được trình cho API khác | API khác từ chối do hợp đồng audience |
-| T11 | Đúng quyền nhưng sai tenant/tài nguyên | Từ chối |
-| T12 | Role tổng hợp hoặc group thay đổi | Không tạo quyền thừa ngoài chính sách |
-| T13 | Token cũ/mới sau thu hồi hoặc hết hạn | Hành vi đúng với thiết kế vòng đời đã kiểm chứng |
-| T14 | Sender-constrained token nếu đang dùng | Ràng buộc và chứng minh sở hữu được xử lý theo khả năng hỗ trợ |
-| T15 | Lỗi exchange, retry hoặc timeout | Không ghi token/secret, không chuyển sang quyền rộng hơn |
+| T01 | Valid requester, user has read permission, approved target | Output token has correct audience and least privilege |
+| T02 | Invalid client credentials | Rejected |
+| T03 | Client not permitted to exchange | Rejected |
+| T04 | Subject token invalid, expired, or wrong source | Rejected by system verification |
+| T05 | Subject token does not satisfy relationship with requester | Rejected |
+| T06 | Requested audience out of scope | Out-of-policy access not issued |
+| T07 | Requesting extra scope beyond downscoping limit | Rejected or excess not granted per defined contract; verify exact behavior |
+| T08 | No audience sent | Inspect output to catch overly broad default audiences |
+| T09 | Read-only permission attempting a write operation | Rejected by target API |
+| T10 | Inventory-targeted token presented to another API | Other API rejects due to audience contract |
+| T11 | Correct permission but wrong tenant/resource | Rejected |
+| T12 | Composite role or group changes | Does not create excess out-of-policy permissions |
+| T13 | Old/new token after revocation or expiration | Behavior matches verified lifecycle design |
+| T14 | Sender-constrained token if used | Binding and proof of possession handled per supported capability |
+| T15 | Exchange error, retry, or timeout | No token/secret logged, no fallback to broader permissions |
 
-Không dùng chỉ mã HTTP thành công làm tiêu chí đạt. Cần kiểm tra token đã xác minh và quyết định tại API đích. Một ca từ chối cũng phải xác định nó bị chặn đúng lý do hoặc ít nhất đúng ranh giới bảo mật cần kiểm tra.
+Do not use HTTP success status alone as a pass criterion. Inspect the verified token and the decision at the target API. A rejection case must also verify it was blocked for the right reason, or at least at the security boundary under test.
 
-## 12. Quan sát mà không lộ token
+## 12. Observability Without Exposing Tokens
 
-Các trường có thể hữu ích nếu được phép theo chính sách dữ liệu:
+Useful fields when permitted by data policy:
 
-- Thời gian, môi trường, realm và requester.
-- Audience yêu cầu và kết quả chuẩn hóa.
-- Nhóm scope được duyệt hoặc loại lỗi an toàn.
-- Độ trễ, tỷ lệ thất bại và số lần retry.
-- Correlation ID độc lập với token.
-- Tham chiếu thay đổi cấu hình nếu đang triển khai.
+- Timestamp, environment, realm, and requester.
+- Requested audience and normalized outcome.
+- Approved scope group or safe error category.
+- Latency, failure rate, and retry count.
+- Correlation ID independent of the token.
+- Configuration change reference if rolling out changes.
 
-Không ghi subject token, output token, refresh token, header xác thực client hoặc request/response thô. Claims và user ID cũng có thể nhạy cảm; chỉ lưu những trường thực sự cần và giới hạn quyền đọc/thời hạn phù hợp.
+Do not log the subject token, output token, refresh token, client authentication header, or raw request/response. Claims and user IDs can also be sensitive; retain only strictly needed fields with appropriate read access and retention limits.
 
-Theo dõi thay đổi của quyền exchange, scope, mapper và client authentication. Một cấu hình được kiểm thử an toàn hôm nay có thể bị mở rộng quyền sau một thay đổi role tổng hợp hoặc default scope.
+Monitor changes to exchange permissions, scopes, mappers, and client authentication. A configuration tested safe today can gain broader permissions after a composite role or default scope change.
 
-## 13. Checklist thiết kế trước khi sử dụng
+## 13. Pre-Production Design Checklist
 
-- Đã xác định đúng phiên bản, cơ chế token exchange và phạm vi được hỗ trợ.
-- Requester có danh tính riêng và chỉ có khả năng cần thiết.
-- Quan hệ giữa subject token, requester và đích được kiểm tra.
-- Audience đầu ra được giới hạn và API thực sự kiểm tra audience.
-- Scope, role, mapper và dữ liệu tenant tạo đúng quyền hiệu lực.
-- Chính sách giảm quyền được thực thi, không chỉ là mong muốn ở tham số request.
-- Đã thử trường hợp không gửi audience và yêu cầu vượt quyền.
-- Thời hạn, refresh, cache và thu hồi có hành vi đã kiểm chứng.
-- Có kiểm tra tại API cho cả thao tác được phép và thao tác bị cấm.
-- Log và bằng chứng kiểm thử không chứa token hoặc bí mật.
+- Exact version, token exchange mechanism, and supported scope are identified.
+- Requester has a dedicated identity and only the capabilities it needs.
+- Relationship among subject token, requester, and target is verified.
+- Output audience is restricted and APIs actually validate audience.
+- Scopes, roles, mappers, and tenant data yield the exact effective permissions.
+- Least-privilege policy is enforced, not merely wished for in request parameters.
+- Missing audience and over-privileged request cases have been tested.
+- Lifetime, refresh, caching, and revocation behaviors are verified.
+- API checks cover both allowed and forbidden operations.
+- Logs and test artifacts contain no tokens or secrets.
 
-Token exchange hữu ích khi nó tạo ra một thông tin xác thực phù hợp hơn cho bước gọi tiếp theo. Audience giới hạn nơi sử dụng; chính sách quyền giới hạn thao tác; API đích bảo vệ tài nguyên cụ thể. Cả ba phải cùng hoạt động để việc đổi token thực sự thu hẹp rủi ro.
+Token exchange is useful when it produces a credential better suited for the next hop. Audience restricts where it can be used; authorization policies restrict actions; the target API protects specific resources. All three must work together for token exchange to genuinely reduce risk.

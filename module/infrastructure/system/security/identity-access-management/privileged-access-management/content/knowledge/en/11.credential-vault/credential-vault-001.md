@@ -1,37 +1,37 @@
-# Vault folder và namespace
+# Vault Folders and Namespaces
 
-Trong Privileged Access Management (PAM), vault quản lý credential của tài khoản quản trị, tài khoản dịch vụ và hạ tầng nhạy cảm. **Folder** và **namespace** giúp tổ chức các đối tượng đó, xác định phạm vi quản lý và gắn chính sách truy cập với những ranh giới rõ ràng.
+In Privileged Access Management (PAM), a vault manages credentials for administrative accounts, service accounts, and sensitive infrastructure. **Folders** and **namespaces** help organize those objects, define management scope, and bind access policies to clear boundaries.
 
-Bài học thuộc chương **Vault**, tập trung vào cách thiết kế cấu trúc lưu trữ để hỗ trợ kiểm kê quyền, least privilege, truy cập đúng lúc (JIT), giới hạn thao tác, luân chuyển credential, giám sát phiên và lưu bằng chứng. Cấu trúc này cần phục vụ cả người quản trị lẫn workload sử dụng secret.
+This lesson belongs to the **Vault** chapter and focuses on designing a storage structure to support entitlement inventory, least privilege, just-in-time (JIT) access, operation restriction, credential rotation, session monitoring, and evidence retention. This structure needs to serve both human administrators and workloads that consume secrets.
 
-Các thuật ngữ folder và namespace không có một ngữ nghĩa kỹ thuật thống nhất giữa mọi sản phẩm. Trong một hệ thống, folder là đối tượng có ACL riêng; trong hệ thống khác, nó chỉ là các đoạn của đường dẫn. Namespace có thể là phạm vi cấu hình và phân quyền độc lập, nhưng cũng có thể chỉ là một nhãn phân loại. Luôn xác định cơ chế thực thi thực tế trước khi coi chúng là ranh giới bảo mật.
+The terms folder and namespace do not have a single uniform technical meaning across all products. In one system, a folder is an object with its own ACL; in another, it is merely path segments. A namespace may be an independent configuration and authorization scope, or it may simply be a classification label. Always determine the actual enforcement mechanism before treating them as security boundaries.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt folder, namespace, đối tượng credential và đường dẫn tham chiếu.
-- Chọn cấu trúc theo môi trường, chủ sở hữu và phạm vi rủi ro.
-- Thiết kế quyền trên đối tượng và thao tác thay vì chỉ dựa vào tên thư mục.
-- Kiểm chứng cô lập, quyền kế thừa, luân chuyển và việc di chuyển credential.
-- Xác định bằng chứng cần lưu khi cấu trúc vault thay đổi.
+- Distinguish between a folder, a namespace, a credential object, and a reference path.
+- Choose a structure based on environment, owner, and risk scope.
+- Design permissions on objects and operations rather than relying solely on directory names.
+- Verify isolation, inherited permissions, rotation, and credential migration.
+- Identify the evidence that must be retained when the vault structure changes.
 
-## 1. Bốn khái niệm cần tách biệt
+## 1. Four Concepts to Keep Separate
 
-| Khái niệm | Vai trò | Điều không nên mặc định |
+| Concept | Role | What Not to Assume |
 |---|---|---|
-| Đối tượng credential hoặc secret | Chứa giá trị được bảo vệ hoặc tham chiếu tới cơ chế cấp credential | Mọi loại đối tượng đều có cùng thao tác đọc, dùng và luân chuyển |
-| Folder | Nhóm các đối tượng theo cây hoặc theo các đoạn đường dẫn | Tạo folder tự động tạo ra ranh giới truy cập |
-| Namespace | Xác định một phạm vi tên và có thể kèm phạm vi chính sách, danh tính hoặc cấu hình | Namespace luôn có khóa mã hóa, hạ tầng và quản trị viên độc lập |
-| Đường dẫn hoặc tham chiếu | Định vị đối tượng trong ngữ cảnh cụ thể | Biết đường dẫn đồng nghĩa được phép đọc secret |
+| Credential or secret object | Contains the protected value or a reference to the credential issuance mechanism | Every object type has the same read, use, and rotation operations |
+| Folder | Groups objects in a tree or by path segments | Creating a folder automatically creates an access boundary |
+| Namespace | Defines a naming scope and may include a policy, identity, or configuration scope | A namespace always has independent encryption keys, infrastructure, and administrators |
+| Path or reference | Locates an object within a specific context | Knowing the path equates to being allowed to read the secret |
 
-Một bản ghi tài khoản quản trị có thể bao gồm định danh tài nguyên, tên tài khoản, chủ sở hữu, chính sách luân chuyển và giá trị credential được mã hóa. Với credential động, đối tượng trong vault có thể mô tả role hoặc cơ chế cấp phát thay vì lưu sẵn một mật khẩu cố định.
+An administrative account record may include the resource identifier, account name, owner, rotation policy, and encrypted credential value. For dynamic credentials, an object in the vault may describe a role or issuance mechanism rather than storing a fixed password in advance.
 
-Tên tài khoản, endpoint và quan hệ giữa hệ thống cũng có thể là thông tin nhạy cảm. Do đó, quyền xem metadata hoặc liệt kê folder cần được thiết kế riêng với quyền đọc giá trị secret.
+Account names, endpoints, and relationships between systems can also be sensitive information. Therefore, permissions to view metadata or list folders need to be designed separately from permissions to read secret values.
 
-## 2. Folder giải quyết bài toán tổ chức nào?
+## 2. What Organizational Problem Do Folders Solve?
 
-Folder giúp người vận hành tìm đúng đối tượng, áp dụng cách quản lý nhất quán và giảm nhầm lẫn khi có nhiều tài khoản hoặc tài nguyên.
+Folders help operators locate the right objects, apply consistent management practices, and reduce confusion when there are many accounts or resources.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```text
 Namespace: prod-payments
@@ -43,27 +43,27 @@ Namespace: prod-payments
 /automation/deployment/credential-reference
 ```
 
-Đây là mô hình tên tham khảo, không phải cú pháp bắt buộc của một sản phẩm. Những đoạn cuối có thể là đối tượng, đường dẫn secret hoặc tham chiếu tùy cách triển khai.
+This is a reference naming model, not a mandatory syntax of any particular product. The trailing segments may be objects, secret paths, or references depending on the implementation.
 
-Một cấu trúc hữu ích thường giúp trả lời nhanh:
+A useful structure usually helps answer quickly:
 
-- Đối tượng thuộc dịch vụ hoặc nhóm tài nguyên nào?
-- Ai chịu trách nhiệm vận hành và xử lý khi credential lỗi?
-- Đối tượng dành cho người quản trị hay workload?
-- Chính sách truy cập và luân chuyển nào áp dụng?
-- Có phải tài khoản khẩn cấp hoặc một ngoại lệ cần quản lý riêng không?
+- Which service or resource group does the object belong to?
+- Who is responsible for operations and handling credential failures?
+- Is the object intended for human administrators or workloads?
+- Which access and rotation policies apply?
+- Is it an emergency account or an exception requiring separate management?
 
-Không nên đưa giá trị secret, token hoặc thông tin cá nhân không cần thiết vào tên folder. Đường dẫn có thể xuất hiện trong log, thông báo lỗi, giao diện tìm kiếm và hồ sơ kiểm toán.
+Do not put secret values, tokens, or unnecessary personal information into folder names. Paths can appear in logs, error messages, search interfaces, and audit records.
 
-### Folder có thể có hoặc không có ACL
+### Folders May or May Not Have ACLs
 
-Nếu sản phẩm hỗ trợ ACL trên folder, cần biết ACL đó áp dụng cho folder, đối tượng con, metadata hay tất cả các loại thao tác. Nếu folder chỉ là tiền tố tên, việc phân quyền phải dựa vào cơ chế policy tương ứng.
+If a product supports ACLs on folders, you must know whether those ACLs apply to the folder itself, child objects, metadata, or all operation types. If a folder is only a name prefix, authorization must rely on the corresponding policy mechanism.
 
-Một folder tên `/restricted` không tự hạn chế truy cập. Ranh giới chỉ có ý nghĩa khi mọi đường đọc, ghi, cấp phát, export hoặc quản trị liên quan đều được kiểm soát.
+A folder named `/restricted` does not restrict access by itself. A boundary is meaningful only when all related read, write, issuance, export, and administrative paths are controlled.
 
-## 3. Namespace bổ sung phạm vi quản lý
+## 3. Namespaces Add a Management Scope
 
-Namespace thường được dùng khi cần phân biệt các miền có cùng tên đối tượng nhưng khác chủ sở hữu hoặc chính sách. Ví dụ:
+Namespaces are typically used when it is necessary to distinguish domains that share the same object names but have different owners or policies. For example:
 
 ```text
 Namespace prod-payments:
@@ -73,50 +73,50 @@ Namespace nonprod-payments:
   /databases/orders/application-runtime
 ```
 
-Hai đường dẫn giống nhau vẫn có thể trỏ tới hai đối tượng khác nhau vì ngữ cảnh namespace khác nhau. Một tham chiếu đầy đủ cần đủ thông tin để phân biệt chúng.
+Two identical paths can still point to two different objects because the namespace context differs. A complete reference needs sufficient information to distinguish them.
 
-### 3.1 Những khả năng cần xác minh
+### 3.1 Capabilities to Verify
 
-Tùy giải pháp, namespace có thể hỗ trợ một phần các khả năng sau:
+Depending on the solution, a namespace may support a subset of the following capabilities:
 
-- Phạm vi tên độc lập.
-- Policy và ánh xạ danh tính riêng.
-- Phương thức xác thực hoặc cấu hình tích hợp riêng.
-- Delegation cho nhóm vận hành.
-- Hạn mức, audit hoặc cấu hình vòng đời riêng.
-- Quan hệ cha–con và một dạng kế thừa quản trị.
+- Independent naming scope.
+- Separate policies and identity mappings.
+- Separate authentication methods or integration configurations.
+- Delegation to operational teams.
+- Separate quotas, audit, or lifecycle configurations.
+- Parent-child relationships and some form of administrative inheritance.
 
-Không suy ra tất cả những khả năng này chỉ từ việc giao diện có mục “namespace”. Đặc biệt phải kiểm tra quản trị viên cấp cha, quản trị viên toàn hệ thống và quyền phục hồi backup có thể tác động tới namespace con đến mức nào.
+Do not infer all of these capabilities merely because the UI has a "namespace" section. In particular, you must verify to what extent parent administrators, system-wide administrators, and backup restoration privileges can affect child namespaces.
 
-### 3.2 Namespace không mặc nhiên là cô lập hạ tầng
+### 3.2 A Namespace Is Not Inherently Infrastructure Isolation
 
-Nhiều namespace có thể cùng dùng cụm vault, cơ sở dữ liệu, khóa hoặc dịch vụ khóa và nhóm vận hành nền tảng. Khi đó, chúng có thể tách quyền truy cập thông thường nhưng vẫn chia sẻ miền lỗi và các quyền quản trị cấp cao.
+Multiple namespaces may share the same vault cluster, database, keys or key service, and platform operations team. In that case, they may separate routine access permissions while still sharing a failure domain and high-level administrative privileges.
 
-Nếu yêu cầu là cô lập hạ tầng, khóa, quản trị viên hoặc quy trình phục hồi, cần đánh giá kiến trúc triển khai phù hợp. Chỉ tách namespace có thể chưa đáp ứng được yêu cầu đó.
+If the requirement is isolation of infrastructure, keys, administrators, or recovery processes, you need to evaluate an appropriate deployment architecture. Separating namespaces alone may not satisfy that requirement.
 
-## 4. Chọn folder, namespace hay hệ thống tách biệt
+## 4. Choosing Folders, Namespaces, or Separate Systems
 
-| Nhu cầu | Hướng thiết kế có thể phù hợp | Kiểm tra bắt buộc |
+| Need | Potentially Suitable Design Approach | Mandatory Verification |
 |---|---|---|
-| Nhóm credential cùng chính sách và chủ sở hữu | Folder trong cùng phạm vi quản lý | Quyền trên đối tượng và cách kế thừa |
-| Tách production và non-production | Namespace riêng hoặc phạm vi tương đương có policy độc lập | Truy cập chéo, quyền cấp cha, credential tích hợp |
-| Delegation cho nhiều nhóm sản phẩm | Namespace hoặc ranh giới quản trị tương đương theo nhóm | Nhóm được ủy quyền có thể tự mở rộng tới đâu |
-| Tách khách hàng hoặc đơn vị có yêu cầu cô lập cao | Đánh giá namespace cùng các lớp bảo vệ bổ sung hoặc triển khai tách biệt | Hạ tầng, khóa, backup, quản trị và tác động khi bị xâm nhập |
-| Giảm ảnh hưởng khi một cụm vault lỗi | Thiết kế HA/DR hoặc phân tách miền lỗi | Namespace không tự tạo dự phòng hạ tầng |
+| Group credentials sharing the same policy and owner | Folders within the same management scope | Permissions on objects and inheritance behavior |
+| Separate production and non-production | Separate namespaces or equivalent scopes with independent policies | Cross-access, parent permissions, integration credentials |
+| Delegation to multiple product teams | Namespaces or equivalent team-based administrative boundaries | How far a delegated team can expand its own privileges |
+| Isolate customers or units with strict isolation requirements | Evaluate namespaces with additional protection layers or separate deployments | Infrastructure, keys, backups, administration, and compromise blast radius |
+| Reduce impact when a vault cluster fails | HA/DR design or failure-domain separation | Namespaces do not create infrastructure redundancy by themselves |
 
-Không cần tạo namespace cho mọi folder. Phân mảnh quá nhiều làm tăng số lượng policy, cấu hình xác thực, bản ghi audit và công việc quản lý. Ngược lại, dồn toàn bộ credential vào một phạm vi có quyền rộng làm tăng hậu quả khi một danh tính hoặc policy bị xâm nhập.
+There is no need to create a namespace for every folder. Excessive fragmentation increases the number of policies, authentication configurations, audit records, and management overhead. Conversely, putting all credentials into a single broadly privileged scope increases the impact when an identity or policy is compromised.
 
-Một tiêu chí thực tế là: **tạo ranh giới ở nơi chính sách, trách nhiệm hoặc mức rủi ro cần tách; dùng cấu trúc nhóm bên trong để hỗ trợ vận hành**.
+A practical criterion is: **create boundaries where policy, responsibility, or risk level needs separation; use internal grouping structures to support operations**.
 
-## 5. Thiết kế cây theo những chiều ổn định
+## 5. Designing Trees Around Stable Dimensions
 
-Có thể tổ chức theo môi trường, nhóm sở hữu, dịch vụ, loại tài nguyên hoặc mục đích tài khoản. Nên chọn ít chiều đủ để định vị và phân quyền, thay vì tạo cây quá sâu chứa mọi thông tin tài sản.
+You can organize by environment, owning team, service, resource type, or account purpose. Choose only as few dimensions as needed for locating and authorizing objects, rather than building an overly deep tree containing every asset attribute.
 
-Ví dụ một mô hình:
+Example model:
 
 ```text
 prod-payments                  ← namespace
-├── servers                    ← folder nhóm tài nguyên
+├── servers                    ← resource group folder
 │   ├── linux
 │   └── windows
 ├── databases
@@ -126,118 +126,118 @@ prod-payments                  ← namespace
 └── emergency
 ```
 
-Các metadata như owner, mã tài sản, loại tài khoản, mức nhạy cảm và chính sách luân chuyển có thể nằm trong hồ sơ đối tượng. Không nhất thiết biến tất cả thành các tầng đường dẫn.
+Metadata such as owner, asset ID, account type, sensitivity level, and rotation policy can reside in the object profile. It is not necessary to turn all of them into path levels.
 
-### 5.1 Quy tắc đặt tên
+### 5.1 Naming Rules
 
-- Dùng định danh nhất quán, có thể đối chiếu với tài nguyên và tài khoản thực tế.
-- Tách production khỏi môi trường thử nghiệm bằng ranh giới chính sách rõ ràng.
-- Hạn chế đổi tên chỉ vì thay đổi tên hiển thị của nhóm hoặc dự án.
-- Xác định cách xử lý chữ hoa/thường, ký tự đặc biệt và trùng tên theo khả năng sản phẩm.
-- Tránh tên quá chung như `admin1` mà không có ngữ cảnh tài nguyên.
-- Không đặt secret hoặc dữ liệu nhạy cảm không cần thiết trong đường dẫn.
+- Use consistent identifiers that can be reconciled against actual resources and accounts.
+- Separate production from testing environments using clear policy boundaries.
+- Avoid renaming paths solely because a team or project display name changed.
+- Define how case sensitivity, special characters, and name collisions are handled according to product capabilities.
+- Avoid overly generic names like `admin1` without resource context.
+- Do not place secrets or unnecessary sensitive data in paths.
 
-### 5.2 Một tài khoản đích cần nguồn quản lý có thẩm quyền
+### 5.2 A Target Account Needs an Authoritative Management Source
 
-Nếu cùng một tài khoản máy chủ được lưu thành nhiều đối tượng trong nhiều namespace, hai bộ luân chuyển có thể cùng thay mật khẩu và làm các bản ghi lệch nhau.
+If the same server account is stored as multiple objects across multiple namespaces, two rotation workers might change the password concurrently and cause the records to drift out of sync.
 
-Nên xác định một nguồn quản lý credential có thẩm quyền cho tài khoản đích. Nếu nhiều nhóm cần sử dụng, dùng cơ chế cấp quyền, tham chiếu hoặc broker được kiểm soát nếu giải pháp hỗ trợ. Việc tạo bản sao giá trị secret để chia sẻ thường làm tăng số nơi phải thu hồi, kiểm kê và cập nhật.
+Establish a single authoritative credential management source for each target account. If multiple teams need to use it, use controlled grants, references, or a broker if supported by the solution. Creating duplicate secret values for sharing typically increases the number of places that must be revoked, inventoried, and updated.
 
-## 6. Gắn danh tính với tài nguyên và thao tác
+## 6. Binding Identities to Resources and Operations
 
-Một quyết định truy cập có thể được biểu diễn như sau:
+An access decision can be represented as follows:
 
 ```text
-Chủ thể
+Subject
   + namespace
-  + đối tượng hoặc tập đối tượng
-  + thao tác
-  + điều kiện
-  → cho phép hoặc từ chối
+  + object or set of objects
+  + operation
+  + conditions
+  → allow or deny
 ```
 
-- **Chủ thể:** người dùng, nhóm, workload hoặc dịch vụ nội bộ PAM đã xác thực.
-- **Namespace:** ngữ cảnh quản lý mà yêu cầu đang nhắm tới.
-- **Đối tượng:** credential, metadata, role cấp phát hoặc cấu hình.
-- **Thao tác:** liệt kê, đọc, dùng qua broker, tạo, sửa, luân chuyển, xóa hoặc quản lý policy.
-- **Điều kiện:** thời hạn, MFA, phê duyệt, tài nguyên đích hoặc các thuộc tính được hệ thống hỗ trợ và kiểm chứng.
+- **Subject:** an authenticated user, group, workload, or internal PAM service.
+- **Namespace:** the management context targeted by the request.
+- **Object:** a credential, metadata, issuance role, or configuration.
+- **Operation:** list, read, use via broker, create, modify, rotate, delete, or manage policy.
+- **Conditions:** duration, MFA, approval, target resource, or attributes supported and verified by the system.
 
-Tên thao tác và mức chi tiết khác nhau theo sản phẩm. Không phải giải pháp nào cũng tách được quyền “dùng credential mà không đọc giá trị”. Nếu có khả năng này, vẫn phải kiểm tra người dùng không có một API, chức năng export hoặc đường quản trị khác để lấy secret.
+Operation names and granularity vary by product. Not every solution can separate the permission to "use a credential without reading its value." Even when that capability exists, you must verify that the user has no alternative API, export function, or administrative path to retrieve the secret.
 
-### Ma trận quyền tham chiếu
+### Reference Permission Matrix
 
-| Vai trò | Nhu cầu | Phạm vi hạn chế |
+| Role | Need | Restriction Scope |
 |---|---|---|
-| Người vận hành qua session proxy | Sử dụng tài khoản đích cho công việc được duyệt | Chỉ nhóm tài nguyên cần thiết; không mặc nhiên được xem secret |
-| Workload ứng dụng | Đọc secret cần thiết hoặc nhận credential động | Một dịch vụ và môi trường; không có quyền liệt kê toàn bộ vault |
-| Worker luân chuyển | Cập nhật credential ở đích và trong kho theo workflow | Chỉ tập tài khoản được quản lý; bảo vệ danh tính worker |
-| Người quản lý cấu trúc | Tạo hoặc sửa folder và metadata theo trách nhiệm | Không tự mở rộng sang policy hoặc lấy secret qua thao tác di chuyển |
-| Người quản lý policy | Thiết kế và thay đổi quyền theo quy trình | Đây là quyền nhạy cảm vì có thể dẫn đến cấp quyền truy cập secret |
-| Người kiểm toán | Đọc sự kiện và metadata cần cho đối soát | Không mặc nhiên được đọc giá trị credential hoặc toàn bộ bản ghi nhạy cảm |
+| Operator via session proxy | Use target account for approved work | Only required resource group; not inherently allowed to view the secret |
+| Application workload | Read required secrets or obtain dynamic credentials | Single service and environment; no permission to list the entire vault |
+| Rotation worker | Update credentials on target and in vault per workflow | Only managed account set; protect worker identity |
+| Structure manager | Create or modify folders and metadata per responsibility | Cannot escalate to policies or extract secrets via move operations |
+| Policy manager | Design and modify permissions per process | Sensitive privilege because it can lead to granting secret access |
+| Auditor | Read events and metadata needed for reconciliation | Not inherently allowed to read credential values or all sensitive records |
 
-Tách vai trò trong tên gọi chưa đủ tạo sự phân tách nhiệm vụ. Ví dụ, một quản trị viên không có quyền đọc secret nhưng được tự sửa policy để cấp quyền đọc cho mình vẫn có khả năng tiếp cận secret một cách gián tiếp.
+Separating roles in name alone is not enough to achieve separation of duties. For example, an administrator without direct secret-read permissions who can modify policies to grant themselves read access still has indirect access to the secret.
 
-## 7. Quyền kế thừa và quản trị cấp cha
+## 7. Inherited Permissions and Parent Administration
 
-Cây folder hoặc namespace có thể dùng quyền kế thừa, nhưng quy tắc cụ thể phải được xác minh:
+A folder or namespace tree may use permission inheritance, but the exact rules must be verified:
 
-- Quyền ở cha có tự áp dụng cho con không?
-- Quyền cho phép và từ chối được kết hợp theo nguyên tắc nào?
-- Có thể ngắt kế thừa tại con không?
-- Khi di chuyển đối tượng, quyền được tính lại hay giữ nguyên?
-- Chủ thể có được truy cập bằng một tham chiếu trực tiếp dù không được liệt kê folder không?
-- Quản trị viên cấp cha có thể thay policy hoặc tạo danh tính trong phạm vi con không?
+- Do permissions on a parent automatically apply to children?
+- By what rule are allow and deny permissions combined?
+- Can inheritance be broken at a child node?
+- When an object is moved, are permissions recalculated or preserved?
+- Can a subject access an object via a direct reference even without folder listing permission?
+- Can parent administrators modify policies or create identities within child scopes?
 
-Không giả định “deny luôn thắng” hoặc “quyền ở con luôn thay quyền ở cha” nếu chưa biết mô hình của giải pháp.
+Do not assume "deny always wins" or "child permissions always override parent permissions" without knowing the solution's evaluation model.
 
-### Ví dụ quyền rộng ở cha
+### Example of Broad Parent Permissions
 
-Nhóm `operations` được đọc mọi đối tượng dưới `/servers`. Một folder `/servers/linux/payment-api-01` được tạo cho công việc riêng của nhóm thanh toán. Nếu quyền cha tiếp tục được kế thừa, credential mới có thể được nhóm `operations` đọc dù người tạo chỉ dự định chia sẻ cho nhóm thanh toán.
+The `operations` group is granted read access to all objects under `/servers`. A folder `/servers/linux/payment-api-01` is created for dedicated work by the payments team. If parent permissions continue to be inherited, new credentials may be readable by the `operations` group even though the creator intended to share them only with the payments team.
 
-Giải pháp không chỉ là đặt tên folder chi tiết hơn. Cần sửa phạm vi quyền, cơ chế kế thừa hoặc ranh giới namespace, sau đó kiểm chứng quyền hiệu lực của các nhóm liên quan.
+The fix is not merely naming folders more specifically. You must adjust the permission scope, inheritance mechanism, or namespace boundary, and then verify the effective permissions of the relevant groups.
 
-### Metadata và quyền liệt kê
+### Metadata and List Permissions
 
-Một workload có thể cần đọc một secret cụ thể nhưng không cần liệt kê tên các secret khác. Khả năng đọc trực tiếp và khả năng list có thể độc lập tùy sản phẩm.
+A workload may need to read a specific secret without needing to list the names of other secrets. Direct read capability and list capability may be independent depending on the product.
 
-Ngược lại, cho phép list có thể làm lộ cấu trúc tài nguyên dù không cho đọc giá trị. Cần xem cả giao diện người dùng, API metadata, tìm kiếm, lịch sử phiên bản và chức năng export khi đánh giá mức lộ thông tin.
+Conversely, allowing listing can expose resource structure even without allowing value reads. Examine the UI, metadata APIs, search, version history, and export features when assessing information exposure.
 
-## 8. Đường dẫn và ngữ cảnh namespace phải rõ ràng
+## 8. Paths and Namespace Context Must Be Explicit
 
-### 8.1 Tham chiếu đầy đủ
+### 8.1 Complete References
 
-Một hồ sơ tích hợp có thể giữ các thành phần như sau:
+An integration profile may hold components such as:
 
 ```text
 vault_reference: primary-pam-vault
 namespace: prod-payments
 object_reference: databases/orders/application-runtime
-object_id: một định danh ổn định do hệ thống cấp nếu có
+object_id: a stable system-assigned identifier if available
 ```
 
-Đây là các trường minh họa. Một giải pháp có thể dùng ID đối tượng, đường dẫn hoặc cơ chế khác. Nếu hỗ trợ định danh ổn định, cần hiểu nó có còn hiệu lực khi đổi tên hoặc di chuyển đối tượng hay không.
+These are illustrative fields. A solution may use object IDs, paths, or another mechanism. If stable identifiers are supported, understand whether they remain valid when an object is renamed or moved.
 
-Client không nên tự chọn namespace mặc định khi thiếu ngữ cảnh bắt buộc. Với những tên đối tượng giống nhau giữa production và non-production, fallback im lặng có thể lấy nhầm credential hoặc cấp quyền sai môi trường.
+Clients must not silently fall back to a default namespace when required context is missing. When object names are identical between production and non-production, silent fallback can retrieve the wrong credential or grant access in the wrong environment.
 
-### 8.2 Xác thực namespace không thay thế phân quyền
+### 8.2 Validating the Namespace Does Not Replace Authorization
 
-Việc client gửi tên namespace chỉ cho biết phạm vi yêu cầu. Hệ thống vẫn phải xác minh danh tính và quyền cho phạm vi đó. Không được tin rằng người dùng chọn được namespace trên giao diện thì đã có quyền với mọi đối tượng bên trong.
+Having a client send a namespace name only indicates the requested scope. The system must still verify identity and permissions for that scope. Never trust that because a user can select a namespace in the UI, they are authorized for every object inside it.
 
-Danh tính hoặc token cũng cần đúng ngữ cảnh và giới hạn theo cơ chế sản phẩm. Cần kiểm tra điều gì xảy ra khi token từ một phạm vi được gửi sang phạm vi khác, thay vì giả định mọi token đều bị giới hạn như nhau.
+Identities or tokens must also match the context and be scoped according to the product's mechanism. Verify what happens when a token from one scope is submitted to another scope, rather than assuming all tokens are constrained identically.
 
-### 8.3 So khớp đường dẫn phải theo cấu trúc
+### 8.3 Path Matching Must Be Structural
 
-Một policy dựa trên chuỗi cần phân biệt đúng đối tượng, phần tử con và tên gần giống. Ví dụ, quyền cho cây `payment` không nên vô tình bao phủ cây `payment-archive` chỉ vì cùng bắt đầu bằng một chuỗi ký tự.
+A string-based policy must properly distinguish objects, child elements, and similarly named siblings. For example, permissions for the `payment` tree must not inadvertently cover the `payment-archive` tree merely because both start with the same character string.
 
-Khi triển khai hoặc kiểm chứng, cần xét quy tắc chuẩn hóa, dấu phân cách, ký tự mã hóa, alias và cách phân biệt chữ hoa/thường. Nên sử dụng cơ chế phân quyền gốc của nền tảng với ngữ nghĩa rõ ràng, thay vì tự tạo bộ kiểm tra tiền tố đơn giản trong một client.
+During implementation or verification, consider normalization rules, delimiters, encoded characters, aliases, and case sensitivity. Use the platform's native authorization mechanism with well-defined semantics rather than building a naive prefix check in a client.
 
-Đường dẫn API cho dữ liệu, metadata, phiên bản hoặc cấu hình có thể khác nhau. Một mẫu policy nhìn đúng đối với API đọc dữ liệu có thể chưa kiểm soát thao tác xóa phiên bản hoặc truy xuất metadata. Phải ánh xạ tới những endpoint và thao tác thực sự được sử dụng.
+API paths for data, metadata, versions, or configuration may differ. A policy pattern that looks right for a data-read API may fail to control version deletion or metadata retrieval. Map policies to the actual endpoints and operations in use.
 
-## 9. Ví dụ chính sách cho nhóm thanh toán
+## 9. Policy Example for the Payments Team
 
-Giả sử nhóm thanh toán có môi trường production và thử nghiệm. Ứng dụng chỉ cần credential cơ sở dữ liệu của chính nó; người vận hành cần mở phiên vào một nhóm máy; worker luân chuyển quản lý credential đã chỉ định.
+Suppose the payments team has production and test environments. The application only needs its own database credential; operators need to open sessions to a group of hosts; the rotation worker manages designated credentials.
 
-### 9.1 Cấu trúc mong muốn
+### 9.1 Desired Structure
 
 ```text
 prod-payments
@@ -250,11 +250,11 @@ nonprod-payments
 └── servers/linux/payment-api-test-01/service-operator
 ```
 
-Tài khoản khẩn cấp có thể cần cơ chế phục hồi độc lập với những phụ thuộc chính của PAM. Đặt nó trong folder `emergency` chỉ hỗ trợ phân loại; khả năng sử dụng khi vault lỗi và cách bảo vệ vật liệu phục hồi vẫn cần được thiết kế riêng.
+Emergency accounts may need a recovery mechanism independent of PAM's primary dependencies. Placing one in the `emergency` folder only aids classification; usability during a vault outage and protection of recovery material still require separate design.
 
-### 9.2 Chính sách minh họa
+### 9.2 Illustrative Policy
 
-Đoạn sau mô tả ý định, không phải cú pháp policy của một sản phẩm vault:
+The following describes intent, not the policy syntax of a specific vault product:
 
 ```yaml
 policy_model:
@@ -281,147 +281,147 @@ policy_model:
         - rotate_managed_credential
 ```
 
-Các thao tác trên chỉ là tên logic. Khi triển khai, cần dịch sang quyền thực tế, phân biệt loại credential và kiểm tra liệu sản phẩm có hỗ trợ tách chúng hay không. Điều kiện MFA dành cho người dùng cũng không được áp dụng máy móc cho workload; workload cần cơ chế xác thực phù hợp với danh tính máy.
+These operations are logical names only. During implementation, translate them into actual permissions, distinguish credential types, and verify whether the product supports separating them. Human MFA conditions should also not be applied mechanically to workloads; workloads require authentication mechanisms suited to machine identities.
 
-### 9.3 Những gì chính sách này chưa chứng minh
+### 9.3 What This Policy Does Not Yet Prove
 
-Cần xác nhận ứng dụng không có quyền bổ sung qua nhóm khác, người vận hành không có đường export credential, worker không được sửa policy ngoài trách nhiệm và các danh tính non-production không thể sử dụng phạm vi production.
+You must confirm that the application has no additional permissions via other groups, operators have no credential export path, the worker cannot modify policies outside its responsibility, and non-production identities cannot access the production scope.
 
-Đồng thời, quyền tài khoản ở máy chủ hoặc cơ sở dữ liệu phải tối thiểu. Chỉ giới hạn đường lấy credential không làm tài khoản đích bớt quyền. JEA hoặc cơ chế hạn chế hành động ở đích cần được thiết kế riêng khi cần.
+At the same time, account privileges on the target server or database must be minimal. Restricting only the path to obtain a credential does not reduce the target account's privileges. JEA or target-side action-restriction mechanisms must be designed separately when needed.
 
-## 10. Vòng đời đối tượng và ảnh hưởng của cấu trúc
+## 10. Object Lifecycle and Structural Impact
 
-### 10.1 Tạo mới
+### 10.1 Creation
 
-Trước khi thêm một credential, xác định tài nguyên đích, tài khoản, chủ sở hữu, namespace, chính sách truy cập, bên sử dụng và cơ chế luân chuyển. Kiểm tra quyền hiệu lực ở vị trí sẽ đặt đối tượng trước khi đưa secret vào.
+Before adding a credential, define the target resource, account, owner, namespace, access policy, consumers, and rotation mechanism. Verify effective permissions at the target location before inserting the secret.
 
-Có thể chuẩn bị metadata trước rồi tiếp nhận secret bằng một luồng được bảo vệ. Không dùng một vị trí rộng quyền như nơi trung chuyển mặc định cho mọi credential mới nếu đối tượng có thể bị đọc trong thời gian chờ di chuyển.
+Metadata can be prepared first, followed by onboarding the secret through a protected flow. Do not use a broadly privileged location as a default staging area for all new credentials if objects could be read while waiting to be moved.
 
-### 10.2 Luân chuyển
+### 10.2 Rotation
 
-Worker cần biết đối tượng nào gắn với tài khoản đích nào và công việc nào đang có thẩm quyền thực hiện thay đổi. Việc đổi folder không được làm mất ánh xạ, lịch luân chuyển hoặc trạng thái công việc đang dở.
+The worker needs to know which object maps to which target account and which job is authorized to perform the change. Changing folders must not break mappings, rotation schedules, or in-flight job states.
 
-Luân chuyển mật khẩu phải phối hợp với máy đích và bên sử dụng. Một phiên bản mới trong vault chưa chứng minh mật khẩu đã đổi thành công ở đích; ngược lại, đổi ở đích nhưng chưa ghi nhận được ở vault có thể gây lệch trạng thái.
+Password rotation must coordinate with the target host and consumers. A new version in the vault does not prove the password was changed successfully on the target; conversely, changing it on the target without recording it in the vault can cause state drift.
 
-### 10.3 Đổi tên hoặc di chuyển
+### 10.3 Renaming or Moving
 
-Di chuyển credential có thể làm thay đổi:
+Moving a credential can change:
 
-- Quyền kế thừa và nhóm được truy cập.
-- Đường dẫn mà ứng dụng, proxy hoặc worker sử dụng.
-- Ngữ cảnh namespace và danh tính tích hợp.
-- Lịch sử phiên bản, ID đối tượng hoặc tham chiếu audit tùy giải pháp.
-- Quyền truy cập qua alias, cache và bản sao còn tồn tại.
+- Inherited permissions and authorized groups.
+- Paths used by applications, proxies, or workers.
+- Namespace context and integration identities.
+- Version history, object IDs, or audit references depending on the solution.
+- Access via aliases, caches, and remaining copies.
 
-Không coi thao tác di chuyển là một thay đổi giao diện đơn thuần. Cần kiểm tra trước và sau cả khả năng sử dụng lẫn phạm vi người có thể sử dụng.
+Do not treat a move operation as a mere UI change. Verify both usability and who can use the credential before and after the move.
 
-### 10.4 Xóa hoặc ngừng quản lý
+### 10.4 Deletion or Decommissioning
 
-Xóa bản ghi không mặc nhiên vô hiệu credential ở đích. Nếu một người đã sao chép mật khẩu hoặc access key, họ có thể tiếp tục sử dụng cho tới khi credential bị thay, thu hồi hoặc hết hiệu lực theo cơ chế thực tế.
+Deleting a record does not inherently invalidate the credential on the target. If someone copied a password or access key, they can continue using it until the credential is changed, revoked, or expired via the actual target mechanism.
 
-Khi ngừng quản lý, cần xử lý tài khoản đích, quyền, credential, bên phụ thuộc, bản sao và bằng chứng theo kế hoạch. Việc xóa mềm, phục hồi hoặc hủy vĩnh viễn phiên bản cũng có ngữ nghĩa khác nhau theo sản phẩm và phải được phân quyền riêng khi cần.
+When decommissioning, address the target account, permissions, credentials, dependent consumers, copies, and evidence according to plan. Soft deletion, restoration, or permanent destruction of versions also have product-specific semantics and must be separately authorized when required.
 
-## 11. Di chuyển credential từ cấu trúc cũ
+## 11. Migrating Credentials from a Legacy Structure
 
-Giả sử trước đây credential production và thử nghiệm đều nằm trong `/shared/payments`. Tổ chức muốn tách sang `prod-payments` và `nonprod-payments`.
+Suppose previously both production and test credentials resided in `/shared/payments`. The organization wants to split them into `prod-payments` and `nonprod-payments`.
 
-Một quy trình tham chiếu:
+A reference procedure:
 
-1. **Lập danh mục:** xác định tài khoản đích, môi trường, chủ sở hữu, phiên bản và bên sử dụng của từng đối tượng.
-2. **Thiết kế đích:** tạo phạm vi và policy mới, kiểm tra quyền hiệu lực trước khi đưa credential vào.
-3. **Chọn cơ chế chuyển:** hiểu rõ move có giữ ID/lịch sử hay copy tạo đối tượng độc lập; kiểm soát việc truy cập cả nguồn và đích trong thời gian chuyển.
-4. **Phối hợp công việc đang chạy:** tránh để hai worker cùng luân chuyển một tài khoản hoặc proxy tiếp tục dùng tham chiếu cũ ngoài kế hoạch.
-5. **Cập nhật bên sử dụng:** thay tham chiếu cho ứng dụng, session broker và automation theo cửa sổ đã chọn.
-6. **Kiểm chứng:** thử truy cập hợp lệ, truy cập chéo bị cấm, khả năng luân chuyển và liên kết audit.
-7. **Thu hẹp cấu trúc cũ:** loại bỏ quyền, alias hoặc bản sao không còn cần thiết; xử lý credential đã từng lộ cho nhóm rộng hơn.
-8. **Bàn giao:** ghi nhận nguồn quản lý mới, ngoại lệ, điều kiện rollback và người chịu trách nhiệm.
+1. **Inventory:** identify the target account, environment, owner, versions, and consumers for each object.
+2. **Design the destination:** create the new scopes and policies, and verify effective permissions before placing credentials inside.
+3. **Choose the transfer mechanism:** understand whether a move preserves IDs/history or a copy creates an independent object; control access to both source and destination during migration.
+4. **Coordinate active jobs:** prevent two workers from rotating the same account simultaneously or a proxy from continuing to use an old reference unexpectedly.
+5. **Update consumers:** update references for applications, session brokers, and automation during the selected window.
+6. **Verify:** test legitimate access, prohibited cross-access, rotation capability, and audit correlation.
+7. **Retire the legacy structure:** remove permissions, aliases, or unnecessary copies; handle credentials that were previously exposed to a broader group.
+8. **Hand over:** document the new authoritative source, exceptions, rollback conditions, and responsible owner.
 
-Nếu secret đã từng được chia sẻ rộng, chuyển nó sang namespace hạn chế không khiến người đã biết secret quên giá trị đó. Cần đánh giá luân chuyển hoặc thu hồi, đồng thời cập nhật bên dùng để không gây gián đoạn ngoài dự kiến.
+If a secret was previously shared broadly, moving it to a restricted namespace does not make people who already knew the secret forget its value. Evaluate rotating or revoking it while updating consumers to avoid unexpected disruption.
 
-Rollback cũng cần xét trạng thái credential ở đích. Khôi phục đường dẫn cũ nhưng dùng một giá trị đã hết hiệu lực sẽ không phục hồi được dịch vụ; khôi phục credential từng bị lộ có thể tái tạo rủi ro.
+Rollback must also account for credential state on the target. Restoring an old path that points to an invalidated value will not restore the service; restoring a previously exposed credential can reintroduce risk.
 
-## 12. Audit, phiên bản và quyền quản trị gián tiếp
+## 12. Audit, Versioning, and Indirect Administrative Privileges
 
-### 12.1 Sự kiện cần quan sát
+### 12.1 Events to Observe
 
-Nên xác định các sự kiện quan trọng theo khả năng của hệ thống:
+Identify key events according to system capabilities:
 
-- Tạo, đổi tên, di chuyển hoặc xóa folder và namespace.
-- Thay policy, quyền kế thừa, nhóm và ánh xạ danh tính.
-- Đọc metadata, liệt kê và truy xuất giá trị hoặc phiên bản secret.
-- Cấp credential động, dùng qua broker và luân chuyển.
-- Export, backup, restore và truy cập bằng quyền khẩn cấp.
-- Thay cấu hình audit, xác thực hoặc kết nối tới hệ thống khóa.
+- Creating, renaming, moving, or deleting folders and namespaces.
+- Changing policies, inheritance, groups, and identity mappings.
+- Reading metadata, listing, and retrieving secret values or versions.
+- Issuing dynamic credentials, brokered usage, and rotation.
+- Exports, backups, restores, and emergency access usage.
+- Changing audit configuration, authentication, or key system connections.
 
-Mỗi sự kiện cần đủ ngữ cảnh để xác định ai, thao tác gì, trên đối tượng nào, thuộc namespace nào, khi nào và kết quả ra sao. Dùng ID ổn định khi có để liên kết sau thay đổi tên.
+Each event needs sufficient context to determine who, what operation, on which object, in which namespace, when, and with what outcome. Use stable IDs when available to correlate across renames.
 
-Không đưa secret, token hoặc private key vào audit. Tên đường dẫn cũng cần được xử lý theo mức nhạy cảm vì có thể tiết lộ cấu trúc hạ tầng.
+Do not put secrets, tokens, or private keys into audit logs. Path names must also be handled according to their sensitivity because they can reveal infrastructure layout.
 
-### 12.2 Đọc phiên bản cũ cũng là đọc secret
+### 12.2 Reading Old Versions Is Still Reading Secrets
 
-Một policy cấm đọc giá trị hiện tại nhưng cho truy xuất lịch sử có thể vẫn làm lộ credential còn dùng được hoặc thông tin nhạy cảm. Cần xét quyền theo phiên bản, export và phục hồi, không chỉ endpoint đọc thông thường.
+A policy that denies reading the current value while allowing history retrieval can still expose usable credentials or sensitive data. Review permissions across versions, exports, and restores, not just the standard read endpoint.
 
-Việc giữ phiên bản cũ có thể phục vụ khôi phục nhưng không đồng nghĩa credential cũ vẫn được phép sử dụng. Vòng đời dữ liệu trong vault và hiệu lực credential ở đích cần được theo dõi riêng.
+Retaining old versions may support recovery, but it does not mean old credentials are still permitted for use. Data lifecycle in the vault and credential validity on the target must be tracked separately.
 
-### 12.3 Backup và quản trị nền tảng
+### 12.3 Backups and Platform Administration
 
-Namespace tách biệt trên giao diện có thể cùng nằm trong một bản backup. Quyền export hoặc restore có thể vượt ranh giới mà người dùng thông thường nhìn thấy.
+Namespaces that appear separate in the UI may reside in the same backup. Export or restore privileges can cross boundaries visible to regular users.
 
-Cần bảo vệ bản backup, khóa giải mã, tài khoản phục hồi và nơi thử restore. Khôi phục dữ liệu cũ có thể đưa trở lại policy hoặc quyền đã bị thu hồi; sau phục hồi phải đối soát với trạng thái hiện tại ở đích và nguồn danh tính.
+Protect backups, decryption keys, recovery accounts, and restore test environments. Restoring old data can bring back revoked policies or permissions; after restoration, reconcile against current target state and identity sources.
 
-Một cơ chế phân tách nhiệm vụ đáng tin cậy phải xét cả quyền thay policy, lấy khóa, phục hồi backup và thay audit. Chặn nút xem mật khẩu trên giao diện chưa đủ khi các quyền gián tiếp vẫn còn rộng.
+A trustworthy separation-of-duties model must examine permissions to change policies, retrieve keys, restore backups, and modify audit settings. Hiding a "view password" button in the UI is insufficient when indirect privileges remain broad.
 
-## 13. Tình huống lỗi thường gặp
+## 13. Common Failure Scenarios
 
-| Hiện tượng | Nguyên nhân có thể có | Hướng xử lý |
+| Symptom | Possible Cause | Remediation Approach |
 |---|---|---|
-| Tạo folder mới nhưng nhóm không liên quan vẫn đọc được | Quyền rộng ở cha hoặc policy khác cùng áp dụng | Kiểm tra quyền hiệu lực và mô hình kết hợp policy |
-| Workload lấy nhầm secret của môi trường khác | Namespace mặc định hoặc tham chiếu thiếu ngữ cảnh | Ràng buộc phạm vi và kiểm chứng danh tính tài nguyên |
-| Đổi tên folder làm ứng dụng lỗi | Client dùng đường dẫn cố định hoặc alias chưa cập nhật | Cập nhật tham chiếu, kiểm tra các bên phụ thuộc |
-| Mật khẩu đổi liên tục rồi xác thực thất bại | Cùng tài khoản đích bị nhiều đối tượng hoặc worker quản lý | Chọn nguồn quản lý có thẩm quyền, đối soát trạng thái và phối hợp luân chuyển |
-| Không đọc được secret nhưng vẫn thấy toàn bộ tên tài khoản | Quyền list/search hoặc metadata quá rộng | Giới hạn thao tác khám phá theo nhu cầu |
-| Người không đọc secret trực tiếp vẫn tự lấy được | Có quyền sửa policy, export, restore hoặc quản trị khác | Sửa phân tách nhiệm vụ và audit quyền gián tiếp |
-| Di chuyển xong nhưng người cũ vẫn dùng được | Credential đã bị sao chép, token hoặc phiên còn hiệu lực | Thu hồi hoặc luân chuyển và xử lý phiên theo khả năng thực tế |
-| Namespace bị bỏ quên sau đổi cơ cấu nhóm | Thiếu owner hoặc quy trình chuyển giao | Rà soát chủ sở hữu, quyền và nghĩa vụ vận hành |
+| Created a new folder but an unrelated group can still read it | Broad parent permissions or another overlapping policy | Check effective permissions and policy combination model |
+| Workload retrieves a secret from the wrong environment | Default namespace or reference lacking context | Enforce scope binding and verify resource identity |
+| Renaming a folder breaks an application | Client uses hardcoded path or unupdated alias | Update references and check dependent consumers |
+| Password keeps changing and authentication fails | Same target account managed by multiple objects or workers | Choose one authoritative source, reconcile state, and coordinate rotation |
+| Cannot read secret but can still see all account names | Overly broad list/search or metadata permissions | Restrict discovery operations to what is needed |
+| Someone without direct secret-read access still obtains it | Holds policy-modification, export, restore, or other admin rights | Fix separation of duties and audit indirect privileges |
+| After migration, former users still have access | Credential was copied, or tokens/sessions remain valid | Revoke or rotate and handle sessions per actual target capability |
+| Namespace is abandoned after team reorganization | Missing owner or handover process | Review owners, permissions, and operational duties |
 
-Một kết quả “không tìm thấy” có thể là đối tượng thực sự không tồn tại hoặc cơ chế che giấu do không có quyền. Khi điều tra, dùng dữ liệu quản trị và audit được phép thay vì tự mở rộng quyền của client để thử.
+A "not found" result may indicate either that the object genuinely does not exist or a concealment behavior due to lack of permission. When investigating, use authorized administrative and audit data rather than expanding a client's permissions to test.
 
-## 14. Bài thực hành kiểm chứng cấu trúc
+## 14. Structure Verification Lab Exercise
 
-Trong môi trường lab được phép, tạo hai phạm vi minh họa cho production và non-production, dùng dữ liệu giả không có giá trị truy cập hệ thống thật. Chuẩn bị một danh tính ứng dụng, một người vận hành, một worker và một người kiểm toán.
+In an authorized lab environment, create two illustrative scopes for production and non-production using dummy data that grants no access to real systems. Prepare an application identity, an operator, a worker, and an auditor.
 
-### Các tình huống cần kiểm tra
+### Scenarios to Test
 
-| Tình huống | Kết quả mong muốn theo thiết kế |
+| Scenario | Expected Design Outcome |
 |---|---|
-| Ứng dụng production lấy đối tượng được cấp | Chỉ nhận credential hoặc kết quả cấp phát cần thiết |
-| Danh tính non-production truy cập production | Bị từ chối ở cơ chế phân quyền, không chỉ bị ẩn trên giao diện |
-| Ứng dụng thử liệt kê toàn namespace | Chỉ có khả năng khám phá đã được cấp, không lộ cấu trúc ngoài nhu cầu |
-| Người vận hành dùng qua broker | Có phiên gắn với yêu cầu; không tự có quyền đọc secret qua đường khác |
-| Worker xử lý đối tượng ngoài tập được quản lý | Không thể thay credential hoặc metadata ngoài phạm vi |
-| Tạo folder con mới | Quyền hiệu lực khớp quy tắc kế thừa dự kiến |
-| Dùng tên gần giống hoặc ngữ cảnh namespace khác | Không vô tình khớp policy của đối tượng được phép |
-| Đổi tên hoặc di chuyển một đối tượng | Bên dùng và quyền được cập nhật, audit vẫn liên kết được |
-| Thu hồi nhóm hoặc quyền truy cập | Kiểm chứng tác động theo thời gian đồng bộ, token và phiên thực tế |
-| Đọc lịch sử, export hoặc restore | Chỉ vai trò đã được thiết kế mới thực hiện được |
+| Production application retrieves its granted object | Receives only the required credential or issuance result |
+| Non-production identity accesses production | Denied at the authorization mechanism, not merely hidden in the UI |
+| Application attempts to list the entire namespace | Has only granted discovery capabilities; no unnecessary structure exposure |
+| Operator uses via broker | Session tied to request; no permission to read secret via another path |
+| Worker acts on an object outside its managed set | Cannot modify credentials or metadata outside its scope |
+| Create a new child folder | Effective permissions match expected inheritance rules |
+| Use a similar name or different namespace context | Does not inadvertently match the policy of an authorized object |
+| Rename or move an object | Consumers and permissions are updated; audit still correlates |
+| Revoke a group or access permission | Verify impact considering actual sync delay, tokens, and active sessions |
+| Read history, export, or restore | Only designated roles can perform these actions |
 
-Khi thử thu hồi, cần phân biệt từ chối yêu cầu mới với việc chấm dứt một phiên đã mở. Thay ACL ở vault có thể ngăn lần lấy secret tiếp theo nhưng không tự đóng phiên ở tài nguyên đích hoặc vô hiệu credential đã được sao chép.
+When testing revocation, distinguish denying new requests from terminating an already open session. Changing a vault ACL can prevent the next secret retrieval, but it does not automatically close a session on the target resource or invalidate a copied credential.
 
-### Bằng chứng nên giữ từ lab
+### Evidence to Retain from the Lab
 
-Ghi nhận cấu trúc, policy, các danh tính kiểm tra, đối tượng giả, kết quả cho phép/từ chối và sự kiện audit liên quan. Không lưu secret thật trong ảnh chụp hoặc đầu ra kiểm thử. Các tình huống trên là hướng dẫn thực hành, không phải báo cáo rằng một hệ thống cụ thể đã được kiểm thử.
+Record the structure, policies, test identities, dummy objects, allow/deny results, and related audit events. Do not store real secrets in screenshots or test outputs. These scenarios are practical guidance, not a report that a specific system has been tested.
 
-## 15. Điều kiện để bàn giao vận hành
+## 15. Operational Handover Criteria
 
-Một cấu trúc folder và namespace sẵn sàng bàn giao khi người vận hành có thể xác định:
+A folder and namespace structure is ready for handover when operators can determine:
 
-- Chủ sở hữu và mục đích của từng phạm vi quan trọng.
-- Nguồn quản lý có thẩm quyền cho mỗi tài khoản đích.
-- Danh tính nào được list, đọc, dùng, sửa, luân chuyển, xóa và quản lý policy.
-- Quyền cấp cha, quyền gián tiếp và những lớp cô lập thực sự tồn tại.
-- Cơ chế JIT, giới hạn thao tác ở đích và xử lý credential sau phiên khi áp dụng.
-- Bên phụ thuộc cần cập nhật khi đối tượng đổi tên, di chuyển hoặc luân chuyển.
-- Cách truy vết thay đổi cấu trúc, khôi phục dữ liệu và rà soát quyền sau restore.
-- Cách phát hiện credential mồ côi, bản sao trùng, quyền quá rộng và namespace không còn người chịu trách nhiệm.
+- The owner and purpose of each critical scope.
+- The authoritative management source for every target account.
+- Which identities are allowed to list, read, use, modify, rotate, delete, and manage policies.
+- Parent permissions, indirect privileges, and what isolation layers actually exist.
+- JIT mechanisms, target-side operation restrictions, and post-session credential handling where applicable.
+- Dependent consumers that must be updated when an object is renamed, moved, or rotated.
+- How to trace structural changes, restore data, and review permissions after a restore.
+- How to detect orphaned credentials, duplicate copies, overly broad permissions, and unowned namespaces.
 
-Cấu trúc vault cần được rà soát khi tài nguyên, tổ chức và ứng dụng thay đổi. Folder hỗ trợ tổ chức; namespace có thể hỗ trợ phân chia phạm vi; các chính sách và cơ chế thực thi mới quyết định ai thực sự tiếp cận được credential và sử dụng đặc quyền đó tới đâu.
+The vault structure must be reviewed whenever resources, organizations, and applications change. Folders aid organization; namespaces can support scope division; policies and enforcement mechanisms are what ultimately determine who actually reaches credentials and how far those privileges extend.

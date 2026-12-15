@@ -1,30 +1,30 @@
-# Claims bắt buộc theo hợp đồng và claims chỉ mang tính bổ sung
+# Contract-Required Claims vs. Supplemental Claims
 
-## 1. Vì sao phải phân biệt claim bắt buộc và claim bổ sung?
+## 1. Why Distinguish Required Claims from Supplemental Claims?
 
-Một **JSON Web Token (JWT)** mang tập claims do bên phát hành (*issuer*) cung cấp. Consumer nhận token cần biết claim nào phải có để xác minh và xử lý token, claim nào có thể vắng mặt, và claim nào chỉ cung cấp thêm ngữ cảnh hoặc thông tin mô tả.
+A **JSON Web Token (JWT)** carries a set of claims provided by the *issuer*. The receiving consumer needs to know which claims must be present to verify and process the token, which claims may be absent, and which claims merely provide extra context or descriptive information.
 
-Nếu hai bên không thống nhất rõ, issuer có thể bỏ qua một claim mà API cần để phân quyền; ngược lại, API có thể từ chối token hợp lệ chỉ vì thiếu một trường không thực sự cần thiết. Nguy hiểm hơn, API có thể tự điền giá trị mặc định cho claim đặc quyền bị thiếu rồi vô tình cấp quyền.
+Without clear agreement between both sides, the issuer might omit a claim the API relies on for authorization; conversely, the API might reject a valid token simply because an unnecessary field is missing. More dangerously, the API might fill in a default value for a missing privileged claim and inadvertently grant access.
 
-Trong JWT, **không có một danh sách claim bắt buộc chung cho mọi ứng dụng**. RFC 7519 định nghĩa các registered claims như **iss**, **sub**, **aud**, **exp**, **nbf**, **iat**, **jti**, nhưng việc claim nào bắt buộc thuộc về hồ sơ token (*token profile*), giao thức và hợp đồng giữa issuer với consumer. Một hồ sơ OAuth JWT Access Token có thể quy định tập claim bắt buộc riêng; token dùng trong một hệ thống khác có thể có yêu cầu khác.
+In JWT, **there is no universal list of mandatory claims for all applications**. RFC 7519 defines registered claims such as **iss**, **sub**, **aud**, **exp**, **nbf**, **iat**, and **jti**, yet which claims are required belongs to the *token profile*, protocol, and contract between issuer and consumer. An OAuth JWT Access Token profile may mandate its own set of required claims; a token used in a different system may have different requirements.
 
-Vì vậy, mỗi loại token cần một hợp đồng mô tả:
+Therefore, each token type needs a contract specifying:
 
-- Claim nào bắt buộc phải xuất hiện trong mọi token thuộc hồ sơ?
-- Claim nào tùy chọn và có thể vắng mặt?
-- Claim nào chỉ bắt buộc trong một ngữ cảnh hoặc thao tác cụ thể?
-- Nếu claim tùy chọn xuất hiện, kiểu và giá trị của nó phải được kiểm tra thế nào?
-- Consumer xử lý ra sao khi claim bị thiếu, sai kiểu, không hợp lệ hoặc không được biết?
+- Which claims must appear in every token under the profile?
+- Which claims are optional and may be omitted?
+- Which claims are required only in a specific context or operation?
+- If an optional claim is present, how must its type and value be validated?
+- How does the consumer handle missing, wrongly typed, invalid, or unknown claims?
 
-**Bắt buộc hay bổ sung là thuộc tính của hợp đồng token và cách sử dụng, không phải thuộc tính tự động suy ra từ tên claim.**
+**Whether a claim is required or supplemental is a property of the token contract and its usage, not an attribute automatically inferred from the claim name.**
 
-## 2. Các mức độ yêu cầu của claim
+## 2. Claim Requirement Levels
 
-### 2.1. Required claim — claim bắt buộc
+### 2.1. Required Claim
 
-Claim bắt buộc phải hiện diện trong mọi token thuộc hồ sơ đang xét. Nếu thiếu, token không đáp ứng hợp đồng và consumer phải từ chối theo quy tắc xác minh.
+A required claim must be present in every token under the profile being evaluated. If missing, the token fails to meet the contract and the consumer must reject it according to verification rules.
 
-Ví dụ, một hồ sơ access token nội bộ có thể quy định:
+For example, an internal access token profile may specify:
 
 ```json
 {
@@ -36,15 +36,15 @@ Ví dụ, một hồ sơ access token nội bộ có thể quy định:
 }
 ```
 
-Trong hồ sơ giả định này, **iss**, **sub**, **aud**, **exp** và **tenant_id** đều bắt buộc. **tenant_id** là yêu cầu riêng của API đa tenant trong ví dụ, không phải registered claim bắt buộc cho mọi JWT.
+In this hypothetical profile, **iss**, **sub**, **aud**, **exp**, and **tenant_id** are all required. **tenant_id** is a requirement specific to the multi-tenant API in the example, not a registered claim mandatory for all JWTs.
 
-Nếu token thiếu **tenant_id**, API không được tự lấy tenant từ query parameter, header do client gửi hoặc một giá trị mặc định rồi coi như claim đã hợp lệ. Nó phải từ chối yêu cầu cần ngữ cảnh tenant hoặc thực hiện một quy trình xác định ngữ cảnh khác đã được hợp đồng cho phép.
+If the token lacks **tenant_id**, the API must not pull the tenant from a query parameter, a client-sent header, or a default value and treat the claim as valid. It must reject requests requiring tenant context or execute an alternative context-resolution flow explicitly permitted by the contract.
 
-### 2.2. Optional claim — claim tùy chọn
+### 2.2. Optional Claim
 
-Claim tùy chọn có thể xuất hiện hoặc vắng mặt mà token vẫn đáp ứng hồ sơ. Khi xuất hiện, claim vẫn phải đúng kiểu, đúng định dạng và được xử lý theo hợp đồng.
+An optional claim may be present or absent while the token still satisfies the profile. When present, the claim must still have the correct type, valid format, and be processed per the contract.
 
-Ví dụ, **display_name** có thể được dùng để hiển thị lời chào:
+For example, **display_name** can be used to display a greeting:
 
 ```json
 {
@@ -56,102 +56,102 @@ Ví dụ, **display_name** có thể được dùng để hiển thị lời ch�
 }
 ```
 
-Nếu **display_name** không có, API có thể hiển thị tên dự phòng hoặc tra cứu hồ sơ người dùng. Nhưng nếu claim này xuất hiện dưới dạng số trong khi hợp đồng yêu cầu chuỗi, consumer vẫn phải xử lý theo quy tắc sai schema; không được mặc định rằng “optional” có nghĩa là có thể chứa bất kỳ kiểu dữ liệu nào.
+If **display_name** is absent, the API can show a fallback name or look up the user profile. However, if this claim appears as a number when the contract requires a string, the consumer must still apply schema-error handling; never assume "optional" means any data type is acceptable.
 
-### 2.3. Conditional claim — claim bắt buộc theo điều kiện
+### 2.3. Conditional Claim
 
-Một claim có thể chỉ bắt buộc khi token hoặc yêu cầu thuộc một ngữ cảnh nhất định. Điều kiện phải được mô tả rõ, tránh để từng API tự suy diễn.
+A claim may be required only when the token or request belongs to a specific context. The condition must be clearly documented so individual APIs do not guess.
 
-Ví dụ:
+Examples:
 
-- **tenant_id** bắt buộc đối với access token dành cho API đa tenant.
-- **device_id** bắt buộc với token được ràng buộc với thiết bị.
-- **transaction_id** bắt buộc đối với token chỉ dùng cho một giao dịch cụ thể.
-- **delegated_by** bắt buộc khi token được phát hành theo cơ chế ủy quyền.
+- **tenant_id** is required for access tokens targeting multi-tenant APIs.
+- **device_id** is required for device-bound tokens.
+- **transaction_id** is required for tokens scoped to a single transaction.
+- **delegated_by** is required when the token is issued under a delegation flow.
 
-Điều kiện có thể phụ thuộc loại token, audience, phương thức xác thực, grant type hoặc nghiệp vụ. Consumer phải xác định đúng hồ sơ và ngữ cảnh trước khi áp dụng quy tắc conditional.
+Conditions may depend on token type, audience, authentication method, grant type, or business operation. Consumers must identify the correct profile and context before applying conditional rules.
 
-### 2.4. Bảng so sánh
+### 2.4. Comparison Table
 
-| Mức | Có thể vắng mặt? | Khi xuất hiện | Khi thiếu |
+| Level | Can Be Absent? | When Present | When Missing |
 | --- | --- | --- | --- |
-| Required | Không | Phải hợp lệ theo schema và ngữ nghĩa | Từ chối token theo hồ sơ |
-| Optional | Có | Vẫn phải kiểm tra kiểu và giá trị | Bỏ qua, dùng nguồn khác hoặc không cung cấp tính năng phụ thuộc claim |
-| Conditional | Chỉ khi điều kiện không áp dụng | Phải hợp lệ khi điều kiện yêu cầu | Từ chối ngữ cảnh/token cần claim đó |
+| Required | No | Must be valid per schema and semantics | Reject token per profile |
+| Optional | Yes | Still must validate type and value | Ignore, use another source, or omit claim-dependent feature |
+| Conditional | Only when condition does not apply | Must be valid when condition requires | Reject the context/token requiring that claim |
 
-Không nhầm **optional claim** với **unknown claim**. Optional là claim đã biết và được hợp đồng cho phép nhưng không bắt buộc. Unknown là claim mà consumer chưa có định nghĩa hoặc không hỗ trợ. Chính sách cho hai trường hợp này có thể khác nhau.
+Do not confuse an **optional claim** with an **unknown claim**. Optional means a known claim permitted by the contract but not mandatory. Unknown means a claim for which the consumer has no definition or support. Policies for these two cases may differ.
 
-## 3. Required không đồng nghĩa với registered
+## 3. Required Is Not Synonymous with Registered
 
-RFC 7519 đăng ký tên và định nghĩa cho một số claims phổ biến:
+RFC 7519 registers names and definitions for several common claims:
 
-| Claim | Ý nghĩa | Có bắt buộc trong mọi JWT không? |
+| Claim | Meaning | Mandatory in Every JWT? |
 | --- | --- | --- |
-| **iss** | Issuer | Không |
-| **sub** | Subject | Không |
-| **aud** | Audience | Không |
-| **exp** | Expiration time | Không |
-| **nbf** | Not before | Không |
-| **iat** | Issued at | Không |
-| **jti** | JWT ID | Không |
+| **iss** | Issuer | No |
+| **sub** | Subject | No |
+| **aud** | Audience | No |
+| **exp** | Expiration time | No |
+| **nbf** | Not before | No |
+| **iat** | Issued at | No |
+| **jti** | JWT ID | No |
 
-Các tên trên là registered claims, nhưng **registered không có nghĩa là required**. Một ứng dụng có thể quy định **iss**, **aud** và **exp** là bắt buộc để token được chấp nhận tại API của mình. Một hồ sơ khác có thể yêu cầu thêm **sub**, **client_id** hoặc claim riêng.
+These names are registered claims, yet **registered does not mean required**. One application may mandate **iss**, **aud**, and **exp** for tokens to be accepted at its API. Another profile may also require **sub**, **client_id**, or custom claims.
 
-Ngược lại, custom claim cũng có thể là bắt buộc. Ví dụ, **tenant_id** không phải registered claim trong RFC 7519, nhưng có thể là trường bắt buộc của mọi access token dành cho một API đa tenant.
+Conversely, a custom claim can also be required. For example, **tenant_id** is not a registered claim in RFC 7519, yet it can be a mandatory field in every access token for a multi-tenant API.
 
-Vì thế, hãy tra đặc tả/hồ sơ cụ thể thay vì suy luận từ việc tên claim có nằm trong registry hay không. Với JWT access token theo OAuth, RFC 9068 định nghĩa một hồ sơ riêng và tập yêu cầu riêng; không được áp dụng nguyên xi cho mọi loại JWT.
+Therefore, consult the specific specification/profile rather than inferring requirements from whether a claim name is in the registry. For OAuth JWT access tokens, RFC 9068 defines a dedicated profile with specific requirements; do not apply it verbatim to every type of JWT.
 
-## 4. Claim bổ sung có thể mang những loại thông tin nào?
+## 4. What Types of Information Can Supplemental Claims Carry?
 
-Claim bổ sung có thể giúp consumer cải thiện trải nghiệm, chọn luồng xử lý hoặc nhận ngữ cảnh đã được issuer xác nhận. Một số nhóm thường gặp:
+Supplemental claims can help consumers improve UX, select processing flows, or receive context attested by the issuer. Common categories include:
 
-| Nhóm | Ví dụ | Cách sử dụng phù hợp |
+| Category | Examples | Appropriate Usage |
 | --- | --- | --- |
-| Thông tin hiển thị | **display_name**, **locale**, **avatar_url** | Hiển thị giao diện hoặc chọn ngôn ngữ; không dùng làm định danh/phân quyền nếu không có hợp đồng riêng |
-| Ngữ cảnh nghiệp vụ | **preferred_region**, **active_store** | Chọn mặc định hoặc ngữ cảnh; đối chiếu với dữ liệu thật khi quyết định truy cập |
-| Metadata vận hành | **auth_time**, **session_id**, **correlation_id** | Phục vụ luồng xác thực, theo dõi hoặc kiểm soát phiên theo đặc tả |
-| Phân loại bổ sung | **customer_tier**, **account_segment** | Cá nhân hóa hoặc chọn chính sách nếu nguồn phát hành và độ tươi phù hợp |
-| Tùy chọn trải nghiệm | **timezone**, **theme** | Điều chỉnh giao diện; thường không có tác động bảo mật |
+| Display info | **display_name**, **locale**, **avatar_url** | UI rendering or language selection; do not use for identity/authorization without a dedicated contract |
+| Business context | **preferred_region**, **active_store** | Choosing defaults or context; cross-check with real data when making access decisions |
+| Operational metadata | **auth_time**, **session_id**, **correlation_id** | Supporting authentication flows, tracing, or session control per specification |
+| Supplemental classification | **customer_tier**, **account_segment** | Personalization or policy selection if issuing source and freshness are suitable |
+| Experience preferences | **timezone**, **theme** | Adjusting UI; typically has no security impact |
 
-Tên và ngữ nghĩa các claim tùy biến phải được định nghĩa. Không mặc định **locale**, **timezone**, **customer_tier** hay **display_name** là tên chuẩn của JWT.
+Names and semantics of custom claims must be defined. Do not assume **locale**, **timezone**, **customer_tier**, or **display_name** are standard JWT claim names.
 
-Một claim có thể chỉ mang tính thông tin ở một API nhưng lại có tác động bảo mật ở API khác. Ví dụ **customer_tier** có thể chỉ dùng để chọn giao diện ở cổng khách hàng, nhưng lại ảnh hưởng hạn mức mua hàng ở dịch vụ thanh toán. Nếu dùng claim cho quyết định có rủi ro, cần đưa nó vào hợp đồng bảo mật của consumer đó: xác định issuer, tính bắt buộc theo ngữ cảnh, nguồn sự thật, thời hạn và quy tắc kiểm tra.
+A claim may be purely informational in one API yet have security impact in another. For example, **customer_tier** might only choose UI styling in a customer portal, yet affect purchase limits in a payment service. If a claim is used in a sensitive decision, bring it into that consumer's security contract: specify the issuer, contextual requirement, source of truth, lifetime, and validation rules.
 
-## 5. Phân biệt claim bổ sung với dữ liệu mặc định
+## 5. Distinguishing Supplemental Claims from Default Data
 
-### 5.1. Absent, null, empty và default là bốn trạng thái khác nhau
+### 5.1. Absent, Null, Empty, and Default Are Four Distinct States
 
-Khi claim không có mặt, không được tự động xem nó tương đương với **null**, chuỗi rỗng, mảng rỗng hoặc giá trị mặc định.
+When a claim is absent, do not automatically treat it as equivalent to **null**, an empty string, an empty array, or a default value.
 
-| Trạng thái | Ví dụ | Ý nghĩa cần quy định |
+| State | Example | Semantics to Specify |
 | --- | --- | --- |
-| Absent | Không có khóa **display_name** | Issuer không cung cấp claim |
-| Null | **display_name** có giá trị JSON null | Claim có mặt với giá trị null |
-| Empty string | **display_name** là chuỗi rỗng | Claim có mặt với chuỗi rỗng |
-| Empty array | **roles** là mảng rỗng | Claim có mặt với danh sách rỗng |
-| Default value | **locale** có giá trị **en** | Một giá trị cụ thể được phát hành theo quy ước mặc định |
+| Absent | No **display_name** key | Issuer did not provide the claim |
+| Null | **display_name** has JSON value null | Claim is present with null value |
+| Empty string | **display_name** is empty string | Claim is present with empty string |
+| Empty array | **roles** is empty array | Claim is present with empty list |
+| Default value | **locale** has value **en** | A specific value emitted per default convention |
 
-Nếu **display_name** là optional nhưng chỉ cho phép chuỗi không rỗng khi hiện diện, token có chuỗi rỗng vẫn không hợp lệ. Nếu **roles** optional nhưng mảng rỗng có ý nghĩa “không có vai trò”, schema phải cho phép và consumer phải hiểu rõ ý nghĩa đó.
+If **display_name** is optional but allows only non-empty strings when present, a token with an empty string is still invalid. If **roles** is optional and an empty array means "no roles," the schema must permit it and consumers must clearly understand that meaning.
 
-### 5.2. Không tự điền giá trị mặc định cho claim bảo mật
+### 5.2. Never Auto-Fill Default Values for Security Claims
 
-Giả sử API yêu cầu **tenant_id**, nhưng token không có claim này. Nếu API tự điền tenant mặc định như **tenant_public**, một token thiếu ngữ cảnh có thể truy cập nhầm dữ liệu. Tương tự, không mặc định **is_admin = true**, **verified = true** hoặc **roles = ["user"]** khi claim không xuất hiện.
+Suppose an API requires **tenant_id**, yet the token lacks this claim. If the API automatically fills in a default tenant like **tenant_public**, a token lacking context could access the wrong data. Likewise, never default **is_admin = true**, **verified = true**, or **roles = ["user"]** when a claim is absent.
 
-Giá trị mặc định chỉ phù hợp cho dữ liệu không nhạy cảm khi hợp đồng quy định rõ. Với quyết định bảo mật, thiếu thông tin cần thiết phải dẫn tới từ chối hoặc một quy trình tra cứu/ủy quyền khác được định nghĩa trước.
+Default values are suitable only for non-sensitive data when explicitly specified by contract. For security decisions, missing required information must result in denial or another predefined lookup/authorization flow.
 
-## 6. Khi claim optional xuất hiện, vẫn phải kiểm tra
+## 6. When an Optional Claim Is Present, It Must Still Be Validated
 
-Optional chỉ nói rằng claim có thể vắng mặt. Nó không miễn kiểm tra:
+Optional only means the claim may be omitted. It does not exempt the claim from validation:
 
-1. **Tên claim:** phải khớp tên đã được định nghĩa, không tự ánh xạ tên gần giống.
-2. **Kiểu JSON:** string phải là string, number phải là number, array phải có phần tử đúng kiểu.
-3. **Ràng buộc giá trị:** độ dài, miền giá trị, enum, định dạng và giới hạn số lượng.
-4. **Nguồn phát hành:** issuer phải được phép khẳng định thông tin đó.
-5. **Ngữ cảnh tiêu thụ:** audience và loại token phải phù hợp.
-6. **Độ tươi:** giá trị có thể đã lỗi thời trước khi token hết hạn.
-7. **Mục đích sử dụng:** không biến một claim hiển thị thành bằng chứng cấp quyền nếu hợp đồng không cho phép.
+1. **Claim name:** must match the defined name; do not auto-map similar-looking names.
+2. **JSON type:** strings must be strings, numbers must be numbers, arrays must contain correctly typed elements.
+3. **Value constraints:** length, range, enum, format, and item-count limits.
+4. **Issuing source:** the issuer must be authorized to assert that information.
+5. **Consumption context:** audience and token type must match.
+6. **Freshness:** values may become stale before token expiration.
+7. **Intended purpose:** do not turn a display claim into proof of authorization unless permitted by contract.
 
-Ví dụ, **display_name** là optional và có kiểu string. Token sau có claim hiện diện nhưng sai kiểu:
+For example, **display_name** is optional and typed as string. The following token has the claim present with the wrong type:
 
 ```json
 {
@@ -163,55 +163,55 @@ Ví dụ, **display_name** là optional và có kiểu string. Token sau có cla
 }
 ```
 
-Nếu schema yêu cầu **display_name** là string, token không đáp ứng schema. Không nên bỏ qua lỗi kiểu chỉ vì claim không bắt buộc. Hồ sơ có thể cho phép bỏ qua claim không hợp lệ không ảnh hưởng bảo mật, nhưng hành vi đó phải được mô tả tường minh; mặc định an toàn là từ chối token không phù hợp schema.
+If the schema requires **display_name** to be a string, the token fails the schema. Do not ignore type errors just because a claim is optional. A profile may allow ignoring invalid non-security claims, but that behavior must be explicitly documented; the safe default is to reject tokens that do not conform to the schema.
 
-## 7. Xác định required/optional theo từng loại token
+## 7. Determining Required vs. Optional by Token Type
 
-Một hệ thống có thể phát hành nhiều loại token cho các mục đích khác nhau. Không nên dùng một schema chung quá rộng rồi cho mọi consumer tự suy diễn.
+A system may issue multiple token types for different purposes. Avoid using one overly broad generic schema and letting every consumer guess.
 
-Ví dụ:
+Example:
 
-| Loại token | Claims bắt buộc theo hồ sơ minh họa | Claims bổ sung |
+| Token Type | Required Claims per Illustrative Profile | Supplemental Claims |
 | --- | --- | --- |
-| Access token cho API đơn hàng | **iss**, **sub**, **aud**, **exp**, **tenant_id** | **scope**, **jti**, **locale**, **display_name** |
-| Access token máy-gọi-máy | **iss**, **sub** đại diện client, **aud**, **exp**, **client_id** | **scope**, **jti**, metadata hệ thống |
-| Token cho một giao dịch | **iss**, **sub**, **aud**, **exp**, **transaction_id** | **correlation_id**, mô tả giao dịch |
-| Token hiển thị thông tin đăng nhập | Theo giao thức/hồ sơ định danh cụ thể | **name**, **locale**, ảnh đại diện nếu được phép |
+| Orders API access token | **iss**, **sub**, **aud**, **exp**, **tenant_id** | **scope**, **jti**, **locale**, **display_name** |
+| Machine-to-machine access token | **iss**, **sub** representing client, **aud**, **exp**, **client_id** | **scope**, **jti**, system metadata |
+| Single-transaction token | **iss**, **sub**, **aud**, **exp**, **transaction_id** | **correlation_id**, transaction description |
+| Login identity display token | Per specific identity protocol/profile | **name**, **locale**, avatar if permitted |
 
-Đây chỉ là ví dụ thiết kế, không phải danh sách chuẩn áp dụng chung. Đặc biệt, ID token trong OpenID Connect và access token có mục đích khác nhau; consumer phải dùng đúng hồ sơ và không tùy tiện chấp nhận ID token như access token cho API.
+These are design examples, not a universal standard list. In particular, OpenID Connect ID tokens and access tokens serve different purposes; consumers must apply the right profile and never arbitrarily accept an ID token as an API access token.
 
-### 7.1. Required theo token và required theo thao tác
+### 7.1. Required by Token vs. Required by Operation
 
-Cần phân biệt hai tầng:
+Distinguish two levels:
 
-- **Required trong token profile:** claim phải có trong mọi token thuộc profile.
-- **Required cho thao tác:** claim phải có khi thực hiện một hành động cụ thể.
+- **Required in the token profile:** the claim must exist in every token of that profile.
+- **Required for the operation:** the claim must be present when performing a specific action.
 
-Ví dụ, **department_id** có thể optional trong access token vì không phải API nào cũng cần. Nhưng endpoint đọc dữ liệu nhân sự có thể yêu cầu **department_id** hoặc phải tra cứu quan hệ phòng ban hiện hành. Nếu claim không có, endpoint không được tự suy luận quyền; nó có thể tra cứu nguồn có thẩm quyền hoặc từ chối.
+For example, **department_id** may be optional in an access token because not every API needs it. However, an endpoint reading HR data may require **department_id** or look up current department membership. If the claim is absent, the endpoint must not infer access; it can query an authoritative source or deny the request.
 
-### 7.2. Claim optional không phải cơ chế mở rộng vô hạn
+### 7.2. Optional Claims Are Not an Unbounded Extension Mechanism
 
-Một schema có thể cho phép thêm claims để hỗ trợ tiến hóa. Tuy nhiên, consumer chỉ nên sử dụng các tên mà nó hiểu và được phép tin. Claim lạ có thể bị bỏ qua theo chính sách tương thích, nhưng không được tự động đưa vào quyết định phân quyền.
+A schema may allow extra claims to support evolution. Still, consumers should only use names they understand and are authorized to trust. Unknown claims may be ignored per compatibility policy, but must never be fed automatically into authorization decisions.
 
-Nếu một claim mở rộng trở thành thiết yếu cho API hoặc quyết định bảo mật, hãy cập nhật hợp đồng, schema và phiên bản tương thích. Không để một trường optional âm thầm trở thành bắt buộc trong code mà không có thay đổi hợp đồng.
+If an extension claim becomes essential to an API or a security decision, update the contract, schema, and compatibility version. Never let an optional field silently become mandatory in code without a contract update.
 
-## 8. Ví dụ: thiết kế hợp đồng cho API đa tenant
+## 8. Example: Designing a Contract for a Multi-Tenant API
 
-Giả sử API đơn hàng nhận access token. Hợp đồng quy định:
+Suppose the orders API accepts access tokens. The contract defines:
 
-| Claim | Mức yêu cầu | Kiểu | Mục đích |
+| Claim | Requirement Level | Type | Purpose |
 | --- | --- | --- | --- |
-| **iss** | Required | String | Xác định issuer được tin cậy |
-| **sub** | Required | String | Định danh chủ thể trong phạm vi issuer |
-| **aud** | Required | String hoặc array of strings | Giới hạn API nhận token |
-| **exp** | Required | NumericDate | Giới hạn thời gian chấp nhận |
-| **tenant_id** | Required | String không rỗng | Ngữ cảnh tenant của token |
-| **scope** | Optional theo profile; cần cho endpoint yêu cầu scope | String theo hợp đồng | Phạm vi thao tác được cấp |
-| **jti** | Optional theo profile; required nếu áp dụng kiểm soát theo từng token | String | Nhận diện JWT để theo dõi/thu hồi |
-| **display_name** | Optional | String không rỗng khi hiện diện | Hiển thị tên người dùng |
-| **locale** | Optional | String theo tập locale được hỗ trợ | Chọn ngôn ngữ hiển thị |
+| **iss** | Required | String | Identify trusted issuer |
+| **sub** | Required | String | Subject identifier within issuer scope |
+| **aud** | Required | String or array of strings | Restrict target API receiving the token |
+| **exp** | Required | NumericDate | Limit acceptance window |
+| **tenant_id** | Required | Non-empty string | Token's tenant context |
+| **scope** | Optional in profile; needed for scope-protected endpoints | String per contract | Granted operation scope |
+| **jti** | Optional in profile; required if per-token controls apply | String | Identify JWT for tracking/revocation |
+| **display_name** | Optional | Non-empty string when present | Display user name |
+| **locale** | Optional | String from supported locale set | Select display language |
 
-Một token tối thiểu có thể là:
+A minimal token could be:
 
 ```json
 {
@@ -223,7 +223,7 @@ Một token tối thiểu có thể là:
 }
 ```
 
-Token mở rộng có thể thêm các claims bổ sung:
+An extended token could add supplemental claims:
 
 ```json
 {
@@ -239,113 +239,113 @@ Token mở rộng có thể thêm các claims bổ sung:
 }
 ```
 
-Nếu **display_name** vắng mặt, API vẫn có thể xử lý nghiệp vụ đơn hàng. Nếu **tenant_id** vắng mặt, token không đáp ứng profile. Nếu **scope** vắng mặt, endpoint cần scope phải từ chối hoặc thực hiện cách đánh giá quyền khác đã được hợp đồng quy định. Không tự xem việc thiếu scope là “không giới hạn”.
+If **display_name** is absent, the API can still process order business logic. If **tenant_id** is absent, the token fails the profile. If **scope** is absent, an endpoint requiring scope must reject the request or apply an alternative authorization evaluation specified by the contract. Never treat a missing scope as "unrestricted."
 
-Nếu **jti** optional trong profile nhưng một endpoint yêu cầu kiểm tra thu hồi theo từng token, endpoint đó cần **jti** hoặc cơ chế định danh phiên khác. Điều kiện này phải được quy định trước để issuer biết cần phát hành thông tin gì.
+If **jti** is optional in the profile yet an endpoint requires per-token revocation checks, that endpoint needs **jti** or another session identifier mechanism. This requirement must be specified upfront so the issuer knows what to emit.
 
-## 9. Xử lý claim thiếu hoặc không hợp lệ
+## 9. Handling Missing or Invalid Claims
 
-Một quy trình xử lý rõ ràng giúp các API không diễn giải thiếu dữ liệu theo những cách khác nhau:
+A clear handling flow prevents APIs from interpreting missing data differently:
 
-| Trạng thái claim | Xử lý theo hợp đồng |
+| Claim State | Handling per Contract |
 | --- | --- |
-| Required bị thiếu | Từ chối token |
-| Conditional bị thiếu khi điều kiện áp dụng | Từ chối ngữ cảnh hoặc yêu cầu |
-| Optional bị thiếu | Tiếp tục nếu không phụ thuộc; nếu cần chức năng phụ, tra cứu hoặc bỏ chức năng đó |
-| Optional có mặt nhưng sai kiểu | Từ chối schema hoặc xử lý theo chính sách lỗi đã công bố |
-| Claim có giá trị ngoài miền cho phép | Từ chối hoặc không sử dụng claim theo quy tắc rõ ràng |
-| Claim lạ không được consumer hiểu | Bỏ qua nếu profile cho phép; không dùng để cấp quyền |
-| Claim cần thiết nhưng dữ liệu đã cũ | Tra cứu nguồn có thẩm quyền hoặc từ chối theo chính sách |
+| Required is missing | Reject token |
+| Conditional is missing when condition applies | Reject context or request |
+| Optional is missing | Proceed if independent; if supplemental feature needs it, look up or omit feature |
+| Optional is present with wrong type | Reject per schema or handle per published error policy |
+| Claim value is outside allowed domain | Reject or do not use claim per explicit rules |
+| Unknown claim not understood by consumer | Ignore if profile permits; never use to grant access |
+| Necessary claim contains stale data | Query authoritative source or reject per policy |
 
-### 9.1. Fail closed với thông tin bảo mật
+### 9.1. Fail Closed for Security-Relevant Information
 
-Nếu một quyết định cần **tenant_id**, **scope** hoặc một khẳng định quyền cụ thể mà consumer không thể xác minh, không mặc định cho phép. Tùy tình huống, API có thể:
+If a decision requires **tenant_id**, **scope**, or a specific permission assertion that the consumer cannot verify, never allow by default. Depending on the situation, the API can:
 
-- Từ chối vì token không hợp lệ hoặc không đáp ứng profile.
-- Từ chối quyền truy cập vì chủ thể không chứng minh được quyền.
-- Trả lỗi phụ thuộc dịch vụ nếu nguồn tra cứu bắt buộc tạm thời không khả dụng.
-- Yêu cầu một luồng xác thực/ủy quyền khác đã được định nghĩa.
+- Reject because the token is invalid or does not conform to the profile.
+- Deny access because the subject failed to prove authorization.
+- Return a service dependency error if a mandatory lookup source is temporarily unavailable.
+- Require another defined authentication/authorization flow.
 
-Phân biệt lỗi token, lỗi xác thực, lỗi phân quyền và lỗi dịch vụ giúp client xử lý đúng. Không phải mọi trường hợp đều nên trả cùng một mã lỗi.
+Distinguishing token errors, authentication errors, authorization errors, and service errors helps clients respond properly. Not every case should return the same error code.
 
-### 9.2. Không log toàn bộ token
+### 9.2. Do Not Log Full Tokens
 
-Khi claim bắt buộc bị thiếu hoặc sai kiểu, log nên ghi loại token, issuer đã được xác minh nếu có, tên claim lỗi, mã tương quan và kết quả xử lý. Tránh ghi toàn bộ JWT hoặc các claim chứa dữ liệu cá nhân, bí mật hay thông tin nhạy cảm.
+When a required claim is missing or wrongly typed, logs should record token type, verified issuer if available, failing claim name, correlation ID, and outcome. Avoid logging the full JWT or claims containing personal data, secrets, or sensitive information.
 
-## 10. Quản lý thay đổi hợp đồng
+## 10. Managing Contract Changes
 
-### 10.1. Thêm một optional claim
+### 10.1. Adding an Optional Claim
 
-Thêm claim tùy chọn thường dễ tương thích hơn thêm claim bắt buộc, nhưng chỉ khi consumer cũ có chính sách xử lý unknown claims phù hợp. Nếu consumer dùng schema strict với **additionalProperties: false**, token mới có thể bị từ chối dù claim mới không bắt buộc.
+Adding an optional claim is usually more compatible than adding a required claim, but only if older consumers have an appropriate unknown-claims policy. If a consumer uses a strict schema with **additionalProperties: false**, new tokens may be rejected even though the new claim is optional.
 
-Trước khi phát hành, xác nhận:
+Before releasing, confirm:
 
-1. Consumer cũ có từ chối claim lạ không?
-2. Claim mới có vô tình ảnh hưởng quyết định bảo mật không?
-3. Kiểu dữ liệu và ngữ nghĩa đã được tài liệu hóa chưa?
-4. Claim có thể bị lộ dữ liệu hoặc làm token quá lớn không?
-5. Issuer và consumer có cần triển khai đồng bộ không?
+1. Do older consumers reject unknown claims?
+2. Could the new claim inadvertently affect security decisions?
+3. Are the data type and semantics documented?
+4. Could the claim expose data or make tokens too large?
+5. Do issuer and consumers need synchronized deployment?
 
-### 10.2. Chuyển optional thành required
+### 10.2. Promoting Optional to Required
 
-Đây là thay đổi có thể làm token cũ không còn hợp lệ. Cần:
+This change can invalidate older tokens. Steps needed:
 
-1. Xác định phiên bản profile/schema mới.
-2. Cập nhật issuer để luôn phát hành claim mới.
-3. Cập nhật consumer và kiểm thử token cũ/mới.
-4. Chờ token cũ hết hạn hoặc có kế hoạch thu hồi/chuyển đổi.
-5. Chỉ áp dụng quy tắc required sau thời điểm tương thích đã công bố.
+1. Define the new profile/schema version.
+2. Update the issuer to always emit the new claim.
+3. Update consumers and test old/new tokens.
+4. Wait for older tokens to expire or execute a revocation/transition plan.
+5. Enforce the required rule only after the published compatibility date.
 
-Không thay đổi âm thầm hợp đồng đang được nhiều consumer sử dụng.
+Never silently change a contract actively used by multiple consumers.
 
-### 10.3. Bỏ một claim optional
+### 10.3. Removing an Optional Claim
 
-Consumer có thể đã sử dụng claim optional cho hiển thị hoặc tối ưu. Trước khi ngừng phát hành, kiểm tra các consumer có phụ thuộc vào claim hay không. Nếu claim đã trở thành điều kiện nghiệp vụ, phải chuyển dependency sang hợp đồng rõ ràng hoặc nguồn dữ liệu có thẩm quyền.
+Consumers may already rely on an optional claim for display or optimization. Before retiring it, verify whether any consumer depends on the claim. If the claim has become a business condition, move the dependency to an explicit contract or an authoritative data source.
 
-### 10.4. Phiên bản schema phải được chọn từ ngữ cảnh tin cậy
+### 10.4. Schema Versions Must Be Selected from Trusted Context
 
-Nếu có nhiều schema song song, consumer cần biết profile áp dụng theo issuer, audience, loại token hoặc cấu hình đã đăng ký. Không để một trường version chưa được xác minh tự chọn schema lỏng hơn. Sau khi xác minh token, claim phiên bản vẫn phải nằm trong tập giá trị được chấp nhận cho issuer và audience đó.
+If multiple schemas coexist, the consumer must know which profile applies based on issuer, audience, token type, or registered configuration. Never let an unverified version field pick a looser schema. Even after token verification, the version claim must still belong to the accepted set for that issuer and audience.
 
-## 11. Những hiểu nhầm thường gặp
+## 11. Common Misconceptions
 
-| Hiểu nhầm | Cách hiểu đúng |
+| Misconception | Correct Understanding |
 | --- | --- |
-| Registered claim thì luôn bắt buộc | Registered chỉ nói tên đã được đăng ký; required do profile quy định |
-| Custom claim luôn optional | Custom claim có thể required nếu hợp đồng ứng dụng yêu cầu |
-| Optional claim có thể sai kiểu | Optional chỉ được phép vắng mặt; khi hiện diện vẫn phải đúng schema |
-| Thiếu claim tương đương null | Absent, null, empty và default là các trạng thái khác nhau |
-| Thiếu scope nghĩa là có toàn quyền | Thiếu thông tin quyền không được biến thành quyền không giới hạn |
-| Claim hiển thị không bao giờ liên quan bảo mật | Consumer khác có thể dùng cùng claim cho quyết định nhạy cảm; phải xét theo từng hợp đồng |
-| Claim lạ luôn phải từ chối token | Chính sách unknown claim phụ thuộc profile; nhưng không dùng claim lạ để cấp quyền |
-| Có đủ required claims là token đáng tin | Vẫn cần xác minh chữ ký, issuer, audience, thời gian và ngữ nghĩa |
+| Registered claims are always required | Registered only means the name is registered; required is defined by the profile |
+| Custom claims are always optional | Custom claims can be required if the application contract mandates them |
+| Optional claims may have any type | Optional only allows absence; when present, schema rules still apply |
+| Missing claim equals null | Absent, null, empty, and default are distinct states |
+| Missing scope means full access | Missing permission info must never become unrestricted access |
+| Display claims never affect security | Another consumer may use the same claim for sensitive decisions; evaluate per contract |
+| Unknown claims must always reject the token | Unknown-claim policy depends on profile; never use unknown claims to grant access |
+| Having all required claims makes a token trustworthy | Still must verify signature, issuer, audience, timestamps, and semantics |
 
-## 12. Tình huống tự kiểm tra
+## 12. Self-Check Scenario
 
-Một access token cho API đa tenant có các claim bắt buộc **iss**, **sub**, **aud**, **exp**, **tenant_id**. **display_name** và **locale** là optional. **scope** không bắt buộc với toàn profile, nhưng endpoint đọc đơn hàng quy định phải có **orders:read**.
+An access token for a multi-tenant API requires **iss**, **sub**, **aud**, **exp**, and **tenant_id**. **display_name** and **locale** are optional. **scope** is not mandatory across the whole profile, but the order-reading endpoint requires **orders:read**.
 
-Token nhận được có đủ các claim bắt buộc, có **locale = "vi-VN"**, nhưng không có **display_name** và không có **scope**.
+A received token has all required claims and **locale = "vi-VN"**, but lacks **display_name** and lacks **scope**.
 
-**Câu hỏi 1:** Token có đáp ứng profile không?
+**Question 1:** Does the token satisfy the profile?
 
-**Trả lời:** Có thể có, nếu các claim bắt buộc đều hợp lệ và profile cho phép thiếu **scope**. **display_name** và **locale** là optional; việc thiếu **display_name** không làm token sai.
+**Answer:** Possibly yes, if all required claims are valid and the profile allows **scope** to be absent. **display_name** and **locale** are optional; omitting **display_name** does not invalidate the token.
 
-**Câu hỏi 2:** Có thể cho phép endpoint đọc đơn hàng không?
+**Question 2:** Can the order-reading endpoint be allowed?
 
-**Trả lời:** Không theo hợp đồng endpoint đã nêu. Endpoint yêu cầu **orders:read**, nhưng token không cung cấp scope đó và không có cơ chế đánh giá quyền thay thế được quy định. Token hợp lệ ở cấp profile không đồng nghĩa mọi thao tác đều được phép.
+**Answer:** No, per the stated endpoint contract. The endpoint requires **orders:read**, while the token provides neither that scope nor an alternative contract-defined authorization mechanism. A token valid at the profile level does not mean every operation is permitted.
 
-**Câu hỏi 3:** Nếu **display_name** xuất hiện với giá trị null, API có nên xem như vắng mặt không?
+**Question 3:** If **display_name** appears with value null, should the API treat it as absent?
 
-**Trả lời:** Chỉ khi schema/hợp đồng cho phép null hoặc định nghĩa rõ quy tắc quy đổi. Nếu schema yêu cầu chuỗi không rỗng khi claim hiện diện, null là sai kiểu và phải được xử lý như lỗi schema.
+**Answer:** Only if the schema/contract permits null or explicitly defines a conversion rule. If the schema requires a non-empty string when present, null is a type error and must be handled as a schema violation.
 
-## 13. Ghi nhớ
+## 13. Takeaways
 
-Hãy định nghĩa required, optional và conditional cho từng loại token, từng issuer và từng audience. Required claims phải có và hợp lệ; optional claims có thể vắng mặt nhưng vẫn phải được kiểm tra khi xuất hiện; conditional claims phải tuân theo điều kiện đã công bố. Tách rõ yêu cầu của token profile với yêu cầu riêng của từng thao tác nghiệp vụ.
+Define required, optional, and conditional rules per token type, issuer, and audience. Required claims must be present and valid; optional claims may be absent yet still must be validated when present; conditional claims must follow published conditions. Keep token-profile requirements separate from operation-specific requirements.
 
-Claims bổ sung có thể cải thiện trải nghiệm hoặc cung cấp ngữ cảnh, nhưng không tự trở thành bằng chứng phân quyền. Khi một quyết định cần thông tin không có trong token, consumer phải tra cứu nguồn có thẩm quyền hoặc từ chối theo chính sách. **Không biến sự thiếu vắng của claim thành quyền mặc định.**
+Supplemental claims can enhance user experience or provide context, but they do not automatically constitute proof of authorization. When a decision needs information absent from the token, the consumer must query an authoritative source or deny per policy. **Never turn the absence of a claim into a default privilege.**
 
-## Tài liệu tham khảo
+## References
 
-- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): JWT Claims Set, registered claim names và quyền quy định claims theo ứng dụng.
-- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): thực hành xác minh token, issuer, audience và tránh nhầm lẫn loại token.
-- [RFC 9068 — JSON Web Token (JWT) Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): hồ sơ access token JWT với các yêu cầu claim cụ thể.
-- [RFC 8259 — The JavaScript Object Notation (JSON) Data Interchange Format](https://www.rfc-editor.org/rfc/rfc8259): kiểu dữ liệu JSON và biểu diễn object/array.
+- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): JWT Claims Set, registered claim names, and application-defined claim rules.
+- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): best practices for validating tokens, issuers, audiences, and avoiding token-type confusion.
+- [RFC 9068 — JSON Web Token (JWT) Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): JWT access token profile with specific claim requirements.
+- [RFC 8259 — The JavaScript Object Notation (JSON) Data Interchange Format](https://www.rfc-editor.org/rfc/rfc8259): JSON data types and object/array representation.

@@ -1,224 +1,224 @@
-# Dependency snapshot: Chốt bằng chứng phụ thuộc cho từng bản phát hành
+# Dependency Snapshot: Locking In Dependency Evidence for Every Release
 
-## 1. Dependency snapshot là gì?
+## 1. What Is a Dependency Snapshot?
 
-Trong **Release assurance**, tổ chức cần chứng minh một bản phát hành đáp ứng yêu cầu bảo mật dựa trên **đúng những thành phần đã được đưa vào artifact và triển khai thực tế**. Việc quét lỗ hổng trên mã nguồn hay đọc danh sách dependency ở thời điểm kiểm thử chưa đủ nếu quá trình build sau đó có thể chọn phiên bản khác, tải package từ nguồn khác hoặc bổ sung thành phần mới.
+In **Release assurance**, an organization must prove that a release satisfies security requirements based on the **exact components packaged into the artifact and actually deployed**. Scanning source code for vulnerabilities or reading a dependency list at test time is insufficient if a subsequent build can select different versions, pull packages from another source, or introduce new components.
 
-**Dependency snapshot** là bản ghi tại một thời điểm xác định về các phụ thuộc và quan hệ phụ thuộc của **một đơn vị release cụ thể**. Snapshot cần nhận diện được thành phần, phiên bản, nguồn gốc và khi có thể cả định danh nội dung bất biến (digest), đồng thời liên kết đến source revision, build, artifact và bằng chứng kiểm tra tương ứng.
+A **dependency snapshot** is a point-in-time record of the dependencies and dependency relationships of **a specific release unit**. The snapshot must identify components, versions, origins, and—where possible—immutable content identifiers (digests), while linking to the corresponding source revision, build, artifact, and verification evidence.
 
-Ví dụ: mã nguồn khai báo thư viện `auth-client:2.x`, nhưng trong lần build A hệ thống giải quyết thành `2.4.1`, còn lần build B thành `2.5.0`. Nếu chỉ lưu khai báo `2.x`, đội assurance không thể chắc chắn phiên bản nào đã đi vào production. Snapshot của mỗi lần build/release phải cho biết **phiên bản thực sự được chọn** và gắn với artifact được triển khai.
+For example, source code declares the library `auth-client:2.x`, yet in build A the system resolves it to `2.4.1`, while in build B it resolves to `2.5.0`. If only the `2.x` declaration is saved, the assurance team cannot be certain which version reached production. Each build/release snapshot must capture the **actual resolved version** and bind it to the deployed artifact.
 
-Trong service **SECURITY_SECURITY_ASSURANCE**, dependency snapshot là một dạng bằng chứng của chuỗi *yêu cầu → security control → build/release → kiểm tra → vận hành → audit*. Nó giúp trả lời:
+In the **SECURITY_SECURITY_ASSURANCE** service, a dependency snapshot is a form of evidence in the *requirements → security control → build/release → verification → operations → audit* chain. It helps answer:
 
-- Release nào đang chứa thành phần có lỗ hổng mới được công bố?
-- Một bản vá đã loại bỏ dependency dễ bị khai thác khỏi **artifact đang chạy** hay mới chỉ khỏi file khai báo?
-- Hai release có cùng source revision nhưng vì sao cho ra tập thư viện khác nhau?
-- Những phiên bản, package hay nguồn repository nào thay đổi giữa release A và B?
-- Khi xảy ra sự cố, có thể chứng minh **hệ thống đã chạy gì vào thời điểm đó** và ai đã cho phép triển khai không?
+- Which releases currently contain a component with a newly disclosed vulnerability?
+- Did a patch remove the exploitable dependency from the **running artifact**, or only from the declaration file?
+- Why did two releases from the same source revision produce different sets of libraries?
+- Which versions, packages, or repository sources changed between release A and release B?
+- When an incident occurs, can we prove **what the system was running at that time** and who authorized deployment?
 
-### 1.1. Snapshot khác các tài liệu liên quan
+### 1.1. How a Snapshot Differs from Related Artifacts
 
-| Tài liệu/dữ liệu | Chứa gì | Giới hạn khi dùng riêng lẻ |
+| Document/Data | What It Contains | Limitations When Used Alone |
 | --- | --- | --- |
-| Manifest như `pom.xml`, `package.json` | Ý định khai báo dependency, ràng buộc phiên bản và plugin | Chưa nhất thiết cho biết dependency bắc cầu hay phiên bản được giải quyết |
-| Lockfile như `package-lock.json` hoặc `gradle.lockfile` | Phiên bản đã resolve trong bối cảnh công cụ/hệ sinh thái hỗ trợ | Có thể không bao phủ OS package, container, dynamic plugin hoặc thành phần được tải lúc chạy |
-| Dependency tree | Quan hệ trực tiếp và bắc cầu mà bộ giải quyết dependency nhìn thấy | Phụ thuộc vào module, scope, profile, nền tảng và trạng thái công cụ |
-| SBOM (Software Bill of Materials) | Danh mục thành phần phần mềm, định danh, quan hệ và metadata theo định dạng chuẩn như CycloneDX/SPDX | Chất lượng phụ thuộc vào công cụ và phạm vi sinh SBOM; không tự chứng minh mọi thành phần đã được triển khai |
-| Artifact digest | Định danh theo nội dung của file, container image hoặc đối tượng phát hành | Chứng minh artifact cụ thể, nhưng bản thân digest không mô tả thư viện bên trong |
-| Provenance/build attestation | Nguồn mã, môi trường/builder, bước build, subject artifact và metadata được khai báo/xác thực | Cần xác minh chủ thể ký, quy tắc tin cậy và quan hệ với artifact |
-| **Dependency snapshot** | **Bộ bằng chứng gắn dependency resolution/SBOM với release, artifact, thời gian và kết quả assurance** | Đòi hỏi quy trình đồng bộ, kiểm tra đầy đủ và lưu trữ đáng tin cậy |
+| Manifest such as `pom.xml`, `package.json` | Declared dependency intent, version constraints, and plugins | Does not necessarily show transitive dependencies or resolved versions |
+| Lockfile such as `package-lock.json` or `gradle.lockfile` | Resolved versions within the supported tool/ecosystem context | May omit OS packages, containers, dynamic plugins, or runtime-loaded components |
+| Dependency tree | Direct and transitive relationships seen by the dependency resolver | Depends on modules, scopes, profiles, platforms, and tool state |
+| SBOM (Software Bill of Materials) | Software component inventory, identifiers, relationships, and metadata in standard formats like CycloneDX/SPDX | Quality depends on the generator tool and scope; does not by itself prove every component was deployed |
+| Artifact digest | Content-based identifier of a file, container image, or release object | Proves a specific artifact, yet the digest alone does not describe internal libraries |
+| Provenance/build attestation | Source code, builder/environment, build steps, subject artifact, and declared/verified metadata | Requires verifying the signer, trust rules, and relationship to the artifact |
+| **Dependency snapshot** | **Evidence package binding dependency resolution/SBOM to the release, artifact, timestamp, and assurance outcomes** | Requires synchronized processes, completeness checks, and trustworthy storage |
 
-Dependency snapshot có thể **sử dụng SBOM làm dữ liệu lõi**, nhưng snapshot cho mục tiêu release assurance còn phải có **release identity, artifact identity, nguồn sinh, thời điểm, kết quả policy gate và liên kết triển khai**.
+A dependency snapshot can **use an SBOM as core data**, but a snapshot for release assurance must also include **release identity, artifact identity, generator source, timestamp, policy gate outcomes, and deployment linkage**.
 
-## 2. Mục tiêu và ranh giới của dependency snapshot
+## 2. Objectives and Boundaries of a Dependency Snapshot
 
-Một snapshot đáng tin cậy cần đạt sáu mục tiêu:
+A trustworthy snapshot must satisfy six objectives:
 
-1. **Đúng đối tượng:** tập dependency thuộc về một artifact hoặc tập artifact của release cụ thể, không phải tình trạng chung của repository.
-2. **Đúng phiên bản:** ghi phiên bản thực tế đã được chọn, bao gồm dependency trực tiếp, bắc cầu và các lớp package quan trọng khác.
-3. **Đủ định danh:** có định danh gói ổn định; bổ sung checksum/digest và nguồn tải khi có thể để phát hiện thay thế nội dung cùng tên/phiên bản.
-4. **Có liên kết nguồn gốc:** xác định commit, pipeline run, build configuration, tool version, môi trường, artifact và người/quy trình phát hành.
-5. **Có trạng thái assurance:** lưu các kết quả kiểm tra rủi ro, policy, ngoại lệ, phê duyệt và giới hạn đã biết tại thời điểm release.
-6. **Có khả năng tái tra cứu:** khi xuất hiện CVE mới hoặc audit quá khứ, có thể tìm release đã bị ảnh hưởng mà không phụ thuộc vào trạng thái mới nhất của branch.
+1. **Right subject:** the dependency set belongs to a specific artifact or set of artifacts of a release, not the general state of a repository.
+2. **Exact versions:** records the actual resolved versions, including direct, transitive, and other critical package layers.
+3. **Sufficient identifiers:** uses stable package identifiers; adds checksums/digests and download origins where possible to detect content substitution under the same name/version.
+4. **Origin linkage:** identifies commit, pipeline run, build configuration, tool version, environment, artifact, and release actor/process.
+5. **Assurance state:** stores risk check outcomes, policies, exceptions, approvals, and known limitations at release time.
+6. **Re-queryability:** when a new CVE emerges or during a historical audit, affected releases can be found without depending on the branch's latest state.
 
-### 2.1. Snapshot cho build, release và runtime không phải cùng một thứ
+### 2.1. Build, Release, and Runtime Snapshots Are Not the Same Thing
 
-**Build snapshot** mô tả dependency được giải quyết hoặc thu thập trong một build cụ thể. **Release snapshot** gắn thông tin đó với artifact đã được phê duyệt để phát hành. **Runtime/deployment observation** ghi nhận image/artifact và thành phần thực sự có mặt hoặc được tải trong môi trường chạy.
+A **build snapshot** describes dependencies resolved or collected during a specific build. A **release snapshot** binds that information to an artifact approved for release. **Runtime/deployment observation** records the image/artifact and components actually present or loaded in the execution environment.
 
-Ba góc nhìn có thể sai khác do:
+These three perspectives can diverge because:
 
-- Runtime container có OS package hoặc thư viện native mà quá trình build ứng dụng không nhận diện.
-- Các profile `dev`, `test`, `runtime` khác nhau; một số thư viện chỉ tồn tại khi đóng gói.
-- Ứng dụng nạp plugin, driver, script hoặc dependency động sau khi triển khai.
-- Một image tag có thể được trỏ sang digest khác nếu không khóa bằng digest.
-- Một artifact có thể chạy trong nhiều region hoặc kiến trúc CPU với base image khác nhau.
+- The runtime container has OS packages or native libraries unrecognized by the application build process.
+- `dev`, `test`, and `runtime` profiles differ; some libraries exist only during packaging.
+- The application loads plugins, drivers, scripts, or dynamic dependencies post-deployment.
+- An image tag can be repointed to another digest unless pinned by digest.
+- An artifact may run across multiple regions or CPU architectures with different base images.
 
-Vì vậy, cần tuyên bố **phạm vi bao phủ** của snapshot. Nếu không quét runtime dependencies, báo cáo không được tự khẳng định đã biết toàn bộ thành phần đang chạy.
+Therefore, declare the snapshot's **coverage scope**. If runtime dependencies are not scanned, the report must not claim full knowledge of all running components.
 
-### 2.2. Đơn vị của snapshot
+### 2.2. Unit of Snapshot Management
 
-Đơn vị quản lý gợi ý là **một snapshot cho một artifact bất biến trong ngữ cảnh build/release**, hoặc một tập manifest được liên kết với các artifact có định danh riêng.
+The recommended management unit is **one snapshot per immutable artifact within a build/release context**, or a manifest set linked to individually identified artifacts.
 
-Ví dụ một release gồm:
+For example, a release comprising:
 
 - Backend container image: `sha256:...`
-- Frontend static bundle: digest riêng
-- Migration artifact hoặc script đã phát hành: checksum riêng
-- Helm chart/IaC module được triển khai: version và digest/reference riêng
+- Frontend static bundle: separate digest
+- Released migration artifact or script: separate checksum
+- Deployed Helm chart/IaC module: separate version and digest/reference
 
-Release tổng thể cần chỉ đến **từng artifact**. Một snapshot duy nhất của backend không đủ để kết luận an toàn cho cả hệ thống nếu frontend, image nền hay migration có phụ thuộc độc lập.
+The overall release must point to **each individual artifact**. A single backend snapshot is insufficient to conclude the whole system is safe if the frontend, base image, or migration has independent dependencies.
 
-## 3. Các thành phần và metadata cần chốt
+## 3. Components and Metadata to Capture
 
-Một mô hình hồ sơ tối thiểu:
+A minimal record model:
 
-| Nhóm | Trường gợi ý | Mục đích assurance |
+| Group | Suggested Fields | Assurance Purpose |
 | --- | --- | --- |
-| Định danh snapshot | `snapshot_id`, `schema_version`, `generated_at` | Truy vết và đọc đúng cấu trúc |
-| Release | `release_id`, phiên bản, môi trường mục tiêu, release candidate | Chỉ ra mục tiêu phát hành |
-| Nguồn | Repository, `commit_sha`, branch/tag tham khảo, submodule commit | Xác minh mã nguồn đã được sử dụng |
-| Build | `build_id`, pipeline run, tool version, build profile, OS/architecture | Nhận diện bối cảnh giải quyết dependency |
-| Artifact | Tên, loại, `artifact_digest`, registry URI | Liên kết snapshot với bytes thực tế |
-| Thành phần | Tên, hệ sinh thái, phiên bản, PURL, checksum/digest nếu có | So khớp với cảnh báo và nguồn supply chain |
-| Quan hệ | Dependency cha/con, dependency path, scope/runtime/build/test | Hiểu đường đi và ảnh hưởng |
-| Nguồn phụ thuộc | Registry/repository, nguồn tải, lockfile hoặc resolver output | Điều tra thay thế gói và truy xuất nguồn gốc |
-| Kết quả kiểm tra | SBOM completeness, vulnerability/license/policy scan, thời điểm và phiên bản dữ liệu phân tích | Chứng minh gate đã chạy trên tập nào |
-| Phê duyệt/ngoại lệ | Policy verdict, approver, exception ID, ngày hết hiệu lực | Kiểm soát quyết định cho release |
-| Triển khai | Deployment ID, thời điểm, image/artifact digest quan sát | Chứng minh thành phần được phát hành thực tế |
-| Tính toàn vẹn | Hash snapshot, chữ ký hoặc attestation, storage ref | Phát hiện sửa dữ liệu sau khi phê duyệt |
+| Snapshot identity | `snapshot_id`, `schema_version`, `generated_at` | Traceability and accurate schema parsing |
+| Release | `release_id`, version, target environment, release candidate | Identifies the release target |
+| Source | Repository, `commit_sha`, reference branch/tag, submodule commits | Verifies the source code used |
+| Build | `build_id`, pipeline run, tool version, build profile, OS/architecture | Identifies dependency resolution context |
+| Artifact | Name, type, `artifact_digest`, registry URI | Binds snapshot to actual bytes |
+| Component | Name, ecosystem, version, PURL, checksum/digest if available | Matches advisories and supply-chain sources |
+| Relationships | Parent/child dependencies, dependency paths, runtime/build/test scope | Clarifies introduction paths and impact |
+| Dependency source | Registry/repository, download origin, lockfile or resolver output | Investigates package substitution and provenance |
+| Check results | SBOM completeness, vulnerability/license/policy scans, timestamp and analyzer DB version | Proves what the gate ran against |
+| Approvals/exceptions | Policy verdict, approver, exception ID, expiration date | Governs release decisions |
+| Deployment | Deployment ID, timestamp, observed image/artifact digest | Proves what components were actually released |
+| Integrity | Snapshot hash, signature or attestation, storage ref | Detects post-approval tampering |
 
-**Package URL (PURL)** có thể giúp định danh package theo hệ sinh thái, chẳng hạn `pkg:maven/org.example/payment-client@2.4.1`. Tuy nhiên PURL chủ yếu là định danh logic; không mặc nhiên chứng minh bytes từ hai nguồn đều giống nhau. Digest, provenance và nguồn tải được dùng khi cần so sánh nội dung thực.
+**Package URL (PURL)** helps identify packages by ecosystem, such as `pkg:maven/org.example/payment-client@2.4.1`. However, PURL is primarily a logical identifier; it does not automatically prove bytes from two sources are identical. Digests, provenance, and download origins are used when actual content comparison is needed.
 
-Tên gói có thể trùng, thay đổi hoặc không chuẩn hóa. Nên giữ **định danh gốc từ công cụ**, PURL khi hỗ trợ và một khóa nội bộ ổn định; không suy ra “cùng thư viện” chỉ bằng cách so khớp tên hiển thị.
+Package names can collide, change, or lack normalization. Retain **native tool identifiers**, PURL where supported, and a stable internal key; do not infer “same library” solely by matching display names.
 
-### 3.1. Đồ thị dependency thay vì danh sách phẳng
+### 3.1. Dependency Graph Instead of a Flat List
 
-Phụ thuộc **trực tiếp** do dự án khai báo; phụ thuộc **bắc cầu** do package khác kéo vào. Danh sách phẳng giúp tìm kiếm, nhưng **đồ thị quan hệ** giúp xác định nguyên nhân xuất hiện package và các đường sử dụng.
+**Direct** dependencies are declared by the project; **transitive** dependencies are pulled in by other packages. A flat list aids search, while a **relationship graph** reveals why a package is present and its usage paths.
 
 ```mermaid
 flowchart TD
-    R["Release artifact A, digest cố định"]
-    R --> App["Ứng dụng payment-service"]
-    App --> D1["payment-client 2.4.1<br/>trực tiếp"]
-    App --> D2["audit-sdk 1.8.0<br/>trực tiếp"]
-    D1 --> T1["http-core 5.2.0<br/>bắc cầu"]
+    R["Release artifact A, fixed digest"]
+    R --> App["Application payment-service"]
+    App --> D1["payment-client 2.4.1<br/>direct"]
+    App --> D2["audit-sdk 1.8.0<br/>direct"]
+    D1 --> T1["http-core 5.2.0<br/>transitive"]
     D2 --> T1
-    R --> Base["Container base image, digest cố định"]
-    Base --> OS["OS packages và thư viện native"]
+    R --> Base["Container base image, fixed digest"]
+    Base --> OS["OS packages and native libraries"]
 ```
 
-Một package bắc cầu có thể đi tới từ nhiều đường; không nên đếm thành nhiều thành phần khi thống kê theo định danh, nhưng cần giữ **từng cạnh quan hệ** khi phân tích phạm vi ảnh hưởng.
+A transitive package may be reached via multiple paths; avoid double-counting it as multiple components in unique-identifier totals, yet preserve **each relationship edge** when analyzing blast radius.
 
-### 3.2. Phân loại dependency cần xét
+### 3.2. Dependency Categories to Evaluate
 
-- **Ứng dụng:** Maven/Gradle, npm, PyPI, NuGet, Go modules, package plugin.
-- **OS và native:** package từ apt/rpm/apk, shared libraries, runtime JVM/Node/Python, image base.
-- **Build và delivery:** plugin, compiler, build action, script được kéo về, image builder, IaC module.
-- **Runtime động:** driver, plugin, thư viện được tải khi chạy, sidecar và agent giám sát.
-- **Dịch vụ bên ngoài:** API/SaaS và các phụ thuộc mạng là **service dependencies**, không nhất thiết là package trong SBOM. Cần quản lý riêng bằng inventory/contract/interface evidence.
+- **Application:** Maven/Gradle, npm, PyPI, NuGet, Go modules, plugin packages.
+- **OS and native:** apt/rpm/apk packages, shared libraries, JVM/Node/Python runtimes, base images.
+- **Build and delivery:** plugins, compilers, build actions, fetched scripts, image builders, IaC modules.
+- **Dynamic runtime:** drivers, plugins, runtime-loaded libraries, sidecars, and monitoring agents.
+- **External services:** APIs/SaaS and network dependencies are **service dependencies**, not necessarily packages in an SBOM. Manage them separately via inventory/contract/interface evidence.
 
-**Scope** cần có định nghĩa nhất quán. Một dependency chỉ phục vụ `test` không nên mặc định được diễn giải là code chạy trong production; nhưng tool phục vụ build vẫn có thể là nguồn rủi ro supply chain, dù không nằm trong artifact cuối.
+**Scope** needs consistent definitions. A `test`-only dependency should not by default be interpreted as code running in production; however, a build tool can still pose a supply-chain risk even if absent from the final artifact.
 
-## 4. Nguồn dữ liệu và độ tin cậy
+## 4. Data Sources and Reliability
 
-Không có một lệnh duy nhất đảm bảo tìm thấy mọi dependency. Nên chọn nhiều nguồn phù hợp kiến trúc:
+No single command guarantees finding every dependency. Choose multiple sources suited to your architecture:
 
-| Nguồn | Điểm mạnh | Giới hạn/kiểm tra cần thêm |
+| Source | Strengths | Limitations / Additional Checks Needed |
 | --- | --- | --- |
-| Manifest và dependency lockfile | Ghi ý định, constraint và phiên bản đã giải quyết trong phạm vi được quản lý | Kiểm tra lockfile có được thực sự dùng trong build và được cập nhật nhất quán không |
-| Build tool dependency graph | Phản ánh kết quả resolver theo profile, module và nền tảng | Có thể bỏ sót thành phần ngoài resolver hoặc runtime |
-| SBOM sinh từ source/build | Giúp chuẩn hóa định danh và graph | Cần biết tool, chế độ, thời gian và phạm vi sinh |
-| SBOM/image scanner từ artifact | Tiếp cận package thật trong image/bundle, kể cả OS package | Có thể không nhận ra code vendored, file nén, runtime download hoặc metadata bị loại bỏ |
-| Registry metadata và checksum | Truy xuất gói và định danh bytes | Registry/tag có thể mutable; cần xác thực nguồn, signature/provenance nếu có |
-| CI/CD provenance | Gắn commit, builder, tham số và artifact output | Phải xác minh chủ thể và nội dung attestation |
-| Runtime discovery | So sánh triển khai thật, sidecar/plugin và drift | Snapshot runtime có thể thay đổi và không bao trùm tải động đã kết thúc |
+| Manifest and dependency lockfile | Captures intent, constraints, and resolved versions within managed scope | Verify the lockfile is actually enforced in builds and kept consistent |
+| Build tool dependency graph | Reflects resolver output per profile, module, and platform | Can miss components outside the resolver or at runtime |
+| Source/build-generated SBOM | Standardizes identifiers and graph | Must know generator tool, mode, time, and generation scope |
+| Artifact-scanned SBOM/image scanner | Inspects real packages inside image/bundle, including OS packages | May miss vendored code, packed files, runtime downloads, or stripped metadata |
+| Registry metadata and checksums | Traces packages and byte identifiers | Registries/tags can be mutable; verify origin and signatures/provenance if available |
+| CI/CD provenance | Binds commit, builder, parameters, and artifact output | Must verify attestation issuer and claims |
+| Runtime discovery | Compares actual deployment, sidecars/plugins, and drift | Runtime snapshots can shift and miss transient dynamic loads |
 
-Nên **đối chiếu ít nhất hai góc nhìn khi rủi ro yêu cầu**, chẳng hạn SBOM từ build với quét artifact image, hoặc manifest/lockfile với dependency graph đã resolve. Một discrepancy không nhất thiết là gian lận: có thể là OS package, shaded JAR, build cache, plugin, architecture hoặc artifact chưa đúng version.
+**Cross-check at least two viewpoints when risk warrants it**, such as a build-time SBOM against an artifact image scan, or manifests/lockfiles against the resolved dependency graph. A discrepancy is not automatically tampering: it may stem from OS packages, shaded JARs, build caches, plugins, architecture differences, or mismatched artifact versions.
 
-Nếu phát hiện thiếu coverage, cần ghi **`completeness_status`** và lý do, thay vì âm thầm coi “không thấy” là “không tồn tại”.
+When coverage gaps are found, record **`completeness_status`** and the reason, rather than silently treating “not observed” as “not present”.
 
-## 5. Chụp snapshot ở thời điểm nào?
+## 5. When Should the Snapshot Be Captured?
 
-Thời điểm quan trọng nhất là **sau khi dependency được giải quyết và artifact cuối đã tạo, trước khi quyết định promote/release**. Quy trình nên chốt cả output của quá trình build và bằng chứng từ artifact.
+The most critical moment is **after dependencies are resolved and the final artifact is built, before deciding to promote/release**. The workflow should lock both the build process outputs and artifact-derived evidence.
 
 ```mermaid
 flowchart TD
-    A["Commit và cấu hình build được định danh"] --> B["Khóa nguồn dependency và giải quyết phiên bản"]
-    B --> C["Build và kiểm thử artifact"]
-    C --> D["Sinh dependency graph và SBOM"]
-    C --> E["Ghi artifact digest"]
-    D --> F["Đối chiếu SBOM với artifact và lockfile"]
+    A["Commit and build config identified"] --> B["Lock dependency sources and resolve versions"]
+    B --> C["Build and test artifact"]
+    C --> D["Generate dependency graph and SBOM"]
+    C --> E["Record artifact digest"]
+    D --> F["Reconcile SBOM with artifact and lockfile"]
     E --> F
-    F --> G["Quét lỗ hổng, policy, license và provenance"]
-    G --> H{"Gate và phê duyệt đạt?"}
-    H -->|"Không"| I["Block, xử lý hoặc exception có thẩm quyền"]
+    F --> G["Scan vulnerabilities, policies, licenses, and provenance"]
+    G --> H{"Gate and approvals passed?"}
+    H -->|"No"| I["Block, remediate, or authorized exception"]
     I --> G
-    H -->|"Có"| J["Chốt snapshot và ký/gắn attestation"]
-    J --> K["Promote đúng artifact digest"]
-    K --> L["Xác minh digest triển khai và lưu release evidence"]
-    L --> M["Theo dõi CVE mới, drift và thay đổi runtime"]
+    H -->|"Yes"| J["Lock snapshot and sign/attach attestation"]
+    J --> K["Promote exact artifact digest"]
+    K --> L["Verify deployed digest and archive release evidence"]
+    L --> M["Monitor new CVEs, drift, and runtime changes"]
 ```
 
-### 5.1. Tại sao không chỉ chụp trước khi build?
+### 5.1. Why Not Capture Only Before the Build?
 
-Các file khai báo được đọc từ repository có thể khác kết quả cuối do:
+Declaration files read from the repository can differ from the final output because:
 
-- Constraint cho phép cập nhật phiên bản khi build.
-- Dependency bắc cầu được chọn bởi quy tắc giải quyết hoặc repository khác.
-- Build theo profile/architecture kéo các package không có trong môi trường test.
-- Plugin hoặc script tải thêm nội dung.
-- Base image tag đã đổi digest kể từ lần build trước.
+- Constraints allow version updates during the build.
+- Transitive dependencies are chosen by resolver rules or alternate repositories.
+- Profile/architecture-specific builds pull packages absent in the test environment.
+- Plugins or scripts download extra content.
+- A base image tag changed its digest since the prior build.
 
-Do đó, snapshot trước build là **baseline** để đối chiếu, không thay thế snapshot được liên kết với output thực tế.
+Hence, a pre-build snapshot is a **baseline** for comparison, not a substitute for a snapshot bound to the actual output.
 
-### 5.2. Vì sao promote cần giữ nguyên artifact?
+### 5.2. Why Must Promotion Preserve the Exact Artifact?
 
-Nếu đã scan bản `release-candidate` nhưng sau đó build lại cùng source cho production, kết quả phụ thuộc có thể đổi theo thời gian hoặc môi trường. Mục tiêu tốt là **build một lần, promote artifact đã được xác minh** và kiểm tra digest tại mỗi bước.
+If a `release-candidate` was scanned and then the same source is rebuilt for production, resolved dependencies can change over time or across environments. Best practice is **build once, promote the verified artifact**, checking its digest at every step.
 
-Khi build lại là bắt buộc, coi đó là artifact mới: tạo snapshot và đánh giá lại tương ứng. Không tái sử dụng verdict của bản build khác chỉ vì cùng version hoặc tag.
+When a rebuild is unavoidable, treat it as a new artifact: generate a new snapshot and re-evaluate accordingly. Never reuse a verdict from another build solely because the version or tag matches.
 
-## 6. Định danh bất biến, reproducibility và provenance
+## 6. Immutable Identifiers, Reproducibility, and Provenance
 
-### 6.1. Hash và signature giải quyết hai câu hỏi khác nhau
+### 6.1. Hashes and Signatures Answer Different Questions
 
-- **Digest** (ví dụ SHA-256) giúp xác nhận bytes của một file/artifact không bị thay đổi giữa các lần so sánh.
-- **Chữ ký hoặc attestation đã xác minh** giúp kiểm tra một chủ thể đáng tin cậy đã cam kết nội dung nào, theo policy tin cậy nào.
-- **Provenance** mô tả quá trình hình thành artifact (nguồn, builder, tham số, vật liệu đầu vào và output), nhưng phải kiểm tra bằng chứng về người/builder tạo ra provenance.
+- **Digest** (e.g., SHA-256) confirms a file/artifact's bytes have not changed between comparisons.
+- **Verified signature or attestation** confirms a trusted actor committed to specific content under a trust policy.
+- **Provenance** describes how the artifact was formed (source, builder, parameters, input materials, and outputs), but requires verifying evidence of the entity/builder generating the provenance.
 
-Một artifact có SHA-256 vẫn có thể độc hại nếu quá trình tạo artifact bị chiếm dụng. Một chữ ký hợp lệ của chủ thể không được tin cậy cũng không chứng minh release an toàn.
+An artifact with a SHA-256 digest can still be malicious if the build process was compromised. A valid signature from an untrusted entity likewise does not prove a safe release.
 
-Trong bối cảnh supply-chain assurance có thể sử dụng các khái niệm/định dạng như **SLSA provenance**, **in-toto attestations**, **SPDX** hoặc **CycloneDX** tùy hệ sinh thái và chính sách. Cần ghi rõ phiên bản schema và công cụ sinh; snapshot không nên giả định mọi định dạng chứa cùng tập trường.
+In supply-chain assurance, formats/concepts such as **SLSA provenance**, **in-toto attestations**, **SPDX**, or **CycloneDX** can be used depending on ecosystem and policy. Explicitly record schema versions and generator tools; snapshots should not assume every format carries the same fields.
 
-### 6.2. Reproducible build và dependency snapshot
+### 6.2. Reproducible Builds and Dependency Snapshots
 
-**Reproducible build** hướng tới khả năng tạo output giống nhau khi sử dụng cùng input và điều kiện đã kiểm soát. Dependency snapshot là một input/bằng chứng quan trọng nhưng **không tự bảo đảm build tái lập**. Build còn phụ thuộc compiler, timestamp, OS, locale, plugin, cache, biến môi trường và các nguồn dữ liệu động.
+**Reproducible builds** aim to yield identical outputs from identical inputs and controlled conditions. A dependency snapshot is a key input/evidence piece, yet **does not guarantee reproducible builds**. Builds also depend on compilers, timestamps, OS, locale, plugins, caches, environment variables, and dynamic inputs.
 
-Các biện pháp hữu ích:
+Helpful practices:
 
-1. Pin dependency tới phiên bản/commit cụ thể; dùng lockfile và cơ chế xác minh checksum theo hệ sinh thái.
-2. Pin container image bằng digest; với multi-platform image, phân biệt digest của index/manifest list và digest image cho kiến trúc được triển khai.
-3. Pin build actions, IaC modules và plugin ở mức đủ ổn định; kiểm soát repository/registry tin cậy.
-4. Ghi toolchain, OS/arch, cấu hình resolver, repository URLs và builder identity.
-5. Kiểm tra checksum/signature của dependency theo khả năng; chặn gói đến từ registry ngoài chính sách.
-6. Giữ kết quả build, dependency graph, SBOM và attestation trong kho có kiểm soát.
+1. Pin dependencies to exact versions/commits; use lockfiles and ecosystem checksum verification.
+2. Pin container images by digest; for multi-platform images, distinguish the index/manifest-list digest from the platform-specific image digest deployed.
+3. Pin build actions, IaC modules, and plugins with adequate stability; restrict to trusted repositories/registries.
+4. Record toolchain, OS/arch, resolver settings, repository URLs, and builder identity.
+5. Verify dependency checksums/signatures where supported; block packages from out-of-policy registries.
+6. Store build results, dependency graphs, SBOMs, and attestations in controlled storage.
 
-**Mục tiêu vận hành:** có thể giải thích một thay đổi dependency bằng dữ liệu được ghi nhận, kể cả khi không thể tái tạo hoàn toàn mọi byte của build.
+**Operational goal:** be able to explain any dependency change using recorded data, even when byte-for-byte build reproduction is infeasible.
 
-## 7. Quy trình thực hành với dự án Java/Maven
+## 7. Practical Workflow with a Java/Maven Project
 
-Xét ứng dụng Java dùng Maven và xuất container image. Quy trình nên bao gồm các thành phần Java trong ứng dụng lẫn thư viện nền hệ điều hành trong image.
+Consider a Java application built with Maven and packaged as a container image. The process must capture both Java application components and underlying OS libraries in the image.
 
-### 7.1. Bước thu thập và đối chiếu
+### 7.1. Collection and Reconciliation Steps
 
-1. Chốt `commit_sha` và `build_id`. Kiểm tra các profile Maven, module và runtime target.
-2. Tại **cùng build context** dùng cho artifact phát hành, xuất dependency tree đã resolve.
-3. Sinh SBOM theo công cụ được đội build quản lý; nếu hỗ trợ, ghi cả graph và package identifiers.
-4. Build artifact cuối và tạo image; lấy digest của JAR/image theo repository/registry chính thức.
-5. Quét image hoặc artifact để nhận diện OS/native package và đối chiếu với SBOM xây từ source.
-6. Chạy policy gate trên tập dependency có liên kết artifact: lỗ hổng, nguồn gói, checksum, giấy phép, exception và các quy tắc tổ chức.
-7. Chốt snapshot bất biến, phát hành kèm artifact và kiểm tra digest khi triển khai.
+1. Lock `commit_sha` and `build_id`. Verify Maven profiles, modules, and runtime targets.
+2. Within the **exact same build context** used for the release artifact, export the resolved dependency tree.
+3. Generate an SBOM using a build-team-managed tool; if supported, record both the graph and package identifiers.
+4. Build the final artifact and container image; obtain JAR/image digests from the official repository/registry.
+5. Scan the image or artifact to detect OS/native packages and reconcile against the source-derived SBOM.
+6. Run the policy gate on the artifact-bound dependency set: vulnerabilities, package origins, checksums, licenses, exceptions, and organizational rules.
+7. Lock the immutable snapshot, publish alongside the artifact, and verify the digest upon deployment.
 
-Ví dụ xuất cây dependency bằng một phiên bản cụ thể của Maven Dependency Plugin (lệnh **minh họa**, chạy trong dự án Maven có plugin/resolution phù hợp):
+Example exporting a dependency tree using a specific version of the Maven Dependency Plugin (**illustrative** command, executed in a Maven project with appropriate plugin/resolution setup):
 
 ```bash
 mvn -B -ntp \
@@ -227,13 +227,13 @@ mvn -B -ntp \
   -DoutputFile=target/dependency-tree.json
 ```
 
-Dependency tree chủ yếu mô tả những gì Maven resolver nhìn thấy theo project/profile; **không** thay thế SBOM của container image, kiểm tra artifact JAR cuối, hoặc nguồn tải động runtime. Không coi file JSON trên là bằng chứng đủ để phát hành khi còn các lớp dependency khác.
+The dependency tree mainly describes what the Maven resolver sees per project/profile; it does **not** replace a container image SBOM, final JAR inspection, or dynamic runtime downloads. Do not treat that JSON file alone as sufficient release evidence when other dependency layers exist.
 
-Đối với Java, còn cần quan tâm `dependencyManagement`/BOM, Maven profiles, scope `runtime`/`provided`/`test`, multi-module, shaded/fat JAR và thư viện được image đưa vào. Với Gradle, có thể khai thác dependency resolution/lockfile theo configuration tương ứng, nhưng cần kiểm tra từng configuration thay vì dựa trên một graph mặc định.
+For Java, also account for `dependencyManagement`/BOMs, Maven profiles, `runtime`/`provided`/`test` scopes, multi-module setups, shaded/fat JARs, and libraries baked into the base image. With Gradle, you can inspect dependency resolution/lockfiles per configuration, checking each relevant configuration rather than relying on one default graph.
 
-### 7.2. Ví dụ snapshot ở mức mô hình dữ liệu
+### 7.2. Data-Model-Level Snapshot Example
 
-Bản JSON sau là **mô hình đơn giản do bài học tự dựng**, không phải toàn bộ schema CycloneDX/SPDX và **không chứa digest thật**. Hệ thống sản xuất phải thay tham chiếu bằng giá trị đã được tính và xác minh:
+The JSON below is a **simplified lesson-built model**, not a full CycloneDX/SPDX schema, and **contains no real digests**. Production systems must replace references with computed and verified values:
 
 ```json
 {
@@ -283,89 +283,89 @@ Bản JSON sau là **mô hình đơn giản do bài học tự dựng**, không 
 }
 ```
 
-Tên domain `example.invalid` và các mã `*-REF` là dữ liệu giả định. Bản ghi thực cần dùng khóa nội bộ duy nhất cho từng component, mô tả đầy đủ quan hệ dependency, scope, nguồn tải, kết quả đối chiếu, kiểm soát chất lượng và chữ ký/attestation theo yêu cầu.
+The `example.invalid` domain and `*-REF` codes are placeholder data. Real records must use unique internal keys per component and thoroughly record dependency relationships, scopes, download origins, reconciliation outcomes, quality controls, and required signatures/attestations.
 
-### 7.3. Làm thế nào để kiểm tra snapshot đúng artifact?
+### 7.3. How to Verify a Snapshot Matches the Exact Artifact
 
-Một chuỗi xác minh tham khảo:
+Reference verification chain:
 
-- CI tạo artifact A, tính digest `D_A`.
-- Công cụ SBOM quét/đọc từ artifact A hoặc tạo dữ liệu có binding đáng tin cậy tới `D_A`.
-- Pipeline phát hành lưu snapshot S, chứa `D_A`, SBOM digest và provenance ref.
-- Gate đánh giá S và ghi verdict gắn với `D_A`; không chỉ ghi “pipeline xanh”.
-- Khi deploy, hệ thống đọc artifact đang chạy, xác định digest `D_DEPLOYED` và đối chiếu với `D_A`.
-- Nếu `D_DEPLOYED ≠ D_A`, phải điều tra trước khi kết luận verdict của S áp dụng cho runtime.
+- CI produces artifact A and computes digest `D_A`.
+- The SBOM tool scans/reads artifact A or produces data reliably bound to `D_A`.
+- The release pipeline saves snapshot S containing `D_A`, SBOM digest, and provenance ref.
+- The gate evaluates S and records a verdict bound to `D_A`, not merely “pipeline green”.
+- At deployment, the system reads the running artifact, determines digest `D_DEPLOYED`, and compares it to `D_A`.
+- If `D_DEPLOYED ≠ D_A`, investigate before concluding that S's verdict applies to runtime.
 
-Đối với Kubernetes, kiểm tra image digest thực tế trong workload/pod thay vì chỉ đọc tag trong YAML. Với môi trường nhiều replica/kiến trúc, thu đầy đủ digest theo nhóm cần thiết.
+For Kubernetes, inspect the actual image digest on the running workload/pod rather than reading only the tag in YAML. In multi-replica/multi-architecture environments, collect digests across all relevant groups.
 
-## 8. Đánh giá rủi ro từ snapshot trước release
+## 8. Pre-Release Risk Assessment from the Snapshot
 
-Dependency snapshot hỗ trợ **software supply-chain risk management** nhưng không tự đánh giá rủi ro. Phải áp policy dựa trên thành phần, ngữ cảnh triển khai và bằng chứng.
+A dependency snapshot supports **software supply-chain risk management** without assessing risk by itself. Apply policy based on components, deployment context, and evidence.
 
-| Rủi ro/câu hỏi | Tín hiệu từ snapshot | Hành động kiểm soát |
+| Risk / Question | Signal from Snapshot | Control Action |
 | --- | --- | --- |
-| Gói chứa lỗ hổng đã biết | Package/version/digest khớp dữ liệu cảnh báo, mức ảnh hưởng | Xác minh tính áp dụng và mức phơi nhiễm; vá, giảm thiểu hoặc xử lý ngoại lệ |
-| Dependency bị thay thế | Cùng tọa độ nhưng checksum thay đổi bất thường | Kiểm tra repository, provenance, integrity; chặn khi không giải thích được |
-| Typosquatting/dependency confusion | Package tên lạ, nguồn public cho package nội bộ, thay đổi namespace | Kiểm tra nguồn được phép, chủ sở hữu và registry policy |
-| Tag/base image mutable | Image tag trùng nhưng digest đổi | Pin theo digest, tái tạo snapshot/gate cho artifact mới |
-| Dependency mới ngoài danh sách phê duyệt | Delta thêm component hoặc plugin | Review license, nguồn, bảo trì, phạm vi runtime và độ cần thiết |
-| Dependency bắc cầu dễ tổn thương | Graph xuất hiện đường kéo vào gián tiếp | Xác định parent, phương án nâng cấp/override có kiểm chứng |
-| Gói không còn được duy trì | Metadata phát hành, tình trạng hỗ trợ hoặc tuổi phiên bản | Đánh giá rủi ro vận hành; lập kế hoạch thay thế |
-| Thiếu dữ liệu/quan hệ | Không có digest, scope, PURL hoặc component không liên kết artifact | Đánh dấu coverage gap, yêu cầu sinh bổ sung hoặc đánh giá thủ công |
-| Build tool bị ảnh hưởng | Plugin, action, compiler, builder trong nguồn build | Xác minh provenance, cách cô lập build và nguồn công cụ |
+| Package contains known vulnerability | Package/version/digest matches advisory data, impact rating | Verify applicability and exposure; patch, mitigate, or process exception |
+| Substituted dependency | Same coordinates but unexpected checksum change | Inspect repository, provenance, integrity; block if unexplained |
+| Typosquatting/dependency confusion | Unfamiliar package name, public origin for internal package, namespace change | Verify allowed origins, ownership, and registry policy |
+| Mutable tag/base image | Same image tag but digest changed | Pin by digest; regenerate snapshot/gate for new artifact |
+| Unapproved new dependency | Delta adds component or plugin | Review license, origin, maintenance, runtime scope, and necessity |
+| Vulnerable transitive dependency | Graph shows indirect introduction path | Identify parent; test upgrade/override path |
+| Unmaintained package | Release metadata, support status, or version age | Assess operational risk; plan replacement |
+| Missing data/relationships | Missing digest, scope, PURL, or component unlinked to artifact | Flag coverage gap; require supplementary generation or manual review |
+| Compromised build tool | Plugin, action, compiler, builder in build inputs | Verify provenance, build isolation, and tool origin |
 
-Một kết quả scanner ghi mức “Critical” cần được xem cùng **khả năng khai thác, đường tấn công, phạm vi runtime và tác động kinh doanh**. Việc SBOM liệt kê package không chứng minh ứng dụng gọi đến đoạn mã dễ tổn thương. Ngược lại, không thấy CVE ở thời điểm quét cũng không chứng minh an toàn tuyệt đối.
+A scanner result rated “Critical” must be evaluated alongside **exploitability, attack path, runtime scope, and business impact**. An SBOM listing a package does not prove the application invokes the vulnerable code path. Conversely, finding zero CVEs at scan time does not prove absolute safety.
 
-### 8.1. Bằng chứng về lỗ hổng có tính thời điểm
+### 8.1. Vulnerability Evidence Is Point-in-Time
 
-Cơ sở dữ liệu CVE và tri thức khai thác thay đổi theo thời gian. Nên lưu:
+CVE databases and exploit intelligence evolve over time. Store:
 
-- `scan_timestamp`, nguồn và phiên bản dữ liệu lỗ hổng tại thời điểm đánh giá.
-- Phiên bản scanner, tập component/snapshot, cấu hình policy.
-- Kết quả, độ tin cậy/ngoại lệ và lý do suppression nếu có.
-- Quyết định remediation hoặc phê duyệt residual risk có thẩm quyền.
-- Kết quả scan lại khi có dữ liệu mới hoặc khi artifact thay đổi.
+- `scan_timestamp`, advisory feed source, and database version at assessment time.
+- Scanner version, component/snapshot set, and policy configuration.
+- Results, confidence/exceptions, and suppression rationale if any.
+- Remediation decisions or authorized residual risk approvals.
+- Rescan outcomes when new data arrives or the artifact changes.
 
-Do đó, cùng snapshot không đổi vẫn có thể xuất hiện rủi ro mới. **Snapshot là bản ghi thành phần đã chốt; đánh giá lỗ hổng là một kết quả được tính tại từng thời điểm**. Đừng sửa snapshot cũ để xóa kết quả; tạo bản ghi phân tích mới liên kết với snapshot bất biến.
+Consequently, an unchanged snapshot can still surface new risks later. **The snapshot is a locked component record; vulnerability evaluation is a result computed at a specific point in time.** Never overwrite an old snapshot to erase results; create a new analysis record linked to the immutable snapshot.
 
-Nếu dùng VEX (Vulnerability Exploitability eXchange) hay đánh giá `not affected`, cần có căn cứ áp dụng cho artifact, phiên bản, đường mã và runtime thực, có người chịu trách nhiệm và ngày đánh giá. VEX không phải cơ chế “ẩn CVE” vô thời hạn.
+If using VEX (Vulnerability Exploitability eXchange) or a `not affected` assessment, provide justification applying to the exact artifact, version, code path, and actual runtime, with an accountable owner and assessment date. VEX is not an indefinite “CVE-hiding” mechanism.
 
-## 9. Policy gate, ngoại lệ và quyết định phát hành
+## 9. Policy Gate, Exceptions, and Release Decisions
 
-Một tập quy tắc tham khảo:
+A reference rule set:
 
-| Kiểm soát/gate | Ví dụ điều kiện | Phản ứng |
+| Control / Gate | Example Condition | Response |
 | --- | --- | --- |
-| Artifact binding | Snapshot/SBOM không gắn được với digest của release candidate | **Block** để xác lập lại danh tính artifact |
-| Integrity và provenance | Package quan trọng đến từ nguồn không tin cậy hoặc provenance không hợp lệ | **Block/điều tra** theo chính sách |
-| Coverage | Thiếu thành phần OS/native trên image production trọng yếu | Yêu cầu bổ sung SBOM/quét, hoặc quyết định rủi ro có thẩm quyền |
-| Vulnerability | Lỗ hổng vượt ngưỡng rủi ro được phép và không có phương án xử lý | Block release hoặc exception có giới hạn |
-| License/compliance | License hoặc nghĩa vụ pháp lý không được phê duyệt | Chuyển xét duyệt phù hợp |
-| Release delta | Dependency mới hoặc đổi nguồn không được review | Yêu cầu review bổ sung trước promote |
-| Policy exception | Có ngoại lệ nhưng sai phạm vi/hết hạn/không đủ thẩm quyền | Không áp dụng ngoại lệ; thực hiện gate tương ứng |
+| Artifact binding | Snapshot/SBOM cannot be bound to the release candidate's digest | **Block** to re-establish artifact identity |
+| Integrity and provenance | Critical package comes from an untrusted source or invalid provenance | **Block/investigate** per policy |
+| Coverage | Missing OS/native components on a critical production image | Require supplemental SBOM/scan, or authorized risk decision |
+| Vulnerability | Vulnerability exceeds permitted risk threshold with no treatment plan | Block release or time-bound exception |
+| License/compliance | Unapproved license or legal obligation | Route for appropriate review |
+| Release delta | New dependency or changed origin lacks review | Require additional review before promotion |
+| Policy exception | Exception exists but wrong scope/expired/insufficient authority | Do not apply exception; enforce corresponding gate |
 
-**Tách ba đối tượng:** snapshot mô tả thành phần; scan/policy ghi kết quả kiểm tra; release approval là quyết định cho phép triển khai trong phạm vi xác định. Một quyết định `APPROVED` không thay đổi nội dung snapshot, và một ngoại lệ rủi ro không làm dependency trở nên “không có lỗ hổng”.
+**Separate three entities:** the snapshot describes components; scans/policies record check outcomes; release approval authorizes deployment within a defined scope. An `APPROVED` decision does not change snapshot contents, and a risk exception does not make a dependency “vulnerability-free”.
 
-Nếu phải phát hành do yêu cầu khẩn cấp, quy trình emergency change có thể điều chỉnh bước kiểm tra và thẩm quyền theo chính sách, nhưng vẫn cần lưu artifact digest, snapshot hoặc coverage gap, rủi ro còn lại, phương án giảm thiểu và hành động hậu kiểm có owner/hạn.
+If an emergency requires urgent release, the emergency change process may adjust verification steps and authority per policy, while still recording artifact digest, snapshot or coverage gaps, residual risk, mitigations, and post-release actions with owners and deadlines.
 
-## 10. So sánh snapshot giữa hai release
+## 10. Comparing Snapshots Between Two Releases
 
-Snapshot cho phép phát hiện **dependency drift** có căn cứ.
+Snapshots allow evidence-based detection of **dependency drift**.
 
-Giả sử hai bản release của `payment-service`:
+Suppose two releases of `payment-service`:
 
-| Component | Release 3.7.9 | Release 3.8.0 | Diễn giải |
+| Component | Release 3.7.9 | Release 3.8.0 | Interpretation |
 | --- | --- | --- | --- |
-| `payment-client` | `2.4.0` | `2.4.1` | **CHANGED**: nâng phiên bản trực tiếp |
-| `http-core` | `5.1.8` | `5.2.0` | **CHANGED**: dependency bắc cầu cũng đổi |
-| `trace-agent` | Không có | `1.3.0` | **ADDED**: phải đánh giá quyền/khả năng thu thập dữ liệu |
-| `legacy-logging` | `1.9.0` | Không có | **REMOVED**: kiểm chứng không còn được đóng gói hoặc tải lúc chạy |
+| `payment-client` | `2.4.0` | `2.4.1` | **CHANGED**: direct version upgrade |
+| `http-core` | `5.1.8` | `5.2.0` | **CHANGED**: transitive dependency also changed |
+| `trace-agent` | Absent | `1.3.0` | **ADDED**: must evaluate permissions/data collection |
+| `legacy-logging` | `1.9.0` | Absent | **REMOVED**: verify no longer packaged or dynamically loaded |
 
-Cần so sánh theo **khóa package ổn định, phiên bản, scope, digest và quan hệ**; một component có thể cùng version nhưng nội dung thay đổi. Trường hợp đó vẫn phải được báo thay đổi khi checksum/digest khác nhau.
+Compare by **stable package key, version, scope, digest, and relationships**; a component can share a version number while its content changes. That case must still be flagged as changed when checksums/digests differ.
 
-### 10.1. Ví dụ truy vấn SQL cho bảng snapshot đã chuẩn hóa
+### 10.1. Example SQL Query for a Normalized Snapshot Table
 
-Giả sử `release_dependencies` chứa `snapshot_id`, `component_key` (khóa định danh package qua các version), `resolved_version`, `artifact_sha256` (checksum của package), `dependency_scope`. Truy vấn PostgreSQL minh họa:
+Suppose `release_dependencies` holds `snapshot_id`, `component_key` (package identifier across versions), `resolved_version`, `artifact_sha256` (package checksum), and `dependency_scope`. Illustrative PostgreSQL query:
 
 ```sql
 WITH old_snapshot AS (
@@ -402,118 +402,118 @@ WHERE change_type <> 'UNCHANGED'
 ORDER BY component_key;
 ```
 
-Đây là phép so sánh **giá trị các trường**; để thấy biến đổi đường dẫn dependency, cần so sánh thêm bảng quan hệ cha/con. Việc dùng cùng `component_key` cho các phiên bản phải tuân thủ quy tắc chuẩn hóa PURL/ecosystem; nếu có hai bản khác version cùng tồn tại trong một release, khóa và quan hệ phải cho phép biểu diễn cả hai, thay vì ghi đè bằng một dòng.
+This compares **field values**; to see shifts in dependency paths, also compare the parent/child relationship table. Reusing the same `component_key` across versions must follow PURL/ecosystem normalization rules; if two distinct versions coexist within one release, keys and relationships must represent both rather than overwriting into a single row.
 
-Khi hai release được tạo cho môi trường/kiến trúc khác nhau, kết quả delta phải hiển thị sự khác biệt scope và nền tảng. Đừng kết luận có dependency drift bất thường chỉ vì so sánh hai target vốn khác nhau.
+When two releases target different environments/architectures, delta output should surface scope and platform differences. Do not conclude abnormal dependency drift merely from comparing two inherently different targets.
 
-## 11. Truy tìm ảnh hưởng khi xuất hiện lỗ hổng mới
+## 11. Tracing Exposure When a New Vulnerability Emerges
 
-Ví dụ một bản tin bảo mật vừa xác nhận vấn đề trong một khoảng phiên bản của `http-core`. Đội assurance cần xác định **những release và deployment có thể bị ảnh hưởng**.
+Suppose a security advisory confirms an issue in a version range of `http-core`. The assurance team must identify **which releases and deployments may be affected**.
 
-Quy trình điều tra:
+Investigation workflow:
 
-1. Chuẩn hóa danh tính package bị ảnh hưởng, phiên bản/constraint, cách đóng gói lại và alias.
-2. Truy vấn tập snapshot còn được lưu để tìm component phù hợp, kể cả dependency bắc cầu.
-3. Gắn từ snapshot tới artifact digest, release và deployment inventory; tìm môi trường thực đang chạy digest nào.
-4. Đánh giá tính áp dụng với runtime, luồng sử dụng, mức phơi nhiễm, biện pháp giảm thiểu và bằng chứng.
-5. Tạo finding/remediation hoặc incident theo mức độ; ưu tiên hệ thống quan trọng và công khai.
-6. Sau sửa, build artifact mới, tạo snapshot mới, chạy lại security gate, xác minh digest khi deploy.
-7. Giữ bằng chứng rằng release cũ đã được thay thế hoặc cô lập; xác nhận không còn instance chạy bản bị ảnh hưởng trong phạm vi mục tiêu.
+1. Normalize the affected package identity, version/constraint range, repackaging variants, and aliases.
+2. Query stored snapshots to locate matching components, including transitive dependencies.
+3. Map from snapshots to artifact digests, releases, and deployment inventory; identify which live environments run which digests.
+4. Assess applicability against runtime usage, exposure, mitigations, and evidence.
+5. Open findings/remediation or incidents by severity; prioritize critical and public-facing systems.
+6. After fixing, build a new artifact, create a new snapshot, rerun the security gate, and verify the digest on deployment.
+7. Retain evidence that old releases were replaced or isolated; confirm no affected instances remain in target scope.
 
-Nếu chỉ quét code branch hiện tại, dễ bỏ sót **phiên bản cũ vẫn đang chạy** ở production, DR, on-prem hoặc vùng triển khai ít thay đổi. Inventory triển khai và snapshot theo artifact giải quyết khoảng trống này.
+Scanning only the current code branch easily misses **older versions still running** in production, DR, on-prem, or infrequently updated regions. Deployment inventory paired with per-artifact snapshots closes this gap.
 
-### 11.1. Kịch bản trả lời audit
+### 11.1. Audit Response Scenario
 
-Kiểm toán viên hỏi: “Ngày 20/11 ứng dụng X có sử dụng package dễ bị khai thác Y không?”
+An auditor asks: “On November 20, did application X use vulnerable package Y?”
 
-Câu trả lời cần dựa trên:
+The answer must rely on:
 
-- Deployment record chỉ rõ artifact digest chạy ngày 20/11, theo môi trường/region.
-- Snapshot/SBOM gắn với digest đó và tập component tương ứng.
-- Phương pháp nhận diện package và khoảng phiên bản bị ảnh hưởng.
-- Nếu cần khẳng định mức rủi ro khai thác: đánh giá áp dụng tại bối cảnh vận hành lúc đó, log và các kiểm soát bảo vệ.
-- Quyết định/các hành động sau phát hiện và bằng chứng khắc phục.
+- Deployment records identifying the exact artifact digest running on November 20, by environment/region.
+- The snapshot/SBOM bound to that digest and its component set.
+- The package identification method and affected version range.
+- If exploitation risk claims are needed: applicability evaluation in that operational context, logs, and protective controls.
+- Post-discovery decisions/actions and remediation evidence.
 
-Không dùng SBOM mới nhất để suy ngược trực tiếp tình trạng của release đã triển khai trước đó.
+Never use the latest SBOM to extrapolate backward to the state of an earlier deployed release.
 
-## 12. Lưu giữ, quyền truy cập và truy vết bằng chứng
+## 12. Retention, Access Control, and Evidence Traceability
 
-Một dependency snapshot có giá trị audit khi nó **được bảo toàn cùng quá trình ra quyết định**.
+A dependency snapshot has audit value only when **preserved alongside the decision process**.
 
-### 12.1. Quy tắc lưu trữ
+### 12.1. Storage Rules
 
-- Lưu bản snapshot/SBOM gốc, checksum, phiên bản schema, tool và trạng thái xác minh.
-- Liên kết không mơ hồ tới source revision, builder, artifact digest, kết quả gate và deployment.
-- Tăng độ bất biến bằng object versioning, write-once hoặc cơ chế kiểm soát sửa/xóa phù hợp.
-- Bảo vệ chữ ký/attestation và chính sách xác minh; không để cùng một actor tùy ý sửa bản ghi và lịch sử xác minh.
-- Có retention phù hợp vòng đời sản phẩm, yêu cầu kiểm toán, pháp lý và thời gian hỗ trợ release cũ.
-- Cho phép truy vấn theo artifact digest, package/PURL, release, service, môi trường và thời gian.
+- Retain original snapshots/SBOMs, checksums, schema versions, tools, and verification statuses.
+- Link unambiguously to source revision, builder, artifact digest, gate outcomes, and deployment.
+- Strengthen immutability using object versioning, write-once storage, or appropriate edit/delete controls.
+- Protect signatures/attestations and verification policies; prevent the same actor from arbitrarily altering records and verification logs.
+- Align retention with product lifecycle, audit needs, legal requirements, and legacy-release support windows.
+- Support queries by artifact digest, package/PURL, release, service, environment, and timestamp.
 
-SBOM có thể để lộ cấu trúc hệ thống, dependency, phiên bản và điểm yếu; cần phân quyền truy cập theo nhu cầu, dù việc chia sẻ với đối tác có thể cần thiết theo nghĩa vụ hợp đồng.
+An SBOM can expose system architecture, dependencies, versions, and weaknesses; enforce need-to-know access controls, even when contractual obligations require sharing with partners.
 
-### 12.2. Bằng chứng không tự chứng minh độ tin cậy nếu nguồn không đáng tin
+### 12.2. Evidence Cannot Prove Trustworthiness If the Source Is Untrusted
 
-Ví dụ một pipeline đã bị chiếm quyền có thể sinh ra SBOM giả nói rằng không chứa thành phần nguy hiểm. Do đó cần bảo vệ **identity của builder, quyền ghi artifact, nguồn dependency, attestation và quyền promote**. Đánh giá độc lập hoặc quét trên artifact đã phát hành có thể giúp phát hiện sự khác biệt.
+For example, a compromised pipeline could emit a forged SBOM claiming no risky components are present. Therefore protect **builder identity, artifact write permissions, dependency origins, attestations, and promotion privileges**. Independent reviews or scans on released artifacts help uncover discrepancies.
 
-Nên theo dõi các sự kiện `SNAPSHOT_CREATED`, `SBOM_VALIDATED`, `POLICY_EVALUATED`, `EXCEPTION_APPROVED`, `ARTIFACT_PROMOTED`, `DEPLOYMENT_VERIFIED` và `NEW_VULNERABILITY_REASSESSED`. Mỗi event có actor/builder identity, timestamp, digest tham chiếu, kết quả và evidence ref.
+Track events such as `SNAPSHOT_CREATED`, `SBOM_VALIDATED`, `POLICY_EVALUATED`, `EXCEPTION_APPROVED`, `ARTIFACT_PROMOTED`, `DEPLOYMENT_VERIFIED`, and `NEW_VULNERABILITY_REASSESSED`. Each event should log actor/builder identity, timestamp, referenced digest, outcome, and evidence ref.
 
-## 13. Dashboard và chỉ số release assurance
+## 13. Release Assurance Dashboards and Metrics
 
-| Chỉ số | Cách tính/ý nghĩa | Lưu ý |
+| Metric | Calculation / Meaning | Notes |
 | --- | --- | --- |
-| Snapshot coverage | Release artifact có snapshot hợp lệ / tổng artifact cần có snapshot | Tính theo từng artifact, không chỉ theo số release |
-| Artifact binding coverage | Snapshot được kiểm chứng gắn đúng digest / tổng snapshot đánh giá | Một snapshot tồn tại nhưng sai digest không được tính đạt |
-| SBOM completeness | Mức bao phủ package/OS/runtime theo tiêu chí kiểm soát | Không tuyên bố 100% khi chưa có phương pháp đo đáng tin |
-| Unpinned dependency count | Số dependency/base image/build input dùng tham chiếu có thể thay đổi ngoài kiểm soát | Theo nguồn, scope và mức độ rủi ro |
-| Critical/High release exposure | Số release đang triển khai có dependency bị đánh giá là rủi ro cao | Tách phát hiện kỹ thuật khỏi tình trạng exploitability |
-| Unexpected dependency delta | Số thay đổi package/scope/digest không có lý do hoặc phê duyệt | Hỗ trợ phát hiện supply-chain drift |
-| Policy gate pass rate | Artifact/release candidate đạt gate / tổng artifact được đánh giá | Ghi rõ những trường hợp ngoại lệ và cách tính |
-| Evidence integrity | Tỷ lệ snapshot, SBOM, attestation có digest/signature được xác minh | Lưu cả identity/trust policy của signer |
-| Time to identify exposure | Thời gian từ khi có cảnh báo phù hợp đến khi tìm đủ release/deployment bị ảnh hưởng | Đo khả năng ứng phó lỗ hổng mới |
-| Remediation verification | Tỷ lệ deployment đã thay bằng artifact sạch hơn và được xác minh digest | Không chỉ đếm ticket đã đóng |
+| Snapshot coverage | Release artifacts with valid snapshot / total artifacts requiring snapshots | Count per artifact, not only per release |
+| Artifact binding coverage | Snapshots verified bound to exact digest / total evaluated snapshots | Existing snapshot with wrong digest does not count |
+| SBOM completeness | Coverage of app/OS/runtime packages per control criteria | Do not claim 100% without a reliable measurement method |
+| Unpinned dependency count | Dependencies/base images/build inputs using uncontrolled mutable refs | Track by source, scope, and risk level |
+| Critical/High release exposure | Deployed releases containing dependencies rated high risk | Separate technical finding from exploitability status |
+| Unexpected dependency delta | Unexplained or unapproved package/scope/digest changes | Aids detection of supply-chain drift |
+| Policy gate pass rate | Artifacts/release candidates passing gate / total evaluated artifacts | Explicitly report exceptions and calculation method |
+| Evidence integrity | Share of snapshots, SBOMs, and attestations with verified digests/signatures | Record signer identity and trust policy too |
+| Time to identify exposure | Time from relevant advisory to locating all affected releases/deployments | Measures readiness to respond to new vulnerabilities |
+| Remediation verification | Share of deployments replaced with cleaner artifacts and digest-verified | Do not count closed tickets alone |
 
-Chỉ số cần ghi `as_of`, tập release đang được quản lý, chính sách bao phủ và loại môi trường. Một dashboard có nhiều SBOM nhưng thiếu liên kết triển khai thực tế vẫn khó trả lời câu hỏi “hệ thống đang chạy phiên bản nào?”.
+Metrics must record `as_of`, the managed release set, policy coverage, and environment types. A dashboard full of SBOMs lacking linkage to live deployments still cannot answer “which version is the system actually running?”.
 
-## 14. Những lỗi thường gặp và cách phòng tránh
+## 14. Common Mistakes and How to Prevent Them
 
-**1. Chỉ lưu `pom.xml` hoặc manifest.** Khai báo version range không bảo đảm resolution cố định; phụ thuộc bắc cầu có thể đổi. Hãy thu dependency đã giải quyết trong build thực tế và đối chiếu với output.
+**1. Storing only `pom.xml` or manifests.** Declaring version ranges does not guarantee fixed resolution; transitive dependencies can shift. Capture resolved dependencies from the actual build and reconcile with outputs.
 
-**2. SBOM sinh sau từ source mới nhất.** Nếu branch đã thay đổi, SBOM không còn đại diện artifact cũ. Hãy sinh/chốt bằng chứng khi build và bind tới artifact digest.
+**2. Generating SBOMs later from the latest source.** Once a branch advances, the SBOM no longer represents the older artifact. Generate and lock evidence at build time and bind it to the artifact digest.
 
-**3. Dùng image tag thay vì digest.** Tag có thể chuyển sang image khác. Hãy kiểm tra digest của manifest/image đúng kiến trúc lúc promote và deploy.
+**3. Using image tags instead of digests.** Tags can be repointed to another image. Verify the manifest/image digest for the exact target architecture at promotion and deployment.
 
-**4. Chỉ quét package ứng dụng.** OS package, thư viện native, base image và sidecar có thể bị bỏ sót. Hãy khai báo phạm vi, quét bổ sung và quản lý coverage gap.
+**4. Scanning only application packages.** OS packages, native libraries, base images, and sidecars can be missed. Declare scope, run supplemental scans, and manage coverage gaps.
 
-**5. Không ghi nguồn gói và checksum.** Cùng tên/phiên bản từ repository khác có thể khác nội dung. Hãy giữ nguồn và định danh bytes khi khả thi.
+**5. Omitting package origin and checksum.** Same name/version from different repositories may differ in content. Retain origins and byte identifiers where feasible.
 
-**6. Coi scan PASS là mãi mãi an toàn.** Dữ liệu lỗ hổng mới có thể xuất hiện sau release. Giữ snapshot bất biến và đánh giá lại khi có cảnh báo liên quan.
+**6. Treating a PASS scan as forever safe.** New vulnerability intelligence emerges post-release. Keep snapshots immutable and re-evaluate upon relevant advisories.
 
-**7. Tái sử dụng verdict sau rebuild.** Cùng source không đồng nghĩa cùng artifact. Rebuild phải có digest mới, snapshot mới và kiểm tra mới.
+**7. Reusing verdicts after a rebuild.** Same source does not guarantee the same artifact. A rebuild requires a new digest, new snapshot, and new checks.
 
-**8. Không quản lý dependency từ runtime.** Plugin tải động hoặc thay đổi base image có thể không có trong SBOM ban đầu. Kết hợp deployment inventory và quan sát runtime theo rủi ro.
+**8. Ignoring runtime dependencies.** Dynamically loaded plugins or base-image updates may be absent from the initial SBOM. Combine deployment inventory and runtime observation based on risk.
 
-**9. Coi SBOM là danh sách CVE.** SBOM là inventory; CVE, VEX, exploitability, mức ảnh hưởng và quyết định rủi ro là lớp phân tích riêng.
+**9. Treating an SBOM as a CVE list.** An SBOM is an inventory; CVEs, VEX, exploitability, impact, and risk decisions form a separate analytical layer.
 
-**10. Xóa snapshot cũ sau nâng cấp.** Việc này làm mất khả năng điều tra incident và audit lịch sử. Áp retention theo vòng đời và nghĩa vụ của tổ chức.
+**10. Deleting old snapshots after upgrades.** This destroys incident investigation and historical audit capability. Enforce retention aligned with lifecycle and organizational obligations.
 
-## 15. Bài tập thực hành
+## 15. Hands-On Exercise
 
-Một đội phát hành ứng dụng Java `order-api` phiên bản `4.2.0`. Pipeline build vào 08:00 và quét SBOM lúc 08:30; dashboard hiển thị “PASS”. Đến 10:00, nhóm triển khai chạy lại lệnh build từ cùng commit rồi đẩy image dưới tag `order-api:4.2.0`. Quá trình build không khóa phiên bản một plugin, và tag base image có thể cập nhật. Không có digest được lưu từ lần quét đầu. Ngày hôm sau, một thông báo lỗ hổng nhắc đến package bắc cầu mà Maven tree tại branch hiện tại không còn liệt kê.
+A team releases the Java application `order-api` version `4.2.0`. The pipeline builds at 08:00 and scans the SBOM at 08:30; the dashboard shows “PASS”. At 10:00, the deployment team reruns the build command from the same commit and pushes the image under tag `order-api:4.2.0`. The build does not lock a plugin version, and the base image tag is mutable. No digest was saved from the first scan. The next day, a vulnerability advisory cites a transitive package that the Maven tree on the current branch no longer lists.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Vì sao trạng thái “PASS” lúc 08:30 không đủ chứng minh image được deploy lúc 10:00 an toàn?
-2. Cần thu thập những dữ liệu nào để xác định chính xác release nào đang chứa package bắc cầu?
-3. Nên sửa quy trình để ngăn vấn đề tái diễn như thế nào?
-4. Nếu package thực sự nằm trong image đang chạy và bị ảnh hưởng, cần tạo bằng chứng gì sau khắc phục?
+1. Why is the 08:30 “PASS” status insufficient to prove the image deployed at 10:00 is safe?
+2. Which data must be collected to determine accurately which release contains the transitive package?
+3. How should the workflow be fixed to prevent recurrence?
+4. If the package is indeed present in the running image and affected, what evidence must be produced after remediation?
 
-**Gợi ý lời giải:**
+**Suggested Solutions:**
 
-1. Có **hai lần build** nên có thể có hai artifact khác nhau; plugin không khóa và base image mutable tạo rủi ro resolution/drift. Verdict cũ chưa được gắn với digest của image triển khai.
-2. Truy xuất CI runs, commit và build configuration, artifact registry digest, deployment/pod digest, SBOM/scan từng artifact, Maven dependency graph và OS package inventory. Nếu thiếu bản ghi lần build 10:00, cần quét trực tiếp image đã được lưu hoặc đang chạy, ghi rõ giới hạn bằng chứng.
-3. Khóa dependency và build inputs theo khả năng, sinh snapshot/SBOM từ lần build cuối thực sự được promote, lưu digest và provenance, chạy gate trên artifact đó, promote **đúng digest** và xác minh khi deploy. Chặn việc rebuild âm thầm sau khi duyệt.
-4. Lập finding hoặc incident tùy mức rủi ro; xác minh tính áp dụng, quyết định remediation/giảm thiểu, tạo artifact và snapshot mới, chạy lại gate, ghi digest được deploy, xác nhận loại bỏ thành phần bị ảnh hưởng và giữ lịch sử quá trình xử lý.
+1. There were **two separate builds**, so they could produce two different artifacts; the unpinned plugin and mutable base image create resolution/drift risk. The old verdict was never bound to the deployed image's digest.
+2. Retrieve CI runs, commit and build configuration, artifact registry digests, deployment/pod digests, per-artifact SBOMs/scans, Maven dependency graphs, and OS package inventories. If the 10:00 build lacks records, scan the stored or running image directly and note evidence limitations.
+3. Pin dependencies and build inputs where possible, generate snapshot/SBOM from the final build actually promoted, record digest and provenance, run the gate on that artifact, promote the **exact digest**, and verify at deploy time. Block silent rebuilds after approval.
+4. Open a finding or incident per risk level; verify applicability, decide remediation/mitigation, build a new artifact and snapshot, rerun the gate, record the deployed digest, confirm removal of the affected component, and retain the handling history.
 
 ---
 
-**Ghi nhớ:** Dependency snapshot không đơn thuần là một bảng liệt kê thư viện. Nó là **bằng chứng theo từng release**, cho phép kết nối dependency thật với source, build, artifact bất biến, security gate và môi trường triển khai. Khi tập thành phần được chốt đúng thời điểm và truy vết đáng tin cậy, tổ chức có thể đánh giá rủi ro supply chain, phản ứng trước lỗ hổng mới và chứng minh các quyết định phát hành trong chương trình Security Assurance.
+**Key Takeaway:** A dependency snapshot is not merely a table listing libraries. It is **per-release evidence** connecting real dependencies to source, build, immutable artifacts, security gates, and deployment environments. When components are locked at the right time and reliably traced, organizations can assess supply-chain risk, respond to new vulnerabilities, and substantiate release decisions across the Security Assurance program.

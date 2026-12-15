@@ -1,204 +1,204 @@
-# Phân quyền theo mục đích và ngữ cảnh
+# Purpose- and context-aware authorization
 
-Một nhân viên hỗ trợ của nền tảng học tập có quyền mở hồ sơ người học để giải quyết lỗi đăng nhập. Người này cũng có thể truy cập một số báo cáo tiến độ. Nhưng nếu họ lấy danh sách người học có điểm thấp để gửi cho một nhóm quảng cáo, việc đó có hợp lệ chỉ vì tài khoản đã được cấp quyền `read`? Nếu một quản lý doanh nghiệp có thể xem tỷ lệ hoàn thành khóa học của nhóm mình, điều đó có cho phép xem bài làm, dữ liệu sức khỏe trong tài liệu tải lên hoặc tiến độ của nhân viên thuộc doanh nghiệp khác không?
+A support agent on a learning platform has permission to open learner profiles to resolve login errors. They may also access certain progress reports. Yet if they pull a list of low-scoring learners to hand to a marketing team, is that valid simply because the account was granted `read` permission? If an enterprise manager can view their team's course completion rate, does that permit viewing submissions, health data in uploaded documents, or progress of employees at another company?
 
-Đây là giới hạn của cách phân quyền chỉ dựa trên **vai trò người dùng**. Trong một hệ thống xử lý dữ liệu cá nhân, câu hỏi đúng không chỉ là **“Ai được mở tài nguyên?”** mà còn là **“Ai được thực hiện hành động nào đối với loại dữ liệu nào, cho mục đích nào, trong ngữ cảnh nào và với những điều kiện quyền riêng tư nào?”**
+This is the limit of authorization based solely on **user roles**. In a system processing personal data, the right question is not merely **"Who may open the resource?"** but **"Who may perform which action on which category of data, for which purpose, in which context, and under which privacy conditions?"**
 
-**Phân quyền theo mục đích và ngữ cảnh** (*purpose- and context-aware authorization*) kết hợp quyền truy cập kỹ thuật với giới hạn sử dụng dữ liệu thực tế. Nó có thể sử dụng RBAC, ABAC, quan hệ chủ thể–tài nguyên và chính sách theo mục đích để kiểm soát từng yêu cầu, kể cả khi vai trò và tài khoản vẫn hợp lệ.
+**Purpose- and context-aware authorization** combines technical access permissions with real-world data usage boundaries. It can leverage RBAC, ABAC, subject–resource relationships, and purpose-based policies to govern each request, even when roles and accounts remain valid.
 
-Bài thuộc chương **Truy cập và ủy quyền** của module **SECURITY_DATA_PROTECTION_PRIVACY**, gắn với việc bảo vệ quyền riêng tư trong toàn bộ vòng đời dữ liệu cá nhân: **xác định mục đích, tối thiểu hóa thu thập, minh bạch và quyền của chủ thể, Privacy by Design, quản lý chia sẻ, lưu giữ, xóa dữ liệu và đánh giá tác động quyền riêng tư**.
+This lesson belongs to the **Access and Authorization** chapter of the **SECURITY_DATA_PROTECTION_PRIVACY** module, tied to protecting privacy across the entire personal data lifecycle: **purpose specification, collection minimization, transparency and subject rights, Privacy by Design, sharing governance, retention, data deletion, and privacy impact assessment**.
 
-> **Giới hạn pháp lý:** Cấp quyền trong ứng dụng **không tự tạo căn cứ pháp lý** để thu, sử dụng, tiết lộ hay giữ dữ liệu cá nhân. Quyền, cơ sở xử lý, điều kiện đặc thù, ngoại lệ và nghĩa vụ từng bên phụ thuộc luật, hợp đồng, hoạt động và nhóm chủ thể liên quan. Các quy tắc và đoạn mã dưới đây là **mô hình kỹ thuật minh họa**, không tự kết luận hoạt động được phép theo pháp luật hoặc đáp ứng đầy đủ một quy định cụ thể.
+> **Legal Boundary:** Granting application permissions **does not create a lawful basis** to collect, use, disclose, or retain personal data. Rights, processing bases, special conditions, exceptions, and each party's obligations depend on law, contracts, activities, and affected subject groups. The rules and code snippets below are **illustrative technical models**, and do not conclude that an activity is legally permitted or fully complies with any specific regulation.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau khi hoàn thành bài, bạn có thể:
+After completing this lesson, you can:
 
-1. Phân biệt **xác thực**, **ủy quyền**, **căn cứ xử lý**, **phê duyệt nghiệp vụ** và **lựa chọn/quyền của chủ thể dữ liệu**.
-2. Hiểu vai trò và hạn chế của **RBAC, ABAC, ReBAC** và **chính sách ràng buộc mục đích** trong hệ thống quản lý dữ liệu cá nhân.
-3. Xây dựng quyết định dựa trên **principal – action – resource – purpose – context – privacy constraints**.
-4. Thiết kế bộ phận **quyết định chính sách** và **thực thi chính sách** tại những điểm dữ liệu thật sự được truy xuất, sử dụng hoặc xuất ra ngoài.
-5. Xác định giới hạn theo người học, vai trò, tổ chức/tenant, quan hệ giảng dạy, mức nhạy cảm, phiên truy cập, môi trường và hành động.
-6. Phân biệt quyền **xem**, **sửa**, **xuất hàng loạt**, **tạo dữ liệu suy luận**, **gửi đối tác** và **xóa**, kể cả khi liên quan cùng một bảng dữ liệu.
-7. Xử lý thay đổi mục đích, trạng thái đồng ý khi áp dụng, phản đối, hạn chế xử lý, yêu cầu xóa và các trường hợp dữ liệu có nhiều mục đích.
-8. Bảo đảm quyết định còn hiệu lực trong **job bất đồng bộ, queue, cache, warehouse, backup, API đối tác và AI**.
-9. Kiểm thử lỗi truy cập chéo tenant, BOLA/IDOR, vượt quyền, dùng sai mục đích và giám sát mà không thu thêm dữ liệu cá nhân thừa.
+1. Distinguish **authentication**, **authorization**, **lawful basis**, **business approval**, and **data subject choices/rights**.
+2. Understand the roles and limits of **RBAC, ABAC, ReBAC**, and **purpose-bound policies** in systems managing personal data.
+3. Construct decisions based on **principal – action – resource – purpose – context – privacy constraints**.
+4. Design **policy decision** and **policy enforcement** components at the points where data is actually retrieved, used, or exported.
+5. Define boundaries by learner, role, organization/tenant, teaching relationship, sensitivity level, session, environment, and action.
+6. Distinguish **view**, **edit**, **bulk export**, **generate inferred data**, **send to partner**, and **delete**, even when targeting the same data table.
+7. Handle purpose changes, applicable consent states, objections, processing restrictions, deletion requests, and multi-purpose data scenarios.
+8. Ensure decisions remain valid across **async jobs, queues, caches, warehouses, backups, partner APIs, and AI**.
+9. Test cross-tenant access, BOLA/IDOR, privilege escalation, and purpose misuse, and monitor without collecting excess personal data.
 
-## 2. Phân biệt năm lớp quyết định thường bị gộp làm một
+## 2. Five decision layers often collapsed into one
 
-### 2.1. Xác thực (*authentication*)
+### 2.1. Authentication
 
-Xác thực trả lời **“Chủ thể yêu cầu là ai hoặc hệ thống nào?”** Ví dụ nhân viên A đăng nhập bằng tài khoản doanh nghiệp với phương thức xác thực phù hợp.
+Authentication answers **"Who or which system is making the request?"** For example, employee A logs in via a corporate account using an appropriate authentication method.
 
-Xác thực thành công chưa cho biết A được đọc dữ liệu nào, có đang làm việc cho khách hàng nào hay có được dùng kết quả vào mục đích gì.
+Successful authentication does not tell you which data A may read, which customer A serves, or for what purpose results may be used.
 
-### 2.2. Ủy quyền (*authorization*)
+### 2.2. Authorization
 
-Ủy quyền trả lời **“Danh tính đó được thực hiện hành động nào trên tài nguyên nào trong điều kiện hiện tại?”** Ví dụ một giảng viên được xem tiến độ của lớp họ đang phụ trách, không phải tất cả lớp của nền tảng.
+Authorization answers **"Which action may that identity perform on which resource under current conditions?"** For instance, an instructor may view progress for the class they teach, not all classes on the platform.
 
-### 2.3. Căn cứ và điều kiện xử lý dữ liệu
+### 2.3. Lawful basis and processing conditions
 
-Đây là câu hỏi quyền riêng tư/pháp lý: **“Hoạt động xử lý này có được phép và cần đáp ứng những điều kiện nào?”**
+This is the privacy/legal question: **"Is this processing activity permitted and which conditions must it satisfy?"**
 
-Một role `analytics_reader` có thể đọc bảng kết quả bài học về mặt kỹ thuật; điều đó **không tự cho phép** dùng kết quả làm hồ sơ marketing hoặc xếp hạng lao động. Căn cứ phải được xác định từ từng hoạt động và khung pháp luật áp dụng, không chỉ từ role hay một checkbox.
+An `analytics_reader` role may technically read the lesson-results table; that **does not automatically allow** using results for marketing profiles or workforce ranking. Basis must be established per activity and applicable legal framework, not from a role or a single checkbox.
 
-### 2.4. Phê duyệt nghiệp vụ
+### 2.4. Business approval
 
-Chủ sản phẩm, data owner hoặc người quản lý có thể phê duyệt một nhiệm vụ cụ thể. Tuy nhiên, **“đã được trưởng nhóm duyệt” không thay cho nghĩa vụ pháp lý**, cũng không bảo đảm kỹ thuật chỉ cấp đúng phạm vi.
+A product owner, data owner, or manager may approve a specific task. However, **"approved by team lead" does not replace legal obligations**, nor does it technically guarantee only the right scope is granted.
 
-### 2.5. Quyền và lựa chọn của chủ thể dữ liệu
+### 2.5. Data subject rights and choices
 
-Người có dữ liệu có thể có quyền truy cập, sửa, xóa, phản đối, rút lại sự đồng ý hoặc những quyền khác khi đủ điều kiện. Trạng thái quyền có thể làm **thay đổi việc một luồng được tiếp tục sử dụng dữ liệu hay không**, nhưng không tự thay thế toàn bộ điều kiện xử lý.
+Data subjects may hold rights to access, rectify, erase, object, withdraw consent, or other rights when conditions are met. Rights status can **change whether a flow may continue using data**, yet does not replace all processing conditions.
 
-### 2.6. Bảng tóm tắt
+### 2.6. Summary table
 
-| Lớp | Ví dụ câu hỏi | Không được suy ra |
+| Layer | Sample question | Must not infer |
 | --- | --- | --- |
-| Xác thực | Người đăng nhập có đúng là giảng viên B? | B được xem mọi hồ sơ. |
-| Ủy quyền | B có quyền `view_progress` cho lớp X? | B được dùng thông tin để quảng cáo. |
-| Pháp lý/quyền riêng tư | Mục đích báo cáo lớp có căn cứ và điều kiện gì? | Một role ứng dụng tạo ra căn cứ pháp lý. |
-| Phê duyệt nghiệp vụ | Chủ lớp đã giao B hỗ trợ lớp X chưa? | Phê duyệt cho X bao gồm mọi lớp và mọi mục đích. |
-| Quyền/lựa chọn của cá nhân | Có ràng buộc xử lý nào cần áp dụng cho người học C? | Mọi quyền đều tuyệt đối hoặc giống nhau với mọi mục đích. |
+| Authentication | Is the logged-in user truly instructor B? | B can view all profiles. |
+| Authorization | Does B have `view_progress` for class X? | B can use info for advertising. |
+| Legal/privacy | What basis and conditions govern class reporting? | An app role creates a lawful basis. |
+| Business approval | Did the class owner assign B to support class X? | Approval for X covers all classes and purposes. |
+| Individual rights/choices | Do processing restrictions apply to learner C? | All rights are absolute or identical across purposes. |
 
-**Một yêu cầu được phép cần thỏa những kiểm tra liên quan ở từng lớp; không dùng một lớp để bỏ qua lớp khác.**
+**A permitted request must satisfy relevant checks at each layer; never use one layer to bypass another.**
 
-## 3. Tại sao role-based access control chưa đủ?
+## 3. Why is role-based access control insufficient?
 
-**RBAC (Role-Based Access Control)** gắn hành động với vai trò như `support_agent`, `teacher`, `company_admin` hoặc `security_analyst`.
+**RBAC (Role-Based Access Control)** binds actions to roles such as `support_agent`, `teacher`, `company_admin`, or `security_analyst`.
 
-RBAC hữu ích vì rõ trách nhiệm và dễ vận hành cho những hoạt động ổn định. Nhưng trong quản trị dữ liệu cá nhân, role **không mô tả đầy đủ**:
+RBAC is useful for clear accountability and steady operations. Yet in personal data governance, roles **fail to fully express**:
 
-- Nhân viên hỗ trợ đang xử lý ticket của người học nào.
-- Giảng viên có đang được phân công giảng dạy lớp cụ thể không.
-- Báo cáo thuộc doanh nghiệp nào và có chứa người của tenant khác không.
-- Người dùng yêu cầu xem một bản ghi, export hàng loạt hay tạo dữ liệu suy luận.
-- Mục đích xử lý có thay đổi từ “hỗ trợ học tập” sang “đánh giá nhân sự” không.
-- Dữ liệu có thuộc loại nhạy cảm hoặc có người thứ ba trong file không.
-- Lựa chọn hoặc quyền của chủ thể dữ liệu có đang hạn chế hoạt động này không.
-- Quyền chỉ cần trong cửa sổ thời gian hay phiên công việc đã xác định.
+- Which learner's ticket a support agent is actively handling.
+- Whether an instructor is currently assigned to teach a specific class.
+- Which enterprise a report belongs to and whether it contains other tenants' users.
+- Whether a user requests viewing one record, bulk exporting, or generating inferences.
+- Whether processing purpose shifts from "learning support" to "staff evaluation".
+- Whether data is sensitive or files include third parties.
+- Whether data subject choices or rights currently restrict the activity.
+- Whether access is needed only within a defined time window or work session.
 
-Một role như `support_read_all` có thể phục vụ quá nhiều yêu cầu tiện lợi nhưng **tạo quyền truy cập vượt nhu cầu**.
+A role like `support_read_all` may serve convenience yet **creates access beyond need**.
 
-### 3.1. Thêm role không phải lúc nào giải quyết được
+### 3.1. Adding more roles does not always solve it
 
-Nếu tạo các role `teacher_class_A`, `teacher_class_B`, `teacher_class_C` cho mọi lớp, danh sách có thể bùng nổ khi lớp thay đổi. Tổ chức cần tính đến **quan hệ giảng viên–lớp–người học** ở thời điểm truy vấn.
+Creating roles `teacher_class_A`, `teacher_class_B`, `teacher_class_C` for every class causes lists to explode as classes change. Organizations need to evaluate **instructor–class–learner relationships** at query time.
 
-### 3.2. Role còn có thể được dùng sai mục đích
+### 3.2. Roles can still be used out of purpose
 
-Một nhân viên HR và một giảng viên đều có thể xem trạng thái hoàn thành cho nhiệm vụ phù hợp, nhưng **hành động, độ chi tiết, bối cảnh sử dụng và căn cứ** có thể khác. Không nên cấp chung một role “đọc tiến độ” rồi cho phép dùng dữ liệu tùy ý.
+An HR staffer and an instructor may both view completion status for appropriate tasks, yet **actions, granularity, usage context, and legal bases** may differ. Never grant a shared "read progress" role allowing arbitrary data use.
 
-## 4. RBAC, ABAC, ReBAC và mục đích xử lý
+## 4. RBAC, ABAC, ReBAC, and processing purpose
 
-| Mô hình | Dựa trên điều gì? | Ví dụ trong nền tảng học tập | Lưu ý |
+| Model | Based on what? | Learning platform example | Note |
 | --- | --- | --- | --- |
-| **RBAC** | Vai trò và nhóm quyền. | `teacher` có thể truy cập chức năng quản lý lớp. | Cần giới hạn lớp và loại dữ liệu thực tế. |
-| **ABAC** (*Attribute-Based Access Control*) | Thuộc tính của người, dữ liệu, hành động và môi trường. | Chỉ truy cập kết quả khi đúng tenant, trạng thái phân công và mục đích. | Thuộc tính phải đáng tin cậy và được cập nhật. |
-| **ReBAC** (*Relationship-Based Access Control*) | Quan hệ giữa principal và tài nguyên. | Giảng viên đang dạy lớp chứa người học đó. | Quan hệ phải có thời hạn và nguồn xác thực. |
-| **Policy/Context-aware** | Các quy tắc và điều kiện theo bối cảnh. | Hỗ trợ kỹ thuật chỉ xem diagnostic fields trong ticket đang mở. | Quy tắc không tự quyết định nghĩa vụ pháp lý. |
-| **Purpose-bound** | Mục đích sử dụng dữ liệu được phê duyệt. | Sự kiện học chỉ phục vụ tiếp tục bài, không tự chảy sang marketing. | Cần chặn ở data flow, không chỉ ghi nhãn mục đích. |
-| **JIT/PAM** | Quyền đặc quyền theo nhiệm vụ và thời gian. | Kỹ sư được xem trạng thái đồng bộ trong cửa sổ xử lý lỗi. | Giải quyết thời hạn quyền, không thay kiểm tra mục đích. |
+| **RBAC** | Roles and permission groups. | `teacher` accesses class management features. | Needs actual class and data-type limits. |
+| **ABAC** (*Attribute-Based Access Control*) | Attributes of person, data, action, and environment. | Access results only when tenant, assignment status, and purpose match. | Attributes must be trusted and kept fresh. |
+| **ReBAC** (*Relationship-Based Access Control*) | Relationships between principal and resource. | Instructor currently teaches class containing that learner. | Relationships need expirations and authoritative sources. |
+| **Policy/Context-aware** | Contextual rules and conditions. | Tech support sees only diagnostic fields in an open ticket. | Rules do not decide statutory obligations on their own. |
+| **Purpose-bound** | Approved data usage purpose. | Learning events serve lesson resumption, not auto-flowing to marketing. | Must block in data flows, not merely label purposes. |
+| **JIT/PAM** | Task- and time-bound privileged access. | Engineer views sync status during an error-handling window. | Solves access duration, not purpose checks. |
 
-Các mô hình này **có thể phối hợp**. Một thiết kế hợp lý có thể bắt đầu bằng role, lọc theo tenant và quan hệ, kiểm tra mục đích cùng trạng thái quyền riêng tư, rồi áp dụng giới hạn bản ghi và cột dữ liệu.
+These models **can work together**. A sound design may start with role, filter by tenant and relationship, verify purpose and privacy rights status, and then apply record and column restrictions.
 
-### 4.1. Đừng đồng nhất “policy-based” với “đã hợp pháp”
+### 4.1. Do not equate "policy-based" with "lawful"
 
-Một policy engine trả về `allow` chỉ nói **bộ quy tắc đang cấu hình cho phép yêu cầu**. Nếu quy tắc thiếu dữ liệu trẻ em hoặc căn cứ xử lý chưa được đánh giá, kết quả `allow` có thể vẫn không đủ. Cần quản trị **nguồn và phiên bản chính sách** với trách nhiệm pháp lý/nghiệp vụ phù hợp.
+A policy engine returning `allow` only means **the configured rule set permits the request**. If rules omit children's data protections or an unassessed processing basis, `allow` may remain insufficient. Govern **policy sources and versions** with appropriate legal/business accountability.
 
-### 4.2. Kết hợp có thứ tự và không bỏ qua ràng buộc
+### 4.2. Combine in order without skipping constraints
 
-Một cách tư duy:
+A helpful mental checklist:
 
-1. **Danh tính hợp lệ?**
-2. **Hoạt động và căn cứ/điều kiện xử lý đã được chấp thuận theo phạm vi?**
-3. **Principal có role, quan hệ và nhiệm vụ phù hợp?**
-4. **Resource, tenant, dữ liệu và hành động có nằm trong scope?**
-5. **Ngữ cảnh truy cập và quyền của cá nhân có cho phép thực thi lúc này?**
-6. **Có nghĩa vụ giảm dữ liệu, che trường, ghi audit hoặc giới hạn thời gian?**
+1. **Valid identity?**
+2. **Processing activity and basis/conditions approved within scope?**
+3. **Principal holds matching role, relationship, and task?**
+4. **Resource, tenant, data, and action within scope?**
+5. **Access context and individual rights permit execution right now?**
+6. **Obligations for data reduction, field masking, auditing, or time limits?**
 
-Kết quả không nhất thiết là nhị phân `allow/deny`. Có thể là **chỉ cấp một phần dữ liệu, yêu cầu thêm kiểm tra, ẩn một số trường hoặc chuyển đánh giá**, tùy khả năng hệ thống.
+Outcomes need not be binary `allow/deny`. They may **grant partial data, require extra verification, hide specific fields, or route to review**, depending on system capabilities.
 
-## 5. Mô hình quyết định: principal – action – resource – purpose – context
+## 5. Decision model: principal – action – resource – purpose – context
 
-Một yêu cầu ủy quyền nên được biểu diễn thành những thành phần tách biệt.
+An authorization request should be modeled into distinct components.
 
-### 5.1. Principal: ai thực hiện?
+### 5.1. Principal: who is acting?
 
-- Người học đang đăng nhập.
-- Giảng viên được phân công.
-- Nhân viên hỗ trợ xử lý ticket.
-- Quản lý đào tạo của một tổ chức.
-- Kỹ sư SRE xử lý sự cố.
-- Service account chạy báo cáo.
-- Nhà cung cấp hỗ trợ hoặc API đối tác.
+- Authenticated learner.
+- Assigned instructor.
+- Support agent handling a ticket.
+- Enterprise training manager.
+- SRE engineer handling an incident.
+- Service account running reports.
+- Support vendor or partner API.
 
-**Principal là danh tính được xác minh**, không phải chuỗi `user_id` do client tự chọn. Với dịch vụ máy, cần định danh workload và người sở hữu trách nhiệm.
+**Principal is a verified identity**, never a client-chosen `user_id` string. For machine services, define workload identity and accountable owners.
 
-### 5.2. Action: muốn làm gì?
+### 5.2. Action: what do they want to do?
 
-Phân biệt:
+Distinguish:
 
-- `view_summary`: xem số liệu tổng hợp.
-- `view_record`: xem bản ghi cá nhân.
-- `view_sensitive_content`: xem file hoặc nội dung có tính nhạy cảm.
-- `edit_progress`: sửa trạng thái bài học.
-- `download_export`: tạo bản sao dữ liệu.
-- `send_to_vendor`: chuyển dữ liệu cho bên nhận.
-- `build_profile`: tạo hồ sơ/nhãn suy luận.
-- `delete_data`: xóa hoặc xử lý theo quyền/hạn lưu.
-- `grant_access`: cấp quyền cho người khác.
+- `view_summary`: view aggregate metrics.
+- `view_record`: view individual record.
+- `view_sensitive_content`: view sensitive files or contents.
+- `edit_progress`: alter lesson status.
+- `download_export`: create a data copy.
+- `send_to_vendor`: transmit data to a recipient.
+- `build_profile`: generate inferred profiles/labels.
+- `delete_data`: delete or handle per rights/retention.
+- `grant_access`: grant permissions to others.
 
-**Quyền đọc không tự bao gồm export hoặc gửi AI**. Cả hai có thể làm dữ liệu rời khỏi hệ thống và khó thu hồi hơn việc xem tại màn hình.
+**Read access does not automatically include export or sending to AI.** Both move data out of the system and are harder to revoke than on-screen viewing.
 
-### 5.3. Resource: tài nguyên nào?
+### 5.3. Resource: which resource?
 
-Resource có thể là API, khóa học, nhóm người học, một bản ghi, file tải lên, báo cáo, dataset hoặc model. Nên có:
+A resource may be an API, course, learner cohort, record, uploaded file, report, dataset, or model. It should carry:
 
-- `resource_id` và loại tài nguyên.
-- `tenant_id` hoặc pháp nhân liên quan.
-- `data_subject_ref` trong phạm vi cần thiết.
-- Loại dữ liệu và mức nhạy cảm theo đánh giá.
-- Chính sách mục đích, thời hạn và các ràng buộc liên quan.
-- Quan hệ sở hữu/được phân công.
-- Khả năng chứa dữ liệu của người thứ ba.
+- `resource_id` and resource type.
+- `tenant_id` or relevant legal entity.
+- `data_subject_ref` within needed scope.
+- Data category and evaluated sensitivity level.
+- Purpose policy, retention, and applicable constraints.
+- Ownership/assignment relationship.
+- Potential presence of third-party data.
 
-Một file nộp bài có thể chứa thông tin **của nhiều chủ thể**. Không thể suy mọi người trong file đều có cùng quyền hoặc người tải tệp có toàn quyền đối với tất cả nội dung.
+A submitted assignment file may contain info **of multiple subjects**. Never assume everyone in a file shares identical rights or that the uploader holds full rights over all contents.
 
-### 5.4. Purpose: vì sao dữ liệu được dùng?
+### 5.4. Purpose: why is the data used?
 
-Mục đích phải đủ cụ thể để kiểm tra:
+Purposes must be specific enough to verify:
 
-- `account_access`: tạo và vận hành tài khoản.
-- `learning_progress`: giúp người học theo dõi tiến độ.
-- `teacher_feedback`: giảng viên đưa phản hồi trong lớp được phân công.
-- `support_case_resolution`: giải quyết yêu cầu hỗ trợ cụ thể.
-- `aggregate_course_reporting`: thống kê mức nhóm phù hợp.
-- `optional_course_marketing`: tiếp thị khóa học trong phạm vi và điều kiện liên quan.
-- `personalized_learning_recommendation`: gợi ý cá nhân hóa khi được đánh giá.
-- `security_incident_response`: ứng phó sự cố hệ thống.
+- `account_access`: create and operate accounts.
+- `learning_progress`: help learners track progress.
+- `teacher_feedback`: instructors provide feedback in assigned classes.
+- `support_case_resolution`: resolve a specific support case.
+- `aggregate_course_reporting`: appropriate group-level statistics.
+- `optional_course_marketing`: course marketing within relevant scope and conditions.
+- `personalized_learning_recommendation`: personalized recommendations when evaluated.
+- `security_incident_response`: system incident response.
 
-Mục đích không nên là giá trị tự do `any_business_purpose` hoặc `other` để đi qua mọi gate. Nên có **registry và chủ sở hữu**, điều kiện, dữ liệu được phép và người nhận phù hợp.
+Purpose should not be a catch-all string like `any_business_purpose` or `other` passing every gate. Maintain a **registry and owners**, conditions, permitted data, and appropriate recipients.
 
-### 5.5. Context: điều kiện hiện tại
+### 5.5. Context: current conditions
 
-Context là những thuộc tính có liên quan tại **thời điểm yêu cầu**:
+Context comprises attributes relevant at **request time**:
 
-- Tenant và quan hệ với người có dữ liệu.
-- Ticket, sự cố, lớp học hoặc chương trình đang hoạt động.
-- Trạng thái phân công, hợp đồng hoặc ủy quyền đại diện.
-- Môi trường production/staging và độ tin cậy của thiết bị/phiên khi phù hợp.
-- Thời gian và cửa sổ quyền tạm.
-- Độ nhạy cảm của bản ghi và trạng thái dữ liệu.
-- Trạng thái xử lý theo mục đích, lựa chọn/quyền liên quan.
-- Mức rủi ro thao tác: xem một bản ghi hay xuất hàng loạt.
-- Cấu hình hiện hành và phiên bản chính sách.
+- Tenant and relationship to data subjects.
+- Active ticket, incident, class, or program.
+- Assignment, contract, or representative delegation status.
+- Production/staging environment and device/session assurance where appropriate.
+- Timestamps and temporary grant windows.
+- Record sensitivity and data status.
+- Purpose processing status and relevant choices/rights.
+- Operation risk level: single record view vs bulk export.
+- Active configuration and policy version.
 
-**Context không phải “muốn thêm thông tin gì cũng được”**. Một tín hiệu như vị trí thiết bị, IP hoặc lịch sử hành vi nhân viên cũng có thể là dữ liệu cá nhân; chỉ sử dụng khi cần thiết, có điều kiện phù hợp và hạn chế lưu giữ.
+**Context does not mean "collect whatever info you want".** Signals like device location, IP, or employee behavior history can also be personal data; use only when needed, under appropriate conditions, with limited retention.
 
-## 6. Ngữ cảnh phải đáng tin cậy
+## 6. Context must be trustworthy
 
-### 6.1. Những thuộc tính không nên tin từ client
+### 6.1. Attributes never to trust from the client
 
-Ví dụ request:
+Sample request:
 
 ~~~json
 {
@@ -211,175 +211,175 @@ Ví dụ request:
 }
 ~~~
 
-Client có thể tự điền những giá trị này. **Không được coi đó là bằng chứng quyền**.
+Clients can arbitrarily populate these values. **Never treat them as proof of authorization.**
 
-Backend phải xác minh danh tính từ hệ thống xác thực, role và quan hệ từ nguồn quản trị, mục đích từ workflow được chấp thuận, trạng thái quyền riêng tư từ nguồn phù hợp, còn tình trạng khẩn cấp từ quy trình đã thiết kế.
+The backend must verify identity from the authentication system, roles and relationships from governance sources, purpose from approved workflows, privacy status from authoritative stores, and emergencies from designed procedures.
 
-### 6.2. Bảng nguồn sự thật
+### 6.2. Source-of-truth table
 
-| Thuộc tính | Nguồn có thể đáng tin cậy | Lỗi cần tránh |
+| Attribute | Potentially trustworthy source | Mistake to avoid |
 | --- | --- | --- |
-| Danh tính principal | IdP, workload identity, phiên xác thực được kiểm chứng. | Tin `user_id` trong request body. |
-| Vai trò | IAM/role service có phiên bản và quyền quản trị. | Tin chuỗi `role=admin` do client gửi. |
-| Quan hệ lớp–giảng viên | Hệ thống phân công có owner và ngày hiệu lực. | Giảng viên tự khai đang phụ trách lớp. |
-| Tenant của resource | Metadata lưu cùng resource hoặc kho tin cậy. | Dùng tenant từ query string để quyết định ownership. |
-| Purpose đã được duyệt | Processing/purpose registry và workflow tương ứng. | Để caller chọn chuỗi bất kỳ. |
-| Quyền/lựa chọn liên quan | Nguồn quản lý quyết định theo từng mục đích và phạm vi. | Dùng một cờ `consented=true` cho mọi hoạt động. |
-| Hạn quyền tạm | Grant service/PAM có trạng thái hiện hành. | Chỉ tin token đã phát nhiều giờ trước. |
-| Độ nhạy cảm dữ liệu | Classification/metadata và đánh giá nội dung phù hợp. | Đánh dấu mọi bảng thiếu tên là “phi cá nhân”. |
+| Principal identity | IdP, workload identity, verified auth session. | Trusting `user_id` in request body. |
+| Role | Versioned, governed IAM/role service. | Trusting client-sent `role=admin` string. |
+| Class–instructor relation | Assignment system with owner and effective dates. | Instructor self-declaring they teach a class. |
+| Resource tenant | Metadata stored with resource or trusted store. | Using query-string tenant to decide ownership. |
+| Approved purpose | Processing/purpose registry and matching workflow. | Letting callers pick arbitrary strings. |
+| Relevant rights/choices | Authoritative decision store per purpose and scope. | Using one `consented=true` flag for all activities. |
+| Temporary grant expiry | Grant service/PAM holding current state. | Trusting only a token issued hours ago. |
+| Data sensitivity | Classification/metadata and appropriate content review. | Labeling every nameless table "non-personal". |
 
-### 6.3. Thuộc tính có thể cũ
+### 6.3. Attributes can become stale
 
-Một giảng viên đổi lớp lúc 10:00, nhưng cache quan hệ cập nhật lúc 12:00. Nếu không xét độ mới, người này có thể tiếp tục xem tiến độ lớp cũ.
+An instructor switches classes at 10:00, yet the relationship cache updates at 12:00. Without freshness checks, they may continue viewing the old class's progress.
 
-Cần định nghĩa **độ mới chấp nhận được**, invalidation và cơ chế khi policy source không sẵn sàng. Không tự mặc định thuộc tính cũ vẫn đủ cho thao tác rủi ro cao.
+Define **acceptable freshness**, invalidation, and behavior when policy sources are unavailable. Never default to trusting stale attributes for high-risk actions.
 
-## 7. Giới hạn theo tenant và quan hệ công việc
+## 7. Boundaries by tenant and work relationship
 
-Trong nền tảng học tập đa khách hàng, việc phân cách tenant là lớp bắt buộc của quyền truy cập hệ thống.
+In multi-tenant learning platforms, tenant isolation is a mandatory layer of system access control.
 
-### 7.1. Truy cập chéo tenant
+### 7.1. Cross-tenant access
 
-Một quản lý thuộc tổ chức A nhập URL hồ sơ thuộc tổ chức B. Nếu API chỉ kiểm tra role `company_manager` rồi trả dữ liệu, đó là **lỗi kiểm soát đối tượng** thường gọi là *Broken Object Level Authorization* (BOLA/IDOR).
+A manager in organization A enters a URL for a profile in organization B. If the API only checks role `company_manager` and returns data, that is an **object-level control failure** commonly called *Broken Object Level Authorization* (BOLA/IDOR).
 
-**Không dùng việc đoán khó ID hoặc ẩn nút trên frontend để thay kiểm tra backend.**
+**Never substitute unpredictable IDs or hidden frontend buttons for backend checks.**
 
-### 7.2. Quan hệ giảng dạy
+### 7.2. Teaching relationships
 
-Giảng viên nên được xem **người học thuộc lớp mình đang phụ trách theo phạm vi được giao**, không phải mọi người trong cùng một tenant. Quan hệ có thể thay đổi khi hết khóa, đổi người phụ trách hoặc chuyển người học.
+Instructors should see **learners belonging to classes they currently teach within assigned scope**, not everyone in the same tenant. Relationships change when courses end, instructors change, or learners transfer.
 
-### 7.3. Vai trò “super admin”
+### 7.3. The "super admin" role
 
-Tài khoản quản trị hạ tầng có thể cần quyền cấu hình hệ thống, nhưng không nhất thiết cần truy cập nội dung hồ sơ người học. Nên cân nhắc tách:
+Infrastructure admin accounts may need system configuration rights, yet do not necessarily need access to learner profile contents. Consider separating:
 
-- Quyền quản trị cấu hình/hạ tầng.
-- Quyền quản lý account và metadata.
-- Quyền xem dữ liệu cá nhân.
-- Quyền xem nội dung nhạy cảm.
-- Quyền xuất và chia sẻ dữ liệu.
+- Infrastructure/configuration admin rights.
+- Account and metadata management rights.
+- Personal data viewing rights.
+- Sensitive content viewing rights.
+- Data export and sharing rights.
 
-**Admin của hệ thống không mặc nhiên là admin của mọi mục đích xử lý.**
+**System admin is not automatically admin of every processing purpose.**
 
-### 7.4. Truy vấn tổng hợp và nhóm nhỏ
+### 7.4. Aggregate queries and small groups
 
-Một dashboard trả tỷ lệ hoàn thành theo nhóm nhỏ có thể gián tiếp tiết lộ tiến độ của cá nhân dù không hiện tên. Phân quyền cần xét **độ hạt và nguy cơ nhận diện lại**, không chỉ tên bảng `aggregated_reports`.
+A dashboard returning completion rates for a tiny group may indirectly reveal an individual's progress despite hiding names. Authorization must evaluate **granularity and re-identification risk**, not just a table name like `aggregated_reports`.
 
-## 8. Ràng buộc mục đích vào dữ liệu và luồng xử lý
+## 8. Binding purpose into data and processing flows
 
-### 8.1. Mục đích ở cấp hoạt động và data product
+### 8.1. Purpose at activity and data-product level
 
-Một dữ liệu có thể phục vụ nhiều mục đích phù hợp, nhưng **không nên có nhãn “được dùng cho mọi thứ”**.
+A piece of data may serve multiple appropriate purposes, yet **should never be labeled "usable for everything"**.
 
-Ví dụ:
+Examples:
 
-| Dữ liệu | Mục đích có thể được đánh giá | Điều cần giới hạn |
+| Data | Candidate purposes to evaluate | Boundaries needed |
 | --- | --- | --- |
-| Email | Đăng nhập, gửi thông tin tài khoản, marketing riêng khi phù hợp. | Người nhận/kênh và điều kiện theo từng mục đích. |
-| Tiến độ bài học | Hiển thị cá nhân, giảng viên hỗ trợ, báo cáo nhóm. | Độ chi tiết và ai được xem từng phạm vi. |
-| Kết quả bài kiểm tra | Phản hồi học tập, chứng nhận. | Không tự dùng cho quyết định lao động. |
-| Event sử dụng | Chẩn đoán lỗi, phân tích tính năng khi phù hợp. | Không tự lưu chi tiết vô hạn hoặc tạo hồ sơ mới. |
-| File bài tập | Phản hồi/chấm bài trong mục đích đã xác định. | Không tự chuyển cho AI/đối tác chưa đánh giá. |
-| Log an ninh | Phát hiện/điều tra sự cố. | Không tự tái sử dụng cho quảng cáo. |
+| Email | Login, account notices, separate marketing where appropriate. | Recipients/channels and conditions per purpose. |
+| Lesson progress | Personal display, instructor support, group reporting. | Granularity and who views each scope. |
+| Quiz results | Learning feedback, certification. | Never auto-use for employment decisions. |
+| Usage events | Bug diagnostics, feature analytics where appropriate. | Do not retain raw detail indefinitely or build new profiles. |
+| Assignment files | Feedback/grading within defined purpose. | Do not auto-route to unassessed AI/partners. |
+| Security logs | Incident detection/investigation. | Do not repurpose for advertising. |
 
-Bảng này mô tả **các mục đích ứng viên cần được đánh giá**, không khẳng định mọi mục đích đều hợp pháp hoặc được triển khai.
+This table describes **candidate purposes requiring evaluation**, and does not assert all purposes are lawful or implemented.
 
-### 8.2. Mục đích không nằm trong database một cách tự nhiên
+### 8.2. Purpose does not live in the database naturally
 
-Cùng một bảng `learning_events` có thể được nhiều dịch vụ truy cập. Vì vậy muốn ràng buộc mục đích, tổ chức cần:
+The same `learning_events` table may be accessed by multiple services. To bind purpose, an organization needs:
 
-1. Có **purpose registry** với owner, phạm vi và chính sách.
-2. Liên kết data flow, API, dataset và nhà cung cấp với purpose được phê duyệt.
-3. Kiểm tra ở nơi dữ liệu được **cấp, truy vấn, xuất hoặc dùng tiếp**.
-4. Giới hạn các job phân tích và hệ thống downstream.
-5. Có audit theo mục đích với lượng dữ liệu tối thiểu.
-6. Phát hiện luồng mới không có mục đích hoặc vượt data contract.
+1. A **purpose registry** with owners, scopes, and policies.
+2. Data flows, APIs, datasets, and vendors linked to approved purposes.
+3. Checks where data is **granted, queried, exported, or reused**.
+4. Constraints on analytics jobs and downstream systems.
+5. Purpose-tracked auditing with minimal data.
+6. Detection of unpurposed flows or data contract drift.
 
-Một nhãn `purpose_id` là bằng chứng tổ chức dữ liệu, **không phải biện pháp ngăn chặn nếu mọi dịch vụ đều có thể bỏ qua**.
+A `purpose_id` label is organizational evidence, **not a preventive control if every service can ignore it**.
 
-### 8.3. Tránh function creep
+### 8.3. Preventing function creep
 
-Khi một nhóm muốn dùng lịch sử học để chấm điểm năng suất, phải đánh giá đó có phải **mục đích mới**, dữ liệu có cần thiết, căn cứ/điều kiện và tác động ra sao. Không chỉ tạo role `HR_READ` để dùng lại bảng.
+When a team wants to use learning history to score staff productivity, assess whether it is a **new purpose**, whether data is necessary, and what basis/conditions and impacts apply. Never simply create an `HR_READ` role to reuse the table.
 
-## 9. Policy decision point và policy enforcement point
+## 9. Policy decision point and policy enforcement point
 
-Một kiến trúc thường tách:
+An architecture typically separates:
 
-- **PEP (Policy Enforcement Point):** điểm thực tế chặn/cho phép truy vấn, che trường hoặc áp dụng điều kiện, ví dụ API gateway, service, database access layer, export worker.
-- **PDP (Policy Decision Point):** thành phần đánh giá chính sách và trả quyết định phù hợp.
-- **PIP (Policy Information Point):** nguồn cung cấp thuộc tính/quan hệ như IAM, tenant registry, purpose registry, quyền chủ thể.
-- **PAP (Policy Administration Point):** nơi quản lý, rà soát, phiên bản hóa và phát hành chính sách.
+- **PEP (Policy Enforcement Point):** actual point blocking/allowing queries, masking fields, or applying conditions, e.g., API gateway, service, database access layer, export worker.
+- **PDP (Policy Decision Point):** component evaluating policies and returning decisions.
+- **PIP (Policy Information Point):** source supplying attributes/relationships such as IAM, tenant registry, purpose registry, subject rights.
+- **PAP (Policy Administration Point):** place managing, reviewing, versioning, and publishing policies.
 
-Đây là **mô hình kiến trúc tham khảo**; hệ thống nhỏ có thể thực thi trong một service, miễn bảo đảm quyết định nhất quán, kiểm chứng và không thể bỏ qua dễ dàng.
+This is a **reference architectural model**; smaller systems may enforce within a single service, provided decisions stay consistent, verifiable, and hard to bypass.
 
 ~~~mermaid
 flowchart TD
-    A["Người dùng / workload có danh tính"] --> B["API / Data service: PEP"]
+    A["Authenticated user / workload"] --> B["API / Data service: PEP"]
     B --> C["PDP: role + relation + resource + action + purpose + context"]
-    D["IAM / phiên xác thực"] --> E["PIP: thuộc tính đáng tin cậy"]
-    F["Tenant, lớp, data classification"] --> E
-    G["Purpose registry, quyền/lựa chọn theo phạm vi"] --> E
+    D["IAM / auth session"] --> E["PIP: trusted attributes"]
+    F["Tenant, class, data classification"] --> E
+    G["Purpose registry, scoped rights/choices"] --> E
     H["Grant, time, risk/incident context"] --> E
     E --> C
-    I["PAP: chính sách được review và phiên bản hóa"] --> C
+    I["PAP: reviewed and versioned policies"] --> C
     C --> J{"Decision"}
-    J -- "Deny" --> K["Không cấp dữ liệu; phản hồi phù hợp"]
-    J -- "Review" --> L["Đánh giá/phê duyệt bổ sung"]
-    J -- "Allow with obligations" --> M["PEP lọc row/column, action, export và audit"]
-    M --> N["Kho dữ liệu / báo cáo / downstream được phép"]
+    J -- "Deny" --> K["Return no data; appropriate response"]
+    J -- "Review" --> L["Additional assessment/approval"]
+    J -- "Allow with obligations" --> M["PEP filters rows/columns, action, export, and audits"]
+    M --> N["Permitted data store / report / downstream"]
 ~~~
 
-### 9.1. Nghĩa vụ đi kèm quyết định
+### 9.1. Obligations accompanying decisions
 
-Ngoài `allow`, policy có thể trả các **obligations**:
+Beyond `allow`, a policy can return **obligations**:
 
-- Chỉ những trường `sync_status` và `last_updated_at`.
-- Chỉ người học trong lớp được phân công.
-- Che email/số điện thoại nếu nhiệm vụ không cần.
-- Không export; chỉ hiển thị trong support UI.
-- Bắt buộc có ticket còn hiệu lực.
-- Ghi audit metadata tối thiểu.
-- Chỉ truy cập cho đến thời hạn grant.
-- Hạn chế kết quả khi kèm dữ liệu người thứ ba.
-- Cần người thứ hai xác nhận trước thao tác có tác động lớn khi thiết kế yêu cầu.
+- Return only `sync_status` and `last_updated_at`.
+- Include only learners in assigned classes.
+- Mask email/phone if unneeded for the task.
+- Disallow export; render only in support UI.
+- Require an active ticket.
+- Log minimal audit metadata.
+- Access valid only until grant expiration.
+- Restrict results when third-party data is present.
+- Require second-person confirmation before high-impact operations where designed.
 
-Nếu PDP trả `allow with restrictions` nhưng PEP **không áp dụng restrictions**, kiểm soát thực tế không đạt yêu cầu.
+If the PDP returns `allow with restrictions` yet the PEP **fails to enforce restrictions**, actual control fails.
 
-### 9.2. Chính sách nên mặc định từ chối khi thiếu điều kiện
+### 9.2. Policies should default to deny when conditions are missing
 
-Đối với yêu cầu có dữ liệu cá nhân, kết quả thiếu danh tính, tenant, policy version hoặc purpose được duyệt thường cần **không cấp dữ liệu** hoặc chuyển đánh giá. Không nên có fallback `allow_all` khi PDP timeout.
+For personal data requests, missing identity, tenant, policy version, or approved purpose typically requires **denying data** or routing to review. Never fall back to `allow_all` on PDP timeouts.
 
-Cơ chế khẩn cấp nếu cần phải là **đường riêng có điều kiện, bảo vệ và hậu kiểm**, không phải tắt kiểm tra quyền riêng tư toàn hệ thống.
+Emergency mechanisms, if needed, must be **separate conditional, protected, and post-reviewed paths**, never disabling privacy checks system-wide.
 
-## 10. Mô hình rule: từ vai trò đến quyết định có bối cảnh
+## 10. Rule model: from role to contextual decision
 
-Một câu rule tốt:
+A well-formed rule statement:
 
-> **Giảng viên đang được phân công lớp X** được **xem tiến độ** của **người học thuộc lớp X** cho **mục đích phản hồi học tập**, trong giới hạn dữ liệu cần thiết; **không tự bao gồm xem file nhạy cảm, export hàng loạt hoặc dùng kết quả cho đánh giá lao động**.
+> **An instructor currently assigned to class X** may **view progress** of **learners in class X** for the **purpose of learning feedback**, within minimal necessary data; **does not include viewing sensitive files, bulk export, or using results for employment evaluation**.
 
-Một rule khác:
+Another rule:
 
-> **Nhân viên hỗ trợ** chỉ được xem **trạng thái tài khoản và lỗi đồng bộ** cho **người học liên quan ticket còn mở**, trong **cửa sổ xử lý**, với audit phù hợp; không có quyền xem bài làm trừ khi có đánh giá và quyết định riêng.
+> **Support staff** may view only **account status and sync errors** for **learners tied to open tickets**, within the **handling window**, with appropriate auditing; no access to submissions unless separately assessed and decided.
 
-### 10.1. Các thành phần rule
+### 10.1. Rule components
 
-| Thành phần | Ví dụ | Câu hỏi kiểm chứng |
+| Component | Example | Verification question |
 | --- | --- | --- |
-| Principal condition | Role `teacher` và trạng thái active. | Role đến từ nguồn tin cậy không? |
-| Relationship | Teacher được phân công lớp X. | Quan hệ có còn hiệu lực không? |
-| Resource condition | Record thuộc lớp X và tenant A. | Tenant/record có xác minh từ DB không? |
-| Action | `view_progress`. | Endpoint có chặn `export` khác không? |
-| Purpose | `teacher_feedback`. | Purpose có trong registry và được duyệt không? |
-| Privacy constraints | Dữ liệu có hạn chế xử lý/mục đích liên quan? | Nguồn quyết định có đủ mới và phân theo phạm vi không? |
-| Context | Session, time, ticket, environment khi phù hợp. | Context do server xác minh hay client gửi? |
-| Obligation | Che trường không cần, audit metadata. | PEP có thật sự áp dụng không? |
+| Principal condition | Role `teacher` and active status. | Does the role come from a trusted source? |
+| Relationship | Teacher assigned to class X. | Is the relationship still valid? |
+| Resource condition | Record belongs to class X and tenant A. | Are tenant/record verified from DB? |
+| Action | `view_progress`. | Does the endpoint block other `export` actions? |
+| Purpose | `teacher_feedback`. | Is the purpose registered and approved? |
+| Privacy constraints | Processing restrictions/related purposes on data? | Is the decision source fresh and properly scoped? |
+| Context | Session, time, ticket, environment where appropriate. | Is context server-verified or client-sent? |
+| Obligation | Mask unneeded fields, metadata audit. | Does the PEP actually enforce it? |
 
-### 10.2. Không chỉ dùng role để phân quyền cột
+### 10.2. Never rely solely on role for column authorization
 
-Nếu giảng viên được xem `progress_percent` nhưng không được xem `medical_note`, kiểm soát phải hạn chế **dữ liệu trả ra**, kể cả khi cả hai trường nằm trong cùng một bản ghi hoặc JSON object.
+If an instructor may see `progress_percent` but not `medical_note`, controls must constrain **returned data**, even if both fields sit in the same record or JSON object.
 
-## 11. Mẫu registry chính sách theo mục đích
+## 11. Purpose-based policy registry sample
 
-Mẫu YAML sau minh họa **hồ sơ quản trị**, không phải cấu hình có thể tự dùng trong production.
+The following YAML illustrates a **governance record**, not a production-ready configuration.
 
 ~~~yaml
 policy_id: learning-purpose-access-v1
@@ -442,19 +442,19 @@ change_triggers:
 release_gate: not_approved
 ~~~
 
-Mẫu này cố ý để `pending_context_review`. **Không thể đổi toàn bộ thành `approved` mà không thẩm định căn cứ, tính cần thiết, tác động, quyền, luồng dữ liệu và kiểm soát thực tế.**
+This sample intentionally leaves `pending_context_review`. **Never flip everything to `approved` without assessing basis, necessity, impact, rights, data flows, and real controls.**
 
-### 11.1. Phân biệt dữ liệu cho phép và dữ liệu cần
+### 11.1. Distinguish permitted data from necessary data
 
-`allowed_data_categories` là **giới hạn trên của policy**; endpoint vẫn nên trả **những trường cần cho thao tác cụ thể**. Cho phép xem dữ liệu tiến độ không có nghĩa phải trả toàn bộ event lịch sử.
+`allowed_data_categories` is the **upper bound of the policy**; endpoints should still return **only fields needed for the specific operation**. Allowing progress views does not mean returning full historical event streams.
 
-### 11.2. Dùng mã ổn định và phiên bản
+### 11.2. Use stable IDs and versioning
 
-Mỗi purpose, action và policy nên có mã và chủ sở hữu. Khi sửa rule, cần có **phiên bản**, người duyệt, mốc hiệu lực, phương án rollback và kiểm tra hệ thống đang chạy phiên bản nào.
+Every purpose, action, and policy should have an ID and owner. Rule edits require **versioning**, approvers, effective dates, rollback plans, and verifying which version systems run.
 
-## 12. Pseudocode kiểm tra ủy quyền theo mục đích và ngữ cảnh
+## 12. Purpose- and context-aware authorization pseudocode
 
-Đoạn TypeScript dưới đây minh họa cách kết hợp nhiều điều kiện. Phần thuộc tính phải được **backend lấy từ nguồn đáng tin cậy**; đây không phải một bộ máy ra quyết định pháp lý tự động.
+The TypeScript snippet below illustrates combining multiple conditions. Attributes must be **fetched by the backend from trusted sources**; this is not an automated legal decision engine.
 
 ~~~typescript
 type Action =
@@ -492,8 +492,8 @@ type TrustedRequest = {
 };
 
 function decideAccess(req: TrustedRequest): Decision {
-  // Tất cả thuộc tính phải do backend/PIP xác minh;
-  // không nhận trực tiếp cờ consent, tenant hoặc approved từ client.
+  // All attributes must be verified by backend/PIP;
+  // never accept consent, tenant, or approved flags directly from client.
   if (!req.processingConditionsMet || req.subjectRestrictionForPurpose) {
     return { effect: "deny", reasonCode: "processing_not_permitted" };
   }
@@ -537,41 +537,41 @@ function decideAccess(req: TrustedRequest): Decision {
     };
   }
 
-  // Export và gửi AI cần policy cụ thể, không kế thừa từ quyền read.
+  // Export and AI transmission need specific policies, never inherited from read.
   return { effect: "deny", reasonCode: "no_matching_authorization_rule" };
 }
 ~~~
 
-**Điểm giới hạn của minh họa:** Hàm dùng các boolean tổng hợp như `processingConditionsMet`. Ở hệ thống thật, logic kiểm tra phải được gắn với **hoạt động xử lý, căn cứ/điều kiện, nhóm dữ liệu, phạm vi quyền và thời điểm hiệu lực**. Không có một cờ Boolean nào đủ thay hồ sơ quyền riêng tư đa mục đích.
+**Limitations of the illustration:** The function uses aggregate booleans like `processingConditionsMet`. Real systems must bind check logic to **processing activities, bases/conditions, data categories, permission scopes, and effective timestamps**. No single Boolean flag replaces a multi-purpose privacy record.
 
-### 12.1. Tại sao kết quả trả danh sách trường?
+### 12.1. Why does the result return a field list?
 
-PEP cần biết không chỉ `allow`, mà còn **phải lọc output**. Nếu API query trả cả `email` và `assessment_note` rồi frontend mới ẩn, dữ liệu đã tới client và có thể bị xem qua network response.
+The PEP needs to know not just `allow`, but also **how to filter output**. If the API query returns both `email` and `assessment_note` and only the frontend hides them, data has reached the client and can be inspected via network responses.
 
-### 12.2. Kiểm tra cả quyền trên đối tượng
+### 12.2. Verify object-level permissions too
 
-`assignedLearningGroup=true` chỉ có ý nghĩa nếu được xác minh **cho chính resource đang yêu cầu**. Nếu chỉ có quan hệ với *một* lớp bất kỳ, không đủ để xem một người học thuộc lớp khác.
+`assignedLearningGroup=true` is meaningful only when verified **for the exact requested resource**. Having a relationship with *some* arbitrary class does not justify viewing a learner in another class.
 
-## 13. PEP tại API: không tin định danh đối tượng do client chọn
+## 13. API PEP: never trust client-selected object identifiers
 
-### 13.1. BOLA/IDOR trong một endpoint
+### 13.1. BOLA/IDOR in an endpoint
 
-Ví dụ API:
+Sample API:
 
 ~~~text
 GET /api/learners/{learnerId}/progress
 ~~~
 
-Không đủ nếu chỉ kiểm tra:
+Insufficient if checking only:
 
 ~~~text
 if user.role == "teacher":
     return progress(learnerId)
 ~~~
 
-Cần kiểm tra quan hệ người yêu cầu với đúng người học, tenant của bản ghi, mục đích và những giới hạn liên quan.
+Check the requester's relationship to that exact learner, the record's tenant, purpose, and applicable restrictions.
 
-### 13.2. Dòng xử lý đề xuất
+### 13.2. Recommended processing flow
 
 ~~~mermaid
 sequenceDiagram
@@ -594,27 +594,27 @@ sequenceDiagram
     end
 ~~~
 
-### 13.3. Quy tắc không truy vấn rộng rồi mới lọc tùy tiện
+### 13.3. Rule against broad fetch followed by arbitrary filtering
 
-Nếu có thể, hãy áp dụng hạn chế **trước khi dữ liệu rời tầng có quyền truy cập**. Lấy 10.000 bản ghi và chỉ gửi một bản ghi có thể vẫn tạo rủi ro trong log, cache, debug, bộ nhớ job và các đường dùng tiếp.
+Where possible, apply restrictions **before data leaves privileged layers**. Fetching 10,000 records and returning one can still create risks in logs, caches, debuggers, job memory, and downstream paths.
 
-Đặc biệt với hệ thống multi-tenant, **đặt điều kiện tenant và quan hệ trong đường truy vấn** giúp giảm nguy cơ bỏ sót ở frontend.
+Especially in multi-tenant systems, **placing tenant and relationship predicates directly in queries** reduces the risk of frontend omissions.
 
-### 13.4. Đừng trả dữ liệu trong lỗi
+### 13.4. Do not leak data in errors
 
-Khi bị từ chối, response không nên chứa nội dung bản ghi, token, lý do nhạy cảm hoặc một phần kết quả trước khi kiểm tra. Cần cân nhắc **không tiết lộ sự tồn tại của đối tượng** cho người không có quyền khi phù hợp.
+When denied, responses should exclude record contents, tokens, sensitive reasons, or partial results prior to checking. Consider **hiding object existence** from unauthorized callers where appropriate.
 
-## 14. Database row-level security và hạn chế cột
+## 14. Database row-level security and column restrictions
 
-### 14.1. Dùng database như lớp bảo vệ bổ sung
+### 14.1. Using the database as a defense-in-depth layer
 
-Row-level security (RLS) có thể hạn chế những dòng mà một database principal nhìn thấy, đặc biệt khi có nhiều đường truy vấn.
+Row-level security (RLS) can restrict which rows a database principal sees, particularly when multiple query paths exist.
 
-Minh họa ý tưởng SQL (cú pháp cụ thể và cơ chế session phải được đánh giá theo hệ quản trị CSDL):
+Conceptual SQL illustration (exact syntax and session mechanics must be evaluated per DBMS):
 
 ~~~sql
--- MẪU HỌC TẬP: không sử dụng trực tiếp trong production.
--- Điều kiện tenant phải lấy từ context được server xác minh.
+-- EDUCATIONAL EXAMPLE: do not use directly in production.
+-- Tenant condition must come from server-verified context.
 CREATE POLICY tenant_isolation_policy
 ON learner_progress
 USING (
@@ -622,325 +622,325 @@ USING (
 );
 ~~~
 
-**Cảnh báo quan trọng:** Một session variable như `app.tenant_id` chỉ đáng tin nếu ứng dụng và cơ sở dữ liệu quản lý được **ai có quyền đặt nó**, có cơ chế reset đúng khi dùng connection pool và không cho role vượt RLS theo cách ngoài kiểm soát. Nếu client có thể đặt giá trị tùy ý, policy không tạo biên giới tenant thật.
+**Important warning:** A session variable like `app.tenant_id` is trustworthy only if the application and database control **who can set it**, properly reset it when using connection pools, and prevent roles from bypassing RLS unchecked. If a client can set arbitrary values, the policy creates no real tenant boundary.
 
-### 14.2. RLS không tự chứng minh mục đích
+### 14.2. RLS does not prove purpose
 
-RLS hạn chế row, nhưng **không tự quyết định vì sao người dùng được xem dữ liệu**. Cùng một dòng có thể được xem hợp lệ cho nhiệm vụ hỗ trợ nhưng không phù hợp để gửi quảng cáo. Cần kết hợp purpose policy ở API, data service hoặc tầng truy cập dữ liệu.
+RLS restricts rows, yet **does not determine why a user may view data**. The same row may be legitimately viewed for a support task yet inappropriate for advertising. Combine with purpose policies at API, data service, or data access layers.
 
-### 14.3. Tránh cấp `SELECT *` cho mọi công việc
+### 14.3. Avoid granting `SELECT *` for every job
 
-Giới hạn theo **view/column** giúp tránh gửi dữ liệu không cần. Ví dụ một diagnostic view chỉ trả `sync_status`, `error_code` và `updated_at` thay vì toàn bộ hồ sơ.
+Restricting by **views/columns** avoids transmitting unneeded data. For example, a diagnostic view exposes only `sync_status`, `error_code`, and `updated_at` instead of the full profile.
 
-Không chỉ dựa vào việc frontend ẩn trường trong bảng hiển thị.
+Never rely solely on the frontend hiding fields in display tables.
 
-### 14.4. Stored procedures và service identities
+### 14.4. Stored procedures and service identities
 
-Một stored procedure hoặc service account có đặc quyền cao có thể bỏ qua kiểm soát mà API thông thường phải theo. Cần xem **đường chạy thực tế của job, migration, báo cáo, export và người quản trị**, không chỉ một endpoint dành cho người dùng.
+Highly privileged stored procedures or service accounts can bypass controls regular APIs follow. Inspect **actual execution paths of jobs, migrations, reports, exports, and admins**, not just one user-facing endpoint.
 
-## 15. Quyền theo mục đích trong báo cáo và phân tích dữ liệu
+## 15. Purpose-based permissions in reporting and data analytics
 
-### 15.1. Quyền xem dashboard không đồng nghĩa quyền xem dữ liệu nguồn
+### 15.1. Dashboard viewing does not equal source-data viewing
 
-Một người quản lý đào tạo có thể cần biết tỷ lệ hoàn thành theo nhóm để điều chỉnh lịch học. Họ có thể **không cần** xem thời gian xem video từng phút hoặc nội dung câu trả lời cá nhân.
+A training manager may need group completion rates to adjust schedules. They may **not need** minute-by-minute video watch times or individual answer contents.
 
-### 15.2. Phân tách data product
+### 15.2. Separating data products
 
-Có thể tách:
+Separate into:
 
-- **Operational progress:** dữ liệu phục vụ người học tiếp tục bài.
-- **Teacher feedback:** tập dữ liệu theo lớp được phân công.
-- **Aggregate analytics:** số liệu nhóm phù hợp với mục đích.
-- **Support diagnostics:** trường kỹ thuật phục vụ lỗi cụ thể.
-- **Security monitoring:** dữ liệu bảo vệ hệ thống theo giới hạn.
-- **Research/AI data product:** chỉ khi đã đánh giá mục đích, căn cứ, quyền, bên nhận và rủi ro.
+- **Operational progress:** data helping learners resume lessons.
+- **Teacher feedback:** datasets scoped to assigned classes.
+- **Aggregate analytics:** group figures aligned with purpose.
+- **Support diagnostics:** technical fields for specific errors.
+- **Security monitoring:** bounded system-protection data.
+- **Research/AI data products:** only after evaluating purpose, basis, rights, recipients, and risk.
 
-Một data warehouse chứa tất cả không có nghĩa mọi principal dùng warehouse đều có thể truy vấn từng data product cho mọi mục đích.
+A data warehouse holding everything does not mean every warehouse principal may query every data product for every purpose.
 
-### 15.3. Báo cáo nhóm nhỏ
+### 15.3. Small-group reporting
 
-Cột “số người chưa hoàn thành = 1” trong nhóm hai người có thể giúp quản lý suy ra danh tính. Kiểm soát phải xét **nguy cơ tái nhận diện, số người trong nhóm, trường đối chiếu và kết quả lặp lại**, không tự gắn nhãn tổng hợp là “vô danh”.
+A column showing "incomplete count = 1" in a two-person team can let a manager infer identity. Controls must evaluate **re-identification risk, group sizes, joinable fields, and repeated queries**, rather than automatically labeling aggregates "anonymous".
 
-### 15.4. Quyền xuất dữ liệu
+### 15.4. Data export permissions
 
-Export tạo bản sao mới có thể nằm ngoài hệ thống chính. Nên có action riêng, giới hạn khối lượng/độ nhạy cảm, phân quyền người nhận, nhật ký tối thiểu và quy tắc xử lý bản xuất. `view_report` không tự suy ra `export_raw_records`.
+Exports create new copies potentially outside the main system. Maintain a separate action, volume/sensitivity limits, recipient authorization, minimal logging, and copy-handling rules. `view_report` does not imply `export_raw_records`.
 
-## 16. Quyền theo mục đích khi dùng AI và suy luận
+## 16. Purpose-based permissions in AI and inference
 
-### 16.1. Một đường xử lý mới không chỉ là một API call
+### 16.1. A new processing path is more than one API call
 
-Khi dịch vụ gợi ý AI nhận lịch sử học, có thể phát sinh:
+When an AI recommender receives learning history, it may involve:
 
-- Input/prompt gồm dữ liệu cá nhân.
-- Context retrieval từ kho vector hoặc database.
-- Log và bộ nhớ phiên của công cụ.
-- Embedding hoặc nhãn suy luận liên kết đến cá nhân.
-- Nhà cung cấp hoặc bên xử lý phụ.
-- Kết quả đưa vào hồ sơ hoặc ra quyết định.
-- Phạm vi lưu giữ, xóa và quyền liên quan.
+- Prompts/inputs containing personal data.
+- Context retrieval from vector stores or databases.
+- Tool logs and session memory.
+- Embeddings or inferred labels linked to individuals.
+- External providers or subprocessors.
+- Outputs fed back into profiles or decision-making.
+- Retention, deletion, and related rights scopes.
 
-**Quyền đọc dữ liệu cho chức năng tìm kiếm không tự cấp quyền gửi cùng dữ liệu vào AI ngoài.**
+**Permission to read data for search does not automatically grant permission to send that same data to external AI.**
 
-### 16.2. Kiểm tra ở thời điểm retrieval
+### 16.2. Checking at retrieval time
 
-Một mô hình có thể truy xuất tài liệu từ kho chung. Nếu hệ thống chỉ kiểm tra quyền khi index tài liệu mà không kiểm tra **principal, resource, purpose và context tại thời điểm retrieval**, dữ liệu của tenant/lớp khác có thể bị đưa vào prompt hoặc câu trả lời.
+A model may retrieve documents from a shared store. If the system checks permissions only at indexing time without checking **principal, resource, purpose, and context at retrieval time**, documents from other tenants/classes can enter prompts or answers.
 
-### 16.3. Quyền đối với dữ liệu suy luận
+### 16.3. Permissions over inferred data
 
-Nhãn `likely_to_drop_out` hoặc `engagement_score` gắn với người học có thể là dữ liệu cá nhân. Cần xác định ai được xem, mục đích gì, tính chính xác, khả năng phản hồi/quyền và thời hạn; không coi đây là dữ liệu “do AI tạo nên” nên có thể dùng tùy ý.
+Labels like `likely_to_drop_out` or `engagement_score` attached to learners can constitute personal data. Determine who may view them, for which purpose, accuracy, contestability/rights, and retention; never treat them as "AI-generated so free to use arbitrarily".
 
-### 16.4. Phương án ít dữ liệu hơn
+### 16.4. Lower-data alternatives
 
-Trước khi bật tính năng gợi ý, có thể xem dùng **chủ đề người học vừa chọn** thay vì toàn bộ lịch sử bài làm; hoặc thực hiện tính toán trong phạm vi hệ thống với dữ liệu đã giảm độ chi tiết, nếu vẫn phù hợp mục đích.
+Before enabling recommendations, consider using **topics the learner just selected** rather than full submission history; or compute internally on reduced-granularity data if still fit for purpose.
 
-## 17. Lựa chọn và quyền của chủ thể dữ liệu trong authorization
+## 17. Data subject choices and rights in authorization
 
-Một policy quyền truy cập không chỉ xem danh tính người gọi. Nó còn có thể cần biết **quyết định liên quan đến người có dữ liệu**.
+An access policy does not look solely at caller identity. It may also need **decisions concerning the data subject**.
 
-### 17.1. Không dùng một cờ “đã đồng ý”
+### 17.1. Do not use a single "consented" flag
 
-Trạng thái `consent=true` không mô tả:
+A `consent=true` status does not describe:
 
-- Đồng ý cho mục đích nào?
-- Phiên bản thông tin và lựa chọn nào?
-- Ai có thẩm quyền thực hiện, đặc biệt với trẻ em?
-- Phạm vi trường dữ liệu và bên nhận nào?
-- Quyền rút lại có hiệu lực từ khi nào?
-- Hoạt động nào dựa trên sự đồng ý và hoạt động nào có căn cứ khác?
+- Consent for which purpose?
+- Which notice and choice version?
+- Who holds authority to consent, especially for children?
+- Which data fields and recipients?
+- From when does withdrawal take effect?
+- Which activities rely on consent and which on another basis?
 
-**Không phải mọi xử lý đều dựa vào consent**, và một quyết định rút lại chỉ được đánh giá đối với phạm vi/căn cứ thực tế theo pháp luật áp dụng.
+**Not all processing relies on consent**, and a withdrawal must be evaluated against actual scope/basis under applicable law.
 
-### 17.2. Phản đối hoặc hạn chế xử lý
+### 17.2. Objection or restriction of processing
 
-Một người dùng có thể phản đối một hoạt động theo điều kiện áp dụng. Policy nên cho phép **dừng đúng luồng bị ảnh hưởng**; không biến trạng thái đó thành lệnh cấm mọi hoạt động khác có căn cứ phù hợp, cũng không để luồng marketing tiếp tục vì role vẫn có quyền đọc.
+A user may object to an activity where conditions apply. Policies should **halt affected flows specifically**; neither turning that state into a blanket ban on validly based activities, nor letting marketing flows continue merely because a role still holds read access.
 
-### 17.3. Truy cập, sửa và xóa
+### 17.3. Access, rectification, and erasure
 
-Quy trình xử lý quyền có thể cần một số nhân viên xem dữ liệu để tìm nguồn, nhưng phạm vi được cấp phải phù hợp yêu cầu. Đối với sửa/xóa, còn cần đánh giá **dữ liệu của người thứ ba, ngoại lệ hợp lệ, bản sao và dữ liệu dẫn xuất**.
+Rights fulfillment workflows may require staff to view data to locate sources, yet granted scope must fit the request. Rectification/erasure also requires evaluating **third-party data, valid exceptions, copies, and derived data**.
 
-### 17.4. Quyền theo từng mục đích thay vì toàn bộ bản ghi
+### 17.4. Per-purpose rights rather than whole-record switches
 
-Ví dụ một email có thể còn cần để đăng nhập trong khi mục đích tiếp thị bị dừng. Policy cần cấm hoạt động `send_marketing_message` trong điều kiện tương ứng nhưng **không mặc định xóa email dùng cho tài khoản** nếu còn căn cứ phù hợp.
+For example, an email may remain needed for login while marketing is halted. Policies must block `send_marketing_message` under relevant conditions without **deleting account-login emails by default** if a valid basis remains.
 
-## 18. Phân quyền và thời hạn lưu giữ
+## 18. Authorization and retention limits
 
-Truy cập theo mục đích cần tương thích với quy tắc **thời hạn lưu dữ liệu theo mục đích**.
+Purpose-based access must align with **per-purpose retention rules**.
 
-### 18.1. Khi mục đích kết thúc
+### 18.1. When a purpose ends
 
-Một data product có thể bị ngừng, nhưng dữ liệu còn trong hệ thống vì mục đích khác có căn cứ hoặc nghĩa vụ lưu giữ. Hệ thống phải:
+A data product may retire while data remains in the system for another validly based purpose or retention obligation. The system must:
 
-1. Ngừng những action thuộc mục đích đã kết thúc.
-2. Giới hạn người nhận và việc dùng tiếp.
-3. Đánh giá xóa/ẩn danh/hạn chế phù hợp với từng nguồn.
-4. Giữ bằng chứng tối thiểu và ngoại lệ hợp lệ nếu có.
-5. Chặn job/replay tái tạo luồng đã dừng.
+1. Halt actions belonging to the ended purpose.
+2. Restrict recipients and further use.
+3. Evaluate deletion/anonymization/restriction appropriate to each source.
+4. Preserve minimal evidence and valid exceptions where applicable.
+5. Block jobs/replays from recreating halted flows.
 
-Không coi “dữ liệu còn ở database” là bằng chứng mọi mục đích xử lý vẫn còn hiệu lực.
+Never treat "data is still in the database" as proof that all processing purposes remain active.
 
-### 18.2. Dữ liệu đang legal hold
+### 18.2. Data under legal hold
 
-Nếu một phần dữ liệu được giữ cho mục đích có căn cứ như bảo quản chứng cứ, không được dùng nó cho quảng cáo hoặc huấn luyện AI chỉ vì nó còn tồn. Policy có thể cho phép **các thao tác bảo quản/kiểm tra được xác định** và cấm luồng sử dụng khác.
+If data is retained for a valid basis such as preserving evidence, do not use it for advertising or AI training merely because it exists. Policy may permit **defined preservation/inspection operations** while prohibiting other consumption flows.
 
-### 18.3. Khôi phục backup
+### 18.3. Backup restoration
 
-Sau restore, những grant cũ hoặc trạng thái lựa chọn/quyền cũ có thể xuất hiện lại. Cần có cơ chế **tái áp dụng quyết định hiệu lực gần nhất** trước khi tiếp tục xử lý dữ liệu trong phạm vi bị ảnh hưởng.
+After a restore, legacy grants or stale choice/rights states may reappear. Establish mechanisms to **reapply latest effective decisions** before resuming data processing within affected scope.
 
-## 19. Truy cập trong job bất đồng bộ, queue và cache
+## 19. Access in async jobs, queues, and caches
 
-### 19.1. Quyết định lúc enqueue chưa đủ
+### 19.1. Enqueue-time checks are insufficient
 
-Một tác vụ xuất báo cáo được tạo lúc 09:00 khi quản lý còn được phân công; lúc 09:30 người này bị đổi quyền; worker bắt đầu chạy lúc 10:00. Nếu chỉ kiểm tra tại lúc enqueue, tác vụ có thể xuất dữ liệu **sau khi quyền hết hiệu lực**.
+A report export task is created at 09:00 while the manager is still assigned; at 09:30 their access changes; the worker starts at 10:00. Checking only at enqueue time allows exporting data **after access expired**.
 
-Cần xác định chính sách về **kiểm tra lại tại thời điểm thực thi**, đặc biệt đối với hành động rủi ro cao hoặc dữ liệu có thể chịu quyết định quyền mới.
+Define policies for **execution-time re-checks**, especially for high-risk actions or data subject to updated rights decisions.
 
-### 19.2. Job cần danh tính và purpose
+### 19.2. Jobs need identity and purpose
 
-Một job không nên chạy với credential `data_platform_superuser` rồi bỏ qua toàn bộ kiểm soát. Nên ghi nguồn yêu cầu, mục đích, tenant, scope và trạng thái grant, đồng thời dùng service identity với quyền giới hạn.
+Jobs must not run with `data_platform_superuser` credentials bypassing all controls. Record request source, purpose, tenant, scope, and grant status, and use a least-privilege service identity.
 
-### 19.3. Cache quyết định có rủi ro
+### 19.3. Caching decisions carries risk
 
-Cache PDP giúp giảm độ trễ nhưng có thể dùng **trạng thái role, quan hệ, quyền hoặc mục đích đã cũ**. Cần có chiến lược TTL, invalidation, version hoặc kiểm tra nguồn khi hành động nhạy cảm.
+PDP caching cuts latency yet can serve **stale roles, relationships, rights, or purposes**. Implement TTLs, invalidation, versioning, or source re-checks for sensitive actions.
 
-Một số thao tác có thể dùng cache đã đánh giá phù hợp, nhưng **không tự áp cùng mức độ trễ cho mọi trường hợp**.
+Some operations may use appropriately evaluated caches, yet **never apply identical staleness tolerance universally**.
 
-### 19.4. Event replay và retry
+### 19.4. Event replay and retries
 
-Một event cũ ghi “được phép chia sẻ cho marketing” có thể bị replay sau khi người dùng thay đổi quyết định. Worker cần dựa trên **trạng thái hiện hành và phiên bản phù hợp**, thay vì coi payload lịch sử là quyền vĩnh viễn.
+An old event stating "permitted to share for marketing" may be replayed after a user changes their choice. Workers must rely on **current state and valid versions**, rather than treating historical payloads as perpetual grants.
 
-### 19.5. Tín hiệu quyền trong data pipeline
+### 19.5. Permission signals in data pipelines
 
-Dữ liệu có thể đi qua nhiều tầng: API → queue → kho phân tích → báo cáo → export. Mỗi bước nên có **mục đích, bên nhận và chính sách cho hoạt động riêng**, không tự thừa kế một `allow` ban đầu để làm bất kỳ việc gì sau đó.
+Data traverses multiple tiers: API → queue → analytics store → report → export. Each step needs **purposes, recipients, and policies for its own activity**, never inheriting an initial `allow` to do anything downstream.
 
-## 20. Phân quyền và dữ liệu người thứ ba
+## 20. Authorization and third-party data
 
-Người học có thể tải ảnh màn hình có tên và hội thoại của bạn học. Giảng viên có quyền xem bài nộp để chấm **không có nghĩa mọi nội dung của người thứ ba trong ảnh được phép dùng cho mục đích khác**.
+Learners may upload screenshots containing classmates' names and chats. An instructor permitted to view submissions for grading **does not gain permission to use third-party contents in those images for other purposes**.
 
-Các biện pháp cân nhắc:
+Measures to consider:
 
-- Hướng dẫn giảm dữ liệu trước upload.
-- Phân quyền theo mục đích chấm/đưa phản hồi, không tự cho marketing hoặc nghiên cứu.
-- Che thông tin không cần khi hiển thị/trích xuất.
-- Giới hạn người được tải bản gốc.
-- Đánh giá quyền của người có dữ liệu khác và nguồn thu gián tiếp.
-- Theo dõi bản sao file, thời hạn lưu và người nhận.
+- Instruct users to minimize data before upload.
+- Scope access to grading/feedback purposes, not marketing or research by default.
+- Mask unneeded info on display/extraction.
+- Restrict who can download originals.
+- Evaluate rights of other data subjects and indirect collection sources.
+- Track file copies, retention, and recipients.
 
-**Quan hệ với người tải tệp không tự suy ra quyền đối với tất cả cá nhân xuất hiện trong dữ liệu.**
+**Relationship to the uploader does not imply rights over every individual appearing in the data.**
 
-## 21. Phân quyền trong tình huống khẩn cấp và truy cập tạm
+## 21. Access during emergencies and temporary access
 
-### 21.1. Ngữ cảnh khẩn cấp không phải bypass mặc định
+### 21.1. Emergency context is not a default bypass
 
-Một kỹ sư đang xử lý sự cố có thể cần quyền tạm vào dữ liệu vận hành. Điều kiện nên gồm **incident cụ thể, scope, hành động, thời hạn, owner và hậu kiểm**.
+An incident-response engineer may need temporary access to operational data. Conditions should include **specific incident, scope, action, expiry, owner, and post-review**.
 
-Nếu có cơ chế **break-glass** khi IAM thông thường không hoạt động, đó phải là một đường dự phòng được chuẩn bị, giới hạn và kiểm chứng; không phải cờ `isEmergency=true` do caller tự gửi để vượt mọi chính sách.
+If a **break-glass** mechanism exists for when normal IAM fails, it must be pre-arranged, bounded, and verifiable—not a client-supplied `isEmergency=true` flag bypassing all policies.
 
-### 21.2. Tách quyền cấu hình khỏi quyền nội dung
+### 21.2. Separate config access from content access
 
-Có thể cần khôi phục dịch vụ bằng quyền cấu hình mạng hoặc sửa job mà **không cần đọc kết quả bài học**. Phân quyền nên giúp khôi phục kỹ thuật mà không tạo quyền không cần đối với nội dung cá nhân.
+Recovering a service via network config or fixing a job may require **zero access to lesson results**. Authorization should enable technical recovery without creating unneeded access to personal content.
 
-### 21.3. Không dùng ticket để tạo căn cứ pháp lý mới
+### 21.3. Never use tickets to mint a new lawful basis
 
-Một ticket khẩn cấp có thể chứng minh nhu cầu nghiệp vụ, nhưng **không tự miễn điều kiện theo luật/hợp đồng**. Khi một hoạt động đòi đánh giá privacy/legal riêng, cần cơ chế phù hợp, kể cả trong khẩn cấp.
+An emergency ticket may prove operational need, yet **does not waive statutory/contractual conditions**. When an activity demands separate privacy/legal assessment, appropriate mechanisms apply even in emergencies.
 
-### 21.4. Hậu kiểm không thay cho kiểm soát trước
+### 21.4. Post-review does not replace upfront controls
 
-Ghi log để “sẽ kiểm tra sau” không đủ nếu có thể cấp quyền hẹp hơn trước. Hậu kiểm là một lớp bổ sung cho tình huống đã được thiết kế, không phải cách hợp thức hóa truy cập ngoài phạm vi.
+Logging for "review later" is inadequate when narrower permissions could be granted upfront. Post-review supplements designed scenarios, never legitimizing out-of-scope access.
 
-## 22. Tình huống xuyên suốt: nền tảng học tập đa tenant
+## 22. End-to-end scenario: multi-tenant learning platform
 
-### 22.1. Bối cảnh và các nhóm người
+### 22.1. Context and user groups
 
-Nền tảng phục vụ nhiều doanh nghiệp. Mỗi doanh nghiệp quản lý lớp đào tạo riêng. Có:
+The platform serves multiple enterprises. Each enterprise manages its own training classes. Stakeholders include:
 
-- Người học xem tiến độ cá nhân.
-- Giảng viên được phân công các lớp.
-- Quản lý đào tạo của từng doanh nghiệp.
-- Nhân viên hỗ trợ của nền tảng.
-- Đội an ninh và vận hành.
-- Một dịch vụ gợi ý nội dung mới.
-- Bộ phận HR của từng doanh nghiệp.
-- Nhà cung cấp lưu trữ hoặc AI khi được tích hợp.
+- Learners viewing personal progress.
+- Instructors assigned to classes.
+- Training managers per enterprise.
+- Platform support staff.
+- Security and operations teams.
+- A new content recommendation service.
+- Each enterprise's HR department.
+- Storage or AI vendors where integrated.
 
-Dữ liệu gồm email, lớp học, tiến độ, kết quả kiểm tra, bài tập tải lên, event truy cập và dữ liệu suy luận nếu được tạo.
+Data includes emails, classes, progress, quiz results, uploaded assignments, access events, and inferred data if generated.
 
-### 22.2. Các yêu cầu điển hình
+### 22.2. Typical requests
 
-| Yêu cầu | Người gọi | Đánh giá authorization theo ví dụ |
+| Request | Caller | Illustrative authorization check |
 | --- | --- | --- |
-| Xem tiến độ bản thân. | Người học A. | Kiểm tra quan hệ chủ thể–bản ghi, đúng tài khoản và trường cần thiết. |
-| Xem tiến độ lớp X. | Giảng viên B đang được phân công lớp X. | Chỉ dữ liệu học phục vụ phản hồi, giới hạn đối tượng và trường. |
-| Xem tiến độ lớp Y. | Giảng viên B không được phân công Y. | Từ chối dù role `teacher` hợp lệ. |
-| Xem tỷ lệ hoàn thành nhóm. | Quản lý tenant A. | Lọc tenant, phân quyền report và kiểm tra nhóm nhỏ. |
-| Export toàn bộ bài làm cá nhân. | Quản lý tenant A. | Không tự cho phép từ quyền xem báo cáo; cần mục đích và điều kiện riêng. |
-| Xem mã lỗi tài khoản liên quan ticket. | Support C có ticket hợp lệ. | Chỉ trường diagnostic, có cửa sổ, audit và quan hệ ticket. |
-| Tạo điểm năng suất từ lịch sử học. | HR của tenant A. | Mục đích mới cần đánh giá riêng; role HR không tự cho phép. |
-| Gửi bài tập vào AI ngoài. | Dịch vụ gợi ý. | Không tự suy từ quyền đọc; kiểm tra purpose, vendor, dữ liệu/điều kiện. |
-| Truy cập tenant B qua URL. | Quản lý tenant A. | Từ chối ở backend trước khi trả dữ liệu. |
+| View own progress. | Learner A. | Check subject–record relation, exact account, needed fields. |
+| View class X progress. | Instructor B assigned to class X. | Only learning data for feedback, bounded objects and fields. |
+| View class Y progress. | Instructor B unassigned to Y. | Deny despite valid `teacher` role. |
+| View group completion rate. | Tenant A manager. | Filter tenant, authorize report, check small groups. |
+| Export all individual submissions. | Tenant A manager. | Not inherited from report viewing; needs dedicated purpose and conditions. |
+| View account error codes for ticket. | Support C with valid ticket. | Diagnostic fields only, time window, audit, and ticket link. |
+| Generate productivity score from learning history. | Tenant A HR. | New purpose needs separate assessment; HR role alone does not permit. |
+| Send assignments to external AI. | Recommendation service. | Not inferred from read permission; check purpose, vendor, data/conditions. |
+| Access Tenant B via URL. | Tenant A manager. | Deny on backend before returning data. |
 
-### 22.3. Điểm rủi ro 1 — Giảng viên đổi lớp
+### 22.3. Risk point 1 — Instructor switches classes
 
-B được phân công lớp X trong tháng trước nhưng nay đã chuyển sang lớp Z. Role `teacher` không đổi. Nếu API dùng cache quan hệ quá lâu, B có thể tiếp tục xem người học lớp X.
+B taught class X last month and now moved to class Z. The `teacher` role did not change. If the API caches relationships too long, B continues viewing class X learners.
 
-**Thiết kế:** quan hệ có nguồn tin cậy, mốc hiệu lực, invalidation và kiểm tra đúng lớp ở thời điểm truy vấn.
+**Design:** authoritative relationship source, effective windows, invalidation, and query-time class checks.
 
-### 22.4. Điểm rủi ro 2 — Support có ticket nhưng mở nhầm người
+### 22.4. Risk point 2 — Support has a ticket yet opens wrong person
 
-Ticket nói lỗi đăng nhập của người học C, nhưng nhân viên hỗ trợ thay `learnerId` trong URL thành D. Nếu hệ thống chỉ xem ticket còn mở mà không kiểm tra **ticket có liên quan đến D**, sẽ xuất hiện lỗ hổng.
+A ticket describes a login issue for learner C, yet the support agent changes `learnerId` in the URL to D. If the system checks only for *an* open ticket without checking **whether the ticket pertains to D**, a vulnerability arises.
 
-**Thiết kế:** policy kiểm tra quan hệ **ticket–subject–resource**, không chỉ có bất kỳ ticket nào.
+**Design:** policy checks **ticket–subject–resource** binding, not merely having any open ticket.
 
-### 22.5. Điểm rủi ro 3 — Bảng báo cáo nhóm nhỏ
+### 22.5. Risk point 3 — Small-group reporting table
 
-Quản lý cần tỷ lệ hoàn thành nhưng trong một đội có hai người. Kết quả tổng hợp có thể cho biết người nào chưa hoàn thành khi kết hợp lịch làm việc.
+A manager needs completion rates, yet one team has two people. Aggregate outputs combined with work schedules can reveal who failed to complete.
 
-**Thiết kế:** đánh giá độ hạt và rủi ro tái nhận diện; thay vì chỉ gắn nhãn dữ liệu “aggregate”, cần kiểm tra các bộ lọc và kết quả truy vấn.
+**Design:** evaluate granularity and re-identification risk; rather than just labeling data "aggregate", check query filters and outputs.
 
-### 22.6. Điểm rủi ro 4 — Dùng dữ liệu học cho HR
+### 22.6. Risk point 4 — Using learning data for HR
 
-Quản lý đào tạo muốn cấp quyền cho HR để xếp hạng mức độ tham gia dựa trên thời gian xem video. Đây có thể là **mục đích khác**, với tác động đến quyền và cơ hội của nhân viên.
+A training manager wants to grant HR access to rank engagement using video watch time. This may be a **distinct purpose**, impacting employee rights and opportunities.
 
-**Thiết kế:** chưa mở role hoặc data product mới khi chưa làm rõ mục đích, căn cứ/điều kiện, tính cần thiết, minh bạch, độ chính xác, quyền và đánh giá tác động khi cần. Xem phương án **thống kê nhóm ít dữ liệu hơn**.
+**Design:** do not open new roles or data products until purpose, basis/conditions, necessity, transparency, accuracy, rights, and impact assessment (where needed) are clear. Consider **lower-data group stats**.
 
-### 22.7. Điểm rủi ro 5 — AI truy xuất tài liệu chéo tenant
+### 22.7. Risk point 5 — AI retrieves cross-tenant documents
 
-Dịch vụ gợi ý dùng vector search chung; dữ liệu bài tập của tenant B có thể xuất hiện trong kết quả cho người học tenant A vì bộ lọc ACL không được áp dụng ở retrieval.
+The recommendation service uses a shared vector search; Tenant B's assignment data appears in Tenant A learners' results because ACL filters were omitted at retrieval.
 
-**Thiết kế:** kiểm tra tenant, quyền và purpose **trước khi đưa nội dung vào context của mô hình**, kiểm thử leakage và đối chiếu index với nguồn quyền hiện hành.
+**Design:** check tenant, permissions, and purpose **before placing content into model context**, test for leakage, and reconcile indexes with current permissions.
 
-### 22.8. Điểm rủi ro 6 — Quyền của người học thay đổi
+### 22.8. Risk point 6 — Learner rights/preferences change
 
-Người học thay đổi một lựa chọn tùy chọn liên quan đến gợi ý cá nhân hóa. Dịch vụ gợi ý đã enqueue job từ trước; việc hiển thị nút tắt trong UI chưa chắc ngừng job.
+A learner changes an optional choice for personalized recommendations. The recommender already enqueued a job; showing an off toggle in the UI does not necessarily stop the job.
 
-**Thiết kế:** nguồn quyết định theo từng mục đích, sự kiện thay đổi có phiên bản, worker kiểm tra tại thời điểm chạy, phối hợp bên nhận phù hợp và không tái tạo sau replay.
+**Design:** per-purpose decision sources, versioned change events, execution-time worker checks, recipient coordination, and replay safety.
 
-### 22.9. Kết luận tình huống
+### 22.9. Scenario conclusion
 
-Không tồn tại một role duy nhất bảo đảm mọi hoạt động trên đều phù hợp. **Phân quyền phải gắn với tài nguyên cụ thể, quan hệ, tenant, hành động, mục đích, quyền/lựa chọn và ngữ cảnh đang có hiệu lực**.
+No single role ensures all activities above behave properly. **Authorization must bind to specific resources, relationships, tenants, actions, purposes, rights/choices, and currently valid context.**
 
-## 23. Test case theo mục đích và ngữ cảnh
+## 23. Purpose- and context-aware test cases
 
-Bộ kiểm thử phải kết hợp **positive cases, negative cases và kiểm tra ranh giới**, sử dụng dữ liệu thử thay vì sao chép hồ sơ thật không cần thiết.
+Test suites must combine **positive cases, negative cases, and boundary checks**, using synthetic test data rather than needlessly copying real profiles.
 
-| Test case | Kết quả mong đợi |
+| Test case | Expected result |
 | --- | --- |
-| Người học xem bản ghi tiến độ của mình. | Chỉ dữ liệu và thao tác trong phạm vi hợp lệ được trả. |
-| Người học đổi ID thành người khác. | Không trả dữ liệu của người khác. |
-| Quản lý tenant A truy cập ID tenant B. | Từ chối tại backend. |
-| Giảng viên đã hết phân công lớp X. | Không tiếp tục xem lớp X qua cache/quyền cũ. |
-| Support có ticket C nhưng truy vấn D. | Từ chối vì ticket–resource không khớp. |
-| Support yêu cầu `view_diagnostics`. | Chỉ trường diagnostic, không trả bài làm/email thừa. |
-| Support đổi action thành `export_records`. | Không kế thừa quyền đọc để export. |
-| API nhận `purpose=marketing` do client tự gửi. | Không tin input, dùng purpose được duyệt từ nguồn tin cậy. |
-| Resource chứa dữ liệu nhạy cảm ngoài mục đích. | Che/giới hạn hoặc chuyển đánh giá phù hợp. |
-| Trạng thái quyền theo mục đích thay đổi. | Luồng liên quan phản ánh quyết định đúng điều kiện. |
-| Consent tùy chọn không có nhưng mục đích khác có căn cứ. | Không gộp xử lý; đánh giá riêng từng mục đích. |
-| Dữ liệu đang được giữ hạn chế theo legal hold. | Không tự dùng cho marketing/AI hoặc mục đích khác. |
-| Token cũ vẫn chứa role được thu hồi. | Quyết định nhạy cảm được kiểm tra lại phù hợp. |
-| Queue job chạy sau khi grant hết hạn. | Kiểm tra hiệu lực tại lúc chạy, không dựa duy nhất enqueue. |
-| Policy source timeout. | Không có fallback tự cho phép tất cả. |
-| PEP được trả `allow with fields`. | Không để lộ các field ngoài danh sách cho phép. |
-| Database connection pool tái sử dụng session. | Context tenant/role được reset, không rò trạng thái người trước. |
-| Export hợp lệ cho tenant A. | Chỉ nguồn đúng tenant, khối lượng/trường và bên nhận được phép. |
-| Báo cáo nhóm rất nhỏ. | Được đánh giá khả năng nhận diện trước khi trả kết quả. |
-| AI retrieval cho người học tenant A. | Không đưa tài liệu tenant B vào prompt/context. |
-| Restore bản phân quyền cũ. | Quyền/giới hạn hiện hành được tái áp dụng trước phục vụ. |
-| Thay policy version hoặc purpose registry. | Trigger review và áp dụng phiên bản theo kế hoạch. |
-| Người dùng có nhiều vai trò. | Không kết hợp vô ý thành quyền vượt phạm vi của từng mục đích. |
-| Chạy test với tài khoản giả. | Không phải cấp quyền vào production data chỉ để thử kiểm soát. |
+| Learner views own progress record. | Only data and actions in valid scope returned. |
+| Learner swaps ID to someone else's. | Returns no data belonging to others. |
+| Tenant A manager accesses Tenant B ID. | Denied at backend. |
+| Instructor no longer assigned to class X. | Cannot continue viewing class X via cache/old access. |
+| Support holds ticket C yet queries D. | Denied because ticket–resource mismatch. |
+| Support requests `view_diagnostics`. | Only diagnostic fields, no excess submissions/emails. |
+| Support changes action to `export_records`. | Does not inherit read rights for export. |
+| API receives client-sent `purpose=marketing`. | Untrusted input ignored; uses approved purpose from trusted source. |
+| Resource holds sensitive data outside purpose. | Masked/restricted or routed to appropriate review. |
+| Purpose rights state changes. | Affected flows reflect decision per conditions. |
+| Optional consent absent while other purpose has basis. | Do not lump processing; evaluate per purpose. |
+| Data restricted under legal hold. | Not auto-used for marketing/AI or other purposes. |
+| Old token still holds revoked role. | Sensitive decisions re-checked appropriately. |
+| Queue job runs after grant expires. | Checks validity at execution time, not solely enqueue. |
+| Policy source timeout. | No fallback auto-allowing everything. |
+| PEP receives `allow with fields`. | Never exposes fields outside allowlist. |
+| Database connection pool reuses session. | Tenant/role context reset, no prior user bleed. |
+| Valid export for Tenant A. | Only Tenant A sources, permitted volume/fields, and recipient. |
+| Very small group report. | Evaluated for identifiability prior to output. |
+| AI retrieval for Tenant A learner. | Tenant B documents excluded from prompt/context. |
+| Restore old permission snapshot. | Current permissions/restrictions reapplied before serving. |
+| Policy version or purpose registry updated. | Triggers review and staged rollout. |
+| User holds multiple roles. | Do not inadvertently combine into out-of-scope permissions per purpose. |
+| Run tests with synthetic accounts. | No production data access needed just to test controls. |
 
-### 23.1. Kiểm thử không chỉ nhìn HTTP status
+### 23.1. Testing goes beyond HTTP status codes
 
-Một API trả `403` ở endpoint chính nhưng event đã được gửi đến queue trước khi đánh giá, hoặc dữ liệu đã đi vào log, vẫn có thể gây rủi ro. Cần quan sát **network, backend, cache, query, dataflow và bên nhận**.
+An API returning `403` at the main endpoint while still pushing an event to a queue before evaluation, or logging sensitive data, still poses risk. Inspect **network, backend, caches, queries, data flows, and recipients**.
 
-### 23.2. Kiểm thử cả quyền cấp qua nhóm
+### 23.2. Test group-inherited permissions too
 
-Một principal có thể nhận quyền trực tiếp, từ nhóm, vai trò kế thừa hoặc service token. Kiểm thử cần xét **kết hợp policy và đường ủy quyền**, không chỉ tài khoản đã được cấu hình theo cách đơn giản nhất.
+A principal may receive rights directly, via groups, inherited roles, or service tokens. Testing must examine **combined policies and delegation paths**, not just the simplest-configured account.
 
-### 23.3. Kiểm tra thay đổi quan hệ và dữ liệu
+### 23.3. Test relationship and data changes
 
-Thay giảng viên, chuyển tenant, đóng lớp, thay trạng thái tài khoản, sửa hồ sơ hoặc thay mục đích đều có thể khiến quyền phải được **đánh giá lại**.
+Instructor swaps, tenant transfers, class closures, account status updates, profile edits, or purpose changes can all require **re-evaluating permissions**.
 
-## 24. Logging và khả năng giải trình của policy
+## 24. Policy logging and accountability
 
-### 24.1. Những gì nên ghi
+### 24.1. What to log
 
-Một quyết định có thể cần lưu:
+A decision may need to store:
 
-- Tham chiếu danh tính principal và loại workload.
-- Action, resource và tenant ở độ chi tiết phù hợp.
-- Mục đích/processing activity được đánh giá.
-- Policy ID/phiên bản và kết quả.
-- Thời điểm, nguồn kiểm tra, loại obligation áp dụng.
-- Ticket hoặc grant khi liên quan.
-- Mã lý do từ chối/đánh giá bổ sung.
-- Dấu hiệu export, vượt scope, lỗi cache hoặc thuộc tính thiếu.
+- Principal identity reference and workload type.
+- Action, resource, and tenant at appropriate granularity.
+- Evaluated purpose/processing activity.
+- Policy ID/version and outcome.
+- Timestamp, check source, applied obligation types.
+- Ticket or grant where relevant.
+- Denial/review reason codes.
+- Signals of export, scope violation, cache errors, or missing attributes.
 
-### 24.2. Không lưu nguyên dữ liệu nhạy cảm trong audit
+### 24.2. Never log raw sensitive data in audits
 
-Không cần sao chép nội dung bài làm, email, prompt, token hay lời khai của trẻ vào log quyết định nếu mục đích giải trình có thể đạt bằng ID, metadata và tham chiếu được bảo vệ.
+Do not copy submission contents, emails, prompts, tokens, or children's statements into decision logs if accountability is met using IDs, metadata, and protected references.
 
-### 24.3. JSON minh họa
+### 24.3. Illustrative JSON
 
 ~~~json
 {
@@ -959,227 +959,227 @@ Không cần sao chép nội dung bài làm, email, prompt, token hay lời khai
 }
 ~~~
 
-Log này là dữ liệu giả. Bản ghi audit thật cũng có thể là dữ liệu cá nhân của nhân viên/nhà cung cấp; phải có mục đích, quyền xem và thời hạn lưu phù hợp.
+This log is synthetic data. Real audit records can also be personal data of employees/vendors; they require defined purposes, read permissions, and retention limits.
 
-### 24.4. Theo dõi quyết định bị từ chối
+### 24.4. Monitor denied decisions
 
-Nhiều yêu cầu bị từ chối có thể phản ánh tấn công, lỗi tích hợp hoặc policy quá nghiêm so với nhu cầu hợp lệ. Cần phân tích **nguyên nhân và xu hướng**, không tự hạ rule chỉ để giảm tỷ lệ `deny`.
+High denial rates may reflect attacks, integration bugs, or overly strict policies relative to valid needs. Analyze **root causes and trends**, rather than loosening rules just to lower `deny` rates.
 
-## 25. Quản trị chính sách và phân công trách nhiệm
+## 25. Policy governance and accountability allocation
 
-| Vai trò | Trách nhiệm chính | Bằng chứng |
+| Role | Primary responsibility | Evidence |
 | --- | --- | --- |
-| Product/business owner | Định nghĩa chức năng, mục đích và mức dữ liệu cần. | Yêu cầu nghiệp vụ, danh sách hành động và người dùng. |
-| Data owner/steward | Phân loại dữ liệu, quan hệ, tenant, data product và lineage. | Inventory, schema, mapping và quy tắc chia sẻ. |
-| Privacy/Legal | Xác định căn cứ, điều kiện, quyền và giới hạn mục đích theo luật. | Hồ sơ xử lý, điều kiện, ý kiến chuyên môn và đánh giá tác động khi cần. |
-| Security/IAM | Bảo đảm danh tính, role, ABAC, JIT, PAM và an toàn policy. | IAM config, kiểm thử vượt quyền, quản trị credential. |
-| Backend/data engineering | Triển khai PEP/PDP/PIP, row/column restriction, API/job. | Policy test, API contract, query, dataflow evidence. |
-| Analytics/AI team | Áp dụng quyền và mục đích cho pipeline, dữ liệu dẫn xuất và model. | Data product scope, model input/outputs, kiểm tra retrieval. |
-| UX/Support/DSR | Giải thích đúng quyền, tiếp nhận yêu cầu và phản hồi. | Notice, hồ sơ quyền, kiểm thử trải nghiệm. |
-| Compliance/QA | Kiểm tra rule có hoạt động, giám sát sai lệch và thay đổi. | Coverage, test logs, audit và CAPA. |
-| Người phê duyệt theo phân cấp | Quyết định phạm vi/phát hành và rủi ro còn lại trong thẩm quyền. | Decision log, điều kiện, người duyệt, thời hạn. |
+| Product/business owner | Define features, purposes, and needed data levels. | Business requirements, action and user lists. |
+| Data owner/steward | Classify data, relationships, tenants, data products, and lineage. | Inventory, schemas, mappings, sharing rules. |
+| Privacy/Legal | Determine basis, conditions, rights, and statutory purpose limits. | Processing records, conditions, expert opinions, impact assessments where needed. |
+| Security/IAM | Ensure identity, roles, ABAC, JIT, PAM, and policy safety. | IAM configs, privilege-escalation tests, credential management. |
+| Backend/data engineering | Implement PEP/PDP/PIP, row/column limits, APIs/jobs. | Policy tests, API contracts, queries, dataflow evidence. |
+| Analytics/AI team | Enforce permissions and purposes for pipelines, derived data, and models. | Data product scopes, model inputs/outputs, retrieval checks. |
+| UX/Support/DSR | Explain rights accurately, handle intake and responses. | Notices, rights records, UX testing. |
+| Compliance/QA | Verify rules work, monitor drift and changes. | Coverage, test logs, audits, and CAPA. |
+| Hierarchical approver | Decide scope/release and residual risks within authority. | Decision logs, conditions, approvers, expirations. |
 
-### 25.1. Phân tách người tạo và người duyệt policy
+### 25.1. Separate policy authors from approvers
 
-Một kỹ sư hoặc chủ hệ thống có thể đề xuất thay đổi rule. Với dữ liệu nhạy cảm hoặc thay đổi quyền rộng, cần kiểm tra/phê duyệt theo rủi ro và thẩm quyền phù hợp. Không để người muốn xuất dữ liệu **tự bổ sung `allow export_all` rồi tự xác nhận**.
+An engineer or system owner can propose rule changes. For sensitive data or broad access changes, require review/approval per risk and proper authority. Never let someone wanting to export data **add `allow export_all` and self-confirm**.
 
-### 25.2. Policy as code vẫn cần kiểm soát nội dung
+### 25.2. Policy as code still needs content review
 
-Đưa chính sách vào Git, CI/CD hoặc policy engine giúp kiểm thử và truy vết, nhưng **không tự đảm bảo rule đúng về mục đích**. Cần review chuyên môn, test trên luồng thật và có đường rollback khi phát hiện sai.
+Putting policies in Git, CI/CD, or policy engines aids testing and traceability, yet **does not ensure rules are right on purpose**. Require specialist review, testing on live flows, and rollback paths when errors surface.
 
-### 25.3. Xử lý xung đột chính sách
+### 25.3. Resolving policy conflicts
 
-Nếu role cho phép nhưng purpose policy từ chối, cần có **quy tắc giải quyết xung đột rõ**. Với ràng buộc bảo vệ bắt buộc, thường không được bỏ qua bằng một role rộng hơn. Không tự đặt nguyên tắc “một allow bất kỳ thắng tất cả deny”.
+If a role allows while a purpose policy denies, establish **clear conflict-resolution rules**. Mandatory protective constraints generally cannot be overridden by a broader role. Never adopt a blanket "any allow beats all denies" rule.
 
-## 26. Khi nào phải đánh giá tác động hoặc thay thiết kế?
+## 26. When must impact be assessed or designs changed?
 
-Phân quyền là một lớp bảo vệ, không phải lời giải cho mọi hoạt động dữ liệu. Đánh giá chuyên sâu có thể cần khi:
+Authorization is a protective layer, not a cure-all for every data activity. In-depth assessment may be needed when:
 
-- Thêm mục đích dùng dữ liệu ngoài kỳ vọng ban đầu.
-- Tạo điểm đánh giá cá nhân, hồ sơ suy luận hoặc quyết định có ảnh hưởng lớn.
-- Kết hợp dữ liệu từ học tập và nhân sự.
-- Dùng dữ liệu trẻ em, thông tin nhạy cảm hoặc nhóm dễ bị tổn thương.
-- Chia sẻ đến bên nhận/AI mới hoặc chuyển dữ liệu theo ngữ cảnh pháp lý mới.
-- Khó thực hiện quyền truy cập, sửa, xóa hoặc phản đối.
-- Phân quyền phụ thuộc nguồn quan hệ không kiểm chứng được.
-- Có khả năng xuất, công khai hoặc tái nhận diện dữ liệu quy mô lớn.
-- Thời hạn lưu kéo dài hoặc dùng lại dữ liệu sau khi mục đích kết thúc.
+- Adding data uses outside initial expectations.
+- Creating individual scores, inferred profiles, or high-impact decisions.
+- Combining learning and HR data.
+- Using children's data, sensitive info, or vulnerable groups.
+- Sharing with new recipients/AI or transferring data into new legal contexts.
+- Experiencing difficulty fulfilling access, correction, erasure, or objection rights.
+- Authorization depends on unverifiable relationship sources.
+- Enabling large-scale export, publication, or re-identification.
+- Extending retention or reusing data after its purpose ends.
 
-**Không tự kết luận một tín hiệu luôn làm DPIA bắt buộc ở mọi nơi**. Cần xem luật áp dụng và mức độ rủi ro thực tế. Trong một số trường hợp, giải pháp tốt nhất là **không thực hiện hoạt động xử lý** hoặc dùng dữ liệu tổng hợp/ít chi tiết hơn thay vì chỉ tăng số điều kiện ủy quyền.
+**Do not assume a single trigger mandates a DPIA everywhere.** Examine applicable law and actual risk. Often the best solution is **not performing the processing activity** or using aggregated/less detailed data rather than piling on authorization rules.
 
-## 27. KPI/KRI: đo hiệu quả phân quyền theo mục đích
+## 27. KPI/KRI: measuring purpose-aware authorization effectiveness
 
-| Chỉ số | Ý nghĩa | Giới hạn |
+| Metric | Meaning | Limitation |
 | --- | --- | --- |
-| Tỷ lệ endpoint truy cập dữ liệu cá nhân có PEP được kiểm thử. | Độ bao phủ kiểm soát tại API. | Có PEP chưa chắc rule đúng. |
-| Số data product không có purpose owner. | Khoảng trống quản trị mục đích. | Registry có thể không khớp data flow thật. |
-| Số role chứa quyền export hoặc `read_all`. | Bề mặt quyền rộng. | Phải xem mức sử dụng và phạm vi thực tế. |
-| Tỷ lệ truy vấn có kiểm tra tenant/đối tượng. | Nguy cơ truy cập chéo tenant. | Cần test đường API/service và query trực tiếp. |
-| Số quyền còn tồn sau đổi phân công. | Thuộc tính quan hệ hoặc cache cũ. | Cần theo dõi token/session và hệ thống downstream. |
-| Số job dùng purpose hết hiệu lực. | Nguy cơ dùng dữ liệu sau khi mục đích kết thúc. | Phải phân biệt hoạt động có căn cứ khác. |
-| Số lần export ngoài scope được phát hiện. | Rủi ro bản sao không kiểm soát. | Phát hiện tăng có thể do giám sát tốt hơn. |
-| Tỷ lệ quyết định PDP có đủ phiên bản/chứng cứ. | Khả năng điều tra/giải trình. | Không đồng nghĩa người dùng đã được minh bạch đầy đủ. |
-| Số trường dữ liệu thừa trong API response. | Data minimization chưa được thực thi. | Không chỉ xem UI, phải kiểm tra payload. |
-| Số sự cố AI retrieval chéo tenant. | Hiệu lực ACL tại retrieval. | Không chỉ dựa vào khiếu nại phát hiện. |
-| Số lần restore làm sống lại quyền cũ. | Kiểm soát trạng thái quyền khi khôi phục. | Cần diễn tập phù hợp. |
-| Tỷ lệ rule thay đổi được review và test. | Kỷ luật quản trị. | Số approval không thay nội dung review có chất lượng. |
+| % of personal-data endpoints with tested PEP. | API control coverage. | Having a PEP doesn't prove rules are right. |
+| Count of data products without purpose owners. | Purpose governance gap. | Registry may lag actual data flows. |
+| Count of roles with export or `read_all`. | Broad permission surface. | Must check actual usage and scope. |
+| % of queries verifying tenant/object. | Cross-tenant access risk. | Must test API/service and direct query paths. |
+| Access persisting after assignment changes. | Stale relationship attributes or caches. | Track tokens/sessions and downstream systems. |
+| Jobs using expired purposes. | Risk of using data post-purpose. | Distinguish activities with independent bases. |
+| Out-of-scope exports detected. | Uncontrolled copy risk. | Rising detections may reflect better monitoring. |
+| % of PDP decisions with version/evidence. | Investigation/accountability readiness. | Does not equal full user transparency. |
+| Excess fields in API responses. | Unenforced data minimization. | Inspect payloads, not just UI. |
+| Cross-tenant AI retrieval incidents. | Retrieval ACL effectiveness. | Never rely solely on user complaints. |
+| Restores reviving stale permissions. | Access-state controls during recovery. | Requires proper drills. |
+| % of rule changes reviewed and tested. | Governance discipline. | Approval count does not replace review quality. |
 
-Không nên tối ưu bằng cách **tăng số allow** để cải thiện hiệu năng nghiệp vụ hoặc **ghi log mọi dữ liệu** để có nhiều bằng chứng. Phải cân bằng đúng mục đích, giới hạn dữ liệu và khả năng vận hành.
+Never optimize by **increasing allows** to improve business throughput or **logging everything** for more evidence. Balance purpose alignment, data minimization, and operability.
 
-## 28. Các ngộ nhận và lỗi phổ biến
+## 28. Common misconceptions and errors
 
-| Ngộ nhận | Vì sao nguy hiểm? | Cách sửa |
+| Misconception | Why dangerous? | Fix |
 | --- | --- | --- |
-| “Đã đăng nhập nghĩa là được truy cập.” | Xác thực không thay ủy quyền. | Kiểm tra action/resource/purpose/context. |
-| “Role teacher có thể xem mọi người học.” | Bỏ qua quan hệ lớp và tenant. | ReBAC/ABAC theo resource cụ thể. |
-| “Có quyền đọc là được export.” | Export tạo bản sao mới và lan truyền. | Action và policy riêng. |
-| “Purpose ID do client gửi đã đủ.” | Có thể giả mạo mục đích. | Nguồn trusted registry và workflow. |
-| “Một cờ consent áp dụng mọi xử lý.” | Sai phạm vi và căn cứ khác nhau. | Đánh giá theo mục đích/điều kiện. |
-| “Đã bật RLS nên tuân thủ privacy.” | RLS không giải quyết mục đích và quyền. | Kết hợp lớp pháp lý, API và downstream. |
-| “Admin được đọc mọi nội dung.” | Quyền hạ tầng khác quyền xem hồ sơ. | Tách role, nhiệm vụ và dữ liệu. |
-| “Frontend ẩn trường là đủ.” | Dữ liệu vẫn có trong API response. | Lọc tại PEP/data layer. |
-| “Dữ liệu tổng hợp luôn không nhận diện.” | Nhóm nhỏ có thể tái nhận diện. | Đánh giá độ hạt và nguồn đối chiếu. |
-| “Đã kiểm tra lúc tạo job thì khỏi kiểm tra nữa.” | Quyền hoặc mục đích có thể đổi. | Recheck khi thực thi theo rủi ro. |
-| “Policy timeout thì mặc định allow.” | Lỗi hạ tầng tạo đường vượt kiểm soát. | Fail secure và đường khẩn riêng. |
-| “Token có hạn là đủ.” | Cache/session có thể còn sống. | Thu hồi và xác thực lại khi cần. |
-| “AI chỉ nhận context nội bộ nên an toàn.” | Có thể retrieval sai tenant hoặc dùng tiếp dữ liệu. | Policy tại retrieval và bên nhận. |
-| “Log càng chi tiết càng tốt.” | Audit tự tạo bản sao dữ liệu nhạy cảm. | Lưu metadata đủ mục đích. |
-| “Đã duyệt pháp lý thì mọi query đều hợp lệ.” | Điều kiện có thể hẹp hơn hành động thực tế. | Bằng chứng kiểm thử scope và dataflow. |
-| “Có legal hold nên dùng dữ liệu cho mọi việc.” | Giữ chứng cứ không tạo mục đích mới. | Hạn chế cách dùng theo mục đích giữ. |
-| “Mục đích mới chỉ cần một role mới.” | Có thể cần đánh giá căn cứ và tác động. | Privacy review trước dataflow mới. |
-| “Một lần sửa policy là xong mãi mãi.” | Role, quan hệ, đối tác và quyền thay đổi. | Versioning và trigger đánh giá lại. |
+| "Logged in means allowed access." | Authentication does not replace authorization. | Check action/resource/purpose/context. |
+| "Teacher role can view all learners." | Ignores class and tenant relationships. | ReBAC/ABAC per specific resource. |
+| "Read access allows export." | Export creates new propagating copies. | Separate action and policy. |
+| "Client-sent Purpose ID suffices." | Purposes can be spoofed. | Trusted registry and workflow source. |
+| "One consent flag covers all processing." | Wrong scope and differing legal bases. | Evaluate per purpose/conditions. |
+| "RLS enabled means privacy compliant." | RLS does not solve purpose and rights. | Combine legal, API, and downstream layers. |
+| "Admins can read all content." | Infrastructure rights differ from profile viewing. | Separate roles, tasks, and data. |
+| "Frontend field hiding is enough." | Data remains in API responses. | Filter at PEP/data layer. |
+| "Aggregated data never identifies." | Small groups enable re-identification. | Assess granularity and linkable sources. |
+| "Checked at job enqueue means no re-check." | Permissions or purposes may change. | Re-check at execution by risk. |
+| "Allow by default on policy timeout." | Infra errors open control bypasses. | Fail secure and dedicated emergency path. |
+| "Token expiry alone is enough." | Caches/sessions may remain alive. | Revoke and re-verify when needed. |
+| "AI only gets internal context so it's safe." | May retrieve wrong tenant or reuse data. | Policies at retrieval and recipients. |
+| "More detailed logs are always better." | Audits create sensitive data copies. | Log metadata sufficient for purpose. |
+| "Legally approved means all queries valid." | Conditions may be narrower than actual actions. | Evidence testing scope and data flows. |
+| "Legal hold lets us use data for anything." | Preserving evidence creates no new purpose. | Restrict usage to hold purpose. |
+| "New purpose just needs a new role." | May need basis and impact assessment. | Privacy review before new data flows. |
+| "One policy edit lasts forever." | Roles, relationships, partners, and rights shift. | Versioning and re-assessment triggers. |
 
-## 29. Câu hỏi tự kiểm tra
+## 29. Self-check questions
 
-**Câu 1.** Xác thực thành công có đủ để một giảng viên xem tiến độ tất cả người học không?
+**Question 1.** Is successful authentication enough for an instructor to view all learners' progress?
 
-**Gợi ý:** Không. Cần role, quan hệ phân công đúng lớp, tenant, action, mục đích và điều kiện liên quan.
+**Hint:** No. Requires role, assigned class relationship, tenant, action, purpose, and applicable conditions.
 
-**Câu 2.** RBAC hữu ích nhưng thiếu gì khi một người hỗ trợ chỉ xử lý ticket của người học A?
+**Question 2.** RBAC helps, yet what is missing when a support agent only handles learner A's ticket?
 
-**Gợi ý:** Thiếu quan hệ cụ thể giữa ticket–người học–tài nguyên, thời gian, loại trường và mục đích.
+**Hint:** Missing specific ticket–learner–resource relationship, duration, field types, and purpose.
 
-**Câu 3.** `purpose_id` do client gửi có đủ làm bằng chứng mục đích hợp lệ không?
+**Question 3.** Is a client-sent `purpose_id` sufficient proof of a valid purpose?
 
-**Gợi ý:** Không. Cần registry/flow/owner và điều kiện được xác minh từ nguồn đáng tin cậy.
+**Hint:** No. Requires registry/flow/owner and conditions verified from a trusted source.
 
-**Câu 4.** Tại sao một role `read_progress` không nên tự cấp quyền `export_all`?
+**Question 4.** Why shouldn't a `read_progress` role automatically grant `export_all`?
 
-**Gợi ý:** Export tạo bản sao ngoài phạm vi, tăng bên nhận/khả năng dùng tiếp và rủi ro khó thu hồi.
+**Hint:** Export creates out-of-scope copies, increases recipients/reuse potential, and is hard to revoke.
 
-**Câu 5.** PDP trả `allow_with_restrictions`, nhưng API vẫn trả mọi cột. Lỗi nằm ở đâu?
+**Question 5.** PDP returns `allow_with_restrictions`, yet the API returns all columns. Where is the bug?
 
-**Gợi ý:** PEP không thực thi obligations, nên quyết định không kiểm soát dữ liệu đầu ra.
+**Hint:** The PEP failed to enforce obligations, leaving output data unconstrained.
 
-**Câu 6.** Một người có quyền ở tenant A sửa URL sang tenant B. Điều gì phải xảy ra?
+**Question 6.** Someone authorized in Tenant A alters the URL to Tenant B. What must happen?
 
-**Gợi ý:** Backend kiểm tra ownership/tenant và từ chối trước khi trả dữ liệu, không dựa vào ID khó đoán.
+**Hint:** Backend checks ownership/tenant and denies before returning data, never relying on unpredictable IDs.
 
-**Câu 7.** Nếu quản lý xem dashboard tổng hợp nhóm hai người, có chắc không có dữ liệu cá nhân?
+**Question 7.** If a manager views an aggregate dashboard for a two-person group, is it guaranteed free of personal data?
 
-**Gợi ý:** Không. Cần kiểm tra nguy cơ suy ra danh tính từ nhóm nhỏ và nguồn đối chiếu.
+**Hint:** No. Assess re-identification risk from small groups and linkable sources.
 
-**Câu 8.** Một người học rút lại sự đồng ý cho mục đích tùy chọn. Có cần xóa ngay mọi dữ liệu tài khoản không?
+**Question 8.** A learner withdraws consent for an optional purpose. Must all account data be deleted immediately?
 
-**Gợi ý:** Không tự kết luận; phải xét hoạt động phụ thuộc sự đồng ý, quyền và những mục đích khác có căn cứ hợp lệ.
+**Hint:** Do not jump to conclusions; evaluate consent-dependent activities, rights, and other purposes with valid bases.
 
-**Câu 9.** Vì sao RLS theo tenant chưa đủ để kiểm soát marketing từ dữ liệu học?
+**Question 9.** Why is tenant-scoped RLS alone insufficient to govern marketing from learning data?
 
-**Gợi ý:** RLS giới hạn row/tenant nhưng không tự quyết định mục đích, bên nhận và hành động tiếp theo.
+**Hint:** RLS limits rows/tenants, yet does not decide purpose, recipients, or downstream actions.
 
-**Câu 10.** Một worker bắt đầu sau khi quyền export hết hạn nhưng job được enqueue trước. Nên kiểm tra gì?
+**Question 10.** A worker starts after export access expired, though the job was enqueued earlier. What should be checked?
 
-**Gợi ý:** Trạng thái quyền và điều kiện hiện hành lúc chạy, phiên bản purpose/subject restriction và dữ liệu sẽ xuất.
+**Hint:** Current permission and condition states at runtime, purpose/subject-restriction versions, and target data.
 
-**Câu 11.** Tại sao dữ liệu do AI suy luận có thể cần phân quyền riêng?
+**Question 11.** Why might AI-inferred data need separate authorization?
 
-**Gợi ý:** Nhãn suy luận có thể liên quan đến cá nhân và ảnh hưởng đánh giá/quyền, dù người đó không tự cung cấp nhãn.
+**Hint:** Inferred labels can relate to individuals and impact evaluations/rights, even if not self-submitted.
 
-**Câu 12.** DPO/Legal phê duyệt phạm vi xử lý có thay test API/SDK không?
+**Question 12.** Does DPO/Legal approval of processing scope replace testing APIs/SDKs?
 
-**Gợi ý:** Không. Đánh giá pháp lý và việc thực thi kỹ thuật phải có bằng chứng riêng, được kiểm chứng cùng dataflow.
+**Hint:** No. Legal evaluation and technical enforcement need separate evidence verified across data flows.
 
-**Câu 13.** Một giảng viên có quyền chấm file do học viên tải lên. Có tự được dùng ảnh người thứ ba trong file để marketing không?
+**Question 13.** An instructor may grade files uploaded by learners. Can they automatically use third-party photos in the files for marketing?
 
-**Gợi ý:** Không. Quan hệ với người gửi không tự cấp quyền cho mọi dữ liệu người khác hoặc mục đích mới.
+**Hint:** No. Relationship with the uploader grants no rights over third-party data or new purposes.
 
-**Câu 14.** Policy engine mất kết nối. Vì sao `allow_all` không phải lựa chọn phù hợp?
+**Question 14.** The policy engine loses connectivity. Why is `allow_all` inappropriate?
 
-**Gợi ý:** Dễ tạo đường truy cập ngoài phạm vi; cần thiết kế khả năng chịu lỗi và đường khẩn riêng có điều kiện.
+**Hint:** Easily opens out-of-scope access; design fault tolerance and dedicated conditional emergency paths.
 
-**Câu 15.** Khi một nhân viên chuyển nhóm, thay đổi role có đủ không?
+**Question 15.** When an employee transfers teams, is updating their role enough?
 
-**Gợi ý:** Cần cập nhật quan hệ, grant, token/session, quyền data product, vendor và đường truy cập khác khi liên quan.
+**Hint:** Update relationships, grants, tokens/sessions, data product access, vendors, and other access paths as relevant.
 
-**Câu 16.** Vì sao log policy decision không nên lưu nguyên nội dung bài làm?
+**Question 16.** Why shouldn't policy decision logs store full submission contents?
 
-**Gợi ý:** Có thể giải trình với metadata và tham chiếu; lưu nguyên nội dung tạo thêm bản sao nhạy cảm.
+**Hint:** Accountability is met via metadata and references; logging full contents creates extra sensitive copies.
 
-**Câu 17.** Khi nào nên xem phương án không xử lý dữ liệu thay vì bổ sung thêm rule?
+**Question 17.** When should you consider not processing data rather than adding more rules?
 
-**Gợi ý:** Khi dữ liệu không cần, mục đích mới chưa đủ điều kiện, tác động cao hoặc cách dùng ít dữ liệu hơn vẫn đạt mục tiêu.
+**Hint:** When data is unneeded, a new purpose lacks sufficient conditions, impact is high, or less data still achieves the goal.
 
-## 30. Checklist phân quyền theo mục đích và ngữ cảnh
+## 30. Purpose- and context-aware authorization checklist
 
-### A. Mục đích, dữ liệu và nghĩa vụ
+### A. Purpose, data, and obligations
 
-- [ ] Đã xác định chức năng, hoạt động xử lý và `purpose_id` cụ thể.
-- [ ] Đã xác định căn cứ, điều kiện pháp lý, thông báo và quyền theo hoạt động thực tế.
-- [ ] Đã phân biệt dữ liệu cần cho mục đích với dữ liệu có sẵn trong cùng bảng.
-- [ ] Có đánh giá dữ liệu nhạy cảm, trẻ em, nhân viên và người thứ ba khi liên quan.
-- [ ] Đã liệt kê những data product và luồng dùng tiếp/nhà cung cấp phù hợp.
-- [ ] Mục đích mới không tự dùng lại quyền hoặc căn cứ từ mục đích cũ.
-- [ ] Có chính sách lưu giữ, xóa/hạn chế và xử lý dữ liệu suy luận.
-- [ ] Có đánh giá tác động hoặc chuyên môn bổ sung khi luật/rủi ro yêu cầu.
+- [ ] Defined features, processing activities, and specific `purpose_id`.
+- [ ] Identified legal bases, conditions, notices, and rights per actual activity.
+- [ ] Distinguished data needed for the purpose from other data in the same table.
+- [ ] Assessed sensitive data, children, staff, and third-party data where relevant.
+- [ ] Listed eligible data products and downstream/vendor flows.
+- [ ] New purposes do not reuse permissions or bases from old purposes automatically.
+- [ ] Defined retention, deletion/restriction, and inferred-data policies.
+- [ ] Conducted impact assessments or specialist reviews when law/risk requires.
 
-### B. Danh tính và ngữ cảnh đáng tin cậy
+### B. Identity and trusted context
 
-- [ ] Principal được xác thực bằng nguồn phù hợp, không tin ID do client tự gửi.
-- [ ] Role, quan hệ, tenant, scope, mục đích và quyền được lấy từ nguồn đáng tin cậy.
-- [ ] Thông tin phân công có mốc hiệu lực và cơ chế cập nhật/thu hồi.
-- [ ] Mỗi action phân biệt xem, sửa, xóa, export, gửi bên nhận và tạo hồ sơ.
-- [ ] Kiểm tra theo resource/record cụ thể, không chỉ role cấp ứng dụng.
-- [ ] Có ràng buộc tenant/cross-tenant tại backend và data layer.
-- [ ] Có cách xử lý attribute cache cũ và trạng thái nguồn policy không sẵn sàng.
-- [ ] Truy cập JIT/break-glass là cơ chế riêng có điều kiện, không bypass mặc định.
-- [ ] Không sử dụng vị trí, thiết bị hoặc hành vi nhân viên để quyết định quyền nếu không cần/có điều kiện phù hợp.
+- [ ] Principals authenticated via appropriate sources; never trust client-sent IDs.
+- [ ] Roles, relationships, tenants, scopes, purposes, and rights fetched from trusted sources.
+- [ ] Assignments include effective windows and update/revocation mechanisms.
+- [ ] Each action separates view, edit, delete, export, send to recipient, and profiling.
+- [ ] Checked per specific resource/record, not merely app-wide roles.
+- [ ] Tenant/cross-tenant constraints enforced at backend and data layer.
+- [ ] Handled stale attribute caches and policy source unavailability.
+- [ ] JIT/break-glass access uses separate conditional paths, not default bypasses.
+- [ ] Do not use location, device, or employee behavior for access decisions unless needed and appropriately conditioned.
 
-### C. Thực thi tại các đường dữ liệu
+### C. Enforcement across data paths
 
-- [ ] PEP áp dụng quyết định và obligations trước khi dữ liệu được trả ra.
-- [ ] Giới hạn dòng/cột, trường nhạy cảm và khối lượng theo nhiệm vụ.
-- [ ] Frontend ẩn trường không thay kiểm tra backend.
-- [ ] BOLA/IDOR được kiểm thử với ID của người và tenant khác.
-- [ ] RLS hoặc database policy có nguồn context đáng tin và cơ chế reset session.
-- [ ] Stored procedure, service account, export worker và admin path cũng được rà.
-- [ ] Có kiểm tra purpose và quyền tại các bước downstream quan trọng.
-- [ ] Queue/retry kiểm tra quyết định hiện hành khi thực thi nếu cần.
-- [ ] Cache và token không làm quyền đã thu hồi tiếp tục hiệu lực ngoài phạm vi.
-- [ ] AI retrieval không đưa dữ liệu trái quyền vào prompt/model context.
-- [ ] Export hoặc chia sẻ nhà cung cấp có action, policy và dữ liệu riêng.
-- [ ] Không có fallback cho phép mọi dữ liệu khi PDP/PIP lỗi.
+- [ ] PEP enforces decisions and obligations before data leaves.
+- [ ] Row/column, sensitive field, and volume limits match the task.
+- [ ] Frontend field hiding does not replace backend checks.
+- [ ] BOLA/IDOR tested with other users' and tenants' IDs.
+- [ ] RLS or DB policies use trusted context sources and session resets.
+- [ ] Stored procedures, service accounts, export workers, and admin paths reviewed.
+- [ ] Purpose and rights checks enforced at key downstream steps.
+- [ ] Queues/retries re-check current decisions at execution when needed.
+- [ ] Caches and tokens do not keep revoked access alive out of scope.
+- [ ] AI retrieval never injects unauthorized data into prompts/model context.
+- [ ] Exports or vendor sharing have separate actions, policies, and data scopes.
+- [ ] No fallback permitting all data when PDP/PIP fails.
 
-### D. Giám sát và quản trị
+### D. Monitoring and governance
 
-- [ ] Policy có owner, phiên bản, người review và mốc hiệu lực.
-- [ ] Thay mục đích, role, quan hệ, dữ liệu, vendor hoặc AI kích hoạt review.
-- [ ] Có unit/integration/negative tests cho chính sách và dataflow.
-- [ ] Audit đủ principal, resource, action, purpose, kết quả và phiên bản phù hợp.
-- [ ] Không sao chép dữ liệu nhạy cảm thừa vào audit, ticket hoặc alert.
-- [ ] Có chỉ số truy cập chéo tenant, role rộng, export và grant quá hạn.
-- [ ] Có quy trình xử lý sai lệch, sự cố và quyền chủ thể liên quan.
-- [ ] Restore và migration không làm sống lại quyền/mục đích đã thu hồi.
-- [ ] Người phát hành không tự bỏ qua điều kiện chưa được chứng minh.
-- [ ] Kết quả `allow` của engine không bị gọi là “đã hợp pháp” nếu chưa có đánh giá đầy đủ.
+- [ ] Policies have owners, versions, reviewers, and effective dates.
+- [ ] Changes in purpose, roles, relationships, data, vendors, or AI trigger reviews.
+- [ ] Unit/integration/negative tests exist for policies and data flows.
+- [ ] Audits capture principal, resource, action, purpose, outcome, and version appropriately.
+- [ ] No excess sensitive data copied into audits, tickets, or alerts.
+- [ ] Metrics track cross-tenant access, broad roles, exports, and overdue grants.
+- [ ] Processes exist to handle drift, incidents, and related subject rights.
+- [ ] Restores and migrations do not revive revoked permissions/purposes.
+- [ ] Releasers never bypass unproven conditions on their own.
+- [ ] Engine `allow` results are never called "lawful" without full assessment.
 
-Checklist hỗ trợ thiết kế và kiểm chứng kiểm soát, **không phải chứng nhận hệ thống tuân thủ pháp luật hoặc không còn rủi ro quyền riêng tư**.
+This checklist supports control design and verification, **and is not a certification of legal compliance or zero privacy risk**.
 
-## 31. Kết luận
+## 31. Conclusion
 
-**Phân quyền theo mục đích và ngữ cảnh** chuyển từ câu hỏi đơn giản **“Người này có role nào?”** sang quyết định chính xác hơn: **“Danh tính nào được thực hiện hành động nào trên dữ liệu nào, cho mục đích đã đánh giá nào, trong điều kiện và ngữ cảnh hiện tại nào?”**
+**Purpose- and context-aware authorization** shifts from the simplistic question **"Which role does this person hold?"** to a precise decision: **"Which verified identity may perform which action on which data, for which evaluated purpose, under which currently valid conditions and context?"**
 
-RBAC giúp tổ chức quyền, ABAC/ReBAC bổ sung quan hệ và thuộc tính, còn policy theo mục đích giúp tránh việc dùng dữ liệu cá nhân ngoài bối cảnh đã xác định. Tuy nhiên, hiệu quả chỉ có khi **PEP thực thi quyết định lên dữ liệu thật**, từ API, database và export đến queue, kho phân tích, AI và nhà cung cấp — và khi quyền, mục đích, người nhận hoặc thời hạn thay đổi, hệ thống **đánh giá lại** thay vì giữ `allow` vô hạn.
+RBAC structures permissions, ABAC/ReBAC add relationships and attributes, and purpose-based policies prevent personal data from leaving its defined context. However, effectiveness requires **PEPs enforcing decisions on actual data**, from APIs, databases, and exports to queues, analytics stores, AI, and vendors—and when permissions, purposes, recipients, or deadlines change, systems **re-evaluate** instead of leaving `allow` open indefinitely.
 
-Trong module **SECURITY_DATA_PROTECTION_PRIVACY**, phân quyền tốt phải đồng hành với **giới hạn mục đích, tối thiểu hóa dữ liệu, cơ sở xử lý, thông báo minh bạch, quyền của chủ thể, Privacy by Design, chia sẻ, lưu giữ, xóa và quản trị rủi ro**. Một quyền được cấp hợp lệ về mặt kỹ thuật chỉ là điểm khởi đầu; sử dụng dữ liệu **đúng mục đích và đúng phạm vi** mới là mục tiêu.
+In the **SECURITY_DATA_PROTECTION_PRIVACY** module, strong authorization pairs with **purpose limitation, data minimization, lawful basis, transparent notice, subject rights, Privacy by Design, sharing, retention, deletion, and risk governance**. A technically valid grant is only the starting line; using data **for the right purpose and within the right scope** is the goal.
 
-**Trước khi cho phép một truy vấn hoặc một luồng dữ liệu mới, hãy hỏi: “Ai đang yêu cầu, muốn làm gì với dữ liệu của ai, mục đích nào đã được đánh giá, bối cảnh và quyền nào còn hiệu lực, hệ thống sẽ chặn và kiểm chứng điều gì nếu yêu cầu vượt phạm vi?”**
+**Before permitting a query or a new data flow, ask: "Who is asking, what do they want to do with whose data, which purpose was evaluated, which context and rights remain valid, and what will the system block and prove if the request exceeds scope?"**

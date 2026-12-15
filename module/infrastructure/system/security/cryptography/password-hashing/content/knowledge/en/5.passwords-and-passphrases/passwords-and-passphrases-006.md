@@ -1,153 +1,153 @@
 # Password manager
 
-**Password manager** (trình quản lý mật khẩu) là công cụ tạo, lưu, tổ chức và điền thông tin đăng nhập thay cho việc yêu cầu người dùng ghi nhớ nhiều mật khẩu riêng lẻ. Khi dùng đúng cách, nó giúp mỗi tài khoản có một mật khẩu **dài, ngẫu nhiên và duy nhất**, giảm nguy cơ mật khẩu bị đoán và nguy cơ tái sử dụng mật khẩu sau một vụ rò rỉ dữ liệu.
+A **password manager** is a tool that generates, stores, organizes, and fills login credentials instead of requiring users to memorize numerous individual passwords. When used properly, it gives every account a **long, random, and unique** password, reducing the risk of password guessing and password reuse after a data breach.
 
-Trong chương **Mật khẩu và passphrase** thuộc module `SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING`, password manager là cầu nối giữa việc tạo bí mật khó đoán và cơ chế lưu/xác minh mật khẩu. Người dùng có thể tạo mật khẩu mạnh cho từng dịch vụ; phía máy chủ vẫn phải **lưu hash**, sinh salt và điều chỉnh chi phí bằng Argon2id, bcrypt, scrypt hoặc PBKDF2. Bản thân password manager lại thường phải bảo vệ một **kho có thể mở và đọc lại**, nên dùng mã hóa dữ liệu cùng quản lý khóa. Hai bài toán này cần được phân biệt rõ.
+In the **Passwords and passphrases** chapter of the `SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING` module, a password manager bridges the creation of unpredictable secrets and password storage/verification mechanisms. Users can generate strong passwords for each service; the server side must still **store hashes**, generate salts, and tune costs with Argon2id, bcrypt, scrypt, or PBKDF2. The password manager itself must typically protect a **vault that can be unlocked and read back**, so it relies on data encryption and key management. These two problems must be kept clearly distinct.
 
-## 1. Vì sao cần password manager?
+## 1. Why is a password manager needed?
 
-Một người có hàng chục tài khoản thường gặp ba lựa chọn bất lợi: dùng lại một mật khẩu, nghĩ ra các biến thể dễ nhớ như `TenToi@2026` hoặc ghi mật khẩu vào nơi thiếu bảo vệ. Nếu một website bị lộ mật khẩu, kẻ tấn công có thể thử cặp tên đăng nhập và mật khẩu ấy ở dịch vụ khác (*credential stuffing*). Nếu mật khẩu có cấu trúc dễ đoán, kẻ tấn công cũng có thể thử sớm trong danh sách dò đoán ngoại tuyến.
+A person with dozens of accounts typically faces three poor options: reusing one password, inventing memorable variants like `TenToi@2026`, or writing passwords down in insecure places. If one website leaks passwords, attackers can test those username/password pairs on other services (*credential stuffing*). If passwords follow predictable structures, attackers can also try them early in offline guessing lists.
 
-Password manager thay đổi thói quen này. Người dùng chỉ cần ghi nhớ **mật khẩu chính** (*master password/master passphrase*) hoặc dùng cơ chế mở khóa đáng tin cậy theo thiết kế của sản phẩm; các mật khẩu riêng có thể được sinh ngẫu nhiên và cất trong kho (*vault*).
+A password manager changes this habit. The user only needs to memorize a **master password** (*master password/master passphrase*) or use a trusted unlock mechanism per the product's design; individual passwords can be randomly generated and kept inside the **vault**.
 
-| Nhu cầu | Công cụ hỗ trợ | Điều người dùng vẫn cần làm |
+| Need | Tool support | What the user still needs to do |
 | --- | --- | --- |
-| Tạo bí mật mạnh | Sinh chuỗi dài, ngẫu nhiên từ nguồn ngẫu nhiên an toàn | Chọn độ dài phù hợp, không sửa bằng quy luật dễ đoán |
-| Không dùng lại mật khẩu | Lưu riêng từng tài khoản, phát hiện mục trùng | Thay mật khẩu cũ đã dùng ở nhiều nơi |
-| Giảm nhập tay | Điền thông tin đăng nhập theo website/app | Kiểm tra tên miền và cảnh giác phishing |
-| Đồng bộ | Chuyển kho đã mã hóa giữa thiết bị, tùy sản phẩm | Bảo vệ tài khoản đồng bộ, thiết bị và quy trình khôi phục |
-| Nhận diện rủi ro | Một số sản phẩm cảnh báo mật khẩu yếu, trùng hoặc có khả năng bị lộ | Kiểm tra cảnh báo và đổi các mật khẩu có nguy cơ |
-| Chia sẻ trong nhóm | Một số sản phẩm hỗ trợ phân quyền và chia sẻ an toàn | Giới hạn người nhận và thu hồi quyền đúng lúc |
+| Generate strong secrets | Generates long, random strings from a secure random source | Choose adequate length; do not modify with predictable patterns |
+| Avoid password reuse | Stores per-account entries, flags duplicates | Replace old passwords reused across multiple sites |
+| Reduce manual typing | Fills credentials matched to the website/app | Verify domain names and watch out for phishing |
+| Sync | Transfers the encrypted vault across devices, depending on product | Protect the sync account, devices, and recovery flow |
+| Identify risk | Some products warn on weak, duplicate, or potentially breached passwords | Review alerts and rotate at-risk passwords |
+| Team sharing | Some products support access permissions and secure sharing | Restrict recipients and revoke access promptly |
 
-Password manager **không tự sửa** thuật toán hash yếu trên máy chủ dịch vụ và **không tự bảo vệ** khi mã độc đọc được kho đã giải mã trên thiết bị.
+A password manager **does not automatically fix** weak hashing algorithms on a service's servers and **does not automatically protect** against malware reading an unlocked vault on the device.
 
-## 2. Kho mật khẩu khác bảng hash của dịch vụ như thế nào?
+## 2. How does a password vault differ from a service's hash table?
 
-### 2.1. Mật khẩu dịch vụ: dùng password hashing để xác minh
+### 2.1. Service passwords: use password hashing for verification
 
-Khi người dùng đăng nhập website, máy chủ chỉ cần biết mật khẩu nhập vào có đúng hay không. Máy chủ nên lưu một chuỗi password hash gồm thuật toán, tham số chi phí, salt ngẫu nhiên riêng và kết quả băm. Khi đăng nhập, thư viện thực hiện `verify`; mật khẩu gốc không cần được khôi phục từ database.
+When a user logs into a website, the server only needs to know whether the submitted password is correct. The server should store a password hash string containing the algorithm, cost parameters, a unique random salt, and the hash digest. On login, the library runs `verify`; the original password never needs to be recovered from the database.
 
-Các thuật toán password hashing có đặc tính cố ý tốn tài nguyên để làm chậm thử mật khẩu ngoại tuyến. Argon2id thường là lựa chọn phù hợp cho hệ thống mới khi môi trường hỗ trợ; scrypt cũng tốn bộ nhớ, bcrypt phổ biến nhưng cần chú ý giới hạn độ dài đầu vào theo byte, PBKDF2 chủ yếu điều chỉnh số vòng lặp CPU và có thể phù hợp với một số yêu cầu tương thích/tuân thủ. Không dùng SHA-256 hoặc MD5 thuần để lưu mật khẩu.
+Password hashing algorithms are intentionally resource-intensive to slow offline password guessing. Argon2id is typically the right choice for new systems where supported; scrypt is also memory-hard, bcrypt is widespread though its byte-based input limit requires care, and PBKDF2 mainly scales CPU iterations and may fit certain compatibility/compliance requirements. Never use raw SHA-256 or MD5 to store passwords.
 
-### 2.2. Kho password manager: phải lấy lại được mật khẩu để điền
+### 2.2. Password manager vaults: must retrieve passwords to fill them
 
-Password manager cần **khôi phục** mật khẩu chính xác của một website khi người dùng được phép sử dụng. Vì thế, nó phải bảo vệ nội dung bằng **mã hóa có thể giải mã** theo thiết kế có quản lý khóa an toàn, thường với mã hóa có xác thực (*authenticated encryption*). Nếu chỉ lưu hash một chiều của từng mật khẩu website, công cụ sẽ không thể điền lại mật khẩu đó.
+A password manager must **recover** the exact password for a website when authorized by the user. Therefore, it must protect vault contents using **reversible encryption** under a secure key-management design, typically with **authenticated encryption**. Storing only a one-way hash of each website password would prevent the tool from ever filling that password again.
 
-Một kiến trúc điển hình, mang tính minh họa:
+A typical, illustrative architecture:
 
-1. Ứng dụng sinh một **khóa dữ liệu ngẫu nhiên** để mã hóa nội dung vault.
-2. Master password được xử lý qua hàm dẫn xuất khóa dựa trên mật khẩu (*password-based KDF*) với salt ngẫu nhiên và tham số chi phí; khóa dẫn xuất có thể dùng để bảo vệ hoặc mở khóa khóa dữ liệu.
-3. Kho đã mã hóa cùng dữ liệu cần cho việc mở khóa được lưu trên thiết bị hoặc đồng bộ. Dữ liệu rõ và khóa phải được kiểm soát khi ứng dụng hoạt động.
-4. Khi mở khóa thành công, ứng dụng giải mã mật khẩu cần điền và hạn chế giữ bí mật trong bộ nhớ khi đã khóa lại, theo khả năng của nền tảng.
+1. The app generates a **random data key** to encrypt the vault contents.
+2. The master password is processed through a *password-based KDF* with a random salt and cost parameters; the derived key can be used to protect or unlock the data key.
+3. The encrypted vault and unlock metadata are stored on the device or synced. Plaintext data and keys must be controlled while the app is active.
+4. Once unlocked, the app decrypts the needed password for filling and minimizes holding secrets in memory once locked again, within platform capabilities.
 
-Các sản phẩm có thể dùng kiến trúc khác: khóa dữ liệu dẫn xuất trực tiếp, khóa riêng trên thiết bị, *key wrapping*, khóa phần cứng hoặc các cơ chế khôi phục. **Không mặc định tất cả sản phẩm đều có cùng đường đi của khóa**; cần đánh giá tài liệu thiết kế và phiên bản thực tế.
+Products may use different architectures: directly derived data keys, device-bound keys, *key wrapping*, hardware keys, or recovery mechanisms. **Never assume every product shares the exact same key path**; inspect product design documentation and the specific version.
 
 ```mermaid
 flowchart TD
-    A[Người dùng mở khóa kho] --> B[Password manager]
-    B -->|KDF / khóa được bảo vệ| C[(Vault đã mã hóa)]
-    B -->|Giải mã và điền mật khẩu riêng| D[Trang đăng nhập qua TLS]
-    D --> E[Máy chủ website]
-    E -->|Xác minh bằng Argon2id / scrypt / bcrypt / PBKDF2| F[(Hash, salt và tham số)]
+    A[User unlocks vault] --> B[Password manager]
+    B -->|KDF / protected key| C[(Encrypted vault)]
+    B -->|Decrypts and fills unique password| D[Login page over TLS]
+    D --> E[Website server]
+    E -->|Verifies via Argon2id / scrypt / bcrypt / PBKDF2| F[(Hash, salt, and parameters)]
 ```
 
-| Tiêu chí | Password manager | Máy chủ dịch vụ |
+| Criterion | Password manager | Service server |
 | --- | --- | --- |
-| Mục tiêu | Bảo vệ **và đọc lại** mật khẩu của nhiều tài khoản | **Xác minh** một mật khẩu, không cần đọc lại |
-| Cơ chế chính | Mã hóa vault, quản lý khóa, KDF cho master password khi áp dụng | Password hashing với salt riêng và chi phí phù hợp |
-| Khi dữ liệu lưu bị đánh cắp | Có thể phải đối mặt với việc đoán master password để mở bản mã | Có thể bị dò đoán mật khẩu từ các hash đã lộ |
-| Nâng cấp | Có thể tăng chi phí KDF, bọc lại khóa hoặc tái mã hóa theo thiết kế | Rehash sau xác minh thành công hoặc buộc đặt lại mật khẩu |
+| Goal | Protect **and retrieve** passwords across many accounts | **Verify** one password without retrieving it |
+| Core mechanism | Vault encryption, key management, KDF for master password where applicable | Password hashing with unique salt and appropriate cost |
+| When stored data is stolen | May face master-password guessing to open ciphertext | May face password cracking against leaked hashes |
+| Upgrades | Can raise KDF cost, re-wrap keys, or re-encrypt per design | Rehash after successful verification or force password reset |
 
-Một số nhà cung cấp quảng bá kiến trúc **“zero-knowledge”**, nghĩa là theo thiết kế máy chủ không giữ thông tin cần thiết để giải mã nội dung vault. Phạm vi cam kết phụ thuộc cơ chế đồng bộ, chia sẻ, xác thực, khôi phục, metadata và client. Nhãn này không tự chứng minh rằng nhà cung cấp không thể quan sát **bất kỳ** dữ liệu nào hoặc không tồn tại rủi ro ở thiết bị người dùng.
+Some vendors advertise a **"zero-knowledge"** architecture, meaning by design the server does not hold the material needed to decrypt vault contents. The actual scope of that promise depends on syncing, sharing, authentication, recovery, metadata, and client code. The label alone does not prove the provider cannot observe **any** data or that no client-device risks exist.
 
-## 3. Mô hình đe dọa đối với password manager
+## 3. Threat model for password managers
 
-Password manager tập trung nhiều thông tin đăng nhập tại một chỗ. Tính tập trung đem lại lợi ích về mật khẩu duy nhất nhưng cũng yêu cầu bảo vệ master password, thiết bị và bản sao lưu.
+A password manager concentrates many credentials in one place. That centralization brings the benefit of unique passwords while demanding strong protection for the master password, devices, and backups.
 
-| Tình huống | Tài sản kẻ tấn công có thể lấy | Rủi ro đặc trưng |
+| Scenario | Asset an attacker may obtain | Characteristic risk |
 | --- | --- | --- |
-| Một website bị lộ bảng password hash | Hash và salt của một dịch vụ | Dò đoán ngoại tuyến; mật khẩu riêng giúp hạn chế ảnh hưởng sang dịch vụ khác |
-| Máy chủ đồng bộ manager lộ vault đã mã hóa | Bản mã và metadata cần thiết | Có thể thử đoán master password ngoại tuyến nếu thiết kế cho phép |
-| Master password bị lộ qua phishing hoặc log | Bí mật mở khóa, tùy yếu tố bảo vệ bổ sung | Kho có thể bị mở trực tiếp; KDF mạnh không giải quyết việc lộ bản rõ |
-| Máy tính có keylogger hoặc extension độc hại | Phím nhập, màn hình, mật khẩu đã giải mã, token hoặc phiên | Có thể trích dữ liệu ngay lúc người dùng mở kho, vượt qua bảo vệ khi lưu |
-| Trang giả mạo giống trang thật | Thông tin người dùng tự nhập hoặc dán vào | Chiếm tài khoản dù mật khẩu được sinh ngẫu nhiên |
-| Mất thiết bị đã đăng nhập | Bản sao vault, phiên hoặc dữ liệu đang mở | Mức rủi ro phụ thuộc khóa thiết bị, cơ chế mở khóa và thu hồi phiên |
-| Người nhận quyền chia sẻ đã rời nhóm | Mật khẩu hoặc bản export từng được xem | Thu hồi quyền không thể xóa bản sao bí mật đã biết |
+| Website leaks its password hash table | Hashes and salts of one service | Offline cracking; unique passwords limit blast radius to other services |
+| Manager sync server leaks encrypted vault | Ciphertext and required metadata | Offline master-password guessing if the design permits |
+| Master password leaked via phishing or logs | Unlock secret, subject to additional protections | Vault may be opened directly; a strong KDF does not mitigate plaintext exposure |
+| Computer infected with keylogger or malicious extension | Keystrokes, screen, decrypted passwords, tokens, or sessions | Can extract secrets the moment the user unlocks the vault, bypassing at-rest protection |
+| Spoofed site resembling the real one | Credentials manually typed or pasted by the user | Account takeover even when the password is randomly generated |
+| Loss of an already logged-in device | Local vault copy, active session, or unlocked data | Risk depends on device lock, unlock mechanism, and session revocation |
+| Shared-access recipient leaves the team | Previously viewed passwords or exports | Revoking access cannot erase copies of secrets already seen |
 
-### 3.1. Dò đoán ngoại tuyến vào kho đã mã hóa
+### 3.1. Offline guessing against an encrypted vault
 
-Giả sử kẻ tấn công lấy bản mã vault và thông số KDF công khai. Nếu họ có thể kiểm tra master password ứng viên trên máy mình, đây là **dò đoán ngoại tuyến**: rate limiting của trang đăng nhập nhà cung cấp không nhất thiết chặn được. Salt riêng giảm hiệu quả bảng tra cứu tính sẵn; KDF làm mỗi lần thử tốn chi phí; **master password khó đoán** làm tăng số ứng viên cần xem xét.
+Suppose an attacker acquires the vault ciphertext and public KDF parameters. If they can test candidate master passwords on their own hardware, this is **offline guessing**: login rate limiting on the vendor's endpoint cannot block it. Unique salts reduce the value of precomputed lookup tables; the KDF makes each guess costly; an **unpredictable master password** expands the candidates to search.
 
-Argon2id và scrypt có đặc tính tiêu tốn bộ nhớ; PBKDF2 tăng chi phí theo số vòng lặp nhưng không memory-hard tương đương; bcrypt có hành vi và giới hạn đầu vào cần biết. Không nên coi một số vòng lặp cụ thể là cấu hình an toàn cho mọi thiết bị. Đánh giá cả máy tính và điện thoại cần mở kho, chi phí RAM, độ trễ mở khóa và khả năng nâng cấp theo thời gian.
+Argon2id and scrypt are memory-hard; PBKDF2 scales cost via iteration count without comparable memory hardness; bcrypt has specific behavior and input limits to understand. Never treat a specific iteration count as universally safe across every device. Evaluate both desktop and mobile devices unlocking the vault, RAM cost, unlock latency, and upgradeability over time.
 
-**Salt không tăng entropy của master password**: nếu người dùng tự đặt một cụm dễ đoán, kẻ tấn công vẫn có thể đưa cụm đó vào danh sách thử. Ngược lại, nếu bản rõ master password đã lộ qua logger, mã độc hoặc phishing, số vòng lặp KDF không còn là trở ngại chính.
+**Salt does not add entropy to the master password:** if a user sets a predictable phrase, an attacker can still put that phrase in their guessing list. Conversely, if the plaintext master password is stolen via keylogger, malware, or phishing, KDF iteration count is no longer the main obstacle.
 
-### 3.2. Thiết bị đang mở khóa là điểm yếu khác với bản mã lưu trữ
+### 3.2. An unlocked device is a distinct weakness from encrypted storage
 
-Mã hóa vault bảo vệ dữ liệu ở trạng thái lưu; ứng dụng vẫn cần giải mã bí mật khi điền. Keylogger, malware, phần mở rộng trình duyệt không đáng tin hoặc công cụ ghi màn hình có thể thấy dữ liệu **sau khi giải mã**. Vì vậy cập nhật hệ điều hành, khóa màn hình, hạn chế extension, sử dụng thiết bị đáng tin và quản lý phiên là thành phần của mô hình đe dọa, không phải việc phụ.
+Vault encryption protects data at rest; the app still needs to decrypt secrets when filling them. Keyloggers, malware, untrusted browser extensions, or screen-recording tools can observe data **after decryption**. Therefore OS updates, screen locks, restricting extensions, trusted devices, and session management are core parts of the threat model, not secondary tasks.
 
-### 3.3. Phishing và lừa người dùng thao tác
+### 3.3. Phishing and tricking user actions
 
-Một trang giả có thể dùng tên miền gần giống trang thật, nhãn hiệu giống hệt hoặc liên kết chứa subdomain gây nhầm. Trình quản lý có thể giúp bằng cách chỉ đề xuất autofill với origin phù hợp, nhưng **không phải công cụ chống phishing tuyệt đối**. Người dùng vẫn có thể tự chép mật khẩu rồi dán sang trang giả; quy tắc khớp trang sai hoặc trang nhúng cũng có thể làm giảm bảo vệ.
+A fake site may use a look-alike domain, identical branding, or misleading subdomains. A password manager can help by suggesting autofill only for matching origins, yet **it is not an absolute anti-phishing tool**. Users can still manually copy and paste a password onto a fake page; faulty matching rules or embedded frames can also weaken protection.
 
-## 4. Chọn và bảo vệ master passphrase
+## 4. Choosing and protecting a master passphrase
 
-Master password cần **duy nhất**, khó đoán và có thể nhập lại chính xác. Một cách tạo đáng tin cậy là chọn các từ **độc lập, đồng xác suất** từ một danh sách từ đủ lớn bằng xúc xắc công bằng hoặc bộ sinh số ngẫu nhiên an toàn về mật mã (*CSPRNG*). Một passphrase dài nhưng lấy nguyên một câu hát, câu trích dẫn hoặc mẫu theo sở thích vẫn dễ đoán hơn nhiều so với cách sinh ngẫu nhiên.
+A master password must be **unique**, hard to guess, and reliably retyped. One trustworthy generation method is choosing **independent, uniformly random** words from a sufficiently large word list using fair dice or a cryptographically secure random number generator (*CSPRNG*). A long passphrase copied verbatim from song lyrics, quotes, or personal interests remains far easier to guess than random generation.
 
-Với danh sách 7.776 từ và `k` lần chọn độc lập, cho phép lặp, entropy lý thuyết:
+With a 7,776-word list and `k` independent draws with replacement, theoretical entropy is:
 
 \[
-H = k\log_2(7776) \approx 12{,}925k\ \text{bit}.
+H = k\log_2(7776) \approx 12.925k\ \text{bits}.
 \]
 
-Ví dụ, **sáu từ** chọn theo quy trình này có khoảng **77,5 bit**. Đây là entropy của **quy trình sinh**; không thể gán con số đó cho mọi câu sáu từ do người dùng tự nghĩ ra. Dấu cách cố định, viết hoa theo quy tắc hay thêm hậu tố `123!` không tự cộng thêm các bit ngẫu nhiên độc lập.
+For example, **six words** chosen via this process yield roughly **77.5 bits**. This is the entropy of the **generation process**; it cannot be attributed to arbitrary six-word sentences users invent themselves. Fixed separators, predictable capitalization, or appending `123!` do not automatically add independent random bits.
 
-Một số nguyên tắc thực hành:
+Practical guidelines:
 
-- Tạo master passphrase bằng bộ sinh tin cậy, không biến thể từ mật khẩu cũ và không dùng lại cho email hay website khác.
-- Bật MFA cho tài khoản đồng bộ nếu có, ưu tiên phương thức chống phishing khi khả thi. **MFA của dịch vụ đồng bộ không nhất thiết làm chậm dò đoán trên một bản vault mã hóa đã bị đánh cắp.**
-- Không ghi master password vào log, bản chụp màn hình, ticket, chat hoặc ghi chú công khai.
-- Chuẩn bị vật liệu khôi phục theo cơ chế của sản phẩm và bảo vệ tách khỏi thiết bị dễ bị mất cùng lúc; không để **duy nhất** mã khôi phục trong kho mà mã đó dùng để mở.
-- Hiểu rõ mở khóa bằng PIN, sinh trắc học hoặc thiết bị tin cậy: chúng có thể bảo vệ khóa lưu trên thiết bị nhưng không nhất thiết thay thế hoàn toàn master password và phương án khôi phục.
-- Kiểm tra quy tắc Unicode, độ dài, khoảng trắng của sản phẩm; không tự ý thay đổi passphrase khi nhập hoặc cắt ngắn đầu vào.
+- Generate the master passphrase with a trusted generator; never derive it from old passwords or reuse it on email or other websites.
+- Enable MFA on the sync account where available, preferring phishing-resistant methods when feasible. **Sync-service MFA does not necessarily slow offline guessing against an already stolen encrypted vault.**
+- Never record the master password in logs, screenshots, tickets, chat messages, or public notes.
+- Prepare recovery material per the product's mechanism and protect it separately from devices likely to be lost together; do not store the **only** recovery key inside the very vault it is meant to unlock.
+- Understand PIN, biometric, or trusted-device unlock: they can protect locally stored keys without necessarily replacing the master password and recovery path entirely.
+- Verify the product's Unicode, length, and space rules; avoid arbitrarily mutating or truncating passphrase input.
 
-### Đổi master password có đổi hết mật khẩu dịch vụ không?
+### Does changing the master password change all service passwords?
 
-**Không.** Việc đổi master password có thể khiến khóa bảo vệ vault được dẫn xuất lại, khóa dữ liệu được bọc lại hoặc kho được mã hóa lại, tùy kiến trúc. Những mật khẩu của website bên trong có thể vẫn y nguyên. Nếu kẻ tấn công đã đọc được vault ở dạng rõ, chỉ đổi master password sẽ không thu hồi các mật khẩu website mà họ đã biết.
+**No.** Changing the master password may re-derive the vault-protecting key, re-wrap the data key, or re-encrypt the vault depending on architecture. The website passwords stored inside remain unchanged. If an attacker has already read the vault in plaintext, changing only the master password will not revoke the website passwords they already know.
 
-Một cơ chế **khôi phục mà không biết master password** cần có con đường khác tới khóa hoặc dữ liệu. Hãy tìm hiểu ai có quyền dùng con đường đó, điều kiện kích hoạt, khả năng ghi nhận sự kiện và hậu quả nếu tài khoản/thiết bị khôi phục bị chiếm.
+Any **recovery mechanism without knowing the master password** requires an alternative path to keys or data. Investigate who can invoke that path, trigger conditions, event logging, and consequences if the recovery account or device is compromised.
 
-## 5. Chọn loại password manager phù hợp
+## 5. Choosing the right type of password manager
 
-| Hình thức | Thuận lợi | Cần kiểm tra |
+| Type | Advantages | What to check |
 | --- | --- | --- |
-| Tích hợp trình duyệt hoặc hệ điều hành | Dễ dùng, ít thao tác, đồng bộ trong hệ sinh thái | Bảo vệ khi thiết bị hoặc tài khoản hệ sinh thái bị chiếm, export và khôi phục |
-| Ứng dụng độc lập có đồng bộ | Hỗ trợ nhiều trình duyệt/thiết bị, nhiều tính năng | Thiết kế khóa, mã hóa, metadata, MFA, kiểm toán và cập nhật |
-| Kho cục bộ hoặc tự quản lý | Kiểm soát vị trí lưu trữ và đồng bộ | Trách nhiệm sao lưu, bảo vệ thiết bị, xung đột file và khôi phục |
-| Công cụ cho nhóm/tổ chức | Chia sẻ mục, phân quyền, thu hồi, nhật ký | Quyền quản trị, xuất dữ liệu, quy trình rời nhóm và bảo vệ secret dùng chung |
+| Built into browser or OS | Convenient, low friction, syncs within ecosystem | Protection if device or ecosystem account is compromised, export, and recovery |
+| Standalone app with sync | Cross-browser/cross-device support, rich features | Key design, encryption, metadata, MFA, audits, and update cadence |
+| Local or self-hosted vault | Control over storage location and sync | Backup responsibility, device protection, file conflicts, and recovery |
+| Team/organization tool | Item sharing, permissions, revocation, audit logs | Admin privileges, data export, offboarding flows, and shared secret protection |
 
-Tiêu chí đánh giá nên dựa trên **phiên bản và tài liệu sản phẩm cụ thể**:
+Evaluation criteria should be grounded in the **specific product version and documentation**:
 
-1. **Mật mã:** dùng mã hóa có xác thực nào, thiết kế khóa ra sao, KDF cho master password có salt và chính sách nâng cấp chi phí không?
-2. **Quyền truy cập:** MFA, nhận diện thiết bị, khóa tự động, quản lý phiên, đăng nhập máy mới và cơ chế thu hồi.
-3. **Khôi phục:** quy trình khi quên master password, mất máy, hỏng bản sao lưu; ai có thể mở khóa qua cơ chế phục hồi?
-4. **Autofill:** có kiểm tra origin của website/app, cảnh báo trang không khớp và hạn chế đưa mật khẩu vào vùng không đáng tin không?
-5. **Dữ liệu và vận hành:** nhà cung cấp nhìn thấy metadata nào, giữ bao lâu, ai có quyền export, có quy trình công bố và vá lỗ hổng không?
-6. **Tính di động:** hỗ trợ xuất/nhập an toàn, sao lưu mã hóa và chuyển sang sản phẩm khác khi cần.
+1. **Cryptography:** which authenticated encryption is used, how keys are structured, whether the master password KDF uses salts and a cost-upgrade policy.
+2. **Access controls:** MFA, device recognition, auto-lock, session management, new-device login, and revocation mechanisms.
+3. **Recovery:** workflows when forgetting the master password, losing a device, or corrupting backups; who can unlock via recovery?
+4. **Autofill:** does it check website/app origin, warn on mismatches, and avoid filling passwords into untrusted contexts?
+5. **Data and operations:** what metadata can the vendor see, how long is it retained, who can export, and is there a vulnerability disclosure and patching process?
+6. **Portability:** support for secure export/import, encrypted backups, and migrating to another product if needed.
 
-Mã nguồn mở, báo cáo kiểm toán hoặc chứng nhận có thể góp phần đánh giá, nhưng không bảo đảm mọi phiên bản, mọi client và mọi chế độ cấu hình đều an toàn. Tương tự, nhãn “zero-knowledge” phải được hiểu trong phạm vi kỹ thuật mà sản phẩm thực sự chứng minh.
+Open source, audit reports, or certifications can inform evaluation, yet do not guarantee every version, client, and configuration mode is secure. Similarly, "zero-knowledge" claims must be interpreted strictly within the technical scope the product actually proves.
 
-## 6. Thiết lập và sử dụng hằng ngày
+## 6. Setup and daily usage
 
-### Bước 1 — Tạo kho và phương án khôi phục
+### Step 1 — Create the vault and recovery plan
 
-Chọn ứng dụng đang được duy trì từ nguồn phát hành chính thức; xác minh extension trình duyệt đúng nhà phát hành. Tạo master passphrase khó đoán, bật MFA cho tài khoản đồng bộ khi có và thiết lập phương án khôi phục/bản sao lưu mã hóa. **Thử khôi phục** theo quy trình của sản phẩm trước khi phụ thuộc hoàn toàn vào kho. Không để mã khôi phục duy nhất trong chính kho khi mã đó cần thiết để mở kho.
+Pick an actively maintained application from official release channels; verify browser extensions come from the legitimate publisher. Create an unpredictable master passphrase, enable MFA on the sync account if available, and set up recovery methods/encrypted backups. **Test recovery** per the product's instructions before relying completely on the vault. Never store the sole recovery code inside the vault it unlocks.
 
-### Bước 2 — Tạo mật khẩu độc lập cho từng dịch vụ
+### Step 2 — Generate independent passwords for every service
 
-Dùng bộ sinh của manager để tạo mật khẩu mới đủ dài, ngẫu nhiên, tương thích với chính sách của website. Với các mật khẩu chỉ cần lưu và tự điền, chuỗi ký tự ngẫu nhiên thường phù hợp; passphrase ngẫu nhiên phù hợp khi người dùng phải nhập thủ công thường xuyên.
+Use the manager's generator to create a long, random password compatible with the website's policy. For stored and autofilled logins, random character strings are ideal; random passphrases suit logins that must be typed manually often.
 
-Ví dụ Python sau chỉ minh họa **sinh mật khẩu**, không triển khai mã hóa vault:
+The Python example below illustrates **password generation** only, not vault encryption:
 
 ```python
 import math
@@ -156,113 +156,113 @@ import string
 
 
 def generate_password(length: int = 24) -> tuple[str, float]:
-    alphabet = string.ascii_letters + string.digits  # 62 ký tự
+    alphabet = string.ascii_letters + string.digits  # 62 characters
     if length < 16:
-        raise ValueError("Ví dụ yêu cầu tối thiểu 16 ký tự")
+        raise ValueError("Example requires at least 16 characters")
 
-    # secrets.choice dùng CSPRNG và lựa chọn đều từ alphabet.
+    # secrets.choice uses a CSPRNG and samples uniformly from alphabet.
     password = "".join(secrets.choice(alphabet) for _ in range(length))
     theoretical_bits = length * math.log2(len(alphabet))
     return password, theoretical_bits
 
 
 # password, bits = generate_password(24)
-# Lưu password qua giao diện/kho đáng tin cậy; không in hoặc log giá trị.
+# Save password via a trusted UI/vault; never print or log the value.
 ```
 
-Với **24 ký tự** được chọn đồng đều, độc lập từ 62 ký tự, entropy lý thuyết khoảng `24 × log₂(62) ≈ 143 bit`. Đây không phải đánh giá một mật khẩu do con người tự đặt. Nếu website cấm một số ký tự, hãy điều chỉnh alphabet theo chính sách thực tế và tính lại số khả năng; không thêm quy luật cố định rồi giả định đã tăng entropy.
+With **24 characters** drawn uniformly and independently from 62 characters, theoretical entropy is about `24 × log₂(62) ≈ 143 bits`. This does not measure human-chosen passwords. If a site forbids certain characters, adjust the alphabet to actual policy and recalculate possibilities; do not tack on fixed patterns and assume entropy increased.
 
-### Bước 3 — Nhập tài khoản cũ và thay các mật khẩu yếu
+### Step 3 — Import old accounts and replace weak passwords
 
-Nhập dữ liệu qua tính năng chính thức. File xuất từ trình duyệt ở dạng **CSV/văn bản rõ** rất nhạy cảm: không đưa lên chat/email, không lưu trong thư mục chia sẻ và dọn dẹp theo quy trình phù hợp sau khi kiểm tra import. Lưu ý các bản sao trong backup, lịch sử file hoặc thư mục đồng bộ có thể vẫn tồn tại.
+Import data through official features. Browser exports in **plaintext CSV** are highly sensitive: never send them over chat/email, never store them in shared folders, and securely clean them up after verifying import. Beware of residual copies in backups, file history, or auto-synced folders.
 
-Ưu tiên thay mật khẩu **trùng lặp, yếu, đã rò rỉ** và mật khẩu của tài khoản email/đồng bộ quan trọng. Đưa một mật khẩu yếu vào manager không tự khiến nó trở thành mật khẩu mạnh; cần tạo và sử dụng mật khẩu mới.
+Prioritize rotating **reused, weak, or breached** passwords plus critical email/sync accounts. Putting a weak password into a manager does not make it strong; generate and save a new password.
 
-### Bước 4 — Đăng nhập an toàn
+### Step 4 — Log in safely
 
-- Mở trang từ đường dẫn đáng tin và kiểm tra tên miền thật, không chỉ giao diện hoặc logo.
-- Dùng autofill khi password manager nhận diện đúng website/app. Nếu không gợi ý đúng mục, kiểm tra lại địa chỉ trước khi copy/paste.
-- Hạn chế dùng clipboard vì có thể bị ứng dụng khác đọc hoặc ghi lịch sử; dùng tính năng tự xóa clipboard nếu phù hợp.
-- Khóa vault khi rời máy, bảo vệ màn hình, cập nhật trình duyệt/hệ điều hành và giới hạn extension.
-- Sử dụng MFA và passkey khi có thể. Đặc biệt với tài khoản quan trọng, cân nhắc yếu tố xác thực được bảo vệ độc lập với cùng một vault.
+- Open sites from trusted bookmarks/links and verify the real domain, not just layout or logos.
+- Use autofill when the manager accurately recognizes the website/app. If it does not suggest the expected entry, verify the address before copying/pasting.
+- Minimize clipboard use since other apps or clipboard history may read it; use auto-clear clipboard features when appropriate.
+- Lock the vault when stepping away, lock your screen, keep browsers/OS updated, and limit extensions.
+- Enable MFA and passkeys where supported. Especially for high-value accounts, consider authentication factors protected independently of the same vault.
 
-### Bước 5 — Kiểm tra định kỳ
+### Step 5 — Periodic review
 
-Rà soát thiết bị có quyền đồng bộ, các mục chia sẻ, cảnh báo mật khẩu trùng/bị lộ và khả năng khôi phục. Thu hồi quyền khi thành viên rời nhóm. Không cần đổi toàn bộ mật khẩu theo lịch cố định nếu không có lý do; ưu tiên thay khi có bằng chứng lộ bí mật, chiếm tài khoản hoặc thay đổi quyền truy cập liên quan.
+Review authorized sync devices, shared items, duplicate/breached password alerts, and recovery readiness. Revoke access when team members depart. You do not need to rotate all passwords on a fixed schedule without cause; prioritize rotation when there is evidence of compromise, account takeover, or relevant access changes.
 
-## 7. Autofill, passkey và mã xác thực
+## 7. Autofill, passkeys, and verification codes
 
-### Autofill có phải công cụ chống phishing?
+### Is autofill an anti-phishing tool?
 
-Autofill có thể giúp phát hiện trang đáng ngờ vì ứng dụng thường gắn thông tin đăng nhập với một website hoặc ứng dụng cụ thể. Nếu địa chỉ không khớp, manager có thể không tự điền. Tuy nhiên, đây **không phải bảo đảm tuyệt đối**: quy tắc nhận diện không giống nhau giữa sản phẩm, trang lừa đảo có thể dùng kỹ thuật gây nhầm, và người dùng có thể tự dán mật khẩu vào trang giả.
+Autofill helps spot suspicious sites because the app typically binds credentials to a specific website or app. If the address does not match, the manager may refuse to autofill. However, this is **not an absolute guarantee**: matching logic varies across products, phishing pages can use deceptive techniques, and users can manually paste passwords onto spoofed sites.
 
-Vì vậy, cần kiểm tra địa chỉ trước khi nhập, tránh truy cập từ liên kết bất ngờ, dùng MFA/chìa khóa bảo mật chống phishing khi có thể và cẩn trọng với extension có quyền đọc trang.
+Therefore verify addresses before entering credentials, avoid clicking unexpected links, use phishing-resistant MFA/security keys where possible, and restrict extensions with page-reading permissions.
 
-### Passkey khác mật khẩu ra sao?
+### How do passkeys differ from passwords?
 
-**Passkey** sử dụng cơ chế xác thực dựa trên khóa công khai, có thể được password manager hoặc hệ điều hành giữ và đồng bộ. Khi triển khai đúng, xác thực gắn với dịch vụ đích và có thể giảm đáng kể phishing so với việc nhập mật khẩu vào trang web. Nhưng thiết bị, tài khoản đồng bộ, khóa/đường khôi phục vẫn cần được bảo vệ. Không phải mọi dịch vụ đều hỗ trợ passkey.
+**Passkeys** use public-key cryptography and can be stored and synced by a password manager or OS. When properly implemented, authentication is bound to the target service and significantly reduces phishing compared to typing passwords into web forms. Still, devices, sync accounts, and keys/recovery paths must be protected. Not every service supports passkeys yet.
 
-### Có nên lưu cả TOTP trong manager?
+### Should you also store TOTP codes inside the manager?
 
-Lưu mật khẩu và mã TOTP cùng một vault giúp thao tác thuận tiện. Đổi lại, nếu kẻ tấn công mở được vault, họ có thể lấy **cả hai thành phần**. Với tài khoản rủi ro cao, cân nhắc khóa bảo mật phần cứng hoặc công cụ giữ yếu tố bổ sung độc lập, dựa trên nhu cầu khôi phục và thực tế vận hành.
+Storing both passwords and TOTP secrets in one vault improves convenience. In exchange, an attacker who breaches the vault obtains **both factors**. For high-risk accounts, weigh hardware security keys or a separate authenticator tool based on recovery needs and operational reality.
 
-## 8. Log, debug, chia sẻ và sao lưu: các đường rò rỉ dễ quên
+## 8. Logs, debugging, sharing, and backups: easily overlooked leak paths
 
-Mã hóa vault tốt vẫn không cứu được mật khẩu đã bị ghi vào log ở dạng rõ. Ứng dụng, extension, bộ thu thập sự cố và dịch vụ đăng nhập nên tránh:
+Strong vault encryption cannot rescue passwords logged in plaintext. Applications, extensions, crash collectors, and login services must avoid:
 
-- Ghi master password, mật khẩu dịch vụ, recovery code, token đồng bộ, cookie hay đầu ra giải mã vault vào log hoặc telemetry.
-- Ghi nguyên request body, header `Authorization`, trường `password`/`newPassword`, SQL bind values hoặc exception chứa biến cục bộ.
-- Đưa bản export vault dạng rõ lên email, chat, công cụ chia sẻ tệp, ticket hỗ trợ hoặc thư mục tự động đồng bộ không được bảo vệ.
-- Ghi khóa mã hóa, vật liệu dẫn xuất khóa hoặc pepper (nếu có) vào crash report hay dump dễ truy cập.
+- Writing master passwords, service passwords, recovery codes, sync tokens, cookies, or decrypted vault outputs to logs or telemetry.
+- Logging raw request bodies, `Authorization` headers, `password`/`newPassword` fields, SQL bind values, or exceptions dumping local variables.
+- Sending plaintext vault exports via email, chat, file-sharing tools, support tickets, or unprotected auto-sync directories.
+- Recording encryption keys, key-derivation material, or peppers (if used) in crash reports or accessible dumps.
 
-Nên **ghi theo danh sách cho phép**: sự kiện mở khóa thành công/thất bại, thời gian xử lý tổng hợp, loại lỗi đã kiểm soát và mã tham chiếu kỹ thuật; không log đầu vào bí mật. Bộ lọc ẩn trường nhạy cảm là biện pháp bổ sung vì có thể bỏ sót trường đổi tên, dữ liệu lồng nhau hoặc nội dung exception.
+Prefer **allowlist logging**: unlock success/failure events, aggregate latency, controlled error categories, and technical correlation IDs; never log secret inputs. Sensitive-field redaction filters are only a supplemental defense because they can miss renamed fields, nested objects, or exception traces.
 
-Khi chia sẻ mật khẩu cho đồng nghiệp, ưu tiên tính năng chia sẻ được kiểm soát của sản phẩm. Dù đã thu hồi quyền, người từng xem vẫn có thể giữ bản sao, nên cần **đổi mật khẩu hoặc thu hồi token** nếu không còn tin tưởng việc giữ bí mật.
+When sharing passwords with colleagues, prefer the product's controlled sharing feature. Even after revoking access, anyone who previously viewed an entry could retain a copy, so **rotate passwords or revoke tokens** once secrecy is no longer trusted.
 
-## 9. Ứng phó các sự cố phổ biến
+## 9. Responding to common incidents
 
-| Phát hiện | Hành động cần xem xét | Lý do |
+| Finding | Action to consider | Reason |
 | --- | --- | --- |
-| Một website thông báo rò rỉ mật khẩu | Đổi mật khẩu ở website đó nếu có nguy cơ, kiểm tra các nơi từng dùng lại và phiên đáng ngờ | Mật khẩu riêng biệt giảm khả năng bị chiếm dây chuyền |
-| Nhà cung cấp manager thông báo lộ bản mã vault | Xác định phạm vi, đánh giá KDF và độ mạnh master password, thực hiện hướng dẫn bảo mật phù hợp; xem xét đổi bí mật trọng yếu theo rủi ro | Bản mã có thể bị thử đoán ngoại tuyến tùy thiết kế |
-| Master password có thể đã bị lộ | Xử lý nguyên nhân từ thiết bị hoặc phishing, đổi master password từ thiết bị đáng tin và đánh giá mật khẩu trong vault có thể bị lộ | Đổi master password không làm vô hiệu các mật khẩu website đã bị đọc |
-| Mất thiết bị có kho đồng bộ | Thu hồi thiết bị/phiên nếu hỗ trợ, xác minh khóa màn hình và khả năng vault đang mở | Phiên đã mở có thể rủi ro hơn bản mã được khóa |
-| Thiết bị bị nhiễm mã độc | Ngừng nhập bí mật trên máy, làm sạch/khôi phục hệ thống theo quy trình, đổi mật khẩu và thu hồi phiên liên quan từ thiết bị sạch | Malware có thể trích dữ liệu khi kho đã giải mã |
-| Người từng được chia sẻ bí mật rời tổ chức | Thu hồi quyền, thay mật khẩu/token họ có thể đã truy cập | Gỡ quyền không thu hồi bản sao mật khẩu đã biết |
+| A website reports a password breach | Change that website's password if at risk; check any past reuse and suspicious sessions | Unique passwords limit cascading account takeovers |
+| Manager vendor reports encrypted vault leak | Scope impact, assess KDF and master password strength, follow security advisories; rotate critical secrets per risk | Ciphertext may be subject to offline guessing depending on design |
+| Master password may be exposed | Remediate device or phishing root cause, change master password from a trusted device, assess stored passwords for exposure | Changing master password does not invalidate website passwords already read |
+| Lost device with synced vault | Revoke device/sessions if supported; verify screen lock and whether vault was unlocked | An unlocked session may be riskier than locked ciphertext |
+| Device infected with malware | Stop entering secrets on that machine, clean/rebuild per procedure, rotate passwords and revoke related sessions from a clean device | Malware can harvest data once the vault is decrypted |
+| Someone with shared secret access leaves org | Revoke access; rotate passwords/tokens they could access | Removing access does not erase known copies |
 
-Đánh giá sự cố theo **loại dữ liệu thực sự lộ**, phạm vi quyền truy cập, thời gian tồn tại và khả năng đã có bản sao. Không nhập master password vào website được gửi kèm email “kiểm tra an ninh” hoặc yêu cầu bất thường từ người tự xưng là hỗ trợ.
+Assess incidents by **the type of data actually exposed**, access scope, exposure window, and likelihood of copying. Never enter a master password into a site linked from a "security check" email or unsolicited request claiming to be support.
 
-## 10. Tự kiểm tra kiến thức và thực hành
+## 10. Knowledge and practice self-check
 
-**Câu 1.** Vì sao không thể chỉ lưu SHA-256 của mật khẩu dịch vụ trong vault rồi dùng để autofill?
+**Question 1.** Why can't you just store SHA-256 hashes of service passwords inside a vault and use them for autofill?
 
-**Giải thích:** Hash một chiều không cung cấp mật khẩu gốc để điền. Vault phải dùng mã hóa có thể giải mã khi được phép, trong khi máy chủ website nên dùng password hashing để xác minh.
+**Explanation:** One-way hashes do not yield the plaintext password needed for filling. A vault must use reversible encryption when authorized, whereas website servers should use password hashing for verification.
 
-**Câu 2.** Vault đã mã hóa và tài khoản đồng bộ bật MFA thì có thể dùng master password dễ đoán không?
+**Question 2.** If a vault is encrypted and the sync account has MFA enabled, can you use an easily guessable master password?
 
-**Giải thích:** Không. Nếu kẻ tấn công lấy bản mã và có thể thử master password ngoại tuyến, MFA của dịch vụ đồng bộ không nhất thiết giới hạn tốc độ thử. Cần master passphrase khó đoán và KDF phù hợp.
+**Explanation:** No. If an attacker obtains the ciphertext and can test master passwords offline, sync-service MFA does not necessarily rate-limit attempts. An unpredictable master passphrase and appropriate KDF remain necessary.
 
-**Câu 3.** Dùng cùng mật khẩu phức tạp cho email, diễn đàn và ngân hàng nhưng lưu tất cả trong password manager có an toàn trước credential stuffing không?
+**Question 3.** Is reusing the same complex password for email, a forum, and a bank safe from credential stuffing if stored inside a password manager?
 
-**Giải thích:** Không. Manager không làm các bản sao mật khẩu trở nên độc lập. Cần thay bằng mật khẩu ngẫu nhiên, **riêng cho từng tài khoản**.
+**Explanation:** No. A manager does not make duplicate passwords independent. Replace them with random passwords **unique to each account**.
 
-**Câu 4.** Password manager không tự điền ở một trang web. Có thể kết luận chắc chắn trang đó giả mạo không?
+**Question 4.** The password manager fails to autofill on a website. Can you conclude for certain that the site is fake?
 
-**Giải thích:** Không; có thể do cấu hình, tên miền khác hoặc cơ chế autofill. Tuy nhiên, đó là tín hiệu cần kiểm tra URL và không tự dán mật khẩu trước khi xác minh.
+**Explanation:** No; it could be configuration, a different domain, or autofill mechanics. Still, treat it as a signal to verify the URL and avoid pasting passwords before confirming legitimacy.
 
-**Câu 5.** Đổi master password sau khi mã độc đã đọc kho đang mở có bảo vệ mọi tài khoản bên trong không?
+**Question 5.** Does changing the master password after malware read an unlocked vault protect every account inside?
 
-**Giải thích:** Không. Kẻ tấn công có thể đã giữ mật khẩu hoặc token của dịch vụ. Cần khắc phục thiết bị, thu hồi phiên và đổi các bí mật có nguy cơ lộ.
+**Explanation:** No. The attacker may already hold service passwords or tokens. Remediate the device, revoke sessions, and rotate at-risk secrets.
 
-### Checklist triển khai
+### Implementation checklist
 
-- [ ] Mỗi website quan trọng dùng một mật khẩu ngẫu nhiên và duy nhất.
-- [ ] Master passphrase khó đoán, không dùng lại, có phương án khôi phục được bảo vệ.
-- [ ] Tài khoản đồng bộ và thiết bị có MFA/khóa màn hình, phần mềm được cập nhật.
-- [ ] Đã hiểu cơ chế mã hóa vault, KDF, salt, các đường khôi phục và phạm vi truy cập nhà cung cấp.
-- [ ] Autofill nhận diện đúng website/app; người dùng biết kiểm tra phishing.
-- [ ] Export, backup, mã khôi phục và chia sẻ được bảo vệ, có quy trình thu hồi.
-- [ ] Log, debug, APM và hỗ trợ khách hàng không ghi mật khẩu, token hay khóa.
-- [ ] Có kế hoạch xử lý khi thiết bị, bản mã vault hoặc tài khoản dịch vụ bị lộ.
+- [ ] Every important website uses a unique, random password.
+- [ ] Master passphrase is unpredictable, never reused, and backed by a protected recovery plan.
+- [ ] Sync account and devices have MFA/screen locks and up-to-date software.
+- [ ] Vault encryption, KDF, salts, recovery paths, and vendor access scope are understood.
+- [ ] Autofill matches websites/apps accurately; users know how to spot phishing.
+- [ ] Exports, backups, recovery codes, and sharing are protected with a revocation process.
+- [ ] Logs, debugging, APM, and customer support never record passwords, tokens, or keys.
+- [ ] An incident plan covers device, vault ciphertext, and service account compromise.
 
-Password manager giúp người dùng **tạo và duy trì nhiều mật khẩu khó đoán**, còn password hashing giúp máy chủ **xác minh mà không giữ mật khẩu gốc**. Khi thiết kế hệ thống, cần đồng thời hỏi: “Nếu bảng hash website bị lộ, tài khoản khác có bị ảnh hưởng không?”, “Nếu bản mã vault bị lấy, master password và KDF bảo vệ đến đâu?” và “Nếu thiết bị đang mở khóa bị chiếm, những bí mật nào cần thu hồi?”.
+A password manager helps users **create and maintain many unpredictable passwords**, while password hashing lets servers **verify without retaining plaintext passwords**. When designing systems, ask simultaneously: "If a website's hash table leaks, are other accounts affected?", "If vault ciphertext is stolen, how far do the master password and KDF protect it?", and "If an unlocked device is compromised, which secrets must be revoked?".

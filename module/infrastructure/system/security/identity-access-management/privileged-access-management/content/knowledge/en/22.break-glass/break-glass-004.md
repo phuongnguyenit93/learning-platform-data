@@ -1,212 +1,212 @@
-# Credential lưu trữ thứ cấp cho break-glass
+# Secondary credential storage for break-glass
 
-## Mục tiêu bài học
+## Lesson objectives
 
-Trong Privileged Access Management (PAM), credential thường được quản lý qua vault và quy trình cấp quyền thông thường. Khi vault, IdP hoặc một thành phần phụ thuộc không sẵn sàng, tổ chức vẫn có thể cần một đường truy cập khẩn cấp để khôi phục hệ thống.
+In Privileged Access Management (PAM), credentials are normally managed via a vault and standard provisioning workflows. When the vault, IdP, or a dependent component is unavailable, an organization may still need an emergency access path to recover systems.
 
-**Credential lưu trữ thứ cấp** là credential hoặc vật liệu khôi phục được giữ bằng một cơ chế bổ sung, có mục đích break-glass và vòng đời riêng. Nó phải vừa đủ sẵn sàng khi cần, vừa được bảo vệ để không trở thành đường truy cập thường trực ngoài kiểm soát.
+**Secondary stored credentials** are credentials or recovery materials held via an additional mechanism with a dedicated break-glass purpose and lifecycle. They must be sufficiently available when needed yet protected so they do not become an uncontrolled standing access path.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt bản sao vault, bản sao credential và credential khẩn cấp độc lập.
-- Phân tích phụ thuộc của nơi lưu, khóa giải mã, danh tính và đường truy cập.
-- Thiết kế quyền giữ, quyền lấy và kiểm soát hai người khi phù hợp.
-- Quản lý phiên bản và cập nhật sau luân chuyển credential.
-- Thực hiện quy trình sử dụng, thu hồi và khôi phục trạng thái sẵn sàng.
-- Kiểm chứng khả năng dùng được mà không ghi bí mật vào hồ sơ.
+- Distinguish vault backups, credential copies, and independent emergency credentials.
+- Analyze dependencies across storage location, decryption keys, identities, and access paths.
+- Design custody rights, retrieval rights, and two-person controls where appropriate.
+- Manage versions and updates after credential rotation.
+- Execute usage, revocation, and readiness-restoration procedures.
+- Verify usability without writing secrets into records.
 
-Tên tài khoản, trạng thái, thời hạn và mô hình dữ liệu trong bài là minh họa. Chúng không phải cấu hình của một sản phẩm hoặc yêu cầu áp dụng chung cho mọi tổ chức.
+Account names, states, durations, and data models in this lesson are illustrative. They are not a specific product's configuration or universal requirements for every organization.
 
-## 1. “Có bản sao” khác “có thể khôi phục”
+## 1. “Having a copy” differs from “being able to recover”
 
-Giả sử mật khẩu quản trị khẩn cấp được mã hóa và lưu ngoài vault chính. Khi vault gặp sự cố, đội vận hành cần mở bản sao đó.
+Suppose an emergency admin password is encrypted and stored outside the primary vault. When the vault suffers an outage, operations need to open that copy.
 
-Tuy nhiên:
+However:
 
-- Khóa giải mã chỉ lấy được qua chính vault đang hỏng.
-- Đăng nhập nơi lưu bản sao cần IdP đang mất kết nối.
-- Mật khẩu trong bản sao đã cũ sau lần luân chuyển gần nhất.
-- Tài khoản đích đã bị vô hiệu hóa và cách kích hoạt lại cũng phụ thuộc hệ thống đang lỗi.
-- Người giữ vật liệu khôi phục không thể được liên hệ.
+- The decryption key can only be fetched through the failing vault itself.
+- Signing in to the copy's storage requires the disconnected IdP.
+- The password in the copy became stale after the latest rotation.
+- The target account was disabled, and re-enabling it depends on the failing system.
+- The custodian of recovery material cannot be reached.
 
-Bản sao tồn tại nhưng đường khôi phục không hoạt động.
+The copy exists, yet the recovery path does not work.
 
-Một thiết kế tốt phải kiểm tra toàn đường:
+A sound design must check the entire path:
 
 ```text
-Người có trách nhiệm
-    -> Xác minh và cho phép kích hoạt break-glass
-    -> Tiếp cận nơi lưu thứ cấp
-    -> Có vật liệu/khóa cần thiết
-    -> Lấy đúng credential còn hiệu lực
-    -> Có nguồn và đường truy cập tới tài sản
-    -> Xác thực và khôi phục trong phạm vi
-    -> Thu hồi, luân chuyển và tái lập sẵn sàng
+Accountable person
+    -> Verify and authorize break-glass activation
+    -> Access secondary storage
+    -> Obtain required material/keys
+    -> Retrieve valid, current credential
+    -> Have source and access path to asset
+    -> Authenticate and recover within scope
+    -> Revoke, rotate, and re-establish readiness
 ```
 
-Nếu một bước bắt buộc phụ thuộc vào thành phần đang cần khôi phục, có thể xuất hiện vòng phụ thuộc.
+If a required step depends on the component being recovered, a circular dependency may arise.
 
-## 2. Phân biệt ba mô hình thường gặp
+## 2. Distinguishing three common models
 
-| Mô hình | Điều được lưu hoặc chuẩn bị | Ưu điểm | Giới hạn cần đánh giá |
+| Model | What is stored or prepared | Strengths | Limitations to evaluate |
 |---|---|---|---|
-| Sao lưu hoặc bản sao hệ thống vault | Dữ liệu và cấu hình cần để phục hồi vault | Hỗ trợ phục hồi nền tảng | Có thể cần hạ tầng, khóa và thời gian khôi phục trước khi lấy được bí mật |
-| Bản sao thứ cấp của cùng credential | Một credential được giữ ở thêm nơi khác | Có thể truy cập bí mật khi đường chính lỗi | Phải luôn biết phiên bản nào còn hợp lệ tại đích |
-| Credential khẩn cấp riêng | Tài khoản, khóa hoặc phương thức được chuẩn bị riêng cho break-glass | Có thể giảm phụ thuộc vào luồng chính | Tạo thêm danh tính/quyền phải bảo vệ và rà soát |
+| Vault system backup or replica | Data and config needed to restore the vault | Supports platform recovery | May need infrastructure, keys, and restore time before secrets are readable |
+| Secondary copy of the same credential | One credential held in an additional location | Can access secret when primary path fails | Must always know which version remains valid at the target |
+| Dedicated emergency credential | Account, key, or method prepared specifically for break-glass | Can reduce dependencies on primary flow | Adds identities/privileges that must be protected and reviewed |
 
-Các mô hình có thể được kết hợp, nhưng không nên gọi tất cả là cùng một giải pháp.
+Models can be combined, but they should not all be called the same solution.
 
-Một replica ở khu vực khác vẫn có thể dùng chung IAM, khóa, tài khoản quản trị hoặc control plane. Địa điểm khác không tự chứng minh độc lập trước mọi loại sự cố.
+A replica in another region may still share IAM, keys, admin accounts, or a control plane. A different physical location does not automatically prove independence against every failure mode.
 
-Credential riêng cũng không mặc định an toàn hơn. Nếu có quyền quá rộng, không giám sát và không ai kiểm tra, nó trở thành một điểm yếu bổ sung.
+Nor is a dedicated credential inherently safer. If overly broad, unmonitored, and unverified, it becomes an extra point of weakness.
 
-### 2.1. Sao lưu không thay kế hoạch truy cập tức thời
+### 2.1. Backups do not replace immediate access plans
 
-Một bản backup mã hóa có thể phù hợp mục tiêu phục hồi dữ liệu vault, nhưng chưa chắc đáp ứng thời gian lấy credential khẩn cấp.
+An encrypted backup may satisfy vault data recovery goals yet fail to meet immediate emergency credential retrieval timelines.
 
-Cần mô tả rõ cần phục hồi toàn hệ thống, đọc một hiện vật được chuẩn bị trước hay dùng một danh tính khác đã được chấp nhận ở đích.
+Clearly state whether the plan requires restoring the whole system, reading a pre-prepared artifact, or using a separate identity already accepted at the target.
 
-### 2.2. Credential khẩn cấp phải được hệ thống đích chấp nhận
+### 2.2. Emergency credentials must be accepted by the target system
 
-Một chuỗi bí mật được lưu cẩn thận không tạo ra quyền nếu tài khoản không tồn tại, khóa công khai không được đăng ký hoặc chính sách đích chặn phương thức đó.
+A carefully stored secret string creates no access if the account does not exist, the public key is unregistered, or target policies block that method.
 
-Ngược lại, một tài khoản được vô hiệu hóa có thể không hữu ích nếu người duy nhất có quyền bật nó cần chính đường đăng nhập đã mất.
+Conversely, a disabled account may be useless if the only person authorized to enable it needs the very sign-in path that was lost.
 
-Cấu hình tài khoản và điều kiện kích hoạt cần được thử theo kịch bản sự cố, không chỉ trong trạng thái bình thường.
+Account settings and activation conditions must be tested under incident scenarios, not just normal conditions.
 
-## 3. Phân tích phụ thuộc theo kịch bản sự cố
+## 3. Dependency analysis by failure scenario
 
-### 3.1. Các lớp cần xét
+### 3.1. Layers to examine
 
-| Lớp | Câu hỏi |
+| Layer | Question |
 |---|---|
-| Danh tính | Ai được nhận credential, xác minh họ bằng cách nào khi IdP chính lỗi? |
-| Nơi lưu | Có truy cập được nếu mạng, vùng hoặc tài khoản dịch vụ chính không sẵn sàng không? |
-| Khóa giải mã | Nguồn khóa có độc lập đủ cho kịch bản đang xét không? |
-| Thiết bị | Có nguồn quản trị phù hợp để mở hiện vật và thực hiện công việc không? |
-| Mạng và console | Đường tới tài sản có phụ thuộc gateway đang lỗi không? |
-| Đích | Tài khoản, chứng thư, khóa và chính sách xác thực còn chấp nhận không? |
-| Con người | Người giữ và người phê duyệt có sẵn theo kế hoạch không? |
-| Bằng chứng | Nếu log chính không sẵn sàng, ghi nhận và bảo toàn bằng cách nào? |
+| Identity | Who may receive the credential, and how are they verified when the primary IdP is down? |
+| Storage | Is it accessible if primary networks, regions, or service accounts are unavailable? |
+| Decryption key | Is the key source sufficiently independent for the scenario under review? |
+| Device | Is there a suitable admin source to open the artifact and perform the work? |
+| Network and console | Does the path to the asset depend on a failing gateway? |
+| Target | Are the account, certificate, key, and auth policy still accepted? |
+| People | Are custodians and approvers available as planned? |
+| Evidence | If primary logging is unavailable, how is activity recorded and preserved? |
 
-“Độc lập” phải gắn với một kịch bản. Kho thứ cấp có thể độc lập trước sự cố một vùng nhưng không độc lập trước việc quản trị viên IAM bị xâm nhập.
+“Independence” must be tied to a scenario. A secondary store may survive a single-region outage yet fail if an IAM administrator is compromised.
 
-### 3.2. Sự cố khả dụng khác sự cố xâm nhập
+### 3.2. Availability incidents differ from compromise incidents
 
-Nếu mục tiêu là xử lý IdP mất kết nối, một đường xác thực riêng được chuẩn bị có thể hữu ích.
+If the goal is handling an IdP disconnect, a prepared separate auth path can help.
 
-Nếu nghi IdP hoặc vault bị xâm nhập, cần đánh giá độ tin cậy của dữ liệu, khóa, tài khoản và bản sao liên quan. Không khôi phục hoặc dùng lại mọi thứ từ đường bị nghi ngờ mà mặc định nó còn sạch.
+If IdP or vault compromise is suspected, evaluate the trustworthiness of related data, keys, accounts, and copies. Do not restore or reuse everything from a suspected path assuming it is clean.
 
-Kế hoạch nên phân biệt những kịch bản này, cùng thẩm quyền quyết định đường khôi phục nào được phép dùng.
+Plans should distinguish these scenarios along with who has authority to decide which recovery path may be used.
 
-### 3.3. Không tạo một đường mở mặc định
+### 3.3. Do not create a default open path
 
-Break-glass không có nghĩa bất kỳ ai cũng được dùng mật khẩu dự phòng khi đăng nhập bình thường gặp lỗi.
+Break-glass does not mean anyone can use a backup password whenever normal sign-in fails.
 
-Cần có điều kiện kích hoạt, tài sản, người chịu trách nhiệm, phạm vi, thời hạn và cách đóng quyền. Một lỗi kết nối đơn lẻ không tự cấp thêm thẩm quyền.
+Activation criteria, assets, accountable owners, scope, duration, and access closure are required. A single connectivity error does not automatically grant extra authority.
 
-## 4. Chọn phạm vi credential cần lưu thứ cấp
+## 4. Choosing the scope of secondary credentials
 
-Không nhất thiết sao chép mọi secret của tổ chức. Điều đó làm tăng bề mặt cần bảo vệ và khối lượng duy trì.
+It is not necessary to copy every organizational secret. Doing so increases the surface to protect and maintenance overhead.
 
-Nên bắt đầu từ các mục tiêu khôi phục cụ thể:
+Start from specific recovery objectives:
 
-- Khôi phục một thành phần định danh.
-- Truy cập nền tảng quản lý cần để sửa vault.
-- Tiếp cận console hoặc thiết bị mạng trong kịch bản đã xác định.
-- Mở đường tới một tập tài sản tối thiểu để phục hồi dịch vụ thiết yếu.
+- Restoring an identity component.
+- Accessing the management platform needed to fix the vault.
+- Reaching a console or network device in a defined scenario.
+- Opening a path to a minimal asset set to restore critical services.
 
-Mỗi mục nên có chủ sở hữu, lý do, phạm vi quyền và điều kiện sử dụng.
+Each item should have an owner, rationale, privilege scope, and usage conditions.
 
-### 4.1. Credential khác nhau có cách sao lưu khác nhau
+### 4.1. Different credential types back up differently
 
-| Loại vật liệu | Điều cần hiểu |
+| Material type | What to understand |
 |---|---|
-| Mật khẩu | Có thể thay đổi tại đích, cần cập nhật bản thứ cấp |
-| Khóa riêng | Cần bảo vệ vật liệu bí mật và biết tài sản nào chấp nhận nó |
-| Chứng thư | Cần xét cả khóa riêng, hạn chứng thư và trạng thái tin cậy |
-| Recovery code | Có thể dùng một lần hoặc bị vô hiệu hóa sau khi tạo bộ mới |
-| Thiết bị xác thực vật lý | Có thể cần phương thức dự phòng được đăng ký riêng |
-| Khóa giải mã hoặc vật liệu khôi phục | Giúp truy cập dữ liệu, chưa chắc là credential đăng nhập tài sản |
+| Password | Can change at target; secondary copy must be updated |
+| Private key | Secret material must be protected; know which assets accept it |
+| Certificate | Must consider private key, certificate expiry, and trust status |
+| Recovery code | May be single-use or invalidated after generating a new set |
+| Physical authenticator | May need a separately registered backup method |
+| Decryption key or recovery material | Unlocks data; not necessarily a target sign-in credential |
 
-Bản sao chứng thư công khai không thay cho khóa riêng. Một khóa không xuất được khỏi phần cứng không thể được “backup” bằng cách lưu thêm phần công khai; cần phương án dự phòng mà nền tảng hỗ trợ.
+A copy of a public certificate does not replace a private key. A hardware-bound non-exportable key cannot be “backed up” by saving its public part; a platform-supported backup option is needed.
 
-Không áp dụng cùng một cách xuất và lưu cho mọi loại credential.
+Do not apply the same export and storage method to every credential type.
 
-### 4.2. Giảm phạm vi ảnh hưởng
+### 4.2. Reducing blast radius
 
-Nếu có thể, tách credential theo tài sản hoặc phạm vi khôi phục. Một secret mở được toàn bộ hạ tầng có hậu quả lớn khi bị lộ.
+Where possible, separate credentials by asset or recovery scope. One secret unlocking the entire infrastructure carries severe consequences if exposed.
 
-Tài khoản khẩn cấp cần đủ khả năng cho mục tiêu đã xác định, nhưng không nên có quyền ngoài mục tiêu chỉ để thuận tiện. Những trường hợp bắt buộc quyền rất cao phải được nhận diện và bảo vệ tương xứng.
+Emergency accounts need sufficient capability for the defined objective, not out-of-scope permissions merely for convenience. Cases requiring very high privileges must be identified and protected proportionally.
 
-## 5. Nơi lưu, mã hóa và người giữ
+## 5. Storage, encryption, and custodians
 
-### 5.1. Kho điện tử thứ cấp
+### 5.1. Secondary electronic storage
 
-Một kho điện tử cần được đánh giá về quyền truy cập, mã hóa, quản lý khóa, giám sát và khả năng dùng khi thành phần chính gặp sự cố.
+An electronic store must be evaluated for access control, encryption, key management, monitoring, and usability during primary component outages.
 
-Không mặc định “đã mã hóa” là đủ. Cần trả lời:
+Do not assume “encrypted” is enough. Answer:
 
-- Ai có thể lấy bản mã?
-- Ai có thể dùng khóa giải mã?
-- Hai quyền đó có bị gộp vào cùng một danh tính dễ bị chiếm không?
-- Khóa có cần chính IdP, vault hoặc vùng đang lỗi không?
-- Có cách kiểm chứng nguồn gốc và phiên bản của hiện vật không?
-- Ai có thể sửa, xóa hoặc thay bằng một bản khác?
+- Who can obtain the ciphertext?
+- Who can use the decryption key?
+- Are both permissions combined into one easily compromised identity?
+- Does the key depend on the failing IdP, vault, or region?
+- Is there a way to verify artifact provenance and version?
+- Who can modify, delete, or swap it with another copy?
 
-Nên dùng cơ chế mật mã và công cụ được quản trị phù hợp, không tự tạo thuật toán mã hóa hoặc quy tắc chia mật khẩu bằng tay.
+Use properly governed cryptographic mechanisms and tools rather than inventing encryption algorithms or manual password-splitting rules.
 
-Mã băm giúp đối chiếu dữ liệu với một mốc đáng tin. Nó không tự bảo mật giá trị secret hoặc chứng minh nguồn gốc nếu chính mốc đó cũng bị thay.
+Hashes help verify data against a trusted baseline. They do not protect secret confidentiality or prove provenance if the baseline itself is altered.
 
-### 5.2. Vật liệu offline hoặc vật lý
+### 5.2. Offline or physical material
 
-Một số kế hoạch có thể sử dụng hiện vật mã hóa trên phương tiện được quản lý hoặc vật liệu được niêm phong tại địa điểm phù hợp.
+Some plans use encrypted artifacts on managed media or sealed physical material at appropriate locations.
 
-Cần kiểm soát:
+Controls needed:
 
-- Người được giữ và người được lấy.
-- Địa điểm, điều kiện tiếp cận và phương án khi một địa điểm không sẵn sàng.
-- Niêm phong, định danh gói và lịch sử bàn giao.
-- Phiên bản, ngày cập nhật và trạng thái sẵn sàng.
-- Cách mở bằng thiết bị tin cậy.
-- Cách thay thế hoặc xử lý sau sử dụng.
+- Authorized holders and retrievers.
+- Locations, access conditions, and contingency when a location is unavailable.
+- Tamper-evident seals, package IDs, and handover history.
+- Version, update date, and readiness status.
+- Opening procedure via a trusted device.
+- Post-use replacement or handling procedure.
 
-Dấu niêm phong hỗ trợ phát hiện một số thay đổi vật lý; không bảo đảm bí mật chưa từng bị sao chép. Một USB hoặc tệp mã hóa cũng không tự an toàn nếu được mở trên máy bị xâm nhập.
+Seals help detect some physical tampering; they do not guarantee the secret was never copied. Nor is a USB drive or encrypted file inherently safe if opened on a compromised machine.
 
-Không gửi ảnh gói bí mật, mã khôi phục hoặc khóa giải mã qua kênh trao đổi thông thường để “làm bản dự phòng”.
+Do not send photos of secret packages, recovery codes, or decryption keys over normal messaging channels “as a backup.”
 
-### 5.3. Kiểm soát hai người và chia vật liệu mật mã
+### 5.3. Dual control and cryptographic secret sharing
 
-Có hai ý tưởng khác nhau:
+There are two distinct concepts:
 
-- Hai người phải tham gia quyết định hoặc thao tác lấy credential.
-- Vật liệu được chia theo một cơ chế mật mã có ngưỡng, cần đủ phần mới khôi phục được.
+- Two people must participate in the decision or action to retrieve a credential.
+- Material is split via a cryptographic threshold scheme requiring a quorum of shares to recover.
 
-Quy trình hai người không tự biến thành cơ chế chia bí mật. Ngược lại, có đủ phần mật mã không tự chứng minh người lấy đã được phép sử dụng.
+A two-person procedure does not turn into cryptographic secret sharing on its own. Conversely, assembling enough cryptographic shares does not prove the retriever is authorized to use the secret.
 
-Nếu dùng cơ chế ngưỡng, cần giải pháp được đánh giá, quản lý người giữ, thay phần và diễn tập. Không chia chuỗi mật khẩu thành vài đoạn rồi mặc định đã đạt mức bảo vệ tương đương.
+If using a threshold scheme, use an evaluated solution with managed share holders, share rotation, and drills. Do not split a password string into chunks and assume equivalent protection.
 
-Cũng cần xét khả dụng: nếu chỉ một nhóm rất nhỏ giữ vật liệu và cùng vắng mặt, đường khẩn cấp có thể không dùng được. Phương án dự phòng phải được thiết kế mà vẫn giữ trách nhiệm và giới hạn.
+Also consider availability: if a tiny group holds shares and all are absent, the emergency path may become unusable. Backup plans must be designed while preserving accountability and limits.
 
-### 5.4. Tách quyền quản trị nơi lưu và quyền sử dụng
+### 5.4. Separate storage administration from usage rights
 
-Người vận hành hệ thống lưu không nhất thiết cần xem mọi giá trị bí mật. Người phê duyệt break-glass cũng không nhất thiết cần giữ credential thường trực.
+Storage system operators do not necessarily need to view every secret value. Break-glass approvers do not necessarily need standing custody of credentials.
 
-Cần đánh giá những quyền gián tiếp như cấp lại vai trò, thay chính sách khóa hoặc đọc snapshot. Tách trên giao diện không đủ nếu một người vẫn có toàn quyền ở lớp bên dưới.
+Assess indirect rights such as reassigning roles, altering key policies, or reading snapshots. UI separation is insufficient if one person retains full control at the underlying layer.
 
-## 6. Phiên bản và đồng bộ sau luân chuyển
+## 6. Versioning and synchronization after rotation
 
-Đây là điểm dễ làm một phương án dự phòng mất hiệu lực.
+This is where backup plans most easily become invalid.
 
-### 6.1. Bản sao đúng lúc tạo có thể sai lúc dùng
+### 6.1. A copy accurate at creation may be wrong at use
 
-Giả sử mật khẩu được đổi từ phiên bản 17 sang 18 tại đích. Vault chính đã cập nhật, nhưng bản thứ cấp còn phiên bản 17.
+Suppose a password is changed from version 17 to 18 at the target. The primary vault updates, while the secondary copy remains at version 17.
 
-Nếu đích không còn chấp nhận phiên bản 17, bản thứ cấp không đáp ứng khả năng khôi phục dù tệp vẫn mở được.
+If the target no longer accepts version 17, the secondary copy fails recovery even though the file opens cleanly.
 
-Tần suất backup hay một mục tiêu mất dữ liệu chung không đủ để chứng minh credential hợp lệ. Cần biết trạng thái thực tế của từng mục và cách credential đó thay đổi.
+Backup frequency or a generic RPO target does not prove a credential is valid. Actual state per item and how that credential changes must be tracked.
 
-### 6.2. Metadata không chứa giá trị secret
+### 6.2. Metadata does not contain secret values
 
 ```yaml
 secondary_credential_record:
@@ -227,289 +227,289 @@ secondary_credential_record:
   readiness_status: validated
 ```
 
-Mẫu này chỉ mô tả hồ sơ. Không đưa mật khẩu vào phần metadata hoặc bằng chứng kiểm tra.
+This sample only describes the record. Never put the password into metadata or validation evidence.
 
-Trạng thái `validated` cần có căn cứ. Việc khớp số phiên bản trong hai hồ sơ chưa chứng minh đích chấp nhận credential; cần phương pháp xác minh phù hợp với loại credential và nền tảng.
+The `validated` status needs basis. Matching version numbers across two records does not prove the target accepts the credential; verification must match credential type and platform.
 
-Kết quả xác minh tại một thời điểm cũng không bảo đảm credential sẽ còn hiệu lực mãi sau đó.
+Point-in-time validation also does not guarantee the credential remains valid indefinitely afterward.
 
-### 6.3. Luân chuyển là một chuỗi có thể lỗi từng phần
+### 6.3. Rotation is a chain that can partially fail
 
-Nhiều môi trường không có giao dịch nguyên tử bao trùm đích, vault chính và kho thứ cấp.
+Many environments lack atomic transactions spanning the target, primary vault, and secondary store.
 
-Cần xác định trạng thái như:
+Define states such as:
 
-| Trạng thái quan sát | Ý nghĩa |
+| Observed state | Meaning |
 |---|---|
-| Đích và các nơi giữ dự kiến cùng phiên bản đã xác minh | Có bằng chứng sẵn sàng theo phạm vi kiểm tra |
-| Đích đã đổi, kho thứ cấp chưa cập nhật | Bản thứ cấp có thể không dùng được |
-| Hiện vật đã cập nhật nhưng chưa xác minh | Chưa đủ bằng chứng để đánh dấu sẵn sàng |
-| Không biết đích đã đổi thành công chưa | Cần đối soát trước khi thử lại hoặc tiếp tục |
-| Tác vụ cập nhật cũ đến sau phiên bản mới | Có nguy cơ ghi đè bằng dữ liệu lỗi thời |
+| Target and expected stores hold same verified version | Evidence of readiness within test scope |
+| Target changed, secondary store not yet updated | Secondary copy may be unusable |
+| Artifact updated but not yet verified | Insufficient evidence to mark ready |
+| Unknown whether target change succeeded | Must reconcile before retrying or proceeding |
+| Older update job arrives after newer version | Risk of overwriting with stale data |
 
-Quy trình cần bảo vệ vật liệu ứng viên, ghi trạng thái bền vững phù hợp, kiểm tra phiên bản và có cách xử lý thất bại. Không để một tác vụ thử lại tự ghi đè bản mới bằng bản cũ.
+Procedures must protect candidate material, persist state reliably, check versions, and handle failures. Do not let a retry job overwrite a new version with an old one.
 
-Nếu nền tảng hỗ trợ hai khóa hoặc hai phương thức có thể cùng có hiệu lực trong giai đoạn chuyển tiếp, có thể thiết kế khoảng chuyển tiếp được giới hạn. Không giả định mọi tài khoản hỗ trợ hai mật khẩu đồng thời.
+If the platform supports two keys or methods active concurrently during transition, a bounded overlap window can be designed. Do not assume every account supports two simultaneous passwords.
 
-Nếu cập nhật thứ cấp thất bại sau khi đích đã đổi, phải phản ánh trạng thái giảm sẵn sàng, giao người xử lý và áp dụng phương án khôi phục đã thiết kế. Không đánh dấu “rotation completed” như thể mọi bản sao đều dùng được.
+If secondary updates fail after the target changed, reflect degraded readiness, assign an owner, and apply the designed recovery plan. Do not mark “rotation completed” as if every copy works.
 
-### 6.4. Credential riêng có vòng đời riêng
+### 6.4. Dedicated credentials have their own lifecycles
 
-Một tài khoản khẩn cấp riêng có thể không thay bí mật cùng nhịp với tài khoản dùng hằng ngày. Điều đó không có nghĩa không cần luân chuyển hoặc kiểm tra.
+A dedicated emergency account may not rotate secrets on the same cadence as daily accounts. That does not mean rotation or checks are unnecessary.
 
-Cần theo dõi hạn chứng thư, phương thức xác thực, trạng thái tài khoản, thay đổi chính sách, người giữ và việc lộ vật liệu. Khi dùng hoặc nghi lộ, xử lý theo loại credential và khả năng thu hồi của nền tảng.
+Track certificate expiry, auth methods, account status, policy changes, custodians, and material exposure. Upon use or suspected exposure, handle according to credential type and platform revocation capability.
 
-Không giữ mật khẩu cũ còn dùng được vô thời hạn để tránh phải cập nhật hiện vật.
+Do not keep old passwords valid indefinitely just to avoid updating artifacts.
 
-## 7. Quy trình lấy và sử dụng khi break-glass
+## 7. Retrieval and usage procedure during break-glass
 
-### 7.1. Xác nhận tình huống
+### 7.1. Confirm the situation
 
-Ghi nhận thành phần lỗi, mục tiêu cần khôi phục, phạm vi và người có thẩm quyền kích hoạt. Xác minh người thực hiện qua kênh được chuẩn bị, kể cả khi công cụ liên lạc thông thường không hoạt động.
+Record the failing component, recovery objective, scope, and authorizing person. Verify the operator via a prepared channel, even when normal communication tools are down.
 
-Một người tự nhận là quản trị viên qua điện thoại không đủ để được nhận credential.
+Someone claiming to be an admin over the phone is insufficient to receive credentials.
 
-### 7.2. Lấy đúng hiện vật
+### 7.2. Retrieve the right artifact
 
-Đối chiếu target, tài khoản, phiên bản và trạng thái. Người giữ ghi nhận ai lấy, lý do, thời điểm và mã sự cố theo quy trình.
+Verify target, account, version, and status. Custodians record who retrieved it, reason, timestamp, and incident ID per procedure.
 
-Nếu hiện vật có dấu bất thường hoặc không xác định được nguồn, cần xử lý theo kế hoạch thay vì mặc định tin cậy vì đang khẩn cấp.
+If the artifact shows anomalies or unverified provenance, handle per plan rather than trusting it blindly due to urgency.
 
-### 7.3. Mở từ nguồn phù hợp
+### 7.3. Open from a suitable source
 
-Dùng thiết bị và công cụ được phép. Không giải mã trên một máy hằng ngày đang bị nghi xâm nhập, không đưa secret vào công cụ chat và không ghi vào command history hoặc ticket.
+Use authorized devices and tools. Do not decrypt on a daily machine suspected compromised, put secrets into chat tools, or leave them in command history or tickets.
 
-Credential chỉ nên được tiếp cận bởi người cần sử dụng. Nếu có phương thức thiết lập phiên mà không tiết lộ bí mật và vẫn dùng được trong kịch bản sự cố, cần đánh giá khả năng đó.
+Credentials should only be accessed by those needing to use them. If session establishment without secret disclosure works in the incident scenario, evaluate that option.
 
-### 7.4. Thực hiện trong phạm vi
+### 7.4. Execute within scope
 
-Ưu tiên thao tác khôi phục tối thiểu cần thiết. Không dùng lần break-glass để làm thêm công việc không liên quan.
+Prioritize minimum necessary recovery actions. Do not use a break-glass event to perform unrelated tasks.
 
-Nếu PAM hoặc ghi phiên chính không hoạt động, áp dụng cách ghi nhận thay thế đã được cho phép và bảo vệ dữ liệu. Không mô tả phiên như đã được ghi đầy đủ nếu bằng chứng đó không tồn tại.
+If PAM or primary session recording is down, apply authorized alternative recording and protect the data. Do not describe a session as fully recorded if that evidence does not exist.
 
-### 7.5. Kiểm tra và kết thúc
+### 7.5. Verify and close
 
-Xác nhận hệ thống đã phục hồi theo tiêu chí, chấm dứt phiên và xử lý quyền tạm. Ghi những thay đổi thực tế, tác vụ còn chạy và phần chưa hoàn tất.
+Confirm the system recovered per criteria, terminate sessions, and handle temporary privileges. Record actual changes, still-running tasks, and incomplete items.
 
-Một ticket đóng không tự thu hồi credential hoặc kết thúc các phiên đã được tạo.
+A closed ticket does not revoke credentials or end created sessions.
 
-## 8. Sau sử dụng: đóng quyền và tái lập sẵn sàng
+## 8. Post-use: closing privileges and re-establishing readiness
 
-Một lần break-glass chưa hoàn tất chỉ vì dịch vụ đã hoạt động lại. Credential đã được tiếp cận hoặc sử dụng cần được xử lý theo chính sách.
+A break-glass event is not finished just because the service works again. Accessed or used credentials must be handled per policy.
 
-### 8.1. Những việc cần xem xét
+### 8.1. Actions to consider
 
-- Kết thúc phiên, token hoặc grant đã tạo.
-- Luân chuyển mật khẩu hoặc thu hồi vật liệu đã dùng khi phù hợp.
-- Thay recovery code đã tiêu thụ và kiểm tra bộ mới.
-- Cập nhật hiện vật thứ cấp theo phiên bản đang có hiệu lực.
-- Kiểm tra tài khoản, khóa hoặc tác vụ mới tạo trong lúc khôi phục.
-- Xác nhận nơi lưu, khóa và người giữ đã trở lại trạng thái được yêu cầu.
-- Rà soát bằng chứng và các ngoại lệ.
+- Terminate created sessions, tokens, or grants.
+- Rotate passwords or revoke used material where appropriate.
+- Replace consumed recovery codes and verify the new set.
+- Update secondary artifacts to the currently valid version.
+- Check accounts, keys, or tasks created during recovery.
+- Confirm storage, keys, and custodians have returned to required states.
+- Review evidence and exceptions.
 
-Loại credential quyết định hành động cụ thể. Một thiết bị xác thực vật lý không có cùng quy trình thay thế với mật khẩu; một khóa đã lộ có thể cần thay và thu hồi ở những nơi chấp nhận nó.
+Credential type dictates specific actions. A physical authenticator does not follow the same replacement flow as a password; an exposed key may need replacement and revocation everywhere it is accepted.
 
-Luân chuyển cũng cần xét phụ thuộc. Không đổi một credential dùng chung cho dịch vụ mà không biết cách cập nhật và kiểm chứng những bên sử dụng.
+Rotation must also consider dependencies. Do not change a shared service credential without knowing how to update and verify consumers.
 
-### 8.2. Không đồng nhất đổi bí mật với kết thúc phiên
+### 8.2. Do not equate changing a secret with ending sessions
 
-Một phiên đã xác thực có thể còn hiệu lực sau khi đổi mật khẩu, tùy nền tảng và cơ chế. Token, khóa phiên hoặc tiến trình tại đích có thể cần xử lý riêng.
+An authenticated session may remain valid after a password change, depending on platform and mechanism. Tokens, session keys, or target processes may need separate handling.
 
-Cần bằng chứng thực thi, không chỉ lời xác nhận rằng “mật khẩu đã đổi”.
+Execution evidence is required, not just confirmation that “the password changed.”
 
-### 8.3. Trạng thái sẵn sàng sau sự cố
+### 8.3. Post-incident readiness state
 
-Có thể biểu diễn vòng đời như sau:
+The lifecycle can be represented as follows:
 
 ```text
-Đã chuẩn bị và xác minh
+Prepared and verified
         |
         v
-Được phát hành cho tình huống khẩn cấp
+Issued for emergency situation
         |
         v
-Đang sử dụng / đã tiếp cận
+In use / accessed
         |
         v
-Thu hồi và xử lý sau sử dụng
+Revoked and handled post-use
         |
         v
-Cập nhật hiện vật + xác minh lại
+Artifact updated + re-verified
         |
         v
-Trở lại trạng thái sẵn sàng
+Returned to ready state
 ```
 
-Nếu hiện vật mới chưa được xác minh hoặc credential chưa xử lý xong, trạng thái cần phản ánh điều đó. Không tự đưa về “ready” chỉ vì hồ sơ sự cố đã đóng.
+If new artifacts are unverified or credential handling is unfinished, status must reflect that. Do not reset to “ready” just because the incident ticket closed.
 
-## 9. Tình huống thực hành: vault không truy cập được
+## 9. Practice scenario: vault inaccessible
 
-### 9.1. Bối cảnh
+### 9.1. Context
 
-Một thành phần định danh gặp sự cố và vault chính không thể truy cập theo luồng thông thường. Đội khôi phục cần vào console của một nền tảng được xác định trong kế hoạch.
+An identity component fails and the primary vault cannot be accessed via normal flows. The recovery team needs to enter the console of a platform defined in the plan.
 
-Tổ chức đã chuẩn bị một tài khoản khẩn cấp riêng cho mục tiêu này. Vật liệu liên quan được lưu thứ cấp bằng phương án đã kiểm thử, với người giữ và đường xác minh không phụ thuộc hoàn toàn vào IdP đang lỗi.
+The organization prepared a dedicated emergency account for this goal. Related material is stored secondarily using a tested method, with custodians and verification paths not wholly dependent on the failing IdP.
 
-Đây là mô tả tình huống, không phải khuyến nghị tạo tài khoản chung có quyền toàn hệ thống.
+This illustrates a scenario, not a recommendation to create a shared account with organization-wide privileges.
 
-### 9.2. Diễn biến
+### 9.2. Progression
 
-| Mốc | Sự kiện | Hành động cần có |
+| Milestone | Event | Required action |
 |---|---|---|
-| Phát hiện | Không truy cập được vault qua luồng chuẩn | Xác định tình huống và mục tiêu khôi phục |
-| Kích hoạt | Người có thẩm quyền xác nhận break-glass | Ghi phạm vi, người thực hiện và điều kiện |
-| Lấy vật liệu | Người giữ bàn giao hiện vật theo quy trình | Xác minh người nhận, mã gói và phiên bản |
-| Trước đăng nhập | Kiểm tra nguồn quản trị và đường console | Không mở bí mật trên endpoint không phù hợp |
-| Khôi phục | Thực hiện thao tác tối thiểu trong phạm vi | Ghi bằng chứng và thay đổi thực tế |
-| Sau phục hồi | Luồng thông thường hoạt động lại | Kết thúc quyền khẩn cấp và đối soát |
-| Tái lập | Credential và hiện vật được xử lý | Xác minh và trả về trạng thái sẵn sàng |
+| Detection | Cannot reach vault via standard flow | Identify situation and recovery objective |
+| Activation | Authorized person confirms break-glass | Record scope, operator, and conditions |
+| Material retrieval | Custodian hands over artifact per procedure | Verify recipient, package ID, and version |
+| Pre-sign-in | Check administrative source and console path | Do not open secrets on unsuitable endpoints |
+| Recovery | Execute minimal actions within scope | Record evidence and actual changes |
+| Post-recovery | Normal flow operates again | End emergency access and reconcile |
+| Re-establishment | Credentials and artifacts handled | Verify and return to ready state |
 
-### 9.3. Biến thể: bản thứ cấp cũ
+### 9.3. Variant: stale secondary copy
 
-Đội khôi phục thấy metadata ghi phiên bản 17, trong khi hồ sơ cập nhật cho thấy đích đã chuyển sang 18.
+The recovery team sees metadata showing version 17, while update logs show the target moved to 18.
 
-Không nên thử hàng loạt mật khẩu cũ đến khi một cái hoạt động. Việc đó có thể gây khóa tài khoản và không giải quyết được tính tin cậy của hồ sơ.
+Do not brute-force a series of old passwords until one works. That risks account lockout and fails to resolve record trustworthiness.
 
-Cần dùng phương án được thiết kế cho trường hợp credential lỗi thời, xác định trạng thái đích và liên hệ vai trò có trách nhiệm. Sau sự cố, phải sửa cơ chế cập nhật để không lặp lại khoảng trống này.
+Use the plan designed for stale credentials, determine target state, and contact accountable roles. Post-incident, fix the update mechanism so this gap does not recur.
 
-### 9.4. Biến thể: khóa giải mã mắc vòng phụ thuộc
+### 9.4. Variant: decryption key caught in circular dependency
 
-Gói được mã hóa nhưng người giữ chỉ có thể lấy khóa thông qua vault chính.
+The package is encrypted, but custodians can only fetch the key via the primary vault.
 
-Đây là lỗi thiết kế khả dụng theo kịch bản đang xét. Không khắc phục bằng cách bỏ mã hóa hoặc gửi khóa công khai qua chat. Cần một kế hoạch quản lý vật liệu khôi phục phù hợp và được kiểm thử trước.
+This is a design failure of availability for the scenario under consideration. Do not fix it by dropping encryption or sending plaintext keys in chat. A properly designed and pre-tested recovery material management plan is needed.
 
-Nếu chưa có đường đó trong thời điểm sự cố, hồ sơ phải ghi đúng giới hạn thay vì tuyên bố đã có dự phòng hoạt động.
+If no such path exists during an incident, records must accurately state the limitation rather than claiming a working backup exists.
 
-### 9.5. Biến thể: tài khoản đích bị chặn bởi điều kiện không còn đáp ứng
+### 9.5. Variant: target account blocked by unmet conditions
 
-Credential đúng nhưng chính sách xác thực hoặc đường mạng không cho phép đăng nhập khi một thành phần phụ thuộc lỗi.
+The credential is right, yet authentication policies or network paths disallow sign-in when a dependent component fails.
 
-Cần kiểm tra toàn luồng chứ không chỉ giá trị secret. Không tự loại bỏ mọi điều kiện bảo vệ của tài khoản khẩn cấp. Điều kiện và đường thay thế phải được thiết kế theo rủi ro, bảo vệ phù hợp và xác minh bằng diễn tập.
+Test the full flow, not just the secret value. Do not strip all protections from emergency accounts. Conditions and alternate paths must be risk-designed, appropriately protected, and verified through drills.
 
-### 9.6. Biến thể: nghi vault bị xâm nhập
+### 9.6. Variant: suspected vault compromise
 
-Nếu sự cố là dấu hiệu xâm nhập, không nên mặc định bản sao từ vault cũng đáng tin hoặc credential đó chưa bị biết.
+If the incident shows signs of compromise, do not assume vault copies are trustworthy or that the credential remains unknown.
 
-Cần đánh giá nguồn gốc, thời điểm, khả năng lộ bí mật và hệ thống đích. Có thể cần một đường khôi phục khác hoặc thay credential theo quy trình đã chuẩn bị.
+Assess provenance, timing, potential secret exposure, and target systems. A different recovery path or credential rotation per prepared procedures may be needed.
 
-Khôi phục khả dụng và khôi phục niềm tin là hai mục tiêu liên quan nhưng không giống nhau.
+Restoring availability and restoring trust are related but distinct goals.
 
-## 10. Diễn tập và kiểm chứng định kỳ
+## 10. Periodic drills and verification
 
-Diễn tập cần có phạm vi, người chịu trách nhiệm và cách kiểm soát tác động. Không tùy tiện tắt hạ tầng định danh sản xuất để thử.
+Drills need scope, accountable owners, and impact controls. Do not arbitrarily shut down production identity infrastructure for testing.
 
-Có thể kết hợp kiểm tra hồ sơ, diễn tập bàn giấy, kiểm thử môi trường phù hợp và bài thử có kiểm soát theo kế hoạch.
+Combine record checks, tabletop exercises, suitable environment testing, and planned controlled tests.
 
-| Phép thử | Điều cần xác nhận |
+| Test | What to confirm |
 |---|---|
-| Luồng chính không khả dụng theo kịch bản | Có thể tiếp cận vật liệu mà không mắc vòng phụ thuộc |
-| IdP chính không dùng được | Xác minh người nhận và truy cập nơi lưu theo kế hoạch |
-| Một người giữ hoặc địa điểm không sẵn sàng | Phương án dự phòng con người và vật lý hoạt động |
-| Hiện vật đúng nhưng khóa không lấy được | Phát hiện phụ thuộc và không đánh dấu sẵn sàng giả |
-| Kiểm tra phiên bản sau rotation | Bản thứ cấp phù hợp trạng thái đích |
-| Đích đổi thành công nhưng cập nhật thứ cấp lỗi | Có trạng thái giảm sẵn sàng và xử lý |
-| Tác vụ cập nhật cũ chạy sau bản mới | Không ghi đè bằng credential lỗi thời |
-| Chứng thư hoặc phương thức sắp hết hạn | Có phát hiện và kế hoạch thay trước khi không dùng được |
-| Tài khoản bị khóa hoặc điều kiện đích thay đổi | Có thể phát hiện trước khi cần sử dụng thật |
-| Mở hiện vật bằng nguồn quản trị phù hợp | Công cụ và quy trình dùng được mà không lộ secret vào log |
-| Credential được lấy nhưng chưa dùng | Vẫn xử lý việc tiếp cận theo chính sách |
-| Sau một lần dùng | Phiên/token và vật liệu liên quan được thu hồi hoặc thay đúng cách |
-| Mất log chính | Bằng chứng thay thế có trách nhiệm và bảo vệ phù hợp |
-| Hoàn tất kiểm tra | Hệ thống được đưa lại về trạng thái sẵn sàng đã xác minh |
+| Primary flow unavailable per scenario | Material accessible without circular dependencies |
+| Primary IdP unusable | Recipient verified and storage accessed as planned |
+| One custodian or location unavailable | People and physical backup plans work |
+| Artifact valid but key unretrievable | Dependency caught; no false ready status |
+| Version check after rotation | Secondary copy matches target state |
+| Target updated but secondary update failed | Degraded readiness status recorded and handled |
+| Stale update job runs after newer version | Does not overwrite with outdated credential |
+| Certificate or method nearing expiry | Detected with replacement plan before unusable |
+| Target account locked or conditions changed | Detectable before real emergency need |
+| Opening artifact on suitable admin source | Tools and workflow work without leaking secrets to logs |
+| Credential retrieved but unused | Access still handled per policy |
+| After a single use | Sessions/tokens and material properly revoked or rotated |
+| Primary logs lost | Backup evidence has accountability and proper protection |
+| Verification completed | System returned to verified ready state |
 
-Một bài thử đăng nhập thành công chỉ xác nhận một số điều kiện tại thời điểm đó. Cần biết thay đổi nào sau đó buộc kiểm tra lại: rotation, sửa policy, đổi người giữ, thay khóa, thay mạng hoặc thay phương thức xác thực.
+A successful sign-in test only confirms certain conditions at that moment. Know which subsequent changes force re-testing: rotation, policy edits, custodian changes, key replacements, network shifts, or auth method updates.
 
-Cũng cần bảo vệ việc kiểm thử để không tạo các bản sao secret ngoài kế hoạch. Không chụp ảnh hoặc dán giá trị bí mật vào báo cáo để chứng minh đã lấy được.
+Also guard testing so it creates no unplanned secret copies. Do not take photos or paste secret values into reports to prove retrieval succeeded.
 
-### Chỉ số hữu ích
+### Useful metrics
 
-Có thể theo dõi:
+Track:
 
-- Số mục chưa có chủ sở hữu.
-- Số hiện vật quá hạn kiểm tra theo chính sách.
-- Chênh lệch phiên bản và thời gian xử lý.
-- Thời gian hoàn thành các bước trong diễn tập.
-- Trường hợp không đạt vì người giữ hoặc phụ thuộc.
-- Số lần dùng khẩn cấp và tình trạng xử lý sau sử dụng.
+- Items lacking an owner.
+- Artifacts overdue for verification per policy.
+- Version mismatches and resolution time.
+- Time to complete drill steps.
+- Failures due to custodians or dependencies.
+- Emergency uses and post-use remediation status.
 
-Các chỉ số cần gắn với phạm vi thực tế. “Có đủ tệp backup” không phải chỉ số đầy đủ về khả năng break-glass.
+Metrics must reflect practical scope. “Enough backup files exist” is not an adequate metric for break-glass capability.
 
-## 11. Hồ sơ và bằng chứng cần giữ
+## 11. Records and evidence to retain
 
-Một bộ hồ sơ có thể nối được:
+A record set should link:
 
 ```text
-Mục tiêu khôi phục
-    -> Tài sản và tài khoản/phương thức
-    -> Phiên bản credential
-    -> Hiện vật thứ cấp và cơ chế giữ khóa
-    -> Người giữ và thẩm quyền phát hành
-    -> Lần lấy/sử dụng
-    -> Thay đổi và kết quả khôi phục
-    -> Thu hồi + cập nhật + xác minh lại
+Recovery objective
+    -> Asset and account/method
+    -> Credential version
+    -> Secondary artifact and key custody mechanism
+    -> Custodians and release authority
+    -> Retrieval/use instance
+    -> Changes and recovery outcome
+    -> Revocation + update + re-verification
 ```
 
-Nội dung hữu ích gồm:
+Useful contents include:
 
-- Chủ sở hữu, phạm vi và kịch bản được hỗ trợ.
-- Sơ đồ phụ thuộc và những điều kiện không được bao phủ.
-- Tham chiếu hiện vật, khóa, người giữ và phiên bản.
-- Kết quả kiểm tra cùng thời điểm.
-- Người cho phép, người nhận và mã sự cố.
-- Mốc sử dụng, đích, phiên và thao tác liên quan.
-- Hành động sau sử dụng và kết quả thực thi.
-- Khoảng trống bằng chứng, ngoại lệ và việc khắc phục.
+- Owner, scope, and supported scenarios.
+- Dependency diagram and uncovered conditions.
+- References to artifacts, keys, custodians, and versions.
+- Check results with timestamps.
+- Authorizer, recipient, and incident ID.
+- Usage timestamps, target, sessions, and related actions.
+- Post-use actions and execution results.
+- Evidence gaps, exceptions, and remediation.
 
-Không lưu giá trị secret, khóa giải mã, OTP, mã khôi phục hoặc token trong hồ sơ thông thường. Metadata cũng có thể nhạy cảm vì chỉ ra đường khẩn cấp, nên cần phân quyền và bảo vệ toàn vẹn.
+Do not store secret values, decryption keys, OTPs, recovery codes, or tokens in normal records. Metadata can also be sensitive because it reveals emergency paths, so enforce access control and integrity protection.
 
-Khi thay thế hoặc xử lý hiện vật cũ, phải theo vòng đời được xác định. Không để những bản đã nghỉ dùng nhưng còn credential hiệu lực tiếp tục nằm ở nhiều nơi không kiểm kê.
+When retiring or replacing old artifacts, follow a defined lifecycle. Do not leave decommissioned copies containing still-valid credentials scattered in uninventoried locations.
 
-## 12. Những sai lầm thường gặp
+## 12. Common mistakes
 
-**Đặt bản thứ cấp ở nơi cần chính vault để mở.** Cần phân tích toàn bộ phụ thuộc theo sự cố.
+**Putting the secondary copy where opening it needs the primary vault.** Analyze all dependencies per incident.
 
-**Coi replica khác vùng là độc lập hoàn toàn.** Nó có thể vẫn dùng chung IAM, khóa hoặc control plane.
+**Treating cross-region replicas as completely independent.** They may still share IAM, keys, or control planes.
 
-**Sao chép mọi secret mà không có mục tiêu.** Tăng bề mặt bảo vệ và nguy cơ lỗi thời.
+**Copying every secret without a target objective.** Expands protection surface and staleness risk.
 
-**Không cập nhật sau rotation.** Bản sao còn đọc được nhưng không xác thực được tại đích.
+**Failing to update after rotation.** Copy remains readable yet fails target authentication.
 
-**Coi có cùng số phiên bản là đã dùng được.** Cần phương pháp xác minh phù hợp trạng thái đích.
+**Assuming matching version numbers mean usability.** Verification must match target state.
 
-**Chia mật khẩu thủ công rồi gọi là cơ chế ngưỡng.** Cần phân biệt quy trình nhiều người với giải pháp mật mã.
+**Manually splitting passwords and calling it threshold cryptography.** Distinguish multi-person procedures from cryptographic solutions.
 
-**Lưu chứng thư công khai rồi cho rằng đã có khóa dự phòng.** Phần công khai không thay vật liệu bí mật hoặc phương thức dự phòng.
+**Saving a public certificate and assuming a backup key exists.** The public part does not replace secret material or backup methods.
 
-**Vô hiệu hóa tài khoản khẩn cấp nhưng không kiểm tra đường bật lại.** Có thể tự tạo vòng phụ thuộc.
+**Disabling emergency accounts without checking re-enablement paths.** May create a self-inflicted circular dependency.
 
-**Đổi mật khẩu rồi bỏ qua phiên cũ.** Thu hồi cần xét token, kết nối và tác vụ.
+**Changing passwords while ignoring old sessions.** Revocation must address tokens, connections, and tasks.
 
-**Đóng sự cố mà chưa tái lập hiện vật.** Đường khẩn cấp cho lần sau có thể không còn sẵn sàng.
+**Closing incidents without re-establishing artifacts.** The emergency path may no longer be ready next time.
 
-## 13. Tự kiểm tra
+## 13. Self-check
 
-1. Vì sao backup vault chưa chắc đáp ứng nhu cầu lấy credential tức thời?
-2. Bản sao cùng credential khác tài khoản khẩn cấp riêng như thế nào?
-3. Cần xét những phụ thuộc nào ngoài nơi giữ tệp?
-4. Điều gì xảy ra khi đích đã đổi mật khẩu nhưng bản thứ cấp chưa cập nhật?
-5. Kiểm soát hai người có tự là chia bí mật bằng mật mã không?
-6. Có thể dùng bản sao chứng thư công khai thay cho khóa riêng không?
-7. Sau khi dùng break-glass, vì sao cần xử lý cả phiên và hiện vật?
-8. Khi nghi hệ thống chính bị xâm nhập, vì sao không chỉ khôi phục bản sao rồi tiếp tục?
+1. Why might a vault backup fail to meet immediate credential retrieval needs?
+2. How does a copy of the same credential differ from a dedicated emergency account?
+3. Which dependencies beyond the file storage location must be examined?
+4. What happens when the target changes its password while the secondary copy remains un-updated?
+5. Is two-person control automatically cryptographic secret sharing?
+6. Can a copy of a public certificate replace a private key?
+7. After using break-glass, why handle both sessions and artifacts?
+8. When suspecting primary system compromise, why not simply restore a copy and continue?
 
-### Gợi ý trả lời
+### Suggested answers
 
-1. Có thể phải phục hồi nền tảng, lấy khóa và đáp ứng các phụ thuộc trước khi đọc được bí mật.
-2. Một mô hình phải đồng bộ cùng secret; mô hình kia có danh tính hoặc phương thức riêng nhưng thêm vòng đời cần quản trị.
-3. Danh tính, khóa, người giữ, thiết bị, mạng/console, tài khoản đích và bằng chứng.
-4. Đường dự phòng có thể không dùng được; phải ghi trạng thái giảm sẵn sàng và xử lý.
-5. Không. Đó là hai cơ chế khác nhau và có thể bổ sung cho nhau.
-6. Không. Cần vật liệu hoặc phương thức được nền tảng chấp nhận.
-7. Secret có thể đã được biết, phiên có thể còn tồn tại và bản thứ cấp cần được cập nhật để dùng lần sau.
-8. Dữ liệu, khóa hoặc credential có thể đã mất độ tin cậy; cần đánh giá khôi phục niềm tin cùng khả dụng.
+1. Platform restoration, key retrieval, and dependencies may be required before secrets can be read.
+2. One must stay synchronized with the same secret; the other has a separate identity or method that adds lifecycle governance overhead.
+3. Identity, keys, custodians, devices, network/console, target account, and evidence.
+4. The backup path may fail; degraded readiness must be recorded and resolved.
+5. No. They are distinct mechanisms that can complement each other.
+6. No. Platform-accepted secret material or methods are required.
+7. Secrets may be known, sessions may persist, and secondary artifacts need updating for next time.
+8. Data, keys, or credentials may have lost trustworthiness; restoring trust must be evaluated alongside availability.
 
-## Kết luận
+## Conclusion
 
-Credential lưu trữ thứ cấp chỉ có giá trị khi lấy được bằng một đường phù hợp với kịch bản sự cố và vẫn được hệ thống đích chấp nhận. Nơi lưu, khóa, danh tính, người giữ và đường truy cập cần được xem như một chuỗi khôi phục hoàn chỉnh.
+Secondary stored credentials only hold value when retrievable via a path suited to the incident scenario and still accepted by the target system. Storage, keys, identities, custodians, and access paths must be treated as a complete recovery chain.
 
-Trong PAM, chuỗi đó phải có phạm vi tối thiểu, phiên bản được quản lý, quy trình phát hành có trách nhiệm và xử lý sau sử dụng. Diễn tập và bằng chứng xác minh giúp phân biệt một bản sao đang tồn tại với một khả năng break-glass thực sự sẵn sàng.
+In PAM, that chain must have minimal scope, managed versions, accountable issuance, and post-use handling. Drills and verification evidence distinguish a merely existing copy from a truly ready break-glass capability.

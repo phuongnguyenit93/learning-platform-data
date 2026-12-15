@@ -1,71 +1,71 @@
-# Recovery code
+# Recovery Codes
 
-## 1. Recovery code là gì?
+## 1. What Is a Recovery Code?
 
-**Recovery code (mã khôi phục)** là một bí mật dự phòng được tạo trước và cấp cho người dùng để họ có thể khôi phục quyền truy cập khi mất hoặc không sử dụng được phương thức xác thực chính. Mã thường được tạo trong lúc người dùng đăng ký MFA, passkey hoặc một phương thức xác thực quan trọng khác.
+A **recovery code** is a pre-generated backup secret issued to users so they can regain access when they lose or can no longer use their primary authentication method. Codes are typically generated when users enroll MFA, passkeys, or another critical authentication mechanism.
 
-Ví dụ: người dùng bật xác thực đa yếu tố bằng ứng dụng TOTP và được cấp một tập gồm nhiều recovery code. Khi điện thoại bị mất, họ có thể dùng một mã chưa từng sử dụng để chứng minh quyền truy cập theo quy trình recovery đã thiết kế. Sau khi mã được chấp nhận, mã đó phải bị tiêu thụ và không được dùng lại.
+For example, a user enables multi-factor authentication with a TOTP app and receives a set of multiple recovery codes. When their phone is lost, they can submit an unused code to prove access within a designed recovery workflow. Once accepted, that code must be consumed and never accepted again.
 
-Recovery code thường là **bí mật bearer dùng một lần**: ai có mã hợp lệ và vượt qua các kiểm tra còn lại của quy trình có thể sử dụng mã đó. Vì vậy, mã cần được tạo ngẫu nhiên với entropy đủ lớn, chỉ hiển thị an toàn khi phát hành, lưu verifier thay vì plaintext và được thu hồi ngay sau khi dùng.
+A recovery code is typically a **single-use bearer secret**: anyone holding a valid code who passes the remaining workflow checks can use it. Consequently, codes must be randomly generated with sufficient entropy, displayed safely upon issuance, stored as verifiers rather than plaintext, and revoked immediately after use.
 
-Trong module `SECURITY_AUTHENTICATION_FUNDAMENTALS`, recovery code là một phần của vòng đời credential và account recovery. Nó giúp người dùng không bị khóa tài khoản khi mất authenticator, nhưng cũng tạo một con đường thay thế mà attacker có thể nhắm tới. Hệ thống cần bảo vệ cả việc cấp, lưu, sử dụng, thu hồi và thay mới mã.
+In the `SECURITY_AUTHENTICATION_FUNDAMENTALS` module, recovery codes are part of the credential and account recovery lifecycle. They prevent users from being locked out when losing an authenticator, but also introduce an alternative path attackers may target. Systems must safeguard code generation, storage, usage, revocation, and rotation.
 
-## 2. Recovery code giải quyết vấn đề nào?
+## 2. What Problem Do Recovery Codes Solve?
 
-Một tài khoản có thể dùng passkey, security key, TOTP hoặc push approval. Nếu tất cả phương thức đều nằm trên một thiết bị và thiết bị đó bị mất, người dùng có thể không còn cách đăng nhập.
+An account may rely on passkeys, security keys, TOTP, or push approval. If all factors reside on a single device and that device is lost, the user may have no way left to sign in.
 
-Recovery code cung cấp một phương thức dự phòng độc lập với authenticator chính:
+Recovery codes provide a backup method independent of the primary authenticator:
 
-- Người dùng có thể lưu mã ở một nơi an toàn khác với điện thoại hoặc security key.
-- Mỗi mã có thể dùng một lần, nên việc sử dụng không tạo ra một bí mật dùng lặp vô thời hạn.
-- Mã được tạo trước sự cố, giúp tránh phải hạ thấp kiểm tra danh tính khi người dùng đang mất quyền truy cập.
-- Một tập nhiều mã cho phép khôi phục trong nhiều tình huống cho tới khi người dùng tạo bộ mã mới.
+- Users can store codes in a secure location separate from their phone or security key.
+- Each code is single-use, so using one does not create a long-lived reusable secret.
+- Codes are generated before an incident occurs, avoiding the need to weaken identity checks while the user is locked out.
+- A multi-code set supports recovery across multiple incidents until the user generates a new set.
 
-Recovery code không tự giải quyết mọi vấn đề recovery. Nếu người dùng mất cả thiết bị lẫn mã dự phòng, họ vẫn cần một quy trình proofing hoặc hỗ trợ có bảo đảm phù hợp. Mã cũng không chứng minh danh tính dân sự; nó chỉ chứng minh người yêu cầu đang kiểm soát một bí mật đã được cấp cho tài khoản.
+Recovery codes do not solve every recovery problem on their own. If a user loses both their device and their backup codes, they still require a proofing or support workflow with appropriate assurance. Codes also do not prove civil identity; they only prove the requester controls a secret issued to that account.
 
-## 3. Phân biệt recovery code với các loại mã khác
+## 3. Distinguishing Recovery Codes from Other Codes
 
-Tên gọi “code” xuất hiện trong nhiều quy trình nhưng mục đích và vòng đời khác nhau:
+The term "code" appears across many flows, but purposes and lifecycles differ:
 
-| Loại mã | Mục đích | Vòng đời điển hình |
+| Code type | Purpose | Typical lifecycle |
 | --- | --- | --- |
-| **Recovery code** | Khôi phục quyền truy cập khi mất phương thức xác thực chính. | Tạo trước, thường dùng một lần, có thể tồn tại tới khi dùng hoặc bị thu hồi. |
-| **TOTP** | Xác thực bằng mã thay đổi theo thời gian từ secret đã đăng ký. | Mã ngắn hạn, thường đổi theo chu kỳ. |
-| **Email/SMS verification code** | Xác minh quyền kiểm soát một kênh liên hệ hoặc một bước cụ thể. | Ngắn hạn, gắn với một challenge. |
-| **Password reset token** | Cho phép đặt lại mật khẩu sau khi vượt qua quy trình recovery. | Ngắn hạn, dùng một lần, gắn với yêu cầu reset. |
-| **Enrollment challenge** | Hoàn tất đăng ký authenticator mới. | Gắn với một flow đăng ký, hết hạn và dùng một lần. |
-| **Transaction approval code** | Xác nhận một thao tác hoặc giao dịch cụ thể. | Gắn với nội dung giao dịch và một lần thực hiện. |
+| **Recovery code** | Restore access when the primary authentication method is lost. | Pre-generated, usually single-use, persists until used or revoked. |
+| **TOTP** | Authenticate using time-based codes derived from an enrolled secret. | Short-lived, typically rotates on a fixed interval. |
+| **Email/SMS verification code** | Verify control over a contact channel or specific step. | Short-lived, bound to a single challenge. |
+| **Password reset token** | Authorize setting a new password after passing a recovery flow. | Short-lived, single-use, bound to a reset request. |
+| **Enrollment challenge** | Complete registration of a new authenticator. | Bound to an enrollment flow, expires, and single-use. |
+| **Transaction approval code** | Confirm a specific operation or transaction. | Bound to transaction details and a single execution. |
 
-Không dùng recovery code như một OTP có thời hạn nếu hệ thống không thiết kế như vậy. Không dùng mã recovery để xác nhận giao dịch hoặc để chứng minh người dùng đã nhìn thấy nội dung giao dịch. Nó chỉ là một bằng chứng dự phòng trong luồng khôi phục tài khoản.
+Do not use recovery codes like time-limited OTPs unless explicitly designed to behave that way. Do not use recovery codes to confirm financial transactions or prove a user reviewed transaction details. They serve solely as backup evidence in an account recovery flow.
 
-## 4. Recovery code không phải yếu tố chống phishing
+## 4. Recovery Codes Are Not Phishing-Resistant
 
-Recovery code là bí mật có thể bị sao chép và nhập lại. Nó không tự ràng buộc với origin, RP ID, thiết bị hoặc nội dung request như WebAuthn/passkey. Nếu người dùng nhập mã vào trang giả, attacker có thể lấy mã và sử dụng trước chủ tài khoản.
+A recovery code is a secret that can be copied and re-entered. It is not cryptographically bound to origin, RP ID, device, or request payload like WebAuthn/passkeys. If a user types a code into a spoofed site, an attacker can harvest and use it before the legitimate owner does.
 
-Một mã đã được tiêu thụ không được chấp nhận lần thứ hai, nên one-time use giúp giảm replay sau lần dùng đầu. Tuy nhiên, attacker có thể đánh cắp và sử dụng mã trước nạn nhân. Vì thế:
+Consumed codes are rejected on subsequent attempts, so single-use enforcement prevents replay after first use. However, an attacker can still steal and use a code ahead of the victim. Therefore:
 
-- Không quảng bá recovery code là phương thức phishing-resistant.
-- Chỉ nhập mã trên website/app chính thức, trong flow recovery do người dùng chủ động bắt đầu.
-- Không gửi mã qua email, chat, cuộc gọi hoặc cho nhân viên hỗ trợ.
-- Không yêu cầu người dùng đọc mã cho người khác để “xác minh tài khoản”.
-- Bảo vệ trang recovery khỏi phishing, open redirect, CSRF và session substitution.
-- Khi mã được sử dụng, thông báo cho người dùng qua kênh liên hệ đã xác minh.
+- Do not market recovery codes as phishing-resistant.
+- Enter codes only on the official website/app within a user-initiated recovery flow.
+- Never send codes over email, chat, phone calls, or to support agents.
+- Never ask users to read codes aloud to "verify their account."
+- Protect recovery pages against phishing, open redirects, CSRF, and session substitution.
+- When a code is used, notify the user via a verified contact channel.
 
-Nếu tổ chức cần phương thức dự phòng chống phishing, nên cân nhắc security key/passkey thứ hai hoặc một phương thức có mức bảo đảm tương đương. Recovery code vẫn có thể là lựa chọn cuối cùng với policy chặt chẽ.
+If an organization requires a phishing-resistant backup, consider a second security key/passkey or an equivalent assurance method. Recovery codes can still serve as a last resort under strict policy.
 
-## 5. Tạo recovery code an toàn
+## 5. Generating Secure Recovery Codes
 
-Recovery code phải được sinh bằng **cryptographically secure pseudorandom number generator (CSPRNG)**. Không dùng thời gian, user ID, số thứ tự, email, mã ngẫu nhiên yếu hoặc giá trị do client tự chọn.
+Recovery codes must be generated using a **cryptographically secure pseudorandom number generator (CSPRNG)**. Never use timestamps, user IDs, sequential numbers, email addresses, weak PRNGs, or client-chosen values.
 
-Một thiết kế tham khảo:
+Reference design:
 
-- Mỗi code chứa ít nhất 128 bit entropy ngẫu nhiên.
-- Mỗi code trong cùng một bộ là độc lập và không trùng nhau.
-- Mã được biểu diễn ở dạng dễ nhập, ví dụ Base64URL hoặc Base32 theo quy ước của hệ thống.
-- Có thể chia mã thành nhóm ký tự để dễ đọc; dấu phân cách không tham gia vào bí mật sau bước chuẩn hóa.
-- Mỗi mã có một định danh riêng để quản lý trạng thái đã dùng hoặc bị thu hồi.
+- Each code contains at least 128 bits of random entropy.
+- Codes within the same set are independent and non-repeating.
+- Codes are formatted for easy entry, such as Base64URL or Base32 per system convention.
+- Codes may be grouped with separators for readability; separators are excluded from the secret after normalization.
+- Each code has an individual identifier to track used or revoked state.
 
-Ví dụ Node.js tạo mã 128 bit:
+Example in Node.js generating 128-bit codes:
 
 ~~~ts
 import { randomBytes } from "node:crypto";
@@ -77,116 +77,116 @@ function generateRecoveryCode(): string {
 const recoveryCodes = Array.from({ length: 10 }, generateRecoveryCode);
 ~~~
 
-16 byte ngẫu nhiên tương đương 128 bit entropy trước khi mã hóa. Ví dụ này minh họa cách sinh; hệ thống thực tế cần quy định format, chuẩn hóa, số lượng code, kiểm tra uniqueness và xử lý lưu trữ an toàn.
+16 random bytes correspond to 128 bits of entropy before encoding. This example illustrates generation; production systems must specify formatting, normalization, code count, uniqueness checks, and secure storage handling.
 
-Không dùng `Math.random()`, UUID dạng không có entropy phù hợp, timestamp hoặc mã tuần tự. Nếu dùng mã ngắn hơn để dễ nhập, phải tính entropy thực tế, giới hạn thử nghiêm ngặt và đánh giá nguy cơ đoán trực tuyến. Không được hy sinh độ khó đoán mà không có kiểm soát bù đắp.
+Never use `Math.random()`, UUIDs without sufficient cryptographic entropy, timestamps, or sequential values. If shorter codes are used for convenience, calculate actual entropy, enforce strict attempt limits, and assess online guessing risk. Never sacrifice unpredictability without compensating controls.
 
-### 5.1. Số lượng mã và entropy
+### 5.1. Code Count and Entropy
 
-Một tập gồm nhiều mã giúp người dùng có phương án dự phòng trong nhiều lần mất thiết bị. Mỗi mã phải có entropy độc lập; không sinh mã sau bằng cách tăng số từ mã trước.
+A set of multiple codes gives users backup coverage across multiple device-loss events. Every code must have independent entropy; never derive subsequent codes by incrementing from earlier ones.
 
-Số lượng mã cần cân bằng giữa khả năng recovery và bề mặt tấn công. Càng nhiều mã còn hiệu lực thì càng có nhiều bí mật có thể bị đánh cắp. Hệ thống có thể phát hành một số lượng vừa đủ, cho phép tạo bộ mới sau khi người dùng xác thực thành công và thu hồi bộ cũ theo policy.
+The number of codes should balance recoverability against attack surface. More active codes mean more secrets that could be stolen. Systems can issue a moderate number, allow generating a fresh set after successful user authentication, and revoke old sets per policy.
 
-### 5.2. Chuẩn hóa định dạng
+### 5.2. Format Normalization
 
-Nếu cho phép người dùng nhập mã có dấu gạch nối hoặc chữ thường, server cần chuẩn hóa theo quy tắc cố định:
+If users are allowed to enter codes with hyphens or lowercase letters, the server must normalize input using deterministic rules:
 
-1. Loại bỏ đúng các dấu phân cách đã quy định.
-2. Chuẩn hóa chữ hoa/thường nếu format không phân biệt hoa thường.
-3. Từ chối ký tự ngoài bảng ký tự hợp lệ.
-4. Kiểm tra độ dài trước khi truy vấn verifier.
-5. Không tự động sửa ký tự mơ hồ theo nhiều cách có thể tạo ra cùng một mã.
+1. Strip only the specified separator characters.
+2. Normalize case if the format is case-insensitive.
+3. Reject characters outside the valid alphabet.
+4. Validate length before querying verifiers.
+5. Do not auto-correct ambiguous characters in multiple ways that could map different inputs to the same code.
 
-Chuẩn hóa không được làm giảm entropy hoặc khiến hai mã khác nhau trở thành cùng một giá trị.
+Normalization must not reduce entropy or cause two distinct codes to collapse into the same value.
 
-## 6. Hiển thị và bàn giao mã cho người dùng
+## 6. Displaying and Delivering Codes to Users
 
-Recovery code thường chỉ nên hiển thị một lần ngay sau khi tạo. Người dùng cần được hướng dẫn lưu chúng ở nơi có thể truy cập khi mất thiết bị chính nhưng vẫn được bảo vệ khỏi người khác.
+Recovery codes should generally be displayed only once immediately upon generation. Users should be instructed to store them somewhere accessible if their primary device is lost, yet protected from unauthorized access.
 
-Các lựa chọn lưu trữ phù hợp có thể gồm:
+Appropriate storage options may include:
 
-- Password manager có bảo vệ mạnh và đồng bộ an toàn.
-- Bản in cất ở nơi khóa được, tách khỏi thiết bị xác thực chính.
-- Kho lưu trữ mã hóa do tổ chức quản lý, nếu có chính sách và phân quyền phù hợp.
-- Một phương tiện backup vật lý được bảo vệ khỏi truy cập trái phép.
+- A strongly protected password manager with secure sync.
+- A printed copy locked in a safe location separate from the primary authenticator.
+- An organization-managed encrypted vault, subject to appropriate policy and access controls.
+- A physical backup medium protected against unauthorized access.
 
-Không nên:
+Avoid:
 
-- Gửi recovery code qua email hoặc SMS như một bản sao tiện lợi.
-- Lưu ảnh chụp màn hình trong thư viện ảnh đồng bộ không kiểm soát.
-- Đưa mã vào ghi chú plaintext, ticket hỗ trợ, chat hoặc tài liệu chia sẻ.
-- Lưu mã trên cùng thiết bị duy nhất có authenticator chính mà không có lớp bảo vệ khác.
-- Chụp ảnh hoặc ghi màn hình mã trong lúc hiển thị.
+- Sending recovery codes over email or SMS as a convenient backup copy.
+- Saving screenshots in an uncontrolled synced photo library.
+- Placing codes into plaintext notes, support tickets, chat messages, or shared documents.
+- Storing codes solely on the same device holding the primary authenticator without separate protection.
+- Taking photos or screen recordings while codes are displayed.
 
-Giao diện nên nói rõ đây là bí mật dùng một lần, không chia sẻ với bất kỳ ai và không thể xem lại sau khi đóng. Nếu người dùng chưa lưu mã, có thể cho phép tạo lại một bộ mới sau khi xác thực lại và thu hồi bộ cũ theo policy.
+The UI should clearly state that these are single-use secrets, must not be shared with anyone, and cannot be viewed again once closed. If a user fails to save them, allow generating a new set after reauthentication and revoking the previous set per policy.
 
-### 6.1. Không gửi lại mã cũ
+### 6.1. Do Not Re-Send Old Codes
 
-Vì server không nên lưu plaintext recovery code, hệ thống không thể gửi lại mã cũ khi người dùng quên nơi lưu. Nếu người dùng còn đăng nhập bằng phương thức mạnh khác, họ có thể xác thực lại và tạo bộ mới. Nếu không, cần đi qua recovery proofing hoặc hỗ trợ đã được phê duyệt.
+Because the server should not store plaintext recovery codes, it cannot re-send old codes if the user forgets where they saved them. If the user can still sign in with another strong method, they can reauthenticate and generate a new set. Otherwise, they must go through recovery proofing or approved support.
 
-Không tạo tính năng “hiển thị lại recovery code” bằng cách lưu plaintext hoặc mã hóa có thể giải ngược chỉ để tiện hỗ trợ. Điều đó biến kho recovery thành mục tiêu có giá trị cao.
+Never build a "show my recovery codes again" feature by storing plaintext or reversible encryption merely for support convenience. Doing so turns the recovery store into a high-value target.
 
-## 7. Lưu verifier thay vì plaintext
+## 7. Storing Verifiers Instead of Plaintext
 
-Server cần xác minh mã được nhập mà không giữ bản rõ trong database. Có thể lưu một verifier được tính từ code, gắn với tài khoản và bộ mã.
+The server must verify submitted codes without keeping plaintext in the database. It can store a verifier derived from each code, bound to the account and code set.
 
-Vì recovery code được tạo ngẫu nhiên với entropy cao, một hàm băm mật mã hoặc HMAC có khóa phía server có thể phù hợp. HMAC với pepper/key được giữ trong KMS hoặc secret manager giúp giảm nguy cơ database dump có thể dùng trực tiếp để kiểm tra code offline nếu khóa không bị lộ cùng database.
+Because recovery codes are randomly generated with high entropy, a cryptographic hash or server-keyed HMAC may be appropriate. HMAC with a pepper/key held in a KMS or secret manager reduces the risk that a database dump can be used directly to test codes offline unless the key is compromised alongside the database.
 
-Một bản ghi khái niệm:
+Conceptual record schema:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| `codeId` | Định danh bản ghi của một recovery code. |
-| `principalId` / `tenantId` | Chủ tài khoản và tổ chức. |
-| `setId` | Bộ recovery code được phát hành cùng nhau. |
-| `verifier` | HMAC/hash của code đã chuẩn hóa, không phải plaintext. |
-| `keyVersion` | Phiên bản pepper/KMS key dùng để tạo verifier. |
-| `createdAt` | Thời điểm phát hành. |
-| `usedAt` | Thời điểm code được tiêu thụ nếu đã dùng. |
-| `revokedAt` | Thời điểm code hoặc bộ mã bị thu hồi. |
+| `codeId` | Identifier of a single recovery code record. |
+| `principalId` / `tenantId` | Account owner and organization. |
+| `setId` | Batch of recovery codes issued together. |
+| `verifier` | HMAC/hash of the normalized code, not plaintext. |
+| `keyVersion` | Pepper/KMS key version used to compute the verifier. |
+| `createdAt` | Issuance timestamp. |
+| `usedAt` | Timestamp when the code was consumed, if used. |
+| `revokedAt` | Timestamp when the code or set was revoked. |
 
-Nếu dùng HMAC, key phải được quản lý riêng khỏi database, có quy trình rotation và key version. Nếu dùng hash không khóa, cần đảm bảo code có entropy cao và không dùng mã ngắn dễ brute force offline. Với mã do con người tự chọn hoặc có entropy thấp, cần thiết kế verifier phù hợp hơn và đánh giá kỹ nguy cơ offline guessing.
+If HMAC is used, keys must be managed separately from the database, with rotation procedures and key versioning. If an unkeyed hash is used, ensure codes have high entropy and avoid short codes susceptible to offline brute force. For human-chosen or lower-entropy codes, use stronger verifier designs and carefully evaluate offline guessing risk.
 
-Không ghi plaintext recovery code vào database, cache, analytics, application log, audit log hoặc telemetry. Tránh đưa mã vào exception message và tracing span.
+Never write plaintext recovery codes to databases, caches, analytics, application logs, audit logs, or telemetry. Keep codes out of exception messages and tracing spans.
 
-## 8. Xác minh và tiêu thụ recovery code
+## 8. Verifying and Consuming Recovery Codes
 
-Một luồng recovery an toàn có thể gồm:
+A secure recovery flow can proceed as follows:
 
-1. Người dùng chủ động mở trang recovery chính thức.
-2. Server tạo recovery transaction có thời hạn ngắn, gắn với principal/account hint, tenant, browser session và mục đích.
-3. Người dùng nhập một recovery code.
-4. Server chuẩn hóa định dạng, kiểm tra rate limit và tìm verifier thuộc đúng tài khoản.
-5. Server xác minh code bằng verifier đã lưu.
-6. Server **tiêu thụ code một cách nguyên tử**: chỉ một request được chuyển code từ chưa dùng sang đã dùng.
-7. Server áp dụng policy recovery: xác minh rủi ro, thu hồi session/token nếu cần và yêu cầu thiết lập lại phương thức xác thực.
-8. Server thông báo cho người dùng và ghi audit event không chứa code.
+1. The user intentionally opens the official recovery page.
+2. The server creates a short-lived recovery transaction bound to the principal/account hint, tenant, browser session, and purpose.
+3. The user submits a recovery code.
+4. The server normalizes the format, checks rate limits, and locates verifiers belonging to that account.
+5. The server verifies the code against the stored verifier.
+6. The server **atomically consumes the code**: only one request may transition the code from unused to used.
+7. The server enforces recovery policy: evaluates risk, revokes sessions/tokens if needed, and requires re-enrolling authentication methods.
+8. The server notifies the user and writes an audit event without the code.
 
 ~~~mermaid
 sequenceDiagram
-    participant U as Người dùng
+    participant U as User
     participant B as Browser
     participant R as Recovery service
     participant D as Credential database
     participant P as Policy / risk engine
-    U->>B: Mở recovery flow chính thức
-    B->>R: Bắt đầu recovery transaction
-    R-->>B: Challenge ngắn hạn
-    U->>B: Nhập recovery code
+    U->>B: Open official recovery flow
+    B->>R: Start recovery transaction
+    R-->>B: Short-lived challenge
+    U->>B: Enter recovery code
     B->>R: Code + transaction ID
-    R->>R: Chuẩn hóa, rate limit và xác minh verifier
-    R->>D: Consume code nếu chưa dùng (atomic)
-    D-->>R: Thành công hoặc đã dùng
-    R->>P: Đánh giá recovery và hành động tiếp theo
-    P-->>R: Cho phép theo policy hoặc chuyển review
-    R-->>B: Kết quả và hướng dẫn an toàn
+    R->>R: Normalize, rate limit, and verify verifier
+    R->>D: Consume code if unused (atomic)
+    D-->>R: Success or already used
+    R->>P: Evaluate recovery and next steps
+    P-->>R: Allow per policy or escalate for review
+    R-->>B: Result and safe instructions
 ~~~
 
-Code đúng là bằng chứng để tiếp tục quy trình recovery, không nhất thiết là điều kiện đủ để mở toàn bộ tài khoản. Ví dụ, tài khoản đặc quyền hoặc có dấu hiệu bị chiếm có thể cần thêm xác minh, thời gian chờ, phê duyệt hoặc thông báo bảo mật.
+A valid code is evidence to continue the recovery workflow, not necessarily sufficient to unlock the entire account unconditionally. For instance, privileged accounts or accounts showing signs of compromise may require additional verification, waiting periods, approvals, or security alerts.
 
-## 9. One-time use và tính nguyên tử
+## 9. One-Time Use and Atomicity
 
-Recovery code phải được tiêu thụ một lần. Một lỗi phổ biến là kiểm tra code chưa dùng rồi cập nhật sau bằng hai thao tác riêng:
+Recovery codes must be consumed exactly once. A common bug is checking whether a code is unused and updating it afterward in two separate operations:
 
 ~~~text
 if code.used_at is null:
@@ -195,9 +195,9 @@ if code.used_at is null:
     accept()
 ~~~
 
-Hai request đồng thời có thể cùng đọc `used_at = null` và cùng được chấp nhận. Điều này phá vỡ one-time use.
+Two concurrent requests can both read `used_at = null` and both succeed, breaking single-use enforcement.
 
-Thay vào đó, server phải dùng transaction, row lock, compare-and-swap hoặc câu lệnh cập nhật có điều kiện để chỉ một request thành công:
+Instead, the server must use a transaction, row lock, compare-and-swap, or conditional update statement so only one request succeeds:
 
 ~~~sql
 UPDATE recovery_codes
@@ -208,134 +208,134 @@ WHERE code_id = :code_id
   AND revoked_at IS NULL;
 ~~~
 
-Chỉ chấp nhận nếu đúng một bản ghi được cập nhật và verifier đã được xác minh. Trong hệ thống nhiều node, thao tác này phải dựa trên kho trạng thái có tính nhất quán phù hợp; cache cục bộ không đủ để bảo đảm one-time use toàn hệ thống.
+Accept only if exactly one row was updated and the verifier matched. In distributed multi-node systems, this operation must rely on a state store with appropriate consistency guarantees; local caches are insufficient to guarantee global single-use enforcement.
 
-Nếu bước consume thành công nhưng bước tạo recovery session bị lỗi, không nên làm sống lại code đã dùng. Có thể lưu trạng thái recovery transaction và cho phép tiếp tục hoàn tất một cách idempotent sau khi retry, hoặc chuyển sang hỗ trợ có kiểm soát.
+If code consumption succeeds but creating the recovery session fails, do not resurrect the used code. Persist the recovery transaction state and allow idempotent continuation upon retry, or route to controlled support.
 
-## 10. Rate limit và chống đoán mã
+## 10. Rate Limiting and Guessing Prevention
 
-Recovery endpoint là mục tiêu có giá trị vì nó có thể giúp attacker vượt qua MFA. Cần áp dụng giới hạn theo nhiều chiều:
+Recovery endpoints are high-value targets because they can help attackers bypass MFA. Apply multi-dimensional limits:
 
-- Theo principal/account, kể cả khi account hint chưa được xác minh.
-- Theo IP/network và thiết bị ở mức tín hiệu rủi ro.
-- Theo recovery transaction và khoảng thời gian.
-- Theo tenant hoặc client nếu endpoint được dùng chung.
-- Theo số lần phát hành lại hoặc yêu cầu tạo bộ mã mới.
+- By principal/account, even when the account hint is unverified.
+- By IP/network and device as risk signals.
+- By recovery transaction and time window.
+- By tenant or client when endpoints are shared.
+- By regeneration frequency or requests for a new code set.
 
-Không nên chỉ rate limit theo IP vì attacker có thể phân tán request. Cũng không nên khóa vĩnh viễn tài khoản chỉ sau vài lần nhập sai, vì attacker có thể cố tình gây denial of service cho nạn nhân. Có thể dùng cooldown tăng dần, challenge bổ sung, risk review và thông báo phù hợp.
+Do not rate-limit solely by IP, as attackers can distribute requests. Nor should you permanently lock an account after a few wrong attempts, as attackers could intentionally cause denial of service against victims. Use progressive cooldowns, additional challenges, risk reviews, and appropriate notifications.
 
-Phản hồi lỗi nên chung chung, ví dụ “Không thể xác minh mã này hoặc mã không còn khả dụng”. Không tiết lộ số mã còn lại, mã có tồn tại hay không, hoặc account hint có khớp không trước khi người dùng được xác minh ở mức phù hợp.
+Error responses should remain generic, such as "Unable to verify this code or it is no longer available." Do not reveal remaining code counts, whether a code exists, or whether an account hint matched before the user is appropriately verified.
 
-## 11. Thu hồi và xoay bộ recovery code
+## 11. Revoking and Rotating Recovery Code Sets
 
-Một bộ mã có thể gồm nhiều code độc lập. Khi một code được sử dụng, tối thiểu phải đánh dấu code đó đã dùng. Policy có thể giữ các code chưa dùng để hỗ trợ lần recovery tiếp theo, nhưng cần đánh giá nguy cơ bộ mã đã bị sao chép.
+A set may contain multiple independent codes. When one code is used, at a minimum that code must be marked used. Policy may leave unused codes active for future recovery, but the risk that the set was copied must be evaluated.
 
-Các tình huống nên thu hồi toàn bộ bộ mã còn lại và phát hành bộ mới sau khi xác minh:
+Scenarios where the entire remaining set should be revoked and replaced after verification:
 
-- Người dùng nghi ngờ bản in hoặc password manager đã bị lộ.
-- Thiết bị hoặc tài khoản lưu trữ mã bị xâm nhập.
-- Một recovery code được sử dụng trong sự kiện bất thường.
-- Người dùng vừa hoàn tất account recovery sau khi mất thiết bị.
-- Quản trị viên/security team yêu cầu rotate theo incident policy.
+- The user suspects a printed copy or password manager was exposed.
+- A device or account storing the codes was compromised.
+- A recovery code was used during an anomalous event.
+- The user just completed account recovery after losing a device.
+- Administrators or security teams require rotation under incident policy.
 
-Khi phát hành bộ mới:
+When issuing a new set:
 
-1. Xác minh người dùng bằng phương thức đang tin cậy hoặc recovery flow đã được phê duyệt.
-2. Tạo `setId` mới và các code ngẫu nhiên mới.
-3. Lưu verifier mới, không lưu plaintext.
-4. Thu hồi toàn bộ code còn hiệu lực thuộc bộ cũ trong cùng giao dịch hoặc quy trình nhất quán.
-5. Hiển thị bộ mới một lần và yêu cầu người dùng lưu an toàn.
-6. Gửi thông báo về việc bộ mã đã được thay mới.
+1. Verify the user via a currently trusted method or an approved recovery flow.
+2. Generate a new `setId` and fresh random codes.
+3. Store new verifiers without storing plaintext.
+4. Revoke all remaining active codes from the old set within the same transaction or consistent workflow.
+5. Display the new set once and instruct the user to store it safely.
+6. Send a notification that the code set has been rotated.
 
-Không phát hành thêm bộ mới mà vẫn để nhiều bộ cũ cùng hoạt động vô thời hạn, trừ khi policy có lý do rõ ràng và quản lý được tổng số mã còn hiệu lực.
+Do not issue a new set while leaving multiple old sets active indefinitely unless policy explicitly justifies it and bounds the total number of valid codes.
 
-## 12. Recovery code và các bước sau khi khôi phục tài khoản
+## 12. Recovery Codes and Post-Recovery Steps
 
-Sử dụng recovery code không nên kết thúc quy trình ngay tại thời điểm xác minh mã. Hệ thống cần quyết định trạng thái tài khoản và phương thức xác thực sau recovery.
+Using a recovery code should not end the workflow right at code verification. The system must determine the resulting account state and authentication methods.
 
-Một quy trình thường gồm:
+A typical post-verification sequence includes:
 
-1. Tiêu thụ recovery code.
-2. Kiểm tra account status, risk signals và sự kiện bảo mật gần đây.
-3. Thu hồi session đáng ngờ hoặc mọi session nếu có khả năng chiếm tài khoản.
-4. Thu hồi refresh token/grant liên quan khi cần; xem xét access token còn hiệu lực.
-5. Yêu cầu đăng ký passkey/security key hoặc authenticator mới.
-6. Kiểm tra và thay recovery code còn lại nếu bộ mã có thể bị lộ.
-7. Kiểm tra email/số điện thoại recovery và các enrollment vừa được thêm.
-8. Thông báo qua kênh liên hệ đã xác minh.
-9. Ghi audit event và có thể áp dụng thời gian chờ trước một số thay đổi nhạy cảm.
+1. Consume the recovery code.
+2. Check account status, risk signals, and recent security events.
+3. Revoke suspicious sessions, or all sessions if account compromise is possible.
+4. Revoke related refresh tokens/grants as needed; inspect still-valid access tokens.
+5. Require enrolling a new passkey/security key or authenticator.
+6. Review and replace remaining recovery codes if the set might be exposed.
+7. Review recovery email/phone numbers and newly added enrollments.
+8. Notify via verified contact channels.
+9. Record audit events and optionally enforce a waiting period before certain sensitive changes.
 
-Recovery code không được dùng để bỏ qua trạng thái tài khoản bị khóa do gian lận, lệnh quản trị hoặc điều tra bảo mật. Nếu tài khoản bị suspended, policy đó vẫn phải được thực thi.
+Recovery codes must never bypass account locks resulting from fraud, administrative action, or security investigations. If an account is suspended, that policy must still hold.
 
-## 13. Quyền riêng tư và audit
+## 13. Privacy and Auditing
 
-Audit event nên ghi nhận:
+Audit events should record:
 
-- Principal/tenant và recovery transaction ID.
-- Code ID hoặc set ID dạng định danh nội bộ, không ghi code plaintext.
-- Thời điểm thử, kết quả và trạng thái tiêu thụ.
-- Tác nhân hoặc kênh yêu cầu.
-- Policy decision và hành động downstream như revoke session hoặc enroll factor mới.
-- Request/correlation ID để điều tra.
+- Principal/tenant and recovery transaction ID.
+- Internal `codeId` or `setId`, never the plaintext code.
+- Attempt timestamp, outcome, and consumption status.
+- Requesting actor or channel.
+- Policy decision and downstream actions such as session revocation or new factor enrollment.
+- Request/correlation ID for investigation.
 
-Không ghi recovery code vào log, URL, query string, analytics, crash report, support ticket hoặc email. Không lưu ảnh chụp mã trong hồ sơ người dùng.
+Never record recovery codes in logs, URLs, query strings, analytics, crash reports, support tickets, or emails. Never store screenshots of codes in user profiles.
 
-Thông báo sau khi dùng mã cần cho biết recovery đã được bắt đầu hoặc hoàn tất, và hướng dẫn liên hệ nếu người dùng không thực hiện. Tránh tiết lộ thông tin về số lượng code còn lại hoặc các factor khác chưa được xác minh.
+Notifications after code usage should state that recovery was started or completed and provide instructions to report unauthorized activity. Avoid disclosing how many codes remain or unverified details of other factors.
 
-## 14. Ví dụ thiết kế: người dùng mất điện thoại
+## 14. Design Example: User Loses Phone
 
-Một người dùng đã bật passkey và TOTP trên điện thoại. Khi thiết lập MFA, họ đã tải một tập recovery code và lưu trong password manager. Sau đó điện thoại bị mất.
+A user had enabled passkey and TOTP on their phone. During MFA setup, they downloaded a set of recovery codes and saved them in a password manager. Later, their phone is lost.
 
-**Luồng khôi phục:**
+**Recovery flow:**
 
-1. Người dùng mở website chính thức và chọn “Không còn truy cập authenticator”.
-2. Server tạo recovery transaction ngắn hạn và ràng buộc với browser session.
-3. Người dùng lấy một mã từ password manager và nhập vào form.
-4. Server kiểm tra verifier, trạng thái chưa dùng, rate limit và account policy.
-5. Server consume code nguyên tử.
-6. Risk engine đánh giá sự kiện mất thiết bị. Theo policy, hệ thống thu hồi passkey/TOTP trên điện thoại và session/token liên quan.
-7. Người dùng hoàn tất xác minh bổ sung nếu policy yêu cầu, rồi đăng ký passkey trên thiết bị mới.
-8. Hệ thống phát hành bộ recovery code mới, thu hồi các code còn lại của bộ cũ và hiển thị bộ mới một lần.
-9. Hệ thống gửi thông báo bảo mật tới kênh đã xác minh và ghi audit event không chứa mã.
+1. The user opens the official website and selects "Lost access to authenticator."
+2. The server creates a short-lived recovery transaction bound to the browser session.
+3. The user retrieves a code from their password manager and enters it into the form.
+4. The server checks the verifier, unused status, rate limits, and account policy.
+5. The server consumes the code atomically.
+6. The risk engine evaluates the lost-device event. Per policy, the system revokes the phone's passkey/TOTP and related sessions/tokens.
+7. The user completes supplemental verification if required by policy, then enrolls a passkey on the new device.
+8. The system generates a new set of recovery codes, revokes remaining codes from the old set, and displays the new set once.
+9. The system sends a security notification to verified channels and writes an audit event without codes.
 
-**Nếu mã không còn:** hệ thống chuyển người dùng sang quy trình identity proofing hoặc hỗ trợ đã được phê duyệt. Không cho nhân viên hỗ trợ bỏ qua bước xác minh chỉ vì người gọi biết email, ngày sinh hoặc thông tin công khai.
+**If codes are also lost:** the system routes the user to identity proofing or an approved support workflow. Never allow support staff to bypass verification merely because the caller knows an email address, date of birth, or public details.
 
-## 15. Các lỗi thiết kế thường gặp
+## 15. Common Design Mistakes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Sinh mã bằng random yếu hoặc giá trị đoán được | Attacker có thể đoán recovery code. | Dùng CSPRNG và entropy đủ lớn. |
-| Lưu plaintext recovery code | Database/log bị lộ làm lộ đường recovery. | Lưu verifier; bảo vệ pepper/key riêng nếu dùng HMAC. |
-| Cho dùng mã nhiều lần | Một mã bị đánh cắp vẫn có thể được replay. | Tiêu thụ one-time một cách nguyên tử. |
-| Chỉ kiểm tra rồi cập nhật trạng thái riêng rẽ | Hai request đồng thời có thể cùng thành công. | Transaction, row lock hoặc conditional update. |
-| Gửi mã qua email/SMS/chat | Tạo thêm bản sao dễ bị chiếm đoạt. | Hiển thị một lần qua kênh chính thức; hướng dẫn lưu an toàn. |
-| Cho xem lại mã cũ | Cần lưu plaintext hoặc dữ liệu có thể giải ngược. | Tạo bộ mới sau xác thực và thu hồi bộ cũ. |
-| Coi recovery code là phishing-resistant | Attacker có thể lấy mã qua trang giả. | Cảnh báo rõ, bảo vệ recovery UI và ưu tiên factor dự phòng chống phishing. |
-| Không giới hạn lần thử | Brute force và enumeration. | Rate limit nhiều chiều, cooldown và phản hồi chung. |
-| Khóa tài khoản vĩnh viễn sau vài lần sai | Attacker có thể gây denial of service. | Dùng throttling/risk review có kiểm soát. |
-| Phát hành nhiều bộ nhưng không thu hồi bộ cũ | Tăng số bí mật còn hiệu lực và bề mặt tấn công. | Quản lý set ID và rotate có chủ đích. |
-| Dùng code đúng để bỏ qua mọi policy | Tài khoản bị khóa hoặc có dấu hiệu chiếm vẫn được mở. | Tiếp tục account status, risk và approval checks. |
-| Recovery xong nhưng giữ session bị chiếm | Attacker vẫn dùng phiên cũ. | Đánh giá và thu hồi session/token liên quan. |
-| Ghi mã vào audit hoặc support ticket | Tạo đường lộ bí mật mới. | Chỉ ghi code ID, trạng thái và correlation metadata. |
+| Generating codes with weak PRNG or predictable values | Attackers can guess recovery codes. | Use CSPRNG with sufficient entropy. |
+| Storing plaintext recovery codes | Database/log leak exposes recovery paths. | Store verifiers; isolate pepper/keys if using HMAC. |
+| Allowing codes to be reused | Stolen codes can be replayed. | Atomic one-time consumption. |
+| Separate check-then-update state logic | Concurrent requests can both succeed. | Transactions, row locks, or conditional updates. |
+| Sending codes via email/SMS/chat | Creates interceptable copies. | Display once through official channel; guide safe storage. |
+| Allowing users to view old codes again | Requires storing plaintext or reversible data. | Generate a new set after auth and revoke the old set. |
+| Treating recovery codes as phishing-resistant | Attackers can harvest codes on fake sites. | Warn clearly, protect recovery UI, and prefer phishing-resistant backups. |
+| No attempt limits | Brute force and enumeration. | Multi-dimensional rate limits, cooldowns, and generic errors. |
+| Permanently locking account after a few wrong tries | Attackers can trigger denial of service. | Controlled throttling/risk review. |
+| Issuing new sets without revoking old sets | Increases active secret count and attack surface. | Track set IDs and rotate intentionally. |
+| Allowing a valid code to bypass all policies | Locked or compromised accounts get unlocked improperly. | Enforce account status, risk, and approval checks. |
+| Completing recovery while keeping compromised sessions | Attackers continue using old sessions. | Evaluate and revoke related sessions/tokens. |
+| Logging codes into audit or support tickets | Creates a new secret exposure path. | Log only code ID, state, and correlation metadata. |
 
-## 16. Checklist triển khai recovery code
+## 16. Recovery Code Implementation Checklist
 
-Trước khi đưa recovery code vào production, hãy kiểm tra:
+Before deploying recovery codes to production, verify:
 
-1. Recovery code có được tạo bằng CSPRNG với entropy đủ lớn và độc lập cho từng mã không?
-2. Format có dễ nhập nhưng không làm giảm đáng kể độ khó đoán không?
-3. Code có được hiển thị một lần và người dùng được hướng dẫn lưu trong nơi an toàn không?
-4. Server có lưu verifier thay vì plaintext, và pepper/key có được quản lý tách biệt không?
-5. Chuẩn hóa code có cố định, giới hạn độ dài và từ chối ký tự ngoài format không?
-6. Recovery transaction có ngắn hạn, gắn với đúng principal/tenant/session và mục đích không?
-7. Code có được xác minh và tiêu thụ one-time một cách nguyên tử trên mọi node không?
-8. Có rate limit theo account, IP/network, device, transaction và tenant không?
-9. Phản hồi lỗi có tránh tiết lộ mã tồn tại, số mã còn lại hoặc dữ liệu tài khoản không?
-10. Recovery code có được xem là bí mật bearer dễ bị phishing, không phải yếu tố chống phishing không?
-11. Sau recovery có đánh giá session/token, credential bị mất, recovery method và account status không?
-12. Có chính sách rotate/thu hồi toàn bộ bộ mã khi nghi lộ hoặc sau sự cố không?
-13. Có phương thức proofing/hỗ trợ thay thế khi người dùng mất cả authenticator lẫn recovery code không?
-14. Audit/log/analytics có tránh lưu code plaintext và dữ liệu nhạy cảm không?
-15. Có kiểm thử code trùng, code đã dùng, code revoked, brute force, race condition, replay, cache stale và recovery từ thiết bị mới không?
+1. Are recovery codes generated via CSPRNG with sufficient and independent entropy per code?
+2. Is the format easy to enter without significantly reducing unpredictability?
+3. Are codes displayed once and are users instructed on safe storage?
+4. Does the server store verifiers instead of plaintext, with peppers/keys managed separately?
+5. Is code normalization deterministic, length-bounded, and strict about invalid characters?
+6. Are recovery transactions short-lived and bound to the right principal/tenant/session and purpose?
+7. Are codes verified and atomically consumed single-use across all nodes?
+8. Is rate limiting enforced by account, IP/network, device, transaction, and tenant?
+9. Do error responses avoid leaking code existence, remaining code count, or account data?
+10. Are recovery codes treated as phishable bearer secrets rather than phishing-resistant factors?
+11. Does post-recovery handling review sessions/tokens, lost credentials, recovery methods, and account status?
+12. Is there a policy to rotate/revoke the entire set on suspected exposure or post-incident?
+13. Is an alternative proofing/support workflow available when users lose both authenticators and recovery codes?
+14. Do audits, logs, and analytics exclude plaintext codes and sensitive data?
+15. Have duplicate codes, used codes, revoked codes, brute force, race conditions, replay, stale caches, and recovery from a new device been tested?
 
-**Kết luận:** Recovery code là bí mật dự phòng dùng để khôi phục quyền truy cập khi người dùng mất authenticator. Mã phải được tạo ngẫu nhiên với entropy đủ lớn, hiển thị một lần, lưu verifier thay vì plaintext, giới hạn thử và tiêu thụ nguyên tử. Vì recovery code có thể bị phishing hoặc đánh cắp trước khi sử dụng, nó không thay thế passkey/security key chống phishing. Sau khi dùng mã, hệ thống cần đánh giá rủi ro, thu hồi session/token liên quan, thiết lập lại phương thức xác thực và quản lý bộ mã còn lại theo chính sách rõ ràng.
+**Conclusion:** Recovery codes are backup secrets used to restore access when users lose their authenticators. Codes must be randomly generated with sufficient entropy, displayed once, stored as verifiers rather than plaintext, rate-limited, and consumed atomically. Because recovery codes can be phished or stolen prior to use, they do not replace phishing-resistant passkeys/security keys. After code use, the system must evaluate risk, revoke related sessions/tokens, re-establish authentication methods, and manage remaining codes under clear policy.

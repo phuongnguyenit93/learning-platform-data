@@ -1,12 +1,12 @@
-# Claim validation
+# Claim Validation
 
-Claim validation là quá trình kiểm tra những phát biểu trong token có đáp ứng hợp đồng mà bên nhận chấp nhận hay không. Token có chữ ký hợp lệ vẫn có thể dành cho API khác, đến từ issuer không được tin cậy trong ngữ cảnh này, đã hết hạn hoặc thiếu thông tin cần cho quyết định truy cập.
+Claim validation is the process of checking whether the statements in a token satisfy the contract accepted by the recipient. A token with a valid signature can still be intended for another API, come from an issuer not trusted in this context, be expired, or lack information required for the access decision.
 
-Trong hệ thống IAM, việc xác minh phải trả lời đủ ba câu hỏi: dữ liệu được bảo vệ bởi bên nào, token có đúng mục đích sử dụng không, và các claim có phù hợp với yêu cầu đang xử lý không. Bài học lấy signed JWT access token làm ví dụ chính, đồng thời phân biệt với ID token và opaque token.
+In an IAM system, verification must answer three questions sufficiently: who protected the data, whether the token matches its intended purpose, and whether the claims fit the request being processed. This lesson uses signed JWT access tokens as its primary example, while distinguishing ID tokens and opaque tokens.
 
-## 1. Đọc được claim chưa có nghĩa là tin được claim
+## 1. Reading Claims Does Not Mean Trusting Claims
 
-Một ứng dụng có thể base64url-decode payload JWT và đọc được:
+An application can Base64url-decode a JWT payload and read:
 
 ```json
 {
@@ -17,101 +17,101 @@ Một ứng dụng có thể base64url-decode payload JWT và đọc được:
 }
 ```
 
-Đây chỉ là dữ liệu minh họa, không phải token hoàn chỉnh hay bằng chứng người dùng có quyền quản trị. Trước khi dùng role, API cần xác minh cơ chế bảo vệ token và toàn bộ điều kiện của hợp đồng được hỗ trợ.
+This is illustrative data, not a complete token or proof that the user holds administrative rights. Before using the role, the API must verify the token's protection mechanism and all conditions of the supported contract.
 
-Phân biệt các lớp xử lý:
+Distinguish the processing layers:
 
-| Lớp | Câu hỏi chính |
+| Layer | Primary question |
 |---|---|
-| Parse | Token có đúng cấu trúc mà hệ thống hỗ trợ không? |
-| Xác minh mật mã | Chữ ký có hợp lệ với thuật toán và khóa được tin cậy không? |
-| Kiểm tra claim | Issuer, audience, thời hạn, kiểu dữ liệu và các ràng buộc có đúng không? |
-| Phân quyền | Chủ thể được thực hiện thao tác này trên tài nguyên này không? |
+| Parse | Does the token match the structure supported by the system? |
+| Cryptographic verification | Is the signature valid under trusted algorithms and keys? |
+| Claim validation | Are issuer, audience, time constraints, data types, and constraints valid? |
+| Authorization | Is the subject allowed to perform this action on this resource? |
 
-Một lớp thành công không thay thế các lớp còn lại. Đặc biệt, chữ ký hợp lệ không chứng minh người gọi được đọc mọi dữ liệu của ứng dụng.
+Success at one layer does not replace the remaining layers. In particular, a valid signature does not prove the caller may read all application data.
 
-## 2. Xác định profile trước khi kiểm tra
+## 2. Identify the Profile Before Validating
 
-Không nên có một hàm “chấp nhận mọi JWT” dùng chung cho mọi mục đích. Trước hết cần xác định API nhận loại token nào, từ những issuer nào và theo profile nào.
+Never have a single generic "accept any JWT" function shared across all purposes. First specify which token types the API accepts, from which issuers, and under which profile.
 
-[RFC 7519](https://www.rfc-editor.org/rfc/rfc7519.html#section-4.1) định nghĩa các registered claim nhưng không bắt buộc mọi JWT phải có tất cả chúng. Profile ứng dụng có thể đặt yêu cầu chặt hơn. Chẳng hạn, [RFC 9068](https://www.rfc-editor.org/rfc/rfc9068.html#section-2) yêu cầu JWT access token theo profile này có `iss`, `exp`, `aud`, `sub`, `client_id`, `iat`, `jti`, được ký và nhận diện loại bằng `typ` phù hợp; không dùng thuật toán `none`.
+[RFC 7519](https://www.rfc-editor.org/rfc/rfc7519.html#section-4.1) defines registered claims without requiring every JWT to contain all of them. Application profiles can impose stricter requirements. For example, [RFC 9068](https://www.rfc-editor.org/rfc/rfc9068.html#section-2) requires JWT access tokens under that profile to have `iss`, `exp`, `aud`, `sub`, `client_id`, `iat`, `jti`, to be signed, and to be typed appropriately via `typ`; the `none` algorithm must not be used.
 
-Đội phát triển cần công bố hợp đồng như sau:
+Development teams should publish a contract such as:
 
 ```text
-Loại được nhận: JWT access token theo profile đã thống nhất
-Issuer: giá trị chính xác trong cấu hình kết nối tin cậy
-Audience: định danh của API đào tạo
-Thuật toán/khóa: tập được cấu hình cho issuer này
-Claim bắt buộc: theo profile và yêu cầu ứng dụng
-Claim riêng: tenant_id có kiểu và ý nghĩa được định nghĩa
-Chính sách quyền: scope, role và quan hệ với tài nguyên
+Accepted type: JWT access token per agreed profile
+Issuer: exact value in trusted connection configuration
+Audience: identifier of the training API
+Algorithms/keys: set configured for this issuer
+Required claims: per profile and application requirements
+Custom claims: tenant_id with defined type and semantics
+Permission policy: scope, role, and relationship to resource
 ```
 
-Ví dụ trên là danh sách cấu hình cần quyết định, không phải cấu hình thực thi hoàn chỉnh. Nếu một issuer dùng profile khác RFC 9068, phải kiểm tra theo hợp đồng đã hỗ trợ rõ ràng; không tự chuyển profile sau khi token thất bại để cố chấp nhận nó.
+The example above is a checklist of configuration decisions, not a complete runtime config. If an issuer uses a profile other than RFC 9068, validate per the explicitly supported contract; never switch profiles after a token fails in order to force acceptance.
 
-## 3. Gắn claim với nguồn tin cậy
+## 3. Bind Claims to a Trusted Source
 
-Trước khi tiêu thụ claim để cấp quyền, lớp xác minh cần ràng buộc thuật toán, khóa và issuer. Không tin một khóa chỉ vì token gửi kèm nó hoặc cho biết một URL tải khóa. Header `alg` và `kid` là dữ liệu nhận vào, không phải quyền tự thay cấu hình bảo mật.
+Before consuming claims to grant access, the verification layer must bind algorithm, key, and issuer. Never trust a key merely because the token carries it or provides a key-fetch URL. Headers `alg` and `kid` are untrusted inputs, not authority to alter security configuration.
 
-[RFC 8725](https://www.rfc-editor.org/rfc/rfc8725.html#section-3) hướng dẫn xác minh thuật toán, nguồn khóa, issuer/audience và dùng quy tắc riêng để tránh nhầm lẫn giữa các loại JWT. Các URL như `jku` hoặc `x5u` không được tự động trở thành nguồn tin cậy chỉ vì xuất hiện trong token.
+[RFC 8725](https://www.rfc-editor.org/rfc/rfc8725.html#section-3) guides validating algorithms, key sources, issuer/audience, and using explicit rules to avoid confusion across JWT types. URLs such as `jku` or `x5u` must not automatically become trusted sources just by appearing in a token.
 
-Trong hệ thống nhiều issuer, ứng dụng có thể đọc một giá trị chưa được xác minh để định tuyến đến tập cấu hình cho phép. Tuy nhiên, đó chỉ là bước chọn ứng viên: trước khi cấp quyền vẫn phải xác minh chữ ký và issuer theo cấu hình được chọn.
+In multi-issuer systems, an application may read an unverified value to route to an allowed configuration set. However, that is only candidate selection: before granting access, signature and issuer must still be verified against the chosen configuration.
 
-Ví dụ lỗi thiết kế: API đào tạo chấp nhận mọi JWT có chữ ký hợp lệ với bất kỳ public key nào tìm được trên Internet. Người gửi có thể tự tạo issuer và token của họ. Cần một quan hệ tin cậy đã cấu hình, không chỉ một phép tính chữ ký đúng.
+Design bug example: the training API accepts any JWT with a valid signature against any public key found on the Internet. A sender can fabricate their own issuer and tokens. A configured trust relationship is required, not just a mathematically valid signature check.
 
-## 4. Kiểm tra schema và giá trị claim
+## 4. Validating Claim Schemas and Values
 
-Các claim phổ biến có vai trò khác nhau:
+Common claims serve different roles:
 
-| Claim | Ý nghĩa | Điều cần đối chiếu |
+| Claim | Meaning | What to check against |
 |---|---|---|
-| `iss` | Bên phát hành | Issuer được cấu hình |
-| `sub` | Chủ thể | Namespace và kiểu chủ thể |
-| `aud` | Bên nhận dự kiến | Định danh API hoặc client tương ứng |
-| `exp` | Hết hạn | Thời gian hiện tại |
-| `nbf` | Chưa được dùng trước mốc này | Thời gian hiện tại |
-| `iat` | Thời điểm phát hành | Chính sách tuổi token nếu có |
-| `jti` | Định danh token | Chính sách theo dõi hoặc chống replay nếu có |
+| `iss` | Issuer | Configured issuer |
+| `sub` | Subject | Subject namespace and type |
+| `aud` | Intended recipient | Corresponding API or client identifier |
+| `exp` | Expiration | Current time |
+| `nbf` | Not valid before this timestamp | Current time |
+| `iat` | Issued-at timestamp | Token age policy if any |
+| `jti` | Token identifier | Tracking or anti-replay policy if any |
 
-Theo RFC 7519, `aud` có thể là một chuỗi hoặc mảng chuỗi; các mốc thời gian trên dùng NumericDate, tức số giây theo quy ước Unix. Không tự diễn giải milliseconds thành seconds. Xem [RFC 7519, mục 2 và 4.1](https://www.rfc-editor.org/rfc/rfc7519.html).
+Per RFC 7519, `aud` can be a string or an array of strings; the timestamps above use NumericDate, meaning seconds under Unix convention. Do not interpret milliseconds as seconds. See [RFC 7519, Sections 2 and 4.1](https://www.rfc-editor.org/rfc/rfc7519.html).
 
-Đối với hợp đồng cụ thể, cần kiểm tra cả kiểu dữ liệu và sự hiện diện. Ví dụ, ứng dụng minh họa quy định `roles` là mảng chuỗi, `scope` là chuỗi scope phân cách bằng dấu cách, `tenant_id` là chuỗi không rỗng. Không tự đổi một object thành chuỗi rồi so sánh role, hoặc coi `null` là giá trị mặc định có đặc quyền.
+For specific contracts, verify both data types and presence. For example, the illustrative app specifies `roles` as an array of strings, `scope` as a space-delimited scope string, and `tenant_id` as a non-empty string. Do not convert an object to a string to match roles, or treat `null` as a privileged default value.
 
-Một chính sách parser chặt có thể từ chối JSON có tên claim trùng nhau để tránh các thành phần diễn giải khác nhau. Đây là lựa chọn cần thống nhất trong triển khai; không để gateway đọc một giá trị `aud` còn API đọc giá trị khác của cùng thông điệp.
+A strict parser policy can reject JSON containing duplicate claim names so components do not interpret them differently. This choice must be consistent across implementations; do not let a gateway read one `aud` value while the API reads another from the same message.
 
-Claim không được nhận biết không tự tạo ra quyền mới. Ngược lại, claim bắt buộc bị thiếu phải làm kiểm tra thất bại; không tự điền `exp` bằng một thời điểm mới để token hết hạn hoặc thiếu hạn trở thành hợp lệ.
+Unrecognized claims do not grant new permissions. Conversely, missing required claims must cause validation to fail; never backfill `exp` with a new timestamp so an expired or undated token becomes valid.
 
-## 5. Issuer, subject và audience phải đúng ngữ cảnh
+## 5. Issuer, Subject, and Audience Must Fit the Context
 
 ### Issuer
 
-Đối chiếu issuer theo quy tắc của profile và cấu hình đã tin cậy. Không dùng kiểm tra chứa chuỗi, hậu tố tên miền hay tự sửa dấu `/` để chấp nhận một issuer khác giá trị đã thống nhất.
+Match issuer per profile rules and trusted configuration. Do not use substring checks, domain suffix checks, or tweak trailing `/` characters to accept an issuer differing from the agreed value.
 
-Ví dụ, điều kiện `iss.contains("identity.example.org")` không phải cách xác nhận issuer. Ứng dụng cần kiểm tra chính xác định danh mong đợi và ràng buộc khóa xác minh với issuer đó.
+For example, `iss.contains("identity.example.org")` is not a valid issuer check. The application must verify the exact expected identifier and bind verification keys to that issuer.
 
 ### Subject
 
-`sub: "user-42"` từ issuer A không mặc nhiên là cùng người với `sub: "user-42"` từ issuer B. Hệ thống nên ánh xạ chủ thể trong namespace của kết nối/issuer theo hợp đồng, không dùng chuỗi `sub` trần để gộp mọi danh tính.
+`sub: "user-42"` from issuer A is not automatically the same person as `sub: "user-42"` from issuer B. Systems should map subjects within the connection/issuer namespace per contract, never using a bare `sub` string to merge identities.
 
-Ngoài ra, subject có thể biểu diễn workload trong một số grant. Không suy ra mọi token có `sub` đều đại diện một người đã đăng nhập tương tác.
+Furthermore, a subject can represent a workload in some grants. Never infer that every token with `sub` represents an interactively logged-in human.
 
 ### Audience
 
-Nếu API đào tạo yêu cầu audience `https://api.training.example.org`, token chỉ dành cho API báo cáo không đáp ứng yêu cầu dù cùng issuer và còn hạn.
+If the training API requires audience `https://api.training.example.org`, a token intended solely for the reporting API does not satisfy requirements even if from the same issuer and unexpired.
 
-Ví dụ cách đối chiếu logic cho hợp đồng minh họa:
+Illustrative logical matching example for the contract:
 
 ```text
 audiences = readAudienceAsStringOrStringArray(claims)
 require audiences.containsExact(TRAINING_API_AUDIENCE)
 ```
 
-Không so khớp theo tiền tố URL hoặc lấy role `admin` làm lý do bỏ qua audience. Nếu profile còn ràng buộc tập audience hoặc yêu cầu khác, áp dụng đầy đủ những điều kiện đó.
+Do not match by URL prefix or use role `admin` as a reason to skip audience. If the profile also constrains additional audiences or other requirements, enforce all of them.
 
-## 6. Thời hạn, clock skew và tuổi token
+## 6. Expiration, Clock Skew, and Token Age
 
-Ví dụ payload rút gọn có các mốc thời gian giả định:
+Example abbreviated payload with hypothetical timestamps:
 
 ```json
 {
@@ -121,34 +121,34 @@ Ví dụ payload rút gọn có các mốc thời gian giả định:
 }
 ```
 
-Giả sử đồng hồ kiểm tra có giá trị `1800000000`. Token đã qua mốc `nbf` và chưa đến `exp`. Những số trên phục vụ phép tính minh họa, không phải thời gian của một phiên thực tế.
+Suppose the verification clock reads `1800000000`. The token has passed `nbf` and has not reached `exp`. These numbers illustrate arithmetic, not an actual session time.
 
-Không có leeway, quy tắc thời gian cơ bản là:
+With zero leeway, basic time rules are:
 
 ```text
-Nếu có nbf: now >= nbf
-Nếu có exp: now < exp
+If nbf present: now >= nbf
+If exp present: now < exp
 ```
 
-Ứng dụng có thể dùng sai lệch đồng hồ nhỏ theo profile và chính sách. Phải giới hạn rõ leeway, đồng bộ thời gian và có quan sát vận hành. Không tăng leeway lên hàng giờ chỉ để che lỗi đồng hồ hoặc kéo dài quyền truy cập.
+Applications may use small clock leeway per profile and policy. Leeway must be explicitly bounded, time synchronized, and operationally monitored. Never raise leeway to hours merely to hide clock errors or extend access.
 
-`iat` cho biết lúc phát hành; nó không tự thay thế `nbf` hay `exp`. Nếu ứng dụng yêu cầu token không được quá một độ tuổi nhất định hoặc không được phát hành quá xa trong tương lai, đó cần là quy tắc được định nghĩa và kiểm tra rõ ràng.
+`iat` indicates issuance time; it does not replace `nbf` or `exp`. If the application requires tokens not to exceed a maximum age or not to be issued too far in the future, that must be an explicitly defined and enforced rule.
 
-Tương tự, thời điểm phát hành token mới không chứng minh người dùng vừa xác thực lại. Trong luồng có refresh token, muốn yêu cầu xác thực gần đây cần dùng tín hiệu và quy tắc phù hợp, thay vì chỉ nhìn `iat`.
+Likewise, a new token's issuance time does not prove the user recently re-authenticated. In flows with refresh tokens, requiring recent authentication needs appropriate signals and rules rather than inspecting `iat` alone.
 
-## 7. Claim của ID token có kiểm tra theo giao dịch đăng nhập
+## 7. ID Token Claims Are Verified Against the Login Transaction
 
-ID token phục vụ client xác minh kết quả xác thực, nên audience cần gắn với client đó. Nó không trở thành access token dành cho API chỉ vì có cùng dạng JWT.
+An ID token enables the client to verify authentication results, so its audience must bind to that client. It does not become an API access token merely by sharing the JWT format.
 
-Trong OpenID Connect, nếu request đã gửi `nonce`, ID token phải mang nonce tương ứng và client phải đối chiếu với giao dịch đã khởi tạo. Những yêu cầu khác về audience, authorized party, mức xác thực hoặc thời điểm xác thực phụ thuộc trường hợp áp dụng. Xem [OpenID Connect Core, mục 3.1.3.7](https://openid.net/specs/openid-connect-core-1_0.html#IDTokenValidation).
+In OpenID Connect, if the request sent a `nonce`, the ID token must carry the matching nonce and the client must verify it against the initiated transaction. Other requirements around audience, authorized party, authentication level, or authentication time depend on the applicable case. See [OpenID Connect Core, Section 3.1.3.7](https://openid.net/specs/openid-connect-core-1_0.html#IDTokenValidation).
 
-Vì vậy, client không chỉ kiểm tra “có nonce”; cần kiểm tra đúng giá trị và trạng thái giao dịch theo luồng hỗ trợ. Cũng không lấy một ID token hợp lệ của client A để xác lập phiên cho client B.
+Thus, clients must not merely check "nonce exists"; they must verify the exact value and transaction state per supported flow. Also never take a valid ID token of client A to establish a session for client B.
 
-Nếu tác vụ quản trị yêu cầu xác thực gần đây hoặc mức đảm bảo cụ thể, cần đối chiếu `auth_time`, `acr`, `amr` theo chính sách đã thỏa thuận với bên xác thực. Có role quản trị không tự chứng minh MFA hoặc đáp ứng yêu cầu tăng cường xác thực.
+If an administrative task requires recent authentication or a specific assurance level, check `auth_time`, `acr`, and `amr` per policies agreed with the identity provider. Having an admin role does not by itself prove MFA or step-up authentication requirements were met.
 
-## 8. Scope, role và tenant cần được diễn giải theo hợp đồng
+## 8. Scope, Role, and Tenant Must Be Interpreted per Contract
 
-Sau khi xác minh token, các claim phân quyền vẫn cần kiểm tra tại đúng thao tác. Xét ví dụ ứng dụng đào tạo:
+After verifying the token, authorization claims still need checking at the specific operation. Consider the training app example:
 
 ```text
 require tokenIsValidForTrainingApi
@@ -158,82 +158,82 @@ require subjectIsAssignedTo(course)
 require principalTenant == course.tenantId
 ```
 
-Đây là một chính sách minh họa. Không có quy tắc chung rằng mọi ứng dụng phải kiểm tra đúng tập điều kiện trên.
+This is an illustrative policy. There is no universal rule that every application must check this exact set of conditions.
 
-Những lỗi diễn giải cần tránh:
+Interpretation mistakes to avoid:
 
-- Dùng tìm chuỗi con `read` thay cho kiểm tra đúng phần tử scope.
-- Coi `admin` từ mọi issuer là quyền quản trị nội bộ.
-- Coi email đã xác minh là bằng chứng có quyền quản trị.
-- Chỉ so tenant trong request mà không kiểm tra quan hệ với tenant của tài nguyên.
-- Coi role trong token là quyền đọc hoặc sửa mọi đối tượng trong ứng dụng.
+- Using substring search for `read` instead of exact scope element matching.
+- Treating `admin` from any issuer as internal administrative privilege.
+- Treating a verified email as proof of administrative permission.
+- Comparing only tenant in the request without checking the resource's tenant.
+- Treating a role in a token as permission to read or edit every object in the app.
 
-Nếu thiếu claim mà chính sách cần, không được suy luận sang một giá trị rộng quyền hơn. Có thể từ chối thao tác hoặc chuyển sang cơ chế lấy thông tin được thiết kế sẵn; không tự tin dữ liệu bổ sung do client gửi thay claim đã thiếu.
+If a policy-required claim is missing, never infer a broader-privilege value. Reject the operation or fall back to a pre-designed lookup mechanism; never trust supplemental client-sent data to substitute for missing claims.
 
-## 9. Opaque token cũng cần kiểm tra metadata
+## 9. Opaque Tokens Also Require Metadata Checks
 
-Opaque token không cung cấp payload để API tự đọc. API có thể dùng introspection từ endpoint tin cậy, với xác thực và bảo vệ đường truyền phù hợp. [RFC 7662](https://www.rfc-editor.org/rfc/rfc7662.html) định nghĩa `active` và metadata tùy chọn của phản hồi.
+Opaque tokens do not provide a payload for the API to read directly. The API can use introspection against a trusted endpoint, with appropriate authentication and transport protection. [RFC 7662](https://www.rfc-editor.org/rfc/rfc7662.html) defines `active` and optional response metadata.
 
-`active: true` chưa thay thế chính sách về scope, tài nguyên đích và điều kiện nghiệp vụ. Hợp đồng với AS cần xác định dữ liệu nào được trả về và ràng buộc tài nguyên được bảo đảm bằng cách nào. Không mặc định thiếu `aud` nghĩa token được dùng ở mọi API.
+`active: true` does not replace policies on scope, target resource, and business conditions. The contract with the AS must define which data is returned and how resource binding is ensured. Never assume missing `aud` means the token works at every API.
 
-Cache metadata có thể làm API nhìn thấy trạng thái cũ sau khi token bị thu hồi. Khi phản hồi có `exp`, không cache vượt mốc đó; thời gian cache còn phải phù hợp mục tiêu thu hồi của hệ thống. Không coi timeout introspection là kết quả active và không kéo dài cache vô hạn để tiếp tục cấp quyền.
+Metadata caching can expose stale state to the API after a token is revoked. When responses include `exp`, do not cache past that deadline; cache duration must also align with the system's revocation target. Never treat introspection timeouts as active results, and never extend caches indefinitely to keep granting access.
 
-Trong cả JWT và opaque token, việc xác minh tại một thời điểm không tự bảo đảm tài khoản hoặc quyền sẽ không thay đổi sau đó. Tác vụ đặc quyền có thể cần thêm kiểm tra trạng thái theo thiết kế.
+For both JWTs and opaque tokens, point-in-time verification does not guarantee the account or permissions will not change afterward. Privileged tasks may need additional state checks by design.
 
-## 10. Triển khai trong ứng dụng Java
+## 10. Implementation in Java Applications
 
-Spring Security Resource Server hỗ trợ kiểm tra JWT với `JwtDecoder` và các validator. Tài liệu mô tả kiểm tra issuer/thời gian, cấu hình audience và khả năng bổ sung `OAuth2TokenValidator`. Xem [Spring Security: JWT validation](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/jwt.html).
+Spring Security Resource Server supports JWT validation via `JwtDecoder` and validators. Documentation covers issuer/time checks, audience configuration, and adding `OAuth2TokenValidator`. See [Spring Security: JWT validation](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/jwt.html).
 
-Khi cấu hình, cần đối chiếu hành vi của phiên bản đang dùng với hợp đồng API. Không giả định chỉ bật Resource Server là đã kiểm tra mọi claim riêng, loại token, audience hoặc điều kiện tenant của ứng dụng.
+When configuring, verify the behavior of the version in use against the API contract. Do not assume merely enabling Resource Server automatically enforces every custom claim, token type, audience, or tenant condition of the application.
 
-Một kiến trúc phân lớp có thể gồm:
+A layered architecture may consist of:
 
 ```text
-Yêu cầu HTTP
-  -> Bộ lọc nhận token
-  -> Xác minh token và các claim của profile
-  -> Chuẩn hóa principal theo hợp đồng
-  -> Ánh xạ authority được nhận biết
-  -> Chính sách thao tác và tài nguyên
-  -> Xử lý nghiệp vụ
+HTTP Request
+  -> Token extraction filter
+  -> Token and profile claim validation
+  -> Principal normalization per contract
+  -> Recognized authority mapping
+  -> Operation and resource policy
+  -> Business logic
 ```
 
-Validator phải được kết hợp đúng. Khi thêm kiểm tra tenant hoặc audience, không vô tình thay thế và làm mất kiểm tra issuer/thời hạn đang cần. Tránh nhiều thành phần tự decode token theo những quy tắc khác nhau rồi truyền kết quả chưa xác minh vào principal.
+Validators must be composed properly. When adding tenant or audience checks, avoid accidentally replacing and losing required issuer/expiration validators. Avoid having multiple components independently decode tokens under conflicting rules and pass unverified results into principals.
 
-## 11. Các tình huống cần thiết kế để từ chối
+## 11. Scenarios to Design for Rejection
 
-Bảng sau là những ca minh họa khi xây dựng kiểm tra cho API, không phải kết quả chạy kiểm thử của một ứng dụng cụ thể:
+The following table lists illustrative cases when building API checks, not test results from a specific app:
 
-| Tình huống | Kết quả mong đợi theo hợp đồng minh họa |
+| Scenario | Expected result under illustrative contract |
 |---|---|
-| Chữ ký sai hoặc thuật toán không được cho phép | Từ chối token |
-| Issuer không thuộc kết nối được tin | Từ chối token |
-| Token hợp lệ nhưng audience là API khác | Từ chối tại API đào tạo |
-| Đã đến `exp`, không còn trong leeway cho phép | Từ chối token |
-| Chưa đến `nbf` ngoài sai lệch cho phép | Chưa chấp nhận token |
-| Claim bắt buộc thiếu hoặc sai kiểu | Từ chối theo profile |
-| ID token được trình thay access token | Từ chối theo quy tắc loại token |
-| Token hợp lệ nhưng thiếu quyền trên khóa học | Từ chối thao tác |
-| Tenant của tài nguyên không thuộc phạm vi quyền | Từ chối truy cập chéo tenant |
+| Invalid signature or disallowed algorithm | Reject token |
+| Issuer not among trusted connections | Reject token |
+| Valid token but audience is another API | Reject at training API |
+| Past `exp`, outside allowed leeway | Reject token |
+| Before `nbf` outside allowed skew | Do not accept token yet |
+| Required claim missing or wrong type | Reject per profile |
+| ID token presented instead of access token | Reject per token-type rule |
+| Valid token lacking permission on the course | Deny operation |
+| Resource tenant outside permission scope | Deny cross-tenant access |
 
-Nhật ký nên giúp phân biệt lỗi mật mã, issuer, audience, thời gian, schema và chính sách. Phản hồi cho người gọi cần phù hợp giao thức và không lộ thông tin nhạy cảm; không ghi toàn bộ token vào log để phục vụ chẩn đoán.
+Logs should distinguish cryptographic, issuer, audience, timing, schema, and policy failures. Caller responses must fit the protocol and avoid disclosing sensitive details; never write full tokens to logs for diagnostics.
 
-## 12. Tự kiểm tra
+## 12. Self-Check
 
-**Token có chữ ký đúng và role admin, nhưng audience là dịch vụ khác. Có được chấp nhận không?**
+**A token has a valid signature and admin role, but its audience is another service. Should it be accepted?**
 
-Không. Quyền trong token không làm thay đổi bên nhận mà token được cấp cho.
+No. Permissions inside a token do not change which recipient the token was issued for.
 
-**Token thiếu exp có luôn sai theo mọi chuẩn JWT không?**
+**Is a token missing `exp` always invalid under every JWT standard?**
 
-Không có yêu cầu chung như vậy cho mọi JWT trong RFC 7519. Tuy nhiên, nếu profile API yêu cầu `exp`, chẳng hạn RFC 9068, token thiếu claim đó phải bị từ chối.
+There is no universal requirement like that across all JWTs in RFC 7519. However, if the API's profile requires `exp`—such as RFC 9068—a token missing that claim must be rejected.
 
-**Có jti có tự chống được việc dùng lại bearer access token không?**
+**Does having `jti` automatically prevent reusing a bearer access token?**
 
-Không. Định danh token chỉ là dữ liệu. Muốn dùng nó để phát hiện hoặc ngăn replay cần cơ chế lưu trạng thái và chính sách phù hợp; bearer access token thông thường có thể được dùng cho nhiều yêu cầu hợp lệ.
+No. A token identifier is only data. Using it to detect or prevent replay requires state storage and an appropriate policy; ordinary bearer access tokens can be used across multiple valid requests.
 
-**Sau khi kiểm tra claim thành công, có thể bỏ kiểm tra chủ sở hữu tài nguyên không?**
+**After claim validation succeeds, can resource ownership checks be skipped?**
 
-Không. Claim validation xác lập ngữ cảnh đầu vào đáng tin theo hợp đồng; chính sách tài nguyên mới quyết định thao tác hiện tại có được phép hay không.
+No. Claim validation establishes a trusted input context per contract; resource policy decides whether the current operation is allowed.
 
-Claim validation có hiệu quả khi được gắn với một profile rõ ràng và một quan hệ tin cậy cụ thể. Hãy xác minh dữ liệu trước khi sử dụng, đối chiếu đúng mục đích của token và giữ quyết định quyền gắn với tài nguyên thực tế.
+Claim validation is effective when tied to an explicit profile and a concrete trust relationship. Verify data before consuming it, enforce the token's intended purpose, and keep permission decisions bound to the actual resource.

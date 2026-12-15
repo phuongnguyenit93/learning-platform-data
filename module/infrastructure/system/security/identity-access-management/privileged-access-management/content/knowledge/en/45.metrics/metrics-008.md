@@ -1,115 +1,115 @@
-# Session recording coverage trong PAM
+# Session recording coverage in PAM
 
-## 1. Chỉ số này trả lời câu hỏi nào?
+## 1. What question does this metric answer?
 
-Trong Privileged Access Management (PAM), **session recording coverage** là mức độ bao phủ ghi nhận phiên truy cập đặc quyền. Chỉ số này giúp trả lời: trong những phiên cần ghi lại, có bao nhiêu phiên đã tạo được bản ghi đáp ứng yêu cầu?
+In Privileged Access Management (PAM), **session recording coverage** is the degree to which privileged access sessions are recorded. This metric helps answer: among sessions requiring recording, how many produced a recording meeting requirements?
 
-Một phiên ở đây có thể là kết nối SSH của quản trị viên, phiên RDP của nhà cung cấp hoặc phiên điều khiển từ xa qua gateway. Tùy hệ thống, bằng chứng có thể gồm hình ảnh màn hình, luồng terminal, thao tác được ghi nhận và metadata liên kết người dùng với tài khoản đích. Khả năng quan sát khác nhau theo giao thức và kiến trúc; không mặc định mọi recorder đều đọc được đầy đủ lệnh hoặc nội dung ứng dụng.
+A session here might be an administrator's SSH connection, a vendor's RDP session, or a remote control session through a gateway. Depending on the system, evidence may include screen video, terminal streams, captured commands, and metadata linking the human user to the target account. Observability varies by protocol and architecture; do not assume every recorder captures all commands or application contents completely.
 
-Ví dụ, một tổ chức báo cáo đã ghi 980 phiên trong tháng. Con số đó chưa cho biết mức bao phủ:
+For example, an organization reports recording 980 sessions during the month. That number does not yet show coverage:
 
-- Nếu tháng đó có 1.000 phiên cần ghi, mức bao phủ có thể là 98%.
-- Nếu còn 400 phiên kết nối trực tiếp không đi qua PAM, mẫu số phải được xem xét lại.
-- Nếu trong 980 bản ghi có 60 bản hỏng hoặc thiếu đoạn quan trọng, mức bao phủ bằng chứng dùng được thấp hơn mức “có đối tượng recording”.
+- If 1,000 sessions required recording that month, coverage may be 98%.
+- If 400 additional direct connections bypassed PAM, the denominator must be re-examined.
+- If 60 of the 980 recordings are corrupted or missing critical segments, usable evidence coverage is lower than "recording object exists."
 
-Vì vậy, đo coverage là bài toán kết hợp **phạm vi chính sách, đối soát phiên và chất lượng bằng chứng**. Đếm số file trong kho lưu trữ chỉ là một phần của bài toán.
+Therefore, measuring coverage combines **policy scope, session reconciliation, and evidence quality**. Counting files in a storage repository is only part of the problem.
 
-Bài học này đặt chỉ số trong bối cảnh bảo vệ tài khoản quản trị, tài khoản dịch vụ và hạ tầng nhạy cảm. Mục tiêu là giúp đội PAM vận hành kiểm soát, phát hiện khoảng trống và cung cấp bằng chứng phục vụ kiểm toán, điều tra sự cố.
+This lesson places the metric in the context of protecting administrative accounts, service accounts, and sensitive infrastructure. The goal is helping PAM teams operate controls, uncover blind spots, and supply evidence for audits and incident investigations.
 
-## 2. Phân biệt recording với các kiểm soát PAM khác
+## 2. Distinguishing recording from other PAM controls
 
-Session recording thường nằm trong chuỗi kiểm soát sau:
+Session recording typically sits within the following control chain:
 
 ```mermaid
 flowchart LR
-    A[Yêu cầu truy cập] --> B[Phê duyệt và JIT]
-    B --> C[Gateway hoặc broker]
-    C --> D[Phiên đặc quyền]
-    D --> E[Thu nhận bản ghi]
-    E --> F[Lưu trữ và hoàn tất]
-    F --> G[Kiểm tra khả năng truy xuất]
+    A[Access Request] --> B[Approval and JIT]
+    B --> C[Gateway or Broker]
+    C --> D[Privileged Session]
+    D --> E[Recording Capture]
+    E --> F[Storage and Finalization]
+    F --> G[Retrievability Verification]
 ```
 
-Mỗi bước có chức năng riêng:
+Each step serves a distinct function:
 
-| Kiểm soát | Câu hỏi chính | Quan hệ với recording coverage |
+| Control | Primary question | Relationship to recording coverage |
 |---|---|---|
-| Least privilege, JEA | Phiên được phép thực hiện những gì? | Giảm phạm vi tác động; không chứng minh phiên được ghi |
-| JIT | Quyền có hiệu lực trong khoảng thời gian nào? | Thu hẹp thời gian quyền tồn tại; không thay thế bản ghi |
-| Vault và luân chuyển credential | Bí mật được cấp phát, bảo vệ, thay đổi ra sao? | Có thể buộc người dùng đi qua broker; chưa đủ để chứng minh recording thành công |
-| Session recording | Có quan sát và lưu được phiên theo yêu cầu không? | Là đối tượng trực tiếp của coverage |
-| Audit log | Ai yêu cầu, ai duyệt, phiên bắt đầu và kết thúc khi nào? | Cung cấp metadata, nguồn đối soát và dấu vết truy cập bản ghi |
-| Phân tích hành vi | Có dấu hiệu bất thường cần xử lý không? | Dùng dữ liệu phiên nhưng là phép đo khác |
+| Least privilege, JEA | What is the session allowed to do? | Reduces impact scope; does not prove the session was recorded |
+| JIT | During what time window is the privilege active? | Narrows privilege duration; does not replace recordings |
+| Vault and credential rotation | How are secrets issued, protected, and changed? | May compel users through a broker; insufficient alone to prove recording succeeded |
+| Session recording | Was the session observed and stored as required? | Direct subject of coverage |
+| Audit logs | Who requested, who approved, when did the session start and end? | Supplies metadata, reconciliation source, and recording access trail |
+| Behavioral analytics | Are there anomalies requiring action? | Consumes session data, but is a separate measurement |
 
-Coverage cao không có nghĩa là quyền đã tối thiểu, không còn đường đi vòng hoặc mọi hành vi độc hại đều bị phát hiện. Ngược lại, một phiên được phê duyệt hợp lệ vẫn có thể tạo ra recording bị hỏng.
+High coverage does not mean privileges are minimal, no bypass paths remain, or every malicious action is detected. Conversely, a validly approved session can still produce a corrupted recording.
 
-Cần tách rõ **khả năng ghi**, **thực tế đã ghi** và **khả năng dùng bản ghi làm bằng chứng**.
+Separate **capability to record**, **actually recorded**, and **usability of the recording as evidence**.
 
-## 3. Xác định đơn vị đo trước khi tính tỷ lệ
+## 3. Defining the measurement unit before calculating percentages
 
-### 3.1. Một phiên là gì?
+### 3.1. What is a session?
 
-Đội vận hành phải thống nhất một định nghĩa có thể áp dụng trên các nguồn dữ liệu. Ví dụ:
+Operations teams must agree on one definition applicable across data sources. Example:
 
-> Một phiên tương tác đặc quyền là một lần thiết lập truy cập đến một tài sản đích bằng danh tính có khả năng quản trị, được phân biệt bằng mã phiên chuẩn hóa.
+> An interactive privileged session is one established access connection to a target asset using an identity capable of administration, distinguished by a normalized session ID.
 
-Quy tắc đi kèm cần nêu rõ:
+Accompanying rules must clarify:
 
-- Một phiên SSH mở nhiều kênh được tính một hay nhiều phiên?
-- RDP ngắt kết nối rồi reconnect được tính là tiếp tục phiên hay phiên mới?
-- Một lần mở cổng truy cập dẫn đến ba tài sản đích được tách ra sao?
-- Phiên bị từ chối trước khi đến đích có thuộc mẫu số không?
-- Phiên của vendor đi qua jump host có được liên kết với phiên trên máy đích không?
+- Does one SSH connection opening multiple channels count as one session or multiple?
+- Does an RDP disconnect followed by reconnect continue the session or start a new one?
+- How is one portal launch reaching three target assets separated?
+- Do access requests denied before reaching the target belong in the denominator?
+- Are vendor sessions passing through a jump host linked with sessions on target machines?
 
-Không có một quy tắc duy nhất đúng cho mọi kiến trúc. Điều quan trọng là áp dụng nhất quán, có phiên bản và không thay định nghĩa giữa kỳ để làm đẹp số liệu.
+No single rule fits every architecture. What matters is consistent application, versioning, and avoiding mid-period definition shifts to flatter numbers.
 
-Một quyết định hợp lý cho nhiều hệ thống là không tính yêu cầu truy cập bị từ chối trước khi phiên đích hình thành vào coverage của phiên thực tế. Tuy nhiên, yêu cầu bị từ chối vẫn cần được theo dõi bằng chỉ số vận hành riêng.
+A sensible decision for many systems is excluding access requests denied before a target session forms from actual session coverage. However, denied requests still need tracking via a separate operational metric.
 
-### 3.2. Không trộn phiên tương tác với mọi hoạt động đặc quyền
+### 3.2. Do not mix interactive sessions with all privileged activity
 
-Tài khoản dịch vụ có thể gọi API hoặc chạy tác vụ nền mà không tạo phiên tương tác có thể ghi hình. Không đưa các hoạt động đó vào mẫu số recording tương tác một cách máy móc.
+Service accounts may call APIs or run background jobs without creating recordable interactive sessions. Do not mechanically place those activities into the interactive recording denominator.
 
-Thay vào đó, phân loại:
+Instead, classify:
 
-| Hoạt động | Kiểu bằng chứng thường phù hợp |
+| Activity | Typically appropriate evidence type |
 |---|---|
-| Quản trị qua SSH/RDP được hệ thống hỗ trợ | Recording phiên và metadata liên kết |
-| Pipeline lấy secret rồi gọi API | Audit cấp secret, danh tính workload, log API và lịch sử pipeline |
-| Tác vụ nền bằng service account | Log thực thi, log xác thực, log thay đổi và dấu vết cấp quyền |
-| Hoạt động trên console hoặc kênh ngoài băng | Bằng chứng phù hợp với nền tảng và chính sách riêng |
+| Supported SSH/RDP administration | Session recording and correlated metadata |
+| Pipeline fetching secret then calling API | Secret issuance audit, workload identity, API logs, and pipeline history |
+| Background task via service account | Execution logs, auth logs, change logs, and grant trails |
+| Console or out-of-band channel activity | Evidence suited to the platform and dedicated policy |
 
-Nếu một loại phiên thuộc chính sách bắt buộc ghi nhưng giải pháp hiện tại chưa hỗ trợ, đó là **khoảng trống kiểm soát**. Không được âm thầm chuyển nó thành “không áp dụng” chỉ vì chưa có recorder phù hợp.
+If a session type falls under mandatory recording policy yet current tooling does not support it, that is a **control gap**. Do not silently relabel it "not applicable" merely because a suitable recorder does not yet exist.
 
-### 3.3. Định nghĩa “đủ” theo từng loại phiên
+### 3.3. Defining "sufficient" per session type
 
-Một bản ghi terminal và một bản ghi màn hình có thể có điều kiện chấp nhận khác nhau. Hồ sơ chỉ số cần mô tả tiêu chí, chẳng hạn:
+Terminal recordings and screen recordings may have different acceptance criteria. Metric documentation must describe criteria such as:
 
-- Có liên kết xác định được người truy cập thực và tài khoản đích.
-- Có tài sản đích, thời điểm bắt đầu, kết thúc và trạng thái hoàn tất.
-- Bản ghi mở được bằng công cụ được hỗ trợ.
-- Bao phủ giai đoạn hoạt động cần quan sát theo chính sách.
-- Không có khoảng mất dữ liệu vượt ngưỡng đã định nghĩa.
-- Có kiểm soát truy cập và thông tin kiểm tra tính toàn vẹn theo thiết kế.
+- Linkage identifying the real accessor and target account.
+- Target asset, start timestamp, end timestamp, and completion status.
+- Recording opens cleanly with supported playback tools.
+- Covers the activity phase required for observation under policy.
+- No data gaps exceeding defined thresholds.
+- Access controls and integrity-verification metadata as designed.
 
-Không suy luận rằng terminal recording luôn thể hiện đầy đủ hoạt động bên trong mọi tiến trình, hoặc screen recording cho phép tìm kiếm chính xác mọi lệnh. Coverage phải được đọc trong giới hạn khả năng quan sát của cơ chế ghi.
+Do not assume terminal recordings always capture everything inside every subprocess, or that screen recordings allow exact search of every command. Coverage must be read within the observability limits of the recording mechanism.
 
-## 4. Xây dựng mẫu số từ phạm vi chính sách
+## 4. Building the denominator from policy scope
 
-Ký hiệu:
+Notation:
 
-- **E**: tập phiên thực tế thuộc phạm vi bắt buộc ghi trong kỳ.
-- **N = |E|**: số phiên thuộc tập đó.
-- **O**: tập phiên trong E có đối tượng recording được tạo.
-- **V**: tập phiên trong E có recording hoàn tất và đạt kiểm tra kỹ thuật.
-- **A**: tập phiên trong E có bằng chứng đáp ứng đầy đủ tiêu chí chấp nhận của tổ chức.
+- **E**: set of actual sessions within mandatory recording scope during the period.
+- **N = |E|**: count of sessions in that set.
+- **O**: subset of sessions in E with a created recording object.
+- **V**: subset of sessions in E with finalized recordings passing technical checks.
+- **A**: subset of sessions in E with evidence meeting all organizational acceptance criteria.
 
-Nếu xây dựng các lớp theo cùng một hợp đồng, có thể yêu cầu:
+When layering under the same contract, require:
 
 ```text
 A ⊆ V ⊆ O ⊆ E
 ```
 
-Từ đó có ba tỷ lệ:
+This yields three ratios:
 
 ```text
 Object coverage (%) =
@@ -122,113 +122,113 @@ Accepted evidence coverage (%) =
     |A| / |E| × 100
 ```
 
-Tên gọi trên là cách tổ chức chỉ số trong bài học, không phải một chuẩn đặt tên bắt buộc. Khi triển khai, hãy chọn tên rõ nghĩa và công bố điều kiện đưa phiên vào tử số.
+These labels represent this lesson's way of structuring metrics, not a mandatory naming standard. When implementing, pick clear names and publish the conditions for numerator inclusion.
 
-### 4.1. Lỗi mẫu số chỉ lấy từ recorder
+### 4.1. The flaw of taking the denominator solely from the recorder
 
-Nếu lấy danh sách phiên từ chính bảng recording, mọi phiên không tạo recording đều có thể biến mất. Kết quả thường nghiêng về 100% dù hệ thống đang bỏ sót truy cập.
+Taking the session list solely from the recording table makes every session that failed to generate a recording disappear. Results then gravitate toward 100% even while access is being missed.
 
-Nguồn xác định E nên được đối soát từ nhiều dấu vết phù hợp:
+Sources determining `E` should reconcile multiple appropriate trails:
 
-- Session event của PAM gateway.
-- Log xác thực hoặc kết nối từ tài sản đích.
-- Log remote access, jump host, VPN hoặc bastion.
-- Inventory tài sản và phân loại tài khoản đặc quyền.
-- Lịch cấp quyền JIT, yêu cầu truy cập và lịch truy cập vendor.
+- PAM gateway session events.
+- Target asset authentication or connection logs.
+- Remote access, jump host, VPN, or bastion logs.
+- Asset inventory and privileged account classifications.
+- JIT grant schedules, access requests, and vendor access schedules.
 
-Một log xác thực không tự động tương đương một phiên đặc quyền. Bước chuẩn hóa phải nhận biết loại sự kiện, tài khoản, tài sản và mối liên hệ với phiên. Đồng thời phải loại trùng những sự kiện cùng mô tả một phiên.
+An authentication log does not automatically equal a privileged session. Normalization must recognize event types, accounts, assets, and session relationships, while deduplicating events describing the same session.
 
-Nếu không thể xác định một phần danh tính hoặc đặc quyền, cần ghi nhận nhóm **chưa phân loại**. Không mặc định chúng vô hại rồi loại bỏ khỏi việc điều tra.
+If part of an identity or privilege cannot be determined, place it in an **unclassified** group. Do not assume harmlessness and drop it from investigation.
 
-### 4.2. Phạm vi, ngoại lệ và đường đi vòng
+### 4.2. Scope, exceptions, and bypass routes
 
-Nên phân biệt ba trường hợp:
+Distinguish three cases:
 
-1. **Ngoài phạm vi theo chính sách gốc:** không nằm trong E; vẫn có số liệu về phạm vi để người đọc hiểu giới hạn.
-2. **Trong phạm vi nhưng có ngoại lệ tạm thời:** lưu thông tin ngoại lệ, chủ sở hữu, lý do và thời hạn; báo cáo riêng phần thiếu recording.
-3. **Trong phạm vi nhưng kết nối đi vòng không được phép:** vẫn là khoảng trống coverage và có thể cần xử lý như vi phạm kiểm soát.
+1. **Out of scope per baseline policy:** outside `E`; still provide scope figures so readers understand boundaries.
+2. **In scope with temporary exception:** store exception info, owner, justification, and expiration; report missing recordings separately.
+3. **In scope with unauthorized bypass connection:** remains a coverage gap and may require handling as a control violation.
 
-Có thể công bố thêm tỷ lệ trên nhóm áp dụng sau ngoại lệ, nhưng không dùng nó để che đi mức bao phủ của phạm vi gốc.
+An additional rate over the applicable post-exception group can be published, but do not use it to obscure baseline-scope coverage.
 
-Ví dụ, 20 phiên break-glass được phê duyệt bỏ qua ghi hình trong tình huống khẩn cấp vẫn là 20 phiên thiếu recording trong báo cáo bao phủ phạm vi gốc. Việc chấp nhận rủi ro không tạo ra bản ghi đã không tồn tại.
+For example, 20 break-glass sessions approved to skip recording in an emergency remain 20 unrecorded sessions in baseline-scope coverage reports. Risk acceptance does not materialize a recording that never existed.
 
-## 5. Chọn cửa sổ thời gian và thời điểm chốt dữ liệu
+## 5. Choosing time windows and data cutoff timestamps
 
-### 5.1. Kỳ phát sinh phiên khác với kỳ tải lên bản ghi
+### 5.1. Session occurrence period vs. recording upload period
 
-Một phiên có thể bắt đầu cuối tháng, kết thúc đầu tháng sau và cần thêm thời gian để hoàn tất tải bản ghi. Nếu đếm theo ngày upload, recording của kỳ trước có thể làm tăng sai kết quả kỳ sau.
+A session may start at month-end, finish early next month, and need extra time to finish uploading. Counting by upload date allows last period's recordings to artificially inflate next period's results.
 
-Một cách định nghĩa:
+One way to define this:
 
 ```text
-Kỳ đo: phiên bắt đầu trong [T0, T1)
-Thời điểm chốt: T1 + khoảng chờ hoàn tất W
-Múi giờ báo cáo: được công bố rõ
+Measurement period: sessions starting in [T0, T1)
+Cutoff timestamp: T1 + completion wait window W
+Reporting time zone: explicitly published
 ```
 
-Khoảng chờ W do tổ chức lựa chọn từ hành vi vận hành và nhu cầu báo cáo, không phải một giá trị phổ quát.
+Wait window `W` is chosen by the organization from operational behavior and reporting needs, not a universal constant.
 
-Báo cáo cần cho biết số phiên còn hoạt động hoặc còn chờ hoàn tất. Không tính những phiên đó là thành công hoàn chỉnh chỉ vì recorder đã mở file.
+Reports should disclose still-active or upload-pending sessions. Do not count those as fully successful merely because the recorder opened a file.
 
-Có thể dùng ba trạng thái báo cáo:
+Three report statuses can be used:
 
-- **Tạm tính:** dữ liệu chưa đến thời điểm chốt.
-- **Đã chốt:** đã áp dụng cùng quy tắc chờ và kiểm tra.
-- **Điều chỉnh:** có bản ghi đến muộn hoặc phát hiện sai lệch; lưu phiên bản và lý do.
+- **Provisional:** data has not yet reached cutoff.
+- **Finalized:** consistent wait window and checks applied.
+- **Revised:** late-arriving records or discrepancies discovered; store version and reason.
 
-Không âm thầm viết lại số cũ mà mất dấu vết thay đổi.
+Do not silently overwrite old numbers and lose change history.
 
-### 5.2. Hai cách nhìn cho phiên kéo dài
+### 5.2. Two views for long-running sessions
 
-Coverage theo số phiên trả lời “bao nhiêu phiên được ghi đạt yêu cầu”. Với phiên kéo dài qua kỳ, chỉ số này thường cần chờ phiên kết thúc và hoàn tất kiểm tra.
+Session-count coverage answers "how many sessions were satisfactorily recorded." For sessions spanning period boundaries, this metric usually must wait until the session ends and checks complete.
 
-Coverage theo thời lượng có thể quan sát khoảng hoạt động nằm trong kỳ. Hai phép đo phục vụ mục đích khác nhau; không thay thế cho nhau mà không nói rõ.
+Duration-based coverage can observe activity intervals falling inside the period. Both measurements serve distinct purposes; do not swap them without stating so.
 
-Bên cạnh đó, độ trễ hoàn tất recording là một chỉ số hữu ích. Một bản ghi cuối cùng có thể đầy đủ nhưng đến quá muộn cho việc điều tra khẩn cấp.
+Additionally, recording finalization latency is a helpful metric. A recording may eventually be complete yet arrive too late for urgent investigations.
 
-## 6. Ví dụ tính toán có đối soát đầy đủ
+## 6. Calculation example with complete reconciliation
 
-Giả sử kỳ báo cáo có 1.000 phiên thuộc phạm vi gốc. Đối soát phát hiện:
+Suppose a reporting period has 1,000 sessions in baseline scope. Reconciliation finds:
 
-| Nhóm phiên | Số phiên | Kết quả |
+| Session group | Session count | Outcome |
 |---|---:|---|
-| Recording hoàn chỉnh, truy xuất được, metadata đủ | 900 | Đạt A |
-| Recording hợp lệ về kỹ thuật nhưng không đáp ứng yêu cầu lưu giữ bằng chứng | 20 | Đạt V, không đạt A |
-| Có recording nhưng bị thiếu đoạn hoặc không mở được | 40 | Đạt O, không đạt V |
-| Qua PAM nhưng không tạo được recording | 25 | Chỉ có trong E |
-| Truy cập trực tiếp bỏ qua PAM | 15 | Chỉ có trong E |
-| **Tổng** | **1.000** | Đã phân nhóm không trùng |
+| Complete recording, retrievable, full metadata | 900 | Meets A |
+| Technically valid recording failing evidence retention requirements | 20 | Meets V, fails A |
+| Recording exists but missing segments or unopenable | 40 | Meets O, fails V |
+| Passed through PAM without creating a recording | 25 | In E only |
+| Direct access bypassing PAM | 15 | In E only |
+| **Total** | **1,000** | Disjointly categorized |
 
-Kết quả:
+Results:
 
 ```text
 |O| = 900 + 20 + 40 = 960
 |V| = 900 + 20 = 920
 |A| = 900
 
-Object coverage = 960 / 1.000 × 100 = 96%
-Validated recording coverage = 920 / 1.000 × 100 = 92%
-Accepted evidence coverage = 900 / 1.000 × 100 = 90%
+Object coverage = 960 / 1,000 × 100 = 96%
+Validated recording coverage = 920 / 1,000 × 100 = 92%
+Accepted evidence coverage = 900 / 1,000 × 100 = 90%
 ```
 
-Nếu chỉ đếm trên 985 phiên đi qua PAM, object coverage sẽ thành khoảng 97,46%. Tỷ lệ đó có thể dùng để đánh giá riêng hoạt động của gateway, nhưng không đại diện mức bao phủ toàn bộ truy cập thuộc phạm vi.
+If counting only the 985 sessions passing through PAM, object coverage would be roughly 97.46%. That percentage can evaluate gateway operation specifically, but does not represent full in-scope access coverage.
 
-Điểm cần đưa vào quyết định vận hành là 100 phiên chưa tạo được bằng chứng đạt yêu cầu, trong đó có 15 phiên đi vòng. Hai nhóm vấn đề đòi hỏi cách xử lý khác nhau.
+What must drive operational decisions are the 100 sessions failing to produce compliant evidence, including 15 bypass sessions. The two problem groups require different treatments.
 
-## 7. Đo khoảng thiếu bằng coverage theo thời lượng
+## 7. Measuring gaps via duration-based coverage
 
-Một phiên 5 phút và một phiên 8 giờ có cùng trọng số trong coverage theo số phiên. Để nhìn rõ ảnh hưởng của các khoảng mất ghi, có thể bổ sung:
+A 5-minute session and an 8-hour session carry equal weight in session-count coverage. To see the impact of recording gaps clearly, add:
 
 ```text
 Time coverage (%) =
-    Tổng thời lượng hoạt động hợp lệ được ghi
-    / Tổng thời lượng hoạt động cần ghi
+    Total valid recorded activity duration
+    / Total activity duration requiring recording
     × 100
 ```
 
-Khi cộng thời lượng, phải lấy **hợp các khoảng** thay vì cộng thẳng độ dài từng segment nếu các segment chồng lên nhau.
+When summing durations, take the **union of intervals** rather than blindly adding segment lengths if segments overlap.
 
-Ví dụ một phiên hoạt động từ phút 0 đến phút 60, có segment hợp lệ:
+For example, a session runs from minute 0 to minute 60, with valid segments:
 
 ```text
 Segment 1: [0, 25)
@@ -236,78 +236,78 @@ Segment 2: [20, 40)
 Segment 3: [45, 60)
 ```
 
-Hợp khoảng ghi là [0, 40) và [45, 60), tổng 55 phút:
+The union of recorded intervals is `[0, 40)` and `[45, 60)`, totaling 55 minutes:
 
 ```text
-Time coverage = 55 / 60 × 100 ≈ 91,67%
+Time coverage = 55 / 60 × 100 ≈ 91.67%
 ```
 
-Cộng thẳng 25 + 20 + 15 thành 60 phút sẽ che mất khoảng thiếu từ phút 40 đến phút 45.
+Blindly adding 25 + 20 + 15 = 60 minutes would hide the missing gap from minute 40 to minute 45.
 
-### 7.1. Giới hạn của chỉ số thời lượng
+### 7.1. Limitations of duration metrics
 
-Một phút mất ghi lúc người dùng thay đổi quyền có thể quan trọng hơn hàng giờ màn hình chờ. Time coverage không thể hiện đầy đủ mức nghiêm trọng nghiệp vụ.
+One unrecorded minute while a user elevates privileges can matter more than hours of an idle screen. Time coverage does not fully reflect business severity.
 
-Ngoài tổng thời lượng, có thể theo dõi:
+Beyond total duration, track:
 
-- Số phiên có ít nhất một khoảng mất ghi.
-- Khoảng mất ghi dài nhất.
-- Số phiên thiếu đoạn bắt đầu hoặc kết thúc.
-- Khoảng mất ghi trùng thời điểm thay đổi quyền hoặc cấu hình quan trọng.
-- Thời gian từ khi phát sinh lỗi đến khi phát hiện và khắc phục.
+- Sessions with at least one recording gap.
+- Longest recording gap.
+- Sessions missing start or end segments.
+- Recording gaps coinciding with critical privilege or configuration changes.
+- Time from error occurrence to detection and remediation.
 
-Chỉ số thời lượng cũng cần định nghĩa rõ “hoạt động cần ghi”. Không tự loại thời gian idle nếu chưa có chính sách và cơ chế phân biệt đáng tin cậy.
+Duration metrics must also define "activity requiring recording." Do not automatically strip idle time without reliable policy and distinction mechanisms.
 
-## 8. Thiết kế dữ liệu để phép đo có thể kiểm chứng
+## 8. Designing data for verifiable measurement
 
-Một mô hình dữ liệu tối thiểu có thể gồm:
+A minimal data model may contain:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| canonical_session_id | Định danh phiên sau chuẩn hóa |
-| source_session_id | Mã phiên từ nguồn gốc |
-| principal_id | Danh tính thực hiện truy cập |
-| privileged_account_id | Tài khoản hoặc danh tính đặc quyền được sử dụng |
-| target_asset_id | Tài sản đích |
-| protocol | SSH, RDP hoặc loại truy cập đã phân loại |
-| started_at, ended_at | Thời điểm bắt đầu và kết thúc |
-| recording_required | Phiên có thuộc yêu cầu ghi không |
-| policy_version | Phiên bản chính sách áp dụng |
-| exception_id | Ngoại lệ liên quan, nếu có |
-| recording_id | Định danh bản ghi, có thể rỗng khi ghi thất bại |
-| recording_state | Trạng thái thu nhận và hoàn tất |
-| validation_result | Kết quả kiểm tra kỹ thuật |
-| evidence_result | Kết quả đối chiếu tiêu chí bằng chứng |
-| gap_reason | Lý do chưa đạt |
-| observed_at, report_cutoff | Mốc quan sát và thời điểm chốt |
+| `canonical_session_id` | Normalized session identifier |
+| `source_session_id` | Session ID from origin source |
+| `principal_id` | Identity performing the access |
+| `privileged_account_id` | Privileged account or identity utilized |
+| `target_asset_id` | Target asset |
+| `protocol` | SSH, RDP, or classified access type |
+| `started_at`, `ended_at` | Start and end timestamps |
+| `recording_required` | Whether the session falls under recording requirements |
+| `policy_version` | Applicable policy version |
+| `exception_id` | Associated exception, if any |
+| `recording_id` | Recording identifier, nullable when capture fails |
+| `recording_state` | Capture and finalization status |
+| `validation_result` | Technical validation outcome |
+| `evidence_result` | Evidence criteria check outcome |
+| `gap_reason` | Reason for non-compliance |
+| `observed_at`, `report_cutoff` | Observation and cutoff timestamps |
 
-Không dùng recording_id làm khóa duy nhất của bảng phiên cần ghi. Những phiên thất bại chính là các trường hợp không có recording_id.
+Do not use `recording_id` as the unique key of the recordable-sessions table. Failed sessions are precisely the cases lacking a `recording_id`.
 
-Một phiên có thể có nhiều segment; nên lưu segment trong bảng riêng để không nhân bản số phiên khi join. Trạng thái cuối của phiên được tổng hợp từ các segment và kết quả kiểm tra theo quy tắc đã công bố.
+A session can have multiple segments; store segments in a separate table so joins do not multiply session counts. Final session status aggregates from segments and check outcomes per published rules.
 
-### 8.1. Chất lượng định danh và thời gian
+### 8.1. Identity and time quality
 
-Đối soát đáng tin cậy cần:
+Reliable reconciliation requires:
 
-- Mã tài sản ổn định, có ánh xạ khi tên hoặc địa chỉ thay đổi.
-- Liên kết giữa tài khoản dùng chung trên đích và người yêu cầu truy cập thực.
-- Đồng bộ thời gian và theo dõi sai lệch đồng hồ.
-- Khóa chống trùng khi nhận lại cùng một sự kiện.
-- Quy tắc liên kết có độ tin cậy, thay vì ghép tùy tiện theo tên người và phút gần nhất.
+- Stable asset IDs with mappings when names or addresses change.
+- Linkage between shared target accounts and actual access requesters.
+- Time synchronization and clock-skew monitoring.
+- Deduplication keys when receiving duplicate events.
+- Confidence-backed correlation rules, rather than arbitrary matching by username and nearest minute.
 
-Khi không thể xác định hai sự kiện có cùng phiên hay không, ghi nhận độ bất định và xử lý trước khi dùng số liệu làm kết luận chắc chắn.
+When unable to determine whether two events belong to the same session, record the uncertainty and resolve it before treating numbers as firm conclusions.
 
-### 8.2. Không suy diễn khoảng trống dữ liệu thành thành công
+### 8.2. Do not infer data gaps as success
 
-Nếu log đích không gửi về trong sáu giờ, có thể chưa biết chính xác có bao nhiêu phiên phát sinh. Trường hợp này không đủ cơ sở để khẳng định coverage 100%.
+If target logs stop arriving for six hours, the exact count of occurred sessions may be unknown. That situation provides no basis to claim 100% coverage.
 
-Dashboard nên có trạng thái **dữ liệu không đầy đủ** hoặc **chưa xác định**, đi cùng độ trễ thu thập, nguồn bị thiếu và thời điểm cập nhật cuối. Giá trị rỗng hoặc “N/A” phải có nghĩa cụ thể, không tự chuyển thành 0% hoặc 100%.
+Dashboards should feature an **incomplete data** or **undetermined** status alongside collection lag, missing sources, and last updated timestamp. Empty values or "N/A" must have specific meanings, never turning automatically into 0% or 100%.
 
-## 9. Ví dụ truy vấn tổng hợp
+## 9. Aggregation query example
 
-Ví dụ dưới đây minh họa logic trên dữ liệu đã được chuẩn hóa. Đây không phải schema của một sản phẩm PAM cụ thể.
+The example below illustrates logic over normalized data. It is not the schema of a specific PAM product.
 
-Giả sử bảng session_cohort có đúng một dòng cho mỗi phiên và mỗi phiên bản báo cáo. Các cột object_created, technical_valid và evidence_accepted đã được tổng hợp theo tiêu chí của tổ chức.
+Assume table `session_cohort` has exactly one row per session per report version. Columns `object_created`, `technical_valid`, and `evidence_accepted` have already been aggregated per organizational criteria.
 
 ```sql
 WITH eligible AS (
@@ -347,196 +347,196 @@ SELECT
 FROM counts;
 ```
 
-Khi eligible_count bằng 0, tỷ lệ trả về NULL thay vì 100%. Nếu thực sự không có phiên thì báo “không có phiên thuộc phạm vi trong kỳ”. Nếu nguồn quan sát bị mất, phải báo tình trạng thiếu dữ liệu; hai hoàn cảnh này khác nhau.
+When `eligible_count` is 0, rates return NULL instead of 100%. If genuinely zero sessions occurred, report "no in-scope sessions during the period." If observation sources were lost, report missing-data status; these two circumstances differ.
 
-Trước khi tin kết quả, pipeline cần kiểm tra:
+Before trusting results, the pipeline should assert:
 
 ```text
-Không trùng canonical_session_id trong cohort.
+No duplicate canonical_session_id values in cohort.
 accepted_count <= valid_count <= object_count <= eligible_count.
-Không có technical_valid = true khi object_created khác true.
-Không có evidence_accepted = true khi technical_valid khác true.
-Mọi phiên chưa đạt đều có lý do hoặc trạng thái đang điều tra.
+No technical_valid = true when object_created is not true.
+No evidence_accepted = true when technical_valid is not true.
+Every non-compliant session has a reason or active investigation status.
 ```
 
-Truy vấn tỷ lệ không thể tự bảo đảm mẫu số đúng. Việc chuẩn hóa, đối soát và xác nhận độ đầy đủ của nguồn vẫn là điều kiện bắt buộc.
+Rate queries cannot guarantee the denominator on their own. Normalization, reconciliation, and source completeness verification remain mandatory prerequisites.
 
-## 10. Kiểm tra recording như một chuỗi bằng chứng
+## 10. Validating recordings as an evidence chain
 
-Một recording có thể đi qua các trạng thái:
+A recording may pass through these states:
 
 ```text
 SESSION_DISCOVERED
-    → RECORDING_STARTED
-    → RECORDING_FINALIZED
-    → TECHNICALLY_VALIDATED
-    → EVIDENCE_ACCEPTED
+    -> RECORDING_STARTED
+    -> RECORDING_FINALIZED
+    -> TECHNICALLY_VALIDATED
+    -> EVIDENCE_ACCEPTED
 ```
 
-Các trạng thái lỗi nên cụ thể, chẳng hạn NO_RECORDING, INCOMPLETE, UNREADABLE, IDENTITY_UNRESOLVED, RETENTION_MISMATCH hoặc VALIDATION_PENDING. Đây là tên minh họa; hệ thống thực tế cần ánh xạ về quy tắc của mình.
+Failure states should be specific, such as `NO_RECORDING`, `INCOMPLETE`, `UNREADABLE`, `IDENTITY_UNRESOLVED`, `RETENTION_MISMATCH`, or `VALIDATION_PENDING`. These are illustrative names; live systems must map to their own rule sets.
 
-### 10.1. Khả năng mở và liên kết
+### 10.1. Openability and linkage
 
-Kiểm tra có thể gồm:
+Checks may include:
 
-- Đối tượng tồn tại và có kích thước phù hợp với định dạng, không chỉ có header.
-- Manifest hoặc chỉ mục nhận diện được các segment.
-- Công cụ được hỗ trợ có thể giải mã và phát lại trong quyền hạn cho phép.
-- Metadata xác định đúng phiên, người dùng và đích.
-- Thời điểm bản ghi nhất quán với vòng đời phiên.
+- Object exists with size fitting the format, not just a header.
+- Manifest or index identifies segments.
+- Supported tools can decrypt and play back within authorized permissions.
+- Metadata correctly identifies session, user, and target.
+- Recording timestamps align with session lifecycle.
 
-Độ dài file khác 0 không đủ để kết luận recording hoàn chỉnh.
+Non-zero file length is insufficient to conclude a recording is complete.
 
-### 10.2. Tính toàn vẹn và nguồn gốc
+### 10.2. Integrity and provenance
 
-Checksum giúp phát hiện thay đổi so với một giá trị tham chiếu đã tin cậy. Nó không tự chứng minh ai đã tạo recording hoặc rằng recording ban đầu đã đầy đủ.
+A checksum helps detect alteration relative to a trusted reference value. It does not by itself prove who created the recording or that the original recording was complete.
 
-Tùy yêu cầu, cơ chế bảo vệ có thể kết hợp quyền ghi hạn chế, kho lưu trữ chống sửa theo cấu hình, chữ ký hoặc xác thực manifest, audit truy cập và quản lý khóa. Bằng chứng cần giữ liên kết đến nguồn, các lần chuyển giao và hoạt động quản trị liên quan.
+Depending on requirements, protection mechanisms may combine restricted write permissions, write-once/tamper-evident storage per configuration, manifest signatures or verification, access auditing, and key management. Evidence must maintain links to origin sources, transfers, and related administrative actions.
 
-### 10.3. Lưu giữ và truy xuất
+### 10.3. Retention and retrievability
 
-Phân biệt:
+Distinguish:
 
-- **Coverage khi phiên hoàn tất:** recording đạt yêu cầu tại thời điểm chốt.
-- **Khả năng truy xuất trong thời hạn lưu giữ:** bằng chứng còn tồn tại và mở được khi cần.
-- **Xóa đúng hạn:** recording được xử lý theo chính sách sau khi hết thời hạn, trừ yêu cầu giữ lại hợp lệ.
+- **Coverage at session completion:** recording satisfied criteria at cutoff.
+- **Retrievability within retention period:** evidence remains intact and openable when needed.
+- **Timely disposition:** recording is disposed per policy after expiration, absent valid legal holds.
 
-Không đánh giá một recording là mất trái phép chỉ vì nó đã được xóa đúng lịch sau khi hết hạn. Ngược lại, mất khóa giải mã trước khi hết hạn có thể làm bằng chứng không còn dùng được dù file vẫn tồn tại.
+Do not judge a recording as unauthorized loss merely because it was deleted on schedule after expiration. Conversely, losing decryption keys before expiration can render evidence unusable even if files remain on disk.
 
-Nên lưu kết quả đánh giá tại thời điểm chốt và theo dõi riêng tình trạng bằng chứng còn phải giữ. Cách này tránh trộn chỉ số lịch sử với trạng thái lưu trữ hiện tại.
+Store evaluation results at cutoff and separately monitor active retention status of retained evidence. This prevents mixing historical metrics with current storage status.
 
-### 10.4. Kiểm tra toàn bộ và kiểm tra lấy mẫu
+### 10.4. Full checks vs. sampled checks
 
-Không phải mọi kiểm tra đều có cùng phạm vi. Hệ thống có thể tự kiểm tra manifest, thời lượng và checksum cho toàn bộ recording, nhưng chỉ phát lại một mẫu.
+Not every check has equal scope. Systems may automatically verify manifests, durations, and checksums across all recordings, yet play back only a sample.
 
-Khi đó, không được ghi “mọi phiên đã kiểm tra playback thành công” dựa trên kết quả của mẫu. Báo cáo phải tách tiêu chí đã kiểm tra toàn bộ với kết quả lấy mẫu, kích thước mẫu và cách chọn mẫu.
+In that case, do not write "all sessions passed playback checks" based on sample results. Reports must separate full-population criteria from sampled results, sample size, and sampling method.
 
-## 11. Phân rã coverage để không che khuất rủi ro
+## 11. Decomposing coverage so risk is not obscured
 
-Một tỷ lệ chung 99% có thể che việc toàn bộ 1% thiếu recording nằm trên hệ thống nhạy cảm nhất. Nên phân rã ít nhất theo các chiều có tác dụng vận hành:
+A 99% overall rate can hide that the entire 1% missing recordings sits on the most sensitive systems. Decompose at minimum across operationally useful dimensions:
 
-| Chiều phân rã | Câu hỏi cần trả lời |
+| Dimension | Question to answer |
 |---|---|
-| Mức quan trọng của tài sản | Phiên trên hệ thống trọng yếu có được ghi đủ không? |
-| Giao thức | Một loại kết nối cụ thể có thường xuyên lỗi không? |
-| Gateway, vùng hoặc site | Có điểm thu nhận nào đang tạo khoảng trống? |
-| Nhân viên, vendor, break-glass | Nhóm truy cập nào có ngoại lệ hoặc đường đi vòng? |
-| Loại lỗi | Mất file, thiếu đoạn, không giải mã hay thiếu danh tính? |
-| Tài sản mới onboard | Có tài sản được đưa vào dùng trước khi kiểm soát hoạt động? |
+| Asset criticality | Are sessions on critical systems adequately recorded? |
+| Protocol | Is a specific connection type failing frequently? |
+| Gateway, region, or site | Is any capture point creating gaps? |
+| Staff, vendor, break-glass | Which access groups have exceptions or bypass routes? |
+| Failure type | Missing file, missing segment, decryption failure, or missing identity? |
+| Newly onboarded assets | Are assets entering service before controls operate? |
 
-Khi tổng hợp nhiều nhóm, cộng tử số và mẫu số rồi mới chia. Không lấy trung bình đơn giản các phần trăm nếu số phiên giữa nhóm khác nhau.
+When aggregating across groups, sum numerators and denominators before dividing. Do not take simple averages of percentages when session counts differ across groups.
 
-Ví dụ:
+Example:
 
 ```text
-Nhóm A: 990/1.000 = 99%
-Nhóm B: 0/10 = 0%
+Group A: 990/1,000 = 99%
+Group B: 0/10 = 0%
 
-Coverage tổng = 990/1.010 ≈ 98,02%
-Không phải (99% + 0%)/2 = 49,5%
+Overall coverage = 990/1,010 ≈ 98.02%
+Not (99% + 0%)/2 = 49.5%
 ```
 
-Tỷ lệ tổng 98,02% vẫn không làm nhóm B trở nên chấp nhận được. Cần giữ đồng thời số liệu theo nhóm và số tuyệt đối của phiên thiếu bằng chứng.
+An overall 98.02% rate still does not make Group B acceptable. Keep per-group numbers alongside absolute counts of sessions lacking evidence.
 
-Có thể thêm chỉ số có trọng số rủi ro:
+A risk-weighted metric can be added:
 
 ```text
 Risk-weighted coverage =
-    Tổng trọng số của phiên có bằng chứng đạt yêu cầu
-    / Tổng trọng số của phiên thuộc phạm vi
+    Sum of weights of sessions with compliant evidence
+    / Sum of weights of in-scope sessions
     × 100
 ```
 
-Trọng số phải có tiêu chí minh bạch và phiên bản ổn định. Chỉ số này bổ sung góc nhìn ưu tiên xử lý; không thay thế số phiên thực tế bị bỏ sót.
+Weights require transparent criteria and stable versioning. This metric adds a remediation-prioritization view; it does not replace actual counts of missed sessions.
 
-## 12. Xây dựng dashboard có thể hành động
+## 12. Building actionable dashboards
 
-Một dashboard hữu ích nên hiển thị cùng lúc:
+A useful dashboard should display simultaneously:
 
-1. Kỳ đo, thời điểm chốt và phiên bản định nghĩa.
-2. Số phiên thuộc phạm vi, số chưa phân loại và trạng thái đầy đủ của nguồn.
-3. Số recording được tạo, số hợp lệ và số bằng chứng đạt tiêu chí.
-4. Coverage theo số phiên và, nếu có, theo thời lượng.
-5. Số phiên đi vòng, ngoại lệ và phiên đang chờ hoàn tất.
-6. Phân rã theo tài sản trọng yếu, giao thức và điểm thu nhận.
-7. Lý do thiếu recording, người xử lý và tuổi của vấn đề.
+1. Measurement period, cutoff timestamp, and definition version.
+2. In-scope session count, unclassified count, and source completeness status.
+3. Created recordings, technically valid recordings, and accepted evidence counts.
+4. Coverage by session count and, where applicable, by duration.
+5. Bypass sessions, exceptions, and sessions pending finalization.
+6. Breakdown by critical assets, protocols, and capture points.
+7. Gap reasons, assignees, and issue age.
 
-Mỗi cảnh báo cần dẫn đến một hành động cụ thể. Ví dụ:
+Every alert must lead to a concrete action. Example:
 
-| Tình trạng | Hành động phù hợp |
+| Condition | Appropriate action |
 |---|---|
-| Phiên đã kết thúc nhưng chưa có recording quá thời gian chờ | Kiểm tra recorder, hàng đợi, upload và kho lưu trữ |
-| Có phiên đích nhưng không có sự kiện gateway | Xác minh liên kết; điều tra khả năng truy cập trực tiếp |
-| Nhiều recording cùng gateway không mở được | Kiểm tra phiên bản định dạng, khóa và hạ tầng phát lại |
-| Coverage giảm cùng lúc log nguồn ngừng cập nhật | Đánh dấu dữ liệu chưa đầy đủ và xử lý nguồn quan sát |
-| Ngoại lệ hết hạn còn tiếp tục phát sinh phiên | Yêu cầu chủ sở hữu xử lý theo quy trình ngoại lệ |
+| Session ended without recording past wait window | Check recorder, queues, uploads, and storage |
+| Target session exists without gateway event | Verify correlation; investigate potential direct access |
+| Multiple recordings from same gateway fail to open | Check format versions, keys, and playback infrastructure |
+| Coverage drops while source logs stop updating | Flag incomplete data and troubleshoot observation source |
+| Expired exception continues generating sessions | Require owner handling via exception process |
 
-Ngưỡng và thời gian phản ứng cần phù hợp mức rủi ro. Một phiên quản trị trọng yếu bị mất ghi có thể cần xử lý ngay dù tỷ lệ toàn tháng vẫn cao. Không có một ngưỡng phần trăm chung phù hợp cho mọi tổ chức.
+Thresholds and response times must match risk levels. One critical administrative session missing recording may require immediate action even if the monthly percentage stays high. No single percentage threshold suits every organization.
 
-## 13. Ví dụ vận hành: giảm coverage tại một gateway
+## 13. Operational scenario: coverage drop at a gateway
 
-Một đội PAM quan sát tỷ lệ recording hợp lệ giảm từ 99,6% xuống 94% ở nhóm SSH. Đội vận hành không bắt đầu bằng việc tăng ngưỡng cảnh báo.
+A PAM team observes valid recording rate dropping from 99.6% to 94% for SSH. Operations does not start by raising the alert threshold.
 
-Quá trình xử lý có thể diễn ra như sau:
+Handling may proceed as follows:
 
-**Bước 1 — Xác nhận phạm vi ảnh hưởng.** Đối chiếu số phiên với log đích, xác nhận nguồn không bị thiếu. Phân nhóm cho thấy lỗi tập trung tại gateway ở một site.
+**Step 1 — Confirm impact scope.** Reconcile session counts against target logs, confirming no missing source. Breakdown shows failures concentrated at one site's gateway.
 
-**Bước 2 — Phân loại bằng chứng.** Phần lớn phiên có đối tượng recording nhưng thiếu segment cuối. Các phiên đó không được đánh dấu hợp lệ chỉ vì đã có file.
+**Step 2 — Classify evidence.** Most affected sessions have recording objects but lack final segments. Those sessions are not marked valid merely because files exist.
 
-**Bước 3 — Kiểm tra chuỗi thu nhận.** Đội phát hiện hàng đợi upload tồn đọng sau sự cố kết nối đến kho lưu trữ. Cần phân biệt segment vẫn còn phục hồi được với dữ liệu chưa từng được ghi.
+**Step 3 — Inspect capture chain.** The team discovers an upload queue backlog following a storage connectivity disruption. Separate recoverable segments from data never recorded.
 
-**Bước 4 — Kiểm soát truy cập tiếp diễn.** Theo chính sách đã phê duyệt, đội có thể chuyển phiên mới sang gateway khỏe, hạn chế nhóm truy cập hoặc áp dụng quy trình khẩn cấp. Quyết định chặn hay cho phép truy cập khi recording lỗi phải cân bằng với yêu cầu sẵn sàng và thẩm quyền nghiệp vụ.
+**Step 4 — Control ongoing access.** Under approved policy, the team may route new sessions to a healthy gateway, restrict access groups, or invoke emergency procedures. Deciding whether to block or allow access when recording fails must balance availability requirements and business authority.
 
-**Bước 5 — Phục hồi và kiểm tra.** Với segment còn tồn tại, hoàn tất upload rồi kiểm tra lại theo cùng tiêu chí. Dữ liệu đã mất không thể được “bổ sung” bằng việc sửa trạng thái thành thành công.
+**Step 5 — Recover and verify.** For surviving segments, finish uploads and re-run the same validation criteria. Lost data cannot be "patched" by editing status to success.
 
-**Bước 6 — Cập nhật báo cáo có dấu vết.** Phiên phục hồi sau thời điểm chốt được ghi nhận trong bản điều chỉnh. Lưu số liệu trước, sau và lý do thay đổi.
+**Step 6 — Update reports with audit trail.** Sessions recovered after cutoff are recorded in a revised report. Retain before, after, and change rationale.
 
-**Bước 7 — Ngăn tái diễn.** Bổ sung cảnh báo độ sâu hàng đợi, dung lượng đệm và thời gian hoàn tất; thử lại đường chuyển tải và khả năng vận hành khi kho lưu trữ không sẵn sàng.
+**Step 7 — Prevent recurrence.** Add alerts on queue depth, buffer capacity, and finalization latency; test transfer paths and behavior when storage is unavailable.
 
-Coverage trong trường hợp này giúp phát hiện và định lượng vấn đề. Chỉ số không thay thế việc điều tra nguyên nhân hoặc quy trình xử lý sự cố.
+Coverage in this case helped detect and quantify the issue. The metric does not replace root-cause investigation or incident response procedures.
 
-## 14. Bảo vệ thông tin trong chính recording
+## 14. Protecting information inside recordings themselves
 
-Recording có thể chứa bí mật, dữ liệu cá nhân, thông tin khách hàng hoặc nội dung nghiệp vụ nhạy cảm. Tăng coverage đồng thời làm tăng khối lượng dữ liệu cần bảo vệ.
+Recordings can contain secrets, personal data, customer records, or sensitive business content. Increasing coverage simultaneously increases the volume of sensitive data requiring protection.
 
-Các biện pháp phù hợp có thể gồm:
+Suitable safeguards may include:
 
-- Chỉ người có nhiệm vụ điều tra hoặc kiểm toán mới được truy cập.
-- Tách quyền quản trị hệ thống ghi với quyền xem nội dung khi kiến trúc cho phép.
-- Ghi audit việc tìm kiếm, phát lại và xuất bản ghi.
-- Bảo vệ dữ liệu khi truyền, khi lưu và bảo vệ khóa giải mã.
-- Đặt thời hạn lưu giữ gắn với yêu cầu cụ thể.
-- Thông báo việc giám sát và áp dụng quy trình truy cập theo chính sách của tổ chức.
-- Dùng cơ chế che nội dung nhạy cảm phù hợp, đồng thời công bố giới hạn quan sát.
+- Restricting access strictly to personnel with investigation or audit duties.
+- Separating recording-system administration from content-viewing privileges where architecture permits.
+- Auditing searches, playbacks, and exports of recordings.
+- Protecting data in transit, at rest, and protecting decryption keys.
+- Setting retention limits tied to specific requirements.
+- Providing monitoring notices and applying access workflows per organizational policy.
+- Applying appropriate sensitive-content masking while disclosing observation limits.
 
-Nếu chính sách yêu cầu che một phần nội dung, định nghĩa “recording đầy đủ” phải nói rõ phần quan sát được chấp nhận. Không coi phần đã che hợp lệ là lỗi kỹ thuật; cũng không khẳng định nhìn thấy đầy đủ mọi thao tác nếu dữ liệu đã bị che.
+If policy requires masking certain content, the definition of "complete recording" must state the acceptable observable portion. Do not treat compliant masking as a technical failure, nor claim full visibility into every action if data was masked.
 
-Khi thử nghiệm, dùng tài khoản và dữ liệu thử. Không đưa credential thật vào recording mẫu hoặc báo cáo minh họa.
+During testing, use test accounts and test data. Never place real credentials into sample recordings or illustrative reports.
 
-## 15. Những cách đọc sai thường gặp
+## 15. Common misinterpretations
 
-| Cách đọc sai | Vì sao sai | Cách đọc phù hợp |
+| Misinterpretation | Why wrong | Proper interpretation |
 |---|---|---|
-| “PAM bật recording nên coverage là 100%” | Cấu hình chưa chứng minh kết quả từng phiên | Đối soát phiên thực tế với recording |
-| “Có file là có bằng chứng” | File có thể hỏng, thiếu đoạn hoặc mất liên kết danh tính | Công bố tiêu chí kỹ thuật và tiêu chí bằng chứng |
-| “Ngoại lệ đã duyệt thì tính như được ghi” | Ngoại lệ là chấp nhận rủi ro, không tạo recording | Hiển thị ngoại lệ và ảnh hưởng riêng |
-| “Không thấy session event nghĩa là không có phiên” | Nguồn quan sát có thể bị mất | Theo dõi sức khỏe nguồn và đối soát độc lập |
-| “Coverage 99% là mọi hệ thống đều ổn” | Lỗi có thể tập trung ở tài sản quan trọng | Phân rã theo rủi ro và xem số tuyệt đối |
-| “Ghi đầy đủ nghĩa là phát hiện được mọi hành vi xấu” | Khả năng quan sát và phân tích có giới hạn | Kết hợp kiểm soát quyền, cảnh báo và điều tra |
-| “Recording đến muộn làm kỳ trước tự động đúng” | Mất dấu vết điều chỉnh và độ trễ điều tra | Giữ phiên bản báo cáo và đo độ trễ hoàn tất |
-| “Checksum đúng nghĩa là dữ liệu chắc chắn nguyên gốc và đầy đủ” | Checksum chỉ so với giá trị tham chiếu | Kiểm tra nguồn gốc, quyền ghi và chuỗi bằng chứng |
+| "PAM has recording enabled so coverage is 100%" | Configuration does not prove per-session outcomes | Reconcile actual sessions against recordings |
+| "A file exists so evidence exists" | File may be corrupted, missing segments, or missing identity links | Publish technical criteria and evidence criteria |
+| "Approved exceptions count as recorded" | Exceptions accept risk, they do not generate recordings | Display exceptions and impact separately |
+| "No session events means zero sessions" | Observation sources may be down | Monitor source health and reconcile independently |
+| "99% coverage means every system is fine" | Failures may concentrate on critical assets | Slice by risk and examine absolute counts |
+| "Complete recording means all bad behavior is caught" | Observability and analysis have limits | Combine privilege controls, alerting, and investigations |
+| "Late recordings automatically fix the prior period" | Loses adjustment trail and investigation delay visibility | Version reports and measure finalization latency |
+| "Valid checksum means data is guaranteed authentic and complete" | Checksum only compares against a reference value | Verify provenance, write permissions, and chain of custody |
 
-## 16. Bài thực hành tự kiểm tra
+## 16. Self-check practice exercise
 
-Một kỳ có 200 phiên thuộc phạm vi ghi. Đội vận hành xác định:
+A period has 200 sessions within recording scope. Operations determines:
 
-- 170 phiên có recording hoàn chỉnh và đạt tiêu chí bằng chứng.
-- 10 phiên có recording hợp lệ về kỹ thuật nhưng thiếu liên kết người dùng thực.
-- 8 phiên có recording nhưng thiếu đoạn hoạt động.
-- 7 phiên đi qua PAM nhưng không tạo recording.
-- 5 phiên truy cập trực tiếp thuộc phạm vi bắt buộc ghi.
+- 170 sessions have complete recordings meeting evidence criteria.
+- 10 sessions have technically valid recordings lacking real-user attribution.
+- 8 sessions have recordings missing active segments.
+- 7 sessions passed through PAM without producing recordings.
+- 5 sessions were direct accesses within mandatory recording scope.
 
-Theo định nghĩa phân lớp trong bài:
+Under the layered definitions in this lesson:
 
 ```text
 Object coverage = (170 + 10 + 8) / 200 = 94%
@@ -544,22 +544,22 @@ Validated recording coverage = (170 + 10) / 200 = 90%
 Accepted evidence coverage = 170 / 200 = 85%
 ```
 
-Ở ví dụ này, tiêu chí kỹ thuật kiểm tra khả năng mở và sự hoàn chỉnh của recording; liên kết danh tính thuộc tiêu chí chấp nhận bằng chứng. Nếu tổ chức đưa liên kết danh tính vào tiêu chí kỹ thuật, phải điều chỉnh cách phân lớp và giải thích rõ, không thay đổi mẫu số tùy ý.
+In this example, technical criteria check openability and completeness of recordings; identity attribution belongs to evidence acceptance criteria. If an organization places identity attribution inside technical criteria, adjust the layering and explain clearly rather than altering the denominator arbitrarily.
 
-Giả sử 5 phiên truy cập trực tiếp là break-glass được phê duyệt. Accepted evidence coverage trên phạm vi gốc vẫn là 85%. Có thể công bố thêm 170/195, khoảng 87,18%, cho nhóm không có ngoại lệ, nhưng phải giữ con số 5 phiên thiếu recording và 85% để phản ánh phạm vi gốc.
+Suppose the 5 direct accesses were approved break-glass sessions. Accepted evidence coverage on baseline scope remains 85%. You may also publish 170/195, about 87.18%, for the non-exception group, while retaining the 5 unrecorded sessions and 85% to reflect baseline scope.
 
-Các câu hỏi nên tự trả lời khi triển khai:
+Questions to answer during implementation:
 
-1. Nguồn nào phát hiện được một phiên không đi qua PAM?
-2. Một phiên có nhiều segment được chống trùng ra sao?
-3. Phiên đang chạy tại thời điểm chốt được trình bày thế nào?
-4. Hệ thống có phân biệt bản ghi đến muộn với dữ liệu đã mất không?
-5. Có thể truy từ một ô trên dashboard đến danh sách phiên và lý do chưa đạt không?
-6. Ai chịu trách nhiệm sửa khoảng trống trên tài sản trọng yếu?
-7. Định nghĩa chỉ số có giải thích phần không quan sát được do kỹ thuật hoặc che dữ liệu không?
+1. Which source detects a session bypassing PAM?
+2. How is a session with multiple segments deduplicated?
+3. How are in-flight sessions at cutoff presented?
+4. Does the system distinguish late-arriving records from lost data?
+5. Can someone drill from a dashboard tile to the session list and failure reasons?
+6. Who owns closing gaps on critical assets?
+7. Does the metric definition explain unobservable portions caused by technical limits or data masking?
 
-## 17. Ghi nhớ khi áp dụng
+## 17. Key points when applying
 
-Session recording coverage chỉ có ý nghĩa khi cả tử số lẫn mẫu số đều kiểm chứng được. Tập phiên cần ghi phải phản ánh phạm vi chính sách và đường truy cập thực tế; recording phải được đánh giá theo tiêu chí rõ ràng.
+Session recording coverage is meaningful only when both numerator and denominator are verifiable. The set of sessions needing recording must reflect policy scope and actual access routes; recordings must be evaluated against explicit criteria.
 
-Khi vận hành PAM, hãy kết hợp tỷ lệ bao phủ với số phiên thiếu bằng chứng, mức quan trọng của tài sản, độ đầy đủ của nguồn và độ trễ hoàn tất. Cách đọc đó biến một con số phần trăm thành thông tin để sửa kiểm soát, bảo vệ quyền truy cập và chuẩn bị bằng chứng khi cần điều tra.
+When operating PAM, combine coverage percentages with counts of sessions lacking evidence, asset criticality, source completeness, and finalization latency. Reading metrics that way turns a percentage into actionable data to fix controls, protect access, and prepare evidence for investigations.

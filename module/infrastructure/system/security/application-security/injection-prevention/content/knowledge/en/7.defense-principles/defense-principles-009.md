@@ -1,49 +1,49 @@
-# Không dựa obfuscation: phòng chống injection bằng cơ chế an toàn, không bằng che giấu
+# Do Not Rely on Obfuscation: Prevent Injection with Secure Mechanisms, Not Concealment
 
-> **Chương:** Nguyên tắc phòng thủ  
+> **Chapter:** Defense Principles  
 > **Module:** `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION`  
-> **Đề bài:** Không dựa obfuscation – giải thích vì sao thay đổi hình thức biểu diễn, che giấu mã hoặc tên API không phải lớp phòng chống injection đáng tin cậy; hướng dẫn cách thiết kế và kiểm thử những cơ chế phòng vệ có thể xác minh.
+> **Topic:** Do not rely on obfuscation – explain why changing representation, hiding code, or obscuring API names is not a reliable injection defense; guide how to design and test verifiable defensive controls.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau khi học xong, bạn có thể:
+After completing this lesson, you will be able to:
 
-1. Phân biệt **obfuscation**, **encoding**, **encryption**, **canonicalization**, **validation** và **phòng vệ injection tại điểm tiêu thụ**.
-2. Nhận diện giả định sai khi dùng URL khó đoán, JavaScript đã minify, đổi tên field, Base64 hoặc bộ lọc từ khóa để thay cho biện pháp bảo mật.
-3. Giải thích vì sao dữ liệu có thể bị kiểm tra dưới một biểu diễn nhưng được bộ thông dịch xử lý theo biểu diễn khác.
-4. Thiết kế truy vấn SQL/NoSQL, lệnh hệ điều hành, XPath, template, HTML và AI tool theo nguyên tắc **dữ liệu không được trở thành chỉ thị điều khiển**.
-5. Xây dựng các bất biến bảo mật, lớp phòng vệ bổ sung và test để chứng minh ứng dụng không phụ thuộc vào việc đối phương thiếu thông tin.
+1. Distinguish **obfuscation**, **encoding**, **encryption**, **canonicalization**, **validation**, and **injection defense at the point of consumption**.
+2. Recognize faulty assumptions when using hard-to-guess URLs, minified JavaScript, renamed fields, Base64, or keyword filters in place of security controls.
+3. Explain why data can be inspected under one representation yet processed by an interpreter under a different representation.
+4. Design SQL/NoSQL queries, OS commands, XPath, templates, HTML, and AI tools according to the principle that **data must not become control directives**.
+5. Establish security invariants, supplementary defense layers, and tests proving the application does not depend on an adversary lacking information.
 
-## 1. Obfuscation là gì?
+## 1. What is obfuscation?
 
-**Obfuscation** là làm cho mã, cấu trúc hoặc nội dung khó đọc, khó nhận biết hoặc khó phân tích hơn mà vẫn giữ chức năng mong muốn. Một số ví dụ:
+**Obfuscation** is making code, structure, or content harder to read, recognize, or analyze while preserving intended functionality. Examples include:
 
-- **Minify hoặc obfuscate JavaScript:** đổi tên biến thành `a`, `b`, rút gọn source hoặc làm phức tạp control flow.
-- **Che giấu tên tài nguyên:** đặt route dài khó đoán, đổi tên field hoặc không hiển thị chức năng quản trị trong giao diện.
-- **Thay biểu diễn dữ liệu:** dùng Base64, percent-encoding, Unicode escape, HTML entities hoặc cách ghép chuỗi khác nhau.
-- **Làm rối câu chữ:** viết cùng nội dung theo cách gián tiếp, chia nhỏ hoặc dùng từ thay thế.
+- **Minifying or obfuscating JavaScript:** renaming variables to `a`, `b`, shrinking source, or complicating control flow.
+- **Hiding resource names:** setting long hard-to-guess routes, renaming fields, or omitting admin features from the UI.
+- **Changing data representation:** using Base64, percent-encoding, Unicode escapes, HTML entities, or alternative string concatenation.
+- **Obscuring phrasing:** writing the same content indirectly, splitting it up, or substituting words.
 
-Những thao tác này có thể phục vụ một mục đích chính đáng: giảm kích thước bundle, bảo vệ một phần tài sản trí tuệ, truyền byte qua giao thức chỉ hỗ trợ text hoặc tăng chi phí phân tích. Chúng **không chứng minh** ứng dụng đã phân biệt dữ liệu với truy vấn, lệnh hay cú pháp thực thi.
+These techniques can serve legitimate purposes: reducing bundle size, providing modest intellectual property protection, transporting bytes over text-only protocols, or raising analysis effort. They **do not prove** the application separates data from queries, commands, or execution syntax.
 
-Một API có thể bị gọi trực tiếp mà không đi qua JavaScript của website. Người gửi request có thể tự chọn giá trị của path, query, body, header, cookie hay file upload. Vì vậy, **server không thể dựa vào việc người dùng chưa biết tên field hoặc chưa nhìn thấy nút bấm**.
+An API can be called directly without going through the website's JavaScript. The sender of a request can arbitrarily choose values for paths, queries, bodies, headers, cookies, or file uploads. Therefore, **the server cannot rely on users not knowing field names or not seeing a button**.
 
-### Hai nghĩa cần tách biệt
+### Two meanings to keep separate
 
-| Tình huống | Bản chất | Điều cần nhớ |
+| Situation | Underlying nature | Key takeaway |
 |---|---|---|
-| Nhà phát triển làm rối mã frontend | Làm mã khó đọc hơn | Không cấp quyền hoặc kiểm tra input ở server. |
-| Nhà phát triển đổi tên endpoint | Giảm khả năng khám phá ngẫu nhiên | Endpoint vẫn cần xác thực và phân quyền. |
-| Client gửi giá trị Base64 | Thay hình thức mang dữ liệu | Sau khi giải mã, giá trị vẫn không tin cậy. |
-| Đối phương thay cách encode payload | Có thể khiến các tầng diễn giải khác nhau | Cần một hợp đồng parse/decode thống nhất. |
-| Ứng dụng dùng HTTPS | Mã hóa đường truyền theo TLS | Không xác nhận nội dung client là hợp lệ hoặc được phép. |
+| Developers obfuscate frontend code | Makes code harder to read | Does not grant authorization or validate input on the server. |
+| Developers rename endpoints | Reduces accidental discovery | Endpoints still require authentication and authorization. |
+| Client sends Base64 values | Changes transport representation | Once decoded, the value remains untrusted. |
+| Adversary changes payload encoding | Can cause layers to interpret differently | Requires a unified parse/decode contract. |
+| Application uses HTTPS | Encrypts transport via TLS | Does not verify client content is valid or authorized. |
 
-**Encryption khác obfuscation.** Mã hóa bằng thuật toán mật mã và khóa được bảo vệ có thể tạo tính bí mật cho dữ liệu. Base64 hoặc đổi tên biến không có thuộc tính đó. Tuy nhiên, dữ liệu đã được TLS giải mã để đưa vào SQL hoặc shell vẫn phải qua những cơ chế chống injection riêng.
+**Encryption differs from obfuscation.** Encrypting with cryptographic algorithms and protected keys can provide data confidentiality. Base64 or renaming variables lacks that property. Even so, data decrypted from TLS and passed into SQL or a shell still requires dedicated anti-injection controls.
 
-## 2. Tại sao không thể lấy che giấu làm ranh giới bảo mật?
+## 2. Why cannot concealment serve as a security boundary?
 
-Một cơ chế phòng vệ mạnh cần giữ được tính chất của nó dù đối phương biết quy tắc hoạt động. Đây là cách áp dụng nguyên tắc không phụ thuộc vào **security through obscurity** trong thiết kế hệ thống.
+A strong defense mechanism must hold its properties even when an adversary knows the rules of operation. This applies the principle of not depending on **security through obscurity** in system design.
 
-Ví dụ, giả sử chỉ nhân viên quản trị được phê duyệt đơn hàng. API hiện có đường dẫn:
+For example, suppose only administrative staff may approve orders. The API currently exposes the path:
 
 ```http
 POST /api/ops/approve-9fb29a7 HTTP/1.1
@@ -52,40 +52,40 @@ Content-Type: application/json
 {"orderId":"o-102","approved":true}
 ```
 
-Nếu endpoint chỉ kiểm tra người gọi đã đăng nhập, một tài khoản bình thường biết được URL có thể thử gửi request trực tiếp. Tên route khó đoán **không xác định được ai có quyền duyệt đơn hàng**. Quyết định phải thực hiện phía server: xác minh danh tính, quyền phê duyệt, phạm vi cửa hàng/tài khoản và trạng thái đơn có thể chuyển đổi.
+If the endpoint only checks whether the caller is logged in, an ordinary user who learns the URL can send the request directly. An unguessable route name **does not determine who is authorized to approve orders**. Decisions must happen server-side: verifying identity, approval permissions, store/account scope, and valid order state transitions.
 
-Có những hệ thống chủ động dùng **capability token** ngẫu nhiên, entropy cao, gắn với quyền giới hạn (chẳng hạn liên kết chia sẻ có thời hạn). Trong mô hình đó, tính khó đoán là thuộc tính được thiết kế của token, kết hợp với scope, thời hạn, thu hồi và kiểm soát rò rỉ. Nó khác với việc tùy tiện giấu một URL hay tên biến rồi coi như authorization.
+Some systems intentionally use high-entropy random **capability tokens** bound to limited permissions (such as time-limited sharing links). In that model, unpredictability is a designed property of the token combined with scope, expiration, revocation, and leakage controls. That differs from arbitrarily hiding a URL or variable name and treating it as authorization.
 
-Tương tự, ẩn stack trace hay hạn chế tiết lộ cấu trúc hệ thống có ích để giảm rò rỉ thông tin, nhưng những biện pháp đó **không sửa** một câu SQL đang ghép chuỗi từ input.
+Similarly, hiding stack traces or limiting system-structure disclosure helps reduce information leakage, yet those measures **do not fix** an SQL statement concatenating strings from input.
 
-## 3. Mối liên hệ giữa obfuscation, canonicalization và injection
+## 3. Relationship between obfuscation, canonicalization, and injection
 
-**Injection** xảy ra khi dữ liệu không tin cậy bị bộ thông dịch hiểu thành cấu trúc điều khiển. Điểm nguy hiểm nằm ở **cách ứng dụng sử dụng giá trị**, không phải mức độ khó đọc của giá trị lúc ban đầu.
+**Injection** happens when untrusted data is understood by an interpreter as control structure. The danger lies in **how the application uses the value**, not how hard the value initially was to read.
 
 ```mermaid
 flowchart TD
-    A["Dữ liệu client / nguồn ngoài"] --> B["Encoding hoặc làm rối biểu diễn"]
+    A["Client data / external source"] --> B["Encoding or representation obfuscation"]
     B --> C["Framework / parser / decoder"]
-    C --> D["Giá trị ứng dụng thực sự sử dụng"]
-    D --> E{"Đích tiêu thụ"}
-    E --> F["Ghép SQL / shell / XPath / template: nguy cơ injection"]
-    E --> G["Dùng tham số, biến, text node, API an toàn: giữ vai trò dữ liệu"]
+    C --> D["Value the application actually uses"]
+    D --> E{"Consumption target"}
+    E --> F["Concatenated SQL / shell / XPath / template: injection risk"]
+    E --> G["Parameters, variables, text nodes, safe APIs: stays in data role"]
 ```
 
-Nếu middleware kiểm tra raw URL còn code ứng dụng sử dụng URL đã được percent-decode, **kiểm tra và sử dụng có thể diễn ra trên hai giá trị khác nhau**.
+If middleware checks the raw URL while application code uses the percent-decoded URL, **inspection and consumption can occur on two different values**.
 
-Ví dụ về một tên hợp lệ:
+Example of a valid name:
 
 ```text
-Trong URL thô:     name=O%27Neil
-Sau URL parsing:   name = O'Neil
+In raw URL:         name=O%27Neil
+After URL parsing:  name = O'Neil
 ```
 
-Nếu hệ thống dựa vào việc raw URL không chứa dấu nháy, nó bỏ qua việc sau parse giá trị có dấu nháy. Cách xử lý đúng không phải cấm tên `O'Neil`; cần truyền nó vào SQL dưới dạng **tham số giá trị**.
+If the system relied on the raw URL containing no single quotes, it missed that after parsing the value has a quote. The right approach is not banning the name `O'Neil`; it is passing it into SQL as a **value parameter**.
 
-### 3.1. Encoding không biến dữ liệu thành an toàn
+### 3.1. Encoding does not make data safe
 
-Base64 là một định dạng biểu diễn byte, không phải bộ lọc bảo mật:
+Base64 is a byte representation format, not a security filter:
 
 ```js
 const encoded = "TydOZWls";
@@ -94,63 +94,63 @@ const name = Buffer.from(encoded, "base64").toString("utf8");
 console.log(name); // O'Neil
 ```
 
-Nếu backend giải mã chuỗi này rồi nối `name` vào lệnh SQL, rủi ro vẫn tồn tại. Dù thay Base64 bằng percent-encoding, JSON escape hay HTML entities, bản chất tương tự: sau bước decode, dữ liệu vẫn có thể được dùng không an toàn.
+If the backend decodes this string and concatenates `name` into an SQL command, the risk remains. Whether Base64 is replaced with percent-encoding, JSON escapes, or HTML entities, the essence is identical: after decoding, the data can still be used unsafely.
 
-### 3.2. Không decode lặp ngoài hợp đồng
+### 3.2. Do not decode repeatedly outside the contract
 
-Giả sử một chuỗi đi qua hai lớp xử lý:
+Suppose a string traverses two processing layers:
 
 ```text
 %252e%252e%252f  --decode 1-->  %2e%2e%2f
 %2e%2e%2f       --decode 2-->  ../
 ```
 
-Nếu tầng kiểm tra path chỉ nhìn sau lần decode thứ nhất, còn tầng truy cập tệp giải mã lần nữa, hai tầng đang hiểu khác nhau về đường dẫn. Đây là một dạng **canonicalization mismatch**.
+If the path-checking layer inspects only after the first decode while the file-access layer decodes a second time, the two layers disagree on the path. This is a form of **canonicalization mismatch**.
 
-Phòng vệ gồm: xác định tầng nào chịu trách nhiệm percent-decoding, không decode lặp ngoài yêu cầu giao thức, validate trên dạng thật sự được dùng và ràng buộc tài nguyên bằng API path/phân quyền. Không nên decode đệ quy mọi chuỗi “cho đến khi hết thay đổi”, vì điều đó có thể tự biến dữ liệu hợp lệ thành cú pháp mới.
+Defenses include: specifying which layer handles percent-decoding, never decoding repeatedly beyond protocol requirements, validating the form actually used, and binding resources via path APIs and authorization. Never recursively decode every string "until unchanged", as that can turn valid data into new syntax.
 
-### 3.3. Không tự ý xóa ký tự “nguy hiểm”
+### 3.3. Do not arbitrarily delete "dangerous" characters
 
-Các ký tự như `'`, `"`, `;`, `<`, `>` và dấu gạch chéo thường là **dữ liệu hợp lệ** trong tên người, bài viết, địa chỉ, văn bản kỹ thuật hoặc mã sản phẩm.
+Characters like `'`, `"`, `;`, `<`, `>`, and slashes are frequently **valid data** in personal names, articles, addresses, technical prose, or product codes.
 
-Cách làm kiểu `replaceAll("'", "")` có thể làm mất dữ liệu nhưng không bảo đảm an toàn ở SQL, HTML, shell, XPath hay template. Một bộ “sanitize mọi input” rất khó đúng vì **mỗi bộ thông dịch có ngôn ngữ và ngữ cảnh riêng**.
+Approaches like `replaceAll("'", "")` can cause data loss without guaranteeing safety in SQL, HTML, shells, XPath, or templates. A single "sanitize all inputs" helper is very hard to get right because **each interpreter has its own language and context**.
 
-## 4. Vì sao blacklist từ khóa không giải quyết injection?
+## 4. Why do keyword blacklists fail to solve injection?
 
-Mẫu code sau có vẻ đang phát hiện SQL nguy hiểm:
+The code snippet below appears to detect dangerous SQL:
 
 ```ts
-// Không phải biện pháp phòng ngừa SQL injection tin cậy.
+// Not a reliable SQL injection prevention measure.
 function accepted(value: string): boolean {
   return !/(select|union|drop|insert)/i.test(value);
 }
 ```
 
-Nó có hai hạn chế quan trọng:
+It has two major limitations:
 
-- **False positive:** tên sản phẩm “Select Edition” bị từ chối dù đó là nội dung văn bản hợp lệ.
-- **Không chứng minh tính an toàn:** SQL có nhiều cấu trúc cú pháp, biểu diễn và cách xử lý ở các tầng. Dù danh sách từ khóa dài thêm, việc nối input vào query vẫn tạo ranh giới dữ liệu/cú pháp yếu.
+- **False positives:** the product name "Select Edition" is rejected even though it is legitimate text content.
+- **No proof of safety:** SQL has many syntactic constructs, representations, and handling behaviors across layers. Even if the keyword list grows, concatenating input into queries leaves a weak data/syntax boundary.
 
-Với HTML, chỉ chặn chuỗi `<script>` cũng không chứng minh một giá trị an toàn trong HTML attribute, URL hay DOM sink. Với shell, chỉ xóa dấu chấm phẩy không giải quyết toàn bộ ngữ nghĩa expansion và argument. Với prompt injection, chỉ lọc một cụm từ chỉ dẫn dễ bỏ sót các cách diễn đạt khác.
+For HTML, blocking `<script>` alone does not prove a value is safe in HTML attributes, URLs, or DOM sinks. For shells, stripping semicolons alone does not address all expansion and argument semantics. For prompt injection, filtering one instruction phrase easily misses alternative phrasings.
 
-**Hướng tiếp cận đúng:** xác định **cấu trúc đầu vào hợp lệ**, sau đó đảm bảo input chỉ đi vào **vị trí dữ liệu** bằng API phù hợp với nơi tiêu thụ. Blacklist/WAF có thể là lớp phát hiện bổ sung, không nên là hàng rào duy nhất.
+**The right approach:** define **valid input structure**, then ensure input enters only **data positions** via APIs tailored to the consumer. Blacklists/WAFs can serve as a supplementary detection layer, never the sole barrier.
 
-## 5. SQL injection: cấu trúc truy vấn không được phụ thuộc giá trị input
+## 5. SQL injection: query structure must not depend on input values
 
-### 5.1. Mẫu nguy hiểm
+### 5.1. Dangerous pattern
 
 ```ts
 const name = req.body.name;
 
-// SQL bị ghép từ input; obfuscate nguồn hay encode tên không sửa lỗi.
+// SQL built by concatenating input; obfuscating source or encoding name does not fix the bug.
 const sql =
   "SELECT id FROM customers WHERE display_name = '" + name + "'";
 const result = await db.query(sql);
 ```
 
-Ngay cả khi `req.body.name` đã qua schema kiểm tra kiểu string hoặc độ dài, câu SQL trên vẫn ghép dữ liệu vào cú pháp.
+Even if `req.body.name` passed a schema checking string type or length, this SQL still concatenates data into syntax.
 
-### 5.2. Mẫu an toàn hơn
+### 5.2. Safer pattern
 
 ```ts
 const name = validatedBody.name;
@@ -161,13 +161,13 @@ const result = await db.query(
 );
 ```
 
-Ví dụ dùng PostgreSQL, `$1` là placeholder cho **giá trị**. Ký tự nháy hay từ khóa trong `name` vẫn chỉ là dữ liệu. Cấu trúc câu SQL do developer quyết định.
+Using PostgreSQL, `$1` is a placeholder for a **value**. Quotes or keywords in `name` remain solely data. Query structure is determined by the developer.
 
-**Bất biến bảo mật:** thay đổi giá trị `name` không làm thay đổi cấu trúc SQL được gửi đi để thực thi.
+**Security invariant:** changing the value of `name` does not alter the SQL structure sent for execution.
 
-### 5.3. Khi người dùng chọn tên cột hoặc hướng sắp xếp
+### 5.3. When users choose a column name or sort direction
 
-Một số thành phần SQL như tên cột, tên bảng, hướng `ORDER BY` không được bind như giá trị bằng placeholder trong nhiều driver. Không nối trực tiếp `req.query.sort`; hãy chọn giữa các biểu thức **cố định**:
+Some SQL elements like column names, table names, and `ORDER BY` directions cannot be bound as values via placeholders in many drivers. Never concatenate `req.query.sort` directly; select among **fixed** expressions:
 
 ```ts
 const ORDER_BY = {
@@ -184,7 +184,7 @@ function parseSort(value: unknown): SortOption {
   throw new Error("Unsupported sort");
 }
 
-// Hai câu SQL đều do ứng dụng xác định hoàn toàn.
+// Both SQL statements are fully determined by the application.
 const sort = parseSort(req.query.sort ?? "newest");
 const sql = sort === "newest"
   ? "SELECT id FROM orders WHERE account_id = $1 ORDER BY created_at DESC LIMIT $2"
@@ -193,20 +193,20 @@ const sql = sort === "newest"
 const rows = await db.query(sql, [auth.accountId, 20]);
 ```
 
-`auth.accountId` phải đến từ ngữ cảnh xác thực đã được kiểm chứng; backend còn cần xác minh quyền trên tài khoản/tài nguyên. Việc giấu tên cột hoặc gửi `sort` bằng Base64 không thay thế quy tắc allowlist này.
+`auth.accountId` must come from a verified authentication context; the backend must also verify permissions on the account/resource. Hiding column names or sending `sort` in Base64 does not replace this allowlist rule.
 
-## 6. NoSQL: không để client tự chọn hình dạng query
+## 6. NoSQL: do not let clients pick query shape
 
-Một API có thể mắc lỗi injection dù không sử dụng SQL:
+An API can suffer injection even without using SQL:
 
 ```js
-// Không an toàn: client kiểm soát trực tiếp cấu trúc filter.
+// Unsafe: client directly controls filter structure.
 const user = await users.findOne(req.body.filter);
 ```
 
-Nếu database hiểu các object chứa toán tử truy vấn, người gửi có thể đưa cấu trúc không mong muốn vào bộ lọc. Việc đổi tên field `filter` hoặc mã hóa JSON không ngăn việc parser/backend cuối cùng sử dụng object đó làm query.
+If the database interprets objects containing query operators, senders can introduce unintended structures into the filter. Renaming the `filter` field or encoding JSON does not stop the downstream parser/backend from using that object as a query.
 
-Hãy kiểm tra **schema field và kiểu dữ liệu** rồi dựng query bằng cấu trúc do server xác định:
+Validate **field schemas and data types**, then build queries using server-determined structures:
 
 ```ts
 import { z } from "zod";
@@ -219,28 +219,28 @@ const { email } = bodySchema.parse(req.body);
 const user = await users.findOne({ email });
 ```
 
-Trong ví dụ, `email` chỉ là string; không chấp nhận object hoặc operator tùy ý. Đây là một ví dụ schema đơn giản, chưa thay thế logic xác thực email hoặc quyền truy cập vào thông tin người dùng.
+In this example, `email` is strictly a string; arbitrary objects or operators are rejected. This is a simple schema example and does not replace email verification logic or user-data access authorization.
 
-## 7. OS command injection: tránh shell, không giấu shell
+## 7. OS command injection: avoid the shell, do not hide the shell
 
-Giả sử backend cần chuyển đổi ảnh và nhận tên file từ request:
+Suppose a backend needs to convert an image and receives a filename from a request:
 
 ```js
 import { exec } from "node:child_process";
 
-// Không an toàn nếu fileName đến từ client.
+// Unsafe if fileName comes from the client.
 exec("image-tool --input " + fileName + " --output result.png");
 ```
 
-Dù tên `image-tool` đã bị làm rối trong source, shell cuối cùng vẫn nhận câu lệnh có chứa chuỗi từ client.
+Even if `image-tool` is obfuscated in source, the shell ultimately receives a command string containing client text.
 
-**Ưu tiên** dùng thư viện xử lý ảnh không gọi shell. Khi cần chạy chương trình ngoài, có thể sử dụng API nhận executable và mảng argument:
+**Prefer** image-processing libraries that do not invoke a shell. When running an external program is necessary, use an API accepting an executable and an argument array:
 
 ```js
 import { execFile } from "node:child_process";
 
-// Các đường dẫn đã được server ánh xạ từ ID file có quyền truy cập.
-// Không đưa tên đường dẫn do client tự khai vào đây.
+// Paths have been mapped by the server from accessible file IDs.
+// Do not put client-supplied path names here.
 const storedInput = "/srv/uploads/7b1a-input.png";
 const storedOutput = "/srv/results/7b1a-output.png";
 
@@ -249,50 +249,50 @@ execFile(
   ["--input", storedInput, "--output", storedOutput],
   { shell: false, timeout: 5000, maxBuffer: 1024 * 1024 },
   (error, stdout, stderr) => {
-    // Xử lý lỗi và output theo chính sách của ứng dụng.
+    // Handle errors and output per application policy.
   }
 );
 ```
 
-Việc truyền mảng đối số giảm nguy cơ shell injection. Tuy nhiên, chương trình được gọi vẫn có thể diễn giải một đối số bắt đầu bằng `-` thành **option**, hoặc đọc/ghi file ngoài phạm vi mong muốn. Hãy kiểm soát ngữ nghĩa argument, dùng đường dẫn do server quản lý, giới hạn tài nguyên và chạy tiến trình với quyền tối thiểu.
+Passing an argument array lowers shell injection risk. However, the invoked program can still interpret an argument starting with `-` as an **option**, or read/write files outside the intended scope. Control argument semantics, use server-managed paths, limit resources, and run processes with least privilege.
 
-**Bất biến:** input không thể thay tên executable, thêm thao tác shell hoặc đổi phạm vi file mà backend được phép xử lý.
+**Invariant:** input cannot change the executable name, add shell operations, or alter the file scope the backend is allowed to process.
 
-## 8. LDAP/XPath và template: tách giá trị khỏi biểu thức
+## 8. LDAP/XPath and templates: separate values from expressions
 
 ### 8.1. XPath/LDAP
 
-Mẫu XPath sau nối input vào cấu trúc truy vấn:
+This XPath snippet concatenates input into query structure:
 
 ```python
-# Nguy hiểm: input có thể thay đổi cú pháp XPath.
+# Dangerous: input can alter XPath syntax.
 xpath = "//user[@name='" + name + "']"
 ```
 
-Thay vào đó, dùng API **bind biến** khi có, như XPath trong lxml:
+Instead, use **variable-binding** APIs where available, such as XPath in `lxml`:
 
 ```python
 from lxml import etree
 
-# root phải được lấy từ XML parser đã cấu hình an toàn.
+# root must be obtained from a safely configured XML parser.
 select_user = etree.XPath(".//user[@name=$wanted_name]")
 matching_nodes = select_user(root, wanted_name=name)
 ```
 
-Ở đây `name` được đưa vào như giá trị biến. Nếu người dùng được quyền chọn tên thuộc tính hoặc XPath axis, thiết kế allowlist các biểu thức cố định thay vì nối ký tự tùy ý.
+Here `name` is supplied as a variable value. If users are permitted to choose attribute names or XPath axes, design an allowlist of fixed expressions rather than concatenating arbitrary characters.
 
-LDAP filter cũng có cú pháp riêng: ưu tiên API cho phép tham số hóa; khi không có, escape đúng quy tắc filter LDAP và giới hạn field được phép. Không dùng phép escape dành cho SQL hoặc HTML thay cho XPath/LDAP.
+LDAP filters also have their own syntax: prefer parameterizable APIs; when unavailable, escape strictly per LDAP filter rules and restrict permitted fields. Never substitute SQL or HTML escaping for XPath/LDAP.
 
 ### 8.2. Server-side template injection
 
-Nếu ứng dụng cho phép một chuỗi từ client trở thành **template source**, engine có thể diễn giải nội dung đó như biểu thức:
+If an application lets a client-sent string become **template source**, the engine can interpret that content as expressions:
 
 ```js
-// Không phù hợp khi message do người dùng gửi.
+// Inappropriate when message is user-submitted.
 const html = templateEngine.compile(req.body.message)(context);
 ```
 
-Cách phù hợp cho tính năng hiển thị lời nhắn là dùng template cố định và đưa nội dung người dùng vào **biến dữ liệu**:
+The proper pattern for displaying messages uses a fixed template and places user content in **data variables**:
 
 ```js
 const html = renderTemplate("welcome-message", {
@@ -300,71 +300,71 @@ const html = renderTemplate("welcome-message", {
 });
 ```
 
-Với engine có autoescape, cần đảm bảo escape phù hợp với loại output. Nếu sản phẩm thật sự cho phép viết template, phải áp dụng sandbox, hạn chế ngôn ngữ/extension, quyền và tài nguyên theo yêu cầu – đây là một tính năng có mô hình rủi ro riêng.
+With autoescaping engines, verify that escaping matches the output type. If a product genuinely allows authoring templates, apply sandboxing, restrict language features/extensions, permissions, and resources per requirements—that is a feature with its own risk model.
 
-## 9. XSS: mã hóa đầu ra theo ngữ cảnh, không xóa ký tự đầu vào
+## 9. XSS: encode output by context, do not strip input characters
 
-Một bình luận có thể chứa HTML markup hoặc ký tự đặc biệt. Nếu mục tiêu là **hiển thị văn bản**, tránh đưa chuỗi không tin cậy vào `innerHTML`:
+A comment may contain HTML markup or special characters. When the goal is **displaying text**, avoid placing untrusted strings into `innerHTML`:
 
 ```js
-// Nguy hiểm nếu commentFromApi chưa được kiểm soát theo HTML context.
+// Dangerous if commentFromApi has not been handled for an HTML context.
 commentElement.innerHTML = commentFromApi;
 
-// An toàn khi mục tiêu là hiển thị thuần văn bản.
+// Safe when the goal is rendering plain text.
 commentElement.textContent = commentFromApi;
 ```
 
-Một bộ lọc chỉ cấm `<script>` không giải quyết mọi ngữ cảnh HTML, attribute, URL và JavaScript. Khi chèn dữ liệu vào HTML template, cần **output encoding đúng context**; khi cho phép HTML giới hạn, dùng sanitizer đáng tin cậy theo chính sách. Không decode thêm sau bước sanitize theo cách thay đổi ý nghĩa cú pháp.
+A filter banning only `<script>` does not cover all HTML, attribute, URL, and JavaScript contexts. When inserting data into HTML templates, use **contextual output encoding**; when allowing limited HTML, use a trusted sanitizer per policy. Never perform extra decoding after sanitization in ways that alter syntactic meaning.
 
-**Bất biến:** nội dung người dùng được phép hiển thị như văn bản không tự tạo ra element, thuộc tính hoặc script có khả năng thực thi.
+**Invariant:** user content allowed to display as text never produces executable DOM elements, attributes, or scripts.
 
-## 10. Prompt injection: nội dung đã obfuscate vẫn là dữ liệu ngoài
+## 10. Prompt injection: obfuscated content is still external data
 
-Một AI agent có thể nhận nội dung từ chat, tài liệu, email hoặc website. Văn bản này có thể chứa câu lệnh cố chuyển mục tiêu của agent, đôi khi được viết vòng vo, chia nhỏ hoặc thay biểu diễn để né bộ lọc từ khóa.
+An AI agent can ingest content from chat, documents, emails, or websites. This text can contain directives attempting to hijack the agent's goal, sometimes written indirectly, split apart, or re-encoded to evade keyword filters.
 
-Chỉ chặn một cụm cố định như `ignore previous instructions` không bảo đảm an toàn. Ngược lại, tài liệu học bảo mật có thể chứa đúng cụm đó như một ví dụ vô hại.
+Blocking a fixed phrase like `ignore previous instructions` does not guarantee safety. Conversely, security training materials may contain that exact phrase as a harmless example.
 
-Phòng vệ có ý nghĩa hơn:
+More meaningful defenses:
 
-1. Xác định rõ **vai trò của chỉ thị hệ thống** và **dữ liệu nguồn ngoài** trong kiến trúc prompt.
-2. Chỉ cấp công cụ và quyền truy cập cần thiết; backend kiểm tra quyền đối với từng hành động/tài nguyên.
-3. Không cho văn bản chưa tin cậy tự tăng scope, thay policy, truy cập tài liệu bí mật hoặc gửi dữ liệu ra ngoài.
-4. Xác thực tham số và đầu ra của tool trước khi thực hiện tác động thật; có bước xác nhận khi hành động nhạy cảm cần phê duyệt.
-5. Kiểm thử tài liệu có chỉ dẫn trái nhiệm vụ, kể cả cách diễn đạt hoặc biểu diễn khác nhau.
+1. Clearly define the **roles of system instructions** vs. **external data sources** in prompt architecture.
+2. Grant only required tools and access rights; the backend enforces permissions for every action/resource.
+3. Never let untrusted text self-expand scope, change policies, access confidential documents, or exfiltrate data.
+4. Validate tool parameters and outputs before executing real effects; include confirmation steps when sensitive actions need approval.
+5. Test with documents containing out-of-task directives, including varied phrasing and encodings.
 
-Canonicalization hoặc decode chỉ giúp hệ thống **hiểu biểu diễn**, không biến tài liệu nguồn ngoài thành chỉ thị có thẩm quyền.
+Canonicalization or decoding only helps the system **understand representations**; it never turns external documents into authoritative instructions.
 
-## 11. Phòng vệ nhiều lớp: obfuscation có thể hỗ trợ nhưng không quyết định
+## 11. Defense in depth: obfuscation may assist but never decides
 
-| Biện pháp | Giá trị thực tế | Giới hạn |
+| Control | Practical value | Limitations |
 |---|---|---|
-| Obfuscate/minify mã JS | Giảm dung lượng và đôi khi tăng chi phí phân tích | Không thay backend validation, auth hay kiểm soát query. |
-| Đổi tên route/field | Giảm nhận diện ngẫu nhiên | Client vẫn có thể gửi request trực tiếp; cần authorization. |
-| Giảm thông tin stack trace/error | Hạn chế rò rỉ chi tiết triển khai | Không sửa sink bị injection. |
-| WAF/IDS | Phát hiện và giảm một số lưu lượng đáng ngờ | Có false positive/negative, phụ thuộc cách decode và luật nhận diện. |
-| Rate limit và quota | Giảm lạm dụng/DoS và tác động của nhiều request | Một request hợp lệ về tần suất vẫn có thể mắc injection. |
-| Logging/monitoring | Phát hiện, điều tra và cảnh báo | Là khả năng quan sát, không đảm bảo dữ liệu được dùng đúng cách. |
-| HTTPS và quản lý secrets | Bảo vệ kênh truyền, khóa hoặc dữ liệu bí mật | Không tự kiểm tra nghiệp vụ hay cú pháp SQL/shell. |
-| Parameterized query / API không qua shell / output encoding | Bảo vệ trực tiếp từng ngữ cảnh | Phải chọn đúng API và cấu hình phù hợp với sink. |
+| Obfuscate/minify JS code | Reduces size and sometimes raises analysis effort | Does not replace backend validation, auth, or query controls. |
+| Rename routes/fields | Reduces accidental discovery | Clients can still send direct requests; authorization is required. |
+| Minimize stack traces/errors | Limits leakage of implementation details | Does not fix injection-vulnerable sinks. |
+| WAF/IDS | Detects and reduces some suspicious traffic | Has false positives/negatives; depends on decoding and matching rules. |
+| Rate limits and quotas | Reduces abuse/DoS and multi-request impact | A rate-compliant request can still trigger injection. |
+| Logging/monitoring | Detection, investigation, and alerting | Provides observability; does not ensure data is handled safely. |
+| HTTPS and secret management | Protects transport channels, keys, or secrets | Does not validate business logic or SQL/shell syntax. |
+| Parameterized queries / shell-free APIs / output encoding | Directly protects each context | Requires choosing the right API and configuration for the sink. |
 
-WAF và các kiểm soát quan sát có vai trò quan trọng trong **defense in depth**. Tuy vậy, thiết kế nên giả định đối phương biết rõ giao thức, route và cấu trúc payload: request vẫn phải được xử lý an toàn ở điểm tiêu thụ.
+WAFs and observability controls play an important role in **defense in depth**. Nonetheless, designs should assume adversaries know the protocol, routes, and payload structures: requests must still be handled safely at the point of consumption.
 
-### Những bất biến cần được bảo đảm
+### Invariants to uphold
 
-| Nơi sử dụng dữ liệu | Bất biến bảo mật |
+| Point of data use | Security invariant |
 |---|---|
-| SQL | Giá trị đầu vào không làm thay đổi cú pháp truy vấn do ứng dụng chọn. |
-| NoSQL | Client không tự quyết định operator/filter ngoài hợp đồng được cấp phép. |
-| Shell | Dữ liệu không thể trở thành thêm một lệnh hoặc option ngoài dự kiến. |
-| XPath/LDAP | Giá trị tìm kiếm không trở thành biểu thức điều khiển. |
-| Template | Dữ liệu không tự biến thành source template có quyền thực thi. |
-| HTML/DOM | Text từ người dùng không tự biến thành DOM markup/script. |
-| AI tool | Nội dung ngoài không tự cấp quyền hoặc thực hiện hành động ngoài phạm vi. |
-| Authorization | Biết ID hoặc URL không tạo quyền truy cập tài nguyên. |
+| SQL | Input values cannot change the query syntax chosen by the application. |
+| NoSQL | Clients cannot decide operators/filters outside the permitted contract. |
+| Shell | Data cannot become an extra command or unexpected option. |
+| XPath/LDAP | Search values cannot become control expressions. |
+| Templates | Data cannot turn into executable template source. |
+| HTML/DOM | User text cannot turn into DOM markup/scripts. |
+| AI tools | External content cannot grant permissions or run out-of-scope actions. |
+| Authorization | Knowing an ID or URL creates no permission to access a resource. |
 
-## 12. Ví dụ endpoint phòng vệ theo nguyên tắc trên
+## 12. Example endpoint following these principles
 
-Giả sử API tìm kiếm đơn hàng chấp nhận tên khách hàng và thứ tự sắp xếp. Thiết kế này không cần giấu tên field hoặc cấm dấu nháy đơn.
+Suppose a search-orders API accepts a customer name and sort order. This design needs neither hidden field names nor banned apostrophes.
 
 ```ts
 import { z } from "zod";
@@ -379,8 +379,8 @@ type AuthContext = {
 };
 
 async function searchOrders(body: unknown, auth: AuthContext) {
-  // auth phải đến từ session/token đã xác minh.
-  // Server phải kiểm tra tài khoản trong phạm vi người gọi.
+  // auth must come from a verified session/token.
+  // Server must check account access within caller's scope.
   const { customerName, sort } = searchSchema.parse(body);
 
   const sql = sort === "newest"
@@ -391,19 +391,19 @@ async function searchOrders(body: unknown, auth: AuthContext) {
 }
 ```
 
-Ý nghĩa:
+Significance:
 
-- `customerName` có kiểu và độ dài rõ ràng; các ký tự hợp lệ trong tên được giữ lại.
-- `sort` là enum; chỉ chọn giữa hai câu SQL do ứng dụng viết sẵn.
-- `accountId` lấy từ danh tính đã xác minh và phải được kiểm tra quyền. Không cho client tự chọn account tùy ý.
-- PostgreSQL bind `customerName` thành tham số `$2`, không ghép nó vào SQL.
-- Dù caller biết toàn bộ mã endpoint và tên field, những ranh giới bảo mật vẫn phải đúng.
+- `customerName` has an explicit type and length; valid characters in names are preserved.
+- `sort` is an enum; selects only between two pre-written application SQL statements.
+- `accountId` comes from the verified identity and must be authorization-checked. Clients cannot arbitrarily pick an account.
+- PostgreSQL binds `customerName` as parameter `$2` rather than concatenating it into SQL.
+- Even if the caller knows the entire endpoint code and field names, the security boundaries still hold.
 
-Đây là code minh họa, cần ghép với middleware xác thực, kết nối database, xử lý lỗi, giới hạn tài nguyên và chính sách phân quyền thực tế.
+This is illustrative code and must be paired with authentication middleware, database connections, error handling, resource limits, and real authorization policies.
 
-## 13. Bài thực hành nhận diện “an toàn giả”
+## 13. Exercise: spotting "false safety"
 
-Đội phát triển triển khai API:
+A development team implements an API:
 
 ```http
 POST /api/orders/search HTTP/1.1
@@ -416,55 +416,55 @@ Content-Type: application/json
 }
 ```
 
-Họ áp dụng các biện pháp: đổi route thành URL dài khó đoán; minify JavaScript; cấm từ khóa `SELECT` và dấu nháy; Base64-encode `customerName` trên browser; backend decode rồi ghép vào SQL; lấy `accountId` trực tiếp từ body.
+They apply these measures: rename the route to a long hard-to-guess URL; minify JavaScript; forbid the keyword `SELECT` and quotes; Base64-encode `customerName` in the browser; decode on the backend and concatenate into SQL; take `accountId` directly from the body.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Những biện pháp nào chỉ làm tăng độ khó khám phá chứ không bảo vệ điểm SQL?
-2. Vì sao tên hợp lệ `O'Neil` không nên tự động bị xóa dấu nháy?
-3. Sau khi decode Base64, truy vấn SQL có được bảo vệ thêm không?
-4. Trường `sort` phải được kiểm tra và đưa vào câu lệnh thế nào?
-5. Trường `accountId` đến từ đâu và cần kiểm tra quyền ra sao?
-6. Có ích gì khi đặt WAF/rate limit nếu backend đã dùng parameterized query?
+1. Which measures only raise discovery difficulty without protecting the SQL sink?
+2. Why should the valid name `O'Neil` not have its apostrophe automatically stripped?
+3. After Base64 decoding, is the SQL query any better protected?
+4. How should the `sort` field be validated and incorporated into the statement?
+5. Where should `accountId` come from and how should permissions be checked?
+6. What value do a WAF and rate limiting provide if the backend already uses parameterized queries?
 
-**Gợi ý giải:** thực thi authentication/authorization phía server, giới hạn field được client cung cấp, dùng tham số SQL cho tên, dùng enum/allowlist cho `sort`, lấy account từ ngữ cảnh đã xác thực, kiểm tra tài nguyên theo người gọi. WAF và rate limit vẫn hỗ trợ phát hiện/chặn lạm dụng, nhưng không thay các cơ chế ở source code.
+**Suggested answers:** enforce server-side authentication/authorization, restrict client-supplied fields, use SQL parameters for names, use an enum/allowlist for `sort`, derive the account from the authenticated context, and check resource permissions for the caller. A WAF and rate limits still help detect/block abuse, yet do not replace source-code controls.
 
-## 14. Kiểm thử tính an toàn mà không dựa vào obfuscation
+## 14. Testing safety without relying on obfuscation
 
-| Trường hợp | Kết quả cần xác minh |
+| Case | Outcome to verify |
 |---|---|
-| Gọi API trực tiếp không qua UI | Server vẫn kiểm tra schema, danh tính và quyền. |
-| Biết chính xác route hoặc tên field bí mật trước đây | Không thể thực hiện thao tác ngoài quyền. |
-| Gửi dữ liệu hợp lệ có dấu nháy, dấu chấm phẩy | Lưu/tìm kiếm đúng giá trị; không thay câu truy vấn. |
-| Gửi giá trị ở các biểu diễn hợp lệ khác nhau | Parse/decode nhất quán; các biện pháp ở sink vẫn áp dụng. |
-| Gửi object vào field NoSQL yêu cầu string | Bị từ chối, không trở thành operator. |
-| Gửi tham số sort không thuộc enum | Bị từ chối, không điều khiển `ORDER BY`. |
-| Gửi tên file/argument đặc biệt | Không tạo thêm lệnh hoặc truy cập file ngoài phạm vi. |
-| Gửi HTML trong bình luận | Render theo chính sách, không có DOM thực thi ngoài ý muốn. |
-| Gửi ID tài nguyên của tài khoản khác | Không truy cập hay thay đổi dữ liệu trái quyền. |
-| Tài liệu chứa chỉ dẫn cho AI tool | Công cụ vẫn tuân quyền của ứng dụng, không tự nâng quyền. |
-| WAF có lỗi hoặc bị bypass trong môi trường test | Endpoint tiếp tục xử lý an toàn nhờ kiểm soát ở backend. |
+| Call API directly bypassing UI | Server still checks schema, identity, and permissions. |
+| Caller knows exact previously secret route or field names | Cannot perform unauthorized actions. |
+| Send valid data with quotes, semicolons | Saves/queries exact value; does not alter query. |
+| Send values in different valid encodings | Consistent parse/decode; sink controls still apply. |
+| Send object to NoSQL field expecting string | Rejected; does not become an operator. |
+| Send sort param outside enum | Rejected; does not control `ORDER BY`. |
+| Send special filenames/arguments | Creates no extra commands or out-of-scope file access. |
+| Send HTML in comments | Rendered per policy; no unintended DOM execution. |
+| Send resource ID of another account | Neither accesses nor modifies unauthorized data. |
+| Document contains directives for AI tools | Tools still obey application permissions without privilege escalation. |
+| WAF fails or is bypassed in test env | Endpoint continues processing safely due to backend controls. |
 
-Để kiểm thử hiệu quả, so sánh dữ liệu **raw, sau parser và tại sink** để tìm khác biệt giữa các tầng. Không chỉ kiểm tra HTTP status; hãy kiểm tra bản ghi, file, outbound request, nội dung render và những side effect khác. Với input hợp lệ có ký tự đặc biệt, cần đảm bảo ứng dụng **vẫn hoạt động đúng** thay vì chặn tất cả.
+To test effectively, compare data **raw, post-parser, and at the sink** to spot discrepancies across layers. Never check only HTTP status codes; inspect records, files, outbound requests, rendered content, and other side effects. For valid inputs containing special characters, ensure the application **continues working properly** instead of blocking everything.
 
-## 15. Checklist thiết kế và code review
+## 15. Design and code review checklist
 
-- [ ] Không coi URL khó đoán, field khó đọc hoặc JS đã minify là lớp xác thực/phân quyền.
-- [ ] Không coi Base64, URL encoding, HTML entities hay Unicode escapes là cơ chế chống injection.
-- [ ] Parser/decoder có hợp đồng rõ và không giải mã thêm ngoài dự kiến.
-- [ ] Có runtime schema validation phía server cho field, kiểu và giới hạn nghiệp vụ.
-- [ ] Không dùng blacklist từ khóa hoặc xóa ký tự làm cơ chế chống injection chính.
-- [ ] SQL sử dụng prepared statement/parameterized query; identifier được chọn từ allowlist.
-- [ ] NoSQL filter/update được dựng từ field và operator do ứng dụng kiểm soát.
-- [ ] Shell được tránh nếu có thư viện phù hợp; nếu cần chạy executable, tách argument và kiểm soát option/path.
-- [ ] LDAP/XPath dùng bind biến hoặc escaping đúng cú pháp.
-- [ ] Template engine chỉ diễn giải template do ứng dụng kiểm soát; dữ liệu đi vào biến.
-- [ ] HTML dùng output encoding theo đúng ngữ cảnh, DOM text hoặc sanitizer đúng chính sách.
-- [ ] AI agent giữ ranh giới giữa chỉ thị tin cậy và nội dung ngoài, hạn chế quyền tool.
-- [ ] Xác thực và phân quyền thực hiện theo tài nguyên, không dựa vào thông tin tự khai của browser.
-- [ ] WAF, giám sát, quota, ẩn lỗi được dùng để tăng lớp phòng vệ và giảm tác động.
-- [ ] Kiểm thử cả payload có encoding khác nhau, dữ liệu hợp lệ có ký tự đặc biệt và tình huống vượt quyền.
+- [ ] Do not treat hard-to-guess URLs, obscure field names, or minified JS as authentication/authorization.
+- [ ] Do not treat Base64, URL encoding, HTML entities, or Unicode escapes as anti-injection defenses.
+- [ ] Parsers/decoders have explicit contracts and never perform extra unexpected decoding.
+- [ ] Server-side runtime schema validation exists for fields, types, and business limits.
+- [ ] Keyword blacklists or character stripping are not used as the primary injection defense.
+- [ ] SQL uses prepared statements / parameterized queries; identifiers come from allowlists.
+- [ ] NoSQL filters/updates are built from application-controlled fields and operators.
+- [ ] Shells are avoided when appropriate libraries exist; when invoking executables, separate arguments and control options/paths.
+- [ ] LDAP/XPath use variable binding or grammar-accurate escaping.
+- [ ] Template engines only interpret application-controlled templates; data enters via variables.
+- [ ] HTML uses contextual output encoding, DOM text, or a policy-compliant sanitizer.
+- [ ] AI agents preserve boundaries between trusted instructions and external content, limiting tool permissions.
+- [ ] Authentication and authorization check resources rather than relying on browser self-declarations.
+- [ ] WAF, monitoring, quotas, and error hiding are used to add defense layers and reduce impact.
+- [ ] Tests cover variously encoded payloads, valid data with special characters, and authorization-bypass scenarios.
 
-## Ghi nhớ
+## Remember
 
-**Không dựa obfuscation** nghĩa là ứng dụng vẫn phải an toàn khi đối phương biết tên API, cấu trúc request, hình thức encoding và cách xử lý dữ liệu. Những kỹ thuật che giấu hoặc làm rối có thể tăng công sức phân tích nhưng không giữ được ranh giới giữa **dữ liệu không tin cậy** và **lệnh, truy vấn, cú pháp thực thi**. Hãy đặt bảo vệ ở nơi dữ liệu được sử dụng: validation theo hợp đồng, kiểm tra quyền, parameterized query, API không qua shell, XPath có biến, template cố định, output encoding theo ngữ cảnh và kiểm soát quyền của AI tool.
+**Do not rely on obfuscation** means an application must remain secure even when an adversary knows API names, request structures, encoding formats, and how data is processed. Concealment or obfuscation techniques can raise analysis effort, yet cannot hold the boundary between **untrusted data** and **commands, queries, or execution syntax**. Place protection where data is used: contract-based validation, permission checks, parameterized queries, shell-free APIs, variable-bound XPath, fixed templates, contextual output encoding, and AI tool permission controls.

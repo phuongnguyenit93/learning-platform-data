@@ -1,272 +1,272 @@
-# Break-glass access – Quyền truy cập khẩn cấp khi quản lý khóa mật mã
+# Break-glass access – Emergency access privileges in cryptographic key management
 
-**Break-glass access** (quyền truy cập khẩn cấp) là cơ chế cho phép một người hoặc một nhóm đã được tổ chức ủy quyền **thực hiện một số thao tác đặc quyền trong tình huống bất thường, có giới hạn rõ về mục đích, thời gian, phạm vi và bằng chứng kiểm toán**. Trong quản lý khóa mật mã, cơ chế này có thể được dùng để **phục hồi khả năng giải mã, cô lập khóa bị lộ, khắc phục cấu hình KMS/HSM hoặc xử lý tình huống mất đường quản trị thông thường**.
+**Break-glass access** (emergency access privileges) is a mechanism enabling an authorized individual or team to **perform specific privileged operations during extraordinary situations, with explicit bounds on purpose, duration, scope, and audit evidence**. In cryptographic key management, it may be used to **restore decryption capability, isolate an exposed key, repair KMS/HSM configuration, or handle loss of normal administrative paths**.
 
-Tên gọi “break glass” gợi hình ảnh phá hộp kính để lấy thiết bị cứu hộ: chỉ sử dụng khi thật sự có sự cố, không phải lối tắt cho công việc hằng ngày. Khác biệt quan trọng là **mở đường khẩn cấp không có nghĩa được bỏ qua mọi kiểm soát bảo mật**; thiết kế tốt chuyển sang một **quy trình kiểm soát được định nghĩa trước** với phê duyệt, giới hạn đặc quyền, giám sát, thu hồi và hậu kiểm.
+The name "break glass" evokes breaking a glass box for emergency equipment: used only during genuine incidents, never as a daily shortcut. The crucial distinction is that **opening an emergency path does not mean skipping all security controls**; sound designs switch to a **pre-defined controlled workflow** featuring approvals, bounded privileges, monitoring, revocation, and post-incident review.
 
-Bài thuộc chương **Vai trò và trách nhiệm** của module **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS**. Break-glass cần được thiết kế cùng toàn bộ vòng đời khóa **tạo → cấp phát → lưu trữ → sử dụng → xoay vòng → thu hồi → hủy**, đồng thời liên hệ mật mã đối xứng, bất đối xứng, chữ ký số, KMS/HSM, envelope encryption, IAM, phân quyền và kiểm toán.
+This lesson belongs to the **Roles and responsibilities** chapter of **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS**. Break-glass must be designed alongside the full key lifecycle—**generate → provision → store → use → rotate → revoke → destroy**—connecting symmetric cryptography, asymmetric cryptography, digital signatures, KMS/HSM, envelope encryption, IAM, access control, and auditing.
 
-> **Nguyên tắc cốt lõi:** Break-glass là **ngoại lệ được quản trị**, không phải tài khoản “siêu quản trị không bị giám sát”. Khả năng khôi phục khẩn cấp phải tồn tại **trước khi có sự cố**, được thử nghiệm, có nguồn tin cậy độc lập và không vô tình tạo thêm điểm lộ DEK, KEK, private key hoặc dữ liệu nhạy cảm.
+> **Core principle:** Break-glass is a **governed exception**, never an unmonitored "super-admin" account. Emergency recovery capabilities must exist **before an incident**, be tested, rely on independent trust roots, and never accidentally create new exposure points for DEKs, KEKs, private keys, or sensitive data.
 
-## 1. Khi nào cần break-glass access?
+## 1. When is break-glass access needed?
 
-Các tình huống có thể cần cơ chế truy cập khẩn cấp gồm:
+Situations that may warrant emergency access include:
 
-1. **Mất đường quản trị KMS:** hệ thống cấp quyền thông thường gặp sự cố, trong khi cần phục hồi khả năng giải mã dữ liệu đang phục vụ hoạt động thiết yếu.
-2. **Khóa có dấu hiệu bị lộ:** phải nhanh chóng chặn thao tác ký, giải mã hoặc unwrap trái phép trước khi luồng phê duyệt thường lệ kịp hoàn tất.
-3. **Cấu hình IAM sai:** người vận hành bị khóa khỏi một miền quản lý khóa và cần khôi phục quyền tối thiểu theo thủ tục đã được phê duyệt.
-4. **Sự cố vùng triển khai:** phải kích hoạt đường dự phòng hoặc phục hồi HSM/KMS bằng cơ chế nhà cung cấp hỗ trợ.
-5. **Khôi phục dữ liệu theo DR:** cần truy cập khóa hoặc chức năng unwrap cho một tập dữ liệu và khoảng thời gian xác định, sau khi đã xác nhận quyền và phạm vi sự cố.
-6. **Sự cố hệ thống PKI hoặc signing:** cần ngừng khóa ký bị nghi xâm phạm, chuyển trust sang khóa mới và bảo vệ các consumer.
+1. **Loss of KMS admin path:** normal authorization/provisioning systems fail while decryption must be restored for critical operations.
+2. **Indicators of key exposure:** unauthorized signing, decryption, or unwrapping must be blocked faster than routine approval queues complete.
+3. **IAM misconfiguration:** operators are locked out of a key management domain and need minimal access restored under approved procedures.
+4. **Deployment region failure:** backup paths or HSM/KMS recovery must be activated via provider-supported mechanisms.
+5. **DR data recovery:** key access or unwrap operations are needed for a defined dataset and window after verifying authority and incident scope.
+6. **PKI or signing incident:** a suspected compromised signing key must be halted, trust transitioned to a new key, and consumers protected.
 
-**Không nên kích hoạt break-glass** chỉ vì developer muốn debug nhanh, pipeline thiếu một quyền IAM, một nhân viên nghỉ phép, hoặc một tác vụ thường lệ đang bị quy trình phê duyệt chặn lại. Trường hợp đó cần sửa **access request/Just-in-Time (JIT) privilege** hoặc lịch trực, không biến ngoại lệ khẩn cấp thành quyền thường trực.
+**Never activate break-glass** simply because a developer wants quick debugging, a pipeline lacks an IAM permission, someone is on vacation, or a routine task is waiting on normal review. Those cases call for fixing **access requests / Just-in-Time (JIT) privileges** or on-call schedules—never turning emergency exceptions into standing access.
 
-### 1.1. Phân biệt các loại quyền
+### 1.1. Distinguishing privilege types
 
-| Cơ chế | Mục đích | Cấp quyền như thế nào? |
+| Mechanism | Purpose | How granted? |
 | --- | --- | --- |
-| **Quyền thường trực theo vai trò** | Vận hành bình thường theo trách nhiệm. | Hạn chế theo IAM/RBAC/ABAC và key usage; review định kỳ. |
-| **JIT / Privileged Access Management (PAM)** | Cấp đặc quyền tạm thời cho công việc có kế hoạch. | Có yêu cầu, thời hạn, phê duyệt và phạm vi; thường không phải tình huống khẩn cấp. |
-| **Break-glass access** | Xử lý tình huống rủi ro cao khi đường bình thường không đáp ứng. | Theo runbook khẩn cấp, danh tính dành riêng hoặc cơ chế phục hồi, mức giám sát cao hơn. |
-| **HSM recovery/quorum** | Khôi phục hoặc thực hiện hành động HSM cần nhiều bên. | Theo cơ chế kỹ thuật của HSM; có thể là **một phần** của break-glass. |
-| **Root/owner account của cloud** | Quyền quản trị cấp cao trong phạm vi nền tảng. | Không mặc nhiên nên sử dụng làm break-glass; tuân thủ mô hình nhà cung cấp và kiểm soát tổ chức. |
+| **Standing role-based privileges** | Routine operations per assigned responsibility. | Restricted via IAM/RBAC/ABAC and key usage; reviewed periodically. |
+| **JIT / Privileged Access Management (PAM)** | Temporary elevated access for planned work. | Requires request, duration, approval, and scope; normally non-emergency. |
+| **Break-glass access** | High-risk incidents when normal paths cannot respond. | Per emergency runbook, dedicated identities or recovery mechanisms, heightened monitoring. |
+| **HSM recovery/quorum** | Recovering or executing multi-party HSM actions. | Per HSM technical mechanism; may form **part** of break-glass. |
+| **Cloud root/owner accounts** | Platform-level top administrative authority. | Should not automatically serve as break-glass; follow provider model and org controls. |
 
-**Break-glass account và quyền break-glass không nhất thiết giống nhau.** Có nền tảng duy trì một danh tính khẩn cấp đã được chuẩn bị sẵn; nơi khác cấp quyền JIT qua một luồng đặc biệt, hoặc sử dụng cơ chế phục hồi do nhà cung cấp quản lý. Không giả định mọi KMS/HSM đều có API `BreakGlass` hoặc hỗ trợ xuất khóa để “cứu dữ liệu”.
+**A break-glass account and break-glass permissions are not always identical.** Some platforms maintain pre-provisioned emergency identities; others grant JIT privileges through a special flow or rely on provider-managed recovery mechanisms. Never assume every KMS/HSM exposes a `BreakGlass` API or permits exporting keys to "rescue data."
 
-## 2. Threat model: break-glass giải quyết một rủi ro nhưng tạo rủi ro khác
+## 2. Threat model: break-glass mitigates one risk while introducing others
 
-Một đường truy cập khẩn cấp có thể giúp chống **mất khả dụng**. Nhưng nếu bị lạm dụng, nó có thể vượt qua chính những lớp bảo vệ thường lệ và ảnh hưởng đến **tính bí mật, toàn vẹn, xác thực và khả năng phục hồi**.
+An emergency path protects against **loss of availability**. Yet if abused, it can bypass routine safeguards and threaten **confidentiality, integrity, authenticity, and recoverability**.
 
-| Đối tượng/rủi ro | Kịch bản | Biện pháp bắt buộc cân nhắc |
+| Actor / risk | Scenario | Mandatory countermeasures to consider |
 | --- | --- | --- |
-| **Insider có đặc quyền** | Dùng tình huống “khẩn cấp” giả để truy cập DEK hoặc ký giao dịch trái phép. | Phê duyệt độc lập, tách nhiệm vụ, mục đích được ghi nhận, giám sát liên tục. |
-| **Credential bị đánh cắp** | Kẻ tấn công chiếm tài khoản break-glass chưa được dùng. | MFA/phương thức xác thực mạnh và độc lập theo khả năng, bảo vệ kho credential, cảnh báo mọi lần đăng nhập. |
-| **Compromise IAM/PAM** | Kẻ tấn công sửa role policy hoặc quy trình phê duyệt. | Ranh giới phục hồi độc lập, cơ chế xác minh actor, nhật ký không thể sửa tùy ý. |
-| **Lạm dụng API ký/giải mã** | Khóa trong HSM non-exportable nhưng vẫn bị dùng để Sign/Decrypt. | Giới hạn key IDs, operations, approval và theo dõi mức sử dụng, không chỉ cấm ExportKey. |
-| **Rò rỉ backup/recovery material** | Bản sao KEK/secret phục hồi nằm ngoài HSM và bị lấy cắp. | Chỉ dùng cơ chế secure backup/restore được hỗ trợ; bảo vệ tách miền. |
-| **Khôi phục policy cũ** | Restore làm khóa đã thu hồi có thể ký trở lại. | Đối chiếu trạng thái revocation/compromise mới nhất trước khi bật quyền. |
-| **Sự cố lan rộng** | Một người có thể xóa khóa lẫn toàn bộ backup. | Separation of duties, hạn chế Delete/Destroy và phương án DR độc lập. |
-| **Audit bị tắt hoặc sửa** | Đường khẩn cấp được dùng mà không để lại bằng chứng. | Thu thập audit bên ngoài miền có thể bị chiếm quyền; cảnh báo theo sự kiện. |
+| **Privileged insider** | Stages fake "emergency" to access DEKs or sign unauthorized transactions. | Independent approval, duty separation, recorded purpose, continuous monitoring. |
+| **Stolen credentials** | Attacker compromises a dormant break-glass account. | Strong independent MFA where possible, vault protection for credentials, alert on every login. |
+| **IAM/PAM compromise** | Attacker alters role policies or approval flows. | Independent recovery boundary, actor verification, tamper-resistant logs. |
+| **Signing/decryption API abuse** | Key stays non-exportable in HSM yet is abused for Sign/Decrypt. | Restrict key IDs, operations, approvals, and usage monitoring—not just banning ExportKey. |
+| **Backup/recovery material leak** | KEK/recovery copies sit outside HSM and get stolen. | Use only supported secure backup/restore mechanisms; isolate protection domains. |
+| **Restoring stale policy** | Restore re-enables a previously revoked key for signing. | Reconcile latest revocation/compromise status before enabling permissions. |
+| **Cascading destruction** | One person deletes both keys and all backups. | Separation of duties, restrict Delete/Destroy, independent DR plans. |
+| **Audit disabled or altered** | Emergency path used leaving no trace. | Ship audits outside potentially compromised domain; event-driven alerts. |
 
-**Không thể đạt mức “zero risk” chỉ bằng một tài khoản khẩn cấp.** Phải xác định **những hành động mà cơ chế được phép làm** và **những hành động vẫn phải bị chặn** ngay cả khi đang khẩn cấp.
+**"Zero risk" cannot be achieved with an emergency account alone.** Explicitly define **which actions the mechanism permits** and **which actions stay blocked** even during emergencies.
 
-### 2.1. Vì sao “unlimited admin” là phương án yếu?
+### 2.1. Why is "unlimited admin" a weak choice?
 
-Một tài khoản có mọi quyền `Sign`, `Decrypt`, `Unwrap`, `ExportKey`, `ChangePolicy` và `ScheduleDeletion` có thể vừa đọc dữ liệu, giả mạo giao dịch, vừa phá hủy khả năng khôi phục. Nếu credential hoặc người giữ nó bị xâm nhập, phạm vi thiệt hại rất lớn.
+An account holding `Sign`, `Decrypt`, `Unwrap`, `ExportKey`, `ChangePolicy`, and `ScheduleDeletion` simultaneously can read data, forge transactions, and wipe recovery options. If that credential or its custodian is compromised, the blast radius is immense.
 
-Phương án tốt hơn là chia thành **nhóm tác vụ khẩn cấp được xác định rõ**: khôi phục cấu hình truy cập, vô hiệu hóa một key bị lộ, sử dụng Decrypt/Unwrap với một tập dữ liệu phục hồi đã được duyệt, hoặc khôi phục hệ thống HSM theo thủ tục chuyên biệt. Quyền nguy hiểm như **xuất private key, hủy root KEK, xóa audit** cần chính sách riêng và có thể **không bao giờ được cấp qua break-glass thông thường**.
+A stronger design separates **well-defined emergency task profiles**: restoring access configs, disabling an exposed key, running Decrypt/Unwrap on an approved recovery dataset, or restoring HSMs via dedicated procedures. Dangerous actions—**exporting private keys, destroying root KEKs, deleting audits**—need separate policies and may **never be permitted through general break-glass**.
 
-## 3. Ai chịu trách nhiệm trong một sự kiện break-glass?
+## 3. Who is accountable during a break-glass event?
 
-Break-glass chỉ an toàn nếu không có tình trạng “người yêu cầu cũng tự phê duyệt, tự thực hiện và tự xác nhận”. Các vai trò có thể phân định theo bảng **RACI minh họa** (R = Responsible, A = Accountable, C = Consulted, I = Informed).
+Break-glass stays safe only if no one can "self-request, self-approve, self-execute, and self-confirm." Roles can follow an **illustrative RACI** (R = Responsible, A = Accountable, C = Consulted, I = Informed).
 
-| Công việc | Incident commander | Security approver | KMS/HSM operator | Application owner | Auditor/SOC |
+| Activity | Incident commander | Security approver | KMS/HSM operator | Application owner | Auditor/SOC |
 | --- | --- | --- | --- | --- | --- |
-| Xác định sự cố và mức khẩn cấp | **A/R** | C | C | C | I |
-| Duyệt ngoại lệ quyền | C | **A/R** | I | C | I |
-| Kích hoạt credential/session khẩn cấp | I | A | **R** | I | I |
-| Giới hạn key ID và thao tác | C | **A** | **R** | C | I |
-| Thực thi khôi phục/cô lập theo runbook | A | C | **R** | **R** khi ứng dụng liên quan | I |
-| Thu hồi quyền và kiểm tra hậu quả | A | **R** | **R** | C | I |
-| Đối chiếu log, hậu kiểm và cải tiến | A | C | C | C | **R** |
+| Declare incident and urgency | **A/R** | C | C | C | I |
+| Approve permission exception | C | **A/R** | I | C | I |
+| Activate emergency credential/session | I | A | **R** | I | I |
+| Scope key IDs and operations | C | **A** | **R** | C | I |
+| Execute recovery/isolation per runbook | A | C | **R** | **R** when app involved | I |
+| Revoke access and inspect aftermath | A | **R** | **R** | C | I |
+| Reconcile logs, post-review, remediate | A | C | C | C | **R** |
 
-Tổ chức có thể chọn tên vai trò khác, nhưng cần bảo đảm **người phê duyệt đủ thẩm quyền**, **người thực thi có năng lực**, và **người kiểm toán không phụ thuộc vào chính người dùng quyền khẩn cấp**.
+Organizations may choose different titles, yet must ensure **approvers hold authority**, **executors hold capability**, and **auditors remain independent of the emergency user**.
 
-### 3.1. Dual control, quorum và separation of duties
+### 3.1. Dual control, quorum, and separation of duties
 
-- **Dual control:** hai vai trò độc lập phải tham gia/phê duyệt một hành động nhạy cảm.
-- **Quorum / m-of-n:** một số quy trình HSM, recovery hoặc chính sách tổ chức yêu cầu **m trong n người được ủy quyền** cùng đáp ứng điều kiện.
-- **Separation of duties:** người đề xuất, người phê duyệt và người hậu kiểm không nên là cùng một chủ thể nếu rủi ro đòi hỏi kiểm soát độc lập.
+- **Dual control:** two independent roles must participate in or approve a sensitive action.
+- **Quorum / m-of-n:** certain HSM, recovery, or policy workflows require **m of n authorized people** to satisfy conditions together.
+- **Separation of duties:** requester, approver, and post-reviewer should not be the same person where risk demands independent checks.
 
-**Hai lượt click từ cùng một tài khoản không phải dual control**. Tương tự, việc hai người nhập một chuỗi vào giao diện không tự tạo ra quorum mật mã: điều đó phụ thuộc cơ chế của nền tảng, danh tính đã xác thực và bằng chứng độc lập.
+**Two clicks from the same account do not form dual control.** Likewise, two people typing a string into a UI do not automatically create cryptographic quorum: that depends on platform enforcement, authenticated identities, and independent evidence.
 
-Với **tình huống không liên lạc được người phê duyệt**, runbook phải nêu phương án leo thang đã được phê duyệt trước (ví dụ người trực thay thế), chứ không âm thầm bỏ qua bước xác thực chỉ vì SLA khẩn cấp.
+For **unreachable approvers**, runbooks must define pre-approved escalation paths (e.g., designated backup on-call), rather than silently skipping verification under SLA pressure.
 
-## 4. Điều kiện kích hoạt và phạm vi đặc quyền
+## 4. Activation criteria and privilege scope
 
-Một yêu cầu break-glass nên có tối thiểu:
+A break-glass request should specify at minimum:
 
-1. **Incident ID** và mô tả cụ thể hệ thống bị ảnh hưởng.
-2. **Bằng chứng trigger:** sự cố gì, vì sao kênh quyền thông thường không đáp ứng.
-3. **Requester và owner:** danh tính, nhóm, thông tin liên lạc, xác thực mạnh theo policy.
-4. **Key/asset scope:** key ID/version, KMS/HSM environment, account, region, tenant, workload hoặc tập dữ liệu.
-5. **Operation scope:** chẳng hạn `DescribeKey`, `DisableKey`, `Decrypt`/ `Unwrap` với dữ liệu đã phê duyệt; không dùng wildcard.
-6. **Time-to-live (TTL):** khoảng hiệu lực tối thiểu cho mục tiêu, thời điểm bắt đầu/kết thúc và cơ chế thu hồi sớm.
-7. **Approvals:** ai phê duyệt, độc lập với requester theo yêu cầu, phạm vi phê duyệt.
-8. **Monitoring:** ai nhận cảnh báo khi kích hoạt và từng thao tác nhạy cảm; lưu audit ở đâu.
-9. **Exit criteria:** khi nào kết thúc, quyền nào cần vô hiệu hóa, dữ liệu/key nào phải đối soát.
-10. **Recovery/rollback:** nếu thao tác thất bại hoặc gây gián đoạn, đường quay lại an toàn nào được cho phép.
+1. **Incident ID** and exact affected systems.
+2. **Trigger evidence:** what broke and why normal permission paths cannot resolve it.
+3. **Requester and owner:** identities, teams, contacts, strong authentication per policy.
+4. **Key/asset scope:** key ID/version, KMS/HSM environment, account, region, tenant, workload, or dataset.
+5. **Operation scope:** e.g., `DescribeKey`, `DisableKey`, `Decrypt`/`Unwrap` on approved data; never wildcards.
+6. **Time-to-live (TTL):** minimum valid duration for the goal, start/end times, and early revocation mechanism.
+7. **Approvals:** who approved, independence from requester as required, and exact approved scope.
+8. **Monitoring:** who receives alerts on activation and sensitive calls; where audits land.
+9. **Exit criteria:** when it ends, which rights must be disabled, and which data/keys must be reconciled.
+10. **Recovery/rollback:** if execution fails or disrupts service, which safe fallback is permitted.
 
-**TTL không chỉ là hạn trên một trang ticket.** Quyền trong IAM/session/KMS phải thực sự **hết hiệu lực hoặc được thu hồi** khi hết hạn, kể cả token đã cấp và các phiên hoạt động nếu nền tảng có cơ chế xử lý. Đừng mặc định xóa một ticket sẽ lập tức vô hiệu hóa tất cả credential liên quan.
+**TTL is not merely a date on a ticket page.** Privileges in IAM/sessions/KMS must genuinely **expire or be revoked** upon expiry, including issued tokens and active sessions where supported. Never assume deleting a ticket instantly kills active credentials.
 
-### 4.1. Chính sách nên giới hạn đến mức nào?
+### 4.1. How tightly should policies restrict scope?
 
-| Thuộc tính | Quyền rộng, khó kiểm soát | Phạm vi khẩn cấp có giới hạn |
+| Attribute | Broad, hard-to-control access | Bounded emergency scope |
 | --- | --- | --- |
-| **Resource** | Tất cả khóa toàn tổ chức. | Một key family/phiên bản hoặc tập key IDs cho incident. |
-| **Operation** | Toàn bộ API quản trị và mật mã. | Các thao tác cần thiết cho runbook được duyệt. |
-| **Tenant** | Có thể giải mã mọi tenant. | Chỉ tenant/dataset trong phạm vi phục hồi. |
-| **Time** | Credential không hết hạn. | Quyền ngắn hạn, có giám sát và thu hồi. |
-| **Identity** | Shared account không xác định người dùng. | Danh tính cá nhân/actor có bằng chứng xác thực, kể cả khi dùng account khẩn cấp. |
-| **Approval** | Một người tự cấp và tự duyệt. | Hai bên độc lập hoặc quorum theo mức rủi ro. |
-| **Audit** | Log nội bộ có thể bị người dùng quyền xóa. | Nhật ký tập trung/tách quyền, cảnh báo thời gian gần thực. |
+| **Resource** | Every key across the organization. | One key family/version or incident-specific key IDs. |
+| **Operation** | All administrative and cryptographic APIs. | Operations required by the approved runbook. |
+| **Tenant** | Decrypts any tenant. | Only the tenant/dataset inside recovery scope. |
+| **Time** | Non-expiring credentials. | Short-lived rights, monitored and revoked. |
+| **Identity** | Unattributed shared account. | Attributable personal/actor identity even with emergency accounts. |
+| **Approval** | One person self-grants and self-approves. | Two independent parties or risk-calibrated quorum. |
+| **Audit** | Local logs deletable by the privileged user. | Centralized/isolated logs, near-real-time alerting. |
 
-Trong sự cố cực kỳ nghiêm trọng, không phải mọi hệ thống đều cấp quyền chi tiết đến từng bản ghi. Khi không đạt điều kiện kỹ thuật, policy cần **ghi nhận phạm vi rộng hơn cùng biện pháp bù trừ** như giám sát trực tiếp, hạn chế thời gian và phê duyệt cấp cao, thay vì giả vờ IAM đã giới hạn theo tenant.
+During extreme incidents, not every system supports per-record granularity. When technical granularity falls short, policies must **document the broader scope alongside compensating controls**—live observation, tight time limits, senior sign-off—rather than pretending IAM enforces tenant isolation.
 
-## 5. Chuẩn bị sẵn cơ chế trước khi có sự cố
+## 5. Preparing mechanisms before an incident strikes
 
-Một đường khẩn cấp không nên được thiết kế lần đầu trong lúc KMS đang ngừng hoạt động.
+Emergency paths must never be invented for the first time while KMS is already down.
 
-### 5.1. Danh tính và credential khẩn cấp
+### 5.1. Emergency identities and credentials
 
-- Chuẩn bị theo **mô hình nhà cung cấp được hỗ trợ**, không tự tạo cửa hậu trong ứng dụng.
-- Giữ credential hoặc cơ chế khôi phục ở **kho riêng/miền phục hồi an toàn**, tránh cùng failure domain với hệ IAM có thể gặp sự cố.
-- Dùng **MFA hoặc phương thức xác thực chống phishing** phù hợp với điều kiện vận hành, nhưng phải bảo đảm đường dự phòng thực sự dùng được khi hạ tầng chính lỗi.
-- Hạn chế người có quyền truy cập, có **đường liên lạc và người thay thế** cho ca trực.
-- Giám sát cả **đăng nhập thử, đăng nhập thành công và thay đổi policy** của danh tính khẩn cấp.
-- Không dùng thường xuyên cho tác vụ maintenance; mọi lần dùng phải gắn incident/ticket được kiểm soát.
+- Prepare per **provider-supported models**, never planting backdoors in application code.
+- Store credentials or recovery mechanisms in an **isolated store/recovery domain**, avoiding shared failure domains with primary IAM.
+- Require **MFA or phishing-resistant authentication** compatible with operational constraints, verifying the backup path still works when primary infrastructure fails.
+- Restrict access holders and maintain **contact lists and on-call backups**.
+- Monitor **failed logins, successful logins, and policy changes** on emergency identities.
+- Never use them for routine maintenance; bind every use to a controlled incident/ticket.
 
-**Không nên lưu mật khẩu break-glass trong wiki, email, repository hoặc tài liệu không được bảo vệ.** Nếu dùng cơ chế niêm phong vật lý hoặc password vault được quản lý, phải bảo đảm quy trình mở, kiểm tra và cấp lại secret sau khi sử dụng.
+**Never store break-glass passwords in wikis, emails, repositories, or unprotected docs.** When using physical seals or managed password vaults, verify unsealing, auditing, and credential rotation post-use.
 
-### 5.2. HSM và vật liệu phục hồi
+### 5.2. HSMs and recovery material
 
-Trong một số HSM, các nhiệm vụ phục hồi yêu cầu **security officer role, backup token, recovery card hoặc quorum**. Danh sách cụ thể phụ thuộc sản phẩm. Developer và người vận hành **không được suy rằng có thể lấy private key/KEK dạng rõ** chỉ vì đã kích hoạt break-glass.
+In some HSMs, recovery tasks demand **security officer roles, backup tokens, recovery cards, or quorums**. Exact steps depend on the product. Developers and operators **must never assume they can extract plaintext private keys/KEKs** simply because break-glass was activated.
 
-Nếu khóa là **non-exportable**, phục hồi phải dựa trên cơ chế chính thức do nhà cung cấp hỗ trợ. **Non-exportable không đồng nghĩa tự có khả năng backup/restore**; cần kiểm tra trước, theo dõi key provenance và thử quy trình trong điều kiện phù hợp.
+If a key is **non-exportable**, recovery relies on official provider-supported mechanisms. **Non-exportable does not mean automatically backed up/restorable**; test beforehand, track key provenance, and drill procedures safely.
 
-### 5.3. Không tạo bootstrap dependency vòng
+### 5.3. Avoiding circular bootstrap dependencies
 
-Ví dụ: tất cả credential break-glass được lưu trong một vault chỉ mở được bằng KMS đang bị lỗi; khi xảy ra sự cố, không thể lấy credential để khôi phục KMS. Đây là **phụ thuộc vòng**.
+Example: all break-glass credentials live inside a vault encrypted by the very KMS that just failed; during an outage, credentials cannot be fetched to fix KMS. That is a **circular dependency**.
 
-Một thiết kế phục hồi cần biết: ai xác thực được khi identity provider lỗi, audit đi đâu khi hệ thống logging chính ngừng hoạt động, làm sao phê duyệt khi mạng nội bộ không sẵn sàng, và KMS/HSM nào giữ khóa bảo vệ bản sao phục hồi.
+A sound recovery design knows: who authenticates when the identity provider fails, where audits go when primary logging goes down, how approvals occur if internal networks are degraded, and which KMS/HSM holds keys protecting recovery copies.
 
-**Không giải quyết bootstrap problem bằng cách đặt một root key plaintext cố định ngoài kiểm soát**. Đường thay thế phải có cơ chế bảo vệ, giới hạn đặc quyền và quản trị được kiểm thử.
+**Never solve bootstrapping by leaving a static plaintext root key lying around uncontrolled.** Fallback paths require protection, bounded privileges, and tested governance.
 
-## 6. Quy trình break-glass từ kích hoạt đến hậu kiểm
+## 6. Break-glass workflow from activation to post-review
 
 ~~~mermaid
 flowchart TD
-    START["Phát hiện sự cố có thể cần quyền khẩn cấp"] --> TRIAGE["Incident commander phân loại mức độ và phạm vi"]
-    TRIAGE --> NEED{"Quyền thường lệ/JIT có xử lý kịp và an toàn?"}
-    NEED -->|Có| NORMAL["Dùng luồng thông thường"]
-    NEED -->|Không| REQUEST["Lập yêu cầu incident, key scope, operations, TTL"]
-    REQUEST --> APPROVE["Xác thực và phê duyệt độc lập/quorum theo policy"]
-    APPROVE --> GATE{"Đủ điều kiện?"}
-    GATE -->|Không| DENY["Từ chối hoặc leo thang theo runbook"]
-    GATE -->|Có| ACTIVATE["Cấp session/quyền có hạn, phát cảnh báo"]
-    ACTIVATE --> EXECUTE["Thực thi đúng runbook và kiểm soát key usage"]
-    EXECUTE --> AUDIT["Audit từng hành động + giám sát ngoài băng"]
-    AUDIT --> EXIT["Thu hồi quyền, khóa session, rotate credential khi cần"]
-    EXIT --> VERIFY["Đối soát IAM, KMS state, dữ liệu và consumer"]
-    VERIFY --> REVIEW["Hậu kiểm độc lập và cập nhật runbook"]
+    START["Detect incident potentially needing emergency access"] --> TRIAGE["Incident commander triages severity and scope"]
+    TRIAGE --> NEED{"Can normal/JIT rights resolve safely in time?"}
+    NEED -->|Yes| NORMAL["Use normal workflow"]
+    NEED -->|No| REQUEST["Create request: incident, key scope, operations, TTL"]
+    REQUEST --> APPROVE["Authenticate and obtain independent/quorum approval per policy"]
+    APPROVE --> GATE{"Criteria met?"}
+    GATE -->|No| DENY["Deny or escalate per runbook"]
+    GATE -->|Yes| ACTIVATE["Grant time-bound session/rights, emit alerts"]
+    ACTIVATE --> EXECUTE["Execute exact runbook and govern key usage"]
+    EXECUTE --> AUDIT["Audit every action + out-of-band monitoring"]
+    AUDIT --> EXIT["Revoke rights, terminate sessions, rotate credentials as needed"]
+    EXIT --> VERIFY["Reconcile IAM, KMS state, data, and consumers"]
+    VERIFY --> REVIEW["Independent post-incident review and runbook update"]
 ~~~
 
-### 6.1. Bước 1 – Xác định thật sự cần break-glass
+### 6.1. Step 1 – Confirm break-glass is truly necessary
 
-Tìm nguyên nhân: đang thiếu quyền JIT thông thường, hệ thống IAM lỗi, hay có nguy cơ tiếp tục lộ dữ liệu nếu chậm cô lập một key? Người chỉ huy sự cố phải xác nhận **không có đường xử lý ít đặc quyền hơn đáp ứng được mục tiêu**.
+Identify the root issue: missing routine JIT rights, broken IAM, or active data exposure requiring faster key isolation? The incident commander must confirm **no lower-privilege path can meet the objective**.
 
-Một thông báo “dịch vụ đang chậm” chưa đủ lý do để mở quyền `Decrypt` trên toàn bộ key store. Có thể chỉ cần xử lý quota, queue hoặc sửa cấu hình ứng dụng.
+A slow service alert alone is not grounds to grant `Decrypt` across an entire key store. The fix might just be quotas, queues, or app configuration.
 
-### 6.2. Bước 2 – Xác thực và phê duyệt
+### 6.2. Step 2 – Authenticate and approve
 
-Kiểm tra người yêu cầu và approver trong một **nguồn danh tính hoặc thủ tục khẩn cấp đáng tin**, bảo đảm phê duyệt **khác chủ thể**. Nếu có requirement quorum HSM, phải hoàn thành quorum thật ở cơ chế HSM chứ không chỉ ghi `approved=true` trong ticket.
+Verify requester and approver against a **trusted identity source or emergency procedure**, ensuring the approver is **a distinct principal**. If an HSM quorum is mandated, satisfy the real HSM quorum rather than just marking `approved=true` in a ticket.
 
-Ticket nên chứa incident severity, lý do không dùng quyền thường lệ, danh sách resource/key IDs, operations, TTL, nguy cơ nghiệp vụ, phương án kết thúc. **Không chứa khóa bí mật**.
+Tickets should capture incident severity, why normal permissions cannot suffice, resource/key ID list, operations, TTL, business risk, and exit criteria—**never secret keys**.
 
-### 6.3. Bước 3 – Cấp quyền và thông báo
+### 6.3. Step 3 – Provision and alert
 
-Kích hoạt **session ngắn hạn hoặc role tạm thời** theo cơ chế IAM/PAM/provider đã chọn. Thiết lập alert tới Security Operations Center (SOC), owner của KMS/HSM và đội ứng dụng. Khi nền tảng không thể cấp TTL tự động, cần phương án **thu hồi thủ công có hai người xác nhận** và một hạn chót đủ rõ.
+Activate a **short-lived session or temporary role** via IAM/PAM/provider mechanisms. Fire alerts to the Security Operations Center (SOC), KMS/HSM owners, and application teams. Where platforms lack automatic TTL expiry, enforce **two-person verified manual revocation** with an explicit deadline.
 
-Mỗi lần cấp quyền phải được liên kết với **principal, incident ID, grant ID và policy version**. Không dựa duy nhất vào IP allowlist để thay xác thực người dùng.
+Tie every grant to **principal, incident ID, grant ID, and policy version**. Never rely solely on IP allowlists in place of user authentication.
 
-### 6.4. Bước 4 – Thực thi và theo dõi
+### 6.4. Step 4 – Execute and monitor
 
-Chỉ chạy thao tác nằm trong runbook. Ví dụ để giải mã tập backup A, không cấp quyền Sign cho một signing key B. Những thao tác có thể làm mất dữ liệu như hủy khóa cần điều kiện riêng và kiểm tra dependency.
+Run only actions specified in the runbook. For instance, to decrypt backup set A, never grant Sign on signing key B. Data-destructive actions like key deletion require separate prerequisites and dependency checks.
 
-Ghi **request ID của KMS, key reference, action, actor, thời điểm, kết quả**; không ghi DEK/KEK, private key, plaintext, seed, recovery shares hoặc credential. Trong tình huống nhạy cảm, nên có giám sát độc lập hoặc session recording theo chính sách **được bảo vệ khỏi lộ dữ liệu**.
+Record **KMS request ID, key reference, action, actor, timestamp, and outcome**; never record DEKs/KEKs, private keys, plaintext, seeds, recovery shares, or credentials. For sensitive incidents, apply independent observation or session recording **protected against secret exposure**.
 
-### 6.5. Bước 5 – Thoát chế độ khẩn cấp
+### 6.5. Step 5 – Exit emergency mode
 
-Khi đạt mục tiêu hoặc TTL kết thúc:
+Once the objective completes or TTL expires:
 
-1. Thu hồi role/session và mọi token có thể tiếp tục dùng theo cơ chế provider.
-2. Xử lý **credential đã được tiết lộ hoặc sử dụng**: rotate/cấp lại theo policy.
-3. Kiểm tra key policy đã trở về trạng thái mong muốn, không để lại quyền quá rộng.
-4. Đối chiếu các thao tác `Decrypt`, `Sign`, `Disable`, `Reenable` đã thực hiện.
-5. Kiểm tra dữ liệu, wrapped DEK, trust mapping, bản sao lưu và consumer có bị tác động ngoài dự kiến không.
-6. Hoàn thiện audit, đánh giá phạm vi ảnh hưởng và đề xuất sửa lỗi gốc.
+1. Revoke roles/sessions and any lingering tokens per provider mechanisms.
+2. Remediate **exposed or used credentials**: rotate/reissue per policy.
+3. Verify key policies returned to intended state with no lingering broad permissions.
+4. Reconcile all executed `Decrypt`, `Sign`, `Disable`, and `Reenable` calls.
+5. Check data, wrapped DEKs, trust mappings, backups, and consumers for unintended side effects.
+6. Finalize audits, assess impact scope, and schedule root-cause fixes.
 
-**Hết hạn quyền chưa có nghĩa sự cố đã kết thúc.** Có thể vẫn tồn tại bản sao plaintext bị xuất trái phép hoặc một chính sách trust đã bị sửa; phải có bước hậu kiểm độc lập.
+**Permission expiration does not mean the incident is over.** Unauthorized plaintext copies or altered trust policies may still exist; independent post-review is mandatory.
 
-## 7. Break-glass khi quản lý KEK, DEK và envelope encryption
+## 7. Break-glass when managing KEKs, DEKs, and envelope encryption
 
-Trong **envelope encryption**, ứng dụng mã hóa dữ liệu bằng **DEK** và KMS/HSM bảo vệ DEK dưới **KEK**. Tác vụ khẩn cấp có thể là phục hồi khả năng sử dụng `Unwrap`/ `DecryptDataKey` đối với wrapped DEK và ciphertext đã được xác định.
+In **envelope encryption**, applications encrypt data with **DEKs** while KMS/HSM protects DEKs under **KEKs**. Emergency tasks may involve restoring `Unwrap`/`DecryptDataKey` access for specified wrapped DEKs and ciphertexts.
 
 ~~~mermaid
 flowchart LR
-    REQ["Incident và yêu cầu restore đã duyệt"] --> GATE["Kiểm tra identity, key ID, tenant, TTL, approval"]
+    REQ["Incident and approved restore request"] --> GATE["Check identity, key ID, tenant, TTL, approval"]
     GATE --> KMS["KMS/HSM: Unwrap/DecryptDataKey"]
     STORE["Ciphertext + wrapped DEK + key version + AAD"] --> KMS
-    KMS --> APP["Ứng dụng/restore worker đã cấp quyền"]
-    APP --> VERIFY["AEAD tag, encryption context, quyền dữ liệu"]
-    VERIFY --> RESTORE["Phục hồi tập dữ liệu được duyệt"]
-    GATE --> AUDIT["Audit và cảnh báo"]
+    KMS --> APP["Authorized app/restore worker"]
+    APP --> VERIFY["AEAD tag, encryption context, data authorization"]
+    VERIFY --> RESTORE["Restore approved dataset"]
+    GATE --> AUDIT["Audit and alerts"]
     KMS --> AUDIT
 ~~~
 
-Cần phân biệt ba lớp kiểm soát:
+Distinguish three control layers:
 
-- **KMS IAM:** workload nào được phép gọi thao tác trên KEK.
-- **Encryption context/AAD:** dữ liệu được ràng buộc với **tenant, purpose, object** theo giao thức/SDK hỗ trợ.
-- **Application/data authorization:** người yêu cầu phục hồi có quyền với **đúng tập dữ liệu** hay không.
+- **KMS IAM:** which workload may invoke operations on the KEK.
+- **Encryption context/AAD:** data bound to **tenant, purpose, object** per protocol/SDK support.
+- **Application/data authorization:** whether the recovery operator holds authority over **that exact dataset**.
 
-Một KMS `Decrypt` thành công **không tự chứng minh** người phục hồi có quyền đọc mọi bản mã thuộc KEK đó. Phải giới hạn dữ liệu theo incident và owner, không cấp một quyền wildcard vì “không biết DEK nào”.
+A successful KMS `Decrypt` **does not prove** the operator may read every ciphertext under that KEK. Scope datasets by incident and owner rather than granting wildcards because "we don't know which DEKs."
 
-### 7.1. Khi KEK bị nghi lộ
+### 7.1. When a KEK is suspected compromised
 
-Break-glass có thể được dùng để **ngăn thêm thao tác trái phép, khóa hoặc thay policy của một key, cấp key version mới và điều phối khôi phục**. Tuy nhiên:
+Break-glass may be used to **halt further unauthorized operations, lock or update a key policy, provision a new key version, and coordinate recovery**. However:
 
-- **Rotate KEK** hoặc **rewrap DEK** không chữa được dữ liệu cũ nếu DEK đã bị lộ.
-- Nếu KEK bị lộ dưới dạng vật liệu khóa, các DEK lịch sử được bọc dưới KEK đó có thể cần đánh giá lại.
-- `DisableKey` có thể chặn cả **ứng dụng hợp lệ**, cần kế hoạch duy trì dịch vụ và bảo vệ dữ liệu.
-- `ScheduleKeyDeletion`/destruction có thể gây mất dữ liệu vĩnh viễn nếu còn ciphertext/backup phụ thuộc.
+- **Rotating the KEK** or **rewrapping DEKs** does not cure old data if DEKs already leaked.
+- If the KEK leaked as raw material, historical DEKs wrapped under it require re-evaluation.
+- `DisableKey` can block **legitimate applications too**, requiring service continuity and data protection plans.
+- `ScheduleKeyDeletion`/destruction can permanently lose data while dependent ciphertexts/backups remain.
 
-Đội xử lý sự cố và data owner cần đánh giá **blast radius** dựa trên **key inventory, version/predecessor, wrapped DEK dependencies và backup** trước khi quyết định hành động không thể đảo ngược.
+Responders and data owners must map **blast radius** using **key inventory, versions/predecessors, wrapped DEK dependencies, and backups** before irreversible steps.
 
-### 7.2. Khi phải restore từ backup
+### 7.2. When restoring from backups
 
-Một snapshot dữ liệu có thể cần KEK predecessor, DEK phiên bản cũ, AAD và metadata ciphertext chính xác. Break-glass **không cho phép tự bỏ qua key version** hoặc coi “thử mọi khóa cho tới khi decrypt được” là chiến lược khôi phục.
+A data snapshot may need predecessor KEKs, older DEKs, exact AAD, and ciphertext metadata. Break-glass **must never skip key versions** or adopt "try every key until something decrypts" as a recovery strategy.
 
-Restore phải kiểm tra:
+Restores must verify:
 
-1. **Điểm khôi phục nhất quán:** bản dữ liệu và các key versions liên quan tồn tại.
-2. **Provider-supported recovery:** key material có thể phục hồi theo phương án đã được kiểm thử không?
-3. **Current revocation state:** không vô tình bật lại khóa signing/identity bị lộ từ snapshot cũ.
-4. **Tenant scope:** chỉ xử lý dữ liệu có quyền theo incident.
-5. **Khả năng giải mã và integrity:** kiểm tra AEAD tag, key context và kết quả dữ liệu đại diện.
-6. **Cleanup:** quyền khẩn cấp và secret tạm đã được xử lý sau sự cố.
+1. **Consistent restore point:** data and matching key versions exist.
+2. **Provider-supported recovery:** key material recovers via tested methods.
+3. **Current revocation state:** never accidentally revive revoked signing/identity keys from old snapshots.
+4. **Tenant scope:** process only incident-authorized data.
+5. **Decryption and integrity:** check AEAD tags, key context, and representative output data.
+6. **Cleanup:** emergency rights and temporary secrets removed afterward.
 
-## 8. Break-glass đối với chữ ký số, PKI và HSM
+## 8. Break-glass for digital signatures, PKI, and HSMs
 
-Với private signing key **Ed25519/ECDSA/RSA-PSS**, break-glass cần đặc biệt thận trọng. Người có quyền `Sign` có thể tạo chữ ký **hợp lệ về mật mã** dưới danh tính tổ chức nếu không có kiểm soát nghiệp vụ.
+For **Ed25519/ECDSA/RSA-PSS** signing private keys, break-glass demands extra caution. Anyone holding `Sign` can mint **cryptographically valid signatures** under organizational identity if business checks are bypassed.
 
-| Nhu cầu | Hướng giải quyết | Điều không được ngầm chấp nhận |
+| Need | Sound approach | Never implicitly accept |
 | --- | --- | --- |
-| Khóa ký release bị nghi lộ | Vô hiệu hóa quyền ký, chuyển key S1 → S2, cập nhật verifier trust. | Dùng chính private key S1 để ký “thông báo hết hạn” mà không kiểm tra phương án đáng tin. |
-| HSM ký không sẵn sàng | Dùng đường dự phòng/khôi phục được phê duyệt, hoặc hoãn phát hành theo chính sách. | Xuất private key rõ để ký trên máy bất kỳ. |
-| Chứng chỉ TLS/mTLS hết hạn hàng loạt | Cấp lại/chuyển identity theo PKI, xác minh trust và workload identity. | Tắt certificate hoặc hostname verification. |
-| Cần kiểm tra chữ ký cũ | Bảo lưu public key/chứng chỉ, chứng cứ thời gian và trust policy lịch sử. | Mở lại quyền Sign của private key đã retired. |
-| Khóa xác minh/JWKS bị thay trái phép | Khôi phục trust mapping từ nguồn có thẩm quyền, điều tra bản ghi giả. | Tin một public key mới chỉ vì nó nằm trong key registry. |
+| Release signing key suspected exposed | Disable signing access, rotate S1 → S2, update verifier trust. | Using private key S1 itself to sign an "expiration notice" without trusted channels. |
+| Signing HSM unavailable | Use approved failover/recovery path, or pause releases per policy. | Exporting plaintext private key to sign on an arbitrary laptop. |
+| Bulk TLS/mTLS certificates expired | Reissue/roll identities via PKI, verify trust and workload identities. | Disabling certificate or hostname verification. |
+| Must verify old signatures | Retain public keys/certificates, time evidence, and historical trust policy. | Re-enabling `Sign` on a retired private key. |
+| Verification key/JWKS tampered | Restore trust mapping from authoritative source; investigate forged records. | Trusting a new public key merely because it sits in a key registry. |
 
-**Hủy private signing key không ngăn public key xác minh chữ ký lịch sử về mặt toán học**. Nhưng nếu key bị compromised, ứng dụng phải đánh giá **tính đáng tin của chữ ký** theo thời điểm và policy. Việc break-glass để cập nhật trust phải lưu bằng chứng độc lập, tránh một người tự thay public key và hợp thức hóa chữ ký giả.
+**Destroying a private signing key does not stop public keys from mathematically verifying historical signatures.** Yet if compromised, applications must evaluate **signature trustworthiness** by timestamp and policy. Break-glass trust updates need independent evidence so one person cannot swap public keys and legitimize forged signatures.
 
-**HSM non-exportable** giúp giữ private key trong ranh giới được thiết kế, nhưng **không ngăn lạm dụng một API Sign đã được cấp quyền**. Break-glass nên ràng buộc quyền ký với workflow, loại thông điệp, lý do và thời gian nếu khả năng nền tảng cho phép; tránh mở quyền Sign không giới hạn chỉ vì đang khẩn cấp.
+**Non-exportable HSMs** keep private keys inside hardware boundaries, yet **do not stop abuse of an authorized `Sign` API**. Break-glass should constrain signing by workflow, message type, reason, and time wherever supported, avoiding unbounded `Sign` access merely because an incident is underway.
 
-## 9. Java 17: policy gate minh họa cho một yêu cầu break-glass
+## 9. Java 17: illustrative policy gate for a break-glass request
 
-Ví dụ Java 17 dưới đây mô phỏng **lớp kiểm tra metadata trước khi yêu cầu IAM/PAM/KMS thực thi**. Nó cho thấy cách ràng buộc **incident ID, actor, key ID, operation, tenant, thời hạn và hai phê duyệt độc lập**.
+The Java 17 example below simulates **metadata checks prior to requesting IAM/PAM/KMS execution**. It demonstrates binding **incident ID, actor, key ID, operation, tenant, duration, and two independent approvals**.
 
-> **Giới hạn:** Đoạn mã **không cấp quyền KMS thật, không xác thực danh tính thật, không phát hành token IAM, không thực hiện HSM quorum**. Nó chỉ mô tả một **policy gate** để đào tạo. Trong production, các phê duyệt phải đến từ nguồn xác thực đáng tin, quyền phải được thực thi ở **IAM/PAM/KMS/HSM**, log audit phải được bảo vệ và trạng thái phải được lưu bền vững.
+> **Limitation:** This snippet **grants no real KMS permissions, authenticates no real identities, issues no IAM tokens, and executes no HSM quorums**. It illustrates an educational **policy gate** only. Production requires approvals from trusted authentication sources, enforcement in **IAM/PAM/KMS/HSM**, tamper-resistant audit logs, and durable persistence.
 
 ~~~java
 import java.time.Instant;
@@ -302,8 +302,8 @@ public final class BreakGlassPolicyDemo {
 
     record Decision(boolean allowed, String reasonCode) {}
 
-    // Chỉ minh họa metadata gate; các trường trong grant phải đến
-    // từ hệ thống phê duyệt/IAM có thẩm quyền, không từ client tự khai.
+    // Metadata gate illustration only; grant fields must originate
+    // from an authoritative approval/IAM system, never client claims.
     static Decision check(EmergencyGrant grant, Attempt attempt) {
         if (grant == null || attempt == null
                 || grant.incidentId() == null
@@ -339,7 +339,7 @@ public final class BreakGlassPolicyDemo {
             return new Decision(false, "INDEPENDENT_APPROVALS_REQUIRED");
         }
 
-        // Demo chỉ cho hai loại thao tác; Sign, Export, Destroy luôn chặn.
+        // Demo allows only two operations; Sign, Export, Destroy always blocked.
         if (attempt.operation() == null
                 || (attempt.operation() != Operation.DESCRIBE_KEY
                     && attempt.operation()
@@ -356,9 +356,9 @@ public final class BreakGlassPolicyDemo {
     public static void main(String[] args) {
         Instant now = Instant.now();
 
-        // Demo: giả sử incident và approvers đã được xác thực
-        // bởi một hệ thống độc lập. Trong thực tế không hard-code
-        // danh tính hay tự tin vào input chưa được kiểm tra.
+        // Demo: assumes incident and approvers were authenticated
+        // by an independent system. Never hardcode identities or
+        // blindly trust unvalidated inputs in production.
         EmergencyGrant grant = new EmergencyGrant(
                 "INC-2026-017",
                 "recovery-operator-1",
@@ -399,69 +399,69 @@ public final class BreakGlassPolicyDemo {
         System.out.println(check(grant, expired));
         // Decision[allowed=false, reasonCode=EXPIRED_OR_INVALID_TTL]
 
-        // KHÔNG trả key material, token IAM hoặc plaintext ra console.
+        // NEVER print key material, IAM tokens, or plaintext to console.
     }
 
     private BreakGlassPolicyDemo() {}
 }
 ~~~
 
-### 9.1. Những điểm học được từ ví dụ
+### 9.1. Takeaways from the example
 
-1. **Incident binding:** mọi quyền có `incidentId`, tránh quyền khẩn cấp tồn tại mà không có lý do.
-2. **Principal binding:** requester phải là actor đang thực hiện; một ticket được duyệt cho người A không tự cho người B dùng.
-3. **Key/tenant scope:** không cho phép một grant của Billing tenant A dùng trên key hoặc tenant khác.
-4. **TTL:** demo giới hạn thời hạn tối đa 30 phút và từ chối thao tác sau `expiresAt`.
-5. **Phê duyệt độc lập:** cần hai approvers không phải requester; danh tính phê duyệt **phải được kiểm chứng ở hệ thống thực**.
-6. **Allowlist operation:** `Sign`, `ExportKey` và `ScheduleKeyDeletion` luôn bị từ chối trong ví dụ; không dựa vào wildcard.
-7. **Fail closed:** dữ liệu thiếu, grant không active hoặc scope không khớp đều trả `allowed=false`.
+1. **Incident binding:** every privilege carries `incidentId`, preventing unmotivated emergency access.
+2. **Principal binding:** the requester must match the executing actor; a ticket approved for person A does not authorize person B.
+3. **Key/tenant scope:** a grant for Billing tenant A cannot operate on another key or tenant.
+4. **TTL:** the demo caps validity at 30 minutes and rejects attempts after `expiresAt`.
+5. **Independent approval:** requires two approvers distinct from the requester; approver identities **must be verified in real systems**.
+6. **Operation allowlist:** `Sign`, `ExportKey`, and `ScheduleKeyDeletion` are always denied in the demo; no wildcards.
+7. **Fail closed:** missing data, inactive grants, or mismatched scope return `allowed=false`.
 
-### 9.2. Vì sao code chưa thể bảo vệ hệ thống production?
+### 9.2. Why this code cannot protect production alone
 
-- Một object Java có `active=true` và `verifiedApprovers` **có thể bị caller giả mạo** nếu lấy trực tiếp từ request. Phải tạo grant từ **workflow đáng tin** và xác minh tính toàn vẹn ở phía server.
-- **Decision true chưa cấp quyền thật**. IAM/PAM phải kiểm tra principal, action, resource, condition và thời gian ngay tại **điểm thực thi**; không chỉ có một if trong application.
-- Không có **replay protection, session revocation, persistence, audit append-only, rate limiting, concurrency, KMS policy enforcement** hoặc cơ chế challenge xác thực.
-- Demo chỉ kiểm `tenantId` như metadata; production cần kiểm tra **quyền đối với dataset/object thực**, không tin chuỗi tenant tự khai.
-- Code chưa thực thi phê duyệt **m-of-n vật lý/mật mã** cho HSM. Không thể thay thế HSM quorum bằng `Set<String>`.
-- Giới hạn **30 phút và 2 approvers chỉ là chính sách minh họa**; hệ thống thật xác định theo độ nhạy cảm và năng lực vận hành.
+- A Java object with `active=true` and `verifiedApprovers` **can be forged by callers** if read straight from requests. Grants must come from a **trusted workflow** with server-side integrity verification.
+- **`Decision` true does not grant real privileges.** IAM/PAM must validate principal, action, resource, conditions, and timestamps at **the enforcement point**—not just an `if` in application code.
+- Lacks **replay protection, session revocation, persistence, append-only auditing, rate limiting, concurrency, KMS policy enforcement**, and authentication challenges.
+- The demo checks `tenantId` merely as metadata; production must enforce **permissions on real datasets/objects**, distrusting caller-asserted tenant strings.
+- The code does not execute **physical/cryptographic m-of-n** HSM quorums. `Set<String>` cannot substitute for HSM quorum.
+- The **30-minute and 2-approver bounds are illustrative only**; real systems calibrate to sensitivity and operational capabilities.
 
-**Thiết kế an toàn:** Ứng dụng dùng gate để diễn đạt ý định, nhưng **IAM/KMS/HSM vẫn phải từ chối độc lập** khi principal không có quyền. Khi đồng bộ trạng thái bị lỗi, chọn phương án fail closed hoặc phương án khẩn cấp **được chuẩn bị và kiểm soát riêng**, không tự động bỏ qua policy.
+**Safe design:** Applications express intent via gates, while **IAM/KMS/HSM independently deny** unauthorized principals. When state sync fails, fail closed or fall back to **separately prepared, controlled emergency procedures**, never silently bypassing policy.
 
-## 10. Những điểm developer phải thực hiện trong ứng dụng
+## 10. What developers must implement in applications
 
-Ngay cả khi break-glass do Security và KMS/HSM team quản trị, developer vẫn có các trách nhiệm:
+Even when Security and the KMS/HSM team administer break-glass, developers remain responsible for:
 
-- **Không xây endpoint backdoor** như `/admin/decrypt-all` không yêu cầu xác thực hoặc tự động bỏ qua kiểm soát.
-- **Kiểm tra data authorization** trong đường phục hồi, không chỉ kiểm tra IAM Decrypt trên KEK.
-- **Dùng đúng key ID/version và encryption context/AAD**, kể cả với dữ liệu từ backup.
-- **Không log plaintext DEK, KEK, private key, token khẩn cấp hoặc secret recovery**.
-- **Thiết kế read compatibility** để giải mã bản mã cũ khi rotation, không buộc sử dụng alias current sai phiên bản.
-- **Có cơ chế thu hồi cache/session** và ngừng sử dụng key bị compromise sau sự cố.
-- **Phân tách quyền nghiệp vụ** cho các thao tác phục hồi, ký số và xóa khóa.
-- **Theo dõi lỗi/giới hạn tài nguyên** để một workload khẩn cấp không làm cạn quota KMS, queue hoặc bộ nhớ.
-- **Viết negative tests** cho actor sai, tenant sai, key ID sai, TTL hết hạn, thiếu approver và operation bị cấm.
-- **Cung cấp metadata dependency** cho key inventory, data owner và đội DR để quyết định an toàn.
+- **Never building backdoor endpoints** like `/admin/decrypt-all` skipping authentication or controls.
+- **Enforcing data authorization** in recovery paths, not merely IAM Decrypt on the KEK.
+- **Using exact key ID/version and encryption context/AAD**, including for backup records.
+- **Never logging plaintext DEKs, KEKs, private keys, emergency tokens, or recovery secrets.**
+- **Designing read compatibility** to decrypt older ciphertexts across rotation instead of forcing mismatched `current` aliases.
+- **Supporting cache/session invalidation** and halting use of compromised keys post-incident.
+- **Separating business privileges** across recovery, digital signing, and key deletion.
+- **Monitoring errors/resource limits** so emergency recovery jobs don't exhaust KMS quotas, queues, or memory.
+- **Writing negative tests** for wrong actor, wrong tenant, wrong key ID, expired TTL, missing approvers, and forbidden operations.
+- **Supplying dependency metadata** to key inventory, data owners, and DR teams for safe decisions.
 
-Developer có thể cần một **chế độ chạy phục hồi** riêng, nhưng nó vẫn phải dùng thư viện mật mã và API KMS chuẩn. Không tự tạo cách giải mã “nhanh hơn” bằng AES-ECB, private key export hoặc tắt tag verification chỉ vì đang khẩn cấp.
+Developers may build a dedicated **recovery runner mode**, yet it must still use standard crypto libraries and KMS APIs. Never build a "faster" decrypt hack with AES-ECB, private key exports, or disabled tag checks just because it's an emergency.
 
-## 11. Audit, giám sát và bằng chứng tối thiểu
+## 11. Auditing, monitoring, and minimum evidence
 
-Break-glass là một trong những tình huống cần **audit chặt nhất** vì nó thay đổi ranh giới quyền. Một bộ sự kiện nên theo dõi:
+Break-glass demands some of the **strictest auditing** because it shifts permission boundaries. Track these events:
 
-| Sự kiện | Metadata nên có | Điều không được ghi |
+| Event | Required metadata | Must never record |
 | --- | --- | --- |
-| **EmergencyAccessRequested** | Incident ID, requester, reason code, key scope, operations, TTL. | Password, recovery token hoặc secret. |
-| **EmergencyAccessApproved/Denied** | Approver, policy version, thời điểm, điều kiện/quorum. | HSM shares, OTP hoặc bí mật xác thực. |
-| **EmergencyAccessActivated** | Principal/session/grant ref, scope, expiry, nguồn chứng thực. | Access token dạng rõ. |
-| **KMSOperationExecuted/Denied** | Key ID/version, operation, request ID, actor, outcome, thời điểm. | DEK/KEK, private key, plaintext, raw HSM command secret. |
-| **EmergencyAccessExpired/Revoked** | Grant ID, trạng thái thu hồi, thời gian, chủ thể thực hiện. | Dữ liệu nhạy cảm không phục vụ kiểm toán. |
-| **PostIncidentReview** | Kết quả đối soát, phạm vi ảnh hưởng, hành động sửa, owner. | Bản sao credential hoặc dữ liệu khách hàng không được phép. |
+| **EmergencyAccessRequested** | Incident ID, requester, reason code, key scope, operations, TTL. | Passwords, recovery tokens, or secrets. |
+| **EmergencyAccessApproved/Denied** | Approvers, policy version, timestamp, criteria/quorum. | HSM shares, OTPs, or authentication secrets. |
+| **EmergencyAccessActivated** | Principal/session/grant ref, scope, expiry, auth source. | Plaintext access tokens. |
+| **KMSOperationExecuted/Denied** | Key ID/version, operation, request ID, actor, outcome, timestamp. | DEKs/KEKs, private keys, plaintext, raw HSM command secrets. |
+| **EmergencyAccessExpired/Revoked** | Grant ID, revocation state, timestamp, executing actor. | Sensitive data irrelevant to audit. |
+| **PostIncidentReview** | Reconciliation result, impact scope, remediations, owner. | Credential copies or unauthorized customer data. |
 
-Nên có **cảnh báo tức thời hoặc gần thời gian thực** khi danh tính break-glass được sử dụng, khi thao tác `Decrypt`/`Sign` tăng bất thường, hoặc khi key policy thay đổi. Audit log cần được **bảo vệ khỏi người đang sử dụng đặc quyền**, ví dụ gửi tới kho/tài khoản quản trị tách biệt theo khả năng nền tảng.
+Configure **immediate or near-real-time alerts** whenever emergency identities activate, `Decrypt`/`Sign` rates spike, or key policies change. Audit logs must be **protected from alteration by the privileged user**—e.g., shipped to a separate account/admin domain per platform capabilities.
 
-**Một sự kiện “break-glass login succeeded” chưa đủ:** tổ chức cần biết **đã làm gì, lên key nào, vì sao và hậu quả gì**. Đồng thời, việc không có log từ một nguồn không chứng minh không có hành động nếu nguồn log đã lỗi hoặc retention không bao phủ.
+**A "break-glass login succeeded" log is insufficient:** the organization needs to know **what was done, to which keys, why, and with what impact**. Equally, missing logs from one source never prove no action occurred if log delivery failed or retention lapsed.
 
-### 11.1. Mẫu sự kiện đã lọc
+### 11.1. Filtered event sample
 
 ~~~json
 {
@@ -478,134 +478,134 @@ Nên có **cảnh báo tức thời hoặc gần thời gian thực** khi danh t
 }
 ~~~
 
-Đây chỉ là **dữ liệu minh họa**, không phải audit event thật. Một bản ghi như `ALLOWED_BY_POLICY` không thay chứng cứ KMS thực sự đã cho phép phép toán; cần đối chiếu với provider audit và kết quả tác vụ phục hồi.
+This is **illustrative data only**, not a live audit event. A record stating `ALLOWED_BY_POLICY` does not substitute for KMS proof that the operation ran; reconcile against provider audits and recovery job results.
 
-## 12. Thực hành định kỳ và mục tiêu khôi phục
+## 12. Regular drills and recovery objectives
 
-Một cơ chế break-glass chưa từng được thử có thể **thất bại đúng lúc cần nhất**. Cần chạy **tabletop exercise** và **drill được phê duyệt** với dữ liệu giả hoặc môi trường được cô lập.
+An untested break-glass mechanism may **fail right when needed most**. Run **tabletop exercises** and **approved drills** using synthetic data or isolated environments.
 
-### 12.1. Những điều phải thử
+### 12.1. What drills must verify
 
-1. Tìm được đúng người trực/approver khi hệ thống nội bộ không dùng được.
-2. Xác thực bằng phương thức dự phòng mà không cần bootstrap qua KMS đang lỗi.
-3. Kích hoạt được quyền chỉ cho key ID/operation được duyệt.
-4. KMS/HSM thực sự thực thi deny đối với key khác, `ExportKey` hoặc thao tác ngoài TTL.
-5. Audit và cảnh báo đến nhóm SOC/owner, kể cả khi một vùng giám sát chính lỗi.
-6. Dùng được đường khôi phục dữ liệu với wrapped DEK/KEK và phiên bản đúng.
-7. Không vô tình bật lại signing key hoặc chứng chỉ đã revoked.
-8. Thu hồi quyền và các credential/session còn tồn tại sau khi kết thúc.
-9. Thời gian thực tế nằm trong **RTO** và điểm phục hồi đạt **RPO** đã được phê duyệt khi thích hợp.
-10. Mọi sai khác so với runbook được ghi và có owner sửa trước kỳ drill tiếp theo.
+1. Reaching the right on-call responders/approvers when internal tools are unavailable.
+2. Authenticating via fallback paths without bootstrapping through the broken KMS.
+3. Activating privileges strictly for approved key IDs/operations.
+4. Confirming KMS/HSM genuinely denies other keys, `ExportKey`, or expired TTL calls.
+5. Delivering audits and alerts to SOC/owners even if a primary monitoring region fails.
+6. Recovering data using exact wrapped DEKs/KEKs and versions.
+7. Avoiding accidental reactivation of revoked signing keys or certificates.
+8. Revoking all lingering privileges and credentials/sessions afterward.
+9. Meeting approved **RTO** and **RPO** targets where applicable.
+10. Logging any deviations from the runbook with assigned remediation owners before the next drill.
 
-**Drill không phải lý do để giải mã dữ liệu thật không có phép**. Nên dùng key test chuyên dụng, dữ liệu mô phỏng và môi trường DR tách biệt; khi buộc kiểm tra production, phải phê duyệt phạm vi và biện pháp an toàn đặc biệt.
+**Drills are never an excuse to decrypt real production data without authorization.** Use dedicated test keys, synthetic data, and isolated DR environments; when production testing is strictly necessary, obtain special scope approval and safeguards.
 
-### 12.2. Gợi ý KPI
+### 12.2. Suggested KPIs
 
-| Chỉ số | Ý nghĩa | Lưu ý diễn giải |
+| Metric | Meaning | Interpretation caveat |
 | --- | --- | --- |
-| **Time to authorized activation** | Thời gian từ trigger được xác thực đến quyền có hiệu lực. | Không tối ưu bằng cách bỏ phê duyệt cần thiết. |
-| **Grant TTL compliance** | Mức tuân thủ thời gian cấp quyền và thu hồi. | Kiểm tra session/token thực tế, không chỉ ticket. |
-| **Approval separation** | Tỷ lệ lần kích hoạt đủ approvers độc lập/quorum. | Phải kiểm nguồn danh tính có thẩm quyền. |
-| **Audit coverage** | Tỷ lệ session/operation được đối chiếu với audit nguồn. | Một event stream thiếu không được tính là an toàn. |
-| **Recovery success** | Tỷ lệ drill đạt restore, đúng key version và đúng quyền. | Cần bao gồm negative tests và các trường hợp DR. |
-| **Post-incident review completion** | Kết quả hậu kiểm và remediation. | Không đo chỉ số lượng tài liệu đóng ticket. |
+| **Time to authorized activation** | Time from verified trigger to active privilege. | Never optimize by skipping needed approvals. |
+| **Grant TTL compliance** | Adherence to grant durations and revocations. | Verify real sessions/tokens, not just tickets. |
+| **Approval separation** | % activations meeting independent approvers/quorum. | Must verify authoritative identity sources. |
+| **Audit coverage** | % sessions/operations reconciled to source audits. | Missing event streams must not pass as safe. |
+| **Recovery success** | % drills restoring data, exact key versions, and right permissions. | Include negative tests and DR cases. |
+| **Post-incident review completion** | Completed post-reviews and remediations. | Do not measure merely by ticket closure count. |
 
-Những mục tiêu định lượng phải được thiết lập theo loại khóa, phân loại dữ liệu và nhu cầu hoạt động của tổ chức; không có một TTL/RTO/quorum cố định đúng cho mọi hệ thống.
+Quantitative targets must match key type, data classification, and operational needs; no single fixed TTL/RTO/quorum fits every system.
 
-## 13. Tình huống thực tế: Billing Service mất đường giải mã
+## 13. Real-world scenario: Billing Service loses its decryption path
 
-**Bối cảnh:** Billing Service dùng **AES-256-GCM** để mã hóa hóa đơn. Mỗi DEK được bọc dưới **billing-kek-v4** trong KMS. Một thay đổi IAM ngoài ý muốn làm ứng dụng production không thể gọi `DecryptDataKey`. Bản mã và wrapped DEK vẫn còn nguyên.
+**Context:** Billing Service encrypts invoices with **AES-256-GCM**. Each DEK is wrapped under **billing-kek-v4** in KMS. An unintended IAM change blocks production from calling `DecryptDataKey`. Ciphertexts and wrapped DEKs remain intact.
 
-### 13.1. Hướng xử lý đúng
+### 13.1. Sound response
 
-1. **SRE xác nhận lỗi:** lỗi AccessDenied xuất hiện sau đợt thay policy; chưa có bằng chứng key material bị mất.
-2. **Incident commander đánh giá:** sự cố ảnh hưởng dịch vụ trọng yếu, đường sửa policy thường lệ không thể hoàn tất kịp theo tiêu chí đã duyệt.
-3. **Security approvers xác thực yêu cầu:** giới hạn resource **billing-kek-v4**, tenant/batch bị ảnh hưởng, quyền phục hồi IAM hoặc Decrypt được xác định rõ, TTL ngắn và chủ thể vận hành.
-4. **KMS operator kích hoạt quyền:** dùng cơ chế PAM/IAM được hỗ trợ, không xuất KEK hay DEK ra máy của nhân viên.
-5. **Billing recovery worker kiểm tra data authorization:** chỉ giải mã tập hóa đơn được phê duyệt, dùng wrapped DEK, encryption context và AAD đúng.
-6. **Giám sát trực tiếp:** KMS audit và security monitoring đối soát `DecryptDataKey` theo key ID, actor, kết quả và số lượng yêu cầu.
-7. **Khắc phục nguyên nhân:** sửa policy thường trực qua quy trình có thẩm quyền, kiểm tra không mở rộng quyền ngoài ý muốn.
-8. **Kết thúc:** thu hồi session khẩn cấp, đối chiếu các bản ghi bị truy cập, xem lại IAM diff, cập nhật runbook và kiểm thử.
+1. **SRE confirms error:** `AccessDenied` began after a policy deploy; no sign of lost key material.
+2. **Incident commander triages:** critical service impacted; normal policy remediation cannot complete within approved SLAs.
+3. **Security approvers validate request:** scoped to **billing-kek-v4**, affected tenant/batch, explicit IAM recovery or Decrypt permissions, short TTL, and named operator.
+4. **KMS operator activates access:** uses supported PAM/IAM without exporting KEKs or DEKs to staff laptops.
+5. **Billing recovery worker checks data authorization:** decrypts only approved invoices using matching wrapped DEKs, encryption context, and AAD.
+6. **Live monitoring:** KMS audits and security monitoring reconcile `DecryptDataKey` by key ID, actor, outcome, and call volume.
+7. **Fix root cause:** deploy permanent policy fix through authorized change workflow without unintended privilege expansion.
+8. **Exit:** revoke emergency session, reconcile accessed records, inspect IAM diff, update runbooks and tests.
 
-### 13.2. Những cách xử lý sai
+### 13.2. Wrong responses
 
-- **Gắn quyền `kms:*` vào role của mọi service** để các lệnh Decrypt chạy lại.
-- Tắt kiểm tra tenant trong Billing Service vì “chỉ dùng để restore”.
-- Ghi DEK rõ và toàn bộ hóa đơn vào log để debug vấn đề KMS.
-- Khôi phục IAM snapshot cũ làm sống lại signing key hoặc role đã bị revoked.
-- Xóa KEK v4 và tạo một KEK mới mà không kiểm tra các DEK vẫn chỉ được bọc dưới v4.
+- **Attaching `kms:*` to every service role** to make Decrypt work again.
+- Disabling tenant checks in Billing Service because "it's only for restore."
+- Logging plaintext DEKs and full invoices to debug KMS errors.
+- Restoring an old IAM snapshot that resurrects revoked signing keys or roles.
+- Deleting KEK v4 and creating a new KEK without checking DEKs wrapped exclusively under v4.
 
-**Kết luận:** Sửa lỗi permission không cần mở toàn bộ kho khóa. Break-glass có thể phục hồi **khả năng hoạt động**, nhưng phải duy trì **ranh giới dữ liệu, chính sách sử dụng khóa và kiểm toán**.
+**Conclusion:** Fixing permissions never requires opening the whole key vault. Break-glass restores **operational capability** while preserving **data boundaries, key usage policies, and auditing**.
 
-### 13.3. Tình huống khác: private signing key bị lộ
+### 13.3. Alternate scenario: private signing key exposed
 
-Giả sử Payment Service ký sự kiện bằng S1, còn Ledger Service tin public key S1. Khi private key S1 bị nghi lộ:
+Suppose Payment Service signs events with S1 while Ledger Service trusts public key S1. When private key S1 is suspected compromised:
 
-- Đội Security có thể cần khẩn cấp **chặn Sign S1** hoặc vô hiệu hóa principal có quyền dùng S1.
-- Đội ký tạo/cấp phát S2 theo chính sách; verifier nhận public key S2 từ nguồn tin cậy trước khi chuyển luồng.
-- Ledger phải xử lý **chữ ký lịch sử** và nguy cơ chữ ký giả trong thời kỳ S1 bị ảnh hưởng, không đơn thuần chấp nhận mọi chữ ký có `kid=S1`.
-- Break-glass không được dùng để **xuất S1** với lý do “điều tra” trừ khi có một quy trình chuyên biệt được đánh giá và cho phép; đa số điều tra có thể dựa trên metadata và audit.
-- Sau thu hồi phải xác minh **không còn quyền Sign cũ**, và consumer trust được cập nhật đúng phạm vi.
+- Security may need to urgently **block Sign on S1** or disable principals permitted to use S1.
+- The signing team generates/provisions S2 per policy; verifiers obtain public key S2 from a trusted source before cutover.
+- Ledger must address **historical signatures** and potential forgeries during S1's exposure window, rather than blindly accepting every signature with `kid=S1`.
+- Break-glass must never be used to **export S1** for "investigation" unless a specialized, vetted procedure permits it; most investigations rely on metadata and audits.
+- Post-revocation, verify **zero lingering S1 Sign rights** and confirm consumer trust updates across scope.
 
-## 14. Những sai lầm phổ biến
+## 14. Common mistakes
 
-| Sai lầm | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Mitigation |
 | --- | --- | --- |
-| Coi break-glass là root account dùng thường xuyên | Mất ý nghĩa ngoại lệ; khó phát hiện lạm dụng. | Quy trình riêng, incident binding và cảnh báo mọi lần dùng. |
-| Credential khẩn cấp nằm trong hệ thống cần chính nó khôi phục | Không thể truy cập khi outage. | Recovery trust domain độc lập, diễn tập bootstrap. |
-| Chia sẻ password/OTP của một account giữa nhiều người | Không chứng minh ai đã thực hiện hành động. | Danh tính cá nhân hoặc cơ chế attribution được thiết kế, vault/PAM. |
-| Bỏ qua MFA/approver khi “quá gấp” | Tăng nguy cơ chiếm quyền và insider abuse. | Phương án leo thang dự phòng đã được phê duyệt trước. |
-| Một approver cũng là requester | Mất separation of duties. | Phê duyệt độc lập/quorum theo mức rủi ro. |
-| Cấp `*` quyền toàn bộ KMS | Có thể giải mã, ký và phá hủy nhiều key ngoài scope. | Scope theo key, action, time, principal và tenant khi có hỗ trợ. |
-| Chỉ đặt TTL trong ticket, không kiểm IAM session | Credential thực tế còn hiệu lực. | Thu hồi thực tế và xác minh token/session sau khi kết thúc. |
-| Cho phép ExportKey vì muốn phục hồi nhanh | Private key/KEK có thể bị lộ vĩnh viễn. | Dùng HSM/KMS native recovery, wrap/escrow được phê duyệt. |
-| Bỏ qua xác thực AEAD tag hoặc data authorization | Có thể chấp nhận dữ liệu giả hoặc đọc sai tenant. | Giữ nguyên quy trình xác thực và kiểm tra quyền trong restore. |
-| Khôi phục policy/trust snapshot cũ mà không đối chiếu revoke | Khóa đã lộ được kích hoạt lại. | Reconcile với nguồn revocation có thẩm quyền trước khi dùng. |
-| Hủy KEK ngay khi thấy key compromise | Có thể mất khả năng đọc dữ liệu và backup. | Dependency inventory, plan rewrap/re-encrypt, phê duyệt. |
-| Rotate KEK mà bỏ qua DEK đã lộ | Bản mã cũ vẫn có nguy cơ giải mã. | Đánh giá thay DEK và re-encrypt theo phạm vi ảnh hưởng. |
-| Tắt KMS audit để tăng throughput khi khẩn cấp | Mất bằng chứng và khả năng phát hiện hành động trái phép. | Bảo đảm đường ghi audit độc lập và theo dõi hoạt động. |
-| Không dọn quyền/caches sau sự cố | Quyền khẩn cấp trở thành quyền thường trực. | Expiry, revoke, reissue credential và hậu kiểm. |
-| Chỉ diễn tập “đăng nhập thành công” | Không biết có thể restore dữ liệu và khóa đúng phiên bản hay không. | Drill toàn chuỗi, negative tests, RPO/RTO. |
-| Đưa secret khẩn cấp vào ticket/chat | Rò vật liệu khóa/credential tới nơi ngoài scope. | Lưu tham chiếu và bằng chứng đã lọc, không copy secret. |
+| Treating break-glass as a daily root account | Loses exception status; hard to spot abuse. | Dedicated process, incident binding, alert on every use. |
+| Storing emergency credentials inside the system they must recover | Inaccessible during outages. | Independent recovery trust domain; bootstrap drills. |
+| Sharing one account's password/OTP among staff | Cannot attribute who acted. | Individual identities or designed attribution, vault/PAM. |
+| Skipping MFA/approvers when "too urgent" | Raises hijacking and insider abuse risk. | Pre-approved backup escalation procedures. |
+| Approver is also the requester | Breaks separation of duties. | Independent approval/quorum per risk level. |
+| Granting `*` across all of KMS | Can decrypt, sign, and destroy out-of-scope keys. | Scope by key, action, time, principal, and tenant if supported. |
+| Enforcing TTL only in tickets, not IAM sessions | Real credentials stay live. | Real revocation and post-exit verification of tokens/sessions. |
+| Allowing ExportKey for faster recovery | Private keys/KEKs may leak permanently. | Use native HSM/KMS recovery, approved wrap/escrow. |
+| Skipping AEAD tag or data authorization checks | Accepts tampered data or reads wrong tenant. | Preserve full verification and authorization during restores. |
+| Restoring old IAM/trust snapshots without revocation sync | Exposed keys reactivate. | Reconcile against authoritative revocation sources first. |
+| Destroying KEK immediately upon compromise | Can lose data and backup readability. | Dependency inventory, rewrap/re-encrypt plan, approvals. |
+| Rotating KEK while ignoring exposed DEKs | Old ciphertexts remain readable. | Evaluate DEK replacement and re-encryption across scope. |
+| Disabling KMS audits for throughput during emergencies | Blind to unauthorized actions. | Protect independent audit pipelines and monitoring. |
+| Failing to clean up grants/caches post-incident | Temporary emergency rights turn permanent. | Expiry, revocation, credential reissue, post-review. |
+| Drilling only "login succeeded" | Unknown whether data and exact key versions restore. | Full end-to-end drills, negative tests, RPO/RTO. |
+| Pasting emergency secrets into tickets/chat | Leaks credentials/key material out of scope. | Record references and sanitized evidence; never copy secrets. |
 
-## 15. Checklist thiết kế và vận hành break-glass
+## 15. Break-glass design and operations checklist
 
-Trước khi chấp nhận một thiết kế, cần trả lời:
+Before approving a design, verify:
 
-1. **Trigger:** tình huống nào được coi là khẩn cấp, và ai được quyền xác nhận?
-2. **Fallback:** đã thử đường khẩn cấp khi IAM/IdP/KMS hoặc vùng triển khai chính gặp lỗi chưa?
-3. **Identity:** ai giữ credential; MFA và attribution được thực hiện thế nào?
-4. **Approval:** có separation of duties/dual control/quorum phù hợp không?
-5. **Scope:** quyền được giới hạn theo key ID, operation, workload, environment và tenant khi nền tảng hỗ trợ chưa?
-6. **TTL:** IAM/PAM/session có hết hạn thật và được thu hồi khi kết thúc không?
-7. **Recovery material:** nếu HSM/KMS cần backup, phương án có được provider hỗ trợ và thử phục hồi chưa?
-8. **Non-exportable:** có ngăn việc xuất private/KEK sai policy không?
-9. **Dependencies:** inventory có tìm được wrapped DEK, ciphertext, archive, signing consumers và backups liên quan không?
-10. **AEAD/authorization:** ứng dụng vẫn kiểm tra GCM tag, encryption context và quyền đọc dữ liệu chưa?
-11. **Trust:** key ký/chứng chỉ đã revoked có bị tái kích hoạt khi restore không?
-12. **Audit:** log được bảo vệ ngoài tầm sửa của người dùng quyền khẩn cấp và có cảnh báo kịp thời không?
-13. **Destroy:** hành động hủy key có yêu cầu phê duyệt và kiểm kê dữ liệu độc lập không?
-14. **Exit:** runbook có bước revoke session, rotate credential, kiểm tra policy và hậu kiểm không?
-15. **Drill:** đã kiểm thử cả success path và các trường hợp thất bại trong đúng giới hạn an toàn chưa?
-16. **Ownership:** đội nào chịu trách nhiệm cập nhật, thử lại và duyệt ngoại lệ của runbook?
+1. **Triggers:** Which situations qualify as emergencies, and who holds authority to declare them?
+2. **Fallbacks:** Has the emergency path been tested when primary IAM/IdP/KMS or regions fail?
+3. **Identity:** Who holds credentials, and how are MFA and attribution enforced?
+4. **Approvals:** Are separation of duties, dual control, and quorums calibrated appropriately?
+5. **Scope:** Are privileges restricted by key ID, operation, workload, environment, and tenant where supported?
+6. **TTL:** Do IAM/PAM/sessions truly expire and get revoked upon completion?
+7. **Recovery material:** If HSM/KMS needs backups, is the method provider-supported and restore-tested?
+8. **Non-exportable:** Are out-of-policy exports of private keys/KEKs blocked?
+9. **Dependencies:** Can inventory locate affected wrapped DEKs, ciphertexts, archives, signing consumers, and backups?
+10. **AEAD/authorization:** Do apps still enforce GCM tags, encryption contexts, and data read authorization?
+11. **Trust:** Are revoked signing keys/certificates prevented from reviving during restores?
+12. **Auditing:** Are logs protected beyond emergency users' edit reach, with timely alerts?
+13. **Destruction:** Do destructive actions still require independent approval and data dependency checks?
+14. **Exit:** Do runbooks enforce session revocation, credential rotation, policy checks, and post-reviews?
+15. **Drills:** Have both happy paths and failure bounds been safely tested?
+16. **Ownership:** Which team owns keeping the runbook updated, drilled, and governing exceptions?
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-check questions
 
-1. **Break-glass access** khác quyền IAM thường trực và JIT privilege ở đâu?
-2. Vì sao tài khoản khẩn cấp với mọi quyền KMS có thể nguy hiểm hơn thiếu một đường phục hồi được thiết kế tốt?
-3. **Dual control/quorum** khác việc một người bấm phê duyệt hai lần như thế nào?
-4. Khi IAM chính đang lỗi, cần chú ý gì để credential và cơ chế phê duyệt khẩn cấp vẫn dùng được?
-5. Tại sao `Sign`, `Decrypt` và `ExportKey` cần những chính sách khẩn cấp khác nhau?
-6. Nếu ứng dụng đã có quyền KMS Decrypt, nó có được phép bỏ kiểm tra quyền tenant trong giai đoạn phục hồi không?
-7. **HSM non-exportable key** có thể bị lạm dụng qua Sign/Decrypt API không?
-8. Khi KEK v4 bị nghi lộ và còn wrapped DEK trên backup, điều gì cần được đánh giá trước khi destroy?
-9. Vì sao một snapshot IAM có tính toàn vẹn nhưng được tạo trước revocation vẫn không nên restore quyền nguyên xi?
-10. TTL ghi trong ticket có đủ để bảo đảm quyền khẩn cấp tự mất hiệu lực không?
-11. Nếu khóa ký S1 bị lộ, việc chuyển sang S2 có tự xử lý tất cả chữ ký lịch sử hay không?
-12. Tại sao audit log nên nằm ngoài miền quyền có thể bị người dùng break-glass sửa?
-13. Một drill đăng nhập thành công đã chứng minh đạt RTO và khôi phục đúng key versions chưa?
-14. Developer cần hỗ trợ những điểm nào trong ứng dụng để quá trình break-glass không phá vỡ AAD, key usage và phân quyền?
-15. Cần thực hiện điều gì ngay sau khi kết thúc một phiên break-glass để tránh quyền khẩn cấp tồn tại lâu dài?
-16. Trong tình huống mất đường KMS Decrypt do policy sai, tại sao không nên xuất KEK dạng rõ để giải mã tạm?
+1. How does **break-glass access** differ from standing IAM privileges and JIT privileges?
+2. Why can an emergency account with unrestricted KMS permissions be riskier than lacking a recovery path?
+3. How do **dual control/quorum** differ from one person clicking approve twice?
+4. When primary IAM fails, what ensures emergency credentials and approvals still work?
+5. Why do `Sign`, `Decrypt`, and `ExportKey` demand different emergency policies?
+6. If an application holds KMS Decrypt access, may it skip tenant authorization during recovery?
+7. Can a **non-exportable HSM key** still be abused through Sign/Decrypt APIs?
+8. When KEK v4 is suspected compromised and wrapped DEKs sit in backups, what must be checked before destruction?
+9. Why shouldn't an intact IAM snapshot taken before a revocation be restored verbatim?
+10. Is a TTL written inside a ticket enough to ensure emergency privileges expire automatically?
+11. If signing key S1 leaks, does rotating to S2 automatically resolve all historical signatures?
+12. Why must audit logs sit outside permissions modifiable by break-glass users?
+13. Does a successful login drill prove RTO and exact key-version recovery?
+14. What must developers support in applications so break-glass never breaks AAD, key usage, or authorization?
+15. What must happen right after a break-glass session ends so emergency privileges don't linger?
+16. When losing KMS Decrypt due to bad policy, why shouldn't teams export the raw KEK to decrypt temporarily?
 
-**Ghi nhớ:** **Break-glass access** là cơ chế truy cập **được chuẩn bị trước, chỉ dùng khi khẩn cấp, giới hạn quyền và thời gian, có phê duyệt độc lập và kiểm toán chặt chẽ**. Trong quản lý khóa, nó không cho phép bỏ qua **key usage, tenant authorization, xác thực chữ ký/AEAD tag, KMS/HSM custody hoặc dependency inventory**. Cơ chế tốt giúp tổ chức **khôi phục an toàn, cô lập khóa bị lộ, thu hồi quyền và tiếp tục vòng đời khóa** mà không biến tình huống khẩn cấp thành con đường đánh cắp bí mật hoặc hủy dữ liệu.
+**Key takeaway:** **Break-glass access** is an emergency path that is **prepared in advance, reserved for genuine crises, bounded in privilege and duration, independently approved, and strictly audited**. In key management, it never licenses bypassing **key usage, tenant authorization, signature/AEAD tag verification, KMS/HSM custody, or dependency inventory**. A strong mechanism lets organizations **recover safely, isolate exposed keys, revoke access, and sustain the key lifecycle** without turning crises into vectors for secret theft or data destruction.

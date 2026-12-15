@@ -1,77 +1,77 @@
-# Người dùng thuộc nhiều tổ chức và ngữ cảnh đang hoạt động
+# Multi-Organization Users and Active Context
 
-Trong nền tảng B2B, một người có thể đồng thời làm việc cho nhiều tổ chức. Lan có thể là quản trị viên tại Acme nhưng chỉ là người học tại Globex. Dùng chung một tài khoản giúp trải nghiệm thuận tiện hơn, nhưng cũng tạo ra một câu hỏi bắt buộc cho mỗi thao tác: **request hiện tại đang hành động trong tổ chức nào và theo quyền nào của tổ chức đó?**
+In a B2B platform, one person can work for multiple organizations simultaneously. Lan may be an administrator at Acme while only a learner at Globex. Sharing a single account makes the experience smoother, but also raises a mandatory question for every operation: **in which organization and under which permissions of that organization is the current request acting?**
 
-Danh sách membership và ngữ cảnh đang hoạt động không phải cùng một dữ liệu. Membership mô tả quan hệ của người dùng với các tổ chức; ngữ cảnh hoạt động xác định phạm vi mà một request hoặc một phiên làm việc của ứng dụng đang sử dụng.
+The membership list and the active context are not the same piece of data. Membership describes a user's relationships with organizations; active context identifies the scope that a single request or application session is currently using.
 
-Bài học tham chiếu Organizations trong Keycloak 26.8.2. Những khả năng scope, mapper và quản lý membership cần đối chiếu đúng phiên bản triển khai. Các ví dụ áp dụng đa nền tảng, không phụ thuộc Java hoặc Spring.
+This lesson references Organizations in Keycloak 26.8.2. Scope, mapper, and membership management capabilities must be verified against the exact deployed version. Examples apply across platforms and do not depend on Java or Spring.
 
-## 1. Một danh tính, nhiều quan hệ và nhiều tập quyền
+## 1. One Identity, Multiple Relationships, and Multiple Permission Sets
 
-Giả sử Lan là một user trong realm `learning-b2b`:
+Suppose Lan is a user in the `learning-b2b` realm:
 
-| Organization | Quan hệ | Quyền trong sản phẩm |
+| Organization | Relationship | Product Permissions |
 |---|---|---|
-| Acme | Thành viên | Quản lý lớp học và mời người học |
-| Globex | Thành viên | Xem khóa học được cấp |
-| Initech | Không phải thành viên | Không có quyền truy cập theo membership |
+| Acme | Member | Manage classes and invite learners |
+| Globex | Member | View assigned courses |
+| Initech | Not a member | No membership-based access |
 
-Cặp issuer/subject xác định Lan trong không gian danh tính của realm. Cặp đó không tự xác định tenant đang được dùng hoặc quyền ở tenant nào.
+The issuer/subject pair identifies Lan within the realm's identity space. That pair alone does not identify which tenant is currently in use or which permissions apply in which tenant.
 
-Theo mô hình Organizations, user realm có thể liên kết với nhiều tổ chức; quản lý membership không yêu cầu tạo một user local mới cho mỗi tổ chức. Xem [Managing members của Keycloak 26.8.2](https://www.keycloak.org/docs/26.8.2/server_admin/index.html#_managing_members).
+Under the Organizations model, a realm user can be linked to multiple organizations; managing memberships does not require creating a new local user per organization. See [Keycloak 26.8.2 Managing members](https://www.keycloak.org/docs/26.8.2/server_admin/index.html#_managing_members).
 
-Cần phân biệt ít nhất ba dữ liệu:
+At least three pieces of data must be distinguished:
 
 ```text
-Danh tính: Lan là ai trong realm?
-Membership: Lan thuộc những tổ chức nào?
-Ngữ cảnh request: Lan đang làm gì trong tổ chức nào?
+Identity: Who is Lan in the realm?
+Memberships: Which organizations does Lan belong to?
+Request context: What is Lan doing in which organization?
 ```
 
-Không đặt một thuộc tính user toàn cục như `currentOrganization=acme` rồi dùng nó cho mọi ứng dụng và mọi tab. Người dùng có thể đang mở Acme ở tab này và Globex ở tab khác. Một trường toàn cục thay đổi âm thầm có thể làm request được xử lý sai ngữ cảnh.
+Do not store a global user attribute like `currentOrganization=acme` and use it across every application and every tab. A user may have Acme open in one tab and Globex in another. A silently mutating global field can cause requests to be processed in the wrong context.
 
-## 2. Ngữ cảnh đang hoạt động thuộc về đường xử lý cụ thể
+## 2. Active Context Belongs to a Specific Execution Path
 
-Một active context có thể được ứng dụng biểu diễn bằng route, session phía máy chủ hoặc một trạng thái request được thiết kế rõ ràng. Dù chọn cách nào, phía máy chủ vẫn phải kiểm tra nó với bằng chứng danh tính và quyền.
+An active context can be represented by the application via a route, a server-side session, or an explicitly designed request state. Regardless of the representation, the server must still validate it against identity and permission evidence.
 
-Ví dụ các route:
+Route examples:
 
 ```text
 /tenants/acme/courses
 /tenants/globex/courses
 ```
 
-Tên `acme` trong URL là một lựa chọn tenant. Nó chưa phải bằng chứng Lan thuộc Acme. API cần ánh xạ route vào tenant đã biết, sau đó kiểm tra membership và hành động được yêu cầu.
+The name `acme` in the URL is a tenant selection. It is not yet proof that Lan belongs to Acme. The API must map the route to a known tenant, then verify membership and the requested action.
 
-Một context được xác nhận ở máy chủ có thể gồm:
+A server-verified context might contain:
 
 ```text
 issuer
 subject
 active_tenant_id
-organization_id hoặc mapping phù hợp
-nguồn quyền dùng để đánh giá
-thời điểm/phiên bản bằng chứng nếu được quản lý
+organization_id or appropriate mapping
+permission source used for evaluation
+evidence timestamp/version if managed
 ```
 
-Đây là cấu trúc khái niệm của ứng dụng, không phải tập claim bắt buộc hoặc một trường active-organization chuẩn của Keycloak.
+This is an application conceptual structure, not a mandatory claim set or a standard Keycloak active-organization field.
 
-Nếu tenant xuất hiện đồng thời ở path, header và request body, phải có một nguồn có thẩm quyền hoặc quy tắc từ chối mâu thuẫn. Không kiểm tra quyền theo header Acme rồi dùng `tenantId=globex` từ body để ghi dữ liệu.
+If the tenant appears simultaneously in the path, header, and request body, there must be a single authoritative source or a rule rejecting conflicts. Do not authorize against an Acme header and then use `tenantId=globex` from the body to write data.
 
-## 3. Yêu cầu organization scope để lấy ngữ cảnh token phù hợp
+## 3. Requesting Organization Scopes to Obtain Appropriate Token Context
 
-Keycloak có cơ chế đưa thông tin organization vào token thông qua scope và mapper. Theo tài liệu 26.8.2, những dạng yêu cầu chính gồm:
+Keycloak provides mechanisms to put organization information into tokens via scopes and mappers. Per the 26.8.2 documentation, the primary request forms include:
 
-| Dạng scope | Mục đích |
+| Scope Form | Purpose |
 |---|---|
-| `organization` | Chọn ngữ cảnh một tổ chức; nếu có nhiều membership, có thể cần bước chọn tổ chức trong luồng xác thực |
-| `organization:acme` | Yêu cầu tổ chức có alias `acme` |
-| `organization:*` | Yêu cầu thông tin các tổ chức mà user là thành viên |
-| Nhiều scope cụ thể | Ví dụ `organization:acme organization:globex`, theo khả năng phiên bản |
+| `organization` | Selects a single organization context; if multiple memberships exist, an organization selection step may be needed during authentication |
+| `organization:acme` | Requests the organization with alias `acme` |
+| `organization:*` | Requests information about the organizations of which the user is a member |
+| Multiple specific scopes | E.g., `organization:acme organization:globex`, depending on version capabilities |
 
-Không trộn tùy ý các dạng scope khác nhau trong cùng request. Tài liệu phiên bản này nêu rằng request alias không tồn tại hoặc không phù hợp membership sẽ bị từ chối. Xem [Mapping organization claims](https://www.keycloak.org/docs/26.8.2/server_admin/index.html#_mapping_organization_claims).
+Do not arbitrarily mix different scope forms in the same request. That version's documentation states that requests with a non-existent alias or non-matching membership are rejected. See [Mapping organization claims](https://www.keycloak.org/docs/26.8.2/server_admin/index.html#_mapping_organization_claims).
 
-Một phần authorization request minh họa:
+Illustrative authorization request excerpt:
 
 ```text
 client_id=learning-portal
@@ -79,25 +79,25 @@ response_type=code
 scope=openid organization:acme
 ```
 
-Đây chỉ là phần liên quan organization. Giao dịch đăng nhập thật vẫn phải có redirect URI, state, PKCE và các ràng buộc OIDC tương ứng với loại client.
+This shows only the organization-related portion. A real login transaction must still include the redirect URI, state, PKCE, and OIDC constraints appropriate to the client type.
 
-### 3.1. Mapper quyết định dữ liệu được xuất
+### 3.1. Mappers Decide Which Data Is Emitted
 
-Không giả định ID, group, role hoặc mọi thuộc tính tổ chức đều có trong token theo mặc định. Cần cấu hình mapper và loại token đích theo hợp đồng ứng dụng. Chẳng hạn tùy chọn đưa organization ID vào claim cần được bật nếu API dựa trên ID đó.
+Do not assume IDs, groups, roles, or all organization attributes are present in tokens by default. Configure the mapper and target token type per the application contract. For example, the option to include the organization ID in the claim must be enabled if the API relies on that ID.
 
-Thông tin hiển thị trong ID Token ở frontend không tự đồng nghĩa access token gửi API có cùng dữ liệu. Phải kiểm tra token và mapper đúng cho resource server.
+Information appearing in the frontend's ID Token does not mean the access token sent to the API contains the same data. Verify the exact token and mapper for the resource server.
 
-### 3.2. Refresh không phải lệnh đổi tổ chức mặc định
+### 3.2. Refresh Is Not a Default Organization-Switch Command
 
-Không giả định gọi `updateToken()` hoặc refresh token hiện có sẽ chuyển từ Acme sang Globex. Token refresh và thay đổi scope/ngữ cảnh có những ràng buộc giao thức riêng.
+Do not assume calling `updateToken()` or refreshing an existing token switches from Acme to Globex. Token refresh and changing scopes/context have their own protocol constraints.
 
-Ứng dụng cần bắt đầu authorization request với tổ chức mong muốn hoặc dùng cơ chế đổi ngữ cảnh được phiên bản và thư viện hỗ trợ rõ ràng. SSO có thể giúp người dùng không phải nhập lại mật khẩu, nhưng ứng dụng vẫn phải nhận và kiểm tra kết quả giao dịch mới.
+The application must initiate an authorization request with the desired organization or use a context-switching mechanism explicitly supported by the version and library. SSO can spare the user from re-entering a password, but the application must still receive and verify the new transaction result.
 
-## 4. Hai mô hình token cần lựa chọn có chủ đích
+## 4. Two Token Models to Choose Intentionally
 
-### 4.1. Token chứa một organization context
+### 4.1. Token Containing One Organization Context
 
-Ví dụ phần payload sau khi mapper phù hợp đã được cấu hình:
+Example payload excerpt after appropriate mapper configuration:
 
 ```json
 {
@@ -109,15 +109,15 @@ Ví dụ phần payload sau khi mapper phù hợp đã được cấu hình:
 }
 ```
 
-Token này có thông tin Acme trong claim tổ chức. API có thể yêu cầu tổ chức tương ứng với tenant của request phải hiện diện theo hợp đồng đã chọn.
+This token carries Acme information in the organization claim. The API can require that the organization matching the request's tenant be present per the chosen contract.
 
-Ưu điểm là phạm vi sử dụng dễ giải thích hơn. Khi chuyển tổ chức, ứng dụng cần nhận bằng chứng mới phù hợp; không chỉ sửa tên organization trên giao diện rồi tiếp tục gửi token cũ.
+The advantage is that usage scope is easier to reason about. When switching organizations, the application must obtain matching new evidence; do not merely update the organization name in the UI and keep sending the old token.
 
-Tuy nhiên, chỉ chọn một organization scope không tự chứng minh mọi role ở các claim khác đã được giới hạn vào tổ chức đó. Cần xem mapper và nguồn quyền thực tế.
+However, selecting a single organization scope does not by itself prove that all roles in other claims are restricted to that organization. Check the actual mappers and permission sources.
 
-### 4.2. Token chứa nhiều organization
+### 4.2. Token Containing Multiple Organizations
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```json
 {
@@ -132,57 +132,57 @@ Ví dụ minh họa:
 }
 ```
 
-Token thể hiện nhiều quan hệ; nó không tự chọn một tổ chức đang hoạt động cho mọi request. API vẫn nhận một lựa chọn tenant cụ thể và kiểm tra request trong phạm vi đó.
+The token represents multiple relationships; it does not pick one active organization for every request. The API still receives a specific tenant choice and validates the request within that scope.
 
-Không chọn phần tử đầu tiên của object để làm tenant mặc định. Thứ tự serialization không phải lựa chọn của người dùng hoặc quy tắc phân quyền. Nếu không thể xác định một ngữ cảnh duy nhất theo hợp đồng, ứng dụng cần yêu cầu lựa chọn rõ ràng hoặc từ chối thao tác.
+Do not pick the first element of the object as a default tenant. Serialization order is neither a user choice nor an authorization rule. If a single context cannot be determined unambiguously per contract, the application must ask for explicit selection or deny the operation.
 
-| Tiêu chí | Một organization trong ngữ cảnh token | Nhiều organization trong token |
+| Criterion | Single Organization in Token Context | Multiple Organizations in Token |
 |---|---|---|
-| Chuyển ngữ cảnh | Thường cần lấy token/ngữ cảnh mới phù hợp | Có thể dùng lựa chọn request nếu hợp đồng cho phép |
-| Trách nhiệm API | Khớp tenant với context token và quyền tương ứng | Chọn đúng organization trong bằng chứng nhiều tổ chức |
-| Rủi ro cần tránh | Token cũ bị dùng sau khi UI đã chuyển | Ghép membership/quyền nhiều tổ chức thành quyền chung |
-| Dữ liệu được phát hành | Có thể hạn chế thông tin tổ chức không cần thiết | Có thể lộ nhiều metadata hơn nếu mapper xuất rộng |
+| Context switching | Usually requires obtaining a matching new token/context | Can use request selection if contract permits |
+| API responsibility | Match tenant to token context and corresponding permissions | Select the right organization within multi-organization evidence |
+| Risk to avoid | Old token used after UI switched | Merging memberships/permissions across organizations into shared rights |
+| Emitted data | Can limit unnecessary organization info | Can expose more metadata if mappers emit broadly |
 
-## 5. Quyền phải được đọc trong đúng tổ chức
+## 5. Permissions Must Be Read in the Exact Organization
 
-Một lỗi đặc biệt nguy hiểm là gom role từ các organization thành một tập chung rồi kiểm tra `admin` mà không giữ nguồn của role.
+A particularly dangerous bug is collecting roles from multiple organizations into a flat set and checking `admin` without preserving the role's origin.
 
-Giả sử dữ liệu quyền có ý nghĩa:
+Suppose permission data means:
 
 ```text
 Acme:   course-manager
 Globex: learner
 ```
 
-Nếu backend biến nó thành:
+If the backend turns that into:
 
 ```text
-Lan có các role: course-manager, learner
+Lan has roles: course-manager, learner
 ```
 
-rồi áp dụng `course-manager` cho Globex, ranh giới tenant đã bị mất.
+and applies `course-manager` to Globex, the tenant boundary is lost.
 
-### 5.1. Cẩn trọng với các claim role chung
+### 5.1. Be Careful with Flat Role Claims
 
-Tài liệu Keycloak 26.8.2 mô tả mapper đưa group role mappings vào bên trong `organization` claim theo từng tổ chức. Đồng thời, các claim role chuẩn ở cấp chung có thể chứa role từ các group, bao gồm organization groups, theo cơ chế mapping hiện hành. Vì vậy không suy ra rằng role ở cấp chung luôn có cùng phạm vi với active organization. Xem [Organization groups và token mapping](https://www.keycloak.org/docs/26.8.2/server_admin/index.html#_managing_groups_).
+Keycloak 26.8.2 documentation describes mappers placing group role mappings inside the `organization` claim per organization. At the same time, standard top-level role claims may contain roles from groups, including organization groups, under current mapping mechanisms. Therefore, do not assume a top-level role always shares the same scope as the active organization. See [Organization groups and token mapping](https://www.keycloak.org/docs/26.8.2/server_admin/index.html#_managing_groups_).
 
-Ứng dụng cần một hợp đồng nguồn quyền rõ ràng, chẳng hạn:
+The application needs an explicit permission source contract, such as:
 
-- Đọc các role theo organization context đã được ánh xạ phù hợp.
-- Hoặc tra entitlement trong hệ thống quyền có khóa gồm subject và tenant.
-- Hoặc hỏi PDP với tenant/resource context đáng tin theo thiết kế.
+- Reading roles under the appropriately mapped organization context.
+- Or looking up entitlements in a permission system keyed by subject and tenant.
+- Or querying a PDP with a trusted tenant/resource context per design.
 
-Không lấy role có phạm vi không rõ để suy luận quyền tenant. Một role quản trị toàn nền tảng, nếu sản phẩm có, cũng phải được thiết kế riêng và kiểm soát rõ, không phát sinh do làm mất chiều organization.
+Do not take a role with unclear scope to infer tenant permissions. A platform-wide admin role, if the product has one, must also be designed and controlled explicitly, not emerge from dropping the organization dimension.
 
-### 5.2. Membership không tự là quyền quản trị
+### 5.2. Membership Is Not Automatically Administrative Privilege
 
-Một user được mời vào tổ chức hoặc được thêm qua IdP có thể chỉ cần quyền cơ bản. Quyền mời người khác, cấp role hoặc quản lý thanh toán là các quyền khác.
+A user invited into an organization or added via an IdP may only need basic rights. Rights to invite others, grant roles, or manage billing are separate permissions.
 
-Không biến mọi member của tổ chức thành admin trong ứng dụng chỉ vì danh tính đã được xác thực bởi IdP doanh nghiệp.
+Do not turn every member of an organization into an admin in the application merely because their identity was authenticated by an enterprise IdP.
 
-## 6. API phải tạo tenant context đã được xác nhận
+## 6. APIs Must Construct a Verified Tenant Context
 
-Luồng xử lý khái niệm:
+Conceptual processing flow:
 
 ```text
 handleRequest(request):
@@ -198,11 +198,11 @@ handleRequest(request):
     return executeWithinTenant(tenant, request.resource)
 ```
 
-`verifyAccessToken` bao gồm kiểm tra issuer, audience, tính toàn vẹn và thời hạn theo hợp đồng token. Không đọc một payload chưa xác minh rồi coi organization claim là bằng chứng. Những yêu cầu kiểm tra issuer/audience được nhấn mạnh trong [JWT Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725.html#section-3.9).
+`verifyAccessToken` includes verifying issuer, audience, integrity, and expiration per the token contract. Do not read an unverified payload and treat the organization claim as evidence. Issuer/audience validation requirements are emphasized in [JWT Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725.html#section-3.9).
 
-`requireOrganizationEvidenceMatches` không nhất thiết chỉ đọc một claim. Nguồn membership và độ mới phụ thuộc yêu cầu sản phẩm. Nhưng kết quả phải gắn với tenant của request, không chỉ xác nhận user thuộc ít nhất một organization bất kỳ.
+`requireOrganizationEvidenceMatches` does not necessarily just read a claim. Membership source and freshness depend on product requirements. However, the outcome must bind to the request's tenant, not merely confirm the user belongs to at least one arbitrary organization.
 
-Với dữ liệu cơ sở dữ liệu, điều kiện tenant vẫn cần đi cùng thao tác:
+For database data, the tenant condition must still accompany the operation:
 
 ```sql
 SELECT id, title
@@ -211,134 +211,134 @@ WHERE tenant_id = :authorized_tenant_id
   AND id = :course_id;
 ```
 
-Việc token chứa Globex không tự làm query bỏ qua điều kiện tenant trở nên an toàn. Job nền, kho tệp, search index và cache cũng phải giữ phạm vi tương ứng.
+A token containing Globex does not automatically make a query omitting the tenant condition safe. Background jobs, file stores, search indexes, and caches must also maintain corresponding scoping.
 
-### 6.1. Nếu không có ngữ cảnh phù hợp
+### 6.1. If No Valid Context Exists
 
-Không tự chuyển sang tenant đầu tiên tìm thấy chỉ để request thành công. Điều này có thể làm thao tác ghi xảy ra ở một tổ chức khác với điều người dùng đang thấy.
+Do not automatically fall back to the first tenant found just to make the request succeed. That could cause a write to happen in a different organization from what the user is looking at.
 
-Với một hành động nhạy cảm, cần trả lỗi hoặc yêu cầu chọn ngữ cảnh; khi membership đã bị thu hồi, ứng dụng phải bỏ lựa chọn không còn hợp lệ và hướng dẫn chọn tổ chức khác theo khả năng hiện có.
+For sensitive actions, return an error or require context selection; when membership has been revoked, the application must drop the invalid selection and guide the user to choose another organization according to available capabilities.
 
-## 7. Chuyển tổ chức là một giao dịch của ứng dụng
+## 7. Switching Organizations Is an Application Transaction
 
-Một thao tác chuyển từ Acme sang Globex nên có các trạng thái rõ ràng:
-
-```text
-Đang dùng Acme
-    -> Người dùng chọn Globex
-    -> Đang xác nhận/lấy ngữ cảnh Globex
-    -> Nhận và kiểm tra bằng chứng phù hợp
-    -> Kích hoạt Globex và tải dữ liệu Globex
-```
-
-Nếu bước lấy ngữ cảnh thất bại, giao diện phải biết đang ở trạng thái nào. Không hiển thị tiêu đề Globex nhưng tiếp tục thực hiện thao tác bằng quyền/ngữ cảnh Acme mà không cho người dùng biết.
-
-Một trình tự thực tế gồm:
-
-1. Ghi nhận tổ chức đích và giao dịch chuyển trong phạm vi phiên/tab phù hợp.
-2. Tạm dừng các thao tác ghi đang phụ thuộc ngữ cảnh chưa xác định.
-3. Lấy hoặc xác nhận token/context mới theo mô hình chọn.
-4. Kiểm tra tổ chức nhận được đúng với tổ chức đích và danh tính dự kiến.
-5. Thay bộ quyền hiển thị và dữ liệu gắn với tổ chức.
-6. Xử lý cache và các request cũ theo quy tắc rõ ràng.
-
-### 7.1. Request đã gửi trước khi chuyển vẫn có ngữ cảnh riêng
-
-Một request Acme có thể hoàn tất sau khi người dùng đã chuyển giao diện sang Globex. Điều đó không tự có nghĩa server xử lý sai: request có thể đã được gửi hợp lệ cho Acme trước đó.
-
-Vấn đề là frontend không được đưa response Acme vào màn hình Globex. Có thể gắn mỗi lần chuyển một mã phiên bản context của tab, rồi chỉ áp dụng response khi tenant và phiên bản còn khớp với request đã tạo.
-
-Hủy request phía browser giúp giảm xử lý không cần thiết, nhưng không bảo đảm server chưa thực hiện tác động. Với thao tác ghi, vẫn cần tenant tường minh, kết quả giao dịch rõ ràng và cơ chế idempotency/đối soát nếu nghiệp vụ yêu cầu.
-
-### 7.2. Return URL và state cũng phải giữ đúng đích
-
-Nếu chuyển tổ chức dẫn đến một vòng authorization, liên kết giao dịch với tổ chức mong muốn bằng trạng thái được kiểm soát. Không tin một `organization` hoặc `returnTo` tùy ý trong callback để tự quyết định quyền hoặc điều hướng đến bất kỳ URL nào.
-
-Khi callback hoàn tất, kiểm tra kết quả rồi mới cập nhật active context. Một giao dịch cũ đến muộn không được tự ghi đè lựa chọn mới hơn của người dùng.
-
-## 8. Nhiều tab, nhiều ứng dụng và session dùng chung
-
-Một người có thể mở:
+Switching from Acme to Globex should have clear states:
 
 ```text
-Tab 1: Acme / quản lý lớp học
-Tab 2: Globex / học khóa được cấp
-Ứng dụng khác: Acme / báo cáo
+Using Acme
+    -> User selects Globex
+    -> Confirming/obtaining Globex context
+    -> Receiving and verifying matching evidence
+    -> Activating Globex and loading Globex data
 ```
 
-SSO session chung không buộc ba cửa sổ cùng có một active organization. Cần quyết định sản phẩm có cho phép ngữ cảnh độc lập hay muốn đồng bộ lựa chọn; sau đó triển khai có chủ đích.
+If obtaining the context fails, the UI must know which state it is in. Do not display a Globex header while continuing to execute operations with Acme permissions/context without informing the user.
 
-Nếu dùng `localStorage` cho một `activeTenant` chung mọi tab, thay đổi ở tab 2 có thể tác động tab 1. Không chỉ xem đây là vấn đề hiển thị: một callback hoặc một hàm API đọc biến global tại thời điểm gửi có thể chọn sai tenant cho thao tác người dùng vừa chuẩn bị.
+A practical sequence includes:
 
-Một cách tiếp cận là giữ ngữ cảnh theo tab/route và truyền tenant tường minh vào các thao tác cần nó. Nếu muốn đồng bộ giữa tab, cần xử lý sự kiện thay đổi và dừng hoặc tái xác nhận những hành động đang chuẩn bị theo context cũ.
+1. Record the target organization and switch transaction in the appropriate session/tab scope.
+2. Pause write operations that depend on an unresolved context.
+3. Obtain or confirm the new token/context per the chosen model.
+4. Verify the received organization matches the target organization and expected identity.
+5. Swap displayed permission sets and organization-bound data.
+6. Handle caches and in-flight requests per explicit rules.
 
-Các ứng dụng khác nhau cũng không được tự suy ra active context chỉ từ việc user đã có SSO. Mỗi ứng dụng cần hợp đồng scope, callback và xử lý lựa chọn phù hợp.
+### 7.1. Requests Sent Before Switching Still Have Their Own Context
 
-## 9. Cache, job nền và nhật ký phải mang chiều tenant
+An Acme request may complete after the user has already switched the UI to Globex. That does not mean the server processed wrongly: the request may have been validly sent for Acme earlier.
 
-### 9.1. Cache dữ liệu và quyết định
+The issue is that the frontend must not render an Acme response onto a Globex screen. Attach a tab-context version identifier to each switch, and apply responses only when both tenant and version still match the issued request.
 
-Những cache sau thường cần tenant context trong key hoặc cơ chế phân vùng tương đương:
+Canceling browser requests avoids unnecessary processing, but does not guarantee the server did not execute the effect. For writes, explicit tenant parameters, clear transaction outcomes, and idempotency/reconciliation mechanisms remain necessary if required by business logic.
 
-- Danh sách khóa học và chi tiết đối tượng.
-- Bộ quyền của user.
-- Quyết định resource/scope.
-- Kết quả tra cứu membership.
-- Trạng thái giao diện có dữ liệu riêng của tổ chức.
+### 7.2. Return URLs and State Must Also Preserve the Target
 
-Key chỉ gồm subject có thể làm kết quả Acme được dùng cho Globex. Key chỉ gồm resource ID cũng chưa đủ nếu ID nghiệp vụ chỉ duy nhất trong từng tenant.
+If switching organizations triggers an authorization round-trip, bind the transaction to the desired organization via controlled state. Do not trust an arbitrary `organization` or `returnTo` parameter in the callback to decide permissions or redirect to an arbitrary URL.
 
-Khi đổi context, không nhất thiết xóa mọi dữ liệu toàn ứng dụng, nhưng phải ngăn dữ liệu và quyền cũ được dùng sai phạm vi. Thời hạn cache vẫn cần phù hợp yêu cầu thu hồi quyền.
+When the callback completes, verify the outcome before updating active context. A stale transaction arriving late must not overwrite a newer user selection.
 
-### 9.2. Job nền và message
+## 8. Multiple Tabs, Multiple Applications, and Shared Sessions
 
-Khi một request tạo công việc bất đồng bộ, message cần mang tenant đã được xác nhận và những thông tin actor cần cho audit theo thiết kế. Worker không được lấy tenant từ một biến “đang hoạt động” toàn cục ở thời điểm thực thi.
+One person can have open:
 
-Phải xác định công việc dùng quyền ở thời điểm tạo hay cần đánh giá lại trước khi chạy. Với job chạy sau nhiều giờ, membership hoặc quyền có thể đã thay đổi. Một token bearer lưu lâu trong message không tự giải quyết vấn đề này.
+```text
+Tab 1: Acme / class management
+Tab 2: Globex / taking assigned courses
+Another app: Acme / reporting
+```
 
-Nếu dùng connection pool hoặc cơ chế session dữ liệu có tenant context, cần đảm bảo context được gán và dọn đúng cho mỗi đơn vị xử lý; không để request tiếp theo kế thừa trạng thái của tenant trước.
+A shared SSO session does not force all three windows to share one active organization. Decide whether the product allows independent contexts or synchronizes selections; then implement intentionally.
 
-### 9.3. Audit theo hành động thật
+If `localStorage` holds a single `activeTenant` shared across all tabs, a change in tab 2 can affect tab 1. Do not view this as merely a display glitch: a callback or API helper reading a global variable at send time could select the wrong tenant for an operation the user just prepared.
 
-Nhật ký nên ghi subject/issuer, tenant đích đã được xác nhận, hành động, tài nguyên và kết quả. Có thể bổ sung organization ID cùng mã tương quan, nhưng không cần lưu mọi membership hoặc token đầy đủ.
+One approach is keeping context per tab/route and passing the tenant explicitly into operations that need it. If cross-tab synchronization is desired, handle change events and halt or re-confirm operations being prepared under the old context.
 
-Ghi cả tenant được yêu cầu và tenant đã giải khi cần điều tra lỗi mapping, với phân quyền dữ liệu phù hợp. Một bản ghi chỉ có tên user và route chung khó giải thích sự cố giữa hai organization.
+Different applications must also not infer active context solely from the user having SSO. Each application needs appropriate scope, callback, and selection-handling contracts.
 
-## 10. Membership bị thay đổi trong lúc người dùng đang làm việc
+## 9. Caches, Background Jobs, and Logs Must Carry the Tenant Dimension
 
-Gỡ Lan khỏi Acme không nhất thiết phải khóa toàn bộ tài khoản nếu Lan còn quan hệ hợp lệ với Globex. Cần phân biệt quyền của tổ chức với trạng thái global của user.
+### 9.1. Data and Decision Caches
 
-Đồng thời, tài khoản managed có ràng buộc vòng đời riêng; thao tác gỡ có thể ảnh hưởng sự tồn tại của user theo cấu hình. Người vận hành phải hiểu loại membership trước khi dùng thao tác xóa như một biện pháp thu hồi phạm vi hẹp.
+The following caches typically require tenant context in their keys or an equivalent partitioning mechanism:
 
-Token đã cấp và quyết định đã cache có thể tiếp tục mang trạng thái cũ. Với yêu cầu chặn nhanh, cần một cơ chế kiểm tra hoặc invalidation phù hợp tại nơi thực thi; không chỉ chờ giao diện tải lại danh sách tổ chức.
+- Course lists and object details.
+- User permission sets.
+- Resource/scope decisions.
+- Membership lookup results.
+- UI state containing organization-specific data.
 
-Nếu Acme bị vô hiệu hóa trong sản phẩm, API phải kiểm tra trạng thái tenant theo hợp đồng. Đừng mặc định sự thay đổi đã đồng bộ đến mọi token, gateway và cache trong cùng một thời điểm.
+Keys containing only the subject can cause Acme results to be used for Globex. Keys containing only the resource ID are also insufficient if business IDs are unique only within each tenant.
 
-Ứng dụng cũng cần cập nhật lựa chọn của người dùng: không hiển thị Acme như context dùng được nếu bằng chứng hiện tại không còn cho phép. Tuy nhiên một lỗi làm mới danh sách không được tự chọn Globex cho một thao tác ghi đang nhắm Acme.
+When switching context, it is not strictly necessary to wipe all application-wide data, but old data and permissions must be prevented from being used out of scope. Cache lifetimes must still satisfy permission revocation requirements.
 
-## 11. Tình huống kiểm chứng có ý nghĩa
+### 9.2. Background Jobs and Messages
 
-Một bộ tình huống tốt cần cùng một user với quyền khác nhau giữa các tổ chức, thay vì chỉ dùng hai user hoàn toàn độc lập.
+When a request creates an asynchronous job, the message must carry the verified tenant and actor details required for auditing by design. Workers must not fetch the tenant from a global "active" variable at execution time.
 
-| Tình huống | Kết quả cần quan sát |
+Determine whether the job uses permissions at creation time or must re-evaluate before running. For jobs executing hours later, memberships or permissions may have changed. A long-lived bearer token stored in a message does not solve this problem by itself.
+
+If using connection pools or database session mechanisms with tenant context, ensure context is set and cleared properly per unit of work; never let a subsequent request inherit the previous tenant's state.
+
+### 9.3. Auditing Actual Actions
+
+Logs should record subject/issuer, verified target tenant, action, resource, and outcome. Organization ID and correlation IDs can be added, without needing to store every membership or full tokens.
+
+Log both the requested tenant and resolved tenant when investigating mapping failures, with appropriate data access controls. A log entry with only a username and generic route cannot explain an incident spanning two organizations.
+
+## 10. Membership Changed While the User Is Working
+
+Removing Lan from Acme should not necessarily lock the entire account if Lan still has a valid relationship with Globex. Distinguish organization permissions from global user status.
+
+At the same time, managed accounts have their own lifecycle constraints; removal can affect user existence depending on configuration. Operators must understand the membership type before using deletion as a narrow-scope revocation tool.
+
+Issued tokens and cached decisions may continue reflecting old state. For fast blocking requirements, put an appropriate check or invalidation mechanism at enforcement points; do not merely wait for the UI to refresh the organization list.
+
+If Acme is disabled in the product, APIs must check tenant status per contract. Do not assume changes propagate to all tokens, gateways, and caches instantaneously.
+
+The application must also update the user's selection: do not present Acme as an available context if current evidence no longer permits it. However, an error refreshing the list must not automatically pick Globex for a write operation targeting Acme.
+
+## 11. Meaningful Verification Scenarios
+
+A good test suite uses the same user with differing permissions across organizations, rather than only two completely separate users.
+
+| Scenario | Observable Outcome |
 |---|---|
-| Lan quản trị Acme, chỉ học ở Globex | Quyền quản trị Acme không dùng được tại Globex |
-| Token một context được gửi cho tenant khác | API từ chối theo hợp đồng, không tự đổi tenant |
-| Token nhiều organization, request chọn Acme | API chỉ dùng quyền phù hợp Acme |
-| Organization claim vắng hoặc thiếu dữ liệu bắt buộc | Không tự suy ra membership từ email hoặc tên hiển thị |
-| Hai tab dùng hai tổ chức | Request và response không lẫn ngữ cảnh |
-| Đổi context khi request cũ còn đang chạy | Response cũ không cập nhật màn hình tenant mới |
-| Cache đã nóng ở Acme rồi chuyển Globex | Dữ liệu/quyết định cũ không bị dùng sai |
-| Scope cụ thể yêu cầu organization ngoài membership | Không có token/ngữ cảnh được chấp nhận trái hợp đồng |
-| Thu hồi membership Acme | Quyền Acme bị chặn theo giới hạn đã thiết kế; quan hệ khác được xử lý đúng |
-| Job Acme chạy sau khi tab đã chuyển Globex | Worker vẫn dùng tenant của công việc và quy tắc quyền đã xác định |
+| Lan administers Acme, only learns in Globex | Acme admin permissions do not work in Globex |
+| Single-context token sent for a different tenant | API rejects per contract, does not auto-switch tenant |
+| Multi-organization token, request selects Acme | API uses only permissions applicable to Acme |
+| Organization claim absent or missing required fields | Does not infer membership from email or display name |
+| Two tabs using two organizations | Requests and responses do not mix context |
+| Switching context while old request is still running | Old response does not update the new tenant's screen |
+| Cache warm in Acme then switch to Globex | Stale data/decisions are not misused |
+| Specific scope requests an organization outside membership | No token/context accepted against contract |
+| Acme membership revoked | Acme permissions blocked within designed limit; other relationships handled properly |
+| Acme job runs after tab switched to Globex | Worker still uses the job's tenant and defined permission rules |
 
-Cần kiểm tra cả bearer API, cookie session, gateway và luồng bất đồng bộ nếu chúng là các đường truy cập thật. Một bộ chọn organization đúng trên giao diện chưa chứng minh toàn bộ các lớp phía sau giữ đúng context.
+Test bearer APIs, cookie sessions, gateways, and asynchronous flows if they are real access paths. A working organization switcher in the UI does not prove all backend layers preserve the right context.
 
-## 12. Hợp đồng ngữ cảnh cần được ghi rõ
+## 12. Context Contracts Must Be Documented Explicitly
 
-Tài liệu tích hợp nên xác định nguồn membership, dạng organization scope được dùng, dữ liệu mapper xuất vào access token, cách chọn active tenant và nguồn quyền có thẩm quyền trong tenant đó.
+Integration documentation should define the membership source, which organization scope forms are used, what data mappers emit into access tokens, how active tenant is chosen, and which permission source is authoritative within that tenant.
 
-Nó cũng cần mô tả hành vi nhiều tab, thay đổi membership, TTL token/cache và xử lý khi không xác định được context. Khi có nhiều nguồn tenant trong request, phải có quy tắc đối chiếu thay vì để mỗi tầng tự chọn một nguồn.
+It must also describe multi-tab behavior, membership changes, token/cache TTLs, and handling when context cannot be determined. When multiple tenant indicators appear in a request, establish a reconciliation rule instead of letting each layer pick a different source.
 
-Mô hình nhiều tổ chức hoạt động an toàn khi cùng một danh tính có thể mang nhiều quan hệ mà mỗi hành động vẫn chỉ sử dụng đúng quyền của phạm vi đã xác nhận. Active context là ràng buộc của request và phiên ứng dụng cần được kiểm chứng, không chỉ là tên tổ chức đang được hiển thị trên màn hình.
+The multi-organization model operates safely when a single identity can hold multiple relationships while every action uses only the permissions of the verified scope. Active context is a request and application session constraint that must be verified, not merely the organization name displayed on screen.

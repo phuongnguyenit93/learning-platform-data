@@ -1,113 +1,113 @@
-# Delete action — Phân quyền cho thao tác xóa tài nguyên
+# Delete action — Authorizing resource deletion operations
 
-## Mục tiêu học tập
+## Learning objectives
 
-Trong mô-đun **SECURITY_AUTHORIZATION_FUNDAMENTALS**, quyết định cấp quyền luôn liên hệ bốn yếu tố: **principal**, **action**, **resource** và **context**. Bài thuộc chương **Action (bổ sung 2)** này tập trung vào **delete action**: thao tác có thể làm mất khả năng truy cập hoặc loại bỏ dữ liệu, đôi khi không thể khôi phục.
+In the **SECURITY_AUTHORIZATION_FUNDAMENTALS** module, an authorization decision always connects four elements: **principal**, **action**, **resource**, and **context**. This lesson in the **Action (supplement 2)** chapter focuses on the **delete action**: an operation that can remove access or destroy data, sometimes irreversibly.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Mô tả ý nghĩa của `delete` trong chính sách phân quyền và phân biệt xóa mềm, xóa vĩnh viễn, xóa theo lô, xóa cây tài nguyên và thu hồi quyền.
-2. Phân biệt **xác thực người gọi** với **cấp quyền xóa chính tài nguyên được chọn**; xây dựng chính sách dựa trên RBAC, ABAC, quyền cấp đối tượng và tenant.
-3. Kiểm tra quyền xóa tại server, xử lý đồng thời và ràng buộc nghiệp vụ như *legal hold*, thời gian lưu giữ, trạng thái đối tượng và phụ thuộc tài nguyên.
-4. Thiết kế API xóa, phản hồi lỗi, nhật ký audit và cơ chế xử lý bất đồng bộ sao cho không làm lộ hoặc xóa nhầm dữ liệu.
-5. Viết ma trận kiểm thử chống BOLA/IDOR, xóa xuyên tenant, leo thang quyền từ `read`/`update`, xóa hàng loạt và lỗi kiểm tra trước khi thực thi (*TOCTOU*).
+1. Describe the meaning of `delete` in authorization policies and distinguish soft delete, hard delete/purge, bulk delete, subtree/cascade delete, and permission revocation.
+2. Distinguish **caller authentication** from **authorizing deletion of the specific target resource**; build policies based on RBAC, ABAC, object-level, and tenant permissions.
+3. Enforce deletion permissions on the server, handle concurrency and business constraints such as *legal hold*, retention periods, object state, and resource dependencies.
+4. Design deletion APIs, error responses, audit logs, and asynchronous processing mechanisms so data is not leaked or deleted erroneously.
+5. Write a test matrix defending against BOLA/IDOR, cross-tenant deletion, privilege escalation from `read`/`update`, bulk deletion flaws, and *TOCTOU* check-before-execution bugs.
 
-## 1. Delete là một hành động cần quyền độc lập
+## 1. Delete is an action requiring independent permission
 
-Trong phân quyền, **action** là thao tác mà principal yêu cầu thực hiện trên một resource. `document.delete`, `project.delete` hay `user.deactivate` là những action khác nhau, dù cùng xuất hiện trong nhóm thao tác mang tính hủy bỏ. **Tên endpoint hoặc phương thức HTTP không quyết định toàn bộ ngữ nghĩa quyền**: một request `POST /documents/{id}/trash` cũng có thể là hành động xóa.
+In authorization, an **action** is the operation a principal requests to perform on a resource. `document.delete`, `project.delete`, or `user.deactivate` are distinct actions, even though they all appear in the destructive operations category. **Endpoint names or HTTP methods do not determine full permission semantics**: a request like `POST /documents/{id}/trash` can also be a delete action.
 
-Ví dụ người dùng An muốn xóa tài liệu `doc-814`:
+Example: user An wants to delete document `doc-814`:
 
-| Thành phần | Ví dụ | Câu hỏi cần giải quyết |
+| Component | Example | Question to resolve |
 | --- | --- | --- |
-| **Principal** | User `usr-12` | Ai đang yêu cầu xóa? Danh tính đã xác thực chưa? |
-| **Action** | `document.delete` | Người gọi được phép thực hiện chính thao tác xóa không? |
-| **Resource** | Tài liệu `doc-814` | Tài liệu thực thuộc ai, tenant nào, trạng thái gì? |
-| **Context** | Tenant `org-a`, chính sách lưu giữ, phiên bản tài liệu | Có ràng buộc nào ngăn thao tác lúc này? |
+| **Principal** | User `usr-12` | Who is requesting deletion? Is the identity authenticated? |
+| **Action** | `document.delete` | Is the caller allowed to perform this exact delete operation? |
+| **Resource** | Document `doc-814` | Who owns the document, which tenant, what status? |
+| **Context** | Tenant `org-a`, retention policy, document version | Are there constraints preventing the operation right now? |
 
 ```text
 authorize(principal, "document.delete", document, context)
     -> ALLOW | DENY
 ```
 
-An đăng nhập thành công chỉ chứng minh có thể nhận diện An theo cơ chế xác thực của hệ thống. Điều đó **không cấp quyền xóa**. Quyền đọc một tài liệu cũng không tự kéo theo quyền sửa hay xóa nó. Người được chia sẻ tài liệu để xem thường không được phép xóa bản gốc trừ khi chính sách cấp rõ hành động tương ứng.
+An successfully logging in only proves An can be identified by the system's authentication mechanism. That **does not grant deletion permission**. Permission to read a document also does not automatically carry permission to edit or delete it. Someone shared on a document for viewing is normally not allowed to delete the original unless the policy explicitly grants the corresponding action.
 
-> **Nguyên tắc:** Quyền xóa phải được kiểm tra độc lập cho **đúng action, đúng resource, đúng tenant và đúng thời điểm thực thi**. Nếu không tìm thấy quy tắc cho phép rõ ràng, áp dụng **deny by default**.
+> **Principle:** Deletion permission must be checked independently for the **exact action, exact resource, exact tenant, and exact execution time**. If no explicit allow rule is found, apply **deny by default**.
 
-## 2. “Xóa” có nhiều ngữ nghĩa nghiệp vụ
+## 2. “Delete” has multiple business semantics
 
-Trước khi cấp permission, nhóm phát triển cần định nghĩa **xóa thực sự có tác dụng gì**. Nếu các thao tác có hậu quả khác nhau nhưng dùng chung permission `delete`, người được phép bỏ tài liệu vào thùng rác có thể vô tình được phép hủy dữ liệu vĩnh viễn.
+Before granting permissions, the development team must define **what deletion actually does**. If operations with different consequences share the same `delete` permission, someone permitted to move a document to trash might inadvertently be permitted to destroy data permanently.
 
-| Thao tác | Tác động | Permission gợi ý |
+| Operation | Impact | Suggested permission |
 | --- | --- | --- |
-| **Soft delete / move to trash** | Đánh dấu đối tượng đã xóa, ẩn khỏi luồng truy cập bình thường; dữ liệu vẫn được lưu | `document.trash` hoặc `document.delete` nếu đã định nghĩa như xóa mềm |
-| **Restore** | Khôi phục tài nguyên khỏi trạng thái đã xóa | `document.restore` |
-| **Hard delete / purge** | Xóa dữ liệu lưu trữ chính theo chính sách, có thể không khôi phục | `document.purge` |
-| **Bulk delete** | Xóa nhiều đối tượng trong một yêu cầu | `document.delete` trên **từng** đối tượng và điều kiện cấp phép cho thao tác lô nếu cần |
-| **Cascade / subtree delete** | Xóa cha và các tài nguyên phụ thuộc/con | `project.delete` cùng chính sách rõ ràng cho toàn bộ phạm vi bị ảnh hưởng |
-| **Deactivate / revoke** | Vô hiệu hóa tài khoản hoặc thu hồi quyền, không nhất thiết xóa dữ liệu | `user.deactivate`, `membership.revoke` hoặc permission tương ứng |
-| **Archive** | Chuyển tài nguyên sang trạng thái lưu trữ hoặc ít sử dụng | `document.archive` nếu hành động khác xóa theo chính sách nghiệp vụ |
+| **Soft delete / move to trash** | Marks object as deleted, hides from normal access flows; data remains stored | `document.trash` or `document.delete` if defined as soft delete |
+| **Restore** | Recovers resource from deleted state | `document.restore` |
+| **Hard delete / purge** | Removes data from primary storage per policy, potentially unrecoverable | `document.purge` |
+| **Bulk delete** | Deletes multiple objects in one request | `document.delete` on **each** object plus batch-level allow conditions if needed |
+| **Cascade / subtree delete** | Deletes parent and dependent/child resources | `project.delete` with clear policy for the entire affected scope |
+| **Deactivate / revoke** | Disables an account or revokes permissions, not necessarily deleting data | `user.deactivate`, `membership.revoke`, or corresponding permission |
+| **Archive** | Moves resource to archival or low-use status | `document.archive` if the action differs from deletion per business policy |
 
-Tên permission trên đây là **quy ước minh họa**, không phải bộ permission chuẩn áp dụng cho mọi framework. Hệ thống có thể chọn tên khác, nhưng cần mô tả nhất quán hành động, hậu quả, phạm vi và cách kiểm tra quyền.
+The permission names above are **illustrative conventions**, not a standard permission set for every framework. A system may choose different names, but must consistently describe the action, consequences, scope, and permission check method.
 
-### 2.1. Xóa mềm không có nghĩa dữ liệu biến mất ngay
+### 2.1. Soft delete does not mean data disappears immediately
 
-Ví dụ, soft delete có thể ghi `deleted_at`, `deleted_by`, `status='trashed'`. Các API đọc bình thường không trả tài liệu đã xóa; API dành cho người có quyền phục hồi vẫn có thể truy cập bản ghi đó. Muốn soft delete an toàn, cần kiểm soát quyền **liệt kê thùng rác**, **xem dữ liệu đã xóa**, **khôi phục**, **xóa vĩnh viễn** và **thời hạn lưu giữ**.
+For example, soft delete may set `deleted_at`, `deleted_by`, `status='trashed'`. Normal read APIs do not return deleted documents; APIs for users with restore permissions can still access that record. For soft delete to be safe, permissions must be controlled for **listing trash**, **viewing deleted data**, **restoring**, **permanent deletion**, and **retention deadlines**.
 
-Thêm `deleted_at` không tự bảo đảm mọi truy vấn đều ẩn dữ liệu: các truy vấn trực tiếp, báo cáo, search index, cache và API xuất dữ liệu cũng phải tuân thủ trạng thái. Soft delete thường là một trạng thái dữ liệu, không phải cơ chế bảo mật hoàn chỉnh.
+Adding `deleted_at` does not automatically guarantee all queries hide the data: direct queries, reports, search indexes, caches, and export APIs must also respect the status. Soft delete is generally a data state, not a complete security mechanism.
 
-### 2.2. Hard delete cần quyền và quy trình chặt chẽ hơn
+### 2.2. Hard delete requires stricter permissions and processes
 
-Xóa khỏi bảng chính không nhất thiết xóa ngay các bản sao, bản sao lưu, tệp trong object storage, bản ghi audit và dữ liệu ở hệ thống thứ ba. Cần định nghĩa phạm vi xóa, vòng đời dữ liệu, lưu giữ bắt buộc và cách xác nhận hoàn tất. Không cho phép một người có quyền `document.trash` tự động gọi API `document.purge` nếu quyền hủy vĩnh viễn chưa được cấp riêng.
+Deleting from the primary table does not necessarily immediately remove replicas, backups, files in object storage, audit records, and data in third-party systems. Deletion scope, data lifecycle, mandatory retention, and completion confirmation must be defined. Do not allow someone with `document.trash` permission to automatically call the `document.purge` API if permanent destruction permission has not been separately granted.
 
-## 3. Xây dựng chính sách quyền xóa
+## 3. Building a delete permission policy
 
-Một chính sách `delete` thường gồm nhiều điều kiện đồng thời, không chỉ một phép so sánh role:
+A `delete` policy usually consists of multiple simultaneous conditions, not a single role comparison:
 
 ```mermaid
 flowchart TD
-    A["Yêu cầu xóa tài nguyên"] --> B["Xác thực principal tại server"]
-    B -->|Thất bại| U["401 Unauthorized"]
-    B -->|Thành công| C["Tải resource thực và tenant"]
-    C --> D["Kiểm tra membership, role, quan hệ đối tượng"]
-    D --> E["Kiểm tra ràng buộc ABAC và trạng thái"]
-    E --> F["Kiểm tra quyền delete đối với phạm vi ảnh hưởng"]
-    F -->|DENY| X["Từ chối và audit"]
-    F -->|ALLOW| G["Thực thi thay đổi có kiểm soát"]
-    G --> H["Ghi audit / phát sự kiện nhất quán"]
+    A["Resource delete request"] --> B["Authenticate principal on server"]
+    B -->|Failed| U["401 Unauthorized"]
+    B -->|Succeeded| C["Load actual resource and tenant"]
+    C --> D["Check membership, role, object relationships"]
+    D --> E["Check ABAC constraints and status"]
+    E --> F["Check delete permission for affected scope"]
+    F -->|DENY| X["Deny and audit"]
+    F -->|ALLOW| G["Execute controlled change"]
+    G --> H["Write audit / emit consistent event"]
 ```
 
-Trong sơ đồ, các bước kiểm tra có thể nằm chung một transaction hoặc được hiện thực bằng câu lệnh có điều kiện; nếu bất kỳ điều kiện nào không đạt thì không được thực hiện xóa.
+In the diagram, the check steps may reside in a single transaction or be implemented via conditional statements; if any condition fails, deletion must not occur.
 
-### 3.1. RBAC: role gắn với permission và phạm vi
+### 3.1. RBAC: roles bound to permissions and scope
 
-Ví dụ chính sách của một nền tảng quản lý tài liệu:
+Example policy for a document management platform:
 
-| Role tại tenant | `document.read` | `document.update` | `document.delete` | `document.purge` |
+| Role in tenant | `document.read` | `document.update` | `document.delete` | `document.purge` |
 | --- | --- | --- | --- | --- |
-| `viewer` | Có | Không | Không | Không |
-| `editor` | Có | Có | Chỉ tài liệu mình sở hữu, nếu chính sách cho phép | Không |
-| `tenant_admin` | Có | Có | Có, trong tenant và còn thỏa các điều kiện khác | Không theo mặc định |
-| `retention_officer` | Theo grant riêng | Theo grant riêng | Theo grant riêng | Chỉ khi chính sách hủy vĩnh viễn cho phép |
+| `viewer` | Yes | No | No | No |
+| `editor` | Yes | Yes | Own documents only, if policy permits | No |
+| `tenant_admin` | Yes | Yes | Yes, within tenant and meeting other conditions | No by default |
+| `retention_officer` | By separate grant | By separate grant | By separate grant | Only when purge policy permits |
 
-Điểm quan trọng: một role có tên `admin` **không mặc nhiên vượt qua mọi quy tắc**. Quyền quản trị ở tenant A không chuyển sang tenant B; quyền quản lý nội dung cũng không mặc nhiên được bỏ qua ràng buộc lưu giữ hoặc pháp lý.
+Crucial point: a role named `admin` **does not inherently bypass all rules**. Admin permissions in tenant A do not transfer to tenant B; content management permissions also do not inherently bypass retention or legal constraints.
 
-### 3.2. ABAC: thuộc tính và điều kiện ngữ cảnh
+### 3.2. ABAC: attributes and contextual conditions
 
-Các điều kiện thường gặp với delete action:
+Common conditions for the delete action:
 
-- `resource.tenantId == principal.activeTenantId`: tài nguyên thuộc phạm vi tenant hợp lệ.
-- `resource.ownerUserId == principal.id`: người gọi là chủ sở hữu, nếu chính sách hỗ trợ xóa tài liệu của mình.
-- `resource.legalHold == false`: tài nguyên không bị yêu cầu giữ lại.
-- `now >= resource.retentionUntil`: đã đến thời điểm được phép hủy bỏ theo chính sách lưu giữ; ngày tháng phải được lấy từ nguồn tin cậy.
-- `resource.status` thuộc những trạng thái cho phép xóa; ví dụ dữ liệu đang được chốt sổ có thể bị chặn.
-- Mức xác thực đủ mạnh cho thao tác nhạy cảm, nếu chính sách yêu cầu xác thực lại hoặc MFA.
+- `resource.tenantId == principal.activeTenantId`: the resource belongs to a valid tenant scope.
+- `resource.ownerUserId == principal.id`: the caller is the owner, if policy allows deleting one's own documents.
+- `resource.legalHold == false`: the resource is not subject to a hold requirement.
+- `now >= resource.retentionUntil`: the mandatory retention period has elapsed allowing disposal; the date/time must come from a trusted source.
+- `resource.status` is in statuses allowing deletion; e.g., closed/finalized financial records may be blocked.
+- Sufficient authentication strength for sensitive operations, if policy requires re-authentication or MFA.
 
-Đây là ví dụ điều kiện chính sách; không phải hệ thống nào cũng bắt buộc có tất cả. **Dữ liệu ABAC phải có nguồn có thẩm quyền**. Trường `legalHold:false` hoặc `ownerUserId` do client tự gửi không được phép làm thay đổi kết quả phân quyền.
+These are example policy conditions; not every system must have all of them. **ABAC data must come from an authoritative source**. Client-supplied `legalHold:false` or `ownerUserId` fields must never alter the authorization outcome.
 
-### 3.3. Quyền cấp đối tượng và tenant
+### 3.3. Object-level and tenant permissions
 
-Nếu `usr-12` được phép xóa `doc-814`, điều đó không suy ra `usr-12` được xóa `doc-815` của người khác. Phải đối chiếu quyền trên **đúng object ID** mà server tải. Trong hệ thống nhiều tenant, cần kiểm tra cả **membership trong tenant** và **tenant thực tế của resource**. Việc sửa `X-Tenant-Id` hoặc đường dẫn URL không được làm thay đổi quyền hiệu lực nếu không có membership/grant hợp lệ.
+If `usr-12` is permitted to delete `doc-814`, that does not imply `usr-12` can delete someone else's `doc-815`. Permissions must be checked against the **exact object ID** loaded by the server. In a multi-tenant system, both **tenant membership** and the **actual tenant of the resource** must be verified. Modifying `X-Tenant-Id` or the URL path must not alter effective permissions without a valid membership/grant.
 
 ```http
 DELETE /api/tenants/org-a/documents/doc-814 HTTP/1.1
@@ -115,31 +115,31 @@ Authorization: Bearer <access-token>
 If-Match: "version-7"
 ```
 
-Server xác định principal từ token đã được xác minh; đọc tenant và phiên bản của `doc-814` từ kho dữ liệu; đánh giá `document.delete`; sau đó mới tác động lên bản ghi. `If-Match` có thể được dùng để ngăn xóa dựa trên một phiên bản đã cũ, nhưng **ETag là điều kiện đồng thời, không phải bằng chứng quyền xóa**.
+The server identifies the principal from the verified token; reads the tenant and version of `doc-814` from the data store; evaluates `document.delete`; and only then acts on the record. `If-Match` can prevent deletion based on a stale version, but **an ETag is a concurrency condition, not proof of delete permission**.
 
-## 4. Thiết kế API delete an toàn
+## 4. Designing a safe delete API
 
-### 4.1. HTTP DELETE và ngữ nghĩa idempotent
+### 4.1. HTTP DELETE and idempotent semantics
 
-Phương thức HTTP `DELETE` được định nghĩa là **idempotent về hiệu ứng mong muốn**: gửi cùng yêu cầu nhiều lần nhằm đưa tài nguyên về trạng thái đã xóa không phải thực hiện thêm các lần xóa khác nhau. Điều đó **không có nghĩa phản hồi các lần phải giống nhau**. Ví dụ, lần đầu có thể trả `204 No Content`, lần sau trả `404 Not Found` mà vẫn phù hợp với tính idempotent.
+The HTTP `DELETE` method is defined as **idempotent in desired effect**: sending the same request multiple times aims to bring the resource to the deleted state rather than executing additional distinct deletions. That **does not mean responses across attempts must be identical**. For example, the first call may return `204 No Content`, and subsequent calls `404 Not Found`, while remaining consistent with idempotency.
 
-Ứng dụng cũng có thể dùng `POST /documents/{id}/trash` cho một quy trình chuyển trạng thái phức tạp. Dù dùng phương thức nào, server phải ánh xạ request sang **action nghiệp vụ chính xác** rồi kiểm tra permission tương ứng. Không nên đồng nhất mọi `DELETE` với `purge`, cũng không bỏ kiểm tra quyền cho hành động xóa chỉ vì endpoint dùng `POST`.
+An application may also use `POST /documents/{id}/trash` for a complex state transition workflow. Regardless of method, the server must map the request to the **exact business action** and then check the corresponding permission. Do not equate every `DELETE` with `purge`, nor skip permission checks for a delete action just because the endpoint uses `POST`.
 
-| Trạng thái HTTP minh họa | Ý nghĩa trong luồng xóa |
+| Illustrative HTTP status | Meaning in delete flow |
 | --- | --- |
-| `204 No Content` | Đã hoàn tất thao tác xóa theo ngữ nghĩa API, không có body trả về |
-| `202 Accepted` | Yêu cầu xóa bất đồng bộ đã được chấp nhận, chưa nhất thiết hoàn tất |
-| `401 Unauthorized` | Chưa có bằng chứng xác thực hợp lệ |
-| `403 Forbidden` | Principal đã xác thực nhưng không có quyền thực hiện thao tác |
-| `404 Not Found` | Không tìm thấy tài nguyên hoặc cố ý che giấu sự tồn tại theo chính sách |
-| `409 Conflict` | Trạng thái hoặc quan hệ phụ thuộc khiến yêu cầu chưa thể thực hiện |
-| `412 Precondition Failed` | Điều kiện như `If-Match` không còn phù hợp |
+| `204 No Content` | Delete operation completed per API semantics, no response body |
+| `202 Accepted` | Asynchronous delete request accepted, not necessarily finished yet |
+| `401 Unauthorized` | Lacks valid authentication credentials |
+| `403 Forbidden` | Principal is authenticated but lacks permission for the operation |
+| `404 Not Found` | Resource not found or intentionally hiding existence per policy |
+| `409 Conflict` | State or dependent relationships prevent the request from executing right now |
+| `412 Precondition Failed` | Conditions such as `If-Match` no longer match |
 
-Mã lỗi cần được sử dụng nhất quán. Trong API cần bảo vệ sự tồn tại của đối tượng, có thể trả `404` thay cho `403` để tránh lộ ID tài nguyên; tuy nhiên **không được trả dữ liệu trái phép** dưới bất kỳ dạng nào.
+Status codes must be used consistently. In APIs needing to protect object existence, `404` may be returned instead of `403` to avoid leaking resource IDs; however, **unauthorized data must never be returned** in any form.
 
-### 4.2. Đừng tin vào danh tính hoặc quyền do client khai
+### 4.2. Never trust client-declared identity or permissions
 
-Request sau có thể là một nỗ lực tăng quyền:
+The following request may be a privilege escalation attempt:
 
 ```http
 DELETE /api/tenants/org-a/documents/doc-814 HTTP/1.1
@@ -151,17 +151,17 @@ Content-Type: application/json
 {"role":"tenant_admin","ownerUserId":"usr_admin","force":true}
 ```
 
-Các trường `X-User-Id`, `role`, `ownerUserId` và `force` trong request **không chứng minh** principal có quyền. Server phải tự xác định người gọi, quyền hiện hành, tenant thực, chủ sở hữu, trạng thái và các ràng buộc không thể ghi đè. Nếu ứng dụng có chức năng “force delete”, đó là một **permission riêng** hoặc một quy trình nâng quyền có kiểm soát, không phải một boolean tự khai.
+Fields like `X-User-Id`, `role`, `ownerUserId`, and `force` in the request **do not prove** the principal has permission. The server must determine the caller, current permissions, actual tenant, owner, status, and non-overridable constraints itself. If the application has a “force delete” feature, it must be a **separate permission** or controlled elevation process, not a self-declared boolean.
 
-## 5. Ví dụ TypeScript: đánh giá quyền xóa tài liệu
+## 5. TypeScript example: evaluating document delete permission
 
-Giả sử chính sách nghiệp vụ của một ứng dụng tài liệu là:
+Suppose the business policy of a document application states:
 
-- User phải có tài khoản và membership đang hoạt động trong tenant của tài liệu.
-- `tenant_admin` được xóa mềm tài liệu trong tenant; `editor` chỉ được xóa mềm tài liệu do chính mình sở hữu.
-- `viewer` không được xóa. Chia sẻ quyền `read` không cấp quyền `delete`.
-- Không ai được xóa tài liệu khi còn *legal hold* hoặc thời gian lưu giữ bắt buộc chưa hết, kể cả `tenant_admin`.
-- Thao tác trong đoạn mã này **chỉ xóa mềm**, không bao gồm `purge` hay xóa cây tài nguyên.
+- The user must have an active account and active membership in the document's tenant.
+- `tenant_admin` can soft-delete documents in the tenant; `editor` can only soft-delete documents they own.
+- `viewer` cannot delete. Sharing `read` access does not grant `delete` permission.
+- Nobody can delete a document under *legal hold* or before mandatory retention expires, including `tenant_admin`.
+- The operation in this snippet **only performs soft delete**, excluding `purge` or subtree deletion.
 
 ```ts
 type TenantRole = "viewer" | "editor" | "tenant_admin";
@@ -232,35 +232,35 @@ function authorizeSoftDelete(
 }
 ```
 
-Đây là **hàm chính sách**, chưa phải endpoint hoàn chỉnh. Server phải tạo `principal` từ bằng chứng xác thực đã được xác minh; tra membership, tài liệu và dữ liệu lưu giữ từ nguồn có thẩm quyền. Không truyền đối tượng `principal`, `membership` hoặc `document` do client tự dựng trực tiếp vào hàm rồi coi là đáng tin.
+This is a **policy function**, not a complete endpoint. The server must construct `principal` from verified authentication evidence; look up membership, document, and retention data from authoritative sources. Never pass client-constructed `principal`, `membership`, or `document` objects directly into the function and treat them as trustworthy.
 
-Hàm không cấp quyền xóa mọi tài liệu cho `editor`, không cấp quyền xuyên tenant cho `tenant_admin`, và không bỏ qua điều kiện ABAC khi role hợp lệ. Muốn bổ sung service principal cho job dọn dẹp, cần một **nhánh chính sách rõ ràng** với grant, scope, thời hạn và loại action riêng; không ép danh tính dịch vụ vào user có role quản trị.
+The function does not allow `editor` to delete all documents, does not grant cross-tenant permission to `tenant_admin`, and does not bypass ABAC conditions when the role matches. To support a service principal for cleanup jobs, a **separate explicit policy branch** with its own grant, scope, expiration, and action type is needed; do not shoehorn a service identity into a user with an admin role.
 
-### 5.1. Đưa quyết định vào đường thực thi
+### 5.1. Integrating the decision into the execution path
 
-Luồng endpoint nên được xây dựng như sau:
+The endpoint flow should be structured as follows:
 
 ```text
-1. Server xác thực session/access token; ánh xạ ra principal đáng tin.
-2. Chuẩn hóa action thành document.delete theo chính sách đã định nghĩa.
-3. Tải document theo id, xác nhận tenant thực và trạng thái hiện hành.
-4. Tải membership/grant, thuộc tính ABAC và điều kiện lưu giữ hiện hành.
-5. Đánh giá authorization, bao gồm quyền của đúng object.
-6. Thực thi UPDATE/DELETE có điều kiện trong cơ chế nhất quán thích hợp.
-7. Ghi audit và thông báo thay đổi/cache invalidation phù hợp.
+1. Server authenticates session/access token; maps to a trusted principal.
+2. Normalizes the action to document.delete per defined policy.
+3. Loads document by id, confirming actual tenant and current status.
+4. Loads current membership/grant, ABAC attributes, and retention conditions.
+5. Evaluates authorization, including object-level permission.
+6. Executes conditional UPDATE/DELETE under appropriate consistency mechanisms.
+7. Writes audit and notifies changes/cache invalidation as appropriate.
 ```
 
-**Cảnh báo về TOCTOU:** Nếu kiểm tra `legalHold=false` trong request A rồi một request khác bật `legalHold=true` trước khi A thực sự xóa, dữ liệu có thể bị xóa sai. Cần gắn điều kiện quyền và điều kiện trạng thái với câu lệnh cập nhật, hoặc dùng giao dịch và cơ chế khóa/isolation phù hợp để bảo toàn chính sách khi có thao tác đồng thời. Kiểm tra quyền ở middleware rồi mặc nhiên tin suốt vòng đời request là chưa đủ với thao tác nhạy cảm.
+**Warning about TOCTOU:** If `legalHold=false` is checked in request A and then another request turns on `legalHold=true` before A actually deletes, data could be erroneously deleted. Permission and state conditions must be bound to the update statement, or appropriate transactions and locking/isolation mechanisms must be used to preserve policy under concurrent operations. Checking permissions in middleware and blindly trusting it for the entire request lifecycle is insufficient for sensitive operations.
 
-## 6. Ví dụ PostgreSQL: soft delete có điều kiện ngay tại bước ghi
+## 6. PostgreSQL example: conditional soft delete directly at write time
 
-Giả sử các bảng `documents` và `tenant_memberships` đã tồn tại, và server đã xác minh `principal.id`. Ví dụ PostgreSQL dưới đây **đồng thời kiểm tra các điều kiện chính yếu và cập nhật tài liệu trong một câu lệnh**. Các tham số `$1..$4` được server truyền có kiểu phù hợp, không được dùng chuỗi SQL nối từ request.
+Suppose tables `documents` and `tenant_memberships` exist, and the server has verified `principal.id`. The PostgreSQL example below **simultaneously checks essential conditions and updates the document in a single statement**. Parameters `$1..$4` are passed by the server with appropriate types; never concatenate SQL strings from the request.
 
 ```sql
--- $1: principal_id từ xác thực server
--- $2: document_id do request chọn (chỉ là đối tượng cần xem xét)
--- $3: tenant_id đã xác minh principal được phép sử dụng
--- $4: expected_version (giá trị điều kiện cập nhật của client)
+-- $1: principal_id from server authentication
+-- $2: document_id selected by request (target to inspect only)
+-- $3: tenant_id verified as allowed for principal
+-- $4: expected_version (client's optimistic update condition)
 
 UPDATE documents AS d
 SET deleted_at = CURRENT_TIMESTAMP,
@@ -286,17 +286,17 @@ WHERE d.id = $2
 RETURNING d.id, d.tenant_id, d.version, d.deleted_at;
 ```
 
-Nếu không có hàng nào được cập nhật, server **không được mặc định** rằng tài liệu không tồn tại: nó có thể đã bị xóa, sai tenant, sai phiên bản hoặc thiếu quyền. Phản hồi `404`, `403`, `409` hay `412` phải tuân theo chính sách phát lộ thông tin và quy tắc API đã công bố.
+If no row is updated, the server **must not assume** the document does not exist: it may already be deleted, wrong tenant, stale version, or lacking permission. Returning `404`, `403`, `409`, or `412` must follow the published information disclosure policy and API contract.
 
-Câu lệnh duy nhất giúp tránh khoảng trống giữa việc đọc trạng thái **của chính hàng tài liệu** và thao tác ghi. Tuy nhiên, khi membership hoặc grant thay đổi đồng thời, hệ thống cần xác định rõ **thứ tự hiệu lực của việc thu hồi quyền** và dùng transaction/isolation/locking hoặc cơ chế quản lý phiên bản quyền thích hợp. Một `EXISTS` đọc membership trong statement không tự giải quyết mọi trường hợp xung đột với việc thu hồi quyền trên transaction khác.
+A single statement avoids a gap between reading the state **of the document row itself** and the write operation. However, when memberships or grants change concurrently, the system must clearly define **the ordering of permission revocation effects** and use appropriate transactions/isolation/locking or permission versioning mechanisms. An `EXISTS` subquery reading membership inside the statement does not automatically resolve every race with permission revocation in another transaction.
 
-Để có audit đáng tin cậy và gửi sự kiện xóa, có thể ghi **bản ghi audit và outbox event trong cùng transaction với thay đổi dữ liệu**. Consumer xử lý sự kiện cần có cơ chế chống xử lý trùng, nhất là khi đồng bộ sang search index hoặc object storage.
+For reliable auditing and deletion event emission, **audit records and outbox events can be written inside the same transaction as the data change**. Event consumers must have deduplication/idempotency mechanisms, especially when syncing to search indexes or object storage.
 
-## 7. Xóa tập hợp và tài nguyên phân cấp
+## 7. Collection deletion and hierarchical resources
 
-### 7.1. Bulk delete: kiểm tra từng đối tượng
+### 7.1. Bulk delete: check each object individually
 
-Giả sử API nhận:
+Suppose the API receives:
 
 ```json
 {
@@ -304,13 +304,13 @@ Giả sử API nhận:
 }
 ```
 
-Không nên kiểm tra quyền trên `doc-814` rồi suy ra cả ba tài liệu đều được xóa. Mỗi ID có thể thuộc chủ sở hữu, tenant, trạng thái lưu giữ hoặc nhánh tài nguyên khác nhau.
+Do not check permission on `doc-814` and assume all three documents can be deleted. Each ID may belong to a different owner, tenant, retention state, or resource branch.
 
-Trước khi thực thi, xác định chính sách **atomic all-or-nothing** (nếu một đối tượng bị từ chối thì không xóa đối tượng nào) hay **partial success** (chỉ xóa đối tượng đủ quyền và báo rõ kết quả trong phạm vi cho phép). Hai mô hình đều có thể hợp lệ nhưng phải rõ ràng, kiểm thử được và tránh làm lộ sự tồn tại của đối tượng ngoài quyền. Đặt giới hạn số lượng ID, kiểm soát timeout và đánh giá tải hệ thống để tránh lạm dụng endpoint xóa hàng loạt.
+Before execution, define a policy of **atomic all-or-nothing** (if one object is denied, delete none) or **partial success** (delete only authorized objects and report results clearly within allowed scope). Both models can be valid, but must be explicit, testable, and avoid leaking existence of unauthorized objects. Enforce limits on ID count, control timeouts, and assess system load to prevent bulk deletion endpoint abuse.
 
-### 7.2. Xóa cha và cascade
+### 7.2. Parent deletion and cascade
 
-Một project có thể chứa folder, document, task, comment và attachment. Xóa project có thể kéo theo việc xóa nhiều tài nguyên con nếu cấu trúc dữ liệu dùng `ON DELETE CASCADE` hoặc code nghiệp vụ triển khai cascade.
+A project may contain folders, documents, tasks, comments, and attachments. Deleting a project can trigger deletion of many child resources if the schema uses `ON DELETE CASCADE` or business code implements cascading.
 
 ```mermaid
 flowchart TD
@@ -320,117 +320,117 @@ flowchart TD
     P --> T["Task: Deploy"]
 ```
 
-**Quyền `project.delete` phải được định nghĩa kèm hậu quả với toàn bộ subtree**. Có ít nhất hai cách thiết kế:
+**The `project.delete` permission must be defined alongside consequences for the entire subtree**. There are at least two design approaches:
 
-- Xác định xóa project là quyền quản trị có hiệu lực trên toàn bộ tài nguyên con, chỉ cấp cho principal đủ đặc quyền và sau khi đã kiểm tra ràng buộc riêng ở con.
-- Yêu cầu principal có quyền xóa từng tài nguyên con; từ chối toàn bộ nếu còn đối tượng không được xóa.
+- Define project deletion as an administrative permission effective across all child resources, granted only to sufficiently privileged principals and only after checking child-level constraints.
+- Require the principal to have permission to delete each child resource; reject the whole operation if any object cannot be deleted.
 
-Không có quy tắc mặc định đúng cho mọi sản phẩm. Dù chọn cách nào, điều kiện như *legal hold*, tenant boundary, tài liệu bị khóa hoặc retention policy phải tiếp tục có hiệu lực. Nếu xóa cha có thể vô tình vượt qua kiểm tra quyền đối tượng con, **phải đặt kiểm tra trước tác động cascade**. Đừng để ràng buộc `ON DELETE CASCADE` biến một quyền xóa nút cha thành lỗ hổng xóa dữ liệu nhạy cảm.
+There is no single default rule suitable for every product. Whichever approach is chosen, conditions like *legal hold*, tenant boundaries, locked documents, or retention policies must remain enforced. If deleting a parent could inadvertently bypass child object permission checks, **checks must be placed before the cascade effect**. Do not let `ON DELETE CASCADE` turn a parent delete permission into a vulnerability that wipes sensitive child data.
 
-### 7.3. Xóa bất đồng bộ và dữ liệu ngoài cơ sở dữ liệu
+### 7.3. Asynchronous deletion and data outside the database
 
-Với hàng triệu bản ghi hoặc tệp trong object storage, thao tác có thể chạy thành job và API trả `202 Accepted`. Khi đó cần:
+For millions of records or files in object storage, the operation may run as a job and the API returns `202 Accepted`. In that case:
 
-1. Xác thực và kiểm tra quyền được phép **khởi tạo** job, ghi nhận phạm vi được cấp.
-2. Ràng buộc job với `actorPrincipalId`, tenant, action, danh sách hoặc bộ lọc đối tượng đã được xác định an toàn, thời hạn và chính sách hiệu lực.
-3. Xác định khi worker chạy sẽ **kiểm tra lại quyền/trạng thái** hay sử dụng một ủy quyền đã được chốt và ký hợp lệ; chọn cách nào phải có quy tắc thu hồi rõ ràng.
-4. Kiểm tra ràng buộc lưu giữ và quan hệ đối tượng tại thời điểm xóa thực tế; job không được tự động có đặc quyền rộng hơn yêu cầu đã được chấp nhận.
-5. Ghi trạng thái `requested`, `running`, `completed`, `failed`, hỗ trợ retry an toàn và truy vết từng đối tượng theo phạm vi được phép.
+1. Authenticate and check permission to **initiate** the job, recording the granted scope.
+2. Bind the job to `actorPrincipalId`, tenant, action, securely resolved object list or filter, expiration, and validity policy.
+3. Decide whether the worker will **re-check permissions/state** at run time or use a locked and validly signed authorization; whichever is chosen must have clear revocation rules.
+4. Check retention constraints and object relationships at actual deletion time; the job must not automatically hold broader privileges than the accepted request.
+5. Record statuses `requested`, `running`, `completed`, `failed`, supporting safe retries and per-object traceability within allowed scope.
 
-Nếu DB được cập nhật thành công nhưng xóa file trong object storage thất bại, cần quy trình retry/reconciliation; không nên báo “đã xóa vĩnh viễn mọi nơi” khi các bản sao vẫn còn. Bản sao lưu và dữ liệu lưu giữ theo quy định có thể có vòng đời khác so với bản ghi chính.
+If the DB updates successfully but deleting files in object storage fails, a retry/reconciliation process is needed; do not report “permanently deleted everywhere” while copies remain. Backups and regulatory retention data may have different lifecycles from primary records.
 
-## 8. Service principal và delete action
+## 8. Service principals and the delete action
 
-Các job tự động như `retention-cleaner` có thể cần quyền xóa dữ liệu đã hết hạn. Chúng phải có **service principal riêng**, được xác thực bằng workload identity, token hoặc chứng chỉ phù hợp, và chỉ được cấp **đúng action, resource scope và tenant** cần thiết.
+Automated jobs such as `retention-cleaner` may need permission to delete expired data. They must have their **own service principal**, authenticated via workload identity, token, or appropriate certificate, and granted **only the exact actions, resource scope, and tenants** required.
 
-Ví dụ grant có thể giới hạn `retention-cleaner` vào `document.purge` cho tài liệu đã soft delete quá 90 ngày tại tenant được đăng ký và không có legal hold. Con số 90 ngày chỉ là **giả định trong ví dụ**, không phải quy tắc áp dụng chung cho dữ liệu thực tế.
+For example, a grant might restrict `retention-cleaner` to `document.purge` for documents soft-deleted more than 90 days ago in registered tenants and not under legal hold. The 90-day figure is an **illustrative assumption**, not a universal rule for real data.
 
-Nếu worker thay mặt người dùng thực hiện thao tác xóa, cần phân biệt:
+If a worker performs a delete operation on behalf of a user, distinguish:
 
-- **Actor:** dịch vụ thực sự gửi request hoặc thi hành job.
-- **Effective user principal:** người dùng mà dịch vụ đại diện, nếu có cơ chế ủy quyền hợp lệ.
-- **Delegated scope:** các action và tài nguyên mà dịch vụ được phép thực hiện thay mặt người dùng.
+- **Actor:** the service actually sending the request or executing the job.
+- **Effective user principal:** the user the service represents, if a valid delegation mechanism exists.
+- **Delegated scope:** the actions and resources the service is permitted to act upon on the user's behalf.
 
-Một dịch vụ có quyền kỹ thuật rộng không nên được dùng như “đường vòng” để người dùng không có quyền `document.delete` xóa dữ liệu. Hệ thống phải kiểm tra quyền của user, quyền của service và phạm vi ủy quyền theo chính sách; nếu chỉ dựa vào quyền cao của worker có thể tạo lỗ hổng **confused deputy**.
+A service with broad technical privileges should never be used as a “bypass” for a user lacking `document.delete` to erase data. The system must check user permissions, service permissions, and delegation scope per policy; relying solely on the worker's high privileges can create a **confused deputy** vulnerability.
 
-## 9. Audit và kiểm toán các quyết định xóa
+## 9. Auditing delete decisions
 
-Vì xóa có thể gây mất dữ liệu, audit cần giải thích **ai yêu cầu, ai thực thi, tài nguyên nào bị tác động và theo chính sách nào**. Một bản ghi tối thiểu nên có:
+Because deletion can cause data loss, audit logs must explain **who requested it, who executed it, which resource was affected, and under which policy**. A minimal record should include:
 
-| Trường | Ví dụ | Ý nghĩa |
+| Field | Example | Meaning |
 | --- | --- | --- |
-| `timestamp`, `requestId` | Thời điểm, `req-991` | Xác định thời điểm và tương quan request |
-| `actorPrincipalId` | `usr-12` hoặc `svc-retention` | Chủ thể thực sự thực hiện |
-| `effectivePrincipalId` | `usr-12` nếu worker đại diện | Chủ thể được sử dụng để xét quyền khi khác actor |
-| `tenantId`, `resourceType`, `resourceId` | `org-a`, `document`, `doc-814` | Phạm vi và đối tượng |
-| `action` | `document.delete` | Phân biệt trash, restore, purge và cascade |
-| `decision`, `reason` | `DENY`, `legal_hold` | Giải thích kết quả quyền |
-| `policyVersion` | `policy-v15` | Truy vết phiên bản chính sách |
-| `outcome` | `soft_deleted`, `queued`, `failed` | Phân biệt **được cấp quyền** với **xóa thành công** |
+| `timestamp`, `requestId` | Timestamp, `req-991` | Identify time and correlate request |
+| `actorPrincipalId` | `usr-12` or `svc-retention` | Subject actually executing |
+| `effectivePrincipalId` | `usr-12` if worker acts on behalf | Subject used for permission evaluation when different from actor |
+| `tenantId`, `resourceType`, `resourceId` | `org-a`, `document`, `doc-814` | Scope and object |
+| `action` | `document.delete` | Distinguish trash, restore, purge, and cascade |
+| `decision`, `reason` | `DENY`, `legal_hold` | Explain authorization outcome |
+| `policyVersion` | `policy-v15` | Trace policy version |
+| `outcome` | `soft_deleted`, `queued`, `failed` | Distinguish **permitted** from **successfully deleted** |
 
-**Authorization `ALLOW` không đồng nghĩa thao tác đã hoàn tất.** Sau `ALLOW`, câu lệnh ghi vẫn có thể thất bại vì xung đột phiên bản, lỗi lưu trữ hoặc ràng buộc dữ liệu. Audit nên phân biệt kết quả quyết định quyền với kết quả thực thi. Không ghi access token, private key, mật khẩu hoặc nội dung tài liệu nhạy cảm vào log.
+**Authorization `ALLOW` does not mean the operation has completed.** After `ALLOW`, the write statement can still fail due to version conflicts, storage errors, or data constraints. Audits should distinguish the authorization decision outcome from the execution outcome. Do not log access tokens, private keys, passwords, or sensitive document contents.
 
-## 10. Lỗi bảo mật thường gặp
+## 10. Common security mistakes
 
-| Lỗi | Hậu quả | Biện pháp |
+| Mistake | Consequence | Mitigation |
 | --- | --- | --- |
-| Chỉ kiểm tra đăng nhập | Mọi user đã xác thực có thể xóa tài nguyên | Kiểm tra `document.delete` trên đúng tài nguyên |
-| Đồng nhất quyền `read`, `update` và `delete` | Quyền nhẹ biến thành quyền phá hủy | Ma trận permission riêng cho từng action |
-| Tin `userId`, `tenantId` hoặc `isAdmin` trong body | Giả mạo quyền, xóa chéo tenant | Xác minh principal và membership từ phía server |
-| BOLA/IDOR | Đổi ID trên URL để xóa tài liệu người khác | Kiểm tra owner/grant trên **mỗi object** |
-| Chỉ kiểm tra object đầu tiên trong bulk delete | Xóa ngoài phạm vi quyền | Đánh giá từng đối tượng, chọn atomic/partial rõ ràng |
-| Cho phép cascade mà không xét nút con | Xóa nhầm tài liệu nhạy cảm | Định nghĩa quyền subtree và kiểm tra ràng buộc con |
-| Bỏ qua legal hold/retention | Hủy dữ liệu khi chưa đủ điều kiện | Kiểm tra ABAC và điều kiện khi ghi, không chỉ trước đó |
-| TOCTOU giữa kiểm tra và DELETE | Xóa sau khi quyền/trạng thái thay đổi | Dùng ghi có điều kiện, transaction/locking phù hợp |
-| Dùng service principal quản trị chung | Job bị lợi dụng để xóa dữ liệu diện rộng | Cấp least privilege theo workload, tenant, action |
-| Chỉ ẩn nút “Delete” trên UI | API vẫn cho xóa trực tiếp | Kiểm tra quyền ở backend cho mọi đường truy cập |
-| Không tách `trash` và `purge` | Người có quyền xóa mềm có thể hủy vĩnh viễn | Dùng permission và quy trình riêng |
+| Checking login only | Any authenticated user can delete resources | Check `document.delete` on the exact resource |
+| Equating `read`, `update`, and `delete` permissions | Light permissions become destructive permissions | Separate permission matrix per action |
+| Trusting `userId`, `tenantId`, or `isAdmin` in body | Permission spoofing, cross-tenant deletion | Verify principal and membership server-side |
+| BOLA/IDOR | Changing URL ID to delete others' documents | Check owner/grant on **each object** |
+| Checking only the first object in bulk delete | Deletion beyond permission scope | Evaluate every object, define clear atomic/partial rules |
+| Allowing cascade without checking child nodes | Accidental deletion of sensitive documents | Define subtree permissions and check child constraints |
+| Ignoring legal hold/retention | Destroying data prematurely | Check ABAC and conditions at write time, not only earlier |
+| TOCTOU between check and DELETE | Deletion after permission/state changed | Use conditional writes, appropriate transactions/locking |
+| Using a generic admin service principal | Job abused to wipe wide data | Grant least privilege by workload, tenant, action |
+| Hiding only the “Delete” button in UI | API still permits direct deletion | Enforce backend permissions on all access paths |
+| Not separating `trash` and `purge` | Users with soft-delete rights can purge permanently | Use separate permissions and workflows |
 
-Khi thiếu thuộc tính hoặc không xác minh được trạng thái cần thiết, áp dụng **fail closed**: từ chối thay vì suy đoán. Khi API cố ý dùng `404` để che giấu đối tượng, audit nội bộ vẫn cần phân biệt lý do từ chối khi phù hợp mà không rò rỉ dữ liệu cho caller.
+When attributes are missing or required state cannot be verified, apply **fail closed**: deny rather than guess. When an API intentionally returns `404` to conceal an object, internal audit logs should still distinguish the denial reason where appropriate without leaking data to the caller.
 
-## 11. Ma trận kiểm thử quyền xóa
+## 11. Delete permission test matrix
 
-Giả sử có hai tenant `org-a`, `org-b`; tài liệu `doc-814` thuộc `org-a`, do `usr-12` sở hữu; tài liệu `doc-915` thuộc `org-b`, do `usr-30` sở hữu. `usr-12` là `editor` tại `org-a` và `viewer` tại `org-b`. Chính sách TypeScript ở mục 5 được áp dụng.
+Suppose there are two tenants `org-a`, `org-b`; document `doc-814` belongs to `org-a`, owned by `usr-12`; document `doc-915` belongs to `org-b`, owned by `usr-30`. `usr-12` is an `editor` in `org-a` and a `viewer` in `org-b`. The TypeScript policy in section 5 applies.
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected result |
 | --- | --- |
-| `usr-12` xóa mềm `doc-814`, không legal hold, hết thời hạn lưu giữ | `ALLOW` nếu membership và phiên bản còn hợp lệ |
-| `usr-12` xóa `doc-915` của tenant `org-b` | `DENY`: viewer không có quyền xóa, dù là thành viên tenant |
-| `usr-12` dùng URL `org-a` nhưng resource thực thuộc `org-b` | `DENY`: tenant resource không khớp |
-| Người chỉ có quyền `document.read` gọi DELETE | `DENY`: quyền đọc không cấp quyền xóa |
-| Principal đổi `X-User-Id`, `role` trong request thành admin | Không tăng quyền; server dùng dữ liệu đã xác minh |
-| Tài liệu bị đánh dấu `legalHold=true` | `DENY`, kể cả principal có role `tenant_admin` trong ví dụ |
-| Thời hạn lưu giữ chưa hết | `DENY` theo chính sách ví dụ |
-| `If-Match` dùng phiên bản cũ | Không thay đổi dữ liệu; trả phản hồi về precondition theo API |
-| Bulk delete gồm một tài liệu ngoài quyền | Không xóa tài liệu ngoài quyền; tuân theo quy tắc atomic/partial đã định |
-| Job xóa tài liệu đã bị thu hồi grant trước khi thực thi | Hành vi phải tuân theo chính sách thu hồi và ủy quyền job đã định nghĩa |
-| Gửi lại DELETE sau khi tài liệu đã được xóa | Không gây thêm hành động xóa ngoài mong muốn; phản hồi theo API |
-| Worker có `document.trash` thử `document.purge` | `DENY`: thiếu quyền hủy vĩnh viễn |
+| `usr-12` soft-deletes `doc-814`, no legal hold, retention expired | `ALLOW` if membership and version remain valid |
+| `usr-12` deletes `doc-915` of tenant `org-b` | `DENY`: viewer has no delete permission, even as tenant member |
+| `usr-12` uses `org-a` URL but actual resource belongs to `org-b` | `DENY`: resource tenant mismatch |
+| User with only `document.read` calls DELETE | `DENY`: read permission does not grant delete permission |
+| Principal changes `X-User-Id`, `role` in request to admin | No privilege escalation; server uses verified data |
+| Document is flagged `legalHold=true` | `DENY`, even for a principal with `tenant_admin` role in the example |
+| Retention period has not expired | `DENY` per example policy |
+| `If-Match` uses a stale version | Data unchanged; returns precondition response per API |
+| Bulk delete includes one unauthorized document | Unauthorized document is not deleted; follows defined atomic/partial rule |
+| Job deletes document whose grant was revoked before execution | Behavior must obey defined revocation and job delegation policy |
+| Re-sending DELETE after document is already deleted | Causes no additional unintended delete action; responds per API |
+| Worker with `document.trash` attempts `document.purge` | `DENY`: lacks permanent purge permission |
 
-Ngoài API xóa trực tiếp, cần kiểm thử các đường xóa gián tiếp: xóa qua parent, tác vụ nền, đồng bộ dữ liệu, công cụ import/export, quản trị hàng loạt, khôi phục và hủy vĩnh viễn. Kiểm thử cả trường hợp **thu hồi quyền cùng lúc với request**, **đổi trạng thái legal hold trước khi ghi**, và **thay đổi tenant/quan hệ sở hữu** nếu nghiệp vụ cho phép.
+Beyond direct delete APIs, test indirect deletion paths: parent deletion, background tasks, data synchronization, import/export tools, bulk administration, restore, and permanent purge. Also test **permission revocation concurrent with the request**, **changing legal hold status right before write**, and **changing tenant/ownership relationships** if business logic allows it.
 
-## 12. Bài tập tình huống: xóa tài liệu trong SaaS
+## 12. Scenario exercise: deleting documents in SaaS
 
-**Bối cảnh:** Hệ thống có tenant `north` và `south`. Mai (`usr-100`) là `editor` tại `north`, là `viewer` tại `south`. Tại `north`, Mai sở hữu `contract-1`; trưởng nhóm sở hữu `contract-2`. Tài liệu `contract-3` do Mai sở hữu nhưng đang có legal hold. Dịch vụ `cleanup-worker` được cấp quyền xóa vĩnh viễn những tài liệu đã ở thùng rác đủ thời hạn và thuộc job được phê duyệt.
+**Context:** A system has tenants `north` and `south`. Mai (`usr-100`) is an `editor` in `north` and a `viewer` in `south`. In `north`, Mai owns `contract-1`; the team lead owns `contract-2`. Document `contract-3` is owned by Mai but is under legal hold. Service `cleanup-worker` is granted permission to permanently delete documents that have been in trash long enough and belong to an approved job.
 
-Hãy phân tích các yêu cầu:
+Analyze these requests:
 
-1. Mai gửi `DELETE /tenants/north/documents/contract-1`. Điều kiện nào cần thỏa để xóa mềm thành công?
-2. Mai gửi `DELETE /tenants/north/documents/contract-2`. Việc là `editor` trong cùng tenant đã đủ quyền chưa?
-3. Mai gửi `DELETE /tenants/north/documents/contract-3` kèm `{"force":true}`. Server có nên bỏ qua legal hold không?
-4. Mai đổi đường dẫn sang tenant `south` rồi thử xóa tài liệu ở đó. Phải kiểm tra gì?
-5. `cleanup-worker` nhận job gồm `contract-1`, một tài liệu chưa quá hạn lưu giữ và một tài liệu ở tenant khác. Có thể xóa cả ba vì job đã được xếp lịch không?
-6. Nếu request xóa đã được cấp quyền nhưng object storage chưa xóa xong file đính kèm, hệ thống nên ghi nhận kết quả như thế nào?
+1. Mai sends `DELETE /tenants/north/documents/contract-1`. What conditions must hold for soft deletion to succeed?
+2. Mai sends `DELETE /tenants/north/documents/contract-2`. Is being an `editor` in the same tenant enough permission?
+3. Mai sends `DELETE /tenants/north/documents/contract-3` with `{"force":true}`. Should the server ignore legal hold?
+4. Mai changes the path to tenant `south` and tries to delete a document there. What must be checked?
+5. `cleanup-worker` receives a job containing `contract-1`, a document whose retention has not expired, and a document in another tenant. Can it delete all three because the job was scheduled?
+6. If a delete request was authorized but object storage has not finished deleting attachment files, how should the system record the outcome?
 
-**Gợi ý đáp án:**
+**Answer hints:**
 
-1. Mai có danh tính được xác thực, membership `north` còn hoạt động, chính sách cho `editor` xóa tài liệu mình sở hữu, tài liệu không có legal hold, đã hết điều kiện lưu giữ, chưa bị xóa và phiên bản ghi phù hợp.
-2. Chưa. Theo chính sách ví dụ, `editor` chỉ được xóa tài liệu do chính họ sở hữu; cần quyền riêng để xóa `contract-2`.
-3. Không. `force` tự khai từ client không cấp quyền bỏ qua legal hold; chính sách phải từ chối hoặc yêu cầu một quy trình được kiểm soát riêng.
-4. Xác minh membership thực tế của Mai ở `south`, role đang có, tenant thật của document và quyền cấp đối tượng; `viewer` không có quyền xóa theo chính sách.
-5. Không. Worker phải kiểm tra grant, tenant, tập đối tượng được cấp trong job, thời hạn và trạng thái từng tài liệu; từ chối các tài liệu không đủ điều kiện.
-6. Phân biệt `ALLOW` với việc hoàn tất xóa. Ghi trạng thái tiến trình có thể là `pending_cleanup` và retry có kiểm soát, chỉ xác nhận `completed` khi các bước theo hợp đồng API thực sự hoàn tất.
+1. Mai has an authenticated identity, active `north` membership, policy allows `editor` to delete own documents, document has no legal hold, retention condition has expired, is not yet deleted, and write version matches.
+2. No. Under the example policy, `editor` may only delete documents they own; separate permission is needed to delete `contract-2`.
+3. No. A client-declared `force` does not grant permission to bypass legal hold; policy must deny or require a separately controlled workflow.
+4. Verify Mai's actual membership in `south`, current role, actual tenant of the document, and object-level permission; `viewer` has no delete permission under the policy.
+5. No. The worker must verify grant, tenant, job-scoped object set, expiration, and status of each document; reject ineligible documents.
+6. Distinguish `ALLOW` from deletion completion. Record progress status such as `pending_cleanup` with controlled retry, confirming `completed` only when all steps per API contract have actually finished.
 
-## Ghi nhớ
+## Key takeaways
 
-**Delete action là một quyền có hậu quả riêng, cần được định nghĩa và kiểm tra độc lập.** Một request xóa an toàn xác thực principal trước, sau đó đánh giá `action`, `resource` và `context` bằng dữ liệu đáng tin cậy ở server. RBAC, ABAC, quyền cấp đối tượng và ranh giới tenant phải được thực thi ngay tại thao tác ghi; các quy tắc về retention, legal hold, cascade và bulk delete không được bị bỏ qua. Khi dữ liệu hoặc quyền thay đổi đồng thời, cần cơ chế nhất quán phù hợp; khi xóa chạy bất đồng bộ, cần theo dõi trạng thái và ghi audit phân biệt **quyết định cho phép** với **kết quả thực thi**.
+**The delete action is a permission with distinct consequences and must be defined and checked independently.** A secure delete request authenticates the principal first, then evaluates `action`, `resource`, and `context` using trusted server-side data. RBAC, ABAC, object-level permissions, and tenant boundaries must be enforced directly at the write operation; rules on retention, legal hold, cascade, and bulk deletion must never be bypassed. When data or permissions change concurrently, appropriate consistency mechanisms are needed; when deletion runs asynchronously, track state and record audits distinguishing the **allow decision** from the **execution outcome**.

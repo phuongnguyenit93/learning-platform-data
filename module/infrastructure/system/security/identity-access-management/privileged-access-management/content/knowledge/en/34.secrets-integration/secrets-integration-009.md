@@ -1,93 +1,93 @@
-# Không ghi secret vào ticket
+# Never put secrets in tickets
 
-## 1. Ticket lưu yêu cầu và bằng chứng, vault bảo vệ secret
+## 1. Tickets store requests and evidence; vaults protect secrets
 
-Trong quy trình quản lý truy cập đặc quyền (PAM), ticket thường ghi nhận lý do cần quyền, tài nguyên đích, người phê duyệt và kết quả thực hiện. Secret là dữ liệu có thể dùng để xác thực hoặc khôi phục khả năng truy cập, chẳng hạn mật khẩu quản trị, private key, API token, refresh token, mã khôi phục hoặc một URL chứa thông tin xác thực.
+In Privileged Access Management (PAM) workflows, tickets typically record the reason access is needed, target resources, approvers, and execution outcomes. A secret is data usable to authenticate or restore access—such as administrative passwords, private keys, API tokens, refresh tokens, recovery codes, or URLs containing authentication details.
 
-Nguyên tắc của bài học này là: **ticket tham chiếu đến quy trình cấp quyền và bằng chứng sử dụng quyền; giá trị secret được giữ trong hệ thống quản lý secret có kiểm soát**. Người phê duyệt không cần biết mật khẩu để quyết định có cho phép một thao tác bảo trì hay không. Người kiểm toán cũng không cần thấy token để xác minh thao tác đã được phê duyệt, thực hiện và kết thúc đúng hạn.
+The principle of this lesson is: **tickets reference the authorization workflow and privilege usage evidence; secret values stay inside controlled secret management systems**. Approvers do not need to know a password to decide whether to permit a maintenance action. Auditors do not need to see a token to verify an action was approved, executed, and closed on time.
 
-Ví dụ, kỹ sư cần khởi động lại một dịch vụ sản xuất. Ticket có thể chứa mã tài sản, thao tác được phép, cửa sổ bảo trì, vai trò JIT/JEA và mã phiên PAM. Không cần dán mật khẩu của tài khoản quản trị vào phần mô tả hoặc bình luận để đồng nghiệp “tiện đăng nhập”.
+For example, an engineer needs to restart a production service. The ticket can include the asset ID, allowed action, maintenance window, JIT/JEA role, and PAM session ID. There is no need to paste the admin account password into the description or comments so teammates can "log in conveniently."
 
-Đây là một phần của tích hợp secrets: hệ thống ticket quản lý công việc; PAM quản lý việc nâng quyền và phiên; vault hoặc secrets manager quản lý credential. Ba hệ thống có thể liên kết qua mã tham chiếu và sự kiện kiểm toán, nhưng không vì tích hợp mà sao chép secret sang mọi hệ thống.
+This is part of secrets integration: the ticketing system manages work; PAM manages privilege elevation and sessions; the vault or secrets manager manages credentials. The three systems can link via reference IDs and audit events without copying secrets across every system due to integration.
 
-## 2. Vì sao ticket là nơi dễ làm secret lan rộng?
+## 2. Why are tickets a common source of secret sprawl?
 
-Ticket không chỉ là một trang mà người tạo đang nhìn thấy. Tùy cách triển khai, nội dung có thể được đưa vào thông báo email, ứng dụng chat, chỉ mục tìm kiếm, webhook, công cụ báo cáo, file xuất, hệ thống phân tích và bản sao lưu. Một bình luận chứa secret có thể đã được phát tán trước khi người tạo kịp chỉnh sửa.
+A ticket is not merely a page visible to its creator. Depending on deployment, contents may flow into email notifications, chat apps, search indexes, webhooks, reporting tools, exports, analytics pipelines, and backups. A comment containing a secret may already be distributed before the author can edit it.
 
-Các nhóm có quyền đọc ticket cũng có thể rộng hơn nhóm được phép dùng credential. Người theo dõi thay đổi, nhóm hỗ trợ nhà cung cấp hoặc người quản lý dự án có lý do đọc tình trạng công việc, nhưng không nhất thiết có quyền truy cập máy chủ sản xuất.
+Groups allowed to read tickets may also be broader than groups permitted to use credentials. Change observers, vendor support teams, or project managers have reasons to read work status without necessarily having access to production servers.
 
-Việc đặt secret trong ticket làm hỏng nhiều kiểm soát PAM:
+Putting secrets into tickets undermines multiple PAM controls:
 
-- **Least privilege:** quyền xem tiến độ trở thành quyền biết credential.
-- **JIT:** secret còn trong ticket sau khi cửa sổ nâng quyền đã hết.
-- **Truy vết cá nhân:** nhiều người có thể sao chép một credential chung, khiến việc quy trách nhiệm khó hơn.
-- **Thu hồi:** đóng ticket hoặc bỏ người theo dõi không làm mất hiệu lực những bản secret đã được sao chép.
-- **Luân chuyển:** một credential cũ xuất hiện trong lịch sử trao đổi có thể bị nhầm là credential đang được phê duyệt.
+- **Least privilege:** permission to view work progress turns into knowing credentials.
+- **JIT:** the secret stays in the ticket after the elevation window closes.
+- **Individual traceability:** multiple people can copy a shared credential, obscuring accountability.
+- **Revocation:** closing a ticket or removing watchers does not invalidate copied secrets.
+- **Rotation:** an old credential appearing in comment history can be mistaken for the currently approved credential.
 
-Ẩn ticket khỏi giao diện công khai không biến nó thành vault. Ticket nội bộ, ticket riêng tư và ghi chú chỉ dành cho nhân viên hỗ trợ vẫn cần tuân theo nguyên tắc này.
+Hiding a ticket from public interfaces does not turn it into a vault. Internal tickets, private tickets, and staff-only notes must still follow this principle.
 
-## 3. Nhận diện secret và dữ liệu tham chiếu
+## 3. Identifying secrets and reference data
 
-Không chỉ trường mang tên `password` mới là secret. Trước khi gửi nội dung, hãy hỏi: “Nếu người không có quyền nhận được giá trị này, họ có thể đăng nhập, giả mạo, khôi phục tài khoản hoặc đổi lấy quyền truy cập không?” Nếu có, giá trị đó phải được xử lý như secret.
+Fields named `password` are not the only secrets. Before posting content, ask: "If an unauthorized person obtains this value, could they log in, impersonate, recover an account, or exchange it for access?" If yes, treat that value as a secret.
 
-| Dữ liệu dự định đưa vào ticket | Cách xử lý |
+| Data intended for a ticket | How to handle |
 | --- | --- |
-| Mật khẩu quản trị, service account password | Không đưa giá trị vào ticket; cấp quyền qua vault/PAM |
-| Private key, passphrase, client secret | Không đính kèm file hoặc dán nội dung; quản lý trong kho secret |
-| Access token, session cookie, refresh token, mã khôi phục | Không ghi vào ticket; tránh cả header hoặc URL chứa các giá trị này |
-| Signed URL hoặc link một lần mà người giữ link có thể truy cập | Xử lý như thông tin cấp quyền trong thời gian còn hiệu lực; không dùng làm liên kết ticket thông thường |
-| Mã ticket, mã yêu cầu cấp quyền, mã phiên PAM | Có thể dùng để liên kết bằng chứng nếu bản thân mã không cho phép xác thực hoặc truy cập dữ liệu |
-| Mã định danh credential hoặc đường dẫn logic trong vault | Chỉ đưa vào khi chính sách phân loại cho phép; dùng mã gián tiếp nếu tên đường dẫn làm lộ kiến trúc nhạy cảm |
-| Thời điểm cấp/thu hồi, vai trò được cấp, kết quả thao tác | Là dữ liệu quy trình, vẫn phải giới hạn người đọc phù hợp |
+| Administrative passwords, service account passwords | Do not put values in tickets; grant access via vault/PAM |
+| Private keys, passphrases, client secrets | Do not attach files or paste contents; manage inside secret store |
+| Access tokens, session cookies, refresh tokens, recovery codes | Do not record in tickets; avoid headers or URLs containing these values |
+| Signed URLs or one-time links granting access to the holder | Treat as credential material while valid; do not use as ordinary ticket links |
+| Ticket IDs, access request IDs, PAM session IDs | Can be used to correlate evidence if the ID itself grants no authentication or data access |
+| Credential identifiers or logical vault paths | Include only when classification policy permits; use indirect IDs if path names reveal sensitive architecture |
+| Grant/revocation timestamps, granted roles, action outcomes | Process metadata; still restrict readers appropriately |
 
-Một URL đến giao diện vault chỉ phù hợp nếu người mở vẫn phải xác thực và được kiểm tra quyền độc lập. Nếu URL chứa token truy cập trong query string hoặc là bearer link, nó cũng mang giá trị cấp quyền và không phải tham chiếu an toàn.
+A URL to the vault UI is suitable only if anyone opening it must still authenticate and pass independent authorization checks. If a URL contains an access token in the query string or acts as a bearer link, it carries access-granting value and is not a safe reference.
 
-Tên tài khoản, hostname và đường dẫn vault không nhất thiết là secret, nhưng có thể là thông tin nhạy cảm. Không đưa chúng vào ticket rộng quyền chỉ vì chúng không phải mật khẩu. Có thể dùng `asset-id` và `credential-ref` để bộ phận được phép tra cứu trong hệ thống chuyên trách.
+Account names, hostnames, and vault paths are not necessarily secrets, yet can still be sensitive information. Do not place them in broadly readable tickets simply because they are not passwords. Use `asset-id` and `credential-ref` so authorized teams can look them up in designated systems.
 
-## 4. Thiết kế luồng ticket → PAM → vault
+## 4. Designing the ticket → PAM → vault flow
 
-Luồng cấp quyền cần kiểm tra quyền tại hệ thống PAM/vault, thay vì coi một nội dung được dán vào ticket là bằng chứng đủ để lấy secret.
+The authorization flow must check permissions inside the PAM/vault system rather than treating text pasted into a ticket as sufficient proof to retrieve a secret.
 
 ```mermaid
 sequenceDiagram
-    participant U as Người thực hiện
-    participant T as Hệ thống ticket
-    participant A as Người phê duyệt
+    participant U as Operator
+    participant T as Ticketing system
+    participant A as Approver
     participant P as PAM
     participant V as Vault
-    participant R as Tài nguyên đích
-    U->>T: Tạo yêu cầu, phạm vi và thời gian
-    A->>T: Phê duyệt yêu cầu
-    U->>P: Xin quyền kèm mã ticket
-    P->>T: Kiểm tra trạng thái và phạm vi được duyệt
-    P->>P: Xác thực người dùng và kiểm tra chính sách
-    P->>V: Lấy credential theo danh tính dịch vụ được cấp quyền
-    V-->>P: Credential trong kênh được bảo vệ
-    P->>R: Thiết lập phiên/thao tác đã giới hạn
-    P-->>T: Mã phiên, thời hạn và kết quả; không có secret
+    participant R as Target resource
+    U->>T: Create request, scope, and duration
+    A->>T: Approve request
+    U->>P: Request access with ticket ID
+    P->>T: Verify approved status and scope
+    P->>P: Authenticate user and check policy
+    P->>V: Retrieve credential under authorized service identity
+    V-->>P: Credential over protected channel
+    P->>R: Establish scoped session/action
+    P-->>T: Session ID, duration, outcome; no secrets
 ```
 
-Sơ đồ thể hiện một phương án broker phiên, không phải giả định rằng mọi sản phẩm đều hỗ trợ cùng một giao thức. Với phương án này, người thực hiện có thể thao tác qua PAM mà không thấy credential gốc. Nếu ứng dụng cần lấy secret trực tiếp, ứng dụng dùng danh tính workload và quyền truy cập vault được cấp riêng; ticket không đóng vai trò vận chuyển secret.
+The diagram shows a session-brokering approach and does not assume every product supports identical protocols. With this approach, the operator acts through PAM without viewing the underlying credential. If an application must retrieve secrets directly, it uses its workload identity and separately granted vault permissions; the ticket does not transport secrets.
 
-Ở phương án checkout cho con người, chỉ người được cấp quyền mới lấy credential từ vault trong thời hạn cho phép. Họ không được chuyển tiếp credential qua ticket sau khi lấy. Khi kết thúc, quy trình thực hiện check-in, thu hồi hoặc luân chuyển theo chính sách và khả năng của hệ thống đích.
+In a human checkout approach, only the authorized user retrieves the credential from the vault during the permitted window. They must not forward the credential via tickets afterward. Upon completion, the workflow performs check-in, revocation, or rotation per policy and target system capabilities.
 
-Các ràng buộc cần được kiểm tra ở phía hệ thống:
+Constraints to enforce on the system side:
 
-1. Người xin quyền khớp với người hoặc nhóm đã được phê duyệt.
-2. Tài nguyên, môi trường và thao tác khớp phạm vi ticket.
-3. Yêu cầu chưa bị hủy và vẫn trong cửa sổ thời gian cho phép.
-4. Danh tính dùng để gọi vault chỉ có quyền cần thiết cho luồng tích hợp.
-5. Phản hồi về ticket chỉ chứa các trường đã được cho phép; không chép nguyên phản hồi từ vault.
+1. The requester matches the approved person or group.
+2. Resource, environment, and action match ticket scope.
+3. The request is uncancelled and still within the allowed time window.
+4. The identity calling the vault has only the permissions needed for the integration flow.
+5. Callbacks to the ticket contain only allowed fields; never copy raw vault responses.
 
-Không nhận một chuỗi tự khai như `approved=true` từ người gửi rồi cấp quyền. Tích hợp phải xác minh trạng thái từ nguồn có thẩm quyền; các sự kiện webhook cần được xác thực theo cơ chế mà nền tảng hỗ trợ, đồng thời đối chiếu phạm vi trước khi thực hiện hành động đặc quyền.
+Never accept a self-asserted string like `approved=true` from a submitter to grant privileges. Integrations must verify status from an authoritative source; webhook events must be authenticated via platform-supported mechanisms while cross-checking scope before executing privileged actions.
 
-## 5. Mẫu ticket an toàn
+## 5. Safe ticket template
 
-Một ticket tốt trả lời được ai, cần làm gì, ở đâu, trong bao lâu, ai duyệt và bằng chứng nằm ở đâu. Ví dụ dưới đây là mẫu dữ liệu minh họa, không phải cấu hình của một sản phẩm cụ thể:
+A good ticket answers who, what, where, for how long, who approved, and where evidence resides. The example below is an illustrative data model, not configuration for a specific product:
 
 ```yaml
 request_id: CHG-DEMO-024
-purpose: Khởi động lại dịch vụ xử lý báo cáo sau cập nhật cấu hình
+purpose: Restart report processing service after configuration update
 environment: production
 asset_ref: ASSET-DEMO-017
 requester_ref: USER-DEMO-042
@@ -103,25 +103,25 @@ approval:
   access_approval_ref: APR-DEMO-052
 evidence:
   pam_session_ref: SESSION-DEMO-063
-  validation_result: Dịch vụ hoạt động và health check đạt yêu cầu
-  access_end_result: Quyền JIT đã kết thúc
+  validation_result: Service running and health check passed
+  access_end_result: JIT privilege ended
 ```
 
-Các mã trong ví dụ chỉ phục vụ tra cứu và không có khả năng xác thực. Khi áp dụng thực tế, tổ chức phải đánh giá độ nhạy cảm của từng trường và giới hạn người xem. Không thêm trường `password`, `token`, `private_key` hoặc `vault_response` để hỗ trợ xử lý nhanh.
+The identifiers in the example serve lookup purposes only and hold no authentication capability. In real adoption, organizations must assess each field's sensitivity and restrict viewers. Never add `password`, `token`, `private_key`, or `vault_response` fields for convenience.
 
-Trạng thái hoàn tất nên phản ánh bằng chứng thực tế. Nếu quyền JIT đã hết nhưng phiên vẫn mở, hoặc check-in đã thực hiện nhưng chưa xác nhận luân chuyển, không ghi chung là “đã thu hồi toàn bộ”. Có thể ghi rõ kết quả từng phần và mã sự kiện để người có quyền kiểm tra.
+Completion status should reflect actual evidence. If JIT privilege expired yet a session remains open, or check-in occurred without confirming rotation, never write a blanket "fully revoked." Record partial outcomes and event IDs so authorized reviewers can inspect them.
 
-Một bình luận hỗ trợ cũng có thể ngắn gọn mà đầy đủ:
+A support comment can be concise yet complete:
 
-> Yêu cầu truy cập đã được duyệt theo APR-DEMO-052. Người thực hiện mở PAM và yêu cầu vai trò report-service-restart với mã CHG-DEMO-024. Cửa sổ truy cập là 30 phút. Sau thao tác, ghi mã phiên và kết quả kiểm tra dịch vụ vào ticket. Không gửi credential qua bình luận hoặc file đính kèm.
+> Access request approved under APR-DEMO-052. Operator opens PAM and requests role report-service-restart referencing CHG-DEMO-024. Access window is 30 minutes. After the task, record the session ID and service check result in the ticket. Do not send credentials via comments or attachments.
 
-## 6. Những đường rò rỉ thường bị bỏ sót
+## 6. Commonly overlooked leak paths
 
-### 6.1. Log và lệnh chẩn đoán
+### 6.1. Logs and diagnostic commands
 
-Output gỡ lỗi có thể chứa header `Authorization`, cookie, chuỗi kết nối, biến môi trường hoặc request body. Dán toàn bộ output vào ticket rồi mới tìm cách che dữ liệu làm tăng nguy cơ phát tán. Hãy chọn phần cần thiết, loại bỏ các trường nhạy cảm và xem lại bản đã làm sạch trước khi tải lên.
+Debug output can contain `Authorization` headers, cookies, connection strings, environment variables, or request bodies. Pasting full output into a ticket and trying to mask fields afterward increases exposure risk. Select only needed sections, strip sensitive fields, and review the sanitized version before uploading.
 
-Ví dụ nội dung chẩn đoán nên thể hiện cấu trúc thay vì giá trị:
+Example diagnostic snippet showing structure instead of values:
 
 ```text
 request_id: REQ-DEMO-076
@@ -129,22 +129,22 @@ method: POST
 endpoint: /internal/report/restart
 authorization: [REDACTED]
 response_status: 403
-reason: Vai trò hiện tại không có quyền restart-report-service
+reason: Current role lacks restart-report-service permission
 ```
 
-Không đính kèm bản gốc chứa token cạnh bản đã làm sạch. Với chuỗi kết nối, nên đưa riêng tên loại kết nối, mã endpoint và lỗi cần phân tích; tránh giữ credential trong một URI rồi chỉ che phần dễ nhìn thấy.
+Never attach the unredacted original containing tokens next to the sanitized copy. For connection strings, provide connection type, endpoint ID, and the error separately; avoid keeping credentials in a URI and masking only the obvious portion.
 
-### 6.2. Ảnh chụp, video và file nén
+### 6.2. Screenshots, videos, and archives
 
-Ảnh màn hình có thể chụp cả ô secret đang mở, clipboard manager hoặc token trên thanh địa chỉ. File nén có thể chứa `.env`, cấu hình có credential hoặc dump không được kiểm tra. Video ghi lại phiên làm việc cũng có thể thu được secret nếu người dùng từng hiển thị nó.
+Screenshots can capture open secret fields, clipboard managers, or tokens in address bars. Archives may hold `.env` files, configs with credentials, or uninspected dumps. Session videos can also capture secrets if a user ever displayed them.
 
-Ưu tiên tái hiện lỗi trong môi trường thử nghiệm với dữ liệu giả, hoặc chụp lại màn hình sau khi đã loại bỏ dữ liệu nhạy cảm. Nếu bắt buộc xử lý ảnh, cần làm sạch bằng cách không thể khôi phục trong bản xuất và xác minh chính file sẽ gửi. Che bằng một lớp có thể gỡ bỏ hoặc chỉ cắt giao diện hiển thị không bảo đảm dữ liệu gốc đã biến mất khỏi file.
+Prefer reproducing issues in test environments with dummy data, or retaking screenshots after removing sensitive data. If image editing is unavoidable, sanitize irreversibly in the exported file and verify the exact file being sent. Covering text with a removable layer or cropping only part of a UI does not guarantee original data is gone from the file.
 
-### 6.3. Tích hợp tự động
+### 6.3. Automated integrations
 
-Một connector có thể vô tình đưa secret vào ticket khi ghi nguyên response body, exception hoặc context của job. Thiết kế phản hồi theo danh sách trường được phép thường dễ kiểm soát hơn việc gửi mọi trường rồi cố tìm từ khóa nhạy cảm để xóa.
+A connector can inadvertently put secrets into tickets by logging full response bodies, exceptions, or job contexts. Designing responses using an allowlist of safe fields is typically easier to govern than sending everything and trying to scrub sensitive keywords.
 
-Ví dụ phản hồi của connector có thể chỉ gồm:
+For example, a connector response might contain only:
 
 ```json
 {
@@ -156,82 +156,82 @@ Ví dụ phản hồi của connector có thể chỉ gồm:
 }
 ```
 
-Trường cuối chỉ mô tả hợp đồng của ví dụ, không tự chứng minh hệ thống an toàn. Cần kiểm tra cả đường lỗi: timeout, retry, lỗi xác thực và lỗi parse dữ liệu cũng không được làm log hoặc bình luận chứa secret. Không đưa token của connector vào ticket để nhóm khác “test hộ”.
+The final field merely describes the example contract and does not by itself prove system safety. Check error paths too: timeouts, retries, auth errors, and parsing failures must not put secrets into logs or comments. Never paste connector tokens into tickets for another team to "test for you."
 
-## 7. Khi người hỗ trợ yêu cầu gửi credential
+## 7. When support asks for a credential
 
-Yêu cầu hỗ trợ hợp lệ không đồng nghĩa với việc mọi người tham gia ticket đều được phép nhận secret. Người xử lý có thể cần thông tin cấu hình đã làm sạch, mã lỗi, khoảng thời gian, mã phiên hoặc quyền truy cập được cấp riêng.
+A legitimate support request does not mean everyone participating in the ticket is authorized to receive secrets. Responders may need sanitized configuration, error codes, time windows, session IDs, or separately granted access.
 
-Thực hiện theo thứ tự sau:
+Follow this sequence:
 
-1. Làm rõ thao tác cần hỗ trợ và bằng chứng thực sự cần thiết.
-2. Gửi dữ liệu đã loại bỏ secret hoặc cung cấp bằng chứng qua hệ thống có quyền đọc phù hợp.
-3. Nếu cần truy cập trực tiếp, tạo yêu cầu cấp quyền cho đúng người, đúng tài nguyên và thời hạn; dùng PAM hoặc cơ chế truy cập được tổ chức phê duyệt.
-4. Nếu việc chia sẻ secret là yêu cầu không tránh được của một quy trình đã được phê duyệt, dùng cơ chế chuyển giao secret chuyên dụng với kiểm soát người nhận, thời hạn và kiểm toán. Ticket chỉ ghi mã tham chiếu của việc chuyển giao.
+1. Clarify the task needing support and the exact evidence required.
+2. Send sanitized data or provide evidence via a system with proper read permissions.
+3. If direct access is needed, create an access request for the exact person, resource, and duration; use PAM or an organization-approved access mechanism.
+4. If sharing a secret is an unavoidable requirement of an approved workflow, use a dedicated secret-transfer mechanism with recipient controls, expiration, and auditing. Record only the transfer reference ID in the ticket.
 
-Không chuyển secret sang email hoặc chat chỉ để tránh ghi trong ticket. Đây vẫn là việc phát tán credential sang nơi không có cùng kiểm soát. Một file mã hóa đính kèm ticket cũng không tự giải quyết vấn đề nếu mật khẩu giải mã được gửi trong cùng luồng hoặc quyền giải mã rộng hơn quyền sử dụng credential.
+Do not move secrets to email or chat just to avoid putting them in tickets. That still spreads credentials to systems lacking matching controls. An encrypted attachment on a ticket also fails to solve the issue if the decryption password travels in the same channel or decryption rights exceed credential usage rights.
 
-Trường hợp break-glass vẫn phải lấy credential qua kênh khẩn cấp đã được chuẩn bị. Ticket có thể được bổ sung bằng chứng sau theo quy trình ứng phó, nhưng không trở thành nơi lưu mật khẩu khẩn cấp.
+Break-glass cases must still fetch credentials through prepared emergency channels. Tickets may have evidence appended afterward per response procedures, yet must never become storage for emergency passwords.
 
-## 8. Nếu secret đã bị dán nhầm vào ticket
+## 8. If a secret was accidentally pasted into a ticket
 
-Chỉnh sửa bình luận là bước hạn chế phát tán tiếp, không phải bằng chứng secret chưa bị lộ. Xử lý sự cố phải xem xét cả giá trị credential, nơi đã nhận nội dung và các hoạt động sau thời điểm phát tán.
+Editing a comment curbs further spread, not proof the secret was unexposed. Incident handling must examine the credential value, everywhere the content was delivered, and activity after the exposure timestamp.
 
-### Bước 1 — Hạn chế tiếp tục lan truyền
+### Step 1 — Contain further spread
 
-Thông báo qua kênh ứng phó được chỉ định, hạn chế quyền đọc ticket nếu được phép và ngăn thông báo/tích hợp tiếp tục phân phối dữ liệu khi khả thi. Không trả lời bằng cách trích dẫn lại đoạn chứa secret. Ghi nhận mã ticket, mã bình luận hoặc attachment và thời điểm, thay vì sao chép giá trị secret sang một ticket sự cố khác.
+Notify via designated response channels, restrict ticket read access if permitted, and stop notifications/integrations from distributing the data further when feasible. Do not reply by quoting the section containing the secret. Record the ticket ID, comment or attachment ID, and timestamp instead of copying the secret into another incident ticket.
 
-### Bước 2 — Thu hồi hoặc luân chuyển tại nguồn
+### Step 2 — Revoke or rotate at the source
 
-Xác định loại credential và chủ sở hữu để chọn biện pháp phù hợp:
+Identify the credential type and owner to choose appropriate measures:
 
-| Loại dữ liệu bị lộ | Việc cần phối hợp thực hiện |
+| Exposed data type | Coordinated action needed |
 | --- | --- |
-| Access token hoặc session cookie | Thu hồi token/phiên theo khả năng hệ thống; xác minh phiên còn hiệu lực nào cần chấm dứt |
-| Mật khẩu service account | Luân chuyển có kiểm soát, cập nhật bên sử dụng và xác nhận credential cũ hết hiệu lực |
-| Private key | Thay khóa, gỡ quyền tin cậy đối với public key tương ứng ở các đích liên quan |
-| Client secret hoặc API key | Tạo giá trị thay thế, chuyển bên sử dụng và vô hiệu hóa giá trị cũ theo mức độ khẩn cấp |
-| Mã khôi phục | Hủy hoặc cấp lại bộ mã theo khả năng của hệ thống |
+| Access token or session cookie | Revoke token/session per system capability; verify which active sessions need termination |
+| Service account password | Controlled rotation, update consumers, and verify old credential loses validity |
+| Private key | Replace key, remove trust for corresponding public key on relevant targets |
+| Client secret or API key | Create replacement value, migrate consumers, and disable old value based on urgency |
+| Recovery codes | Invalidate or regenerate code set per system capability |
 
-Không giả định đổi mật khẩu sẽ kết thúc mọi phiên hoặc token đã cấp trước đó. Kiểm tra cơ chế của hệ thống đích và thực hiện thu hồi phiên riêng khi cần. Với service account, phối hợp để giảm gián đoạn; nếu có dấu hiệu bị khai thác, mức độ khẩn cấp có thể yêu cầu vô hiệu hóa ngay theo quyết định của nhóm ứng phó.
+Never assume changing a password ends all previously issued sessions or tokens. Check target system mechanisms and perform separate session revocation when needed. With service accounts, coordinate to minimize disruption; if signs of exploitation appear, urgency may require immediate invalidation per the response team's decision.
 
-### Bước 3 — Làm sạch nơi lưu và các bản đã phân phối
+### Step 3 — Clean up storage and distributed copies
 
-Phối hợp quản trị hệ thống ticket để xử lý nội dung, attachment và lịch sử theo quyền hạn, tính năng của nền tảng và yêu cầu lưu giữ. Kiểm tra email, chat, webhook, file xuất hoặc hệ thống bên nhận đã liên quan. Không khẳng định “đã xóa mọi bản sao” nếu chưa có bằng chứng; bản sao lưu và lịch sử bất biến có thể cần được bảo vệ, giới hạn truy cập và xử lý theo chính sách lưu giữ.
+Coordinate with ticketing administrators to handle content, attachments, and history per permissions, platform features, and retention requirements. Check email, chat, webhooks, exports, or downstream systems involved. Do not claim "all copies deleted" without evidence; backups and immutable history may require protection, access restriction, and handling under retention policies.
 
-### Bước 4 — Điều tra và lưu bằng chứng không chứa secret
+### Step 4 — Investigate and store secret-free evidence
 
-Rà soát quyền đọc, người nhận thông báo, sự kiện truy cập ticket, audit vault/PAM và log hệ thống đích trong khoảng thời gian liên quan. Đối chiếu lần sử dụng credential với danh tính, phiên và phạm vi được phép. Không có log đọc ticket không đồng nghĩa với không có người xem hoặc không có bản sao.
+Review read permissions, notification recipients, ticket access events, vault/PAM audits, and target logs during the relevant window. Correlate credential usage against identities, sessions, and allowed scope. Absence of ticket-read logs does not mean nobody viewed or copied it.
 
-Ticket sự cố nên ghi thời điểm phát hiện, mã credential, biện pháp thu hồi/luân chuyển, thời điểm giá trị cũ hết hiệu lực, phạm vi kiểm tra và kết luận có căn cứ. Nếu cần giữ chứng cứ gốc có secret, lưu trong kho bằng chứng được kiểm soát theo quy trình ứng phó, không đính kèm lại vào ticket thông thường.
+The incident ticket should record discovery time, credential ID, revocation/rotation actions, when the old value lost validity, inspection scope, and evidence-backed conclusions. If raw evidence containing secrets must be preserved, store it in a controlled evidence repository per response procedures—never re-attach it to ordinary tickets.
 
-### Bước 5 — Sửa điểm gây phát tán
+### Step 5 — Fix the root cause of leakage
 
-Xác định nguyên nhân: mẫu ticket yêu cầu mật khẩu, connector trả toàn bộ response, log debug có header hay thao tác thủ công. Sửa đúng điểm đó và kiểm tra lại bằng dữ liệu giả. Việc chỉ nhắc người dùng cẩn thận hơn không khắc phục được một tích hợp tự động vẫn ghi secret ở đường lỗi.
+Identify the cause: ticket templates asking for passwords, connectors dumping full responses, debug logs with headers, or manual actions. Fix that exact point and re-verify with dummy data. Simply telling users to be more careful will not fix an automated integration that still logs secrets on error paths.
 
-## 9. Kiểm chứng quy trình bằng dữ liệu giả
+## 9. Verifying workflows with dummy data
 
-Không dùng credential đang hoạt động để thử xem bộ lọc có chặn hay không. Trong môi trường thử nghiệm, dùng các chuỗi giả đã biết và kiểm tra cả mô tả, bình luận, attachment, notification và payload tích hợp.
+Never use live credentials to test whether filters block them. In test environments, use known dummy strings and test descriptions, comments, attachments, notifications, and integration payloads.
 
-Các tình huống thử cần gắn với hành vi mong đợi:
+Test scenarios must map to expected behavior:
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected outcome |
 | --- | --- |
-| Tạo yêu cầu truy cập mới | Ticket chỉ chứa phạm vi, thời hạn, phê duyệt và mã tham chiếu |
-| Mở liên kết đến PAM/vault khi chưa có quyền | Hệ thống vẫn yêu cầu xác thực và kiểm tra quyền; mã ticket không tự cấp truy cập |
-| Ticket được duyệt nhưng đã hết cửa sổ | PAM từ chối cấp quyền mới theo chính sách thời gian |
-| Connector lỗi khi nhận payload có chuỗi giả giống secret | Ticket và log vận hành không hiển thị giá trị giả đó |
-| Gửi output chẩn đoán đã làm sạch | Chỉ phần cần phân tích còn lại; không kèm bản gốc chứa dữ liệu nhạy cảm |
-| Kết thúc công việc | Có bằng chứng quyền/phiên đã kết thúc và kết quả xử lý credential phù hợp |
+| Create new access request | Ticket contains only scope, duration, approval, and reference IDs |
+| Open link to PAM/vault without permission | System still requires authentication and authorization checks; ticket ID grants no access |
+| Approved ticket past its window | PAM denies new privilege grants per time policy |
+| Connector errors on payload with secret-like dummy string | Ticket and operational logs do not display that dummy value |
+| Submit sanitized diagnostic output | Only needed analysis remains; no unredacted original attached |
+| Close out work | Evidence exists that privilege/session ended and credential handled appropriately |
 
-Secret scanning có thể hỗ trợ phát hiện một số mẫu, nhưng không nhận diện được mọi mật khẩu, khóa tự đặt hoặc secret nằm trong ảnh. Bộ lọc là một lớp bảo vệ bổ sung; thiết kế ticket và hợp đồng tích hợp vẫn phải tránh nhận secret ngay từ đầu. Khi phát hiện, thông báo cũng không nên lặp lại toàn bộ giá trị vừa bị phát hiện.
+Secret scanning can help catch some patterns, yet cannot detect every password, custom key, or secret inside images. Scanners are a supplementary defense; ticket designs and integration contracts must avoid accepting secrets from the start. When triggered, alerts should also avoid echoing the entire detected value.
 
-## 10. Tình huống thực hành
+## 10. Practice scenario
 
-Nhóm vận hành nhận ticket báo dịch vụ không kết nối được cơ sở dữ liệu. Một thành viên đề nghị gửi file cấu hình thực tế và mật khẩu service account để kiểm tra nhanh.
+The operations team receives a ticket reporting a service cannot connect to a database. One member suggests attaching the actual configuration file and service account password for a quick check.
 
-Cách xử lý phù hợp là cung cấp lỗi đã làm sạch, mã tài sản và mã cấu hình; giữ credential trong vault. Người cần chẩn đoán được cấp vai trò phù hợp trong thời gian giới hạn, qua PAM hoặc danh tính workload được phê duyệt. Nếu cần thay secret, ticket liên kết tới yêu cầu luân chuyển và ghi lại kết quả kiểm tra kết nối; không ghi giá trị cũ hoặc mới.
+The proper response is providing sanitized errors, asset ID, and configuration ID while keeping credentials in the vault. The diagnostician receives an appropriate time-bound role via PAM or an approved workload identity. If the secret must be replaced, the ticket links to the rotation request and records connection test results—never recording old or new values.
 
-Nếu file cấu hình chứa mật khẩu đã được đính kèm trước đó, việc gỡ file chỉ là một phần xử lý. Nhóm còn phải đánh giá phạm vi phân phối, luân chuyển credential, cập nhật bên sử dụng, xác nhận giá trị cũ không còn dùng được và xem xét hoạt động trong khoảng thời gian bị lộ.
+If a config file containing the password was already attached earlier, removing the file is only part of the response. The team must also assess distribution scope, rotate the credential, update consumers, confirm the old value stops working, and review activity during the exposure window.
 
-Sau bài thực hành, người học cần giải thích được ba điều: tại sao quyền xem ticket không đồng nghĩa quyền biết credential; thông tin nào đủ để phê duyệt và kiểm toán mà không lộ secret; và vì sao chỉnh sửa ticket không thay thế việc thu hồi hoặc luân chuyển credential đã phát tán.
+After this exercise, learners should be able to explain three things: why ticket read access does not imply credential knowledge; what information suffices for approvals and audits without exposing secrets; and why editing a ticket does not replace revoking or rotating an exposed credential.

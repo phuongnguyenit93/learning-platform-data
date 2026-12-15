@@ -1,144 +1,144 @@
-# Pre-change evidence: Bằng chứng trước thay đổi để bảo đảm triển khai an toàn
+# Pre-change evidence: Evidence before changes to ensure safe deployment
 
-Một nhóm vận hành chuẩn bị cập nhật chính sách IAM của môi trường production. Pull request đã được duyệt, pipeline CI hiển thị xanh và change ticket có ghi “đã kiểm tra”. Sau triển khai, dịch vụ thanh toán không thể ghi vào queue; nhóm muốn rollback nhưng không lưu được cấu hình hiệu lực của quyền truy cập trước đó, cũng không biết tài khoản nào mới phát sinh ngoài danh sách được review. Khó khăn không chỉ nằm ở thao tác sửa lỗi: **không có bằng chứng đáng tin về trạng thái trước thay đổi để so sánh, kiểm chứng và khôi phục**.
+An operations team prepares to update a production IAM policy. The pull request is approved, the CI pipeline is green, and the change ticket reads "checked." After deployment, the payment service can no longer write to its queue; the team wants to roll back, yet never saved the prior effective permissions configuration, nor do they know which new accounts appeared outside the reviewed list. The difficulty goes beyond fixing the bug: **there is no trustworthy evidence of the pre-change state for comparison, verification, and recovery**.
 
-**Pre-change evidence** (bằng chứng trước thay đổi) là tập dữ liệu, kết quả kiểm tra, quyết định và hiện vật được **thu thập, xác minh và bảo quản trước khi một thay đổi được thực thi lên phạm vi mục tiêu**. Nó giúp trả lời: hệ thống hiện ở trạng thái nào, thay đổi dự định tác động tới cái gì, yêu cầu bảo mật và rủi ro nào đang tồn tại, các điều kiện sẵn sàng đã đạt hay chưa, ai phê duyệt, và nếu triển khai hoặc rollback gặp sự cố thì lấy mốc nào để kiểm tra?
+**Pre-change evidence** is the collection of data, verification results, decisions, and artifacts **gathered, verified, and preserved before a change executes on the target scope**. It answers: what state is the system currently in, what does the change intend to touch, what security requirements and risks apply, have readiness conditions been met, who approved it, and if deployment or rollback hits trouble, what baseline serves as the reference?
 
-Trong chương **Change assurance** của module **SECURITY_SECURITY_ASSURANCE**, pre-change evidence được xem là một phần của lập luận bảo đảm có chứng cứ: **security objectives → change scope → baseline và risk assessment → test/authorization → release gate → đo hậu thay đổi → findings/remediation**. Tài liệu không chỉ phục vụ Change Advisory Board (CAB) mà còn hỗ trợ engineering, security review, audit, incident response, disaster recovery và đánh giá liên tục trong phát triển/vận hành.
+In the **Change assurance** chapter of the **SECURITY_SECURITY_ASSURANCE** module, pre-change evidence forms part of an evidence-backed assurance argument: **security objectives → change scope → baseline and risk assessment → tests/authorization → release gate → post-change measurement → findings/remediation**. These records support not only the Change Advisory Board (CAB) but also engineering, security review, audit, incident response, disaster recovery, and continuous assessment across development/operations.
 
-Sau bài học, người học có thể xác định những bằng chứng cần thu trước mỗi loại thay đổi, lập baseline đúng phạm vi và thời kỳ, phân biệt chứng cứ thiết kế/kiểm thử/phê duyệt, kiểm tra độ tin cậy và tính sẵn sàng rollback, tổ chức evidence manifest, đặt điều kiện GO/NO-GO rõ ràng và xử lý khoảng trống bằng chứng một cách có trách nhiệm.
+After this lesson, learners can identify what evidence to collect prior to each change type, establish accurately scoped and timely baselines, distinguish design/testing/approval evidence, assess reliability and rollback readiness, organize an evidence manifest, set clear GO/NO-GO conditions, and handle evidence gaps responsibly.
 
-## 1. Pre-change evidence khác gì một change ticket?
+## 1. How does pre-change evidence differ from a change ticket?
 
-**Change ticket** là hồ sơ quản trị yêu cầu và tiến độ thay đổi. **Pre-change evidence** là những dữ kiện hỗ trợ quyết định rằng thay đổi **được hiểu đủ, có điều kiện triển khai và có thể kiểm tra hậu quả**. Ticket thường chứa liên kết tới evidence nhưng không thay thế bản thân evidence.
+A **change ticket** is the administrative record of a request and its progress. **Pre-change evidence** comprises the factual records supporting the conclusion that the change **is sufficiently understood, meets deployment preconditions, and has verifiable outcomes**. Tickets often link to evidence yet never replace the evidence itself.
 
-| Đối tượng | Trả lời câu hỏi | Ví dụ |
+| Artifact | Answers the question | Example |
 |---|---|---|
-| **Change request** | Muốn thay đổi điều gì, lý do, thời gian và người chịu trách nhiệm? | CR-1042: thu hẹp quyền IAM cho dịch vụ thanh toán. |
-| **Pre-change baseline** | Trước triển khai, cấu hình và hoạt động thực tế ra sao? | Export effective permissions, quyền runtime, tỷ lệ giao dịch thành công. |
-| **Risk/impact assessment** | Nếu thay đổi sai hoặc không thay đổi, điều gì có thể xảy ra? | Mất quyền gửi queue, lộ dữ liệu, gián đoạn giao dịch hoặc mất log. |
-| **Pre-change test evidence** | Thay đổi dự kiến đã được kiểm tra đủ trong điều kiện nào? | Test allow/deny, integration, backup/restore rehearsal, config policy gate. |
-| **Approval evidence** | Ai có thẩm quyền cho phép thực hiện và trong điều kiện nào? | Chữ ký điện tử gắn đúng revision, scope, cửa sổ thay đổi. |
-| **Change execution evidence** | Sau khi bắt đầu, bước nào đã diễn ra? | Deployment log, run ID, artifact digest. |
-| **Post-change evidence** | Trạng thái mới có đáp ứng acceptance/security criteria? | Effective policy mới, kiểm thử nghiệp vụ và log sau deploy. |
-| **Rollback/failback evidence** | Phương án phục hồi có được thực hiện và kiểm chứng? | Restore test, revert record, đối soát dữ liệu sau phục hồi. |
+| **Change request** | What is changing, why, when, and who is accountable? | CR-1042: tighten IAM permissions for the payment service. |
+| **Pre-change baseline** | Prior to deployment, what are the actual config and behavior? | Export of effective permissions, runtime rights, transaction success rate. |
+| **Risk/impact assessment** | If the change goes wrong or is omitted, what could happen? | Lost queue write access, data leak, transaction outage, or log loss. |
+| **Pre-change test evidence** | Under what conditions was the proposed change adequately tested? | Allow/deny tests, integration, backup/restore rehearsal, config policy gate. |
+| **Approval evidence** | Who has authority to permit execution and under what conditions? | Electronic approval bound to exact revision, scope, change window. |
+| **Change execution evidence** | Once started, which steps occurred? | Deployment logs, run ID, artifact digest. |
+| **Post-change evidence** | Does the new state meet acceptance/security criteria? | New effective policy, post-deploy business and log checks. |
+| **Rollback/failback evidence** | Was the recovery approach tested and verified? | Restore test, revert record, post-recovery data reconciliation. |
 
-**Không được dùng một bản post-change screenshot để giả định trạng thái pre-change.** Khi baseline gốc thiếu, không thể suy ngược đáng tin trạng thái cũ chỉ từ cấu hình hiện tại. Tương tự, việc pipeline được duyệt không có nghĩa rủi ro triển khai bằng không.
+**Never use a post-change screenshot to assume the pre-change state.** Once the original baseline is missing, you cannot reliably infer prior state solely from current config. Similarly, an approved pipeline does not mean deployment risk is zero.
 
-### 1.1. Các thời điểm cần tách
+### 1.1. Timestamps to keep distinct
 
 ~~~text
-T_identify     Xác định nhu cầu thay đổi
-T_assess       Phân tích rủi ro và phạm vi
-T_prepare      Thu baseline, kết quả test và approvals
-T_freeze       Chốt phiên bản phạm vi/plan/evidence đủ điều kiện
-T_execute      Bắt đầu thay đổi tại môi trường mục tiêu
-T_verify      Kiểm chứng trạng thái mới và tác động nghiệp vụ
-T_close       Review, lưu kết luận, mở findings khi cần
+T_identify     Identify need for change
+T_assess       Analyze risk and scope
+T_prepare      Collect baseline, test results, and approvals
+T_freeze       Lock eligible revision of scope/plan/evidence
+T_execute      Begin change in target environment
+T_verify       Verify new state and business impact
+T_close        Review, record conclusion, open findings if needed
 ~~~
 
-Pre-change evidence chủ yếu được tạo trong giai đoạn **trước T_execute**, nhưng có thể cần refresh ngay sát thời điểm triển khai nếu hệ thống thay đổi liên tục. Mọi thay đổi phạm vi hoặc risk condition sau khi phê duyệt cần có quy tắc **reassessment**; không dùng approval cũ cho revision mới ngoài điều kiện.
+Pre-change evidence is primarily produced **before T_execute**, though it may need refreshing right up to deployment if the system changes continuously. Any scope or risk-condition change post-approval requires **reassessment** rules; never reuse an old approval for an altered revision.
 
-## 2. Pre-change evidence là một luận điểm assurance
+## 2. Pre-change evidence as an assurance argument
 
-Hãy xem claim: “Thay đổi chính sách truy cập có thể được triển khai với rủi ro trong mức chấp nhận được và có thể xác minh hậu triển khai.”
+Consider the claim: "The access policy change can be deployed within acceptable risk and verified post-deployment."
 
-Một assurance case cho claim này có thể phân rã:
+An assurance case for this claim decomposes as:
 
 ~~~mermaid
 flowchart TD
-    O["Security objective: bảo vệ dữ liệu và duy trì dịch vụ"] --> C["Claim: change đủ điều kiện được thực hiện"]
-    C --> S["Scope và dependencies đã được chốt"]
-    C --> R["Risk/impact và threats đã được đánh giá"]
-    C --> B["Current-state baseline đáng tin"]
-    C --> T["Test và rollback readiness có bằng chứng"]
-    C --> A["Approval đúng thẩm quyền và đúng revision"]
-    S --> E["Evidence package: inventory, diagram, diffs, tests, signatures"]
+    O["Security objective: protect data and sustain service"] --> C["Claim: change is eligible for execution"]
+    C --> S["Scope and dependencies locked"]
+    C --> R["Risks/impacts and threats assessed"]
+    C --> B["Trustworthy current-state baseline"]
+    C --> T["Evidenced tests and rollback readiness"]
+    C --> A["Authorized approval for exact revision"]
+    S --> E["Evidence package: inventory, diagrams, diffs, tests, signatures"]
     R --> E
     B --> E
     T --> E
     A --> E
     E --> G{"Pre-change gate"}
-    G -->|GO| X["Triển khai có kiểm soát và kiểm chứng sau thay đổi"]
-    G -->|NO-GO / INCONCLUSIVE| Y["Giải quyết gap, giảm scope, replan hoặc escalate"]
+    G -->|GO| X["Controlled deploy and post-change verification"]
+    G -->|NO-GO / INCONCLUSIVE| Y["Close gaps, shrink scope, replan, or escalate"]
 ~~~
 
-**Warrant** của lập luận phải giải thích vì sao các nguồn evidence được chọn **đủ bao phủ các đường tác động quan trọng**. Ví dụ kiểm thử trên staging chỉ hỗ trợ dự đoán production nếu khác biệt cấu hình, dữ liệu, scale và quyền đã được đánh giá. Nếu staging dùng fake IAM policy và production dùng federation khác, một bài test xanh chưa đủ.
+The argument's **warrant** must explain why the selected evidence sources **adequately cover critical impact paths**. For instance, staging tests help predict production only once differences in config, data, scale, and permissions are evaluated. If staging mocks IAM policies while production uses a different federation setup, a green test is insufficient.
 
-### 2.1. Bằng chứng tốt không đồng nghĩa kết quả tốt
+### 2.1. Strong evidence does not mean a favorable outcome
 
-Bộ pre-change evidence có thể rất đầy đủ nhưng lại chứng minh một **điều kiện NO-GO**: backup restore test thất bại, quyền rollback không tồn tại, hoặc có đường network bypass. Đây vẫn là bằng chứng có giá trị vì giúp tổ chức tránh một thay đổi không kiểm soát được.
+A pre-change evidence bundle may be completely thorough yet prove a **NO-GO condition**: backup restore tests failed, rollback permissions do not exist, or a network bypass path exists. That remains valuable evidence because it prevents an uncontrolled change.
 
-Một hồ sơ được trình bày đẹp, nhiều tài liệu nhưng không có provenance, scope hoặc acceptance criteria chưa tạo ra assurance. Cần phân biệt **sự tồn tại của artifact** với **khả năng artifact hỗ trợ quyết định**.
+A nicely formatted dossier full of documents yet lacking provenance, scope, or acceptance criteria delivers no assurance. Distinguish **artifact existence** from **an artifact's ability to support a decision**.
 
-## 3. Bốn nhóm mục tiêu cần chứng minh trước thay đổi
+## 3. Four objective groups to prove before changing
 
-### 3.1. Tính chính xác của phạm vi
+### 3.1. Scope accuracy
 
-Change ảnh hưởng những service, tài sản, tài khoản, dữ liệu, dependency, tenant, region và nhóm người dùng nào? Có môi trường dự phòng, tác vụ batch, tài khoản máy và hỗ trợ bên thứ ba nằm ngoài mô tả ban đầu không?
+Which services, assets, accounts, data, dependencies, tenants, regions, and user groups does the change touch? Are standby environments, batch jobs, machine accounts, and third-party support paths omitted from the initial description?
 
-### 3.2. Trạng thái và hiệu lực kiểm soát trước thay đổi
+### 3.2. Pre-change state and control effectiveness
 
-Đã biết **effective state** trước triển khai hay chỉ biết file cấu hình dự kiến? Các controls IAM, encryption, logging, monitoring, backup và policy enforcement đang hoạt động ở mức nào, có findings hoặc exceptions còn mở không?
+Do we know the pre-deployment **effective state**, or only the intended config files? How effectively are IAM, encryption, logging, monitoring, backup, and policy enforcement currently operating, and are there open findings or exceptions?
 
-### 3.3. Khả năng thực hiện và khôi phục có kiểm chứng
+### 3.3. Verified execution and recovery capability
 
-Artifact định triển khai, phương án change, pre-deployment tests, test cases quan trọng và rollback/runbook có đúng revision, quyền và môi trường? Đã có mốc trạng thái đủ tin cậy để đối chiếu sau change chưa?
+Do the target artifact, change plan, pre-deployment tests, critical test cases, and rollback/runbook match the right revision, privileges, and environment? Is there a reliable baseline to reconcile against after the change?
 
-### 3.4. Quyền quyết định và khả năng giải trình
+### 3.4. Decision authority and accountability
 
-Change có được phê duyệt theo rủi ro và đúng thẩm quyền? Approval dựa trên evidence nào, còn hiệu lực trong cửa sổ nào và những điều kiện nào buộc dừng hoặc đánh giá lại?
+Is the change approved commensurate with risk and by proper authority? Which evidence did the approval rely on, what window does it cover, and what conditions force a halt or reassessment?
 
-Các nhóm mục tiêu cần **cùng lúc** được đáp ứng. Ví dụ backup đã được tạo nhưng không ai kiểm tra khả năng phục hồi; hoặc test hoàn tất nhưng change chưa được duyệt cho production. Không thể coi GO từ một nhóm PASS riêng lẻ.
+All four objective groups must be met **together**. For instance, backups exist yet nobody tested restore; or tests passed yet production approval is missing. A single passing group cannot justify GO.
 
-## 4. Phân loại thay đổi và chọn mức evidence tương xứng
+## 4. Classifying changes and selecting proportionate evidence
 
-Không nên bắt một thay đổi văn bản không ảnh hưởng runtime phải có cùng hồ sơ với việc đổi encryption key của production. Nhưng cũng không nên gán nhãn “standard change” rồi bỏ qua đánh giá scope và tác động khi thực tế có quyền truy cập rộng hoặc dữ liệu nhạy cảm.
+A text change with zero runtime impact should not demand the same dossier as rotating production encryption keys. Conversely, never slap a "standard change" label on something to skip scope and impact evaluation when broad permissions or sensitive data are involved.
 
-| Nhóm thay đổi | Ví dụ | Evidence trọng yếu |
+| Change category | Examples | Essential evidence |
 |---|---|---|
-| **Thay đổi chuẩn/lặp lại đã được phê duyệt (standard)** | Triển khai một image đã ký trên scope quen thuộc qua pipeline ổn định. | Change model/version, kiểm thử định kỳ, artifact provenance, kiểm tra scope/drift, điều kiện thực thi. |
-| **Thay đổi thông thường (normal)** | Đổi IAM role, firewall rule, storage policy, phiên bản dịch vụ. | Inventory, risk assessment, diff, test, approvals, rollback và acceptance plan. |
-| **Thay đổi lớn / high-risk** | Chuyển vùng dữ liệu, schema migration, đổi IdP, key rotation trọng yếu. | Dependency/impact analysis sâu, integrity baseline, DR/readiness, rehearsal, decision gates và owner nhiều bên. |
-| **Emergency change** | Cô lập vùng mạng đang bị tấn công, revoke compromised key. | Incident ID, thẩm quyền khẩn, scope tối thiểu, mốc trước hành động khi khả thi, recording và review hậu kiểm. |
-| **Change có nghĩa vụ bên ngoài** | Thay data location, subprocessor, retention hoặc encryption cam kết. | Điều khoản/hợp đồng, legal/privacy assessment, approvals/notifications theo yêu cầu áp dụng. |
+| **Pre-approved standard/repeatable change** | Deploying a signed image across a familiar scope via a stable pipeline. | Change model/version, periodic tests, artifact provenance, scope/drift checks, execution conditions. |
+| **Normal change** | Modifying IAM role, firewall rule, storage policy, service version. | Inventory, risk assessment, diff, tests, approvals, rollback, and acceptance plan. |
+| **Major / high-risk change** | Data region move, schema migration, IdP swap, critical key rotation. | Deep dependency/impact analysis, integrity baseline, DR/readiness, rehearsal, decision gates, multi-party owners. |
+| **Emergency change** | Isolating a network zone under attack, revoking compromised keys. | Incident ID, emergency authority, minimal scope, pre-action baseline when feasible, recordings, retrospective review. |
+| **Change with external obligations** | Changing data location, subprocessor, retention, or committed encryption. | Clauses/contracts, legal/privacy assessment, required approvals/notifications. |
 
-Các nhóm trên chỉ để hướng dẫn. Quy tắc thực tế phải dựa vào **risk policy, business impact, nghĩa vụ và mức thay đổi**, không chỉ tên loại ticket.
+These groups are guidance only. Actual rules must follow **risk policy, business impact, obligations, and change magnitude**, not merely ticket labels.
 
-### 4.1. Tập chứng cứ tối thiểu không đồng nhất
+### 4.1. Minimum evidence sets vary
 
-Một minor feature flag có thể chỉ cần trạng thái trước, phạm vi, test, quyền thay đổi và khả năng tắt lại. Một database migration có thể cần bản sao dữ liệu, kế hoạch backfill, reconciliation queries, validation, pause writes, RPO/RTO và quyết định khi rollback không thể phục hồi dữ liệu.
+A minor feature flag might need only prior state, scope, tests, change privileges, and toggle-off capability. A database migration might need a data snapshot, backfill plan, reconciliation queries, validation, write pauses, RPO/RTO, and decisions for irreversible rollback scenarios.
 
-**Evidence depth = mức đủ để hỗ trợ quyết định theo rủi ro**, không phải số lượng file càng nhiều càng tốt.
+**Evidence depth = sufficiency to support risk-informed decisions**, not maximizing file counts.
 
-## 5. Xác định phạm vi: Asset population và dependency mapping
+## 5. Scoping: Asset population and dependency mapping
 
-Một change mô tả “deploy lên dịch vụ A” chưa đủ khi A gọi queue B, database C, authentication D và được giám sát bằng logging pipeline E. Thay đổi IAM cho A có thể làm hỏng B; thay đổi network gateway có thể khiến E không thu được log; thay đổi storage encryption có thể làm job backup không đọc dữ liệu.
+Describing a change as "deploy to service A" is insufficient when A calls queue B, database C, authentication D, and is monitored by logging pipeline E. An IAM change for A can break B; a network gateway change can cut logs to E; a storage encryption change can prevent backup jobs from reading data.
 
-### 5.1. Những thuộc tính cần có
+### 5.1. Attributes needed
 
-| Trường | Câu hỏi |
+| Field | Question |
 |---|---|
-| **Change ID và revision** | Quyết định đang áp dụng cho bản kế hoạch/mã nào? |
-| **Assets/resource IDs** | Có danh sách account, region, cluster, hosts, namespaces và resource ổn định? |
-| **Business services** | Dịch vụ và quy trình nghiệp vụ nào có thể bị ảnh hưởng? |
-| **Data scope** | Loại dữ liệu, mức nhạy cảm, volume và luật/điều khoản liên quan? |
-| **Identity/network paths** | Human/machine identities, role, trust boundary và đường truy cập nào? |
-| **Upstream/downstream** | Các thành phần nào gửi/nhận dữ liệu hoặc sự kiện? |
-| **Recovery dependencies** | Backup, KMS, IdP, DNS, control plane và đường quản trị có nằm trên đường phục hồi? |
-| **Owners/approvers** | Ai sở hữu service, dữ liệu, security controls và quyết định change? |
-| **Current exceptions/findings** | Có ngoại lệ đang còn hạn, rủi ro đã chấp nhận hoặc issue chưa khắc phục? |
-| **Coverage limits** | Nguồn inventory có thể thiếu account, region hoặc phần hệ thống bên thứ ba nào? |
+| **Change ID and revision** | Which exact version of the plan/code does the decision govern? |
+| **Assets/resource IDs** | Is there a durable list of accounts, regions, clusters, hosts, namespaces, and resources? |
+| **Business services** | Which services and business processes could be affected? |
+| **Data scope** | Data types, sensitivity, volume, and related laws/clauses? |
+| **Identity/network paths** | Human/machine identities, roles, trust boundaries, and access paths? |
+| **Upstream/downstream** | Which components send/receive data or events? |
+| **Recovery dependencies** | Are backups, KMS, IdP, DNS, control plane, and admin paths in the recovery chain? |
+| **Owners/approvers** | Who owns the service, data, security controls, and change decision? |
+| **Current exceptions/findings** | Are there active exceptions, accepted risks, or unresolved issues? |
+| **Coverage limits** | Could inventory sources miss accounts, regions, or third-party components? |
 
-### 5.2. Đối chiếu nguồn inventory
+### 5.2. Reconciling inventory sources
 
-Nên đối chiếu CMDB/service catalog với cloud API, IaC state và runtime discovery, tùy công nghệ. Nếu IaC chỉ quản lý 80 trên 100 resource, diff IaC không đại diện cho 20 resource ngoài kiểm soát. Ghi rõ 80/100 đối tượng đã đối chiếu và 20 đối tượng cần xử lý, thay vì kết luận “toàn bộ fleet đã được kiểm tra”.
+Cross-check CMDB/service catalogs against cloud APIs, IaC state, and runtime discovery as appropriate. If IaC manages only 80 of 100 resources, an IaC diff does not cover the 20 unmanaged resources. Explicitly record 80/100 reconciled and 20 needing handling, rather than claiming "the entire fleet was checked."
 
 ### 5.3. Blast radius
 
 ~~~mermaid
 flowchart LR
-    CH["Change: thu hẹp IAM role"] --> API["API payment service"]
+    CH["Change: tighten IAM role"] --> API["Payment API service"]
     API --> Q["Payment queue"]
     API --> DB["Transaction DB"]
     API --> LOG["Audit logging pipeline"]
@@ -147,30 +147,30 @@ flowchart LR
     NET["Network/IAM trust boundary"] --> API
 ~~~
 
-Đường tác động không chỉ gồm những service trực tiếp được sửa. Khi service identity mất quyền, **backup job** hoặc **log shipping** có thể hỏng mà health check API vẫn xanh. Evidence trước change phải xác định các tính năng **critical-path và control-path** để xây dựng bộ kiểm chứng phù hợp.
+Impact paths go beyond directly edited services. When a service identity loses permissions, **backup jobs** or **log shipping** can break while API health checks stay green. Pre-change evidence must pinpoint **critical-path and control-path** features to design proper verification.
 
-## 6. Thu Current-state baseline có nguồn gốc rõ
+## 6. Collecting well-sourced current-state baselines
 
-**Baseline trước thay đổi** là trạng thái đã quan sát, có timestamp, scope và phương pháp thu, dùng làm điểm so sánh sau triển khai hoặc khi điều tra. Baseline không nhất thiết là trạng thái “an toàn”; có thể chứa cấu hình lỗi hoặc finding đang mở, và điều đó phải được ghi.
+A **pre-change baseline** is an observed state with timestamp, scope, and collection method, used as a comparison point post-deploy or during investigations. A baseline need not be a "clean/safe" state; it may hold misconfigurations or open findings, which must be recorded.
 
-### 6.1. Các lớp baseline
+### 6.1. Baseline layers
 
-| Lớp | Ví dụ cần chốt | Tác dụng |
+| Layer | Examples to capture | Purpose |
 |---|---|---|
-| **Configuration baseline** | Effective IAM policy, firewall routes, TLS settings, feature flags, IaC state. | So sánh chính xác cấu hình trước/sau, phát hiện drift. |
-| **Asset baseline** | Accounts, instances, services, deployment versions, image digests. | Biết đối tượng nào thuộc scope và version cũ khi rollback. |
-| **Security-control baseline** | MFA enforcement, audit log coverage, encryption state, segmentation, EDR health. | Phân biệt lỗi đã tồn tại từ trước với hồi quy do change. |
-| **Functional baseline** | API success rate, job queue status, latency, transaction invariants. | Biết giới hạn hoạt động trước thay đổi. |
-| **Data baseline** | Counts, checksums theo schema/thao tác thích hợp, sequence ID, replica lag, backup state. | Đối soát tính toàn vẹn trước/sau migration. |
-| **Observability baseline** | Log source IDs, alert routes, synthetic check results, SIEM ingest latency. | Xác định có thể phát hiện sự cố hậu change. |
-| **Dependency baseline** | Owner và health của IdP, KMS, DNS, secrets, upstream/downstream. | Giảm bất ngờ với điểm lỗi chung. |
-| **Risk baseline** | Findings, exceptions, accepted risk và threats còn hiệu lực. | Đánh giá thay đổi rủi ro thật sự, không xóa trạng thái lịch sử. |
+| **Configuration baseline** | Effective IAM policies, firewall routes, TLS settings, feature flags, IaC state. | Exact before/after configuration comparison, drift detection. |
+| **Asset baseline** | Accounts, instances, services, deployment versions, image digests. | Know in-scope targets and prior versions for rollback. |
+| **Security-control baseline** | MFA enforcement, audit log coverage, encryption state, segmentation, EDR health. | Distinguish pre-existing defects from change-induced regressions. |
+| **Functional baseline** | API success rates, job queue status, latency, transaction invariants. | Establish pre-change operational boundaries. |
+| **Data baseline** | Counts, checksums per suitable schema/operation, sequence IDs, replica lag, backup state. | Reconcile integrity before/after migration. |
+| **Observability baseline** | Log source IDs, alert routes, synthetic test results, SIEM ingest latency. | Determine ability to detect post-change incidents. |
+| **Dependency baseline** | Owners and health of IdP, KMS, DNS, secrets, upstream/downstream. | Reduce surprises at shared failure points. |
+| **Risk baseline** | Findings, exceptions, accepted risks, and active threats. | Assess real risk delta without erasing history. |
 
-### 6.2. Effective state quan trọng hơn “desired state”
+### 6.2. Effective state matters more than "desired state"
 
-Một pull request thay đổi Terraform/IaC có thể hiển thị diff hợp lý nhưng production đã có **manual changes** ngoài IaC. Nếu chỉ so hai file source, có thể không biết runtime đang khác mong muốn.
+A pull request modifying Terraform/IaC may show a clean diff while production has **manual changes** outside IaC. Comparing only two source files misses runtime discrepancies from desired state.
 
-Nên đối chiếu:
+Reconcile:
 
 ~~~text
 Declared desired state   <- repo/IaC revision
@@ -185,21 +185,21 @@ Planned target state      <- change diff + migration steps
 Acceptance criteria       <- expected controls + business invariants
 ~~~
 
-Việc drift tồn tại trước change cần được ghi thành finding hoặc điều kiện. Không âm thầm điều chỉnh baseline để làm báo cáo “không có khác biệt”.
+Pre-existing drift must be logged as a finding or precondition. Never silently adjust the baseline to report "no differences."
 
-### 6.3. Baseline có tuổi thọ
+### 6.3. Baselines have a shelf life
 
-Một IAM snapshot chụp một tuần trước deploy có thể không còn phù hợp nếu nhiều account được tạo trong tuần. Đối với high-risk change, cần quy tắc làm mới snapshot hoặc **drift check ngay trước điểm thực thi**, kèm event triggering nếu asset/permission thay đổi sau phê duyệt.
+An IAM snapshot taken a week before deployment may go stale if new accounts were created during that week. For high-risk changes, enforce snapshot refresh rules or a **drift check immediately prior to execution**, with triggers if assets/permissions change post-approval.
 
-Không có một ngưỡng “baseline phải mới dưới N phút” áp dụng toàn bộ ngành. Độ mới phụ thuộc tốc độ thay đổi, impact và thời gian cần để tái thẩm định.
+No single industry-wide threshold says "baselines must be under N minutes old." Required freshness depends on rate of change, impact, and re-evaluation time.
 
-## 7. Thu bằng chứng về yêu cầu bảo mật và trạng thái rủi ro
+## 7. Collecting evidence of security requirements and risk status
 
-Pre-change evidence không chỉ nói **hệ thống đang như thế nào**, mà còn nói **trạng thái nào được phép**.
+Pre-change evidence states not only **how the system currently looks**, but also **what states are permitted**.
 
-### 7.1. Traceability từ risk đến change
+### 7.1. Traceability from risk to change
 
-Một bộ hồ sơ nên cho phép truy ngược:
+A dossier should allow tracing back:
 
 ~~~text
 Business/security objective
@@ -212,77 +212,77 @@ Business/security objective
    -> Planned post-change verification
 ~~~
 
-Ví dụ, muốn thu hẹp IAM role phải biết yêu cầu least privilege và những action hợp lệ của ứng dụng. Chỉ giảm số permission có thể “trông an toàn hơn” nhưng vẫn cho phép một quyền nguy hiểm hoặc làm hỏng luồng kinh doanh thiết yếu.
+For instance, tightening an IAM role requires knowing the least-privilege requirement and the application's valid actions. Simply cutting permission counts might "look safer" while still leaving one dangerous permission or breaking an essential business flow.
 
-### 7.2. Những nguồn cần đối chiếu
+### 7.2. Sources to cross-check
 
-- Control baseline và standard version, tình trạng áp dụng ở scope cụ thể.
-- Threat model/attack paths liên quan đến trust boundaries thay đổi.
-- Vulnerabilities và security findings đang mở, rủi ro có thể tăng sau change.
-- Approved security exceptions và ngày hiệu lực/hạn.
-- Data classification, privacy/contractual duties liên quan retention, locality và người nhận.
-- Business impact analysis, recovery objectives hoặc service criticality.
-- Chức năng bảo vệ mà change **phải giữ nguyên**, ví dụ logging và khả năng điều tra.
+- Control baselines and standard versions, and applicability within specific scope.
+- Threat models/attack paths relevant to shifting trust boundaries.
+- Open vulnerabilities and security findings, and risks that could rise post-change.
+- Approved security exceptions and effective/expiration dates.
+- Data classification, privacy/contractual duties governing retention, locality, and recipients.
+- Business impact analysis, recovery objectives, or service criticality.
+- Protective functions the change **must preserve**, such as logging and investigative capability.
 
-Một change có thể khắc phục security finding nhưng đồng thời tạo **compliance deviation khác**; risk assessment phải xem toàn bộ mục tiêu liên quan, không chỉ finding đã kích hoạt yêu cầu.
+A change can remediate one security finding while creating **another compliance deviation**; risk assessment must examine all relevant objectives, not just the finding that prompted the change.
 
-## 8. Evidence cho thiết kế thay đổi và review kiến trúc
+## 8. Evidence for change design and architecture review
 
-Một bản thiết kế được duyệt là đầu vào quan trọng nhưng cần liên kết tới implementation và test đã được review.
+An approved design is an important input, yet must link to reviewed implementation and tests.
 
-| Nội dung thiết kế | Bằng chứng nên có | Điều cần phản biện |
+| Design area | Expected evidence | Challenges to raise |
 |---|---|---|
-| **Target architecture / data flow** | Sơ đồ trust boundary, owner, source/destination, data sensitivity. | Có đường phụ hoặc data flow không ghi trên sơ đồ không? |
-| **IAM và machine identities** | Role mapping, quyền dự kiến, access paths và service-account dependencies. | Có wildcard quyền, local admin bypass, token không quản lý? |
-| **Network exposure** | Ingress/egress rules, routes, service mesh policy, DNS/endpoint mapping. | Chính sách mới có làm rộng public exposure hoặc chặn log/backup? |
-| **Data migration** | Schema diff, dữ liệu chuyển, backfill, consistency model, test scripts. | Có mất dữ liệu, ghi trùng, không thể rollback hay quyền đọc mới? |
-| **Encryption/keys/secrets** | KMS policy, key ownership, rotation, fallback, decryption dependency. | Ai có thể decrypt, key cũ có cần cho restore không? |
-| **Resilience/DR** | Replication, backup/restore, failover, RTO/RPO, runbook. | Thay đổi có phá kênh phục hồi hoặc tạo điểm lỗi chung? |
-| **Observability/IR** | Audit event mapping, alert routes, on-call, incident playbook. | Sau change, dấu vết quan trọng có còn tới SIEM không? |
-| **Supplier integration** | Vendor/subprocessor, API permissions, DPA, support paths. | Dữ liệu có chuyển tới đơn vị hoặc vị trí mới ngoài phạm vi duyệt? |
+| **Target architecture / data flow** | Trust-boundary diagram, owners, sources/destinations, data sensitivity. | Are there undocumented side channels or data flows? |
+| **IAM and machine identities** | Role mappings, intended rights, access paths, and service-account dependencies. | Any wildcard rights, local admin bypasses, or unmanaged tokens? |
+| **Network exposure** | Ingress/egress rules, routes, service mesh policies, DNS/endpoint mappings. | Does the new policy widen public exposure or block logs/backups? |
+| **Data migration** | Schema diff, migrated data, backfill, consistency model, test scripts. | Risk of data loss, duplicates, unrecoverable rollback, or new read access? |
+| **Encryption/keys/secrets** | KMS policy, key ownership, rotation, fallback, decryption dependencies. | Who can decrypt, and are old keys needed for restore? |
+| **Resilience/DR** | Replication, backup/restore, failover, RTO/RPO, runbooks. | Does the change break recovery channels or create a shared failure point? |
+| **Observability/IR** | Audit event mappings, alert routes, on-call, incident playbooks. | Post-change, do critical trails still reach SIEM? |
+| **Supplier integration** | Vendors/subprocessors, API permissions, DPA, support paths. | Does data move to new entities or locations outside approved scope? |
 
-### 8.1. Review assumption và negative scenario
+### 8.1. Reviewing assumptions and negative scenarios
 
-Không chỉ kiểm tra “happy path”. Đối với thay đổi cấp quyền, phải hỏi điều gì xảy ra khi secret hết hạn, API trả 403, backup cần quyền cũ hoặc principal ngoài inventory truy cập. Đối với network policy, cần kiểm tra những nguồn **phải bị chặn**, không chỉ những nguồn phải được phép.
+Do not check only the "happy path." For privilege changes, ask what happens when a secret expires, an API returns 403, backup needs an old permission, or an out-of-inventory principal attempts access. For network policies, verify sources that **must be blocked**, not only sources that must be allowed.
 
-### 8.2. Phân biệt design approval và implementation evidence
+### 8.2. Distinguishing design approval from implementation evidence
 
-Architecture review có thể xác nhận chiến lược hợp lý, nhưng không chứng minh artifact chạy production tuân thủ thiết kế. Pre-change package nên có **liên kết đến commit, image digest, IaC plan, config bundle hoặc release candidate** để biết chính xác cái gì đã được review. Khi thay revision, một số review/test có thể không còn hiệu lực.
+Architecture review confirms the strategy is sound, not that the production artifact follows the design. The pre-change package should include **links to commits, image digests, IaC plans, config bundles, or release candidates** to pinpoint exactly what was reviewed. When revisions change, prior reviews/tests may lose validity.
 
-## 9. CI/CD, IaC và software supply-chain evidence
+## 9. CI/CD, IaC, and software supply-chain evidence
 
-Với các hệ thống có pipeline tự động, pre-change evidence thường là sự kết hợp **source review → build/test → artifact provenance → planned deployment**.
+For systems with automated pipelines, pre-change evidence typically combines **source review → build/test → artifact provenance → planned deployment**.
 
 ~~~mermaid
 flowchart LR
     SRC["Source revision + PR review"] --> BUILD["Build job / trusted workflow"]
-    BUILD --> ART["Artifact digest / SBOM nếu phù hợp"]
+    BUILD --> ART["Artifact digest / SBOM if applicable"]
     ART --> SCAN["Security tests + policy gates"]
     SCAN --> PLAN["Deployment/IaC plan + affected resources"]
-    PLAN --> APPROVE["Change authorization gắn revision"]
+    PLAN --> APPROVE["Change authorization bound to revision"]
     APPROVE --> RELEASE["Pre-deploy gate"]
     RELEASE --> VERIFY["Post-change evidence"]
 ~~~
 
-### 9.1. Những gì cần lưu
+### 9.1. What to preserve
 
-| Bằng chứng | Vai trò |
+| Evidence | Role |
 |---|---|
-| **Source revision/commit và PR** | Xác định code/config dự định thay và người review. |
-| **Build run ID, environment và workflow version** | Truy nguồn cách tạo artifact. |
-| **Artifact digest / package/version** | Ràng buộc dữ liệu kiểm thử và deployment target vào một artifact cụ thể. |
-| **Dependency/SBOM khi phù hợp** | Hỗ trợ kiểm soát component và lỗ hổng chuỗi cung ứng. |
-| **SAST/SCA/container/IaC scanning** | Phát hiện một tập rủi ro theo tool coverage. |
-| **Policy-as-code outputs** | Chứng minh các guardrails được thử trên bản plan/artifact. |
-| **IaC plan hoặc config diff** | Liệt kê resources dự kiến tạo/sửa/xóa. |
-| **Secrets checks** | Xác nhận artifact/config không chứa secrets không được phép và phương thức phân phối khóa phù hợp. |
-| **Signed approval / release authorization** | Xác định người duyệt đúng bản, phạm vi và cửa sổ deploy. |
+| **Source revision/commit and PR** | Identifies intended code/config change and reviewers. |
+| **Build run ID, environment, and workflow version** | Traces how the artifact was produced. |
+| **Artifact digest / package/version** | Binds test results and deployment targets to one specific artifact. |
+| **Dependencies/SBOM where applicable** | Supports component control and supply-chain vulnerability management. |
+| **SAST/SCA/container/IaC scanning** | Detects a set of risks within tool coverage. |
+| **Policy-as-code outputs** | Proves guardrails were evaluated on the plan/artifact. |
+| **IaC plan or config diff** | Lists resources slated for creation/modification/deletion. |
+| **Secrets checks** | Confirms artifacts/configs contain no unauthorized secrets and key distribution is appropriate. |
+| **Signed approval / release authorization** | Identifies approver for exact version, scope, and deploy window. |
 
-**Pipeline xanh** chỉ chứng minh các job đã chạy theo logic được cấu hình và trả kết quả mong đợi trong kỳ đó. Nó không tự chứng minh coverage đầy đủ, không có false negatives hoặc code thực tế được triển khai giống bản đã test.
+A **green pipeline** proves only that jobs ran per configured logic and returned expected results in that run. It does not automatically prove complete coverage, zero false negatives, or that deployed production code matches what was tested.
 
-### 9.2. Gắn tất cả quyết định vào một immutable identifier
+### 9.2. Binding all decisions to an immutable identifier
 
-Nếu test chạy trên commit A nhưng deployment lấy image được build từ commit B, chuỗi evidence bị đứt. Một hướng quản trị là gắn:
+If tests run on commit A yet deployment pulls an image built from commit B, the evidence chain breaks. One governance pattern binds:
 
 ~~~text
 change_id
@@ -295,265 +295,265 @@ change_id
   -> deployment_target_scope
 ~~~
 
-Tùy công nghệ, có thể dùng cryptographic digest, provenance attestation, chữ ký và kho artifact có kiểm soát. Chữ ký đúng cho biết artifact gắn với khóa ký theo trust model; **không chứng minh artifact an toàn** nếu pipeline, nguồn hoặc khóa đã bị xâm nhập.
+Depending on technology, use cryptographic digests, provenance attestations, signatures, and controlled artifact registries. Valid signatures show an artifact ties to a signing key per the trust model; **they do not prove an artifact is safe** if the pipeline, source, or key is compromised.
 
-### 9.3. Chống TOCTOU (time-of-check to time-of-use)
+### 9.3. Preventing TOCTOU (time-of-check to time-of-use)
 
-Một plan có thể PASS lúc 10:00 nhưng production drift lúc 10:20, trong khi change thực thi 10:30. Đây là rủi ro **điều kiện đã kiểm tra không còn đúng lúc sử dụng**. Có thể giảm bằng cách refresh plan, lock state thích hợp, xác minh expected version, hạn chế concurrent changes và so lại resource population trước thao tác rủi ro cao.
+A plan may PASS at 10:00 while production drifts at 10:20 before execution at 10:30. This is the risk that **checked conditions are no longer true at the time of use**. Mitigate by refreshing plans, locking state appropriately, verifying expected versions, limiting concurrent changes, and re-reconciling resource populations prior to high-risk operations.
 
-## 10. Pre-change test evidence: Đã thử gì và chưa thử gì?
+## 10. Pre-change test evidence: What was tested and what was not?
 
-Bằng chứng kiểm thử cần mô tả **đối tượng, môi trường, phương pháp, dữ liệu, kết quả và giới hạn**, không chỉ số test PASS.
+Test evidence must state **target, environment, method, data, results, and limitations**, not merely passing test counts.
 
-### 10.1. Lớp kiểm thử hữu ích
+### 10.1. Useful test categories
 
-| Test | Claim có thể hỗ trợ | Không tự chứng minh |
+| Test | Claim it can support | Does not prove by itself |
 |---|---|---|
-| **Unit/security tests** | Logic code hoặc policy đáp ứng case cụ thể. | Toàn bộ behavior production hay cấu hình runtime. |
-| **Integration tests** | Những dependency được mô phỏng/khởi tạo tương tác đúng. | Các dependency bị bỏ qua sẽ an toàn. |
-| **Positive functional tests** | Luồng nghiệp vụ hợp lệ hoạt động. | Hành vi trái quyền đã bị chặn. |
-| **Negative security tests** | Một số đường truy cập/điều kiện sai bị từ chối. | Mọi bypass path đã được thử. |
-| **Performance/load tests** | Hệ thống đáp ứng tải trong cấu hình test. | Scale production có cùng giới hạn nếu khác môi trường. |
-| **Policy/IaC tests** | Plan/config thỏa các rule có phạm vi đã định. | Runtime đã triển khai y hệt. |
-| **Backup restore rehearsal** | Có thể phục hồi dữ liệu thử theo điều kiện được thử. | Backup production mới nhất chắc chắn restore được hoặc không mất dữ liệu. |
-| **Security monitoring test** | Event thử đi qua pipeline và alert đến đúng nơi. | Không có telemetry gaps ngoài tập thử. |
+| **Unit/security tests** | Code or policy logic satisfies specific cases. | Full production behavior or runtime configuration. |
+| **Integration tests** | Mocked/provisioned dependencies interact properly. | That omitted dependencies are safe. |
+| **Positive functional tests** | Valid business flows operate. | That unauthorized behavior is blocked. |
+| **Negative security tests** | Certain invalid paths/conditions are denied. | That every bypass path was tried. |
+| **Performance/load tests** | System handles load under test configuration. | That production scale shares the same limits if environments differ. |
+| **Policy/IaC tests** | Plan/config satisfies rules in defined scope. | That runtime is deployed identically. |
+| **Backup restore rehearsal** | Test data can be recovered under tested conditions. | That the latest production backup restores cleanly without data loss. |
+| **Security monitoring test** | Test events traverse pipeline and alerts reach target. | That zero telemetry gaps exist outside tested sets. |
 
-### 10.2. Bằng chứng kiểm thử nên có
+### 10.2. Recommended test metadata
 
 - Test run ID, framework/tool version, commit/artifact digest.
-- Environment và những khác biệt trọng yếu so với production.
-- Input dataset, loại dữ liệu an toàn, test accounts và rights.
-- Điều kiện trước test, expected vs actual outcomes, timestamp.
-- Cases PASS/FAIL/SKIP/INCONCLUSIVE, không chỉ tổng số thành công.
-- Mẫu âm, boundary conditions, failure injection nếu được phê duyệt.
-- Quan hệ test case → requirement/control/threat scenario.
-- Owner của finding phát hiện và trạng thái remediation/retest.
-- Bằng chứng không thử được, ngoại lệ và risk decision.
+- Environment and material differences from production.
+- Input dataset, safe data classification, test accounts, and privileges.
+- Preconditions, expected vs. actual outcomes, timestamps.
+- PASS/FAIL/SKIP/INCONCLUSIVE cases, not only total passes.
+- Negative samples, boundary conditions, and fault injection if approved.
+- Mapping test case → requirement/control/threat scenario.
+- Owner of discovered findings and remediation/retest status.
+- Evidence of untested areas, exceptions, and risk decisions.
 
-### 10.3. Nếu test thất bại thì sao?
+### 10.3. What if a test fails?
 
-Không tự xóa kết quả FAIL khỏi báo cáo khi đã sửa một dòng code. Phải tạo **retest run** gắn phiên bản mới; baseline cho change chỉ được xem là sẵn sàng khi các gate bắt buộc đạt hoặc có xử lý risk/exception hợp lệ theo thẩm quyền và nghĩa vụ. Đặc biệt, một exception về security test chưa hoàn tất không tự cho phép vượt yêu cầu release bắt buộc của hợp đồng.
+Never delete FAIL results from reports after patching one line of code. Create a **retest run** tied to the new version; a change baseline is ready only once mandatory gates pass or valid risk/exception handling exists under proper authority and obligations. Specifically, an exception for an incomplete security test never waives mandatory contractual release requirements.
 
-## 11. Risk assessment cho chính hành động thay đổi
+## 11. Risk assessment for the change action itself
 
-Một change có thể giảm rủi ro bảo mật dài hạn nhưng tạo rủi ro **khi triển khai**, vì vậy cần hai trục đánh giá.
+A change can reduce long-term security risk while introducing risk **during deployment**, requiring two assessment axes.
 
-### 11.1. Hai loại rủi ro
+### 11.1. Two types of risk
 
-| Trục | Ví dụ | Câu hỏi |
+| Axis | Examples | Question |
 |---|---|---|
-| **Risk of not changing** | Lỗ hổng authorization tồn tại, khóa bị lộ, baseline lỗi thời. | Nếu giữ nguyên, kịch bản tấn công nào tiếp tục tồn tại và trong bao lâu? |
-| **Risk of changing** | Tắt quyền queue, mất key giải mã, gây mất dữ liệu, trễ log, downtime. | Nếu triển khai sai, ảnh hưởng nghiệp vụ/bảo mật và khả năng phục hồi là gì? |
+| **Risk of not changing** | Authorization flaw persists, key exposed, outdated baseline. | If left unchanged, which attack scenarios persist and for how long? |
+| **Risk of changing** | Queue rights broken, decryption key lost, data loss, log delay, downtime. | If deployed wrongly, what are the business/security impacts and recoverability? |
 
-Cần quyết định cân bằng theo mức rủi ro và điều kiện cho phép. Không trì hoãn containment của incident đang diễn ra chỉ vì chưa có đủ hồ sơ normal change; sử dụng quy trình emergency có kiểm soát.
+Make balanced decisions based on risk and permissible conditions. Never delay containment of an active incident merely for incomplete normal-change paperwork; use the controlled emergency process.
 
-### 11.2. Threat scenarios trước change
+### 11.2. Pre-change threat scenarios
 
-Một threat model ngắn có thể hỏi:
+A brief threat model can ask:
 
-1. Change có thêm trust boundary, endpoint hoặc quyền mới không?
-2. Có làm rộng dữ liệu được truy xuất hoặc vùng lưu trữ không?
-3. Có làm mất khả năng logging/detection hoặc chặn kênh ứng cứu không?
-4. Có tạo secret/credential mới, thay đổi rotation hay root trust không?
-5. Có làm mất backup, replication, failover hoặc khả năng xác minh integrity không?
-6. Có phụ thuộc một vendor/cấu hình chưa có evidence không?
-7. Có khả năng rollback làm tái mở lỗ hổng đang sửa không?
-8. Nếu kết quả partial success, hệ thống có rơi vào trạng thái quyền không đồng nhất không?
+1. Does the change introduce new trust boundaries, endpoints, or privileges?
+2. Does it expand retrievable data or storage locations?
+3. Does it impair logging/detection or block response channels?
+4. Does it create new secrets/credentials, alter rotation, or shift root trust?
+5. Does it break backups, replication, failover, or integrity verification?
+6. Does it rely on an un-evidenced vendor or configuration?
+7. Could rollback reopen the vulnerability being fixed?
+8. Under partial success, could the system enter an inconsistent permission state?
 
-### 11.3. Risk register trước thay đổi
+### 11.3. Pre-change risk register
 
-Mỗi risk scenario nên có ID, asset, inherent/current risk, controls hiện tại, planned mitigation, owner, acceptance threshold, trigger dừng và evidence. Không chỉ ghi “Risk: Medium” không có luận cứ. Khi scope thay đổi đáng kể sau review, assessment cần được cập nhật.
+Each risk scenario should record ID, asset, inherent/current risk, existing controls, planned mitigation, owner, acceptance threshold, stop trigger, and evidence. Do not write "Risk: Medium" without rationale. When scope changes significantly after review, update the assessment.
 
-## 12. Rollback và recovery readiness phải có bằng chứng trước
+## 12. Rollback and recovery readiness must be evidenced beforehand
 
-**Có một đoạn runbook rollback không có nghĩa rollback khả thi.** Những thay đổi schema, encryption, secrets, replication và quyền có thể làm rollback dữ liệu hoặc cấu hình nguy hiểm hơn giữ trạng thái mới.
+**Having a rollback paragraph in a runbook does not mean rollback is viable.** Changes to schemas, encryption, secrets, replication, and permissions can make rolling back data or configs more dangerous than keeping the new state.
 
-### 12.1. Những câu hỏi tối thiểu
+### 12.1. Minimum questions
 
-| Chủ đề | Bằng chứng cần kiểm tra |
+| Topic | Evidence to check |
 |---|---|
-| **Known-good version** | Artifact/config/version cũ có định danh chính xác và còn lấy được? |
-| **Backup/recovery point** | Backup phù hợp được tạo, trạng thái thành công, có thể restore trong điều kiện cần thiết? |
-| **Key/credential dependency** | Còn quyền dùng khóa cũ và đường quản trị phục hồi an toàn? |
-| **Data backward compatibility** | Schema mới có ghi dữ liệu mà bản cũ không đọc được không? |
-| **Rollback steps and owners** | Lệnh/chuỗi thao tác được review, quyền, người trực và điểm cần phê duyệt? |
-| **Trigger and decision authority** | Error budget, security signal, integrity mismatch hoặc downtime nào buộc dừng? |
-| **Maximum safe rollback window** | Sau mốc nào dữ liệu hoặc giao thức đã đổi khiến revert trực tiếp không an toàn? |
-| **Recovery acceptance** | Ai xác nhận dữ liệu, chức năng và security controls sau rollback? |
+| **Known-good version** | Are the old artifact/config/version accurately identified and still retrievable? |
+| **Backup/recovery point** | Is an appropriate backup created, successful, and restorable under needed conditions? |
+| **Key/credential dependency** | Are old keys and secure admin recovery paths still accessible? |
+| **Data backward compatibility** | Does the new schema write data unreadable by the old version? |
+| **Rollback steps and owners** | Are commands/sequences reviewed, with permissions, on-call staff, and approval checkpoints? |
+| **Trigger and decision authority** | Which error budget, security signal, integrity mismatch, or downtime forces a stop? |
+| **Maximum safe rollback window** | After what point have data or protocols shifted such that direct revert is unsafe? |
+| **Recovery acceptance** | Who verifies data, functionality, and security controls post-rollback? |
 
-### 12.2. Một rollback có thể tái mở finding
+### 12.2. A rollback can reopen a finding
 
-Nếu change đang khắc phục public exposure, rollback về image/config cũ có thể khôi phục lỗ hổng. Plan phải có **mitigation khi rollback** (ví dụ chặn gateway, feature flag hoặc giảm scope), không mặc định rằng khôi phục vận hành đồng nghĩa khôi phục bảo mật.
+If a change remediates public exposure, rolling back to the old image/config can restore the flaw. The plan must include **mitigations upon rollback** (e.g., gateway block, feature flag, or scope narrowing), rather than assuming operational recovery equals security recovery.
 
-### 12.3. Kết quả diễn tập và giới hạn
+### 12.3. Drill results and limitations
 
-Một restore test trên staging hỗ trợ khả năng phục hồi trong phạm vi kiểm thử. Nó không thay thế bằng chứng rằng **backup mới nhất** đã được tạo, có thể giải mã và khớp dữ liệu production. Đối với high-risk data change, cần chú ý transaction reconciliation, RPO/RTO thực tế và trách nhiệm đối với dữ liệu được ghi trong thời gian chuyển đổi.
+A staging restore test supports recoverability within tested bounds. It does not replace evidence that the **latest backup** was taken, is decryptable, and matches production data. For high-risk data changes, examine transaction reconciliation, actual RPO/RTO, and responsibility for data written during transition.
 
-## 13. Baseline dữ liệu và transaction integrity trước migration
+## 13. Data baseline and transaction integrity prior to migration
 
-Đối với schema/data migration, pre-change evidence cần giúp kiểm chứng **không mất, không lặp, không sai quan hệ và không vi phạm giới hạn dữ liệu**.
+For schema/data migrations, pre-change evidence must verify **no loss, no duplication, no broken relationships, and no data boundary violations**.
 
-### 13.1. Những dữ kiện hữu ích
+### 13.1. Useful facts to capture
 
-- **Schema version** và bảng/collection/ràng buộc sẽ bị thay đổi.
-- **Population/counts** theo khóa nghiệp vụ, phân vùng hoặc thời kỳ có ý nghĩa.
-- **Reference integrity:** foreign keys, uniqueness, mối liên hệ giữa bản ghi.
-- **Sequence/cursor/watermark** cho CDC, queue và xử lý batch.
-- **Checksum/digest** trên tập dữ liệu và cách canonicalize khi thích hợp.
-- **Replication lag** và consistency model tại mốc pre-change.
-- **Backup/snapshot ID**, encryption/key ID và bằng chứng restore test.
-- **In-flight transactions** và cách pause/quiesce hoặc đối soát.
-- **Privacy/data retention** đối với bản sao tạo thêm khi migration.
+- **Schema version** and tables/collections/constraints being altered.
+- **Population/counts** grouped by business key, partition, or meaningful time period.
+- **Reference integrity:** foreign keys, uniqueness, inter-record relationships.
+- **Sequence/cursor/watermark** for CDC, queues, and batch processing.
+- **Checksums/digests** over datasets with canonicalization documented where appropriate.
+- **Replication lag** and consistency model at the pre-change mark.
+- **Backup/snapshot ID**, encryption/key ID, and restore test evidence.
+- **In-flight transactions** and pause/quiesce or reconciliation approach.
+- **Privacy/data retention** for extra copies generated during migration.
 
-### 13.2. Hash/count không đủ cho mọi tình huống
+### 13.2. Hashes/counts are not enough for all cases
 
-Hai bảng có cùng số dòng vẫn có thể khác nội dung. Checksum tổng có thể không có cùng ý nghĩa nếu thứ tự, encoding hoặc kiểu dữ liệu thay đổi; phải nêu thuật toán canonicalization và phạm vi. Với hệ thống có giao dịch đang chạy, số liệu tiền/hậu thay đổi chỉ so sánh được khi đã xác định **điểm cắt giao dịch** hoặc phương pháp đối soát những thay đổi phát sinh giữa hai mốc.
+Two tables with identical row counts can differ in content. Aggregate checksums may lose meaning if ordering, encoding, or data types change; document canonicalization algorithms and scope. With live transactions, pre/post figures are comparable only when **transaction cutoffs** or reconciliation methods for interim changes are defined.
 
-Không dùng số liệu dữ liệu khách hàng thô trong ticket rộng quyền chỉ để chứng minh integrity. Lưu nguồn có kiểm soát và bản tổng hợp/đã che dữ liệu cùng lineage.
+Do not paste raw customer data metrics into broadly accessible tickets just to prove integrity. Store raw sources under access controls and keep redacted/aggregated summaries with lineage.
 
-## 14. Security baseline trước thay đổi: IAM, network, secrets và audit
+## 14. Pre-change security baselines: IAM, network, secrets, and audit
 
-Các lớp bảo mật cần được đo trước khi thay đổi để phát hiện regression, nhưng mỗi lớp có kiểu evidence riêng.
+Security layers must be measured prior to changing to catch regressions, with each layer requiring distinct evidence.
 
-### 14.1. IAM và quyền đặc biệt
+### 14.1. IAM and privileged access
 
-- Xuất effective roles/policies và tập principals trong scope.
-- Kiểm tra service identities, break-glass, local admins, external federation và quyền vendor.
-- Đối chiếu access review, exceptions còn hạn và quyền dùng cho rollback.
-- Xác định một bộ **allow tests và deny tests** để hậu change chứng minh least privilege và chức năng.
-- Không để quá trình “thử khả năng rollback” tạo tài khoản quản trị vượt quyền không có expiry.
+- Export effective roles/policies and in-scope principals.
+- Check service identities, break-glass, local admins, external federation, and vendor access.
+- Reconcile access reviews, unexpired exceptions, and rollback permissions.
+- Define a set of **allow tests and deny tests** to prove least privilege and functionality post-change.
+- Never let "rollback readiness testing" leave behind unexpiring over-privileged admin accounts.
 
-### 14.2. Network và trust boundary
+### 14.2. Network and trust boundaries
 
-- Ghi routes, ingress/egress, firewall policies, security groups, DNS/service discovery và network identities.
-- Kiểm tra public exposure và đường tới log, backup, KMS, IdP, monitoring.
-- Đặt baseline traffic/synthetic test cho những đường phải mở và những đường phải bị chặn.
-- Nếu thay đổi segmentation, kiểm tra kịch bản failover và dịch vụ quản trị khẩn.
+- Record routes, ingress/egress, firewall policies, security groups, DNS/service discovery, and network identities.
+- Check public exposure and paths to logs, backups, KMS, IdP, and monitoring.
+- Establish traffic/synthetic test baselines for paths that must stay open and paths that must stay blocked.
+- When modifying segmentation, verify failover and emergency admin paths.
 
-### 14.3. Secrets, encryption và key management
+### 14.3. Secrets, encryption, and key management
 
-- Xác định key IDs/versions, owners, access policies, rotation plan, dependency để decrypt và restore.
-- Không xuất plaintext secret hoặc private key vào evidence; dùng metadata và tests an toàn.
-- Kiểm tra khả năng key rollover, revoke, fallback, re-encryption và backup decryption trước change.
-- Bằng chứng “KMS key tồn tại” không chứng minh mọi dữ liệu mã hóa đều phục hồi được.
+- Identify key IDs/versions, owners, access policies, rotation plans, and decrypt/restore dependencies.
+- Never export plaintext secrets or private keys into evidence; use metadata and safe tests.
+- Check key rollover, revocation, fallback, re-encryption, and backup decryption before changing.
+- Evidence that a "KMS key exists" does not prove all encrypted data is recoverable.
 
 ### 14.4. Logging, alerting, forensic readiness
 
-- Chốt nguồn log, audit event types, retention, ingest path, timestamp và on-call route.
-- Thực hiện synthetic event an toàn và xác nhận tại nơi nhận trước thay đổi khi cần.
-- Ghi các logging gaps đã tồn tại để không nhầm với regression.
-- Nếu thay đổi có thể ảnh hưởng SIEM, cần kênh quan sát độc lập hoặc phương án thủ công được phê duyệt.
+- Lock down log sources, audit event types, retention, ingest paths, timestamps, and on-call routing.
+- Execute safe synthetic events and verify arrival at destinations pre-change when needed.
+- Document pre-existing logging gaps so they are not confused with regressions.
+- If a change could impact SIEM, maintain an independent observation channel or an approved manual fallback.
 
-## 15. Change windows, thẩm quyền và bằng chứng phê duyệt
+## 15. Change windows, authority, and approval evidence
 
-Một change được kiểm thử đúng nhưng triển khai sai thời điểm hoặc sai thẩm quyền vẫn có thể tạo rủi ro.
+A thoroughly tested change deployed at the wrong time or under the wrong authority still poses risk.
 
-### 15.1. Những trường nên có trong approval
+### 15.1. Fields an approval should contain
 
-| Thuộc tính | Ý nghĩa |
+| Attribute | Meaning |
 |---|---|
-| **Change ID/revision và scope** | Approval gắn đúng bản đề xuất, artifact/plan, tài sản và mục tiêu. |
-| **Reviewer roles** | Security, service owner, data owner, change authority, legal/privacy khi cần. |
-| **Decision và timestamp** | APPROVED/CONDITIONAL/REJECTED với mốc hiệu lực và người quyết định. |
-| **Điều kiện bắt buộc** | Test phải PASS, có backup, rollback owner và monitoring hoạt động. |
-| **Maintenance window** | Thời điểm, timezone, blackout windows và người trực. |
-| **Risk/exception reference** | Rủi ro được chấp nhận trong quyền nào, expiry và điều kiện. |
-| **Communication plan** | Người dùng, support, vendor, incident/DR teams nào cần biết? |
-| **Stop/rollback authority** | Ai có thể dừng hoặc kích hoạt rollback theo tín hiệu. |
-| **Reassessment trigger** | Scope, artifact digest, data classification hoặc risk thay đổi thì duyệt lại. |
+| **Change ID/revision and scope** | Approval binds to exact proposal, artifact/plan, assets, and targets. |
+| **Reviewer roles** | Security, service owner, data owner, change authority, legal/privacy as needed. |
+| **Decision and timestamp** | APPROVED/CONDITIONAL/REJECTED with effective timestamp and decision maker. |
+| **Mandatory conditions** | Required passing tests, backups, rollback owner, and active monitoring. |
+| **Maintenance window** | Timing, timezone, blackout windows, and on-call staff. |
+| **Risk/exception reference** | Accepted risks under what authority, expiry, and conditions. |
+| **Communication plan** | Which users, support, vendors, incident/DR teams must be notified? |
+| **Stop/rollback authority** | Who can halt or trigger rollback on signals. |
+| **Reassessment trigger** | If scope, artifact digest, data classification, or risk changes, re-approve. |
 
-**Chữ ký phê duyệt là bằng chứng về quyết định**, không phải bằng chứng test an ninh đã đạt. Một approval thiếu thẩm quyền không được sửa bằng cách gắn nhãn “standard” sau triển khai.
+**An approval signature is evidence of a decision**, not evidence that security tests passed. An unauthorized approval cannot be fixed by relabeling the change "standard" post-deployment.
 
-### 15.2. Không phê duyệt theo tên file bất định
+### 15.2. Do not approve indeterminate filenames
 
-Thay vì “approve deployment latest-build”, nên có bản gắn commit/artifact digest, environment, manifest, plan hash/version và test run IDs. Khi pipeline tạo artifact khác, gate phải xác nhận xem approval có còn áp dụng hoặc cần review bổ sung.
+Rather than "approve deployment latest-build," bind to commit/artifact digest, environment, manifest, plan hash/version, and test run IDs. When the pipeline builds a new artifact, gates must check whether prior approval still holds or supplemental review is needed.
 
-## 16. Go/No-Go gates trước thời điểm triển khai
+## 16. Pre-deployment Go/No-Go gates
 
-Tổ chức nên định nghĩa một bảng gate tùy mức rủi ro để có quyết định nhất quán, có thể giải thích và kiểm toán.
+Organizations should define a risk-tiered gate table for consistent, defensible, auditable decisions.
 
-| Gate | Điều kiện để GO | Điều kiện NO-GO / yêu cầu điều tra |
+| Gate | Conditions for GO | Conditions for NO-GO / investigation |
 |---|---|---|
-| **G1 — Scope** | Population và dependencies đủ tin cậy, phạm vi thay đổi được chốt. | Asset quan trọng chưa xác định hoặc blast radius vượt review. |
-| **G2 — Risk** | Đánh giá rủi ro hiện hành, high risks xử lý hoặc có quyết định hợp lệ. | Incident mới, exposure thay đổi, risk owner chưa ký điều kiện bắt buộc. |
-| **G3 — Target artifact** | Revision/build/plan nhất quán với phần được test và review. | Artifact không khớp digest hoặc có drift ảnh hưởng kết luận. |
-| **G4 — Tests** | Required positive/negative/security/functional tests đạt đúng scope. | Bypass path hoặc security gate bắt buộc FAIL, test bị skip chưa xử lý. |
-| **G5 — Recovery** | Backup/rollback/forward-fix đáp ứng yêu cầu và có quyền thực hiện. | Không có khả năng restore, khóa cần thiết bị mất, plan revert gây mất dữ liệu. |
-| **G6 — Observability** | Logging/metrics/alerts và kênh response đủ để nhận biết lỗi hậu change. | Thay đổi làm mù nguồn audit trọng yếu mà không có phương án an toàn. |
-| **G7 — Approvals** | Đúng người, đúng revision, đúng cửa sổ, điều kiện rõ ràng. | Thiếu thẩm quyền hoặc nghĩa vụ bên ngoài chưa giải quyết. |
-| **G8 — Execution readiness** | Người trực, runbook, stop threshold và communications sẵn sàng. | Không có owner quyết định dừng hoặc change window không phù hợp. |
+| **G1 — Scope** | Population and dependencies sufficiently trusted; change scope locked. | Critical assets unidentified or blast radius exceeds review. |
+| **G2 — Risk** | Current risk assessment complete; high risks treated or validly decided. | New incident, changed exposure, or risk owner has not signed mandatory conditions. |
+| **G3 — Target artifact** | Revision/build/plan aligns with tested and reviewed components. | Artifact digest mismatch or drift affecting conclusions. |
+| **G4 — Tests** | Required positive/negative/security/functional tests pass in scope. | Bypass path or mandatory security gate FAILS; skipped tests unresolved. |
+| **G5 — Recovery** | Backup/rollback/forward-fix meets requirements with execution privileges. | Lacks restore capability, required keys missing, revert plan loses data. |
+| **G6 — Observability** | Logging/metrics/alerts and response channels adequate to detect post-change faults. | Change blinds critical audit sources without a safe fallback. |
+| **G7 — Approvals** | Right person, right revision, right window, clear conditions. | Missing authority or unresolved external obligations. |
+| **G8 — Execution readiness** | On-call staff, runbook, stop thresholds, and communications ready. | Missing stop-decision owner or unsuitable change window. |
 
-### 16.1. GO, NO-GO và INCONCLUSIVE không phải cùng một trục
+### 16.1. GO, NO-GO, and INCONCLUSIVE are not the same axis
 
-- **PASS:** Có bằng chứng đủ tin cậy rằng gate cụ thể đạt.
-- **FAIL:** Có bằng chứng cho thấy gate không đạt.
-- **INCONCLUSIVE:** Không đủ bằng chứng hoặc scope không xác định để kết luận.
-- **NOT_APPLICABLE:** Gate thực sự không áp dụng, có lý do xác nhận.
-- **GO/NO-GO:** Quyết định có thẩm quyền dựa trên kết quả các gates, rủi ro và nghĩa vụ.
+- **PASS:** reliable evidence shows the specific gate is met.
+- **FAIL:** evidence shows the gate is not met.
+- **INCONCLUSIVE:** insufficient evidence or undetermined scope to conclude.
+- **NOT_APPLICABLE:** gate genuinely does not apply, with confirmed rationale.
+- **GO/NO-GO:** authoritative decision grounded in gate outcomes, risks, and obligations.
 
-Nếu một gate quan trọng **INCONCLUSIVE**, không gọi nó là PASS vì chưa thấy lỗi. Có thể chọn thu thêm evidence, giảm scope, trì hoãn hoặc sử dụng cơ chế ngoại lệ hợp lệ khi thực sự được phép; **approval không biến kết quả kiểm tra chưa xác minh thành đã đạt**.
+If an important gate is **INCONCLUSIVE**, do not mark it PASS just because no errors were seen. Gather more evidence, narrow scope, delay, or use a valid exception mechanism where genuinely permitted; **approval never converts an unverified check into a pass**.
 
-### 16.2. Không “fix” dữ liệu bằng cách sửa ngưỡng
+### 16.2. Never "fix" data by lowering thresholds
 
-Nếu latency baseline đạt 100 ms nhưng dự kiến rollout có thể tăng lên 400 ms, phải đánh giá SLO và business impact. Không hạ acceptance threshold sau khi test FAIL mà không có sự xem xét, quyết định và version history.
+If baseline latency is 100 ms yet rollout is projected to push it to 400 ms, assess SLO and business impact. Do not lower acceptance thresholds after a test FAILS without formal review, decision, and version history.
 
-## 17. Tính xác thực, toàn vẹn và bảo vệ pre-change evidence
+## 17. Authenticity, integrity, and protection of pre-change evidence
 
-Pre-change evidence thường chứa thông tin nhạy cảm: cấu hình IAM, topology, địa chỉ nội bộ, log bảo mật, danh sách dữ liệu và kết quả scan. Nó vừa phải đáng tin vừa phải được bảo vệ.
+Pre-change evidence frequently contains sensitive information: IAM configs, topologies, internal addresses, security logs, data inventories, and scan results. It must be both trustworthy and protected.
 
-### 17.1. Metadata tối thiểu
+### 17.1. Minimum metadata
 
-| Trường | Tác dụng |
+| Field | Purpose |
 |---|---|
-| **evidence_id / control_id / change_id** | Liên kết nguồn với claim và change đúng revision. |
-| **source system và source locator** | Chứng minh nơi sinh artifact, tenant, account và resource ID. |
-| **event_time và collected_at_utc** | Tách thời điểm sự kiện và lúc export. |
-| **collector identity và tool version** | Biết ai hoặc công cụ nào thu; đủ quyền đọc scope không? |
-| **Query, filters, pagination, completeness** | Kiểm tra dữ liệu không bị cắt hoặc bỏ account. |
-| **Raw/derived và lineage** | Bản nào là nguồn, bản nào đã redacted/normalized, input-output của phép biến đổi. |
-| **Artifact digest, object version** | Phát hiện thay đổi sau khi chốt; hỗ trợ tính toàn vẹn. |
-| **classification và access policy** | Giới hạn người xem/chỉnh sửa, tránh lộ secrets. |
-| **retention/hold policy** | Bảo toàn cho audit, incident và quy định áp dụng. |
-| **reviewer/verdict/limitations** | Đánh giá chất lượng và điều chưa chứng minh. |
+| **evidence_id / control_id / change_id** | Links source to claim and exact change revision. |
+| **source system and source locator** | Proves origin of artifact, tenant, account, and resource ID. |
+| **event_time and collected_at_utc** | Separates event occurrence from export time. |
+| **collector identity and tool version** | Identifies who/what collected it and whether read rights covered scope. |
+| **Query, filters, pagination, completeness** | Verifies data was not truncated or missing accounts. |
+| **Raw/derived and lineage** | Distinguishes source vs. redacted/normalized copies and transformations. |
+| **Artifact digest, object version** | Detects post-freeze tampering; supports integrity. |
+| **classification and access policy** | Restricts viewers/editors, prevents secret exposure. |
+| **retention/hold policy** | Preserves for audits, incidents, and applicable regulations. |
+| **reviewer/verdict/limitations** | Assesses quality and what remains unproven. |
 
-### 17.2. Hash không chứng minh tính đúng của nguồn
+### 17.2. Hashes do not prove source accuracy
 
-Một file CSV bị bỏ một account trước khi tính hash vẫn có digest hợp lệ cho file thiếu dữ liệu. Hash giúp so sánh sự thay đổi nội dung từ **mốc digest đáng tin**, không tự xác nhận API đã export đủ hoặc clock của máy nguồn là đúng. Cần kết hợp inventory reconciliation, quyền collector, số lượng kết quả, source authentication và audit trail.
+A CSV missing an account before hashing still yields a valid digest for that incomplete file. Hashes detect content alterations from a **trusted digest point**, without confirming the API exported everything or that the source clock was accurate. Combine with inventory reconciliation, collector permissions, result counts, source authentication, and audit trails.
 
-### 17.3. Kho lưu evidence
+### 17.3. Evidence repositories
 
-Nên áp dụng **least privilege**, mã hóa, versioning/immutable retention khi phù hợp, audit access và phân tách quyền. Những artifact có thể lộ khóa, thông tin cá nhân hoặc kịch bản khai thác cần lưu trong kho giới hạn quyền; báo cáo chỉ nên tham chiếu ID/URI nội bộ và dữ liệu đã che khi có thể. Thời hạn lưu theo chính sách, luật/hợp đồng và mục đích; không giữ bí mật vô hạn chỉ vì có thể cần audit.
+Apply **least privilege**, encryption, versioning/immutable retention where appropriate, access auditing, and separation of duties. Artifacts risking exposure of keys, personal data, or exploit details belong in restricted vaults; reports should reference internal IDs/URIs and redacted data whenever possible. Retain per policy, law/contracts, and purpose; do not hold secrets indefinitely just because an audit might arise.
 
-### 17.4. Tách evidence khỏi đối tượng bị thay đổi
+### 17.4. Separating evidence from the system being changed
 
-Nếu log/audit của thay đổi IAM được lưu ở cùng account mà change đang sửa quyền, có nguy cơ mất khả năng xem chứng cứ. Với thay đổi trọng yếu, cân nhắc snapshot/config/log vào **kho có quyền độc lập** hoặc location khác để tránh cùng một sự cố xóa cả trạng thái cũ lẫn bằng chứng.
+If IAM change logs/audits reside inside the exact account whose permissions are being edited, visibility can be lost. For critical changes, consider snapshotting configs/logs into an **independently permissioned vault** or separate location so a single incident cannot wipe both prior state and evidence.
 
-## 18. Emergency changes: Thu chứng cứ trước khi hành động bao nhiêu là đủ?
+## 18. Emergency changes: How much pre-change evidence is enough before acting?
 
-Khi hệ thống đang bị tấn công, chờ hoàn tất một gói tài liệu tiêu chuẩn có thể làm tăng thiệt hại. **Emergency change** cần cơ chế được phê duyệt trước giúp cân bằng tốc độ containment và khả năng kiểm chứng.
+While under active attack, waiting to assemble a standard dossier can worsen damage. **Emergency changes** require a pre-approved mechanism balancing containment speed against verifiability.
 
-### 18.1. Những điều nên làm khi khả thi và an toàn
+### 18.1. Steps to take when feasible and safe
 
-1. Ghi incident ID, người chỉ huy/được ủy quyền và lý do cần thay đổi ngay.
-2. Xác định tài sản, quyền, phạm vi tối thiểu và nguy cơ nếu chậm.
-3. Thu snapshot/config hoặc evidence trọng yếu **nếu việc thu không làm chậm containment nguy hiểm**.
-4. Bảo toàn log và thời điểm trước khi revoke/xóa/cô lập theo mức an toàn cho phép.
-5. Ghi quyết định, lệnh thực hiện, người thực hiện, T0 và expected outcome.
-6. Dùng runbook khẩn đã được duyệt, có stop/rollback và kênh giám sát ngoài băng nếu cần.
-7. Kiểm chứng hiệu lực containment, không chỉ lệnh được chấp nhận.
-8. Hậu kiểm: bổ sung missing pre-change evidence một cách trung thực, không bịa snapshot đã không được tạo, đánh giá rủi ro và mở corrective actions.
+1. Record incident ID, commander/authorized decision maker, and rationale for immediate change.
+2. Identify assets, privileges, minimal scope, and risk of delay.
+3. Capture critical configs/snapshots or evidence **if collection does not dangerously delay containment**.
+4. Preserve logs and timestamps prior to revocation/deletion/isolation as safety permits.
+5. Record decision, executed commands, executor, T0, and expected outcome.
+6. Use an approved emergency runbook with stop/rollback and out-of-band monitoring if needed.
+7. Verify containment effectiveness, not just command acceptance.
+8. Post-review: honestly document missing pre-change evidence without fabricating uncreated snapshots, assess risk, and open corrective actions.
 
-### 18.2. Cảnh báo về “thu bằng chứng hoàn hảo”
+### 18.2. Warning against "perfect evidence collection"
 
-Nếu khóa truy cập đang bị kẻ tấn công sử dụng, việc dành nhiều giờ lấy đầy đủ dashboard trước khi revoke có thể tăng thiệt hại. Quy trình khẩn nên xác định **tập tối thiểu khả thi**, ai quyết định cân bằng và những gì bắt buộc hậu kiểm. Không vì “cần pre-change evidence” mà giữ kênh xâm nhập hoạt động.
+If an access key is actively abused by an attacker, spending hours capturing every dashboard before revoking it escalates damage. Emergency procedures must define the **minimum viable set**, who decides the tradeoff, and what is mandatory post-review. Never keep an intrusion channel open for "pre-change evidence."
 
-### 18.3. Không tạo phê duyệt hồi tố giả
+### 18.3. Never create fake retroactive approvals
 
-Nếu có bước ngoài quy trình, hãy ghi đúng thời điểm và lý do, cùng approval/decision hậu kiểm theo chính sách. Không backdate quyết định hoặc làm như thể mọi gate đã được kiểm trước thay đổi. Một hồ sơ trung thực có **evidence gap minh bạch** có giá trị assurance hơn hồ sơ giả tạo.
+When steps bypass standard sequence, record actual timestamps and reasons alongside post-review approvals/decisions per policy. Never backdate decisions or pretend every gate was checked pre-change. An honest record with **transparent evidence gaps** delivers greater assurance than a fabricated one.
 
-## 19. Mẫu Pre-change evidence package dạng YAML
+## 19. YAML Pre-change evidence package template
 
-Đây là **mẫu minh họa dùng cho bài học**, không phải schema chuẩn của GRC, CI/CD hay một framework. Các tên, ID, ngày, giá trị và kết quả đều giả định.
+This is an **illustrative learning template**, not a standard schema from any GRC, CI/CD, or framework. All names, IDs, dates, values, and results are hypothetical.
 
 ~~~yaml
 pre_change_evidence:
@@ -684,126 +684,126 @@ governance:
   reviewed_by: "Independent Security Assurance Reviewer"
 ~~~
 
-### 19.1. Vì sao kết luận NO-GO?
+### 19.1. Why is the decision NO-GO?
 
-Một số test staging đã PASS nhưng **runtime drift**, **rollback readiness** và **approval** chưa được chứng minh. Với gate được định nghĩa là bắt buộc, không thể kết luận GO chỉ vì job CI xanh hoặc IAM policy mới trông hợp lý. Mẫu cố ý trình bày quyết định NO-GO để cho thấy evidence package có giá trị ngay cả khi thay đổi **chưa được phép triển khai**.
+Several staging tests passed, yet **runtime drift**, **rollback readiness**, and **approval** remain unproven. With gates defined as mandatory, GO cannot be declared just because CI jobs are green or the new IAM policy looks sensible. The template intentionally demonstrates a NO-GO decision to show an evidence package adds value even when a change **is not yet allowed to deploy**.
 
-### 19.2. Bảo đảm tính nhất quán nội bộ của package
+### 19.2. Maintaining internal consistency of the package
 
-Mọi artifact và test cần gắn **change revision/target artifact** đã review. Nếu một test chạy trên revision khác, đánh dấu không còn đại diện hoặc yêu cầu test lại. Không nhập một `PASS` trong YAML mà không có nguồn evidence và phạm vi; các giá trị ở ví dụ là mô phỏng, không phải chứng cứ thực.
+All artifacts and tests must bind to the reviewed **change revision/target artifact**. If a test ran on a different revision, mark it non-representative or require retesting. Never enter a `PASS` in YAML lacking an evidence source and scope; values in the example are simulated, not real evidence.
 
-### 19.3. Phần nào thuộc pre-change, phần nào thuộc post-change?
+### 19.3. Which parts are pre-change vs. post-change?
 
-Các trường `post_change_verification_plan` và `stop_conditions` thuộc **kế hoạch chuẩn bị** trước change. Kết quả thực thi tương lai phải được ghi vào **post-change evidence** hoặc change execution log, không điền giả định là PASS ngay tại bước chuẩn bị.
+Fields `post_change_verification_plan` and `stop_conditions` belong to **pre-change planning**. Future execution outcomes must be written into **post-change evidence** or change execution logs, never pre-filled as PASS during preparation.
 
-## 20. Tình huống thực hành: Thay đổi firewall và IAM trước phát hành
+## 20. Practical scenario: Firewall and IAM change before release
 
-Một dịch vụ đặt hàng sẽ đổi network policy và service-account IAM để chuyển luồng xử lý qua queue mới. PR đã được duyệt và IaC plan chỉ hiển thị thay đổi ở hai security groups. Trưởng nhóm muốn triển khai ngay trong tối nay vì hạn release.
+An order service is modifying network policies and service-account IAM to route processing through a new queue. The PR is approved and the IaC plan shows edits to two security groups only. The team lead wants to deploy tonight due to a release deadline.
 
-Khi security reviewer kiểm tra:
+When the security reviewer inspects:
 
-- Tài liệu kiến trúc chỉ mô tả region A, trong khi workload dự phòng ở region B đang dùng chung service identity.
-- Plan từ repo không phản ánh một firewall rule được cập nhật thủ công ở production một ngày trước.
-- Negative test chặn truy cập từ subnet ngoài scope đã PASS trên staging, nhưng staging không chứa đường hỗ trợ từ vendor.
-- Business test cho thanh toán thành công; job export hóa đơn chạy batch hằng đêm chưa được kiểm tra.
-- Dịch vụ queue mới gửi log sang một destination khác; chưa có synthetic event chứng minh log đến SIEM.
-- Snapshot IAM được tạo một tuần trước và thiếu một service account mới xuất hiện.
-- Rollback plan yêu cầu khôi phục policy IAM cũ nhưng người trực hiện tại không có quyền thực hiện.
-- CAB đã duyệt plan revision 1; hiện tại repo đã có revision 3 nhưng không có xác nhận phê duyệt lại.
+- Architecture docs describe only region A, whereas standby workloads in region B share the same service identity.
+- The repo plan misses a firewall rule manually updated in production the day before.
+- Negative tests blocking out-of-scope subnets passed on staging, yet staging omits the vendor support path.
+- Payment business tests succeeded; nightly invoice export batch jobs were not tested.
+- The new queue service sends logs to a different destination; no synthetic event proves logs reach SIEM.
+- The IAM snapshot was taken a week ago and omits a newly created service account.
+- The rollback plan requires restoring the old IAM policy, yet today's on-call lacks permissions to do so.
+- CAB approved plan revision 1; the repo is now at revision 3 with no re-approval confirmation.
 
-### 20.1. Câu hỏi
+### 20.1. Questions
 
-1. Có đủ cơ sở GO cho change không?
-2. Những lớp evidence nào bị thiếu hoặc không còn đại diện?
-3. Cần test và thu baseline bổ sung ở đâu?
-4. Nếu deploy rồi phải rollback, rủi ro an ninh nào xuất hiện?
-5. Nếu service owner muốn chấp nhận rủi ro vì hạn release, ai có quyền quyết định và giới hạn nào vẫn bắt buộc?
+1. Is there sufficient basis for GO on this change?
+2. Which evidence layers are missing or no longer representative?
+3. Where are supplemental tests and baselines needed?
+4. If deployed and then forced to roll back, what security risks emerge?
+5. If the service owner wants to accept risk to meet the release deadline, who has authority and which limits remain mandatory?
 
-### 20.2. Hướng giải
+### 20.2. Resolution guide
 
-**Bước 1 — Xác minh phạm vi.** Gồm cả region A/B, worker dự phòng, queue, export hóa đơn, vendor support path và service accounts. Cập nhật dependency map và inventory từ nguồn runtime, không chỉ IaC state.
+**Step 1 — Verify scope.** Include both regions A/B, standby workers, queue, invoice export, vendor support path, and service accounts. Update dependency maps and inventories from runtime sources, not IaC state alone.
 
-**Bước 2 — Thu lại effective baseline.** Diff IaC không phản ánh firewall rule thay đổi thủ công; cần export cấu hình thực tế trước thời điểm deploy, xử lý drift và xem sự khác nhau với target plan. IAM snapshot một tuần tuổi thiếu identity mới, phải refresh và xét quyền thực tế.
+**Step 2 — Refresh effective baseline.** The IaC diff misses manual firewall edits; export actual configuration prior to deployment, reconcile drift, and check differences against the target plan. The week-old IAM snapshot omits new identities—refresh it and evaluate effective rights.
 
-**Bước 3 — Mở rộng security/business tests.** Thử allow và deny paths cho cả chính sách mới và đường vendor support theo quyền được phép; kiểm tra luồng export hóa đơn, queue auth, quyền consumer, audit event từ nguồn đến SIEM và điều kiện rollback. Test staging phải nói rõ mức khác biệt so với production.
+**Step 3 — Expand security/business tests.** Test allow and deny paths for both the new policy and authorized vendor support paths; verify invoice export, queue auth, consumer permissions, audit events end-to-end to SIEM, and rollback conditions. Staging tests must explicitly note differences from production.
 
-**Bước 4 — Kiểm chứng quyền khôi phục.** Người trực không có quyền revert policy nên rollback readiness chưa đạt. Cần xác định người có quyền trực, JIT process nếu có, mốc safe rollback và bài kiểm tra trước change. Rollback bản cũ cũng có thể mở lại quyền wildcard; phải có mitigation nếu điều kiện kích hoạt.
+**Step 4 — Verify recovery permissions.** On-call lacks revert permissions, so rollback readiness fails. Identify authorized on-call staff, JIT processes if any, safe rollback points, and pre-change tests. Rolling back the old version may also reopen wildcard permissions; plan mitigations if triggered.
 
-**Bước 5 — Kiểm tra phê duyệt.** CAB duyệt revision 1 không tự động áp dụng revision 3. Phải so scope/diff, yêu cầu re-review theo risk/change policy và giữ evidence người duyệt, timestamp, điều kiện.
+**Step 5 — Verify approvals.** CAB approval on revision 1 does not auto-cover revision 3. Compare scope/diff, require re-review per risk/change policy, and retain approver, timestamp, and condition evidence.
 
-**Bước 6 — Quyết định gate.** Với thiếu scope, drift, log verification, rollback permission và revision approval, quyết định **NO-GO theo gates bắt buộc** là có cơ sở. Nếu có cơ chế rủi ro/ngoại lệ hợp lệ cho một số thiếu sót, vẫn phải phân biệt kết luận test và decision; những điều kiện pháp lý/hợp đồng hoặc safety gate không thể tự miễn phải được xử lý riêng.
+**Step 6 — Gate decision.** With missing scope, drift, log verification, rollback rights, and revision approval, a **NO-GO on mandatory gates** is well-founded. Even if valid risk/exception mechanisms cover certain gaps, keep test outcomes separate from decisions; statutory/contractual or safety gates that cannot be self-waived must be handled separately.
 
-**Bước 7 — Chốt phiên bản và triển khai có quan sát.** Khi tất cả điều kiện cần đạt, gắn source revision, artifact/plan digest, baseline timestamp, approvals và script hậu change vào cùng change ID; trước thực thi kiểm tra drift lần cuối theo mức rủi ro. Sau change, thử cả security/functional invariants và audit path trên phạm vi thực tế, báo lỗi và rollback theo ngưỡng đã duyệt.
+**Step 7 — Lock versions and deploy with observation.** Once all preconditions pass, tie source revision, artifact/plan digest, baseline timestamp, approvals, and post-change scripts to the same change ID; run a final pre-execution drift check per risk level. Post-change, verify security/functional invariants and audit paths on live scope, alerting and rolling back per approved thresholds.
 
-### 20.3. Bảng quyết định minh họa
+### 20.3. Illustrative decision table
 
-| Gate | Bằng chứng hiện có | Kết luận |
+| Gate | Available evidence | Conclusion |
 |---|---|---|
-| **Scope completeness** | Thiếu region B và vendor path. | **FAIL/INCONCLUSIVE theo tiêu chí coverage**. |
-| **Current-state baseline** | Manual firewall drift và IAM inventory cũ. | **INCONCLUSIVE** cho trạng thái mới nhất. |
-| **Pre-change tests** | Staging PASS nhưng thiếu batch/export và logging. | **INCONCLUSIVE** cho toàn bộ scope. |
-| **Observability** | Chưa kiểm tra nguồn log mới tới SIEM. | **INCONCLUSIVE**. |
-| **Rollback readiness** | Người trực không có quyền revert. | **FAIL** nếu policy yêu cầu quyền rollback sẵn sàng. |
-| **Approval revision** | CAB duyệt revision 1, target là revision 3. | **FAIL** nếu không nằm trong cơ chế duyệt thay đổi tương ứng. |
-| **GO decision** | Nhiều gate quan trọng chưa đạt. | **NO-GO** cho đợt triển khai dự kiến. |
+| **Scope completeness** | Missing region B and vendor path. | **FAIL/INCONCLUSIVE per coverage criteria**. |
+| **Current-state baseline** | Manual firewall drift and stale IAM inventory. | **INCONCLUSIVE** for latest state. |
+| **Pre-change tests** | Staging PASS yet missing batch/export and logging. | **INCONCLUSIVE** for full scope. |
+| **Observability** | New log source to SIEM untested. | **INCONCLUSIVE**. |
+| **Rollback readiness** | On-call lacks revert permissions. | **FAIL** if policy requires ready rollback rights. |
+| **Approval revision** | CAB approved revision 1, target is revision 3. | **FAIL** unless covered by an equivalent change-approval rule. |
+| **GO decision** | Multiple critical gates unmet. | **NO-GO** for the planned deployment. |
 
-Không được ghi “security reviewer đã chặn release” như một thất bại của assurance. **Phát hiện thiếu bằng chứng trước khi gây sự cố chính là một kết quả có giá trị**.
+Never frame "the security reviewer blocked the release" as an assurance failure. **Catching missing evidence before an incident is a valuable result**.
 
-## 21. Những sai lầm phổ biến khi thu Pre-change evidence
+## 21. Common mistakes when gathering Pre-change evidence
 
-| Sai lầm | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Chỉ lưu change ticket, không có baseline. | Không so sánh được trạng thái trước/sau. | Thu effective config, asset, metric và event snapshots có provenance. |
-| Xem file IaC là trạng thái production. | Bỏ manual drift và resource ngoài IaC. | Reconcile declared vs observed state. |
-| Chụp baseline quá sớm rồi không refresh. | Asset/quyền mới không được review. | Đặt freshness/TOCTOU gate phù hợp risk. |
-| Tính số test xanh thay vì coverage. | Test bỏ các đường quan trọng nhưng dashboard vẫn PASS. | Map tests với requirements, assets, negative paths. |
-| Chỉ thử happy path, không thử quyền bị cấm. | Có thể làm rộng quyền truy cập. | Negative security tests và bypass checks. |
-| Bỏ vùng dự phòng và tác vụ batch khỏi scope. | Hồi quy chỉ xuất hiện sau failover hoặc cuối ngày. | Dependency graph và inventory đủ môi trường/thời gian. |
-| Có backup nhưng không thử restore. | Không có cơ sở khẳng định recoverability. | Restore rehearsal, key access, data validation. |
-| Giả định rollback luôn đảo ngược được migration. | Có thể mất dữ liệu hoặc tái mở lỗ hổng. | Rollback feasibility, backward compatibility, forward-fix. |
-| Không ràng buộc approval với artifact revision. | Deploy bản khác bản đã duyệt. | Commit/digest/plan ID, kiểm tra integrity trước execution. |
-| Bỏ logging/alert checks vì API vẫn xanh. | Security regression không được phát hiện. | Synthetic event và telemetry readiness. |
-| Dùng staging PASS cho production không nêu khác biệt. | Coverage/lượng tải/IDP không tương đương. | Document environment delta, test bổ sung. |
-| Chỉ xét rủi ro không thay đổi, bỏ rủi ro do thay đổi. | Fix gây mất dữ liệu, downtime hoặc mở quyền mới. | Dual-risk assessment và stop conditions. |
-| Ghi PASS khi evidence thiếu. | Assurance giả và approval sai căn cứ. | INCONCLUSIVE/NO-GO phù hợp; bổ sung nguồn. |
-| Copy secrets vào evidence package. | Rò rỉ credentials và thông tin nhạy cảm. | Dùng metadata, redaction, vault, RBAC. |
-| Tạo hash rồi tuyên bố data collection đầy đủ. | File thiếu vẫn có hash hợp lệ. | Population reconciliation, query metadata, source trust. |
-| Đổi due date/condition sau khi FAIL để tạo GO. | Lịch sử audit không còn trung thực. | Versioned gates, risk sign-off và decision trail. |
-| Dùng emergency procedure để đi tắt release thường. | Mất accountability và tạo bypass dài hạn. | Điều kiện emergency cụ thể, hậu kiểm và thu hồi quyền. |
-| Không lưu bản pre-change khi post-change thất bại. | Không thể phân biệt regression và lỗi cũ. | Evidence vault độc lập, retention và lineage. |
+| Keeping only the change ticket without a baseline. | Cannot compare before/after states. | Collect sourced effective config, asset, metric, and event snapshots. |
+| Treating IaC files as production state. | Misses manual drift and out-of-IaC resources. | Reconcile declared vs. observed state. |
+| Taking baseline too early without refreshing. | New assets/permissions go unreviewed. | Enforce risk-based freshness/TOCTOU gates. |
+| Counting passing tests instead of coverage. | Tests skip critical paths while dashboard reads PASS. | Map tests to requirements, assets, and negative paths. |
+| Testing only happy path, skipping denied rights. | Can inadvertently broaden access. | Negative security tests and bypass checks. |
+| Omitting standby regions and batch jobs from scope. | Regressions surface only on failover or end-of-day. | Full multi-environment/time-horizon dependency graphs and inventories. |
+| Having backups without testing restore. | No basis to assert recoverability. | Restore rehearsals, key access, data validation. |
+| Assuming rollback always reverses migrations. | Risk of data loss or reopening flaws. | Rollback feasibility, backward compatibility, forward-fix. |
+| Not binding approvals to artifact revisions. | Deploying something other than what was approved. | Commit/digest/plan IDs, pre-execution integrity checks. |
+| Skipping logging/alert checks because API stays green. | Security regressions go undetected. | Synthetic events and telemetry readiness. |
+| Using staging PASS for production without noting deltas. | Coverage/load/IdP differ. | Document environment deltas, add targeted tests. |
+| Weighing only risk of not changing, ignoring risk of changing. | Fix causes data loss, downtime, or new privileges. | Dual-risk assessment and stop conditions. |
+| Recording PASS when evidence is missing. | False assurance and flawed approvals. | Appropriate INCONCLUSIVE/NO-GO; supplement sources. |
+| Copying secrets into evidence packages. | Credential and sensitive data leakage. | Use metadata, redaction, vaults, RBAC. |
+| Hashing and declaring data collection complete. | Incomplete files still have valid hashes. | Population reconciliation, query metadata, source trust. |
+| Moving due dates/conditions after FAIL to force GO. | Compromises audit history integrity. | Versioned gates, risk sign-offs, and decision trails. |
+| Using emergency procedures to shortcut normal releases. | Loses accountability and creates permanent bypasses. | Clear emergency triggers, post-review, and permission revocation. |
+| Not saving pre-change state when post-change fails. | Cannot distinguish regressions from legacy faults. | Independent evidence vault, retention, and lineage. |
 
-## 22. Checklist chấp nhận một Pre-change evidence package
+## 22. Pre-change evidence package acceptance checklist
 
-Trước khi reviewer xác nhận release gate, hãy kiểm tra:
+Before a reviewer signs off on a release gate, check:
 
-1. **Change identity:** Change ID, revision, artifact digest, plan và môi trường mục tiêu được ràng buộc rõ chưa?
-2. **Security objective:** Change liên kết với yêu cầu/control và mục tiêu rủi ro nào?
-3. **Scope:** Asset, account, region, identity, dữ liệu, workload và dependency đã được đối chiếu thực tế chưa?
-4. **Effective baseline:** Có cấu hình/behavior từ runtime, không chỉ desired state trong repo?
-5. **Freshness:** Baseline, inventory và test có còn đại diện tại thời điểm deploy? Có drift/TOCTOU check?
-6. **Existing issues:** Findings, exceptions, incidents, risk acceptances còn mở đã được xem xét?
-7. **Threat modeling:** Có phân tích attack paths hoặc trust boundaries bị thay đổi?
-8. **Architecture:** Data flow, permissions, logs, backup, KMS, IdP, DNS và vendor dependencies đã có review?
-9. **Tests:** Có positive/negative security, functional, integration và failure-case tests tương xứng?
-10. **Test provenance:** Test run, source revision, tool version, environment delta và limitations được lưu?
-11. **Supply chain:** Build/artifact/plan đúng revision được test và được kiểm soát integrity?
-12. **Data safety:** Có schema/data baseline, backup và phương pháp reconciliation khi thay dữ liệu?
-13. **Recovery:** Rollback/forward-fix khả thi, quyền/người trực và stop triggers đã được xác minh?
-14. **Observability:** Logging, metrics, synthetic event, on-call và triage sẵn sàng cho hậu change?
-15. **Approvals:** Đúng người, risk tier, external obligations, thời hạn và đúng bản change?
-16. **Gate outcomes:** PASS/FAIL/INCONCLUSIVE/N/A của từng tiêu chí được đánh giá, không che gaps?
-17. **Decision:** GO/NO-GO do chủ thể có thẩm quyền đưa ra trên cơ sở evidence và điều kiện rõ?
-18. **Protection:** Evidence có nguồn, timestamp, scope, access control, version/integrity và retention?
-19. **Emergency path:** Nếu khẩn, có incident ID, thẩm quyền, phạm vi tối thiểu, bằng chứng khả thi và hậu kiểm?
-20. **Post-change verification plan:** Có test cases, success thresholds, baseline comparator và thời điểm nghiệm thu?
-21. **Continuous assurance:** Có theo dõi regression, findings, rollback, drift và kết quả để cải tiến các change sau?
+1. **Change identity:** Are Change ID, revision, artifact digest, plan, and target environment clearly bound?
+2. **Security objective:** Which requirements/controls and risk objectives does the change link to?
+3. **Scope:** Have assets, accounts, regions, identities, data, workloads, and dependencies been actually reconciled?
+4. **Effective baseline:** Do runtime configs/behaviors exist, not just desired state in repos?
+5. **Freshness:** Do baselines, inventories, and tests remain representative at deploy time? Is there a drift/TOCTOU check?
+6. **Existing issues:** Have open findings, exceptions, incidents, and risk acceptances been reviewed?
+7. **Threat modeling:** Were modified attack paths or trust boundaries analyzed?
+8. **Architecture:** Were data flows, privileges, logs, backups, KMS, IdP, DNS, and vendor dependencies reviewed?
+9. **Tests:** Are positive/negative security, functional, integration, and failure-case tests proportionate?
+10. **Test provenance:** Are test runs, source revisions, tool versions, environment deltas, and limitations saved?
+11. **Supply chain:** Do builds/artifacts/plans match tested revisions with integrity controls?
+12. **Data safety:** Are schema/data baselines, backups, and reconciliation methods ready for data changes?
+13. **Recovery:** Are rollback/forward-fix viability, on-call permissions, and stop triggers verified?
+14. **Observability:** Are logging, metrics, synthetic events, on-call, and triage ready post-change?
+15. **Approvals:** Right people, risk tier, external obligations, expiry, and exact change revision?
+16. **Gate outcomes:** Are PASS/FAIL/INCONCLUSIVE/N/A per criterion evaluated without hiding gaps?
+17. **Decision:** Is GO/NO-GO issued by proper authority based on clear evidence and conditions?
+18. **Protection:** Does evidence include sources, timestamps, scopes, access controls, versioning/integrity, and retention?
+19. **Emergency path:** If urgent, are incident ID, authority, minimal scope, feasible evidence, and retrospective review present?
+20. **Post-change verification plan:** Are test cases, success thresholds, baseline comparators, and acceptance timing defined?
+21. **Continuous assurance:** Are regressions, findings, rollbacks, drift, and results tracked to improve future changes?
 
-### Câu hỏi tự đánh giá
+### Self-assessment question
 
-Một thay đổi xoay vòng encryption key của database production có change ticket đã duyệt, key mới đã tạo trong KMS và test đọc dữ liệu với key mới trên staging đạt. Không có restore test từ backup production, danh sách consumer dùng key cũ chưa đầy đủ và nhóm vận hành định xóa key cũ ngay sau deploy.
+A production database encryption key rotation has an approved change ticket, the new key is created in KMS, and staging data-read tests with the new key pass. There is no restore test from production backups, the list of consumers using the old key is incomplete, and ops plans to delete the old key right after deployment.
 
-**Có thể kết luận pre-change readiness PASS không?**
+**Can pre-change readiness be concluded as PASS?**
 
-**Gợi ý:** **Không đủ bằng chứng để GO**. Chưa biết backup/consumer có thể giải mã dữ liệu bằng key cũ sau rotation hay không; xóa key có thể gây mất khả năng truy xuất và khôi phục dữ liệu. Cần inventory data/consumer/key dependencies, xác định thời gian giữ key cũ theo chính sách, backup/restore rehearsal phù hợp, kiểm tra quyền KMS, kịch bản rollback/forward fix, observability và acceptance criteria cho tính toàn vẹn/khả dụng. Tách kết quả staging PASS khỏi kết luận production readiness còn **INCONCLUSIVE/NO-GO** theo các gate trọng yếu.
+**Hint:** **Insufficient evidence for GO**. It is unknown whether backups/consumers can decrypt data using the old key post-rotation; deleting the key could cause loss of data access and recoverability. Inventory data/consumer/key dependencies, define old-key retention per policy, run appropriate backup/restore rehearsals, verify KMS permissions, prepare rollback/forward-fix scenarios, observability, and acceptance criteria for integrity/availability. Separate staging PASS from production readiness, which remains **INCONCLUSIVE/NO-GO** on critical gates.
 
-**Pre-change evidence có giá trị khi làm rõ trạng thái thật trước thay đổi, chứng minh được phạm vi và các điều kiện sẵn sàng, ràng buộc test và approval vào đúng revision, bảo vệ khả năng phục hồi và cung cấp một baseline đáng tin để kiểm chứng hậu triển khai. Tổ chức không thể bảo đảm rằng mọi change đều thành công, nhưng có thể bảo đảm rằng quyết định GO hay NO-GO được đưa ra trên căn cứ minh bạch, kiểm tra được và có trách nhiệm.**
+**Pre-change evidence proves its worth by clarifying actual pre-change state, evidencing scope and readiness conditions, binding tests and approvals to exact revisions, safeguarding recoverability, and supplying a trustworthy baseline for post-deployment verification. An organization cannot guarantee every change succeeds, yet it can guarantee GO or NO-GO decisions rest on transparent, verifiable, and accountable grounds.**

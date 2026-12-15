@@ -1,565 +1,565 @@
 # Notification requirement
 
-## 1. Yêu cầu thông báo trong vận hành bảo mật
+## 1. Notification requirements in security operations
 
-**Notification requirement** đặc tả khi nào hệ thống phải thông báo, thông báo cho ai, bằng kênh nào, trong bao lâu, với nội dung gì và cần bằng chứng nào để xác nhận kết quả.
+**Notification requirement** specifies when the system must notify, whom to notify, via which channel, within what duration, with what content, and what evidence is required to confirm outcomes.
 
-Trong vận hành và ứng phó incident, cảnh báo chỉ tạo giá trị khi thông tin đến đúng vai trò và công việc được tiếp nhận. Một rule phát hiện đúng nhưng gửi sai người, gửi chậm hoặc không được theo dõi vẫn để lại khoảng trống xử lý.
+In security operations and incident response, an alert creates value only when information reaches the right role and work is accepted. An accurate detection rule that sends to the wrong person, sends late, or goes untracked still leaves a handling gap.
 
-Yêu cầu thông báo cũng xuất hiện trong các luồng bảo mật khác:
+Notification requirements also appear in other security flows:
 
-- Thông báo mật khẩu, yếu tố xác thực hoặc thông tin liên hệ đã thay đổi.
-- Thông báo một hoạt động nhạy cảm hoặc quyết định thu hồi quyền.
-- Thông báo pipeline giám sát đang suy giảm.
-- Cập nhật tình trạng sự cố cho những bên có trách nhiệm.
-- Thông báo bên ngoài theo nghĩa vụ áp dụng đã được xác nhận.
+- Notifying that passwords, authentication factors, or contact details changed.
+- Notifying of a sensitive operation or permission revocation decision.
+- Notifying that the monitoring pipeline is degrading.
+- Updating incident status for accountable parties.
+- External notifications per confirmed applicable obligations.
 
-Các trường hợp này có mục đích, người nhận và điều kiện khác nhau. Không nên áp dụng một mẫu nội dung hoặc một SLA chung cho tất cả.
+These cases have different purposes, recipients, and conditions. A single message template or a single SLA should not be applied across all of them.
 
-Bài học dùng một luồng thông báo cảnh báo bảo mật mức cao làm ví dụ xuyên suốt. Mọi mã, thời hạn, lịch thử lại và vai trò trong ví dụ đều là **giả định phục vụ học tập**, không phải chính sách mặc định hoặc thời hạn thông báo bắt buộc của một văn bản thực tế.
+This lesson uses a high-severity security alert notification flow as an end-to-end example. All codes, deadlines, retry schedules, and roles in the example are **illustrative assumptions for learning**, not default policies or mandatory notification deadlines of any real document.
 
-### Đừng dùng một từ “đã gửi” cho nhiều kết quả
+### Do not use one word "sent" for multiple outcomes
 
-| Mốc hoặc kết quả | Điều có thể kết luận |
+| Milestone or outcome | What can be concluded |
 | --- | --- |
-| Sự kiện nguồn được lưu | Có một điều kiện nghiệp vụ hoặc bảo mật cần xử lý |
-| Thông báo được tạo | Hệ thống đã tạo công việc gửi |
-| Yêu cầu gửi được chấp nhận | Thành phần hoặc nhà cung cấp nhận yêu cầu |
-| Thông báo có tại đích | Đáp ứng định nghĩa giao nhận của kênh |
-| Thông báo được mở hoặc xem | Có tín hiệu xem theo khả năng đo của kênh |
-| Người trực xác nhận | Một chủ thể được phép đã nhận trách nhiệm theo quy trình |
-| Incident được xử lý | Có kết quả xử lý theo quy trình sự cố |
+| Source event stored | A business or security condition exists needing handling |
+| Notification created | System created a send job |
+| Send request accepted | Component or provider accepted the request |
+| Notification at destination | Meets the channel's delivery definition |
+| Notification opened or viewed | View signal exists per channel measurement capability |
+| On-call responder acknowledged | An authorized principal accepted responsibility per process |
+| Incident handled | Handling outcome exists per incident process |
 
-Mỗi kết luận cần nguồn bằng chứng riêng. Nhà cung cấp trả thành công không tự chứng minh người nhận đã đọc hoặc đã bắt đầu xử lý.
+Each conclusion needs its own evidence source. A provider returning success does not by itself prove the recipient read it or began handling it.
 
-## 2. Xác định mục đích, người nhận và nguồn thẩm quyền
+## 2. Defining purpose, recipients, and authoritative sources
 
-Trước khi chọn email, tin nhắn hay hộp thư nội bộ, cần xác định thông báo phục vụ quyết định nào.
+Before selecting email, messaging, or internal inboxes, determine which decision the notification serves.
 
-| Loại thông báo | Đích nhận thường cần xem xét | Điều phải làm rõ |
+| Notification type | Destinations typically needing consideration | What must be clarified |
 | --- | --- | --- |
-| Cảnh báo cần người trực xử lý | Vai trò trực bảo mật hoặc vận hành | Ai nhận trách nhiệm, khi nào chuyển cấp |
-| Thay đổi bảo mật tài khoản | Chủ thể hoặc kênh liên hệ đã xác minh | Sự kiện nào kích hoạt, có đường kiểm tra hoạt động lạ không |
-| Thay đổi quyền hoặc truy cập dữ liệu | Chủ sở hữu tài nguyên hoặc vai trò quản lý | Phạm vi dữ liệu và người được biết |
-| Cập nhật incident | Nhóm xử lý và bên liên quan được xác định | Mức chắc chắn, chu kỳ cập nhật và người duyệt nội dung |
-| Thông báo bên ngoài | Người nhận theo cam kết hoặc nghĩa vụ áp dụng | Nguồn, phạm vi, mốc tính, thẩm quyền và bằng chứng giao nhận |
+| Alert needing on-call handling | Security or operations on-call role | Who accepts responsibility, when to escalate |
+| Account security change | Principal or verified contact channel | Which event triggers it, is there a path to check unusual activity |
+| Permission or data access change | Resource owner or management role | Data scope and who is informed |
+| Incident update | Response team and defined stakeholders | Certainty level, update cadence, and content approver |
+| External notification | Recipients per applicable commitments or obligations | Source, scope, clock start, authority, and delivery evidence |
 
-Không suy người nhận từ một địa chỉ tùy ý trong request. Cần có danh mục liên hệ hoặc cơ chế phân giải người nhận đáng tin cậy.
+Do not infer recipients from an arbitrary address in a request. A trusted contact directory or recipient resolution mechanism is required.
 
-Với thông báo bên ngoài, vai trò chịu trách nhiệm phải xác nhận nghĩa vụ nào áp dụng và nội dung nào được phép phát hành. SLA của đội trực nội bộ không tự trở thành thời hạn thông báo khách hàng hoặc cơ quan bên ngoài.
+For external notifications, accountable roles must confirm which obligations apply and which content may be released. Internal on-call SLAs do not automatically become customer or external authority notification deadlines.
 
-Tương tự, việc đang chờ duyệt một thông điệp bên ngoài không mặc nhiên ngăn cảnh báo nội bộ đi theo quy trình đã xác nhận.
+Similarly, waiting to approve an external message must not automatically block internal alerts from following confirmed procedures.
 
-### Ai chịu trách nhiệm phần nào?
+### Who owns which part?
 
-Cần tách rõ:
+Clearly separate:
 
-- Chủ sở hữu yêu cầu xác nhận mục tiêu và phạm vi.
-- Chủ sở hữu luồng nguồn xác nhận sự kiện và trạng thái.
-- Nhóm nền tảng thông báo thực hiện giao nhận và trạng thái kênh.
-- Chủ sở hữu lịch trực duy trì vai trò, liên hệ và chuyển cấp.
-- Vai trò được phân công xác nhận hoặc duyệt nội dung nhạy cảm.
-- Nhóm kiểm thử và vận hành thu bằng chứng phù hợp.
+- Requirement owner confirms objectives and scope.
+- Source flow owner confirms events and states.
+- Notification platform team handles delivery and channel status.
+- On-call schedule owner maintains roles, contacts, and escalation.
+- Assigned role approves or reviews sensitive content.
+- Testing and operations teams collect appropriate evidence.
 
-Không để công việc “cấu hình người nhận” trở thành trách nhiệm chung không ai sở hữu.
+Do not let "configuring recipients" become a shared responsibility owned by nobody.
 
-## 3. Cấu trúc một yêu cầu thông báo có thể kiểm chứng
+## 3. Structure of a verifiable notification requirement
 
-Một mẫu câu có thể dùng:
+A usable sentence template:
 
-> Khi **sự kiện hoặc trạng thái đã xác định** xảy ra, hệ thống phải tạo **loại thông báo** cho **người nhận được phân giải theo quy tắc**, qua **kênh được phép**, đạt **mốc giao nhận** trong **giới hạn thời gian**; nếu chưa đạt hoặc chưa được xác nhận thì thực hiện **thử lại, chuyển kênh hoặc chuyển cấp** theo điều kiện đã nêu.
+> When **defined event or state** occurs, the system must create **notification type** for **recipients resolved per rules**, via **permitted channel**, reaching **delivery milestone** within **time limit**; if unmet or unacknowledged, execute **retry, channel failover, or escalation** per stated conditions.
 
-Hồ sơ yêu cầu cần có:
+A requirement record needs:
 
-| Thành phần | Nội dung |
+| Component | Content |
 | --- | --- |
-| Mã và phiên bản | Định danh yêu cầu và phiên bản chính sách |
-| Nguồn | Rủi ro, sự kiện nghiệp vụ, cam kết hoặc quyết định áp dụng |
-| Trigger | Điều kiện kích hoạt và mốc bắt đầu |
-| Mức độ và loại | Cách định tuyến, ưu tiên và quản lý nội dung |
-| Người nhận | Vai trò, phạm vi, nguồn liên hệ và xử lý khi không có người |
-| Kênh | Chính, phụ, khả năng đo và phụ thuộc |
-| Nội dung | Trường được phép, mẫu có phiên bản và đường xem chi tiết |
-| Thời hạn | Mốc tạo, giao nhận, xác nhận và chuyển cấp |
-| Thử lại | Điều kiện thử lại, giới hạn, timeout và deadline |
-| Chống trùng | Định danh logic và chính sách cập nhật |
-| Xác nhận | Ai được xác nhận, thao tác nào và phạm vi trách nhiệm |
-| Bằng chứng | Trạng thái, thời điểm, lý do lỗi và dấu vết |
-| Ngoại lệ | Thẩm quyền, phạm vi, hạn và cách phát hiện hết hiệu lực |
+| ID and version | Requirement identifier and policy version |
+| Source | Risk, business event, commitment, or applicable decision |
+| Trigger | Activation condition and start milestone |
+| Severity and type | Routing, priority, and content management |
+| Recipients | Role, scope, contact source, and handling when unstaffed |
+| Channels | Primary, secondary, measurability, and dependencies |
+| Content | Permitted fields, versioned templates, and detail view path |
+| Deadlines | Creation, delivery, acknowledgment, and escalation milestones |
+| Retries | Retry conditions, limits, timeouts, and overall deadline |
+| Deduplication | Logical identifier and update policy |
+| Acknowledgment | Who may acknowledge, which action, and accountability scope |
+| Evidence | States, timestamps, failure reasons, and audit trails |
+| Exceptions | Authority, scope, expiration, and expiration detection |
 
-Cụm từ “gửi ngay đến người phụ trách” thiếu ít nhất mốc tính, người nhận, kênh, bằng chứng và hành vi khi thất bại.
+The phrase "send immediately to the responsible person" lacks at least start milestone, recipient, channel, evidence, and failure behavior.
 
-## 4. Bộ yêu cầu giả định cho cảnh báo mức cao
+## 4. Hypothetical requirement set for high-severity alerts
 
-Giả sử hệ thống đã có một bản ghi cảnh báo bảo mật mức cao. Thông báo cần giúp vai trò trực tiếp nhận để xác minh; nội dung không được khẳng định đã bị lấy dữ liệu nếu chưa có kết luận.
+Suppose the system already has a high-severity security alert record. Notification needs to help the on-call role accept and verify; content must not claim data was exfiltrated if no conclusion exists yet.
 
-| Mã | Nội dung giả định |
+| Code | Hypothetical content |
 | --- | --- |
-| NOTIF-TRIGGER-01@1 | Khi cảnh báo mức cao được lưu bền vững, tạo công việc thông báo nhất quán với bản ghi nguồn; gọi thời điểm lưu nguồn là t0 |
-| NOTIF-ROUTE-02@1 | Phân giải người nhận từ lịch trực và danh mục liên hệ được quản lý; người nhận phải có quyền biết cảnh báo trong phạm vi tương ứng |
-| NOTIF-DELIVERY-03@1 | Ở điều kiện bình thường, thông báo phải sẵn sàng trong hộp thư vận hành có kiểm soát của vai trò đích trong tối đa 120 giây từ t0 |
-| NOTIF-ACK-04@1 | Nếu đến t0 cộng 300 giây chưa có xác nhận hợp lệ, tạo công việc chuyển cấp; bắt đầu lần gửi chuyển cấp trong tối đa 30 giây tiếp theo |
-| NOTIF-RETRY-05@1 | Gửi lại giữ cùng định danh thông báo logic; mỗi lần thử có định danh riêng; áp dụng lịch và giới hạn đã chốt |
-| NOTIF-DATA-06@1 | Chỉ gửi dữ liệu tối thiểu theo profile kênh; không đưa mật khẩu, token phiên, khóa bí mật hoặc nội dung hồ sơ vào thông báo cảnh báo |
-| NOTIF-AUDIT-07@1 | Truy vết được tạo, định tuyến, thử gửi, kết quả kênh, xác nhận và chuyển cấp; bảo vệ nhật ký và không ghi lại bí mật |
+| NOTIF-TRIGGER-01@1 | When a high-severity alert is durably stored, create a notification job consistent with the source record; call source storage time t0 |
+| NOTIF-ROUTE-02@1 | Resolve recipients from managed on-call schedules and contact directory; recipients must have permission to know about alerts in that scope |
+| NOTIF-DELIVERY-03@1 | Under normal conditions, notification must be available in the target role's controlled operational inbox within at most 120 seconds from t0 |
+| NOTIF-ACK-04@1 | If no valid acknowledgment exists by t0 plus 300 seconds, create an escalation job; start the escalation send attempt within at most the next 30 seconds |
+| NOTIF-RETRY-05@1 | Resends keep the same logical notification ID; each attempt has a separate ID; apply agreed schedule and limits |
+| NOTIF-DATA-06@1 | Send only minimal data per channel profile; do not put passwords, session tokens, secret keys, or record contents into alert notifications |
+| NOTIF-AUDIT-07@1 | Trace creation, routing, send attempts, channel outcomes, acknowledgment, and escalation; protect logs and do not log secrets |
 
-Các giả định bổ sung:
+Additional assumptions:
 
-- Kênh chính của ví dụ là hộp thư vận hành có thể xác minh thời điểm thông báo sẵn sàng, không phải chỉ đo việc nhà cung cấp nhận request.
-- Có kênh phụ và vai trò chuyển cấp được cấu hình riêng.
-- Khi xác nhận kênh chính lỗi, lần thử kênh phụ phải bắt đầu trong tối đa 30 giây từ mốc lỗi được xác định.
-- Khi mọi kênh không khả dụng, hệ thống giữ trạng thái thất bại hoặc chưa biết và kích hoạt giám sát theo mô hình lỗi; không báo đã giao.
-- Kênh chính có tối đa 3 lần thử trong chu kỳ ví dụ. Lần đầu bắt đầu trong tối đa 10 giây từ t0; hai lần sau được lên lịch ở giây 15 và 45 tính từ lúc bắt đầu lần đầu, nếu còn cần gửi.
-- Mỗi lần gọi có timeout 5 giây và chịu ràng buộc deadline toàn luồng.
-- Xác nhận tiếp nhận là hành động có chủ ý của chủ thể đã xác thực và đủ quyền.
-- Các kênh, hộp thư và người nhận trong test đều là fixture, không phải địa chỉ vận hành thật.
+- The example's primary channel is an operational inbox where availability time of the notification is verifiable, rather than measuring only provider request acceptance.
+- Separate secondary channel and escalation role are configured.
+- When the primary channel is confirmed failing, the secondary channel attempt must begin within at most 30 seconds from the determined failure milestone.
+- When all channels are unavailable, the system keeps failed or unknown state and triggers monitoring per the failure model; never report delivered.
+- Primary channel has at most 3 attempts in the example cycle. First attempt starts within at most 10 seconds from t0; the next two are scheduled at seconds 15 and 45 from the start of the first attempt, if still needed.
+- Each call has a 5-second timeout and obeys the end-to-end deadline constraint.
+- Intake acknowledgment is an intentional action by an authenticated and sufficiently authorized principal.
+- Channels, inboxes, and recipients in tests are fixtures, not real operational addresses.
 
-Các giá trị trên phục vụ minh họa. Một kênh khác có khả năng giao nhận khác cần yêu cầu và oracle tương ứng.
+These values serve illustration. A different channel with different delivery capabilities requires corresponding requirements and oracles.
 
-## 5. Trigger phải gắn với trạng thái nguồn đúng
+## 5. Triggers must bind to accurate source state
 
-Thông báo có thể sai ngay từ thời điểm kích hoạt.
+Notifications can go wrong right at trigger time.
 
-Ví dụ:
+Examples:
 
-| Trigger không đủ chính xác | Trigger cần làm rõ |
+| Insufficiently precise trigger | Trigger needing clarification |
 | --- | --- |
-| Khi người dùng bấm đổi mật khẩu | Khi giao dịch đổi mật khẩu thành công đã được xác nhận |
-| Khi có request xuất dữ liệu | Khi yêu cầu được nhận, hoặc khi kết quả hoàn tất, tùy mục đích thông báo |
-| Khi phát hiện hoạt động đáng ngờ | Khi rule hoặc người có thẩm quyền tạo bản ghi cảnh báo theo điều kiện đã xác nhận |
-| Khi triển khai phục hồi | Khi đạt hoặc không đạt một mốc phục hồi được định nghĩa |
-| Khi thay thông tin liên hệ | Khi thay đổi được xác minh và commit theo quy trình, với chính sách người nhận riêng |
+| When user clicks change password | When the password-change transaction is confirmed successful |
+| When a data export request arrives | When request is received, or when output completes, depending on notification purpose |
+| When suspicious activity is detected | When rule or authorized party creates an alert record per confirmed conditions |
+| When deploying recovery | When a defined recovery milestone is met or missed |
+| When changing contact info | When change is verified and committed per process, with separate recipient policy |
 
-Một giao dịch bị rollback không được tạo thông báo khẳng định thay đổi đã hoàn tất.
+A rolled-back transaction must not emit a notification claiming the change completed.
 
-Ngược lại, nếu trạng thái nguồn đã commit nhưng tiến trình dừng trước khi tạo công việc gửi, hệ thống có thể mất thông báo. Cần một cơ chế bền vững phù hợp để giữ quan hệ giữa nguồn và công việc thông báo, chẳng hạn bản ghi chờ gửi cùng giao dịch hoặc cơ chế tương đương đã được kiểm chứng.
+Conversely, if source state committed yet the process stops before creating the send job, the system can lose notifications. A suitable durable mechanism is needed to preserve the link between source and notification job, such as an outbox record within the same transaction or an equivalent verified mechanism.
 
 ```mermaid
 flowchart TD
-    A[Điều kiện nguồn được xác nhận] --> B[Lưu nguồn và công việc thông báo nhất quán]
-    B --> C[Phân giải người nhận và chính sách]
-    C --> D[Kiểm tra quyền, mẫu và dữ liệu]
-    D --> E[Gửi qua kênh chính]
-    E --> F[Ghi kết quả và thời điểm]
-    F --> G{Đã có xác nhận hợp lệ?}
-    G -->|Có| H[Ghi trách nhiệm tiếp nhận]
-    G -->|Chưa, tới hạn| I[Chuyển cấp theo chính sách]
-    E --> J{Kênh lỗi?}
-    J -->|Có| K[Kênh phụ và giám sát lỗi]
+    A[Source condition confirmed] --> B[Persist source and notification job consistently]
+    B --> C[Resolve recipients and policy]
+    C --> D[Check permissions, templates, and data]
+    D --> E[Send via primary channel]
+    E --> F[Record outcomes and timestamps]
+    F --> G{Valid acknowledgment exists?}
+    G -->|Yes| H[Record handling responsibility]
+    G -->|No, deadline reached| I[Escalate per policy]
+    E --> J{Channel failed?}
+    J -->|Yes| K[Secondary channel and failure monitoring]
 ```
 
-Sơ đồ không yêu cầu mọi hệ thống dùng cùng công nghệ. Yêu cầu là không mất mối liên hệ và không tạo kết luận sai trong mô hình lỗi được xác nhận.
+The diagram does not mandate every system use the same technology. The requirement is not losing the link and not generating false conclusions under the confirmed failure model.
 
-### Định danh thông báo logic
+### Logical notification identifier
 
-Cần phân biệt:
+Distinguish:
 
-- Sự kiện hoặc bản ghi nguồn.
-- Thông báo logic dành cho một nhóm nhận và mục đích.
-- Lần thử gửi qua một kênh.
-- Biên nhận hoặc callback của kênh.
-- Xác nhận trách nhiệm của con người.
+- Source event or record.
+- Logical notification for a recipient group and purpose.
+- Send attempt via a channel.
+- Channel receipt or callback.
+- Human responsibility acknowledgment.
 
-Gửi lại không tạo một sự kiện nguồn mới. Một sự kiện nguồn có thể tạo nhiều thông báo cho các đối tượng khác nhau nếu chính sách cho phép.
+Resending does not create a new source event. One source event can create multiple notifications for different audiences if policy permits.
 
-Định danh logic cần được xây dựng theo quy tắc không nhập nhằng, có xét nguồn, đối tượng nhận, mục đích và phiên bản cập nhật liên quan. Không chỉ nối vài chuỗi tự do rồi giả định không thể trùng.
+Logical identifiers should be constructed by unambiguous rules considering source, target audience, purpose, and relevant update version. Do not just concatenate arbitrary strings and assume collisions are impossible.
 
-## 6. Định tuyến đúng người và đúng phạm vi
+## 6. Routing to the right person and right scope
 
-### Nguồn người nhận phải được quản lý
+### Recipient sources must be managed
 
-Lịch trực, nhóm liên hệ hoặc danh bạ phải có chủ sở hữu và lịch sử thay đổi. Cần xử lý:
+On-call schedules, contact groups, or directories must have owners and change history. Handle:
 
-- Ca trực thay đổi trong lúc thông báo đang chờ.
-- Người nhận bị vô hiệu hóa hoặc không còn thuộc vai trò.
-- Địa chỉ chưa xác minh hoặc không còn sử dụng.
-- Nhóm nhận trống.
-- Vai trò chuyển cấp chưa cấu hình.
-- Kênh liên hệ thay đổi hoặc gặp lỗi.
+- Shift changes while notification is pending.
+- Recipient disabled or removed from role.
+- Address unverified or no longer active.
+- Empty recipient group.
+- Unconfigured escalation role.
+- Contact channel changed or failing.
 
-Theo ví dụ, người nhận phải được kiểm tra ở thời điểm phân giải và trước lần gửi thích hợp để không dùng một bản liên hệ cũ vượt chính sách.
+Per the example, recipients must be checked at resolution time and prior to appropriate send attempts to avoid using stale contacts outside policy.
 
-Hồ sơ gửi cần lưu phiên bản quyết định định tuyến. Không chỉ lưu tên nhóm rồi để lịch trực sau này thay đổi khiến người điều tra không biết ai đã được chọn.
+Send records need to store the versioned routing decision. Do not store only a group name so later schedule edits keep investigators from knowing who was selected.
 
-### Phân quyền nội dung và đường xem chi tiết
+### Content authorization and detail viewing paths
 
-Người được phép biết có cảnh báo chưa chắc được phép đọc mọi hồ sơ hoặc tenant trong cảnh báo.
+Someone permitted to know an alert exists may not be permitted to read every record or tenant inside the alert.
 
-Có thể chỉ gửi mã, mức độ và hướng dẫn vào hệ thống để xem chi tiết theo quyền. Đường dẫn không được trở thành phương tiện truy cập dữ liệu chỉ vì ai đó có URL.
+Sending only ID, severity, and instructions to enter the system to view details per permissions may suffice. Links must not become a data access mechanism merely because someone possesses the URL.
 
-Khi một người thuộc nhiều nhóm hoặc tenant, cần kiểm tra nội dung và quyền tại từng phạm vi, không mặc định một thông báo nội bộ được phép chứa toàn bộ thông tin.
+When someone belongs to multiple groups or tenants, check content and permissions per scope rather than assuming an internal notification may carry all information.
 
-### Phân biệt người yêu cầu với người nhận
+### Distinguishing requester from recipient
 
-Trong luồng khôi phục tài khoản, địa chỉ được gửi phải đến từ kênh đã xác minh theo chính sách. Không lấy một tham số người nhận tùy ý trong request để quyết định nơi gửi phương tiện khôi phục.
+In account recovery flows, the destination address must come from verified channels per policy. Do not take an arbitrary recipient parameter in the request to decide where recovery tokens go.
 
-Với thay đổi thông tin liên hệ, cần quyết định riêng có thông báo tới kênh cũ, kênh mới hoặc cả hai không, ở giai đoạn nào và sau bước xác minh nào. Không tự áp dụng cách định tuyến cảnh báo trực cho luồng này.
+For contact-info changes, decide separately whether to notify the old channel, new channel, or both, at which stage, and after which verification step. Do not blindly apply on-call alert routing to this flow.
 
-## 7. Trạng thái và bằng chứng giao nhận
+## 7. Delivery states and evidence
 
-Trạng thái nên mô tả điều đã biết, không làm kết quả mạnh hơn bằng chứng.
+States should describe what is known without making outcomes stronger than the evidence.
 
-| Trạng thái hoặc quan sát | Cần hiểu như thế nào |
+| State or observation | How to interpret |
 | --- | --- |
-| CREATED | Có thông báo logic và nguồn liên kết |
-| QUEUED | Có công việc gửi bền vững theo thiết kế |
-| ATTEMPTING | Một lần thử đang diễn ra |
-| PROVIDER_ACCEPTED | Bên cung cấp nhận yêu cầu, chưa đủ chứng minh tới người nhận |
-| AVAILABLE_AT_DESTINATION | Có bằng chứng đạt định nghĩa sẵn sàng của đích |
-| FAILED | Có kết quả thất bại theo hợp đồng |
-| UNKNOWN | Chưa đủ bằng chứng biết kết quả cuối |
-| EXPIRED | Đã hết hiệu lực theo chính sách, không tiếp tục hành động như thông báo còn mới |
+| CREATED | Logical notification and linked source exist |
+| QUEUED | Durable send job exists per design |
+| ATTEMPTING | A send attempt is underway |
+| PROVIDER_ACCEPTED | Provider accepted request, insufficient to prove arrival at recipient |
+| AVAILABLE_AT_DESTINATION | Evidence exists meeting destination availability definition |
+| FAILED | Failure outcome exists per contract |
+| UNKNOWN | Insufficient evidence to know final outcome |
+| EXPIRED | Expired per policy, do not keep acting as if notification is fresh |
 
-Trạng thái xác nhận trách nhiệm cần được theo dõi riêng, như chưa xác nhận hoặc đã xác nhận. Incident đã đóng cũng là trạng thái khác.
+Responsibility acknowledgment status must be tracked separately, such as unacknowledged or acknowledged. Incident closed is also a distinct state.
 
-Một người có thể xác nhận từ giao diện sau khi biết cảnh báo qua kênh khác, trong khi callback của kênh chính bị mất. Xác nhận hợp lệ không tự tạo bằng chứng rằng kênh chính đã giao đúng hạn.
+Someone may acknowledge from the UI after learning about the alert via another channel while primary channel callbacks are lost. Valid acknowledgment does not fabricate evidence that the primary channel delivered on time.
 
-### Callback cũng cần được xác minh
+### Callbacks also need verification
 
-Kết quả từ nhà cung cấp phải được kiểm tra theo hợp đồng tích hợp:
+Provider outcomes must be verified per the integration contract:
 
-- Nguồn và tính toàn vẹn.
-- Liên kết đúng thông báo, lần thử và người nhận.
-- Loại kết quả và thời điểm.
-- Cách xử lý gửi lặp hoặc đến sai thứ tự.
-- Điều kiện chống dùng lại hoặc giả mạo theo đặc tả.
+- Origin and integrity.
+- Exact correlation to notification, attempt, and recipient.
+- Outcome type and timestamp.
+- Handling duplicates or out-of-order arrivals.
+- Anti-replay or anti-spoofing conditions per spec.
 
-Callback giao nhận không được coi là hành động xác nhận của người trực. Một tín hiệu mở email hoặc xem trước nội dung cũng không thay thế việc nhận trách nhiệm.
+Delivery callbacks must not be treated as responder acknowledgment actions. An email open signal or link preview also does not replace accepting responsibility.
 
-Nếu callback đến muộn, hệ thống không nên hồi quy từ “đã sẵn sàng tại đích” về “đang chờ” chỉ vì thứ tự nhận khác thứ tự thực tế. Quy tắc cập nhật phải được xác định và kiểm thử.
+If a callback arrives late, the system should not regress from "available at destination" back to "pending" merely because receipt order differed from actual order. Update rules must be defined and tested.
 
-## 8. Xác nhận trách nhiệm và chuyển cấp
+## 8. Responsibility acknowledgment and escalation
 
-### Xác nhận cần có chủ thể và ý định rõ
+### Acknowledgment requires clear principal and intent
 
-Một xác nhận hợp lệ phải gắn với:
+A valid acknowledgment must bind to:
 
-- Đúng cảnh báo hoặc phạm vi công việc.
-- Danh tính đã được xác thực.
-- Quyền nhận trách nhiệm trong phạm vi liên quan.
-- Thời điểm và trạng thái được lưu bền vững.
-- Quy tắc xử lý khi nhiều người cùng xác nhận.
+- Exact alert or work scope.
+- Authenticated identity.
+- Authority to accept responsibility in the relevant scope.
+- Durably stored timestamp and state.
+- Concurrency rules when multiple responders acknowledge together.
 
-Một người đoán được alertId không được phép xác nhận thay vai trò trực. Mở một đường dẫn xem chi tiết cũng không nên tự nhận trách nhiệm.
+Someone guessing an alertId must not be able to acknowledge on behalf of the on-call role. Opening a detail link should also not automatically accept responsibility.
 
-Các thao tác xem trước liên kết hoặc tải nội dung tự động của công cụ bảo vệ email không được làm hệ thống ghi nhận một người đã xác nhận. Thao tác thay đổi trạng thái cần được thiết kế và bảo vệ theo cơ chế xác thực, phân quyền và toàn vẹn request phù hợp.
+Automated link previews or content prefetches by email security tools must not make the system record a human acknowledgment. State-changing actions must be designed and protected with appropriate authentication, authorization, and request integrity mechanisms.
 
-### Deadline không được tự trôi theo từng lần thử gửi
+### Deadlines must not drift per send attempt
 
-Với NOTIF-ACK-04, mốc chuyển cấp là t0 cộng 300 giây. Việc thử lại, đổi nhà cung cấp hoặc chậm giao không bắt đầu lại đồng hồ.
+Under NOTIF-ACK-04, the escalation milestone is t0 plus 300 seconds. Retries, provider switches, or delivery delays do not restart the clock.
 
-Nếu chỉ khởi động bộ đếm xác nhận sau khi nhà cung cấp báo giao mà không có giới hạn tổng, một thông báo bị kẹt có thể không bao giờ chuyển cấp.
+If the acknowledgment timer starts only after the provider reports delivery without a total bound, a stuck notification could never escalate.
 
-Tại deadline, bộ điều phối cần đánh giá xác nhận hợp lệ theo nguồn trạng thái có thẩm quyền. Không dùng việc một callback giao nhận đã đến để thay thế điều kiện đó.
+At the deadline, the coordinator must evaluate valid acknowledgments against the authoritative state source. Do not let an arrived delivery callback substitute for that condition.
 
-### Xử lý đồng thời và xác nhận muộn
+### Concurrency and late acknowledgments
 
-Nếu xác nhận và tác vụ chuyển cấp cạnh tranh, cần quy tắc thứ tự hoặc tính nhất quán rõ. Chỉ nhìn hai timestamp giống nhau có thể chưa xác định được thao tác nào đã commit trước.
+If acknowledgment and escalation tasks race, clear ordering or consistency rules are needed. Looking at two identical timestamps alone may not reveal which operation committed first.
 
-Đối với ví dụ:
+For the example:
 
-- Xác nhận hợp lệ đã commit trước khi quyết định tới hạn được thực hiện thì không tạo chuyển cấp vì thiếu xác nhận.
-- Khi chuyển cấp đã được xác lập hợp lệ, xác nhận muộn không xóa dấu vết quá hạn.
-- Lần chuyển cấp ban đầu vẫn được thực hiện theo yêu cầu; nội dung phản ánh trạng thái mới nhất để không báo sai rằng chưa ai nhận.
-- Những lần nhắc tiếp theo, nếu có, phải tuân theo chính sách dừng hoặc cập nhật đã xác nhận.
-- Gửi lặp cùng một xác nhận không tạo nhiều người nhận trách nhiệm ngoài chính sách.
+- Valid acknowledgment committed before the deadline decision executes prevents creating a missing-acknowledgment escalation.
+- Once escalation is validly established, a late acknowledgment does not erase the overdue record.
+- Initial escalation still executes per requirement; content reflects latest state so it does not falsely state nobody accepted.
+- Subsequent reminders, if any, must follow confirmed stop or update policies.
+- Resending the same acknowledgment does not create multiple accountable owners outside policy.
 
-Cần ghi được thứ tự quyết định và lý do. Không dùng việc hủy một tác vụ đang chờ để làm biến mất bằng chứng đã bỏ lỡ hạn.
+Decision order and rationale must be recorded. Never cancel a pending task to make missed-deadline evidence vanish.
 
-### Chuyển cấp cho ai?
+### Escalate to whom?
 
-Vai trò chuyển cấp phải có cấu hình và người chịu trách nhiệm, chẳng hạn đầu mối điều phối incident trong ví dụ. Không chỉ gửi lại cho cùng một nhóm đang không có người mà gọi là đã chuyển cấp.
+The escalation role must have a configuration and accountable people, such as the incident coordination lead in the example. Do not merely resend to the same unstaffed group and call it escalated.
 
-Cần kiểm tra nhóm chuyển cấp trống, liên hệ sai, ca trực đổi và quyền xem cảnh báo. Nếu không phân giải được, phải giữ trạng thái lỗi và kích hoạt đường giám sát phù hợp.
+Check empty escalation groups, bad contacts, shift changes, and alert view permissions. If unresolvable, preserve error state and trigger the appropriate monitoring path.
 
-## 9. Gửi lại, chống trùng và kênh phụ
+## 9. Retries, deduplication, and secondary channels
 
-### Gửi lại do lỗi giao khác nhắc vì chưa xác nhận
+### Retries for delivery failure differ from reminders for missing acknowledgment
 
-Hai tình huống có nguyên nhân khác nhau:
+Two scenarios have different causes:
 
-| Tình huống | Cách xử lý cần đặc tả |
+| Scenario | Handling to specify |
 | --- | --- |
-| Gọi kênh lỗi hoặc timeout | Thử lại giao nhận theo lịch và deadline |
-| Nhà cung cấp đã nhận nhưng chưa có kết quả cuối | Theo dõi trạng thái, xử lý chưa biết và đối chiếu theo hợp đồng |
-| Thông báo đã sẵn sàng nhưng chưa ai xác nhận | Nhắc hoặc chuyển cấp theo chính sách trách nhiệm |
-| Có cập nhật nội dung quan trọng | Tạo phiên bản cập nhật và quy tắc cần xác nhận lại nếu có |
+| Channel call errors or times out | Retry delivery per schedule and overall deadline |
+| Provider accepted yet no final result | Monitor status, handle unknown, and reconcile per contract |
+| Notification available yet unacknowledged | Remind or escalate per accountability policy |
+| Material content update occurs | Create update version and re-acknowledgment rules if any |
 
-Không gửi lại mọi vài giây chỉ vì người trực chưa bấm xác nhận. Cũng không ngừng theo dõi chỉ vì nhà cung cấp đã nhận request.
+Do not resend every few seconds solely because on-call has not clicked acknowledge. Nor stop tracking merely because the provider accepted the request.
 
-### Timeout không đồng nghĩa không có tác động
+### Timeout does not mean no side effect
 
-Một lần gửi có thể đã được đích nhận xử lý nhưng phản hồi bị mất. Thử lại bằng một thông báo logic mới có thể tạo nhiều bản giống nhau.
+A send attempt may have been processed by the destination while the response was lost. Retrying with a new logical notification can create duplicate copies.
 
-Theo yêu cầu ví dụ:
+Per example requirements:
 
-- Giữ notificationId cho những lần gửi lại cùng mục đích.
-- Mỗi lần thử có attemptId riêng.
-- Trạng thái và bằng chứng được liên kết về cùng thông báo logic.
-- Kênh hoặc đích có khả năng hỗ trợ chống trùng phải dùng đúng hợp đồng đó.
-- Với hộp thư nội bộ của ví dụ, gửi lại không tạo nhiều mục logic giống nhau.
+- Preserve notificationId across resends for the same purpose.
+- Each attempt has a distinct attemptId.
+- States and evidence link back to the same logical notification.
+- Channels or destinations supporting deduplication must use that exact contract.
+- For the example's internal inbox, retries do not create duplicate logical items.
 
-Không mặc định có thể bảo đảm đúng một bản email hoặc tin nhắn ở mọi nhà cung cấp chỉ bằng cách gán ID trong ứng dụng. Phải xác định phạm vi bảo đảm và khả năng của đích.
+Do not assume exact-once email or SMS can be guaranteed across every provider merely by assigning an ID in the app. Define guarantee boundaries and destination capabilities.
 
-### Lịch thử phải có giới hạn tổng
+### Retry schedules must have an overall bound
 
-Lịch 3 lần của ví dụ chỉ áp dụng khi còn cần thử giao và còn nằm trong chính sách. Mỗi lần cần timeout, nguyên nhân tiếp tục hoặc dừng và bằng chứng.
+The example's 3-attempt schedule applies only while delivery is still needed and within policy. Each attempt needs timeout, continue/stop reason, and evidence.
 
-Không để thử lại vô hạn chiếm hàng đợi hoặc làm thời hạn chuyển cấp bị lùi. Các phiên bản chính sách khác có thể dùng backoff và jitter, nhưng phải kiểm chứng được giới hạn thời gian và tải.
+Do not let infinite retries starve queues or push back escalation deadlines. Other policy versions may use backoff and jitter, yet time and load bounds must be verifiable.
 
-### Kênh phụ cần độc lập ở phần nào?
+### Where must secondary channels be independent?
 
-Hai kênh có tên khác nhau vẫn có thể phụ thuộc cùng một nhà cung cấp, danh bạ hoặc vùng hạ tầng. Cần phân tích lỗi nào kênh phụ thực sự khắc phục.
+Two differently named channels can still share the same provider, contact directory, or infrastructure zone. Analyze which failures the secondary channel actually mitigates.
 
-Khi mọi đường đều lỗi, kết quả đúng là chưa giao, thất bại hoặc chưa biết theo bằng chứng, cùng hành động giám sát. Không đổi thành thành công chỉ vì đã thử đủ số lần.
+When all paths fail, accurate outcomes are undelivered, failed, or unknown per evidence, paired with monitoring actions. Never flip to success merely because retry limits completed.
 
-Khi cả kênh chính và phụ cùng có tác động, báo cáo cần giữ trạng thái từng kênh và trạng thái thông báo logic. Một kênh phụ thành công không làm lần giao kênh chính trước đó trở thành đạt SLA.
+When both primary and secondary channels run, reports must keep per-channel status and logical notification status. A secondary channel succeeding does not make the earlier primary channel delivery meet SLA.
 
-## 10. Nội dung, bảo mật và hành động từ thông báo
+## 10. Content, security, and actions from notifications
 
-### Gửi thông tin đủ cho mục đích
+### Send sufficient information for the purpose
 
-Với cảnh báo mức cao chưa được xác minh, nội dung có thể gồm:
+For an unverified high-severity alert, content may include:
 
-- Mã và mức độ cảnh báo.
-- Trạng thái “cần xác minh”.
-- Thời điểm liên quan và phạm vi người nhận được phép biết.
-- Hướng dẫn xem chi tiết trong hệ thống.
-- Hành động tiếp nhận và hạn cần chú ý.
-- Vai trò hỗ trợ hoặc chuyển cấp phù hợp.
+- Alert ID and severity.
+- "Verification needed" status.
+- Relevant timestamp and scope recipients are permitted to know.
+- Instructions to inspect details in-system.
+- Intake action and attention deadline.
+- Relevant support or escalation role.
 
-Không dùng một mẫu khẳng định “đã bị xâm nhập” khi nguồn chỉ thể hiện vượt ngưỡng phát hiện.
+Do not use a template claiming "compromised" when the source shows only a detection threshold crossed.
 
-Dữ liệu cần được kiểm soát ở cả tiêu đề, phần xem trước, push notification, nội dung và tệp đính kèm. Một phần nội dung bị che trong trang chi tiết không khắc phục việc tiêu đề đã làm lộ thông tin.
+Data must be controlled across subjects, previews, push notifications, bodies, and attachments. Redacting part of the detail page does not fix a subject line leaking info.
 
-### Profile nội dung theo kênh và người nhận
+### Content profiles by channel and recipient
 
-Kênh có thể hiển thị trên màn hình khóa hoặc được chuyển tiếp. Cần xác nhận trường nào được phép xuất hiện ở đó, thay vì mặc định mọi thông tin nội bộ đều được gửi.
+Channels may display on lock screens or be forwarded. Confirm which fields may appear there instead of defaulting to sending all internal info.
 
-Dữ liệu từ sự kiện cần được xử lý theo template có kiểm soát. Nội dung người dùng cung cấp không được tự tạo thêm người nhận, header, markup có tác động hoặc liên kết tới một đích do họ chọn.
+Event data must pass through controlled templates. User-supplied content must not inject extra recipients, headers, active markup, or links to attacker-chosen destinations.
 
-Địa chỉ nền của liên kết và quy tắc điều hướng phải đến từ cấu hình đáng tin cậy. Khi vào hệ thống, máy chủ vẫn phải xác thực và phân quyền; đường dẫn thông báo không thay thế quyền truy cập.
+Base link URLs and navigation rules must come from trusted configurations. Upon entering the system, the server must still authenticate and authorize; notification links do not replace access permissions.
 
-### Phân biệt thông báo thông tin với thông điệp xác minh
+### Distinguishing informational notifications from verification messages
 
-NOTIF-DATA-06 cấm bí mật trong thông báo cảnh báo của ví dụ. Điều đó không có nghĩa một luồng xác minh được thiết kế hợp lệ không bao giờ được gửi OTP hoặc token khôi phục.
+NOTIF-DATA-06 forbids secrets in the example's alert notifications. That does not mean a properly designed verification flow may never send OTPs or recovery tokens.
 
-Thông điệp xác minh cần profile riêng, với mục đích, người nhận, kênh, hiệu lực và cách sử dụng được xác nhận. Token phục vụ một thao tác phải được giới hạn đúng mục đích và không bị ghi vào log hoặc thông báo incident kèm theo.
+Verification messages need dedicated profiles with confirmed purpose, recipient, channel, lifetime, and usage method. Single-action tokens must be strictly scoped to their purpose and excluded from accompanying logs or incident notifications.
 
-Không đặt token phiên hoặc mật khẩu vào nội dung để “giúp người nhận xử lý nhanh”. Một đường dẫn hành động cũng cần quy tắc sử dụng, hết hạn và bảo vệ phù hợp, không chỉ cần khó đoán.
+Do not put session tokens or passwords into content to "help recipients act quickly." Action links also need appropriate usage rules, expiration, and protection, not merely unpredictability.
 
-### Không gửi sai do thay đổi tài khoản
+### Do not send wrong messages on account changes
 
-Khi thay mật khẩu, phương thức MFA hoặc liên hệ, cần kiểm tra thông báo chỉ phản ánh giao dịch đã hoàn tất. Với kênh nhận đang được thay đổi, cần chính sách xác minh và thông báo riêng.
+When changing passwords, MFA factors, or contacts, verify notifications reflect only committed transactions. For channels currently being changed, dedicated verification and notification policies are needed.
 
-Thông báo có thể giúp người dùng phát hiện hoạt động không mong muốn, nhưng không thay thế xác thực, phê duyệt hoặc thu hồi quyền của luồng thay đổi.
+Notifications can help users detect unwanted activity, yet do not replace authentication, approval, or permission revocation in the change flow.
 
-## 11. Chống lạm dụng và tránh quá tải người nhận
+## 11. Anti-abuse and preventing recipient overload
 
-Thông báo có thể trở thành nguồn gây nhiễu hoặc công cụ lạm dụng nếu người khác kích hoạt được quá nhiều công việc gửi.
+Notifications can become noise or an abuse tool if others can trigger excessive send jobs.
 
-Cần xét:
+Consider:
 
-- Yêu cầu khôi phục lặp lại.
-- Sự kiện trùng hoặc sự cố tạo nhiều cảnh báo giống nhau.
-- Một tenant chiếm tài nguyên gửi của các tenant khác.
-- Request cố tình nhắm tới người nhận ngoài phạm vi.
-- Dữ liệu nguồn tạo nội dung gây hiểu nhầm hoặc giống thông điệp có thẩm quyền.
-- Lỗi nhà cung cấp gây vòng lặp thử lại.
+- Repeated recovery requests.
+- Duplicate events or incidents spawning many identical alerts.
+- One tenant starving send resources of other tenants.
+- Requests deliberately targeting out-of-scope recipients.
+- Source data crafting misleading or authoritative-looking content.
+- Provider errors causing retry storms.
 
-Các kiểm soát có thể gồm quota, gom nhóm, giới hạn theo nguồn và ưu tiên. Tuy nhiên, mỗi biện pháp phải giữ rõ yêu cầu nào còn được bảo đảm.
+Controls may include quotas, grouping, source rate limits, and prioritization. However, every measure must keep clear which requirements remain guaranteed.
 
-Ví dụ, không âm thầm bỏ cảnh báo mức cao khi đạt quota chung mà vẫn báo mọi thông báo đã được xử lý. Cần có trạng thái, chính sách ưu tiên, số lượng bị giữ hoặc bỏ và hành động vận hành phù hợp.
+For example, do not silently drop high-severity alerts when a shared quota hits while reporting all notifications handled. Explicit states, priority policies, counts of held/dropped items, and operational actions are required.
 
-Gom nhiều cập nhật có thể giảm nhiễu, nhưng không được che mất thay đổi mức độ, tenant mới hoặc công việc chưa có người nhận.
+Grouping updates reduces noise, yet must not hide severity changes, new tenants, or unacknowledged jobs.
 
-Thông báo bị hạn chế vì chống lạm dụng cũng cần phân biệt với lỗi gửi. Hai nguyên nhân có trách nhiệm và cách xử lý khác nhau.
+Notifications throttled for anti-abuse must also be distinguished from delivery failures. Both causes have different owners and handling.
 
-## 12. Test case cho yêu cầu thông báo
+## 12. Test cases for notification requirements
 
-### 12.1. Luồng bình thường
+### 12.1. Normal flow
 
-**Mã:** TC-NOTIF-NORMAL-001.  
-**Yêu cầu:** NOTIF-TRIGGER-01@1 đến NOTIF-AUDIT-07@1 theo phần áp dụng.
+**ID:** TC-NOTIF-NORMAL-001.  
+**Requirements:** NOTIF-TRIGGER-01@1 through NOTIF-AUDIT-07@1 as applicable.
 
-**Điều kiện đầu:**
+**Preconditions:**
 
-- Có vai trò trực hợp lệ và hộp thư thử.
-- Người nhận được phép biết cảnh báo.
-- Pipeline, lịch trực và nguồn thời gian hoạt động.
-- Không có công việc cũ cùng định danh làm nhiễu.
+- Valid on-call role and test inbox exist.
+- Recipient is permitted to know about the alert.
+- Pipeline, on-call schedule, and time source operate.
+- No stale jobs with the same identifier pollute results.
 
-**Các bước:**
+**Steps:**
 
-1. Tạo và lưu bền vững một cảnh báo mức cao.
-2. Thu t0, alertId và phiên bản chính sách.
-3. Quan sát công việc thông báo và quyết định định tuyến.
-4. Theo dõi lần gửi cùng kết quả.
-5. Kiểm tra thông báo sẵn sàng trong hộp thư đích.
-6. Đăng nhập bằng người trực hợp lệ và xác nhận trước deadline.
-7. Quan sát tới sau hạn chuyển cấp.
-8. Đối chiếu nhật ký, nội dung và số thông báo logic.
+1. Create and durably store a high-severity alert.
+2. Capture t0, alertId, and policy version.
+3. Observe notification job and routing decision.
+4. Track send attempt and outcome.
+5. Verify notification availability in destination inbox.
+6. Log in as valid on-call responder and acknowledge before deadline.
+7. Observe past escalation deadline.
+8. Reconcile logs, content, and logical notification count.
 
-**Kết quả kỳ vọng:**
+**Expected results:**
 
-- Thông báo gắn đúng nguồn và được định tuyến đúng phạm vi.
-- Đạt mốc sẵn sàng trong tối đa 120 giây.
-- Nội dung đúng tình trạng và không chứa dữ liệu bị cấm.
-- Xác nhận được lưu với đúng chủ thể và thời điểm.
-- Không chuyển cấp vì thiếu xác nhận khi đã có xác nhận đúng hạn.
-- Gửi lại hoặc callback lặp không tạo thêm thông báo logic hoặc trách nhiệm giả.
+- Notification ties to exact source and routes within scope.
+- Meets availability milestone within at most 120 seconds.
+- Content reflects accurate status and contains no forbidden data.
+- Acknowledgment stored with accurate principal and timestamp.
+- No missing-acknowledgment escalation occurs when acknowledged on time.
+- Resends or duplicate callbacks create no extra logical notifications or fake ownership.
 
-Một timeline minh họa có thể là: t0 ở giây 0, bắt đầu gửi ở giây 8, bên cung cấp nhận ở giây 10, thông báo sẵn sàng ở giây 50 và người trực xác nhận ở giây 180. Mỗi mốc cần bằng chứng riêng; chúng không phải một timestamp duy nhất.
+An illustrative timeline: t0 at second 0, send starts at second 8, provider accepts at second 10, notification available at second 50, and responder acknowledges at second 180. Each milestone needs separate evidence; they are not one single timestamp.
 
-### 12.2. Kênh chính lỗi và không có xác nhận
+### 12.2. Primary channel failure and no acknowledgment
 
-**Mã:** TC-NOTIF-ESCALATE-002.
+**ID:** TC-NOTIF-ESCALATE-002.
 
-1. Tạo cảnh báo và ghi t0.
-2. Làm kênh chính trả lỗi đã được xác định trong hợp đồng thử.
-3. Ghi mốc lỗi và quan sát lần thử kênh phụ.
-4. Không tạo xác nhận của người trực.
-5. Để hệ thống đi qua mốc t0 cộng 300 giây.
-6. Quan sát quyết định và lần gửi chuyển cấp.
-7. Sau đó tạo xác nhận muộn và kiểm tra lịch sử.
+1. Create alert and record t0.
+2. Cause primary channel to return errors defined in test contract.
+3. Record failure milestone and observe secondary channel attempt.
+4. Do not create responder acknowledgment.
+5. Let system pass t0 plus 300 seconds.
+6. Observe escalation decision and send attempt.
+7. Afterward create late acknowledgment and inspect history.
 
-**Kết quả kỳ vọng:**
+**Expected results:**
 
-- Kênh phụ được bắt đầu trong giới hạn 30 giây từ mốc lỗi xác định.
-- Không có xác nhận giả từ kết quả nhà cung cấp.
-- Công việc chuyển cấp được tạo khi đủ điều kiện.
-- Lần gửi chuyển cấp bắt đầu không muộn hơn t0 cộng 330 giây.
-- Xác nhận muộn không xóa bằng chứng quá hạn.
-- Nội dung chuyển cấp phản ánh trạng thái cập nhật.
+- Secondary channel starts within 30-second limit from determined failure milestone.
+- No fake acknowledgment arises from provider responses.
+- Escalation job created when conditions met.
+- Escalation send attempt starts no later than t0 plus 330 seconds.
+- Late acknowledgment does not erase overdue evidence.
+- Escalation content reflects updated state.
 
-Việc cố tình không xác nhận trong test dùng để kiểm tra nhánh chuyển cấp. Kết quả nhánh kỹ thuật hoạt động đúng phải được tách khỏi chỉ số tiếp nhận đúng hạn của con người.
+Deliberately withholding acknowledgment in tests exercises the escalation branch. Technical branch correctness must be separated from human on-time intake metrics.
 
-### 12.3. Các tình huống cần bổ sung
+### 12.3. Scenarios to include additionally
 
-| Tình huống | Oracle cần kiểm tra |
+| Scenario | Oracle to verify |
 | --- | --- |
-| Giao dịch nguồn rollback | Không gửi thông báo khẳng định giao dịch đã hoàn tất |
-| Crash sau commit nguồn | Công việc thông báo không bị mất theo mô hình lỗi |
-| Timeout nhưng đích đã nhận | Thử lại giữ định danh, không tạo mục logic trùng tại đích hỗ trợ |
-| Callback giả hoặc sai attemptId | Không thay trạng thái như kết quả hợp lệ |
-| Callback đúng nhưng gửi lặp, sai thứ tự | Không tạo kết quả giả hoặc hồi quy trạng thái |
-| Callback giao nhận thành công | Không tự xác nhận trách nhiệm |
-| Người không đủ quyền biết alertId | Không đọc nội dung hoặc xác nhận ngoài quyền |
-| Link được xem trước tự động | Không phát sinh xác nhận có chủ ý |
-| Người nhận đổi ca hoặc bị vô hiệu hóa | Định tuyến theo phiên bản và quy tắc hiện hành |
-| Nhóm trực trống | Không báo đã giao; có xử lý lỗi và chuyển cấp phù hợp |
-| Dữ liệu nguồn cố ghi đè người nhận | Không gửi ngoài danh mục được phép |
-| Đồng thời xác nhận và chuyển cấp | Kết quả theo quy tắc commit, giữ được dấu vết |
-| Mọi kênh không khả dụng | Giữ đúng trạng thái, deadline và giám sát |
-| Nội dung hoặc template mới | Không lộ dữ liệu, không đổi ý nghĩa xác nhận ngoài chính sách |
+| Source transaction rolls back | No notification confirming transaction completion sent |
+| Crash after source commit | Notification job not lost per failure model |
+| Timeout yet destination received | Retry preserves ID, creates no duplicate logical item at supporting destination |
+| Spoofed callback or wrong attemptId | Does not change state like valid outcomes |
+| Valid callback duplicated or out of order | Creates no fake outcomes or state regression |
+| Successful delivery callback | Does not auto-acknowledge responsibility |
+| Unauthorized person knows alertId | Cannot read content or acknowledge outside permissions |
+| Automated link preview | Generates no intentional acknowledgment |
+| Recipient changes shift or is disabled | Routes per versioned schedule and current rules |
+| Empty on-call group | Does not report delivered; error handling and appropriate escalation occur |
+| Source data tries overwriting recipient | Does not send outside permitted directory |
+| Simultaneous acknowledgment and escalation | Outcome follows commit rules, trail preserved |
+| All channels unavailable | Retains accurate state, deadlines, and monitoring |
+| New content or template | No data leaks, no out-of-policy change in acknowledgment meaning |
 
-Các bài thử phải dùng fixture và đích thử. Một script gửi được request tới nhà cung cấp không tự chứng minh luồng người nhận, quyền và xác nhận đã được kiểm chứng đầy đủ.
+Tests must use fixtures and test destinations. A script sending a request to a provider does not prove recipient workflows, permissions, and acknowledgments are fully verified.
 
-## 13. Đo thời gian, chất lượng và bằng chứng
+## 13. Measuring time, quality, and evidence
 
-### Giữ các mốc riêng
+### Keeping milestones separate
 
-| Mốc | Ý nghĩa |
+| Milestone | Meaning |
 | --- | --- |
-| t0 | Nguồn được lưu bền vững theo trigger |
-| tq | Công việc gửi sẵn sàng |
-| ts | Một lần thử bắt đầu |
-| tp | Nhà cung cấp chấp nhận request |
-| td | Thông báo sẵn sàng tại đích theo định nghĩa kênh |
-| tack | Xác nhận hợp lệ được lưu |
-| te | Quyết định chuyển cấp được xác lập |
+| t0 | Source durably stored per trigger |
+| tq | Send job ready |
+| ts | A send attempt starts |
+| tp | Provider accepts request |
+| td | Notification available at destination per channel definition |
+| tack | Valid acknowledgment stored |
+| te | Escalation decision established |
 
-Trong ví dụ:
+In the example:
 
-- SLA giao nhận bình thường đo td − t0.
-- Hạn chuyển cấp vì thiếu xác nhận vẫn tính từ t0.
-- Thời gian gọi nhà cung cấp không thay thế độ trễ giao nhận.
-- Mỗi lần thử có ts riêng; không dùng lần thử cuối để che thời gian đã chờ.
+- Normal delivery SLA measures td − t0.
+- Escalation deadline for missing acknowledgment still counts from t0.
+- Provider call duration does not substitute for delivery latency.
+- Each attempt has its own ts; do not use the last attempt to hide prior wait time.
 
-Cần ghi rõ phép đo đang xét kênh nào hoặc thông báo logic nào. Không trộn thành công của kênh phụ vào tỷ lệ thành công kênh chính.
+State clearly which channel or logical notification is being measured. Do not mix secondary channel successes into primary channel success rates.
 
-### Khả năng đo và giới hạn
+### Measurability and limitations
 
-Một số kênh chỉ cung cấp bằng chứng chấp nhận hoặc trạng thái giao theo hợp đồng, không có bằng chứng người nhận đã đọc. Yêu cầu phải phù hợp với khả năng xác minh, hoặc bổ sung một cơ chế tiếp nhận khác.
+Some channels provide only acceptance or contract-defined delivery status without proof the recipient read it. Requirements must match verification capability or add another intake mechanism.
 
-Nếu callback không đến, có thể trạng thái chưa biết thay vì chắc chắn thất bại. Nếu có quan sát đáng tin cậy rằng thông báo không đạt đích đúng hạn, ghi kết quả vi phạm tương ứng.
+If callbacks never arrive, state may be unknown rather than definitely failed. When reliable observation shows the notification missed its destination deadline, record the corresponding violation.
 
-Đo thời gian nhiều hệ thống cần kiểm soát sai lệch đồng hồ và ý nghĩa timestamp. Không lấy thời gian do một payload không được xác minh tự khai làm căn cứ duy nhất.
+Multi-system timing needs clock skew control and clear timestamp semantics. Do not treat times self-declared by unverified payloads as sole proof.
 
-### Chỉ số có ích
+### Useful metrics
 
-Có thể theo dõi theo phạm vi và định nghĩa rõ:
+Track within clear scope and definitions:
 
-- Tỷ lệ đạt deadline giao nhận.
-- Độ trễ từ nguồn đến đích.
-- Tỷ lệ chưa biết hoặc thất bại theo từng kênh.
-- Số lần thử cho mỗi thông báo logic.
-- Tỷ lệ xác nhận đúng hạn.
-- Số công việc chuyển cấp và nguyên nhân.
-- Tình trạng nhóm trực trống, liên hệ lỗi hoặc nguồn cấu hình cũ.
-- Mức trùng hiển thị và lượng thông báo bị gom hoặc hạn chế.
+- Delivery deadline compliance rate.
+- Source-to-destination latency.
+- Unknown or failure rates per channel.
+- Attempts per logical notification.
+- On-time acknowledgment rate.
+- Escalation job counts and reasons.
+- Incidence of empty on-call groups, bad contacts, or stale config sources.
+- Display duplication rates and grouped or throttled notification counts.
 
-Không chỉ báo thời gian trung bình; cần nhìn các trường hợp vượt hạn và nhóm người nhận bị ảnh hưởng.
+Do not report only average durations; inspect deadline breaches and affected recipient groups.
 
-### Gói bằng chứng
+### Evidence packages
 
-Mỗi kết quả kiểm chứng nên gắn với yêu cầu, phiên bản nguồn, chính sách định tuyến, template, cấu hình kênh, người nhận thử và bản dựng.
+Each verification result should bind to requirements, source versions, routing policies, templates, channel configs, test recipients, and builds.
 
-Lưu các mã liên kết và trạng thái cần thiết; tránh lưu lại token hành động, địa chỉ đầy đủ hoặc nội dung nhạy cảm ngoài nhu cầu. Bằng chứng về xác nhận phải có danh tính và thẩm quyền, không chỉ một cờ boolean.
+Retain correlation IDs and required states; avoid storing action tokens, full addresses, or sensitive content unnecessarily. Evidence of acknowledgment must contain identity and authority, not merely a boolean flag.
 
-## 14. Duy trì yêu cầu trong vòng đời phát triển
+## 14. Maintaining requirements across the development lifecycle
 
-Thông báo dễ bị ảnh hưởng bởi thay đổi tưởng như nhỏ:
+Notifications are easily disrupted by seemingly minor changes:
 
-- Đổi sự kiện trigger hoặc thời điểm commit.
-- Đổi nhà cung cấp và cách hiểu callback.
-- Đổi template, ngôn ngữ hoặc phần xem trước.
-- Đổi danh bạ, lịch trực, múi giờ hiển thị hoặc vai trò chuyển cấp.
-- Đổi quyền truy cập đường xem chi tiết.
-- Đổi quota, timeout, retry hoặc chính sách gom.
-- Phục hồi từ bản sao có cấu hình và danh sách người nhận cũ.
+- Changing trigger events or commit timing.
+- Changing providers and callback interpretation.
+- Changing templates, languages, or previews.
+- Changing directories, on-call schedules, display timezones, or escalation roles.
+- Changing detail-view access permissions.
+- Changing quotas, timeouts, retries, or grouping policies.
+- Restoring from backups with old configs and recipient lists.
 
-Các thay đổi này cần phân tích tác động và cập nhật test liên quan. Một template chỉ sửa câu chữ vẫn có thể làm thông điệp từ “cần xác minh” thành kết luận chắc chắn chưa có căn cứ.
+These changes need impact analysis and test updates. Even rewording a template can turn a message from "verification needed" into an unsubstantiated definitive claim.
 
-Lịch trực cần mốc hiệu lực rõ. Các giới hạn theo khoảng thời gian phải được tính nhất quán; đổi cách hiển thị giờ không được làm đồng hồ chuyển cấp bắt đầu lại.
+On-call schedules need clear effective timestamps. Interval-based limits must calculate consistently; changing time display settings must not restart escalation clocks.
 
-Nếu có giờ yên lặng hoặc chế độ bảo trì, phải xác định loại thông báo nào áp dụng và ai phê duyệt. Không để một thiết lập tiện ích vô tình làm im cảnh báo bảo mật quan trọng ngoài chính sách.
+If quiet hours or maintenance modes exist, define which notification types apply and who approves. Do not let a convenience setting accidentally silence critical security alerts out of policy.
 
-Sau phục hồi, cần kiểm tra không gửi hàng loạt thông báo cũ như sự kiện mới, không mất công việc chưa giao và không dùng lại liên hệ đã bị loại bỏ.
+Post-recovery, verify old notifications are not re-sent en masse as fresh events, undelivered jobs are not lost, and removed contacts are not reused.
 
-Hồ sơ lịch sử phải giữ phiên bản chính sách đã áp dụng tại thời điểm quyết định. Không đánh giá một lần gửi cũ chỉ bằng cấu hình hiện tại.
+Historical records must preserve the policy version applied at decision time. Do not evaluate an old send using current configurations alone.
 
-## 15. Những lỗi đặc tả thường gặp
+## 15. Common specification errors
 
-| Lỗi | Hệ quả | Cách cải thiện |
+| Error | Consequence | Improvement |
 | --- | --- | --- |
-| “Gửi ngay cho người phụ trách” | Không có oracle | Chốt trigger, vai trò, kênh, mốc và hành vi lỗi |
-| Nhà cung cấp nhận là coi đã giao | Kết luận mạnh hơn bằng chứng | Định nghĩa mức giao nhận của từng kênh |
-| Đã xem là coi đã nhận trách nhiệm | Tạo xác nhận giả | Có hành động xác nhận được xác thực và phân quyền |
-| Reset deadline sau mỗi lần thử | Có thể không bao giờ chuyển cấp | Giữ hạn tổng từ mốc nguồn đã chốt |
-| Đổi ID ở mỗi lần gửi lại | Tạo nhiều thông báo logic trùng | Tách notificationId và attemptId |
-| Retry vô hạn | Tăng tải, chi phí và nhiễu | Giới hạn, deadline, trạng thái lỗi và giám sát |
-| Kênh chính và phụ cùng lỗi nền | Fallback không có tác dụng | Phân tích phụ thuộc theo mô hình lỗi |
-| Lấy người nhận từ request | Có thể gửi sai hoặc làm lộ dữ liệu | Phân giải từ nguồn liên hệ đáng tin cậy |
-| Dùng đường dẫn như bằng chứng có quyền | Người ngoài đọc hoặc xác nhận được | Kiểm tra quyền tại máy chủ |
-| Gửi đầy đủ hồ sơ để người trực tiện xem | Phát tán dữ liệu nhạy cảm | Dùng nội dung tối thiểu và tham chiếu có quyền |
-| Chờ duyệt thông báo ngoài rồi chặn mọi luồng nội bộ | Trì hoãn tiếp nhận ngoài ý muốn | Tách mục đích, thẩm quyền và deadline |
-| Xóa lịch sử sau xác nhận muộn | Che khoảng trống tiếp nhận | Giữ thời điểm và quyết định quá hạn |
+| "Send immediately to owner" | No oracle | Fix trigger, role, channel, milestone, and failure behavior |
+| Provider acceptance treated as delivered | Conclusion exceeds evidence | Define delivery levels per channel |
+| Viewed treated as accepted responsibility | Creates fake acknowledgments | Require authenticated and authorized acknowledgment action |
+| Resetting deadline after each retry | May never escalate | Keep total bound from fixed source milestone |
+| Changing ID on every resend | Creates duplicate logical notifications | Separate notificationId and attemptId |
+| Infinite retries | Increases load, cost, and noise | Bounds, deadlines, failure states, and monitoring |
+| Primary and secondary share underlying failure | Fallback ineffective | Analyze dependencies per failure model |
+| Taking recipients from request | May send wrongly or leak data | Resolve from trusted contact sources |
+| Treating link as proof of permission | Outsiders can read or acknowledge | Check permissions server-side |
+| Sending full records for responder convenience | Spreads sensitive data | Use minimal content and permissioned references |
+| Waiting to approve external notice blocks internal flows | Unintended intake delays | Separate purposes, authorities, and deadlines |
+| Deleting history after late acknowledgment | Hides intake gaps | Keep overdue timestamps and decisions |
 
-## 16. Tiêu chí hoàn tất đặc tả notification requirement
+## 16. Completion criteria for notification requirement specification
 
-Một tập yêu cầu thông báo sẵn sàng để triển khai và kiểm chứng khi:
+A notification requirement set is ready to implement and verify when:
 
-- Trigger gắn với sự kiện hoặc trạng thái nguồn đúng nghĩa.
-- Người nhận, phạm vi quyền và nguồn liên hệ đã được xác định.
-- Mỗi kênh có định nghĩa giao nhận và bằng chứng phù hợp.
-- Các deadline có mốc bắt đầu, kết thúc và điều kiện đo rõ.
-- Retry, timeout, chống trùng, kênh phụ và chuyển cấp được đặc tả.
-- Xác nhận trách nhiệm tách khỏi giao nhận và trạng thái incident.
-- Nội dung được giới hạn theo loại thông báo, kênh và quyền.
-- Có cách xử lý nhóm nhận trống, mọi kênh lỗi và kết quả chưa biết.
-- Có test luồng hợp lệ, lỗi, đồng thời, quyền và khôi phục.
-- Chính sách, template, định tuyến và quyết định được truy vết theo phiên bản.
-- Kết quả báo cáo không vượt khả năng quan sát.
+- Triggers tie to semantically accurate source events or states.
+- Recipients, permission scope, and contact sources are defined.
+- Each channel has suitable delivery definitions and evidence.
+- Deadlines have clear start milestones, end milestones, and measurement conditions.
+- Retries, timeouts, deduplication, secondary channels, and escalation are specified.
+- Responsibility acknowledgment is separated from delivery and incident status.
+- Content is constrained by notification type, channel, and permissions.
+- Handling exists for empty groups, all-channel failures, and unknown outcomes.
+- Tests cover valid, failure, concurrency, permission, and recovery flows.
+- Policies, templates, routing, and decisions are version-traceable.
+- Reported outcomes do not exceed observation capability.
 
-Yêu cầu thông báo tốt nối được một tín hiệu bảo mật với đúng người và trách nhiệm cụ thể. Giá trị của nó nằm ở việc chứng minh được thông tin đã đi tới đâu, trong bao lâu, ai đã nhận công việc và hệ thống làm gì khi chuỗi đó chưa hoàn tất.
+Good notification requirements connect a security signal to the right person and concrete accountability. Their value lies in proving how far information traveled, how long it took, who accepted the work, and what the system does when that chain is incomplete.

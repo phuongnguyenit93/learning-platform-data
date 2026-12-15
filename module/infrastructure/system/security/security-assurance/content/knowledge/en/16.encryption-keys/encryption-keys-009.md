@@ -1,347 +1,347 @@
-# Algorithm baseline: chuẩn lựa chọn thuật toán mật mã có thể kiểm chứng
+# Algorithm Baseline: Verifiable Cryptographic Algorithm Selection Standards
 
-## 1. Algorithm baseline là gì?
+## 1. What Is an Algorithm Baseline?
 
-**Algorithm baseline (chuẩn nền thuật toán mật mã)** là tập quy tắc được tổ chức phê duyệt, mô tả **thuật toán, giao thức, tham số, độ dài khóa, cách sử dụng và trạng thái vòng đời** được phép dùng cho từng mục đích bảo vệ thông tin. Baseline giúp các nhóm phát triển và vận hành lựa chọn mật mã nhất quán, tránh thuật toán lỗi thời, cấu hình yếu, triển khai không an toàn hoặc tự ý dùng một primitive sai mục đích.
+An **algorithm baseline** is an organization-approved rule set specifying **algorithms, protocols, parameters, key lengths, usage rules, and lifecycle statuses** permitted for each information-protection purpose. A baseline enables development and operations teams to select cryptography consistently, avoiding obsolete algorithms, weak configurations, unsafe implementations, or misusing a primitive for the wrong purpose.
 
-Trong chương **Mã hóa và khóa** của module **SECURITY_SECURITY_ASSURANCE**, một baseline có giá trị phải trả lời được:
+In the **Encryption and Keys** chapter of the **SECURITY_SECURITY_ASSURANCE** module, a valuable baseline must answer:
 
-- Dữ liệu nào cần bảo vệ, khỏi mối đe dọa nào và trong bao lâu?
-- Dùng **mã hóa đối xứng, mã hóa khóa công khai, chữ ký, MAC, hash, KDF hay giao thức** nào cho mục đích đó?
-- Thuật toán được dùng với **mode, nonce/IV, tag, key size, curve, parameter, padding và protocol version** nào?
-- Ai phê duyệt baseline, ai triển khai, ai quản lý khóa và ai đánh giá bằng chứng?
-- Hệ thống có kiểm tra cấu hình thực tế, ngăn downgrade và phát hiện việc dùng thuật toán ngoài danh sách không?
-- Khi thuật toán hoặc khóa yếu đi, có lộ khóa hay chuẩn mới xuất hiện, tổ chức **migrate, rotate, revoke và đánh giá lại** thế nào?
-- Có đủ evidence để chứng minh claim “dữ liệu được bảo vệ bằng mật mã phù hợp” trong đúng scope không?
+- Which data requires protection, against what threats, and for how long?
+- Should **symmetric encryption, public-key encryption, digital signatures, MACs, hashes, KDFs, or specific protocols** be used for that purpose?
+- Which **mode, nonce/IV, tag, key size, curve, parameters, padding, and protocol version** apply to the algorithm?
+- Who approves the baseline, who implements it, who manages keys, and who assesses evidence?
+- Does the system verify runtime configurations, block downgrades, and detect off-baseline algorithm usage?
+- When algorithms or keys weaken, keys leak, or new standards emerge, how does the organization **migrate, rotate, revoke, and reassess**?
+- Is there sufficient evidence to prove the claim "data is protected by appropriate cryptography" within exact scope?
 
-Ví dụ, nền tảng học tập Java/Spring Boot lưu bài thi và điểm số. Việc ghi “database encryption enabled” chưa chứng minh dữ liệu được bảo vệ đúng. Cần biết **thuật toán và mode**, cách sinh nonce, nơi lưu khóa, ai có quyền giải mã, dữ liệu backup có được bảo vệ, TLS giữa các dịch vụ ra sao, và cách hệ thống phản ứng khi key bị compromise.
+For instance, a Java/Spring Boot learning platform stores exams and grades. Recording "database encryption enabled" does not prove data is properly protected. You must know **algorithms and modes**, nonce generation, key storage, who can decrypt, whether backups are protected, how inter-service TLS behaves, and how the system responds to key compromise.
 
-**Security assurance** kết nối risk → yêu cầu bảo mật → baseline → implementation → kiểm thử → evidence → finding/remediation → continuous monitoring. Một thuật toán được xem là mạnh trên lý thuyết vẫn có thể bị triển khai sai, dùng sai mode hoặc bị lộ khóa.
+**Security assurance** connects risk → security requirements → baseline → implementation → testing → evidence → findings/remediation → continuous monitoring. An algorithm considered strong on paper can still be mis-implemented, run in the wrong mode, or have its key exposed.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt algorithm, cryptographic primitive, mode, parameter, protocol và key management.
-2. Thiết kế baseline theo data classification, threat model, tuổi thọ bảo vệ và yêu cầu tuân thủ.
-3. Phân loại thuật toán thành **approved, approved with conditions, deprecated, prohibited hoặc exception**.
-4. Lựa chọn đúng nhóm thuật toán cho encryption, AEAD, hashing, MAC, signature, KDF, key exchange và TLS.
-5. Nhận diện rủi ro nonce reuse, weak random, key reuse, downgrade, algorithm confusion và hard-coded secrets.
-6. Áp dụng baseline trong Java/Spring Boot, KMS/HSM, PKI và pipeline CI/CD.
-7. Xây dựng test matrix, evidence package, quy trình deprecation/migration và crypto agility.
+1. Distinguish algorithms, cryptographic primitives, modes, parameters, protocols, and key management.
+2. Design baselines aligned to data classification, threat models, protection lifetimes, and compliance mandates.
+3. Classify algorithms into **approved, approved with conditions, deprecated, prohibited, or exception**.
+4. Select appropriate algorithm families for encryption, AEAD, hashing, MAC, signatures, KDFs, key exchange, and TLS.
+5. Recognize risks of nonce reuse, weak randomness, key reuse, downgrades, algorithm confusion, and hard-coded secrets.
+6. Apply baselines across Java/Spring Boot, KMS/HSM, PKI, and CI/CD pipelines.
+7. Build test matrices, evidence packages, deprecation/migration workflows, and crypto agility.
 
-> **Nguyên tắc:** Không phê duyệt một tên thuật toán tách rời cách sử dụng. Baseline phải ghi **thuật toán + mục đích + tham số + cách quản lý khóa + điều kiện triển khai + bằng chứng kiểm chứng**.
+> **Principle:** Never approve an algorithm name detached from its usage. A baseline must state **algorithm + purpose + parameters + key management + deployment conditions + verification evidence**.
 
-## 2. Tại sao tổ chức cần một baseline?
+## 2. Why Does an Organization Need a Baseline?
 
-Không có baseline thống nhất, mỗi đội có thể tự chọn thư viện, thuật toán, mode và tham số khác nhau. Hệ quả thường xuất hiện nhiều năm sau, khi hệ thống khó nâng cấp hoặc dữ liệu cũ vẫn phụ thuộc vào khóa/thuật toán yếu.
+Without a unified baseline, each team picks different libraries, algorithms, modes, and parameters. Consequences surface years later when systems resist upgrades or legacy data stays bound to weak keys/algorithms.
 
-| Tình huống | Vấn đề | Hệ quả assurance |
+| Scenario | Problem | Assurance Consequence |
 | --- | --- | --- |
-| Một service dùng AES-GCM, service khác dùng AES-ECB. | Không có quy tắc mode và kiểm tra implementation. | Không thể tuyên bố mọi dữ liệu được mã hóa theo cùng mức bảo vệ. |
-| Developer dùng SHA-256 trực tiếp cho password. | Hash nhanh không phù hợp chống đoán mật khẩu. | Password database dễ bị brute-force khi lộ. |
-| Dùng AES-CBC mà không có MAC hoặc kiểm padding sai. | Thiếu integrity/authentication, có thể tạo padding oracle. | Ciphertext có thể bị sửa hoặc làm lộ plaintext. |
-| Dùng RSA-1024 cho certificate mới. | Tham số yếu theo baseline hiện đại. | Rủi ro cryptanalysis và không đáp ứng chính sách. |
-| Tạo IV bằng `java.util.Random`. | PRNG không dành cho cryptographic secrets. | Nonce/IV có thể đoán hoặc lặp. |
-| Khóa mã hóa lưu cạnh ciphertext trong source repository. | Không có separation of duties/key protection. | Kẻ có bản sao dữ liệu cũng có thể lấy khóa. |
-| Chỉ kiểm cấu hình ở lúc triển khai. | Runtime drift hoặc downgrade không được phát hiện. | Evidence cũ không đại diện trạng thái hiện tại. |
-| Không có crypto inventory. | Không biết nơi nào dùng thuật toán/khóa cũ. | Không thể đánh giá tác động khi deprecate. |
+| One service uses AES-GCM, another uses AES-ECB. | Lack of mode rules and implementation checks. | Cannot claim all data shares the same protection level. |
+| Developer hashes passwords directly with SHA-256. | Fast hashes fail against password guessing. | Password database easily brute-forced if leaked. |
+| Uses AES-CBC without MAC or with flawed padding checks. | Lacks integrity/authentication; can create padding oracles. | Ciphertext can be tampered with or leak plaintext. |
+| Uses RSA-1024 for new certificates. | Weak parameters per modern baselines. | Cryptanalysis risks and policy non-compliance. |
+| Generates IVs with `java.util.Random`. | PRNG unfit for cryptographic secrets. | Nonces/IVs become predictable or repeat. |
+| Encryption key sits beside ciphertext in source repo. | Lacks separation of duties/key protection. | Anyone reading a data copy can also grab the key. |
+| Checks configs only at deployment time. | Runtime drift or downgrades go undetected. | Stale evidence no longer represents current state. |
+| Lacks crypto inventory. | Unknown where old algorithms/keys live. | Cannot assess impact during deprecation. |
 
-Baseline cung cấp **một điểm tham chiếu có version** để kiến trúc sư, developer, platform, assessor và auditor cùng đánh giá. Nó cũng giúp đưa chính sách vào **code, configuration, CI checks, runtime telemetry và change management**.
+A baseline establishes **a versioned reference point** shared by architects, developers, platform teams, assessors, and auditors. It also embeds policy into **code, configuration, CI checks, runtime telemetry, and change management**.
 
-## 3. Phân biệt thuật toán, primitive, mode, parameter và protocol
+## 3. Distinguishing Algorithms, Primitives, Modes, Parameters, and Protocols
 
-Các thuật ngữ thường bị dùng thay nhau nhưng chúng mô tả các lớp khác nhau:
+These terms are often used interchangeably yet describe distinct layers:
 
-| Thành phần | Ý nghĩa | Ví dụ |
+| Component | Meaning | Example |
 | --- | --- | --- |
-| **Cryptographic primitive** | Chức năng mật mã cơ bản. | Encryption, hash, MAC, signature, key agreement. |
-| **Algorithm** | Thuật toán cụ thể thực hiện chức năng. | AES, SHA-256, HMAC, RSA-PSS, ECDSA, Ed25519. |
-| **Mode/construction** | Cách dùng primitive để xử lý dữ liệu hoặc tạo tính chất bảo mật. | GCM, CCM, XTS, HKDF construction. |
-| **Parameter** | Tham số ảnh hưởng an toàn và khả năng tương thích. | Key length, nonce length, tag length, curve, iteration count. |
-| **Protocol** | Quy tắc phối hợp nhiều thuật toán và thông điệp. | TLS 1.3, SSH, IPsec, OAuth token signing profile. |
-| **Implementation/provider** | Thư viện, runtime, module hoặc thiết bị thực thi. | JCA/JCE provider, OpenSSL, HSM, cloud KMS. |
-| **Key management** | Vòng đời tạo, lưu, phân phối, sử dụng, xoay, thu hồi và hủy khóa. | KMS, HSM, envelope encryption, key rotation. |
+| **Cryptographic primitive** | Fundamental cryptographic function. | Encryption, hash, MAC, signature, key agreement. |
+| **Algorithm** | Specific algorithm implementing the function. | AES, SHA-256, HMAC, RSA-PSS, ECDSA, Ed25519. |
+| **Mode/construction** | Way of applying a primitive to process data or yield security properties. | GCM, CCM, XTS, HKDF construction. |
+| **Parameter** | Parameter governing security and interoperability. | Key length, nonce length, tag length, curve, iteration count. |
+| **Protocol** | Rules coordinating multiple algorithms and messages. | TLS 1.3, SSH, IPsec, OAuth token signing profiles. |
+| **Implementation/provider** | Library, runtime, module, or hardware executing crypto. | JCA/JCE providers, OpenSSL, HSM, cloud KMS. |
+| **Key management** | Lifecycle of generating, storing, distributing, using, rotating, revoking, and destroying keys. | KMS, HSM, envelope encryption, key rotation. |
 
-**Ví dụ:** “Dùng AES-256” vẫn thiếu thông tin: AES-GCM hay CBC? Nonce/IV ra sao? Tag có đủ độ dài không? Khóa được sinh và lưu ở đâu? Ai được decrypt? Key được rotate thế nào?
+**Example:** "Uses AES-256" leaves critical gaps: AES-GCM or CBC? How are nonces/IVs handled? Is the tag long enough? Where are keys generated and stored? Who can decrypt? How are keys rotated?
 
-Một baseline tốt có thể quy định:
+A solid baseline might specify:
 
 ```text
-Purpose:        Bảo vệ dữ liệu bài thi lưu trữ
+Purpose:        Protect stored exam data
 Primitive:      Symmetric authenticated encryption
-Algorithm:      AES-256-GCM (nếu profile yêu cầu/đã phê duyệt)
-Nonce:          96-bit, duy nhất dưới cùng key theo construction
+Algorithm:      AES-256-GCM (if required/approved by profile)
+Nonce:          96-bit, unique under same key per construction
 Authentication: 128-bit tag
-Key source:     DEK sinh an toàn; KEK quản lý tại KMS/HSM
-Key scope:      Tách production / staging / development
+Key source:     Securely generated DEK; KEK governed in KMS/HSM
+Key scope:      Separate production / staging / development
 AAD:            Tenant, object ID, schema version, purpose
-Evidence:       Config, KMS policy, test vectors, tamper tests, audit
+Evidence:       Configs, KMS policies, test vectors, tamper tests, audits
 ```
 
-Đây là ví dụ policy record; các lựa chọn cuối phải phù hợp chuẩn/phiên bản và giới hạn triển khai của tổ chức.
+This is a sample policy record; final selections must fit the organization's standards/versions and deployment limits.
 
-## 4. Governance: trạng thái thuật toán trong baseline
+## 4. Governance: Algorithm Statuses in the Baseline
 
-Không nên chỉ có danh sách “được dùng/không được dùng”. Nên mô hình hóa **trạng thái và điều kiện** để biết cách xử lý cả hệ thống mới lẫn legacy.
+Do not keep merely an "allowed/disallowed" binary list. Model **statuses and conditions** so teams know how to treat both new and legacy systems.
 
-| Trạng thái | Ý nghĩa | Cách sử dụng |
+| Status | Meaning | How to Use |
 | --- | --- | --- |
-| **APPROVED** | Được phép cho mục đích và tham số đã chỉ định. | Dùng cho hệ thống mới và nâng cấp trong scope. |
-| **APPROVED_WITH_CONDITIONS** | Được phép nếu đáp ứng điều kiện cụ thể. | Ví dụ thuật toán chỉ dùng cho compatibility hoặc use case giới hạn. |
-| **DEPRECATED** | Không dùng cho thiết kế mới; hệ thống cũ phải có migration plan. | Gắn owner, deadline, risk acceptance nếu cần, và theo dõi inventory. |
-| **PROHIBITED** | Không được dùng trong scope chính sách. | Block ở CI/config/runtime; phát hiện phải mở finding. |
-| **EXCEPTION** | Một hệ thống cụ thể được chấp thuận tạm thời theo thẩm quyền. | Scope, lý do, compensating controls, expiry và remediation. |
-| **NOT_ASSESSED** | Chưa có đủ cơ sở phân loại. | Không tự coi là approved; cần review. |
+| **APPROVED** | Permitted for designated purposes and parameters. | Use for new systems and in-scope upgrades. |
+| **APPROVED_WITH_CONDITIONS** | Permitted if explicit conditions are met. | E.g., algorithm allowed strictly for compatibility or bounded use cases. |
+| **DEPRECATED** | Disallowed in new designs; existing systems require migration plans. | Assign owner, deadline, risk acceptance if needed, and track in inventory. |
+| **PROHIBITED** | Forbidden within policy scope. | Block in CI/configs/runtime; detections must open findings. |
+| **EXCEPTION** | Specific system granted temporary authority-approved waiver. | Scope, rationale, compensating controls, expiry, and remediation. |
+| **NOT_ASSESSED** | Lacks sufficient basis to classify. | Do not assume approved; requires review. |
 
-### Baseline record phải có
+### Required Fields in a Baseline Record
 
-- ID và version của baseline, ngày hiệu lực, người phê duyệt.
-- Mục đích/use case và data classification.
-- Primitive, algorithm, mode/construction, parameter và protocol version.
-- Provider/library/runtime/HSM/KMS và các điều kiện cấu hình.
-- Key sizes, cryptoperiod, key separation, rotation/revocation requirements.
-- Compatibility constraints và thuật toán legacy được phép đọc dữ liệu cũ.
-- Trạng thái, ngày review/deprecation, exception authority.
-- Kiểm tra tự động, runtime evidence, owner và assessor.
+- Baseline ID and version, effective date, approver.
+- Purpose/use case and data classification.
+- Primitive, algorithm, mode/construction, parameters, and protocol version.
+- Providers/libraries/runtimes/HSM/KMS and configuration conditions.
+- Key sizes, cryptoperiods, key separation, rotation/revocation rules.
+- Compatibility constraints and legacy algorithms permitted solely to read old data.
+- Status, review/deprecation dates, exception authority.
+- Automated checks, runtime evidence, owners, and assessors.
 
-**Không gắn một trạng thái toàn cục cho tên thuật toán mà bỏ qua mục đích.** Một thuật toán có thể phù hợp cho hash integrity checksum trong một bối cảnh nhưng không phù hợp làm password hash; một mode lưu trữ có thể phù hợp cho sector encryption nhưng không phù hợp mã hóa message tùy ý.
+**Never assign a global status to an algorithm name while ignoring purpose.** An algorithm suitable for checksum hashing in one context is unfit for password hashing; a storage mode suited to disk-sector encryption is unsuitable for arbitrary API messages.
 
-## 5. Chọn baseline theo rủi ro và tuổi thọ dữ liệu
+## 5. Choosing Baselines by Risk and Data Lifespan
 
-Baseline phải được xây dựng từ **mục tiêu bảo mật**, không phải chạy theo tên thuật toán mới nhất.
+Baselines must be built from **security objectives**, not chasing the trendiest algorithm names.
 
-| Yếu tố | Câu hỏi | Ảnh hưởng tới lựa chọn |
+| Factor | Question | Impact on Selection |
 | --- | --- | --- |
-| **Confidentiality** | Kẻ tấn công có thể đọc dữ liệu nếu lấy được storage/network/backup? | Encryption, key separation, protocol. |
-| **Integrity/authenticity** | Có cần phát hiện dữ liệu hoặc thông điệp bị sửa/giả mạo? | AEAD, MAC, digital signature. |
-| **Data sensitivity** | Dữ liệu công khai, nội bộ, điểm thi, PII hay secrets? | Mức bảo vệ, key access, audit và retention. |
-| **Protection lifetime** | Dữ liệu phải bí mật trong vài ngày hay nhiều thập kỷ? | Key size, algorithm lifetime, PQC migration. |
-| **Adversary capability** | Kẻ tấn công có thể lấy DB, chạy code, chiếm cloud account hay có năng lực lớn hơn? | Threat model, HSM/KMS, separation, protocol. |
-| **Environment** | Mobile, browser, server, embedded, cloud, FIPS-required? | Primitive/protocol/provider tương thích. |
-| **Performance/availability** | Throughput, latency, offline access, recovery? | Mode, key hierarchy, caching, availability design. |
-| **Interoperability** | Nhiều hệ thống/vendor/protocol phải trao đổi? | Standards-based suites, version negotiation, crypto agility. |
-| **Compliance/contract** | Có yêu cầu cụ thể về thuật toán hoặc module đã validation? | Approved algorithms/modules theo đúng profile. |
-| **Operational maturity** | Có KMS, key custodians, rotation và incident response? | Chọn giải pháp có thể vận hành an toàn thực tế. |
+| **Confidentiality** | Can attackers read data by capturing storage/network/backups? | Encryption, key separation, protocols. |
+| **Integrity/authenticity** | Must tampering or forged messages be detected? | AEAD, MAC, digital signatures. |
+| **Data sensitivity** | Public, internal, exam grades, PII, or secrets? | Protection strength, key access, audits, retention. |
+| **Protection lifetime** | Must data stay secret for days or decades? | Key sizes, algorithm lifespan, PQC migration. |
+| **Adversary capability** | Can attackers grab DBs, execute code, hijack cloud accounts, or worse? | Threat model, HSM/KMS, separation, protocols. |
+| **Environment** | Mobile, browser, server, embedded, cloud, FIPS-mandated? | Compatible primitives/protocols/providers. |
+| **Performance/availability** | Throughput, latency, offline access, recovery? | Modes, key hierarchies, caching, availability design. |
+| **Interoperability** | Must diverse systems/vendors/protocols exchange data? | Standards-based suites, version negotiation, crypto agility. |
+| **Compliance/contracts** | Are specific algorithms or validated modules mandated? | Approved algorithms/modules per exact profile. |
+| **Operational maturity** | Do KMS, key custodians, rotation, and incident response exist? | Pick solutions operable securely in practice. |
 
-### Ví dụ phân loại dữ liệu
+### Data Classification Examples
 
-| Data class | Ví dụ | Yêu cầu baseline cần xem |
+| Data Class | Example | Baseline Considerations |
 | --- | --- | --- |
-| **Public** | Nội dung khóa học công khai. | Integrity/authenticity của nguồn phân phối; không phải mọi dữ liệu đều cần encryption riêng. |
-| **Internal** | Cấu hình không bí mật, tài liệu vận hành. | TLS cho truyền tải theo policy, access control, integrity. |
-| **Confidential** | Bài nộp, thông tin liên hệ, tài liệu nội bộ. | Encryption at rest/in transit, key access restrictions, audit. |
-| **Restricted** | Điểm thi, dữ liệu nhận dạng nhạy cảm, secrets. | Stronger key governance, separation, access review, incident/retention controls. |
-| **Cryptographic secrets** | DEK, KEK, private keys, API signing secrets. | KMS/HSM/secret vault, strict access, rotation, no source/log exposure. |
+| **Public** | Public course materials. | Distribution source integrity/authenticity; not all data needs dedicated encryption. |
+| **Internal** | Non-secret configs, operational docs. | TLS in transit per policy, access control, integrity. |
+| **Confidential** | Submissions, contact info, internal docs. | Encryption at rest/in transit, key access restrictions, audits. |
+| **Restricted** | Exam grades, sensitive identifiers, secrets. | Stronger key governance, separation, access reviews, incident/retention controls. |
+| **Cryptographic secrets** | DEKs, KEKs, private keys, API signing secrets. | KMS/HSM/secret vaults, strict access, rotation, zero source/log exposure. |
 
-Không suy ra data class chỉ từ tên bảng. Cần có **data inventory và owner**.
+Never infer data class purely from table names. Maintain a **data inventory and owners**.
 
-## 6. Symmetric encryption: AES và ChaCha20
+## 6. Symmetric Encryption: AES and ChaCha20
 
-**Mã hóa đối xứng** dùng cùng một khóa bí mật (hoặc khóa dẫn xuất liên quan) để mã hóa/giải mã. Nó phù hợp cho dữ liệu lớn và có hiệu năng tốt, nhưng việc giữ khóa bí mật và bảo đảm integrity là trọng tâm.
+**Symmetric encryption** uses one shared secret key (or related derived keys) for encryption and decryption. It suits bulk data with high throughput, making key confidentiality and integrity paramount.
 
-| Thuật toán | Cách dùng thường gặp | Ghi chú baseline |
+| Algorithm | Common Usage | Baseline Notes |
 | --- | --- | --- |
-| **AES-128** | Symmetric encryption/AEAD. | Mức bảo vệ mạnh cho nhiều ứng dụng; không mặc định mọi hệ thống cần AES-256. |
-| **AES-192** | Symmetric encryption. | Được định nghĩa trong AES nhưng ít phổ biến trong profile ứng dụng. |
-| **AES-256** | Symmetric encryption/AEAD. | Có thể chọn theo data lifetime/profile; không bù được key handling yếu. |
-| **ChaCha20-Poly1305** | AEAD, thường hữu ích trên nền tảng không có AES acceleration. | Nonce và cách dùng phải theo construction/specification; không tự tách ChaCha20 và Poly1305 tùy ý. |
+| **AES-128** | Symmetric encryption/AEAD. | Strong protection for many apps; not every system inherently requires AES-256. |
+| **AES-192** | Symmetric encryption. | Defined in AES yet uncommon in app profiles. |
+| **AES-256** | Symmetric encryption/AEAD. | Selectable per data lifetime/profile; cannot compensate for weak key handling. |
+| **ChaCha20-Poly1305** | AEAD, often helpful on hardware lacking AES acceleration. | Nonce and usage must follow spec/construction; never split ChaCha20 and Poly1305 arbitrarily. |
 
-**Không tự xây dựng thuật toán mã hóa.** Dùng thư viện/crypto provider đã được duyệt, API cấp cao và cấu hình phù hợp. Không dùng `java.util.Random`, XOR tự thiết kế, rotate/shift hay “mã hóa Base64” để bảo vệ bí mật.
+**Never invent encryption algorithms.** Use approved libraries/crypto providers, high-level APIs, and proper settings. Never rely on `java.util.Random`, custom XORs, bit rotations/shifts, or "Base64 encryption" to guard secrets.
 
-### Key length không đồng nghĩa với mức bảo vệ tổng thể
+### Key Length Does Not Equal Overall Security
 
-AES-256 không làm ứng dụng an toàn nếu:
+AES-256 will not secure an application if:
 
-- Khóa được hard-code hoặc ghi vào log.
-- Nonce GCM bị lặp dưới cùng khóa.
-- Không xác thực ciphertext.
-- Kẻ tấn công có quyền gọi API decrypt tùy ý.
-- Plaintext bị lộ ở cache, trace hoặc file tạm.
-- Key backup và recovery không được bảo vệ.
+- Keys are hard-coded or logged.
+- GCM nonces repeat under the same key.
+- Ciphertext goes unauthenticated.
+- Attackers can call a decryption API arbitrarily.
+- Plaintext leaks in caches, traces, or temp files.
+- Key backups and recovery lack protection.
 
-## 7. AEAD: mã hóa kèm xác thực
+## 7. AEAD: Authenticated Encryption
 
-**Authenticated Encryption with Associated Data (AEAD)** cung cấp tính bí mật và xác thực ciphertext, đồng thời có thể xác thực metadata không cần mã hóa qua **AAD**. Đây là lựa chọn phù hợp cho nhiều ứng dụng mới.
+**Authenticated Encryption with Associated Data (AEAD)** delivers both confidentiality and ciphertext authentication, while authenticating unencrypted metadata via **AAD**. It is the preferred choice for many new applications.
 
-| Construction | Cách dùng | Điều kiện phải quản lý |
+| Construction | Usage | Conditions to Govern |
 | --- | --- | --- |
-| **AES-GCM** | AEAD phổ biến cho ứng dụng và protocol. | Nonce không lặp dưới cùng key; tag được kiểm; parameter/usage limits đúng spec. |
-| **AES-CCM** | AEAD trong một số protocol/embedded contexts. | Nonce, tag length và message limits theo profile. |
-| **ChaCha20-Poly1305** | AEAD trên nhiều nền tảng. | Nonce uniqueness và key/nonce construction theo RFC/spec. |
+| **AES-GCM** | Widely used AEAD for apps and protocols. | Non-repeating nonces under same key; tag verified; spec parameters/usage limits met. |
+| **AES-CCM** | AEAD in certain protocol/embedded contexts. | Nonce, tag length, and message limits per profile. |
+| **ChaCha20-Poly1305** | Cross-platform AEAD. | Nonce uniqueness and key/nonce construction per RFC/spec. |
 
-### AAD dùng để làm gì?
+### What Is AAD Used For?
 
-Ví dụ ciphertext chứa điểm thi của một học viên. AAD có thể bao gồm tenantId, studentRecordId, purpose (ví dụ grade-record), schemaVersion và keyVersion. Nếu attacker chuyển ciphertext của học viên A sang record B, ứng dụng giải mã với AAD của B sẽ thất bại xác thực, **nếu metadata được lấy từ nguồn tin cậy và bind đúng**. AAD không bí mật; nó được xác thực cùng ciphertext.
+Suppose ciphertext holds a student's exam grades. AAD can include `tenantId`, `studentRecordId`, `purpose` (e.g., `grade-record`), `schemaVersion`, and `keyVersion`. If an attacker transplants student A's ciphertext into record B, decrypting with B's AAD fails authentication—**provided metadata comes from trusted sources and binds accurately**. AAD is not secret; it is authenticated alongside ciphertext.
 
-### Những lỗi nghiêm trọng
+### Critical Pitfalls
 
-- Reuse nonce với cùng AES-GCM key.
-- Bỏ qua lỗi authentication tag hoặc trả plaintext một phần.
-- Cắt ngắn tag ngoài profile được phê duyệt.
-- Không kiểm AAD hoặc lấy AAD từ client không tin cậy.
-- Tái sử dụng key cho nhiều mục đích không được thiết kế.
-- Để lộ ciphertext/metadata qua log mà quên dữ liệu có thể nhạy cảm.
+- Reusing a nonce with the same AES-GCM key.
+- Ignoring authentication tag errors or returning partial plaintext.
+- Truncating tags outside approved profiles.
+- Skipping AAD checks or trusting client-supplied AAD.
+- Reusing keys across undesigned purposes.
+- Logging ciphertext/metadata carelessly when metadata carries sensitive info.
 
-**AES-GCM không phải “một lựa chọn an toàn tự động”.** Baseline cần quy định nonce strategy, key usage/rotation limits, tag, AAD, error handling và test tampering.
+**AES-GCM is not an "automatic safe default."** Baselines must specify nonce strategies, key usage/rotation limits, tags, AAD, error handling, and tamper tests.
 
-## 8. Mode legacy và các trường hợp sử dụng chuyên biệt
+## 8. Legacy Modes and Specialized Use Cases
 
-| Mode/construction | Đánh giá | Cách xử lý trong baseline |
+| Mode / Construction | Assessment | Baseline Handling |
 | --- | --- | --- |
-| **ECB** | Lộ cấu trúc lặp của plaintext; không phù hợp mã hóa dữ liệu tùy ý. | Prohibit cho ứng dụng mới; tìm và migrate legacy. |
-| **CBC** | Chỉ cung cấp confidentiality; cần integrity protection riêng và triển khai padding/error handling đúng. | Không chọn cho thiết kế mới khi AEAD phù hợp; legacy chỉ được chấp thuận có điều kiện và review. |
-| **CTR** | Stream-like mode; không tự xác thực; nonce/counter reuse nguy hiểm. | Chỉ dùng trong construction có authentication và parameter controls được duyệt. |
-| **XTS** | Dành cho sector/disk storage encryption, không cung cấp authentication như AEAD. | Chỉ cho mục đích storage block/sector đúng profile; không dùng cho message/API payload. |
-| **GCM** | AEAD. | Ưu tiên khi đáp ứng profile, kiểm nonce và tag. |
-| **CCM** | AEAD. | Chỉ khi protocol/device profile yêu cầu và đã kiểm giới hạn. |
+| **ECB** | Leaks repeating plaintext structure; unfit for general data encryption. | Prohibit in new apps; locate and migrate legacy uses. |
+| **CBC** | Confidentiality only; demands separate integrity protection and flawless padding/error handling. | Avoid in new designs where AEAD fits; legacy allowed only conditionally with review. |
+| **CTR** | Stream-like mode; unauthenticated; nonce/counter reuse is catastrophic. | Use only inside authenticated constructions with parameter controls. |
+| **XTS** | Designed for sector/disk storage encryption; lacks AEAD-style authentication. | Strictly for block/sector storage profiles; never use on messages/API payloads. |
+| **GCM** | AEAD. | Preferred when matching profile; enforce nonce and tag checks. |
+| **CCM** | AEAD. | Only when protocol/device profiles require and limits are verified. |
 
-Không dùng XTS để mã hóa một JSON record rồi cho rằng dữ liệu đã được xác thực. Không tự ghép “AES-CBC + SHA256” mà thiếu construction chuẩn, thứ tự MAC/encrypt và xử lý lỗi. Nếu cần legacy compatibility, phải có **threat model, compensating controls, expiry và migration plan**.
+Never encrypt a JSON record with XTS and assume it is authenticated. Never stitch "AES-CBC + SHA256" manually lacking standard constructions, MAC-then/encrypt-then ordering, and error handling. Legacy compatibility requires **threat models, compensating controls, expiry, and migration plans**.
 
-## 9. Hash functions: integrity, fingerprints và các giới hạn
+## 9. Hash Functions: Integrity, Fingerprints, and Limitations
 
-**Cryptographic hash** biến dữ liệu có độ dài tùy ý thành digest cố định. Hash không phải mã hóa: không có khóa giải mã và không bảo đảm ai tạo dữ liệu.
+A **cryptographic hash** maps arbitrary-length input to a fixed-size digest. Hashing is not encryption: there is no decryption key and no inherent guarantee of who created the data.
 
-| Algorithm | Baseline định hướng | Ghi chú |
+| Algorithm | Baseline Guidance | Notes |
 | --- | --- | --- |
-| **SHA-256 / SHA-384 / SHA-512** | Approved cho nhiều mục đích hash/signature constructions khi dùng đúng chuẩn. | Lựa chọn phổ biến; cần xem output/security strength và protocol. |
-| **SHA-3 family** | Có thể approved theo profile. | Khác cấu trúc SHA-2; dùng đúng construction. |
-| **SHA-1** | Deprecated/prohibited cho chữ ký mới và collision-resistance claims. | Legacy verification cần đánh giá riêng, không phát hành chữ ký mới dựa trên SHA-1. |
-| **MD5** | Prohibited cho security-sensitive integrity/signature uses. | Collision weaknesses; không dùng để chứng minh authenticity. |
+| **SHA-256 / SHA-384 / SHA-512** | Approved for many hashing/signature uses per standards. | Common choice; evaluate output/strength against protocols. |
+| **SHA-3 family** | Approvable per profile. | Distinct structure from SHA-2; apply per specification. |
+| **SHA-1** | Deprecated/prohibited for new signatures and collision-resistance claims. | Evaluate legacy verification separately; never issue new SHA-1 signatures. |
+| **MD5** | Prohibited for security-sensitive integrity/signature uses. | Collision flaws; never rely on for authenticity. |
 
-### Hash không thay MAC hoặc chữ ký
+### Hashes Do Not Replace MACs or Signatures
 
-Nếu client gửi dữ liệu và digest SHA-256 cạnh nhau, attacker có thể sửa cả hai. Khi cần chứng minh dữ liệu do bên có secret tạo, dùng **MAC**; khi cần xác minh bằng public key, dùng **digital signature** theo protocol.
+If a client sends data beside a SHA-256 digest, an attacker can alter both. When proving data came from a secret-holder, use a **MAC**; when verifying via public keys, use a **digital signature** per protocol.
 
-### Hash password là use case khác
+### Password Hashing Is a Separate Use Case
 
-Không dùng SHA-256/SHA-512 trực tiếp trên password. Password có entropy thấp và attacker có thể thử hàng tỷ candidate offline. Dùng **password hashing/KDF chuyên dụng**, có salt riêng và cost parameter phù hợp. Xem mục KDF bên dưới.
+Never run raw SHA-256/SHA-512 directly on passwords. Passwords have low entropy and attackers test billions of candidates offline. Use **dedicated password hashing/KDFs** with unique salts and tuned cost parameters (see KDF section below).
 
-## 10. MAC và HMAC: xác thực thông điệp bằng secret
+## 10. MAC and HMAC: Secret-Based Message Authentication
 
-**Message Authentication Code (MAC)** giúp người có cùng secret kiểm tra tính toàn vẹn và xác thực nguồn trong mô hình chia sẻ khóa.
+A **Message Authentication Code (MAC)** enables holders of a shared secret to verify integrity and source authenticity within a shared-key model.
 
-| Construction | Mục đích | Điều kiện |
+| Construction | Purpose | Conditions |
 | --- | --- | --- |
-| **HMAC-SHA-256 / HMAC-SHA-384** | Xác thực message/API payload hoặc derive/check theo profile phù hợp. | Key entropy đủ, key separation, constant-time comparison. |
-| **KMAC** | MAC dựa trên SHA-3 family theo specification. | Chỉ dùng nếu provider/protocol đã phê duyệt. |
-| **Poly1305** | MAC trong construction như ChaCha20-Poly1305. | Không tự tái sử dụng one-time key hoặc dùng tách rời sai spec. |
+| **HMAC-SHA-256 / HMAC-SHA-384** | Authenticates messages/API payloads or derives/verifies per fitting profiles. | Sufficient key entropy, key separation, constant-time comparison. |
+| **KMAC** | SHA-3-based MAC per specification. | Use only if approved by provider/protocol. |
+| **Poly1305** | MAC inside constructions like ChaCha20-Poly1305. | Never reuse one-time keys or separate from spec. |
 
-Không tự viết `hash(secret || message)` làm MAC. Dùng HMAC construction chuẩn và thư viện phù hợp. Khi so sánh tag/MAC, cần tránh timing leaks trong implementation; dùng API/primitive có so sánh constant-time phù hợp.
+Never hand-roll `hash(secret || message)` as a MAC. Use standard HMAC constructions and vetted libraries. When comparing tags/MACs, prevent timing leaks via constant-time comparison APIs.
 
-**HMAC và digital signature khác nhau:** HMAC verifier cũng cần secret, vì vậy có thể tạo MAC; chữ ký số dùng private key để ký và public key để xác minh, phù hợp các mô hình trust/distribution khác.
+**HMAC and digital signatures differ:** HMAC verifiers also hold the secret and can thus forge MACs; digital signatures sign with private keys and verify with public keys, fitting asymmetric trust/distribution models.
 
-## 11. Digital signatures: xác minh nguồn và tính toàn vẹn
+## 11. Digital Signatures: Verifying Origin and Integrity
 
-Chữ ký số không phải encryption. Nó hỗ trợ xác minh rằng dữ liệu được ký bởi holder của private key tương ứng và không bị sửa theo construction, nhưng **không tự bảo đảm người ký có thẩm quyền nghiệp vụ** hoặc nội dung đúng sự thật.
+Digital signatures are not encryption. They help confirm data was signed by the matching private-key holder and remained intact per construction, yet **do not prove the signer holds business authority** or that claims inside are truthful.
 
-| Algorithm family | Ví dụ | Điều kiện baseline |
+| Algorithm Family | Example | Baseline Conditions |
 | --- | --- | --- |
-| **RSA signatures** | RSA-PSS với hash được duyệt. | Key size/profile, padding, digest, randomness và library support. |
-| **ECDSA** | P-256/P-384 theo profile. | Curve được duyệt; nonce/signing implementation an toàn; kiểm public key. |
-| **EdDSA** | Ed25519/Ed448. | Chỉ dùng khi protocol, provider và compliance profile cho phép. |
-| **DSA/SHA-1 legacy** | Hệ thống cũ. | Không chọn cho thiết kế mới; inventory/deprecation/migration. |
+| **RSA signatures** | RSA-PSS with approved hashes. | Key size/profile, padding, digest, randomness, library support. |
+| **ECDSA** | P-256/P-384 per profile. | Approved curves; safe nonce/signing implementation; public key validation. |
+| **EdDSA** | Ed25519/Ed448. | Use only when permitted by protocols, providers, and compliance profiles. |
+| **DSA/SHA-1 legacy** | Legacy systems. | Disallowed in new designs; inventory/deprecation/migration. |
 
-### Các lỗi signature cần phát hiện
+### Signature Flaws to Catch
 
-- Dùng RSA encryption padding thay signature padding hoặc ngược lại.
-- Chấp nhận thuật toán chữ ký do header/request không tin cậy tự chọn.
-- Không kiểm certificate chain, revocation/status, key usage hoặc trust anchor khi protocol yêu cầu.
-- Dùng key của một môi trường cho môi trường khác.
-- Private key nằm trong source code, image, log hoặc developer workstation không kiểm soát.
-- Không có key rotation/revocation và quy trình xác minh chữ ký lịch sử.
+- Mixing RSA encryption padding with signature padding or vice versa.
+- Accepting signing algorithms chosen by untrusted headers/requests.
+- Skipping certificate chain, revocation/status, key usage, or trust anchor checks required by protocol.
+- Reusing one environment's key in another environment.
+- Leaving private keys in source code, images, logs, or unmanaged developer laptops.
+- Lacking key rotation/revocation and historical signature verification rules.
 
-**RSA-PSS** thường là lựa chọn phù hợp cho RSA signature mới trong profile hỗ trợ; **RSA PKCS#1 v1.5 signatures** có thể tồn tại trong compatibility contexts nhưng cần đánh giá theo chuẩn/protocol và chính sách. Không tự tuyên bố mọi PKCS#1 v1.5 usage đều giống nhau: encryption padding và signature encoding là hai use cases khác.
+**RSA-PSS** is generally favored for new RSA signatures where supported; **RSA PKCS#1 v1.5 signatures** may persist for compatibility yet require standards/protocol/policy evaluation. Never conflate all PKCS#1 v1.5 usages: encryption padding and signature encoding are separate use cases.
 
-## 12. Key agreement và trao đổi khóa
+## 12. Key Agreement and Key Exchange
 
-Key agreement cho phép hai bên thiết lập secret qua một kênh công khai, thường được dùng trong TLS và protocol hiện đại.
+Key agreement lets two parties derive a shared secret across a public channel, powering TLS and modern protocols.
 
-| Family | Ví dụ | Baseline cần quy định |
+| Family | Example | What Baseline Must Specify |
 | --- | --- | --- |
-| **ECDH** | P-256, P-384 theo profile. | Curve, public-key validation, protocol context và key derivation. |
-| **X25519** | ECDH function dùng trong nhiều protocol hiện đại. | Protocol/provider/compliance compatibility và context binding. |
-| **Finite-field DH** | FFDHE groups được chuẩn hóa. | Group size, parameter validation và protocol. |
-| **Static RSA key transport** | Legacy TLS configurations. | Không chọn cho thiết kế TLS mới; ưu tiên forward-secret key exchange. |
+| **ECDH** | P-256, P-384 per profile. | Curves, public-key validation, protocol context, key derivation. |
+| **X25519** | ECDH function common in modern protocols. | Protocol/provider/compliance compatibility and context binding. |
+| **Finite-field DH** | Standardized FFDHE groups. | Group sizes, parameter validation, and protocol. |
+| **Static RSA key transport** | Legacy TLS configurations. | Avoid in new TLS designs; favor forward-secret key exchange. |
 
-Không dùng shared secret trực tiếp làm AES key mà không qua KDF/context separation theo protocol. Key agreement phải được kết hợp với **authentication** để ngăn man-in-the-middle; ECDH thuần túy không tự xác minh danh tính peer.
+Never use raw shared secrets directly as AES keys without protocol KDF/context separation. Key agreement must pair with **authentication** to stop man-in-the-middle attacks; unauthenticated ECDH does not verify peer identities.
 
-## 13. TLS và bảo vệ dữ liệu khi truyền
+## 13. TLS and Protecting Data in Transit
 
-Baseline TLS cần mô tả **protocol version, cipher suite policy, certificate, key exchange, peer verification và lifecycle**, không chỉ thuộc tính HTTPS.
+TLS baselines must specify **protocol versions, cipher suite policies, certificates, key exchange, peer verification, and lifecycles**, not merely an HTTPS flag.
 
-| Giao thức | Định hướng |
+| Protocol | Guidance |
 | --- | --- |
-| **TLS 1.3** | Ưu tiên cho kết nối mới nếu hệ thống và client support. |
-| **TLS 1.2** | Có thể được chấp thuận khi cấu hình cipher suites an toàn và tương thích profile. |
-| **TLS 1.1 / TLS 1.0 / SSL** | Deprecated/prohibited cho hệ thống mới; loại bỏ theo migration plan. |
-| **Cleartext HTTP cho dữ liệu nhạy cảm** | Prohibited trừ kênh/điều kiện cô lập được phê duyệt rất cụ thể; không truyền bí mật qua mạng không tin cậy. |
+| **TLS 1.3** | Preferred for new connections when systems and clients support it. |
+| **TLS 1.2** | Approvable with secure cipher suites and profile compatibility. |
+| **TLS 1.1 / TLS 1.0 / SSL** | Deprecated/prohibited for new systems; remove via migration plans. |
+| **Cleartext HTTP for sensitive data** | Prohibited except strictly approved isolated channels/conditions; never transmit secrets across untrusted networks. |
 
-### TLS baseline phải kiểm
+### TLS Baseline Checks
 
-- TLS version và cipher suites thực sự negotiate ở runtime.
-- Certificate chain, SAN/hostname verification, trust store và expiry.
-- Server private key được lưu và cấp quyền ra sao.
-- Mutual TLS (nếu áp dụng): client certificate identity và authorization.
-- Không cho downgrade sang protocol/cipher yếu hơn mà không có quyết định policy.
-- TLS termination ở load balancer/service mesh; **mọi hop sau termination** có được bảo vệ?
-- Certificate/key rotation, revocation và cảnh báo hết hạn.
-- Không tắt certificate validation chỉ để sửa lỗi kết nối.
+- Live runtime-negotiated TLS versions and cipher suites.
+- Certificate chains, SAN/hostname checks, trust stores, and expiries.
+- Server private key storage and permissions.
+- Mutual TLS (if applicable): client certificate identities and authorization.
+- Blocking downgrades to weaker protocols/ciphers absent policy approval.
+- TLS termination at load balancers/service meshes; are **all post-termination hops** protected?
+- Certificate/key rotation, revocation, and expiry alerts.
+- Never disabling certificate validation just to clear connection errors.
 
-**TLS không thay encryption at rest** và không bảo vệ dữ liệu plaintext trong ứng dụng, log, memory dump hoặc backup.
+**TLS does not replace encryption at rest** and never shields plaintext inside apps, logs, memory dumps, or backups.
 
-## 14. Password hashing và key derivation functions
+## 14. Password Hashing and Key Derivation Functions
 
-Hai use cases này cần phân biệt:
+Distinguish these two use cases:
 
-- **Password hashing:** bảo vệ password verifier nếu database bị lộ; phải làm cho mỗi lần đoán password tốn tài nguyên.
-- **KDF (Key Derivation Function):** dẫn xuất key từ input/secret entropy cao hoặc từ password theo construction chuyên biệt.
+- **Password hashing:** protects password verifiers upon DB compromise; must make each offline guess computationally expensive.
+- **KDF (Key Derivation Function):** derives keys from high-entropy inputs/secrets or passwords via specialized constructions.
 
-| Construction | Mục đích | Điều kiện baseline |
+| Construction | Purpose | Baseline Conditions |
 | --- | --- | --- |
-| **Argon2id** | Password hashing, memory-hard. | Salt riêng, memory/time/parallelism được hiệu chỉnh theo môi trường và version/library. |
-| **scrypt** | Password hashing memory-hard. | Parameters đủ mạnh, salt riêng, resource limits. |
-| **bcrypt** | Password hashing legacy/phổ biến. | Cost factor, input length semantics, version handling. |
-| **PBKDF2** | Password-based KDF, hữu ích trong một số compliance/provider contexts. | HMAC/hash, iteration count theo policy hiện hành, salt riêng. |
-| **HKDF** | Dẫn xuất key từ input keying material có entropy phù hợp. | Salt/info/context separation và output length theo use case. |
+| **Argon2id** | Memory-hard password hashing. | Unique salts; memory/time/parallelism tuned to environment and library version. |
+| **scrypt** | Memory-hard password hashing. | Strong parameters, unique salts, resource bounds. |
+| **bcrypt** | Common/legacy password hashing. | Cost factors, input length limits, version handling. |
+| **PBKDF2** | Password-based KDF useful in specific compliance/provider contexts. | HMAC/hash, policy-aligned iteration counts, unique salts. |
+| **HKDF** | Derives keys from appropriately high-entropy keying material. | Salt/info/context separation and output length per use case. |
 
-### Quy tắc password hashing
+### Password Hashing Rules
 
-1. Salt ngẫu nhiên, duy nhất cho mỗi password; lưu salt cùng verifier.
-2. Cost parameter được đo trên hạ tầng thật và nâng cấp theo policy.
-3. Có version/metadata để rehash khi người dùng đăng nhập sau khi baseline đổi.
-4. Pepper nếu dùng phải được quản lý riêng trong secret manager/KMS, không lưu cùng DB.
-5. Rate limiting và MFA vẫn cần; password hashing không thay chống credential stuffing.
-6. Không log password, salt/pepper bí mật, verifier đầy đủ hoặc reset token.
+1. Random, unique salt per password; store salt with verifier.
+2. Benchmark cost parameters on real infrastructure and raise per policy.
+3. Include version/metadata to rehash upon login when baselines tighten.
+4. Any pepper must live separately in a secret manager/KMS, never in the same DB.
+5. Rate limiting and MFA remain vital; password hashing doesn't stop credential stuffing.
+6. Never log passwords, secret salts/peppers, full verifiers, or reset tokens.
 
-**Không dùng fast hash như SHA-256 trực tiếp** cho password. Với hệ thống cần FIPS-validated modules, phải kiểm tra password KDF và implementation có nằm trong profile/validation được yêu cầu; không tự suy từ tên thuật toán.
+**Never apply fast hashes like raw SHA-256** to passwords. Where FIPS-validated modules are mandated, verify the password KDF and implementation fit validated profiles; never assume compliance merely from algorithm names.
 
-## 15. Randomness, nonce, IV và salt
+## 15. Randomness, Nonces, IVs, and Salts
 
-Các giá trị ngẫu nhiên đóng vai trò khác nhau:
+Random values play distinct roles:
 
-| Giá trị | Vai trò | Quy tắc |
+| Value | Role | Rule |
 | --- | --- | --- |
-| **Key** | Bí mật điều khiển encryption/MAC/signature. | Cryptographic random/key generation hoặc KMS/HSM; kiểm entropy và access. |
-| **Nonce** | Giá trị dùng một lần/không lặp theo construction. | Đảm bảo uniqueness theo key; không tự reuse. |
-| **IV** | Initialization vector theo mode/protocol. | Độ dài, uniqueness/unpredictability theo đúng mode/spec. |
-| **Salt** | Làm khác password hash/KDF giữa các bản ghi. | Ngẫu nhiên, unique; không cần bí mật. |
-| **Challenge** | Chống replay trong protocol. | Unpredictable/fresh và gắn đúng session/context. |
-| **Ephemeral key** | Key tạm cho key agreement. | Sinh mới theo protocol, không tái sử dụng trái spec. |
+| **Key** | Secret controlling encryption/MAC/signatures. | Cryptographic random/key gen or KMS/HSM; check entropy and access. |
+| **Nonce** | Single-use/non-repeating value per construction. | Guarantee uniqueness per key; never reuse arbitrarily. |
+| **IV** | Initialization vector per mode/protocol. | Length and uniqueness/unpredictability per exact mode/spec. |
+| **Salt** | Differentiates password hashes/KDFs across records. | Random, unique; need not be secret. |
+| **Challenge** | Anti-replay in protocols. | Unpredictable/fresh and bound to session/context. |
+| **Ephemeral key** | Temporary key for key agreement. | Freshly generated per protocol; never reused against spec. |
 
-### Trong Java
+### In Java
 
-- Dùng `java.security.SecureRandom` hoặc API/provider phù hợp để sinh randomness.
-- Không dùng `java.util.Random`, timestamp, UUID đơn giản hoặc hash của username làm encryption key/nonce.
-- Không tự thiết kế nonce scheme bằng bộ đếm nếu không có quản lý atomicity, rollback, multi-node và persistence được kiểm chứng.
-- Với AES-GCM, nonce 96-bit thường được dùng; baseline phải bảo đảm **không lặp nonce dưới cùng key** và kiểm usage/rotation limits theo chuẩn đã chọn.
-- Salt của password hash cần unique, nhưng không phải secret.
+- Use `java.security.SecureRandom` or fitting APIs/providers for cryptographic randomness.
+- Never use `java.util.Random`, timestamps, simple UUIDs, or hashed usernames as encryption keys/nonces.
+- Never invent counter-based nonce schemes without proven atomicity, rollback safety, multi-node coordination, and persistence.
+- For AES-GCM, 96-bit nonces are standard; baselines must guarantee **zero nonce repeats under one key** and enforce usage/rotation caps per chosen standard.
+- Password hash salts require uniqueness, not secrecy.
 
-**Nonce reuse trong AES-GCM là lỗi nghiêm trọng** có thể phá tính bí mật và authenticity. Nếu hệ thống không chứng minh được nonce uniqueness/limits, cần đánh giá lại thiết kế và key scope, không chỉ thay một dòng code.
+**Nonce reuse in AES-GCM is a severe defect** capable of breaking confidentiality and authenticity. If a system cannot prove nonce uniqueness/bounds, re-evaluate design and key scoping rather than tweaking one line of code.
 
-## 16. Key management: thuật toán tốt vẫn thất bại nếu khóa yếu
+## 16. Key Management: Strong Algorithms Still Fail with Weak Keys
 
-Key management bao trùm toàn bộ vòng đời khóa:
+Key management spans the entire key lifecycle:
 
 ```mermaid
 flowchart TD
@@ -358,45 +358,45 @@ flowchart TD
     I --> J
 ```
 
-### Vòng đời khóa
+### Key Lifecycle
 
-| Giai đoạn | Kiểm soát cần có | Evidence |
+| Phase | Required Controls | Evidence |
 | --- | --- | --- |
-| **Plan** | Purpose, owner, key type, cryptoperiod, backup/recovery và access policy. | Key inventory/design approval. |
-| **Generate** | CSPRNG/KMS/HSM, entropy và thuật toán được duyệt. | KMS audit/config, module/provider evidence. |
-| **Distribute/import** | Kênh an toàn, authentication, dual control khi phù hợp. | Import logs, approvals, key custody. |
-| **Store** | Non-exportable khi phù hợp, least privilege, separation of duties. | KMS/HSM policy, access reviews. |
-| **Use** | Workload identity, allowed operation, scope, rate/usage limits. | API logs, key-use audit, anomaly detection. |
-| **Rotate** | Theo cryptoperiod/risk/event, hỗ trợ nhiều version có kiểm soát. | Rotation record, decrypt/re-encrypt tests. |
-| **Revoke/compromise** | Disable/revoke, incident response, impact assessment. | Revocation evidence, incident timeline. |
-| **Archive/retain** | Giữ khả năng verify/decrypt dữ liệu cần retention với quyền hạn phù hợp. | Archive policy, access test. |
-| **Destroy** | Hủy an toàn khi không còn nghĩa vụ, backup/replica cũng được xem xét. | Destruction record, verification. |
+| **Plan** | Purpose, owner, key type, cryptoperiod, backup/recovery, access policies. | Key inventory/design approval. |
+| **Generate** | CSPRNG/KMS/HSM, approved entropy and algorithms. | KMS audit/config, module/provider evidence. |
+| **Distribute/import** | Secure channels, authentication, dual control where appropriate. | Import logs, approvals, key custody. |
+| **Store** | Non-exportable where fitting, least privilege, separation of duties. | KMS/HSM policies, access reviews. |
+| **Use** | Workload identity, allowed operations, scope, rate/usage limits. | API logs, key-use audits, anomaly detection. |
+| **Rotate** | Per cryptoperiod/risk/event, controlled multi-version support. | Rotation records, decrypt/re-encrypt tests. |
+| **Revoke/compromise** | Disable/revoke, incident response, impact assessment. | Revocation evidence, incident timelines. |
+| **Archive/retain** | Preserve verify/decrypt capability for retention data under narrow rights. | Archive policies, access tests. |
+| **Destroy** | Safe destruction once zero obligations remain, checking backups/replicas. | Destruction records, verification. |
 
-### Key inventory tối thiểu
+### Minimum Key Inventory
 
 - Key ID, key version, algorithm, key size/curve, purpose, environment.
-- Owner, service/workload identity và business data scope.
+- Owner, service/workload identity, and business data scope.
 - KMS/HSM/provider, region, exportability, access policy.
 - Created/activated/last-used/rotated/expiry/revocation/destroy timestamps.
-- Cryptoperiod, rotation trigger, dependencies và recovery/backup.
+- Cryptoperiod, rotation triggers, dependencies, and recovery/backups.
 - Certificate/key references, associated data/ciphertext formats.
-- Exception, last review, evidence references và next assessment.
+- Exceptions, last review, evidence refs, and next assessment.
 
-**Không lưu raw key trong inventory hoặc ticket.** Sử dụng key identifiers và references; secret material cần bảo vệ bằng cơ chế phù hợp.
+**Never store raw keys in inventories or tickets.** Use key identifiers and references; protect secret material properly.
 
-## 17. KMS, HSM và envelope encryption
+## 17. KMS, HSM, and Envelope Encryption
 
-**KMS** cung cấp dịch vụ quản lý khóa; **HSM** là thiết bị/phân vùng phần cứng bảo vệ thao tác và key material theo mô hình được triển khai. Việc dùng KMS/HSM không tự bảo đảm cấu hình đúng, nhưng có thể hỗ trợ kiểm soát truy cập, audit, key separation và thao tác mật mã.
+**KMS** provides key management services; an **HSM** is hardware/partitions guarding operations and key material per deployment model. Using KMS/HSM does not ensure proper config automatically, yet supports access controls, audits, key separation, and cryptographic ops.
 
-### Envelope encryption
+### Envelope Encryption
 
-Một mô hình phổ biến:
+A common pattern:
 
-1. KMS/HSM quản lý **Key Encryption Key (KEK)** hoặc key-encryption operation.
-2. Service tạo hoặc yêu cầu **Data Encryption Key (DEK)** phù hợp.
-3. DEK mã hóa dữ liệu bằng AEAD trong ứng dụng hoặc dịch vụ được duyệt.
-4. KEK bảo vệ DEK (wrap/encrypt) để lưu cùng metadata ciphertext.
-5. Khi decrypt, service được authorize yêu cầu KMS unwrap DEK rồi giải mã ciphertext.
+1. KMS/HSM governs **Key Encryption Keys (KEKs)** or key-wrapping operations.
+2. Services generate or request fitting **Data Encryption Keys (DEKs)**.
+3. DEKs encrypt data via AEAD inside approved apps or services.
+4. KEKs protect DEKs (wrapping/encrypting) for storage alongside ciphertext metadata.
+5. On decrypt, authorized services ask KMS to unwrap the DEK and decrypt ciphertext.
 
 ```mermaid
 flowchart LR
@@ -410,139 +410,139 @@ flowchart LR
     APP -->|"Authorized unwrap"| KMS
 ```
 
-### Metadata cần lưu cùng ciphertext
+### Metadata Stored Alongside Ciphertext
 
-- Algorithm/construction và format version.
-- Key ID/version hoặc wrapped DEK reference.
-- Nonce/IV và tag theo format AEAD.
-- AAD context hoặc dữ liệu đủ để tái tạo AAD từ nguồn tin cậy.
-- Ciphertext và schema/data version.
+- Algorithm/construction and format version.
+- Key ID/version or wrapped DEK reference.
+- Nonce/IV and AEAD tag.
+- AAD context or sufficient trusted data to reconstruct AAD.
+- Ciphertext and schema/data version.
 
-**Không lưu plaintext DEK cùng ciphertext.** Cần xem memory handling, caching, process dumps, telemetry và thời gian key tồn tại trong service. KMS policy phải giới hạn ai được gọi encrypt/decrypt/unwrap và trên resource nào.
+**Never store plaintext DEKs with ciphertext.** Examine memory handling, caching, process dumps, telemetry, and key lifetimes inside services. KMS policies must constrain who can invoke encrypt/decrypt/unwrap and on which resources.
 
-### Key separation
+### Key Separation
 
-Tách khóa theo **mục đích, environment, tenant hoặc data class** khi risk/architecture yêu cầu. Không dùng một secret duy nhất cho password reset, JWT signing, database encryption và HMAC audit. Nếu một khóa bị lộ, blast radius không nên lan tới mọi chức năng.
+Separate keys by **purpose, environment, tenant, or data class** where risk/architecture dictates. Never share one secret for password resets, JWT signing, database encryption, and HMAC audits. If one key leaks, blast radius must not spread across unrelated functions.
 
-## 18. Rotation, re-encryption và cryptoperiod
+## 18. Rotation, Re-encryption, and Cryptoperiods
 
-**Key rotation** thay khóa theo lịch hoặc trigger; **re-encryption** chuyển dữ liệu sang key/algorithm mới. Chúng có thể là hai thao tác khác nhau:
+**Key rotation** switches keys on schedule or triggers; **re-encryption** moves data to new keys/algorithms. These can be distinct actions:
 
-- Nếu dùng envelope encryption và DEK riêng cho từng object/batch, có thể **rewrap DEK** bằng KEK mới mà không giải mã rồi mã hóa lại toàn bộ payload, tùy kiến trúc.
-- Nếu DEK trực tiếp mã hóa dữ liệu, có thể cần decrypt/re-encrypt dữ liệu theo batch, kiểm toàn vẹn và quản lý trạng thái migration.
-- Với signature, việc đổi signing key không làm chữ ký cũ tự mất giá trị; cần giữ public key/certificate và policy verify lịch sử phù hợp.
-- Khi key compromise, lịch rotate định kỳ có thể không đủ: cần **revoke/contain ngay theo incident plan**, xác định dữ liệu/credential có thể bị ảnh hưởng.
+- Using envelope encryption with per-object/batch DEKs allows **rewrapping DEKs** under a new KEK without decrypting and re-encrypting every payload, depending on design.
+- Where DEKs encrypt data directly, batch decrypt/re-encrypt jobs with integrity checks and migration tracking may be required.
+- For signatures, rotating a signing key doesn't invalidate old signatures; retain public keys/certificates and historical verification policies appropriately.
+- Upon key compromise, scheduled rotation isn't enough: **revoke/contain immediately per incident plans** and scope impacted data/credentials.
 
-### Cryptoperiod không có một con số áp dụng cho mọi khóa
+### Cryptoperiods Have No Single Number for All Keys
 
-Thời gian sử dụng phụ thuộc key type, mức phơi lộ, khối lượng thao tác, protocol, chuẩn/luật, khả năng rotate và hậu quả nếu lộ. Baseline phải tham chiếu guidance và risk decision được duyệt; không đặt “mọi khóa rotate mỗi 90 ngày” mà không phân biệt:
+Lifespans hinge on key type, exposure, operation volume, protocol, standards/laws, rotation mechanics, and compromise impact. Baselines must reference approved guidance and risk decisions—never impose "rotate every key every 90 days" without distinguishing:
 
-- DEK mã hóa từng object hoặc data set.
-- KEK tại KMS.
-- TLS server certificate/private key.
-- JWT signing key.
-- HMAC integration secret.
-- Password hashing parameters (không phải rotation key theo cùng nghĩa).
+- Object- or dataset-level DEKs.
+- KEKs inside KMS.
+- TLS server certificates/private keys.
+- JWT signing keys.
+- HMAC integration secrets.
+- Password hashing parameters (not key rotation in the same sense).
 - Long-term signing/archive keys.
 
-### Migration không làm mất khả năng đọc dữ liệu hợp lệ
+### Migration Must Preserve Valid Data Readability
 
-Khi thay thuật toán, phải hỗ trợ đọc format cũ trong một khoảng có kiểm soát, migrate sang format mới, kiểm checksum/authentication và theo dõi tỷ lệ dữ liệu chưa chuyển. Khi kết thúc, thu hồi khả năng encrypt mới bằng legacy algorithm, nhưng **giữ verify/decrypt capability cũ** nếu cần cho retention và có căn cứ bảo vệ.
+When changing algorithms, support reading legacy formats during a controlled phase, migrate to the new format, verify checksums/authentication, and monitor remaining unmigrated shares. Upon completion, block new encryptions under legacy algorithms while **retaining old decrypt/verify capability** where retention demands under tight safeguards.
 
-## 19. PKI và certificate lifecycle
+## 19. PKI and Certificate Lifecycles
 
-Public-key cryptography thường dựa vào **Public Key Infrastructure (PKI)** để ràng buộc public key với danh tính/chủ thể thông qua certificate và trust chain.
+Public-key cryptography often relies on **Public Key Infrastructure (PKI)** binding public keys to identities/subjects via certificates and trust chains.
 
-### Những thành phần cần kiểm
+### Components to Inspect
 
-- CA hierarchy, trust anchors và chính sách cấp certificate.
-- Subject/SAN, key usage, extended key usage và validity.
-- Algorithm, key size/curve, signature algorithm.
+- CA hierarchy, trust anchors, and issuance policies.
+- Subject/SAN, key usage, extended key usage, and validity.
+- Algorithms, key sizes/curves, signature algorithms.
 - Certificate issuance, renewal, rotation, revocation/status.
-- Private key storage, exportability và access control.
-- Hostname verification và trust-store management.
-- Certificate transparency/monitoring nếu profile áp dụng.
-- Expiry alerts, emergency replacement và dependency inventory.
+- Private key storage, exportability, and access control.
+- Hostname verification and trust-store governance.
+- Certificate transparency/monitoring if profile applies.
+- Expiry alerts, emergency replacement, and dependency inventories.
 
-### Lỗi phổ biến
+### Common Errors
 
-- Tắt hostname verification hoặc trust mọi certificate để “sửa lỗi TLS”.
-- Dùng self-signed certificate không có trust/bootstrap policy rõ.
-- Certificate hết hạn nhưng monitoring không cảnh báo.
-- Một private key dùng chung cho nhiều service/tenant.
-- Không thu hồi certificate sau khi key compromise hoặc server retire.
-- Dùng certificate cho mục đích không phù hợp với key usage/profile.
+- Disabling hostname verification or trusting all certificates to "fix TLS."
+- Using self-signed certificates without explicit trust/bootstrap policies.
+- Certificates expiring without monitoring alerts.
+- Sharing one private key across services/tenants.
+- Failing to revoke certificates after key compromise or server retirement.
+- Using certificates contrary to key usage/profile constraints.
 
-**Certificate hợp lệ không tự chứng minh authorization nghiệp vụ.** mTLS có thể xác thực workload identity theo trust configuration; service vẫn cần kiểm role/scope và resource access.
+**A valid certificate does not prove business authorization.** mTLS authenticates workload identities per trust configs; services must still check roles/scopes and resource rights.
 
-## 20. FIPS và compliance profile: phân biệt algorithm approval với module validation
+## 20. FIPS and Compliance Profiles: Algorithm Approval vs. Module Validation
 
-Trong môi trường có yêu cầu **FIPS**, cần phân biệt:
+In environments requiring **FIPS**, distinguish:
 
-- **Thuật toán được chuẩn hóa/được phép** trong profile áp dụng.
-- **Cryptographic module** đã được đánh giá/validation theo yêu cầu cụ thể.
-- **Cấu hình và operational environment** nằm trong phạm vi chứng nhận/validation.
-- **Ứng dụng thực sự gọi module/provider đã được phê duyệt** thay vì tự fallback sang provider khác.
+- **Standardized/permitted algorithms** in the applicable profile.
+- **Cryptographic modules** evaluated/validated against exact requirements.
+- **Configuration and operational environment** falling within certification/validation scope.
+- **Applications actually calling approved modules/providers** rather than silently falling back elsewhere.
 
-FIPS 140-3 liên quan đến validation của cryptographic modules. Một thuật toán có mặt trong chuẩn FIPS **không tự chứng minh** ứng dụng dùng module đã được validation; ngược lại, một module validated không bảo đảm mọi API/config trong ứng dụng được sử dụng đúng hoặc key management đã đáp ứng toàn bộ risk.
+FIPS 140-3 governs cryptographic module validation. An algorithm appearing in FIPS standards **does not prove** an app uses a validated module; conversely, a validated module does not guarantee all app APIs/configs are used properly or key management addresses every risk.
 
-### Evidence cần xem trong compliance profile
+### Evidence to Review in Compliance Profiles
 
-1. Certificate/module identifier và trạng thái validation có phù hợp?
-2. Phiên bản module, provider, runtime và operating environment có nằm trong scope?
-3. Algorithm implementation và parameter được duyệt theo profile?
-4. Có fallback sang provider không được phê duyệt?
-5. Key generation/import/storage/access có tuân thủ yêu cầu?
-6. Có kiểm soát khi module/provider update hoặc certificate hết hiệu lực?
+1. Are certificate/module identifiers and validation statuses suitable?
+2. Are module versions, providers, runtimes, and operating environments in scope?
+3. Are algorithm implementations and parameters approved per profile?
+4. Are there fallbacks to unapproved providers?
+5. Do key generation/import/storage/access follow requirements?
+6. Are module/provider updates or expiring validations governed?
 
-**Không tự gắn nhãn “FIPS compliant”** chỉ vì dùng AES-256 hoặc chạy trên cloud có KMS. Cần evidence chính thức và đánh giá scope.
+**Never self-label "FIPS compliant"** merely for using AES-256 or running on cloud KMS. Formal evidence and scope assessment are mandatory.
 
-## 21. Crypto agility: chuẩn bị thay thuật toán mà không viết lại mọi thứ
+## 21. Crypto Agility: Swapping Algorithms Without Rewriting Everything
 
-**Crypto agility** là khả năng thay đổi thuật toán, tham số, provider hoặc protocol có kiểm soát khi chuẩn thay đổi, key compromise hoặc yêu cầu mới xuất hiện.
+**Crypto agility** is the ability to switch algorithms, parameters, providers, or protocols smoothly when standards shift, keys compromise, or new mandates arrive.
 
-| Thiết kế khó nâng cấp | Thiết kế hỗ trợ agility |
+| Hard-to-Upgrade Design | Agility-Supporting Design |
 | --- | --- |
-| Hard-code AES/GCM/NoPadding ở nhiều module và không lưu format version. | Crypto service/abstraction được quản lý, format có version và algorithm ID allowlist. |
-| Key ID gắn cứng trong source. | Key resolver theo ID và policy, không cho client chọn arbitrary key. |
-| Dữ liệu cũ không có metadata algorithm. | Ciphertext envelope lưu algorithm/format/key version. |
-| Một lần deploy phải migrate toàn bộ dữ liệu đồng thời. | Dual-read/controlled-write, migration batches, progress metrics và rollback plan. |
-| Không có crypto inventory. | CBOM/crypto inventory, dependency scanning và owner. |
-| Không thể kiểm thuật toán negotiate ở runtime. | Telemetry/config conformance và downgrade detection. |
+| Hard-codes `AES/GCM/NoPadding` across modules with no format version. | Managed crypto service/abstraction, versioned formats, allowlisted algorithm IDs. |
+| Key IDs hard-coded in source. | Policy-driven key resolver by ID; clients barred from arbitrary keys. |
+| Legacy data lacks algorithm metadata. | Ciphertext envelope records algorithm/format/key version. |
+| Requires big-bang single-deploy migration. | Dual-read/controlled-write, batched migration, progress metrics, rollback plans. |
+| Lacks crypto inventory. | CBOM/crypto inventory, dependency scans, owners. |
+| Cannot inspect runtime-negotiated algorithms. | Telemetry/config conformance and downgrade detection. |
 
-Agility không có nghĩa runtime chấp nhận mọi algorithm từ header/request. **Danh sách được phép phải được kiểm soát**; client không thể tự yêu cầu downgrade hoặc chọn cipher yếu hơn.
+Agility does not mean runtime accepts arbitrary algorithms from headers/requests. **Allowlists must be enforced**; clients cannot demand downgrades or weaker ciphers.
 
-## 22. Post-quantum cryptography (PQC) readiness
+## 22. Post-Quantum Cryptography (PQC) Readiness
 
-Máy tính lượng tử có khả năng đủ lớn trong tương lai có thể làm suy yếu một số public-key constructions hiện dùng, đặc biệt các hệ dựa trên factoring và discrete logarithm. Điều này tạo rủi ro **harvest now, decrypt later** đối với dữ liệu cần bí mật lâu dài.
+Future large-scale quantum computers could weaken certain current public-key constructions, notably factoring- and discrete-logarithm-based systems. This creates **harvest now, decrypt later** exposure for data requiring multi-decade confidentiality.
 
-### Hành động chuẩn bị
+### Readiness Steps
 
-1. **Inventory:** tìm TLS, VPN, PKI, signing, key exchange, certificates, libraries và thiết bị.
-2. **Classify lifetime:** dữ liệu nào cần bí mật 10–20 năm hoặc lâu hơn; dữ liệu nào có thể thay.
-3. **Map dependencies:** vendor, protocol, firmware, client ecosystem, HSM/KMS và interoperability.
-4. **Follow standards:** theo dõi các tiêu chuẩn NIST PQC và profile migration được cơ quan có thẩm quyền lựa chọn.
-5. **Pilot safely:** thử nghiệm hybrid key establishment hoặc PQC profile khi protocol/provider hỗ trợ và được duyệt.
-6. **Plan migration:** certificate sizes, handshake size, performance, storage, logging, backup, recovery và fallback.
-7. **Avoid premature custom crypto:** không tự ghép thuật toán hậu lượng tử với ECDH/RSA nếu chưa theo profile đã được kiểm.
+1. **Inventory:** locate TLS, VPN, PKI, signing, key exchange, certificates, libraries, and hardware.
+2. **Classify lifetimes:** identify data needing 10–20+ years of secrecy vs. short-lived data.
+3. **Map dependencies:** vendors, protocols, firmware, client ecosystems, HSM/KMS, interoperability.
+4. **Follow standards:** track NIST PQC standards and authority-selected migration profiles.
+5. **Pilot safely:** test hybrid key establishment or PQC profiles where supported and approved.
+6. **Plan migrations:** certificate sizes, handshake sizes, performance, storage, logging, backups, recovery, fallbacks.
+7. **Avoid premature custom crypto:** never stitch post-quantum primitives with ECDH/RSA outside vetted profiles.
 
-### Chuẩn NIST PQC đã công bố
+### Published NIST PQC Standards
 
-Các chuẩn FIPS hậu lượng tử đầu tiên được NIST công bố năm 2024 gồm:
+First post-quantum FIPS standards published by NIST in 2024 include:
 
 - **FIPS 203 – ML-KEM:** key encapsulation mechanism.
 - **FIPS 204 – ML-DSA:** digital signature.
 - **FIPS 205 – SLH-DSA:** stateless hash-based digital signature.
 
-Baseline cần ghi **phiên bản/profile và mục đích**; không đồng nhất KEM với encryption trực tiếp hoặc chữ ký. Tương thích protocol, provider validation, certificate ecosystem và migration guidance phải được đánh giá trước production rollout.
+Baselines must record **versions/profiles and purposes**; never equate KEM with direct encryption or signing. Protocol compatibility, provider validation, certificate ecosystems, and migration guidance must be evaluated before production rollout.
 
-**PQC không phải lý do để tự động thay AES-256** trong mọi use case. Ưu tiên inventory public-key dependencies và dữ liệu có confidentiality lifetime dài; symmetric algorithms có cách đánh giá tác động khác.
+**PQC is not a reason to automatically replace AES-256** across all use cases. Prioritize inventorying public-key dependencies and long-confidentiality-lifetime data; symmetric algorithms follow different impact evaluations.
 
-## 23. Java/Spring Boot: mã hóa dữ liệu bằng AES-GCM
+## 23. Java/Spring Boot: Encrypting Data with AES-GCM
 
-Ví dụ dưới minh họa cách dùng **Java Cryptography Architecture (JCA)** với AES-GCM. Khóa được lấy từ KMS/secure key provider; bài không chứa khóa thật và không tạo key từ mật khẩu.
+The example below illustrates **Java Cryptography Architecture (JCA)** with AES-GCM. Keys come from KMS/secure key providers; the lesson includes zero real keys and never derives keys from passwords.
 
-### 23.1. Encrypt với nonce ngẫu nhiên và AAD
+### 23.1. Encrypting with Random Nonce and AAD
 
 ```java
 import java.security.SecureRandom;
@@ -582,17 +582,17 @@ public final class AeadEncryption {
 }
 ```
 
-**Các điều kiện quan trọng:**
+**Critical conditions:**
 
-- Khóa dữ liệu phải được tạo/cấp bởi cơ chế được duyệt, có key ID/version và scope; không hard-code.
-- Nonce 96-bit được sinh từ SecureRandom, nhưng hệ thống vẫn phải quản lý **nonce uniqueness/usage limits** theo key và construction. Chỉ dùng random không cho phép bỏ qua giới hạn va chạm/volume.
-- AAD phải được dựng từ metadata đáng tin (ví dụ tenant/object/purpose/version), không lấy nguyên từ client.
-- Phương thức doFinal trả ciphertext kèm authentication tag theo provider; không bỏ tag hoặc lưu thiếu nonce/key ID/format version.
-- Production code cần quản lý key rotation, exception handling, memory exposure, serialization và audit.
+- Data keys must originate from approved mechanisms with key ID/version and scope—never hard-coded.
+- 96-bit nonces come from `SecureRandom`, yet systems must still govern **nonce uniqueness/usage caps** per key and construction. Randomness alone does not excuse ignoring collision/volume limits.
+- AAD must derive from trusted metadata (e.g., tenant/object/purpose/version), never raw client inputs.
+- `doFinal` appends the authentication tag per provider; never strip tags or omit nonces/key IDs/format versions.
+- Production requires key rotation, exception handling, memory hygiene, serialization, and auditing.
 
-### 23.2. Decrypt và kiểm authentication tag
+### 23.2. Decrypting and Checking Authentication Tags
 
-Đây là **method excerpt** dùng kiểu `EncryptedValue` ở ví dụ trước. `KeyResolver`, `UnsupportedCryptoFormatException` và `InvalidCiphertextException` là các kiểu do ứng dụng định nghĩa; cần triển khai resolver có allowlist, kiểm scope/purpose và ánh xạ lỗi an toàn. Đoạn trích không phải một class độc lập có thể biên dịch nguyên trạng.
+This is a **method excerpt** referencing `EncryptedValue` from above. `KeyResolver`, `UnsupportedCryptoFormatException`, and `InvalidCiphertextException` are app-defined types; implement resolvers with allowlists, scope/purpose checks, and safe error mapping. This excerpt is not a standalone compilable class.
 
 ```java
 public static byte[] decrypt(
@@ -620,11 +620,11 @@ public static byte[] decrypt(
 }
 ```
 
-**Không trả plaintext một phần khi tag sai.** Không ghi raw ciphertext/plaintext/key vào error log; phân biệt lỗi nội bộ để điều tra nhưng tránh tiết lộ cho caller liệu key ID hay tag cụ thể nào sai.
+**Never return partial plaintext on tag failure.** Never log raw ciphertext/plaintext/keys; distinguish errors internally for debugging while avoiding leaking to callers whether the key ID or specific tag failed.
 
-### 23.3. Tạo AAD có cấu trúc
+### 23.3. Building Structured AAD
 
-Đây cũng là method excerpt bên trong một class Java; cần import `java.util.UUID` và `java.nio.charset.StandardCharsets` trong file thực tế. Chuỗi nối bằng dấu phân cách chỉ minh họa ý tưởng; production phải dùng encoding canonical không nhập nhằng và version hóa.
+Also a method excerpt inside a Java class; requires importing `java.util.UUID` and `java.nio.charset.StandardCharsets`. Delimiter concatenation illustrates the concept; production requires unambiguous, versioned canonical encoding.
 
 ```java
 static byte[] buildAad(
@@ -635,13 +635,13 @@ static byte[] buildAad(
 }
 ```
 
-Đây là serialization minh họa. Production cần **canonical encoding có phân tách không nhập nhằng**, encoding/length-prefix hoặc định dạng nhị phân ổn định; version hóa và test khi đổi schema. AAD cần được tái tạo từ nguồn server-side đáng tin.
+Illustrative serialization. Production needs **unambiguous canonical encoding**, length-prefixing or stable binary formats, versioning, and schema-change tests. Reconstruct AAD strictly from trusted server-side sources.
 
-## 24. Spring Boot configuration và crypto policy
+## 24. Spring Boot Configuration and Crypto Policy
 
-Không nên để từng service tự chọn provider hoặc cipher. Có thể tạo **central crypto policy component** cung cấp các construction đã duyệt và reject cấu hình ngoài baseline.
+Do not let individual services pick providers or ciphers. Build a **central crypto policy component** exposing approved constructions and rejecting off-baseline configurations.
 
-### Ví dụ cấu hình policy (minh họa)
+### Sample Policy Configuration (Illustrative)
 
 ```yaml
 security:
@@ -669,11 +669,11 @@ security:
       reject-legacy-protocols: true
 ```
 
-Đây là cấu hình **minh họa**, không phải schema Spring Boot chuẩn và không thể copy thẳng để bảo đảm TLS/crypto. Tên property, provider và parameter cần được triển khai qua typed configuration/validation; test phải kiểm runtime state và cipher negotiation.
+This is an **illustrative** configuration, not a standard Spring Boot schema and cannot simply be pasted to secure TLS/crypto. Properties, providers, and parameters require typed config/validation; tests must verify runtime states and cipher negotiations.
 
-### PasswordEncoder trong Spring Security
+### PasswordEncoder in Spring Security
 
-Đối với mật khẩu, dùng implementation password hashing đã được review:
+For passwords, use a reviewed password-hashing implementation:
 
 ```java
 // Example API; verify constructor/defaults against the project's
@@ -685,391 +685,391 @@ String verifier = encoder.encode(rawPassword);
 boolean matches = encoder.matches(candidatePassword, verifier);
 ```
 
-**Không tự động dùng defaults mà không review**: cost/memory/parallelism phải phù hợp production capacity, library version và compliance constraints. Không log rawPassword; khi parameter đổi, hỗ trợ upgrade verifier theo policy và theo dõi tài khoản chưa rehash.
+**Never blindly accept defaults without review:** cost/memory/parallelism must fit production capacity, library versions, and compliance constraints. Never log `rawPassword`; support upgrading verifiers when parameters change and track un-rehashed accounts.
 
-## 25. JWT, JWS và algorithm confusion
+## 25. JWT, JWS, and Algorithm Confusion
 
-Các hệ thống dùng JWT cần baseline cho **token signing/validation**. Không được cho token tự quyết thuật toán tin cậy chỉ qua header.
+Systems using JWT require baselines for **token signing/validation**. Never let tokens dictate trusted algorithms solely via headers.
 
-| Kiểm tra | Yêu cầu |
+| Check | Requirement |
 | --- | --- |
-| alg | Chỉ chấp nhận algorithm allowlist theo issuer/profile; từ chối none và các thuật toán không được duyệt. |
-| kid | Chỉ dùng tra key trong nguồn đã cấu hình/allowlist; không cho đường dẫn/URL tùy ý từ token. |
-| Signature | Xác minh đúng key, algorithm và key usage. |
-| iss | Issuer chính xác, gắn tenant/trust domain. |
-| aud | Token dành cho đúng API/client. |
-| exp, nbf, iat | Thời hạn và clock skew theo policy. |
-| Token type/use | Không dùng ID token làm access token hoặc ngược lại. |
-| Key rotation | Hỗ trợ overlap/retire có kiểm soát và xử lý token đã phát hành. |
+| `alg` | Accept only allowlisted algorithms per issuer/profile; reject `none` and unapproved algorithms. |
+| `kid` | Resolve keys solely from configured/allowlisted sources; block arbitrary URLs/paths from tokens. |
+| Signature | Verify exact key, algorithm, and key usage. |
+| `iss` | Exact issuer bound to tenant/trust domain. |
+| `aud` | Token intended for exact API/client. |
+| `exp`, `nbf`, `iat` | Validity and clock skew per policy. |
+| Token type/use | Never accept ID tokens as access tokens or vice versa. |
+| Key rotation | Support controlled overlap/retirement and previously issued tokens. |
 
-**Không tự triển khai JWT parser/crypto.** Dùng framework/library có cấu hình rõ, cập nhật và test negative cases. Chữ ký hợp lệ không tự chứng minh claim role do IdP phát hành là đúng với quyền nghiệp vụ hiện tại; application vẫn cần authorization và lifecycle controls.
+**Never write custom JWT parsers/crypto.** Use explicitly configured, updated frameworks/libraries and negative tests. A valid signature doesn't prove an IdP-issued role claim reflects current business permissions; apps still enforce authorization and lifecycles.
 
-## 26. Algorithm deprecation và migration
+## 26. Algorithm Deprecation and Migration
 
-Thuật toán có thể bị deprecate do cryptanalysis, tăng năng lực tính toán, protocol weakness, lỗi triển khai hoặc tiêu chuẩn mới. Tổ chức cần quy trình **phát hiện → phân loại → quyết định → migrate → verify → retire**.
+Algorithms become deprecated via cryptanalysis, computing advances, protocol flaws, implementation defects, or new standards. Organizations need a **detect → classify → decide → migrate → verify → retire** workflow.
 
-### Quy trình
+### Workflow
 
-1. **Discover:** quét source, dependencies, configs, certificates, traffic, DB formats, KMS keys và vendor products.
-2. **Inventory:** map thuật toán/parameter/provider với dữ liệu, service, owner và thời gian bảo vệ.
-3. **Assess:** xác định mức độ yếu, khả năng khai thác, confidentiality lifetime và compliance impact.
-4. **Set status:** APPROVED, DEPRECATED hoặc PROHIBITED với ngày hiệu lực và điều kiện.
-5. **Plan:** target algorithm/profile, compatibility, key migration, data re-encryption, rollback và owner.
-6. **Pilot:** thử với dữ liệu giả, tải thực tế, interoperability và recovery.
-7. **Migrate:** controlled rollout; dual-read/controlled-write nếu cần, đo tiến độ và lỗi.
-8. **Verify:** kiểm dữ liệu đã chuyển, không còn legacy encryption mới, test negative/downgrade.
-9. **Retire:** revoke/destroy legacy keys khi an toàn và nghĩa vụ retention cho phép; lưu evidence.
+1. **Discover:** scan source, dependencies, configs, certificates, traffic, DB formats, KMS keys, and vendor products.
+2. **Inventory:** map algorithms/parameters/providers to data, services, owners, and protection lifespans.
+3. **Assess:** evaluate weakness severity, exploitability, confidentiality lifetime, and compliance impact.
+4. **Set status:** APPROVED, DEPRECATED, or PROHIBITED with effective dates and conditions.
+5. **Plan:** target algorithm/profile, compatibility, key migration, data re-encryption, rollback, and owners.
+6. **Pilot:** test with synthetic data, realistic load, interoperability, and recovery.
+7. **Migrate:** controlled rollout; dual-read/controlled-write if needed, tracking progress and errors.
+8. **Verify:** confirm migrated data, zero new legacy encryptions, negative/downgrade tests.
+9. **Retire:** revoke/destroy legacy keys once safe and retention rules permit; retain evidence.
 
-### Ví dụ deprecation
+### Deprecation Examples
 
-| Legacy | Hành động |
+| Legacy | Action |
 | --- | --- |
-| SHA-1 certificate signatures | Ngăn issuance mới; inventory chain cũ; migrate CA/certificate theo profile và kiểm trust clients. |
-| TLS 1.0/1.1 | Loại khỏi listener mới; đo client compatibility; chuyển client/server; xác minh không còn negotiation. |
-| AES-ECB | Chặn dùng cho dữ liệu mới; xác định format cũ, migrate sang AEAD với integrity. |
-| RSA key size dưới policy | Inventory certificates/keys; cấp key mới; thay certificate, rotate và verify trust. |
-| Password hash legacy | Hỗ trợ rehash khi login hoặc migration theo phương án đã duyệt; bảo vệ reset cho tài khoản lâu không đăng nhập. |
+| SHA-1 certificate signatures | Block new issuance; inventory old chains; migrate CAs/certs per profile and check client trust. |
+| TLS 1.0/1.1 | Remove from new listeners; gauge client compatibility; migrate clients/servers; verify zero negotiation. |
+| AES-ECB | Block on new data; locate old formats, migrate to AEAD with integrity. |
+| Below-policy RSA key sizes | Inventory certs/keys; generate new keys; swap certs, rotate, verify trust. |
+| Legacy password hashes | Rehash on login or migrate via approved flows; secure resets for dormant accounts. |
 
-**Không xóa khả năng decrypt dữ liệu legacy quá sớm.** Nếu dữ liệu vẫn phải được lưu/đọc hợp pháp, cần kế hoạch giữ key decrypt/verify cũ trong môi trường hạn chế cho tới khi migration/retention hoàn tất.
+**Never remove legacy decryption prematurely.** If legacy data must remain readable legally, keep old decrypt/verify keys in restricted boundaries until migration/retention finishes.
 
-## 27. Threat modeling cho algorithm baseline
+## 27. Threat Modeling for Algorithm Baselines
 
-| Threat ID | Kịch bản | Tác động | Control |
+| Threat ID | Scenario | Impact | Control |
 | --- | --- | --- | --- |
-| **THR-CRY-01** | Developer dùng mode/algorithm ngoài baseline. | Confidentiality/integrity suy yếu. | Approved library/API, CI scanning, code review. |
-| **THR-CRY-02** | GCM nonce reuse dưới cùng key. | Mất tính bí mật và authenticity. | Nonce strategy, usage limits, tests, key rotation. |
-| **THR-CRY-03** | Khóa bị hard-code trong Git/image/log. | Attacker giải mã/ký/giả mạo. | Secret scanning, KMS/HSM, key separation, incident response. |
-| **THR-CRY-04** | TLS downgrade hoặc cipher yếu được negotiate. | MITM hoặc crypto protection yếu. | Protocol allowlist, negotiation tests, telemetry. |
-| **THR-CRY-05** | JWT algorithm confusion/kid injection. | Forged token acceptance. | Strict algorithm/key allowlist, trusted issuer/key source. |
-| **THR-CRY-06** | Password dùng SHA-256 nhanh. | Offline cracking khi DB leak. | Argon2id/scrypt/PBKDF2 policy, salt, rate limiting, MFA. |
-| **THR-CRY-07** | HMAC/signature key dùng chung giữa dev/prod. | Blast radius xuyên môi trường. | Environment separation, access review. |
-| **THR-CRY-08** | KMS role quá rộng cho decrypt mọi dữ liệu. | Insider/compromised service giải mã hàng loạt. | Least privilege, context conditions, rate/anomaly monitoring. |
-| **THR-CRY-09** | Legacy algorithm tồn tại ngoài inventory. | Không migrate được hoặc bị khai thác. | Crypto inventory/CBOM, runtime discovery, owner attestations. |
-| **THR-CRY-10** | Key bị compromise nhưng chỉ rotate theo lịch. | Attacker tiếp tục sử dụng khóa. | Emergency revoke/incident playbook. |
-| **THR-CRY-11** | Certificate hết hạn/CA sai trust. | Service outage hoặc chấp nhận peer sai. | PKI inventory, expiry/revocation tests. |
-| **THR-CRY-12** | PQC migration tự ghép thuật toán chưa chuẩn hóa. | Interoperability/security failure. | Follow approved standards/profile, pilot and review. |
+| **THR-CRY-01** | Developer uses off-baseline mode/algorithm. | Weakened confidentiality/integrity. | Approved libraries/APIs, CI scanning, code reviews. |
+| **THR-CRY-02** | GCM nonce reused under same key. | Loss of confidentiality and authenticity. | Nonce strategy, usage caps, tests, key rotation. |
+| **THR-CRY-03** | Key hard-coded in Git/image/log. | Attackers decrypt/sign/impersonate. | Secret scanning, KMS/HSM, key separation, incident response. |
+| **THR-CRY-04** | TLS downgraded or weak cipher negotiated. | MITM or weak cryptographic protection. | Protocol allowlists, negotiation tests, telemetry. |
+| **THR-CRY-05** | JWT algorithm confusion/`kid` injection. | Forged tokens accepted. | Strict algorithm/key allowlists, trusted issuers/key sources. |
+| **THR-CRY-06** | Passwords stored with fast SHA-256. | Offline cracking upon DB leak. | Argon2id/scrypt/PBKDF2 policy, salts, rate limiting, MFA. |
+| **THR-CRY-07** | HMAC/signing key shared across dev/prod. | Cross-environment blast radius. | Environment separation, access reviews. |
+| **THR-CRY-08** | Overbroad KMS role decrypts all data. | Compromised service/insider bulk-decrypts data. | Least privilege, context conditions, rate/anomaly monitoring. |
+| **THR-CRY-09** | Uninventoried legacy algorithm persists. | Missed in migrations or exploited. | Crypto inventory/CBOM, runtime discovery, owner attestations. |
+| **THR-CRY-10** | Compromised key rotated only on schedule. | Attackers continue abusing leaked key. | Emergency revoke/incident playbooks. |
+| **THR-CRY-11** | Expired cert / misconfigured CA trust. | Service outages or trusting wrong peers. | PKI inventory, expiry/revocation tests. |
+| **THR-CRY-12** | Custom unstandardized PQC hybridization. | Interoperability/security failures. | Follow approved standards/profiles, pilots, reviews. |
 
-Threat model cần gắn **data flow, key boundaries, trust boundaries và attacker capabilities**. Không phải mọi sự cố crypto đều là lỗi thuật toán; có thể là lỗi key custody, authorization, deployment hoặc operations.
+Threat models must connect **data flows, key boundaries, trust boundaries, and attacker capabilities**. Not every crypto incident is an algorithm flaw; many stem from key custody, authorization, deployment, or operational failures.
 
-## 28. Control baseline mẫu cho algorithm governance
+## 28. Sample Control Baseline for Algorithm Governance
 
-Các ID dưới đây là **mẫu học tập** để tổ chức xây dựng control register; không phải mã điều khoản chính thức của NIST/ISO.
+These IDs are **educational samples** to help organizations build control registers—not official NIST/ISO clauses.
 
-| Control ID | Mục tiêu | Evidence/assessment |
+| Control ID | Objective | Evidence / Assessment |
 | --- | --- | --- |
-| **CRY-01** | Có algorithm inventory/CBOM theo service, data class và owner. | Scan source/dependency/config/runtime, reconciliation. |
-| **CRY-02** | Mọi algorithm/mode/parameter có trạng thái baseline rõ. | Approved policy version, allowlist, exception register. |
-| **CRY-03** | Primitive được dùng đúng mục đích. | Design review: encryption vs hash/MAC/signature/KDF. |
-| **CRY-04** | AEAD/nonces/IV/tags/AAD đúng construction. | Unit/property tests, tamper/nonce tests, code review. |
-| **CRY-05** | Password storage dùng password hashing chuyên dụng. | Config/encoded hash review, parameter tests, no fast-hash paths. |
-| **CRY-06** | Random/key generation dùng CSPRNG/KMS/HSM phù hợp. | Provider config, KMS generation audit, negative scan. |
-| **CRY-07** | Key access, separation, rotation, revoke và destroy có quản trị. | Key inventory, IAM policy, rotation/revocation tests. |
-| **CRY-08** | TLS/protocol/certificates tuân thủ baseline. | Runtime handshake scan, certificate validation/expiry tests. |
-| **CRY-09** | JWT/signature verification không algorithm confusion/downgrade. | Wrong-key/alg/issuer/aud/type tests. |
-| **CRY-10** | Crypto module/provider đáp ứng compliance profile nếu áp dụng. | Validation evidence, module/version/runtime verification. |
-| **CRY-11** | Legacy algorithms được deprecate/migrate có deadline. | Crypto inventory, migration metrics, exception/retire evidence. |
-| **CRY-12** | Có crypto agility và PQC readiness phù hợp data lifetime. | Dependency inventory, migration plan, pilot assessment. |
-| **CRY-13** | Crypto errors và key compromise có detection/response. | Alert tests, incident playbook, revoke/restore exercise. |
-| **CRY-14** | Evidence, findings, owner và periodic review được duy trì. | Assessment reports, retests, risk decisions, review records. |
+| **CRY-01** | Algorithm inventory/CBOM mapped by service, data class, and owner. | Source/dependency/config/runtime scans, reconciliation. |
+| **CRY-02** | Every algorithm/mode/parameter holds clear baseline status. | Approved policy version, allowlists, exception register. |
+| **CRY-03** | Primitives used strictly for intended purposes. | Design reviews: encryption vs. hash/MAC/signature/KDF. |
+| **CRY-04** | AEAD/nonces/IVs/tags/AAD properly constructed. | Unit/property tests, tamper/nonce tests, code reviews. |
+| **CRY-05** | Password storage uses dedicated password hashing. | Config/encoded-hash reviews, parameter tests, zero fast-hash paths. |
+| **CRY-06** | Random/key gen uses fitting CSPRNG/KMS/HSM. | Provider configs, KMS generation audits, negative scans. |
+| **CRY-07** | Key access, separation, rotation, revocation, and destruction governed. | Key inventories, IAM policies, rotation/revocation tests. |
+| **CRY-08** | TLS/protocols/certificates comply with baseline. | Runtime handshake scans, cert validation/expiry tests. |
+| **CRY-09** | JWT/signature verification blocks algorithm confusion/downgrades. | Wrong-key/alg/issuer/aud/type tests. |
+| **CRY-10** | Crypto modules/providers meet compliance profiles if applicable. | Validation evidence, module/version/runtime verification. |
+| **CRY-11** | Legacy algorithms carry deprecation/migration deadlines. | Crypto inventories, migration metrics, exception/retire evidence. |
+| **CRY-12** | Crypto agility and PQC readiness match data lifetimes. | Dependency inventories, migration plans, pilot assessments. |
+| **CRY-13** | Crypto errors and key compromises have detection/response. | Alert tests, incident playbooks, revoke/restore drills. |
+| **CRY-14** | Evidence, findings, owners, and periodic reviews maintained. | Assessment reports, retests, risk decisions, review records. |
 
-## 29. Test matrix: chứng minh baseline được thực thi
+## 29. Test Matrix: Proving Baseline Enforcement
 
-| Test ID | Tình huống | Expected result |
+| Test ID | Scenario | Expected Result |
 | --- | --- | --- |
-| **TC-CRY-01** | Service mới dùng algorithm/mode nằm trong approved baseline. | CI/config validation chấp nhận đúng use case. |
-| **TC-CRY-02** | Developer thêm AES-ECB vào module production. | CI/policy gate phát hiện và chặn. |
-| **TC-CRY-03** | AES-GCM ciphertext bị sửa một bit. | Decrypt thất bại authentication; không trả plaintext. |
-| **TC-CRY-04** | AAD của tenant/object không khớp. | Decrypt thất bại, không đọc chéo record. |
-| **TC-CRY-05** | Nonce lặp dưới cùng key trong test harness. | Nonce manager/guard phát hiện hoặc test chứng minh construction tránh reuse. |
-| **TC-CRY-06** | Key ID không thuộc allowlist được gửi tới decrypt API. | Bị từ chối; không gọi KMS tùy ý. |
-| **TC-CRY-07** | KMS role không được cấp quyền decrypt. | Operation bị deny, audit được tạo. |
-| **TC-CRY-08** | Password verifier dùng fast hash hoặc thiếu salt. | Policy test/scan fail; không cho release. |
-| **TC-CRY-09** | Password hashing parameter thấp hơn baseline. | Từ chối hoặc tạo finding; migration path rõ. |
-| **TC-CRY-10** | TLS client thử TLS 1.0/1.1 hoặc cipher bị cấm. | Handshake không được chấp nhận. |
-| **TC-CRY-11** | TLS certificate sai hostname/expired/untrusted. | Client/server từ chối theo policy; không disable verification. |
-| **TC-CRY-12** | JWT dùng alg=none, key sai hoặc thuật toán ngoài allowlist. | Token bị từ chối. |
-| **TC-CRY-13** | JWT đúng chữ ký nhưng sai issuer/audience/type. | Token bị từ chối. |
-| **TC-CRY-14** | Signing key rotation diễn ra trong overlap window. | Key mới được dùng; key cũ chỉ được verify theo policy/thời hạn. |
-| **TC-CRY-15** | DEK được rewrap sang KEK mới. | Ciphertext vẫn decrypt được; wrapped DEK cũ được retire theo plan. |
-| **TC-CRY-16** | KMS/provider unavailable. | Failure behavior an toàn, không fallback sang key/plaintext không được phép. |
-| **TC-CRY-17** | Key compromise giả lập trong tabletop/lab. | Revoke, rotate, scope assessment, incident evidence đúng playbook. |
-| **TC-CRY-18** | Certificate gần hết hạn. | Alert/renewal workflow kích hoạt trước khi outage. |
-| **TC-CRY-19** | Legacy ciphertext cần decrypt sau migration. | Chỉ reader được duyệt đọc legacy; dữ liệu được verify và re-encrypt. |
-| **TC-CRY-20** | Source code chứa key/secret canary giả. | Secret scanning phát hiện, pipeline xử lý theo policy. |
-| **TC-CRY-21** | Config runtime khác baseline do drift. | Monitoring/attestation tạo alert/finding. |
-| **TC-CRY-22** | Provider FIPS mode được kỳ vọng nhưng app fallback sang provider khác. | Runtime compliance check phát hiện mismatch. |
-| **TC-CRY-23** | PQC/hybrid pilot gặp client không tương thích. | Fallback/negotiation theo profile được duyệt, không downgrade tùy tiện. |
-| **TC-CRY-24** | Algorithm baseline đổi version. | Impact analysis, regression, approval và evidence được cập nhật. |
+| **TC-CRY-01** | New service uses approved baseline algorithm/mode. | CI/config validation accepts for fitting use case. |
+| **TC-CRY-02** | Developer adds AES-ECB into production module. | CI/policy gate catches and blocks. |
+| **TC-CRY-03** | AES-GCM ciphertext modified by one bit. | Decryption fails authentication; zero plaintext returned. |
+| **TC-CRY-04** | Tenant/object AAD mismatch. | Decryption fails; zero cross-record reads. |
+| **TC-CRY-05** | Nonce repeated under same key in test harness. | Nonce guard detects or test proves construction prevents reuse. |
+| **TC-CRY-06** | Un-allowlisted key ID sent to decrypt API. | Rejected; zero arbitrary KMS calls. |
+| **TC-CRY-07** | KMS role lacks decrypt permissions. | Operation denied and audited. |
+| **TC-CRY-08** | Password verifier uses fast hash or lacks salt. | Policy test/scan fails; release blocked. |
+| **TC-CRY-09** | Password hashing parameters fall below baseline. | Rejected or logged as finding; clear migration path. |
+| **TC-CRY-10** | TLS client attempts TLS 1.0/1.1 or banned cipher. | Handshake rejected. |
+| **TC-CRY-11** | TLS cert has wrong hostname/expired/untrusted. | Client/server rejects per policy without disabling validation. |
+| **TC-CRY-12** | JWT uses `alg=none`, wrong key, or off-allowlist algorithm. | Token rejected. |
+| **TC-CRY-13** | JWT has valid signature yet wrong issuer/audience/type. | Token rejected. |
+| **TC-CRY-14** | Signing key rotation inside overlap window. | New key active; old key restricted to verify per policy/window. |
+| **TC-CRY-15** | DEK rewrapped to new KEK. | Ciphertext remains decryptable; old wrapped DEK retired per plan. |
+| **TC-CRY-16** | KMS/provider unavailable. | Safe failure behavior; zero unpermitted key/plaintext fallbacks. |
+| **TC-CRY-17** | Simulated key compromise in tabletop/lab. | Revoke, rotate, scope assessment, incident evidence per playbook. |
+| **TC-CRY-18** | Certificate nearing expiry. | Alerts/renewal workflows fire before outage. |
+| **TC-CRY-19** | Legacy ciphertext needs post-migration decryption. | Only authorized readers read legacy; data verified and re-encrypted. |
+| **TC-CRY-20** | Source contains synthetic canary key/secret. | Secret scanner flags; pipeline handles per policy. |
+| **TC-CRY-21** | Runtime config drifts off baseline. | Monitoring/attestation fires alert/finding. |
+| **TC-CRY-22** | FIPS provider expected yet app falls back elsewhere. | Runtime compliance check catches mismatch. |
+| **TC-CRY-23** | PQC/hybrid pilot meets incompatible client. | Approved profile fallback/negotiation—no arbitrary downgrade. |
+| **TC-CRY-24** | Algorithm baseline version changes. | Impact analysis, regression, approvals, and evidence updated. |
 
-### Kiểm thử phải bao gồm
+### Testing Must Cover
 
-- **Positive:** dữ liệu đúng format/algorithm/key decrypt/verify thành công.
-- **Negative:** ciphertext/tag/signature/cert/token/parameter sai bị từ chối.
-- **Failure:** KMS down, key revoked, provider mismatch, clock skew, rotation overlap.
-- **Concurrency/scale:** nonce/key usage ở nhiều node, throughput, queue retry, migration batch.
-- **Compatibility:** client/protocol/certificate/key versions cũ trong scope cho phép.
-- **Runtime:** cấu hình thực tế sau deploy, không chỉ unit tests.
+- **Positive:** valid format/algorithm/key decrypts/verifies cleanly.
+- **Negative:** tampered ciphertext/tag/signature/cert/token/parameter rejected.
+- **Failure:** KMS down, revoked key, provider mismatch, clock skew, rotation overlap.
+- **Concurrency/scale:** multi-node nonce/key usage, throughput, queue retries, migration batches.
+- **Compatibility:** legacy clients/protocols/certs/key versions within permitted scope.
+- **Runtime:** live post-deploy configuration, not solely unit tests.
 
-Không tự chạy fuzz/penetration tests lên HSM/KMS production nếu chưa có kế hoạch và quyền phù hợp; dùng test environment hoặc quy trình kiểm thử được phê duyệt.
+Never run unapproved fuzz/penetration tests against production HSMs/KMSs; use test environments or approved test workflows.
 
-## 30. Evidence package cho security assurance
+## 30. Evidence Package for Security Assurance
 
-| Artifact | Điều cần thể hiện | Giới hạn cần ghi |
+| Artifact | What It Must Show | Limitations to Note |
 | --- | --- | --- |
-| **Crypto baseline** | Version, approved algorithms/parameters, use cases, owners, exceptions. | Policy chưa chứng minh runtime compliance. |
-| **Crypto inventory/CBOM** | Algorithms, libraries, providers, certificates, key references, services. | Scanner có thể bỏ sót dynamic/runtime/managed crypto. |
-| **Architecture/data-flow** | Encryption boundaries, key custody, KMS/HSM, TLS termination, trust. | Diagram cần đối chiếu triển khai. |
-| **Code/config review** | Primitive/mode/parameter, error handling, key access. | Không chứng minh vận hành hoặc key material an toàn. |
-| **Automated test results** | Positive/negative/failure cases, build/version, test data. | Coverage phải rõ; test không bao phủ mọi môi trường. |
-| **Runtime handshake/config evidence** | TLS versions, cipher suites, cert chain và actual negotiation. | Snapshot có timestamp, endpoint/region. |
-| **KMS/HSM evidence** | Key policy, module/provider, audit, access review, rotation. | Không xuất raw key; scope/module validation cần xác minh. |
-| **Migration evidence** | Legacy inventory, re-encryption/rewrap, validation, remaining backlog. | Dữ liệu chưa migrate và lý do/expiry. |
-| **Incident/exception records** | Key compromise, algorithm exception, approver, expiry, compensating controls. | Risk acceptance không biến control fail thành pass. |
-| **Continuous monitoring** | Drift, key/cert expiry, provider health, weak algorithm detections. | Mất telemetry phải được coi là coverage gap. |
+| **Crypto baseline** | Version, approved algorithms/parameters, use cases, owners, exceptions. | Policy alone doesn't prove runtime compliance. |
+| **Crypto inventory/CBOM** | Algorithms, libraries, providers, certificates, key refs, services. | Scanners can miss dynamic/runtime/managed crypto. |
+| **Architecture/data-flow** | Encryption boundaries, key custody, KMS/HSM, TLS termination, trust. | Diagrams require reconciliation against deployments. |
+| **Code/config review** | Primitives/modes/parameters, error handling, key access. | Doesn't prove runtime operations or key safety. |
+| **Automated test results** | Positive/negative/failure cases, builds/versions, test data. | Scope explicit; tests don't cover every environment. |
+| **Runtime handshake/config evidence** | Live TLS versions, cipher suites, cert chains, actual negotiation. | Timestamped snapshots with endpoint/region. |
+| **KMS/HSM evidence** | Key policies, modules/providers, audits, access reviews, rotation. | Never export raw keys; verify module validation scope. |
+| **Migration evidence** | Legacy inventory, re-encryption/rewraps, validation, remaining backlog. | Unmigrated data plus rationale/expiry. |
+| **Incident/exception records** | Key compromises, algorithm exceptions, approvers, expiries, compensating controls. | Risk acceptance never turns failed controls into passes. |
+| **Continuous monitoring** | Drift, key/cert expiry, provider health, weak algorithm detections. | Lost telemetry counts as a coverage gap. |
 
-### Evidence quality
+### Evidence Quality
 
-Mỗi artifact cần có **source, time, environment, service, baseline version, algorithm parameters, build/provider version, reviewer, result, coverage và limitation**. Không đưa key material, plaintext nhạy cảm hoặc credential vào report. Dùng key IDs, fingerprints/certificate references và metadata đã được bảo vệ.
+Every artifact requires **source, timestamp, environment, service, baseline version, algorithm parameters, build/provider version, reviewer, result, coverage, and limitations**. Never put key material, sensitive plaintext, or credentials in reports. Use key IDs, fingerprints/certificate references, and protected metadata.
 
-## 31. Exceptions và risk acceptance
+## 31. Exceptions and Risk Acceptance
 
-Một hệ thống legacy có thể chưa thể thay cipher suite ngay vì thiết bị/đối tác cũ. Exception cần được quản trị có thời hạn:
+A legacy system might not swap cipher suites immediately due to older hardware/partners. Exceptions require time-bound governance:
 
-| Trường | Nội dung |
+| Field | Content |
 | --- | --- |
-| Exception ID | Định danh duy nhất. |
-| Baseline requirement | Algorithm/mode/protocol/parameter đang không đạt. |
+| Exception ID | Unique identifier. |
+| Baseline requirement | Unmet algorithm/mode/protocol/parameter. |
 | Scope | Service, endpoint, data class, environment, client population. |
-| Rationale | Tại sao chưa thể migrate, dependency nào bị ảnh hưởng. |
+| Rationale | Why migration can't happen yet; affected dependencies. |
 | Risk assessment | Confidentiality/integrity, exposure, lifetime, impact, uncertainty. |
-| Compensating controls | Network isolation, access restriction, data minimization, monitoring. |
-| Owner/approver | Control owner, risk owner và cấp có thẩm quyền. |
-| Expiry/milestones | Ngày hết hạn, mốc migration, trigger thu hồi. |
-| Evidence | Test/monitoring và review theo chu kỳ. |
-| Closure | Retest trên baseline mới, xác minh legacy path đã tắt. |
+| Compensating controls | Network isolation, access limits, data minimization, monitoring. |
+| Owner/approver | Control owner, risk owner, and authorized decision-maker. |
+| Expiry/milestones | Expiration date, migration milestones, revocation triggers. |
+| Evidence | Periodic tests/monitoring and reviews. |
+| Closure | Retest against new baseline; verify legacy path turned off. |
 
-**Exception không làm thuật toán yếu trở thành approved.** Control vẫn ghi gap/exception; nếu nghĩa vụ bắt buộc không cho phép, không thể tự ký chấp nhận thay quy định.
+**Exceptions do not make weak algorithms approved.** Controls still record gaps/exceptions; mandatory legal/regulatory rules cannot simply be signed away internally.
 
-## 32. RACI và trách nhiệm
+## 32. RACI and Responsibilities
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 | --- | --- |
-| **Cryptography/standard owner** | Duy trì baseline, version, approved list, deprecation policy và review chuẩn. |
-| **Security architect** | Phân tích use case, threat model, crypto design, key hierarchy và crypto agility. |
-| **Application/service owner** | Áp dụng baseline vào code/config, quản lý data format, test và remediation. |
-| **Platform/KMS/HSM owner** | Quản lý provider/module, key generation/storage/access/rotation và availability. |
-| **PKI owner** | Certificate issuance, trust, renewal, revocation và private key custody. |
+| **Cryptography/standard owner** | Maintains baseline, versions, approved lists, deprecation policy, and standard reviews. |
+| **Security architect** | Analyzes use cases, threat models, crypto designs, key hierarchies, and crypto agility. |
+| **Application/service owner** | Implements baseline in code/configs, manages data formats, tests, and remediation. |
+| **Platform/KMS/HSM owner** | Manages providers/modules, key generation/storage/access/rotation, and availability. |
+| **PKI owner** | Certificate issuance, trust, renewal, revocation, and private key custody. |
 | **DevSecOps** | CI checks, dependency/secret scanning, SBOM/CBOM, runtime drift detection. |
-| **Security assessor/auditor** | Kiểm chứng implementation/operation/evidence và báo finding độc lập phù hợp. |
-| **Risk owner** | Quyết định treatment/residual risk trong thẩm quyền. |
-| **Incident responder** | Xử lý key compromise, weak crypto exposure và điều tra tác động. |
+| **Security assessor/auditor** | Verifies implementation/operation/evidence and reports independent findings. |
+| **Risk owner** | Decides risk treatment/residual risk within authority. |
+| **Incident responder** | Handles key compromises, weak crypto exposures, and impact investigations. |
 
-### RACI minh họa
+### Illustrative RACI
 
 R = Responsible; A = Accountable; C = Consulted; I = Informed.
 
-| Hoạt động | Standard owner | App owner | Platform/KMS | Assessor | Risk owner |
+| Activity | Standard Owner | App Owner | Platform/KMS | Assessor | Risk Owner |
 | --- | :---: | :---: | :---: | :---: | :---: |
-| Ban hành algorithm baseline | **A/R** | C | C | C | C |
-| Thiết kế crypto theo use case | C | **A/R** | R | C | I |
-| Quản lý key/KMS policy | C | C | **A/R** | C | I |
-| Thực thi CI/runtime conformance | A | **R** | R | C | I |
-| Assessment và báo findings | C | C | C | **A/R** | I |
-| Remediation crypto/code/config | C | **A/R** | R | C | C |
-| Chấp nhận residual risk/exception | C | C | C | C | **A/R** |
-| Deprecation/migration program | **A** | R | R | C | C |
+| Publish algorithm baseline | **A/R** | C | C | C | C |
+| Design crypto per use case | C | **A/R** | R | C | I |
+| Manage key/KMS policies | C | C | **A/R** | C | I |
+| Enforce CI/runtime conformance | A | **R** | R | C | I |
+| Assess and report findings | C | C | C | **A/R** | I |
+| Remediate crypto/code/configs | C | **A/R** | R | C | C |
+| Accept residual risk/exceptions | C | C | C | C | **A/R** |
+| Deprecation/migration programs | **A** | R | R | C | C |
 
-Tổ chức cần điều chỉnh RACI theo quyền thật. Người phát triển không tự phê duyệt ngoại lệ production chỉ vì họ hiểu compatibility issue; assessor không sở hữu remediation thay service owner.
+Tailor RACI to real authorities. Developers must not self-approve production exceptions simply because they understand compatibility constraints; assessors do not own remediation instead of service owners.
 
-## 33. Case study: dữ liệu điểm dùng AES-GCM nhưng nonce bị tái sử dụng
+## 33. Case Study: Grade Data Using AES-GCM Yet Reusing Nonces
 
-### Bối cảnh
+### Context
 
-Một service mã hóa bài thi và điểm bằng AES-GCM. Developer dùng một nonce cố định được cấu hình trong môi trường để giảm chi phí sinh ngẫu nhiên. Unit test cho thấy encrypt/decrypt thành công, nên control được ghi PASS.
+A service encrypts exams and grades with AES-GCM. A developer uses a static nonce configured in the environment to save random-generation overhead. Unit tests pass encrypt/decrypt, so the control is marked PASS.
 
-Sau một lần review, assessor phát hiện cùng key được dùng cho nhiều bản ghi với cùng nonce. Ciphertext vẫn decrypt bình thường nên lỗi không xuất hiện trong happy-path test.
+During a review, an assessor discovers the same key is used across multiple records with the exact same nonce. Ciphertext still decrypted normally, hiding the flaw from happy-path tests.
 
-### Phân tích
+### Analysis
 
-| Thành phần | Quan sát | Kết luận |
+| Component | Observation | Conclusion |
 | --- | --- | --- |
-| Algorithm | AES-GCM là AEAD construction được baseline chấp thuận. | Tên thuật toán đúng không bảo đảm cách dùng đúng. |
-| Nonce | Một giá trị cố định dưới cùng key. | **Nonce reuse** vi phạm điều kiện an toàn của construction. |
-| Key scope | Một key dùng cho nhiều records/nodes. | Usage/uniqueness risk tăng; cần xem key hierarchy. |
-| Test coverage | Chỉ encrypt/decrypt round-trip. | Không test nonce uniqueness, tamper và concurrent writes. |
-| Assurance claim | “Dữ liệu được mã hóa AES-GCM nên an toàn.” | Claim quá rộng, bỏ qua implementation failure. |
+| Algorithm | AES-GCM is a baseline-approved AEAD construction. | Naming the right algorithm doesn't ensure right usage. |
+| Nonce | Fixed static value under the same key. | **Nonce reuse** violates security requirements of the construction. |
+| Key scope | One key shared across records/nodes. | Usage/uniqueness risk increases; examine key hierarchy. |
+| Test coverage | Only round-trip encrypt/decrypt. | Missed nonce uniqueness, tampering, and concurrent writes. |
+| Assurance claim | "Data is encrypted with AES-GCM so it's safe." | Overbroad claim ignoring implementation failure. |
 
-### Xử lý và remediation
+### Handling and Remediation
 
-1. **Containment:** dừng encryption path lỗi theo change/incident process; tránh tạo ciphertext mới bằng nonce strategy không an toàn.
-2. **Impact assessment:** xác định key, records, thời gian, node, backup và khả năng plaintext/ciphertext đã bị phơi lộ; phối hợp incident response.
-3. **Key strategy:** xác định key rotation/revocation cần thiết, DEK scope và KMS hierarchy; không chỉ đổi nonce config rồi bỏ qua dữ liệu cũ.
-4. **Data migration:** thiết kế format version mới, re-encrypt dữ liệu trong scope, kiểm tag/integrity và khả năng phục hồi.
-5. **Implementation:** dùng nonce strategy có kiểm chứng theo baseline, quản lý usage limits và tránh reuse giữa node/retry.
-6. **Testing:** thêm tests nonce collision/reuse guard, tamper/AAD mismatch, concurrency, KMS failure và legacy read.
-7. **Evidence:** lưu code/config review, build, test report, key rotation/incident records và danh sách data đã migrate.
-8. **Closure:** assessor retest; control owner cập nhật inventory/baseline; risk owner quyết định residual risk và monitoring.
+1. **Containment:** halt the flawed encryption path via change/incident processes; stop generating new ciphertext with the unsafe nonce strategy.
+2. **Impact assessment:** identify affected keys, records, timeframes, nodes, backups, and potential plaintext/ciphertext exposure; coordinate with incident response.
+3. **Key strategy:** determine necessary key rotation/revocation, DEK scopes, and KMS hierarchy—don't merely change nonce config and ignore legacy data.
+4. **Data migration:** design a new versioned format, re-encrypt in-scope data, verify tags/integrity and restorability.
+5. **Implementation:** adopt a baseline-verified nonce strategy, enforce usage caps, and prevent node/retry collisions.
+6. **Testing:** add nonce collision/reuse guards, tamper/AAD mismatch, concurrency, KMS failure, and legacy-read tests.
+7. **Evidence:** archive code/config reviews, builds, test reports, key rotation/incident records, and migrated data counts.
+8. **Closure:** assessor retests; control owner updates inventory/baseline; risk owner decides residual risk and monitoring.
 
-### Claim sau remediation
+### Post-Remediation Claim
 
-“Trong service và build đã đánh giá, dữ liệu mới dùng AES-GCM theo profile được duyệt; nonce strategy và key usage được kiểm thử trên các node thuộc scope, AAD gắn với tenant/record, tamper test bị từ chối. Dữ liệu cũ được phân loại và migrate theo kế hoạch; các bản ghi chưa xác minh được giữ trong finding riêng.”
+"Within the assessed service and build, new data uses AES-GCM per the approved profile; the nonce strategy and key usage were tested across in-scope nodes, AAD binds to tenant/record, and tamper tests fail cleanly. Legacy data was classified and migrated per plan; unverified records remain tracked in a separate finding."
 
-Không nói “đã khắc phục toàn bộ” nếu chưa đối soát backup, replica, export và ciphertext ngoài inventory.
+Never state "completely remediated" without reconciling backups, replicas, exports, and out-of-inventory ciphertexts.
 
-## 34. Continuous assurance: chỉ số và trigger
+## 34. Continuous Assurance: Metrics and Triggers
 
-| KPI/KRI | Mục tiêu theo dõi | Cẩn trọng khi diễn giải |
+| KPI/KRI | Monitoring Objective | Interpretation Caution |
 | --- | --- | --- |
-| **Crypto inventory coverage** | Service/dependency/runtime có algorithm và owner. | Source scanning không bao phủ mọi managed service. |
-| **Approved baseline conformance** | Tỷ lệ endpoints/workloads đúng version/profile. | Phải xác định mẫu số và telemetry freshness. |
-| **Prohibited/deprecated usage** | Số trường hợp, severity, tuổi exception. | Không che giấu bằng cách loại khỏi inventory. |
-| **Key rotation/revocation compliance** | Khóa đến hạn, rotate/revoke đúng trigger. | Không dùng một cadence cho mọi key type. |
-| **KMS/HSM access anomalies** | Decrypt/export/administrative activity bất thường. | Cần kiểm sensor/alert health. |
-| **Certificate expiry posture** | Cert gần hết hạn/expired và ownership. | Một cert hết hạn có thể ảnh hưởng nhiều services. |
-| **TLS negotiation posture** | Version/cipher suites thực tế đang được negotiate. | Config file không chắc phản ánh load balancer/client path. |
-| **Crypto exception aging** | Gap và milestone quá hạn. | Risk acceptance không làm giảm technical weakness tự động. |
-| **Migration progress** | Dữ liệu/keys còn ở legacy format. | % cao không nói rõ phần còn lại có risk cao nhất không. |
-| **Test coverage** | AEAD tamper, nonce, key rotation, downgrade, JWT algorithm tests. | Test count không thay risk-based coverage. |
+| **Crypto inventory coverage** | Services/dependencies/runtimes with mapped algorithms and owners. | Source scanning misses many managed services. |
+| **Approved baseline conformance** | % of endpoints/workloads meeting version/profile. | Establish denominators and telemetry freshness. |
+| **Prohibited/deprecated usage** | Instance counts, severities, exception ages. | Never hide by dropping from inventory. |
+| **Key rotation/revocation compliance** | Due keys rotated/revoked on triggers. | Never apply one cadence to all key types. |
+| **KMS/HSM access anomalies** | Unusual decrypt/export/admin activity. | Verify sensor/alert health. |
+| **Certificate expiry posture** | Expiring/expired certs and ownership. | One expired cert can break multiple services. |
+| **TLS negotiation posture** | Live negotiated versions/cipher suites. | Config files may differ from LB/client paths. |
+| **Crypto exception aging** | Overdue gaps and milestones. | Risk acceptance never reduces technical weaknesses. |
+| **Migration progress** | Data/keys remaining on legacy formats. | High % doesn't show if the remainder carries highest risk. |
+| **Test coverage** | AEAD tamper, nonce, key rotation, downgrade, JWT algorithm tests. | Test counts don't replace risk-based coverage. |
 
-### Trigger reassessment
+### Reassessment Triggers
 
-- Advisory mới hoặc standard/profile thay đổi.
-- Library/JDK/OpenSSL/KMS/HSM/provider update.
-- Certificate/key compromise, suspected leak, secret scanning finding.
-- Thêm service, data class, region, processor hoặc protocol.
-- Thay key hierarchy, key rotation, KMS IAM policy, HSM configuration.
-- TLS endpoint/ingress/service mesh thay đổi.
-- Thêm workload, mobile/embedded client hoặc vendor không support baseline.
-- PQC standards/profile hoặc threat horizon thay đổi.
-- Exception sắp hết hạn, migration chậm hoặc runtime telemetry mất coverage.
+- New advisories or standard/profile revisions.
+- Library/JDK/OpenSSL/KMS/HSM/provider updates.
+- Certificate/key compromises, suspected leaks, secret scanning findings.
+- Adding services, data classes, regions, processors, or protocols.
+- Changes to key hierarchies, rotation, KMS IAM policies, or HSM configs.
+- TLS endpoint/ingress/service mesh changes.
+- Adding workloads, mobile/embedded clients, or vendors failing baseline support.
+- PQC standard/profile or threat-horizon updates.
+- Expiring exceptions, stalled migrations, or lost runtime telemetry coverage.
 
-Mỗi trigger cần **impact analysis**: algorithm, key, data, service, test và evidence nào bị ảnh hưởng; không tự tái sử dụng kết luận PASS ngoài scope.
+Every trigger demands **impact analysis**: which algorithms, keys, data, services, tests, and evidence are affected—never carry over out-of-scope PASS conclusions.
 
-## 35. Sai lầm thường gặp
+## 35. Common Mistakes
 
-| Sai lầm | Vì sao sai? | Cách sửa |
+| Mistake | Why Wrong? | Correction |
 | --- | --- | --- |
-| “AES-256 là đủ an toàn cho mọi thứ.” | Không xét mode, nonce, key management, integrity và data lifetime. | Baseline đầy đủ theo use case. |
-| “Hash dữ liệu là mã hóa dữ liệu.” | Hash không thể giải mã và không chứng minh nguồn. | Phân biệt encryption/hash/MAC/signature. |
-| “SHA-256 phù hợp lưu password.” | Hash nhanh, dễ brute-force offline. | Password KDF như Argon2id/scrypt/PBKDF2 theo profile. |
-| “AES-GCM nonce có thể cố định.” | Reuse nonce dưới cùng key phá tính chất AEAD. | Unique nonce strategy và usage controls. |
-| “CBC chỉ cần padding đúng.” | Không có integrity, có thể tạo oracle. | Ưu tiên AEAD; legacy cần MAC và review construction. |
-| “XTS cũng là AEAD.” | XTS không cung cấp authentication như GCM. | Chỉ dùng đúng storage sector context. |
-| “TLS có HTTPS là xong.” | Có thể downgrade, cert sai, hop sau termination cleartext. | Runtime handshake/cert/peer verification. |
-| “JWT có signature thì tin alg header.” | Algorithm confusion và key selection attack. | Allowlist, issuer/audience/type, trusted key resolver. |
-| “KMS nghĩa là khóa không thể bị lộ.” | Policy/identity/decrypt access có thể quá rộng. | Least privilege, audit, separation, incident plan. |
-| “Rotate khóa theo 90 ngày cho mọi loại.” | Không xét cryptoperiod, key type và usage limits. | Risk/standard-based policy theo từng key class. |
-| “FIPS algorithm đồng nghĩa FIPS compliant.” | Module validation và operational scope là yêu cầu khác. | Kiểm module/provider/version/environment. |
-| “Không tìm thấy crypto trong source nghĩa không có.” | Có managed services, runtime config và protocol termination. | Crypto inventory/CBOM và runtime discovery. |
-| “PQC là thay AES bằng thuật toán mới.” | PQC chủ yếu tác động public-key families; migration phức tạp. | Inventory, standards, pilot và protocol transition. |
-| “Exception được ký nghĩa control PASS.” | Risk acceptance không xóa gap. | Giữ trạng thái exception và deadline. |
+| "AES-256 is secure enough for anything." | Ignores mode, nonce, key management, integrity, and data lifetime. | Complete use-case baseline. |
+| "Hashing data is encrypting data." | Hashes cannot decrypt and prove no origin. | Separate encryption/hash/MAC/signatures. |
+| "SHA-256 works fine for storing passwords." | Fast hash cracks easily offline. | Use Argon2id/scrypt/PBKDF2 per profile. |
+| "AES-GCM nonces can stay static." | Reusing nonces under one key breaks AEAD security. | Unique nonce strategy and usage caps. |
+| "CBC just needs right padding." | Lacks integrity; risks padding oracles. | Prefer AEAD; legacy needs MAC and reviewed construction. |
+| "XTS is AEAD too." | XTS lacks authentication like GCM. | Restrict to storage sector contexts. |
+| "Having HTTPS solves TLS." | Downgrades, wrong certs, or cleartext post-termination hops may exist. | Runtime handshake/cert/peer verification. |
+| "Signed JWT means trust the `alg` header." | Algorithm confusion and key selection attacks. | Allowlist, issuer/audience/type, trusted key resolver. |
+| "KMS means keys can't be exposed." | Policies/identities/decrypt rights may be overbroad. | Least privilege, audits, separation, incident plans. |
+| "Rotate every key type every 90 days." | Ignores cryptoperiods, key types, and usage limits. | Risk/standard-driven policies per key class. |
+| "FIPS algorithm means FIPS compliant." | Module validation and operational scope are separate requirements. | Inspect modules/providers/versions/environments. |
+| "Zero crypto in source means zero crypto used." | Managed services, runtime configs, and protocol termination exist. | Crypto inventory/CBOM and runtime discovery. |
+| "PQC means swapping AES for new algorithms." | PQC impacts public-key families primarily; complex migrations. | Inventory, standards, pilots, protocol transitions. |
+| "Signed exception means control PASS." | Risk acceptance never erases the gap. | Preserve exception status and deadlines. |
 
-## 36. Bài tập tình huống và gợi ý trả lời
+## 36. Scenario Exercises and Suggested Answers
 
-### Tình huống A — AES-256-CBC không có MAC
+### Scenario A — AES-256-CBC Without MAC
 
-Một service mã hóa dữ liệu nhạy cảm bằng AES-256-CBC, lưu IV cạnh ciphertext. Developer nói key size 256 bit nên an toàn.
+A service encrypts sensitive data using AES-256-CBC, storing the IV beside ciphertext. The developer claims 256-bit keys ensure safety.
 
-**Câu hỏi:** Baseline cần đánh giá gì?
+**Question:** What must the baseline evaluate?
 
-**Định hướng:** CBC không tự xác thực; xem integrity/padding oracle, MAC construction, error handling và migration sang AEAD. Key size không bù thiếu authentication.
+**Guidance:** CBC lacks authentication; examine integrity/padding oracles, MAC construction, error handling, and migration to AEAD. Key size never compensates for missing authentication.
 
-### Tình huống B — Hash password bằng SHA-512
+### Scenario B — Hashing Passwords with SHA-512
 
-Database lưu SHA-512(password) với salt cố định cho cả hệ thống.
+A database stores `SHA-512(password)` with one system-wide static salt.
 
-**Câu hỏi:** Lỗi nằm ở đâu?
+**Question:** Where is the flaw?
 
-**Định hướng:** Fast hash và salt dùng chung không phù hợp password storage; chuyển sang password KDF chuyên dụng, salt riêng, parameter phù hợp, migration/rehash và incident response nếu DB lộ.
+**Guidance:** Fast hashes and shared salts fail password storage; switch to dedicated password KDFs, unique per-user salts, tuned parameters, migration/rehashing, and incident response if the DB leaked.
 
-### Tình huống C — TLS 1.0 còn ở load balancer
+### Scenario C — TLS 1.0 Lingering at Load Balancer
 
-Ứng dụng Spring Boot chỉ khai báo TLS 1.3 nhưng public load balancer vẫn negotiate TLS 1.0.
+A Spring Boot app configures TLS 1.3 only, yet the public load balancer still negotiates TLS 1.0.
 
-**Câu hỏi:** Evidence nào quyết định?
+**Question:** Which evidence governs?
 
-**Định hướng:** Runtime handshake tại edge và mọi hop; kiểm load balancer, service mesh, cert, client path. Source config của backend không đủ.
+**Guidance:** Runtime handshakes at the edge and every hop; inspect load balancers, service meshes, certs, and client paths. Backend source config is insufficient.
 
-### Tình huống D — KMS role cho phép mọi service decrypt
+### Scenario D — KMS Role Lets Every Service Decrypt
 
-Một role dùng chung có quyền decrypt tất cả keys trong production.
+One shared role holds decrypt rights for every production key.
 
-**Câu hỏi:** KMS có tự làm giảm rủi ro không?
+**Question:** Does KMS inherently mitigate the risk?
 
-**Định hướng:** Không. Cần scope theo purpose/key/tenant, workload identity, separation, audit/anomaly detection, key access review và tests từ role không được phép.
+**Guidance:** No. Scope by purpose/key/tenant, workload identities, separation, audit/anomaly detection, key access reviews, and unauthorized-role negative tests.
 
-### Tình huống E — Hệ thống legacy dùng RSA-1024
+### Scenario E — Legacy System Using RSA-1024
 
-Một đối tác cũ chỉ hỗ trợ certificate/key legacy.
+An old partner supports only legacy certificates/keys.
 
-**Câu hỏi:** Có thể giữ không thời hạn?
+**Question:** Can this stay indefinitely?
 
-**Định hướng:** Không. Lập inventory, đánh giá exposure/data lifetime/compliance, exception có expiry/compensating controls và migration milestones; kiểm negotiation thực tế.
+**Guidance:** No. Inventory it, assess exposure/data lifetime/compliance, issue a time-bound exception with compensating controls and migration milestones, and check live negotiation.
 
-### Tình huống F — AES-GCM tag sai nhưng API vẫn trả dữ liệu
+### Scenario F — AES-GCM Tag Fails Yet API Still Returns Data
 
-Developer catch exception rồi trả cache plaintext trước đó để tránh lỗi.
+A developer catches decryption exceptions and returns previously cached plaintext to prevent errors.
 
-**Câu hỏi:** Vi phạm gì?
+**Question:** What is violated?
 
-**Định hướng:** Bỏ qua authentication failure và có thể trả dữ liệu sai/nguy hiểm. Phải fail closed theo policy, không trả plaintext không được xác thực; log an toàn và test tamper.
+**Guidance:** Bypasses authentication failure and risks returning corrupt/dangerous data. Must fail closed per policy, never return unauthenticated plaintext; log safely and add tamper tests.
 
-### Tình huống G — JWT kid lấy từ URL
+### Scenario G — JWT `kid` Fetched from URL
 
-JWT header có kid là URL; backend fetch key từ URL đó để verify.
+A JWT header supplies a URL as `kid`; the backend fetches the verification key from that URL.
 
-**Câu hỏi:** Rủi ro?
+**Question:** What is the risk?
 
-**Định hướng:** Attacker kiểm soát key source/SSRF/algorithm confusion. kid chỉ tra trong key set/issuer đã tin, không fetch URL tùy ý.
+**Guidance:** Attacker-controlled key sources, SSRF, and algorithm confusion. Look up `kid` solely inside trusted key sets/issuers—never fetch arbitrary URLs.
 
-### Tình huống H — Chuẩn PQC mới
+### Scenario H — New PQC Standards
 
-Một vendor đề xuất tự ghép thuật toán hậu lượng tử với RSA hiện tại cho TLS.
+A vendor proposes combining a custom post-quantum algorithm with current RSA in TLS.
 
-**Câu hỏi:** Có nên triển khai ngay?
+**Question:** Should this deploy immediately?
 
-**Định hướng:** Không tự ghép crypto. Kiểm chuẩn/profile chính thức, protocol/provider interoperability, hybrid migration guidance, performance, certificates, logging và test trong pilot.
+**Guidance:** Never invent custom hybrid crypto. Verify official standards/profiles, protocol/provider interoperability, hybrid migration guidance, performance, certificates, logging, and pilot tests.
 
-## 37. Checklist và tài liệu tham khảo
+## 37. Checklist and References
 
-Trước khi tuyên bố **algorithm baseline đã được triển khai và đáp ứng security assurance**, hãy kiểm:
+Before declaring an **algorithm baseline implemented and meeting security assurance**, verify:
 
-1. **Purpose:** Mục tiêu bảo mật, data classification và protection lifetime đã rõ?
-2. **Inventory:** Có crypto inventory/CBOM cho source, dependencies, certificates, KMS/HSM và runtime?
-3. **Governance:** Baseline có version, owner, approver, effective date và review triggers?
-4. **Algorithm:** Đã chỉ rõ primitive, algorithm, mode/construction và mục đích?
-5. **Parameters:** Key length, nonce/IV, tag, curve, padding, KDF cost và protocol version có được định nghĩa?
-6. **AEAD:** Nonce uniqueness, tag verification, AAD binding và failure behavior được kiểm?
-7. **Hash/MAC/signature:** Dùng đúng primitive, không nhầm integrity/hash với authenticity?
-8. **Passwords:** Có password KDF, salt riêng, parameter review, migration/rehash?
-9. **Randomness:** CSPRNG/key generation được dùng đúng, không hard-code hoặc weak PRNG?
-10. **Key management:** KMS/HSM, key separation, IAM, rotation, revoke, backup, recovery và destroy?
-11. **TLS/PKI:** Protocol negotiation, cert chain/hostname, private key, expiry/revocation và mọi hop?
-12. **JWT/protocol:** Algorithm allowlist, issuer/audience/type/time, key selection và downgrade controls?
-13. **Compliance:** Module/provider validation đúng scope nếu FIPS/contract yêu cầu?
-14. **Legacy:** Deprecated/prohibited algorithms có migration, exception expiry và reader controls?
-15. **Crypto agility/PQC:** Metadata/version, dependency inventory, data lifetime và migration readiness?
-16. **Tests:** Positive, negative, failure, tamper, nonce, concurrency, rotation, revocation và runtime?
-17. **Evidence:** Source, build, environment, baseline version, reviewer, coverage và limitations?
-18. **Ownership:** Standard, app, platform/KMS, PKI, assessor và risk owner rõ?
-19. **Findings:** Gap có remediation, retest, deadline và quyết định residual risk đúng thẩm quyền?
-20. **Continuous:** Drift, key/cert expiry, advisory, provider update và telemetry health được theo dõi?
+1. **Purpose:** Are security objectives, data classifications, and protection lifetimes clear?
+2. **Inventory:** Does a crypto inventory/CBOM span source, dependencies, certificates, KMS/HSM, and runtime?
+3. **Governance:** Does the baseline hold a version, owner, approver, effective date, and review triggers?
+4. **Algorithm:** Are primitives, algorithms, modes/constructions, and purposes specified?
+5. **Parameters:** Are key lengths, nonces/IVs, tags, curves, padding, KDF costs, and protocol versions defined?
+6. **AEAD:** Are nonce uniqueness, tag verification, AAD binding, and failure behaviors verified?
+7. **Hash/MAC/signature:** Are right primitives used without confusing integrity/hashes with authenticity?
+8. **Passwords:** Are password KDFs, unique salts, parameter reviews, and migration/rehashing enforced?
+9. **Randomness:** Are CSPRNG/key generation used properly without hard-coding or weak PRNGs?
+10. **Key management:** Are KMS/HSM, key separation, IAM, rotation, revocation, backups, recovery, and destruction governed?
+11. **TLS/PKI:** Are protocol negotiation, cert chains/hostnames, private keys, expiry/revocation, and all hops verified?
+12. **JWT/protocol:** Are algorithm allowlists, issuer/audience/type/time, key selection, and downgrade controls verified?
+13. **Compliance:** Are module/provider validations within exact scope if FIPS/contracts require?
+14. **Legacy:** Do deprecated/prohibited algorithms carry migrations, exception expiries, and reader controls?
+15. **Crypto agility/PQC:** Are metadata/versions, dependency inventories, data lifetimes, and migration readiness maintained?
+16. **Tests:** Are positive, negative, failure, tamper, nonce, concurrency, rotation, revocation, and runtime tests covered?
+17. **Evidence:** Are source, build, environment, baseline version, reviewer, coverage, and limitations clear?
+18. **Ownership:** Are standard, app, platform/KMS, PKI, assessor, and risk owners clear?
+19. **Findings:** Do gaps have remediation, retests, deadlines, and authorized residual risk decisions?
+20. **Continuous:** Are drift, key/cert expiry, advisories, provider updates, and telemetry health monitored?
 
-**Ghi nhớ:** Algorithm baseline không phải danh sách tên thuật toán đẹp mắt. Đó là **quy tắc có thể kiểm chứng về cách lựa chọn và sử dụng mật mã** trong từng mục đích, đi kèm tham số, provider, khóa, vòng đời, test và bằng chứng. Một chương trình **security assurance** đáng tin phải chứng minh được cả thuật toán được chọn đúng, implementation đúng, key được bảo vệ và hệ thống có thể thay đổi an toàn khi chuẩn hoặc rủi ro thay đổi.
+**Key takeaway:** An algorithm baseline is not a decorative list of algorithm names. It is a **verifiable rule set governing how cryptography is selected and used** per purpose—encompassing parameters, providers, keys, lifecycles, tests, and evidence. A credible **security assurance** program proves algorithms are well-chosen, implementations are sound, keys are protected, and systems can adapt safely when standards or risks evolve.
 
-### Tài liệu tham khảo định hướng
+### Guiding References
 
-- **NIST SP 800-57 Part 1:** khuyến nghị quản lý khóa mật mã, key types, cryptoperiod và lifecycle.
-- **NIST SP 800-131A:** chuyển đổi thuật toán/key lengths và trạng thái chấp nhận/deprecation theo phiên bản.
-- **NIST SP 800-38A / 800-38D:** các block cipher modes và GCM authenticated encryption.
+- **NIST SP 800-57 Part 1:** Recommendations for cryptographic key management, key types, cryptoperiods, and lifecycles.
+- **NIST SP 800-131A:** Transitioning cryptographic algorithms/key lengths and versioned approval/deprecation statuses.
+- **NIST SP 800-38A / 800-38D:** Block cipher modes and GCM authenticated encryption.
 - **FIPS 197:** Advanced Encryption Standard (AES).
-- **FIPS 180-4 / FIPS 202:** Secure Hash Standard và SHA-3.
+- **FIPS 180-4 / FIPS 202:** Secure Hash Standard and SHA-3.
 - **FIPS 186-5:** Digital Signature Standard.
-- **FIPS 140-3:** yêu cầu validation cho cryptographic modules; cần kiểm đúng certificate/scope.
-- **FIPS 203, FIPS 204, FIPS 205:** các chuẩn PQC đầu tiên cho ML-KEM, ML-DSA và SLH-DSA.
-- **RFC 8446 và RFC 9325:** TLS 1.3 và hướng dẫn cấu hình an toàn cho TLS/DTLS.
+- **FIPS 140-3:** Security requirements for cryptographic modules; verify exact certificates/scope.
+- **FIPS 203, FIPS 204, FIPS 205:** Initial PQC standards for ML-KEM, ML-DSA, and SLH-DSA.
+- **RFC 8446 and RFC 9325:** TLS 1.3 and secure configuration guidance for TLS/DTLS.
 - **RFC 5869:** HKDF; **RFC 9106:** Argon2; **RFC 9180:** HPKE.
-- **OWASP Cryptographic Storage Cheat Sheet và Password Storage Cheat Sheet:** thực hành triển khai encryption, key handling và password hashing.
-- **Java Cryptography Architecture (JCA/JCE) và Spring Security documentation:** API/provider và password encoder; phải đối chiếu đúng phiên bản dự án.
+- **OWASP Cryptographic Storage Cheat Sheet and Password Storage Cheat Sheet:** Implementation guidance for encryption, key handling, and password hashing.
+- **Java Cryptography Architecture (JCA/JCE) and Spring Security documentation:** APIs/providers and password encoders; verify against exact project versions.
 
-Các bảng trạng thái, tham số, SQL/code, YAML, test IDs và ví dụ trong bài là **nội dung học tập/định hướng thiết kế**, không phải chứng nhận một hệ thống production đạt chuẩn. Khi áp dụng phải kiểm tra **ấn bản tiêu chuẩn, profile pháp lý/hợp đồng, provider/module, môi trường, key lifecycle, risk và bằng chứng runtime**.
+Status tables, parameters, SQL/code, YAML, test IDs, and examples in this lesson are **educational/design guidance**, not certification that any production system complies. When applying them, inspect **exact standard editions, legal/contractual profiles, providers/modules, environments, key lifecycles, risks, and runtime evidence**.

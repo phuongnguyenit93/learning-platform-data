@@ -1,242 +1,242 @@
-# Strong authentication
+# Strong Authentication
 
-## Bối cảnh
+## Context
 
-Xác thực là điểm kiểm soát đầu tiên giữa một danh tính và tài nguyên mà danh tính đó muốn sử dụng. Một tài khoản có thể mở ra nhiều bề mặt tấn công: giao diện đăng nhập, API cấp token, cổng quản trị, hệ thống liên kết danh tính, luồng khôi phục tài khoản, thiết bị đầu cuối và cả thông tin xác thực của workload. Nếu một trong các điểm này xác thực yếu, kẻ tấn công có thể đi vòng qua những lớp gia cố khác để chiếm quyền truy cập.
+Authentication is the first checkpoint between an identity and the resources that identity wants to use. An account can expose multiple attack surfaces: login interfaces, token issuance APIs, admin portals, identity federation systems, account recovery flows, endpoints, and workload credentials. If authentication is weak at any of these points, attackers can bypass other hardening layers to gain access.
 
-Strong authentication là thiết kế và vận hành cơ chế xác thực đủ mạnh cho mức độ nhạy cảm của tài nguyên, đồng thời bảo vệ toàn bộ vòng đời thông tin xác thực. Mục tiêu không chỉ là yêu cầu người dùng nhập thêm một mã. Hệ thống cần xác minh đúng chủ thể, chống đánh cắp hoặc phát lại thông tin xác thực, hạn chế thử đoán, kiểm soát đăng ký và khôi phục yếu tố xác thực, cũng như thu hồi quyền truy cập khi có dấu hiệu bị xâm phạm.
+Strong authentication means designing and operating authentication mechanisms commensurate with resource sensitivity while protecting the entire credential lifecycle. The goal is not merely requiring users to type an extra code. The system must accurately verify the subject, resist credential theft or replay, throttle brute-force guessing, control factor enrollment and recovery, and revoke access upon signs of compromise.
 
-Trong phạm vi quản lý bề mặt tấn công, xác thực mạnh giúp thu hẹp các đường tấn công qua danh tính. Nó cần được áp dụng nhất quán cho ứng dụng, API, hạ tầng cloud, tài khoản đặc quyền, nhà cung cấp danh tính và tài khoản dịch vụ. Chính sách có thể khác nhau theo rủi ro, nhưng mỗi ngoại lệ phải có chủ sở hữu, lý do, thời hạn và biện pháp bù đắp.
+Within attack surface management, strong authentication narrows identity-based attack paths. It must be applied consistently across applications, APIs, cloud infrastructure, privileged accounts, identity providers, and service accounts. Policies may vary by risk, yet every exception must have an owner, justification, expiration, and compensating controls.
 
-## Kết quả cần đạt
+## Target Outcomes
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt xác thực một yếu tố, đa yếu tố và xác thực chống lừa đảo.
-- Chọn phương thức xác thực phù hợp với độ nhạy cảm của tài khoản và tài nguyên.
-- Thiết kế các bước đăng ký, đăng nhập, xác thực tăng cường, khôi phục và thu hồi yếu tố.
-- Bảo vệ phiên, token và danh tính máy khỏi việc chiếm đoạt hoặc sử dụng lại.
-- Kiểm thử các đường tấn công thường gặp và theo dõi hiệu quả của kiểm soát xác thực.
+- Distinguish single-factor, multi-factor, and phishing-resistant authentication.
+- Select authentication methods suited to the sensitivity of accounts and resources.
+- Design enrollment, login, step-up authentication, recovery, and factor revocation flows.
+- Protect sessions, tokens, and machine identities against hijacking or reuse.
+- Test common attack paths and monitor the effectiveness of authentication controls.
 
-## 1. Xác thực mạnh bảo vệ điều gì?
+## 1. What Does Strong Authentication Protect?
 
-Xác thực trả lời câu hỏi “chủ thể đang truy cập là ai?”. Ủy quyền trả lời câu hỏi “chủ thể đó được phép làm gì?”. Hai chức năng liên quan chặt chẽ nhưng không thay thế nhau. Xác thực mạnh không thể sửa một chính sách phân quyền quá rộng; ngược lại, phân quyền tốt không ngăn được kẻ tấn công đăng nhập bằng danh tính đã bị chiếm đoạt.
+Authentication answers the question "who is the accessing subject?". Authorization answers "what is that subject permitted to do?". The two functions are closely related but do not replace each other. Strong authentication cannot fix an overly broad authorization policy; conversely, good authorization cannot stop an attacker logging in with a compromised identity.
 
-Một yếu tố xác thực thường thuộc một trong ba nhóm:
+An authentication factor typically belongs to one of three categories:
 
-| Nhóm yếu tố | Ví dụ | Rủi ro cần xem xét |
+| Factor Category | Examples | Risks to Consider |
 |---|---|---|
-| Điều người dùng biết | Mật khẩu, PIN | Phishing, tái sử dụng, rò rỉ, thử đoán |
-| Thứ người dùng sở hữu | Khóa bảo mật, thiết bị tạo mã, chứng thư trên thiết bị | Mất thiết bị, sao chép bí mật, quy trình đăng ký hoặc khôi phục yếu |
-| Đặc điểm sinh trắc học | Vân tay, khuôn mặt | Giả mạo cảm biến, lộ dữ liệu sinh trắc, phụ thuộc vào bảo vệ của thiết bị |
+| Something you know | Password, PIN | Phishing, reuse, leaks, guessing |
+| Something you have | Security key, code-generating device, device certificate | Device loss, secret duplication, weak enrollment or recovery flows |
+| Something you are (biometrics) | Fingerprint, face | Sensor spoofing, biometric data exposure, reliance on device protection |
 
-Xác thực đa yếu tố (MFA) kết hợp ít nhất hai nhóm yếu tố độc lập. Hai câu hỏi bảo mật, hai mật khẩu hoặc mật khẩu cùng PIN dùng chung một bí mật không tạo thành MFA. Việc yêu cầu nhiều bước cũng không tự động làm xác thực mạnh hơn nếu tất cả bước đều có thể bị đánh cắp qua cùng một kênh.
+Multi-factor authentication (MFA) combines at least two independent factor categories. Two security questions, two passwords, or a password plus a PIN sharing one secret do not constitute MFA. Requiring multiple steps also does not automatically strengthen authentication if all steps can be stolen over the same channel.
 
-Mức bảo đảm còn phụ thuộc vào cách yếu tố được tạo, lưu, truyền và kiểm tra. Một mã dùng một lần có thể giảm rủi ro mật khẩu bị lộ, nhưng mã nhập thủ công vẫn có thể bị trang phishing thời gian thực chuyển tiếp. Một thông báo đẩy có thể bị lạm dụng bằng cách gửi liên tục để người dùng vô tình chấp thuận. Vì vậy, cần đánh giá khả năng chống phishing, chống phát lại, khả năng gắn với đúng dịch vụ và mức độ an toàn của quy trình khôi phục.
+Assurance also depends on how factors are generated, stored, transmitted, and verified. A one-time code reduces password reuse risk, yet manually entered codes can still be relayed by a real-time phishing site. Push notifications can be abused via repeated prompts until a user accidentally approves. Therefore, evaluate phishing resistance, replay resistance, binding to the intended service, and the security of recovery processes.
 
-## 2. Xây dựng chính sách theo rủi ro
+## 2. Building Risk-Based Policies
 
-Không phải mọi tài khoản đều có cùng tác động khi bị chiếm đoạt. Trước khi chọn phương thức xác thực, hãy lập danh mục các loại danh tính và tài nguyên:
+Not every account carries the same impact if compromised. Before selecting authentication methods, inventory identity types and resources:
 
-- Người dùng phổ thông truy cập chức năng ít nhạy cảm.
-- Người dùng có quyền xem hoặc thay đổi dữ liệu nhạy cảm.
-- Quản trị viên, người vận hành cloud, quản trị danh tính và tài khoản khẩn cấp.
-- Tài khoản nhà cung cấp, đối tác và nhân viên hỗ trợ.
-- Danh tính máy: dịch vụ, workload, pipeline triển khai, agent và tác vụ tự động.
+- General users accessing low-sensitivity functions.
+- Users authorized to view or modify sensitive data.
+- Administrators, cloud operators, identity admins, and emergency accounts.
+- Vendor, partner, and support personnel accounts.
+- Machine identities: services, workloads, deployment pipelines, agents, and automated jobs.
 
-Với từng nhóm, xác định tác động của việc chiếm đoạt, khả năng tiếp cận từ Internet, phạm vi quyền, mức độ nhạy cảm của dữ liệu và yêu cầu sẵn sàng. Từ đó đặt chính sách tối thiểu. Ví dụ, tài khoản quản trị nên sử dụng phương thức chống phishing và thiết bị được quản lý; thao tác thay đổi thông tin khôi phục hoặc cấp quyền đặc biệt có thể yêu cầu xác thực lại. Một ứng dụng nội bộ ít nhạy cảm có thể dùng chính sách khác, nhưng vẫn phải có kiểm soát chống thử đoán và quản lý phiên.
+For each group, assess compromise impact, Internet reachability, privilege scope, data sensitivity, and availability requirements. From there, set minimum policies. For instance, administrative accounts should use phishing-resistant methods and managed devices; actions altering recovery details or granting special privileges may require re-authentication. A low-sensitivity internal application may use a different policy, yet must still enforce brute-force throttling and session management.
 
-Chính sách nên xác định rõ:
+Policies should clearly specify:
 
-1. Phương thức chính được chấp nhận và phương thức dự phòng.
-2. Những hành động yêu cầu xác thực tăng cường (step-up authentication).
-3. Điều kiện đăng ký, thay thế và xóa yếu tố xác thực.
-4. Quy trình khôi phục khi người dùng mất thiết bị hoặc mất quyền truy cập.
-5. Thời hạn phiên, điều kiện thu hồi và người có quyền phê duyệt ngoại lệ.
+1. Accepted primary methods and fallback methods.
+2. Actions requiring step-up authentication.
+3. Conditions for enrolling, replacing, and removing authentication factors.
+4. Recovery workflows when users lose a device or lose access.
+5. Session lifetimes, revocation conditions, and who can approve exceptions.
 
-Không nên dùng một tín hiệu đơn lẻ như địa chỉ IP hoặc vị trí địa lý làm bằng chứng danh tính. Các tín hiệu rủi ro có thể hỗ trợ quyết định tăng cường xác thực, nhưng có thể sai lệch do VPN, mạng di động, thiết bị dùng chung hoặc kẻ tấn công kiểm soát một phần môi trường.
+Do not rely on a single signal like IP address or geolocation as proof of identity. Risk signals can inform step-up decisions, but they can be skewed by VPNs, mobile networks, shared devices, or attackers controlling part of the environment.
 
-## 3. Ưu tiên phương thức chống phishing
+## 3. Prioritizing Phishing-Resistant Methods
 
-### Passkey và WebAuthn
+### Passkeys and WebAuthn
 
-Passkey dựa trên cặp khóa mật mã. Thiết bị hoặc trình quản lý thông tin xác thực giữ khóa riêng; dịch vụ lưu khóa công khai để xác minh phản hồi. Trong mô hình WebAuthn, thông tin xác thực được ràng buộc với nguồn gốc (origin) của dịch vụ. Điều này giúp trình duyệt không thể dùng một thông tin xác thực hợp lệ cho một tên miền phishing khác.
+Passkeys rely on cryptographic key pairs. The device or credential manager holds the private key; the service stores the public key to verify responses. In the WebAuthn model, credentials are bound to the service's origin. This prevents browsers from presenting a valid credential to a different phishing domain.
 
-Passkey thường đem lại trải nghiệm đăng nhập thuận tiện và khả năng chống phishing tốt. Khi triển khai, cần kiểm tra:
+Passkeys typically deliver convenient sign-in experiences and strong phishing resistance. When deploying, verify:
 
-- Tên miền, origin và RP ID được cấu hình chính xác trên mọi môi trường.
-- Quy trình đăng ký yêu cầu người dùng đã xác thực bằng một phương thức đủ tin cậy.
-- Khóa công khai được gắn đúng tài khoản và có thể bị thu hồi khi thiết bị mất.
-- Quy trình đồng bộ passkey, nếu được bật, phù hợp với chính sách thiết bị và tài khoản đồng bộ.
-- Có phương án dự phòng an toàn, tránh làm yếu toàn bộ tài khoản xuống mức của phương thức yếu nhất.
+- Domains, origins, and RP IDs are configured accurately across all environments.
+- Enrollment requires a user already authenticated via a sufficiently trusted method.
+- Public keys are bound to the right account and can be revoked when a device is lost.
+- Passkey syncing, if enabled, aligns with device and syncing-account policies.
+- Safe fallback options exist without degrading the entire account down to the weakest method.
 
-Passkey đồng bộ qua hệ sinh thái có thể cải thiện khả năng khôi phục và tính tiện dụng. Với tài khoản có đặc quyền cao, tổ chức có thể yêu cầu khóa bảo mật phần cứng hoặc phương thức được quản lý chặt hơn. Quyết định cần dựa trên mô hình đe dọa, khả năng vận hành và rủi ro của tài khoản đồng bộ.
+Ecosystem-synced passkeys can improve recovery and usability. For highly privileged accounts, organizations may require hardware security keys or tighter device management. Decisions should be based on threat model, operational capability, and the risk of the syncing account.
 
-### Khóa bảo mật phần cứng
+### Hardware security keys
 
-Khóa bảo mật FIDO2/WebAuthn hoặc thiết bị mật mã tương đương có thể cung cấp yếu tố sở hữu chống phishing. Với nhóm quản trị, nên cấp ít nhất một phương án dự phòng được bảo vệ và kiểm kê. Việc mất khóa phải kích hoạt quy trình thu hồi thông tin xác thực tương ứng và đánh giá các phiên đã đăng nhập.
+FIDO2/WebAuthn security keys or equivalent cryptographic devices provide a phishing-resistant possession factor. For admin groups, provision at least one protected, inventoried backup key. Losing a key must trigger revocation of the corresponding credential and a review of active sessions.
 
-### Ứng dụng tạo mã và thông báo đẩy
+### Authenticator apps and push notifications
 
-Mã TOTP từ ứng dụng xác thực tốt hơn việc dùng lại mật khẩu đơn thuần, nhưng mã có thể bị phishing hoặc chuyển tiếp theo thời gian thực. Hãy giới hạn thời gian hiệu lực, giới hạn số lần thử, bảo vệ bí mật seed khi đăng ký và không ghi seed hoặc mã vào log.
+TOTP codes from authenticator apps improve on passwords alone, though codes can be phished or relayed in real time. Limit validity windows, throttle attempts, protect seed secrets during enrollment, and never log seeds or codes.
 
-Thông báo đẩy cần hiển thị đủ ngữ cảnh, có giới hạn tần suất và ưu tiên xác nhận bằng số hoặc thao tác rõ ràng. Người dùng phải có cách báo cáo yêu cầu không do họ khởi tạo. Với tài khoản có rủi ro cao, không nên xem thông báo đẩy đơn thuần là phương thức chống phishing.
+Push notifications must display adequate context, enforce rate limits, and prefer number matching or explicit confirmation actions. Users must have a way to report prompts they did not initiate. For high-risk accounts, plain push notifications should not be considered phishing-resistant.
 
-### SMS, cuộc gọi và email
+### SMS, voice calls, and email
 
-SMS và cuộc gọi chịu rủi ro chuyển SIM, chiếm quyền nhà mạng, nghe lén hoặc chuyển tiếp. Email có thể dùng chung cơ chế khôi phục với tài khoản chính và thường không phải yếu tố độc lập đủ mạnh. Chỉ dùng các kênh này khi đã đánh giá rủi ro, giới hạn mục đích, thông báo rõ mức bảo đảm và có lộ trình chuyển sang phương thức mạnh hơn. Không để phương thức dự phòng yếu trở thành đường vòng mặc định cho tài khoản đặc quyền.
+SMS and voice calls face SIM swapping, carrier hijacking, interception, or forwarding risks. Email may share recovery mechanisms with the primary account and is typically not a sufficiently strong independent factor. Use these channels only after risk assessment, restrict scope, clearly communicate assurance levels, and maintain a roadmap to migrate to stronger methods. Never let a weak fallback become an easy bypass for privileged accounts.
 
-## 4. Bảo vệ mật khẩu khi vẫn cần sử dụng
+## 4. Protecting Passwords When Still Required
 
-Mật khẩu vẫn có thể là một phần của hệ thống xác thực. Hãy hỗ trợ mật khẩu dài, cho phép trình quản lý mật khẩu và dán mật khẩu, tránh quy tắc thành phần ký tự gây khó nhớ nhưng không tăng đáng kể độ an toàn. Kiểm tra mật khẩu mới với danh sách mật khẩu phổ biến hoặc đã bị lộ, đồng thời không tiết lộ mật khẩu nào đã khớp trong thông báo lỗi.
+Passwords may remain part of authentication systems. Support long passphrases, allow password managers and pasting, and avoid arbitrary character-composition rules that hurt memorability without meaningfully increasing security. Check new passwords against common or breached password lists, without disclosing which password matched in error messages.
 
-Không lưu mật khẩu dạng rõ hoặc mã hóa có thể giải ngược. Sử dụng hàm băm mật khẩu chuyên dụng có salt riêng cho từng tài khoản và tham số chi phí phù hợp với năng lực hệ thống. Bảo vệ kho hash, giới hạn truy cập vận hành và theo dõi việc thay đổi cấu hình. Khi có bằng chứng lộ lọt, buộc đặt lại thông tin xác thực bị ảnh hưởng và thu hồi phiên liên quan.
+Never store passwords in plaintext or reversible encryption. Use a dedicated password hashing function with per-account salts and cost parameters suited to system capacity. Protect hash stores, restrict operational access, and monitor configuration changes. Upon evidence of compromise, force resets on affected credentials and revoke related sessions.
 
-Giới hạn tốc độ đăng nhập theo nhiều tín hiệu như tài khoản, nguồn, thiết bị và cụm hành vi. Tránh khóa tài khoản vĩnh viễn chỉ vì nhiều lần đăng nhập sai, vì kẻ tấn công có thể lợi dụng để gây từ chối dịch vụ. Có thể dùng trì hoãn tăng dần, CAPTCHA theo rủi ro, thông báo bảo mật và quy trình mở khóa có kiểm soát. Thông báo lỗi nên tránh xác nhận tài khoản có tồn tại hay không.
+Rate-limit logins across multiple signals such as account, source, device, and behavioral clusters. Avoid permanent account lockouts solely from failed attempts, as attackers can abuse them for denial of service. Use progressive delays, risk-based CAPTCHAs, security alerts, and controlled unlock procedures. Error messages should avoid confirming whether an account exists.
 
-## 5. Bảo vệ vòng đời yếu tố xác thực
+## 5. Protecting the Authentication Factor Lifecycle
 
-### Đăng ký ban đầu
+### Initial enrollment
 
-Kẻ tấn công có thể chiếm tài khoản ngay từ bước đăng ký yếu tố. Chỉ cho phép thêm yếu tố sau khi xác minh phiên hiện tại đủ tin cậy; với tài khoản nhạy cảm, yêu cầu xác thực lại bằng yếu tố hiện có hoặc phê duyệt theo quy trình. Hiển thị tên thiết bị, thời điểm và phương thức vừa đăng ký. Gửi cảnh báo qua kênh đã xác minh và cung cấp cách báo cáo hoạt động không mong muốn.
+Attackers can hijack accounts right at factor enrollment. Allow adding factors only after verifying the current session is sufficiently trusted; for sensitive accounts, require re-authentication with an existing factor or workflow approval. Display the newly enrolled device name, timestamp, and method. Send alerts via verified channels and provide a way to report unauthorized activity.
 
-### Thay thế hoặc xóa yếu tố
+### Replacing or removing factors
 
-Thay đổi yếu tố là hành động nhạy cảm vì có thể mở đường cho chiếm đoạt lâu dài. Yêu cầu xác thực tăng cường, kiểm tra rủi ro và áp dụng thời gian chờ hoặc phê duyệt bổ sung khi phù hợp. Thông báo cho người dùng về yếu tố được thêm hoặc xóa. Khi xóa yếu tố cuối cùng, phải kiểm tra chính sách tối thiểu của nhóm tài khoản.
+Changing factors is sensitive because it can enable persistent takeover. Require step-up authentication, risk checks, and waiting periods or additional approvals where appropriate. Notify users when factors are added or removed. When removing the last factor, enforce minimum policy requirements for the account's group.
 
-### Khôi phục tài khoản
+### Account recovery
 
-Khôi phục thường là mắt xích yếu nhất của MFA. Không sử dụng câu hỏi bảo mật có câu trả lời dễ đoán hoặc tìm thấy trên mạng. Mã khôi phục phải có entropy đủ lớn, chỉ hiển thị một lần, được lưu an toàn và có thể thu hồi. Nếu dùng bộ phận hỗ trợ, cần xác minh theo quy trình độc lập, ghi nhận người phê duyệt và kiểm soát rủi ro giả mạo nhân viên hoặc người dùng.
+Recovery is often the weakest link in MFA. Avoid security questions with guessable or publicly searchable answers. Recovery codes must have high entropy, be shown only once, be stored securely, and be revocable. When using support desks, require independent verification workflows, record approvers, and control employee or user impersonation risks.
 
-Sau khôi phục, hệ thống nên thu hồi hoặc đánh giá lại các phiên đang hoạt động, thông báo cho chủ tài khoản và cho phép báo cáo sự cố. Không tự động bỏ MFA vĩnh viễn chỉ vì người dùng không còn thiết bị. Quy trình khôi phục phải được kiểm thử thường xuyên như luồng đăng nhập chính.
+After recovery, the system should revoke or re-evaluate active sessions, notify the account owner, and allow incident reporting. Do not permanently disable MFA simply because a user lost their device. Recovery workflows must be tested as regularly as primary login flows.
 
-### Thu hồi
+### Revocation
 
-Khi thiết bị mất, nhân sự rời tổ chức, nghi ngờ lộ bí mật hoặc tài khoản bị xâm phạm, cần thu hồi yếu tố tương ứng, phiên đăng nhập, refresh token và thông tin xác thực liên quan. Việc thu hồi phải lan truyền đến các ứng dụng phụ thuộc vào nhà cung cấp danh tính trong thời gian đã cam kết. Ghi lại ai yêu cầu, ai phê duyệt, thời điểm và phạm vi thu hồi.
+When a device is lost, personnel depart, secrets are suspected compromised, or an account is breached, revoke the corresponding factor, active sessions, refresh tokens, and related credentials. Revocation must propagate to applications relying on the identity provider within committed SLAs. Record who requested, who approved, timestamp, and revocation scope.
 
-## 6. Xác thực tăng cường và bảo vệ phiên
+## 6. Step-Up Authentication and Session Protection
 
-Không nhất thiết yêu cầu người dùng xác thực lại cho mọi thao tác. Hãy xác định các hành động có tác động lớn, chẳng hạn thay đổi phương thức MFA, thêm khóa API, tạo người dùng quản trị, xuất dữ liệu nhạy cảm, thay đổi thông tin thanh toán hoặc triển khai lên môi trường sản xuất. Trước hành động đó, yêu cầu step-up bằng phương thức phù hợp và gắn kết quả xác thực với phiên hoặc giao dịch cụ thể.
+Re-authentication is not required for every action. Identify high-impact actions such as changing MFA methods, adding API keys, creating admin users, exporting sensitive data, modifying payment details, or deploying to production. Before such actions, require step-up authentication using an appropriate method and bind the verification result to the specific session or transaction.
 
-Một lần đăng nhập thành công không bảo đảm phiên luôn an toàn. Cookie phiên cần có thuộc tính Secure và HttpOnly, cấu hình SameSite phù hợp và chống CSRF ở các thao tác thay đổi trạng thái. Sinh lại mã phiên sau khi đăng nhập hoặc tăng quyền để tránh session fixation. Giới hạn thời gian không hoạt động và thời gian sống tối đa; cân nhắc rủi ro khi cho phép phiên kéo dài trên thiết bị dùng chung.
+One successful login does not guarantee a session remains safe. Session cookies require `Secure` and `HttpOnly` attributes, appropriate `SameSite` settings, and CSRF protection on state-changing operations. Regenerate session IDs after login or privilege elevation to prevent session fixation. Limit idle timeouts and maximum lifetimes; weigh risks before allowing long-lived sessions on shared devices.
 
-Access token nên có thời hạn ngắn phù hợp với khả năng vận hành. Refresh token cần được bảo vệ, xoay vòng và phát hiện việc tái sử dụng bất thường. Không đặt token trong URL, log, thông báo lỗi hoặc kho lưu trữ phía trình duyệt không phù hợp. Với ứng dụng native, sử dụng kho lưu trữ bảo mật của nền tảng. Khi đăng xuất hoặc thu hồi, cần xác định rõ token nào bị vô hiệu hóa ngay, token nào hết hạn theo thời gian và cách các dịch vụ nhận tín hiệu thu hồi.
+Access tokens should have short lifetimes aligned with operational capabilities. Refresh tokens must be protected, rotated, and monitored for anomalous reuse. Never place tokens in URLs, logs, error messages, or inappropriate browser storage. In native apps, use platform secure storage. On logout or revocation, clearly define which tokens are invalidated immediately, which expire over time, and how services receive revocation signals.
 
-Không ghi mật khẩu, mã OTP, seed TOTP, khóa riêng, mã khôi phục hoặc token đầy đủ vào log. Log sự kiện xác thực nên chứa định danh sự kiện, tài khoản nội bộ, thời gian, kết quả, phương thức, nguồn và mã tương quan cần thiết; che hoặc băm dữ liệu nhạy cảm theo chính sách. Bảo vệ log khỏi sửa đổi và giới hạn người có quyền đọc.
+Never log passwords, OTPs, TOTP seeds, private keys, recovery codes, or full tokens. Authentication event logs should capture event ID, internal account ID, timestamp, outcome, method, source, and correlation IDs; mask or hash sensitive data per policy. Protect logs from tampering and restrict read access.
 
-## 7. Danh tính máy và API
+## 7. Machine Identities and APIs
 
-Strong authentication áp dụng cả cho workload, dịch vụ và pipeline. Không dùng chung một mật khẩu hoặc API key dài hạn cho nhiều ứng dụng. Ưu tiên danh tính workload do nền tảng cấp, chứng thư ngắn hạn, mTLS hoặc cơ chế liên kết danh tính có phạm vi hẹp. Mỗi workload cần danh tính riêng, quyền tối thiểu và khả năng thu hồi độc lập.
+Strong authentication also applies to workloads, services, and pipelines. Do not share a single password or long-lived API key across multiple applications. Prefer platform-issued workload identities, short-lived certificates, mTLS, or narrowly scoped identity federation. Every workload needs its own identity, least privilege, and independent revocation capability.
 
-Nếu phải dùng API key, hãy tạo khóa ngẫu nhiên đủ mạnh, chỉ hiển thị khi cấp, lưu trong secret manager, gắn với chủ sở hữu và mục đích cụ thể, giới hạn phạm vi và thời hạn. Không nhúng khóa vào mã nguồn, image container, file cấu hình công khai hoặc log CI/CD. Có quy trình luân chuyển, phát hiện khóa bị lộ và kiểm tra khóa không còn được sử dụng trước khi thu hồi.
+If API keys must be used, generate cryptographically strong random keys, show them only at issuance, store them in a secret manager, bind them to an owner and specific purpose, and restrict scope and lifetime. Never embed keys in source code, container images, public config files, or CI/CD logs. Maintain processes for rotation, leak detection, and checking unused keys before revocation.
 
-Đối với mTLS, xác minh chuỗi chứng thư, danh tính SAN, thời hạn, mục đích sử dụng và trạng thái thu hồi theo kiến trúc. Tránh chỉ kiểm tra rằng “có chứng thư”; phải xác minh chứng thư thuộc đúng workload được phép gọi API. Với token liên dịch vụ, kiểm tra issuer, audience, scope, thời hạn và chữ ký; không chấp nhận token hợp lệ về chữ ký nhưng được phát hành cho dịch vụ khác.
+For mTLS, validate the certificate chain, SAN identity, validity period, key usage, and revocation status per architecture. Avoid merely checking that "a certificate is present"; verify the certificate belongs to the exact workload authorized to call the API. For inter-service tokens, validate issuer, audience, scope, expiration, and signature; reject tokens with valid signatures issued for a different service.
 
-## 8. Liên kết danh tính và nhà cung cấp bên ngoài
+## 8. Identity Federation and External Providers
 
-Khi dùng SSO hoặc liên kết với nhà cung cấp danh tính, ứng dụng phải xác minh chữ ký, issuer, audience, thời hạn và các tham số chống giả mạo theo giao thức. Với luồng OAuth/OIDC, sử dụng redirect URI khớp chính xác, state và nonce khi phù hợp, PKCE cho ứng dụng công khai và không đặt client secret trong ứng dụng không thể giữ bí mật. Với SAML, kiểm tra chữ ký và điều kiện của assertion, thời gian hiệu lực, recipient và audience.
+When using SSO or federating with external identity providers, applications must verify signatures, issuer, audience, expiration, and protocol anti-forgery parameters. In OAuth/OIDC flows, enforce exact redirect URI matching, use `state` and `nonce` as appropriate, use PKCE for public clients, and never place client secrets in apps incapable of keeping secrets. In SAML, validate assertion signatures and conditions, validity windows, recipient, and audience.
 
-Chính sách MFA của nhà cung cấp cần được xác minh theo claim hoặc ngữ cảnh bảo đảm mà hệ thống thực sự tin cậy. Không suy ra rằng người dùng đã MFA chỉ vì đăng nhập qua SSO. Nếu nhà cung cấp bị xâm phạm hoặc cấu hình federation thay đổi, tổ chức cần khả năng tạm dừng liên kết, thu hồi phiên và chuyển sang quy trình khẩn cấp đã kiểm thử.
+Provider MFA policies must be verified via claims or assurance contexts that the system genuinely trusts. Never infer a user completed MFA simply because they signed in via SSO. If a provider is compromised or federation settings change, organizations need the ability to pause federation, revoke sessions, and switch to a tested emergency procedure.
 
-## 9. Luồng tham chiếu
+## 9. Reference Flow
 
-Sơ đồ dưới đây minh họa một luồng đăng nhập có xác thực tăng cường. Mỗi bước phải có kiểm tra phía máy chủ; giao diện chỉ hỗ trợ trải nghiệm và không được quyết định quyền truy cập.
+The diagram below illustrates a login flow with step-up authentication. Every step must include server-side checks; the UI only supports user experience and must never determine access rights.
 
 ```mermaid
 flowchart TD
-    A[Người dùng yêu cầu đăng nhập] --> B[Ứng dụng chuyển tới IdP]
-    B --> C[IdP kiểm tra thông tin xác thực]
-    C --> D{Yếu tố và mức bảo đảm hợp lệ?}
-    D -- Không --> E[Giới hạn thử, ghi sự kiện, từ chối]
-    D -- Có --> F[Phát hành kết quả xác thực]
-    F --> G[Ứng dụng xác minh issuer, audience, chữ ký và thời hạn]
-    G --> H[Tạo phiên an toàn]
-    H --> I{Thao tác có rủi ro cao?}
-    I -- Không --> J[Thực hiện theo quyền đã cấp]
-    I -- Có --> K[Step-up authentication]
-    K --> L{Step-up thành công?}
-    L -- Không --> M[Từ chối thao tác và ghi sự kiện]
-    L -- Có --> N[Kiểm tra quyền và ràng buộc giao dịch]
-    N --> O[Thực hiện thao tác]
+    A[User requests sign-in] --> B[Application redirects to IdP]
+    B --> C[IdP verifies credentials]
+    C --> D{Valid factors and assurance level?}
+    D -- No --> E[Throttle attempts, log event, deny]
+    D -- Yes --> F[Issue authentication result]
+    F --> G[Application verifies issuer, audience, signature, and expiry]
+    G --> H[Create secure session]
+    H --> I{High-risk action?}
+    I -- No --> J[Execute per granted permissions]
+    I -- Yes --> K[Step-up authentication]
+    K --> L{Step-up succeeded?}
+    L -- No --> M[Deny action and log event]
+    L -- Yes --> N[Check permissions and transaction binding]
+    N --> O[Execute action]
 ```
 
-Ví dụ: một quản trị viên đăng nhập vào cổng cloud bằng khóa bảo mật. Sau khi xác minh, hệ thống cấp phiên có thời hạn. Khi quản trị viên muốn tạo khóa truy cập mới, cổng yêu cầu xác thực lại, kiểm tra quyền quản trị phù hợp, ghi nhận lý do và gửi thông báo. Nếu thiết bị bảo mật bị báo mất, quy trình thu hồi vô hiệu hóa yếu tố đó và các phiên liên quan, sau đó yêu cầu đăng ký lại qua quy trình xác minh có kiểm soát.
+Example: an administrator signs in to a cloud portal using a security key. After verification, the system issues a time-bound session. When the administrator attempts to create a new access key, the portal requires re-authentication, verifies admin privileges, logs the reason, and sends a notification. If the security key is reported lost, the revocation workflow disables that factor and related sessions, then requires re-enrollment through a controlled verification process.
 
-## 10. Kiểm thử và xác minh kiểm soát
+## 10. Testing and Verifying Controls
 
-Kiểm thử cần bao phủ cả đường đi hợp lệ và các nhánh lỗi. Có thể tổ chức theo các nhóm sau:
+Testing must cover both valid paths and failure branches. Tests can be organized into these categories:
 
-| Nhóm kiểm thử | Tình huống cần xác minh | Kết quả mong đợi |
+| Test Category | Scenarios to Verify | Expected Result |
 |---|---|---|
-| Đăng nhập | Thử mật khẩu sai liên tục, credential stuffing, dò tài khoản | Có giới hạn tốc độ, thông báo không tiết lộ tài khoản, sự kiện được ghi nhận |
-| MFA | Dùng lại OTP, OTP hết hạn, gửi nhiều push, từ chối push lạ | Mã cũ bị từ chối, tần suất bị giới hạn, hành vi bất thường được cảnh báo |
-| Chống phishing | Dùng trang có origin khác để yêu cầu passkey | Trình duyệt không chấp nhận thông tin xác thực cho origin không khớp |
-| Đăng ký yếu tố | Thử thêm khóa từ phiên yếu hoặc phiên đã hết hạn | Máy chủ yêu cầu xác thực lại hoặc từ chối |
-| Khôi phục | Thử dùng mã khôi phục đã sử dụng, giả mạo yêu cầu hỗ trợ | Mã đã dùng bị từ chối; quy trình hỗ trợ cần bằng chứng và phê duyệt |
-| Phiên và token | Dùng refresh token cũ sau khi xoay vòng, token sai audience | Token bị từ chối; tái sử dụng được phát hiện; không cấp quyền chéo dịch vụ |
-| Thu hồi | Thu hồi yếu tố khi có phiên đang hoạt động | Phiên và token liên quan bị xử lý theo SLA thu hồi đã công bố |
-| Danh tính máy | Dùng chứng thư hết hạn hoặc token của workload khác | Kết nối bị từ chối và sự kiện có thể truy vết |
+| Login | Repeated wrong passwords, credential stuffing, account enumeration | Rate limiting active, messages do not reveal accounts, events logged |
+| MFA | Reusing OTP, expired OTP, push bombing, rejecting unknown pushes | Old codes rejected, frequency throttled, anomalous behavior alerted |
+| Phishing resistance | Requesting passkey from a page with a different origin | Browser refuses to present credentials for mismatched origin |
+| Factor enrollment | Attempting to add a key from a weak or expired session | Server demands re-authentication or denies |
+| Recovery | Using spent recovery code, spoofing support request | Spent code rejected; support process requires evidence and approval |
+| Sessions and tokens | Reusing old refresh token after rotation, wrong-audience token | Token rejected; reuse detected; no cross-service access granted |
+| Revocation | Revoking factor while sessions are active | Related sessions and tokens handled within published revocation SLA |
+| Machine identity | Expired certificate or another workload's token | Connection rejected and event traceable |
 
-Kiểm thử phải được thực hiện trong môi trường và phạm vi được phép. Không thử credential stuffing trên tài khoản thật hoặc dịch vụ bên ngoài nếu chưa có ủy quyền và giới hạn rõ ràng. Dùng tài khoản thử nghiệm, dữ liệu giả và kịch bản mô phỏng để tránh ảnh hưởng người dùng.
+Testing must occur in authorized environments and scopes. Never run credential stuffing against real accounts or external services without explicit authorization and strict boundaries. Use test accounts, synthetic data, and simulated scenarios to avoid impacting users.
 
-Ngoài kiểm thử chức năng, hãy rà soát cấu hình IdP, ứng dụng, API gateway, secret manager, hệ thống log và quy trình hỗ trợ. Kiểm tra đường dự phòng, tài khoản khẩn cấp và tích hợp cũ vì đây thường là nơi chính sách mới chưa được áp dụng đầy đủ.
+Beyond functional testing, review configurations of the IdP, applications, API gateways, secret managers, logging systems, and support workflows. Inspect backup paths, emergency accounts, and legacy integrations, as these are often where new policies have not been fully applied.
 
-## 11. Chỉ số vận hành
+## 11. Operational Metrics
 
-Các chỉ số giúp phát hiện khoảng cách giữa chính sách và thực tế:
+Metrics help detect gaps between policy and reality:
 
-- Tỷ lệ tài khoản thuộc nhóm nhạy cảm đã đăng ký phương thức chống phishing.
-- Tỷ lệ MFA được áp dụng trên các điểm đăng nhập và API có yêu cầu.
-- Số tài khoản còn sử dụng SMS, email hoặc phương thức dự phòng yếu.
-- Số lần đăng nhập bất thường, thử đoán, MFA fatigue và tái sử dụng refresh token.
-- Thời gian trung bình từ khi báo mất thiết bị đến khi thu hồi yếu tố và phiên.
-- Tỷ lệ tài khoản có yếu tố dự phòng hợp lệ và đã kiểm thử khôi phục.
-- Số API key hoặc chứng thư quá hạn, dùng chung, không có chủ sở hữu hoặc không rõ mục đích.
-- Số ngoại lệ chính sách đã quá hạn hoặc không có người chịu trách nhiệm.
+- Percentage of sensitive accounts enrolled in phishing-resistant methods.
+- Percentage of required login points and APIs enforcing MFA.
+- Count of accounts still using SMS, email, or weak fallback methods.
+- Counts of anomalous logins, brute-force attempts, MFA fatigue prompts, and refresh token reuse.
+- Mean time from lost-device report to factor and session revocation.
+- Percentage of accounts with valid backup factors and tested recovery.
+- Count of expired, shared, ownerless, or purposeless API keys or certificates.
+- Count of overdue or ownerless policy exceptions.
 
-Không tối ưu chỉ số bằng cách ép người dùng đăng ký nhanh hoặc giảm bước xác minh. Cần theo dõi cả tỷ lệ hoàn tất, tỷ lệ khóa nhầm, thời gian hỗ trợ và sự cố khôi phục để cân bằng an toàn với khả năng sử dụng.
+Do not optimize metrics by forcing users through rushed enrollment or weakening verification steps. Track completion rates, false lockout rates, support turnaround times, and recovery incidents to balance security with usability.
 
-## 12. Sai lầm thường gặp
+## 12. Common Mistakes
 
-**Bật MFA nhưng để khôi phục yếu.** Kẻ tấn công bỏ qua MFA bằng cách chiếm email, giả mạo hỗ trợ hoặc khai thác câu hỏi bảo mật. Hãy kiểm thử toàn bộ vòng đời và bảo vệ kênh khôi phục ở mức tương xứng.
+**Enabling MFA while leaving recovery weak.** Attackers bypass MFA by taking over email, social-engineering support, or exploiting security questions. Test the entire lifecycle and protect recovery channels proportionally.
 
-**Coi mọi MFA là tương đương.** OTP và push có thể bị chuyển tiếp hoặc lạm dụng; phương thức chống phishing có khả năng ràng buộc với dịch vụ tốt hơn. Chính sách phải phân biệt mức bảo đảm.
+**Treating all MFA as equal.** OTPs and pushes can be relayed or abused; phishing-resistant methods bind strongly to the service. Policies must differentiate assurance levels.
 
-**Bỏ quên tài khoản đặc quyền và tài khoản máy.** Một số tài khoản không đăng nhập qua giao diện người dùng nhưng có quyền lớn trong cloud, CI/CD hoặc API. Đưa chúng vào kiểm kê danh tính và quản lý vòng đời.
+**Forgetting privileged and machine accounts.** Some accounts never log in via a UI yet hold broad privileges in cloud, CI/CD, or APIs. Include them in identity inventories and lifecycle management.
 
-**Không thu hồi phiên sau sự cố.** Đổi mật khẩu không nhất thiết vô hiệu hóa token đã phát hành. Quy trình ứng phó phải bao gồm phiên, refresh token, khóa API, chứng thư và các liên kết federation liên quan.
+**Not revoking sessions after incidents.** Changing a password does not necessarily invalidate issued tokens. Response procedures must cover sessions, refresh tokens, API keys, certificates, and federation links.
 
-**Dựa hoàn toàn vào nhà cung cấp SSO.** SSO giảm số mật khẩu và tập trung chính sách, nhưng cấu hình sai hoặc tài khoản quản trị IdP bị chiếm đoạt có thể ảnh hưởng nhiều ứng dụng. Bảo vệ quản trị IdP, giám sát thay đổi cấu hình và kiểm thử phương án khẩn cấp.
+**Relying blindly on an SSO provider.** SSO reduces password sprawl and centralizes policies, yet misconfiguration or compromised IdP admin accounts can affect many applications. Protect IdP administration, monitor config changes, and test emergency procedures.
 
-## 13. Checklist triển khai
+## 13. Implementation Checklist
 
-- [ ] Đã kiểm kê danh tính người dùng, đặc quyền, nhà cung cấp và workload.
-- [ ] Mỗi nhóm danh tính có mức xác thực tối thiểu gắn với tác động khi bị chiếm đoạt.
-- [ ] Tài khoản đặc quyền sử dụng phương thức chống phishing phù hợp.
-- [ ] Quy trình đăng ký, thay thế, xóa và khôi phục yếu tố yêu cầu bằng chứng đủ mạnh.
-- [ ] Mật khẩu được lưu bằng hàm băm chuyên dụng; đăng nhập có giới hạn thử và giám sát.
-- [ ] Phiên, cookie, access token và refresh token được bảo vệ và có cơ chế thu hồi.
-- [ ] API và workload có danh tính riêng, quyền tối thiểu và thông tin xác thực có vòng đời.
-- [ ] Liên kết SSO xác minh đầy đủ issuer, audience, chữ ký, thời hạn và tham số chống giả mạo.
-- [ ] Log không chứa bí mật xác thực và có thể truy vết các sự kiện quan trọng.
-- [ ] Các kịch bản phishing, khôi phục, mất thiết bị, thu hồi và tài khoản khẩn cấp đã được kiểm thử.
-- [ ] Ngoại lệ có người chịu trách nhiệm, lý do, biện pháp bù đắp và ngày hết hạn.
+- [ ] User, privileged, vendor, and workload identities are inventoried.
+- [ ] Each identity group has a minimum authentication level tied to compromise impact.
+- [ ] Privileged accounts use appropriate phishing-resistant methods.
+- [ ] Factor enrollment, replacement, removal, and recovery require strong evidence.
+- [ ] Passwords use dedicated hashing; logins enforce throttling and monitoring.
+- [ ] Sessions, cookies, access tokens, and refresh tokens are protected and revocable.
+- [ ] APIs and workloads have distinct identities, least privilege, and lifecycle-managed credentials.
+- [ ] SSO federation validates issuer, audience, signature, expiration, and anti-forgery parameters.
+- [ ] Logs exclude authentication secrets and trace critical events.
+- [ ] Phishing, recovery, lost device, revocation, and emergency account scenarios are tested.
+- [ ] Exceptions have an accountable owner, reason, compensating controls, and expiration date.
 
-## 14. Bài tập áp dụng
+## 14. Applied Exercise
 
-Một công ty có cổng quản trị cloud, ứng dụng quản lý khách hàng và pipeline triển khai. Nhân viên đang dùng mật khẩu cùng mã OTP; quản trị viên có thể khôi phục tài khoản qua email; pipeline dùng một API key tĩnh được chia sẻ giữa nhiều dự án.
+A company operates a cloud admin portal, a customer management app, and a deployment pipeline. Employees use passwords plus OTP codes; administrators can recover accounts via email; the pipeline uses a single static API key shared across multiple projects.
 
-Hãy lập phương án gia cố theo các bước:
+Create a hardening plan following these steps:
 
-1. Liệt kê danh tính, điểm đăng nhập và tài nguyên có thể bị ảnh hưởng khi thông tin xác thực bị chiếm đoạt.
-2. Chọn phương thức xác thực tối thiểu cho nhân viên, quản trị viên và workload; giải thích vì sao mức bảo đảm khác nhau.
-3. Thiết kế lại đăng ký MFA, khôi phục và thu hồi khi thiết bị bị mất.
-4. Đề xuất cách thay API key dùng chung bằng danh tính workload hoặc khóa riêng theo dự án, có phạm vi và thời hạn.
-5. Viết ít nhất năm ca kiểm thử bao gồm phishing, khôi phục yếu, token bị phát lại và thu hồi phiên.
-6. Chọn các chỉ số để xác minh sau triển khai rằng đường tấn công qua danh tính đã giảm.
+1. List identities, login points, and resources affected if credentials are compromised.
+2. Select minimum authentication methods for employees, administrators, and workloads; explain why assurance levels differ.
+3. Redesign MFA enrollment, recovery, and revocation when a device is lost.
+4. Propose how to replace the shared API key with workload identities or per-project keys with scope and expiration.
+5. Write at least five test cases covering phishing, weak recovery, replayed tokens, and session revocation.
+6. Choose metrics to verify post-deployment that identity-based attack paths have narrowed.
 
-Một phương án tốt phải giải thích được cả cách kiểm soát hoạt động lẫn bằng chứng chứng minh kiểm soát có hiệu lực. Hãy ghi rõ giả định, chủ sở hữu, hệ thống phụ thuộc và thời gian xử lý khi xảy ra sự cố.
+A strong plan explains both how controls operate and what evidence proves effectiveness. Explicitly state assumptions, owners, dependent systems, and incident response timelines.
 
-## Kết luận
+## Conclusion
 
-Xác thực mạnh là một tập hợp kiểm soát xuyên suốt vòng đời danh tính. Ưu tiên phương thức chống phishing cho tài khoản nhạy cảm, bảo vệ mật khẩu và phiên khi còn sử dụng, kiểm soát chặt đăng ký và khôi phục, đồng thời quản lý danh tính máy như một phần của bề mặt tấn công. Khi các luồng chính, luồng dự phòng và quy trình thu hồi đều được kiểm thử, tổ chức có thể giảm đáng kể khả năng kẻ tấn công biến một thông tin xác thực bị lộ thành quyền truy cập lâu dài.
+Strong authentication is a set of controls spanning the entire identity lifecycle. Prioritize phishing-resistant methods for sensitive accounts, protect passwords and sessions where still in use, tightly control enrollment and recovery, and manage machine identities as part of the attack surface. When primary flows, fallback flows, and revocation procedures are all tested, organizations significantly reduce the chance of an attacker turning an exposed credential into persistent access.

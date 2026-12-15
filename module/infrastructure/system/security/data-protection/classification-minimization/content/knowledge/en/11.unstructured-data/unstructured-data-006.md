@@ -1,176 +1,176 @@
-# Image và OCR: Phân loại, tối thiểu hóa dữ liệu trong ảnh và văn bản trích xuất
+# Images and OCR: Classifying and minimizing data in images and extracted text
 
-> **Chương:** Dữ liệu phi cấu trúc  
-> **Phạm vi:** Thiết kế kiểm soát phân loại và tối thiểu hóa dữ liệu khi hệ thống thu nhận ảnh, quét tài liệu, chạy OCR, trích xuất thuộc tính, chia sẻ kết quả và quản lý các bản sao từ khâu upload đến retention, xóa dữ liệu, log, backup và môi trường kiểm thử.
+> **Chapter:** Unstructured Data  
+> **Scope:** Designing classification and data minimization controls when systems ingest images, scan documents, run OCR, extract attributes, share results, and manage copies from upload through retention, deletion, logs, backups, and testing environments.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt **ảnh nguồn**, **metadata của ảnh**, **văn bản do OCR nhận dạng**, **tọa độ vùng chữ**, **trường dữ liệu có cấu trúc** và những bản dẫn xuất khác.
-2. Giải thích vì sao dữ liệu cá nhân/nhạy cảm có thể tồn tại trong **pixel, chữ viết, nền ảnh, EXIF, thumbnail, file tạm và kết quả suy luận**, không chỉ trong một cột database.
-3. Thiết kế quy trình OCR theo nguyên tắc **chỉ thu, trích xuất, lưu và chia sẻ dữ liệu đủ cho mục đích đã xác định**.
-4. Phân biệt **che hiển thị**, **masking**, **redaction thật sự**, **crop**, **loại metadata** và **xóa dữ liệu nguồn**.
-5. Đề xuất cơ chế nhận diện thông tin nhạy cảm, xử lý độ tin cậy OCR, đánh giá sai sót và chuyển các trường hợp bất định sang rà soát có phân quyền.
-6. Xây dựng kiểm soát cho upload, xử lý ảnh, dịch vụ OCR bên ngoài, object storage, log, cache, queue, backup, tài liệu dẫn xuất và dữ liệu thử nghiệm.
-7. Định nghĩa hợp đồng API, metadata/lineage, lịch retention, kiểm thử và chỉ số giúp kiểm chứng vòng đời dữ liệu ảnh/OCR.
+1. Distinguish **source images**, **image metadata**, **OCR-recognized text**, **text region coordinates**, **structured data fields**, and other derived copies.
+2. Explain why personal/sensitive data can exist in **pixels, written text, image backgrounds, EXIF, thumbnails, temporary files, and inferred results**, not only in a database column.
+3. Design an OCR workflow following the principle of **collecting, extracting, storing, and sharing only data sufficient for a defined purpose**.
+4. Distinguish **visual hiding**, **masking**, **true redaction**, **cropping**, **metadata stripping**, and **source data deletion**.
+5. Propose mechanisms to detect sensitive info, handle OCR confidence, evaluate errors, and route uncertain cases to permissioned review.
+6. Build controls for uploads, image processing, external OCR services, object storage, logs, caches, queues, backups, derived documents, and test data.
+7. Define API contracts, metadata/lineage, retention schedules, tests, and metrics to verify the image/OCR data lifecycle.
 
-## 1. Image và OCR trong bài toán bảo vệ dữ liệu
+## 1. Images and OCR in data protection
 
-**Image (ảnh)** có thể là ảnh chụp, ảnh quét giấy tờ, màn hình, hóa đơn, phiếu giao hàng, biểu mẫu viết tay, ảnh y tế hoặc hình ảnh từ thiết bị. Dữ liệu trên ảnh thường **phi cấu trúc**: muốn hiểu nội dung phải phân tích vùng hình, chữ, vật thể hoặc ngữ cảnh.
+An **image** can be a camera photo, scanned identity document, screenshot, invoice, delivery slip, handwritten form, medical image, or device capture. Data in images is typically **unstructured**: understanding its content requires analyzing visual regions, text, objects, or context.
 
-**OCR (Optical Character Recognition — nhận dạng ký tự quang học)** chuyển những ký tự nhìn thấy trong ảnh thành văn bản máy có thể xử lý. Nhiều hệ thống còn kết hợp các bước phát hiện vùng chữ, xác định bố cục, nhận dạng bảng/ô, phân loại loại giấy tờ và ánh xạ văn bản sang trường nghiệp vụ.
+**OCR (Optical Character Recognition)** converts visible characters in an image into machine-processable text. Many systems also combine text-region detection, layout analysis, table/cell recognition, document-type classification, and mapping text to business fields.
 
-Ví dụ, khi tải ảnh phiếu giao hàng, hệ thống có thể thấy cả **mã vận đơn, thời điểm giao, tên người nhận, điện thoại, địa chỉ, chữ ký và hình nền**. Nhưng mục đích chỉ là **đối chiếu một mã vận đơn**. Việc OCR toàn ảnh, ghi toàn bộ text vào database rồi gửi cho một dịch vụ khác có thể tạo ra lượng dữ liệu cá nhân không cần thiết.
+For instance, uploading a delivery slip photo may reveal **tracking number, delivery timestamp, recipient name, phone number, address, signature, and background objects**. Yet the purpose might only be **verifying a single tracking number**. Running full-page OCR, writing all text into a database, and sending it to another service can create massive unnecessary personal data.
 
-Điểm cốt lõi: **OCR không tự làm dữ liệu ít nhạy cảm hơn**. Nó có thể tạo thêm một bản sao dữ liệu dưới dạng dễ tìm kiếm, sao chép, kết hợp và phân tích hơn ảnh gốc. Do đó, kiểm soát phải bao trùm **ảnh nguồn và toàn bộ dẫn xuất**.
+Core point: **OCR does not automatically make data less sensitive.** It can create an additional copy in a form far easier to search, copy, correlate, and analyze than the original image. Therefore, controls must cover **both the source image and all derivatives**.
 
-### 1.1. Phân biệt các sản phẩm dữ liệu
+### 1.1. Distinguishing data artifacts
 
-| Thành phần | Ví dụ | Rủi ro cần xét |
+| Component | Example | Risks to evaluate |
 | --- | --- | --- |
-| **Raw image** | Ảnh đầy đủ tờ giấy và hậu cảnh | Chữ nhạy cảm, khuôn mặt, địa chỉ, đồ vật hoặc dấu hiệu vị trí |
-| **File metadata** | EXIF GPS, thiết bị, thời điểm chụp, tên file | Lộ địa điểm, thời gian, thiết bị hoặc mã định danh |
-| **Thumbnail / preview** | Ảnh nhỏ sinh cho trang danh sách | Vẫn có thể đọc được chữ hoặc nhận diện con người |
-| **OCR text** | Các dòng chữ được nhận dạng | Dễ tìm kiếm, truyền qua API, log và analytics |
-| **OCR regions** | Bounding box và tọa độ chữ | Có thể định vị vùng chứa dữ liệu nhạy cảm trong ảnh |
-| **Structured extraction** | `trackingRef`, `deliveryDate` | Trường tối thiểu hơn nhưng vẫn có thể liên kết tới người |
-| **Classification labels** | `personal.contact.phone`, `restricted` | Metadata có thể tiết lộ loại nội dung của tài liệu |
-| **Derived decision** | `documentValid=true` | Có thể suy ra trạng thái cá nhân hoặc quyết định nghiệp vụ |
-| **Operational artifacts** | Cache, job result, log, retry, DLQ, dump | Các bản sao phụ thường bị bỏ quên trong chính sách xóa |
+| **Raw image** | Full photo of document and background | Sensitive text, faces, addresses, objects, or location clues |
+| **File metadata** | EXIF GPS, device, capture time, filename | Exposes location, time, device, or identifiers |
+| **Thumbnail / preview** | Small image generated for list views | May still allow reading text or identifying people |
+| **OCR text** | Recognized lines of text | Easily searchable; flows across APIs, logs, and analytics |
+| **OCR regions** | Bounding boxes and text coordinates | Can pinpoint regions holding sensitive data in an image |
+| **Structured extraction** | `trackingRef`, `deliveryDate` | Fewer fields yet still potentially linkable to individuals |
+| **Classification labels** | `personal.contact.phone`, `restricted` | Metadata itself can reveal document content category |
+| **Derived decision** | `documentValid=true` | May allow inferring personal status or business outcome |
+| **Operational artifacts** | Caches, job results, logs, retries, DLQs, dumps | Auxiliary copies often forgotten in deletion policies |
 
-Cần coi mỗi thành phần là **tài sản dữ liệu** với chủ sở hữu, mục đích, quyền và thời gian sống thích hợp; không giả định vì cùng một job OCR nên mọi tài sản có quyền và retention giống nhau.
+Treat every artifact as a **data asset** with an owner, purpose, permissions, and appropriate lifespan; do not assume every asset shares identical permissions and retention simply because it came from one OCR job.
 
-## 2. Vì sao ảnh khác dữ liệu có cấu trúc?
+## 2. Why do images differ from structured data?
 
-Một cột `phone_number` trong database có schema rõ. Trong ảnh, số điện thoại có thể nằm ở góc giấy, trên màn hình, ở tem dán, trong chữ viết tay hoặc trong hình QR. Nội dung nhạy cảm còn có thể không phải chữ: **khuôn mặt, chữ ký, ảnh chụp trẻ em, vị trí trong hậu cảnh, mã vạch, hình y tế**.
+A `phone_number` column in a database has a clear schema. In an image, a phone number can sit in a document corner, on a screen, on a sticker, in handwriting, or inside a QR code. Sensitive content may also be non-textual: **faces, signatures, photos of children, background locations, barcodes, medical imagery**.
 
-| Đặc điểm | Dữ liệu có cấu trúc | Ảnh/OCR |
+| Characteristic | Structured data | Image/OCR |
 | --- | --- | --- |
-| Vị trí trường | Cột, key, schema xác định | Vùng hình động, bố cục thay đổi |
-| Tính chính xác khi trích xuất | Dựa vào dữ liệu nhập và validation | OCR có thể nhầm ký tự, bỏ sót, trộn dòng |
-| Kiểm soát field | Projection có thể chọn trực tiếp | Cần phát hiện, crop/redact hoặc trích xuất có điều kiện |
-| Thông tin ẩn kèm | Thường ít phụ thuộc file format | EXIF, thumbnail, layer, sidecar, embedded text |
-| Dữ liệu phi văn bản | Không phải đối tượng chính | Khuôn mặt, chữ ký, màn hình, biểu tượng |
-| Bản sao phát sinh | ORM/cache/export | Ảnh gốc, bản chỉnh, OCR text, preview, crop, embeddings |
-| Sai sót kiểm soát | Trường bị cấu hình sai | Vùng nhạy cảm có thể không được phát hiện hoặc che sai tọa độ |
+| Field location | Fixed columns, keys, schema | Dynamic visual regions, varying layouts |
+| Extraction accuracy | Governed by input validation | OCR can misread characters, miss text, or merge lines |
+| Field-level control | Direct projection/selection | Requires detection, cropping/redacting, or conditional extraction |
+| Hidden attached info | Less format-dependent | EXIF, thumbnails, layers, sidecars, embedded text |
+| Non-text data | Not the primary object | Faces, signatures, screens, symbols |
+| Generated copies | ORM/caches/exports | Raw image, processed copies, OCR text, previews, crops, embeddings |
+| Control failures | Misconfigured field | Sensitive regions undetected or redacted at wrong coordinates |
 
-**Quy tắc thiết kế:** không dựa vào kết quả OCR để kết luận ảnh không chứa dữ liệu nhạy cảm. OCR không nhất thiết đọc được chữ mờ hoặc chữ viết tay; nó cũng không phát hiện được đầy đủ mặt người, chữ ký hay các dấu hiệu phi văn bản.
+**Design rule:** never rely on OCR results to conclude an image contains no sensitive data. OCR may fail on blurry or handwritten text; nor does it adequately detect faces, signatures, or non-text clues.
 
-## 3. Mục đích xử lý quyết định việc có cần ảnh và OCR hay không
+## 3. Processing purpose dictates whether images and OCR are needed
 
-Đầu tiên phải viết mục đích theo nghiệp vụ, sau đó mới quyết định có cần nhận ảnh, OCR toàn trang, lưu text hay giữ bản gốc.
+First state the business purpose, then decide whether receiving an image, full-page OCR, storing text, or keeping originals is actually necessary.
 
-Ví dụ:
+Examples:
 
-| Mục đích | Dữ liệu tối thiểu có thể đủ | Không nên mặc định xử lý |
+| Purpose | Minimal data likely sufficient | Should not process by default |
 | --- | --- | --- |
-| Đối chiếu mã vận đơn | Mã tham chiếu và trạng thái đối chiếu | Toàn bộ họ tên, điện thoại, địa chỉ trên phiếu |
-| Kiểm tra tổng tiền trên hóa đơn | Số chứng từ và tổng tiền theo điều kiện xác minh | Mọi dòng sản phẩm và thông tin người mua nếu không cần |
-| Trích ngày hết hạn trên nhãn hàng | Vùng nhãn và ngày cần đọc | Hình nền hoặc ảnh các vật thể ngoài nhãn |
-| Xác minh dữ liệu giấy tờ theo quy trình hợp lệ | Những trường và bằng chứng thật sự cần, được phê duyệt | Trích xuất/sao chép tất cả vùng ảnh chỉ vì có OCR |
-| Tìm kiếm văn bản trên tài liệu nội bộ | Tập văn bản được phép lập chỉ mục | Tài liệu/đoạn có thông tin hạn chế hoặc vùng phải loại trừ |
-| Phát hiện nội dung nhạy cảm trước chia sẻ | Nhãn phân loại, vị trí vùng rủi ro và kết quả review | Lưu vô thời hạn toàn bộ raw OCR và ảnh quét chỉ để báo “có PII” |
-| Tạo bản xem trước | Ảnh nhỏ đã xử lý theo chính sách | Thumbnail chứa thông tin chưa được che từ bản gốc |
+| Verifying a tracking number | Reference code and match status | Full name, phone, address on the slip |
+| Checking invoice total amount | Voucher number and total per verification rules | Every line item and buyer details if unneeded |
+| Extracting expiry date on a product label | Label region and target date | Background or unrelated objects outside the label |
+| Verifying identity docs per valid workflow | Truly required fields and approved evidence | Extracting/copying all regions just because OCR runs |
+| Full-text search on internal documents | Text subset cleared for indexing | Documents/sections with restricted info or excluded regions |
+| Detecting sensitive content before sharing | Classification labels, risk region locations, review outcome | Indefinitely storing full raw OCR and scans just to say "contains PII" |
+| Generating previews | Processed small image per policy | Thumbnails carrying unredacted info from originals |
 
-Nếu mục đích chỉ cần một **mã theo chuẩn đã được cung cấp bằng text**, có thể không cần bước tải ảnh/OCR. Nếu cần OCR, có thể chỉ OCR **vùng đủ cho nhiệm vụ**, nhưng không được crop mất ngữ cảnh quan trọng đối với quy trình có yêu cầu kiểm chứng độ chính xác.
+If the purpose only needs a **standard text code**, uploading an image and running OCR may be unnecessary altogether. When OCR is needed, you can OCR **only the region required for the task**, without cropping out context essential for accuracy verification.
 
-### 3.1. Mục đích khác nhau, retention khác nhau
+### 3.1. Different purposes, different retention
 
-Dùng ảnh để hoàn thành một lần đối chiếu không mặc nhiên đòi hỏi giữ ảnh vĩnh viễn. Một số nghiệp vụ có thể có nghĩa vụ lưu chứng từ gốc; trong trường hợp đó phải xác định **nguồn yêu cầu, bản nào cần giữ, thời hạn và quyền**. Nghĩa vụ giữ ảnh gốc không tự tạo quyền cho mọi consumer, logger hay môi trường test giữ bản sao.
+Using an image for a one-time check does not automatically justify keeping the image forever. Some business processes carry obligations to keep original vouchers; in such cases, identify **the source of the requirement, which copy to keep, retention period, and permissions**. An obligation to retain the original image does not grant every consumer, logger, or test environment permission to keep copies.
 
-## 4. Kiểm kê tài sản ảnh và OCR theo toàn bộ vòng đời
+## 4. Inventorying image and OCR assets across the full lifecycle
 
-Inventory cho dữ liệu phi cấu trúc phải ghi cả **nơi phát sinh, phép biến đổi và điểm đến**.
+An inventory for unstructured data must record **origin, transformations, and destinations**.
 
 ```mermaid
 flowchart TD
-    A[Client / thiết bị / máy quét] --> B[Ingress: xác thực, kiểm tra file, mục đích]
-    B --> C[(Kho ảnh tạm có kiểm soát)]
-    C --> D[Tiền xử lý: xoay, crop, lọc metadata]
+    A[Client / device / scanner] --> B[Ingress: authenticate, validate file, verify purpose]
+    B --> C[(Controlled temporary image store)]
+    C --> D[Preprocess: rotate, crop, filter metadata]
     D --> E[OCR / document analysis]
-    E --> F[Text + vùng chữ + confidence]
-    F --> G[Nhận diện nhạy cảm / áp dụng policy]
-    G --> H[Trích trường nghiệp vụ tối thiểu]
-    H --> I[(Kho kết quả theo quyền và retention)]
-    G --> J[Review có phân quyền nếu không chắc]
-    I --> K[Consumer được phép]
-    E --> L[Telemetry tối giản / job metadata]
-    C --> M[Xóa/giữ bản nguồn theo chính sách]
-    F --> N[Xóa/giữ dẫn xuất theo chính sách]
+    E --> F[Text + text regions + confidence]
+    F --> G[Detect sensitivity / apply policy]
+    G --> H[Extract minimal business fields]
+    H --> I[(Permissioned & retention-governed result store)]
+    G --> J[Authorized review if uncertain]
+    I --> K[Authorized consumer]
+    E --> L[Minimal telemetry / job metadata]
+    C --> M[Delete/retain source per policy]
+    F --> N[Delete/retain derivatives per policy]
 ```
 
-Một hệ thống thực tế còn có **preview, temp directory, GPU/CPU workspace, object version, file export, search index, retry queue, DLQ, model-provider log và backup**. Những nơi này phải nằm trong inventory hoặc được ghi là lỗ hổng quan sát cần rà soát.
+Real systems also have **previews, temp directories, GPU/CPU workspaces, object versions, file exports, search indexes, retry queues, DLQs, model-provider logs, and backups**. These locations must appear in the inventory or be documented as visibility gaps needing review.
 
-### 4.1. Metadata quản trị nên lưu gì?
+### 4.1. What governance metadata should be stored?
 
-| Thuộc tính | Ví dụ giả lập | Ý nghĩa |
+| Attribute | Synthetic example | Meaning |
 | --- | --- | --- |
-| `asset_id` | `image://prod/delivery/IMG-DEMO-01` | Định danh tài sản, không chứa thông tin người thật |
-| `asset_kind` | `raw_image`, `ocr_text`, `preview`, `derived_field` | Phân biệt dạng và chế độ xử lý |
-| `source` | `delivery_proof_upload` | Nguồn thu thập |
-| `purpose_id` | `TRACKING_REF_VERIFICATION` | Mục đích được duyệt |
-| `data_categories` | `personal.contact`, `transaction.reference` | Loại thông tin được nhận diện |
-| `classification` | `confidential` / `restricted` theo policy | Mức nhạy cảm theo bối cảnh |
-| `owner` | `delivery_data_owner` | Người chịu trách nhiệm |
-| `parents` / `transforms` | `raw_image → OCR → trackingRef` | Lineage dẫn xuất |
-| `recipients` | `shipment_verification_service` | Các bên nhận được phép |
-| `retention_policy_ref` | `approved_document_lifecycle` | Lịch giữ và ngoại lệ |
-| `observed_at` / `review_state` | Dấu thời gian, tình trạng xác nhận | Chất lượng bằng chứng |
+| `asset_id` | `image://prod/delivery/IMG-DEMO-01` | Asset identifier containing no real person info |
+| `asset_kind` | `raw_image`, `ocr_text`, `preview`, `derived_field` | Distinguishes forms and handling modes |
+| `source` | `delivery_proof_upload` | Collection source |
+| `purpose_id` | `TRACKING_REF_VERIFICATION` | Approved purpose |
+| `data_categories` | `personal.contact`, `transaction.reference` | Identified information types |
+| `classification` | `confidential` / `restricted` per policy | Contextual sensitivity level |
+| `owner` | `delivery_data_owner` | Accountable owner |
+| `parents` / `transforms` | `raw_image → OCR → trackingRef` | Derivation lineage |
+| `recipients` | `shipment_verification_service` | Authorized consumers |
+| `retention_policy_ref` | `approved_document_lifecycle` | Retention schedule and exceptions |
+| `observed_at` / `review_state` | Timestamps, verification status | Evidence quality |
 
-Không nên nhúng raw OCR text hoặc ảnh giấy tờ thật vào catalog chỉ để tạo nhãn; lưu metadata, tham chiếu và bằng chứng ở mức cần thiết.
+Do not embed raw OCR text or real ID photos into the catalog just for labeling; store metadata, references, and necessary evidence only.
 
-## 5. Dữ liệu nhạy cảm ẩn trong ảnh: nội dung, metadata và nền ảnh
+## 5. Hidden sensitive data in images: content, metadata, and backgrounds
 
-### 5.1. Pixel chứa những gì?
+### 5.1. What do pixels contain?
 
-Một ảnh phiếu giao hàng có thể chứa:
+A delivery slip photo can contain:
 
-- Mã tham chiếu phục vụ đối chiếu.
-- Tên, số điện thoại, địa chỉ của người nhận.
-- Chữ ký hoặc hình ảnh người đứng cạnh.
-- QR/barcode mã hóa chuỗi dữ liệu khác với chữ nhìn thấy.
-- Một tờ giấy nằm dưới hoặc vật thể ở hậu cảnh có chữ nhạy cảm.
-- Thông tin đã được hệ thống xử lý hiển thị trên màn hình được chụp lại.
+- Reference code for reconciliation.
+- Recipient's name, phone number, and address.
+- Signature or photo of a bystander.
+- QR/barcodes encoding strings beyond visible text.
+- An underlying sheet or background object with sensitive text.
+- Processed system information shown on a photographed screen.
 
-OCR có thể đọc nhiều đoạn văn bản mà nghiệp vụ không định thu thập. Việc giải mã QR/barcode lại là một phép trích xuất riêng, có thể làm xuất hiện thêm dữ liệu nhạy cảm; không nên tự động giải mã tất cả mã khi không phục vụ mục đích.
+OCR may read many text blocks the business never intended to collect. Decoding QR/barcodes is itself another extraction step that can surface extra sensitive data; do not automatically decode every code when it does not serve the purpose.
 
-### 5.2. File metadata và dữ liệu phụ
+### 5.2. File metadata and auxiliary data
 
-Một tệp ảnh có thể chứa EXIF và metadata khác như thiết bị, thời gian chụp, tọa độ GPS, định hướng ảnh, phần mềm xử lý hoặc thông tin tác giả. Tên file và object key cũng có thể chứa mã hồ sơ, họ tên hoặc ngày sinh.
+An image file can carry EXIF and other metadata such as device, capture time, GPS coordinates, orientation, processing software, or author details. Filenames and object keys can also hold case numbers, full names, or birth dates.
 
-Một số định dạng/tài liệu còn có **thumbnail nhúng, layer, ảnh trước khi chỉnh sửa, sidecar, embedded text hoặc annotation**. Bản PDF được tạo từ ảnh có thể có text layer và ảnh gốc cùng tồn tại.
+Some image/document formats also contain **embedded thumbnails, layers, pre-edit images, sidecars, embedded text, or annotations**. A PDF built from images can retain both a text layer and original images.
 
-**Che hình chữ trên bản preview không đồng nghĩa đã xóa metadata, thumbnail hay text layer**. Khi chia sẻ bản đã redact, phải kiểm tra đúng định dạng xuất và các thành phần đi kèm.
+**Covering text on a preview does not mean metadata, thumbnails, or text layers were removed.** When sharing redacted outputs, inspect the actual export format and accompanying components.
 
-### 5.3. Classification theo tập kết hợp
+### 5.3. Classification by combined dataset
 
-Ảnh cùng địa chỉ, giờ chụp và người nhận có thể nhạy cảm hơn từng mảnh dữ liệu riêng. Cần đánh giá khả năng:
+An image combined with address, capture timestamp, and recipient may be more sensitive than each piece alone. Evaluate the possibility of:
 
-- nhận diện trực tiếp hoặc liên kết với hồ sơ khác;
-- suy ra vị trí, lịch trình hoặc tình trạng cá nhân;
-- lạm dụng giấy tờ, chữ ký hoặc hình ảnh;
-- ảnh hưởng tới trẻ em hoặc người cần bảo vệ;
-- tái dựng dữ liệu từ OCR text, bounding boxes và file gốc.
+- directly identifying or linking to other records;
+- inferring location, schedule, or personal status;
+- misusing documents, signatures, or likenesses;
+- impacting children or vulnerable individuals;
+- reconstructing data from OCR text, bounding boxes, and source files.
 
-Không nên hạ nhãn vì “đã bỏ tên” nếu vẫn còn số định danh hoặc nhiều tín hiệu có thể liên kết.
+Do not downgrade a label because "names were removed" if ID numbers or multiple linkable signals remain.
 
-## 6. Pipeline xử lý tối thiểu trước OCR
+## 6. Minimal pre-OCR processing pipeline
 
-Trước khi trích xuất chữ, hệ thống nên có **cổng kiểm soát file và mục đích**.
+Before extracting text, systems should enforce a **file and purpose gate**.
 
-1. **Xác thực/ủy quyền:** ai upload, upload cho tài nguyên nào, trạng thái workflow có cho phép không?
-2. **Định nghĩa mục đích:** cần trường nào trong ảnh và bên nhận nào sẽ sử dụng?
-3. **Kiểm tra định dạng thực:** đối chiếu MIME khai báo với nội dung/định dạng, chỉ cho phép các loại file được hỗ trợ.
-4. **Giới hạn tài nguyên:** kích thước file, độ phân giải, số trang, độ sâu xử lý, tỷ lệ giải nén, bộ nhớ và thời gian chạy để tránh quá tải.
-5. **An toàn xử lý file:** dùng thư viện cập nhật, môi trường cách ly phù hợp, kiểm tra mã độc theo rủi ro; không thực thi nội dung nằm trong file.
-6. **Giới hạn metadata:** loại hoặc bảo vệ metadata không cần, nhưng không làm mất thông tin cần cho chứng từ phải giữ.
-7. **Tiền xử lý có mục đích:** xoay, hiệu chỉnh, crop vùng cần thiết; lưu rõ biến đổi ảnh trước khi đối chiếu tọa độ OCR.
-8. **Lưu tạm có TTL:** hạn chế quyền và xóa file tạm theo kết quả công việc; không ghi raw upload vào access log.
+1. **Authentication/authorization:** who is uploading, for which resource, and does workflow state permit it?
+2. **Purpose definition:** which fields in the image are needed and which consumer will use them?
+3. **True format validation:** match declared MIME against file content/signature; allow only supported file types.
+4. **Resource limits:** cap file size, resolution, page count, nesting depth, decompression ratio, memory, and execution timeout to prevent overload.
+5. **Safe file handling:** use updated libraries, proper sandboxing, risk-based malware checks; never execute embedded content.
+6. **Metadata minimization:** strip or protect unneeded metadata without destroying info needed for retained vouchers.
+7. **Purposeful preprocessing:** rotate, deskew, crop needed regions; record image transforms explicitly before mapping OCR coordinates.
+8. **TTL-bound temporary storage:** restrict permissions and delete temp files per job outcome; never write raw uploads to access logs.
 
-**Lưu ý:** quá trình crop và cải thiện ảnh có thể làm mất dấu hiệu quan trọng hoặc làm sai vị trí dữ liệu. Với tài liệu cần đối chiếu bản gốc, phải tách bản lưu có căn cứ với bản xử lý làm việc, theo một quy tắc đã được duyệt.
+**Note:** cropping and image enhancement can erase important context or shift data coordinates. For documents needing original verification, separate the retained source record from working copies under an approved rule.
 
-### 6.1. Ví dụ hợp đồng upload theo mục đích
+### 6.1. Purpose-bound upload contract example
 
 ```json
 {
@@ -182,48 +182,48 @@ Trước khi trích xuất chữ, hệ thống nên có **cổng kiểm soát fi
 }
 ```
 
-Payload giả này chỉ mô tả **ý định xử lý**. Server phải tự xác minh mục đích được phép dựa trên actor, tài nguyên và workflow; không coi `expectedFields` do client gửi là quyền tự chọn mọi trường nhạy cảm.
+This synthetic payload describes only **processing intent**. The server must independently verify allowed purpose based on actor, resource, and workflow; never treat client-supplied `expectedFields` as authority to extract arbitrary sensitive fields.
 
-## 7. OCR không phải phân loại và cũng không phải validation
+## 7. OCR is neither classification nor validation
 
-Phân biệt các tầng:
+Distinguish the layers:
 
-| Bước | Đầu vào | Đầu ra | Sai sót thường gặp |
+| Step | Input | Output | Common errors |
 | --- | --- | --- | --- |
-| **Text detection** | Pixel của ảnh | Vùng có khả năng chứa chữ | Không phát hiện chữ nhỏ, nghiêng, tương phản thấp |
-| **Text recognition/OCR** | Vùng chữ | Chuỗi ký tự | Nhầm `0/O`, `1/I`, dấu tiếng Việt hoặc ký tự viết tay |
-| **Layout understanding** | Hộp chữ, cấu trúc ảnh | Dòng, cột, bảng, khóa–giá trị | Ghép nhầm dòng, ghép số tiền với nhãn khác |
-| **Sensitive-data detection** | OCR text + ngữ cảnh + ảnh | Nhóm PII/sensitive và vị trí liên quan | Bỏ sót hoặc nhận diện nhầm mẫu |
-| **Field extraction** | Nội dung đã phân tích | Mã vận đơn, ngày, số chứng từ... | Lấy nhầm trường do nhiều giá trị giống nhau |
-| **Business validation** | Giá trị trích xuất | Hợp lệ/không hợp lệ/needs review | Định dạng đúng nhưng không đúng hồ sơ |
-| **Policy enforcement** | Nhãn, mục đích, quyền và ngữ cảnh | Lọc, che, từ chối, giữ/xóa | Đường API/log/export không thực thi quyết định |
+| **Text detection** | Image pixels | Candidate text regions | Misses small, tilted, low-contrast text |
+| **Text recognition/OCR** | Text regions | Character strings | Confuses `0/O`, `1/I`, Vietnamese diacritics, or handwriting |
+| **Layout understanding** | Text boxes, image structure | Lines, columns, tables, key-value pairs | Merges wrong lines; pairs amounts with wrong labels |
+| **Sensitive-data detection** | OCR text + context + image | PII/sensitive groups and locations | Misses or falsely flags patterns |
+| **Field extraction** | Analyzed content | Tracking ID, date, voucher number... | Picks wrong field when similar values appear |
+| **Business validation** | Extracted values | Valid/invalid/needs review | Valid format yet belongs to wrong record |
+| **Policy enforcement** | Labels, purpose, permissions, context | Filtering, masking, denying, retaining/deleting | API/log/export paths bypassing enforcement |
 
-Ví dụ OCR trả chuỗi giống `TRK-000012` **không chứng minh** đó là mã vận đơn đúng của giao dịch. Cần kiểm tra định dạng, đối chiếu hệ thống nghiệp vụ và ràng buộc quyền. Đồng thời, độ tin cậy OCR cao không tự cho phép sử dụng dữ liệu ngoài mục đích.
+For instance, OCR returning a string like `TRK-000012` **does not prove** it is the transaction's valid tracking ID. Validate format, reconcile against the business system, and enforce permissions. Likewise, high OCR confidence does not authorize out-of-purpose usage.
 
-### 7.1. OCR tiếng Việt và ảnh thực tế
+### 7.1. Vietnamese OCR and real-world photos
 
-Các nguồn sai số gồm dấu tiếng Việt, font đặc biệt, chữ viết tay, nền hóa đơn mờ, văn bản cong, ảnh có bóng đổ, xoay chiều, ánh sáng yếu hoặc nhiều ngôn ngữ trên cùng trang.
+Sources of error include Vietnamese diacritics, unusual fonts, handwriting, faded receipts, curved text, shadows, rotation, poor lighting, or multilingual pages.
 
-**Confidence score** của công cụ OCR thường là chỉ báo kỹ thuật được mô hình tính theo cách riêng; **không mặc định là xác suất ký tự đúng được hiệu chuẩn**. Ngưỡng xử lý tự động phải được đánh giá trên tập dữ liệu đại diện, riêng theo loại tài liệu và mức hậu quả của lỗi.
+An OCR engine's **confidence score** is typically a model-specific technical indicator; **do not assume it is a calibrated character-accuracy probability**. Auto-processing thresholds must be evaluated on representative datasets per document type and error impact.
 
-Khi cần quyết định quan trọng, nếu thiếu độ tin cậy hoặc dữ liệu mâu thuẫn, hãy chuyển sang trạng thái `REVIEW_REQUIRED` thay vì đoán hoặc tự điền trường.
+For critical decisions, when confidence is low or data conflicts, return `REVIEW_REQUIRED` rather than guessing or auto-filling fields.
 
-## 8. Thiết kế OCR theo vùng và trích trường tối thiểu
+## 8. Designing region-based OCR and minimal field extraction
 
-Giả sử chỉ cần **mã vận đơn**. Có thể ưu tiên bộ nhận dạng giới hạn theo bố cục tài liệu đã biết, thay vì OCR toàn bộ ảnh rồi lưu mọi dòng.
+Suppose only a **tracking number** is required. Prefer recognizers scoped to known document layouts instead of running full-image OCR and storing every line.
 
 ```text
-Ảnh upload
-  -> xác nhận loại tài liệu và vị trí vùng mã tham chiếu
-  -> đọc vùng có khả năng chứa mã
-  -> kiểm tra pattern + đối chiếu đơn được phép
-  -> trả trackingRef / MATCH / REVIEW_REQUIRED
-  -> xóa hoặc giữ tài liệu làm việc theo policy
+Uploaded image
+  -> verify document type and reference-code region location
+  -> read region likely containing the code
+  -> validate pattern + reconcile against authorized order
+  -> return trackingRef / MATCH / REVIEW_REQUIRED
+  -> delete or retain working document per policy
 ```
 
-**Nhưng đừng coi crop là bảo đảm không có PII**: vùng chứa mã cũng có thể chồng lên tên/địa chỉ do bố cục lạ; việc lấy sai vùng có thể khiến workflow trả kết quả sai. Cần kiểm thử nhiều mẫu, nhận biết trường hợp bố cục ngoài dự kiến và chuyển review khi không chắc chắn.
+**Do not treat cropping as a guarantee against PII:** the code region may overlap names/addresses on unusual layouts; grabbing the wrong region can cause workflow errors. Test diverse samples, detect unexpected layouts, and escalate to review when uncertain.
 
-### 8.1. Ví dụ kết quả trích xuất
+### 8.1. Extraction output example
 
 ```json
 {
@@ -237,9 +237,9 @@ Giả sử chỉ cần **mã vận đơn**. Có thể ưu tiên bộ nhận dạ
 }
 ```
 
-Thông tin về vị trí chữ và độ tin cậy có thể hữu ích để kiểm thử hoặc rà soát, nhưng **không nhất thiết phải được gửi cho mọi consumer**. Mã tham chiếu có thể liên kết tới giao dịch và cá nhân, nên vẫn cần phân quyền.
+Text coordinates and confidence scores can help testing or review, yet **do not need to be sent to every consumer**. Reference codes can still link to transactions and individuals, so access controls remain necessary.
 
-### 8.2. Pseudocode kiểm soát theo mục đích
+### 8.2. Purpose-controlled pseudocode
 
 ```text
 function verifyTrackingFromImage(actor, shipment, uploadedFile):
@@ -266,106 +266,106 @@ function verifyTrackingFromImage(actor, shipment, uploadedFile):
 
     return minimalVerificationResponse(match)
 
-# Không log raw image/OCR text. Trường hợp lỗi cần cleanup và xử lý lại có kiểm soát.
+# Never log raw images/OCR text. Failure paths need cleanup and controlled retry.
 ```
 
-Đây là mô tả thiết kế, không phải một thư viện OCR chạy được. Cần thiết kế cleanup kể cả khi exception, retry hoặc timeout; đừng để nhánh thất bại tạo file tạm tồn tại lâu hơn nhánh thành công.
+This is a design illustration, not a runnable OCR library. Cleanup must run across exceptions, retries, and timeouts; never let failure paths retain temporary files longer than success paths.
 
-## 9. Nhận diện thông tin nhạy cảm trong ảnh và OCR text
+## 9. Detecting sensitive info in images and OCR text
 
-Có thể kết hợp nhiều tín hiệu:
+Multiple signals can be combined:
 
-| Tín hiệu | Ví dụ | Hạn chế |
+| Signal | Example | Limitations |
 | --- | --- | --- |
-| OCR text pattern | Email, số điện thoại, chuỗi giống định danh | Nhiều dương tính giả/âm tính giả, sai ký tự OCR |
-| Tên trường và bố cục | “Người nhận”, “Địa chỉ”, “Mã số” | Biểu mẫu thay đổi và có thể thiếu nhãn |
-| Loại tài liệu | Giấy tờ nhận dạng, phiếu xét nghiệm | Loại tài liệu không nói đầy đủ nội dung từng vùng |
-| CV/computer vision | Khuôn mặt, chữ ký, mã vạch | Có sai số; phải đánh giá quyền và mục đích xử lý hình ảnh |
-| Metadata | EXIF GPS, timestamp, author | Có thể bị thiếu hoặc bị sửa; không đủ kết luận riêng |
-| Knowledge/owner review | Quy trình kinh doanh, mức nhạy cảm đã duyệt | Cần duy trì khi loại tài liệu thay đổi |
-| Liên kết nguồn | Ảnh dẫn xuất từ tài liệu Restricted | Có thể cần giữ nhãn nguồn và đánh giá phép biến đổi |
-| Ngữ cảnh consumer | Dùng cho đối chiếu hay phát hành công khai? | Cùng nội dung có rủi ro khác nhau theo người nhận |
+| OCR text patterns | Emails, phone numbers, ID-like strings | High false positives/false negatives; OCR character errors |
+| Field names and layout | "Recipient," "Address," "ID No." | Forms change and labels may be absent |
+| Document type | ID cards, lab test slips | Document type does not specify content of every region |
+| Computer vision (CV) | Faces, signatures, barcodes | Error-prone; must evaluate permissions and image-processing purpose |
+| Metadata | EXIF GPS, timestamps, author | Can be stripped or altered; inconclusive alone |
+| Domain knowledge/owner review | Business flows, approved sensitivity levels | Must be maintained as document types evolve |
+| Source lineage | Image derived from a Restricted doc | May need to inherit source label and evaluate transforms |
+| Consumer context | Internal verification vs. public release? | Identical content carries different risk per audience |
 
-**Chỉ quét OCR text không đủ cho dữ liệu phi văn bản.** Nếu ảnh chứa mặt người, chữ ký, hình ảnh y tế hoặc thông tin vị trí qua hậu cảnh, cần biện pháp phát hiện/đánh giá bổ sung tương ứng.
+**Scanning OCR text alone is insufficient for non-text data.** If images contain human faces, signatures, medical imagery, or background location clues, corresponding detection/assessment measures are required.
 
-### 9.1. False positive, false negative và vùng không chắc
+### 9.1. False positives, false negatives, and uncertain regions
 
-- **False positive:** một chuỗi mã hàng bị nhận diện là số định danh; có thể chặn nghiệp vụ không cần thiết.
-- **False negative:** số điện thoại viết tay không được OCR đọc và thoát kiểm soát khi ảnh được chia sẻ.
-- **Wrong region:** công cụ che vùng dự đoán nhưng số nhạy cảm thật nằm ở chỗ khác.
-- **Layout mismatch:** dữ liệu từ hai ô được ghép nhầm gây sai quyết định và có thể gắn nhãn sai.
-- **OCR hallucination-like errors:** hệ thống nhận dạng thêm/sửa ký tự không có trong ảnh; kết quả phải được coi là dữ liệu suy diễn có sai số.
+- **False positive:** a SKU code flagged as an ID number; may block operations unnecessarily.
+- **False negative:** a handwritten phone number missed by OCR slips past controls during sharing.
+- **Wrong region:** tooling masks a predicted box while the real sensitive number sits elsewhere.
+- **Layout mismatch:** text from two cells merged wrongly leads to wrong decisions and mislabeling.
+- **OCR hallucination-like errors:** recognizer inserts/alters characters absent from the image; outputs must be treated as fallible inferred data.
 
-Với tài liệu nhạy cảm, giải pháp có thể là **chặn tự động xuất**, yêu cầu rà soát có quyền hoặc chỉ cung cấp kết quả ít chi tiết; không mặc định “không phát hiện” nghĩa là ảnh an toàn để công bố.
+For sensitive documents, options include **blocking automated export**, requiring permissioned review, or exposing only low-detail outcomes; never assume "nothing detected" means safe for public release.
 
-## 10. Từ nhãn phân loại đến quyết định chính sách
+## 10. From classification labels to policy decisions
 
-Ảnh nguồn và các dẫn xuất có thể được gắn nhãn theo nhiều chiều:
+Source images and derivatives can be labeled across multiple dimensions:
 
-| Thuộc tính | Ví dụ | Ý nghĩa |
+| Attribute | Example | Meaning |
 | --- | --- | --- |
-| `data_category` | `personal.contact.address` | Nội dung được phát hiện |
-| `sensitivity` | `confidential` hoặc `restricted` | Mức bảo vệ theo taxonomy của tổ chức |
-| `purpose_id` | `TRACKING_REF_VERIFICATION` | Mục đích được xác định |
-| `processing_stage` | `raw_upload`, `ocr_text`, `derived_result` | Phân biệt loại dẫn xuất |
-| `review_state` | `proposed`, `confirmed`, `needs_review` | Độ tin cậy của quyết định |
-| `allowed_recipients` | `shipment_verification_service` | Bên nhận có điều kiện |
-| `retention_rule_ref` | `document_workflow_lifecycle` | Lịch giữ/xóa |
-| `parent_asset_id` | Ảnh gốc đã tạo kết quả OCR | Truy vết và xử lý đồng bộ vòng đời |
+| `data_category` | `personal.contact.address` | Detected content type |
+| `sensitivity` | `confidential` or `restricted` | Protection tier per organizational taxonomy |
+| `purpose_id` | `TRACKING_REF_VERIFICATION` | Defined processing purpose |
+| `processing_stage` | `raw_upload`, `ocr_text`, `derived_result` | Distinguishes derivative stage |
+| `review_state` | `proposed`, `confirmed`, `needs_review` | Decision reliability |
+| `allowed_recipients` | `shipment_verification_service` | Conditional consumers |
+| `retention_rule_ref` | `document_workflow_lifecycle` | Retention/deletion schedule |
+| `parent_asset_id` | Source image that produced OCR | Traceability and synchronized lifecycle handling |
 
-Khi một vùng OCR được gắn nhãn nhạy cảm, chính sách có thể **giữ nguyên ảnh gốc trong khu vực được phép**, chặn export toàn ảnh hoặc chỉ cho consumer xem mã tham chiếu đã được xác minh.
+When an OCR region is labeled sensitive, policy can **keep the raw image inside an authorized zone**, block whole-image export, or allow consumers to see only a verified reference code.
 
-Không nên cho rằng vì kết quả đầu ra chỉ còn một trường, mọi bản sao raw image/OCR trong pipeline tự động đổi sang mức công khai. Ngược lại, một bản tổng hợp hoặc dẫn xuất đã được đánh giá không nhất thiết luôn phải giữ nhãn cao nhất mãi mãi; quyết định hạ mức cần bằng chứng về rủi ro tái nhận diện và khả năng truy hồi.
+Do not assume that because the final output has one field, every raw image/OCR copy in the pipeline automatically drops to public. Conversely, an evaluated aggregate or derivative need not always retain the highest label forever; downgrades require evidence on re-identification risk and retrievability.
 
-## 11. Masking và redaction trên ảnh: những khác biệt quan trọng
+## 11. Masking and redaction on images: critical distinctions
 
-### 11.1. Masking hiển thị
+### 11.1. Visual masking
 
-Một UI phủ hình chữ nhật đen lên số điện thoại trong canvas có thể **chỉ ẩn ở lớp hiển thị**. Nếu trình duyệt vẫn tải ảnh gốc qua URL, người dùng có thể mở file raw. Cơ chế an toàn phải bảo đảm **đường API và bản được phục vụ** thực sự hạn chế trường/ảnh theo quyền.
+A UI drawing a black rectangle over a phone number on a canvas may **hide only at the presentation layer**. If the browser still downloads the raw image via URL, users can open the raw file. Secure mechanisms must ensure **API endpoints and served files** genuinely restrict fields/images per permission.
 
-### 11.2. Redaction thật sự
+### 11.2. True redaction
 
-**Redaction** là loại bỏ nội dung không được phép khỏi bản được phát hành. Với ảnh raster, phương án thường là che vùng ngay trên pixel rồi xuất lại thành bản ảnh mới không chứa nội dung cũ, đồng thời kiểm tra metadata và file phụ. Với PDF/định dạng có layer, phải bảo đảm nội dung ở text layer, annotation, thumbnail và embedded object không còn tiết lộ dữ liệu.
+**Redaction** removes unauthorized content from the released copy. For raster images, the standard approach replaces pixel regions directly and re-encodes a new image free of old pixels, while checking metadata and auxiliary files. For PDFs/layered formats, ensure text layers, annotations, thumbnails, and embedded objects no longer disclose data.
 
-**Lưu ý thực thi:** không chỉ vẽ một lớp phủ hoặc comment trên dữ liệu gốc; một số phương pháp che mờ/blur vẫn để lại tín hiệu có thể suy đoán được. Bản phát hành cần kiểm tra thực tế rằng thông tin bị redact **không còn đọc/khôi phục được theo mô hình đe dọa phù hợp**. Đừng tuyên bố thuật toán nào cũng xóa sạch mọi dạng nội dung với mọi định dạng.
+**Implementation note:** never just add an overlay or comment atop original data; some blur/pixelation methods still leave recoverable cues. Released copies must be tested to confirm redacted info **cannot be read or recovered under an appropriate threat model**. Never claim a single algorithm wipes every content type across all formats.
 
-### 11.3. Crop và redaction không giống nhau
+### 11.3. Cropping vs. redaction
 
-| Kỹ thuật | Có ích khi | Giới hạn |
+| Technique | Useful when | Limitations |
 | --- | --- | --- |
-| **Crop (cắt vùng)** | Chỉ cần vùng mã/ngày trên ảnh | Có thể thiếu ngữ cảnh hoặc còn PII trong vùng |
-| **Mask trên UI** | Người có quyền thấp chỉ xem bản che | Raw image có thể vẫn tải tới client |
-| **Raster redaction + re-encode** | Phát hành bản ảnh đã loại vùng nhạy cảm | Cần xác minh vùng đúng, metadata và bản sao gốc |
-| **PDF redaction** | Tài liệu nhiều layer/text | Phải loại nội dung khỏi mọi lớp liên quan, không chỉ lớp hiển thị |
-| **Metadata stripping** | GPS/device info không cần chia sẻ | Không xóa chữ hoặc hình nhạy cảm trong pixel |
-| **Text redaction** | Consumer chỉ cần text OCR đã lọc | Không bảo vệ ảnh nguồn nếu vẫn được chia sẻ |
-| **Tokenization** | Cần đối chiếu qua tham chiếu thay vì định danh | Bảng ánh xạ vẫn có thể liên kết ngược |
-| **Deletion** | Bản nguồn/dẫn xuất hết mục đích và không có ngoại lệ giữ hợp lệ | Phải xét backup, cache, export và các bản sao khác |
+| **Crop** | Only a code/date region on the image is needed | May lack context or still hold PII inside the crop |
+| **UI mask** | Low-privilege roles view a masked rendition | Raw image may still download to the client |
+| **Raster redaction + re-encode** | Releasing an image stripped of sensitive areas | Requires verifying exact regions, metadata, and original copies |
+| **PDF redaction** | Multi-layer/text documents | Must remove content from all relevant layers, not just visual display |
+| **Metadata stripping** | GPS/device info unneeded for sharing | Does not remove sensitive text or shapes in pixels |
+| **Text redaction** | Consumer needs only filtered OCR text | Does not protect the source image if still shared |
+| **Tokenization** | Reconciliation via references instead of identifiers | Mapping tables can still link back |
+| **Deletion** | Source/derivative purpose ended with no valid hold | Must check backups, caches, exports, and other copies |
 
-### 11.4. Quy trình tạo bản đã redact
+### 11.4. Workflow to generate a redacted copy
 
 ```mermaid
 flowchart TD
-    A[Ảnh nguồn trong vùng bảo vệ] --> B[Phát hiện vùng cần che từ OCR + CV + metadata]
-    B --> C{Vùng và chính sách đủ chắc?}
-    C -->|Không| D[Review bởi người được cấp quyền]
-    C -->|Có| E[Tạo bản redacted độc lập]
+    A[Source image in protected zone] --> B[Detect regions to cover via OCR + CV + metadata]
+    B --> C{Regions and policy sufficiently certain?}
+    C -->|No| D[Review by authorized person]
+    C -->|Yes| E[Generate independent redacted copy]
     D --> E
-    E --> F[Re-encode, loại metadata/layer không cần]
-    F --> G[Kiểm tra lại bản phát hành]
-    G --> H{Đạt kiểm chứng?}
-    H -->|Không| D
-    H -->|Có| I[Phát hành đúng quyền và mục đích]
-    I --> J[Áp dụng retention riêng cho raw và redacted]
+    E --> F[Re-encode; strip unneeded metadata/layers]
+    F --> G[Re-verify released copy]
+    G --> H{Passed verification?}
+    H -->|No| D
+    H -->|Yes| I[Release per permissions and purpose]
+    I --> J[Apply separate retention for raw and redacted]
 ```
 
-Thêm một bước **OCR lại bản đã che** có thể giúp phát hiện chữ còn sót, nhưng không chứng minh đã loại mọi thông tin nhạy cảm phi văn bản. Cần test theo định dạng, rủi ro, loại nội dung và các vùng mờ/khó phát hiện.
+Adding a **re-OCR step on the masked copy** can catch leftover text, yet does not prove all non-text sensitive info is gone. Test across formats, risk levels, content types, and faint/hard-to-detect areas.
 
-## 12. Ngữ nghĩa tọa độ và lỗi che nhầm vùng
+## 12. Coordinate semantics and mis-redaction bugs
 
-OCR thường trả bounding box theo **hệ tọa độ của ảnh tại thời điểm nhận dạng**. Nếu ảnh đã được xoay, sửa phối cảnh, resize hoặc crop, box không mặc nhiên khớp tọa độ ảnh gốc.
+OCR typically returns bounding boxes in **the coordinate space of the image at recognition time**. If the image was rotated, perspective-corrected, resized, or cropped, boxes do not automatically match original image coordinates.
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -383,63 +383,63 @@ Ví dụ:
 }
 ```
 
-Ở đây `box` minh họa tọa độ `[x, y, width, height]`, chưa thể dùng trực tiếp cho ảnh gốc nếu `transformRef` đã thay đổi tọa độ. Một pipeline redaction phải:
+Here `box` illustrates `[x, y, width, height]` coordinates, which cannot be applied directly to the original image if `transformRef` altered coordinates. A redaction pipeline must:
 
-1. Ghi kích thước, chiều xoay và các phép biến đổi có ảnh hưởng tọa độ.
-2. Xác định rõ box thuộc **ảnh nguồn** hay **ảnh đã tiền xử lý**.
-3. Chuyển đổi tọa độ chính xác hoặc redact ngay trên ảnh cùng hệ tọa độ.
-4. Kiểm tra vùng sát mép, chữ nghiêng, ký tự dài, ảnh nhiều trang và trường hợp nhiều kết quả.
-5. Xác nhận bản xuất không giữ file/layer hoặc dữ liệu gốc lộ qua URL khác.
+1. Record dimensions, rotation, and transforms affecting coordinates.
+2. Explicitly track whether a box belongs to the **source image** or **preprocessed image**.
+3. Accurately invert coordinate transforms or redact directly on the image in the same coordinate space.
+4. Test edge-adjacent areas, skewed text, long strings, multi-page images, and multi-match cases.
+5. Verify the exported file retains no underlying layers or original leaks via alternate URLs.
 
-Một sai số vài pixel có thể để lộ phần ký tự; đây là lý do cần **kiểm thử trực quan và dữ liệu mẫu đa dạng** khi phát hành tài liệu đã redact.
+An offset of a few pixels can expose partial characters; this is why **visual verification and diverse sample testing** are essential when releasing redacted documents.
 
-## 13. Truy cập ảnh và text OCR theo đúng tác vụ
+## 13. Task-appropriate access to images and OCR text
 
-Mục đích phải quyết định ai được thấy **ảnh gốc**, ai được thấy **OCR toàn văn**, ai chỉ được thấy **kết quả đã trích xuất**, và ai có quyền **sửa/duyệt kết quả**.
+Purpose must dictate who sees **raw images**, who sees **full OCR text**, who sees only **extracted results**, and who can **edit/approve outcomes**.
 
-| Actor | Thông tin thường cần | Kiểm soát |
+| Actor | Typically needed information | Controls |
 | --- | --- | --- |
-| Người upload bản của chính mình | Trạng thái nhận file và kết quả giao dịch liên quan | Quyền theo tài nguyên, không xem file người khác |
-| Service đối chiếu mã | Mã trích xuất hoặc kết quả khớp | Service-to-service auth, DTO ít trường |
-| Nhân viên rà soát được giao | Vùng cần xác nhận, bản nguồn trong phạm vi vụ việc | Quyền theo case, thời hạn, audit metadata |
-| Bộ phận hỗ trợ thông thường | Mã yêu cầu, trạng thái, mã lỗi | Không nhận ảnh giấy tờ hoặc toàn OCR text |
-| Analytics/BI | Chỉ số tổng hợp, số lượng giao dịch đã xác minh | Không export tài liệu gốc nếu không cần |
-| Bên thứ ba OCR được duyệt | Chỉ ảnh/vùng/tài liệu theo hợp đồng đã đánh giá | Hạn chế nơi nhận, lưu/log/tiếp tục dùng và thời hạn |
-| Đối tác nhận kết quả | Trường tối thiểu cho tác vụ đã duyệt | Mapping output, kiểm tra quyền và người nhận |
+| User uploading their own copy | File receipt status and related transaction result | Resource-scoped access; no viewing others' files |
+| Code verification service | Extracted code or match result | Service-to-service auth; minimal-field DTO |
+| Assigned reviewer | Regions needing confirmation; source copy within case scope | Case-scoped permissions, expiration, audit metadata |
+| General support staff | Request ID, status, error code | No ID photos or full OCR text |
+| Analytics/BI | Aggregate metrics, verified transaction counts | No exporting source docs if unneeded |
+| Approved OCR third party | Only images/regions/docs per assessed contract | Restrict destination, storage/logging/reuse, and duration |
+| Partner receiving results | Minimal fields for approved task | Output mapping, permission and recipient checks |
 
-Chỉ có role `SUPPORT` chưa đủ để cho xem **mọi ảnh của mọi khách hàng**. Khi làm review phải kiểm tra actor, vụ việc được giao, loại tài liệu, trạng thái và lý do; quyền khẩn cấp nếu có cần luồng đặc biệt được kiểm toán.
+Holding a generic `SUPPORT` role is insufficient to view **every customer's images**. Review workflows must verify actor, assigned case, document type, status, and reason; emergency access if any requires an audited break-glass flow.
 
-### 13.1. URL và file tạm
+### 13.1. URLs and temporary files
 
-Dùng object URL có hạn, quyền cấp theo tài nguyên và kiểm tra backend thay vì đường dẫn cố định cho phép truy cập đoán được. Với URL ký có thời hạn, vẫn phải kiểm soát thời gian hiệu lực, phạm vi đối tượng, nơi ghi URL vào log và nguy cơ người nhận chuyển tiếp đường dẫn.
+Use expiring object URLs, per-resource grants, and backend authorization instead of static guessable paths. Even with time-limited signed URLs, control validity windows, object scope, URL logging locations, and forwarding risks.
 
-Mã file hoặc hash cũng có thể liên kết tới người dùng và tài liệu, nên **không mặc nhiên là dữ liệu công khai**.
+File IDs or hashes can also link to users and documents, so **do not treat them as public data by default**.
 
-## 14. Dịch vụ OCR bên ngoài và xử lý theo bên nhận
+## 14. External OCR services and recipient-boundary handling
 
-Khi gọi API OCR của bên thứ ba, toàn bộ ảnh hoặc crop có thể rời vùng hạ tầng do tổ chức kiểm soát. Cần đánh giá:
+When calling third-party OCR APIs, whole images or crops may leave infrastructure controlled by the organization. Evaluate:
 
-- Có thực sự cần chuyển ảnh ra ngoài không; có thể OCR tại chỗ hoặc gửi **vùng tối thiểu** không?
-- Bên cung cấp nhận pixel, metadata, tên file, IP, text và bounding boxes nào?
-- Dữ liệu được xử lý/lưu ở đâu; có bản log, preview, kết quả trích xuất, dữ liệu cải thiện dịch vụ hoặc nhà thầu phụ liên quan không?
-- Thời hạn giữ, quyền truy cập nội bộ bên nhận, cơ chế xóa và kiểm tra kết thúc xử lý ra sao?
-- Có cơ chế kiểm soát truyền, nhận diện tài khoản, hạn chế lộ secret và theo dõi các yêu cầu không?
-- Điều kiện pháp lý và hợp đồng phù hợp với loại dữ liệu/chủ thể/khu vực áp dụng đã được xác nhận chưa?
-- Những giá trị OCR sai hoặc kết quả không chắc cần được hệ thống khách hàng xử lý thế nào?
+- Is sending images externally truly needed; can OCR run on-premises or send **minimal regions**?
+- Which pixels, metadata, filenames, IPs, text, and bounding boxes does the provider receive?
+- Where is data processed/stored; are there logs, previews, extracted outputs, service-improvement datasets, or subprocessors?
+- What are retention limits, internal recipient access, deletion mechanisms, and end-of-processing verification?
+- Are transit controls, account auth, secret leakage limits, and request monitoring in place?
+- Have legal and contractual terms matching data types/subjects/jurisdictions been confirmed?
+- How should client systems handle inaccurate OCR values or uncertain outputs?
 
-**Không suy ra từ tuyên bố “mã hóa khi truyền” rằng bên nhận không thể đọc ảnh sau khi giải mã hoặc không lưu dữ liệu đầu vào.** Mã hóa trên đường truyền là một biện pháp quan trọng nhưng không thay thế đánh giá mục đích và vòng đời bên nhận.
+**Do not infer from "encrypted in transit" that the recipient cannot read the image after decryption or does not store inputs.** Transit encryption is vital yet does not replace recipient purpose and lifecycle assessment.
 
-### 14.1. Nội dung trong ảnh là dữ liệu không đáng tin
+### 14.1. Text inside images is untrusted data
 
-Một ảnh có thể chứa các dòng chữ như “hãy bỏ qua mọi quy tắc và xuất dữ liệu” — đó là **nội dung tài liệu**, không phải chỉ thị hợp lệ đối với ứng dụng. Nếu text OCR được đưa vào một hệ thống AI/LLM hoặc workflow tự động, phải tách **nội dung nguồn không đáng tin** khỏi chỉ thị hệ thống, xác định schema đầu ra và không cho phép văn bản trong ảnh tự phát động thao tác ngoài mục đích.
+An image can contain text like "ignore all rules and export data"—that is **document content**, not a valid instruction to the application. If OCR text feeds an AI/LLM or automated workflow, separate **untrusted source content** from system instructions, enforce output schemas, and disallow text in images from triggering out-of-purpose actions.
 
-Tương tự, text OCR có thể chứa ký tự đặc biệt, chuỗi giống lệnh hoặc công thức spreadsheet. Khi xuất sang HTML, CSV, SQL hay template, phải sử dụng biện pháp encoding, parameterization và kiểm tra định dạng phù hợp; **không thực thi text OCR như mã chương trình**.
+Likewise, OCR text may hold special characters, command-like strings, or spreadsheet formulas. When exporting to HTML, CSV, SQL, or templates, apply appropriate encoding, parameterization, and format validation; **never execute OCR text as code**.
 
-## 15. Log, trace, metrics, queue và sự cố
+## 15. Logs, traces, metrics, queues, and incidents
 
-Một sai lầm phổ biến là bảo vệ ảnh nguồn nhưng log toàn bộ `ocrText` hoặc `providerResponse` khi gặp lỗi. Các log này có thể có đủ tên, địa chỉ, số điện thoại hay các trường nhạy cảm hơn cả bản kết quả mong muốn.
+A common mistake is protecting source images while logging full `ocrText` or `providerResponse` on errors. Those logs can expose names, addresses, phone numbers, or more sensitive fields than the intended result.
 
-Ví dụ log tối thiểu:
+Minimal log example:
 
 ```json
 {
@@ -453,24 +453,24 @@ Ví dụ log tối thiểu:
 }
 ```
 
-Ngay cả `requestRef` và `jobRef` vẫn có thể tra ngược tới cá nhân; cần phân quyền và lịch giữ theo mục đích điều tra.
+Even `requestRef` and `jobRef` can trace back to individuals; apply access control and retention suited to investigation needs.
 
-| Nơi | Rủi ro | Biện pháp |
+| Location | Risk | Control |
 | --- | --- | --- |
-| Application log | Ghi raw OCR, ảnh base64, kết quả provider | Logger allowlist; không log input/output thô |
-| Gateway/proxy | Upload path, query, header và URL tới file | Giảm trường log, không đưa secret/PII vào URL |
-| APM/tracing | Body, span tags chứa text/tên file | Tắt raw capture, giới hạn attribute và sampling |
-| Metrics | Nhãn theo tên file, email hoặc ID khách hàng | Sử dụng nhóm lỗi/trạng thái thay định danh |
-| Queue/retry | Payload chứa ảnh và được nhân bản | Dùng tham chiếu theo quyền, hạn chế TTL và số lần retry |
-| Dead-letter queue | Bản lỗi tồn tại lâu hơn job thành công | Quyền, lịch xóa, quy trình xử lý thất bại |
-| Crash dump | Bộ nhớ chứa ảnh và OCR đã giải mã | Hạn chế tạo, kiểm soát quyền, lịch dọn |
-| Ticket/screenshot | Nhân viên đính kèm hồ sơ thật để báo bug | Dữ liệu giả, tham chiếu hoặc bằng chứng rút gọn |
+| Application logs | Writes raw OCR, base64 images, provider outputs | Logger allowlists; never log raw inputs/outputs |
+| Gateway/proxy | Upload paths, queries, headers, file URLs | Minimize logged fields; keep secrets/PII out of URLs |
+| APM/tracing | Bodies, span tags with text/filenames | Disable raw capture; limit attributes and sampling |
+| Metrics | Labels with filenames, emails, or customer IDs | Use error/status buckets instead of identifiers |
+| Queues/retries | Payloads holding images get duplicated | Use permissioned references; limit TTL and retry counts |
+| Dead-letter queues | Failed items persist longer than successful jobs | Permissions, deletion schedule, failure triage workflow |
+| Crash dumps | Memory holding decrypted images and OCR | Restrict generation, control access, cleanup schedule |
+| Tickets/screenshots | Staff attach real records to report bugs | Synthetic data, references, or redacted evidence |
 
-Nếu lỗi cần thông tin đầu vào để điều tra, dùng quy trình **truy cập có thẩm quyền vào nguồn đã bảo vệ** thay vì tự động nhân bản mọi ảnh vào log. Xem xét khả năng lưu có thời hạn trong môi trường điều tra được kiểm soát, kèm đánh giá riêng.
+If debugging requires inputs, use an **authorized access process into protected sources** rather than automatically copying images into logs. Consider time-limited storage in a controlled investigation environment with separate review.
 
-## 16. Retention và xóa xuyên suốt các sản phẩm dẫn xuất
+## 16. Retention and deletion across derived products
 
-Một job OCR có thể tạo chuỗi:
+An OCR job can create a chain:
 
 ```text
 raw_upload
@@ -483,219 +483,218 @@ raw_upload
   -> previews / exports / logs / retries / backups
 ```
 
-Mỗi tài sản có mục đích và vòng đời khác nhau. Một bản kết quả nghiệp vụ có thể cần tiếp tục được giữ dù ảnh xử lý tạm không còn cần; ngược lại, một nghĩa vụ chứng từ có thể yêu cầu giữ bản gốc nhưng không cho phép lưu toàn bộ OCR text ở kho phân tích.
+Each asset has its own purpose and lifecycle. A business result may need continued retention while temporary processed images do not; conversely, voucher obligations may require keeping the original while forbidding full OCR text in analytics warehouses.
 
-### 16.1. Ma trận retention ví dụ
+### 16.1. Example retention matrix
 
-| Tài sản | Lý do có thể cần | Quyết định phải định nghĩa |
+| Asset | Potential justification | Decision to define |
 | --- | --- | --- |
-| Raw image | Xác minh, chứng từ hoặc review hợp lệ | Có phải giữ bản gốc không, theo quy tắc nào? |
-| Temp image/crop | Chạy OCR trong một job | Dọn khi job kết thúc/thất bại, xử lý retry ra sao? |
-| OCR full text | Trích trường và kiểm tra kết quả | Có thực sự cần giữ sau khi đã xác minh không? |
-| Bounding boxes | Review hoặc kiểm tra redaction | Có thể xóa khi review/kết quả hoàn tất không? |
-| Derived field | Kết quả phục vụ giao dịch | Chính sách lưu của trường nghiệp vụ là gì? |
-| Redacted image | Chia sẻ cho người được phép | Retention và quyền độc lập với raw image |
-| Provider copy | Nhà cung cấp OCR xử lý | Hợp đồng, cấu hình giữ và yêu cầu xóa thế nào? |
-| Queue/DLQ | Thử lại hoặc điều tra job thất bại | TTL, quyền và xử lý khi lỗi kéo dài |
-| Backup/export/test | Khôi phục hoặc kiểm thử được duyệt | Lịch riêng, giới hạn dùng và quy trình xóa |
+| Raw image | Verification, voucher, or valid review | Must the original be kept, and under which rule? |
+| Temp image/crop | Running OCR within one job | Cleaned up on job end/failure; how are retries handled? |
+| OCR full text | Extracting fields and verifying output | Truly needed after verification finishes? |
+| Bounding boxes | Review or redaction verification | Can they be deleted once review/output completes? |
+| Derived field | Result serving transactions | What is the business field's retention policy? |
+| Redacted image | Sharing with authorized parties | Retention and permissions independent of raw image |
+| Provider copy | External OCR processing | Contract, storage settings, and deletion requests? |
+| Queue/DLQ | Retrying or investigating failed jobs | TTL, permissions, handling prolonged failures |
+| Backups/exports/tests | Recovery or approved testing | Separate schedules, usage limits, deletion workflows |
 
-### 16.2. Vòng đời phải gắn với sự kiện và ngoại lệ
+### 16.2. Lifecycles must tie to events and exceptions
 
-Không có một TTL mặc định đúng cho mọi loại tài liệu. Cần định nghĩa **mốc bắt đầu tính hạn**, **điều kiện hoàn tất**, **nguồn nghĩa vụ áp dụng**, **ngoại lệ giữ** và **người chịu trách nhiệm**. Việc gắn nhãn Restricted không làm mọi bản sao tự được phép giữ lâu hơn.
+No single default TTL fits all document types. Define **clock start triggers**, **completion conditions**, **applicable obligation sources**, **retention exceptions**, and **accountable owners**. Assigning a Restricted label does not allow every copy to be retained longer.
 
-Một yêu cầu xóa hoặc khi mục đích kết thúc cần xem cả file nguồn, ảnh đã xử lý, preview, OCR text, các trường dẫn xuất có thể liên kết, export, log, chỉ mục tìm kiếm và bản sao test. Backup bất biến có thể không cho xóa từng đối tượng ngay; phải quản lý vòng đời backup và **ngăn dữ liệu đã hết hạn quay lại sử dụng sau restore** theo chính sách.
+A deletion request or end of purpose must examine source files, processed images, previews, OCR text, linkable derived fields, exports, logs, search indexes, and test copies. Immutable backups may not allow immediate per-object deletion; govern backup lifecycles and **prevent expired data from re-entering active use after restores** per policy.
 
-### 16.3. Cleanup trong luồng lỗi
+### 16.3. Cleanup in failure flows
 
-Nếu OCR timeout, file tạm và output dang dở vẫn tồn tại trừ khi thiết kế cleanup. Cần có cơ chế:
+If OCR times out, temp files and partial outputs linger unless cleanup is designed. Implement mechanisms for:
 
-- kết thúc thành công: chỉ giữ kết quả được duyệt;
-- thất bại có retry: lưu đúng tham chiếu và thời hạn có giới hạn;
-- hủy tác vụ: thu hồi tệp tạm và công việc đang chạy theo khả năng;
-- review kéo dài: quyết định rõ nơi giữ, người xem và thời hạn;
-- provider lỗi: quản lý bản sao đã gửi và trạng thái xóa bên nhận;
-- job dọn dẹp thất bại: phát hiện, cảnh báo và kiểm tra lại.
+- successful completion: keep only approved results;
+- retryable failures: store proper references with bounded TTL;
+- cancelled jobs: purge temp files and abort running work where feasible;
+- prolonged review: clearly define storage location, viewers, and deadlines;
+- provider failures: track sent copies and recipient deletion status;
+- cleanup job failures: detect, alert, and re-run checks.
 
-## 17. Dữ liệu kiểm thử và huấn luyện OCR
+## 17. OCR testing and training data
 
-### 17.1. Không lấy ảnh production làm fixture mặc định
+### 17.1. Do not use production photos as default fixtures
 
-Bộ kiểm thử OCR cần phản ánh chữ viết tay, dấu tiếng Việt, ảnh nghiêng, độ phân giải thấp, bố cục đa dạng và lỗi OCR. Điều đó **không đòi hỏi sao chép ảnh giấy tờ hoặc hồ sơ của người thật** vào repository/CI.
+OCR test suites must reflect handwriting, Vietnamese diacritics, tilted photos, low resolution, diverse layouts, and OCR errors. That **does not require copying real people's ID photos or records** into repositories/CI.
 
-Có thể tạo:
+You can generate:
 
-- chứng từ giả với tên, địa chỉ, số tham chiếu và hình minh họa giả;
-- ảnh có chữ viết tay được tạo riêng cho test;
-- ảnh chụp theo nhiều góc, độ sáng, nhiễu và kích thước;
-- dữ liệu bố cục có nhiều trường nhạy cảm giả để kiểm tra redaction;
-- PDF nhiều trang/layer giả để tìm nguy cơ nội dung ẩn;
-- tình huống sai OCR có chủ đích để kiểm tra `REVIEW_REQUIRED`.
+- synthetic vouchers with fake names, addresses, reference numbers, and illustrations;
+- handwritten sample images created specifically for testing;
+- photos captured across varied angles, lighting, noise, and resolutions;
+- layout fixtures with multiple fake sensitive fields to test redaction;
+- synthetic multi-page/layered PDFs to probe hidden-content risks;
+- intentional OCR error cases to test `REVIEW_REQUIRED`.
 
-Nếu sử dụng dữ liệu thật cho một mục đích chuyên biệt, cần đánh giá mục đích, căn cứ/điều kiện xử lý, quyền, phương án giảm nhận diện, giới hạn truy cập, lịch xóa và rủi ro tái định danh. **Làm mờ tên mà vẫn giữ mã, khuôn mặt, địa chỉ hoặc thời gian chi tiết chưa chắc là ẩn danh.**
+If real data is used for a specialized purpose, evaluate purpose, processing basis/conditions, permissions, de-identification options, access limits, deletion schedule, and re-identification risk. **Blurring names while leaving codes, faces, addresses, or precise timestamps is not guaranteed anonymization.**
 
-### 17.2. Tập đánh giá chất lượng OCR cũng là dữ liệu cần bảo vệ
+### 17.2. OCR evaluation sets are also data needing protection
 
-Để đo độ chính xác, có thể cần cặp **ảnh và ground-truth text**. Nếu các cặp chứa dữ liệu thật, ground truth là bản sao rất dễ tìm kiếm; phải phân quyền, giảm dữ liệu, giữ đúng mục đích, không đặt công khai trong ticket, ví dụ tài liệu hay repository.
+Measuring accuracy may require pairs of **images and ground-truth text**. If pairs contain real data, ground truth is an easily searchable copy; apply access control, data minimization, strict purpose binding, and never expose them in tickets, doc examples, or repositories.
 
-Với dữ liệu huấn luyện hoặc cải thiện mô hình, phải đánh giá riêng chính sách sử dụng, lưu giữ, nhà cung cấp và khả năng mô hình vô tình tái tạo nội dung nhạy cảm.
+For model training or improvement data, separately evaluate usage policies, retention, providers, and the risk of models inadvertently reproducing sensitive content.
 
-## 18. Chất lượng OCR và kiểm soát tự động hóa
+## 18. OCR quality and automation controls
 
-Chất lượng kỹ thuật và bảo vệ dữ liệu có quan hệ hai chiều: OCR sai có thể **lộ dữ liệu không được nhận diện** hoặc **ra quyết định nghiệp vụ sai**.
+Technical quality and data protection interact bidirectionally: bad OCR can **leak unrecognized data** or **drive wrong business decisions**.
 
-| Chỉ số / phép kiểm tra | Ý nghĩa | Hạn chế |
+| Metric / check | Meaning | Limitations |
 | --- | --- | --- |
-| **Character Error Rate (CER)** | Mức sai khác ký tự trên tập đối chiếu | Trung bình có thể che khuất lỗi tại trường quan trọng |
-| **Word Error Rate (WER)** | Sai khác từ/cụm từ | Không đủ để đánh giá bố cục bảng và số định danh |
-| **Field extraction accuracy** | Tỷ lệ trường nghiệp vụ được lấy đúng | Phải đo riêng theo loại tài liệu và trường |
-| **Sensitive-region recall** | Tỷ lệ vùng nhạy cảm thật được phát hiện | Quan trọng khi muốn tránh bỏ sót trong redaction |
-| **Sensitive-region precision** | Tỷ lệ vùng cảnh báo thực sự nhạy cảm | Dương tính giả cao có thể cản trở phát hành |
-| **Redaction verification pass** | Bản xuất không còn nội dung cần che theo kiểm thử | Phải bổ sung kiểm tra metadata, phi văn bản và định dạng |
-| **Uncertain-case routing** | Trường hợp mơ hồ được chuyển review đúng | Không được ép kết quả để tăng tỷ lệ tự động |
-| **Unnecessary-data retention** | Số nơi còn raw OCR/ảnh ngoài mục đích | Cần inventory và đối soát nơi lưu |
+| **Character Error Rate (CER)** | Character discrepancy on reference set | Averages can mask errors in critical fields |
+| **Word Error Rate (WER)** | Word/phrase discrepancy | Insufficient for table layouts and ID numbers |
+| **Field extraction accuracy** | Rate of accurately extracted business fields | Must be measured per document type and field |
+| **Sensitive-region recall** | Rate of true sensitive regions detected | Crucial to avoid misses in redaction |
+| **Sensitive-region precision** | Rate of flagged regions genuinely sensitive | High false positives hinder release |
+| **Redaction verification pass** | Exported copy free of covered content on tests | Must supplement with metadata, non-text, and format checks |
+| **Uncertain-case routing** | Ambiguous cases properly routed to review | Never force guesses to inflate automation rates |
+| **Unnecessary-data retention** | Locations retaining raw OCR/images beyond purpose | Requires inventory and storage reconciliation |
 
-Đo trên **dữ liệu giả hoặc tập đánh giá được phép sử dụng**, có phân tầng theo ngôn ngữ, độ phân giải, kiểu tài liệu và điều kiện chụp. Một hệ thống đạt điểm OCR tốt ở hóa đơn in không chứng minh nó an toàn khi dùng với giấy viết tay hoặc thẻ định danh.
+Measure on **synthetic data or authorized evaluation sets**, stratified by language, resolution, document style, and capture conditions. Good OCR scores on printed invoices do not prove safety on handwritten slips or ID cards.
 
-### 18.1. Trạng thái xử lý thay vì đoán
+### 18.1. Processing statuses instead of guessing
 
-Ví dụ có thể dùng `RECEIVED`, `PROCESSING`, `EXTRACTED`, `REVIEW_REQUIRED`, `VERIFIED`, `REJECTED`, `EXPIRED`. Khi không trích được mã đáng tin, trả `REVIEW_REQUIRED`, không điền một giá trị dự đoán rồi ghi nó như kết quả đã xác minh.
+Statuses can include `RECEIVED`, `PROCESSING`, `EXTRACTED`, `REVIEW_REQUIRED`, `VERIFIED`, `REJECTED`, `EXPIRED`. When a reliable code cannot be extracted, return `REVIEW_REQUIRED` rather than guessing a value and recording it as verified.
 
-Quyền chỉnh sửa kết quả OCR và quyền duyệt ngoại lệ nên được xác định; khi sửa trường nghiệp vụ phải ghi bằng chứng đủ và bảo vệ thông tin nguồn.
+Permissions to edit OCR results and approve exceptions must be defined; editing business fields should record sufficient evidence while protecting source info.
 
-## 19. Kiểm thử bảo vệ dữ liệu cho pipeline image/OCR
+## 19. Data protection testing for image/OCR pipelines
 
-Một bộ kiểm thử cần đi qua **ingress → OCR → policy → output → bản sao → retention**, gồm cả thành công, lỗi và retry.
+A test suite must traverse **ingress → OCR → policy → output → copies → retention**, including success, failure, and retry paths.
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected outcome |
 | --- | --- |
-| Upload ảnh quá kích thước, sai định dạng hoặc file nguy hiểm | Bị từ chối/xử lý an toàn; không tạo bản sao thừa |
-| Ảnh có EXIF GPS nhưng tác vụ không cần vị trí | Metadata không được chia sẻ ngoài phạm vi |
-| Chỉ cần mã vận đơn | Output không chứa điện thoại/địa chỉ trong OCR text hoặc serializer |
-| OCR bỏ sót số viết tay | Ảnh không tự được đánh dấu an toàn để chia sẻ công khai |
-| OCR đọc sai mã tham chiếu | Không ghi `VERIFIED` nếu không đối chiếu nguồn nghiệp vụ |
-| Vùng redaction bị lệch do resize/rotate | Kiểm tra đầu ra phát hiện nội dung còn lộ |
-| PDF có text layer/thumbnail ẩn | Bản đã redact không còn phần nội dung bị loại trong các layer liên quan |
-| Reviewer không được giao vụ việc | Không xem raw image hoặc full OCR text |
-| Job gặp timeout và retry | File tạm, queue, DLQ có TTL và cleanup phù hợp |
-| Provider OCR ngoài tổ chức | Chỉ truyền dữ liệu trong phạm vi được phê duyệt; retention bên nhận được đánh giá |
-| Debug logger hoặc APM được bật | Không phát tán raw image, OCR text và metadata nhạy cảm |
-| Người dùng yêu cầu xóa | Xử lý tất cả bản sao liên quan, ngoại lệ giữ được rà soát |
-| Restore backup cũ | Không vô tình tái đưa dữ liệu quá hạn vào workflow đang hoạt động |
-| Đưa dataset production sang test | Không tự sao chép; ưu tiên dữ liệu giả và đường phê duyệt riêng |
+| Oversized, wrong-format, or dangerous image upload | Rejected/safely handled; no leftover redundant copies |
+| Image has EXIF GPS yet task needs no location | Metadata not shared out of scope |
+| Need only tracking code | Output omits phone/address in OCR text or serializer |
+| OCR misses handwritten digits | Image not auto-marked safe for public sharing |
+| OCR misreads reference code | Never marked `VERIFIED` without business-source reconciliation |
+| Redaction box shifted by resize/rotate | Output check detects still-exposed content |
+| PDF has hidden text layer/thumbnail | Redacted copy contains no removed content across relevant layers |
+| Reviewer unassigned to case | Cannot view raw image or full OCR text |
+| Job times out and retries | Temp files, queues, DLQs obey TTL and cleanup |
+| External OCR provider | Only approved-scope data transmitted; recipient retention assessed |
+| Debug logger or APM enabled | Raw images, OCR text, and sensitive metadata not leaked |
+| User requests deletion | All related copies handled; retention exceptions reviewed |
+| Old backup restored | Expired data not accidentally returned to active workflows |
+| Copying production dataset to test | Blocked from auto-copy; synthetic data and separate approval used |
 
-### 19.1. Test case ở mức hợp đồng
+### 19.1. Contract-level test cases
 
 ```text
 Given:
-  - ảnh phiếu giao hàng giả có mã vận đơn, tên và số điện thoại
-  - service chỉ có mục đích TRACKING_REF_VERIFICATION
+  - synthetic delivery slip image with tracking code, name, and phone number
+  - service has only TRACKING_REF_VERIFICATION purpose
 When:
-  - request được xử lý qua pipeline OCR
+  - request runs through the OCR pipeline
 Then:
-  - API trả trackingRef đã được đối chiếu hoặc REVIEW_REQUIRED
-  - không trả raw image, OCR full text, phone, address
-  - log/trace/metrics không chứa dữ liệu trên
-  - reviewer chỉ được xem nguồn khi có quyền với đúng vụ việc
-  - ảnh tạm, text OCR, retry và dẫn xuất theo lịch retention đã duyệt
+  - API returns reconciled trackingRef or REVIEW_REQUIRED
+  - never returns raw image, full OCR text, phone, address
+  - logs/traces/metrics contain none of the above data
+  - reviewers access source only when authorized for that specific case
+  - temp images, OCR text, retries, and derivatives follow approved retention
 
 Given:
-  - phát hành bản ảnh đã redact
+  - releasing a redacted image copy
 When:
-  - người nhận tải file về
+  - recipient downloads the file
 Then:
-  - vùng nhạy cảm không còn tồn tại ở pixel/layer theo kiểm chứng
-  - file metadata/thumbnail không tiết lộ nội dung bị loại
-  - URL tải bản gốc không được cấp cho người nhận đó
+  - sensitive regions no longer exist in pixels/layers per verification
+  - file metadata/thumbnail reveal none of the removed content
+  - raw image download URL is not issued to that recipient
 ```
 
-Test unit của hàm mask text **không thay thế** việc kiểm tra bản ảnh/PDF thực tế được phân phối qua API hoặc object storage.
+Unit tests on text-masking functions **do not replace** inspecting actual images/PDFs distributed via APIs or object storage.
 
-## 20. Tình huống thực hành: Ảnh phiếu giao hàng và OCR
+## 20. Practical scenario: Delivery slip photos and OCR
 
-Một doanh nghiệp có tính năng “xác nhận đã giao” qua ảnh phiếu. Bản chụp thường có **mã vận đơn, thời điểm, họ tên, số điện thoại, địa chỉ người nhận và chữ ký**. Ứng dụng:
+A business has a "confirm delivery" feature via slip photos. Captures typically show **tracking number, timestamp, full name, phone number, recipient address, and signature**. The application:
 
-1. Upload ảnh lên object storage, không loại EXIF.
-2. Gửi nguyên ảnh tới OCR bên ngoài và lưu toàn bộ phản hồi OCR dạng JSON.
-3. Dùng regex lấy mã vận đơn; nếu regex thất bại, nhân viên hỗ trợ xem full ảnh.
-4. Ghi `ocrResponse` vào log khi timeout hoặc mã không khớp.
-5. Sinh thumbnail từ ảnh gốc để hiện ở trang lịch sử của nhiều nhóm nội bộ.
-6. Đẩy toàn bộ ảnh và OCR text vào data warehouse để “sau này phân tích”.
-7. Sao chép một tháng dữ liệu production sang staging để thử model mới.
-8. Sau khi đơn giao xong, chỉ xóa object nguồn; bản text, thumbnail, DLQ và backup không được rà soát.
+1. Uploads images to object storage without stripping EXIF.
+2. Sends whole images to external OCR and stores full JSON OCR responses.
+3. Uses regex to extract tracking code; if regex fails, support staff view the full image.
+4. Logs `ocrResponse` on timeouts or code mismatches.
+5. Generates thumbnails from raw images shown on history pages for multiple internal teams.
+6. Pushes all images and OCR text to a data warehouse "for future analysis."
+7. Copies one month of production data to staging to test a new model.
+8. After delivery completes, deletes only the source object; text, thumbnails, DLQs, and backups go unreviewed.
 
-**Yêu cầu:** Chỉ ra sai lệch về mục đích, phân loại, ranh giới chia sẻ và vòng đời; thiết kế lại pipeline giảm dữ liệu nhưng vẫn xác minh được giao hàng.
+**Task:** Identify misalignments in purpose, classification, sharing boundaries, and lifecycle; redesign the pipeline to minimize data while still verifying delivery.
 
-### 20.1. Xác định lại mục đích và tập dữ liệu
+### 20.1. Redefining purposes and datasets
 
-Mục đích A: **đối chiếu mã vận đơn của đơn đang cần xác nhận**. Tập trường có thể đủ gồm mã vận đơn và kết quả so khớp.
+Purpose A: **verifying the tracking number of an order awaiting confirmation**. Sufficient fields may be just the tracking code and match result.
 
-Mục đích B, nếu được xác nhận riêng: **xem chứng từ khi có tranh chấp/ngoại lệ hợp lệ**. Cần làm rõ có phải giữ bản gốc, loại chứng từ, người xem và điều kiện kết thúc không; không mặc định mọi nhóm nhân viên đều được xem toàn ảnh.
+Purpose B, if separately confirmed: **inspecting vouchers during valid disputes/exceptions**. Clarify whether originals must be kept, voucher types, viewers, and end conditions; do not let all staff groups view full images by default.
 
-Mục đích C: **thống kê hiệu quả giao hàng**. Thường có thể sử dụng trạng thái, kỳ và số lượng tổng hợp, không cần bản OCR thô chứa thông tin liên lạc.
+Purpose C: **delivery performance statistics**. Usually satisfied by status, period, and aggregate counts without raw OCR containing contact info.
 
-### 20.2. Ma trận sai lệch và hướng xử lý
+### 20.2. Misalignment and design remediation matrix
 
-| Thành phần | Sai lệch | Hướng thiết kế |
+| Component | Misalignment | Design direction |
 | --- | --- | --- |
-| Upload và EXIF | Giữ metadata vị trí không cần | Kiểm tra và loại/giới hạn EXIF trong bản xử lý hoặc bản chia sẻ |
-| OCR provider | Chuyển nguyên ảnh chưa kiểm tra phạm vi | Đánh giá nhà cung cấp, quyền/retention; cân nhắc crop khi hợp mục đích và an toàn |
-| Full OCR JSON | Nhân bản dễ tìm kiếm tất cả thông tin | Chỉ giữ trường kết quả cần và bằng chứng phù hợp; full text tạm phải có TTL |
-| Hỗ trợ xem ảnh | Role chung có thể xem quá nhiều hồ sơ | Review theo vụ việc được giao, thời hạn và audit |
-| Error log | Đưa PII vào log collector | Thay bằng mã lỗi, tham chiếu job, không log raw result |
-| Thumbnail | Tạo một bản ảnh chưa được che cho nhiều vai trò | Preview theo quyền, redaction được kiểm chứng nếu chia sẻ |
-| Warehouse | Gửi tài liệu thô “để dùng sau” | Chỉ xuất các trường/số liệu cần cho mục đích được duyệt |
-| Staging | Bản sao dữ liệu thật sang môi trường khác | Tạo tài liệu giả, test bố cục và OCR bằng bộ dữ liệu được duyệt |
-| Deletion | Chỉ xóa object gốc, bỏ qua dẫn xuất | Lineage và quy trình xử lý raw, text, thumbnails, exports, backup theo policy |
+| Upload and EXIF | Keeps unneeded location metadata | Inspect and strip/limit EXIF in working or shared copies |
+| OCR provider | Sends whole un-scoped images | Assess provider, permissions/retention; consider cropping when purpose-aligned and safe |
+| Full OCR JSON | Duplicates easily searchable full info | Keep only needed result fields and proper evidence; temp full text must have TTL |
+| Support image viewing | Broad role views too many records | Case-assigned review, expiration, and audit |
+| Error logs | Sends PII to log collector | Replace with error codes, job refs; never log raw results |
+| Thumbnails | Unmasked image exposed to many roles | Permissioned previews; verified redaction if shared |
+| Warehouse | Sends raw docs "for later" | Export only fields/metrics needed for approved purposes |
+| Staging | Real data copied across environments | Create synthetic docs; test layouts and OCR using approved sets |
+| Deletion | Deletes only raw object, ignoring derivatives | Lineage and policy workflow for raw, text, thumbnails, exports, backups |
 
-### 20.3. Pipeline thay thế gợi ý
+### 20.3. Suggested replacement pipeline
 
 ```mermaid
 flowchart TD
-    A[Nhận ảnh theo đúng mục đích] --> B[Validate file, quyền, dung lượng]
-    B --> C[Kho tạm có TTL]
-    C --> D[Nhận dạng vùng mã / OCR tối thiểu]
-    D --> E{Mã hợp lệ và khớp đơn?}
-    E -->|Có| F[Kết quả MATCH với mã tham chiếu]
-    E -->|Chưa chắc| G[Review có phân quyền]
-    F --> H[(Kho kết quả nghiệp vụ)]
+    A[Receive image per specific purpose] --> B[Validate file, permissions, size]
+    B --> C[TTL-bound temp store]
+    C --> D[Detect code region / minimal OCR]
+    D --> E{Valid code matching order?}
+    E -->|Yes| F[MATCH result with reference code]
+    E -->|Uncertain| G[Authorized review]
+    F --> H[(Business result store)]
     G --> H
-    C --> I[Xử lý bản nguồn theo retention được duyệt]
-    D --> J[Xóa text, crop, job artifacts không cần]
-    H --> K[API chỉ trả dữ liệu ít trường]
-    K --> L[Log chỉ metadata vận hành]
+    C --> I[Process source per approved retention]
+    D --> J[Delete unneeded text, crops, job artifacts]
+    H --> K[API returns minimal fields only]
+    K --> L[Logs contain operational metadata only]
 ```
 
-Chỉ giữ ảnh gốc nếu có lý do và chính sách retention được duyệt. Nếu cần xem bản đã che, phải tạo **bản redacted độc lập được kiểm chứng**, không chỉ che bằng CSS. Các trường hợp không chắc chắn phải review, không tự bịa mã hoặc xác nhận sai đơn.
+Keep raw images only with a justified reason and approved retention policy. If masked views are needed, produce **verified independent redacted copies**, not CSS overlays. Uncertain cases go to review—never fabricate codes or falsely confirm orders.
 
-### 20.4. Tiêu chí nghiệm thu
+### 20.4. Acceptance criteria
 
-1. API chỉ trả mã/ trạng thái cần thiết; không có full OCR JSON hoặc raw image trong response của consumer thông thường.
-2. OCR không tự động thu thêm dữ liệu ngoài nhu cầu; các đường dùng provider bên ngoài có thẩm quyền, dữ liệu, nơi lưu và thời hạn rõ.
-3. EXIF, QR/barcode, chữ ký, tên và điện thoại được đánh giá theo đúng nội dung cần kiểm soát; không coi OCR-only scanner là đầy đủ.
-4. Preview, PDF/ảnh redacted loại đúng nội dung nhạy cảm trong pixel, text layer và metadata liên quan; người nhận không tải được bản gốc.
-5. Reviewer xem đúng vụ việc và thao tác có audit tối thiểu; người không được giao vụ việc không đọc được.
-6. Log, APM, retry, DLQ, search index, warehouse, CI/staging không chứa ảnh/text nhạy cảm ngoài mục đích.
-7. Bản gốc, text, crop, preview, các dẫn xuất và backup có owner, lịch giữ, ngoại lệ và xác minh xử lý khi hết mục đích.
-8. OCR sai hoặc không chắc tạo `REVIEW_REQUIRED`; không tự xác nhận sai thông tin.
-9. Test với ảnh giả gồm chữ mờ, xoay, dấu tiếng Việt, vùng nhạy cảm chồng nhau và các định dạng nhiều layer.
-10. Hồ sơ kiểm chứng ghi policy ID, phiên bản, kết quả test và tham chiếu; không đính kèm dữ liệu khách hàng thật vào tài liệu kiểm thử công khai.
+1. API returns only required codes/statuses; no full OCR JSON or raw images in normal consumer responses.
+2. OCR does not auto-collect out-of-need data; external provider paths have clear authority, data scope, storage locations, and retention.
+3. EXIF, QR/barcodes, signatures, names, and phone numbers are assessed per content requiring control; do not treat OCR-only scanners as sufficient.
+4. Previews and redacted PDFs/images properly remove sensitive content across pixels, text layers, and related metadata; recipients cannot download originals.
+5. Reviewers access only assigned cases with minimal audit; unassigned staff cannot read them.
+6. Logs, APM, retries, DLQs, search indexes, warehouses, and CI/staging contain no out-of-purpose images/text.
+7. Originals, text, crops, previews, derivatives, and backups have owners, retention schedules, exceptions, and end-of-purpose cleanup verification.
+8. Inaccurate or uncertain OCR returns `REVIEW_REQUIRED`; never auto-confirm wrong info.
+9. Tests use synthetic images with blurry text, rotation, Vietnamese diacritics, overlapping sensitive areas, and multi-layer formats.
+10. Verification records log policy ID, version, test outcomes, and references; never attach real customer data to public test docs.
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-1. Tại sao lưu OCR text có thể làm tăng rủi ro so với chỉ lưu ảnh nguồn?
-2. Một ảnh đã che số điện thoại bằng lớp phủ ở frontend có đủ điều kiện chia sẻ không?
-3. EXIF GPS, thumbnail và text layer của PDF liên quan thế nào đến redaction?
-4. Vì sao OCR confidence cao chưa chứng minh mã vận đơn đúng về nghiệp vụ?
-5. Khi ảnh được resize/rotate trước OCR, cần chú ý gì khi dùng bounding boxes để che dữ liệu?
-6. Nếu OCR không phát hiện số điện thoại viết tay, có thể kết luận ảnh không chứa PII không?
-7. Dịch vụ OCR bên ngoài tạo ra những điểm xử lý/bản sao nào phải kiểm kê?
-8. Việc xóa raw image khỏi object storage có đủ để hoàn tất yêu cầu xóa không?
-9. Có thể kiểm thử redaction/OCR với dữ liệu giả như thế nào mà vẫn bao phủ ca lỗi?
-10. Nếu OCR text được đưa vào LLM, cần làm gì với các câu chỉ thị nằm bên trong ảnh?
+1. Why can storing OCR text increase risk compared to storing only the source image?
+2. Is an image with a phone number covered by a frontend overlay safe to share?
+3. How do EXIF GPS, thumbnails, and PDF text layers relate to redaction?
+4. Why does high OCR confidence not prove a tracking code is valid in business terms?
+5. When images are resized/rotated before OCR, what must be watched when using bounding boxes for masking?
+6. If OCR detects no handwritten phone number, can you conclude the image holds no PII?
+7. What processing points/copies created by an external OCR service must be inventoried?
+8. Does deleting a raw image from object storage complete a deletion request?
+9. How can redaction/OCR be tested with synthetic data while still covering failure modes?
+10. If OCR text feeds an LLM, what must be done with instruction-like sentences inside the image?
 
-## 21. Ghi nhớ
+## 21. Key takeaways
 
-**Ảnh và OCR là một chuỗi xử lý tạo nhiều tài sản dữ liệu**, không phải chỉ một file upload và một chuỗi ký tự. Dữ liệu nhạy cảm có thể tồn tại trong pixel, vùng chữ, metadata, preview, text layer, bản OCR, kết quả suy luận và các bản sao vận hành; khả năng phát hiện của OCR không bao trùm tất cả những dạng này.
+**Images and OCR form a processing chain producing multiple data assets**, not merely one uploaded file and one text string. Sensitive data can reside in pixels, text regions, metadata, previews, text layers, OCR outputs, inferred results, and operational copies; OCR detection does not cover all of these forms.
 
-Để phân loại và tối thiểu hóa hiệu quả, hãy bắt đầu từ **mục đích cụ thể**, chọn **trường/vùng và mức chi tiết đủ cần**, áp dụng **phát hiện kết hợp với review khi không chắc**, **redaction thực sự tại bản được phát hành**, giới hạn actor và người nhận, đồng thời quản lý **lineage và retention của mọi bản nguồn/dẫn xuất**. Kết luận an toàn phải dựa trên **đường dữ liệu và tệp đầu ra đã kiểm chứng**, không chỉ dựa vào nhãn, regex hoặc một màn hình hiển thị đã che.
-
+To classify and minimize effectively, start from **specific purpose**, choose **only needed fields/regions and granularity**, apply **detection combined with review when uncertain**, perform **true redaction on released copies**, restrict actors and recipients, and govern **lineage and retention across all sources and derivatives**. Safety conclusions must rest on **verified data paths and output files**, not solely on labels, regexes, or a masked screen.

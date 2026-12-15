@@ -1,166 +1,166 @@
 # MFA coverage
 
-## 1. MFA coverage trả lời câu hỏi gì trong PAM?
+## 1. What question does MFA coverage answer in PAM?
 
-Trong quản lý truy cập đặc quyền, **MFA coverage** là mức độ bao phủ của xác thực đa yếu tố đối với tập danh tính hoặc đường truy cập đặc quyền đã xác định. Một chỉ số có ý nghĩa phải trả lời được: ai có thể nhận quyền quản trị, qua những đường nào, và các đường đó có thực sự buộc người truy cập đáp ứng yêu cầu MFA hay không.
+In Privileged Access Management, **MFA coverage** is the degree of multi-factor authentication protection across a defined set of privileged identities or privileged access routes. A meaningful metric must answer: who can obtain administrative privileges, through which routes, and whether those routes actually enforce the MFA requirement on the accessor.
 
-Giả sử tất cả quản trị viên đều đã đăng ký ứng dụng xác thực. Cổng PAM yêu cầu MFA, nhưng một số máy chủ vẫn cho phép tài khoản quản trị đăng nhập trực tiếp bằng mật khẩu. Tỷ lệ đăng ký MFA có thể đạt 100%, trong khi việc thực thi bảo vệ truy cập đặc quyền vẫn còn lỗ hổng. Vì vậy, cần gắn tên chỉ số với đúng điều đã đo: đăng ký, cấu hình chính sách, thực thi được xác minh, hay mức bảo đảm của các phiên thực tế.
+Suppose all administrators have enrolled an authenticator app. The PAM portal requires MFA, yet several servers still allow administrative accounts to log in directly with passwords. MFA enrollment may reach 100%, while enforcement protecting privileged access still has gaps. Therefore, the metric name must match what was actually measured: enrollment, policy assignment, verified enforcement, or assurance of observed real-world sessions.
 
-Trong bối cảnh PAM, MFA coverage hỗ trợ ba quyết định:
+In a PAM context, MFA coverage supports three decisions:
 
-- Ưu tiên xử lý tài khoản và đường truy cập có quyền cao nhưng chưa được bảo vệ.
-- Xác định triển khai MFA đã chuyển từ cấu hình sang vận hành thực tế đến đâu.
-- Cung cấp bằng chứng có thể truy nguyên khi rà soát quyền, kiểm toán hoặc điều tra sự cố.
+- Prioritizing remediation for high-privilege accounts and access routes that lack protection.
+- Determining how far MFA deployment has progressed from configuration to real operation.
+- Providing traceable evidence for access reviews, audits, or incident investigations.
 
-Chỉ số này không thay thế least privilege, JIT/JEA, vault, luân chuyển credential hoặc giám sát phiên. Một tài khoản có MFA vẫn có thể giữ quá nhiều quyền; một credential đã được vault quản lý vẫn có thể bị dùng qua đường truy cập không buộc MFA. Các kiểm soát cần được đo riêng rồi đọc cùng nhau.
+This metric does not replace least privilege, JIT/JEA, vaulting, credential rotation, or session monitoring. An account with MFA can still hold excessive privileges; a vault-managed credential can still be used over an access route that does not enforce MFA. Controls must be measured individually and read together.
 
-## 2. Những khái niệm phải phân biệt
+## 2. Concepts that must be distinguished
 
-MFA yêu cầu kết hợp các loại yếu tố xác thực độc lập, chẳng hạn yếu tố người dùng biết và yếu tố người dùng sở hữu. Nhập mật khẩu rồi nhập thêm một PIN thuộc cùng loại yếu tố kiến thức không tự tạo thành MFA. Mặt khác, số lần giao diện yêu cầu nhập liệu không đủ để kết luận mức bảo đảm của một phương thức xác thực; cần xem cơ chế và bằng chứng của chính phương thức đó.
+MFA requires combining independent authentication factor categories, such as something the user knows and something the user possesses. Entering a password followed by a PIN from the same knowledge category does not by itself constitute MFA. On the other hand, how many prompt screens an interface displays is insufficient to determine an authentication method's assurance level; examine the mechanism and evidence of the method itself.
 
-| Khái niệm | Nội dung được đo | Điều chưa chứng minh được |
+| Concept | What is measured | What is not yet proven |
 |---|---|---|
-| MFA enrollment | Danh tính đã đăng ký phương thức đáp ứng chính sách | Đường truy cập đặc quyền bắt buộc sử dụng phương thức đó |
-| Policy assignment | Danh tính hoặc nhóm đã được gán chính sách yêu cầu MFA | Chính sách thực sự áp dụng cho mọi đường, tài nguyên và ngữ cảnh cần bảo vệ |
-| Verified enforcement | Có bằng chứng còn hiệu lực cho thấy yêu cầu MFA được thực thi | Mọi phiên trong quá khứ đều được bảo vệ hoặc không tồn tại danh tính chưa được kiểm kê |
-| Observed session assurance | Các phiên hoặc lần cấp quyền thực tế có bằng chứng xác thực đạt yêu cầu | Những đường không được sử dụng hoặc không được thu thập log đã được bảo vệ |
-| Phishing-resistant MFA coverage | Phần phạm vi được bảo vệ bằng phương thức đáp ứng yêu cầu chống phishing đã định nghĩa | Mọi phương thức được gọi là MFA đều có cùng mức bảo đảm |
+| MFA enrollment | Identity has registered a policy-compliant method | Privileged access routes force the use of that method |
+| Policy assignment | Identity or group is assigned an MFA-requiring policy | The policy actually applies to all routes, resources, and contexts needing protection |
+| Verified enforcement | Fresh evidence shows the MFA requirement is enforced | All historical sessions were protected or no uninventoried identities exist |
+| Observed session assurance | Actual sessions or privilege grants have evidence of compliant authentication | Unused or unlogged routes are protected |
+| Phishing-resistant MFA coverage | Portion of scope protected by methods meeting defined phishing-resistant criteria | All methods labeled MFA provide equal assurance |
 
-Ví dụ, mật khẩu kết hợp mã OTP có thể đáp ứng một chính sách MFA, nhưng mã OTP có thể bị chuyển tiếp trong một cuộc tấn công phishing. Do đó, dashboard không nên đổi nhãn “có MFA” thành “chống phishing” khi chưa đánh giá thuộc tính của phương thức.
+For example, a password paired with an OTP code may satisfy one MFA policy, yet OTP codes can be relayed in a phishing attack. Accordingly, dashboards should not rebrand "MFA enabled" as "phishing-resistant" without evaluating the method's properties.
 
-Ngược lại, không thấy một màn hình yêu cầu MFA mới ở mỗi ứng dụng cũng chưa chứng minh đường đó thiếu MFA. Một ứng dụng có thể nhận ngữ cảnh xác thực từ nhà cung cấp danh tính, gọi tắt là IdP. Cần kiểm tra mức bảo đảm được truyền, tính toàn vẹn của liên kết phiên, tuổi xác thực và cách ứng dụng hoặc PAM thực thi yêu cầu, thay vì đếm màn hình thử thách.
+Conversely, not seeing a fresh MFA prompt on every application does not prove that route lacks MFA. An application may receive authentication context from an Identity Provider (IdP). Inspect the passed assurance level, session binding integrity, authentication age, and how the application or PAM enforces the requirement, rather than counting challenge screens.
 
-## 3. Xác định mẫu số trước khi tính tỷ lệ
+## 3. Defining the denominator before calculating percentages
 
-### 3.1. Viết một hợp đồng đo lường rõ ràng
+### 3.1. Writing a clear measurement contract
 
-Một định nghĩa có thể sử dụng trong vận hành là:
+An operationally usable definition is:
 
-> Tại thời điểm chốt số liệu, đo tỷ lệ tài khoản con người còn khả năng sử dụng quyền đặc biệt, bao gồm quyền thường trực và quyền đủ điều kiện kích hoạt theo JIT, mà mọi đường truy cập đặc quyền thuộc phạm vi đã được kiểm kê đều có bằng chứng thực thi MFA hợp lệ theo chính sách.
+> At the reporting cutoff, measure the percentage of human accounts retaining the ability to exercise special privileges—including standing privileges and privileges eligible for JIT activation—for which all inventoried in-scope privileged access routes have valid evidence of policy-compliant MFA enforcement.
 
-Định nghĩa này phải đi cùng phạm vi môi trường, loại tài nguyên, cách nhận diện tài khoản đặc quyền, tiêu chí bằng chứng còn hiệu lực và cách xử lý ngoại lệ. Đây là một lựa chọn đo lường minh họa, không phải định nghĩa duy nhất cho mọi tổ chức.
+This definition must accompany environment scope, resource types, how privileged accounts are identified, evidence freshness criteria, and exception handling. This is an illustrative measurement choice, not the sole definition for every organization.
 
-Nếu tổ chức chỉ đo quyền đang kích hoạt, phải đặt nhãn “active privileged access”. Nếu đo cả quyền đủ điều kiện kích hoạt, đặt nhãn thể hiện phần eligible. Không thay đổi qua lại giữa hai tập khi so sánh xu hướng.
+If the organization measures only currently active privileges, label it "active privileged access." If measuring eligible-to-activate privileges too, label it to reflect the eligible portion. Do not switch back and forth between the two sets when comparing trends.
 
-### 3.2. Những đối tượng thường cần kiểm kê
+### 3.2. Entities typically requiring inventory
 
-Tùy phạm vi, tập đo có thể gồm tài khoản quản trị directory, hệ điều hành, cơ sở dữ liệu, thiết bị mạng, nền tảng đám mây, ứng dụng nhạy cảm và chính hệ thống PAM. Tài khoản quản trị của nhà cung cấp, tài khoản local, tài khoản liên kết và tài khoản khẩn cấp cũng cần được đánh giá nếu vẫn có thể thực hiện truy cập tương tác thuộc phạm vi.
+Depending on scope, the measured set may include administrative accounts for directories, operating systems, databases, network devices, cloud platforms, sensitive applications, and the PAM system itself. Vendor admin accounts, local accounts, federated accounts, and emergency accounts must also be evaluated if they can still perform in-scope interactive access.
 
-Không chỉ lấy danh sách tài khoản đã onboard vào PAM làm mẫu số. Cách làm đó bỏ qua chính phần truy cập chưa được quản lý. Danh mục đặc quyền nên được đối soát từ các nguồn quản lý danh tính, quyền trên tài nguyên và kiểm kê hạ tầng trong phạm vi đã công bố.
+Do not take only the list of accounts onboarded into PAM as the denominator. That approach omits the very unmanaged access at issue. The privileged catalog should be reconciled from identity management sources, resource-level entitlements, and infrastructure inventories within the declared scope.
 
-Những cách xử lý cần thống nhất:
+Handling rules to align on:
 
-| Đối tượng | Cách xử lý trong chỉ số tài khoản con người |
+| Entity | Handling in human-account metric |
 |---|---|
-| Quản trị viên có quyền thường trực | Đưa vào nếu tài khoản còn khả năng truy cập thuộc phạm vi |
-| Người có quyền eligible theo JIT | Đưa vào nếu hợp đồng đo bao gồm cơ hội kích hoạt; kiểm tra cả bước kích hoạt và đường sử dụng quyền |
-| Tài khoản ít dùng nhưng vẫn enabled | Không loại chỉ vì không có lần đăng nhập gần đây |
-| Tài khoản vendor còn quyền | Đưa vào theo đúng phạm vi; không coi nhà cung cấp là lý do miễn đo |
-| Tài khoản break-glass | Giữ khả năng quan sát riêng; ngoại lệ được duyệt không tự biến thành đã có MFA |
-| Tài khoản đã vô hiệu hóa | Chỉ loại khi đã xác minh không còn khả năng truy cập liên quan, kể cả phiên hoặc credential còn hiệu lực |
-| Service account hoặc workload identity | Phân loại riêng nếu thực sự chỉ dùng theo cơ chế máy với máy; không mặc định coi là MFA-covered |
-| Tài khoản gắn nhãn service nhưng vẫn cho người đăng nhập tương tác | Đánh giá đường tương tác đó; không loại chỉ dựa vào tên hoặc nhãn |
+| Administrators with standing privileges | Include if the account retains in-scope access capability |
+| Users with JIT-eligible privileges | Include if the contract covers activation eligibility; check both activation and privilege usage routes |
+| Infrequently used but still enabled accounts | Do not exclude merely due to no recent logins |
+| Vendor accounts with privileges | Include per scope; do not treat vendor status as an exemption from measurement |
+| Break-glass accounts | Maintain separate visibility; an approved exception does not automatically convert into MFA-covered |
+| Disabled accounts | Exclude only after verifying no related access capability remains, including live sessions or credentials |
+| Service accounts or workload identities | Classify separately if genuinely machine-to-machine only; do not default to MFA-covered |
+| Accounts labeled service that still allow interactive human login | Evaluate that interactive route; do not exclude based solely on name or label |
 
-Với tài khoản máy, các kiểm soát thích hợp có thể là workload identity, credential ngắn hạn, ràng buộc nguồn sử dụng, vault và luân chuyển secret. Những kiểm soát đó cần chỉ số riêng. Gộp toàn bộ tài khoản máy vào mẫu số MFA của người dùng có thể làm tỷ lệ khó diễn giải; đánh dấu chúng đều đạt MFA lại tạo kết quả sai.
+For machine accounts, appropriate controls may be workload identity, short-lived credentials, source restrictions, vaulting, and secret rotation. Those controls require separate metrics. Dumping all machine accounts into the user MFA denominator makes the rate hard to interpret; marking them all compliant produces false results.
 
-### 3.3. Chọn đơn vị đếm và tránh đếm trùng
+### 3.3. Choosing the counting unit and avoiding double-counting
 
-Một người có thể có tài khoản làm việc thông thường, tài khoản quản trị directory và tài khoản quản trị đám mây. Nếu đo theo tài khoản, ba đối tượng đó không được gộp chỉ vì cùng địa chỉ email. Nếu đo theo người, chỉ kết luận người đó được bao phủ khi các tài khoản và quyền đặc biệt liên quan đều đạt điều kiện của định nghĩa.
+One person may have a standard work account, a directory admin account, and a cloud admin account. When measuring by account, those three objects must not be merged merely due to sharing an email address. When measuring by person, conclude a person is covered only when all relevant accounts and special privileges meet the definition's conditions.
 
-Danh tính nên có khóa ổn định gắn với nguồn định danh và đối tượng tài khoản, chẳng hạn `source_system + principal_id`. Không dùng display name làm khóa duy nhất. Tài khoản đồng bộ hoặc liên kết cần quy tắc ánh xạ để không đếm hai lần cùng một đối tượng, nhưng cũng không được gộp hai tài khoản khác nhau ngoài ý muốn.
+Identities should have stable keys tied to the identity source and account object, such as `source_system + principal_id`. Do not use display name as a unique key. Synced or federated accounts require mapping rules so the same object is neither double-counted nor inadvertently merged with a different account.
 
-## 4. Đo theo đường truy cập để phát hiện khoảng trống
+## 4. Measuring by access route to expose gaps
 
-Một tài khoản có thể truy cập cùng tài nguyên qua nhiều đường. Đơn vị đường truy cập có thể được mô hình hóa thành:
+One account can access the same resource via multiple routes. The route unit can be modeled as:
 
 ```text
-Tài khoản + tài nguyên/nhóm tài nguyên + quyền + đường truy cập + điều kiện áp dụng
+Account + resource/resource group + privilege + access route + applicable conditions
 ```
 
-Ví dụ: tài khoản `admin-demo` có thể dùng cổng PAM để mở phiên tới máy chủ và cũng có thể dùng một đường quản trị trực tiếp. Hai đường phải được đánh giá riêng.
+For example, account `admin-demo` may use the PAM portal to open a session to a server and may also use a direct administrative route. Both routes must be evaluated separately.
 
-| Đường truy cập minh họa | Câu hỏi cần xác minh | Kết quả có thể gặp |
+| Illustrative access route | Questions to verify | Possible outcomes |
 |---|---|---|
-| IdP → PAM → phiên quản trị | MFA có bị bắt buộc, đúng danh tính và đúng mức bảo đảm trước khi cấp phiên không? | Có thể được bao phủ nếu chuỗi bằng chứng đầy đủ |
-| IdP → console đám mây | Chính sách có áp dụng đúng role, ứng dụng và điều kiện đăng nhập không? | Có thể khác với chính sách áp dụng cho PAM |
-| Đăng nhập local trực tiếp | Đường này có bị chặn hoặc có kiểm soát MFA tương đương đã được xác minh không? | Có thể là lỗ hổng dù cổng PAM đã đạt |
-| Khôi phục hoặc reset phương thức MFA | Quy trình có cho phép nhận lại quyền quản trị mà bỏ qua mức bảo đảm yêu cầu không? | Có thể tạo đường đi vòng |
-| Credential checkout từ vault | Việc nhận credential và khả năng sử dụng credential ngoài phiên được kiểm soát có được đánh giá không? | MFA tại thời điểm checkout chưa đủ chứng minh mọi lần sử dụng sau đó |
-| Kích hoạt JIT rồi dùng quyền | Bằng chứng MFA tại kích hoạt có còn hợp lệ cho cách sử dụng quyền theo chính sách không? | Có thể cần ràng buộc phiên, thời gian hoặc xác thực lại |
+| IdP -> PAM -> privileged session | Is MFA required, bound to the right identity, and at the right assurance level before granting a session? | Can be covered if the evidence chain is complete |
+| IdP -> cloud console | Does policy apply to the right roles, apps, and sign-in conditions? | May differ from policies applied to PAM |
+| Direct local login | Is this route blocked or does it have verified equivalent MFA control? | Can be a gap even when the PAM portal passes |
+| MFA method recovery or reset | Does the workflow allow regaining admin privileges while bypassing required assurance? | Can create a bypass path |
+| Credential checkout from vault | Are credential retrieval and usability outside controlled sessions evaluated? | MFA at checkout is insufficient to prove all subsequent uses |
+| JIT activation then privilege use | Is MFA evidence at activation still valid for privilege usage under policy? | May require session binding, timeouts, or re-authentication |
 
-Một đường direct access đã được chặn bằng kiểm soát có hiệu lực có thể không còn là đường khả dụng. Việc loại đường đó phải có bằng chứng chặn và thời điểm hiệu lực, không chỉ dựa vào tài liệu thiết kế. Nếu không chắc đường còn khả dụng hay không, giữ trạng thái chưa xác định và tạo việc đối soát.
+A direct access route blocked by an effective control may no longer be a usable route. Excluding that route requires evidence of the block and its effective timestamp, not merely design documentation. If unsure whether a route remains usable, keep its status undetermined and create a reconciliation task.
 
-Để đánh giá bao phủ đầu cuối, cần xác minh rằng người dùng không thể đi tới quyền đặc biệt bằng một đường khác không thỏa yêu cầu MFA. Không nhất thiết mọi hệ thống đều phải tự phát ra thử thách MFA; yêu cầu là chuỗi truy cập được ràng buộc vào ngữ cảnh xác thực hợp lệ và không có đường bỏ qua trong phạm vi đã kiểm kê.
+To assess end-to-end coverage, verify that users cannot reach special privileges via another route failing MFA requirements. Every system does not need to emit its own MFA prompt; the requirement is that the access chain binds to valid authentication context and has no bypass route within inventoried scope.
 
-## 5. Công thức chính và quy tắc trạng thái
+## 5. Primary formulas and status rules
 
-### 5.1. Ba trạng thái cho từng đối tượng
+### 5.1. Three states per entity
 
-Tại thời điểm `t`, gọi `S(t)` là tập tài khoản thuộc phạm vi. Với mỗi tài khoản, phân loại:
+At time `t`, let `S(t)` be the set of in-scope accounts. For each account, classify:
 
-- `COVERED`: danh mục đường truy cập đã được xác nhận đầy đủ trong phạm vi, có ít nhất một đường khả dụng, và mọi đường đều có bằng chứng thực thi MFA hợp lệ.
-- `GAP`: đã biết ít nhất một đường khả dụng không đáp ứng yêu cầu MFA, kể cả đường có ngoại lệ được duyệt.
-- `UNKNOWN`: chưa thấy lỗ hổng đã xác nhận nhưng thiếu dữ liệu để kết luận bao phủ, chẳng hạn thiếu danh mục đường, bằng chứng quá hạn hoặc nguồn dữ liệu ngừng cập nhật.
+- `COVERED`: route catalog is confirmed complete within scope, at least one usable route exists, and every route has valid MFA enforcement evidence.
+- `GAP`: at least one known usable route fails MFA requirements, including routes with an approved exception.
+- `UNKNOWN`: no confirmed gap found yet, but data is insufficient to conclude coverage—such as incomplete route catalog, expired evidence, or stale/stopped data source.
 
-Nếu một tài khoản vừa có một đường đã xác nhận thiếu MFA vừa có một đường chưa rõ, trạng thái tổng hợp là `GAP`; đồng thời vẫn giữ thông tin thiếu dữ liệu ở cấp đường. Không để `UNKNOWN` che khuất một lỗ hổng đã biết.
+If an account has both a confirmed route lacking MFA and an undetermined route, the aggregate state is `GAP`, while retaining the missing-data flag at the route level. Do not let `UNKNOWN` conceal a known gap.
 
-Gọi `C`, `G`, `U` lần lượt là số tài khoản thuộc ba trạng thái. Khi phân loại đầy đủ:
+Let `C`, `G`, and `U` be the counts of accounts in the three states. When fully classified:
 
 ```text
 N = |S(t)| = C + G + U
 
 Verified MFA coverage (%) = 100 × C / N
-Known gap rate (%)       = 100 × G / N
-Unknown rate (%)         = 100 × U / N
+Known gap rate (%)        = 100 × G / N
+Unknown rate (%)          = 100 × U / N
 ```
 
-`UNKNOWN` vẫn ở mẫu số nhưng không vào tử số đã được xác minh. Đây là cách công bố thận trọng về mức có bằng chứng, không có nghĩa đã chứng minh mọi đối tượng unknown đều thiếu MFA.
+`UNKNOWN` stays in the denominator but does not enter the verified numerator. This is a conservative disclosure of what is backed by evidence, not a claim that every unknown entity lacks MFA.
 
-Nếu `N = 0`, trả về `N/A` hoặc giá trị rỗng kèm số lượng bằng 0. Không tự trả 100%. Nếu cả nguồn kiểm kê bị mất, cũng không được dùng một tập rỗng do lỗi thu thập để kết luận không còn tài khoản đặc quyền.
+If `N = 0`, return `N/A` or empty alongside count 0. Do not automatically return 100%. If the entire inventory source was lost, likewise do not use an empty set from collection failure to conclude no privileged accounts remain.
 
-### 5.2. Các tỷ lệ bổ sung cần đặt tên riêng
+### 5.2. Additional ratios requiring distinct names
 
 ```text
-Enrollment coverage = số tài khoản đã đăng ký phương thức phù hợp / N
+Enrollment coverage = accounts with an enrolled compliant method / N
 
-Configured coverage = số tài khoản được cấu hình chính sách yêu cầu MFA / N
+Configured coverage = accounts assigned an MFA-requiring policy / N
 
-Verified route coverage = số đường đã xác minh đạt / tổng đường khả dụng đã biết
+Verified route coverage = verified compliant routes / total known usable routes
 
-Observed assurance rate = số đơn vị hoạt động có bằng chứng đạt /
-                          tổng đơn vị hoạt động thuộc phạm vi trong kỳ
+Observed assurance rate = activity units with compliant evidence /
+                          total in-scope activity units in the period
 ```
 
-Các công thức trên nhân 100 khi hiển thị theo phần trăm. Mỗi chỉ số có thể cần điều kiện dữ liệu bổ sung. Tỷ lệ theo đường chỉ phản ánh danh mục đường đã biết; phải công bố riêng mức đầy đủ của danh mục. Tỷ lệ theo hoạt động phải chỉ rõ đơn vị là phiên, lần kích hoạt hay lần cấp quyền, đồng thời giữ các bản ghi thiếu bằng chứng trong nhóm unknown.
+Multiply the formulas above by 100 when displaying percentages. Each metric may require extra data conditions. Route-based rates reflect only the known route catalog; catalog completeness must be published separately. Activity-based rates must specify whether the unit is sessions, activations, or grants, while keeping records lacking evidence in the unknown group.
 
-Không lấy trung bình đơn giản tỷ lệ của các nhóm có quy mô khác nhau. Tỷ lệ toàn phạm vi phải tính từ tổng tử số chia tổng mẫu số. Tỷ lệ có trọng số rủi ro, nếu dùng, là một chỉ số khác và phải công bố trọng số.
+Do not take a simple average of rates from differently sized groups. Full-scope rates must be computed from total numerator divided by total denominator. A risk-weighted rate, if used, is a separate metric and must disclose its weights.
 
-### 5.3. Mức bảo đảm là một chiều đo độc lập
+### 5.3. Assurance level is an independent measurement dimension
 
-Một hệ thống có thể đã bắt buộc MFA nhưng chưa đáp ứng yêu cầu chống phishing cho tài khoản nhạy cảm nhất. Khi đó nên công bố đồng thời tỷ lệ verified MFA và tỷ lệ đáp ứng mức bảo đảm yêu cầu, chẳng hạn phishing-resistant coverage của một cohort cụ thể.
+A system may enforce MFA yet still fail phishing-resistant requirements for the most sensitive accounts. In that case, publish both the verified MFA rate and the rate meeting required assurance—such as phishing-resistant coverage for a specific cohort.
 
-Nếu yêu cầu chính thức của cohort đã là MFA chống phishing, các đường chỉ đáp ứng MFA thông thường không được tính đạt trong chỉ số tuân theo yêu cầu đó. Định nghĩa tử số phải phản ánh chính sách đang đo, thay vì thay nhãn trên cùng một tập số liệu.
+If a cohort's official requirement is already phishing-resistant MFA, routes meeting only standard MFA must not count as passing in that compliance metric. The numerator definition must reflect the policy being measured, rather than changing labels on the same dataset.
 
-## 6. Ví dụ tính đầy đủ từ dữ liệu kiểm kê
+## 6. Complete calculation example from inventory data
 
-Một tổ chức minh họa kiểm kê được 134 tài khoản liên quan đến quyền đặc biệt:
+An illustrative organization inventories 134 accounts associated with special privileges:
 
-- 100 tài khoản con người còn khả năng truy cập tương tác thuộc phạm vi, bao gồm tài khoản eligible theo JIT và tài khoản khẩn cấp.
-- 30 danh tính máy đã được xác minh chỉ dùng theo cơ chế máy với máy, được theo dõi bằng chỉ số riêng.
-- 4 tài khoản đã bị vô hiệu hóa và đã xác minh không còn khả năng sử dụng quyền trong phạm vi chốt số liệu.
+- 100 human accounts retaining in-scope interactive access capability, including JIT-eligible accounts and emergency accounts.
+- 30 machine identities verified as machine-to-machine only, tracked via a separate metric.
+- 4 disabled accounts verified to hold no remaining usable privileges within the reporting scope.
 
-Mẫu số của chỉ số tài khoản con người là 100. Đây là kết quả phân loại có bằng chứng, không phải lấy 134 trừ tùy ý các nhóm khó triển khai MFA.
+The human-account metric denominator is 100. This is the result of evidence-backed classification, not taking 134 and arbitrarily subtracting groups where MFA is hard to deploy.
 
-Trong 100 tài khoản này, 92 đã đăng ký phương thức MFA phù hợp và 88 được cấu hình chính sách yêu cầu MFA. Sau khi đối chiếu mọi đường truy cập và bằng chứng thực thi, kết quả là:
+Among these 100 accounts, 92 have enrolled a suitable MFA method and 88 have an MFA-requiring policy configured. After reconciling all access routes and enforcement evidence, the results are:
 
-| Nhóm rủi ro | Tổng tài khoản | COVERED | GAP | UNKNOWN | Verified coverage |
+| Risk tier | Total accounts | COVERED | GAP | UNKNOWN | Verified coverage |
 |---|---:|---:|---:|---:|---:|
-| Quản trị trọng yếu | 20 | 17 | 2 | 1 | 85% |
-| Quản trị vận hành | 50 | 42 | 5 | 3 | 84% |
-| Hỗ trợ và vendor | 30 | 21 | 5 | 4 | 70% |
-| Toàn phạm vi | 100 | 80 | 12 | 8 | 80% |
+| Critical administration | 20 | 17 | 2 | 1 | 85% |
+| Operational administration | 50 | 42 | 5 | 3 | 84% |
+| Support and vendor | 30 | 21 | 5 | 4 | 70% |
+| Full scope | 100 | 80 | 12 | 8 | 80% |
 
-Các tỷ lệ cần được đọc đúng:
+The ratios must be read accurately:
 
 ```text
 Enrollment coverage     = 92 / 100 = 92%
@@ -170,70 +170,70 @@ Known gap rate          = 12 / 100 = 12%
 Unknown rate            =  8 / 100 =  8%
 ```
 
-Trung bình không trọng số của ba tỷ lệ nhóm là khoảng 79,67%, khác với tỷ lệ toàn phạm vi 80%. Cách tổng hợp đúng ở đây là `(17 + 42 + 21) / (20 + 50 + 30)`.
+The unweighted average of the three group rates is roughly 79.67%, different from the full-scope rate of 80%. The proper aggregation here is `(17 + 42 + 21) / (20 + 50 + 30)`.
 
-Giả sử 3 trong 12 tài khoản `GAP` có ngoại lệ còn hiệu lực. Chúng vẫn nằm trong nhóm chưa đáp ứng MFA của chỉ số chính. Có thể trình bày thêm “3 gap có chấp thuận tạm thời, 9 gap chưa có chấp thuận còn hiệu lực”, nhưng không tăng tử số lên 83. Chấp thuận rủi ro thay đổi cách xử lý, không thay đổi sự thật kỹ thuật rằng đường truy cập chưa đáp ứng MFA.
+Suppose 3 of the 12 `GAP` accounts hold active approved exceptions. They remain in the non-compliant group of the primary metric. You may additionally state "3 gaps with active temporary approval, 9 gaps without valid approval," but do not raise the numerator to 83. Risk acceptance changes handling, not the technical fact that the route fails MFA requirements.
 
-Giả sử thêm 65 tài khoản trong tập này có bằng chứng mọi đường đáp ứng yêu cầu MFA chống phishing. Tỷ lệ tương ứng là 65/100 = 65%. Nó không mâu thuẫn với 80% bao phủ MFA thông thường, vì hai tử số kiểm tra hai mức bảo đảm khác nhau.
+Suppose further that 65 accounts in this set have evidence that all routes meet phishing-resistant MFA requirements. The corresponding rate is 65/100 = 65%. It does not contradict 80% standard MFA coverage, because the two numerators test two different assurance levels.
 
-Từ dữ liệu trên, hành động ưu tiên không đơn thuần là nhắc 8 tài khoản chưa đăng ký MFA. Hai gap thuộc nhóm quản trị trọng yếu và một tài khoản trọng yếu unknown cần được phân tích theo quyền, khả năng khai thác và thời gian tồn tại. Khoảng cách giữa 92% đăng ký và 80% thực thi cho thấy phần việc còn nằm ở chính sách, đường truy cập và bằng chứng, không chỉ ở enrollment.
+From these numbers, the priority action is not simply nudging the 8 unenrolled accounts. The two gaps in critical administration and one unknown critical account must be analyzed by privilege, exploitability, and exposure duration. The gap between 92% enrollment and 80% enforcement shows remaining work lies in policy, access routes, and evidence, not solely enrollment.
 
-## 7. Bằng chứng nào đủ để đưa vào tử số?
+## 7. What evidence suffices for numerator inclusion?
 
-### 7.1. Ghép cấu hình với hành vi thực tế
+### 7.1. Pairing configuration with actual behavior
 
-Một hồ sơ bao phủ nên có bằng chứng từ nhiều mặt:
+A coverage record should combine multi-faceted evidence:
 
-1. Tài khoản và quyền thuộc phạm vi được nhận diện từ nguồn có trách nhiệm.
-2. Chính sách hiệu lực yêu cầu đúng mức MFA cho tài khoản, ứng dụng, tài nguyên và ngữ cảnh.
-3. Luồng truy cập hợp lệ thể hiện mức bảo đảm đã được đáp ứng và gắn với đúng phiên hoặc lần cấp quyền.
-4. Kiểm tra phủ định theo kế hoạch xác nhận không thể nhận quyền đặc biệt khi thiếu điều kiện MFA cần thiết.
-5. Các đường dự phòng, khôi phục, direct access và ngoại lệ được đối soát.
+1. In-scope accounts and privileges identified from authoritative sources.
+2. Effective policies requiring the right MFA level for the account, application, resource, and context.
+3. Valid access flows demonstrating required assurance is met and bound to the right session or grant.
+4. Planned negative tests confirming special privileges cannot be obtained without required MFA conditions.
+5. Fallback, recovery, direct access, and exception routes reconciled.
 
-Kiểm tra phủ định là kiểm tra rằng hệ thống từ chối khi điều kiện bảo vệ không đạt, không phải tìm cách vượt kiểm soát ngoài phạm vi. Trong thực hành, dùng tài khoản thử nghiệm, cửa sổ thử nghiệm và quyền đã được phê duyệt; tránh gây khóa tài khoản hoặc tác động tới truy cập khẩn cấp đang cần cho vận hành.
+Negative testing verifies the system denies access when protection criteria are unmet, not bypassing controls outside scope. In practice, use test accounts, test windows, and approved permissions; avoid locking accounts or disrupting emergency access needed for operations.
 
-Một ảnh chụp màn hình “MFA enabled” không đủ để chứng minh mọi đường truy cập đã được bảo vệ. Một dòng log thành công cũng không đủ nếu không biết chính sách nào áp dụng, danh tính nào được liên kết và có đường thay thế nào chưa kiểm tra.
+An "MFA enabled" screenshot does not prove all access routes are protected. A single success log line is also insufficient without knowing which policy applied, which identity was bound, and whether alternative routes remain unchecked.
 
-### 7.2. Ngữ cảnh xác thực từ IdP phải được đánh giá đúng
+### 7.2. Authentication context from IdP must be evaluated properly
 
-Trong liên kết danh tính, PAM có thể dựa vào thông tin mức xác thực từ IdP. Cần xác minh ứng dụng kiểm tra thông tin đó đúng cách và không chỉ tin một nhãn do phía không đáng tin cậy cung cấp. Nội dung cần đánh giá bao gồm:
+In federated identity, PAM may rely on authentication assurance claims from an IdP. Verify the application validates those claims properly rather than trusting a label supplied by an untrusted party. Evaluation should cover:
 
-- Ngữ cảnh xác thực có tương ứng với phương thức và mức bảo đảm mà chính sách chấp nhận không.
-- Ngữ cảnh đó có gắn với đúng tài khoản, ứng dụng nhận và phiên được cấp quyền không.
-- Tuổi xác thực có còn phù hợp khi mở phiên đặc quyền hoặc kích hoạt quyền không.
-- Có điều kiện nào khiến chính sách bỏ qua MFA, như nhóm loại trừ, đường legacy hoặc chế độ fallback không.
-- Phiên đã có từ trước thay đổi chính sách được xử lý thế nào.
+- Whether the authentication context corresponds to the method and assurance level accepted by policy.
+- Whether that context binds to the right account, receiving application, and granted session.
+- Whether authentication age remains valid when opening a privileged session or activating privileges.
+- Whether any condition causes policy to skip MFA, such as exclusion groups, legacy routes, or fallback modes.
+- How sessions created prior to a policy change are handled.
 
-Không quy ước rằng mọi lần đăng nhập đều phải phát sinh thử thách MFA mới. Nếu chính sách cho phép dùng lại một phiên có mức bảo đảm còn hợp lệ, hoạt động đó có thể đạt yêu cầu. Ngược lại, token hoặc cookie được chấp nhận không tự chứng minh phiên còn đáp ứng giới hạn thời gian, danh tính và mức xác thực yêu cầu.
+Do not assume every login must generate a fresh MFA prompt. If policy allows reusing a session with valid assurance, that activity may meet requirements. Conversely, an accepted token or cookie does not by itself prove the session still satisfies time limits, identity binding, and required assurance levels.
 
-### 7.3. Bằng chứng có tuổi và có phiên bản
+### 7.3. Evidence has age and versions
 
-Hồ sơ cần lưu `observed_at`, `collected_at`, nguồn, phiên bản chính sách hoặc cấu hình liên quan, kết quả đánh giá và tham chiếu bằng chứng. Không chỉ lưu một cờ `mfa=true` không có nguồn gốc.
+Records must store `observed_at`, `collected_at`, source, related policy or configuration version, evaluation result, and evidence reference. Do not store merely an unsourced `mfa=true` flag.
 
-Tuổi bằng chứng phải dựa trên chính sách nội bộ và tốc độ thay đổi của hệ thống. Ví dụ minh họa: một tổ chức yêu cầu cấu hình được thu thập trong 24 giờ và kiểm tra luồng truy cập trong 30 ngày. Hai giá trị này chỉ là lựa chọn cho bài thực hành; không phải ngưỡng mặc định áp dụng cho mọi môi trường.
+Evidence age limits must follow internal policy and system change velocity. Illustrative example: an organization requires configuration collection within 24 hours and access-flow checks within 30 days. These two values are exercise choices, not default thresholds for every environment.
 
-Một kiểm tra luồng còn trong hạn 30 ngày vẫn có thể mất hiệu lực sớm nếu chính sách, đường truy cập hoặc cơ chế liên kết danh tính vừa thay đổi. Khi thay đổi làm mất cơ sở kết luận cũ, trạng thái chuyển sang `UNKNOWN` cho tới khi có bằng chứng thay thế. Nếu thay đổi đã xác nhận mở đường không có MFA, trạng thái là `GAP`.
+A flow check still within 30 days can become invalid early if policies, access routes, or identity federation settings change. When a change invalidates the prior conclusion, state transitions to `UNKNOWN` until replacement evidence arrives. If the change is confirmed to open a route without MFA, state becomes `GAP`.
 
-Nếu nguồn log ngừng gửi, không tự giữ số xanh vô thời hạn và cũng không giả định kiểm soát chắc chắn đã tắt. Công bố trạng thái thiếu bằng chứng, độ trễ thu thập và thời điểm cuối nguồn còn hoạt động.
+If a log source stops reporting, do not keep tiles green indefinitely nor assume the control is definitely turned off. Publish missing-evidence status, collection lag, and last active source timestamp.
 
-## 8. Mô hình dữ liệu cho chỉ số có thể truy nguyên
+## 8. Data model for traceable metrics
 
-Không cần gom toàn bộ log thô vào một bảng dashboard. Có thể chuẩn hóa thành các tập dữ liệu nhỏ, nhưng mỗi kết luận phải truy về bằng chứng được kiểm soát truy cập.
+Raw logs do not all belong in a dashboard table. They can be normalized into small datasets, provided every conclusion traces back to access-controlled evidence.
 
-| Tập dữ liệu | Các trường minh họa | Mục đích |
+| Dataset | Illustrative fields | Purpose |
 |---|---|---|
-| Tài khoản trong snapshot | `snapshot_id`, `principal_key`, loại danh tính, trạng thái, `risk_tier`, owner | Chốt mẫu số và đơn vị đếm |
-| Quyền đặc biệt | tài khoản, tài nguyên, quyền, standing/eligible/active, thời điểm hiệu lực | Giải thích tại sao tài khoản thuộc phạm vi |
-| Danh mục đường | tài khoản, `route_key`, loại đường, tài nguyên, khả dụng, trạng thái đầy đủ | Phát hiện và quản lý đường truy cập |
-| Đánh giá đường | snapshot, `route_key`, `COVERED/GAP/UNKNOWN`, lý do, thời điểm đánh giá | Tổng hợp trạng thái có quy tắc |
-| Bằng chứng | mã tham chiếu, nguồn, thời điểm quan sát/thu thập, phiên bản chính sách, hạn hiệu lực | Xác minh cơ sở của kết luận |
-| Ngoại lệ | phạm vi, lý do, người chịu trách nhiệm, người phê duyệt, hết hạn, kiểm soát bù | Theo dõi chấp thuận và xử lý gap |
+| Accounts in snapshot | `snapshot_id`, `principal_key`, identity type, status, `risk_tier`, owner | Lock the denominator and counting unit |
+| Special privileges | account, resource, privilege, standing/eligible/active, validity timestamp | Explain why the account is in scope |
+| Route catalog | account, `route_key`, route type, resource, usable flag, completeness status | Discover and manage access routes |
+| Route evaluation | snapshot, `route_key`, `COVERED/GAP/UNKNOWN`, reason, evaluated timestamp | Rule-based status aggregation |
+| Evidence | reference ID, source, observed/collected timestamp, policy version, expiration | Verify basis for conclusions |
+| Exceptions | scope, reason, accountable owner, approver, expiration, compensating controls | Track approvals and gap remediation |
 
-`route_key` phải phân biệt được các đường có điều kiện bảo vệ khác nhau. Không gộp đường qua PAM và đường direct access thành một dòng chỉ vì cùng tới một máy chủ. Nếu tổng hợp theo nhóm tài nguyên, phải có cơ sở chứng minh các tài nguyên trong nhóm thực sự chịu cùng cấu hình và điều kiện; cần phát hiện thành viên lệch cấu hình.
+`route_key` must distinguish routes with different protection conditions. Do not merge a PAM-mediated route and a direct access route into one row merely because both reach the same host. If aggregating by resource group, have grounds proving group members share identical configuration and conditions; configuration drift on individual members must be detectable.
 
-Mỗi snapshot nên có một bản ghi cho mỗi tài khoản theo khóa đã chọn, và một kết quả đã chuẩn hóa cho mỗi đường trong snapshot. Dữ liệu trùng, xung đột, thiếu nguồn hoặc sai thời gian cần được đánh dấu trước khi tổng hợp. Không chọn tùy tiện bản ghi “đẹp nhất” để tăng tử số.
+Each snapshot should have one record per account by chosen key, and one normalized result per route in the snapshot. Duplicates, conflicts, missing sources, or bad timestamps must be flagged prior to aggregation. Do not cherry-pick the "best-looking" record to inflate the numerator.
 
-Một bản ghi đánh giá minh họa:
+Illustrative evaluation record:
 
 ```json
 {
@@ -249,18 +249,18 @@ Một bản ghi đánh giá minh họa:
 }
 ```
 
-Mã ngoại lệ không làm `state` chuyển sang `COVERED`. Nó bổ sung ngữ cảnh xử lý cho gap đã biết. Dữ liệu minh họa không chứa secret, token phiên, mã khôi phục hoặc nội dung credential.
+An exception reference does not flip `state` to `COVERED`. It adds remediation context for a known gap. Illustrative data contains no secrets, session tokens, recovery codes, or credential contents.
 
-## 9. Ví dụ tổng hợp bằng SQL
+## 9. SQL aggregation example
 
-Ví dụ sau mô tả lớp tổng hợp sau khi đánh giá bằng chứng. Đây không phải truy vấn đọc trực tiếp log của một sản phẩm PAM hay IdP cụ thể.
+The example below describes the aggregation layer after evidence evaluation. It is not a query reading raw logs of a specific PAM or IdP product.
 
-Giả định có hai bảng:
+Assume two tables:
 
-- `privileged_subject_snapshot`: một dòng mỗi tài khoản mỗi snapshot; `in_scope` đã được xác định theo hợp đồng đo, `inventory_complete` xác nhận danh mục đường truy cập đủ trong phạm vi.
-- `privileged_route_snapshot`: một dòng mỗi đường khả dụng mỗi tài khoản mỗi snapshot; `route_state` đã được đánh giá thành `COVERED`, `GAP` hoặc `UNKNOWN` theo bằng chứng và mức bảo đảm yêu cầu.
+- `privileged_subject_snapshot`: one row per account per snapshot; `in_scope` is determined per the measurement contract, `inventory_complete` confirms the route catalog is complete in scope.
+- `privileged_route_snapshot`: one row per usable route per account per snapshot; `route_state` is evaluated to `COVERED`, `GAP`, or `UNKNOWN` based on evidence and required assurance.
 
-Các đường đã chặn và được xác minh không còn khả dụng được quản lý trong danh mục gốc nhưng không nằm trong bảng đường khả dụng của ví dụ. Tham số `:snapshot_id` chọn một snapshot duy nhất. Cú pháp tham số cần được điều chỉnh theo công cụ truy vấn thực tế.
+Blocked routes verified as no longer usable are tracked in the master catalog but omitted from this example's usable-routes table. Parameter `:snapshot_id` selects a single snapshot. Parameter syntax must be adapted to the actual query engine.
 
 ```sql
 WITH subject_state AS (
@@ -307,136 +307,136 @@ SELECT
 FROM subject_state;
 ```
 
-Những điểm quan trọng của truy vấn:
+Key properties of the query:
 
-- Bắt đầu từ tập tài khoản thuộc phạm vi và dùng `LEFT JOIN`, nên tài khoản chưa có dữ liệu đường truy cập không biến mất khỏi mẫu số.
-- Một đường `GAP` đủ để kết luận tài khoản có gap, ngay cả khi danh mục đường chưa đầy đủ.
-- Không có đường khả dụng trong dữ liệu nhưng vẫn có tài khoản in-scope được đưa về `UNKNOWN`, cần đối soát thay vì tự coi đạt.
-- Chỉ đạt khi danh mục đã được xác nhận đầy đủ và tất cả các đường hiện có đều đạt.
-- Không lọc ngoại lệ hoặc tài khoản không có log ra khỏi mẫu số.
-- `NULLIF` giữ kết quả tỷ lệ là rỗng khi mẫu số bằng 0; `100.0` tránh ý định chia số nguyên trong phép tính tỷ lệ.
+- Starting from the in-scope account set with `LEFT JOIN` ensures accounts lacking route data do not vanish from the denominator.
+- A single `GAP` route suffices to classify the account as having a gap, even when the route catalog is incomplete.
+- An in-scope account with zero usable routes in the data lands in `UNKNOWN`, requiring reconciliation rather than assuming compliance.
+- Passing requires both confirmed catalog completeness and every present route passing.
+- Exceptions and accounts without logs are not filtered out of the denominator.
+- `NULLIF` keeps the percentage empty when denominator is zero; `100.0` avoids integer division in percentage math.
 
-Truy vấn này phụ thuộc vào độ đúng của lớp chuẩn hóa. Nó không tự phát hiện tài khoản chưa có trong kiểm kê, đường bị bỏ sót hoặc kết quả đánh giá bằng chứng sai. Ràng buộc duy nhất theo khóa, đối soát nguồn và kiểm tra độ đầy đủ của snapshot là phần bắt buộc của hệ thống tính chỉ số.
+This query depends on normalization accuracy. It cannot detect uninventoried accounts, missed routes, or flawed evidence evaluations. Unique key constraints, source reconciliation, and snapshot completeness checks are mandatory parts of the metrics system.
 
-Khi cần chia theo nhóm rủi ro, tổng hợp `subject_state` theo `risk_tier`. Tính tỷ lệ toàn phạm vi trực tiếp từ toàn bộ dòng tài khoản, không lấy trung bình các phần trăm đã làm tròn trên biểu đồ nhóm.
+When slicing by risk tier, aggregate `subject_state` by `risk_tier`. Compute the full-scope percentage directly across all subject rows, rather than averaging rounded percentages from group charts.
 
-## 10. Tách bao phủ cấu trúc khỏi hoạt động trong kỳ
+## 10. Separating structural coverage from in-period activity
 
-Verified MFA coverage tại một thời điểm cho biết trạng thái bảo vệ đã được xác minh của tập tài khoản. Một tỷ lệ theo hoạt động trả lời câu hỏi khác: trong các phiên hoặc lần cấp quyền thuộc kỳ, bao nhiêu đơn vị có bằng chứng mức xác thực đạt yêu cầu?
+Point-in-time verified MFA coverage shows the verified protection status of the account set. An activity-based rate answers a different question: among sessions or privilege grants during the period, how many units have evidence meeting required authentication assurance?
 
-Ví dụ minh họa trong một kỳ có 1.000 lần cấp quyền đặc biệt đã được nhận diện:
-
-```text
-Có bằng chứng đạt mức xác thực yêu cầu: 930
-Có bằng chứng không đạt:                 20
-Thiếu bằng chứng để kết luận:            50
-
-Observed assurance rate = 930 / 1.000 = 93%
-```
-
-Kết quả 93% không thay thế verified account coverage 80% của ví dụ trước. Một nhóm nhỏ có thể tạo ra phần lớn hoạt động hợp lệ, trong khi các tài khoản còn lại hiếm khi đăng nhập và vẫn có đường không được bảo vệ.
-
-Để tỷ lệ theo hoạt động có nghĩa, cần định nghĩa:
-
-- Đếm một lần cấp quyền, một phiên hay một yêu cầu truy cập; không trộn các đơn vị.
-- Dùng khóa nào để nối sự kiện xác thực, kích hoạt JIT và phiên quản trị.
-- Xử lý phiên kéo dài qua ranh giới kỳ và sự kiện đến trễ ra sao.
-- Trường hợp dùng lại ngữ cảnh xác thực nào được chính sách chấp nhận.
-- Những nguồn nào cung cấp tổng hoạt động, tránh lấy riêng log MFA làm mẫu số.
-
-Đếm “số sự kiện MFA thành công / số sự kiện MFA” là tỷ lệ thành công của một luồng xác thực, không phải tỷ lệ bao phủ toàn bộ hoạt động đặc quyền. Những hoạt động không hề đi qua luồng MFA có thể vắng hoàn toàn khỏi tập dữ liệu đó.
-
-## 11. Ngoại lệ, break-glass và kiểm soát bù
-
-Một số hệ thống cần truy cập khẩn cấp khi các thành phần xác thực thông thường không hoạt động. Thiết kế tài khoản break-glass phải cân bằng khả năng khôi phục và kiểm soát rủi ro, nhưng dashboard vẫn cần phản ánh đúng thuộc tính kỹ thuật của đường khẩn cấp.
-
-Với một đường khẩn cấp không đáp ứng yêu cầu MFA đang đo:
-
-- Ghi nhận gap và phân biệt rõ ngoại lệ còn hiệu lực hay đã hết hạn.
-- Lưu owner, phạm vi, lý do tồn tại, phê duyệt và thời điểm rà soát.
-- Theo dõi kiểm soát bù phù hợp như hạn chế nơi sử dụng, kiểm soát lấy credential, cảnh báo tức thời và rà soát sau sử dụng.
-- Đánh giá việc thu hồi hoặc luân chuyển credential, đóng phiên và khôi phục trạng thái bảo vệ sau sự kiện.
-
-Các kiểm soát bù giúp quản lý rủi ro, nhưng không tự trở thành yếu tố MFA. Quy trình hai người phê duyệt, camera tại phòng máy hoặc cảnh báo phiên không tự chứng minh đường đăng nhập đáp ứng xác thực đa yếu tố.
-
-Nếu muốn có chỉ số “đáp ứng chính sách hoặc có ngoại lệ được chấp thuận”, phải đặt tên riêng và trình bày cạnh tỷ lệ MFA thực tế. Không dùng một con số đã điều chỉnh ngoại lệ để đại diện cho MFA coverage mà không giải thích.
-
-Ngoại lệ hết hạn không tự làm quyền truy cập biến mất. Cần cơ chế xử lý cụ thể: gia hạn có phê duyệt và đánh giá lại, khắc phục kiểm soát hoặc loại bỏ khả năng truy cập theo quy trình. Dashboard phải thể hiện tuổi gap, tuổi ngoại lệ và trách nhiệm xử lý để tránh tồn đọng không thời hạn.
-
-## 12. Dashboard phục vụ quyết định vận hành
-
-Một bảng điều khiển hữu ích nên đưa tỷ lệ chính đi cùng số tuyệt đối và chất lượng dữ liệu. Với ví dụ 100 tài khoản, dòng tổng quan có thể là:
+Illustrative example of a period with 1,000 identified special privilege grants:
 
 ```text
-Verified MFA coverage: 80% (80/100 tài khoản)
-Known gaps: 12 tài khoản, trong đó 3 có ngoại lệ còn hiệu lực
-Unknown: 8 tài khoản
-Quản trị trọng yếu: 85% (17/20), 2 gap, 1 unknown
-Mức bảo đảm chống phishing đã xác minh: 65% (65/100)
-Snapshot và độ mới dữ liệu: hiển thị theo từng nguồn
+Evidence meeting required authentication assurance: 930
+Evidence failing requirement:                        20
+Insufficient evidence to conclude:                   50
+
+Observed assurance rate = 930 / 1,000 = 93%
 ```
 
-Các chiều phân tích nên ưu tiên những gì có thể giao việc: owner, nhóm rủi ro, môi trường, loại tài nguyên, standing/eligible, loại đường, vendor/nội bộ và lý do gap. Một tài khoản có nhiều đường lỗi cần cho phép xem chi tiết mà vẫn chỉ được đếm một lần trong tỷ lệ tài khoản.
+The 93% result does not replace the 80% verified account coverage from the prior example. A small group may generate most valid activity, while remaining accounts rarely log in yet still possess unprotected routes.
 
-Danh sách hành động cần chứa tài khoản hoặc đường liên quan, quyền có thể nhận, mức ảnh hưởng, owner, loại thiếu sót, bằng chứng, thời điểm phát hiện và hạn xử lý nội bộ. Không đưa secret, token hay mã khôi phục lên dashboard hoặc nhãn metric.
+For an activity-based rate to be meaningful, define:
 
-Với hệ thống metric theo chuỗi thời gian, dùng nhãn có số lượng giá trị được kiểm soát như risk tier hoặc loại đường cho số liệu tổng hợp. Danh sách từng tài khoản và bằng chứng chi tiết nên nằm trong kho có phân quyền. Đưa ID tài khoản hoặc mã sự kiện thay đổi liên tục vào mọi nhãn vừa tăng chi phí lưu trữ vừa mở rộng phạm vi lộ dữ liệu.
+- Whether counting grants, sessions, or access requests; do not mix units.
+- Which keys correlate authentication events, JIT activations, and privileged sessions.
+- How sessions spanning period boundaries and late-arriving events are handled.
+- Which authentication context reuse cases are accepted by policy.
+- Which sources provide total activity, avoiding using MFA logs alone as the denominator.
 
-### 12.1. Phân biệt biến động kiểm soát và biến động mẫu số
+Counting "successful MFA events / MFA events" is the success rate of an authentication flow, not coverage of all privileged activity. Activities that bypass the MFA flow entirely may be completely absent from that dataset.
 
-Ngày đầu có 80 tài khoản đạt trên 100 tài khoản: tỷ lệ 80%. Ngày sau phát hiện thêm 20 tài khoản đặc quyền chưa được xác minh, nên tỷ lệ trở thành 80/120, khoảng 66,67%.
+## 11. Exceptions, break-glass, and compensating controls
 
-Tỷ lệ giảm không nhất thiết do 20 tài khoản cũ mất MFA. Nó có thể phản ánh danh mục được kiểm kê đầy đủ hơn. Báo cáo nên tách số mới phát hiện, số mới đạt, số mất bao phủ, số chuyển unknown và số thực sự rời phạm vi.
+Some systems require emergency access when normal authentication components fail. Break-glass design must balance recovery capability and risk control, yet dashboards must still reflect the technical properties of the emergency route.
 
-Nếu một tài khoản rời mẫu số do đã bị loại bỏ quyền và không còn khả năng truy cập, đó là thay đổi có thể làm giảm rủi ro. Nếu nó rời mẫu số chỉ do thay bộ lọc báo cáo, cần công bố thay đổi định nghĩa và không so sánh trực tiếp chuỗi trước/sau như thể cùng một chỉ số.
+For an emergency route not meeting the measured MFA requirement:
 
-### 12.2. Mục tiêu và cảnh báo phải gắn với cohort
+- Record the gap and clearly distinguish active exceptions from expired ones.
+- Store owner, scope, justification, approval, and review date.
+- Track suitable compensating controls such as restricted usage locations, credential retrieval controls, immediate alerting, and post-use review.
+- Evaluate credential revocation or rotation, session closure, and restoration of protective state after incidents.
 
-Mục tiêu có thể khác nhau giữa quản trị trọng yếu và hệ thống đang chuyển đổi. Các ngưỡng cụ thể cần được phê duyệt theo yêu cầu của tổ chức; không có một tỷ lệ trung bình tự động chứng minh toàn bộ truy cập đã an toàn.
+Compensating controls help manage risk, but do not turn into MFA factors. Dual-person approval workflows, server-room cameras, or session alerts do not prove a login route satisfies multi-factor authentication.
 
-Ngoài cảnh báo tụt tỷ lệ, nên cân nhắc các tín hiệu có hành động rõ ràng: xuất hiện một đường không có MFA ở nhóm trọng yếu, có ngoại lệ hết hạn, bằng chứng thực thi quá hạn, nguồn kiểm kê ngừng cập nhật hoặc có tài khoản đặc quyền mới chưa được đánh giá.
+If an additional metric for "policy-compliant or approved exception" is desired, give it a distinct name and display it beside the actual MFA rate. Do not use an exception-adjusted figure to represent MFA coverage without explanation.
 
-Tỷ lệ đạt 100% trong phạm vi đã đo vẫn cần được đọc cùng độ đầy đủ kiểm kê, mức bảo đảm yêu cầu và tính còn hiệu lực của bằng chứng. Không dùng con số đó để kết luận không còn rủi ro chiếm phiên, lạm dụng quyền hoặc lộ credential.
+Expired exceptions do not make access disappear on their own. Concrete action is required: approved renewal with reassessment, control remediation, or removing access per workflow. Dashboards must show gap age, exception age, and remediation ownership to prevent indefinite backlogs.
 
-## 13. Những cách đo dễ tạo kết luận sai
+## 12. Dashboards serving operational decisions
 
-| Cách đo hoặc cách trình bày | Vì sao gây sai lệch | Cách làm rõ |
+A useful dashboard pairs primary rates with absolute counts and data quality. For the 100-account example, an overview banner could be:
+
+```text
+Verified MFA coverage: 80% (80/100 accounts)
+Known gaps: 12 accounts, of which 3 have active exceptions
+Unknown: 8 accounts
+Critical administration: 85% (17/20), 2 gaps, 1 unknown
+Verified phishing-resistant assurance: 65% (65/100)
+Snapshot and data freshness: displayed per source
+```
+
+Analytical slices should prioritize assignable attributes: owner, risk tier, environment, resource type, standing/eligible, route type, vendor/internal, and gap reason. An account with multiple failing routes should allow viewing details while still being counted once in the account percentage.
+
+Action lists need affected accounts or routes, obtainable privileges, impact, owner, defect type, evidence, discovery timestamp, and internal due date. Do not expose secrets, tokens, or recovery codes on dashboards or metric labels.
+
+In time-series metric systems, use bounded-cardinality labels like risk tier or route type for aggregated series. Account lists and detailed evidence belong in access-controlled stores. Putting rapidly changing account IDs or event IDs into every label increases storage cost and widens data exposure.
+
+### 12.1. Distinguishing control changes from denominator changes
+
+Day one has 80 compliant accounts out of 100: 80%. Next day, 20 unverified privileged accounts are discovered, making the ratio 80/120, about 66.67%.
+
+The rate drop does not necessarily mean 20 existing accounts lost MFA. It can reflect a more complete inventory. Reports should separate newly discovered, newly covered, lost coverage, moved to unknown, and genuinely left scope.
+
+If an account leaves the denominator because privileges were removed and access capability is gone, that is a risk-reducing change. If it leaves solely due to changing a report filter, publish the definition change and do not compare before/after series directly as if they were the same metric.
+
+### 12.2. Targets and alerts must tie to cohorts
+
+Targets may differ between critical administration and systems undergoing migration. Specific thresholds must be approved per organizational requirements; no single average percentage automatically proves all access is safe.
+
+Beyond rate-drop alerts, consider actionable signals: a non-MFA route appearing in a critical tier, expired exceptions, overdue enforcement evidence, stale inventory sources, or newly discovered unassessed privileged accounts.
+
+A 100% rate within measured scope still must be read alongside inventory completeness, required assurance level, and evidence freshness. Do not use that figure to conclude zero risk of session hijacking, privilege abuse, or credential exposure.
+
+## 13. Measurement practices that easily mislead
+
+| Measurement or presentation | Why it misleads | Clarification |
 |---|---|---|
-| Đã đăng ký MFA thì tính covered | Đăng ký không buộc mọi đường sử dụng MFA | Công bố enrollment riêng và đo thực thi |
-| Chỉ lấy tài khoản đã vào PAM | Bỏ phần quản trị chưa được quản lý | Đối soát tập đặc quyền từ các nguồn trong phạm vi |
-| Có một đường đạt thì tài khoản đạt | Bỏ qua đường dự phòng hoặc direct access | Tổng hợp theo điều kiện mọi đường cần bảo vệ đều đạt |
-| Không có log thì loại khỏi mẫu số | Làm biến mất tài khoản ít dùng hoặc nguồn bị lỗi | Giữ đối tượng in-scope và đánh dấu unknown |
-| Ngoại lệ được duyệt tính như MFA | Trộn chấp thuận rủi ro với hiệu lực kiểm soát | Giữ gap kỹ thuật, thêm nhãn ngoại lệ |
-| Mọi service account đều là N/A | Có thể còn đường đăng nhập tương tác | Xác minh loại sử dụng và đo đường tương tác nếu có |
-| Giữ kết quả kiểm tra cũ vô thời hạn | Chính sách và đường truy cập có thể đã đổi | Gắn hạn và điều kiện mất hiệu lực của bằng chứng |
-| Dùng số lần MFA thành công làm mẫu số hoạt động | Những lần không qua MFA không xuất hiện | Xây tập hoạt động độc lập rồi ghép bằng chứng xác thực |
-| Lấy trung bình tỷ lệ nhóm | Nhóm nhỏ và lớn bị cho cùng trọng số | Tổng hợp từ tử số và mẫu số gốc |
-| Gọi mọi MFA là chống phishing | Mức bảo đảm giữa phương thức khác nhau | Định nghĩa và đo riêng thuộc tính yêu cầu |
-| Mẫu số 0 hiển thị 100% | Che lỗi kiểm kê hoặc phạm vi không có dữ liệu | Hiển thị N/A, số lượng và tình trạng nguồn |
+| Enrolled MFA counted as covered | Enrollment does not force every route to use MFA | Publish enrollment separately and measure enforcement |
+| Only accounts onboarded to PAM | Omits unmanaged administration | Reconcile privileged set from in-scope sources |
+| One passing route makes the account covered | Misses fallback or direct access routes | Aggregate requiring all protected routes to pass |
+| No logs means exclude from denominator | Makes rarely used accounts or broken sources vanish | Keep in-scope entities and mark unknown |
+| Approved exceptions counted as MFA | Mixes risk acceptance with control effectiveness | Keep technical gap, add exception label |
+| All service accounts marked N/A | Interactive login paths may still exist | Verify usage type and measure interactive routes if present |
+| Keeping old test results indefinitely | Policies and routes may have changed | Attach expiration and invalidation conditions to evidence |
+| Using successful MFA count as activity denominator | Non-MFA accesses never appear | Build independent activity set then join auth evidence |
+| Averaging group percentages | Small and large groups get equal weight | Aggregate from underlying numerators and denominators |
+| Calling all MFA phishing-resistant | Assurance differs across methods | Define and measure required properties separately |
+| Zero denominator displayed as 100% | Hides inventory failures or empty data | Display N/A, counts, and source status |
 
-Một lỗi khác là chỉ theo dõi phần trăm mà không theo dõi số gap tuyệt đối. Tỷ lệ có thể tăng vì thêm nhiều tài khoản đã được bảo vệ, trong khi một đường quản trị cực kỳ nhạy cảm không có MFA vẫn tồn tại. Việc ưu tiên xử lý cần đọc cả quyền thực tế và khả năng truy cập, không chỉ mức đóng góp vào tỷ lệ chung.
+Another mistake is tracking only percentages without absolute gap counts. The percentage may rise because more covered accounts were added while an ultra-sensitive administrative route still lacks MFA. Remediation priority must inspect actual privileges and reachability, not only contribution to the overall percentage.
 
-## 14. Bài thực hành: từ số liệu đến việc cần xử lý
+## 14. Practice exercise: from numbers to actionable tasks
 
-Sử dụng dữ liệu giả lập hoặc môi trường thử nghiệm đã được phép. Mục tiêu là tạo một báo cáo có thể giải thích từng tài khoản trong mẫu số và từng đối tượng trong tử số, không cần vận hành một sản phẩm cụ thể.
+Use simulated data or an authorized test environment. The goal is producing a report that explains every account in the denominator and every entity in the numerator, without needing to operate a specific product.
 
-### Bước 1: Chốt hợp đồng đo
+### Step 1: Lock the measurement contract
 
-Ghi rõ thời điểm snapshot, môi trường, loại tài khoản, cách xử lý standing và eligible, mức MFA yêu cầu, đơn vị đếm, quy tắc ngoại lệ và bằng chứng hết hiệu lực. Chọn tài khoản làm đơn vị để áp dụng công thức trong bài.
+Specify snapshot timestamp, environment, account types, standing/eligible handling, required MFA level, counting unit, exception rules, and evidence expiration. Choose account as the unit to apply the lesson's formulas.
 
-### Bước 2: Chuẩn bị tập kiểm kê và đường truy cập
+### Step 2: Prepare inventory and access routes
 
-Tạo dữ liệu minh họa cho 10 tài khoản con người có quyền đặc biệt:
+Create illustrative data for 10 human accounts with special privileges:
 
-- 6 tài khoản có danh mục đầy đủ và mọi đường đã xác minh đạt.
-- 1 tài khoản có đường qua PAM đạt nhưng đường direct access đã xác nhận thiếu MFA.
-- 1 tài khoản khẩn cấp có đường không đáp ứng MFA và ngoại lệ còn hiệu lực.
-- 1 tài khoản chỉ có bằng chứng kiểm tra đã quá hạn.
-- 1 tài khoản mới được phát hiện, chưa có danh mục đường đầy đủ.
+- 6 accounts with complete route catalogs and all routes verified passing.
+- 1 account with a passing PAM route but a direct access route confirmed lacking MFA.
+- 1 emergency account with a non-MFA route and an active exception.
+- 1 account with only expired test evidence.
+- 1 newly discovered account lacking a complete route catalog yet.
 
-Hai tài khoản cuối chưa có gap đã xác nhận nên được phân loại unknown. Tài khoản khẩn cấp vẫn là gap theo định nghĩa kỹ thuật, dù việc tồn tại của nó được chấp thuận tạm thời.
+The last two have no confirmed gap yet and are classified `UNKNOWN`. The emergency account remains a `GAP` under the technical definition, even though its existence is temporarily approved.
 
-### Bước 3: Tính kết quả và giải thích
+### Step 3: Compute results and explain
 
 ```text
 N = 10
@@ -449,39 +449,39 @@ Known gap rate        = 20%
 Unknown rate          = 20%
 ```
 
-Nếu loại hai unknown và tài khoản khẩn cấp ra khỏi mẫu số, kết quả sẽ thành 6/7, khoảng 85,71%. Con số đó không còn là chỉ số đã định nghĩa cho toàn bộ 10 tài khoản và che khuất ba đối tượng cần được quản lý.
+If the two unknowns and the emergency account were dropped from the denominator, the result becomes 6/7, roughly 85.71%. That number is no longer the metric defined for all 10 accounts and hides three entities requiring management.
 
-### Bước 4: Giao hành động theo nguyên nhân
+### Step 4: Assign actions by root cause
 
-Với đường direct access, xác định cách buộc kiểm soát tương đương hoặc chặn đường theo quy trình thay đổi, rồi xác minh lại. Với tài khoản khẩn cấp, kiểm tra thời hạn ngoại lệ và bằng chứng kiểm soát bù. Với bằng chứng quá hạn, thu thập hoặc kiểm tra lại đúng đường. Với tài khoản mới, hoàn thành kiểm kê quyền và đường truy cập trước khi kết luận bao phủ.
+For the direct access route, determine how to enforce equivalent controls or block the route via change management, then re-verify. For the emergency account, check exception expiration and compensating-control evidence. For expired evidence, re-collect or re-test the right routes. For the newly discovered account, complete privilege and route inventory before concluding coverage.
 
-Không đóng việc chỉ bằng ảnh chụp đã gán chính sách. Điều kiện chuyển sang `COVERED` là đáp ứng toàn bộ quy tắc về danh mục đường và bằng chứng trong hợp đồng đo.
+Do not close items solely with a policy-assignment screenshot. Transitioning to `COVERED` requires satisfying all route-catalog and evidence rules in the measurement contract.
 
-### Bước 5: Mô phỏng thay đổi và đọc xu hướng
+### Step 5: Simulate changes and read trends
 
-Giả sử tài khoản có direct access được khắc phục, các đường đều đã xác minh đạt, và tài khoản có bằng chứng quá hạn được kiểm tra lại thành công. Khi các điều kiện khác giữ nguyên:
+Suppose the direct-access account is remediated with all routes verified passing, and the expired-evidence account is successfully re-tested. Holding other conditions constant:
 
 ```text
 C = 8, G = 1, U = 1, N = 10
 Verified MFA coverage = 80%
 ```
 
-Nếu sau đó phát hiện thêm một tài khoản đặc quyền chưa đủ dữ liệu, mẫu số thành 11 và tỷ lệ là 8/11, khoảng 72,73%. Báo cáo cần giải thích đây là mở rộng kiểm kê, không diễn giải rằng hai biện pháp vừa khắc phục đã mất tác dụng.
+If another privileged account with insufficient data is subsequently discovered, the denominator becomes 11 and the rate is 8/11, roughly 72.73%. The report must explain this as inventory expansion, rather than interpreting that the two remediations stopped working.
 
-Sản phẩm của bài thực hành gồm hợp đồng đo, bảng phân loại 10 tài khoản ban đầu, danh mục đường, tham chiếu bằng chứng giả lập và danh sách hành động có owner. Các kết quả phần trăm phải có thể tính lại từ những dữ liệu đó.
+Deliverables of the exercise include the measurement contract, initial classification table of 10 accounts, route catalog, simulated evidence references, and an action list with owners. Percentages must be reproducible from that data.
 
-## 15. Tự kiểm tra cách hiểu
+## 15. Self-check questions
 
-**Tất cả quản trị viên đã đăng ký MFA. Vì sao coverage thực thi vẫn có thể thấp?** Vì đăng ký chỉ chứng minh khả năng sử dụng phương thức. Chính sách có thể chưa áp dụng đúng phạm vi, còn đường trực tiếp hoặc thiếu bằng chứng cho một số đường.
+**All administrators have enrolled in MFA. Why can enforcement coverage still be low?** Because enrollment only proves capability to use a method. Policies may not yet cover the right scope, direct routes may remain, or evidence may be missing for some routes.
 
-**Một tài khoản có ba đường đạt và một đường không đạt được phân loại thế nào?** `GAP`. Đếm ba đường đạt không loại bỏ khả năng dùng đường còn lại để nhận quyền mà không đáp ứng MFA.
+**How is an account with three passing routes and one failing route classified?** `GAP`. Counting three passing routes does not remove the ability to obtain privileges via the remaining route without meeting MFA.
 
-**Tài khoản không đăng nhập trong kỳ có được tính đạt không?** Không thể kết luận từ việc không đăng nhập. Tài khoản vẫn có thể thuộc mẫu số; cần đánh giá cấu hình, đường truy cập và bằng chứng còn hiệu lực theo định nghĩa.
+**Does an account with no logins during the period count as covered?** No conclusion can be drawn from zero logins. The account may still belong to the denominator; evaluate configuration, access routes, and fresh evidence per definition.
 
-**PAM không hỏi MFA mới nhưng nhận phiên từ IdP có MFA thì có được tính đạt không?** Có thể, nếu chuỗi bằng chứng xác minh mức bảo đảm, danh tính, ứng dụng, tuổi xác thực và ràng buộc phiên đều đáp ứng chính sách, đồng thời không có đường bỏ qua thuộc phạm vi. Không thể kết luận chỉ từ việc có hoặc không có màn hình thử thách.
+**If PAM does not prompt for MFA again but accepts an IdP session with MFA, can it count as covered?** Potentially yes, if the evidence chain verifies assurance level, identity, application, auth age, and session binding all satisfy policy, and no in-scope bypass routes exist. You cannot conclude solely from the presence or absence of a challenge screen.
 
-**Ngoại lệ break-glass được phê duyệt có tăng tử số không?** Không tăng tử số MFA kỹ thuật nếu đường đó chưa đáp ứng MFA. Nó được báo cáo như gap có ngoại lệ còn hiệu lực và cần được quản lý theo cơ chế riêng.
+**Does an approved break-glass exception increase the numerator?** It does not increase the technical MFA numerator if that route does not satisfy MFA. It is reported as a gap with an active exception and must be governed through separate mechanisms.
 
-**Tỷ lệ theo phiên cao hơn tỷ lệ theo tài khoản có phải lỗi tính toán không?** Không nhất thiết. Hai tỷ lệ có đơn vị và phân bố hoạt động khác nhau. Cần kiểm tra định nghĩa và dữ liệu gốc trước khi so sánh.
+**Is a session-based rate higher than an account-based rate a calculation bug?** Not necessarily. The two rates have different units and activity distributions. Inspect definitions and underlying data before comparing.
 
-MFA coverage có giá trị khi người đọc đi được từ một tỷ lệ tới tập tài khoản, từ tài khoản tới các đường truy cập, và từ mỗi kết luận tới bằng chứng còn hiệu lực. Khi những liên kết đó rõ ràng, chỉ số trở thành cơ sở để xử lý khoảng trống bảo vệ truy cập đặc quyền thay vì chỉ là một con số về triển khai MFA.
+MFA coverage is valuable when readers can trace from a percentage to the account set, from accounts to access routes, and from each conclusion to fresh evidence. When those links are clear, the metric becomes a basis for closing privileged access protection gaps rather than just a number about MFA rollout.

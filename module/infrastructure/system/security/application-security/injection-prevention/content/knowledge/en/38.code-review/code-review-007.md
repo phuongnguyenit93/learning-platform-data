@@ -1,84 +1,84 @@
-# Find reflection input — tìm luồng dữ liệu đầu vào bị phản chiếu khi code review
+# Find reflection input — tracing reflected input flows in code review
 
-> **Chương:** Code review  
-> **Chủ đề:** Find reflection input  
-> **Mô-đun:** Application Security — Injection Prevention  
-> **Trọng tâm:** Truy vết dữ liệu chưa tin cậy từ request hoặc dữ liệu bên ngoài tới response, DOM và các interpreter; xác định **đầu vào được phản chiếu ở ngữ cảnh nào**, có bị diễn giải thành cú pháp hay không và kiểm soát nào thực sự có hiệu lực.
+> **Chapter:** Code review  
+> **Topic:** Find reflection input  
+> **Module:** Application Security — Injection Prevention  
+> **Focus:** Tracing untrusted data from requests or external data to responses, the DOM, and interpreters; determining **the context in which input is reflected**, whether it is interpreted as syntax, and which controls actually take effect.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích **reflected input** là gì và phân biệt **reflected XSS**, **DOM-based reflection**, **stored/second-order injection** và **runtime reflection** của ngôn ngữ.
-2. Tìm các **sources** mà attacker có thể kiểm soát: query, route parameters, body, headers, cookies, fragment, postMessage, webhook và dữ liệu lấy từ DB/API.
-3. Tìm các **sinks** khiến input thành HTML/JavaScript/CSS/URL/HTTP header, SQL/NoSQL, shell, template, LDAP/XPath, CSV/log hoặc tool instruction.
-4. Vẽ đường **source → transformations → sink**, kể cả middleware, helper, serializer, template, ORM, SPA state và async job.
-5. Phân biệt **data được phản chiếu nhưng an toàn** với **input được diễn giải thành code/markup** bằng output context và safe APIs.
-6. Tìm pattern qua code search, call graph, data-flow/taint analysis và kiểm tra false positives.
-7. Review theo framework: Express/React, Vue/Angular, Python/Jinja/Django, Java/Spring, ASP.NET Razor, Go và các DOM APIs.
-8. Thiết kế regression tests kết hợp **response assertion**, DOM inspection, taint/provenance instrumentation, permissions và sink behavior.
-9. Viết phát hiện có bằng chứng, sửa đúng ranh giới và tránh “fix” bằng một regex hoặc encoding sai context.
-10. Xác định trường hợp **không đủ bằng chứng** và đưa ra giả thuyết/next checks thay vì kết luận có XSS hoặc injection.
+1. Explain what **reflected input** is and distinguish **reflected XSS**, **DOM-based reflection**, **stored/second-order injection**, and **runtime reflection** in a language.
+2. Locate **sources** controllable by attackers: query, route parameters, body, headers, cookies, fragments, postMessage, webhooks, and data fetched from DBs/APIs.
+3. Locate **sinks** that turn input into HTML/JavaScript/CSS/URL/HTTP headers, SQL/NoSQL, shell, templates, LDAP/XPath, CSV/logs, or tool instructions.
+4. Trace **source → transformations → sink** across middleware, helpers, serializers, templates, ORMs, SPA state, and async jobs.
+5. Distinguish **safely reflected data** from **input interpreted as code/markup** using output contexts and safe APIs.
+6. Find patterns via code search, call graphs, data-flow/taint analysis, and false-positive verification.
+7. Review by framework: Express/React, Vue/Angular, Python/Jinja/Django, Java/Spring, ASP.NET Razor, Go, and DOM APIs.
+8. Design regression tests combining **response assertions**, DOM inspection, taint/provenance instrumentation, permissions, and sink behavior.
+9. Write evidence-backed findings, fix at the proper boundary, and avoid “fixing” with a regex or wrong-context encoding.
+10. Identify cases with **insufficient evidence** and document hypotheses/next checks instead of assuming XSS or injection.
 
-## 1. “Reflection input” nghĩa là gì?
+## 1. What does “Reflection input” mean?
 
-Trong ngữ cảnh review ứng dụng web, **reflected input** là dữ liệu từ một nguồn đầu vào được đưa trở lại đầu ra theo cùng request hoặc một luồng phản hồi gần nó, thường là HTTP response hay DOM.
+In web application review, **reflected input** is data from an input source that is echoed back into an output within the same request or an immediate response flow, typically an HTTP response or the DOM.
 
-Ví dụ một API tra cứu nhận `q`:
+Example of a lookup API taking `q`:
 
 ```text
 GET /search?q=apple
       ↓
-Server đọc query.q
+Server reads query.q
       ↓
-Trang kết quả hiển thị: “Kết quả cho apple”
+Results page displays: “Results for apple”
 ```
 
-Điều này **tự nó không phải lỗ hổng**. Vấn đề nằm ở cách `q` được chèn vào kết quả: text an toàn, hay markup/script/URL/command source không kiểm soát?
+This **by itself is not a vulnerability**. The issue lies in how `q` is inserted into the result: safe text, or uncontrolled markup/script/URL/command source?
 
-Một đoạn server dễ gây lỗi:
+An error-prone server snippet:
 
 ```javascript
 app.get("/search", (req, res) => {
   const q = String(req.query.q ?? "");
-  res.type("html").send("<h1>Kết quả cho " + q + "</h1>");
+  res.type("html").send("<h1>Results for " + q + "</h1>");
 });
 ```
 
-Vì `q` được nối trực tiếp vào **HTML source**, browser có thể diễn giải một phần input như markup thay vì text. Với cùng giá trị nhưng render bằng template autoescape đúng, có thể an toàn.
+Because `q` is concatenated directly into **HTML source**, the browser can interpret part of the input as markup rather than text. With the exact same value rendered via a properly autoescaped template, it can be safe.
 
-**Mục đích của bài “Find reflection input” là tìm và phân loại đường đi từ đầu vào đến nơi bị diễn giải**, không chỉ tìm chuỗi giống payload tấn công.
+**The goal of “Find reflection input” is to locate and classify paths from input to where it is interpreted**, not merely to search for attack-like strings.
 
-## 2. Phân biệt bốn thuật ngữ dễ bị nhầm
+## 2. Distinguishing four easily confused terms
 
-| Thuật ngữ | Mô tả | Ví dụ |
+| Term | Description | Example |
 | --- | --- | --- |
-| **Input reflection** | Giá trị từ nguồn ngoài xuất hiện lại ở output | Query `q` trong kết quả tìm kiếm |
-| **Reflected XSS** | Input từ request được phản chiếu thành HTML/JS có thể bị browser thực thi | Server concat `q` vào HTML |
-| **DOM-based XSS** | Client JS lấy untrusted URL/state/message rồi đưa vào DOM sink nguy hiểm | `location.hash → innerHTML` |
-| **Stored/second-order injection** | Dữ liệu được lưu/truyền trung gian rồi bị diễn giải về sau | Comment lưu DB rồi đưa vào HTML; filter lưu rồi ghép SQL |
-| **Runtime reflection** | API như `Class.forName`, `getattr` hoặc method lookup động | Tên class/method bị client chọn |
+| **Input reflection** | Value from an external source reappears in output | Query `q` in search results |
+| **Reflected XSS** | Request input reflected as HTML/JS executable by a browser | Server concatenates `q` into HTML |
+| **DOM-based XSS** | Client JS takes untrusted URL/state/messages and feeds a dangerous DOM sink | `location.hash → innerHTML` |
+| **Stored/second-order injection** | Data stored/passed through intermediaries and later interpreted | Comment saved to DB then put in HTML; saved filter concatenated into SQL |
+| **Runtime reflection** | APIs like `Class.forName`, `getattr`, or dynamic method lookup | Class/method name chosen by client |
 
-**Runtime reflection** không đồng nghĩa **reflected XSS**. Tuy nhiên, nếu input không tin cậy điều khiển tên class/method cần gọi, runtime reflection có thể là một **dynamic-dispatch/injection-like sink** cần review riêng.
+**Runtime reflection** is not synonymous with **reflected XSS**. However, if untrusted input controls the class/method name to invoke, runtime reflection can be a **dynamic-dispatch/injection-like sink** needing separate review.
 
-## 3. Tại sao “tìm nguồn phản chiếu” quan trọng với injection prevention?
+## 3. Why is “finding reflected sources” important to injection prevention?
 
-Nhiều lỗi injection không bắt đầu tại hàm thực thi mà bắt đầu tại **lỗi nhận diện dữ liệu chưa tin cậy**.
+Many injection bugs do not start at the execution function; they start with **failing to identify untrusted data**.
 
-Những giả định nguy hiểm:
+Dangerous assumptions:
 
-- “Giá trị này được API đọc từ query rồi trả về nên chỉ là text.”
-- “Dữ liệu đã qua JSON serialization nên có thể đưa thẳng vào HTML.”
-- “Field lưu trong database nên đã sạch.”
-- “Một middleware từng escape nên mọi component sau đều an toàn.”
-- “Đây là trang admin nên không cần encode.”
-- “Input được hiển thị trong log, không phải website.”
-- “Value đã validate length nên không thể thành JavaScript/SQL.”
-- “Code dùng framework tự động escape nên mọi raw escape hatch cũng an toàn.”
+- “This value was read from the query by the API and returned, so it is just text.”
+- “The data passed through JSON serialization, so it can go straight into HTML.”
+- “The field is stored in the database, so it is already clean.”
+- “A middleware escaped it once, so every subsequent component is safe.”
+- “This is an admin page, so encoding is unnecessary.”
+- “The input is displayed in logs, not on the website.”
+- “The value passed length validation, so it cannot become JavaScript/SQL.”
+- “The code uses an autoescaping framework, so raw escape hatches are safe too.”
 
-Code review phải xác định **đúng thứ tự biến đổi, interpreter cuối và nguồn có quyền hay không**. Sự phản chiếu dữ liệu trở thành lỗ hổng khi data được trao quyền trở thành cú pháp không mong muốn.
+Code review must establish **the exact transformation order, the final interpreter, and whether the source is authorized**. Data reflection becomes a vulnerability when data is granted authority to become unintended syntax.
 
-## 4. Mô hình source → transform → sink
+## 4. The source → transform → sink model
 
 ```mermaid
 flowchart LR
@@ -95,73 +95,73 @@ flowchart LR
     L[Context-specific encoding / safe APIs] --> E
 ```
 
-**Source** là giá trị có thể bị attacker kiểm soát hoặc ảnh hưởng.
+**Source** is any value an attacker can control or influence.
 
-**Transformation** là parse, decode, validation, conversion, sanitization, business logic hoặc kết hợp giá trị.
+**Transformation** is parsing, decoding, validation, conversion, sanitization, business logic, or combining values.
 
-**Sink** là API/ngữ cảnh có thể diễn giải giá trị như một ngôn ngữ khác, hoặc nơi xuất giá trị ra ngoài phạm vi tin cậy.
+**Sink** is an API/context capable of interpreting a value as another language, or emitting it beyond a trust boundary.
 
-**Kiểm soát** có thể nằm ở đầu vào, tại sink hoặc cả hai. Kiểm tra an toàn phải dựa trên **control đang bảo vệ đúng sink**, không chỉ thấy có hàm `sanitize` hay `escape` đâu đó.
+**Controls** can sit at input, at the sink, or both. Safety assessments must verify **controls protecting the exact sink**, not merely the presence of a function named `sanitize` or `escape` somewhere.
 
-## 5. Source inventory ở HTTP server
+## 5. Source inventory on an HTTP server
 
-Một checklist đầu vào thường gặp:
+A common input checklist:
 
-| Nguồn | Ví dụ framework | Rủi ro khi phản chiếu |
+| Source | Framework example | Risk when reflected |
 | --- | --- | --- |
 | Query params | `req.query.q` | Search/results/debug pages |
 | Route/path params | `req.params.slug` | Titles, breadcrumbs, redirects |
 | JSON body | `req.body.message` | Validation errors, previews |
 | Form fields | `request.form["name"]` | Form re-render after error |
 | Cookies | `req.cookies.theme` | HTML class/URL/client state |
-| HTTP headers | `User-Agent`, `Referer` | Error pages, logs, audit dashboard |
+| HTTP headers | `User-Agent`, `Referer` | Error pages, logs, audit dashboards |
 | Client-provided IDs | `X-Request-ID` | Header reflection, DOM IDs, trace joins |
-| Uploaded filename | `originalname` | Download name, notifications, HTML |
-| Webhook content | JSON/XML fields | Email, support/admin previews |
+| Uploaded filename | `originalname` | Download names, notifications, HTML |
+| Webhook content | JSON/XML fields | Emails, support/admin previews |
 | GraphQL variables | `variables.search` | Errors, custom resolvers |
 | Multipart metadata | `filename`, field names | Storage keys, log messages |
 | URL fragment | `location.hash` | Client-only DOM-based reflection |
 | Window messages | `message.data` | Cross-origin DOM and tool actions |
 
-**Không coi một header là trusted chỉ vì browser gửi nó.** Một client có thể tạo request trực tiếp; proxy headers cần cấu hình trusted proxy chain và nguồn gốc rõ.
+**Never treat a header as trusted just because browsers send it.** Clients can craft requests directly; proxy headers require trusted proxy-chain configuration and clear provenance.
 
-## 6. Source inventory ở client-side JavaScript
+## 6. Source inventory in client-side JavaScript
 
-Ngoài dữ liệu server trả về, frontend có các nguồn:
+Beyond server-returned data, frontends have sources such as:
 
 ```javascript
 const query = new URLSearchParams(location.search).get("q");
 const fragment = location.hash;
 const referrer = document.referrer;
-const incomingMessage = event.data; // Trong message event handler.
+const incomingMessage = event.data; // Inside message event handler.
 const responseBody = await fetch("/api/search").then(r => r.json());
 ```
 
-Nguồn không tin cậy có thể đến từ:
+Untrusted sources can arrive from:
 
-- URL/query/hash, kể cả deep links.
-- Local/session storage nếu từng được ghi bởi dữ liệu ngoài hoặc script khác.
-- Cross-window `postMessage` (phải kiểm tra `event.origin` và protocol/schema).
-- API response chứa dữ liệu do tenant khác nhập.
+- URLs/queries/hashes, including deep links.
+- Local/session storage if previously written by external data or other scripts.
+- Cross-window `postMessage` (must check `event.origin` and protocol/schema).
+- API responses containing data entered by another tenant.
 - WebSocket/SSE messages.
-- Browser extension/content scripts ở một số môi trường.
-- External widgets hoặc analytics integrations.
-- DOM attributes như `data-*` sau khi browser decode entity references.
+- Browser extensions/content scripts in certain environments.
+- External widgets or analytics integrations.
+- DOM attributes such as `data-*` after the browser decodes entity references.
 
-**Source không nhất thiết cùng request hiện tại.** Ví dụ comment từ DB là **stored source** dù frontend thấy nó là JSON từ “API nội bộ”.
+**The source need not belong to the current request.** For instance, a DB comment is a **stored source** even though the frontend receives it as JSON from an “internal API”.
 
-## 7. Những dấu hiệu phản chiếu thường nằm trong error handling
+## 7. Reflection indicators frequently sit inside error handling
 
-Một validation error có thể vô tình echo dữ liệu:
+A validation error can accidentally echo data:
 
 ```javascript
-// KHÔNG AN TOÀN nếu client nhận nội dung raw dưới dạng HTML.
+// UNSAFE if the client renders raw content as HTML.
 res.status(400).type("html").send(
-  "<p>Giá trị không hợp lệ: " + req.query.sort + "</p>"
+  "<p>Invalid value: " + req.query.sort + "</p>"
 );
 ```
 
-Ngay cả khi trả JSON:
+Even when returning JSON:
 
 ```javascript
 res.status(400).json({
@@ -170,9 +170,9 @@ res.status(400).json({
 });
 ```
 
-JSON serialization **không tự là XSS**, nhưng `rejectedValue` vẫn chưa tin cậy. Nếu client dùng `innerHTML` để hiển thị nó, có thể tạo DOM XSS.
+JSON serialization **is not XSS by itself**, yet `rejectedValue` remains untrusted. If the client displays it via `innerHTML`, DOM XSS can result.
 
-Thiết kế thường tốt hơn:
+A better design:
 
 ```javascript
 res.status(400).json({
@@ -182,98 +182,98 @@ res.status(400).json({
 });
 ```
 
-Không echo raw input khi không cần, tránh leak PII và làm giảm các đường dữ liệu phải encode về sau.
+Avoid echoing raw input unnecessarily, preventing PII leaks and reducing downstream data paths requiring encoding.
 
-## 8. Phản chiếu qua redirect, headers và file download
+## 8. Reflection through redirects, headers, and file downloads
 
-Không chỉ HTML body mới có sink.
+Sinks exist outside HTML bodies too.
 
-| Đích phản chiếu | Input có thể tới | Rủi ro |
+| Reflection target | Input reaching it | Risk |
 | --- | --- | --- |
 | `Location` | `next`, `returnUrl` | Open redirect, URL scheme/protocol confusion |
-| `Content-Disposition` | Tên file tải | Invalid header/CRLF, filename grammar |
-| Custom response headers | Client-provided diagnostics | Header injection nếu framework/API không kiểm soát |
+| `Content-Disposition` | Download filename | Invalid header/CRLF, filename grammar |
+| Custom response headers | Client-provided diagnostics | Header injection if unguarded by framework/API |
 | `Set-Cookie` | Theme/session metadata | Cookie value policy, scope, trust |
-| Cache headers/keys | Path/query | Cache poisoning và phân tách tài nguyên |
+| Cache headers/keys | Path/query | Cache poisoning and resource separation |
 | Report/export name | Search/filter term | CSV/sheet/file naming risk |
 | HTML link attributes | Redirect URL, `href` | Unsafe scheme, phishing, XSS |
 
-**HTML escaping không bảo vệ `Location` hoặc server-side HTTP client.** URL phải được parse/canonicalize rồi áp scheme/host/path policy tương ứng. Header phải được ghi bằng framework API với field-specific validation.
+**HTML escaping does not protect `Location` or server-side HTTP clients.** URLs must be parsed/canonicalized and checked against scheme/host/path policies. Headers must be written via framework APIs with field-specific validation.
 
-## 9. Chuỗi phản chiếu trực tiếp không tự là XSS
+## 9. Direct string reflection is not automatically XSS
 
-Một API JSON:
+A JSON API:
 
 ```javascript
 res.json({ query: req.query.q ?? "" });
 ```
 
-Nếu trả `Content-Type: application/json` đúng và client chỉ dùng JSON làm data, không có HTML interpretation ở response này. Tuy nhiên:
+If served with proper `Content-Type: application/json` and consumed solely as JSON data, there is no HTML interpretation in this response. However:
 
-- Một browser/frontend khác có thể dùng giá trị đó tại `innerHTML`.
-- Một API gateway có thể ghi body vào error page.
-- JSON được nhúng vào HTML/JS initial state sai cách.
-- Content sniffing hoặc cách serve JSON sai `Content-Type` tạo rủi ro theo môi trường.
-- Viewer/log/export có thể đưa string qua interpreter khác.
+- Another browser/frontend view might pass that value to `innerHTML`.
+- An API gateway might embed the body into an error page.
+- JSON might be embedded improperly into HTML/JS initial state.
+- Content sniffing or serving JSON with the wrong `Content-Type` creates environment-specific risk.
+- Log/export viewers might send the string through another interpreter.
 
-**Reviewer cần phân biệt “giá trị được echo” và “giá trị được thực thi”.** Report một finding chỉ nên khẳng định sink có thể diễn giải input và những điều kiện cụ thể tạo ra lỗi.
+**Reviewers must separate “value is echoed” from “value is executed”.** A finding report should claim only that the sink can interpret input and document the exact conditions causing the flaw.
 
-## 10. Ngữ cảnh HTML text và thuộc tính
+## 10. HTML text and attribute contexts
 
-Ví dụ an toàn với framework autoescape:
+Safe example with framework autoescaping:
 
 ```html
 <p>Search: {{ query }}</p>
 ```
 
-Trong template engine có autoescape HTML đang bật, `query` được encode cho HTML text. Nhưng cùng placeholder trong một số contexts khác có thể cần xử lý bổ sung.
+In a template engine with HTML autoescaping enabled, `query` is encoded for HTML text. Yet the same placeholder in other contexts can require additional handling.
 
-**Text context** thường được bảo vệ bằng HTML text escaping.
+**Text context** is generally protected by HTML text escaping.
 
-**Quoted attribute context** cần attribute-value encoding và tên attribute được ứng dụng kiểm soát:
+**Quoted attribute context** needs attribute-value encoding and application-controlled attribute names:
 
 ```html
 <input value="{{ query }}">
 ```
 
-Các ngữ cảnh không thể bảo vệ chỉ bằng generic HTML encoding:
+Contexts that generic HTML encoding alone cannot protect:
 
-- Event handler attributes như `onclick`.
-- URL attributes `href`/`src`/`formaction` (cần URL policy).
-- CSS `style` attribute (cần property/value policy).
-- `srcdoc` (một inner HTML document).
-- Raw script hoặc style blocks.
-- Dynamic tag name/attribute name.
-- Raw HTML fragments cố ý không encode.
+- Event handler attributes like `onclick`.
+- URL attributes `href`/`src`/`formaction` (require URL policies).
+- CSS `style` attributes (require property/value policies).
+- `srcdoc` (an inner HTML document).
+- Raw script or style blocks.
+- Dynamic tag names/attribute names.
+- Raw HTML fragments intentionally left unencoded.
 
-**Đúng encoder phải gắn với đúng nơi parser sẽ diễn giải**, không chỉ với ngôn ngữ lập trình đang dùng.
+**The right encoder must match the exact parser that interprets it**, not just the programming language in use.
 
-## 11. Bảng sink để review input reflection
+## 11. Sink table for reviewing input reflection
 
-| Sink / context | API hoặc mẫu thường gặp | Điều cần xác minh |
+| Sink / context | Common API or pattern | What to verify |
 | --- | --- | --- |
 | HTML text | Template interpolation, `textContent` | Autoescaping/text node |
-| HTML raw markup | `innerHTML`, `Html.Raw`, `|safe` | Trusted source hoặc sanitizer |
-| HTML attribute | `setAttribute`, template attributes | Attribute names cố định, attribute/URL semantics |
-| JavaScript source | Inline `<script>`, `eval` | Không ghép user string thành code |
+| HTML raw markup | `innerHTML`, `Html.Raw`, `|safe` | Trusted source or sanitizer |
+| HTML attribute | `setAttribute`, template attributes | Fixed attribute names, attribute/URL semantics |
+| JavaScript source | Inline `<script>`, `eval` | Never concatenate user strings into code |
 | CSS source | `style` string, stylesheet builder | Property enum/value grammar |
 | URL | `href`, redirects, fetch destinations | Scheme/host/port/path/redirect policy |
-| HTTP header | `Location`, `Content-Disposition` | Header syntax và CRLF |
-| SQL | Raw string query, dynamic identifiers | Bound values, allowlisted structure |
-| NoSQL | Query object, operator keys | Typed schema, operator allowlist |
-| OS process | Shell command, dynamic argv | Fixed executable, argv, option allowlist |
+| HTTP header | `Location`, `Content-Disposition` | Header syntax and CRLF |
+| SQL | Raw string queries, dynamic identifiers | Bound values, allowlisted structure |
+| NoSQL | Query objects, operator keys | Typed schema, operator allowlist |
+| OS process | Shell commands, dynamic argv | Fixed executable, argv, option allowlist |
 | LDAP/XPath | Filter/expression concat | Contextual encoding/binding |
 | Template | `render_string`/compile-source | Trusted template source |
 | CSV/XLSX | Cell values | CSV encoding + spreadsheet formula policy |
-| Log viewer | Text log/HTML dashboard | Structured log, safe DOM rendering |
-| AI tool | Prompt/retrieval/tool invocation | Data/instruction separation + backend AuthZ |
-| Runtime reflection | `getattr`/`Class.forName` | Constant dispatch map và permissions |
+| Log viewer | Text logs/HTML dashboards | Structured logs, safe DOM rendering |
+| AI tools | Prompt/retrieval/tool invocation | Data/instruction separation + backend AuthZ |
+| Runtime reflection | `getattr`/`Class.forName` | Constant dispatch map and permissions |
 
-Một sink có thể tồn tại **sau nhiều tầng lưu trữ**. Tìm source reflection không chỉ dừng tại dòng `res.send`.
+A sink can appear **several storage layers later**. Searching for reflected input does not stop at `res.send`.
 
-## 12. Xây source-to-sink trace có bằng chứng
+## 12. Building an evidence-backed source-to-sink trace
 
-Một reviewer cần ghi lại:
+A reviewer needs to document:
 
 ```text
 Source:
@@ -298,27 +298,27 @@ Conclusion:
   Reflected data exists; XSS only if escaping is absent/bypassed.
 ```
 
-Phải chỉ ra **đường thực thi có thể tới sink**. Một dòng dangerous API đứng cạnh source chưa chắc có quan hệ.
+You must demonstrate an **executable path reaching the sink**. A dangerous API sitting next to a source does not prove they are connected.
 
-### Bản ghi review ngắn
+### Concise review record
 
-| Thông tin | Điều ghi |
+| Item | What to record |
 | --- | --- |
 | Entry point | Route, HTTP method, field |
 | Data owner | User/tenant/external integration |
 | Parse/normalization | String/JSON/URL decode, Unicode |
-| Propagation | Functions, state, queue, DB |
-| Sink | API, parser context và line |
+| Propagation | Functions, state, queues, DB |
+| Sink | API, parser context, and line |
 | Guardrails | Validation, serializer, sanitizer, AuthZ |
 | Reachability | Preconditions, role, feature flag |
-| Expected behavior | Dữ liệu hiển thị/được sử dụng như thế nào |
-| Actual behavior | DOM/query/response thực |
-| Impact/evidence | Có thao tác trái quyền hay chỉ phản chiếu vô hại |
-| Regression | Test để ngăn lỗi tái diễn |
+| Expected behavior | How data should display/be used |
+| Actual behavior | Actual DOM/query/response |
+| Impact/evidence | Unauthorized action or harmless reflection |
+| Regression | Test preventing recurrence |
 
-## 13. Taint: dấu “chưa tin cậy” không biến mất khi gán biến
+## 13. Taint: the “untrusted” label does not vanish on variable assignment
 
-Một ví dụ:
+Example:
 
 ```javascript
 const raw = req.query.name;
@@ -327,39 +327,39 @@ const context = { title: displayName };
 res.render("profile", context);
 ```
 
-`String` và `trim` không làm `displayName` trở thành trusted markup. Taint có thể lan qua:
+`String` and `trim` do not make `displayName` trusted markup. Taint can propagate across:
 
-- Assignment, destructuring, object spread.
-- String concatenation và template interpolation.
+- Assignments, destructuring, object spreads.
+- String concatenation and template interpolation.
 - JSON encode/decode.
-- Mapping/filtering arrays.
+- Array mapping/filtering.
 - Function return values.
-- Promise/async callback.
-- State management/store.
-- Database/cache/queue readback.
-- Third-party SDK wrapper.
+- Promises/async callbacks.
+- State management/stores.
+- Database/cache/queue readbacks.
+- Third-party SDK wrappers.
 
-Một số phép biến đổi có thể **giảm nguy cơ tại một context**, ví dụ HTML encoder cho HTML text. Nhưng tính an toàn đó **không áp sang SQL/URL/JS/shell** và có thể mất sau decode/reparse.
+Some transforms **reduce risk for one specific context**, e.g., an HTML encoder for HTML text. Yet that safety **does not transfer to SQL/URL/JS/shell** and can be undone by subsequent decoding/re-parsing.
 
-## 14. Phân loại transformation: data conversion, validation, encoding, sanitization
+## 14. Classifying transformations: conversion, validation, encoding, sanitization
 
-| Loại | Ví dụ | Có loại bỏ taint tổng quát không? |
+| Type | Examples | Clears taint universally? |
 | --- | --- | --- |
-| Cast/coerce | `String(v)`, `Number(v)` | Không; type có thể giảm một số rủi ro cụ thể |
-| Trim/lowercase | `trim()`, `toLowerCase()` | Không |
-| Decode | `decodeURIComponent`, HTML entity decoder | Không; có thể tạo cú pháp mới |
-| Normalization | NFC, casefold | Không; phải kiểm consistency |
-| Input validation | Allowlist token grammar | Hữu ích trong phạm vi grammar, không cho mọi sink |
-| Contextual encoding | HTML text/attribute encoder | Bảo vệ đúng output context |
-| Parameter binding | SQL prepared query | Bảo vệ query values không thành SQL syntax |
-| Sanitization | Allowlist rich HTML sanitizer | Cho phép subset markup theo policy |
-| Authorization | Verified principal/resource access | Quyết định ai được làm gì, không biến text thành code |
-| Logging | Structured JSON | Bảo vệ framing JSON, không bảo vệ HTML viewer |
-| Storage | `INSERT`/`SELECT` | Không tự đổi trust của giá trị |
+| Cast/coerce | `String(v)`, `Number(v)` | No; types can narrow specific risks |
+| Trim/lowercase | `trim()`, `toLowerCase()` | No |
+| Decode | `decodeURIComponent`, HTML entity decoder | No; can introduce new syntax |
+| Normalization | NFC, casefold | No; verify consistency |
+| Input validation | Allowlist token grammar | Useful within grammar scope, not for all sinks |
+| Contextual encoding | HTML text/attribute encoder | Protects the matching output context |
+| Parameter binding | SQL prepared query | Keeps query values from becoming SQL syntax |
+| Sanitization | Allowlist rich HTML sanitizer | Permits a policy-defined markup subset |
+| Authorization | Verified principal/resource access | Decides who can do what, does not turn text into code |
+| Logging | Structured JSON | Protects JSON framing, not HTML viewers |
+| Storage | `INSERT`/`SELECT` | Does not change value trust |
 
-**Reviewer phải xác định hàm đang làm gì**, không suy từ tên như `sanitizeInput`, `clean`, `escape` hay `safeValue`.
+**Reviewers must verify what the function actually does**, rather than inferring from names like `sanitizeInput`, `clean`, `escape`, or `safeValue`.
 
-## 15. Reflected, stored và DOM paths trong một sơ đồ
+## 15. Reflected, stored, and DOM paths in one diagram
 
 ```mermaid
 flowchart TD
@@ -379,55 +379,55 @@ flowchart TD
     K --> I
 ```
 
-**Reflected XSS:** thông thường dữ liệu trong request được trả ngay trong response có khả năng thực thi.
+**Reflected XSS:** request data is typically returned immediately in an executable response.
 
-**Stored XSS:** dữ liệu được lưu trước khi xuất hiện ở output có khả năng thực thi.
+**Stored XSS:** data is persisted before appearing in an executable output.
 
-**DOM XSS:** code client xử lý input và đưa tới DOM sink, có thể xảy ra không cần server echo trực tiếp.
+**DOM XSS:** client code reads input and feeds a DOM sink, possibly without any direct server echo.
 
-Những loại này không loại trừ lẫn nhau. Một query được server phản chiếu vào JSON rồi frontend chèn vào `innerHTML` là một đường từ **server reflection** tới **DOM-based XSS**.
+These categories are not mutually exclusive. A query echoed by the server into JSON and then inserted by the frontend into `innerHTML` is a path from **server reflection** to **DOM-based XSS**.
 
-## 16. Express: xác định reflected HTML được nối chuỗi
+## 16. Express: identifying string-concatenated reflected HTML
 
-Một route ngắn đủ để cho thấy vấn đề:
+A short route suffices to illustrate the issue:
 
 ```javascript
 import express from "express";
 const app = express();
 
 app.get("/hello", (req, res) => {
-  const name = String(req.query.name ?? "khách");
-  res.type("html").send("<p>Xin chào " + name + "</p>");
+  const name = String(req.query.name ?? "guest");
+  res.type("html").send("<p>Hello " + name + "</p>");
 });
 ```
 
-**Source:** `req.query.name`. **Transform:** `String(...)`. **Sink:** HTML string qua `res.send`. `String` không phải HTML encoder; browser có thể diễn giải input thành markup.
+**Source:** `req.query.name`. **Transform:** `String(...)`. **Sink:** HTML string via `res.send`. `String` is not an HTML encoder; the browser can interpret input as markup.
 
-### Khi chỉ cần text
+### When only text is needed
 
-Dùng template engine có HTML autoescape, chẳng hạn EJS:
+Use a template engine with HTML autoescaping, such as EJS:
 
 ```ejs
-<p>Xin chào <%= name %></p>
+<p>Hello <%= name %></p>
 ```
 
-EJS `<%= ... %>` là escaped interpolation, còn `<%- ... %>` chèn raw/unescaped markup. Xác minh engine version, template type và cấu hình.
+EJS `<%= ... %>` performs escaped interpolation, while `<%- ... %>` inserts raw/unescaped markup. Verify engine version, template type, and configuration.
 
-Hoặc dùng JSON API:
+Or use a JSON API:
 
 ```javascript
 app.get("/api/hello", (req, res) => {
-  res.json({ name: String(req.query.name ?? "khách") });
+  res.json({ name: String(req.query.name ?? "guest") });
 });
 ```
 
-Tuy nhiên frontend nhận JSON **vẫn phải render như text**, không dùng `innerHTML`.
+However, the frontend consuming JSON **must still render it as text**, never via `innerHTML`.
 
-Không sửa bằng regex thay `<script>`. HTML có nhiều ngữ cảnh, ký tự đặc biệt và parser error-recovery; hãy **đổi cách xuất dữ liệu**.
+Do not fix by regex-replacing `<script>`. HTML has too many contexts, special characters, and parser error-recovery quirks; **change how the data is emitted**.
 
-## 17. Express: error handler có thể là reflected sink vô tình
+## 17. Express: error handlers can be accidental reflection sinks
 
-Đường nghiệp vụ có thể reject input đúng, nhưng đường lỗi lại phản chiếu nguy hiểm:
+The business path may reject invalid input properly, while the error path reflects it dangerously:
 
 ```javascript
 app.get("/reports", (req, res) => {
@@ -443,7 +443,7 @@ app.get("/reports", (req, res) => {
 });
 ```
 
-Value bị reject không đến DB nhưng vẫn được đưa vào HTML. Một API error hợp lý hơn:
+The rejected value never reaches the DB yet still enters HTML. A better API error:
 
 ```javascript
 if (!["created_at", "updated_at"].includes(rawSort)) {
@@ -455,30 +455,30 @@ if (!["created_at", "updated_at"].includes(rawSort)) {
 }
 ```
 
-Checklist bổ sung:
+Additional checklist:
 
-- `errorHandler` có in `err.message`/`stack` ra HTML?
-- Development/debug error page có public?
-- Parser error có echo raw JSON/XML fragment?
-- Reverse proxy/custom error template có chèn raw URL?
-- Client nhận lỗi JSON có dùng `innerHTML`?
-- Log viewer/incident email có render raw exception text?
+- Does `errorHandler` print `err.message`/`stack` to HTML?
+- Are development/debug error pages publicly exposed?
+- Do parser errors echo raw JSON/XML fragments?
+- Do reverse proxies/custom error templates inject raw URLs?
+- Does the client rendering JSON errors pass them into `innerHTML`?
+- Do log viewers/incident emails render raw exception text?
 
-**Đường lỗi phải được review như đường source→sink độc lập**, không chỉ xác minh happy path.
+**Error paths must be reviewed as independent source→sink flows**, rather than verifying only the happy path.
 
-## 18. React: JSX text khác `dangerouslySetInnerHTML`
+## 18. React: JSX text differs from `dangerouslySetInnerHTML`
 
-Interpolation thông thường:
+Standard interpolation:
 
 ```jsx
 function SearchHeading({ query }) {
-  return <h2>Kết quả cho {query}</h2>;
+  return <h2>Results for {query}</h2>;
 }
 ```
 
-React render string `query` như text, không parse raw HTML. Không cần HTML-encode trước JSX text interpolation; pre-encoding dễ làm UI hiển thị entity strings.
+React renders the `query` string as text, without parsing raw HTML. Do not pre-HTML-encode before JSX text interpolation; pre-encoding causes literal entity strings to appear in the UI.
 
-Ngược lại:
+Conversely:
 
 ```jsx
 function UnsafeHeading({ query }) {
@@ -486,108 +486,108 @@ function UnsafeHeading({ query }) {
 }
 ```
 
-Khi gặp `dangerouslySetInnerHTML`:
+When encountering `dangerouslySetInnerHTML`:
 
-1. Trace nguồn `__html`: constant HTML hay user data?
-2. Nếu rich HTML, sanitizer nào và allowlist gì?
-3. Có nối raw user text **sau sanitizer** không?
-4. Có URL-bearing attributes, SVG/MathML, iframe hoặc CSS không?
-5. Output có xuất hiện trong admin UI/tenant khác?
-6. Có test DOM structure và allowed markup không?
+1. Trace the source of `__html`: constant HTML or user data?
+2. If rich HTML, which sanitizer and allowlist?
+3. Is raw user text concatenated **after sanitization**?
+4. Are there URL-bearing attributes, SVG/MathML, iframes, or CSS?
+5. Does the output appear in admin UIs or other tenants?
+6. Are DOM structure and allowed markup tested?
 
-**Raw HTML API cần có trust/sanitization contract**. Có thể hợp lệ với markup do developer sở hữu; không tự kết luận dựa trên tên API.
+**Raw HTML APIs require an explicit trust/sanitization contract.** They can be valid with developer-owned markup; do not conclude based solely on the API name.
 
-## 19. Vue: moustache text khác `v-html`
+## 19. Vue: moustache text differs from `v-html`
 
 Vue text interpolation:
 
 ```vue
 <template>
-  <p>Xin chào {{ displayName }}</p>
+  <p>Hello {{ displayName }}</p>
 </template>
 ```
 
-được escape. `v-html` lại render raw HTML:
+is escaped. `v-html` renders raw HTML:
 
 ```vue
 <template>
-  <!-- CẦN REVIEW nếu displayName từ user -->
+  <!-- NEEDS REVIEW if displayName comes from user -->
   <div v-html="displayName"></div>
 </template>
 ```
 
-Reviewer cần:
+Reviewers must:
 
-- Tìm `v-html` và các wrapper tự tạo HTML.
-- Trace props từ API, query, local/session storage, store.
-- Xác minh sanitizer trước raw HTML sink, kể cả hydration.
-- Với `:href`/`:src`, kiểm URL scheme/host policy.
-- Không cho user input tự chọn template source hoặc privileged component.
-- Xem admin, email preview và các output channels khác.
+- Search for `v-html` and custom HTML-building wrappers.
+- Trace props from APIs, query params, local/session storage, stores.
+- Verify sanitization before raw HTML sinks, including during hydration.
+- For `:href`/`:src`, check URL scheme/host policies.
+- Never allow user input to choose template source or privileged components.
+- Inspect admin panels, email previews, and other output channels.
 
-**Autoescape của Vue không bao phủ `v-html`**.
+**Vue's autoescaping does not cover `v-html`.**
 
-## 20. Angular: interpolation, `innerHTML` và trust bypass
+## 20. Angular: interpolation, `innerHTML`, and trust bypasses
 
 Angular text interpolation:
 
 ```html
-<h2>Kết quả cho {{ query }}</h2>
+<h2>Results for {{ query }}</h2>
 ```
 
-được escape. Angular có sanitization behavior cho một số DOM bindings như `[innerHTML]`, nhưng phải review theo phiên bản, policy và dữ liệu thực.
+is escaped. Angular applies sanitization behavior to certain DOM bindings like `[innerHTML]`, though version, policy, and actual data still require review.
 
-Đặc biệt:
+In particular:
 
 ```typescript
-// KHÔNG NÊN với raw user HTML.
+// AVOID with raw user HTML.
 const trusted = sanitizer.bypassSecurityTrustHtml(userHtml);
 ```
 
-`bypassSecurityTrustHtml` đánh dấu giá trị là trusted, **không tự sanitize**. Hỏi:
+`bypassSecurityTrustHtml` marks the value trusted; **it does not sanitize**. Ask:
 
-- Có bypass APIs cho HTML, URL, resource URL, script, style?
-- Input lấy từ request, tenant hoặc DB?
-- Dữ liệu đã qua sanitizer nào với policy gì?
-- Có direct DOM API `innerHTML` bỏ qua template checks?
-- Binding có chứa URL điều hướng hay resource tải xuống không?
+- Are bypass APIs used for HTML, URLs, resource URLs, scripts, or styles?
+- Does input originate from requests, tenants, or the DB?
+- Which sanitizer and policy processed the data?
+- Are there direct `innerHTML` DOM calls bypassing template checks?
+- Do bindings contain navigation URLs or resource loads?
 
-**Framework protection không phải cam kết khi ứng dụng cố tình bypass**.
+**Framework protections do not hold when the application explicitly bypasses them.**
 
-## 21. DOM APIs: source và sink quyết định
+## 21. DOM APIs: source and sink decide safety
 
-Ví dụ DOM-based reflection:
+DOM-based reflection example:
 
 ```javascript
 const q = new URLSearchParams(location.search).get("q") ?? "";
 
-// KHÔNG AN TOÀN:
+// UNSAFE:
 document.querySelector("#result").innerHTML = q;
 ```
 
-Đổi sang:
+Switch to:
 
 ```javascript
 const result = document.querySelector("#result");
 result.textContent = q;
 ```
 
-Các sinks cần đặc biệt review: `innerHTML`, `outerHTML`, `insertAdjacentHTML`, `document.write`, API nhận HTML string, custom renderers, framework raw-HTML escape hatches.
+Sinks needing special review: `innerHTML`, `outerHTML`, `insertAdjacentHTML`, `document.write`, HTML-string APIs, custom renderers, framework raw-HTML escape hatches.
 
-Các APIs thường phù hợp với text: `textContent`, `createTextNode`, `createElement` với tag cố định, ordinary framework text interpolation.
+APIs generally suitable for text: `textContent`, `createTextNode`, `createElement` with fixed tags, ordinary framework text interpolation.
 
-**Không suy mọi `setAttribute` là an toàn:** `href`/`src`/`style`/`on...`/`srcdoc` có parser/semantics riêng. Tên thuộc tính phải do code sở hữu, không nhận arbitrary key từ request.
+**Do not assume every `setAttribute` is safe:** `href`/`src`/`style`/`on...`/`srcdoc` carry distinct parsers/semantics. Attribute names must be code-owned, never arbitrary keys from requests.
 
-## 22. DOM reflection từ `location.hash` và `postMessage`
+## 22. DOM reflection from `location.hash` and `postMessage`
 
-URL fragment (`#...`) thông thường không gửi lên server; chỉ grep backend `req.query` sẽ bỏ lỡ path này:
+URL fragments (`#...`) are typically not sent to the server; grepping only backend `req.query` will miss this path:
 
 ```javascript
 const fragment = location.hash.slice(1);
 document.querySelector("#preview").innerHTML = fragment;
 ```
 
-Một message event:
+A message event:
 
 ```javascript
 window.addEventListener("message", event => {
@@ -596,38 +596,38 @@ window.addEventListener("message", event => {
 });
 ```
 
-Cần **hai lớp kiểm soát**:
+Two **layers of control** are needed:
 
-1. Verify `event.origin`/source và schema/type/range của message.
-2. Render dùng safe DOM API/encoder theo sink.
+1. Verify `event.origin`/source and the message schema/type/range.
+2. Render using safe DOM APIs/encoders matching the sink.
 
-Origin được phép không chứng minh nội dung không do user cuối điều khiển. **Nguồn gửi hợp lệ không làm raw markup an toàn**.
+An allowed origin does not prove the content was not controlled by an end user. **A valid sender does not make raw markup safe.**
 
-## 23. Django templates: autoescape, `safe` và `mark_safe`
+## 23. Django templates: autoescape, `safe`, and `mark_safe`
 
-Django template HTML text thường autoescape:
+Django HTML templates autoescape by default:
 
 ```django
-<h2>Kết quả cho {{ query }}</h2>
+<h2>Results for {{ query }}</h2>
 ```
 
-Nhưng:
+However:
 
 ```django
-{# KHÔNG NÊN với dữ liệu request #}
+{# AVOID with request data #}
 <h2>{{ query|safe }}</h2>
 ```
 
-Hoặc:
+Or:
 
 ```python
 from django.utils.safestring import mark_safe
 html = mark_safe(request.GET.get("q", ""))
 ```
 
-`safe`/`mark_safe` đánh dấu raw HTML, không sanitize.
+`safe`/`mark_safe` mark raw HTML; they do not sanitize.
 
-Cách thường phù hợp:
+Usually appropriate:
 
 ```python
 from django.shortcuts import render
@@ -640,14 +640,14 @@ def search(request):
 Template:
 
 ```django
-<h2>Kết quả cho {{ query }}</h2>
+<h2>Results for {{ query }}</h2>
 ```
 
-Tại `href`/redirect/SQL query/permission checks, cần **các chính sách khác**. HTML autoescaping không thay AuthZ hoặc SQL bind values.
+For `href`/redirects/SQL queries/permission checks, **other policies** are needed. HTML autoescaping does not replace AuthZ or SQL bind values.
 
-## 24. Flask/Jinja2: template data khác template source
+## 24. Flask/Jinja2: template data differs from template source
 
-Với trusted template file:
+With a trusted template file:
 
 ```python
 from flask import Flask, request, render_template
@@ -660,13 +660,13 @@ def search():
     return render_template("search.html", query=q)
 ```
 
-Template HTML có autoescape:
+HTML template with autoescape:
 
 ```jinja2
-<h2>Kết quả cho {{ query }}</h2>
+<h2>Results for {{ query }}</h2>
 ```
 
-Rủi ro khi tạo **template source** từ raw input:
+Risk when creating **template source** from raw input:
 
 ```python
 from flask import render_template_string, request
@@ -677,23 +677,23 @@ def unsafe():
     return render_template_string("<h2>" + q + "</h2>")
 ```
 
-Tại đây `q` không chỉ là HTML output mà có thể bị interpreter Jinja xử lý như cú pháp template. Hãy review nguồn template, `|safe`, `Markup(raw)`, autoescape, các helper/function capabilities và sandbox khi user-authored templates được hỗ trợ.
+Here `q` is not merely HTML output; it can be processed by the Jinja interpreter as template syntax. Review template provenance, `|safe`, `Markup(raw)`, autoescaping, helper/function capabilities, and sandboxes when user-authored templates are supported.
 
-**Không phải mọi lần dùng `render_template_string` đều lỗi** nếu template source là constant do code tạo và input chỉ là parameters. Source-to-sink data flow mới quyết định.
+**Not every use of `render_template_string` is a bug** if template source is a code-created constant and inputs are strictly parameters. Source-to-sink data flow determines safety.
 
-## 25. Java/Spring: response writer và Thymeleaf `th:text`
+## 25. Java/Spring: response writers and Thymeleaf `th:text`
 
-Ví dụ Servlet writer:
+Servlet writer example:
 
 ```java
 String q = request.getParameter("q");
 
-// KHÔNG AN TOÀN: HTML source concatenation.
+// UNSAFE: HTML source concatenation.
 response.setContentType("text/html;charset=UTF-8");
 response.getWriter().write("<h2>Search: " + q + "</h2>");
 ```
 
-Với Spring MVC:
+With Spring MVC:
 
 ```java
 @GetMapping("/search")
@@ -704,38 +704,38 @@ public String search(@RequestParam(defaultValue = "") String q,
 }
 ```
 
-Trong Thymeleaf template:
+In a Thymeleaf template:
 
 ```html
-<h2>Kết quả cho <span th:text="${query}"></span></h2>
+<h2>Results for <span th:text="${query}"></span></h2>
 ```
 
-`th:text` xuất escaped text; `th:utext` xuất markup unescaped. Xác minh template source là trusted và URL attributes/SQL còn có policy riêng.
+`th:text` emits escaped text; `th:utext` emits unescaped markup. Verify template source is trusted and URL attributes/SQL have their own policies.
 
-**Spring validation và Thymeleaf autoescaping là hai lớp khác nhau**; nếu `q` dùng trong repository query vẫn cần prepared queries/typed API.
+**Spring validation and Thymeleaf autoescaping are separate layers**; if `q` is used in a repository query, prepared queries/typed APIs are still required.
 
-## 26. ASP.NET Core Razor: interpolation và `Html.Raw`
+## 26. ASP.NET Core Razor: interpolation and `Html.Raw`
 
-Razor thường encode string:
+Razor encodes strings by default:
 
 ```cshtml
-<h2>Kết quả cho @Model.SearchTerm</h2>
+<h2>Results for @Model.SearchTerm</h2>
 ```
 
 Escape hatch:
 
 ```cshtml
-@* KHÔNG NÊN với raw query value *@
+@* AVOID with raw query values *@
 <h2>@Html.Raw(Model.SearchTerm)</h2>
 ```
 
-`Html.Raw`/`IHtmlContent` là trusted markup pathways, không tự sanitize. Với rich HTML, cần policy/sanitizer được duy trì.
+`Html.Raw`/`IHtmlContent` are trusted markup pathways, not sanitizers. For rich HTML, a maintained policy/sanitizer is required.
 
-Không lưu HTML-encoded text vào DB rồi bypass Razor; có thể tạo double encoding/unsafe re-decoding ở renderer khác. Với inline JS/URL/CSS contexts cũng cần đúng syntax/policy, không coi “Razor đã encode” là bảo vệ đa ngữ cảnh.
+Do not store HTML-encoded text in the DB and bypass Razor; that causes double encoding or unsafe re-decoding in other renderers. Inline JS/URL/CSS contexts also require context-appropriate syntax/policies rather than assuming “Razor encoded it” covers every context.
 
-## 27. Go: `html/template` khác `text/template`
+## 27. Go: `html/template` differs from `text/template`
 
-Go `html/template` hỗ trợ contextual escaping cho HTML output:
+Go `html/template` supports contextual escaping for HTML output:
 
 ```go
 package render
@@ -760,18 +760,18 @@ func RenderSearch(w io.Writer, q string) error {
 }
 ```
 
-`text/template` không có bảo đảm HTML contextual escaping tương ứng. Review đặc biệt:
+`text/template` provides no corresponding HTML contextual escaping guarantees. Review closely:
 
 ```go
-// KHÔNG NÊN nếu userSupplied là raw input.
+// AVOID if userSupplied is raw input.
 trusted := template.HTML(userSupplied)
 ```
 
-`template.HTML` là trusted marker, **không phải sanitizer**. URL destinations, AuthZ và file/export contexts vẫn cần business policy.
+`template.HTML` is a trust marker, **not a sanitizer**. URL destinations, AuthZ, and file/export contexts still require business policies.
 
-## 28. JSON nhúng trong HTML có hai lớp parser
+## 28. JSON embedded in HTML involves two parser layers
 
-Một số trang SSR tạo initial state:
+Some SSR pages generate initial state:
 
 ```html
 <script type="application/json" id="bootstrap">
@@ -779,23 +779,23 @@ Một số trang SSR tạo initial state:
 </script>
 ```
 
-Nối `JSON.stringify` trực tiếp vào HTML có thể không đủ vì **HTML parser nhận script end-tag** dù nội dung có `type="application/json"`.
+Concatenating `JSON.stringify` directly into HTML can be insufficient because the **HTML parser recognizes script end-tags** even when the element has `type="application/json"`.
 
 Review:
 
-1. Data ở JSON API riêng hay embedded HTML?
-2. Serializer có contract bảo vệ **HTML-embedded JSON**?
-3. Có xử lý `<` và script end-tag hazards không?
-4. Có inline executable JS từ raw values không?
-5. Initial state có secret/field ngoài quyền không?
-6. Hydration có đưa value vào `innerHTML`/`v-html` không?
-7. CSP có enforce và chỉ là defense-in-depth không?
+1. Is data fetched via a separate JSON API or embedded in HTML?
+2. Does the serializer have a contract protecting **HTML-embedded JSON**?
+3. Are `<` and script end-tag hazards handled?
+4. Is there inline executable JS from raw values?
+5. Does initial state contain secrets/fields outside permissions?
+6. Does hydration pass values to `innerHTML`/`v-html`?
+7. Is CSP enforced and treated strictly as defense-in-depth?
 
-**JSON encoding bảo vệ cú pháp JSON, không tự bảo vệ HTML parser hoặc JS source.**
+**JSON encoding protects JSON syntax, not the HTML parser or JS source.**
 
-## 29. URL reflection cần URL policy, không chỉ escaping
+## 29. URL reflection requires a URL policy, not just escaping
 
-Một route:
+A route:
 
 ```javascript
 app.get("/go", (req, res) => {
@@ -804,9 +804,9 @@ app.get("/go", (req, res) => {
 });
 ```
 
-có thể là open redirect hoặc destination-policy violation.
+can be an open redirect or destination-policy violation.
 
-Một thiết kế chỉ cho phép routes cố định:
+A design allowing only fixed routes:
 
 ```javascript
 const ALLOWED_NEXT = new Set([
@@ -822,38 +822,38 @@ app.get("/go", (req, res) => {
 });
 ```
 
-Nếu cần URLs ngoài, parse và kiểm scheme/host/port/credentials/redirects theo policy. Server-side fetch còn cần SSRF controls ở DNS/IP/network layer. **Một URL được parse đúng chưa hẳn là đích được phép.**
+If external URLs are needed, parse and check scheme/host/port/credentials/redirects per policy. Server-side fetches also need SSRF controls at the DNS/IP/network layer. **A validly parsed URL is not necessarily an allowed destination.**
 
-## 30. HTTP header reflection và CRLF
+## 30. HTTP header reflection and CRLF
 
-Tên file/redirect/custom header có thể phản chiếu input. Những nguy cơ:
+Filenames/redirects/custom headers can reflect input. Risks:
 
-- Quotes và backslashes trong `Content-Disposition` không đúng grammar.
-- CR/LF nếu API không tự reject có thể tạo header injection.
-- Unicode filenames cần standards-compatible encoding.
-- Filename/path có ký tự cấm hoặc PII.
-- Proxy/cache diễn giải header khác với ứng dụng.
+- Quotes and backslashes in `Content-Disposition` breaking header grammar.
+- CR/LF enabling header injection if the API does not reject them automatically.
+- Unicode filenames requiring standards-compatible encoding.
+- Filenames/paths containing disallowed characters or PII.
+- Proxies/caches interpreting headers differently from the application.
 
-Sử dụng framework header helpers đã được duy trì, tên header cố định, validate value theo header contract, safe filename fallback và tests với controls/quotes/Unicode.
+Use maintained framework header helpers, fixed header names, value validation matching the header contract, safe filename fallbacks, and tests with control characters/quotes/Unicode.
 
-**Header injection, open redirect và reflected XSS là ba lỗi khác nhau** dù tất cả có thể bắt đầu từ dữ liệu request được phản chiếu.
+**Header injection, open redirect, and reflected XSS are three distinct bugs** even though all can start from reflected request data.
 
-## 31. Cách bắt đầu code review: tìm sink trước, rồi lần ngược source
+## 31. How to start code review: find sinks first, then trace sources backward
 
-Một quy trình hiệu quả khi codebase lớn là **sink-first triage**:
+An efficient workflow in large codebases is **sink-first triage**:
 
-1. Liệt kê APIs có thể diễn giải input thành markup/lệnh/truy vấn.
-2. Tìm nơi các APIs được gọi trực tiếp hoặc qua wrapper.
-3. Với mỗi callsite, truy ngược arguments qua helper/service/state tới source.
-4. Xác minh transformations và guards ở **mọi nhánh điều khiển**.
-5. Đánh dấu các đường từ user-controlled source tới sink nguy hiểm mà không có control phù hợp.
-6. Kiểm tra runtime context qua test nhỏ có kiểm soát.
-7. Ghi bằng chứng/độ tin cậy, ưu tiên theo reachability và impact.
-8. Thêm regression test và sửa tại boundary phù hợp.
+1. List APIs capable of interpreting input as markup/commands/queries.
+2. Find where those APIs are called directly or via wrappers.
+3. For each callsite, trace arguments backward through helpers/services/state to sources.
+4. Verify transformations and guards on **all control-flow branches**.
+5. Flag paths from user-controlled sources to dangerous sinks lacking proper controls.
+6. Check runtime context using small controlled tests.
+7. Record evidence/confidence, prioritizing by reachability and impact.
+8. Add regression tests and fix at the right boundary.
 
-Đừng chỉ search chuỗi `"req.query"` rồi bỏ qua service/helper nhận `param` đã được truyền qua nhiều lớp. Taint analysis hoặc call graph có thể giúp nối quan hệ này.
+Do not just grep `"req.query"` and miss services/helpers receiving a `param` passed through multiple layers. Taint analysis or call graphs help connect these links.
 
-### Sơ đồ triage
+### Triage flowchart
 
 ```mermaid
 flowchart TD
@@ -869,25 +869,25 @@ flowchart TD
   I --> J[Fix + regression test]
 ```
 
-## 32. Code search: truy vấn có mục tiêu, không chỉ grep “XSS”
+## 32. Code search: targeted queries, not just grepping “XSS”
 
-Các chuỗi gợi ý nên search theo ngôn ngữ/framework:
+Suggested search strings by language/framework:
 
-| Ngôn ngữ / stack | Source/sink candidates |
+| Language / stack | Source/sink candidates |
 | --- | --- |
 | Node/Express | `req.query`, `req.params`, `req.body`, `res.send`, `res.redirect` |
 | JS/TS DOM | `location.search`, `location.hash`, `postMessage`, `innerHTML` |
 | React | `dangerouslySetInnerHTML`, dynamic JSX props, URL destinations |
-| Vue | `v-html`, dynamic `:href`, component/templates |
+| Vue | `v-html`, dynamic `:href`, components/templates |
 | Angular | `bypassSecurityTrust*`, direct DOM, `[innerHTML]` |
 | Django | `request.GET`, `request.POST`, `|safe`, `mark_safe` |
 | Flask/Jinja | `request.args`, `request.values`, `render_template_string`, `Markup` |
 | Java/Spring | `getParameter`, `@RequestParam`, `getWriter`, `th:utext` |
 | .NET | `Request.Query`, `Request.Form`, `Html.Raw`, `Content` |
 | Go | `r.URL.Query`, `FormValue`, `template.HTML`, `fmt.Fprintf(w, ...)` |
-| Cross-stack | `eval`, `exec`, raw SQL builders, shell APIs, dynamic template compiler |
+| Cross-stack | `eval`, `exec`, raw SQL builders, shell APIs, dynamic template compilers |
 
-Ví dụ lệnh tìm **ứng viên** bằng ripgrep (chạy ở root source code khi có quyền):
+Example commands for finding **candidates** with ripgrep (run at authorized source root):
 
 ```bash
 rg -n 'innerHTML|outerHTML|insertAdjacentHTML|document\.write' src/
@@ -897,11 +897,11 @@ rg -n 'req\.(query|params|body)|request\.(GET|POST|args)' src/
 rg -n 'res\.(send|redirect)|getWriter|fmt\.Fprintf' src/
 ```
 
-**Không áp lệnh y nguyên nếu cấu trúc repo khác**; đây là chiến lược tìm candidates, không phải bằng chứng lỗ hổng. Từ kết quả phải đọc function body, aliases, routes, templates, configuration và call chain.
+**Do not apply commands verbatim if the repo layout differs**; this is a candidate-finding strategy, not proof of vulnerabilities. From the hits, read function bodies, aliases, routes, templates, configs, and call chains.
 
-## 33. Search theo source: tìm chỗ input ra khỏi handler
+## 33. Searching from source: find where input leaves the handler
 
-Trong codebase service-oriented, source có thể bị đổi tên:
+In service-oriented codebases, sources get renamed:
 
 ```typescript
 function routeHandler(req, res) {
@@ -912,7 +912,7 @@ function routeHandler(req, res) {
 }
 ```
 
-Giả sử `preview` tạo raw HTML:
+Suppose `preview` constructs raw HTML:
 
 ```typescript
 async function preview(value: string) {
@@ -920,21 +920,21 @@ async function preview(value: string) {
 }
 ```
 
-Source và sink nằm hai file. Một search chỉ tìm `req.query` chưa phát hiện sink, còn search `res.send` có thể trông như nhận biến tên `html` “đáng tin”.
+Source and sink sit in two different files. Searching only `req.query` misses the sink, while searching `res.send` sees a reassuringly named variable `html`.
 
-Reviewer cần:
+Reviewers must:
 
-1. Follow call đến `reportService.preview`.
-2. Xem return value/sanitization policy.
-3. Xác minh `html` được build từ data hay trusted fragment.
+1. Follow the call into `reportService.preview`.
+2. Inspect return values/sanitization policies.
+3. Verify whether `html` is built from data or trusted fragments.
 4. Review exceptions/alternate code paths.
-5. Nếu cần, dùng static taint engine cho interprocedural flows.
+5. Where needed, use a static taint engine for interprocedural flows.
 
-**Tên biến `html`, `safe`, `sanitized` không phải chứng nhận an toàn.**
+**Variable names like `html`, `safe`, or `sanitized` are not security certifications.**
 
-## 34. Search theo sink: phân biệt trực tiếp, wrapper và virtual dispatch
+## 34. Searching by sink: distinguish direct calls, wrappers, and virtual dispatch
 
-Một sink có thể ẩn trong helper:
+A sink can hide inside a helper:
 
 ```javascript
 function renderHtml(res, fragment) {
@@ -942,23 +942,23 @@ function renderHtml(res, fragment) {
 }
 ```
 
-Hàng trăm handlers gọi `renderHtml`, trong đó có một handler truyền query value. Chỉ tìm `res.send(req.query.q)` sẽ bỏ sót.
+Hundreds of handlers call `renderHtml`, with one handler passing a query value. Searching only `res.send(req.query.q)` misses it.
 
-Cách xử lý:
+How to handle:
 
-- Tạo danh mục wrapper sinks: `renderHtml`, `setContent`, `unsafeMarkup`, `htmlResponse`.
-- Tìm mọi callers của wrapper.
-- Phân biệt trusted/static HTML fragment với user data.
-- Kiểm tra generic helpers vô tình nhận both data và markup cùng type `string`.
-- Dùng type system: `PlainText` và `TrustedHtml` tách biệt khi kiến trúc cho phép.
-- Xác định policy tạo trusted HTML, tránh “cast raw string cho qua”.
-- Xem implicit conversions và custom serializers.
+- Catalog wrapper sinks: `renderHtml`, `setContent`, `unsafeMarkup`, `htmlResponse`.
+- Find all callers of the wrapper.
+- Distinguish trusted/static HTML fragments from user data.
+- Watch for generic helpers accepting both data and markup as the same `string` type.
+- Use the type system: keep `PlainText` and `TrustedHtml` separate when architecture permits.
+- Define policies for creating trusted HTML, avoiding “just cast raw strings”.
+- Check implicit conversions and custom serializers.
 
-**Bản chất của wrapper không làm sink biến mất; nó chỉ thay nơi reviewer phải theo dõi**.
+**Wrappers do not remove the sink; they merely move where the reviewer must trace.**
 
 ## 35. Static analysis: source/sink/sanitizer model
 
-Một công cụ taint analysis thường cần mô hình:
+A taint analysis tool typically requires modeling:
 
 ```text
 Sources:
@@ -982,7 +982,7 @@ Guards/sanitizers:
   trusted source markers with reviewed creation policy
 ```
 
-Một engine cần biết **helper nào là encoder cho context nào**. Không có một `sanitize(anyString)` đáng tin cho mọi sink.
+An engine must know **which helper encodes for which context**. There is no trustworthy `sanitize(anyString)` for every sink.
 
 ### Control-flow matters
 
@@ -994,11 +994,11 @@ if (isTrustedHtml(html)) {
 }
 ```
 
-Reviewer phải xác minh `isTrustedHtml` thực sự có thể đánh giá provenance/approved policy, chứ không chỉ kiểm `typeof html === "string"`. Nếu guard chỉ là một boolean do user kiểm soát, nó không chặn taint.
+Reviewers must verify that `isTrustedHtml` genuinely evaluates provenance/approved policy rather than just checking `typeof html === "string"`. If the guard is a user-controlled boolean, it does not block taint.
 
-## 36. Semgrep: rule candidate cho raw HTML sink
+## 36. Semgrep: candidate rule for raw HTML sinks
 
-Một rule YAML có thể tìm callsite dùng `innerHTML` trong JavaScript/TypeScript. Ví dụ **candidate rule**, không suy ra mọi match đều là XSS:
+A YAML rule can locate `innerHTML` callsites in JavaScript/TypeScript. Example **candidate rule**—do not assume every match is XSS:
 
 ```yaml
 rules:
@@ -1012,38 +1012,38 @@ rules:
       - pattern: $ELEMENT.innerHTML = $VALUE
 ```
 
-Nó có thể match cả HTML constant hợp lệ và không bắt các aliases/wrappers khác. Dùng kết quả để **triage thủ công**:
+It may match valid HTML constants and miss aliases/other wrappers. Use results for **manual triage**:
 
-- Value `$VALUE` là request-derived hay static?
-- Có sanitizer đúng policy cho rich content?
-- HTML text có thể thay bằng `textContent` không?
-- Có data flow qua JSON/DB/helper/async?
-- Có CSP/Trusted Types constraints nhưng không thay fix không?
+- Is `$VALUE` request-derived or static?
+- Is there a policy-appropriate sanitizer for rich content?
+- Can HTML text be replaced with `textContent`?
+- Does data flow through JSON/DB/helpers/async?
+- Are there CSP/Trusted Types constraints (without replacing a real fix)?
 
-Một scan không có findings **không chứng minh không có reflection**. Rule phải được test với positive/negative fixtures và mở rộng cho framework sinks khác khi cần.
+A scan returning zero findings **does not prove no reflection exists**. Rules must be tested with positive/negative fixtures and expanded for other framework sinks when needed.
 
-## 37. CodeQL: phân tích đường dữ liệu và hiển thị trace
+## 37. CodeQL: analyzing data paths and displaying traces
 
-CodeQL có thể biểu diễn queries theo kiểu **taint tracking** dựa trên language libraries và frameworks. Cách triển khai phụ thuộc phiên bản pack/API; không nên copy một đoạn query dựa trên API cũ rồi cho rằng dùng được.
+CodeQL can express **taint tracking** queries using language and framework libraries. Implementation depends on pack/API versions; do not copy old API snippets assuming they work unchanged.
 
-Một workflow phù hợp:
+A solid workflow:
 
-1. Tạo CodeQL database/scan trong CI của repo được phép.
-2. Chọn query packs có nguồn gốc đáng tin và version pinning.
-3. Bật analyzers/queries liên quan XSS, injection và unsafe output.
-4. Xem data-flow path **source→sink** thay vì chỉ title/severity.
-5. Nếu có custom framework/wrapper, model additional sources/sinks.
-6. Xác định các transformations/sanitizers theo **context**, không blanket-disable taint.
-7. Reproduce selected high-confidence paths trong test.
-8. Triaging false positives và điều chỉnh query theo evidence.
-9. Thêm query/fixture regression khi xuất hiện sink mới.
-10. Không đưa secrets/user data vào analyzer artifacts.
+1. Build CodeQL databases/scans in CI of authorized repositories.
+2. Pin trusted query packs and versions.
+3. Enable analyzers/queries for XSS, injection, and unsafe output.
+4. Inspect **source→sink** data-flow paths rather than just titles/severities.
+5. For custom frameworks/wrappers, model additional sources/sinks.
+6. Define transformations/sanitizers by **context**, never blanket-disabling taint.
+7. Reproduce selected high-confidence paths in tests.
+8. Triage false positives and refine queries from evidence.
+9. Add regression queries/fixtures when new sinks appear.
+10. Keep secrets/user data out of analyzer artifacts.
 
-**CodeQL là công cụ hỗ trợ reasoning về data flow**. Nó không tự biết mọi runtime guard, deployment policy hay các path qua database và browser nếu chúng không được mô hình hóa.
+**CodeQL is a reasoning aid for data flow.** It cannot automatically know all runtime guards, deployment policies, or cross-DB/browser paths unless modeled.
 
-## 38. TypeScript: branded types giúp phân biệt plain text và trusted HTML
+## 38. TypeScript: branded types help distinguish plain text and trusted HTML
 
-Một hướng kiến trúc là tránh API nhận mọi thứ dưới dạng `string`.
+An architectural approach is avoiding APIs that accept everything as `string`.
 
 ```typescript
 type TrustedHtml = string & {
@@ -1054,8 +1054,8 @@ function renderPlainText(node: Element, value: string): void {
   node.textContent = value;
 }
 
-// Chỉ module sanitizer/markup builder đã review
-// mới được tạo TrustedHtml.
+// Only reviewed sanitizer/markup-builder modules
+// may construct TrustedHtml.
 function renderApprovedHtml(
   node: Element,
   fragment: TrustedHtml
@@ -1064,19 +1064,19 @@ function renderApprovedHtml(
 }
 ```
 
-**Không coi branded type là security boundary runtime**. TypeScript types bị xóa khi chạy và có thể bị bypass bằng type assertions. Nó hữu ích cho code review/API design khi:
+**Do not treat branded types as a runtime security boundary.** TypeScript types are erased at runtime and can be bypassed with type assertions. They help code review and API design when:
 
-- Construction của `TrustedHtml` được giới hạn.
-- Runtime sanitizer/approved builder có tests.
-- Không export hàm cast raw strings trực tiếp.
-- Không có alternative raw HTML helper vượt policy.
-- Taint của JSON/DB không tự biến thành trusted brand.
+- Construction of `TrustedHtml` is restricted.
+- Runtime sanitizers/approved builders have tests.
+- No helper exports direct casts from raw strings.
+- No alternative raw HTML helper bypasses policy.
+- Taint from JSON/DB never becomes a trusted brand automatically.
 
-Nếu product không cần rich HTML, **loại bỏ raw-HTML API** và dùng text binding là cách đơn giản hơn.
+If the product does not need rich HTML, **removing raw-HTML APIs** and using text bindings is simpler.
 
-## 39. Search form validation: value bị từ chối vẫn có thể bị phản chiếu
+## 39. Search form validation: rejected values can still be reflected
 
-Form thường hiển thị lại input sau lỗi:
+Forms often re-display input after errors:
 
 ```text
 POST /signup
@@ -1084,33 +1084,33 @@ POST /signup
   → render form with previous fields
 ```
 
-Điểm cần review:
+Points to review:
 
-- HTML text/attribute encoding ở error page.
-- `value="..."` có quoted attribute và escaping?
-- Fields nhạy cảm (password, OTP, token) có bị echo không?
-- Error messages có chứa raw invalid value không?
-- Server/framework đã normalize input trước trả về chưa?
-- Có một “safe” HTML helper được dùng ở form component không?
-- Cùng dữ liệu vào confirmation email/admin notification không?
-- Response cache có vô tình chia sẻ form data giữa users không?
+- HTML text/attribute encoding on error pages.
+- Does `value="..."` use quoted attributes and escaping?
+- Are sensitive fields (passwords, OTPs, tokens) echoed?
+- Do error messages contain raw invalid values?
+- Did the server/framework normalize input before returning it?
+- Is a “safe” HTML helper used inside the form component?
+- Does the same data enter confirmation emails/admin notifications?
+- Could response caching accidentally share form data across users?
 
-**Validation rejected** không có nghĩa input đã biến mất; chính đường “hiển thị lại để sửa” thường là reflective sink.
+**Validation rejection** does not mean the input disappeared; the “re-display for correction” path is often the reflective sink.
 
-## 40. Reflection trong search, filter và sorting
+## 40. Reflection in search, filtering, and sorting
 
-Search UI thường phản chiếu:
+Search UIs commonly reflect:
 
-- Search query vào heading.
+- Search queries in headings.
 - Filter labels/badges.
-- Sort field trong URL hoặc breadcrumb.
-- Current page title/description.
+- Sort fields in URLs or breadcrumbs.
+- Current page titles/descriptions.
 - Dynamic chart labels.
 - “No results for ...” error text.
 
-Những field này cũng có thể đi vào **database query**.
+These fields can also enter **database queries**.
 
-Tách hai ranh giới:
+Separate the two boundaries:
 
 ```text
 raw query data
@@ -1120,7 +1120,7 @@ raw query data
   → render heading/results as text
 ```
 
-Nếu `sort` quyết định SQL `ORDER BY`, parameter binding cho values chưa đủ để bind identifiers. Map input enum sang constants:
+If `sort` selects SQL `ORDER BY`, parameter binding for values cannot bind identifiers. Map input enums to constants:
 
 ```javascript
 const SORT_COLUMNS = new Map([
@@ -1131,66 +1131,66 @@ const SORT_COLUMNS = new Map([
 const rawSort = req.query.sort;
 const key = typeof rawSort === "string" ? rawSort : "";
 const sortColumn = SORT_COLUMNS.get(key) ?? "created_at";
-// SQL identifier chỉ đến từ trusted constants;
-// query values vẫn phải parameterized.
+// SQL identifier comes strictly from trusted constants;
+// query values must still be parameterized.
 ```
 
-Dùng `Map` như ví dụ hoặc kiểm tra `Object.hasOwn` nếu sử dụng object để tránh lấy nhầm thuộc tính kế thừa/prototype; cần code rõ về key policy. Review cả output heading và DB sink, không chỉ một bên.
+Use `Map` as shown or check `Object.hasOwn` if using an object to avoid reading inherited/prototype properties; keep key policy explicit. Review both the output heading and the DB sink, not just one side.
 
-## 41. Reflection input tại SQL/NoSQL/API query sinks
+## 41. Reflected input at SQL/NoSQL/API query sinks
 
-Một giá trị không cần xuất ra HTML mới tạo injection.
+A value need not appear in HTML to cause injection.
 
-Ví dụ SQL sai:
+Wrong SQL example:
 
 ```javascript
-// KHÔNG AN TOÀN:
+// UNSAFE:
 const sql = "SELECT id FROM users WHERE name = '" + req.query.name + "'";
 await db.unsafeQuery(sql);
 ```
 
-Dùng bound parameters hoặc query-builder typed API:
+Use bound parameters or typed query-builder APIs:
 
 ```javascript
 const sql = "SELECT id FROM users WHERE name = ?";
 await db.execute(sql, [String(req.query.name ?? "")]);
 ```
 
-Cú pháp placeholder phụ thuộc driver; ví dụ này **chỉ minh họa API binding**, cần dùng đúng DB adapter. Thêm tenant/permission filters server-side.
+Placeholder syntax depends on the driver; this example **illustrates API binding only** and must match the real DB adapter. Add server-side tenant/permission filters.
 
-Với NoSQL, một raw object có thể chứa operator keys; schema validation phải định nghĩa field types/operators được cho phép. **Đừng biến toàn `req.body` thành query object** rồi cho rằng JSON parser đã làm sạch.
+For NoSQL, a raw object can hold operator keys; schema validation must define permitted field types/operators. **Do not turn all of `req.body` into a query object** assuming the JSON parser cleaned it.
 
-Tại code review, phân biệt:
-- **Reflection into response:** data được trả ra browser.
-- **Propagation into interpreter:** data được gửi vào SQL/NoSQL query.
-- **Shared source:** một field có thể tham gia cả hai; cần review **hai sinks** độc lập.
+During code review, distinguish:
+- **Reflection into response:** data returned to the browser.
+- **Propagation into interpreter:** data sent into SQL/NoSQL queries.
+- **Shared source:** one field participating in both; review **both sinks** independently.
 
-## 42. Runtime reflection: Java, Python, .NET và dynamic dispatch
+## 42. Runtime reflection: Java, Python, .NET, and dynamic dispatch
 
-Trong một số tài liệu, “reflection input” có thể chỉ **đầu vào chi phối reflection API** thay vì “reflected user input”. Đây là mối quan tâm bổ sung, không trùng reflected XSS.
+In some texts, “reflection input” refers to **input influencing reflection APIs** rather than “reflected user input”. This is a complementary concern, distinct from reflected XSS.
 
-Ví dụ Python:
+Python example:
 
 ```python
 def call_action(handler, action_name, payload):
-    # KHÔNG NÊN nếu action_name do client tự chọn:
+    # AVOID if action_name is client-chosen:
     operation = getattr(handler, action_name)
     return operation(payload)
 ```
 
-Ví dụ Java:
+Java example:
 
 ```java
-// CẦN REVIEW nếu className từ request:
+// NEEDS REVIEW if className comes from request:
 Class<?> chosen = Class.forName(className);
 Object instance = chosen.getDeclaredConstructor().newInstance();
 ```
 
-Tương tự, `Activator.CreateInstance`/.NET reflection, JavaScript dynamic method lookup và plugin loaders có thể được input ảnh hưởng.
+Similarly, `Activator.CreateInstance`/.NET reflection, JavaScript dynamic method lookup, and plugin loaders can be influenced by input.
 
-**Rủi ro:** Cho phép user lựa chọn chức năng/constructor/class ngoài danh sách nghiệp vụ, kể cả khi không có shell hoặc SQL injection. Không suy cứ gọi reflection API là unsafe; vấn đề là **source authority và target allowlist**.
+**Risk:** Letting users choose functions/constructors/classes outside the business list, even without shell or SQL injection. Do not assume calling a reflection API is automatically unsafe; the issue is **source authority and target allowlisting**.
 
-### Dispatch an toàn hơn
+### Safer dispatch
 
 ```python
 ALLOWED_ACTIONS = {
@@ -1201,24 +1201,24 @@ ALLOWED_ACTIONS = {
 def call_action(service, action_name, payload):
     if action_name not in ALLOWED_ACTIONS:
         raise ValueError("Unsupported action")
-    # Authorization cho action/resource vẫn phải chạy.
+    # Authorization for action/resource must still execute.
     return ALLOWED_ACTIONS[action_name](service, payload)
 ```
 
-Action names là trusted constants. **Authorization vẫn bắt buộc**: được phép biết một action tồn tại không đồng nghĩa mọi user được gọi nó.
+Action names are trusted constants. **Authorization remains mandatory**: knowing an action exists does not mean every user may invoke it.
 
-## 43. JavaScript object property lookup không phải authorization
+## 43. JavaScript object property lookup is not authorization
 
-Đoạn sau cho user chọn method:
+This snippet lets users select methods:
 
 ```javascript
 const handler = service[req.body.action];
 await handler(req.body.payload);
 ```
 
-Ngay cả khi property lookup không tạo code mới, attacker có thể ảnh hưởng **method dispatch**. Với dynamic object keys còn có các thuộc tính kế thừa/prototype-related cases tùy object.
+Even when property lookup creates no new code, attackers can influence **method dispatch**. Dynamic object keys also carry inherited/prototype-property concerns depending on the object.
 
-Một thiết kế explicit:
+An explicit design:
 
 ```javascript
 const ACTIONS = new Map([
@@ -1237,159 +1237,159 @@ const result = await ACTIONS.get(rawAction)(req.auth, req.body.payload);
 return res.json({ result });
 ```
 
-`runAuthorized` là interface của ứng dụng, phải kiểm principal/tenant/resource thật. Input payload vẫn cần validate type/length và bảo vệ ở các interpreter downstream. **Allowlist dispatch chỉ giới hạn tên action**, không tự giải quyết injection trong action.
+`runAuthorized` is an application interface that must verify actual principal/tenant/resources. Input payloads still need type/length validation and protection at downstream interpreters. **Allowlist dispatch only limits action names**, not injection inside actions.
 
-## 44. Stored input có thể bị phản chiếu trong admin UI về sau
+## 44. Stored input can be reflected later in an admin UI
 
-Một comment:
+A comment:
 
 ```text
 POST /comments → DB → GET /admin/comments → HTML viewer
 ```
 
-không phải reflected-XSS theo nghĩa hẹp nếu qua storage; nó là **stored XSS candidate**. Nhưng cách review **find reflection input** vẫn phải lần cùng data flow:
+is not reflected-XSS in the narrow sense when crossing storage; it is a **stored XSS candidate**. Still, the **find reflection input** review method traces the same data flow:
 
 1. Source `req.body.comment`.
 2. Schema/length validation.
-3. DB column `comment`, không HTML-encode trước storage.
-4. Service trả JSON hoặc template data.
-5. Admin UI render bằng `innerHTML` hay text?
-6. Có sanitizer/rich-text contract không?
-7. Tenant/role AuthZ đủ để người xem truy cập record không?
-8. Có email/report/log/CSV consumer thứ hai không?
+3. DB column `comment`, without HTML-encoding prior to storage.
+4. Service returns JSON or template data.
+5. Does the admin UI render with `innerHTML` or text?
+6. Is there a sanitizer/rich-text contract?
+7. Is tenant/role AuthZ sufficient for viewers to access the record?
+8. Is there a secondary email/report/log/CSV consumer?
 
-**Một field “nội bộ” trong database có thể là untrusted data từ người dùng bên ngoài**, và quyền admin càng khiến stored XSS cần chú ý.
+**An “internal” database field can still hold untrusted external user data**, and admin privileges make stored XSS especially important to review.
 
-## 45. Client hydration có thể biến reflection an toàn thành lỗi
+## 45. Client hydration can turn safe reflection into a bug
 
-Một trang SSR có autoescape:
+An SSR page with autoescaping:
 
 ```html
 <div id="preview" data-note="&lt;b&gt;Hello&lt;/b&gt;"></div>
 ```
 
-Khi browser parse HTML, DOM attribute `data-note` trở thành text `<b>Hello</b>`. Nếu client:
+When the browser parses HTML, the DOM attribute `data-note` becomes text `<b>Hello</b>`. If the client does:
 
 ```javascript
 const preview = document.getElementById("preview");
 const raw = preview.dataset.note;
 
-// KHÔNG AN TOÀN: parse lại thành markup.
+// UNSAFE: re-parses into markup.
 preview.innerHTML = raw;
 ```
 
-Thay:
+Replace with:
 
 ```javascript
 preview.textContent = raw;
 ```
 
-Bất biến review: **Mỗi lần một chuỗi đi vào interpreter mới, đánh giá lại sink**. HTML encoding ở SSR không gắn nhãn “safe HTML” vĩnh viễn cho dữ liệu.
+Review invariant: **Every time a string enters a new interpreter, re-evaluate the sink.** HTML encoding during SSR does not permanently stamp data as “safe HTML”.
 
-Tương tự với JSON→DOM, DB→email, log→HTML viewer, Markdown→HTML và CSV→spreadsheet.
+The same applies to JSON→DOM, DB→email, log→HTML viewer, Markdown→HTML, and CSV→spreadsheet.
 
-## 46. Log, CSV, Markdown và AI cũng là nơi dữ liệu bị phản chiếu
+## 46. Logs, CSV, Markdown, and AI are also reflection targets
 
-Một input có thể không đi vào HTML response ngay, nhưng xuất hiện ở:
+Input may not enter an immediate HTML response yet appear in:
 
-- Log message hoặc exception.
+- Log messages or exceptions.
 - Security audit metadata.
-- Alert/ticket do SIEM tạo.
-- CSV/XLSX export.
-- Markdown comment được render thành HTML.
-- HTML email.
-- AI prompt context hoặc incident summarizer.
-- Tool execution plan/job description.
+- SIEM-generated alerts/tickets.
+- CSV/XLSX exports.
+- Markdown comments rendered to HTML.
+- HTML emails.
+- AI prompt contexts or incident summarizers.
+- Tool execution plans/job descriptions.
 
-Từng nơi có interpreter riêng:
+Each has its own interpreter:
 
-| Nơi dùng lại | An toàn khi | Rủi ro khi |
+| Reuse target | Safe when | Risk when |
 | --- | --- | --- |
-| Log | Structured serialization, field allowlist, redaction | Raw CRLF làm giả bản ghi, lộ token |
-| CSV | CSV writer + spreadsheet formula policy | Cell text thành công thức |
-| Markdown | Parser + sanitization, URL policy | Raw HTML hoặc unsafe links |
+| Logs | Structured serialization, field allowlist, redaction | Raw CRLF forges entries, leaks tokens |
+| CSV | CSV writer + spreadsheet formula policy | Cell text becomes formula |
+| Markdown | Parser + sanitization, URL policy | Raw HTML or unsafe links |
 | HTML email | Template autoescape, URL policy | Markup/URL injection |
-| AI context | Document là untrusted data | Text được xem thành instructions có quyền |
-| SQL report | Prepared queries/typed API | Raw text thành query fragment |
-| Shell replay | Fixed executable/argv | Log field thành shell source |
+| AI context | Document marked as untrusted data | Text treated as privileged instructions |
+| SQL reports | Prepared queries/typed API | Raw text becomes query fragment |
+| Shell replay | Fixed executable/argv | Log field becomes shell source |
 
-**Review một field tới cuối các nơi nó được tái sử dụng**, không chỉ nơi đầu tiên nó được ghi vào DB/API. Nếu một response được cho là an toàn nhưng một log viewer dùng `innerHTML`, vẫn có stored/second-order injection.
+**Review a field across every place it is reused**, not just where it first enters a DB/API. If a response is safe yet a log viewer uses `innerHTML`, stored/second-order injection still occurs.
 
-## 47. Bảo vệ theo từng HTML output context
+## 47. Defending each HTML output context
 
-Không có một `escapeUserInput` chung đủ cho mọi sink.
+No single `escapeUserInput` suffices for all sinks.
 
-| Output context | Cơ chế ưu tiên | Không được suy rằng |
+| Output context | Preferred mechanism | Never assume |
 | --- | --- | --- |
-| HTML text | Framework autoescape, `textContent` | HTML entity encoder bảo vệ JS |
-| Quoted HTML attribute text | Attribute binding/encoder | Cho phép user chọn attribute name |
-| URL attribute | Attribute handling + URL policy | HTML encoding cho phép mọi scheme |
-| Inline event handler | Không ghép untrusted input vào source | Escaped quotes khiến JS source an toàn |
-| `<script>` source | Tránh inline source; contextual serializer nếu cần | `JSON.stringify` là đủ cho HTML |
-| CSS style | Fixed property + typed value validation | `CSS.escape` sanitize stylesheet |
-| `srcdoc` | Coi như HTML document riêng, sandbox/policy | Chỉ escape dấu nháy là đủ |
-| HTML comment | Không chèn raw untrusted text | Comment không có parser edge cases |
-| Raw rich HTML | Sanitizer có allowlist, trust/provenance | Regex loại `script` là sanitizer |
+| HTML text | Framework autoescape, `textContent` | HTML entity encoders protect JS |
+| Quoted HTML attribute text | Attribute binding/encoder | Users can choose attribute names |
+| URL attribute | Attribute handling + URL policy | HTML encoding allows all schemes |
+| Inline event handler | Never concatenate untrusted input into source | Escaped quotes make JS source safe |
+| `<script>` source | Avoid inline source; contextual serializer if needed | `JSON.stringify` alone suffices for HTML |
+| CSS style | Fixed properties + typed value validation | `CSS.escape` sanitizes stylesheets |
+| `srcdoc` | Treat as separate HTML document, sandbox/policy | Escaping quotes alone suffices |
+| HTML comment | Never insert raw untrusted text | Comments lack parser edge cases |
+| Raw rich HTML | Allowlist sanitizer, clear trust/provenance | Regex stripping `script` is a sanitizer |
 
-### Chọn cách sửa theo nhu cầu
+### Picking fixes by requirement
 
-**Nếu chỉ hiển thị văn bản:** Chuyển sang safe text sink.
+**If only displaying text:** Switch to a safe text sink.
 
-**Nếu sản phẩm cần rich formatting:** Dùng HTML parser/sanitizer được duy trì, tag/attribute/URL allowlist, test browsers và nguồn markup rõ ràng.
+**If the product needs rich formatting:** Use a maintained HTML parser/sanitizer, tag/attribute/URL allowlists, browser tests, and clear markup provenance.
 
-**Nếu value là một URL:** Parse và kiểm policy trước khi bind attribute.
+**If the value is a URL:** Parse and check policy before binding the attribute.
 
-**Nếu value là JavaScript/SQL/template source:** Cố gắng **loại bỏ việc build source**, thay bằng data binding/typed API.
+**If the value is JavaScript/SQL/template source:** Eliminate **building source from input**, switching to data binding/typed APIs.
 
-### Không double-encode tùy tiện
+### Do not double-encode blindly
 
-Dữ liệu text nên được lưu theo ý nghĩa gốc trong DB và encode khi xuất. Pre-encoding rồi autoescape lần hai có thể hiển thị `&lt;` thay vì dấu `<`; về sau một ai đó có thể decode rồi parse lại, tạo lỗi thứ cấp.
+Text data should be stored with its original meaning in the DB and encoded on output. Pre-encoding followed by a second autoescape can display `&lt;` instead of `<`; later someone may decode and re-parse it, creating secondary bugs.
 
-## 48. Các false positives khi review reflected input
+## 48. False positives when reviewing reflected input
 
-Một số kết quả search trông đáng ngờ nhưng có thể an toàn:
+Some suspicious-looking search hits can be safe:
 
-1. `res.json({q})` với content type JSON, không có unsafe downstream sink.
-2. React `<h2>{q}</h2>` render text.
-3. Django template autoescape bình thường, không có `safe`.
-4. `innerHTML` chỉ nhận constant markup do developer sở hữu.
-5. HTML fragment đến từ sanitizer được duy trì, với policy đã được kiểm chứng.
-6. Query `q` được bind làm SQL parameter, không điều khiển cấu trúc query.
-7. Dynamic method dispatch lấy tên từ enum server-owned và có AuthZ.
-8. Log structured serializer encode control characters, không ghi secrets và viewer safe.
-9. Request field bị reject trước khi đến sink, đường lỗi cũng không phản chiếu nguy hiểm.
-10. Một taint path chỉ tồn tại trong dead/test code không reachable trên deployment.
+1. `res.json({q})` with JSON content type and no unsafe downstream sink.
+2. React `<h2>{q}</h2>` rendering text.
+3. Standard Django template autoescaping without `safe`.
+4. `innerHTML` receiving only developer-owned constant markup.
+5. HTML fragment produced by a maintained sanitizer with a verified policy.
+6. Query `q` bound as an SQL parameter, not controlling query structure.
+7. Dynamic method dispatch picking names from a server-owned enum with AuthZ.
+8. Structured log serializers encoding control characters, logging no secrets, with safe viewers.
+9. Request field rejected prior to any sink, and error paths reflect safely.
+10. Taint path existing only in dead/test code unreachable in deployment.
 
-**Không dùng “có encoder” như cách dismiss nhanh.** Cần xác minh encoder áp cho **đúng context**, không bị bypass hoặc reparse, và route thực sự dùng code path đó.
+**Do not use “encoder present” as a quick dismissal.** Verify the encoder matches **the exact context**, is not bypassed or re-parsed, and that the route actually executes that path.
 
-### Những kết quả không rõ
+### Unclear findings
 
-Nếu không biết template autoescape bật hay không, đừng kết luận `SAFE` hay `VULNERABLE` tùy cảm giác. Ghi **NEEDS VERIFICATION**, chỉ ra config/test cần kiểm.
+If you cannot confirm whether template autoescaping is enabled, do not guess `SAFE` or `VULNERABLE`. Record **NEEDS VERIFICATION**, specifying the config/tests to check.
 
-## 49. Xếp mức độ ưu tiên của finding
+## 49. Prioritizing finding severity
 
-Một phương pháp triage có thể dùng các tiêu chí:
+A triage method can use these criteria:
 
-| Tiêu chí | Câu hỏi |
+| Criterion | Question |
 | --- | --- |
-| Reachability | Attacker thực sự có thể kiểm soát field và gọi route? |
-| Execution context | HTML text, JS, CSS, URL, SQL hay tool authority? |
+| Reachability | Can attackers actually control the field and call the route? |
+| Execution context | HTML text, JS, CSS, URL, SQL, or tool authority? |
 | Authentication | Public, logged-in user, privileged operator? |
-| Victim scope | Chỉ attacker thấy hay user/admin khác có thể thấy? |
+| Victim scope | Visible only to attacker, or to other users/admins? |
 | Defense effectiveness | Correct contextual encoding, CSP, sanitizer, AuthZ? |
-| Data scope | Có PII/secrets/tenant data ở response? |
-| Side effects | Chỉ DOM structure hay command/database mutation? |
-| Exploit prerequisites | Có cần role/quyền hoặc một bước user interaction? |
-| Reproducibility | Kết quả được test trong môi trường phù hợp? |
-| Uncertainty | Dynamic feature flags, browser policy, build version? |
+| Data scope | Are PII/secrets/tenant data present in the response? |
+| Side effects | DOM structure only, or command/database mutation? |
+| Exploit prerequisites | Requires specific roles/permissions or user interaction? |
+| Reproducibility | Tested in an appropriate environment? |
+| Uncertainty | Dynamic feature flags, browser policies, build versions? |
 
-Một value “reflected” nhưng được xử lý như text thường không phải security finding. Một raw DOM sink reachable từ untrusted query có thể là security issue; mức độ nghiêm trọng phụ thuộc victim scope, khả năng kích hoạt và mitigation thực tế.
+A “reflected” value handled strictly as text is usually not a security finding. A raw DOM sink reachable from untrusted queries can be a security issue; severity depends on victim scope, trigger conditions, and effective mitigations.
 
-**Không gắn nhãn Critical chỉ vì thấy `innerHTML`**, và không xem CSP là lý do duy nhất bỏ qua root cause.
+**Do not label something Critical just for containing `innerHTML`**, and never use CSP as the sole excuse to skip fixing root causes.
 
-## 50. Viết báo cáo code-review finding có thể kiểm chứng
+## 50. Writing verifiable code-review finding reports
 
-Một báo cáo tốt nên có:
+A good report should include:
 
 ```text
 Finding ID: INPUT-REFLECT-007
@@ -1424,11 +1424,11 @@ Verification:
   Test route + browser DOM + applicable response headers.
 ```
 
-**Không đưa real user records, tokens hoặc bí mật hệ thống vào báo cáo.** Dùng dữ liệu giả và repro tối thiểu. Với quyền khác nhau, chỉ dùng accounts/tenants được ủy quyền để test.
+**Never include real user records, tokens, or system secrets in reports.** Use synthetic data and minimal repros. When testing different privileges, use only authorized accounts/tenants.
 
-## 51. Vitest/jsdom: chứng minh reflected text không tạo node
+## 51. Vitest/jsdom: proving reflected text creates no DOM nodes
 
-Một unit test cho safe DOM sink:
+Unit test for a safe DOM sink:
 
 ```javascript
 // @vitest-environment jsdom
@@ -1436,45 +1436,45 @@ import { describe, expect, it } from "vitest";
 
 function renderSearchTerm(container, query) {
   const heading = document.createElement("h2");
-  heading.textContent = "Kết quả cho " + query;
+  heading.textContent = "Results for " + query;
   container.replaceChildren(heading);
 }
 
 describe("reflected query as text", () => {
-  it("giữ HTML-like input là literal text", () => {
+  it("keeps HTML-like input as literal text", () => {
     const root = document.createElement("div");
     const query = '<span id="unexpected-node">demo</span>';
 
     renderSearchTerm(root, query);
 
-    expect(root.textContent).toBe("Kết quả cho " + query);
+    expect(root.textContent).toBe("Results for " + query);
     expect(root.querySelector("#unexpected-node")).toBeNull();
   });
 
-  it("giữ dấu &, quotes và Unicode", () => {
+  it("preserves &, quotes, and Unicode", () => {
     const root = document.createElement("div");
-    const query = 'Tom & Jerry "bạn" 😀';
+    const query = 'Tom & Jerry "friend" 😀';
 
     renderSearchTerm(root, query);
-    expect(root.textContent).toBe("Kết quả cho " + query);
+    expect(root.textContent).toBe("Results for " + query);
   });
 
-  it("entity-like text không bị diễn giải thành markup", () => {
+  it("entity-like text is not interpreted as markup", () => {
     const root = document.createElement("div");
     const query = "&lt;strong&gt;hello&lt;/strong&gt;";
 
     renderSearchTerm(root, query);
-    expect(root.textContent).toBe("Kết quả cho " + query);
+    expect(root.textContent).toBe("Results for " + query);
     expect(root.querySelector("strong")).toBeNull();
   });
 });
 ```
 
-Test này minh họa **textContent**. Nó không kiểm backend HTML template, CSP hoặc browser integration. Một E2E test với route thật vẫn cần nếu sản phẩm kết hợp SSR/hydration.
+This test illustrates **`textContent`**. It does not verify backend HTML templates, CSP, or browser integration. E2E tests against the real route remain necessary if the product combines SSR/hydration.
 
-## 52. Supertest: route error không echo raw query trong response
+## 52. Supertest: route errors do not echo raw queries in responses
 
-Một test Node/Express dùng body JSON được phép:
+A Node/Express test using an authorized JSON body:
 
 ```javascript
 import express from "express";
@@ -1502,7 +1502,7 @@ function makeApp() {
 }
 
 describe("safe validation reflection", () => {
-  it("không trả raw invalid value", async () => {
+  it("does not return raw invalid value", async () => {
     const app = makeApp();
     const input = '<span id="user-markup">demo</span>';
 
@@ -1517,7 +1517,7 @@ describe("safe validation reflection", () => {
       .toMatch(/application\/json/);
   });
 
-  it("đúng values được trả trong JSON", async () => {
+  it("valid values are returned in JSON", async () => {
     const response = await request(makeApp())
       .get("/reports")
       .query({ sort: "created_at" });
@@ -1528,11 +1528,11 @@ describe("safe validation reflection", () => {
 });
 ```
 
-**Không echo raw value là một lựa chọn API design**, không phải yêu cầu mọi JSON endpoint phải loại input trong mọi trường hợp. Nếu app cần echo value, phải bảo vệ **downstream sink**. Test cần chạy trong middleware stack thật với error handling/caching đúng production.
+**Not echoing raw values is an API design choice**, not a rule that every JSON endpoint must omit input in all cases. If the app needs to echo values, protect **downstream sinks**. Tests should run inside the real middleware stack with production-matching error handling/caching.
 
-## 53. Playwright E2E: server reflection và DOM behavior
+## 53. Playwright E2E: server reflection and DOM behavior
 
-Fixture test có route HTML hoặc frontend hiển thị query string:
+Fixture test with an HTML route or frontend displaying a query string:
 
 ```javascript
 import { test, expect } from "@playwright/test";
@@ -1554,23 +1554,23 @@ test("search term remains text in UI", async ({ page }) => {
 });
 ```
 
-**E2E ưu tiên quan sát DOM structure**, không chỉ xem response chứa chuỗi hay “không có alert popup”.
+**E2E tests prioritize observing DOM structure**, rather than merely checking whether a string appears in the response or “no alert popup occurred”.
 
-Bổ sung khi phù hợp:
+Supplement where appropriate:
 
-- SSR initial HTML và sau hydration.
-- Error route, redirect, deep link/hash.
-- Modal, notification, search badge, admin page.
-- Thay query qua client-side navigation không full page load.
-- Browser variants và CSP/Trusted Types policy.
-- Console/CSP violations được phân loại theo source.
-- Data đã lưu từ user A và được xem bởi authorized user B.
+- SSR initial HTML and post-hydration DOM.
+- Error routes, redirects, deep links/hashes.
+- Modals, notifications, search badges, admin pages.
+- Query changes via client-side navigation without full page reloads.
+- Browser variants and CSP/Trusted Types policies.
+- Console/CSP violations classified by source.
+- Data saved by user A and viewed by authorized user B.
 
-Tất cả fixtures phải dùng accounts/tài nguyên giả, không gửi payload tới site ngoài phạm vi.
+All fixtures must use synthetic accounts/resources, never sending payloads to out-of-scope sites.
 
-## 54. Django test client: HTML autoescape và response body
+## 54. Django test client: HTML autoescaping and response bodies
 
-Ví dụ giả định route `search` trong `urls.py` trả template `search.html` như mục 23.
+Example assuming a `search` route in `urls.py` returning `search.html` as in section 23.
 
 ```python
 from django.test import TestCase
@@ -1595,13 +1595,13 @@ class SearchEscapingTests(TestCase):
         self.assertContains(response, "A &amp; B")
 ```
 
-Các assertions trên kiểm server HTML output string; **không thay browser DOM test** nếu client JavaScript còn xử lý response. `search` route/URL name/template phải tồn tại trong dự án test.
+These assertions verify the server HTML output string; **they do not replace browser DOM tests** if client JavaScript processes the response further. The `search` route/URL name/template must exist in the test project.
 
-Nếu template được render trong HTML attribute, kết luận phải dựa trên parser/attribute structure, không chỉ tìm `&lt;`.
+If the template renders inside an HTML attribute, base conclusions on parser/attribute structure rather than merely checking for `&lt;`.
 
-## 55. Property-based testing: giữ ranh giới DOM cho nhiều strings
+## 55. Property-based testing: preserving the DOM boundary across many strings
 
-Một property phù hợp khi UI chỉ hiển thị text:
+A fitting property when UI renders only text:
 
 ```javascript
 // @vitest-environment jsdom
@@ -1613,7 +1613,7 @@ const samples = [
   "/", "=", " ", "\n", "é", "😀"
 ];
 
-it("mọi input bounded được giữ như text", () => {
+it("any bounded input remains text", () => {
   const corpus = fc.array(
     fc.constantFrom(...samples), {
       minLength: 0,
@@ -1626,7 +1626,7 @@ it("mọi input bounded được giữ như text", () => {
       const root = document.createElement("div");
       renderSearchTerm(root, value);
 
-      expect(root.textContent).toBe("Kết quả cho " + value);
+      expect(root.textContent).toBe("Results for " + value);
       expect(root.querySelectorAll("*")).toHaveLength(1);
     }),
     { numRuns: 150 }
@@ -1634,13 +1634,13 @@ it("mọi input bounded được giữ như text", () => {
 });
 ```
 
-Ví dụ này cần `renderSearchTerm` được import từ helper mục 51; assertions dựa vào việc helper tạo **một heading h2**, còn raw text không tạo node khác.
+This example requires importing `renderSearchTerm` from the helper in section 51; assertions rely on the helper creating **one `h2` heading**, with raw text creating no extra nodes.
 
-**Giới hạn fuzzing:** Chỉ dùng domain và example count có giới hạn; property test không thay quyền truy cập backend, template sanitizer hay HTTP header tests.
+**Fuzzing boundaries:** Use bounded domains and example counts; property tests do not replace backend access-control, template sanitizer, or HTTP header tests.
 
-## 56. Python test: runtime reflection không được gọi method ngoài allowlist
+## 56. Python test: runtime reflection must not call out-of-allowlist methods
 
-Với `call_action` ở mục 42, có thể test dispatch bằng test double:
+For `call_action` in section 42, test dispatch using a test double:
 
 ```python
 import pytest
@@ -1681,27 +1681,27 @@ def test_unapproved_action_does_not_run(action):
     assert service.calls == []
 ```
 
-**Mẫu này chứng minh action-name allowlist**, chưa test AuthZ cho thao tác được phép. Nếu `preview` đọc dữ liệu thuộc tenant khác, phương thức vẫn phải kiểm tra authenticated principal/resource.
+**This sample proves action-name allowlisting**, without yet testing AuthZ for permitted actions. If `preview` reads data belonging to another tenant, the method must still check authenticated principal/resource.
 
-Đừng đưa arbitrary `getattr`/`Class.forName` source vào security-critical path chỉ vì client-side dropdown chỉ có hai lựa chọn: client có thể gửi request tùy ý.
+Never put arbitrary `getattr`/`Class.forName` sources on security-critical paths simply because a client-side dropdown offers only two choices: clients can send arbitrary requests.
 
-## 57. Redirect và response headers: test chính sách, không chỉ chuỗi
+## 57. Redirects and response headers: test the policy, not just strings
 
-Với `/go` dùng allowlist ở mục 29, các trường hợp nên test:
+For `/go` using the allowlist in section 29, cases to test:
 
-| Input `next` | Kỳ vọng theo policy mẫu |
+| Input `next` | Expected per sample policy |
 | --- | --- |
-| `/dashboard` | 302 đến `/dashboard` |
-| `/profile` | 302 đến `/profile` |
+| `/dashboard` | 302 to `/dashboard` |
+| `/profile` | 302 to `/profile` |
 | `https://example.test` | 400 |
 | `//example.test` | 400 |
 | `javascript:...` | 400 |
-| `/dashboard?extra=1` | 400 nếu không nằm trong allowlist |
-| Percent-encoded path khác | Chấp nhận/từ chối theo parse contract, không tự double-decode |
-| Chuỗi chứa CR/LF | Reject hoặc normalize theo header API policy, không tạo header thứ hai |
-| Unicode/long input | Reject hoặc xử lý theo length/format policy |
+| `/dashboard?extra=1` | 400 if not in allowlist |
+| Other percent-encoded path | Accept/reject per parse contract, do not double-decode |
+| String containing CR/LF | Reject or normalize per header API policy, never emit a second header |
+| Unicode/long input | Reject or handle per length/format policy |
 
-Ví dụ Supertest:
+Supertest example:
 
 ```javascript
 import request from "supertest";
@@ -1726,18 +1726,18 @@ it("redirects to approved route", async () => {
 });
 ```
 
-`app` là Express app export từ route mẫu; trong dự án thực cần import app và middleware/routing phù hợp.
+`app` is the Express app exported from the sample route; in real projects, import the app with full middleware/routing.
 
-**Không coi một redirect ngoài allowlist là reflected XSS theo mặc định**; phân loại đúng open redirect/URL policy. Nếu scheme hỗ trợ script execution trong browser, cần đánh giá cụ thể platform/browser behavior và đường điều hướng.
+**Do not treat an out-of-allowlist redirect as reflected XSS by default**; classify open redirect/URL policy issues accurately. If a scheme supports script execution in the browser, assess platform/browser behavior and navigation paths specifically.
 
-## 58. Stored reflection: test cả quyền người xem và DOM sink
+## 58. Stored reflection: test both viewer authorization and the DOM sink
 
-Một user tạo comment, sau đó admin đọc lại. Test cần hai lớp:
+A user creates a comment, and later an admin reads it. Tests need two layers:
 
-1. **Authorization:** Admin được quyền đọc record theo tenant/scope; user ngoài quyền không được đọc.
-2. **Output:** Nội dung comment là text, không markup trừ khi tính năng rich HTML có sanitizer.
+1. **Authorization:** Admin has permission to read records in tenant/scope; unauthorized users cannot read them.
+2. **Output:** Comment content is text, not markup, unless a rich-HTML feature uses a sanitizer.
 
-Một integration scenario:
+An integration scenario:
 
 ```text
 Given tenant-A user can create comment C
@@ -1750,71 +1750,71 @@ Then access is denied or hidden per application policy
 And tenant-B cannot infer protected content through preview/export
 ```
 
-**Stored reflection là một chuỗi khác reflected XSS trực tiếp**, nhưng cùng phương pháp tìm source/sink. Code review cần nhìn cả DB field owner, serializer, HTML render và AuthZ.
+**Stored reflection is a distinct chain from direct reflected XSS**, yet uses the same source/sink discovery method. Code reviews must inspect DB field ownership, serializers, HTML rendering, and AuthZ.
 
-### Kiểm tra output khác
+### Check other outputs
 
-- Email nội bộ thông báo comment mới.
-- CSV export của moderators.
-- Audit viewer.
-- Search index preview.
-- Slack/ticket integration nếu có.
-- Mobile WebView.
-- CMS/rich text preview.
+- Internal notification emails for new comments.
+- CSV exports for moderators.
+- Audit viewers.
+- Search index previews.
+- Slack/ticket integrations if present.
+- Mobile WebViews.
+- CMS/rich-text previews.
 
-Một fix ở một component không chứng minh mọi nơi hiển thị cùng field đã an toàn.
+Fixing one component does not prove every other display site for the same field is safe.
 
-## 59. CSP và Trusted Types: lớp bổ sung, không thay sửa sink
+## 59. CSP and Trusted Types: supplemental layers, not sink replacements
 
-**Content Security Policy (CSP)** có thể giới hạn nguồn script, inline script và cung cấp báo cáo vi phạm nếu được cấu hình phù hợp. **Trusted Types** trên browsers hỗ trợ có thể hạn chế việc truyền raw strings vào một số DOM injection sinks.
+**Content Security Policy (CSP)** can restrict script origins and inline scripts, and emit violation reports when properly configured. **Trusted Types** in supporting browsers can restrict passing raw strings to certain DOM injection sinks.
 
-Reviewer phải biết:
+Reviewers must know:
 
-- CSP `Report-Only` **không enforce**.
-- CSP có `unsafe-inline` hoặc policy quá rộng giảm hiệu lực.
-- CSP không sửa `innerHTML = untrusted` thành code review good practice.
-- Trusted Types không tự sanitize: policy tạo trusted value phải được kiểm toán.
-- Có browser support/feature differences và third-party libraries phải được xem xét.
-- Escape hatches kiểu `trustedHTML(raw)` có thể triệt tiêu lợi ích của enforcement.
-- Các loại injection khác như SQL/OS/LDAP/XPath không được CSP bảo vệ.
+- CSP `Report-Only` **does not enforce**.
+- CSP with `unsafe-inline` or overly broad policies loses effectiveness.
+- CSP does not turn `innerHTML = untrusted` into good code review practice.
+- Trusted Types do not sanitize automatically: policies creating trusted values must be audited.
+- Browser support/feature differences and third-party libraries must be accounted for.
+- Escape hatches like `trustedHTML(raw)` can nullify enforcement benefits.
+- Other injection types like SQL/OS/LDAP/XPath are not protected by CSP.
 
-### Hướng review đúng
+### Right review workflow
 
-1. Đánh giá data flow và context.
-2. Loại bỏ raw HTML/JS source khi có thể.
-3. Nếu rich markup cần, dùng sanitizer/allowlist.
-4. Bổ sung CSP/Trusted Types/sandbox phù hợp.
-5. Test cả browsers/hydration/third-party integration.
+1. Evaluate data flow and context.
+2. Eliminate raw HTML/JS sources whenever possible.
+3. If rich markup is required, use a sanitizer/allowlist.
+4. Layer CSP/Trusted Types/sandboxing appropriately.
+5. Test across browsers/hydration/third-party integrations.
 
-**Defense-in-depth không thay root-cause fix**.
+**Defense-in-depth does not replace root-cause fixes.**
 
-## 60. Quy trình review thực tế cho một pull request
+## 60. Practical review workflow for a pull request
 
-Giả sử PR thay trang tìm kiếm, một reviewer có thể thực hiện:
+Suppose a PR modifies a search page; a reviewer can execute:
 
-1. **Xác định phạm vi:** Route/component/template mới, backend và frontend liên quan.
-2. **Liệt kê sources:** `q`, `sort`, `next`, error messages, API results.
-3. **Liệt kê sinks:** HTML text, `href`, redirect, SQL search, CSV export, log.
-4. **Tìm raw escape hatches:** `innerHTML`, `dangerouslySetInnerHTML`, `Html.Raw`, `|safe`.
-5. **Truy vết data flow:** Props, state, helpers, services, typed API, storage.
-6. **Đọc config:** Template autoescape, serializers, CSP, trusted proxies, content types.
-7. **Kiểm AuthN/AuthZ:** Ai thấy trang, có dữ liệu tenant khác không?
-8. **Kiểm output context:** Text, attribute, JS, URL, CSS, HTML fragment?
-9. **Kiểm sink API:** Parameter binding, argv, safe URL/HTML API.
-10. **Chạy static findings với triage:** Không gắn lỗi từ một grep line đơn lẻ.
-11. **Thiết kế minimal tests:** Reflected text, DOM structure, error path và redirects.
-12. **Ghi kết luận:** Safe với lý do/needs verification/finding kèm repro.
-13. **Sửa phù hợp:** Tại sink hoặc contract/trust boundary, không regex chữa triệu chứng.
-14. **Theo dõi downstream consumers:** Admin/export/log/email/AI nếu field còn được dùng.
-15. **Đảm bảo regression CI:** Test chạy tự động và reviewer khác hiểu invariant.
+1. **Scope:** New/changed routes, components, templates, backend and frontend.
+2. **List sources:** `q`, `sort`, `next`, error messages, API results.
+3. **List sinks:** HTML text, `href`, redirects, SQL search, CSV export, logs.
+4. **Find raw escape hatches:** `innerHTML`, `dangerouslySetInnerHTML`, `Html.Raw`, `|safe`.
+5. **Trace data flow:** Props, state, helpers, services, typed APIs, storage.
+6. **Read configs:** Template autoescape, serializers, CSP, trusted proxies, content types.
+7. **Check AuthN/AuthZ:** Who views the page; can cross-tenant data appear?
+8. **Check output contexts:** Text, attribute, JS, URL, CSS, HTML fragment?
+9. **Check sink APIs:** Parameter binding, argv, safe URL/HTML APIs.
+10. **Triage static findings:** Never file bugs from a single grep line alone.
+11. **Design minimal tests:** Reflected text, DOM structure, error paths, and redirects.
+12. **Record conclusions:** Safe with rationale / needs verification / finding with repro.
+13. **Fix properly:** At the sink or contract/trust boundary, never symptom-treating regexes.
+14. **Follow downstream consumers:** Admin/export/log/email/AI wherever the field is reused.
+15. **Ensure CI regressions:** Automated tests clearly encoding the invariant for future reviewers.
 
-Một quy trình có thể mở rộng bằng taint analysis, code ownership và security review automation, nhưng **không được bỏ bước xác minh runtime context** khi kết luận một lỗ hổng cụ thể.
+This workflow scales with taint analysis, code ownership, and security review automation, while **never skipping runtime context verification** when confirming a specific vulnerability.
 
-## 61. Case study: search query bị phản chiếu tại đường lỗi
+## 61. Case study: search query reflected on the error path
 
-### Thiết kế cũ
+### Legacy design
 
-Một trang tìm kiếm có template autoescape cho kết quả bình thường, nhưng khi `sort` không hợp lệ backend tạo HTML error string bằng nối chuỗi.
+A search page uses an autoescaping template for normal results, yet when `sort` is invalid the backend builds an HTML error string via concatenation.
 
 ```text
 Request: GET /search?sort=<untrusted-text>
@@ -1826,269 +1826,259 @@ Error path: res.send("<h2>Invalid: " + sort + "</h2>")
 HTML parser reads raw source
 ```
 
-### Review phát hiện
+### Review finding
 
-- Query `sort` là source chưa tin cậy.
-- Validation reject **không kết thúc data flow**.
-- Sink nằm ở `res.send` với content type HTML.
-- Không có contextual encoding.
-- Code ở happy path lại an toàn, nên test chỉ xem kết quả bình thường không bắt lỗi.
+- Query `sort` is an untrusted source.
+- Validation rejection **does not terminate data flow**.
+- Sink sits at `res.send` with HTML content type.
+- Missing contextual encoding.
+- Happy path code is safe, so tests checking only normal results miss the bug.
 
-### Sửa
+### Fix
 
-Trả JSON typed error với field/reason code, hoặc render error template qua autoescape. Không echo raw `sort` khi không cần.
+Return a typed JSON error with field/reason code, or render an error template through autoescaping. Do not echo raw `sort` when unnecessary.
 
 ### Regression
 
-- Query value trông giống HTML phải bị xử lý như data.
-- Đường lỗi không tạo DOM node/attribute mới.
-- HTTP status/error code đúng contract.
-- Không log raw query hoặc PII.
-- Route valid vẫn dùng query builder có allowlist sort field.
+- HTML-looking query values must be treated as data.
+- Error path creates no new DOM nodes/attributes.
+- HTTP status/error codes match the contract.
+- No raw query or PII logged.
+- Valid routes continue using the query builder with sort-field allowlisting.
 
-**Bài học:** Luồng phản chiếu có thể tồn tại chỉ trong nhánh lỗi, và input đã bị validation reject vẫn cần safe output.
+**Lesson:** Reflected paths can exist solely inside error branches, and validation-rejected inputs still require safe output handling.
 
-## 62. Case study: response JSON an toàn, modal DOM không an toàn
+## 62. Case study: safe JSON response, unsafe DOM modal
 
-### Thiết kế cũ
+### Legacy design
 
-Backend trả:
+Backend returns:
 
 ```json
 {
-  "note": "<strong>Xin chào</strong>"
+  "note": "<strong>Hello</strong>"
 }
 ```
 
-`application/json` là biểu diễn data hợp lệ. SPA sau khi fetch:
+`application/json` is a valid data representation. After fetching, the SPA runs:
 
 ```javascript
 const note = await fetch("/api/note/1").then(r => r.json());
 modal.innerHTML = note.note;
 ```
 
-### Review phát hiện
+### Review finding
 
-- Source thật là user note từ DB/API.
-- JSON serialization không phải HTML sanitizer.
-- `modal.innerHTML` là nơi browser parse HTML.
-- Đây là **DOM-based, có thể là stored injection** nếu note đã được lưu.
-- Một scanner chỉ xem backend response content type sẽ bỏ lỡ sink client.
+- True source is a user note from DB/API.
+- JSON serialization is not an HTML sanitizer.
+- `modal.innerHTML` is where the browser parses HTML.
+- This is **DOM-based, and potentially stored injection** if the note was saved.
+- A scanner checking only backend response Content-Type misses the client sink.
 
-### Sửa
+### Fix
 
 ```javascript
 modal.textContent = note.note;
 ```
 
-Nếu nghiệp vụ cần formatting, có rich HTML policy và sanitizer trước raw DOM insertion.
+If business requirements need formatting, apply a rich HTML policy and sanitizer prior to raw DOM insertion.
 
 ### Regression
 
-- API fixture note có markup-like text.
-- DOM modal hiển thị nguyên text.
-- Không có unwanted nodes/attributes/handler side effects.
-- Authorization vẫn được kiểm trên API theo resource/tenant.
+- API fixture note contains markup-looking text.
+- DOM modal displays literal text.
+- No unwanted nodes/attributes/handler side effects.
+- API authorization remains enforced per resource/tenant.
 
-**Bài học:** Tính an toàn của JSON response không được “chuyển tiếp” tự động sang DOM HTML parsing.
+**Lesson:** Safety of a JSON response does not automatically “carry forward” into DOM HTML parsing.
 
-## 63. Case study: action name dùng runtime reflection
+## 63. Case study: action name using runtime reflection
 
-### Thiết kế cũ
+### Legacy design
 
-Một API cho client gửi `action` và backend dùng `getattr(service, action)` hoặc `service[action]` để chọn method.
+An API lets clients send `action` and the backend uses `getattr(service, action)` or `service[action]` to pick a method.
 
-Dù response không có HTML, data từ request đang điều khiển **đường thực thi**. Đây không phải reflected XSS; đó là unsafe dynamic dispatch.
+Although the response contains no HTML, request data controls **the execution path**. This is not reflected XSS; it is unsafe dynamic dispatch.
 
-### Review phát hiện
+### Review finding
 
-- Source: raw `action` từ body.
-- Transform: string coercion, không allowlist.
+- Source: raw `action` from body.
+- Transform: string coercion, no allowlist.
 - Sink: dynamic method/class lookup.
-- Preconditions: request có thể gọi route và target method tồn tại.
-- Tác động phụ thuộc methods reachable và AuthZ.
-- Một tên method bắt đầu bằng underscore/đặc biệt có thể khiến test khác expected.
-- WAF/XSS filter không liên quan.
+- Preconditions: request can reach the route and the target method exists.
+- Impact depends on reachable methods and AuthZ.
+- Underscore/special method names may cause tests to behave differently than expected.
+- WAF/XSS filters are irrelevant.
 
-### Sửa
+### Fix
 
-Sử dụng explicit action→handler map do code sở hữu, validate payload cho từng action và enforce AuthZ trong service. Không expose arbitrary method invocation trong API.
+Use a code-owned explicit action→handler map, validate per-action payloads, and enforce AuthZ inside the service. Never expose arbitrary method invocation over an API.
 
 ### Regression
 
-Test approved actions gọi đúng handler, unapproved names bị từ chối, không có side effects; actions hợp lệ vẫn kiểm object-level permissions.
+Test that approved actions call the exact handler, unapproved names are rejected with zero side effects, and valid actions still check object-level permissions.
 
-**Bài học:** Cần phân biệt **input reflection** (data được trả về) với **runtime reflection** (data quyết định chọn code).
+**Lesson:** Distinguish **input reflection** (data returned in output) from **runtime reflection** (data choosing executable code).
 
-## 64. Case study: SSR initial state bị HTML parser diễn giải sai
+## 64. Case study: SSR initial state misinterpreted by HTML parser
 
-### Thiết kế cũ
+### Legacy design
 
-Một server build HTML page bằng cách ghép JSON initial state trực tiếp vào script element. JSON đúng cú pháp, nhưng embedded HTML parser có quy tắc xử lý end-tag riêng.
+A server builds an HTML page by concatenating JSON initial state directly into a script element. The JSON is syntactically valid, yet the embedded HTML parser has its own end-tag rules.
 
-### Review phát hiện
+### Review finding
 
-- Source: tên/ghi chú/metadata từ request hoặc DB.
+- Source: name/note/metadata from request or DB.
 - Transform: `JSON.stringify`.
-- Sink: HTML source trong `<script>`.
-- Thiếu contract contextual serialization cho HTML embedding.
-- Client/hydration có thể bị ảnh hưởng ngay từ HTML parsing trước khi JSON.parse.
-- CSP có thể giới hạn tác động nhưng không sửa sai cách tạo HTML.
+- Sink: HTML source inside `<script>`.
+- Missing contextual serialization contract for HTML embedding.
+- Client/hydration can be impacted at HTML parsing before `JSON.parse` runs.
+- CSP can limit impact without fixing how HTML is constructed.
 
-### Sửa
+### Fix
 
-Ưu tiên JSON API riêng. Nếu bắt buộc SSR hydration, dùng serializer/framework utility thiết kế cho HTML-embedded JSON và test browser parser behavior. Không tự ghép raw JSON vào `script` source bằng suy luận “JSON đã escape quotes”.
+Prefer a separate JSON API. When SSR hydration is mandatory, use a serializer/framework utility engineered for HTML-embedded JSON and test browser parser behavior. Never concatenate raw JSON into `script` source assuming “JSON already escaped quotes”.
 
 ### Regression
 
-- Dữ liệu chứa markup-like và script-closing-like sequences vẫn được giữ như data.
-- DOM structure không bị thêm/bớt ngoài template.
-- Initial JSON parse đúng, không lộ secrets/fields ngoài quyền.
-- Cùng behavior khi server render và client hydrate.
-- CSP/Trusted Types enforce đúng policy nếu đã bật.
+- Data containing markup-like and script-closing-like sequences remains data.
+- DOM structure has no additions/removals outside the template.
+- Initial JSON parses accurately without exposing secrets/unauthorized fields.
+- Identical behavior during server rendering and client hydration.
+- CSP/Trusted Types policies hold if enabled.
 
-**Bài học:** Một chuỗi có thể qua nhiều grammar liên tiếp; phải review **từng parser layer**, không chỉ serializer đầu tiên.
+**Lesson:** A string can traverse multiple sequential grammars; review **every parser layer**, not just the first serializer.
 
-## 65. Ma trận review “Find reflection input” theo nguồn và ngữ cảnh
+## 65. “Find reflection input” review matrix by source and context
 
-| Source | Sink | Test/review trọng tâm | Kết quả an toàn mong đợi |
+| Source | Sink | Review/test focus | Expected safe outcome |
 | --- | --- | --- | --- |
-| `req.query.q` | HTML text | Template autoescape? | Input hiển thị literal |
-| `req.query.q` | `res.send` HTML concat | Có raw interpolation? | Chuyển sang template/text |
-| `req.query.sort` | Error page | Validation reject có echo value? | Typed error, không raw markup |
-| `req.params.slug` | Breadcrumb | HTML text/attribute encoding? | Không tạo tag/attribute mới |
-| `req.body.comment` | JSON API | Type/content type đúng? | Data JSON, không bypass schema |
-| JSON note từ API | `innerHTML` | Client reparse HTML? | Dùng `textContent` |
-| Query từ URL | React JSX interpolation | Raw HTML escape hatch? | Text node |
-| Query từ URL | React `dangerouslySetInnerHTML` | Sanitizer/provenance? | Không raw user HTML |
-| Store/props | Vue `v-html` | Rich HTML policy? | Không chèn raw nếu chưa được duyệt |
-| Query/state | Angular bypass trust APIs | Giá trị thật sự trusted? | Không bypass trên raw input |
-| URL fragment | DOM `innerHTML` | Không đi server, có taint? | Safe DOM binding |
-| `postMessage` data | DOM `innerHTML` | Origin, schema và sink? | Origin checked + text |
-| Django form value | HTML quoted attribute | Autoescape và quotes? | Không đóng attribute sớm |
-| Jinja value | `render_template_string` source | Có biến thành template grammar? | Template source constant |
-| JSP/Servlet param | HTML writer | HTML text encoding? | Data không thành markup |
-| Razor model string | `Html.Raw` | Source/sanitizer? | Không raw untrusted |
-| Go template value | `template.HTML` | Trusted type tạo ở đâu? | Không cast raw user value |
-| HTTP `next` | `Location` | URL allowlist, redirects? | Chỉ destination được phép |
-| Filename from upload | `Content-Disposition` | Header syntax/CRLF/Unicode? | Safe header builder |
-| Search `q` | SQL string builder | Bind values/identifier map? | Query shape cố định |
-| JSON filters | NoSQL query object | Operator/type schema? | Không cho raw operator object |
-| User action name | `getattr` / method dispatch | Approved action map + AuthZ? | Không gọi method ngoài danh sách |
-| User template | Template compiler | Source/data boundary? | User text chỉ là data hoặc sandbox |
-| Value from log | HTML log viewer | Output encoding? | Text không thành DOM |
-| Value from log | CSV export | Formula interpretation policy? | Cell text |
-| AI tool output | Automation tool | AuthZ và typed args? | Không tự thực thi chỉ thị |
+| `req.query.q` | HTML text | Template autoescaping? | Input displays literally |
+| `req.query.q` | `res.send` HTML concat | Raw interpolation? | Switch to template/text |
+| `req.query.sort` | Error page | Validation reject echoes value? | Typed error, no raw markup |
+| `req.params.slug` | Breadcrumb | HTML text/attribute encoding? | Creates no new tags/attributes |
+| `req.body.comment` | JSON API | Correct type/content type? | JSON data, no schema bypass |
+| JSON note from API | `innerHTML` | Client re-parses HTML? | Use `textContent` |
+| URL query | React JSX interpolation | Raw HTML escape hatch? | Text node |
+| URL query | React `dangerouslySetInnerHTML` | Sanitizer/provenance? | No raw user HTML |
+| Store/props | Vue `v-html` | Rich HTML policy? | No unapproved raw insertion |
+| Query/state | Angular trust-bypass APIs | Truly trusted value? | No bypass on raw input |
+| URL fragment | DOM `innerHTML` | Never hits server, tainted? | Safe DOM binding |
+| `postMessage` data | DOM `innerHTML` | Origin, schema, and sink? | Origin checked + text |
+| Django form value | HTML quoted attribute | Autoescape and quotes? | Cannot close attribute early |
+| Jinja value | `render_template_string` source | Becomes template grammar? | Constant template source |
+| JSP/Servlet param | HTML writer | HTML text encoding? | Data does not become markup |
+| Razor model string | `Html.Raw` | Source/sanitizer? | No raw untrusted content |
+| Go template value | `template.HTML` | Where is trusted type created? | Never cast raw user values |
+| HTTP `next` | `Location` | URL allowlist, redirects? | Approved destinations only |
+| Uploaded filename | `Content-Disposition` | Header syntax/CRLF/Unicode? | Safe header builder |
+| Search `q` | SQL string builder | Bound values/identifier map? | Fixed query shape |
+| JSON filters | NoSQL query object | Operator/type schema? | No raw operator objects |
+| User action name | `getattr` / method dispatch | Approved action map + AuthZ? | Never invoke out-of-list methods |
+| User template | Template compiler | Source/data boundary? | User text is data or sandboxed |
+| Value from log | HTML log viewer | Output encoding? | Text does not become DOM |
+| Value from log | CSV export | Formula interpretation policy? | Plain cell text |
+| AI tool output | Automation tool | AuthZ and typed args? | Cannot self-execute instructions |
 | DB comment | Admin browser | Stored taint + ACL? | No XSS, no cross-tenant leak |
-| Escaped `data-*` | `innerHTML` khi đọc lại | Decode/reparse? | Dùng text sink |
-| Initial JSON state | `<script>` HTML source | HTML-embedded serializer? | HTML parser không bị đổi cấu trúc |
-| CSS class/value | `style`/stylesheet | Property/value allowlist? | Không nhập raw CSS source |
-| URL từ đối tác | Server-side fetch | Scheme/host/DNS/IP policy? | Không SSRF |
-| Raw exception text | HTTP error response | Có stack/query/PII? | Minimal error contract |
-| Raw header | Security audit | Source identity đáng tin? | Metadata do server cấp |
-| Resource ID từ request | Lookup/AuthZ | Canonicalization đồng nhất? | Không đọc nhầm object |
+| Escaped `data-*` | `innerHTML` on readback | Decode/re-parse? | Use text sink |
+| Initial JSON state | `<script>` HTML source | HTML-embedded serializer? | HTML parser structure intact |
+| CSS class/value | `style`/stylesheet | Property/value allowlist? | No raw CSS source input |
+| Partner URL | Server-side fetch | Scheme/host/DNS/IP policy? | No SSRF |
+| Raw exception text | HTTP error response | Stack/query/PII present? | Minimal error contract |
+| Raw header | Security audit | Trusted source identity? | Server-supplied metadata |
+| Request resource ID | Lookup/AuthZ | Consistent canonicalization? | Never reads wrong object |
 
-**Ma trận này là danh mục hướng kiểm tra, không phải danh sách mọi callsite chắc chắn có bug.** Reviewer cần xác nhận reachability, source provenance, contract của sink và bằng chứng quan sát thực.
+**This matrix is a guide for inspection points, not a list of guaranteed bugs at every callsite.** Reviewers must confirm reachability, source provenance, sink contracts, and observed evidence.
 
-## 66. Checklist hoàn chỉnh khi review reflection input
+## 66. Complete checklist when reviewing reflection input
 
-### Xác định entry points và nguồn dữ liệu
+### Identifying entry points and data sources
 
-- [ ] Đã ghi lại endpoint/method/field và caller được phép?
-- [ ] Có query, path params, body, form, cookies, headers, filenames hoặc GraphQL variables?
-- [ ] Có URL hash, `location.search`, `postMessage`, storage hoặc WebSocket/SSE sources ở frontend?
-- [ ] Có dữ liệu do tenant/user khác nhập nhưng được đọc lại từ DB/API?
-- [ ] Có external API/webhook/log/prompt/tool output chưa tin cậy?
-- [ ] Có source nằm trong error handling, debug page hoặc audit viewer?
-- [ ] Có xác minh `X-Forwarded-For`, tenant/actor/request IDs theo trusted context?
-- [ ] Có đánh dấu khác biệt **direct reflection**, DOM-based và stored data flow?
-- [ ] Có kiểm **runtime reflection/dynamic dispatch** khi request được dùng làm action/class/method name?
+- [ ] Documented endpoint/method/field and authorized callers?
+- [ ] Checked query, path params, body, form, cookies, headers, filenames, or GraphQL variables?
+- [ ] Checked URL hash, `location.search`, `postMessage`, storage, or WebSocket/SSE sources on frontend?
+- [ ] Checked data entered by other tenants/users and read back from DB/APIs?
+- [ ] Checked untrusted external APIs/webhooks/logs/prompts/tool outputs?
+- [ ] Checked sources inside error handling, debug pages, or audit viewers?
+- [ ] Verified `X-Forwarded-For`, tenant/actor/request IDs per trusted context?
+- [ ] Distinguished **direct reflection**, DOM-based, and stored data flows?
+- [ ] Checked **runtime reflection/dynamic dispatch** when requests supply action/class/method names?
 
-### Theo dấu qua transformations và codebase
+### Tracing through transformations and the codebase
 
-- [ ] Đã vẽ source→transform→sink và chỉ rõ file/function/callsite?
-- [ ] Đã tìm sinks bằng code search và review wrapper/helper?
-- [ ] Đã theo aliases, assignments, return values, promises, callbacks và state?
-- [ ] Có service boundary, queue/cache/DB hoặc JSON round-trip cần nối trace?
-- [ ] Đã đọc đúng autoescape/template engine/config thay vì đoán?
-- [ ] Mọi hàm tên `sanitize`/`escape` đã được kiểm actual behavior/context?
-- [ ] Có decode/normalize/lowercase/reparse sau validation hoặc encoding không?
-- [ ] Taint có bị coi là trusted chỉ vì vào DB hay được ký nguồn không?
-- [ ] Static analysis có model framework-specific source/sinks và sanitizers không?
-- [ ] Semgrep/CodeQL findings có được xác minh bằng path/reachability thực?
-- [ ] Có path khác chỉ chạy ở error branch, feature flag hoặc admin route?
-- [ ] Có downstream consumer render/export cùng field mà scan chưa bao phủ?
+- [ ] Mapped source→transform→sink with exact file/function/callsites?
+- [ ] Searched sinks via code search and reviewed wrappers/helpers?
+- [ ] Followed aliases, assignments, return values, promises, callbacks, and state?
+- [ ] Connected service boundaries, queues/caches/DB, or JSON round-trips?
+- [ ] Verified actual autoescape/template engine/configs instead of guessing?
+- [ ] Checked actual behavior/context of every function named `sanitize`/`escape`?
+- [ ] Checked for decode/normalize/lowercase/re-parse after validation or encoding?
+- [ ] Avoided marking taint trusted just because it entered DB or had a source signature?
+- [ ] Verified static analysis models framework-specific sources/sinks and sanitizers?
+- [ ] Confirmed Semgrep/CodeQL findings via real paths/reachability?
+- [ ] Checked alternate paths running only in error branches, feature flags, or admin routes?
+- [ ] Checked downstream consumers rendering/exporting the same field missed by scans?
 
-### Output contexts và bảo vệ interpreter
+### Output contexts and interpreter defenses
 
-- [ ] HTML text dùng autoescaping, JSX/text binding hoặc `textContent`?
-- [ ] Quoted attributes dùng safe binding, tên attribute cố định?
-- [ ] Không ghép input vào event handlers, inline script hoặc dynamic template source?
-- [ ] Không dùng `innerHTML`/`outerHTML`/`insertAdjacentHTML` cho raw user text?
-- [ ] React `dangerouslySetInnerHTML`, Vue `v-html`, Angular bypass APIs đều có trust policy?
-- [ ] Django `|safe`/`mark_safe`, Jinja `Markup`/`|safe`, Twig `|raw` đã được review?
-- [ ] Razor `Html.Raw`, Thymeleaf `th:utext` và Go `template.HTML` có nguồn trusted?
-- [ ] Nếu hỗ trợ rich HTML, sanitizer có parser, allowlist và URL restrictions?
-- [ ] JSON nhúng trong HTML/`<script>` dùng serializer contextual phù hợp?
-- [ ] `href`/`src`/`Location` có URL scheme/host/redirect policy?
-- [ ] `Content-Disposition`/custom headers có field grammar và CRLF protection?
-- [ ] CSS properties dùng typed values, không raw stylesheet from user?
-- [ ] SQL/NoSQL có parameterized/typed APIs, dynamic identifiers/operators allowlist?
-- [ ] Shell/process dùng fixed executable, argv, sandbox và allowlist options?
-- [ ] LDAP DN/filter và XPath có encoder/binding đúng grammar?
-- [ ] CSV/XLSX có formula policy ngoài delimiter quoting?
-- [ ] Log viewer có structured logs và safe DOM rendering?
-- [ ] LLM/tool workflow không lấy quyền từ raw text hoặc reflected instructions?
-- [ ] Dynamic class/method lookup có action map và object-level authorization?
-- [ ] CSP/Trusted Types là defense-in-depth, không thay fix ở raw sink?
+- [ ] HTML text uses autoescaping, JSX/text bindings, or `textContent`?
+- [ ] Quoted attributes use safe bindings and fixed attribute names?
+- [ ] Never concatenates input into event handlers, inline scripts, or dynamic template source?
+- [ ] Never uses `innerHTML`/`outerHTML`/`insertAdjacentHTML` on raw user text?
+- [ ] React `dangerouslySetInnerHTML`, Vue `v-html`, Angular bypass APIs all have trust policies?
+- [ ] Django `|safe`/`mark_safe`, Jinja `Markup`/`|safe`, Twig `|raw` reviewed?
+- [ ] Razor `Html.Raw`, Thymeleaf `th:utext`, and Go `template.HTML` have trusted sources?
+- [ ] If rich HTML is supported, does the sanitizer have a parser, allowlist, and URL restrictions?
+- [ ] JSON embedded in HTML/`<script>` uses an appropriate contextual serializer?
+- [ ] `href`/`src`/`Location` enforce URL scheme/host/redirect policies?
+- [ ] `Content-Disposition`/custom headers enforce field grammar and CRLF protection?
+- [ ] CSS properties use typed values, never raw user stylesheets?
+- [ ] SQL/NoSQL use parameterized/typed APIs with allowlisted dynamic identifiers/operators?
+- [ ] Shell/processes use fixed executables, argv, sandboxes, and allowlisted options?
+- [ ] LDAP DNs/filters and XPath use grammar-accurate encoders/bindings?
+- [ ] CSV/XLSX enforce formula policies beyond delimiter quoting?
+- [ ] Log viewers use structured logs and safe DOM rendering?
+- [ ] LLM/tool workflows do not derive authority from raw text or reflected instructions?
+- [ ] Dynamic class/method lookups use action maps and object-level authorization?
+- [ ] CSP/Trusted Types treated as defense-in-depth, not fixes for raw sinks?
 
-### Bằng chứng, quyền, báo cáo và regression
+### Evidence, permissions, reporting, and regressions
 
-- [ ] Có chứng minh user/attacker thực sự điều khiển source không?
-- [ ] Có chứng minh source tới sink trên executable path không?
-- [ ] Có kiểm AuthN/AuthZ và scope tenant/resource?
-- [ ] Có phân biệt “data reflected” với “data interpreted as code/markup”?
-- [ ] Có xác minh Content-Type, parser/DOM behavior và browser thực tế?
-- [ ] Có test error responses, không chỉ happy path?
-- [ ] Có test quotes, `<`, `>`, `&`, entities, Unicode và newlines?
-- [ ] Có DOM test chứng minh không tạo node/attribute ngoài ý định?
-- [ ] Có stored test user A tạo data, authorized user B xem và tenant C bị chặn?
-- [ ] Có test URL redirects/header safety và external destinations?
-- [ ] Có test dynamic dispatch unapproved names không gọi privileged method?
-- [ ] Có test auth-aware SQL/NoSQL query và object-level permissions?
-- [ ] Có code review finding với path, preconditions, expected/actual, impact rõ?
-- [ ] False positives được ghi rationale thay vì bỏ qua?
-- [ ] Những trường hợp thiếu config/runtime evidence được ghi `NEEDS VERIFICATION`?
-- [ ] Reproducer dùng dữ liệu giả, không lộ secrets hay PII?
-- [ ] Regression tests được chạy trong CI/test environment có quyền, không trên production ngoài phạm vi?
-- [ ] Fix loại bỏ unsafe sink hoặc đặt policy đúng context, không regex blacklist?
-- [ ] Có xem lại các places cùng field được dùng sau khi sửa?
+- [ ] Proven whether users/attackers actually control the source?
+- [ ] Proven source reaches sink on an executable path?
+- [ ] Verified AuthN/AuthZ and tenant/resource scoping?
+- [ ] Distinguished “data reflected” from “data interpreted as code/markup”?
+- [ ] Verified Content-Type, parser/DOM behavior, and real browsers?
+- [ ] Tested error responses, not just happy paths?
+- [ ] Tested quotes, `<`, `>`, `&`, entities, Unicode, and newlines?
+- [ ] DOM tests prove no unintended nodes/attributes are created?
+- [ ] Stored tests verify user A creates data, authorized user B views, and tenant C is blocked?
+- [ ] Tested URL redirects/header safety and external destinations?
+- [ ] Tested dynamic dispatch rejecting unapproved names without calling privileged methods?
+- [ ] Tested auth-aware SQL/NoSQL queries and object-level permissions?
+- [ ] Code review findings clearly record path, preconditions, expected/actual, and impact?
+- [ ] False positives documented with rationale rather than silently ignored?
+- [ ] Cases lacking config/runtime evidence recorded as `NEEDS VERIFICATION`?
+- [ ] Reproducers use synthetic data without exposing secrets or PII?
+- [ ] Regression tests run in authorized CI/test environments, never out-of-scope production?
+- [ ] Fixes eliminate unsafe sinks or apply context-specific policies rather than regex blacklists?
+- [ ] Re-inspected other sites using the same field after fixing?
 
-## 67. Ghi nhớ
+## 67. Key takeaways
 
-**Find reflection input** là một kỹ thuật code review dựa trên **nguồn gốc dữ liệu và nơi dữ liệu được sử dụng**, không chỉ tìm thấy một query parameter xuất hiện trong HTML hay một API trả lại giá trị.
+**Find reflection input** is a code review technique grounded in **data provenance and where data is consumed**, rather than merely noticing a query parameter appearing in HTML or an API echoing a value.
 
-Mười nguyên tắc cốt lõi:
+Ten core principles:
 
-1. **Tìm source thực:** HTTP query/body/headers, DOM URL/hash/messages, DB/external data.
-2. **Theo đường taint:** Assignment, decode, normalize, helper, state, API, queue và storage **không tự xóa trust risk**.
-3. **Tìm sink thật:** Response, DOM HTML, JavaScript/CSS/URL, SQL/NoSQL, shell, template, logs, CSV và tools.
-4. **Phân loại đúng reflection:** Phản chiếu text là hành vi bình thường; XSS/injection chỉ xuất hiện khi data bị interpreter dùng như cú pháp ngoài ý định.
-5. **Xác minh output context:** Autoescaping đúng context và safe APIs ưu tiên hơn regex blacklist.
-6. **Đừng bỏ qua error paths:** Input bị reject vẫn có thể xuất hiện trong error page hoặc log viewer.
-7. **Không tin storage hoặc serialization:** JSON/DB/HTML-encoded text có thể bị parse lại ở sink khác.
-8. **Nhận biết runtime reflection riêng:** Dynamic class/method dispatch từ user input cần explicit allowlist và authorization.
-9. **Dùng công cụ nhưng không bỏ reasoning:** Code search, Semgrep, CodeQL giúp tìm candidates; path/reachability và browser/sink tests mới củng cố kết luận.
-10. **Sửa tận gốc và khóa hồi quy:** Chọn safe text binding, contextual encoding, sanitizer có policy, bound queries và typed APIs; test DOM, quyền và side effects.
+1. **Find real sources:** HTTP queries/bodies/headers, DOM URLs/hashes/messages, DB/external data.
+2. **Trace taint:** Assignment, decoding, normalization, helpers, state, APIs, queues, and storage **do not clear trust risks on their own**.
+3. **Find real sinks:** Responses, DOM HTML, JavaScript/CSS/URLs, SQL/NoSQL, shells, templates, logs, CSVs, and tools.
+4. **Classify reflection properly:** Echoing text is normal behavior; XSS/injection occurs only when data is treated by an interpreter as unintended syntax.
+5. **Verify output context:** Context-appropriate autoescaping and safe APIs beat regex blacklists.
+6. **Do not overlook error paths:** Rejected inputs can still appear in error pages or log viewers.
+7. **Do not blindly trust storage or serialization:** JSON/DB/HTML-encoded text can be re-parsed at another sink.
+8. **Recognize runtime reflection separately:** User-driven dynamic class/method dispatch needs explicit allowlists and authorization.
+9. **Use tools without dropping reasoning:** Code search, Semgrep, and CodeQL find candidates; path/reachability and browser/sink tests confirm conclusions.
+10. **Fix at the root and lock against regressions:** Choose safe text bindings, contextual encoding, policy-driven sanitizers, bound queries, and typed APIs; test DOM, permissions, and side effects.
 
-**Bất biến quan trọng nhất:** **Dữ liệu từ request, browser, DB hoặc bất kỳ nguồn không tin cậy nào có thể được trả lại cho người dùng như dữ liệu, nhưng không được tự trở thành HTML/JS/CSS/SQL/shell/template syntax, tên phương thức có quyền hoặc chỉ thị công cụ. Mỗi lần dữ liệu vượt một ranh giới parser hay quyền, reviewer phải chứng minh giá trị vẫn được dùng đúng ngữ cảnh và đúng thẩm quyền.**
-
-
-
-
-
-
-
-
-
-
+**Most important invariant:** **Data from requests, browsers, DBs, or any untrusted source may be returned to users as data, but must never become HTML/JS/CSS/SQL/shell/template syntax, privileged method names, or tool instructions. Every time data crosses a parser or authority boundary, reviewers must prove it remains in the proper context and under proper authorization.**

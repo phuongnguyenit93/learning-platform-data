@@ -1,93 +1,93 @@
-# Version của định dạng lưu trữ password hash
+# Password hash storage format version
 
-> **Chương:** Định dạng lưu trữ
+> **Chapter:** Hash Storage Format
 >
-> **Học phần:** SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING — lưu và xác minh mật khẩu an toàn trước nguy cơ dò đoán ngoại tuyến; phân biệt password hashing với mã hóa thông thường; so sánh Argon2id, bcrypt, scrypt, PBKDF2; thực hành salt, hiệu chỉnh chi phí, nâng cấp hash và bảo vệ luồng đăng nhập.
+> **Module:** SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING — safely storing and verifying passwords against offline guessing; distinguishing password hashing from general encryption; comparing Argon2id, bcrypt, scrypt, and PBKDF2; practicing salting, tuning costs, upgrading hashes, and protecting the login flow.
 >
-> **Mục tiêu:** Hiểu vì sao password hash cần thông tin version, phân biệt các lớp version, đọc metadata định dạng PHC của Argon2id và xây dựng quy trình xác minh/nâng cấp nhiều thế hệ hash mà không làm mất khả năng đăng nhập.
+> **Objective:** Understand why password hashes require version information, distinguish versioning layers, read Argon2id PHC format metadata, and build a verification/upgrade flow across multiple hash generations without breaking user logins.
 
-## 1. Version của định dạng là gì?
+## 1. What is a storage format version?
 
-Một dịch vụ tồn tại nhiều năm có thể lưu mật khẩu được tạo ở các giai đoạn khác nhau: tài khoản cũ sử dụng PBKDF2, nhóm khác dùng bcrypt, tài khoản mới dùng Argon2id. Ngay cả những hash Argon2id cũng có thể được tạo với các tham số m/t/p khác nhau. Nếu chỉ lưu một chuỗi digest mà không có thông tin diễn giải, hệ thống khó biết cách xác minh từng bản ghi.
+A service operating for many years may store passwords created during different eras: legacy accounts using PBKDF2, another cohort using bcrypt, and newer accounts using Argon2id. Even Argon2id hashes may have been generated with varying `m/t/p` parameters. If only a raw digest string is saved without interpretation metadata, the system cannot tell how to verify each record.
 
-**Storage format version** (phiên bản định dạng lưu trữ) xác định cách ứng dụng **đọc và hiểu cấu trúc** một bản ghi password hash: trường nào được lưu, định dạng byte/Base64/PHC nào được dùng, thuật toán nào hợp lệ và trình xác minh cần được chọn ra sao.
+The **storage format version** specifies how the application **reads and interprets the structure** of a password hash record: which fields are stored, which byte/Base64/PHC encoding is used, which algorithms are valid, and how the verifier must be selected.
 
-Ví dụ mô hình minh họa:
+Illustrative model example:
 
 ~~~text
-Hệ thống đời đầu:
+Early-generation system:
   format_version = 1
   scheme = pbkdf2_sha256
   iterations = 200000
   salt = <Base64>
   digest = <Base64>
 
-Hệ thống mới:
+Newer system:
   format_version = 2
   scheme = argon2id
   encoded_hash = $argon2id$v=19$m=65536,t=3,p=1$...$...
 
-Khi tăng chi phí Argon2id:
-  vẫn format_version = 2, scheme = argon2id
-  encoded_hash chứa giá trị m/t/p mới và salt mới
+When increasing Argon2id cost:
+  still format_version = 2, scheme = argon2id
+  encoded_hash carries new m/t/p values and a new salt
 ~~~
 
-Các giá trị trên chỉ diễn giải cấu trúc, **không phải hash hợp lệ**. Version giúp chọn đúng phương thức đọc, nhưng **version cao hơn không tự động đồng nghĩa bảo mật hơn**: an toàn vẫn phụ thuộc thuật toán, chi phí, salt, entropy mật khẩu và biện pháp bảo vệ đăng nhập.
+The values above illustrate structure only and are **not valid hashes**. Versioning selects the right reading logic, yet **a higher version does not automatically mean stronger security**: security still depends on the algorithm, cost, salt, password entropy, and login defenses.
 
-## 2. Phân biệt version của định dạng, thuật toán và chính sách
+## 2. Distinguishing format version, algorithm version, and policy
 
-Cụm từ “version của hash” có thể ám chỉ nhiều khái niệm khác nhau:
+The phrase “hash version” can refer to several distinct concepts:
 
-| Loại thông tin | Chức năng | Ví dụ | Khi thay đổi |
+| Information type | Function | Example | When it changes |
 | --- | --- | --- | --- |
-| **Format/schema version** | Cách ứng dụng đóng gói và đọc bản ghi. | format 1 lưu nhiều cột PBKDF2, format 2 lưu PHC Argon2id. | Khi thay đổi cấu trúc dữ liệu hoặc quy tắc đọc. |
-| **Algorithm identifier** | Tên thuật toán xác minh. | argon2id, bcrypt, scrypt, pbkdf2_sha256. | Khi chuyển thuật toán. |
-| **Algorithm version** | Phiên bản của chính thuật toán. | Argon2 v=19, tương ứng 0x13. | Khi định nghĩa thuật toán thay đổi. |
-| **Cost/work factor** | Tài nguyên phải dùng để hash và verify. | Argon2id m=65536, t=3, p=1; bcrypt cost=12. | Khi muốn tăng độ khó dò đoán và đủ tài nguyên. |
-| **Policy revision** | Chính sách hiện hành để đánh giá hash có cần nâng cấp. | password-policy-2026-11. | Khi ngưỡng chi phí hoặc quy định đổi. |
-| **Pepper key version** | Chọn bí mật pepper nằm ngoài database. | pepper_version=3. | Khi luân chuyển pepper. |
-| **Record revision** | Phát hiện cập nhật đồng thời trên cùng bản ghi. | password_revision=17. | Sau mỗi lần thay mật khẩu hoặc rehash. |
+| **Format/schema version** | How the application packages and reads the record. | format 1 stores multi-column PBKDF2; format 2 stores Argon2id PHC. | When data layout or reading rules change. |
+| **Algorithm identifier** | Name of the verification algorithm. | argon2id, bcrypt, scrypt, pbkdf2_sha256. | When switching algorithms. |
+| **Algorithm version** | Version of the algorithm itself. | Argon2 v=19, corresponding to 0x13. | When the algorithm specification changes. |
+| **Cost/work factor** | Resources required to hash and verify. | Argon2id m=65536, t=3, p=1; bcrypt cost=12. | When raising guessing difficulty and capacity allows. |
+| **Policy revision** | Current policy deciding whether a hash needs upgrading. | password-policy-2026-11. | When cost thresholds or rules change. |
+| **Pepper key version** | Selects the external pepper secret outside the database. | pepper_version=3. | When rotating the pepper. |
+| **Record revision** | Detects concurrent updates on the same record. | password_revision=17. | After every password change or rehash. |
 
-Không nên sử dụng chung một trường mang tên version cho nhiều mục đích:
+Do not overload a single `version` field for multiple purposes:
 
-- **format_version = 2** nghĩa là ứng dụng sử dụng schema số 2.
-- **Argon2id v=19** chỉ phiên bản thuật toán, không phải schema 19 hay năm 2019.
-- **Argon2id t=3** là số lượt xử lý bộ nhớ, không phải version thứ ba.
-- **pepper_version = 3** là định danh khóa bí mật, không phải số vòng băm.
-- **password_revision** hữu ích cho cập nhật có điều kiện, không phản ánh sức mạnh của hash.
+- **format_version = 2** means the application uses schema number 2.
+- **Argon2id v=19** denotes the algorithm version, not schema 19 or the year 2019.
+- **Argon2id t=3** is the memory pass count, not the third version.
+- **pepper_version = 3** is a secret key identifier, not a hash iteration count.
+- **password_revision** helps with conditional updates and does not reflect hash strength.
 
-Ứng dụng không bắt buộc phải tạo tất cả những trường trên. Chỉ lưu metadata cần thiết; tránh nhân bản cùng một thông số vào hai nơi nếu có nguy cơ chúng mâu thuẫn.
+An application does not have to create all of these fields. Store only necessary metadata; avoid duplicating the same parameter in two places if they could fall out of sync.
 
-## 3. Version trong định dạng PHC của Argon2id
+## 3. Version inside Argon2id's PHC format
 
-Argon2id thường lưu theo **PHC string format**, một chuỗi tự mô tả có thuật toán, phiên bản, chi phí, salt và kết quả:
+Argon2id is commonly stored in the **PHC string format**, a self-describing string containing the algorithm, version, cost, salt, and output:
 
 ~~~text
 $argon2id$v=19$m=65536,t=3,p=1$<salt-base64>$<digest-base64>
 ~~~
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 | --- | --- |
-| **argon2id** | Biến thể Argon2 dùng cho password hashing. |
-| **v=19** | Phiên bản Argon2, viết thập phân của 0x13. |
-| **m=65536** | Memory cost theo KiB: 65.536 KiB = 64 MiB. |
-| **t=3** | Time cost: số lượt xử lý, không phải số giây. |
-| **p=1** | Parallelism/lane của phép hash. |
-| **salt** | Dữ liệu ngẫu nhiên riêng cho lần tạo hash. |
-| **digest** | Kết quả mật mã dùng để kiểm tra ứng viên mật khẩu. |
+| **argon2id** | Argon2 variant used for password hashing. |
+| **v=19** | Argon2 version, decimal representation of 0x13. |
+| **m=65536** | Memory cost in KiB: 65,536 KiB = 64 MiB. |
+| **t=3** | Time cost: number of passes, not seconds. |
+| **p=1** | Parallelism/lanes of the hash computation. |
+| **salt** | Random data unique to that hash creation. |
+| **digest** | Cryptographic output used to check candidate passwords. |
 
-Một số dữ liệu Argon2 cũ có thể sử dụng **v=16** (0x10). Không được chỉ thay chuỗi v=16 thành v=19 rồi coi là nâng cấp thành công: hai phiên bản có quy tắc tính toán khác nhau, cần **verify bằng đúng phiên bản cũ** nếu được thư viện/chính sách hỗ trợ rồi hash lại **mật khẩu vừa nhập** bằng phiên bản hiện hành.
+Some older Argon2 data may use **v=16** (0x10). Never simply replace the string `v=16` with `v=19` and treat it as upgraded: the two versions compute differently, so you must **verify with the exact legacy version** if supported by the library/policy, then rehash the **newly entered password** under the current version.
 
-Đổi m, t, p có thể **không cần tăng format_version** của ứng dụng. Chẳng hạn hai hash:
+Changing `m`, `t`, or `p` may **not require incrementing the application's `format_version`**. For instance, these two hashes:
 
 ~~~text
 $argon2id$v=19$m=19456,t=2,p=1$...$...
 $argon2id$v=19$m=65536,t=3,p=1$...$...
 ~~~
 
-cùng thuộc thuật toán Argon2id v=19; sự khác biệt là tham số chi phí và salt/digest. Trong lần verify, thư viện lấy **m/t/p đã lưu** từ chuỗi hash cũ. Khi cần, ứng dụng tạo một hash mới với thông số hiện tại và salt mới sau khi mật khẩu được xác minh thành công.
+both belong to Argon2id v=19; they differ only in cost parameters and salt/digest. During verification, the library extracts the **stored m/t/p** from the old hash string. When needed, the application creates a new hash with current parameters and a fresh salt after the password verifies successfully.
 
-### Ví dụ thư viện cấp cao
+### High-level library example
 
 ~~~python
 from argon2 import PasswordHasher, Type
@@ -107,24 +107,24 @@ assert encoded.startswith("$argon2id$v=19$")
 assert hasher.verify(encoded, password)
 ~~~
 
-Thư viện **argon2-cffi** tự tạo salt, lưu các tham số cùng digest và cung cấp API verify. Mật khẩu trong ví dụ là giả lập. Không tự nối mật khẩu và salt rồi chạy SHA-256; SHA-256 là hàm băm nhanh, không phải password hashing chuyên dụng có chi phí cao.
+The **argon2-cffi** library generates salts automatically, embeds parameters alongside the digest, and provides the verify API. The password in the example is a mock value. Never concatenate password and salt and run SHA-256; SHA-256 is a fast hash, not a dedicated high-cost password hashing function.
 
-## 4. Version ở bcrypt, scrypt và PBKDF2
+## 4. Versioning in bcrypt, scrypt, and PBKDF2
 
-Không có một cách đóng gói version dùng chung bắt buộc cho mọi thuật toán.
+There is no single mandatory version-packaging convention across all algorithms.
 
-| Thuật toán | Cách nhận diện thường gặp | Metadata phải giữ để verify |
+| Algorithm | Common identifier | Metadata required for verification |
 | --- | --- | --- |
-| **Argon2id** | Chuỗi PHC bắt đầu bằng tên thuật toán. | Algorithm version, m, t, p, salt, digest. |
-| **bcrypt** | Tiền tố như $2a$, $2b$, $2y$ tùy hệ thống. | Biến thể bcrypt, cost, salt, hash. |
-| **scrypt** | Có thể là chuỗi tự mô tả theo thư viện hoặc nhiều cột riêng. | N, r, p, salt, digest length, encoding. |
-| **PBKDF2-HMAC** | Thường là định dạng do framework/ứng dụng quy định. | PRF (ví dụ HMAC-SHA256), iterations, salt, digest. |
+| **Argon2id** | PHC string starting with algorithm name. | Algorithm version, m, t, p, salt, digest. |
+| **bcrypt** | Prefixes such as `$2a$`, `$2b$`, `$2y$` depending on the system. | bcrypt variant, cost, salt, hash. |
+| **scrypt** | May be a library self-describing string or separate columns. | N, r, p, salt, digest length, encoding. |
+| **PBKDF2-HMAC** | Usually a framework/application-defined format. | PRF (e.g., HMAC-SHA256), iterations, salt, digest. |
 
-Với bcrypt, ví dụ **$2b$12$...** có phần $2b$ biểu thị biến thể và số **12** là cost; 12 không phải version. Không nên sửa tiền tố các biến thể bcrypt bằng thay chuỗi nếu chưa chứng minh tính tương thích. Nhiều triển khai bcrypt cũ chỉ xử lý **72 byte đầu** của mật khẩu: vấn đề này đặc biệt quan trọng khi hỗ trợ passphrase dài hoặc Unicode.
+For bcrypt, `$2b$12$...` has `$2b$` denoting the variant and **12** denoting the cost; 12 is not a version. Do not rewrite bcrypt variant prefixes via string replacement without proving compatibility. Many older bcrypt implementations process only the **first 72 bytes** of a password: this matters especially when supporting long passphrases or Unicode.
 
-Với scrypt/PBKDF2, tên thuật toán và số vòng không thể suy ra an toàn chỉ từ độ dài digest. Một giá trị 32 byte cũng có thể do rất nhiều thuật toán tạo ra. Khi hệ thống cũ dùng định dạng riêng, phải kiểm kê đúng tham số và mã hóa trước khi viết verifier tương thích.
+For scrypt/PBKDF2, the algorithm name and iteration count cannot be safely inferred from digest length alone. A 32-byte value can be produced by many algorithms. When a legacy system uses a custom format, inventory the exact parameters and encoding before writing a compatible verifier.
 
-Ví dụ một đối tượng legacy tự định nghĩa:
+Example of a custom legacy object:
 
 ~~~json
 {
@@ -136,66 +136,66 @@ Ví dụ một đối tượng legacy tự định nghĩa:
 }
 ~~~
 
-Số vòng 200.000 ở đây là **metadata giả định của bản ghi cũ**, không phải khuyến nghị tạo PBKDF2 hash mới. Không được thay iterations của bản ghi cũ bằng cấu hình mới trước khi verify.
+The `200000` iterations here are **hypothetical legacy record metadata**, not a recommendation for creating new PBKDF2 hashes. Never replace an old record's iterations with the current configuration before verifying.
 
-## 5. Thiết kế database có format version rõ ràng
+## 5. Designing a database with an explicit format version
 
-Khi có cả hai thế hệ hash, một schema minh họa:
+When two hash generations coexist, an illustrative schema:
 
 ~~~text
 users
   id
-  password_format_version      # 1 = PBKDF2 nhiều cột, 2 = PHC Argon2id
+  password_format_version      # 1 = multi-column PBKDF2, 2 = Argon2id PHC
   password_scheme              # pbkdf2_sha256 | argon2id
-  password_hash                # digest legacy hoặc PHC
-  legacy_salt_b64              # nullable, chỉ với format 1
-  legacy_iterations            # nullable, chỉ với format 1
-  password_revision            # quản lý thay đổi đồng thời
+  password_hash                # legacy digest or PHC
+  legacy_salt_b64              # nullable, format 1 only
+  legacy_iterations            # nullable, format 1 only
+  password_revision            # manages concurrent updates
   password_changed_at
 ~~~
 
-Đối với Argon2id, **một chuỗi PHC đã chứa salt và cost**, vì vậy không bắt buộc có thêm cột salt/memory_cost để xác minh. Nếu ứng dụng lưu cả thông số ngoài PHC để làm báo cáo, cần định nghĩa **nguồn sự thật** và từ chối bản ghi mâu thuẫn.
+For Argon2id, **a single PHC string already contains salt and cost**, so extra salt/memory_cost columns are not strictly required for verification. If an application stores parameters outside PHC for reporting, define a **single source of truth** and reject inconsistent records.
 
-Các ràng buộc quan trọng:
+Key constraints:
 
-1. Tổ hợp **format_version=2 + scheme=argon2id** phải đi với chuỗi PHC Argon2id hợp lệ. Nếu bên trong bắt đầu bằng tiền tố bcrypt, không thử bcrypt để “cứu” dữ liệu.
-2. **Format 1** phải có đúng trường salt, iterations và digest được kiểm chứng; thiếu metadata không thể được thay bằng salt hoặc vòng lặp mặc định.
-3. **Pepper version**, nếu có, là trường riêng định tuyến bí mật nằm trong secret manager/HSM. Không đặt chính pepper cạnh password hash.
-4. Nếu hệ thống từng trim mật khẩu, chuyển encoding hoặc chuẩn hóa Unicode, **quy tắc legacy** cũng phải được ghi rõ khi verify; đổi format không tự cho phép thay đổi giá trị mật khẩu.
-5. Server kiểm soát metadata và quyền ghi; **client không được chỉ định thuật toán/version** để quyết định cách xác minh.
+1. The combination **format_version=2 + scheme=argon2id** must pair with a valid Argon2id PHC string. If the inner value starts with a bcrypt prefix, do not try bcrypt to “rescue” the data.
+2. **Format 1** must carry verified salt, iterations, and digest fields; missing metadata must never be filled in with a default salt or iteration count.
+3. **Pepper version**, if present, is a separate field routing to a secret inside a secret manager/HSM. Never store the pepper itself next to the password hash.
+4. If the system previously trimmed passwords, converted encodings, or normalized Unicode, the **legacy rule** must also be explicitly preserved during verification; changing formats does not authorize altering password semantics.
+5. The server controls metadata and write access; **clients must never specify the algorithm/version** to dictate how verification runs.
 
-## 6. Version-aware verification: đọc đúng, không tự downgrade
+## 6. Version-aware verification: read accurately, never auto-downgrade
 
-Bộ xác minh nhiều phiên bản cần chọn thuật toán từ **bản ghi tin cậy ở server** thay vì cố đoán từ mật khẩu hoặc thử mọi phương án đến khi khớp.
+A multi-version verifier must select the algorithm from the **trusted server-side record** rather than guessing from the password or trying every option until one matches.
 
 ~~~mermaid
 flowchart TD
-    A["Yêu cầu đăng nhập"] --> B["Rate limit + giới hạn input"]
-    B --> C["Nạp bản ghi format_version + scheme"]
-    C --> D{"Version và scheme có hợp lệ?"}
-    D -- "format 1 PBKDF2" --> E["Đọc salt + iterations legacy"]
-    D -- "format 2 Argon2id" --> F["Kiểm tra PHC và giới hạn m/t/p"]
-    D -- "Không hỗ trợ" --> X["Fail closed; khôi phục/reset"]
-    E --> G["Verify bằng PBKDF2-HMAC đúng metadata"]
-    F --> H["Thư viện Argon2id verify"]
-    G --> I{"Mật khẩu khớp?"}
+    A["Login request"] --> B["Rate limit + input bounds"]
+    B --> C["Load format_version + scheme record"]
+    C --> D{"Are version and scheme valid?"}
+    D -- "format 1 PBKDF2" --> E["Read legacy salt + iterations"]
+    D -- "format 2 Argon2id" --> F["Check PHC and m/t/p bounds"]
+    D -- "Unsupported" --> X["Fail closed; recover/reset"]
+    E --> G["Verify with PBKDF2-HMAC using exact metadata"]
+    F --> H["Argon2id library verify"]
+    G --> I{"Password matches?"}
     H --> I
-    I -- "Không" --> J["Báo lỗi chung; không rehash"]
-    I -- "Có" --> K["Kiểm tra MFA/chính sách"]
-    K --> L{"Scheme/cost đã đạt chính sách?"}
-    L -- "Chưa" --> M["Rehash mật khẩu vừa nhập, salt mới"]
-    M --> N["Cập nhật nguyên tử bằng CAS"]
-    L -- "Rồi" --> O["Thiết lập phiên an toàn"]
+    I -- "No" --> J["Generic error; no rehash"]
+    I -- "Yes" --> K["Check MFA/policies"]
+    K --> L{"Scheme/cost meets policy?"}
+    L -- "No" --> M["Rehash entered password, new salt"]
+    M --> N["Atomic update via CAS"]
+    L -- "Yes" --> O["Establish secure session"]
     N --> O
 ~~~
 
-**Nguyên tắc fail closed:** gặp version lạ, thiếu salt, scheme không hỗ trợ hoặc hash hỏng thì không được bỏ qua mật khẩu, không chuyển sang so sánh SHA-1 đơn thuần và không tự thử tất cả thuật toán. Trả thông báo xác thực chung cho bên ngoài, cảnh báo lỗi metadata ở kênh vận hành và đưa tài khoản hợp lệ vào luồng khôi phục khi cần.
+**Fail-closed principle:** upon encountering an unknown version, missing salt, unsupported scheme, or corrupted hash, never skip the password check, never fall back to plain SHA-1 comparison, and never try all algorithms sequentially. Return a generic authentication failure externally, alert on metadata errors in operational channels, and route legitimate accounts through recovery when needed.
 
-**Kiểm soát tài nguyên:** Format tự mô tả có thể chứa cost. Nếu m/t/p hay iterations cực lớn, một verifier không kiểm soát có thể tiêu thụ CPU/RAM nghiêm trọng. Hãy kiểm tra độ dài bản ghi, dạng ký tự, version và **giới hạn cost của từng phiên bản hỗ trợ** trước phép hash nặng. Không tin nguyên vẹn vào metadata hash bị lỗi hoặc do đối thủ có quyền sửa DB tạo ra.
+**Resource controls:** Self-describing formats can embed cost parameters. If `m/t/p` or iterations are huge, an unchecked verifier can consume severe CPU/RAM. Validate record length, character format, version, and **cost limits for each supported version** before expensive hashing. Never blindly trust corrupted hash metadata or values planted by an attacker with DB write access.
 
-## 7. Ví dụ Python: đọc hai version và chuẩn bị nâng cấp
+## 7. Python example: reading two versions and preparing upgrades
 
-Ví dụ sau minh họa một hệ thống **đã xác định chính xác** rằng format 1 lưu PBKDF2-HMAC-SHA256 với UTF-8 và một phạm vi iterations cụ thể; format 2 lưu chuỗi PHC Argon2id. Phạm vi legacy trong code là **phạm vi tương thích được khảo sát cho ví dụ**, không phải mức khuyến nghị sản xuất. Khi áp dụng cho cơ sở dữ liệu thực, phải điều chỉnh theo inventory, test vector và hạn mức vận hành đã kiểm chứng.
+The following example illustrates a system that has **precisely verified** that format 1 stores PBKDF2-HMAC-SHA256 with UTF-8 and a specific iteration range; format 2 stores Argon2id PHC strings. The legacy range in the code is an **example compatibility range**, not a production recommendation. When applying to a real database, adjust to your vetted inventory, test vectors, and operational limits.
 
 ~~~bash
 pip install argon2-cffi
@@ -227,7 +227,7 @@ class PasswordRecord:
 
 
 class UnsupportedPasswordRecord(Exception):
-    """Bản ghi hỏng hoặc không thuộc phiên bản được phép."""
+    """Corrupted record or outside permitted versions."""
 
 
 argon = PasswordHasher(
@@ -259,7 +259,7 @@ def strict_b64(value: str, max_chars: int) -> bytes:
 
 def verify_legacy_pbkdf2(password: str, rec: PasswordRecord) -> bool:
     rounds = rec.legacy_iterations
-    # Đã khảo sát dữ liệu legacy của ví dụ; không dùng để tạo hash mới.
+    # Surveyed legacy data for this example; never use to create new hashes.
     if type(rounds) is not int or not 50_000 <= rounds <= 1_000_000:
         raise UnsupportedPasswordRecord("Unsupported legacy iterations")
 
@@ -278,8 +278,8 @@ def validate_supported_argon2id_phc(encoded: str) -> None:
     if not isinstance(encoded, str) or len(encoded) > 512:
         raise UnsupportedPasswordRecord("Invalid PHC size/type")
 
-    # Định dạng PHC chuẩn do thư viện ở bài này tạo ra.
-    # Parser production nên do thư viện mật mã đáng tin cậy cung cấp.
+    # Standard PHC format produced by the library in this lesson.
+    # Production parsers should be provided by a trusted crypto library.
     match = re.fullmatch(
         r"[$]argon2id[$]v=19[$]m=([1-9][0-9]*),"
         r"t=([1-9][0-9]*),p=([1-9][0-9]*)"
@@ -290,7 +290,7 @@ def validate_supported_argon2id_phc(encoded: str) -> None:
         raise UnsupportedPasswordRecord("Unsupported Argon2id PHC")
 
     m, t, p = (int(match.group(i)) for i in (1, 2, 3))
-    # Giới hạn cho môi trường DEMO, không phải quy tắc chung.
+    # Bounds for DEMO environment, not a universal rule.
     if not (8192 <= m <= 131072 and 1 <= t <= 8 and 1 <= p <= 4):
         raise UnsupportedPasswordRecord("Argon2id cost outside limits")
 
@@ -322,15 +322,15 @@ def verify_and_prepare_upgrade(
     raise UnsupportedPasswordRecord("Unknown format version/scheme")
 ~~~
 
-Các điểm cần lưu ý:
+Key points to note:
 
-- **V1**: server lấy iterations và salt **đã lưu** để verify. Khi đúng, tạo một bản ghi **format 2** từ mật khẩu vừa nhập.
-- **V2**: kiểm tra PHC Argon2id v=19 và giới hạn m/t/p; thư viện verify bằng salt/cost trong hash. Nếu chính sách mới yêu cầu, sử dụng API **check_needs_rehash** để tạo hash mới.
-- **Argon2id v=19** và **format_version=2** mang ý nghĩa hoàn toàn khác nhau.
-- Vùng chấp nhận cost ở đây là **giới hạn minh họa cho một hệ thống**, không thay thế hồ sơ an toàn của tổ chức. Nếu phát hiện dữ liệu Argon2id v=16 hoặc chi phí vượt phạm vi đã hỗ trợ, cần handler riêng được kiểm tra hoặc quy trình khôi phục; **không âm thầm sửa version**.
-- Code không kết nối DB hoặc cấp session. Trong thực tế, phải có rate limiting, giới hạn tác vụ hash đồng thời, kiểm soát độ dài input, MFA khi phù hợp, quản lý pepper nếu có và các bước xử lý lỗi kín thông tin người dùng.
+- **V1**: the server reads the **stored** iterations and salt to verify. When valid, it builds a **format 2** record from the newly entered password.
+- **V2**: validates Argon2id v=19 PHC and `m/t/p` bounds; the library verifies using the embedded salt/cost. If current policy requires stronger parameters, it uses **check_needs_rehash** to create a new hash.
+- **Argon2id v=19** and **format_version=2** have completely different meanings.
+- The cost acceptance ranges here are **illustrative bounds for one system**, not a substitute for an organization's security baseline. If Argon2id v=16 data or out-of-range costs are discovered, use a tested dedicated handler or recovery workflow; **never silently rewrite the version**.
+- The code does not connect to a DB or issue sessions. In practice, enforce rate limiting, concurrent hash limits, input length checks, MFA where appropriate, pepper management if applicable, and error handling that conceals user status.
 
-### Thử các phiên bản và mật khẩu sai
+### Testing versions and wrong passwords
 
 ~~~python
 record_v2 = create_current_record("Passphrase minh hoa du dai 2026")
@@ -358,13 +358,13 @@ else:
     raise AssertionError("Unsupported version was accepted")
 ~~~
 
-Đây là ví dụ học tập có thể chạy khi thực hành, **chưa phải bộ kiểm thử đầy đủ của ứng dụng**. Với format 1, cần bổ sung test vector giả lập từ chính hệ thống legacy đã được xác nhận để tránh sai khác encoding, salt, PRF hoặc số vòng.
+This is a runnable learning example, **not a complete application test suite**. For format 1, add test vectors modeled after the verified legacy system to avoid mismatches in encoding, salt, PRF, or iteration counts.
 
-## 8. Cập nhật version nguyên tử bằng compare-and-swap
+## 8. Atomic version updates via compare-and-swap
 
-Khi một đăng nhập đang rehash mật khẩu PBKDF2 sang Argon2id, người dùng có thể đồng thời đổi hoặc reset mật khẩu trên thiết bị khác. Nếu chỉ UPDATE theo user ID, hash mới từ bản ghi cũ có thể ghi đè lần thay đổi gần nhất.
+While one login is rehashing a PBKDF2 password to Argon2id, the user might simultaneously change or reset their password on another device. Updating solely by user ID could overwrite the most recent change with a hash derived from the old record.
 
-Đối với schema có **password_revision**, dùng lệnh cập nhật có điều kiện:
+For schemas with **password_revision**, use a conditional update:
 
 ~~~sql
 UPDATE users
@@ -381,74 +381,74 @@ WHERE id = :user_id
   AND password_revision = :old_revision;
 ~~~
 
-Phải tăng **password_revision** ở mọi thao tác thay đổi hash hoặc mật khẩu. Nếu không có hàng nào được cập nhật, có thể một yêu cầu khác đã nâng cấp hoặc đã reset mật khẩu. Không ghi đè vô điều kiện và không cấp phiên dựa vào trạng thái mật khẩu đã bị thay thế mà chưa kiểm tra lại theo chính sách xác thực.
+Increment **password_revision** on every password or hash change. If zero rows are updated, another request already upgraded or reset the password. Never overwrite unconditionally, and never issue a session based on superseded password state without re-evaluating authentication policy.
 
-Không được đưa mật khẩu gốc, chuỗi hash hoặc pepper vào log để tìm lỗi migration. Theo dõi bằng mã lỗi và số liệu tổng hợp: số bản ghi theo format, số rehash thành công, CAS conflict, lỗi định dạng, độ trễ và tài nguyên.
+Never log original passwords, hash strings, or peppers to debug migration failures. Track progress with error codes and aggregate counts: records per format, successful rehashes, CAS conflicts, format errors, latency, and resource usage.
 
-## 9. Rollout, rollback và gỡ phiên bản cũ
+## 9. Rollout, rollback, and retiring old versions
 
-Trong hệ thống nhiều instance, phiên bản phần mềm cũ có thể không hiểu hash format mới. Vì vậy triển khai cần tuân theo **đọc được trước, ghi mới sau**:
+In multi-instance systems, older software versions may not understand a new hash format. Therefore, rollouts must follow **read first, write later**:
 
-| Giai đoạn | Khả năng đọc | Định dạng ghi | Mục tiêu |
+| Phase | Read capability | Write format | Objective |
 | --- | --- | --- | --- |
-| **Chuẩn bị** | Format 1. | Format 1. | Kiểm kê dữ liệu và xác định verifier legacy đúng. |
-| **Mở rộng** | Format 1 + 2. | Tạm thời format 1. | Tất cả instance/API đổi mật khẩu đã đọc được Argon2id PHC. |
-| **Chuyển ghi** | Format 1 + 2. | Chỉ format 2. | Không tạo thêm hash legacy; bật rehash khi verify thành công. |
-| **Di chuyển dần** | Hai format có giới hạn thời gian. | Chỉ format 2. | Theo dõi hash legacy còn lại và chi phí Argon2id. |
-| **Ngừng legacy** | Chỉ format 2; format 1 dẫn tới quy trình reset. | Chỉ format 2. | Loại bỏ verifier/secret cũ khi không còn phụ thuộc hợp lệ. |
+| **Prepare** | Format 1. | Format 1. | Inventory data and confirm exact legacy verifiers. |
+| **Expand** | Format 1 + 2. | Temporarily format 1. | All instances/password-change APIs can read Argon2id PHC. |
+| **Switch writes** | Format 1 + 2. | Format 2 only. | Stop creating legacy hashes; enable rehash upon successful verification. |
+| **Gradual migration** | Both formats with a time limit. | Format 2 only. | Monitor remaining legacy hashes and Argon2id resource cost. |
+| **Retire legacy** | Format 2 only; format 1 routes to reset flow. | Format 2 only. | Remove old verifiers/secrets once no legitimate dependency remains. |
 
-**Rollback phải tương thích với dữ liệu đã ghi**. Khi đã lưu format 2, không thể quay về ứng dụng chỉ hiểu format 1 mà vẫn mong các tài khoản mới được đăng nhập. Có thể tạm ngừng tự động rehash khi có sự cố, nhưng vẫn phải giữ khả năng verify Argon2id đã lưu.
+**Rollbacks must remain compatible with already-written data.** Once format 2 records exist, you cannot roll back to an application build that understands only format 1 and expect new accounts to log in. You may pause automatic rehashing during an incident, while keeping Argon2id verification active.
 
-Với tài khoản lâu không đăng nhập, rehash không tự xảy ra vì server không có mật khẩu gốc. Phải đặt thời hạn hỗ trợ legacy và có luồng đặt lại mật khẩu đã xác minh danh tính. **Không** chuyển bản ghi PBKDF2 sang Argon2id bằng cách hash lại digest PBKDF2 rồi giả định đã có hash mật khẩu gốc.
+For dormant accounts that never log in, automatic rehashing never triggers because the server lacks the original password. Set a retirement deadline for legacy support and provide an identity-verified password reset flow. **Never** convert PBKDF2 records to Argon2id by re-hashing the PBKDF2 digest and pretending it is a hash of the original password.
 
-### Pepper rotation là một phiên bản riêng
+### Pepper rotation is a separate version
 
-Ví dụ một bản ghi có thể mang đồng thời format 2, Argon2id v=19 và pepper_version=1. Đổi pepper sang v2 **không nhất thiết đổi format**, nhưng với kiểu pre-hash HMAC, thường vẫn cần xác minh mật khẩu thật rồi rehash. Chỉ sửa pepper_version trong database không tạo được hash tương ứng với pepper mới. Nội dung pepper phải được quản lý trong secret manager/HSM, tách khỏi bảng password hash.
+For example, a record can simultaneously carry format 2, Argon2id v=19, and `pepper_version=1`. Rotating the pepper to v2 **does not necessarily change the format**, yet with HMAC pre-hashing, it typically still requires verifying the real password and rehashing. Editing `pepper_version` alone in the database does not create a hash matching the new pepper. The pepper value itself must be managed in a secret manager/HSM, separate from the password hash table.
 
-## 10. Những sai lầm thường gặp
+## 10. Common mistakes
 
-| Sai lầm | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Nhầm Argon2id v=19 với format_version=19. | Chọn sai schema và parser. | Tách version thuật toán với version ứng dụng. |
-| Nhầm t=3 hoặc bcrypt cost=12 là version. | Hiểu sai việc điều chỉnh độ khó. | Cost là tham số thuật toán, không phải schema version. |
-| Thay tiền tố Argon2 v=16 thành v=19. | Hash không được tính lại và có thể không verify. | Verify theo phiên bản hỗ trợ rồi rehash từ mật khẩu đúng. |
-| Ép verify mọi hash cũ bằng cost mới. | Mật khẩu đúng bị từ chối. | Lấy cost/salt từ bản ghi cũ. |
-| Cho client chọn thuật toán hash để xác minh. | Rủi ro algorithm downgrade. | Server định tuyến theo metadata có kiểm soát. |
-| Thử bcrypt/PBKDF2/SHA-1 lần lượt tới khi khớp. | Hành vi không xác định, khó audit. | Allowlist đúng tổ hợp version + scheme. |
-| Đọc m/t/p hoặc iterations không giới hạn. | Có thể bị ép cấp phát RAM/CPU quá mức. | Kiểm soát kích thước và ngân sách trước verify. |
-| Metadata bên ngoài mâu thuẫn với PHC. | Parser có thể hiểu sai và che giấu lỗi dữ liệu. | Một nguồn sự thật và xác nhận tổ hợp hợp lệ. |
-| Rollback về instance chỉ biết legacy. | Tài khoản format mới không thể đăng nhập. | Phát hành khả năng đọc format mới trước khi ghi. |
-| Cập nhật hash chỉ dựa trên user ID. | Có thể ghi đè thao tác reset mật khẩu đồng thời. | Dùng CAS với password_revision và hash/schema cũ. |
+| Confusing Argon2id `v=19` with `format_version=19`. | Selects wrong schema and parser. | Separate algorithm version from application version. |
+| Mistaking `t=3` or bcrypt `cost=12` for a version. | Misunderstands difficulty tuning. | Cost is an algorithm parameter, not a schema version. |
+| Replacing Argon2 `v=16` prefix with `v=19`. | Hash is not recomputed and may fail verification. | Verify with the supported version, then rehash from the right password. |
+| Forcing all old hashes to verify with the new cost. | Valid passwords get rejected. | Read cost/salt from the old record. |
+| Letting clients choose the hash algorithm for verification. | Algorithm downgrade risk. | Server routes from controlled metadata. |
+| Trying bcrypt/PBKDF2/SHA-1 sequentially until one matches. | Non-deterministic behavior, hard to audit. | Allowlist exact version + scheme pairs. |
+| Reading unbounded `m/t/p` or iterations. | Can be forced to over-allocate RAM/CPU. | Enforce size and budget checks before verifying. |
+| External metadata contradicts PHC. | Parser may misinterpret and mask data corruption. | Single source of truth and validate consistent pairs. |
+| Rolling back to an instance supporting only legacy. | New-format accounts cannot log in. | Ship new-format reading before writing. |
+| Updating hash by user ID alone. | Can overwrite concurrent password resets. | Use CAS with `password_revision` and old hash/schema. |
 
-## 11. Tình huống tự kiểm tra
+## 11. Self-check scenario
 
-Một hệ thống chứa ba tài khoản:
+A system holds three accounts:
 
 ~~~text
-A: format 1, PBKDF2-HMAC-SHA256 với iterations cũ
-B: format 2, Argon2id v=19 nhưng m/t thấp
-C: format 2, Argon2id v=19 với m/t hiện hành
+A: format 1, PBKDF2-HMAC-SHA256 with legacy iterations
+B: format 2, Argon2id v=19 but low m/t
+C: format 2, Argon2id v=19 with current m/t
 ~~~
 
-**A** phải được verify theo schema PBKDF2 và iterations đã lưu. Nếu đúng, tạo hash Argon2id mới với salt mới và cập nhật thành format 2 bằng CAS.
+**A** must be verified using the stored PBKDF2 schema and iterations. If valid, generate a new Argon2id hash with a fresh salt and update to format 2 via CAS.
 
-**B** phải được verify theo m/t **trong PHC cũ**; nếu đúng và policy hiện hành yêu cầu mạnh hơn, tạo PHC mới với m/t mới. **Format version vẫn là 2** vì cách đóng gói không đổi.
+**B** must be verified using the `m/t` **inside the old PHC string**; if valid and current policy requires stronger parameters, generate a new PHC string with the new `m/t`. **Format version remains 2** because the packaging did not change.
 
-**C** được verify bằng Argon2id và không cần rehash nếu đạt policy. Số lần đăng nhập không phải lý do tăng format version.
+**C** is verified with Argon2id and needs no rehash if it meets policy. Login count is not a reason to increment the format version.
 
-### Checklist thiết kế
+### Design checklist
 
-1. Định nghĩa rõ từng format_version và tổ hợp scheme hỗ trợ.
-2. Phân biệt version schema, version thuật toán, cost, pepper key và record revision.
-3. Hash mới dùng thuật toán password hashing chuyên dụng với salt ngẫu nhiên riêng.
-4. Verifier đọc đúng metadata cũ, dùng allowlist và fail closed với version không hỗ trợ.
-5. Kiểm soát kích thước record, m/t/p hoặc iterations, số tác vụ hash chạy đồng thời.
-6. Kiểm thử format legacy, PHC v=19, hash hỏng, thiếu salt, cost lớn bất thường và mật khẩu sai.
-7. Mọi instance đọc được format mới trước khi bật ghi mới; rollback vẫn đọc được hash đã tạo.
-8. Chỉ rehash từ **mật khẩu đã xác minh**, dùng salt mới và cập nhật CAS.
-9. Duy trì TLS, rate limiting, MFA khi thích hợp, bảo vệ phiên và log không chứa bí mật.
-10. Có thời hạn loại bỏ legacy và luồng reset cho tài khoản không hoạt động.
+1. Define each `format_version` and supported scheme combination explicitly.
+2. Separate schema version, algorithm version, cost, pepper key, and record revision.
+3. New hashes use a dedicated password hashing algorithm with a unique random salt.
+4. Verifier reads exact legacy metadata, applies an allowlist, and fails closed on unsupported versions.
+5. Bound record size, `m/t/p` or iterations, and concurrent hash operations.
+6. Test legacy formats, PHC v=19, corrupted hashes, missing salts, abnormally high costs, and wrong passwords.
+7. Every instance can read the new format before enabling writes; rollbacks can still read newly created hashes.
+8. Rehash only from a **verified password**, using a new salt and CAS updates.
+9. Maintain TLS, rate limiting, MFA where appropriate, session protection, and secret-free logs.
+10. Set a legacy deprecation deadline and a reset flow for inactive accounts.
 
-**Ghi nhớ:** Version của định dạng là **hợp đồng đọc dữ liệu** giúp hệ thống xác minh đúng hash của từng thế hệ. Nó không phải tên thuật toán, cost hay chỉ số độ mạnh. Lưu đủ metadata tự mô tả, giới hạn tài nguyên, định tuyến đúng verifier và nâng cấp hash sau đăng nhập hợp lệ giúp hệ thống tăng sức chống dò đoán ngoại tuyến mà vẫn giữ khả năng đăng nhập cho người dùng hiện hữu.
+**Key takeaway:** A format version is a **data-reading contract** enabling a system to verify hashes from every era accurately. It is not an algorithm name, cost, or strength score. Storing complete self-describing metadata, bounding resources, routing to the right verifier, and upgrading hashes after valid logins let a system strengthen offline-guessing resistance while keeping existing users able to sign in.
 
-**Tài liệu tham khảo:** [RFC 9106 — Argon2 Memory-Hard Function](https://www.rfc-editor.org/rfc/rfc9106), [OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html), [argon2-cffi API](https://argon2-cffi.readthedocs.io/en/stable/api.html), [RFC 7914 — scrypt](https://www.rfc-editor.org/rfc/rfc7914) và [NIST SP 800-63B](https://pages.nist.gov/800-63-4/sp800-63b.html). Đối chiếu phiên bản thư viện và chính sách bảo mật hiện hành trước khi sử dụng production.
+**References:** [RFC 9106 — Argon2 Memory-Hard Function](https://www.rfc-editor.org/rfc/rfc9106), [OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html), [argon2-cffi API](https://argon2-cffi.readthedocs.io/en/stable/api.html), [RFC 7914 — scrypt](https://www.rfc-editor.org/rfc/rfc7914), and [NIST SP 800-63B](https://pages.nist.gov/800-63-4/sp800-63b.html). Check library versions and current security policies before production use.

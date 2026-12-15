@@ -1,195 +1,195 @@
-# Recovery control mapping — Ánh xạ kiểm soát khôi phục tài khoản
+# Recovery control mapping
 
-## 1. Vấn đề cần giải quyết
+## 1. The problem to solve
 
-Một nhóm phát triển có thể đã triển khai token dùng một lần, xác minh MFA và nhật ký khôi phục nhưng vẫn lúng túng khi được hỏi: “Kiểm soát này đáp ứng yêu cầu nào, áp dụng cho luồng nào và bằng chứng ở đâu?”. Chiều ngược lại cũng thường xảy ra: bảng tuân thủ ghi “đã đáp ứng” nhưng chỉ liên kết tới tài liệu thiết kế, trong khi helpdesk vẫn có quyền bỏ qua xác minh danh tính.
+A development team may have implemented single-use tokens, MFA verification, and recovery logs yet still struggle when asked: "Which requirement does this control satisfy, which flows does it apply to, and where is the evidence?". The reverse also happens frequently: a compliance matrix marks "satisfied" while linking only to design documentation, whereas helpdesk still has permission to bypass identity verification.
 
-**Recovery control mapping** là việc lập quan hệ có thể kiểm chứng giữa yêu cầu, rủi ro, kiểm soát và hành vi thực tế của hệ thống khôi phục tài khoản. Kết quả tốt cho phép người đọc đi theo cả hai chiều:
+**Recovery control mapping** is establishing verifiable relationships between requirements, risks, controls, and the actual behavior of the account recovery system. A good mapping allows the reader to trace in both directions:
 
 ```text
-Yêu cầu có phiên bản và phạm vi
-    → rủi ro cần xử lý
-    → mục tiêu kiểm soát
-    → điểm thực thi trong hệ thống
-    → kiểm thử và bằng chứng vận hành
-    → kết luận cùng giới hạn của kết luận
+Versioned and scoped requirement
+    → risk to address
+    → control objective
+    → enforcement points in the system
+    → tests and operational evidence
+    → conclusion along with the limits of that conclusion
 
-Một thay đổi ở endpoint recovery
-    → kiểm soát bị ảnh hưởng
-    → yêu cầu cần đánh giá lại
-    → bằng chứng phải thu thập lại
+A change to a recovery endpoint
+    → affected controls
+    → requirements needing re-evaluation
+    → evidence that must be re-collected
 ```
 
-Trong phạm vi `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, ánh xạ phải bao quát việc mất mật khẩu, MFA, passkey hoặc thiết bị xác thực; đồng thời xem xét chống lạm dụng, xác minh danh tính và session sau khôi phục. Chỉ kiểm tra trang “Quên mật khẩu” sẽ bỏ sót phần lớn đường đi có thể dẫn tới chiếm đoạt tài khoản.
+Within the scope of `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, the mapping must cover loss of password, MFA, passkey, or authentication device, while also examining anti-abuse, identity verification, and post-recovery sessions. Checking only the "Forgot password" page misses most paths that can lead to account takeover.
 
-Sau bài học, người đọc cần có khả năng xây dựng một ma trận kiểm soát recovery, phân biệt yêu cầu nguồn với quyết định thiết kế nội bộ, xác định bằng chứng phù hợp và diễn đạt chính xác mức độ đáp ứng. Một ma trận kỹ thuật hỗ trợ đánh giá tuân thủ; bản thân nó không tạo ra chứng nhận hoặc kết luận pháp lý cho toàn tổ chức.
+After this lesson, the reader should be able to build a recovery control matrix, distinguish source requirements from internal design decisions, identify appropriate evidence, and accurately express the level of satisfaction. A technical matrix supports compliance assessment; by itself, it does not produce a certification or legal conclusion for the entire organization.
 
-## 2. Phân biệt những đối tượng thường bị gộp chung
+## 2. Distinguishing artifacts that are often conflated
 
-| Đối tượng | Câu hỏi nó trả lời | Ví dụ trong recovery |
+| Artifact | Question it answers | Example in recovery |
 | --- | --- | --- |
-| Yêu cầu nguồn | Điều gì được yêu cầu trong bối cảnh áp dụng? | Một yêu cầu thuộc phiên bản tiêu chuẩn đã chọn |
-| Rủi ro | Điều gì có thể gây thiệt hại? | Người kiểm soát hộp thư dùng reset password để vô hiệu hóa MFA |
-| Mục tiêu kiểm soát | Tính chất bảo vệ nào cần được duy trì? | Khôi phục mật khẩu không tự cấp quyền thay thế yếu tố MFA |
-| Cơ chế triển khai | Hệ thống duy trì tính chất đó bằng cách nào? | Recovery grant có purpose riêng; endpoint MFA không chấp nhận grant reset password |
-| Bằng chứng | Dữ liệu nào cho phép kiểm tra tuyên bố? | Phiên bản policy, kết quả test, cấu hình triển khai, mẫu sự kiện đã che dữ liệu |
-| Kết quả kiểm thử | Hành vi nào đã được quan sát? | Grant reset password bị từ chối khi gọi endpoint thay MFA |
-| Kết luận đánh giá | Có thể khẳng định điều gì trong phạm vi nào? | Luồng web ở release được kiểm thử đáp ứng mục tiêu này; luồng helpdesk còn thiếu bằng chứng |
+| Source requirement | What is required in the applicable context? | A requirement from the selected standard version |
+| Risk | What could cause harm? | Someone controlling the mailbox uses password reset to disable MFA |
+| Control objective | What protective property must be maintained? | Password recovery does not automatically grant permission to replace MFA factors |
+| Implementation mechanism | How does the system maintain that property? | Recovery grant has a dedicated purpose; MFA endpoint rejects password-reset grants |
+| Evidence | What data allows verifying the claim? | Policy version, test results, deployment configuration, redacted event samples |
+| Test result | What behavior was observed? | Password-reset grant was rejected when calling the MFA replacement endpoint |
+| Assessment conclusion | What can be affirmed and within what scope? | The web flow in the tested release meets this objective; the helpdesk flow lacks evidence |
 
-“Có dùng JWT” là mô tả công nghệ. “Không thể dùng quyền reset mật khẩu để thay MFA” là mục tiêu kiểm soát. “Test trên release X đã từ chối thao tác chéo purpose” là một mẩu bằng chứng. Ba câu không thay thế được nhau.
+"Uses JWT" is a technology description. "Password reset permission cannot be used to replace MFA" is a control objective. "Tests on release X rejected cross-purpose operations" is a piece of evidence. The three statements are not interchangeable.
 
-Một kiểm soát có thể liên quan đến nhiều yêu cầu; một yêu cầu cũng có thể cần nhiều kiểm soát. Quan hệ này thường là nhiều–nhiều. Không ép bảng thành một yêu cầu tương ứng đúng một API hoặc một bài test.
+One control may relate to multiple requirements; one requirement may also need multiple controls. This relationship is usually many-to-many. Do not force the table into one requirement mapping to exactly one API or one test.
 
-## 3. Chốt phạm vi trước khi điền ma trận
+## 3. Lock down scope before filling the matrix
 
-### 3.1. Liệt kê mọi đường khôi phục và quyền được cấp
+### 3.1. Enumerate all recovery paths and granted permissions
 
-Một ứng dụng có thể có các đường đi sau:
+An application may have the following paths:
 
-| Đường đi | Điểm tin cậy cần xem xét | Quyền cuối luồng cần kiểm tra |
+| Path | Trust points to examine | End-of-flow permissions to verify |
 | --- | --- | --- |
-| Quên mật khẩu, còn MFA | Bằng chứng được dùng để cho phép đặt mật khẩu mới | Đặt mật khẩu; không mặc nhiên xóa MFA |
-| Mất MFA, còn yếu tố khác | Policy cho phép thay thế yếu tố nào, dựa trên tổ hợp bằng chứng nào | Đăng ký yếu tố thay thế và xử lý yếu tố bị mất |
-| Mất một thiết bị có passkey | Có còn authenticator hợp lệ khác không; ai quản lý việc phục hồi credential | Quản lý credential đúng tài khoản và đúng phạm vi |
-| Mất toàn bộ phương tiện xác thực | Cơ chế recovery đã thiết lập trước và điều kiện xác minh lại | Gắn authenticator mới sau khi đủ điều kiện |
-| Helpdesk hỗ trợ | Quyền của nhân viên, nguồn xác minh, phê duyệt và ghi nhận quyết định | Quyền khôi phục có giới hạn, không phải quyền đăng nhập tùy ý |
-| Tài khoản qua IdP | Phần nào do IdP thực thi, phần nào do ứng dụng thực thi | Đồng bộ trạng thái tài khoản, credential và session theo hợp đồng |
-| Recovery khi nghi bị chiếm đoạt | Những kênh hoặc session nào có thể đã bị đối phương kiểm soát | Khôi phục quyền kiểm soát và chặn tiếp tục truy cập trái phép |
+| Forgot password, MFA intact | Evidence used to allow setting a new password | Set password; do not implicitly remove MFA |
+| Lost MFA, other factor intact | Which factor policy allows replacing, based on which combination of evidence | Enroll replacement factor and handle the lost factor |
+| Lost a device with a passkey | Whether another valid authenticator remains; who manages credential recovery | Manage credentials for the right account and right scope |
+| Lost all authentication methods | Pre-established recovery mechanism and re-verification conditions | Bind a new authenticator once conditions are met |
+| Helpdesk assistance | Staff permissions, verification sources, approval, and decision recording | Scoped recovery permission, not arbitrary login permission |
+| Accounts via IdP | Which part the IdP enforces, which part the application enforces | Synchronize account state, credentials, and sessions per contract |
+| Recovery under suspected compromise | Which channels or sessions may already be controlled by an adversary | Restore control and block continued unauthorized access |
 
-Không giả định passkey luôn đồng bộ hoặc luôn gắn với một thiết bị. Thuộc tính triển khai ảnh hưởng tới việc “mất điện thoại” có thực sự làm mất khả năng xác thực hay không. Khi chưa xác định được mô hình, ghi điều kiện chưa rõ thay vì tự coi mọi passkey có cùng khả năng phục hồi.
+Do not assume passkeys are always synced or always bound to a single device. Implementation properties affect whether "losing a phone" actually causes loss of authentication capability. When the model has not yet been determined, record the condition as unknown rather than assuming all passkeys share the same recoverability.
 
-### 3.2. Chốt các chiều phạm vi
+### 3.2. Lock down scope dimensions
 
-Mỗi bản đánh giá cần nhận diện ít nhất sản phẩm, release, môi trường, loại tài khoản, tenant, kênh truy cập và thành phần có thẩm quyền quyết định. Với hệ thống nhiều tenant, “tenant A đã bật policy” không chứng minh tenant B được bảo vệ.
+Each assessment should identify at least the product, release, environment, account class, tenant, access channel, and authoritative decision component. In a multi-tenant system, "tenant A has enabled the policy" does not prove tenant B is protected.
 
-Ví dụ một tuyên bố phạm vi đủ cụ thể:
+Example of a sufficiently specific scope statement:
 
-> Đánh giá luồng recovery tự phục vụ trên web và luồng helpdesk của tài khoản khách hàng thuộc tenant thử nghiệm T-A, release minh họa R-42. IdP bên ngoài được đánh giá theo phần trách nhiệm chia sẻ; tài khoản nhân viên và ứng dụng di động nằm ngoài mẫu thử này.
+> Assess the self-service recovery flow on web and the helpdesk flow for customer accounts belonging to test tenant T-A, illustrative release R-42. The external IdP is assessed under the shared responsibility split; employee accounts and the mobile app are out of scope for this test sample.
 
-Đây là phạm vi minh họa, không phải bằng chứng một cuộc đánh giá thực tế đã diễn ra. Khi dùng trong công việc, thay bằng dữ liệu thật và ghi riêng phần chưa được kiểm tra.
+This is an illustrative scope, not evidence that an actual assessment took place. When using it in practice, replace it with real data and separately record what has not been tested.
 
-## 4. Chọn nguồn và quản lý phiên bản yêu cầu
+## 4. Selecting sources and managing requirement versions
 
-### 4.1. Các loại nguồn có vai trò khác nhau
+### 4.1. Different source types serve different roles
 
-| Loại nguồn | Cách sử dụng trong mapping | Điều cần tránh |
+| Source type | How to use in mapping | What to avoid |
 | --- | --- | --- |
-| Quy định pháp luật có áp dụng | Xác định nghĩa vụ cùng điều kiện áp dụng | Suy nghĩa vụ cụ thể chỉ từ tên một điều luật |
-| Tiêu chuẩn hoặc khung đánh giá được lựa chọn | Lấy yêu cầu đúng phiên bản và phạm vi cam kết | Gắn nhãn đáp ứng toàn bộ tiêu chuẩn từ vài kiểm soát |
-| Hướng dẫn kỹ thuật | Hỗ trợ thiết kế, test và phân tích khoảng trống | Gọi mọi khuyến nghị là nghĩa vụ pháp lý |
-| Hợp đồng và cam kết khách hàng | Xác định yêu cầu bổ sung cho dịch vụ hoặc tenant | Áp dụng một điều khoản của khách hàng này cho mọi khách hàng |
-| Policy nội bộ | Ghi quyết định của tổ chức và người phê duyệt | Gán ngược quyết định nội bộ thành yêu cầu nguyên văn của tiêu chuẩn |
+| Applicable laws and regulations | Identify obligations along with applicability conditions | Inferring specific obligations solely from the name of a statute |
+| Selected standard or assessment framework | Take requirements with the exact committed version and scope | Labeling the entire standard as satisfied based on a few controls |
+| Technical guidance | Support design, testing, and gap analysis | Calling every recommendation a legal obligation |
+| Contracts and customer commitments | Identify additional requirements for a service or tenant | Applying one customer's clause to all customers |
+| Internal policy | Record organizational decisions and approver | Retroactively attributing internal decisions as verbatim standard requirements |
 
-Một yêu cầu “thu hồi mọi session cũ sau recovery nghi bị chiếm đoạt” có thể là policy nội bộ phù hợp với rủi ro của sản phẩm. Khi nguồn chỉ yêu cầu cung cấp một lựa chọn thu hồi, không ghi rằng nguồn bắt buộc tự động thu hồi trong mọi trường hợp.
+A requirement to "revoke all old sessions after suspected-compromise recovery" may be an internal policy suited to the product's risk. When a source only requires providing an option to revoke, do not record that the source mandates automatic revocation in all cases.
 
-### 4.2. Một số điểm tham chiếu đã đối chiếu
+### 4.2. Selected cross-checked reference points
 
-Các điểm sau được đối chiếu ngày 24/11/2026. Phần diễn giải phục vụ bài học; khi lập hồ sơ chính thức cần đọc điều kiện và thuật ngữ của nguồn.
+The following points were checked on 2026-11-24. The interpretations are for educational purposes; when preparing formal records, read the conditions and terminology of the source directly.
 
-**NIST SP 800-63B-4:** mục 4.2 phân biệt recovery với thay authenticator khi vẫn còn khả năng xác thực. Mục 4.2.2 quy định điều kiện theo IAL/AAL; mục 4.2.3 đề cập thông báo recovery. Không suy “có email OTP” là đủ cho mọi mức bảo đảm. Xem [NIST — Authenticator Event Management](https://pages.nist.gov/800-63-4/sp800-63b/events/) và [bản công bố SP 800-63B-4](https://csrc.nist.gov/pubs/sp/800/63/B/4/final).
+**NIST SP 800-63B-4:** Section 4.2 distinguishes recovery from authenticator replacement when authentication capability still remains. Section 4.2.2 specifies conditions by IAL/AAL; Section 4.2.3 addresses recovery notifications. Do not infer that "having email OTP" suffices for every assurance level. See [NIST — Authenticator Event Management](https://pages.nist.gov/800-63-4/sp800-63b/events/) and [the SP 800-63B-4 publication](https://csrc.nist.gov/pubs/sp/800/63/B/4/final).
 
-**OWASP ASVS 5.0.0:** `6.4.3` liên quan reset mật khẩu không vượt qua MFA; `6.4.4` liên quan mức bằng chứng danh tính khi mất yếu tố MFA; `6.4.6` giới hạn khả năng quản trị viên chọn mật khẩu người dùng. `6.3.7` liên quan thông báo thay đổi thông tin xác thực. Đây là các điểm tham chiếu, không phải toàn bộ yêu cầu của chương. Xem [ASVS 5.0.0 — Authentication](https://github.com/OWASP/ASVS/blob/v5.0.0/5.0/en/0x15-V6-Authentication.md).
+**OWASP ASVS 5.0.0:** `6.4.3` relates to password reset not bypassing MFA; `6.4.4` relates to identity evidence levels when an MFA factor is lost; `6.4.6` restricts administrators' ability to choose user passwords. `6.3.7` relates to credential change notifications. These are reference points, not the entirety of the chapter's requirements. See [ASVS 5.0.0 — Authentication](https://github.com/OWASP/ASVS/blob/v5.0.0/5.0/en/0x15-V6-Authentication.md).
 
-**OWASP ASVS 5.0.0 về session:** `7.4.3` yêu cầu cung cấp lựa chọn kết thúc các session khác sau thay đổi hoặc loại bỏ yếu tố xác thực; `7.5.1` liên quan tái xác thực trước thay đổi thuộc tính nhạy cảm ảnh hưởng đến recovery. Xem [ASVS 5.0.0 — Session Management](https://github.com/OWASP/ASVS/blob/v5.0.0/5.0/en/0x16-V7-Session-Management.md).
+**OWASP ASVS 5.0.0 on sessions:** `7.4.3` requires providing an option to terminate other sessions after changing or removing an authentication factor; `7.5.1` relates to re-authentication before modifying sensitive attributes that affect recovery. See [ASVS 5.0.0 — Session Management](https://github.com/OWASP/ASVS/blob/v5.0.0/5.0/en/0x16-V7-Session-Management.md).
 
-**OWASP Forgot Password Cheat Sheet:** gợi ý phản hồi tránh tiết lộ tài khoản, chống yêu cầu tự động quá mức và token ngẫu nhiên, hết hạn, dùng một lần. Tài liệu này tập trung vào reset mật khẩu. Xem [OWASP — Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html).
+**OWASP Forgot Password Cheat Sheet:** recommends responses that avoid account enumeration, protection against excessive automated requests, and random, expiring, single-use tokens. This document focuses on password reset. See [OWASP — Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html).
 
-**GDPR, khi thuộc phạm vi áp dụng:** Điều 5 liên quan nguyên tắc xử lý dữ liệu, gồm tối thiểu hóa và giới hạn lưu trữ; Điều 25 liên quan bảo vệ dữ liệu theo thiết kế và mặc định; Điều 32 liên quan an toàn xử lý phù hợp rủi ro và đánh giá hiệu quả biện pháp. Các điều này không tự quy định một TTL recovery token hoặc một thời hạn log cố định cho mọi hệ thống. Xem [Regulation (EU) 2016/679 trên EUR-Lex](https://eur-lex.europa.eu/eli/reg/2016/679/oj/eng).
+**GDPR, when within scope of applicability:** Article 5 concerns data processing principles, including minimization and storage limitation; Article 25 concerns data protection by design and by default; Article 32 concerns security of processing appropriate to risk and evaluating the effectiveness of measures. These articles do not themselves prescribe a fixed recovery token TTL or a fixed log retention period for all systems. See [Regulation (EU) 2016/679 on EUR-Lex](https://eur-lex.europa.eu/eli/reg/2016/679/oj/eng).
 
-### 4.3. Lưu provenance của từng yêu cầu
+### 4.3. Recording provenance of each requirement
 
-Một bản ghi nguồn nên có tên tài liệu, phiên bản, mã hoặc mục yêu cầu, URL, ngày đối chiếu, phần diễn giải nội bộ và người chịu trách nhiệm xác nhận tính áp dụng. Liên kết vào nhánh `master` của một kho mã có thể thay đổi nội dung theo thời gian; với hồ sơ dùng phiên bản ASVS 5.0.0, liên kết tag `v5.0.0` giúp giữ đúng ngữ cảnh.
+A source record should include document name, version, requirement ID or section, URL, verification date, internal interpretation, and the owner responsible for confirming applicability. Linking to a repository's `master` branch can change content over time; for records using ASVS 5.0.0, linking to the `v5.0.0` tag preserves the exact context.
 
-Nếu hai nguồn dùng thuật ngữ hoặc điều kiện khác nhau, giữ hai yêu cầu độc lập và phân tích quan hệ. Không ghép một câu từ nguồn thứ nhất với ngưỡng của nguồn thứ hai rồi trình bày thành một yêu cầu thống nhất.
+If two sources use different terminology or conditions, keep two independent requirements and analyze their relationship. Do not merge a sentence from the first source with a threshold from the second source and present it as a single unified requirement.
 
-## 5. Quy trình xây dựng mapping theo rủi ro
+## 5. Risk-driven mapping workflow
 
-### Bước 1 — Mô tả kịch bản gây hại
+### Step 1 — Describe the harm scenario
 
-Viết thành hành động có thể quan sát: “Một người đã chiếm hộp thư yêu cầu reset password, sau đó dùng quyền vừa nhận để thay MFA của nạn nhân”. Câu này chỉ rõ tài sản bị đe dọa, quyền mà đối phương đã có và quyền họ muốn đạt được.
+Write it as an observable action: "Someone who compromised the mailbox requests a password reset, then uses the newly obtained permission to replace the victim's MFA". This sentence specifies the asset at risk, the privilege the adversary already has, and the privilege they aim to gain.
 
-Không dùng “recovery không an toàn” làm kịch bản duy nhất. Nó quá rộng để quyết định test hoặc chọn bằng chứng.
+Do not use "insecure recovery" as the sole scenario. It is too broad to decide tests or select evidence.
 
-### Bước 2 — Viết mục tiêu kiểm soát thành một bất biến
+### Step 2 — Write the control objective as an invariant
 
-Ví dụ: “Grant được cấp cho reset password không được phép dùng cho thao tác thay MFA hoặc gắn passkey”. Đây là mệnh đề có thể kiểm tra ở backend, không phụ thuộc nhãn nút trên giao diện.
+For example: "A grant issued for password reset must not be permitted for MFA replacement or passkey binding operations". This is a proposition verifiable in the backend, independent of UI button labels.
 
-Một mục tiêu tốt có chủ thể, hành động, điều kiện và kết quả cần ngăn hoặc duy trì. Các từ “an toàn”, “mạnh”, “phù hợp” cần được cụ thể hóa trong policy hoặc tiêu chí đánh giá.
+A good objective states the subject, action, condition, and outcome to prevent or maintain. Words such as "secure", "strong", and "appropriate" must be made concrete in policy or evaluation criteria.
 
-### Bước 3 — Xác định mọi điểm thực thi
+### Step 3 — Identify all enforcement points
 
-Liệt kê endpoint web, endpoint mobile, admin console, helpdesk tool, tác vụ nền và lời gọi từ đối tác có thể tạo cùng tác động. Nếu giao diện khách hàng chặn thay MFA nhưng công cụ hỗ trợ vẫn cho phép làm trực tiếp, mục tiêu chưa được bao phủ đầy đủ.
+List web endpoints, mobile endpoints, admin console, helpdesk tools, background jobs, and partner calls that can produce the same effect. If the customer UI blocks MFA replacement while a support tool still allows doing it directly, the objective is not fully covered.
 
-### Bước 4 — Chọn kiểm thử có khả năng bác bỏ tuyên bố
+### Step 4 — Choose tests capable of falsifying the claim
 
-Thử grant sai purpose, tài khoản khác, tenant khác, proof hết hạn, replay, request đồng thời và thao tác từ nhân viên không đủ quyền. Một bài test chỉ xác nhận trường hợp hợp lệ thường chưa đủ để chứng minh ranh giới thẩm quyền.
+Try wrong-purpose grants, another account, another tenant, expired proof, replay, concurrent requests, and operations by under-privileged staff. A test that only confirms the valid case is usually insufficient to prove authorization boundaries.
 
-### Bước 5 — Gắn kết quả với cấu hình và bản phát hành
+### Step 5 — Bind results to configuration and release
 
-Một báo cáo test không cho biết commit, policy, feature flag và môi trường không giúp xác định hệ thống triển khai có giống hệ thống đã kiểm thử hay không. Gắn bằng chứng với phiên bản; ghi lại thay đổi nào làm kết quả cũ cần đánh giá lại.
+A test report that omits commit, policy, feature flags, and environment cannot establish whether the deployed system matches the tested system. Bind evidence to versions; record which changes require re-evaluating prior results.
 
-### Bước 6 — Kết luận theo phần được quan sát
+### Step 6 — Conclude based on what was observed
 
-Nếu mới có bằng chứng thiết kế, ghi “thiết kế đã được rà soát”. Nếu test tích hợp đã chạy nhưng chưa có dữ liệu vận hành, ghi rõ giới hạn đó. Không nâng trạng thái lên “hiệu quả trong vận hành” chỉ vì mã nguồn đã được merge.
+If only design evidence exists, record "design reviewed". If integration tests have run without operational data, record that limitation explicitly. Do not promote the status to "operating effectively" merely because code was merged.
 
-## 6. Danh mục kiểm soát recovery nội bộ minh họa
+## 6. Illustrative internal recovery control catalog
 
-Các mã `RC-*` dưới đây do bài học đặt để tổ chức ma trận. Chúng không phải mã chính thức của NIST, OWASP hoặc pháp luật. Các cơ chế và bài test là đề xuất kỹ thuật cần điều chỉnh theo threat model và phạm vi sản phẩm.
+The `RC-*` IDs below are defined by this lesson to organize the matrix. They are not official IDs from NIST, OWASP, or law. The mechanisms and tests are technical proposals that must be adapted to the product's threat model and scope.
 
-| Mã | Mục tiêu kiểm soát | Điểm thực thi cần xác định | Bằng chứng và phép thử chủ yếu |
+| ID | Control objective | Enforcement points to identify | Key evidence and tests |
 | --- | --- | --- | --- |
-| RC-01 | Chỉ chủ thể đáp ứng policy mới nhận quyền khôi phục | Policy engine, dịch vụ xác minh, helpdesk | Policy có phiên bản; test proof thiếu, sai, cũ và không phù hợp loại tài khoản |
-| RC-02 | Mỗi proof hoặc grant chỉ được dùng đúng ngữ cảnh được cấp | Kho token, backend recovery, endpoint tiêu thụ | Ràng buộc account/tenant/purpose; test dùng chéo ngữ cảnh |
-| RC-03 | Quyền dùng một lần không tạo nhiều thay đổi có hiệu lực | Transaction, cơ chế chống replay, workflow state | Test replay tuần tự và đồng thời; quan sát trạng thái bền vững |
-| RC-04 | Reset một yếu tố không tự cho quyền thay yếu tố khác | Endpoint mật khẩu, MFA, passkey và admin | Test các đường vượt qua policy, kể cả công cụ hỗ trợ |
-| RC-05 | Hạn chế đoán mã, enumeration và quấy rối qua recovery | API public, bộ giới hạn, hàng đợi gửi tin | Kiểm tra phản hồi, giới hạn nhiều chiều và thử tải trên tài khoản thử nghiệm |
-| RC-06 | Thay đổi recovery có thể được phát hiện và phản ứng | Notification service, kênh liên hệ, luồng báo gian lận | Bản ghi gửi tin, xử lý lỗi, test đường khiếu nại |
-| RC-07 | Session và token cũ được xử lý đúng policy sau recovery | Session store, refresh token service, API gateway, IdP | Test từng loại session và service với credential hoặc token cũ |
-| RC-08 | Recovery thủ công có quyền hạn và quyết định truy vết được | Helpdesk, IAM, approval service | Danh sách quyền, log phê duyệt, test người không đủ quyền và tự phê duyệt |
-| RC-09 | Bằng chứng danh tính và log có phạm vi dữ liệu được kiểm soát | Evidence store, pipeline log, công cụ quan sát | Danh mục trường dữ liệu, quyền đọc, test redaction và xóa theo policy |
-| RC-10 | Recovery không vượt ranh giới tenant | Backend phân quyền, truy vấn DB, callback provider | Test cùng email khác tenant, ID bị tráo và callback bị gắn sai tenant |
-| RC-11 | Phụ thuộc lỗi không biến thành nhánh recovery yếu hơn | Workflow, provider adapter, circuit breaker | Fault injection; test timeout, retry, callback trễ và hành vi dừng an toàn |
-| RC-12 | Thay đổi policy không làm mapping cũ tiếp tục được coi là hợp lệ | Change management, CI, control registry | Lịch sử phiên bản; danh sách kiểm soát và bằng chứng bị ảnh hưởng |
+| RC-01 | Only subjects satisfying policy receive recovery permissions | Policy engine, verification service, helpdesk | Versioned policy; tests with missing, wrong, stale, and account-type-mismatched proof |
+| RC-02 | Each proof or grant is used only in its issued context | Token store, recovery backend, consuming endpoints | Account/tenant/purpose binding; cross-context usage tests |
+| RC-03 | Single-use permissions do not create multiple effective changes | Transactions, anti-replay mechanisms, workflow state | Sequential and concurrent replay tests; durable state observation |
+| RC-04 | Resetting one factor does not grant permission to change another | Password, MFA, passkey, and admin endpoints | Policy-bypass path tests, including support tools |
+| RC-05 | Limit code guessing, enumeration, and abuse via recovery | Public APIs, rate limiters, message queues | Response inspection, multi-dimensional limits, and load tests on test accounts |
+| RC-06 | Recovery changes can be detected and responded to | Notification service, contact channels, fraud reporting flow | Delivery records, error handling, dispute path tests |
+| RC-07 | Old sessions and tokens are handled per policy after recovery | Session store, refresh token service, API gateway, IdP | Tests per session type and service with old credentials or tokens |
+| RC-08 | Manual recovery has bounded permissions and traceable decisions | Helpdesk, IAM, approval service | Permission lists, approval logs, tests for unauthorized staff and self-approval |
+| RC-09 | Identity evidence and logs have controlled data scope | Evidence store, log pipeline, observability tools | Field catalog, read permissions, redaction and policy-based deletion tests |
+| RC-10 | Recovery does not cross tenant boundaries | Authorization backend, DB queries, provider callbacks | Same-email cross-tenant tests, swapped IDs, and mis-tagged tenant callbacks |
+| RC-11 | Dependency failures do not degrade into weaker recovery paths | Workflows, provider adapters, circuit breakers | Fault injection; timeout, retry, delayed callback, and fail-safe tests |
+| RC-12 | Policy changes do not leave stale mappings treated as valid | Change management, CI, control registry | Version history; list of affected controls and evidence |
 
-Ma trận này cố ý tách RC-02 và RC-03: một token có thể đúng account và purpose nhưng vẫn bị tiêu thụ hai lần do race condition. Tách RC-06 và RC-07 cũng cần thiết: gửi email cảnh báo không làm session của đối phương mất hiệu lực.
+This matrix intentionally separates RC-02 and RC-03: a token may match the right account and purpose yet still be consumed twice due to a race condition. Separating RC-06 and RC-07 is also necessary: sending an alert email does not invalidate the adversary's session.
 
-## 7. Ánh xạ nguồn tới kiểm soát: ghi quan hệ và giới hạn
+## 7. Mapping sources to controls: recording relationships and limits
 
-Một hàng mapping cần giải thích **vì sao** kiểm soát liên quan đến yêu cầu. Chỉ đặt tên framework vào một cột không đủ.
+A mapping row must explain **why** a control relates to a requirement. Putting only a framework name in a column is not enough.
 
-| Điểm tham chiếu nguồn | Kiểm soát nội bộ liên quan | Quan hệ được đề xuất | Phần còn cần đánh giá |
+| Source reference | Related internal controls | Proposed relationship | What still needs assessment |
 | --- | --- | --- | --- |
-| NIST SP 800-63B-4, mục 4.2.2 | RC-01, RC-04 | Hỗ trợ xem xét policy recovery theo mức bảo đảm đã xác định | Phải xác định IAL/AAL và điều kiện của đúng tài khoản; chưa thể kết luận từ tên phương thức |
-| NIST SP 800-63B-4, mục 4.2.3 | RC-06 | Hỗ trợ kiểm tra thông báo trong luồng recovery | Phải đánh giá cả tình huống kênh liên hệ hoặc provider có vấn đề |
-| ASVS 5.0.0, 6.4.3 | RC-02, RC-04 | Kiểm tra ranh giới quyền giữa reset mật khẩu và MFA | Cần đủ các kênh thay đổi, gồm công cụ hỗ trợ |
-| ASVS 5.0.0, 6.4.6 | RC-08 | Kiểm tra giới hạn chức năng hỗ trợ reset | Cần kiểm tra quyền thực tế và mọi đường chọn mật khẩu thay người dùng |
-| ASVS 5.0.0, 7.4.3 | RC-07 | Kiểm tra khả năng thu hồi session theo yêu cầu nguồn | Policy tự động thu hồi là quyết định riêng nếu tổ chức lựa chọn |
-| GDPR, Điều 5, 25, 32 khi áp dụng | RC-09 cùng các kiểm soát bảo vệ liên quan | Đóng góp bằng chứng cho đánh giá xử lý dữ liệu recovery | Chưa bao phủ toàn bộ nghĩa vụ về dữ liệu cá nhân của dịch vụ |
+| NIST SP 800-63B-4, Section 4.2.2 | RC-01, RC-04 | Supports reviewing recovery policy per defined assurance level | Must determine IAL/AAL and conditions for the exact account; cannot conclude from method name alone |
+| NIST SP 800-63B-4, Section 4.2.3 | RC-06 | Supports verifying notifications in the recovery flow | Must also evaluate scenarios where contact channels or providers fail |
+| ASVS 5.0.0, 6.4.3 | RC-02, RC-04 | Checks authorization boundary between password reset and MFA | Must cover all modification channels, including support tools |
+| ASVS 5.0.0, 6.4.6 | RC-08 | Checks limits on assisted reset functionality | Must verify actual permissions and all paths to choose passwords on a user's behalf |
+| ASVS 5.0.0, 7.4.3 | RC-07 | Checks session revocation capability per source requirement | Automatic revocation policy is a separate decision if chosen by the organization |
+| GDPR, Articles 5, 25, 32 when applicable | RC-09 and related protection controls | Contributes evidence for recovery data processing assessment | Does not cover all personal data obligations of the service |
 
-Đây là các **quan hệ đề xuất**, không phải bảng tuyên bố tuân thủ. Những điểm tham chiếu nguồn và liên kết hỗ trợ được nêu ở mục 4.2. Đánh giá thực tế cần xác nhận từng quan hệ trong phạm vi đã chốt.
+These are **proposed relationships**, not a compliance attestation table. Source references and supporting links are listed in Section 4.2. An actual assessment must confirm each relationship within the locked scope.
 
-Có thể dùng các giá trị quan hệ nội bộ như:
+Internal relationship values can be used such as:
 
-- `supports`: kiểm soát đóng góp vào yêu cầu, chưa khẳng định bao phủ toàn bộ.
-- `direct`: có tiêu chí cụ thể tương ứng với yêu cầu, vẫn cần bằng chứng đáp ứng.
-- `partial`: chỉ bao phủ một phần hoặc một tập luồng.
-- `inherited`: dựa trên thành phần khác, cần bằng chứng về trách nhiệm và cấu hình.
+- `supports`: the control contributes to the requirement, without claiming full coverage.
+- `direct`: has specific criteria corresponding to the requirement; still requires satisfaction evidence.
+- `partial`: covers only a portion or a subset of flows.
+- `inherited`: relies on another component; requires evidence of responsibilities and configuration.
 
-Không dùng `equivalent` chỉ vì hai nguồn cùng đề cập recovery. Tương đương đòi hỏi so sánh điều kiện, đối tượng, mức bảo đảm và kết quả bảo vệ, không chỉ so sánh từ khóa.
+Do not use `equivalent` simply because two sources both mention recovery. Equivalence requires comparing conditions, subjects, assurance levels, and protective outcomes, not just comparing keywords.
 
-## 8. Đi sâu một kiểm soát: quyền recovery chỉ được tiêu thụ một lần
+## 8. Deep dive into one control: recovery permission consumed only once
 
-### 8.1. Tuyên bố kiểm soát có thể kiểm thử
+### 8.1. Testable control statement
 
-Với RC-03, một mục tiêu nội bộ có thể là:
+For RC-03, an internal objective could be:
 
-> Trong cùng một recovery transaction, mỗi grant hợp lệ chỉ cho phép một lần chuyển trạng thái có hiệu lực theo purpose đã cấp. Request lặp hoặc đồng thời không tạo thêm credential, thêm tác động quyền hạn hoặc thêm lần hoàn tất recovery.
+> Within a single recovery transaction, each valid grant allows only one effective state transition according to its issued purpose. Repeated or concurrent requests do not create additional credentials, additional privilege effects, or additional recovery completions.
 
-Định nghĩa “một lần” phải gắn với tác động nghiệp vụ. Nếu hai request cùng trả `200` vì cơ chế idempotency trả lại kết quả cũ nhưng chỉ một lần thay đổi bền vững được tạo ra, đó không nhất thiết là lỗi replay. Ngược lại, một request trả lỗi sau khi đã tạo credential có thể che giấu tác động thứ hai.
+The definition of "once" must be tied to business effects. If two requests both return `200` because idempotency returns the prior result while only a single durable change was created, that is not necessarily a replay bug. Conversely, a request returning an error after already creating a credential may conceal a second effect.
 
-### 8.2. Điểm thực thi và trạng thái
+### 8.2. Enforcement points and state
 
-Một mô hình trạng thái đơn giản dùng cho thảo luận:
+A simple state model for discussion:
 
 ```text
 ISSUED → VERIFIED → CONSUMED
@@ -198,28 +198,28 @@ ISSUED → VERIFIED → CONSUMED
    └────────────→ REVOKED
 ```
 
-Chuyển trạng thái cần được kiểm soát tại backend có thẩm quyền. Client không được tự khai `verified=true` để có quyền chuyển tiếp. Thời điểm hết hạn phải được kiểm tra khi thực hiện hành động có hiệu lực, không chỉ khi mở trang nhập mật khẩu.
+State transitions must be controlled by an authoritative backend. The client must not self-assert `verified=true` to gain transition permission. Expiration must be checked when performing the effective action, not only when opening the password entry page.
 
-Trong một cơ sở dữ liệu, có thể dùng conditional update hoặc cơ chế transaction phù hợp để chỉ một tiến trình nhận quyền thực hiện thay đổi. Điều kiện phải bao gồm ngữ cảnh cần bảo vệ và trạng thái chưa tiêu thụ. Số bản ghi được cập nhật là một tín hiệu để xác định request nào thực sự có quyền tiếp tục.
+In a database, a conditional update or suitable transaction mechanism can ensure only one process acquires the right to perform the change. The condition must include the context to protect and the unconsumed state. The count of updated rows is a signal to determine which request actually has the right to proceed.
 
-Nếu credential nằm ở dịch vụ khác, không nên hứa rằng một transaction database cục bộ đã làm toàn bộ chuỗi trở nên nguyên tử. Cần thiết kế giao thức idempotency, lưu dấu quyết định bền vững, xử lý retry và trạng thái trung gian. Nếu dùng outbox cho thông báo, phân biệt “ý định gửi đã được lưu” với “người nhận đã nhận tin”.
+If credentials reside in another service, one must not promise that a local database transaction makes the entire chain atomic. An idempotency protocol must be designed, storing durable decision records, handling retries, and managing intermediate states. If using an outbox for notifications, distinguish "send intent persisted" from "recipient received the message".
 
-### 8.3. Bộ bằng chứng cho RC-03
+### 8.3. Evidence set for RC-03
 
-| Bằng chứng | Điều nó giúp xác nhận | Điều nó chưa chứng minh |
+| Evidence | What it helps verify | What it does not prove |
 | --- | --- | --- |
-| Tài liệu bất biến và state machine | Nhóm có định nghĩa rõ hành vi mong muốn | Backend thực thi đúng |
-| Review điểm tiêu thụ grant | Mã có cơ chế kiểm tra và tranh chấp trạng thái | Mọi deployment đang dùng đúng cấu hình |
-| Test replay tuần tự | Grant cũ không tạo tác động tiếp theo trong trường hợp đã thử | Không có race giữa nhiều worker xử lý |
-| Test đồng thời | Hành vi khi nhiều request tranh cùng một grant | Mọi điều kiện lỗi phân tán đều đã được kiểm tra |
-| Test crash và retry | Khả năng phục hồi sau các điểm lỗi đã chọn | Provider bên ngoài không có lỗi hoặc luôn đúng |
-| Mẫu sự kiện đã che dữ liệu | Khả năng theo dõi transaction và kết quả | Mẫu đó đại diện cho toàn bộ khoảng thời gian vận hành |
+| Invariant and state machine documentation | The team has a clear definition of desired behavior | That the backend enforces it correctly |
+| Review of grant consumption point | Code has state checks and contention handling | That all deployments use the right configuration |
+| Sequential replay tests | Old grants create no further effects in tested cases | That no race exists across multiple workers |
+| Concurrency tests | Behavior when multiple requests contend for the same grant | That all distributed failure conditions have been tested |
+| Crash and retry tests | Recoverability after selected failure points | That external providers are bug-free or always correct |
+| Redacted event samples | Traceability of transactions and outcomes | That the sample represents the entire operating period |
 
-Một test có giá trị nên kiểm tra số thay đổi credential, số lần chuyển trạng thái và quyền có được sau thao tác. Chỉ kiểm tra mã HTTP sẽ bỏ sót side effect.
+A meaningful test should verify the number of credential changes, number of state transitions, and privileges obtained after the operation. Checking only HTTP status codes misses side effects.
 
-## 9. Mẫu control record để nhóm dùng nội bộ
+## 9. Sample control record for internal team use
 
-YAML sau minh họa một hồ sơ kiểm soát độc lập. Nó không phải schema của file thông tin bài học và không phải cấu hình triển khai recovery. Các giá trị đều là dữ liệu mẫu; trạng thái cố ý để chưa được đánh giá.
+The YAML below illustrates an independent control record. It is not the schema of the lesson metadata file and not a recovery deployment configuration. All values are sample data; the status is intentionally left unassessed.
 
 ```yaml
 controlId: RC-04
@@ -274,215 +274,215 @@ assessment:
   assessedAt: null
 ```
 
-`null` ở phần bằng chứng thể hiện chưa có bằng chứng. Nó tốt hơn một đường dẫn giả trông như báo cáo đã tồn tại. Việc ghi tên các bài test vào `verificationPlan` không có nghĩa các bài test đã được triển khai hoặc đã chạy thành công.
+`null` in the evidence section indicates no evidence exists yet. It is better than a fake path that looks like a report already exists. Listing test names in `verificationPlan` does not mean those tests have been implemented or passed.
 
-`relation: supports` cũng không phải kết luận đáp ứng. Khi có đủ bằng chứng, hồ sơ vẫn cần ghi rõ kết luận, phạm vi và người đánh giá. Nếu helpdesk chưa được kiểm tra, không nâng kết luận của cả kiểm soát chỉ từ test self-service.
+`relation: supports` is also not a satisfaction conclusion. Even with sufficient evidence, the record still needs to state the conclusion, scope, and assessor. If helpdesk has not been tested, do not promote the conclusion for the entire control based only on self-service tests.
 
-## 10. Phân biệt thiết kế, triển khai và hiệu quả vận hành
+## 10. Distinguishing design, implementation, and operating effectiveness
 
-Một mô hình theo dõi nội bộ có thể sử dụng ba trục độc lập:
+An internal tracking model can use three independent axes:
 
-| Trục | Ví dụ giá trị | Ý nghĩa |
+| Axis | Example values | Meaning |
 | --- | --- | --- |
-| Trạng thái triển khai | Chưa triển khai / một phần / đã triển khai | Cơ chế đã có ở những điểm nào |
-| Đánh giá thiết kế | Chưa đánh giá / phù hợp / còn khoảng trống | Thiết kế có khả năng đạt mục tiêu trong phạm vi đã chọn không |
-| Đánh giá vận hành | Chưa đánh giá / có bằng chứng hỗ trợ / thất bại | Dữ liệu quan sát nói gì về cách cơ chế hoạt động thực tế |
+| Implementation state | Not implemented / partial / implemented | At which points does the mechanism exist |
+| Design assessment | Not assessed / adequate / has gaps | Is the design capable of meeting the objective within the selected scope |
+| Operating assessment | Not assessed / supported by evidence / failed | What does observed data say about how the mechanism actually works |
 
-Ví dụ, notification service đã triển khai và test tích hợp thành công. Tuy nhiên, dữ liệu vận hành cho thấy một tenant đang tắt thông báo do cấu hình cũ. Trục triển khai có thể ghi “đã triển khai”, nhưng kết luận vận hành của phạm vi gồm tenant đó phải phản ánh khoảng trống.
+For example, the notification service is implemented and integration tests pass. However, operational data shows one tenant has notifications disabled due to a legacy configuration. The implementation axis may say "implemented", but the operating conclusion for a scope including that tenant must reflect the gap.
 
-Không đặt một cột `status: PASS` duy nhất cho mọi tầng. Cách này làm người đọc nhầm giữa “có code”, “có test” và “đang bảo vệ đúng trong vận hành”.
+Do not use a single `status: PASS` column across all layers. That misleads readers between "code exists", "tests exist", and "properly protecting in operations".
 
-### 10.1. Bằng chứng cần có ngữ cảnh
+### 10.1. Evidence needs context
 
-Một evidence record nên chỉ ra:
+An evidence record should indicate:
 
-- Kiểm soát và tiêu chí nào đang được kiểm tra.
-- Phiên bản ứng dụng, policy và cấu hình có liên quan.
-- Môi trường, tenant hoặc tập mẫu được kiểm tra.
-- Thời điểm hoặc khoảng thời gian quan sát.
-- Người hoặc hệ thống tạo bằng chứng và người đánh giá.
-- Kết quả, ngoại lệ và liên kết tới issue cần xử lý.
+- Which control and criteria are being checked.
+- Relevant application version, policy, and configuration.
+- Environment, tenant, or sample set checked.
+- Timestamp or observation window.
+- Person or system generating the evidence and the assessor.
+- Results, exceptions, and links to issues requiring remediation.
 
-Đường dẫn evidence phải có kiểm soát truy cập. Không đưa reset token, OTP, recovery code, session cookie hoặc ảnh giấy tờ vào tệp tổng hợp chỉ để hồ sơ trông đầy đủ. Một bản ghi sự kiện có mã tham chiếu và kết quả thường hữu ích hơn một ảnh chụp chứa bí mật.
+Evidence paths must have access control. Do not put reset tokens, OTPs, recovery codes, session cookies, or ID document images into summary files just to make the record look complete. An event record with a reference ID and outcome is usually more useful than a screenshot containing secrets.
 
-### 10.2. Tính toàn vẹn và tính đúng đắn là hai thuộc tính
+### 10.2. Integrity and correctness are two distinct properties
 
-Checksum giúp nhận ra một tệp đã thay đổi so với bản được ghi nhận. Nó không chứng minh tệp mô tả sự thật, không chứng minh cách lấy mẫu hợp lý và không tự chứng minh ai tạo ra tệp. Bằng chứng vẫn cần provenance, quyền truy cập, phương pháp thu thập và mối liên hệ với hệ thống được đánh giá.
+Checksums help detect whether a file has changed since it was recorded. They do not prove the file describes the truth, do not prove the sampling method was sound, and do not themselves prove who created the file. Evidence still requires provenance, access control, collection methodology, and linkage to the assessed system.
 
-Tương tự, log không sửa được vẫn có thể ghi thiếu một đường recovery. Khả năng bảo vệ log và độ bao phủ log là hai câu hỏi cần trả lời riêng.
+Similarly, immutable logs can still miss recording a recovery path. Log protection and log coverage are two separate questions that must be answered individually.
 
-## 11. Kiểm thử âm, lỗi và trách nhiệm chia sẻ
+## 11. Negative testing, failures, and shared responsibility
 
-### 11.1. Ma trận test theo đường đi
+### 11.1. Path-based test matrix
 
-| Tình huống thử nghiệm | Kiểm soát liên quan | Quan sát cần có |
+| Test scenario | Related controls | Required observations |
 | --- | --- | --- |
-| Dùng password-reset grant để thay MFA | RC-02, RC-04 | Backend từ chối; MFA hiện tại còn nguyên; không tạo grant mạnh hơn |
-| Gửi đồng thời hai request dùng cùng grant | RC-03 | Một tác động có hiệu lực theo định nghĩa policy; không xuất hiện credential bổ sung |
-| Tráo tenant trong request hoặc callback | RC-02, RC-10 | Không đọc hoặc thay đổi tài khoản ở tenant khác |
-| Giới hạn yêu cầu bị thử từ nhiều IP | RC-05 | Đánh giá được giới hạn theo account hoặc transaction và ảnh hưởng lên người dùng hợp lệ |
-| Email provider timeout sau khi đã nhận yêu cầu | RC-06, RC-11 | Retry có kiểm soát; phân biệt chưa rõ kết quả gửi với chắc chắn chưa gửi |
-| Dịch vụ đánh giá rủi ro không trả kết quả | RC-01, RC-11 | Hành vi đúng policy lỗi; không tự cấp quyền từ việc thiếu kết quả |
-| Helpdesk thao tác ngoài phạm vi quyền | RC-08 | Từ chối tại backend và ghi được lý do quyết định |
-| Session cũ gọi API sau mốc thu hồi | RC-07 | Quan sát tại từng thành phần đúng thời hạn hiệu lực đã cam kết |
-| Dữ liệu xác minh tới hạn xóa theo policy | RC-09 | Xử lý được đối tượng đến hạn và giải thích đối tượng được giữ theo ngoại lệ hợp lệ |
+| Use password-reset grant to replace MFA | RC-02, RC-04 | Backend rejects; existing MFA remains intact; no stronger grant is created |
+| Send two concurrent requests using the same grant | RC-03 | One effective transition per policy definition; no extra credential appears |
+| Swap tenant in request or callback | RC-02, RC-10 | Cannot read or modify accounts in another tenant |
+| Rate limit probed from multiple IPs | RC-05 | Evaluates per-account or per-transaction limits and impact on legitimate users |
+| Email provider times out after accepting request | RC-06, RC-11 | Controlled retry; distinguishes unknown delivery outcome from certain non-delivery |
+| Risk evaluation service returns no result | RC-01, RC-11 | Behavior matches failure policy; does not auto-grant permission from missing result |
+| Helpdesk operates outside authorized scope | RC-08 | Backend rejects and logs decision reason |
+| Old session calls API after revocation point | RC-07 | Observed at each component within the committed validity window |
+| Verification data reaches policy deletion deadline | RC-09 | Due objects are processed and retained objects are explained under valid exceptions |
 
-Các test cần dùng tài khoản và dữ liệu thử nghiệm được phép. Với giới hạn chống lạm dụng, kiểm tra cả khả năng đối phương gây từ chối dịch vụ bằng cách cố ý làm tài khoản nạn nhân chạm ngưỡng. Một giới hạn quá dễ kích hoạt có thể tạo thêm rủi ro khóa người dùng ra ngoài.
+Tests must use authorized test accounts and test data. For anti-abuse limits, also test whether an adversary can cause denial of service by deliberately pushing a victim's account over thresholds. Overly sensitive limits can create an additional risk of locking users out.
 
-### 11.2. Kiểm soát kế thừa từ nhà cung cấp
+### 11.2. Controls inherited from providers
 
-Khi IdP thực hiện recovery, ứng dụng vẫn phải biết kết quả đó cho phép làm gì tại hệ thống của mình. Bằng chứng từ nhà cung cấp có thể đóng góp cho phần do họ thực thi, nhưng cần kiểm tra cấu hình tenant, phạm vi dịch vụ và phần tích hợp của ứng dụng.
+When an IdP performs recovery, the application still must know what that outcome authorizes within its own system. Provider evidence can contribute to the portion they enforce, but tenant configuration, service scope, and the application's integration must still be verified.
 
-Ví dụ phân chia trách nhiệm:
+Example responsibility split:
 
-| Thành phần | Trách nhiệm cần ghi | Bằng chứng phù hợp |
+| Component | Responsibility to document | Appropriate evidence |
 | --- | --- | --- |
-| IdP | Quy trình xác minh và quản lý authenticator trong dịch vụ của IdP | Tài liệu cấu hình tenant, tài liệu trách nhiệm, bằng chứng đánh giá đúng phạm vi |
-| Ứng dụng | Quyền nội bộ được cấp sau sự kiện recovery | Policy phân quyền, integration test và log quyết định |
-| Gateway hoặc session service | Áp dụng trạng thái thu hồi đối với token/session | Cấu hình, test gọi lại bằng token cũ, đo khoảng trễ |
-| Helpdesk | Thực hiện các bước con người và phê duyệt | Hướng dẫn, phân quyền, mẫu hồ sơ quyết định đã che dữ liệu |
+| IdP | Verification workflow and authenticator management within the IdP service | Tenant configuration records, responsibility documentation, appropriately scoped assessment evidence |
+| Application | Internal permissions granted after a recovery event | Authorization policy, integration tests, and decision logs |
+| Gateway or session service | Enforcing revocation state on tokens/sessions | Configuration, old-token replay tests, latency measurements |
+| Helpdesk | Executing human steps and approvals | Guidelines, permissions, redacted decision record samples |
 
-Không ghi `inherited` để làm biến mất một hàng khó đánh giá. Hàng kế thừa cần chỉ rõ ai cung cấp bằng chứng và phần nào nhóm triển khai vẫn phải kiểm tra.
+Do not write `inherited` to make a hard-to-assess row disappear. An inherited row must specify who provides evidence and which parts the implementing team still has to verify.
 
-### 11.3. Thu hồi session trong hệ thống phân tán
+### 11.3. Session revocation in distributed systems
 
-Recovery có thể thay đổi mật khẩu ở một dịch vụ, vô hiệu refresh token ở dịch vụ khác và để access token đã phát hành còn hiệu lực ở gateway. Ma trận cần ghi từng loại token, nơi kiểm tra và độ trễ thu hồi được chấp nhận.
+Recovery may change the password in one service, invalidate refresh tokens in another service, and leave already-issued access tokens valid at a gateway. The matrix must record each token type, where it is checked, and acceptable revocation latency.
 
-Policy nội bộ có thể định nghĩa một mốc hoặc cửa sổ áp dụng cụ thể. Khi đó kiểm thử phải đo hành vi từ mốc đó ở từng nơi, bao gồm cache và IdP nếu nằm trong phạm vi. Không coi “đã xóa session ở database” là đủ để kết luận mọi lời gọi API đều bị chặn.
+Internal policy may define a specific cutoff or enforcement window. Testing must then measure behavior from that point at every enforcement location, including caches and IdPs if in scope. Do not treat "deleted session in database" as sufficient to conclude all API calls are blocked.
 
-## 12. Ánh xạ dữ liệu cá nhân mà không mở rộng thu thập vô hạn
+## 12. Mapping personal data without unbounded collection
 
-Recovery có thể xử lý địa chỉ liên hệ, tín hiệu thiết bị, địa chỉ IP, tài liệu chứng minh danh tính và quyết định của nhân viên hỗ trợ. Danh mục dữ liệu phải nối từng nhóm dữ liệu với mục đích, quyền truy cập và quy tắc lưu giữ.
+Recovery may process contact addresses, device signals, IP addresses, identity proof documents, and support agent decisions. The data inventory must link each data category to its purpose, access permissions, and retention rules.
 
-Một mẫu phân tích kỹ thuật nội bộ:
+An internal technical analysis template:
 
-| Nhóm dữ liệu | Mục đích cần xác định | Cách giảm rủi ro cần xem xét |
+| Data category | Purpose to identify | Risk-reduction measures to consider |
 | --- | --- | --- |
-| Định danh account và tenant | Gắn quyết định với đúng chủ thể | Dùng mã nội bộ phù hợp; phân quyền truy vấn |
-| OTP, reset token, recovery code | Chứng minh quyền thực hiện một bước | Bảo vệ trong truyền và lưu trữ; tránh xuất hiện trong log hoặc công cụ phân tích |
-| Tài liệu hoặc dữ liệu xác minh | Hỗ trợ quyết định danh tính trong luồng được phép | Tách kho chứng cứ, giới hạn người đọc, xác định quy tắc xóa |
-| Tín hiệu rủi ro | Phân tích bất thường và chống lạm dụng | Chỉ thu trường cần thiết; ghi mục đích và giới hạn sử dụng |
-| Nhật ký quyết định | Truy vết tác động và điều tra | Ghi policy, loại kết quả, mã lý do; hạn chế sao chép dữ liệu gốc |
+| Account and tenant identifiers | Bind decisions to the right subject | Use appropriate internal IDs; restrict query permissions |
+| OTPs, reset tokens, recovery codes | Prove authorization to execute a step | Protect in transit and at rest; exclude from logs or analytics tools |
+| Verification documents or data | Support identity decisions in authorized flows | Separate evidence store, restrict readers, define deletion rules |
+| Risk signals | Anomaly analysis and anti-abuse | Collect only needed fields; record purpose and usage limits |
+| Decision logs | Trace impact and investigate | Log policy, outcome type, reason codes; avoid copying raw data |
 
-Đây là đề xuất quản trị dữ liệu cho bài toán recovery. Khi ánh xạ tới pháp luật, cần xác định phạm vi pháp lý, cơ sở xử lý và yêu cầu thực tế của tổ chức; không suy ra chúng chỉ từ bảng kỹ thuật này.
+This is a data governance proposal for the recovery problem. When mapping to laws, legal scope, processing bases, and actual organizational obligations must be determined; do not infer them solely from this technical table.
 
-Thời hạn lưu dữ liệu xác minh có thể khác thời hạn lưu dấu quyết định đã che dữ liệu. Đừng dùng một thời hạn cho mọi loại dữ liệu chỉ vì chúng cùng được tạo ra trong một recovery transaction. Nếu có ngoại lệ lưu giữ, ghi căn cứ, người phê duyệt, phạm vi và cơ chế xem xét lại thay vì giữ vô thời hạn bằng một cờ không ai quản lý.
+Retention periods for verification data may differ from retention periods for redacted decision records. Do not apply a single period to all data types merely because they were created in the same recovery transaction. If retention exceptions exist, record the basis, approver, scope, and review mechanism rather than retaining indefinitely via an unmanaged flag.
 
-Sự kiện recovery, sự cố an toàn và vi phạm dữ liệu cũng cần phân loại riêng. Một lần người dùng quên mật khẩu không tự chứng minh đã có vi phạm dữ liệu; quy trình sự cố phải đánh giá dấu hiệu thực tế và nghĩa vụ tương ứng nếu phát sinh.
+Recovery events, security incidents, and data breaches also require separate classification. A user forgetting their password does not itself prove a data breach occurred; incident processes must evaluate actual indicators and corresponding obligations if they arise.
 
-## 13. Quản lý khoảng trống và ngoại lệ
+## 13. Managing gaps and exceptions
 
-Khi một kiểm soát thiếu hoặc thất bại, bản ghi gap nên mô tả hành vi quan sát được, luồng bị ảnh hưởng, tác động, owner, kế hoạch xử lý và điều kiện kiểm thử lại. “Cần cải thiện recovery” không đủ để giao việc hoặc xác nhận đã khắc phục.
+When a control is missing or fails, the gap record should describe observed behavior, affected flows, impact, owner, remediation plan, and retest criteria. "Need to improve recovery" is insufficient to assign work or verify remediation.
 
-Ví dụ một gap minh họa:
+Example of an illustrative gap:
 
 ```text
 GAP: GAP-RC-07-EXAMPLE
 Control: RC-07
-Observation: Refresh token cũ bị chặn nhưng access token cũ vẫn được
-             một service chấp nhận quá cửa sổ thu hồi của policy mẫu.
-Scope: Luồng recovery sau nghi bị chiếm đoạt trong môi trường thử nghiệm.
-Impact: Chủ thể đã có access token có thể tiếp tục gọi service đó.
-Owner: Session platform cùng owner của service bị ảnh hưởng.
-Remediation: Sửa cơ chế kiểm tra trạng thái thu hồi và cấu hình cache.
-Retest: Thử token cũ ở mọi điểm kiểm tra trong phạm vi đã nêu.
-Assessment: Open; chưa thể kết luận kiểm soát vận hành hiệu quả.
+Observation: Old refresh tokens are blocked, but old access tokens are still
+             accepted by one service beyond the sample policy's revocation window.
+Scope: Post-suspected-compromise recovery flow in the test environment.
+Impact: A subject holding an access token can continue calling that service.
+Owner: Session platform together with the affected service's owner.
+Remediation: Fix revocation status check mechanism and cache configuration.
+Retest: Test old tokens at all enforcement points within the stated scope.
+Assessment: Open; cannot yet conclude the control operates effectively.
 ```
 
-Nếu tổ chức chấp nhận rủi ro tạm thời, hồ sơ cần thể hiện người có thẩm quyền, lý do, thời hạn, điều kiện dừng và biện pháp bù. Việc chấp nhận rủi ro nội bộ không tự miễn trừ nghĩa vụ pháp lý hoặc nghĩa vụ hợp đồng đang áp dụng.
+If the organization temporarily accepts risk, the record must show the authorizing role, rationale, expiration, stop conditions, and compensating controls. Internal risk acceptance does not automatically waive applicable legal or contractual obligations.
 
-Một biện pháp bù phải được đánh giá theo rủi ro thực tế. Chẳng hạn, tăng giám sát có thể giúp phát hiện sớm nhưng không ngăn một thao tác thay MFA đã được cấp sai quyền. Không mô tả biện pháp phát hiện như thể nó có cùng tác dụng với một ranh giới phân quyền.
+A compensating control must be evaluated against actual risk. For example, increased monitoring may aid early detection but does not prevent an unauthorized MFA replacement. Do not describe a detective control as if it has the same effect as an authorization boundary.
 
-Không để ngoại lệ tự biến thành policy lâu dài. Khi đến hạn hoặc khi giả định nền thay đổi, phải đánh giá lại. Trạng thái `not applicable` cũng cần căn cứ: một luồng không tồn tại trong sản phẩm khác với một luồng tồn tại nhưng nhóm chưa muốn kiểm tra.
+Do not let exceptions silently become permanent policy. Upon expiration or when underlying assumptions change, re-evaluation is required. A `not applicable` status also needs justification: a flow that does not exist in the product is different from an existing flow the team has not yet wanted to test.
 
-## 14. Giữ mapping đồng bộ với thay đổi hệ thống
+## 14. Keeping the mapping synchronized with system changes
 
-Những thay đổi sau có thể làm bằng chứng cũ không còn đủ:
+The following changes can render old evidence insufficient:
 
-- Thêm kênh recovery mobile hoặc API đối tác.
-- Cho phép helpdesk thực hiện một hành động trước đây chỉ người dùng tự làm.
-- Thay đổi cách xác minh, loại grant hoặc điều kiện MFA.
-- Thêm IdP, thay provider thông báo hoặc thay cơ chế retry.
-- Thay cache, gateway hoặc cách thu hồi token.
-- Tách tenant, thay mô hình định danh hoặc thêm loại tài khoản đặc quyền.
-- Đổi quy tắc lưu dữ liệu hoặc quyền đọc kho evidence.
+- Adding a mobile recovery channel or partner API.
+- Allowing helpdesk to perform an action previously limited to self-service.
+- Changing verification methods, grant types, or MFA conditions.
+- Adding an IdP, changing notification providers, or changing retry mechanisms.
+- Changing caches, gateways, or token revocation methods.
+- Splitting tenants, changing the identity model, or adding privileged account classes.
+- Changing data retention rules or read permissions on the evidence store.
 
-Một change request nên liên kết đến các `controlId` bị ảnh hưởng. Nếu chưa xác định tác động, ghi yêu cầu phân tích thay vì tự đánh dấu “không ảnh hưởng tuân thủ”.
+A change request should link to affected `controlId`s. If impact has not yet been determined, record an analysis requirement rather than automatically marking "no compliance impact".
 
-Tự động hóa có thể giúp phát hiện control thiếu owner, source thiếu version, đường dẫn bằng chứng hỏng hoặc một flow chưa được liệt kê. Những kiểm tra cấu trúc này không đánh giá được bằng chứng có đủ sức chứng minh mục tiêu hay không. Người đánh giá vẫn phải đọc kết quả và xem các nhánh bị bỏ sót.
+Automation can help detect controls missing owners, sources missing versions, broken evidence paths, or an unlisted flow. These structural checks do not evaluate whether the evidence is strong enough to prove the objective. Reviewers still must read the results and check for omitted branches.
 
-Tần suất rà soát định kỳ là quyết định dựa trên rủi ro và nghĩa vụ áp dụng của tổ chức. Không lấy một con số tùy ý trong ví dụ rồi gọi nó là chu kỳ bắt buộc của mọi framework. Ngoài lịch định kỳ, thay đổi lớn hoặc sự cố phải là tín hiệu xem xét lại các mapping liên quan.
+Periodic review cadence is a decision based on the organization's risk and applicable obligations. Do not take an arbitrary number from an example and call it a mandatory cycle for every framework. Beyond periodic schedules, major changes or incidents must trigger re-examination of related mappings.
 
-## 15. Tình huống thực hành: bảng đều xanh nhưng helpdesk vẫn vượt policy
+## 15. Practical scenario: dashboard is all green while helpdesk still bypasses policy
 
-Giả sử một sản phẩm có web recovery, ứng dụng di động và helpdesk. Nhóm chỉ kiểm thử web. Email reset cho phép đặt mật khẩu mới, MFA không bị tắt và token chỉ tiêu thụ một lần. Ma trận đánh dấu RC-02, RC-03 và RC-04 đã đáp ứng cho toàn sản phẩm.
+Suppose a product has web recovery, a mobile app, and helpdesk. The team only tests web. Reset emails allow setting a new password, MFA is not disabled, and tokens are consumed only once. The matrix marks RC-02, RC-03, and RC-04 as satisfied for the entire product.
 
-Trong một buổi kiểm tra, nhóm phát hiện công cụ helpdesk có chức năng “reset all authentication”. Một vai trò hỗ trợ có thể dùng chức năng này sau khi đánh dấu một ticket đã xử lý; backend không kiểm tra policy xác minh tương ứng. Sau thao tác, người gọi có thể đăng ký MFA mới.
+During an inspection, the team discovers the helpdesk tool has a "reset all authentication" function. A support role can use this function after marking a ticket resolved; the backend does not enforce the corresponding verification policy. Afterward, the caller can enroll a new MFA factor.
 
-### 15.1. Kết luận nào cần sửa?
+### 15.1. Which conclusions need correction?
 
-RC-04 chưa được chứng minh cho phạm vi toàn sản phẩm. Bằng chứng web vẫn có giá trị trong phạm vi web, nhưng không bao phủ helpdesk. RC-08 cũng có khoảng trống về thẩm quyền và quyết định. Nếu helpdesk thao tác qua tenant không phù hợp, cần đánh giá thêm RC-10; không tự kết luận có lỗi tenant khi chưa thử.
+RC-04 is not proven for the whole-product scope. Web evidence remains valid within the web scope, but does not cover helpdesk. RC-08 also has gaps regarding authority and decision records. If helpdesk can operate across improper tenants, RC-10 also needs evaluation; do not conclude a tenant bug without testing.
 
-Đây là lỗi về độ bao phủ mapping và có thể kèm lỗi triển khai. Đổi màu một ô trong bảng chỉ sửa hồ sơ; thay đổi quyền và cơ chế backend mới xử lý nguyên nhân kỹ thuật.
+This is a mapping coverage error and likely an implementation bug. Changing a cell color in a spreadsheet only updates the record; changing permissions and backend enforcement addresses the technical root cause.
 
-### 15.2. Cách xử lý có thể kiểm chứng
+### 15.2. Verifiable remediation steps
 
-1. Ghi chính xác thao tác, quyền và điều kiện đã quan sát trong môi trường được phép.
-2. Khoanh phạm vi các vai trò, tenant và phiên bản có thể bị ảnh hưởng.
-3. Xác định quyền hợp lệ mà helpdesk thực sự cần; sửa điểm thực thi backend theo policy đã được phê duyệt.
-4. Kiểm thử người không đủ quyền, proof thiếu, thao tác chéo purpose và nhánh phê duyệt nếu có.
-5. Kiểm tra tác động tới MFA hiện tại, authenticator bị mất và session theo policy của luồng.
-6. Cập nhật bằng chứng và kết luận cho cả web, mobile và helpdesk; phần chưa kiểm tra phải được ghi rõ.
+1. Record the exact operation, permissions, and conditions observed in an authorized environment.
+2. Bound the scope of potentially affected roles, tenants, and versions.
+3. Determine the legitimate permissions helpdesk actually needs; fix backend enforcement points per approved policy.
+4. Test under-privileged users, missing proof, cross-purpose actions, and approval branches if present.
+5. Verify impacts on existing MFA, lost authenticators, and sessions per the flow's policy.
+6. Update evidence and conclusions for web, mobile, and helpdesk; untested parts must be explicitly recorded.
 
-Mục tiêu không phải làm tất cả hàng trở lại màu xanh nhanh nhất. Mục tiêu là mỗi kết luận phản ánh đúng hành vi đã được xác minh trong phạm vi công bố.
+The goal is not to turn all rows green as quickly as possible. The goal is for each conclusion to reflect verified behavior within the declared scope.
 
-## 16. Những lỗi mapping dễ tạo cảm giác an toàn sai
+## 16. Common mapping mistakes that create a false sense of security
 
-| Lỗi | Vì sao kết luận không đứng vững | Cách sửa |
+| Mistake | Why the conclusion fails to hold | How to fix |
 | --- | --- | --- |
-| Ghi tên tiêu chuẩn mà không có phiên bản hoặc mục yêu cầu | Không biết nhóm đã đánh giá điều gì | Ghi nguồn, version, requirement và điều kiện áp dụng |
-| Một test happy path đại diện mọi luồng | Không thử ranh giới quyền hoặc đường thay thế | Bổ sung test âm và inventory đường recovery |
-| Có cấu hình provider nên coi kiểm soát đã hiệu quả | Cấu hình có thể sai tenant hoặc không được thực thi | Đối chiếu deployment và quan sát hành vi |
-| Token ký hợp lệ nên được coi là chống replay | Chữ ký không tự giới hạn số lần tiêu thụ | Kiểm tra trạng thái, ngữ cảnh và tranh chấp đồng thời |
-| Đã gửi cảnh báo nên coi tài khoản đã được bảo vệ | Phát hiện không tự thu hồi quyền của đối phương | Đánh giá riêng notification, phản ứng và session |
-| Vendor có báo cáo nên toàn bộ phần tích hợp được kế thừa | Báo cáo không tự bao phủ cấu hình và code của ứng dụng | Lập trách nhiệm chia sẻ và kiểm tra phần do mình thực thi |
-| Thu càng nhiều giấy tờ càng dễ chứng minh tuân thủ | Tăng dữ liệu nhạy cảm và trách nhiệm quản lý | Chốt mục đích, tính cần thiết và bằng chứng quyết định |
-| Không có evidence nên ghi not applicable | Nhầm thiếu bằng chứng với không áp dụng | Ghi chưa đánh giá hoặc gap cùng căn cứ |
-| Tất cả hàng được gán cùng ngày hết hiệu lực | Che mất sự khác nhau giữa thay đổi và phạm vi bằng chứng | Xác định điều kiện cần đánh giá lại cho từng loại kiểm soát |
+| Listing standard name without version or requirement ID | Impossible to know what the team evaluated | Record source, version, requirement, and applicability conditions |
+| One happy-path test representing all flows | Does not test permission boundaries or alternative paths | Add negative tests and recovery path inventory |
+| Provider configured so control is assumed effective | Configuration may target wrong tenant or go unenforced | Cross-check deployment and observe behavior |
+| Validly signed token assumed anti-replay | Signature does not itself limit consumption count | Verify state, context, and concurrent contention |
+| Alert sent so account assumed protected | Detection does not itself revoke adversary access | Assess notification, response, and sessions separately |
+| Vendor has a report so entire integration is inherited | Report does not cover application config and code | Establish shared responsibility and test what you enforce |
+| Collecting more documents makes compliance easier to prove | Increases sensitive data and management liability | Lock down purpose, necessity, and decision evidence |
+| No evidence so marked `not applicable` | Confuses missing evidence with non-applicability | Mark unassessed or gap with rationale |
+| All rows assigned the same expiration date | Obscures differences between changes and evidence scope | Define re-evaluation triggers per control type |
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-check questions
 
-**Câu 1:** Reset password qua web đạt mọi test đã chọn. Helpdesk chưa được kiểm tra. Có thể kết luận RC-04 đáp ứng cho toàn sản phẩm không?
+**Question 1:** Password reset via web passes all selected tests. Helpdesk has not been tested. Can we conclude RC-04 is satisfied for the entire product?
 
-Không. Có thể kết luận giới hạn ở luồng web, release và điều kiện đã kiểm tra. Helpdesk là phần phạm vi còn thiếu bằng chứng; cần đánh giá trước khi mở rộng kết luận.
+No. The conclusion can be bounded to the web flow, release, and tested conditions. Helpdesk is an out-of-coverage scope lacking evidence; it must be assessed before broadening the conclusion.
 
-**Câu 2:** Một yêu cầu nguồn nói về khả năng kết thúc session; tổ chức chọn tự động thu hồi mọi session trong recovery nghi bị chiếm đoạt. Mapping cần ghi thế nào?
+**Question 2:** A source requirement mentions the capability to terminate sessions; the organization chooses to automatically revoke all sessions during suspected-compromise recovery. How should the mapping record this?
 
-Giữ nguyên ý nghĩa và điều kiện của yêu cầu nguồn; ghi policy tự động thu hồi là quyết định nội bộ riêng. Kiểm thử cả khả năng được nguồn đề cập và hành vi bổ sung mà tổ chức đã cam kết, không biến phần bổ sung thành trích dẫn của nguồn.
+Preserve the meaning and conditions of the source requirement; record the auto-revocation policy as a separate internal decision. Test both the capability cited by the source and the additional behavior committed by the organization, without turning the addition into a quote of the source.
 
-**Câu 3:** Hai request dùng cùng một grant đều trả thành công. Đây có chắc chắn là lỗi dùng lại không?
+**Question 3:** Two requests using the same grant both return success. Is this definitely a replay bug?
 
-Chưa đủ dữ liệu. Cần xem chúng có tạo hai tác động có hiệu lực hay chỉ trả lại cùng một kết quả idempotent. Đánh giá dựa trên bất biến nghiệp vụ, trạng thái bền vững và quyền được cấp.
+Not enough data. Check whether they created two effective transitions or merely returned the same idempotent result. Evaluate based on business invariants, durable state, and granted permissions.
 
-**Câu 4:** File test report có checksum và được lưu ở nơi chỉ đọc. Điều đó chứng minh kiểm soát hiệu quả trong vận hành chưa?
+**Question 4:** A test report file has a checksum and is stored in a read-only location. Does that prove the control operates effectively?
 
-Chưa. Nó hỗ trợ kiểm tra tính toàn vẹn của file, nhưng còn cần nguồn gốc, phạm vi, phương pháp thử, cấu hình triển khai và dữ liệu vận hành phù hợp với tuyên bố.
+Not yet. It supports checking file integrity, but provenance, scope, test methodology, deployment configuration, and operational data matching the claim are still required.
 
-**Câu 5:** Hệ thống có email OTP và kiểm tra tài liệu ở helpdesk. Có thể tự gán một mức bảo đảm NIST cho toàn bộ recovery không?
+**Question 5:** The system has email OTP and document checks at helpdesk. Can a NIST assurance level be assigned to the whole recovery flow?
 
-Không thể suy mức bảo đảm từ tên hai cơ chế. Cần xác định mô hình tài khoản, policy, điều kiện yêu cầu tương ứng và bằng chứng thực thi; phần chưa rõ phải được giữ ở trạng thái chưa đánh giá.
+Assurance level cannot be inferred from the names of two mechanisms. Account models, policies, corresponding requirement conditions, and execution evidence must be established; undetermined parts must remain unassessed.
 
-## 18. Sản phẩm đầu ra của một đợt mapping tốt
+## 18. Deliverables of a good mapping effort
 
-Một hồ sơ recovery control mapping có thể bàn giao khi người đọc nhận diện được phạm vi, nguồn yêu cầu, danh mục đường recovery, rủi ro, kiểm soát, owner, điểm thực thi, kế hoạch test, bằng chứng và kết luận có giới hạn. Các khoảng trống và ngoại lệ phải có trạng thái rõ ràng, không bị ẩn trong ghi chú chung.
+A recovery control mapping record is ready for handoff when a reader can identify scope, requirement sources, recovery path catalog, risks, controls, owners, enforcement points, test plans, evidence, and bounded conclusions. Gaps and exceptions must have explicit statuses rather than being hidden in general notes.
 
-Trước khi dùng hồ sơ để hỗ trợ quyết định, kiểm tra những câu hỏi cuối cùng:
+Before using the record to support decisions, check these final questions:
 
-- Có đường recovery hoặc công cụ hỗ trợ nào chưa nằm trong inventory không?
-- Mỗi kết luận có truy ngược được đến yêu cầu và bằng chứng đúng phiên bản không?
-- Test có kiểm tra tác động lên MFA, passkey và session sau recovery không?
-- Kiểm soát do vendor thực thi và phần ứng dụng chịu trách nhiệm đã được tách rõ chưa?
-- Dữ liệu dùng làm bằng chứng có được bảo vệ và giới hạn theo mục đích không?
-- Một thay đổi policy hoặc deployment có làm ai biết cần đánh giá lại hồ sơ không?
+- Are any recovery paths or support tools missing from the inventory?
+- Can every conclusion trace back to version-accurate requirements and evidence?
+- Do tests verify effects on MFA, passkeys, and post-recovery sessions?
+- Are vendor-enforced controls and application-responsible parts clearly separated?
+- Is data used as evidence protected and limited by purpose?
+- Will a policy or deployment change alert someone that the record needs re-evaluation?
 
-Giá trị của mapping nằm ở khả năng giải thích và kiểm chứng từng quyết định bảo vệ tài khoản. Một bảng đẹp chỉ hữu ích khi nó dẫn người đọc tới đúng hành vi, đúng bằng chứng và đúng giới hạn của điều đã được xác nhận.
+The value of mapping lies in the ability to explain and verify each account protection decision. A clean table is only useful when it guides the reader to the exact behavior, exact evidence, and exact limits of what has been confirmed.

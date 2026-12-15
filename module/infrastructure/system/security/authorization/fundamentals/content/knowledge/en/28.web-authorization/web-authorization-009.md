@@ -1,10 +1,10 @@
-# SSE authorization — Phân quyền cho luồng Server-Sent Events
+# SSE Authorization — Authorization for Server-Sent Events Streams
 
-> **Chương:** Web authorization  
+> **Chapter:** Web authorization  
 > **Module:** `SECURITY_AUTHORIZATION_FUNDAMENTALS`  
-> **Chủ đề:** Bảo vệ kết nối **Server-Sent Events (SSE)** từ lúc khởi tạo, khi gửi từng sự kiện và khi reconnect/replay, kể cả khi quyền người dùng bị thu hồi trong lúc kết nối còn mở.
+> **Topic:** Protecting **Server-Sent Events (SSE)** connections from initialization, during individual event delivery, and on reconnect/replay—even when a user's permissions are revoked while the connection remains open.
 
-Một ứng dụng SaaS cho người dùng theo dõi trạng thái dự án theo thời gian thực:
+A SaaS application lets users track project status in real time:
 
 ~~~js
 const source = new EventSource("/tenants/t1/projects/p1/events");
@@ -14,17 +14,17 @@ source.addEventListener("document.updated", (e) => {
 });
 ~~~
 
-Nếu backend chỉ kiểm user đã đăng nhập rồi phát mọi sự kiện của tenant `t1`, user chỉ có quyền xem project `p1` có thể nhận cả cập nhật từ project `p2`, tài liệu bị hạn chế hoặc thông tin nội bộ. Nếu quyền `p1` bị thu hồi trong khi kết nối vẫn mở, những event mới có thể tiếp tục lộ nếu server chỉ kiểm quyền lúc handshake.
+If the backend only checks that the user is logged in and emits every event for tenant `t1`, a user permitted to view only project `p1` could receive updates from project `p2`, restricted documents, or internal notes. If `p1` permissions are revoked while the connection remains open, new events can keep leaking if the server only checked permissions at handshake.
 
-**SSE authorization** là tập quyết định và cơ chế thực thi quyền **khi mở luồng, đăng ký channel, nhận từng event và replay event cũ**. Các quyết định dựa trên **subject – action – resource – context**, kết hợp RBAC/ABAC, tenant/object/field scope, thực thi phía server, kiểm toán và kiểm thử lỗ hổng truy cập.
+**SSE authorization** is the set of decisions and enforcement mechanisms **when opening a stream, subscribing to a channel, receiving each event, and replaying past events**. Decisions rely on **subject – action – resource – context**, combining RBAC/ABAC, tenant/object/field scoping, server-side enforcement, auditing, and access vulnerability testing.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài, người học có thể phân biệt `events.connect`, `events.subscribe`, `events.receive` và `events.replay`; bảo vệ session/cookie/CORS; ngăn rò dữ liệu do fan-out sai tenant hoặc ACL; xử lý `Last-Event-ID`, reconnect, quyền bị thu hồi, token hết hạn; triển khai TypeScript, SQL replay guard, audit, giới hạn kết nối và negative tests.
+After this lesson, learners will be able to distinguish `events.connect`, `events.subscribe`, `events.receive`, and `events.replay`; protect sessions/cookies/CORS; prevent data leaks caused by wrong tenant or ACL fan-out; handle `Last-Event-ID`, reconnects, revoked permissions, and expired tokens; and implement TypeScript, SQL replay guards, auditing, connection limits, and negative tests.
 
-## 1. SSE hoạt động thế nào?
+## 1. How Does SSE Work?
 
-SSE sử dụng một HTTP response kéo dài với MIME `text/event-stream`. Trình duyệt có thể dùng native `EventSource`. Server ghi nhiều sự kiện theo thứ tự qua cùng response:
+SSE uses a long-lived HTTP response with MIME type `text/event-stream`. Browsers can use native `EventSource`. The server writes multiple ordered events over the same response:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -41,75 +41,75 @@ data: {"message":"A new update is available"}
 
 ~~~
 
-Cấu trúc SSE có:
+SSE structure includes:
 
-| Trường | Mục đích | Chú ý |
+| Field | Purpose | Watch out |
 |---|---|---|
-| `data:` | Nội dung event, có thể nhiều dòng | Phải kiểm quyền và lọc PII |
-| `event:` | Loại event cho listener | Không phải bằng chứng quyền |
-| `id:` | Cursor để resume/reconnect | Không phải token/capability |
-| `retry:` | Gợi ý thời gian reconnect | Không phải TTL session |
-| Dòng trống | Kết thúc một event | Cần encode đúng chuẩn |
+| `data:` | Event payload, possibly multi-line | Must check permissions and filter PII |
+| `event:` | Event type for listeners | Not proof of permission |
+| `id:` | Cursor for resume/reconnect | Not a token/capability |
+| `retry:` | Suggested reconnect delay | Not a session TTL |
+| Blank line | Terminates an event | Must encode properly per spec |
 
-SSE chủ yếu **server → client một chiều**. Nó không phải API gửi command. Nếu client muốn archive hoặc approve document, phải gọi một HTTP endpoint khác có authorization tương ứng. Event `invoice.ready` không cấp `invoice.approve`.
+SSE is primarily **unidirectional server → client**. It is not a command-sending API. If the client wants to archive or approve a document, it must call a separate HTTP endpoint with its own authorization. An `invoice.ready` event does not grant `invoice.approve`.
 
-## 2. SSE và WebSocket khác nhau ra sao?
+## 2. How Do SSE and WebSockets Differ?
 
-| Tiêu chí | SSE | WebSocket |
+| Criterion | SSE | WebSocket |
 |---|---|---|
-| Dữ liệu | Server → client | Hai chiều |
-| Kênh | HTTP streaming | WebSocket protocol |
+| Data flow | Server → client | Bidirectional |
+| Channel | HTTP streaming | WebSocket protocol |
 | Browser API | `EventSource` | `WebSocket` |
-| Kết nối lại | Browser EventSource tự reconnect | Thường tự triển khai |
-| Resume | `id` và `Last-Event-ID` | App định nghĩa riêng |
-| Kiểm quyền | Handshake, subscribe, từng event, replay | Handshake, từng message, từng action |
-| Phù hợp | Progress, notification, activity feed | Chat và tương tác hai chiều |
+| Reconnect | Browser `EventSource` auto-reconnects | Typically custom-implemented |
+| Resume | `id` and `Last-Event-ID` | App-defined |
+| Permission checks | Handshake, subscribe, per event, replay | Handshake, per message, per action |
+| Best suited for | Progress, notifications, activity feeds | Chat and two-way interaction |
 
-Không giao thức nào tự giải quyết RBAC, ABAC hoặc kiểm quyền resource. **Một kết nối được phép không đồng nghĩa mọi message/event trong kết nối đó đều được phép.**
+Neither protocol automatically solves RBAC, ABAC, or resource permissions. **An authorized connection does not mean every message/event on that connection is authorized.**
 
-## 3. Nguy cơ đặc thù của kết nối lâu dài
+## 3. Risks Specific to Long-Lived Connections
 
-Giả sử:
-
-~~~text
-T0: u17 có role project_viewer@t1/p1.
-T1: SSE GET được xác thực và mở.
-T2: Admin thu hồi viewer role của u17.
-T3: doc42 trong p1 có cập nhật nhạy cảm.
-T4: Broker vẫn gửi event doc42 qua subscription cũ.
-~~~
-
-Chỉ kiểm ở T1 khiến T4 có thể thành **stale authorization**.
-
-Các nhóm rủi ro:
-
-- **BOLA/IDOR:** Dùng project/document ID của người khác để subscribe hoặc replay.
-- **BFLA:** Gọi endpoint admin/audit stream khi không có quyền chức năng.
-- **Cross-tenant:** Fan-out sai làm gửi event tenant t2 cho session t1.
-- **Stale ACL/session:** Connection tồn tại sau revoke, logout, user disabled.
-- **Replay abuse:** Tự khai `Last-Event-ID` để lấy lịch sử không có quyền.
-- **Payload overexposure:** Gửi full document, secret hoặc private notes.
-- **Metadata leak:** Event ID, topic name, count, error giúp suy đoán tài nguyên.
-- **Credential confusion:** Downstream nhận session/token không đúng audience.
-- **Resource exhaustion:** Mở hàng trăm streams hoặc reconnect liên tục.
-- **Session confusion:** Đổi user/account trong trình duyệt nhưng stream cũ vẫn hoạt động.
-
-Vì transport là server → client, rủi ro trọng tâm thường là **server gửi nhầm dữ liệu**, không phải client gửi lệnh sai qua SSE.
-
-## 4. Bốn quyết định phân quyền không được gộp
-
-Một chính sách tốt có thể có:
+Suppose:
 
 ~~~text
-events.connect   -- có được mở endpoint SSE không?
-events.subscribe -- có được theo dõi tenant/project/channel này không?
-events.receive   -- có được nhận event trên resource này ở hiện tại không?
-events.replay    -- có được nhận các event lịch sử từ cursor này không?
+T0: u17 holds project_viewer@t1/p1.
+T1: SSE GET is authenticated and opened.
+T2: Admin revokes u17's viewer role.
+T3: doc42 in p1 has a sensitive update.
+T4: Broker still delivers doc42 event over the old subscription.
 ~~~
 
-Giả sử actor được subscribe project `p1`; bên trong có một document restricted mà user không được đọc. `PERMIT subscribe` **không tự tạo PERMIT receive** trên document restricted.
+Checking only at T1 turns T4 into **stale authorization**.
 
-Công thức kiểm một event:
+Risk categories:
+
+- **BOLA/IDOR:** Using another user's project/document ID to subscribe or replay.
+- **BFLA:** Calling admin/audit stream endpoints without functional permission.
+- **Cross-tenant:** Faulty fan-out sends tenant t2 events to a t1 session.
+- **Stale ACL/session:** Connection survives revocation, logout, or disabled user.
+- **Replay abuse:** Supplying arbitrary `Last-Event-ID` to retrieve unauthorized history.
+- **Payload overexposure:** Sending full documents, secrets, or private notes.
+- **Metadata leaks:** Event IDs, topic names, counts, or errors reveal resource details.
+- **Credential confusion:** Downstream accepts sessions/tokens with the wrong audience.
+- **Resource exhaustion:** Opening hundreds of streams or reconnecting continuously.
+- **Session confusion:** Switching user/account in browser while an old stream stays open.
+
+Because transport is server → client, the primary risk is usually the **server sending the wrong data**, rather than clients sending bad commands over SSE.
+
+## 4. Four Authorization Decisions That Must Not Be Collapsed
+
+A solid policy separates:
+
+~~~text
+events.connect   -- permitted to open the SSE endpoint?
+events.subscribe -- permitted to follow this tenant/project/channel?
+events.receive   -- permitted to receive this event on this resource right now?
+events.replay    -- permitted to receive historical events from this cursor?
+~~~
+
+Suppose an actor is allowed to subscribe to project `p1`; inside it sits a restricted document the user cannot read. `PERMIT subscribe` **does not grant `PERMIT receive`** on the restricted document.
+
+Formula for checking an event:
 
 ~~~text
 MAY_DELIVER =
@@ -122,7 +122,7 @@ MAY_DELIVER =
   AND NoExplicitDeny
 ~~~
 
-Với replay còn cần:
+For replay, also require:
 
 ~~~text
 AND CursorBelongsToRequestedStream
@@ -130,20 +130,20 @@ AND EventIsInRetentionWindow
 AND ReplayPolicyAllowsHistoricalRead
 ~~~
 
-**Không coi event ID là quyền truy cập.** ID chỉ xác định vị trí tiến trình, không chứng minh người gửi có quyền trên item được phát ở vị trí đó.
+**Never treat an event ID as access permission.** IDs only mark stream position; they do not prove the caller has permission on items emitted at that position.
 
-## 5. Bài toán SaaS đa tenant
+## 5. Multi-Tenant SaaS Scenario
 
 ~~~text
 Tenant t1:
   u17: viewer project p1
   u18: editor project p1
-  u19: member t1 nhưng không có quyền p1
-  u20: security auditor t1 (permission riêng)
+  u19: member t1 with no p1 permissions
+  u20: security auditor t1 (separate permission)
 
 Tenant t2:
   u30: owner project p2
-  u17: viewer tenant t2 nhưng không có quyền project p2
+  u17: viewer tenant t2 with no p2 permissions
 
 Documents:
   doc42: tenant=t1, project=p1, internal
@@ -158,24 +158,24 @@ Events:
   evt104: doc45.updated@t1/p3
 ~~~
 
-Policy minh họa: user phải có `events.subscribe` ở project, `document.read` tại resource và thêm `document.readRestricted` để thấy payload restricted. Auditor không mặc nhiên được dùng project stream chứa dữ liệu đầy đủ; audit có action/field scopes riêng.
+Illustrative policy: users must hold `events.subscribe` on the project, `document.read` on the resource, plus `document.readRestricted` to see restricted payloads. Auditors do not automatically gain access to project streams containing full document data; audits have separate action/field scopes.
 
-| Yêu cầu của u17 | Kết quả |
+| Request by u17 | Outcome |
 |---|---|
-| Subscribe `t1/p1` | Có thể PERMIT |
-| Nhận evt101 | Có thể PERMIT với field scope |
-| Nhận evt102 | DENY hoặc loại bỏ field/metadata theo policy |
-| Nhận evt103 | DENY do tenant/project |
-| Nhận evt104 | DENY do project p3 |
-| Replay evt103 từ t2 | DENY |
-| Nhận evt101 sau revoke p1 | DENY |
-| u19 subscribe p1 chỉ vì membership t1 | DENY |
+| Subscribe `t1/p1` | May PERMIT |
+| Receive evt101 | May PERMIT with field scope |
+| Receive evt102 | DENY or strip fields/metadata per policy |
+| Receive evt103 | DENY due to tenant/project |
+| Receive evt104 | DENY due to project p3 |
+| Replay evt103 from t2 | DENY |
+| Receive evt101 after p1 revocation | DENY |
+| u19 subscribes p1 solely via t1 membership | DENY |
 
-**Membership tenant không tự tạo quyền thấy mọi project hoặc document trong tenant.**
+**Tenant membership does not automatically grant visibility into every project or document in that tenant.**
 
-## 6. Áp dụng subject – action – resource – context
+## 6. Applying Subject – Action – Resource – Context
 
-Một input PDP:
+A PDP input:
 
 ~~~json
 {
@@ -197,13 +197,13 @@ Một input PDP:
 }
 ~~~
 
-Thông tin actor/session lấy từ authentication; project/document membership và event metadata lấy từ PIP; subscription scope do backend xác lập; policy version thuộc PAP. Không nhận một object với `actorId` hoặc `tenantId` do client tự gán làm bằng chứng cấp quyền.
+Actor/session come from authentication; project/document memberships and event metadata come from the PIP; subscription scope is established by the backend; policy version belongs to the PAP. Never accept a client-supplied object with self-assigned `actorId` or `tenantId` as proof of authorization.
 
-**Các action khác nhau**: `project.events.read`, `document.events.read`, `document.restrictedEvents.read`, `billing.events.read` và `security.auditStream.read` có thể cần roles và safeguards riêng. Một event `security.roleChanged` không tự trở thành public chỉ vì được gửi qua endpoint cũng chứa `project.heartbeat`.
+**Actions differ**: `project.events.read`, `document.events.read`, `document.restrictedEvents.read`, `billing.events.read`, and `security.auditStream.read` can require distinct roles and safeguards. An event `security.roleChanged` does not become public just because it flows over an endpoint also carrying `project.heartbeat`.
 
-## 7. Route, handshake và kết nối được cấp
+## 7. Route, Handshake, and Granted Connection
 
-Ví dụ:
+Example:
 
 ~~~http
 GET /api/tenants/t1/projects/p1/events
@@ -211,17 +211,17 @@ Accept: text/event-stream
 Cookie: __Host-session=...
 ~~~
 
-Ở server:
+On the server:
 
-1. Validate session/token từ authentication.
-2. Resolve actor, tenant membership, project thật và channel scope.
-3. Kiểm `events.connect` + `project.events.subscribe` tại đúng tenant.
-4. Kiểm resource state, account restrictions, consent/context nếu policy yêu cầu.
-5. Chỉ khi PERMIT mới tạo subscription và trả `200 text/event-stream`.
-6. Gắn actor/session/tenant/project/policy revision vào subscription server-side.
-7. Mọi event sau đó vẫn qua per-event enforcement.
+1. Validate session/token via authentication.
+2. Resolve actor, tenant membership, real project, and channel scope.
+3. Verify `events.connect` + `project.events.subscribe` in the right tenant.
+4. Check resource state, account restrictions, and consent/context if policy requires.
+5. Create the subscription and return `200 text/event-stream` only upon PERMIT.
+6. Bind actor/session/tenant/project/policy revision to the server-side subscription.
+7. Every subsequent event still passes per-event enforcement.
 
-Response minh họa:
+Illustrative response:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -236,11 +236,11 @@ data: {"status":"connected"}
 
 ~~~
 
-Không phát event trước khi kiểm quyền. Dùng `Cache-Control: no-store` để giảm nguy cơ lưu nội dung nhạy cảm; cấu hình proxy/CDN để không cache/đệm stream ngoài ý định. `ready` và comment heartbeat cũng không được tiết lộ resource nằm ngoài scope.
+Emit no events before checking permissions. Use `Cache-Control: no-store` to reduce storing sensitive content; configure proxies/CDNs not to buffer/cache streams unintentionally. `ready` events and heartbeat comments must also reveal no out-of-scope resources.
 
-## 8. Native EventSource và authentication
+## 8. Native `EventSource` and Authentication
 
-Trên cùng origin, EventSource dùng cookie theo chính sách cookie/browser:
+On the same origin, `EventSource` sends cookies per browser/cookie policies:
 
 ~~~js
 const es = new EventSource(
@@ -252,7 +252,7 @@ es.addEventListener("document.updated", (e) => {
 });
 ~~~
 
-Với cross-origin, khi thực sự cần cookie credentials:
+Cross-origin, when cookie credentials are genuinely needed:
 
 ~~~js
 const es = new EventSource(
@@ -261,25 +261,25 @@ const es = new EventSource(
 );
 ~~~
 
-Native `EventSource` **không có API chuẩn để tự đặt header `Authorization: Bearer ...` tùy ý**. Các cách tiếp cận gồm cookie session an toàn, hoặc dùng `fetch` streaming với bearer header và tự triển khai parser/reconnect.
+Native `EventSource` **has no standard API to set arbitrary `Authorization: Bearer ...` headers**. Approaches include secure session cookies, or using `fetch` streaming with a bearer header and custom parser/reconnect logic.
 
-**Không đặt token truy cập dài hạn trên URL** như `/events?token=SECRET` vì query string có thể vào access logs, browser history, monitoring, Referer hoặc analytics. Nếu buộc dùng một ticket trong URL, cần TTL rất ngắn, scope hẹp, tính sử dụng một lần hoặc cơ chế revoke và chống log credential.
+**Never place long-lived access tokens in the URL** like `/events?token=SECRET` because query strings enter access logs, browser history, monitoring, Referer headers, and analytics. If a URL ticket is unavoidable, give it a very short TTL, narrow scope, single-use or revocation controls, and suppress credential logging.
 
-## 9. CORS, cookie, SameSite và CSRF
+## 9. CORS, Cookies, SameSite, and CSRF
 
-- **Authentication:** Cookie/bearer token phải được validate, chưa đủ cho authorization.
-- **CORS:** Hạn chế origin web nào đọc response; không phải cơ chế xác định user có quyền resource.
-- **Cookie SameSite:** Giảm một số tình huống cross-site gửi cookie; không thay toàn bộ kiểm soát CSRF.
-- **Origin/Fetch Metadata:** Có thể chặn những cross-site requests không mong muốn và ngăn tiêu tốn stream slots.
-- **CSRF:** Các HTTP endpoints thay đổi dữ liệu (mark-read, change-subscription, admin actions) phải có bảo vệ theo mô hình cookie/session.
-- **XSS:** Script trên origin hợp lệ có thể đọc nội dung stream mà user được cấp; cần output encoding/CSP và kiểm dữ liệu.
-- **Credentials+CORS:** Không dùng wildcard origin với credentialed cross-origin SSE; phải dùng allowlist origins cụ thể.
+- **Authentication:** Cookies/bearer tokens must be validated, yet remain insufficient for authorization.
+- **CORS:** Restricts which web origins may read responses; not a mechanism deciding user resource permissions.
+- **Cookie SameSite:** Reduces some cross-site cookie attachment scenarios; does not replace full CSRF controls.
+- **Origin/Fetch Metadata:** Can block unwanted cross-site requests and prevent exhausting stream slots.
+- **CSRF:** State-changing HTTP endpoints (mark-read, change-subscription, admin actions) require protections suited to the cookie/session model.
+- **XSS:** Scripts on a legitimate origin can read stream contents granted to that user; apply output encoding/CSP and data checks.
+- **Credentials+CORS:** Never use wildcard origins with credentialed cross-origin SSE; use explicit origin allowlists.
 
-Browser có thể mở cross-origin GET tùy cookie/origin policies, nhưng **không được dựa vào CORS để thay authorization**: non-browser clients không bị bảo vệ bởi same-origin policy tương tự.
+Browsers may initiate cross-origin GETs depending on cookie/origin policies, yet **never rely on CORS in place of authorization**: non-browser clients are not bound by the same-origin policy in the same way.
 
-Đường `GET /events` chủ yếu đọc dữ liệu và quản lý kết nối nội bộ, không được ẩn hành động đổi role, xác nhận thanh toán hoặc xóa dữ liệu. Nếu SSE UI cần thay đổi trạng thái nghiệp vụ, dùng API command riêng có authz/CSRF phù hợp.
+The `GET /events` path should primarily read data and manage internal connection state—never hide role changes, payment confirmations, or deletions inside it. If the SSE UI triggers business state changes, use dedicated command APIs with proper authz/CSRF.
 
-## 10. PEP/PDP/PIP/PAP và luồng quyết định
+## 10. PEP/PDP/PIP/PAP and Decision Flow
 
 ~~~mermaid
 flowchart TD
@@ -300,13 +300,13 @@ flowchart TD
     N --> O
 ~~~
 
-**PEP** chặn handshake và từng event trước khi gửi bytes; **PDP** tính quyết định, **PIP** tải identity/roles/ACL/resource, **PAP** quản lý action policy/deny rules/version. Broker chuyển messages, **không ban thẩm quyền**. Serializer phải project các fields theo quyền người nhận.
+The **PEP** gates both the handshake and every event before sending bytes; the **PDP** computes decisions; the **PIP** loads identities/roles/ACLs/resources; the **PAP** manages action policies, deny rules, and versions. Brokers forward messages—they **do not grant authority**. Serializers must project fields per recipient's permissions.
 
-Trong app nhỏ, các vai trò có thể cùng process nhưng không được gộp `connect PERMIT` thành `receive PERMIT` vĩnh viễn.
+In small apps, these roles may share a process, yet `connect PERMIT` must never collapse into a permanent `receive PERMIT`.
 
-## 11. Subscription là một grant có phạm vi, không phải kết nối vô danh
+## 11. Subscriptions Are Scoped Grants, Not Anonymous Connections
 
-Một subscription được server quản lý có thể chứa:
+A server-managed subscription may hold:
 
 ~~~text
 subscriptionId = sub42
@@ -322,28 +322,28 @@ policyVersion = sse-v4
 state = ACTIVE
 ~~~
 
-**Bất biến:** Người gọi không được thay `actorId`, `tenantId`, `projectId` hoặc `allowedEventTypes` bằng body/header sau khi subscription đã được cấp. Nếu yêu cầu stream khác, phải tạo subscription mới và kiểm lại quyền.
+**Invariant:** Callers must never modify `actorId`, `tenantId`, `projectId`, or `allowedEventTypes` via body/headers after a subscription is granted. Requesting a different stream requires creating a new subscription and re-checking permissions.
 
-Có thể quản lý states:
+States to manage:
 
-| State | Ý nghĩa | Có gửi event mới? |
+| State | Meaning | Send new events? |
 |---|---|---|
-| `REQUESTED` | Chưa xác minh quyền nếu có approval workflow | Không |
-| `ACTIVE` | Được kết nối theo scope và thời hạn | Chỉ khi per-event policy đạt |
-| `CLOSING` | Server đang ngắt, không nhận thêm event | Không |
-| `CLOSED` | Connection/client đã kết thúc | Không |
-| `REVOKED` | Quyền subscribe bị thu hồi | Không |
-| `EXPIRED` | Vượt TTL/session expiry | Không |
+| `REQUESTED` | Permissions unverified if approval workflow exists | No |
+| `ACTIVE` | Connected within scope and lifetime | Only when per-event policy passes |
+| `CLOSING` | Server disconnecting; accepts no more events | No |
+| `CLOSED` | Connection/client ended | No |
+| `REVOKED` | Subscribe permission revoked | No |
+| `EXPIRED` | Passed TTL/session expiry | No |
 
-Một subscription có thể tồn tại dưới dạng in-memory state gắn connection hoặc durable record nếu nhiều node cần phối hợp. Dù ở đâu, cần bảo đảm quyền được tái kiểm và có cơ chế revoke/expiry phù hợp kiến trúc.
+A subscription can live as connection-bound in-memory state or a durable record across coordinating nodes. Either way, ensure permissions are rechecked and revocation/expiry are handled per architecture.
 
-### Kết nối không phải capability vô thời hạn
+### Connections Are Not Unlimited Capabilities
 
-Lấy được connection và subscription ID không có nghĩa user có quyền vô hạn. Subscription ID **không tự cấp quyền**. Nếu API quản lý subscriptions có `GET /subscriptions/:id` hoặc `DELETE /subscriptions/:id` thì phải kiểm actor/tenant/owner, không coi ID khó đoán là authorization.
+Obtaining a connection or subscription ID does not grant unlimited permissions. Subscription IDs **do not grant authority**. If subscription management APIs exist (`GET /subscriptions/:id` or `DELETE /subscriptions/:id`), verify actor/tenant/owner—never rely on unguessable IDs as authorization.
 
-## 12. Policy kết nối và policy nhận event
+## 12. Connection Policy vs. Event-Delivery Policy
 
-Một policy tổng quát:
+A general policy:
 
 ~~~text
 SUBSCRIBE_PERMIT :=
@@ -367,17 +367,17 @@ RECEIVE_PERMIT :=
   AND fieldsAreProjectedToAllowedSet
 ~~~
 
-Điều kiện `document.read` là ví dụ object-level. Với `project.memberJoined` có thể resource là membership, với `billing.invoiceCreated` là invoice; **không phải mọi event đều có document ID**. Mỗi loại event cần xác định resource và permission tương ứng trong catalog.
+The `document.read` condition is an object-level example. For `project.memberJoined`, the resource might be a membership; for `billing.invoiceCreated`, an invoice; **not every event carries a document ID**. Catalog the matching resource and permission for each event type.
 
-### Phân biệt sự kiện với dữ liệu của nó
+### Distinguishing Events from Their Payloads
 
-Một user có thể được biết “có cập nhật mới” nhưng không được đọc full content. Policy có thể cho phép một event tối thiểu:
+A user might be allowed to know "there is a new update" without reading full content. Policy could permit a minimal event:
 
 ~~~json
 {"type":"project.activity","hasNewUpdates":true}
 ~~~
 
-trong khi từ chối:
+while denying:
 
 ~~~json
 {
@@ -389,11 +389,11 @@ trong khi từ chối:
 }
 ~~~
 
-Ngay cả `documentId`, title, owner, update timestamp cũng có thể là metadata không được công bố. Phải định nghĩa **các field được tiết lộ** thay vì chỉ bỏ `internalNotes` rồi coi mọi thứ còn lại an toàn.
+Even `documentId`, title, owner, and update timestamp can be restricted metadata. Define **explicitly permitted fields** rather than merely stripping `internalNotes` and assuming everything else is safe.
 
-## 13. TypeScript: mô hình dữ liệu cho SSE authorization
+## 13. TypeScript: Data Model for SSE Authorization
 
-Ví dụ sau sử dụng dự án và tài liệu của bài tập. Code là mô hình PDP để học, không phải một HTTP server có đầy đủ authentication/session store.
+The following example uses this exercise's projects and documents. The code is a pedagogical PDP model, not a complete HTTP server with authentication/session stores.
 
 ~~~ts
 type Actor = {
@@ -474,16 +474,16 @@ const DENY = (reasonCode: string): Decision => ({
 });
 ~~~
 
-### Các nguồn dữ liệu tin cậy
+### Trusted Data Sources
 
-- `Actor`/`authSessionId` do authentication/session verifier cung cấp.
-- `Membership` và `ProjectGrant` lấy từ PIP/DB có source version tin cậy.
-- `Project`, `DocumentResource` lấy bằng tenant-scoped repository.
-- `Subscription` do server tạo; người dùng không tự chọn scope.
-- `EventEnvelope` lấy từ event store/broker có provenance và integrity, không tin event giả từ client.
-- `POLICY_VERSION` do PAP quản lý, thay đổi policy phải có chiến lược invalidate/re-evaluate.
+- `Actor`/`authSessionId` come from authentication/session verifiers.
+- `Membership` and `ProjectGrant` come from PIP/DB with trusted source versions.
+- `Project` and `DocumentResource` are fetched via tenant-scoped repositories.
+- `Subscription` is server-created; users never choose scopes freely.
+- `EventEnvelope` comes from an event store/broker with provenance and integrity; never trust client-forged events.
+- `POLICY_VERSION` is managed by the PAP; policy changes require an invalidation/re-evaluation strategy.
 
-## 14. TypeScript: quyết định cho quyền subscribe
+## 14. TypeScript: Deciding Subscribe Permissions
 
 ~~~ts
 function decideSubscribe(
@@ -519,11 +519,11 @@ function decideSubscribe(
 }
 ~~~
 
-`decideSubscribe` chỉ minh họa quyền subscribe theo RBAC project. Hệ thống thật có thể có nhóm, direct ACL, explicit deny, consent, device assurance, quota và MFA cho streams nhạy cảm. Không lấy requestedTypes trực tiếp làm `allowedTypes` nếu chưa validate.
+`decideSubscribe` illustrates project RBAC subscription rights only. Real systems may include groups, direct ACLs, explicit denies, consent, device assurance, quotas, and MFA for sensitive streams. Never copy `requestedTypes` straight into `allowedTypes` without validation.
 
-## 15. TypeScript: kiểm quyền lại trước từng event
+## 15. TypeScript: Rechecking Permissions Before Each Event
 
-Giả sử `isDocumentReadable` và `isSessionValid` là **kết quả từ nguồn server có thẩm quyền**, không phải Boolean do client khai.
+Assume `isDocumentReadable` and `isSessionValid` are **results from authoritative server sources**, not client-claimed booleans.
 
 ~~~ts
 type DeliveryContext = {
@@ -578,15 +578,15 @@ function decideDelivery(
 }
 ~~~
 
-### Vì sao không chỉ kiểm grant lúc subscribe?
+### Why Not Check Grants Only at Subscribe?
 
-`ctx.projectGrantActive` và `ctx.documentReadable` được đánh giá tại **thời điểm delivery** theo SLA consistency; nếu grant bị thu hồi sau handshake, event mới phải bị chặn.
+`ctx.projectGrantActive` and `ctx.documentReadable` are evaluated at **delivery time** per consistency SLAs; if a grant is revoked post-handshake, new events must be blocked.
 
-Một phương án hiệu quả là dùng ACL revision/permission cache có invalidation đáng tin, nhưng không thể cache `ALLOW` vĩnh viễn theo user/channel. Mỗi event phải được ràng buộc **đúng object và policy scope**.
+An efficient approach uses ACL revisions/permission caches with reliable invalidation, yet never caches `ALLOW` forever per user/channel. Every event must bind to its **exact object and policy scope**.
 
-**Deny by default:** Nếu session store, PDP hay PIP gặp lỗi, backend không được tự dùng cached ALLOW không bảo đảm; cần suppress event, tạm ngừng hoặc đóng stream theo contract.
+**Deny by default:** if the session store, PDP, or PIP errors, the backend must never rely on unverified cached ALLOWs; suppress the event, pause, or close the stream per contract.
 
-## 16. Unit tests cho quyết định event
+## 16. Unit Tests for Event Decisions
 
 ~~~ts
 const now = 1_800_000_000_000;
@@ -647,11 +647,11 @@ expect(decideDelivery(
 ).effect).toBe("DENY");
 ~~~
 
-Unit tests chưa chứng minh SSE HTTP implementation, event broker, replay, cache và stream disconnect đều enforce đúng. Các phần đó cần integration tests.
+Unit tests do not prove SSE HTTP implementations, event brokers, replays, caches, and stream disconnects enforce properly. Those require integration tests.
 
-## 17. TypeScript: SSE route với server-side PEP
+## 17. TypeScript: SSE Route with Server-Side PEP
 
-Pseudocode TypeScript sau tập trung vào **đường an toàn**, giữ các interface như `loadSubscribeContext` và `loadAuthoritativeEvent` ở mức trừu tượng để không nhầm ví dụ là một framework đầy đủ:
+The following TypeScript pseudocode focuses on the **secure flow**, keeping interfaces like `loadSubscribeContext` and `loadAuthoritativeEvent` abstract so the example is not mistaken for a complete framework:
 
 ~~~ts
 app.get("/tenants/:tenantId/projects/:projectId/events",
@@ -665,7 +665,7 @@ app.get("/tenants/:tenantId/projects/:projectId/events",
       return res.sendStatus(400);
     }
 
-    // Server resolve project, tenant, membership, grant.
+    // Server resolves project, tenant, membership, grant.
     const start = await loadSubscribeContext({
       actorId: actor.id, tenantId, projectId
     });
@@ -694,8 +694,8 @@ app.get("/tenants/:tenantId/projects/:projectId/events",
     res.setHeader("X-Content-Type-Options", "nosniff");
     res.flushHeaders?.();
 
-    // Mọi event được đưa qua một hàng đợi tuần tự có giới hạn;
-    // không được dispatch song song khiến order/revision bị đảo.
+    // Events pass through a bounded sequential queue;
+    // never dispatch concurrently if ordering/revisions matter.
     const unsubscribe = await broker.subscribeScoped(
       sub.tenantId, sub.projectId, async (candidateId) => {
         const envelope = await loadAuthoritativeEvent(candidateId);
@@ -733,17 +733,17 @@ app.get("/tenants/:tenantId/projects/:projectId/events",
 );
 ~~~
 
-**Đây là pseudocode về ranh giới bảo mật, chưa phải server production hoàn chỉnh.** Production cần xử lý errors/rejections, stream end, backpressure, bounded queue, heartbeat/recheck, timeouts, race with revoke, cleanup trong `finally`, broker ordering và event ID validation. Không đặt `res.write` trước khi per-event PERMIT, và không gọi callback song song không kiểm soát nếu thứ tự event quan trọng.
+**This is security-boundary pseudocode, not a complete production server.** Production must handle errors/rejections, stream ends, backpressure, bounded queues, heartbeats/rechecks, timeouts, revocation races, `finally` cleanup, broker ordering, and event ID validation. Never call `res.write` before a per-event PERMIT, and never run callbacks concurrently unchecked when event ordering matters.
 
-### Encoding và injection
+### Encoding and Injection
 
-SSE là protocol text; không nối raw user input vào các dòng `event:` hoặc `id:`. Dùng ID opaque có validate theo allowlist ký tự, event type lấy từ registry, dữ liệu JSON.stringify và encode an toàn. Để tránh newline injection, phải chuẩn hóa mọi trường protocol và không cho payload raw chèn dòng `id:`, `event:` hoặc `retry:`.
+SSE is a text protocol; never concatenate raw user input into `event:` or `id:` lines. Use opaque IDs validated against a character allowlist, event types from a registry, and safely encoded `JSON.stringify` data. To prevent newline injection, sanitize all protocol fields and never allow raw payloads to inject `id:`, `event:`, or `retry:` lines.
 
-Client nhận JSON rồi đưa vào DOM cần xử lý **XSS**: không gán text không tin cậy bằng `innerHTML`.
+Clients parsing JSON and inserting it into the DOM must guard against **XSS**: never assign untrusted text via `innerHTML`.
 
-## 18. Fan-out: broker topic không phải security boundary
+## 18. Fan-Out: Broker Topics Are Not Security Boundaries
 
-Một thiết kế broker:
+A broker design:
 
 ~~~text
 broker topic = tenant:t1:project:p1
@@ -751,23 +751,23 @@ subscribers = u17, u18, ...
 event = doc42.updated
 ~~~
 
-Topic là cơ chế chuyển phát, **không chứng minh user được xem toàn bộ event trên đó**. Hai user cùng subscribe p1 vẫn có quyền object khác nhau; một user có thể không được xem tài liệu restricted.
+Topics are delivery mechanisms; **they do not prove a user may view every event on them**. Two users subscribed to `p1` still hold different object permissions; one may be barred from restricted documents.
 
-Các kiến trúc:
+Architectures:
 
-| Cách phát | Điểm cần kiểm |
+| Delivery pattern | What to verify |
 |---|---|
-| Broadcast chung payload | Dễ lộ data nếu mỗi subscriber không được lọc |
-| Per-subscriber projection | Kiểm từng recipient/resource/field trước gửi |
-| Channel theo permission cohort | Phải cập nhật cohort sau ACL changes; không dựa vào cohort stale |
-| Truy vấn event store khi delivery | Có thể an toàn hơn nếu query scoped, cần performance/backpressure |
-| Materialized per-user inbox | Có thể lưu kết quả eligibility nhưng phải xét revoke/replay |
+| Shared broadcast payload | High leak risk unless every subscriber filters |
+| Per-subscriber projection | Check each recipient/resource/field before sending |
+| Permission-cohort channels | Update cohorts on ACL changes; never rely on stale cohorts |
+| Querying event store on delivery | Safer with scoped queries; watch performance/backpressure |
+| Materialized per-user inbox | Stores eligibility results, yet must account for revocation/replay |
 
-Để tránh **confused deputy**, service publisher cần identity/provenance; event `tenantId`, `resourceId` và `classification` phải được kiểm khi nhận từ nguồn bên ngoài hoặc từ service nội bộ chưa đáng tin như authority. Không cho client publish event giả rồi server fan-out toàn tenant.
+To avoid **confused deputy** issues, publisher services need identity/provenance; event `tenantId`, `resourceId`, and `classification` must be verified when coming from external sources or internal services not acting as authorities. Never let clients publish forged events that the server fans out across a tenant.
 
-## 19. Per-event filtering và field-level authorization
+## 19. Per-Event Filtering and Field-Level Authorization
 
-Một document event có thể được tạo bởi service với payload lớn:
+A document event might be produced by a service with a large payload:
 
 ~~~json
 {
@@ -780,7 +780,7 @@ Một document event có thể được tạo bởi service với payload lớn:
 }
 ~~~
 
-Server không nên phát toàn bộ payload rồi hy vọng frontend ẩn fields. Cần **projection riêng cho mỗi recipient**, ví dụ:
+The server must never push the entire payload hoping the frontend hides fields. Build a **per-recipient projection**, for example:
 
 ~~~json
 {
@@ -790,52 +790,52 @@ Server không nên phát toàn bộ payload rồi hy vọng frontend ẩn fields
 }
 ~~~
 
-Với user không có quyền đọc doc43, nhiều khi **không nên gửi event gì cả**, kể cả `documentId` hoặc `changedFields`.
+For users lacking read permission on `doc43`, often **no event at all should be sent**, not even `documentId` or `changedFields`.
 
-### Các trường hợp dễ lộ
+### Easily Leaked Cases
 
-- `document.created`: title/owner reveal resource mới ngoài scope.
-- `document.deleted`: tombstone chứa tên object bị cấm.
-- `permission.changed`: danh sách principals/roles có thể nhạy cảm.
-- `invoice.paid`: amount/customer/payment metadata cần permission riêng.
-- `user.online`: trạng thái hiện diện có thể là dữ liệu riêng tư.
-- `audit.event`: security logs đòi action khác project events.
-- `error`: chi tiết backend, resource existence, exception stack không nên stream ra client.
+- `document.created`: title/owner reveals a new out-of-scope resource.
+- `document.deleted`: tombstone contains a forbidden object's name.
+- `permission.changed`: lists of principals/roles can be sensitive.
+- `invoice.paid`: amounts/customers/payment metadata require separate permissions.
+- `user.online`: presence status can be private data.
+- `audit.event`: security logs require different actions from project events.
+- `error`: backend details, resource existence, and exception stacks must never stream to clients.
 
-**Không tạo một event type `generic.updated` rồi cho mọi UI tự kiểm metadata.** Phân loại type/resource/fields là một phần authorization.
+**Never create a `generic.updated` event type and let every UI inspect metadata itself.** Classifying types/resources/fields is part of authorization.
 
-## 20. Thu hồi quyền, hết hạn phiên và đóng kết nối
+## 20. Permission Revocation, Session Expiry, and Connection Termination
 
-Các thay đổi:
+Changes such as:
 
 ~~~text
-Membership t1 của u17 bị deactivate.
-Grant viewer@p1 của u17 bị revoke.
-Document doc42 đổi classification internal -> restricted.
-User u17 bị suspended.
-Auth session sess17 bị logout hoặc expire.
-PAP phát policy v5 cấm project events.
+u17's t1 membership is deactivated.
+u17's viewer@p1 grant is revoked.
+Document doc42 changes classification internal -> restricted.
+User u17 is suspended.
+Auth session sess17 logs out or expires.
+PAP publishes policy v5 disallowing project events.
 ~~~
 
-Tất cả có thể yêu cầu chặn **event tiếp theo** trên stream đã mở.
+can all require blocking the **next event** on an already-open stream.
 
-Một chiến lược nhiều lớp:
+A multi-layered strategy:
 
-1. Server giữ `actorId`, `authSessionId`, `tenantId`, `projectId` và policy revision cho subscription.
-2. Event dispatch recheck current actor/role/ACL/classification theo cơ chế nhất quán được thiết kế.
-3. Hệ thống quyền phát **revocation notification** để đóng stream/invalidate subscription nhanh.
-4. Có periodic revalidation/heartbeat để phát hiện trường hợp notification bị mất.
-5. Token/session expiry có upper bound; không cho mở stream giữ quyền vượt hạn hợp lệ.
-6. Policy/version drift được xử lý: invalidate hoặc re-evaluate theo policy mới.
-7. Kết nối đã mất quyền không được tiếp tục nhận buffered events đang chờ phát.
-8. Audit disconnect reason, nhưng không tiết lộ ACL chi tiết cho client ngoài quyền.
-9. Không giả rằng close stream có thể **thu hồi bytes đã gửi**; việc ngăn event tương lai và TTL dữ liệu là hai việc khác nhau.
+1. Server tracks `actorId`, `authSessionId`, `tenantId`, `projectId`, and policy revision on the subscription.
+2. Event dispatch rechecks current actor/role/ACL/classification per designed consistency guarantees.
+3. Authority systems emit **revocation notifications** to close streams or invalidate subscriptions promptly.
+4. Periodic revalidation/heartbeats catch cases where notifications were dropped.
+5. Token/session expiry sets an upper bound; never keep streams open past valid lifetimes.
+6. Policy/version drift is handled: invalidate or re-evaluate under the new policy.
+7. Connections losing permission must never receive buffered events waiting in queues.
+8. Audit disconnect reasons without revealing detailed ACLs to out-of-scope clients.
+9. Never assume closing a stream **recalls already-sent bytes**; preventing future events and data TTLs are distinct concerns.
 
-**SLA thu hồi:** “Revoke có hiệu lực ngay” chỉ đúng khi cơ chế event delivery, cache, queue, replica và connection đều đáp ứng nhất quán; nếu còn độ trễ phải xác định và kiểm thử giới hạn, đặc biệt với dữ liệu nhạy cảm.
+**Revocation SLA:** "Revocation takes effect immediately" holds only if event delivery, caches, queues, replicas, and connections all align consistently; if lag remains, define and test the bound, especially for sensitive data.
 
-## 21. Reconnect và `Last-Event-ID` là đầu vào không đáng tin
+## 21. Reconnects and `Last-Event-ID` Are Untrusted Inputs
 
-Native EventSource có cơ chế tự kết nối lại sau một số lỗi/ngắt kết nối. Nếu server gửi `id: evt101`, client có thể mang cursor đó trong `Last-Event-ID` ở request tiếp theo:
+Native `EventSource` automatically reconnects after certain errors/drops. If the server sent `id: evt101`, the client may send that cursor in `Last-Event-ID` on the next request:
 
 ~~~http
 GET /api/tenants/t1/projects/p1/events
@@ -843,72 +843,72 @@ Last-Event-ID: evt101
 Cookie: __Host-session=...
 ~~~
 
-**Last-Event-ID chỉ là vị trí được client yêu cầu resume**, không phải bằng chứng:
+**`Last-Event-ID` is solely a client-requested resume position**, not proof that:
 
-- Client đã thực sự nhận sự kiện đó.
-- Client được phép đọc các sự kiện trước/sau nó.
-- Cursor thuộc tenant/project hiện hành.
-- Session hiện tại có cùng user/quyền như lúc event được phát.
-- Event ở cursor tồn tại hoặc nằm trong retention.
+- The client actually received that event.
+- The client is allowed to read events before or after it.
+- The cursor belongs to the current tenant/project.
+- The current session holds the same user/permissions as when the event was emitted.
+- The event at that cursor exists or lies within retention.
 
-Một client HTTP tùy ý có thể gửi `Last-Event-ID: evt999` để dò lịch sử. Phải coi nó giống request parameter: parse, giới hạn size, kiểm cấu trúc, ràng buộc stream và **authorize replay**.
+An arbitrary HTTP client can send `Last-Event-ID: evt999` to probe history. Treat it like any request parameter: parse, cap length, check syntax, bind to the stream, and **authorize replay**.
 
-### Quy trình reconnect
-
-~~~text
-1. Authenticate session hiện tại.
-2. Authorize lại events.connect và events.subscribe.
-3. Validate Last-Event-ID syntax và length.
-4. Map cursor vào đúng stream tenant/project đã authorize.
-5. Xác định retention window/replay policy và giới hạn số events.
-6. Query event store với tenant/channel/object guards.
-7. Recheck per-event authorization và field projection.
-8. Chỉ stream những event PERMIT; ghi audit replay.
-9. Chuyển sang nhận live events không làm mất/nhân đôi vô ý.
-~~~
-
-Client đổi tài khoản từ u17 sang u19 nhưng giữ cursor cũ **không được nhận events vì `Last-Event-ID` tồn tại**. Mọi reconnect là một lần yêu cầu quyền mới.
-
-### Tình huống cursor không hợp lệ
-
-Một lựa chọn an toàn là trả lỗi chung hoặc sự kiện `resync-required` không chứa dữ liệu ngoài scope, rồi client tải snapshot hiện tại bằng **API có phân quyền**. Không tự động phát **toàn bộ lịch sử** vì client gửi cursor không tìm thấy.
-
-## 22. Semantics quyền với lịch sử và thời điểm
-
-Có hai câu hỏi riêng:
-
-1. User hiện có quyền đọc resource không?
-2. User được phép đọc **sự kiện lịch sử trước khi quyền được cấp** không?
-
-Ví dụ:
+### Reconnect Procedure
 
 ~~~text
-T0: evt100 về dự án p1 khi u17 chưa có role viewer.
-T1: u17 được cấp viewer@p1.
-T2: u17 reconnect và xin replay từ evt90.
+1. Authenticate current session.
+2. Re-authorize events.connect and events.subscribe.
+3. Validate Last-Event-ID syntax and length.
+4. Map cursor within the exact authorized tenant/project stream.
+5. Determine retention window/replay policy and cap event count.
+6. Query event store with tenant/channel/object guards.
+7. Recheck per-event authorization and field projection.
+8. Stream only PERMITted events; audit replay.
+9. Transition to live events without unintentional drops or duplicates.
 ~~~
 
-Nếu chỉ kiểm quyền hiện tại ở T2, u17 có thể xem `evt100` dù chưa có quyền ở T0. Điều này có thể đúng với policy cho phép xem full history, hoặc bị cấm với policy “chỉ từ thời điểm được chia sẻ”.
+A client switching accounts from `u17` to `u19` while keeping the old cursor **must not receive events just because `Last-Event-ID` exists**. Every reconnect is a new permission request.
 
-### Hai mô hình thường gặp
+### Invalid Cursor Scenarios
 
-| Chính sách | Ý nghĩa | Kiểm tra |
+A safe option is returning a generic error or a non-disclosing `resync-required` event, prompting the client to fetch the current snapshot via an **authorized API**. Never automatically replay the **entire history** just because the client's cursor was not found.
+
+## 22. Permission Semantics for History and Timing
+
+Two separate questions exist:
+
+1. Is the user currently permitted to read the resource?
+2. Is the user permitted to read **historical events from before their permission was granted**?
+
+Example:
+
+~~~text
+T0: evt100 on project p1 occurs before u17 holds viewer role.
+T1: u17 is granted viewer@p1.
+T2: u17 reconnects and requests replay from evt90.
+~~~
+
+Checking only current permissions at T2 lets `u17` see `evt100` despite lacking permission at T0. That may be intentional under a full-history policy, or forbidden under an "only from share time" policy.
+
+### Two Common Models
+
+| Policy | Meaning | Check |
 |---|---|---|
-| **Current-access history** | Ai được đọc resource hiện tại có thể xem lịch sử trong phạm vi retention | Current ACL + replay scope |
-| **Access-from-grant-time** | Chỉ cho events từ thời điểm grant có hiệu lực | Current ACL + grant start/event time + policy |
+| **Current-access history** | Anyone currently permitted to read the resource can view retained history | Current ACL + replay scope |
+| **Access-from-grant-time** | Emits only events from when the grant became active | Current ACL + grant start/event time + policy |
 
-Đối với dữ liệu bí mật hay thông tin được đổi classification, **current ACL đơn thuần có thể chưa đủ**; có thể cần event-time policy snapshot, grant history hoặc policy đặc thù.
+For confidential data or items whose classification changed, **current ACLs alone may be insufficient**; event-time policy snapshots, grant history, or dedicated rules may be needed.
 
-Khi quyền bị revoke, **không mặc định cho replay các events từng nhận**. Nếu muốn cho user truy cập “lịch sử đã xem” sau revoke, đây là yêu cầu sản phẩm khác phải được xác định rõ.
+Once permission is revoked, **do not default to allowing replay of previously seen events**. Letting users read "already viewed history" post-revocation is a distinct product requirement requiring explicit specification.
 
-**Không nên cố reconstruct permission quá khứ từ event ID đơn độc**. Cần dữ liệu grants/history có tính toàn vẹn hoặc contract truy cập được PAP ban hành.
+**Never try to reconstruct historical permissions from event IDs alone.** Rely on integrity-protected grant histories or PAP-defined access contracts.
 
-## 23. Cursor phải gắn với stream và chống enumeration
+## 23. Cursors Must Bind to Streams and Resist Enumeration
 
-Một cursor tốt nên được thiết kế như **opaque scoped cursor**, ví dụ:
+A solid cursor is designed as an **opaque scoped cursor**, for example:
 
 ~~~text
-cursor = token ngẫu nhiên hoặc opaque ID
+cursor = random token or opaque ID
 server record:
   tenantId = t1
   channelType = project
@@ -918,24 +918,24 @@ server record:
   expiresAt = ...
 ~~~
 
-Có thể dùng signed cursor chứa stream identity, sequence, version và expiry, nhưng chữ ký chỉ chứng minh server tạo cursor, **không cấp quyền xem data**. Dù signed, server vẫn phải kiểm user/tenant/object/action và giới hạn replay.
+You can use signed cursors containing stream identity, sequence, version, and expiry, yet a signature only proves the server minted the cursor—**it grants zero read rights**. Even when signed, the server must still check user/tenant/object/action and replay limits.
 
-Một cursor dạng `evt-t1-p1-101` có thể tiết lộ tenant/project/volume hoặc giúp dự đoán event IDs. Opaque IDs giúp giảm lộ metadata, nhưng **không thay authorization**.
+A cursor like `evt-t1-p1-101` can leak tenant/project/volume or enable predicting event IDs. Opaque IDs curb metadata leakage, yet **never replace authorization**.
 
-### Chống replay cross-stream
+### Preventing Cross-Stream Replay
 
 ~~~text
-User subscribe: t1/p1
-Header: Last-Event-ID từ t2/p2
-=> DENY hoặc xử lý cursor không hợp lệ an toàn;
-   tuyệt đối không đổi stream sang t2/p2.
+User subscribes: t1/p1
+Header: Last-Event-ID from t2/p2
+=> DENY or handle invalid cursor safely;
+   never switch the stream to t2/p2.
 ~~~
 
-Không được tìm event theo `id` global rồi suy tenant/project từ event và **tin ngược** thông tin đó làm subscription scope. Scope đã được server xác nhận từ actor/route trước, cursor chỉ được tra **bên trong scope**.
+Never look up an event globally by `id`, infer tenant/project from it, and **trust that backward** as the subscription scope. Scope is established beforehand from actor/route; the cursor is resolved **strictly within that scope**.
 
-## 24. SQL: lấy cursor/replay data theo tenant và object permission
+## 24. SQL: Fetching Cursor/Replay Data by Tenant and Object Permission
 
-Giả sử PostgreSQL lưu:
+Suppose PostgreSQL stores:
 
 ~~~text
 project_events:
@@ -952,12 +952,12 @@ project_grants:
   actor_id, tenant_id, project_id, role, active
 ~~~
 
-Cursor do server map từ `Last-Event-ID` sang `seq` trong đúng stream:
+The server maps `Last-Event-ID` to `seq` within the exact stream:
 
 ~~~sql
--- $1 tenantId từ authenticated/server context
--- $2 projectId đã authorize
--- $3 opaque cursor ID đã validate
+-- $1 tenantId from authenticated/server context
+-- $2 authorized projectId
+-- $3 validated opaque cursor ID
 SELECT e.seq
 FROM project_events AS e
 WHERE e.tenant_id = $1
@@ -965,14 +965,14 @@ WHERE e.tenant_id = $1
   AND e.id = $3;
 ~~~
 
-**Việc tìm được cursor chưa tạo quyền truy cập.** Nếu không thấy hoặc hết retention, xử lý như invalid cursor/resync theo policy, không trả event metadata nhạy cảm cho caller.
+**Finding the cursor does not grant access.** If missing or past retention, treat as an invalid cursor/resync per policy, returning no sensitive event metadata.
 
-Ví dụ query candidates theo current-access policy:
+Example query for candidate events under a current-access policy:
 
 ~~~sql
--- $1 tenantId tin cậy, $2 projectId,
+-- $1 trusted tenantId, $2 projectId,
 -- $3 authenticatedActorId, $4 resolvedCursorSeq,
--- $5 maxItems từ server (đã giới hạn)
+-- $5 server-supplied maxItems (already bounded)
 SELECT e.id, e.seq, e.event_type,
        e.document_id, e.created_at
 FROM project_events AS e
@@ -1002,127 +1002,127 @@ ORDER BY e.seq
 LIMIT LEAST($5, 100);
 ~~~
 
-**Đây chỉ là một predicate minh họa** cho events của tài liệu internal với grant project. Nó chưa biểu diễn direct document ACL, resource-specific deny, event-time visibility, các action ngoài `document.updated` hoặc lịch sử của document đã xóa. Hệ thống có quyền chi tiết phải **bổ sung object-level PDP** trước khi serialize và gửi từng event.
+**This is only an illustrative predicate** for internal-document events under project grants. It does not express direct document ACLs, resource-specific denies, event-time visibility, actions outside `document.updated`, or deleted-document history. Systems with finer permissions must **add object-level PDP checks** before serializing and sending each event.
 
-Với event của document đã bị xóa, phép INNER JOIN không tìm được document và sẽ loại event (fail closed). Nếu sản phẩm muốn hiển thị tombstone, cần **policy/provenance lịch sử riêng**, không bỏ join/permission để trả tất cả tombstones.
+For deleted documents, the INNER JOIN finds no document and suppresses the event (fail closed). If a product wants tombstones shown, define an explicit **historical policy/provenance**, never dropping joins/checks to emit all tombstones.
 
-### Khác biệt giữa query và payload
+### Difference Between Query and Payload
 
-Query trên chỉ trả **metadata candidates**. Nếu payload event lưu trong event store, không được load toàn bộ dữ liệu rồi gửi ngay. Sau khi per-event PDP PERMIT, dùng **recipient-specific projection** và kiểm field-level quyền trước truyền.
+The query above returns only **metadata candidates**. If event payloads reside in an event store, never load full data and emit blindly. After per-event PDP PERMIT, apply **recipient-specific projection** and field-level permissions before transmission.
 
-## 25. Không mất event hoặc lộ event khi chuyển replay → live
+## 25. Avoiding Dropped or Leaked Events During Replay → Live Handoff
 
-Một race:
+A race condition:
 
 ~~~text
-T0: Server query events có seq <= 101.
-T1: Event seq 102 được publish.
-T2: Server subscribe live sau khi query xong.
-T3: Seq 102 không còn ở replay, cũng không vào live.
+T0: Server queries events with seq <= 101.
+T1: Event seq 102 is published.
+T2: Server subscribes live after query finishes.
+T3: Seq 102 is neither in replay nor in live.
 ~~~
 
-Giải pháp phụ thuộc hạ tầng:
+Infrastructure-dependent solutions:
 
-- Đăng ký live trước, buffer có giới hạn, replay đến một high-water mark rồi de-duplicate.
-- Dùng một durable log/stream đọc liên tục từ cursor với thứ tự xác định.
-- Chuyển subscription bằng một snapshot offset/transactionally recorded position.
-- Khi gap không thể bù, gửi `resync-required` và hướng client tới API snapshot được authorize.
+- Register live subscription first with bounded buffer, replay up to a high-water mark, then deduplicate.
+- Read continuously from a durable ordered log/stream starting at the cursor.
+- Switch subscriptions using a snapshot offset or transactionally recorded position.
+- When a gap is unrecoverable, send `resync-required` directing the client to an authorized snapshot API.
 
-Đối với các event bị suppress do thiếu quyền, đừng vô tình coi `sequence gap` là quyền được xem các metadata bị bỏ qua. Một cursor `last delivered` có thể lệch khỏi `last processed`; thiết kế resume cần rõ, idempotent và không tạo vòng lặp replay vô hạn.
+For events suppressed due to missing permissions, never accidentally treat a `sequence gap` as granting rights to inspect skipped metadata. A `last delivered` cursor can diverge from `last processed`; resume designs must be clear, idempotent, and avoid infinite replay loops.
 
 ### Duplicates
 
-SSE/reconnect không bảo đảm client xử lý chính xác một lần. Client có thể nhận lại event ID cũ và nên deduplicate theo **ID có stream scope**, không dùng event ID làm thẩm quyền. Một notification không được trừ tiền, cấp quyền hoặc thay trạng thái chỉ vì client nhận event lần nữa.
+SSE/reconnects do not guarantee exactly-once client processing. Clients may receive old event IDs again and should deduplicate by **stream-scoped ID**, never treating event IDs as authority. A notification must never charge money, grant permissions, or alter state simply because the client received the event twice.
 
-## 26. HTTP errors, 204, disconnect và client behavior
+## 26. HTTP Errors, 204, Disconnects, and Client Behavior
 
-Trước khi stream bắt đầu:
+Before the stream starts:
 
-| Điều kiện | Hành động server |
+| Condition | Server action |
 |---|---|
-| Không authenticated | 401 hoặc challenge theo authentication contract |
-| Authenticated nhưng thiếu subscribe permission | 403/404 theo existence policy |
-| Target channel không tồn tại/không được xem | 404/403 nhất quán, không lộ metadata |
-| Session expired/revoked | Reject, không trả stream |
-| Rate limit/too many streams | 429 hoặc policy-specific response |
-| Server/PDP/PIP lỗi | Fail closed, có thể 503 và retry policy |
-| Cursor ngoài scope | Reject/resync một cách không tiết lộ |
-| Kết nối đã subscribe hợp lệ | 200 `text/event-stream` |
+| Unauthenticated | 401 or challenge per authentication contract |
+| Authenticated, lacks subscribe permission | 403/404 per existence policy |
+| Target channel non-existent/unreadable | Consistent 404/403, leaking no metadata |
+| Session expired/revoked | Reject, return no stream |
+| Rate limit / too many streams | 429 or policy-specific response |
+| Server/PDP/PIP error | Fail closed, e.g. 503 and retry policy |
+| Out-of-scope cursor | Non-disclosing reject/resync |
+| Valid subscribed connection | 200 `text/event-stream` |
 
-Theo cơ chế EventSource, **HTTP 204 No Content** có thể được dùng để yêu cầu user agent **ngừng reconnect**. Việc client xử lý các status khác có thể khác nhau theo platform; không dựa vào client để bảo vệ server. **Mọi lần reconnect server vẫn phải authenticate và authorize lại.**
+Per the `EventSource` mechanism, **HTTP 204 No Content** can instruct the user agent to **stop reconnecting**. Client handling of other statuses can vary across platforms; never rely on clients to protect the server. **Every reconnect must re-authenticate and re-authorize on the server.**
 
-### Khi bị revoke lúc đang stream
+### When Revoked Mid-Stream
 
-Có thể:
+Options:
 
-1. Đóng connection ngay khi nhận revoke signal.
-2. Phát một event trạng thái chung không tiết lộ chi tiết nếu policy cho phép, rồi đóng.
-3. Dừng mọi delivery và buộc client reconnect để re-authenticate.
-4. Ghi audit disconnect reason, không nhét chi tiết ACL/tenant vào error cho client ngoài scope.
+1. Close the connection immediately upon receiving the revocation signal.
+2. Send a non-disclosing generic status event if policy allows, then close.
+3. Halt all deliveries and force the client to reconnect and re-authenticate.
+4. Audit the disconnect reason without exposing ACL/tenant details to out-of-scope clients.
 
-Đừng tiếp tục gửi queued payloads chỉ vì chúng đã vào buffer trước khi revoke. Cần loại bỏ các event chưa phát khi quyền đã mất.
+Never keep flushing queued payloads just because they entered a buffer pre-revocation. Purge unsent events once permissions are lost.
 
-### Không coi heartbeat là PERMIT
+### Never Treat Heartbeats as PERMIT
 
-Server có thể gửi comment heartbeat:
+The server may send heartbeat comments:
 
 ~~~text
 : heartbeat
 
 ~~~
 
-Heartbeat giúp tránh idle proxy timeout, nhưng **không chứng minh quyền vẫn hợp lệ**. Nếu heartbeat interval được dùng để revalidate, nó phải thực sự kiểm session/membership/revision; một comment đơn thuần không đủ.
+Heartbeats prevent idle proxy timeouts, yet **do not prove permissions remain valid**. If a heartbeat interval triggers revalidation, it must genuinely recheck session/membership/revisions; a bare comment is insufficient.
 
-## 27. Resource exhaustion và backpressure
+## 27. Resource Exhaustion and Backpressure
 
-Một tab mở nhiều EventSource connections, nhiều tab đồng thời hoặc script reconnect liên tục có thể gây quá tải connections, file descriptors, memory, CPU và PDP/PIP calls.
+A single tab opening many `EventSource` connections, multiple tabs, or rapid reconnect scripts can exhaust connections, file descriptors, memory, CPU, and PDP/PIP capacity.
 
-Các giới hạn nên cân nhắc:
+Limits to consider:
 
-| Kiểm soát | Mục tiêu |
+| Control | Goal |
 |---|---|
-| Số stream trên actor/session/tenant | Tránh quá nhiều subscriptions |
-| Connection duration/TTL | Buộc reevaluate định kỳ |
-| Rate limit handshake/reconnect | Ngăn reconnect storm |
-| Replay limit và retention | Không trả vô hạn lịch sử |
-| Bounded event queue | Không tích tụ payload trong memory |
-| Backpressure/slow consumer policy | Ngăn client chậm chiếm tài nguyên |
-| Per-event authorization budget | Không để fan-out vô hạn PDP calls |
-| Heartbeat/idle timeout | Giải phóng zombie connections |
-| Max event payload size | Tránh PII/DoS qua payload quá lớn |
-| Broker consumer lag monitoring | Cảnh báo delay/scope inconsistency |
+| Streams per actor/session/tenant | Prevent excessive subscriptions |
+| Connection duration/TTL | Force periodic re-evaluation |
+| Handshake/reconnect rate limits | Prevent reconnect storms |
+| Replay limits and retention | Prevent unbounded history queries |
+| Bounded event queues | Prevent unbounded memory accumulation |
+| Backpressure / slow-consumer policy | Stop slow clients from hogging resources |
+| Per-event authorization budget | Prevent unbounded PDP fan-out calls |
+| Heartbeat/idle timeouts | Reclaim zombie connections |
+| Max event payload size | Prevent PII leaks / DoS via huge payloads |
+| Broker consumer lag monitoring | Alert on delays/scope inconsistencies |
 
-Với Node.js, `res.write` trả false có nghĩa đang chịu backpressure; server cần xử lý `drain`, queue bounds hoặc đóng stream để client reconnect/replay theo contract. **Không bỏ per-event authorization chỉ vì muốn giảm latency**.
+In Node.js, `res.write` returning `false` signals backpressure; handle `drain`, queue bounds, or close the stream so clients reconnect/replay per contract. **Never skip per-event authorization just to shave latency.**
 
-SSE trên HTTP/1.1 có giới hạn thực tế về số connections đồng thời theo browser/origin; HTTP/2 multiplexing có thể giảm ràng buộc này nhưng không làm giảm yêu cầu permission/quota.
+SSE over HTTP/1.1 faces practical browser/origin concurrent-connection limits; HTTP/2 multiplexing eases that limit without reducing permission or quota requirements.
 
-## 28. Cache, CDN, proxy và multi-node deployment
+## 28. Caches, CDNs, Proxies, and Multi-Node Deployments
 
-Một reverse proxy có thể:
+A reverse proxy can:
 
-- Buffer response khiến notifications đến muộn.
-- Cache nhầm data stream của user A cho user B.
-- Cắt kết nối sau idle timeout.
-- Thử reconnect tới node khác không có subscription state.
-- Gộp/migrate streams và mất `Last-Event-ID` semantics.
+- Buffer responses, delaying notifications.
+- Erroneously cache user A's stream for user B.
+- Terminate connections on idle timeouts.
+- Route reconnects to a different node lacking subscription state.
+- Coalesce/migrate streams and break `Last-Event-ID` semantics.
 
-Các điều cần kiểm:
+What to check:
 
-- `Content-Type: text/event-stream` chính xác, HTTP streaming hoạt động.
-- `Cache-Control: no-store`/Cache-Control theo sản phẩm và cấu hình CDN/proxy không cache private SSE.
-- Không bật shared cache cho personalized streams.
-- Response có `Vary`/cookie/CORS semantics phù hợp nếu cần, nhưng **cache keys không thay authorization**.
-- Không để authorization context bị giữ sai trong connection pool hoặc worker.
-- Cross-node session/subscription/revocation store có consistency rõ.
-- Broker channel namespace gắn tenant/project ID và identity đáng tin.
-- Reconnect tới node bất kỳ vẫn phải reauthorize và replay đúng scope.
-- Publisher/consumer xử lý duplicate events và thứ tự rõ ràng.
+- Exact `Content-Type: text/event-stream` and working HTTP streaming.
+- `Cache-Control: no-store`/product cache directives and CDN/proxy rules blocking caching of private SSE.
+- Never enable shared caching for personalized streams.
+- Proper `Vary`/cookie/CORS semantics where needed, remembering **cache keys do not replace authorization**.
+- Never let authorization context stick across requests in connection pools or workers.
+- Cross-node session/subscription/revocation stores have explicit consistency.
+- Broker channel namespaces bind tenant/project IDs and trusted identities.
+- Reconnects hitting any node still re-authorize and replay in the right scope.
+- Publishers/consumers handle duplicate events and ordering cleanly.
 
-**Transport headers không thay bảo mật ứng dụng**. Cache-control giảm khả năng lưu sai nhưng không tự chặn việc server gửi nhầm event cho user ngoài scope.
+**Transport headers do not replace application security.** `Cache-Control` reduces wrong storage without stopping a server from emitting an out-of-scope event directly.
 
-## 29. Audit và monitoring cho SSE
+## 29. Auditing and Monitoring for SSE
 
-Audit cần phân biệt **quyết định** và **bytes đã đưa ra stream**. Ví dụ mở kết nối:
+Audits must separate **decisions** from **bytes written to the stream**. Example stream open:
 
 ~~~json
 {
@@ -1138,7 +1138,7 @@ Audit cần phân biệt **quyết định** và **bytes đã đưa ra stream**.
 }
 ~~~
 
-Một event được phép ghi:
+Permitted event written:
 
 ~~~json
 {
@@ -1155,141 +1155,141 @@ Một event được phép ghi:
 }
 ~~~
 
-Nếu `res.write` thành công theo nghĩa đưa data vào transport buffer, **không thể kết luận browser đã nhận hoặc xử lý event**. Nên dùng tên outcome như `WRITTEN_TO_STREAM` thay vì giả định người dùng đã đọc. Khi write fail/connection closed, ghi outcome tương ứng.
+If `res.write` succeeds in handing data to the transport buffer, **we cannot conclude the browser received or processed the event**. Use outcome names like `WRITTEN_TO_STREAM` rather than assuming the user read it. On write failures or closed connections, log the matching outcome.
 
-### Các tín hiệu giám sát
+### Monitoring Signals
 
-- Stream được mở/đóng/revoked/expired theo actor, tenant, project.
-- Số event suppressed vì không đủ object/field permission.
-- Kết nối còn mở sau logout/revoke.
-- Cursor replay liên tục sai tenant hoặc ngoài retention.
+- Streams opened/closed/revoked/expired by actor, tenant, project.
+- Events suppressed for lacking object/field permissions.
+- Connections remaining open post-logout/revocation.
+- Repeated replay cursors targeting wrong tenants or expired retention.
 - Excessive connections, replay bursts, reconnect storms.
-- Broker fan-out vượt allowed recipients/tenant.
-- Error rate PDP/PIP khi dispatch.
-- Gap, duplicates, late events và backpressure drops.
-- Thay policy version nhưng streams chưa revalidate.
-- Audit thiếu actor/tenant/subscription metadata.
+- Broker fan-out exceeding allowed recipients/tenants.
+- PDP/PIP error rates during dispatch.
+- Sequence gaps, duplicates, late events, and backpressure drops.
+- Policy version rollouts leaving un-revalidated streams.
+- Audits missing actor/tenant/subscription metadata.
 
-Log cần được bảo vệ; không ghi raw cookies/tokens, full payload, PII không cần thiết hoặc secret fields. ID event và subscription cũng có thể là dữ liệu nhạy cảm theo chính sách.
+Protect logs; never record raw cookies/tokens, full payloads, unneeded PII, or secret fields. Event and subscription IDs can also be sensitive per policy.
 
-## 30. Phân biệt SSE với data snapshot và command APIs
+## 30. Distinguishing SSE from Data Snapshot and Command APIs
 
-Ba thành phần nên có policy riêng:
+Three surfaces require distinct policies:
 
 ~~~text
 GET /documents/doc42
     action=document.read
-    -> snapshot hiện tại
+    -> current snapshot
 
 GET /projects/p1/events
     action=project.events.subscribe + events.receive
-    -> updates theo thời gian
+    -> updates over time
 
 POST /documents/doc42/archive
     action=document.archive
-    -> thay đổi trạng thái nghiệp vụ
+    -> business state change
 ~~~
 
-Nhận event `document.updated` không chứng minh client được quyền tải full document. UI có thể gọi `GET /documents/doc42` sau event, nhưng API snapshot phải **authorize lại**. Một event payload chứa đường link download không được tự tạo URL/capability rộng.
+Receiving `document.updated` does not prove the client may download the full document. The UI may fetch `GET /documents/doc42` after an event, yet that snapshot API must **re-authorize**. An event payload containing a download link must not grant broad URL capabilities.
 
-Ngược lại, một user được `document.read` không tự được nhận `security.auditStream.read` hoặc `billing.events.read`. Event streaming là một chức năng có action và risk scope riêng.
+Conversely, a user with `document.read` does not automatically receive `security.auditStream.read` or `billing.events.read`. Event streaming is a feature with its own action and risk scope.
 
-### Checklist một quyết định
+### Decision Checklist
 
 ~~~text
-Who?   actor u17 từ authentication.
+Who?   actor u17 from authentication.
 What?  events.receive(document.updated).
-Which? doc42 thuộc tenant t1/project p1.
-Why?   subscription sub42 và business need.
-When?  session/role/ACL còn hiệu lực lúc dispatch.
-How?   PEP kiểm PDP, filter fields, write SSE và audit.
+Which? doc42 in tenant t1/project p1.
+Why?   subscription sub42 and business need.
+When?  session/role/ACL remain valid at dispatch.
+How?   PEP checks PDP, filters fields, writes SSE, and audits.
 ~~~
 
-## 31. Kịch bản tấn công đối với SSE authorization
+## 31. Attack Scenarios Against SSE Authorization
 
-**A. Client tự chọn channel t2:** User `u17` chỉ có viewer@t1/p1 nhưng gọi `GET /tenants/t2/projects/p2/events`. Nếu server đăng ký broker topic trực tiếp từ URL, user t1 có thể nhận event t2. **Khắc phục:** Resolve project/tenant tại DB, kiểm membership và permission subscribe, mỗi event vẫn cần tenant/object check.
+**A. Client selects channel t2:** User `u17` is only viewer@t1/p1 yet calls `GET /tenants/t2/projects/p2/events`. If the server subscribes directly to a broker topic from the URL, the t1 user can receive t2 events. **Mitigation:** Resolve project/tenant in DB, check membership and subscribe permissions, and still enforce per-event tenant/object checks.
 
-**B. Broadcast payload restricted:** Cùng topic p1 có u17 và u18 nhưng chỉ u18 được xem doc43 restricted. Nếu publisher phát raw payload cho cả hai, u17 nhận dữ liệu trái quyền. **Khắc phục:** Per-recipient `events.receive`, kiểm classification và field projection.
+**B. Broadcasting restricted payloads:** Topic `p1` holds both `u17` and `u18`, yet only `u18` may read restricted `doc43`. If the publisher emits the raw payload to both, `u17` receives unauthorized data. **Mitigation:** Per-recipient `events.receive`, classification checks, and field projection.
 
-**C. Stream còn mở sau revoke:** T0 subscribe PERMIT, T1 role viewer của u17 bị thu hồi, T2 broker publish doc42, T3 stream cũ vẫn nhận. **Khắc phục:** Revalidation/invalidation/revocation notifications, ngăn pending event sau revoke và định nghĩa SLA.
+**C. Stream stays open post-revocation:** T0 subscribe PERMITs, T1 `u17`'s viewer role is revoked, T2 broker publishes `doc42`, T3 old stream still delivers. **Mitigation:** Revalidation/invalidation/revocation notifications, purge pending post-revocation events, and define SLAs.
 
-**D. Last-Event-ID ngoài scope:** Client subscribe t1/p1 nhưng gửi cursor của t2/p2. **Khắc phục:** Chỉ resolve cursor trong stream tenant/project đã authorize; replay recheck per-event policy.
+**D. Out-of-scope `Last-Event-ID`:** Client subscribes to `t1/p1` yet sends a `t2/p2` cursor. **Mitigation:** Resolve cursors solely within the authorized tenant/project stream; replay rechecks per-event policy.
 
-**E. Support impersonation:** Support admin mô phỏng u18, downstream chỉ nhìn `sub=u18` rồi gửi security events. **Khắc phục:** Giữ actor thật, effective subject, mode và support scope trong PDP; không mở audit stream bằng quyền target.
+**E. Support impersonation:** Support admin impersonates `u18`; downstream sees only `sub=u18` and streams security events. **Mitigation:** Keep real actor, effective subject, mode, and support scope in the PDP; never unlock audit streams with the target's privileges.
 
-**F. Đổi tài khoản browser:** Tab vẫn giữ cursor sau khi logout u17/login u19. **Khắc phục:** Bind subscription với authSessionId, invalidate khi logout, xác thực lại mỗi reconnect.
+**F. Browser account switch:** Tab retains cursor after logging out `u17` and logging in `u19`. **Mitigation:** Bind subscriptions to `authSessionId`, invalidate on logout, re-authenticate on every reconnect.
 
-**G. Enumeration:** Event ID/response tiết lộ tenant, tên project hoặc sequence global. **Khắc phục:** Opaque scoped cursors, error chung, giới hạn replay, không dùng cursor làm authority.
+**G. Enumeration:** Event IDs/responses expose tenant names, project names, or global sequences. **Mitigation:** Opaque scoped cursors, generic errors, replay bounds, never treating cursors as authority.
 
-**H. Reconnect storm:** User bị chặn nhưng script reconnect liên tục khiến auth service và DB quá tải. **Khắc phục:** Reject handshake, quota/rate limit, backoff và client close khi không có quyền.
+**H. Reconnect storm:** Blocked user loops reconnects, overloading auth service and DB. **Mitigation:** Reject handshakes, apply quotas/rate limits, backoff, and client-side stop when unauthorized.
 
-## 32. Ma trận kiểm thử SSE authorization
+## 32. SSE Authorization Test Matrix
 
-| Ca kiểm thử | Kết quả mong đợi |
+| Test case | Expected outcome |
 |---|---|
-| Actor có session và grant p1 | Có thể subscribe p1 |
-| Chưa authentication | Không mở stream |
-| Có login nhưng thiếu connect/subscribe permission | DENY |
-| Chỉ có tenant membership, không có project grant | DENY |
-| Route t2/p2 khi actor chỉ có t1/p1 | DENY |
-| Broker đưa event t2 vào stream t1 | Không gửi |
-| Event doc42 internal, đúng object permission | Gửi payload đã lọc |
-| Event doc43 restricted, thiếu permission | Không gửi/lộ metadata |
-| Event doc45 thuộc project p3 | Không gửi qua p1 |
-| Có subscribe p1 nhưng không được đọc doc42 | Không gửi doc42 event |
-| Role bị revoke trong stream | Không phát event sau revoke hiệu lực |
-| Session/logout/token expired | Không tiếp tục gửi |
-| Document chuyển internal thành restricted | Tái kiểm trước delivery |
-| Policy version v4 thành v5 | Invalidate hoặc re-evaluate |
-| Broker buffer chứa event trước revoke | Không phát event trái quyền sau revoke |
+| Actor with valid session and p1 grant | Can subscribe to p1 |
+| Unauthenticated | Stream does not open |
+| Logged in, lacks connect/subscribe permission | DENY |
+| Tenant membership only, no project grant | DENY |
+| Route t2/p2 when actor holds only t1/p1 | DENY |
+| Broker injects t2 event onto t1 stream | Not delivered |
+| Internal doc42 event with object permission | Filtered payload delivered |
+| Restricted doc43 event lacking permission | Not delivered / no metadata leaked |
+| Event doc45 belonging to project p3 | Never delivered over p1 |
+| Subscribed to p1 yet denied read on doc42 | doc42 event suppressed |
+| Role revoked mid-stream | Zero events delivered past effective revocation |
+| Session/logout/token expired | Delivery stops |
+| Document switches internal to restricted | Rechecked prior to delivery |
+| Policy version v4 becomes v5 | Invalidated or re-evaluated |
+| Broker buffer holds pre-revocation event | Unauthorized event suppressed post-revocation |
 | PIP/PDP timeout | Fail closed |
-| Browser reconnect | Authenticate và authorize lại |
-| Last-Event-ID không tồn tại | Xử lý resync/reject an toàn |
-| Cursor trỏ tenant/project khác | Không cross-stream replay |
-| Cursor quá dài/không hợp lệ | Reject, không SQL injection |
-| User được grant hôm nay replay event cũ | Theo historical access policy |
-| Đã mất quyền mà replay events đã từng xem | DENY trừ khi policy khác cho phép |
-| Replay tombstone document đã xóa | Không bỏ policy guard |
-| Duplicate event sau reconnect | Client dedupe, không side effect |
-| CORS credentials đến origin không cho phép | Browser không đọc dữ liệu |
-| Non-browser client không gửi Origin | Vẫn cần server authorization |
-| Header giả actor/tenant | Không thay trusted identity |
-| Event type security.audit trong project stream | Cần permission riêng |
-| Payload có secret/privateNotes | Không gửi field cấm |
-| Newline injection trong event ID/type | Encode/validate |
-| Browser render data chứa HTML | Không XSS |
-| Rất nhiều streams hoặc replay requests | Quota/rate limit |
-| Slow client làm res.write bị backpressure | Bounded queue/close/reconnect |
-| Proxy/CDN cache private stream | Không cross-user data leak |
-| Reconnect từ node khác | Scope và replay vẫn chính xác |
-| Worker publish event tenant sai | Provenance/tenant validation |
-| Revoke signal bị mất | Periodic/current permission check |
-| Audit write thành công nhưng client chưa nhận | Không khẳng định client đã đọc |
+| Browser reconnects | Re-authenticates and re-authorizes |
+| Non-existent `Last-Event-ID` | Safe resync/reject |
+| Cursor pointing to another tenant/project | No cross-stream replay |
+| Overly long / malformed cursor | Rejected, no SQL injection |
+| User granted access today replays older events | Follows historical access policy |
+| Revoked user tries replaying previously seen events | DENY unless policy explicitly permits |
+| Replay tombstone of deleted document | Never skips policy guards |
+| Duplicate event post-reconnect | Client dedupes, zero side effects |
+| CORS credentials from disallowed origin | Browser cannot read data |
+| Non-browser client omits Origin | Still enforces server authorization |
+| Forged actor/tenant headers | Do not alter trusted identity |
+| `security.audit` event type inside project stream | Requires dedicated permission |
+| Payload holds secret/`privateNotes` | Forbidden fields omitted |
+| Newline injection in event ID/type | Encoded/validated |
+| Browser renders HTML-laden data | No XSS |
+| Excessive streams or replay requests | Quota/rate-limited |
+| Slow client causes `res.write` backpressure | Bounded queue/close/reconnect |
+| Proxy/CDN caches private stream | Zero cross-user data leaks |
+| Reconnect hits a different node | Scope and replay stay accurate |
+| Worker publishes event for wrong tenant | Provenance/tenant validation blocks |
+| Dropped revocation signal | Periodic/current permission checks catch it |
+| Audit write succeeds yet client disconnected | Never claim client read it |
 
-### Một số unit tests
+### Sample Unit Tests
 
 ~~~ts
 describe("SSE receive policy", () => {
-  it("không gửi event tenant khác", () => {
+  it("never delivers cross-tenant events", () => {
     expect(decideDelivery(
       actor, sub, { ...event, tenantId: "t2" }, doc, ctx
     ).effect).toBe("DENY");
   });
 
-  it("không gửi sau revoke", () => {
+  it("never delivers after revocation", () => {
     expect(decideDelivery(
       actor, { ...sub, state: "REVOKED" }, event, doc, ctx
     ).effect).toBe("DENY");
   });
 
-  it("không gửi restricted document", () => {
+  it("never delivers restricted documents", () => {
     expect(decideDelivery(
       actor, sub, event,
       { ...doc, classification: "restricted" }, ctx
     ).effect).toBe("DENY");
   });
 
-  it("không gửi khi expiry đã đến", () => {
+  it("never delivers once expiry is reached", () => {
     expect(decideDelivery(
       actor, { ...sub, expiresAtMs: ctx.nowMs },
       event, doc, ctx
@@ -1298,23 +1298,23 @@ describe("SSE receive policy", () => {
 });
 ~~~
 
-Unit tests chưa chứng minh browser/server stream thực bảo mật. **Integration tests** cần mở SSE thật, publish qua broker, revoke quyền lúc connection sống, reconnect với `Last-Event-ID`, kiểm proxy/cache/worker và xác nhận **không có byte dữ liệu bị cấm được phát qua kết nối**, không chỉ HTTP status.
+Unit tests do not prove real browser/server streams are secure. **Integration tests** must open real SSE streams, publish via the broker, revoke permissions mid-connection, reconnect with `Last-Event-ID`, inspect proxies/caches/workers, and verify **zero forbidden data bytes are written over the connection**, not merely HTTP status codes.
 
-## 33. Bài tập thực hành
+## 33. Hands-On Exercise
 
-Giả sử:
+Suppose:
 
 ~~~text
 User u17:
-  authenticated, member t1
-  viewer project p1
-  không có document.readRestricted
-  không có grant project p2/p3
+  authenticated, member of t1
+  viewer of project p1
+  lacks document.readRestricted
+  has no grants on projects p2/p3
 
 Subscription sub42:
   actor=u17, authSession=sess17
   tenant=t1, project=p1, state=ACTIVE
-  policy=sse-v4, expires còn 10 phút
+  policy=sse-v4, expires in 10 minutes
 
 Events:
   evt101: doc42 internal@t1/p1
@@ -1323,103 +1323,101 @@ Events:
   evt104: doc45 internal@t1/p3
 ~~~
 
-**Câu hỏi:**
+**Questions:**
 
-1. Có `events.connect` có tự được xem tất cả event t1 không?
-2. Vì sao subscribe p1 chưa đủ quyền nhận evt102?
-3. Điều kiện nào cần đạt để u17 nhận evt101?
-4. Vì sao evt102 phải bị suppress hoặc lọc?
-5. Vì sao evt103 bị chặn dù u17 có membership t2?
-6. Vì sao evt104 bị chặn dù cùng tenant t1?
-7. Sau khi grant viewer@p1 bị revoke, stream làm gì?
-8. Tại sao `Last-Event-ID` không là quyền đọc lịch sử?
-9. Cursor từ t2/p2 được gửi vào URL t1/p1, cần làm gì?
-10. User mới có grant hôm nay có thể replay sự kiện trước grant không?
-11. Native EventSource có tự đặt arbitrary Bearer header không?
-12. Access token dài hạn ở URL có rủi ro gì?
-13. CORS có thay server-side authorization không?
-14. `SameSite` thay toàn bộ CSRF protection không?
-15. User được biết “có cập nhật” nhưng không được đọc title; payload phải ra sao?
-16. Sequential event ID có thể lộ điều gì?
-17. `res.write` hoàn tất có chứng minh browser xử lý event chưa?
-18. Browser login lại u19, reconnect với cursor u17 có được không?
-19. Replay tài liệu đã xóa có thể bỏ mọi ACL check không?
-20. Cùng broker topic, hai subscribers khác field scope có nên nhận raw payload giống nhau?
-21. PDP/PIP unavailable có được phát event để giảm độ trễ không?
-22. Slow consumer làm buffer tăng, server xử lý thế nào?
-23. Event `invoice.ready` có thay authorization của API approve không?
-24. Vì sao phải test bytes từ stream chứ không chỉ status 200/403?
-25. Session hết hạn khi stream mở, khi event mới đến phải làm gì?
-26. Nếu revoke notification mất, cần cơ chế bổ sung gì?
-27. Vì sao security/audit stream có permission riêng?
-28. Reconnect nhận duplicate event có nên gọi lại lệnh thanh toán không?
-29. Chuyển replay sang live tránh missing events bằng cách nào?
-30. Opaque cursor vẫn phải check quyền vì sao?
+1. Does holding `events.connect` grant viewing all events in `t1`?
+2. Why is subscribing to `p1` insufficient to receive `evt102`?
+3. What conditions must pass for `u17` to receive `evt101`?
+4. Why must `evt102` be suppressed or filtered?
+5. Why is `evt103` blocked even though `u17` has `t2` membership?
+6. Why is `evt104` blocked even though it is in the same tenant `t1`?
+7. After `viewer@p1` is revoked, what should the stream do?
+8. Why is `Last-Event-ID` not permission to read history?
+9. A cursor from `t2/p2` is sent on a `t1/p1` URL; what must happen?
+10. Can a user granted access today replay events from before their grant?
+11. Can native `EventSource` attach arbitrary `Bearer` headers?
+12. What risks do long-lived access tokens in URLs introduce?
+13. Does CORS replace server-side authorization?
+14. Does `SameSite` replace all CSRF protections?
+15. A user may know "an update occurred" without reading the title; what should the payload look like?
+16. What can sequential event IDs leak?
+17. Does a completed `res.write` prove the browser processed the event?
+18. If the browser logs in as `u19`, can it reconnect using `u17`'s cursor?
+19. Can replaying a deleted document skip all ACL checks?
+20. On the same broker topic, should two subscribers with different field scopes receive identical raw payloads?
+21. If PDP/PIP is unavailable, may events be emitted to reduce latency?
+22. When a slow consumer fills buffers, how should the server respond?
+23. Does an `invoice.ready` event replace authorization on the approve API?
+24. Why must tests inspect stream bytes rather than just 200/403 status codes?
+25. If a session expires while the stream is open, what must happen when a new event arrives?
+26. If a revocation notification is dropped, what backup control is needed?
+27. Why do security/audit streams require separate permissions?
+28. Should receiving a duplicate event on reconnect re-trigger a payment command?
+29. How do we prevent missing events during the replay-to-live handoff?
+30. Why must opaque cursors still pass permission checks?
 
-### Đáp án gợi ý
+### Suggested Answers
 
-1. **Không**, connect/subscribe/receive là các quyền khác nhau.
-2. Document restricted có permission cấp object/classification riêng.
-3. Session, subscription, tenant/project, document read và field scope đều đạt.
-4. Thiếu `readRestricted`; không lộ payload hoặc metadata cấm.
-5. Membership tenant không đủ p2/doc44, cũng sai stream.
-6. Project p3 không thuộc scope subscription p1.
-7. Revalidate/invalidate, ngăn events mới và đóng theo policy/SLA.
-8. Cursor là đầu vào client, không phải credential/grant.
-9. Chỉ tìm cursor trong t1/p1, reject/resync an toàn.
-10. Tùy historical access policy, không suy tự động từ current grant.
-11. **Không**, EventSource chuẩn không cho arbitrary headers.
-12. Rò qua logs, browser history, Referer, analytics, observability.
-13. Không, backend phải kiểm quyền dù client non-browser.
-14. Không, command APIs cần CSRF controls phù hợp.
-15. Event tối giản nếu policy cho hoặc không gửi.
-16. Tenant/project, existence, thứ tự/số lượng hoạt động.
-17. Không, chỉ xác định write/buffer ở server.
-18. Re-authenticate/re-authorize session mới, không dùng cursor cũ làm quyền.
-19. Không, tombstone có policy/provenance riêng.
-20. Không nếu field/object permissions khác nhau.
-21. **Không**, fail closed.
-22. Bounded queue, xử lý backpressure, đóng rồi reconnect/resync.
-23. **Không**, action command phải có authorization riêng.
-24. Vì handshake có thể PERMIT nhưng gửi nhầm event sau đó.
-25. Không gửi, xử lý expiry và đóng/revalidate theo policy.
-26. Periodic revalidation và per-event permission check.
-27. Audit/billing/security data nhạy cảm khác project events.
-28. Không, events không là command; cần dedupe trong UI/consumer.
-29. Durable log hoặc high-water mark + buffered live + dedupe.
-30. Opaque ID giảm enumeration, không chứng minh actor có quyền.
+1. **No**, connect/subscribe/receive are separate permissions.
+2. Restricted documents require dedicated object/classification permissions.
+3. Session, subscription, tenant/project, document read, and field scope must all pass.
+4. Missing `readRestricted`; leak neither payload nor forbidden metadata.
+5. Tenant membership alone is insufficient for p2/doc44, and wrong stream.
+6. Project p3 is outside subscription p1's scope.
+7. Revalidate/invalidate, block new events, and close per policy/SLA.
+8. Cursors are untrusted client inputs, not credentials/grants.
+9. Look up cursors only within t1/p1; safely reject/resync.
+10. Depends on historical access policy, never inferred automatically from current grants.
+11. **No**, standard `EventSource` cannot set arbitrary headers.
+12. Exposed in logs, browser history, Referer headers, analytics, and observability tools.
+13. No, the backend must authorize even for non-browser clients.
+14. No, command APIs still need appropriate CSRF controls.
+15. Minimal event if policy permits, or send nothing.
+16. Tenant/project names, existence, and activity ordering/volume.
+17. No, it confirms only server-side write/buffering.
+18. Re-authenticate/re-authorize the new session; never treat old cursors as permissions.
+19. No, tombstones need their own policy/provenance.
+20. No, whenever field/object permissions differ.
+21. **No**, fail closed.
+22. Bounded queues, backpressure handling, close then reconnect/resync.
+23. **No**, action commands need their own authorization.
+24. Because a Permitted handshake can still push unauthorized events afterward.
+25. Do not emit, handle expiry, and close/revalidate per policy.
+26. Periodic revalidation and per-event permission checks.
+27. Audit/billing/security data sensitivity differs from project events.
+28. No, events are not commands; deduplicate in UI/consumers.
+29. Durable log or high-water mark + buffered live + deduplication.
+30. Opaque IDs curb enumeration without proving actor authorization.
 
-## 34. Checklist triển khai SSE authorization
+## 34. SSE Authorization Implementation Checklist
 
-- [ ] Tách quyền `events.connect`, `events.subscribe`, `events.receive`, `events.replay`.
-- [ ] Actor/session từ authentication; không tin user/tenant query hay header tự khai.
-- [ ] Membership, project grant, object ACL, ABAC/context được resolve từ PIP/DB tin cậy.
-- [ ] Tenant membership không tự cấp quyền mọi event trong tenant.
-- [ ] Subscription giữ actor, session, tenant, channel, allowed types, policy version và expiry.
-- [ ] Handshake phải PERMIT trước khi tạo stream.
-- [ ] Per-event PDP/PEP kiểm tenant, channel, object, classification, fields và deny rules.
-- [ ] Payload được project theo từng recipient, không broadcast raw data nhạy cảm.
-- [ ] Broker/topic và worker publisher không tự đóng vai trò authorization authority.
-- [ ] Event audit/billing/security yêu cầu permissions riêng.
-- [ ] Native EventSource cookie/bearer transport được thiết kế phù hợp, không có long-lived token trên URL.
-- [ ] CORS/Origin/cookie SameSite/CSRF được cấu hình, không thay authz phía server.
-- [ ] Cross-origin credentials chỉ với allowlisted origins, không wildcard.
-- [ ] SSE stream tránh cache/CDN cá nhân hóa bị dùng chung.
-- [ ] `Last-Event-ID` parse/validate/ràng buộc đúng tenant/project; replay theo retention và per-event permission.
-- [ ] Có historical access semantics rõ, không coi opaque/signed cursor là quyền.
-- [ ] Reconnect authenticate/authorize lại và không fail-open.
-- [ ] Logout, revoke role, ACL/classification change, expiry/policy change chặn future events.
-- [ ] Queued/buffered events chưa gửi phải tôn trọng revoke.
-- [ ] PIP/PDP lỗi thì suppress/close, không phát raw event.
-- [ ] Bounded queue, backpressure, connection quotas, replay limits và reconnect rate limit.
-- [ ] Encode SSE id/event/data chống protocol injection, render frontend chống XSS.
-- [ ] Multi-node/broker/proxy giữ actor/tenant scope và ordering/replay.
-- [ ] Audit subscribe/receive/replay/suppress/disconnect, không ghi raw token/payload bí mật.
-- [ ] Không coi transport write thành công là bằng chứng browser đã đọc.
-- [ ] Kiểm thử live revoke, cross-tenant, restricted object, replay sai stream và session expiry.
-- [ ] Integration tests đọc SSE bytes thật qua broker/cache/proxy, không chỉ mock PDP.
-- [ ] API snapshot/download/command vẫn có authorization riêng dù UI được thông báo qua SSE.
+- [ ] Separate `events.connect`, `events.subscribe`, `events.receive`, and `events.replay` permissions.
+- [ ] Actor/session come from authentication; never trust self-declared user/tenant query params or headers.
+- [ ] Membership, project grants, object ACLs, and ABAC/context resolve from trusted PIP/DB.
+- [ ] Tenant membership does not automatically grant all events in that tenant.
+- [ ] Subscriptions retain actor, session, tenant, channel, allowed types, policy version, and expiry.
+- [ ] Handshake must PERMIT before opening the stream.
+- [ ] Per-event PDP/PEP checks tenant, channel, object, classification, fields, and deny rules.
+- [ ] Payloads are projected per recipient; never broadcast raw sensitive data.
+- [ ] Broker/topics and publisher workers never act as authorization authorities.
+- [ ] Audit/billing/security events require separate permissions.
+- [ ] Native `EventSource` cookie/bearer transport designed safely with no long-lived URL tokens.
+- [ ] CORS/Origin/cookie SameSite/CSRF configured without replacing server-side authz.
+- [ ] Cross-origin credentials restricted to allowlisted origins, never wildcards.
+- [ ] SSE streams prevent personalized caching/shared CDNs.
+- [ ] `Last-Event-ID` parsed/validated/bound to right tenant/project; replay enforces retention and per-event permissions.
+- [ ] Explicit historical access semantics; never treat opaque/signed cursors as permissions.
+- [ ] Reconnects re-authenticate/re-authorize and never fail open.
+- [ ] Logout, role revocation, ACL/classification changes, and expiry/policy changes block future events.
+- [ ] Unsent queued/buffered events honor revocation.
+- [ ] PIP/PDP errors suppress/close streams; never emit raw events.
+- [ ] Bounded queues, backpressure, connection quotas, replay limits, and reconnect rate limits.
+- [ ] Encode SSE `id`/`event`/`data` against protocol injection; render frontend safely against XSS.
+- [ ] Multi-node/broker/proxy setups preserve actor/tenant scope and ordering/replay.
+- [ ] Audit subscribe/receive/replay/suppress/disconnect without logging raw tokens or secret payloads.
+- [ ] Never treat successful transport writes as proof the browser read the event.
+- [ ] Test live revocation, cross-tenant isolation, restricted objects, cross-stream replay, and session expiry.
+- [ ] Integration tests read real SSE bytes through broker/cache/proxy, not just mocked PDPs.
+- [ ] Snapshot/download/command APIs enforce independent authorization even when UI is notified via SSE.
 
-**Điểm ghi nhớ:** **Một kết nối SSE đã được phép không phải quyền nhận mọi event trong tương lai.** Server phải kiểm quyền **khi mở kết nối, subscribe, gửi từng event và replay**, theo **subject – action – resource – context**. Tenant, ACL, session hoặc policy thay đổi phải chặn payload trái quyền trước khi gửi; cursor, reconnect, broker, cache và audit cũng phải giữ nguyên ranh giới này.
-
-
+**Key takeaway:** **An authorized SSE connection is not permission to receive every future event.** The server must check permissions **when opening the connection, subscribing, delivering each event, and replaying**, according to **subject – action – resource – context**. Changes to tenants, ACLs, sessions, or policies must block unauthorized payloads prior to transmission; cursors, reconnects, brokers, caches, and audits must uphold the same boundary.

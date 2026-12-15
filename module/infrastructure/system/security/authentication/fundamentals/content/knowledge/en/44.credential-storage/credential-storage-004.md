@@ -1,144 +1,144 @@
-# Database access (Truy cập cơ sở dữ liệu bằng credential an toàn)
+# Database access (Secure credential-based database access)
 
-> **Chương:** Lưu trữ credential  
-> **Module:** SECURITY_AUTHENTICATION_FUNDAMENTALS — tìm hiểu nguyên lý xác thực danh tính từ credential, mật khẩu, MFA, passkey và chứng chỉ đến token, phiên, liên kết danh tính và khôi phục tài khoản. Người học biết mô hình hóa ranh giới tin cậy, phòng chống phishing, replay, lạm dụng đăng nhập và thiết kế luồng xác thực an toàn.
+> **Chapter:** Credential storage  
+> **Module:** SECURITY_AUTHENTICATION_FUNDAMENTALS — exploring identity authentication principles from credentials, passwords, MFA, passkeys, and certificates to tokens, sessions, identity linking, and account recovery. Learners learn to model trust boundaries, prevent phishing, replay, and login abuse, and design secure authentication flows.
 >
-> **Trọng tâm:** Thiết kế cách ứng dụng và workload xác thực với database; cấp phát, lưu trữ, truy xuất, sử dụng, xoay vòng và thu hồi DB credential; ưu tiên workload identity hoặc credential ngắn hạn khi nền tảng hỗ trợ; giới hạn quyền theo vai trò; bảo vệ kết nối bằng TLS; vận hành an toàn với secret manager, JDBC, connection pool, migration, backup và quy trình ứng phó khi secret bị lộ.
+> **Focus:** Designing how applications and workloads authenticate to databases; provisioning, storing, retrieving, using, rotating, and revoking DB credentials; prioritizing workload identities or short-lived credentials when supported by the platform; scoping privileges by role; protecting connections with TLS; and operating safely with secret managers, JDBC, connection pools, migrations, backups, and secret-exposure incident response.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt credential truy cập database với password của người dùng cuối được lưu trong ứng dụng.
-2. Xác định các loại principal cần kết nối database: runtime application, migration, reporting, backup, DBA và workload.
-3. Mô hình hóa trust boundary giữa workload, secret manager, database, network, CI/CD và operator.
-4. Chọn phương thức xác thực phù hợp: managed identity, IAM database authentication, certificate, Kerberos hoặc password credential.
-5. Lưu trữ và phân phối DB secret qua secret manager hoặc cơ chế bảo vệ tương đương, không hardcode vào source/image.
-6. Thiết kế database role theo least privilege, tách runtime khỏi migration và administrative access.
-7. Bảo vệ kết nối bằng TLS và xác minh server identity; hiểu khác biệt giữa mã hóa transport và client authentication.
-8. Triển khai lấy credential lúc runtime trong Java/Spring/JDBC mà không ghi secret vào log.
-9. Xử lý rotation, dynamic credential, connection pool, token expiry và revocation.
-10. Kiểm thử credential lifecycle, quyền database, backup/restore, audit và incident response.
+1. Distinguish database access credentials from end-user passwords stored by the application.
+2. Identify the different principals connecting to a database: runtime applications, migrations, reporting, backups, DBAs, and workloads.
+3. Model trust boundaries among workloads, secret managers, databases, networks, CI/CD, and operators.
+4. Select appropriate authentication methods: managed identity, IAM database authentication, certificates, Kerberos, or password credentials.
+5. Store and distribute DB secrets via a secret manager or equivalent protection without hardcoding into source/images.
+6. Design database roles using least privilege, separating runtime from migration and administrative access.
+7. Secure connections with TLS and server identity verification; understand the difference between transport encryption and client authentication.
+8. Implement runtime credential retrieval in Java/Spring/JDBC without logging secrets.
+9. Handle rotation, dynamic credentials, connection pools, token expiration, and revocation.
+10. Test credential lifecycles, database permissions, backup/restore, auditing, and incident response.
 
-## 1. Database access là gì?
+## 1. What is database access?
 
-**Database access** là quá trình một ứng dụng, service, worker hoặc operator chứng minh danh tính với hệ quản trị cơ sở dữ liệu (DBMS) để mở kết nối và thực hiện thao tác được cấp quyền.
+**Database access** is the process by which an application, service, worker, or operator proves its identity to a database management system (DBMS) to open a connection and execute authorized operations.
 
-Ví dụ:
+Examples:
 
-- Learning API kết nối PostgreSQL để đọc và cập nhật hồ sơ học tập.
-- Enrollment Service ghi nhận đăng ký khóa học.
-- Reporting Worker đọc dữ liệu để tạo báo cáo.
-- Migration Job thay đổi schema khi phát hành phiên bản.
-- Backup Agent tạo bản sao lưu theo lịch.
-- DBA thực hiện bảo trì có kiểm soát.
+- The Learning API connects to PostgreSQL to read and update learning records.
+- The Enrollment Service records course enrollments.
+- A Reporting Worker reads data to generate reports.
+- A Migration Job alters schemas during version releases.
+- A Backup Agent creates scheduled backups.
+- A DBA performs controlled maintenance.
 
-Mỗi thành phần có mục đích và mức quyền khác nhau. Nếu mọi workload đều dùng chung một tài khoản database có quyền owner hoặc administrator, một lỗi ở bất kỳ service nào cũng có thể dẫn tới ảnh hưởng toàn bộ dữ liệu.
+Each component has a distinct purpose and privilege level. If every workload shares a single database account with owner or administrator privileges, a flaw in any service can compromise all data.
 
-### Credential truy cập DB là gì?
+### What is a DB access credential?
 
-Credential có thể là:
+Credentials can be:
 
-- Username và password của database role.
-- Certificate và private key dùng cho client certificate authentication.
-- Kerberos ticket hoặc service principal.
-- Token ngắn hạn do cloud IAM hoặc database authentication service cấp.
-- Managed workload identity được DB provider xác minh.
-- Secret/key theo cơ chế riêng của DBMS.
+- A database role username and password.
+- A certificate and private key for client certificate authentication.
+- A Kerberos ticket or service principal.
+- A short-lived token issued by cloud IAM or a database authentication service.
+- A managed workload identity verified by the DB provider.
+- A DBMS-specific secret/key mechanism.
 
-Credential chứng minh caller có quyền sử dụng một database principal. Sau khi xác thực, DBMS vẫn cần kiểm tra role, schema, table, view, procedure và quyền thực hiện câu lệnh.
+A credential proves the caller is authorized to assume a database principal. After authentication, the DBMS must still check roles, schemas, tables, views, procedures, and statement permissions.
 
-### Xác thực khác authorization
+### Authentication vs. authorization
 
-- **Authentication:** DBMS xác minh principal nào đang kết nối.
-- **Authorization:** DBMS quyết định principal được phép thực hiện thao tác nào.
-- **Network control:** giới hạn nguồn nào có thể kết nối tới DB endpoint.
-- **Transport security:** bảo vệ dữ liệu trên đường truyền và xác minh server.
-- **Application authorization:** kiểm tra user, tenant và nghiệp vụ trước khi ứng dụng gửi câu lệnh.
+- **Authentication:** the DBMS verifies which principal is connecting.
+- **Authorization:** the DBMS determines which operations that principal may perform.
+- **Network control:** restricts which sources can reach the DB endpoint.
+- **Transport security:** protects data in transit and authenticates the server.
+- **Application authorization:** validates users, tenants, and business logic before the app issues statements.
 
-Không được coi việc request đến từ subnet nội bộ là bằng chứng danh tính database.
+Never treat requests arriving from an internal subnet as proof of database identity.
 
-## 2. Phân biệt DB credential với password người dùng cuối
+## 2. Distinguishing DB credentials from end-user passwords
 
-Hai loại credential này thường cùng xuất hiện trong một ứng dụng nhưng có cách lưu trữ khác nhau.
+Both credential types often coexist within an application but require completely different storage mechanisms.
 
-| Loại dữ liệu | Dùng để làm gì? | Cách lưu trữ |
+| Data type | Purpose | Storage |
 | --- | --- | --- |
-| **DB access credential** | Cho application/workload kết nối DB. | Secret manager, managed identity, certificate store hoặc cơ chế cấp credential ngắn hạn. |
-| **End-user password** | Cho người dùng đăng nhập ứng dụng. | Password hashing chuyên dụng, salt riêng; không lưu plaintext hoặc reversible encryption. |
-| **API access token** | Cho client truy cập resource API. | Token ngắn hạn, audience/scope giới hạn; bảo vệ khi lưu/cache. |
-| **DB encryption key** | Mã hóa dữ liệu hoặc backup. | KMS/HSM hoặc key management service, tách khỏi DB credential. |
-| **DB signing/TLS private key** | Xác thực server hoặc client theo PKI. | Key store/HSM/secret provider, giới hạn quyền truy cập. |
+| **DB access credential** | Lets applications/workloads connect to the DB. | Secret manager, managed identity, certificate store, or short-lived credential issuer. |
+| **End-user password** | Lets end users log into the application. | Dedicated password hashing with unique salts; never plaintext or reversible encryption. |
+| **API access token** | Lets clients access resource APIs. | Short-lived tokens with restricted audience/scope; protected when stored/cached. |
+| **DB encryption key** | Encrypts database data or backups. | KMS/HSM or key management service, separate from DB credentials. |
+| **DB signing/TLS private key** | Authenticates servers or clients under PKI. | Key store/HSM/secret provider with restricted access. |
 
-Password của học viên không phải DB password. Không dùng một giá trị cho cả hai mục đích, không lưu password người dùng bằng cách mã hóa có thể giải ngược chỉ vì ứng dụng cần kiểm tra đăng nhập.
+A student's password is not a DB password. Never share one value for both purposes, and never store user passwords with reversible encryption simply because the application needs to verify logins.
 
-### Ví dụ
+### Example
 
-Khi học viên đăng nhập Learning Platform:
+When a student logs into the Learning Platform:
 
-1. Ứng dụng xác thực password của học viên bằng password hash đã lưu.
-2. Application process kết nối PostgreSQL bằng DB identity riêng của Learning API.
-3. Query đọc hồ sơ của học viên theo subject và tenant đã xác minh.
-4. Database role của Learning API không cần quyền quản trị user hoặc tạo database role.
+1. The application verifies the student's password against a stored password hash.
+2. The application process connects to PostgreSQL using the Learning API's dedicated DB identity.
+3. Queries read the student's records scoped to the verified subject and tenant.
+4. The Learning API's database role needs no permissions to manage users or create database roles.
 
-Database không cần biết password đăng nhập của học viên. Ứng dụng cũng không nên dùng DB administrator credential để thực hiện truy vấn thường ngày.
+The database does not need to know students' login passwords. Nor should the application use DB administrator credentials for routine queries.
 
-## 3. Các principal cần tách riêng
+## 3. Separating principals
 
-Một hệ thống production thường có nhiều loại database principal:
+A production system typically has several distinct database principals:
 
-| Principal | Mục đích | Quyền gợi ý |
+| Principal | Purpose | Recommended privileges |
 | --- | --- | --- |
-| Application runtime | Phục vụ request của ứng dụng. | Chỉ quyền CRUD/procedure cần thiết trên schema cụ thể. |
-| Background worker | Xử lý job hoặc event. | Quyền theo bảng/queue nghiệp vụ mà worker cần. |
-| Migration principal | Tạo/đổi schema. | DDL trong thời gian triển khai; chỉ cấp khi migration chạy. |
-| Reporting principal | Truy vấn phân tích. | Read-only trên view/schema được phép. |
-| Backup principal | Đọc dữ liệu để backup. | Quyền backup chuyên biệt, không dùng account runtime. |
-| Monitoring principal | Lấy metrics/health. | Quyền quan sát giới hạn, không đọc dữ liệu nghiệp vụ. |
-| DBA/operator | Bảo trì và xử lý sự cố. | Tài khoản cá nhân, MFA/privileged access workflow, audit đầy đủ. |
+| Application runtime | Serves application requests. | Only required CRUD/procedure grants on specific schemas. |
+| Background worker | Processes jobs or events. | Privileges scoped to business tables/queues needed by the worker. |
+| Migration principal | Creates/alters schemas. | DDL during deployments; granted only while migrations run. |
+| Reporting principal | Runs analytical queries. | Read-only access on permitted views/schemas. |
+| Backup principal | Reads data for backups. | Specialized backup privileges, never the runtime account. |
+| Monitoring principal | Collects metrics/health. | Limited observability privileges, no business data reads. |
+| DBA/operator | Maintenance and incident troubleshooting. | Named personal accounts, MFA/privileged access workflows, full auditing. |
 
-### Vì sao không dùng chung một account?
+### Why not share a single account?
 
-- Khó xác định service nào thực hiện query khi có sự cố.
-- Không thể thu hồi riêng một workload bị compromise.
-- Quyền của account phải đủ cho workload có quyền cao nhất.
-- Rotation làm gián đoạn nhiều service cùng lúc.
-- Audit không phân biệt được runtime, migration và operator.
-- Một lỗi SQL injection trong service có thể khai thác quyền rộng hơn mức cần thiết.
+- Impossible to attribute which service ran a query during an incident.
+- Cannot revoke access for a single compromised workload independently.
+- Account permissions must equal the highest-privileged workload.
+- Rotation disrupts multiple services at once.
+- Audits cannot distinguish runtime, migration, and operator actions.
+- A SQL injection flaw in one service can exploit broader permissions than it needs.
 
-Tách principal giúp giảm blast radius và hỗ trợ điều tra.
+Separating principals limits blast radius and aids forensic investigation.
 
-## 4. Threat model cho database credential
+## 4. Threat model for database credentials
 
-DB credential có giá trị cao vì nó có thể mở đường trực tiếp tới dữ liệu, schema và đôi khi cả quyền quản trị.
+DB credentials are high-value targets because they grant direct access to data, schemas, and sometimes administrative control.
 
-### Tài sản và điểm có thể bị lộ
+### Assets and exposure points
 
-- Secret manager và policy cấp quyền đọc secret.
-- Source code, Git history, CI/CD variables và build logs.
-- Container image, VM image và file cấu hình.
-- Environment variables, process arguments và crash dump.
-- Application logs, tracing, metrics và error report.
-- JDBC URL, connection pool và heap dump.
-- Backup, snapshot và exported configuration.
-- Laptop/operator session hoặc automation runner.
-- DB network endpoint và authentication configuration.
+- Secret managers and policies governing secret reads.
+- Source code, Git history, CI/CD variables, and build logs.
+- Container images, VM images, and configuration files.
+- Environment variables, process arguments, and crash dumps.
+- Application logs, traces, metrics, and error reports.
+- JDBC URLs, connection pools, and heap dumps.
+- Backups, snapshots, and exported configurations.
+- Operator laptops/sessions or automation runners.
+- DB network endpoints and authentication configurations.
 
-### Các threat thường gặp
+### Common threats
 
-| Threat | Hậu quả | Kiểm soát trọng tâm |
+| Threat | Consequence | Core controls |
 | --- | --- | --- |
-| Hardcoded credential | Secret tồn tại trong source/image và bản sao. | Secret manager, scan repository, rotate khi lộ. |
-| Shared DB account | Một workload bị compromise ảnh hưởng nhiều service. | Principal riêng theo service và environment. |
-| Overprivileged role | Đọc/xóa/sửa dữ liệu ngoài nhiệm vụ. | Least privilege, schema/table grants. |
-| Secret manager overreach | Workload có thể đọc secret của service khác. | Workload identity và secret-level ACL. |
-| Network interception | Credential/data bị lộ trên đường truyền. | TLS, server verification và network segmentation. |
-| Stale credential | Secret cũ tiếp tục hoạt động sau rotation. | Disable/revoke, overlap có thời hạn và audit. |
-| Backup leakage | Secret hoặc dữ liệu DB lộ qua bản sao. | Encryption, access control và retention. |
-| SQL injection | Query chạy bằng quyền DB của application. | Parameterized query, validation và DB role hẹp. |
-| Runtime memory exposure | Secret bị lộ qua dump/debugging. | Hạn chế dump, process access và secret lifetime. |
+| Hardcoded credential | Secret persists in source/images and copies. | Secret manager, repo scanning, rotate upon exposure. |
+| Shared DB account | Compromising one workload impacts many services. | Separate principals per service and environment. |
+| Overprivileged role | Unauthorized reads/writes/deletes outside duties. | Least privilege, schema/table grants. |
+| Secret manager overreach | Workload can read secrets of other services. | Workload identity and secret-level ACLs. |
+| Network interception | Credentials/data exposed in transit. | TLS, server verification, and network segmentation. |
+| Stale credential | Old secrets continue working after rotation. | Disable/revoke, time-bounded overlap, and auditing. |
+| Backup leakage | Secrets or DB data exposed via backup copies. | Encryption, access controls, and retention. |
+| SQL injection | Queries execute with the application's DB privileges. | Parameterized queries, validation, and narrow DB roles. |
+| Runtime memory exposure | Secrets leaked via dumps/debugging. | Restrict dumps, process access, and secret lifetimes. |
 
-### Phân tích theo trust boundary
+### Trust boundary analysis
 
 ~~~mermaid
 flowchart LR
@@ -152,104 +152,104 @@ flowchart LR
     SM --> SA["Secret access audit"]
 ~~~
 
-Mỗi mũi tên là một ranh giới cần kiểm soát. Đặc biệt, workload chỉ nên đọc secret mà nó cần; CI/CD không nên tự động có quyền truy xuất mọi DB password trong production.
+Every arrow represents a boundary requiring control. In particular, workloads should only read secrets they need; CI/CD should never automatically hold access to all production DB passwords.
 
-## 5. Chọn phương thức xác thực database
+## 5. Selecting a database authentication method
 
-Không có một phương thức phù hợp cho mọi DBMS và môi trường. Ưu tiên cơ chế có danh tính workload và credential ngắn hạn nếu nền tảng hỗ trợ.
+No single method suits all DBMS platforms and environments. Prefer mechanisms supporting workload identities and short-lived credentials when available.
 
-| Phương thức | Bằng chứng | Ưu điểm | Điều cần quản lý |
+| Method | Proof | Advantages | Operational considerations |
 | --- | --- | --- | --- |
-| Username/password | Secret gắn với DB role. | Hỗ trợ rộng, dễ tích hợp. | Secret storage, rotation, password policy và leak response. |
-| Managed identity / cloud IAM | Danh tính workload do cloud/platform xác minh. | Có thể tránh password tĩnh và cấp token ngắn hạn. | Trust policy, role mapping, token expiry và provider configuration. |
-| IAM database authentication | Token tạm thời hoặc signed request theo provider. | Credential có TTL ngắn, gắn với IAM principal. | Clock, token refresh, DB grants và connection lifetime. |
-| Client certificate | Certificate và proof of private key. | Có thể gắn workload identity với PKI. | CA, SAN, EKU, key protection, rotation và revocation. |
-| Kerberos/GSSAPI | Ticket từ KDC/identity domain. | Tích hợp directory và mutual authentication theo cấu hình. | SPN, realm, keytab hoặc credential cache, clock và ticket lifecycle. |
-| Dynamic database secret | Secret riêng được cấp theo lease. | Giảm shared/long-lived credential, hỗ trợ revoke theo lease. | Secret broker, lease renewal, role template và cleanup. |
+| Username/password | Secret bound to a DB role. | Widely supported, easy to integrate. | Secret storage, rotation, password policies, and leak response. |
+| Managed identity / cloud IAM | Workload identity verified by cloud/platform. | Eliminates static passwords and issues short-lived tokens. | Trust policies, role mapping, token expiry, and provider config. |
+| IAM database authentication | Temporary token or provider-signed request. | Short-TTL credentials tied to IAM principals. | Clock sync, token refresh, DB grants, and connection lifetimes. |
+| Client certificate | Certificate and proof of private key. | Binds workload identity to PKI. | CA, SAN, EKU, key protection, rotation, and revocation. |
+| Kerberos/GSSAPI | Tickets from KDC/identity domain. | Directory integration and configurable mutual authentication. | SPNs, realms, keytabs or credential caches, clocks, and ticket lifecycles. |
+| Dynamic database secret | Dedicated leased secret. | Reduces shared/long-lived credentials, supports lease revocation. | Secret broker, lease renewal, role templates, and cleanup. |
 
-### Lựa chọn theo môi trường
+### Choosing by environment
 
-- Managed cloud database: xem xét IAM/managed identity nếu provider và driver hỗ trợ.
-- Kubernetes: workload identity federation hoặc secret agent/CSI có thể cấp credential ngắn hạn.
-- On-premises: PKI, Kerberos hoặc secret manager nội bộ có thể phù hợp.
-- Legacy database: có thể phải dùng password, nhưng cần account riêng, quyền hẹp, rotation và monitoring.
+- Managed cloud databases: consider IAM/managed identity if supported by provider and driver.
+- Kubernetes: workload identity federation or secret agents/CSI can deliver short-lived credentials.
+- On-premises: PKI, Kerberos, or an internal secret manager may fit well.
+- Legacy databases: passwords may be required, but enforce dedicated accounts, narrow privileges, rotation, and monitoring.
 
-Không tự giả định một driver hỗ trợ mọi authentication mode. Kiểm tra đúng DBMS version, JDBC driver, cloud provider và runtime.
+Never assume a driver supports every authentication mode. Verify exact DBMS version, JDBC driver, cloud provider, and runtime compatibility.
 
-## 6. Lưu trữ DB secret an toàn
+## 6. Storing DB secrets securely
 
 ### Secret manager
 
-Secret manager là nơi quản lý secret tập trung với access policy, encryption, versioning, audit và rotation workflow.
+A secret manager centralizes secret governance with access policies, encryption, versioning, auditing, and rotation workflows.
 
-Các khả năng cần xem xét:
+Capabilities to evaluate:
 
-- Encryption at rest bằng KMS/HSM hoặc key management tương đương.
-- TLS khi workload truy xuất secret.
-- IAM/ACL theo workload identity và secret path.
-- Versioning và rotation.
-- Audit ai/ứng dụng nào đọc secret, lúc nào và từ đâu.
-- Secret expiry, lease và revoke.
-- Replication/availability và disaster recovery.
-- Tách quyền quản trị secret khỏi quyền sử dụng secret.
+- Encryption at rest via KMS/HSM or equivalent key management.
+- TLS when workloads retrieve secrets.
+- IAM/ACLs scoped by workload identity and secret path.
+- Versioning and rotation.
+- Auditing who/which app read secrets, when, and from where.
+- Secret expiry, leases, and revocation.
+- Replication/availability and disaster recovery.
+- Separation between secret administration and secret consumption privileges.
 
-Không phải mọi secret manager đều có cùng guarantee. Cần hiểu backup, recovery, cache, audit retention và behavior khi service không khả dụng.
+Not all secret managers offer identical guarantees. Understand backups, recovery, caching, audit retention, and outage behavior.
 
-### Không lưu secret trong source hoặc artifact
+### Never store secrets in source or artifacts
 
-Không đặt DB password trong:
+Never place DB passwords in:
 
-- Source code hoặc Git commit.
-- Dockerfile hoặc container image layer.
-- Helm chart values commit vào repository.
-- File cấu hình production được chia sẻ.
-- JDBC URL có password.
-- Command-line argument.
-- Log, exception, trace hoặc metric label.
-- Tài liệu onboarding hoặc ticket hỗ trợ.
+- Source code or Git commits.
+- Dockerfiles or container image layers.
+- Helm chart values committed to repositories.
+- Shared production configuration files.
+- JDBC URLs containing passwords.
+- Command-line arguments.
+- Logs, exceptions, traces, or metric labels.
+- Onboarding documentation or support tickets.
 
-Nếu secret từng xuất hiện trong Git, xóa dòng trong commit mới không làm mất bản cũ khỏi history/fork/cache. Cần coi secret đã lộ, revoke/rotate và xử lý repository history theo quy trình của tổ chức.
+If a secret ever appeared in Git, deleting the line in a later commit does not remove old copies from history/forks/caches. Treat the secret as exposed, revoke/rotate it, and remediate repository history per organizational policy.
 
-### Environment variable có phải secret manager không?
+### Are environment variables a secret manager?
 
-Environment variable tiện cho injection nhưng không phải kho bí mật hoàn chỉnh. Giá trị có thể lộ qua process inspection, crash dump, diagnostic bundle hoặc công cụ vận hành có quyền cao. Nếu dùng env var:
+Environment variables are convenient for injection, not a complete secret vault. Values can leak through process inspection, crash dumps, diagnostic bundles, or high-privilege operational tools. If using environment variables:
 
-- Chỉ inject vào process cần thiết.
-- Không in toàn bộ environment ra log.
-- Giới hạn quyền đọc process và host.
-- Tránh truyền qua command line.
-- Dùng secret file mount hoặc direct secret-provider integration nếu phù hợp.
-- Có rotation/reload strategy rõ.
+- Inject only into processes that require them.
+- Never print the full environment to logs.
+- Restrict process and host read permissions.
+- Avoid passing secrets on command lines.
+- Use secret file mounts or direct secret-provider integration when appropriate.
+- Establish a clear rotation/reload strategy.
 
-## 7. Truy xuất secret lúc runtime
+## 7. Retrieving secrets at runtime
 
-Workload cần xác thực với secret manager trước khi đọc DB credential. Không nên để một secret bootstrap có quyền đọc toàn bộ vault nằm trong image.
+Workloads must authenticate to the secret manager before reading DB credentials. Never bake a bootstrap secret with vault-wide read access into an image.
 
-### Quy trình tham khảo
+### Reference workflow
 
-1. Workload khởi động bằng workload identity do platform cấp.
-2. Secret manager xác minh identity, namespace, service account hoặc attestation.
-3. Policy cho phép workload đọc đúng secret/lease.
-4. Secret manager trả credential và version/expiry.
-5. Application tạo DataSource hoặc cập nhật pool.
-6. Application không ghi secret vào log hoặc telemetry.
-7. Khi secret sắp hết hạn/rotate, workload lấy phiên bản mới và chuyển kết nối.
-8. Secret cũ được revoke sau khi overlap hoàn tất.
+1. Workload starts with a platform-issued workload identity.
+2. Secret manager verifies identity, namespace, service account, or attestation.
+3. Policy permits the workload to read the exact secret/lease.
+4. Secret manager returns the credential and version/expiry.
+5. Application creates a `DataSource` or updates the pool.
+6. Application does not write the secret to logs or telemetry.
+7. When the secret nears expiration/rotation, the workload retrieves the new version and shifts connections.
+8. Old secret is revoked after overlap completes.
 
-### Direct retrieval và agent
+### Direct retrieval vs. agents
 
-- **Direct SDK:** ứng dụng gọi secret provider trực tiếp; dễ tích hợp nhưng app chịu trách nhiệm cache, retry và rotation.
-- **Sidecar/agent:** agent lấy và làm mới secret rồi cung cấp qua file/socket; cần bảo vệ local channel và quyền file.
-- **CSI/secret volume:** nền tảng mount secret; cần kiểm tra file refresh có được ứng dụng nạp lại không.
-- **Environment injection:** đơn giản nhưng thường chỉ cập nhật khi restart pod/process.
+- **Direct SDK:** application calls the secret provider directly; easy to integrate, though the app handles caching, retries, and rotation.
+- **Sidecar/agent:** agent fetches and refreshes secrets, delivering them via file/socket; requires securing local channels and file permissions.
+- **CSI/secret volume:** platform mounts secrets; verify whether the app reloads refreshed file contents.
+- **Environment injection:** simple, but usually requires restarting pods/processes on updates.
 
-Chọn một mô hình mà runtime có thể thực sự reload hoặc restart an toàn khi credential đổi.
+Select a model where the runtime can genuinely reload or restart safely when credentials change.
 
-## 8. Least privilege trong database
+## 8. Least privilege inside the database
 
-Secret được bảo vệ tốt nhưng gắn với role quyền quá rộng vẫn tạo rủi ro lớn. Role runtime chỉ nên có quyền cần cho hoạt động bình thường.
+Well-protected secrets paired with overly permissive roles still pose major risks. Runtime roles should hold only privileges needed for normal operations.
 
-### Ví dụ phân tách quyền
+### Privilege separation example
 
 ~~~sql
 CREATE ROLE learning_api_runtime LOGIN;
@@ -264,87 +264,87 @@ GRANT USAGE ON SCHEMA reporting TO learning_reporting;
 GRANT SELECT ON ALL TABLES IN SCHEMA reporting TO learning_reporting;
 ~~~
 
-Ví dụ mang tính minh họa cho PostgreSQL; cú pháp, quyền sequence, default privileges và schema thực tế cần được điều chỉnh. Không cấp quyền CREATE DATABASE, SUPERUSER hoặc ownership cho application runtime nếu không có yêu cầu được phê duyệt.
+This PostgreSQL example is illustrative; syntax, sequence grants, default privileges, and actual schemas must be adapted. Never grant `CREATE DATABASE`, `SUPERUSER`, or object ownership to application runtimes without explicit approved justification.
 
-### Phân quyền cần xem xét
+### Privileges to scope
 
-- CONNECT vào đúng database.
-- USAGE trên schema cần thiết.
-- SELECT/INSERT/UPDATE/DELETE theo bảng.
-- EXECUTE trên stored procedure cụ thể.
-- Sequence usage nếu insert cần sequence.
-- Quyền view/materialized view.
-- Quyền tạm thời cho migration.
-- Quyền quản trị tách biệt và có kiểm soát.
+- `CONNECT` to the exact database.
+- `USAGE` on necessary schemas.
+- `SELECT`/`INSERT`/`UPDATE`/`DELETE` per table.
+- `EXECUTE` on specific stored procedures.
+- Sequence usage where inserts require sequences.
+- View/materialized view privileges.
+- Temporary privileges for migrations.
+- Separate, controlled administrative privileges.
 
-### Không dùng quyền để thay thế authorization nghiệp vụ
+### Do not substitute DB privileges for business authorization
 
-Database role có thể cho phép SELECT trên bảng enrollments, nhưng ứng dụng vẫn cần lọc theo tenant và subject. Có thể bổ sung row-level security (RLS) nếu DBMS hỗ trợ và kiến trúc phù hợp; cần bảo đảm session context dùng cho RLS không thể bị caller giả mạo.
+A database role may permit `SELECT` on `enrollments`, yet the application must still filter by tenant and subject. Row-level security (RLS) can complement this if supported by the DBMS and architecture; ensure session contexts used by RLS cannot be spoofed by callers.
 
-## 9. Tách runtime, migration và DBA
+## 9. Separating runtime, migration, and DBA
 
-Một anti-pattern phổ biến là ứng dụng chạy bằng database owner để có thể tự tạo bảng khi khởi động. Điều này làm tăng quyền của mọi request chạy trong process.
+A common anti-pattern is running applications as database owners so they can auto-create tables at startup. This elevates privileges for every request executed inside the process.
 
 ### Runtime principal
 
-- Không có DDL nếu không cần.
-- Không có quyền tạo role hoặc user.
-- Không có quyền đọc secret của service khác.
-- Chỉ truy cập schema và thao tác nghiệp vụ cần thiết.
-- Quyền được kiểm tra định kỳ.
+- No DDL unless strictly required.
+- No permission to create roles or users.
+- No permission to read secrets of other services.
+- Access only to necessary schemas and business operations.
+- Regular privilege reviews.
 
 ### Migration principal
 
-- Chỉ dùng trong deployment job hoặc migration window.
-- Có quyền DDL cần cho thay đổi schema.
-- Không được đưa credential vào runtime application.
-- Có approval, audit và rollback plan.
-- Sau migration, credential có thể bị revoke hoặc lease kết thúc.
+- Used exclusively inside deployment jobs or migration windows.
+- Holds DDL privileges required for schema changes.
+- Credentials never supplied to runtime applications.
+- Backed by approvals, audits, and rollback plans.
+- After migration, credentials can be revoked or leases expired.
 
 ### DBA/operator
 
-- Tài khoản cá nhân, không chia sẻ.
-- Privileged access management, MFA và just-in-time elevation khi có.
-- Không dùng account DBA trong application configuration.
-- Ghi audit thao tác quản trị.
-- Break-glass account được kiểm soát, giám sát và rà soát sau sử dụng.
+- Individual named accounts, never shared.
+- Privileged access management, MFA, and just-in-time elevation where available.
+- Never embed DBA accounts in application configurations.
+- Audit all administrative operations.
+- Break-glass accounts controlled, monitored, and reviewed after use.
 
-### Ví dụ
+### Example
 
-Learning API runtime chỉ có SELECT/INSERT/UPDATE trên schema app. Release pipeline lấy migration credential trong thời gian ngắn để chạy DDL. DBA sử dụng tài khoản cá nhân qua privileged access workflow. Ba principal không dùng chung password và không được lưu trong cùng một file cấu hình.
+Learning API runtime has only `SELECT`/`INSERT`/`UPDATE` on schema `app`. The release pipeline obtains short-lived migration credentials to execute DDL. DBAs use personal accounts through a privileged access workflow. These three principals never share passwords and are never stored in the same configuration file.
 
-## 10. Bảo vệ kết nối bằng TLS
+## 10. Securing connections with TLS
 
-TLS bảo vệ dữ liệu trên đường truyền và giúp client xác minh database server. Nếu không xác minh server certificate, client có thể mã hóa kết nối tới nhầm endpoint hoặc attacker đứng giữa.
+TLS protects data in transit and lets clients authenticate the database server. Without server certificate validation, a client may encrypt traffic to a rogue endpoint or an active man-in-the-middle attacker.
 
-### Các yêu cầu
+### Requirements
 
-- Bắt buộc TLS theo policy.
-- Xác minh chain tới CA tin cậy.
-- Xác minh hostname/SAN của DB endpoint.
-- Không dùng trust-all certificate manager.
-- Không tắt hostname verification để chữa lỗi cấu hình.
-- Dùng protocol/cipher phù hợp với policy hiện hành.
-- Cập nhật trust bundle trước khi CA cũ hết hạn.
-- Cân nhắc client certificate authentication nếu DBMS hỗ trợ và có PKI lifecycle.
+- Enforce TLS per policy.
+- Verify the certificate chain against a trusted CA.
+- Verify the DB endpoint hostname/SAN.
+- Never use trust-all certificate managers.
+- Never disable hostname verification to work around configuration errors.
+- Use protocol versions and cipher suites matching current policy.
+- Update trust bundles before old CAs expire.
+- Consider client certificate authentication if supported by the DBMS and PKI lifecycle.
 
-### PostgreSQL JDBC minh họa
+### PostgreSQL JDBC example
 
 ~~~text
 jdbc:postgresql://db.internal.example:5432/learning?sslmode=verify-full
 ~~~
 
-Tên host phải khớp certificate; CA certificate phải được cấu hình trong trust material phù hợp với driver/runtime. Không dùng chế độ chỉ mã hóa nhưng bỏ qua xác minh server khi production policy yêu cầu xác thực endpoint.
+The hostname must match the certificate; CA certificates must be configured in trust material appropriate for the driver/runtime. Never use encryption-only modes that skip server verification when production policy mandates endpoint authentication.
 
-### TLS không đồng nghĩa mTLS
+### TLS is not synonymous with mTLS
 
-TLS server authentication xác minh database server với client. Nếu DBMS được cấu hình yêu cầu client certificate và xác minh nó, kết nối có thể dùng mutual TLS/client certificate authentication. Tuy nhiên, TLS có client certificate chưa chắc tự tạo DB role hoặc quyền; DBMS cần mapping certificate identity sang principal và authorization policy.
+TLS server authentication proves the database server's identity to the client. If the DBMS is configured to require and verify client certificates, connections can use mutual TLS/client certificate authentication. However, client-certificate TLS does not automatically provision DB roles or grants; the DBMS must map the certificate identity to a principal and authorization policy.
 
-## 11. JDBC và Java: không hardcode credential
+## 11. JDBC and Java: never hardcode credentials
 
-Ứng dụng Java thường tạo DataSource hoặc connection pool để quản lý kết nối. Credential phải đến từ runtime secret provider hoặc workload identity, không nằm trong source.
+Java applications typically create a `DataSource` or connection pool to manage connections. Credentials must come from a runtime secret provider or workload identity, never source code.
 
-### Ví dụ với secret provider
+### Example with a secret provider
 
 ~~~java
 import javax.sql.DataSource;
@@ -375,15 +375,15 @@ public final class DatabaseDataSourceFactory {
 }
 ~~~
 
-Các interface SecretProvider và DataSourceBuilder trong ví dụ là abstraction minh họa, không phải class có sẵn trong JDK. Nhiều JDBC driver và pool cần password dạng String hoặc giữ bản sao nội bộ; xóa mảng char không bảo đảm mọi bản sao đã biến mất. Ưu tiên credential ngắn hạn, giảm thời gian sống trong memory, hạn chế heap dump và bảo vệ process.
+`SecretProvider` and `DataSourceBuilder` in this example are illustrative abstractions, not built-in JDK classes. Many JDBC drivers and pools require passwords as `String` or retain internal copies; zeroing the `char` array does not guarantee all copies vanish. Prefer short-lived credentials, minimize memory lifetimes, restrict heap dumps, and protect the process.
 
-### Không log DataSource properties
+### Never log DataSource properties
 
-Không in toàn bộ DataSource configuration, JDBC URL có query chứa secret hoặc exception object có thể chứa credential. Log nên ghi DB host/service alias, principal identifier không nhạy cảm, connection result và correlation ID; không ghi password/token.
+Never print full `DataSource` configurations, JDBC URLs containing secret query parameters, or exception objects carrying credentials. Logs should record DB host/service alias, non-sensitive principal identifiers, connection outcome, and correlation ID—never passwords/tokens.
 
 ### Spring Boot
 
-Cấu hình Spring có thể lấy giá trị từ environment hoặc secret provider integration. Các tên như DB_USERNAME và DB_PASSWORD chỉ là nguồn cấu hình; hệ thống deploy phải inject chúng từ secret manager hoặc workload identity flow, không lưu giá trị thực trong YAML commit.
+Spring configurations can pull values from the environment or secret provider integrations. Placeholders like `DB_USERNAME` and `DB_PASSWORD` are merely configuration references; the deployment system must inject them from a secret manager or workload identity flow, never committing real values into YAML.
 
 ~~~yaml
 spring:
@@ -397,50 +397,50 @@ spring:
       max-lifetime: 1500000
 ~~~
 
-Đây là cấu hình minh họa cho cách tổ chức tham số. Trong triển khai thực tế, phải cấu hình property source/secret integration để username/password được resolve từ secret provider; không để chuỗi tên biến trở thành credential literal. Điều chỉnh pool size, timeout và lifetime theo DB capacity, latency và rotation policy.
+This configuration illustrates parameter structure. In real deployments, configure property sources/secret integrations so username/password resolve from the secret provider rather than becoming literal placeholder strings. Tune pool size, timeouts, and lifetimes to match DB capacity, latency, and rotation policies.
 
-## 12. Connection pool và vòng đời credential
+## 12. Connection pools and credential lifecycles
 
-Connection pool giữ sẵn các kết nối đã xác thực để giảm chi phí mở kết nối. Điều này tạo một điểm quan trọng: thay DB password không tự động thay credential của những connection đã mở.
+Connection pools maintain pre-authenticated connections to avoid handshake overhead. This creates a crucial nuance: changing a DB password does not automatically update credentials on already-open connections.
 
-### Hệ quả
+### Implications
 
-- Kết nối cũ có thể tiếp tục hoạt động dù password cũ đã bị disable, tùy DBMS.
-- Connection mới có thể thất bại nếu pool vẫn giữ credential cũ.
-- Secret manager đã cập nhật nhưng application không reload DataSource.
-- Connection pool có thể giữ session/transaction context cũ.
-- Rotation thiếu overlap có thể làm gián đoạn request.
+- Old connections may keep working even after the old password is disabled, depending on the DBMS.
+- New connections may fail if the pool still holds old credentials.
+- The secret manager is updated, but the application fails to reload its `DataSource`.
+- Connection pools may retain stale session/transaction contexts.
+- Rotation without overlap can drop requests.
 
-### Rotation an toàn
+### Safe rotation
 
-1. Cấp credential hoặc role mới.
-2. Cho phép credential mới hoạt động trong thời gian overlap.
-3. Cập nhật secret provider/runtime.
-4. Tạo pool hoặc connection mới dùng credential mới.
-5. Health check xác minh kết nối và quyền.
-6. Drain pool cũ, đóng connection cũ và session liên quan theo policy.
-7. Revoke credential cũ.
-8. Theo dõi lỗi authentication và connection churn.
+1. Provision a new credential or role.
+2. Allow the new credential to work during an overlap window.
+3. Update the secret provider/runtime.
+4. Create new pools or connections using the new credential.
+5. Run health checks verifying connectivity and permissions.
+6. Drain the old pool, closing old connections and associated sessions per policy.
+7. Revoke the old credential.
+8. Monitor authentication errors and connection churn.
 
-Nếu DBMS chỉ cho một password active trên mỗi role, có thể cần hai role thay phiên hoặc cơ chế managed auth/token thay vì đổi password tại chỗ rồi hy vọng mọi instance reload cùng lúc.
+If a DBMS allows only one active password per role, consider alternating between two roles or using managed auth/token mechanisms instead of rotating in place and hoping every instance reloads simultaneously.
 
-### HikariCP và lifetime
+### HikariCP and lifetimes
 
-Pool lifetime phải tương thích với credential TTL và DB/network timeout. Với IAM token ngắn hạn, driver/credential provider cần hỗ trợ lấy token khi tạo connection mới; token hết hạn không nhất thiết làm connection đã xác thực mất hiệu lực ngay. Kiểm tra behavior của DBMS và driver, không giả định token có thể refresh trên connection đang mở.
+Pool `max-lifetime` must align with credential TTLs and DB/network timeouts. With short-lived IAM tokens, drivers/credential providers must support fetching fresh tokens when opening new connections; token expiration does not necessarily invalidate already-authenticated connections immediately. Verify exact DBMS and driver behavior instead of assuming tokens refresh on open connections.
 
-## 13. Dynamic database credentials và lease
+## 13. Dynamic database credentials and leases
 
-Dynamic credential là credential được cấp riêng theo yêu cầu, thường gắn với lease hoặc TTL. Secret broker có thể tạo database role/password, trả cho workload và thu hồi khi lease hết hạn.
+Dynamic credentials are provisioned per request, typically tied to a lease or TTL. A secret broker can create a database role/password, return it to the workload, and revoke it when the lease expires.
 
-### Lợi ích
+### Benefits
 
-- Giảm credential dùng chung giữa nhiều workload.
-- Mỗi lease có thể truy vết và revoke riêng.
-- Credential có thời hạn, giảm thời gian tồn tại sau khi bị lộ.
-- Có thể gắn role template với service identity.
-- Hỗ trợ audit ai đã yêu cầu credential.
+- Reduces credential sharing across workloads.
+- Each lease can be traced and revoked individually.
+- Time-bounded credentials limit exposure windows after leaks.
+- Role templates can bind directly to service identities.
+- Audits track exactly who requested credentials.
 
-### Luồng tham khảo
+### Reference flow
 
 ~~~mermaid
 sequenceDiagram
@@ -458,331 +458,331 @@ sequenceDiagram
     SM->>DB: Revoke principal when lease ends
 ~~~
 
-### Điều cần quản lý
+### Operational considerations
 
-- Role template chỉ cấp quyền cần thiết.
-- Lease TTL đủ cho công việc nhưng không quá dài.
-- Renewal và expiry được xử lý trước khi connection mới cần tạo.
-- Revoke role phải xử lý session đang mở theo policy.
-- Cleanup thất bại phải có retry và reconciliation.
-- Không tạo vô hạn role nếu secret broker lỗi.
-- Giới hạn số lease đồng thời và audit issuance.
+- Role templates must grant only necessary privileges.
+- Lease TTLs should suffice for the task without being excessive.
+- Renewals and expirations must be handled before new connections are needed.
+- Role revocation must handle active open sessions per policy.
+- Failed cleanups require retries and reconciliation.
+- Avoid creating unbounded roles if the secret broker malfunctions.
+- Cap concurrent leases and audit issuance.
 
-Dynamic credential không thay thế authorization. Nếu role template quá rộng, credential ngắn hạn vẫn có thể gây thiệt hại lớn trong thời gian hiệu lực.
+Dynamic credentials do not replace authorization. If a role template is overly broad, short-lived credentials can still inflict major damage while their lease is active.
 
-## 14. Rotation và revocation khi dùng password tĩnh
+## 14. Rotation and revocation with static passwords
 
-Nếu phải dùng username/password lâu dài, cần quy trình quản lý chặt.
+If long-lived usernames/passwords are unavoidable, enforce strict lifecycle processes.
 
 ### Rotation
 
-- Có owner cho từng secret.
-- Đặt expiry/rotation interval theo risk và khả năng vận hành.
-- Hỗ trợ overlap khi có thể.
-- Cập nhật secret manager trước hoặc đồng bộ với rollout.
-- Xác minh mọi replica đã nạp credential mới.
-- Đóng connection cũ nếu cần.
-- Thu hồi password cũ sau khi chuyển đổi.
-- Theo dõi authentication failure sau rotation.
+- Assign an owner to every secret.
+- Set expiry/rotation intervals aligned with risk and operational maturity.
+- Support overlap windows wherever possible.
+- Update the secret manager ahead of or synchronized with rollout.
+- Verify all replicas have loaded the new credential.
+- Close old connections when necessary.
+- Revoke the old password after transition completes.
+- Monitor authentication failures post-rotation.
 
-Không xoay password định kỳ một cách máy móc nếu quy trình tạo downtime hoặc khiến team lưu password trong tài liệu tạm. Ưu tiên credential ngắn hạn và automation có thể kiểm chứng.
+Do not rotate passwords mechanically on a rigid schedule if the process causes outages or pushes teams to store passwords in temporary documents. Prefer short-lived credentials and verifiable automation.
 
 ### Revocation
 
-Khi secret bị lộ:
+When a secret is compromised:
 
-- Disable role hoặc rotate password.
-- Revoke sessions/connections nếu DBMS hỗ trợ.
-- Kiểm tra active connection và transaction.
-- Tìm workload/host đã dùng credential.
-- Kiểm tra query/audit log trong khoảng thời gian ảnh hưởng.
-- Cập nhật secret provider và cache.
-- Xác minh credential cũ không thể mở connection mới.
-- Kiểm tra backup, image và repository có bản sao secret không.
+- Disable the role or rotate the password.
+- Revoke active sessions/connections if supported by the DBMS.
+- Inspect active connections and running transactions.
+- Identify workloads/hosts that used the credential.
+- Review query/audit logs across the exposure window.
+- Update secret providers and caches.
+- Verify the old credential can no longer open new connections.
+- Check backups, images, and repositories for lingering secret copies.
 
-Xóa secret khỏi một nơi không thu hồi được credential đã bị sao chép.
+Deleting a secret from one location does not revoke copies already duplicated elsewhere.
 
-## 15. Migration, CI/CD và môi trường build
+## 15. Migrations, CI/CD, and build environments
 
-Pipeline triển khai thường cần truy cập database để migration. Đây là ranh giới đặc biệt vì CI runner có thể có quyền rộng và tồn tại ngoài production runtime.
+Deployment pipelines often need database access to run migrations. This is a special trust boundary because CI runners may hold broad privileges and operate outside production runtimes.
 
-### Kiểm soát
+### Controls
 
-- CI/CD dùng workload identity hoặc short-lived deployment credential.
-- Secret chỉ được cấp cho job và environment cụ thể.
-- Không đưa production DB password vào build step không cần DB.
-- Tách build artifact khỏi deploy/migration credential.
-- Approval cho migration có destructive change.
-- Migration account riêng với runtime account.
-- Không lưu secret trong artifact, test report hoặc pipeline log.
-- Hạn chế runner network access tới production DB.
-- Thu hồi credential khi job hoàn tất nếu dùng dynamic lease.
+- CI/CD uses workload identity or short-lived deployment credentials.
+- Secrets are scoped strictly to specific jobs and environments.
+- Never supply production DB passwords to build steps that do not need DB access.
+- Separate build artifacts from deploy/migration credentials.
+- Require approvals for destructive schema migrations.
+- Keep migration accounts separate from runtime accounts.
+- Never store secrets in artifacts, test reports, or pipeline logs.
+- Restrict runner network access to production DBs.
+- Revoke credentials upon job completion when using dynamic leases.
 
-### Migration test
+### Migration testing
 
-Kiểm tra pipeline fail trước khi lấy secret, fail sau khi credential được cấp, timeout khi migration đang chạy và cleanup lease. Có thể cần lock migration để hai deployment không chạy DDL đồng thời.
+Test pipeline failures before fetching secrets, failures after credential issuance, mid-migration timeouts, and lease cleanup. Migration locks may be needed so two deployments do not execute concurrent DDL.
 
-## 16. Backup, restore và replication
+## 16. Backups, restores, and replication
 
-Backup có thể chứa toàn bộ dữ liệu và một số metadata nhạy cảm. Credential dùng cho backup cần được tách khỏi runtime application.
+Backups can contain all data and sensitive metadata. Credentials used for backups must be separated from runtime applications.
 
 ### Backup identity
 
-- Role chuyên dụng chỉ có quyền cần cho backup.
-- Credential ngắn hạn hoặc managed identity nếu có.
-- Không dùng DBA superuser trừ khi DBMS bắt buộc và đã có kiểm soát.
-- Backup encryption key quản lý riêng với DB login credential.
-- Destination storage có access policy riêng.
-- Audit backup creation, export, restore và download.
+- Dedicated role holding only backup-required privileges.
+- Short-lived credentials or managed identities where available.
+- Never use DBA superusers unless strictly required by the DBMS and tightly controlled.
+- Backup encryption keys managed separately from DB login credentials.
+- Destination storage governed by separate access policies.
+- Audit backup creation, exports, restores, and downloads.
 
-### Restore
+### Restores
 
-Restore thường cần quyền cao hơn backup. Hãy dùng job identity riêng, approval và môi trường cô lập. Không cấp credential restore thường trực cho mọi application.
+Restores typically demand higher privileges than backups. Use dedicated job identities, approvals, and isolated environments. Never grant permanent restore credentials to regular applications.
 
 ### Replication
 
-Replication account chỉ được phép thực hiện protocol/operation cần thiết. Giới hạn network source, TLS, slot/replication role và monitoring. Nếu credential replication bị lộ, attacker có thể đọc stream dữ liệu rộng hơn một ứng dụng thông thường.
+Replication accounts should be permitted only necessary protocols/operations. Restrict network sources, enforce TLS, scope replication slots/roles, and monitor activity. If a replication credential leaks, attackers can stream far more data than a single app typically accesses.
 
-## 17. Network, TLS và database endpoint
+## 17. Network, TLS, and database endpoints
 
-DB credential tốt vẫn có thể bị lạm dụng nếu DB endpoint mở rộng hoặc kết nối không được bảo vệ.
+Strong DB credentials can still be abused if the DB endpoint is broadly exposed or connections lack protection.
 
 ### Network controls
 
-- Chỉ mở DB port cho workload/segment cần thiết.
-- Private endpoint/VPC/private network nếu phù hợp.
-- Security group/network policy theo service identity hoặc subnet quản lý.
-- Không expose database trực tiếp ra Internet nếu không có yêu cầu và bảo vệ được phê duyệt.
-- Quản lý DNS và endpoint để client xác minh đúng server.
-- Hạn chế port-forward/tunnel và ghi audit cho truy cập đặc quyền.
+- Expose DB ports only to required workloads/segments.
+- Use private endpoints/VPCs/private networks where applicable.
+- Enforce security groups/network policies by service identity or managed subnet.
+- Never expose databases directly to the Internet without approved justification and safeguards.
+- Manage DNS and endpoints so clients authenticate the intended server.
+- Restrict port-forwarding/tunnels and audit privileged access.
 
-### Network không thay thế authentication
+### Networking does not replace authentication
 
-IP allowlist giúp giảm bề mặt kết nối nhưng không chứng minh process nào đang gọi. Workload bị compromise bên trong subnet vẫn có thể tiếp cận DB. Cần kết hợp network segmentation, DB authentication, least privilege và monitoring.
+IP allowlists narrow the connection surface, but do not prove which process is calling. A compromised workload inside an allowed subnet can still reach the DB. Combine network segmentation, DB authentication, least privilege, and monitoring.
 
-## 18. Monitoring, audit và phát hiện lạm dụng
+## 18. Monitoring, auditing, and abuse detection
 
-Database audit cần đủ thông tin để xác định principal và hành động nhưng không làm lộ secret.
+Database auditing must capture enough context to identify principals and actions without exposing secrets.
 
-### Event hữu ích
+### Useful events
 
-- Authentication success/failure.
-- Principal, database, source host/address và application name.
-- Privilege/role/ownership change.
-- DDL và thao tác nhạy cảm.
-- Query anomaly, export lớn hoặc access ngoài baseline.
-- Connection count và session lifetime.
-- Secret retrieval, lease issue/renew/revoke.
-- Rotation và deprovision event.
-- Backup/restore và replication activity.
+- Authentication successes/failures.
+- Principal, database, source host/address, and application name.
+- Privilege/role/ownership changes.
+- DDL and sensitive operations.
+- Query anomalies, large exports, or off-baseline access.
+- Connection counts and session lifetimes.
+- Secret retrievals and lease issues/renewals/revocations.
+- Rotation and deprovisioning events.
+- Backup/restore and replication activity.
 
-### Không ghi
+### Never record
 
-- DB password hoặc IAM token.
-- JDBC URL có credential.
+- DB passwords or IAM tokens.
+- JDBC URLs containing credentials.
 - Private key/certificate key material.
-- Full connection string nếu chứa secret.
-- Sensitive parameter values không cần thiết.
-- Heap dump hoặc environment dump không được bảo vệ.
+- Full connection strings if they contain secrets.
+- Unnecessary sensitive parameter values.
+- Unprotected heap dumps or environment dumps.
 
-### Alert gợi ý
+### Recommended alerts
 
-- Runtime principal thực hiện DDL ngoài lịch.
-- Reporting account ghi dữ liệu.
-- Một service truy cập schema ngoài allowlist.
-- Authentication failure tăng đột biến.
-- Một credential được dùng từ workload/host mới.
-- Connection count vượt baseline.
-- Credential cũ vẫn được dùng sau rotation.
-- DBA account đăng nhập ngoài privileged access workflow.
-- Secret manager read event bất thường.
-- Backup/export lớn ngoài lịch.
+- Runtime principals executing unscheduled DDL.
+- Reporting accounts writing data.
+- Services querying schemas outside their allowlist.
+- Spikes in authentication failures.
+- Credentials used from new workloads/hosts.
+- Connection counts exceeding baseline.
+- Old credentials still in use after rotation.
+- DBA accounts logging in outside privileged access workflows.
+- Anomalous secret manager read events.
+- Large unscheduled backups/exports.
 
-## 19. Incident response khi DB credential bị lộ
+## 19. Incident response when DB credentials are exposed
 
-Phải xử lý cả secret, session đang mở, dữ liệu bị truy cập và các bản sao credential.
+Address the secret, open sessions, accessed data, and any duplicated credential copies.
 
-### Quy trình
+### Procedure
 
-1. **Triage:** xác định DB principal, credential version, secret path, workload, environment và thời gian nghi lộ.
-2. **Contain:** disable/revoke credential hoặc role theo mức độ; giới hạn network source nếu cần.
-3. **Session control:** tìm connection đang mở và terminate theo policy; xem xét transaction đang chạy.
-4. **Rotate:** cấp credential mới qua nguồn provisioning tin cậy.
-5. **Deploy:** cập nhật workload, pool và secret cache; xác minh mọi replica đã chuyển.
-6. **Audit:** rà soát query, DDL, export, role changes và access theo tenant.
-7. **Scope:** kiểm tra secret có nằm trong Git, image, CI log, dump, backup hoặc ticket không.
-8. **Recover:** khôi phục dữ liệu/permission nếu bị thay đổi; kiểm tra integrity.
-9. **Prevent:** thu hẹp role, sửa secret policy và bổ sung alert/test.
-10. **Close:** lưu incident record và xác minh credential cũ không còn được chấp nhận.
+1. **Triage:** identify the DB principal, credential version, secret path, workload, environment, and suspected exposure window.
+2. **Contain:** disable/revoke the credential or role per severity; restrict network sources if needed.
+3. **Session control:** identify open connections and terminate per policy; inspect running transactions.
+4. **Rotate:** issue new credentials via trusted provisioning sources.
+5. **Deploy:** update workloads, pools, and secret caches; confirm all replicas switched.
+6. **Audit:** review queries, DDL, exports, role changes, and cross-tenant access.
+7. **Scope:** check whether the secret appears in Git, images, CI logs, dumps, backups, or tickets.
+8. **Recover:** restore data/permissions if modified; verify integrity.
+9. **Prevent:** tighten roles, fix secret policies, and add alerts/tests.
+10. **Close:** document the incident record and verify the old credential is no longer accepted.
 
-Không chỉ đổi password rồi đóng incident. Credential có thể đã được dùng để tạo user khác, grant quyền hoặc exfiltrate dữ liệu.
+Never simply rotate a password and close an incident. The credential may already have been used to create backdoor users, grant privileges, or exfiltrate data.
 
-## 20. Những lỗi triển khai thường gặp
+## 20. Common implementation mistakes
 
-| Lỗi | Vì sao nguy hiểm | Cách khắc phục |
+| Mistake | Why it is dangerous | Remediation |
 | --- | --- | --- |
-| DB password trong Git | Lịch sử commit và fork có thể giữ secret. | Revoke/rotate, scan history và dùng secret manager. |
-| Một account cho mọi service | Mất attribution, blast radius lớn. | Principal riêng theo workload và môi trường. |
-| Runtime là DB owner | SQL injection hoặc lỗi app có quyền DDL/admin. | Runtime role tối thiểu; migration principal riêng. |
-| Secret trong JDBC URL | Dễ lộ qua log, process list hoặc exception. | Tách credential khỏi URL và redact cấu hình. |
-| Trust-all TLS | Client có thể kết nối nhầm/attacker endpoint. | Verify chain và hostname. |
-| Chỉ dùng IP allowlist | Workload nội bộ bị compromise vẫn dùng được DB. | DB authentication và authorization độc lập. |
-| Env dump trong log | Secret injection bị lộ. | Redact và hạn chế diagnostics. |
-| Rotation không drain pool | Connection cũ tiếp tục hoạt động hoặc pool lỗi. | Reload DataSource, drain và verify. |
-| Dynamic secret role không cleanup | Principal mồ côi tích tụ. | Lease, revoke retry và reconciliation. |
-| Migration dùng runtime role | Runtime phải giữ quyền DDL. | Migration identity riêng và ngắn hạn. |
-| Backup dùng DBA account | Credential backup có quyền quá rộng. | Backup role chuyên dụng. |
-| Shared admin password | Không quy trách nhiệm được. | Named accounts và privileged access management. |
-| Log query chứa secret | Secret trong SQL literal hoặc connection data bị ghi. | Parameterization, redaction và audit policy. |
-| Fail-open khi secret manager lỗi | App có thể dùng credential cũ hoặc bỏ qua kiểm soát. | Define availability policy, TTL và safe startup behavior. |
+| DB passwords in Git | Commit history and forks retain secrets. | Revoke/rotate, scan history, and use a secret manager. |
+| One account for all services | Loses attribution, widens blast radius. | Dedicated principals per workload and environment. |
+| Runtime is DB owner | SQL injection or app bugs inherit DDL/admin power. | Minimal runtime role; separate migration principal. |
+| Secrets in JDBC URLs | Easily leaks in logs, process lists, or exceptions. | Separate credentials from URLs and redact configs. |
+| Trust-all TLS | Clients may connect to wrong/attacker endpoints. | Verify chains and hostnames. |
+| Relying solely on IP allowlists | Compromised internal workloads can still access DB. | Independent DB authentication and authorization. |
+| Environment dumps in logs | Injected secrets exposed. | Redact and restrict diagnostics. |
+| Rotation without draining pools | Old connections keep working or pools break. | Reload DataSource, drain, and verify. |
+| Uncleaned dynamic secret roles | Orphaned principals accumulate. | Leases, revoke retries, and reconciliation. |
+| Migrations using runtime role | Runtime must keep permanent DDL rights. | Dedicated, short-lived migration identity. |
+| Backups using DBA account | Backup credentials hold excessive privilege. | Dedicated backup role. |
+| Shared admin passwords | Cannot establish individual accountability. | Named accounts and privileged access management. |
+| Query logs containing secrets | Secrets in SQL literals or connection data recorded. | Parameterization, redaction, and audit policies. |
+| Failing open on secret manager errors | App uses stale credentials or bypasses checks. | Define availability policies, TTLs, and safe startup behavior. |
 
-## 21. Ví dụ thực tế: Learning Platform
+## 21. Real-world example: Learning Platform
 
-Learning Platform có PostgreSQL phục vụ Learning API, Enrollment Service, Reporting Worker và migration pipeline.
+The Learning Platform runs PostgreSQL serving the Learning API, Enrollment Service, Reporting Worker, and migration pipeline.
 
-### Thiết kế principal
+### Principal design
 
-- **learning_api_runtime:** đọc/ghi dữ liệu hồ sơ và enrollment theo schema app.
-- **enrollment_runtime:** chỉ có quyền cập nhật enrollment và đọc catalog cần thiết.
-- **reporting_readonly:** chỉ đọc reporting views.
-- **schema_migrator:** quyền DDL trong deployment job.
-- **backup_agent:** quyền backup chuyên dụng.
-- **dba_personal:** tài khoản cá nhân qua privileged access workflow.
+- **learning_api_runtime:** reads/writes profile and enrollment data in schema `app`.
+- **enrollment_runtime:** updates enrollments and reads required catalogs only.
+- **reporting_readonly:** read-only access to reporting views.
+- **schema_migrator:** DDL privileges within deployment jobs.
+- **backup_agent:** dedicated backup privileges.
+- **dba_personal:** individual accounts accessed via privileged access workflows.
 
-Mỗi principal có secret/identity riêng và được cấp theo environment. Không có password production chung cho tất cả service.
+Each principal has its own secret/identity scoped per environment. No production password is shared across services.
 
 ### Runtime flow
 
-1. Learning API nhận workload identity từ platform.
-2. Workload xác thực với secret manager hoặc database IAM provider.
-3. Provider cấp credential ngắn hạn hoặc trả secret đúng path.
-4. Application tạo DataSource với TLS server verification.
-5. PostgreSQL xác thực principal và role.
-6. Application kiểm tra subject/tenant rồi thực hiện query parameterized.
-7. Connection pool tái sử dụng kết nối trong giới hạn lifetime.
-8. Audit ghi principal, database, application name và action cần theo dõi.
+1. Learning API obtains a workload identity from the platform.
+2. Workload authenticates with the secret manager or database IAM provider.
+3. Provider issues short-lived credentials or returns the path-scoped secret.
+4. Application creates a `DataSource` with TLS server verification.
+5. PostgreSQL authenticates the principal and role.
+6. Application validates subject/tenant and executes parameterized queries.
+7. Connection pool reuses connections within configured lifetime bounds.
+8. Audits record principal, database, application name, and monitored actions.
 
 ### Rotation
 
-Khi credential của Learning API sắp hết hạn:
+When the Learning API's credential approaches expiration:
 
-1. Secret manager cấp version mới.
-2. Workload nạp credential và tạo connection mới.
-3. Health check xác minh query read-only và quyền cập nhật cần thiết.
-4. Pool cũ được drain.
-5. Credential cũ bị revoke.
-6. Monitoring xác nhận không còn connection mới dùng principal/version cũ.
+1. Secret manager issues a new version.
+2. Workload fetches the credential and opens new connections.
+3. Health checks confirm read-only queries and required update permissions work.
+4. Old pool drains.
+5. Old credential is revoked.
+6. Monitoring confirms no new connections use the old principal/version.
 
-### Sự cố
+### Incident
 
-Nếu secret của Reporting Worker xuất hiện trong CI log:
+If the Reporting Worker's secret appears in CI logs:
 
-- Revoke credential ngay theo incident policy.
-- Tạo credential mới với role read-only.
-- Kiểm tra CI log, artifact, build cache và access history.
-- Rà soát query/export trong thời gian bị ảnh hưởng.
-- Xác minh Reporting Worker không có quyền ghi hoặc đọc schema ngoài reporting.
-- Bổ sung secret masking và regression test pipeline.
+- Revoke the credential immediately per incident policy.
+- Issue a new read-only role credential.
+- Inspect CI logs, artifacts, build caches, and access history.
+- Audit queries/exports during the exposure window.
+- Confirm the Reporting Worker lacks write access or reads outside `reporting`.
+- Add secret masking and pipeline regression tests.
 
-## 22. Kiểm thử database credential lifecycle
+## 22. Testing database credential lifecycles
 
-| Kịch bản | Cách kiểm tra | Kết quả mong đợi |
+| Scenario | How to test | Expected outcome |
 | --- | --- | --- |
-| Credential hợp lệ | Kết nối bằng runtime principal đúng. | Kết nối thành công và role đúng. |
-| Password sai | Dùng password test không hợp lệ. | DB từ chối; không ghi secret vào log. |
-| Principal bị disable | Disable role rồi thử kết nối mới. | Kết nối mới bị từ chối. |
-| Secret manager access denied | Workload khác đọc secret của Learning API. | Provider từ chối. |
-| Secret manager outage | Ngắt provider trong staging. | Behavior startup/refresh theo policy; không bỏ qua xác thực. |
-| Hardcoded secret scan | Scan source, image metadata và config. | Không có production secret. |
-| TLS hostname mismatch | Dùng endpoint không khớp certificate. | Client từ chối handshake. |
-| CA không tin cậy | Dùng certificate từ CA ngoài trust bundle. | Client từ chối. |
-| Plaintext DB connection | Cố kết nối không TLS ở môi trường yêu cầu TLS. | DB/network policy từ chối. |
-| Least privilege | Runtime thử CREATE ROLE hoặc DROP TABLE ngoài quyền. | DB từ chối. |
-| Reporting read-only | Reporting principal thử INSERT/UPDATE. | DB từ chối. |
-| Migration separation | Runtime principal thử DDL. | DB từ chối; migration principal được phép trong job. |
-| Cross-schema access | Runtime đọc schema không được cấp. | DB từ chối. |
-| SQL injection impact | Dùng test fixture để xác minh quyền sau injection simulation. | Parameterization ngăn injection; DB role giới hạn blast radius. |
-| Credential rotation | Chuyển sang secret version mới. | Kết nối mới thành công; pool cũ drain. |
-| Old credential revoked | Thử mở connection mới bằng credential cũ. | DB từ chối. |
-| Existing session after revoke | Kiểm tra connection đang mở sau revoke. | Hành vi terminate/continue đúng policy đã định nghĩa. |
-| Dynamic lease expiry | Để lease hết hạn trong lab. | Credential mới bị từ chối; cleanup được thực hiện. |
-| Pool reload | Refresh secret khi ứng dụng đang chạy. | DataSource/pool chuyển đổi không dùng nhầm credential. |
-| Concurrent rotation | Nhiều instance cùng rotate. | Không có trạng thái split hoặc downtime ngoài SLA. |
-| Migration failure | Job fail giữa chừng. | Credential được cleanup/revoke; schema state được điều tra. |
-| Backup identity | Backup role thử query nghiệp vụ không cần thiết. | Quyền bị giới hạn; backup vẫn chạy. |
-| Restore identity | User runtime thử restore database. | DB từ chối. |
-| DBA audit | Operator dùng named account. | Audit xác định được cá nhân và phiên thao tác. |
-| Secret log review | Quét application, proxy, CI và DB logs. | Không có password/token/private key. |
-| Credential source attribution | Kết nối từ workload ngoài allowlist. | Network/IAM/DB policy từ chối hoặc cảnh báo. |
-| Decommission | Xóa workload và thu hồi principal. | Credential/role không còn dùng được. |
+| Valid credential | Connect with proper runtime principal. | Connection succeeds with expected role. |
+| Invalid password | Submit invalid test password. | DB rejects; no secret logged. |
+| Disabled principal | Disable role and attempt new connection. | New connection rejected. |
+| Secret manager access denied | Another workload reads Learning API's secret. | Provider denies access. |
+| Secret manager outage | Cut provider access in staging. | Startup/refresh obeys policy; auth never bypassed. |
+| Hardcoded secret scan | Scan source, image metadata, and configs. | Zero production secrets present. |
+| TLS hostname mismatch | Connect to endpoint mismatching certificate. | Client aborts handshake. |
+| Untrusted CA | Present certificate from CA outside trust bundle. | Client rejects connection. |
+| Plaintext DB connection | Attempt non-TLS connection where TLS is required. | DB/network policy rejects. |
+| Least privilege | Runtime attempts `CREATE ROLE` or `DROP TABLE` outside scope. | DB denies. |
+| Reporting read-only | Reporting principal attempts `INSERT`/`UPDATE`. | DB denies. |
+| Migration separation | Runtime principal attempts DDL. | DB denies; migration principal permitted in job. |
+| Cross-schema access | Runtime reads ungranted schema. | DB denies. |
+| SQL injection impact | Use test fixture simulating injection privilege scope. | Parameterization blocks injection; DB role limits blast radius. |
+| Credential rotation | Switch to new secret version. | New connections succeed; old pool drains. |
+| Old credential revoked | Open new connection with old credential. | DB rejects. |
+| Active session post-revoke | Inspect open connections after revocation. | Terminated/continued per defined policy. |
+| Dynamic lease expiry | Let lease expire in lab. | New credentials rejected; cleanup executed. |
+| Pool reload | Refresh secret on live application. | DataSource/pool switches cleanly without misusing credentials. |
+| Concurrent rotation | Multiple instances rotate simultaneously. | No split state or downtime beyond SLA. |
+| Migration failure | Fail job mid-run. | Credentials cleaned up/revoked; schema state investigated. |
+| Backup identity | Backup role attempts unnecessary business queries. | Privileges restricted; backups succeed. |
+| Restore identity | Runtime user attempts database restore. | DB denies. |
+| DBA auditing | Operator uses named account. | Audit identifies individual and session actions. |
+| Secret log review | Scan app, proxy, CI, and DB logs. | Zero passwords/tokens/private keys. |
+| Credential source attribution | Connect from non-allowlisted workload. | Network/IAM/DB policy blocks or alerts. |
+| Decommission | Delete workload and revoke principal. | Credential/role completely unusable. |
 
-## 23. Checklist triển khai
+## 23. Implementation checklist
 
-- [ ] Đã phân biệt DB access credential với end-user password và encryption key.
-- [ ] Có principal riêng cho runtime, worker, migration, reporting, backup và DBA.
-- [ ] Workload chỉ đọc secret cần thiết từ secret manager.
-- [ ] Ưu tiên managed identity hoặc dynamic/short-lived credential nếu hỗ trợ.
-- [ ] Không hardcode secret trong source, image, URL, CI artifact hoặc log.
-- [ ] Environment variable và secret file có access control, masking và lifecycle rõ.
-- [ ] Database role áp dụng least privilege theo schema/table/action.
-- [ ] Runtime không dùng DB owner/superuser hoặc migration credential.
-- [ ] TLS được bật và client xác minh CA chain cùng hostname.
-- [ ] Không có trust-all certificate manager hoặc plaintext fallback.
-- [ ] JDBC/DataSource không log password hoặc connection secret.
-- [ ] Connection pool có strategy cho credential expiry, reload, drain và rotation.
-- [ ] Dynamic lease có TTL, renewal, revoke và cleanup.
-- [ ] Migration/CI job có identity riêng, approval và cleanup.
-- [ ] Backup/restore/replication có principal và key management riêng.
-- [ ] Secret rotation được xác minh trên mọi replica và connection pool.
-- [ ] Revocation xử lý credential mới và session/connection đang mở theo policy.
-- [ ] Audit theo dõi authentication, role change, secret retrieval và query nhạy cảm.
-- [ ] Có incident runbook khi DB credential hoặc secret manager bị compromise.
-- [ ] Có kiểm thử least privilege, TLS, rotation, revocation, outage, pool và backup.
+- [ ] Distinguished DB access credentials from end-user passwords and encryption keys.
+- [ ] Separate principals created for runtime, workers, migrations, reporting, backups, and DBAs.
+- [ ] Workloads read only required secrets from the secret manager.
+- [ ] Managed identities or dynamic/short-lived credentials prioritized where supported.
+- [ ] Zero hardcoded secrets in source, images, URLs, CI artifacts, or logs.
+- [ ] Environment variables and secret files have access controls, masking, and clear lifecycles.
+- [ ] Database roles enforce least privilege per schema/table/action.
+- [ ] Runtime does not use DB owner/superuser or migration credentials.
+- [ ] TLS enforced and clients verify CA chains and hostnames.
+- [ ] Zero trust-all certificate managers or plaintext fallbacks.
+- [ ] JDBC/DataSource never logs passwords or connection secrets.
+- [ ] Connection pools have strategies for credential expiry, reload, drain, and rotation.
+- [ ] Dynamic leases enforce TTLs, renewals, revocations, and cleanup.
+- [ ] Migration/CI jobs have dedicated identities, approvals, and cleanup.
+- [ ] Backups/restores/replication use dedicated principals and key management.
+- [ ] Secret rotation verified across all replicas and connection pools.
+- [ ] Revocation handles new credentials and open sessions/connections per policy.
+- [ ] Auditing monitors authentication, role changes, secret retrievals, and sensitive queries.
+- [ ] Incident runbook ready for DB credential or secret manager compromises.
+- [ ] Tests cover least privilege, TLS, rotation, revocation, outages, pools, and backups.
 
-## 24. Tự kiểm tra
+## 24. Self-check
 
-**Câu 1.** DB access credential khác password của người dùng cuối như thế nào?
+**Q1.** How do DB access credentials differ from end-user passwords?
 
-**Đáp án:** DB credential xác thực workload hoặc operator với DBMS; end-user password xác thực người dùng với ứng dụng và phải được lưu bằng password hashing chuyên dụng. Hai loại không được dùng chung.
+**Answer:** DB credentials authenticate workloads or operators to the DBMS; end-user passwords authenticate users to the application and must be stored using dedicated password hashing. The two must never be shared.
 
-**Câu 2.** Vì sao mỗi service nên có DB principal riêng?
+**Q2.** Why should each service have its own DB principal?
 
-**Đáp án:** Để giới hạn quyền, thu hồi riêng, audit chính xác và giảm blast radius khi một workload bị compromise.
+**Answer:** To scope permissions, revoke independently, audit accurately, and contain blast radius if one workload is compromised.
 
-**Câu 3.** Secret manager giải quyết vấn đề gì?
+**Q3.** What problems does a secret manager solve?
 
-**Đáp án:** Quản lý tập trung secret, encryption, access policy, version, audit, rotation và cấp phát cho workload đã được xác minh.
+**Answer:** Centralized secret management, encryption, access policies, versioning, auditing, rotation, and distribution to verified workloads.
 
-**Câu 4.** Environment variable có tự động an toàn hơn hardcode không?
+**Q4.** Are environment variables automatically safer than hardcoding?
 
-**Đáp án:** Không. Nó giảm secret trong source nhưng vẫn có thể lộ qua process inspection, dump hoặc diagnostics. Cần access control và lifecycle; có thể dùng secret agent/file hoặc managed identity.
+**Answer:** No. They reduce secrets in source code, but remain vulnerable to process inspection, dumps, or diagnostics. Access controls and lifecycles are needed; secret agents/files or managed identities can be used.
 
-**Câu 5.** Vì sao runtime role không nên là database owner?
+**Q5.** Why shouldn't the runtime role be the database owner?
 
-**Đáp án:** Vì mọi lỗi hoặc SQL injection trong ứng dụng có thể thừa hưởng quyền DDL/admin. Runtime chỉ cần quyền nghiệp vụ tối thiểu; migration dùng principal riêng.
+**Answer:** Because any bug or SQL injection in the app could inherit DDL/admin privileges. Runtime needs only minimal business privileges; migrations use a separate principal.
 
-**Câu 6.** TLS server verification khác mTLS thế nào?
+**Q6.** How does TLS server verification differ from mTLS?
 
-**Đáp án:** TLS server verification giúp client xác minh database server. mTLS/client certificate authentication còn yêu cầu DB xác minh client certificate theo cấu hình; cả hai vẫn cần DB authorization.
+**Answer:** TLS server verification lets the client authenticate the database server. mTLS/client certificate authentication additionally requires the DB to verify the client certificate per configuration; both still require DB authorization.
 
-**Câu 7.** Đổi password DB có tự động đóng mọi connection đang mở không?
+**Q7.** Does changing a DB password automatically close all open connections?
 
-**Đáp án:** Không nhất thiết. Connection đã xác thực có thể tiếp tục hoạt động tùy DBMS. Cần drain pool, terminate session theo policy và xác minh credential cũ không mở được connection mới.
+**Answer:** Not necessarily. Already-authenticated connections may continue working depending on the DBMS. You must drain pools, terminate sessions per policy, and verify the old credential cannot open new connections.
 
-**Câu 8.** Dynamic credential có loại bỏ nhu cầu least privilege không?
+**Q8.** Do dynamic credentials eliminate the need for least privilege?
 
-**Đáp án:** Không. Credential ngắn hạn nhưng role template quá rộng vẫn có thể gây thiệt hại lớn trong thời gian lease còn hiệu lực.
+**Answer:** No. Short-lived credentials tied to overly broad role templates can still cause severe damage while their leases remain valid.
 
-**Câu 9.** Có nên dùng cùng credential cho migration và runtime không?
+**Q9.** Should migrations and runtime share the same credential?
 
-**Đáp án:** Không. Migration cần quyền DDL rộng hơn và chỉ nên được cấp trong deployment job; runtime không nên giữ quyền đó thường trực.
+**Answer:** No. Migrations require broader DDL privileges that should only be granted during deployment jobs; runtimes should not hold them permanently.
 
-**Câu 10.** Khi DB credential bị lộ, chỉ xóa secret khỏi repository đã đủ chưa?
+**Q10.** When a DB credential is exposed, is deleting the secret from the repository enough?
 
-**Đáp án:** Không. Cần revoke/rotate credential, xử lý session đang mở, kiểm tra Git history, image, CI logs, backup và audit DB để xác định phạm vi ảnh hưởng.
+**Answer:** No. You must revoke/rotate the credential, handle open sessions, inspect Git history, images, CI logs, backups, and DB audits to determine impact scope.
 
-## Ghi nhớ
+## Takeaway
 
-**Database access** cần một danh tính riêng cho từng workload và mục đích sử dụng. DB credential phải được cấp phát, lưu trữ và truy xuất qua secret manager, managed identity hoặc cơ chế bảo vệ tương đương; database role cần least privilege. Tách runtime khỏi migration, reporting, backup và DBA để giảm blast radius và hỗ trợ audit.
+**Database access** requires a distinct identity for each workload and purpose. DB credentials must be provisioned, stored, and retrieved via a secret manager, managed identity, or equivalent protection; database roles must enforce least privilege. Separate runtime from migrations, reporting, backups, and DBAs to minimize blast radius and support auditing.
 
-Bảo vệ transport bằng TLS với xác minh server certificate; không hardcode secret hoặc ghi credential vào log. Rotation phải phối hợp secret provider, mọi application replica và connection pool; revoke cần xem xét cả connection đang mở. Dynamic credential giảm thời gian tồn tại của secret nhưng không thay thế authorization. **Một DB connection chỉ nên được mở bằng identity đúng mục đích, trên kênh được xác minh và với quyền tối thiểu cần cho công việc.**
+Protect transport with TLS and server certificate verification; never hardcode secrets or write credentials to logs. Rotation must coordinate secret providers, all application replicas, and connection pools; revocation must account for open connections. Dynamic credentials shorten secret lifetimes, but do not replace authorization. **A DB connection should only be opened with a purpose-specific identity, over a verified channel, and with the minimum privileges required for the task.**

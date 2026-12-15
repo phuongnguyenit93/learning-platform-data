@@ -1,182 +1,182 @@
-# Retention policy theo label – Chính sách lưu giữ dữ liệu dựa trên nhãn
+# Label-Based Retention Policy – Data Retention Policies Based on Labels
 
-**Retention policy theo label** là cách dùng **nhãn phân loại dữ liệu (data label)** làm một đầu vào để xác định, áp dụng và kiểm chứng các quy tắc lưu giữ, giới hạn truy cập, xử lý khi hết hạn và xóa dữ liệu trong suốt vòng đời. Nhãn giúp hệ thống biết đối tượng cần bảo vệ ở mức nào, có loại dữ liệu đặc biệt gì và đường xử lý nào cần kiểm soát nghiêm ngặt. Tuy nhiên, **nhãn nhạy cảm không tự quyết định số ngày, tháng hoặc năm được phép lưu giữ**.
+A **label-based retention policy** uses **data classification labels (data labels)** as one input to determine, apply, and verify retention, access restriction, expiration handling, and deletion rules throughout the data lifecycle. Labels help systems understand how strictly an object must be protected, whether special data categories apply, and which processing paths require tight controls. However, **sensitivity labels do not independently determine the number of days, months, or years data may be retained**.
 
-Ví dụ, một token xác thực có thể được gắn RESTRICTED và chỉ cần tồn tại trong thời gian rất ngắn theo cơ chế vận hành. Một chứng từ tài chính cũng có thể mang nhãn bảo vệ cao nhưng phải được lưu trong một khoảng thời gian có căn cứ từ nghiệp vụ hoặc nghĩa vụ áp dụng. Ngược lại, bản tin PUBLIC đã được công bố không mặc nhiên phải lưu mãi. Muốn xác định thời hạn, cần xét **mục đích, loại hồ sơ, thời điểm phát sinh sự kiện, căn cứ/nghĩa vụ, trạng thái yêu cầu xóa và chính sách của hệ thống**.
+For example, an authentication token may be labeled RESTRICTED and need to exist only briefly for operational purposes. A financial voucher may also carry a high protection label yet require retention for a justified period under business or applicable obligations. Conversely, a published PUBLIC bulletin does not automatically need permanent storage. Determining duration requires examining **purpose, record type, triggering events, legal/policy basis or obligations, deletion request status, and system policy**.
 
-Trong module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**, retention theo label nối chính sách **kiểm kê, phân loại, tối thiểu hóa, mục đích sử dụng và phạm vi chia sẻ** với các hành động cụ thể: giới hạn sao chép, masking/redaction, TTL, archive, chặn truy cập, xóa, ghi bằng chứng và quản lý log, cache, backup, bản xuất, dữ liệu kiểm thử.
+Within the **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION** module, label-based retention connects **inventory, classification, minimization, processing purpose, and sharing scope** with concrete actions: limiting replication, masking/redaction, TTLs, archiving, access restriction, deletion, recording evidence, and governing logs, caches, backups, exports, and test data.
 
-> **Nguyên tắc cốt lõi:** dùng label để lựa chọn **kiểm soát bảo vệ và luồng xử lý**, nhưng chọn thời hạn giữ/xóa dựa trên **mục đích, loại dữ liệu, nghĩa vụ và quyết định đã được phê duyệt**. Không được dùng nhãn làm lý do tự động giữ dữ liệu vô hạn hoặc xóa dữ liệu đang có nghĩa vụ lưu giữ hợp lệ.
+> **Core Principle:** Use labels to select **protective controls and handling workflows**, while choosing retention/deletion periods based on **purpose, data category, obligations, and approved decisions**. Never use labels as an excuse to retain data indefinitely or delete data subject to a valid retention obligation.
 
-## 1. Retention policy giải quyết câu hỏi nào?
+## 1. Which Questions Does a Retention Policy Answer?
 
-**Data retention** là việc giữ dữ liệu trong phạm vi và thời gian cần thiết theo mục đích hoặc nghĩa vụ phù hợp. **Data disposal/deletion** là các hành động khi dữ liệu không còn cần được giữ, có thể là xóa, hết hạn, hủy bản sao, vô hiệu hóa quyền, hoặc biến đổi theo chính sách nếu hành động đó đáp ứng mục đích và quy định.
+**Data retention** is keeping data within the scope and timeframe needed for an appropriate purpose or obligation. **Data disposal/deletion** comprises the actions taken when data no longer needs retention—such as deletion, expiration, copy destruction, permission revocation, or policy-compliant transformation if that satisfies purpose and rules.
 
-Một retention policy cần trả lời ít nhất:
+A retention policy must answer at least:
 
-1. **Dữ liệu nào?** Asset, field, document, bản ghi, log, file xuất hay bản sao nào thuộc phạm vi?
-2. **Mục đích nào?** Dùng cho giao dịch, hỗ trợ, vận hành, điều tra an ninh, kiểm toán, thử nghiệm hay mục đích khác?
-3. **Tại sao được giữ?** Căn cứ xử lý, nhu cầu thực tế hoặc nghĩa vụ nào áp dụng?
-4. **Bắt đầu tính từ đâu?** Ngày tạo, đóng ticket, giao hàng hoàn tất, hợp đồng kết thúc hoặc một sự kiện xác nhận khác?
-5. **Khi nào xem xét hết hạn?** Một khoảng thời gian, một mốc nghiệp vụ, điều kiện thay đổi hoặc việc kết thúc mục đích?
-6. **Dữ liệu hết hạn sẽ ra sao?** Xóa, chuyển archive có kiểm soát, giảm chi tiết, hoặc giữ lại phần tối thiểu vì nghĩa vụ khác?
-7. **Có ngoại lệ nào?** Legal hold, điều tra đã được ủy quyền, tranh chấp hoặc thời hạn theo nghĩa vụ cụ thể?
-8. **Ai và hệ thống nào thực thi?** Owner, policy engine, TTL job, kho đối tượng, consumer hoặc đối tác?
-9. **Làm sao kiểm chứng?** Báo cáo job, kết quả đối soát, audit event, trạng thái các bản sao và ngoại lệ?
+1. **Which data?** Which assets, fields, documents, records, logs, exports, or copies are in scope?
+2. **Which purpose?** Used for transactions, support, operations, security investigation, auditing, testing, or something else?
+3. **Why is it kept?** Which processing basis, practical need, or obligation applies?
+4. **When does the clock start?** Creation date, ticket closure, delivery completion, contract termination, or another verified event?
+5. **When is expiration evaluated?** A duration, a business milestone, changed conditions, or end of purpose?
+6. **What happens on expiration?** Delete, move to controlled archive, reduce granularity, or keep a minimal subset for another obligation?
+7. **What exceptions exist?** Legal holds, authorized investigations, disputes, or obligation-specific periods?
+8. **Who and which systems enforce it?** Owner, policy engine, TTL jobs, object stores, consumers, or partners?
+9. **How is it verified?** Job reports, reconciliation results, audit events, copy states, and exception statuses?
 
-Một nhãn như CONFIDENTIAL có thể cảnh báo rằng cần **giới hạn quyền đọc và log về tác vụ xóa**, nhưng không trả lời đầy đủ bất kỳ câu hỏi nào về thời điểm tính hạn và căn cứ giữ dữ liệu.
+A label like CONFIDENTIAL may signal that **read access and deletion logs must be restricted**, yet it answers none of the questions about clock start or justification for keeping data.
 
-## 2. Phân biệt sensitivity label, data category, purpose và retention class
+## 2. Distinguishing Sensitivity Label, Data Category, Purpose, and Retention Class
 
-Nhiều tổ chức dùng chung một trường label để biểu diễn các loại metadata khác nhau. Điều này làm hệ thống dễ áp dụng sai quy tắc vòng đời.
+Many organizations overload a single label field to represent different types of metadata. This causes systems to misapply lifecycle rules.
 
-| Thành phần | Câu hỏi | Ví dụ | Vai trò trong retention |
+| Component | Question | Example | Role in Retention |
 | --- | --- | --- | --- |
-| **Sensitivity label** | Tiết lộ dữ liệu gây hậu quả gì? | PUBLIC, INTERNAL, CONFIDENTIAL, RESTRICTED | Quy định biện pháp bảo vệ khi lưu, chuyển, xóa và kiểm tra. |
-| **Data category** | Nội dung dữ liệu thuộc nhóm gì? | CONTACT_DATA, AUTH_SECRET, FINANCIAL_DATA, FREE_TEXT | Giúp chọn loại hồ sơ và các quy tắc chuyên biệt. |
-| **Processing purpose** | Dữ liệu được dùng để làm gì? | ORDER_FULFILLMENT, SUPPORT_RESOLUTION | Xác định tính cần thiết và khi nào mục đích kết thúc. |
-| **Record/retention class** | Hồ sơ thuộc lớp vòng đời nào? | SUPPORT_TICKET, REPORT_STAGING, SECURITY_AUDIT | Liên kết thời hạn, retention trigger và hành động kết thúc. |
-| **Legal/contractual obligation** | Có nghĩa vụ được xác định nào buộc giữ/giới hạn? | Obligation reference đã review | Có thể đặt yêu cầu riêng; phải đối chiếu quy định áp dụng. |
-| **Review state** | Quyết định đã được duyệt chưa? | PENDING_REVIEW, APPROVED, EXPIRED | Quyết định có được phép thực thi tự động không. |
-| **Hold state** | Có yêu cầu tạm dừng xóa hợp lệ không? | ACTIVE_HOLD, NONE | Có thể hoãn một số hành động xóa trong phạm vi được duyệt. |
+| **Sensitivity label** | What impact follows data disclosure? | PUBLIC, INTERNAL, CONFIDENTIAL, RESTRICTED | Governs safeguards during storage, transfer, deletion, and audit. |
+| **Data category** | What kind of content is it? | CONTACT_DATA, AUTH_SECRET, FINANCIAL_DATA, FREE_TEXT | Helps choose record types and specialized rules. |
+| **Processing purpose** | What is the data used for? | ORDER_FULFILLMENT, SUPPORT_RESOLUTION | Determines necessity and when purpose ends. |
+| **Record/retention class** | Which lifecycle class does the record belong to? | SUPPORT_TICKET, REPORT_STAGING, SECURITY_AUDIT | Binds duration, retention trigger, and end-of-life action. |
+| **Legal/contractual obligation** | Are there specific mandates to retain or limit? | Reviewed obligation reference | May impose distinct requirements; verify against applicable rules. |
+| **Review state** | Has the decision been approved? | PENDING_REVIEW, APPROVED, EXPIRED | Governs whether automated enforcement is permitted. |
+| **Hold state** | Is there a valid suspension of deletion? | ACTIVE_HOLD, NONE | May defer specific deletions within approved scope. |
 
-**Retention class** không nên được nhầm với **sensitivity class**. Một tài liệu RESTRICTED có thể thuộc lớp hồ sơ cần giữ lâu trong phạm vi được phép; một token RESTRICTED có thể có thời hạn rất ngắn. Cùng nhãn nhạy cảm, hai chính sách retention vẫn có thể khác nhau hoàn toàn.
+**Retention class** must not be confused with **sensitivity class**. A RESTRICTED document might belong to a record class requiring long-term retention within permitted scope; a RESTRICTED token might have a very short lifespan. Two datasets with the same sensitivity label can have completely different retention policies.
 
-Tương tự, nhãn PUBLIC có thể khiến việc công bố được cho phép theo quy trình, nhưng không cho phép tự lưu vô hạn một bản gốc, một hồ sơ xử lý hoặc metadata dùng tạo tài liệu đó.
+Likewise, a PUBLIC label may allow governed publication, yet does not authorize keeping originals, processing records, or generation metadata indefinitely.
 
-## 3. Ma trận nhãn và biện pháp xử lý vòng đời
+## 3. Label and Lifecycle Handling Matrix
 
-Ma trận sau **minh họa biện pháp bảo vệ**, không đưa ra số ngày lưu giữ cố định cho từng nhãn.
+The following matrix **illustrates safeguards** and does not prescribe fixed retention days per label.
 
-| Biện pháp | PUBLIC | INTERNAL | CONFIDENTIAL | RESTRICTED |
+| Safeguard | PUBLIC | INTERNAL | CONFIDENTIAL | RESTRICTED |
 | --- | --- | --- | --- | --- |
-| **Quyền đọc khi còn lưu** | Theo phạm vi công bố đã duyệt | Người có nhu cầu nội bộ | Vai trò và mục đích được ủy quyền | Nhóm được chỉ định rất hạn chế |
-| **Cách bảo vệ khi lưu** | Bảo vệ tính toàn vẹn và nguồn phát hành | Kiểm soát quyền và vùng lưu nội bộ | Quyền hẹp, mã hóa khi phù hợp, giám sát truy cập | Biện pháp bảo vệ đặc biệt, quản trị đặc quyền/khóa chặt |
-| **Bản sao tạm và export** | Giới hạn theo mục đích của bản sao | Theo chính sách nội bộ | Cần xét trường, người nhận, TTL và vị trí | Tránh tạo bản sao; ngoại lệ phải được phê duyệt và kiểm soát chặt |
-| **Xử lý hết hạn** | Theo record class và purpose | Theo record class và purpose | Theo record class và purpose, kiểm chứng nghiêm ngặt | Theo record class và purpose, kiểm chứng/giám sát tăng cường |
-| **Audit xóa** | Theo rủi ro và chính sách | Ghi event cần thiết | Ghi đủ tham chiếu/khối lượng/kết quả, không log nội dung | Kiểm tra quyền, người duyệt và đối soát có thẩm quyền khi cần |
-| **Backup/restore** | Bảo đảm tính toàn vẹn phù hợp | Vòng đời backup được quản trị | Bảo vệ theo nội dung, kiểm soát restore | Kiểm soát restore đặc biệt, tránh phát tán bản nhạy cảm |
+| **Read access while retained** | Per approved publication scope | Internal need-to-know staff | Authorized roles and purposes | Very narrow designated group |
+| **Storage protection** | Protect integrity and publication source | Access control and internal storage zones | Narrow permissions, encryption where appropriate, access monitoring | Special safeguards, strict privilege/key governance |
+| **Temporary copies and exports** | Scoped to the copy's purpose | Per internal policy | Evaluate fields, recipient, TTL, and location | Avoid creating copies; exceptions require approval and tight control |
+| **Expiration handling** | Per record class and purpose | Per record class and purpose | Per record class and purpose, strict verification | Per record class and purpose, enhanced verification/monitoring |
+| **Deletion audit** | Per risk and policy | Record necessary events | Record refs/counts/outcome without logging content | Verify permissions, approver, and authorized reconciliation as needed |
+| **Backup/restore** | Ensure appropriate integrity | Governed backup lifecycle | Content-aligned protection, controlled restore | Special restore controls, prevent leaking sensitive copies |
 
-Các ví dụ không thay thế ma trận phân loại thực tế của tổ chức. Chẳng hạn, một file PUBLIC dùng trong vận hành trọng yếu có thể cần tính toàn vẹn và sẵn sàng cao; nhãn PUBLIC không có nghĩa có thể xóa tùy tiện hoặc không cần backup.
+Examples do not replace an organization's actual classification matrix. For instance, a PUBLIC file used in critical operations may demand high integrity and availability; PUBLIC does not mean arbitrary deletion or skipping backups.
 
-**Quy tắc thực hành:** sensitivity càng cao thường càng cần giới hạn bản sao và quyền, nhưng thời hạn lưu **không có quan hệ tuyến tính bắt buộc** với độ nhạy cảm. Thời gian lưu có thể ngắn hoặc dài tùy mục đích và nghĩa vụ cụ thể.
+**Rule of practice:** Higher sensitivity generally demands tighter copy and permission limits, but retention duration **has no mandatory linear relationship** with sensitivity. Retention may be short or long depending on specific purpose and obligations.
 
-## 4. Mô hình quyết định thời hạn theo nhiều điều kiện
+## 4. Multi-Condition Duration Decision Model
 
-Một chính sách retention nên liên kết nhiều nguồn thông tin đã được duyệt:
+A retention policy should connect multiple approved information sources:
 
 ~~~text
 Retention decision =
-    mục đích xử lý
-  + loại hồ sơ / nhóm dữ liệu
-  + nghĩa vụ pháp lý, hợp đồng hoặc yêu cầu hợp lệ
-  + sự kiện bắt đầu tính hạn
-  + trạng thái sử dụng và vòng đời
-  + hold/ngoại lệ có thẩm quyền
-  + vị trí bản sao và giới hạn hệ thống
-  + yêu cầu bảo vệ theo label
+    processing purpose
+  + record type / data category
+  + legal, contractual, or valid operational obligations
+  + retention clock start event
+  + usage and lifecycle state
+  + authorized holds / exceptions
+  + copy locations and system limitations
+  + label-driven protection requirements
 ~~~
 
-Đây là **mô hình suy nghĩ**, không phải công thức cộng số học. Một số điều kiện quyết định **được giữ bao lâu**, một số quyết định **được giữ ở đâu và ai đọc được**, số khác quyết định **có được xóa tại thời điểm kiểm tra không**.
+This is a **mental model**, not an arithmetic sum. Some conditions determine **how long data is kept**, others determine **where it is kept and who can read it**, and others determine **whether it may be deleted at evaluation time**.
 
-### Ví dụ cùng một sensitivity nhưng khác retention
+### Examples with Identical Sensitivity but Different Retention
 
-| Asset | Sensitivity minh họa | Mục đích/loại hồ sơ | Trigger phù hợp | Cách xác định thời hạn |
+| Asset | Illustrative Sensitivity | Purpose / Record Type | Appropriate Trigger | How Duration Is Determined |
 | --- | --- | --- | --- | --- |
-| File log có token bị ghi nhầm | RESTRICTED | Sự cố an ninh và xử lý bí mật lộ | Thời điểm phát hiện/sự cố | Theo quy trình sự cố, nghĩa vụ và nhu cầu chứng cứ; ngăn lưu thừa. |
-| Hồ sơ xác minh có giấy tờ | RESTRICTED | Xác minh được phép trong trường hợp cụ thể | Hoàn thành hoặc đóng hồ sơ | Theo nghĩa vụ và mục đích xác minh đã xác định. |
-| Ticket hỗ trợ chứa email | CONFIDENTIAL | Xử lý và theo dõi yêu cầu khách hàng | Ticket đóng/giải quyết | Theo chính sách hồ sơ hỗ trợ đã phê duyệt. |
-| Cache kênh liên hệ | CONFIDENTIAL | Tăng tốc truy xuất tạm | Tạo cache, cập nhật hoặc hết hiệu lực | Theo TTL và invalidation phù hợp với mục đích cache. |
-| Thống kê tổng hợp đã duyệt | INTERNAL hoặc mức đã đánh giá | Báo cáo hoạt động | Kỳ báo cáo/kết thúc nhu cầu | Theo mục đích báo cáo, không mặc định bằng dữ liệu gốc. |
-| Tài liệu FAQ công bố | PUBLIC | Cung cấp thông tin chính thức | Thay phiên bản hoặc ngừng công bố | Theo chính sách xuất bản/lưu trữ tài liệu. |
+| Log file with accidentally logged token | RESTRICTED | Security incident & exposed-secret handling | Discovery/incident timestamp | Per incident process, obligations, and evidence needs; avoid excess storage. |
+| Verification record with ID documents | RESTRICTED | Permitted verification for specific cases | Case completion or closure | Per identified obligations and verification purpose. |
+| Support ticket containing email | CONFIDENTIAL | Handling and tracking customer requests | Ticket closed/resolved | Per approved support record policy. |
+| Contact channel cache | CONFIDENTIAL | Temporary read acceleration | Cache creation, update, or invalidation | Per cache-purpose TTL and invalidation rules. |
+| Approved aggregate metrics | INTERNAL or assessed level | Operational reporting | Reporting period / end of need | Per reporting purpose, not defaulted to source data. |
+| Published FAQ document | PUBLIC | Official information delivery | Version replacement or unpublishing | Per document publishing/archiving policy. |
 
-Không nên suy ra thời hạn cụ thể từ ví dụ này. Nếu hoạt động xử lý chịu quy định về lưu trữ hồ sơ, kế toán, bảo vệ dữ liệu hoặc chứng cứ, người có trách nhiệm cần **xác minh khuôn khổ áp dụng** và ghi bằng chứng lựa chọn chính sách.
+Do not infer exact retention durations from these examples. Where processing falls under record-keeping, accounting, data protection, or evidentiary rules, responsible owners must **verify applicable frameworks** and document the policy rationale.
 
-## 5. Retention clock: khi nào bắt đầu tính hạn?
+## 5. Retention Clock: When Does the Timer Start?
 
-Một lỗi phổ biến là dùng **createdAt** cho mọi bản ghi, bất kể bản ghi còn đang phục vụ công việc. Chính sách tốt cần ghi **retention trigger** rõ ràng.
+A common error is using **createdAt** for every record, even while the record remains actively used. Good policy explicitly defines **retention triggers**.
 
-| Trigger | Dùng khi | Câu hỏi cần xác định |
+| Trigger | Used When | Questions to Clarify |
 | --- | --- | --- |
-| **CREATED_AT** | File tạm, cache, event có TTL tính từ lúc tạo | Thời điểm tạo có thống nhất giữa các hệ thống? |
-| **LAST_ACTIVITY_AT** | Một số dữ liệu phụ thuộc vào lần hoạt động cuối | Hành động nào được tính là activity, có bị kéo dài vô hạn? |
-| **TICKET_CLOSED_AT** | Hồ sơ hỗ trợ có vòng đời từ lúc giải quyết | Ticket mở lại thì đồng hồ có được đặt lại không? |
-| **ORDER_COMPLETED_AT** | Bản ghi giao dịch cần xét sau hoàn tất | Trạng thái “hoàn tất” do SoR nào xác nhận? |
-| **CONTRACT_TERMINATED_AT** | Hồ sơ phụ thuộc kết thúc quan hệ | Có nhiều hợp đồng hoặc nghĩa vụ nối tiếp không? |
-| **PURPOSE_ENDED_AT** | Dataset reuse hoặc thử nghiệm kết thúc mục tiêu | Ai xác nhận mục đích đã kết thúc và người nhận đã được thông báo? |
-| **EXPLICIT_EXPIRY_AT** | Token, liên kết tạm hoặc phiên xử lý có hạn tự xác định | Expiry được ghi từ nguồn có thẩm quyền và không bị client tự nới? |
+| **CREATED_AT** | Temp files, caches, events with TTL from creation | Are creation timestamps consistent across systems? |
+| **LAST_ACTIVITY_AT** | Data tied to last interaction | Which actions count as activity, and can it extend endlessly? |
+| **TICKET_CLOSED_AT** | Support records tracked from resolution | If a ticket reopens, does the clock reset? |
+| **ORDER_COMPLETED_AT** | Transaction records tracked after completion | Which SoR confirms the "completed" state? |
+| **CONTRACT_TERMINATED_AT** | Records tied to end of relationship | Are there multiple or sequential contracts/obligations? |
+| **PURPOSE_ENDED_AT** | Reused or test datasets ending objective | Who confirms purpose ended and were recipients notified? |
+| **EXPLICIT_EXPIRY_AT** | Tokens, temporary links, or self-expiring sessions | Is expiry recorded from an authoritative source and protected from client extension? |
 
-**TTL** chỉ là một công cụ thực thi; nó không chứng minh thời gian lưu hợp lệ. Nếu một object store đặt TTL 30 ngày nhưng mục đích yêu cầu xóa ngay sau khi xử lý, cấu hình đó có thể giữ dữ liệu thừa. Ngược lại, đặt TTL quá ngắn đối với tài sản đang có nghĩa vụ lưu giữ có thể làm mất chứng cứ.
+**TTL** is merely an enforcement tool; it does not prove valid retention duration. If an object store sets a 30-day TTL while the purpose requires immediate deletion after processing, that configuration retains excess data. Conversely, setting too short a TTL on assets under retention obligations can destroy required evidence.
 
-### Ví dụ về ticket được mở lại
+### Example of a Reopened Ticket
 
-Giả sử retention bắt đầu từ lần đóng cuối cùng theo chính sách. Ticket đóng ngày A, mở lại ngày B và đóng lại ngày C. Hệ thống phải phân biệt **ngày đóng đầu**, **ngày đóng cuối** và phiên bản quyết định. Không tự chọn MAX(createdAt, updatedAt) nếu updatedAt cũng thay đổi do đồng bộ hoặc thao tác kỹ thuật không liên quan đến mục đích.
+Suppose policy starts retention from the final closure. A ticket closes on day A, reopens on day B, and closes again on day C. Systems must distinguish **first closure**, **last closure**, and decision version. Never arbitrarily pick `MAX(createdAt, updatedAt)` if `updatedAt` also changes during technical syncs unrelated to purpose.
 
-Khi trigger chưa rõ, trạng thái cần được đưa vào review thay vì tùy tiện tính thời hạn từ đồng hồ hệ thống của một bản sao.
+When a trigger is unclear, route the state to review instead of arbitrarily computing expiration from a copy's system clock.
 
-## 6. Policy precedence: xử lý nhiều quy tắc cùng áp dụng
+## 6. Policy Precedence: Handling Multiple Applicable Rules
 
-Một asset có thể thuộc nhiều mục đích và nhiều quy tắc, ví dụ ticket phục vụ hỗ trợ, đồng thời có phần audit để điều tra sự cố. Không thể đơn giản chọn thời hạn dài nhất hoặc ngắn nhất mà không biết **phạm vi dữ liệu và nghĩa vụ**.
+An asset may serve multiple purposes and rules—for example, a ticket serving support while also having audit elements for incident investigation. You cannot simply pick the longest or shortest duration without knowing **data scope and obligations**.
 
-Quy trình đánh giá xung đột:
+Conflict evaluation workflow:
 
-1. **Xác định mục đích và nghĩa vụ đã được phê duyệt** cho từng loại hồ sơ hoặc trường.
-2. **Tách dữ liệu có phạm vi khác nhau:** ticket nội dung đầy đủ, audit event rút gọn, thống kê tổng hợp có thể cần retention riêng.
-3. **Kiểm tra nghĩa vụ giữ lại hoặc giới hạn lưu**, điều kiện bắt đầu và thời hạn hiệu lực.
-4. **Xem legal hold/ngoại lệ** có áp dụng đúng tài sản và khoảng thời gian không.
-5. **Tối thiểu hóa phần được tiếp tục giữ:** nếu chỉ cần chứng minh một sự kiện, không mặc nhiên giữ nguyên toàn bộ file nhạy cảm.
-6. **Ghi quyết định có owner, reviewer, reasonRef và policy version** khi phải xử lý ngoại lệ/xung đột.
-7. **Áp dụng ở từng bản sao** và xác minh không có đường restore làm lặp dữ liệu đã được xử lý.
+1. **Identify approved purposes and obligations** per record type or field.
+2. **Separate data with differing scopes:** full ticket body, compact audit events, and aggregate statistics may need distinct retention.
+3. **Check retention mandates or storage limits**, start triggers, and validity periods.
+4. **Verify legal holds/exceptions** apply to the exact assets and timeframe.
+5. **Minimize what continues to be held:** if only proof of an event is needed, do not retain entire sensitive attachments by default.
+6. **Record decisions with owner, reviewer, reasonRef, and policy version** when resolving exceptions or conflicts.
+7. **Apply across copies** and verify no restore path reintroduces disposed data.
 
-Ví dụ, một tổ chức có thể giữ **metadata audit tối thiểu** vì nhu cầu hợp lệ sau khi xóa bản nháp ticket không còn cần thiết. Nhưng phải tránh suy luận rằng “còn audit” là lý do để giữ mọi attachment.
+For instance, an organization might keep **minimal audit metadata** for a valid need after deleting unneeded ticket drafts—yet must avoid arguing "audit remains" as an excuse to keep all attachments.
 
-### Trạng thái policy nên có ý nghĩa rõ
+### Policy States Should Have Clear Semantics
 
-- **ACTIVE:** chính sách đã được phê duyệt và đủ điều kiện thực thi.
-- **PENDING_REVIEW:** thiếu căn cứ/trigger/owner hoặc có xung đột; không tự động xóa hay nới thời hạn.
-- **EXPIRED:** policy cũ đã hết hiệu lực và có version thay thế theo quy trình.
-- **HOLD_ACTIVE:** một tập tài sản cụ thể đang có hold hợp lệ.
-- **EXCEPTION_APPROVED:** ngoại lệ đã được phê duyệt về phạm vi, thời điểm và biện pháp kiểm soát.
-- **DELETION_PENDING/COMPLETED/FAILED:** trạng thái thực thi, không phải nhãn nhạy cảm.
+- **ACTIVE:** policy is approved and eligible for enforcement.
+- **PENDING_REVIEW:** missing basis/trigger/owner or conflicted; do not auto-delete or extend duration.
+- **EXPIRED:** prior policy superseded by replacement version through governance.
+- **HOLD_ACTIVE:** specific asset set is under a valid hold.
+- **EXCEPTION_APPROVED:** approved exception specifying scope, timing, and controls.
+- **DELETION_PENDING/COMPLETED/FAILED:** execution states, not sensitivity labels.
 
-Không đồng nhất **policy đã duyệt** với **job đã chạy thành công**. Đó là hai loại bằng chứng khác nhau.
+Do not equate **an approved policy** with **a successfully executed job**. Those are two separate kinds of evidence.
 
-## 7. Kiến trúc retention policy theo label
+## 7. Label-Based Retention Policy Architecture
 
 ~~~mermaid
 flowchart TD
-    A["Data inventory + SoR + lineage"] --> B["Nhãn sensitivity/category + version"]
+    A["Data inventory + SoR + lineage"] --> B["Sensitivity/category labels + version"]
     C["Purpose registry + record class"] --> D["Retention policy decision point"]
     B --> D
-    E["Nghĩa vụ/hold/ngoại lệ đã được duyệt"] --> D
-    F["Sự kiện vòng đời từ nguồn có thẩm quyền"] --> D
-    D --> G{"Đã đủ thông tin và đến hạn?"}
-    G -->|Chưa rõ| H["PENDING_REVIEW và giới hạn thao tác"]
-    G -->|Chưa đến hạn| I["Tiếp tục bảo vệ, giám sát và đánh giá lại"]
-    G -->|Có hold hợp lệ| J["Giữ trong phạm vi hold + review định kỳ"]
-    G -->|Đến hạn, được phép xử lý| K["Policy enforcement: xóa / biến đổi / archive có điều kiện"]
-    K --> L["Xử lý nguồn và các bản sao liên quan"]
-    L --> M["Đối soát, audit tối thiểu, retry và ngoại lệ"]
-    M --> N["Đóng hồ sơ khi kiểm chứng hoàn tất"]
+    E["Approved obligations/holds/exceptions"] --> D
+    F["Lifecycle events from authoritative sources"] --> D
+    D --> G{"Sufficient info and due?"}
+    G -->|Unclear| H["PENDING_REVIEW and restrict operations"]
+    G -->|Not yet due| I["Continue protection, monitoring, and re-evaluation"]
+    G -->|Valid hold| J["Retain within hold scope + periodic review"]
+    G -->|Due and actionable| K["Policy enforcement: delete / transform / conditional archive"]
+    K --> L["Process source and related copies"]
+    L --> M["Reconcile, minimal audit, retry, and exceptions"]
+    M --> N["Close record upon complete verification"]
 ~~~
 
-Các thành phần chính:
+Core components:
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| **Data catalog / inventory** | Tài sản, owner, nhãn, loại hồ sơ, SoR, bản sao, người nhận. |
-| **Purpose/obligation registry** | Cơ sở xác định thời hạn và điều kiện lưu/giữ theo nghiệp vụ, nghĩa vụ. |
-| **Policy decision point (PDP)** | Đánh giá quy tắc, trigger, hold, version và quyết định hành động phù hợp. |
-| **Policy enforcement point (PEP)** | Thực thi TTL, delete, lifecycle, export restriction hoặc archive theo quyền. |
-| **Lineage/consumer registry** | Xác định cache, index, queue, file xuất, backup, đối tác có dữ liệu liên quan. |
-| **Evidence/audit store** | Lưu tham chiếu, policy version, actor/job, thời điểm, phạm vi, trạng thái. |
-| **Exception/review workflow** | Giải quyết tài sản chưa đủ metadata, hold hoặc xử lý thất bại. |
+| **Data catalog / inventory** | Assets, owners, labels, record types, SoR, copies, recipients. |
+| **Purpose/obligation registry** | Basis for retention periods and storage/keeping conditions per business and mandates. |
+| **Policy decision point (PDP)** | Evaluates rules, triggers, holds, and versions to decide appropriate actions. |
+| **Policy enforcement point (PEP)** | Enforces TTL, deletion, lifecycle, export restrictions, or archiving per permissions. |
+| **Lineage/consumer registry** | Identifies caches, indexes, queues, export files, backups, and partners holding related data. |
+| **Evidence/audit store** | Stores references, policy version, actor/job, timestamp, scope, and status. |
+| **Exception/review workflow** | Resolves assets lacking metadata, under holds, or failing disposal. |
 
-**Policy engine không nên tin nhãn, purpose hay expiry do client tự gửi** nếu các giá trị này có thể làm giảm mức bảo vệ hoặc dẫn đến xóa. Phải truy xuất nguồn có thẩm quyền, xác thực thay đổi và ghi revision của quyết định.
+**Policy engines should not trust client-supplied labels, purposes, or expiries** if those values could weaken safeguards or trigger deletion. Query authoritative sources, authenticate changes, and record decision revisions.
 
-## 8. Ví dụ cấu hình retention policy có version
+## 8. Versioned Retention Policy Configuration Example
 
-YAML sau là **mô hình học tập**, không phải cú pháp tiêu chuẩn mà một nền tảng tự thực thi. Những thời hạn cụ thể cần được thay bằng policy đã được tổ chức phê duyệt.
+The following YAML is an **educational model**, not standard syntax executed natively by a platform. Concrete durations must be replaced with organization-approved policies.
 
 ~~~yaml
 retentionGovernance:
@@ -233,9 +233,9 @@ retentionGovernance:
     prohibitRawSensitivePayload: true
 ~~~
 
-Giá trị durationPolicyRef là **tham chiếu đến chính sách đã được phê duyệt**, không phải một thời lượng ngầm định. Label vocabulary và retention policy có version riêng; sửa handlingPolicyRef cũng không tự đồng nghĩa thay thời gian lưu.
+`durationPolicyRef` is a **reference to an approved policy**, not an implicit duration. Label vocabularies and retention policies are versioned separately; modifying `handlingPolicyRef` does not automatically alter retention times.
 
-### Ví dụ metadata của một tài sản
+### Example Asset Metadata
 
 ~~~yaml
 dataAsset:
@@ -267,53 +267,53 @@ dataAsset:
     - copy_location_change
 ~~~
 
-Không nên coi trạng thái APPROVED trong ví dụ là phê duyệt thật. Một workflow triển khai phải kiểm tra thẩm quyền, phạm vi asset, căn cứ và phiên bản chính sách trước khi cho phép tự động xử lý.
+Do not treat `APPROVED` in the example as real authorization. An operational workflow must verify authority, asset scope, basis, and policy version before permitting automated processing.
 
-## 9. Retention theo field, record và dataset
+## 9. Retention at Field, Record, and Dataset Granularity
 
-Tài sản có thể chứa nhiều loại dữ liệu với các mục đích và nghĩa vụ khác nhau. Nếu áp dụng một thời hạn chung cho cả database, hệ thống có thể giữ thừa hoặc xóa thiếu.
+An asset may contain multiple data types with distinct purposes and obligations. Applying one retention period across an entire database risks keeping excess data or deleting too little.
 
-| Cấp độ | Ưu điểm | Điểm cần thận trọng |
+| Granularity | Advantage | Caution Needed |
 | --- | --- | --- |
-| **Field/attribute** | Có thể loại địa chỉ/email không cần mà vẫn giữ metadata hợp lệ | Cần tránh truy cập bản gốc qua endpoint khác và cập nhật index/bản sao. |
-| **Record** | Phù hợp khi từng đơn, ticket hay phiên có trigger riêng | Phải xác định owner, trạng thái nghiệp vụ và thời điểm bắt đầu. |
-| **Dataset/table** | Dễ cấu hình lifecycle đồng nhất | Có thể chứa nhiều purpose, sensitivity hoặc bản ghi chưa đến hạn. |
-| **Document/file** | Dễ theo dõi object, version, ACL và deletion | Tài liệu có thể chứa nhiều trường/dữ liệu bên thứ ba; xóa toàn file có thể không phù hợp. |
-| **Partition/bucket** | Hỗ trợ xóa theo nhóm/TTL ở quy mô lớn | Các dữ liệu trong cùng partition phải thực sự có quy tắc tương thích. |
+| **Field/attribute** | Can strip unneeded addresses/emails while retaining valid metadata | Must prevent raw access via other endpoints and update indexes/copies. |
+| **Record** | Suits individual orders, tickets, or sessions with separate triggers | Must identify owner, business state, and start timestamp. |
+| **Dataset/table** | Easy uniform lifecycle configuration | May mix multiple purposes, sensitivities, or non-due records. |
+| **Document/file** | Easy tracking of objects, versions, ACLs, and deletion | Documents may hold mixed fields/third-party data; full deletion may not fit. |
+| **Partition/bucket** | Supports bulk group/TTL deletion at scale | Data sharing a partition must genuinely have compatible rules. |
 
-Ví dụ hệ thống ticket lưu contactEmail, customerMessage, loại lỗi và audit trạng thái. Khi mục đích hỗ trợ kết thúc, có thể cần xóa nội dung hoặc file đính kèm trước một số metadata đã được xét riêng. Nhưng điều đó phải được xác định bởi **retention policy hợp lệ**, không chỉ vì contactEmail có sensitivity cao.
+For example, a ticket system stores `contactEmail`, `customerMessage`, error type, and status audits. When support ends, content or attachments might need deletion ahead of separately evaluated metadata. Yet that must be dictated by a **valid retention policy**, not merely because `contactEmail` has high sensitivity.
 
-Để thiết kế được granularity phù hợp, cần kiểm kê **phạm vi quyền và khả năng xóa thực tế**: với một file PDF hỗn hợp không hỗ trợ xóa từng phần, có thể cần biến đổi và lưu bản đã redaction có kiểm soát thay vì xóa một trường trực tiếp.
+To design the right granularity, inventory **actual permissions and deletion capabilities**: for a mixed PDF not supporting partial field deletion, you may need to transform and store a controlled redacted version instead of deleting one field in place.
 
-## 10. Thực thi expiry, deletion và evidence
+## 10. Enforcing Expiry, Deletion, and Evidence
 
-Việc có trường expireAt chưa bảo đảm dữ liệu sẽ được xóa. Pipeline cần xử lý các trạng thái và lỗi:
+Merely having an `expireAt` field does not guarantee deletion. Pipelines must handle states and failures:
 
 ~~~mermaid
 flowchart LR
-    A["Scheduler nhận asset đến hạn"] --> B["Đối chiếu policy, purpose, version và hold"]
-    B --> C{"Quyết định xử lý"}
-    C -->|Chưa đủ dữ kiện| R["Đưa vào review"]
-    C -->|Hold hợp lệ| H["Hoãn tác vụ trong phạm vi hold"]
-    C -->|Được xóa/biến đổi| D["Thực thi trên SoR"]
-    D --> E["Lan truyền tới consumer, cache, index, export"]
-    E --> F{"Các đích đã xác nhận?"}
-    F -->|Chưa| G["Retry, báo lỗi và đối soát"]
+    A["Scheduler receives due asset"] --> B["Check policy, purpose, version, and hold"]
+    B --> C{"Processing decision"}
+    C -->|Insufficient info| R["Route to review"]
+    C -->|Valid hold| H["Defer action within hold scope"]
+    C -->|Deletable/transformable| D["Execute on SoR"]
+    D --> E["Propagate to consumers, caches, indexes, exports"]
+    E --> F{"Targets confirmed?"}
+    F -->|No| G["Retry, alert error, and reconcile"]
     G --> E
-    F -->|Rồi| I["Lưu audit tối thiểu và đóng tác vụ"]
+    F -->|Yes| I["Store minimal audit and close task"]
 ~~~
 
-Một số nguyên tắc:
+Key principles:
 
-- **Idempotency:** chạy lại một job xóa không được làm hỏng dữ liệu khác hoặc tạo lại bản cũ.
-- **Kiểm tra lại tại thời điểm thực thi:** hold/policy có thể đổi từ lúc scheduler chọn tác vụ đến lúc xóa.
-- **Tính nhất quán theo phạm vi:** chỉ xóa đúng tài sản, bản ghi và version được duyệt; hạn chế lỗi nhầm tenant/tài khoản.
-- **Retry có kiểm soát:** thất bại cần trạng thái và cảnh báo, không được tự coi là đã hoàn tất.
-- **Hạn chế quyền:** account thực thi xóa chỉ có quyền đúng phạm vi, không dùng tài khoản toàn quyền khi không cần.
-- **Không ghi payload:** audit lưu assetRef, retentionPolicyRef, thời điểm, loại hành động, kết quả, đích, số lượng; không log dữ liệu đã xóa.
-- **Đối soát:** có bằng chứng từng nguồn và consumer đã xử lý, hoặc ghi rõ ngoại lệ còn tồn tại.
+- **Idempotency:** re-running a deletion job must not corrupt other data or resurrect old copies.
+- **Re-check at execution time:** holds or policies may change between scheduler selection and deletion.
+- **Scope consistency:** delete only approved assets, records, and versions; guard against cross-tenant/account errors.
+- **Controlled retries:** failures must record status and alert, never silently mark complete.
+- **Least privilege:** deletion execution accounts hold only scoped permissions, not unnecessary global admin rights.
+- **No payloads in logs:** audits record `assetRef`, `retentionPolicyRef`, timestamp, action type, outcome, targets, and counts—never the deleted data.
+- **Reconciliation:** retain evidence that each source and consumer executed, or explicitly record remaining exceptions.
 
-### Mã giả đánh giá có hold và policy
+### Evaluation Pseudocode with Holds and Policies
 
 ~~~text
 function processRetentionCandidate(assetRef, authenticatedJob):
@@ -361,21 +361,21 @@ function processRetentionCandidate(assetRef, authenticatedJob):
     reconcileOutcomesAndAuditWithoutPayload(assetRef, decision)
 ~~~
 
-Mã giả không thay thế cơ chế phân quyền, giao dịch phân tán hoặc xử lý hold của tổ chức. Trong môi trường thật cần xem xét concurrency, nhiều bản ghi, callback bất đồng bộ, cache invalidation, retry/DLQ và kiểm tra sao lưu. **Không được chỉ xóa vì một nhãn bị client sửa thành mức thấp hoặc retention period bị thay đổi trái phép.**
+This pseudocode does not replace organizational authorization, distributed transactions, or hold workflows. Real environments must address concurrency, multi-record batches, async callbacks, cache invalidation, retries/DLQs, and backup checks. **Never delete simply because a client altered a label downward or tampered with a retention period.**
 
-## 11. Retention cho log và audit event
+## 11. Retention for Logs and Audit Events
 
-Log là nơi dễ phát sinh bản sao dữ liệu ngoài dự kiến. Một log được tạo để gỡ lỗi hoặc điều tra **không nên tự chứa toàn bộ request body, email, địa chỉ, OTP, token hoặc file đính kèm** nếu không cần cho mục đích.
+Logs are a common source of unexpected data copies. Diagnostic or investigative logs **should not contain full request bodies, emails, addresses, OTPs, tokens, or attachments** unless required for the purpose.
 
-| Loại log | Mục đích minh họa | Nhãn và vòng đời cần xem xét |
+| Log Type | Illustrative Purpose | Labels and Lifecycle to Consider |
 | --- | --- | --- |
-| **Application event log** | Quan sát hoạt động chức năng | Ghi mã sự kiện/trạng thái thay vì payload; retention theo mục đích vận hành. |
-| **Security audit log** | Điều tra và truy vết hành động bảo mật | Bảo vệ tính toàn vẹn, quyền đọc đặc biệt và retention theo nghĩa vụ/mục đích. |
-| **HTTP access log** | Theo dõi lỗi và lưu lượng | URL/query có thể chứa định danh hoặc token; cần redaction trước khi ghi. |
-| **Debug/trace** | Phân tích sự cố ngắn hạn | Chỉ bật có kiểm soát, giới hạn phạm vi, quyền và thời hạn. |
-| **Job/deletion audit** | Chứng minh retention action đã thực thi | Lưu tham chiếu, policy version, kết quả; không tái lưu dữ liệu đã xóa. |
+| **Application event log** | Observe functional operations | Log event/status codes instead of payloads; retention per operational purpose. |
+| **Security audit log** | Investigate and trace security actions | Protect integrity, special read rights, and retention per obligations/purpose. |
+| **HTTP access log** | Monitor errors and traffic | URLs/queries may contain identifiers or tokens; redact before writing. |
+| **Debug/trace** | Short-term incident analysis | Enable only under control, limiting scope, access, and duration. |
+| **Job/deletion audit** | Prove retention actions executed | Store references, policy version, and outcomes; do not re-store deleted data. |
 
-Ví dụ audit an toàn hơn:
+Example of a safer audit event:
 
 ~~~json
 {
@@ -390,73 +390,73 @@ Ví dụ audit an toàn hơn:
 }
 ~~~
 
-Dù chỉ chứa mã tham chiếu, sự kiện vẫn có thể liên kết tới hồ sơ thật thông qua catalog; cần bảo vệ theo bối cảnh. Không nên xóa audit một cách vô điều kiện ngay cùng dữ liệu nguồn nếu nghĩa vụ kiểm tra cần giữ metadata hợp lệ trong phạm vi khác. Tuy nhiên cũng không dùng lý do audit để giữ mã định danh và nội dung thô vô hạn.
+Even with opaque references, events can link back to real records via the catalog and require contextual protection. Do not unconditionally delete audits alongside source data if review obligations require keeping valid metadata under a separate scope. Yet never use "audit" as an excuse to hold identifiers and raw content indefinitely.
 
-## 12. Cache, queue, file tạm, export và search index
+## 12. Caches, Queues, Temporary Files, Exports, and Search Indexes
 
-Các đích phụ thường có TTL riêng, nhưng **không có nghĩa TTL đã đúng với mục đích nguồn**. Data map phải mô tả chúng như những bản sao có owner và lifecycle.
+Secondary destinations often have independent TTLs, yet **a TTL does not mean duration aligns with source purpose**. Data maps must document them as copies with owners and lifecycles.
 
-| Vị trí | Rủi ro đặc trưng | Biện pháp |
+| Location | Characteristic Risk | Control |
 | --- | --- | --- |
-| **Cache** | Giữ email/địa chỉ sau khi profile thay đổi hoặc yêu cầu xóa | Giảm field, TTL phù hợp, invalidation theo sự kiện. |
-| **Queue/retry/DLQ** | Payload nhạy cảm tồn lâu khi worker lỗi | Chỉ gửi trường cần, giới hạn retry/tuổi, kiểm soát quyền DLQ. |
-| **Staging/temporary file** | CSV/OCR text nằm trong thư mục tạm không có owner | Cleanup cả đường thành công/lỗi, sweeper độc lập, cảnh báo orphan. |
-| **Search index** | Snippet hoặc toàn văn vẫn tìm được sau khi nguồn xóa | Đồng bộ delete/update, kiểm tra quyền ở kết quả tìm kiếm. |
-| **Dashboard/export** | Người dùng tải file ra nơi khác, nhãn/metadata bị mất | Hạn chế export, ghi người nhận, expiry của link và file, theo dõi bản sao. |
-| **Derived dataset** | Báo cáo hoặc bảng tổng hợp bị giữ theo thời hạn nguồn không phù hợp | Xét mục đích và khả năng nhận diện của bản dẫn xuất riêng. |
-| **External processor** | Bên nhận giữ bản sao sau khi hợp đồng hoặc mục đích kết thúc | Ràng buộc xử lý, yêu cầu trả/xóa, bằng chứng và ngoại lệ phù hợp. |
+| **Cache** | Retains email/address after profile change or deletion request | Minimize fields, set appropriate TTL, event-driven invalidation. |
+| **Queue/retry/DLQ** | Sensitive payloads linger when workers fail | Send only needed fields, cap retry/age, restrict DLQ access. |
+| **Staging/temporary file** | CSVs/OCR text sit ownerless in temp directories | Clean up on both success and failure, independent sweepers, orphan alerts. |
+| **Search index** | Snippets or full text remain searchable after source deletion | Sync deletes/updates, enforce permissions on search results. |
+| **Dashboard/export** | Users download files elsewhere, losing labels/metadata | Restrict exports, record recipients, link/file expiry, track copies. |
+| **Derived dataset** | Reports or aggregates kept under mismatched source periods | Assess purpose and identifiability of derived outputs separately. |
+| **External processor** | Recipient keeps copies after contract or purpose ends | Contractual processing bounds, return/delete demands, evidence, and valid exceptions. |
 
-**Việc xóa SoR không đồng nghĩa đã xóa khỏi toàn bộ consumer.** Hệ thống cần phân biệt bản sao do mình kiểm soát, bản được giao cho nhà cung cấp, snapshot giao dịch đang cần giữ, bản lưu không thể xóa từng mục và bản đã được công bố hợp lệ.
+**Deleting from the SoR does not equal deleting across all consumers.** Systems must distinguish self-controlled copies, vendor-held copies, transactional snapshots needing retention, non-granular immutable stores, and validly published releases.
 
-Nếu dữ liệu được phân loại RESTRICTED thì một file staging chứa nguyên payload vẫn phải được bảo vệ phù hợp dù thời gian tồn tại dự kiến chỉ vài phút.
+If data is classified RESTRICTED, a staging file containing raw payloads still requires proportionate protection even if its expected lifetime is only minutes.
 
-## 13. Backup, archive và restore
+## 13. Backups, Archives, and Restores
 
-Backup nhằm phục hồi sự cố, còn archive có thể nhằm giữ hồ sơ theo mục đích hoặc nghĩa vụ. Chúng có thể dùng cùng công nghệ lưu trữ nhưng có **chính sách và khả năng xử lý xóa khác nhau**.
+Backups exist for incident recovery, while archives may retain records for business purposes or obligations. They may share storage technology yet have **different deletion policies and capabilities**.
 
-### Những quyết định cần ghi
+### Decisions to Document
 
-1. **Backup có chứa nhóm dữ liệu nào?** Nhãn, nguồn, thời điểm snapshot và khả năng liên kết.
-2. **Vòng đời luân chuyển:** theo backup policy nào, ai phê duyệt và khi nào hết hạn?
-3. **Khả năng xóa chọn lọc:** công nghệ có cho phép xóa từng bản ghi hay chỉ cả snapshot?
-4. **Hold/ngoại lệ:** nếu phải giữ một bản vì nghĩa vụ, phạm vi và ngày rà soát là gì?
-5. **Restore:** ai được thực hiện, có cách áp dụng lại yêu cầu sửa/xóa đã hoàn thành không?
-6. **Bảo vệ:** quyền đọc, mã hóa, quản lý khóa, bản sao ở địa điểm khác, logging thao tác restore.
+1. **Which data categories do backups contain?** Labels, sources, snapshot timestamps, and linkability.
+2. **Rotation lifecycle:** under which backup policy, who approves it, and when do snapshots expire?
+3. **Selective deletion capability:** does the technology allow per-record deletion or only full snapshot expiry?
+4. **Holds/exceptions:** if a backup must be retained for an obligation, what are its scope and review dates?
+5. **Restore:** who may execute it, and is there a process to reapply completed updates/deletions?
+6. **Protection:** read access, encryption, key management, off-site copies, restore operation logging.
 
-Không nên tuyên bố “đã xóa khỏi mọi backup” nếu công nghệ chỉ hỗ trợ vòng đời luân chuyển. Cần mô tả rõ **hạn chế hiện tại**, điều kiện hết hạn snapshot, cách ngăn truy cập và cách bảo đảm dữ liệu đã được xử lý hợp lệ không tự xuất hiện trở lại khi phục hồi.
+Never claim "deleted from all backups" if the technology only supports rolling expiration. Document **current constraints**, snapshot expiration rules, access prevention, and safeguards ensuring validly disposed data does not silently resurrect on restore.
 
-Khi backup chứa dữ liệu CONFIDENTIAL hoặc RESTRICTED, quy tắc quyền và bảo vệ phải dựa trên **nội dung có thể khôi phục**, không dựa vào một nhãn “backup-internal” chung.
+When backups hold CONFIDENTIAL or RESTRICTED data, permission and protection rules must reflect **the recoverable content**, not a generic "backup-internal" label.
 
-## 14. Retention của dữ liệu kiểm thử và huấn luyện
+## 14. Retention for Test and Training Data
 
-Một lỗi thường gặp là dùng dữ liệu production thật trong development/test rồi cho rằng nhãn môi trường **TEST** đã làm dữ liệu ít nhạy cảm hơn. Nhãn môi trường và sensitivity là hai trục riêng.
+A frequent mistake is using real production data in development/test and assuming a **TEST** environment label lowers sensitivity. Environment labels and sensitivity are separate axes.
 
-| Loại dữ liệu | Khuyến nghị thiết kế | Điều cần đánh giá |
+| Data Type | Design Recommendation | What to Evaluate |
 | --- | --- | --- |
-| **Synthetic data** | Ưu tiên khi có thể tái hiện hành vi mà không cần dữ liệu thật | Không vô tình giống dữ liệu cá nhân thật; không nhúng token thật. |
-| **Sample đã redaction** | Giảm trường và bản ghi theo tình huống | Còn khả năng nhận diện/liên kết không, bản gốc giữ ở đâu? |
-| **Copy production theo ngoại lệ** | Chỉ trong phạm vi được duyệt, quyền hạn chế, TTL và cleanup | Mục đích, người duyệt, môi trường, backup, log và đích bên thứ ba. |
-| **Train/evaluation dataset** | Kiểm kê nguồn, phiên bản, purpose, model artifact và retention | Bản sao, checkpoint, notebook, embedding, nhà cung cấp. |
-| **Build artifact / test log** | Không nhúng hồ sơ thật hoặc secret vào báo cáo build | Lưu trữ CI, quyền người dùng, cache và các bản công bố. |
+| **Synthetic data** | Prefer whenever behavior can be reproduced without real data | Avoid accidental resemblance to real individuals; never embed real tokens. |
+| **Redacted sample** | Reduce fields and records to fit scenario | Any residual identifiability/linkability, and where is the original kept? |
+| **Production copy under exception** | Strictly scoped, restricted access, TTL, and cleanup | Purpose, approver, environment, backups, logs, and third-party targets. |
+| **Train/evaluation dataset** | Inventory sources, versions, purpose, model artifacts, and retention | Copies, checkpoints, notebooks, embeddings, providers. |
+| **Build artifact / test log** | Never embed real records or secrets in build reports | CI storage, user permissions, caches, and published artifacts. |
 
-**Không mặc định rằng hashing, masking, bút danh hóa hoặc embedding biến dữ liệu thành ẩn danh.** Nhãn và retention của bản dẫn xuất cần dựa trên nội dung còn lại, khả năng tái nhận diện, mục đích sử dụng và quyết định đã được đánh giá.
+**Never assume hashing, masking, pseudonymization, or embeddings make data anonymous.** Derived labels and retention must reflect remaining content, re-identification risk, intended use, and assessed decisions.
 
-Khi test kết thúc, cần xử lý cả dataset, file tạm, search index, notebook, container volume, test log và backup liên quan nếu nằm trong phạm vi. Không chỉ xóa một folder được nhóm phát triển nhìn thấy.
+When testing concludes, dispose of datasets, temp files, search indexes, notebooks, container volumes, test logs, and related backups in scope—not merely one folder visible to developers.
 
-## 15. Legal hold và ngoại lệ có thời hạn
+## 15. Legal Holds and Time-Bounded Exceptions
 
-**Hold** là cơ chế được phê duyệt để tạm ngừng hoặc điều chỉnh một số hành động xóa đối với **phạm vi dữ liệu xác định** khi có lý do hợp lệ như điều tra, tranh chấp hoặc nghĩa vụ bảo toàn. Hold không tự động cho phép giữ toàn bộ dữ liệu của tổ chức vô hạn.
+A **hold** is an approved mechanism to suspend or adjust certain deletions for a **defined scope of data** due to valid reasons such as investigations, disputes, or preservation obligations. A hold does not automatically authorize retaining all organizational data indefinitely.
 
-Một hồ sơ hold cần:
+A hold record requires:
 
-- **holdId** và lý do/căn cứ được xem xét.
-- **Phạm vi:** asset, loại hồ sơ, người/đơn/ticket hoặc khoảng thời gian áp dụng.
-- **Người yêu cầu, người phê duyệt và người chịu trách nhiệm rà soát.**
-- **Thời điểm hiệu lực, điều kiện kết thúc và lịch rà soát.**
-- **Kiểm soát bổ sung:** quyền truy cập, giới hạn xử lý, chia sẻ và bảo vệ dữ liệu giữ lại.
-- **Kết quả sau khi dỡ hold:** đánh giá lại retention theo chính sách hiện hành, không mặc định xóa tức thì hoặc giữ mãi.
+- **holdId** and reviewed reason/basis.
+- **Scope:** assets, record classes, persons/orders/tickets, or applicable date ranges.
+- **Requester, approver, and review owner.**
+- **Effective timestamp, termination conditions, and review schedule.**
+- **Additional controls:** access rights, processing restrictions, sharing limits, and protection of held data.
+- **Post-hold release outcome:** re-evaluate retention under active policy, neither deleting immediately by default nor holding forever.
 
-### Luồng xử lý hold
+### Hold Processing Flow
 
 ~~~text
 Retention candidate is due
@@ -473,73 +473,73 @@ Check authorized active hold in trusted registry
                                   Apply approved action
 ~~~
 
-Khi một hold được gỡ, hệ thống phải **đánh giá lại từ đầu**: còn mục đích nào, còn nghĩa vụ nào, chính sách và bản sao nào đang áp dụng? Không dùng ngày tạo hold làm điểm bắt đầu tính hạn mới nếu không có quy tắc đã được phê duyệt.
+Once a hold lifts, the system must **re-evaluate from scratch**: which purposes remain, which obligations remain, and which policies and copies apply? Do not use the hold creation date as a new retention start date without an approved rule.
 
-## 16. Policy versioning, label change và migration
+## 16. Policy Versioning, Label Changes, and Migration
 
-Nhãn, retention policy, schema và quyết định gán nhãn có thể thay đổi ở các thời điểm khác nhau.
+Labels, retention policies, schemas, and labeling decisions can change at different times.
 
-| Thành phần | Ví dụ version | Khi đổi cần kiểm tra |
+| Component | Version Example | Check When Changing |
 | --- | --- | --- |
-| **Label vocabulary** | DATA_LABELS@2.0 | Mã nào hợp lệ, có alias hoặc mức mới không? |
-| **Assignment revision** | support-file revision 5 | Nội dung/sensitivity/category của tài sản có thay đổi? |
-| **Retention policy** | DATA_RETENTION@3.1 | Trigger, điều kiện giữ/xóa hoặc cách xử lý bản sao có đổi? |
-| **Handling policy** | DATA_HANDLING@4.0 | Quyền, masking, export, chia sẻ và kiểm soát xóa có đổi? |
-| **Schema / record class** | SUPPORT_RECORD@2 | Có trường mới với mục đích/vòng đời khác không? |
-| **Enforcement deployment** | retention-worker@6 | Service thực sự dùng policy nào ở production? |
+| **Label vocabulary** | DATA_LABELS@2.0 | Which codes are valid; any aliases or new levels? |
+| **Assignment revision** | support-file revision 5 | Did content, sensitivity, or category change? |
+| **Retention policy** | DATA_RETENTION@3.1 | Did triggers, keep/delete rules, or copy handling change? |
+| **Handling policy** | DATA_HANDLING@4.0 | Did permissions, masking, export, sharing, or deletion controls change? |
+| **Schema / record class** | SUPPORT_RECORD@2 | Are there new fields with distinct purposes/lifecycles? |
+| **Enforcement deployment** | retention-worker@6 | Which policy version is actually active in production? |
 
-**Đổi nhãn không tự đổi thời hạn.** Ví dụ khi một file ticket được nâng từ INTERNAL lên CONFIDENTIAL vì phát hiện email, mức bảo vệ và các bản sao phải được rà soát; retention vẫn cần dựa vào record class, mục đích và nghĩa vụ hiện hành. Nếu chính những yếu tố này thay đổi, cần sửa retention policy thông qua quy trình riêng.
+**Changing a label does not automatically change retention.** For example, when a ticket file upgrades from INTERNAL to CONFIDENTIAL upon discovering an email, protections and copies must be reviewed; retention still depends on record class, purpose, and current obligations. If those factors change, update retention policy via its own workflow.
 
-### Triển khai an toàn khi thay policy
+### Safe Rollout of Policy Changes
 
-1. Xác định các policy và asset bị ảnh hưởng; có bản sao tại đâu.
-2. Kiểm tra nghĩa vụ, mục đích, trigger, phiên bản nhãn và khả năng xóa thực tế.
-3. Phê duyệt thay đổi cùng người chịu trách nhiệm và bằng chứng.
-4. Kiểm thử ở môi trường có dữ liệu giả để xác minh **không xóa nhầm** và **không giữ thừa**.
-5. Triển khai có phân đoạn/canary; kiểm tra job đang chạy và trạng thái HOLD.
-6. Đối soát policy version được dùng bởi scheduler, SoR, object storage và consumer.
-7. Ghi migration, kết quả xử lý, ngoại lệ và phương án khôi phục an toàn.
+1. Identify affected policies and assets, and locate where copies exist.
+2. Verify obligations, purposes, triggers, label versions, and real deletion capabilities.
+3. Approve changes with owners and supporting evidence.
+4. Test in synthetic environments to verify **no erroneous deletion** and **no excess retention**.
+5. Roll out in stages/canary; check active jobs and HOLD states.
+6. Reconcile active policy versions across schedulers, SoRs, object storage, and consumers.
+7. Log migration details, execution outcomes, exceptions, and safe recovery options.
 
-**Rollback không được tự phục hồi dữ liệu đã xóa hoặc nới quyền đã được siết hợp lệ.** Nếu bản policy cũ có thời hạn khác, rollback cần kiểm tra dữ liệu và các nghĩa vụ hiện tại thay vì chỉ thay file cấu hình.
+**Rollbacks must not resurrect deleted data or loosen validly tightened permissions.** If an older policy had different periods, rollback must inspect current data and obligations rather than simply swapping config files.
 
-## 17. Kiểm thử và giám sát retention policy theo label
+## 17. Testing and Monitoring Label-Based Retention Policies
 
-Một chính sách chỉ đáng tin khi có kiểm chứng từ đầu vào đến các bản sao sau xử lý.
+A policy is trustworthy only when verified end-to-end from inputs to post-disposal copies.
 
-| Tình huống kiểm thử | Kết quả mong đợi |
+| Test Scenario | Expected Outcome |
 | --- | --- |
-| Asset có sensitivity=RESTRICTED nhưng record class khác nhau | Thời hạn lấy theo class/purpose/obligation; mức bảo vệ cao được giữ phù hợp. |
-| Một file PUBLIC hết mục đích | Không mặc định giữ vô hạn vì nhãn PUBLIC. |
-| Asset thiếu purpose hoặc retention trigger | Không tự tạo expiry tùy tiện; chuyển review có owner. |
-| Nhãn không nhận diện được | Không coi là PUBLIC và không mở chia sẻ. |
-| Token mới hết hạn và hồ sơ audit có nghĩa vụ riêng | Xử lý bí mật và audit theo hai policy khác nhau. |
-| Ticket mở lại sau khi đóng | Tính lại thời điểm theo trigger được định nghĩa, không chỉ theo updatedAt. |
-| Legal hold đang có hiệu lực trên một phạm vi | Không xóa đối tượng thuộc hold; đối tượng ngoài phạm vi vẫn xử lý đúng. |
-| Hold được gỡ | Đánh giá lại policy/expiry và tiếp tục đúng quy trình. |
-| Job xóa chạy lại sau lỗi mạng | Idempotent, không xóa nhầm đối tượng khác. |
-| SoR xóa nhưng search index hoặc cache vẫn có dữ liệu | Có phát hiện mismatch, retry/đối soát và báo trạng thái chưa hoàn tất. |
-| Queue và DLQ quá retention | Có cleanup và giám sát, không giữ payload nhạy cảm vô hạn. |
-| File export không có label metadata | Không tự coi PUBLIC; có kiểm soát và gắn policy tại đích. |
-| Restore backup cũ | Không tự phục hồi trái phép dữ liệu đã xóa/ẩn và quyền đã thu hồi. |
-| Test kết thúc | Dataset, log, cache và các bản sao trong phạm vi được xử lý. |
-| Policy thay version khi scheduler đang chạy | Worker kiểm tra lại policy/hold và giới hạn hành động. |
+| Asset has `sensitivity=RESTRICTED` across different record classes | Retention follows class/purpose/obligation; high safeguards preserved appropriately. |
+| PUBLIC file whose purpose has ended | Not retained indefinitely solely due to PUBLIC label. |
+| Asset missing purpose or retention trigger | Does not invent arbitrary expiry; routes to owner review. |
+| Unrecognized label | Not treated as PUBLIC and sharing is not opened. |
+| Newly expired token and audit record with distinct obligations | Secret and audit processed under two separate policies. |
+| Ticket reopened after closure | Recalculates timestamp per defined trigger, not merely `updatedAt`. |
+| Active legal hold on a scope | Objects within hold not deleted; out-of-scope objects processed properly. |
+| Hold lifted | Re-evaluates policy/expiry and resumes proper workflow. |
+| Deletion job retries after network error | Idempotent; does not delete unrelated objects. |
+| SoR deleted while search index or cache still holds data | Mismatch detected, retried/reconciled, incomplete status reported. |
+| Queue and DLQ exceed retention | Cleaned up and monitored; sensitive payloads not kept indefinitely. |
+| Export file lacks label metadata | Not treated as PUBLIC; controlled with target policy attached. |
+| Old backup restored | Does not improperly resurrect deleted/masked data or revoked permissions. |
+| Test run completed | In-scope datasets, logs, caches, and copies disposed of. |
+| Policy version changes mid-scheduler run | Worker re-checks policy/hold and constrains actions. |
 
-### Chỉ số theo dõi
+### Tracking Metrics
 
-- Tỷ lệ asset có owner, label, retention class, purpose, trigger và policyRef hợp lệ.
-- Số asset **PENDING_REVIEW** do thiếu retention rule hoặc có xung đột.
-- Số bản ghi quá hạn theo nguồn và độ trễ thực thi xử lý.
-- Số job xóa thất bại, số lần retry và dữ liệu bản sao chưa đối soát.
-- Số file staging, cache, DLQ, export hoặc test dataset còn tồn tại vượt phạm vi phê duyệt.
-- Số hold đang mở, quá ngày review hoặc không rõ chủ sở hữu.
-- Tỷ lệ consumer, object storage và backup policy dùng version đã duyệt.
-- Số trường hợp restore tái tạo dữ liệu không còn nên sử dụng.
+- Percentage of assets with valid owner, label, retention class, purpose, trigger, and `policyRef`.
+- Count of **PENDING_REVIEW** assets due to missing retention rules or conflicts.
+- Count of overdue records by source and enforcement lag.
+- Failed deletion jobs, retry counts, and unreconciled copy data.
+- Count of staging files, caches, DLQs, exports, or test datasets persisting past approved scope.
+- Open holds, overdue review dates, or unclear ownership.
+- Percentage of consumers, object stores, and backup policies on approved versions.
+- Instances where restores revived data that should no longer be used.
 
-Metric cũng phải được tối thiểu hóa: dùng tham chiếu, trạng thái và số lượng; không tạo thêm bản sao PII hoặc token trong dashboard kiểm toán retention.
+Metrics must also be minimized: use references, statuses, and counts; never replicate PII or tokens into retention audit dashboards.
 
-## 18. Bài tập thực hành: thiết kế retention theo nhãn cho hệ thống hỗ trợ
+## 18. Lab Exercise: Designing Label-Based Retention for a Support System
 
-Một nền tảng thương mại điện tử có các tài sản:
+An e-commerce platform has these assets:
 
 ~~~text
 customer-profile:
@@ -551,83 +551,83 @@ support-tickets:
   sensitivity = CONFIDENTIAL
 
 support-attachments:
-  PDF/ảnh có thể chứa giấy tờ, thông tin liên hệ
-  sensitivity = CONFIDENTIAL hoặc RESTRICTED theo nội dung
+  PDFs/images potentially containing documents, contact details
+  sensitivity = CONFIDENTIAL or RESTRICTED depending on content
 
 delivery-report-staging:
-  CSV tổng hợp theo tuần, đôi khi còn email do export sai
+  Weekly aggregated CSV, occasionally containing emails from misconfigured exports
   sensitivity = PENDING_REVIEW
 
 application-debug-log:
-  trạng thái và correlationId, đôi khi có request body
-  sensitivity = cần đánh giá theo nội dung thực
+  status and correlationId, occasionally containing request bodies
+  sensitivity = requires evaluation based on actual content
 
 security-audit:
   actorRef, eventRef, action, timestamp
-  sensitivity = CONFIDENTIAL theo ví dụ
+  sensitivity = CONFIDENTIAL per example
 
 backup-and-test:
-  snapshot và bản sao phục vụ khôi phục/kiểm thử
-  sensitivity = phụ thuộc dữ liệu được sao chép
+  snapshots and copies for recovery/testing
+  sensitivity = depends on copied data
 ~~~
 
-Đội sản phẩm đề xuất: “Cứ giữ tất cả dữ liệu RESTRICTED 7 năm cho an toàn, CONFIDENTIAL 1 năm, INTERNAL 90 ngày và PUBLIC vô hạn”. Đây là **cách suy luận không đủ căn cứ**: thời hạn phụ thuộc mục đích, loại hồ sơ và nghĩa vụ, không thể tính chỉ từ sensitivity.
+The product team proposes: "Keep all RESTRICTED data for 7 years to be safe, CONFIDENTIAL for 1 year, INTERNAL for 90 days, and PUBLIC forever." This is **unsubstantiated reasoning**: duration depends on purpose, record type, and obligations, and cannot be derived solely from sensitivity.
 
-### Nhiệm vụ
+### Tasks
 
-1. Chỉ ra vì sao bảng thời hạn gắn cứng theo bốn nhãn có thể vừa giữ thừa vừa xóa sai.
-2. Đề xuất **retention class, purpose, trigger và policy owner** cho từng tài sản.
-3. Chọn những dữ liệu cần tối thiểu hóa trước khi áp dụng retention.
-4. Thiết kế luồng xử lý khi ticket đã đóng, có yêu cầu xóa hợp lệ nhưng đang tồn tại hold cho một tập bản ghi.
-5. Nêu cách xử lý bản sao trong cache, index, queue, export, log, backup và test.
-6. Đề xuất kiểm thử, metric và bằng chứng để chứng minh retention job hoạt động.
+1. Explain why fixed durations tied solely to the four labels can simultaneously over-retain and wrongly delete.
+2. Propose **retention class, purpose, trigger, and policy owner** for each asset.
+3. Identify data that must be minimized before applying retention.
+4. Design the handling flow when a ticket is closed with a valid deletion request while a hold exists on a subset of records.
+5. Specify how to handle copies in caches, indexes, queues, exports, logs, backups, and tests.
+6. Propose tests, metrics, and evidence proving retention jobs work.
 
-### Gợi ý lời giải
+### Solution Guidance
 
-**Câu 1 – Nhãn không phải đồng hồ.** Một token RESTRICTED có thể cần hết hạn nhanh, còn một hồ sơ bảo vệ cao có thể có nghĩa vụ lưu giữ riêng. Một file PUBLIC hết mục đích cũng không mặc nhiên tồn tại mãi. Không chọn thời hạn từ độ nhạy cảm mà thiếu mục đích và nghĩa vụ.
+**Question 1 – Labels are not clocks.** A RESTRICTED token may need rapid expiration, whereas a highly protected record may carry distinct retention obligations. A PUBLIC file whose purpose has ended need not live forever. Never pick durations from sensitivity without purpose and obligations.
 
-**Câu 2 – Ma trận chính sách.** customer-profile cần policy cho vòng đời kênh liên hệ; ticket cần trigger từ trạng thái đóng; attachment cần xét loại nội dung và nghĩa vụ riêng; staging cần expiry ngắn theo mục đích tạm; audit cần rule riêng theo mục đích truy vết; backup/test cần quản lý bản sao và vòng đời riêng. Thời hạn cụ thể chỉ được nhập khi có chính sách/nguồn xác định được phê duyệt.
+**Question 2 – Policy matrix.** `customer-profile` needs a contact-channel lifecycle policy; `support-tickets` needs a closure-state trigger; `support-attachments` require content-specific and obligation reviews; staging needs a short temporary-purpose expiry; audits need a separate traceability rule; backups/tests need copy governance and dedicated lifecycles. Concrete periods are entered only when backed by approved policies/sources.
 
-**Câu 3 – Tối thiểu hóa trước.** Nếu báo cáo chỉ cần số ticket theo tuần, không đưa email hay customerMessage vào staging. Log chỉ giữ metadata cần để gỡ lỗi; không ghi request body chứa dữ liệu cá nhân hoặc token. Với test, ưu tiên dữ liệu giả.
+**Question 3 – Minimize first.** If reports only need weekly ticket counts, omit email and `customerMessage` from staging. Logs keep only debugging metadata, avoiding request bodies with personal data or tokens. Tests prefer synthetic data.
 
-**Câu 4 – Hold có phạm vi.** Xác minh yêu cầu xóa và nghĩa vụ áp dụng, kiểm tra hold đã được phê duyệt cho những ticket nào. Chỉ hoãn hành động bị hold, bảo vệ dữ liệu trong thời gian giữ; xử lý phần không chịu hold theo policy. Khi dỡ hold, đánh giá lại retention và các bản sao, không mặc định xóa hoặc giữ vô hạn.
+**Question 4 – Scoped holds.** Verify the deletion request and applicable obligations, checking which tickets are under approved holds. Defer only held actions while protecting retained data; process non-held items per policy. Once holds lift, re-evaluate retention and copies rather than defaulting to permanent deletion or indefinite storage.
 
-**Câu 5 – Vòng đời bản sao.** Data map phải liệt kê cache, search index, retry/DLQ, report CSV, debug log, kho đối tác, backup và test. Mỗi bản có owner, quyền, policy version, expiry/invalidation và kết quả đối soát; backup theo vòng đời riêng, restore có kiểm soát.
+**Question 5 – Copy lifecycle.** Data maps must list caches, search indexes, retries/DLQs, CSV reports, debug logs, partner stores, backups, and test environments. Each copy needs an owner, permissions, policy version, expiry/invalidation, and reconciliation outcomes; backups follow separate lifecycles with controlled restores.
 
-**Câu 6 – Kiểm chứng.** Thử asset chưa đủ metadata, nhiều mục đích, hold, mở lại ticket, xóa idempotent, lỗi consumer, thay đổi policy trong lúc job chạy, dữ liệu phục hồi từ backup. Audit dùng assetRef và outcome; metric phản ánh phần chưa hoàn tất, không tuyên bố xóa toàn bộ khi còn đích không xác minh.
+**Question 6 – Verification.** Test assets missing metadata, multiple purposes, holds, reopened tickets, idempotent deletion, consumer failures, mid-job policy updates, and backup restores. Audits use `assetRef` and outcomes; metrics reflect incomplete work rather than claiming total deletion while unverified targets remain.
 
-## 19. Những sai lầm thường gặp
+## 19. Common Mistakes
 
-| Sai lầm | Vì sao không đúng | Cách cải thiện |
+| Mistake | Why It Is Wrong | Improvement |
 | --- | --- | --- |
-| RESTRICTED luôn giữ lâu nhất | Nhãn phản ánh rủi ro tiết lộ, không mặc định thời gian | Dựa vào purpose, record class và nghĩa vụ. |
-| PUBLIC giữ vô hạn | Công khai không đồng nghĩa nhu cầu lưu vô hạn | Áp dụng vòng đời theo mục đích. |
-| Nhãn CONFIDENTIAL là đủ để quyết định xóa | Thiếu trigger, chủ sở hữu và căn cứ | Kết hợp metadata nhiều trục. |
-| Chỉ gắn TTL vào database chính | Log/cache/export/index/backup còn dữ liệu | Kiểm kê, data map và xử lý bản sao. |
-| Legal hold áp dụng cho toàn bộ hệ thống | Dễ giữ thừa thông tin không liên quan | Hold có phạm vi, quyết định, ngày review. |
-| Job trả success nghĩa là đã xóa hết | Có thể còn consumer lỗi hoặc backup chưa hết hạn | Audit từng đích, đối soát và báo ngoại lệ. |
-| Dùng updatedAt để tính hạn của mọi bản ghi | Giá trị này có thể đổi do sync không liên quan | Xác định trigger nghiệp vụ từ SoR. |
-| Mã hóa xong có thể giữ lâu tùy ý | Mã hóa không làm mất yêu cầu tối thiểu hóa | Giới hạn thời gian và mục đích độc lập. |
-| Masking luôn làm dữ liệu ẩn danh | Có thể còn liên kết và bảng ánh xạ | Đánh giá bản dẫn xuất và người nhận. |
-| Test/log được coi ít nhạy cảm mặc định | Có thể chứa dữ liệu production hoặc token | Phân loại theo nội dung, TTL và cleanup. |
-| Rollback policy bằng cách khôi phục snapshot | Có thể mở lại dữ liệu/quyền đã thu hồi | Đối chiếu chính sách và yêu cầu hiện hành sau restore. |
-| Lưu nguyên payload trong deletion audit | Tái tạo một bản sao dữ liệu đã xử lý | Log metadata tối thiểu và quyền phù hợp. |
+| RESTRICTED is always kept longest | Labels reflect disclosure risk, not default lifespan | Base on purpose, record class, and obligations. |
+| PUBLIC is kept forever | Being public does not mean indefinite storage is needed | Apply purpose-based lifecycles. |
+| A CONFIDENTIAL label suffices to decide deletion | Lacks triggers, owners, and legal/policy basis | Combine multi-axis metadata. |
+| Apply TTL only to the primary database | Logs/caches/exports/indexes/backups still retain data | Inventory, data map, and handle copies. |
+| Legal hold applies across the entire system | Leads to over-retaining unrelated data | Scoped holds with decisions and review dates. |
+| Job success means everything is deleted | Failed consumers or unexpired backups may persist | Audit per target, reconcile, and report exceptions. |
+| Using `updatedAt` for every record's expiration | Value may change due to unrelated technical syncs | Define business triggers from SoRs. |
+| Once encrypted, data can be kept arbitrarily long | Encryption does not remove minimization requirements | Limit duration and purpose independently. |
+| Masking always anonymizes data | Linkability and mapping tables may remain | Evaluate derived assets and recipients. |
+| Test/logs are assumed low-sensitivity by default | May contain production data or tokens | Classify by content, apply TTLs and cleanup. |
+| Roll back policy by restoring a snapshot | May reopen revoked data or permissions | Reconcile current policies and requests post-restore. |
+| Store raw payloads in deletion audits | Recreates a copy of disposed data | Log minimal metadata with appropriate access controls. |
 
-## 20. Checklist tự đánh giá
+## 20. Self-Assessment Checklist
 
-- Tôi có phân biệt **sensitivity label, data category, processing purpose, record class và retention policy**?
-- Tôi hiểu vì sao **label không tự xác định số ngày lưu giữ**?
-- Chính sách có ghi **trigger, owner, căn cứ/nghĩa vụ và cách tính hạn** phù hợp?
-- Có quy tắc xử lý khi dữ liệu phục vụ **nhiều mục đích** hoặc có nghĩa vụ/hold xung đột?
-- Việc gắn nhãn mức cao có làm **chặt quyền và kiểm soát bản sao**, không tự kéo dài thời hạn?
-- Có chính sách riêng cho **source, staging, cache, queue, DLQ, index, export, log, backup và test**?
-- Có **hold theo phạm vi**, phê duyệt, ngày review và xử lý khi dỡ hold?
-- Policy engine có dùng **metadata từ nguồn tin cậy**, không tin client tự thay expireAt hay label?
-- Job xóa có **idempotency, kiểm tra policy tại thời điểm thực thi, retry, reconciliation và audit tối thiểu**?
-- Khi file thay label hoặc tạo bản dẫn xuất, có **đánh giá lại purpose và retention** thay vì tự kế thừa thời hạn?
-- Khi restore backup, có cơ chế tránh **phục hồi trái phép dữ liệu đã được xử lý hợp lệ**?
-- Có quản lý **vocabulary, retention policy, assignment và enforcement version** riêng?
-- Metric có phản ánh **quá hạn, thất bại, bản sao chưa xử lý và hold chưa được rà soát**, không chỉ số job thành công?
-- Có thể giải thích **ai duyệt chính sách, vì sao giữ/xóa và bằng chứng từng đích đã xử lý**?
+- Have I distinguished **sensitivity label, data category, processing purpose, record class, and retention policy**?
+- Do I understand why **labels do not independently determine retention days**?
+- Does the policy state **triggers, owners, basis/obligations, and calculation rules** appropriately?
+- Are there rules when data serves **multiple purposes** or has conflicting obligations/holds?
+- Does assigning a high label **tighten permissions and copy controls** without automatically extending retention?
+- Are there separate policies for **source, staging, cache, queue, DLQ, index, export, log, backup, and test**?
+- Is there **scoped hold handling** with approvals, review dates, and post-lift re-evaluation?
+- Does the policy engine use **metadata from trusted sources**, rejecting client-altered `expireAt` or labels?
+- Do deletion jobs enforce **idempotency, execution-time policy checks, retries, reconciliation, and minimal audits**?
+- When labels change or derived data is created, are **purposes and retention re-evaluated** instead of blindly inherited?
+- When restoring backups, are mechanisms in place to prevent **unauthorized resurrection of validly disposed data**?
+- Are **vocabulary, retention policy, assignment, and enforcement versions** managed separately?
+- Do metrics expose **overdue items, failures, unprocessed copies, and unreviewed holds** rather than just job success counts?
+- Can I explain **who approved the policy, why data is kept/deleted, and provide per-target disposal evidence**?
 
-**Kết quả học tập mong đợi:** người học thiết kế được retention policy có sử dụng nhãn phân loại như một trục kiểm soát, nhưng xác định thời hạn bằng mục đích, loại hồ sơ, nghĩa vụ và trigger cụ thể; xây dựng metadata và policy version phù hợp; thực thi xóa/giảm dữ liệu có hold, phân quyền, audit và đối soát; đồng thời quản trị log, bản sao, backup, dữ liệu kiểm thử và mọi đích liên quan trong vòng đời bảo vệ dữ liệu.
+**Expected Learning Outcome:** Learners can design retention policies using classification labels as one control axis while determining durations from concrete purposes, record classes, obligations, and triggers; build proper metadata and policy versioning; enforce deletion/reduction with holds, authorization, auditing, and reconciliation; and govern logs, copies, backups, test data, and all related destinations across the data protection lifecycle.

@@ -1,72 +1,72 @@
-# Management interface, health và metrics trong mạng được bảo vệ
+# Management Interface, Health, and Metrics in a Protected Network
 
-Một hệ thống Keycloak production cần được quan sát mà không mở rộng bề mặt truy cập công khai quá mức. Health endpoint giúp bộ điều phối quyết định khi nào đưa traffic vào một instance hoặc khi nào khởi động lại tiến trình. Metrics giúp phát hiện suy giảm, hiểu tải và điều tra sự cố. Cả hai đều cần một đường truy cập được bảo vệ, tách khỏi đường đăng nhập của người dùng.
+A production Keycloak system needs observability without overly expanding its public attack surface. Health endpoints help orchestrators decide when to send traffic to an instance or when to restart a process. Metrics help detect degradation, understand load, and investigate incidents. Both require a protected access path separated from user login paths.
 
-Trong chương **Bảo vệ sản xuất**, bài này trình bày management interface của Keycloak, cách bật health/metrics, ý nghĩa của từng tín hiệu và cách tổ chức mạng cho probe, Prometheus hoặc công cụ giám sát tương đương. Nội dung áp dụng cho nền tảng quản lý danh tính tập trung nói chung, không phụ thuộc vào Java hay Spring.
+In the **Production Hardening** chapter, this lesson covers Keycloak's management interface, how to enable health/metrics, what each signal means, and how to organize network access for probes, Prometheus, or equivalent monitoring tools. The content applies to centralized identity management platforms in general, independent of Java or Spring.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt management interface, Admin Console và Admin REST API.
-- Cấu hình đường dẫn, cổng và TLS của management interface.
-- Dùng đúng startup, liveness và readiness probe.
-- Thiết kế quyền truy cập mạng cho bộ điều phối và hệ thống thu thập metrics.
-- Nhận biết tình huống health báo tốt nhưng luồng đăng nhập vẫn lỗi.
-- Kiểm chứng việc không lộ health/metrics qua proxy hoặc Service công khai.
+- Distinguish the management interface, Admin Console, and Admin REST API.
+- Configure the path, port, and TLS of the management interface.
+- Use startup, liveness, and readiness probes correctly.
+- Design network access for orchestrators and metrics collection systems.
+- Recognize situations where health reports healthy while login flows still fail.
+- Verify that health/metrics are not exposed through public proxies or Services.
 
-Các tùy chọn và check có thể thay đổi giữa các phiên bản. Trước khi áp dụng, đối chiếu tài liệu và lệnh trợ giúp của đúng bản Keycloak, cùng phiên bản Operator hoặc nền tảng điều phối đang dùng. Các đoạn cấu hình dưới đây là ví dụ minh họa, không phải một bản triển khai hoàn chỉnh.
+Options and checks may vary across versions. Before applying them, verify against the documentation and help output of the exact Keycloak version, as well as the Operator or orchestration platform in use. Configuration snippets below are illustrative examples, not a complete deployment.
 
-## 2. Management interface phục vụ điều gì?
+## 2. What Does the Management Interface Serve?
 
-Keycloak có management interface riêng cho health và metrics. Khi các endpoint tương ứng được bật, cổng management mặc định là `9000`. Giao diện này có các tùy chọn riêng về host, port, relative path và TLS; nhiều giá trị có thể kế thừa từ HTTP server chính nếu không được cấu hình tường minh. [Keycloak — Management Interface](https://www.keycloak.org/server/management-interface).
+Keycloak has a dedicated management interface for health and metrics. When the corresponding endpoints are enabled, the default management port is `9000`. This interface has its own options for host, port, relative path, and TLS; many values inherit from the main HTTP server unless explicitly configured. [Keycloak — Management Interface](https://www.keycloak.org/server/management-interface).
 
-Ba bề mặt cần phân biệt:
+Three surfaces to distinguish:
 
-| Bề mặt | Mục đích | Đối tượng sử dụng |
+| Surface | Purpose | Audience |
 |---|---|---|
-| Endpoint OIDC/SAML và giao diện người dùng | Đăng nhập, cấp token, liên kết danh tính, account console | Người dùng và ứng dụng |
-| Admin Console và Admin REST API | Quản trị realm, client, người dùng và chính sách | Quản trị viên hoặc công cụ quản trị có quyền |
-| Management interface | Health, metrics và quan sát instance | Bộ điều phối, hệ thống giám sát, người vận hành được phép |
+| OIDC/SAML endpoints and user UI | Login, token issuance, identity linking, account console | Users and applications |
+| Admin Console and Admin REST API | Administer realms, clients, users, and policies | Authorized administrators or admin tools |
+| Management interface | Health, metrics, and instance observability | Orchestrators, monitoring systems, authorized operators |
 
-Tên “management” không có nghĩa đây là cổng Admin Console. Không cần mở cổng `9000` cho quản trị viên dùng trình duyệt để quản lý realm. Ngược lại, bảo vệ Admin Console bằng MFA không tự tạo cơ chế kiểm soát truy cập cho `/metrics`.
+The name "management" does not mean this is the Admin Console port. There is no need to open port `9000` for administrators using browsers to manage realms. Conversely, protecting the Admin Console with MFA does not create access control for `/metrics`.
 
 ```text
-Internet / ứng dụng
-    → reverse proxy công khai
-        → cổng dịch vụ Keycloak
+Internet / applications
+    → public reverse proxy
+        → Keycloak service port
 
-Mạng vận hành được phép
-    ├─ kubelet / bộ điều phối → health của từng instance
-    └─ collector metrics    → metrics của từng instance
-                              trên management interface
+Authorized operations network
+    ├─ kubelet / orchestrator → per-instance health
+    └─ metrics collector      → per-instance metrics
+                                on management interface
 ```
 
-Management interface nên có phạm vi truy cập nhỏ hơn đường dịch vụ công khai, nhưng vẫn phải đến được từ đúng nguồn phục vụ vận hành.
+The management interface should have a smaller access scope than the public service path, while remaining reachable from the right operational sources.
 
-## 3. Health và metrics trả lời các câu hỏi khác nhau
+## 3. Health and Metrics Answer Different Questions
 
-| Tín hiệu | Câu hỏi chính | Quyết định thường gắn với nó |
+| Signal | Key question | Decision typically tied to it |
 |---|---|---|
-| Startup | Đã đạt mốc khởi động cần thiết để tiếp tục giám sát bình thường chưa? | Cho phép các probe tiếp theo hoạt động |
-| Liveness | Tiến trình có đang ở trạng thái cần bị thay thế không? | Khởi động lại hoặc thay instance theo chính sách |
-| Readiness | Instance có sẵn sàng nhận request mới không? | Đưa vào hoặc rút khỏi tập backend phục vụ |
-| Metrics | Hệ thống đang xử lý tải và sử dụng tài nguyên như thế nào? | Cảnh báo, điều tra, hoạch định dung lượng |
-| Kiểm tra luồng từ bên ngoài | Người dùng hoặc ứng dụng có thực hiện được luồng cần thiết không? | Đánh giá trải nghiệm và khả năng phục vụ toàn tuyến |
+| Startup | Has the required startup milestone been reached to proceed with normal monitoring? | Allow subsequent probes to operate |
+| Liveness | Is the process in a state that requires replacement? | Restart or replace the instance per policy |
+| Readiness | Is the instance ready to accept new requests? | Add to or remove from the serving backend pool |
+| Metrics | How is the system handling load and utilizing resources? | Alerting, investigation, capacity planning |
+| External flow checks | Can users or applications complete required flows? | Evaluate end-to-end experience and service availability |
 
-Một endpoint metrics có thể scrape thành công trong khi database không dùng được. Một tiến trình còn sống cũng có thể chưa sẵn sàng phục vụ. Dùng chung một tín hiệu cho mọi quyết định thường tạo hành vi sai khi hệ thống gặp lỗi phụ thuộc.
+A metrics endpoint can scrape successfully while the database is unavailable. A live process may also not yet be ready to serve. Using one signal for every decision often produces wrong behavior during dependency failures.
 
-## 4. Bật health và metrics đúng thời điểm
+## 4. Enable Health and Metrics at the Right Time
 
-Trong mô hình build tối ưu hóa, bật các tính năng cần thiết ở bước build:
+In the optimized build model, enable required features during the build step:
 
 ```bash
 bin/kc.sh build --health-enabled=true --metrics-enabled=true
 ```
 
-`health-enabled` và `metrics-enabled` là các tùy chọn build. Khi dùng image đã build sẵn và chạy với `--optimized`, cần chắc rằng chúng đã nằm trong artifact đó; chỉ thêm biến runtime không đồng nghĩa image tối ưu hóa sẽ tự được build lại như mong đợi. [Keycloak — Health checks](https://www.keycloak.org/server/health), [Keycloak — Metrics](https://www.keycloak.org/server/configuration-metrics).
+`health-enabled` and `metrics-enabled` are build options. When using a pre-built image and running with `--optimized`, ensure they are already baked into that artifact; merely adding runtime variables does not mean an optimized image will automatically rebuild as expected. [Keycloak — Health checks](https://www.keycloak.org/server/health), [Keycloak — Metrics](https://www.keycloak.org/server/configuration-metrics).
 
-Ví dụ một tiến trình dùng HTTPS cho dịch vụ chính và certificate riêng cho management:
+Example of a process using HTTPS for the main service and a separate certificate for management:
 
 ```bash
 bin/kc.sh start --optimized \
@@ -79,38 +79,38 @@ bin/kc.sh start --optimized \
   --https-management-certificate-key-file=/run/management-tls/server.key
 ```
 
-Ví dụ giả định artifact đã bật health/metrics, các file certificate có quyền đọc phù hợp và cấu hình database/secret được cấp riêng. Certificate management cần phù hợp tên mà công cụ giám sát dùng để kết nối và xác minh.
+The example assumes the artifact has health/metrics enabled, certificate files have appropriate read permissions, and database/secret configuration is provided separately. The management certificate must match the name monitoring tools use to connect and verify.
 
-Địa chỉ bind của management phải được chọn theo môi trường. Trên VM có thể dùng địa chỉ mạng vận hành riêng; trong Pod thường cần listener mà kubelet và collector truy cập được. Bind chỉ vào loopback có thể khiến probe từ bên ngoài tiến trình không đến được, còn bind mọi interface cần đi kèm giới hạn mạng thích hợp.
+The management bind address must be chosen per environment. On VMs, a dedicated operations network address can be used; in Pods, a listener reachable by kubelet and collectors is usually needed. Binding only to loopback can prevent probes outside the process from reaching it, while binding all interfaces must be paired with proper network restrictions.
 
-## 5. Cổng, path và TLS là một hợp đồng kết nối
+## 5. Port, Path, and TLS Form a Connection Contract
 
-Một endpoint không chỉ là chuỗi `/health/ready`. Công cụ kiểm tra cần đúng cả đích, cổng, scheme và prefix:
+An endpoint is not just the string `/health/ready`. Probing tools need the right target, port, scheme, and prefix:
 
 ```text
 https://keycloak-0.management.example.net:9000/health/ready
 ```
 
-| Thành phần | Ví dụ | Điều cần xác nhận |
+| Component | Example | What to confirm |
 |---|---|---|
-| Host | `keycloak-0.management.example.net` | DNS hoặc discovery trỏ đúng instance |
-| Port | `9000` | Listener, Service và firewall cùng thống nhất |
-| Scheme | `https` | Khớp với management listener |
-| Path | `/health/ready` | Khớp relative path và loại check |
-| TLS trust | CA của management | Client xác minh certificate đúng |
-| Nguồn truy cập | Collector hoặc probe | Được phép qua chính sách mạng |
+| Host | `keycloak-0.management.example.net` | DNS or discovery points to the exact instance |
+| Port | `9000` | Listener, Service, and firewall agree |
+| Scheme | `https` | Matches management listener |
+| Path | `/health/ready` | Matches relative path and check type |
+| TLS trust | Management CA | Client verifies certificate properly |
+| Access source | Collector or probe | Permitted by network policy |
 
-Nếu không đặt `http-management-relative-path`, management path có thể kế thừa `http-relative-path`. Ví dụ một hệ thống chạy dưới `/auth` có thể cần đường `/auth/health/ready` thay vì `/health/ready`. Đặt relative path management tường minh giúp giảm phụ thuộc vào thay đổi đường public.
+If `http-management-relative-path` is not set, the management path may inherit `http-relative-path`. For instance, a system running under `/auth` might require `/auth/health/ready` instead of `/health/ready`. Setting an explicit management relative path reduces coupling to public path changes.
 
-Management có thể kế thừa HTTPS từ giao diện chính; nó không tự chuyển sang HTTP chỉ vì nằm trong mạng riêng. Tùy chọn `http-management-scheme=http` là một lựa chọn có chủ đích để chạy HTTP. Chỉ sử dụng khi thiết kế bảo vệ mạng và đường truyền đáp ứng yêu cầu, đồng thời cập nhật đúng probe và collector. [Keycloak — Management TLS and relative path](https://www.keycloak.org/server/management-interface).
+Management can inherit HTTPS from the main interface; it does not automatically switch to HTTP just because it sits on a private network. The `http-management-scheme=http` option is an intentional choice to run HTTP. Use it only when network protection and transport design satisfy requirements, and update probes and collectors accordingly. [Keycloak — Management TLS and relative path](https://www.keycloak.org/server/management-interface).
 
-Đổi port không phải cơ chế kiểm soát truy cập. Cổng không phổ biến vẫn có thể được phát hiện và truy cập nếu firewall hoặc policy cho phép.
+Changing the port is not an access control mechanism. Non-standard ports can still be discovered and accessed if firewalls or policies permit them.
 
-## 6. Dùng đúng các endpoint health
+## 6. Use Health Endpoints Properly
 
-Keycloak cung cấp các endpoint `/health/started`, `/health/live`, `/health/ready` và `/health`. Khi check thành công, phản hồi có HTTP `200`; khi thất bại, HTTP `503`. Body JSON mô tả trạng thái và có thể có danh sách check. [Keycloak — Health check endpoints](https://www.keycloak.org/server/health).
+Keycloak provides `/health/started`, `/health/live`, `/health/ready`, and `/health`. When checks succeed, responses return HTTP `200`; when failing, HTTP `503`. The JSON body describes status and may list individual checks. [Keycloak — Health check endpoints](https://www.keycloak.org/server/health).
 
-Ví dụ phản hồi tối thiểu:
+Minimal example response:
 
 ```json
 {
@@ -119,35 +119,35 @@ Ví dụ phản hồi tối thiểu:
 }
 ```
 
-Danh sách check rỗng không tự chứng minh rằng mọi phụ thuộc đã được kiểm tra. Phải biết endpoint nào được gọi, check nào được bật và điều kiện để check xuất hiện.
+An empty check list does not prove all dependencies were checked. You must know which endpoint is called, which checks are enabled, and the conditions under which checks appear.
 
-### Startup: tạo khoảng thời gian khởi động phù hợp
+### Startup: Provide an Appropriate Startup Window
 
-Startup probe giúp tránh liveness can thiệp quá sớm trong giai đoạn khởi động. Tuy nhiên, ý nghĩa mốc “started” còn phụ thuộc hành vi bootstrap của phiên bản Keycloak. Không dùng việc cổng đã mở hoặc startup endpoint đã thành công làm bằng chứng duy nhất rằng instance có thể nhận toàn bộ traffic.
+A startup probe helps avoid liveness interfering too early during startup. However, the meaning of "started" depends on the Keycloak version's bootstrap behavior. Do not use an open port or a successful startup endpoint as the sole proof that the instance can handle all traffic.
 
-Với cơ chế bootstrap bất đồng bộ được mô tả trong tài liệu hiện hành, HTTP/management endpoint có thể mở khi khởi tạo vẫn đang tiến hành. Readiness mới là tín hiệu cần dùng để chờ instance hoàn tất phần khởi tạo phục vụ. [Keycloak — Server bootstrap behavior](https://www.keycloak.org/server/configuration-production#_server_bootstrap_behavior).
+With the asynchronous bootstrap mechanism described in current documentation, HTTP/management endpoints may open while initialization is still progressing. Readiness is the signal to use when waiting for the instance to complete serving initialization. [Keycloak — Server bootstrap behavior](https://www.keycloak.org/server/configuration-production#_server_bootstrap_behavior).
 
-### Liveness: tránh biến lỗi phụ thuộc thành vòng lặp restart
+### Liveness: Avoid Turning Dependency Errors into Restart Loops
 
-Liveness phục vụ quyết định thay tiến trình. Nếu database tạm thời gián đoạn, khởi động lại tất cả instance liên tục có thể tăng áp lực kết nối và làm chậm phục hồi.
+Liveness serves process-replacement decisions. If the database experiences a temporary outage, continuously restarting all instances can increase connection pressure and slow recovery.
 
-Không trỏ liveness vào endpoint tổng hợp `/health` chỉ vì tên ngắn hơn. Cũng không dùng một luồng đăng nhập phụ thuộc database, LDAP và IdP bên ngoài làm liveness của tiến trình Keycloak.
+Do not point liveness to the aggregate `/health` endpoint just because the name is shorter. Nor should you use a login flow dependent on the database, LDAP, and external IdPs as the liveness check for the Keycloak process.
 
-### Readiness: quyết định nhận request mới
+### Readiness: Deciding Whether to Receive New Requests
 
-Readiness thất bại nên khiến bộ định tuyến ngừng đưa request mới đến instance theo khả năng của nền tảng. Nó không nhất thiết đóng mọi kết nối đang tồn tại ngay lập tức và không tự đồng nghĩa tiến trình phải bị kill.
+A failed readiness probe should cause the router to stop sending new requests to the instance per platform capabilities. It does not necessarily close all existing connections immediately and does not automatically mean the process should be killed.
 
-Khi toàn bộ instance cùng mất một phụ thuộc chung, readiness có thể thất bại trên tất cả. Load balancer cần có hành vi rõ ràng khi không còn backend ready; không tự coi mọi backend là khỏe chỉ để luôn trả một kết quả kết nối.
+When all instances lose a shared dependency simultaneously, readiness may fail across all of them. The load balancer needs clear behavior when zero backends are ready; do not treat every backend as healthy just to always return a connection result.
 
-### Check database cần cấu hình liên quan
+### Database Checks Require Related Configuration
 
-Theo tài liệu Keycloak, health check database dựa trên trạng thái connection pool và yêu cầu metrics được bật. Vì vậy chỉ thấy `/health/ready` tồn tại chưa đủ để biết có kiểm tra database. Cần xác nhận check thực sự xuất hiện và kiểm thử khi database gặp lỗi. [Keycloak — Available health checks](https://www.keycloak.org/server/health#_available_checks).
+According to Keycloak documentation, database health checks rely on connection pool status and require metrics to be enabled. Seeing `/health/ready` exist is therefore not enough to know database checking is active. Confirm the check actually appears and test during database failure. [Keycloak — Available health checks](https://www.keycloak.org/server/health#_available_checks).
 
-Trạng thái connection pool cũng không chứng minh mọi truy vấn nghiệp vụ, dữ liệu hoặc tích hợp bên ngoài đều hoạt động. Sức khỏe ứng dụng cần được đánh giá thêm bằng metrics và kiểm tra luồng phù hợp.
+Connection pool status also does not prove every business query, data integrity, or external integration works. Application health must also be assessed via metrics and appropriate flow checks.
 
-## 7. Ví dụ probe trong Kubernetes
+## 7. Kubernetes Probe Example
 
-Mảnh container specification dưới đây minh họa ba probe riêng, giả định management dùng HTTPS, path ở root và không yêu cầu client certificate từ kubelet:
+The container specification snippet below illustrates three separate probes, assuming management uses HTTPS at root path and does not require a client certificate from kubelet:
 
 ```yaml
 ports:
@@ -182,43 +182,43 @@ livenessProbe:
   failureThreshold: 3
 ```
 
-Các khoảng thời gian là minh họa, cần chọn dựa trên dữ liệu khởi động, tải và độ trễ thực tế. `startupProbe` thành công sẽ cho phép readiness/liveness hoạt động theo quy tắc Kubernetes; nó không chuyển Pod sang ready thay cho readiness probe. [Kubernetes — Startup, liveness and readiness probes](https://kubernetes.io/docs/concepts/workloads/pods/probes/).
+Intervals are illustrative and should be chosen based on observed startup times, load, and real latency. A succeeding `startupProbe` allows readiness/liveness to start per Kubernetes rules; it does not transition the Pod to ready in place of the readiness probe. [Kubernetes — Startup, liveness and readiness probes](https://kubernetes.io/docs/concepts/workloads/pods/probes/).
 
-Một đặc điểm cần biết là HTTP probe với `scheme: HTTPS` của kubelet bỏ qua xác minh certificate server. Vì vậy probe thành công không phải bằng chứng certificate management đang được collector hoặc client khác tin cậy. Cần kiểm tra TLS riêng bằng công cụ có xác minh CA và hostname. [Kubernetes — HTTP probes](https://kubernetes.io/docs/concepts/workloads/pods/probes/#http-probes).
+An important nuance is that kubelet's HTTP probes with `scheme: HTTPS` skip server certificate verification. A passing probe is therefore not evidence that the management certificate is trusted by collectors or other clients. Verify TLS separately with a tool that validates CA and hostname. [Kubernetes — HTTP probes](https://kubernetes.io/docs/concepts/workloads/pods/probes/#http-probes).
 
-Nếu cần management mTLS với client certificate bắt buộc, native HTTP probe này không tự cung cấp certificate client theo cấu hình trên. Cần chọn cơ chế probe khác phù hợp hoặc thiết kế đường health riêng được bảo vệ. Không thay đổi chính sách mTLS của toàn bộ listener mà chưa đánh giá cả health và metrics.
+If management mTLS with mandatory client certificates is required, this native HTTP probe does not supply a client certificate under the configuration above. Select another suitable probe mechanism or design a separate protected health path. Never change the mTLS policy of the entire listener without evaluating both health and metrics.
 
-## 8. Metrics: thu thập dữ liệu mà không đưa endpoint ra public
+## 8. Metrics: Collecting Data Without Making Endpoints Public
 
-Khi bật metrics, Keycloak công bố `/metrics` trên management interface theo cấu hình. Đầu ra dùng định dạng OpenMetrics/Prometheus. Nhóm metric và tên cụ thể phụ thuộc phiên bản, tính năng và cấu hình đã bật. [Keycloak — Gaining insights with metrics](https://www.keycloak.org/server/configuration-metrics).
+When metrics are enabled, Keycloak exposes `/metrics` on the management interface as configured. Output uses OpenMetrics/Prometheus format. Specific metric groups and names depend on version, features, and enabled configuration. [Keycloak — Gaining insights with metrics](https://www.keycloak.org/server/configuration-metrics).
 
-Các nhóm dữ liệu hữu ích có thể gồm:
+Useful data groups may include:
 
-| Nhóm | Câu hỏi điều tra |
+| Group | Investigation question |
 |---|---|
-| HTTP | Tỷ lệ lỗi hoặc thời gian xử lý có tăng không? |
-| Database pool | Có chờ kết nối hoặc sử dụng gần hết pool không? |
-| Cache/cluster | Có thay đổi bất thường liên quan phân phối hoặc cache không? |
-| Tài nguyên tiến trình | CPU, bộ nhớ hoặc áp lực tài nguyên có tương quan sự cố không? |
-| Hoạt động danh tính khi được bật | Lưu lượng đăng nhập hoặc sự kiện cần quan sát có thay đổi không? |
+| HTTP | Are error rates or processing times increasing? |
+| Database pool | Is connection waiting occurring or is the pool nearly exhausted? |
+| Cache/cluster | Are there unusual changes related to distribution or caching? |
+| Process resources | Do CPU, memory, or resource pressures correlate with incidents? |
+| Identity activity when enabled | Has login traffic or observable events changed? |
 
-Không mặc định mọi metric đều có sẵn chỉ vì endpoint trả `200`. Cần kiểm tra catalog thực tế và điều kiện bật tính năng. Nếu dùng histogram, đánh giá chi phí số lượng time series và bucket trước khi bật rộng.
+Do not assume every metric is available just because the endpoint returns `200`. Check the actual catalog and feature-enablement conditions. When using histograms, assess time-series and bucket cardinality costs before enabling widely.
 
-### Vì sao metrics vẫn cần hạn chế truy cập?
+### Why Do Metrics Still Need Access Restrictions?
 
-Metrics có thể tiết lộ phiên bản, tên thành phần, hostname, topology, lượng hoạt động hoặc đặc điểm tải. Metric label được cấu hình không phù hợp còn có thể đưa định danh cá nhân hoặc dữ liệu nhạy cảm vào hệ thống giám sát.
+Metrics can reveal versions, component names, hostnames, topology, activity volume, or load characteristics. Improperly configured metric labels can also introduce personal identifiers or sensitive data into monitoring systems.
 
-Không dùng username, email, token, session ID hoặc chuỗi tùy ý từ request làm label. Điều này vừa tạo nguy cơ lộ dữ liệu vừa làm tăng cardinality. Bảo vệ cả kho metrics, dashboard, snapshot dashboard và đường remote write; đóng endpoint nguồn không tự thu hồi dữ liệu đã được sao chép sang hệ thống giám sát.
+Never use usernames, emails, tokens, session IDs, or arbitrary request strings as labels. That creates both data exposure risks and cardinality explosions. Protect the metrics store, dashboards, dashboard snapshots, and remote-write paths as well; locking down the source endpoint does not revoke data already copied into monitoring backends.
 
-### Thu thập theo từng instance
+### Scraping Per Instance
 
-Collector nên phân biệt từng instance. Nếu scrape một địa chỉ load balancer ngẫu nhiên phân phối đến nhiều node, nhãn target có thể không phản ánh tiến trình thực sự trả dữ liệu, làm sai cách đọc counter hoặc che mất node đang lỗi.
+Collectors should distinguish individual instances. Scraping a load-balanced address that randomly distributes to multiple nodes can cause target labels not to reflect the actual process returning data, corrupting counter interpretation or masking a failing node.
 
-Trong Kubernetes, có thể dùng service discovery phù hợp để thu thập endpoint từng Pod. Với VM hoặc hệ thống nhỏ, có thể khai báo target trực tiếp và duy trì inventory. Chính sách service discovery phải bao phủ cả instance đang khởi động hoặc chưa ready khi cần quan sát trạng thái đó.
+In Kubernetes, use appropriate service discovery to scrape individual Pod endpoints. On VMs or small systems, declare targets directly and maintain inventory. Service discovery policies must also cover starting or unready instances when observing those states is needed.
 
-## 9. Ví dụ Prometheus scrape qua HTTPS
+## 9. Example: Prometheus Scrape Over HTTPS
 
-Giả sử mỗi target có DNS nội bộ và certificate hợp lệ cho DNS đó:
+Assume each target has internal DNS and a valid certificate for that DNS name:
 
 ```yaml
 scrape_configs:
@@ -235,38 +235,38 @@ scrape_configs:
           - keycloak-1.management.example.net:9000
 ```
 
-Nếu management yêu cầu mTLS, cấu hình client certificate và key theo cơ chế collector hỗ trợ, cấp quyền đọc hẹp và lập kế hoạch gia hạn. Prometheus hỗ trợ cấu hình TLS, target discovery và giới hạn thời gian scrape; timeout không được lớn hơn khoảng scrape. [Prometheus — Configuration](https://prometheus.io/docs/prometheus/latest/configuration/configuration/).
+If management requires mTLS, configure client certificate and key as supported by the collector, grant narrow read permissions, and plan renewal. Prometheus supports TLS configuration, target discovery, and scrape timeouts; timeout must not exceed the scrape interval. [Prometheus — Configuration](https://prometheus.io/docs/prometheus/latest/configuration/configuration/).
 
-Không bật `insecure_skip_verify` như giải pháp lâu dài cho lỗi CA hoặc hostname. Thay vào đó kiểm tra SAN, DNS, chuỗi certificate, thời hạn và nguồn CA mà collector đang dùng.
+Do not enable `insecure_skip_verify` as a permanent fix for CA or hostname errors. Instead check SANs, DNS, certificate chain, expiration, and the CA source the collector uses.
 
-Prometheus tạo metric `up` cho kết quả scrape của target. Ví dụ:
+Prometheus generates the `up` metric for target scrape outcomes. For example:
 
 ```promql
 up{job="keycloak-management"} == 0
 ```
 
-Biểu thức này tìm target có lần scrape thất bại, không chứng minh target readiness đang `DOWN`, cũng không xác nhận người dùng đăng nhập thành công. Target biến mất khỏi discovery còn cần kiểm tra inventory hoặc cảnh báo mất target, vì một chuỗi không còn được thu thập không đơn giản tiếp tục xuất hiện với giá trị `0`. [Prometheus — Jobs and instances](https://prometheus.io/docs/concepts/jobs_instances/).
+This expression finds targets whose scrape failed; it does not prove target readiness is `DOWN`, nor does it confirm user logins succeed. Targets vanishing from discovery also require inventory checks or missing-target alerts, since a series no longer scraped does not simply continue appearing with value `0`. [Prometheus — Jobs and instances](https://prometheus.io/docs/concepts/jobs_instances/).
 
-## 10. Thiết kế mạng được bảo vệ
+## 10. Protected Network Design
 
-Tách cổng giúp tổ chức luồng, nhưng mức bảo vệ đến từ việc giới hạn ai có thể đến listener đó.
+Separating ports organizes traffic, while actual protection comes from restricting who can reach that listener.
 
-| Nguồn | Đích | Mục đích | Chính sách minh họa |
+| Source | Target | Purpose | Illustrative policy |
 |---|---|---|---|
-| Public reverse proxy | Cổng dịch vụ chính | OIDC/SAML và giao diện public | Cho phép theo thiết kế dịch vụ |
-| Kubelet/bộ điều phối | Management health | Startup, readiness, liveness | Cho phép đường kiểm tra đã xác định |
-| Collector được duyệt | Management metrics | Thu thập theo instance | Cho phép đúng nguồn và cổng |
-| Người dùng Internet | Management | Không có nhu cầu thông thường | Chặn |
-| Workload không liên quan | Management | Không có nhu cầu mặc định | Chặn theo phân đoạn mạng |
-| Nhóm vận hành | Công cụ giám sát hoặc đường kiểm tra được quản trị | Điều tra | Cấp quyền có chủ đích |
+| Public reverse proxy | Main service port | OIDC/SAML and public UI | Allow per service design |
+| Kubelet / orchestrator | Management health | Startup, readiness, liveness | Allow defined check path |
+| Approved collector | Management metrics | Per-instance collection | Allow exact source and port |
+| Internet users | Management | No normal need | Block |
+| Unrelated workloads | Management | No default need | Block via network segmentation |
+| Operations team | Monitoring tools or managed check path | Investigation | Grant access intentionally |
 
-Trên VM hoặc cloud, dùng firewall/security group và địa chỉ bind phù hợp. Trong Kubernetes, không tạo `NodePort`, `LoadBalancer` hoặc Ingress public cho management nếu không có yêu cầu và thiết kế bảo vệ tương ứng.
+On VMs or cloud, use firewalls/security groups and appropriate bind addresses. In Kubernetes, do not create a `NodePort`, `LoadBalancer`, or public Ingress for management unless required and backed by a matching protection design.
 
-`ClusterIP` chỉ tạo Service nội bộ; nó không tự ngăn các Pod khác gọi Service hoặc Pod IP. Nếu cluster mặc định cho phép mọi Pod giao tiếp, management vẫn có thể bị truy cập rộng trong cluster.
+`ClusterIP` only creates an internal Service; it does not prevent other Pods from calling the Service or Pod IPs. If the cluster allows all Pods to communicate by default, management can still be broadly accessible within the cluster.
 
-### Giới hạn bằng NetworkPolicy
+### Restricting with NetworkPolicy
 
-Ví dụ một **mảnh ingress rule** cho phép collector có nhãn chỉ định trong namespace `monitoring` đến cổng management:
+Example of an **ingress rule snippet** allowing collectors with a specified label in the `monitoring` namespace to reach the management port:
 
 ```yaml
 ingress:
@@ -282,55 +282,55 @@ ingress:
         port: 9000
 ```
 
-Đây chưa phải NetworkPolicy hoàn chỉnh để áp dụng. Cần đặt vào policy chọn đúng Pod Keycloak, đồng thời duy trì các luồng cần thiết khác như traffic dịch vụ và kết nối cluster. Hai selector cùng một phần tử `from` thể hiện điều kiện kết hợp; tách chúng thành hai phần tử sẽ tạo phạm vi cho phép khác.
+This is not yet a complete NetworkPolicy ready to apply. It must sit inside a policy selecting the right Keycloak Pods while maintaining other necessary flows such as service traffic and cluster connections. Two selectors under the same `from` item express an AND condition; splitting them into two list items creates a different allowance scope.
 
-NetworkPolicy cần CNI có thực thi; các policy áp dụng cho cùng Pod được cộng hợp, nên một rule rộng ở policy khác có thể vẫn cho phép truy cập. Traffic từ node chạy Pod và các trường hợp host networking còn cần được đánh giá theo mô hình mạng thực tế. [Kubernetes — Network Policies](https://kubernetes.io/docs/concepts/services-networking/network-policies/).
+NetworkPolicy requires an enforcing CNI; policies applying to the same Pod are additive, so a broad rule in another policy can still permit access. Traffic from the node running the Pod and host-networking cases also require evaluation under the real network model. [Kubernetes — Network Policies](https://kubernetes.io/docs/concepts/services-networking/network-policies/).
 
-Đừng chỉ kiểm tra Service: phải thử cả Pod IP, node/host port nếu có và đường reverse proxy để biết không còn đường đi vòng.
+Do not test only the Service: test Pod IPs, node/host ports if any, and reverse proxy paths to confirm no bypass paths remain.
 
-## 11. TLS, mTLS và quyền truy cập là những lớp bổ sung
+## 11. TLS, mTLS, and Access Controls Are Complementary Layers
 
-TLS giúp bảo vệ kênh và xác minh server khi client kiểm tra đúng certificate. TLS server một chiều không tự xác định collector nào được quyền đọc endpoint. Nếu tất cả workload đều đến được cổng và không có cơ chế hạn chế khác, chúng vẫn có thể yêu cầu dữ liệu qua HTTPS.
+TLS protects the channel and verifies the server when clients validate the certificate properly. One-way server TLS does not determine which collectors are authorized to read an endpoint. If every workload can reach the port and no other restriction exists, they can still request data over HTTPS.
 
-Có thể kết hợp phân đoạn mạng với mTLS hoặc một lớp truy cập được quản trị. Tuy nhiên, cần hiểu chính xác lớp nào thực hiện xác thực và ai được cấp credential. Không mặc định phiên đăng nhập Admin Console được áp dụng cho health/metrics.
+Network segmentation can be combined with mTLS or a managed access layer. However, know precisely which layer authenticates and who holds credentials. Do not assume Admin Console login sessions apply to health/metrics.
 
-Một điểm dễ gặp là management kế thừa cấu hình yêu cầu client certificate từ giao diện chính. Khi đó probe không có certificate có thể thất bại ngay ở TLS, trước khi health check được gọi. Keycloak có tùy chọn riêng cho client authentication của management trong các phiên bản hỗ trợ; việc chọn `none`, `request` hay `required` phải khớp với toàn bộ nguồn probe/collector. [Keycloak — mTLS and management client authentication](https://www.keycloak.org/server/mutual-tls).
+A common pitfall is management inheriting client certificate requirements from the main interface. Probes lacking a certificate can then fail right at TLS before the health check is even invoked. Keycloak has separate options for management client authentication in supported versions; choosing `none`, `request`, or `required` must match all probe/collector sources. [Keycloak — mTLS and management client authentication](https://www.keycloak.org/server/mutual-tls).
 
-Chính sách bảo vệ cần tránh vòng phụ thuộc không cần thiết: một probe dùng để biết Keycloak có sẵn sàng không mà trước hết phải đăng nhập vào chính Keycloak có thể thất bại khi hệ thống đang cần được chẩn đoán.
+Protection policies should avoid unnecessary circular dependencies: a probe checking whether Keycloak is ready that first must log into Keycloak itself can fail precisely when the system needs diagnosis.
 
-## 12. Chống vòng lặp restart và cảnh báo nhiễu
+## 12. Preventing Restart Loops and Noisy Alerts
 
-Xét tình huống database gián đoạn trong hai phút:
+Consider a two-minute database outage:
 
 ```text
-Database không dùng được
-    → readiness có thể DOWN
-    → bộ định tuyến ngừng gửi request mới
-    → tiến trình vẫn còn sống và tiếp tục quan sát được
-    → database phục hồi
-    → readiness được đánh giá lại
-    → instance trở lại phục vụ
+Database unavailable
+    → readiness may go DOWN
+    → router stops sending new requests
+    → process stays alive and remains observable
+    → database recovers
+    → readiness is re-evaluated
+    → instance returns to serving
 ```
 
-Nếu liveness cũng phụ thuộc cùng tín hiệu database và kill liên tục, các instance có thể đồng loạt restart, tạo nhiều kết nối mới và làm tăng thời gian phục hồi. Vì vậy mỗi hành động cần tín hiệu đúng, cùng ngưỡng đủ để tránh phản ứng với một dao động ngắn.
+If liveness also depends on the same database signal and continuously kills processes, instances can restart simultaneously, creating bursts of new connections and lengthening recovery time. Each action therefore needs the right signal along with thresholds large enough to avoid reacting to brief blips.
 
-Cũng không đặt timeout quá ngắn chỉ để “phát hiện nhanh”. Khi CPU bị tranh chấp, probe có thể timeout dù tiến trình vẫn có thể phục hồi. Chọn period, timeout, failure threshold và số replica dựa trên quan sát; kiểm thử dưới tải và trong giai đoạn migration, khởi động hoặc graceful shutdown.
+Also avoid setting timeouts too short just to "detect fast." Under CPU contention, probes may time out even while the process can still recover. Choose periods, timeouts, and failure thresholds based on observation; test under load and during migrations, startup, or graceful shutdown.
 
-Đối với cảnh báo, phân biệt:
+For alerting, distinguish:
 
-- Không kết nối được endpoint management.
-- Kết nối được nhưng readiness đang `DOWN`.
-- Scrape thành công nhưng tỷ lệ lỗi hoặc độ trễ dịch vụ tăng.
-- Một instance lỗi nhưng cụm còn đủ dung lượng.
-- Nhiều instance cùng lỗi do một phụ thuộc chung.
+- Cannot connect to the management endpoint.
+- Connectable, but readiness is `DOWN`.
+- Scrape succeeds, yet service error rate or latency increases.
+- One instance fails while the cluster retains sufficient capacity.
+- Multiple instances fail together due to a shared dependency.
 
-Phân biệt các trường hợp này giúp định tuyến xử lý đến đúng nhóm mà không coi mọi vấn đề là “Keycloak đã chết”.
+Distinguishing these cases helps route remediation to the right team without treating every issue as "Keycloak is dead."
 
-## 13. Kiểm tra trước khi chấp nhận cấu hình
+## 13. Pre-Acceptance Verification Checks
 
-### Kiểm tra endpoint từ nguồn được phép
+### Check Endpoints from an Authorized Source
 
-Dùng công cụ có CA phù hợp, ví dụ:
+Use a tool with the appropriate CA, for example:
 
 ```bash
 curl --fail --silent --show-error \
@@ -342,57 +342,57 @@ curl --fail --silent --show-error \
   'https://keycloak-0.management.example.net:9000/metrics'
 ```
 
-Khi cần chẩn đoán health `503`, thu thập HTTP status và body bằng cách phù hợp vì tùy chọn `--fail` có thể làm công cụ không hiển thị body lỗi. Không suy ra mọi lỗi từ mã thoát chung; TLS failure, timeout, `404` và health `503` có nguyên nhân khác nhau.
+When diagnosing a `503` health status, capture HTTP status and body appropriately since `--fail` may suppress displaying error bodies. Do not infer every failure from a generic exit code; TLS failures, timeouts, `404`, and health `503` have different root causes.
 
-Công cụ kiểm tra có thể chạy từ máy vận hành hoặc Pod được phép. Không mặc định image Keycloak tối giản đã có sẵn `curl`, shell hoặc các tiện ích để chạy exec probe.
+Check tools can run from an operations host or an authorized Pod. Do not assume minimal Keycloak images include `curl`, a shell, or utilities for running exec probes.
 
-### Kiểm tra không bị công khai
+### Check Non-Exposure
 
-Từ mạng ngoài, thử đường public `/health`, `/health/ready` và `/metrics`, cả với prefix cũ hoặc đường rewrite đang dùng. Đồng thời xác nhận không truy cập trực tiếp được cổng management qua địa chỉ public của node hoặc load balancer.
+From an external network, probe public `/health`, `/health/ready`, and `/metrics`, including any legacy prefixes or active rewrite paths. Also confirm the management port cannot be reached directly via node public addresses or load balancers.
 
-Kết quả mong đợi là không lấy được dữ liệu health/metrics qua đường không được phép. Một `404` ở hostname public chỉ chứng minh đường đó không trả dữ liệu; vẫn cần kiểm tra các đường trực tiếp khác.
+The expected result is obtaining no health/metrics data through unauthorized paths. A `404` on the public hostname only proves that path does not return data; other direct paths must still be tested.
 
-### Kiểm thử trạng thái thay đổi
+### Test State Transitions
 
-Trong môi trường thử nghiệm, thực hiện có kiểm soát:
+In a test environment, run in a controlled manner:
 
-1. Khởi động chậm và xác nhận traffic chưa vào trước readiness.
-2. Làm gián đoạn database, quan sát check, readiness và số lần restart.
-3. Khôi phục phụ thuộc, kiểm tra instance quay lại phục vụ.
-4. Ngắt đường collector, phân biệt scrape failure với lỗi ứng dụng.
-5. Đổi certificate hoặc CA thử nghiệm, kiểm tra collector phát hiện lỗi trust.
-6. Thử từ một Pod không được phép và xác nhận chính sách mạng chặn truy cập.
-7. Dừng một instance có graceful shutdown, quan sát rút traffic và metrics còn thu được trong giai đoạn chuyển tiếp.
+1. Slow startup and confirm traffic does not enter before readiness.
+2. Disrupt the database; observe checks, readiness, and restart counts.
+3. Restore the dependency; verify instances return to serving.
+4. Cut off the collector path; distinguish scrape failures from application errors.
+5. Swap a test certificate or CA; verify the collector detects trust errors.
+6. Test from an unauthorized Pod and confirm network policy blocks access.
+7. Stop an instance with graceful shutdown; observe traffic draining and metrics still scraped during transition.
 
-Không dùng thử nghiệm gây lỗi phụ thuộc trực tiếp trên production nếu chưa có kế hoạch vận hành tương ứng.
+Never run dependency-fault tests directly against production without a corresponding operational plan.
 
-## 14. Chẩn đoán nhanh
+## 14. Quick Diagnostics
 
-| Triệu chứng | Điều cần kiểm tra |
+| Symptom | What to check |
 |---|---|
-| `404` ở `/health/ready` | Feature chưa build, sai interface, sai port hoặc prefix |
-| Kết nối bị từ chối | Listener chưa mở, sai bind address, startup chưa đến mốc phù hợp |
-| Timeout | Routing, firewall, NetworkPolicy, quá tải hoặc timeout quá ngắn |
-| TLS handshake lỗi | Sai scheme, CA, certificate, mTLS hoặc protocol |
-| Readiness `UP` nhưng thiếu check database | Metrics/check chưa được bật hoặc điều kiện phiên bản không khớp |
-| Kubelet probe tốt nhưng Prometheus TLS lỗi | Probe HTTPS không xác minh certificate như collector |
-| Prometheus `up=1` nhưng đăng nhập lỗi | Scrape chỉ xác nhận lấy được metrics; cần xem readiness và luồng thực tế |
-| Nhiều restart khi database lỗi | Liveness dùng sai endpoint hoặc phụ thuộc quá nhiều |
-| Management gọi được từ mọi namespace | Service nội bộ chưa có phân đoạn mạng đủ chặt |
-| Đã có NetworkPolicy nhưng vẫn truy cập được | CNI, selector, policy cộng hợp, đường node hoặc host networking |
+| `404` at `/health/ready` | Feature not built in, wrong interface, wrong port, or wrong prefix |
+| Connection refused | Listener not open, wrong bind address, startup not yet at required stage |
+| Timeout | Routing, firewall, NetworkPolicy, overload, or overly short timeout |
+| TLS handshake error | Wrong scheme, CA, certificate, mTLS, or protocol |
+| Readiness `UP` but missing database check | Metrics/check not enabled or version conditions mismatch |
+| Kubelet probe passes but Prometheus TLS fails | HTTPS probe does not verify certificates like collector does |
+| Prometheus `up=1` yet login fails | Scrape only confirms fetching metrics; check readiness and real flows |
+| Many restarts during database outage | Liveness uses wrong endpoint or depends on too much |
+| Management reachable from all namespaces | Internal Service lacks sufficiently tight network segmentation |
+| NetworkPolicy exists yet access still works | CNI, selector, additive policies, node path, or host networking |
 
-## 15. Những quyết định cần ghi lại trong thiết kế
+## 15. Design Decisions to Document
 
-Đội triển khai cần thống nhất:
+The deployment team must align on:
 
-- Phiên bản Keycloak và artifact nào đã bật health/metrics.
-- Host, port, scheme, prefix và CA của management interface.
-- Nguồn nào được phép gọi health hoặc scrape metrics.
-- Check nào xuất hiện ở readiness, đặc biệt check database và cluster nếu có.
-- Endpoint tương ứng với startup, liveness và readiness; ngưỡng phản ứng.
-- Cách bảo vệ Service, Pod IP, node port và đường proxy.
-- Cách xác thực collector nếu cần, cùng việc cấp/gia hạn certificate.
-- Quy tắc dữ liệu metrics, cardinality, retention và quyền xem dashboard.
-- Bằng chứng kiểm thử trạng thái lỗi, khôi phục và chặn truy cập ngoài phạm vi.
+- Which Keycloak version and artifact has health/metrics enabled.
+- Host, port, scheme, prefix, and CA of the management interface.
+- Which sources are authorized to call health or scrape metrics.
+- Which checks appear in readiness, especially database and cluster checks if applicable.
+- Which endpoints map to startup, liveness, and readiness, plus reaction thresholds.
+- How Services, Pod IPs, node ports, and proxy paths are protected.
+- How collectors authenticate if required, plus certificate issuance/renewal.
+- Metrics data rules, cardinality, retention, and dashboard viewing permissions.
+- Test evidence for failure states, recovery, and blocking out-of-scope access.
 
-Management interface được bảo vệ giúp hệ thống vẫn quan sát được khi xảy ra sự cố, đồng thời giữ dữ liệu vận hành trong phạm vi cần thiết. Dùng đúng tín hiệu health và đúng nguồn truy cập giúp Keycloak được rút traffic, phục hồi và điều tra theo hành vi đã thiết kế.
+A protected management interface keeps the system observable during incidents while keeping operational data within necessary boundaries. Using the right health signals and right access sources enables Keycloak to drain traffic, recover, and be investigated as designed.

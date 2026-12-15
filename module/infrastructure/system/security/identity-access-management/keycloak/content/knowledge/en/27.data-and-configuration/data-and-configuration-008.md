@@ -1,332 +1,332 @@
-# Import, export cấu hình khác với sao lưu cơ sở dữ liệu
+# Configuration Import/Export Differs from Database Backup
 
-Một file export realm có thể đủ để dựng lại một phần cấu hình, nhưng không được mặc định là bản sao đầy đủ của hệ thống Keycloak tại một thời điểm. Ngược lại, một database backup có thể phục hồi dữ liệu lưu bền rất rộng nhưng không tự chuẩn bị image, provider, secret bên ngoài hoặc đường mạng để dịch vụ hoạt động.
+A realm export file may suffice to rebuild part of a configuration, but must not be assumed to be a complete snapshot of a Keycloak system at a point in time. Conversely, a database backup can restore broad persisted data, yet does not automatically prepare images, providers, external secrets, or network paths needed for the service to operate.
 
-Hai nhóm công cụ phục vụ những mục tiêu khác nhau: **import/export** làm việc với một biểu diễn logic của dữ liệu được chọn; **backup/restore database** phục vụ khôi phục trạng thái lưu trong hệ cơ sở dữ liệu theo phạm vi và tính nhất quán của phương pháp backup.
+The two toolsets serve different purposes: **import/export** works with a logical representation of selected data; **database backup/restore** restores state persisted in the database system within the scope and consistency guarantees of the backup method.
 
-Bài học thuộc chương **Dữ liệu và cấu hình**, giúp lựa chọn đúng công cụ khi chuyển môi trường, quản lý cấu hình, nâng cấp hoặc khôi phục sự cố. Nội dung áp dụng cho Keycloak như nền tảng danh tính chung, không phụ thuộc ngôn ngữ hay framework của các ứng dụng tích hợp.
+This lesson belongs to the **Data and Configuration** chapter and helps choose the right tool for environment migrations, configuration management, upgrades, or incident recovery. The content applies to Keycloak as a general identity platform, independent of the language or framework of integrated applications.
 
-## 1. Bắt đầu từ mục tiêu cần đạt
+## 1. Start from the Objective to Achieve
 
-Trước khi chọn một lệnh export, hãy xác định câu hỏi thực tế:
+Before picking an export command, clarify the practical question:
 
-| Mục tiêu | Nhóm công cụ thường phù hợp | Điều cần kiểm chứng |
+| Objective | Typically Suitable Toolset | What to Verify |
 |---|---|---|
-| Dựng một realm thử với cấu hình đã chọn | Export/import đã làm sạch hoặc cấu hình được quản lý có chủ đích | Không đưa credential/dữ liệu production ngoài ý muốn |
-| Chuyển một realm sang triển khai khác | Export/import theo quy trình phiên bản hỗ trợ | Người dùng, credential, provider, khóa và địa chỉ phụ thuộc |
-| Phục hồi sau hỏng hoặc mất database | Backup/restore và kế hoạch phụ thuộc | RPO, RTO, tính nhất quán, phiên bản và secret ngoài database |
-| Khôi phục trạng thái tới một mốc thời gian | Cơ chế backup/PITR của database nếu được thiết kế | Base backup, transaction log, mốc và phạm vi phục hồi |
-| Đưa cấu hình vào quản lý thay đổi | Biểu diễn đã khử nhạy cảm và cơ chế áp dụng phù hợp | Không coi export thô là cấu hình an toàn để commit |
-| Hoàn tác một thay đổi client cụ thể | Admin API/công cụ quản lý cấu hình hoặc thao tác được kiểm soát | Không phục hồi lùi toàn database chỉ để sửa một thuộc tính |
+| Spin up a test realm with selected configuration | Sanitized export/import or intentionally managed config | No unintended production credentials/data included |
+| Migrate a realm to another deployment | Export/import per version-supported workflow | Users, credentials, providers, keys, and dependency addresses |
+| Recover after database corruption or loss | Backup/restore and dependency plan | RPO, RTO, consistency, versions, and out-of-database secrets |
+| Restore state to a point in time | Database backup/PITR mechanism if designed | Base backup, transaction logs, timestamp, and recovery scope |
+| Put configuration under change management | Desensitized representation and suitable apply mechanism | Do not treat raw exports as safe config to commit |
+| Revert a specific client change | Admin API/config management tool or controlled action | Do not roll back the entire database just to fix one attribute |
 
-Không có một file hay một lệnh phù hợp cho tất cả các mục tiêu này.
+No single file or command fits all of these objectives.
 
-## 2. Import/export là biểu diễn logic có phạm vi
+## 2. Import/Export Is a Scoped Logical Representation
 
-Export chuyển dữ liệu được chọn thành cấu trúc mà công cụ import có thể hiểu, thường ở dạng JSON. Phạm vi phụ thuộc giao diện/công cụ, tùy chọn, phiên bản và loại dữ liệu.
+Export converts selected data into a structure the import tool can understand, typically JSON. Scope depends on the interface/tool, options, version, and data types.
 
-Các cách export khác nhau không nên được coi là tương đương:
+Different export methods should not be treated as equivalent:
 
-- Export bằng công cụ dòng lệnh.
-- Partial export qua giao diện/API quản trị.
-- Một script tự đọc một số tài nguyên qua Admin REST API.
+- Export via command-line tool.
+- Partial export via admin UI/API.
+- A custom script reading selected resources via the Admin REST API.
 
-Chúng có thể khác nhau về người dùng, credential, trường bị che, loại đối tượng và tham chiếu phụ thuộc. Một bản lấy được qua API không tự là bản sao đầy đủ chỉ vì có tên `realm-export.json`.
+They can differ in users, credentials, masked fields, object types, and dependency references. A file obtained via API is not automatically a complete copy merely because it is named `realm-export.json`.
 
-### Cấu hình cũng có thể là bí mật
+### Configuration Can Also Be Secret
 
-Một realm chứa không chỉ tên client và role. Tùy dạng export, artifact có thể chứa hoặc tham chiếu:
+A realm contains more than client and role names. Depending on the export type, the artifact may contain or reference:
 
-- Client secret và các cấu hình xác thực client.
-- Password hash hoặc credential người dùng.
-- Cấu hình key provider và vật liệu khóa trong phạm vi được xuất.
-- Secret của SMTP, identity provider hoặc user federation.
-- Dữ liệu cá nhân, group, role và thuộc tính tổ chức.
+- Client secrets and client authentication configurations.
+- Password hashes or user credentials.
+- Key provider configurations and key material within export scope.
+- SMTP, identity provider, or user federation secrets.
+- Personal data, groups, roles, and organizational attributes.
 
-Một dạng export có thể che/bỏ một số secret, trong khi dạng khác giữ dữ liệu cần cho import. Phải xác định bằng nội dung và cơ chế thực tế, không suy từ giao diện đã hiển thị dấu sao.
+One export form may mask/omit certain secrets, while another retains data needed for import. Verify based on actual contents and mechanism rather than assuming from asterisks displayed in the UI.
 
-File JSON dễ đọc không có nghĩa an toàn để đưa vào Git hoặc gửi qua chat.
+A human-readable JSON file is not automatically safe to push to Git or send over chat.
 
-## 3. Database backup lưu trạng thái ở tầng khác
+## 3. Database Backups Capture State at Another Layer
 
-Một backup database nhất quán phục hồi những dữ liệu thực sự được lưu trong phạm vi database đó tại mốc phục hồi đã chọn. Nó có thể bao gồm trạng thái mà realm export không nhằm bảo toàn.
+A consistent database backup restores data actually stored within that database's scope at the chosen recovery point. It can include state that realm exports are not intended to preserve.
 
-Tuy nhiên, phạm vi database vẫn có giới hạn:
+However, database scope still has limits:
 
-- Provider/theme tùy chỉnh nằm trong image hoặc artifact ngoài database.
-- Runtime configuration và credential truy cập database có thể nằm trong secret manager.
-- Private key có thể được quản lý ngoài database.
-- LDAP hoặc identity provider bên ngoài có dữ liệu và vòng đời riêng.
-- DNS, TLS, reverse proxy và chính sách mạng không tự được phục hồi bằng database.
+- Custom providers/themes live in images or artifacts outside the database.
+- Runtime configuration and database access credentials may reside in a secret manager.
+- Private keys may be managed outside the database.
+- External LDAP or identity providers have their own data and lifecycles.
+- DNS, TLS, reverse proxies, and network policies are not automatically restored by the database.
 
-Do đó, “đã có database backup” chưa đủ để bảo đảm khôi phục dịch vụ. Kế hoạch cần ghép đúng dữ liệu với phiên bản server, cấu hình và phụ thuộc.
+Therefore, "having a database backup" does not by itself guarantee service recovery. The plan must align data with the server version, configurations, and dependencies.
 
 ```mermaid
 flowchart LR
-    DB[(Dữ liệu database)] --> DBB[Database backup / PITR]
-    REALM[Cấu hình và dữ liệu realm được chọn] --> EXP[Logical export]
-    IMAGE[Image, provider, theme] --> ART[Kho artifact]
-    SECRET[Secret và khóa bên ngoài] --> SEC[Quy trình quản lý/khôi phục riêng]
-    DBB --> REC[Khả năng khôi phục đã kiểm thử]
+    DB[(Database data)] --> DBB[Database backup / PITR]
+    REALM[Selected realm config and data] --> EXP[Logical export]
+    IMAGE[Image, providers, themes] --> ART[Artifact repository]
+    SECRET[External secrets and keys] --> SEC[Dedicated management/recovery process]
+    DBB --> REC[Tested recovery capability]
     ART --> REC
     SEC --> REC
-    EXP --> MIG[Di chuyển hoặc dựng cấu hình có chủ đích]
+    EXP --> MIG[Intentional migration or config bootstrapping]
 ```
 
-## 4. Bảng so sánh phạm vi
+## 4. Scope Comparison Table
 
-| Thuộc tính | Realm import/export | Database backup/restore |
+| Attribute | Realm Import/Export | Database Backup/Restore |
 |---|---|---|
-| Đơn vị thao tác | Realm và các đối tượng được biểu diễn theo công cụ/tùy chọn | Database, schema hoặc đơn vị do công nghệ backup hỗ trợ |
-| Dạng dữ liệu | Logic ở mức Keycloak | Dạng backup logic/physical của database theo phương pháp |
-| Tính đầy đủ | Phải xác định theo loại export | Bao phủ dữ liệu trong phạm vi backup, không tự bao phủ phụ thuộc ngoài |
-| Tính nhất quán khi hệ thống đang đổi | Không mặc định là snapshot giao dịch thống nhất của toàn hệ thống | Có thể đạt theo cơ chế backup nhất quán được database hỗ trợ |
-| Người dùng/credential | Phụ thuộc công cụ, tùy chọn và provider | Bao gồm phần thực sự lưu trong phạm vi database |
-| Phiên/sự kiện/trạng thái runtime | Không nên coi export là cơ chế bảo toàn toàn bộ các trạng thái này | Phụ thuộc loại trạng thái được lưu bền và phạm vi/mốc backup |
-| Khả năng chọn một realm | Có thể phục vụ mục tiêu này | Không mặc định khôi phục một realm độc lập từ schema dùng chung |
-| Khả năng PITR | Không phải chức năng của realm export | Có thể có nếu database và chiến lược backup hỗ trợ |
-| Chuyển phiên bản | Chỉ theo đường import được kiểm chứng/hỗ trợ | Cần tương thích database/schema và kế hoạch nâng cấp |
-| Mức nhạy cảm | Có thể rất cao | Có thể rất cao |
+| Unit of operation | Realm and objects represented per tool/options | Database, schema, or unit supported by backup technology |
+| Data form | Logical at Keycloak level | Logical/physical database backup format per method |
+| Completeness | Must be verified per export type | Covers data within backup scope; does not cover external dependencies automatically |
+| Consistency while system changes | Not guaranteed to be a single-point transactional snapshot of the whole system | Achievable via database-supported consistent backup mechanisms |
+| Users/credentials | Depends on tool, options, and providers | Includes everything actually stored within database scope |
+| Sessions/events/runtime state | Should not be assumed preserved across all such states | Depends on persisted state types and backup scope/point |
+| Selecting a single realm | Can serve this goal | Cannot by default restore one realm independently from a shared schema |
+| PITR capability | Not a feature of realm export | Possible if database and backup strategy support it |
+| Version migration | Only along verified/supported import paths | Requires database/schema compatibility and upgrade plan |
+| Sensitivity level | Can be very high | Can be very high |
 
-Không dùng bảng này để suy rằng mọi database backup đều nhất quán. Copy tùy ý các file của database đang chạy không tương đương một phương pháp backup được hỗ trợ.
+Do not use this table to infer every database backup is consistent. Arbitrarily copying files of a running database is not equivalent to a supported backup method.
 
-## 5. Các dạng import có hành vi khác nhau
+## 5. Import Modes Behave Differently
 
-### 5.1. Import bằng công cụ dòng lệnh
+### 5.1. Import via Command-Line Tool
 
-Công cụ import độc lập có thể hỗ trợ lựa chọn ghi đè hoặc bỏ qua realm đã tồn tại theo phiên bản/tùy chọn. Đây có thể là thao tác thay đổi lớn, không chỉ thêm những thuộc tính thiếu.
+The standalone import tool may support options to overwrite or skip existing realms depending on version/options. This can be a major mutating operation, not merely adding missing attributes.
 
-Không dựa vào mặc định. Phải chọn rõ hành vi đối với realm đích và kiểm chứng trong môi trường thử.
+Do not rely on defaults. Explicitly choose target realm behavior and verify in a test environment.
 
-Ví dụ minh họa cho phiên bản có các tùy chọn tương ứng:
+Illustrative example for versions with corresponding options:
 
 ```bash
-# Ví dụ offline: xuất một realm vào thư mục được bảo vệ.
-# Cấu hình database được cấp qua kênh phù hợp, không đưa secret lên lệnh.
+# Offline example: export a realm into a protected directory.
+# Database config is supplied via an appropriate channel, keeping secrets off the command line.
 /opt/keycloak/bin/kc.sh export \
   --realm learning \
   --dir /work/realm-export
 
-# Ví dụ import: thể hiện rõ ý định không ghi đè realm đã tồn tại.
+# Import example: explicitly express intent not to overwrite an existing realm.
 /opt/keycloak/bin/kc.sh import \
   --dir /work/realm-export \
   --override=false
 ```
 
-Các đường dẫn trên chỉ là ví dụ. Tùy chọn và quy ước tên file cần được xác nhận trên phiên bản đang dùng. Một lần import báo đã bỏ qua realm có sẵn không chứng minh cấu hình trong realm đã được cập nhật.
+Paths above are illustrative. Options and file naming conventions must be confirmed on the version in use. An import reporting that an existing realm was skipped does not prove the realm's configuration was updated.
 
-### 5.2. Import tại startup
+### 5.2. Import at Startup
 
-Cơ chế startup import, chẳng hạn khởi động với tùy chọn `--import-realm` và đặt file tại thư mục import được hỗ trợ, thường phục vụ việc khởi tạo realm chưa tồn tại.
+Startup import mechanisms, such as booting with `--import-realm` and placing files in a supported import directory, typically serve to initialize non-existent realms.
 
-Không coi nó là công cụ liên tục đồng bộ mọi thay đổi cấu hình vào một realm đã có. Việc sửa JSON trong image rồi restart không bảo đảm realm hiện hữu được cập nhật theo file mới.
+Do not treat it as a tool to continuously synchronize configuration edits into an existing realm. Modifying JSON in an image and restarting does not ensure existing realms update to match the new file.
 
-Startup import cũng không thay thế database restore. Nó không biến một container không có dữ liệu thành bản phục hồi đầy đủ chỉ vì trang đăng nhập xuất hiện.
+Startup import also does not replace database restore. It does not turn a data-less container into a full recovery merely because a login screen appears.
 
-### 5.3. Partial import qua quản trị
+### 5.3. Partial Import via Administration
 
-Partial import có thể làm việc với một tập đối tượng và có cách xử lý xung đột riêng. Cần hiểu rõ tùy chọn bỏ qua, ghi đè hoặc báo lỗi mà giao diện/API cung cấp.
+Partial import works on a subset of objects and has its own conflict-handling behavior. Understand the skip, overwrite, or error options offered by the UI/API.
 
-Một hành vi “overwrite” ở partial import không nhất thiết giống với thay toàn realm bằng CLI. Phải xác định đơn vị xung đột và hiệu ứng đối với từng nhóm tài nguyên.
+An "overwrite" behavior in partial import is not necessarily identical to replacing an entire realm via CLI. Identify the unit of conflict and side effects for each resource group.
 
-## 6. Tính nhất quán khi export/import
+## 6. Consistency During Export/Import
 
-Một realm có thể thay đổi trong lúc export: người dùng được tạo, credential được cập nhật, role/group thay đổi hoặc client được chỉnh sửa. Không mặc định rằng một tập file được tạo lần lượt là ảnh chụp giao dịch của toàn realm tại đúng một thời điểm.
+A realm can change mid-export: users are created, credentials updated, roles/groups altered, or clients edited. Do not assume a set of sequentially written files represents a transactional snapshot of the entire realm at a single instant.
 
-Với quy trình CLI offline, chuẩn bị theo hướng dẫn phiên bản và dừng những node có thể ghi vào cùng dữ liệu theo phạm vi cần thiết. Dừng riêng process đang chạy export không ngăn node khác trong cụm tiếp tục thay đổi database.
+For offline CLI workflows, prepare according to version guidance and stop nodes that could write to the same data within the required scope. Stopping only the process running export does not stop other cluster nodes from modifying the database.
 
-Tương tự, import ghi đè khi các node vẫn phục vụ từ cache có thể tạo trạng thái không nhất quán hoặc tác động ngoài kỳ vọng. Chọn thời điểm và cách dừng/khởi động theo quy trình được hỗ trợ.
+Similarly, overwrite imports while nodes still serve from cache can yield inconsistent state or unexpected effects. Choose timing and stop/start order per supported procedures.
 
-### Đóng giao diện quản trị chưa phải đóng mọi nguồn ghi
+### Closing the Admin UI Does Not Close All Write Sources
 
-Ngay cả khi tạm ngừng thao tác của quản trị viên, login, cập nhật phiên, job và ứng dụng vẫn có thể tạo thay đổi. Một cam kết “không ai sửa cấu hình trong giờ export” không tự tạo nhất quán cho toàn bộ dữ liệu.
+Even when administrator edits pause, logins, session updates, jobs, and applications still generate writes. A promise that "no one will edit configs during the export hour" does not create consistency across all data.
 
-Nếu mục tiêu là backup khi hệ thống vẫn hoạt động, dùng cơ chế backup database được thiết kế cho mục tiêu đó, thay vì tự gán tính chất snapshot cho realm export.
+If the objective is backing up a live system, use a database backup mechanism designed for that goal rather than attributing snapshot semantics to realm exports.
 
-## 7. Export người dùng và credential cần đánh giá riêng
+## 7. User and Credential Exports Require Separate Evaluation
 
-Các công cụ export có thể cho lựa chọn phạm vi người dùng hoặc chia người dùng ra nhiều file. Khi chọn một chế độ, phải kiểm tra cả khả năng import lại và dữ liệu thực tế cần cho mục tiêu.
+Export tools may allow selecting user scope or splitting users across multiple files. When choosing a mode, check both re-importability and whether the data truly fits the goal.
 
-Những câu hỏi quan trọng:
+Key questions:
 
-- Người dùng nào được lưu local và người dùng nào được quản lý ngoài?
-- Credential nào thực sự nằm trong dữ liệu được xuất?
-- Password hash có cần provider/thuật toán tương ứng khi xác thực lại không?
-- OTP hoặc WebAuthn có ràng buộc với cấu hình, domain hoặc ngữ cảnh nào khác không?
-- Những thuộc tính, group, role và liên kết danh tính đã được bao phủ chưa?
-- Tham chiếu ID được giữ như thế nào, và ứng dụng có phụ thuộc `sub` hoặc định danh cũ không?
+- Which users are stored locally and which are externally managed?
+- Which credentials are actually included in the exported data?
+- Do password hashes require corresponding providers/algorithms when re-authenticating?
+- Are OTP or WebAuthn bound to specific configurations, domains, or other contexts?
+- Are attributes, groups, roles, and identity links covered?
+- How are ID references preserved, and do applications depend on `sub` or legacy identifiers?
 
-Không hứa mọi tài khoản sẽ đăng nhập được chỉ vì số người dùng sau import bằng số trước export. Số lượng đúng là một kiểm tra hữu ích nhưng chưa đủ về credential, quyền và liên kết.
+Do not promise every account will log in simply because post-import user counts match pre-export counts. Matching counts is a useful check, yet insufficient regarding credentials, permissions, and links.
 
-Một user federation provider được import không tự mang theo cơ sở dữ liệu LDAP. Nếu nó chỉ chứa địa chỉ và credential kết nối, môi trường đích vẫn phụ thuộc hệ thống ngoài tương ứng.
+An imported user federation provider does not bring along the LDAP database. If it only holds the address and bind credentials, the target environment still depends on the corresponding external system.
 
-## 8. Khóa, secret và những tham chiếu ngoài file
+## 8. Keys, Secrets, and Out-of-File References
 
-Cần phân biệt ba trường hợp:
+Distinguish three cases:
 
-1. **Export chứa vật liệu bí mật thực:** bảo vệ artifact như credential và đánh giá việc di chuyển sang môi trường đích.
-2. **Export chứa tham chiếu:** cần khôi phục hoặc cấp quyền tới secret/key provider ngoài.
-3. **Export đã che/bỏ giá trị:** phải cấp credential mới hoặc hoàn thiện cấu hình theo quy trình; dữ liệu bị che không tự dùng lại được.
+1. **Export contains real secret material:** protect the artifact like credentials and evaluate moving it to the target environment.
+2. **Export contains references:** restore or grant access to external secret/key providers.
+3. **Export masks/omits values:** issue new credentials or complete configuration per procedure; masked data cannot be reused directly.
 
-Không thay secret bị che bằng chuỗi dấu sao rồi coi đó là một giá trị hợp lệ. Không tự động tạo một private key mới để “sửa import” mà bỏ qua tác động đến những bên đang tin public key cũ.
+Never replace a masked secret with asterisks and treat it as valid. Never auto-generate a new private key to "fix import" while ignoring the impact on parties trusting the old public key.
 
-Với mục tiêu staging/test, nên cấp secret và khóa riêng. Với mục tiêu disaster recovery của cùng authority, cần kế hoạch giữ hoặc thay lòng tin phù hợp, cùng xác minh những khóa đã bị thu hồi trước đó không được tin lại.
+For staging/test targets, provision dedicated secrets and keys. For disaster recovery of the same authority, plan to preserve or transition trust properly, while verifying previously revoked keys are not re-trusted.
 
-## 9. Di chuyển cấu hình không đồng nghĩa giữ nguyên danh tính phát hành
+## 9. Migrating Configuration Does Not Preserve Issuing Identity
 
-Một realm được import vào hostname khác thường dẫn tới issuer công khai khác theo cấu hình. Ứng dụng và API có thể đang kiểm tra issuer cũ, cache discovery hoặc tin một tập khóa cụ thể.
+A realm imported under a different hostname typically produces a different public issuer per configuration. Applications and APIs may validate the old issuer, cache discovery metadata, or trust a specific key set.
 
-Cần rà soát:
+Audit:
 
-- Public hostname, scheme, port, path prefix và tên realm.
-- Cấu hình frontend URL riêng nếu có.
-- Redirect URI, Web Origins và các URL logout của client.
-- Địa chỉ identity provider, SMTP, LDAP và provider tùy chỉnh.
-- Khóa ký và nguồn JWKS mà các bên nhận sử dụng.
-- Định danh người dùng/service account và các tham chiếu của ứng dụng.
+- Public hostname, scheme, port, path prefix, and realm name.
+- Separate frontend URL configuration if present.
+- Client redirect URIs, Web Origins, and logout URLs.
+- Identity provider, SMTP, LDAP, and custom provider addresses.
+- Signing keys and JWKS sources used by relying parties.
+- User/service account identifiers and application references.
 
-Không tắt issuer validation để làm cho token từ môi trường import mới được chấp nhận. Nếu cần thay issuer, thực hiện một kế hoạch chuyển đổi quan hệ tin cậy rõ ràng.
+Never disable issuer validation just to make tokens from a newly imported environment accepted. If changing the issuer is necessary, execute an explicit trust-transition plan.
 
-### Restore clone phải được cách ly
+### Restored Clones Must Be Isolated
 
-Import hoặc restore vào môi trường thử có thể giữ credential và địa chỉ production. Chặn các đường mạng không cần thiết trước khi khởi động, xác minh database đích và thay những tích hợp ngoài theo kế hoạch.
+Importing or restoring into a test environment may retain production credentials and addresses. Block unnecessary network paths before startup, verify the target database, and swap external integrations per plan.
 
-Không khởi động một bản clone có cùng private key/issuer production trên một đường mà người dùng hoặc ứng dụng có thể vô tình tin.
+Never boot a clone carrying production private keys/issuers on a path where users or applications could accidentally trust it.
 
-## 10. Dùng export cho quản lý cấu hình có giới hạn
+## 10. Using Export for Configuration Management Has Limits
 
-Export có thể hỗ trợ quan sát hoặc tạo điểm xuất phát, nhưng export thô không phải một specification tối thiểu lý tưởng cho mọi quy trình.
+Exports can aid observation or provide a starting point, yet raw exports are not an ideal minimal specification for every workflow.
 
-Nó có thể chứa:
+They may contain:
 
-- ID và trường do hệ thống sinh.
-- Giá trị mặc định của phiên bản cụ thể.
-- Secret hoặc dữ liệu cá nhân.
-- Cấu hình chỉ phù hợp với môi trường nguồn.
-- Thứ tự đối tượng hoặc chi tiết làm diff khó đọc.
+- System-generated IDs and fields.
+- Version-specific default values.
+- Secrets or personal data.
+- Settings valid only for the source environment.
+- Object ordering or details that make diffs hard to read.
 
-Nếu đưa cấu hình vào quản lý thay đổi, cần quá trình chọn lọc và khử nhạy cảm có kiểm chứng. Bản đã làm sạch phải có cơ chế cấp lại những secret/tham chiếu cần thiết khi áp dụng.
+If putting configuration under change control, use a verified selection and sanitization process. The cleaned version must have a mechanism to re-supply necessary secrets/references at apply time.
 
-### Không dùng startup import như một reconciler mặc định
+### Do Not Use Startup Import as a Default Reconciler
 
-Một công cụ quản lý cấu hình liên tục cần biết cách đọc trạng thái hiện tại, tính thay đổi, xử lý xung đột, áp dụng và xác minh. Startup import không tự cung cấp toàn bộ hành vi này cho realm đã tồn tại.
+A continuous configuration management tool needs to read current state, compute changes, handle conflicts, apply, and verify. Startup import does not provide all of that behavior for existing realms.
 
-Với thay đổi một client, role hoặc policy, chọn công cụ/API phù hợp và có kiểm soát phạm vi. Tránh ghi đè cả realm chỉ để cập nhật một redirect URI.
+To change a single client, role, or policy, pick a suitably scoped tool/API. Avoid overwriting an entire realm just to update one redirect URI.
 
-### Giữ bí mật ngoài bản diff
+### Keep Secrets Out of Diffs
 
-Reviewer cần thấy ý định thay đổi và phạm vi quyền, không cần nhìn thấy client secret hoặc password hash. Không giải quyết bằng cách đưa bản export có secret vào một kho “private” rồi coi nhiệm vụ đã xong; quyền đọc kho và lịch sử commit vẫn tạo thêm bản sao bí mật.
+Reviewers need to see change intent and permission scope, not client secrets or password hashes. Do not solve this by placing secret-bearing exports into a "private" repo and calling it done; repo read access and commit history still multiply secret copies.
 
-## 11. Quy trình export/import có thể kiểm chứng
+## 11. Verifiable Export/Import Workflow
 
-### Bước 1: Chốt mục tiêu và phạm vi
+### Step 1: Lock Goal and Scope
 
-Ghi rõ đây là di chuyển, khởi tạo test hay chuyển một phần cấu hình; xác định realm, người dùng và các nhóm dữ liệu cần giữ. Không gọi một export giới hạn là full backup trong runbook.
+State whether this is migration, test initialization, or partial configuration transfer; specify realms, users, and data groups to retain. Never call a limited export a full backup in runbooks.
 
-### Bước 2: Chọn công cụ và hành vi xung đột
+### Step 2: Select Tool and Conflict Behavior
 
-Chọn CLI, startup import hoặc partial import theo mục tiêu. Xác định rõ realm đích đã tồn tại hay chưa, có được ghi đè không và tùy chọn nào thể hiện ý định đó.
+Choose CLI, startup import, or partial import per objective. Clarify whether the target realm already exists, whether overwriting is allowed, and which flags express that intent.
 
-### Bước 3: Chuẩn bị nhất quán và bảo vệ artifact
+### Step 3: Prepare Consistency and Protect Artifacts
 
-Áp dụng yêu cầu dừng/điều phối node theo phiên bản. Chuẩn bị storage có quyền giới hạn, mã hóa khi cần và tránh dữ liệu tạm không được bảo vệ.
+Apply version-specific node stop/coordination requirements. Prepare restricted-access storage, encrypt as needed, and avoid unprotected temporary data.
 
-### Bước 4: Ghi nhận nguồn và phiên bản
+### Step 4: Record Provenance and Version
 
-Lưu metadata không chứa secret: thời điểm, phiên bản Keycloak, loại export, tùy chọn phạm vi, realm, người thực hiện và dấu vết toàn vẹn phù hợp.
+Save secret-free metadata: timestamp, Keycloak version, export type, scope options, realm, executor, and suitable integrity traces.
 
-Định danh phiên bản rất quan trọng vì khả năng import và cấu trúc dữ liệu có thể thay đổi. Không coi JSON là định dạng bất biến giữa mọi phiên bản.
+Version identification is critical because import capabilities and data structures can change. Never treat JSON as an immutable format across all versions.
 
-### Bước 5: Import vào môi trường kiểm thử cách ly
+### Step 5: Import into an Isolated Test Environment
 
-Cấp cấu hình và provider cần thiết; xác nhận đích trước khi ghi. Kiểm tra hành vi skip/override bằng một tình huống có chủ đích thay vì chờ production phát hiện.
+Supply required configuration and providers; verify the target before writing. Test skip/overwrite behavior deliberately rather than waiting for production to uncover it.
 
-### Bước 6: Kiểm chứng chức năng
+### Step 6: Verify Functionality
 
-Đối chiếu cấu hình, quyền và những flow quan trọng. Với di chuyển người dùng, thử các kiểu credential, liên kết và thuộc tính đại diện, không chỉ tài khoản quản trị.
+Cross-check configuration, permissions, and key flows. For user migrations, test representative credential types, links, and attributes—not just admin accounts.
 
-### Bước 7: Thực hiện đích thật theo kế hoạch
+### Step 7: Execute Against Real Target per Plan
 
-Áp dụng tại thời điểm đã chọn, theo dõi lỗi, kiểm chứng lại và giữ phương án khôi phục phù hợp. Quản lý file export và dữ liệu tạm sau khi dùng xong theo retention.
+Apply at the scheduled window, monitor errors, re-verify, and keep an appropriate recovery option ready. Manage export files and temporary data afterward per retention policy.
 
-## 12. Quy trình backup/restore cần bộ bằng chứng khác
+## 12. Backup/Restore Requires a Different Evidence Set
 
-Đối với backup database, cần kiểm chứng:
+For database backups, verify:
 
-- Backup được tạo bằng phương pháp nhất quán được hỗ trợ.
-- Nếu dùng PITR, đủ base backup/log và biết mốc phục hồi hợp lệ.
-- Artifact được mã hóa, kiểm tra toàn vẹn và bảo vệ khỏi xóa/sửa trái phép.
-- Có khóa giải mã và quyền khôi phục vào thời điểm cần dùng.
-- Có image/provider/configuration tương thích.
-- Restore được thử trong môi trường cách ly, đo RPO/RTO thực tế.
-- Những thu hồi credential/quyền mới hơn bản backup được áp dụng lại trước khi mở dịch vụ.
+- Backups are created using a supported consistent method.
+- If using PITR, sufficient base backups/logs exist and valid recovery timestamps are known.
+- Artifacts are encrypted, integrity-checked, and protected from unauthorized deletion/modification.
+- Decryption keys and restore permissions are available when needed.
+- Compatible images/providers/configurations exist.
+- Restores are tested in an isolated environment, measuring actual RPO/RTO.
+- Credential/permission revocations newer than the backup are re-applied before opening the service.
 
-Một lần import realm thành công không thay thế bất kỳ bằng chứng backup/PITR nào ở trên. Một lần restore database thành công cũng không chứng minh flow đăng nhập đúng nếu secret provider hoặc hostname vẫn sai.
+A successful realm import does not replace any of the backup/PITR evidence above. A successful database restore also does not prove login flows work if secret providers or hostnames remain wrong.
 
-## 13. Ma trận kiểm thử sau import hoặc restore
+## 13. Post-Import or Post-Restore Verification Matrix
 
-| Nhóm | Sau import cần kiểm tra | Sau database restore cần kiểm tra |
+| Category | Check After Import | Check After Database Restore |
 |---|---|---|
-| Phiên bản | Công cụ và dữ liệu tương thích theo đường được chọn | Server/schema/database phù hợp kế hoạch phục hồi |
-| Realm/client | Đối tượng, flow, scope, mapper, URI và quyền | Trạng thái tại mốc phục hồi và các thay đổi phải áp dụng lại |
-| Người dùng | Số lượng, định danh, thuộc tính, group/role | Mức mất dữ liệu phù hợp RPO và tính đúng của quyền |
-| Credential | Những kiểu credential được di chuyển hoạt động đúng | Những credential còn được phép tiếp tục tồn tại |
-| Federation | Kết nối và liên kết tới nguồn đúng môi trường | Khả năng phục hồi phụ thuộc ngoài database |
-| Khóa | Vật liệu/tham chiếu đúng và lòng tin phía bên nhận phù hợp | Không tin lại khóa đã bị thu hồi; chức năng ký hoạt động |
-| Issuer/URL | Discovery và token trỏ đúng đích | Đường phục vụ đã khôi phục giữ danh tính dự kiến |
-| Phiên | Không giả định giữ nguyên từ export | Kiểm tra trạng thái thực theo cơ chế lưu bền và chính sách |
-| Dữ liệu nhạy cảm | Không lộ qua file/log/môi trường thử | Không lộ qua artifact, plaintext tạm hoặc log restore |
+| Version | Tool and data compatible along chosen path | Server/schema/database match recovery plan |
+| Realm/clients | Objects, flows, scopes, mappers, URIs, and permissions | State at recovery point and changes requiring re-application |
+| Users | Counts, identifiers, attributes, groups/roles | Data loss within RPO and accuracy of permissions |
+| Credentials | Migrated credential types work properly | Only authorized credentials remain valid |
+| Federation | Connections and links point to right environment sources | Recoverability of out-of-database dependencies |
+| Keys | Material/references valid and relying-party trust aligned | Revoked keys not re-trusted; signing functions work |
+| Issuer/URL | Discovery and tokens point to right target | Restored serving path preserves expected identity |
+| Sessions | Do not assume preserved from export | Check actual state per persistence mechanism and policy |
+| Sensitive data | No leaks via files/logs/test environments | No leaks via artifacts, temporary plaintext, or restore logs |
 
-Đối với các flow quan trọng, buộc thực hiện thao tác mới như đăng nhập và xin token mới. Một API trả thành công bằng token cache từ trước không chứng minh môi trường mới đã hoạt động đúng.
+For critical flows, force fresh actions such as logging in and requesting new tokens. An API returning success using a previously cached token does not prove the new environment works properly.
 
-## 14. Những kết luận sai thường gặp
+## 14. Common Misconceptions
 
-### “Có file realm JSON nên đã có disaster recovery”
+### "We have a realm JSON file, so we have disaster recovery"
 
-File có thể thiếu người dùng, credential, phiên, phụ thuộc hoặc dữ liệu ngoài phạm vi. Phải có một bài phục hồi thành công theo RPO/RTO, không chỉ kiểm tra file tồn tại.
+The file may lack users, credentials, sessions, dependencies, or out-of-scope data. Run a successful recovery drill meeting RPO/RTO rather than just verifying the file exists.
 
-### “Export qua giao diện và CLI chắc giống nhau”
+### "UI export and CLI export must be the same"
 
-Chúng có phạm vi và cách che dữ liệu khác nhau. Kiểm tra đúng công cụ/tùy chọn đã dùng.
+They differ in scope and secret masking. Inspect the exact tool/options used.
 
-### “Import chạy xong nghĩa là realm đã được cập nhật”
+### "Import finished, so the realm is updated"
 
-Realm hiện hữu có thể đã bị bỏ qua hoặc chỉ một phần đối tượng được xử lý. Cần đối chiếu trạng thái đích và log có mục tiêu.
+Existing realms may have been skipped or only partially processed. Cross-check target state and targeted logs.
 
-### “Restore database cũ là cách an toàn để hoàn tác một lỗi cấu hình”
+### "Restoring an old database is a safe way to undo a config mistake"
 
-Restore có thể làm mất dữ liệu khác và khôi phục lại quyền/credential đã bị thu hồi. Sửa đúng tài nguyên bằng công cụ quản trị phù hợp thường có phạm vi nhỏ hơn.
+Restores can erase other data and reinstate revoked permissions/credentials. Fixing the specific resource via appropriate admin tools usually has a much smaller blast radius.
 
-### “Đổi hostname là đủ để biến production copy thành môi trường test”
+### "Changing the hostname is enough to turn a production copy into a test environment"
 
-Secret, private key, địa chỉ provider và dữ liệu người dùng có thể vẫn là của production. Cần cách ly và thay/khử dữ liệu theo kế hoạch.
+Secrets, private keys, provider addresses, and user data may still be production's. Isolate and swap/sanitize data per plan.
 
-### “Chỉ cần backup database, không cần lưu phiên bản image”
+### "Just back up the database; no need to record image versions"
 
-Schema, provider và runtime có quan hệ tương thích. Phải có artifact/cấu hình phù hợp để dùng dữ liệu đã phục hồi.
+Schemas, providers, and runtime have compatibility relationships. Matching artifacts/configurations are required to use restored data.
 
-## 15. Ví dụ chọn công cụ trong nền tảng học tập
+## 15. Example Tool Selection in the Learning Platform
 
-Một nền tảng có ba nhu cầu:
+A platform has three needs:
 
-**Nhu cầu thứ nhất: dựng môi trường đào tạo.** Nhóm chọn biểu diễn realm đã khử nhạy cảm, tạo người dùng tổng hợp và cấp secret/khóa thử riêng. Không sao chép nguyên export production để tiết kiệm thời gian.
+**First need: spin up a training environment.** The team selects a sanitized realm representation, creates synthetic users, and supplies dedicated test secrets/keys. They do not copy raw production exports just to save time.
 
-**Nhu cầu thứ hai: chuyển một realm sang cụm mới.** Nhóm thử export/import trên bản sao được kiểm soát, xác định phạm vi người dùng/credential, chuẩn bị provider và lập kế hoạch issuer/URL. Kết quả được xác nhận bằng flow đăng nhập và quyền, không chỉ số lượng client.
+**Second need: migrate a realm to a new cluster.** The team tests export/import on a controlled copy, defines user/credential scope, prepares providers, and plans issuer/URL handling. Results are verified via login flows and permissions, not just client counts.
 
-**Nhu cầu thứ ba: phục hồi sau hỏng database.** Nhóm dùng chiến lược database backup/PITR đã diễn tập, cùng image và secret/key provider cần thiết. Trước khi phục vụ, nhóm áp dụng lại các thu hồi bảo mật xảy ra sau mốc backup nếu chúng chưa có trong dữ liệu phục hồi.
+**Third need: recover after database corruption.** The team uses the rehearsed database backup/PITR strategy alongside required images and secret/key providers. Before serving traffic, they re-apply security revocations that occurred after the backup point if absent from restored data.
 
-Ba nhu cầu dùng ba quy trình có thể chia sẻ một số artifact, nhưng không được gọi chung là “chạy import là xong”.
+Three needs use three workflows that may share some artifacts, yet must not all be lumped under "just run import."
 
-## 16. Tiêu chí hoàn thành
+## 16. Completion Criteria
 
-Một quyết định import/export hoặc backup/restore phù hợp cần trả lời được:
+An appropriate import/export or backup/restore decision must answer:
 
-- Mục tiêu là di chuyển/khởi tạo cấu hình hay phục hồi trạng thái sau sự cố?
-- Công cụ bao phủ loại dữ liệu nào và bỏ qua loại nào?
-- Tính nhất quán được tạo bằng cơ chế gì?
-- Realm hiện hữu được bỏ qua, cập nhật một phần hay ghi đè theo ý định nào?
-- Secret, khóa, provider và dữ liệu ngoài database được xử lý ra sao?
-- Phiên bản, issuer, quyền và credential đã được kiểm thử thế nào?
-- Có bằng chứng phục hồi và tiêu chí kết thúc đúng với mục tiêu không?
+- Is the goal configuration migration/initialization or post-incident state recovery?
+- Which data types does the tool cover and which does it omit?
+- How is consistency achieved?
+- Are existing realms skipped, partially updated, or overwritten by what intent?
+- How are secrets, keys, providers, and out-of-database data handled?
+- How were versions, issuers, permissions, and credentials tested?
+- Is there recovery evidence and exit criteria matching the goal?
 
-Import/export giúp di chuyển hoặc dựng lại một biểu diễn logic đã chọn. Database backup giúp phục hồi trạng thái lưu trữ theo chiến lược backup. Độ tin cậy đến từ việc dùng đúng công cụ cho đúng phạm vi và kiểm chứng kết quả thực tế của toàn hệ thống danh tính.
+Import/export helps move or rebuild a chosen logical representation. Database backup restores stored state according to a backup strategy. Reliability comes from matching the right tool to the right scope and verifying actual behavior across the entire identity system.

@@ -1,279 +1,279 @@
-# Quyền phản đối xử lý
+# Right to Object to Processing
 
-Một nền tảng học tập lưu tiến độ để người học tiếp tục bài đang dở, gửi bản tin giới thiệu khóa học mới và phân tích tương tác để xếp hạng mức độ tham gia của từng nhân viên. Một người học liên hệ: **“Tôi không muốn dữ liệu học tập của mình tiếp tục được dùng để xếp hạng hoặc gửi quảng cáo.”** Đội vận hành cần làm gì? Có phải xóa ngay tài khoản? Có được tiếp tục dùng dữ liệu cho mục đích bảo mật? Yêu cầu này có liên quan tới nhà cung cấp đã nhận dữ liệu không?
+A learning platform stores progress so learners can resume unfinished lessons, sends newsletters introducing new courses, and analyzes interactions to rank each employee's engagement level. A learner reaches out: **"I do not want my learning data to continue being used for ranking or sending advertisements."** What must the operations team do? Must the account be deleted immediately? Can data still be used for security purposes? Does this request involve vendors that already received the data?
 
-Đó là những câu hỏi thực tế của **quyền phản đối xử lý** (*right to object to processing*). Quyền này giúp cá nhân nêu sự phản đối đối với **một hoặc những hoạt động xử lý dữ liệu cá nhân**, trong những trường hợp và theo điều kiện của pháp luật áp dụng. Phản đối không nhất thiết đồng nghĩa yêu cầu xóa toàn bộ dữ liệu hoặc hủy mọi dịch vụ.
+Those are the practical questions of the **right to object to processing**. This right enables individuals to raise an objection against **one or more personal data processing activities**, in the circumstances and under the conditions of applicable law. Objecting does not necessarily mean requesting deletion of all data or canceling every service.
 
-Bài thuộc chương **Quyền của chủ thể dữ liệu** trong module **SECURITY_DATA_PROTECTION_PRIVACY**. Nội dung kết nối việc phản đối với bảo vệ quyền riêng tư trên toàn vòng đời: xác định mục đích, thu thập tối thiểu, căn cứ xử lý, thông báo minh bạch, *Privacy by Design*, chia sẻ dữ liệu, lưu giữ, xóa và đánh giá tác động quyền riêng tư.
+This lesson belongs to the **Data Subject Rights** chapter in the **SECURITY_DATA_PROTECTION_PRIVACY** module. Its content connects objection to privacy protection across the entire lifecycle: purpose specification, collection minimization, legal bases for processing, transparent notice, *Privacy by Design*, data sharing, retention, deletion, and privacy impact assessments.
 
-> **Lưu ý pháp lý:** Phạm vi quyền phản đối, căn cứ xử lý chịu quyền này, trường hợp phản đối tiếp thị trực tiếp, ngoại lệ, thẩm quyền, thời hạn phản hồi và biện pháp thực thi **khác nhau theo quy định áp dụng**. Ví dụ về GDPR hoặc các khung pháp lý khác chỉ có giá trị giải thích nguyên tắc, không phải tuyên bố rằng cùng một quyền và thủ tục áp dụng cho mọi dịch vụ hoặc tại mọi quốc gia. Đội triển khai phải xác định pháp luật hiện hành và hoạt động xử lý cụ thể trước khi đưa ra quyết định.
+> **Legal note:** The scope of the right to object, processing bases subject to this right, direct marketing objection cases, exceptions, authority, response deadlines, and enforcement measures **vary by applicable regulation**. Examples citing GDPR or other legal frameworks only illustrate principles and do not assert that the same rules and procedures apply to every service or in every country. Deployment teams must verify effective laws and specific processing activities before making decisions.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích **quyền phản đối xử lý** và phân biệt nó với từ chối một lựa chọn tùy chọn, rút lại sự đồng ý, yêu cầu xóa hoặc hạn chế xử lý.
-2. Nhận diện các tình huống phản đối theo **mục đích và cơ sở xử lý**, đặc biệt là tiếp thị trực tiếp, lập hồ sơ và các hoạt động phân tích khác.
-3. Thiết kế quy trình tiếp nhận, xác minh tương xứng, xác định phạm vi, đánh giá căn cứ và ngoại lệ, quyết định, thực thi và phản hồi.
-4. Đưa quyết định phản đối vào **API, nền tảng dữ liệu, queue, công cụ phân tích, danh sách gửi tin và bên nhận ngoài tổ chức**.
-5. Dùng bản đồ dữ liệu và hồ sơ mục đích để ngừng đúng hoạt động mà không xóa hoặc ngừng sai hoạt động có căn cứ độc lập phù hợp.
-6. Ghi nhận bằng chứng, quản lý ngoại lệ, xử lý tác vụ đang chờ và tránh dữ liệu bị xử lý trở lại sau đồng bộ hoặc khôi phục.
-7. Áp dụng toàn bộ quy trình vào một tình huống sản phẩm học tập có nhiều mục đích cùng sử dụng dữ liệu người học.
+1. Explain the **right to object to processing** and distinguish it from declining an optional choice, withdrawing consent, requesting erasure, or restricting processing.
+2. Identify objection scenarios by **purpose and processing basis**, especially direct marketing, profiling, and other analytics activities.
+3. Design a workflow for intake, proportionate verification, scoping, evaluating bases and exceptions, deciding, executing, and responding.
+4. Propagate objection decisions into **APIs, data platforms, queues, analytics tools, mailing lists, and external recipients**.
+5. Use data maps and purpose registers to stop the exact target activity without deleting or wrongly stopping activities resting on valid independent bases.
+6. Record evidence, govern exceptions, handle pending tasks, and prevent data from being reprocessed after synchronization or restoration.
+7. Apply the entire workflow to a learning product scenario where multiple purposes share learner data.
 
-## 2. Quyền phản đối xử lý có ý nghĩa gì?
+## 2. What Does the Right to Object to Processing Mean?
 
-### 2.1. Đối tượng của sự phản đối là **hoạt động xử lý**
+### 2.1. The Target of Objection Is the **Processing Activity**
 
-Một cá nhân thường không phản đối một “dòng trong database” theo nghĩa kỹ thuật. Họ phản đối **cách tổ chức dùng dữ liệu liên quan đến mình**.
+An individual usually does not object to a "database row" in the technical sense. They object to **how the organization uses data concerning them**.
 
-Ví dụ:
+Examples:
 
-- Không muốn lịch sử khóa học được dùng để **tiếp thị trực tiếp**.
-- Phản đối việc dùng dữ liệu tương tác để **lập hồ sơ và chấm điểm nhân viên**.
-- Phản đối một loại phân tích dựa trên một căn cứ xử lý nhất định, vì hoàn cảnh riêng của họ.
-- Phản đối dữ liệu được sử dụng cho một hoạt động nghiên cứu hoặc thống kê thuộc phạm vi quyền tương ứng theo luật áp dụng.
+- Not wanting course history used for **direct marketing**.
+- Objecting to using interaction data for **employee profiling and scoring**.
+- Objecting to a form of analytics relying on a certain processing basis, on grounds relating to their particular situation.
+- Objecting to data being used for a research or statistical activity within the scope of corresponding rights under applicable law.
 
-Cần xác định **mục đích, dữ liệu, hoạt động, bên nhận và căn cứ** thay vì mặc định “phản đối dữ liệu” nghĩa là muốn xóa toàn bộ tài khoản.
+Identify **purposes, data, activities, recipients, and bases** instead of assuming "objecting to data" means wanting the entire account deleted.
 
-### 2.2. Một tập dữ liệu có thể phục vụ nhiều mục đích
+### 2.2. One Dataset Can Serve Multiple Purposes
 
-Giả sử cùng một email người học được dùng cho:
+Suppose the same learner email is used for:
 
-| Mục đích | Cách xử lý minh họa | Câu hỏi khi nhận phản đối |
+| Purpose | Illustrative processing | Question when receiving an objection |
 | --- | --- | --- |
-| Đăng nhập | Xác định tài khoản và quản lý xác thực. | Yêu cầu có nhắm tới hoạt động này không? Căn cứ nào áp dụng? |
-| Thông báo khóa học thiết yếu | Gửi thông tin giao dịch cần cho khóa học. | Có phân biệt với quảng cáo hay không? |
-| Bản tin tiếp thị | Giới thiệu khóa mới không bắt buộc. | Quy định nào áp dụng cho việc phản đối/không nhận tiếp thị? |
-| Phân tích trải nghiệm | Đo hiệu quả tính năng theo mục đích xác định. | Có dùng dữ liệu cấp cá nhân; căn cứ và điều kiện phản đối ra sao? |
-| Bảo vệ tài khoản | Dùng tín hiệu đăng nhập để phát hiện bất thường. | Có nghĩa vụ hoặc căn cứ riêng cho an ninh không? |
-| Báo cáo nhân sự | Dùng tiến độ làm báo cáo cấp nhân viên. | Người nhận, tác động và căn cứ có phù hợp không? |
+| Login | Identify account and manage authentication. | Does the request target this activity? Which basis applies? |
+| Essential course notices | Send transactional info needed for the course. | Is it distinguished from advertising or not? |
+| Marketing newsletters | Introduce optional new courses. | Which rules govern objecting/opting out of marketing? |
+| Experience analytics | Measure feature effectiveness for a defined purpose. | Is individual-level data used; what are the basis and objection conditions? |
+| Account protection | Use login signals to detect anomalies. | Is there a separate obligation or basis for security? |
+| HR reporting | Use progress for employee-level reports. | Are recipients, impact, and basis appropriate? |
 
-**Quyết định phải theo mục đích**, không chỉ theo trường email hoặc ID. Một lời phản đối có thể dẫn tới dừng một luồng tiếp thị nhưng không mặc nhiên buộc xóa bản ghi giao dịch phải giữ có căn cứ.
+**Decisions must be made by purpose**, not merely by email field or ID. An objection may require stopping a marketing flow without automatically forcing deletion of transaction records that must be kept on a valid basis.
 
-### 2.3. Quyền phản đối không hoàn toàn giống “không thích”
+### 2.3. The Right to Object Is Not Identical to "Disliking"
 
-Một lựa chọn sản phẩm như “ẩn gợi ý” có thể chỉ thay giao diện, trong khi dữ liệu vẫn được thu và phân tích. Người dùng có thể phản đối **việc xử lý thực tế**, không chỉ muốn ẩn kết quả trên màn hình.
+A product option like "hide recommendations" might only alter the UI while data continues to be collected and analyzed. Users may object to **actual processing**, not merely wish to hide on-screen results.
 
-Mặt khác, không phải mọi câu “tôi không muốn” đều mặc nhiên mang cùng hệ quả pháp lý. Nhóm hỗ trợ cần hiểu **hoạt động bị phản đối** và đánh giá quyền/điều kiện áp dụng. Một yêu cầu được diễn đạt bằng ngôn ngữ thông thường vẫn cần được nhận diện và chuyển tới đúng quy trình, thay vì bị từ chối vì người dùng không nêu đúng tên một quyền.
+Conversely, not every phrase "I don't want this" automatically carries the same legal consequence. Support teams need to understand **the objected-to activity** and evaluate applicable rights/conditions. A request phrased in everyday language must still be recognized and routed to the right workflow, rather than rejected because the user failed to name a statutory right correctly.
 
-## 3. Phân biệt quyền phản đối và các quyền/lựa chọn khác
+## 3. Distinguishing the Right to Object from Other Rights and Choices
 
-| Tình huống | Trọng tâm | Phản ứng xử lý cần cân nhắc |
+| Situation | Focus | Handling response to consider |
 | --- | --- | --- |
-| **Phản đối xử lý** | Cá nhân phản đối một hoạt động xử lý thuộc phạm vi quyền theo luật. | Xác định mục đích, căn cứ, trường hợp áp dụng và hệ quả dừng/tiếp tục. |
-| **Rút lại sự đồng ý** | Cá nhân thay đổi lựa chọn đối với hoạt động thực sự dựa trên sự đồng ý. | Cập nhật trạng thái lựa chọn và các luồng phụ thuộc; xử lý dữ liệu còn lưu theo quy định. |
-| **Yêu cầu xóa** | Cá nhân muốn dữ liệu được xóa trong những điều kiện áp dụng. | Đánh giá phạm vi, nghĩa vụ/ngoại lệ giữ dữ liệu và các bản sao liên quan. |
-| **Yêu cầu hạn chế xử lý** | Cá nhân muốn giới hạn một số hoạt động trong điều kiện phù hợp. | Xác định trạng thái và các thao tác được phép trong thời gian hạn chế. |
-| **Yêu cầu truy cập/chỉnh sửa** | Cá nhân muốn biết hoặc sửa dữ liệu liên quan đến mình. | Xác minh phù hợp, tìm dữ liệu, xử lý sai lệch và bảo vệ dữ liệu người khác. |
-| **Quyền liên quan đến quyết định tự động** | Các quyền/bảo vệ về một số quyết định có ảnh hưởng đáng kể theo luật. | Đánh giá điều kiện riêng; không gộp mọi yêu cầu vào “phản đối”. |
-| **Tắt tùy chọn UI** | Người dùng thay đổi sở thích hoặc chức năng. | Xác định liệu thao tác này cũng phải dừng hoạt động xử lý nào không. |
+| **Objection to processing** | Individual objects to a processing activity within statutory scope. | Identify purpose, basis, applicable scenario, and stop/continue consequences. |
+| **Withdrawal of consent** | Individual changes choice for an activity genuinely relying on consent. | Update choice state and dependent flows; handle stored data per rules. |
+| **Erasure request** | Individual wants data deleted under applicable conditions. | Assess scope, retention obligations/exceptions, and related copies. |
+| **Restriction request** | Individual wants certain operations limited under appropriate conditions. | Define status and permitted operations during restriction. |
+| **Access / rectification request** | Individual wants to know or fix data concerning them. | Verify proportionately, locate data, address inaccuracies, protect others' data. |
+| **Rights on automated decisions** | Rights/safeguards regarding certain significantly impactful decisions under law. | Evaluate separate conditions; do not lump every request into "objection". |
+| **Toggling UI preference** | User changes preferences or features. | Determine whether this action must also halt any backend processing. |
 
-**Ví dụ:** một người tắt “nhận bản tin” có thể đang thay đổi lựa chọn marketing; người khác viết “Tôi phản đối việc dùng lịch sử học của tôi để quảng cáo” có thể đang thực hiện quyền phản đối theo khung pháp lý áp dụng. Nền tảng nên nhận diện **ý định thực tế** và điều phối quy trình thích hợp, không ép người dùng phải biết thuật ngữ pháp lý.
+**Example:** someone turning off "receive newsletters" may be changing a marketing preference; someone else writing "I object to using my learning history for advertising" may be exercising a right to object under the applicable legal framework. Platforms should recognize **actual intent** and orchestrate the appropriate workflow without forcing users to know legal terms.
 
-### 3.1. Không biến yêu cầu phản đối thành yêu cầu xóa tài khoản
+### 3.1. Do Not Turn an Objection Request into an Account Deletion Request
 
-Nếu hệ thống chỉ có một nút “Ngừng mọi xử lý bằng cách xóa tài khoản”, người dùng có thể bị buộc mất dịch vụ để phản đối một mục đích phụ. Cần xem có thể quản lý theo **mục đích và phạm vi** hay không.
+If a system offers only one button "Stop all processing by deleting account", users may be forced to lose service just to object to a secondary purpose. Assess whether processing can be governed by **purpose and scope**.
 
-### 3.2. Không đổi nhãn căn cứ để né phản đối
+### 3.2. Do Not Relabel Legal Bases to Evade Objections
 
-Khi người dùng phản đối hoặc rút lại sự đồng ý, tổ chức không được tự đổi nhãn xử lý thành một căn cứ thuận tiện khác để tiếp tục **cùng hoạt động** mà chưa có phân tích thực chất và điều kiện phù hợp. Căn cứ cần được xác định từ hoạt động và ngữ cảnh, không phải để vô hiệu hóa quyền của người dùng.
+When a user objects or withdraws consent, the organization must not simply relabel processing to another convenient basis to continue **the exact same activity** without substantive prior analysis and valid conditions. Legal bases must follow the activity and context, not be used to nullify user rights.
 
-## 4. Xem xét phạm vi quyền theo mục đích và căn cứ
+## 4. Reviewing Scope of the Right by Purpose and Legal Basis
 
-Một trong những sai lầm lớn nhất là coi mọi hoạt động và mọi trường hợp phản đối có một kết quả giống nhau. Trên thực tế, hệ quả có thể khác theo **mục đích, cơ sở xử lý, hoàn cảnh cá nhân và quy định**.
+One of the biggest mistakes is assuming every activity and every objection yields the same outcome. In reality, consequences vary by **purpose, processing basis, individual circumstances, and regulations**.
 
-### 4.1. Tiếp thị trực tiếp: một trường hợp cần phân biệt rõ
+### 4.1. Direct Marketing: A Case Requiring Clear Distinction
 
-Trong **GDPR**, quyền phản đối đối với **xử lý dữ liệu cho mục đích tiếp thị trực tiếp**, bao gồm một số hoạt động lập hồ sơ liên quan đến tiếp thị đó, có cơ chế riêng so với nhiều trường hợp phản đối khác; khi quyền này áp dụng và được thực hiện, xử lý cho mục đích tiếp thị trực tiếp bị phản đối phải chấm dứt theo quy định.
+Under **GDPR**, the right to object to **processing for direct marketing purposes**, including certain profiling related to such marketing, operates differently from many other objection cases; when this right applies and is exercised, processing for the objected direct marketing purposes must cease as prescribed.
 
-Đây là **ví dụ về một khung pháp lý xác định**. Không tự suy rằng tất cả quốc gia có quy định hoàn toàn giống nhau hoặc rằng mọi thông báo giao dịch đều là tiếp thị trực tiếp. Cần phân biệt:
+This is an **example from one defined legal framework**. Do not assume all countries have identical rules or that every transactional message is direct marketing. Distinguish:
 
-- **Marketing trực tiếp:** gửi quảng bá/đề xuất tiếp thị hướng tới cá nhân theo hoạt động thực tế.
-- **Thông báo dịch vụ:** thông tin cần thiết về đơn hàng, tài khoản, lịch học hoặc thay đổi dịch vụ, khi được xác định phù hợp.
-- **Phân tích hoặc lập hồ sơ phục vụ marketing:** có thể tiếp tục xử lý ở backend dù người dùng không còn nhận email nếu hệ thống chỉ tắt kênh gửi.
-- **Danh sách nhà cung cấp/đối tác:** có thể còn nhận dữ liệu hoặc tác vụ gửi đã xếp hàng.
+- **Direct marketing:** sending promotional/marketing offers targeted at individuals based on actual activity.
+- **Service notifications:** necessary info about orders, accounts, class schedules, or service changes, where appropriately determined.
+- **Analytics or profiling serving marketing:** may continue running in the backend even if the user no longer receives emails if the system only disables the delivery channel.
+- **Vendor / partner lists:** may still hold received data or queued send tasks.
 
-Khi luật yêu cầu ngừng xử lý cho tiếp thị trực tiếp, **chỉ bỏ địa chỉ khỏi một danh sách email nhưng tiếp tục phân tích hồ sơ để nhắm quảng cáo là chưa đủ**.
+When law requires ceasing processing for direct marketing, **merely removing an address from one email list while continuing to profile records for ad targeting is insufficient**.
 
-### 4.2. Hoạt động dựa trên căn cứ khác: cần xem điều kiện cụ thể
+### 4.2. Activities Based on Other Grounds: Check Specific Conditions
 
-Một số khung pháp lý, ví dụ GDPR, có cơ chế phản đối theo hoàn cảnh riêng của cá nhân đối với những hoạt động dựa trên các căn cứ nhất định, cùng các điều kiện tiếp tục xử lý hoặc ngoại lệ cần đánh giá.
+Some legal frameworks, such as GDPR, provide a right to object on grounds relating to the individual's particular situation for activities based on specific grounds, alongside conditions for continuing processing or exceptions to evaluate.
 
-Đừng áp dụng một phép tính tự đặt như “quyền lợi công ty lớn hơn 50% nên được tiếp tục”. Hồ sơ cần chỉ rõ:
+Do not invent an arbitrary calculation like "company interests exceed 50% so we continue". Records must clearly show:
 
-1. Hoạt động và **căn cứ xử lý hiện tại** thực sự là gì.
-2. Cá nhân phản đối vì mục đích, hoàn cảnh hoặc tác động nào.
-3. Cơ sở pháp lý và tiêu chí đánh giá được quy định ra sao.
-4. Có điều kiện hoặc ngoại lệ **được xác định đúng pháp luật** nào cho phép tiếp tục không.
-5. Có biện pháp ít dữ liệu hơn, giảm mức độ ảnh hưởng hoặc dừng một phần hoạt động không.
-6. Ai có thẩm quyền quyết định và giải thích kết quả.
+1. What the activity and **current processing basis** actually are.
+2. For what purpose, circumstance, or impact the individual objects.
+3. How legal grounds and evaluation criteria are prescribed.
+4. Whether any **legally established** condition or exception allows continuation.
+5. Whether less data-intensive measures, reduced impact, or partial cessation exist.
+6. Who holds authority to decide and explain the outcome.
 
-Quyết định không được chỉ dựa vào lợi ích kinh doanh hoặc sự thuận tiện kỹ thuật.
+Decisions must not rely solely on commercial gain or technical convenience.
 
-### 4.3. Nghiên cứu, lưu trữ và thống kê
+### 4.3. Research, Archiving, and Statistics
 
-Một số quy định có cơ chế riêng với phản đối hoạt động phục vụ nghiên cứu khoa học, lịch sử hoặc thống kê, kèm điều kiện và ngoại lệ. Không tự suy luận rằng **đặt tên một dự án là “nghiên cứu” sẽ miễn mọi quyền**, hoặc rằng mọi dự án thống kê phải dừng khi có một yêu cầu.
+Some rules set dedicated mechanisms for objecting to scientific, historical research, or statistical activities, with accompanying conditions and exceptions. Do not assume **naming a project "research" waives all rights**, or that every statistical project must halt upon a single request.
 
-Cần xác định chính xác mục đích, căn cứ, biện pháp giảm nhận diện, vai trò tổ chức, luật áp dụng và phạm vi quyền của cá nhân.
+Identify the exact purpose, basis, de-identification safeguards, organizational role, applicable law, and scope of the individual's rights.
 
-### 4.4. Xử lý dựa trên sự đồng ý
+### 4.4. Processing Based on Consent
 
-Nếu hoạt động thực sự dựa vào sự đồng ý, người dùng thay đổi ý định thường cần được xử lý theo **cơ chế rút lại sự đồng ý** và các điều kiện áp dụng. Yêu cầu bằng lời “Tôi phản đối” vẫn cần được tiếp nhận và phân loại đúng ý định, thay vì bắt người dùng gửi lại đúng một mẫu có chữ “rút lại”.
+If an activity genuinely relies on consent, a user changing their mind generally requires handling via the **consent withdrawal mechanism** and applicable conditions. A message saying "I object" must still be received and triaged by true intent rather than forcing the user to resubmit a specific form containing the word "withdraw".
 
-### 4.5. Nghĩa vụ pháp lý, an ninh và các trường hợp khác
+### 4.5. Legal Obligations, Security, and Other Cases
 
-Một người có thể phản đối việc giữ log an ninh hay chứng cứ giao dịch. Tổ chức phải xem xét **quyền, căn cứ và ngoại lệ cụ thể**. Không tự hứa mọi log sẽ bị xóa hoặc ngừng xử lý ngay nếu có nghĩa vụ hợp pháp phải giữ, nhưng cũng không được viện lý do “bảo mật” để sử dụng dữ liệu cho mục đích không liên quan.
+Someone may object to keeping security logs or transaction records. The organization must examine **specific rights, bases, and exceptions**. Never promise all logs will be erased or stopped immediately if a lawful retention duty applies, yet never invoke "security" as an excuse to use data for unrelated purposes.
 
-## 5. Phản đối phải được nhận diện từ ngôn ngữ đời thường
+## 5. Objections Must Be Recognized from Everyday Language
 
-Người có dữ liệu hiếm khi viết: “Tôi thực hiện quyền phản đối theo điều khoản pháp lý cụ thể”. Họ có thể nói:
+Data subjects rarely write: "I exercise my right to object pursuant to specific statutory clause X." They may say:
 
-- “Đừng dùng lịch sử học của tôi để quảng cáo nữa.”
-- “Tôi không muốn bị chấm điểm dựa trên số lần đăng nhập.”
-- “Xin ngừng theo dõi tôi cho chức năng gợi ý này.”
-- “Tôi không muốn hồ sơ của mình xuất hiện trong báo cáo của quản lý.”
-- “Tôi không muốn dữ liệu của con tôi tiếp tục được dùng trong hoạt động đó.”
-- “Tôi đã tắt nhận tin nhưng vẫn có quảng cáo dựa trên lịch sử học.”
+- "Stop using my learning history for ads."
+- "I don't want to be scored based on my login counts."
+- "Please stop tracking me for this recommendation feature."
+- "I don't want my profile appearing in manager reports."
+- "I don't want my child's data used in that activity anymore."
+- "I turned off newsletters yet I still see ads based on learning history."
 
-Không nên từ chối chỉ vì người gửi dùng nhầm tên quyền hoặc không biết endpoint chuyên dụng. Đội tiếp nhận cần **nhận dạng mục đích, phân loại yêu cầu và chuyển đúng đầu mối**.
+Do not refuse merely because the sender used the wrong right name or did not hit a dedicated endpoint. Intake teams must **recognize intent, classify requests, and route to the right owner**.
 
-### 5.1. Hỏi làm rõ một cách tối thiểu
+### 5.1. Minimal Clarification Questions
 
-Nếu câu “đừng xử lý dữ liệu của tôi” chưa đủ xác định mục đích, có thể hỏi:
+If "stop processing my data" does not specify which purpose, ask:
 
-> Bạn muốn chúng tôi ngừng dùng dữ liệu cho bản tin quảng cáo, gợi ý khóa học, báo cáo cá nhân hay một hoạt động khác? Chúng tôi sẽ giúp xác định phạm vi yêu cầu và những quyền áp dụng.
+> Would you like us to stop using your data for promotional newsletters, course recommendations, individual reporting, or another activity? We will help clarify the request scope and applicable rights.
 
-Không đòi người dùng giải thích lý do cá nhân nếu không cần theo trường hợp pháp luật áp dụng. Với một số dạng phản đối, hoàn cảnh cá nhân có thể liên quan đến việc đánh giá; việc yêu cầu làm rõ phải **tương xứng và không biến thành rào cản vô lý**.
+Do not demand users explain personal reasons if not required by the applicable legal ground. For certain objections, personal circumstances may be relevant to evaluation; requesting clarification must be **proportionate and not turn into an unreasonable barrier**.
 
-### 5.2. Nhiều mục đích trong cùng một câu
+### 5.2. Multiple Purposes in One Sentence
 
-Nếu người dùng viết “Ngừng gửi quảng cáo và không xếp hạng tôi nữa”, đó có thể là **hai yêu cầu** thuộc hai hoạt động và điều kiện khác nhau. Hệ thống nên lưu hai phạm vi hoặc các mục có thể xử lý độc lập, không đóng cả phiếu khi mới ngừng email tiếp thị.
+If a user writes "Stop sending ads and stop ranking me", that may be **two requests** belonging to two different activities and conditions. Systems should track two scopes or independently handleable items, rather than closing the whole ticket after only pausing marketing emails.
 
-## 6. Tiếp nhận qua nhiều kênh
+## 6. Multi-Channel Intake
 
-Kênh tiếp nhận có thể gồm trang quyền riêng tư, tài khoản người dùng, email hỗ trợ, biểu mẫu, bộ phận dịch vụ khách hàng hoặc đại diện được phép.
+Intake channels may include privacy centers, account settings, support emails, web forms, customer service teams, or authorized representatives.
 
-| Kênh | Điểm mạnh | Điều cần kiểm soát |
+| Channel | Strength | What needs control |
 | --- | --- | --- |
-| Trung tâm quyền riêng tư | Giúp người dùng chọn mục đích, xem trạng thái. | Không làm quyền phụ thuộc vào việc còn truy cập được tài khoản. |
-| Trang cài đặt nhận tin | Dễ dừng các kênh marketing. | Phải điều phối cả hoạt động xử lý marketing liên quan nếu luật yêu cầu. |
-| Email hỗ trợ | Tiếp nhận tự nhiên và lưu lịch sử. | Không bắt gửi giấy tờ nhạy cảm mặc định; bảo vệ nội dung. |
-| Chat với hỗ trợ | Có thể nhận diện ý định phản đối không chính thức. | Chuyển sang quy trình quyền, tránh mất yêu cầu trong hội thoại. |
-| Kênh đại diện hợp pháp | Hỗ trợ trẻ em hoặc trường hợp có đại diện phù hợp. | Kiểm tra thẩm quyền và giới hạn quyền riêng tư của chủ thể. |
-| Kênh cho người không có tài khoản | Tiếp nhận yêu cầu về dữ liệu gián tiếp hoặc dữ liệu sau khi đóng tài khoản. | Xác minh tương xứng, không yêu cầu đăng ký mới để được xem xét. |
+| Privacy center | Helps users pick purposes and view status. | Do not make rights dependent on still having account login access. |
+| Notification preferences page | Easy to stop marketing channels. | Must coordinate related marketing processing activities if law requires. |
+| Support email | Natural intake and preserves history. | Do not demand sensitive documents by default; protect contents. |
+| Support chat | Can catch informal objection intent. | Route into rights workflow, avoid losing requests in chat logs. |
+| Legal representative channel | Supports children or valid representation cases. | Verify authority and respect the data subject's privacy boundaries. |
+| Non-account holder channel | Handles requests on indirect data or post-closure data. | Proportionate verification, never force creating a new account to be heard. |
 
-Bất kể kênh nào, người phụ trách cần bảo đảm yêu cầu không bị thất lạc giữa các nhóm hỗ trợ, marketing, bảo mật hoặc nhà cung cấp.
+Regardless of channel, accountable owners must ensure requests are not lost between support, marketing, security, or vendor teams.
 
-## 7. Xác minh người yêu cầu: đủ tin cậy nhưng không thu thêm quá mức
+## 7. Verifying the Requester: Reliable Without Over-Collecting
 
-Việc nhận phản đối giả mạo có thể gây ảnh hưởng tới dịch vụ, quyền của chủ thể hoặc dữ liệu người khác. Tuy nhiên, đòi ảnh giấy tờ định danh cho **mọi yêu cầu phản đối marketing** có thể tạo thêm rủi ro và cản trở việc thực hiện quyền.
+Accepting spoofed objections can disrupt services, harm subject rights, or impact others' data. However, demanding ID document photos for **every marketing objection** creates extra risk and obstructs exercising rights.
 
-### 7.1. Các câu hỏi xác minh
+### 7.1. Verification Questions
 
-1. Người gửi đang yêu cầu cho dữ liệu **của chính họ** hay thay mặt ai khác?
-2. Có thể sử dụng phiên đăng nhập hoặc kênh liên hệ đã xác thực ở mức phù hợp không?
-3. Hậu quả nếu xử lý yêu cầu giả mạo là gì?
-4. Có cần xác minh bổ sung, và cần thu tối thiểu thông tin nào?
-5. Dữ liệu xác minh sẽ được giữ bao lâu và ai có quyền xem?
-6. Có trường hợp người đại diện, người giám hộ hoặc người có năng lực tự quyết thay đổi không?
+1. Is the sender requesting for **their own data** or on someone else's behalf?
+2. Can an authenticated login session or verified contact channel be used appropriately?
+3. What is the consequence of processing a spoofed request?
+4. Is additional verification needed, and what minimal info suffices?
+5. How long will verification data be retained and who can view it?
+6. Are representatives, guardians, or evolving decision-making capacities involved?
 
-### 7.2. Hai loại quyền không được đánh đồng
+### 7.2. Two Rights Must Not Be Equated
 
-Người có quyền **phản đối xử lý một mục đích** không tự động có quyền **xem toàn bộ bản ghi có dữ liệu của người khác**. Tương tự, người lớn có tài khoản “phụ huynh” không mặc nhiên có thẩm quyền với mọi thông tin riêng tư của trẻ.
+Someone entitled to **object to processing for one purpose** does not automatically gain the right to **view full records containing others' data**. Likewise, an adult holding a "parent" account does not automatically hold authority over every private detail of a child.
 
-Khi có tranh chấp hoặc dữ liệu nhạy cảm, cần kiểm tra thẩm quyền và chuyển bộ phận có trách nhiệm. Việc xác minh không được trở thành công cụ trì hoãn vô hạn hoặc thu thập dữ liệu không cần thiết.
+Where disputes or sensitive data exist, verify authority and escalate to accountable teams. Verification must never become an indefinite delay tool or unnecessary data collection.
 
-## 8. Quy trình xử lý từ yêu cầu đến kết quả
+## 8. Processing Workflow from Request to Outcome
 
-Một quy trình tốt cần phân biệt **đã nhận yêu cầu**, **đã xác định quyền**, **đã quyết định cách xử lý** và **đã thực sự điều phối dữ liệu**. Cập nhật một trường trạng thái mà các hệ thống tiếp tục xử lý không phải là hoàn thành.
+A sound workflow must distinguish **request received**, **right identified**, **handling decided**, and **data flows actually updated**. Updating a status field while systems continue processing is not completion.
 
 ~~~mermaid
 flowchart TD
-    A["Tiếp nhận lời phản đối qua mọi kênh"] --> B["Ghi yêu cầu, thời điểm và mục đích sơ bộ"]
-    B --> C["Xác minh người gửi tương xứng"]
-    C --> D["Xác định hoạt động, nguồn, căn cứ và bên nhận"]
-    D --> E{"Có thuộc quyền/điều kiện áp dụng?"}
-    E -- "Cần làm rõ" --> F["Hỏi thông tin tối thiểu và xem xét chuyên trách"]
+    A["Receive objection via any channel"] --> B["Log request, timestamp, and preliminary purpose"]
+    B --> C["Verify sender proportionately"]
+    C --> D["Identify activity, source, basis, and recipients"]
+    D --> E{"Falls under applicable right/conditions?"}
+    E -- "Need clarification" --> F["Ask minimal info and review with specialists"]
     F --> D
-    E -- "Không / ngoại lệ" --> G["Ghi lý do và hướng phản hồi/khắc phục phù hợp"]
-    E -- "Có" --> H["Quyết định phạm vi ngừng hoặc hạn chế theo quy định"]
-    H --> I["Cập nhật thực thi tại API, queue, analytics và bên nhận"]
-    I --> J["Kiểm chứng không còn xử lý thuộc phạm vi phải dừng"]
-    G --> K["Phản hồi kết quả theo thời hạn/quy định áp dụng"]
+    E -- "No / exception" --> G["Log reason and appropriate response/remedy path"]
+    E -- "Yes" --> H["Decide stop or restriction scope per regulations"]
+    H --> I["Enforce updates in APIs, queues, analytics, and recipients"]
+    I --> J["Verify processing stopped within required scope"]
+    G --> K["Respond with outcome per applicable deadline/rules"]
     J --> K
-    K --> L["Lưu bằng chứng tối thiểu và rà soát khi thay đổi"]
+    K --> L["Store minimal evidence and review on change"]
 ~~~
 
-### 8.1. Bước 1 — Tiếp nhận và ghi mốc thời gian
+### 8.1. Step 1 — Intake and Timestamping
 
-Ghi nhận kênh, thời điểm, cách liên hệ, nội dung yêu cầu ở mức cần thiết, mục đích sơ bộ và người/nhóm chịu trách nhiệm. Hạn phản hồi phải xác định theo pháp luật áp dụng; **không tự đặt một số ngày chung** cho mọi quyền và thị trường.
+Record channel, timestamp, contact method, necessary request details, preliminary purpose, and accountable person/team. Response deadlines must follow applicable law; **do not hardcode one universal day count** across all rights and markets.
 
-Nếu cần gửi xác nhận tiếp nhận, nên nói rõ yêu cầu đang được xử lý; **không tuyên bố đã dừng mọi xử lý** trước khi kết quả thực thi được xác minh.
+When sending acknowledgements, state that the request is under review; **never declare all processing stopped** before execution outcomes are verified.
 
-### 8.2. Bước 2 — Xác minh và xác định phạm vi
+### 8.2. Step 2 — Verify and Define Scope
 
-Tìm người có dữ liệu trong các hệ thống liên quan: tài khoản chính, công cụ gửi tin, kho phân tích, tệp nhập từ đối tác, dữ liệu suy luận và nơi tiếp nhận trực tiếp/gián tiếp. Ghi mục đích được phản đối; nếu có nhiều mục đích thì tách để xử lý.
+Locate the individual's data across relevant systems: primary accounts, messaging tools, analytics warehouses, partner imports, inferred data, and direct/indirect recipients. Record objected purposes; if multiple purposes exist, split them for handling.
 
-### 8.3. Bước 3 — Xác định căn cứ và điều kiện
+### 8.3. Step 3 — Identify Legal Basis and Conditions
 
-Tra hồ sơ mục đích/cơ sở xử lý thay vì suy đoán từ tên bảng. Đánh giá quyền theo trường hợp áp dụng, ngoại lệ và biện pháp cần thực hiện. Với trường hợp phức tạp, chuyển chuyên trách quyền riêng tư/pháp lý theo quy trình.
+Consult purpose/legal-basis registers rather than guessing from table names. Evaluate rights by applicable scenario, exceptions, and required measures. For complex cases, escalate to Privacy/Legal per workflow.
 
-### 8.4. Bước 4 — Kiểm soát trong khi đánh giá
+### 8.4. Step 4 — Controls During Evaluation
 
-Tùy quy định và rủi ro, có thể cần hạn chế một số hoạt động trong quá trình xem xét. Không tự khẳng định mọi quyền phản đối đều buộc **đóng băng toàn bộ dữ liệu ngay lập tức**; cũng không để hoạt động tiếp tục không kiểm soát nếu có nghĩa vụ dừng xử lý.
+Depending on rules and risk, certain activities may need temporary restriction during review. Do not assert every objection requires **immediately freezing all data**; nor leave activities running unchecked if an obligation to pause exists.
 
-Cần xác định **biện pháp tạm thời phù hợp** và các ngoại lệ có căn cứ, đặc biệt với dữ liệu có nguy cơ gây hại cho cá nhân.
+Determine **appropriate interim measures** and grounded exceptions, particularly for data posing harm risks to individuals.
 
-### 8.5. Bước 5 — Ra quyết định và thực thi
+### 8.5. Step 5 — Decision and Execution
 
-Kết quả có thể liên quan đến một hoặc nhiều hoạt động:
+Outcomes may involve one or more activities:
 
-- Dừng xử lý cho mục đích thuộc phạm vi phải dừng.
-- Hạn chế xử lý một phần trong trường hợp thích hợp.
-- Thực hiện quyền khác nếu đây là ý định thực sự của cá nhân.
-- Tiếp tục một hoạt động có căn cứ và ngoại lệ được xác định hợp lệ, đồng thời giải thích lý do theo quy định.
-- Điều chỉnh thiết kế xử lý dữ liệu hoặc giảm mức chi tiết để xử lý rủi ro.
+- Stop processing for purposes within the stop scope.
+- Partially restrict processing where appropriate.
+- Fulfill another right if that matches the individual's true intent.
+- Continue an activity with a validly determined basis and exception, while explaining reasons per regulations.
+- Adjust data processing design or reduce granularity to mitigate risks.
 
-**Không để một nhân viên kỹ thuật tùy tiện quyết định ngoại lệ pháp lý** chỉ vì họ có quyền cập nhật database.
+**Never let an engineer arbitrarily decide legal exceptions** merely because they have database write access.
 
-### 8.6. Bước 6 — Kiểm tra, phản hồi và ghi bằng chứng
+### 8.6. Step 6 — Verification, Response, and Evidence Logging
 
-Xác minh các luồng bị phản đối đã được dừng hoặc xử lý theo quyết định. Phản hồi theo cách người yêu cầu hiểu được: hoạt động nào đã dừng, phần nào chưa/không thể dừng, lý do theo quy định, cách hỏi thêm hoặc thực hiện quyền liên quan.
+Verify objected flows have stopped or been handled per decision. Respond in language the requester understands: which activities stopped, which did not/cannot stop, reasons per rules, how to ask further or exercise related rights.
 
-Lưu kết quả ở mức cần thiết, tránh biến kho yêu cầu quyền thành nơi sao chép nguyên hồ sơ cá nhân.
+Store outcomes at necessary levels without turning the rights request store into a duplicate copy of full personal profiles.
 
-## 9. Bản đồ dữ liệu là điều kiện để phản đối có hiệu lực
+## 9. Data Maps Are Required for Objections to Take Effect
 
-Khi một ứng dụng dùng cùng email cho tài khoản, bản tin và công cụ AI, việc phản đối phải tìm được **mọi nơi xử lý dữ liệu cho mục đích bị phản đối**.
+When an app uses the same email for accounts, newsletters, and AI tools, handling an objection must locate **every place processing data for the objected purpose**.
 
-| Loại tài sản | Ví dụ | Điều phải rà soát |
+| Asset type | Example | What must be reviewed |
 | --- | --- | --- |
-| Cơ sở dữ liệu nghiệp vụ | Tài khoản, tiến độ, tùy chọn liên hệ. | Hoạt động nào sử dụng dữ liệu và căn cứ tương ứng? |
-| Hệ thống gửi email/SMS | Danh sách nhận quảng cáo, chiến dịch đang lên lịch. | Có tiếp tục gửi hoặc tạo nhóm quảng cáo sau phản đối không? |
-| Kho phân tích | Sự kiện học, nhãn sở thích, điểm dự báo. | Có tiếp tục tạo hoặc dùng hồ sơ cho mục đích bị phản đối không? |
-| Queue và tác vụ nền | Tin đang chờ, job đồng bộ, retry. | Có tác vụ đã xếp hàng sẽ thực hiện sau khi đổi trạng thái không? |
-| SDK và đối tác | Công cụ analytics, quảng cáo, nhà cung cấp cá nhân hóa. | Có luồng truyền hoặc xử lý tiếp theo cần phối hợp không? |
-| Cache, snapshot, bản sao | Dữ liệu phục vụ truy vấn nhanh và khôi phục. | Khi khôi phục có thể làm sống lại trạng thái cũ không? |
-| Báo cáo và bản xuất | CSV, dashboard, kho dùng chung. | Có ai tiếp tục nhận kết quả cấp cá nhân cho mục đích bị phản đối không? |
-| Môi trường dev/test | Bản sao dữ liệu production hoặc log lỗi. | Dữ liệu thật còn được dùng trong kiểm thử và các mục đích phụ không? |
+| Operational DB | Accounts, progress, contact preferences. | Which activities use the data and under what bases? |
+| Email / SMS systems | Ad mailing lists, scheduled campaigns. | Does sending or ad-audience building continue post-objection? |
+| Analytics warehouse | Learning events, interest labels, predictive scores. | Does profiling or usage for the objected purpose continue? |
+| Queues & background tasks | Pending messages, sync jobs, retries. | Will queued tasks run after status changes? |
+| SDKs & partners | Analytics, ad tech, personalization vendors. | Are there outbound flows or downstream uses needing coordination? |
+| Caches, snapshots, replicas | Fast-read and recovery data. | Could restoration revive stale state? |
+| Reports & exports | CSVs, dashboards, shared stores. | Does anyone keep receiving individual-level outputs for the objected purpose? |
+| Dev / test environments | Production copies or error logs. | Is real data still used in testing and secondary purposes? |
 
-Mục tiêu không phải xóa vô điều kiện mọi bản sao. Cần **biết chính xác đâu là xử lý cho mục đích bị phản đối và điều kiện áp dụng**. Đó là lý do tài sản dữ liệu nên có thông tin mục đích, người chịu trách nhiệm, bên nhận và quy tắc vòng đời.
+The goal is not unconditionally deleting every copy. It is **knowing precisely where processing occurs for the objected purpose and under what conditions**. That is why data assets should carry purpose metadata, accountable owners, recipients, and lifecycle rules.
 
-### 9.1. Phản đối có thể liên quan tới dữ liệu đã suy luận
+### 9.1. Objections May Involve Inferred Data
 
-Nếu nhóm phân tích đã tạo nhãn “quan tâm khóa bảo mật” từ lịch sử học, yêu cầu không dùng dữ liệu để marketing có thể cần xét **nhãn suy luận, danh sách đối tượng và quyết định quảng cáo** chứ không chỉ email nguồn. Dữ liệu suy luận có thể vẫn liên quan tới cá nhân khi có khả năng nhận diện.
+If analytics created a `"security-course-interest"` tag from learning history, a request not to use data for marketing may require checking **inferred labels, audience lists, and ad decisions**, not just the source email. Inferred data can still relate to an individual when identifiable.
 
-### 9.2. Phản đối không mặc nhiên đảo ngược một kết quả đã công bố
+### 9.2. Objections Do Not Automatically Undo Already-Published Outputs
 
-Ví dụ một báo cáo cá nhân đã được gửi tới người quản lý. Ngừng tạo báo cáo tương lai không tự động thu hồi file đã tải xuống. Cần đánh giá phạm vi quyền, nghĩa vụ khắc phục, bên nhận và biện pháp xử lý bản sao theo trường hợp thực tế.
+For instance, an individual report was already sent to a manager. Stopping future report generation does not automatically recall downloaded files. Evaluate scope of rights, remediation duties, recipients, and copy-handling measures per real circumstances.
 
-## 10. Thiết kế hệ thống theo mục đích thay vì cờ toàn cục
+## 10. Purpose-Based System Design Instead of Global Flags
 
-Một trường `do_not_process=true` ở bảng tài khoản dễ gây hiểu lầm: nó không nói rõ ngừng mục đích nào, hiệu lực từ khi nào và liệu có ngoại lệ hợp lệ hay không.
+A `do_not_process=true` column on the accounts table is misleading: it fails to state which purpose stopped, from when it takes effect, or whether valid exceptions apply.
 
-### 10.1. Mô hình quản trị theo mục đích
+### 10.1. Purpose-Governed Data Model
 
-Ví dụ JSON giả lập:
+Simulated JSON example:
 
 ~~~json
 {
@@ -307,29 +307,29 @@ Ví dụ JSON giả lập:
 }
 ~~~
 
-Đây là **dữ liệu hoàn toàn giả**, cố ý để quyết định ở trạng thái chưa đánh giá. Không thể coi `identity_check.status` hoặc `request_type` là căn cứ tự động cho mọi hành động. Một hệ thống thật cần điều khiển truy cập, giới hạn thời hạn lưu, tính toàn vẹn, chống giả mạo và phân cấp phê duyệt thích hợp.
+This is **completely synthetic data**, deliberately leaving the decision unassessed. `identity_check.status` or `request_type` cannot serve as automatic grounds for every action. A real system needs access controls, retention bounds, integrity, anti-spoofing, and proper approval tiers.
 
-### 10.2. Tách ba loại trạng thái
+### 10.2. Separating Three Kinds of Status
 
-| Loại trạng thái | Câu hỏi |
+| Status type | Question |
 | --- | --- |
-| **Trạng thái yêu cầu** | Đã nhận, đang xác minh, đang đánh giá hay đã phản hồi? |
-| **Kết quả quyết định theo mục đích** | Hoạt động nào cần dừng, hoạt động nào có ngoại lệ hoặc phải chuyển đánh giá? |
-| **Trạng thái thực thi kỹ thuật** | Những hệ thống, job và bên nhận nào đã xác nhận cập nhật? |
+| **Request status** | Received, verifying, assessing, or responded? |
+| **Decision per purpose** | Which activity must stop, which holds an exception, or needs escalation? |
+| **Technical execution status** | Which systems, jobs, and recipients confirmed updates? |
 
-Nếu một phiếu được đánh dấu `closed` chỉ vì đã trả email cho khách hàng nhưng nhà cung cấp vẫn gửi quảng cáo, quy trình chưa có bằng chứng thực thi phù hợp.
+If a ticket is marked `closed` merely because an email reply went to the customer while the vendor keeps sending ads, the workflow lacks proper execution evidence.
 
-### 10.3. Không để người dùng sửa căn cứ xử lý bằng request
+### 10.3. Do Not Let Users Override Processing Grounds via Request Parameters
 
-Một API nhận `user_id` và `object=true` do client gửi không nên tự tin rằng người gửi có quyền cho mọi tài khoản. Backend phải kiểm tra định danh, thẩm quyền, phạm vi mục đích và kênh an toàn. **Kiểm soát quyền phản đối cũng phải bảo vệ khỏi việc người khác gửi yêu cầu giả mạo.**
+An API accepting client-supplied `user_id` and `object=true` must never trust that the caller holds authority for arbitrary accounts. The backend must verify identity, authority, purpose scope, and secure channels. **Objection controls must also guard against spoofed requests targeting others.**
 
-## 11. Thực thi ở API, queue và pipeline
+## 11. Enforcement in APIs, Queues, and Pipelines
 
-### 11.1. Kiểm soát trước khi xử lý
+### 11.1. Pre-Processing Checks
 
-Một dịch vụ muốn gửi bản tin hoặc tạo điểm nhắm quảng cáo nên kiểm tra **chính sách mục đích và trạng thái liên quan** trước bước thực thi, không chỉ khi người dùng mở trang cài đặt.
+A service intending to send a newsletter or generate ad-targeting scores should check **purpose policies and relevant state** prior to execution, not just when the user opens settings.
 
-Mẫu logic khái niệm:
+Conceptual logic pattern:
 
 ~~~typescript
 type Evaluation =
@@ -343,8 +343,8 @@ function evaluatePurposeUse(input: {
   implementationVerified: boolean;
   applicablePolicyKnown: boolean;
 }): Evaluation {
-  // Trạng thái must-stop phải do hệ thống đánh giá quyền đáng tin cậy
-  // xác lập; không suy từ dữ liệu do client tự gửi.
+  // The must-stop state must be set by a trusted rights-evaluation
+  // system; never infer from client-submitted data.
   if (!input.applicablePolicyKnown) {
     return { decision: "review", reason: "Policy not evaluated" };
   }
@@ -358,59 +358,59 @@ function evaluatePurposeUse(input: {
 }
 ~~~
 
-Mã trên **không phải bộ máy ra quyết định pháp lý**. Nó chỉ minh họa cách chuyển một **quyết định đã được xác định hợp lệ** thành điều kiện kiểm soát. Hệ thống thực tế còn cần xác thực, quyền, kiểm soát phiên bản, kết nối cơ sở dữ liệu, cách xử lý lỗi, retry và cập nhật đồng bộ.
+This code **is not a legal decision engine**. It only illustrates turning a **validly determined decision** into a control condition. Production systems still require authentication, authorization, version controls, database persistence, error handling, retries, and synchronous/eventual updates.
 
-### 11.2. Dừng các job đã được xếp hàng
+### 11.2. Halting Queued Jobs
 
-Khi người dùng phản đối trước giờ chạy chiến dịch:
+When a user objects shortly before a campaign runs:
 
-1. Xác định các tác vụ đang chờ có liên quan đến mục đích đó.
-2. Cập nhật trạng thái hoặc hủy theo cơ chế phù hợp.
-3. Kiểm tra trạng thái **lần nữa tại thời điểm thực thi**, không chỉ lúc đưa job vào queue.
-4. Đánh giá tác vụ đang chạy và những bước đã được thực hiện.
-5. Ghi dấu kết quả ở mức cần thiết mà không nhân bản dữ liệu cá nhân.
+1. Identify pending tasks linked to that purpose.
+2. Update state or cancel using appropriate mechanisms.
+3. Re-check state **at execution time**, not only at enqueue time.
+4. Assess in-flight tasks and steps already taken.
+5. Log outcomes at necessary levels without duplicating personal data.
 
-Một job có thể đã được tạo trước khi yêu cầu đến nhưng chạy sau. Nếu chỉ kiểm tra tại thời điểm enqueue, việc phản đối có thể không được thực thi như dự kiến.
+A job may have been enqueued before the request arrived yet execute afterward. Checking only at enqueue time causes objections to fail in practice.
 
-### 11.3. Chống trạng thái cũ quay trở lại
+### 11.3. Preventing Stale State Regressions
 
-Một bản sao lưu, cache, dữ liệu đồng bộ chậm hoặc worker retry có thể ghi đè trạng thái mới bằng giá trị cũ. Cần có thiết kế về **nguồn trạng thái đáng tin cậy, phiên bản, cập nhật có thứ tự, xử lý idempotent và kiểm tra khi khôi phục**.
+Backups, caches, slow syncs, or worker retries can overwrite newer state with older values. Design **authoritative state sources, versioning, ordered updates, idempotent processing, and post-restore checks**.
 
-Ví dụ, nếu hệ thống nhận hai sự kiện:
+For example, if the system receives two events:
 
 ~~~text
 2026-11-30T09:00:00+07:00  marketing_use = stopped
 2026-11-29T12:00:00+07:00  marketing_use = enabled (replayed late)
 ~~~
 
-Không để sự kiện cũ được phát lại làm bật marketing sau một quyết định ngừng sử dụng hợp lệ. Đây là bài toán về thứ tự, phiên bản và kiểm soát đầu nguồn; không nên dựa vào việc so sánh chuỗi thời gian của client không đáng tin cậy làm biện pháp duy nhất.
+Do not let replayed old events re-enable marketing after a valid stop decision. This is an ordering, versioning, and upstream-control problem; do not rely on comparing untrusted client timestamps as the sole safeguard.
 
-### 11.4. Cấu hình SDK và mục đích khác
+### 11.4. SDK Configuration and Other Purposes
 
-Nếu phản đối liên quan đến theo dõi marketing, frontend có thể cần dừng một số SDK hoặc sự kiện tùy điều kiện. Backend cũng phải dừng **các cách dùng tiếp của dữ liệu đã có** trong phạm vi quyết định. Tắt nút trên trình duyệt không tự động dừng pipeline phân tích ở máy chủ.
+If an objection covers marketing tracking, the frontend may need to stop specific SDKs or events depending on conditions. The backend must also stop **continued uses of existing data** within decision scope. Toggling a browser switch does not automatically halt server-side analytics pipelines.
 
-## 12. Danh sách không liên hệ và trạng thái chặn tiếp thị
+## 12. Do-Not-Contact Lists and Marketing Suppression State
 
-Một nghịch lý có thể xuất hiện: để bảo đảm không gửi tiếp quảng cáo, tổ chức có thể cần giữ **thông tin tối thiểu để nhận biết đối tượng không được gửi**. Nếu xóa sạch mọi dấu vết chọn không nhận, chiến dịch sau có thể vô tình nhập lại cùng địa chỉ và gửi tiếp.
+A paradox may arise: to ensure ads are never sent again, an organization may need to retain **minimal info identifying whom not to contact**. Deleting every trace of opt-out could cause a future campaign import to re-add the same address and resume messaging.
 
-### 12.1. Suppression list là gì?
+### 12.1. What Is a Suppression List?
 
-**Suppression list** là danh sách hoặc dấu hiệu có kiểm soát được dùng để tránh gửi hoặc xử lý cho một mục đích không được phép tiếp tục, trong phạm vi áp dụng.
+A **suppression list** is a controlled list or marker used solely to prevent sending or processing for a purpose no longer permitted to continue, within applicable scope.
 
-Nó không phải danh sách “khách hàng không thích thương hiệu” được phép dùng cho hoạt động tiếp thị khác.
+It is not a "customers who dislike our brand" list usable for other marketing activities.
 
-Những điểm cần xác định:
+Points to specify:
 
-- Tham chiếu tối thiểu để nhận diện chính xác đối tượng theo mục đích.
-- Căn cứ và mục đích **chỉ để duy trì việc không xử lý** khi cần.
-- Quyền truy cập hạn chế; không tái sử dụng để phân loại, quảng cáo hoặc bán dữ liệu.
-- Biện pháp giảm nhận diện phù hợp, song vẫn bảo đảm đối chiếu chính xác.
-- Thời hạn và nghĩa vụ giữ bằng chứng phù hợp, không mặc định vô hạn.
-- Cơ chế xử lý nhập danh sách mới, khôi phục backup và đồng bộ với bên gửi tin.
+- Minimal reference to accurately identify the subject per purpose.
+- Basis and purpose **strictly to maintain non-processing** where needed.
+- Restricted access; never reused for segmentation, ads, or data sales.
+- Suitable de-identification measures while preserving accurate matching.
+- Appropriate retention period and accountability duties, never indefinite by default.
+- Mechanisms for new list imports, backup restores, and syncing with messaging providers.
 
-**Không tự khẳng định mọi hệ thống phải giữ một suppression list mãi mãi.** Việc giữ và cách giữ phải có căn cứ, thời hạn và thiết kế phù hợp.
+**Do not assert every system must keep a suppression list forever.** Retention and storage methods require valid grounds, bounded durations, and appropriate design.
 
-### 12.2. Ví dụ dữ liệu quản trị tối thiểu
+### 12.2. Minimal Governance Data Example
 
 ~~~json
 {
@@ -423,304 +423,304 @@ Những điểm cần xác định:
 }
 ~~~
 
-Mẫu trên chỉ minh họa các trường nghiệp vụ. Phương thức nhận diện, lưu dấu và lưu giữ phải dựa trên điều kiện thực tế; không nên xuất danh sách này qua API công khai hoặc dùng làm tệp phân tích hành vi.
+This template illustrates business fields only. Identification, logging, and retention methods must reflect real conditions; never expose this list via public APIs or use it as behavioral analytics input.
 
-## 13. Phối hợp nhà cung cấp và các bên nhận
+## 13. Coordinating Vendors and Recipients
 
-Dữ liệu cá nhân có thể đã đi từ nền tảng học tập sang hệ thống gửi tin, công cụ quảng cáo, kho phân tích hoặc đơn vị quản lý dịch vụ. Việc xử lý phản đối cần xét **vai trò thực tế của từng bên và những nghĩa vụ phối hợp áp dụng**.
+Personal data may have flowed from the learning platform to messaging services, ad tools, analytics warehouses, or service providers. Objection handling must account for **each party's actual role and applicable coordination duties**.
 
-### 13.1. Danh mục câu hỏi
+### 13.1. Question Checklist
 
-1. Hoạt động được phản đối có dùng dịch vụ ngoài hoặc nhà cung cấp phụ không?
-2. Bên nhận dùng dữ liệu **theo chỉ dẫn** hay cho mục đích riêng theo vai trò thực tế?
-3. Có cách gửi yêu cầu dừng/hạn chế xử lý và nhận xác nhận kết quả không?
-4. Những đối tượng, mục đích, bộ dữ liệu hoặc phân khúc nào đã được chia sẻ?
-5. Nhà cung cấp có job đang chờ, bản sao, kho mô hình hoặc hệ thống dự phòng không?
-6. Nếu bên nhận không đáp ứng ngay, quy trình đánh giá và khắc phục tiếp theo là gì?
-7. Làm sao kiểm tra việc không tái gửi dữ liệu cho cùng mục đích sau yêu cầu?
+1. Does the objected activity use external services or subprocessors?
+2. Does the recipient use data **under instruction** or for its own purpose per actual role?
+3. Is there a mechanism to send stop/restrict requests and receive outcome confirmations?
+4. Which audiences, purposes, datasets, or segments were shared?
+5. Does the vendor hold queued jobs, copies, model stores, or standby systems?
+6. If the recipient fails to respond promptly, what is the next assessment and remediation workflow?
+7. How to verify data is not re-sent for the same purpose post-request?
 
-Một email “nhờ bên đối tác ngừng xử lý” chưa đủ để khẳng định tất cả hệ thống đã thực thi. Cần bằng chứng và cơ chế theo dõi ở mức hợp lý.
+An email saying "please ask the partner to stop processing" is insufficient to assert all systems executed. Reasonable evidence and tracking are required.
 
-### 13.2. Không hứa có thể thu hồi toàn bộ dữ liệu đã phân phối
+### 13.2. Do Not Promise Full Recall of All Distributed Data
 
-Một bản export đã được tải về, một nội dung công khai hoặc một mô hình đã dùng dữ liệu có thể tạo ra khó khăn kỹ thuật và pháp lý đặc thù. Cần **đánh giá khả năng và nghĩa vụ thực tế**, tránh hứa ngừng/xóa theo nghĩa tuyệt đối khi chưa kiểm tra phạm vi.
+Downloaded exports, public content, or models trained on data pose specific technical and legal challenges. Assess **practical capability and obligations**, avoiding absolute stop/delete promises before checking scope.
 
-Nếu có sự cố chia sẻ trái phép, áp dụng quy trình ứng phó sự cố và các nghĩa vụ liên quan; yêu cầu phản đối không thay cho việc xử lý sự cố.
+If an unauthorized sharing incident occurred, apply incident response and related obligations; an objection request does not replace incident handling.
 
-## 14. Trả lời người yêu cầu rõ ràng, không dùng thuật ngữ che giấu
+## 14. Responding Clearly Without Obscure Jargon
 
-Phản hồi cần giúp người dùng biết **đã xử lý điều gì, điều gì còn được xem xét, vì sao và họ có thể làm gì tiếp theo**.
+Responses should tell users **what was handled, what remains under review, why, and what they can do next**.
 
-### 14.1. Mẫu xác nhận tiếp nhận
+### 14.1. Sample Acknowledgement of Receipt
 
-> Chúng tôi đã nhận yêu cầu của bạn về việc không sử dụng dữ liệu cho [mục đích được nêu]. Chúng tôi sẽ kiểm tra phạm vi và các điều kiện áp dụng, sau đó thông báo kết quả qua kênh liên hệ này. Nếu cần làm rõ hoặc xác minh người gửi, chúng tôi sẽ chỉ yêu cầu thông tin cần thiết.
+> We have received your request regarding not using your data for [stated purpose]. We will review the scope and applicable conditions, then inform you of the outcome via this contact channel. If clarification or sender verification is needed, we will request only necessary information.
 
-Mẫu không đưa ra thời hạn tùy tiện, cũng không khẳng định hệ thống đã dừng trước khi kiểm chứng.
+This template avoids arbitrary deadlines and avoids claiming systems stopped before verification.
 
-### 14.2. Mẫu thông báo đã thực hiện
+### 14.2. Sample Completion Notice
 
-> Chúng tôi đã xử lý yêu cầu của bạn đối với [mục đích cụ thể]. Hoạt động [mô tả chính xác] đã được ngừng theo quyết định và phạm vi được xác định. Một số thông tin khác có thể vẫn được xử lý cho [mục đích độc lập phù hợp], theo điều kiện được giải thích tại [kênh thông tin thực tế]. Bạn có thể liên hệ [kênh] nếu cần biết thêm hoặc thực hiện quyền liên quan.
+> We have processed your request concerning [specific purpose]. The activity [exact description] has been stopped according to the determined decision and scope. Certain other information may continue to be processed for [appropriate independent purpose], under conditions explained at [actual info channel]. You may contact [channel] for further details or to exercise related rights.
 
-Chỉ dùng mẫu khi **hành động được nêu đã có bằng chứng thực thi**. Phản hồi phải mô tả đúng kết quả và giới hạn; không thay thế các nội dung bắt buộc theo luật áp dụng.
+Use templates only when **the stated action has execution evidence**. Responses must accurately reflect outcomes and limits; they do not replace mandatory disclosures required by applicable law.
 
-### 14.3. Trường hợp không thuộc phạm vi hoặc có ngoại lệ
+### 14.3. Out-of-Scope or Exception Cases
 
-Không nên chỉ ghi “Yêu cầu bị từ chối vì lợi ích kinh doanh”. Cần đưa lý do phù hợp theo căn cứ/ngoại lệ đã được đánh giá, phạm vi xử lý tiếp tục và những quyền/kênh khiếu nại, phản hồi hoặc khắc phục theo pháp luật áp dụng.
+Do not simply write "Request denied due to business interests." Provide suitable reasons grounded in assessed bases/exceptions, ongoing processing scope, and complaint, feedback, or remedy channels under applicable law.
 
-Việc từ chối một mục đích **không tự động từ chối toàn bộ những mục đích khác trong cùng yêu cầu**.
+Refusing one purpose **does not automatically refuse all other purposes in the same request**.
 
-## 15. Bài tập tình huống: ba yêu cầu trên một tài khoản học tập
+## 15. Case Study: Three Requests on One Learning Account
 
-### 15.1. Bối cảnh
+### 15.1. Context
 
-Hệ thống có các hoạt động:
+The system runs these activities:
 
-- **A — Tiếp tục bài học:** lưu mã bài và tiến độ để người học quay lại đúng vị trí.
-- **B — Quảng cáo khóa mới:** dùng email và nhóm sở thích được suy ra từ lịch sử học để gửi quảng bá.
-- **C — Chấm điểm mức độ tham gia:** dùng thời gian xem video, ngày đăng nhập và số lần tua bài để tạo chỉ số cho quản lý.
-- **D — An ninh tài khoản:** dùng tín hiệu đăng nhập để kiểm tra truy cập bất thường.
+- **A — Resume lessons:** saves lesson IDs and progress so learners return to their exact spot.
+- **B — New course ads:** uses emails and interest groups inferred from learning history to send promotions.
+- **C — Engagement scoring:** uses video watch time, login days, and seek counts to build manager scorecards.
+- **D — Account security:** uses login signals to check anomalous access.
 
-Người học gửi yêu cầu:
+A learner submits a request:
 
-> “Tôi không muốn nhận quảng cáo từ lịch sử học và cũng không muốn bị chấm điểm tham gia nữa. Tôi vẫn cần truy cập khóa học.”
+> "I don't want ads based on my learning history anymore and I don't want my engagement scored either. I still need course access."
 
-### 15.2. Phân rã yêu cầu
+### 15.2. Decomposing the Request
 
-| Hoạt động | Có nằm trong phạm vi yêu cầu? | Hướng xử lý sơ bộ |
+| Activity | In request scope? | Preliminary handling direction |
 | --- | --- | --- |
-| A — Tiếp tục bài | Người dùng muốn giữ chức năng. | Không tự động xóa tài khoản; xác định căn cứ và nghĩa vụ độc lập. |
-| B — Quảng cáo từ lịch sử học | **Có**, nêu trực tiếp. | Đánh giá và thực thi quy định phản đối/không dùng cho marketing; xét cả hồ sơ sở thích và đối tác. |
-| C — Chấm điểm tham gia | **Có**, nêu trực tiếp. | Xem xét căn cứ, quyền theo luật, tác động và ngoại lệ; dừng/hạn chế khi cần theo quyết định. |
-| D — An ninh | Chưa thấy người dùng phản đối mục đích này. | Tiếp tục đánh giá/duy trì theo căn cứ và điều kiện riêng, không sử dụng log cho B/C ngoài phạm vi. |
+| A — Resume lessons | User wants to keep the feature. | Do not auto-delete account; verify independent basis and duties. |
+| B — Ads from learning history | **Yes**, explicitly stated. | Assess and enforce marketing objection/opt-out rules; cover interest profiles and partners too. |
+| C — Engagement scoring | **Yes**, explicitly stated. | Assess basis, statutory rights, impact, and exceptions; stop/restrict per decision when needed. |
+| D — Security | User did not object to this purpose. | Continue evaluating/maintaining under separate basis and conditions; do not reuse logs for B/C out of scope. |
 
-Đây là **phân loại theo ý định**, chưa phải kết luận pháp lý rằng C phải dừng trong mọi hoàn cảnh. Cần hồ sơ căn cứ và quy định áp dụng.
+This is **intent classification**, not yet a legal conclusion that C must stop in all circumstances. Legal basis records and applicable rules are needed.
 
-### 15.3. Khảo sát những nơi dữ liệu đang đi
+### 15.3. Mapping Where Data Travels
 
 ~~~mermaid
 flowchart LR
-    A["Hồ sơ người học"] --> B["Dịch vụ tiếp tục bài"]
-    A --> C["Hệ thống marketing"]
-    A --> D["Kho sự kiện học"]
-    D --> E["Bảng điểm tham gia"]
-    D --> F["Phân khúc quảng cáo"]
+    A["Learner profile"] --> B["Lesson resume service"]
+    A --> C["Marketing system"]
+    A --> D["Learning event store"]
+    D --> E["Engagement scoring table"]
+    D --> F["Ad segmentation"]
     F --> C
-    C --> G["Nhà cung cấp gửi tin"]
-    E --> H["Dashboard quản lý"]
-    A --> I["Dịch vụ an ninh"]
-    J["Yêu cầu phản đối B và C"] -.-> C
+    C --> G["Messaging provider"]
+    E --> H["Manager dashboard"]
+    A --> I["Security service"]
+    J["Objection request B & C"] -.-> C
     J -.-> E
     J -.-> F
     J -.-> G
     J -.-> H
 ~~~
 
-Lưu ý luồng B không chỉ ở hệ thống gửi email: **phân khúc quảng cáo** có thể vẫn được cập nhật từ kho học tập. Luồng C không chỉ ở bảng tổng hợp: **job tạo điểm và người nhận dashboard** cũng cần được xét.
+Note flow B sits not just in the email sender: **ad segmentation** may keep updating from the learning store. Flow C sits not just in the summary table: **scoring jobs and dashboard viewers** must also be reviewed.
 
-### 15.4. Quy trình giải quyết
+### 15.4. Resolution Workflow
 
-**Bước 1 — Tiếp nhận:** tạo phiếu có hai phạm vi B/C, xác nhận người yêu cầu bằng phương thức phù hợp.
+**Step 1 — Intake:** create a ticket with two scopes B/C, verify requester using a proportionate method.
 
-**Bước 2 — Xác định căn cứ:** tra hồ sơ mục đích và đánh giá quyền đối với B/C theo luật áp dụng. Phân biệt quyền phản đối marketing với trường hợp phản đối phân tích/chấm điểm.
+**Step 2 — Determine bases:** inspect purpose records and evaluate rights for B/C under applicable law. Distinguish marketing objection from analytics/scoring objection.
 
-**Bước 3 — Đưa quyết định vào hệ thống:** theo kết quả đánh giá, cập nhật trạng thái mục đích; kiểm tra hệ thống gửi tin, phân khúc, job tính điểm, dashboard và nhà cung cấp.
+**Step 3 — Push decisions into systems:** per assessment outcome, update purpose states; check messaging systems, segmentation, scoring jobs, dashboards, and vendors.
 
-**Bước 4 — Giữ các hoạt động độc lập hợp lệ:** không khóa A chỉ vì B/C bị phản đối; tiếp tục kiểm soát D theo mục đích an ninh riêng và pháp luật áp dụng.
+**Step 4 — Preserve valid independent activities:** do not lock A merely because B/C were objected to; continue governing D under its separate security purpose and applicable law.
 
-**Bước 5 — Kiểm chứng:** chạy test về chiến dịch marketing, job phân khúc và quyền truy cập báo cáo; rà soát tác vụ chờ và bản sao cần xử lý.
+**Step 5 — Verify:** run tests on marketing campaigns, segmentation jobs, and report access; review pending tasks and copies needing handling.
 
-**Bước 6 — Phản hồi:** giải thích rõ B đã được xử lý thế nào, kết quả riêng của C, hoạt động khác vẫn cần thiết với lý do phù hợp và kênh hỗ trợ.
+**Step 6 — Respond:** clearly explain how B was handled, the specific outcome for C, other still-necessary activities with valid reasons, and support channels.
 
-### 15.5. Vì sao tắt email không đủ?
+### 15.5. Why Turning Off Email Is Not Enough
 
-Nếu hệ thống tiếp tục tạo danh sách quảng cáo theo sở thích, người học vẫn bị xử lý dữ liệu để phục vụ marketing dù không nhận một email. Trong trường hợp quyền phản đối marketing áp dụng và yêu cầu ngừng xử lý cho mục đích đó, phải đánh giá **toàn bộ mục đích tiếp thị** gồm phân loại, phân khúc, quảng cáo và bên nhận liên quan, không chỉ kênh gửi.
+If the system keeps generating interest-based ad lists, the learner's data is still processed for marketing despite receiving zero emails. Where marketing objection rights apply and require stopping processing for that purpose, evaluate **the entire marketing purpose** including classification, segmentation, ads, and relevant recipients, not just the delivery channel.
 
-### 15.6. Vì sao không được tự động xóa cả lịch sử học?
+### 15.6. Why Not Auto-Delete All Learning History
 
-Tiến độ cần cho A và có thể có nghĩa vụ lưu giữ riêng. Quyền phản đối B/C không mặc nhiên làm mất căn cứ của A. Tuy nhiên, nếu dữ liệu đã được nhân bản cho B/C, những bản sao và cách dùng bị phản đối vẫn cần xử lý đúng phạm vi.
+Progress is needed for A and may carry separate retention obligations. Objecting to B/C does not automatically eliminate A's basis. However, if data was replicated for B/C, those objected copies and uses still require scoped handling.
 
-## 16. Tình huống bổ sung
+## 16. Additional Scenarios
 
-### 16.1. Trẻ em và người đại diện
+### 16.1. Children and Representatives
 
-Một người tự nhận là phụ huynh yêu cầu ngừng phân tích hành vi của trẻ. Cần tiếp nhận nghiêm túc, xác minh thẩm quyền theo luật và bối cảnh, xem quyền của trẻ, mục đích, dữ liệu và mức rủi ro. **Không tự gắn mọi người lớn liên hệ với toàn quyền xem dữ liệu của trẻ**; không thu giấy tờ không cần thiết.
+Someone claiming to be a parent asks to stop behavioral analytics on a child. Take seriously, verify authority per law and context, consider the child's rights, purpose, data, and risk level. **Do not automatically grant every associated adult full access to view all of the child's data**; do not collect unnecessary documents.
 
-### 16.2. Người không có tài khoản
+### 16.2. Non-Account Holders
 
-Một giáo viên được nhắc tới trong tệp phản hồi do người học tải lên phát hiện thông tin của mình được dùng để phân tích. Dù không có tài khoản, họ có thể gửi yêu cầu liên quan đến dữ liệu của mình. Cần xác định nguồn gián tiếp, hệ thống nhận tệp, căn cứ và quyền áp dụng; không yêu cầu phải tạo tài khoản mới chỉ để được tiếp nhận.
+An instructor mentioned in feedback files uploaded by learners discovers their information is used for analytics. Despite lacking an account, they may submit requests regarding their data. Identify indirect sources, ingestion systems, legal bases, and applicable rights; never require creating a new account just to submit a request.
 
-### 16.3. Nhân viên phản đối chấm điểm hành vi
+### 16.3. Employees Objecting to Behavioral Scoring
 
-Hệ thống nội bộ dùng log điểm danh để đánh giá hiệu suất từng nhân viên. Yêu cầu phản đối cần xem quyền theo luật lao động/bảo vệ dữ liệu áp dụng, mục đích ban đầu, sự cần thiết, bối cảnh chênh lệch quyền lực, độ tin cậy của kết quả và cơ chế đánh giá tác động khi cần. Không viện lý do “công cụ chỉ dành cho nội bộ” để bỏ qua việc xét quyền.
+An internal system uses attendance logs to evaluate individual employee performance. Objections must consider applicable labor/data protection laws, original purpose, necessity, power imbalance context, output reliability, and impact assessment mechanisms where needed. Do not invoke "internal tool only" to skip evaluating rights.
 
-### 16.4. Thông báo dịch vụ bị nhầm với marketing
+### 16.4. Service Notices Confused with Marketing
 
-Người dùng phản đối bản tin quảng bá nhưng vẫn cần nhận cảnh báo bảo mật. Không nên dừng mọi email mà không phân loại; cũng không đổi tên bản tin marketing thành “cập nhật dịch vụ” để gửi tiếp. Phân loại dựa trên **nội dung và mục đích thực**, không chỉ nhãn chiến dịch.
+A user objects to promotional newsletters yet still needs security alerts. Do not stop all emails blindly without classification; nor rebrand marketing newsletters as "service updates" to keep sending. Classify by **actual content and purpose**, not merely campaign labels.
 
-### 16.5. Nghiên cứu thống kê và dữ liệu tổng hợp
+### 16.5. Statistical Research and Aggregated Data
 
-Một nhóm phân tích nói báo cáo đã “ẩn danh”, nhưng nguồn chứa mã tài khoản, nhóm rất nhỏ và khóa nối. Cần xác định khả năng nhận diện, mục đích nghiên cứu và quyền phản đối tương ứng. **Dữ liệu giả danh hóa không tự trở thành phi cá nhân** chỉ vì đã bỏ tên.
+An analytics team claims reports are "anonymized", yet sources hold account IDs, tiny group sizes, and join keys. Assess identifiability, research purpose, and corresponding objection rights. **Pseudonymized data does not automatically become non-personal** merely because names were stripped.
 
-## 17. Giảm rủi ro ngay từ thiết kế sản phẩm
+## 17. Reducing Risk from Product Design Outset
 
-Phản đối dễ thực thi hơn khi dữ liệu được thiết kế theo mục đích ngay từ đầu.
+Objections are far easier to enforce when data is architected by purpose from the start.
 
 ### 17.1. Privacy by Design
 
-- Không thu dữ liệu hành vi chi tiết nếu mục đích chỉ cần trạng thái hoàn thành.
-- Tách dữ liệu vận hành khỏi tập dữ liệu marketing hoặc chấm điểm.
-- Định nghĩa mã mục đích cho từng sự kiện, bộ dữ liệu, báo cáo và bên nhận khi phù hợp.
-- Giảm khả năng nhận diện ở báo cáo tổng hợp nếu nghiệp vụ không cần hồ sơ cá nhân.
-- Phân quyền theo nhiệm vụ và mục đích, không chỉ theo nhóm kỹ thuật.
-- Đặt thời hạn lưu và quy trình xóa riêng cho từng hoạt động.
-- Thiết kế sự kiện và trạng thái giúp dừng một mục đích mà không làm hỏng mục đích độc lập.
-- Có cơ chế rà soát trước khi thêm AI, nhà cung cấp, luồng chia sẻ hoặc thời hạn mới.
+- Do not collect granular behavioral data if the purpose needs only completion status.
+- Separate operational data from marketing or scoring datasets.
+- Define purpose tags for events, datasets, reports, and recipients where appropriate.
+- Reduce identifiability in aggregate reports if business needs do not require individual profiles.
+- Enforce permissions by duty and purpose, not just engineering team membership.
+- Set separate retention schedules and deletion flows per activity.
+- Design events and states so stopping one purpose never breaks independent purposes.
+- Maintain review gates before adding AI, vendors, sharing flows, or new retention periods.
 
-### 17.2. Có nơi người dùng hiểu và thực hiện quyền
+### 17.2. A Place Where Users Understand and Exercise Rights
 
-Một trung tâm quyền riêng tư có thể giải thích:
+A privacy center might explain:
 
 ~~~text
-Cách chúng tôi sử dụng dữ liệu của bạn
+How we use your data
 
-Tài khoản và tiến độ học
-Dùng để cung cấp chức năng học tập đang sử dụng.
-[Xem mục đích, căn cứ và quyền liên quan]
+Account and learning progress
+Used to deliver the learning features you use.
+[View purpose, basis, and related rights]
 
-Quảng bá khóa học
-Dùng để giới thiệu khóa học mới khi đủ điều kiện áp dụng.
-[Thay đổi lựa chọn / Gửi yêu cầu phản đối]
+Course promotions
+Used to introduce new courses when applicable conditions are met.
+[Change choice / Submit objection]
 
-Phân tích mức độ tham gia
-Có thể tạo báo cáo từ dữ liệu học tập theo phạm vi đã nêu.
-[Tìm hiểu và gửi yêu cầu về việc xử lý]
+Engagement analytics
+May generate reports from learning data within stated scope.
+[Learn more and submit a processing request]
 
-[Các quyền khác]  [Liên hệ bộ phận quyền riêng tư]
+[Other rights]  [Contact Privacy Team]
 ~~~
 
-Nhãn, quyền và các nút thật phải được thiết kế theo pháp luật và dịch vụ cụ thể. **Không gắn nút “phản đối” cho mọi hoạt động với lời hứa chắc chắn sẽ dừng ngay** nếu cần đánh giá điều kiện; cũng không giấu kênh thực hiện quyền sau nhiều lớp khó tìm.
+Labels, rights, and actual buttons must be tailored to applicable laws and specific services. **Do not put an "object" button on every activity promising instant cessation** if condition checks are required; nor bury rights channels behind hard-to-find layers.
 
-## 18. Bằng chứng và trách nhiệm giải trình
+## 18. Evidence and Accountability
 
-Một hồ sơ xử lý phản đối có thể cần:
+An objection handling record may require:
 
-| Thành phần | Điều cần chứng minh | Tránh |
+| Component | What to prove | Avoid |
 | --- | --- | --- |
-| Kênh và thời điểm nhận | Yêu cầu đã được tiếp nhận và xử lý theo quy trình. | Lưu toàn bộ lịch sử chat không cần thiết. |
-| Chủ thể và thẩm quyền | Quy trình xác minh phù hợp với rủi ro. | Mặc định sao chụp giấy tờ định danh. |
-| Mục đích bị phản đối | Hoạt động và phạm vi rõ ràng. | Dùng nhãn chung “stop all processing” khi yêu cầu hẹp hơn. |
-| Căn cứ và điều kiện | Luật, lý do và ngoại lệ được xem xét. | Nhãn “từ chối vì kinh doanh” không có lập luận. |
-| Quyết định theo mục đích | Dừng, hạn chế, tiếp tục có căn cứ hoặc chuyển quyền khác. | Áp dụng một kết quả cho mọi mục đích. |
-| Thực thi | Hệ thống, job và bên nhận đã cập nhật như quyết định. | Đóng phiếu khi mới gửi email xác nhận. |
-| Phản hồi | Đã giải thích kết quả và kênh hỗ trợ/quyền tiếp theo. | Hứa đã dừng khi chưa có bằng chứng. |
-| Lưu giữ hồ sơ | Thời hạn và quyền xem đáp ứng nhu cầu giải trình. | Giữ yêu cầu và tài liệu xác minh vô thời hạn. |
+| Channel & receipt time | Request received and processed per workflow. | Storing full unnecessary chat transcripts. |
+| Subject & authority | Verification workflow proportionate to risk. | Copying ID documents by default. |
+| Objected purpose | Clear activity and scope. | Using a blanket `"stop all processing"` label when scope is narrower. |
+| Basis & conditions | Law, rationale, and exceptions considered. | `"Denied for business reasons"` without reasoning. |
+| Decision per purpose | Stop, restrict, continue with basis, or route to other right. | Applying one outcome across all purposes. |
+| Execution | Systems, jobs, and recipients updated per decision. | Closing tickets upon sending an acknowledgement email. |
+| Response | Explained outcome and follow-on support/rights channels. | Promising stopped before evidence exists. |
+| Record retention | Retention and access permissions meet accountability needs. | Keeping requests and verification docs indefinitely. |
 
-Hồ sơ này có thể cần phục vụ kiểm tra và giải quyết tranh chấp, nhưng **không nên trở thành một kho dữ liệu cá nhân mới không được quản trị**.
+This record may be needed for audits and dispute resolution, yet **must not turn into an ungoverned new personal data store**.
 
-### 18.1. Phân công vai trò
+### 18.1. Role Allocation
 
-| Nhóm | Trách nhiệm điển hình |
+| Group | Typical responsibilities |
 | --- | --- |
-| Bộ phận hỗ trợ | Nhận diện yêu cầu, hướng dẫn, chuyển đúng đầu mối và liên hệ người dùng. |
-| Chủ sản phẩm/nghiệp vụ | Xác định mục đích và tác động của việc ngừng một hoạt động. |
-| Quyền riêng tư/pháp lý | Đánh giá quyền, căn cứ, ngoại lệ và yêu cầu phản hồi theo quy định. |
-| Kỹ sư dữ liệu/phần mềm | Thực thi theo mục đích tại API, job, pipeline và kiểm thử kết quả. |
-| Bảo mật/vận hành | Hỗ trợ xác minh, quyền truy cập, log và ứng phó sự cố khi liên quan. |
-| Quản lý nhà cung cấp | Phối hợp bên nhận và xác minh phạm vi thực thi cần thiết. |
-| Người có thẩm quyền quyết định | Phê duyệt trường hợp phức tạp theo phân cấp và hồ sơ đầy đủ. |
+| Support team | Recognize requests, guide users, route to right owners, communicate with users. |
+| Product / business owners | Define purposes and business impact of halting an activity. |
+| Privacy / legal | Evaluate rights, bases, exceptions, and response requirements per rules. |
+| Data / software engineers | Enforce per purpose across APIs, jobs, pipelines, and test outcomes. |
+| Security / operations | Support verification, access control, logs, and incident response when relevant. |
+| Vendor management | Coordinate recipients and verify required execution scope. |
+| Authorized decision makers | Approve complex cases per hierarchy with complete dossiers. |
 
-Một người có quyền sửa database không tự trở thành người có quyền quyết định mọi trường hợp ngoại lệ.
+Someone with permission to edit a database does not automatically gain authority to decide legal exceptions.
 
-## 19. Những sai lầm phổ biến
+## 19. Common Mistakes
 
-| Sai lầm | Hệ quả | Cách hiểu đúng |
+| Mistake | Consequence | Correct understanding |
 | --- | --- | --- |
-| “Phản đối nghĩa là xóa toàn bộ dữ liệu.” | Có thể xóa nhầm dữ liệu cần cho mục đích độc lập hoặc nghĩa vụ hợp pháp. | Xác định chính xác hoạt động bị phản đối và quyền/xử lý đi kèm. |
-| “Người dùng phải ghi đúng tên quyền mới được nhận.” | Bỏ sót yêu cầu hợp lệ thể hiện bằng lời thông thường. | Nhận diện ý định và phân loại theo quy định. |
-| “Bỏ email khỏi một chiến dịch là đã dừng marketing.” | Hồ sơ quảng cáo, SDK và đối tác có thể vẫn xử lý. | Rà soát toàn bộ mục đích bị phản đối. |
-| “Mọi phản đối đều tự động được chấp nhận hoặc tự động từ chối.” | Bỏ qua điều kiện và ngoại lệ khác nhau. | Đánh giá theo căn cứ, mục đích, luật và trường hợp cụ thể. |
-| “Có quyền kỹ thuật thì được tiếp tục dùng dữ liệu.” | Truy cập hợp lệ không chứng minh mục đích hợp lệ. | Xem căn cứ và giới hạn mục đích. |
-| “Đã rút đồng ý thì đổi căn cứ để tiếp tục.” | Có thể vô hiệu hóa lựa chọn và sai bản chất xử lý. | Không thay căn cứ tùy tiện, cần đánh giá thực chất. |
-| “Không phản hồi vì người dùng không có tài khoản.” | Người có dữ liệu gián tiếp có thể vẫn có quyền. | Tiếp nhận, xác minh và đánh giá theo điều kiện. |
-| “Job cũ không cần kiểm tra trạng thái phản đối.” | Tác vụ chờ có thể chạy sau khi đã có quyết định dừng. | Kiểm tra tại thời điểm thực thi và quản lý event replay. |
-| “Danh sách chặn tiếp thị được dùng để làm quảng cáo khác.” | Tái sử dụng dữ liệu ngoài mục đích kiểm soát. | Giới hạn mục đích, quyền và hạn lưu của danh sách. |
-| “Đã đánh dấu ticket hoàn thành là đủ.” | Hệ thống và nhà cung cấp có thể chưa thực thi. | Cần bằng chứng triển khai và kiểm chứng. |
-| “Không thể giải quyết nếu có dữ liệu sao lưu.” | Không xem xét lựa chọn quản lý backup và khôi phục. | Xác định phạm vi nghĩa vụ và cơ chế xử lý phù hợp. |
-| “Lời phản đối không ảnh hưởng đến AI.” | Mô hình, phân khúc và điểm suy luận có thể dùng dữ liệu cấp người. | Kiểm tra dữ liệu dẫn xuất và mục đích sử dụng đầu ra. |
+| "Objection means deleting all data." | May wrongly delete data needed for independent purposes or legal duties. | Identify exact objected activity and accompanying rights/handling. |
+| "Users must name the exact right to be accepted." | Misses valid requests expressed in everyday wording. | Recognize intent and classify per regulations. |
+| "Removing email from one campaign stops marketing." | Ad profiles, SDKs, and partners may keep processing. | Review the entire objected marketing purpose. |
+| "All objections are auto-approved or auto-denied." | Ignores varying conditions and exceptions. | Evaluate by basis, purpose, law, and specific facts. |
+| "Technical access implies permission to keep using data." | Valid access does not prove a valid purpose. | Check legal basis and purpose limitation. |
+| "Once consent is withdrawn, switch legal basis to continue." | May nullify choice and misrepresent processing nature. | Do not switch bases opportunistically; perform substantive assessment. |
+| "Ignore because the user lacks an account." | Individuals with indirect data may still hold rights. | Intake, verify, and evaluate under applicable conditions. |
+| "Old jobs need not check objection status." | Pending tasks may run after stop decisions. | Check at execution time and govern event replays. |
+| "Marketing suppression lists used to run other ads." | Reusing data outside control purpose. | Limit list purpose, permissions, and retention. |
+| "Marking a ticket done is enough." | Systems and vendors may remain un-updated. | Require implementation evidence and verification. |
+| "Impossible to resolve if backups exist." | Ignores backup and restore governance options. | Define obligation scope and suitable handling mechanisms. |
+| "Objections do not affect AI." | Models, segments, and inferred scores may use person-level data. | Inspect derived data and output usage purposes. |
 
-## 20. Câu hỏi tự kiểm tra
+## 20. Self-Check Questions
 
-**Câu 1.** Người học nói “đừng gửi quảng cáo dựa trên lịch sử học nữa”. Có thể chỉ xóa email khỏi một chiến dịch không?
+**Question 1.** A learner says "stop sending ads based on my learning history." Is removing their email from a single campaign sufficient?
 
-**Gợi ý:** Cần xác định quyền/điều kiện theo luật áp dụng và toàn bộ hoạt động tiếp thị liên quan, kể cả phân khúc, hồ sơ suy luận, nhà cung cấp và job chờ.
+**Hint:** Determine rights/conditions under applicable law and all related marketing activities, including segmentation, inferred profiles, vendors, and pending jobs.
 
-**Câu 2.** Phản đối xử lý và yêu cầu xóa khác nhau ở điểm nào?
+**Question 2.** How do the right to object and an erasure request differ?
 
-**Gợi ý:** Phản đối nhắm đến hoạt động xử lý trong các trường hợp được quy định; xóa nhắm tới dữ liệu theo điều kiện tương ứng. Hai quyền có thể liên quan nhưng không đồng nhất.
+**Hint:** Objection targets processing activities in prescribed scenarios; erasure targets data under corresponding conditions. The two rights can relate yet are not identical.
 
-**Câu 3.** Vì sao không nên dùng một trường `stop_everything=true` cho mọi yêu cầu?
+**Question 3.** Why shouldn't one `stop_everything=true` field be used for every request?
 
-**Gợi ý:** Một tài khoản có nhiều mục đích/căn cứ; dừng toàn bộ có thể ảnh hưởng sai chức năng hoặc nghĩa vụ khác. Cần ghi phạm vi và quyết định theo mục đích.
+**Hint:** One account spans multiple purposes/bases; stopping everything can break unrelated functions or legal duties. Record scope and decisions per purpose.
 
-**Câu 4.** Người dùng đã tắt nhận bản tin nhưng vẫn bị hệ thống phân loại sở thích để nhắm quảng cáo. Rủi ro ở đâu?
+**Question 4.** A user disabled newsletters yet the system keeps classifying their interests for ad targeting. Where is the risk?
 
-**Gợi ý:** Có thể mới tắt kênh gửi chứ chưa ngừng xử lý cho mục đích marketing khi pháp luật/yêu cầu đòi hỏi ngừng phạm vi đó.
+**Hint:** Only the delivery channel was turned off without stopping processing for marketing purposes when law/request requires stopping that scope.
 
-**Câu 5.** Khi người dùng phản đối dùng dữ liệu cho chấm điểm nhân viên, nhóm hỗ trợ cần kiểm tra gì trước khi trả lời?
+**Question 5.** When a user objects to employee scoring, what must support verify before replying?
 
-**Gợi ý:** Mục đích, căn cứ, quyền áp dụng, hoàn cảnh/tác động, ngoại lệ, người nhận và đánh giá chuyên trách. Không trả lời chỉ dựa vào lý do kinh doanh.
+**Hint:** Purpose, basis, applicable right, circumstances/impact, exceptions, recipients, and specialist review. Never reply based solely on commercial preference.
 
-**Câu 6.** Vì sao phản đối cần được thực thi trong queue hoặc tác vụ nền?
+**Question 6.** Why must objections be enforced inside queues or background jobs?
 
-**Gợi ý:** Tác vụ đã xếp hàng có thể chạy sau khi trạng thái thay đổi; phải kiểm tra tại thời điểm thực thi và tránh phát lại trạng thái cũ.
+**Hint:** Queued tasks may execute after state updates; re-check at execution time and block stale state replays.
 
-**Câu 7.** Có thể lưu thông tin tối thiểu để tránh gửi quảng cáo lại sau yêu cầu phản đối không?
+**Question 7.** Can minimal info be retained to prevent re-sending ads after an objection?
 
-**Gợi ý:** Có thể có nhu cầu duy trì trạng thái không liên hệ theo căn cứ và điều kiện áp dụng; phải giới hạn mục đích, quyền, dữ liệu và thời hạn, không dùng danh sách để phân loại marketing.
+**Hint:** Maintaining a do-not-contact state may be needed under applicable bases and conditions; limit purpose, permissions, data, and retention, never using the list for marketing segmentation.
 
-**Câu 8.** Một người không có tài khoản nhưng có dữ liệu trong tệp do người khác gửi muốn phản đối. Có được yêu cầu họ đăng ký tài khoản mới trước khi tiếp nhận không?
+**Question 8.** A non-account holder whose data appears in files uploaded by others wants to object. Can they be forced to register a new account first?
 
-**Gợi ý:** Không nên đặt rào cản vô lý; cần kênh phù hợp, xác minh tương xứng và đánh giá quyền đối với dữ liệu gián tiếp.
+**Hint:** Do not erect unreasonable barriers; provide suitable channels, proportionate verification, and assess rights over indirect data.
 
-**Câu 9.** Vì sao không thể khẳng định “phản đối thì phải dừng mọi xử lý ngay” cho mọi trường hợp?
+**Question 9.** Why can't we state "an objection must stop all processing immediately" in every case?
 
-**Gợi ý:** Quyền, điều kiện, ngoại lệ, căn cứ và biện pháp tạm thời khác nhau theo pháp luật và hoạt động. Tiếp thị trực tiếp trong một số khung có quy tắc riêng.
+**Hint:** Rights, conditions, exceptions, bases, and interim measures vary by law and activity. Direct marketing has specific rules in certain frameworks.
 
-**Câu 10.** Nếu báo cáo đã xuất cho quản lý, quyết định dừng tạo báo cáo mới có bảo đảm mọi bản sao cũ biến mất không?
+**Question 10.** If reports were already exported to managers, does stopping new report generation make old copies vanish?
 
-**Gợi ý:** Không. Cần xác định phạm vi nghĩa vụ, bản xuất, bên nhận, quyền truy cập, biện pháp khắc phục và giới hạn kỹ thuật thực tế.
+**Hint:** No. Assess obligation scope, exports, recipients, access controls, remediation, and practical technical limits.
 
-## 21. Checklist xử lý yêu cầu phản đối
+## 21. Objection Request Handling Checklist
 
-Trước khi đóng một yêu cầu phản đối xử lý, xác nhận:
+Before closing a processing objection request, confirm:
 
-- [ ] Có kênh tiếp nhận dễ tìm, kể cả với người không có tài khoản khi cần.
-- [ ] Đã ghi mốc tiếp nhận và xác định thời hạn theo pháp luật áp dụng.
-- [ ] Đã nhận diện ý định thực tế mà không đòi dùng đúng thuật ngữ pháp lý.
-- [ ] Đã xác minh chủ thể hoặc người đại diện theo cách tương xứng, tránh thu thêm dữ liệu không cần.
-- [ ] Đã xác định từng mục đích, dữ liệu và hoạt động bị phản đối.
-- [ ] Đã đối chiếu hồ sơ căn cứ xử lý, quyền, điều kiện và ngoại lệ tương ứng.
-- [ ] Đã phân biệt phản đối marketing, rút lại đồng ý và những quyền khác khi áp dụng.
-- [ ] Trường hợp phức tạp đã được chuyển bộ phận có thẩm quyền xem xét.
-- [ ] Đã xác định biện pháp tạm thời phù hợp trong khi đánh giá.
-- [ ] Đã ghi quyết định cụ thể theo từng mục đích, không gộp mọi hoạt động.
-- [ ] Đã kiểm soát API, ứng dụng, SDK, dashboard, kho phân tích, dữ liệu dẫn xuất và job đang chờ.
-- [ ] Đã rà soát bên nhận, nhà cung cấp và các bản sao liên quan theo phạm vi nghĩa vụ.
-- [ ] Đã kiểm tra sự kiện chạy lại, cache, backup và khôi phục không khôi phục mục đích phải dừng.
-- [ ] Nếu dùng suppression list, đã xác định căn cứ, dữ liệu tối thiểu, quyền và thời hạn phù hợp.
-- [ ] Đã kiểm chứng thực thi thay vì chỉ thay trạng thái ticket hoặc giao diện.
-- [ ] Phản hồi giải thích hoạt động nào đã dừng, ngoại lệ/giới hạn khi có và kênh quyền tiếp theo theo luật.
-- [ ] Hồ sơ bằng chứng lưu tối thiểu, được bảo vệ và có quy tắc hết hạn.
-- [ ] Đã cập nhật tài liệu mục đích, bản đồ dữ liệu hoặc thiết kế nếu phát hiện luồng ngoài phạm vi.
-- [ ] Đã xác định trigger rà soát khi thêm mục đích, nhà cung cấp, mô hình AI hoặc loại dữ liệu.
-- [ ] Không tuyên bố hoàn thành những bước chưa được xác minh.
+- [ ] Easy-to-find intake channels exist, including for non-account holders when needed.
+- [ ] Recorded receipt timestamp and set deadlines per applicable law.
+- [ ] Recognized actual intent without demanding exact legal terminology.
+- [ ] Verified subject or representative proportionately without collecting unneeded extra data.
+- [ ] Identified each objected purpose, dataset, and activity.
+- [ ] Cross-checked processing basis records, rights, conditions, and relevant exceptions.
+- [ ] Distinguished marketing objections, consent withdrawal, and other rights where applicable.
+- [ ] Escalated complex cases to authorized reviewers.
+- [ ] Defined appropriate interim measures during evaluation.
+- [ ] Recorded specific decisions per purpose without lumping all activities together.
+- [ ] Controlled APIs, apps, SDKs, dashboards, analytics stores, derived data, and pending jobs.
+- [ ] Reviewed recipients, vendors, and relevant copies within obligation scope.
+- [ ] Verified replayed events, caches, backups, and restores cannot revive stopped purposes.
+- [ ] If using a suppression list, defined valid basis, minimal data, permissions, and retention.
+- [ ] Verified actual technical enforcement rather than just updating ticket or UI status.
+- [ ] Response explains which activities stopped, any exceptions/limits, and follow-on rights channels per law.
+- [ ] Evidence records stored minimally, protected, and subject to expiration rules.
+- [ ] Updated purpose documentation, data maps, or designs if out-of-scope flows were discovered.
+- [ ] Defined review triggers when adding purposes, vendors, AI models, or data types.
+- [ ] Never claimed unverified steps as complete.
 
-Checklist giúp nhóm vận hành không bỏ sót luồng dữ liệu. **Nó không tự kết luận một yêu cầu phải được chấp nhận hay từ chối theo pháp luật**; quyết định cần dựa trên căn cứ, quyền, ngoại lệ và nghĩa vụ thực tế.
+Checklists help ops teams avoid missing data flows. **They do not determine legally whether a request must be granted or refused**; decisions must rest on real bases, rights, exceptions, and duties.
 
-## 22. Kết luận
+## 22. Conclusion
 
-**Quyền phản đối xử lý đặt câu hỏi về một hoạt động dùng dữ liệu cá nhân, chứ không đơn giản là yêu cầu xóa một bản ghi.** Muốn thực hiện quyền đúng cách, tổ chức phải hiểu mục đích, cơ sở xử lý, người bị ảnh hưởng, bên nhận và các hệ thống thực sự dùng dữ liệu. Đặc biệt, cần phân biệt yêu cầu không dùng dữ liệu cho tiếp thị trực tiếp với các phản đối khác có điều kiện đánh giá riêng theo luật áp dụng.
+**The right to object to processing challenges an activity using personal data, rather than merely requesting deletion of a record.** To execute it properly, organizations must understand purposes, legal bases, affected people, recipients, and systems actually consuming data. In particular, distinguish objections to direct marketing from other objections carrying separate legal balancing conditions.
 
-Trong module **SECURITY_DATA_PROTECTION_PRIVACY**, quy trình phản đối đáng tin cậy được xây từ **giới hạn mục đích, thu thập tối thiểu, thông báo rõ ràng, thực hiện quyền, Privacy by Design, kiểm soát chia sẻ, lưu giữ, xóa và đánh giá tác động**. Một quyền chỉ có ý nghĩa nếu quyết định được thực thi qua API, dữ liệu dẫn xuất, queue, nhà cung cấp và được kiểm chứng bằng bằng chứng phù hợp.
+In the **SECURITY_DATA_PROTECTION_PRIVACY** module, a trustworthy objection workflow is built from **purpose limitation, collection minimization, clear notices, rights execution, Privacy by Design, sharing controls, retention, erasure, and impact assessments**. A right is only meaningful if decisions are enforced across APIs, derived data, queues, and vendors, and verified with appropriate evidence.
 
-**Khi nhận lời phản đối, hãy hỏi: “Người này phản đối mục đích xử lý nào, quyền và điều kiện nào áp dụng, những hệ thống nào phải thay đổi và chúng ta có thể chứng minh kết quả thực tế ra sao?”**
+**When receiving an objection, ask: "Which processing purpose is this person objecting to, which rights and conditions apply, which systems must change, and how can we prove the real outcome?"**

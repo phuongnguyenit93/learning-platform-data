@@ -1,97 +1,97 @@
-# Bước học tiếp theo: từ kiến thức security assurance đến năng lực đánh giá có bằng chứng
+# Next Steps: From Security Assurance Knowledge to Evidence-Based Assessment Capability
 
-## 1. Sau khi học security assurance, nên đi tiếp như thế nào?
+## 1. After Studying Security Assurance, Where Should You Go Next?
 
-Bạn đã tiếp cận ý tưởng cốt lõi của **security assurance**: không chỉ triển khai biện pháp bảo mật, mà cần **chứng minh bằng bằng chứng phù hợp** rằng hệ thống đang đáp ứng những mục tiêu bảo mật trong một phạm vi, điều kiện và thời kỳ xác định. Điều đó đòi hỏi liên kết giữa **phân tích rủi ro, yêu cầu, security controls, thử nghiệm, audit, xử lý phát hiện và giám sát liên tục**.
+You have encountered the core idea of **security assurance**: not merely deploying security measures, but **proving with appropriate evidence** that a system meets security objectives within a defined scope, set of conditions, and time period. That requires linking **risk analysis, requirements, security controls, testing, auditing, finding remediation, and continuous monitoring**.
 
-Trong chương **Tổng kết security assurance** của module **SECURITY_SECURITY_ASSURANCE**, bài **Bước học tiếp theo** giúp bạn chuyển từ việc nắm từng khái niệm sang khả năng **thiết kế, vận hành và cải tiến một chương trình assurance thực tế**. Đây là lộ trình gợi ý, không phải một chứng chỉ hay bộ tiêu chuẩn bắt buộc. Tùy vai trò, thời gian và loại hệ thống, bạn có thể chọn những nhánh khác nhau, nhưng mọi nhánh nên giữ nguyên tắc:
+In the **Security Assurance Summary** chapter of the **SECURITY_SECURITY_ASSURANCE** module, the **Next Steps** lesson helps you transition from grasping individual concepts to **designing, operating, and improving a practical assurance program**. This is a suggested roadmap, not a certification or mandatory standard. Depending on your role, time, and system type, you can pick different tracks, while every track should preserve the principle:
 
-> Mọi nhận định “đã đáp ứng mục tiêu bảo mật” đều phải có **claim, scope, acceptance criteria, nguồn bằng chứng, giới hạn và người chịu trách nhiệm**.
+> Every statement claiming "security objective met" must carry **claim, scope, acceptance criteria, evidence sources, limitations, and an accountable owner**.
 
-Ví dụ, câu “đã có MFA” khác với kết luận “các luồng quản trị thuộc inventory I, trên môi trường production E, tại thời điểm T, không có đường đăng nhập tương tác nào được phép bỏ qua MFA theo policy P, dựa trên cấu hình IdP và negative tests N”. Câu sau chính là tư duy mà bạn cần duy trì khi học tiếp.
+For example, the sentence "MFA is enabled" differs from concluding: "For administrative flows in inventory I, in production environment E, at checkpoint T, no interactive login path is permitted to bypass MFA under policy P, based on IdP configuration and negative tests N." The latter is the mindset you need to sustain as you continue learning.
 
-### Mục tiêu của bài
+### Lesson Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Tự đánh giá khả năng làm việc với **risk, requirements, controls, evidence và assurance conclusion**.
-2. Chọn một hướng học tiếp theo phù hợp: AppSec, cloud/IAM, detection, audit/compliance, architecture, resilience hoặc program design.
-3. Lập kế hoạch luyện tập theo **đầu ra có thể đánh giá**, thay vì chỉ tích lũy video, tài liệu và thuật ngữ.
-4. Triển khai một bài thực hành xuyên suốt với phạm vi, dữ liệu và thao tác được ủy quyền.
-5. Xây portfolio bằng **threat model, test matrix, evidence catalog, assurance case, finding record và improvement plan**.
-6. Thiết kế vòng feedback để duy trì năng lực khi công nghệ, hệ thống và rủi ro thay đổi.
-7. Viết kết luận trung thực: đã kiểm chứng điều gì, điều gì FAIL, phần nào UNKNOWN và cần làm gì tiếp theo.
+1. Self-assess your ability to work with **risks, requirements, controls, evidence, and assurance conclusions**.
+2. Choose an appropriate next learning track: AppSec, cloud/IAM, detection, audit/compliance, architecture, resilience, or program design.
+3. Plan practice around **evaluatable outputs**, rather than accumulating videos, documents, and terminology alone.
+4. Execute an end-to-end lab exercise within authorized scope, data, and actions.
+5. Build a portfolio with **threat models, test matrices, evidence catalogs, assurance cases, finding records, and improvement plans**.
+6. Design feedback loops to maintain capability as technology, systems, and risks evolve.
+7. Write honest conclusions: what was verified, what FAILed, what remains UNKNOWN, and what comes next.
 
-## 2. “Biết lý thuyết” khác “làm được assurance”
+## 2. "Knowing Theory" Differs from "Practicing Assurance"
 
-Bạn không cần thuộc lòng mọi framework để bắt đầu. Điều quan trọng hơn là thực hiện được một chuỗi công việc có thể được người khác kiểm tra.
+You do not need to memorize every framework to start. What matters more is executing a workflow that others can inspect.
 
-| Mức năng lực | Dấu hiệu | Câu hỏi chứng minh |
+| Capability level | Indicator | Proving question |
 | --- | --- | --- |
-| **Nhận biết** | Giải thích được khái niệm control, risk, audit, evidence | Phân biệt control với bằng chứng của control? |
-| **Áp dụng theo mẫu** | Điền được risk register và test record | Các trường có đúng đối tượng và thời điểm? |
-| **Thực hiện độc lập** | Từ một kịch bản rủi ro chọn control/test và thu bằng chứng | Reviewer có tái dựng kết luận không? |
-| **Phản biện** | Nhận ra gaps, test giả, missing sources, số liệu sai | Có dám giữ `UNKNOWN` khi dashboard muốn xanh? |
-| **Thiết kế hệ thống** | Tạo workflow cải tiến và đánh giá liên tục | Khi có change, claim nào tự bị yêu cầu xem lại? |
-| **Dẫn dắt chương trình** | Ưu tiên rủi ro, quản trị ownership, báo cáo cho nhiều cấp | Có giảm exposure và cải thiện hiệu lực lâu dài? |
+| **Awareness** | Explains control, risk, audit, evidence concepts | Distinguishes a control from evidence of the control? |
+| **Template application** | Fills in risk registers and test records | Do fields match the exact target and timestamp? |
+| **Independent execution** | From a risk scenario, selects controls/tests and collects evidence | Can a reviewer reconstruct the conclusion? |
+| **Critical challenge** | Spots gaps, fake tests, missing sources, skewed metrics | Willing to keep `UNKNOWN` when dashboards want green? |
+| **System design** | Builds continuous assessment and improvement workflows | On change, which claims automatically require review? |
+| **Program leadership** | Prioritizes risks, governs ownership, reports across tiers | Reduces exposure and improves long-term effectiveness? |
 
-**Không dùng số trang đã học làm thước đo chính**. Một người có thể đọc nhiều về encryption nhưng chưa biết xác minh rằng backup thực sự giải mã và phục hồi được sau key rotation. Ngược lại, một bản restore exercise có đủ evidence, scope và giới hạn là sản phẩm học tập rất có giá trị.
+**Do not use pages read as your main yardstick.** Someone can read extensively about encryption yet still not know how to verify that backups actually decrypt and restore after key rotation. Conversely, a single restore exercise with proper evidence, scope, and limitations is a highly valuable learning artifact.
 
-### 2.1. Ba câu hỏi cần tự trả lời
+### 2.1. Three Questions to Ask Yourself
 
-- Khi một security control được báo `PASS`, tôi có biết **tại sao và trong phạm vi nào**?
-- Khi test `FAIL`, tôi có phân biệt được **kiểm soát sai** với **phương pháp kiểm thử sai**?
-- Khi không có dữ liệu, tôi có chủ động ghi `UNKNOWN`, tìm nguyên nhân và tránh kết luận quá mức?
+- When a security control reports `PASS`, do I know **why and within what scope**?
+- When a test `FAIL`s, can I distinguish a **broken control** from a **flawed test method**?
+- When data is missing, do I proactively record `UNKNOWN`, investigate causes, and avoid over-concluding?
 
-Nếu chưa chắc một câu, hãy chọn bài thực hành nhằm làm rõ nó trước khi học thêm công cụ mới.
+If any question feels uncertain, pick a hands-on exercise clarifying it before learning another new tool.
 
-## 3. Tự đánh giá đầu vào bằng ma trận năng lực
+## 3. Baseline Self-Assessment Using a Capability Matrix
 
-Trước khi quyết định nhánh học, hãy chấm từng năng lực theo thang **0–4**. Đây là rubric học tập tự thiết kế, không thay thế đánh giá nghề nghiệp chính thức.
+Before picking a track, score each capability from **0–4**. This is a self-designed learning rubric, not a replacement for formal career evaluations.
 
-- **0 — Chưa biết:** không mô tả được mục đích hay thuật ngữ.
-- **1 — Giải thích:** mô tả được ý nghĩa và một ví dụ.
-- **2 — Làm theo hướng dẫn:** tạo được artifact hoặc chạy test mẫu với dữ liệu hợp lệ.
-- **3 — Làm độc lập:** chọn phạm vi, phương pháp, phân tích giới hạn và có evidence kiểm chứng.
-- **4 — Phản biện/thiết kế:** phát hiện lỗi phương pháp, điều chỉnh cho tình huống mới và hướng dẫn người khác.
+- **0 — Unfamiliar:** cannot describe purpose or terminology.
+- **1 — Explain:** describes meaning and gives one example.
+- **2 — Guided practice:** creates an artifact or runs sample tests with valid data.
+- **3 — Independent execution:** chooses scope, method, analyzes limitations, and provides verifiable evidence.
+- **4 — Critique/design:** detects methodological flaws, adapts to new contexts, and mentors others.
 
-| Năng lực | Bài thực hành đo được | Mục tiêu trước khi chọn nhánh sâu |
+| Capability | Measurable exercise | Target before specializing deeply |
 | --- | --- | --- |
-| Risk assessment | Viết 3 risk scenarios có actor, asset, impact, assumption | Ít nhất mức 3 ở tình huống đang học |
-| Security objectives/requirements | Chuyển risk thành tiêu chí kiểm tra rõ | Mức 3 |
-| Threat modeling | Vẽ trust boundary và hai attack paths | Mức 2–3 |
-| Control design | Nêu preventive/detective/corrective và phụ thuộc | Mức 3 |
-| Security tests | Viết positive/negative tests có expected result | Mức 3 |
-| Evidence quality | Kiểm provenance, freshness, scope, source-health | Mức 3 |
-| Audit/sampling | Giải thích population, sample và inference limits | Mức 2–3 |
-| Findings/remediation | Ghi RCA, owner, fix và verified retest | Mức 3 |
-| Change/release assurance | Đưa GO/HOLD/NO-GO có reason code | Mức 2–3 |
-| Continuous assurance | Biết invalidation khi deploy/IAM/source thay đổi | Mức 2–3 |
-| Risk governance | Phân biệt exception, acceptance và control PASS | Mức 3 |
-| Communication | Viết assurance statement trung thực cho reviewer/leader | Mức 3 |
+| Risk assessment | Write 3 risk scenarios with actor, asset, impact, assumption | At least level 3 in current context |
+| Security objectives/requirements | Turn risks into clear testable criteria | Level 3 |
+| Threat modeling | Draw trust boundaries and two attack paths | Level 2–3 |
+| Control design | Specify preventive/detective/corrective and dependencies | Level 3 |
+| Security tests | Write positive/negative tests with expected results | Level 3 |
+| Evidence quality | Check provenance, freshness, scope, source-health | Level 3 |
+| Audit/sampling | Explain population, sample, and inference limits | Level 2–3 |
+| Findings/remediation | Record RCA, owner, fix, and verified retest | Level 3 |
+| Change/release assurance | Issue GO/HOLD/NO-GO with reason codes | Level 2–3 |
+| Continuous assurance | Identify invalidation on deploy/IAM/source changes | Level 2–3 |
+| Risk governance | Distinguish exception, acceptance, and control PASS | Level 3 |
+| Communication | Write honest assurance statements for reviewers/leaders | Level 3 |
 
-### 3.1. Cách chấm không tự đánh lừa mình
+### 3.1. How to Score Without Fooling Yourself
 
-Đừng chấm “3” chỉ vì từng xem một ví dụ. Hãy ghi **artifact hoặc lần thực hiện nào** hỗ trợ điểm số, ai review và câu hỏi bạn chưa trả lời được. Nếu chưa có bằng chứng, điểm số chỉ là tự đánh giá, không phải verified competency.
+Do not score "3" just for watching an example once. Record **which artifact or execution** supports the score, who reviewed it, and which questions you still could not answer. Without evidence, the score is merely self-perception, not verified competency.
 
-Một mẫu bảng nhật ký:
+Sample log table:
 
-| Competency | Điểm tự chấm | Evidence học tập | Gaps/next action |
+| Competency | Self score | Learning evidence | Gaps/next action |
 | --- | ---: | --- | --- |
-| Negative authorization tests | 2 | Test matrix trên app mô phỏng | Thêm service identity và signed URL path |
-| Evidence provenance | 1 | Chỉ lưu ảnh chụp màn hình | Bổ sung source run, digest và observed time |
-| Risk-based scope | 3 | Scope statement có reviewer comments | Kiểm lại population khi thêm region |
-| Audit conclusion | 2 | Bản nháp với 2 unknowns | Nhờ reviewer phản biện suy luận |
+| Negative authorization tests | 2 | Test matrix on simulated app | Add service identity and signed URL paths |
+| Evidence provenance | 1 | Saved screenshots only | Add source run, digest, and observed time |
+| Risk-based scope | 3 | Scope statement with reviewer comments | Re-check population when adding region |
+| Audit conclusion | 2 | Draft with 2 unknowns | Ask reviewer to challenge reasoning |
 
-Tự đánh giá lại sau 4–6 tuần hoặc khi hoàn thành một bài thực hành lớn. **So những đầu ra có tiêu chí tương đồng**, không chỉ so cảm giác tự tin.
+Re-assess after 4–6 weeks or after completing a major exercise. **Compare outputs against consistent criteria**, not merely confidence levels.
 
-## 4. Bản đồ năng lực: học theo chuỗi, không theo từ khóa rời rạc
+## 4. Capability Map: Learn Along the Chain, Not Isolated Keywords
 
-Một chương trình assurance hiệu quả dựa trên nhiều năng lực kết nối nhau:
+An effective assurance program relies on connected capabilities:
 
 ```mermaid
 flowchart TD
-    B["Business context và risk scenarios"] --> O["Security objectives & requirements"]
+    B["Business context and risk scenarios"] --> O["Security objectives & requirements"]
     O --> C["Control design / threat model"]
     C --> T["Test & assessment design"]
     T --> E["Evidence quality: scope, time, provenance"]
@@ -104,487 +104,487 @@ flowchart TD
     X --> E
 ```
 
-Các môn chuyên sâu như AppSec hay cloud IAM đóng vai trò **cung cấp kiến thức để kiểm chứng một nhóm controls**. Chúng không thay nguyên tắc assurance tổng quát. Một chuyên gia IAM vẫn cần hiểu test validity và historical evidence; một kiểm toán viên vẫn cần biết giới hạn của scanner và runtime configuration.
+Specialized disciplines like AppSec or cloud IAM **supply the domain expertise needed to verify a group of controls**. They do not replace general assurance principles. An IAM specialist still needs to understand test validity and historical evidence; an auditor still needs to understand scanner limitations and runtime configurations.
 
-### 4.1. Năng lực nền tảng nên học song song
+### 4.1. Foundational Skills to Build in Parallel
 
-- **Kiến trúc và data flows:** hiểu hệ thống để biết boundaries.
-- **Lập trình/scripting và dữ liệu:** xử lý reports, query logs, version metadata.
-- **Giao tiếp và viết kỹ thuật:** nêu kết luận có giới hạn, không che gaps.
-- **Quản trị thay đổi:** control còn đúng sau deploy, rotation và vendor changes?
-- **Tư duy xác suất và bất định:** một số test PASS không chứng minh không có attack path khác.
-- **Đạo đức và quyền kiểm thử:** không truy cập/khai thác ngoài phạm vi được phép.
+- **Architecture and data flows:** understand systems to locate boundaries.
+- **Programming/scripting and data:** process reports, query logs, version metadata.
+- **Communication and technical writing:** state bounded conclusions without hiding gaps.
+- **Change governance:** do controls remain valid after deploys, rotations, and vendor changes?
+- **Probabilistic and uncertainty thinking:** passing tests do not prove zero other attack paths exist.
+- **Ethics and testing authorization:** never access/exploit outside authorized scope.
 
-## 5. Chọn nhánh học theo vấn đề thực tế
+## 5. Choosing a Learning Track by Real Problems
 
-Đừng học tất cả nhánh cùng lúc. Hãy chọn **một nhánh chính** để làm sâu và **một nhánh bổ trợ** để kiểm tra chéo cách lập luận.
+Do not study all tracks at once. Pick **one primary track** for depth and **one secondary track** to cross-check your reasoning.
 
-| Vai trò hoặc mục tiêu | Nhánh chính phù hợp | Nhánh bổ trợ hữu ích | Sản phẩm học tập |
+| Role or goal | Suitable primary track | Helpful secondary track | Learning artifact |
 | --- | --- | --- | --- |
 | Backend/application engineer | AppSec, authn/authz, secure SDLC | Threat modeling, evidence design | API negative test suite + regression report |
 | Platform/SRE/cloud engineer | Cloud/IAM/KMS/configuration assurance | Detection, resilience | Effective-state inventory + drift/restore evidence |
 | SecOps/detection engineer | Logging, detection engineering, incident response | Threat modeling, evidence freshness | Synthetic event tests + source-health report |
 | Security/GRC analyst | Risk, control frameworks, audit/compliance | Technical verification, data analysis | Control applicability matrix + audit-ready evidence |
-| Security architect | Threat modeling và control architecture | AppSec, IAM, third-party | Assurance case + design tradeoff record |
+| Security architect | Threat modeling and control architecture | AppSec, IAM, third-party | Assurance case + design tradeoff record |
 | Engineering manager/release lead | Change/release assurance | Risk governance, metrics | Release gate policy + decision records |
-| Assurance program owner | Program design, evidence catalog, continuous assurance | Một domain kỹ thuật có độ sâu | Scope registry + control monitoring program |
+| Assurance program owner | Program design, evidence catalog, continuous assurance | One deep technical domain | Scope registry + control monitoring program |
 | Technical auditor | Evidence evaluation, sampling, independent review | Cloud/API fundamentals | Audit test plan + evidence challenge report |
 
-Đây là **định hướng học**, không phải phân định trách nhiệm cố định. Trong nhóm nhỏ, một người có thể đảm nhiệm nhiều vai trò nhưng vẫn cần **review độc lập phù hợp rủi ro**.
+This is **learning guidance**, not rigid job descriptions. In small teams, one person may cover multiple roles while still needing **independent review commensurate with risk**.
 
-### 5.1. Phương pháp chọn nhanh
+### 5.1. Quick Selection Method
 
-Chọn nhánh bằng bốn câu hỏi:
+Pick a track via four questions:
 
-1. **Rủi ro nào đang quan trọng** trong công việc hoặc hệ thống lab?
-2. **Bạn trực tiếp thay đổi được** code, IAM, telemetry, quy trình hay báo cáo nào?
-3. **Bằng chứng nào hiện thiếu** khiến bạn chưa thể kết luận?
-4. Trong 30 ngày tới, bạn có thể tạo **sản phẩm có reviewer kiểm tra** nào?
+1. **Which risk matters most** in your work or lab system?
+2. **What can you directly change** in code, IAM, telemetry, processes, or reports?
+3. **Which missing evidence** currently blocks you from concluding?
+4. Within 30 days, **what reviewer-checkable artifact** can you produce?
 
-Nếu chưa biết, ưu tiên một bài **authorization + evidence quality** đơn giản vì nó buộc bạn dùng risk, requirement, test, source và conclusion cùng nhau.
+If unsure, start with a simple **authorization + evidence quality** exercise, because it forces you to combine risk, requirements, tests, sources, and conclusions together.
 
-## 6. Nhánh 1 — Security architecture và threat modeling
+## 6. Track 1 — Security Architecture and Threat Modeling
 
-**Phù hợp khi:** bạn muốn thiết kế controls trước khi hệ thống hoặc feature được triển khai, hoặc cần chứng minh kiến trúc bảo vệ một mục tiêu bảo mật.
+**Suitable when:** you want to design controls before a system or feature ships, or need to prove an architecture protects a security objective.
 
-### Năng lực cần đào sâu
+### Capabilities to Deepen
 
-- Asset inventory, trust boundaries và data-flow modeling.
-- Threat scenarios mô tả actor, capability, entry point, asset và impact.
-- Trust assumptions và security invariants.
-- Defense in depth, common-mode failure và control dependencies.
-- Security requirements có thể kiểm thử.
+- Asset inventories, trust boundaries, and data-flow modeling.
+- Threat scenarios describing actor, capability, entry point, asset, and impact.
+- Trust assumptions and security invariants.
+- Defense in depth, common-mode failures, and control dependencies.
+- Testable security requirements.
 - Design assurance vs runtime/operating assurance.
-- Threat model thay đổi thế nào khi thêm route, IAM role hoặc vendor.
+- How threat models evolve when routes, IAM roles, or vendors are added.
 
-### Bài thực hành
+### Practice Exercise
 
-Vẽ data flow cho ứng dụng SaaS có `api`, `worker`, `queue`, `object-storage`, `IdP` và `audit-collector`. Chọn một kịch bản: **tenant A cố truy cập export của tenant B**. Viết ít nhất ba attack paths: API direct, signed URL reuse và service identity. Với mỗi đường, xác định control, negative test và evidence.
+Draw a data flow for a SaaS app with `api`, `worker`, `queue`, `object-storage`, `IdP`, and `audit-collector`. Choose one scenario: **tenant A attempts to access tenant B's export**. Write at least three attack paths: direct API, signed URL reuse, and service identity. For each path, define the control, negative test, and evidence.
 
-**Đầu ra:** một data-flow/trust-boundary diagram, threat register, mapping risk→control→test và assumption log.
+**Output:** a data-flow/trust-boundary diagram, threat register, risk→control→test mapping, and assumption log.
 
-**Điều kiện đạt:** người review có thể chỉ ra attack path chưa phủ, và bạn biết điều gì cần bổ sung thay vì tuyên bố thiết kế “không thể bị bypass”.
+**Passing condition:** a reviewer can point out uncovered attack paths, and you know what must be added rather than claiming the design "cannot be bypassed."
 
-## 7. Nhánh 2 — Application Security và secure SDLC
+## 7. Track 2 — Application Security and Secure SDLC
 
-**Phù hợp khi:** bạn làm backend, API, web/mobile hoặc CI/CD và muốn biến security requirements thành test có thể chạy.
+**Suitable when:** you work on backend, APIs, web/mobile, or CI/CD and want to turn security requirements into runnable tests.
 
-### Hướng học sâu
+### Deep-Dive Focus
 
-- Authentication, session management, authorization theo resource.
-- Business-logic flaws và multi-tenant isolation.
+- Authentication, session management, resource-level authorization.
+- Business-logic flaws and multi-tenant isolation.
 - Input validation, data exposure, secrets handling.
 - Positive/negative tests, property-based testing, abuse-case tests.
-- SAST, SCA, DAST với giới hạn của từng phương pháp.
-- Software supply chain, provenance, dependency change và artifact digest.
-- Regression tests gắn finding, release gating và hậu kiểm production.
+- SAST, SCA, DAST with each method's limitations.
+- Software supply chain, provenance, dependency changes, and artifact digests.
+- Finding-linked regression tests, release gating, and post-deploy verification.
 
-### Bài thực hành có bằng chứng
+### Evidence-Backed Exercise
 
-Xây API thử nghiệm với hai tenants giả, hai roles và một export route. Trong test environment được phép, viết test:
+Build a test API with two synthetic tenants, two roles, and an export route. In an authorized test environment, write tests:
 
-| Actor | Hành động | Resource | Expected |
+| Actor | Action | Resource | Expected |
 | --- | --- | --- | --- |
-| Tenant A user | Đọc invoice A được cấp | A | ALLOW |
-| Tenant A user | Đọc invoice B | B | DENY |
-| Tenant A user | Export invoice B | B | DENY, không sinh file |
-| Revoked user | Dùng session cũ | A | DENY theo policy |
-| Worker A | Đọc object B | B | DENY |
-| Support user không có quyền | Gọi admin export | B | DENY + audit theo tiêu chí |
+| Tenant A user | Read granted invoice A | A | ALLOW |
+| Tenant A user | Read invoice B | B | DENY |
+| Tenant A user | Export invoice B | B | DENY, no file generated |
+| Revoked user | Reuse old session | A | DENY per policy |
+| Worker A | Read object B | B | DENY |
+| Unauthorized support user | Call admin export | B | DENY + audit per criteria |
 
-Bảo đảm test kiểm **body, side effects, cache, file download và audit event**, không chỉ HTTP status. Ghi `build_digest`, test run, expected/actual, coverage và limitations.
+Ensure tests check **body, side effects, cache, file downloads, and audit events**, not solely HTTP status codes. Record `build_digest`, test run, expected/actual, coverage, and limitations.
 
-**Đầu ra:** test matrix, CI run report, một finding giả định, fix/retest link và release readiness note.
+**Output:** test matrix, CI run report, a simulated finding, fix/retest links, and release readiness note.
 
-## 8. Nhánh 3 — Cloud, IAM và configuration assurance
+## 8. Track 3 — Cloud, IAM, and Configuration Assurance
 
-**Phù hợp khi:** bạn quản lý cloud accounts, Kubernetes, IAM, network policies, KMS hoặc hệ thống cấu hình.
+**Suitable when:** you manage cloud accounts, Kubernetes, IAM, network policies, KMS, or configuration systems.
 
-### Kiến thức tiếp theo
+### Next Knowledge Areas
 
-- Desired state vs effective state và drift.
+- Desired state vs effective state and drift.
 - Human identities, non-human/service identities, privileged access.
-- Effective permissions, trust policies, permission boundaries và role inheritance theo nền tảng.
-- Policy-as-code, IaC validation và post-deployment verification.
+- Effective permissions, trust policies, permission boundaries, and platform role inheritance.
+- Policy-as-code, IaC validation, and post-deployment verification.
 - Security groups, storage access, mTLS/service mesh.
-- KMS/key policy, key rotation và khả năng restore.
-- Multi-account/region inventory và source-health của cloud scanners.
+- KMS/key policies, key rotation, and restore capability.
+- Multi-account/region inventories and cloud scanner source health.
 
-### Bài thực hành
+### Practice Exercise
 
-Tạo **bộ dữ liệu IAM giả định** 20 service identities. Trong đó 4 identities có quyền vượt nhu cầu, 2 identities thiếu kết quả do nguồn mất quyền. Viết rule đánh giá:
+Create a **hypothetical IAM dataset** of 20 service identities. Include 4 identities with excessive privileges and 2 missing results due to source permission loss. Write evaluation rules:
 
-- `PASS`: effective permissions phù hợp danh sách được phép và evidence hợp lệ.
-- `FAIL`: có quyền vượt policy đã xác minh.
-- `UNKNOWN`: thiếu source/identity mapping hoặc test không đáng tin.
+- `PASS`: effective permissions match approved allowlist with valid evidence.
+- `FAIL`: verified permissions exceed policy.
+- `UNKNOWN`: missing source/identity mapping or untrusted test.
 
-Tính `verified pass coverage` trên **đủ 20 identities**, không loại 2 unknown khỏi mẫu số. Tạo một `ROLE_CHANGED` event và xác định các assessments cần retest.
+Compute `verified pass coverage` across **all 20 identities**, keeping the 2 unknowns in the denominator. Emit a `ROLE_CHANGED` event and identify assessments needing retests.
 
-**Đầu ra:** control–identity matrix, evidence provenance, IAM change-impact note và drift report.
+**Output:** control–identity matrix, evidence provenance, IAM change-impact note, and drift report.
 
-## 9. Nhánh 4 — Data protection, encryption và privacy assurance
+## 9. Track 4 — Data Protection, Encryption, and Privacy Assurance
 
-**Phù hợp khi:** bạn chịu trách nhiệm dữ liệu nhạy cảm, backups, key rotation hoặc data sharing.
+**Suitable when:** you are accountable for sensitive data, backups, key rotation, or data sharing.
 
-### Hướng học sâu
+### Deep-Dive Focus
 
-- Data classification, data-flow inventory và access paths.
-- Encryption in transit/at rest, key access và threat assumptions.
-- Key lifecycle, rotation, revocation và backup compatibility.
-- Privacy-by-design, minimization, retention và deletion verification.
-- Data access approvals, tenant isolation và audit.
-- Evidence sử dụng dữ liệu thật hay synthetic, quyền truy cập và redaction.
-- Vendor/subprocessor data flows và shared responsibility.
+- Data classification, data-flow inventories, and access paths.
+- Encryption in transit/at rest, key access, and threat assumptions.
+- Key lifecycles, rotation, revocation, and backup compatibility.
+- Privacy-by-design, minimization, retention, and deletion verification.
+- Data access approvals, tenant isolation, and auditing.
+- Whether evidence uses real vs synthetic data, access controls, and redaction.
+- Vendor/subprocessor data flows and shared responsibility.
 
-### Bài thực hành
+### Practice Exercise
 
-Mô phỏng key rotation trên dataset giả và kiểm tra **read-old/write-new**, decrypt authorization, restore, integrity và failure behavior khi key mất quyền. Ghi rõ bộ dữ liệu thử, key version, service identity, thời gian và output.
+Simulate key rotation on a synthetic dataset and test **read-old/write-new**, decrypt authorization, restore, integrity, and failure behavior when key permissions drop. Record test dataset, key versions, service identities, timestamps, and outputs.
 
-**Đầu ra:** key control matrix, restore test record, negative access tests và assurance conclusion.
+**Output:** key control matrix, restore test record, negative access tests, and assurance conclusion.
 
-**Điểm cần tránh:** backup job báo `SUCCESS` không chứng minh dữ liệu khôi phục được. Kết quả encryption config PASS không chứng minh user sai quyền bị chặn đọc dữ liệu đã giải mã qua API.
+**Pitfalls to avoid:** a backup job reporting `SUCCESS` does not prove data can be restored. An encryption config PASS does not prove unauthorized users are blocked from reading decrypted data via APIs.
 
-## 10. Nhánh 5 — Logging, detection engineering và incident response
+## 10. Track 5 — Logging, Detection Engineering, and Incident Response
 
-**Phù hợp khi:** bạn cần chứng minh hệ thống nhận biết và phản ứng với hành vi nguy hiểm.
+**Suitable when:** you must prove the system recognizes and responds to dangerous behavior.
 
-### Kiến thức tiếp theo
+### Next Knowledge Areas
 
-- Audit event schema, source identity, time synchronization và log integrity.
-- Event pipeline, parsing, normalization, correlation và alerting.
+- Audit event schemas, source identity, time synchronization, and log integrity.
+- Event pipelines, parsing, normalization, correlation, and alerting.
 - Source coverage, ingestion latency, last-seen, continuity gaps.
-- Detection testing bằng synthetic events và bộ test có nhãn.
-- Precision, recall và trade-off giữa false positives/false negatives.
-- Incident classification, escalation, containment và evidence preservation.
-- Feedback từ incidents sang control redesign/CAPA.
+- Detection testing using synthetic events and labeled test sets.
+- Precision, recall, and false-positive/false-negative tradeoffs.
+- Incident classification, escalation, containment, and evidence preservation.
+- Feedback from incidents into control redesign/CAPA.
 
-### Bài thực hành
+### Practice Exercise
 
-Mô phỏng privileged role grant event. Kiểm tra từ producer đến collector, parser, detection rule và on-call notification. Tiếp đó **đổi schema** để làm rule không match. Quan sát nếu chỉ nhìn log tồn tại mà không kiểm end-to-end sẽ bỏ lỡ failure.
+Simulate a privileged role grant event. Trace from producer to collector, parser, detection rule, and on-call notification. Next, **change the schema** so the rule stops matching. Observe how checking only log existence without end-to-end checks misses the failure.
 
-**Đầu ra:** event contract, detection test, source-health report, incident triage record và đề xuất cải tiến.
+**Output:** event contract, detection test, source-health report, incident triage record, and improvement proposals.
 
-**Điều kiện đạt:** khi collector ngừng nhận một nguồn bắt buộc, dashboard chuyển `UNKNOWN_COVERAGE`, không hiển thị “0 bất thường nên PASS”.
+**Passing condition:** when a collector stops receiving a required source, the dashboard shifts to `UNKNOWN_COVERAGE` instead of showing "0 anomalies so PASS."
 
-## 11. Nhánh 6 — Audit, compliance và risk governance
+## 11. Track 6 — Audit, Compliance, and Risk Governance
 
-**Phù hợp khi:** bạn làm assurance review, GRC, internal audit hoặc thiết kế control program.
+**Suitable when:** you perform assurance reviews, GRC, internal audits, or design control programs.
 
-### Nội dung nên đào sâu
+### Areas to Deepen
 
-- Requirement applicability và mapping giữa policy, standards, controls.
+- Requirement applicability and mapping across policies, standards, and controls.
 - Design/implementation/operating effectiveness.
-- Sampling frame, stratification, inference và evidence quality.
-- Audit criteria, findings, management response và retest.
-- Exceptions, compensating controls, residual risk và acceptance authority.
-- Third-party reports, audit periods và complementary controls.
-- Assurance statement, review independence và decision history.
+- Sampling frames, stratification, inference, and evidence quality.
+- Audit criteria, findings, management responses, and retests.
+- Exceptions, compensating controls, residual risk, and acceptance authority.
+- Third-party reports, audit periods, and complementary controls.
+- Assurance statements, reviewer independence, and decision histories.
 
-### Bài thực hành
+### Practice Exercise
 
-Tạo 30 thay đổi IAM giả định trong một kỳ. Xác định population đầy đủ, lựa chọn sampling method có giải thích, đánh giá approval records và tình trạng evidence. Một mẫu FAIL phải được giữ, **không thay bằng mẫu PASS thuận tiện**.
+Create 30 hypothetical IAM changes within a period. Define the full population, select a sampling method with rationale, and evaluate approval records and evidence status. A FAIL sample must be retained, **never swapped out for a convenient PASS sample**.
 
-**Đầu ra:** audit plan, working papers, sample register, findings, management response và limited conclusion.
+**Output:** audit plan, working papers, sample register, findings, management responses, and limited conclusion.
 
-**Điều kiện đạt:** kết luận không suy rộng vượt population, period và sampling approach; các hồ sơ thiếu nguồn được thể hiện riêng.
+**Passing condition:** conclusions do not generalize beyond population, period, and sampling approach; records missing sources are displayed separately.
 
-## 12. Nhánh 7 — Business continuity, disaster recovery và resilience
+## 12. Track 7 — Business Continuity, Disaster Recovery, and Resilience
 
-**Phù hợp khi:** bạn quản lý hệ thống trọng yếu, mục tiêu phục hồi hoặc các phụ thuộc có thể gây gián đoạn.
+**Suitable when:** you manage critical systems, recovery objectives, or disruption-prone dependencies.
 
-### Hướng học sâu
+### Deep-Dive Focus
 
-- Business impact analysis (BIA) và critical service dependencies.
-- RTO/RPO theo business requirement.
-- Backup, restore, integrity và key accessibility.
-- Failover/failback, region isolation và manual operations.
-- Ransomware recovery considerations, immutable backups theo risk context.
-- Runbook validation, exercise design và evidence.
-- Sự khác biệt giữa recovery design và recovery đã chứng minh.
+- Business Impact Analysis (BIA) and critical service dependencies.
+- RTO/RPO aligned with business requirements.
+- Backups, restores, integrity, and key accessibility.
+- Failover/failback, region isolation, and manual operations.
+- Ransomware recovery considerations and immutable backups per risk context.
+- Runbook validation, exercise design, and evidence.
+- Difference between recovery design and proven recovery.
 
-### Bài thực hành
+### Practice Exercise
 
-Xây một **restore exercise trong lab** với backup có hash, key version và một thay đổi schema. Đo thời gian từ start tới dữ liệu có thể sử dụng, tính loss window và ghi các bước/permissions. Lặp lại sau giả lập key policy change.
+Build a **lab restore exercise** using a hashed backup, key version, and a schema change. Measure duration from start to usable data, compute the loss window, and document steps/permissions. Repeat after simulating a key policy change.
 
-**Đầu ra:** exercise plan, RTO/RPO test evidence, discrepancy report, remediation/retest và recovery assurance statement.
+**Output:** exercise plan, RTO/RPO test evidence, discrepancy report, remediation/retest, and recovery assurance statement.
 
-Không dùng restore thực trên production nếu không có quyền và kế hoạch bảo vệ dữ liệu/availability.
+Never run live production restores without authorization and plans protecting data/availability.
 
-## 13. Nhánh 8 — Evidence engineering và continuous assurance automation
+## 13. Track 8 — Evidence Engineering and Continuous Assurance Automation
 
-**Phù hợp khi:** bạn đã hiểu risk/controls và muốn giảm thao tác thủ công, tăng tính liên tục của bằng chứng.
+**Suitable when:** you understand risks/controls and want to reduce manual toil while increasing evidence continuity.
 
-### Kiến thức cần học
+### Knowledge to Acquire
 
-- Evidence catalog: claims, controls, assets, tests, sources và lineage.
-- Metadata schema, provenance, timestamp và immutable artifacts.
-- Event-driven invalidation, change triggers và source-health monitoring.
-- Query/aggregation cho coverage và assurance reporting.
-- Policy-as-code và decision engines với `PASS/FAIL/UNKNOWN`.
-- RBAC/ABAC, retention, data minimization và SoD.
-- Reproducible snapshots, audit trails và independent challenge.
+- Evidence catalogs: claims, controls, assets, tests, sources, and lineage.
+- Metadata schemas, provenance, timestamps, and immutable artifacts.
+- Event-driven invalidation, change triggers, and source-health monitoring.
+- Queries/aggregation for coverage and assurance reporting.
+- Policy-as-code and decision engines handling `PASS/FAIL/UNKNOWN`.
+- RBAC/ABAC, retention, data minimization, and SoD.
+- Reproducible snapshots, audit trails, and independent challenges.
 
-### Bài thực hành
+### Practice Exercise
 
-Xây bảng `scope_unit`, `evidence_artifact`, `assessment`, `finding`, `change_event`. Viết query cho required population có **LEFT JOIN** assessment để không bỏ units thiếu evidence. Khi nhận `IAM_ROLE_CHANGED`, chỉ invalidated những claims liên quan, không xóa evidence lịch sử.
+Create tables `scope_unit`, `evidence_artifact`, `assessment`, `finding`, `change_event`. Write a query for required population using a **LEFT JOIN** to assessments so units missing evidence are not dropped. When receiving `IAM_ROLE_CHANGED`, invalidate only related claims without deleting historical evidence.
 
-**Đầu ra:** schema, ingestion test, coverage report, change-revalidation logic và audit reconstruction.
+**Output:** schema, ingestion test, coverage report, change-revalidation logic, and audit reconstruction.
 
-**Điểm cần nhớ:** tự động hóa giúp kiểm tra quy trình và dữ liệu; một evaluator chỉ có thể kết luận theo yêu cầu đã mã hóa và bằng chứng nó thực sự có. Không có tool nào tự chứng minh toàn bộ hệ thống an toàn.
+**Key reminder:** automation helps check processes and data; an evaluator can only conclude against encoded requirements and the evidence it actually receives. No tool proves an entire system secure on its own.
 
-## 14. Chọn một năng lực mũi nhọn và một năng lực hỗ trợ
+## 14. Choosing One Spearhead Capability and One Supporting Capability
 
-Sau khi xem tám hướng, dùng một quy tắc đơn giản:
+After reviewing the eight tracks, apply a simple rule:
 
-- **Mũi nhọn (70% thời gian):** domain có rủi ro/thực hành gần với bạn nhất.
-- **Hỗ trợ (20%):** kỹ năng để review chất lượng và không bị mù trước domain chính.
-- **Phản tư & báo cáo (10%):** ghi evidence, limitations, lessons learned.
+- **Spearhead (70% of time):** the domain closest to your risks/practice.
+- **Support (20%):** skills to review quality and avoid blind spots around your main domain.
+- **Reflection & reporting (10%):** recording evidence, limitations, and lessons learned.
 
-Tỷ lệ này chỉ là **mẹo lập kế hoạch cá nhân**, không phải KPI được nghiên cứu hoặc bắt buộc. Có thể điều chỉnh theo khối lượng công việc.
+These percentages are merely a **personal planning tip**, not a researched or mandatory KPI. Adjust to your workload.
 
-Ví dụ:
+Examples:
 
-| Bạn chọn | Mũi nhọn | Hỗ trợ | Kết quả chung |
+| Focus | Spearhead | Support | Joint outcome |
 | --- | --- | --- | --- |
-| AppSec | Authorization negative tests | Threat model/evidence | API control assurance |
-| Cloud IAM | Effective permissions & drift | Change assurance | IAM claims theo accounts |
-| GRC/audit | Sampling và control assessment | Runtime cloud/API fundamentals | Audit report có bằng chứng thực |
+| AppSec | Authorization negative tests | Threat models/evidence | API control assurance |
+| Cloud IAM | Effective permissions & drift | Change assurance | Account-scoped IAM claims |
+| GRC/audit | Sampling and control assessments | Cloud/API runtime basics | Evidence-backed audit reports |
 | SecOps | Detection and source health | Incident RCA | Operating effectiveness |
-| Program owner | Scope và evidence catalog | Một control kỹ thuật cụ thể | Continuous assurance dashboard |
+| Program owner | Scope and evidence catalogs | One concrete technical control | Continuous assurance dashboard |
 
-**Không nên đổi nhánh mỗi tuần** chỉ vì một công cụ mới xuất hiện. Chọn mục tiêu 4–8 tuần và đánh giá tiến bộ trên artifact thực hành.
+**Do not switch tracks every week** just because a new tool appears. Commit for 4–8 weeks and measure progress via practical artifacts.
 
-## 15. Học theo sản phẩm: một chu kỳ evidence-first
+## 15. Artifact-Driven Learning: An Evidence-First Cycle
 
-Thay vì học bằng cách ghi nhớ các định nghĩa riêng lẻ, dùng vòng sau cho mọi kỹ năng mới:
+Rather than memorizing isolated definitions, apply this loop to every new skill:
 
 ```mermaid
 flowchart TD
-    A["Chọn risk scenario cụ thể"] --> B["Viết security objective và requirement"]
-    B --> C["Xác định control + expected behavior"]
-    C --> D["Định nghĩa scope, test matrix và nguồn"]
-    D --> E["Thực hiện kiểm thử có quyền"]
-    E --> F["Đánh giá validity, coverage, provenance"]
+    A["Pick specific risk scenario"] --> B["Write security objective and requirement"]
+    B --> C["Define control + expected behavior"]
+    C --> D["Define scope, test matrix and sources"]
+    D --> E["Execute authorized tests"]
+    E --> F["Evaluate validity, coverage, provenance"]
     F --> G{"PASS / FAIL / UNKNOWN?"}
-    G -- "PASS có giới hạn" --> H["Viết claim và limitations"]
+    G -- "Scoped PASS" --> H["Write claim and limitations"]
     G -- "FAIL" --> I["Finding, root cause, remediation, retest"]
-    G -- "UNKNOWN" --> J["Thu thập dữ liệu, phục hồi source"]
+    G -- "UNKNOWN" --> J["Collect data, restore source"]
     I --> E
     J --> E
-    H --> K["Đưa ra quyết định và trigger đánh giá lại"]
+    H --> K["Issue decision and reassessment trigger"]
     K --> A
 ```
 
-### 15.1. Quy tắc “mỗi tuần một bằng chứng”
+### 15.1. The "One Evidence Item per Week" Rule
 
-Mỗi tuần, hãy hoàn thành ít nhất **một sản phẩm được kiểm tra**: không nhất thiết là code, có thể là threat model, test result, evidence package, risk decision, audit plan hoặc remediation validation.
+Every week, complete at least **one reviewable artifact**: it need not be code—it can be a threat model, test result, evidence package, risk decision, audit plan, or remediation validation.
 
-Một artifact tốt nên ghi:
+A strong artifact records:
 
-- Mục đích/risk liên quan.
-- Phạm vi, owner và nguồn.
-- Tiêu chí kỳ vọng.
-- Kết quả thực tế cùng thời điểm.
-- Hạn chế và unknowns.
+- Related purpose/risk.
+- Scope, owner, and sources.
+- Expected criteria.
+- Actual outcome with timestamp.
+- Limitations and unknowns.
 - Next action/review trigger.
 
-Việc viết artifacts như vậy giúp bạn học cách diễn đạt rủi ro và bằng chứng cho cả engineering lẫn governance.
+Writing such artifacts builds fluency in communicating risks and evidence to both engineering and governance.
 
-## 16. Kế hoạch 30 ngày đầu: làm chắc phần nền
+## 16. First 30-Day Plan: Solidifying Foundations
 
-**Mục tiêu:** tự hoàn thành một chuỗi assurance nhỏ trên hệ thống lab có quyền kiểm thử, chưa cần tự động hóa toàn diện.
+**Goal:** independently complete a small assurance chain on an authorized lab system before pursuing full automation.
 
-| Tuần | Nội dung | Sản phẩm có thể nghiệm thu |
+| Week | Focus | Acceptable deliverable |
 | --- | --- | --- |
-| **1** | Chọn dịch vụ, threat scenario, ranh giới dữ liệu, risk–objective mapping | Scope statement + threat diagram |
-| **2** | Viết control requirement và test plan có positive/negative cases | Control matrix + required tests |
-| **3** | Thực hiện tests, thu raw evidence và metadata đầy đủ | Evidence catalog phiên bản đầu |
-| **4** | Đánh giá PASS/FAIL/UNKNOWN, viết finding/retest plan và assurance statement | Limited conclusion được review |
+| **1** | Pick service, threat scenario, data boundaries, risk–objective mapping | Scope statement + threat diagram |
+| **2** | Write control requirements and test plan with positive/negative cases | Control matrix + required tests |
+| **3** | Run tests, collect raw evidence and full metadata | Initial evidence catalog v1 |
+| **4** | Assess PASS/FAIL/UNKNOWN, write finding/retest plan and assurance statement | Reviewed limited conclusion |
 
-### 16.1. Những gì không cần làm trong 30 ngày đầu
+### 16.1. What You Do Not Need in the First 30 Days
 
-- Không cần mua bộ tool phức tạp hoặc xây SIEM thật.
-- Không cần chứng minh mọi control của doanh nghiệp cùng lúc.
-- Không cần thực hiện pentest sản phẩm của người khác.
-- Không cần tự viết một compliance score mang tính tuyệt đối.
-- Không cần tạo pipeline tự động nếu chưa biết yêu cầu, nguồn và kết quả cần kiểm.
+- No need to buy complex tool suites or build a real SIEM.
+- No need to prove every enterprise control at once.
+- No need to pentest someone else's product.
+- No need to invent an absolute compliance score.
+- No need to automate pipelines before knowing what requirements, sources, and outcomes to check.
 
-Thành công của tháng đầu là **một kết luận đáng tin về một phạm vi nhỏ**, không phải “100% hệ thống an toàn”.
+First-month success is **one trustworthy conclusion over a small scope**, not "the system is 100% secure."
 
-## 17. Ngày 31–60: mở rộng và kiểm thử khả năng chống suy giảm
+## 17. Days 31–60: Expanding and Stress-Testing Against Decay
 
-**Mục tiêu:** từ một kết luận point-in-time sang mô hình biết **điều gì làm kết luận mất hiệu lực**.
+**Goal:** move from a point-in-time conclusion to a model knowing **what invalidates conclusions**.
 
-| Tuần | Nội dung | Sản phẩm |
+| Week | Focus | Deliverable |
 | --- | --- | --- |
-| **5** | Thêm account/role/route mới, cập nhật population | Scope version v2 và coverage delta |
-| **6** | Mô phỏng IAM/config/release change | Change-impact matrix + invalidation rules |
-| **7** | Tạo logging source outage hoặc scanner error trong lab | Source-health report + UNKNOWN handling |
-| **8** | Sửa một failure, retest và bảo toàn lịch sử | Finding lineage + verified remediation record |
+| **5** | Add new accounts/roles/routes, update population | Scope version v2 and coverage delta |
+| **6** | Simulate IAM/config/release changes | Change-impact matrix + invalidation rules |
+| **7** | Trigger logging source outage or scanner error in lab | Source-health report + UNKNOWN handling |
+| **8** | Fix a failure, retest, and preserve history | Finding lineage + verified remediation record |
 
-### 17.1. Kiểm chứng điều kiện “không còn đại diện”
+### 17.1. Testing "No Longer Representative" Conditions
 
-Giả sử negative test PASS trên `build-b1`, sau đó bạn thêm export endpoint ở `build-b2`. Lúc này test cũ **không tự sai**, nhưng chưa chứng minh endpoint mới. Catalog cần giữ lịch sử `PASS` cho scope cũ và yêu cầu `NEEDS_REVALIDATION` cho scope mới.
+Suppose negative tests PASS on `build-b1`, then you add an export endpoint in `build-b2`. The old test **does not suddenly become false**, yet it does not prove the new endpoint. The catalog must retain `PASS` history for the old scope and require `NEEDS_REVALIDATION` for the new scope.
 
-Trong tháng thứ hai, bạn nên chủ động thử các tình huống **làm phương pháp assurance thất bại**, không chỉ kiểm các control hoạt động như kỳ vọng.
+In month two, proactively test scenarios **where the assurance method itself fails**, not just where controls work as expected.
 
-## 18. Ngày 61–90: vận hành một chương trình thu nhỏ
+## 18. Days 61–90: Running a Mini Program
 
-**Mục tiêu:** chứng minh bạn có thể liên kết nhiều kiểm soát và đưa ra kết luận phục vụ quyết định kỹ thuật/quản trị.
+**Goal:** demonstrate you can connect multiple controls and deliver conclusions supporting engineering/governance decisions.
 
-| Tuần | Nội dung | Sản phẩm |
+| Week | Focus | Deliverable |
 | --- | --- | --- |
-| **9** | Bổ sung IAM, audit logging, restore hoặc một control thứ hai | Multi-control assurance plan |
-| **10** | Thiết kế dashboards cho Engineering và Risk | Coverage/finding/unknown metrics |
-| **11** | Thực hiện peer review/mini audit, thử mismatch evidence | Reviewer findings và remediation backlog |
-| **12** | Đóng gói kết quả, viết GO/HOLD/NO-GO có giới hạn | Assurance case + audit-ready package |
+| **9** | Add IAM, audit logging, restore, or a second control | Multi-control assurance plan |
+| **10** | Design dashboards for Engineering and Risk | Coverage/finding/unknown metrics |
+| **11** | Run peer review/mini audit, test mismatched evidence | Reviewer findings and remediation backlog |
+| **12** | Package results, write bounded GO/HOLD/NO-GO | Assurance case + audit-ready package |
 
-### 18.1. Điều kiện hoàn thành mốc 90 ngày
+### 18.1. 90-Day Completion Criteria
 
-- Có phạm vi/owner/risks được xác định.
-- Có ít nhất **hai nhóm control** được đánh giá với tiêu chí phù hợp.
-- Có bằng chứng PASS, FAIL và UNKNOWN ở các ca mô phỏng để chứng minh xử lý đúng.
-- Có một finding với root cause, hành động và verified retest nếu có thể.
-- Có một material change khiến bằng chứng liên quan được revalidate.
-- Có một bản kết luận có reviewer, limitations và next action.
-- Không xóa/hợp thức hóa failure chỉ vì muốn có demo đẹp.
+- Scope/owners/risks defined.
+- At least **two control groups** evaluated against appropriate criteria.
+- Evidence covering simulated PASS, FAIL, and UNKNOWN cases to prove proper handling.
+- One finding with root cause, action, and verified retest if feasible.
+- One material change forcing related evidence to revalidate.
+- One conclusion with reviewer, limitations, and next actions.
+- No deleting/laundering failures just to make a demo look pretty.
 
-Đây là các tiêu chí học tập đề xuất, không phải bằng chứng người học đủ thẩm quyền phê duyệt release thật trong tổ chức.
+These are suggested learning criteria, not proof of authority to approve real production releases in an organization.
 
-## 19. Chuẩn bị một phòng lab an toàn
+## 19. Preparing a Safe Practice Lab
 
-Một lab tốt phải tạo đủ các tình huống assurance mà **không đụng dữ liệu hay hệ thống không được phép**.
+A good lab must generate realistic assurance scenarios **without touching unauthorized data or systems**.
 
-### 19.1. Kiến trúc lab tối thiểu
+### 19.1. Minimal Lab Architecture
 
-- Hai tenants giả: `tenant-alpha` và `tenant-beta`.
-- Một API giả: đọc invoice, tạo export và kiểm quyền.
-- Một service identity cho export worker.
-- Một mock IdP/token verifier hoặc identity fixtures phù hợp.
-- Một object store giả hoặc thư mục tách biệt có ACL simulation.
-- Một audit collector mô phỏng với synthetic events.
-- Một CI task chạy tests và tạo artifacts.
-- Một evidence catalog đơn giản (file JSON/YAML + bảng hoặc database thử nghiệm).
+- Two synthetic tenants: `tenant-alpha` and `tenant-beta`.
+- A mock API: read invoices, create exports, and check permissions.
+- A service identity for the export worker.
+- A mock IdP/token verifier or suitable identity fixtures.
+- A mock object store or isolated directories with ACL simulation.
+- A simulated audit collector with synthetic events.
+- A CI task running tests and producing artifacts.
+- A simple evidence catalog (JSON/YAML files + test table or database).
 
-### 19.2. Dữ liệu thử
+### 19.2. Test Data
 
-- Invoices giả, không dùng thông tin định danh khách hàng thật.
-- Tokens giả hoặc credentials chuyên cho lab, không commit secret thật.
-- Roles và permissions mô phỏng có mô tả policy.
-- Log events không chứa raw access tokens.
-- Backup thử nghiệm chứa dữ liệu tổng hợp và key giả lập.
-- Test run IDs, timestamps và artifact digests thực nếu bạn cần chứng minh integrity.
+- Synthetic invoices; never real customer identifiers.
+- Lab-dedicated mock tokens/credentials; never commit real secrets.
+- Simulated roles and permissions with policy definitions.
+- Log events free of raw access tokens.
+- Test backups containing synthetic data and simulated keys.
+- Real test run IDs, timestamps, and artifact digests if demonstrating integrity.
 
-**Không thử quét/tấn công production, khách hàng hoặc nhà cung cấp khi chưa có phạm vi/ủy quyền rõ.** Bài học là đánh giá hệ thống có bằng chứng, không phải tìm cách xâm nhập trái phép.
+**Never scan/attack production, customers, or vendors without explicit scope/authorization.** The lesson teaches evidence-based system assessment, not unauthorized intrusion.
 
-## 20. Dự án xuyên suốt: chứng minh tenant isolation trong SaaS
+## 20. Capstone Project: Proving Tenant Isolation in SaaS
 
-**Đề bài:** tổ chức SaaS giả định có `invoice-api` và `export-worker`. Business objective là không cho người dùng của tenant A truy cập hóa đơn/export thuộc tenant B. Hệ thống sắp thêm một export endpoint.
+**Prompt:** a hypothetical SaaS company runs `invoice-api` and `export-worker`. The business objective is preventing tenant A users from accessing tenant B's invoices/exports. The system is about to add an export endpoint.
 
-### 20.1. Khởi tạo risk và claim
+### 20.1. Initializing Risk and Claim
 
-**Risk scenario:** actor có token hợp lệ của tenant A có thể thao túng resource ID, job ID hoặc signed URL để đọc file thuộc tenant B.
+**Risk scenario:** an actor holding a valid tenant A token can manipulate resource IDs, job IDs, or signed URLs to read files belonging to tenant B.
 
-**Objective:** bảo vệ confidentiality và ranh giới tenant.
+**Objective:** protect confidentiality and tenant boundaries.
 
-**Requirement:** mọi thao tác đọc/xuất dữ liệu phải xác minh **server-side authorization** dựa trên actor, action và resource ownership; người không có quyền không thể lấy dữ liệu qua response/cache/storage side effects.
+**Requirement:** all data read/export operations must enforce **server-side authorization** based on actor, action, and resource ownership; unauthorized actors cannot obtain data via responses, caches, or storage side effects.
 
-**Assurance claim minh họa:**
+**Illustrative assurance claim:**
 
-> “Với các API read/export paths thuộc inventory I, actor classes A và build B trong environment E tại T, negative tests và runtime evidence cho thấy các thao tác đọc trái tenant bị từ chối theo acceptance criteria C; các đường chưa kiểm được ghi riêng.”
+> "Across API read/export paths in inventory I, actor classes A, and build B in environment E at T, negative tests and runtime evidence indicate cross-tenant read attempts are denied per acceptance criteria C; untested paths are recorded separately."
 
-### 20.2. Ma trận kiểm thử khởi đầu
+### 20.2. Initial Test Matrix
 
 | ID | Actor | Action | Resource | Expected |
 | --- | --- | --- | --- | --- |
-| T01 | User alpha | Read | Invoice alpha được cấp | ALLOW |
+| T01 | User alpha | Read | Granted invoice alpha | ALLOW |
 | T02 | User alpha | Read | Invoice beta | DENY/no data |
 | T03 | User alpha | Create export | Invoice beta | DENY/no job |
-| T04 | User alpha | Download | URL của beta | DENY/no bytes |
+| T04 | User alpha | Download | Beta's URL | DENY/no bytes |
 | T05 | Worker alpha | Read storage | Prefix beta | DENY |
-| T06 | Revoked user alpha | Read | Invoice alpha | DENY theo session policy |
-| T07 | Support không được phân quyền | Bulk export | Alpha/beta | DENY |
-| T08 | User alpha | Search/list | Beta results | Không lộ resource beta |
-| T09 | User alpha | Cached response | Beta cache key | Không lộ data |
-| T10 | Admin được cấp quyền rõ | Read theo scope | Mục tiêu được phép | ALLOW + audit |
+| T06 | Revoked user alpha | Read | Invoice alpha | DENY per session policy |
+| T07 | Unauthorized support | Bulk export | Alpha/beta | DENY |
+| T08 | User alpha | Search/list | Beta results | No beta resource leaked |
+| T09 | User alpha | Cached response | Beta cache key | No data leaked |
+| T10 | Explicitly authorized admin | Scoped read | Permitted target | ALLOW + audit |
 
-Với mỗi test, ghi `test_id`, expected/actual, environment, build digest, actor/resource fixtures, observed_at, source run, raw artifact ref và limitations.
+For each test, record `test_id`, expected/actual, environment, build digest, actor/resource fixtures, `observed_at`, source run, raw artifact ref, and limitations.
 
-### 20.3. Tạo tình huống FAIL và UNKNOWN để học
+### 20.3. Creating FAIL and UNKNOWN Cases to Learn
 
-Giả định test T04 trong lab cho tải bytes của beta bằng signed URL cũ. Đó là **verified failure trong test scope** nếu test thật sự được chạy đúng với dữ liệu giả, identity và artifact xác minh được.
+Suppose lab test T04 downloads beta's bytes via an old signed URL. That is a **verified failure within test scope** if genuinely executed against synthetic data, identities, and verifiable artifacts.
 
-Giả định T05 chưa chạy vì worker test account thiếu quyền quan sát. Đó là `UNKNOWN/NOT_TESTED`, không được ghi PASS hay FAIL.
+Suppose T05 did not run because the worker test account lacked observation permissions. That is `UNKNOWN/NOT_TESTED`, never marked PASS or FAIL.
 
-Câu hỏi cần trả lời: top claim có được hỗ trợ không? **Không**, vì có phản chứng T04 và khoảng thiếu T05; nhưng kết quả PASS của T01/T02 có thể vẫn đúng cho phạm vi đã thử. Cần phân biệt granular claims với top-level conclusion.
+Question to answer: is the top claim supported? **No**, because of counterevidence T04 and gap T05; yet T01/T02 PASS results can still hold for their tested scope. Distinguish granular claims from top-level conclusions.
 
-## 21. Gói bài thực hành 1: risk → objective → control
+## 21. Practice Pack 1: Risk → Objective → Control
 
-**Đầu vào:** scenario multi-tenant ở mục 20.
+**Input:** multi-tenant scenario from section 20.
 
-**Các bước:**
+**Steps:**
 
-1. Xác định tài sản, data classifications, business impact.
-2. Vẽ data flow: user → gateway → API → DB/queue → export worker → storage.
-3. Đánh dấu trust boundaries và actors với các quyền khác nhau.
-4. Liệt kê ít nhất ba attack paths không trùng nhau.
-5. Viết security objectives cụ thể.
-6. Với mỗi objective, viết requirement có điều kiện kiểm tra.
-7. Mapping preventive/detective/corrective controls và owner.
-8. Chọn acceptance criteria không mơ hồ.
+1. Identify assets, data classifications, and business impact.
+2. Draw data flow: user → gateway → API → DB/queue → export worker → storage.
+3. Mark trust boundaries and actors with distinct permissions.
+4. List at least three non-overlapping attack paths.
+5. Write concrete security objectives.
+6. For each objective, write a testable requirement.
+7. Map preventive/detective/corrective controls and owners.
+8. Select unambiguous acceptance criteria.
 
-**Deliverable:** một bảng risk–objective–requirement–control có IDs và owner.
+**Deliverable:** a risk–objective–requirement–control table with IDs and owners.
 
-**Tiêu chí đạt:** không viết yêu cầu dạng “hệ thống phải an toàn”; thay bằng phát biểu actor/action/resource/expected behavior.
+**Passing criterion:** never write requirements like "system must be secure"; replace with actor/action/resource/expected behavior statements.
 
-## 22. Gói bài thực hành 2: control → tests → evidence
+## 22. Practice Pack 2: Control → Tests → Evidence
 
-**Đầu vào:** requirements và controls vừa tạo.
+**Input:** requirements and controls just created.
 
-**Các bước:**
+**Steps:**
 
-1. Lập required test population theo routes × actor classes × resource classes.
-2. Chọn full enumeration cho một số đường trọng yếu; giải thích nếu dùng sampling.
-3. Tạo positive và negative tests, gồm failure cases.
-4. Chạy trong lab có quyền và tạo artifacts.
-5. Lưu source identity, tool version, test run, digest, timestamps.
-6. Kiểm test skipped/error và source-health.
-7. Đánh giá evidence suitability theo build/scope.
-8. Gán verdict cho từng unit, không gộp vội.
-9. Viết limitations cho những đường ngoài coverage.
+1. Build required test population across routes × actor classes × resource classes.
+2. Choose full enumeration for critical paths; justify if using sampling.
+3. Create positive and negative tests, including failure cases.
+4. Execute in an authorized lab and produce artifacts.
+5. Record source identity, tool version, test run, digest, timestamps.
+6. Check skipped/error tests and source health.
+7. Assess evidence suitability by build/scope.
+8. Assign per-unit verdicts without hasty aggregation.
+9. Document limitations for paths outside coverage.
 
 **Deliverable:** test matrix + evidence manifest + unit assessment report.
 
-**Tiêu chí đạt:** reviewer khác có thể thấy test nào chạy, test nào chưa và liệu mỗi kết quả hỗ trợ đúng claim.
+**Passing criterion:** another reviewer can see which tests ran, which did not, and whether each result properly supports its claim.
 
-## 23. Gói bài thực hành 3: finding, root cause và remediation
+## 23. Practice Pack 3: Finding, Root Cause, and Remediation
 
-Nếu một negative test FAIL, tiếp tục học thay vì dừng ở ảnh chụp lỗi.
+When a negative test FAILs, keep learning instead of stopping at an error screenshot.
 
-**Quy trình:**
+**Process:**
 
-1. Kiểm test fixture và identity có đúng không; ghi bằng chứng phản chứng.
-2. Đánh giá hậu quả và phạm vi trong lab.
-3. Tạo finding có ID, severity/risk rationale, owner, detected_at.
-4. Tìm root cause và contributing causes: logic, code path, inventory, test gate, process.
-5. Thiết kế containment phù hợp, phân biệt với root-cause fix.
-6. Sửa code/config và chạy negative/positive regression tests.
-7. Kiểm đúng build được triển khai vào môi trường test đích.
-8. Retest với reviewer hoặc tiêu chí độc lập phù hợp.
-9. Cập nhật finding thành `VERIFIED_CLOSED` **chỉ khi acceptance criteria đạt**.
-10. Giữ evidence FAIL và retest PASS liên kết trong lịch sử.
+1. Verify test fixtures and identities; record counterevidence.
+2. Assess impact and scope inside the lab.
+3. Create finding with ID, severity/risk rationale, owner, `detected_at`.
+4. Identify root cause and contributing causes: logic, code path, inventory, test gate, process.
+5. Design appropriate containment, distinct from root-cause fix.
+6. Fix code/config and run negative/positive regression tests.
+7. Verify the exact fixed build deployed to the target test environment.
+8. Retest with reviewer or suitable independent criteria.
+9. Update finding to `VERIFIED_CLOSED` **only when acceptance criteria pass**.
+10. Keep historical FAIL evidence linked to retest PASS.
 
-**Deliverable:** finding record, RCA, change reference, retest evidence và closure decision.
+**Deliverable:** finding record, RCA, change reference, retest evidence, and closure decision.
 
-**Tiêu chí đạt:** chứng minh được vì sao fix giải quyết một attack path, còn những đường khác cần test gì.
+**Passing criterion:** explain why the fix closes one attack path and what tests other paths still need.
 
-## 24. Gói bài thực hành 4: evidence catalog và assurance case
+## 24. Practice Pack 4: Evidence Catalog and Assurance Case
 
-**Đầu vào:** dữ liệu từ ba gói trước.
+**Input:** data from the prior three packs.
 
-Thiết kế catalog ít nhất có:
+Design a catalog with at least:
 
-| Entity | Trường ví dụ |
+| Entity | Sample fields |
 | --- | --- |
 | `ScopeUnit` | `unit_id`, `scope_version`, `required`, `owner`, `environment` |
 | `Control` | `control_id`, `requirement_id`, `criteria_version` |
@@ -596,11 +596,11 @@ Thiết kế catalog ít nhất có:
 | `RiskDecision` | `decision_id`, `authority`, `scope`, `expiry` |
 | `Claim` | `claim_id`, `supporting_evidence`, `defeaters`, `conclusion` |
 
-**Đầu ra:** catalog v1, graph/truy vấn truy vết, một assurance argument có claim, reasoning, evidence và rebuttals/defeaters.
+**Output:** catalog v1, traceability graph/queries, and an assurance argument containing claim, reasoning, evidence, and rebuttals/defeaters.
 
-**Tiêu chí đạt:** khi một unit `UNKNOWN`, catalog vẫn tính nó vào required population và conclusion không suy rộng.
+**Passing criterion:** when a unit is `UNKNOWN`, the catalog still counts it in the required population and the conclusion does not over-extrapolate.
 
-### 24.1. Pseudocode đánh giá claim
+### 24.1. Claim Evaluation Pseudocode
 
 ```text
 function evaluateClaim(claim, scope, evidence, asOf):
@@ -632,36 +632,36 @@ function evaluateClaim(claim, scope, evidence, asOf):
     )
 ```
 
-**Giả mã không thể dùng trực tiếp để phê duyệt production.** Nó cố ý làm rõ `UNKNOWN != PASS` và một failure chưa khắc phục không bị report thiếu nguồn mới che đi. Hệ thống thật cần applicability, review authority, policy versions, reconciliation và lịch sử quyết định.
+**This pseudocode cannot be used directly for production approvals.** It deliberately makes clear `UNKNOWN != PASS` and that an unresolved failure cannot be masked by a newly missing-source report. Real systems require applicability, review authority, policy versions, reconciliation, and decision histories.
 
-## 25. Gói bài thực hành 5: continuous assurance và thay đổi
+## 25. Practice Pack 5: Continuous Assurance and Change
 
-Tạo bốn sự kiện trong lab:
+Create four events in the lab:
 
-1. `NEW_EXPORT_ROUTE`: ứng dụng thêm endpoint.
-2. `IAM_POLICY_CHANGED`: quyền worker được mở rộng.
-3. `AUDIT_SOURCE_OFFLINE`: collector không nhận event.
-4. `KMS_KEY_ROTATED`: restore test cũ có nguy cơ lỗi thời.
+1. `NEW_EXPORT_ROUTE`: app adds an endpoint.
+2. `IAM_POLICY_CHANGED`: worker permissions expanded.
+3. `AUDIT_SOURCE_OFFLINE`: collector stops receiving events.
+4. `KMS_KEY_ROTATED`: old restore test risks going stale.
 
-Với mỗi sự kiện:
+For each event:
 
-- Xác định assets/controls/claims bị ảnh hưởng.
-- Xem evidence nào **còn đúng cho thời điểm cũ** nhưng cần revalidation cho thời điểm mới.
-- Chọn regression tests và source checks.
-- Tạo new evidence và decision record.
-- Cập nhật coverage denominator nếu population tăng.
-- Ghi owner và deadline cho gaps.
-- Kiểm lại assurance statement, không tái sử dụng vô thời hạn.
+- Identify affected assets/controls/claims.
+- Determine which evidence **remains valid for the old checkpoint** yet requires revalidation for the new checkpoint.
+- Select regression tests and source checks.
+- Generate new evidence and decision records.
+- Update coverage denominators if population grew.
+- Assign owners and deadlines to gaps.
+- Re-examine the assurance statement rather than reusing it indefinitely.
 
-**Deliverable:** change-impact table, invalidation/retest log và hai snapshot T0/T1.
+**Deliverable:** change-impact table, invalidation/retest log, and two snapshots T0/T1.
 
-**Tiêu chí đạt:** một reviewer có thể so kết luận ở hai mốc mà không mất lịch sử hoặc hiểu nhầm bằng chứng cũ.
+**Passing criterion:** a reviewer can compare conclusions across both checkpoints without losing history or misinterpreting old evidence.
 
-## 26. Mẫu portfolio: lưu sản phẩm học tập có kiểm soát
+## 26. Portfolio Template: Storing Learning Artifacts Under Control
 
-Một portfolio security assurance không cần chứa cấu hình sản phẩm thật hoặc dữ liệu nhạy cảm. Nó có thể là các **artifact đã giả lập hóa và được phép chia sẻ**.
+A security assurance portfolio need not contain real product configs or sensitive data. It can consist of **simulated, shareable artifacts**.
 
-### Một cấu trúc gợi ý
+### Suggested Structure
 
 ```text
 security-assurance-portfolio/
@@ -690,68 +690,68 @@ security-assurance-portfolio/
     limitations-and-next-actions.md
 ```
 
-Đây chỉ là một sơ đồ thư mục minh họa cho **học tập**, không phải chỉ thị tạo file trong workspace hiện tại. Các artifacts có thể được biên soạn dưới hình thức nào phù hợp nhất cho hoạt động review.
+This is merely an illustrative directory layout for **learning**, not an instruction to create files in the current workspace. Artifacts can be authored in whichever format best suits review.
 
-### 26.1. Cách trình bày portfolio
+### 26.1. How to Present Your Portfolio
 
-Mỗi phần nên trả lời:
+Each section should answer:
 
-- **Problem:** rủi ro và security objective nào?
-- **Approach:** phương pháp đánh giá và phạm vi?
-- **Evidence:** nguồn, điều kiện, phiên bản, limitations?
-- **Outcome:** PASS/FAIL/UNKNOWN, remediation hoặc residual risk?
-- **Learning:** có điều gì ban đầu bạn hiểu sai? Đã sửa cách kiểm chứng thế nào?
-- **Next trigger:** khi nào cần đánh giá lại?
+- **Problem:** which risk and security objective?
+- **Approach:** assessment method and scope?
+- **Evidence:** sources, conditions, versions, limitations?
+- **Outcome:** PASS/FAIL/UNKNOWN, remediation, or residual risk?
+- **Learning:** what did you misunderstand initially? How did you refine verification?
+- **Next trigger:** when must reassessment occur?
 
-Không đưa credentials, production findings chưa công khai hoặc dữ liệu khách hàng vào portfolio. Nếu dùng case từ công việc, phải được phép công bố và loại bỏ thông tin có thể bị lạm dụng.
+Never place credentials, undisclosed production findings, or customer data in a portfolio. If drawing from work cases, obtain disclosure permission and strip abusable details.
 
-## 27. Biết cách viết một kết luận kỹ thuật có giới hạn
+## 27. Writing Bounded Technical Conclusions
 
-Đây là một kỹ năng có thể nâng cấp nhanh mà giá trị lớn: **diễn đạt chính xác trạng thái dựa trên bằng chứng**.
+This high-value skill can be upgraded rapidly: **stating status accurately based on evidence**.
 
-### Ví dụ phát biểu quá mức
+### Overstated Example
 
-> “Chúng tôi đã chạy 100 security tests nên nền tảng an toàn.”
+> "We ran 100 security tests so the platform is secure."
 
-### Phát biểu tốt hơn
+### Better Statement
 
-> “Tại thời điểm T, trên build B trong test environment E, 100 security tests thuộc ma trận M đã được thực thi. Trong số đó, 94 PASS, 2 FAIL, 3 NOT_RUN và 1 INCONCLUSIVE; chưa có căn cứ hỗ trợ claim tổng cho tất cả các paths. Hai FAIL thuộc các kiểm soát đã xác định đang được triage. Kết luận này không bao phủ production account ngoài inventory I và không chứng minh không còn lỗ hổng chưa được thử.”
+> "At time T, on build B in test environment E, 100 security tests from matrix M were executed. Of those, 94 PASSed, 2 FAILed, 3 were NOT_RUN, and 1 was INCONCLUSIVE; there is insufficient basis to support a general claim across all paths. The two FAILs in identified controls are under triage. This conclusion does not cover production accounts outside inventory I and does not prove zero untested vulnerabilities remain."
 
-Số liệu là **ví dụ giả định**, không phải kết quả của hệ thống thật. Ý nghĩa là phải công bố **mẫu số, những điều kiện không đạt, phạm vi và hạn chế**.
+Figures are **hypothetical examples**, not real system outcomes. The point is disclosing **denominators, unmet conditions, scope, and limitations**.
 
-### 27.1. Khung ngắn cho một assurance statement
+### 27.1. Short Template for an Assurance Statement
 
 ```text
-CLAIM: [Điều muốn chứng minh].
-SCOPE: [Hệ thống, artifact/config, môi trường, thời kỳ].
-CRITERIA: [Requirement/control và acceptance criteria version].
-EVIDENCE: [Tests/observations, nguồn, thời gian, reviewer].
-RESULTS: [PASS, FAIL, UNKNOWN và coverage].
-LIMITATIONS: [Chưa kiểm, source gaps, assumptions].
+CLAIM: [What is to be proven].
+SCOPE: [System, artifact/config, environment, period].
+CRITERIA: [Requirement/control and acceptance criteria version].
+EVIDENCE: [Tests/observations, sources, timestamps, reviewer].
+RESULTS: [PASS, FAIL, UNKNOWN, and coverage].
+LIMITATIONS: [Untested areas, source gaps, assumptions].
 DECISION: [Supported within scope / Not supported / Insufficient].
 NEXT ACTION: [Remediation, retest, monitoring, expiry/review trigger].
 ```
 
-Trình bày ngắn gọn không làm mất chiều sâu khi người đọc có thể truy về evidence gốc.
+Conciseness sacrifices no depth when readers can trace straight back to raw evidence.
 
-## 28. Đo tiến bộ mà không chạy theo KPI dễ gây sai lệch
+## 28. Measuring Progress Without Chasing Easily Gamed KPIs
 
-### 28.1. Các chỉ số có thể đo
+### 28.1. Measurable Metrics
 
-| Metric | Định nghĩa | Cần tránh |
+| Metric | Definition | Avoid |
 | --- | --- | --- |
-| Evidence coverage | Units có evidence hợp lệ / required units | Loại unknown khỏi mẫu số |
-| Verified PASS coverage | Units được kiểm chứng PASS / required units | Gọi đó là “% an toàn” |
-| Negative test completeness | Required negative cases đã kiểm hợp lệ / tổng cases | Chỉ đếm PASS executed |
-| Revalidation timeliness | Changes quan trọng được đánh giá lại trong kỳ/hạn | Không biết changes nào bị mất event |
-| Finding retest rate | Findings đã fix và được retest / findings đến hạn | Đánh closed ngay lúc merge |
-| Source health completeness | Expected sources có coverage xác minh / tổng required | “Không có log” = “không có sự cố” |
-| Reviewer reproducibility | Claims có đủ link/timestamp để reviewer tái dựng | Có link nhưng link không đúng evidence |
-| Improvement effectiveness | Root causes/controls được xác minh sau CAPA | Chỉ đếm ticket DONE |
+| Evidence coverage | Units with valid evidence / required units | Dropping unknowns from denominator |
+| Verified PASS coverage | Units verified PASS / required units | Calling it "% secure" |
+| Negative test completeness | Required negative cases validly tested / total cases | Counting only executed PASS |
+| Revalidation timeliness | Material changes reassessed within SLA/period | Ignoring changes with lost events |
+| Finding retest rate | Fixed and retested findings / findings due | Marking closed at PR merge |
+| Source health completeness | Expected sources with verified coverage / total required | "No logs" = "no incidents" |
+| Reviewer reproducibility | Claims with enough links/timestamps to reconstruct | Having links that point to wrong evidence |
+| Improvement effectiveness | Root causes/controls verified after CAPA | Counting only DONE tickets |
 
-### 28.2. Ví dụ mẫu số
+### 28.2. Denominator Example
 
-Có **16 required control–asset units**, trong đó 10 có valid PASS, 2 có valid FAIL và 4 UNKNOWN:
+There are **16 required control–asset units**: 10 valid PASS, 2 valid FAIL, and 4 UNKNOWN:
 
 \[
 \text{Evidence coverage}=\frac{10+2}{16}=75\%
@@ -765,275 +765,275 @@ Có **16 required control–asset units**, trong đó 10 có valid PASS, 2 có v
 \text{Observed PASS rate}=\frac{10}{12}\approx83.33\%
 \]
 
-Ba số khác nhau vì trả lời ba câu hỏi khác nhau. Dù observed PASS rate đạt 83,33%, vẫn còn **2 verified failures** và **4 unknowns**. Kết luận phải nêu risk significance, không lấy trung bình làm bảo đảm tổng.
+The three numbers differ because they answer three different questions. Even with an 83.33% observed PASS rate, **2 verified failures** and **4 unknowns** remain. Conclusions must state risk significance rather than taking averages as overall assurance.
 
-### 28.3. Đừng đo chỉ số mà không có nguồn
+### 28.3. Never Measure Metrics Without Sources
 
-Một dashboard biểu đồ đẹp không giúp ích nếu dữ liệu `UNKNOWN` bị ẩn, cloud account mới không được tính hoặc collector outage không có cảnh báo. Hãy hiển thị **source health và population version** bên cạnh mọi tỷ lệ.
+A pretty chart helps nothing if `UNKNOWN` data is hidden, new cloud accounts are omitted, or collector outages trigger no alerts. Display **source health and population version** beside every ratio.
 
-## 29. Cách tìm người review và học từ phản biện
+## 29. Finding Reviewers and Learning from Critique
 
-Năng lực assurance tăng nhanh khi có một người khác cố gắng **bác bỏ hoặc thu hẹp claim** của bạn.
+Assurance capability grows fast when someone else tries to **refute or narrow your claim**.
 
-Hãy nhờ reviewer độc lập phù hợp đặt câu hỏi:
+Ask a suitable independent reviewer to challenge you:
 
-1. Những yêu cầu nào đáng lẽ áp dụng nhưng không nằm trong scope?
-2. Test này hỗ trợ control objective hay chỉ là test dễ viết?
-3. Một failure path khác có thể bypass test không?
-4. Artifact được review có cùng build với runtime không?
-5. Source có thiếu account/region/identity nào không?
-6. Time window của claim rộng hơn evidence không?
-7. Có phụ thuộc chung khiến nhiều bằng chứng không độc lập?
-8. Nếu producer báo PASS nhưng source offline, evaluator làm gì?
-9. Khi một exception được chấp nhận, finding và control verdict còn đúng không?
-10. Nếu reviewer bất đồng, lịch sử và authority được ghi ở đâu?
-11. Sau material change, claim cũ có bị invalidated không?
-12. Người không tham gia dự án có tái dựng kết luận không?
+1. Which requirements should apply yet sit outside scope?
+2. Does this test support the control objective, or was it just easy to write?
+3. Could another failure path bypass the test?
+4. Does the reviewed artifact match the runtime build?
+5. Are sources missing any accounts/regions/identities?
+6. Is the claim's time window wider than the evidence?
+7. Do shared dependencies render multiple pieces of evidence non-independent?
+8. If a producer reports PASS while the source is offline, what does the evaluator do?
+9. When an exception is accepted, do findings and control verdicts stay accurate?
+10. If the reviewer disagrees, where are history and authority recorded?
+11. After a material change, are old claims invalidated?
+12. Can someone uninvolved in the project reconstruct the conclusion?
 
-### 29.1. Xử lý phản biện có chất lượng
+### 29.1. Handling Critique Constructively
 
-Đừng cố “thắng” review bằng số tài liệu. Nếu reviewer tìm ra một route chưa test, hãy ghi **scope gap** và sửa test plan. Nếu lập luận chưa đủ, chọn kết luận hẹp hơn thay vì thêm lời hứa không có bằng chứng.
+Do not try to "win" reviews via document volume. If the reviewer spots an untested route, log a **scope gap** and fix the test plan. If the argument falls short, adopt a narrower conclusion instead of adding unsubstantiated promises.
 
-Một review tốt có thể kết thúc bằng `INSUFFICIENT_EVIDENCE`. Đó là một kết quả học tập có giá trị, vì nó cho thấy bạn biết **giới hạn của hiểu biết**.
+A strong review may end with `INSUFFICIENT_EVIDENCE`. That is a valuable learning outcome because it proves you recognize **the boundaries of knowledge**.
 
-## 30. Luyện kỹ năng trao đổi giữa Engineering và Risk
+## 30. Practicing Communication Between Engineering and Risk
 
-Một security assurance engineer cần giao tiếp với hai nhóm có cách đặt câu hỏi khác nhau.
+A security assurance engineer must communicate with two groups asking different questions.
 
-| Engineering/SRE hỏi | Risk/business hỏi | Câu trả lời assurance kết nối |
+| Engineering/SRE asks | Risk/business asks | Bridging assurance answer |
 | --- | --- | --- |
-| API nào FAIL? | Khách hàng nào có nguy cơ? | Route, build, tenant classes và affected data flows |
-| Cần fix code nào? | Khi nào có thể triển khai? | Root cause, acceptance criteria, verification plan |
-| Scanner có kết quả không? | Có thể tin báo cáo tới đâu? | Source health, population, time window và limitations |
-| Có rollback không? | Có thể giảm rủi ro ngay không? | Containment, rollback safety và alternatives |
-| Test suite đã xanh? | Ai cho phép chấp nhận rủi ro? | Control verdict tách khỏi risk decision/authority |
-| Khi nào retest? | Rủi ro còn tồn tại bao lâu? | Fix deployment, verified closure, residual risk tracking |
+| Which API FAILed? | Which customers are at risk? | Route, build, tenant classes, and affected data flows |
+| Which code needs fixing? | When can we ship? | Root cause, acceptance criteria, verification plan |
+| Did the scanner produce output? | How far can we trust the report? | Source health, population, time window, and limitations |
+| Is there a rollback? | Can risk be cut immediately? | Containment, rollback safety, and alternatives |
+| Is the test suite green? | Who authorizes accepting risk? | Control verdict separated from risk decision/authority |
+| When is the retest? | How long does risk persist? | Fix deployment, verified closure, residual risk tracking |
 
-### 30.1. Một mẫu trao đổi ngắn
+### 30.1. Short Dialogue Sample
 
-**Engineering:** “120 unit tests đã PASS, có thể bật export cho mọi tenant?”
+**Engineering:** "120 unit tests PASSed; can we enable export for all tenants?"
 
-**Security assurance:** “Những tests hiện tại chưa bao phủ signed URL của export worker. Phạm vi claim tenant isolation còn thiếu; cần negative test trên đúng build và source health của audit pipeline trước khi đánh giá mở rộng. Nếu xuất hiện phản chứng, release gate phải xử lý theo policy, không dựa tỷ lệ PASS.”
+**Security assurance:** "Current tests do not cover the export worker's signed URLs. The tenant isolation claim scope is incomplete; negative tests on the exact build and audit pipeline source health are needed before evaluating expansion. If counterevidence appears, the release gate must handle it per policy, not PASS percentage."
 
-**Risk owner:** “Nếu test còn thiếu có thể chấp nhận tạm không?”
+**Risk owner:** "If tests are missing, can we accept it temporarily?"
 
-**Security assurance:** “Đó là quyết định rủi ro theo quyền, phụ thuộc loại requirement/hard stop, scope, mitigation và expiry; nó không đổi trạng thái test thành PASS.”
+**Security assurance:** "That is an authorized risk decision depending on requirement type/hard stops, scope, mitigations, and expiry; it does not change test status to PASS."
 
-## 31. Khi nào nên nâng cấp sang chương trình nhiều hệ thống?
+## 31. When Should You Scale to a Multi-System Program?
 
-Chỉ nên mở rộng **sau khi mô hình trên một phạm vi nhỏ hoạt động ổn định**. Mở rộng bằng những câu hỏi thực tế:
+Scale **only after the small-scope model works reliably**. Scale by asking practical questions:
 
-- Có inventory source và ownership đủ đáng tin?
-- Có cùng control nhiều services nhưng config khác biệt?
-- Có cơ chế gắn evidence tới scope version?
-- Có source-health/collection coverage trên các accounts?
-- Có rule aggregation không che critical FAIL?
-- Có risk tier/cadence phù hợp thay vì mọi control một lịch?
-- Có review authority và remediation ownership?
-- Có cách tái dựng historical conclusion?
-- Có thể kiểm soát quyền truy cập artifact nhạy cảm?
-- Có budget/capacity để xử lý findings phát hiện?
+- Are inventory sources and ownership trustworthy enough?
+- Do multiple services share a control yet differ in configuration?
+- Is there a mechanism binding evidence to scope versions?
+- Do source-health/collection coverage checks span accounts?
+- Do aggregation rules avoid masking critical FAILs?
+- Do risk tiers/cadences fit instead of forcing one schedule on every control?
+- Are review authority and remediation ownership established?
+- Can historical conclusions be reconstructed?
+- Can sensitive artifact access be controlled?
+- Is there budget/capacity to fix discovered findings?
 
-### 31.1. Mở rộng theo risk chứ không theo số service
+### 31.1. Scale by Risk, Not Service Count
 
-Bạn có thể đánh giá IAM, logging, encryption và restore cho một dịch vụ critical trước. Sau đó thêm dịch vụ medium và shared controls với **coverage tracking rõ**. Không gọi “chương trình đã bao phủ toàn doanh nghiệp” khi có services deferred hay unknown chưa được báo.
+You can evaluate IAM, logging, encryption, and restore for one critical service first. Then add medium services and shared controls with **explicit coverage tracking**. Never call a program "enterprise-wide" while deferred or unknown services go unreported.
 
-### 31.2. Tách chương trình và bài assessment
+### 31.2. Separating Program from Assessment
 
-Một program có thể quản lý 50 services; một assessment kỳ này có thể kiểm 12. Report cần rõ: **50 là portfolio population**, 12 là population của assessment, còn các units deferred/unknown có owner/hạn. Tỷ lệ PASS của 12 không phải tỷ lệ an toàn của 50.
+A program may manage 50 services; this period's assessment may check 12. Reports must clarify: **50 is portfolio population**, 12 is assessment population, and deferred/unknown units have owners/deadlines. The PASS rate of 12 is not the security rate of 50.
 
-## 32. Các sai lầm thường gặp khi học tiếp
+## 32. Common Mistakes When Continuing Study
 
-| Sai lầm | Vì sao gây chậm tiến bộ | Cách thay thế |
+| Mistake | Why it slows progress | Alternative |
 | --- | --- | --- |
-| Học tất cả security tools cùng lúc | Không gắn công cụ với security objectives | Chọn một risk scenario và controls cần thiết |
-| Coi scan xanh là assurance đầy đủ | Bỏ scope/false negatives/runtime | Kết hợp test, source health, evidence review |
-| Không có lab và artifact thật | Kiến thức khó được phản biện | Làm dự án nhỏ có test run và report |
-| Chỉ viết happy-path tests | Không thấy unauthorized behavior | Negative/abuse-case tests |
-| Chép compliance checklist nguyên mẫu | Requirements có thể không áp dụng | Applicability/risk mapping |
-| Chỉ chú ý vulnerabilities | Bỏ logging, recovery, governance | Security objectives đầy đủ |
-| Coi `UNKNOWN` là thất bại cá nhân | Dễ che missing evidence | Ghi unknown, plan và review |
-| Xóa FAIL cũ khi fix | Mất lịch sử/đo CAPA sai | Versioned evidence lineage |
-| Dùng KPI số finding thấp | Khuyến khích giảm phát hiện | Kết hợp coverage, source health và severity |
-| Không test rollback/restore | Đánh giá sai recovery | Drill và evidence theo key/schema |
-| Bỏ qua human/service identity khác nhau | IAM coverage thiếu | Actor classes và permission matrix |
-| Lấy staging PASS làm production PASS | Config/runtime khác | Target artifact và hậu kiểm |
-| Tự phê duyệt mọi thứ | Thiếu reviewer độc lập | SoD và authority matrix phù hợp |
-| Viết “không có lỗ hổng” | Claim vượt phương pháp hữu hạn | Scoped statement và limitations |
-| Chỉ đọc mà không viết | Không biết cách diễn đạt kết luận | Một assurance memo ngắn mỗi chu kỳ |
-| Học pentest trên mục tiêu không có quyền | Rủi ro pháp lý/đạo đức | Lab có quyền và dữ liệu giả |
-| Không thay test sau thay đổi | Evidence stale | Change-trigger revalidation |
-| Chọn chứng chỉ/công cụ thay năng lực | Thiếu sản phẩm chứng minh | Rubric + portfolio + peer review |
+| Learning every security tool at once | Disconnects tools from security objectives | Pick one risk scenario and needed controls |
+| Treating green scans as full assurance | Misses scope/false negatives/runtime | Combine tests, source health, evidence review |
+| Lacking labs and real artifacts | Hard for knowledge to face critique | Build a small project with test runs and reports |
+| Writing only happy-path tests | Misses unauthorized behavior | Negative/abuse-case tests |
+| Copying compliance checklists verbatim | Requirements may not apply | Applicability/risk mapping |
+| Focusing only on vulnerabilities | Ignores logging, recovery, governance | Complete security objectives |
+| Viewing `UNKNOWN` as personal failure | Tempts hiding missing evidence | Record unknown, plans, and reviews |
+| Deleting old FAILs when fixed | Loses history/skews CAPA metrics | Versioned evidence lineage |
+| Using low finding count as a KPI | Incentivizes suppressing detection | Pair coverage, source health, and severity |
+| Skipping rollback/restore tests | Misjudges recovery | Drills and evidence across keys/schemas |
+| Ignoring human vs service identity differences | Leaves IAM coverage gaps | Actor classes and permission matrices |
+| Taking staging PASS as production PASS | Config/runtime differ | Target artifacts and post-deploy checks |
+| Self-approving everything | Lacks independent review | Appropriate SoD and authority matrices |
+| Writing "zero vulnerabilities" | Claim exceeds finite methods | Scoped statements and limitations |
+| Reading without writing | Weak at phrasing conclusions | One short assurance memo per cycle |
+| Practicing pentesting on unauthorized targets | Legal/ethical risk | Authorized labs and synthetic data |
+| Not updating tests after changes | Stale evidence | Change-triggered revalidation |
+| Picking certs/tools over capability | Lacks proving artifacts | Rubric + portfolio + peer review |
 
-## 33. Bộ kiểm tra năng lực cuối lộ trình
+## 33. End-of-Roadmap Capability Check
 
-Hãy đánh giá một hệ thống mô phỏng với tình huống sau:
+Evaluate a simulated system under this scenario:
 
-> Release `b2` thêm endpoint export, cloud account production mới, rotate KMS key và đổi schema audit event. Pipeline có 90 tests PASS, 2 tests FAIL, 3 tests SKIP; negative export test chưa chạy, collector ở account mới không gửi event và restore test từ trước key rotation. Business owner muốn phát hành toàn bộ vì “95% tests xanh”.
+> Release `b2` adds an export endpoint, a new production cloud account, rotates a KMS key, and changes audit event schemas. Pipeline has 90 PASS tests, 2 FAIL tests, 3 SKIP tests; the negative export test has not run, the collector on the new account emits no events, and the restore test predates key rotation. The business owner wants full release because "95% of tests are green."
 
-### 33.1. Ma trận 30 câu hỏi thực hành
+### 33.1. 30-Question Practical Matrix
 
-| ID | Câu hỏi cần trả lời | Dấu hiệu đạt |
+| ID | Question to answer | Passing indicator |
 | --- | --- | --- |
-| **NL-01** | Security objectives trọng yếu là gì? | Tenant confidentiality, privileged access, auditability, recoverability |
-| **NL-02** | Những assets mới nào thuộc scope? | Export route, account, key/state, log source |
-| **NL-03** | Có thể dùng kết quả staging cho production không? | Chỉ khi có căn cứ về artifact/config/scope, hậu kiểm cần thiết |
-| **NL-04** | Điểm rủi ro của signed URL là gì? | Alternate access path tới file khác tenant |
-| **NL-05** | Positive authorization test chứng minh gì? | Hành vi được phép trong scope đã thử |
-| **NL-06** | Negative test cần kiểm gì ngoài HTTP code? | Body, object bytes, cache và side effects |
-| **NL-07** | Tại sao export test NOT_RUN quan trọng? | Claim chưa đủ evidence |
-| **NL-08** | Verified FAIL được xử lý thế nào? | Triage/contain/remediate theo impact và authority |
-| **NL-09** | Có được trung bình FAIL vào PASS không? | Không che hard-stop/critical failure |
-| **NL-10** | Scanner mất account mới thì verdict gì? | UNKNOWN/source gap, không compliant |
-| **NL-11** | Source health cần trường nào? | Expected sources, last success, gap interval |
-| **NL-12** | Key rotation invalidates evidence nào? | Key-use, restore/decrypt claims |
-| **NL-13** | Backup job SUCCESS có đủ không? | Không; cần restore và integrity |
-| **NL-14** | Schema audit đổi thì test gì? | Producer→collector→parser→detector end-to-end |
-| **NL-15** | Evidence có những timestamp nào? | Observed/test, collected, ingested, reviewed, period |
-| **NL-16** | Report upload mới chắc là fresh không? | Không, so observation và relevant changes |
-| **NL-17** | Build digest và scan report nối thế nào? | Cùng artifact identity/provenance |
-| **NL-18** | Claim cần kiểm tra population nào? | Required units được xác định theo risk/requirement |
-| **NL-19** | Cần báo SKIP/NOT_RUN ra sao? | Giữ mẫu số và reason |
-| **NL-20** | Risk acceptance đổi control verdict không? | Không |
-| **NL-21** | Ai cho phép exception? | Risk owner/authority theo policy |
-| **NL-22** | Conditional GO cần gì? | Scope, expiry, mitigations verified, monitoring, stop rules |
-| **NL-23** | Khi nào NO_GO? | Verified blocker/hard stop theo policy |
-| **NL-24** | Khi nào HOLD? | Source/test/coverage không đủ để quyết định |
-| **NL-25** | Rollback image cũ đủ an toàn? | Chưa chắc; xem schema, keys, vulnerabilities |
-| **NL-26** | Finding được đóng khi nào? | Fix deployed, verified retest và policy closure |
-| **NL-27** | Evidence FAIL cũ có xóa không? | Không; giữ lịch sử |
-| **NL-28** | Material change sau assessment làm gì? | Invalidate impacted claims và revalidate |
-| **NL-29** | Viết assurance conclusion cần gì? | Claim, scope, evidence, failures, unknowns, decision, limitations |
-| **NL-30** | Reviewer độc lập kiểm tra cách nào? | Truy risk→control→test→evidence→decision→runtime |
+| **NL-01** | What are the critical security objectives? | Tenant confidentiality, privileged access, auditability, recoverability |
+| **NL-02** | Which new assets enter scope? | Export route, account, key/state, log source |
+| **NL-03** | Can staging results count for production? | Only with artifact/config/scope rationale; post-deploy check needed |
+| **NL-04** | What is the risk of signed URLs? | Alternate access path to another tenant's file |
+| **NL-05** | What does a positive authorization test prove? | Permitted behavior within tested scope |
+| **NL-06** | What must negative tests check beyond HTTP code? | Body, object bytes, cache, and side effects |
+| **NL-07** | Why does an export test being NOT_RUN matter? | Claim lacks sufficient evidence |
+| **NL-08** | How is a verified FAIL handled? | Triage/contain/remediate per impact and authority |
+| **NL-09** | May FAILs be averaged into PASS? | Never mask hard-stop/critical failures |
+| **NL-10** | What verdict when scanner misses new account? | UNKNOWN/source gap, not compliant |
+| **NL-11** | Which fields does source health require? | Expected sources, last success, gap intervals |
+| **NL-12** | Which evidence does key rotation invalidate? | Key-use, restore/decrypt claims |
+| **NL-13** | Does backup job SUCCESS suffice? | No; requires restore and integrity |
+| **NL-14** | What to test when audit schemas change? | Producer→collector→parser→detector end-to-end |
+| **NL-15** | Which timestamps should evidence carry? | Observed/test, collected, ingested, reviewed, period |
+| **NL-16** | Does a newly uploaded report guarantee freshness? | No; compare observation time and relevant changes |
+| **NL-17** | How do build digests link to scan reports? | Shared artifact identity/provenance |
+| **NL-18** | Which population must a claim check? | Required units defined by risk/requirement |
+| **NL-19** | How should SKIP/NOT_RUN be reported? | Retain in denominator with reason |
+| **NL-20** | Does risk acceptance alter control verdicts? | No |
+| **NL-21** | Who authorizes exceptions? | Risk owner/authority per policy |
+| **NL-22** | What does conditional GO require? | Scope, expiry, verified mitigations, monitoring, stop rules |
+| **NL-23** | When is NO_GO issued? | Verified blocker/hard stop per policy |
+| **NL-24** | When is HOLD issued? | Insufficient source/test/coverage to decide |
+| **NL-25** | Is rolling back to an old image automatically safe? | Not necessarily; check schemas, keys, vulnerabilities |
+| **NL-26** | When does a finding close? | Fix deployed, verified retest, and policy closure |
+| **NL-27** | Should old FAIL evidence be deleted? | No; retain history |
+| **NL-28** | What to do upon post-assessment material change? | Invalidate impacted claims and revalidate |
+| **NL-29** | What does writing an assurance conclusion need? | Claim, scope, evidence, failures, unknowns, decision, limitations |
+| **NL-30** | How does an independent reviewer check? | Trace risk→control→test→evidence→decision→runtime |
 
-### 33.2. Đánh giá theo sản phẩm, không theo việc trả lời trắc nghiệm
+### 33.2. Evaluate by Artifacts, Not Multiple-Choice Answers
 
-Nếu bạn trả lời đúng câu hỏi nhưng không thể **làm ra và tái dựng** test/evidence/decision, hãy quay lại gói bài thực hành tương ứng. Mức “có thể vận hành” được chứng minh bằng artifact và peer review, không chỉ bằng đáp án lý thuyết.
+If you answer questions correctly yet cannot **produce and reconstruct** tests/evidence/decisions, revisit the corresponding practice pack. "Operational readiness" is proven by artifacts and peer review, not theoretical answers alone.
 
-## 34. Bài tập tổng hợp: lập kế hoạch học tiếp của chính bạn
+## 34. Synthesis Assignment: Build Your Own Learning Plan
 
-Hãy chọn **một vai trò** và một hệ thống lab giả định rồi tạo đề án học tập kéo dài 12 tuần.
+Pick **one role** and one hypothetical lab system, then design a 12-week study project.
 
-### Yêu cầu nộp
+### Submission Requirements
 
-1. **Self-assessment**: chấm 12 năng lực ở mục 3, gắn evidence/gaps.
-2. **Risk-driven goal**: chọn một threat scenario có giá trị thực hành cao.
-3. **Primary/secondary track**: giải thích vì sao chọn hai nhánh.
-4. **Target architecture**: data flow, assets, trust boundaries.
-5. **Security objectives/requirements**: tối thiểu ba yêu cầu có acceptance criteria.
-6. **Control matrix**: preventive, detective, corrective và owner.
-7. **Test plan**: positive/negative/failure-mode với expected results.
-8. **Evidence catalog**: metadata, source health, timestamps, version và links.
-9. **Finding & remediation**: ít nhất một ca mô phỏng FAIL và retest.
-10. **Change event & revalidation**: ít nhất hai trigger làm evidence cũ cần xem lại.
-11. **Assurance statement**: có PASS/FAIL/UNKNOWN và limitations rõ.
-12. **Peer review & reflection**: ghi ba phản biện quan trọng và cách sửa.
+1. **Self-assessment**: score the 12 capabilities in section 3, attaching evidence/gaps.
+2. **Risk-driven goal**: pick one high-practice-value threat scenario.
+3. **Primary/secondary track**: explain why you chose the two tracks.
+4. **Target architecture**: data flows, assets, trust boundaries.
+5. **Security objectives/requirements**: at least three requirements with acceptance criteria.
+6. **Control matrix**: preventive, detective, corrective, and owners.
+7. **Test plan**: positive/negative/failure-mode with expected results.
+8. **Evidence catalog**: metadata, source health, timestamps, versions, and links.
+9. **Finding & remediation**: at least one simulated FAIL and retest.
+10. **Change event & revalidation**: at least two triggers requiring review of old evidence.
+11. **Assurance statement**: clear PASS/FAIL/UNKNOWN and limitations.
+12. **Peer review & reflection**: record three critical challenges and how you fixed them.
 
-### Gợi ý ba hướng chọn
+### Three Suggested Directions
 
-- **AppSec + threat modeling:** tenant authorization và export paths.
-- **Cloud IAM + evidence engineering:** least privilege trong multi-account.
-- **Detection + incident readiness:** event pipeline, schema drift và response.
+- **AppSec + threat modeling:** tenant authorization and export paths.
+- **Cloud IAM + evidence engineering:** least privilege across multi-account setups.
+- **Detection + incident readiness:** event pipelines, schema drift, and response.
 
-### 34.1. Tiêu chí bài làm tốt
+### 34.1. Characteristics of Strong Work
 
-- Không có assertion về bảo mật mà không có evidence/scope.
-- Có ít nhất một **negative test đáng kể** chứ không chỉ happy path.
-- Số liệu coverage giữ unknown trong denominator.
-- Không dùng exception để biến verified FAIL thành PASS.
-- Giữ evidence trước/sau fix cùng mối liên kết.
-- Có account/route/change trigger gây revalidation.
-- Review có thể tái dựng từ artifacts, không phải tin lời tác giả.
-- Phạm vi thử nghiệm hợp pháp, bảo vệ dữ liệu.
+- No security assertion without evidence/scope.
+- At least one **substantive negative test** rather than only happy paths.
+- Coverage metrics retain unknowns in the denominator.
+- Exceptions are never used to flip verified FAILs into PASS.
+- Pre- and post-fix evidence preserved with links.
+- Account/route/change triggers provoke revalidation.
+- Reviews reconstructable from artifacts without taking the author's word.
+- Lawful testing scope and protected data.
 
-## 35. Rubric đánh giá năng lực sau dự án
+## 35. Post-Project Capability Assessment Rubric
 
-Có thể chấm 100 điểm như sau:
+Can be scored out of 100 points as follows:
 
-| Tiêu chí | Điểm | Bằng chứng cần xem |
+| Criterion | Points | Evidence to inspect |
 | --- | ---: | --- |
-| Risk/security objective mapping | 15 | Kịch bản, impact, requirements |
+| Risk/security objective mapping | 15 | Scenarios, impact, requirements |
 | Scope/control design | 15 | Inventory, trust boundaries, owners |
 | Test quality | 20 | Positive/negative/missing-source/failure tests |
-| Evidence quality | 15 | Provenance, version, timestamps, artifact links |
+| Evidence quality | 15 | Provenance, versions, timestamps, artifact links |
 | Assurance conclusion | 15 | Claim, verdicts, limitations, reasoning |
 | Remediation & continuous feedback | 10 | RCA, fix/retest, change invalidation |
-| Governance, safety, communication | 10 | Authority, permissions, report và peer review |
-| **Tổng** | **100** | Không thay thế đánh giá độc lập |
+| Governance, safety, communication | 10 | Authority, permissions, report, and peer review |
+| **Total** | **100** | Does not replace independent assessment |
 
-**Điều kiện không đạt dù điểm tổng cao:** để truy cập dữ liệu người khác trái quyền; tạo bằng chứng giả để tuyên bố PASS; xóa verified failure; che mất required source; tuyên bố full-production assurance từ test không đúng môi trường.
+**Disqualifying conditions despite high total score:** accessing others' data without authorization; fabricating fake evidence to claim PASS; deleting verified failures; hiding required sources; claiming full-production assurance from wrong-environment tests.
 
-Một bài tốt không cần mọi test PASS. Nó cần **thể hiện trạng thái chính xác và quy trình khắc phục có kiểm chứng**.
+Strong work does not require every test to PASS. It must **reflect accurate status and a verified remediation process**.
 
-## 36. Cách duy trì thói quen học lâu dài
+## 36. Sustaining Long-Term Learning Habits
 
-Sau mốc 90 ngày, chuyển sang nhịp học phù hợp công việc:
+After day 90, transition into a work-aligned rhythm:
 
-- **Theo mỗi change quan trọng:** tự hỏi claim/control nào bị ảnh hưởng và cần test lại.
-- **Theo mỗi finding:** bổ sung regression test và ghi root cause, không chỉ sửa một biểu hiện.
-- **Theo mỗi kỳ review:** kiểm evidence freshness, source coverage và overdue exceptions.
-- **Theo mỗi incident/near miss:** cập nhật threat assumptions, detection/response và cải tiến control.
-- **Theo mỗi lần học kỹ năng mới:** tạo một artifact có thể review và liên kết risk/objective.
+- **On every significant change:** ask which claims/controls are affected and need retesting.
+- **On every finding:** add regression tests and record root cause, not merely patching one symptom.
+- **On every review cycle:** check evidence freshness, source coverage, and overdue exceptions.
+- **On every incident/near miss:** update threat assumptions, detection/response, and controls.
+- **On every new skill learned:** create a reviewable artifact linked to risks/objectives.
 
-### 36.1. Nhật ký học tập bốn cột
+### 36.1. Four-Column Learning Log
 
-| Học được điều gì? | Bằng chứng? | Giới hạn? | Việc tiếp theo? |
+| What was learned? | Evidence? | Limitations? | Next action? |
 | --- | --- | --- | --- |
-| Negative test cần kiểm signed URL | Test run T04 | Chưa thử direct storage read | Bổ sung T05 |
-| IAM policy diff không đủ | Effective role test | Account B mất scanner permission | Repair source |
-| Log không có alert không chứng minh an toàn | Collector outage simulation | Chưa đo operating period dài | Thêm heartbeat/gap check |
-| Rollback cần xét schema/key | Restore exercise | Chưa thử mixed-version | Thiết kế compatibility test |
+| Negative tests must check signed URLs | Test run T04 | Direct storage read untested | Add T05 |
+| IAM policy diff is insufficient | Effective role test | Account B lost scanner permission | Repair source |
+| No alerts in logs does not prove safety | Collector outage simulation | Long operating period unmeasured | Add heartbeat/gap check |
+| Rollbacks must consider schemas/keys | Restore exercise | Mixed versions untested | Design compatibility test |
 
-Nhật ký này giúp việc học trở thành **chuỗi cải tiến evidence-driven**, thay vì quên nội dung ngay sau khóa học.
+This log turns learning into an **evidence-driven improvement loop**, rather than forgetting material right after a course.
 
-## 37. Những chủ đề nâng cao có thể nghiên cứu tiếp
+## 37. Advanced Topics for Further Research
 
-Khi đã có nền thực hành, bạn có thể đào sâu các vấn đề phức tạp hơn:
+Once you have a practical foundation, dive deeper into more complex challenges:
 
-| Chủ đề | Câu hỏi nghiên cứu | Sản phẩm có thể làm |
+| Topic | Research question | Possible artifact |
 | --- | --- | --- |
-| **Assurance case formalization** | Có thể biểu diễn claim/subclaim/defeater để audit không? | GSN-like case và challenge review |
-| **Continuous control monitoring** | Khi có change, control nào cần revalidate? | Dependency graph và event triggers |
-| **Evidence provenance/attestation** | Nguồn và artifact đáng tin đến mức nào? | Producer identity, integrity checks, chain of custody |
-| **Multi-tenant data isolation** | Có bao nhiêu path vượt tenant boundary? | Comprehensive authorization matrix |
-| **Automated policy evaluation** | Rule engine diễn giải missing data ra sao? | Evaluator + conformance tests |
-| **Assurance metrics & uncertainty** | Coverage, risk reduction, detection quality khác nhau thế nào? | Dashboard có confidence/denominators |
-| **Risk-based sampling** | Khi nào sample cho phép suy luận tới population? | Sampling plan và inference limitation |
-| **Third-party dependency assurance** | Ai chịu control nào và report vendor bao phủ gì? | Shared responsibility matrix |
-| **Security governance at scale** | Làm sao quản lý exceptions/hard stops across teams? | Approval matrix, audit trails |
-| **Operational resilience** | Phải chứng minh restore/failover bằng cách nào? | Recovery drill evidence |
-| **Secure software supply chain** | Có thể xác minh artifact deployed cùng artifact tested? | Provenance and digest linkage |
-| **Privacy/security of evidence** | Làm sao review raw reports mà không lộ secrets? | Restricted artifact retrieval design |
+| **Assurance case formalization** | Can claims/subclaims/defeaters be represented for auditing? | GSN-like case and challenge review |
+| **Continuous control monitoring** | On change, which controls need revalidation? | Dependency graph and event triggers |
+| **Evidence provenance/attestation** | How trustworthy are sources and artifacts? | Producer identity, integrity checks, chain of custody |
+| **Multi-tenant data isolation** | How many paths cross tenant boundaries? | Comprehensive authorization matrix |
+| **Automated policy evaluation** | How do rule engines interpret missing data? | Evaluator + conformance tests |
+| **Assurance metrics & uncertainty** | How do coverage, risk reduction, and detection quality differ? | Dashboards with confidence/denominators |
+| **Risk-based sampling** | When do samples permit population inference? | Sampling plan and inference limitations |
+| **Third-party dependency assurance** | Who owns which control, and what do vendor reports cover? | Shared responsibility matrix |
+| **Security governance at scale** | How to manage exceptions/hard stops across teams? | Approval matrices, audit trails |
+| **Operational resilience** | How must restore/failover be proven? | Recovery drill evidence |
+| **Secure software supply chain** | Can deployed artifacts be verified equal to tested ones? | Provenance and digest linkage |
+| **Privacy/security of evidence** | How to review raw reports without leaking secrets? | Restricted artifact retrieval design |
 
-**Ưu tiên đề tài có thể thử nghiệm và phản biện được.** Không bắt đầu bằng mục tiêu “tự động hóa toàn bộ assurance với AI”; hãy xác định việc nào máy hỗ trợ tốt và việc nào cần security reviewer/risk owner quyết định.
+**Prioritize testable, falsifiable topics.** Do not start with "automate all assurance with AI"; determine what machines assist well and what requires security reviewer/risk owner judgment.
 
-## 38. Checklist quyết định “sẵn sàng học cấp độ kế tiếp”
+## 38. "Ready for Next Level" Decision Checklist
 
-Trước khi đầu tư vào nhánh chuyên sâu hoặc áp dụng vào môi trường công việc, hãy tự kiểm:
+Before investing in an advanced track or applying at work, self-check:
 
-- [ ] Tôi có thể mô tả một risk scenario với actor, asset, impact và assumption.
-- [ ] Tôi biết chuyển risk thành requirement/control có acceptance criteria.
-- [ ] Tôi xác định rõ population, môi trường, identity classes và assessment period.
-- [ ] Tôi có thể viết positive và negative tests, bao gồm bypass path.
-- [ ] Tôi phân biệt source result với reviewed assurance verdict.
-- [ ] Tôi biết xử lý `FAIL`, `UNKNOWN`, `NOT_RUN`, `STALE` mà không che số liệu.
-- [ ] Tôi biết đối chiếu artifact digest, environment, source health và freshness.
-- [ ] Tôi có thể tạo finding, remediation action và verified retest record.
-- [ ] Tôi phân biệt risk acceptance với technical remediation/control effectiveness.
-- [ ] Tôi hiểu khi nào evidence phải revalidate sau release, IAM hoặc vendor change.
-- [ ] Tôi viết được assurance statement có giới hạn, owner và next actions.
-- [ ] Tôi có ít nhất một người review hoặc một bộ test độc lập phản biện sản phẩm.
-- [ ] Tôi không dùng tài nguyên/dữ liệu không được ủy quyền trong lab.
-- [ ] Tôi có kế hoạch cập nhật năng lực thay vì kết thúc ở một bài kiểm tra.
+- [ ] I can describe a risk scenario with actor, asset, impact, and assumptions.
+- [ ] I know how to convert risks into requirements/controls with acceptance criteria.
+- [ ] I explicitly define populations, environments, identity classes, and assessment periods.
+- [ ] I can write positive and negative tests, including bypass paths.
+- [ ] I distinguish raw source results from reviewed assurance verdicts.
+- [ ] I handle `FAIL`, `UNKNOWN`, `NOT_RUN`, `STALE` without masking metrics.
+- [ ] I verify artifact digests, environments, source health, and freshness.
+- [ ] I can create findings, remediation actions, and verified retest records.
+- [ ] I distinguish risk acceptance from technical remediation/control effectiveness.
+- [ ] I understand when evidence must revalidate after releases, IAM, or vendor changes.
+- [ ] I write assurance statements with limitations, owners, and next actions.
+- [ ] I have at least one reviewer or independent test suite challenging my artifacts.
+- [ ] I never use unauthorized resources/data in labs.
+- [ ] I have a plan to sustain capabilities rather than stopping at a single exam.
 
-Không nhất thiết mọi ô đều được đánh dấu trước khi bắt đầu một nhánh mới. Các ô chưa đạt là **mục tiêu luyện tập**, không phải lý do bỏ cuộc.
+Not every box must be checked before starting a new track. Unchecked boxes are **practice targets**, not reasons to quit.
 
-## 39. Kết luận: bước kế tiếp nên là một điều có thể chứng minh
+## 39. Conclusion: Your Next Step Should Be Something Provable
 
-Sau module **SECURITY_SECURITY_ASSURANCE**, bước học tiếp theo hiệu quả nhất không phải thuộc thêm danh sách security controls mà là **chọn một rủi ro, xác định một claim và làm ra bằng chứng đủ tốt để người khác phản biện**.
+After the **SECURITY_SECURITY_ASSURANCE** module, the most effective next step is not memorizing more lists of security controls, but **picking one risk, defining one claim, and producing evidence strong enough for others to challenge**.
 
-Hãy bắt đầu nhỏ: một API hoặc một cloud account, một security objective rõ, một control có owner, một ma trận test dương/âm, một evidence package có provenance và một kết luận có giới hạn. Sau đó tạo một thay đổi, thử xem evidence cũ còn dùng được không, xử lý finding và thực hiện retest. Khi làm được vòng đó nhiều lần, bạn đã bắt đầu vận hành tư duy **continuous security assurance**.
+Start small: one API or one cloud account, one clear security objective, one owned control, one positive/negative test matrix, one provenance-backed evidence package, and one bounded conclusion. Then introduce a change, test whether old evidence still holds, resolve a finding, and run a retest. Once you repeat that loop several times, you have begun operating a **continuous security assurance** mindset.
 
-Một lộ trình nghề nghiệp có thể đi theo AppSec, cloud/IAM, SecOps, architecture, audit/GRC, recovery hoặc evidence engineering. Dù chọn hướng nào, chất lượng công việc vẫn được đánh giá qua khả năng trả lời **“Điều gì được bảo đảm, vì sao chúng ta tin điều đó, có gì chưa biết và khi nào phải đánh giá lại?”**
+A career path may lead through AppSec, cloud/IAM, SecOps, architecture, audit/GRC, recovery, or evidence engineering. Regardless of path, work quality will still be judged by the ability to answer: **"What is assured, why do we believe it, what remains unknown, and when must it be reassessed?"**
 
-Đó là nền tảng để tiếp tục thiết kế, vận hành và cải tiến một chương trình security assurance có bằng chứng trong toàn bộ vòng đời phát triển và vận hành hệ thống.
+That is the foundation for continuing to design, operate, and improve an evidence-based security assurance program across the entire system development and operations lifecycle.

@@ -1,286 +1,286 @@
-# Xử lý khi nhà cung cấp bị sự cố
+# Handling Vendor Incidents
 
-> **Chương:** Bên xử lý và bên thứ ba  
-> **Phạm vi:** Phát hiện, xác minh, ngăn chặn, đánh giá tác động đến dữ liệu cá nhân, phối hợp nghĩa vụ và khôi phục khi **nhà cung cấp, bên xử lý dữ liệu hoặc nhà thầu phụ** gặp sự cố. Bài học liên hệ quản lý bên thứ ba với giới hạn mục đích, tối thiểu hóa, minh bạch, quyền chủ thể, Privacy by Design/Default, lưu giữ, xóa dữ liệu và đánh giá rủi ro quyền riêng tư.
+> **Chapter:** Processors and Third Parties  
+> **Scope:** Detecting, verifying, containing, assessing personal data impact, coordinating obligations, and recovering when a **vendor, data processor, or subcontractor** suffers an incident. This lesson connects third-party management with purpose limitation, minimization, transparency, subject rights, Privacy by Design/Default, retention, data deletion, and privacy risk assessment.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt **sự cố dịch vụ**, **sự cố an ninh**, **sự cố liên quan dữ liệu cá nhân** và **vi phạm dữ liệu cá nhân theo luật áp dụng**, không vội kết luận chỉ từ tiêu đề thông báo của vendor.
-2. Xác định **chuỗi trách nhiệm** giữa tổ chức, nhà cung cấp trực tiếp, processor, controller độc lập, joint arrangement và subprocessor theo hoạt động và pháp luật liên quan.
-3. Điều phối vòng đời xử lý: **phát hiện → tiếp nhận → xác thực → khoanh vùng → đánh giá dữ liệu/chủ thể → xem nghĩa vụ → ứng phó → khôi phục → xác minh → học lại**.
-4. Lập **hồ sơ sự cố có bằng chứng**: thời gian, nguồn báo tin, hệ thống, mục đích, loại dữ liệu, bản ghi/chủ thể, quốc gia, nhà thầu phụ, ảnh hưởng tới tính bí mật, toàn vẹn, sẵn sàng và rủi ro quyền riêng tư.
-5. Thiết kế hành động containment **đúng phạm vi** như ngừng API/SDK/đồng bộ, thu hồi token, khóa export, tạm dừng vendor, cô lập queue mà vẫn bảo vệ dịch vụ thiết yếu có điều kiện độc lập.
-6. Phân biệt thông báo của vendor cho tổ chức với quyết định/thực hiện thông báo **cơ quan có thẩm quyền hoặc cá nhân** theo vai trò và luật áp dụng; không tự đặt một deadline chung cho mọi trường hợp.
-7. Thực hiện kiểm tra **thỏa thuận xử lý, SLA/notification clause, incident contacts, hợp đồng nhà thầu phụ, điều kiện chuyển dữ liệu và bảo đảm xóa/khôi phục**.
-8. Xây dựng playbook, registry, bảng quyết định, kiểm soát Java/Spring Boot, PostgreSQL và JUnit để hỗ trợ phản ứng có thể kiểm toán.
-9. Tổ chức tabletop exercise, xác minh kết quả phục hồi, thực hiện quyền chủ thể và ngăn nhà cung cấp bị sự cố làm **lộ, dùng tiếp hoặc tái xuất dữ liệu** ngoài mục đích.
-10. Giải thích vì sao **nhà cung cấp có hợp đồng, có chứng nhận hoặc có SLA** không làm tổ chức mất đi trách nhiệm cần thực hiện đối với dữ liệu cá nhân.
+1. Distinguish **service incidents**, **security incidents**, **personal data incidents**, and **personal data breaches under applicable law**, avoiding jumping to conclusions solely from a vendor notice headline.
+2. Identify the **chain of responsibility** across the organization, direct vendors, processors, independent controllers, joint arrangements, and subprocessors by activity and relevant law.
+3. Coordinate the response lifecycle: **detect → intake → verify → contain → assess data/subjects → check obligations → respond → recover → verify → learn**.
+4. Build an **evidenced incident record**: timestamps, reporting source, systems, purposes, data categories, records/subjects, countries, subcontractors, confidentiality/integrity/availability impacts, and privacy risks.
+5. Design **scoped containment actions** such as halting APIs/SDKs/syncs, revoking tokens, locking exports, suspending vendors, and isolating queues while preserving essential services meeting independent conditions.
+6. Distinguish a vendor's notice to the organization from decisions/notifications to **competent authorities or individuals** per role and applicable law; avoid inventing one universal deadline for all cases.
+7. Verify **processing agreements, SLAs/notification clauses, incident contacts, subcontractor terms, transfer conditions, and deletion/recovery guarantees**.
+8. Build playbooks, registries, decision tables, Java/Spring Boot controls, PostgreSQL schemas, and JUnit tests supporting auditable response.
+9. Run tabletop exercises, verify recovery outcomes, fulfill subject rights, and prevent compromised vendors from **exposing, reusing, or re-exporting data** out of purpose.
+10. Explain why **a vendor holding a contract, certification, or SLA** never relieves the organization of its duties regarding personal data.
 
-## 1. Tình huống mở đầu: nhà cung cấp email báo bị xâm nhập
+## 1. Opening Scenario: Email Vendor Reports Compromise
 
-Một nền tảng học tập dùng nhà cung cấp gửi email để chuyển mã xác nhận và thông báo khóa học. Vào một buổi sáng, vendor gửi thông báo:
+A learning platform uses an email delivery vendor for verification codes and course notices. One morning, the vendor sends a notice:
 
-> “Chúng tôi phát hiện hoạt động bất thường trong môi trường hỗ trợ kỹ thuật. Đang điều tra và chưa xác định phạm vi khách hàng bị ảnh hưởng.”
+> “We detected anomalous activity in our technical support environment. Investigation is ongoing and customer scope is not yet determined.”
 
-Nhóm kỹ thuật có ba phản ứng khác nhau:
+Engineering teams react in three different ways:
 
-- **Nhóm A:** “Vendor có chứng chỉ bảo mật, chắc không ảnh hưởng; cứ chạy tiếp.”
-- **Nhóm B:** “Đã bị hack thì 100% email học viên bị lộ; phải thông báo ngay cho tất cả.”
-- **Nhóm C:** “Dừng mọi tích hợp, bao gồm cả email xác thực bắt buộc, rồi chờ kết luận.”
+- **Team A:** “Vendor holds a security certificate, probably unaffected; keep running.”
+- **Team B:** “Got hacked means 100% of learner emails leaked; notify everyone immediately.”
+- **Team C:** “Shut down every integration, including mandatory auth emails, and wait for final conclusions.”
 
-Cả ba cách đều thiếu một bước thiết yếu: **xác minh thực tế và đánh giá có cấu trúc**.
+All three reactions skip an essential step: **verifying facts and conducting structured assessment**.
 
-Câu hỏi cần làm rõ:
+Questions to clarify:
 
-- Tổ chức có dùng **dịch vụ, tenant, môi trường hoặc phiên bản bị ảnh hưởng** không?
-- Vendor chỉ thấy đăng nhập bất thường, hay đã có truy cập tới **dữ liệu của khách hàng**?
-- Vendor nhận và giữ những trường nào: email, tên, token, nội dung thư, IP, log, dữ liệu đính kèm?
-- Có dấu hiệu **truy cập, sao chép, sửa, xóa hoặc ngừng khả dụng** của dữ liệu cá nhân không?
-- API key, webhook secret, OAuth token hoặc kênh hỗ trợ từ xa có bị ảnh hưởng không?
-- Có tác động tới **học viên**, kể cả khi không chứng minh được exfiltration?
-- Cơ chế dự phòng nào đã được phê duyệt và có thể dùng mà **không tự chia sẻ dữ liệu sang vendor mới**?
-- Nghĩa vụ phản ứng/thông báo được xác định theo luật, vai trò và thời điểm nào?
+- Do we use the **affected service, tenant, environment, or version**?
+- Did the vendor only see suspicious logins, or was **customer data** accessed?
+- Which fields does the vendor receive and store: emails, names, tokens, message bodies, IPs, logs, attachments?
+- Are there indicators of **unauthorized access, copying, alteration, deletion, or unavailability** of personal data?
+- Were API keys, webhook secrets, OAuth tokens, or remote support channels affected?
+- Is there impact on **learners**, even without proven exfiltration?
+- Which pre-approved fallback mechanism can operate **without improperly sharing data with a new vendor**?
+- Under which laws, roles, and timestamps are response/notification duties determined?
 
-**Mục đích của quy trình không phải chọn giữa hoảng loạn và bỏ qua.** Mục đích là **hành động nhanh trên phần đã biết**, kiểm soát rủi ro chưa biết, ghi nhận giả định, bổ sung bằng chứng và điều chỉnh quyết định khi thông tin mới xuất hiện.
+**The goal is not choosing between panic and complacency.** The goal is **acting swiftly on known facts**, bounding unknown risks, logging assumptions, gathering evidence, and adjusting decisions as new facts emerge.
 
-### 1.1. Không lẫn thông báo sơ bộ với kết luận cuối
+### 1.1. Never Confuse Preliminary Notices with Final Conclusions
 
-Một câu “no evidence of data exfiltration” có nghĩa **chưa có bằng chứng được tìm thấy** theo phạm vi kiểm tra, không nhất thiết chứng minh không có truy cập hoặc không có rủi ro. Ngược lại, câu “security incident” không tự chứng minh dữ liệu cá nhân đã bị tiết lộ.
+“No evidence of data exfiltration” means **no evidence has been found yet** within inspected scope—not proof of zero access or zero risk. Conversely, “security incident” does not prove personal data were disclosed.
 
-Tổ chức cần phân biệt:
+Organizations must distinguish:
 
-- **Fact:** đã xác minh bằng nguồn/bằng chứng đủ tin cậy.
-- **Vendor claim:** nhà cung cấp báo, cần kiểm tra phạm vi và độ tin cậy.
-- **Hypothesis:** giả thuyết để điều tra, chưa coi là sự thật.
-- **Unknown:** thông tin còn thiếu; có owner và hạn kiểm tra nội bộ.
-- **Decision:** hành động được chọn trên cơ sở những gì đã biết lúc đó.
+- **Fact:** verified via credible sources/evidence.
+- **Vendor claim:** reported by vendor; inspect scope and credibility.
+- **Hypothesis:** investigative lead, not yet treated as truth.
+- **Unknown:** missing information; assign an owner and internal check deadline.
+- **Decision:** action chosen based on what is known at that moment.
 
-Dòng thời gian phải giữ các phiên bản quyết định, không sửa lịch sử để làm như thể đã biết kết quả từ đầu.
+Timelines must preserve decision history rather than editing past entries to look omniscient.
 
-## 2. Phân loại sự cố: không phải outage nào cũng là breach
+## 2. Classifying Incidents: Not Every Outage Is a Breach
 
-| Loại tình huống | Ví dụ | Cần xem gì? |
+| Situation Type | Example | What to Examine |
 | --- | --- | --- |
-| **Sự cố sẵn sàng dịch vụ** | Email API ngừng hoạt động | Có ảnh hưởng đến khả năng truy cập/sử dụng dữ liệu hoặc quyền của cá nhân không? |
-| **Sự cố bảo mật** | Credential vendor bị lộ, truy cập trái phép | Quyền nào bị chiếm, dữ liệu/hệ thống nào có thể tiếp cận? |
-| **Lộ bí mật thông tin** | Xuất file nhầm khách hàng, log công khai | Những trường nào được xem/tải và bởi ai? |
-| **Sai lệch tính toàn vẹn** | Vendor sửa điểm/trạng thái học sai | Quyết định, quyền hoặc dịch vụ nào bị ảnh hưởng? |
-| **Mất hoặc phá hủy dữ liệu** | Ransomware làm dữ liệu không thể phục hồi | Có mất tính sẵn sàng hoặc mất dữ liệu cá nhân trong phạm vi luật không? |
-| **Sử dụng ngoài mục đích** | Vendor dùng ticket để huấn luyện AI trái phạm vi | Mục đích/điều kiện xử lý và người nhận thực tế |
-| **Subprocessor incident** | Nhà thầu phụ của vendor bị xâm nhập | Dữ liệu nào đi qua chuỗi xử lý tiếp? |
-| **Sự cố nghi ngờ** | Bất thường chưa kiểm chứng | Containment và evidence cần thu trước khi kết luận |
+| **Service availability incident** | Email API goes down | Does it impair access/use of data or individual rights? |
+| **Security incident** | Vendor credential leaked, unauthorized access | Which permissions were compromised; which data/systems reachable? |
+| **Confidentiality disclosure** | File exported to wrong customer, public logs | Which fields were viewed/downloaded and by whom? |
+| **Integrity deviation** | Vendor alters grades/learning status wrongly | Which decisions, rights, or services are impacted? |
+| **Data loss or destruction** | Ransomware makes data unrecoverable | Loss of availability or personal data within statutory scope? |
+| **Out-of-purpose use** | Vendor feeds tickets into AI training outside scope | Actual processing purposes/conditions and recipients |
+| **Subprocessor incident** | Vendor's subcontractor is compromised | Which data traverse that downstream tier? |
+| **Suspected incident** | Unverified anomaly | Containment and evidence needed prior to concluding |
 
-**Confidentiality, integrity và availability** đều có thể tác động đến dữ liệu cá nhân. Một sự cố mã hóa tống tiền không nhất thiết có bằng chứng dữ liệu bị tải ra, nhưng mất khả năng truy cập hồ sơ có thể gây thiệt hại đáng kể cho cá nhân và nghĩa vụ cung cấp dịch vụ.
+**Confidentiality, integrity, and availability** can all impact personal data. A ransomware event need not prove data theft to severely harm individuals and service duties through loss of access to records.
 
-### 2.1. Sự cố an ninh khác đánh giá privacy
+### 2.1. Security Incidents Differ from Privacy Assessments
 
-Một sự cố có thể không làm dữ liệu rời hệ thống nhưng khiến hồ sơ bệnh nhân sai, học viên mất bằng chứng hoàn thành hoặc người dùng không truy cập được dữ liệu để thực hiện quyền.
+An incident may never leak data externally yet corrupt patient records, wipe learner completion proof, or block users from exercising rights.
 
-Ngược lại, một việc chia sẻ dữ liệu **đúng cơ chế truy cập kỹ thuật** nhưng cho mục đích mới không được phép có thể tạo privacy incident dù không có exploit.
+Conversely, sharing data via **valid technical access** for a newly unapproved purpose can trigger a privacy incident without any exploit.
 
-Vì vậy phải phối hợp **Security Incident Response** và **Privacy Incident Response**, không giao toàn bộ việc ra quyết định quyền riêng tư chỉ cho công cụ SIEM.
+Therefore coordinate **Security Incident Response** and **Privacy Incident Response**, never delegating privacy decisions solely to a SIEM tool.
 
-### 2.2. Không tự gắn nhãn pháp lý
+### 2.2. Never Self-Assign Statutory Labels
 
-“Personal data breach” và nghĩa vụ thông báo có định nghĩa, ngưỡng và ngoại lệ theo **pháp luật áp dụng**. Ví dụ một số khung luật quy định vai trò và mốc thông báo cụ thể; không áp dụng chung một mốc cho mọi nhà cung cấp, quốc gia hoặc ngành.
+“Personal data breach” and notification duties carry specific definitions, thresholds, and exceptions under **applicable law**. Some legal frameworks prescribe distinct roles and notification clocks; never apply one deadline universally across every vendor, country, or sector.
 
-Bài học hướng dẫn **quy trình xác minh và điều phối**, không đưa ra ý kiến pháp lý cho một vụ việc thực tế. Legal/Privacy cần kiểm tra quy định đang có hiệu lực tại nơi liên quan.
+This lesson guides **verification and coordination workflows**, not legal opinions for real incidents. Legal/Privacy must check statutes currently in force for relevant jurisdictions.
 
-## 3. Ai là bên xử lý, ai chịu trách nhiệm khi vendor gặp sự cố?
+## 3. Who Processes, Who Is Accountable When a Vendor Suffers an Incident?
 
-Tên gọi trong hợp đồng mua sắm không tự quyết định vai trò.
+Procurement contract titles never settle legal roles.
 
-- **Tổ chức quyết định mục đích xử lý:** có thể có nghĩa vụ quản trị, bảo vệ và phản ứng đối với hoạt động do mình quyết định, tùy khung luật.
-- **Processor/bên xử lý theo chỉ dẫn:** thực hiện xử lý trong phạm vi quan hệ, thường có nghĩa vụ hỗ trợ, bảo mật và thông báo bên giao xử lý theo luật/hợp đồng liên quan.
-- **Controller độc lập:** có thể tự quyết định mục đích riêng trong một hoạt động, nên cần phân tích nghĩa vụ riêng của họ.
-- **Joint arrangement:** nếu các bên thực sự cùng quyết định các yếu tố được luật liên quan định nghĩa, trách nhiệm cần được xác định theo thực tế và thỏa thuận phù hợp.
-- **Subprocessor:** bên xử lý tiếp mà vendor sử dụng, có thể nắm một phần dữ liệu hoặc cung cấp dịch vụ hỗ trợ.
-- **Nhân viên và nhà thầu có quyền truy cập:** cần giới hạn theo nhiệm vụ; không suy họ là “third party” theo mọi luật chỉ vì có tài khoản.
+- **Organization determining purposes:** may carry governance, safeguard, and response duties for activities it determines, depending on law.
+- **Processor / instructed processor:** processes within relationship bounds, typically holding support, security, and upstream breach-notification duties under relevant law/contract.
+- **Independent controller:** determines its own purposes in an activity, requiring analysis of its own independent obligations.
+- **Joint arrangement:** if parties genuinely jointly determine statutory elements, accountability rests on actual operations and appropriate agreements.
+- **Subprocessor:** downstream processor used by the vendor that may hold subsets of data or deliver supporting services.
+- **Authorized staff and contractors:** restrict by task; never label them “third parties” across all laws merely because they hold accounts.
 
-Một doanh nghiệp SaaS có thể là processor ở luồng gửi thư, nhưng có vai trò khác đối với một mục đích phân tích riêng. **Đánh giá theo hoạt động bị sự cố**, không chỉ theo nhãn toàn công ty.
+A SaaS firm may be a processor for mail delivery yet hold another role for proprietary analytics. **Assess by the incident-affected activity**, not a company-wide label.
 
-### 3.1. Sơ đồ trách nhiệm và luồng dữ liệu
+### 3.1. Accountability and Data Flow Diagram
 
 ```mermaid
 flowchart TD
-    LEARNER[Học viên / chủ thể] --> PLATFORM[Nền tảng học tập]
-    PLATFORM --> VENDOR[Nhà cung cấp email trực tiếp]
-    VENDOR --> SUB[Subprocessor / hạ tầng gửi thư]
-    VENDOR --> SUPPORT[Hệ thống hỗ trợ vendor]
+    LEARNER[Learner / data subject] --> PLATFORM[Learning platform]
+    PLATFORM --> VENDOR[Direct email vendor]
+    VENDOR --> SUB[Subprocessor / mail infra]
+    VENDOR --> SUPPORT[Vendor support systems]
     PLATFORM --> INTERNAL[Security + Privacy + Legal + Data Owner]
-    VENDOR -.-> ALERT[Thông báo sự cố và bằng chứng]
+    VENDOR -.-> ALERT[Incident notice and evidence]
     SUB -.-> ALERT
     ALERT --> INTERNAL
-    INTERNAL --> TRIAGE{Đánh giá dữ liệu và tác động}
+    INTERNAL --> TRIAGE{Assess data and impact}
     TRIAGE --> CONTAIN[Containment & recovery]
-    TRIAGE --> NOTIFY[Quyết định thông báo theo luật]
+    TRIAGE --> NOTIFY[Legal notification decision]
     TRIAGE --> RIGHTS[Rights & vendor coordination]
-    CONTAIN --> VERIFY[Kiểm chứng khôi phục, đóng sự cố]
+    CONTAIN --> VERIFY[Verify recovery, close incident]
 ```
 
-Sơ đồ là **một tình huống giả định**, không khẳng định mọi vendor có đúng cấu trúc nhà thầu phụ trên. Phải kiểm chứng data flow thực tế, kể cả log, backup, remote access và hệ thống hỗ trợ.
+This diagram shows a **hypothetical scenario**, not an assertion that every vendor shares that exact subcontractor layout. Verify actual data flows, including logs, backups, remote access, and support tooling.
 
-### 3.2. Trách nhiệm không biến mất khi ký hợp đồng
+### 3.2. Accountability Does Not Vanish Upon Signing a Contract
 
-Hợp đồng có thể phân bổ trách nhiệm vận hành, kiểm tra, hỗ trợ, indemnity hoặc thông báo. Tuy nhiên một câu “vendor chịu hoàn toàn trách nhiệm” không tự xóa các nghĩa vụ của tổ chức theo luật áp dụng hoặc trách nhiệm với chủ thể.
+Contracts allocate operational duties, audits, assistance, indemnities, or notices. Yet a clause saying “vendor bears full liability” never erases the organization's statutory duties or accountability toward data subjects.
 
-**Hợp đồng là một công cụ quản trị; bằng chứng hệ thống và đánh giá pháp lý vẫn cần thiết.**
+**Contracts are governance tools; system evidence and legal evaluation remain indispensable.**
 
-## 4. Chuẩn bị trước sự cố: điều kiện của một phản ứng hiệu quả
+## 4. Pre-Incident Readiness: Prerequisites for Effective Response
 
-Nếu đến lúc vendor báo sự cố mới đi tìm tên vendor, contract, DPO/contact hoặc nơi lưu dữ liệu thì thời gian xử lý dễ bị kéo dài.
+Searching for vendor names, contracts, DPO contacts, or storage locations only after an incident hits wastes critical time.
 
-Trước khi có sự cố, nên duy trì:
+Before incidents occur, maintain:
 
-| Tài sản chuẩn bị | Nội dung tối thiểu |
+| Readiness Asset | Minimum Contents |
 | --- | --- |
-| **Vendor register** | Pháp nhân, owner, dịch vụ, contact khẩn, status, hợp đồng |
-| **Processing/data-flow inventory** | Dữ liệu, purpose, chủ thể, hệ thống nguồn, recipient, vùng xử lý |
-| **Subprocessor map** | Bên xử lý tiếp và luồng dữ liệu, trigger thay đổi |
-| **Access & secrets inventory** | Tài khoản, OAuth grants, API key, webhook, VPN, remote access |
-| **Retention & deletion map** | Dữ liệu chính, logs, cache, backup, thời hạn, quyền |
-| **Incident communication tree** | Security, Privacy, Legal, Product, Vendor Owner, lãnh đạo, truyền thông |
-| **Notification decision playbook** | Ai kiểm tra luật, ai ra quyết định và ai gửi thông báo |
-| **Service dependency map** | Dịch vụ nào phụ thuộc vendor, phương án fallback đã được review |
-| **Evidence collection plan** | Log có thể lấy, nơi lưu an toàn, hash, chain of custody |
-| **Vendor exercise/review** | Kịch bản tabletop, kiểm thử thu hồi token và failover |
+| **Vendor register** | Legal entity, owner, services, emergency contacts, status, contracts |
+| **Processing/data-flow inventory** | Data, purposes, subjects, source systems, recipients, regions |
+| **Subprocessor map** | Onward processors, data flows, change triggers |
+| **Access & secrets inventory** | Accounts, OAuth grants, API keys, webhooks, VPNs, remote access |
+| **Retention & deletion map** | Primary data, logs, caches, backups, TTLs, permissions |
+| **Incident communication tree** | Security, Privacy, Legal, Product, Vendor Owner, leadership, comms |
+| **Notification decision playbook** | Who checks law, who decides, who sends notices |
+| **Service dependency map** | Services relying on vendor, pre-reviewed fallback options |
+| **Evidence collection plan** | Retrievable logs, secure store, hashes, chain of custody |
+| **Vendor exercises/reviews** | Tabletop scenarios, token-revocation and failover tests |
 
-Các tài sản này **không tự là bằng chứng tuân thủ đầy đủ**. Phải kiểm tra chúng phản ánh hệ thống đang chạy, không chỉ giấy tờ phiên bản cũ.
+These assets **do not by themselves prove full compliance**. Verify they mirror live systems rather than outdated paperwork.
 
-### 4.1. Điều khoản incident cần được rà soát trước khi ký
+### 4.1. Incident Clauses to Review Before Signing
 
-Theo vai trò và luật áp dụng, thỏa thuận/vendor addendum có thể cần:
+Depending on roles and applicable law, agreements/addenda may need:
 
-1. Kênh liên hệ khẩn cấp và người chịu trách nhiệm.
-2. Những loại sự cố phải báo và **thời điểm bắt đầu nghĩa vụ báo** theo điều kiện thực tế.
-3. Nội dung thông báo ban đầu và lịch cập nhật.
-4. Hỗ trợ truy xuất log, phân tích phạm vi, forensic và giảm rủi ro.
-5. Bảo toàn bằng chứng có kiểm soát và bảo mật dữ liệu.
-6. Hỗ trợ đánh giá/nghĩa vụ thông báo cơ quan hoặc cá nhân.
-7. Nghĩa vụ của subprocessor và chuỗi thông tin đi lên.
-8. Cách phối hợp containment, khôi phục, kiểm tra an toàn, quyền truy cập.
-9. Hành động xóa/trả dữ liệu, bản sao và quyền khi chấm dứt.
-10. Trách nhiệm khi thay địa bàn, vai trò, mục đích hoặc phát sinh bên nhận mới.
-11. Cơ chế kiểm tra và nhận bằng chứng phù hợp; giới hạn chia sẻ forensic report nhạy cảm.
-12. Điều kiện kết thúc sự cố, RCA, remediation và theo dõi.
+1. Emergency contact channels and accountable personnel.
+2. Reportable incident types and **when reporting obligations start** per facts.
+3. Initial notice contents and update cadence.
+4. Support for log retrieval, scope analysis, forensics, and risk mitigation.
+5. Controlled evidence preservation and data security.
+6. Support for authority or individual notification assessments/duties.
+7. Subprocessor obligations and upward reporting chains.
+8. Coordination for containment, recovery, security checks, and access control.
+9. Post-termination data deletion/return, copies, and permission actions.
+10. Duties when locations, roles, purposes, or new recipients change.
+11. Audit and evidence-sharing rules; bounds on sharing sensitive forensic reports.
+12. Closure criteria, RCA, remediation, and follow-up monitoring.
 
-**Không bịa SLA pháp lý chung.** Hợp đồng có thể đặt thời hạn tác nghiệp nghiêm hơn hoặc khác luật; phải đánh giá đồng thời **mốc theo luật, mốc theo hợp đồng và mốc nội bộ**, không dùng mốc chậm hơn để trì hoãn nghĩa vụ sớm hơn nếu thực sự áp dụng.
+**Never fabricate universal statutory SLAs.** Contracts can set stricter or distinct operational clocks; evaluate **statutory, contractual, and internal timelines** concurrently—never hiding behind a slower contract window if statutory duties trigger earlier.
 
-## 5. Vòng đời xử lý sự cố nhà cung cấp
+## 5. Vendor Incident Handling Lifecycle
 
 ```mermaid
 flowchart TD
-    DETECT[Phát hiện/thông báo vendor] --> REGISTER[Ghi nhận incident & xác thực nguồn tin]
-    REGISTER --> TRIAGE[Khoanh dịch vụ, hệ thống, dữ liệu và thời gian]
-    TRIAGE --> DECIDE{Có nguy cơ hiện hành cần containment?}
-    DECIDE -->|Có| CONTAIN[Giới hạn luồng, token, SDK, quyền]
-    DECIDE -->|Chưa rõ| MONITOR[Điều tra có kiểm soát & theo dõi]
-    CONTAIN --> ASSESS[Đánh giá CIA, privacy harms, subject impact]
+    DETECT[Detection / vendor notice] --> REGISTER[Log incident & verify reporting source]
+    REGISTER --> TRIAGE[Scope services, systems, data, and timeframe]
+    TRIAGE --> DECIDE{Active exposure needing containment?}
+    DECIDE -->|Yes| CONTAIN[Restrict flows, tokens, SDKs, permissions]
+    DECIDE -->|Unclear| MONITOR[Controlled investigation & monitoring]
+    CONTAIN --> ASSESS[Assess CIA, privacy harms, subject impact]
     MONITOR --> ASSESS
-    ASSESS --> LEGAL[Review luật, vai trò và quyết định thông báo]
-    LEGAL --> COORD[Phối hợp vendor, subprocessor, subjects/authority khi cần]
-    COORD --> REMEDIATE[Khắc phục và khôi phục theo tiêu chí]
-    REMEDIATE --> VALIDATE[Kiểm chứng dữ liệu, quyền, token, jobs và vendor evidence]
-    VALIDATE --> GATE{Đủ điều kiện đóng hoặc bật lại?}
-    GATE -->|Chưa| REMEDIATE
-    GATE -->|Đủ| CLOSE[Đóng phần việc có bằng chứng]
+    ASSESS --> LEGAL[Review law, roles, and notification decision]
+    LEGAL --> COORD[Coordinate vendor, subprocessors, subjects/authorities if needed]
+    COORD --> REMEDIATE[Remediate and recover per criteria]
+    REMEDIATE --> VALIDATE[Verify data, permissions, tokens, jobs, and vendor evidence]
+    VALIDATE --> GATE{Ready to close or re-enable?}
+    GATE -->|Not yet| REMEDIATE
+    GATE -->|Ready| CLOSE[Close work with evidence]
     CLOSE --> LEARN[RCA, CAPA, contract & risk review]
 ```
 
-Các bước có thể **diễn ra song song**. Ví dụ containment không nhất thiết chờ vendor kết luận hết phạm vi, nhưng thông báo đối ngoại cần bảo đảm **đúng sự thật và đúng nghĩa vụ**. Một kết luận mới có thể khiến phải mở lại đánh giá đã đưa ra trước đó.
+Steps can **run in parallel**. Containment need not wait for final vendor scoping, yet external notifications must remain **factually accurate and legally grounded**. New conclusions may require reopening prior assessments.
 
-### 5.1. Các mốc thời gian phải được ghi riêng
+### 5.1. Record Distinct Timestamps Separately
 
-- **Event time:** lúc sự kiện thật xảy ra, có thể chưa xác định.
-- **Vendor discovery time:** khi vendor phát hiện.
-- **Vendor knowledge/assessment time:** thời điểm vendor có thông tin theo yêu cầu pháp luật/hợp đồng nếu có.
-- **Vendor notification time:** vendor gửi và bên mình nhận.
-- **Organization discovery/knowledge time:** theo khung áp dụng và dữ kiện có thể chứng minh.
-- **Containment action time:** khi quyền/luồng thực sự bị hạn chế.
-- **Legal decision time:** lúc có kết luận thông báo hoặc quyết định chưa đủ thông tin.
-- **Recovery validation time:** lúc đã kiểm tra phục hồi.
-- **Closure time:** khi các nghĩa vụ theo dõi và khắc phục được xử lý hoặc được phân công tiếp.
+- **Event time:** when the actual incident occurred (may be unknown initially).
+- **Vendor discovery time:** when the vendor detected it.
+- **Vendor knowledge/assessment time:** when the vendor gained statutory/contractual awareness if applicable.
+- **Vendor notification time:** sent by vendor and received by us.
+- **Organization discovery/knowledge time:** per applicable framework and demonstrable facts.
+- **Containment action time:** when permissions/flows were actually restricted.
+- **Legal decision time:** when notification conclusion or insufficient-facts hold was recorded.
+- **Recovery validation time:** when recovery checks passed.
+- **Closure time:** when main duties closed or follow-up items transferred.
 
-Không “điều chỉnh” thời gian đầu chỉ vì vendor cập nhật bản thông báo sau; giữ lịch sử và nguồn của mỗi timestamp.
+Never “backdate or adjust” initial timestamps when vendors issue updates; preserve history and source per timestamp.
 
-## 6. Tiếp nhận thông báo: xác thực nguồn trước khi hành động nguy hiểm
+## 6. Intake Verification: Authenticate the Source Before Risky Actions
 
-Một email với tiêu đề “URGENT: Vendor breached, click here” có thể là **phishing** lợi dụng sự cố thật.
+An email titled “URGENT: Vendor breached, click here” may be **phishing** exploiting real news.
 
-Các bước thực hành:
+Practical steps:
 
-1. Ghi lại nội dung, người nhận, thời điểm và kênh.
-2. Kiểm tra domain, chữ ký, ticket và người liên hệ qua **kênh đã biết trước**.
-3. Không nhập password hoặc tải tool mới theo một link không xác minh.
-4. Kiểm tra incident advisory/status chính thức khi có quyền tiếp cận.
-5. Liên hệ vendor qua account manager/security contact đã có trong registry.
-6. Xác minh phạm vi tenant, dịch vụ, khu vực và loại dữ liệu trước khi kết luận.
-7. Không gửi thêm danh sách dữ liệu chủ thể cho email đáng ngờ để “xác nhận ảnh hưởng”.
-8. Ghi `source_verified` và phương pháp xác minh; nguồn chưa xác minh vẫn có thể kích hoạt **cảnh giác/giới hạn tạm** theo rủi ro.
+1. Log contents, recipients, timestamps, and channel.
+2. Verify domain, signatures, tickets, and contacts via **pre-established channels**.
+3. Never enter passwords or download tools from unverified links.
+4. Check official incident advisories/status pages where accessible.
+5. Contact the vendor via the account manager or security contact in the registry.
+6. Confirm affected tenants, services, regions, and data types before concluding.
+7. Never email lists of data subjects to suspicious addresses to “confirm impact.”
+8. Record `source_verified` and verification method; unverified alerts can still trigger **cautious interim controls** by risk.
 
-### 6.1. Khi thông báo rất ít thông tin
+### 6.1. When Notices Provide Very Little Detail
 
-Vendor có thể chỉ biết “có dấu hiệu bất thường”. Đội phản ứng cần **mở investigation**, gán severity sơ bộ và đặt câu hỏi có cấu trúc.
+A vendor might only report “signs of unusual activity.” Responders must **open an investigation**, assign preliminary severity, and send structured questions.
 
-Không nên chờ báo cáo cuối mới bảo vệ token có nguy cơ bị lộ. Nhưng cũng không tuyên bố tất cả dữ liệu cá nhân đã bị đánh cắp chỉ vì có advisory chung.
+Do not wait for the final report before protecting potentially exposed tokens. Equally, never announce all personal data were stolen based purely on a generic advisory.
 
-## 7. Bộ câu hỏi cần gửi nhà cung cấp
+## 7. Questions to Send to the Vendor
 
-| Câu hỏi | Vì sao cần |
+| Question | Why Needed |
 | --- | --- |
-| Sự cố bắt đầu/phát hiện/ngăn chặn khi nào, theo timezone nào? | Tái dựng timeline và đánh giá nghĩa vụ |
-| Dịch vụ, tenant, environment, region nào bị ảnh hưởng? | Phân biệt ảnh hưởng chung với dữ liệu của mình |
-| Actor/credential/asset nào bị kiểm soát? | Đánh giá khả năng truy cập dữ liệu |
-| Có bằng chứng truy cập, đọc, sao chép, chỉnh sửa, xóa, mã hóa không? | Xác định confidentiality/integrity/availability |
-| Những data categories/fields nào vendor lưu hoặc xử lý? | Phạm vi cá nhân và độ nhạy |
-| Có attachment, nội dung thư, access token, link đăng nhập hay dữ liệu thanh toán? | Mức ảnh hưởng và hành động phòng vệ |
-| Những nhóm chủ thể và bản ghi nào có thể liên quan? | Đánh giá người dùng và nghĩa vụ |
-| Có tài nguyên, key hoặc log của **khách hàng khác** bị lẫn không? | Rủi ro cross-tenant |
-| Có subprocessor hoặc vùng hỗ trợ từ xa liên quan không? | Dòng dữ liệu và chuyển tiếp |
-| Vendor đã containment gì, lúc nào và dựa trên bằng chứng nào? | Đánh giá phần còn rủi ro |
-| Có dấu hiệu attacker persistence hoặc data exfil route chưa xử lý? | Quyết định bật lại |
-| Có ảnh hưởng đến tính toàn vẹn hoặc khả dụng của dữ liệu không? | Khôi phục và hậu quả cho cá nhân |
-| Chúng ta cần rotate/revoke gì, thay cấu hình nào? | Hành động kỹ thuật của mình |
-| Log, artifacts, indicators nào có thể chia sẻ an toàn? | Forensic và xác minh |
-| Vendor còn thiếu thông tin gì, khi nào cập nhật? | Quản lý bất định |
-| Có nghĩa vụ hỗ trợ notification hoặc DSAR gì? | Phân định và điều phối |
-| Bản sao còn tồn tại ở đâu: logs, queue, backup, subprocessor? | Retention, deletion và follow-up |
-| Có thể cung cấp RCA/CAPA và bằng chứng fix không? | Recovery criteria và tránh tái diễn |
+| When did the incident start/get detected/get contained, and in what timezone? | Reconstruct timeline and evaluate duties |
+| Which services, tenants, environments, and regions are affected? | Separate general outage from our data |
+| Which actors/credentials/assets were compromised? | Assess data-access plausibility |
+| Any evidence of access, reading, copying, editing, deletion, or encryption? | Establish confidentiality/integrity/availability |
+| Which data categories/fields does the vendor store or process? | Personal scope and sensitivity |
+| Were attachments, email bodies, access tokens, login links, or payment data involved? | Impact severity and defensive steps |
+| Which subject groups and records may be involved? | Assess affected users and duties |
+| Were **other customers'** resources, keys, or logs mixed? | Cross-tenant risk |
+| Are subprocessors or remote support regions involved? | Data lineage and onward transfers |
+| What containment did the vendor apply, when, and on what evidence? | Evaluate remaining exposure |
+| Any unresolved attacker persistence or exfiltration paths? | Inform re-enablement decisions |
+| Any impact on data integrity or availability? | Recovery and individual harm |
+| What must we rotate/revoke, or what configs must change? | Our own technical actions |
+| Which logs, artifacts, or indicators can be shared safely? | Forensics and verification |
+| What facts are still missing, and when is the next update? | Manage uncertainty |
+| What notification or DSAR assistance applies? | Allocate and coordinate |
+| Where do copies live: logs, queues, backups, subprocessors? | Retention, deletion, and follow-up |
+| Can you provide RCA/CAPA and fix verification evidence? | Recovery criteria and recurrence prevention |
 
-**Không cần gửi toàn bộ database khách hàng cho vendor để họ lọc**. Ưu tiên định danh sự kiện hoặc mã tham chiếu tối thiểu, kênh được bảo vệ và cơ chế đối soát có phạm vi.
+**Never send the entire customer database to the vendor so they can filter.** Prefer event IDs or minimal reference keys over secured channels and scoped reconciliation.
 
-## 8. Triage: dữ liệu nào thực sự có khả năng bị ảnh hưởng?
+## 8. Triage: Which Data Are Actually Likely Affected?
 
-Một vendor có thể có nhiều hệ thống; không phải hệ thống nào cũng lưu cùng dữ liệu.
+A vendor operates multiple subsystems; not all store the same data.
 
-Ví dụ nhà cung cấp email:
+Example email provider:
 
-| Hệ thống vendor | Dữ liệu có thể tồn tại theo hợp đồng/cấu hình | Cần xác minh |
+| Vendor Subsystem | Data Potentially Present per Contract/Config | What to Verify |
 | --- | --- | --- |
-| API gửi thư | Email, template variables, ticket reference | Có lưu request body, trong bao lâu? |
-| Delivery queue | Địa chỉ, nội dung thư và trạng thái | TTL và bản sao khi retry |
-| Suppression list | Email/nhận diện hạn chế gửi | Căn cứ lưu và quyền |
-| Dashboard support | Logs, ticket và snapshot nội dung | Quyền support và truy cập thực |
-| Delivery logs | Event timestamp, recipient, IP hoặc metadata | Độ chi tiết, retention |
-| Subprocessor | Phần dữ liệu cần cho chuyển thư | Bên nào và vùng nào? |
-| Backup/archival | Bản sao phục hồi hoặc nghĩa vụ lưu | Có thể truy cập plaintext? |
-| Công cụ giám sát | Trace, request ID, lỗi gửi | Có PII trong trace không? |
+| Mail dispatch API | Email, template variables, ticket ref | Are request bodies persisted, and for how long? |
+| Delivery queue | Addresses, message content, statuses | TTL and retry copies |
+| Suppression list | Restricted emails/identifiers | Retention grounds and access |
+| Support dashboard | Logs, tickets, content snapshots | Support permissions and actual views |
+| Delivery logs | Timestamps, recipients, IPs, metadata | Granularity and retention |
+| Subprocessors | Data subset needed for mail routing | Which entities and regions? |
+| Backups/archives | Recovery copies or statutory retention | Plaintext accessibility? |
+| Monitoring tools | Traces, request IDs, send errors | Any PII inside traces? |
 
-Bảng này là **danh mục giả định để hỏi**, không khẳng định mọi provider giữ email hay dữ liệu cụ thể ở tất cả các nơi trên.
+This table is a **hypothetical checklist for inquiry**, not an assertion that every provider stores identical data in all locations.
 
-### 8.1. Ba mức phạm vi cần ghi
+### 8.1. Three Scope Tiers to Record
 
-- **Confirmed affected:** có bằng chứng dữ liệu/bản ghi bị truy cập, sửa, mất hoặc trở nên không khả dụng.
-- **Plausibly affected / exposure window:** dữ liệu có thể đã bị tiếp cận theo quyền và thời điểm bị xâm nhập, cần điều tra.
-- **Currently no evidence / unknown:** chưa thấy bằng chứng hoặc chưa có đủ log; phải mô tả **giới hạn kiểm tra**, không thay bằng “an toàn tuyệt đối”.
+- **Confirmed affected:** evidence proves records/data were accessed, altered, lost, or unavailable.
+- **Plausibly affected / exposure window:** data could have been reached under compromised permissions and timeframe; needs investigation.
+- **Currently no evidence / unknown:** no proof found yet or insufficient logs; document **inspection limits** rather than claiming “guaranteed safe.”
 
-Một đợt forensic có thể làm thay đổi từng mức. Cần cập nhật báo cáo, quyết định kỹ thuật và communication khi phạm vi biến động.
+Forensics can shift items between tiers. Update reports, technical controls, and communications whenever scope evolves.
 
-### 8.2. Lập tập chủ thể bị ảnh hưởng không thu thừa
+### 8.2. Build Affected Subject Sets Without Over-Collecting
 
-Sử dụng data lineage và vendor account data:
+Use data lineage and vendor account metadata:
 
 ```text
 affected_vendor_tenant
@@ -289,310 +289,310 @@ affected_vendor_tenant
 + outbound_delivery_records
 + field/payload schema versions
 + recipient-subprocessor paths
-→ estimated/confirmed affected subjects
+-> estimated/confirmed affected subjects
 ```
 
-Không export nguyên bảng học viên vào máy analyst để đếm. Dùng truy vấn **theo khoảng thời gian, tenant và activity**, ưu tiên mã tham chiếu được quản trị; chuyển danh tính đầy đủ chỉ cho nhóm thực sự có nhiệm vụ liên hệ theo điều kiện phù hợp.
+Do not export the full learner table onto an analyst's laptop to count rows. Query **by time window, tenant, and activity**, preferring governed reference keys; release full contact identities solely to teams authorized to notify under valid conditions.
 
-## 9. Đánh giá tác động đối với chủ thể: CIA không chỉ là số bản ghi
+## 9. Impact Assessment on Individuals: CIA Is More Than Record Counts
 
-| Tác động | Ví dụ với vendor | Hậu quả có thể tới cá nhân |
+| Impact | Vendor Example | Potential Harm to Individuals |
 | --- | --- | --- |
-| **Confidentiality** | Email và metadata tài khoản bị lộ | Phishing có mục tiêu, quấy rối, lộ tham gia khóa |
-| **Integrity** | Trạng thái hoàn thành khóa bị sửa | Mất chứng nhận, đánh giá sai |
-| **Availability** | Nền tảng lưu tiến độ không sẵn sàng | Không truy cập được bài học/hồ sơ khi cần |
-| **Linkability** | Dataset pseudonym gắn được với người thật | Theo dõi, tạo hồ sơ ngoài kỳ vọng |
-| **Purpose misuse** | Vendor dùng ticket cho training riêng | Mất quyền kiểm soát, suy luận nhạy cảm |
-| **Identity/credential misuse** | Token reset hoặc link đăng nhập bị lộ | Chiếm tài khoản hoặc truy cập trái phép |
-| **Financial/safety** | Dữ liệu thanh toán/liên hệ bị dùng gian lận | Thiệt hại tiền bạc, an toàn |
-| **Discrimination/profiling** | Điểm hoặc thông tin đặc biệt bị lộ | Kỳ thị, tác động cơ hội học/làm |
+| **Confidentiality** | Emails and account metadata exposed | Targeted phishing, harassment, revealing course enrollment |
+| **Integrity** | Course completion statuses altered | Lost certificates, inaccurate evaluations |
+| **Availability** | Progress store unavailable | Unable to access lessons or records when needed |
+| **Linkability** | Pseudonymous dataset linked to real people | Tracking, unexpected profiling |
+| **Purpose misuse** | Vendor trains on tickets unauthorized | Loss of control, sensitive inferences |
+| **Identity/credential misuse** | Reset tokens or login links leaked | Account takeover or unauthorized access |
+| **Financial/safety** | Payment/contact data exploited for fraud | Financial loss, personal safety risk |
+| **Discrimination/profiling** | Grades or sensitive info exposed | Stigma, harm to education/job prospects |
 
-Không tự quy đổi **số record** thành mức rủi ro duy nhất. Một hồ sơ rất nhạy cảm có thể gây hại nghiêm trọng hơn hàng nghìn event thống kê; mặt khác số lượng lớn làm phạm vi hậu quả tăng.
+Never convert **record count** alone into a single risk score. One highly sensitive record can cause harsher harm than thousands of statistical events; conversely, massive volume widens collective harm.
 
-### 9.1. Những yếu tố cần đánh giá
+### 9.1. Factors to Evaluate
 
-1. Loại dữ liệu, tính nhạy cảm theo bối cảnh.
-2. Số người/bản ghi và mức chắc chắn.
-3. Có trẻ em hoặc nhóm dễ bị tổn thương không.
-4. Khả năng liên kết với dữ liệu ngoài.
-5. Credential, token, dữ liệu định danh hoặc hành vi nào bị tác động.
-6. Người đã/ có thể nhận dữ liệu và khả năng lạm dụng.
-7. Thời gian dữ liệu có thể bị truy cập.
-8. Biện pháp bảo vệ có **thực sự hiệu quả** không (ví dụ mã hóa và bảo vệ khóa).
-9. Tác động tới quyền/truy cập/sửa/xóa và nghĩa vụ cung cấp dịch vụ.
-10. Các biện pháp đã containment có giảm rủi ro còn lại không.
-11. Có hệ quả pháp lý, hợp đồng hoặc hoạt động ở nhiều khu vực không.
-12. Mức bất định và nguồn bằng chứng tương ứng.
+1. Data types and contextual sensitivity.
+2. Subject/record count and certainty level.
+3. Presence of children or vulnerable groups.
+4. Linkability with external datasets.
+5. Compromised credentials, tokens, identifiers, or behavioral records.
+6. Who received or could access data, and misuse plausibility.
+7. Duration of potential exposure.
+8. Whether safeguards were **genuinely effective** (e.g., encryption and key protection).
+9. Impact on rights, access/rectification/erasure, and service delivery duties.
+10. Whether containment reduced residual risk.
+11. Multi-jurisdictional legal or contractual consequences.
+12. Uncertainty levels and supporting evidence sources.
 
-### 9.2. Mã hóa không phải lá bùa miễn đánh giá
+### 9.2. Encryption Is Not a Blanket Exemption from Assessment
 
-Nếu dữ liệu được mã hóa và khóa không bị lộ, rủi ro truy cập nội dung có thể thấp hơn; nhưng cần kiểm tra thuật toán, cách quản lý khóa, secret, endpoint và **dữ liệu ở trạng thái xử lý**. Token, metadata hoặc khóa đi kèm có thể bị lộ dù database mã hóa.
+If data were encrypted and keys stayed uncompromised, content exposure risk may be lower; still verify algorithms, key custody, secrets, endpoints, and **data during processing**. Tokens, metadata, or co-located keys may leak even when databases are encrypted.
 
-Không tự kết luận “encrypted therefore no incident” hoặc “encrypted therefore no notification” mà không phân tích theo luật/rủi ro.
+Never conclude “encrypted therefore no incident” or “encrypted therefore no notification” without legal and risk analysis.
 
-## 10. Quyết định containment: ngăn trong phạm vi bị ảnh hưởng
+## 10. Containment Decisions: Bound Within Affected Scope
 
-Các biện pháp có thể bao gồm:
+Measures may include:
 
-- Tạm dừng chia sẻ dữ liệu cá nhân sang recipient hoặc pipeline bị ảnh hưởng.
-- Thu hồi/rotate API keys, OAuth grants, client secrets, webhook secrets và account sessions.
-- Giới hạn quyền vendor remote support và quyền quản trị tạm thời.
-- Tắt SDK/event mới, webhook hoặc bulk export liên quan.
-- Cô lập queue/DLQ để ngăn retry gửi dữ liệu thêm.
-- Chặn outbound domain/route bị ảnh hưởng theo policy và network.
-- Áp dụng data minimization hoặc chế độ vận hành giảm chức năng.
-- Giữ đường dự phòng được phê duyệt cho hoạt động thiết yếu, nếu đủ điều kiện.
-- Theo dõi dấu hiệu rò rỉ và kiểm tra audit theo phạm vi tối thiểu.
+- Pausing personal data sharing to affected recipients or pipelines.
+- Revoking/rotating API keys, OAuth grants, client secrets, webhook secrets, and sessions.
+- Restricting vendor remote support and temporary admin permissions.
+- Disabling affected SDKs/events, webhooks, or bulk exports.
+- Isolating queues/DLQs to stop retries from pushing more data.
+- Blocking affected outbound domains/routes via policy and network controls.
+- Applying stricter data minimization or degraded-feature mode.
+- Preserving pre-approved fallbacks for essential activities where eligible.
+- Monitoring for leakage and running minimal-scope audit checks.
 
-### 10.1. Cân bằng với an toàn và tính liên tục
+### 10.1. Balance Safety with Continuity
 
-Không phải mọi sự cố vendor đều cần **tắt mọi hệ thống**. Ví dụ email giao dịch có thể cần cho xác thực và truy cập tài khoản; dừng nó có thể làm người dùng mất quyền sử dụng dịch vụ.
+Not every vendor incident demands **shutting down all systems**. Transactional emails may be vital for authentication and account access; killing them blindly can lock users out of essential services.
 
-Tổ chức nên:
+Organizations should:
 
-1. Xác định **luồng nào có thể bị ảnh hưởng**.
-2. Nếu có rủi ro cao, ưu tiên containment phần có thể tiết lộ thêm dữ liệu.
-3. Đánh giá hậu quả của việc ngừng dịch vụ đối với cá nhân.
-4. Nếu có fallback, chỉ dùng **bên nhận và purpose đã được đánh giá**; không tự đưa dữ liệu sang nhà cung cấp chưa review.
-5. Ghi quyết định, người phê duyệt, điều kiện và thời điểm kiểm tra lại.
-6. Điều chỉnh phạm vi khi có chứng cứ mới.
+1. Pinpoint **which flows are plausibly affected**.
+2. For high risks, prioritize containing paths that expose further data.
+3. Weigh service-interruption harm to individuals.
+4. If falling back, use **only pre-assessed recipients and purposes**—never route data to an unvetted vendor.
+5. Record decisions, approvers, conditions, and review timestamps.
+6. Adjust scope as new evidence arrives.
 
-Đây là **fail-safe theo hoạt động**, không phải một cờ `blockAllVendors` cho toàn hệ thống.
+This is **activity-scoped fail-safe**, not a global `blockAllVendors` switch.
 
-### 10.2. Không làm hỏng bằng chứng khi containment
+### 10.2. Do Not Destroy Evidence During Containment
 
-Thu hồi token nhanh có thể quan trọng, nhưng cần lưu **metadata và log cần thiết** trước hoặc song song trong phạm vi an toàn. Không giữ token hoạt động chỉ để “có bằng chứng”; thường có thể bảo toàn reference, sự kiện và bản sao forensic được bảo vệ thay vì giữ credential còn sử dụng được.
+Rapid token revocation matters, yet capture **essential metadata and logs** beforehand or in parallel safely. Never leave compromised tokens active merely “for evidence”; preserve references, events, and protected forensic snapshots instead of live usable credentials.
 
-## 11. Thu thập và bảo toàn bằng chứng không tạo sự cố privacy thứ hai
+## 11. Gathering and Preserving Evidence Without Causing a Second Privacy Incident
 
-Forensic evidence có thể chứa dữ liệu cá nhân, credentials, log IP và nội dung tin nhắn. Việc điều tra cần được **giới hạn mục đích và đặc quyền**.
+Forensic evidence often holds personal data, credentials, IP logs, and message contents. Investigations require **strict purpose limitation and least privilege**.
 
-### 11.1. Chain of custody đơn giản
+### 11.1. Simple Chain of Custody
 
-| Trường | Mục tiêu |
+| Field | Objective |
 | --- | --- |
-| Evidence ID | Định danh duy nhất |
-| Source/collector | Ai và từ hệ thống nào |
-| Collection timestamp/timezone | Khi lấy và theo nguồn thời gian |
+| Evidence ID | Unique identifier |
+| Source/collector | Who collected it and from which system |
+| Collection timestamp/timezone | When captured and clock source |
 | Source range | Tenant/service/time window |
-| Integrity hash | Phát hiện file bị đổi, không tự chứng minh tính xác thực nguồn |
-| Storage location | Kho có kiểm soát và encryption |
-| Access log | Ai mở/chuyển bằng chứng và vì sao |
-| Transformation log | Redaction, filtering, export đã làm |
-| Retention/hold | Khi nào xét xóa hoặc bảo toàn |
-| Disclosure record | Bằng chứng đã chuyển cho vendor, cơ quan, luật sư hay forensic firm |
+| Integrity hash | Detects file tampering (does not itself prove source authenticity) |
+| Storage location | Access-controlled, encrypted repository |
+| Access log | Who opened/transferred evidence and why |
+| Transformation log | Redactions, filters, exports applied |
+| Retention/hold | When to review for deletion or legal preservation |
+| Disclosure record | Evidence shared with vendors, authorities, counsel, or forensic firms |
 
-### 11.2. Không copy toàn bộ PII vào chat hoặc ticket
+### 11.2. Never Paste Full PII into Chat or Tickets
 
-Những lỗi phổ biến:
+Common mistakes:
 
-- Dán nguyên request body, token hoặc hồ sơ nhạy cảm vào kênh chat rộng.
-- Đính kèm export lớn trong ticket vendor không được đánh giá.
-- Gửi log tới tài khoản email cá nhân của nhân viên.
-- Cho mọi người trong incident channel xem ảnh giấy tờ hoặc dữ liệu sức khỏe.
-- Giữ bản forensic trên máy cá nhân không có owner.
-- Đưa dữ liệu sự cố vào một công cụ AI ngoài hợp đồng để “tóm tắt nhanh”.
+- Pasting raw request bodies, tokens, or sensitive profiles into broad incident channels.
+- Attaching giant exports to unassessed vendor tickets.
+- Forwarding logs to staff personal emails.
+- Letting everyone in an incident bridge view ID scans or health records.
+- Keeping forensic dumps on unowned personal laptops.
+- Feeding incident data into uncontracted AI tools for “quick summaries.”
 
-Ưu tiên **scope, masking, hash an toàn, quyền theo nhiệm vụ**, truy vết việc truy cập và retention riêng cho evidence. Một incident được điều tra nghiêm túc không đồng nghĩa được phép dùng dữ liệu cho mục đích khác.
+Prefer **scoping, masking, secure hashing, role-based access**, access auditing, and dedicated evidence retention. Investigating a serious incident does not authorize repurposing data.
 
-## 12. Phân công điều phối: một người không thể tự làm hết
+## 12. Coordination Roles: One Person Cannot Do Everything
 
-| Công việc | Incident Commander / Security | Privacy Owner | Legal / DPO theo vai trò | Vendor Owner | Data/Processing Owner | Engineering/SRE |
+| Task | Incident Commander / Security | Privacy Owner | Legal / DPO per role | Vendor Owner | Data/Processing Owner | Engineering/SRE |
 | --- | --- | --- | --- | --- | --- | --- |
-| Nhận và xác minh advisory | **A/R** | I | I | R liên hệ | I | C |
-| Khoanh hệ thống và credential | **A** kỹ thuật | C tác động | I | R vendor facts | C | **R** |
-| Xác định dữ liệu/chủ thể | R evidence | R privacy impact | C | R dữ kiện vendor | **A/R** data scope | R data lineage |
-| Đánh giá nghĩa vụ luật/thông báo | C | **R** điều phối | **A/chuyên môn** theo thẩm quyền | C vendor | C | C bằng chứng |
-| Quyết định ngừng/fallback luồng | **A** ứng phó kỹ thuật theo governance | C | C nếu nghĩa vụ | C | **R** ảnh hưởng nghiệp vụ | **R** thực thi |
-| Thông tin cho chủ thể | C facts | **A/R** privacy communication | C review | C đồng bộ lời vendor | C | I |
-| Phối hợp quyền chủ thể | C | **A/R** workflow | C ngoại lệ | R vendor action | R tập dữ liệu | R execution |
-| Khôi phục và xác minh kiểm soát | **A** security readiness | C privacy conditions | C khi cần | R vendor evidence | C nghiệp vụ | **R** kỹ thuật |
-| RCA/CAPA và vendor recertification | **A/R** | R privacy lessons | C | **R** contractual follow-up | C | **R** controls |
-| Đóng incident và phần tồn | **A** theo governance | R rights/legal tasks | C | R hợp đồng | C | R monitoring |
+| Intake and verify advisory | **A/R** | I | I | R contact | I | C |
+| Isolate systems and credentials | **A** technical | C impact | I | R vendor facts | C | **R** |
+| Determine data/subjects | R evidence | R privacy impact | C | R vendor facts | **A/R** data scope | R data lineage |
+| Assess law/notification duties | C | **R** coordination | **A/specialist** per authority | C vendor | C | C evidence |
+| Decide flow halt/fallback | **A** tech response per governance | C | C if statutory | C | **R** business impact | **R** execution |
+| Notify data subjects | C facts | **A/R** privacy comms | C review | C align vendor text | C | I |
+| Coordinate subject rights | C | **A/R** workflow | C exceptions | R vendor action | R datasets | R execution |
+| Recover and verify controls | **A** security readiness | C privacy conditions | C when needed | R vendor evidence | C business | **R** technical |
+| RCA/CAPA and vendor recertification | **A/R** | R privacy lessons | C | **R** contractual follow-up | C | **R** controls |
+| Close incident and residuals | **A** per governance | R rights/legal tasks | C | R contracts | C | R monitoring |
 
-**RACI là ví dụ tổ chức**, không tự xác định controller, processor hoặc chức năng DPO theo luật. Một người có thể mang nhiều vai trò ở tổ chức nhỏ, nhưng cần quản trị xung đột, quyền phê duyệt, giám sát và bằng chứng tương xứng.
+**RACI is an organizational illustration**, not a legal determination of controller, processor, or statutory DPO duties. One person may fill multiple hats in smaller orgs, yet manage conflicts, approval rights, oversight, and proportionate evidence.
 
-### 12.1. Incident commander không tự quyết kết luận pháp lý
+### 12.1. Incident Commanders Do Not Unilaterally Make Legal Rulings
 
-Nhóm Security có thể xác định thông số kỹ thuật và containment, nhưng việc áp dụng quy định thông báo, quyền và nghĩa vụ hợp đồng cần sự tham gia đúng vai trò. Ngược lại, Legal cần dữ kiện kỹ thuật đủ rõ và có mức bất định, không chỉ một câu “vendor hacked”.
+Security establishes technical facts and containment, while applying notification statutes, rights, and contract terms requires the proper legal/privacy roles. Conversely, Legal needs crisp technical facts with explicit uncertainty—never just “vendor got hacked.”
 
-## 13. Ma trận quyết định thông báo: tách các mối quan hệ
+## 13. Notification Decision Matrix: Separate Relationships
 
-| Cặp gửi–nhận | Nội dung | Cần đánh giá |
+| Sender–Receiver Pair | Contents | What to Evaluate |
 | --- | --- | --- |
-| **Vendor → Tổ chức** | Advisory, dữ liệu bị ảnh hưởng, timeline, evidence | Nghĩa vụ vendor theo vai trò/hợp đồng và luật |
-| **Vendor → Subprocessor hoặc ngược lại** | Chuỗi điều tra và containment | Onward processing, trách nhiệm chuyển báo cáo |
-| **Tổ chức → Cơ quan có thẩm quyền** | Nếu luật áp dụng yêu cầu | Ngưỡng, thời hạn, format, cơ quan, nội dung |
-| **Tổ chức → Chủ thể dữ liệu** | Nếu có nghĩa vụ hoặc phương án bảo vệ phù hợp | Mức nguy cơ, tính rõ ràng, hành động người dùng cần |
-| **Tổ chức → Đối tác khác** | Nếu họ cần ngăn thiệt hại hoặc thực hiện nghĩa vụ | Phạm vi thông tin và bảo mật |
-| **Tổ chức → Nhân viên/nội bộ** | Chỉ những người cần hành động | Không lan truyền PII hoặc kết luận chưa có bằng chứng |
-| **Tổ chức → Công chúng/truyền thông** | Khi có nghĩa vụ hoặc quyết định được review | Đúng sự thật, nhất quán, không tiết lộ dữ liệu thêm |
+| **Vendor → Organization** | Advisory, affected data, timeline, evidence | Vendor duties by role/contract and law |
+| **Vendor → Subprocessor or vice versa** | Joint investigation and containment | Onward processing, upward reporting duties |
+| **Organization → Competent authority** | Where required by applicable law | Thresholds, deadlines, formats, authority, contents |
+| **Organization → Data subjects** | Where mandatory or protective | Harm level, clarity, actionable user steps |
+| **Organization → Other partners** | Where needed to curb harm or meet duties | Information scope and confidentiality |
+| **Organization → Staff/internal** | Strictly need-to-know for action | Avoid spreading PII or unverified conclusions |
+| **Organization → Public/media** | When obligated or approved | Factually accurate, consistent, no extra data leaks |
 
-### 13.1. Một incident có thể kích hoạt nhiều đồng hồ
+### 13.1. One Incident Can Start Multiple Clocks
 
-Cần lưu:
+Record:
 
-- Thời điểm vendor phát hiện;
-- Thời điểm tổ chức nhận thông tin;
-- Thời điểm tổ chức có nhận biết theo tiêu chuẩn luật áp dụng, nếu khác;
-- Thời điểm nhận dữ kiện mới làm thay đổi mức độ;
-- Các deadline nội bộ/hợp đồng/luật **đã được Legal xác minh**;
-- Thời điểm quyết định báo hoặc không báo, lý do;
-- Thời điểm gửi, bằng chứng gửi và bổ sung thông tin.
+- When the vendor detected the incident;
+- When the organization received the notice;
+- When the organization gained awareness under applicable legal standards, if different;
+- When new facts changed severity;
+- **Legally verified** internal/contractual/statutory deadlines;
+- When notify/do-not-notify decisions were made, and rationale;
+- Dispatch timestamps, proof of sending, and supplemental updates.
 
-**Không tự đưa ra một deadline pháp lý chung** hoặc giả định nghĩa vụ của processor giống controller ở mọi nơi. Một hợp đồng quy định vendor phải thông báo “ngay” cũng cần được diễn giải theo điều khoản và luật, không suy thành một con số do kỹ sư đặt.
+**Never state one universal statutory deadline** or assume processor duties mirror controller duties everywhere. Contractual terms requiring “prompt” notice must be interpreted via contract and law rather than an engineer-invented hour cap.
 
-### 13.2. Thông báo sơ bộ có thể cần cập nhật
+### 13.2. Preliminary Notices May Need Updates
 
-Khi chưa có toàn bộ thông tin, một khung pháp luật hoặc hợp đồng có thể cho phép/yêu cầu báo ban đầu và bổ sung sau theo điều kiện. Không chờ báo cáo cuối nếu thực sự có nghĩa vụ sớm hơn; nhưng **không bịa số liệu hoặc khẳng định chắc chắn**.
+When full facts are unavailable, laws or contracts may permit/require initial notices followed by updates. Do not delay past earlier statutory obligations waiting for final reports—yet **never fabricate numbers or overstate certainty**.
 
-Câu chữ nên phân biệt:
+Phrase communications carefully:
 
-- “Đã xác nhận …”
-- “Theo thông tin nhà cung cấp cung cấp tính đến thời điểm …”
-- “Chưa xác định được …”
-- “Chúng tôi đã tạm dừng/thu hồi …”
-- “Những hành động bảo vệ tài khoản được khuyến nghị là …” khi thực sự phù hợp.
+- “Confirmed…”
+- “Based on vendor information as of…”
+- “Not yet determined…”
+- “We have suspended/revoked…”
+- “Recommended account protection steps are…” where genuinely warranted.
 
-Không dùng câu “không có rủi ro” khi vẫn còn bất định đáng kể.
+Never state “zero risk” while substantial uncertainty persists.
 
-## 14. Thông điệp cho người dùng phải giúp họ hành động
+## 14. User Messages Must Enable Protective Action
 
-Một thông báo đúng trách nhiệm nên đủ để người nhận hiểu:
+A responsible notice gives recipients enough clarity to understand:
 
-1. Sự cố liên quan dịch vụ nào, theo mức thông tin xác thực.
-2. Loại dữ liệu nào của họ có thể hoặc đã bị ảnh hưởng, với mức bất định rõ.
-3. Những hậu quả đáng quan tâm, tránh phỏng đoán giật gân.
-4. Tổ chức đã thực hiện containment và khắc phục gì.
-5. Người dùng nên làm gì: kiểm tra tài khoản, cảnh giác phishing, đổi credential nếu có lý do, hỗ trợ xác thực…
-6. Nơi liên hệ và kênh hỗ trợ tin cậy.
-7. Cập nhật tiếp theo sẽ được công bố qua kênh nào khi có thông tin.
-8. Những quyền liên quan và cách gửi yêu cầu theo luật áp dụng.
+1. Which service the incident involves, per verified facts.
+2. Which categories of their data were or may have been affected, stating uncertainty clearly.
+3. Likely risks worth noting, avoiding sensational speculation.
+4. What containment and remediation the organization executed.
+5. Practical steps users can take: check accounts, watch for phishing, rotate credentials if warranted, verification help.
+6. Trusted contact channels and support links.
+7. Where updates will appear as facts emerge.
+8. Relevant rights and how to submit requests under applicable law.
 
-**Không ép người dùng thay mật khẩu** nếu chưa có lý do ảnh hưởng credential tương ứng, nhưng cũng không lược bỏ khuyến nghị cần thiết nếu token/reset link thực sự bị lộ. Đánh giá theo dữ liệu và rủi ro cụ thể.
+**Do not force password resets** if relevant credentials were unaffected, yet never omit them if tokens or reset links leaked. Tailor guidance to actual data and risk.
 
-### 14.1. Không tiết lộ thêm trong chính thông báo
+### 14.1. Never Leak More Data Inside the Notice Itself
 
-Email nhóm gửi với `To:` chứa toàn bộ địa chỉ người bị ảnh hưởng có thể tạo **một sự cố mới**. Dùng kênh gửi riêng, provider được đánh giá và kiểm tra field/recipient scope trước khi phát.
+Sending a mass email with all affected addresses in `To:` triggers a **new breach**. Use per-recipient dispatch via vetted providers and test field/recipient bounds beforehand.
 
-Thông báo cần dễ tiếp cận, ngắn gọn và có thể hiểu; tránh che hậu quả trong ngôn ngữ pháp lý thuần túy.
+Keep notices accessible, concise, and plain-spoken—avoid burying real consequences inside pure legalese.
 
-## 15. Subprocessor incident: vendor cũng có chuỗi bên nhận
+## 15. Subprocessor Incidents: Vendors Have Recipient Chains Too
 
-Một nhà cung cấp có thể nhận thông tin từ subprocessor rồi chuyển thông báo lên tổ chức. Cần biết **chuỗi thực sự**, không tự giả định chỉ có vendor cấp một.
+A direct vendor may receive an alert from its subprocessor and pass it up to your organization. Map the **actual chain** rather than assuming only tier-one vendors exist.
 
 ```mermaid
 sequenceDiagram
     participant Sub as Subprocessor
-    participant Vendor as Vendor trực tiếp
-    participant Org as Tổ chức sử dụng dịch vụ
+    participant Vendor as Direct vendor
+    participant Org as Customer organization
     participant Sec as Security/Privacy/Legal
-    participant User as Chủ thể
-    Sub->>Vendor: Phát hiện sự cố (thông tin sơ bộ)
-    Vendor->>Vendor: Xác minh và containment
-    Vendor->>Org: Thông báo theo vai trò/hợp đồng
-    Org->>Sec: Triage dữ liệu, nguy cơ, nghĩa vụ
-    Sec-->>Vendor: Yêu cầu facts, evidence, cập nhật
-    Vendor-->>Sub: Thu thập facts theo chuỗi xử lý
-    Sub-->>Vendor: Tình trạng kiểm chứng/khắc phục
-    Vendor-->>Org: Thông tin bổ sung, ảnh hưởng cụ thể
-    Sec->>Org: Quyết định hành động, thông báo nếu cần
-    Org->>User: Thông tin theo điều kiện luật/rủi ro khi áp dụng
-    Vendor->>Org: Báo cáo remediation và bằng chứng
-    Org->>Sec: Kiểm tra recovery và rights
+    participant User as Data subject
+    Sub->>Vendor: Detect incident (preliminary facts)
+    Vendor->>Vendor: Verify and contain
+    Vendor->>Org: Notify per role/contract
+    Org->>Sec: Triage data, harm, duties
+    Sec-->>Vendor: Request facts, evidence, updates
+    Vendor-->>Sub: Gather facts down the chain
+    Sub-->>Vendor: Verification/remediation status
+    Vendor-->>Org: Supplemental facts, specific impact
+    Sec->>Org: Decide actions and notifications if needed
+    Org->>User: Inform per law/risk conditions where applicable
+    Vendor->>Org: Deliver remediation report and evidence
+    Org->>Sec: Verify recovery and rights
 ```
 
-### 15.1. Không chấp nhận vòng lặp “không ai sở hữu”
+### 15.1. Reject “Nobody Owns It” Loops
 
-Nếu vendor nói “subprocessor chịu trách nhiệm” và subprocessor nói “chỉ báo vendor”, tổ chức vẫn cần một **đầu mối vendor trực tiếp** có nghĩa vụ phối hợp theo quan hệ đã ký và đánh giá pháp lý.
+If the vendor blames the subprocessor and the subprocessor refuses to talk past the vendor, you still hold your **direct vendor contact** accountable for coordination under signed agreements and law.
 
-Trong vendor register ghi rõ:
+Record in the vendor register:
 
-- Ai là người nhận thông báo sự cố;
-- Ai có thẩm quyền yêu cầu chứng cứ;
-- Ai hỗ trợ tính phạm vi chủ thể;
-- Ai thực hiện thu hồi/xóa/khôi phục trong chuỗi;
-- Cơ chế escalation khi vendor chậm hoặc từ chối cung cấp dữ liệu cần thiết.
+- Who receives incident alerts;
+- Who holds authority to demand evidence;
+- Who helps scope affected subjects;
+- Who executes revocation/deletion/recovery down the chain;
+- Escalation paths when vendors stall or withhold needed facts.
 
-## 16. Vendor AI, SDK, analytics: các biến thể khó thấy
+## 16. AI Vendors, SDKs, and Analytics: Subtle Variants
 
-### 16.1. SDK analytics gửi sự kiện ngoài phạm vi
+### 16.1. Analytics SDK Sends Events Out of Scope
 
-Vendor bị lỗi cấu hình hoặc thay SDK khiến `learnerId`, email băm và URL chứa token đi tới endpoint ngoài danh mục.
+Misconfiguration or SDK updates cause `learnerId`, hashed emails, and tokenized URLs to reach an uncatalogued endpoint.
 
-Cần:
+Actions:
 
-- Tạm dừng event/SDK có nguy cơ.
-- Kiểm tra browser/mobile network và phiên bản SDK.
-- Xác định chính xác endpoint, fields, khoảng thời gian và subprocessor.
-- Đánh giá hashed identifier vẫn có thể liên kết về cá nhân.
-- Xác định ai nhận và họ có dùng tiếp cho mục đích khác không.
-- Khắc phục cấu hình, kiểm thử trước khi bật lại.
-- Xem nghĩa vụ incident, quyền và retention theo luật/vai trò.
+- Pause risky events/SDKs.
+- Inspect browser/mobile traffic and SDK versions.
+- Identify exact endpoints, fields, timeframe, and subprocessors.
+- Recognize that hashed identifiers remain linkable to individuals.
+- Identify who received data and whether they reused them.
+- Fix configs and test before re-enabling.
+- Review incident, rights, and retention duties per law/role.
 
-### 16.2. AI vendor bị lộ prompt hoặc training data
+### 16.2. AI Vendor Exposes Prompts or Training Data
 
-Một ticket hỗ trợ có thể chứa email, ghi chú riêng và dữ liệu của người thứ ba. Prompt, response, embeddings và logs có thể là **bản sao riêng** ngoài hệ thống nguồn.
+Support tickets may hold emails, private notes, and third-party info. Prompts, responses, embeddings, and logs form **separate copies** outside source DBs.
 
-Hỏi:
+Ask:
 
-- Dữ liệu nào được gửi để inference?
-- Vendor giữ prompt/response/log cho hoạt động nào và bao lâu?
-- Có dùng để huấn luyện mô hình riêng hay cung cấp onward không?
-- Những tenant, workspace, model version nào bị ảnh hưởng?
-- Có thể thu hồi token, khóa API, dừng gửi và đổi endpoint không?
-- Có thể xác minh hành động deletion hoặc hạn chế tiếp tục xử lý không?
-- Output sai/đã được dùng để ra quyết định về người có dữ liệu không?
-- Có nhóm nhạy cảm/trẻ em hoặc tác động lớn cần PIA/DPIA bổ sung không?
+- Which data went out for inference?
+- For which activities and duration does the vendor keep prompts/responses/logs?
+- Were data used to train proprietary models or passed onward?
+- Which tenants, workspaces, and model versions were affected?
+- Can tokens, API keys, outbound sends, and endpoints be revoked/switched?
+- Can deletion or processing restrictions be verified?
+- Were flawed outputs used to make decisions about individuals?
+- Are sensitive/children's data or severe impacts involved requiring supplementary PIA/DPIA?
 
-Không coi “no training” được quảng cáo là bằng chứng không có logging hoặc bản sao; phải kiểm tra hợp đồng, cấu hình và dữ kiện sự cố.
+Never treat marketing “no training” claims as proof against logging or copies; check contracts, configs, and incident facts.
 
-### 16.3. Vendor support bị chiếm tài khoản
+### 16.3. Vendor Support Account Compromised
 
-Nếu tài khoản hỗ trợ có thể mở hồ sơ nhiều tenant:
+If a support account can open multi-tenant records:
 
-- Thu hồi remote session, token và JIT grants.
-- Kiểm tra phạm vi ticket và hồ sơ thực sự được xem.
-- Giới hạn quyền break-glass và audit việc dùng.
-- Đối chiếu logs với resource/tenant; tránh tải toàn bộ hồ sơ để điều tra.
-- Xác định có hành vi sửa dữ liệu hoặc export hàng loạt không.
-- Đánh giá lại nguyên tắc least privilege với nhà cung cấp.
+- Revoke remote sessions, tokens, and JIT grants.
+- Check exact tickets and records actually viewed.
+- Restrict break-glass permissions and audit usage.
+- Correlate logs by resource/tenant; avoid downloading full profiles to investigate.
+- Check for data edits or bulk exports.
+- Re-evaluate least privilege with the vendor.
 
-## 17. Sự cố ransomware hoặc mất tính khả dụng ở nhà cung cấp
+## 17. Ransomware or Availability Incidents at Vendors
 
-Một bên lưu trữ/processor bị ransomware có thể khiến dữ liệu không truy cập được. Ngay cả khi chưa biết có lộ dữ liệu, **khả năng phục hồi, integrity và quyền của cá nhân** cần được xem.
+Ransomware at a storage vendor or processor can lock out data. Even without proven data exfiltration, inspect **recoverability, integrity, and individual rights**.
 
-### 17.1. Những điểm cần xác minh
+### 17.1. Points to Verify
 
-- Backup có độc lập, an toàn và có thể phục hồi không?
-- Bản snapshot nào có thể bị sửa hoặc mã hóa cùng nguồn?
-- Dữ liệu nào bị mất và có thể khôi phục đến mốc nào?
-- Có **RPO/RTO** trong thỏa thuận hoặc BCP đã được phê duyệt không?
-- Những giao dịch hoặc quyết định nào có thể thiếu/sai sau restore?
-- Có logs/queue để đối soát bản ghi chưa đồng bộ không?
-- Có dữ liệu đã xóa/hạn chế theo yêu cầu cần **không được phục hồi vào sử dụng**?
-- Phải thông tin cho người dùng thế nào nếu tính khả dụng ảnh hưởng quyền hoặc dịch vụ?
-- Có dấu hiệu exfil ngoài mất sẵn sàng không?
+- Are backups independent, secure, and restorable?
+- Which snapshots might be altered or encrypted alongside production?
+- Which data were lost, and to what point-in-time can they recover?
+- Are **RPO/RTO** metrics defined in agreements or approved BCPs?
+- Which transactions or decisions might be missing or wrong post-restore?
+- Do logs/queues allow reconciling unsynced records?
+- Were deleted/restricted records excluded so **restores do not re-enable them**?
+- How must users be informed if unavailability impairs rights or services?
+- Are there indicators of exfiltration alongside encryption?
 
-**RPO/RTO là mục tiêu khả năng phục hồi, không tự là thời hạn thông báo privacy.** Không trộn các đồng hồ.
+**RPO/RTO are recovery targets, never privacy notification deadlines.** Do not mix those clocks.
 
-### 17.2. Restore không kết thúc incident
+### 17.2. Restore Does Not End the Incident
 
-Sau restore cần:
+Post-restore steps:
 
-1. Kiểm tra nguồn snapshot và malware/persistence.
-2. Xác nhận integrity của dữ liệu phục hồi.
-3. Áp lại **quyền đã thu hồi, trạng thái consent/objection/restriction, các quyết định xóa** sau ngày snapshot.
-4. Reconcile queue và webhook, ngăn gửi trùng hoặc sang vendor bị suspend.
-5. Kiểm tra tenant, object authorization và khóa đã rotate.
-6. Kiểm thử dữ liệu không đi ngoài mục đích khi bật traffic.
-7. Theo dõi hậu kiểm và hoàn tất các quyền còn tồn.
+1. Verify snapshot cleanliness against malware/persistence.
+2. Confirm integrity of restored records.
+3. Re-apply **revoked access, consent/objection/restriction changes, and deletions** executed after the snapshot timestamp.
+4. Reconcile queues and webhooks, preventing duplicates or sends to suspended vendors.
+5. Verify tenant isolation, object authorization, and rotated keys.
+6. Test that traffic stays within purpose bounds once resumed.
+7. Monitor post-recovery and finish open rights requests.
 
-Một backup được khôi phục thành công **không chứng minh** mọi luồng xử lý đã trở lại phạm vi được phép.
+A clean database restore **does not prove** processing flows returned to authorized scope.
 
-## 18. Dòng dữ liệu bị lộ và hạn chế chia sẻ thêm khi điều tra
+## 18. Exposed Data Flows and Limiting Secondary Sharing During Investigation
 
-Khi sự cố cần đánh giá bên nhận, dễ phát sinh “copy cho tiện”:
+Investigating an incident often triggers careless “copying for convenience”:
 
 ```text
 Vendor advisory
@@ -603,35 +603,35 @@ Vendor advisory
  -> AI summary assistant
 ```
 
-Trong ví dụ trên, hoạt động ứng phó lại tạo ra **nhiều recipient mới** cho dữ liệu cá nhân. Mỗi bước cần xem mục đích, quyền, data minimization và nghĩa vụ.
+Here, incident response itself creates **several new personal data recipients**. Every step requires checking purpose, permissions, data minimization, and duties.
 
-Thực hành tốt hơn:
+Better practice:
 
-- Chỉ nhóm có nhiệm vụ và clearance phù hợp được truy cập.
-- Tập affected subjects được tạo **theo truy vấn có scope**, không phải full export tự do.
-- Danh sách liên hệ được cấp riêng cho nhóm notification.
-- Bằng chứng forensic lưu trong kho kiểm soát với quyền theo nhiệm vụ.
-- Vendor/đơn vị forensic mới phải được đánh giá theo vai trò và luật khi liên quan.
-- Redaction và metadata là mặc định khi có thể; giữ bản gốc ở nơi an toàn khi cần chứng cứ.
+- Restrict access strictly to cleared incident responders.
+- Build affected subject lists via **scoped queries**, never unrestricted full exports.
+- Provide contact lists solely to the authorized notification team.
+- Store forensic evidence inside access-controlled repositories.
+- Vet new forensic vendors/firms by role and law where relevant.
+- Default to redaction and metadata while keeping protected originals where needed as evidence.
 
-## 19. Quản lý quyền chủ thể trong sự cố của vendor
+## 19. Managing Data Subject Rights During Vendor Incidents
 
-Một sự cố có thể làm tăng yêu cầu truy cập, sửa, xóa, phản đối, hạn chế hoặc rút đồng ý. Hệ thống phản ứng cần biết **dữ liệu đang ở đâu và người nhận nào có bản sao**.
+Incidents often spark surges in access, rectification, deletion, objection, restriction, or consent-withdrawal requests. Responders must know **where data sit and which recipients hold copies**.
 
-| Yêu cầu/sự kiện | Cần làm gì |
+| Request / Event | Required Action |
 | --- | --- |
-| Chủ thể hỏi liệu mình bị ảnh hưởng | Kiểm tra bằng chứng theo subject scope, trả lời trung thực về bất định |
-| Yêu cầu truy cập | Xác định dữ liệu đang do bên nào giữ và phạm vi luật áp dụng |
-| Sửa dữ liệu bị thao túng | Xác minh bản đúng, propagate corrections khi cần |
-| Xóa dữ liệu hết mục đích | Điều phối vendor/subprocessor, ngoại lệ retention riêng |
-| Rút đồng ý tiếp thị | Ngăn sender/queue tương ứng, không tự tắt dịch vụ có căn cứ khác |
-| Hạn chế/phản đối | Xem điều kiện, purpose và phạm vi phải ngừng |
-| Yêu cầu xác minh vendor đã xóa | Phân biệt xác nhận nhận yêu cầu và bằng chứng hoàn tất |
-| Restore backup | Không hồi sinh dữ liệu đã bị xóa/hạn chế vào pipeline cũ |
+| Subject asks if affected | Check evidence within subject scope; respond honestly about uncertainty |
+| Access request | Locate data held across parties within statutory scope |
+| Rectify manipulated data | Verify accurate records and propagate fixes as needed |
+| Delete data past purpose | Coordinate vendors/subprocessors; isolate valid retention exceptions |
+| Withdraw marketing consent | Halt corresponding senders/queues without killing unrelated lawful services |
+| Restriction/objection | Check conditions, purposes, and scope to suspend |
+| Verify vendor deletion | Distinguish receipt ACKs from completion proof |
+| Backup restore | Prevent resurrecting deleted/restricted records into old pipelines |
 
-### 19.1. Bằng chứng thực thi ở recipient
+### 19.1. Execution Evidence at Recipients
 
-Các trạng thái nên tách biệt:
+Separate status states explicitly:
 
 ```text
 RECEIVED
@@ -643,30 +643,30 @@ RECEIVED
  -> SUBJECT_RESPONSE
 ```
 
-`ACKNOWLEDGED` không có nghĩa “vendor đã xóa”. `VERIFIED` cần bằng chứng tương ứng phạm vi và khả năng kiểm chứng thực tế; không hứa xóa mọi bản sao ngoài kiểm soát nếu chưa có kết quả.
+`ACKNOWLEDGED` never means “vendor deleted.” `VERIFIED` requires scope-appropriate evidence and actual verification—never promise out-of-control copies are erased without proof.
 
-## 20. Kịch bản fallback: giữ dịch vụ nhưng không tự mở recipient mới
+## 20. Fallback Scenarios: Keeping Services Running Without Unvetted Recipients
 
-Giả sử nhà cung cấp email A bị suspend, Product muốn lập tức chuyển sang B. Nếu B chưa được rà soát, chuyển dữ liệu khách sang B có thể gây một **luồng chia sẻ mới ngoài mục đích/điều kiện**.
+Suppose Email Vendor A is suspended and Product wants to fail over immediately to Vendor B. If B is unreviewed, failing over creates an **out-of-purpose/condition sharing flow**.
 
-Quy trình:
+Workflow:
 
-1. Xác định những chức năng có thể tạm ngừng mà không gây hại đáng kể.
-2. Với chức năng thiết yếu, xem phương án B đã có trong **approved fallback register** chưa.
-3. Kiểm tra B nhận loại dữ liệu nào, vì mục đích gì, vai trò và nơi xử lý.
-4. Xác định điều kiện legal/notice/contract/choice khi áp dụng.
-5. Giới hạn payload, operation và retention; không gửi nguyên entity.
-6. Chuyển traffic theo feature flag có quyền, audit và rollback.
-7. Kiểm thử lỗi kết nối, retry, duplicate, recipient thật và trạng thái dữ liệu.
-8. Khi A phục hồi, không tự bật lại quyền nếu chưa đủ tiêu chí.
+1. Identify features safe to pause temporarily without significant harm.
+2. For essential features, verify whether Option B sits in the **approved fallback register**.
+3. Check which data B receives, for what purpose, role, and location.
+4. Verify legal/notice/contract/choice conditions where applicable.
+5. Bound payloads, operations, and retention—never send full entities.
+6. Route traffic via authorized, audited, reversible feature flags.
+7. Test connection failures, retries, duplicates, live recipients, and data states.
+8. When A recovers, never auto-restore traffic until recovery criteria pass.
 
-### 20.1. Đừng gửi lại tất cả dữ liệu lịch sử cho vendor mới
+### 20.1. Do Not Backfill All Historical Data to the Fallback Vendor
 
-Nếu B chỉ cần email cho giao dịch hiện tại, không tự chuyển cả lịch sử học và mọi email trước đây “để đồng bộ”. Xử lý backlog theo **nhiệm vụ và quyền còn hiệu lực**, tránh thông báo trùng hoặc gửi cho người đã yêu cầu ngừng.
+If B only sends current transactional messages, never migrate entire learning histories and past emails “to sync.” Process backlogs strictly by **active tasks and valid permissions**, avoiding duplicate emails or contacting opted-out users.
 
-## 21. YAML: mẫu hồ sơ incident nhà cung cấp
+## 21. YAML: Sample Vendor Incident Record
 
-Mẫu giảng dạy sau **chưa phải hồ sơ sự cố đã xảy ra**. `UNKNOWN` và `PENDING` là trạng thái cần xác minh, không được hiểu là kết luận.
+This teaching template is **not a live incident**. `UNKNOWN` and `PENDING` represent unverified items requiring investigation, not conclusions.
 
 ```yaml
 incident_id: vendor-incident-example-001
@@ -733,23 +733,23 @@ review_triggers:
   - restore_or_reenable_requested
 ```
 
-### 21.1. Trạng thái phải thể hiện chính xác điều đã làm
+### 21.1. Status Must Accurately Reflect Actions Taken
 
-Ví dụ:
+Examples:
 
-- `INVESTIGATING`: đang xác minh; chưa kết luận phạm vi.
-- `CONTAINMENT_ACTIVE`: đã áp dụng một số biện pháp containment đã ghi bằng chứng.
-- `IMPACT_ASSESSED`: có đánh giá ở thời điểm cụ thể, có thể cập nhật.
-- `NOTIFICATION_REVIEWED`: đã có quyết định theo thẩm quyền và luật.
-- `RECOVERY_VALIDATION`: đang kiểm tra trước khi bật lại.
-- `MONITORING`: đã khôi phục có điều kiện, còn giám sát.
-- `CLOSED_WITH_ACTIONS`: những phần chính xong, CAPA/rights có owner và lịch riêng.
+- `INVESTIGATING`: verifying facts; scope unconcluded.
+- `CONTAINMENT_ACTIVE`: evidenced containment steps applied.
+- `IMPACT_ASSESSED`: point-in-time assessment recorded, subject to updates.
+- `NOTIFICATION_REVIEWED`: authorized legal decision recorded.
+- `RECOVERY_VALIDATION`: pre-resume verification underway.
+- `MONITORING`: conditionally restored under heightened watch.
+- `CLOSED_WITH_ACTIONS`: core incident done; CAPA/rights assigned owners and schedules.
 
-Không đơn giản chuyển từ `NEW` sang `CLOSED` khi vendor nói “resolved” mà chưa kiểm tra **dữ liệu, quyền, nghĩa vụ, thông báo và luồng khôi phục** của tổ chức.
+Never jump straight from `NEW` to `CLOSED` when a vendor says “resolved” without verifying **data, rights, obligations, notices, and recovery flows**.
 
-## 22. PostgreSQL: incident register và trace decisions
+## 22. PostgreSQL: Incident Register and Decision Traceability
 
-Schema mẫu chỉ chứa metadata, tránh tạo một kho bản sao dữ liệu học viên.
+The sample schema stores metadata only, avoiding creating a redundant learner data store.
 
 ```sql
 CREATE TABLE vendor_incident (
@@ -815,9 +815,9 @@ CREATE TABLE vendor_incident_fact (
 );
 ```
 
-Trong production cần thêm **authorization, tenant segregation, integrity/audit, versioned decisions, timezone source, retention, evidence chain-of-custody và hạn chế quyền truy cập**. Không đưa dữ liệu cá nhân nhạy cảm hoặc token vào `fact_type` hay trường comment tùy tiện.
+In production add **authorization, tenant segregation, integrity/auditing, versioned decisions, timezone sources, retention, evidence chain-of-custody, and access restrictions**. Never inject sensitive personal data or tokens into `fact_type` or arbitrary comment fields.
 
-### 22.1. Truy vấn tìm incident chưa có review pháp lý
+### 22.1. Query Finding Incidents Missing Legal Review
 
 ```sql
 SELECT incident_id, vendor_id, status, first_received_at
@@ -827,9 +827,9 @@ WHERE status <> 'CLOSED_WITH_ACTIONS'
 ORDER BY first_received_at;
 ```
 
-Đây là **cảnh báo để điều phối**, không tự khẳng định mọi incident đều có nghĩa vụ thông báo. Những tình huống không áp dụng cần được ghi nhận **theo review có lý do**, không đơn giản xóa cột.
+This is a **coordination alert**, not a claim that every incident triggers notification duties. Non-applicable cases must record a **reasoned review reference** rather than simply leaving the column blank.
 
-### 22.2. Tìm hành động containment chưa có bằng chứng hoàn tất
+### 22.2. Query Finding Containment Actions Lacking Completion Evidence
 
 ```sql
 SELECT i.incident_id, i.vendor_id,
@@ -847,9 +847,9 @@ WHERE a.action_type IN (
   );
 ```
 
-`SUCCEEDED` do ai bấm không đủ để chứng minh token không còn dùng được; cần **evidence runtime** tương ứng (ví dụ token revoked, API request bị từ chối, network không còn gọi vendor).
+Someone clicking `SUCCEEDED` does not prove a token stopped working; require corresponding **runtime evidence** (e.g., token revoked, API calls rejected, outbound traffic halted).
 
-### 22.3. Truy vấn kiểm tra timeline bất hợp lý
+### 22.3. Query Checking Implausible Timelines
 
 ```sql
 SELECT incident_id, vendor_id,
@@ -860,13 +860,13 @@ WHERE exposure_start_at IS NOT NULL
   AND exposure_end_at < exposure_start_at;
 ```
 
-Một chuỗi thời gian sai có thể do timezone, timestamp nguồn, vendor cập nhật hoặc nhập liệu lỗi. Không tự chỉnh sự thật để làm dữ liệu “đẹp”; kiểm tra nguồn và giữ lịch sử.
+Inverted timelines may stem from timezones, source clocks, vendor updates, or typos. Never silently fudge timestamps to make rows look clean; verify sources and keep history.
 
-## 23. Java 17/Spring Boot: gate ngừng gửi theo trạng thái vendor
+## 23. Java 17/Spring Boot: Send Gate Enforcing Vendor State
 
-Mục tiêu code mẫu: **không để một worker tiếp tục gửi dữ liệu cá nhân sang vendor đang bị tạm dừng hoặc chưa đủ điều kiện khôi phục**. Đây là **lát cắt kiến trúc**, không phải ứng dụng production hoàn chỉnh.
+Goal of this sample code: **prevent workers from sending personal data to a suspended or unvalidated vendor**. This is an **architectural slice**, not a complete production application.
 
-### 23.1. Mô hình vendor state
+### 23.1. Vendor State Model
 
 ```java
 public enum VendorOperationalState {
@@ -898,9 +898,9 @@ public record VendorSendResult(
 ) {}
 ```
 
-Tách **trạng thái vận hành của vendor** khỏi một quyết định pháp lý hoặc phán đoán dữ liệu đã bị lộ. `INVESTIGATING` không tự chứng minh breach; trong ví dụ, policy lựa chọn **HOLD các luồng có nguy cơ** trong khi xác minh.
+Separate **vendor operational state** from legal rulings or breach confirmations. `INVESTIGATING` does not prove a breach; in this sample, the policy chooses to **HOLD risky flows** while verifying.
 
-### 23.2. Interface nguồn trạng thái có hiệu lực
+### 23.2. Effective State Source Interface
 
 ```java
 import java.util.Optional;
@@ -925,9 +925,9 @@ public interface ShareScopeAuthorization {
 }
 ```
 
-`VendorStateRegistry` phải là nguồn tin cậy, có **quyền thay đổi, trạng thái và phiên bản đã review**; không cho webhook chưa xác thực tự chỉnh `ACTIVE` hoặc `SUSPENDED`. Có thể cần một cơ chế quarantine tạm khi tín hiệu rủi ro đáng tin, nhưng việc bật lại phải theo approval và kiểm chứng.
+`VendorStateRegistry` must be a trusted source enforcing **change authorization, state, and reviewed versions**; never let unauthenticated webhooks flip `ACTIVE` or `SUSPENDED`. Automated quarantine on high-confidence signals may make sense, yet re-enabling must require approval and verification.
 
-### 23.3. Policy service không coi thiếu thông tin là permit
+### 23.3. Policy Service Never Treats Missing Facts as Permit
 
 ```java
 import org.springframework.stereotype.Service;
@@ -1001,20 +1001,20 @@ public class VendorSendGuard {
 }
 ```
 
-**Đây chỉ là một lớp kiểm soát.** Production còn phải:
+**This is only one control layer.** Production also requires:
 
-- Xác thực service identity; không tin giá trị `trustedServiceIdentity` do client tự nhập.
-- Kiểm tra **recipient endpoint, tenant, subject, allowed fields, operation, volume** và điều kiện pháp luật/choice phù hợp.
-- Dùng registry **effective-at-time**, có authority và version; kiểm tra cache stale.
-- Chặn ở network/data reader/adapter để tránh đường khác bypass guard.
-- Phân biệt retry tạm thời `HOLD` với `DENY` do scope, và không retry vô hạn.
-- Đối với dịch vụ thiết yếu, có **đường fallback riêng đã được phê duyệt**, không đổi endpoint thành vendor B bằng một URL động.
-- Áp dụng send-time recheck khi worker lấy dữ liệu từ queue.
-- Có kiểm soát TOCTOU giữa quyết định, đọc dữ liệu và gửi thực tế.
-- Audit metadata, không log payload và token.
-- Không coi `ACTIVE` là bằng chứng vendor không còn rủi ro hoặc hoạt động đã đáp ứng mọi nghĩa vụ.
+- Authenticating service identities; never trust client-supplied `trustedServiceIdentity`.
+- Validating **recipient endpoints, tenants, subjects, allowed fields, operations, volumes**, and applicable legal/choice conditions.
+- Querying **effective-at-time** versioned registries with authority; guard against stale caches.
+- Enforcing network/reader/adapter barriers so other paths cannot bypass the guard.
+- Distinguishing retryable `HOLD` from scope `DENY`, bounding retries.
+- Using **separate pre-approved fallback paths** for essential services—never switching to Vendor B via dynamic URLs.
+- Re-checking at send-time when workers dequeue messages.
+- Mitigating TOCTOU races between decision, data read, and dispatch.
+- Auditing metadata without logging payloads or tokens.
+- Never treating `ACTIVE` as proof the vendor has zero risk or satisfies all duties.
 
-### 23.4. Service gửi dùng DTO và check trước outbound
+### 23.4. Sending Service Uses DTO and Pre-Outbound Check
 
 ```java
 import java.util.UUID;
@@ -1058,25 +1058,25 @@ public class TicketSendWorker {
                 decision.reasonCode());
         }
 
-        // Query phải kiểm tra tenant, subject và fields
-        // tương ứng với registration/processing purpose.
+        // Query must check tenant, subject, and fields
+        // aligned with registration and processing purpose.
         TransactionalEmailPayload payload =
             ticketReader.readAuthorizedEmailProjection(
                 worker, registrationId);
 
-        // Adapter chỉ đến endpoint + credential đã được duyệt.
+        // Adapter reaches only the approved endpoint and credential.
         emailAdapter.send(payload);
     }
 }
 ```
 
-`AuthorizedTicketReader`, `ApprovedEmailAdapter`, `AuthenticatedWorker` và exception là **thành phần giả định** do ứng dụng triển khai. Đoạn code không tự xử lý mọi loại sự cố. Việc `HOLD` và `DENY` cùng ném exception ở worker mẫu cần được **phân loại trong job runner** để retry/alert đúng.
+`AuthorizedTicketReader`, `ApprovedEmailAdapter`, `AuthenticatedWorker`, and the exception are **hypothetical application interfaces**. This snippet does not handle every failure mode. Throwing the same exception for `HOLD` and `DENY` must be **differentiated in the job runner** for proper retry vs. alert behavior.
 
-Không đưa full entity hoặc lịch sử học vào email vendor chỉ vì trường đó có trong DB.
+Never pass full entities or learning histories to email vendors merely because columns exist in the DB.
 
-## 24. JUnit: test ngăn vendor bị suspend nhận dữ liệu
+## 24. JUnit: Testing That Suspended Vendors Receive No Data
 
-### 24.1. Vendor không có trạng thái được duyệt thì HOLD
+### 24.1. Unapproved Vendor State Yields HOLD
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -1137,7 +1137,7 @@ class VendorSendGuardTest {
                 new ApprovedVendorState(
                     VendorOperationalState.ACTIVE, "v3", true)));
 
-        // Mặc định mock trả false: operation chưa đủ scope.
+        // Mock returns false by default: operation lacks scope.
         var result = new VendorSendGuard(
             states, scope).evaluate(context());
 
@@ -1151,303 +1151,303 @@ class VendorSendGuardTest {
 }
 ```
 
-Unit test chỉ kiểm tra logic guard với stub. Nó **không chứng minh** token đã bị thu hồi ở vendor hoặc outbound network đã tắt.
+Unit tests check guard logic against stubs only. They **do not prove** tokens were revoked at the vendor or outbound networks are blocked.
 
-### 24.2. Test integration cần có
+### 24.2. Integration Tests Required
 
-| Kịch bản | Kỳ vọng |
+| Scenario | Expectation |
 | --- | --- |
-| Vendor `SUSPENDED` | Không có outbound request |
-| Vendor `INVESTIGATING` theo policy hold | Không gửi luồng bị hold; có cảnh báo đúng |
-| Vendor `RECOVERY_VALIDATION` | Chưa tự bật gửi |
-| Vendor trở lại `ACTIVE` nhưng purpose chưa duyệt | Không gửi |
-| Service account lộ key, key đã revoked | Request từ key cũ không còn được chấp nhận |
-| Worker retry event cũ | Đọc trạng thái vendor/choice hiện hành trước gửi |
-| Vendor A lỗi, fallback B chưa duyệt | Không tự gửi sang B |
-| Vendor B đã duyệt đúng purpose/field | Chỉ gửi payload tối thiểu đúng người |
-| Outbound endpoint đổi ngoài registry | Test/egress policy phát hiện và chặn |
-| Nguồn bị lộ `healthNote` trong entity | Typed DTO không tự mở field |
-| Tenant A, registration ID tenant B | Không truy cập hoặc gửi dữ liệu tenant B |
-| Vendor bị lỗi và DB restore snapshot cũ | Trạng thái suspend/revoke vẫn được tái áp |
-| SDK gửi event trước điều kiện áp dụng | Không có network request chưa đủ điều kiện |
-| Bên nhận xác nhận xóa | Workflow phân biệt ACK và verification |
-| Audit sự cố | Không sao chép full request/PII/secret |
+| Vendor `SUSPENDED` | Zero outbound requests |
+| Vendor `INVESTIGATING` under hold policy | Held flows do not send; proper alert fires |
+| Vendor `RECOVERY_VALIDATION` | Does not auto-resume sending |
+| Vendor returns `ACTIVE` yet purpose unapproved | Does not send |
+| Service account key leaked and revoked | Requests with old key rejected |
+| Worker retries stale event | Reads current vendor/choice state before sending |
+| Vendor A fails; fallback B unapproved | Never routes automatically to B |
+| Vendor B approved for exact purpose/fields | Sends strictly minimal payload to right person |
+| Outbound endpoint changes outside registry | Egress test/policy detects and blocks |
+| Source entity adds `healthNote` | Typed DTO never exposes field |
+| Tenant A with Tenant B's registration ID | No access or transmission of Tenant B data |
+| Vendor outage and DB restores old snapshot | Suspend/revoke states re-applied |
+| SDK sends events before applicable conditions | Zero unconditioned network requests |
+| Recipient confirms deletion | Workflow separates ACK from verification |
+| Incident audit | Copies zero full requests, PII, or secrets |
 
-## 25. Xác thực webhook báo sự cố: không tin payload chưa kiểm tra
+## 25. Authenticating Incident Webhooks: Never Trust Unverified Payloads
 
-Một tích hợp có thể nhận webhook tự động từ vendor. Nếu bất kỳ client nào gọi được endpoint rồi gửi `vendorStatus=ACTIVE`, họ có thể mở lại luồng chia sẻ trái phép.
+Integrations may receive automated vendor webhooks. If any caller can hit the endpoint with `vendorStatus=ACTIVE`, they could reopen unauthorized sharing.
 
-### 25.1. Các kiểm soát cần thiết
+### 25.1. Required Controls
 
-- Xác minh **chữ ký hoặc cơ chế authentication** theo tài liệu vendor, secret/certificate từ nguồn an toàn.
-- Chống replay bằng timestamp, nonce hoặc event ID phù hợp.
-- Ràng buộc thông báo với **vendor account/tenant thật**.
-- Parse schema có allowlist, giới hạn kích thước.
-- Idempotent khi vendor retry.
-- Không log toàn bộ payload chứa dữ liệu cá nhân hoặc secret.
-- Không tự chuyển `SUSPENDED` sang `ACTIVE` chỉ theo một event “resolved”.
-- Ghi ticket và yêu cầu phê duyệt recovery dựa trên bằng chứng.
-- Có cơ chế khẩn cấp cô lập vendor khi nguồn thông báo không tin cậy nhưng có rủi ro cao, theo quy trình đã thiết kế.
+- Verify **signatures or authentication mechanisms** per vendor docs using secrets/certificates from trusted stores.
+- Prevent replays via timestamps, nonces, or event IDs.
+- Bind notifications to **real vendor accounts/tenants**.
+- Parse schemas with allowlists and size limits.
+- Handle vendor retries idempotently.
+- Never log full payloads containing personal data or secrets.
+- Never auto-transition `SUSPENDED` to `ACTIVE` from a single “resolved” webhook.
+- Create tickets requiring evidenced recovery approval.
+- Support emergency vendor isolation when high-risk unverified signals arrive, per designed procedures.
 
-### 25.2. State transition nên có điều kiện
+### 25.2. State Transitions Must Be Gated
 
 ```text
 ACTIVE
   -> INVESTIGATING
   -> SUSPENDED / CONTAINMENT_ACTIVE
   -> RECOVERY_VALIDATION
-  -> ACTIVE  [chỉ khi kiểm tra và phê duyệt thành công]
+  -> ACTIVE  [only after verification and approval succeed]
   -> MONITORING
 ```
 
-Mô hình thực có thể cần các nhánh `RETIRED`, `CLOSED`, partial suspend theo service/purpose; **một trạng thái toàn vendor có thể quá rộng**. Cần model scope theo tenant/service/sharing activity để tránh tắt mọi luồng không liên quan.
+Production models may add `RETIRED`, `CLOSED`, or partial service/purpose suspension; **one vendor-wide flag can be overly coarse**. Scope states by tenant, service, and sharing activity to avoid shutting down unrelated flows.
 
-## 26. Điều kiện bật lại vendor: “vendor nói đã fix” chưa đủ
+## 26. Re-Enabling Criteria: “Vendor Says Fixed” Is Insufficient
 
-Trước khi resume cần bằng chứng phù hợp rủi ro:
+Before resuming, gather risk-proportionate evidence:
 
-1. Sự cố đã được containment, tài khoản bị chiếm và persistence được xử lý.
-2. Secret/token liên quan đã được rotate/revoke/đối soát.
-3. Vendor đã xác nhận phạm vi ảnh hưởng theo dữ kiện có sẵn và cập nhật phần chưa rõ.
-4. Những bản ghi bị sửa/mất được sửa hoặc có kế hoạch reconciliation với người bị ảnh hưởng.
-5. Control gây lỗi đã được sửa và kiểm thử.
-6. Subprocessor và remote access liên quan được đánh giá.
-7. Privacy/Legal review đã xử lý quyết định thông báo và việc tiếp tục xử lý.
-8. Retention, DSAR và những yêu cầu xóa/hạn chế đang mở được kiểm tra.
-9. Data contract, purpose/recipient/field allowlist không bị mở rộng tùy tiện.
-10. Rollback và giám sát sau resume được chuẩn bị.
-11. Người có thẩm quyền phê duyệt phần scope được phép mở lại.
-12. Có bằng chứng nội bộ rằng outbound network thực sự đi đúng đích.
+1. Incident contained; compromised accounts and persistence removed.
+2. Related secrets/tokens rotated/revoked/reconciled.
+3. Vendor confirmed impact scope per available facts and updated unknowns.
+4. Altered/lost records restored or reconciled with affected individuals.
+5. Faulty control fixed and tested.
+6. Involved subprocessors and remote access reviewed.
+7. Privacy/Legal review resolved notification decisions and continuation grounds.
+8. Retention, DSARs, and open erasure/restriction requests checked.
+9. Data contracts and purpose/recipient/field allowlists not arbitrarily widened.
+10. Rollback and post-resume monitoring ready.
+11. Authorized owner approves the exact scope to reopen.
+12. Internal evidence confirms outbound traffic hits strictly approved targets.
 
-**Không đợi mọi hoạt động hậu kiểm hoàn tất** nếu có thể mở lại một phạm vi an toàn với điều kiện và giám sát phù hợp; nhưng không bỏ qua những điều kiện **thiết yếu** còn chưa được đáp ứng.
+**Do not hold back everything waiting for all post-mortems** if a safe subset can reopen under verified conditions and monitoring; never skip **essential** unmet prerequisites.
 
-### 26.1. Không xem chứng nhận là bằng chứng fix cụ thể
+### 26.1. Never Treat General Certifications as Fix Proof
 
-Một chứng chỉ bảo mật hoặc báo cáo kiểm toán độc lập hữu ích cho đánh giá tổng thể, nhưng không tự chứng minh root cause của sự cố mới đã được xử lý hoặc credential cũ đã bị vô hiệu hóa.
+A security certificate or independent audit report helps assess overall posture, yet cannot prove a new incident's root cause was fixed or old credentials died.
 
-Yêu cầu **evidence theo nguyên nhân và hệ thống ảnh hưởng**, có thể gồm kiểm thử, log, report redacted hoặc xác nhận của bên kiểm chứng phù hợp. Không nhất thiết yêu cầu vendor công khai mọi bí mật nội bộ; thông tin cần đủ để ra quyết định rủi ro.
+Require **evidence tied to the root cause and affected systems**, such as tests, logs, redacted reports, or qualified verifier confirmations. You need not demand all vendor internal trade secrets—only enough facts to decide risk responsibly.
 
-## 27. Root Cause Analysis (RCA) và CAPA
+## 27. Root Cause Analysis (RCA) and CAPA
 
-**RCA** tìm nguyên nhân và đường phát sinh sự cố. **CAPA** (Corrective and Preventive Actions) quy định hành động sửa và phòng ngừa, với owner và bằng chứng.
+**RCA** uncovers underlying causes and incident pathways. **CAPA** (Corrective and Preventive Actions) defines fixes and recurrence controls with owners and evidence.
 
-Ví dụ:
+Examples:
 
-| Root cause hoặc yếu tố góp phần | Corrective action | Preventive control |
+| Root Cause or Contributing Factor | Corrective Action | Preventive Control |
 | --- | --- | --- |
-| Token vendor quá rộng | Thu hồi/rotate, hạn audience/scope | Identity riêng, review secret và token TTL |
-| SDK gửi PII không thuộc hợp đồng | Tắt event, giảm payload | Network/contract tests trong CI |
-| Support account quyền vĩnh viễn | Thu hồi, thay JIT | Role/ticket scope, recertification |
-| Backup phục hồi trạng thái đã rút consent | Reconcile decision logs | Restore test với rights replay |
-| Không biết subprocessor nào xử lý | Bổ sung vendor facts/map | Contract/change notification và review |
-| Logging full request body | Redact/purge theo chính sách | Log safe-by-default và test |
-| Offboarding chỉ tắt dashboard | Thu hồi API, webhook, queues | Offboarding checklist có runtime evidence |
-| Chậm xác định affected subjects | Xây indexed data lineage | Incident-ready data catalog & scoped query |
-| Vendor không có contact khẩn | Thiết lập contact có xác thực | Periodic incident exercise |
+| Over-scoped vendor token | Revoke/rotate; restrict audience/scope | Per-service identity, secret reviews, short token TTL |
+| SDK sent out-of-contract PII | Disable event, minimize payload | CI network/contract tests |
+| Permanent support admin account | Revoke, switch to JIT | Role/ticket scoping, recertification |
+| Backup restored withdrawn consent | Reconcile decision logs | Restore tests with rights replay |
+| Subprocessor chain unknown | Update vendor facts/map | Contract/change notices and reviews |
+| Full request body logging | Redact/purge per policy | Safe-by-default logging and tests |
+| Offboarding only disabled dashboard | Revoke APIs, webhooks, queues | Offboarding checklist with runtime evidence |
+| Slow affected-subject scoping | Build indexed data lineage | Incident-ready data catalog & scoped queries |
+| Vendor lacked emergency contact | Establish verified contacts | Periodic incident drills |
 
-**Không đóng CAPA vì ticket đổi sang `DONE`**. Nên có tiêu chí kiểm chứng, chủ sở hữu và trigger rà soát khi service, code hoặc vendor thay đổi.
+**Never close CAPAs merely because a ticket moved to `DONE`.** Define verification criteria, owners, and re-review triggers when services, code, or vendors change.
 
-## 28. Đo lường hiệu quả quy trình ứng phó
+## 28. Measuring Response Process Effectiveness
 
-| Chỉ số | Ý nghĩa | Cảnh báo khi diễn giải |
+| Metric | Meaning | Interpretation Warning |
 | --- | --- | --- |
-| Thời gian từ báo vendor đến xác thực nguồn | Chất lượng escalation | Không chỉ tối ưu tốc độ mà bỏ nguồn tin |
-| Thời gian đến containment scoped | Năng lực giảm rủi ro | Tốc độ không chứng minh scope đúng |
-| Tỷ lệ vendor có incident contact cập nhật | Mức sẵn sàng | Có contact không bảo đảm phản hồi |
-| Tỷ lệ incident có timeline và source confidence | Khả năng giải trình | Cần đối chiếu sự kiện thực |
-| Tỷ lệ affected datasets có data lineage | Độ bao phủ | Bản đồ có thể chưa bao gồm SDK/log |
-| Tỷ lệ quyết định thông báo có legal review | Kiểm soát nghĩa vụ | Không suy mọi incident đều phải báo |
-| Tỷ lệ key/remote grant được thu hồi có evidence | Containment thực sự | Registry change không bằng runtime |
-| Số rights requests còn chờ vendor | Tác động tới chủ thể | ACK khác hoàn thành |
-| Tỷ lệ vendor được resume có validation record | An toàn khôi phục | Evidence phải liên quan root cause |
-| Tỷ lệ CAPA test lại thành công | Ngăn tái diễn | Test phải bao quát luồng thật |
-| Số luồng SDK/egress ngoài register | Rủi ro bên nhận ẩn | Phải xem cả browser/mobile |
-| Số sự cố được gắn “không ảnh hưởng” rồi đổi kết luận | Chất lượng triage | Cập nhật kết luận có thể là điều tra trưởng thành |
+| Vendor alert to source verification time | Escalation quality | Never sacrifice source checks for speed |
+| Time to scoped containment | Risk-reduction capability | Speed alone does not prove accurate scope |
+| % vendors with current incident contacts | Readiness | Having contacts does not guarantee response |
+| % incidents with timeline and source confidence | Accountability | Reconcile against live events |
+| % affected datasets with data lineage | Coverage | Maps may omit SDKs/logs |
+| % notification decisions with legal review | Obligation governance | Never assume all incidents require notice |
+| % keys/remote grants revoked with evidence | Real containment | Registry edits do not equal runtime |
+| Vendor-pending rights requests | Subject impact | ACK differs from completion |
+| % resumed vendors with validation records | Safe recovery | Evidence must tie to root cause |
+| % CAPAs passing retests | Recurrence prevention | Tests must cover real flows |
+| Unregistered SDK/egress flows found | Hidden recipient risk | Must inspect browser/mobile too |
+| Incidents moving from “no impact” to revised | Triage maturity | Revising conclusions reflects honest investigation |
 
-Đừng tối ưu KPI bằng cách **giảm số incident được ghi nhận**. Việc phát hiện sớm các tín hiệu đáng tin và ghi đúng mức bất định thường tốt hơn bỏ sót.
+Never game KPIs by **recording fewer incidents**. Early detection of credible signals with honest uncertainty beats blind spots.
 
-## 29. Những sai lầm thường gặp
+## 29. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| “Vendor có chứng nhận nên không thể bị lộ” | Bỏ qua kiểm chứng | Dựa trên facts và phạm vi sự cố |
-| “Vendor breach nghĩa là tất cả dữ liệu bị lộ” | Truyền thông sai, nguồn lực lãng phí | Phân loại confirmed/possible/unknown |
-| Chỉ nhìn exfil, bỏ integrity/availability | Bỏ tác động tới chủ thể | Đánh giá CIA và privacy harms |
-| Chờ vendor RCA cuối mới containment | Tiếp tục phát dữ liệu có nguy cơ | Bảo vệ theo evidence/risk hiện có |
-| Tắt mọi service vì một SDK phụ lỗi | Gián đoạn dịch vụ cần thiết | Scoped containment, fallback đã duyệt |
-| Email nghi phishing được coi là chỉ dẫn vendor | Có thể bị chiếm tài khoản | Xác minh nguồn qua kênh tin cậy |
-| Gửi full PII để vendor tự lọc | Tạo disclosure mới | Truy vấn/đối soát theo phạm vi |
-| Lấy hợp đồng thay đánh giá luật | Có thể sai nghĩa vụ | Legal review theo vai trò, luật và thời điểm |
-| Dùng một deadline cho mọi vụ | Thông báo chậm hoặc sai | Theo luật, vai trò, thời điểm, contract |
-| Công bố “no risk” khi còn unknown | Mất tính trung thực | Nêu mức bất định và cập nhật |
-| Coi vendor ACK là đã xóa | Rights request chưa xử lý | Theo dõi execution evidence |
-| Vendor “resolved” là tự mở lại | Credential/policy có thể vẫn nguy hiểm | Recovery validation và phê duyệt |
-| Rotate token nhưng không đóng remote session | Vẫn còn đường truy cập | Inventory toàn bộ grants/sessions |
-| Chỉ tắt API, quên SDK/queue | Tiếp tục chia sẻ | Egress, event, browser checks |
-| Fallback vendor chưa được duyệt | Disclosure mới ngoài scope | Approved fallback register |
-| Full request logging để điều tra | Tạo bản sao PII mới | Metadata tối thiểu, chain-of-custody |
-| Restore backup rồi gửi lại marketing đã rút | Dùng dữ liệu không còn điều kiện | Rights/choice replay và send-time gate |
-| Không rà subprocessor | Mất dấu nơi dữ liệu đi | Vendor chain, dataflow, contract |
-| Data owner không tham gia | Không biết field/subject nào ảnh hưởng | RACI và data lineage |
-| Privacy owner tự được cho phải quyết mọi việc | Mơ hồ thẩm quyền | Xác định owner, reviewer, approver |
-| Dùng số record làm severity duy nhất | Bỏ qua dữ liệu đặc biệt/tác động | Contextual privacy harm assessment |
-| Công khai forensic report không redaction | Lộ thêm dữ liệu/đường tấn công | Need-to-know và disclosure control |
-| Đóng incident không có CAPA test | Lỗi tái diễn | Owner, evidence, review trigger |
+| “Certified vendor cannot be breached” | Skips verification | Base decisions on facts and incident scope |
+| “Vendor breach means all data leaked” | False notices, wasted effort | Separate confirmed, plausible, and unknown |
+| Focus only on exfil, ignoring integrity/availability | Misses subject harm | Assess CIA and privacy harms |
+| Wait for final vendor RCA before containing | Keeps sending data into danger | Protect based on current risk/evidence |
+| Shut down all services over one auxiliary SDK | Breaks essential services | Scoped containment, pre-approved fallbacks |
+| Treat phishing emails as vendor directives | Account takeover risk | Verify via trusted registry channels |
+| Send full PII for vendor to filter | Creates new disclosure | Query/reconcile with minimal IDs |
+| Let contracts replace legal assessment | Violates statutory duties | Legal review per role, law, and timing |
+| Use one deadline for every case | Late or improper notices | Follow law, role, timing, contracts |
+| Declare “no risk” while unknowns persist | Erodes honesty | State uncertainty and update later |
+| Treat vendor ACK as deletion | Rights requests stay undone | Track execution evidence |
+| Auto-reopen on vendor “resolved” | Stale credentials/configs remain dangerous | Validation gates and approval |
+| Rotate token while leaving remote sessions live | Exposure persists | Inventory all grants/sessions |
+| Shut off API yet forget SDKs/queues | Sharing continues | Egress, event, and browser checks |
+| Fail over to unvetted vendor | New out-of-scope disclosure | Approved fallback register |
+| Log full requests to investigate | Creates new PII copies | Minimal metadata, chain-of-custody |
+| Restore backup then re-send withdrawn marketing | Processes ineligible data | Rights/choice replay and send-time gates |
+| Skip checking subprocessors | Lose sight of data paths | Vendor chains, dataflows, contracts |
+| Exclude Data Owner | Unknown affected fields/subjects | RACI and data lineage |
+| Assume Privacy Owner decides everything alone | Blurred authority | Clarify owners, reviewers, approvers |
+| Use record count as sole severity metric | Overlooks sensitive data/harm | Contextual privacy harm assessment |
+| Publish unredacted forensic reports | Leaks data/attack paths | Need-to-know and disclosure controls |
+| Close incident without CAPA retest | Errors repeat | Owners, evidence, review triggers |
 
-## 30. Bài tập tình huống
+## 30. Scenario Exercises
 
-### Bài tập 1 – Thông báo chung từ vendor
+### Exercise 1 – Generic Vendor Advisory
 
-**Bối cảnh:** Vendor email nói “hoạt động bất thường”, chưa biết tenant nào bị ảnh hưởng.
+**Context:** Email vendor reports “unusual activity,” tenants affected unknown.
 
-**Yêu cầu:** Liệt kê 10 câu hỏi cần gửi, phân biệt fact/claim/unknown, đề xuất containment sơ bộ và communication nội bộ.
+**Tasks:** List 10 questions to send, separate facts/claims/unknowns, propose preliminary containment and internal comms.
 
-*Gợi ý:* Không kết luận lộ dữ liệu khi chỉ có advisory; vẫn kiểm tra credentials và các luồng đang chạy.
+*Hint:* Never conclude data leaked purely from an advisory; still verify credentials and active flows.
 
-### Bài tập 2 – Credential vendor bị lộ
+### Exercise 2 – Compromised Vendor Credential
 
-**Bối cảnh:** API key gửi SMS có quyền gửi hàng loạt và xem logs, nghi bị lộ.
+**Context:** SMS-sending API key with bulk-send and log-read permissions suspected leaked.
 
-**Yêu cầu:** Phân tích phạm vi, rotation/revocation, session, audit, tác động tới người dùng và cách kiểm chứng key cũ không còn dùng được.
+**Tasks:** Analyze scope, rotation/revocation, sessions, audits, user impact, and how to verify the old key no longer works.
 
-*Gợi ý:* Tách scope read/send/admin; không coi việc đổi key trong config là bằng chứng key cũ đã bị revoke.
+*Hint:* Separate read/send/admin scopes; swapping keys in config does not prove the old key was revoked.
 
-### Bài tập 3 – Vendor ransomware, chưa có exfil
+### Exercise 3 – Vendor Ransomware Without Proven Exfil
 
-**Bối cảnh:** Dữ liệu tiến độ lưu tại một processor không truy cập được, vendor nói chưa có bằng chứng dữ liệu bị tải ra.
+**Context:** Progress data at a processor become inaccessible; vendor reports zero proof of exfiltration.
 
-**Yêu cầu:** Đánh giá confidentiality/integrity/availability, ảnh hưởng tới người học, nguồn backup, quyền và nghĩa vụ thông báo cần xem.
+**Tasks:** Assess confidentiality/integrity/availability, learner impact, backup sources, rights, and notification duties to review.
 
-*Gợi ý:* Không có exfil được xác nhận không đồng nghĩa không có privacy harm.
+*Hint:* Zero confirmed exfil does not equal zero privacy harm.
 
-### Bài tập 4 – Incident ở subprocessor
+### Exercise 4 – Subprocessor Incident
 
-**Bối cảnh:** Nhà thầu phụ của email vendor bị xâm nhập. Vendor chính chuyển tiếp một thông báo không có field scope.
+**Context:** Email vendor's subcontractor compromised. Primary vendor forwards an advisory lacking field scope.
 
-**Yêu cầu:** Vẽ chuỗi recipient, đầu mối phải cung cấp facts, tài liệu/hợp đồng cần xem và cách đối chiếu dữ liệu thật.
+**Tasks:** Diagram recipient chain, identify who supplies facts, documents/contracts to check, and data reconciliation steps.
 
-*Gợi ý:* Không để trách nhiệm rơi vào khoảng giữa vendor và subprocessor.
+*Hint:* Never let accountability drop between vendor and subprocessor.
 
-### Bài tập 5 – Đội marketing muốn tự chuyển vendor
+### Exercise 5 – Marketing Wants Unvetted Failover
 
-**Bối cảnh:** Nhà cung cấp A bị suspend, nhóm Marketing muốn xuất toàn bộ email sang nhà cung cấp B chưa review.
+**Context:** Vendor A is suspended; Marketing wants to export all emails to unreviewed Vendor B.
 
-**Yêu cầu:** Đề xuất approved fallback, dữ liệu tối thiểu, quyền, recipient role, retention và điều kiện trước khi gửi.
+**Tasks:** Propose approved fallback, minimal data, permissions, recipient roles, retention, and pre-send conditions.
 
-*Gợi ý:* Incident không phải lý do bỏ qua đánh giá dữ liệu và bên nhận.
+*Hint:* An incident does not justify skipping data and recipient reviews.
 
-### Bài tập 6 – SDK gửi email băm ngoài mục đích
+### Exercise 6 – SDK Leaks Hashed Emails Out of Purpose
 
-**Bối cảnh:** SDK bị cấu hình sai gửi hashed email, device ID và URL khóa học sang một endpoint mới.
+**Context:** Misconfigured SDK sends hashed emails, device IDs, and course URLs to a new endpoint.
 
-**Yêu cầu:** Thiết kế network inspection, phân tích khả năng liên kết, containment, vendor facts, notice/choice review và CAPA.
+**Tasks:** Design network inspection, linkability analysis, containment, vendor fact-finding, notice/choice review, and CAPA.
 
-*Gợi ý:* Hash email không tự trở thành vô danh.
+*Hint:* Hashed emails are not anonymous.
 
-### Bài tập 7 – Công cụ AI bị lộ prompt
+### Exercise 7 – AI Tool Leaks Prompts
 
-**Bối cảnh:** Vendor AI báo lộ logs suy luận, một số ticket chứa sức khỏe và dữ liệu người thứ ba.
+**Context:** AI vendor reports exposed inference logs; some tickets hold health and third-party info.
 
-**Yêu cầu:** Phân tích loại dữ liệu, mục đích inference/monitoring/training, ảnh hưởng, quyền, hợp đồng, quyền hạn nhân viên và khả năng xóa.
+**Tasks:** Analyze data types, inference/monitoring/training purposes, impact, rights, contracts, staff permissions, and deletion feasibility.
 
-*Gợi ý:* Prompt/log/embedding có thể là các bản sao cần quản lý riêng.
+*Hint:* Prompts/logs/embeddings can form separate copies needing management.
 
-### Bài tập 8 – Thông báo chưa đủ dữ kiện
+### Exercise 8 – Insufficient/Conflicting Notice Facts
 
-**Bối cảnh:** Vendor có hai bản update mâu thuẫn: đầu tiên “không ảnh hưởng dữ liệu khách hàng”, sau đó xác nhận có truy cập metadata.
+**Context:** Vendor sends two conflicting updates: first “no customer data affected,” later confirming metadata access.
 
-**Yêu cầu:** Lập timeline có source confidence, phương án quyết định lại notification và nội dung cập nhật trung thực.
+**Tasks:** Build a timeline with source confidence, notification re-decision plan, and honest update messaging.
 
-*Gợi ý:* Không xóa ghi chú cũ; bổ sung thông tin mới cùng lý do thay đổi kết luận.
+*Hint:* Never erase prior notes; append new facts and explain why conclusions shifted.
 
-### Bài tập 9 – Khôi phục backup và quyền đã rút
+### Exercise 9 – Backup Restore Resurrects Withdrawn Choices
 
-**Bối cảnh:** Sau restore, bảng consent ở thời điểm trước khi học viên rút đăng ký bản tin được phục hồi.
+**Context:** Post-restore, consent tables revert to before learners unsubscribed from newsletters.
 
-**Yêu cầu:** Đề xuất rights replay, worker gate, reconciliation, test tích hợp và bằng chứng khôi phục an toàn.
+**Tasks:** Design rights replay, worker gates, reconciliation, integration tests, and safe recovery evidence.
 
-*Gợi ý:* DB restore thành công không đủ cho privacy recovery.
+*Hint:* Successful DB restore is insufficient for privacy recovery.
 
-### Bài tập 10 – Người dùng yêu cầu dữ liệu vụ sự cố
+### Exercise 10 – User Requests Incident Information
 
-**Bối cảnh:** Học viên hỏi mình có bị ảnh hưởng không, vendor chỉ cung cấp tenant và thời gian, không có danh sách email chính xác.
+**Context:** Learner asks if they were affected; vendor supplied only tenant and timeframe without an exact email list.
 
-**Yêu cầu:** Xác định câu trả lời trung thực, cách xây affected set theo data lineage, những gì chưa biết và quy trình quyền.
+**Tasks:** Draft an honest response, explain building affected sets via data lineage, explicit unknowns, and rights handling.
 
-*Gợi ý:* Tránh trả lời “không bị ảnh hưởng” chỉ vì chưa có danh sách.
+*Hint:* Avoid saying “unaffected” merely because a list is missing.
 
-### Bài tập 11 – Thiết kế incident gate bằng Java
+### Exercise 11 – Designing a Java Incident Gate
 
-**Bối cảnh:** Worker chỉ kiểm tra `vendor.active=true` từ cache được tạo tuần trước rồi gửi nguyên `UserEntity` trong retry.
+**Context:** Worker checks only a week-old cached `vendor.active=true` and retries sending the full `UserEntity`.
 
-**Yêu cầu:** Thiết kế `VendorSendGuard`, cache invalidation, send-time check, DTO allowlist, recipient fixed adapter và JUnit tests.
+**Tasks:** Design `VendorSendGuard`, cache invalidation, send-time checks, DTO allowlist, fixed-recipient adapter, and JUnit tests.
 
-*Gợi ý:* Trạng thái vendor và approval purpose cần được kiểm tra, không tự dùng permit cũ.
+*Hint:* Check vendor state and purpose approval dynamically rather than relying on stale permits.
 
-### Bài tập 12 – Vendor RCA và tiêu chí bật lại
+### Exercise 12 – Vendor RCA and Resume Criteria
 
-**Bối cảnh:** Vendor nói “issue fixed”, nhưng chưa có bằng chứng thu hồi key hoặc kiểm tra subprocessor.
+**Context:** Vendor claims “issue fixed,” yet lacks proof of key revocation or subprocessor checks.
 
-**Yêu cầu:** Lập recovery checklist, phân biệt blocker với CAPA hậu kiểm, xác định approver và điều kiện mở lại có phạm vi.
+**Tasks:** Build recovery checklist, separate blockers from post-resume CAPAs, assign approvers, and define scoped reopen rules.
 
-*Gợi ý:* Bật lại chỉ phần kiểm chứng đủ; không coi email resolved là evidence toàn diện.
+*Hint:* Reopen only verified portions; never treat “resolved” emails as comprehensive evidence.
 
-## 31. Checklist ứng phó sự cố nhà cung cấp
+## 31. Vendor Incident Response Checklist
 
-### Trước sự cố
+### Pre-Incident
 
-- [ ] Vendor/processor/subprocessor inventory có owner, contact khẩn và cách xác minh danh tính.
-- [ ] Data-flow và purpose-to-recipient mapping phản ánh hệ thống/SDK/queue/cloud thật.
-- [ ] Đã xác định data categories, độ nhạy, nhóm chủ thể, retention và nơi xử lý.
-- [ ] Hợp đồng và điều khoản incident có kênh, nội dung, trách nhiệm và hỗ trợ phù hợp.
-- [ ] Tổ chức có owner xác định nghĩa vụ pháp luật theo role và vùng áp dụng.
-- [ ] Tài khoản vendor, API key, quyền remote, webhook và token có inventory/thu hồi.
-- [ ] Có phương án fallback đã đánh giá trước cho chức năng thiết yếu khi cần.
-- [ ] Có quy trình evidence, chain-of-custody, retention và access hạn chế.
-- [ ] Có diễn tập sự cố ở vendor và kiểm thử thu hồi/bật lại theo phạm vi.
+- [ ] Vendor/processor/subprocessor inventory holds owners, emergency contacts, and identity verification methods.
+- [ ] Data-flow and purpose-to-recipient maps reflect live systems/SDKs/queues/cloud.
+- [ ] Data categories, sensitivity, subject groups, retention, and processing locations identified.
+- [ ] Contracts and incident clauses define channels, contents, accountability, and support.
+- [ ] Organization assigns owners determining legal duties per role and jurisdiction.
+- [ ] Vendor accounts, API keys, remote permissions, webhooks, and tokens inventoried/revocable.
+- [ ] Pre-assessed fallback plans exist for essential functions when needed.
+- [ ] Evidence, chain-of-custody, retention, and restricted-access procedures established.
+- [ ] Vendor incident drills and scoped revocation/re-enablement tests executed.
 
-### Khi phát hiện
+### On Detection
 
-- [ ] Advisory đã được xác thực nguồn, incident có ID và timeline.
-- [ ] Đã tách confirmed facts, vendor claims, hypotheses và unknowns.
-- [ ] Đã xác định service, tenant, subprocessor, region và khoảng thời gian liên quan.
-- [ ] Đã xem tác động tới confidentiality, integrity, availability và quyền riêng tư.
-- [ ] Đã hỏi vendor về payload/fields, logs, access, exfil, deletion và recovery.
-- [ ] Đã áp dụng containment scoped phù hợp mức bất định và rủi ro.
-- [ ] Token, remote access, SDK, queue, export và outbound được kiểm tra.
-- [ ] Incident Commander, Data Owner, Privacy, Legal, Vendor Owner đã tham gia đúng nhiệm vụ.
-- [ ] Mỗi deadline/notification duty được rà soát theo luật/hợp đồng và nguồn thời gian.
-- [ ] Đã xác định/ước lượng affected subjects theo dữ liệu tối thiểu và nguồn tin cậy.
-- [ ] Thông tin cho người dùng/authority nếu cần đúng tình trạng bằng chứng.
-- [ ] Forensic evidence được bảo vệ và không tạo disclosure PII tràn lan.
-- [ ] Quyền và yêu cầu đang mở của chủ thể được tính tới trong containment.
+- [ ] Advisory source authenticated; incident assigned ID and timeline.
+- [ ] Confirmed facts, vendor claims, hypotheses, and unknowns separated.
+- [ ] Affected services, tenants, subprocessors, regions, and timeframes scoped.
+- [ ] Confidentiality, integrity, availability, and privacy impacts assessed.
+- [ ] Vendor queried on payloads/fields, logs, access, exfiltration, deletion, and recovery.
+- [ ] Scoped containment applied proportionate to uncertainty and risk.
+- [ ] Tokens, remote access, SDKs, queues, exports, and outbound flows inspected.
+- [ ] Incident Commander, Data Owner, Privacy, Legal, Vendor Owner engaged per roles.
+- [ ] Every deadline/notification duty checked against law/contracts and verified clocks.
+- [ ] Affected subjects estimated/scoped using minimal data and trusted sources.
+- [ ] User/authority notices (where required) align strictly with evidenced status.
+- [ ] Forensic evidence secured without spreading PII broadly.
+- [ ] Subject rights and open requests factored into containment.
 
-### Khi phục hồi và đóng
+### On Recovery and Closure
 
-- [ ] Vendor containment và phạm vi ảnh hưởng có bằng chứng phù hợp.
-- [ ] Credential/session/grant liên quan đã revoke/rotate và có test runtime.
-- [ ] Data integrity, availability và bản sao được đối soát.
-- [ ] Quyền, lựa chọn, xóa/hạn chế sau snapshot được tái áp khi restore.
-- [ ] SDK, worker, queue/retry, webhook, recipient allowlist được kiểm thử trước resume.
-- [ ] Fallback mới không dùng recipient chưa được đánh giá.
-- [ ] Vendor/subprocessor xử lý retention và rights theo nghĩa vụ, có trạng thái thật.
-- [ ] Đã xem các thông báo bổ sung nếu phạm vi thay đổi.
-- [ ] Privacy/Legal review các nghĩa vụ và hành động chưa hoàn tất.
-- [ ] Người/cấp có thẩm quyền phê duyệt scope mở lại và điều kiện giám sát.
-- [ ] RCA có nguyên nhân, yếu tố góp phần và bằng chứng; CAPA có owner và tiêu chí kiểm tra.
-- [ ] Vendor risk/contract và data inventory được cập nhật khi cần.
-- [ ] Không ghi `CLOSED` nếu các phần quan trọng chưa xong mà không có owner theo dõi.
-- [ ] Audit incident và bằng chứng có quyền/retention tương xứng; không giữ full PII tùy tiện.
+- [ ] Vendor containment and impact scope substantiated with appropriate evidence.
+- [ ] Related credentials/sessions/grants revoked/rotated and verified at runtime.
+- [ ] Data integrity, availability, and copies reconciled.
+- [ ] Post-snapshot rights, preferences, deletions, and restrictions re-applied on restore.
+- [ ] SDKs, workers, queues/retries, webhooks, and recipient allowlists tested pre-resume.
+- [ ] Fallbacks never route to unassessed recipients.
+- [ ] Vendors/subprocessors handle retention and rights per obligations with true statuses.
+- [ ] Supplemental notices evaluated if scope shifted.
+- [ ] Privacy/Legal reviewed open duties and unfinished actions.
+- [ ] Authorized approvers sign off on reopen scope and monitoring conditions.
+- [ ] RCA covers root causes, contributing factors, and evidence; CAPAs hold owners and verification criteria.
+- [ ] Vendor risk/contracts and data inventories updated as needed.
+- [ ] Never mark `CLOSED` with critical open items lacking assigned owners.
+- [ ] Incident audits and evidence enforce proportionate access/TTL; avoid keeping raw PII arbitrarily.
 
-## 32. Tổng kết
+## 32. Summary
 
-1. **Sự cố nhà cung cấp không tự đồng nghĩa mọi dữ liệu cá nhân bị lộ, và outage không tự vô hại**. Cần xem tính bí mật, toàn vẹn, sẵn sàng và ảnh hưởng thực tế tới chủ thể.
-2. **Vendor notice là đầu vào điều tra, không phải kết luận cuối.** Phải xác thực, phân biệt fact/claim/unknown và cập nhật khi có chứng cứ mới.
-3. **Tổ chức cần biết chuỗi xử lý:** vendor, subprocessor, tenant, field, nơi lưu, log, backup, quyền remote và mục đích xử lý tiếp.
-4. **Containment đúng phạm vi** ngăn dữ liệu tiếp tục rời hệ thống, nhưng không tự cắt dịch vụ thiết yếu có phương án hợp lệ; fallback cũng là một luồng chia sẻ cần đánh giá.
-5. **Thông báo pháp lý phụ thuộc vai trò, loại sự cố, luật áp dụng, thời điểm và rủi ro.** Không tự dùng một deadline hoặc kết luận cho mọi sự cố.
-6. **Phối hợp Security, Privacy, Legal, Data Owner, Vendor Owner và Engineering** cần có trách nhiệm, evidence và quyền phê duyệt rõ.
-7. **Khôi phục phải được kiểm chứng:** key đã thu hồi, dữ liệu đúng, policy còn hiệu lực, queue/SDK ngừng gửi sai và quyết định xóa/rút lựa chọn không bị phục hồi ngược.
-8. **Thành công không chỉ là dịch vụ xanh trở lại:** phải bảo vệ quyền chủ thể, xử lý bên nhận, hoàn tất thông báo/nghĩa vụ, điều tra nguyên nhân và kiểm thử phòng ngừa tái diễn.
+1. **A vendor incident does not automatically mean all personal data leaked, nor is an outage harmless.** Examine confidentiality, integrity, availability, and real subject impact.
+2. **Vendor notices are investigation inputs, not final conclusions.** Verify sources, separate facts/claims/unknowns, and update as evidence evolves.
+3. **Know your processing chain:** vendors, subprocessors, tenants, fields, storage locations, logs, backups, remote permissions, and onward uses.
+4. **Scoped containment** stops risky outbound flows without blindly severing essential services that have valid paths; fallbacks are also sharing flows requiring assessment.
+5. **Legal notifications depend on roles, incident types, applicable law, timing, and risks.** Never apply one universal deadline or conclusion across all cases.
+6. **Coordination across Security, Privacy, Legal, Data Owners, Vendor Owners, and Engineering** requires explicit accountability, evidence, and approval authority.
+7. **Recovery must be verified:** keys revoked, data accurate, policies active, queues/SDKs constrained, and deletions/withdrawals preserved across restores.
+8. **Success is more than green service lights:** protect individual rights, govern recipients, fulfill notices/duties, investigate root causes, and test recurrence controls.
 
-> **Câu hỏi tổng kết:** “Nếu vendor ngừng hoạt động hoặc bị truy cập trái phép ngay lúc này, chúng ta biết chính xác **dữ liệu cá nhân nào của ai** đang ở đó, có thể **ngừng và xác minh luồng nhận** ra sao, có đủ bằng chứng để **quyết định nghĩa vụ và bảo vệ người dùng** không, và ai chịu trách nhiệm **kiểm chứng phục hồi** trước khi chia sẻ tiếp?”
+> **Closing Question:** “If a vendor suffers an outage or unauthorized access right now, do we know exactly **whose personal data and which fields** sit there, how to **halt and verify outbound flows**, whether we hold enough evidence to **decide obligations and protect users**, and who is accountable for **verifying recovery** before resuming sharing?”

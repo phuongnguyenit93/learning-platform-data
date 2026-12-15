@@ -1,96 +1,96 @@
-# Recovery abuse rate — Tỷ lệ lạm dụng luồng khôi phục tài khoản
+# Recovery abuse rate — Account recovery abuse rate
 
-## 1. Đo lạm dụng để trả lời câu hỏi nào?
+## 1. What question does measuring abuse answer?
 
-Một hệ thống account recovery có thể báo tỷ lệ hoàn tất cao nhưng vẫn cho kẻ tấn công đăng ký MFA mới vào tài khoản của người khác. Ngược lại, số yêu cầu bị chặn tăng mạnh chưa chắc chứng minh hệ thống an toàn hơn: có thể đang có nhiều cuộc tấn công hơn, rule vừa trở nên quá nhạy hoặc một provider khiến người dùng thật bị đánh dấu nhầm.
+An account recovery system can report a high completion rate while still letting an attacker register a new MFA factor on someone else’s account. Conversely, a surge in blocked requests does not automatically prove the system is safer: there may be more attacks, a rule may have become overly sensitive, or a provider may be causing legitimate users to be misflagged.
 
-Trong module `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, **recovery abuse rate** là nhóm chỉ số mô tả việc luồng khôi phục mật khẩu, MFA, passkey hoặc thiết bị xác thực bị sử dụng sai mục đích. Nó cần hỗ trợ đánh giá rủi ro, chống lạm dụng token dùng một lần, xác minh danh tính và kiểm soát session sau recovery.
+In the `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY` module, **recovery abuse rate** is the family of metrics describing misuse of password, MFA, passkey, or authenticator-device recovery flows. It must support risk assessment, single-use token anti-abuse, identity verification, and post-recovery session controls.
 
-Không nên có một ô duy nhất tên “abuse rate” mà không ghi rõ đang đếm điều gì. Trước khi dùng một tỷ lệ để thay policy, cần biết:
+You should not have a single panel labeled “abuse rate” without stating what is being counted. Before using a rate to change policy, you must know:
 
-- Tử số là nghi ngờ, được báo cáo hay đã xác nhận?
-- Mẫu số là HTTP request, recovery case, tài khoản hay lần recovery hoàn tất?
-- Hai tập dữ liệu thuộc cùng thời gian và cùng phạm vi không?
-- Kết quả điều tra đã đủ thời gian xuất hiện chưa?
-- Hệ thống đang đo nỗ lực tấn công, quyết định chặn hay thiệt hại đã xảy ra?
+- Is the numerator suspected, reported, or confirmed?
+- Is the denominator HTTP requests, recovery cases, accounts, or completed recoveries?
+- Do both datasets share the same time basis and scope?
+- Have investigation outcomes had enough time to emerge?
+- Is the system measuring attack attempts, blocking decisions, or realized harm?
 
-Bài này xây dựng một bộ chỉ số có định nghĩa rõ, cách thu thập, ví dụ tính toán, SQL và PromQL minh họa. Các tên metric, ngưỡng và cửa sổ thời gian là lựa chọn thiết kế để học, không phải một chuẩn số liệu bắt buộc.
+This lesson constructs a metric suite with clear definitions, collection methods, calculation examples, SQL, and illustrative PromQL. Metric names, thresholds, and time windows are design choices for learning, not a mandatory metrics standard.
 
-## 2. Định nghĩa “abuse” trước khi viết công thức
+## 2. Define “abuse” before writing formulas
 
-### 2.1. Các dạng lạm dụng liên quan recovery
+### 2.1. Forms of recovery-related abuse
 
-| Nhóm | Ví dụ | Bằng chứng quan sát có thể có |
+| Category | Example | Possible observable evidence |
 |---|---|---|
-| Dò tài khoản | Gửi nhiều yêu cầu để suy ra tài khoản tồn tại | Mẫu truy vấn, khác biệt phản hồi, tập mục tiêu |
-| Gây phiền nhiễu | Gửi lặp email hoặc SMS recovery tới người khác | Tần suất yêu cầu, phản ánh của chủ tài khoản |
-| Đoán hoặc replay token | Thử token, dùng lại link đã tiêu thụ | Mã kiểm tra, ID challenge, trạng thái tiêu thụ |
-| Giả mạo chủ tài khoản | Cung cấp thông tin nhằm qua bước xác minh | Hồ sơ điều tra, liên kết nguồn bằng chứng |
-| Lạm dụng hỗ trợ | Gây áp lực để gỡ MFA hoặc đổi kênh recovery | Case hỗ trợ, approval và hành động thực tế |
-| Chiếm quyền qua recovery | Người không có quyền được đăng ký authenticator hoặc lấy lại session | Kết quả điều tra liên kết với lần recovery |
-| Lạm dụng tài nguyên | Tạo tải, tiêu thụ quota thông báo hoặc provider | Lưu lượng, chi phí và hành vi lặp có liên quan |
+| Account enumeration | Sending many requests to infer account existence | Query patterns, response differences, target sets |
+| Harassment | Repeatedly sending recovery emails or SMS to others | Request frequency, account-owner complaints |
+| Token guessing or replay | Brute-forcing tokens, reusing consumed links | Verification codes, challenge IDs, consumption state |
+| Account-owner impersonation | Supplying info to pass verification | Investigation records, evidence-source linkage |
+| Support abuse | Pressuring support to remove MFA or change recovery channel | Support cases, approvals, and actual actions |
+| Takeover via recovery | Unauthorized actor registers authenticator or regains session | Investigation findings linked to recovery attempt |
+| Resource abuse | Generating load, exhausting notification or provider quotas | Traffic, cost, and correlated repetitive behavior |
 
-Không phải mọi lỗi nhập OTP, mọi token hết hạn hoặc mọi người dùng dùng VPN đều là abuse. Tín hiệu kỹ thuật cần được giải thích trong ngữ cảnh.
+Not every OTP typo, expired token, or VPN user is abuse. Technical signals must be interpreted in context.
 
-Một chiến dịch có thể thuộc nhiều nhóm. Nếu metric đếm **case có ít nhất một dạng abuse**, mỗi case chỉ được tính một lần vào tử số. Tổng các số đếm theo từng dạng có thể lớn hơn số case duy nhất; dashboard phải nói rõ các nhóm có chồng lấp.
+One campaign may span multiple categories. If a metric counts **cases with at least one form of abuse**, each case counts only once in the numerator. The sum of per-category counts can exceed unique cases; dashboards must state when categories overlap.
 
-### 2.2. Phân biệt tín hiệu với kết luận
+### 2.2. Distinguish signals from conclusions
 
-Nên tách các lớp sau:
+Separate the following tiers:
 
-| Lớp | Ý nghĩa | Không được suy ra tự động |
+| Tier | Meaning | Must not be auto-inferred |
 |---|---|---|
-| `SIGNAL` | Quan sát như request tăng hoặc token sai lặp lại | Người yêu cầu chắc chắn là kẻ tấn công |
-| `SUSPECTED` | Rule hoặc người đánh giá cho rằng cần chú ý | Đã xác nhận có hành vi lạm dụng |
-| `REPORTED` | Có báo cáo về recovery không được phép | Mọi báo cáo đều chính xác hoặc đã điều tra xong |
-| `CONFIRMED_ABUSE` | Đã có kết luận theo tiêu chí và thẩm quyền xác định | Đã phát hiện hết mọi abuse trong quần thể |
-| `CONFIRMED_LEGITIMATE` | Đã có kết luận đây là yêu cầu hợp lệ theo quy trình nhãn | Mọi yêu cầu chưa bị báo cáo cũng là hợp lệ |
-| `INCONCLUSIVE` | Đã xem xét nhưng chưa đủ để kết luận | Có thể tùy ý tính vào nhóm sạch |
-| `PENDING` | Chưa có kết luận cuối | Chắc chắn là không có abuse |
+| `SIGNAL` | Observation such as rising requests or repeated bad tokens | Requester is definitely an attacker |
+| `SUSPECTED` | Rule or reviewer flags for attention | Abuse is confirmed |
+| `REPORTED` | Report received of unauthorized recovery | Every report is accurate or fully investigated |
+| `CONFIRMED_ABUSE` | Conclusion reached under defined criteria and authority | All abuse in the population has been detected |
+| `CONFIRMED_LEGITIMATE` | Concluded as valid request per labeling process | Every unreported request is also legitimate |
+| `INCONCLUSIVE` | Reviewed but insufficient evidence to conclude | Can be arbitrarily counted in the clean group |
+| `PENDING` | No final conclusion yet | Definitely no abuse |
 
-“Recovery thành công” là kết quả của luồng kỹ thuật. Nó không tự là nhãn `CONFIRMED_LEGITIMATE`; một cuộc chiếm đoạt chính là trường hợp kỹ thuật thành công nhưng không được phép.
+“Successful recovery” is a technical workflow outcome. It is not automatically a `CONFIRMED_LEGITIMATE` label; an account takeover is precisely a technically successful yet unauthorized recovery.
 
-NIST SP 800-63-4 phân biệt các metric về recovery attempts, suspected, reported và confirmed unauthorized access hoặc fraud trong chương trình đánh giá liên tục. Bài này áp dụng cách phân biệt đó cho riêng recovery; các công thức dưới đây có mẫu số được định nghĩa riêng, không phải sao chép một tỷ lệ chung của mọi transaction. [NIST SP 800-63-4 — Performance Metrics](https://pages.nist.gov/800-63-4/sp800-63/dirm/#performance-metrics)
+NIST SP 800-63-4 distinguishes metrics for recovery attempts, suspected, reported, and confirmed unauthorized access or fraud in continuous evaluation programs. This lesson applies that distinction specifically to recovery; the formulas below have custom-defined denominators rather than copying one generic ratio across all transactions. [NIST SP 800-63-4 — Performance Metrics](https://pages.nist.gov/800-63-4/sp800-63/dirm/#performance-metrics)
 
-## 3. Chọn đơn vị đếm và giữ nguyên qua tử số, mẫu số
+## 3. Choose the counting unit and keep it consistent across numerator and denominator
 
-### 3.1. Request, case và account là ba quần thể khác nhau
+### 3.1. Request, case, and account are three different populations
 
-Giả sử một người dùng mở một recovery case, gửi lại thông báo hai lần và nhập OTP ba lần. Một chiến dịch khác gửi 5.000 HTTP request nhưng chỉ tạo được 50 case do giới hạn tại cổng vào.
+Suppose a user opens one recovery case, resends a notification twice, and enters an OTP three times. Another campaign sends 5,000 HTTP requests but only creates 50 cases due to entry-gate limits.
 
-Ta có thể đếm:
+You can count:
 
-- **Request**: lần gọi endpoint được quan sát tại một ranh giới xác định.
-- **Case**: một lần khởi tạo và tiếp tục quy trình recovery, có ID do server quản lý.
-- **Account**: tài khoản mục tiêu đã được định vị nội bộ.
-- **Challenge**: một thử thách hoặc mã phát hành trong case.
-- **Completion**: lần luồng xác nhận hoàn tất theo định nghĩa nghiệp vụ.
-- **Campaign**: cụm hành vi được điều tra là có liên quan.
+- **Request**: an endpoint call observed at a defined boundary.
+- **Case**: an initiation and continuation of a recovery workflow with a server-managed ID.
+- **Account**: an internally resolved target account.
+- **Challenge**: a challenge or code issued within a case.
+- **Completion**: a flow confirmed complete per business definition.
+- **Campaign**: a cluster of behavior investigated as related.
 
-Không lấy số request bị chặn chia cho số case được tạo rồi gọi là tỷ lệ case lạm dụng. Tỷ lệ đó có thể vượt 100% vì hai đơn vị khác nhau.
+Do not divide blocked requests by created cases and call it the abusive case rate. That ratio can exceed 100% because the two units differ.
 
-Đối với “case abuse rate”, một case là đơn vị cơ bản. Một case có 20 lần thử token không trở thành 20 case. Nếu kẻ tấn công cố tình tạo 20 case mới, đó là 20 case theo định nghĩa, đồng thời có thể cần một metric riêng theo account hoặc campaign.
+For “case abuse rate,” a case is the base unit. One case with 20 token guesses does not become 20 cases. If an attacker deliberately opens 20 new cases, that is 20 cases by definition, while a separate per-account or per-campaign metric may also be needed.
 
-### 3.2. Ranh giới tiếp nhận ảnh hưởng mẫu số
+### 3.2. Intake boundary affects the denominator
 
-Nếu chỉ tạo case sau khi vượt qua bot filter, các request bị chặn trước đó không có trong quần thể case. Vì vậy, cần có số liệu riêng cho:
+If cases are created only after passing a bot filter, requests blocked beforehand do not exist in the case population. Therefore, keep separate metrics for:
 
 ```text
-Lưu lượng tới edge
-    -> yêu cầu được tiếp nhận vào recovery
-    -> case được tạo
-    -> challenge và quyết định
-    -> recovery hoàn tất
-    -> kết quả điều tra sau đó
+Edge traffic
+    -> requests admitted to recovery
+    -> cases created
+    -> challenges and decisions
+    -> recovery completions
+    -> post-event investigation outcomes
 ```
 
-Không nhìn tỷ lệ case thấp rồi kết luận không có tấn công ở edge. Cũng không coi mọi request bị bot filter chặn đều là abuse đã xác nhận.
+Do not look at a low case rate and conclude there is no attack at the edge. Likewise, do not treat every request blocked by a bot filter as confirmed abuse.
 
-Hệ thống có thể theo dõi các intake chưa định vị được tài khoản bằng tham chiếu nội bộ phù hợp. Không tạo khác biệt công khai về ID hoặc phản hồi để vô tình tiết lộ tài khoản có tồn tại hay không.
+The system can track intakes where no account was resolved using an appropriate internal reference. Never introduce public differences in IDs or responses that inadvertently reveal whether an account exists.
 
-### 3.3. Hợp đồng đo lường tối thiểu
+### 3.3. Minimal measurement contract
 
-Một định nghĩa metric nên gồm:
+A metric definition should include:
 
 ```yaml
 name: observed_confirmed_recovery_case_abuse_ratio
@@ -105,105 +105,105 @@ exclusions: explicitly_recorded
 zero_denominator: no_data
 ```
 
-Hợp đồng còn cần nguồn dữ liệu, chủ sở hữu, quy tắc dedup, độ trễ chấp nhận và cách sửa báo cáo khi nhãn thay đổi.
+The contract also requires data sources, owner, deduplication rules, acceptable latency, and how reports are restated when labels change.
 
-## 4. Bộ tỷ lệ nên dùng thay cho một con số mơ hồ
+## 4. A suite of ratios to use instead of one vague number
 
-Gọi:
+Let:
 
-- `C(W)`: tập case khởi tạo trong cửa sổ W.
-- `N`: số case duy nhất trong tập đó.
-- `S`: số case có cờ nghi ngờ theo định nghĩa đã chọn.
-- `A`: số case được xác nhận abuse tại thời điểm snapshot.
-- `L`: số case được xác nhận hợp lệ tại thời điểm snapshot.
-- `R`: số case thuộc nhóm có báo cáo abuse, theo quy tắc tiếp nhận báo cáo.
-- `K`: số case trong cohort đã hoàn tất recovery tại snapshot.
-- `U`: số case trong K được xác nhận là recovery hoàn tất không được phép.
+- `C(W)`: set of cases initiated in window W.
+- `N`: number of unique cases in that set.
+- `S`: number of cases flagged suspected under the chosen definition.
+- `A`: number of cases confirmed as abuse as of the snapshot.
+- `L`: number of cases confirmed as legitimate as of the snapshot.
+- `R`: number of cases with an abuse report, per report-intake rules.
+- `K`: number of cases in the cohort that completed recovery as of the snapshot.
+- `U`: number of cases in K confirmed as unauthorized completions.
 
-Các tử số đều là tập con của quần thể tương ứng. Mốc “snapshot” là thời điểm dữ liệu được chốt cho phép tính, không nhất thiết là hiện tại.
+All numerators are subsets of their corresponding populations. The “snapshot” timestamp is when data is frozen for computation, not necessarily the current moment.
 
-### 4.1. Tỷ lệ nghi ngờ
+### 4.1. Suspected ratio
 
 ```text
 Suspected case ratio = S / N
 ```
 
-Phải ghi rõ `S` là nghi ngờ ở lần đánh giá đầu tiên hay bị đánh dấu ở bất kỳ bước nào trong cửa sổ quan sát. Hai định nghĩa này không thể trộn lẫn.
+You must specify whether `S` means suspected at initial assessment or flagged at any step during the observation window. These two definitions cannot be mixed.
 
-Tỷ lệ này phản ánh tín hiệu của bộ phát hiện. Nó có thể tăng khi tấn công tăng, khi rule nhạy hơn hoặc khi hành vi người dùng thay đổi.
+This ratio reflects detector signaling. It can rise when attacks increase, when rules become more sensitive, or when user behavior shifts.
 
-### 4.2. Tỷ lệ abuse đã xác nhận trên toàn cohort
+### 4.2. Cohort-wide observed confirmed abuse ratio
 
 ```text
 Observed confirmed abuse ratio = A / N
 ```
 
-Đây là phần abuse **đã biết** trong cohort theo quy trình điều tra hiện có. Nếu còn case chưa điều tra, bị bỏ sót hoặc chưa có phản hồi, không được gọi nó là tỷ lệ abuse thật của toàn hệ thống.
+This is the **known** abuse share in the cohort under the current investigation process. If uninvestigated, missed, or unreported cases remain, do not call it the true abuse rate of the entire system.
 
-Muốn so sánh các tuần, cần cùng định nghĩa, phạm vi, thời gian quan sát và chất lượng nhãn.
+To compare weeks, maintain identical definitions, scopes, observation times, and label quality.
 
-### 4.3. Tỷ lệ abuse trong nhóm đã có kết luận xác định
+### 4.3. Abuse ratio among adjudicated cases
 
 ```text
 Adjudicated abuse ratio = A / (A + L)
 Determinate-label coverage = (A + L) / N
 ```
 
-Tỷ lệ đầu trả lời câu hỏi khác: trong nhóm có kết luận abuse hoặc hợp lệ, bao nhiêu là abuse? Nó không tự đại diện cho mọi case nếu việc điều tra tập trung vào nhóm rủi ro cao.
+The first ratio answers a different question: among cases with a determinate abuse or legitimate conclusion, how many were abuse? It does not automatically represent all cases if investigations focus on high-risk groups.
 
-Phải hiển thị coverage bên cạnh. `INCONCLUSIVE` và `PENDING` không được âm thầm đưa vào L.
+Always display coverage alongside it. `INCONCLUSIVE` and `PENDING` must never be silently placed into `L`.
 
-### 4.4. Tỷ lệ có báo cáo
+### 4.4. Reported case ratio
 
 ```text
 Reported case ratio = R / N
 ```
 
-Một case có nhiều cuộc gọi khiếu nại vẫn chỉ là một case có báo cáo trong phép tính này. Tổng số cuộc gọi là một metric workload khác.
+One case generating multiple complaint calls is still one reported case in this calculation. Total call volume is a separate workload metric.
 
-Một báo cáo bị rút lại hoặc đính chính cần lịch sử và quy tắc snapshot. Không ghi đè dữ liệu cũ mà không thể tái dựng báo cáo đã phát hành.
+Retracted or amended reports require history and snapshot rules. Never overwrite old data without preserving the ability to reproduce published reports.
 
-### 4.5. Tỷ lệ recovery hoàn tất không được phép
+### 4.5. Unauthorized completion ratio
 
 ```text
 Confirmed unauthorized completion ratio = U / K
 Unauthorized completions per 10,000 completions = 10,000 * U / K
 ```
 
-Chỉ số này tập trung vào tác động nghiêm trọng: recovery đã hoàn tất nhưng không được phép. Nó khác với tỷ lệ nỗ lực abuse và khác tỷ lệ chặn.
+This metric focuses on severe impact: recovery that completed without authorization. It differs from both attempted abuse rates and block rates.
 
-Muốn dùng cửa sổ theo `completed_at` thay vì `initiated_at`, phải định nghĩa một cohort mới dựa trên completion và lấy cả tử số, mẫu số từ cohort mới đó. Không lấy U của các case cũ được phát hiện hôm nay chia cho K của các case mới hoàn tất hôm nay.
+If you want a window based on `completed_at` rather than `initiated_at`, define a new completion-based cohort and draw both numerator and denominator from it. Do not divide `U` from older cases discovered today by `K` from newly completed cases today.
 
-### 4.6. Tỷ lệ chặn là metric về hành động
+### 4.6. Block ratio is an action metric
 
 ```text
 Blocked case ratio = distinct_cases_with_block / N
 ```
 
-Một case bị challenge không nhất thiết đã bị block; một case có thể vượt challenge và tiếp tục. Nếu định nghĩa “block” là quyết định đầu tiên, phải dùng cùng thời điểm đánh giá cho mẫu số.
+A challenged case is not necessarily blocked; a case may pass the challenge and continue. If defining “block” as the initial decision, use the same evaluation timing for the denominator.
 
-Tỷ lệ chặn cao không tự là thành công. Cần xem thêm abuse lọt qua, người dùng hợp lệ bị cản trở, thời gian recovery và workload hỗ trợ.
+A high block rate is not automatically a success. Also watch leaked abuse, hindered legitimate users, recovery times, and support workload.
 
-## 5. Ví dụ tính toán trên cùng một cohort
+## 5. Calculation example on the same cohort
 
-Giả sử một cohort có 10.000 recovery case. Tại một snapshot đã ghi rõ, nhãn hiện tại phân bố như sau:
+Suppose a cohort has 10,000 recovery cases. At an explicitly recorded snapshot, current labels are distributed as follows:
 
-| Nhãn kết luận | Số case |
+| Conclusion label | Cases |
 |---|---:|
 | `CONFIRMED_ABUSE` | 100 |
-| `CONFIRMED_LEGITIMATE` | 7.900 |
+| `CONFIRMED_LEGITIMATE` | 7,900 |
 | `INCONCLUSIVE` | 500 |
-| `PENDING` | 1.500 |
-| Tổng | 10.000 |
+| `PENDING` | 1,500 |
+| Total | 10,000 |
 
-Ngoài ra:
+Additionally:
 
-- 800 case bị đánh dấu nghi ngờ theo định nghĩa “có cờ trong thời gian quan sát”.
-- 7.000 case đã hoàn tất recovery tại snapshot.
-- Trong 7.000 case hoàn tất, 12 case được xác nhận hoàn tất không được phép.
-- Các số đếm đều được dedup theo cùng khóa case.
+- 800 cases were flagged suspected under “flagged during the observation period.”
+- 7,000 cases completed recovery as of the snapshot.
+- Among those 7,000 completed cases, 12 were confirmed as unauthorized completions.
+- All counts are deduplicated by the same case key.
 
-### 5.1. Các tỷ lệ không thay thế nhau
+### 5.1. Ratios do not substitute for one another
 
 ```text
 Suspected case ratio:
@@ -225,107 +225,107 @@ Unauthorized completions per 10,000 completions:
 10,000 * 12 / 7,000 ≈ 17.14
 ```
 
-12 case hoàn tất không được phép là tập con của 100 case abuse đã xác nhận trong ví dụ này. 88 case còn lại không thể tự động gọi là “tấn công đã chặn thành công”: một số có thể chưa hoàn tất, bỏ dở hoặc thuộc loại gây phiền nhiễu.
+The 12 unauthorized completions are a subset of the 100 confirmed abuse cases in this example. The remaining 88 cases cannot automatically be called “successfully blocked attacks”: some may be incomplete, abandoned, or harassment.
 
-Tương tự, 800 case nghi ngờ không phải 800 case abuse đã xác nhận.
+Similarly, 800 suspected cases are not 800 confirmed abuse cases.
 
-### 5.2. Điều gì còn chưa biết?
+### 5.2. What remains unknown?
 
-Có 2.000 case thuộc `INCONCLUSIVE` hoặc `PENDING`. Nếu tạm giả định các nhãn đã xác định là đúng và không thay đổi, số abuse có thể từ 100 đến 2.100 tùy kết quả của nhóm chưa xác định, tương ứng từ 1% đến 21%.
+There are 2,000 cases in `INCONCLUSIVE` or `PENDING`. Assuming provisionally that determinate labels are accurate and unchanged, abuse counts could range from 100 to 2,100 depending on the undetermined cases, corresponding to 1% to 21%.
 
-Đây chỉ là khoảng giới hạn theo số case chưa có kết luận, **không phải khoảng tin cậy thống kê** và không phải dự báo rằng tỷ lệ thật gần một đầu nào đó. Nếu nhãn có thể sai hoặc bỏ sót, giả định của phép giới hạn này cũng không còn đủ.
+This is merely a bound from undetermined cases, **not a statistical confidence interval**, and not a forecast that the true rate sits near either end. If labels can be wrong or missed, even the assumptions of this bound no longer hold.
 
-Một dashboard chỉ ghi “abuse = 1%” nhưng giấu 20% chưa có kết luận sẽ khiến người đọc tự tin quá mức.
+A dashboard that prints only “abuse = 1%” while hiding 20% undetermined cases makes readers overconfident.
 
-### 5.3. Kiểm tra chất lượng của cờ nghi ngờ
+### 5.3. Checking the quality of suspicion flags
 
-Giả sử 800 case có cờ được phân bố:
+Suppose the 800 flagged cases are distributed as follows:
 
-| Cờ nghi ngờ | Confirmed abuse | Confirmed legitimate | Inconclusive | Pending | Tổng |
+| Suspicion flag | Confirmed abuse | Confirmed legitimate | Inconclusive | Pending | Total |
 |---|---:|---:|---:|---:|---:|
-| Có | 80 | 100 | 200 | 420 | 800 |
-| Không | 20 | 7.800 | 300 | 1.080 | 9.200 |
-| Tổng | 100 | 7.900 | 500 | 1.500 | 10.000 |
+| Yes | 80 | 100 | 200 | 420 | 800 |
+| No | 20 | 7,800 | 300 | 1,080 | 9,200 |
+| Total | 100 | 7,900 | 500 | 1,500 | 10,000 |
 
-Trong tập đã có kết luận xác định:
+Within the determinately labeled set:
 
 ```text
-Precision của cờ trong nhóm đã có nhãn:
+Flag precision among labeled cases:
 80 / (80 + 100) ≈ 44.44%
 
-Tỷ lệ phát hiện trong các case abuse đã được xác nhận:
+Detection rate among confirmed abuse cases:
 80 / (80 + 20) = 80%
 
-Tỷ lệ có cờ trong các case đã xác nhận hợp lệ:
+Flagged rate among confirmed legitimate cases:
 100 / 7,900 ≈ 1.27%
 
-Coverage nhãn xác định riêng trong nhóm có cờ:
+Determinate-label coverage within flagged group:
 (80 + 100) / 800 = 22.5%
 ```
 
-Không gọi `80 / 800 = 10%` là precision nếu 620 case có cờ còn chưa xác định. Đó chỉ là phần case có cờ đã được xác nhận abuse tại snapshot.
+Do not call `80 / 800 = 10%` precision when 620 flagged cases remain undetermined. That is only the share of flagged cases confirmed as abuse at the snapshot.
 
-Các tỷ lệ dựa trên nhãn có thể bị lệch nếu ưu tiên điều tra case có cờ. Muốn ước lượng chất lượng trên toàn quần thể, cần một kế hoạch lấy mẫu và đánh giá cả nhóm không có cờ, với quyền truy cập và bảo vệ dữ liệu phù hợp.
+Label-based ratios can be skewed if investigations prioritize flagged cases. To estimate quality across the full population, you need a sampling plan that evaluates unflagged cases too, with proper access controls and data protections.
 
-## 6. Cửa sổ thời gian, cohort và nhãn đến muộn
+## 6. Time windows, cohorts, and late-arriving labels
 
-### 6.1. Hai đồng hồ quan trọng
+### 6.1. Two important clocks
 
-Một case có thể xảy ra vào ngày 01, chủ tài khoản báo vào ngày 05 và đội điều tra xác nhận vào ngày 10.
+A case may occur on day 01, be reported by the account owner on day 05, and be confirmed by investigators on day 10.
 
-Cần phân biệt:
+Distinguish:
 
-- `occurred_at`: hành vi hoặc outcome xảy ra khi nào.
-- `recorded_at`: hệ thống biết và ghi nhận thông tin khi nào.
+- `occurred_at`: when the behavior or outcome occurred.
+- `recorded_at`: when the system learned and recorded the information.
 
-Đối với nhãn điều tra, còn có thể lưu `decided_at` và version. Không dùng thời điểm xử lý batch để thay thế mọi mốc.
+For investigation labels, you can also store `decided_at` and version. Do not use batch processing time to replace all timestamps.
 
-Nếu muốn trả lời “ngày 06 chúng ta đã biết gì?”, không được dùng một nhãn chỉ được ghi nhận vào ngày 10. Nếu muốn tái đánh giá cohort ngày 01 theo hiểu biết hiện tại, có thể dùng nhãn mới nhưng phải gọi đó là báo cáo được cập nhật.
+If you want to answer “what did we know on day 06?”, do not use a label only recorded on day 10. If you want to re-evaluate day 01’s cohort with current knowledge, you may use new labels, provided you call it a restated report.
 
-### 6.2. Ba cách báo cáo hợp lệ nhưng khác nhau
+### 6.2. Three valid but distinct reporting views
 
-| Cách nhìn | Câu hỏi | Điểm cần ghi |
+| View | Question | Must document |
 |---|---|---|
-| Theo thời gian phát hiện | Hôm nay phát hiện bao nhiêu vụ? | Có thể liên quan case khởi tạo trước hôm nay |
-| Cohort theo snapshot hiện tại | Các case khởi tạo trong W có nhãn gì tính đến T? | W, T, độ tuổi cohort và coverage |
-| Cohort ở cùng độ tuổi | Mỗi case có kết quả gì khi đủ H ngày tuổi? | H và quy tắc dùng nhãn đã biết đến mốc đó |
+| By detection time | How many incidents were detected today? | May relate to cases initiated before today |
+| Cohort as of current snapshot | What labels do cases initiated in W have as of T? | W, T, cohort age, and coverage |
+| Cohort at fixed age | What outcome did each case have at H days of age? | H and rules for labels known by that point |
 
-Ví dụ chọn H = 14 ngày chỉ là giả định. Để tính chỉ số “đã biết khi case đủ 14 ngày”, mỗi case chỉ dùng thông tin đã ghi nhận đến `initiated_at + 14 ngày`. Một nhãn xuất hiện ngày thứ 15 không được đưa ngược vào snapshot ngày thứ 14.
+Choosing H = 14 days is merely hypothetical. To compute “known when the case is 14 days old,” each case uses only information recorded up to `initiated_at + 14 days`. A label arriving on day 15 must not be pulled backward into the day-14 snapshot.
 
-Nếu thay vì vậy muốn “outcome xảy ra trong 14 ngày và được điều tra sau đó”, phải có hai giới hạn riêng: cửa sổ xảy ra outcome và thời gian chốt nhãn. Không gọi hai định nghĩa này bằng cùng một tên.
+If instead you want “outcomes occurring within 14 days and investigated later,” set two separate limits: the outcome occurrence window and the label cutoff time. Do not give both definitions the same name.
 
-### 6.3. Cohort chưa đủ tuổi không phải dữ liệu sạch
+### 6.3. Immature cohorts are not clean data
 
-Một rollout mới chạy hai ngày có thể chưa có khiếu nại nào. Điều đó không chứng minh abuse giảm so với một rollout đã quan sát một tháng.
+A rollout live for two days may have zero complaints yet. That does not prove abuse dropped compared to a rollout observed for one month.
 
-Dashboard nên ghi `PROVISIONAL` cho cohort chưa đủ tuổi theo định nghĩa, hiển thị phân bố độ trễ báo cáo và điều tra, đồng thời giữ một báo cáo trưởng thành để so sánh.
+Dashboards should mark immature cohorts `PROVISIONAL` per definition, display reporting and investigation lag distributions, and keep a matured report for comparison.
 
-Không ép mọi nhãn pending thành legitimate khi đến ngày phát hành báo cáo. Có thể công bố số đã biết, coverage và giới hạn của kết quả.
+Never force all pending labels to legitimate on publication day. Publish known counts, coverage, and result limitations instead.
 
-## 7. Pipeline dữ liệu và chất lượng nhãn
+## 7. Data pipeline and label quality
 
-### 7.1. Nguồn dữ liệu cần nối
+### 7.1. Data sources to join
 
-Một mô hình tổng quát:
+A general architecture:
 
 ```mermaid
 flowchart LR
-    E[Edge và intake] --> F[Event ledger]
+    E[Edge and intake] --> F[Event ledger]
     R[Recovery service] --> F
-    C[Challenge và token service] --> F
-    S[Session và authenticator service] --> F
-    H[Support và điều tra] --> L[Lịch sử nhãn]
-    F --> D[Dedup và chuẩn hóa case]
+    C[Challenge and token service] --> F
+    S[Session and authenticator service] --> F
+    H[Support and investigations] --> L[Label history]
+    F --> D[Case deduplication and normalization]
     L --> D
-    D --> W[Phân tích cohort]
-    W --> B[Dashboard có coverage và snapshot]
+    D --> W[Cohort analysis]
+    W --> B[Dashboard with coverage and snapshot]
 ```
 
-Metric vận hành có thể đi trực tiếp từ service đến hệ thống monitoring. Phân tích cohort cần ledger và nhãn có version để tái dựng dữ liệu.
+Operational metrics can flow directly from services to monitoring. Cohort analysis requires a ledger and versioned labels to reconstruct data.
 
-### 7.2. Schema sự kiện tối thiểu
+### 7.2. Minimal event schema
 
-Ví dụ dùng dữ liệu giả:
+Example using synthetic data:
 
 ```json
 {
@@ -343,17 +343,17 @@ Ví dụ dùng dữ liệu giả:
 }
 ```
 
-Ledger có thể cần các field khác tùy kiến trúc, nhưng không chứa OTP, reset token, cookie, recovery code hoặc khóa bí mật. ID tương quan không có quyền xác thực thường phù hợp hơn lưu giá trị token.
+The ledger may need other fields depending on architecture, but must not contain OTPs, reset tokens, cookies, recovery codes, or secret keys. Correlation IDs without authentication privileges are usually preferable to storing token values.
 
-Thông tin như IP hoặc thiết bị chỉ được thu thập, sử dụng và giữ theo mục đích đã xác định; không biến metrics thành kho theo dõi không có giới hạn.
+Data such as IPs or devices must be collected, used, and retained strictly per defined purposes; do not turn metrics into an unbounded tracking store.
 
-### 7.3. Một case, nhiều sự kiện, nhiều version nhãn
+### 7.3. One case, many events, many label versions
 
-Khóa nghiệp vụ nên bao gồm tenant và case. Việc dedup delivery dùng `eventId`, còn dedup số case dùng khóa case; đây là hai công việc khác nhau.
+Business keys should include tenant and case. Delivery deduplication uses `eventId`, while case-count deduplication uses the case key; these are two separate tasks.
 
-Một event bị gửi lại do outbox retry không được tăng số case. Một nhãn sửa từ suspected sang confirmed cũng không tạo ra case mới.
+An event redelivered by an outbox retry must not increment case counts. A label updated from suspected to confirmed likewise does not create a new case.
 
-Lịch sử nhãn nên ghi:
+Label history should record:
 
 ```text
 tenant_ref
@@ -367,41 +367,41 @@ recorded_at
 reviewer_ref
 ```
 
-`abuse_outcome` giúp phân biệt attempt, gây phiền nhiễu và recovery hoàn tất không được phép. Nhãn về intent hoặc quyền của người yêu cầu không nên bị đồng nhất với quyết định của risk engine.
+`abuse_outcome` helps separate attempts, harassment, and unauthorized completed recoveries. Labels about requester intent or authority should not be equated with risk engine decisions.
 
-### 7.4. Quy tắc gắn nhãn và hiệu chỉnh
+### 7.4. Labeling and calibration rules
 
-Cần quy định nguồn đủ tin cậy để kết luận, mức bằng chứng, cách xử lý tranh chấp, ai được sửa và khi nào đánh giá lại.
+Specify which sources are trustworthy enough to conclude, evidence thresholds, dispute resolution, who may edit, and when cases are re-evaluated.
 
-Một tín hiệu “IP nằm trong danh sách rủi ro” không nên vừa tự tạo nhãn confirmed vừa được dùng để chứng minh rule dựa trên IP có precision cao. Đó là vòng tự xác nhận.
+A signal like “IP is on a risk list” should not both auto-create a confirmed label and be used to prove an IP-based rule has high precision. That is circular validation.
 
-Để giảm thiên lệch, có thể đánh giá mẫu từ các nhóm khác nhau, có kiểm tra độc lập theo quy trình và ghi rõ phương pháp lấy mẫu. Khi lấy mẫu không đều, tỷ lệ thô của mẫu không tự là tỷ lệ toàn quần thể; cần phương pháp suy rộng phù hợp.
+To reduce bias, evaluate samples across different groups, conduct independent procedural reviews, and document sampling methods. Under uneven sampling, raw sample rates are not automatically population rates; apply appropriate weighting/estimation methods.
 
-### 7.5. Chỉ số chất lượng dữ liệu đi kèm
+### 7.5. Companion data quality metrics
 
-Theo dõi ít nhất:
+Monitor at least:
 
-- Tỷ lệ thiếu case ID, method hoặc policy version.
-- Số event delivery trùng và số case nghi bị tách sai.
-- Độ trễ event và độ trễ nhãn.
-- Coverage nhãn theo phương thức recovery, tenant group và kênh hỗ trợ.
-- Tỷ lệ nhãn bị sửa hoặc bất đồng sau review.
-- Chênh lệch số case giữa nguồn nghiệp vụ và kho phân tích.
-- Tỷ lệ completion không nối được với quyết định hoặc nhãn liên quan.
+- Rate of missing case IDs, methods, or policy versions.
+- Count of duplicate event deliveries and suspected mis-split cases.
+- Event latency and label latency.
+- Label coverage by recovery method, tenant group, and support channel.
+- Rate of labels revised or disagreed upon after review.
+- Case count discrepancy between operational source and analytics store.
+- Rate of completions failing to join with related decisions or labels.
 
-Nếu pipeline điều tra ngừng nhận dữ liệu, abuse đã xác nhận có thể giảm giả tạo. Cảnh báo chất lượng dữ liệu phải giúp người xem nhận ra tình huống đó.
+If the investigation pipeline stops receiving data, confirmed abuse can drop artificially. Data-quality alerts must help viewers spot that situation.
 
-## 8. SQL minh họa: tính cohort theo snapshot
+## 8. Illustrative SQL: cohort calculation by snapshot
 
-Giả sử kho phân tích có ba bảng:
+Suppose the analytics warehouse has three tables:
 
-- `recovery_cases`: một dòng cho mỗi khóa `(tenant_ref, recovery_case_id)`, có `initiated_at`, `recorded_at` và `recovery_method`.
-- `recovery_completion_events`: sự kiện hoàn tất đã dedup delivery, có thời điểm xảy ra và thời điểm được ghi nhận.
-- `recovery_case_adjudications`: lịch sử nhãn được append theo version, có `adjudication_status`, `abuse_outcome` và `recorded_at`.
+- `recovery_cases`: one row per `(tenant_ref, recovery_case_id)`, with `initiated_at`, `recorded_at`, and `recovery_method`.
+- `recovery_completion_events`: delivery-deduplicated completion events, with occurrence and recording timestamps.
+- `recovery_case_adjudications`: append-only versioned label history, with `adjudication_status`, `abuse_outcome`, and `recorded_at`.
 
-Ví dụ dùng cú pháp PostgreSQL. Các tham số `:tenant_ref`, `:start_at`, `:end_at`, `:as_of` là named parameter do lớp truy cập dữ liệu bind, không phải chuỗi để nối trực tiếp từ input.
+The example uses PostgreSQL syntax. Parameters `:tenant_ref`, `:start_at`, `:end_at`, and `:as_of` are named parameters bound by the data access layer, not strings concatenated directly from input.
 
-Điều kiện đầu vào là `start_at < end_at <= as_of`. Tất cả thời gian được chuẩn hóa nhất quán, chẳng hạn bằng timestamp có timezone.
+Input invariant: `start_at < end_at <= as_of`. All timestamps are normalized consistently, such as using timezone-aware timestamps.
 
 ```sql
 WITH cohort AS (
@@ -499,35 +499,35 @@ SELECT
 FROM counts;
 ```
 
-### 8.1. Vì sao cần các bước trung gian?
+### 8.1. Why are the intermediate CTEs needed?
 
-`ranked_labels` chọn đúng một nhãn mới nhất đã biết tại snapshot. Nếu join trực tiếp toàn bộ lịch sử nhãn vào case, cùng một case có thể bị đếm nhiều lần.
+`ranked_labels` selects exactly the latest known label at the snapshot. Joining the entire label history directly onto cases would count the same case multiple times.
 
-`completed_cases` cũng đưa dữ liệu về một dòng cho mỗi case. Nhiều sự kiện retry hoặc thông báo sau completion không được nhân mẫu số.
+`completed_cases` also collapses data to one row per case. Multiple retries or post-completion notifications must not multiply the denominator.
 
-`recorded_at <= as_of` ngăn dùng thông tin chỉ được biết sau snapshot. Điều kiện `completed_at <= as_of` đồng thời chặn outcome xảy ra sau mốc đang báo cáo.
+`recorded_at <= as_of` prevents using information only known after the snapshot. `completed_at <= as_of` simultaneously blocks outcomes occurring after the reported point.
 
-`NULLIF` trả tỷ lệ không xác định khi mẫu số bằng 0. Dashboard nên thể hiện `NO_DATA`, không đổi thành 0% và tô xanh.
+`NULLIF` returns an undefined ratio when the denominator is 0. Dashboards should show `NO_DATA`, not turn it into 0% and paint it green.
 
-Cú pháp window function và aggregate `FILTER` được mô tả trong tài liệu PostgreSQL. [PostgreSQL — Window Functions](https://www.postgresql.org/docs/current/tutorial-window.html), [PostgreSQL — Aggregate Expressions](https://www.postgresql.org/docs/current/sql-expressions.html#SYNTAX-AGGREGATES)
+Window functions and aggregate `FILTER` syntax are documented in PostgreSQL. [PostgreSQL — Window Functions](https://www.postgresql.org/docs/current/tutorial-window.html), [PostgreSQL — Aggregate Expressions](https://www.postgresql.org/docs/current/sql-expressions.html#SYNTAX-AGGREGATES)
 
-### 8.2. Giới hạn cần giữ rõ
+### 8.2. Limitations to keep explicit
 
-Query trên là cohort khởi tạo trong W, biết thông tin đến T. Nó không tự tạo snapshot ở cùng độ tuổi H cho từng case. Muốn đo ở tuổi H, cần đưa `initiated_at` vào cohort và dùng cutoff riêng cho mỗi case trong cả nhãn lẫn completion.
+The query above captures a cohort initiated in W with knowledge as of T. It does not automatically produce a snapshot at fixed age H per case. To measure at age H, include `initiated_at` in `cohort` and apply a per-case cutoff for both labels and completions.
 
-Query cũng giả định case fact không bị sửa âm thầm và enum nhãn được kiểm soát. Nếu hệ thống cho phép sửa các field nền tảng, cần lịch sử hoặc snapshot dữ liệu đủ để tái dựng.
+The query also assumes case facts are not silently mutated and label enums are controlled. If the system allows editing foundational fields, keep data history or snapshots sufficient to reconstruct state.
 
-Một nhãn `UNAUTHORIZED_COMPLETION` không nối được với completion event là lỗi chất lượng dữ liệu cần điều tra, không chỉ bỏ qua rồi coi tỷ lệ thấp là tốt.
+An `UNAUTHORIZED_COMPLETION` label that fails to join with a completion event is a data-quality error to investigate, not something to ignore so a low ratio looks good.
 
-Phải bind tenant từ phạm vi đã được phân quyền. Việc có điều kiện `tenant_ref = :tenant_ref` không tự bảo vệ được nếu client được chọn tùy ý tenant mà service không kiểm tra.
+Tenant must be bound from an authorized scope. Having `tenant_ref = :tenant_ref` does not protect anything if clients can pick arbitrary tenants without service-level authorization checks.
 
-## 9. Metric vận hành với Prometheus
+## 9. Operational metrics with Prometheus
 
-### 9.1. Tách monitoring nhanh khỏi kết luận cohort
+### 9.1. Separate rapid monitoring from cohort conclusions
 
-Monitoring cần phát hiện thay đổi trong vài phút. Báo cáo abuse đã xác nhận thường cần nhãn đến muộn và khả năng sửa kết luận. Không nên ép cả hai vào cùng một counter.
+Monitoring needs to spot changes in minutes. Confirmed abuse reporting typically requires late-arriving labels and revision capabilities. Do not force both into a single counter.
 
-Một counter minh họa:
+An illustrative counter:
 
 ```text
 recovery_initial_assessments_total{
@@ -537,13 +537,13 @@ recovery_initial_assessments_total{
 }
 ```
 
-Counter tăng khi case có **quyết định đánh giá ban đầu** được ghi nhận. Mỗi case chỉ có một lần đánh giá ban đầu theo định nghĩa nghiệp vụ; những lần đánh giá lại dùng metric khác.
+The counter increments when a case records its **initial assessment decision**. Each case has only one initial assessment per business definition; re-assessments use a different metric.
 
-Tỷ lệ từ counter này là “nghi ngờ ở đánh giá ban đầu”. Nó khác tỷ lệ “có cờ ở bất kỳ bước nào” trong ví dụ cohort. Không so sánh hai con số trực tiếp mà không ghi khác biệt.
+The ratio from this counter is “suspected at initial assessment.” It differs from “flagged at any step” in the cohort example. Never compare the two directly without documenting the difference.
 
-### 9.2. Tính tỷ lệ theo cùng một quần thể
+### 9.2. Compute ratios over the same population
 
-PromQL minh họa:
+Illustrative PromQL:
 
 ```promql
 sum by (method) (
@@ -557,11 +557,11 @@ sum by (method) (
 )
 ```
 
-Kết quả là ratio từ 0 đến 1 khi dữ liệu và định nghĩa nhất quán; giao diện có thể nhân 100 để hiển thị phần trăm.
+The result is a ratio from 0 to 1 when data and definitions are consistent; the UI can multiply by 100 to display percentages.
 
-Áp dụng `rate()` trên từng time series rồi mới `sum` giúp xử lý counter reset đúng theo từng nguồn. Tài liệu Prometheus cũng lưu ý `rate()` là tốc độ tăng trung bình và có ngoại suy theo khoảng quan sát; nó không phải sổ cái đếm case chính xác. [Prometheus — rate()](https://prometheus.io/docs/prometheus/latest/querying/functions/#rate)
+Applying `rate()` per time series before `sum` handles counter resets accurately per source. Prometheus docs also note that `rate()` is an average per-second rate of increase with extrapolation over the window; it is not an exact case ledger. [Prometheus — rate()](https://prometheus.io/docs/prometheus/latest/querying/functions/#rate)
 
-Để xem số quan sát ước lượng trong cửa sổ:
+To view estimated observations in the window:
 
 ```promql
 sum by (method) (
@@ -569,250 +569,250 @@ sum by (method) (
 )
 ```
 
-Không dùng `clamp_min(denominator, 1)` chỉ để dashboard luôn có một số đẹp. Mẫu số 0, series vắng mặt và dữ liệu chưa đủ cần được xử lý như trạng thái không có dữ liệu, kèm kiểm tra sức khỏe telemetry.
+Do not use `clamp_min(denominator, 1)` just so a dashboard always shows a tidy number. Zero denominators, absent series, and insufficient data must be handled as no-data states alongside telemetry health checks.
 
-### 9.3. Counter không thay thế ledger
+### 9.3. Counters do not replace the ledger
 
-Một case đã được cam kết có thể chưa kịp được scrape trước khi process dừng. Một event được consumer nhận lại có thể làm tăng metric hai lần nếu không có xử lý phù hợp.
+A committed case might not be scraped before a process stops. An event redelivered to a consumer can double-increment a metric if not handled properly.
 
-Vì vậy:
+Therefore:
 
-- Nguồn nghiệp vụ phải có định nghĩa và cơ chế tránh tạo trùng sự kiện.
-- Monitoring là tín hiệu gần thời gian thực với giới hạn đo lường được biết.
-- Báo cáo cohort sử dụng ledger và dedup theo khóa phù hợp.
-- Có đối chiếu chênh lệch giữa số quan sát monitoring và số nghiệp vụ.
+- The business source must define and prevent duplicate event generation.
+- Monitoring is a near-real-time signal with known measurement limits.
+- Cohort reports use the ledger and deduplicate by the appropriate key.
+- Reconcile discrepancies between monitoring observations and business records.
 
-Nếu export một snapshot abuse đã xác nhận, có thể dùng gauge cho số đếm hoặc ratio của snapshot, cùng timestamp của lần cập nhật thành công. Nhãn điều tra được sửa có thể làm snapshot giảm; không cố biểu diễn trạng thái hiện tại đó bằng counter đơn điệu.
+If exporting a confirmed abuse snapshot, use a gauge for the snapshot’s counts or ratios together with the timestamp of the last successful update. Revised investigation labels can shrink snapshot counts; do not try to represent that current state with a monotonic counter.
 
-### 9.4. Nhãn phải có tập giá trị kiểm soát
+### 9.4. Labels must have a controlled value set
 
-Các label có thể xem xét:
+Labels to consider:
 
-- `method`: nhóm recovery đã định nghĩa.
-- `assessment`: một enum nhỏ.
-- `decision`: allow, challenge, review hoặc block.
-- `rollout_group`: control hoặc một số nhóm rollout được quản trị.
+- `method`: defined recovery type.
+- `assessment`: a small enum.
+- `decision`: `allow`, `challenge`, `review`, or `block`.
+- `rollout_group`: `control` or a small set of managed rollout groups.
 
-Không dùng email, account ID, case ID, token, IP hoặc device fingerprint làm label. Băm chúng vẫn để lại cardinality cao và khả năng liên kết; hash không giải quyết được hai vấn đề này.
+Do not use email, account ID, case ID, token, IP, or device fingerprint as labels. Hashing them still leaves high cardinality and linkability; hashing solves neither problem.
 
-Prometheus cảnh báo mỗi tổ hợp label tạo một time series và khuyến nghị tránh các chiều không giới hạn như user ID, email. Trong thiết kế này, điều tra chi tiết đi qua kho dữ liệu có quyền truy cập riêng. [Prometheus — Metric and Label Naming](https://prometheus.io/docs/practices/naming/)
+Prometheus warns that every label combination creates a time series and advises against unbounded dimensions like user IDs or emails. In this design, detailed investigation goes through a separate access-controlled data store. [Prometheus — Metric and Label Naming](https://prometheus.io/docs/practices/naming/)
 
-Với 5 method, 2 assessment và 4 decision, chỉ riêng ba chiều đã có tối đa 40 tổ hợp cho mỗi bộ nhãn hạ tầng. Thêm tenant hoặc rule ID không giới hạn có thể khiến số series tăng rất nhanh.
+With 5 methods, 2 assessments, and 4 decisions, those three dimensions alone create up to 40 combinations per infrastructure label set. Adding unbounded tenants or rule IDs can cause series counts to explode rapidly.
 
-## 10. Dashboard và cảnh báo có thể hành động
+## 10. Actionable dashboards and alerts
 
-### 10.1. Một dashboard tối thiểu
+### 10.1. A minimal dashboard
 
-Nên hiển thị cạnh nhau:
+Display side by side:
 
-| Vùng | Nội dung |
+| Area | Contents |
 |---|---|
-| Lưu lượng | Request tại edge, intake, case và completion |
-| Tín hiệu nhanh | Nghi ngờ ban đầu, quyết định challenge/review/block |
-| Kết luận cohort | Confirmed abuse, reported, unauthorized completion |
-| Độ tin cậy dữ liệu | Coverage, tuổi cohort, độ trễ nhãn, trạng thái provisional |
-| Tác động người dùng | Hoàn tất, bỏ dở, thời gian chờ, khiếu nại và hỗ trợ |
-| Chất lượng pipeline | Thiếu event, dedup, cập nhật snapshot và đối chiếu nguồn |
+| Traffic | Edge requests, intake, cases, and completions |
+| Rapid signals | Initial suspicion, `challenge`/`review`/`block` decisions |
+| Cohort conclusions | Confirmed abuse, reported, unauthorized completions |
+| Data reliability | Coverage, cohort age, label lag, provisional status |
+| User impact | Completions, abandonment, wait times, complaints, and support |
+| Pipeline quality | Missing events, dedup, snapshot updates, and source reconciliation |
 
-Mỗi ô tỷ lệ cần có số đếm tử số, mẫu số, cửa sổ và thời điểm cập nhật. “1% với 100/10.000 case” có ý nghĩa khác “1% với 1/100 case”.
+Every ratio panel needs numerator count, denominator count, window, and last updated timestamp. “1% with 100/10,000 cases” means something very different from “1% with 1/100 cases.”
 
-### 10.2. Cảnh báo tín hiệu nhanh
+### 10.2. Rapid-signal alerts
 
-Ví dụ minh họa cho một method:
+Illustrative example for one method:
 
 ```text
-Tỷ lệ nghi ngờ ban đầu trong 15 phút > 15%
-VÀ số quan sát trong cửa sổ >= 100
-VÀ điều kiện kéo dài 10 phút
+15-minute initial suspicion rate > 15%
+AND observations in window >= 100
+AND condition persists for 10 minutes
 ```
 
-Các con số chỉ là ví dụ. Chọn ngưỡng dựa trên baseline của từng luồng, lưu lượng, mức độ ảnh hưởng và chi phí xử lý cảnh báo.
+These numbers are examples only. Choose thresholds based on each flow’s baseline, volume, impact severity, and alert-handling cost.
 
-Ngoài tỷ lệ, cần nhìn số tuyệt đối và tốc độ tăng. Một chiến dịch có thể giữ tỷ lệ gần bình thường bằng cách làm mẫu số tăng mạnh.
+Beyond ratios, watch absolute counts and growth rates. A campaign can keep a ratio looking normal by inflating the denominator sharply.
 
-Đối với recovery hoàn tất không được phép của tài khoản đặc quyền hoặc một vụ có tác động lớn, có thể cần điều tra ngay theo severity. Không dùng điều kiện “đủ 100 case” để tự động bỏ qua một sự kiện nghiêm trọng đơn lẻ.
+For unauthorized completed recovery on a privileged account or a high-impact incident, immediate severity-based investigation may be required. Never use a “minimum 100 cases” condition to automatically ignore a single critical event.
 
-### 10.3. Runbook sau cảnh báo
+### 10.3. Post-alert runbook
 
-Một runbook có thể gồm:
+A runbook may include:
 
-1. Kiểm tra nguồn dữ liệu, scrape, event lag và thay đổi schema.
-2. Xác định tăng ở request, case, challenge hay completion.
-3. Phân đoạn theo method, kênh, rollout và nhóm rủi ro phù hợp.
-4. Kiểm tra rule hoặc policy vừa thay đổi.
-5. Đối chiếu support, báo cáo người dùng và bằng chứng điều tra có thẩm quyền.
-6. Xác định có unauthorized completion hay chỉ là tín hiệu hoặc lỗi provider.
-7. Thực hiện biện pháp giảm thiểu theo playbook đã duyệt.
-8. Theo dõi cả tác động tới abuse lẫn người dùng hợp lệ.
+1. Check data sources, scrapes, event lag, and schema changes.
+2. Identify whether the increase is at requests, cases, challenges, or completions.
+3. Segment by method, channel, rollout, and appropriate risk tiers.
+4. Check recent rule or policy changes.
+5. Cross-check support, user reports, and authoritative investigative evidence.
+6. Determine whether unauthorized completions occurred or only signals/provider errors.
+7. Apply mitigations per approved playbook.
+8. Monitor impact on both abuse and legitimate users.
 
-Không tự động gỡ MFA, giảm xác minh hoặc bỏ thời gian chờ chỉ để kéo tỷ lệ cảnh báo xuống. Thay đổi kiểm soát phải được đánh giá theo rủi ro và phạm vi của hệ thống.
+Never automatically disable MFA, weaken verification, or remove waiting periods just to pull alert rates down. Control changes must be evaluated against system risk and scope.
 
-## 11. Phân đoạn và so sánh policy
+## 11. Segmentation and policy comparisons
 
-### 11.1. Tỷ lệ tổng có thể che giấu cơ cấu luồng
+### 11.1. Aggregate rates can hide flow mix
 
-Các nhóm cần xem xét có thể gồm:
+Segments to consider include:
 
-- Khôi phục mật khẩu, MFA, passkey và mất thiết bị.
-- Tự phục vụ và hỗ trợ thủ công.
-- Tài khoản thông thường và tài khoản có quyền đặc biệt.
-- Các nhóm rollout hoặc phiên bản policy được quản trị.
-- Nhóm tenant hoặc vùng vận hành phù hợp với mục đích phân tích.
+- Password, MFA, passkey, and lost-device recovery.
+- Self-service vs. manual support.
+- Standard accounts vs. privileged accounts.
+- Managed rollout groups or policy versions.
+- Tenant groups or operating regions aligned with analysis purposes.
 
-Không đưa quá nhiều chiều lên monitoring. Phân tích chi tiết có thể thực hiện trong kho dữ liệu, theo quyền truy cập và hạn lưu tương ứng.
+Do not overload monitoring with too many dimensions. Granular analysis can happen in the data warehouse under matching access controls and retention limits.
 
-Ví dụ giả định:
+Hypothetical example:
 
-| Phương thức | Case trước | Abuse trước | Tỷ lệ trước | Case sau | Abuse sau | Tỷ lệ sau |
+| Method | Cases before | Abuse before | Rate before | Cases after | Abuse after | Rate after |
 |---|---:|---:|---:|---:|---:|---:|
-| Password recovery | 10.000 | 100 | 1% | 1.000 | 5 | 0,5% |
-| Assisted recovery | 1.000 | 200 | 20% | 10.000 | 1.000 | 10% |
-| Tổng | 11.000 | 300 | 2,73% | 11.000 | 1.005 | 9,14% |
+| Password recovery | 10,000 | 100 | 1% | 1,000 | 5 | 0.5% |
+| Assisted recovery | 1,000 | 200 | 20% | 10,000 | 1,000 | 10% |
+| Total | 11,000 | 300 | 2.73% | 11,000 | 1,005 | 9.14% |
 
-Tỷ lệ ở từng phương thức đều giảm, nhưng tỷ lệ tổng tăng do tỷ trọng chuyển mạnh sang phương thức có mức abuse cao hơn. Đây là hiệu ứng cơ cấu quần thể, không thể kết luận chỉ từ một ô tổng.
+Rates fell in every method, yet the aggregate rate jumped because volume shifted heavily toward the method with a higher abuse rate. This is a population-mix effect; you cannot conclude from the total panel alone.
 
-Các số trên không phải benchmark thực tế. Muốn so sánh cần thêm coverage và tuổi nhãn tương đương; bảng chỉ minh họa phép tổng hợp.
+These numbers are not real benchmarks. Comparisons also require equivalent coverage and label age; the table only illustrates aggregation arithmetic.
 
-### 11.2. Không lấy trung bình đơn giản của các tỷ lệ
+### 11.2. Do not take a simple average of ratios
 
-Với hai nhóm có `A1/N1` và `A2/N2`, tỷ lệ tổng theo case là:
+For two groups with `A1/N1` and `A2/N2`, the overall case-level rate is:
 
 ```text
 (A1 + A2) / (N1 + N2)
 ```
 
-Không phải:
+Not:
 
 ```text
 (A1/N1 + A2/N2) / 2
 ```
 
-Công thức thứ hai cho hai nhóm trọng số bằng nhau dù số case rất khác nhau. Nó chỉ phù hợp nếu mục tiêu thật sự là một chỉ số trung bình theo nhóm và được đặt tên, giải thích đúng.
+The second formula weights both groups equally despite vastly different case counts. It is only appropriate if the goal is genuinely an unweighted group average and it is named and explained as such.
 
-### 11.3. Đánh giá một thay đổi policy
+### 11.3. Evaluating a policy change
 
-Trước khi so sánh, kiểm tra:
+Before comparing, verify:
 
-- Định nghĩa abuse, unit và denominator có đổi không.
-- Cửa sổ quan sát và độ trễ nhãn có tương đương không.
-- Lưu lượng có đổi nguồn hoặc chuyển từ tự phục vụ sang hỗ trợ không.
-- Quy trình điều tra có tăng cường hoặc giảm nguồn lực không.
-- Provider có sự cố, gây retry hoặc ngừng gửi tín hiệu không.
-- Policy có thay đổi cách tạo case, khiến denominator thay đổi không.
+- Did the abuse definition, unit, or denominator change?
+- Are observation windows and label latencies comparable?
+- Did traffic change sources or shift from self-service to support?
+- Did investigation capacity expand or shrink?
+- Did a provider suffer an outage causing retries or dropped signals?
+- Did the policy change how cases are created, altering the denominator?
 
-Một rollout có thể làm confirmed abuse tăng vì phát hiện tốt hơn. Một rollout khác có thể làm nó giảm vì không còn ghi nhận hoặc xử lý báo cáo. Cần dựa vào dữ liệu bổ sung và thiết kế đánh giá, không diễn giải mọi thay đổi tỷ lệ như quan hệ nhân quả.
+A rollout can raise confirmed abuse because detection improved. Another rollout can lower it because reports stopped being captured or processed. Rely on supplementary evidence and evaluation design rather than interpreting every rate change as causality.
 
-### 11.4. Không có một mức “abuse rate tốt” chung
+### 11.4. There is no universal “good abuse rate”
 
-Một luồng ít lưu lượng, nhiều tài khoản đặc quyền và hậu quả lớn cần cách đánh giá khác luồng gửi reset email phổ thông.
+A low-volume, high-privilege, high-impact flow requires different evaluation from a consumer password-reset email flow.
 
-Tỷ lệ cần đi cùng số vụ, mức độ thiệt hại, khả năng phát hiện và tác động tới người dùng. Mục tiêu chỉ “giảm abuse rate” có thể bị tối ưu sai bằng cách tăng mẫu số, đổi định nghĩa hoặc tránh điều tra.
+Rates must sit alongside incident counts, damage severity, detection capability, and user friction. A goal of solely “reducing abuse rate” can be gamed by inflating the denominator, changing definitions, or avoiding investigations.
 
-## 12. Lấy mẫu, bất định và giới hạn của kết luận
+## 12. Sampling, uncertainty, and limits of conclusions
 
-### 12.1. Mẫu nhỏ và sự kiện hiếm
+### 12.1. Small samples and rare events
 
-Một vụ trong 5 case tạo ra 20%; một vụ trong 50.000 case tạo ra 0,002%. Không nên phản ứng chỉ theo màu của tỷ lệ mà bỏ qua số lượng, độ nghiêm trọng và độ tin cậy.
+One case out of 5 is 20%; one case out of 50,000 is 0.002%. Do not react solely to a ratio’s color while ignoring counts, severity, and confidence.
 
-Khi cần suy rộng từ mẫu, phải nêu phương pháp và giả định. Các case cùng một chiến dịch có thể phụ thuộc nhau, vì vậy không mặc định mọi case là quan sát độc lập. Khoảng bất định cho lấy mẫu cũng không tự xử lý được nhãn sai hoặc thiên lệch điều tra.
+When extrapolating from a sample, state the methodology and assumptions. Cases in the same campaign may be correlated, so do not assume every case is an independent observation. Sampling uncertainty intervals also do not fix mislabeling or investigation bias.
 
-### 12.2. Không có báo cáo không đồng nghĩa không có nạn nhân
+### 12.2. No reports does not mean no victims
 
-Một người dùng có thể không nhận thông báo, không nhận ra thay đổi hoặc không biết cách khiếu nại. Đội hỗ trợ có thể xử lý vụ việc nhưng chưa nối về đúng recovery case.
+A user may miss notifications, fail to notice changes, or not know how to complain. Support may handle an incident without linking it back to the right recovery case.
 
-Cần đo khả năng tiếp nhận và liên kết báo cáo, không coi im lặng là nhãn hợp lệ. Nguồn phản hồi người dùng là một phần của quan sát, không phải toàn bộ sự thật.
+Measure report intake and linkage coverage rather than treating silence as a legitimate label. User feedback is part of observation, not the whole truth.
 
-### 12.3. Cân bằng chống lạm dụng và khả năng recovery
+### 12.3. Balancing anti-abuse with recoverability
 
-Nếu mọi case đều bị chặn, một số chỉ số về abuse hoàn tất có thể trông rất thấp trong khi người dùng thật không lấy lại được tài khoản.
+If every case is blocked, some completed-abuse metrics may look near zero while real users cannot recover their accounts.
 
-Nên đọc recovery abuse rate cùng:
+Read the recovery abuse rate alongside:
 
-- Tỷ lệ hoàn tất của nhóm có kết luận hợp lệ, với giới hạn nhãn được nêu rõ.
-- Tỷ lệ phải chuyển hỗ trợ và thời gian xử lý.
-- Tỷ lệ người dùng bị chặn hoặc challenge nhầm trong nhóm đã được đánh giá.
-- Khiếu nại, khả năng tiếp cận và số lần thử lại.
-- Tác động sau recovery, gồm session không được thu hồi hoặc authenticator không được phép.
+- Completion rate of the confirmed-legitimate group, with label limitations stated.
+- Escalation-to-support rate and handling time.
+- Rate of users wrongly blocked or challenged within evaluated groups.
+- Complaints, accessibility, and retry counts.
+- Post-recovery impact, including unrevoked sessions or unauthorized authenticators.
 
-Không gọi tỷ lệ challenge là false-positive rate. False positive đòi hỏi định nghĩa positive và một nhãn tham chiếu đủ tin cậy cho legitimate; nhiều case được challenge vẫn có thể hoàn tất bình thường.
+Do not call the challenge rate the false-positive rate. False positives require defining positives and having a reliable reference label for legitimate cases; many challenged cases still complete normally.
 
-## 13. Bảo vệ dữ liệu và tránh để metric thành kênh lạm dụng
+## 13. Data protection and preventing metrics from becoming an abuse channel
 
-Dashboard recovery có thể tiết lộ tài khoản đang bị tấn công, cách rule hoạt động và nhóm nào dễ bị giả mạo. Cần phân quyền phù hợp cho dữ liệu tổng hợp và dữ liệu drill-down.
+Recovery dashboards can reveal which accounts are under attack, how rules operate, and which groups are easiest to impersonate. Enforce appropriate permissions for both aggregate and drill-down data.
 
-Một thiết kế nên:
+A sound design should:
 
-- Dùng schema cho phép rõ field và enum, không sao chép request body.
-- Giữ token, OTP, recovery code và cookie khỏi metrics, log và trace.
-- Tách dữ liệu điều tra có định danh khỏi monitoring tổng hợp.
-- Có mục đích, hạn lưu và quyền truy cập cho mapping case/account.
-- Tránh công khai các nhóm rất nhỏ có thể suy ra một cá nhân.
-- Theo dõi việc xuất hoặc truy cập bằng chứng chi tiết.
-- Có quy trình xử lý dữ liệu sau khi mục đích hoặc thời hạn kết thúc.
+- Use explicit allowlisted schemas for fields and enums; never copy raw request bodies.
+- Keep tokens, OTPs, recovery codes, and cookies out of metrics, logs, and traces.
+- Separate identifiable investigation data from aggregate monitoring.
+- Define purpose, retention limits, and access controls for case/account mappings.
+- Avoid exposing tiny buckets that could identify an individual.
+- Audit exports and access to detailed evidence.
+- Establish data disposal procedures once purpose or retention ends.
 
-Không thay đổi thông báo recovery công khai dựa trên nhãn abuse để lộ tài khoản tồn tại hoặc đang có MFA. Chỉ số nội bộ phục vụ phát hiện, không được trở thành oracle cho người gọi endpoint.
+Never alter public recovery messages based on abuse labels in ways that reveal account existence or MFA enrollment. Internal metrics serve detection; they must never become an oracle for endpoint callers.
 
-## 14. Các lỗi thường gặp
+## 14. Common mistakes
 
-| Lỗi | Hệ quả | Cách sửa |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Đếm token sai là abuse đã xác nhận | Đánh đồng lỗi thao tác với tấn công | Tách signal, suspicion và adjudication |
-| Dùng request làm tử số, case làm mẫu số | Tỷ lệ không có nghĩa hoặc vượt 100% | Giữ cùng unit |
-| Join toàn lịch sử nhãn | Nhân số case | Chọn một version đúng snapshot |
-| Trộn ngày phát hiện với ngày recovery | Tử số và mẫu số khác cohort | Ghi rõ thời gian và tập gốc |
-| Pending được coi là legitimate | Giảm tỷ lệ giả tạo | Hiển thị coverage và nhóm chưa kết luận |
-| Chỉ điều tra case bị flag | Không thấy sai sót ở nhóm không flag | Có kế hoạch đánh giá phù hợp ở nhiều nhóm |
-| Dùng chính rule tạo ground truth | Tự xác nhận chất lượng rule | Dùng tiêu chí nhãn có bằng chứng độc lập phù hợp |
-| Tổng các tỷ lệ nhóm không có trọng số | Sai tỷ lệ tổng | Cộng số đếm rồi chia |
-| Mẫu số 0 được đổi thành 0% | Trạng thái thiếu dữ liệu bị coi là tốt | Hiển thị no data |
-| Metric giảm khi investigation pipeline lỗi | Tưởng an toàn hơn | Cảnh báo lag, coverage và đối chiếu nguồn |
-| Tăng block rate được xem là mục tiêu duy nhất | Gây hại cho người dùng thật | Đọc cùng outcomes và tác động người dùng |
-| Dùng case ID hoặc email làm label | Cardinality và rò rỉ dữ liệu | Giữ dimensions nhỏ, điều tra trong kho riêng |
+| Counting wrong tokens as confirmed abuse | Equating user mistakes with attacks | Separate signal, suspicion, and adjudication |
+| Requests as numerator, cases as denominator | Meaningless ratio or >100% | Keep the same unit |
+| Joining full label history | Multiplies case counts | Pick one version per snapshot |
+| Mixing detection date with recovery date | Numerator and denominator from different cohorts | Specify timing and base cohort |
+| Treating `PENDING` as legitimate | Artificially lowers the rate | Show coverage and undetermined group |
+| Investigating only flagged cases | Blind to misses in unflagged group | Maintain sampling/evaluation across groups |
+| Using the rule itself as ground truth | Self-validates rule quality | Use labeling criteria with independent evidence |
+| Unweighted average of group ratios | Wrong overall rate | Sum counts first, then divide |
+| Turning zero denominator into 0% | Missing data looks healthy | Display no data |
+| Metric drops when investigation pipeline breaks | Appears safer | Alert on lag, coverage, and source reconciliation |
+| Making higher block rate the sole goal | Harms legitimate users | Read alongside outcomes and user impact |
+| Using case ID or email as labels | High cardinality and data leakage | Keep dimensions small; investigate in separate store |
 
-## 15. Tình huống kiểm chứng thiết kế
+## 15. Design verification scenarios
 
-Các tình huống dưới đây là yêu cầu cho một triển khai tương lai, không phải báo cáo đã chạy kiểm thử hệ thống cụ thể.
+The scenarios below are requirements for a future implementation, not a report that tests have been run on a specific system.
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected result |
 |---|---|
-| Một event được giao lại hai lần | Ledger dedup delivery, số case không đổi |
-| Một case có nhiều challenge | Chỉ một case trong mẫu số case |
-| Case chuyển từ pending sang confirmed abuse | Snapshot mới cập nhật; snapshot cũ có thể tái dựng |
-| Nhãn đến sau mốc `as_of` | Không lọt vào báo cáo tại mốc cũ |
-| Cohort chưa đủ tuổi H | Được đánh dấu provisional theo định nghĩa |
-| Không có case | Ratio no data, không phải 0% an toàn |
-| Không có nhãn abuse hoặc legitimate | Adjudicated ratio no data, coverage thể hiện thiếu kết luận |
-| Một case có hai loại abuse | Tỷ lệ case tính một lần; bảng loại cho phép chồng lấp rõ |
-| Completion có nhiều event trùng | Mẫu số completion không bị nhân |
-| Tenant A và B có cùng chuỗi case ID | Không trộn do khóa gồm tenant |
-| Confirmed unauthorized label thiếu completion fact | Có lỗi đối chiếu cần xử lý |
-| Policy thay cách tạo case | Báo cáo nhận diện thay đổi định nghĩa/quần thể |
-| Counter process reset | Query vận hành xử lý reset theo từng series |
-| Scrape hoặc investigation feed ngừng | Có cảnh báo dữ liệu, không tô xanh vì số thấp |
-| Mẫu số tăng 10 lần, số abuse giữ nguyên | Dashboard vẫn hiển thị số tuyệt đối |
-| Tỷ trọng phương thức recovery thay đổi | Có phân đoạn trước khi kết luận policy tốt hoặc xấu |
+| One event delivered twice | Ledger deduplicates delivery; case count unchanged |
+| One case has multiple challenges | Only one case in case denominator |
+| Case moves from pending to confirmed abuse | New snapshot updates; old snapshot remains reproducible |
+| Label arrives after `as_of` | Does not leak into the older snapshot report |
+| Cohort younger than age H | Marked `PROVISIONAL` per definition |
+| Zero cases | Ratio is no data, not a safe 0% |
+| Zero abuse and legitimate labels | Adjudicated ratio is no data; coverage shows lack of conclusions |
+| One case has two abuse types | Case rate counts once; category table clearly notes overlap |
+| Completion has multiple duplicate events | Completion denominator is not multiplied |
+| Tenants A and B share a case ID sequence | No mixing because key includes tenant |
+| Confirmed unauthorized label missing completion fact | Raises a reconciliation error to handle |
+| Policy changes case creation rules | Report flags definition/population break |
+| Counter process resets | Operational queries handle resets per series |
+| Scrape or investigation feed stops | Raises data alert; not green from low counts |
+| Denominator jumps 10x, abuse count unchanged | Dashboard still displays absolute counts |
+| Recovery method mix shifts | Segmented before concluding policy is good or bad |
 
-## 16. Bài tập áp dụng
+## 16. Applied exercise
 
-Một nền tảng có 20.000 recovery case trong một cohort. Tại snapshot:
+A platform has 20,000 recovery cases in a cohort. At the snapshot:
 
-- 120 case được xác nhận abuse.
-- 15.880 case được xác nhận hợp lệ.
-- 1.000 case inconclusive.
-- 3.000 case pending.
-- 1.600 case có cờ nghi ngờ.
-- 14.000 case hoàn tất, trong đó 14 case được xác nhận hoàn tất không được phép.
+- 120 cases are confirmed abuse.
+- 15,880 cases are confirmed legitimate.
+- 1,000 cases are inconclusive.
+- 3,000 cases are pending.
+- 1,600 cases carry a suspicion flag.
+- 14,000 cases completed, of which 14 are confirmed unauthorized completions.
 
-Hãy:
+Tasks:
 
-1. Tính suspected ratio, observed confirmed abuse ratio, adjudicated abuse ratio và coverage.
-2. Tính unauthorized completion ratio và số vụ trên 10.000 completion.
-3. Nêu vì sao không thể gọi mọi case chưa có kết luận là legitimate.
-4. Thiết kế báo cáo theo snapshot T và báo cáo ở tuổi H.
-5. Chọn các chiều phân đoạn cần có khi đánh giá một policy mới.
-6. Chỉ ra dữ liệu cần bổ sung để đánh giá false positive của cờ nghi ngờ.
+1. Compute suspected ratio, observed confirmed abuse ratio, adjudicated abuse ratio, and coverage.
+2. Compute unauthorized completion ratio and incidents per 10,000 completions.
+3. Explain why all undetermined cases cannot be labeled legitimate.
+4. Design reporting by snapshot T and reporting at age H.
+5. Choose segmentation dimensions needed when evaluating a new policy.
+6. Specify additional data required to evaluate false positives of the suspicion flag.
 
-Các kết quả số để đối chiếu phép tính:
+Numeric results to verify calculations:
 
 ```text
 Suspected ratio = 1,600 / 20,000 = 8%
@@ -823,15 +823,15 @@ Unauthorized completion ratio = 14 / 14,000 = 0.1%
 Unauthorized completions per 10,000 completions = 10
 ```
 
-Phép tính đúng là bước đầu. Một báo cáo sử dụng được còn phải giải thích đúng quần thể, nhãn, thời gian, coverage và giới hạn quan sát.
+Correct arithmetic is the first step. A usable report must also accurately explain the population, labels, timing, coverage, and observation limits.
 
-## 17. Tài liệu tham khảo
+## 17. References
 
-- [NIST SP 800-63-4 — Digital Identity Risk Management](https://pages.nist.gov/800-63-4/sp800-63/dirm/): tham khảo Performance Metrics và chương trình đánh giá liên tục.
-- [Prometheus — Metric and Label Naming](https://prometheus.io/docs/practices/naming/): tham khảo unit, naming và cardinality.
-- [Prometheus — Instrumentation](https://prometheus.io/docs/practices/instrumentation/): tham khảo lựa chọn counter/gauge và thiết kế label.
-- [Prometheus — Query Functions](https://prometheus.io/docs/prometheus/latest/querying/functions/): tham khảo rate và increase.
-- [PostgreSQL — Window Functions](https://www.postgresql.org/docs/current/tutorial-window.html): tham khảo chọn dòng theo từng partition.
-- [PostgreSQL — Value Expressions](https://www.postgresql.org/docs/current/sql-expressions.html): tham khảo aggregate FILTER.
+- [NIST SP 800-63-4 — Digital Identity Risk Management](https://pages.nist.gov/800-63-4/sp800-63/dirm/): reference for Performance Metrics and continuous evaluation programs.
+- [Prometheus — Metric and Label Naming](https://prometheus.io/docs/practices/naming/): reference for units, naming, and cardinality.
+- [Prometheus — Instrumentation](https://prometheus.io/docs/practices/instrumentation/): reference for choosing counters/gauges and label design.
+- [Prometheus — Query Functions](https://prometheus.io/docs/prometheus/latest/querying/functions/): reference for `rate` and `increase`.
+- [PostgreSQL — Window Functions](https://www.postgresql.org/docs/current/tutorial-window.html): reference for selecting rows per partition.
+- [PostgreSQL — Value Expressions](https://www.postgresql.org/docs/current/sql-expressions.html): reference for aggregate `FILTER`.
 
-Các công thức theo cohort, schema, dữ liệu giả và truy vấn trong bài là ví dụ thiết kế cho account recovery. Khi triển khai cần chốt hợp đồng đo lường và kiểm chứng với dữ liệu, policy và kiến trúc thực tế của dịch vụ.
+The cohort formulas, schemas, synthetic data, and queries in this lesson are design examples for account recovery. During implementation, finalize the measurement contract and validate against your service’s actual data, policies, and architecture.

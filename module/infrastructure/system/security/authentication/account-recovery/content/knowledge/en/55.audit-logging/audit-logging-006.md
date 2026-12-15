@@ -1,105 +1,105 @@
 # Audit access control
 
-## 1. Nhật ký khôi phục cũng là tài nguyên nhạy cảm
+## 1. Recovery logs are also a sensitive resource
 
-Audit của luồng khôi phục tài khoản có thể cho biết ai yêu cầu đặt lại mật khẩu, thời điểm thay MFA, phương thức nào bị thu hồi, nhân viên nào phê duyệt và phiên nào bị xử lý. Những dữ liệu này giúp điều tra, nhưng cũng có thể hỗ trợ kẻ tấn công tìm tài khoản dễ chiếm hoặc theo dõi người dùng.
+Audit logs of an account recovery flow can reveal who requested a password reset, when MFA was replaced, which methods were revoked, which staff approved, and which sessions were handled. That data aids investigation, but can also help an attacker find take-over-prone accounts or track users.
 
-Nếu người thực hiện một thay đổi trái phép có thể xóa dấu vết, giá trị điều tra giảm mạnh. Nếu nhân viên hỗ trợ được đọc toàn bộ hồ sơ khôi phục chỉ vì có quyền xử lý một ticket, hệ thống lại tạo ra một nguồn rò rỉ khác.
+If someone executing an unauthorized change can erase the trail, investigative value drops sharply. If support agents can read entire recovery dossiers merely because they have permission to handle a ticket, the system creates another leak vector.
 
-Audit access control là thiết kế quyền đối với cả dữ liệu audit và các chức năng vận hành nó: tiếp nhận, ghi, đọc, tìm kiếm, xuất, thay chính sách và xóa theo vòng đời.
+Audit access control is the permission design for both audit data and its operational functions: ingestion, writing, reading, searching, exporting, policy changes, and lifecycle deletion.
 
-[OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html#protection) yêu cầu bảo vệ log khỏi truy cập, thay đổi và xóa trái phép; hạn chế quyền đọc và ghi nhận hoạt động truy cập. Trong module khôi phục, điều đó cần được cụ thể hóa đến từng loại hành động và phạm vi dữ liệu.
+The [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html#protection) requires protecting logs from unauthorized access, modification, and deletion; restricting read access and logging access activity. In the recovery module, this must be specified down to each action type and data scope.
 
-Ba câu hỏi nền tảng là:
+Three foundational questions are:
 
-- Ai được phép thực hiện hành động nào trên dữ liệu nào?
-- Thành phần nào thực sự kiểm tra và thực thi quyền?
-- Ai có thể phát hiện khi quyền bị lạm dụng hoặc cấu hình bị thay đổi?
+- Who is permitted to perform which action on which data?
+- Which component actually checks and enforces permissions?
+- Who can detect when permissions are abused or configurations are altered?
 
-Mã hóa dữ liệu hoặc đặt log trong mạng nội bộ có ích, nhưng không tự trả lời đầy đủ những câu hỏi này.
+Encrypting data or placing logs on an internal network helps, but does not by itself fully answer these questions.
 
-## 2. Tách quyền theo hành động
+## 2. Separating permissions by action
 
-Một quyền chung như `AUDIT_ADMIN` dễ gom quá nhiều khả năng vào cùng người dùng hoặc dịch vụ.
+A broad permission like `AUDIT_ADMIN` easily bundles too many capabilities onto the same user or service.
 
-| Hành động | Ví dụ quyền minh họa | Giới hạn cần xác định |
+| Action | Illustrative permission | Boundary to define |
 | --- | --- | --- |
-| Gửi sự kiện | `audit.emit` | Nguồn phát, loại sự kiện, tenant và cấu trúc được phép |
-| Ghi vào kho đích | `audit.append` | Chỉ thành phần thu nhận có trách nhiệm ghi |
-| Đọc bản tóm tắt | `audit.read.summary` | Trường đã giảm nhạy cảm, tài khoản và khoảng thời gian phù hợp |
-| Đọc chi tiết | `audit.read.detail` | Hồ sơ điều tra, loại dữ liệu và mục đích được cho phép |
-| Tìm kiếm | `audit.search` | Phạm vi hàng, trường, bộ lọc và giới hạn truy vấn |
-| Xuất dữ liệu | `audit.export` | Tập dữ liệu, nơi nhận, thời hạn và phê duyệt nếu cần |
-| Quản lý chính sách | `audit.policy.manage` | Quy trình thay đổi và phân tách trách nhiệm |
-| Xóa theo vòng đời | `audit.retention.execute` | Chính sách lưu trữ có thẩm quyền, không xóa tùy ý theo event ID |
+| Emit events | `audit.emit` | Allowed source, event type, tenant, and structure |
+| Write to target store | `audit.append` | Only responsible ingestion components write |
+| Read summaries | `audit.read.summary` | Minimized fields, account, and appropriate time window |
+| Read details | `audit.read.detail` | Investigation dossier, data type, and permitted purpose |
+| Search | `audit.search` | Row scope, fields, filters, and query limits |
+| Export data | `audit.export` | Dataset, destination, expiry, and approval if needed |
+| Manage policy | `audit.policy.manage` | Change workflow and separation of duties |
+| Lifecycle deletion | `audit.retention.execute` | Authoritative retention policy, no arbitrary deletion by event ID |
 
-Các tên quyền chỉ là ví dụ. Tách quyền trong tài liệu chưa đủ nếu backend vẫn dùng một credential có toàn quyền và bỏ qua kiểm tra.
+Permission names are examples only. Separating permissions in documentation is insufficient if the backend still uses a single all-powerful credential and skips checks.
 
-Quyền đọc không tự bao gồm quyền xuất hàng loạt. Quyền phát sự kiện cũng không tự bao gồm quyền xem các sự kiện đã lưu. Quyền quản trị ứng dụng recovery không mặc nhiên phải bao gồm sửa hoặc xóa audit.
+Read permission does not automatically include bulk export permission. Permission to emit events also does not automatically include permission to view stored events. Recovery application administration should not by default include editing or deleting audits.
 
-## 3. Xây dựng vai trò từ nhu cầu công việc
+## 3. Building roles from job needs
 
-Một ma trận minh họa:
+An illustrative matrix:
 
-| Chủ thể | Khả năng hợp lý trong ví dụ | Khả năng không được cấp mặc định |
+| Subject | Reasonable capability in example | Capabilities not granted by default |
 | --- | --- | --- |
-| Dịch vụ recovery | Phát sự kiện thuộc phạm vi mình quản lý | Tìm kiếm toàn kho hoặc xóa sự kiện |
-| Bộ thu audit | Kiểm tra nguồn và ghi sự kiện hợp lệ | Cấp quyền khôi phục tài khoản |
-| Nhân viên hỗ trợ | Xem tóm tắt các hồ sơ được giao | Đọc toàn bộ thông tin điều tra của mọi tenant |
-| Điều tra viên bảo mật | Tra cứu chi tiết trong phạm vi được phê duyệt | Sửa kết quả recovery hoặc tự xóa dấu vết |
-| Hệ thống phát hiện tự động | Đọc tập trường cần cho quy tắc phát hiện | Tải toàn bộ tài liệu xác minh danh tính |
-| Người vận hành nền tảng | Quản lý hạ tầng theo nhiệm vụ | Tự động có quyền đọc mọi nội dung audit |
-| Dịch vụ vòng đời | Xử lý dữ liệu hết thời hạn theo chính sách | Xóa riêng một sự kiện đang gây bất lợi cho người quản trị |
+| Recovery service | Emit events within its managed scope | Search entire store or delete events |
+| Audit collector | Authenticate sources and write valid events | Grant account recovery privileges |
+| Support agent | View summaries of assigned cases | Read full investigation details across all tenants |
+| Security investigator | Query details within approved scope | Alter recovery outcomes or delete own trails |
+| Automated detection system | Read field set required by detection rules | Download full identity verification documents |
+| Platform operator | Manage infrastructure per duty | Automatically read all audit contents |
+| Lifecycle service | Process expired data per policy | Selectively delete an event unfavorable to an admin |
 
-Không phải sản phẩm nào cũng có từng vai trò riêng. Với đội nhỏ, một người có thể đảm nhiệm nhiều công việc, nhưng các hành động nhạy cảm vẫn cần được phân biệt trong cơ chế quyền, thời điểm sử dụng và dấu vết kiểm soát.
+Not every product has separate teams for every role. In small teams, one person may wear multiple hats, yet sensitive actions must still be distinguished in permission mechanisms, usage timing, and control trails.
 
-[OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html#recommendations) khuyến nghị quyền tối thiểu, mặc định từ chối và kiểm tra quyền trên từng request. Áp dụng ở đây nghĩa là có vai trò hỗ trợ chưa đủ; người dùng còn phải được phép truy cập đúng sự kiện hoặc đúng hồ sơ.
+The [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html#recommendations) recommends least privilege, deny by default, and permission checks on every request. Applied here, having a support role is not enough; the user must also be authorized to access the specific event or case.
 
-Các ma trận và schema bên dưới là đề xuất thiết kế cho bài học, không phải định dạng bắt buộc của OWASP.
+The matrices and schemas below are design proposals for this lesson, not mandatory OWASP formats.
 
-## 4. Quyết định quyền cần có phạm vi dữ liệu
+## 4. Permission decisions require data scope
 
-Vai trò trả lời một phần câu hỏi. Phạm vi còn phụ thuộc các thuộc tính và quan hệ khác:
+Roles answer part of the question. Scope also depends on other attributes and relationships:
 
-- Tenant của principal và tenant của dữ liệu.
-- Tài khoản hoặc recovery request nằm trong hồ sơ được giao.
-- Loại sự kiện, mức nhạy cảm và tập trường cần đọc.
-- Khoảng thời gian cần điều tra.
-- Mục đích truy cập và tham chiếu công việc.
-- Trạng thái phê duyệt, thời hạn của quyền tạm thời.
-- Mức xác thực và những điều kiện môi trường mà chính sách yêu cầu.
+- Principal's tenant and the data's tenant.
+- Account or recovery request within an assigned dossier.
+- Event type, sensitivity level, and field set to read.
+- Time window to investigate.
+- Access purpose and work reference.
+- Approval status and expiration of temporary privileges.
+- Authentication level and environmental conditions required by policy.
 
-Một ticket ID do người dùng nhập không tự chứng minh họ được giao ticket. Hệ thống phải đối chiếu quan hệ đó với nguồn có thẩm quyền.
+A user-entered ticket ID does not by itself prove they are assigned that ticket. The system must verify that relationship against an authoritative source.
 
-Tương tự, tham số `tenantId` là phạm vi được yêu cầu, không phải bằng chứng người gọi có quyền ở tenant đó. Không để người dùng đổi query parameter rồi xem lịch sử khôi phục của đơn vị khác.
+Similarly, a `tenantId` parameter is the requested scope, not proof the caller has access to that tenant. Do not let users change a query parameter and view another organization's recovery history.
 
-Một mô hình quyết định có thể là:
+A decision model might be:
 
 ```text
-cho phép đọc chi tiết khi:
-  principal đã được xác thực theo yêu cầu
-  AND có quyền audit.read.detail
-  AND tập tenant được phép chứa tenant của sự kiện
-  AND hồ sơ được giao bao phủ tài khoản hoặc request
-  AND thời điểm sự kiện nằm trong phạm vi được cấp
-  AND quyền tạm thời, nếu được dùng, chưa hết hạn
+allow reading detail when:
+  principal is authenticated as required
+  AND holds audit.read.detail permission
+  AND allowed tenant set contains the event's tenant
+  AND assigned case covers the account or request
+  AND event timestamp is within granted window
+  AND temporary privilege, if used, has not expired
 ```
 
-Đây là biểu thức minh họa, không phải mọi điều kiện bắt buộc của mọi hệ thống. Quyền điều tra xuyên tenant có thể tồn tại, nhưng phải là phạm vi được cấp rõ ràng và được kiểm soát.
+This is an illustrative expression, not a mandatory condition list for every system. Cross-tenant investigative privileges may exist, but must be explicitly scoped and controlled.
 
-Không chỉ kiểm tra trang danh sách. Endpoint đọc một event theo ID, tải file xuất, xem alert, truy vấn dashboard và đọc bản lưu trữ cũng phải áp dụng phạm vi tương ứng.
+Do not enforce checks only on the list view. Endpoints fetching a single event by ID, downloading exports, viewing alerts, querying dashboards, and reading archives must apply matching boundaries.
 
-## 5. Thực thi quyền trước khi dữ liệu vượt ranh giới
+## 5. Enforcing permissions before data crosses boundaries
 
-Một thiết kế nguy hiểm là tìm tất cả sự kiện, trả chúng cho trình duyệt rồi mới ẩn các hàng không thuộc tenant. Dữ liệu đã rời máy chủ trước khi kiểm soát có tác dụng.
+A dangerous design fetches all events, returns them to the browser, and then hides rows outside the tenant. Data has already left the server before controls take effect.
 
-Cần giới hạn tập dữ liệu trong đường đọc có thẩm quyền và giới hạn trường trước khi gửi ra ngoài ranh giới được phép.
+Constrain the dataset in the authoritative read path and filter fields before sending data across permitted boundaries.
 
-Mã giả:
+Pseudocode:
 
 ```text
-principal = lấy_danh_tính_đã_được_kiểm_tra()
-requestedScope = đọc_và_kiểm_tra_phạm_vi_yêu_cầu()
+principal = get_verified_identity()
+requestedScope = parse_and_validate_requested_scope()
 
 decision = policy.authorize(
   principal,
@@ -107,78 +107,78 @@ decision = policy.authorize(
   requestedScope
 )
 
-nếu decision bị từ chối:
-  ghi sự kiện truy cập bị từ chối với dữ liệu tối thiểu
-  trả phản hồi phù hợp
+if decision is denied:
+  record access denied event with minimal data
+  return appropriate response
 
 events = repository.query(
-  phạm_vi_hàng = decision.allowedScope,
-  tập_trường = decision.allowedFields,
-  bộ_lọc_hợp_lệ,
-  giới_hạn_kết_quả
+  row_scope = decision.allowedScope,
+  field_set = decision.allowedFields,
+  valid_filters,
+  result_limit
 )
 
-ghi dấu vết truy cập được chấp nhận
-trả events đã được chiếu theo tập trường được phép
+record access granted trail
+return events projected to allowed fields
 ```
 
-`allowedScope` phải do policy engine hoặc logic có thẩm quyền tạo, không phải một đối tượng do client gửi nguyên vào repository. Mọi đường tìm kiếm phải giữ điều kiện phạm vi khi ghép thêm bộ lọc.
+`allowedScope` must be produced by the policy engine or authoritative logic, not passed straight from a client object into the repository. Every search path must preserve scope constraints when appending extra filters.
 
-Cursor phân trang cũng cần được ràng buộc với truy vấn và người được phép dùng, hoặc được kiểm tra lại khi sử dụng. Không để một cursor trở thành đường vượt phạm vi dữ liệu.
+Pagination cursors must also be bound to the query and authorized user, or re-validated upon use. Do not let a cursor become a way to bypass data scope.
 
-Chỉ số tổng, gợi ý tìm kiếm và thông báo lỗi cũng có thể tiết lộ tài khoản hoặc sự kiện tồn tại. Giới hạn chúng theo quyền; không trả tổng số sự kiện toàn hệ thống rồi chỉ che danh sách chi tiết.
+Aggregate counts, search suggestions, and error messages can also disclose account or event existence. Scope them by permissions; do not return system-wide event totals while hiding only the detail list.
 
-ID khó đoán giúp giảm dò tìm, nhưng không thay thế kiểm tra quyền đối tượng.
+Unpredictable IDs reduce enumeration, but do not replace object-level authorization checks.
 
-## 6. Tập trường được đọc phải phù hợp với mục đích
+## 6. Readable field sets must fit the purpose
 
-Hai người có quyền xem cùng sự kiện chưa chắc cần cùng nội dung.
+Two people allowed to view the same event do not necessarily need the same content.
 
-Ví dụ, nhân viên hỗ trợ có thể cần biết “yêu cầu bị từ chối vì chưa đủ điều kiện” và bước người dùng cần làm tiếp. Họ không nhất thiết cần xem toàn bộ tín hiệu rủi ro, quy tắc chống gian lận hoặc dữ liệu liên quan đến người khác.
+For instance, a support agent may need to know "request was rejected for unmet conditions" and the next step for the user. They do not necessarily need all risk signals, anti-fraud rules, or data belonging to others.
 
-Một cách chia lớp:
+One layering approach:
 
-| Lớp hiển thị | Dữ liệu có thể phù hợp | Dữ liệu cần hạn chế thêm |
+| Display tier | Potentially suitable data | Data requiring extra restriction |
 | --- | --- | --- |
-| Lịch sử cho chủ tài khoản | Loại thay đổi, thời điểm, chỉ dẫn báo cáo | Danh tính nhân viên nội bộ, tín hiệu phát hiện chi tiết |
-| Tóm tắt hỗ trợ | Trạng thái, mã tham chiếu, lý do đã được diễn giải an toàn | Dữ liệu điều tra ngoài hồ sơ và quy tắc chống lạm dụng nhạy cảm |
-| Chi tiết điều tra | Actor, subject, quan hệ phê duyệt, ngữ cảnh đã được cho phép | Bằng chứng danh tính nguyên bản nếu không cần cho nhiệm vụ |
-| Phát hiện tự động | Các thuộc tính phục vụ quy tắc | Toàn bộ profile hoặc nội dung hồ sơ không cần thiết |
+| History for account owner | Change type, timestamp, reporting instructions | Internal staff identities, detailed detection signals |
+| Support summary | Status, reference code, safely interpreted reason | Out-of-case investigative data and sensitive anti-abuse rules |
+| Investigation detail | Actor, subject, approval links, permitted context | Raw identity evidence if unnecessary for the task |
+| Automated detection | Attributes needed for rules | Full profiles or unnecessary dossier content |
 
-Đây là lựa chọn thiết kế theo mục đích, không phải lời khẳng định mọi trường ở cột cuối luôn bị cấm.
+This is a purpose-driven design choice, not a claim that every field in the right-hand column is always prohibited.
 
-Không nên ghi token, OTP, mật khẩu, seed MFA hoặc private key vào audit rồi dựa vào phân quyền để bảo vệ chúng. Giảm dữ liệu ngay từ lúc tạo sự kiện giúp giảm hậu quả khi quyền đọc bị lạm dụng.
+Do not write tokens, OTPs, passwords, MFA seeds, or private keys into audit and then rely on access control to protect them. Minimizing data at event creation limits damage if read permissions are abused.
 
-Nếu phải đối chiếu bằng chứng danh tính trong kho riêng, quyền đọc audit không nên tự động cấp quyền tải bằng chứng. Tham chiếu hồ sơ là dữ liệu liên kết, không phải capability cấp quyền xem mọi tài liệu.
+If identity evidence in a separate store must be cross-checked, audit read access should not automatically grant permission to download evidence. A dossier reference is linking data, not a capability granting access to all documents.
 
-Che dữ liệu ở giao diện chỉ có giá trị khi API và kho dữ liệu cũng thực thi tập trường tương ứng. Không gửi trường đầy đủ rồi dùng CSS hoặc JavaScript để ẩn.
+Masking data in the UI is only meaningful when APIs and data stores enforce the corresponding field sets. Do not send full fields and hide them with CSS or JavaScript.
 
-## 7. Quyền ghi và quản trị không được làm mất dấu vết
+## 7. Write and admin permissions must not erase trails
 
-Dịch vụ recovery thường cần phát sự kiện nhưng không cần có quyền sửa hoặc xóa lịch sử đã lưu. Một credential phát sự kiện bị lộ sẽ gây hậu quả lớn hơn nếu đồng thời cho phép đọc toàn kho và dọn sạch dấu vết.
+The recovery service usually needs to emit events, not edit or delete stored history. A leaked event-emitting credential causes far greater damage if it also allows reading the entire store and wiping trails.
 
-Tại lớp tiếp nhận, cần xác thực nguồn phát, kiểm tra loại sự kiện và đối chiếu phạm vi tenant phù hợp với nguồn. Không chỉ tin `tenantRef` hoặc `producer` trong payload.
+At the ingestion layer, authenticate the emitter, validate event types, and cross-check tenant scope matching the emitter. Do not trust `tenantRef` or `producer` in the payload alone.
 
-Tuy nhiên, nguồn phát đã được xác thực vẫn có thể phát dữ liệu sai nếu ứng dụng bị chiếm hoặc có lỗi. Quyền append không tự chứng minh nội dung đúng. Cần giữ thông tin nguồn tiếp nhận và có khả năng đối chiếu với dữ liệu nghiệp vụ hoặc những nguồn độc lập.
+However, an authenticated emitter can still emit false data if the app is compromised or buggy. Append permission does not prove content accuracy. Retain ingestion source info and maintain the ability to reconcile against business data or independent sources.
 
-Những ranh giới cần xem xét gồm:
+Boundaries to examine include:
 
-- Quyền phát sự kiện qua API hoặc message broker.
-- Quyền ghi tại cơ sở dữ liệu hoặc kho đối tượng.
-- Quyền thay cấu hình thu thập và bộ lọc.
-- Quyền sửa policy của SIEM hoặc hệ thống tìm kiếm.
-- Quyền thay khóa mã hóa, chính sách lưu giữ và bản sao lưu.
-- Quyền vô hiệu hóa cảnh báo về việc logging bị dừng.
+- Permission to emit events via API or message broker.
+- Write permissions at the database or object store.
+- Permission to change collection configurations and filters.
+- Permission to edit SIEM or search system policies.
+- Permission to change encryption keys, retention policies, and backups.
+- Permission to disable alerts for logging stoppage.
 
-Nếu ứng dụng chỉ bị hạn chế ở API audit nhưng vẫn giữ credential quản trị cơ sở dữ liệu, ranh giới đó chưa đủ.
+If the application is restricted at the audit API but still holds database admin credentials, that boundary is insufficient.
 
-Một đính chính cần có nguồn, lý do và liên kết với sự kiện gốc theo chính sách. Không để thao tác “sửa lỗi log” trở thành quyền âm thầm đổi actor, outcome hoặc thời điểm của một thay đổi khôi phục.
+Corrections need a source, reason, and link to the original event per policy. Do not let a "fix log bug" operation become permission to silently alter the actor, outcome, or timestamp of a recovery change.
 
-## 8. Kiểm soát tìm kiếm và xuất dữ liệu
+## 8. Controlling search and data exports
 
-Tìm kiếm diện rộng và xuất file làm tăng lượng dữ liệu có thể bị lấy ra trong một lần. Chúng cần quyết định quyền riêng, giới hạn khối lượng và dấu vết truy cập phù hợp.
+Broad searches and file exports increase how much data can be extracted at once. They require separate permission decisions, volume limits, and appropriate access trails.
 
-Một yêu cầu xuất nên xác định rõ:
+An export request should clearly specify:
 
 ```yaml
 exportPurpose: incident-investigation
@@ -193,88 +193,88 @@ fieldProfile: recovery-investigation-restricted
 approvalRef: approval_example_12
 ```
 
-Các giá trị chỉ là ví dụ. Backend phải kiểm tra mục đích, hồ sơ, phạm vi và phê duyệt; người dùng tự điền đúng tên trường không tạo ra quyền.
+Values are illustrative only. The backend must validate purpose, case, scope, and approval; a user filling in valid-looking field names does not create authorization.
 
-Cần kiểm tra quyền khi tạo yêu cầu xuất và tại các thời điểm sử dụng tiếp theo theo chính sách. Một job chạy lâu không nên tiếp tục lấy dữ liệu mới ngoài quyền đã được cấp vì chỉ kiểm tra một lần lúc nhấn nút.
+Authorize when creating the export request and at subsequent usage points per policy. A long-running job should not keep pulling new data outside granted permissions simply because authorization ran once when a button was clicked.
 
-Tập kết quả hoặc snapshot được xuất phải có phạm vi và quyền đọc rõ ràng. Khi quyền người dùng bị thu hồi, cần biết cơ chế nào chặn tải lại file và cơ chế nào xử lý bản sao đã được tải xuống.
+Exported result sets or snapshots must have clear scope and read permissions. When a user's access is revoked, know which mechanism blocks re-downloading the file and which handles already-downloaded copies.
 
-File xuất là một bản sao của dữ liệu nhạy cảm. Hạn chế nơi lưu, người nhận và thời gian tồn tại; không để file trong thư mục công khai hoặc gửi kèm tùy ý tới địa chỉ do người gọi khai báo.
+Export files are copies of sensitive data. Restrict storage locations, recipients, and lifetimes; do not leave files in public directories or arbitrarily email attachments to caller-supplied addresses.
 
-Một URL có chữ ký hoặc một mã tải xuống có thể mang quyền truy cập riêng. Nếu dùng, cần giới hạn tài nguyên, thời hạn và cách phân phối theo chính sách. Không tuyên bố việc thu hồi quyền trong ứng dụng tự động làm mọi liên kết đã cấp hết hiệu lực nếu cơ chế lưu trữ không hỗ trợ điều đó.
+A signed URL or download token may carry independent access authority. If used, bound the resource, expiration, and distribution per policy. Do not claim revoking app permissions automatically invalidates every issued link if the storage mechanism does not support that.
 
-Dashboard, cảnh báo, cache, bản sao lưu và dữ liệu đã chuyển sang SIEM cũng cần được bảo vệ. Quyền của kho gốc không tự đi theo bản sao sang hệ thống khác.
+Dashboards, alerts, caches, backups, and data forwarded to a SIEM must also be protected. Source-store permissions do not automatically follow copies into other systems.
 
-## 9. Ghi dấu vết truy cập audit mà không tạo vòng lặp vô hạn
+## 9. Auditing audit access without infinite loops
 
-Cần biết ai đã xem, tìm kiếm hoặc xuất lịch sử khôi phục. Một bản ghi truy cập có thể chứa:
+It is necessary to know who viewed, searched, or exported recovery history. An access record may include:
 
-- Principal thực hiện và nguồn xác thực.
-- Hành động đọc, tìm kiếm, xuất hoặc quản trị.
-- Hồ sơ công việc và phạm vi dữ liệu.
-- Quyết định cho phép hoặc từ chối, kèm phiên bản policy.
-- Thời điểm, mã request và lượng kết quả phù hợp để theo dõi.
-- Tham chiếu phê duyệt hoặc quyền tạm thời nếu có.
+- Acting principal and authentication source.
+- Action: read, search, export, or admin.
+- Work dossier and data scope.
+- Allow or deny decision, with policy version.
+- Timestamp, request ID, and result count suitable for monitoring.
+- Approval reference or temporary privilege if applicable.
 
-Không sao chép toàn bộ kết quả truy vấn vào bản ghi truy cập. Nếu query chứa dữ liệu nhạy cảm, chỉ giữ dạng đã chuẩn hóa hoặc tham chiếu được bảo vệ theo nhu cầu.
+Do not copy entire query results into the access record. If a query contains sensitive data, keep only normalized forms or protected references as needed.
 
-Việc đọc nhật ký truy cập cũng cần được kiểm soát và ghi nhận. Tuy nhiên, triển khai không nên đồng bộ tự gọi lại chính endpoint đang được giám sát cho từng thao tác ghi, dẫn đến vòng lặp không kết thúc.
+Reading access logs must also be controlled and audited. However, implementations must not synchronously re-invoke the exact monitored endpoint for every write operation, creating an endless loop.
 
-Có thể dùng một luồng meta-audit được phân tách hợp lý, với cơ chế ghi không gây đệ quy và quyền quản trị rõ ràng. Tên gọi “meta-audit” không có nghĩa dữ liệu đó được miễn bảo vệ.
+A properly separated meta-audit stream can be used, with non-recursive writing and clear admin permissions. The label "meta-audit" does not exempt that data from protection.
 
-Theo dõi các dấu hiệu như truy vấn vượt phạm vi hồ sơ, xuất dữ liệu bất thường, nhiều lần bị từ chối hoặc thay đổi quyền ngay trước khi tra cứu. Các dấu hiệu là cơ sở điều tra, không tự chứng minh người dùng đã lạm dụng.
+Monitor indicators such as out-of-case queries, anomalous exports, repeated denials, or permission changes immediately prior to lookups. Indicators are investigative leads, not standalone proof of user abuse.
 
-## 10. Quyền khẩn cấp và vòng đời quyền
+## 10. Emergency access and privilege lifecycle
 
-Khi điều tra chiếm đoạt tài khoản, có thể cần truy cập gấp. Quyền khẩn cấp nên có phạm vi, thời hạn và trách nhiệm rõ ràng thay vì một tài khoản toàn quyền luôn bật.
+During an account takeover investigation, urgent access may be required. Emergency access should have explicit scope, duration, and accountability rather than an always-on superuser account.
 
-Một quy trình minh họa:
+An illustrative workflow:
 
-1. Người xử lý xác thực theo yêu cầu của quyền nhạy cảm.
-2. Ghi lý do khẩn cấp và hồ sơ sự cố.
-3. Cấp quyền tạm thời đủ cho phạm vi cần thiết.
-4. Phê duyệt độc lập nếu chính sách yêu cầu, hoặc thực hiện cơ chế khẩn cấp đã được định nghĩa.
-5. Ghi và giám sát mọi hành động sử dụng quyền.
-6. Thu hồi khi hết hạn hoặc khi nhiệm vụ kết thúc, rồi đối chiếu hoạt động.
+1. Responder authenticates per requirements for sensitive privileges.
+2. Record emergency reason and incident dossier.
+3. Grant temporary access sufficient for the needed scope.
+4. Obtain independent approval if policy requires, or execute the defined emergency procedure.
+5. Record and monitor all actions using the privilege.
+6. Revoke upon expiration or task completion, then reconcile activity.
 
-Không cho người dùng tự nhập `emergency=true` để bỏ qua kiểm tra. Quyền khẩn cấp phải đến từ cơ chế cấp quyền có thẩm quyền.
+Do not allow users to submit `emergency=true` to bypass checks. Emergency access must originate from an authoritative granting mechanism.
 
-Quyền đọc khẩn cấp không mặc nhiên có quyền sửa hoặc xóa audit. Người quản lý recovery không nên có thể tự cấp quyền, thực hiện thay đổi, xóa dấu vết và tắt giám sát trong cùng một chuỗi không có kiểm soát độc lập.
+Emergency read access does not imply permission to modify or delete audits. A recovery administrator should not be able to self-grant permissions, make changes, erase trails, and disable monitoring in one unreviewed sequence.
 
-Đối với quyền thường xuyên, cần xử lý thay đổi vai trò, chuyển nhóm và nghỉ việc. Không chỉ gỡ một nút trên giao diện; phải xử lý session, credential dịch vụ, quyền tại SIEM và các đường truy cập còn tồn tại theo cơ chế thực tế.
+For standing privileges, handle role changes, team transfers, and departures. Do not just remove a UI button; address active sessions, service credentials, SIEM permissions, and remaining access paths via actual enforcement mechanisms.
 
-Quyền có thời hạn cần được thực thi tại nơi truy cập dữ liệu. Một nhãn “hết hạn” trên ticket không đủ nếu credential lưu trữ vẫn còn hiệu lực.
+Time-bound privileges must be enforced at data access points. An "expired" label on a ticket is insufficient if stored credentials remain valid.
 
-## 11. Lưu giữ, xóa và tính sẵn sàng
+## 11. Retention, deletion, and availability
 
-Kiểm soát audit không có nghĩa giữ mọi thứ vĩnh viễn hoặc cấm mọi thao tác xóa. Cần một quy trình vòng đời riêng, với chính sách lưu giữ phù hợp và quyền thực thi giới hạn.
+Controlling audits does not mean keeping everything forever or forbidding all deletion. A dedicated lifecycle workflow is needed, with appropriate retention policies and restricted execution privileges.
 
-Dịch vụ vòng đời có thể xử lý dữ liệu đã đủ điều kiện theo chính sách. Quyền đó khác với việc một người tùy chọn event ID rồi xóa những sự kiện liên quan đến mình.
+The lifecycle service can process data eligible under policy. That authority differs from an individual picking event IDs and deleting events tied to themselves.
 
-Nếu dữ liệu đang thuộc diện cần giữ lại theo quyết định có thẩm quyền, thao tác vòng đời phải tôn trọng trạng thái đó. Thời hạn cụ thể cần được xác định theo yêu cầu của tổ chức, không suy ra từ một con số mặc định trong ví dụ kỹ thuật.
+If data is under an authoritative preservation hold, lifecycle operations must respect that state. Specific durations must be set by organizational requirements, not inferred from default numbers in technical examples.
 
-Mã hóa và cơ chế phát hiện sửa đổi hỗ trợ bảo vệ, nhưng phải xem cả quyền truy cập khóa, bản sao và cấu hình lưu trữ. Kho chỉ đọc không tự ngăn người có quyền lấy dữ liệu ra ngoài.
+Encryption and tamper-detection help protect data, but key access, replicas, and storage configuration must also be reviewed. A read-only store does not stop an authorized reader from exfiltrating data.
 
-Giới hạn truy vấn, phân trang và ngân sách xuất còn giúp bảo vệ tính sẵn sàng. Một truy vấn được phép về mặt dữ liệu vẫn có thể cần bị giới hạn nếu làm cạn tài nguyên phục vụ điều tra.
+Query limits, pagination, and export budgets also protect availability. Even an authorized query may need throttling if it exhausts resources needed for investigations.
 
-Khi dịch vụ phân quyền không hoạt động, không tự trả toàn bộ dữ liệu để “không cản hỗ trợ”. Khi hệ thống thu log gặp lỗi, cần cơ chế xử lý đã được thiết kế cho từng tác vụ; không tự xóa audit, mở rộng quyền hoặc bỏ dấu vết để khắc phục tạm thời.
+When the authorization service is down, do not fail open by returning all data so as "not to block support". When log ingestion fails, follow pre-designed handling per operation; do not delete audits, widen privileges, or drop trails as a temporary workaround.
 
-## 12. Tình huống áp dụng
+## 12. Applied scenarios
 
-### Nhân viên hỗ trợ bị đổi tenant trong URL
+### Support agent alters tenant in URL
 
-Nhân viên được giao hồ sơ ở tenant A sửa đường dẫn sang tenant B. Máy chủ đối chiếu phạm vi từ principal và quan hệ hồ sơ, từ chối dữ liệu ngoài quyền. Endpoint đọc theo event ID và tải file xuất áp dụng cùng ranh giới.
+An agent assigned a case in tenant A changes the path to tenant B. The server cross-checks scope from the principal and case relationships, rejecting unauthorized data. Endpoints reading by event ID and downloading exports enforce the same boundary.
 
-### Dịch vụ recovery bị lộ credential phát sự kiện
+### Recovery service leaks event-emitting credential
 
-Credential phát chỉ cho phép phạm vi sự kiện cần thiết, không có quyền truy vấn hoặc xóa kho. Hệ thống vẫn cần xem khả năng phát dữ liệu giả, đánh dấu nguồn và đối chiếu sự kiện; quyền ghi giới hạn không bảo đảm nguồn bị chiếm luôn nói đúng.
+The emitting credential only permits the necessary event scope, with no permission to query or delete the store. The system still needs to consider fake event emission, source tagging, and event reconciliation; restricted write permissions do not guarantee a compromised emitter tells the truth.
 
-### Điều tra viên cần xuất dữ liệu gấp
+### Investigator needs urgent data export
 
-Quyền tạm thời cho đúng hồ sơ và khoảng thời gian được cấp theo quy trình khẩn cấp. File xuất có kiểm soát riêng và các lần truy cập được ghi nhận. Hết thời hạn, quyền tải tiếp phải được xử lý theo cơ chế thực tế của nơi lưu.
+Temporary access for the exact dossier and time window is granted via the emergency workflow. Export files have separate controls and accesses are logged. Upon expiration, continued download access must be handled via the storage location's actual mechanisms.
 
-### Quản trị viên muốn xóa một sự kiện bất lợi
+### Administrator wants to delete an unfavorable event
 
-Quyền quản trị recovery không cho phép xóa riêng audit. Nếu dữ liệu sai, sử dụng quy trình đính chính có dấu vết. Nếu dữ liệu hết thời hạn, dùng quy trình vòng đời có thẩm quyền, không dùng xóa tùy ý để thay đổi lịch sử.
+Recovery admin privileges do not permit selective audit deletion. If data is erroneous, use an audited correction workflow. If data has expired, use the authoritative lifecycle workflow—do not use ad-hoc deletion to alter history.
 
-Audit access control giữ giá trị điều tra của luồng khôi phục bằng cách ràng buộc từng hành động với người được phép, phạm vi dữ liệu và mục đích phù hợp. Các ranh giới đó cần tiếp tục có hiệu lực khi dữ liệu được tìm kiếm, sao chép, xuất hoặc quản trị ở hệ thống khác.
+Audit access control preserves the investigative value of recovery flows by binding every action to an authorized actor, data scope, and legitimate purpose. Those boundaries must remain effective when data is searched, copied, exported, or administered in other systems.

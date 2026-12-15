@@ -1,98 +1,98 @@
-# Connection pool identity: ranh giới danh tính và quyền của kết nối cơ sở dữ liệu
+# Connection pool identity: identity and permission boundaries of database connections
 
-## 1. Connection pool identity là gì?
+## 1. What is connection pool identity?
 
-**Connection pool identity** là vấn đề xác định **danh tính bảo mật, quyền hạn và trạng thái phiên** của một kết nối cơ sở dữ liệu (DB connection) khi kết nối đó được **tái sử dụng** qua nhiều yêu cầu, tài khoản hoặc tenant. Trong hệ thống sử dụng connection pool, việc người dùng đã đăng nhập ứng dụng **không có nghĩa** mỗi truy vấn DB được thực thi bằng đúng tài khoản DB của người dùng ấy.
+**Connection pool identity** addresses how to determine the **security identity, privileges, and session state** of a database connection (DB connection) when that connection is **reused** across multiple requests, accounts, or tenants. In systems using a connection pool, the fact that a user has logged into the application **does not mean** each DB query executes under that user's own DB account.
 
-Ví dụ một API có người dùng A và B:
+For example, an API with users A and B:
 
 ```text
-HTTP request của A ── principal A ──┐
-                                    ├── application ── shared pool ── DB login app_runtime
-HTTP request của B ── principal B ──┘
+User A HTTP request ── principal A ──┐
+                                     ├── application ── shared pool ── DB login app_runtime
+User B HTTP request ── principal B ──┘
 ```
 
-Thường cả hai request cùng mượn **kết nối vật lý được tạo bằng một service account**, chẳng hạn `app_runtime`. DB chỉ nhìn thấy login `app_runtime` trừ khi ứng dụng dùng cơ chế chuyển ngữ cảnh/role có chủ đích. Nếu ứng dụng đặt biến phiên, đổi role, chọn schema hoặc tắt một policy cho request A rồi **trả kết nối về pool mà không khôi phục trạng thái**, request B có thể sử dụng lại trạng thái của A.
+Usually both requests borrow **physical connections opened under a single service account**, such as `app_runtime`. The DB sees only the `app_runtime` login unless the application intentionally uses a context/role switching mechanism. If the application sets session variables, switches roles, selects a schema, or disables a policy for request A and then **returns the connection to the pool without restoring state**, request B may inherit A's state.
 
-Trong module **Injection Prevention**, danh tính của kết nối liên quan trực tiếp tới **quyền mà một lỗi injection có thể khai thác**. Prepared statements làm dữ liệu không trở thành SQL syntax; **least privilege của DB account** giới hạn tác động nếu vẫn còn lỗi ở một chỗ khác. Tuy nhiên, một pool tái sử dụng không đúng ngữ cảnh có thể tạo **cross-tenant data exposure** ngay cả khi mọi câu truy vấn đã parameterize.
+In the **Injection Prevention** module, connection identity directly determines **which privileges an injection flaw can exploit**. Prepared statements prevent data from becoming SQL syntax; **DB account least privilege** caps impact if a bug remains elsewhere. However, a pool reusing context improperly can create **cross-tenant data exposure** even when every query is parameterized.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, the learner can:
 
-1. Phân biệt **authenticated application principal**, **database login/current role** và **request/transaction-local tenant context**.
-2. Giải thích vì sao pooled connections giữ một số **session state** giữa những lần mượn, và rủi ro khi trạng thái ảnh hưởng đến truy vấn hoặc quyền.
-3. Thiết kế **least-privilege database identities** tách runtime, migration, read-only, admin và batch jobs.
-4. Sử dụng **transaction-scoped context** trong PostgreSQL với giới hạn rõ ràng, kết hợp RLS và object authorization.
-5. Biết các điểm cần kiểm tra với **PgBouncer**, MySQL, SQL Server và ORM/driver pools.
-6. Viết code an toàn khi **borrow → begin transaction → establish context → query → commit/rollback → release**.
-7. Kiểm thử việc trả kết nối không làm rò rỉ tenant/role, kể cả lỗi, timeout, cancel và xử lý đồng thời.
-8. Đánh giá **blast radius của SQL injection** theo DB privileges thực, không suy từ role ứng dụng.
+1. Distinguish **authenticated application principal**, **database login/current role**, and **request/transaction-local tenant context**.
+2. Explain why pooled connections retain certain **session state** across borrows, and the risks when that state affects queries or privileges.
+3. Design **least-privilege database identities** separating runtime, migrations, read-only, admin, and batch jobs.
+4. Use **transaction-scoped context** in PostgreSQL with clear limits, alongside RLS and object authorization.
+5. Identify checkpoints for **PgBouncer**, MySQL, SQL Server, and ORM/driver pools.
+6. Write safe code for **borrow → begin transaction → establish context → query → commit/rollback → release**.
+7. Test that returning connections leaks neither tenant nor role, including across errors, timeouts, cancellations, and concurrency.
+8. Evaluate **SQL injection blast radius** by actual DB privileges, rather than inferring from application roles.
 
-## 2. Ba loại identity không được đánh đồng
+## 2. Three identities that must not be conflated
 
-| Identity/ngữ cảnh | Nguồn tin cậy điển hình | Quyền và trách nhiệm |
+| Identity/context | Typical source of trust | Rights and responsibilities |
 | --- | --- | --- |
-| **Application principal** | Authentication middleware xác minh session/JWT/mTLS | Người dùng hoặc workload nào đang gọi API; hành động nào được phép |
-| **Database login / role** | Credential/TLS identity được dùng để mở physical connection | Những thao tác DB cho phép ở cấp login/role; tài nguyên mà một SQL injection có thể chạm tới |
-| **Request/transaction context** | App tạo từ principal đã xác minh, theo đúng lifetime | Tenant ID, actor ID, audit context, RLS/session vars hoặc query scope đang áp dụng |
+| **Application principal** | Authentication middleware verifying session/JWT/mTLS | Which user or workload is calling the API; which actions are permitted |
+| **Database login / role** | Credential/TLS identity used to open the physical connection | Which DB operations are allowed at login/role level; resources a SQL injection could reach |
+| **Request/transaction context** | App-created from verified principal with exact lifetime | Tenant ID, actor ID, audit context, RLS/session vars, or active query scope |
 
-Ví dụ:
+Example:
 
 ```text
 Application principal: user-42 @ tenant-blue, role=editor
 Database login:        app_runtime
-Current DB role:       app_runtime (nếu không SET ROLE)
-Transaction context:  app.tenant_id = tenant-blue
-SQL authorization:     quyền thực tế của app_runtime + DB policies
+Current DB role:       app_runtime (unless SET ROLE)
+Transaction context:   app.tenant_id = tenant-blue
+SQL authorization:     effective privileges of app_runtime + DB policies
 ```
 
-**Một giá trị `tenantId` trong request body hoặc HTTP header không tự là identity đáng tin.** Nó chỉ được chấp nhận nếu application đã liên kết nó với principal và xác minh quyền truy cập tenant. Nếu dùng giá trị đó làm context cho RLS mà không xác minh, hệ thống có thể tự trao quyền nhìn dữ liệu tenant khác.
+**A `tenantId` value in a request body or HTTP header is not automatically a trusted identity.** It is accepted only after the application binds it to the principal and verifies tenant access rights. Using that value directly as RLS context without verification can grant access to another tenant's data.
 
-### Các câu hỏi cần trả lời cho mỗi DB connection
+### Questions to answer for every DB connection
 
-1. **Ai đã mở kết nối?** Account, credential, endpoint, TLS policy nào?
-2. **Ai đang dùng?** Request/worker/transaction nào mượn connection, có thể chia sẻ đồng thời hay không?
-3. **Trạng thái hiện tại là gì?** Role, schema/search path, session settings, transaction, temporary tables, prepared statements, locks.
-4. **Khi trả về pool sẽ xảy ra gì?** Commit/rollback, reset, close/discard hay tái sử dụng với state cũ?
-5. **Nếu SQL injection xảy ra** ở một câu lệnh, DB thực sự cho phép account làm gì?
+1. **Who opened the connection?** Which account, credential, endpoint, and TLS policy?
+2. **Who is using it?** Which request/worker/transaction borrowed the connection, and can it be shared concurrently?
+3. **What is the current state?** Role, schema/search path, session settings, transaction, temporary tables, prepared statements, locks.
+4. **What happens on return to the pool?** Commit/rollback, reset, close/discard, or reuse with prior state?
+5. **If SQL injection occurs** in a statement, what does the DB actually permit the account to do?
 
-Đây là **hai bài toán song song**: bảo vệ identity/tenant context qua vòng đời pool, và giới hạn DB authority của service account.
+These are **two parallel problems**: protecting identity/tenant context across the pool lifecycle, and bounding the service account's DB authority.
 
-## 3. Threat model: nguồn → kết nối → truy vấn → dữ liệu
+## 3. Threat model: source → connection → query → data
 
 ```mermaid
 flowchart TD
     U["Client / webhook / queue: untrusted input"] --> A["Authentication + tenant authorization"]
-    A --> B["Request context do server xác định"]
-    B --> P["Pool: mượn connection bằng service account"]
-    P --> T["Begin transaction + context có scope"]
+    A --> B["Server-determined request context"]
+    B --> P["Pool: borrow connection via service account"]
+    P --> T["Begin transaction + scoped context"]
     T --> Q["Parameterized query / ORM"]
     Q --> R["Database privileges + row-level policy"]
-    R --> D["Chỉ dữ liệu/side effect có quyền"]
-    T --> Z["Commit / rollback đúng nhánh"]
-    Z --> L["Release; không để rò session identity"]
-    U -.-> X["Không dùng raw tenantId/role làm quyền"]
-    P -.-> Y["Không dùng DBA account cho runtime"]
+    R --> D["Only authorized data/side effects"]
+    T --> Z["Proper Commit / rollback branch"]
+    Z --> L["Release; leave no leaked session identity"]
+    U -.-> X["Never use raw tenantId/role as authority"]
+    P -.-> Y["Never use DBA account for runtime"]
 ```
 
-### Những đối thủ/nguồn lỗi thường gặp
+### Common adversaries and failure sources
 
-- Client gửi `tenantId` hoặc `role` giả; ứng dụng dùng giá trị này làm DB context.
-- Một endpoint còn lỗi SQL injection; DB account trong pool được cấp `CREATE`/`ALTER`/`DROP` quá rộng.
-- Worker của tenant A đặt session variable, request tenant B mượn lại physical connection.
-- Exception làm ứng dụng thoát khỏi handler trước `ROLLBACK`, trả kết nối với transaction chưa được dọn.
-- Framework hoặc pooler tái sử dụng connection khác sau mỗi statement, trong khi code giả định context session còn tồn tại.
-- Một migration/admin job và runtime API chia sẻ chung credentials hoặc pool, khiến request bình thường có quyền quá mức.
-- Connection failover/reconnect tạo session mới nhưng application tưởng state cũ vẫn còn.
+- A client sends a forged `tenantId` or `role`; the app uses it as DB context.
+- An endpoint still has SQL injection; the pooled DB account has overly broad `CREATE`/`ALTER`/`DROP` privileges.
+- Tenant A's worker sets a session variable, and tenant B's request borrows the same physical connection.
+- An exception exits a handler before `ROLLBACK`, returning a connection with an uncleaned transaction.
+- A framework or pooler switches to a different backend connection after each statement, while code assumes session context remains.
+- A migration/admin job and the runtime API share credentials or pools, giving normal requests excessive privileges.
+- Connection failover/reconnect establishes a fresh session while the application assumes prior state persists.
 
-### Bằng chứng cần có trước khi gọi là lỗ hổng
+### Evidence needed before calling something a vulnerability
 
-Một connection có cùng username DB qua nhiều request là **thiết kế phổ biến**, không tự là lỗ hổng. Lỗ hổng xuất hiện khi account có **quyền vượt nhu cầu**, request không được ủy quyền vẫn thấy/sửa dữ liệu, hoặc session/role/tenant state bị dùng nhầm. Cần kiểm tra **DB state và quyền thực tế**, không kết luận chỉ từ tên tài khoản.
+Seeing the same DB username across multiple requests is a **standard design**, not automatically a vulnerability. A vulnerability arises when the account holds **excessive privileges**, an unauthorized request reads/modifies data, or session/role/tenant state is misapplied. Inspect **actual DB state and effective privileges**, rather than concluding from the account name alone.
 
-## 4. Connection pool hoạt động ra sao và tại sao identity bị giữ lại?
+## 4. How connection pools work and why identity persists
 
-Kết nối vật lý tới DB tốn chi phí mạng, TLS, xác thực và bộ nhớ/worker ở database. **Connection pool** giữ một tập kết nối để mượn lại, giảm chi phí tạo mới.
+Physical DB connections incur network, TLS, authentication, and database memory/worker overhead. A **connection pool** keeps a set of connections ready to borrow, avoiding repeated creation costs.
 
 ```text
 Request 1  → borrow conn#7 → SQL → release conn#7
@@ -100,24 +100,24 @@ Request 2  → borrow conn#3 → SQL → release conn#3
 Request 3  → borrow conn#7 → SQL → release conn#7
 ```
 
-**Release** thường chỉ đưa logical connection trở lại pool; **không nhất thiết đóng TCP connection hoặc DB session**. Một số thông tin thuộc DB session có thể còn tồn tại tùy driver/pool và thao tác đã thực hiện.
+**Release** usually only returns the logical handle to the pool; it **does not necessarily close the TCP connection or DB session**. Certain DB session state may persist depending on driver/pool and prior operations.
 
-| Trạng thái có thể tồn tại | Ý nghĩa | Rủi ro nếu tái sử dụng sai |
+| State that may persist | Meaning | Risk if reused improperly |
 | --- | --- | --- |
-| Current role/authorization context | Vai trò SQL hiện hành | Request sau có quyền sai |
-| Session variables/custom settings | Tenant, actor, application tag | RLS hoặc audit dùng nhầm danh tính |
-| Search path/current schema | Tên object không fully qualified được resolve thế nào | Truy vấn bảng/function không mong đợi |
-| Session-level temporary tables | Dữ liệu/đối tượng tạm của session | Trộn dữ liệu hoặc tài nguyên |
-| Session advisory locks | Khóa tồn tại ngoài transaction khi không release | Deadlock hoặc nghẽn tài nguyên |
-| Prepared statements và server-side handles | Statement state trong session | Lỗi khi pooler chuyển connection; chính sách cần kiểm tra |
-| Transaction còn mở | Snapshot, locks, transaction-local context | Request sau bị ảnh hưởng, connection bị giữ |
-| Session-level isolation/read-only settings | Cách đọc/ghi và mức cô lập | Kết quả hoặc quyền thao tác khác dự kiến |
+| Current role/authorization context | Active SQL role | Subsequent request gets wrong privileges |
+| Session variables/custom settings | Tenant, actor, application tags | RLS or auditing uses wrong identity |
+| Search path/current schema | How unqualified object names resolve | Queries unintended tables/functions |
+| Session-level temporary tables | Temporary session data/objects | Data or resource mixing |
+| Session advisory locks | Locks persisting outside transactions if unreleased | Deadlocks or resource starvation |
+| Prepared statements and server-side handles | In-session statement state | Errors when pooler switches connections; policy check needed |
+| Open transaction | Snapshot, locks, transaction-local context | Affects next request, holds connection |
+| Session-level isolation/read-only settings | Read/write mode and isolation level | Unexpected results or operation rights |
 
-**Không được giả định mọi pool luôn reset đầy đủ tất cả state** hoặc mọi DB có cùng reset semantics. Driver/pool thường dọn các thuộc tính JDBC/connection phổ biến, nhưng session variables, user-defined state, temporary objects và custom role changes phải được kiểm tra ở chính runtime đang dùng.
+**Never assume every pool fully resets all state** or that all DBs share identical reset semantics. Drivers/pools typically clear common JDBC/connection properties, yet session variables, user-defined state, temporary objects, and custom role changes must be verified in the exact runtime environment.
 
-## 5. Session scope, transaction scope và statement scope
+## 5. Session scope, transaction scope, and statement scope
 
-Một giá trị “dùng cho request A” có lifetime khác với connection vật lý:
+A value "for request A" has a different lifetime from the physical connection:
 
 ```text
 DB session:       [────────────── connection #7 ───────────────]
@@ -127,66 +127,66 @@ Request A:        [────── A ──────]
 Request B:                            [──── B ────]
 ```
 
-Nếu `SET` thay đổi **session state** cho connection #7, request B có thể kế thừa nếu session không được reset. Nếu context chỉ được đặt ở **transaction scope** rồi transaction kết thúc đúng, nó thường không tồn tại cho transaction tiếp theo.
+If `SET` alters **session state** on connection #7, request B can inherit it unless the session is reset. If context is set strictly at **transaction scope** and the transaction ends properly, it generally does not survive into the next transaction.
 
-| Scope | Ví dụ PostgreSQL | Lưu ý |
+| Scope | PostgreSQL example | Notes |
 | --- | --- | --- |
-| Statement | Tham số query `WHERE tenant_id = $1` | Rõ ràng mỗi câu lệnh, nhưng phải áp nhất quán trên mọi query |
-| Transaction | `SET LOCAL` hoặc `set_config(name, value, true)` trong transaction | Cần bảo đảm query cùng transaction/connection và luôn kết thúc |
-| Session | `SET app.tenant_id = ...` / `SET ROLE ...` | Có thể tồn tại qua requests; cần reset/discard có kiểm chứng |
-| Pool/process | DSN credentials, pool factory, default role | Phải tách workloads có trust boundary khác nhau |
+| Statement | Query parameter `WHERE tenant_id = $1` | Explicit per statement, yet must be applied consistently on every query |
+| Transaction | `SET LOCAL` or `set_config(name, value, true)` in a transaction | Must ensure queries share the transaction/connection and always terminate |
+| Session | `SET app.tenant_id = ...` / `SET ROLE ...` | Can persist across requests; requires verified reset/discard |
+| Pool/process | DSN credentials, pool factory, default role | Must isolate workloads with different trust boundaries |
 
-**Chọn transaction-scoped context** khi cần gửi tenant/actor tới RLS/audit trong nhiều câu truy vấn của một business transaction, và DB/driver/pooler hỗ trợ. Không dùng `SET LOCAL` như “cờ toàn request” khi request có nhiều transaction hoặc những lệnh chạy ngoài transaction.
+**Choose transaction-scoped context** when passing tenant/actor to RLS/audits across multiple queries in one business transaction, provided the DB/driver/pooler supports it. Never use `SET LOCAL` as a "whole-request flag" when a request spans multiple transactions or runs statements outside a transaction.
 
-## 6. Sai lầm điển hình: SET session variable rồi trả kết nối
+## 6. Classic mistake: SET session variable then return connection
 
-Một API đa tenant dùng PostgreSQL Row Level Security (RLS) với biến phiên `app.tenant_id`. Code không an toàn về lifetime có thể:
+A multi-tenant API uses PostgreSQL Row Level Security (RLS) with session variable `app.tenant_id`. Lifetime-unsafe code might run:
 
 ```sql
--- Chỉ minh họa anti-pattern, không chạy trong shared pool:
+-- Illustrates anti-pattern only; never run in a shared pool:
 SET app.tenant_id = 'tenant-a';
 SELECT id, total_amount FROM orders;
--- Không RESET và connection được trả về pool.
+-- No RESET, and connection returns to the pool.
 ```
 
-Khi tenant B mượn lại physical connection này, nếu RLS phụ thuộc vào `current_setting('app.tenant_id', true)` và app **quên set context** cho một nhánh, DB có thể dùng **tenant-a**.
+When tenant B borrows that physical connection next, if RLS relies on `current_setting('app.tenant_id', true)` and the app **forgets to set context** on one branch, the DB may read **`tenant-a`**.
 
-### Tại sao chỉ “luôn SET trước query” chưa đủ?
+### Why "always SET before querying" is not enough
 
-- Một code path mới hoặc raw query quên thiết lập context.
-- Exception/cancellation xảy ra sau `SET` nhưng trước `RESET`.
-- Context được thiết lập trên connection A, truy vấn ORM lại chạy trên connection B.
-- Pooler chuyển session/backend ở giữa những statements.
-- Một nested service gọi DB ngoài transaction và nhận connection khác.
+- A new code path or raw query omits setting context.
+- An exception/cancellation fires after `SET` and before `RESET`.
+- Context is set on connection A, yet an ORM query runs on connection B.
+- A pooler switches backend sessions between statements.
+- A nested service calls the DB outside the transaction and gets another connection.
 
-**Cách mạnh hơn:** transaction-scoped context với lifecycle bắt buộc, guard khi context thiếu, và business/object authorization độc lập. RLS không thay việc xác minh caller được quyền dùng tenant từ authentication context.
+**Stronger approach:** transaction-scoped context with mandatory lifecycle management, guards on missing context, and independent business/object authorization. RLS does not replace verifying the caller is authorized for the tenant via authentication context.
 
-## 7. Least privilege: account mở connection quan trọng tới mức nào?
+## 7. Least privilege: how much does the connection-opening account matter?
 
-Một SQL injection trong query cho phép attacker điều khiển SQL syntax **nếu sink không parameterize đúng**; những hành động có thể thực hiện thường bị giới hạn bởi **DB account đang chạy query** và chính sách DB áp dụng. Nếu web API đăng nhập bằng superuser/DB owner hoặc account có quyền DDL rộng, tác động tiềm năng lớn hơn nhiều.
+A SQL injection in a query lets an attacker control SQL syntax **when a sink is improperly parameterized**; allowed actions are typically bounded by **the DB account running the query** and enforced DB policies. If the web API logs in as superuser/DB owner or an account with broad DDL privileges, the potential impact is much larger.
 
-### Phân nhóm account theo chức năng
+### Grouping accounts by function
 
-| Identity | Quyền cần thiết | Những quyền nên tránh |
+| Identity | Necessary privileges | Privileges to avoid |
 | --- | --- | --- |
-| `api_runtime` | Chỉ `SELECT/INSERT/UPDATE/DELETE` cần thiết trên schema/objects cụ thể | Superuser, schema owner, `CREATE ROLE`, `ALTER`/`DROP` không cần thiết |
-| `report_reader` | Read-only trên view/tables đã được duyệt | Writes, quyền đọc PII ngoài phạm vi |
-| `worker_runtime` | Những thao tác batch cụ thể, có quota | Truy cập schema/system catalog nhạy cảm quá mức |
-| `migration_runner` | DDL có kiểm soát trong deployment | Không dùng làm runtime connection |
-| `db_admin` / break-glass | Quản trị có phê duyệt, audit và thời gian hạn chế | Không lưu credential ở web application |
-| `tenant_admin` trong app | Quyền nghiệp vụ được backend xác minh | Không suy rằng app role này là DB superuser |
+| `api_runtime` | Only required `SELECT/INSERT/UPDATE/DELETE` on specific schemas/objects | Superuser, schema owner, `CREATE ROLE`, unnecessary `ALTER`/`DROP` |
+| `report_reader` | Read-only on approved views/tables | Writes, out-of-scope PII read rights |
+| `worker_runtime` | Specific batch operations, with quotas | Excessive access to schemas/system catalogs |
+| `migration_runner` | Controlled DDL during deployment | Never use as runtime connection |
+| `db_admin` / break-glass | Approved admin with audit and time bounds | Never store credentials in web applications |
+| `tenant_admin` in app | Business permissions verified by backend | Never treat app role as DB superuser |
 
-**Nguyên tắc:** mỗi service chỉ có quyền DB tối thiểu để hoàn thành nhiệm vụ, và runtime/migration credentials cần tách biệt. Một service có nhiều thao tác rất khác nhau có thể dùng **nhiều pool với credentials khác nhau**, nhưng không dùng việc chọn pool theo raw client parameter để “cấp quyền”.
+**Principle:** each service holds minimal DB rights to complete its task, and runtime/migration credentials remain separate. A service performing sharply different tasks can use **multiple pools with distinct credentials**, yet must never choose pools via raw client parameters for "authorization".
 
-### Quyền column, function, schema và extension cũng quan trọng
+### Column, function, schema, and extension privileges also matter
 
-Không chỉ quan tâm quyền trên bảng: stored procedures/functions, `EXECUTE` privileges, views, schema creation, ownership, extensions, foreign data wrappers và DB-specific file/network access có thể mở rộng tác động. Role runtime nên được kiểm tra cả **quyền gián tiếp** và default privileges của schema.
+Do not inspect table rights alone: stored procedures/functions, `EXECUTE` rights, views, schema creation, ownership, extensions, foreign data wrappers, and DB-specific file/network access can widen impact. Runtime roles must also be audited for **indirect privileges** and schema default privileges.
 
-**Cẩn trọng với SECURITY DEFINER / definer rights**: routine chạy bằng quyền của owner/definer có thể khuếch đại một SQL injection nếu nhận dynamic SQL không parameterize hoặc không giới hạn input. Kiểm tra riêng search path và privileges của functions loại này.
+**Beware of SECURITY DEFINER / definer rights**: routines executing under owner/definer privileges can amplify SQL injection if they take unparameterized dynamic SQL or unvalidated inputs. Separately audit search paths and privileges of such functions.
 
-## 8. PostgreSQL: kiểm tra database login, current role và session context
+## 8. PostgreSQL: inspecting database login, current role, and session context
 
-PostgreSQL phân biệt nhiều khái niệm identity. Một query kiểm tra tại một connection:
+PostgreSQL distinguishes several identity concepts. An inspection query on a connection:
 
 ```sql
 SELECT
@@ -197,9 +197,9 @@ SELECT
     current_schema() AS schema_name;
 ```
 
-Trong tình huống thông thường, `session_user` là identity được dùng khi thiết lập session; `current_user` là role hiệu lực cho kiểm tra quyền, có thể thay đổi theo `SET ROLE` hoặc ngữ cảnh của routine. `current_role` đồng nghĩa với `current_user` trong PostgreSQL. **Không suy app principal từ `current_user`** nếu tất cả API requests dùng cùng DB account.
+Normally, `session_user` is the identity used to establish the session; `current_user` is the effective role for privilege checks, which can change via `SET ROLE` or routine context. `current_role` is synonymous with `current_user` in PostgreSQL. **Never infer the app principal from `current_user`** when all API requests share one DB account.
 
-### Một vài trạng thái cần quan sát
+### States worth observing
 
 ```sql
 SHOW search_path;
@@ -208,30 +208,30 @@ SHOW default_transaction_read_only;
 SELECT current_setting('app.tenant_id', true) AS tenant_context;
 ```
 
-`current_setting(name, true)` cho phép kiểm tra một setting tùy chỉnh mà không luôn ném lỗi nếu setting chưa được thiết lập. Với custom GUC, một số tình huống reset có thể trả chuỗi rỗng; vì vậy policy **không nên xem chuỗi rỗng là tenant hợp lệ**.
+`current_setting(name, true)` inspects a custom setting without throwing an error when unset. With custom GUCs, certain reset scenarios can yield an empty string; thus policies **must not treat an empty string as a valid tenant**.
 
-### SET ROLE cần quyền và vòng đời riêng
+### SET ROLE requires its own privileges and lifecycle
 
 ```sql
--- Ví dụ minh họa về role chuyển trong một phiên được phép.
+-- Illustrative example of role switching in a permitted session.
 SET ROLE reporting_reader;
 SELECT current_user;
 RESET ROLE;
 ```
 
-Thành công của `SET ROLE` phụ thuộc membership/privileges và phiên bản PostgreSQL. Trên một pooled connection, nếu ứng dụng dùng `SET ROLE` ở scope phiên mà không reset, request sau có thể chạy dưới role khác. **Không coi “user đăng xuất app” là tương đương `RESET ROLE`**.
+Whether `SET ROLE` succeeds depends on membership/privileges and PostgreSQL version. On a pooled connection, if the app calls session-scoped `SET ROLE` without resetting, the next request can run under a different role. **Never treat "app user logged out" as equivalent to `RESET ROLE`**.
 
-Hạn chế thay role linh hoạt theo input client. Một pattern dễ review hơn là **pool riêng cho workload**: API runtime chỉ dùng role cần thiết, reporting job dùng read-only role riêng, migration có credentials khác và không chia sẻ runtime pool.
+Avoid dynamically switching roles from client input. An easier-to-audit pattern is **separate pools per workload**: runtime API uses only its needed role, reporting jobs use a dedicated read-only role, and migrations use distinct credentials outside the runtime pool.
 
-## 9. PostgreSQL Row Level Security (RLS) và tenant context
+## 9. PostgreSQL Row Level Security (RLS) and tenant context
 
-**Row Level Security** cho phép PostgreSQL giới hạn rows mà role được xem hoặc sửa bằng các policies `USING` và `WITH CHECK`. Trong ứng dụng nhiều tenant, RLS thường là một lớp **defense in depth** bổ sung cho authorization tại application.
+**Row Level Security** lets PostgreSQL restrict rows a role can view or modify using `USING` and `WITH CHECK` policies. In multi-tenant apps, RLS typically acts as a **defense in depth** layer complementing application authorization.
 
-### Ví dụ schema khái niệm
+### Conceptual schema example
 
 ```sql
--- Triển khai DDL bằng migration/owner role riêng,
--- KHÔNG bằng tài khoản runtime API.
+-- Run DDL under a separate migration/owner role,
+-- NOT under the API runtime account.
 CREATE SCHEMA IF NOT EXISTS app;
 
 CREATE TABLE app.orders (
@@ -260,55 +260,55 @@ GRANT SELECT, INSERT, UPDATE, DELETE
     ON app.orders TO app_runtime;
 ```
 
-**Giả định của ví dụ:** role `app_runtime` đã được tạo bởi quá trình quản trị và **không phải** table owner, superuser hoặc role có `BYPASSRLS`; schema/table thuộc trusted owner khác. `FORCE ROW LEVEL SECURITY` khiến owner thông thường cũng chịu RLS trên bảng khi phù hợp, nhưng không vô hiệu đặc quyền superuser/`BYPASSRLS`. SQL này chỉ là minh họa policy, không thay việc kiểm tra quyền column-level, trigger/function behavior và quyền trên các objects liên quan.
+**Example assumptions:** role `app_runtime` was created administratively and is **not** the table owner, superuser, or a `BYPASSRLS` role; the schema/table belong to a separate trusted owner. `FORCE ROW LEVEL SECURITY` subjects an ordinary owner to RLS where applicable, yet does not override superuser/`BYPASSRLS` privileges. This SQL illustrates policy only and does not replace checking column-level privileges, trigger/function behavior, or permissions on related objects.
 
-### Khi tenant context thiếu
+### When tenant context is missing
 
-Nếu `app.tenant_id` chưa được thiết lập hoặc là chuỗi rỗng, vế so sánh thường trả kết quả không true, nên không có row hợp lệ được phép theo policy. Với context có nội dung không phải UUID, việc ép kiểu có thể gây lỗi; **không được có fallback sang query không chịu RLS**. Thiết kế fail-closed cần được kiểm thử với cả missing/empty/malformed context.
+If `app.tenant_id` is unset or an empty string, the comparison evaluates as non-true, so no rows match the policy. For non-UUID content, casting raises an error; **never fall back to a query exempt from RLS**. Fail-closed behavior must be tested with missing, empty, and malformed contexts.
 
-### USING và WITH CHECK có vai trò khác nhau
+### USING and WITH CHECK serve different roles
 
-| Mệnh đề | Phạm vi ý nghĩa |
+| Clause | Scope of meaning |
 | --- | --- |
-| `USING` | Những rows hiện hữu mà operation được xem hoặc nhắm tới theo policy |
-| `WITH CHECK` | Những row values mới được phép sau `INSERT` hoặc `UPDATE` |
+| `USING` | Existing rows the operation may view or target under the policy |
+| `WITH CHECK` | New row values permitted after `INSERT` or `UPDATE` |
 
-Nếu chỉ giới hạn rows được đọc mà không xét row values **sau khi cập nhật**, application có thể không bảo vệ đúng thao tác chuyển tenant/owner. Trong PostgreSQL, policy syntax và cách mặc định `WITH CHECK` cho từng loại policy có quy tắc riêng; viết rõ và test cả `INSERT`/`UPDATE` để tránh hiểu nhầm.
+Restricting readable rows without checking row values **after update** can leave tenant/owner transfers unprotected. PostgreSQL policy syntax and default `WITH CHECK` rules vary by policy type; write them explicitly and test both `INSERT` and `UPDATE` to avoid misunderstandings.
 
-### RLS không thay authentication và tenant authorization
+### RLS does not replace authentication and tenant authorization
 
-Một API nhận:
+An API receiving:
 
 ```json
 {"tenantId": "tenant-b"}
 ```
 
-rồi đưa nguyên giá trị đó vào `app.tenant_id` có thể mở dữ liệu tenant B nếu không kiểm tra quyền. DB không tự biết người dùng HTTP là ai khi tất cả SQL dùng `app_runtime`. **Context phải xuất phát từ authenticated principal và policy tenant membership do backend xác minh**, không từ request body/path mà không kiểm soát.
+and placing that value directly into `app.tenant_id` can open tenant B's data if permissions are unchecked. The DB cannot inherently tell who the HTTP user is when all SQL runs as `app_runtime`. **Context must originate from an authenticated principal and backend-verified tenant membership policy**, never unchecked from request body/path.
 
-## 10. Giới hạn quan trọng: custom PostgreSQL GUC không phải danh tính chống giả mạo
+## 10. Critical limitation: a custom PostgreSQL GUC is not an unforgeable identity
 
-Một setting như `app.tenant_id` rất hữu ích để truyền **ngữ cảnh đã được ứng dụng quyết định** sang RLS. Nhưng custom application setting **không tự là bằng chứng không thể giả mạo ở cấp DB**.
+A setting like `app.tenant_id` is great for passing **application-determined context** to RLS. Yet a custom application setting **is not unforgeable proof at the DB level**.
 
-Nếu ứng dụng còn một SQL injection cho phép thực thi SQL tùy ý dưới `app_runtime`, attacker có thể tìm cách **thay đổi GUC trong chính transaction/session**, tùy quyền và hình thức injection. Điều đó có thể làm mất bảo đảm mà một policy chỉ dựa vào GUC được tin cậy đang cung cấp.
+If the application still has a SQL injection allowing arbitrary SQL execution under `app_runtime`, an attacker can attempt to **change the GUC within the same transaction/session**, depending on privileges and injection vector. That can undermine guarantees provided by a policy trusting the GUC alone.
 
-### Phân tầng phòng vệ
+### Layering defenses
 
-1. **Chặn SQL injection tại sink:** parameterized statements, query builders có cấu trúc và allowlist SQL identifiers.
-2. **Xác minh app tenant context:** tenant lấy từ principal/authorization, không từ JSON tùy ý.
-3. **RLS theo transaction:** giảm thiệt hại từ query vô tình thiếu `tenant_id`.
-4. **DB runtime role tối thiểu:** không phải owner/superuser, không có `BYPASSRLS` và DDL privileges.
-5. **Khi cần DB-side identity mạnh hơn:** cân nhắc database roles/credentials theo principal hoặc một trusted DB-side mechanism thực sự xác thực identity; đánh giá cách nó tương tác với pooling, proxy và khả năng giả mạo.
-6. **Kiểm thử giả định:** nếu một arbitrary SQL statement chạy bằng `app_runtime`, có thể đổi `app.tenant_id` không? Nếu có, ghi rõ đây không phải security boundary chống SQLi tùy ý.
+1. **Block SQL injection at sinks:** parameterized statements, structured query builders, and allowlisted SQL identifiers.
+2. **Verify app tenant context:** derive tenant from principal/authorization, not arbitrary JSON.
+3. **Per-transaction RLS:** reduce fallout from queries accidentally missing `tenant_id`.
+4. **Minimal DB runtime role:** not owner/superuser, no `BYPASSRLS`, and no DDL privileges.
+5. **When stronger DB-side identity is needed:** consider per-principal/tenant DB roles/credentials or a trusted DB-side mechanism genuinely authenticating identity; evaluate how it interacts with pooling, proxies, and spoofing risks.
+6. **Test assumptions:** if an arbitrary SQL statement runs as `app_runtime`, can it change `app.tenant_id`? If yes, document clearly that this is not a boundary against arbitrary SQLi.
 
-**Phân biệt rõ:** RLS dựa vào custom GUC là lớp mạnh để chống lỗi **quên tenant predicate trong SQL do ứng dụng tạo** khi context được đặt đúng; nó **không bảo đảm** một kẻ đã chiếm khả năng chạy SQL tùy ý bằng cùng DB role không đổi được setting đó.
+**Distinction:** GUC-based RLS is a strong defense against **omitting tenant predicates in app-generated SQL** when context is properly set; it **does not guarantee** someone who can already run arbitrary SQL under the same DB role cannot alter that setting.
 
-### Không bịa “tenant context có chữ ký” rồi tin là an toàn
+### Do not invent a "signed tenant context" and assume it is safe
 
-Nếu thiết kế muốn đưa một token đã ký vào DB để xác minh, phải xem DB function thực hiện kiểm tra chữ ký ở đâu, ai giữ khóa, function có `SECURITY DEFINER` không, policy có thể bị bypass bằng SQL khác không và quản lý replay/expiration thế nào. Không thêm một biến `app.is_admin=true` chỉ vì nó mang tên “security context”.
+If a design plans to pass a signed token into the DB for verification, evaluate where the DB function verifies the signature, who holds the key, whether the function is `SECURITY DEFINER`, whether the policy can be bypassed by other SQL, and how replay/expiration are handled. Never simply add an `app.is_admin=true` variable just because it sounds like "security context".
 
-## 11. Transaction-local context với SET LOCAL và set_config
+## 11. Transaction-local context with SET LOCAL and set_config
 
-PostgreSQL hỗ trợ thay đổi setting ở scope của **transaction hiện hành** bằng `SET LOCAL` hoặc `set_config(name, value, true)`.
+PostgreSQL supports changing settings scoped to the **current transaction** using `SET LOCAL` or `set_config(name, value, true)`.
 
 ```sql
 BEGIN;
@@ -322,32 +322,32 @@ SELECT id, amount_cents FROM app.orders ORDER BY id;
 COMMIT;
 ```
 
-Đối số thứ ba `true` của `set_config` có nghĩa hiệu lực **local ở transaction hiện tại**. Khi transaction kết thúc đúng, setting local không nên lan sang transaction của request sau.
+The third argument `true` to `set_config` means **local to the current transaction**. When the transaction ends cleanly, the local setting should not bleed into the next request's transaction.
 
-### Vì sao dùng `set_config`?
+### Why use `set_config`?
 
-Tên setting là literal do code sở hữu, còn tenant ID được truyền **qua parameter**:
+The setting name is a code-owned literal, while the tenant ID is passed **as a parameter**:
 
 ```sql
 SELECT set_config('app.tenant_id', $1, true);
 ```
 
-Đây là cách dễ parameterize **giá trị tenant** hơn ghép string vào câu `SET LOCAL app.tenant_id = '...'`. Đừng nối raw tenant ID vào SQL source, dù giá trị trông giống UUID.
+This makes parameterizing **the tenant value** cleaner than concatenating strings into `SET LOCAL app.tenant_id = '...'`. Never concatenate raw tenant IDs into SQL source, even when the value looks like a UUID.
 
-### Những điều phải đúng trong code
+### Invariants that must hold in code
 
-- `BEGIN` thực sự bắt đầu transaction trên **chính connection** sẽ dùng để query.
-- `set_config(..., true)` chạy **trong** transaction và trước những queries cần policy.
-- Mọi query có liên quan dùng **cùng transaction handle**, không qua lệnh query trên pool toàn cục.
-- Mọi nhánh thành công/lỗi/cancel đều **COMMIT hoặc ROLLBACK** trước khi release.
-- Khi mất kết nối/rollback thất bại, **không tái sử dụng** connection còn trạng thái không rõ.
-- Nếu request có nhiều transactions, phải đặt context **cho từng transaction**.
+- `BEGIN` actually starts a transaction on **the exact connection** executing the queries.
+- `set_config(..., true)` runs **inside** the transaction and before policy-protected queries.
+- Every related query uses the **same transaction handle**, never a global pool query call.
+- Every success/error/cancel path executes **COMMIT or ROLLBACK** before release.
+- On disconnect/failed rollback, **never reuse** a connection in an uncertain state.
+- If a request spans multiple transactions, set context **for every transaction**.
 
-Một `SET LOCAL` chạy ngoài transaction do application chủ động kiểm soát **không phải** biện pháp tạo request-scoped identity tin cậy. Với autocommit hay transaction pooling, cần hiểu lifecycle cụ thể.
+A `SET LOCAL` run outside an application-controlled transaction **does not** establish reliable request-scoped identity. Understand exact lifecycles under autocommit or transaction pooling.
 
-## 12. Node.js với pg Pool: một client, một transaction, một context
+## 12. Node.js with pg Pool: one client, one transaction, one context
 
-Ví dụ dùng package `pg` (node-postgres). Hàm nhận `principal` **đã xác thực**, chứa tenant ID đã được service kiểm tra quyền. Không gọi với `tenantId` tùy ý từ request body.
+Example using `pg` (node-postgres). The function accepts an **authenticated `principal`** containing a service-verified tenant ID. Never call it with an arbitrary `tenantId` from a request body.
 
 ```js
 import { Pool } from "pg";
@@ -361,7 +361,7 @@ async function loadTenantOrder(principal, orderId) {
   if (!principal?.tenantId || !principal?.userId) {
     throw new Error("AUTH_REQUIRED");
   }
-  // validateUuid/isAuthorizedTenant là code application được kiểm thử.
+  // validateUuid/isAuthorizedTenant are tested application functions.
   if (!validateUuid(principal.tenantId) ||
       !validateUuid(orderId) ||
       !isAuthorizedTenant(principal, principal.tenantId)) {
@@ -400,7 +400,7 @@ async function loadTenantOrder(principal, orderId) {
     }
     throw error;
   } finally {
-    // pg Pool có thể loại bỏ connection khi nhận Error khi release.
+    // pg Pool can discard the connection when passed an Error on release.
     client.release(releaseAsBroken
       ? new Error("ROLLBACK_FAILED")
       : undefined);
@@ -408,11 +408,11 @@ async function loadTenantOrder(principal, orderId) {
 }
 ```
 
-**Ý nghĩa của ví dụ:** `client.query` được dùng từ `BEGIN` tới `COMMIT`/`ROLLBACK`. Một lỗi rất thường gặp là gọi `pool.query(...)` trong đoạn transaction, vì pool có thể lấy **connection khác**, không có cùng tenant context.
+**Significance of the example:** `client.query` is used throughout from `BEGIN` to `COMMIT`/`ROLLBACK`. A very common mistake is calling `pool.query(...)` inside a transaction block, because the pool may draw **a different connection** lacking that tenant context.
 
-Đây là code minh họa; `validateUuid` và `isAuthorizedTenant` cần được thực thi bằng validation/authorization thật. Trong production còn có error mapping, deadline, logging, transaction isolation và DB availability policy. Nếu `BEGIN` tự thất bại do kết nối hỏng, driver/pool phải được giám sát và loại bỏ connection lỗi; không dựa vào ví dụ để thay tài liệu driver.
+This is illustrative code; `validateUuid` and `isAuthorizedTenant` must be backed by real validation/authorization. Production also requires error mapping, deadlines, logging, transaction isolation, and DB availability policies. If `BEGIN` itself fails due to a broken connection, the driver/pool must monitor and discard dead connections; do not rely on this snippet instead of driver documentation.
 
-### Anti-pattern: BEGIN trên client, SELECT trên pool
+### Anti-pattern: BEGIN on client, SELECT on pool
 
 ```js
 const client = await pool.connect();
@@ -422,17 +422,17 @@ await client.query(
   [trustedTenantId]
 );
 
-// Sai: có thể chạy trên physical connection khác.
+// Wrong: may execute on a different physical connection.
 const result = await pool.query("SELECT * FROM app.orders");
 ```
 
-Khi review, tìm **đối tượng connection/transaction** được truyền qua service/repository, không chỉ tìm câu `BEGIN` xuất hiện trong code. Tránh sử dụng một transaction context toàn cục có thể bị ghi đè giữa các requests đồng thời.
+During review, trace the **connection/transaction handle** passed through services/repositories, rather than merely checking if `BEGIN` appears in code. Avoid global transaction contexts that concurrent requests could overwrite.
 
 ## 13. Java/Spring + HikariCP: transaction-bound JDBC connection
 
-Trong nhiều Spring Boot services, HikariCP quản lý physical connections, còn `@Transactional` và transaction manager điều phối một transaction được gắn vào execution context. Nếu dùng đúng **một DataSource và transaction manager**, `JdbcTemplate` thường tham gia connection đã được bind cho transaction hiện hành.
+In many Spring Boot services, HikariCP manages physical connections while `@Transactional` and the transaction manager bind a transaction to the execution context. When properly sharing **one DataSource and transaction manager**, `JdbcTemplate` participates in the connection bound to the active transaction.
 
-### Ví dụ Spring service
+### Spring service example
 
 ```java
 import java.util.List;
@@ -453,10 +453,10 @@ public class OrderQueryService {
 
     @Transactional(readOnly = true)
     public List<OrderView> loadOrders(AppPrincipal principal, UUID tenantId) {
-        // Policy cần dựa trên principal được xác thực.
+        // Policy must rely on the authenticated principal.
         tenantPolicy.requireMembership(principal, tenantId);
 
-        // Query chạy trong transaction trên connection do Spring quản lý.
+        // Query runs inside the transaction on the Spring-managed connection.
         jdbc.queryForObject(
             "SELECT set_config('app.tenant_id', ?, true)",
             String.class,
@@ -476,24 +476,24 @@ public class OrderQueryService {
 }
 ```
 
-`AppPrincipal`, `TenantAccessPolicy` và `OrderView` là classes của ứng dụng; ví dụ minh họa cách **kết hợp authentication/authorization, Spring transaction và JDBC parameter binding**. `tenantPolicy.requireMembership` phải có cách xác minh quyền không phụ thuộc sai vào một RLS context chưa được đặt; trong một hệ thống thật, thiết kế transaction/data access của policy cũng cần được review.
+`AppPrincipal`, `TenantAccessPolicy`, and `OrderView` are application classes; the example shows **combining authentication/authorization, Spring transactions, and JDBC parameter binding**. `tenantPolicy.requireMembership` must verify rights without improperly depending on an unset RLS context; in a real system, the policy's own transaction/data access design also needs review.
 
-### Những bẫy của `@Transactional`
+### `@Transactional` traps
 
-- **Self-invocation/proxy:** nếu một method của cùng object tự gọi method `@Transactional` theo cơ chế proxy thông thường, transaction annotation có thể không có hiệu lực như kỳ vọng.
-- **Multiple DataSources:** một repository dùng DataSource khác có thể không tham gia transaction/connection đã đặt context.
-- **Async/reactive:** context gắn thread không tự động truyền đúng sang mọi async execution path; reactive transaction management có cơ chế riêng.
-- **Exception:** rollback rules của Spring phụ thuộc loại exception và cấu hình; nếu service nuốt lỗi và vẫn commit, transaction-local context được dọn nhưng business side effects có thể sai.
-- **Outer transaction:** một method chạy bên trong transaction khác có thể đã query trước khi tenant context được đặt; đặt context **trước mọi query bảo vệ bằng RLS**.
-- **Read-only flag:** `@Transactional(readOnly=true)` không phải authorization và không bảo đảm mọi database operation bị chặn nếu cấu hình driver/DB không thực thi như kỳ vọng.
+- **Self-invocation/proxy:** if a method on the same object calls another `@Transactional` method directly via standard proxy-based AOP, the transaction annotation may not take effect.
+- **Multiple DataSources:** a repository using another DataSource may not participate in the transaction/connection holding the context.
+- **Async/reactive:** thread-bound context does not automatically propagate across every async path; reactive transaction management uses separate mechanisms.
+- **Exceptions:** Spring rollback rules depend on exception type and config; if a service swallows an exception and commits, transaction-local context clears yet business side effects can corrupt.
+- **Outer transactions:** a method running inside an outer transaction might have already queried before tenant context was set; set context **before any RLS-protected query**.
+- **Read-only flag:** `@Transactional(readOnly=true)` is not authorization and does not guarantee all database writes are blocked if driver/DB configuration does not enforce it as expected.
 
-### HikariCP reset không phải policy bảo mật tenant
+### HikariCP reset is not a tenant security policy
 
-Connection pool có thể reset một số connection properties khi trả connection về pool, như autocommit/read-only/isolation tùy implementation. Nhưng **đừng giả định HikariCP tự RESET mọi custom PostgreSQL GUC hoặc role** mà code đã đặt qua raw SQL. Thiết kế session state phải có **lifetime rõ** (transaction-local) và integration test dưới cấu hình thực.
+Connection pools may reset certain connection properties on return, such as autocommit/read-only/isolation depending on implementation. Never **assume HikariCP automatically RESETs every custom PostgreSQL GUC or role** set via raw SQL. Session state must have **explicit lifetimes** (transaction-local) and integration tests under the real configuration.
 
-## 14. Python/psycopg 3: transaction context với pool
+## 14. Python/psycopg 3: transaction context with pool
 
-Thư viện `psycopg_pool` đi cùng hệ sinh thái psycopg 3 có thể quản lý connections. Ví dụ minh họa sử dụng một connection và transaction context:
+The `psycopg_pool` library in the psycopg 3 ecosystem manages connections. Example illustrating a connection and transaction context:
 
 ```python
 import os
@@ -507,7 +507,7 @@ pool = ConnectionPool(
 )
 
 def load_order(principal, order_id: str):
-    # validate_access là policy server, không lấy tenant trực tiếp từ JSON.
+    # validate_access is server policy, never taking tenant directly from JSON.
     tenant_id = UUID(str(principal.tenant_id))
     order_uuid = UUID(order_id)
     validate_access(principal, tenant_id, "orders:read")
@@ -526,26 +526,26 @@ def load_order(principal, order_id: str):
             return cursor.fetchall()
 ```
 
-`validate_access` là hàm authorization phải do ứng dụng định nghĩa. `conn.transaction()` đảm bảo commit/rollback cho block theo behavior thư viện, còn `pool.connection()` quản lý borrow/return. Code và contract thực cần được kiểm tra theo version psycopg 3/psycopg_pool hiện dùng.
+`validate_access` is an application-defined authorization function. `conn.transaction()` handles commit/rollback for the block per library behavior, while `pool.connection()` manages borrow/return. Verify exact code and contracts against the psycopg 3/`psycopg_pool` version in use.
 
-### Những điều không được quên
+### Things never to forget
 
-- Context phải được set **trước query nhạy cảm** ở transaction.
-- Không gọi `pool.connection()` lần thứ hai từ helper để chạy một query cần cùng RLS context.
-- Nếu một request chứa hai transactions, context phải được đặt **cả hai lần**.
-- Không dùng `SET app.tenant_id` scope session như một thay thế “nhanh hơn”.
-- Khi transaction bị cancel hoặc connection lỗi, tránh retry bằng SQL không có context.
-- Nếu dùng SQLAlchemy, Django ORM hoặc thư viện khác, phải hiểu **transaction và connection thực** chứ không copy nguyên syntax psycopg vào ORM.
+- Context must be set **before sensitive queries** in the transaction.
+- Never call `pool.connection()` a second time from a helper to run a query needing the same RLS context.
+- If a request spans two transactions, set context **both times**.
+- Never use session-scoped `SET app.tenant_id` as a "faster" substitute.
+- When a transaction is canceled or a connection errors, avoid retrying with contextless SQL.
+- If using SQLAlchemy, Django ORM, or another library, understand its **actual transactions and connections** rather than copying psycopg patterns verbatim into an ORM.
 
-### SQLAlchemy: đừng nhầm Session với một global tenant
+### SQLAlchemy: do not confuse Session with a global tenant
 
-`Session` của SQLAlchemy quản lý transaction và DB connection theo một lifecycle; không nên dùng một mutable global Session cho nhiều requests đồng thời. Nếu cần đặt tenant GUC, hãy dùng transaction lifecycle/events được review và query trên đúng connection tham gia transaction, với server-side principal context. Kiểm tra hành vi connection checkout, nested transactions, savepoints và engine pooling trên version thực tế.
+SQLAlchemy's `Session` manages transactions and DB connections along a lifecycle; never share a mutable global Session across concurrent requests. If setting a tenant GUC, use reviewed transaction lifecycle/events and query on the exact connection participating in the transaction, using server-side principal context. Verify connection checkout, nested transactions, savepoints, and engine pooling on the real version.
 
-## 15. Go database/sql: `*sql.DB` là pool, `*sql.Tx` là transaction
+## 15. Go database/sql: `*sql.DB` is a pool, `*sql.Tx` is a transaction
 
-Trong Go, `*sql.DB` đại diện cho **database handle có connection pool**, không phải một physical connection cố định. `db.QueryContext` và `db.ExecContext` có thể dùng những connections khác nhau, nên không bảo đảm state đã set trên một connection.
+In Go, `*sql.DB` represents a **database handle backed by a connection pool**, not a single pinned physical connection. `db.QueryContext` and `db.ExecContext` may draw different connections, providing no guarantee that state set in one persists to the next.
 
-Khi cần nhiều statements trong **một transaction**, dùng `*sql.Tx`:
+When running multiple statements in **one transaction**, use `*sql.Tx`:
 
 ```go
 package data
@@ -567,7 +567,7 @@ func ReadOrder(
     tenantID string,
     orderID string,
 ) (Order, error) {
-    // Caller đã xác thực principal và kiểm tra tenant membership.
+    // Caller already authenticated principal and verified tenant membership.
     if !isValidUUID(tenantID) || !isValidUUID(orderID) {
         return Order{}, errors.New("INVALID_CONTEXT")
     }
@@ -576,7 +576,7 @@ func ReadOrder(
     if err != nil {
         return Order{}, err
     }
-    defer tx.Rollback() // No-op/error sau Commit thành công.
+    defer tx.Rollback() // No-op/error after successful Commit.
 
     if _, err := tx.ExecContext(
         ctx,
@@ -604,65 +604,65 @@ func ReadOrder(
 }
 ```
 
-`isValidUUID` là hàm kiểm tra syntax; **tenant authorization phải đã được thực hiện** bằng principal tại service layer, không chỉ bằng UUID grammar. `defer tx.Rollback()` là pattern dọn transaction của `database/sql`; sau commit, rollback trả lỗi đã hoàn thành và thường có thể bỏ qua, nhưng **không được tự tái sử dụng `tx` sau lỗi**.
+`isValidUUID` validates syntax only; **tenant authorization must already have been performed** via the principal at the service layer, not just UUID grammar. `defer tx.Rollback()` is the standard `database/sql` cleanup pattern; after commit, rollback returns `sql.ErrTxDone` which can normally be ignored, yet **never reuse `tx` after an error**.
 
-### Anti-pattern: SET qua db, query qua db
+### Anti-pattern: SET via db, query via db
 
 ```go
-// Sai: 2 lệnh db.Exec/db.Query có thể chọn 2 physical connections khác nhau.
+// Wrong: 2 db.Exec/db.Query calls can pick 2 different physical connections.
 db.ExecContext(ctx, "SELECT set_config('app.tenant_id', $1, false)", tenantID)
 db.QueryContext(ctx, "SELECT * FROM app.orders")
 ```
 
-Đối số thứ ba `false` của `set_config` còn đặt setting ở **session scope**, làm tăng rủi ro leak nếu connection tái sử dụng. Chọn `*sql.Tx` và `true` trong transaction đã mở, rồi kiểm tra mọi repository methods dùng đúng `tx`.
+The third argument `false` to `set_config` also places the setting in **session scope**, creating leakage risks on connection reuse. Choose `*sql.Tx` and `true` inside an open transaction, and verify all repository methods use that exact `tx`.
 
-## 16. PgBouncer: session pooling, transaction pooling và statement pooling
+## 16. PgBouncer: session pooling, transaction pooling, and statement pooling
 
-PgBouncer là một pooler/proxy phổ biến giữa PostgreSQL clients và backend DB sessions. Nếu dùng PgBouncer bên cạnh pool trong application, có thể tồn tại **hai tầng pooling**. Chúng không đảm bảo cùng một physical PostgreSQL backend cho mọi lệnh, tùy **pooling mode**.
+PgBouncer is a popular pooler/proxy sitting between PostgreSQL clients and backend DB sessions. Using PgBouncer alongside an application-side pool creates **two pooling layers**. They do not guarantee the same physical PostgreSQL backend for every command, depending on **pooling mode**.
 
-| Pooling mode | Mức gắn client với server backend | Hệ quả với identity/session state |
+| Pooling mode | Binding between client and server backend | Implications for identity/session state |
 | --- | --- | --- |
-| **Session pooling** | Backend được gắn trong một client session | Session state có thể còn trong thời gian đó; phải kiểm tra reset/discard khi trả |
-| **Transaction pooling** | Backend được gắn trong thời gian transaction | Không dựa vào session state giữa những transactions; transaction-local context phù hợp hơn |
-| **Statement pooling** | Backend được gắn ở phạm vi statement | Nhiều-statement transactions không khả dụng theo mode này; không dùng pattern BEGIN + SET LOCAL + SELECT như thể có transaction binding |
+| **Session pooling** | Backend pinned for the client session's duration | Session state can persist during that time; verify reset/discard on return |
+| **Transaction pooling** | Backend pinned for the duration of a transaction | Do not rely on session state between transactions; transaction-local context fits better |
+| **Statement pooling** | Backend pinned per statement | Multi-statement transactions are unsupported here; do not use BEGIN + SET LOCAL + SELECT assuming transaction binding |
 
-### Ví dụ luồng transaction pooling
+### Transaction pooling flow example
 
 ```text
 App connection A ── BEGIN ── set_config(..., true) ── SELECT ── COMMIT
-                          ↳ được PgBouncer giữ cùng backend trong transaction
+                          ↳ pinned by PgBouncer to same backend for transaction
 
 App connection B ── BEGIN ── set_config(..., true) ── SELECT ── COMMIT
-                          ↳ có thể dùng lại backend trước, context cũ phải kết thúc
+                          ↳ may reuse prior backend; old context must be gone
 ```
 
-Thiết kế **RLS context theo transaction** phù hợp với mô hình transaction pooling nếu toàn bộ lệnh thực sự nằm trong cùng transaction và policy không phụ thuộc session state giữa transactions.
+A **transaction-scoped RLS context** fits transaction pooling provided all statements truly run in the same transaction and policies do not depend on inter-transaction session state.
 
-### Không dựa vào session initialization bất chấp pooling mode
+### Do not rely on session initialization regardless of pooling mode
 
-Một ứng dụng có thể chạy `SET app.tenant_id = ...` khi connection được tạo. Với PgBouncer transaction pooling, “client connection” không đồng nhất với một PostgreSQL backend session cố định; giá trị session setting không được đảm bảo tồn tại đúng như application nghĩ ở mỗi transaction.
+An app might run `SET app.tenant_id = ...` upon opening a connection. Under PgBouncer transaction pooling, a "client connection" does not map 1:1 to a fixed PostgreSQL backend session; session settings are not guaranteed to exist as expected in each transaction.
 
-### Prepared statements và các tính năng gắn session
+### Prepared statements and session-bound features
 
-Server-side prepared statements, cursors, temporary tables, advisory locks và các tính năng phụ thuộc session có hỗ trợ/hạn chế khác nhau theo PgBouncer version/config. **Không tuyên bố transaction pooling luôn cấm mọi prepared statement** hoặc luôn hỗ trợ chúng theo một cách cố định; cần kiểm tra version, `max_prepared_statements` nếu có và driver behavior.
+Server-side prepared statements, cursors, temporary tables, advisory locks, and session-dependent features have varying support/limits depending on PgBouncer version/config. **Never claim transaction pooling always forbids or always supports prepared statements uniformly**; verify version, `max_prepared_statements` if available, and driver behavior.
 
-### Kiểm tra topology thực tế
+### Test the real topology
 
-Khi chuyển từ direct PostgreSQL sang PgBouncer, chạy lại integration tests cho:
+When moving from direct PostgreSQL to PgBouncer, rerun integration tests for:
 
-- Connection/transaction lifetime.
-- RLS tenant context và session cleanup.
+- Connection/transaction lifetimes.
+- RLS tenant context and session cleanup.
 - Prepared statements/cursors.
-- Driver auto-commit và ORM connection management.
-- Reconnect, failover, timeouts và transaction abort.
+- Driver auto-commit and ORM connection management.
+- Reconnects, failovers, timeouts, and transaction aborts.
 
-Sự khác biệt topology có thể khiến một unit test “SET và SELECT cùng một connection object” **không đủ chứng minh** dùng cùng backend khi pooler bật transaction/statement mode.
+Topology differences can make a unit test asserting "SET and SELECT on the same connection object" **insufficient to prove** they hit the same backend when a pooler runs in transaction/statement mode.
 
-## 17. MySQL/MariaDB: connection identity và session variables
+## 17. MySQL/MariaDB: connection identity and session variables
 
-MySQL có cơ chế account authentication/authorization riêng và các giá trị **session-scoped**. Khi dùng JDBC, SQLAlchemy, Node.js hoặc một driver khác, các session variables và role/state có thể liên quan tới identity/routing.
+MySQL has its own account authentication/authorization mechanisms and **session-scoped** values. Across JDBC, SQLAlchemy, Node.js, or other drivers, session variables and role/state can affect identity/routing.
 
-### Hai hàm identity dễ bị hiểu nhầm
+### Two identity functions easily misunderstood
 
 ```sql
 SELECT USER() AS connection_user,
@@ -670,27 +670,27 @@ SELECT USER() AS connection_user,
        DATABASE() AS current_database;
 ```
 
-Trong MySQL, `USER()` có thể biểu diễn user/host client cung cấp khi kết nối, còn `CURRENT_USER()` thường cho biết account được server sử dụng để kiểm tra privileges. Trong các routine có **DEFINER** context, kết quả có thể khác. **Không dùng các hàm ấy để xác minh user HTTP** nếu application dùng một DB account chung.
+In MySQL, `USER()` reflects the user/host reported by the client on connect, whereas `CURRENT_USER()` identifies the account used by the server for privilege checks. Inside routines with **DEFINER** context, results can differ. **Never use these functions to identify HTTP users** when the application shares a single DB account.
 
-### Session user variables không phải tenant identity chống giả
+### Session user variables are not unforgeable tenant identities
 
 ```sql
--- Minh họa session state, không phải RLS policy.
+-- Illustrates session state, not an RLS policy.
 SET @app_tenant_id = 'tenant-a';
 SELECT @app_tenant_id;
 ```
 
-Biến `@app_tenant_id` được gắn vào session MySQL. Nếu một connection trả về pool nhưng không reset state, request khác có thể thấy giá trị cũ. Ngoài ra, **user variable có thể được đặt bằng SQL do cùng account chạy**, nên không coi nó là authorization proof trước lỗi SQL injection.
+Variable `@app_tenant_id` binds to the MySQL session. If a connection returns to the pool without resetting state, another request can see the old value. Furthermore, **user variables can be set by SQL executed by the same account**, so never treat them as authorization proof against SQL injection.
 
-MySQL/MariaDB **không cung cấp cùng cơ chế PostgreSQL RLS/GUC** theo một cú pháp tương đương trực tiếp. Nếu ứng dụng dùng views, stored procedures, policies hoặc query predicates để giới hạn tenant, phải review quyền của routine/view, cách xác thực caller và ngữ nghĩa session variables cụ thể.
+MySQL/MariaDB **do not provide an equivalent PostgreSQL RLS/GUC mechanism** with directly matching syntax. If an app uses views, stored procedures, policies, or query predicates to confine tenants, review routine/view privileges, caller authentication, and exact session variable semantics.
 
-### Driver reset và reconnect
+### Driver reset and reconnect
 
-Một số drivers hỗ trợ reset server session/connection state bằng cơ chế riêng, có thể dùng giao thức reset hoặc tạo connection mới. **Không mặc định mọi pool luôn chạy cùng thao tác reset** khi release, hoặc mọi phiên bản MySQL/MariaDB có một reset protocol tương đương. Kiểm thử các giá trị session state ở **physical connection tái sử dụng** trong version/driver hiện hành.
+Some drivers support resetting server session/connection state via specific mechanisms, using a reset protocol or opening a fresh connection. **Never assume every pool executes the same reset** on release, or that all MySQL/MariaDB versions share an identical reset protocol. Test session state values on **reused physical connections** under the active version/driver.
 
-### Giảm phụ thuộc session variables cho tenant queries
+### Reduce reliance on session variables for tenant queries
 
-Nếu query cần tenant filtering trong application, đưa **tenant ID đã ủy quyền** vào parameter và kiểm tra cụ thể ở query/service:
+When queries need tenant filtering in the application, pass the **authorized tenant ID** as a parameter and verify explicitly in queries/services:
 
 ```sql
 SELECT id, amount_cents
@@ -699,11 +699,11 @@ SELECT id, amount_cents
    AND id = ?;
 ```
 
-Việc dùng parameters chặn SQL syntax injection ở những vị trí giá trị, nhưng **một query khác có thể quên tenant filter**. Khi isolation yêu cầu chặt hơn, cân nhắc kiến trúc tách DB/schema/user roles hoặc giải pháp được kiểm chứng cho sản phẩm, thay vì tin một session variable không được DB xác thực.
+Using parameters blocks SQL syntax injection at value positions, yet **another query could still omit the tenant filter**. When stricter isolation is needed, consider separating DBs/schemas/user roles or verified product-level isolation rather than trusting a session variable unauthenticated by the DB.
 
-## 18. SQL Server: EXECUTE AS, SESSION_CONTEXT và pooling
+## 18. SQL Server: EXECUTE AS, SESSION_CONTEXT, and pooling
 
-Microsoft SQL Server hỗ trợ `EXECUTE AS` để thay execution context theo quyền được cấp, và `SESSION_CONTEXT` để lưu key-value state trong session. Hai cơ chế này có thể tham gia audit/RLS, nhưng cần review ngữ nghĩa pooling và driver.
+Microsoft SQL Server supports `EXECUTE AS` to switch execution context per granted permissions, and `SESSION_CONTEXT` to store key-value state in the session. Both can participate in auditing/RLS, yet require reviewing pooling and driver semantics.
 
 ### Session identity
 
@@ -714,20 +714,20 @@ SELECT
     USER_NAME() AS current_database_user_name;
 ```
 
-Kết quả có thể khác nhau khi dùng impersonation/execution context. Các hàm này phản ánh **SQL Server security context**, không tự xác minh principal của HTTP request.
+Results can vary under impersonation/execution context switching. These functions reflect **SQL Server security context**, not automatically the HTTP request principal.
 
-### Một ví dụ chuyển role/identity có quyền
+### Example switching role/identity with permission
 
 ```sql
--- Chỉ chạy trong session đã được cấp quyền impersonation phù hợp.
+-- Run only in a session granted appropriate impersonation rights.
 EXECUTE AS USER = 'report_reader';
 SELECT USER_NAME();
 REVERT;
 ```
 
-Nếu một exception xảy ra trước `REVERT`, một connection tái sử dụng có thể có **execution context không như dự kiến**, tùy driver và connection reset behavior. Đừng chọn `EXECUTE AS` từ raw HTTP role hoặc user-provided name.
+If an exception occurs before `REVERT`, a reused connection might retain an **unintended execution context**, depending on driver and connection reset behavior. Never pick `EXECUTE AS` from a raw HTTP role or user-supplied name.
 
-### SESSION_CONTEXT và SQL Server RLS
+### SESSION_CONTEXT and SQL Server RLS
 
 ```sql
 EXEC sys.sp_set_session_context
@@ -737,154 +737,154 @@ EXEC sys.sp_set_session_context
 SELECT SESSION_CONTEXT(N'tenant_id');
 ```
 
-Đây là một **giá trị ngữ cảnh phiên**. Ứng dụng có thể dùng nó trong policy/audit với những giả định được kiểm chứng; nhưng không tự chứng minh caller được quyền truy cập tenant đó. Với một SQL injection cho khả năng gọi các statements tùy ý, attacker có thể ảnh hưởng session context tùy quyền và constraints. `@read_only` là một tùy chọn có ràng buộc/lifetime đặc thù; không sao chép cấu hình mà chưa xem xét pooling, MARS và version.
+This is a **session context value**. Applications can use it in policies/audits under verified assumptions, yet it does not prove the caller is authorized for that tenant. With a SQL injection able to run arbitrary statements, an attacker could manipulate session context depending on permissions and constraints. `@read_only` is an option with specific constraints/lifetime; never copy a configuration without inspecting pooling, MARS, and version.
 
-### Connection reset không phải mặc định có thể đoán
+### Connection reset behavior should not be assumed
 
-Các Microsoft SQL drivers và connection pooling implementations có cơ chế reset connection khi logical handle được đóng/mở lại; chi tiết state nào được reset (session context, impersonation, temporary tables, SET options) có thể phụ thuộc driver/SQL Server versions. **Test trực tiếp với driver đang sử dụng** và không biến một stored session setting thành sole authorization boundary.
+Microsoft SQL drivers and connection pooling implementations have mechanisms to reset connections when logical handles close/reopen; exact state cleared (session context, impersonation, temporary tables, SET options) can depend on driver/SQL Server versions. **Test directly with the driver in use** and never turn a stored session setting into the sole authorization boundary.
 
-### Khi RLS predicate dùng SESSION_CONTEXT
+### When an RLS predicate reads SESSION_CONTEXT
 
-Nếu SQL Server RLS filter predicate đọc `SESSION_CONTEXT(N'tenant_id')`, hãy kiểm tra nguồn `tenant_id`, quyền đổi giá trị, mapping trong connection pool, execution context, nỗ lực truy cập cross-tenant và ảnh hưởng của retry. Như với PostgreSQL GUC, **session context do application đặt không tự bằng DB-authenticated identity**.
+If a SQL Server RLS filter predicate reads `SESSION_CONTEXT(N'tenant_id')`, verify the source of `tenant_id`, permissions to modify it, pool mapping, execution context, cross-tenant access attempts, and retry behavior. Just like PostgreSQL GUCs, **app-set session context does not equal DB-authenticated identity**.
 
-## 19. Oracle và cơ chế application context: cần thiết lập và xóa đúng scope
+## 19. Oracle and application contexts: set and clear with exact scope
 
-Ở Oracle, một số ứng dụng dùng **Virtual Private Database (VPD)**, application context hoặc các client identifier/audit functions để gắn identity vào session. Đặc biệt với shared pool, vấn đề là **đảm bảo context được thiết lập bởi thành phần tin cậy và được dọn đúng**.
+In Oracle, applications sometimes use **Virtual Private Database (VPD)**, application contexts, or client identifiers/audit functions to bind identity to a session. Especially with shared pools, the challenge is **ensuring context is set by trusted code and cleared properly**.
 
-| Khái niệm | Cần kiểm tra |
+| Concept | What to inspect |
 | --- | --- |
-| DB login/schema | Account runtime có quyền gì; có quyền DDL/DBA ngoài nhu cầu không? |
-| Client identifier | Được dùng cho tracing hay làm policy input; ai có thể đặt? |
-| Application context | Namespace/attributes được bảo vệ ra sao; trusted package nào set context? |
-| VPD policy | Predicate được tạo từ context nào; thiếu context fail closed không? |
-| Connection pool | Session tagging/reset/cleanup hoạt động ra sao sau release/reborrow? |
-| PL/SQL definer rights | Routine có mở rộng quyền hoặc dynamic SQL ngoài policy không? |
+| DB login/schema | What rights does the runtime account hold; any unneeded DDL/DBA rights? |
+| Client identifier | Used for tracing or policy input; who can set it? |
+| Application context | How are namespaces/attributes protected; which trusted package sets context? |
+| VPD policy | Which context builds the predicate; does missing context fail closed? |
+| Connection pool | How do session tagging/reset/cleanup behave across release/reborrow? |
+| PL/SQL definer rights | Can routines expand privileges or execute out-of-policy dynamic SQL? |
 
-Một API như `DBMS_SESSION.SET_IDENTIFIER` có thể hữu ích cho traceability, nhưng client identifier **không tự là authentication token**. Nếu VPD dựa vào application context, cần kiểm tra cách context được thiết lập bởi trusted code và ngăn source không được phép giả lập.
+An API like `DBMS_SESSION.SET_IDENTIFIER` helps traceability, yet client identifiers **are not authentication tokens**. If VPD relies on an application context, verify how trusted code sets it and block unauthorized sources from spoofing it.
 
-**Không giả định** PostgreSQL `SET LOCAL`, MySQL user variables, SQL Server `SESSION_CONTEXT` và Oracle application contexts có lifetime hoặc guarantees giống nhau. Hãy kiểm tra tài liệu của DB/driver đang dùng và viết integration tests đúng topology.
+**Never assume** PostgreSQL `SET LOCAL`, MySQL user variables, SQL Server `SESSION_CONTEXT`, and Oracle application contexts share identical lifetimes or guarantees. Check your DB/driver docs and write integration tests matching your exact topology.
 
-## 20. Multi-tenant identity: một pool hay nhiều pool?
+## 20. Multi-tenant identity: one pool or many pools?
 
-Không có một lựa chọn phù hợp cho mọi ứng dụng đa tenant:
+No single choice fits every multi-tenant app:
 
-| Mô hình | Identity/pooling | Lợi ích | Rủi ro/chi phí |
+| Model | Identity/pooling | Benefits | Risks/costs |
 | --- | --- | --- | --- |
-| Shared DB + shared schema | Một runtime login/pool, tenant columns & RLS | Đơn giản vận hành, chia sẻ connections | Sai RLS/app context có thể gây cross-tenant leak |
-| Shared DB + schema per tenant | Pool chung hoặc role/schema riêng, schema resolution | Tách namespace rõ hơn | `search_path`/schema selection injection, nhiều migrations |
-| Database per tenant | Pool/credential hoặc routing theo tenant | Tách data/privileges tốt hơn theo thiết kế | Pool count, connections, secrets, lifecycle và routing phức tạp |
-| DB role per principal/tenant | Nhiều DB identities hoặc proxy authentication | DB có thể nhận biết principal tốt hơn | Role explosion, credential management, pooling fragmentation |
-| Dedicated service pool per workload | API read/write, reporting, migration tách pool | Giảm quyền nếu sink khác nhau | Số pools tăng; cần kiểm soát toàn cục connections |
+| Shared DB + shared schema | One runtime login/pool, tenant columns & RLS | Simple ops, shared connections | Flawed RLS/app context causes cross-tenant leaks |
+| Shared DB + schema per tenant | Shared pool or separate roles/schemas, schema resolution | Clearer namespace separation | `search_path`/schema selection injection, many migrations |
+| Database per tenant | Per-tenant pools/credentials or routing | Stronger isolation of data/privileges by design | Pool count, connections, secrets, lifecycle, and routing complexity |
+| DB role per principal/tenant | Multiple DB identities or proxy authentication | DB distinguishes principals better | Role explosion, credential management, pooling fragmentation |
+| Dedicated service pool per workload | Separate pools for read/write APIs, reporting, migrations | Limits privileges by sink | More pools; requires global connection governance |
 
-### Đừng tạo một pool cho mỗi request
+### Never create a pool per request
 
-Pool theo tenant có thể hợp lý trong mô hình **database per tenant**, nhưng tạo mới một pool cho mỗi HTTP request gây chi phí kết nối, file descriptors, memory và DoS. Nếu có nhiều tenant, cần **bounded pool cache**, idle eviction, global connection budget và quotas theo tenant.
+Per-tenant pools can make sense in a **database-per-tenant** model, yet spinning up a new pool per HTTP request wastes connections, file descriptors, and memory and risks DoS. With many tenants, use a **bounded pool cache**, idle eviction, a global connection budget, and per-tenant quotas.
 
-### DB role per user cũng không miễn trừ authorization
+### Per-user DB roles do not exempt authorization
 
-Nếu hệ thống tạo database identities riêng cho mỗi người dùng, vẫn cần xác minh role membership, connection routing, resource scope và phòng SQL injection. Không map raw user ID thành DB role name qua string concatenation. Quản trị role/credential là một hệ thống bảo mật riêng, không phải chỉ một hàm `SET ROLE`.
+Even if a system creates distinct database identities per user, you still must verify role membership, connection routing, resource scope, and SQL injection prevention. Never map raw user IDs to DB role names via string concatenation. Role/credential management is a separate security system, not just a `SET ROLE` call.
 
-### Shared schema với RLS
+### Shared schema with RLS
 
-Đây là mô hình phổ biến, nhưng yêu cầu:
+This is common, yet demands:
 
-- Mỗi table/view nhạy cảm có policy và default-deny hợp lý.
-- App role không được bypass RLS.
-- Tenant identity xuất phát từ principal/authorization và có lifetime transaction rõ.
-- Queries vẫn ưu tiên explicit tenant predicates khi hợp lý.
-- Các data exports, analytics, migrations và background jobs không âm thầm dùng quyền khác.
+- Every sensitive table/view has a policy and sensible default-deny.
+- The app role cannot bypass RLS.
+- Tenant identity originates from principal/authorization with a clear transaction lifetime.
+- Queries still prefer explicit tenant predicates where practical.
+- Data exports, analytics, migrations, and background jobs do not silently use elevated rights.
 
-Một “super-tenant” admin feature nên có **workflow và DB role/service riêng** nếu cần đọc toàn cục; đừng cho client chỉ đặt `tenantId="*"` hoặc `app.bypass_rls=true`.
+A "super-tenant" admin feature needs **a separate workflow and DB role/service** if global reads are required; never let a client simply pass `tenantId="*"` or `app.bypass_rls=true`.
 
-## 21. Search path, schema resolution và role/session hijacking
+## 21. Search path, schema resolution, and role/session hijacking
 
-Identity không chỉ nằm ở username; **schema/search path** có thể làm cùng một SQL text trỏ tới những objects khác:
+Identity is not just username; **schema/search path** can cause the exact same SQL text to resolve to different objects:
 
 ```sql
 SHOW search_path;
 SELECT current_schema();
 ```
 
-Nếu ứng dụng dùng tên bảng/function không fully qualified và cho client ảnh hưởng `search_path`, một input trông như tenant slug có thể thay đổi cách resolve object. Với một số hệ thống có schema-per-tenant, đây là **vấn đề chọn namespace**, không đơn thuần là một session variable vô hại.
+If an application uses unqualified table/function names and lets clients influence `search_path`, an input resembling a tenant slug can change object resolution. In schema-per-tenant systems, this is **namespace selection**, not an innocent session variable.
 
-### Những nguyên tắc
+### Principles
 
-1. Không đưa raw tenant ID/schema name vào `SET search_path` bằng string concatenation.
-2. Nếu phải chọn schema động, map **business tenant ID → schema identifier thuộc allowlist do server quản lý**, và dùng DB identifier quoting/API phù hợp.
-3. Giới hạn quyền `CREATE` trên các schemas có thể được ưu tiên trong `search_path`.
-4. Review `SECURITY DEFINER` functions với một search path an toàn, không cho untrusted schema override.
-5. Đặt/khôi phục session state theo lifecycle pool và test cross-tenant transitions.
-6. Khi có thể, dùng **fully qualified object names** cho các thao tác nhạy cảm.
+1. Never put raw tenant IDs/schema names into `SET search_path` via string concatenation.
+2. When selecting schemas dynamically, map **business tenant ID → server-managed allowlisted schema identifier**, using proper DB identifier quoting/APIs.
+3. Restrict `CREATE` privileges on schemas prioritized in `search_path`.
+4. Review `SECURITY DEFINER` functions with a safe search path, disallowing untrusted schema overrides.
+5. Set/restore session state along pool lifecycles and test cross-tenant transitions.
+6. Whenever possible, use **fully qualified object names** for sensitive operations.
 
-### SQL identifiers không bind như value
+### SQL identifiers do not bind like values
 
 ```sql
--- Không dùng $1 như một tên schema/table:
+-- Never use $1 as a schema/table name:
 -- SELECT * FROM $1.orders;
 
--- Dùng các literal SQL object names đã được allowlist,
--- không nối raw request strings thành identifier.
+-- Use allowlisted literal SQL object names,
+-- never concatenating raw request strings into identifiers.
 SELECT id, amount_cents FROM app.orders WHERE id = $1;
 ```
 
-Prepared statements bảo vệ các **values**, nhưng không cung cấp một cơ chế chung để bind SQL identifiers như table/schema/column names. Khi ứng dụng phải chọn object structure, dùng mapping hoặc query-builder API hỗ trợ identifier quoting và policy phù hợp.
+Prepared statements protect **values**, but do not provide a universal mechanism to bind SQL identifiers like table/schema/column names. When applications must select object structures dynamically, use mappings or query-builder APIs supporting identifier quoting and appropriate policies.
 
-## 22. Session cleanup: RESET, DISCARD, rollback và kiểm tra thực tế
+## 22. Session cleanup: RESET, DISCARD, rollback, and empirical testing
 
-Một connection pool an toàn cần chính sách rõ khi một connection được trả lại. **Không có một câu RESET duy nhất giải quyết mọi trạng thái trong mọi DB/driver.**
+A safe connection pool needs a clear policy when a connection is returned. **No single RESET command clears every kind of state across every DB/driver.**
 
-### Những thao tác khác nhau
+### Different cleanup operations
 
-| Thao tác | Tác động chính trong PostgreSQL | Không nên suy diễn |
+| Operation | Primary effect in PostgreSQL | Do not assume |
 | --- | --- | --- |
-| `ROLLBACK` | Kết thúc transaction chưa commit, hủy transaction-local changes | Không reset mọi session-level settings đã tồn tại trước |
-| `COMMIT` | Kết thúc transaction, áp changes; kết thúc local transaction settings | Không rollback business mutations |
-| `RESET ROLE` | Khôi phục role setting của session | Không dọn custom GUC, temp table, locks hoặc state khác |
-| `RESET ALL` | Khôi phục nhiều runtime configuration parameters về default | Không reset mọi loại session state hay business effects |
-| `DISCARD ALL` | Lệnh dọn session state rộng trong PostgreSQL khi được phép | Không nên chạy tùy tiện trong transaction; có chi phí và constraints, phải tương thích pooler |
-| Pool reset hook | Driver/pool có thể đặt lại một số properties hoặc chạy câu lệnh tùy biến | Phụ thuộc library/version/config và topology |
+| `ROLLBACK` | Ends uncommitted transaction, cancels transaction-local changes | Does not reset pre-existing session-level settings |
+| `COMMIT` | Ends transaction, applies changes; ends local transaction settings | Does not roll back business mutations |
+| `RESET ROLE` | Restores session role setting | Does not clear custom GUCs, temp tables, locks, or other state |
+| `RESET ALL` | Resets many runtime configuration parameters to defaults | Does not clear all session state or business effects |
+| `DISCARD ALL` | Broad session-state reset in PostgreSQL when allowed | Should not run casually inside a transaction; has overhead/constraints, must fit pooler |
+| Pool reset hook | Driver/pool may reset certain properties or run custom statements | Depends on library/version/config and topology |
 
-### Tránh sửa lỗi bằng lệnh cleanup tùy tiện
+### Avoid patching bugs with arbitrary cleanup commands
 
-Thêm `RESET ALL` hoặc `DISCARD ALL` sau mỗi request có thể gây overhead, phá server-side prepared statements hoặc không chạy được trong pooling mode hiện tại. Trước hết hãy **loại bỏ session-scoped identity khi không cần**: dùng transaction-local context, query parameters, DB roles cố định và transaction handling chuẩn.
+Running `RESET ALL` or `DISCARD ALL` after every request can add overhead, break server-side prepared statements, or fail under the active pooling mode. First **eliminate session-scoped identity where unnecessary**: use transaction-local context, query parameters, fixed DB roles, and standard transaction handling.
 
-Khi cần reset session state vì legacy functionality, thiết kế và kiểm tra từng loại state, bao gồm **exception, cancellation và reconnect**. Nếu reset không thành công, connection phải bị **evict/closed**, không trả vào pool với identity chưa rõ.
+When session state reset is needed for legacy reasons, design and verify every state type, including **exceptions, cancellations, and reconnects**. If reset fails, **evict/close** the connection instead of returning it to the pool with unknown identity.
 
-### Rollback là điều kiện cần nhưng chưa đủ
+### Rollback is necessary, not sufficient
 
-`ROLLBACK` giúp ngăn một transaction lỗi tiếp tục, giải phóng locks theo transaction và dọn local settings; nó **không xoá** một session-level `SET app.tenant_id = ...` được đặt ở ngoài transaction hoặc đã commit vào session scope. Đó là lý do session vs transaction scope phải được phân biệt ngay từ thiết kế.
+`ROLLBACK` prevents an errored transaction from continuing, releases transaction locks, and clears local settings; it **does not clear** a session-level `SET app.tenant_id = ...` run outside a transaction or committed at session scope. That is why session vs. transaction scope must be separated from the design phase.
 
-## 23. Authentication credentials, rotation và connection lifetime
+## 23. Authentication credentials, rotation, and connection lifetime
 
-Một pool có thể giữ physical connections đã đăng nhập từ **trước khi credentials được rotation**. Việc thay `DATABASE_URL`, cập nhật secret trong vault hoặc đổi password không nhất thiết làm **mọi session đang mở** bị ngắt ngay.
+A pool can hold physical connections logged in **before credentials were rotated**. Updating `DATABASE_URL`, refreshing a vault secret, or changing a password does not necessarily disconnect **all open sessions** immediately.
 
-### Hai khía cạnh phải phân biệt
+### Two aspects to distinguish
 
-1. **New connection authentication:** credential nào được dùng khi pool tạo connection mới sau rotation?
-2. **Existing session lifetime:** connection cũ có còn được server chấp nhận và còn quyền hiệu lực hay không?
+1. **New connection authentication:** which credential is used when the pool opens fresh connections after rotation?
+2. **Existing session lifetime:** are older connections still accepted by the server and holding effective privileges?
 
-Nếu quy trình cần thu hồi access tức thời, chỉ rotate password có thể không đủ để kết thúc các **sessions đang hoạt động**; cần cơ chế thu hồi/terminate sessions theo DB, giới hạn quyền và triển khai có kiểm soát.
+If procedures require immediate revocation, rotating a password alone may not terminate **active sessions**; DB-level session termination, privilege restriction, and controlled rollout are needed.
 
-### Quy trình vận hành đề xuất
+### Recommended operational flow
 
-- Lưu DB credentials trong secret manager, không hardcode/commit vào source.
-- Có kế hoạch đổi secrets và drain/recreate pool để các connections mới nhận credential hiện hành.
-- Xác định old credentials được thu hồi ở thời điểm nào và kiểm tra active connections.
-- Duy trì TLS certificate verification theo cấu hình DB/driver; không dùng “disable verify” để sửa lỗi connectivity.
-- Theo dõi lỗi authentication, pool exhaustion và credential expiration.
-- Tách credential runtime, read-only, migration và break-glass; không cho service runtime tự động fallback sang admin password.
-- Kiểm soát logs, metrics và diagnostic dumps để không ghi DSN chứa password hoặc access token.
+- Store DB credentials in a secret manager, never hardcoded/committed to source.
+- Plan secret updates and pool drain/recreation so new connections pick up active credentials.
+- Define when old credentials are revoked and inspect active connections.
+- Keep TLS certificate verification enabled per DB/driver config; never use "disable verify" to work around connectivity errors.
+- Monitor authentication failures, pool exhaustion, and credential expiration.
+- Separate runtime, read-only, migration, and break-glass credentials; never let runtime services silently fall back to admin passwords.
+- Guard logs, metrics, and diagnostic dumps so DSNs containing passwords or access tokens are never recorded.
 
-**Đừng trả error có đầy đủ connection string cho client.** Một error kiểu “cannot authenticate to `postgres://user:secret@db-host/...`” có thể lộ bí mật; log nên chứa loại lỗi, component, request ID và môi trường nhưng không xuất secrets.
+**Never return an error containing a full connection string to the client.** An error like "cannot authenticate to `postgres://user:secret@db-host/...`" leaks secrets; logs should capture error class, component, request ID, and environment without exposing secrets.
 
-## 24. Connection ownership, asynchronous jobs và context propagation
+## 24. Connection ownership, async jobs, and context propagation
 
-Một request có thể gọi database từ nhiều service functions, queue jobs hoặc asynchronous callbacks. Không nên coi một **biến toàn cục có thể thay đổi** như `currentTenantId` là cách truyền identity an toàn.
+A request may call the database from multiple service functions, queue jobs, or async callbacks. Never treat a **mutable global variable** like `currentTenantId` as a safe way to carry identity.
 
 ### Anti-pattern: global tenant variable
 
 ```js
-// Sai trong server xử lý nhiều requests song song.
+// Broken in a server handling concurrent requests.
 let currentTenantId = null;
 
 async function handler(req) {
@@ -894,51 +894,51 @@ async function handler(req) {
 }
 ```
 
-Request A/B có thể ghi đè lẫn nhau. Hơn nữa, tenant lấy từ raw body chưa được authorization. Hãy truyền **principal/context bất biến** vào service, rồi lấy connection/transaction đúng scope.
+Requests A and B can overwrite each other. Worse, the tenant came from an unauthorized raw body. Pass an **immutable principal/context** into services, then obtain properly scoped connections/transactions.
 
-### AsyncLocalStorage, thread locals và contextvars
+### AsyncLocalStorage, thread locals, and contextvars
 
-Các công cụ truyền request context như Node.js `AsyncLocalStorage`, Java thread-local/context propagation hoặc Python `contextvars` có thể hữu ích cho tracing và transaction orchestration. Tuy nhiên:
+Request context propagation tools like Node.js `AsyncLocalStorage`, Java thread-locals/context propagation, or Python `contextvars` help with tracing and transaction orchestration. However:
 
-- Chúng **không biến** raw tenant ID thành identity đã xác thực.
-- Chúng **không bảo đảm** một ORM query dùng đúng DB connection nếu code gọi pool/engine khác.
-- Context propagation có thể bị cắt qua queue, thread pool, worker process hoặc third-party libraries.
-- Nếu gắn một `Transaction` object vào context, phải giới hạn lifetime, tránh dùng sau commit/release.
-- Background jobs phải tự xác minh **producer/workload identity, message authorization và tenant policy**, không thừa hưởng request-scoped context của request đã kết thúc.
+- They **do not turn** a raw tenant ID into an authenticated identity.
+- They **do not guarantee** an ORM query uses the right DB connection if code invokes another pool/engine.
+- Context propagation can drop across queues, thread pools, worker processes, or third-party libraries.
+- If attaching a `Transaction` object to context, bound its lifetime so it is never used after commit/release.
+- Background jobs must verify **producer/workload identity, message authorization, and tenant policy** themselves, rather than inheriting request-scoped context from an already-ended request.
 
-### Queue workers sử dụng shared pool
+### Queue workers using a shared pool
 
-Một worker có thể lần lượt xử lý job tenant A, B và A. Nếu job A đặt session variable rồi kết thúc, job B phải **đặt context riêng và không nhận context cũ**. Không lưu session tenant state “một lần lúc worker startup” trừ khi pool/workload thực sự dành riêng và được bảo đảm chỉ cho một tenant.
+A worker can process jobs for tenants A, B, and A sequentially. If job A sets a session variable and finishes, job B must **set its own context and never receive old context**. Never set session tenant state "once at worker startup" unless the pool/workload is genuinely dedicated and guaranteed single-tenant.
 
-### Parallel queries trong cùng transaction
+### Parallel queries inside the same transaction
 
-Một DB transaction thường gắn vào một connection và driver có giới hạn cách dùng đồng thời. Không tự chạy song song các query thao tác cùng connection nếu driver/protocol không bảo đảm semantics cần thiết; nên dùng transaction API và concurrency model được hỗ trợ. Quan trọng hơn, **đừng phát tán cùng transaction/connection handle cho requests khác nhau**.
+A DB transaction normally binds to a single connection, and drivers restrict concurrent use. Never run parallel queries against the same connection unless the driver/protocol explicitly guarantees safe semantics; stick to supported transaction APIs and concurrency models. More importantly, **never share the same transaction/connection handle across different requests**.
 
-## 25. Khi xảy ra SQL injection, connection identity quyết định blast radius
+## 25. When SQL injection occurs, connection identity dictates blast radius
 
-Giả sử một câu query còn ghép raw input:
+Suppose a query still concatenates raw input:
 
 ```js
-// Chỉ minh họa anti-pattern SQL injection:
+// Illustrates SQL injection anti-pattern only:
 const sql = "SELECT id FROM app.orders WHERE status = '" +
   userStatus + "'";
 ```
 
-Điểm lỗi trực tiếp là **SQL string construction**. Nếu một query bị attacker điều khiển cú pháp, quyền DB account trong pool và những functions/tables có thể gọi sẽ ảnh hưởng mức độ thiệt hại.
+The immediate bug is **SQL string construction**. If an attacker controls query syntax, the pooled DB account's privileges and callable functions/tables determine damage severity.
 
-### So sánh mức rủi ro theo quyền
+### Comparing risk by role
 
-| Role chạy query | Rủi ro có thể mở rộng tới đâu? |
+| Executing role | How far can risk expand? |
 | --- | --- |
-| Read-only trên view đã giới hạn | Có thể đọc ngoài logic UI trong phạm vi view/role; vẫn có rủi ro dữ liệu |
-| Read/write trên các bảng ứng dụng | Có thể sửa/xóa dữ liệu trong phạm vi quyền, nếu SQL injection cho phép |
-| Schema owner hoặc có `CREATE`/`ALTER` không cần thiết | Có thể tạo/thay objects, làm thay đổi semantics của truy vấn/routines |
-| Role có `BYPASSRLS` hoặc superuser | Có thể vượt nhiều lớp hạn chế row-level |
-| Role có quyền routines đặc quyền/extension/file/network | Có thể khuếch đại tác động tùy DB và cấu hình |
+| Read-only on restricted view | Can read beyond UI logic within view/role scope; data exposure risk remains |
+| Read/write on app tables | Can modify/delete data within privileges, if SQL injection permits |
+| Schema owner or unnecessary `CREATE`/`ALTER` | Can create/alter objects, changing semantics of queries/routines |
+| Role with `BYPASSRLS` or superuser | Can bypass multiple row-level restriction layers |
+| Role with privileged routines/extensions/file/network rights | Can amplify impact depending on DB and configuration |
 
-**Least privilege là defense in depth, không phải sửa SQL injection.** Một query không an toàn vẫn phải được parameterize, kể cả khi account chỉ có quyền SELECT. Ngược lại, parameterization không cho phép dùng superuser làm runtime account.
+**Least privilege is defense in depth, not a SQL injection fix.** An unsafe query must still be parameterized, even when the account has only SELECT rights. Conversely, parameterization never justifies running runtime as superuser.
 
-### Parameterization và scope cùng cần đúng
+### Both parameterization and scope must be right
 
 ```sql
 SELECT id, amount_cents
@@ -947,39 +947,39 @@ SELECT id, amount_cents
    AND id = $2;
 ```
 
-`$1` và `$2` là **SQL values**; truyền qua parameter binding giúp input không đổi SQL grammar. `tenant_id` cũng phải được lấy từ **tenant đã được principal ủy quyền**. Một parameter được bind đúng về kỹ thuật nhưng chứa tenant ID của người khác do client gửi vẫn có thể tạo **authorization vulnerability**.
+`$1` and `$2` are **SQL values**; passing them via parameter binding prevents input from altering SQL grammar. `tenant_id` must also come from the **tenant authorized for the principal**. A technically well-bound parameter holding someone else's client-sent tenant ID still creates an **authorization vulnerability**.
 
-### Injection vào dynamic identifier là bài toán khác
+### Injection into dynamic identifiers is a separate problem
 
-Một endpoint chọn `sortBy` từ client rồi ghép vào `ORDER BY` không thể “bind tên cột” như một value. Dùng **mapping từ business key sang SQL literal do code sở hữu**, ví dụ `newest → created_at` và `amount → amount_cents`, với field-level policy. Đừng cho caller chọn arbitrary function/schema/table name rồi dựa vào database role để chặn hậu quả.
+An endpoint taking `sortBy` from the client and concatenating it into `ORDER BY` cannot "bind a column name" as a value. Use a **mapping from business key to code-owned SQL literal**, e.g., `newest → created_at` and `amount → amount_cents`, alongside field-level policy. Never let callers choose arbitrary function/schema/table names and count on database roles to contain the fallout.
 
-## 26. RLS, views và SECURITY DEFINER: đừng tạo đường thoát
+## 26. RLS, views, and SECURITY DEFINER: leave no escape hatches
 
-Trong PostgreSQL, RLS policy có thể áp cho một bảng, nhưng ứng dụng còn có **views, functions, triggers, foreign tables, materialized views và data exports**. Truy cập gián tiếp cần xem account hiệu lực và quyền của object owner.
+In PostgreSQL, an RLS policy may cover a table, yet applications also use **views, functions, triggers, foreign tables, materialized views, and data exports**. Indirect access requires checking the effective account and object owner privileges.
 
-### Những điểm cần kiểm tra
+### Points to inspect
 
-1. Runtime login có phải **table owner** hoặc role `BYPASSRLS` không?
-2. Views áp quyền/row policies theo cơ chế nào trong PostgreSQL version đang chạy (owner/invoker behavior, options nếu có)?
-3. `SECURITY DEFINER` functions có SQL dynamic, search path và EXECUTE permissions nào?
-4. Một trigger hoặc function có thể cập nhật dữ liệu tenant khác dù câu `UPDATE` ban đầu đã bị RLS lọc không?
-5. Analytics/export jobs có dùng role vượt RLS để tổng hợp dữ liệu toàn tenant không?
-6. Error/debug endpoint có chạy query trên admin/migration pool không?
-7. Policies có **USING** và **WITH CHECK** đúng cho các operations liên quan không?
+1. Is the runtime login a **table owner** or a `BYPASSRLS` role?
+2. How do views enforce permissions/row policies in your running PostgreSQL version (owner/invoker behavior, options if any)?
+3. What dynamic SQL, search path, and EXECUTE permissions do `SECURITY DEFINER` functions have?
+4. Can a trigger or function update another tenant's data even after the initial `UPDATE` was RLS-filtered?
+5. Do analytics/export jobs use an RLS-bypassing role to aggregate across tenants?
+6. Do error/debug endpoints run queries on an admin/migration pool?
+7. Do policies have proper **USING** and **WITH CHECK** for the relevant operations?
 
-**Không lấy một SELECT bị RLS chặn làm bằng chứng INSERT/UPDATE/DELETE và routines khác cũng bị chặn.** Phải test từng operation theo quyền thực tế.
+**Never take an RLS-blocked SELECT as proof that INSERT/UPDATE/DELETE and other routines are also blocked.** Test every operation under actual privileges.
 
-### Database function có quyền cao
+### High-privilege database functions
 
-Một `SECURITY DEFINER` routine có thể hợp lệ để thực hiện thao tác được kiểm soát. Nhưng nếu nó nhận raw SQL fragments, tên bảng hoặc quyết định tenant từ untrusted input, việc chạy bằng quyền definer có thể làm **blast radius lớn hơn**. Cần **fixed SQL hoặc parameterization, input schema, search_path an toàn, EXECUTE grants tối thiểu và audit**.
+A `SECURITY DEFINER` routine can be legitimate for performing a controlled operation. However, if it accepts raw SQL fragments, table names, or determines tenant from untrusted input, running under definer privileges enlarges the **blast radius**. Enforce **fixed SQL or parameterization, input schemas, safe search_path, minimal EXECUTE grants, and auditing**.
 
-### Không dùng RLS như thay thế mọi authorization
+### Do not use RLS as a substitute for all authorization
 
-RLS là lớp lọc dữ liệu ở DB, nhưng một user có thể cần quyền **đọc** mà không có quyền **sửa** cùng một order, hoặc được sửa ghi chú nhưng không được thay giá. Những yêu cầu field/action-level này thường còn cần domain policy và SQL column grants/command APIs phù hợp.
+RLS is a DB-level data filter, yet a user may be allowed to **read** an order without being allowed to **edit** it, or allowed to edit notes without changing prices. Such field/action-level requirements usually still need domain policies and matching SQL column grants/command APIs.
 
-## 27. Quan sát và audit: làm sao biết identity nào đang chạy?
+## 27. Observability and auditing: how to know which identity is running?
 
-Một log tốt phải tách ba trường:
+A good log separates three fields:
 
 ```json
 {
@@ -993,93 +993,93 @@ Một log tốt phải tách ba trường:
 }
 ```
 
-`actorId` và `tenantId` phải xuất phát từ context đáng tin, không từ raw request body. `dbRole` có thể được xác minh bằng DB introspection trong diagnostics có giới hạn, nhưng không nên chạy một metadata query thêm vào **mọi** business query nếu không cần.
+`actorId` and `tenantId` must originate from trusted context, never raw request bodies. `dbRole` can be verified via DB introspection in bounded diagnostics, without firing an extra metadata query on **every** business query unnecessarily.
 
-### Cần log điều gì khi pool có sự cố?
+### What should be logged when a pool has issues?
 
-- Pool name/version, datasource, driver, DB vendor/version và pooling mode.
-- Số connections active/idle/waiting; saturation và timeouts.
-- Transaction abort/rollback errors, connection invalidation và eviction.
-- Context policy version và loại operation, **không** log password/DSN.
-- Sự kiện “missing tenant context” hoặc policy reject.
-- Attempts đọc/cập nhật cross-tenant theo test hoặc signals có căn cứ.
+- Pool name/version, datasource, driver, DB vendor/version, and pooling mode.
+- Active/idle/waiting connection counts; saturation and timeouts.
+- Transaction abort/rollback errors, connection invalidation, and eviction.
+- Context policy version and operation type, **never** passwords/DSNs.
+- "Missing tenant context" or policy rejection events.
+- Cross-tenant read/update attempts from tests or substantiated signals.
 
-**Không log nguyên SQL cùng toàn bộ parameters nhạy cảm** mặc định; query có thể chứa PII, token hoặc financial data. Sử dụng structured logs, query template IDs và redaction. Khi cần forensic detail, kiểm soát quyền, retention và cách truy cập.
+**Never log raw SQL with full sensitive parameters** by default; queries can contain PII, tokens, or financial data. Use structured logs, query template IDs, and redaction. When forensic detail is needed, govern access, retention, and retrieval.
 
 ### Metrics cardinality
 
-Không dùng raw user ID, tenant ID hoặc SQL text làm metric labels không giới hạn. Có thể theo dõi pool saturation theo service/pool/workload và thống kê lỗi RLS theo loại, trong khi correlation ID xuất hiện ở logs/traces có kiểm soát.
+Never use raw user IDs, tenant IDs, or SQL text as unbounded metric labels. Track pool saturation by service/pool/workload and count RLS errors by category, while correlation IDs live in access-controlled logs/traces.
 
-### Database-side audit không thay ứng dụng
+### Database-side audits do not replace the application
 
-DB audit có thể quan sát role/statement, nhưng nếu một pool dùng chung `app_runtime` thì DB **không tự phân biệt user HTTP**. Muốn audit theo actor, cần trusted context propagation hoặc event correlation đáng tin. Một `application_name`/client identifier do chính connection có thể tự đặt chỉ hữu ích cho observability trong phạm vi tin cậy đã xác định, không tự là chứng chỉ caller.
+DB audits observe roles/statements, yet if a pool shares `app_runtime`, the DB **cannot distinguish HTTP users by itself**. Per-actor auditing requires trusted context propagation or reliable event correlation. An `application_name`/client identifier set by the connection itself is helpful for observability within a defined trust boundary, not standalone proof of the caller.
 
-## 28. Ma trận kiểm thử connection pool identity
+## 28. Connection pool identity test matrix
 
-Kiểm thử cần nhìn thấy **identity thực tại DB**, **tenant context được dùng trong query**, **database rows thực sự truy cập** và **trạng thái connection khi tái sử dụng**. Chỉ thấy HTTP `200` hoặc `403` không đủ chứng minh pool sạch.
+Tests need to observe **actual DB identity**, **tenant context used in queries**, **actual database rows accessed**, and **connection state on reuse**. Merely observing HTTP `200` or `403` does not prove a clean pool.
 
-| Nhóm | Tình huống kiểm thử | Kết quả kỳ vọng |
+| Category | Test scenario | Expected outcome |
 | --- | --- | --- |
-| Baseline tenant A | Principal A đọc order A | Chỉ trả dữ liệu A được phép |
-| Baseline tenant B | Principal B đọc order B | Chỉ trả dữ liệu B được phép |
-| Sai tenant trong body | Principal A gửi `tenantId=B` | App policy từ chối, không set DB context thành B |
-| Sai tenant trong header | Header `X-Tenant-ID=B` | Không được xem là authenticated identity |
-| ID đúng format, sai quyền | Principal A yêu cầu order B | Trả lỗi/không có rows theo policy |
-| Reuse vật lý A→B | Pool size=1, lần lượt request A rồi B | B không nhìn thấy context/data của A |
-| Reuse B→A→B | Ba requests qua một connection | Không cross-tenant leak bất kỳ chiều nào |
-| Missing context | Query RLS không gọi setup | Default deny hoặc lỗi có kiểm soát |
-| Empty context | `app.tenant_id = ''` | Không khớp tenant UUID hoặc policy reject |
-| Malformed context | Context không phải UUID | Không bypass RLS; lỗi có kiểm soát |
-| Transaction commit | Context set local rồi commit | Không dùng context A ở transaction sau |
-| Transaction rollback | Context set local rồi rollback | Không dùng context A ở transaction sau |
-| Exception giữa queries | Query thứ hai throw | Rollback, release sạch hoặc evict |
-| Cancel/timeout | Request bị cancel trong transaction | Không trả connection còn active transaction |
-| Rollback failure | Driver báo rollback lỗi | Connection không quay lại healthy pool |
-| Set session state (legacy) | `SET app.tenant_id=A` rồi release | Reset/discard được kiểm chứng; không leak |
-| SET ROLE (legacy) | Chuyển reporting role rồi release | Role được restore hoặc pool tách riêng |
-| Search path | Chuyển schema cho request A | B không resolve object theo A |
-| Transaction handle mismatch | Context set qua client A, query chạy pool B | Test phát hiện sai connection/lỗi policy |
-| Async request A/B | Requests thực hiện xen kẽ | Context không bị ghi đè qua global variable |
-| Nested helper/repository | Query gọi từ service cấp sâu | Sử dụng đúng transaction handle |
-| ORM implicit transaction | Lazy load/query ngoài outer transaction | Không bỏ tenant context |
-| Pool reconnect | DB session bị thay giữa request | Context được thiết lập lại đúng transaction |
-| PgBouncer session mode | Reuse server session | Cleanup thực và verified |
-| PgBouncer transaction mode | Transaction local context | Context duy trì trong transaction, không giữa transactions |
-| PgBouncer statement mode | Multi-statement transaction pattern | Không triển khai pattern không được hỗ trợ |
-| Prepared statement/driver update | Driver thay behavior | Không truy cập sai tenant và không query lỗi âm thầm |
-| RLS SELECT | Read A dưới context B | Không thấy row A |
-| RLS INSERT | Insert row tenant khác | `WITH CHECK` reject |
-| RLS UPDATE | Cố đổi tenant/owner | Không bypass `WITH CHECK`/domain policy |
-| RLS DELETE | Xóa row ngoài tenant | Deny theo policy |
-| Table owner/bypassrls | Runtime role privilege audit | Runtime không có owner/BYPASSRLS/superuser |
-| SECURITY DEFINER | Routine được app role gọi | Không làm lộ/chỉnh dữ liệu ngoài policy |
-| Migration pool | Runtime thử gọi DDL | Không có privileges |
-| Read-only pool | Reporting query thử ghi | Bị DB deny |
-| SQL injection regression | Input SQL metacharacters | Vẫn là query parameter, không điều khiển syntax |
-| SQL injection blast radius | Role có những privileges gì? | Không có đặc quyền ngoài nhu cầu |
-| Rotation | Credential đã đổi, sessions cũ | Có kế hoạch drain/revoke và test |
-| Pool saturation | Nhiều requests cạnh tranh | Bounded waits/timeout; không bỏ authorization |
-| Error logging | Pool/SQL error chứa DSN/password | Không lộ credentials hoặc query PII |
-| Worker/queue | Job tenant A rồi B | Mỗi job được kiểm tra policy/context riêng |
-| DB audit | `current_user` giống cho A và B | Không nhầm DB login là HTTP principal |
+| Baseline tenant A | Principal A reads order A | Returns only permitted A data |
+| Baseline tenant B | Principal B reads order B | Returns only permitted B data |
+| Wrong tenant in body | Principal A sends `tenantId=B` | App policy denies, never sets DB context to B |
+| Wrong tenant in header | Header `X-Tenant-ID=B` | Not treated as authenticated identity |
+| Valid-format ID, unauthorized | Principal A requests order B | Error/no rows per policy |
+| Physical reuse A→B | Pool size=1, request A then B | B sees none of A's context/data |
+| Reuse B→A→B | Three requests over one connection | Zero cross-tenant leaks in any direction |
+| Missing context | RLS query without setup | Default deny or controlled error |
+| Empty context | `app.tenant_id = ''` | Does not match tenant UUID or policy rejects |
+| Malformed context | Non-UUID context | Does not bypass RLS; controlled error |
+| Transaction commit | Local context set then commit | Next transaction does not use A's context |
+| Transaction rollback | Local context set then rollback | Next transaction does not use A's context |
+| Exception mid-queries | Second query throws | Rollback, clean release or evict |
+| Cancel/timeout | Request canceled mid-transaction | Never returns connection with active transaction |
+| Rollback failure | Driver reports rollback error | Connection does not return to healthy pool |
+| Set session state (legacy) | `SET app.tenant_id=A` then release | Reset/discard verified; no leak |
+| SET ROLE (legacy) | Switch to reporting role then release | Role restored or separate pools used |
+| Search path | Switch schema for request A | B does not resolve objects via A |
+| Transaction handle mismatch | Context set on client A, query runs on pool B | Test catches connection mismatch/policy error |
+| Async requests A/B | Interleaved requests | Context not overwritten via global variable |
+| Nested helper/repository | Query called from deep service | Uses the right transaction handle |
+| ORM implicit transaction | Lazy load/query outside outer tx | Does not drop tenant context |
+| Pool reconnect | DB session replaced mid-request | Context re-established in exact transaction |
+| PgBouncer session mode | Server session reuse | Actual cleanup verified |
+| PgBouncer transaction mode | Transaction-local context | Context lasts within transaction, not across |
+| PgBouncer statement mode | Multi-statement transaction pattern | Unsupported pattern not deployed |
+| Prepared statement/driver update | Driver behavior changes | No cross-tenant access or silent query bugs |
+| RLS SELECT | Read A under context B | Row A invisible |
+| RLS INSERT | Insert row for another tenant | `WITH CHECK` rejects |
+| RLS UPDATE | Try changing tenant/owner | Cannot bypass `WITH CHECK`/domain policy |
+| RLS DELETE | Delete row outside tenant | Denied per policy |
+| Table owner/bypassrls | Runtime role privilege audit | Runtime lacks owner/BYPASSRLS/superuser |
+| SECURITY DEFINER | Routine called by app role | Neither exposes nor modifies out-of-policy data |
+| Migration pool | Runtime attempts DDL | Lacks privileges |
+| Read-only pool | Reporting query attempts write | Denied by DB |
+| SQL injection regression | SQL metacharacter input | Remains query parameter, cannot alter syntax |
+| SQL injection blast radius | What privileges does the role hold? | No privileges beyond need |
+| Rotation | Credential rotated, old sessions alive | Drain/revoke plan and tests exist |
+| Pool saturation | Many competing requests | Bounded waits/timeouts; never drops authorization |
+| Error logging | Pool/SQL error contains DSN/password | Never leaks credentials or query PII |
+| Worker/queue | Job tenant A then B | Each job receives verified policy/context |
+| DB audit | `current_user` identical for A and B | Never mistakes DB login for HTTP principal |
 
-### Phân loại kết quả đúng
+### Categorizing outcomes correctly
 
-**Identity safety:** không có trạng thái role/tenant từ caller trước lan sang caller sau.
+**Identity safety:** no role/tenant state from a prior caller bleeds into the next caller.
 
-**Privilege boundary:** SQL chỉ chạy với quyền DB phù hợp; không dùng migration/admin identity ở runtime.
+**Privilege boundary:** SQL runs only under fitting DB permissions; migration/admin identities are never used at runtime.
 
-**Authorization:** người gọi chỉ được xem/sửa dữ liệu có quyền kể cả khi SQL/RLS được cấu hình đúng.
+**Authorization:** callers can view/modify only authorized data even when SQL/RLS are properly configured.
 
-**Injection prevention:** dữ liệu không thay SQL syntax, và nếu có một SQL injection còn sót, đặc quyền DB không bị mở rộng hơn cần thiết.
+**Injection prevention:** data cannot alter SQL syntax, and if any SQL injection slips through, DB privileges are no broader than necessary.
 
-Một ca test chỉ xác minh `current_user = app_runtime` ở request A và B là bình thường nhưng **không chứng minh tenant isolation**. Ngược lại, một test chỉ thấy query có `WHERE tenant_id = $1` chưa chứng minh mọi query/side effect đều có filter tương ứng.
+A test verifying only `current_user = app_runtime` on requests A and B is normal yet **does not prove tenant isolation**. Conversely, checking only that a query contains `WHERE tenant_id = $1` does not prove every query/side effect carries matching filters.
 
-## 29. Kiểm thử PostgreSQL an toàn bằng transaction và fixtures
+## 29. Safe PostgreSQL testing with transactions and fixtures
 
-Đây là bài thực hành cho **test/staging database riêng**, nơi có hai tenants và dữ liệu giả. Mục tiêu không phải khai thác SQL injection mà là xác nhận **policy mặc định từ chối khi context thiếu** và không rò giữa transactions.
+This is a lab exercise for an **isolated test/staging database** containing two tenants and dummy data. The goal is not exploiting SQL injection, but verifying **default denial when context is missing** and zero leakage across transactions.
 
-### Dữ liệu mẫu
+### Sample data
 
 ```text
 Tenant A UUID: 11111111-1111-4111-8111-111111111111
@@ -1088,15 +1088,15 @@ Tenant B UUID: 22222222-2222-4222-8222-222222222222
 Order A: tenant A, amount_cents=1000
 Order B: tenant B, amount_cents=2000
 
-DB runtime role: app_runtime, không phải table owner/BYPASSRLS
+DB runtime role: app_runtime, not table owner/BYPASSRLS
 ```
 
-Giả sử fixture đã được tạo bằng **migration/fixture owner role** có quyền phù hợp. Khi test bằng `app_runtime`, không chuyển sang admin role chỉ để “chạy được query”, vì như thế không còn thử đúng ranh giới RLS.
+Assume fixtures were seeded by an appropriately privileged **migration/fixture owner role**. When testing as `app_runtime`, never switch to an admin role just to "make the query run", as that stops testing the RLS boundary.
 
-### Các bước SQL kiểm tra
+### SQL verification steps
 
 ```sql
--- Transaction cho A:
+-- Transaction for A:
 BEGIN;
 SELECT set_config(
   'app.tenant_id',
@@ -1106,13 +1106,13 @@ SELECT set_config(
 SELECT id, tenant_id FROM app.orders ORDER BY id;
 COMMIT;
 
--- Transaction tiếp theo, không set context:
+-- Next transaction, no context set:
 BEGIN;
 SELECT NULLIF(current_setting('app.tenant_id', true), '') AS tenant;
 SELECT id, tenant_id FROM app.orders ORDER BY id;
 ROLLBACK;
 
--- Transaction cho B:
+-- Transaction for B:
 BEGIN;
 SELECT set_config(
   'app.tenant_id',
@@ -1123,19 +1123,19 @@ SELECT id, tenant_id FROM app.orders ORDER BY id;
 COMMIT;
 ```
 
-Kỳ vọng **theo policy minh họa ở phần 9**: transaction A chỉ trả order A; transaction thiếu context không trả rows; transaction B chỉ trả order B. Nếu thấy một khác biệt, kiểm tra session settings tồn đọng, role/table owner bypass, policy composition, grants, test fixtures và connection topology.
+Expected **under the illustrative policy in section 9**: transaction A returns only order A; the contextless transaction returns zero rows; transaction B returns only order B. If any discrepancy appears, inspect leftover session settings, role/table owner bypasses, policy composition, grants, test fixtures, and connection topology.
 
-**Lưu ý:** PostgreSQL RLS có thể bị bypass hoặc biến đổi semantics bởi role đặc quyền, routines hoặc policies khác. Test phải kết nối bằng **đúng runtime role**; nếu chạy bằng owner/superuser, kết quả không phản ánh production.
+**Note:** PostgreSQL RLS can be bypassed or have altered semantics via privileged roles, routines, or other policies. Tests must connect using the **exact runtime role**; running as owner/superuser invalidates production fidelity.
 
-### Kiểm thử ứng dụng qua pool size=1
+### Testing the application with pool size=1
 
-Một cách buộc dễ tái sử dụng kết nối trong lab là cấu hình một pool **max size = 1** rồi thực hiện A → B → A theo thứ tự. Với PgBouncer, còn phải kiểm tra **backend identity** và pooling mode; app pool size 1 không luôn đồng nghĩa một PostgreSQL backend nếu transaction pooler ở giữa.
+One way to force connection reuse in a lab is configuring a pool with **max size = 1** and running A → B → A sequentially. With PgBouncer, also check **backend identity** and pooling mode; an app pool size of 1 does not always mean one PostgreSQL backend if a transaction pooler sits in between.
 
-Không đưa cấu hình max size=1 lên production chỉ để test. Mục tiêu là tạo deterministic **borrow/release lifecycle** trong môi trường cô lập.
+Never deploy max size=1 to production just for testing. The aim is deterministic **borrow/release lifecycles** in an isolated environment.
 
-## 30. Node.js regression test: tenant context không tồn tại sau COMMIT/ROLLBACK
+## 30. Node.js regression test: tenant context does not survive COMMIT/ROLLBACK
 
-Ví dụ test dưới đây yêu cầu một **test database riêng** đã cài policy RLS như phần 9 và runtime role `app_runtime`. Nó không nên chạy với production credentials.
+The test below requires a **separate test database** configured with the RLS policy from section 9 and runtime role `app_runtime`. Never run it with production credentials.
 
 ```js
 import assert from "node:assert/strict";
@@ -1145,8 +1145,8 @@ import { Pool } from "pg";
 const A = "11111111-1111-4111-8111-111111111111";
 const B = "22222222-2222-4222-8222-222222222222";
 
-// Test setup phải cấp TEST_DATABASE_URL của staging/ephemeral DB,
-// không dùng production DATABASE_URL.
+// Test setup must supply TEST_DATABASE_URL of a staging/ephemeral DB,
+// never production DATABASE_URL.
 const testPool = new Pool({
   connectionString: process.env.TEST_DATABASE_URL,
   max: 1,
@@ -1159,11 +1159,11 @@ async function assertTenantVisible(client, tenantId) {
   const result = await client.query(
     "SELECT DISTINCT tenant_id FROM app.orders ORDER BY tenant_id"
   );
-  assert.ok(result.rowCount > 0, "Test fixture phải có row theo tenant");
+  assert.ok(result.rowCount > 0, "Test fixture must contain a row per tenant");
   assert.ok(result.rows.every(row => row.tenant_id === tenantId));
 }
 
-test("SET LOCAL context chỉ sống trong transaction", async () => {
+test("SET LOCAL context lives only within the transaction", async () => {
   const client = await testPool.connect();
   try {
     await client.query("BEGIN");
@@ -1199,23 +1199,23 @@ test("SET LOCAL context chỉ sống trong transaction", async () => {
 });
 ```
 
-### Làm cho test đủ mạnh
+### Making the test strong enough
 
-- Chạy với **fixture thực sự có ít nhất một order mỗi tenant**; nếu bảng rỗng, assertion `every` có thể pass một cách vô nghĩa.
-- Tạo và dọn fixtures bằng test setup quyền phù hợp, không cho `app_runtime` quyền DDL.
-- Test có `try/finally` để release; trong suite thật cần thêm rollback-on-exception/evict khi rollback thất bại.
-- Test riêng trường hợp **request A trả connection về pool rồi request B mượn lại**, không chỉ dùng cùng một client object liên tiếp như ví dụ.
-- Test `INSERT`/`UPDATE`/`DELETE` theo `USING`/`WITH CHECK`, không chỉ đọc.
-- Nếu client driver trả `tenant_id` dưới kiểu khác (UUID string/object), chuẩn hóa expected theo contract test.
-- Không chạy một test RLS như vậy trong transaction được framework test runner tự mở **bên ngoài** làm che khuất transaction boundaries mà bạn đang muốn đánh giá.
+- Run with **fixtures genuinely containing at least one order per tenant**; if the table is empty, `every` assertions pass vacuously.
+- Create and clean up fixtures using an appropriately privileged test-setup role, never giving `app_runtime` DDL rights.
+- The test uses `try/finally` for release; in a real suite, add rollback-on-exception/evict on rollback failure.
+- Test separately the scenario where **request A returns the connection to the pool and request B borrows it again**, rather than only reusing one client object sequentially like the example.
+- Test `INSERT`/`UPDATE`/`DELETE` under `USING`/`WITH CHECK`, not just reads.
+- If the client driver returns `tenant_id` in another type (UUID string/object), normalize expectations per test contract.
+- Never run such an RLS test inside an **outer** transaction automatically opened by a test runner framework that masks the transaction boundaries you intend to evaluate.
 
-### Test rò context khi exception
+### Testing context leaks on exceptions
 
-Trong một fixture riêng, có thể chủ động ném exception **sau khi đặt tenant context** và xác minh handler gọi rollback, rồi một request khác không thấy context cũ. Dùng repository/connection spies khi unit test và một pool size nhỏ khi integration test. **Không cần lỗi DB phá hoại**; chỉ cần lỗi nghiệp vụ hoặc query có thể rollback an toàn.
+In a separate fixture, deliberately throw an exception **after setting tenant context** and verify the handler invokes rollback and a subsequent request sees no stale context. Use repository/connection spies in unit tests and a small pool size in integration tests. **No destructive DB errors are needed**; a safely rollbackable business or query error suffices.
 
-## 31. Kiểm thử phân quyền SQL thay vì tin tên role
+## 31. Testing SQL permissions rather than trusting role names
 
-Một điều kiện quan trọng là runtime account không được có quyền admin/DDL không cần thiết. Có thể kiểm tra ở PostgreSQL với queries quan sát:
+A crucial requirement is that the runtime account holds no unneeded admin/DDL rights. In PostgreSQL, inspect using observation queries:
 
 ```sql
 SELECT
@@ -1230,224 +1230,224 @@ FROM pg_roles
 WHERE rolname = current_user;
 ```
 
-`pg_roles` cung cấp metadata về role; có thể cần sửa query theo version và quyền quan sát. `rolsuper`, `rolbypassrls`, `rolcreatedb`, `rolcreaterole` nên là `false` cho một API runtime role thông thường trừ khi có lý do đặc biệt được review.
+`pg_roles` supplies role metadata; the query may need adjustment by version and observation permissions. `rolsuper`, `rolbypassrls`, `rolcreatedb`, and `rolcreaterole` should be `false` for a standard API runtime role unless an explicitly reviewed exception exists.
 
-### Không chỉ dựa vào boolean role attributes
+### Do not rely solely on boolean role attributes
 
-Role còn có **table grants, schema grants, memberships, function execute privileges và object ownership**. Một role không phải superuser nhưng là table owner hoặc có quyền `EXECUTE` trên routine definer nguy hiểm vẫn có thể vượt policy mong đợi.
+Roles also hold **table grants, schema grants, memberships, function execute privileges, and object ownership**. A non-superuser role that owns a table or holds `EXECUTE` on a dangerous definer routine can still violate expected policies.
 
-### Thử negative permission trong test environment
+### Try negative permissions in a test environment
 
-Trong staging, xác minh `app_runtime` **không thể** tạo/drop schema/table hoặc sửa bảng quản trị, bằng policy checks hoặc câu lệnh thử trong transaction/test fixture an toàn. Không chạy DDL phá hoại trong DB dùng chung. Có thể dùng hệ thống permission-inspection/test role có owner kiểm soát để xác minh một grant không tồn tại.
+In staging, verify `app_runtime` **cannot** create/drop schemas/tables or alter admin tables, via policy checks or safe test statements inside isolated transaction/fixture tests. Never run destructive DDL in a shared DB. Controlled permission-inspection/test roles can verify that a grant does not exist.
 
-**Quy tắc:** danh sách privileges phải xuất phát từ nhiệm vụ được giao cho service, không phải “role nào làm mọi test pass”. Nếu một permission test fail, sửa grant/migration plan hoặc service design, không tự nâng web API runtime thành owner/admin.
+**Rule:** the privilege list must derive from the service's assigned tasks, not "whichever role makes all tests pass". If a permission test fails, fix the grant/migration plan or service design, rather than elevating the web API runtime to owner/admin.
 
-## 32. Tình huống tự đánh giá
+## 32. Self-assessment scenarios
 
-### Tình huống A — Tenant A trả kết nối, tenant B đọc tiếp
+### Scenario A — Tenant A returns connection, tenant B reads next
 
-Ứng dụng dùng `SET app.tenant_id = 'tenant-a'` trước mỗi request nhưng một nhánh lỗi không chạy `RESET`. Pool trả physical connection đã dùng cho A sang B. Một repository ở B quên đặt context.
+An app runs `SET app.tenant_id = 'tenant-a'` before each request, yet an error branch skips `RESET`. The pool hands A's physical connection to B. A repository in B forgets to set context.
 
-**Phân tích:** Đây là **session-state leak qua connection pool**. Dùng transaction-local context với lifecycle bắt buộc hoặc reset/discard được kiểm chứng; RLS thiếu context phải fail closed, và mỗi request phải kiểm tra tenant từ authenticated principal. Test pool reuse size=1 để quan sát A→B.
+**Analysis:** This is a **session-state leak across a connection pool**. Use transaction-local context with a mandatory lifecycle or verified reset/discard; RLS without context must fail closed, and each request must verify tenant from the authenticated principal. Test with pool size=1 to observe A→B.
 
-### Tình huống B — Client được chọn tenant qua header
+### Scenario B — Client chooses tenant via header
 
-API xác thực user A thuộc tenant A, nhưng lấy `X-Tenant-ID` từ request làm tham số cho `set_config('app.tenant_id', ...)`. Caller gửi tenant B.
+The API authenticates user A in tenant A, yet passes `X-Tenant-ID` from the request into `set_config('app.tenant_id', ...)`. The caller sends tenant B.
 
-**Phân tích:** Prepared statement và `SET LOCAL` có thể đều được dùng đúng cú pháp mà **authorization vẫn sai**. Trước khi đặt DB context, backend phải kiểm tra user có quyền truy cập tenant B. Header là dữ liệu client cung cấp, không phải principal đã xác minh.
+**Analysis:** Prepared statements and `SET LOCAL` can both be syntactically sound while **authorization is still broken**. Before setting DB context, the backend must verify the user has access rights to tenant B. Headers are client-supplied data, not a verified principal.
 
-### Tình huống C — Role DB giống nhau cho mọi request
+### Scenario C — Same DB role across all requests
 
-Monitoring ghi `current_user = app_runtime` cho cả user A và B. Một người kết luận đây là lỗ hổng vì DB không dùng username của từng user.
+Monitoring logs `current_user = app_runtime` for both user A and B. Someone flags this as a vulnerability because the DB does not use per-user usernames.
 
-**Phân tích:** Shared service account là mô hình phổ biến. Không phải lỗi chỉ vì tên DB login giống nhau. Cần kiểm tra **least privilege, application authorization, tenant isolation, RLS context và pooling state**. Nếu yêu cầu DB phân biệt caller thực, thiết kế thêm cơ chế DB-side identity có chứng thực.
+**Analysis:** Shared service accounts are a common pattern. Identical DB login names alone are not a bug. Inspect **least privilege, application authorization, tenant isolation, RLS context, and pooling state**. If the DB must distinguish actual callers, design an authenticated DB-side identity mechanism.
 
-### Tình huống D — SET LOCAL chạy ngoài transaction
+### Scenario D — SET LOCAL executed outside a transaction
 
-Handler chạy `SELECT set_config('app.tenant_id', $1, true)` qua một pool query autocommit, rồi chạy `SELECT` qua pool query khác.
+A handler runs `SELECT set_config('app.tenant_id', $1, true)` via an autocommit pool query, then runs `SELECT` via another pool query.
 
-**Phân tích:** Context local không bao trùm SELECT như dự kiến. Phải dùng **một explicit transaction** và một connection/transaction handle cho mọi statement. Nếu thiếu context, RLS nên từ chối, không tự fallback sang query không giới hạn.
+**Analysis:** The local context does not span the `SELECT` as intended. Use **one explicit transaction** and a single connection/transaction handle for all statements. When context is missing, RLS should deny rather than falling back to an unrestricted query.
 
-### Tình huống E — Spring `@Transactional` không có tác dụng
+### Scenario E — Spring `@Transactional` has no effect
 
-Một service gọi method `@Transactional` của chính object bằng `this.loadOrders()` và tưởng Spring proxy luôn mở transaction.
+A service calls its own `@Transactional` method via `this.loadOrders()`, assuming the Spring proxy always opens a transaction.
 
-**Phân tích:** Với proxy-based transaction management thông thường, self-invocation có thể bỏ qua advice. Context-setting query có thể chạy autocommit. Cần đảm bảo lời gọi đi qua transaction boundary thực và kiểm thử cùng driver/DataSource production.
+**Analysis:** With typical proxy-based transaction management, self-invocation bypasses the advice. The context-setting query may run in autocommit. Ensure calls cross a real transaction boundary and test with the production driver/DataSource.
 
-### Tình huống F — PgBouncer transaction pooling và session SET
+### Scenario F — PgBouncer transaction pooling and session SET
 
-Ứng dụng chạy lệnh `SET search_path = tenant_a` khi logical app connection được mở, rồi dùng connection đó qua nhiều transactions; PgBouncer chạy transaction pooling.
+An app runs `SET search_path = tenant_a` when opening a logical app connection, then reuses it across transactions; PgBouncer runs in transaction pooling mode.
 
-**Phân tích:** Session state không còn gắn ổn định với logical client connection qua các transactions. Cần chuyển sang transaction-bound design hoặc architecture tách schema/role đúng cách, và test mapping backend thực. Không dựa vào hook “on connect” của app pool để thiết lập identity cho mọi transaction.
+**Analysis:** Session state is no longer stably bound to the logical client connection across transactions. Move to a transaction-bound design or properly isolated schema/role architecture, and test actual backend mapping. Never rely on app pool "on connect" hooks to establish identity across transactions.
 
-### Tình huống G — DB account là table owner
+### Scenario G — DB account is table owner
 
-RLS policy đúng cú pháp, nhưng runtime role cũng là table owner và `FORCE ROW LEVEL SECURITY` không được đặt.
+The RLS policy is syntactically right, yet the runtime role is also the table owner and `FORCE ROW LEVEL SECURITY` is unset.
 
-**Phân tích:** PostgreSQL table owner thường có khả năng bypass RLS, vì vậy query có thể thấy dữ liệu ngoài policy. Tách migration/table owner khỏi runtime role; review `FORCE ROW LEVEL SECURITY`, BYPASSRLS/superuser và grants. Test bằng **đúng role runtime**, không chỉ bằng owner migration account.
+**Analysis:** A PostgreSQL table owner can generally bypass RLS, letting queries see out-of-policy data. Separate migration/table owner from runtime roles; review `FORCE ROW LEVEL SECURITY`, BYPASSRLS/superuser, and grants. Test under **the actual runtime role**, not the owner migration account.
 
-### Tình huống H — SQL injection và RLS chỉ dựa vào app.tenant_id
+### Scenario H — SQL injection and RLS relying solely on app.tenant_id
 
-App dùng transaction-local tenant context và RLS, nhưng một raw SQL sink khác vẫn cho kẻ tấn công thao túng SQL bằng chính `app_runtime`.
+An app uses transaction-local tenant context and RLS, yet another raw SQL sink lets an attacker manipulate SQL as `app_runtime`.
 
-**Phân tích:** Custom PostgreSQL GUC không tự chống giả mạo nếu arbitrary SQL có thể thay nó. Parameterization và SQL construction an toàn vẫn là biện pháp chính; RLS dựa vào GUC chỉ là defense in depth với giả định giới hạn. Kiểm soát DB permissions và xem xét stronger DB-side identity nếu threat model cần.
+**Analysis:** A custom PostgreSQL GUC cannot stop tampering if arbitrary SQL can change it. Parameterization and safe SQL construction remain primary; GUC-based RLS is defense in depth under bounded assumptions. Restrict DB permissions and consider stronger DB-side identity if the threat model warrants it.
 
-### Tình huống I — Dùng một pool cho migration và API
+### Scenario I — Single pool for migrations and API
 
-Để deploy đơn giản, service web dùng credential có `CREATE`/`ALTER`/`DROP` vì cùng credential được migration runner dùng.
+To simplify deployment, the web service uses credentials with `CREATE`/`ALTER`/`DROP` because the migration runner uses the same credentials.
 
-**Phân tích:** Nếu web API có SQL injection hoặc logic bug, blast radius tăng rất lớn. Tách **migration identity/credential** khỏi runtime pool; kiểm tra grants/schema ownership, không lưu admin credential trong runtime environment.
+**Analysis:** If the web API has a SQL injection or logic bug, the blast radius widens dramatically. Separate **migration identity/credentials** from the runtime pool; audit grants/schema ownership, and keep admin credentials out of the runtime environment.
 
-### Tình huống J — Transaction rollback thất bại
+### Scenario J — Transaction rollback fails
 
-Application catch lỗi, gọi `ROLLBACK` nhưng driver báo network disconnect. Code vẫn `release()` connection về pool dưới trạng thái “healthy”.
+The application catches an error, calls `ROLLBACK`, and the driver reports a network disconnect. Code still calls `release()` returning the connection as "healthy".
 
-**Phân tích:** Khi không biết transaction/session state đã được dọn hay chưa, không tái sử dụng connection. Pool/driver cần **evict/close** connection hỏng. Test failure path với fault injection được kiểm soát trong staging.
+**Analysis:** When uncertain whether transaction/session state was cleared, never reuse the connection. The pool/driver must **evict/close** broken connections. Test failure paths with controlled fault injection in staging.
 
-### Tình huống K — MySQL dùng @tenant_id làm permission proof
+### Scenario K — MySQL uses @tenant_id as permission proof
 
-Một stored routine kiểm tra `@tenant_id` và kết luận caller đã được phép đọc tenant đó, trong khi application account có thể tự `SET @tenant_id`.
+A stored routine checks `@tenant_id` and assumes the caller is authorized to read that tenant, while the app account can run `SET @tenant_id` itself.
 
-**Phân tích:** User variable là state do session thiết lập, không tự xác thực HTTP principal. Cần trusted identity + authorization, hạn chế account grants, query scoping và DB-side mechanism thực sự có trust boundary nếu cần.
+**Analysis:** A user variable is session-set state, not HTTP principal authentication. Enforce trusted identity + authorization, restrict account grants, scope queries, and use a DB-side mechanism with a genuine trust boundary where needed.
 
-### Tình huống L — SQL Server EXECUTE AS không được REVERT
+### Scenario L — SQL Server EXECUTE AS without REVERT
 
-Một legacy routine chuyển sang một user có quyền rộng để đọc báo cáo, nhưng exception làm đường cleanup `REVERT` bị bỏ qua. Connection đi vào pool.
+A legacy routine switches to a broad-privilege user to read reports, yet an exception skips the `REVERT` cleanup path. The connection returns to the pool.
 
-**Phân tích:** Đây là một **execution context cleanup** risk. Hạn chế dynamic impersonation, dùng pool/credential riêng theo workload và xác minh connection reset behavior trên SQL Server driver thật. Đừng chỉ dựa vào việc browser đã hoàn thành request.
+**Analysis:** This is an **execution context cleanup** risk. Restrict dynamic impersonation, use separate pools/credentials per workload, and verify connection reset behavior on the actual SQL Server driver. Never rely solely on the browser finishing the request.
 
-### Tình huống M — Worker xử lý job A rồi job B
+### Scenario M — Worker processes job A then job B
 
-Queue consumer chạy liên tục với một pool, dùng global `currentTenantId` để ghi context. Job A tạo async callback, job B đặt global thành tenant B trước khi callback A tiếp tục.
+A queue consumer runs continuously with one pool, storing context in a global `currentTenantId`. Job A schedules an async callback, and job B sets the global to tenant B before A's callback resumes.
 
-**Phân tích:** Context bị trộn ở application trước khi chạm DB. Truyền principal/workload context theo job, validate producer/tenant, sử dụng transaction object riêng và tránh global mutable state. Test interleaving/cancellation.
+**Analysis:** Context collides in the application before reaching the DB. Pass principal/workload context per job, validate producer/tenant, use separate transaction objects, and avoid global mutable state. Test interleaving/cancellation.
 
-### Tình huống N — Đã tách reporting role nhưng vẫn có stored procedure rộng
+### Scenario N — Reporting role separated, yet broad stored procedure remains
 
-`report_reader` chỉ được cấp SELECT trên một view, nhưng có `EXECUTE` trên một definer routine trả raw rows từ mọi tenant.
+`report_reader` only has SELECT on one view, yet holds `EXECUTE` on a definer routine returning raw rows from all tenants.
 
-**Phân tích:** Một bảng grants đơn giản chưa đủ. Review **indirect privileges**, SECURITY DEFINER/function execution, views, search path, schema ownership và calls được phép. SQL injection ở endpoint reporting có thể tác động vượt view nếu routine mở rộng phạm vi.
+**Analysis:** Checking a simple table grant list is insufficient. Review **indirect privileges**, SECURITY DEFINER/function execution, views, search paths, schema ownership, and callable routines. SQL injection in reporting can reach past the view if a routine widens scope.
 
-### Tình huống O — Password rotation đã hoàn tất nhưng session cũ còn tồn tại
+### Scenario O — Password rotation completed yet old sessions remain
 
-Secret manager cập nhật password, ứng dụng reload config, nhưng pool vẫn có những physical sessions cũ đang hoạt động.
-
-**Phân tích:** Rotation of credentials cho **kết nối mới** không nhất thiết terminate sessions đã authenticate. Cần drain/recreate pool và chính sách session revocation nếu muốn thu hồi tức thời, cũng như kiểm tra failover và tránh admin credential fallback.
-
-### Tình huống P — RLS chặn SELECT nhưng INSERT khác tenant thành công
-
-Team chỉ viết test `SELECT` cho policy; các thao tác `INSERT`/`UPDATE` có policy khác hoặc thiếu `WITH CHECK` phù hợp.
-
-**Phân tích:** Kiểm thử quyền theo **từng loại thao tác**, hiện trạng row và row values mới. RLS policy và domain-level authorization phải kiểm soát cả read và write. Một SELECT test pass không suy ra mọi mutation được bảo vệ.
-
-## 33. Checklist review connection pool identity
-
-### Danh tính và provenance
-
-1. Có xác định tách biệt **HTTP principal**, **DB login/current role** và **request/transaction tenant context** không?
-2. DB context có được tạo từ principal/membership đáng tin, không lấy trực tiếp từ raw `tenantId`/`role` trong request không?
-3. Nếu một request truy cập nhiều tenants, mỗi thao tác có xác minh quyền và giới hạn phạm vi rõ ràng không?
-4. Có nơi nào dùng `current_user`, `SESSION_CONTEXT`, custom GUC hoặc client identifier như thể nó tự là HTTP authentication proof không?
-5. Có biết mọi database access paths: HTTP, cron, queue, workers, cache, analytics, migration và admin không?
-
-### Privilege và secret
-
-6. Runtime pool có dùng **least-privilege role**, không phải owner/superuser/DBA không?
-7. Migration/admin/read-only/reporting workloads có credentials và pools tách biệt theo nhu cầu không?
-8. Table/schema/function/view privileges, default grants và DB role memberships đã được rà soát chưa?
-9. Runtime account có `BYPASSRLS` hoặc quyền gián tiếp cho routine đặc quyền không?
-10. Credentials được quản lý bằng secret manager, có rotation, session revocation/drain và TLS verification không?
-11. Không có fallback sang tài khoản đặc quyền khi kết nối bằng runtime role thất bại chứ?
-
-### Context lifetime và pool
-
-12. Có phân biệt connection **logical handle** với physical DB session/backend không?
-13. Request có dùng đúng **transaction handle** từ context setup tới query và commit/rollback không?
-14. Tenant context/role có transaction scope khi phù hợp, thay vì session setting không reset không?
-15. Session-level `SET ROLE`, custom GUC, search_path, temp tables hoặc locks có policy cleanup thực không?
-16. Rollback/commit xảy ra trên mọi nhánh exception, timeout, cancellation và retry không?
-17. Nếu rollback hoặc reset thất bại, connection có bị **evict** thay vì tái sử dụng không?
-18. ORM transaction boundaries có thực sự hoạt động (proxy/self-invocation, multiple DataSources, async) không?
-19. Pooler như PgBouncer có pooling mode/version/driver behavior đã được ghi nhận và test không?
-20. Pool có global size budget, max wait, idle lifetime, leak detection/metrics và bounded retries không?
-
-### Database isolation và injection
-
-21. PostgreSQL RLS có `USING` và `WITH CHECK` thích hợp cho read/write không?
-22. Runtime role không bypass RLS theo ownership, `BYPASSRLS`, superuser hoặc views/routines ngoài policy chứ?
-23. Nếu RLS phụ thuộc custom GUC, đã ghi rõ **khả năng SQL injection làm giả setting** không?
-24. Thiếu/malformed tenant context có fail closed không, kể cả sau reconnect hoặc session reset?
-25. SQL values có được parameterize, còn dynamic identifiers có dùng mapping/allowlist không?
-26. `SECURITY DEFINER`/definer-rights routines có fixed search path, execute grants tối thiểu và query construction an toàn không?
-27. Có kiểm tra object-level và field/action-level authorization tại business service, không chỉ dựa vào DB role/RLS không?
-28. Các reporting/export/batch jobs có tenant scope và audit policy riêng không?
-
-### Kiểm thử và vận hành
-
-29. Có test **A→B→A** khi cùng physical connection được tái sử dụng không?
-30. Có test missing context, empty context, malformed context, wrong tenant body/header không?
-31. Có test SET LOCAL + COMMIT và SET LOCAL + ROLLBACK rồi query transaction mới không?
-32. Có test exception/cancel/rollback failure/pool reconnect và quyền DB sau khi release không?
-33. Có test RLS SELECT/INSERT/UPDATE/DELETE, nested repository và cross-tenant writes không?
-34. Có test under PgBouncer session/transaction pooling mode đang dùng không?
-35. Có test runtime role không chạy DDL hoặc definer routine ngoài scope không?
-36. Có integration test theo **actual DB user/driver/version**, không chỉ mock Query API không?
-37. Có ghi log/metrics về pool saturation, rollback, session contamination và policy rejects nhưng không lộ credentials/PII không?
-38. Khi nâng version DB, driver, pool, ORM hoặc đổi topology/credential rotation, có chạy regression tests không?
-39. Báo cáo rủi ro có phân biệt **shared DB login bình thường**, **pool state leak**, **SQL injection**, **authorization failure** và **RLS bypass** không?
-
-## 34. Hướng xử lý khi phát hiện nhầm danh tính giữa các request
-
-Nếu phát hiện request tenant B đọc được dữ liệu tenant A, cần xử lý theo **chuỗi bằng chứng**, không chỉ thêm một `RESET` ngẫu nhiên:
+The secret manager updates the password and the app reloads config, yet the pool still holds active older physical sessions.
+
+**Analysis:** Rotating credentials for **new connections** does not automatically terminate already-authenticated sessions. Drain/recreate pools and enforce session revocation policies when immediate revocation is required, plus test failovers and prevent admin credential fallback.
+
+### Scenario P — RLS blocks SELECT yet cross-tenant INSERT succeeds
+
+The team wrote only `SELECT` tests for the policy; `INSERT`/`UPDATE` operations have different policies or lack proper `WITH CHECK`.
+
+**Analysis:** Test permissions **per operation type**, existing row state, and new row values. RLS policies and domain-level authorization must cover both reads and writes. Passing a SELECT test does not mean mutations are protected.
+
+## 33. Connection pool identity review checklist
+
+### Identity and provenance
+
+1. Are **HTTP principal**, **DB login/current role**, and **request/transaction tenant context** defined separately?
+2. Is DB context derived from a trusted principal/membership, never directly from raw `tenantId`/`role` in requests?
+3. If a request accesses multiple tenants, does every operation verify rights and bound scope explicitly?
+4. Is `current_user`, `SESSION_CONTEXT`, a custom GUC, or a client identifier ever treated as standalone HTTP authentication proof?
+5. Are all database access paths known: HTTP, cron, queues, workers, caches, analytics, migrations, and admin?
+
+### Privileges and secrets
+
+6. Does the runtime pool use a **least-privilege role**, not owner/superuser/DBA?
+7. Do migration/admin/read-only/reporting workloads have separate credentials and pools as needed?
+8. Have table/schema/function/view privileges, default grants, and DB role memberships been reviewed?
+9. Does the runtime account have `BYPASSRLS` or indirect access to privileged routines?
+10. Are credentials managed by a secret manager with rotation, session revocation/drain, and TLS verification?
+11. Is there zero fallback to a privileged account when connecting as the runtime role fails?
+
+### Context lifetime and pools
+
+12. Is the connection's **logical handle** distinguished from the physical DB session/backend?
+13. Do requests use the exact **transaction handle** from context setup through queries and commit/rollback?
+14. Are tenant contexts/roles transaction-scoped where appropriate, rather than unreset session settings?
+15. Do session-level `SET ROLE`, custom GUCs, `search_path`, temp tables, or locks have verified cleanup policies?
+16. Does rollback/commit occur on all exception, timeout, cancellation, and retry paths?
+17. If rollback or reset fails, is the connection **evicted** instead of reused?
+18. Do ORM transaction boundaries actually work (proxies/self-invocation, multiple DataSources, async)?
+19. Are poolers like PgBouncer documented and tested for their pooling mode/version/driver behavior?
+20. Does the pool have a global size budget, max wait, idle lifetime, leak detection/metrics, and bounded retries?
+
+### Database isolation and injection
+
+21. Do PostgreSQL RLS policies have appropriate `USING` and `WITH CHECK` for reads/writes?
+22. Does the runtime role avoid bypassing RLS via ownership, `BYPASSRLS`, superuser, or out-of-policy views/routines?
+23. If RLS depends on a custom GUC, is **the risk of SQL injection spoofing the setting** documented?
+24. Does missing/malformed tenant context fail closed, including after reconnects or session resets?
+25. Are SQL values parameterized and dynamic identifiers backed by mappings/allowlists?
+26. Do `SECURITY DEFINER`/definer-rights routines have fixed search paths, minimal execute grants, and safe query construction?
+27. Are object-level and field/action-level authorization enforced in the business service, not solely via DB roles/RLS?
+28. Do reporting/export/batch jobs have separate tenant scopes and audit policies?
+
+### Testing and operations
+
+29. Are **A→B→A** reuse tests run on the same reused physical connection?
+30. Are missing context, empty context, malformed context, and wrong tenant body/header tested?
+31. Are SET LOCAL + COMMIT and SET LOCAL + ROLLBACK followed by fresh-transaction queries tested?
+32. Are exceptions/cancellations/rollback failures/pool reconnects and post-release DB rights tested?
+33. Are RLS SELECT/INSERT/UPDATE/DELETE, nested repositories, and cross-tenant writes tested?
+34. Are tests run under the exact PgBouncer session/transaction pooling mode in use?
+35. Do tests confirm the runtime role cannot run DDL or out-of-scope definer routines?
+36. Do integration tests run against the **actual DB user/driver/version**, not just mocked Query APIs?
+37. Are logs/metrics recorded for pool saturation, rollbacks, session contamination, and policy rejections without leaking credentials/PII?
+38. Are regression tests rerun when upgrading DB, driver, pool, or ORM versions, or changing topology/rotating credentials?
+39. Do risk reports distinguish **normal shared DB logins**, **pool state leaks**, **SQL injection**, **authorization failures**, and **RLS bypasses**?
+
+## 34. Remediation workflow when cross-request identity confusion is detected
+
+If a tenant B request reads tenant A's data, act along an **evidence chain**, rather than inserting a random `RESET`:
 
 ```mermaid
 flowchart TD
-    A["Phát hiện cross-tenant data hoặc bất thường DB role"] --> B["Xác định request/tenant, query, connection/pool"]
-    B --> C{"DB session state bị rò?"}
-    C -->|"Có"| D["Cô lập đường code/pool, rollback/evict, sửa transaction scope"]
-    C -->|"Không hoặc chưa rõ"| E["Kiểm tra auth, RLS, query predicates, views/functions"]
-    D --> F["Review DB privileges và scope dữ liệu đã ảnh hưởng"]
+    A["Cross-tenant data or anomalous DB role detected"] --> B["Identify request/tenant, query, connection/pool"]
+    B --> C{"DB session state leaked?"}
+    C -->|"Yes"| D["Isolate code path/pool, rollback/evict, fix transaction scope"]
+    C -->|"No or unclear"| E["Check auth, RLS, query predicates, views/functions"]
+    D --> F["Review DB privileges and affected data scope"]
     E --> F
-    F --> G["Regression tests trên topology thực"]
-    G --> H["Giảm quyền, nâng giám sát và đánh giá sự cố dữ liệu"]
+    F --> G["Regression tests on real topology"]
+    G --> H["Reduce privileges, raise monitoring, and assess data incident"]
 ```
 
-### Một quy trình điều tra tối thiểu
+### Minimal investigation workflow
 
-1. **Ngăn truy cập sai** bằng mitigation được phê duyệt; tránh xóa traces cần điều tra.
-2. Ghi request IDs, DB account, pooler mode, query template, transactions và identities bị ảnh hưởng **mà không phát tán secrets**.
-3. Xác định lỗi do **source context giả**, **transaction/pool contamination**, **bypass RLS**, **query thiếu tenant predicate** hay **authorization sai**.
-4. Xác minh những data classes/rows nào có thể đã bị truy cập hoặc sửa; không suy từ một error/status.
-5. Sửa boundary gốc: tách credentials, explicit transaction, context từ principal, RLS và parameterized queries.
-6. Test mọi nhánh exception/rollback, concurrent requests, workers và upstream poolers.
-7. Thực hiện security incident handling phù hợp với chính sách của tổ chức nếu dữ liệu khách hàng có thể đã bị lộ.
+1. **Stop unauthorized access** via approved mitigations; avoid destroying forensic traces.
+2. Record affected request IDs, DB accounts, pooler modes, query templates, transactions, and identities **without exposing secrets**.
+3. Determine whether the root cause was **forged source context**, **transaction/pool contamination**, **RLS bypass**, **query missing tenant predicate**, or **broken authorization**.
+4. Verify which data classes/rows could have been accessed or modified; never infer from a single error/status.
+5. Fix the root boundary: separate credentials, explicit transactions, principal-derived context, RLS, and parameterized queries.
+6. Test all exception/rollback branches, concurrent requests, workers, and upstream poolers.
+7. Execute security incident handling per organizational policy if customer data may have been exposed.
 
-### Chọn phòng vệ đúng với loại lỗi
+### Matching the fix to the root flaw
 
-| Lỗi chính | Sửa ở đâu? |
+| Primary flaw | Where to fix? |
 | --- | --- |
-| Request dùng tenant do client tự chọn | Authentication/authorization + context generation |
-| Tenant context còn trong pooled session | Transaction scope/cleanup/connection eviction |
-| Query chạy ngoài transaction | Transaction propagation và repository API |
-| Runtime DB account quá quyền | DB grants/roles, tách migration/admin pools |
-| SQL injection | Parameterization + structural allowlist |
-| RLS bypass qua owner/definer/view | DB ownership, policy và routine privilege review |
-| Pooler khác semantics dự kiến | Pooling mode + driver/ORM integration |
-| Audit chỉ thấy `app_runtime` | Trusted actor correlation, không nhầm DB user là HTTP principal |
+| Request uses client-chosen tenant | Authentication/authorization + context generation |
+| Tenant context persists in pooled session | Transaction scope/cleanup/connection eviction |
+| Queries run outside transactions | Transaction propagation and repository APIs |
+| Overprivileged runtime DB account | DB grants/roles, separate migration/admin pools |
+| SQL injection | Parameterization + structural allowlists |
+| RLS bypass via owner/definer/view | DB ownership, policy, and routine privilege review |
+| Pooler behaves differently than expected | Pooling mode + driver/ORM integration |
+| Audit sees only `app_runtime` | Trusted actor correlation; never confuse DB user with HTTP principal |
 
-## 35. Tổng kết
+## 35. Summary
 
-**Connection pool identity là giao điểm của authentication, DB privileges, session state và transaction lifecycle.** Cùng một physical connection có thể phục vụ nhiều users/tenants theo thời gian; ứng dụng cần bảo đảm **ngữ cảnh quyền từ request trước không bị kế thừa bởi request sau**.
+**Connection pool identity is the intersection of authentication, DB privileges, session state, and transaction lifecycles.** One physical connection can serve many users/tenants over time; the application must ensure **privilege context from a prior request is never inherited by the next**.
 
-Các nguyên tắc thực hành:
+Practical principles:
 
-- **Tách ba lớp identity:** application principal đã xác minh, DB login/current role và per-operation tenant context.
-- **Least-privilege DB account:** không dùng owner/admin/migration credentials trong web API pool; review cả quyền gián tiếp qua views/functions.
-- **Transaction-scoped context khi phù hợp:** thiết lập bằng parameters trên chính connection/transaction sẽ query, rồi commit/rollback trước khi release.
-- **Không coi custom session variable là token không thể giả:** PostgreSQL GUC, MySQL user variable, SQL Server SESSION_CONTEXT và client identifiers có trust assumptions riêng, không thay SQL injection prevention.
-- **RLS là defense in depth:** kiểm tra owner/BYPASSRLS, `USING`/`WITH CHECK`, context missing fail closed và authorization ở application.
-- **Tôn trọng pooling topology:** PgBouncer/ORM/driver có semantics khác; không đặt session state ở một connection rồi query ở connection khác.
-- **Không bỏ sót failure paths:** exception, timeout, async, retry, rollback failed, reconnect và credential rotation đều ảnh hưởng identity lifecycle.
-- **Kiểm thử state thực:** buộc reuse A→B, xác minh dữ liệu và quyền, làm negative tests cho cross-tenant access, thay vì chỉ đọc HTTP status.
+- **Separate three identity layers:** verified application principal, DB login/current role, and per-operation tenant context.
+- **Least-privilege DB account:** never use owner/admin/migration credentials in the web API pool; audit indirect rights via views/functions too.
+- **Transaction-scoped context where fitting:** set via parameters on the exact connection/transaction executing queries, then commit/rollback before release.
+- **Never treat custom session variables as unforgeable tokens:** PostgreSQL GUCs, MySQL user variables, SQL Server SESSION_CONTEXT, and client identifiers carry specific trust assumptions and do not replace SQL injection prevention.
+- **RLS is defense in depth:** verify owner/BYPASSRLS, `USING`/`WITH CHECK`, fail-closed missing context, and application authorization.
+- **Respect pooling topology:** PgBouncer/ORM/drivers have distinct semantics; never set session state on one connection and query on another.
+- **Do not overlook failure paths:** exceptions, timeouts, async, retries, failed rollbacks, reconnects, and credential rotation all affect identity lifecycles.
+- **Test real state:** force A→B reuse, verify data and permissions, and write cross-tenant negative tests rather than reading HTTP statuses alone.
 
-**Ghi nhớ:** *Pool quản lý tài nguyên kết nối; nó không tự quản lý quyền của người dùng ứng dụng.* Danh tính bảo mật phải được **thiết lập ở đúng ranh giới, giữ đúng lifetime, dùng đúng connection và được kiểm chứng trước mỗi thao tác nhạy cảm**. Khi một lỗi SQL injection hoặc session contamination xảy ra, **DB permissions** quyết định phạm vi tác động — vì vậy hạn chế quyền và phân tách identity phải đi cùng parameterization và authorization.
+**Remember:** *A pool manages connection resources; it does not automatically manage application user permissions.* Security identity must be **established at the right boundary, kept to the exact lifetime, used on the right connection, and verified before every sensitive operation**. When SQL injection or session contamination strikes, **DB permissions** determine the blast radius — so privilege restriction and identity separation must always accompany parameterization and authorization.

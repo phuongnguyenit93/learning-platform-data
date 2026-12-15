@@ -1,22 +1,22 @@
 # KeyGenerator
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vai trò của `javax.crypto.KeyGenerator` trong Java Cryptography Architecture (JCA).
-- Phân biệt sinh secret key mới bằng `KeyGenerator` với tạo key pair bất đối xứng, import key và dẫn xuất key từ password hoặc secret khác.
-- Chọn algorithm, key size, provider và `SecureRandom` phù hợp khi khởi tạo generator.
-- Sinh AES, HMAC và các secret key được provider hỗ trợ, đồng thời hiểu giới hạn của từng algorithm.
-- Sử dụng `SecretKey` trong AES-GCM và lưu key vào KeyStore, HSM hoặc KMS theo kiến trúc.
-- Quản lý purpose, version, rotation, backup, access control và destruction cho key được tạo.
-- Nhận diện lỗi cấu hình, key export ngoài ý muốn và các khác biệt giữa software provider với HSM/KMS provider.
+- Explain the role of `javax.crypto.KeyGenerator` in the Java Cryptography Architecture (JCA).
+- Distinguish generating a new secret key via `KeyGenerator` from generating an asymmetric key pair, importing keys, and deriving keys from passwords or other secrets.
+- Select an appropriate algorithm, key size, provider, and `SecureRandom` when initializing the generator.
+- Generate AES, HMAC, and other provider-supported secret keys while understanding each algorithm's limits.
+- Use `SecretKey` in AES-GCM and store keys in KeyStore, HSM, or KMS according to architecture.
+- Manage purpose, version, rotation, backup, access control, and destruction for generated keys.
+- Identify configuration errors, unintended key exports, and differences between software providers and HSM/KMS providers.
 
-## 1. KeyGenerator là gì?
+## 1. What is KeyGenerator?
 
-`javax.crypto.KeyGenerator` là engine class của JCA dùng để tạo khóa bí mật cho thuật toán mật mã đối xứng. Ứng dụng yêu cầu một generator theo tên algorithm, cấu hình key size hoặc tham số cần thiết, rồi gọi `generateKey()` để nhận một đối tượng `SecretKey`.
+`javax.crypto.KeyGenerator` is a JCA engine class used to generate secret keys for symmetric cryptographic algorithms. The application requests a generator by algorithm name, configures key size or required parameters, and calls `generateKey()` to obtain a `SecretKey` object.
 
-Ví dụ cơ bản:
+Basic example:
 
 ```java
 KeyGenerator generator = KeyGenerator.getInstance("AES");
@@ -24,13 +24,13 @@ generator.init(256);
 SecretKey key = generator.generateKey();
 ```
 
-KeyGenerator giúp ứng dụng không phải tự tạo một mảng byte rồi đoán cách chuyển nó thành key hợp lệ. Provider chịu trách nhiệm tạo key material theo algorithm và implementation đã chọn.
+KeyGenerator frees applications from manually generating a byte array and guessing how to convert it into a valid key. The provider is responsible for generating key material according to the selected algorithm and implementation.
 
-Trong quản lý khóa, KeyGenerator thường tham gia bước tạo DEK hoặc HMAC key. Sau khi sinh, ứng dụng vẫn phải quyết định key được lưu ở đâu, ai được sử dụng, dữ liệu nào phụ thuộc vào key và khi nào phải rotate hoặc destroy.
+In key management, KeyGenerator often participates in creating DEKs or HMAC keys. After generation, the application must still decide where the key is stored, who is authorized to use it, what data depends on it, and when it must be rotated or destroyed.
 
-## 2. KeyGenerator nằm ở đâu trong JCA?
+## 2. Where Does KeyGenerator Fit in JCA?
 
-JCA cung cấp API thống nhất cho các thao tác mật mã. `KeyGenerator` là API phía ứng dụng; implementation thuật toán được cung cấp bởi provider thông qua `KeyGeneratorSpi`.
+JCA provides a unified API for cryptographic operations. `KeyGenerator` is the application-facing API; algorithm implementations are supplied by providers through `KeyGeneratorSpi`.
 
 ```mermaid
 flowchart TD
@@ -42,81 +42,81 @@ flowchart TD
     K --> STORE[KeyStore / HSM / KMS workflow]
 ```
 
-Provider có thể tạo key trong software, trong token hoặc bên trong HSM. Đối tượng `SecretKey` trả về có thể chứa key bytes có thể export hoặc chỉ là handle opaque tham chiếu tới key được bảo vệ trong thiết bị.
+A provider may generate keys in software, inside a token, or inside an HSM. The returned `SecretKey` object may hold exportable key bytes or simply serve as an opaque handle referencing a key protected inside hardware.
 
-Các API thường dùng:
+Commonly used APIs:
 
-| API | Vai trò |
+| API | Role |
 |---|---|
-| `KeyGenerator.getInstance(algorithm)` | Lấy generator theo algorithm từ provider được chọn |
-| `KeyGenerator.getInstance(algorithm, provider)` | Chọn provider cụ thể |
-| `init(int keysize)` | Khởi tạo với key size theo bit |
-| `init(int keysize, SecureRandom random)` | Chỉ định key size và nguồn random |
-| `init(SecureRandom random)` | Dùng tham số mặc định của provider với random được chỉ định |
-| `init(AlgorithmParameterSpec params)` | Khởi tạo bằng tham số thuật toán nếu provider hỗ trợ |
-| `init(AlgorithmParameterSpec params, SecureRandom random)` | Chỉ định cả parameters và random |
-| `generateKey()` | Sinh và trả về `SecretKey` |
-| `getAlgorithm()` / `getProvider()` | Kiểm tra algorithm và provider thực tế |
+| `KeyGenerator.getInstance(algorithm)` | Obtains a generator for the algorithm from the selected provider |
+| `KeyGenerator.getInstance(algorithm, provider)` | Selects a specific provider |
+| `init(int keysize)` | Initializes with key size in bits |
+| `init(int keysize, SecureRandom random)` | Specifies key size and random source |
+| `init(SecureRandom random)` | Uses provider defaults with the specified random source |
+| `init(AlgorithmParameterSpec params)` | Initializes with algorithm parameters if supported by the provider |
+| `init(AlgorithmParameterSpec params, SecureRandom random)` | Specifies both parameters and random source |
+| `generateKey()` | Generates and returns a `SecretKey` |
+| `getAlgorithm()` / `getProvider()` | Inspects the actual algorithm and provider |
 
-## 3. KeyGenerator tạo loại khóa nào?
+## 3. What Types of Keys Does KeyGenerator Create?
 
-KeyGenerator chủ yếu tạo secret key dùng chung cho thuật toán đối xứng hoặc MAC. Ví dụ:
+KeyGenerator primarily creates shared secret keys for symmetric algorithms or MACs. For example:
 
-- AES key để mã hóa và giải mã dữ liệu.
-- HMAC key để tạo và xác minh message authentication code.
-- ChaCha20 key nếu provider hỗ trợ algorithm đó.
-- Secret key cho các algorithm khác được provider đăng ký.
+- AES keys for encrypting and decrypting data.
+- HMAC keys for creating and verifying message authentication codes.
+- ChaCha20 keys if supported by the provider.
+- Secret keys for other algorithms registered by the provider.
 
-KeyGenerator không tạo cặp public/private key như RSA hoặc EC. Với thuật toán bất đối xứng, dùng `KeyPairGenerator`.
+KeyGenerator does not create public/private key pairs such as RSA or EC. For asymmetric algorithms, use `KeyPairGenerator`.
 
-| Nhu cầu | API phù hợp |
+| Need | Suitable API |
 |---|---|
-| Tạo AES key | `KeyGenerator.getInstance("AES")` |
-| Tạo HMAC key | `KeyGenerator.getInstance("HmacSHA256")` |
-| Tạo ChaCha20 key | `KeyGenerator.getInstance("ChaCha20")` nếu provider hỗ trợ |
-| Tạo RSA key pair | `KeyPairGenerator.getInstance("RSA")` |
-| Tạo EC key pair | `KeyPairGenerator.getInstance("EC")` |
-| Dẫn xuất key từ password | `SecretKeyFactory` với KDF phù hợp, ví dụ PBKDF2 |
+| Generate an AES key | `KeyGenerator.getInstance("AES")` |
+| Generate an HMAC key | `KeyGenerator.getInstance("HmacSHA256")` |
+| Generate a ChaCha20 key | `KeyGenerator.getInstance("ChaCha20")` if supported by provider |
+| Generate an RSA key pair | `KeyPairGenerator.getInstance("RSA")` |
+| Generate an EC key pair | `KeyPairGenerator.getInstance("EC")` |
+| Derive a key from a password | `SecretKeyFactory` with an appropriate KDF, e.g., PBKDF2 |
 
-## 4. KeyGenerator, KeyPairGenerator và SecretKeyFactory
+## 4. KeyGenerator, KeyPairGenerator, and SecretKeyFactory
 
-Ba API có mục đích khác nhau:
+These three APIs serve distinct purposes:
 
-| API | Đầu vào chính | Kết quả | Use case |
+| API | Primary Inputs | Output | Use Case |
 |---|---|---|---|
-| `KeyGenerator` | Algorithm, key size/parameters, SecureRandom | `SecretKey` mới | AES, HMAC, secret key đối xứng |
-| `KeyPairGenerator` | Algorithm, key size/parameters, SecureRandom | `KeyPair` gồm public/private key | RSA, EC và thuật toán bất đối xứng |
-| `SecretKeyFactory` | `KeySpec` hoặc material được provider hỗ trợ | `SecretKey` được tạo/chuyển đổi từ key specification | PBKDF2, chuyển đổi representation hoặc import theo provider |
+| `KeyGenerator` | Algorithm, key size/parameters, SecureRandom | New `SecretKey` | AES, HMAC, symmetric secret keys |
+| `KeyPairGenerator` | Algorithm, key size/parameters, SecureRandom | `KeyPair` with public/private keys | RSA, EC, and asymmetric algorithms |
+| `SecretKeyFactory` | `KeySpec` or provider-supported material | `SecretKey` created/converted from key specification | PBKDF2, representation conversion, or provider-specific import |
 
-Không dùng `KeyGenerator` để tạo key từ password bằng cách coi password là seed. Password thường có entropy thấp và cần KDF chuyên dụng có salt, cost parameters và policy phù hợp.
+Never use `KeyGenerator` to create a key from a password by treating the password as a seed. Passwords typically have low entropy and require a dedicated KDF with salt, cost parameters, and proper policy.
 
-## 5. Lấy KeyGenerator instance
+## 5. Obtaining a KeyGenerator Instance
 
-Lấy generator theo algorithm:
+Obtain a generator by algorithm:
 
 ```java
 KeyGenerator generator = KeyGenerator.getInstance("AES");
 ```
 
-Chọn provider cụ thể khi hệ thống yêu cầu:
+Select a specific provider when required by the system:
 
 ```java
 KeyGenerator generator = KeyGenerator.getInstance("AES", provider);
 ```
 
-Hoặc chọn provider theo tên:
+Or select a provider by name:
 
 ```java
 KeyGenerator generator = KeyGenerator.getInstance("AES", "SunJCE");
 ```
 
-Provider name trong ví dụ phụ thuộc JDK và môi trường. Không giả định mọi runtime đều có `SunJCE`, hoặc mọi provider hỗ trợ cùng algorithm và key size. Nếu chỉ định provider không tồn tại, API có thể ném `NoSuchProviderException`; nếu algorithm không được hỗ trợ, có thể ném `NoSuchAlgorithmException`.
+The provider name in the example depends on the JDK and environment. Do not assume every runtime includes `SunJCE`, or that every provider supports the same algorithms and key sizes. Specifying a nonexistent provider throws `NoSuchProviderException`; an unsupported algorithm throws `NoSuchAlgorithmException`.
 
-Trong production, provider selection phải được kiểm soát bằng cấu hình, dependency và security policy. Không tự động hạ cấp sang provider khác khi provider yêu cầu không sẵn sàng mà không có phê duyệt.
+In production, provider selection must be controlled via configuration, dependencies, and security policy. Never silently downgrade to another provider when a required provider is unavailable without explicit approval.
 
-## 6. Khởi tạo bằng key size
+## 6. Initializing with Key Size
 
-`init(int keysize)` nhận kích thước khóa theo bit. Ví dụ AES hỗ trợ các kích thước chuẩn 128, 192 và 256 bit trong các provider Java phổ biến.
+`init(int keysize)` accepts key size in bits. For example, AES supports standard sizes of 128, 192, and 256 bits across common Java providers.
 
 ```java
 KeyGenerator generator = KeyGenerator.getInstance("AES");
@@ -124,13 +124,13 @@ generator.init(256);
 SecretKey key = generator.generateKey();
 ```
 
-Key size phải được chọn theo algorithm, security baseline, policy và khả năng tương thích. Không phải mọi algorithm cho phép mọi kích thước. Provider có thể từ chối key size không hợp lệ bằng `InvalidParameterException` hoặc lỗi tương ứng.
+Key size must be chosen according to algorithm, security baseline, policy, and interoperability. Not every algorithm permits every size. A provider may reject an invalid key size with `InvalidParameterException` or a corresponding error.
 
-Không suy ra rằng key size lớn hơn luôn tốt hơn. Chọn đúng kích thước theo chuẩn và yêu cầu của thuật toán; key quá lớn có thể làm giảm interoperability hoặc tăng chi phí mà không đem lại lợi ích tương ứng.
+Do not assume larger key sizes are always better. Select the exact size per standards and algorithm requirements; oversized keys can hurt interoperability or add overhead without corresponding benefit.
 
-## 7. Khởi tạo bằng SecureRandom
+## 7. Initializing with SecureRandom
 
-Có thể truyền `SecureRandom` khi khởi tạo:
+`SecureRandom` can be supplied at initialization:
 
 ```java
 SecureRandom secureRandom = new SecureRandom();
@@ -139,38 +139,38 @@ generator.init(256, secureRandom);
 SecretKey key = generator.generateKey();
 ```
 
-SecureRandom cung cấp randomness cho quá trình sinh key. Không dùng `Random`, `ThreadLocalRandom`, timestamp hoặc seed cố định để tạo key production.
+SecureRandom supplies randomness for key generation. Never use `Random`, `ThreadLocalRandom`, timestamps, or fixed seeds to generate production keys.
 
-Thông thường, ứng dụng có thể để provider tự quản lý seed bằng `new SecureRandom()`. Không gọi `setSeed(System.currentTimeMillis())`; dữ liệu đó dễ đoán và có thể làm suy yếu quá trình khởi tạo tùy implementation.
+Typically, applications can let the provider manage seeding via `new SecureRandom()`. Do not call `setSeed(System.currentTimeMillis())`; that data is predictable and can weaken initialization depending on implementation.
 
-## 8. Khởi tạo bằng AlgorithmParameterSpec
+## 8. Initializing with AlgorithmParameterSpec
 
-Một số algorithm hoặc provider cần tham số ngoài key size. API cho phép truyền `AlgorithmParameterSpec`:
+Some algorithms or providers require parameters beyond key size. The API accepts an `AlgorithmParameterSpec`:
 
 ```java
 generator.init(parameterSpec, secureRandom);
 ```
 
-Loại parameter spec được chấp nhận phụ thuộc algorithm và provider. Không phải mọi KeyGenerator đều hỗ trợ một parameter spec cụ thể. Nếu provider không hiểu parameters, có thể ném `InvalidAlgorithmParameterException`.
+Accepted parameter spec types depend on the algorithm and provider. Not every KeyGenerator supports a specific parameter spec. If the provider does not understand the parameters, it may throw `InvalidAlgorithmParameterException`.
 
-Đối với AES, các tham số như GCM nonce/tag length thường thuộc cấu hình `Cipher` khi mã hóa, không phải tham số để sinh AES key. Không trộn lẫn key generation parameters với encryption operation parameters.
+For AES, parameters such as GCM nonce/tag length belong to `Cipher` configuration during encryption, not to AES key generation. Do not confuse key generation parameters with encryption operation parameters.
 
-## 9. Không khởi tạo tường minh: provider default
+## 9. Omitting Explicit Initialization: Provider Defaults
 
-Nếu gọi `generateKey()` mà chưa gọi `init`, provider có thể dùng default parameters của algorithm. Giá trị mặc định có thể khác nhau giữa provider hoặc phiên bản JDK.
+If `generateKey()` is called without calling `init`, the provider may apply algorithm default parameters. Defaults can vary across providers or JDK versions.
 
 ```java
 KeyGenerator generator = KeyGenerator.getInstance("AES");
 SecretKey key = generator.generateKey();
 ```
 
-Đoạn code có thể chạy, nhưng production nên khởi tạo tường minh khi key size hoặc tham số là một phần của security policy. Việc ghi rõ `init(256, secureRandom)` làm cho ý định và yêu cầu dễ review hơn.
+This snippet may run, but production code should initialize explicitly whenever key size or parameters form part of security policy. Writing `init(256, secureRandom)` makes intent and requirements clear during review.
 
-Không dựa vào default nếu cần interoperability giữa nhiều provider, HSM hoặc runtime khác nhau.
+Do not rely on defaults if interoperability across multiple providers, HSMs, or runtimes is required.
 
-## 10. Sinh AES key
+## 10. Generating AES Keys
 
-AES là block cipher đối xứng phổ biến. Các key size chuẩn gồm 128, 192 và 256 bit. Ví dụ tạo AES-256 key:
+AES is a widely used symmetric block cipher. Standard key sizes are 128, 192, and 256 bits. Example creating an AES-256 key:
 
 ```java
 KeyGenerator aesGenerator = KeyGenerator.getInstance("AES");
@@ -178,13 +178,13 @@ aesGenerator.init(256, new SecureRandom());
 SecretKey aesKey = aesGenerator.generateKey();
 ```
 
-Key được dùng với `Cipher` có transformation phù hợp, chẳng hạn `AES/GCM/NoPadding`. KeyGenerator chỉ tạo key; nó không tự quyết định mode, nonce, tag length, AAD hoặc quy trình lưu ciphertext.
+The key is used with `Cipher` using an appropriate transformation, such as `AES/GCM/NoPadding`. KeyGenerator only produces the key; it does not determine mode, nonce, tag length, AAD, or ciphertext storage formatting.
 
-Không dùng AES-ECB cho dữ liệu nghiệp vụ mới. Với mã hóa dữ liệu cần xác thực, AES-GCM là lựa chọn phổ biến nếu nonce được quản lý đúng và giới hạn sử dụng được tuân thủ.
+Do not use AES-ECB for new business data. For authenticated data encryption, AES-GCM is a common choice provided nonces are properly managed and usage limits are enforced.
 
-## 11. Sinh HMAC key
+## 11. Generating HMAC Keys
 
-HMAC dùng secret key chung để tạo và xác minh MAC. Có thể tạo key qua KeyGenerator:
+HMAC uses a shared secret key to create and verify MACs. Keys can be generated via KeyGenerator:
 
 ```java
 KeyGenerator hmacGenerator = KeyGenerator.getInstance("HmacSHA256");
@@ -192,13 +192,13 @@ hmacGenerator.init(256, new SecureRandom());
 SecretKey hmacKey = hmacGenerator.generateKey();
 ```
 
-Key size nên theo policy và yêu cầu của HMAC algorithm. HMAC-SHA-256 thường dùng key có entropy cao; không dùng password người dùng trực tiếp làm HMAC key.
+Key size should follow policy and HMAC algorithm requirements. HMAC-SHA-256 typically uses a high-entropy key; never use user passwords directly as HMAC keys.
 
-Không dùng cùng key cho AES encryption và HMAC. Tách purpose giúp giảm rủi ro key reuse, đơn giản hóa access control và hỗ trợ rotation độc lập.
+Never reuse the same key for both AES encryption and HMAC. Separating purposes reduces key-reuse risk, simplifies access control, and enables independent rotation.
 
-## 12. Sinh ChaCha20 key
+## 12. Generating ChaCha20 Keys
 
-Một số provider Java hỗ trợ `KeyGenerator` cho ChaCha20:
+Some Java providers support `KeyGenerator` for ChaCha20:
 
 ```java
 KeyGenerator generator = KeyGenerator.getInstance("ChaCha20");
@@ -206,15 +206,15 @@ generator.init(256, new SecureRandom());
 SecretKey key = generator.generateKey();
 ```
 
-ChaCha20 dùng key 256 bit. Nonce/counter được cung cấp khi khởi tạo cipher theo API tương ứng, ví dụ `ChaCha20ParameterSpec`; chúng không được sinh bởi KeyGenerator cùng với key.
+ChaCha20 uses a 256-bit key. Nonces/counters are supplied when initializing the cipher via corresponding APIs such as `ChaCha20ParameterSpec`; they are not generated alongside the key by KeyGenerator.
 
-Khả năng hỗ trợ phụ thuộc JDK/provider. Kiểm tra algorithm có sẵn trong môi trường triển khai trước khi phụ thuộc vào nó.
+Support depends on the JDK/provider. Verify algorithm availability in the deployment environment before relying on it.
 
-## 13. KeyGenerator không sinh nonce hoặc IV
+## 13. KeyGenerator Does Not Generate Nonces or IVs
 
-Key và nonce/IV là hai loại dữ liệu khác nhau. KeyGenerator sinh secret key. Nonce/IV được sinh hoặc quản lý khi thực hiện encryption.
+Keys and nonces/IVs are distinct types of data. KeyGenerator generates secret keys. Nonces/IVs are generated or managed when performing encryption.
 
-Ví dụ với AES-GCM:
+Example with AES-GCM:
 
 ```java
 byte[] nonce = new byte[12];
@@ -223,13 +223,13 @@ GCMParameterSpec parameters = new GCMParameterSpec(128, nonce);
 cipher.init(Cipher.ENCRYPT_MODE, aesKey, parameters);
 ```
 
-Nonce GCM 96 bit thường được dùng. Nonce không cần bí mật nhưng phải duy nhất với cùng key theo yêu cầu của GCM. Nếu dùng random nonce, cần giới hạn số lần mã hóa và xác suất va chạm; workload lớn có thể cần nonce counter được quản lý an toàn.
+A 96-bit GCM nonce is commonly used. Nonces do not need to be secret, but must be unique under the same key per GCM requirements. When using random nonces, enforce encryption count limits and collision bounds; high-volume workloads may require securely managed nonce counters.
 
-Không gọi `KeyGenerator` để “tạo IV”. Cũng không dùng lại key như nonce hoặc ngược lại.
+Never invoke `KeyGenerator` to "generate an IV." Nor should a key be reused as a nonce or vice versa.
 
-## 14. Ví dụ Java 17: tạo AES key và mã hóa AES-GCM
+## 14. Java 17 Example: Generating an AES Key and Encrypting with AES-GCM
 
-Ví dụ sau tạo AES-256 key, sinh nonce 12 byte, mã hóa dữ liệu với AES-GCM và xác minh bằng giải mã. AAD được dùng để ràng buộc ciphertext với context.
+The example below generates an AES-256 key, creates a 12-byte nonce, encrypts data with AES-GCM, and verifies via decryption. AAD binds the ciphertext to context.
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -284,85 +284,85 @@ public final class KeyGeneratorAesGcmDemo {
 }
 ```
 
-Đây là ví dụ học API, không phải code lưu trữ production. Trong hệ thống thật, ciphertext phải được lưu cùng nonce, tag (ở đây được nối trong kết quả `doFinal`) và metadata cần thiết. Key phải được lưu trong KeyStore/HSM/KMS; không ghi raw key vào log hoặc database. Buffer cleanup chỉ giảm thời gian tồn tại của một số bản sao trong bộ nhớ, không bảo đảm JVM xóa mọi bản sao.
+This is an API learning example, not production storage code. In real systems, ciphertexts must be stored with the nonce, tag (appended here in `doFinal` output), and necessary metadata. Keys must be stored in KeyStore/HSM/KMS; never write raw keys to logs or databases. Buffer cleanup only reduces the lifetime of certain in-memory copies and does not guarantee the JVM erases all copies.
 
-## 15. KeyGenerator và SecureRandom
+## 15. KeyGenerator and SecureRandom
 
-KeyGenerator có thể tự sử dụng nguồn random của provider nếu caller không truyền `SecureRandom`. Khi cần kiểm soát rõ nguồn random, truyền instance đã được chọn theo policy.
+KeyGenerator can use the provider's own random source if the caller omits `SecureRandom`. When explicit control over the random source is needed, pass an instance chosen per policy.
 
-Các nguyên tắc:
+Guidelines:
 
-- Dùng SecureRandom, không dùng PRNG thông thường.
-- Không tự seed bằng timestamp, counter hoặc giá trị cố định.
-- Không tạo SecureRandom mới cho mỗi key nếu không cần; đánh giá lifecycle và provider.
-- Ghi nhận algorithm/provider để chẩn đoán cấu hình, không ghi seed hoặc key output.
-- Không hạ cấp sang generator yếu khi provider được yêu cầu không khả dụng.
+- Use SecureRandom, never a general-purpose PRNG.
+- Never self-seed with timestamps, counters, or fixed values.
+- Avoid creating a new SecureRandom for every key unnecessarily; evaluate lifecycle and provider.
+- Record algorithm/provider details for configuration diagnostics, never seeds or key outputs.
+- Never downgrade to a weak generator when the requested provider is unavailable.
 
-SecureRandom cung cấp randomness; KeyGenerator áp dụng randomness vào quy trình sinh key theo algorithm/provider.
+SecureRandom supplies randomness; KeyGenerator applies that randomness to key generation per algorithm/provider.
 
-## 16. Key size và security strength
+## 16. Key Size and Security Strength
 
-Key size là số bit của key representation. Security strength thực tế còn phụ thuộc algorithm, cấu trúc mật mã, mode, implementation và các giới hạn khác.
+Key size is the bit length of the key representation. Actual security strength also depends on the algorithm, cryptographic construction, mode, implementation, and other constraints.
 
-| Algorithm | Key size thường gặp | Ghi chú |
+| Algorithm | Common Key Sizes | Notes |
 |---|---:|---|
-| AES | 128, 192, 256 bit | Chọn theo security policy và compatibility |
-| HMAC-SHA-256 | Có thể cấu hình; 256 bit là lựa chọn phổ biến | Key phải có entropy cao, không dùng password trực tiếp |
-| ChaCha20 | 256 bit | Nonce/counter được cấu hình ở Cipher |
-| DES | 56 bit hiệu dụng | Đã lỗi thời, không dùng cho hệ thống mới |
-| 3DES | 112/168 bit danh nghĩa tùy biến thể | Đã bị loại bỏ/giới hạn trong nhiều tiêu chuẩn và hệ thống mới |
+| AES | 128, 192, 256 bits | Select per security policy and compatibility |
+| HMAC-SHA-256 | Configurable; 256 bits is common | Key must have high entropy; never use passwords directly |
+| ChaCha20 | 256 bits | Nonce/counter configured on Cipher |
+| DES | 56 effective bits | Obsolete; never use for new systems |
+| 3DES | 112/168 nominal bits depending on variant | Deprecated/restricted in modern standards and new systems |
 
-Không chọn algorithm cũ chỉ vì provider còn hỗ trợ. Kiểm tra baseline của tổ chức, tiêu chuẩn áp dụng và khả năng tương thích với peer.
+Do not pick legacy algorithms merely because a provider still supports them. Check organizational baselines, applicable standards, and peer compatibility.
 
-## 17. AlgorithmParameterSpec không phải Cipher parameters
+## 17. AlgorithmParameterSpec Is Not Cipher Parameters
 
-`KeyGenerator.init(AlgorithmParameterSpec, SecureRandom)` cấu hình quá trình sinh key nếu algorithm/provider yêu cầu. Còn `Cipher.init(...)` cấu hình một thao tác mã hóa/giải mã cụ thể.
+`KeyGenerator.init(AlgorithmParameterSpec, SecureRandom)` configures key generation when required by an algorithm/provider. By contrast, `Cipher.init(...)` configures a specific encryption/decryption operation.
 
-Ví dụ:
+For example:
 
-- AES key size thuộc KeyGenerator.
-- GCM nonce và tag length thuộc `GCMParameterSpec` khi khởi tạo Cipher.
-- ChaCha20 nonce/counter thuộc `ChaCha20ParameterSpec` khi khởi tạo Cipher.
-- RSA OAEP parameters thuộc `OAEPParameterSpec` khi cấu hình Cipher, không phải tạo AES key.
+- AES key size belongs to KeyGenerator.
+- GCM nonce and tag length belong to `GCMParameterSpec` during Cipher initialization.
+- ChaCha20 nonce/counter belong to `ChaCha20ParameterSpec` during Cipher initialization.
+- RSA OAEP parameters belong to `OAEPParameterSpec` when configuring Cipher, not AES key generation.
 
-Nhầm hai lớp tham số có thể khiến code không hoạt động hoặc tạo ra giả định bảo mật sai.
+Confusing these two parameter layers can break code or create false security assumptions.
 
-## 18. Provider và khả năng tương thích
+## 18. Providers and Compatibility
 
-Một algorithm name có thể được hỗ trợ bởi nhiều provider. Các provider có thể khác nhau về key size, parameter spec, key encoding, khả năng import/export, hiệu năng và cách báo lỗi.
+An algorithm name may be supported by multiple providers. Providers can differ in key sizes, parameter specs, key encodings, import/export capabilities, performance, and error reporting.
 
-Khi chọn provider, kiểm tra:
+When choosing a provider, check:
 
-- Algorithm có được hỗ trợ không?
-- Key size được chấp nhận là gì?
-- Có thể truyền SecureRandom hoặc parameters không?
-- Key trả về có export được không?
-- Có hỗ trợ lưu key trong KeyStore hoặc token không?
-- Key object có dùng được với Cipher provider khác không?
-- Provider có được phê duyệt cho yêu cầu compliance không?
-- Hành vi khi thiết bị hoặc service không sẵn sàng là gì?
+- Is the algorithm supported?
+- Which key sizes are accepted?
+- Can SecureRandom or parameters be supplied?
+- Is the returned key exportable?
+- Does it support storing keys in a KeyStore or token?
+- Can the key object be used with a different Cipher provider?
+- Is the provider approved for compliance requirements?
+- How does it behave when the device or service is unavailable?
 
-Không giả định một `SecretKey` tạo từ provider A luôn có thể dùng trực tiếp với Cipher provider B. Hãy kiểm thử interoperability trên đúng runtime và thiết bị đích.
+Never assume a `SecretKey` generated by provider A works directly with Cipher on provider B. Test interoperability on the exact target runtime and hardware.
 
-## 19. KeyGenerator và HSM/PKCS#11
+## 19. KeyGenerator and HSM/PKCS#11
 
-HSM có thể cung cấp KeyGenerator qua provider PKCS#11 hoặc provider chuyên biệt. Khi đó, key có thể được tạo bên trong HSM và trả về dưới dạng opaque `SecretKey` handle.
+An HSM can expose KeyGenerator through a PKCS#11 provider or a specialized provider. Keys are then generated inside the HSM and returned as opaque `SecretKey` handles.
 
-Một số điểm cần kiểm tra:
+Points to verify:
 
-- HSM hỗ trợ algorithm và key size cần thiết không?
-- Key được tạo trong token nào, slot nào và partition nào?
-- Object có được lưu bền vững qua restart không?
-- Key có thuộc tính non-extractable hay không?
-- Ai được phép tạo, sử dụng, backup, rotate và destroy key?
-- HSM có HA, backup, quorum và audit phù hợp không?
-- Key handle có dùng được từ nhiều node hoặc provider session không?
+- Does the HSM support the required algorithm and key size?
+- In which token, slot, and partition is the key created?
+- Is the object persisted across restarts?
+- Does the key carry a non-extractable attribute?
+- Who is authorized to create, use, back up, rotate, and destroy keys?
+- Does the HSM have suitable HA, backups, quorum, and auditing?
+- Can the key handle be used across multiple nodes or provider sessions?
 
-Không phải mọi HSM/provider đều hỗ trợ cùng capability. Việc `KeyGenerator.getInstance("AES", pkcs11Provider)` thành công chưa chứng minh key có thể được lưu bền vững hoặc đáp ứng policy non-exportable.
+Not every HSM/provider supports identical capabilities. `KeyGenerator.getInstance("AES", pkcs11Provider)` succeeding does not by itself prove the key is persisted or satisfies non-exportability policy.
 
-## 20. getEncoded có thể trả null
+## 20. getEncoded Can Return null
 
-Với software provider, `SecretKey.getEncoded()` thường trả byte array chứa key encoding. Với key opaque hoặc non-exportable, method có thể trả `null`.
+With software providers, `SecretKey.getEncoded()` usually returns a byte array containing the key encoding. With opaque or non-exportable keys, the method may return `null`.
 
 ```java
 byte[] encoded = secretKey.getEncoded();
@@ -371,13 +371,13 @@ if (encoded == null) {
 }
 ```
 
-`null` không nhất thiết là lỗi. Nó có thể thể hiện provider cố ý không cho export key material. Nếu yêu cầu non-exportable, không gọi API export để ép lấy raw bytes; hãy dùng Cipher/Signature hoặc API provider để thực hiện phép toán trong boundary bảo vệ.
+`null` is not necessarily an error. It can indicate the provider intentionally forbids exporting key material. When non-exportability is required, never call export APIs to force retrieving raw bytes; use Cipher/Signature or provider APIs to run operations within the protection boundary.
 
-Không đưa key bytes vào log, exception, telemetry, database hoặc file tạm để “debug”.
+Never put key bytes in logs, exceptions, telemetry, databases, or temporary files for "debugging."
 
-## 21. KeyGenerator và KeyStore
+## 21. KeyGenerator and KeyStore
 
-Sau khi tạo key, ứng dụng có thể lưu nó vào KeyStore nếu provider hỗ trợ `SecretKeyEntry`:
+After generating a key, the application can store it in a KeyStore if the provider supports `SecretKeyEntry`:
 
 ```java
 KeyStore keyStore = KeyStore.getInstance("JCEKS");
@@ -391,122 +391,122 @@ keyStore.setEntry("payments-aes-v1", entry, protection);
 keyStore.store(outputStream, storePassword);
 ```
 
-KeyGenerator và KeyStore giải quyết hai việc khác nhau: KeyGenerator tạo key; KeyStore quản lý việc lưu và truy xuất entry. KeyStore type/provider phải hỗ trợ secret key. Software KeyStore vẫn phụ thuộc password, filesystem và bảo vệ host; nó không tương đương HSM.
+KeyGenerator and KeyStore solve two separate problems: KeyGenerator generates keys; KeyStore manages storing and retrieving entries. The KeyStore type/provider must support secret keys. A software KeyStore still depends on passwords, filesystem permissions, and host protection; it is not equivalent to an HSM.
 
-## 22. KeyGenerator và KMS
+## 22. KeyGenerator and KMS
 
-KMS có thể tạo key trực tiếp trong service hoặc cung cấp API tạo data key. Trong envelope encryption, ứng dụng thường nhận DEK plaintext trong thời gian ngắn và một wrapped DEK để lưu; KEK được giữ trong KMS.
+A KMS can generate keys directly inside its service or expose APIs to generate data keys. In envelope encryption, applications often receive a short-lived plaintext DEK alongside a wrapped DEK for storage, while the KEK remains inside the KMS.
 
-Không cần tạo key cục bộ bằng KeyGenerator rồi gửi lên KMS nếu KMS đã cung cấp chức năng generate data key phù hợp. Nếu tổ chức dùng BYOK/import, phải xác định rõ nguồn entropy, quá trình import, key origin và bản sao key material.
+There is no need to generate a key locally with KeyGenerator and upload it to KMS if the KMS already provides a suitable data-key generation API. If the organization uses BYOK/import, explicitly define the entropy source, import workflow, key origin, and control over original key material copies.
 
-| Mô hình | Cách tạo key | Vị trí quản lý |
+| Model | Key Generation Method | Management Location |
 |---|---|---|
-| Software local | `KeyGenerator` trong JVM | KeyStore/secret storage được bảo vệ |
-| HSM-backed | KeyGenerator provider tạo trong HSM | HSM object, thường opaque/non-exportable |
-| KMS-generated | API KMS tạo key hoặc DEK | KMS quản lý key material và policy |
-| BYOK/import | Tạo bên ngoài rồi import theo quy trình | KMS/HSM sau import, cùng kiểm soát bản gốc |
+| Software local | `KeyGenerator` in JVM | Protected KeyStore/secret storage |
+| HSM-backed | KeyGenerator provider generates inside HSM | HSM object, often opaque/non-exportable |
+| KMS-generated | KMS API generates key or DEK | KMS manages key material and policy |
+| BYOK/import | Generated externally then imported per workflow | KMS/HSM post-import, plus controls on original copy |
 
-Không tải raw KEK từ KMS về JVM nếu mục tiêu là giữ KEK non-exportable. Hãy dùng wrap/unwrap hoặc encryption/decryption API theo kiến trúc.
+Never download a raw KEK from KMS into the JVM if the goal is keeping the KEK non-exportable. Use wrap/unwrap or encryption/decryption APIs according to architecture.
 
-## 23. Sinh key khác dẫn xuất key
+## 23. Key Generation vs. Key Derivation
 
-KeyGenerator tạo key mới bằng nguồn random. Key derivation tạo key từ một secret đầu vào, chẳng hạn password hoặc master secret, thông qua KDF.
+KeyGenerator creates fresh keys using randomness. Key derivation produces keys from an input secret, such as a password or master secret, via a KDF.
 
-| Nhu cầu | Công cụ phù hợp |
+| Need | Appropriate Tool |
 |---|---|
-| Tạo AES key độc lập mới | `KeyGenerator` |
-| Dẫn xuất key từ password người dùng | PBKDF2, scrypt, Argon2 hoặc KDF được phê duyệt |
-| Dẫn xuất subkey từ master secret | HKDF hoặc KDF phù hợp với chuẩn/protocol |
-| Tạo RSA/EC key pair | `KeyPairGenerator` |
-| Import key material theo format | Provider/API import được hỗ trợ, ví dụ `SecretKeyFactory` và `KeySpec` |
+| Create a fresh independent AES key | `KeyGenerator` |
+| Derive a key from a user password | PBKDF2, scrypt, Argon2, or approved KDF |
+| Derive subkeys from a master secret | HKDF or protocol-compliant KDF |
+| Generate an RSA/EC key pair | `KeyPairGenerator` |
+| Import formatted key material | Supported import provider/API, e.g., `SecretKeyFactory` and `KeySpec` |
 
-Không hash password một lần rồi dùng kết quả làm AES key. Password có entropy thấp và cần KDF có salt cùng work factor phù hợp. Không tự xây HKDF/PBKDF bằng cách nối hash thủ công.
+Never hash a password once and use the output as an AES key. Passwords have low entropy and require a KDF with a salt and suitable work factor. Never build HKDF/PBKDF manually by concatenating hashes.
 
-## 24. Purpose separation và key metadata
+## 24. Purpose Separation and Key Metadata
 
-KeyGenerator chỉ trả `SecretKey`; nó không tự quản lý policy nghiệp vụ. Ứng dụng cần gắn metadata cho key:
+KeyGenerator only returns a `SecretKey`; it does not enforce business policy. Applications must attach metadata to keys:
 
-- Key ID, alias và version.
-- Algorithm, key size và provider.
-- Purpose: data encryption, HMAC, wrapping hoặc purpose được phép.
-- Owner, service, tenant và environment.
-- Creation time, cryptoperiod và trạng thái.
-- Exportability, extractability hoặc HSM attributes nếu có.
-- Dữ liệu/ciphertext phụ thuộc vào key.
-- Backup, rotation, revocation và destruction plan.
+- Key ID, alias, and version.
+- Algorithm, key size, and provider.
+- Purpose: data encryption, HMAC, wrapping, or permitted usage.
+- Owner, service, tenant, and environment.
+- Creation time, cryptoperiod, and status.
+- Exportability, extractability, or HSM attributes where applicable.
+- Data/ciphertexts dependent on the key.
+- Backup, rotation, revocation, and destruction plans.
 
-Không dùng một AES key cho nhiều tenant hoặc nhiều mục đích chỉ để giảm số lượng key. Tách key theo purpose và ranh giới dữ liệu giúp giảm blast radius.
+Never share a single AES key across multiple tenants or multiple purposes merely to reduce key count. Isolating keys by purpose and data boundary reduces blast radius.
 
-## 25. Rotation key được tạo bằng KeyGenerator
+## 25. Rotating Keys Generated by KeyGenerator
 
-Khi cần rotation, tạo key mới dưới version mới thay vì ghi đè key cũ. Một mô hình đơn giản:
+When rotating, create a new key under a new version instead of overwriting the old key. A simple model:
 
 ```text
 payments-aes-v1 -> decrypt historical data
 payments-aes-v2 -> encrypt new data and decrypt v2 data
 ```
 
-Quy trình thường gồm:
+A typical workflow includes:
 
-1. Tạo key mới bằng KeyGenerator hoặc KMS/HSM.
-2. Lưu key dưới alias/version mới.
-3. Cập nhật writer dùng key mới.
-4. Reader chọn key theo metadata version của ciphertext.
-5. Re-encrypt dữ liệu cũ hoặc rewrap DEK nếu kiến trúc envelope encryption cho phép.
-6. Kiểm thử backup/restore và đối soát dependency.
-7. Chỉ retire/destroy key cũ khi không còn dữ liệu hoặc backup cần key đó.
+1. Generate a new key via KeyGenerator or KMS/HSM.
+2. Store the key under a new alias/version.
+3. Update writers to use the new key.
+4. Have readers select the key from the ciphertext's version metadata.
+5. Re-encrypt historical data or rewrap DEKs if envelope encryption allows.
+6. Test backup/restore and reconcile dependencies.
+7. Retire/destroy the old key only once no data or backups depend on it.
 
-Trong giai đoạn chuyển đổi, có thể dùng dual-read/single-write: đọc được version cũ và mới nhưng chỉ ghi bằng version mới. Không xóa key cũ ngay sau khi writer chuyển đổi.
+During transition, use dual-read/single-write: capable of reading old and new versions while writing only with the new version. Never delete the old key immediately after switching writers.
 
-## 26. Quản lý lỗi và xử lý provider failure
+## 26. Error Handling and Provider Failures
 
-Các lỗi thường gặp:
+Common errors:
 
-| Lỗi | Nguyên nhân có thể | Cách xử lý |
+| Error | Possible Cause | Remediation |
 |---|---|---|
-| `NoSuchAlgorithmException` | Provider không có algorithm | Kiểm tra JDK/provider và algorithm name |
-| `NoSuchProviderException` | Provider name không tồn tại | Xác minh provider registration và cấu hình |
-| `InvalidParameterException` | Key size hoặc parameter không hợp lệ | Kiểm tra giới hạn algorithm/provider |
-| `InvalidAlgorithmParameterException` | Provider không hỗ trợ parameter spec | Dùng parameters đúng algorithm hoặc provider khác đã được phê duyệt |
-| `ProviderException` | Lỗi nội bộ provider hoặc thiết bị | Kiểm tra HSM/KMS/provider health và audit |
-| Key không export được | Key opaque/non-extractable | Dùng phép toán qua provider, không ép export |
+| `NoSuchAlgorithmException` | Provider lacks the algorithm | Check JDK/provider and algorithm name |
+| `NoSuchProviderException` | Provider name does not exist | Verify provider registration and configuration |
+| `InvalidParameterException` | Invalid key size or parameter | Check algorithm/provider limits |
+| `InvalidAlgorithmParameterException` | Provider does not support parameter spec | Use algorithm-appropriate parameters or another approved provider |
+| `ProviderException` | Internal provider or device error | Check HSM/KMS/provider health and audits |
+| Key is non-exportable | Key is opaque/non-extractable | Execute operations via the provider; do not force export |
 
-Không fallback sang `Random`, key cố định hoặc provider yếu khi KeyGenerator lỗi. Với key generation cho production, lỗi provider cần được xử lý như lỗi bảo mật/vận hành và có cảnh báo.
+Never fall back to `Random`, fixed keys, or weak providers when KeyGenerator fails. For production key generation, treat provider errors as security/operational failures and raise alerts.
 
-## 27. Concurrency và vòng đời KeyGenerator
+## 27. Concurrency and KeyGenerator Lifecycle
 
-Không nên giả định mọi implementation `KeyGenerator` đều an toàn khi nhiều thread gọi đồng thời trên cùng một instance. Hãy tạo instance theo operation hoặc quản lý bằng cơ chế đồng bộ rõ ràng, tùy chi phí và provider.
+Do not assume every `KeyGenerator` implementation is thread-safe when called concurrently on a single instance. Instantiate per operation or synchronize explicitly depending on overhead and provider.
 
-Các nguyên tắc:
+Principles:
 
-- Không chia sẻ generator mutable giữa nhiều thread nếu chưa xác minh thread-safety.
-- Không gọi `init` lại trên instance đang được thread khác sử dụng.
-- Tách cấu hình theo algorithm/key size/purpose.
-- Với HSM, đánh giá session, slot và giới hạn concurrent operation.
-- Đo latency và throughput trên provider thật; không tối ưu bằng cách giảm chất lượng randomness.
+- Do not share a mutable generator across threads unless thread-safety is verified.
+- Never call `init` again on an instance actively used by another thread.
+- Separate configurations by algorithm/key size/purpose.
+- With HSMs, evaluate session, slot, and concurrent operation limits.
+- Measure latency and throughput against the real provider; never optimize by weakening randomness quality.
 
-KeyGenerator thường không phải object cần lưu lâu dài. Có thể tạo generator, cấu hình, sinh key rồi bỏ instance theo lifecycle của ứng dụng.
+KeyGenerator is generally not an object that needs to be long-lived. You can create the generator, configure it, generate the key, and discard the instance per application lifecycle.
 
-## 28. Kiểm thử KeyGenerator
+## 28. Testing KeyGenerator
 
-Test suite nên xác minh:
+Test suites should verify:
 
-- Provider hỗ trợ algorithm và key size dự kiến.
-- `generateKey()` trả key có algorithm đúng.
-- Với software key có thể export, độ dài encoding đúng kỳ vọng.
-- Key được sinh độc lập qua nhiều lần gọi; không có hardcode hoặc seed cố định.
-- AES-GCM round trip thành công với nonce duy nhất.
-- Thay AAD hoặc ciphertext làm xác thực thất bại.
-- KeyStore có thể lưu và đọc key nếu kiến trúc sử dụng file KeyStore.
-- HSM key có đúng extractability, persistence và policy attributes.
-- Provider failure không kích hoạt fallback yếu.
-- Rotation giữ khả năng đọc dữ liệu cũ và writer chỉ dùng version mới.
+- The provider supports the expected algorithm and key size.
+- `generateKey()` returns a key with the expected algorithm.
+- For exportable software keys, encoded length matches expectations.
+- Generated keys differ across repeated calls; no hardcoded or fixed seed behavior exists.
+- AES-GCM round trips succeed with unique nonces.
+- Modifying AAD or ciphertext causes authentication failure.
+- KeyStore can store and read keys if file-based KeyStore is used.
+- HSM keys carry expected extractability, persistence, and policy attributes.
+- Provider failure does not trigger weak fallbacks.
+- Rotation preserves reading old data while writers use only the new version.
 
-Kiểm tra thống kê hoặc so sánh hai key khác nhau không chứng minh CSPRNG an toàn. Đánh giá randomness cần xem provider, entropy source, thuật toán và validation.
+Statistical checks or comparing two generated keys for inequality do not prove a CSPRNG is secure. Evaluating randomness requires inspecting the provider, entropy source, algorithm, and validation.
 
-## 29. Ví dụ: kiểm tra cấu hình generator
+## 29. Example: Inspecting Generator Configuration
 
-Có thể ghi nhận algorithm và provider để hỗ trợ vận hành:
+You can record algorithm and provider details to aid operations:
 
 ```java
 KeyGenerator generator = KeyGenerator.getInstance("AES");
@@ -516,133 +516,133 @@ System.out.println("Algorithm: " + generator.getAlgorithm());
 System.out.println("Provider: " + generator.getProvider().getName());
 ```
 
-Không log key bytes, seed hoặc password. Thông tin provider giúp điều tra khác biệt giữa môi trường local, test và production. Nếu hệ thống có compliance requirement, metadata này cần được đối chiếu với provider/module đã được phê duyệt.
+Never log key bytes, seeds, or passwords. Provider details help investigate differences across local, test, and production environments. If compliance requirements apply, reconcile this metadata against approved providers/modules.
 
-## 30. Anti-pattern cần tránh
+## 30. Anti-Patterns to Avoid
 
-1. **Tự tạo AES key từ timestamp hoặc counter.** Key có thể dự đoán.
-2. **Dùng `Random` thay SecureRandom.** Không đáp ứng yêu cầu mật mã.
-3. **Không gọi `init` khi policy yêu cầu key size cụ thể.** Kết quả phụ thuộc provider default.
-4. **Dùng KeyGenerator để tạo RSA key pair.** Phải dùng KeyPairGenerator.
-5. **Dùng KeyGenerator để sinh nonce GCM.** Nonce thuộc encryption operation và cần uniqueness theo key.
-6. **Dùng cùng key cho AES và HMAC.** Vi phạm purpose separation.
-7. **Dùng password trực tiếp làm key.** Cần KDF phù hợp hoặc sinh key ngẫu nhiên.
-8. **Ghi `getEncoded()` vào log hoặc database.** Tạo bản sao key material ngoài kiểm soát.
-9. **Giả định HSM luôn hỗ trợ mọi algorithm/key size.** Capability phụ thuộc thiết bị và provider.
-10. **Coi `SecretKey` luôn export được.** Opaque key có thể trả `null` từ `getEncoded()`.
-11. **Ghi đè key cũ khi rotation.** Có thể làm mất khả năng decrypt dữ liệu lịch sử.
-12. **Fallback sang provider yếu khi provider được phê duyệt lỗi.** Làm mất kiểm soát security policy.
+1. **Building AES keys from timestamps or counters.** Keys become predictable.
+2. **Using `Random` instead of SecureRandom.** Fails cryptographic requirements.
+3. **Omitting `init` when policy requires a specific key size.** Output depends on provider defaults.
+4. **Using KeyGenerator to create RSA key pairs.** Must use KeyPairGenerator.
+5. **Using KeyGenerator to generate GCM nonces.** Nonces belong to encryption operations and require per-key uniqueness.
+6. **Using the same key for AES and HMAC.** Violates purpose separation.
+7. **Using passwords directly as keys.** Requires a proper KDF or random key generation.
+8. **Writing `getEncoded()` to logs or databases.** Creates uncontrolled key material copies.
+9. **Assuming HSMs always support every algorithm/key size.** Capabilities depend on device and provider.
+10. **Assuming `SecretKey` is always exportable.** Opaque keys can return `null` from `getEncoded()`.
+11. **Overwriting old keys during rotation.** Can lose the ability to decrypt historical data.
+12. **Falling back to weak providers when an approved provider fails.** Breaks security policy enforcement.
 
-## 31. Case study: tạo DEK cho dữ liệu thanh toán
+## 31. Case Study: Creating a DEK for Payment Data
 
-Một service Java cần mã hóa trường dữ liệu thanh toán bằng AES-GCM. Nhóm tạo AES-256 DEK bằng KeyGenerator và SecureRandom, sau đó dùng key cho một phạm vi dữ liệu được xác định. Mỗi ciphertext lưu nonce, tag và key version để reader chọn đúng key khi giải mã.
+A Java service needs to encrypt payment fields using AES-GCM. The team generates an AES-256 DEK using KeyGenerator and SecureRandom, scoping the key to a defined dataset. Each ciphertext stores nonce, tag, and key version so readers select the right key on decryption.
 
-Trong giai đoạn đầu, key được lưu trong software KeyStore với quyền filesystem hạn chế. Khi hệ thống mở rộng sang nhiều instance, nhóm chuyển sang envelope encryption: KMS quản lý KEK, DEK được tạo bằng API KMS, wrapped DEK được lưu cùng metadata. Ứng dụng chỉ giữ plaintext DEK trong thời gian cần thiết.
+Initially, keys were stored in a software KeyStore with restricted filesystem permissions. As the system scaled across multiple instances, the team migrated to envelope encryption: KMS manages the KEK, DEKs are created via KMS APIs, and wrapped DEKs are stored alongside metadata. Applications retain plaintext DEKs only for the duration required.
 
-Khi rotation, writer dùng DEK mới; reader vẫn đọc được dữ liệu lịch sử theo key version. Nhóm kiểm thử backup restore, migration và dependency trước khi retire key cũ. Đây là ví dụ cho thấy KeyGenerator chỉ giải quyết khâu tạo key; thiết kế lưu trữ và lifecycle quyết định mức an toàn tổng thể.
+During rotation, writers adopt the new DEK; readers continue decrypting historical data by key version. The team tests backup restore, migration, and dependencies before retiring old keys. This case illustrates that KeyGenerator only solves key creation; storage architecture and lifecycle govern overall security.
 
-## 32. Checklist triển khai
+## 32. Implementation Checklist
 
-- [ ] Dùng `KeyGenerator` cho secret key đối xứng; dùng `KeyPairGenerator` cho key pair bất đối xứng.
-- [ ] Chọn algorithm được phê duyệt và provider phù hợp.
-- [ ] Khởi tạo key size/parameters tường minh theo policy.
-- [ ] Dùng SecureRandom hoặc nguồn random được provider quản lý.
-- [ ] Không seed thủ công bằng timestamp, counter hoặc dữ liệu cố định.
-- [ ] Kiểm thử provider support trên JDK và môi trường production.
-- [ ] Tách key theo purpose, tenant, service và environment.
-- [ ] Không nhầm key generation với nonce/IV generation hoặc KDF.
-- [ ] Lưu key trong KeyStore/HSM/KMS theo yêu cầu bảo vệ.
-- [ ] Xử lý opaque/non-exportable key mà không cố export raw bytes.
-- [ ] Gắn key ID, version, owner, algorithm, purpose và cryptoperiod.
-- [ ] Có rotation, dual-read/single-write và retention cho key cũ.
-- [ ] Kiểm thử backup/restore, concurrency và provider failure.
-- [ ] Không log key material, seed hoặc secret token.
-- [ ] Có quy trình revoke/disable/retire/destroy và xác minh dependency.
+- [ ] Use `KeyGenerator` for symmetric secret keys; use `KeyPairGenerator` for asymmetric key pairs.
+- [ ] Select an approved algorithm and appropriate provider.
+- [ ] Explicitly initialize key size/parameters per policy.
+- [ ] Use SecureRandom or a provider-managed random source.
+- [ ] Never self-seed with timestamps, counters, or fixed values.
+- [ ] Test provider support on the production JDK and environment.
+- [ ] Isolate keys by purpose, tenant, service, and environment.
+- [ ] Never confuse key generation with nonce/IV generation or KDFs.
+- [ ] Store keys in KeyStore/HSM/KMS per protection requirements.
+- [ ] Handle opaque/non-exportable keys without attempting to force raw byte export.
+- [ ] Attach key ID, version, owner, algorithm, purpose, and cryptoperiod.
+- [ ] Implement rotation, dual-read/single-write, and retention for older keys.
+- [ ] Test backup/restore, concurrency, and provider failure handling.
+- [ ] Never log key material, seeds, or secret tokens.
+- [ ] Maintain revoke/disable/retire/destroy procedures and verify dependencies.
 
-## 33. Câu hỏi tự kiểm tra
+## 33. Self-Check Questions
 
-**1. KeyGenerator dùng để làm gì?**
+**1. What is KeyGenerator used for?**
 
-Nó tạo secret key cho thuật toán đối xứng hoặc MAC theo algorithm và provider được chọn.
+It creates secret keys for symmetric or MAC algorithms based on the selected algorithm and provider.
 
-**2. KeyGenerator có tạo RSA key pair không?**
+**2. Does KeyGenerator create RSA key pairs?**
 
-Không. RSA/EC dùng `KeyPairGenerator`; KeyGenerator tạo `SecretKey`.
+No. RSA/EC use `KeyPairGenerator`; KeyGenerator produces `SecretKey`.
 
-**3. KeyGenerator khác SecretKeyFactory thế nào?**
+**3. How does KeyGenerator differ from SecretKeyFactory?**
 
-KeyGenerator tạo key mới bằng randomness; SecretKeyFactory tạo hoặc chuyển đổi key từ key specification/material theo provider.
+KeyGenerator creates new keys from randomness; SecretKeyFactory creates or converts keys from key specifications/material per provider.
 
-**4. `init(256)` có nghĩa gì?**
+**4. What does `init(256)` mean?**
 
-Yêu cầu generator tạo key size 256 bit nếu algorithm/provider hỗ trợ kích thước đó.
+It requests the generator to produce a 256-bit key if supported by the algorithm/provider.
 
-**5. Vì sao truyền SecureRandom vào KeyGenerator?**
+**5. Why pass SecureRandom to KeyGenerator?**
 
-Để chỉ định nguồn random dùng trong quá trình sinh key và đáp ứng policy của ứng dụng.
+To explicitly specify the randomness source used in key generation and satisfy application policy.
 
-**6. Nếu không gọi init thì sao?**
+**6. What happens if init is not called?**
 
-Provider có thể dùng default parameters; hành vi có thể khác nhau giữa provider nên production nên cấu hình tường minh.
+The provider may apply default parameters; behavior can vary across providers, so production should configure explicitly.
 
-**7. KeyGenerator có sinh nonce AES-GCM không?**
+**7. Does KeyGenerator generate AES-GCM nonces?**
 
-Không. Nó sinh AES key; nonce được tạo/quản lý riêng khi khởi tạo Cipher.
+No. It generates the AES key; nonces are generated/managed separately when initializing Cipher.
 
-**8. Vì sao không dùng cùng key cho AES và HMAC?**
+**8. Why avoid using the same key for AES and HMAC?**
 
-Tách purpose giảm key reuse, giới hạn blast radius và hỗ trợ rotation độc lập.
+Purpose separation reduces key reuse, limits blast radius, and enables independent rotation.
 
-**9. ChaCha20 key size phổ biến là bao nhiêu?**
+**9. What is the common ChaCha20 key size?**
 
-256 bit; nonce/counter được cấu hình ở Cipher theo API tương ứng.
+256 bits; nonce/counter are configured on Cipher via the corresponding API.
 
-**10. `getEncoded()` trả null có nghĩa gì?**
+**10. What does `getEncoded()` returning null mean?**
 
-Key có thể opaque hoặc non-exportable; provider có thể vẫn sử dụng key qua handle.
+The key may be opaque or non-exportable; the provider can still operate with the key via a handle.
 
-**11. Khi nào nên dùng HSM provider?**
+**11. When should an HSM provider be used?**
 
-Khi cần tạo và giữ key trong phần cứng, non-exportability, audit hoặc kiểm soát truy cập thiết bị.
+When keys must be created and kept in hardware, enforcing non-exportability, auditing, or hardware access controls.
 
-**12. KeyGenerator có thay thế KMS không?**
+**12. Does KeyGenerator replace KMS?**
 
-Không. KMS quản lý key lifecycle, policy và các phép toán tập trung; KeyGenerator chỉ tạo secret key qua provider.
+No. KMS manages key lifecycles, policies, and centralized operations; KeyGenerator only creates secret keys via a provider.
 
-**13. Có nên tạo key bằng cách hash password không?**
+**13. Should keys be created by hashing a password?**
 
-Không nên. Dùng KDF chuyên dụng có salt và work factor phù hợp nếu cần dẫn xuất từ password.
+No. Use a dedicated KDF with a salt and suitable work factor when deriving from a password.
 
-**14. GCM nonce có cần bí mật không?**
+**14. Does a GCM nonce need to be secret?**
 
-Không, nhưng phải duy nhất với cùng key và được lưu cùng ciphertext.
+No, but it must be unique per key and stored alongside the ciphertext.
 
-**15. Vì sao phải lưu key version cùng ciphertext?**
+**15. Why store key version with ciphertext?**
 
-Để reader xác định đúng key cần dùng sau rotation và tránh giải mã bằng key sai.
+So readers identify the right key after rotation and avoid decrypting with the wrong key.
 
-**16. Có thể ghi đè key cũ khi rotation không?**
+**16. Can old keys be overwritten during rotation?**
 
-Không nếu dữ liệu lịch sử còn phụ thuộc vào key cũ. Hãy dùng version mới và giữ key cũ đến khi hết dependency.
+Not if historical data still depends on the old key. Use new versions and retain old keys until dependencies end.
 
-**17. Provider có thể khác nhau ở điểm nào?**
+**17. How can providers differ?**
 
-Algorithm, key size, parameters, key encoding, exportability, hiệu năng, persistence và lỗi.
+Algorithms, key sizes, parameters, key encodings, exportability, performance, persistence, and errors.
 
-**18. KeyGenerator có thread-safe không?**
+**18. Is KeyGenerator thread-safe?**
 
-Không nên giả định mọi implementation an toàn khi dùng chung nhiều thread; tạo instance theo operation hoặc đồng bộ theo provider.
+Do not assume every implementation is safe for concurrent multi-threaded use; create instances per operation or synchronize per provider.
 
-**19. Có thể dùng KeyGenerator để derive HKDF không?**
+**19. Can KeyGenerator be used to derive HKDF?**
 
-Không. HKDF là KDF; dùng API/library/provider hỗ trợ KDF theo chuẩn thay vì KeyGenerator.
+No. HKDF is a KDF; use an API/library/provider supporting standard KDFs instead of KeyGenerator.
 
-**20. KeyGenerator có hoàn tất vòng đời quản lý khóa không?**
+**20. Does KeyGenerator complete the key management lifecycle?**
 
-Không. Sau khi tạo key vẫn cần lưu trữ, access control, metadata, backup, rotation, revocation và destruction.
+No. After key creation, storage, access control, metadata, backup, rotation, revocation, and destruction are still required.
 
-## 34. Kết luận
+## 34. Conclusion
 
-`KeyGenerator` là API JCA để tạo secret key mới cho các thuật toán đối xứng như AES và HMAC. Ứng dụng chọn algorithm/provider, khởi tạo key size hoặc parameters và nguồn `SecureRandom`, rồi nhận `SecretKey` từ `generateKey()`.
+`KeyGenerator` is the JCA API for generating new secret keys for symmetric algorithms such as AES and HMAC. Applications select an algorithm/provider, initialize key size or parameters alongside a `SecureRandom` source, and obtain a `SecretKey` from `generateKey()`.
 
-KeyGenerator chỉ giải quyết bước tạo key. Một hệ thống an toàn còn cần phân biệt key generation với key derivation và nonce generation, bảo vệ key trong KeyStore/HSM/KMS, giới hạn purpose, quản lý version và rotation, kiểm thử provider, bảo vệ backup và xác minh dependency trước khi retire hoặc destroy. Khi yêu cầu key non-exportable hoặc quản trị tập trung, hãy để HSM/KMS tạo và giữ key trong boundary phù hợp thay vì đưa raw key material ra JVM.
+KeyGenerator addresses only the key creation step. A secure system must still distinguish key generation from key derivation and nonce generation, protect keys in KeyStore/HSM/KMS, restrict purposes, manage versions and rotation, test providers, protect backups, and verify dependencies before retiring or destroying keys. When non-exportable keys or centralized governance are required, let the HSM/KMS generate and retain keys within the appropriate boundary rather than bringing raw key material into the JVM.

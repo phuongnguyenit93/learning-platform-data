@@ -1,129 +1,129 @@
-# TLS đầu vào cùng TLS cho kết nối đi ra
+# Inbound TLS and Outbound TLS
 
-## Mục tiêu và phạm vi
+## Goal and Scope
 
-Một trình duyệt hiển thị kết nối HTTPS tới trang đăng nhập chưa chứng minh toàn bộ hệ thống Keycloak đã được bảo vệ bằng TLS. Lưu lượng có thể bị giải mã tại reverse proxy rồi đi tiếp bằng HTTP. Keycloak cũng có thể gọi LDAP, SMTP, IdP hoặc database qua kết nối không xác minh đúng máy chủ.
+A browser showing an HTTPS connection to the login page does not prove the entire Keycloak system is protected by TLS. Traffic may be decrypted at a reverse proxy and continue over HTTP. Keycloak may also call LDAP, SMTP, an IdP, or a database over connections that do not properly verify the server.
 
-Trong chương **Bảo vệ sản xuất**, bài học này giúp bạn:
+In the **Production Hardening** chapter, this lesson helps you:
 
-- Vẽ được từng chặng TLS khi truy cập Keycloak trực tiếp, qua proxy hoặc qua service mesh.
-- Phân biệt chứng thư máy chủ, khóa riêng, kho tin cậy và khóa ký token của realm.
-- Bảo vệ cả kết nối đến Keycloak và kết nối do Keycloak chủ động tạo ra.
-- Kiểm tra chuỗi chứng thư, hostname, SNI, giao thức, thay chứng thư và thay CA.
-- Chẩn đoán lỗi mà không tắt kiểm tra chứng thư trong production.
+- Map each TLS hop when accessing Keycloak directly, through a proxy, or through a service mesh.
+- Distinguish server certificates, private keys, truststores, and realm signing keys.
+- Protect both inbound connections to Keycloak and outbound connections initiated by Keycloak.
+- Verify certificate chains, hostnames, SNI, protocols, certificate rotation, and CA rotation.
+- Diagnose errors without disabling certificate verification in production.
 
-Ví dụ dùng realm `learning`, hostname công khai `sso.example.org` và các dịch vụ nội bộ của một nền tảng học tập. Kiến thức áp dụng cho hạ tầng bảo mật chung, không phụ thuộc ngôn ngữ hay framework của ứng dụng sử dụng Keycloak. Các domain, IP và đường dẫn đều là minh họa.
+Examples use the `learning` realm, the public hostname `sso.example.org`, and internal services of a learning platform. The knowledge applies to general security infrastructure, independent of the language or framework of applications using Keycloak. All domains, IPs, and paths are illustrative.
 
-## 1. Liệt kê từng chặng thay vì nói chung “đã bật HTTPS”
+## 1. Enumerate Every Hop Instead of Saying "HTTPS Is Enabled"
 
-### 1.1. TLS đầu vào
+### 1.1. Inbound TLS
 
-Kết nối đầu vào là kết nối mà Keycloak hoặc một proxy phía trước đóng vai trò máy chủ:
+Inbound connections are those where Keycloak or a front-end proxy acts as the server:
 
-- Trình duyệt mở trang đăng nhập và Account Console.
-- Ứng dụng gọi token endpoint, discovery, JWKS hoặc endpoint giao thức khác.
-- Công cụ quản trị gọi Admin Console và Admin API.
-- Proxy hoặc load balancer kết nối tới node Keycloak.
-- Hệ thống giám sát gọi giao diện quản lý được cho phép.
+- Browsers opening the login page and Account Console.
+- Applications calling the token endpoint, discovery, JWKS, or other protocol endpoints.
+- Admin tools calling the Admin Console and Admin API.
+- Proxies or load balancers connecting to Keycloak nodes.
+- Monitoring systems calling authorized management interfaces.
 
-Chủ thể trình bày chứng thư và nơi kết thúc TLS có thể khác nhau tùy kiến trúc. Cần biết chính xác điểm giải mã và ai nhìn thấy mật khẩu, authorization code, token hoặc cookie sau khi giải mã.
+The entity presenting the certificate and the TLS termination point can differ by architecture. You need to know the exact decryption point and who can see passwords, authorization codes, tokens, or cookies after decryption.
 
-### 1.2. TLS cho kết nối đi ra
+### 1.2. Outbound TLS
 
-Keycloak có thể đóng vai trò client khi:
+Keycloak can act as a client when connecting to:
 
-| Đích kết nối | Dữ liệu hoặc chức năng nhạy cảm |
+| Target | Sensitive data or function |
 |---|---|
-| IdP OIDC ngoài | Discovery, JWKS, client authentication, trao đổi token |
-| IdP/tích hợp SAML | Metadata, artifact resolution hoặc giao tiếp backchannel theo cấu hình |
-| LDAP/AD | Bind credential, truy vấn người dùng, xác thực hoặc đồng bộ |
-| SMTP | Credential gửi thư, thông tin người nhận, nội dung thông báo |
-| Database | Người dùng, client, cấu hình realm và dữ liệu vận hành |
-| Ứng dụng tích hợp | Backchannel logout hoặc các callback phù hợp giao thức |
-| Dịch vụ mở rộng | Phụ thuộc do provider hoặc extension được triển khai bổ sung |
+| External OIDC IdP | Discovery, JWKS, client authentication, token exchange |
+| SAML IdP/integration | Metadata, artifact resolution, or backchannel communication depending on configuration |
+| LDAP/AD | Bind credentials, user queries, authentication, or synchronization |
+| SMTP | Mail sending credentials, recipient info, notification content |
+| Database | Users, clients, realm configuration, and operational data |
+| Integrated applications | Backchannel logout or protocol-compliant callbacks |
+| Extension services | Dependencies introduced by additionally deployed providers or extensions |
 
-Không phải tất cả giao thức này dùng chung một cấu hình TLS. Cần kiểm tra từng client giao thức, phiên bản và cách triển khai. Nếu có lưu lượng giữa các node hoặc tới hệ thống cache bên ngoài, đưa nó vào sơ đồ riêng và bảo vệ theo kiến trúc cụm; HTTPS ở cổng công khai không tự bảo vệ chặng đó.
+Not all of these protocols share a single TLS configuration. You must inspect each protocol client, version, and deployment setup. If there is traffic between nodes or to an external cache system, include it in a separate diagram and protect it according to cluster architecture; HTTPS on the public port does not automatically protect that hop.
 
 ```mermaid
 flowchart LR
-    B[Trình duyệt / Ứng dụng] -->|TLS A| P[Reverse proxy]
-    P -->|TLS B hoặc HTTP có rủi ro được đánh giá| K[Keycloak]
-    K -->|TLS C| I[IdP ngoài]
+    B[Browser / Application] -->|TLS A| P[Reverse proxy]
+    P -->|TLS B or HTTP with evaluated risk| K[Keycloak]
+    K -->|TLS C| I[External IdP]
     K -->|LDAPS / STARTTLS| L[LDAP]
-    K -->|SMTP qua TLS| M[Mail server]
-    K -->|TLS database| D[Database]
+    K -->|SMTP over TLS| M[Mail server]
+    K -->|Database TLS| D[Database]
 ```
 
-TLS A, B và C là các phiên riêng. Thành công của A không chứng minh B hoặc C đã được mã hóa và xác minh.
+TLS A, B, and C are separate sessions. Success of A does not prove B or C is encrypted and verified.
 
-## 2. Bốn thành phần cần phân biệt
+## 2. Four Components to Distinguish
 
-### 2.1. Chứng thư máy chủ và khóa riêng
+### 2.1. Server Certificate and Private Key
 
-Máy chủ trình bày chứng thư để bên kết nối kiểm tra danh tính. Chứng thư thường chứa khóa công khai, danh tính được cấp, thời hạn và thông tin phục vụ xây dựng chuỗi tin cậy. Khóa riêng tương ứng phải được bảo vệ và chỉ cấp cho thành phần thực sự kết thúc TLS.
+The server presents a certificate so the connecting party can verify its identity. A certificate typically contains the public key, issued identity, validity period, and information for building the trust chain. The corresponding private key must be protected and provisioned only to the component actually terminating TLS.
 
-Nếu proxy kết thúc TLS công khai, private key của chứng thư công khai nằm ở proxy hoặc hệ thống TLS của nó. Nếu proxy thiết lập TLS mới tới Keycloak, Keycloak cần chứng thư và khóa cho chặng backend riêng. Hai chứng thư có thể khác nhau, miễn mỗi bên kiểm tra đúng danh tính đã thiết kế.
+If a proxy terminates public TLS, the public certificate's private key resides on the proxy or its TLS system. If the proxy establishes a new TLS session to Keycloak, Keycloak needs a separate certificate and key for the backend hop. The two certificates can differ, provided each side verifies the designed identity.
 
-Không gửi private key cho bên cần xác minh máy chủ. Bên xác minh chỉ cần nguồn tin cậy công khai phù hợp.
+Do not send the private key to the party that needs to verify the server. The verifying party only needs an appropriate public trust anchor.
 
-### 2.2. Kho tin cậy
+### 2.2. Truststore
 
-Kho tin cậy xác định những CA hoặc chứng thư mà client/server được phép dùng để xác minh đối tác. Thêm một CA không tạo private key cho máy chủ và không sửa tên máy chủ trong chứng thư.
+A truststore defines which CAs or certificates a client/server is permitted to use to verify a peer. Adding a CA does not create a private key for the server and does not fix the server name inside a certificate.
 
-Với TLS một chiều, Keycloak gọi IdP ngoài cần tin chứng thư máy chủ của IdP. Với mTLS, máy chủ còn xác minh chứng thư client. Hai chiều tin cậy phải được xác định riêng.
+With one-way TLS, Keycloak calling an external IdP needs to trust the IdP's server certificate. With mTLS, the server also verifies a client certificate. Both trust directions must be defined separately.
 
-CA certificate không cần bí mật như private key, nhưng phải bảo vệ **tính toàn vẹn** của nó. Người có thể thay kho tin cậy có thể khiến hệ thống chấp nhận máy chủ hoặc client không được phép.
+A CA certificate does not need secrecy like a private key, but its **integrity** must be protected. Someone who can alter a truststore can cause the system to accept unauthorized servers or clients.
 
-### 2.3. Hostname và SNI
+### 2.3. Hostname and SNI
 
-Một phiên TLS an toàn cần kiểm tra ít nhất:
+A secure TLS session must verify at least:
 
-1. Chứng thư xây dựng được chuỗi tới nguồn tin cậy được chấp nhận.
-2. Chứng thư còn trong thời gian hiệu lực và đáp ứng chính sách sử dụng.
-3. Danh tính trong chứng thư phù hợp hostname hoặc IP đang kết nối theo quy tắc xác minh.
-4. Đối tác chứng minh có private key tương ứng trong quá trình bắt tay.
+1. The certificate chains to an accepted trust anchor.
+2. The certificate is within its validity period and satisfies usage policies.
+3. The identity in the certificate matches the connected hostname or IP according to verification rules.
+4. The peer proves possession of the corresponding private key during the handshake.
 
-SNI giúp máy chủ chọn chứng thư khi có nhiều tên trên cùng điểm kết nối. SNI không thay thế kiểm tra hostname. Một công cụ có thể gửi SNI đúng nhưng vẫn bỏ qua xác minh tên nếu được cấu hình không an toàn.
+SNI helps the server select a certificate when multiple names share the same endpoint. SNI does not replace hostname verification. A tool can send the right SNI yet still skip name verification if configured insecurely.
 
-Không đổi URL từ hostname sang IP để “sửa DNS” rồi tắt kiểm tra tên. Nếu bắt buộc kết nối bằng IP, chứng thư và chính sách phải hỗ trợ danh tính IP đó. Với thử nghiệm định tuyến, dùng cách giữ nguyên hostname/SNI nhưng chọn IP đích có kiểm soát.
+Do not change a URL from hostname to IP to "fix DNS" and then disable name verification. If connecting by IP is unavoidable, the certificate and policy must support that IP identity. For routing tests, keep the hostname/SNI intact while selecting the target IP in a controlled manner.
 
-### 2.4. Khóa TLS khác khóa ký realm
+### 2.4. TLS Keys Differ from Realm Signing Keys
 
-| Vật liệu | Mục đích | Bên dùng để xác minh |
+| Material | Purpose | Party using it for verification |
 |---|---|---|
-| Chứng thư/khóa HTTPS | Bảo vệ kết nối tới listener hoặc proxy | Trình duyệt, ứng dụng hoặc proxy kết nối |
-| CA trong kho tin cậy | Xác định đối tác TLS được tin | Thành phần thực hiện xác minh TLS |
-| Khóa ký realm | Ký token và các hiện vật giao thức liên quan | Bên xác minh token/chữ ký |
-| Client credential | Xác thực ứng dụng hoặc kết nối theo giao thức | Máy chủ tài nguyên/danh tính tương ứng |
+| HTTPS certificate/key | Protect connections to listener or proxy | Connecting browser, application, or proxy |
+| CA in truststore | Define trusted TLS peers | Component performing TLS verification |
+| Realm signing key | Sign tokens and related protocol artifacts | Token/signature verifier |
+| Client credential | Authenticate application or connection per protocol | Corresponding resource/identity server |
 
-Thay chứng thư HTTPS không tự xoay khóa ký realm. Một access token không hết hạn chỉ vì chứng thư HTTPS cũ vừa hết hạn; nhưng các kết nối mới để lấy token, tải JWKS hoặc refresh có thể thất bại. Ngược lại, JWT có chữ ký hợp lệ không được dùng làm lý do gửi bearer token qua đường truyền không an toàn.
+Rotating an HTTPS certificate does not automatically rotate realm signing keys. An access token does not expire just because the old HTTPS certificate just expired; however, new connections to obtain tokens, fetch JWKS, or refresh may fail. Conversely, a valid JWT signature must not be used as an excuse to send bearer tokens over an insecure transport.
 
-## 3. Chọn cách kết thúc TLS đầu vào
+## 3. Choosing Inbound TLS Termination
 
-### 3.1. Truy cập HTTPS trực tiếp hoặc TLS passthrough
+### 3.1. Direct HTTPS Access or TLS Passthrough
 
-Trong mô hình trực tiếp, Keycloak kết thúc TLS. Với passthrough, proxy chuyển luồng TLS tới Keycloak mà không giải mã HTTP.
+In the direct model, Keycloak terminates TLS. With passthrough, the proxy forwards the TLS stream to Keycloak without decrypting HTTP.
 
 ```text
-Client ===== phiên TLS =====> Keycloak
-                 đi qua proxy TCP nếu có
+Client ===== TLS session =====> Keycloak
+               via TCP proxy if present
 ```
 
-Keycloak phải trình bày chứng thư bao phủ hostname mà client thấy. Proxy không giải mã nên không thể thêm `Forwarded`/`X-Forwarded-*` vào HTTP hoặc lọc đường dẫn HTTP theo cách thông thường. Nếu cần truyền địa chỉ client thật, cơ chế đó phải được thiết kế riêng, chẳng hạn PROXY protocol khi hai phía hỗ trợ và được cấu hình tin cậy.
+Keycloak must present a certificate covering the hostname seen by clients. Because the proxy does not decrypt traffic, it cannot insert `Forwarded`/`X-Forwarded-*` into HTTP or filter HTTP paths in the usual way. If passing the real client address is needed, that mechanism must be designed separately, such as PROXY protocol when both sides support it and are configured with trust.
 
-Không bật chấp nhận forwarded header chỉ vì có một thiết bị được gọi là proxy trong sơ đồ. Cần biết nó thực sự có thể và có nhiệm vụ tạo header nào.
+Do not enable acceptance of forwarded headers just because a device labeled "proxy" appears in the diagram. You must know what headers it can actually generate and is responsible for generating.
 
-### 3.2. Edge termination với backend HTTP
+### 3.2. Edge Termination with HTTP Backend
 
 ```text
 Client ===== TLS =====> Proxy ----- HTTP -----> Keycloak
 ```
 
-Mật khẩu và token được bảo vệ trên chặng công khai, nhưng ở chặng backend vẫn có thể là HTTP. Mô hình này cần ranh giới mạng được đánh giá rõ, giới hạn truy cập backend chỉ từ proxy và kiểm soát nơi có thể đọc lưu lượng sau giải mã.
+Passwords and tokens are protected on the public hop, though the backend hop may still be HTTP. This model requires clearly evaluated network boundaries, restricting backend access strictly to the proxy, and controlling where traffic can be read after decryption.
 
-Nếu yêu cầu tổ chức là mã hóa mọi chặng mạng, mô hình backend HTTP không đáp ứng chỉ bằng cách bật HTTPS ở bên ngoài. Có thể cần re-encryption hoặc một lớp mã hóa tương đương được chứng minh trên chặng đó.
+If organizational policy requires encrypting every network hop, an HTTP backend model does not satisfy that merely by enabling HTTPS externally. Re-encryption or an equivalent proven encryption layer on that hop may be needed.
 
-HTTP redirect sang HTTPS cũng không làm một request đã chứa credential trở nên an toàn hồi tố. Client phải gửi dữ liệu nhạy cảm tới HTTPS ngay từ đầu.
+An HTTP redirect to HTTPS also does not retroactively secure a request that already carried credentials. Clients must send sensitive data to HTTPS from the start.
 
 ### 3.3. Re-encryption
 
@@ -131,20 +131,20 @@ HTTP redirect sang HTTPS cũng không làm một request đã chứa credential 
 Client ===== TLS A =====> Proxy ===== TLS B =====> Keycloak
 ```
 
-Proxy xác minh chứng thư Keycloak trên chặng B. Bật TLS B nhưng cấu hình proxy `verify off` chỉ tạo mã hóa mà thiếu xác minh danh tính máy chủ theo yêu cầu. Một máy chủ giả có thể được chấp nhận nếu chặng mạng bị chuyển hướng.
+The proxy verifies Keycloak's certificate on hop B. Enabling TLS B while setting the proxy to `verify off` only provides encryption without the required server identity verification. A rogue server could be accepted if the network hop is redirected.
 
-Nếu proxy dùng tên backend `keycloak.internal.example.org`, chứng thư backend cần phù hợp tên đó và proxy phải gửi SNI/xác minh tên tương ứng. Chứng thư công khai `sso.example.org` được kiểm tra ở chặng A là một vấn đề riêng.
+If the proxy uses the backend name `keycloak.internal.example.org`, the backend certificate must match that name and the proxy must send the corresponding SNI and perform name verification. The public certificate `sso.example.org` verified on hop A is a separate concern.
 
-Các mô hình proxy và lưu ý tin cậy được mô tả trong [Keycloak: Configuring a reverse proxy](https://www.keycloak.org/server/reverseproxy). Với service mesh, cũng phải vẽ rõ TLS kết thúc ở sidecar hay trong Keycloak và đoạn nào còn plaintext trong cùng workload; không suy từ nhãn mTLS của mesh rằng mọi socket của ứng dụng đều có cùng tính chất.
+Proxy models and trust considerations are documented in [Keycloak: Configuring a reverse proxy](https://www.keycloak.org/server/reverseproxy). With a service mesh, you must also map clearly whether TLS terminates at the sidecar or inside Keycloak and which segments remain plaintext within the same workload; do not infer from a mesh "mTLS" label that every socket in the application has the same properties.
 
-## 4. Cấu hình đầu vào: tách listener khỏi URL công bố
+## 4. Inbound Configuration: Separating Listeners from Published URLs
 
-### 4.1. Cấu hình PEM minh họa
+### 4.1. Illustrative PEM Configuration
 
-Ví dụ phần cấu hình TLS của một node Keycloak tự kết thúc HTTPS:
+Example TLS configuration snippet for a Keycloak node terminating HTTPS itself:
 
 ```ini
-# Chỉ là phần cấu hình liên quan TLS, không phải cấu hình production đầy đủ.
+# TLS-related snippet only, not a complete production configuration.
 KC_HOSTNAME=https://sso.example.org
 KC_HTTP_ENABLED=false
 KC_HTTPS_CERTIFICATE_FILE=/run/keycloak-tls/server-fullchain.pem
@@ -152,127 +152,127 @@ KC_HTTPS_CERTIFICATE_KEY_FILE=/run/keycloak-tls/server-key.pem
 KC_HTTPS_PROTOCOLS=TLSv1.3,TLSv1.2
 ```
 
-Đây là tên biến môi trường của Keycloak, được nền tảng triển khai cấp vào tiến trình. Với file `keycloak.conf` hoặc CLI, dùng tên tùy chọn và cú pháp tương ứng, không sao chép nguyên phần biến môi trường sang mọi định dạng.
+These are Keycloak environment variable names injected into the process by the deployment platform. For `keycloak.conf` or CLI usage, use the corresponding option names and syntax rather than copying environment variable syntax verbatim across every format.
 
-`KC_HOSTNAME=https://...` mô tả URL công bố; nó không tự tạo chứng thư hoặc bật một listener TLS. Chứng thư và private key phải tồn tại ở đường dẫn đúng, có quyền truy cập phù hợp và cặp khóa phải khớp. Các tùy chọn PEM, giao thức và tải lại chứng thư được mô tả trong [Keycloak: Configuring TLS](https://www.keycloak.org/server/enabletls).
+`KC_HOSTNAME=https://...` describes the published URL; it does not generate certificates or enable a TLS listener by itself. The certificate and private key must exist at the right paths with appropriate permissions, and the key pair must match. PEM options, protocols, and certificate reloading are described in [Keycloak: Configuring TLS](https://www.keycloak.org/server/enabletls).
 
-Tập giao thức nêu trên là ví dụ chính sách tương thích phổ biến, không thay thế việc đối chiếu yêu cầu của tổ chức và client thực tế. Không bật lại giao thức lỗi thời chỉ để một client cũ tiếp tục hoạt động mà không có kế hoạch xử lý client đó.
+The protocol set above is an example of a common compatibility policy and does not replace checking organizational requirements and actual clients. Do not re-enable obsolete protocols just to keep one legacy client working without a plan to address that client.
 
-### 4.2. Phần cấu hình khi proxy re-encrypt và tạo X-Forwarded headers
+### 4.2. Configuration Snippet When a Proxy Re-encrypts and Generates X-Forwarded Headers
 
-Ngoài HTTPS backend, ví dụ có thể cần:
+In addition to backend HTTPS, the example may require:
 
 ```ini
 KC_PROXY_HEADERS=xforwarded
 KC_PROXY_TRUSTED_ADDRESSES=192.0.2.10/32
 ```
 
-IP trên là địa chỉ minh họa của proxy. Chỉ dùng tùy chọn được phiên bản triển khai hỗ trợ và dùng dải nguồn thật đủ hẹp. Cần đồng thời:
+The IP above is an illustrative proxy address. Only use options supported by the deployed version and use sufficiently narrow real source ranges. Simultaneously ensure:
 
-- Proxy ghi đè các header được nó chịu trách nhiệm xác lập, không giữ nguyên giá trị client tùy ý gửi lên.
-- Backend chỉ cho phép nguồn kết nối đã thiết kế; không để client đi vòng trực tiếp tới listener.
-- Chọn đúng kiểu `forwarded` hoặc `xforwarded` theo proxy, không bật theo phỏng đoán.
-- Kiểm tra scheme, host và port mà Keycloak sử dụng để tạo URL.
+- The proxy overwrites the headers it is responsible for setting, rather than preserving arbitrary values sent by clients.
+- The backend permits only designed connection sources; do not allow clients to bypass directly to the listener.
+- Choose the exact `forwarded` or `xforwarded` type matching the proxy rather than enabling by guesswork.
+- Verify the scheme, host, and port Keycloak uses to generate URLs.
 
-Những header này ảnh hưởng nhận diện request gốc. Mã hóa TLS giữa proxy và Keycloak không tự làm nội dung một forwarded header do client giả mạo trở nên đáng tin.
+These headers affect identification of the original request. TLS encryption between the proxy and Keycloak does not make the content of a client-forged forwarded header trustworthy.
 
-### 4.3. Các endpoint quản trị và giám sát
+### 4.3. Admin and Monitoring Endpoints
 
-Đăng nhập công khai, quản trị và giám sát có đối tượng truy cập khác nhau. Cần giới hạn network/path cho Admin API, Admin Console và management interface theo thiết kế. Một hostname quản trị riêng không tự tạo ACL chặn mọi đường truy cập khác.
+Public login, administration, and monitoring have different audiences. Network/path restrictions must be applied to the Admin API, Admin Console, and management interface as designed. A dedicated admin hostname does not automatically create an ACL blocking all other access paths.
 
-Health check và metrics không nên bị công bố rộng chỉ vì cần load balancer kiểm tra tình trạng. Kiểm tra TLS và client authentication của health checker nếu cấu hình listener quản lý kế thừa thay đổi. Một thay đổi mTLS có thể làm probe mất kết nối dù người dùng thông thường vẫn được phục vụ.
+Health checks and metrics should not be broadly exposed simply because a load balancer needs health checks. Check TLS and client authentication for health checkers if management listener configuration changes. An mTLS change can break probes even while regular users continue to be served.
 
-## 5. Outbound TLS: kho tin cậy và xác minh hostname
+## 5. Outbound TLS: Truststores and Hostname Verification
 
-### 5.1. Cấp CA cần thiết cho Keycloak
+### 5.1. Provisioning Required CAs to Keycloak
 
-Khi gọi một máy chủ dùng CA nội bộ, Keycloak cần nguồn tin cậy phù hợp. Ví dụ cấp thêm file PEM của CA đã được kiểm soát:
+When calling a server using an internal CA, Keycloak needs an appropriate trust anchor. Example provisioning an additional PEM file for a controlled CA:
 
 ```ini
 KC_TRUSTSTORE_PATHS=/run/keycloak-trust/corporate-ca.pem
 KC_TLS_HOSTNAME_VERIFIER=DEFAULT
 ```
 
-Đường dẫn là ví dụ; chỉ mount các nguồn tin cậy cần thiết. Nếu cấu hình một thư mục, hiểu rõ provider xử lý những file nào và có quét đệ quy hay không để tránh vô tình đưa thêm CA không liên quan.
+The path is illustrative; mount only necessary trust anchors. If configuring a directory, understand which files the provider processes and whether it scans recursively so unrelated CAs are not inadvertently included.
 
-Theo hướng dẫn hiện hành, `tls-hostname-verifier` điều khiển xác minh tên cho HTTPS/SMTP đi ra; lựa chọn `ANY` không phù hợp production. Cấu hình này không áp dụng theo cùng cách cho LDAP secure connections, vốn yêu cầu kiểm tra hostname nghiêm ngặt. Xem [Keycloak: Configuring trusted certificates](https://www.keycloak.org/server/keycloak-truststore).
+According to current documentation, `tls-hostname-verifier` controls name verification for outbound HTTPS/SMTP; the `ANY` option is unsuitable for production. This setting does not apply in the same way to LDAP secure connections, which require strict hostname verification. See [Keycloak: Configuring trusted certificates](https://www.keycloak.org/server/keycloak-truststore).
 
-Không coi `KC_TRUSTSTORE_PATHS` là nút bật TLS cho mọi kết nối. Nó cung cấp nguồn tin cậy; mỗi giao thức vẫn cần được cấu hình sử dụng bảo vệ đường truyền và xác minh đúng.
+Do not treat `KC_TRUSTSTORE_PATHS` as a switch that enables TLS for all connections. It supplies trust anchors; each protocol must still be configured to use transport protection and proper verification.
 
-### 5.2. Không tắt trust manager để sửa lỗi tạm thời
+### 5.2. Do Not Disable the Trust Manager as a Temporary Fix
 
-Nếu thiếu CA hoặc chuỗi trung gian, hướng sửa là cung cấp chuỗi/chính sách tin cậy đúng. Nếu hostname sai, sửa URL, chứng thư hoặc ánh xạ mạng. Nếu chứng thư hết hạn, thay chứng thư.
+If a CA or intermediate chain is missing, the fix is providing the proper chain/trust policy. If the hostname is wrong, fix the URL, certificate, or network mapping. If the certificate has expired, replace the certificate.
 
-Không sửa bằng cách chấp nhận mọi chứng thư hoặc tắt xác minh tên. Hướng dẫn outbound HTTP của Keycloak nêu rõ tùy chọn `disable-trust-manager` không được dùng trong production. Tham khảo [Keycloak: Configuring outgoing HTTP requests](https://www.keycloak.org/server/outgoinghttp).
+Do not fix it by accepting all certificates or disabling name verification. Keycloak's outbound HTTP documentation explicitly states that the `disable-trust-manager` option must not be used in production. Refer to [Keycloak: Configuring outgoing HTTP requests](https://www.keycloak.org/server/outgoinghttp).
 
-Một kết nối bắt tay thành công khi đã bỏ kiểm tra không chứng minh máy chủ thật đang ở phía bên kia. Đó là phép thử đã bỏ đi chính thuộc tính cần xác minh.
+A handshake that succeeds with verification disabled does not prove the real server is on the other side. That is a test that has removed the very property it needed to verify.
 
-### 5.3. TLS không thay thế kiểm soát endpoint
+### 5.3. TLS Does Not Replace Endpoint Controls
 
-Một máy chủ không được phép vẫn có thể có chứng thư hợp lệ cho domain của nó. Vì vậy, cần kiểm soát ai được sửa URL IdP, SMTP, LDAP hoặc callback, đồng thời dùng egress policy và danh sách đích phù hợp.
+An unauthorized server can still hold a valid certificate for its own domain. Therefore, control who can edit IdP, SMTP, LDAP, or callback URLs, while also enforcing egress policies and appropriate destination allowlists.
 
-Nếu có proxy outbound làm TLS inspection, cần xác định CA của proxy, phạm vi giải mã và quyền truy cập log của nó. Keycloak có thể đang xác minh chứng thư do proxy inspection cấp lại, không phải trực tiếp chứng thư của IdP ngoài. Đó là thay đổi chuỗi tin cậy cần được đánh giá, không phải chi tiết mạng vô hại.
+If an outbound proxy performs TLS inspection, identify the proxy's CA, the scope of decryption, and access permissions to its logs. Keycloak may be verifying a certificate re-issued by the inspection proxy rather than the external IdP's certificate directly. That is a trust-chain change requiring evaluation, not a harmless network detail.
 
-## 6. Áp dụng cho từng phụ thuộc
+## 6. Applying to Each Dependency
 
-### 6.1. OIDC, SAML và HTTPS backchannel
+### 6.1. OIDC, SAML, and HTTPS Backchannel
 
-Với IdP ngoài, kiểm tra các endpoint thực sự được gọi: discovery, JWKS, token endpoint, userinfo nếu dùng, metadata hoặc artifact endpoint theo flow. Một URL đầu tiên là HTTPS không bảo đảm mọi URL lấy được từ metadata đều đáp ứng chính sách mong muốn.
+For external IdPs, inspect the endpoints actually called: discovery, JWKS, token endpoint, userinfo if used, and metadata or artifact endpoints per the flow. An initial HTTPS URL does not guarantee every URL fetched from metadata satisfies the desired policy.
 
-Thử một đăng nhập mới tới bước giao tiếp backchannel. Người dùng còn phiên SSO trong Keycloak có thể truy cập ứng dụng mà không chạm IdP ngoài; việc đó không kiểm chứng outbound TLS.
+Test a fresh login through to the backchannel communication step. A user with an existing SSO session in Keycloak may access an application without touching the external IdP; that does not verify outbound TLS.
 
-TLS bảo vệ giao tiếp với endpoint. Xác minh chữ ký ID token/SAML, issuer, audience, state, nonce và các điều kiện giao thức vẫn cần được thực hiện đúng. Không bỏ kiểm tra token vì kết nối token endpoint đã dùng HTTPS.
+TLS protects communication with the endpoint. Signature verification of ID tokens/SAML assertions, issuer, audience, state, nonce, and protocol constraints still must be performed properly. Do not skip token checks just because the token endpoint connection used HTTPS.
 
-### 6.2. LDAP và STARTTLS
+### 6.2. LDAP and STARTTLS
 
-Chọn một phương thức phù hợp máy chủ LDAP:
+Choose a method appropriate for the LDAP server:
 
-- LDAPS thiết lập TLS trước các thao tác LDAP trên kết nối.
-- STARTTLS nâng cấp kết nối LDAP sang TLS trước khi gửi thông tin nhạy cảm theo chính sách đã cấu hình.
+- LDAPS establishes TLS before any LDAP operations on the connection.
+- STARTTLS upgrades an LDAP connection to TLS before sending sensitive information per configured policy.
 
-Cần chứng minh rằng khi không thiết lập được TLS, luồng không tiếp tục gửi bind credential bằng plaintext. Không mặc định STARTTLS luôn bắt buộc chỉ vì một nút trong giao diện đã bật; thử tình huống lỗi ở môi trường kiểm soát.
+Prove that when TLS fails to establish, the flow does not continue sending bind credentials in plaintext. Do not assume STARTTLS is always strictly enforced just because a UI toggle is enabled; test the failure scenario in a controlled environment.
 
-Kiểm tra tên LDAP server, CA tin cậy và chuỗi của từng endpoint/failover replica. Nếu cấu hình nhiều máy chủ, một node đúng chứng thư không đại diện cho tất cả node còn lại.
+Check the LDAP server name, trusted CA, and certificate chain of every endpoint/failover replica. When multiple servers are configured, one node having the right certificate does not speak for all remaining nodes.
 
-Tạo kết nối bind mới khi xác minh. Connection pool đã xác thực trước thay đổi có thể che lỗi chứng thư hoặc credential trên các kết nối mới.
+Create a fresh bind connection when verifying. A connection pool authenticated prior to changes can mask certificate or credential errors on new connections.
 
 ### 6.3. SMTP
 
-Cấu hình TLS ngay khi kết nối hoặc STARTTLS theo mail server. Không bật cả hai tùy chọn một cách máy móc. Xác minh hostname của máy chủ mail và chuỗi CA, rồi tạo phiên SMTP mới, xác thực và gửi thư thử tới hộp thư được kiểm soát.
+Configure immediate TLS upon connection or STARTTLS matching the mail server. Do not blindly enable both options. Verify the mail server hostname and CA chain, then establish a fresh SMTP session, authenticate, and send a test email to a controlled mailbox.
 
-Nếu dùng OAuth token để xác thực gửi thư, có thêm chặng HTTPS tới token endpoint. SMTP TLS thành công không chứng minh chặng lấy token cũng được xác minh đúng.
+If using an OAuth token to authenticate mail sending, there is an additional HTTPS hop to the token endpoint. Successful SMTP TLS does not prove the token-acquisition hop is also properly verified.
 
-Không nhầm SMTP TLS với mã hóa nội dung email từ đầu đến cuối. Nó bảo vệ những chặng truyền được thiết lập, còn mail server vẫn có thể đọc nội dung theo thiết kế dịch vụ.
+Do not confuse SMTP TLS with end-to-end email content encryption. It protects the transport hops established, while the mail server can still read message contents by service design.
 
 ### 6.4. Database
 
-Database chứa dữ liệu nhạy cảm của Keycloak. Bảo vệ kết nối cần **mã hóa và xác minh danh tính máy chủ**, không chỉ chọn một chế độ có chữ `ssl` nhưng chấp nhận mọi chứng thư.
+The database holds sensitive Keycloak data. Connection protection requires **encryption and server identity verification**, not just picking a mode containing the word `ssl` that accepts any certificate.
 
-Các phiên bản Keycloak hỗ trợ cấu hình thống nhất có thể dùng các tùy chọn như sau cho PostgreSQL:
+Keycloak versions supporting unified configuration can use options such as the following for PostgreSQL:
 
 ```ini
-# Phần TLS minh họa, chỉ áp dụng khi phiên bản đang chạy hỗ trợ các tùy chọn này.
+# Illustrative TLS snippet, applicable only when the running version supports these options.
 KC_DB_TLS_MODE=verify-server
 KC_DB_TLS_TRUST_STORE_FILE=/run/keycloak-trust/database-ca.pem
 ```
 
-Cần đối chiếu định dạng file và khả năng theo nhà cung cấp database/phiên bản. Hướng dẫn chính thức nêu chế độ `verify-server` bảo vệ đường truyền và xác minh máy chủ; xem [Keycloak: Configuring the database](https://www.keycloak.org/server/db).
+Verify file formats and capabilities per database vendor/version. Official documentation notes that `verify-server` protects the transport and verifies the server; see [Keycloak: Configuring the database](https://www.keycloak.org/server/db).
 
-Không mặc định truststore cho HTTP sẽ tự áp dụng đúng mọi chế độ database. Nếu phiên bản cũ dùng cấu hình riêng của nhà cung cấp, thực hiện theo tài liệu tương ứng và kiểm thử âm tính. Tránh ghi nhiều lớp tùy chọn mâu thuẫn rồi không biết lớp nào có hiệu lực.
+Do not assume an HTTP truststore automatically applies properly to all database modes. If older versions use vendor-specific parameters, follow the corresponding documentation and run negative tests. Avoid stacking conflicting layers of options where it becomes unclear which layer takes effect.
 
 ### 6.5. mTLS
 
-mTLS thêm xác minh chứng thư client. Cần xác định chứng thư đại diện cho ai, CA nào được tin và quyền nào được cấp sau xác thực. Một client có chứng thư được CA ký không tự động có mọi quyền quản trị hoặc mọi scope.
+mTLS adds client certificate verification. Define who the certificate represents, which CAs are trusted, and what permissions are granted after authentication. A client holding a certificate signed by a trusted CA does not automatically gain all admin privileges or all scopes.
 
-Khi Keycloak nhận mTLS, việc yêu cầu chứng thư là cấu hình listener/triển khai, không phải một nút cách ly riêng cho từng realm. Với proxy kết thúc mTLS, nếu chuyển thông tin chứng thư qua header, phải dùng cơ chế được hỗ trợ, tin proxy xác minh đúng và chặn client giả mạo header hoặc đi vòng backend.
+When Keycloak accepts mTLS, requiring client certificates is a listener/deployment configuration, not a per-realm isolated toggle. With a proxy terminating mTLS, if certificate details are forwarded via headers, use a supported mechanism, trust the proxy to verify properly, and block clients from spoofing headers or bypassing to the backend.
 
-Các chế độ yêu cầu chứng thư và ảnh hưởng tới management interface cần theo [Keycloak: Configuring trusted certificates for mTLS](https://www.keycloak.org/server/mutual-tls). Thử cả client hợp lệ, không có chứng thư và có chứng thư không được tin.
+Certificate requirement modes and their impact on the management interface should follow [Keycloak: Configuring trusted certificates for mTLS](https://www.keycloak.org/server/mutual-tls). Test valid clients, clients without certificates, and clients with untrusted certificates.
 
-## 7. Kiểm chứng bằng công cụ và luồng thực tế
+## 7. Verifying with Tools and Real Flows
 
-### 7.1. Kiểm tra HTTPS không mang credential
+### 7.1. Checking HTTPS Without Sending Credentials
 
-Ví dụ Bash dùng `curl` để đọc discovery công khai:
+Bash example using `curl` to read public discovery:
 
 ```bash
 curl --fail --silent --show-error \
@@ -280,9 +280,9 @@ curl --fail --silent --show-error \
   'https://sso.example.org/realms/learning/.well-known/openid-configuration'
 ```
 
-Không thêm `--insecure` hoặc `-k`. Nếu dùng CA công khai đã có trong nguồn tin cậy của công cụ, có thể không cần `--cacert`. Nguồn tin cậy của `curl` có thể khác của Keycloak, nên kết quả công cụ không thay thế phép thử từ chính workload.
+Do not add `--insecure` or `-k`. If using a public CA already present in the tool's trust store, `--cacert` may be unnecessary. `curl`'s trust store may differ from Keycloak's, so tool results do not replace testing from the workload itself.
 
-Để chọn một IP đích trong kiểm thử mà vẫn giữ hostname và SNI:
+To target a specific IP during testing while preserving hostname and SNI:
 
 ```bash
 curl --fail --silent --show-error \
@@ -291,11 +291,11 @@ curl --fail --silent --show-error \
   'https://sso.example.org/realms/learning/.well-known/openid-configuration'
 ```
 
-IP trên là minh họa. Không dùng kết quả với một node để kết luận mọi IP sau load balancer đều có cấu hình giống nhau.
+The IP above is illustrative. Do not use results from a single node to conclude every IP behind a load balancer has the same configuration.
 
-### 7.2. Kiểm tra bắt tay và hostname
+### 7.2. Checking Handshake and Hostname
 
-Ví dụ với OpenSSL trong môi trường có công cụ tương ứng:
+Example with OpenSSL in an environment with that tool available:
 
 ```bash
 openssl s_client \
@@ -307,123 +307,123 @@ openssl s_client \
   </dev/null
 ```
 
-`-servername` gửi SNI; `-verify_hostname` yêu cầu kiểm tra tên; `-verify_return_error` khiến lỗi xác minh không chỉ bị hiển thị rồi tiếp tục như thể phép thử đã đạt. Đọc cả kết quả xác minh và exit code theo phiên bản công cụ.
+`-servername` sends SNI; `-verify_hostname` enforces name verification; `-verify_return_error` ensures verification errors are not merely printed while continuing as if the test passed. Inspect both the verification output and the exit code according to the tool version.
 
-Công cụ này kiểm tra bắt tay TLS. Nó không thử client authentication OIDC, bind LDAP hoặc quyền gửi email. Cần tiếp tục bằng luồng nghiệp vụ tương ứng.
+This tool verifies the TLS handshake. It does not test OIDC client authentication, LDAP bind, or mail-sending permissions. Follow up with the corresponding business flows.
 
-### 7.3. Ma trận kiểm thử âm tính
+### 7.3. Negative Test Matrix
 
-Thực hiện các trường hợp lỗi bằng endpoint/chứng thư thử trong môi trường kiểm soát; không làm hỏng chứng thư production để chứng minh thiết kế.
+Run failure cases using test endpoints/certificates in a controlled environment; do not break production certificates to prove the design.
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected result |
 |---|---|
-| Chứng thư đúng CA, đúng tên, còn hạn | Bắt tay và luồng hợp lệ thành công |
-| Chứng thư ký bởi CA không được tin | Kết nối thất bại; không gửi tiếp dữ liệu nhạy cảm |
-| Chứng thư đúng CA nhưng sai hostname | Bị từ chối |
-| Chứng thư hết hạn hoặc chưa có hiệu lực | Bị từ chối theo chính sách xác minh |
-| Thiếu intermediate cần thiết | Không dựa vào may mắn từ cache của một client; sửa chuỗi máy chủ |
-| STARTTLS không thiết lập được | Không tiếp tục bằng plaintext với credential |
-| Proxy backend không xác minh chứng thư | Bài kiểm tra phải phát hiện cấu hình không đạt |
-| Client gửi forwarded header giả | Không chi phối scheme/host/IP vượt chính sách tin proxy |
-| mTLS không có hoặc có chứng thư không được tin | Kết quả đúng chế độ bắt buộc đã thiết kế |
-| Endpoint failover dùng chứng thư khác | Vẫn phải được xác minh đầy đủ |
-| Thay chứng thư rồi tạo kết nối mới | Quan sát chứng thư mới và luồng vẫn hoạt động |
+| Certificate with valid CA, valid name, within validity | Handshake and valid flow succeed |
+| Certificate signed by untrusted CA | Connection fails; no sensitive data sent onward |
+| Certificate with valid CA but wrong hostname | Rejected |
+| Expired or not-yet-valid certificate | Rejected per verification policy |
+| Missing required intermediate certificate | Do not rely on luck from a client's cache; fix the server chain |
+| STARTTLS fails to establish | Does not proceed in plaintext with credentials |
+| Backend proxy fails to verify certificate | Test must detect the non-compliant configuration |
+| Client sends forged forwarded headers | Does not override scheme/host/IP beyond proxy trust policy |
+| mTLS missing or presenting untrusted certificate | Outcome matches the designed enforcement mode |
+| Failover endpoint uses a different certificate | Must still be fully verified |
+| Replace certificate then open a new connection | New certificate observed and flow continues working |
 
-Cần thử từ vị trí mạng tương ứng: trình duyệt/ứng dụng, proxy và workload Keycloak. Cùng một hostname có thể đi qua đường mạng hoặc nguồn tin cậy khác nhau ở từng vị trí.
+Test from the corresponding network locations: browser/application, proxy, and Keycloak workload. The same hostname may traverse different network paths or trust stores at each location.
 
-## 8. Thay chứng thư và thay CA không gây gián đoạn bất ngờ
+## 8. Rotating Certificates and CAs Without Unexpected Outages
 
-### 8.1. Thay leaf certificate cùng CA
+### 8.1. Replacing a Leaf Certificate Under the Same CA
 
-Quy trình cơ bản:
+Basic procedure:
 
-1. Cấp chứng thư mới với SAN và mục đích sử dụng đúng, kiểm tra thời hạn và chuỗi.
-2. Bảo vệ private key mới bằng cơ chế cấp bí mật phù hợp; không đưa vào image hoặc Git.
-3. Triển khai cặp chứng thư/khóa nhất quán, tránh trạng thái một file mới và một file cũ.
-4. Áp dụng cơ chế reload hoặc restart được phiên bản và nền tảng hỗ trợ.
-5. Tạo bắt tay mới qua các đường truy cập, kiểm tra chứng thư đang được phục vụ và chạy luồng nghiệp vụ.
-6. Theo dõi lỗi, rồi xử lý bản cũ và bản sao lưu theo chính sách.
+1. Issue the new certificate with proper SANs and key usages; check validity and chain.
+2. Protect the new private key using an appropriate secret-provisioning mechanism; never commit it to an image or Git.
+3. Deploy the certificate/key pair consistently, avoiding a mismatched state of one new file and one old file.
+4. Apply the reload or restart mechanism supported by the version and platform.
+5. Initiate fresh handshakes across access paths, inspect the served certificate, and execute business flows.
+6. Monitor for errors, then handle old copies and backups per policy.
 
-Keycloak có cơ chế tải lại các file TLS thuộc nhóm cấu hình HTTPS theo chu kỳ cấu hình được. Không suy rằng thay file có hiệu lực ngay hoặc chu kỳ đó cũng tải lại mọi nguồn tin cậy outbound. Đối chiếu [hướng dẫn TLS](https://www.keycloak.org/server/enabletls) và quy trình của proxy/secret distributor đang dùng.
+Keycloak provides a mechanism to reload TLS files in the HTTPS configuration group at a configurable interval. Do not assume replacing a file takes effect immediately or that the same interval reloads every outbound trust anchor. Cross-check [Keycloak TLS documentation](https://www.keycloak.org/server/enabletls) and the procedures of your proxy/secret distributor.
 
-Kết nối keep-alive hoặc TLS session đã tồn tại có thể che việc một listener vẫn dùng chứng thư cũ. Phải có phép thử tạo kết nối mới; một request đi trên socket cũ không đủ.
+Keep-alive connections or existing TLS sessions can mask that a listener is still serving the old certificate. Tests must establish new connections; a single request over an existing socket is insufficient.
 
-### 8.2. Thay CA cần cửa sổ tin cậy chuyển tiếp
+### 8.2. Replacing a CA Requires a Transition Trust Window
 
-Khi thay CA nội bộ:
+When rotating an internal CA:
 
 ```text
-Bổ sung tin cậy CA mới tại các client
-    -> xác minh CA mới đã tới mọi node
-    -> thay chứng thư máy chủ sang chuỗi mới
-    -> thử kết nối mới và các đường failover
-    -> xác nhận không còn phụ thuộc chuỗi cũ
-    -> loại CA cũ theo phạm vi và chính sách
+Add trust for the new CA on clients
+    -> verify the new CA has reached every node
+    -> replace server certificates with the new chain
+    -> test new connections and failover paths
+    -> confirm no remaining dependencies on the old chain
+    -> remove the old CA per scope and policy
 ```
 
-Nếu đổi chứng thư máy chủ trước khi client tin CA mới, có thể làm mọi kết nối mới thất bại. Nếu giữ CA cũ vô hạn, bạn duy trì một nguồn tin cậy không còn cần thiết. Danh sách client bao gồm proxy, Keycloak, ứng dụng, health checker và công cụ vận hành liên quan.
+Switching server certificates before clients trust the new CA can cause all new connections to fail. Keeping the old CA indefinitely retains an unnecessary trust anchor. The client inventory includes proxies, Keycloak, applications, health checkers, and relevant operational tools.
 
-Chú ý chuỗi trung gian, cross-signing và những nguồn tin cậy mặc định khác. Xóa một file CA không nhất thiết loại mọi đường xây dựng chuỗi tới cùng danh tính. Nếu CA bị xâm phạm, cần ứng cứu và rút tin cậy có kiểm chứng, thay vì chỉ chờ hết cửa sổ thông thường.
+Watch for intermediate chains, cross-signing, and other default trust anchors. Removing one CA file does not necessarily eliminate every path building a chain to the same identity. If a CA is compromised, perform incident response and verifiable trust revocation rather than waiting out a normal transition window.
 
-### 8.3. Thu hồi và chính sách chứng thư
+### 8.3. Revocation and Certificate Policies
 
-Không mặc định mọi client, mọi giao thức đều tự kiểm tra OCSP/CRL với cùng hành vi khi dịch vụ thu hồi không truy cập được. Cần biết khả năng và chính sách của từng thành phần nếu tổ chức yêu cầu kiểm tra thu hồi.
+Do not assume every client and protocol automatically checks OCSP/CRL with the same behavior when revocation services are unreachable. Know the capabilities and policies of each component if organizational policy requires revocation checks.
 
-Đồng hồ hệ thống, nguồn CA, đường mạng tới dịch vụ phụ trợ và nguồn phân phối chứng thư đều là phụ thuộc vận hành. Theo dõi chúng bên cạnh ngày hết hạn của leaf certificate.
+System clocks, CA sources, network paths to auxiliary services, and certificate distribution sources are all operational dependencies. Monitor them alongside leaf certificate expiration dates.
 
-## 9. Chẩn đoán lỗi theo từng lớp
+## 9. Layer-by-Layer Troubleshooting
 
-| Triệu chứng | Câu hỏi cần kiểm tra | Hướng xử lý |
+| Symptom | Questions to check | Remediation direction |
 |---|---|---|
-| Trình duyệt đúng, Keycloak gọi IdP lỗi | Hai bên có cùng nguồn CA và đường mạng không? | Kiểm tra truststore của workload và endpoint outbound |
-| Chỉ một số request lỗi sau thay cert | Có node/proxy hoặc kết nối cũ chưa cập nhật không? | Thử từng đường/node bằng kết nối mới |
-| Chuỗi không được tin | Thiếu CA, intermediate hay dùng sai file? | Sửa chuỗi trình bày và nguồn tin cậy đã duyệt |
-| Hostname mismatch | URL, SNI và SAN có khớp không? | Sửa danh tính/endpoint, giữ xác minh tên |
-| TLS thành công nhưng 401/403 | Credential/giao thức/quyền có đúng không? | Chẩn đoán lớp xác thực và phân quyền riêng |
-| LDAP/SMTP TCP kết nối được nhưng luồng lỗi | Có bind/authentication mới và TLS bắt buộc không? | Thử các bước giao thức sau kết nối |
-| URL callback thành HTTP hoặc host nội bộ | Hostname và forwarded headers có đúng không? | Sửa URL công bố và chuỗi tin proxy |
-| Health check mất sau bật mTLS | Probe có chứng thư và tin cậy đúng không? | Cập nhật cấu hình giao diện quản lý/probe theo thiết kế |
-| API/JWKS lỗi dù chứng thư công khai còn hạn | Chặng backend hoặc CA nội bộ có hết hạn không? | Kiểm kê toàn bộ chặng, không chỉ chứng thư bên ngoài |
+| Browser works, Keycloak calling IdP fails | Do both sides share the same CA source and network path? | Check workload truststore and outbound endpoint |
+| Only some requests fail after cert rotation | Are there un-updated nodes/proxies or old connections? | Test each path/node with fresh connections |
+| Chain untrusted | Missing CA, intermediate, or wrong file used? | Fix presented chain and approved trust anchor |
+| Hostname mismatch | Do URL, SNI, and SAN match? | Fix identity/endpoint while keeping name verification |
+| TLS succeeds but 401/403 returned | Are credentials/protocol/permissions right? | Diagnose authentication and authorization layers separately |
+| LDAP/SMTP TCP connects but flow fails | Is there a fresh bind/auth and mandatory TLS? | Test post-connection protocol steps |
+| Callback URL becomes HTTP or internal host | Are hostname and forwarded headers right? | Fix published URL and proxy trust chain |
+| Health check fails after enabling mTLS | Does the probe have proper certificate and trust? | Update management interface/probe config per design |
+| API/JWKS fails despite valid public cert | Did a backend hop or internal CA expire? | Inventory every hop, not just external certificates |
 
-Log nên ghi endpoint được phép, loại lỗi, node, thời điểm và mã tương quan. Không ghi mật khẩu, cookie, authorization code hay token đầy đủ. Khi tăng mức debug TLS, đánh giá lượng thông tin được ghi và giới hạn thời gian/người truy cập.
+Logs should record authorized endpoints, error types, node, timestamp, and correlation IDs. Do not log passwords, cookies, authorization codes, or full tokens. When increasing TLS debug levels, evaluate the volume of logged data and restrict duration/access.
 
-Không dùng việc tắt TLS verification làm cách phân loại lỗi rồi để nguyên trong cấu hình. Có thể xác định nguyên nhân bằng chứng thư, truststore và công cụ chẩn đoán mà vẫn giữ yêu cầu an ninh.
+Never use disabling TLS verification as a triage technique and leave it in configuration. Root causes can be identified using certificates, truststores, and diagnostic tools while preserving security requirements.
 
-## 10. Bài tập áp dụng
+## 10. Applied Exercise
 
-Hệ thống có cấu trúc:
+A system has the following setup:
 
-- Người dùng truy cập `https://sso.example.org` qua reverse proxy.
-- Proxy chuyển tiếp HTTP tới Keycloak trong một subnet dùng chung.
-- Keycloak kết nối LDAP qua LDAPS nhưng IdP thử nghiệm được cấu hình bỏ xác minh chứng thư.
-- Database bật mã hóa nhưng client chưa xác minh đầy đủ danh tính máy chủ.
-- Chứng thư proxy sắp hết hạn trong khi chứng thư LDAP sẽ hết hạn vào tuần sau.
+- Users access `https://sso.example.org` through a reverse proxy.
+- The proxy forwards HTTP to Keycloak inside a shared subnet.
+- Keycloak connects to LDAP over LDAPS, but a test IdP was configured to skip certificate verification.
+- The database enables encryption, yet the client does not fully verify server identity.
+- The proxy certificate is about to expire while the LDAP certificate expires next week.
 
-**Yêu cầu:** xác định các khoảng trống và lập thứ tự sửa có thể kiểm chứng.
+**Task:** Identify the gaps and establish a verifiable remediation sequence.
 
-**Hướng phân tích:**
+**Analysis approach:**
 
-1. Vẽ riêng chặng người dùng→proxy và proxy→Keycloak. Đánh giá backend HTTP theo yêu cầu mã hóa, quyền subnet và nguy cơ đi vòng; chuyển re-encryption hoặc cơ chế bảo vệ phù hợp nếu cần.
-2. Bỏ cấu hình không xác minh IdP bằng cách cấp CA/chuỗi đúng và sửa hostname, rồi thử đăng nhập broker mới. Không dùng phiên SSO cũ làm bằng chứng.
-3. Cấu hình database để xác minh máy chủ, dùng đúng nguồn tin cậy và thử kết nối mới, bao gồm failover.
-4. Thay chứng thư proxy và LDAP theo các lịch riêng; kiểm tra SAN, chuỗi, triển khai/reload và phép thử sau thay.
-5. Kiểm tra forwarded headers, nguồn proxy được tin và chặn truy cập trực tiếp backend.
-6. Bổ sung theo dõi thời hạn cho mọi chứng thư trong sơ đồ, không chỉ chứng thư trình duyệt nhìn thấy.
+1. Map the user→proxy and proxy→Keycloak hops separately. Evaluate backend HTTP against encryption requirements, subnet privileges, and bypass risks; switch to re-encryption or appropriate protection if required.
+2. Remove the non-verifying IdP setting by supplying the right CA/chain and fixing the hostname, then test a fresh broker login. Do not use an existing SSO session as evidence.
+3. Configure the database to verify the server, supply the right trust anchor, and test fresh connections including failover.
+4. Rotate the proxy and LDAP certificates on separate schedules; verify SANs, chains, deployment/reload, and post-rotation tests.
+5. Check forwarded headers, trusted proxy sources, and block direct backend access.
+6. Add expiration monitoring for every certificate in the diagram, not just the one visible to browsers.
 
-Mẫu kiểm kê tối thiểu cho mỗi chặng:
+Minimum inventory template for each hop:
 
 ```text
-Nguồn -> đích:
-Giao thức và hostname đích:
-TLS kết thúc ở đâu:
-Danh tính chứng thư/SAN và CA:
-Ai xác minh chuỗi và hostname:
-Kho tin cậy thực tế:
-Có mTLS không, danh tính client là gì:
-Phương thức reload và kiểm thử kết nối mới:
-Ngày hết hạn và chủ sở hữu:
-Bằng chứng kiểm thử hợp lệ/sai CA/sai hostname:
-Ngoại lệ còn lại và người chịu trách nhiệm:
+Source -> target:
+Protocol and target hostname:
+Where TLS terminates:
+Certificate identity/SAN and CA:
+Who verifies chain and hostname:
+Actual truststore:
+Is mTLS used, what is the client identity:
+Reload method and fresh-connection test:
+Expiration date and owner:
+Test evidence for valid/wrong CA/wrong hostname:
+Remaining exceptions and accountable owner:
 ```
 
-Một cấu hình TLS production đạt yêu cầu cần có bằng chứng cho **từng chặng**, **từng bên xác minh** và **từng vòng đời chứng thư**. Trang đăng nhập mở được qua HTTPS là điểm khởi đầu; việc bảo vệ phải kéo dài tới các kết nối backend và những hệ thống mà Keycloak tin cậy khi quản lý danh tính.
+A production-ready TLS configuration needs evidence for **every hop**, **every verifying party**, and **every certificate lifecycle**. Opening the login page over HTTPS is only the starting point; protection must extend to backend connections and the systems Keycloak trusts when managing identities.

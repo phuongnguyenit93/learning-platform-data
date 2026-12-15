@@ -1,131 +1,131 @@
-# Entropy của reset token: tạo bí mật không thể đoán để đặt lại mật khẩu
+# Reset Token Entropy: Creating Unpredictable Secrets for Password Reset
 
-## 1. Reset token là gì và vì sao entropy quyết định độ an toàn?
+## 1. What Is a Reset Token and Why Does Entropy Determine Security?
 
-Khi người dùng quên mật khẩu, máy chủ **không thể giải mã password hash để lấy lại mật khẩu cũ**. Thay vào đó, dịch vụ cho phép người dùng chứng minh quyền kiểm soát một kênh khôi phục đã đăng ký, chẳng hạn hộp thư điện tử, rồi chọn **mật khẩu mới**. Một cách phổ biến là gửi liên kết chứa **reset token**: một chuỗi bí mật có thời hạn, có thể dùng một lần để mở quy trình đặt lại.
+When a user forgets their password, the server **cannot decrypt the password hash to recover the old password**. Instead, the service lets the user prove control over a registered recovery channel, such as an email inbox, and then choose a **new password**. One common method is sending a link containing a **reset token**: a time-limited, single-use secret string that opens the reset workflow.
 
-Nếu token quá dễ đoán, kẻ tấn công có thể thử tìm một token hợp lệ và đổi mật khẩu mà không cần biết mật khẩu cũ. Ví dụ, một đường dẫn khôi phục chứa `?token=123456` hoặc `?token=user_1001_2026` không an toàn chỉ vì nó trông giống “mã xác minh”.
+If the token is too easy to guess, an attacker can try values until finding a valid token and change the password without knowing the old password. For example, a recovery link containing `?token=123456` or `?token=user_1001_2026` is not secure merely because it looks like a "verification code."
 
-**Entropy** mô tả lượng bất định của một giá trị ngẫu nhiên. Với reset token, cần quan tâm đặc biệt đến mức độ **khó dự đoán đối với kẻ tấn công**: token phải được chọn từ không gian đủ lớn bằng nguồn ngẫu nhiên có chất lượng mật mã, không được suy ra từ ID người dùng, thời gian hay quy luật dễ tái hiện.
+**Entropy** describes the uncertainty of a random value. For reset tokens, what matters specifically is **unpredictability to an attacker**: the token must be drawn from a sufficiently large space using a cryptographically strong randomness source, never derived from user IDs, timestamps, or reproducible patterns.
 
-Bài **“Entropy của reset token”** thuộc chương **Đặt lại mật khẩu** trong mô-đun **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING**. Bài liên hệ giữa khôi phục tài khoản và toàn bộ vòng đời lưu/xác minh mật khẩu: Argon2id, bcrypt, scrypt, PBKDF2, salt, work factor, nâng cấp hash và bảo vệ luồng đăng nhập.
+This lesson **"Reset Token Entropy"** belongs to the **Password Reset** chapter of the **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING** module. It connects account recovery to the entire password storage and verification lifecycle: Argon2id, bcrypt, scrypt, PBKDF2, salts, work factors, hash upgrades, and login flow protection.
 
-Kết thúc bài, người học cần:
+By the end of this lesson, you should be able to:
 
-1. Phân biệt **độ dài chuỗi**, **entropy tính theo bit** và **tính khó đoán thực tế**.
-2. Tạo reset token bằng **CSPRNG** với số byte ngẫu nhiên đủ lớn.
-3. Ước lượng xác suất đoán đúng token dưới một số giả định rõ ràng.
-4. Lưu **digest của token** phía máy chủ, thay vì lưu token rõ; biết vì sao token ngẫu nhiên khác mật khẩu do con người chọn.
-5. Thiết kế token có **mục đích riêng, hạn dùng, dùng một lần, chống lộ qua log/URL** và thu hồi an toàn khi thay mật khẩu.
+1. Distinguish **string length**, **entropy in bits**, and **practical unpredictability**.
+2. Generate reset tokens using a **CSPRNG** with a sufficiently large number of random bytes.
+3. Estimate the probability of guessing a token under clear assumptions.
+4. Store a **token digest** server-side instead of the plaintext token, and understand why random tokens differ from human-chosen passwords.
+5. Design tokens with **a dedicated purpose, expiration, single-use semantics, protection against log/URL leakage**, and safe revocation upon password change.
 
-**Quy tắc khởi đầu:** với reset link dạng *bearer token* do máy chủ sinh, dùng một giá trị ngẫu nhiên mạnh, ví dụ **32 byte từ CSPRNG (256 bit)**; mã hóa URL-safe chỉ để truyền tải. Con số này là một lựa chọn thực hành thận trọng, không phải bằng chứng rằng hệ thống đã an toàn nếu các khâu gửi, lưu và sử dụng token bị lỗi.
+**Starting rule:** for a server-generated *bearer token* reset link, use a strong random value such as **32 bytes from a CSPRNG (256 bits)**; URL-safe encoding is only for transport. This number is a conservative practical choice, not proof that the system is secure if token delivery, storage, or consumption is flawed.
 
-## 2. Ba khái niệm không được nhầm lẫn
+## 2. Three Concepts Not to Confuse
 
-### 2.1. Độ dài chuỗi không đồng nghĩa entropy
+### 2.1. String Length Does Not Equal Entropy
 
-Một token 64 ký tự có thể vẫn rất dễ đoán:
+A 64-character token can still be trivial to guess:
 
 ```text
 reset-000000000000000000000000000000000000000000000000000000000001
 ```
 
-Chuỗi dài, nhưng phần biến thiên thực tế chỉ là một số đếm. Kẻ tấn công có thể đoán các giá trị kế tiếp.
+The string is long, yet the only varying part is a counter. An attacker can predict subsequent values.
 
-Trong khi đó, nếu chọn **32 byte độc lập và đồng đều** từ CSPRNG, không gian giá trị có `2^256` khả năng. Khi biểu diễn 32 byte này bằng Base64URL, chuỗi thường dài **43 ký tự** không có dấu `=` ở cuối, nhưng entropy vẫn đến từ **256 bit ngẫu nhiên ban đầu**, không phải từ việc chuỗi nhìn phức tạp.
+By contrast, if you draw **32 independent, uniform bytes** from a CSPRNG, the value space has `2^256` possibilities. When those 32 bytes are represented in Base64URL, the string is typically **43 characters** without trailing `=` padding, yet its entropy comes from the **original 256 random bits**, not from looking complicated.
 
-### 2.2. Entropy lý tưởng và min-entropy
+### 2.2. Ideal Entropy and Min-Entropy
 
-Nếu một giá trị có `n` bit ngẫu nhiên độc lập, phân bố đồng đều, mỗi giá trị cụ thể có xác suất `1/2^n`. Khi đó có thể nói token có `n` bit entropy.
+If a value has `n` independent, uniformly distributed random bits, each specific value has probability `1/2^n`. In that case, the token has `n` bits of entropy.
 
-Trong thực tế, token được tạo bởi bộ sinh lỗi, dùng seed dễ đoán hoặc được cắt còn một phần rất ngắn **không đạt entropy kỳ vọng**, dù hàm xuất ra đúng số ký tự. Một khái niệm hữu ích là **min-entropy**:
+In practice, tokens created by a buggy generator, a predictable seed, or heavily truncated outputs **do not achieve their nominal entropy**, even when the function returns the expected character count. A useful metric is **min-entropy**:
 
 ```text
 H_min(X) = -log2(max_x Pr[X = x])
 ```
 
-Nó tập trung vào giá trị **dễ đoán nhất** trong phân bố. Nếu một bộ sinh nghiêng mạnh về một vài kết quả, kẻ tấn công có thể ưu tiên các kết quả đó; entropy thực tế thấp hơn số bit trên giấy.
+It focuses on the **most probable** outcome in the distribution. If a generator is heavily biased toward a few outputs, an attacker can prioritize them; real-world entropy is lower than the nominal bit count on paper.
 
-Không cần tự tính min-entropy của hệ điều hành trong mỗi request. Hành động đúng ở tầng ứng dụng là **sử dụng API CSPRNG đáng tin**, tránh seed tự chọn và không làm mất entropy bằng việc cắt/biến đổi đầu ra một cách bất cẩn.
+You do not need to compute the operating system's min-entropy on every request. The right application-layer action is to **use a trusted CSPRNG API**, avoid custom seeds, and never discard entropy by carelessly truncating or transforming the output.
 
-### 2.3. Mã hóa biểu diễn không tạo thêm bí mật
+### 2.3. Encoding Does Not Create Additional Secrecy
 
-| Biểu diễn | Công dụng | Có làm token khó đoán hơn không? |
+| Representation | Purpose | Does it make the token harder to guess? |
 | --- | --- | --- |
-| **Hex** | Biểu diễn mỗi byte thành hai ký tự hex | Không; 32 byte ngẫu nhiên thành 64 ký tự hex nhưng vẫn 256 bit entropy |
-| **Base64URL** | Biểu diễn byte gọn, dùng được trong URL | Không; 32 byte thành khoảng 43 ký tự, entropy không đổi |
-| **Base64 thông thường** | Truyền byte dưới dạng text | Không; có thể chứa `+`, `/`, `=` cần xử lý trong URL |
-| **SHA-256 của token** | Tạo digest một chiều để lưu phía server | Không tạo entropy từ giá trị dễ đoán; chỉ hữu ích khi đầu vào đã có entropy cao |
-| **Mã hóa có khóa** | Bảo vệ một dữ liệu cần khôi phục | Không thay thế sinh token ngẫu nhiên; tăng phức tạp quản lý khóa |
+| **Hex** | Represents each byte as two hex characters | No; 32 random bytes become 64 hex chars, still 256 bits of entropy |
+| **Base64URL** | Compact byte representation safe for URLs | No; 32 bytes become about 43 chars, entropy unchanged |
+| **Standard Base64** | Transports bytes as text | No; may contain `+`, `/`, `=` which require URL handling |
+| **SHA-256 of token** | Produces a one-way digest for server storage | Does not create entropy from a predictable input; useful only when input already has high entropy |
+| **Keyed encryption** | Protects data that must be recovered | Does not replace random token generation; adds key-management complexity |
 
-Đừng lấy một giá trị yếu như `user_id + timestamp`, băm SHA-256 rồi kết luận nó có 256 bit entropy. Hàm băm không thể tự tạo thêm bất định mà đầu vào không có.
+Never take a weak input like `user_id + timestamp`, hash it with SHA-256, and claim it has 256 bits of entropy. A hash function cannot manufacture uncertainty that does not exist in its input.
 
-## 3. Sức mạnh token dưới góc nhìn xác suất
+## 3. Token Strength from a Probabilistic Perspective
 
-Với một token phân bố đều có `H` bit entropy, nếu kẻ tấn công thử `q` giá trị **khác nhau**, xác suất thành công khi đoán một token cụ thể xấp xỉ:
+Given a uniformly distributed token with `H` bits of entropy, if an attacker tries `q` **distinct** values, the probability of guessing a specific target token is approximately:
 
 ```text
-P(đoán đúng) = min(q, 2^H) / 2^H
+P(guess) = min(q, 2^H) / 2^H
 
-Khi q << 2^H:
-P(đoán đúng) ≈ q / 2^H
+When q << 2^H:
+P(guess) ≈ q / 2^H
 ```
 
-Đây là mô hình đơn giản, giả định token thật sự ngẫu nhiên và không bị lộ qua email, log, trình duyệt hay công cụ bên thứ ba. Tấn công vào nguồn token bị rò rỉ **không cần đoán**, nên xác suất cực nhỏ của brute force không bảo vệ được kênh truyền bị chiếm quyền.
+This is a simplified model assuming the token is truly random and has not leaked via email, logs, browsers, or third-party tools. Attacking a leaked token source **requires no guessing**, so negligible brute-force probability does not protect a compromised delivery channel.
 
-### 3.1. Ví dụ minh họa
+### 3.1. Illustrative Examples
 
-Giả sử một endpoint cho phép tối đa **1 triệu phép thử độc lập** đối với *một token mục tiêu*. Khi đó:
+Suppose an endpoint allows at most **1 million independent attempts** against *one target token*. Then:
 
-| Không gian token giả định | Entropy lý tưởng | Xác suất đoán đúng trong 1 triệu lần thử |
+| Assumed token space | Ideal entropy | Guessing probability within 1 million attempts |
 | --- | ---: | ---: |
-| Mã số 6 chữ số từ 000000 đến 999999 | `log2(10^6) ≈ 19,93` bit | Nếu thử đủ một triệu mã thì có thể bao phủ **100%** không gian |
-| Token ngẫu nhiên 64 bit | 64 bit | Khoảng `5,4 × 10^-14` |
-| Token ngẫu nhiên 128 bit | 128 bit | Khoảng `2,9 × 10^-33` |
-| Token ngẫu nhiên 256 bit | 256 bit | Khoảng `8,6 × 10^-72` |
+| 6-digit code from 000000 to 999999 | `log2(10^6) ≈ 19.93` bits | Trying all one million codes covers **100%** of the space |
+| 64-bit random token | 64 bits | Roughly `5.4 × 10^-14` |
+| 128-bit random token | 128 bits | Roughly `2.9 × 10^-33` |
+| 256-bit random token | 256 bits | Roughly `8.6 × 10^-72` |
 
-Các xác suất chỉ minh họa **đoán một token không bị lộ**, không tính số token còn hiệu lực khác, quyền tạo request, giới hạn tốc độ, thời hạn sử dụng hay lỗi của bộ sinh. Nếu có `M` token hợp lệ độc lập và kẻ tấn công chấp nhận đoán trúng *bất kỳ token nào*, một xấp xỉ thô khi xác suất nhỏ là `q × M / 2^H`. Cần định nghĩa rõ mục tiêu tấn công trước khi sử dụng công thức.
+These probabilities only illustrate **guessing one uncompromised token**, ignoring other active tokens, request creation privileges, rate limits, lifetimes, or generator bugs. If `M` independent valid tokens exist and an attacker is satisfied guessing *any of them*, a rough small-probability approximation is `q × M / 2^H`. Define the attack model clearly before applying the formula.
 
-### 3.2. Token reset dạng link và mã OTP ngắn là hai thiết kế khác nhau
+### 3.2. Link-Based Reset Tokens and Short OTP Codes Are Different Designs
 
-Một **reset link bí mật dài** có thể chứa 128–256 bit hoặc nhiều hơn, phù hợp cho URL và quản lý bởi trình duyệt/email. Một **mã OTP sáu chữ số** chỉ có khoảng 20 bit entropy lý tưởng; nếu dùng nó cho khôi phục, bắt buộc có các giới hạn thử rất chặt, thời hạn ngắn, ràng buộc theo tài khoản/phiên và thiết kế kiểm soát lạm dụng phù hợp.
+A **long secret reset link** can carry 128–256 bits or more, suited for URLs handled by browsers and email. A **six-digit OTP code** has only about 20 bits of ideal entropy; if used for recovery, it strictly requires very tight attempt limits, short lifetimes, account/session binding, and proper abuse controls.
 
-Không nên quảng bá mã sáu chữ số là “256 bit” chỉ vì phía server lưu `SHA256(code)`. Băm mã ngắn không tăng entropy nguồn; database leak và việc thử mã có những rủi ro riêng.
+Never advertise a six-digit code as "256-bit" simply because the server stores `SHA256(code)`. Hashing a short code does not increase source entropy; database leaks and online guessing carry distinct risks.
 
-### 3.3. UUID và chuỗi có cấu trúc
+### 3.3. UUIDs and Structured Strings
 
-UUID phiên bản 4 ngẫu nhiên có khoảng **122 bit ngẫu nhiên** do một số bit dành cho phiên bản và biến thể. Trong nhiều bối cảnh điều đó có thể khó đoán, nhưng **không cần dựa vào định dạng UUID để làm reset token** khi API CSPRNG cho phép sinh trực tiếp 32 byte. Các phiên bản UUID dựa trên thời gian/định danh có tính chất khác nhau, không nên coi mọi UUID là secret không dự đoán được.
+Random version-4 UUIDs contain roughly **122 random bits** because some bits encode the version and variant. In many contexts that can be hard to guess, yet **there is no need to rely on UUID formatting for reset tokens** when CSPRNG APIs can directly generate 32 bytes. Time- or identifier-based UUID versions have different properties; never treat all UUIDs as unpredictable secrets.
 
-## 4. Tạo reset token bằng CSPRNG
+## 4. Generating Reset Tokens with a CSPRNG
 
-### 4.1. Nguồn ngẫu nhiên mật mã
+### 4.1. Cryptographic Randomness Sources
 
-**CSPRNG** (*cryptographically secure pseudorandom number generator*) là nguồn ngẫu nhiên được thiết kế cho mục tiêu mật mã. Ngôn ngữ và hệ điều hành thường cung cấp API bảo mật chuyên dụng:
+A **CSPRNG** (*cryptographically secure pseudorandom number generator*) is a randomness source designed for cryptographic purposes. Languages and operating systems provide dedicated security APIs:
 
-| Môi trường | API thường dùng | Điều cần tránh |
+| Environment | Commonly used API | What to avoid |
 | --- | --- | --- |
-| Python | `secrets.token_bytes`, `secrets.token_urlsafe` | `random.random()`, `random.randint()` để sinh bí mật |
+| Python | `secrets.token_bytes`, `secrets.token_urlsafe` | `random.random()`, `random.randint()` for generating secrets |
 | Node.js | `crypto.randomBytes` | `Math.random()` |
-| Trình duyệt hiện đại | `crypto.getRandomValues` khi thật sự cần ngẫu nhiên client | `Math.random()` |
-| Java | `java.security.SecureRandom` dùng đúng cách | `java.util.Random` cho token bảo mật |
+| Modern browsers | `crypto.getRandomValues` when client randomness is truly needed | `Math.random()` |
+| Java | `java.security.SecureRandom` used properly | `java.util.Random` for security tokens |
 
-Với **reset token phía server**, ưu tiên sinh token tại **backend tin cậy**. Không dựa vào client để quyết định token và không cho client tự chọn token “ngẫu nhiên” rồi gửi lên tạo bản ghi reset.
+For **server-side reset tokens**, prefer generating tokens on a **trusted backend**. Never rely on the client to pick the token, and never let the client submit a self-chosen "random" token to create a reset record.
 
-### 4.2. Ví dụ Python tạo token 256 bit
+### 4.2. Python Example Creating a 256-Bit Token
 
 ```python
 import secrets
 
-# 32 BYTE ngẫu nhiên CSPRNG = 256 BIT trước khi mã hóa.
+# 32 CSPRNG random BYTES = 256 BITS before encoding.
 reset_token = secrets.token_urlsafe(32)
 
-print(len(reset_token))  # Thường 43 ký tự Base64URL không padding.
-# KHÔNG print/log reset_token trong production.
+print(len(reset_token))  # Usually 43 unpadded Base64URL characters.
+# DO NOT print/log reset_token in production.
 ```
 
-Tuy `token_urlsafe(32)` trả **chuỗi**, tham số `32` là **số byte ngẫu nhiên**, không phải số ký tự. Tránh nhầm `token_urlsafe(32)` với một API tự tạo “32 ký tự ngẫu nhiên” theo bộ ký tự yếu.
+Although `token_urlsafe(32)` returns a **string**, the argument `32` specifies **random bytes**, not characters. Avoid confusing `token_urlsafe(32)` with a custom generator producing "32 random characters" from a weak alphabet.
 
-Một lựa chọn tương đương về entropy nguồn là:
+An equivalent option in terms of source entropy is:
 
 ```python
 import base64
@@ -135,46 +135,46 @@ raw = secrets.token_bytes(32)
 reset_token = base64.urlsafe_b64encode(raw).rstrip(b"=").decode("ascii")
 ```
 
-Chỉ sử dụng một đường sinh/encode đã được kiểm thử; **không** biến token bằng cách lấy vài ký tự cuối, ép thành số ngắn, thay ký tự tùy ý hoặc dùng timestamp làm “bổ sung entropy”.
+Use only a single tested generation/encoding path; **never** alter the token by taking the last few characters, coercing it into a short number, substituting characters arbitrarily, or mixing in a timestamp to "add entropy."
 
-## 5. Không cần lưu token rõ trong database
+## 5. No Need to Store Plaintext Tokens in the Database
 
-Reset token dạng bearer cho phép người đang giữ token thực hiện một hành động nhạy cảm. Nếu database chứa **token rõ**, người chỉ có quyền đọc bảng reset có thể dùng ngay token còn hiệu lực để đổi mật khẩu.
+A bearer reset token lets anyone holding it perform a sensitive action. If the database holds **plaintext tokens**, anyone with read access to the reset table can immediately use active tokens to change passwords.
 
-Một cách lưu tốt là chỉ giữ **digest một chiều** của token ngẫu nhiên:
+A better approach is to store only a **one-way digest** of the random token:
 
 ```text
-Server phát hành:
-  token = CSPRNG(32 byte) -> mã hóa Base64URL
+Server issues:
+  token = CSPRNG(32 bytes) -> encode Base64URL
   token_hash = SHA256(ASCII(token))
-  Lưu: account_id, purpose, token_hash, expires_at, used_at, metadata
-  Gửi: reset link chứa token rõ qua kênh khôi phục đã đăng ký
+  Store: account_id, purpose, token_hash, expires_at, used_at, metadata
+  Send: reset link containing plaintext token via registered recovery channel
 
-Server nhận token:
-  candidate_hash = SHA256(ASCII(token người dùng trình lên))
-  Tra cứu bản ghi reset hợp lệ khớp candidate_hash
-  Chỉ dùng một lần, trong hạn và đúng mục đích
+Server receives token:
+  candidate_hash = SHA256(ASCII(submitted token))
+  Look up valid reset record matching candidate_hash
+  Allow single use only, within expiration and matching purpose
 ```
 
-### 5.1. Vì sao SHA-256 phù hợp ở đây nhưng không phù hợp để lưu mật khẩu?
+### 5.1. Why Is SHA-256 Appropriate Here but Inappropriate for Storing Passwords?
 
-**Mật khẩu** do con người chọn có entropy không đồng đều, có thể nằm trong danh sách phổ biến. Nếu lưu `SHA256(password)`, kẻ tấn công có database có thể đoán ngoại tuyến rất nhanh. Vì vậy phải dùng **password hashing chuyên dụng** như Argon2id, scrypt, bcrypt hoặc PBKDF2 với salt và work factor.
+Human-chosen **passwords** have uneven entropy and often appear in common wordlists. Storing `SHA256(password)` allows an attacker with the database to guess offline very rapidly. That is why you must use **dedicated password hashing** such as Argon2id, scrypt, bcrypt, or PBKDF2 with a salt and work factor.
 
-**Reset token** do server sinh bằng CSPRNG, có entropy cao (ví dụ 256 bit), không do con người lựa chọn. Khi chỉ lộ `SHA256(reset_token)`, việc tìm đầu vào ngẫu nhiên 256 bit là bài toán khác hẳn việc đoán mật khẩu phổ biến. **Một digest SHA-256 chuẩn thường đủ để lưu verifier của token mạnh**, không cần cố ý áp Argon2id lên mọi token đặt lại.
+A **reset token** generated by a server CSPRNG has high entropy (e.g., 256 bits) and is not chosen by humans. If only `SHA256(reset_token)` leaks, finding a 256-bit random preimage is a completely different problem from guessing common passwords. **A standard SHA-256 digest is usually sufficient to store the verifier of a strong token**, without forcing Argon2id onto every reset token.
 
-Điều này phụ thuộc giả định **token nguồn thực sự có entropy cao**. Nếu là mã sáu chữ số, băm nhanh rồi để lộ database **không** tạo ra bí mật mạnh. Phải xử lý mã entropy thấp bằng cơ chế riêng, có giới hạn thử/thiết kế phù hợp.
+This assumes the **source token truly has high entropy**. If it is a six-digit code, fast hashing followed by a database leak **does not** yield a strong secret. Low-entropy codes must be handled with dedicated mechanisms, strict attempt limits, and appropriate protections.
 
-### 5.2. Có nên dùng HMAC để lưu token không?
+### 5.2. Should You Use HMAC to Store Tokens?
 
-Một số thiết kế dùng `HMAC-SHA256(server_secret, token)` thay vì `SHA256(token)`. HMAC giúp bổ sung phụ thuộc vào **khóa bí mật không nằm cùng database**, có thể hữu ích trong threat model cần tăng bảo vệ khi chỉ dữ liệu lưu trữ bị lộ.
+Some designs use `HMAC-SHA256(server_secret, token)` instead of `SHA256(token)`. HMAC adds dependency on a **secret key stored outside the database**, which can help in threat models needing extra protection when only stored data leaks.
 
-Tuy nhiên, HMAC cần quản lý khóa và phiên bản, kiểm soát quyền gọi KMS/HSM, luân chuyển khóa và xử lý khi khóa không khả dụng. Với token ngẫu nhiên 256 bit, digest SHA-256 đã chống tìm lại đầu vào bằng đoán thử rất mạnh; không nên giới thiệu HMAC như yêu cầu bắt buộc cho mọi hệ thống.
+However, HMAC requires key management and versioning, KMS/HSM access control, key rotation, and handling unavailable keys. With a 256-bit random token, a SHA-256 digest already strongly resists preimage guessing; do not treat HMAC as universally mandatory for every system.
 
-Nếu dùng HMAC, **tách khóa/mục đích** giữa token reset và các chức năng khác; không dùng lại pepper password hashing một cách tùy tiện. Không lưu khóa HMAC trong cùng bảng reset và không cho phép nhánh “bỏ qua secret” khi KMS lỗi.
+If using HMAC, **separate keys/purposes** between reset tokens and other features; never arbitrarily reuse a password-hashing pepper. Never store the HMAC key in the reset table, and never allow a fallback branch that "skips the secret" when KMS fails.
 
-## 6. Ví dụ Python: phát hành token và lưu digest
+## 6. Python Example: Issuing Tokens and Storing Digests
 
-Mã minh họa dưới đây chỉ cung cấp **logic mật mã và cấu trúc bản ghi**. Nó không gửi email, không thực hiện transaction và không phải một endpoint hoàn chỉnh.
+The illustrative code below provides only **cryptographic logic and record structure**. It does not send email, run transactions, or constitute a complete endpoint.
 
 ```python
 import hashlib
@@ -182,13 +182,13 @@ import secrets
 from datetime import datetime, timedelta, timezone
 
 RESET_PURPOSE = "password_reset"
-RESET_TTL = timedelta(minutes=15)  # Giá trị ví dụ, cần chính sách thực tế.
+RESET_TTL = timedelta(minutes=15)  # Example value; requires real policy.
 MAX_TOKEN_CHARS = 128
 
 
 def token_digest(token: str) -> str:
-    # Token phát hành ở dạng Base64URL ASCII.
-    # Nếu format khác, phải đặc tả encoding/validation riêng.
+    # Issued tokens are ASCII Base64URL.
+    # Other formats require explicit encoding/validation specs.
     return hashlib.sha256(token.encode("ascii")).hexdigest()
 
 
@@ -204,14 +204,14 @@ def create_reset_grant(account_id: str) -> tuple[str, dict[str, object]]:
         "expires_at": now + RESET_TTL,
         "used_at": None,
     }
-    # Gửi raw_token qua kênh reset; KHÔNG lưu token rõ.
+    # Send raw_token via reset channel; DO NOT store plaintext token.
     return raw_token, record
 
 
 def digest_presented_token(candidate: str) -> str | None:
     if not isinstance(candidate, str):
         return None
-    # Giới hạn input trước hashing và thao tác DB.
+    # Bound input before hashing and DB operations.
     if not (1 <= len(candidate) <= MAX_TOKEN_CHARS):
         return None
     try:
@@ -220,7 +220,7 @@ def digest_presented_token(candidate: str) -> str | None:
         return None
 ```
 
-Ví dụ:
+Example usage:
 
 ```python
 token, record = create_reset_grant("account-internal-id")
@@ -230,77 +230,77 @@ assert candidate_hash == record["token_sha256"]
 assert record["purpose"] == "password_reset"
 assert record["used_at"] is None
 
-# KHÔNG log token và không lưu cả "token" lẫn "record" vào cùng DB.
+# DO NOT log token and do not store both "token" and "record" in the same DB.
 ```
 
-Để dùng trong hệ thống thật, cần thêm **định dạng token hợp lệ** (ví dụ tập ký tự Base64URL và độ dài dự kiến), chống đầu vào quá lớn, validation dữ liệu lưu, giao dịch database, giới hạn thử, gửi thông báo qua kênh đáng tin và xử lý lỗi an toàn.
+For production use, add **strict token format validation** (such as the Base64URL character set and expected length), oversized-input protection, persisted-data validation, database transactions, attempt rate limits, reliable channel delivery, and safe error handling.
 
-**Lưu ý:** ví dụ so sánh digest ở mức ứng dụng nhằm giải thích ý tưởng. Khi tra cứu token bằng digest **được đánh chỉ mục duy nhất** trong database, có thể dùng phép truy vấn theo digest rồi xử lý bản ghi; không cần tải mọi digest lên để so bằng vòng lặp tự viết. Nếu phải so hai giá trị nhạy cảm trong bộ nhớ, dùng API so sánh phù hợp như `hmac.compare_digest`, nhưng constant-time ở bước so không thay thế các kiểm tra token/expiry/usage hay chống liệt kê.
+**Note:** the application-level digest comparison above illustrates the concept. When looking up a token via a **uniquely indexed** digest in the database, you query by digest directly and process the matched record—never load every digest into memory to compare in a manual loop. When comparing two sensitive values in memory, use an appropriate API like `hmac.compare_digest`, though constant-time comparison does not replace token/expiry/usage checks or anti-enumeration controls.
 
-## 7. Quy trình đặt lại mật khẩu hoàn chỉnh
+## 7. Complete Password Reset Workflow
 
-Entropy cao là điều kiện cần, nhưng **mục đích, thời hạn và tính dùng một lần** mới biến một giá trị ngẫu nhiên thành cơ chế reset có thể vận hành an toàn.
+High entropy is necessary, yet **purpose, expiration, and one-time use** are what turn a random value into an operationally safe reset mechanism.
 
 ```mermaid
 flowchart TD
-    A["Người dùng yêu cầu đặt lại mật khẩu"] --> B["Phản hồi chung, chống liệt kê tài khoản"]
-    B --> C["Nếu có tài khoản đủ điều kiện: sinh token CSPRNG"]
-    C --> D["Lưu digest, purpose, expires_at, trạng thái chưa dùng"]
-    D --> E["Gửi liên kết qua kênh khôi phục đã xác minh"]
-    E --> F["Người nhận mở trang reset bằng GET"]
-    F --> G["Hiển thị form, không tiêu thụ token khi GET"]
-    G --> H["POST token + mật khẩu mới qua TLS"]
-    H --> I["Validate token: digest, purpose, hạn dùng, chưa sử dụng"]
-    I --> J{"Còn hiệu lực?"}
-    J -->|Không| K["Lỗi chung, không đổi mật khẩu"]
-    J -->|Có| L["Validate mật khẩu mới theo chính sách"]
-    L --> M["Tạo password hash mới, salt mới, cost hiện tại"]
-    M --> N["Transaction: tiêu thụ token một lần và cập nhật hash"]
-    N --> O["Thu hồi phiên theo chính sách; thông báo thay đổi"]
+    A["User requests password reset"] --> B["Generic response, prevent account enumeration"]
+    B --> C["If eligible account exists: generate CSPRNG token"]
+    C --> D["Store digest, purpose, expires_at, unused status"]
+    D --> E["Send link via verified recovery channel"]
+    E --> F["Recipient opens reset page via GET"]
+    F --> G["Render form, do not consume token on GET"]
+    G --> H["POST token + new password over TLS"]
+    H --> I["Validate token: digest, purpose, expiry, unused"]
+    I --> J{"Still valid?"}
+    J -->|No| K["Generic error, do not change password"]
+    J -->|Yes| L["Validate new password against policy"]
+    L --> M["Compute new password hash, fresh salt, current cost"]
+    M --> N["Transaction: consume token once and update hash"]
+    N --> O["Revoke sessions per policy; notify of change"]
 ```
 
-### 7.1. Yêu cầu token
+### 7.1. Requesting a Token
 
-Endpoint kiểu `POST /password-reset/request` thường nhận một định danh như email. Dù có hay không có tài khoản khớp, phản hồi công khai nên chung kiểu **“Nếu tài khoản đủ điều kiện, hướng dẫn sẽ được gửi”**. Không để mã HTTP, thông báo hay khác biệt thời gian rõ rệt liệt kê tài khoản.
+An endpoint like `POST /password-reset/request` typically accepts an identifier such as an email. Whether or not a matching account exists, the public response should be generic, such as **"If an eligible account exists, instructions will be sent."** Never let HTTP status codes, messages, or obvious timing differences enumerate accounts.
 
-Áp dụng giới hạn phát hành và gửi thư theo nhiều chiều: định danh, IP/nguồn, tổng lưu lượng và hành vi bất thường. Không biến chức năng reset thành công cụ **spam email**, ép người dùng liên tục nhận thông báo hoặc làm cạn CPU/RAM.
+Enforce issuance and email limits across multiple dimensions: identifier, IP/source, global traffic, and anomalous behavior. Do not turn the reset feature into an **email spam** vector that floods users with notices or exhausts CPU/RAM.
 
-Việc một email có trong database **không đồng nghĩa** người vừa gọi endpoint sở hữu email đó. Reset token chỉ được gửi tới **kênh khôi phục đã được xác minh/lựa chọn theo chính sách**, không gửi tới địa chỉ mới do bên yêu cầu tự khai mà chưa xác minh.
+An email existing in the database **does not mean** the caller owns that email. Reset tokens must only be sent to a **verified/policy-approved recovery channel**, never to a new unverified address supplied by the requester.
 
-### 7.2. Trang nhận liên kết không nên tiêu thụ token chỉ qua GET
+### 7.2. The Landing Page Must Not Consume the Token via GET
 
-Nhiều hệ thống email có trình quét liên kết tự động, ứng dụng xem trước URL hoặc công cụ bảo mật truy cập đường dẫn trước khi người dùng mở. Nếu chỉ một request `GET /reset?token=...` đã tiêu thụ token, người dùng có thể nhận lỗi “liên kết đã được dùng” dù chưa làm gì.
+Many email systems run automated link scanners, URL previewers, or security tools that visit links before the user opens them. If a `GET /reset?token=...` request consumes the token, the user may see a "link already used" error before doing anything.
 
-Thiết kế tốt là:
+Good design requires:
 
-- GET hiển thị trang nhập mật khẩu mới hoặc kiểm tra nhẹ; **không đổi mật khẩu, không đánh dấu token đã dùng**.
-- Hành động thực sự diễn ra trên **POST** sau khi người dùng xác nhận, với biện pháp chống CSRF thích hợp cho mô hình cookie/session của trang.
-- Không để token bị ghi vào log, lịch sử analytics, đường dẫn phụ, ảnh từ bên thứ ba hoặc header `Referer`. Có thể dùng trang trung gian đưa token vào trạng thái phiên ngắn hạn an toàn rồi xóa khỏi URL; phải xem xét threat model XSS/CSRF.
+- GET renders the new-password form or performs lightweight checks; **never change the password and never mark the token used**.
+- The actual action happens on **POST** after user confirmation, with CSRF protections suited to the page's cookie/session model.
+- Keep the token out of logs, analytics history, secondary URLs, third-party images, and `Referer` headers. An intermediate page can move the token into secure short-lived session state and strip it from the URL; evaluate the XSS/CSRF threat model carefully.
 
-### 7.3. Hạn dùng, mục đích và một lần sử dụng
+### 7.3. Expiration, Purpose, and Single Use
 
-Một bản ghi reset tối thiểu thường có:
+A minimal reset record typically contains:
 
-| Trường | Ý nghĩa | Ghi chú |
+| Field | Meaning | Notes |
 | --- | --- | --- |
-| `account_id` | Tài khoản được phép thay mật khẩu | ID do server xác định từ yêu cầu phát hành |
-| `purpose` | `password_reset` | Không dùng token reset để xác minh email hoặc đổi MFA |
-| `token_digest` | SHA-256 hoặc HMAC của token ngẫu nhiên | Chỉ lưu verifier, không lưu token rõ |
-| `created_at` | Thời điểm phát hành | UTC, dùng đồng hồ hệ thống được quản lý |
-| `expires_at` | Hết hạn sử dụng | Ví dụ 15 phút; điều chỉnh theo rủi ro và UX |
-| `used_at` | Đã tiêu thụ hay chưa | Dùng để đảm bảo one-time semantics |
-| `issued_context` (nếu cần) | Metadata cho audit/đánh giá rủi ro | Thu thập tối thiểu, không chứa token/secret |
+| `account_id` | Account authorized to change password | ID determined server-side from issuance request |
+| `purpose` | `password_reset` | Never accept reset tokens for email verification or MFA changes |
+| `token_digest` | SHA-256 or HMAC of the random token | Store only the verifier, never plaintext |
+| `created_at` | Issuance timestamp | UTC, using a managed system clock |
+| `expires_at` | Expiration deadline | E.g., 15 minutes; tune for risk and UX |
+| `consumed_at` | Whether it has been consumed | Enforces one-time semantics |
+| `issued_context` (if needed) | Metadata for audit/risk evaluation | Collect minimally, excluding tokens/secrets |
 
-Token phải bị ràng buộc với đúng **tài khoản và mục đích**. Không lấy `account_id` tùy ý từ form POST để quyết định đổi tài khoản nào; bản ghi server khớp token mới là nguồn xác định tài khoản.
+Tokens must be bound to the exact **account and purpose**. Never accept an arbitrary `account_id` from the POST form to pick which account to update; the server record matching the token determines the account.
 
-### 7.4. Tính dùng một lần phải được thực thi nguyên tử
+### 7.4. One-Time Use Must Be Enforced Atomically
 
-Đây là lỗi dễ bị bỏ qua: hai request cùng mang một token có thể đến gần như đồng thời. Nếu cả hai đều `SELECT used_at=NULL` rồi thực hiện `UPDATE` mà thiếu cơ chế giao dịch, có thể xuất hiện **race condition**.
+This is an easily missed bug: two requests carrying the same token can arrive nearly simultaneously. If both `SELECT used_at=NULL` and then run `UPDATE` without transactional protection, a **race condition** occurs.
 
-Ví dụ pseudocode giao dịch:
+Transaction pseudocode example:
 
 ```sql
--- Minh họa logic; cú pháp cụ thể phụ thuộc hệ quản trị DB.
+-- Illustrative logic; exact syntax depends on the DBMS.
 BEGIN;
 
 -- Atomically claim a valid token; only one request can claim it.
@@ -312,40 +312,40 @@ WHERE token_digest = :digest
   AND expires_at > :now
 RETURNING account_id;
 
--- Nếu không có hàng nào trả về: ROLLBACK và từ chối.
--- Nếu có: dùng account_id của hàng vừa claim, không tin account_id từ client.
--- Validate password policy trước khi ghi hash, tạo hash mới/salt mới.
--- Cập nhật account password_hash, mật khẩu đổi lúc nào và phiên liên quan
--- theo chính sách. Commit chỉ khi toàn bộ cập nhật bắt buộc thành công.
+-- If no row returned: ROLLBACK and reject.
+-- If returned: use the claimed row's account_id; never trust client account_id.
+-- Validate password policy before writing hash; create new hash/fresh salt.
+-- Update account password_hash, password-changed time, and related sessions
+-- per policy. Commit only when all mandatory updates succeed.
 
 COMMIT;
 ```
 
-Nếu database không hỗ trợ `RETURNING`, có thể dùng primitive transaction/locking tương đương. **Không nhất thiết phải đưa công việc Argon2id nặng CPU/RAM vào trong transaction kéo dài**: có thể validate mật khẩu và tính hash mới trước, sau đó vào transaction claim token + update password, với điều kiện dữ liệu được kiểm tra lại và mọi ràng buộc vẫn được thực thi nguyên tử. Mục tiêu là **không thể dùng một token để đổi mật khẩu hai lần thành công**.
+If your database does not support `RETURNING`, use equivalent transaction/locking primitives. **CPU/RAM-heavy Argon2id work does not have to sit inside a long transaction**: you can validate the password and compute the new hash beforehand, then enter the transaction to claim the token and update the password, provided conditions are re-checked and all constraints stay atomic. The invariant is that **one token can never successfully change the password twice**.
 
-### 7.5. Phát hành token mới có vô hiệu token cũ không?
+### 7.5. Does Issuing a New Token Invalidate Old Ones?
 
-Có hai chính sách phổ biến: chỉ cho phép **một reset token còn hiệu lực cho mỗi tài khoản**, hoặc cho phép nhiều token cùng tồn tại nhưng từng token chỉ dùng một lần. Chính sách đầu giúp giảm số credential khôi phục còn hoạt động; chính sách sau có thể giảm lỗi UX khi email chậm.
+Two common policies exist: allowing **only one active reset token per account**, or allowing multiple tokens to coexist while each remains single-use. The first minimizes the number of live recovery credentials; the second reduces UX errors when emails arrive slowly.
 
-Dù chọn cách nào, cần định nghĩa rõ **khi một lần reset thành công, các reset token còn lại của tài khoản bị vô hiệu hóa** và việc phát hành lặp có bị giới hạn hay không. Việc “gửi lại email” không nên tạo vô hạn token hợp lệ trong thời gian dài.
+Whichever you choose, explicitly define **that a successful reset invalidates remaining reset tokens for the account** and whether repeated issuance is rate-limited. "Resend email" must not create unlimited valid tokens over long spans.
 
-## 8. Những nơi reset token dễ bị lộ dù entropy rất cao
+## 8. Where Reset Tokens Leak Despite High Entropy
 
-Token có 256 bit entropy vẫn bị chiếm dụng ngay nếu người khác **đọc được token rõ**. Các điểm lộ thường gặp:
+Even a 256-bit entropy token is immediately compromised if someone **reads the plaintext token**. Common leak surfaces:
 
-| Bề mặt | Rủi ro | Giảm thiểu |
+| Surface | Risk | Mitigation |
 | --- | --- | --- |
-| **Log reverse proxy/server** | Query string `?token=...` bị ghi lại | Loại token khỏi log; không truyền token trong event analytics |
-| **Referer tới website thứ ba** | Trình duyệt có thể gửi URL chứa token trong header khi tải tài nguyên/chuyển trang | `Referrer-Policy: no-referrer`, tránh tài nguyên bên thứ ba trên trang reset |
-| **JavaScript bên thứ ba/XSS** | Script đọc token trong URL/DOM hoặc phiên reset | CSP phù hợp, chống XSS, giảm script bên thứ ba, không lưu token vào storage rộng |
-| **Lộ hộp thư/người chuyển tiếp email** | Ai có email/link có thể dùng reset token | Bảo vệ email, MFA, thời hạn ngắn, cảnh báo đổi mật khẩu |
-| **Lịch sử/trình duyệt/clipboard** | Token còn trên máy dùng chung, trong ảnh chụp hoặc bản sao liên kết | Hạn dùng ngắn, dùng một lần, loại token khỏi URL sau bước cần thiết |
-| **Support ticket/ảnh chụp màn hình** | Người dùng vô tình chia sẻ liên kết đầy đủ | Hướng dẫn che token, không yêu cầu người dùng gửi link reset đầy đủ |
-| **Hệ thống email marketing/analytics** | Link bị rewrite/click tracking và lưu trong hệ khác | Ưu tiên kênh gửi bảo mật, tránh tracking reset link, kiểm soát bên xử lý |
+| **Reverse proxy/server logs** | Query string `?token=...` gets recorded | Redact tokens from logs; never pass tokens in analytics events |
+| **Referer to third-party sites** | Browsers may send the token URL in headers when loading assets or navigating | `Referrer-Policy: no-referrer`, avoid third-party assets on the reset page |
+| **Third-party JavaScript/XSS** | Scripts read tokens from URL/DOM or reset session | Appropriate CSP, XSS prevention, minimize third-party scripts, avoid broad storage |
+| **Compromised mailbox/email forwarder** | Anyone with email/link access can use the reset token | Secure email, MFA, short lifetimes, password-change alerts |
+| **Browser history/clipboard** | Token remains on shared machines, in screenshots, or copied links | Short expiry, single use, strip token from URL after needed step |
+| **Support tickets/screenshots** | Users inadvertently share the full link | Instruct masking tokens; never ask users to send full reset links |
+| **Email marketing/analytics systems** | Links get rewritten for click tracking and stored externally | Prefer secure transactional channels, avoid tracking reset links, control processors |
 
-Với reset link, cân nhắc cả **link preview** và trình quét mail: yêu cầu GET không được thay đổi mật khẩu hoặc tiêu thụ token; tránh thiết kế tự động đổi trạng thái chỉ vì link được mở.
+For reset links, also account for **link previews** and mail scanners: GET requests must not change passwords or consume tokens; avoid designs that automatically mutate state simply when a link is opened.
 
-Một ví dụ header trang reset:
+Example reset page headers:
 
 ```http
 Referrer-Policy: no-referrer
@@ -353,31 +353,31 @@ Cache-Control: no-store
 Content-Security-Policy: default-src 'self'; frame-ancestors 'none'
 ```
 
-Đây chỉ là cấu hình minh họa. CSP/điều kiện tải tài nguyên phải được hiệu chỉnh theo frontend thật; không nên sao chép mà không kiểm tra. Ngoài ra phải dùng TLS/HTTPS và bảo vệ cookie/session theo chính sách.
+This is only an illustrative configuration. CSP and asset policies must match your actual frontend; never copy blindly without testing. Also enforce TLS/HTTPS and protect cookies/sessions per policy.
 
-## 9. Mật khẩu mới được lưu thế nào sau khi token hợp lệ?
+## 9. How Should the New Password Be Stored Once the Token Is Valid?
 
-Reset token và password hash là **hai loại bí mật ở các giai đoạn khác nhau**:
+Reset tokens and password hashes are **two different kinds of secrets at different stages**:
 
-- **Reset token** là giá trị ngẫu nhiên mạnh do máy chủ sinh. Mục đích là cấp một quyền tạm thời, một lần. Có thể lưu **SHA-256 digest** của token nếu token có entropy cao.
-- **Mật khẩu mới** là giá trị người dùng chọn, có thể bị đoán. Phải dùng **password hashing chuyên dụng** với salt ngẫu nhiên riêng và work factor thích hợp.
+- **Reset token:** a strong random value generated by the server to grant temporary, single-use authority. Storing its **SHA-256 digest** works when token entropy is high.
+- **New password:** a user-chosen value that may be guessable. Must use **dedicated password hashing** with a unique random salt and appropriate work factor.
 
-Sau khi token được xác minh hợp lệ:
+Once the token is verified valid:
 
-1. Kiểm tra mật khẩu mới theo chính sách: đủ dài, cho phép passphrase, tránh mật khẩu phổ biến/đã lộ, kiểm soát kích thước đầu vào và xử lý Unicode nhất quán.
-2. Tạo **hash mới và salt mới** bằng Argon2id ưu tiên khi khả dụng; hoặc scrypt/bcrypt/PBKDF2 phù hợp yêu cầu hệ thống.
-3. Lưu hash có **thuật toán, salt và tham số chi phí**. Không lưu mật khẩu rõ, không “mã hóa để sau này gửi lại”.
-4. Cập nhật mật khẩu và tiêu thụ reset token **trong một giao dịch hợp lệ**, đồng thời xử lý những phiên/token còn hoạt động theo chính sách.
-5. Thông báo cho chủ tài khoản rằng mật khẩu đã được đổi; thông báo không chứa mật khẩu hay reset token.
+1. Validate the new password against policy: sufficient length, passphrase support, common/breached password checks, input size caps, and consistent Unicode handling.
+2. Generate a **new hash and fresh salt** using Argon2id when available, or scrypt/bcrypt/PBKDF2 suited to system requirements.
+3. Store the hash along with **algorithm, salt, and cost parameters**. Never store plaintext or "encrypt it to email back later."
+4. Update the password and consume the reset token **within a valid atomic transaction**, handling active sessions/tokens per policy.
+5. Notify the account owner that the password was changed; the notice must contain neither password nor reset token.
 
-Ví dụ dùng `argon2-cffi` cho bước tạo password hash mới:
+Example using `argon2-cffi` for creating the new password hash:
 
 ```python
 from argon2 import PasswordHasher
 
 password_hasher = PasswordHasher(
     time_cost=3,
-    memory_cost=65536,  # KiB; ví dụ cần benchmark CPU/RAM
+    memory_cost=65536,  # KiB; example requiring CPU/RAM benchmarking
     parallelism=1,
     salt_len=16,
     hash_len=32,
@@ -385,80 +385,80 @@ password_hasher = PasswordHasher(
 
 
 def hash_new_password_after_reset(new_password: str) -> str:
-    # Validate mật khẩu mới theo policy trước khi gọi hàm.
-    # Mỗi lần hash() sẽ sinh một salt CSPRNG mới.
+    # Validate new password against policy before calling.
+    # Every hash() call generates a new CSPRNG salt.
     return password_hasher.hash(new_password)
 ```
 
-Hàm trên **không kiểm tra reset token**; nó chỉ có trách nhiệm tạo hash mật khẩu mới sau khi hệ thống xác thực quyền reset. Không cho phép client gọi riêng thao tác cập nhật password hash mà thiếu bước token/transaction phù hợp.
+This function **does not check the reset token**; it is solely responsible for computing the new password hash after reset authority is verified. Never let the client invoke a standalone password-hash update without the proper token/transaction step.
 
-### Còn MFA và session thì sao?
+### What About MFA and Sessions?
 
-Một reset token xác nhận khả năng sử dụng **kênh khôi phục cụ thể**, không mặc nhiên chứng minh mọi yếu tố xác thực khác. Nếu tài khoản có MFA, chính sách phục hồi MFA cần được thiết kế riêng, có biện pháp kiểm tra thích hợp; không tự xóa MFA sau một lần reset mật khẩu.
+A reset token proves access to a **specific recovery channel**, not automatically every other authentication factor. If the account has MFA enabled, MFA recovery policy must be designed separately with proper verification; never auto-delete MFA after a password reset.
 
-Cân nhắc thu hồi các session hiện có hoặc yêu cầu xác thực lại sau reset theo rủi ro sản phẩm. Nếu có nghi ngờ tài khoản đã bị chiếm, cần xử lý refresh token, phiên trên thiết bị cũ và cảnh báo bảo mật. **Đổi mật khẩu mà vẫn để session bị đánh cắp hoạt động** có thể không giải quyết được sự cố.
+Consider revoking existing sessions or requiring re-authentication after reset depending on product risk. If compromise is suspected, handle refresh tokens, old device sessions, and security alerts. **Changing the password while leaving stolen sessions active** may fail to resolve an incident.
 
-## 10. Tấn công và lỗi triển khai thường gặp
+## 10. Common Attacks and Implementation Pitfalls
 
-| Lỗi | Tại sao nguy hiểm? | Cách sửa |
+| Mistake | Why is it dangerous? | Fix |
 | --- | --- | --- |
-| Token là ID người dùng cộng timestamp | Dễ suy đoán có cấu trúc | Sinh bằng CSPRNG, đủ bit entropy |
-| Dùng `random.randint()` cho token | PRNG thông thường không được thiết kế cho secret | `secrets`/API crypto của runtime |
-| Token chỉ 6 chữ số nhưng không có giới hạn thử | Không gian chỉ một triệu khả năng | Dùng token bí mật dài hoặc thiết kế OTP rate limit chặt |
-| Băm token yếu rồi coi là 256 bit | Digest không tạo entropy từ đầu vào yếu | Tăng entropy nguồn, không chỉ thay hàm hash |
-| Lưu token rõ trong database | Lộ bảng reset cho phép dùng ngay liên kết chưa hết hạn | Chỉ lưu digest/HMAC của token |
-| Token không có hạn dùng | Bí mật bị lộ có giá trị rất lâu | `expires_at`, kiểm tra theo thời gian server |
-| Token có thể dùng nhiều lần | Một link đã lộ tiếp tục mở quyền reset | One-time claim nguyên tử |
-| Dùng token xác minh email để reset password | Vượt ranh giới mục đích và quyền | Ràng buộc `purpose`, audience/tài khoản |
-| Chỉ kiểm tra `used_at` rồi cập nhật riêng | Race khi hai request đồng thời | Transaction/conditional update |
-| Mở link bằng GET đã tiêu thụ token | Mail scanner hoặc preview làm token vô hiệu | GET không thay trạng thái; POST để xác nhận |
-| Đưa reset token vào log hoặc tracker | Người có quyền xem log/analytics có thể sử dụng token | Redaction, không log query secret, hạn chế bên thứ ba |
-| Phản hồi “email chưa đăng ký” | Dễ liệt kê tài khoản | Thông báo công khai chung |
-| Reset thành công nhưng giữ nguyên session nguy hiểm | Kẻ chiếm phiên vẫn có quyền | Thu hồi/reauthentication theo policy |
-| Reset mật khẩu bằng SHA-256 trực tiếp | Dễ dò đoán nếu database bị lộ | Argon2id/scrypt/bcrypt/PBKDF2 với salt và cost |
+| Token is user ID plus timestamp | Easy to predict structurally | Generate with CSPRNG, sufficient entropy bits |
+| Using `random.randint()` for tokens | Standard PRNGs are not built for secrets | `secrets` / runtime crypto API |
+| 6-digit token with no attempt limits | Space of only one million candidates | Use long secret tokens or strict OTP rate limits |
+| Hashing a weak token and calling it 256-bit | A digest adds no entropy to weak inputs | Increase source entropy, not just the hash function |
+| Storing plaintext tokens in database | Reset table leak lets attackers use unexpired links immediately | Store only token digest/HMAC |
+| Non-expiring tokens | Leaked secrets remain valuable indefinitely | `expires_at`, verified against server time |
+| Reusable tokens | One leaked link keeps granting reset authority | Atomic one-time claim |
+| Accepting email verification token for password reset | Crosses purpose and authorization boundaries | Enforce `purpose`, audience/account binding |
+| Checking `used_at` then updating separately | Race condition under concurrent requests | Transaction / conditional update |
+| Consuming token on GET page open | Mail scanners or previews invalidate the token | GET is read-only; POST confirms |
+| Logging reset tokens or passing to trackers | Anyone with log/analytics access can use the token | Redaction, never log secret query params, restrict third parties |
+| Returning "email not registered" | Enables account enumeration | Generic public response |
+| Reset succeeds while risky sessions stay open | Session hijacker keeps access | Revoke / re-authenticate per policy |
+| Hashing reset password directly with SHA-256 | Easy to crack offline if DB leaks | Argon2id/scrypt/bcrypt/PBKDF2 with salt and cost |
 
-### 10.1. Có nên gắn token với IP hoặc user-agent?
+### 10.1. Should Tokens Be Bound to IP or User-Agent?
 
-Ràng buộc cứng reset token với **IP** thường không phù hợp: người dùng mở email bằng điện thoại nhưng hoàn tất trên máy tính, đổi từ Wi-Fi sang mạng di động hoặc đi qua VPN có thể mất quyền khôi phục. User-agent cũng thay đổi và dễ giả mạo.
+Hard-binding reset tokens to **IP addresses** is usually problematic: a user who opens the email on their phone and finishes on a laptop, switches from Wi-Fi to cellular, or traverses a VPN would lose recovery access. User-Agents also change and are trivial to spoof.
 
-Các thông tin này có thể dùng làm **tín hiệu rủi ro** hoặc hỗ trợ điều tra nếu được thu thập hợp lý, nhưng không nên xem chúng là bí mật xác thực thay cho token CSPRNG hoặc tự động chặn mọi trường hợp thay đổi IP.
+These attributes can serve as **risk signals** or forensic evidence when collected appropriately, but should not replace CSPRNG tokens as authentication secrets or automatically block every IP change.
 
-### 10.2. Thời hạn token có bù được entropy thấp không?
+### 10.2. Can Short Token Lifetimes Compensate for Low Entropy?
 
-Không. Thời hạn ngắn làm giảm **cửa sổ sử dụng**, nhưng nếu không giới hạn tốc độ thử hoặc token dễ suy ra, kẻ tấn công vẫn có thể thử đủ nhiều giá trị trong thời hạn còn hiệu lực. Cần đồng thời:
+No. Short lifetimes shrink the **usage window**, but without strict attempt rate limits or if tokens are predictable, an attacker can still try many values within the valid window. You need all of:
 
-- Token có **entropy đủ cao**.
-- Hạn dùng phù hợp với kênh gửi và UX.
-- Giới hạn số lần yêu cầu/phát hành/sử dụng.
-- Dùng một lần và kiểm tra mục đích.
-- Bảo vệ các đường làm lộ token rõ.
+- **Sufficiently high-entropy** tokens.
+- Lifetimes matched to delivery channel and UX.
+- Rate limits on requests, issuance, and attempts.
+- One-time use and purpose verification.
+- Protection of every plaintext token exposure channel.
 
-## 11. Kiểm thử bảo mật reset token
+## 11. Security Testing for Reset Tokens
 
-Kiểm thử **tính đúng** của hệ thống quan trọng hơn việc chỉ đếm ký tự của token.
+Testing system **correctness** matters more than merely counting characters in a token.
 
-| ID | Tình huống | Kết quả kỳ vọng |
+| ID | Scenario | Expected outcome |
 | --- | --- | --- |
-| R-01 | Phát hành hai token cho hai lần yêu cầu | Thông thường khác nhau, đều từ CSPRNG |
-| R-02 | Cùng tài khoản yêu cầu lại | Tuân thủ chính sách vô hiệu token cũ hoặc quản lý nhiều token rõ ràng |
-| R-03 | Token đúng, chưa hết hạn, chưa dùng | Được quyền thực hiện reset theo chính sách |
-| R-04 | Token sai một ký tự | Không được reset |
-| R-05 | Token hết hạn | Không được reset, không tạo session |
-| R-06 | Token đã dùng | Không dùng lại được |
-| R-07 | Hai POST đồng thời với cùng token | **Tối đa một** thao tác reset được chấp nhận |
-| R-08 | Dùng token reset cho xác minh email/đổi MFA | Bị từ chối do sai mục đích |
-| R-09 | Token chứa ký tự lạ hoặc quá dài | Từ chối an toàn trước truy vấn đắt đỏ |
-| R-10 | GET link bị email scanner mở trước | Không tiêu thụ token, người dùng còn khả năng reset |
-| R-11 | Email không có trong hệ thống | Phản hồi công khai không liệt kê tài khoản |
-| R-12 | Token không hợp lệ bị thử hàng loạt | Rate limit, quota và giám sát có hiệu lực |
-| R-13 | Đổi mật khẩu mới thành công | Lưu hash mới với salt mới, cost hiện tại |
-| R-14 | Reset password với tài khoản có MFA | Không tự xóa MFA; theo đúng chính sách phục hồi |
-| R-15 | Lộ quyền đọc database reset | Chỉ nhìn thấy digest, không lấy được token rõ từ bảng |
-| R-16 | Trình duyệt tải tài nguyên ngoài trên trang reset | Không phát tán token qua Referer/analytics |
-| R-17 | Token hết hạn nhưng đồng hồ DB/app khác nhau | Chính sách thời gian nhất quán, không kéo dài hạn ngoài ý muốn |
-| R-18 | Reset thành công trong khi request thứ hai còn xử lý | Không ghi đè mật khẩu lần sau hoặc tái sử dụng quyền reset |
+| R-01 | Issue two tokens across two requests | Distinct values, both from CSPRNG |
+| R-02 | Same account requests again | Follows clear old-token invalidation or multi-token policy |
+| R-03 | Correct, unexpired, unused token | Permitted to perform reset per policy |
+| R-04 | Token off by one character | Reset denied |
+| R-05 | Expired token | Reset denied, no session created |
+| R-06 | Already-used token | Cannot be reused |
+| R-07 | Two concurrent POSTs with same token | **At most one** reset accepted |
+| R-08 | Using reset token for email verification/MFA change | Rejected due to wrong purpose |
+| R-09 | Token with invalid characters or excessive length | Safely rejected before expensive queries |
+| R-10 | GET link opened first by email scanner | Token unconsumed; user can still reset |
+| R-11 | Email not in system | Public response does not enumerate account |
+| R-12 | Bulk attempts with invalid tokens | Rate limits, quotas, and monitoring trigger |
+| R-13 | Successful password change | New hash stored with fresh salt, current cost |
+| R-14 | Password reset on account with MFA | MFA not auto-deleted; follows recovery policy |
+| R-15 | Read leak on reset database table | Only digests visible; raw tokens cannot be extracted |
+| R-16 | Browser loads external assets on reset page | Token not leaked via Referer/analytics |
+| R-17 | Token expired while DB/app clocks differ | Consistent time policy; never accidentally extends validity |
+| R-18 | Reset succeeds while second request still in flight | Second request does not overwrite password or reuse authority |
 
-### Ví dụ unit test cho hàm phát hành
+### Unit Test Example for Issuance
 
 ```python
 def test_reset_token_generation():
@@ -467,72 +467,72 @@ def test_reset_token_generation():
 
     assert token_a != token_b
     assert record_a["token_sha256"] != record_b["token_sha256"]
-    assert "token" not in record_a  # Không lưu token rõ trong record.
+    assert "token" not in record_a  # Do not store plaintext token in record.
     assert digest_presented_token(token_a) == record_a["token_sha256"]
     assert digest_presented_token("not-a-valid-real-token") != record_a["token_sha256"]
 ```
 
-Hai token CSPRNG có thể trùng với xác suất lý thuyết rất nhỏ; một test đơn lẻ không chứng minh CSPRNG thật sự chất lượng. Hãy dùng API được duy trì, kiểm tra định dạng/độ dài và dùng unique constraint trên digest nếu thích hợp.
+Two CSPRNG tokens have a negligible theoretical chance of colliding; a single test does not prove CSPRNG quality. Use maintained APIs, validate format/length, and place a unique constraint on digests where appropriate.
 
-### Các phép đo vận hành
+### Operational Metrics
 
-- Số lần yêu cầu reset theo thời gian, theo nguồn và tài khoản.
-- Tỷ lệ gửi thư thành công, lỗi/hết hạn và tỷ lệ hoàn tất reset.
-- Số token được sử dụng nhiều lần, số trường hợp token bị thử sai lặp lại.
-- Độ trễ phát hành, tra cứu digest, giao dịch đổi mật khẩu và lượng công việc Argon2id/scrypt.
-- Lỗi dương tính giả trong rate limit, trường hợp hỗ trợ khôi phục và khả năng phục vụ của hệ thống email.
+- Reset request volume over time, by source and account.
+- Email delivery success rate, failure/expiration rate, and reset completion rate.
+- Replayed token attempts and repeated invalid token attempts.
+- Latency of issuance, digest lookup, password update transaction, and Argon2id/scrypt workload.
+- Rate-limit false positives, support recovery tickets, and mail system availability.
 
-Không ghi token rõ hoặc mật khẩu mới để tiện phân tích các metrics này.
+Never log plaintext tokens or new passwords to compute these metrics.
 
-## 12. Case study: một link reset dài vẫn bị chiếm quyền
+## 12. Case Study: A Long Reset Link Still Suffers Account Takeover
 
-Một nền tảng học tập dùng:
+A learning platform used:
 
 ```python
 token = secrets.token_urlsafe(32)
 ```
 
-Nhóm phát triển kết luận: “Đã có 256 bit entropy, vậy cơ chế reset hoàn toàn an toàn”. Khi kiểm tra, phát hiện:
+The development team concluded: "We have 256 bits of entropy, so our reset mechanism is completely secure." On audit, investigators found:
 
-1. Link reset chứa `?token=...` và **reverse proxy ghi toàn bộ query string**.
-2. Trang reset nhúng script phân tích bên thứ ba và không có chính sách Referer phù hợp.
-3. Bản ghi token trong database chứa **token rõ** thay vì digest.
-4. Token có thời hạn 30 ngày, không có `used_at`; người dùng có thể dùng lại nhiều lần.
-5. Sau reset, hệ thống vẫn giữ tất cả refresh token hiện hành và vô hiệu MFA của tài khoản.
+1. The reset link contained `?token=...` and the **reverse proxy logged full query strings**.
+2. The reset page embedded a third-party analytics script with no proper Referrer policy.
+3. Token records in the database held **plaintext tokens** instead of digests.
+4. Tokens had a 30-day lifetime and no `used_at`; users could reuse them repeatedly.
+5. After reset, the system kept all existing refresh tokens valid and disabled account MFA.
 
-**Phân tích:** entropy cao có thể chống đoán mò rất mạnh, nhưng không ngăn người có quyền xem log, email hoặc database lấy **token rõ**. Hạn dùng quá dài và không tiêu thụ một lần làm lộ token nguy hiểm lâu hơn. Việc bỏ MFA hoặc giữ phiên bị đánh cắp có thể cho phép chiếm quyền kể cả khi password hash mới là Argon2id mạnh.
+**Analysis:** high entropy resists blind guessing very strongly, yet does not stop anyone reading logs, emails, or the database from grabbing the **plaintext token**. An overly long lifetime and lack of single-use enforcement keep leaked tokens dangerous far longer. Disabling MFA or keeping stolen sessions active allows account takeover even when the new password hash is strong Argon2id.
 
-### Đề xuất sửa theo thứ tự
+### Prioritized Remediation
 
-1. **Chặn rò rỉ token rõ** trong log, analytics và Referer; kiểm tra các hệ thống từng nhận link.
-2. Lưu digest của token mới, sinh từ CSPRNG; không dùng lại token rõ trong database.
-3. Giới hạn thời hạn và one-time consumption bằng transaction; làm rõ chính sách token cũ.
-4. Bảo vệ reset bằng rate limit, phản hồi chung, quyền truy cập kênh khôi phục và chống CSRF theo mô hình.
-5. Tạo password hash mới với salt/cost hiện hành; không tự gỡ MFA, thu hồi các phiên rủi ro.
-6. Đánh giá sự cố liên quan những token đã bị lộ và thông báo/khôi phục cho người dùng khi cần.
+1. **Stop plaintext token leaks** in logs, analytics, and Referer; audit systems that previously received links.
+2. Store digests of new CSPRNG tokens; invalidate and discontinue plaintext tokens in the database.
+3. Enforce short lifetimes and transactional one-time consumption; clarify old-token invalidation policy.
+4. Protect resets with rate limits, generic responses, recovery-channel verification, and CSRF controls.
+5. Hash new passwords with current salt/cost; never auto-remove MFA; revoke risky sessions.
+6. Assess incidents involving already-exposed tokens and notify/recover affected users as needed.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao chuỗi token 64 ký tự không mặc nhiên có 256 bit entropy?
-2. `secrets.token_urlsafe(32)` nhận đối số 32 **byte hay ký tự**?
-3. Vì sao Base64URL không bổ sung entropy dù có thể làm chuỗi nhìn dài hơn?
-4. Một mã OTP sáu chữ số có bao nhiêu bit entropy lý tưởng, và tại sao SHA-256 không làm nó thành secret mạnh?
-5. Nếu kẻ tấn công thử `q` ứng viên độc lập vào token 128 bit ngẫu nhiên, xác suất thành công xấp xỉ thế nào?
-6. Vì sao có thể lưu `SHA256(reset_token)` với token CSPRNG 256 bit, nhưng không thể thay Argon2id bằng `SHA256(password)`?
-7. Reset token cần những metadata nào ngoài digest?
-8. Tại sao GET mở link không nên tự tiêu thụ token?
-9. Làm thế nào để hai request đồng thời không cùng dùng thành công một token?
-10. Cần bảo vệ những kênh nào ngoài database để token 256 bit không bị lộ?
-11. Reset password có được bỏ qua MFA hoặc tự động cấp session đầy đủ không?
-12. Vì sao phải tạo salt mới và password hash mới sau khi token reset được chấp nhận?
+1. Why does a 64-character token string not automatically provide 256 bits of entropy?
+2. Does `secrets.token_urlsafe(32)` take 32 **bytes or characters**?
+3. Why does Base64URL not add entropy even though it makes the string look longer?
+4. How many ideal bits of entropy does a six-digit OTP code have, and why doesn't SHA-256 turn it into a strong secret?
+5. If an attacker makes `q` independent guesses against a 128-bit random token, what is the approximate success probability?
+6. Why can `SHA256(reset_token)` be stored for a 256-bit CSPRNG token, whereas Argon2id cannot be replaced by `SHA256(password)`?
+7. What metadata does a reset token need besides its digest?
+8. Why should GET on a reset link not consume the token?
+9. How do you prevent two concurrent requests from both successfully using the same token?
+10. Which channels beyond the database must be protected so a 256-bit token does not leak?
+11. Should password reset bypass MFA or automatically grant a full session?
+12. Why must a fresh salt and new password hash be created once a reset token is accepted?
 
-**Điểm cần nhớ:** reset token là một **bearer secret tạm thời**, cần **entropy cao từ CSPRNG**, được gắn đúng tài khoản/mục đích, hết hạn và dùng một lần. Token 32 byte ngẫu nhiên mã hóa Base64URL có 256 bit entropy nguồn; **độ dài biểu diễn và việc băm lại không tạo thêm entropy**. Lưu digest thay vì token rõ, bảo vệ liên kết khỏi log/Referer/script/email, giới hạn lạm dụng và xử lý giao dịch nguyên tử. Sau reset hợp lệ, mật khẩu mới vẫn phải được lưu bằng **Argon2id/scrypt/bcrypt/PBKDF2 với salt mới và work factor phù hợp**; bảo vệ MFA và phiên theo chính sách.
+**Key takeaway:** a reset token is a **temporary bearer secret** requiring **high CSPRNG entropy**, scoped to the exact account and purpose, expiring, and single-use. A 32-byte random token encoded with Base64URL carries 256 bits of source entropy; **representation length and re-hashing add no entropy**. Store digests rather than plaintext tokens, protect links from logs/Referer/scripts/email leaks, throttle abuse, and run atomic transactions. After a valid reset, the new password must still be stored using **Argon2id/scrypt/bcrypt/PBKDF2 with a fresh salt and appropriate work factor**, protecting MFA and sessions per policy.
 
-### Tài liệu tham khảo
+### References
 
-- OWASP, [Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html) — token ngẫu nhiên, gửi qua kênh khôi phục, hết hạn, dùng một lần và chống liệt kê tài khoản.
-- OWASP, [Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html) — salt, work factor và thuật toán lưu mật khẩu sau reset.
-- NIST, [SP 800-63B — Authentication and Authenticator Management](https://pages.nist.gov/800-63-4/sp800-63b.html) — hướng dẫn xác thực và phục hồi tài khoản theo phạm vi áp dụng.
-- Python, [`secrets` module](https://docs.python.org/3/library/secrets.html) — nguồn ngẫu nhiên mật mã, `token_bytes` và `token_urlsafe`.
-- Python, [`hashlib` module](https://docs.python.org/3/library/hashlib.html) — SHA-256 cho digest của token có entropy cao và các API dẫn xuất khóa.
-- OWASP, [Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html) — xử lý session khi thay đổi yếu tố xác thực.
+- OWASP, [Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html) — random tokens, verified recovery-channel delivery, expiration, single-use, and anti-enumeration.
+- OWASP, [Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html) — salts, work factors, and password storage algorithms after reset.
+- NIST, [SP 800-63B — Authentication and Authenticator Management](https://pages.nist.gov/800-63-4/sp800-63b.html) — authentication and account recovery guidelines within applicable scope.
+- Python, [`secrets` module](https://docs.python.org/3/library/secrets.html) — cryptographic randomness source, `token_bytes` and `token_urlsafe`.
+- Python, [`hashlib` module](https://docs.python.org/3/library/hashlib.html) — SHA-256 for high-entropy token digests and key-derivation APIs.
+- OWASP, [Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html) — handling sessions when authentication factors change.

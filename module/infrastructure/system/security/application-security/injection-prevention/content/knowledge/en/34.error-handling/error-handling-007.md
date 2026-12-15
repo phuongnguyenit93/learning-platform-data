@@ -1,137 +1,137 @@
-# Không echo input nguy hiểm: xử lý lỗi không tạo ra injection mới
+# Do Not Echo Dangerous Input: Handling Errors Without Creating New Injection Risks
 
-## 1. Vì sao đường xử lý lỗi là một trust boundary?
+## 1. Why Is the Error-Handling Path a Trust Boundary?
 
-Khi ứng dụng từ chối một request, nó thường muốn giải thích **điều gì không hợp lệ**. Một cách viết tiện tay là trả lại nguyên giá trị mà user gửi, ví dụ: “Không tìm thấy đơn hàng có mã XYZ”. Nếu chuỗi đó được đưa thẳng vào HTML, JavaScript, HTTP header, log hoặc một ngữ cảnh có parser, thông báo lỗi có thể trở thành **đường injection** dù nhánh xử lý thành công đã được bảo vệ.
+When an application rejects a request, it often tries to explain **what was invalid**. A convenient shortcut is returning the exact value the user sent, for example: "Order with code XYZ not found". If that string is passed straight into HTML, JavaScript, an HTTP header, a log, or any parsed context, the error message can become an **injection vector** even when the success path is properly protected.
 
-**Echo input** nghĩa là phản chiếu dữ liệu đầu vào vào đầu ra. **Không echo input nguy hiểm** không nhất thiết có nghĩa cấm mọi dữ liệu user hiển thị trong sản phẩm, mà là **không đưa dữ liệu không tin cậy trở lại một sink có thể diễn giải nó thành cú pháp, lệnh hoặc tiết lộ bí mật ngoài mục đích**.
+**Echoing input** means reflecting input data into output. **Not echoing dangerous input** does not necessarily mean forbidding all user data from appearing in the product, but rather **never sending untrusted data back into a sink that can interpret it as syntax, commands, or leak secrets outside its intended purpose**.
 
-Trong chương **Error handling** thuộc mô-đun **Injection Prevention**, chủ đề này liên hệ với SQL/NoSQL, OS command, LDAP, XPath, template, XSS và prompt injection. Cùng một nguyên tắc xuất hiện ở mọi ngữ cảnh: **dữ liệu không tin cậy phải giữ vai trò dữ liệu**, không được nâng thành source code, query grammar, lệnh, HTML markup hoặc instruction có quyền lực.
+In the **Error handling** chapter of the **Injection Prevention** module, this topic connects to SQL/NoSQL, OS command, LDAP, XPath, template, XSS, and prompt injection. The same principle applies across every context: **untrusted data must remain data**, never promoted to source code, query grammar, commands, HTML markup, or privileged instructions.
 
-### Ví dụ anti-pattern
+### Anti-Pattern Example
 
 ```js
-// KHÔNG AN TOÀN: req.query.q có thể thành HTML source.
+// UNSAFE: req.query.q can become HTML source.
 app.get("/search", (req, res) => {
   res.type("html").send(
-    "<p>Không tìm thấy: " + String(req.query.q ?? "") + "</p>"
+    "<p>Not found: " + String(req.query.q ?? "") + "</p>"
   );
 });
 ```
 
-Nếu input chứa text trông giống markup, browser có thể **parse** nó thay vì hiển thị nguyên văn. Việc server trả mã lỗi không tự làm response an toàn hơn.
+If the input contains markup-like text, the browser can **parse** it instead of displaying it literally. Returning an error status code from the server does not automatically make the response safe.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **public error code**, **public message** và **internal diagnostic details**.
-2. Nhận diện raw input bị echo qua HTML/DOM, JSON, HTTP headers, URL, log, terminal, email hoặc bảng điều khiển quản trị.
-3. Trả lỗi có cấu trúc, ổn định và không tiết lộ thông tin ngoài quyền.
-4. Mapping validation errors theo danh sách field/code được duyệt, không copy `rejectedValue` hoặc exception message.
-5. Dùng output encoding hoặc structured API **đúng context** khi thực sự phải hiển thị một giá trị.
-6. Tránh reflected XSS, stored XSS, log forging, header injection và open redirect qua error path.
-7. Kiểm soát lỗi của database, GraphQL, background jobs và third-party services.
-8. Viết integration tests kiểm tra response, DOM, logs và không có tác động nghiệp vụ trái ý định.
+1. Distinguish **public error codes**, **public messages**, and **internal diagnostic details**.
+2. Identify raw input echoed through HTML/DOM, JSON, HTTP headers, URLs, logs, terminals, emails, or admin dashboards.
+3. Return structured, stable errors that do not disclose out-of-scope information.
+4. Map validation errors using an approved list of fields/codes without copying `rejectedValue` or exception messages.
+5. Apply output encoding or structured APIs **matching the exact context** when a value truly must be displayed.
+6. Prevent reflected XSS, stored XSS, log forging, header injection, and open redirects along error paths.
+7. Control errors from databases, GraphQL, background jobs, and third-party services.
+8. Write integration tests checking responses, the DOM, logs, and zero unintended business side effects.
 
-## 2. Mô hình đe dọa: dữ liệu đi từ lỗi đến nơi nào?
+## 2. Threat Model: Where Does Data Flow From an Error?
 
 ```mermaid
 flowchart TD
   A["Client/queue/third-party input"] --> B["Parser + schema + authorization"]
-  B --> C{"Thao tác thành công?"}
-  C -->|"Có"| D["Kết quả qua serializer an toàn"]
-  C -->|"Lỗi dự kiến"| E["Error mapping: public code"]
-  C -->|"Lỗi nội bộ"| F["Internal diagnosis + redaction"]
+  B --> C{"Operation succeeded?"}
+  C -->|"Yes"| D["Result via safe serializer"]
+  C -->|"Expected error"| E["Error mapping: public code"]
+  C -->|"Internal error"| F["Internal diagnosis + redaction"]
   F --> E
-  E --> G["Public error response cố định"]
+  E --> G["Fixed public error response"]
   E --> H["Structured telemetry"]
   G --> I{"Consumer"}
   I --> J["API JSON client"]
   I --> K["Web UI: DOM text"]
   I --> L["Email / support UI"]
   H --> M["SIEM / terminal / CSV export"]
-  A -.->|"Không copy raw input"| G
+  A -.->|"Never copy raw input"| G
 ```
 
-Nguồn dữ liệu có thể là query string, path parameter, body, HTTP headers, JSON field names, file names, SQL exception, upstream error body hoặc câu trả lời AI. Khi error handler copy nguyên nó sang một nơi khác, nguồn **vẫn không đáng tin**.
+Data sources include query strings, path parameters, request bodies, HTTP headers, JSON field names, filenames, SQL exceptions, upstream error bodies, or AI outputs. When an error handler copies it verbatim to another destination, the source **remains untrusted**.
 
-| Đầu ra của lỗi | Nguy cơ điển hình | Cách chọn cơ chế |
+| Error Output | Typical Risk | How to Choose a Control |
 | --- | --- | --- |
-| HTML page | Reflected XSS/HTML injection | Template text escaping, không ghép HTML source |
-| Web component | DOM XSS | `textContent` hoặc framework text binding |
-| JSON API | Rò dữ liệu; frontend render sai | JSON serializer + public schema + safe consumer |
-| HTTP header | Header injection, redirect, filename issues | Value cố định/allowlist + header API |
-| URL trả về | Open redirect, URL scheme nguy hiểm | Route enum hoặc URL parser + origin policy |
-| Log/SIEM | Log forging, HTML dashboard XSS, leaks | Structured log, bounded metadata, redaction |
-| Email/PDF | Markup injection, URL tracking | Trusted template và context-specific encoding |
+| HTML page | Reflected XSS/HTML injection | Template text escaping; never concatenate HTML source |
+| Web component | DOM XSS | `textContent` or framework text binding |
+| JSON API | Data leak; unsafe frontend rendering | JSON serializer + public schema + safe consumer |
+| HTTP header | Header injection, redirect, filename issues | Fixed/allowlisted values + header API |
+| Returned URL | Open redirect, dangerous URL schemes | Route enum or URL parser + origin policy |
+| Log/SIEM | Log forging, HTML dashboard XSS, leaks | Structured logs, bounded metadata, redaction |
+| Email/PDF | Markup injection, URL tracking | Trusted templates and context-specific encoding |
 | CSV/Excel | Formula injection | CSV serialization + formula policy |
-| CLI/terminal | ANSI/control sequences | Không print raw secrets; terminal-safe presentation |
-| AI agent | Prompt injection từ error text | Tách dữ liệu khỏi instruction/tool authority |
+| CLI/terminal | ANSI/control sequences | Do not print raw secrets; terminal-safe presentation |
+| AI agent | Prompt injection from error text | Separate data from instruction/tool authority |
 
-**Không có hàm `escape` chung an toàn cho tất cả những bối cảnh này.**
+**There is no single `escape` function safe for all of these contexts.**
 
-## 3. Lỗi công khai và chẩn đoán nội bộ là hai sản phẩm khác nhau
+## 3. Public Errors and Internal Diagnostics Are Two Different Products
 
-Một response hữu ích có thể rất ngắn:
+A helpful response can be very short:
 
 ```json
 {
   "error": {
     "code": "INVALID_REQUEST",
-    "message": "Dữ liệu gửi lên không hợp lệ.",
+    "message": "Submitted data is invalid.",
     "requestId": "req_7b8c6a"
   }
 }
 ```
 
-Phía server có thể cần biết parser nào lỗi, loại exception, SQLSTATE hoặc call stack để khắc phục; nhưng **không có lý do tự động gửi những chi tiết đó tới client**.
+On the server, engineers may need to know which parser failed, the exception type, SQLSTATE, or call stack to fix the issue; however, **there is no reason to send those details to clients automatically**.
 
-| Loại thông tin | Nguồn tin cậy | Public response? |
+| Information Type | Trust Source | Public Response? |
 | --- | --- | --- |
-| Code như `INVALID_REQUEST` | Enum do server định nghĩa | Có |
-| Message công khai đã duyệt | Bản dịch/chuỗi do ứng dụng quản lý | Có |
-| Request ID | Server tạo hoặc validate theo trust model | Có |
-| Tên field trong contract | Allowlist từ schema | Có thể |
-| Raw rejected value | User/client | Mặc định không |
-| Original exception message | Database/runtime/upstream | Không |
-| SQL source, parameters, DSN | Backend nội bộ và cả user input | Không |
-| Access token, cookie, password | Dữ liệu nhạy cảm | Không |
-| Stack trace, code path, configuration | Internal diagnostics | Không |
+| Code like `INVALID_REQUEST` | Server-defined enum | Yes |
+| Approved public message | Application-managed translation/string | Yes |
+| Request ID | Server-generated or validated per trust model | Yes |
+| Contract field name | Allowlist from schema | Possibly |
+| Raw rejected value | User/client | No by default |
+| Original exception message | Database/runtime/upstream | No |
+| SQL source, parameters, DSN | Internal backend plus user input | No |
+| Access tokens, cookies, passwords | Sensitive data | No |
+| Stack trace, code path, configuration | Internal diagnostics | No |
 
-### Một nguyên tắc đơn giản
+### A Simple Principle
 
-**Trả cho client đủ thông tin để hành động, giữ thông tin sâu để điều tra ở kênh được phân quyền.**
+**Give clients enough information to act; keep deep investigation details in access-controlled channels.**
 
-Đừng nhầm “không echo” với “nuốt mọi lỗi”: dịch vụ vẫn phải đo, log có kiểm soát, xác định trách nhiệm và bảo toàn transaction state.
+Do not confuse "do not echo" with "swallow all errors": the service must still meter, log under controls, establish accountability, and preserve transaction state.
 
-## 4. Thiết kế một danh mục lỗi công khai
+## 4. Designing a Public Error Catalog
 
-Mỗi mã lỗi cần có semantics rõ: tình trạng nào tạo ra nó, HTTP status nào phù hợp, có retry được không và UI hiển thị thông điệp gì.
+Each error code needs clear semantics: what condition produces it, which HTTP status fits, whether it is retryable, and what message the UI displays.
 
-| Public code | Status gợi ý | Message công khai | Client action |
+| Public Code | Suggested Status | Public Message | Client Action |
 | --- | --- | --- | --- |
-| `INVALID_REQUEST` | 400 | Dữ liệu gửi lên không hợp lệ. | Sửa request |
-| `VALIDATION_FAILED` | 400/422 | Vui lòng kiểm tra các trường. | Sửa form |
-| `UNAUTHENTICATED` | 401 | Vui lòng đăng nhập lại. | Xác thực |
-| `FORBIDDEN` | 403 | Bạn không có quyền thực hiện thao tác. | Dừng thao tác |
-| `NOT_FOUND` | 404 | Không tìm thấy tài nguyên. | Xem lại điều hướng |
-| `CONFLICT` | 409 | Trạng thái dữ liệu đã thay đổi. | Tải lại |
-| `RATE_LIMITED` | 429 | Bạn đã gửi quá nhiều yêu cầu. | Retry theo policy |
-| `INTERNAL_ERROR` | 500 | Đã xảy ra lỗi hệ thống. | Thử lại có kiểm soát |
-| `SERVICE_UNAVAILABLE` | 503 | Dịch vụ tạm thời chưa sẵn sàng. | Thử sau |
+| `INVALID_REQUEST` | 400 | Submitted data is invalid. | Fix request |
+| `VALIDATION_FAILED` | 400/422 | Please check the highlighted fields. | Fix form |
+| `UNAUTHENTICATED` | 401 | Please sign in again. | Authenticate |
+| `FORBIDDEN` | 403 | You do not have permission to perform this action. | Stop action |
+| `NOT_FOUND` | 404 | Resource not found. | Check navigation |
+| `CONFLICT` | 409 | Data state has changed. | Reload |
+| `RATE_LIMITED` | 429 | You have sent too many requests. | Retry per policy |
+| `INTERNAL_ERROR` | 500 | A system error occurred. | Controlled retry |
+| `SERVICE_UNAVAILABLE` | 503 | Service is temporarily unavailable. | Try later |
 
-Các status là ví dụ; một số API dùng 422 cho lỗi semantic, hoặc trả 404 để **không xác nhận sự tồn tại của tài nguyên ngoài quyền**. Chọn contract thống nhất và test.
+Statuses are illustrative; some APIs use 422 for semantic errors, or return 404 to **avoid confirming the existence of unauthorized resources**. Choose a consistent contract and test it.
 
-Không bao giờ nhận `error.code` hoặc `status` trực tiếp từ request rồi gửi lại. Trường lỗi phải được chọn bởi service policy.
+Never accept `error.code` or `status` directly from a request and echo it back. Error fields must be chosen by service policy.
 
-### Khi cần thông tin field-level
+### When Field-Level Information Is Needed
 
 ```json
 {
   "error": {
     "code": "VALIDATION_FAILED",
-    "message": "Vui lòng kiểm tra các trường được đánh dấu.",
+    "message": "Please check the marked fields.",
     "fields": [
       {"field": "quantity", "code": "OUT_OF_RANGE"},
       {"field": "shippingMethod", "code": "UNSUPPORTED_VALUE"}
@@ -141,55 +141,55 @@ Không bao giờ nhận `error.code` hoặc `status` trực tiếp từ request 
 }
 ```
 
-Field names ở đây thuộc **schema do server duyệt**. Không gửi `rejectedValue`/`rawInput` vào response và không cho một JSON property lạ do user gửi tự xuất hiện trong danh sách field công khai.
+Field names here belong to **server-approved schemas**. Do not send `rejectedValue`/`rawInput` in responses, and never allow an unexpected JSON property sent by a user to appear in the public field list.
 
-## 5. HTML error page: đừng nối raw input thành markup
+## 5. HTML Error Pages: Never Concatenate Raw Input Into Markup
 
-### Cách dễ mắc lỗi
+### Common Mistake
 
 ```js
-// KHÔNG AN TOÀN:
+// UNSAFE:
 const raw = String(req.query.productId ?? "");
-res.send('<h1>Không tìm thấy "' + raw + '"</h1>');
+res.send('<h1>Not found "' + raw + '"</h1>');
 ```
 
-Ký tự quote trong code không làm browser xem `raw` là text. Nó vẫn là một phần của **HTML source**.
+Quote characters in the code do not make the browser treat `raw` as plain text. It remains part of the **HTML source**.
 
-### Thiết kế tốt
+### Good Design
 
 ```ejs
-<h1>Không tìm thấy tài nguyên</h1>
-<p>Vui lòng kiểm tra lại liên kết hoặc liên hệ hỗ trợ.</p>
-<p>Mã yêu cầu: <%= requestId %></p>
+<h1>Resource not found</h1>
+<p>Please check the link or contact support.</p>
+<p>Request ID: <%= requestId %></p>
 ```
 
-Trong EJS, `<%= ... %>` escape HTML ở text context; `<%- ... %>` render raw HTML, không phù hợp với dữ liệu không tin cậy. `requestId` phải do server quản lý, giới hạn định dạng và không chứa nội dung user.
+In EJS, `<%= ... %>` escapes HTML in text context; `<%- ... %>` renders raw HTML, unsuitable for untrusted data. `requestId` must be server-managed, format-restricted, and contain no user content.
 
-Nếu không thực sự cần hiển thị ID user đã nhập, **đừng đưa nó vào HTML**. Đây là cách đơn giản hơn việc thử đoán tất cả escape sequences.
+If there is no real need to display a user-entered ID, **omit it from HTML**. That is simpler than trying to guess every escape sequence.
 
-### Error page của proxy cũng cần rà soát
+### Proxy Error Pages Also Need Review
 
-Một reverse proxy, WAF, API gateway hoặc framework có thể tự sinh trang 404/500 và phản chiếu URL path. Hãy kiểm thử không chỉ trang do application tự dựng mà cả **lỗi phát sinh trước controller**.
+A reverse proxy, WAF, API gateway, or framework can generate its own 404/500 pages and reflect the URL path. Test not only application-built pages but also **errors occurring before the controller**.
 
-## 6. JSON đúng MIME chưa đủ nếu giao diện dùng sai sink
+## 6. Right JSON MIME Type Is Insufficient If the UI Uses the Wrong Sink
 
-Trả JSON qua serializer giúp giữ cấu trúc response, nhưng JSON string vẫn có thể bị parse như HTML ở phía browser.
+Returning JSON via a serializer preserves response structure, yet JSON strings can still be parsed as HTML in the browser.
 
 ```js
-// KHÔNG NÊN:
+// AVOID:
 const payload = await response.json();
 errorBox.innerHTML = payload.error.message;
 ```
 
-Nếu `message` bao gồm dữ liệu từ caller/upstream, DOM có thể xuất hiện element ngoài ý định.
+If `message` contains caller or upstream data, the DOM can gain unintended elements.
 
-### Dùng mã lỗi công khai và text sink
+### Use Public Error Codes and a Text Sink
 
 ```js
 const ERROR_LABELS = Object.freeze({
-  INVALID_REQUEST: "Dữ liệu gửi lên không hợp lệ.",
-  NOT_FOUND: "Không tìm thấy tài nguyên.",
-  INTERNAL_ERROR: "Đã xảy ra lỗi hệ thống.",
+  INVALID_REQUEST: "Submitted data is invalid.",
+  NOT_FOUND: "Resource not found.",
+  INTERNAL_ERROR: "A system error occurred.",
 });
 
 function renderError(target, body) {
@@ -205,35 +205,35 @@ function renderError(target, body) {
 }
 ```
 
-`textContent` không dùng HTML parser. Không cần HTML-encode label hoặc input trước khi gán `textContent`, vì pre-encoding có thể khiến user nhìn thấy `&lt;` thay vì ký tự `<`.
+`textContent` does not invoke the HTML parser. Do not HTML-encode labels or inputs before assigning to `textContent`, because pre-encoding can show users `&lt;` instead of `<`.
 
-### Response headers
+### Response Headers
 
-Dùng `Content-Type: application/json` khi trả JSON và cân nhắc `X-Content-Type-Options: nosniff` ở browser-facing API. **Đúng content type không thay thế an toàn của DOM sink** khi UI tự dựng HTML từ JSON.
+Use `Content-Type: application/json` when returning JSON and consider `X-Content-Type-Options: nosniff` on browser-facing APIs. **Correct content types do not replace safe DOM sinks** when the UI builds HTML from JSON.
 
-## 7. Validation libraries cũng có thể phản chiếu input
+## 7. Validation Libraries Can Also Reflect Input
 
-Framework validator có thể cung cấp object lỗi chứa:
+Framework validators can produce error objects containing:
 
-- `rejectedValue` hoặc `input`.
-- `field` hoặc `property`.
+- `rejectedValue` or `input`.
+- `field` or `property`.
 - `instancePath`, `dataPath`.
-- Raw enum value, regex pattern hoặc typed values.
-- `message` do thư viện tạo, đôi khi có cả value client nhập.
+- Raw enum values, regex patterns, or typed values.
+- Library-generated `message` strings, sometimes embedding client-supplied values.
 
-Không serialize nguyên validator error object ra client:
+Never serialize the raw validator error object to clients:
 
 ```js
-// KHÔNG NÊN:
+// AVOID:
 res.status(400).json({
   errors: validator.errors,
   input: req.body,
 });
 ```
 
-Điều này vừa phản chiếu dữ liệu gây XSS ở consumer, vừa lộ PII/secrets và có thể mở rộng error response theo body size.
+This reflects data causing XSS in consumers, leaks PII/secrets, and can inflate error response sizes proportionally to the request body.
 
-### Mapper dùng allowlist
+### Allowlisted Mapper
 
 ```js
 const ALLOWED_FIELDS = new Set([
@@ -272,13 +272,13 @@ function publicIssues(internalIssues) {
 }
 ```
 
-**Tên field không luôn là dữ liệu trusted.** Ví dụ validator báo unknown additional property có thể trích **property name do client tự tạo**. Một JSON pointer path có thể chứa key do user điều khiển; nếu dùng như text công khai, phải chọn từ schema registry hoặc trả mã chung.
+**Field names are not always trusted data.** For example, a validator reporting an unknown additional property may quote a **client-created property name**. A JSON Pointer path can contain user-controlled keys; if exposed as public text, pick from a schema registry or return a generic code.
 
-Giới hạn số lỗi và kích thước response để tránh flood/error amplification.
+Cap the number of errors and response size to prevent floods/error amplification.
 
-## 8. Node.js/Express: một error boundary có public contract
+## 8. Node.js/Express: An Error Boundary With a Public Contract
 
-Ví dụ này sử dụng Express. Trong ứng dụng thật, cần kiểm tra version middleware, body parser, proxy và các exception xảy ra trước route.
+This example uses Express. In real applications, check middleware versions, body parsers, proxies, and exceptions occurring before routes.
 
 ```js
 import crypto from "node:crypto";
@@ -289,15 +289,15 @@ const app = express();
 const ERROR_POLICY = Object.freeze({
   INVALID_REQUEST: {
     status: 400,
-    message: "Dữ liệu gửi lên không hợp lệ.",
+    message: "Submitted data is invalid.",
   },
   NOT_FOUND: {
     status: 404,
-    message: "Không tìm thấy tài nguyên.",
+    message: "Resource not found.",
   },
   INTERNAL_ERROR: {
     status: 500,
-    message: "Đã xảy ra lỗi hệ thống.",
+    message: "A system error occurred.",
   },
 });
 
@@ -333,8 +333,8 @@ app.post("/api/search", (req, res, next) => {
       throw new AppError("INVALID_REQUEST");
     }
 
-    // API thật còn phải kiểm tra quyền,
-    // dùng query binding và giới hạn kết quả.
+    // Real API must also verify permissions,
+    // use query binding, and limit results.
     res.json({ data: [], requestId: res.locals.requestId });
   } catch (error) {
     next(error);
@@ -356,8 +356,8 @@ app.use((error, req, res, next) => {
 
   const policy = ERROR_POLICY[code];
 
-  // Chỉ metadata có giới hạn; không gửi/log raw body
-  // hoặc error.stack trong response này.
+  // Bounded metadata only; never emit/log raw body
+  // or error.stack in this response.
   console.warn(JSON.stringify({
     event: "api_error",
     code,
@@ -380,23 +380,23 @@ app.use((error, req, res, next) => {
 export default app;
 ```
 
-### Giải thích
+### Explanation
 
-1. `X-Request-ID` do server tạo; không echo header tự khai.
-2. Error code chỉ lấy từ object do code tạo và allowlist.
-3. Body parser error được chuyển thành public message cố định.
-4. Response dùng JSON serializer và không chứa raw `error.message`, SQL hoặc stack.
-5. `entity.too.large` được đơn giản hóa thành 400; production thường nên map 413 theo contract.
-6. `express.json` không giải quyết mọi HTTP framing/encoding/duplicate-key policy; cần bổ sung ở boundary.
-7. Mã này xử lý synchronous handler; Express 4 có thể cần async wrapper cho rejected promises, trong khi Express 5 có hỗ trợ tự động tốt hơn.
-8. `headersSent` nghĩa response đã gửi một phần; không được cố ghi JSON response thứ hai.
-9. Rate limit, authentication, CSRF khi dùng cookie, rollback, timeout và observability vẫn phải được cấu hình riêng.
+1. `X-Request-ID` is server-generated; self-declared client headers are not echoed.
+2. Error codes come only from code-created objects and an allowlist.
+3. Body parser errors map to fixed public messages.
+4. Responses use a JSON serializer and omit raw `error.message`, SQL, or stacks.
+5. `entity.too.large` is simplified to 400 here; production should usually map 413 per contract.
+6. `express.json` does not solve every HTTP framing/encoding/duplicate-key policy; address those at the boundary.
+7. This code covers synchronous handlers; Express 4 may require an async wrapper for rejected promises, while Express 5 provides better built-in support.
+8. `headersSent` indicates a partial response was already sent; never try to write a second JSON response.
+9. Rate limiting, authentication, CSRF when using cookies, rollbacks, timeouts, and observability must still be configured separately.
 
-**Không dùng `err.message` để tạo body** kể cả khi nghĩ exception chỉ do framework phát ra. Message có thể bao gồm input do caller kiểm soát.
+**Never use `err.message` to construct response bodies**, even when assuming the exception came solely from the framework. Messages can include caller-controlled input.
 
-## 9. Python/FastAPI: không trả nguyên validation exception
+## 9. Python/FastAPI: Never Return Raw Validation Exceptions
 
-FastAPI/Pydantic có thể sinh thông tin lỗi chi tiết chứa input, field paths và internal values. Dùng exception handler công khai để giữ response contract ổn định.
+FastAPI/Pydantic can generate detailed errors containing inputs, field paths, and internal values. Use a public exception handler to keep the response contract stable.
 
 ```python
 import secrets
@@ -427,13 +427,13 @@ async def invalid_request(
     request_id = getattr(
         request.state, "request_id", "unavailable"
     )
-    # Không trả exc.errors(), exc.body hoặc repr(exc).
+    # Do not return exc.errors(), exc.body, or repr(exc).
     return JSONResponse(
         status_code=422,
         content={
             "error": {
                 "code": "VALIDATION_FAILED",
-                "message": "Dữ liệu gửi lên không hợp lệ.",
+                "message": "Submitted data is invalid.",
                 "requestId": request_id,
             }
         },
@@ -444,18 +444,18 @@ async def search(payload: SearchBody):
     return {"data": []}
 ```
 
-**Giới hạn:**
+**Limitations:**
 
-- Cần cấu hình Pydantic strict types/extra fields khi contract yêu cầu; một số version có coercion mặc định.
-- Những lỗi ngoài `RequestValidationError` cần mapping riêng, ví dụ DB, timeout, auth và unexpected exception.
-- Không bật public debug traceback trong production.
-- Request ID trong distributed tracing có thể dùng trace context được validate; không in nguyên header user.
-- Exception handler chỉ kiểm soát lỗi do app nhận được; gateway/proxy có error pages riêng.
-- Khi lỗi request có chứa secret, **cả logs** cũng phải tránh dump `exc.body`.
+- Configure Pydantic strict types/extra fields when required by contract; some versions coerce by default.
+- Errors outside `RequestValidationError` need separate mappings—such as DB, timeout, auth, and unexpected exceptions.
+- Never enable public debug tracebacks in production.
+- Request IDs in distributed tracing may use validated trace context; never print raw user headers.
+- Exception handlers govern only errors reaching the app; gateways/proxies have separate error pages.
+- When invalid requests contain secrets, **logs too** must avoid dumping `exc.body`.
 
-## 10. Java/Spring: tách rejectedValue và public response
+## 10. Java/Spring: Separate `rejectedValue` From Public Responses
 
-Các exception như `MethodArgumentNotValidException` và `HttpMessageNotReadableException` có thể chứa nhiều details từ request hoặc parser. Không trả toàn bộ exception object.
+Exceptions such as `MethodArgumentNotValidException` and `HttpMessageNotReadableException` can contain extensive request or parser details. Never return the entire exception object.
 
 ```java
 import jakarta.servlet.http.HttpServletRequest;
@@ -491,7 +491,7 @@ public class ErrorAdvice {
         return ResponseEntity.badRequest().body(
             new ErrorEnvelope(new ApiError(
                 "INVALID_REQUEST",
-                "Dữ liệu gửi lên không hợp lệ.",
+                "Submitted data is invalid.",
                 requestId(request)
             ))
         );
@@ -500,13 +500,13 @@ public class ErrorAdvice {
     @ExceptionHandler(Exception.class)
     public ResponseEntity<ErrorEnvelope> unexpected(
             HttpServletRequest request) {
-        // Log nội bộ có redaction ở tầng khác.
+        // Internal log with redaction at another layer.
         return ResponseEntity.status(
             HttpStatus.INTERNAL_SERVER_ERROR
         ).body(
             new ErrorEnvelope(new ApiError(
                 "INTERNAL_ERROR",
-                "Đã xảy ra lỗi hệ thống.",
+                "A system error occurred.",
                 requestId(request)
             ))
         );
@@ -514,16 +514,16 @@ public class ErrorAdvice {
 }
 ```
 
-Các record được để package-private nhằm minh họa cùng file với một public class. Trong dự án thật, có thể tách source files và viết handlers cho authentication/authorization/conflict/rate limit. Request ID phải do trusted filter gán.
+Records are package-private here for illustration alongside a public class. In real projects, split source files and add handlers for authentication/authorization/conflict/rate limits. Request IDs must be assigned by a trusted filter.
 
-**Không trả `getRejectedValue()`, `getBindingResult()`, `getMessage()` hoặc `stackTrace` ra client**. Khi dùng `ProblemDetail`/Spring error attributes, phải kiểm tra các field `detail`, `instance` và các tùy chọn include-message/stacktrace.
+**Never return `getRejectedValue()`, `getBindingResult()`, `getMessage()`, or `stackTrace` to clients**. When using `ProblemDetail`/Spring error attributes, verify `detail`, `instance`, and `include-message`/`include-stacktrace` options.
 
-## 11. Database errors: tránh echo SQL source, parameters và schema
+## 11. Database Errors: Avoid Echoing SQL Source, Parameters, and Schema
 
-Một SQL exception có thể chứa SQLSTATE, câu query, bảng/cột và driver-specific detail. Một response như sau không phù hợp:
+A SQL exception can contain SQLSTATE, the query, tables/columns, and driver-specific details. Responses like the following are unsafe:
 
 ```js
-// KHÔNG AN TOÀN:
+// UNSAFE:
 catch (error) {
   res.status(500).json({
     message: error.message,
@@ -533,9 +533,9 @@ catch (error) {
 }
 ```
 
-Nó có thể làm lộ cấu trúc database, tenant IDs, email, token hoặc những giá trị do user gửi. **Che lỗi không sửa SQL injection**: query vẫn phải được parameterize, identifier/operator được allowlist và resource được phân quyền.
+This can leak database structure, tenant IDs, emails, tokens, or user-submitted values. **Hiding errors does not fix SQL injection**: queries must still be parameterized, identifiers/operators allowlisted, and resources authorized.
 
-### Mapping nội bộ
+### Internal Mapping
 
 ```js
 try {
@@ -555,47 +555,47 @@ try {
 }
 ```
 
-`normalizedDbCode` là helper do ứng dụng định nghĩa để lấy **mã lỗi theo allowlist**; không truyền raw error message vào log/public response. `AppError` là class thuộc policy của ứng dụng, không phải kiểu client có thể tự gửi.
+`normalizedDbCode` is an application-defined helper extracting an **allowlisted error code**; never pass raw error messages into logs or public responses. `AppError` is a policy-owned class, not a type clients can supply.
 
-### NoSQL và các backend khác
+### NoSQL and Other Backends
 
-Tương tự, không gửi raw MongoDB filter/aggregation pipeline, LDAP filter, XPath expression, template source hay command arguments trong error response. Nếu chính input không hợp lệ có cú pháp giống lệnh, echo nó sang UI/log không an toàn có thể tạo **injection thứ cấp**.
+Similarly, never return raw MongoDB filters/aggregation pipelines, LDAP filters, XPath expressions, template sources, or command arguments in error responses. If invalid input itself contains command-like syntax, echoing it into UIs or logs unsafely can create **secondary injection**.
 
-## 12. OS process stderr, terminal và tool errors
+## 12. OS Process stderr, Terminals, and Tool Errors
 
-Một process có thể ghi lỗi vào `stderr`, gồm filename, path, control characters hoặc thông tin cấu hình.
+A process can write errors to `stderr`, including filenames, paths, control characters, or configuration info.
 
 ```js
-// KHÔNG NÊN:
+// AVOID:
 res.type("html").send("<pre>" + processStderr + "</pre>");
 ```
 
-Dù được đặt trong `<pre>`, browser **vẫn parse HTML**. Với CLI, terminal còn diễn giải ANSI escape/control sequences. Nếu muốn hiển thị text trong UI, dùng `textContent`/autoescape; nếu cần lưu diagnostics, dùng structured logging với redaction và length limit.
+Even inside `<pre>`, browsers **still parse HTML**. In CLIs, terminals also interpret ANSI escape/control sequences. When displaying text in UIs, use `textContent`/autoescaping; when storing diagnostics, use structured logging with redaction and length limits.
 
-**Đối với OS command injection**, phòng vệ chính là executable cố định, argument array và không dùng shell khi không cần. Không có lý do dùng HTML encoding như “shell sanitizer”.
+**For OS command injection**, primary defenses are fixed executables, argument arrays, and avoiding shells whenever unnecessary. There is never any reason to use HTML encoding as a "shell sanitizer".
 
-## 13. HTTP header injection và redirect qua error response
+## 13. HTTP Header Injection and Redirects via Error Responses
 
-Error handlers đôi khi gửi:
+Error handlers sometimes send:
 
 ```js
-// KHÔNG NÊN:
+// AVOID:
 res.set("X-Error-Reason", req.query.reason);
 res.redirect(req.query.returnTo);
 ```
 
-Nhiều HTTP frameworks hiện đại chặn newline trong header values, nhưng như vậy **chưa bảo đảm** redirect target, file name, scheme và origin an toàn.
+Many modern HTTP frameworks block newlines in header values, yet that **does not ensure** redirect targets, filenames, schemes, and origins are safe.
 
-### Chính sách
+### Policy
 
-- Dùng error code ngắn do server chọn thay vì raw error reason trong headers.
-- `X-Request-ID` cần giới hạn ký tự/độ dài hoặc do server tạo.
-- `Location` chỉ dùng route đích được duyệt; không cho raw URL tùy ý.
-- `Content-Disposition` dùng API thư viện có escaping/quoting theo HTTP header standards.
-- Không để raw user input quyết định `Set-Cookie`, `WWW-Authenticate` hoặc cache/security headers.
-- Kiểm tra proxy/gateway có đồng nhất parsing và không phản chiếu raw URL vào error pages.
+- Use short server-selected error codes rather than raw error reasons in headers.
+- `X-Request-ID` needs charset/length restrictions or server-side generation.
+- `Location` must use approved target routes only; never arbitrary raw URLs.
+- `Content-Disposition` must use library APIs with escaping/quoting per HTTP header standards.
+- Never let raw user input dictate `Set-Cookie`, `WWW-Authenticate`, or cache/security headers.
+- Verify proxies/gateways parse consistently and do not reflect raw URLs into error pages.
 
-### Route enum cho nút quay lại
+### Route Enum for Back Links
 
 ```js
 const RETURN_ROUTES = Object.freeze({
@@ -614,41 +614,41 @@ function approvedReturnPath(choice) {
 res.redirect(303, approvedReturnPath(req.query.returnTo));
 ```
 
-Cách này tốt hơn việc chỉ kiểm tra `rawUrl.startsWith("/")`, vì `//external-host` có thể được browser hiểu là URL có host khác.
+This is better than checking `rawUrl.startsWith("/")`, because `//external-host` can be interpreted by browsers as a URL pointing to another host.
 
-## 14. Không biến lỗi xác thực thành account enumeration
+## 14. Do Not Turn Authentication Errors Into Account Enumeration
 
-Thông điệp lỗi có thể làm lộ **record hoặc account có tồn tại**, dù không hề chứa HTML:
+Error messages can reveal **whether a record or account exists** even without containing HTML:
 
 ```text
-"Email này đã đăng ký nhưng password sai."
-"Invoice inv_123 thuộc tenant B."
-"API token hợp lệ nhưng thiếu scope để đọc project secret."
+"This email is registered but the password is wrong."
+"Invoice inv_123 belongs to tenant B."
+"API token is valid but lacks scope to read project secrets."
 ```
 
-Một attacker có thể thử nhiều identifiers để suy ra dữ liệu không thuộc quyền.
+An attacker can probe many identifiers to infer out-of-scope data.
 
-### Thiết kế tốt hơn
+### Better Design
 
-- Login failure dùng thông điệp chung, không phân biệt username không tồn tại với password sai khi threat model yêu cầu.
-- Với record ngoài quyền, có thể trả 404 để che giấu tồn tại, tùy API policy.
-- Không trả resource owner/tenant ID trong lỗi trái quyền.
-- Kiểm soát timing/caching nếu có yêu cầu chống account enumeration cao.
-- Giới hạn rate cho các endpoint login/reset/search enumeration.
-- **Authorization ở service/data layer** vẫn là ranh giới bắt buộc; giấu message không sửa IDOR/BOLA.
+- Login failures use generic messages that do not distinguish nonexistent usernames from wrong passwords when the threat model requires it.
+- For unauthorized records, 404 can be returned to hide existence depending on API policy.
+- Never return resource owner/tenant IDs in unauthorized errors.
+- Control timing/caching when strict anti-account enumeration is required.
+- Rate-limit login/reset/search enumeration endpoints.
+- **Service/data-layer authorization** remains mandatory; hiding messages does not fix IDOR/BOLA.
 
-## 15. Structured logging và log injection
+## 15. Structured Logging and Log Injection
 
-Một hệ thống tránh echo ở HTTP nhưng ghi:
+A system may avoid HTTP echoing yet write:
 
 ```js
-// KHÔNG NÊN:
+// AVOID:
 logger.warn("Invalid query: " + rawQuery);
 ```
 
-Raw query có thể chứa newline/control chars, khiến log file trông như có sự kiện khác; khi đưa vào HTML log dashboard có thể phát sinh stored XSS.
+Raw queries can contain newlines/control chars, making log files look like separate events; rendered into an HTML log dashboard, they can cause stored XSS.
 
-### Dữ liệu nên log
+### What to Log
 
 ```js
 logger.warn({
@@ -662,68 +662,68 @@ logger.warn({
 });
 ```
 
-Quy tắc:
+Rules:
 
-1. Event, route và code nên đến từ registry trusted.
-2. Không dump `req.body`, headers, cookies, tokens hoặc raw query string.
-3. Field nội bộ phải có length limits và cơ chế redaction.
-4. Rate limit/sampling để tránh log flooding khi nhiều request sai.
-5. Nếu log viewer render HTML, mọi field text vẫn phải được **encode theo HTML text context**.
-6. Khi export log thành CSV, còn cần formula-injection policy.
-7. Đừng dùng raw user data làm metrics labels gây cardinality explosion.
+1. Events, routes, and codes should come from a trusted registry.
+2. Never dump `req.body`, headers, cookies, tokens, or raw query strings.
+3. Internal fields must enforce length limits and redaction.
+4. Rate-limit/sample to prevent log flooding from bursts of bad requests.
+5. If a log viewer renders HTML, every text field must still be **encoded for HTML text context**.
+6. When exporting logs to CSV, enforce a formula-injection policy too.
+7. Never use raw user data as metric labels causing cardinality explosions.
 
-**Structured logging giảm rủi ro, không tự làm mọi downstream viewer an toàn.**
+**Structured logging reduces risk; it does not automatically make every downstream viewer safe.**
 
-## 16. Stored error data và second-order injection
+## 16. Stored Error Data and Second-Order Injection
 
-Một error message có thể được lưu trong database để hỗ trợ điều tra, sau đó xuất hiện trên trang admin:
+An error message may be saved in a database for investigation and later rendered on an admin page:
 
 ```text
-Input không tin cậy
+Untrusted input
   -> validation failure
-  -> error record trong DB
+  -> error record in DB
   -> admin support dashboard
   -> HTML/JS rendering
 ```
 
-Nếu dashboard dùng `innerHTML` để hiển thị raw payload, vấn đề là **stored XSS** dù API response ban đầu chỉ trả một code an toàn.
+If the dashboard uses `innerHTML` to show the raw payload, the issue becomes **stored XSS** even though the original API response returned a safe code.
 
-### Các bước kiểm tra
+### Verification Steps
 
-- Error records có chứa raw payload, filename, URL, SQL, token hoặc PII không?
-- Ai có quyền đọc chúng? Có retention và encryption phù hợp không?
-- Admin UI có render text thay vì raw HTML không?
-- Search/filter trên log có dùng SQL parameters hoặc typed query API không?
-- CSV/PDF/email exports có bảo vệ theo sink riêng không?
-- Lỗi có thể bị dùng lại làm template source hoặc prompt instruction không?
+- Do error records store raw payloads, filenames, URLs, SQL, tokens, or PII?
+- Who is authorized to read them? Are retention and encryption appropriate?
+- Does the admin UI render text instead of raw HTML?
+- Do log search/filters use SQL parameters or typed query APIs?
+- Are CSV/PDF/email exports protected for their own sinks?
+- Could stored errors be reused as template source or prompt instructions?
 
-**Dữ liệu đọc từ DB không tự trở thành trusted nếu nguồn của nó là user input.**
+**Data read from a DB does not become trusted if its origin was user input.**
 
-## 17. Email, CSV, PDF và các bối cảnh thứ cấp
+## 17. Email, CSV, PDF, and Secondary Contexts
 
-| Consumer | Ví dụ lỗi | Phòng vệ |
+| Consumer | Example Failure | Defense |
 | --- | --- | --- |
-| HTML email | Tên tệp/user string thành HTML | Template autoescape + URL policy |
-| Plain-text email | Secret/PII trong message | Redaction/không echo |
-| PDF renderer từ HTML | Raw input thành markup/script/URL | Template trusted, isolation, sanitizer khi cần |
-| CSV | Dòng lỗi được xuất thành cell | CSV quoting + formula policy |
-| Excel | Chuỗi giống công thức | Typed text cells/escape theo consumer |
-| Chat/notification | Input chứa mention/link/markup | Format API và escaping theo nền tảng |
-| CLI terminal | ANSI escape/control characters | Neutralize terminal control + bounded output |
-| Admin dashboard | Stored raw exception | DOM text binding và authorization |
+| HTML email | Filename/user string becomes HTML | Template autoescaping + URL policy |
+| Plain-text email | Secrets/PII in message | Redaction/no echoing |
+| HTML-to-PDF renderer | Raw input becomes markup/script/URL | Trusted templates, isolation, sanitizer as needed |
+| CSV | Error lines exported as cells | CSV quoting + formula policy |
+| Excel | Formula-like strings | Typed text cells/consumer-specific escaping |
+| Chat/notification | Input with mentions/links/markup | Platform formatting APIs and escaping |
+| CLI terminal | ANSI escape/control characters | Neutralize terminal controls + bounded output |
+| Admin dashboard | Stored raw exceptions | DOM text binding and authorization |
 
-**HTML escaping không phải CSV escaping**, URL encoding không thay xác minh origin, JSON serialization không ngăn DOM XSS nếu consumer dùng `innerHTML`.
+**HTML escaping is not CSV escaping**, URL encoding does not replace origin verification, and JSON serialization does not stop DOM XSS if consumers use `innerHTML`.
 
-## 18. GraphQL error formatter: không expose originalError
+## 18. GraphQL Error Formatters: Never Expose `originalError`
 
-GraphQL response thường có `data` và `errors`:
+GraphQL responses typically contain `data` and `errors`:
 
 ```json
 {
   "data": null,
   "errors": [
     {
-      "message": "Không thể xử lý yêu cầu.",
+      "message": "Unable to process the request.",
       "extensions": {
         "code": "INTERNAL_ERROR"
       }
@@ -732,56 +732,56 @@ GraphQL response thường có `data` và `errors`:
 }
 ```
 
-Một số framework/plug-in có thể thêm `originalError`, stack, exception details, variable values hoặc resolver path. Cần:
+Some frameworks/plugins attach `originalError`, stack traces, exception details, variable values, or resolver paths. Ensure:
 
-- Map error category sang `extensions.code` cố định.
-- Không gửi stacktrace, SQL source, connection string hay raw variables.
-- Không spread `extensions` lấy từ user/upstream.
-- Chỉ expose field/path khi không vi phạm quyền.
-- Giới hạn error count và request/query complexity.
-- Test cả lỗi validate GraphQL document và lỗi runtime trong nested resolver.
+- Map error categories to fixed `extensions.code` values.
+- Omit stacktraces, SQL source, connection strings, and raw variables.
+- Never spread `extensions` originating from users/upstreams.
+- Expose fields/paths only when permissions allow.
+- Limit error counts and query complexity.
+- Test both GraphQL document validation errors and runtime errors inside nested resolvers.
 
-**HTTP status 200 không đồng nghĩa operation không có lỗi**; cả client và monitoring phải đọc GraphQL error contract.
+**HTTP status 200 does not imply zero errors**; both clients and monitoring must inspect the GraphQL error contract.
 
-## 19. AI agent và prompt injection qua error message
+## 19. AI Agents and Prompt Injection via Error Messages
 
-Nếu một AI agent dùng raw `exception.message` hoặc stderr của tool như **chỉ thị có quyền**, một chuỗi do user/third-party kiểm soát có thể chứa các mệnh lệnh giả.
+If an AI agent treats raw `exception.message` or tool stderr as **authoritative instructions**, a user- or third-party-controlled string can inject forged commands.
 
-### Ranh giới đúng
+### Proper Boundaries
 
-- Trả **structured code, operation và bounded diagnostics**.
-- Dữ liệu từ website, log hoặc user **không trở thành system/developer instruction**.
-- Không tự thực thi lệnh, sửa quyền hoặc lấy secret chỉ vì một error message bảo như vậy.
-- Nếu agent cần trích dẫn nội dung lỗi, coi nó là **evidence** với độ tin cậy thấp.
-- Các hành động gây tác động cần authorization, allowlist và approval theo chính sách.
+- Return **structured codes, operations, and bounded diagnostics**.
+- Data from websites, logs, or users **must never become system/developer instructions**.
+- Never execute commands, alter permissions, or retrieve secrets merely because an error message says to.
+- If an agent must quote error contents, treat them as low-trust **evidence**.
+- Impactful actions require authorization, allowlists, and policy-based approval.
 
-**HTML escaping không giải quyết prompt injection.** Vấn đề là trust level của instruction, không chỉ việc có dấu `<` hay ký tự quote.
+**HTML escaping does not solve prompt injection.** The issue is instruction trust level, not angle brackets or quotes.
 
-## 20. Khi thật sự cần hiển thị giá trị vừa nhập
+## 20. When You Truly Must Display the Rejected Value
 
-UX đôi khi cần chỉ rõ giá trị sai. Có ba cách:
+UX sometimes needs to point out the invalid value. Three approaches:
 
-### Cách A — Giữ form state
+### Approach A — Keep Form State
 
-Server chỉ trả `VALIDATION_FAILED`; client giữ giá trị trong form input control và hiển thị error label bằng text binding:
+The server returns only `VALIDATION_FAILED`; the client keeps the value in the form input control and displays an error label via text binding:
 
 ```js
-errorNode.textContent = "Mã đơn hàng không hợp lệ.";
+errorNode.textContent = "Invalid order code.";
 orderInput.setAttribute("aria-invalid", "true");
 ```
 
-Không cần backend gửi rejected value lần hai.
+The backend does not need to send the rejected value a second time.
 
-### Cách B — Dùng schema-defined option label
+### Approach B — Use Schema-Defined Option Labels
 
-Nếu field là enum như `shippingMethod`, hiển thị tên của các lựa chọn hợp lệ do app quản lý, không phải raw unknown value.
+If a field is an enum like `shippingMethod`, display the app-managed names of valid choices rather than the raw unknown value.
 
-### Cách C — Bản xem trước dạng text và có giới hạn
+### Approach C — Bounded Text-Only Preview
 
 ```js
 function showPreview(target, rawValue) {
   if (typeof rawValue !== "string") {
-    target.textContent = "Giá trị không hợp lệ.";
+    target.textContent = "Invalid value.";
     return;
   }
 
@@ -789,72 +789,72 @@ function showPreview(target, rawValue) {
     .slice(0, 40)
     .join("");
 
-  target.textContent = `Giá trị không hợp lệ: ${preview}`;
+  target.textContent = `Invalid value: ${preview}`;
 }
 ```
 
-Ví dụ này giữ text không thành HTML, **nhưng không tự giải quyết privacy**. Không dùng cho password/OTP/token/PII hoặc vùng log có quyền truy cập rộng. Unicode bidi/control và nhầm lẫn thị giác có thể cần thêm presentation policy.
+This keeps text from becoming HTML, **but does not solve privacy by itself**. Never use this for passwords/OTPs/tokens/PII or broadly accessible log areas. Unicode bidi/control characters and visual spoofing may require additional presentation rules.
 
-## 21. CSP, Trusted Types và cấu hình production
+## 21. CSP, Trusted Types, and Production Configuration
 
-Các biện pháp browser-level có thể giúp giảm tác động khi có sai sót:
+Browser-level defenses help reduce impact when mistakes occur:
 
-- **CSP** hạn chế nguồn script và inline execution theo policy; không sửa việc phản chiếu dữ liệu trái quyền.
-- **Trusted Types** có thể giới hạn raw strings ở một số DOM XSS sinks trong browser hỗ trợ.
-- **X-Content-Type-Options: nosniff** giảm một số tình huống MIME confusion.
-- **Debug disabled** ngăn framework tự trả stacktrace/interactive debugger công khai.
-- **Cache-Control** thích hợp giúp tránh cache một số error responses có thông tin nhạy cảm.
-- **Rate limit** giảm flood errors và log/resource exhaustion.
+- **CSP** restricts script sources and inline execution per policy; it does not fix unauthorized data reflection.
+- **Trusted Types** restrict raw strings at certain DOM XSS sinks in supporting browsers.
+- **X-Content-Type-Options: nosniff** reduces certain MIME confusion scenarios.
+- **Debug disabled** stops frameworks from serving public stacktraces/interactive debuggers.
+- **Appropriate Cache-Control** helps avoid caching error responses containing sensitive information.
+- **Rate limits** curb error floods and log/resource exhaustion.
 
-**Đừng “sửa” trang lỗi bằng cách thêm `unsafe-inline`/`unsafe-eval` vào CSP** hoặc tạo Trusted Types identity policy trả mọi raw string. Ưu tiên safe sinks và templates cố định.
+**Never "fix" an error page by adding `unsafe-inline`/`unsafe-eval` to CSP** or creating a Trusted Types identity policy that passes every raw string through. Prefer safe sinks and fixed templates.
 
-## 22. Timeout, rollback và retry trong đường lỗi
+## 22. Timeouts, Rollbacks, and Retries on Error Paths
 
-Một lỗi không chỉ là nội dung response; nó còn ảnh hưởng tính nhất quán dữ liệu.
+An error is not just response text; it affects data consistency too.
 
-- Nếu validation thất bại, không thực hiện side effect.
-- Nếu query/mutation trong transaction lỗi, rollback theo semantics engine.
-- Nếu connection hỏng hoặc transaction state không rõ, không tái sử dụng tùy tiện.
-- Nếu timeout xảy ra **sau khi server đã commit**, client có thể không biết chắc outcome.
-- Với non-idempotent mutation, dùng idempotency key/status lookup và retry policy có kiểm soát.
-- Không để error response nói “chắc chắn không lưu gì” khi chưa xác minh.
-- Lỗi deterministic như malformed input thường không nên retry vô hạn ở worker/queue.
-- Internal diagnostics vẫn phải được giữ có kiểm soát, không copy sang public message.
+- If validation fails, trigger zero side effects.
+- If a query/mutation inside a transaction fails, roll back per engine semantics.
+- If a connection breaks or transaction state is unclear, never reuse it casually.
+- If a timeout occurs **after the server committed**, the client may not know the outcome.
+- For non-idempotent mutations, enforce idempotency keys/status lookups and controlled retry policies.
+- Never let error responses claim "nothing was saved" unless verified.
+- Deterministic errors like malformed input should not retry infinitely in workers/queues.
+- Internal diagnostics must remain controlled, never copied into public messages.
 
-“Không echo input” là một phần của **error handling toàn diện**, không phải lý do giấu tình trạng transaction hoặc lỗi vận hành.
+"Do not echo input" is part of **comprehensive error handling**, not an excuse to hide transaction states or operational failures.
 
-## 23. Ma trận kiểm thử theo loại injection và đầu ra
+## 23. Test Matrix by Injection Type and Output Channel
 
-| Kịch bản | Điều cần assert |
+| Scenario | Assertion Needed |
 | --- | --- |
-| Query string chứa text giống HTML tag | Không thành HTML source ở error page |
-| Request JSON sai cú pháp | Không phản chiếu raw body hoặc parser stack |
-| Field JSON thừa với tên lạ | Không echo property name không được duyệt |
-| Rejected value chứa dấu quote/newline | Không làm hỏng HTML/header/log structure |
-| Form input chứa `<` hoặc `&` hợp lệ | Không bị từ chối oan nếu contract cho phép |
-| API trả JSON rồi UI render | DOM không có tag/handler mới |
-| Raw `returnTo` là URL ngoài | Redirect dùng trusted route |
-| Client gửi request ID quá dài | Server tạo/validate ID, không echo raw |
-| DB query lỗi | Không có SQL/params/DSN trong response |
-| NoSQL filter error | Không trả raw operator object |
-| OS command stderr | Không phản chiếu file path/control |
-| 401 login khác account | Không xác nhận account có tồn tại |
-| 403/404 cross-tenant | Không lộ owner/record identifiers |
-| GraphQL nested error | Không có originalError/stack/secret |
-| Email báo lỗi | HTML template escape đúng context |
-| CSV log export | Formula policy hoạt động |
-| Log newline injection | Viewer không hiển thị bản ghi giả |
-| Support dashboard | Stored error là text, không là HTML |
-| Timeout/mutation | Response không khẳng định sai về commit |
-| Prompt injection trong raw error | AI agent không nhận làm chỉ thị có quyền |
-| Flood malformed input | Bounded error size/log/rate |
-| Version upgrade | Serializer/error formatter không đổi policy |
+| Query string with HTML-tag-like text | Does not become HTML source on error page |
+| Syntactically invalid JSON request | Does not reflect raw body or parser stack |
+| Extra JSON field with weird name | Does not echo unapproved property name |
+| Rejected value with quotes/newlines | Does not break HTML/header/log structure |
+| Form input with valid `<` or `&` | Not falsely rejected when contract permits |
+| API returns JSON then UI renders | DOM gains no new tags/handlers |
+| Raw `returnTo` is external URL | Redirect uses trusted route |
+| Client sends oversized request ID | Server generates/validates ID, does not echo raw |
+| DB query fails | No SQL/params/DSN in response |
+| NoSQL filter error | Does not return raw operator object |
+| OS command stderr | Does not reflect file paths/control chars |
+| 401 login across accounts | Does not confirm whether account exists |
+| 403/404 cross-tenant | Does not expose owner/record identifiers |
+| GraphQL nested error | No `originalError`/stack/secrets |
+| Error notification email | HTML template escapes for right context |
+| CSV log export | Formula policy enforced |
+| Log newline injection | Viewer displays no forged records |
+| Support dashboard | Stored error is text, not HTML |
+| Timeout/mutation | Response makes no false claims about commit |
+| Prompt injection in raw error | AI agent does not accept as privileged instruction |
+| Malformed input flood | Bounded error size/logs/rates |
+| Version upgrade | Serializer/error formatter keeps same policy |
 
-Một test chỉ assert HTTP status `400` là **chưa đủ**. Phải kiểm tra response body, headers, DOM consumer, logging và side effects theo use case.
+Asserting HTTP status `400` alone is **insufficient**. Verify response body, headers, DOM consumer, logging, and side effects per use case.
 
-## 24. Vitest + Supertest: response không echo input
+## 24. Vitest + Supertest: Response Does Not Echo Input
 
-Với Express app ở mục 8:
+For the Express app in Section 8:
 
 ```js
 import { describe, expect, it } from "vitest";
@@ -862,7 +862,7 @@ import request from "supertest";
 import app from "./app.js";
 
 describe("error response contract", () => {
-  it("không phản chiếu input sai", async () => {
+  it("does not reflect invalid input", async () => {
     const raw = "<img src=x onerror=example()>";
     const response = await request(app)
       .post("/api/search")
@@ -881,7 +881,7 @@ describe("error response contract", () => {
       .toMatch(/^[0-9a-f-]{36}$/);
   });
 
-  it("không echo JSON parser diagnostic", async () => {
+  it("does not echo JSON parser diagnostic", async () => {
     const response = await request(app)
       .post("/api/search")
       .set("Content-Type", "application/json")
@@ -896,7 +896,7 @@ describe("error response contract", () => {
       .not.toContain('{"query":');
   });
 
-  it("tạo requestId phía server", async () => {
+  it("generates requestId server-side", async () => {
     const clientId = "caller-chosen-id";
     const response = await request(app)
       .post("/api/search")
@@ -912,17 +912,17 @@ describe("error response contract", () => {
 });
 ```
 
-Test này chỉ bao phủ một vài đường lỗi của Express. Phải bổ sung 404, auth, timeout, GraphQL, gateway, storage và mọi error mapping thực tế. **Chưa chạy tests trong Step 4**.
+These tests cover only a few Express error paths. Add 404, auth, timeout, GraphQL, gateway, storage, and every real error mapping. **Tests were not executed during Step 4**.
 
-## 25. Vitest + DOM: kiểm tra sink cuối
+## 25. Vitest + DOM: Verify the Final Sink
 
-Khi UI nhận error message từ API, kiểm tra DOM structure thay vì chỉ gọi một hàm escape và so kết quả.
+When the UI receives error messages from an API, inspect the DOM structure rather than merely calling an escape helper and comparing strings.
 
 ```js
 import { describe, expect, it } from "vitest";
 
 describe("safe error renderer", () => {
-  it("không tạo element từ raw text", () => {
+  it("does not create elements from raw text", () => {
     const target = document.createElement("div");
     const raw = "<img src=x onerror=example()>";
 
@@ -932,7 +932,7 @@ describe("safe error renderer", () => {
     expect(target.textContent).toBe(raw);
   });
 
-  it("không tin error code từ response", () => {
+  it("does not trust error code from response", () => {
     const target = document.createElement("div");
 
     renderError(target, {
@@ -945,108 +945,108 @@ describe("safe error renderer", () => {
     expect(target.querySelector("img")).toBeNull();
     expect(target.querySelector("strong")).toBeNull();
     expect(target.textContent)
-      .toBe("Đã xảy ra lỗi hệ thống.");
+      .toBe("A system error occurred.");
   });
 });
 ```
 
-Ví dụ giả định `renderError` được export từ module UI, và Vitest có môi trường DOM như `jsdom`. Một browser E2E test còn phải xác minh server-side rendering, hydration, error pages của reverse proxy, navigation và CSP behavior.
+The example assumes `renderError` is exported from a UI module and Vitest uses a DOM environment like `jsdom`. Browser E2E tests must still verify server-side rendering, hydration, reverse proxy error pages, navigation, and CSP behavior.
 
-## 26. Regression tests liên tầng và vận hành
+## 26. Cross-Layer and Operational Regression Tests
 
-Một luồng test đầy đủ nên gửi cùng fixture qua:
+A complete test flow should send the same fixture across:
 
-1. **API gateway/proxy**: lỗi body/header/path không được phản chiếu raw.
-2. **Backend**: validation errors, DB errors và unexpected exceptions được map đúng.
-3. **Frontend**: text binding không tạo HTML/JS nodes.
-4. **Admin UI**: stored error details vẫn là untrusted data.
-5. **Logs/SIEM/CSV**: redaction, control-char handling và formula policy.
-6. **Queues/workers**: malformed events không retry vô hạn hoặc tạo side effects sai.
-7. **GraphQL**: error formatter không lộ `originalError`.
-8. **Auth**: login/IDOR tests không leak record existence.
-9. **Version upgrade**: exception serialization không tự mở trường mới.
-10. **Monitoring**: metrics theo error code, request ID và bounded cardinality.
+1. **API gateway/proxy**: body/header/path errors are not reflected raw.
+2. **Backend**: validation errors, DB errors, and unexpected exceptions map accurately.
+3. **Frontend**: text binding creates no HTML/JS nodes.
+4. **Admin UI**: stored error details remain untrusted data.
+5. **Logs/SIEM/CSV**: redaction, control-character handling, and formula policies hold.
+6. **Queues/workers**: malformed events do not retry infinitely or cause wrong side effects.
+7. **GraphQL**: error formatters do not expose `originalError`.
+8. **Auth**: login/IDOR tests do not leak record existence.
+9. **Version upgrades**: exception serialization does not open new fields silently.
+10. **Monitoring**: metrics track error codes, request IDs, and bounded cardinality.
 
-### Telemetry nên theo dõi
+### Telemetry to Track
 
-- Rejection rate theo operation/code.
-- Số unexpected exceptions và tỉ lệ response 500.
-- Error response size bất thường.
-- Log volume và lỗi redaction.
-- Query/tenant scope của những lỗi quyền.
-- CSP violations có thể liên quan DOM sink.
-- Retry amplification và DLQ growth.
-- Các trường hợp error response chứa pattern nghi ngờ **trong test fixtures**, không lưu raw production secrets.
+- Rejection rates by operation/code.
+- Unexpected exception counts and 500 response ratios.
+- Abnormal error response sizes.
+- Log volume and redaction failures.
+- Query/tenant scope of permission failures.
+- CSP violations potentially tied to DOM sinks.
+- Retry amplification and DLQ growth.
+- Error responses matching suspicious patterns **in test fixtures**, without storing raw production secrets.
 
-Đừng tự log tất cả malformed request bodies để tìm dấu hiệu tấn công; việc đó có thể tạo một kho payload chứa bí mật và rủi ro second-order injection.
+Do not automatically log all malformed request bodies hunting for attacks; doing so creates a store of secret-bearing payloads and second-order injection risks.
 
-## 27. Xử lý sự cố khi đã phát hiện echo nguy hiểm
+## 27. Incident Response When Dangerous Echoing Is Detected
 
-1. Xác định sink: HTML response, JSON→`innerHTML`, header, URL, log, email hay AI prompt.
-2. Dùng **public error code/message cố định** để chặn phản chiếu ngay.
-3. Tìm các error paths tương tự: 400, 401, 403, 404, 422, 500, proxy, framework debug.
-4. Kiểm tra đã lưu payload trong support tools/logs/admin dashboard chưa.
-5. Đánh giá rò token/credentials/PII/SQL và rotation/revoke theo quy trình nếu có.
-6. Kiểm tra authorization/resource enumeration, không chỉ output encoding.
-7. Thêm integration tests với dữ liệu giả chứa markup-looking text/newline/headers.
-8. Kiểm tra content type, CSP, Trusted Types và lỗi do browser parser.
-9. Giới hạn error logs và response sizes để tránh DoS.
-10. Đối chiếu framework version/proxy behavior sau vá lỗi.
+1. Identify the sink: HTML response, JSON→`innerHTML`, header, URL, log, email, or AI prompt.
+2. Deploy **fixed public error codes/messages** to stop reflection immediately.
+3. Check analogous error paths: 400, 401, 403, 404, 422, 500, proxies, framework debug pages.
+4. Check whether payloads were already saved in support tools, logs, or admin dashboards.
+5. Assess token/credential/PII/SQL leaks and rotate/revoke per procedure if exposed.
+6. Audit authorization/resource enumeration, not output encoding alone.
+7. Add integration tests with synthetic inputs holding markup-like text, newlines, and headers.
+8. Verify content types, CSP, Trusted Types, and browser parser behavior.
+9. Cap error logs and response sizes to prevent DoS.
+10. Verify framework version and proxy behavior post-patch.
 
-Không cần đưa raw payload chứa secret vào issue tracker. Dùng request ID và test fixture giả lập trong môi trường được phép.
+Never paste raw payloads containing secrets into issue trackers. Use request IDs and synthetic test fixtures in authorized environments.
 
-## 28. Những hiểu lầm thường gặp
+## 28. Common Misconceptions
 
-- **“Trang lỗi HTTP 400 không thể có XSS.”** Browser vẫn parse response HTML.
-- **“JSON serializer chống mọi XSS.”** UI có thể đưa JSON string vào `innerHTML`.
-- **“Một hàm HTML escape là đủ.”** URL, JS, CSS, header, log và CSV khác grammar.
-- **“Mọi error.message do server sinh nên trusted.”** Message có thể chứa user input, SQL hoặc upstream data.
-- **“Validation library đã escape lỗi.”** `rejectedValue`/property names có thể do client tạo.
-- **“Ẩn stack trace là đủ.”** Raw value/headers/PII vẫn có thể leak.
-- **“CSP hoặc Trusted Types thay output encoding.”** Chúng chỉ bổ sung, không thay safe sinks.
-- **“textContent cần HTML escape trước.”** Pre-escape thường làm sai dữ liệu hiển thị.
-- **“HTTP header framework chặn newline nên raw URL an toàn.”** Open redirect và semantics vẫn cần policy.
-- **“Request ID từ client luôn có thể echo.”** Phải validate nguồn/format hoặc tạo từ server.
-- **“Error page của proxy không thuộc trách nhiệm ứng dụng.”** Vẫn là user-facing response.
-- **“Stored error từ DB là trusted.”** Có thể tạo stored XSS ở admin dashboard.
-- **“GraphQL HTTP 200 nghĩa là không có lỗi.”** `errors` vẫn có thể tồn tại.
-- **“Read-only error logging không thể gây injection.”** Log viewer và export có thể diễn giải markup/formulas.
-- **“Không echo nghĩa không có diagnostics.”** Internal telemetry vẫn cần, có redaction.
-- **“Chỉ test HTTP status là đủ.”** Phải test body, headers, DOM, log và side effects.
-- **“Giấu lỗi SQL nghĩa đã chặn SQL injection.”** Query binding/authorization vẫn cần riêng.
-- **“Timeout nghĩa mutation chưa commit.”** Outcome có thể không chắc.
-- **“Prompt injection là lỗi HTML escaping.”** Đó là vấn đề data/instruction boundary.
+- **"HTTP 400 error pages cannot have XSS."** Browsers still parse HTML responses.
+- **"JSON serializers stop all XSS."** UIs can feed JSON strings into `innerHTML`.
+- **"One HTML escape function is enough."** URLs, JS, CSS, headers, logs, and CSV have distinct grammars.
+- **"Every server-generated `error.message` is trusted."** Messages can embed user input, SQL, or upstream data.
+- **"Validation libraries already escape errors."** `rejectedValue`/property names may be client-created.
+- **"Hiding stack traces is enough."** Raw values, headers, and PII can still leak.
+- **"CSP or Trusted Types replace output encoding."** They only supplement safe sinks.
+- **"`textContent` needs HTML-escaping beforehand."** Pre-escaping usually corrupts displayed text.
+- **"HTTP header frameworks block newlines so raw URLs are safe."** Open redirects and header semantics still need policies.
+- **"Client request IDs can always be echoed."** Validate provenance/format or generate server-side.
+- **"Proxy error pages aren't the application's responsibility."** They are still user-facing responses.
+- **"Stored errors from the DB are trusted."** They can trigger stored XSS in admin dashboards.
+- **"GraphQL HTTP 200 means zero errors."** `errors` can still be present.
+- **"Read-only error logging cannot cause injection."** Log viewers and exports can interpret markup/formulas.
+- **"No echoing means no diagnostics."** Internal telemetry is still needed, with redaction.
+- **"Testing HTTP status alone is enough."** Inspect bodies, headers, DOM, logs, and side effects.
+- **"Hiding SQL errors stops SQL injection."** Query binding and authorization are still required separately.
+- **"Timeout means the mutation didn't commit."** The outcome may be uncertain.
+- **"Prompt injection is an HTML escaping bug."** It is a data/instruction boundary issue.
 
-## 29. Checklist code review: Không echo input nguy hiểm
+## 29. Code Review Checklist: Do Not Echo Dangerous Input
 
-1. Mọi error endpoint có **public code/message cố định** không?
-2. Có tránh gửi raw query/path/body/header, parser message và exception stack không?
-3. Validation errors có được map theo schema field/reason allowlist không?
-4. Có giới hạn số errors và kích thước response không?
-5. HTML error templates có autoescape và không dùng raw helper cho user input không?
-6. JSON API có serializer và `Content-Type` phù hợp không?
-7. Frontend có dùng `textContent`/text binding thay `innerHTML` cho error messages không?
-8. Error UI có tránh eval, inline event handlers và dynamic template source không?
-9. Request ID có trusted source và format/length policy không?
-10. Redirect/returnTo có route/URL allowlist không?
-11. HTTP headers/download filenames có serialization đúng grammar, không ghép raw string không?
-12. DB errors có tránh lộ SQL source/params/credentials/schema không?
-13. Process stderr, upstream response và NoSQL diagnostics có được phân loại trước khi public không?
-14. Lỗi xác thực có tránh account/resource enumeration không?
-15. Authorization theo user/tenant/object có độc lập với error message không?
-16. GraphQL `errors/extensions` có mask originalError/stack/variables không?
-17. Structured logs có redaction secrets/PII và bounded fields không?
-18. Log viewer/email/PDF/CSV/CLI có bảo vệ theo **context riêng** không?
-19. Stored error data có được coi là untrusted tại mọi lần hiển thị lại không?
-20. Error text đi vào AI agents có giữ vai trò data, không là instruction/tool command không?
-21. Mutations có rollback, cleanup, idempotency và retry policy không?
-22. Framework debug/error overlays có tắt hoặc kiểm soát ở production không?
-23. CSP, Trusted Types, MIME/no-sniff, cache policy có được dùng như lớp bổ sung không?
-24. Negative tests có input giống HTML, quotes, Unicode, newline, long values và secret markers không?
-25. Tests có assert không echo raw data/SQL/stack/token, không chỉ mã HTTP không?
-26. Browser integration có kiểm tra DOM tree, navigation và error rendering không?
-27. Multi-tenant tests có kiểm tra không lộ owner/existence ngoài quyền không?
-28. Sau upgrade framework/validator/proxy, có regression về public error contract không?
-29. Có quy trình xử lý sự cố nếu error response hoặc logs đã lộ payload nhạy cảm không?
+1. Does every error endpoint have **fixed public codes/messages**?
+2. Are raw queries/paths/bodies/headers, parser messages, and exception stacks excluded?
+3. Are validation errors mapped through a schema field/reason allowlist?
+4. Are error counts and response sizes bounded?
+5. Do HTML error templates enable autoescaping and avoid raw helpers for user input?
+6. Do JSON APIs use a proper serializer and `Content-Type`?
+7. Does the frontend use `textContent`/text bindings instead of `innerHTML` for error messages?
+8. Does the error UI avoid `eval`, inline event handlers, and dynamic template source?
+9. Do request IDs have trusted provenance and format/length policies?
+10. Do redirects/`returnTo` enforce a route/URL allowlist?
+11. Do HTTP headers/download filenames serialize per grammar without raw string concatenation?
+12. Do DB errors avoid leaking SQL source, params, credentials, or schema?
+13. Are process stderr, upstream responses, and NoSQL diagnostics classified before publishing?
+14. Do auth errors avoid account/resource enumeration?
+15. Is user/tenant/object authorization independent of error messaging?
+16. Do GraphQL `errors/extensions` mask `originalError`, stacks, and variables?
+17. Do structured logs redact secrets/PII and bound fields?
+18. Are log viewers, emails, PDFs, CSVs, and CLIs protected for their **specific contexts**?
+19. Is stored error data treated as untrusted upon every re-display?
+20. Does error text fed into AI agents remain data rather than instructions/tool commands?
+21. Do mutations enforce rollbacks, cleanup, idempotency, and retry policies?
+22. Are framework debug/error overlays disabled or controlled in production?
+23. Are CSP, Trusted Types, MIME/`nosniff`, and cache policies applied as defense in depth?
+24. Do negative tests include HTML-like input, quotes, Unicode, newlines, oversized values, and secret markers?
+25. Do tests assert zero echoed raw data/SQL/stacks/tokens, not only HTTP status codes?
+26. Do browser integration tests check the DOM tree, navigation, and error rendering?
+27. Do multi-tenant tests check against leaking out-of-scope owners/existence?
+28. After framework/validator/proxy upgrades, are public error contracts regression-tested?
+29. Is there an incident procedure if error responses or logs expose sensitive payloads?
 
-**Nguyên tắc cốt lõi:** **error handling cũng là một trust boundary**. Đừng phản chiếu input không tin cậy chỉ để có thông báo lỗi chi tiết. Hãy dùng **error code và public message được kiểm soát, field names từ schema allowlist, request ID đáng tin và chẩn đoán nội bộ có redaction**. Nếu thật sự cần hiển thị một giá trị, hãy xử lý bằng **API/encoding đúng sink**, và kiểm thử từ HTTP qua UI, logs, headers đến những nơi dữ liệu được sử dụng lại để bảo đảm không tạo thêm injection hoặc rò rỉ.
+**Core Principle:** **error handling is also a trust boundary**. Never reflect untrusted input just to provide verbose error messages. Use **controlled error codes and public messages, field names from schema allowlists, trusted request IDs, and redacted internal diagnostics**. Whenever a value truly must be displayed, handle it using **context-appropriate APIs/encoding**, and test from HTTP through UIs, logs, headers, and downstream reuse to guarantee no new injection or leak is introduced.

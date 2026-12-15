@@ -1,114 +1,114 @@
-# Kiểm thử payload độc hại — Chứng minh dữ liệu không trở thành chỉ thị
+# Malicious payload testing — Proving data does not become instructions
 
-## 1. Kiểm thử phải chứng minh điều gì?
+## 1. What must testing prove?
 
-Một đội kiểm thử gửi một danh sách chuỗi “tấn công” vào API. Tất cả request trả về mã 200 hoặc 400, không có lỗi rõ ràng. Đội kết luận chức năng không có injection.
+A testing team sends a list of “attack” strings to an API. Every request returns status 200 or 400, with no obvious error. The team concludes the feature has no injection.
 
-Kết luận đó chưa có cơ sở đủ mạnh. Mã HTTP không cho biết query có bị đổi nghĩa, tiến trình có được gọi thêm, dữ liệu có bị lưu rồi thực thi ở luồng khác hay trình duyệt có tạo cấu trúc ngoài dự kiến hay không.
+That conclusion lacks sufficient foundation. HTTP status codes do not reveal whether query semantics changed, extra processes ran, data was stored and executed in another flow, or the browser created unintended structure.
 
-Trong chương Injection defense, **kiểm thử payload độc hại** là việc đưa dữ liệu được thiết kế để thách thức một ranh giới diễn giải, rồi quan sát xem dữ liệu có giữ đúng vai trò theo hợp đồng hay không.
+In the Injection defense chapter, **malicious payload testing** means submitting data crafted to challenge an interpretation boundary, then observing whether data keeps its intended role per contract.
 
-Mục tiêu của bài là chuyển hoạt động “thử một số payload” thành yêu cầu bảo mật có thể kiểm chứng:
+This lesson aims to turn “trying a few payloads” into verifiable security requirements:
 
-- Biết payload đi từ nguồn nào tới nơi diễn giải nào.
-- Chọn ca thử theo ngôn ngữ, vị trí và kiểm soát cần xác minh.
-- Xác định kết quả đúng trước khi chạy.
-- Quan sát cả response, cấu trúc thực thi và tác động liên quan.
-- Phân biệt bằng chứng đạt yêu cầu, phát hiện lỗi và trường hợp chưa đủ bằng chứng.
-- Giữ dữ liệu thử và môi trường thử trong phạm vi được quản lý.
+- Know which source a payload comes from and which interpreter it reaches.
+- Choose test cases per language, position, and control being verified.
+- Define the exact expected outcome before running.
+- Observe responses, execution structure, and relevant side effects.
+- Distinguish passing evidence, defect findings, and inconclusive cases.
+- Keep test data and test environments within managed scope.
 
-OWASP phân loại injection theo interpreter hoặc sink như SQL, OS command, LDAP, XPath và nội dung trình duyệt. Cách chọn payload phải theo ranh giới tương ứng, thay vì dùng một bộ chuỗi chung cho mọi chức năng. Tham khảo [OWASP Injection Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Injection_Prevention_Cheat_Sheet.html).
+OWASP classifies injection by interpreter or sink such as SQL, OS command, LDAP, XPath, and browser content. Payload selection must follow the corresponding boundary rather than reusing one generic string list for every feature. Reference [OWASP Injection Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Injection_Prevention_Cheat_Sheet.html).
 
-## 2. Payload, đường đi và oracle là ba thành phần khác nhau
+## 2. Payloads, paths, and oracles are three distinct components
 
-### 2.1. Payload là dữ liệu thử, không phải kết luận
+### 2.1. A payload is test data, not a conclusion
 
-Payload có thể là một dấu nháy, chuỗi trông giống toán tử truy vấn, tên bắt đầu bằng dấu gạch ngang hoặc đoạn markup có marker. Nó chỉ có ý nghĩa khi đặt vào đúng ngữ cảnh.
+A payload can be an apostrophe, a string resembling a query operator, a hyphen-prefixed name, or markup with a marker. It carries meaning only when placed in the right context.
 
-Một chuỗi giống SQL trong ô ghi chú có thể hoàn toàn hợp lệ nếu được lưu bằng binding và hiển thị như text. Không nên đặt kỳ vọng rằng mọi dữ liệu có vẻ “độc hại” đều phải bị từ chối.
+An SQL-like string in a note field can be completely valid if stored via binding and displayed as text. Do not expect every seemingly “malicious” datum to be rejected.
 
-Ngược lại, một chuỗi chỉ gồm chữ và số có thể chọn một tài nguyên ngoài quyền. Tập ký tự trông bình thường không chứng minh ý nghĩa nghiệp vụ an toàn.
+Conversely, a purely alphanumeric string can select an unauthorized resource. An ordinary-looking character set does not prove safe business semantics.
 
-### 2.2. Đường đi cho biết dữ liệu được diễn giải ở đâu
+### 2.2. Paths show where data is interpreted
 
-Cần xác định:
+Identify:
 
 ```text
-Nguồn đầu vào
-    -> parser / giải mã
-    -> validation / chuẩn hóa
-    -> lưu trữ hoặc hàng đợi
-    -> nơi sử dụng
-    -> interpreter hoặc sink
-    -> tác động quan sát
+Input source
+    -> parser / decoding
+    -> validation / normalization
+    -> storage or queue
+    -> point of use
+    -> interpreter or sink
+    -> observed side effects
 ```
 
-Nguồn có thể là query parameter, JSON, multipart metadata, header, file import hoặc một bản ghi đã lưu. Sink có thể nằm ở job nền, trang quản trị hoặc công cụ xuất báo cáo chứ không phải endpoint nhận dữ liệu ban đầu.
+Sources can be query parameters, JSON, multipart metadata, headers, imported files, or stored records. Sinks can reside in background jobs, admin pages, or report export tools rather than the endpoint initially receiving the data.
 
-### 2.3. Oracle là quy tắc quyết định kết quả đúng
+### 2.3. An oracle is the rule deciding the correct outcome
 
-Trong kiểm thử, **oracle** là tiêu chí giúp xác định hành vi có đúng yêu cầu hay không. Ví dụ:
+In testing, an **oracle** is the criterion determining whether behavior meets requirements. For example:
 
-- Query template giữ nguyên và payload được bind thành một giá trị.
-- Launcher nhận đúng một executable cùng tập đối số được phép.
-- Một field text được trình duyệt biểu diễn thành text node, không thành element do payload tạo.
-- Không có hàng của tenant khác xuất hiện trong kết quả.
-- Không có tệp ngoài vùng thử bị tạo hoặc thay đổi.
-- Input sai kiểu bị từ chối trước khi tới sink.
+- The query template stays intact and the payload is bound as one value.
+- The launcher receives the exact single executable with permitted arguments.
+- A text field is rendered by the browser as a text node, not a payload-created element.
+- No rows from another tenant appear in results.
+- No files outside the test area are created or altered.
+- Wrong-type input is rejected before reaching the sink.
 
-“Không thấy thông báo lỗi” là một quan sát, không phải oracle đủ cho mọi ranh giới.
+“No error message seen” is an observation, not an oracle sufficient for every boundary.
 
-## 3. Lập danh mục điểm kiểm thử từ mô hình đe dọa
+## 3. Building a test-point inventory from the threat model
 
-Trước khi chọn payload, lập một bảng tối thiểu:
+Before selecting payloads, build a minimal table:
 
-| Thành phần | Nội dung cần ghi |
+| Component | What to record |
 |---|---|
-| Chức năng | Tìm kiếm, cập nhật, upload, xuất báo cáo hoặc job cụ thể |
-| Quyền | Vai trò và tenant được phép thực hiện |
-| Nguồn | Field, header, file, message hoặc dữ liệu lưu trước đó |
-| Biến đổi | Parse, giải mã, trim, chuẩn hóa, ghép hoặc serialize |
-| Sink | API query, shell, argv, template engine, DOM hoặc parser khác |
-| Kiểm soát kỳ vọng | Binding, mapping cố định, safe API, encoding hoặc sanitizer |
-| Oracle | Cấu trúc và tác động được phép |
-| Điểm quan sát | Response, query adapter, launcher, DOM, database, queue |
-| Dữ liệu thử | Fixture và marker riêng cho lần chạy |
-| Giới hạn | Nhánh chưa quan sát được, nền tảng hoặc cấu hình chưa thử |
+| Feature | Specific search, update, upload, export, or job |
+| Permissions | Permitted roles and tenants |
+| Source | Field, header, file, message, or previously stored data |
+| Transformations | Parse, decode, trim, normalize, concatenate, or serialize |
+| Sink | Query API, shell, argv, template engine, DOM, or other parser |
+| Expected control | Binding, fixed mapping, safe API, encoding, or sanitizer |
+| Oracle | Permitted structure and side effects |
+| Observation point | Response, query adapter, launcher, DOM, database, queue |
+| Test data | Fixture and run-specific markers |
+| Limitations | Unobserved branches, untested platforms, or untested configs |
 
-Ví dụ một endpoint tìm kiếm có thể có hai sink riêng: truy vấn database để tìm dữ liệu và trang HTML hiển thị cụm từ tìm kiếm. Payload và oracle cho hai sink này không giống nhau.
+For instance, a search endpoint may have two separate sinks: a database query finding records and an HTML page displaying the search term. Payloads and oracles for these two sinks differ.
 
-Một chức năng lưu ghi chú có thể cần kiểm thử ba lần sử dụng: trang người dùng, trang quản trị và email thông báo. Chỉ kiểm tra response của lần lưu chưa bao phủ các đường diễn giải sau đó.
+A note-saving feature may require testing three usage sites: user page, admin page, and notification email. Checking only the save endpoint's response leaves downstream interpretation paths untested.
 
-Danh mục không cần liệt kê mọi biến nội bộ, nhưng phải chỉ ra những nơi dữ liệu vượt qua ranh giới tin cậy hoặc được trao ý nghĩa điều khiển mới.
+The inventory need not list every internal variable, yet must pinpoint places where data crosses trust boundaries or gains new control semantics.
 
-## 4. Chọn payload theo một giả thuyết cụ thể
+## 4. Selecting payloads around a concrete hypothesis
 
-Một ca thử tốt có thể được diễn đạt:
+A good test case can be phrased:
 
-> Nếu giá trị của field X bị ghép vào cấu trúc Y, biến thể P sẽ làm thay đổi quan sát Z. Yêu cầu đúng là Z vẫn giữ theo hợp đồng.
+> If field X's value were concatenated into structure Y, variant P would alter observation Z. The requirement states Z remains per contract.
 
-Đây là cách xây ca thử theo giả thuyết, thay vì gửi nhiều chuỗi rồi tìm một response khác lạ.
+This builds hypothesis-driven test cases instead of blasting many strings hoping for an odd response.
 
-| Nhóm | Probe minh họa | Giả thuyết cần kiểm tra | Oracle phù hợp |
+| Category | Illustrative probe | Hypothesis to verify | Appropriate oracle |
 |---|---|---|---|
-| SQL hoặc query language | Dấu nháy và chuỗi giống điều kiện | Input có làm đổi cấu trúc query không? | Template, bind và tập hàng trả về |
-| NoSQL dạng object | Một object chứa operator ở field phải là string | Input có được chuyển thành cấu trúc truy vấn không? | Kiểu bị từ chối; cấu trúc query không bị mở rộng |
-| OS command | Chuỗi chứa separator hoặc xuống dòng | Input có bị đưa vào mã shell không? | Launcher và argv; không có tác vụ ngoài contract |
-| Argument hoặc option | Giá trị như `--help` | Dữ liệu có bị hiểu thành option ngoài tập không? | Giá trị được từ chối hoặc xử lý đúng vị trí đã chốt |
-| Template | Biểu thức số học vô hại như `{{7*7}}` | Nội dung thường có bị đánh giá thành template không? | Giá trị giữ nguyên hoặc hành vi đúng chức năng |
-| HTML text | Markup có marker, không cần script | Field text có trở thành cấu trúc HTML không? | DOM thể hiện text theo yêu cầu |
-| Header hoặc log | Marker kèm biểu diễn CR/LF | Dữ liệu có tạo field hoặc bản ghi mới không? | Cấu trúc header/log không bị thay đổi |
-| Đường dẫn | Thành phần cha hoặc separator trong vùng thử | Dữ liệu có chọn được tài nguyên ngoài vùng không? | Target thực tế và trạng thái vùng thử |
+| SQL or query language | Quotes and condition-like strings | Does input alter query structure? | Template, binding, and returned row set |
+| Object-based NoSQL | An object containing operators in a string field | Is input turned into query structure? | Type rejected; query structure unexpanded |
+| OS command | String containing separators or newlines | Does input enter shell code? | Launcher and argv; no out-of-contract tasks |
+| Arguments or options | Value such as `--help` | Is data interpreted as an out-of-set option? | Value rejected or handled in finalized slot |
+| Templates | Benign arithmetic expression like `{{7*7}}` | Is normal content evaluated as a template? | Value preserved or feature-expected behavior |
+| HTML text | Markup with marker, no script needed | Does a text field become HTML structure? | DOM renders text per requirement |
+| Headers or logs | Marker with CR/LF representations | Does data create new fields or records? | Header/log structure unaltered |
+| Paths | Parent segments or separators in test area | Can data select out-of-area resources? | Actual target and test-area state |
 
-Các probe trong bảng không phải payload phổ quát. Ví dụ một template editor được phép đánh giá biểu thức; kết quả 49 trong chức năng đó không tự là lỗi. Một field plain text bất ngờ đánh giá cùng chuỗi mới là hành vi cần điều tra.
+Probes in the table are not universal payloads. For example, a template editor is permitted to evaluate expressions; returning 49 in that feature is not automatically a bug. A plain-text field unexpectedly evaluating the same string is behavior requiring investigation.
 
-Tương tự, một hệ thống rich text có thể cho phép thẻ HTML nhất định. Việc thấy thẻ xuất hiện không đủ để kết luận XSS. Cần kiểm tra chính sách nội dung và khả năng tạo hành vi ngoài quyền.
+Likewise, a rich-text system may allow certain HTML tags. Seeing tags appear does not suffice to declare XSS. Content policies and ability to trigger unauthorized behavior must be examined.
 
-## 5. Xây bộ dữ liệu thử có khả năng phân biệt kết quả
+## 5. Designing test datasets able to distinguish outcomes
 
-### 5.1. Dùng fixture nhiều phạm vi quyền
+### 5.1. Using multi-scope fixtures
 
-Với một chức năng tìm kiếm theo tenant, có thể chuẩn bị:
+For a tenant-scoped search feature, prepare:
 
 ```text
 Tenant A:
@@ -119,48 +119,48 @@ Tenant B:
   B1: name = OTHER_TENANT_MARKER
 ```
 
-Nếu chức năng là tìm chính xác theo tên, request của tenant A tìm chuỗi tên A2 phải chỉ trả A2. Không trả A1 hoặc B1.
+If the feature is exact-match search by name, a tenant A request searching for A2's name must return only A2. Never A1 or B1.
 
-Cách bố trí này kiểm tra được nhiều điều:
+This setup verifies multiple properties:
 
-- Hệ thống không từ chối dữ liệu chỉ vì có dấu nháy nếu hợp đồng cho phép.
-- Payload được đối chiếu như một giá trị literal.
-- Kết quả không mở rộng thành các hàng không khớp.
-- Điều kiện tenant vẫn giữ hiệu lực.
+- The system does not reject data solely for containing quotes if the contract permits them.
+- The payload is matched as a literal value.
+- Results do not expand to non-matching rows.
+- The tenant condition remains active.
 
-Nếu fixture chỉ có một hàng, một query bị mở rộng có thể vẫn trả một hàng và làm test trông như đạt.
+If the fixture holds only one row, an expanded query might still return one row and make the test appear to pass.
 
-### 5.2. Marker riêng cho mỗi lần chạy
+### 5.2. Run-specific markers
 
-Marker giúp liên kết input, trạng thái và kết quả qua nhiều thành phần. Nên dùng một mã thử không phải credential thật, đủ khác biệt với dữ liệu nền và có giới hạn độ dài.
+Markers help correlate inputs, states, and outcomes across components. Use a test code that is not a real credential, stands out from background data, and stays within length limits.
 
-Marker có thể kết hợp case ID và run ID. Không dùng thông tin cá nhân hoặc secret để tăng tính “thực tế” của payload.
+Markers can combine case ID and run ID. Never use personal data or secrets to make payloads “more realistic.”
 
-Phải biết marker được kỳ vọng xuất hiện ở đâu. Marker hiện trong log không tự chứng minh command injection; nó có thể chỉ được ghi như dữ liệu. Marker hiện trong một cấu trúc DOM được tạo ngoài hợp đồng lại là loại quan sát khác.
+Know where the marker is expected to appear. A marker appearing in logs does not prove command injection; it may simply be logged as data. A marker appearing inside an out-of-contract DOM structure is a different class of observation.
 
-### 5.3. Phân biệt đối chứng với payload nghi ngờ
+### 5.3. Distinguishing controls from suspect payloads
 
-Mỗi nhóm nên có:
+Each group should include:
 
-- Input nghiệp vụ thông thường để xác nhận luồng hoạt động.
-- Input hợp lệ nhưng có ký tự dễ bị xử lý sai, như tên có dấu nháy.
-- Probe thử thay đổi cấu trúc.
-- Trường hợp sai hợp đồng cần bị từ chối.
-- Tình huống kiểm tra cơ chế quan sát có hoạt động.
+- Ordinary business input confirming the flow works.
+- Valid input with characters prone to mishandling, such as names with quotes.
+- Probes testing structural modification.
+- Out-of-contract cases that should be rejected.
+- Cases verifying observability works.
 
-Nếu cả request bình thường cũng bị lỗi, chưa thể quy khác biệt cho payload.
+If normal requests fail too, differences cannot be attributed to the payload.
 
-## 6. Xác định kết quả mong đợi trước khi chạy
+## 6. Defining expected outcomes prior to execution
 
-Ba hành vi thường có thể đúng, nhưng phải chọn theo từng field và chức năng:
+Three behaviors can typically be valid, yet must be chosen per field and feature:
 
-1. **Từ chối:** dữ liệu không đúng kiểu hoặc không thuộc tập giá trị được phép.
-2. **Chấp nhận như dữ liệu:** nội dung tự do được bind, lưu hoặc hiển thị đúng ngữ cảnh.
-3. **Biến đổi theo chính sách:** ví dụ rich text được sanitizer xử lý theo hợp đồng đã công bố.
+1. **Reject:** data has the wrong type or falls outside permitted values.
+2. **Accept as data:** free-form content is bound, stored, or rendered per context.
+3. **Transform per policy:** e.g., rich text processed by a sanitizer per published contract.
 
-Không nên viết một ca có tiêu chí “trả 400 hoặc giữ literal hoặc sanitize đều được”. Tiêu chí quá rộng có thể chấp nhận một lỗi nghiệp vụ hoặc một kiểm soát không nằm trong thiết kế.
+Do not write a test with criteria like “returning 400, keeping literal, or sanitizing are all fine.” Overly broad criteria can accept a business bug or an unintended control.
 
-Một ca thử minh họa:
+An illustrative test case:
 
 ```yaml
 caseId: INJ-SQL-LITERAL-01
@@ -185,53 +185,53 @@ evidence:
   - fixture-state-after-request
 ```
 
-Đây là mô tả trong bài, không phải schema bắt buộc của một công cụ kiểm thử. Điểm quan trọng là case có nguồn, ngữ cảnh, oracle và bằng chứng gắn với cùng một yêu cầu.
+This is a lesson description, not a mandatory schema for any test tool. The point is that the case binds source, context, oracle, and evidence to the same requirement.
 
-## 7. Kiểm thử tại sink trước khi kết luận từ response
+## 7. Testing at the sink before concluding from responses
 
-### 7.1. Query sink
+### 7.1. Query sinks
 
-Với truy vấn tham số hóa, cần quan sát mẫu query và việc bind, sau đó xác minh ngữ nghĩa trên database thử.
+For parameterized queries, observe the query template and binding, then verify semantics against a test database.
 
-Không chỉ kiểm tra method `prepareStatement` đã được gọi: ứng dụng có thể đã nối input vào SQL trước khi gọi method đó. Cũng không xem một chuỗi query được render trong log là bằng chứng duy nhất, vì công cụ quan sát có thể hiển thị giá trị dù driver đã bind.
+Do not check only that `prepareStatement` was called: the application might have concatenated input into SQL prior to that call. Also do not treat a rendered query string in logs as sole evidence, since observability tools can interpolate values even when the driver bound them.
 
-Các phần cấu trúc như sort phải có oracle riêng: chỉ xuất hiện một fragment trong mapping cố định. Gửi sort ngoài tập phải bị từ chối theo hợp đồng, không được âm thầm chuyển thành raw SQL.
+Structural parts like sorts need their own oracle: only fragments from the fixed mapping appear. Sending an out-of-set sort must be rejected per contract, never silently converted to raw SQL.
 
-Tham khảo ranh giới dữ liệu và cấu trúc trong [OWASP SQL Injection Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/SQL_Injection_Prevention_Cheat_Sheet.html).
+Reference data and structure boundaries in [OWASP SQL Injection Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/SQL_Injection_Prevention_Cheat_Sheet.html).
 
-### 7.2. Command và argument sink
+### 7.2. Command and argument sinks
 
-Dùng launcher thử nghiệm để ghi nhận executable, từng đối số và môi trường được phép. Với probe chứa separator, xác minh không có chuỗi shell tổng hợp ngoài thiết kế.
+Use a test launcher to record executable, individual arguments, and permitted environment. With separator probes, verify no out-of-design synthesized shell strings appear.
 
-Tách argv đúng chưa chứng minh mọi đối số an toàn về ý nghĩa. Cần thử option-like input, đường dẫn ngoài quyền hoặc lựa chọn công cụ không được phép theo hợp đồng.
+Splitting argv properly does not prove every argument is semantically safe. Test option-like inputs, unauthorized paths, or tool choices disallowed by contract.
 
-Một chương trình probe vô hại có thể ghi lại cấu trúc đối số trong vùng thử. Không cần chạy thao tác phá dữ liệu để chứng minh lỗi ranh giới.
+A benign probe program can record argument structure inside the test area. Destructive operations are unnecessary to prove a boundary flaw.
 
-### 7.3. Browser sink
+### 7.3. Browser sinks
 
-Với field plain text, có thể dùng marker trong markup như:
+For plain-text fields, use markers inside markup such as:
 
 ```html
 <b data-qa="QA_7F31">probe</b>
 ```
 
-Oracle không chỉ là “response chứa chuỗi đó”. Cần xác minh trình duyệt hiển thị nội dung như text hay tạo một element `b` do input cung cấp.
+The oracle is not just “the response contains that string.” Verify whether the browser renders the content as text or builds an input-supplied `b` element.
 
-Một probe markup không chứng minh khả năng chạy script. Nếu yêu cầu cần kiểm tra ranh giới JavaScript, attribute hoặc URL, phải thiết kế ca phù hợp với ngữ cảnh và dùng tín hiệu thử có kiểm soát.
+A markup probe does not prove script execution capability. If requirements need testing JavaScript, attribute, or URL boundaries, design cases matching those contexts using controlled test signals.
 
-Phải kiểm tra DOM sau các thao tác client-side liên quan, không chỉ HTML response ban đầu. Nội dung ban đầu an toàn có thể đi qua một API DOM khác ở bước sau.
+Inspect the DOM after relevant client-side operations, not solely the initial HTML response. Safe initial content can flow into another DOM API later.
 
-OWASP WSTG nhấn mạnh việc phân tích ngữ cảnh phản chiếu khi kiểm thử XSS. Xem [Testing for Reflected Cross Site Scripting](https://owasp.github.io/www-project-web-security-testing-guide/stable/4-Web_Application_Security_Testing/07-Input_Validation_Testing/01-Testing_for_Reflected_Cross_Site_Scripting).
+OWASP WSTG emphasizes analyzing reflection context when testing XSS. See [Testing for Reflected Cross Site Scripting](https://owasp.github.io/www-project-web-security-testing-guide/stable/4-Web_Application_Security_Testing/07-Input_Validation_Testing/01-Testing_for_Reflected_Cross_Site_Scripting).
 
-### 7.4. Sink bất đồng bộ hoặc lưu trữ
+### 7.4. Asynchronous or stored sinks
 
-Payload có thể được chấp nhận và lưu đúng cách nhưng bị ghép thành query hoặc template khi một job khác chạy. Ca thử phải đi tới bước tiêu thụ dữ liệu.
+A payload can be accepted and stored properly yet concatenated into a query or template when another job runs. Test cases must reach the consumption step.
 
-Bằng chứng cần liên kết được bản ghi gốc, event hoặc job ID, phiên bản consumer và kết quả sau xử lý. Không kết luận PASS ngay khi endpoint lưu trả thành công.
+Evidence must correlate the original record, event or job ID, consumer version, and post-processing outcome. Never mark PASS as soon as the save endpoint returns success.
 
-## 8. Ví dụ Java: kiểm tra cấu trúc query qua adapter ghi nhận
+## 8. Java example: verifying query structure via a recording adapter
 
-Ví dụ sau chỉ minh họa phép thử ở ranh giới ứng dụng và query adapter. Nó không kết nối database và không chứng minh tính đúng của driver hay kết quả SQL.
+The following example illustrates only testing at the boundary between application and query adapter. It does not connect to a database and does not prove driver correctness or SQL results.
 
 ```java
 import java.util.List;
@@ -285,7 +285,7 @@ public final class InjectionBoundaryTestExample {
         RecordingGateway gateway = new RecordingGateway();
         CustomerRepository repository = new CustomerRepository(gateway);
 
-        // Giá trị tenant là fixture của ngữ cảnh đã phân quyền.
+        // Tenant value is a fixture from an authorized context.
         String tenant = "tenant-a";
         repository.findExact(tenant, payload);
 
@@ -310,7 +310,7 @@ public final class InjectionBoundaryTestExample {
                 "O'Neil",
                 "QA_7F31' OR 'x'='x",
                 "QA_7F31/*probe*/",
-                "Khách hàng thử nghiệm");
+                "Test customer");
 
         for (String value : cases) {
             verifyBoundary(value);
@@ -319,174 +319,174 @@ public final class InjectionBoundaryTestExample {
 }
 ```
 
-Phép thử này kiểm tra hai điều tách biệt: mẫu SQL không thay đổi và dữ liệu đi qua danh sách giá trị. Không dùng `assert` phụ thuộc vào việc bật tùy chọn JVM; helper ném lỗi rõ ràng nếu điều kiện không đạt.
+This test checks two distinct things: the SQL template does not change and data travels through the value list. Avoid relying on `assert`, which depends on JVM flags; the helper throws explicitly when conditions fail.
 
-Tuy nhiên, adapter thật vẫn có thể bị viết sai bằng cách lấy `values` rồi nội suy vào SQL. Vì vậy cần kiểm thử adapter JDBC thật và database fixture. Một test double không được dùng để che khoảng trống ở tầng sau.
+However, the real adapter can still be miswritten by taking `values` and interpolating them into SQL. Hence tests against the real JDBC adapter and database fixture are needed. A test double must never hide gaps in downstream layers.
 
-Tương tự, tên tham số `authorizedTenantId` không thực hiện phân quyền. Cần ca riêng xác minh tenant được lấy từ ngữ cảnh tin cậy và caller không thể chọn dữ liệu ngoài quyền.
+Similarly, the parameter name `authorizedTenantId` does not perform authorization. Separate cases are needed verifying tenant comes from a trusted context and callers cannot pick unauthorized data.
 
-Nếu muốn kiểm chứng test harness phát hiện sai ranh giới, có thể dùng một fixture cố ý sai chỉ trong bộ thử cô lập, không thực thi query nguy hiểm. Harness phải báo lỗi khi query template bị thay hoặc khi values không được giữ riêng.
+To verify that the test harness itself catches broken boundaries, an intentionally flawed fixture can be used purely inside an isolated suite without executing dangerous queries. The harness must fail when query templates change or values are not kept separate.
 
-## 9. Kiểm thử biến đổi và cách biểu diễn
+## 9. Testing transformations and representations
 
-Một payload có thể đi qua URL decoding, JSON parsing, Unicode normalization hoặc logic xử lý lặp tham số. Các phép biến đổi phải được mô tả theo giao thức.
+A payload may traverse URL decoding, JSON parsing, Unicode normalization, or duplicate-parameter handling. Transformations must be specified per protocol.
 
-Nhóm ca thử nên bao phủ:
+Test case groups should cover:
 
-- Biểu diễn trực tiếp của ký tự đặc biệt trong field cho phép.
-- Biểu diễn encoding hợp lệ của giao thức tương ứng.
-- Input sai encoding hoặc sai kiểu.
-- Ký tự Unicode và các dạng chuẩn hóa nếu sản phẩm có xử lý.
-- Field lặp hoặc nguồn dữ liệu mâu thuẫn nếu parser hỗ trợ.
-- Vị trí khác nhau như query, body, header hoặc tên tệp.
-- Biên độ dài và cấu trúc lồng nhau theo ngân sách đã định nghĩa.
+- Direct representation of special characters in permitted fields.
+- Valid protocol-level encoded representations.
+- Malformed-encoding or wrong-type input.
+- Unicode characters and normalized forms if processed by the product.
+- Duplicate fields or conflicting data sources if supported by the parser.
+- Different positions such as query, body, headers, or filenames.
+- Length bounds and nested structures per defined budget.
 
-Không tự giải mã lặp payload cho tới khi “trông nguy hiểm”. Cách đó có thể tạo một đường xử lý không tồn tại trong hệ thống thật. Mỗi tầng phải được kiểm tra theo trách nhiệm parse cụ thể.
+Do not repeatedly decode payloads until they “look dangerous.” That can fabricate a processing path absent in the real system. Each layer must be tested per its specific parsing responsibility.
 
-Khi có hai lớp nhìn thấy hai biểu diễn khác nhau, cần quan sát cả trước và sau biến đổi. Một bộ lọc ở gateway chặn chuỗi trực tiếp không chứng minh repository hoặc template engine an toàn với mọi dữ liệu hợp lệ tới được chúng.
+When two layers see two different representations, observe both before and after transformation. A gateway filter blocking direct strings does not prove the repository or template engine is safe for all valid data reaching them.
 
-Fuzzing có ích để tạo biến thể, nhưng phải có thuộc tính kiểm tra rõ ràng. Gửi nhiều chuỗi mà không có oracle chỉ làm tăng lưu lượng và số response cần đọc.
+Fuzzing helps generate variants, yet needs clear test properties. Sending many strings without an oracle merely inflates traffic and responses to inspect.
 
-## 10. Kiểm thử dữ liệu lưu rồi sử dụng lại
+## 10. Testing stored-then-reused data
 
-Một kịch bản kiểm thử nhiều bước có thể gồm:
+A multi-step test scenario can include:
 
 ```text
-Tạo dữ liệu chứa marker
+Create data containing marker
         |
         v
-Xác nhận lưu đúng và lấy record ID
+Verify proper storage and capture record ID
         |
         v
-Kích hoạt luồng đọc / job / trang quản trị
+Trigger read flow / job / admin page
         |
         v
-Chờ điều kiện hoàn tất được định nghĩa
+Wait for defined completion condition
         |
         v
-Quan sát sink và tác động
+Observe sink and side effects
         |
         v
-Dọn fixture qua ID thuộc run
+Clean up fixture via run-owned ID
 ```
 
-Cần xác minh payload thực sự đã tới bước tiêu thụ. Nếu job không chạy hoặc đọc nhầm bản ghi, việc không có tác động không phải là bằng chứng phòng vệ.
+Verify the payload actually reached the consumption step. If the job didn't run or read the wrong record, seeing no side effect is not proof of defense.
 
-Đối với stored XSS, trang quản trị có thể dùng template khác trang người dùng. Đối với second-order query injection, báo cáo hoặc tác vụ đồng bộ có thể dùng repository khác với endpoint lưu ban đầu.
+For stored XSS, admin pages may use different templates from user pages. For second-order query injection, reporting or sync jobs may use a different repository from the initial save endpoint.
 
-Các ca thử phải phân biệt:
+Test cases must distinguish:
 
-- Lưu payload thất bại theo hợp đồng.
-- Lưu thành công và xử lý downstream như dữ liệu.
-- Lưu thành công nhưng consumer chưa được quan sát.
-- Downstream diễn giải dữ liệu thành chỉ thị ngoài dự kiến.
+- Payload storage failed per contract.
+- Stored successfully and handled downstream as data.
+- Stored successfully yet consumer not observed.
+- Downstream interpreted data as unintended instructions.
 
-Trạng thái thứ ba là chưa đủ bằng chứng, không phải PASS.
+The third state is inconclusive evidence, not PASS.
 
-## 11. Tổ chức môi trường và dữ liệu thử
+## 11. Organizing test environments and test data
 
-Kiểm thử payload nên có một phạm vi hệ thống và dữ liệu được xác định. Đây là điều kiện để kết quả lặp lại được và không gây tác động ngoài mục tiêu kiểm thử.
+Payload testing should have a defined system and data scope. This ensures repeatable results without impact outside the test target.
 
-Một cấu hình thử nghiệm phù hợp có thể có:
+An appropriate test configuration may include:
 
-- Database fixture và tenant thử riêng.
-- Tài khoản với vai trò cần kiểm tra, không dùng quyền quản trị làm mặc định.
-- Kho tệp, queue và worker thuộc run hoặc namespace thử.
-- Các đích tích hợp giả hoặc endpoint nội bộ do đội thử quản lý.
-- Giới hạn request rate, số ca, thời gian và tài nguyên.
-- Cơ chế liên kết bằng run ID và case ID.
-- Cách dọn dữ liệu dựa trên ID hoặc namespace đáng tin.
+- Dedicated database fixtures and test tenants.
+- Accounts with the roles under test, never defaulting to admin privileges.
+- File stores, queues, and workers belonging to the test run or namespace.
+- Mock integration targets or internal endpoints managed by the test team.
+- Limits on request rate, case count, duration, and resources.
+- Correlation via run ID and case ID.
+- Data cleanup based on trusted IDs or namespaces.
 
-Không dùng địa chỉ bên ngoài hoặc tài nguyên thật làm tín hiệu thử nếu không nằm trong thiết kế phạm vi. Một marker cục bộ, adapter ghi nhận hoặc probe nội bộ thường đủ để kiểm tra ranh giới cần thiết.
+Do not use external addresses or real resources as test signals unless included in the scoped design. A local marker, recording adapter, or internal probe usually suffices to verify the needed boundary.
 
-Khi kiểm tra timing, phải có baseline, số lần lặp và cách tách tác động của tải hệ thống. Một response chậm đơn lẻ không chứng minh có diễn giải lệnh. Không chọn các tác vụ kéo dài không giới hạn chỉ để tạo khác biệt dễ thấy.
+When testing timing, establish a baseline, repetition count, and ways to isolate system load effects. A single slow response does not prove command interpretation. Do not choose unbounded long-running tasks simply to make differences obvious.
 
-Cleanup cũng là một thao tác cần thiết kế: không dựng lệnh xóa từ chính payload đang thử. Dùng record ID, job ID hoặc thư mục thử đã được xác định trước, và xác nhận trạng thái sau dọn.
+Cleanup is also an operation needing design: never build delete commands from the test payload itself. Use predetermined record IDs, job IDs, or test directories, and verify state post-cleanup.
 
-## 12. Bộ yêu cầu bảo mật cho hoạt động kiểm thử
+## 12. Security requirements set for testing activities
 
-Các mã sau là ví dụ, cần gắn với chức năng và bộ bằng chứng của dự án.
+The following IDs are examples and must tie to project features and evidence sets.
 
-### PAYTEST-01 — Có mapping từ yêu cầu tới sink và ca thử
+### PAYTEST-01 — Mapping from requirements to sinks and test cases
 
-Mỗi ranh giới injection thuộc phạm vi phải có yêu cầu, nguồn dữ liệu, sink, kiểm soát kỳ vọng và ít nhất các ca đại diện phù hợp. Không chỉ ghi tên scanner hoặc số payload đã chạy.
+Every injection boundary in scope must have a requirement, data source, sink, expected control, and appropriate representative cases. Never log solely scanner names or payload counts executed.
 
-**Bằng chứng:** bảng truy vết yêu cầu, sink và test case; danh sách nhánh chưa bao phủ.
+**Evidence:** traceability matrix linking requirements, sinks, and test cases; list of uncovered branches.
 
-### PAYTEST-02 — Mỗi ca có oracle trước khi chạy
+### PAYTEST-02 — Every case has an oracle before running
 
-Kết quả chấp nhận, từ chối hoặc biến đổi phải được xác định theo hợp đồng trước khi thực thi. Không diễn giải mọi response là thành công sau khi xem kết quả.
+Acceptance, rejection, or transformation outcomes must be defined per contract before execution. Never interpret any response as success after seeing the output.
 
-**Bằng chứng:** định nghĩa case có expected behavior, trạng thái dữ liệu và điểm quan sát.
+**Evidence:** case definitions with expected behavior, data state, and observation points.
 
-### PAYTEST-03 — Bao phủ các đường sử dụng dữ liệu liên quan
+### PAYTEST-03 — Cover relevant data usage paths
 
-Kiểm thử phải bao gồm đường trực tiếp, dữ liệu lưu rồi dùng lại, job bất đồng bộ và đầu ra có ngữ cảnh khác trong phạm vi chức năng.
+Testing must include direct paths, stored-then-reused data, asynchronous jobs, and distinct output contexts within feature scope.
 
-**Bằng chứng:** record/job ID được liên kết; trạng thái consumer và quan sát sink thực sự đã chạy.
+**Evidence:** correlated record/job IDs; consumer status and observation of the sink actually running.
 
-### PAYTEST-04 — Kiểm tra cả cấu trúc lẫn tác động
+### PAYTEST-04 — Verify both structure and side effects
 
-Không chỉ dựa vào status code hoặc chuỗi response. Phải có bằng chứng phù hợp về query, argv, DOM hoặc cấu trúc interpreter, cùng dữ liệu hay tác động quan trọng theo yêu cầu.
+Do not rely solely on status codes or response strings. Include appropriate evidence of query, argv, DOM, or interpreter structure alongside critical data or side effects per requirement.
 
-**Bằng chứng:** log adapter đã giảm nhạy cảm, snapshot trạng thái fixture, DOM assertion hoặc probe output có cấu trúc.
+**Evidence:** sanitized adapter logs, fixture state snapshots, DOM assertions, or structured probe outputs.
 
-### PAYTEST-05 — Có đối chứng và kiểm tra harness
+### PAYTEST-05 — Include controls and harness checks
 
-Bộ thử phải xác nhận luồng bình thường chạy được và điểm quan sát hoạt động. Khi thích hợp, dùng fixture hoặc mutation cô lập để chứng minh test phát hiện được sai ranh giới.
+Suites must confirm normal flows succeed and observation points work. Where appropriate, use isolated flawed fixtures or mutations to prove tests catch broken boundaries.
 
-**Bằng chứng:** baseline và kết quả kiểm tra harness; không phụ thuộc vào việc không thu được dữ liệu.
+**Evidence:** baselines and harness check results; never rely solely on absence of captured data.
 
-### PAYTEST-06 — Phân biệt PASS, FAIL và chưa đủ bằng chứng
+### PAYTEST-06 — Distinguish PASS, FAIL, and inconclusive
 
-Không có tín hiệu không tự động là PASS. Timeout của harness, thiếu quyền quan sát, consumer không chạy hoặc artifact bị mất phải được ghi nhận đúng trạng thái.
+Absence of signals is not automatically PASS. Harness timeouts, lacking observation rights, idle consumers, or lost artifacts must be recorded with exact status.
 
-**Bằng chứng:** quy tắc phân loại và report có lý do; danh sách ca chưa thực thi hoặc chưa kết luận.
+**Evidence:** classification rules and reports with reasons; list of unexecuted or inconclusive cases.
 
-### PAYTEST-07 — Dữ liệu và tác động thử được quản lý
+### PAYTEST-07 — Manage test data and test impact
 
-Payload, fixture, tài khoản, đích tích hợp và ngân sách thử phải thuộc phạm vi đã xác định. Không dùng credential thật làm marker hoặc đưa dữ liệu nhạy cảm vào artifact.
+Payloads, fixtures, accounts, integration targets, and test budgets must stay within defined scope. Never use real credentials as markers or put sensitive data in artifacts.
 
-**Bằng chứng:** cấu hình môi trường thử, danh mục fixture và kết quả cleanup.
+**Evidence:** test environment configs, fixture inventories, and cleanup outcomes.
 
-### PAYTEST-08 — Corpus và cấu hình có khả năng tái hiện
+### PAYTEST-08 — Reproducible corpora and configurations
 
-Bộ payload phải có phiên bản hoặc nguồn tái tạo; các lựa chọn nền tảng, parser, driver và engine quan trọng phải được ghi lại. Với fuzzing, lưu seed và cách sinh khi phù hợp.
+Payload sets must be versioned or reproducibly sourced; critical platform, parser, driver, and engine choices must be recorded. For fuzzing, save seeds and generators where appropriate.
 
-**Bằng chứng:** case ID, corpus version, environment version và dữ liệu tái hiện tối thiểu.
+**Evidence:** case IDs, corpus versions, environment versions, and minimal reproduction data.
 
-### PAYTEST-09 — Phát hiện được chuyển thành regression có oracle
+### PAYTEST-09 — Findings become oracle-backed regression tests
 
-Sau khi xác định một lỗi, phải có ca tái hiện và oracle cho hành vi đúng, không chỉ thêm nguyên payload vào một blacklist. Xác minh sửa lỗi trên cùng ranh giới và các nhánh liên quan.
+Once a flaw is identified, create a reproduction case and oracle for correct behavior rather than merely adding the exact payload to a blocklist. Verify fixes across the same boundary and related branches.
 
-**Bằng chứng:** liên kết phát hiện, yêu cầu, thay đổi kiểm soát và kết quả regression.
+**Evidence:** links among finding, requirement, control change, and regression results.
 
-## 13. Phân loại kết quả để tránh kết luận sai
+## 13. Classifying results to avoid false conclusions
 
-| Trạng thái | Ý nghĩa | Ví dụ |
+| Status | Meaning | Example |
 |---|---|---|
-| PASS | Ca đã chạy tới điểm cần thiết và đạt oracle | Query bind đúng, chỉ trả hàng fixture được phép |
-| FAIL | Có bằng chứng vi phạm yêu cầu | Dữ liệu tenant khác xuất hiện hoặc template bị đánh giá ngoài chức năng |
-| INCONCLUSIVE | Đã thử nhưng chưa đủ bằng chứng | Consumer chưa được quan sát, thiếu artifact hoặc tín hiệu không phân biệt được |
-| NOT_RUN | Chưa thực thi ca | Môi trường tương ứng chưa có |
-| BLOCKED | Không thể thực hiện do điều kiện cụ thể | Thiếu tài khoản vai trò cần thử hoặc dependency thử chưa sẵn sàng |
+| PASS | Case reached required point and met oracle | Query bound properly, returned only permitted fixture rows |
+| FAIL | Evidence of requirement violation | Another tenant's data appeared or template evaluated outside feature |
+| INCONCLUSIVE | Executed but insufficient evidence | Consumer unobserved, missing artifact, or indistinguishable signal |
+| NOT_RUN | Case not executed | Corresponding environment unavailable |
+| BLOCKED | Cannot execute due to specific condition | Missing test role account or unready test dependency |
 
-Tên trạng thái có thể khác theo công cụ, nhưng ý nghĩa phải rõ. Không gộp NOT_RUN hoặc INCONCLUSIVE vào tỷ lệ PASS.
+Status names may differ across tools, yet meanings must stay clear. Never fold NOT_RUN or INCONCLUSIVE into PASS rates.
 
-Cũng cần phân biệt phát hiện và nguyên nhân:
+Also distinguish symptoms from root causes:
 
-- Lỗi 500 có thể là bug validation, không nhất thiết injection.
-- Response khác nhau có thể do dữ liệu fixture hoặc phân quyền.
-- Marker xuất hiện có thể chỉ là phản chiếu an toàn.
-- Một tập kết quả rộng hơn có thể do wildcard được sản phẩm cho phép.
-- Một request bị WAF chặn chưa chứng minh sink phía sau đã được bảo vệ.
-- Trình duyệt không chạy hành vi có thể do CSP hoặc một lớp khác; vẫn cần đánh giá kiểm soát nền và phạm vi yêu cầu.
+- A 500 error can be a validation bug, not necessarily injection.
+- Differing responses can stem from fixture data or authorization.
+- An appearing marker can simply be safe reflection.
+- A broader result set can stem from product-permitted wildcards.
+- A request blocked by a WAF does not prove the downstream sink is protected.
+- A browser failing to execute behavior might be due to CSP or another layer; underlying controls and requirement scope still need evaluation.
 
-Không nên ép mọi quan sát thành “có lỗ hổng” hoặc “hoàn toàn an toàn”. Report tốt nêu bằng chứng, cách tái hiện và giới hạn kết luận.
+Avoid forcing every observation into “vulnerable” or “completely safe.” Good reports state evidence, reproduction steps, and conclusion limits.
 
-## 14. Thiết kế báo cáo và tích hợp regression
+## 14. Designing reports and regression integration
 
-Một bản ghi kết quả tối thiểu có thể gồm:
+A minimal result record can include:
 
 ```text
 runId
@@ -505,58 +505,58 @@ cleanupStatus
 limitations
 ```
 
-Không cần đưa nguyên request hoặc response nhạy cảm vào mọi báo cáo. Dùng dữ liệu tổng hợp, marker và tham chiếu artifact có quyền truy cập phù hợp.
+Including full sensitive requests or responses in every report is unnecessary. Use synthetic data, markers, and references to appropriately access-controlled artifacts.
 
-Trong CI, các ca cấu trúc có thể chạy nhanh ở mức unit hoặc component. Các ca cần database, browser hoặc worker thật nên được đặt ở tầng tích hợp phù hợp. Không thay toàn bộ tích hợp bằng mock rồi tuyên bố kiểm soát engine đã được kiểm chứng.
+In CI, structural cases can run quickly at unit or component levels. Cases needing real databases, browsers, or workers belong at appropriate integration tiers. Never replace all integration tests with mocks and declare engine controls verified.
 
-Một regression tốt kiểm tra nguyên tắc, không chỉ một chuỗi. Sau khi sửa lỗi ghép SQL, nên xác minh template và binding với nhiều dữ liệu hợp lệ lẫn probe. Sau khi sửa DOM sink, kiểm tra loại node và ngữ cảnh thay vì chỉ tìm một chuỗi đã bị thay thế.
+Good regression tests check principles, not just single strings. After fixing SQL concatenation, verify templates and binding with both valid data and probes. After fixing a DOM sink, check node types and contexts rather than merely checking a replaced string.
 
-Với corpus sinh ngẫu nhiên, một seed tái hiện được giúp điều tra. Khi tìm thấy ca lỗi, rút gọn payload nhưng giữ nguyên hành vi vi phạm để tạo regression dễ hiểu.
+For randomly generated corpora, reproducible seeds aid investigation. Once a failing case is found, minimize the payload while preserving the violating behavior to create readable regressions.
 
-## 15. Ma trận nghiệm thu tổng hợp
+## 15. Consolidated acceptance matrix
 
-| Phạm vi | Ca tối thiểu đại diện | Bằng chứng cần có |
+| Scope | Minimal representative cases | Required evidence |
 |---|---|---|
-| Query giá trị | Bình thường, dấu nháy, chuỗi giống điều kiện | Template, bind và tập kết quả fixture |
-| Query cấu trúc | Sort hoặc field ngoài mapping | Từ chối trước sink hoặc chỉ dùng mapping cố định |
-| Command | Separator, xuống dòng, option-like input | Executable và argv theo hợp đồng |
-| Plain text ra HTML | Markup có marker | DOM text, không tạo cấu trúc ngoài yêu cầu |
-| Input object | Sai kiểu hoặc operator ở field scalar | Parser/validator và query object không bị mở rộng |
-| Dữ liệu lưu lại | Tạo rồi đọc ở trang/job khác | Liên kết record, consumer và sink |
-| Encoding | Trực tiếp, encoding hợp lệ, encoding lỗi | Giá trị qua các lớp đúng hợp đồng |
-| Quyền | Cùng payload ở tenant/role khác | Không mở rộng dữ liệu hay thao tác |
-| Tài nguyên | Biên kích thước và ngân sách thử | Từ chối hoặc giới hạn tại lớp dự kiến |
-| Harness | Baseline và kiểm tra khả năng phát hiện | Điểm quan sát hoạt động, không có PASS giả |
-| Cleanup | Ca thành công và ca bị gián đoạn | Dữ liệu thử được quản lý, không tác động ngoài vùng |
+| Query values | Normal, quotes, condition-like strings | Template, binding, and fixture result set |
+| Query structure | Out-of-mapping sort or field | Rejected before sink or fixed mapping only |
+| Commands | Separators, newlines, option-like input | Executable and argv per contract |
+| Plain text to HTML | Markup with marker | DOM text, no out-of-requirement structure created |
+| Object input | Wrong type or operator in scalar field | Parser/validator and unexpanded query object |
+| Stored data | Create then read on another page/job | Linked record, consumer, and sink |
+| Encoding | Direct, valid encoding, malformed encoding | Values across layers per contract |
+| Permissions | Same payload across tenants/roles | No expansion of data or operations |
+| Resources | Size boundaries and test budgets | Rejected or bounded at intended layer |
+| Harness | Baseline and detection-capability check | Observation points active, no false PASS |
+| Cleanup | Successful and interrupted cases | Test data managed, no out-of-area side effects |
 
-Số payload không phải đơn vị đầy đủ của mức bao phủ. Một nghìn biến thể trên một field không thay thế một sink ở job nền chưa được kiểm tra.
+Payload count is not a complete measure of coverage. A thousand variants on one field do not replace an untested sink in a background job.
 
-Một cách báo cáo hữu ích hơn là số ranh giới hoặc nhánh đã có oracle và bằng chứng, kèm danh sách còn thiếu. Không công bố “100% chống injection” chỉ từ một corpus hữu hạn.
+A more useful metric is the count of boundaries or branches with oracles and evidence, alongside a list of remaining gaps. Never claim “100% injection-proof” from a finite corpus.
 
-## 16. Bài tập xây dựng kế hoạch kiểm thử
+## 16. Test-plan building exercise
 
-Một ứng dụng nhận ghi chú khách hàng, lưu vào database, hiển thị trên trang người dùng và trang quản trị, đồng thời đưa vào báo cáo được tạo bởi worker nền. Endpoint tìm kiếm có filter sort và đang được bảo vệ bằng một gateway rule.
+An application accepts customer notes, stores them in a database, displays them on user and admin pages, and includes them in reports generated by a background worker. The search endpoint supports sort filters and sits behind a gateway rule.
 
-Hãy xây một kế hoạch:
+Build a plan:
 
-1. Liệt kê nguồn, phép biến đổi và sink ở từng luồng.
-2. Chọn một payload literal có ký tự đặc biệt và một probe theo từng interpreter.
-3. Chuẩn bị fixture hai tenant để phát hiện mở rộng phạm vi.
-4. Viết oracle riêng cho query binding, sort mapping, DOM và worker.
-5. Xác định cách biết dữ liệu đã tới consumer bất đồng bộ.
-6. Chỉ ra tín hiệu nào chỉ là quan sát sơ bộ, chưa đủ kết luận.
-7. Định nghĩa đối chứng và cách kiểm tra harness.
-8. Nêu trạng thái khi gateway chặn nhưng chưa xác minh sink.
-9. Thiết kế report và cleanup dựa trên ID của run.
-10. Chuyển một phát hiện giả định thành regression kiểm tra ranh giới thay vì blacklist.
+1. List sources, transformations, and sinks across every flow.
+2. Choose one literal payload with special characters and one probe per interpreter.
+3. Prepare a two-tenant fixture to detect scope expansion.
+4. Write separate oracles for query binding, sort mapping, DOM, and worker.
+5. Define how to confirm data reached the asynchronous consumer.
+6. Point out which signals are merely preliminary observations, insufficient for conclusions.
+7. Define controls and harness verification.
+8. State the status when the gateway blocks requests while the sink remains unverified.
+9. Design reporting and run-ID-based cleanup.
+10. Convert a hypothetical finding into a boundary-checking regression rather than a blocklist.
 
-Kết quả cần cho phép một người khác tái hiện và đánh giá cùng kết luận mà không phải đoán từ status code hay cảm giác về payload.
+The outcome should enable someone else to reproduce and reach the same conclusions without guessing from status codes or intuition about payloads.
 
-## 17. Tài liệu tham khảo
+## 17. References
 
-- [OWASP Injection Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Injection_Prevention_Cheat_Sheet.html): phân loại sink và các ranh giới phòng vệ.
-- [OWASP SQL Injection Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/SQL_Injection_Prevention_Cheat_Sheet.html): binding dữ liệu và cấu trúc cố định.
-- [OWASP WSTG — Reflected Cross Site Scripting](https://owasp.github.io/www-project-web-security-testing-guide/stable/4-Web_Application_Security_Testing/07-Input_Validation_Testing/01-Testing_for_Reflected_Cross_Site_Scripting): kiểm thử theo ngữ cảnh phản chiếu.
-- [OWASP Web Security Testing Guide repository](https://github.com/OWASP/wstg): tài liệu kiểm thử và cách định vị phiên bản hướng dẫn.
+- [OWASP Injection Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Injection_Prevention_Cheat_Sheet.html): sink classification and defense boundaries.
+- [OWASP SQL Injection Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/SQL_Injection_Prevention_Cheat_Sheet.html): data binding and fixed structures.
+- [OWASP WSTG — Reflected Cross Site Scripting](https://owasp.github.io/www-project-web-security-testing-guide/stable/4-Web_Application_Security_Testing/07-Input_Validation_Testing/01-Testing_for_Reflected_Cross_Site_Scripting): testing by reflection context.
+- [OWASP Web Security Testing Guide repository](https://github.com/OWASP/wstg): testing documentation and locating guide versions.
 
-Kiểm thử payload có giá trị khi nó chứng minh một ranh giới bảo mật được giữ trong luồng dữ liệu thực tế. Payload là phương tiện; oracle, điểm quan sát và giới hạn bằng chứng mới quyết định kết luận có thể nghiệm thu.
+Payload testing provides value when it proves a security boundary holds across real data flows. Payloads are the instrument; oracles, observation points, and evidence limits determine whether conclusions stand up to acceptance.

@@ -1,54 +1,54 @@
-# Deny cho resource mới: Chưa có quyền tường minh thì từ chối
+# Deny for New Resources: Deny Until Explicit Permission Exists
 
-Khi hệ thống có thêm một tài nguyên (resource) mới, câu hỏi quan trọng không chỉ là **“ai tạo ra nó?”** mà còn là **“ai được thực hiện hành động nào trên nó?”**. Nếu hệ thống tự cho phép truy cập vì tài nguyên chưa có chính sách, người dùng đã đăng nhập hoặc vai trò có quyền quá rộng, một bản ghi vừa tạo có thể bị đọc hay sửa bởi người không được phép.
+When a system introduces a new resource, the critical question is not just **"who created it?"** but also **"who is allowed to perform which actions on it?"**. If the system automatically grants access because the resource has no policy yet, the user is logged in, or a role has overly broad permissions, a newly created record can be read or modified by unauthorized parties.
 
-**Deny by default** (mặc định từ chối) yêu cầu: **khi chưa xác định được một quyền cho phép hợp lệ cho đúng chủ thể, hành động, tài nguyên và ngữ cảnh, kết quả cuối là từ chối**. Nguyên tắc này đặc biệt quan trọng khi xuất hiện đối tượng mới, loại tài nguyên mới, endpoint mới hoặc dữ liệu được nhập/migrated vào hệ thống.
+**Deny by default** requires: **until a valid allow permission has been determined for the exact subject, action, resource, and context, the final outcome is deny**. This principle is especially vital when introducing new object instances, new resource types, new endpoints, or data imported/migrated into the system.
 
-Bài học thuộc chương **Deny by default** trong module **SECURITY_AUTHORIZATION_FUNDAMENTALS**. Nội dung gắn nguyên tắc mặc định từ chối với RBAC, ABAC, quyền ở cấp đối tượng và tenant, thực thi ở server, quản lý chính sách, kiểm toán và kiểm thử lỗi truy cập.
+This lesson belongs to the **Deny by default** chapter in the **SECURITY_AUTHORIZATION_FUNDAMENTALS** module. It connects the default-deny principle with RBAC, ABAC, object-level and tenant-level permissions, server-side enforcement, policy management, auditing, and access failure testing.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **đối tượng tài nguyên mới** với **loại tài nguyên hoặc hành động mới**, và hiểu điều kiện cấp quyền cho từng trường hợp.
-2. Giải thích vì sao `NotApplicable` hoặc “chưa tìm thấy quy tắc” phải dẫn đến từ chối khi không có `Permit` hợp lệ.
-3. Thiết kế thao tác tạo tài nguyên với tenant, owner, visibility và phân loại được đặt bởi server, có mặc định an toàn.
-4. Tổ chức kiểm tra quyền theo nguyên tắc chỉ cho phép loại tài nguyên/hành động đã khai báo tường minh; không để vai trò wildcard tự mở quyền cho tính năng mới.
-5. Thực thi ranh giới tenant, ownership, ABAC và mặc định từ chối trong API, truy vấn danh sách, job nền và tác vụ nhập dữ liệu.
-6. Kiểm thử và kiểm toán các tình huống tài nguyên mới chưa có chính sách, thiếu thuộc tính hoặc có chính sách cấp quyền quá rộng.
+1. Distinguish a **new resource instance** from a **new resource type or action**, and understand grant conditions for each case.
+2. Explain why `NotApplicable` or "no matching rule found" must result in denial when no valid `Permit` exists.
+3. Design resource creation operations where tenant, owner, visibility, and classification are set by the server with safe defaults.
+4. Structure permission checks so only explicitly declared resource types/actions are allowed; prevent wildcard roles from automatically unlocking new features.
+5. Enforce tenant boundaries, ownership, ABAC, and default deny across APIs, list queries, background jobs, and data import tasks.
+6. Test and audit scenarios involving new resources without policies, missing attributes, or overly permissive grant policies.
 
-## 2. “Resource mới” có thể mang ba nghĩa khác nhau
+## 2. "New Resource" Can Mean Three Different Things
 
-| Tình huống | Ví dụ | Vấn đề cấp quyền |
+| Scenario | Example | Authorization Issue |
 |---|---|---|
-| **Đối tượng mới thuộc loại đã biết** | Tạo báo cáo `R-105` trong tenant A, loại `report` đã có chính sách | Báo cáo mới có owner, tenant, visibility, trạng thái và ACL ban đầu thế nào? |
-| **Loại tài nguyên mới** | Thêm loại `dataset` trong ứng dụng vốn chỉ có `report` | Role `reader` hoặc `admin` cũ có tự được quyền với dataset không? |
-| **Hành động/endpoint mới trên loại cũ** | Thêm `POST /reports/:id/publish` | Quyền `report:update` có bị dùng nhầm để cho phép `report:publish` không? |
+| **New object of a known type** | Creating report `R-105` in tenant A, where type `report` already has policies | What are the new report's initial owner, tenant, visibility, status, and ACL? |
+| **New resource type** | Adding type `dataset` in an app that previously only had `report` | Do existing `reader` or `admin` roles automatically gain access to datasets? |
+| **New action/endpoint on an existing type** | Adding `POST /reports/:id/publish` | Is `report:update` mistakenly reused to allow `report:publish`? |
 
-Ba trường hợp cần cùng một nguyên tắc nhưng có điểm kiểm soát khác nhau.
+All three cases follow the same principle, yet require different control points.
 
-- **Đối tượng mới** vẫn có thể được cho phép theo **chính sách đã được duyệt** dành cho loại đó. Chẳng hạn, creator được đọc tài liệu do mình sở hữu nếu chính sách đã quy định rõ và dữ kiện ownership/tenant được xác minh. Deny by default **không đòi cấm mọi đối tượng mới vĩnh viễn**.
-- **Loại mới** phải bị từ chối nếu chưa có policy hoặc quyền tường minh áp dụng. Không suy rằng quyền `report:read` cũng hợp lệ với `dataset:read`.
-- **Hành động mới** phải có permission và điểm thực thi tương ứng. Nếu API quên đăng ký hành động trong cơ chế phân quyền, yêu cầu phải bị chặn, không tự rơi vào nhánh `allow`.
+- A **new object** can still be permitted under an **approved policy** for that type. For instance, a creator may read documents they own if the policy explicitly states so and ownership/tenant facts are verified. Deny by default **does not require forbidding every new object permanently**.
+- A **new type** must be denied until an explicit policy or permission applies. Do not assume `report:read` is valid for `dataset:read`.
+- A **new action** must have a corresponding permission and enforcement point. If an API forgets to register the action in the authorization mechanism, the request must be blocked rather than falling into an `allow` branch.
 
-### Ví dụ về lỗi phổ biến
+### Example of a Common Mistake
 
-Một sản phẩm lưu tài liệu với vai trò `viewer`. Khi bổ sung loại bản ghi `private-note`, lập trình viên tái sử dụng hàm:
+A product stores documents with a `viewer` role. When adding a `private-note` record type, a developer reuses a function:
 
 ```ts
-// Sai: quyền của người dùng đã đăng nhập tự mở cho resource chưa có policy.
+// Wrong: a logged-in user's permission automatically opens up for an unpolicied resource.
 function canRead(user: { id: string } | null, resourceType: string) {
   if (!user) return false;
   if (resourceType === "report") return hasReportReadPermission(user);
-  return true; // Loại mới đi vào nhánh cho phép mặc định.
+  return true; // New type falls into the default allow branch.
 }
 ```
 
-Nếu một người biết ID của `private-note`, họ có thể truy cập mặc dù hệ thống chưa hề định nghĩa ai được xem ghi chú. Lỗi này không được giải quyết chỉ bằng việc ẩn đường dẫn ở giao diện; điểm kiểm tra ở server phải trả `Deny` cho loại tài nguyên chưa hỗ trợ.
+If someone knows the ID of a `private-note`, they can access it even though the system never defined who can view notes. Hiding the link in the UI does not fix this bug; the server-side check must return `Deny` for unsupported resource types.
 
-## 3. Cốt lõi của default deny trong policy decision
+## 3. Core of Default Deny in Policy Decisions
 
-PDP (Policy Decision Point) thường nhận yêu cầu dạng:
+A PDP (Policy Decision Point) typically receives a request like:
 
 ```json
 {
@@ -59,45 +59,45 @@ PDP (Policy Decision Point) thường nhận yêu cầu dạng:
 }
 ```
 
-PDP đối chiếu các policy có thể áp dụng. Trong thiết kế của bài này, PEP (Policy Enforcement Point) chỉ thực thi khi nhận được `Permit` hợp lệ:
+The PDP evaluates applicable policies. In this lesson's design, the PEP (Policy Enforcement Point) executes only when it receives a valid `Permit`:
 
-| Kết quả đánh giá | Ý nghĩa | Quyết định thực thi |
+| Evaluation Result | Meaning | Enforcement Decision |
 |---|---|---|
-| Có `Permit` hợp lệ; không vi phạm quy tắc `Deny` ưu tiên | Đã chứng minh quyền trên đối tượng này | Cho phép, với nghĩa vụ cần thiết |
-| Không có policy nào phù hợp (`NotApplicable`) | Chưa có quy tắc cấp quyền | **Deny** theo default deny |
-| Có policy chủ động trả `Deny` | Một điều kiện bắt buộc không thỏa | **Deny** |
-| Không đọc được thuộc tính bắt buộc, policy lỗi (`Indeterminate`) | Không đánh giá quyền một cách tin cậy | **Deny** ở PEP theo fail closed |
+| Valid `Permit`; no overriding `Deny` rule violated | Permission proven on this object | Allow, with required obligations |
+| No matching policy (`NotApplicable`) | No grant rule exists yet | **Deny** under default deny |
+| A policy actively returns `Deny` | A mandatory condition is unsatisfied | **Deny** |
+| Cannot read required attributes, policy error (`Indeterminate`) | Cannot evaluate permissions reliably | **Deny** at PEP via fail closed |
 
-Ba khái niệm liên quan nhưng không đồng nhất:
+Three related concepts that are not identical:
 
-- **Default deny:** Không có quy tắc nào cho phép thì từ chối.
-- **Deny-overrides:** Nếu nhiều quy tắc cùng áp dụng và có quy tắc từ chối, `Deny` thắng các quyền cho phép theo thuật toán đã chọn.
-- **Fail closed:** Nếu cơ chế cấp quyền hoặc nguồn thuộc tính gặp lỗi, không tự suy diễn thành `Permit`.
+- **Default deny:** Without an allowing rule, deny.
+- **Deny-overrides:** If multiple rules apply and one denies, `Deny` overrides allows under the chosen algorithm.
+- **Fail closed:** If the authorization mechanism or attribute source fails, do not infer `Permit`.
 
-Ví dụ: một đối tượng mới chưa có `ownerId` đáng tin cậy không được coi là tài nguyên “không có chủ nên mọi người đọc được”. Nếu owner là thuộc tính bắt buộc của policy, sự thiếu dữ liệu là lý do **chưa thể cấp quyền an toàn**.
+For example: a new object without a trusted `ownerId` must not be treated as an "unowned resource readable by everyone". If owner is a required policy attribute, missing data means **permission cannot yet be safely granted**.
 
-## 4. Tạo đối tượng mới với trạng thái quyền an toàn
+## 4. Creating New Objects in a Safe Permission State
 
-Giả sử Alice là `editor` thuộc tenant `alpha` và gọi `POST /documents` để tạo tài liệu. **Có quyền tạo tài liệu** và **có quyền đọc/chỉnh sửa tài liệu sau khi tạo** là hai quyết định khác nhau:
+Suppose Alice is an `editor` in tenant `alpha` and calls `POST /documents` to create a document. **Permission to create a document** and **permission to read/edit the document after creation** are two separate decisions:
 
-1. PEP kiểm tra `document:create` trên **bộ sưu tập (collection) hoặc tenant đích** trước khi tài liệu tồn tại.
-2. Server xác minh Alice còn thuộc `alpha`, lấy tenant hiện hoạt từ session và xác định identity thực.
-3. Server tự thiết lập `tenantId`, `ownerId`, `visibility`, phân loại và trạng thái khởi tạo; client chỉ được cung cấp các trường nghiệp vụ có trong allowlist.
-4. Database tạo resource và các thuộc tính/ACL khởi tạo một cách nhất quán.
-5. Các request về sau đánh giá `document:read`, `document:update` ... dựa trên **đối tượng đã tạo**, không dựa trên quyền `document:create` trước đó.
+1. The PEP checks `document:create` on the **target collection or tenant** before the document exists.
+2. The server verifies Alice still belongs to `alpha`, obtains the active tenant from the session, and establishes the true identity.
+3. The server sets `tenantId`, `ownerId`, `visibility`, classification, and initial status itself; the client may supply only allowlisted business fields.
+4. The database creates the resource and initial attributes/ACLs consistently.
+5. Subsequent requests evaluate `document:read`, `document:update`, etc., against the **created object**, not the prior `document:create` permission.
 
-### Những giá trị khởi tạo cần kiểm soát
+### Initialization Values That Must Be Controlled
 
-| Thuộc tính | Giá trị/cách xác định an toàn | Cách làm nguy hiểm |
+| Attribute | Safe Value / Determination | Dangerous Practice |
 |---|---|---|
-| `tenantId` | Lấy từ tenant đã được xác minh trong session/quan hệ thành viên | Tin `tenantId` do client tự khai |
-| `ownerId` | Lấy từ subject đã xác thực hoặc người được chỉ định bởi quy trình có quyền | Cho client gán owner bất kỳ |
-| `visibility` | Khởi tạo `private` khi nghiệp vụ chưa có lý do chia sẻ; nâng quyền qua hành động riêng | Mặc định `public` chỉ vì không có giá trị |
-| `classification` | Tính theo quy tắc phân loại có thẩm quyền; chờ phân loại nếu chưa xác định được | Dùng `public` khi nguồn phân loại lỗi |
-| `status` | Ví dụ `draft`; chỉ workflow có quyền được chuyển sang trạng thái khác | Cho client tạo trực tiếp ở `approved` |
-| ACL/chia sẻ | Không tự phát sinh quyền ngoài policy đã duyệt | Kế thừa chia sẻ rộng không kiểm soát |
+| `tenantId` | Derived from verified tenant in session/membership | Trusting client-supplied `tenantId` |
+| `ownerId` | Derived from authenticated subject or designated by an authorized workflow | Letting the client assign an arbitrary owner |
+| `visibility` | Initialize as `private` when business logic has no reason to share; escalate via a separate action | Defaulting to `public` merely because no value was provided |
+| `classification` | Computed from authoritative classification rules; hold pending classification if undetermined | Using `public` when the classification source fails |
+| `status` | E.g., `draft`; only authorized workflows may transition to other states | Letting the client create directly in `approved` |
+| ACL / sharing | Do not auto-generate permissions outside approved policies | Inheriting broad, unchecked shares |
 
-Ví dụ lệnh tạo bản ghi, với các giá trị nhạy cảm được server xác định:
+Example record creation statement with sensitive values set by the server:
 
 ```sql
 INSERT INTO documents (
@@ -113,38 +113,38 @@ INSERT INTO documents (
 );
 ```
 
-`trustedClassification` phải được xác định theo quy tắc phân loại tin cậy **trước khi dùng làm cơ sở cấp quyền**. Nếu chưa phân loại được, có thể từ chối tạo hoặc lưu ở trạng thái `pending_classification` với chính sách không cho truy cập dữ liệu cho đến khi xử lý xong; không tự gán `public`. Hệ thống có thể cấu hình mặc định hạn chế hơn, nhưng cần giải thích và kiểm thử phù hợp yêu cầu nghiệp vụ.
+`trustedClassification` must be determined by trusted classification rules **before being used as an authorization basis**. If classification cannot be determined yet, reject creation or store in a `pending_classification` state with a policy disallowing data access until resolved; never default to `public`. A system may configure stricter defaults, provided they are documented and tested against business requirements.
 
-**Không đưa `owner_id`, `tenant_id` hay `visibility` vào danh sách trường nhận từ request body** chỉ vì schema của bảng có những cột đó. Kể cả khi database đặt default `visibility='private'`, client vẫn có thể truyền một giá trị khác nếu server mass-assign toàn bộ body.
+**Never include `owner_id`, `tenant_id`, or `visibility` in the accepted request body fields** simply because the table schema has those columns. Even if the database sets a default of `visibility='private'`, a client can pass a different value if the server mass-assigns the entire body.
 
-### Tạo và chia sẻ là hai hành động riêng
+### Creating and Sharing Are Separate Actions
 
-Một tài liệu mới mặc định riêng tư không nên tự trở thành tài liệu dùng chung vì Alice cũng có `document:create`. Khi muốn chia sẻ, API dùng hành động riêng như `document:share` và xác minh:
+A new document that defaults to private must not automatically become shared just because Alice holds `document:create`. To share, the API uses a separate action such as `document:share` and verifies:
 
-- Alice có quyền chia sẻ **đúng tài liệu này**, trong đúng tenant.
-- Người nhận hoặc nhóm nhận có tồn tại trong phạm vi chia sẻ được phép.
-- Trạng thái và mức phân loại cho phép chia sẻ.
-- Quyền được tạo với phạm vi tối thiểu và ghi audit.
+- Alice has permission to share **this exact document**, in the right tenant.
+- The recipient user or group exists within the allowed sharing scope.
+- Status and classification allow sharing.
+- The granted permission is created with minimal scope and audited.
 
-Quyền chia sẻ có thể cần vai trò khác quyền sửa nội dung; cách tách này giúp tránh việc thêm tính năng mới làm nới lỏng quyền cũ.
+Sharing may require a different role than content editing; separating them prevents adding a new feature from loosening existing permissions.
 
-## 5. Không cho loại tài nguyên và hành động mới tự thừa hưởng quyền
+## 5. Prevent New Resource Types and Actions From Inheriting Permissions
 
-Mỗi resource type và action được hỗ trợ cần một **quy tắc cấp quyền tường minh**. Một registry quyền có thể được tổ chức như sau:
+Each supported resource type and action needs an **explicit grant rule**. A permission registry can be structured as follows:
 
-| Khóa policy | Điều kiện cho phép |
+| Policy Key | Allow Conditions |
 |---|---|
-| `document:read` | Role có quyền đọc, tài liệu cùng tenant và có visibility/ownership phù hợp |
-| `document:update` | `editor` sở hữu tài liệu, tài liệu ở trạng thái `draft` |
-| `document:share` | **Chưa đăng ký** → mặc định từ chối |
-| `dataset:read` | **Chưa đăng ký** → mặc định từ chối |
-| `report:export` | **Chưa đăng ký** → mặc định từ chối |
+| `document:read` | Role has read permission, document is in same tenant, and visibility/ownership matches |
+| `document:update` | `editor` owns the document and document is in `draft` status |
+| `document:share` | **Unregistered** → deny by default |
+| `dataset:read` | **Unregistered** → deny by default |
+| `report:export` | **Unregistered** → deny by default |
 
-Đừng dùng wildcard không kiểm soát như `resource:*` hoặc diễn giải role `admin` thành quyền trên **mọi loại resource sẽ được thêm trong tương lai**. Nếu ứng dụng cần quản trị toàn hệ thống, phải định nghĩa ranh giới và chính sách cho từng nhóm hành động có rủi ro, bao gồm phạm vi tenant và quy trình phê duyệt.
+Avoid uncontrolled wildcards like `resource:*` or interpreting an `admin` role as permission over **every resource type added in the future**. If the application requires system-wide administration, define boundaries and policies for each risky action group, including tenant scope and approval workflows.
 
-### Ví dụ TypeScript: registry tường minh, nhánh mặc định Deny
+### TypeScript Example: Explicit Registry, Default Deny Branch
 
-Đoạn mã minh họa một PDP nhỏ. Dữ liệu `Subject` do server lấy từ identity/session/role service; `Resource` do server tải từ kho đối tượng. Phần tích hợp phải kiểm tra schema runtime và xử lý lỗi PIP trước khi gọi hàm, không tin dữ liệu client tự khai.
+This code illustrates a small PDP. `Subject` data is retrieved by the server from the identity/session/role service; `Resource` is loaded by the server from the object store. The integration layer must validate runtime schemas and handle PIP errors before calling this function, never trusting client-asserted data.
 
 ```ts
 type Role = "viewer" | "editor";
@@ -161,7 +161,7 @@ type Subject = {
 
 type Resource = {
   id: string;
-  kind: string;               // lấy từ loại tài nguyên thật trong DB
+  kind: string;               // fetched from real resource type in DB
   tenantId: string;
   ownerId: string;
   visibility: "private" | "tenant";
@@ -172,7 +172,7 @@ type Resource = {
 type Context = { sessionValid: boolean };
 type AllowRule = (subject: Subject, resource: Resource) => boolean;
 
-// Chỉ các cặp loại tài nguyên + hành động được duyệt mới có AllowRule.
+// Only approved resource-type + action pairs have an AllowRule.
 const allowRules = new Map<string, AllowRule>([
   ["document:read", (subject, resource) => {
     const roles = subject.rolesByTenant[subject.activeTenantId];
@@ -191,7 +191,7 @@ const allowRules = new Map<string, AllowRule>([
 
 function decide(
   subject: Subject,
-  action: string,             // action ánh xạ từ route ở server
+  action: string,             // action mapped from route on server
   resource: Resource | null,
   context: Context,
 ): Decision {
@@ -199,7 +199,7 @@ function decide(
   if (!context.sessionValid || !subject.active) return deny("invalid_session");
   if (!resource) return deny("resource_unavailable");
 
-  // Chốt chặn chung được kiểm tra trước mọi quy tắc Allow.
+  // Common guard checked before every Allow rule.
   const tenant = subject.activeTenantId;
   if (!subject.memberTenantIds.includes(tenant) || resource.tenantId !== tenant) {
     return deny("tenant_boundary");
@@ -220,7 +220,7 @@ function decide(
     return deny("insufficient_clearance");
   }
 
-  // New type/action => không có quy tắc cấp quyền => Deny.
+  // New type/action => no grant rule => Deny.
   const policyKey = [resource.kind, action].join(":");
   const allowRule = allowRules.get(policyKey);
   if (!allowRule) return deny("no_explicit_policy");
@@ -235,44 +235,44 @@ function decide(
 }
 ```
 
-Các điểm cần chú ý:
+Key points to note:
 
-1. `allowRules` là **danh sách quy tắc cho phép đóng**. Thêm resource `dataset` vào database hoặc thêm action `share` ở endpoint không tự sinh thêm phần tử tương ứng.
-2. Một tài liệu mới `kind="document"`, `visibility="private"` chỉ được đọc khi subject thỏa chính sách `document:read` (có role đọc, cùng tenant và là owner). Tài liệu mới không bị cấm vĩnh viễn; nó dùng chung policy đã công bố cho tài liệu.
-3. `resource.tenantId` và membership được kiểm tra trước cả quyền `viewer`/`editor`; user ở tenant A không thể lợi dụng role của mình để đọc tài liệu tenant B.
-4. `classification`, `status` hay `rolesByTenant[tenant]` thiếu/hỏng làm quyết định thành `Indeterminate`, để **PEP từ chối thực thi**. Kết quả không được biến thành `Permit`.
-5. `Map` tra theo đúng khóa loại-hành động; không có nhánh `else return Permit`. Trong hệ thống có policy combining như deny-overrides, vẫn phải đánh giá các `Deny` tường minh trước khi cấp quyền.
+1. `allowRules` is a **closed list of allow rules**. Adding a `dataset` resource in the database or adding a `share` action on an endpoint does not automatically generate a corresponding entry.
+2. A new document with `kind="document"`, `visibility="private"` can only be read when the subject satisfies the `document:read` policy (has a read role, same tenant, and is the owner). New documents are not permanently banned; they use the published policy for documents.
+3. `resource.tenantId` and membership are checked even before `viewer`/`editor` roles; a user in tenant A cannot leverage their role to read tenant B's documents.
+4. Missing or corrupted `classification`, `status`, or `rolesByTenant[tenant]` turns the decision into `Indeterminate` so the **PEP refuses execution**. The outcome must never become `Permit`.
+5. The `Map` looks up the exact type-action key; there is no `else return Permit` branch. In systems using policy combining such as deny-overrides, explicit `Deny` rules must still be evaluated before granting access.
 
-Đây là **mã mẫu phục vụ học tập**, chưa phải PDP hoàn chỉnh. Hệ thống thật cần kiểm tra `kind`, membership/role, classification và trạng thái ở runtime; giới hạn cache; hỗ trợ quyền theo nhóm/ACL nếu nghiệp vụ yêu cầu; và đảm bảo mọi endpoint đều gọi PEP.
+This is **educational sample code**, not a complete production PDP. A real system must validate `kind`, membership/roles, classification, and status at runtime; bound caching; support group/ACL permissions if required by business logic; and ensure every endpoint calls the PEP.
 
-## 6. Bảo vệ đường tạo mới và truy vấn tài nguyên trên server
+## 6. Protecting Creation and Query Paths on the Server
 
-Một loại resource mới thường kéo theo nhiều đường truy cập hơn endpoint đọc chi tiết: **liệt kê, tìm kiếm, đếm, export, background job, webhook, admin API và cập nhật hàng loạt**. Mỗi đường phải có policy và phép lọc đúng.
+A new resource type usually brings more access paths than just a detail-read endpoint: **listing, search, counting, exporting, background jobs, webhooks, admin APIs, and bulk updates**. Every path must have proper policies and filtering.
 
-### 6.1. PEP kiểm tra action, PDP kiểm tra đối tượng
+### 6.1. PEP Checks the Action, PDP Checks the Object
 
 ```mermaid
 flowchart TD
-    A[Request tới API] --> B{Đã xác thực subject?}
-    B -- Không --> X[Không thực thi]
-    B -- Có --> C[PEP ánh xạ action, resource ID]
-    C --> D[PDP/PIP đọc resource và thuộc tính tin cậy]
-    D --> E{Đủ thuộc tính và đúng tenant?}
-    E -- Không --> X
-    E -- Có --> F{Có policy tường minh cho loại và action?}
-    F -- Không --> X
-    F -- Có --> G{Thỏa các điều kiện cho phép và không có Deny?}
-    G -- Không --> X
-    G -- Có --> H[Permit và thi hành nghĩa vụ]
+    A[Request arrives at API] --> B{Subject authenticated?}
+    B -- No --> X[Do not execute]
+    B -- Yes --> C[PEP maps action, resource ID]
+    C --> D[PDP/PIP reads resource and trusted attributes]
+    D --> E{Complete attributes and right tenant?}
+    E -- No --> X
+    E -- Yes --> F{Explicit policy for type and action?}
+    F -- No --> X
+    F -- Yes --> G{Allow conditions met and no Deny?}
+    G -- No --> X
+    G -- Yes --> H[Permit and enforce obligations]
 ```
 
-Ví dụ handler cho tài liệu:
+Example document handler:
 
 ```ts
-// Pseudocode; các hàm đọc session, DB và response tùy ứng dụng.
+// Pseudocode; session, DB, and response helpers depend on the application.
 async function readDocumentHandler(req: HttpRequest) {
-  const subject = await loadVerifiedSubject(req);       // lấy từ server
-  const resource = await loadDocument(req.params.id);   // thuộc tính thật từ DB
+  const subject = await loadVerifiedSubject(req);       // fetched from server
+  const resource = await loadDocument(req.params.id);   // real attributes from DB
   const decision = decide(subject, "read", resource, {
     sessionValid: subject.sessionValid,
   });
@@ -287,11 +287,11 @@ async function readDocumentHandler(req: HttpRequest) {
 }
 ```
 
-Các helper ở đây chỉ minh họa cách tích hợp. Tên action `read` xuất phát từ handler được duyệt; `resource.kind`, `tenantId` và `ownerId` đọc từ database. Với API bảo mật, `404` có thể được dùng để không tiết lộ sự tồn tại của tài liệu tenant khác; lựa chọn `403`/`404` phải nhất quán. Không trả các thuộc tính nhạy cảm trong thông điệp lỗi.
+These helpers only illustrate the integration pattern. The `read` action name comes from the approved handler; `resource.kind`, `tenantId`, and `ownerId` are read from the database. For secure APIs, `404` can be used to avoid revealing the existence of another tenant's document; the choice between `403` and `404` must be consistent. Never return sensitive attributes in error messages.
 
-### 6.2. Lọc danh sách và dữ liệu tổng hợp
+### 6.2. Filtering Lists and Aggregated Data
 
-Với chính sách ví dụ, người đọc chỉ được thấy tài liệu mà mình là owner hoặc tài liệu chia sẻ `tenant`:
+Under the example policy, readers may see only documents they own or documents shared at the `tenant` level:
 
 ```sql
 SELECT id, title, visibility, status
@@ -302,11 +302,11 @@ ORDER BY created_at DESC
 LIMIT :pageSize OFFSET :offset;
 ```
 
-Truy vấn này **chỉ là một phần** của cơ chế cấp quyền: trước đó phải xác minh subject có `document:read`; nếu có phân loại `restricted` thì cần lọc hoặc kiểm tra clearance tương ứng, và chỉ trả những trường mà subject được phép xem. Tài liệu mới có `visibility='private'` sẽ không xuất hiện với người khác. Không chạy `SELECT *` rồi chỉ lọc ở frontend. Các endpoint count, export, search cũng cần áp dụng cùng phạm vi.
+This query is **only one part** of authorization: beforehand, verify the subject has `document:read`; if `restricted` classification exists, filter or check clearance accordingly, and return only fields the subject is permitted to view. A new document with `visibility='private'` will not appear to others. Never run `SELECT *` and filter only on the frontend. Count, export, and search endpoints must apply the same scope.
 
-### 6.3. Bảo vệ dữ liệu trong quá trình thay đổi
+### 6.3. Protecting Data During Mutations
 
-Một tài nguyên vừa tạo có thể bị đổi chủ sở hữu, tenant hoặc trạng thái ngay giữa bước kiểm tra và ghi. Với thao tác cập nhật, kết hợp quyết định ở server với điều kiện cập nhật nhất quán:
+A newly created resource can have its owner, tenant, or status changed right between check and write. For updates, pair server-side decisions with consistent conditional updates:
 
 ```sql
 UPDATE documents
@@ -318,70 +318,70 @@ WHERE id = :documentId
   AND version = :expectedVersion;
 ```
 
-Nếu không cập nhật bản ghi nào, không trả kết quả thành công giả. Biện pháp này giảm nguy cơ **TOCTOU** (kiểm tra quyền xong rồi trạng thái thay đổi trước khi ghi). Nếu quyền vai trò hoặc membership đến từ dịch vụ khác, cần thêm cơ chế đồng bộ hoặc kiểm tra hiệu lực quyền phù hợp mức rủi ro; điều kiện SQL không thể làm các hệ thống phân tán tự trở thành một transaction duy nhất.
+If zero rows are updated, do not return a false success. This mitigates **TOCTOU** (permissions checked, then state changed before write). If roles or memberships come from another service, add synchronization or permission validity checks appropriate to the risk level; SQL conditions cannot automatically turn distributed systems into a single transaction.
 
-## 7. Đối tượng nhập từ hệ thống cũ, cache và quyền kế thừa
+## 7. Imported Legacy Objects, Caching, and Inherited Permissions
 
-### 7.1. Import/migration có thể tạo resource chưa đủ thuộc tính
+### 7.1. Imports/Migrations Can Create Resources With Missing Attributes
 
-Khi chuyển dữ liệu, một bản ghi cũ có thể thiếu `tenantId`, `ownerId` hoặc `classification`. Không nên đặt mặc định `public` hoặc coi `ownerId = null` đồng nghĩa mọi người được đọc. Cần đánh dấu các bản ghi chưa hoàn tất ở trạng thái hạn chế, xác định lại owner/tenant theo nguồn có thẩm quyền và chỉ công bố khi đã qua chính sách truy cập mới.
+During data migration, a legacy record might lack `tenantId`, `ownerId`, or `classification`. Do not default to `public` or treat `ownerId = null` as readable by everyone. Mark incomplete records in a restricted state, re-establish owner/tenant from authoritative sources, and publish only after passing the new access policy.
 
-Mỗi bước migration nên kiểm thử số lượng bản ghi bị thiếu metadata, mapping tenant, ACL kế thừa và khả năng truy xuất của role thông thường. Nếu có resource type hoàn toàn mới, policy của loại cũ chỉ được áp dụng lại khi có quyết định thiết kế tường minh.
+Every migration step should test the count of records missing metadata, tenant mappings, inherited ACLs, and accessibility by ordinary roles. When introducing an entirely new resource type, an old type's policy may be reused only as an explicit design decision.
 
-### 7.2. Kế thừa quyền phải được đặc tả
+### 7.2. Inherited Permissions Must Be Explicitly Specified
 
-Ứng dụng lưu tài liệu theo thư mục có thể muốn tài liệu mới kế thừa ACL từ thư mục cha. Quyền kế thừa **không trái với deny by default** nếu có quy tắc được duyệt như “tài liệu `internal` trong thư mục `team-A` cho phép thành viên có quyền `folder:read` đọc”, đồng thời vẫn kiểm tra tenant, phân loại và ràng buộc khác.
+An application storing documents in folders may want new documents to inherit ACLs from their parent folder. Inherited permissions **do not contradict deny by default** if an approved rule exists—such as "`internal` documents inside folder `team-A` are readable by members with `folder:read`"—while still checking tenant, classification, and other constraints.
 
-Ngược lại, không nên diễn giải “không có ACL riêng” thành “tự động cho phép toàn tenant”, hoặc cho đối tượng mới kế thừa ACL từ thư mục sai tenant. Nếu kế thừa nhiều tầng, xác định rõ độ ưu tiên của quy tắc từ chối, giới hạn phạm vi và cách xử lý đối tượng không có cha.
+Conversely, never interpret "no object-specific ACL" as "automatically allow the whole tenant", or let a new object inherit an ACL from a folder in the wrong tenant. With multi-level inheritance, define explicit deny precedence, scope bounds, and handling for parentless objects.
 
-### 7.3. Cache quyết định phải biết resource và phiên bản policy
+### 7.3. Decision Caching Must Know the Resource and Policy Version
 
-Cache quyền chỉ theo `subjectId` hoặc `role` có thể khiến `Permit` của tài liệu cũ bị tái sử dụng cho tài liệu mới. Khóa cache cần phản ánh subject, action, resource, tenant, các thuộc tính ảnh hưởng tới quyền và phiên bản policy theo thiết kế. Đặc biệt, đổi `visibility` từ `private` sang `tenant`, thu hồi ACL hoặc thêm resource type mới phải có chiến lược invalidation phù hợp.
+Caching permissions solely by `subjectId` or `role` can cause a `Permit` from an old document to be reused for a new one. Cache keys must capture subject, action, resource, tenant, permission-affecting attributes, and policy version as designed. In particular, changing `visibility` from `private` to `tenant`, revoking an ACL, or adding a new resource type requires an appropriate invalidation strategy.
 
-Khi PIP/PDP timeout, không lấy một `Permit` đã hết hiệu lực làm quyền mặc định. Giới hạn TTL, sử dụng version và kiểm soát nguồn thuộc tính giúp giảm nguy cơ quyền bị mở rộng ngoài ý muốn. Đối với hành động có tác động lớn, có thể cần truy vấn trực tiếp nguồn có thẩm quyền thay vì dùng cache cũ.
+When the PIP/PDP times out, never fall back to an expired `Permit` as a default grant. Bounding TTLs, versioning, and controlling attribute sources reduce the risk of unintended permission expansion. For high-impact actions, query the authoritative source directly instead of using a stale cache.
 
-## 8. Đưa một resource type mới vào production mà không mở quyền nhầm
+## 8. Shipping a New Resource Type to Production Without Accidental Exposure
 
-Ví dụ nhóm phát triển thêm `dataset` vào hệ thống tài liệu. Các bước tối thiểu cần hoàn thành trước khi tính năng có thể được dùng:
+Suppose the development team adds `dataset` to the document system. Minimum steps to complete before the feature can be used:
 
-| Bước | Câu hỏi cần trả lời | Tiêu chí hoàn thành |
+| Step | Question to Answer | Completion Criteria |
 |---|---|---|
-| 1. Mô tả loại mới | Dataset có tenant, owner, phân loại, trạng thái và vòng đời như thế nào? | Schema và nguồn thuộc tính có thẩm quyền rõ ràng |
-| 2. Liệt kê action | Cần `dataset:create/read/update/share/export/delete` hay chỉ một phần? | Mỗi action có tên và phạm vi nghiệp vụ |
-| 3. Xác định quyền | Ai được thực hiện từng action, trên dataset nào, trong ngữ cảnh nào? | Policy tường minh, gồm tenant boundary và ngoại lệ nếu có |
-| 4. Gắn PEP | Những route, worker, event handler và truy vấn nào truy cập dataset? | Tất cả đường vào có kiểm tra quyền và nhánh mặc định từ chối |
-| 5. Khởi tạo an toàn | Dataset mới có private/default classification/ACL gì? | Không nhận thông tin phân quyền tự khai từ client |
-| 6. Kiểm thử | Role cũ, resource cũ, cross-tenant, thiếu thuộc tính, lỗi PDP/PIP có hành vi đúng không? | Test âm tính và test hồi quy đạt |
-| 7. Triển khai có kiểm soát | Khi nào cho phép action mới, theo phiên bản policy nào? | Rollout, quan sát audit, có phương án quay lại cấu hình trước |
+| 1. Describe new type | What are a dataset's tenant, owner, classification, state, and lifecycle? | Clear schema and authoritative attribute sources |
+| 2. Enumerate actions | Do we need `dataset:create/read/update/share/export/delete` or only a subset? | Each action has a name and business scope |
+| 3. Define permissions | Who may perform each action, on which datasets, in what context? | Explicit policy, including tenant boundaries and any exceptions |
+| 4. Attach PEPs | Which routes, workers, event handlers, and queries access datasets? | All entry points enforce checks and default to deny |
+| 5. Safe initialization | What are a new dataset's default privacy/classification/ACL? | Accepts no client-asserted authorization info |
+| 6. Test | Do legacy roles, legacy resources, cross-tenant, missing attributes, and PDP/PIP errors behave properly? | Negative tests and regression tests pass |
+| 7. Controlled rollout | When are new actions enabled, under which policy version? | Rollout, audit observation, rollback plan ready |
 
-Có thể dùng chế độ **quan sát/đánh giá thử (shadow evaluation)** để so sánh quyết định trước khi mở quyền, nhưng không được để kết quả chỉ để quan sát vô tình thay thế quyết định chặn thật. Khi triển khai resource type mới, phải có một policy version được phê duyệt; nếu policy chưa sẵn sàng thì endpoint nên tiếp tục từ chối an toàn.
+**Shadow evaluation** can be used to compare decisions before enabling permissions, but observation-only results must never accidentally replace real blocking decisions. When deploying a new resource type, an approved policy version must exist; if the policy is not ready, the endpoint should continue denying safely.
 
-### Không để API “quên” kiểm tra quyền khi thêm route
+### Prevent APIs From "Forgetting" Authorization Checks When Adding Routes
 
-Một cơ chế hữu ích là buộc mọi route truy cập tài nguyên khai báo `action` và `resourceType`. Khi đăng ký route không có metadata tương ứng, ứng dụng có thể từ chối khởi tạo hoặc middleware từ chối tất cả request đến route đó. Kết hợp kiểm thử đối chiếu **danh sách route thực tế** với registry policy giúp bắt lỗi endpoint mới thiếu PEP.
+A useful mechanism is requiring every resource-accessing route to declare its `action` and `resourceType`. If a route is registered without corresponding metadata, the application can refuse to start or middleware can deny all requests to that route. Combining this with tests comparing the **actual route list** against the policy registry catches new endpoints missing a PEP.
 
-Điểm lưu ý: một permission registry đóng vẫn không bảo vệ được API nếu endpoint mới hoàn toàn **không gọi nó**. Vì vậy, cần cả quy ước ở tầng route/service, kiểm tra coverage và test tích hợp.
+Note: a closed permission registry still cannot protect an API if a new endpoint completely **skips calling it**. Route/service conventions, coverage checks, and integration tests are all needed.
 
-## 9. Kiểm thử những ca “resource mới” dễ bị bỏ sót
+## 9. Testing Commonly Missed "New Resource" Cases
 
-Trong ví dụ dùng `decide` ở mục 5, giả sử Alice là `editor` thuộc tenant A, có clearance phù hợp; Bob là `viewer` thuộc cùng tenant. Các tài liệu mới mặc định có `visibility='private'`.
+Using the `decide` example from Section 5, suppose Alice is an `editor` in tenant A with appropriate clearance; Bob is a `viewer` in the same tenant. New documents default to `visibility='private'`.
 
-| Ca kiểm thử | Tình huống | Kết quả mong đợi |
+| Test Case | Scenario | Expected Result |
 |---|---|---|
-| Chủ sở hữu đối tượng mới | Alice tạo `document D1` ở tenant A và đọc theo policy `document:read` | `Permit` nếu các điều kiện chung hợp lệ |
-| Người khác cùng tenant | Bob đọc `D1` do Alice sở hữu, `visibility='private'` | `Deny` |
-| Chia sẻ được duyệt | Server đổi `D1.visibility` sang `tenant` qua action có quyền; Bob đọc | `Permit` nếu Bob có role đọc và điều kiện khác đúng |
-| Loại mới | Alice đọc `dataset X1` khi registry chưa có `dataset:read` | `Deny` vì `no_explicit_policy` |
-| Hành động mới | Alice gọi `document:share`, registry chưa có quy tắc | `Deny` |
-| Vượt tenant | Alice thay ID thành tài liệu của tenant B | `Deny` |
-| Thiếu phân loại | Bản ghi import thiếu `classification` bắt buộc | `Indeterminate`; PEP từ chối |
-| Thiếu vai trò tin cậy | PIP không cung cấp `rolesByTenant[A]` | `Indeterminate`; PEP từ chối |
-| Tài nguyên khóa | Alice cố sửa tài liệu `locked` dù là owner | `Deny` |
-| API liệt kê | Bob gọi `GET /documents` sau khi Alice tạo `D1` private | Kết quả không có `D1` |
-| Tạo giả metadata | Client gửi `visibility=tenant`, `ownerId=bob`, `tenantId=B` trong POST | Không được dùng làm quyền hoặc metadata khởi tạo |
-| Rollout tính năng | Thêm route `export` nhưng chưa khai báo policy/PEP | Request bị từ chối, test coverage phát hiện |
+| New object owner | Alice creates `document D1` in tenant A and reads per `document:read` policy | `Permit` if common conditions are valid |
+| Other user in same tenant | Bob reads `D1` owned by Alice, `visibility='private'` | `Deny` |
+| Approved sharing | Server changes `D1.visibility` to `tenant` via an authorized action; Bob reads | `Permit` if Bob has read role and other conditions hold |
+| New type | Alice reads `dataset X1` when registry lacks `dataset:read` | `Deny` due to `no_explicit_policy` |
+| New action | Alice calls `document:share`, unregistered in registry | `Deny` |
+| Cross-tenant | Alice swaps ID to a document in tenant B | `Deny` |
+| Missing classification | Imported record lacks mandatory `classification` | `Indeterminate`; PEP denies |
+| Missing trusted role | PIP fails to provide `rolesByTenant[A]` | `Indeterminate`; PEP denies |
+| Locked resource | Alice tries to edit a `locked` document despite being owner | `Deny` |
+| List API | Bob calls `GET /documents` after Alice creates private `D1` | Result omits `D1` |
+| Forged creation metadata | Client sends `visibility=tenant`, `ownerId=bob`, `tenantId=B` in POST | Not used as permission or initial metadata |
+| Feature rollout | `export` route added without declared policy/PEP | Request denied, caught by coverage test |
 
-Đoạn minh họa unit test cho chính policy:
+Illustrative unit tests for the policy itself:
 
 ```ts
 const alice: Subject = {
@@ -415,40 +415,40 @@ expect(decide(alice, "update", { ...doc, status: "locked" }, context).effect)
   .toBe("Deny");
 ```
 
-Các `expect` giả định runner như Jest/Vitest. Unit test này chỉ kiểm tra hàm với dữ liệu giả định; **integration test** cần xác nhận API lấy metadata thật ở server, không tin body, không bỏ qua PEP, trả danh sách đúng phạm vi và xử lý đúng sau khi tài nguyên đổi quyền. Với hệ thống nhiều tenant, hãy thử cả ID ở tenant khác và cache có khả năng trùng khóa.
+These `expect` calls assume a runner like Jest/Vitest. Unit tests only check the function against mock data; **integration tests** must verify that the API fetches real server metadata, ignores body tampering, never bypasses the PEP, returns properly scoped lists, and behaves correctly after resource permissions change. In multi-tenant systems, also test IDs from other tenants and potential cache key collisions.
 
-### Câu hỏi thiết kế cho phép kiểm thử đầy đủ
+### Design Checklist for Thorough Testing
 
-Thử với ma trận **subject × action × resource × context**. Với mỗi resource type/action mới, kiểm tra ít nhất một trường hợp `Permit` hợp lệ và nhiều trường hợp bị từ chối: không role, sai tenant, sai owner, visibility riêng tư, lỗi metadata, token/phiên hết hạn và quyền đã thu hồi. Kiểm tra cả response body, cache, export, search và log. Khi test tài nguyên mới, đừng chỉ kiểm tra “người tạo có đọc được hay không”; phải chứng minh **người không được cấp quyền vẫn bị chặn**.
+Test across the **subject × action × resource × context** matrix. For each new resource type/action, test at least one valid `Permit` case and multiple denial cases: no role, wrong tenant, wrong owner, private visibility, metadata errors, expired tokens/sessions, and revoked permissions. Check response bodies, caches, exports, search, and logs. When testing new resources, do not only check "can the creator read it?"; prove that **unauthorized users remain blocked**.
 
-## 10. Kiểm toán và vận hành quy tắc default deny
+## 10. Auditing and Operating Default Deny Rules
 
-Để chẩn đoán truy cập bị từ chối mà không làm lộ dữ liệu, audit nên ghi:
+To diagnose denied access without leaking data, audits should record:
 
-- Thời điểm và `requestId`/correlation ID.
-- Subject đã xác minh, tenant hiện hoạt, action, ID và loại resource.
-- Quyết định cuối `Permit`/`Deny` và mã lý do: `no_explicit_policy`, `tenant_boundary`, `missing_attribute`, `invalid_session`...
-- Phiên bản policy, nguồn/phiên bản attribute khi phù hợp, và trạng thái thực thi tại PEP.
-- Thao tác tạo mới, thay đổi visibility/ACL, thay đổi classification và các ngoại lệ được phê duyệt.
+- Timestamp and `requestId`/correlation ID.
+- Verified subject, active tenant, action, resource ID, and resource type.
+- Final `Permit`/`Deny` decision and reason code: `no_explicit_policy`, `tenant_boundary`, `missing_attribute`, `invalid_session`, etc.
+- Policy version, attribute source/version where applicable, and PEP enforcement status.
+- Creation operations, visibility/ACL changes, classification changes, and approved exceptions.
 
-Tránh ghi nội dung tài liệu, token, toàn bộ thuộc tính nhạy cảm hoặc điều kiện chính sách chi tiết trong response cho client. Một lượng lớn `no_explicit_policy` sau triển khai có thể cho thấy endpoint hoặc loại mới chưa được cấu hình; không nên “sửa nhanh” bằng cách cho phép mặc định. Quan sát cùng với kết quả test và phiên bản policy để quyết định bổ sung quyền có kiểm soát.
+Avoid logging document contents, tokens, full sensitive attributes, or detailed policy conditions in client responses. A high volume of `no_explicit_policy` after deployment may indicate an unconfigured endpoint or new type; do not "quick-fix" it by allowing by default. Review these alongside test results and policy versions to decide on controlled permission additions.
 
-Đối với quyền nhạy cảm, việc review policy nên có người sở hữu resource type, mô tả hành động, lý do cấp quyền, phạm vi tenant, điều kiện ABAC, tập test và kế hoạch thu hồi. Tài nguyên/loại mới không thể âm thầm mở rộng ý nghĩa của role đã được cấp từ trước.
+For sensitive permissions, policy reviews should involve the resource type owner, action description, grant rationale, tenant scope, ABAC conditions, test suite, and revocation plan. A new resource or type must never silently expand the meaning of previously granted roles.
 
-## 11. Bài tập tình huống
+## 11. Scenario Exercise
 
-Một ứng dụng đang có loại `document` và role `editor`. Nhóm sản phẩm bổ sung loại `invoice` để lưu hóa đơn. Code cũ có `if (user.role === "editor") return true` dùng chung cho mọi resource. Hệ thống đồng thời nhập 10.000 hóa đơn từ kho cũ, trong đó một số không có tenant hoặc owner.
+An application currently has the `document` type and the `editor` role. The product team adds an `invoice` type for storing invoices. Legacy code has `if (user.role === "editor") return true` shared across all resources. At the same time, the system imports 10,000 invoices from a legacy store, some lacking a tenant or owner.
 
-Hãy trả lời:
+Answer the following:
 
-1. Vì sao việc tái sử dụng `editor` để cho phép đọc `invoice` ngay lập tức vi phạm default deny?
-2. Những hành động nào của `invoice` cần đặt permission riêng? Ai nên được thực hiện từng hành động?
-3. Với hóa đơn import thiếu `tenantId` hoặc `classification`, PDP/PEP nên làm gì trước khi cho phép đọc?
-4. Bạn sẽ kiểm tra những endpoint nào ngoài `GET /invoices/:id` để tránh rò rỉ dữ liệu?
-5. Nếu Alice tạo invoice mới trong tenant A, làm thế nào đặt owner, tenant và visibility mà không tin client? Khi nào Alice được đọc invoice ấy?
+1. Why does reusing `editor` to immediately allow reading `invoice` violate default deny?
+2. Which `invoice` actions need separate permissions? Who should be allowed to perform each action?
+3. For imported invoices missing `tenantId` or `classification`, what should the PDP/PEP do before allowing reads?
+4. Which endpoints besides `GET /invoices/:id` would you inspect to prevent data leaks?
+5. If Alice creates a new invoice in tenant A, how do you set owner, tenant, and visibility without trusting the client? When may Alice read that invoice?
 
-**Gợi ý:** Mặc định từ chối `invoice:read` khi chưa có chính sách. Thiết kế permission riêng cho `create/read/update/approve/export/delete` theo nhu cầu thật; chỉ công bố đối tượng đã có tenant, phân loại và ownership hợp lệ. API danh sách, export, tìm kiếm, thống kê và job nền phải có kiểm tra tương đương. Tạo bản ghi bằng subject/tenant đã xác minh, khởi tạo phạm vi hạn chế, rồi chỉ cấp truy cập dựa trên một policy đã duyệt cho đối tượng cụ thể.
+**Hints:** Default deny `invoice:read` until a policy exists. Design separate permissions for `create/read/update/approve/export/delete` per real needs; publish only objects with valid tenant, classification, and ownership. List, export, search, analytics APIs, and background jobs must enforce equivalent checks. Create records using the verified subject/tenant, initialize with restricted scope, and grant access only under an approved policy for that specific object.
 
-## 12. Ghi nhớ
+## 12. Key Takeaways
 
-**Deny cho resource mới** nghĩa là: thêm một bản ghi, loại đối tượng hoặc endpoint không bao giờ tự tạo ra quyền truy cập. Đối tượng mới có thể dùng **chính sách cấp quyền đã được duyệt** của loại đó, nhưng phải mang thuộc tính tenant, owner, visibility, classification và trạng thái tin cậy từ thời điểm khởi tạo. Loại/hành động mới không có quy tắc `Permit` phải bị từ chối; thuộc tính bắt buộc bị thiếu hoặc PIP lỗi phải bị từ chối an toàn khi thực thi. PEP ở server, chính sách rõ ràng, truy vấn dữ liệu giới hạn đúng phạm vi, kiểm thử âm tính và audit là những cơ chế giúp nguyên tắc này tiếp tục đúng khi ứng dụng mở rộng.
+**Deny for new resources** means adding a record, object type, or endpoint never automatically creates access permissions. New object instances can use an **approved grant policy** for their type, provided they carry trusted tenant, owner, visibility, classification, and status attributes from creation time. New types or actions without a `Permit` rule must be denied; missing required attributes or PIP failures must fail safely at enforcement time. Server-side PEPs, explicit policies, properly scoped data queries, negative testing, and auditing are the mechanisms that keep this principle intact as the application grows.

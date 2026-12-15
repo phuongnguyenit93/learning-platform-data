@@ -1,24 +1,24 @@
-# Fail closed: từ chối an toàn khi không thể xác nhận quyền truy cập
+# Fail Closed: Denying Safely When Access Cannot Be Confirmed
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Trong hệ thống phân quyền, một yêu cầu được xử lý an toàn khi hệ thống có thể chứng minh chủ thể **được phép** thực hiện hành động cụ thể trên tài nguyên cụ thể, trong ngữ cảnh đang xét. Nhưng điều gì xảy ra nếu dịch vụ đánh giá chính sách không phản hồi, thông tin vai trò chưa tải được, cấu hình bị lỗi hoặc kết quả quyết định không xác định?
+In an authorization system, a request is handled safely when the system can prove that the subject is **allowed** to perform a specific action on a specific resource within the current context. But what happens if the policy evaluation service does not respond, role information fails to load, configuration is corrupted, or the decision outcome is indeterminate?
 
-**Fail closed** là nguyên tắc: **khi không thể xác lập một quyết định cho phép hợp lệ, hệ thống không được tự động mở quyền truy cập**. Đối với authorization, điều này có nghĩa điểm thực thi phải từ chối hoặc hoãn thao tác có bảo vệ khi không có căn cứ đáng tin cậy để cho phép, đồng thời trả lỗi phù hợp và ghi nhận tình trạng sự cố.
+**Fail closed** is the principle that **when a valid allow decision cannot be established, the system must not automatically grant access**. For authorization, this means the enforcement point must deny or defer the protected operation whenever there is no trustworthy basis to allow it, while returning an appropriate error and recording the incident state.
 
-Bài học tập trung vào fail closed trong module `SECURITY_AUTHORIZATION_FUNDAMENTALS`: quyền truy cập được đánh giá theo **subject, action, resource, context**, thông qua RBAC/ABAC, giới hạn đối tượng và tenant, quản lý chính sách, thực thi ở server, kiểm toán và kiểm thử các tình huống bị lỗi.
+This lesson focuses on fail closed in the `SECURITY_AUTHORIZATION_FUNDAMENTALS` module: access is evaluated by **subject, action, resource, context**, via RBAC/ABAC, object-level and tenant boundaries, policy administration, server-side enforcement, auditing, and failure-scenario testing.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **fail closed**, **fail open**, **deny by default** và các quyết định authorization thông thường.
-2. Xác định trạng thái lỗi của PDP/PIP/PAP, session, token, policy cache và nguồn dữ liệu ảnh hưởng thế nào tới quyền.
-3. Thiết kế PEP chỉ cho qua khi nhận **Permit hợp lệ và đủ điều kiện**, xử lý đúng `Deny`, `NotApplicable`, `Indeterminate` và lỗi kỹ thuật.
-4. Giữ nguyên ranh giới action, đối tượng và tenant ngay cả khi hệ thống xuống cấp hoặc vận hành bất đồng bộ.
-5. Phân biệt phản hồi lỗi HTTP với quyết định bảo mật, đồng thời kiểm thử rằng truy cập bị từ chối **không gây tác dụng phụ**.
+1. Distinguish **fail closed**, **fail open**, **deny by default**, and standard authorization decisions.
+2. Identify how failure states in PDP/PIP/PAP, sessions, tokens, policy caches, and data sources affect permissions.
+3. Design a PEP that only allows requests through upon receiving a **valid and qualified Permit**, properly handling `Deny`, `NotApplicable`, `Indeterminate`, and technical errors.
+4. Preserve action, object, and tenant boundaries even during system degradation or asynchronous operation.
+5. Distinguish HTTP error responses from security decisions, and test that denied access **produces no side effects**.
 
-## 1. Vấn đề: không đánh giá được quyền có nên cho qua?
+## 1. The Problem: Should Unverifiable Access Be Allowed Through?
 
-Giả sử giảng viên An đã đăng nhập vào tenant A và gửi yêu cầu cập nhật một bài nộp:
+Suppose instructor An has logged into tenant A and sends a request to update a submission:
 
 ```http
 PATCH /api/submissions/sub-42/grade
@@ -27,165 +27,165 @@ Content-Type: application/json
 {"score": 8.5}
 ```
 
-Theo chính sách, An chỉ được chấm bài thuộc khóa học An đang phụ trách, trong tenant có membership hợp lệ, ở trạng thái cho phép chấm. Server cần đánh giá:
+According to policy, An may only grade submissions belonging to a course An is assigned to, within a tenant where An holds a valid membership, and while the submission is in a gradable state. The server must evaluate:
 
 ```text
 authorize(
-  subject  = An (đã xác thực, thuộc tenant A),
+  subject  = An (authenticated, belongs to tenant A),
   action   = submission:grade,
-  resource = sub-42 (khóa học/course, tenant, status thực tế),
-  context  = thời điểm, trạng thái phân công, chính sách đang có hiệu lực
+  resource = sub-42 (course, tenant, actual status),
+  context  = timestamp, assignment state, active policy
 )
--> Permit hoặc Deny
+-> Permit or Deny
 ```
 
-Nếu kết quả là `Permit` và điểm thực thi giữ đúng các ràng buộc khi ghi, yêu cầu có thể tiếp tục. Nếu `Deny`, phải dừng. Nhưng nếu database membership timeout và server **không biết** An có được giao chấm khóa học này hay không, cho cập nhật “để tránh ảnh hưởng người dùng” sẽ khiến một sự cố hạ tầng trở thành đường vượt quyền.
+If the result is `Permit` and the enforcement point preserves the constraints on write, the request can proceed. If `Deny`, it must stop. However, if the membership database times out and the server **does not know** whether An is assigned to grade this course, allowing the update "to avoid impacting the user" turns an infrastructure incident into an authorization bypass path.
 
-Hai cách xử lý:
+Two ways to handle this:
 
-| Chiến lược | Khi không thể xác minh membership | Hệ quả |
+| Strategy | When membership cannot be verified | Consequence |
 | --- | --- | --- |
-| **Fail open** | Bỏ qua kiểm tra và cho phép chấm | Tăng tính sẵn sàng trong ngắn hạn nhưng có thể ghi điểm trái quyền |
-| **Fail closed** | Không thực hiện chấm; phản hồi lỗi và theo dõi sự cố | Giảm rủi ro truy cập trái quyền; có thể làm gián đoạn chức năng hợp lệ |
+| **Fail open** | Skip the check and allow grading | Increases short-term availability but risks unauthorized grade writes |
+| **Fail closed** | Do not perform grading; return an error and monitor the incident | Reduces unauthorized access risk; may disrupt legitimate functionality |
 
-**Fail closed không có nghĩa mọi yêu cầu đều bị từ chối mọi lúc.** Khi chính sách và dữ liệu đầy đủ, hệ thống vẫn cấp quyền cho các hành động hợp lệ. Nguyên tắc chỉ yêu cầu **sự cố xác minh quyền không tự biến thành quyền cho phép**.
+**Fail closed does not mean every request is denied all the time.** When policy and data are complete, the system still grants access for valid actions. The principle only requires that **a permission verification failure never automatically turns into an allow decision**.
 
-## 2. Phân biệt fail closed với các nguyên tắc liên quan
+## 2. Distinguishing Fail Closed from Related Principles
 
-| Khái niệm | Nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| **Fail closed** | Lỗi hoặc không thể chứng minh được quyền thì không cho thao tác có bảo vệ tiếp tục | PDP timeout, API không gửi lệnh cập nhật |
-| **Fail open** | Khi lỗi kiểm tra, vẫn tiếp tục như đã được cho phép | `catch { return true; }` trong hàm authorization |
-| **Deny by default** | Không có quy tắc cho phép áp dụng thì mặc định từ chối | Action mới chưa nằm trong policy, PDP không trả `Permit` |
-| **Least privilege** | Chỉ cấp quyền cần thiết theo nhiệm vụ, tài nguyên, tenant và thời hạn | Trợ giảng chỉ có quyền chấm bài trong một khóa học |
-| **Complete mediation** | Mỗi đường truy cập nhạy cảm phải đi qua kiểm tra có hiệu lực | REST, GraphQL, worker đều áp chính sách |
-| **Defense in depth** | Nhiều lớp bảo vệ hỗ trợ nhau khi một lớp lỗi | Policy ở service kết hợp giới hạn tenant tại database |
+| **Fail closed** | On error or inability to prove access, do not let the protected operation continue | PDP times out, API does not send the update command |
+| **Fail open** | When the check fails, continue as if permitted | `catch { return true; }` inside an authorization function |
+| **Deny by default** | When no allow rule applies, deny by default | A new action is not yet in policy, PDP does not return `Permit` |
+| **Least privilege** | Grant only permissions needed by duty, resource, tenant, and duration | A teaching assistant only has grading permission in one course |
+| **Complete mediation** | Every sensitive access path must pass through effective enforcement | REST, GraphQL, and workers all enforce policy |
+| **Defense in depth** | Multiple protection layers reinforce each other when one layer fails | Service-layer policy combined with tenant constraints at the database |
 
-**Deny by default** là quy tắc xử lý khi **không có cho phép hợp lệ trong chính sách**. **Fail closed** còn bao gồm việc hệ thống phản ứng an toàn khi **không đủ khả năng đánh giá hoặc thực thi quyết định**, chẳng hạn lỗi mạng, policy hỏng, thuộc tính thiếu, cache không hợp lệ.
+**Deny by default** is the rule for handling situations where **there is no valid allow in policy**. **Fail closed** also encompasses the system's safe response when **it is unable to evaluate or enforce a decision**, such as network failures, corrupted policies, missing attributes, or invalid caches.
 
-Cả hai cùng hướng tới một điều: **chỉ cấp quyền dựa trên một căn cứ xác thực và đúng phạm vi**. Tuy vậy, lỗi kỹ thuật của PDP có thể được báo là lỗi dịch vụ thay vì nói người dùng hoàn toàn không có quyền.
+Both aim at one thing: **grant access only on a verified basis and within the proper scope**. However, a technical PDP failure can be reported as a service error rather than telling the user they have no permission at all.
 
-## 3. Vai trò PEP, PDP, PAP và PIP khi có sự cố
+## 3. Roles of PEP, PDP, PAP, and PIP During Failures
 
-Bốn thành phần trong kiến trúc phân quyền thường có trách nhiệm:
+Four components in an authorization architecture typically have these responsibilities:
 
-- **PEP — Policy Enforcement Point:** chặn hoặc cho thực hiện thao tác theo quyết định, tại API, service, worker, gateway hoặc cơ sở dữ liệu.
-- **PDP — Policy Decision Point:** đánh giá chính sách với `subject, action, resource, context` để trả quyết định.
-- **PAP — Policy Administration Point:** quản lý phiên bản, phê duyệt và phát hành chính sách.
-- **PIP — Policy Information Point:** cung cấp thuộc tính role, tenant, owner, status, phân công và các dữ kiện cần để ra quyết định.
+- **PEP — Policy Enforcement Point:** blocks or allows operations according to the decision, at the API, service, worker, gateway, or database.
+- **PDP — Policy Decision Point:** evaluates policy with `subject, action, resource, context` to return a decision.
+- **PAP — Policy Administration Point:** manages versioning, approval, and distribution of policies.
+- **PIP — Policy Information Point:** provides role, tenant, owner, status, assignment, and other attributes needed to make a decision.
 
-Luồng an toàn:
+Safe flow:
 
 ```mermaid
 flowchart TD
-    A[Client gửi yêu cầu] --> B[Xác thực chủ thể hoặc xác định anonymous]
-    B --> C[PEP chuẩn hóa action và tài nguyên]
-    C --> D[Lấy thuộc tính đáng tin cậy từ PIP]
-    D --> E[PDP đánh giá policy do PAP quản lý]
-    E -->|Permit hợp lệ| F[PEP kiểm tra nghĩa vụ và phạm vi]
-    F --> G[Thực hiện thao tác có guard]
-    E -->|Deny| H[PEP từ chối]
-    E -->|Không áp dụng hoặc không xác định| H
-    D -->|Lỗi/thiếu dữ liệu thiết yếu| I[PEP không thực hiện thao tác]
-    E -->|Timeout hoặc lỗi| I
-    F -->|Không thực hiện được nghĩa vụ| I
-    H --> J[Phản hồi an toàn, audit phù hợp]
+    A[Client sends request] --> B[Authenticate subject or identify anonymous]
+    B --> C[PEP normalizes action and resource]
+    C --> D[Fetch trusted attributes from PIP]
+    D --> E[PDP evaluates policy managed by PAP]
+    E -->|Valid Permit| F[PEP checks obligations and scope]
+    F --> G[Execute guarded operation]
+    E -->|Deny| H[PEP denies]
+    E -->|Not applicable or indeterminate| H
+    D -->|Error/missing essential data| I[PEP does not execute operation]
+    E -->|Timeout or error| I
+    F -->|Cannot fulfill obligations| I
+    H --> J[Safe response, appropriate audit]
     I --> J
-    G --> K[Ghi kết quả thực thi, audit]
+    G --> K[Record execution outcome, audit]
 ```
 
-Một PEP **không nên hiểu** “PDP không trả Deny” là được phép. Nó phải nhận được một quyết định `Permit` hợp lệ, áp dụng đúng hành động, chủ thể, đối tượng, tenant, chính sách và những ràng buộc đi kèm.
+A PEP **must not interpret** "PDP did not return Deny" as permitted. It must receive a valid `Permit` decision that applies to the exact action, subject, object, tenant, policy, and accompanying constraints.
 
-### Nếu PDP trả nhiều trạng thái
+### If the PDP Returns Multiple States
 
-Tùy policy engine, các quyết định có thể bao gồm:
+Depending on the policy engine, decisions may include:
 
-| Kết quả | Ý nghĩa | Hành vi tại PEP |
+| Result | Meaning | Behavior at PEP |
 | --- | --- | --- |
-| `Permit` | Có chính sách hợp lệ cho phép hành động | Cho tiếp tục khi đã xác minh scope/obligations cần thiết |
-| `Deny` | Chính sách xác định không được phép | Dừng thao tác |
-| `NotApplicable` | Không có policy phù hợp với yêu cầu | Không tự mở quyền; xử lý bằng quy tắc kết hợp/mặc định |
-| `Indeterminate` | Không thể đánh giá chắc chắn do lỗi hoặc thiếu dữ liệu | Không thực hiện thao tác khi chưa có Permit đáng tin |
-| Không có phản hồi/timeout | Không nhận được quyết định hợp lệ | Từ chối thực thi, trả lỗi dịch vụ phù hợp |
+| `Permit` | A valid policy permits the action | Allow continuation after verifying required scope/obligations |
+| `Deny` | Policy determines the action is not allowed | Stop the operation |
+| `NotApplicable` | No policy matches the request | Do not open access automatically; handle via combining/default rules |
+| `Indeterminate` | Cannot evaluate reliably due to error or missing data | Do not execute operation without a trustworthy Permit |
+| No response / timeout | No valid decision received | Refuse execution, return appropriate service error |
 
-Một policy engine có thể dùng thuật ngữ hoặc cách kết hợp khác. Hãy cấu hình **quy tắc kết hợp quyết định** và trạng thái cuối cùng ở biên PEP một cách tường minh. Với các action có bảo vệ, kết quả không xác định không được âm thầm chuyển thành `Permit`.
+Different policy engines may use different terminology or combining algorithms. Configure **decision combining rules** and the final state at the PEP boundary explicitly. For protected actions, an indeterminate result must never silently become `Permit`.
 
-## 4. Những kiểu lỗi cần xử lý theo fail closed
+## 4. Failure Modes Requiring Fail-Closed Handling
 
-Một chính sách authorization phụ thuộc vào nhiều thành phần. Dưới đây là các tình huống thực tế:
+An authorization policy depends on many components. Below are real-world scenarios:
 
-| Điểm lỗi | Điều gì không còn đáng tin? | Cách xử lý an toàn |
+| Failure point | What is no longer trustworthy? | Safe handling |
 | --- | --- | --- |
-| Credential hỏng, sai chữ ký hoặc hết hạn | Danh tính subject | Không xây principal có quyền; endpoint yêu cầu đăng nhập thường trả `401` |
-| Membership/role từ PIP timeout | Quyền của chủ thể theo tenant | Không tự giả định role; dừng action cần membership |
-| Không tải được resource | Owner, tenant, trạng thái đối tượng | Không cấp quyền dựa trên thuộc tính không rõ |
-| Policy bundle chưa hợp lệ | Quy tắc áp dụng | Không dùng policy hỏng để trả Permit; dùng phiên bản dự phòng **chỉ khi được xác minh và được cho phép sử dụng** |
-| PDP timeout hoặc trả định dạng sai | Quyết định authorization | Chặn thao tác; trả lỗi dịch vụ, theo dõi sự cố |
-| Cache quyết định hết hạn | Hiệu lực grant hoặc policy hiện tại | Không coi `Permit` cũ là hợp lệ vô thời hạn |
-| Không thể áp bộ lọc hoặc field mask | Phạm vi dữ liệu được phép đọc | Không trả dữ liệu thô chưa được lọc |
-| Không thể kiểm tra guard khi ghi | Quyền ngay tại thời điểm thay đổi dữ liệu | Không commit cập nhật có thể vượt policy |
-| Audit bắt buộc không thể được bảo đảm | Điều kiện kiểm toán của hành động nhạy cảm | Không thực hiện nếu policy yêu cầu audit như nghĩa vụ bắt buộc |
-| Worker không xác minh được ủy nhiệm | Ai được phép thực hiện job và ở tenant nào | Hoãn/hủy job theo chính sách; không dùng service role làm đường vòng |
+| Corrupted, invalid-signature, or expired credential | Subject identity | Do not build a privileged principal; login-required endpoints usually return `401` |
+| Membership/role lookup from PIP times out | Subject permissions within tenant | Do not assume a role; stop actions requiring membership |
+| Unable to load resource | Owner, tenant, object status | Do not grant access based on unknown attributes |
+| Invalid policy bundle | Applicable rules | Do not use broken policy to return Permit; use fallback version **only when verified and approved for use** |
+| PDP timeout or malformed response | Authorization decision | Block operation; return service error, monitor incident |
+| Decision cache expired | Current validity of grant or policy | Do not treat stale `Permit` as valid indefinitely |
+| Unable to apply filter or field mask | Scope of data allowed to be read | Do not return raw unfiltered data |
+| Unable to check write guards | Permission at the moment of data mutation | Do not commit updates that might bypass policy |
+| Mandatory audit cannot be guaranteed | Audit condition of a sensitive action | Do not execute if policy requires audit as a mandatory obligation |
+| Worker cannot verify delegation | Who is allowed to run the job and in which tenant | Defer/cancel job per policy; do not use service role as a bypass |
 
-“Không còn đáng tin” **không đồng nghĩa dữ liệu đó chắc chắn sai**. Nhưng khi hệ thống không thể xác minh điều kiện mà chính sách yêu cầu, không có cơ sở an toàn để cho phép.
+"No longer trustworthy" **does not mean the data is definitely wrong**. But when the system cannot verify a condition required by policy, there is no safe basis to allow.
 
-### Thiếu thuộc tính quan trọng khác với thuộc tính có giá trị false
+### Missing Critical Attributes Differ from False Attribute Values
 
-Ví dụ `resource.ownerId = null` có thể là dữ liệu hợp lệ cho một loại tài nguyên không có chủ sở hữu; cũng có thể là lỗi nhập liệu. Cần xác định rõ schema và chính sách. Không nên dùng phép kiểm tra mơ hồ như `if (!ownerId) allow`. Nếu thuộc tính bắt buộc để xác định quyền bị thiếu, yêu cầu không được tự cho phép.
+For example, `resource.ownerId = null` may be valid data for an ownerless resource type, or it may be an input error. Schema and policy must be defined clearly. Avoid ambiguous checks like `if (!ownerId) allow`. If an attribute required to determine access is missing, the request must not be allowed by default.
 
-## 5. “Deny” về bảo mật không nhất thiết là HTTP 403
+## 5. Security "Deny" Does Not Necessarily Mean HTTP 403
 
-Fail closed nói về **không thực hiện truy cập trái quyền**, không buộc mọi lỗi đều trả một mã HTTP.
+Fail closed is about **not performing unauthorized access**, not forcing every failure to return one HTTP code.
 
-| Tình huống | Phản hồi tham khảo | Quy tắc cần giữ |
+| Scenario | Reference response | Rule to uphold |
 | --- | --- | --- |
-| Chưa xác thực ở endpoint yêu cầu đăng nhập | `401 Unauthorized` | Không cho thao tác khi chưa xác định danh tính hợp lệ |
-| Đã xác thực nhưng thiếu quyền | `403 Forbidden` | Không đọc/ghi dữ liệu trái quyền |
-| Tài nguyên ngoài tenant hoặc cần che giấu | `404 Not Found` | Không tiết lộ sự tồn tại hoặc nội dung |
-| PDP/PIP không khả dụng | `503 Service Unavailable` hoặc lỗi server phù hợp | Không tự động Allow |
-| Cấu hình/policy nội bộ bị lỗi | `500`/`503` tùy hệ thống | Không bypass authorization |
-| Tài nguyên hoặc role thay đổi trước khi ghi | `409 Conflict` hoặc phản hồi từ chối theo nguyên nhân | Không ghi trái chính sách |
-| Request chưa hợp lệ | `400 Bad Request` | Không đánh giá dựa trên dữ liệu không hợp lệ |
+| Unauthenticated at a login-required endpoint | `401 Unauthorized` | Do not allow operations without establishing a valid identity |
+| Authenticated but lacking permission | `403 Forbidden` | Do not read/write unauthorized data |
+| Cross-tenant resource or existence must be hidden | `404 Not Found` | Do not disclose existence or content |
+| PDP/PIP unavailable | `503 Service Unavailable` or appropriate server error | Do not auto-Allow |
+| Internal config/policy error | `500`/`503` depending on system | Do not bypass authorization |
+| Resource or role changed before write | `409 Conflict` or cause-specific denial | Do not write against policy |
+| Invalid request | `400 Bad Request` | Do not evaluate based on invalid data |
 
-Ví dụ dịch vụ quyền đang timeout: trả `403` có thể khiến người dùng tưởng rằng role bị gỡ vĩnh viễn. Trả `503` phù hợp hơn nếu đây là lỗi tạm thời. Dù chọn mã nào, **không được thực hiện thao tác trước khi trả lỗi**.
+For example, if the permission service is timing out: returning `403` might mislead the user into thinking their role was permanently revoked. Returning `503` is more appropriate for a temporary failure. Regardless of the status code chosen, **never execute the operation before returning the error**.
 
-Với GET nhạy cảm, việc che giấu tài nguyên bằng `404` cần nhất quán về nội dung lỗi, header và tránh làm lộ dữ liệu qua side channel khi có thể.
+For sensitive GET requests, hiding resources with `404` requires consistency in error body and headers, and avoiding data leaks via side channels where possible.
 
-## 6. Mô hình policy có action, đối tượng và tenant
+## 6. Policy Model with Action, Object, and Tenant
 
-Để triển khai fail closed đúng, chính sách cho phép phải cụ thể. Ví dụ hệ thống khóa học quy định:
+To implement fail closed properly, allow policies must be specific. For example, a course platform specifies:
 
-- Mọi người, kể cả anonymous, có thể đọc tài liệu **đã xuất bản và công khai** của tenant đang phục vụ.
-- Thành viên tenant có role `viewer` hoặc `editor` được đọc tài liệu nội bộ của đúng tenant nếu policy cho phép.
-- `editor` chỉ được sửa bản nháp do mình sở hữu trong đúng tenant.
-- Các hành động khác hoặc thiếu dữ liệu bắt buộc đều bị từ chối.
+- Everyone, including anonymous users, can read **published and public** documents of the served tenant.
+- Tenant members with role `viewer` or `editor` may read internal documents of the right tenant if policy permits.
+- `editor` may only edit drafts they own within the right tenant.
+- Other actions or requests missing required data are denied.
 
-Ví dụ các quyết định:
+Example decisions:
 
-| Subject | Action | Resource | Kết quả |
+| Subject | Action | Resource | Result |
 | --- | --- | --- | --- |
-| Anonymous | `document:read` | Published/public trong tenant website | `Permit` theo quy tắc công khai |
-| Anonymous | `document:update` | Bất kỳ | `Deny` |
-| Editor tenant A | `document:update` | Draft A, đúng owner | `Permit` |
-| Editor tenant A | `document:update` | Draft A, owner khác | `Deny` |
-| Editor tenant A | `document:update` | Draft tenant B | `Deny` |
-| Editor tenant A, không tải được membership | `document:update` | Draft A | Không cho cập nhật vì chưa xác minh quyền |
-| Viewer tenant A | `document:read` | Nội bộ tenant A | Có thể `Permit` theo policy |
-| Viewer tenant A | `document:read` | Nội bộ tenant B | `Deny` |
+| Anonymous | `document:read` | Published/public in website tenant | `Permit` per public rule |
+| Anonymous | `document:update` | Any | `Deny` |
+| Tenant A editor | `document:update` | Draft A, matching owner | `Permit` |
+| Tenant A editor | `document:update` | Draft A, different owner | `Deny` |
+| Tenant A editor | `document:update` | Tenant B draft | `Deny` |
+| Tenant A editor, membership failed to load | `document:update` | Draft A | Do not allow update because permission is unverified |
+| Tenant A viewer | `document:read` | Tenant A internal | May be `Permit` per policy |
+| Tenant A viewer | `document:read` | Tenant B internal | `Deny` |
 
-**Một tài nguyên công khai không phải ngoại lệ “bỏ qua mọi kiểm tra”.** Đó là một quyết định `Permit` tường minh cho hành động và điều kiện công khai. Nếu không thể xác minh trạng thái `public/published` do lỗi PIP, hệ thống không nên giả định mọi tài liệu đều công khai.
+**A public resource is not a "skip all checks" exception.** It is an explicit `Permit` decision for the public action and public conditions. If `public/published` status cannot be verified due to a PIP error, the system must not assume every document is public.
 
-### RBAC và ABAC đều phải fail closed
+### Both RBAC and ABAC Must Fail Closed
 
-Với **RBAC**, không tìm thấy role tương ứng không đồng nghĩa có role mặc định mạnh hơn. Với **ABAC**, thuộc tính owner, tenant, status, MFA, thời hạn và ngữ cảnh phải có giá trị tin cậy. Nếu một thuộc tính thiết yếu chưa thể tải, policy cần từ chối an toàn thay vì bỏ qua điều kiện đó.
+With **RBAC**, failing to find a matching role does not mean falling back to a stronger default role. With **ABAC**, attributes such as owner, tenant, status, MFA, expiration, and context must have trustworthy values. If an essential attribute cannot be loaded, policy must deny safely instead of skipping that condition.
 
-Quyền cấp đối tượng (ACL/owner/sharing) có thể có nhiều nguồn. Cần bảo đảm không tìm được ACL **không bị hiểu nhầm** là ACL “cho mọi người”, và kết quả cache của tài liệu khác không được áp nhầm theo ID.
+Object-level permissions (ACL/owner/sharing) may have multiple sources. Ensure that failing to find an ACL **is not misinterpreted** as a "public for everyone" ACL, and cached results from another document are never misapplied by ID.
 
-## 7. Ví dụ TypeScript: PEP không cho phép khi PDP lỗi
+## 7. TypeScript Example: PEP Denies When PDP Fails
 
-Đoạn mã dưới đây tách **đánh giá quyền** khỏi **thực thi**. Ví dụ dùng một policy engine trừu tượng để thể hiện trường hợp PDP có kết quả không xác định hoặc phát sinh lỗi.
+The snippet below separates **permission evaluation** from **execution**. The example uses an abstract policy engine to illustrate cases where the PDP returns an indeterminate result or raises an error.
 
-### 7.1. Mô tả kiểu dữ liệu và hợp đồng quyết định
+### 7.1. Data Types and Decision Contract
 
 ```ts
 type Subject =
@@ -193,7 +193,7 @@ type Subject =
   | {
       kind: "authenticated";
       userId: string;
-      tenantId: string;             // Do backend xác minh membership.
+      tenantId: string;             // Membership verified by backend.
       roles: ReadonlySet<"viewer" | "editor">;
     };
 
@@ -212,7 +212,7 @@ type AuthzRequest = {
   subject: Subject;
   action: Action;
   resource: Document;
-  requestedTenantId: string;        // Context tenant đã xác minh.
+  requestedTenantId: string;        // Verified tenant context.
 };
 
 type Decision =
@@ -221,7 +221,7 @@ type Decision =
   | { effect: "NotApplicable" }
   | { effect: "Indeterminate" };
 
-// PDP minh họa cho chính sách trong bài.
+// Illustrative PDP for the policy in this lesson.
 function evaluatePolicy(req: AuthzRequest): Decision {
   const { subject, action, resource, requestedTenantId } = req;
 
@@ -263,11 +263,11 @@ function evaluatePolicy(req: AuthzRequest): Decision {
 }
 ```
 
-Trong đoạn mã minh họa, `Document`, membership và các thuộc tính là **dữ liệu đã được kiểm tra**. Nếu service thực tế không tải được owner, tenant hoặc status, tầng chuẩn bị yêu cầu không được dựng một đối tượng giả với các giá trị mặc định có thể dẫn tới `Permit`.
+In the illustrative snippet, `Document`, membership, and attributes are **already verified data**. If the actual service fails to load owner, tenant, or status, the request preparation layer must not construct a fake object with default values that could lead to `Permit`.
 
-Lưu ý về code: kiểu `Action` giới hạn các action hợp lệ ở mức TypeScript; ở biên HTTP vẫn phải validate action và dữ liệu đầu vào trong runtime, vì request mạng không tuân theo kiểu tĩnh.
+Code note: the `Action` type restricts valid actions at the TypeScript level; at the HTTP boundary you must still validate the action and input data at runtime, because network requests do not obey static types.
 
-### 7.2. Kiểm tra kết quả an toàn tại PEP
+### 7.2. Safe Result Checking at the PEP
 
 ```ts
 type EvaluationResult =
@@ -278,10 +278,10 @@ async function evaluateSafely(
   request: AuthzRequest,
 ): Promise<EvaluationResult> {
   try {
-    // Giả định có thể thay bằng policyClient.evaluate(request).
+    // Assumes replacement with policyClient.evaluate(request).
     const decision = await policyClient.evaluate(request);
 
-    // Không tin một phản hồi thiếu effect hoặc định dạng lạ.
+    // Do not trust a response missing effect or having an unexpected format.
     if (!decision || !["Permit", "Deny", "NotApplicable", "Indeterminate"]
       .includes(decision.effect)) {
       return { kind: "unavailable" };
@@ -289,7 +289,7 @@ async function evaluateSafely(
 
     return { kind: "valid", decision };
   } catch {
-    // Timeout, lỗi mạng, lỗi policy engine, v.v.
+    // Timeout, network error, policy engine error, etc.
     return { kind: "unavailable" };
   }
 }
@@ -305,31 +305,31 @@ async function updateDocument(
     tenantId,
   );
 
-  // Lỗi load tài nguyên phải xử lý ở data-access boundary:
-  // không biến lỗi database thành "document mặc định".
+  // Resource loading errors must be handled at the data-access boundary:
+  // do not turn a database error into a "default document".
   if (!document) return res.sendStatus(404);
 
   const evaluation = await evaluateSafely({
     subject,
-    action: "document:update",      // Server quyết định action.
+    action: "document:update",      // Server determines the action.
     resource: document,
     requestedTenantId: tenantId,
   });
 
   if (evaluation.kind === "unavailable") {
     await recordAuthzFailureSafely(req, "PDP_UNAVAILABLE");
-    return res.sendStatus(503);      // Không ghi dữ liệu.
+    return res.sendStatus(503);      // Do not write data.
   }
 
   if (evaluation.decision.effect !== "Permit") {
     await recordAuthzDenialSafely(req, evaluation.decision.effect);
-    return res.sendStatus(403);      // Không ghi dữ liệu.
+    return res.sendStatus(403);      // Do not write data.
   }
 
   const patch = validateEditableFields(req.body);
 
-  // Repository PHẢI kiểm tra lại role/tenant/owner/status/version
-  // trong transaction hoặc cơ chế ghi có guard đáng tin cậy.
+  // Repository MUST re-check role/tenant/owner/status/version
+  // inside a transaction or trustworthy guarded write mechanism.
   const outcome = await documentRepository.updateWithGuards({
     actor: subject,
     tenantId,
@@ -347,45 +347,45 @@ async function updateDocument(
 }
 ```
 
-Các hàm `policyClient.evaluate`, `recordAuthzFailureSafely`, `documentRepository.updateWithGuards`, kiểu request/response là **giao diện minh họa**. Trong triển khai thật, lỗi database, validate, logging và response cũng phải được xử lý có chủ đích. Hàm `updateWithGuards` chỉ an toàn khi thực sự áp các điều kiện nghiệp vụ tại điểm ghi.
+Functions `policyClient.evaluate`, `recordAuthzFailureSafely`, `documentRepository.updateWithGuards`, and request/response types are **illustrative interfaces**. In a real implementation, database errors, validation, logging, and responses must also be handled deliberately. `updateWithGuards` is only safe when it actually enforces business conditions at the write point.
 
-Với policy engine từ xa, ngoài cấu trúc `effect` còn cần đảm bảo quyết định phản hồi **đúng yêu cầu và nguồn tin cậy** (subject/action/resource/tenant, policy version, tính toàn vẹn đường truyền). Một `Permit` cho tài liệu tenant A không được tái sử dụng cho tài liệu tenant B.
+With a remote policy engine, beyond the `effect` structure you must ensure the returned decision **matches the exact request and a trusted source** (subject/action/resource/tenant, policy version, transport integrity). A `Permit` for a tenant A document must never be reused for a tenant B document.
 
-### 7.3. Mẫu code nguy hiểm thường gặp
+### 7.3. Common Dangerous Code Patterns
 
 ```ts
-// Sai: PDP lỗi lại trở thành được phép.
+// Wrong: PDP failure becomes permitted.
 const allowed = await authorize(request).catch(() => true);
 if (allowed) await documentRepository.update(...);
 
-// Sai: chỉ từ chối chính xác Deny; lỗi hoặc undefined thành Permit.
+// Wrong: only denies explicit Deny; error or undefined becomes Permit.
 if (decision?.effect !== "Deny") {
   await documentRepository.update(...);
 }
 
-// Sai: khai báo một role mặc định mạnh khi thiếu dữ liệu.
+// Wrong: declares a strong default role when data is missing.
 const role = databaseRole ?? "tenant_admin";
 
-// Sai: không có ACL thì coi tài nguyên công khai.
+// Wrong: treats a resource without an ACL as public.
 const canRead = acl ? checkAcl(acl, subject) : true;
 ```
 
-Tư duy an toàn là: **chỉ tiếp tục khi nhận một `Permit` hợp lệ với đúng phạm vi**, và khi các điều kiện bắt buộc để thực thi đã được đảm bảo. Mỗi nơi có thể gây thay đổi dữ liệu hoặc tiết lộ thông tin cần có rào chắn này.
+The safe mindset is: **proceed only upon receiving a valid `Permit` with the exact right scope**, and when mandatory preconditions for execution are guaranteed. Every place capable of mutating data or disclosing information needs this guardrail.
 
-## 8. Fail closed ngay tại thao tác ghi: tránh TOCTOU
+## 8. Fail Closed Right at the Write Operation: Avoiding TOCTOU
 
-Ngay cả một kết quả `Permit` hợp lệ cũng chỉ phản ánh trạng thái tại thời điểm đánh giá. Giả sử:
+Even a valid `Permit` result only reflects state at evaluation time. Suppose:
 
 ```text
-t0: Editor An sở hữu doc-42, doc-42 ở trạng thái draft.
-t1: PDP trả Permit cho document:update.
-t2: Admin thu hồi role editor hoặc người khác xuất bản doc-42.
-t3: API ban đầu thực hiện UPDATE dựa vào quyết định cũ.
+t0: Editor An owns doc-42, doc-42 is in draft status.
+t1: PDP returns Permit for document:update.
+t2: Admin revokes editor role or someone else publishes doc-42.
+t3: Original API executes UPDATE based on the stale decision.
 ```
 
-Nếu không có guard, thay đổi tại `t2` không được áp dụng và dữ liệu bị sửa ngoài quyền. Đây là vấn đề **time-of-check/time-of-use**.
+Without a guard, the change at `t2` is not honored and data is modified outside permission. This is the **time-of-check/time-of-use** problem.
 
-Một phần guard trong SQL:
+Partial SQL guard:
 
 ```sql
 UPDATE documents
@@ -397,19 +397,19 @@ WHERE id = :document_id
   AND version = :expected_version;
 ```
 
-Câu SQL này **chưa đủ** để kiểm tra role và owner. Hệ thống phải kết hợp điều kiện owner/membership hoặc kiểm tra trong cùng transaction với cách khóa/kiểm soát phiên bản phù hợp. Nếu không thể xác minh các điều kiện tại thời điểm ghi, không commit thay đổi.
+This SQL statement **is not sufficient** to check role and owner. The system must combine owner/membership conditions or check within the same transaction using appropriate locking/version control. If conditions cannot be verified at write time, do not commit the change.
 
-Nếu chính sách yêu cầu thu hồi quyền có hiệu lực ngay, thiết kế phải làm rõ cách đồng bộ giữa cập nhật role/grant và thao tác ghi đang chạy. Chỉ thêm một lời gọi PDP trước transaction không tự giải quyết điều kiện cạnh tranh.
+If policy requires permission revocation to take effect immediately, the design must specify how role/grant updates synchronize with in-flight writes. Simply adding a PDP call before a transaction does not solve race conditions by itself.
 
-### Giới hạn trường được thay đổi
+### Restricting Modifiable Fields
 
-Fail closed cũng áp dụng khi không thể thực thi **phạm vi cho phép**. `document:update` có thể chỉ cho sửa `title` và `description`. Nếu payload chứa `ownerId`, `tenantId`, `role` hoặc `status` mà không có action riêng, server phải loại bỏ có chủ đích hoặc từ chối theo hợp đồng API. Không dùng một hàm cập nhật tùy ý làm mất nghĩa của quyền vừa đánh giá.
+Fail closed also applies when the **allowed scope** cannot be enforced. `document:update` may only permit editing `title` and `description`. If the payload contains `ownerId`, `tenantId`, `role`, or `status` without a separate action, the server must deliberately strip them or reject according to the API contract. Never use an arbitrary update helper that defeats the meaning of the evaluated permission.
 
-## 9. Fail closed cho danh sách, bộ lọc dữ liệu và xuất báo cáo
+## 9. Fail Closed for Lists, Data Filters, and Report Exports
 
-Một PDP có thể cho phép `document:list`, nhưng không có nghĩa được trả toàn bộ database. PEP cần áp bộ lọc tenant, object và field trước khi trả dữ liệu.
+A PDP may permit `document:list`, but that does not mean returning the entire database. The PEP must apply tenant, object, and field filters before returning data.
 
-Ví dụ thành viên tenant A được liệt kê tài liệu công khai trong tenant và tài liệu chính mình sở hữu:
+For example, a tenant A member may list public documents in the tenant and documents they own:
 
 ```sql
 SELECT id, title, status
@@ -423,13 +423,13 @@ ORDER BY id
 LIMIT :page_size;
 ```
 
-Nếu dịch vụ tạo bộ lọc quyền không phản hồi, điều an toàn là **không chạy `SELECT * FROM documents` để trả đủ kết quả**. Tương tự, nếu hệ thống không áp được whitelist trường thì không nên trả object đầy đủ chứa ghi chú riêng tư, email hoặc dữ liệu mật.
+If the permission-filter builder service does not respond, the safe behavior is **not running `SELECT * FROM documents` to return full results**. Likewise, if the system cannot apply a field whitelist, it must not return the full object containing private notes, emails, or confidential data.
 
-Đối với kết quả tổng hợp (dashboard/report), việc thiếu bộ lọc tenant có thể làm lộ dữ liệu qua tổng số, phân trang, biểu đồ hoặc file CSV. Một quyết định `Permit` ở cấp chức năng không được phép biến thành quyền truy cập mọi bản ghi.
+For aggregated results (dashboards/reports), missing a tenant filter can leak data through totals, pagination, charts, or CSV files. A feature-level `Permit` decision must never become access to every record.
 
-### Quyết định có obligations hoặc scope
+### Decisions with Obligations or Scope
 
-Một số policy engine trả kèm điều kiện:
+Some policy engines return accompanying conditions:
 
 ```json
 {
@@ -440,71 +440,71 @@ Một số policy engine trả kèm điều kiện:
 }
 ```
 
-Đây là cấu trúc minh họa, không phải schema chung của mọi engine. Nếu PEP **không hiểu hoặc không thể áp** một nghĩa vụ bắt buộc, không nên bỏ qua nghĩa vụ rồi tiếp tục. Trong một số thiết kế, việc không ghi được audit cho thao tác nhạy cảm là lý do dừng thao tác; có thể sử dụng transactional outbox hoặc luồng audit đáng tin cậy để cân bằng an toàn và tính sẵn sàng.
+This is an illustrative structure, not a universal schema for all engines. If the PEP **does not understand or cannot enforce** a mandatory obligation, it must not ignore the obligation and continue. In some designs, failing to record audit for a sensitive operation is a reason to abort; a transactional outbox or reliable audit pipeline can balance safety and availability.
 
-## 10. Caching, fallback và tính sẵn sàng
+## 10. Caching, Fallback, and Availability
 
-Fail closed có thể gây gián đoạn khi PDP/PIP không khả dụng. Điều đó không có nghĩa hệ thống bắt buộc gọi PDP từ xa cho mọi request hoặc phải chịu độ trễ vô hạn. Có thể thiết kế để vừa an toàn vừa giảm rủi ro vận hành:
+Fail closed can cause disruptions when PDP/PIP is unavailable. That does not mean the system must call a remote PDP for every request or suffer unbounded latency. You can design to stay safe while reducing operational risk:
 
-### 10.1. Cache quyết định chỉ khi còn hiệu lực
+### 10.1. Cache Decisions Only While Still Valid
 
-Quyết định `Permit` được cache cần gắn với:
+A cached `Permit` decision should be bound to:
 
-- Subject và membership/role có ảnh hưởng.
-- Action, resource ID/loại resource, tenant và context.
-- Phiên bản policy và các thuộc tính liên quan.
-- Thời hạn ngắn phù hợp và cơ chế thu hồi/invalidation khi quyền, owner hoặc trạng thái đổi.
+- Subject and affecting memberships/roles.
+- Action, resource ID/type, tenant, and context.
+- Policy version and relevant attributes.
+- An appropriately short TTL and revocation/invalidation mechanism when permissions, owner, or status change.
 
-Nếu cache đã hết hạn hoặc thiếu phần quan trọng của khóa, **không tự dùng `Permit` cũ** khi PDP đang lỗi. Một cache quá rộng hoặc không quản lý thu hồi có thể trở thành cửa sau truy cập.
+If the cache has expired or is missing a critical part of the key, **do not automatically use a stale `Permit`** when the PDP is failing. An overly broad cache or one without revocation management can become an access backdoor.
 
-### 10.2. Dùng policy dự phòng hợp lệ khác với bỏ qua policy
+### 10.2. Using a Valid Fallback Policy Differs from Bypassing Policy
 
-Một hệ thống có thể triển khai **bản chính sách đã xác minh và được phê duyệt trước** để duy trì dịch vụ khi kho chính sách từ xa tạm mất kết nối. Khi đó quyết định vẫn được đánh giá theo một policy có hiệu lực đã xác định, có phiên bản và ràng buộc phù hợp; nó không phải mặc định Allow.
+A system can deploy a **pre-verified and pre-approved policy snapshot** to maintain service when the remote policy store temporarily loses connectivity. Decisions are still evaluated against a defined, valid policy with appropriate version and constraints; it is not a default Allow.
 
-Cần xác định rõ thời gian hiệu lực của fallback, cách thu hồi chính sách nguy hiểm và hành vi nếu policy dự phòng không còn đáp ứng yêu cầu hiện tại. Không nên dùng mã “nếu chưa tải được policy thì cho tất cả admin action đi qua”.
+Clearly define the fallback's validity window, how dangerous policies are revoked, and behavior when the fallback policy no longer meets current requirements. Never write code saying "if policy fails to load, let all admin actions pass."
 
-### 10.3. Giới hạn thời gian và cơ chế phục hồi
+### 10.3. Timeouts and Recovery Mechanisms
 
-Các kỹ thuật như timeout có hạn, circuit breaker, kiểm tra sức khỏe PDP, triển khai nhiều bản sao, xác minh policy trước phát hành và theo dõi độ trễ quyết định giúp tránh hệ thống bị treo. Khi không có quyết định đáng tin, đường thực thi vẫn phải dừng an toàn.
+Techniques such as bounded timeouts, circuit breakers, PDP health checks, multi-replica deployments, pre-release policy verification, and decision latency monitoring help prevent hangs. When no trustworthy decision is available, the execution path must still stop safely.
 
-### 10.4. Sự cố hạ tầng không được tạo “đường admin khẩn cấp” tùy tiện
+### 10.4. Infrastructure Incidents Must Not Create Arbitrary "Emergency Admin Paths"
 
-Một hệ thống có thể cần cơ chế **break-glass** trong tình huống khẩn cấp. Đây phải là **quy trình cấp quyền đặc biệt được thiết kế trước**: có người chịu trách nhiệm, xác thực mạnh, phạm vi hẹp, thời hạn, lý do và audit độc lập. Break-glass hợp lệ không tương đương “PDP hỏng thì tắt authorization”.
+A system may need a **break-glass** mechanism in emergencies. This must be a **pre-designed special authorization procedure**: accountable person, strong authentication, narrow scope, time limit, justification, and independent audit. A valid break-glass mechanism is not equivalent to "turn off authorization when the PDP breaks."
 
-Những hệ thống có yêu cầu tính sẵn sàng đặc biệt cần phân tích rủi ro và chính sách rõ ràng cho mỗi chức năng. Nguyên tắc fail closed nói về không cấp quyền ngoài căn cứ hợp lệ; không cấm thiết kế đường phục hồi được phân quyền chặt chẽ.
+Systems with special availability requirements need risk analysis and clear policies per function. The fail-closed principle is about not granting access without valid grounds; it does not prohibit designing a strictly authorized recovery path.
 
-## 11. Anonymous subject và dữ liệu công khai khi xảy ra lỗi
+## 11. Anonymous Subjects and Public Data During Failures
 
-Một website có thể cho anonymous xem khóa học đã xuất bản và công khai. Nếu endpoint chứa nội dung công khai thật sự, việc cho anonymous truy cập dựa trên **chính sách công khai được đánh giá thành công** là bình thường.
+A website may let anonymous users view published, public courses. If an endpoint contains truly public content, allowing anonymous access based on a **successfully evaluated public policy** is normal.
 
-Ví dụ:
+For example:
 
 ```text
-Permit anonymous course:read nếu:
+Permit anonymous course:read if:
   course.status == published
   AND course.visibility == public
   AND course.tenantId == requestedTenantId
 ```
 
-Nhưng nếu PIP không trả được `visibility`, server không nên mặc định `public`. Nếu không biết trạng thái `published`, không nên trả bản nháp. Nếu thiếu ranh giới tenant, không nên truy vấn “mọi khóa học công khai” khi nghiệp vụ chỉ cho xem của tenant đang phục vụ.
+However, if the PIP fails to return `visibility`, the server must not default to `public`. If `published` status is unknown, it must not return drafts. If the tenant boundary is missing, it must not query "all public courses" when business rules only allow viewing the served tenant's courses.
 
-Tương tự, **không có credential** trên endpoint hỗ trợ anonymous khác với **credential được gửi nhưng không hợp lệ**. Với credential sai/hết hạn, server cần xử lý xác thực đúng quy tắc, thường là `401`. Không tự tạo authenticated principal, và không tự hạ token hỏng thành anonymous trong các luồng mà cách hạ cấp có thể làm lộ dữ liệu hoặc che giấu lỗi.
+Similarly, **no credential** on an endpoint supporting anonymous access differs from **a credential sent that is invalid**. With invalid/expired credentials, the server must handle authentication properly, typically `401`. Never synthesize an authenticated principal, and never downgrade a broken token to anonymous in flows where downgrading could leak data or hide errors.
 
-## 12. Job nền, message queue và service account
+## 12. Background Jobs, Message Queues, and Service Accounts
 
-Một PEP trên API chưa đủ nếu thao tác có thể tiếp tục ở worker bất đồng bộ.
+A PEP at the API is insufficient if operations continue in an asynchronous worker.
 
-Ví dụ analyst tenant A yêu cầu xuất báo cáo. API xác minh `report:export` rồi enqueue job. Sau đó quyền của analyst bị thu hồi; worker chạy sau 10 phút với service account có quyền đọc mọi tenant.
+For example, a tenant A analyst requests a report export. The API verifies `report:export` and enqueues a job. Later, the analyst's permission is revoked; the worker runs 10 minutes later using a service account with read access across all tenants.
 
-Hệ thống cần một trong các mô hình an toàn, tùy yêu cầu:
+The system needs one of these safe models, depending on requirements:
 
-1. **Đánh giá lại tại worker:** xác minh actor, action, tenant, dataset và hiệu lực grant khi bắt đầu hoặc khi xử lý bước nhạy cảm.
-2. **Ủy nhiệm giới hạn có thời hạn:** truyền chứng cứ ủy quyền được bảo vệ tính toàn vẹn, scope và TTL rõ; worker chỉ thực hiện trong phạm vi đó.
-3. **Hủy/thu hồi job:** khi cần ngăn thao tác sau thời điểm thu hồi, dừng job chưa chạy hoặc tước quyền nhận kết quả theo chính sách.
-4. **Giữ giới hạn dữ liệu:** mọi query vẫn lọc tenant, đối tượng, hàng/cột, dù service account có quyền hạ tầng rộng.
-5. **Bảo vệ file đầu ra:** khi tải file đã sinh, kiểm tra action `report:download`, owner/tenant/capability và TTL phù hợp.
+1. **Re-evaluate at the worker:** verify actor, action, tenant, dataset, and grant validity when starting or processing sensitive steps.
+2. **Time-bounded scoped delegation:** pass integrity-protected authorization evidence with clear scope and TTL; the worker executes strictly within that scope.
+3. **Cancel/revoke jobs:** when operations must be prevented after revocation, stop pending jobs or revoke result retrieval per policy.
+4. **Preserve data boundaries:** all queries still filter by tenant, object, and rows/columns, even though the service account has broad infrastructure privileges.
+5. **Protect output files:** when downloading generated files, check the `report:download` action, owner/tenant/capability, and appropriate TTL.
 
-Không tin payload:
+Do not trust the payload:
 
 ```json
 {
@@ -515,15 +515,15 @@ Không tin payload:
 }
 ```
 
-Trường `isAuthorized` không chứng minh quyết định còn đúng hoặc message không bị thay đổi. Worker phải xác minh nguồn ủy nhiệm và trạng thái quyền theo mô hình được chọn. Nếu không, service account có quyền lớn có thể bị lợi dụng theo kiểu **confused deputy**.
+An `isAuthorized` field does not prove the decision is still valid or the message was not tampered with. The worker must verify the delegation source and permission state according to the chosen model. Otherwise, a high-privilege service account can be exploited as a **confused deputy**.
 
-Với message không xác minh được, fail closed có thể là không thực hiện và gửi sang hàng lỗi/hàng điều tra, không phải âm thầm loại bỏ mọi dấu vết. Cần ghi nhận lý do để vận hành xử lý mà không mở quyền.
+For unverifiable messages, fail closed can mean not executing and routing to an error/investigation queue, rather than silently dropping all traces. Record the reason so operations can investigate without opening access.
 
-## 13. Chính sách, audit và giám sát lỗi fail closed
+## 13. Policy, Audit, and Monitoring Fail-Closed Errors
 
-Một hệ thống an toàn cần biết vì sao yêu cầu bị chặn và có thể giải thích được cho đội vận hành, nhưng không làm rò rỉ thông tin nhạy cảm tới người gọi.
+A safe system needs to know why a request was blocked and be able to explain it to the operations team without leaking sensitive information to the caller.
 
-Ví dụ audit:
+Audit example:
 
 ```json
 {
@@ -541,50 +541,50 @@ Ví dụ audit:
 }
 ```
 
-Đây là dữ liệu minh họa. Nên phân biệt **quyết định authorization**, **lỗi kỹ thuật** và **kết quả thực thi**. Một trường `authorizationOutcome=unavailable` mô tả hệ thống chưa đánh giá được quyền; không nên ghi sai thành “người dùng không có role”.
+This is illustrative data. Distinguish **authorization decision**, **technical error**, and **execution outcome**. An `authorizationOutcome=unavailable` field describes that the system could not evaluate access; do not misrecord it as "user lacks role."
 
-Tùy rủi ro và thiết kế, cần theo dõi:
+Depending on risk and design, monitor:
 
-- Tỉ lệ và độ trễ của `Permit`, `Deny`, `NotApplicable` và `Indeterminate`.
-- Timeout/lỗi kết nối PDP và lỗi đọc thuộc tính từ PIP.
-- Request nhạy cảm được chặn do policy/thuộc tính thiếu.
-- Phát hiện bản policy hỏng, sai version hoặc lỗi cập nhật policy.
-- Cache quyết định hết hạn, lỗi invalidation và thời gian thu hồi quyền có hiệu lực.
-- Các hành động tác động dữ liệu vẫn xảy ra sau `Deny`/lỗi authorization, nếu kiểm thử hoặc giám sát phát hiện.
-- Tỉ lệ job bị từ chối/hủy vì ủy nhiệm không hợp lệ.
+- Rates and latencies of `Permit`, `Deny`, `NotApplicable`, and `Indeterminate`.
+- PDP timeouts/connection errors and PIP attribute lookup failures.
+- Sensitive requests blocked due to missing policy/attributes.
+- Detection of corrupted policies, version mismatches, or policy update failures.
+- Expired decision caches, invalidation failures, and time-to-effect for permission revocation.
+- Data-mutating actions occurring after `Deny`/authorization errors, if detected by tests or monitoring.
+- Rate of jobs rejected/canceled due to invalid delegation.
 
-Các hệ thống nhạy cảm có thể yêu cầu audit bắt buộc phải được ghi đáng tin cậy trước khi cho thao tác đặc quyền. Nếu audit là nghĩa vụ của policy, việc lỗi audit cần được xử lý bằng cơ chế ghi bền vững hoặc từ chối, không chỉ log cảnh báo rồi bỏ qua.
+Sensitive systems may require mandatory audit to be reliably recorded before allowing privileged operations. If audit is a policy obligation, audit failures must be handled via durable writes or denial, not merely logging a warning and continuing.
 
-**Hạn chế thông tin trên phản hồi gửi client:** không trả stack trace, role nội bộ, nội dung policy, ID tài nguyên của tenant khác hoặc credential. Hệ thống có thể trả mã lỗi chung và trace ID để đội vận hành tra cứu audit chi tiết.
+**Limit information in client responses:** do not return stack traces, internal roles, policy contents, resource IDs from other tenants, or credentials. The system may return a generic error code and trace ID so operations can look up detailed audit logs.
 
-## 14. Kiểm thử fail closed bằng sự cố có chủ đích
+## 14. Testing Fail Closed via Deliberate Faults
 
-Fail closed cần được kiểm chứng ở **điểm thực thi**. Một unit test chỉ khẳng định PDP trả `Indeterminate` là chưa đủ nếu API bỏ qua kết quả và vẫn ghi dữ liệu.
+Fail closed must be verified at the **enforcement point**. A unit test asserting only that the PDP returns `Indeterminate` is insufficient if the API ignores the result and writes data anyway.
 
-### 14.1. Ma trận kiểm thử
+### 14.1. Test Matrix
 
-| Tình huống | Quyết định/tình trạng | Điều phải kiểm tra |
+| Scenario | Decision / state | What must be verified |
 | --- | --- | --- |
-| Editor hợp lệ sửa bản nháp của mình | `Permit` | Cập nhật được đúng trường được phép |
-| Editor sửa tài liệu khác tenant | `Deny` | Không thay đổi tài liệu ngoài tenant |
-| Viewer yêu cầu cập nhật | `Deny` | Không ghi dữ liệu, không phát event |
-| Action chưa có policy | `NotApplicable` | Không tự động Allow |
-| PIP mất kết nối, không tải được role | Thiếu thuộc tính thiết yếu | Không cấp quyền từ role mặc định |
-| PDP timeout hoặc 500 | Không có quyết định hợp lệ | Không thực thi, phản hồi lỗi dịch vụ phù hợp |
-| PDP trả JSON sai schema | Kết quả không tin cậy | Không coi `undefined` là Permit |
-| Cache Permit đã hết hạn | Quyết định không còn hợp lệ | Không dùng Permit cũ để bypass PDP |
-| Role bị thu hồi trước khi ghi | Trạng thái quyền đổi | Transaction/guard không commit trái quyền |
-| Resource chuyển từ draft sang published | Trạng thái resource đổi | Chặn cập nhật sau khi đổi |
-| Không áp được filter tenant cho list | Nghĩa vụ/bộ lọc thất bại | Không trả toàn bộ dữ liệu |
-| Anonymous đọc tài liệu công khai | `Permit` rõ ràng | Chỉ trả thông tin công khai đã xác minh |
-| Anonymous, không tải được visibility | Thiếu thông tin công khai | Không tự coi tài liệu là public |
-| Worker nhận job thiếu chứng cứ ủy nhiệm | Scope không đáng tin | Không đọc/xuất dữ liệu bằng service account rộng |
+| Valid editor edits own draft | `Permit` | Only allowed fields are updated |
+| Editor edits another tenant's document | `Deny` | Cross-tenant document is unchanged |
+| Viewer requests update | `Deny` | No data written, no event emitted |
+| Action has no policy yet | `NotApplicable` | Not auto-Allowed |
+| PIP disconnects, cannot load role | Missing essential attribute | No permission granted from default role |
+| PDP timeout or 500 | No valid decision | Not executed, appropriate service error returned |
+| PDP returns malformed-schema JSON | Untrustworthy result | `undefined` is not treated as Permit |
+| Cached Permit has expired | Decision no longer valid | Stale Permit not used to bypass PDP |
+| Role revoked before write | Permission state changed | Transaction/guard does not commit against policy |
+| Resource transitions from draft to published | Resource state changed | Update blocked after transition |
+| Cannot apply tenant filter to list | Obligation/filter failed | Entire dataset not returned |
+| Anonymous reads public document | Explicit `Permit` | Only verified public information returned |
+| Anonymous, failed to load visibility | Missing public info | Document not assumed public |
+| Worker receives job missing delegation evidence | Untrustworthy scope | Does not read/export data with broad service account |
 
-### 14.2. Unit test cho logic quyết định
+### 14.2. Unit Tests for Decision Logic
 
-Kiểm tra các bộ `subject–action–resource–context` khi đủ dữ liệu và khi thiếu thuộc tính quan trọng. Nếu kết quả PDP chứa nhiều trạng thái, viết test khẳng định **chỉ `Permit` hợp lệ** mới được chuyển sang bước thực thi. Test thêm policy không áp dụng và fallback/priority rules.
+Test `subject–action–resource–context` tuples with complete data and with critical attributes missing. If PDP results contain multiple states, write tests asserting that **only a valid `Permit`** proceeds to execution. Also test non-applicable policies and fallback/priority rules.
 
-Ví dụ pseudocode:
+Pseudocode example:
 
 ```text
 expect(canPass({effect: "Permit"})).toBe(true)
@@ -594,69 +594,69 @@ expect(canPass({effect: "Indeterminate"})).toBe(false)
 expect(canPass(undefined)).toBe(false)
 ```
 
-Trong hệ thống có obligations, `canPass(Permit)` còn phụ thuộc việc xác minh scope và có thể thực thi nghĩa vụ bắt buộc, nên không nên dùng hàm boolean đơn giản cho mọi trường hợp phức tạp.
+In systems with obligations, `canPass(Permit)` also depends on verifying scope and being able to enforce mandatory obligations, so a simple boolean function should not be used for all complex cases.
 
-### 14.3. Integration test và fault injection cho PEP
+### 14.3. Integration Tests and Fault Injection for PEP
 
-Gửi request thật qua API và lần lượt giả lập PDP timeout, PIP trả lỗi, database chậm, thiếu policy hoặc cache đã hết hạn. Với mỗi ca:
+Send real requests through the API and sequentially simulate PDP timeout, PIP error response, slow database, missing policy, or expired cache. For each case:
 
-- Xác nhận API phản hồi theo hợp đồng lỗi.
-- **Đọc lại database:** không có bản ghi bị cập nhật/xóa ngoài quyền.
-- Kiểm tra **không có job, email, event, file hoặc side effect** trái phép đã được tạo.
-- Kiểm tra không có dữ liệu riêng tư hoặc tenant khác trong phản hồi.
-- Kiểm tra audit/tracing có thể phân biệt lỗi kỹ thuật và `Deny` nghiệp vụ.
+- Verify the API responds according to the error contract.
+- **Re-read the database:** no record was updated/deleted outside permission.
+- Verify **no unauthorized job, email, event, file, or side effect** was created.
+- Verify no private or cross-tenant data is in the response.
+- Verify audit/tracing can distinguish technical failures from business `Deny`.
 
-Ví dụ đặc tả:
+Specification example:
 
 ```text
-Given: An là editor tenant A, doc-42 là bản nháp của An
-And:   PDP tạm thời không phản hồi
+Given: An is editor of tenant A, doc-42 is An's draft
+And:   PDP is temporarily unresponsive
 When:  An PATCH /api/documents/doc-42
-Then:  API trả lỗi dịch vụ phù hợp (ví dụ 503)
-And:   doc-42 không thay đổi
-And:   không phát event DocumentUpdated
+Then:  API returns appropriate service error (e.g., 503)
+And:   doc-42 is unchanged
+And:   no DocumentUpdated event is emitted
 
-Given: An đã mất role editor nhưng cache còn Permit cũ
-When:  An gọi API update sau thời điểm thu hồi đã cam kết
-Then:  PEP không sử dụng quyền đã hết hiệu lực
-And:   dữ liệu vẫn giữ nguyên
+Given: An lost editor role but cache still holds stale Permit
+When:  An calls update API after committed revocation time
+Then:  PEP does not use the expired permission
+And:   data remains intact
 
-Given: Viewer tenant A được gọi document:list
-And:   bộ lọc tenant không thể được tạo
-When:  Viewer gọi API danh sách
-Then:  API không trả danh sách toàn hệ thống
-And:   log cho biết lỗi enforcement mà không lộ thông tin nội bộ
+Given: Tenant A viewer is allowed to call document:list
+And:   tenant filter cannot be constructed
+When:  Viewer calls list API
+Then:  API does not return system-wide list
+And:   log indicates enforcement failure without leaking internal details
 
-Given: Job export thuộc tenant A thiếu ủy nhiệm hợp lệ
-When:  Worker nhận job
-Then:  không chạy truy vấn dữ liệu nhạy cảm bằng service account
-And:   trạng thái job thể hiện bị chặn/đưa điều tra phù hợp
+Given: Export job for tenant A lacks valid delegation
+When:  Worker picks up job
+Then:  does not run sensitive data query using service account
+And:   job status reflects blocked/routed for investigation
 ```
 
-### 14.4. Kiểm thử hoạt động khi lỗi kéo dài
+### 14.4. Testing Behavior During Prolonged Outages
 
-Ngoài kiểm thử một request, cần kiểm tra **sự cố kéo dài**: PDP ngắt kết nối lâu, nhiều instance dùng cache khác thời hạn, retry tự động, worker backlog tăng, policy bản cũ còn nằm ở một vùng triển khai và quyền vừa bị thu hồi.
+Beyond single-request tests, test **prolonged incidents**: long PDP disconnection, multiple instances holding caches with different expirations, automatic retries, growing worker backlogs, an old policy version remaining in one deployment region, and recently revoked permissions.
 
-Mục tiêu là bảo đảm hệ thống **không tự hạ mức bảo vệ để hồi phục thông lượng**. Đồng thời đo tác động đến tính sẵn sàng và chuẩn bị cảnh báo, thời hạn timeout, luồng xử lý thủ công, khả năng rollback policy hợp lệ và kế hoạch khôi phục.
+The goal is to ensure the system **never lowers protection levels to recover throughput**. Also measure availability impact and prepare alerts, timeout budgets, manual handling workflows, valid policy rollback capability, and recovery plans.
 
-## 15. Bài tập thực hành
+## 15. Hands-On Exercise
 
-Một nền tảng đào tạo có ba tenant A, B và C. Người dùng Mai là `editor` của A, `viewer` của B, không có membership của C. Một API hỗ trợ:
+A training platform has three tenants A, B, and C. User Mai is `editor` of A, `viewer` of B, and has no membership in C. An API supports:
 
-- `document:read` đối với tài liệu công khai hoặc nội bộ được phép.
-- `document:update` đối với bản nháp do owner phù hợp.
-- `report:export` tạo job báo cáo theo tenant.
-- `report:download` tải file đã sinh ra, có kiểm tra owner và tenant.
+- `document:read` for public or permitted internal documents.
+- `document:update` for drafts owned by the appropriate owner.
+- `report:export` to create tenant-scoped report jobs.
+- `report:download` to download generated files, with owner and tenant checks.
 
-Hãy làm bốn việc:
+Complete four tasks:
 
-1. Viết **policy theo subject–action–resource–context** cho từng action, ghi rõ điều kiện RBAC, ABAC và phạm vi tenant/object.
-2. Phân biệt trường hợp **thật sự không có quyền** và **không xác minh được quyền**: Mai sửa tài liệu B; PIP của A timeout; token của Mai hết hạn; tài liệu A không tải được status; PDP trả `NotApplicable`.
-3. Chọn PEP tại HTTP API, service, worker xuất báo cáo, database và download gateway. Xác định guard khi ghi và cách từ chối khi không áp được bộ lọc dữ liệu.
-4. Viết ít nhất tám test, gồm PDP timeout, schema quyết định sai, cache stale, đổi tenant ID, tài liệu chuyển draft→published, anonymous không tải được visibility, worker bị thu hồi quyền và job có `isAuthorized=true` giả.
+1. Write a **policy by subject–action–resource–context** for each action, specifying RBAC, ABAC, and tenant/object scope conditions.
+2. Distinguish **truly lacking permission** from **unable to verify permission**: Mai edits a B document; A's PIP times out; Mai's token expires; document A's status fails to load; PDP returns `NotApplicable`.
+3. Choose PEP locations at HTTP API, service, report export worker, database, and download gateway. Specify write guards and how to deny when data filters cannot be applied.
+4. Write at least eight tests covering PDP timeout, malformed decision schema, stale cache, tampered tenant ID, document transitioning draft→published, anonymous user unable to load visibility, worker with revoked permission, and job with fake `isAuthorized=true`.
 
-Một bài làm đạt yêu cầu khi chứng minh **mọi đường thực thi** đều chỉ tiếp tục sau khi có quyết định hợp lệ và bảo toàn phạm vi dữ liệu, chứ không chỉ trả một mã lỗi đúng.
+A submission meets requirements when it proves **every execution path** proceeds only after a valid decision and preserves data scope, rather than just returning a right error code.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Fail closed trong authorization nghĩa là không thể xác minh quyền thì không cấp quyền và không thực hiện thao tác có bảo vệ.** Hệ thống chỉ cho qua khi có một `Permit` hợp lệ, đúng subject, action, resource và context; đồng thời PEP có thể áp tất cả giới hạn tenant, đối tượng, trường dữ liệu và nghĩa vụ bắt buộc. Lỗi xác thực, PIP/PDP, policy, token, cache, transaction hay worker không được biến thành đường tắt cho phép. Thiết kế tốt kết hợp **deny by default**, **least privilege**, **complete mediation**, kiểm toán rõ nguyên nhân và kiểm thử sự cố trên API thực tế để bảo đảm quyết định an toàn vẫn được thực thi khi hệ thống gặp lỗi.
+**Fail closed in authorization means that when permission cannot be verified, access is not granted and the protected operation is not executed.** The system only lets requests through upon a valid `Permit` matching the exact subject, action, resource, and context, while the PEP can enforce all tenant, object, field, and mandatory obligation constraints. Failures in authentication, PIP/PDP, policy, tokens, caches, transactions, or workers must never turn into an allow shortcut. Good design combines **deny by default**, **least privilege**, **complete mediation**, clear root-cause auditing, and fault testing against the real API to guarantee safe decisions are still enforced when the system fails.

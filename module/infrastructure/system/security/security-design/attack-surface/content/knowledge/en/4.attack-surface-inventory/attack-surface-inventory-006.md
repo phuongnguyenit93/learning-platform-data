@@ -1,125 +1,125 @@
-# Certificate inventory
+# Certificate Inventory
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau bài này, bạn có thể giải thích vì sao chứng thư số là một phần của bề mặt tấn công, khám phá chứng thư đang được sử dụng trong ứng dụng và hạ tầng, xây dựng hồ sơ kiểm kê có chủ sở hữu và vị trí triển khai, đồng thời quản lý vòng đời từ cấp phát đến gia hạn, thu hồi và ngừng sử dụng. Bạn cũng sẽ biết cách bảo vệ khóa riêng, theo dõi chuỗi tin cậy, phát hiện chứng thư sắp hết hạn hoặc cấu hình sai và xử lý khi khóa hoặc chứng thư bị nghi ngờ xâm phạm.
+After this lesson, you will be able to explain why digital certificates are part of the attack surface, discover certificates in use across applications and infrastructure, build inventory records with owners and deployment locations, and manage their lifecycle from issuance through renewal, revocation, and retirement. You will also know how to protect private keys, monitor trust chains, detect expiring or misconfigured certificates, and respond when a key or certificate is suspected of compromise.
 
-## 1. Certificate inventory là gì?
+## 1. What Is a Certificate Inventory?
 
-**Certificate inventory** là danh mục có kiểm soát về các chứng thư số mà tổ chức sở hữu, cấp phát, tin cậy hoặc sử dụng trong hệ thống. Danh mục cần cho biết chứng thư nào tồn tại, phục vụ mục đích gì, được cấp bởi ai, gắn với tài sản và chủ sở hữu nào, đang được triển khai ở đâu, có hiệu lực đến khi nào và trạng thái vòng đời hiện tại ra sao.
+A **certificate inventory** is a controlled catalog of the digital certificates an organization owns, issues, trusts, or uses in its systems. The catalog must indicate which certificates exist, what purpose they serve, who issued them, which assets and owners they belong to, where they are deployed, until when they are valid, and their current lifecycle status.
 
-Chứng thư số thường dựa trên chuẩn X.509 và được dùng để liên kết một danh tính hoặc tên với khóa công khai. Trong TLS, chứng thư máy chủ giúp client xác minh danh tính máy chủ và thiết lập kết nối được bảo vệ. Trong mutual TLS (mTLS), cả client và server có thể dùng chứng thư để xác thực lẫn nhau. Chứng thư cũng có thể dùng cho danh tính workload, thiết bị, ký mã hoặc các mục đích khác tùy chính sách PKI.
+Digital certificates are commonly based on the X.509 standard and bind an identity or name to a public key. In TLS, a server certificate allows a client to verify the server's identity and establish a protected connection. In mutual TLS (mTLS), both client and server can use certificates to authenticate each other. Certificates can also be used for workload identity, device identity, code signing, or other purposes depending on PKI policy.
 
-Chứng thư xuất hiện ở nhiều nơi trong bề mặt tấn công:
+Certificates appear in many places across the attack surface:
 
-- Website và API công khai dùng chứng thư TLS.
-- Load balancer, reverse proxy, API gateway, ingress controller và service mesh dùng chứng thư để bảo vệ kết nối.
-- Microservice và workload dùng chứng thư client để xác thực với dịch vụ khác.
-- Thiết bị, máy chủ và người dùng có thể dùng chứng thư do CA nội bộ cấp.
-- Pipeline, hệ thống ký mã và quy trình phát hành có thể dùng chứng thư ký code hoặc artifact.
-- Hệ thống email có thể dùng chứng thư cho S/MIME hoặc các cơ chế xác thực và bảo vệ thư.
-- Ứng dụng desktop, mobile, VPN và hệ thống quản trị có thể dựa vào chứng thư hoặc kho tin cậy riêng.
+- Public websites and APIs use TLS certificates.
+- Load balancers, reverse proxies, API gateways, ingress controllers, and service meshes use certificates to protect connections.
+- Microservices and workloads use client certificates to authenticate to other services.
+- Devices, servers, and users may use certificates issued by an internal CA.
+- Pipelines, code-signing systems, and release processes may use certificates to sign code or artifacts.
+- Email systems may use certificates for S/MIME or mail authentication and protection mechanisms.
+- Desktop apps, mobile apps, VPNs, and administrative systems may rely on separate certificates or trust stores.
 
-Một chứng thư có thể được triển khai trên nhiều điểm kết thúc, chẳng hạn cùng một chứng thư TLS được cài trên nhiều load balancer. Ngược lại, một dịch vụ có thể cần nhiều chứng thư cho các tên miền, môi trường, mục đích hoặc danh tính khác nhau. Vì vậy, kiểm kê cần liên kết chứng thư với tài sản và vị trí sử dụng thực tế, không chỉ lưu một danh sách file `.crt` hoặc `.pem`.
+A single certificate may be deployed across multiple endpoints—for example, the same TLS certificate installed on multiple load balancers. Conversely, a service may require multiple certificates for different domains, environments, purposes, or identities. Therefore, inventorying must link certificates to assets and actual deployment locations rather than just storing a list of `.crt` or `.pem` files.
 
-## 2. Vì sao chứng thư là một phần của attack surface?
+## 2. Why Are Certificates Part of the Attack Surface?
 
-Chứng thư giúp xác lập danh tính và tạo niềm tin giữa các thành phần. Nếu chứng thư sai, hết hạn, bị thay thế hoặc được cấp quá rộng, hệ thống có thể mất khả năng xác thực đúng đối tác hoặc chấp nhận một danh tính không mong muốn.
+Certificates establish identity and trust between components. If a certificate is wrong, expired, replaced, or overly broad, systems may lose the ability to authenticate legitimate counterparts or accept an unintended identity.
 
-Các rủi ro thường gặp gồm:
+Common risks include:
 
-- **Hết hạn:** website, API, VPN hoặc kết nối dịch vụ bị gián đoạn khi chứng thư hết hiệu lực.
-- **Tên không khớp:** Subject Alternative Name (SAN) không bao phủ hostname thực tế, khiến client không xác minh được máy chủ.
-- **Sai chuỗi tin cậy:** thiếu intermediate certificate, dùng CA không được tin cậy hoặc cấu hình trust store quá rộng.
-- **Chứng thư bị lộ khóa riêng:** kẻ tấn công có thể mạo danh danh tính gắn với chứng thư trong phạm vi khóa còn được chấp nhận.
-- **Cấp sai mục đích:** chứng thư có Extended Key Usage (EKU) hoặc quyền sử dụng không phù hợp với vai trò dự kiến.
-- **Cấp quá rộng:** wildcard hoặc chứng thư dùng chung cho nhiều hệ thống làm tăng phạm vi ảnh hưởng khi một khóa bị lộ.
-- **Thu hồi không hiệu quả:** chứng thư bị xâm phạm vẫn được chấp nhận vì hệ thống không kiểm tra trạng thái thu hồi hoặc không cập nhật trust store.
-- **Không rõ chủ sở hữu:** không có nhóm chịu trách nhiệm gia hạn, thay thế, xử lý cảnh báo hoặc xác nhận nhu cầu sử dụng.
-- **Chứng thư mồ côi:** chứng thư còn hiệu lực sau khi ứng dụng, hostname hoặc nhà cung cấp đã ngừng sử dụng, tạo thêm điểm tin cậy không cần thiết.
+- **Expiration:** websites, APIs, VPNs, or service connections break when a certificate expires.
+- **Name mismatch:** Subject Alternative Name (SAN) does not cover the actual hostname, preventing clients from verifying the server.
+- **Broken trust chain:** missing intermediate certificates, untrusted CAs, or overly permissive trust store configurations.
+- **Private key compromise:** attackers can impersonate the identity bound to the certificate as long as the key remains accepted.
+- **Incorrect purpose issuance:** certificate has Extended Key Usage (EKU) or usage permissions unsuitable for its intended role.
+- **Overly broad issuance:** wildcards or shared certificates across many systems expand the blast radius if a key is leaked.
+- **Ineffective revocation:** compromised certificates remain accepted because systems do not check revocation status or fail to update trust stores.
+- **Unknown ownership:** no team is accountable for renewing, replacing, handling alerts, or confirming usage needs.
+- **Orphaned certificates:** certificates remain valid after an application, hostname, or vendor is retired, creating unnecessary trust points.
 
-Một chứng thư công khai thường không phải bí mật; nó có thể được gửi cho client trong quá trình TLS. **Khóa riêng tương ứng mới là thông tin cần bảo vệ nghiêm ngặt.** Tuy nhiên, chứng thư công khai vẫn cần được kiểm soát vì nó cho biết danh tính, hostname, CA và phạm vi sử dụng, đồng thời có thể bị lạm dụng trong cấu hình hoặc trust relationship sai.
+A public certificate is generally not a secret; it can be sent to clients during TLS handshakes. **The corresponding private key is what must be strictly protected.** However, public certificates still require governance because they reveal identities, hostnames, CAs, and usage scopes, and can be abused in misconfigurations or flawed trust relationships.
 
-## 3. Các loại chứng thư cần đưa vào danh mục
+## 3. Types of Certificates to Include in the Catalog
 
-Phạm vi kiểm kê cần dựa trên cách tổ chức sử dụng PKI và chứng thư. Các nhóm phổ biến gồm:
+Inventory scope should reflect how the organization uses PKI and certificates. Common categories include:
 
-| Loại chứng thư | Mục đích | Vị trí thường gặp |
+| Certificate Type | Purpose | Common Locations |
 |---|---|---|
-| TLS server certificate | Xác thực máy chủ và bảo vệ kết nối TLS | Website, API, load balancer, ingress, reverse proxy |
-| TLS client certificate | Xác thực client trong mTLS | Microservice, API client, thiết bị, workload |
-| Internal service/workload certificate | Xác thực dịch vụ hoặc workload trong miền nội bộ | Service mesh, Kubernetes, máy chủ nội bộ |
-| Device certificate | Gắn danh tính với thiết bị | Laptop quản trị, thiết bị IoT, thiết bị mạng |
-| User certificate | Xác thực người dùng hoặc hỗ trợ đăng nhập | VPN, smart card, hệ thống quản trị |
-| Code-signing certificate | Xác minh nhà phát hành và tính toàn vẹn của mã hoặc package | Quy trình phát hành phần mềm, ứng dụng desktop |
-| Document/email certificate | Ký hoặc bảo vệ tài liệu và email | S/MIME, hệ thống ký tài liệu |
-| CA certificate | Thiết lập vai trò CA hoặc điểm tin cậy trong chuỗi PKI | Root CA, intermediate CA, trust store |
+| TLS server certificate | Authenticate servers and protect TLS connections | Websites, APIs, load balancers, ingress, reverse proxies |
+| TLS client certificate | Authenticate clients in mTLS | Microservices, API clients, devices, workloads |
+| Internal service/workload certificate | Authenticate services or workloads within internal domains | Service meshes, Kubernetes, internal servers |
+| Device certificate | Bind identity to a device | Admin laptops, IoT devices, network appliances |
+| User certificate | Authenticate users or support sign-in | VPNs, smart cards, administrative systems |
+| Code-signing certificate | Verify publisher and integrity of code or packages | Software release processes, desktop applications |
+| Document/email certificate | Sign or protect documents and email | S/MIME, document signing systems |
+| CA certificate | Establish CA role or trust anchors in PKI chains | Root CA, intermediate CA, trust stores |
 
-Không phải tổ chức nào cũng dùng tất cả các loại trên. Điều quan trọng là xác định loại nào thực sự tồn tại trong phạm vi quản lý và loại nào do nhà cung cấp hoặc hệ thống bên ngoài vận hành. Chứng thư của bên thứ ba vẫn có thể ảnh hưởng đến kết nối và quyết định tin cậy của ứng dụng, nên cần ghi nhận quan hệ và trách nhiệm liên quan.
+Not every organization uses all of the above types. What matters is identifying which types actually exist within management scope and which are operated by vendors or external systems. Third-party certificates can still affect application connectivity and trust decisions, so related relationships and responsibilities must be recorded.
 
-## 4. Hiểu cấu trúc chứng thư và chuỗi tin cậy
+## 4. Understanding Certificate Structure and Trust Chains
 
-Để kiểm kê đúng, cần đọc được các thuộc tính cơ bản của chứng thư X.509. Những trường thường cần quan tâm gồm:
+To inventory accurately, one must read the basic attributes of an X.509 certificate. Fields commonly requiring attention include:
 
-- **Subject:** danh tính hoặc tên được gắn với chứng thư; cách sử dụng cụ thể phụ thuộc profile và hệ thống.
-- **Subject Alternative Name (SAN):** DNS name, địa chỉ IP, URI hoặc định danh khác mà chứng thư đại diện. Với TLS hiện đại, việc xác minh tên máy chủ chủ yếu dựa trên SAN.
-- **Issuer:** CA đã ký chứng thư.
-- **Serial number:** số sê-ri do CA cấp, dùng để nhận diện chứng thư trong phạm vi CA đó.
-- **Validity:** thời điểm bắt đầu `Not Before` và kết thúc `Not After`.
-- **Public key và thuật toán:** loại khóa và tham số công khai.
-- **Signature algorithm:** thuật toán CA sử dụng để ký chứng thư.
-- **Key Usage và Extended Key Usage (EKU):** giới hạn mục đích sử dụng khóa, ví dụ server authentication, client authentication hoặc code signing.
-- **Basic Constraints:** cho biết chứng thư có thể đại diện CA hay không và các giới hạn liên quan.
-- **Authority Information Access (AIA) và CRL Distribution Points:** có thể chỉ đến thông tin CA hoặc nơi công bố danh sách thu hồi.
-- **Fingerprint:** giá trị băm của chứng thư, hữu ích để so sánh và nhận diện chính xác nội dung.
+- **Subject:** identity or name bound to the certificate; specific usage depends on profiles and systems.
+- **Subject Alternative Name (SAN):** DNS names, IP addresses, URIs, or other identifiers the certificate represents. In modern TLS, hostname verification relies primarily on SAN.
+- **Issuer:** CA that signed the certificate.
+- **Serial number:** serial assigned by the CA to identify the certificate within that CA's scope.
+- **Validity:** start timestamp `Not Before` and end timestamp `Not After`.
+- **Public key and algorithm:** key type and public parameters.
+- **Signature algorithm:** algorithm used by the CA to sign the certificate.
+- **Key Usage and Extended Key Usage (EKU):** restrict key usage purposes, such as server authentication, client authentication, or code signing.
+- **Basic Constraints:** indicates whether the certificate can represent a CA and related limits.
+- **Authority Information Access (AIA) and CRL Distribution Points:** may point to CA information or where revocation lists are published.
+- **Fingerprint:** hash digest of the certificate, useful for comparing and uniquely identifying its exact content.
 
-### 4.1. Chuỗi chứng thư
+### 4.1. Certificate Chains
 
-Một chuỗi PKI phổ biến gồm root CA, một hoặc nhiều intermediate CA và chứng thư cuối (*leaf certificate*) được cài trên dịch vụ hoặc thiết bị.
+A common PKI chain consists of a root CA, one or more intermediate CAs, and an end-entity (*leaf certificate*) installed on a service or device.
 
 ```mermaid
 flowchart TD
-    R[Root CA trong trust store] --> I[Intermediate CA]
+    R[Root CA in trust store] --> I[Intermediate CA]
     I --> L[Leaf certificate]
     L --> S[Website / API / workload]
-    C[Client] -->|Xác minh chữ ký, thời hạn, tên và mục đích| L
-    C -->|Xây dựng chuỗi đến CA được tin cậy| R
+    C[Client] -->|Verify signature, validity, name, and purpose| L
+    C -->|Build chain to trusted CA| R
 ```
 
-Client thường xây dựng và xác minh đường dẫn từ leaf certificate đến một trust anchor được chấp nhận. Việc leaf certificate được một CA ký không đủ nếu client không tin CA đó, intermediate bị thiếu hoặc chứng thư vi phạm chính sách xác minh.
+Clients typically build and validate a path from the leaf certificate to an accepted trust anchor. Having a leaf certificate signed by a CA is insufficient if the client does not trust that CA, an intermediate is missing, or the certificate violates validation policies.
 
-Root CA thường được bảo vệ và phân phối tin cậy theo một quy trình riêng. Intermediate CA giúp tách quyền cấp phát khỏi root. Nếu intermediate bị xâm phạm, phạm vi ảnh hưởng phụ thuộc vào quyền cấp chứng thư và cách các client tin chuỗi đó. Vì vậy, cần kiểm kê cả CA nội bộ và trust anchor được triển khai trong các hệ thống quan trọng, không chỉ chứng thư leaf.
+Root CAs are typically protected and distributed for trust via a separate process. Intermediate CAs separate issuance rights from the root. If an intermediate is compromised, the impact depends on its issuance constraints and how clients trust that chain. Therefore, inventory both internal CAs and trust anchors deployed across critical systems, not just leaf certificates.
 
-### 4.2. Tên và mục đích sử dụng
+### 4.2. Names and Intended Usage
 
-Khi đánh giá chứng thư TLS, kiểm tra SAN có bao phủ đúng hostname hoặc tên dịch vụ mà client thực sự dùng không. Wildcard certificate có thể bao phủ nhiều hostname trong cùng một phạm vi tên, nhưng cũng làm tăng số dịch vụ chịu ảnh hưởng nếu khóa riêng bị lộ. Cần ghi rõ các tên được bao phủ và lý do sử dụng wildcard.
+When evaluating a TLS certificate, check whether the SAN covers the exact hostnames or service names clients actually use. A wildcard certificate can cover multiple hostnames within one naming scope, yet also increases the number of services affected if its private key is leaked. Document the covered names and the rationale for using a wildcard.
 
-Key Usage và EKU giúp giới hạn mục đích. Ví dụ, chứng thư dành cho TLS server không nên được dùng tùy tiện để ký mã. Hãy kiểm tra profile cấp phát và chính sách xác minh của client để bảo đảm mục đích trong chứng thư phù hợp với cách triển khai.
+Key Usage and EKU restrict purpose. For example, a certificate intended for TLS server authentication should not be arbitrarily used for code signing. Inspect issuance profiles and client verification policies to ensure the certificate's purpose aligns with its deployment.
 
-## 5. Hồ sơ certificate inventory cần có gì?
+## 5. What Should a Certificate Inventory Record Contain?
 
-Một bản ghi nên giúp nhóm vận hành xác định chứng thư, chủ sở hữu, nơi sử dụng, mức độ quan trọng, thời hạn và cách thay thế. Tối thiểu nên có các trường sau:
+A record should enable operations teams to identify the certificate, owner, usage locations, criticality, expiration, and replacement method. At minimum, include these fields:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| Certificate ID | Định danh nội bộ ổn định cho bản ghi kiểm kê |
-| Fingerprint và serial number | Nhận diện chính xác chứng thư và tra cứu với CA |
-| Subject và SAN | Danh tính, hostname hoặc định danh được chứng thư đại diện |
-| Issuer và chain | CA phát hành và các intermediate liên quan |
-| Certificate type / EKU | Mục đích sử dụng và loại chứng thư |
-| Valid from / valid until | Thời điểm bắt đầu và kết thúc hiệu lực |
-| Key algorithm / size | Thuật toán và tham số khóa công khai |
-| Signature algorithm | Thuật toán ký chứng thư |
-| Deployment location | Host, load balancer, gateway, cluster, secret reference hoặc thiết bị sử dụng |
-| Asset / service ID | Tài sản hoặc dịch vụ mà chứng thư bảo vệ |
-| Environment | Development, staging, production hoặc môi trường khác |
-| Owner / operator | Nhóm chịu trách nhiệm nghiệp vụ, kỹ thuật và vận hành |
-| CA / issuance method | CA, profile và phương thức cấp phát |
-| Private-key reference | Tham chiếu đến nơi quản lý khóa riêng, không chứa khóa riêng |
-| Renewal / revocation method | Cách gia hạn, thay thế và thu hồi |
-| Status / last verified | Trạng thái và thời điểm xác minh gần nhất |
+| Certificate ID | Stable internal identifier for the inventory record |
+| Fingerprint and serial number | Uniquely identify the certificate and look it up with the CA |
+| Subject and SAN | Identities, hostnames, or identifiers represented by the certificate |
+| Issuer and chain | Issuing CA and related intermediates |
+| Certificate type / EKU | Intended usage and certificate category |
+| Valid from / valid until | Validity start and end timestamps |
+| Key algorithm / size | Public key algorithm and parameters |
+| Signature algorithm | Certificate signing algorithm |
+| Deployment location | Host, load balancer, gateway, cluster, secret reference, or device using it |
+| Asset / service ID | Asset or service protected by the certificate |
+| Environment | Development, staging, production, or other environment |
+| Owner / operator | Business, technical, and operational teams accountable |
+| CA / issuance method | CA, profile, and issuance method |
+| Private-key reference | Reference to where the private key is managed, never the private key itself |
+| Renewal / revocation method | How it is renewed, replaced, and revoked |
+| Status / last verified | Current status and most recent verification timestamp |
 
-Ví dụ bản ghi minh họa:
+Illustrative example record:
 
 ```yaml
 certificate_id: CERT-PROD-API-021
@@ -146,253 +146,253 @@ status: active
 last_verified: "2026-11-15T00:00:00Z"
 ```
 
-Các giá trị trên chỉ minh họa cấu trúc. Không ghi PEM private key, password của keystore, token hay nội dung secret vào inventory, ticket hoặc log. Chỉ lưu tham chiếu có kiểm soát đến secret manager, HSM hoặc hệ thống quản lý khóa.
+Values above illustrate structure only. Never record PEM private keys, keystore passwords, tokens, or secret contents in the inventory, tickets, or logs. Store only controlled references to a secret manager, HSM, or key management system.
 
-### 5.1. Một chứng thư có thể có nhiều bản triển khai
+### 5.1. One Certificate May Have Multiple Deployments
 
-Không nên giả định một bản ghi chứng thư tương ứng với một máy chủ. Cùng fingerprint có thể xuất hiện trên nhiều load balancer hoặc node. Danh mục cần thể hiện đầy đủ các vị trí triển khai để nhóm biết nơi nào phải cập nhật khi gia hạn hoặc thu hồi.
+Do not assume a single certificate record corresponds to a single server. The same fingerprint can appear across multiple load balancers or nodes. The catalog must accurately list all deployment locations so teams know everywhere updates are required during renewal or revocation.
 
-Nếu mỗi nơi có một khóa riêng và một chứng thư khác nhau, hãy tạo bản ghi riêng hoặc mô hình quan hệ rõ ràng. Tránh gom các chứng thư chỉ vì chúng có cùng Subject hoặc SAN; fingerprint và serial giúp phân biệt từng chứng thư cụ thể.
+If each location has its own private key and distinct certificate, create separate records or a clear relational model. Avoid collapsing certificates solely because they share a Subject or SAN; fingerprint and serial number distinguish individual certificates.
 
-## 6. Khám phá chứng thư từ nhiều nguồn
+## 6. Discovering Certificates from Multiple Sources
 
-Không có một nguồn duy nhất phản ánh toàn bộ chứng thư đang được sử dụng. Một số chứng thư được quản lý tập trung qua cloud certificate manager, trong khi số khác nằm trong keystore, secret, ingress hoặc thiết bị cũ. Cần kết hợp nguồn khai báo, nguồn vận hành và quan sát mạng trong phạm vi được phép.
+No single source reflects all certificates in use. Some certificates are managed centrally via a cloud certificate manager, while others reside in keystores, secrets, ingresses, or legacy devices. Combine declared sources, operational sources, and network observations within authorized scope.
 
-| Nguồn khám phá | Có thể tìm thấy | Điểm cần đối chiếu |
+| Discovery Source | Discoverable Items | Items to Reconcile |
 |---|---|---|
-| Cloud certificate manager | Chứng thư được cấp hoặc nhập vào dịch vụ cloud | Trạng thái, domain, tài nguyên đang gắn và lịch gia hạn |
-| Load balancer / API gateway | Chứng thư đang gắn với listener hoặc hostname | Listener, SNI, backend và môi trường |
-| DNS và certificate transparency logs | Hostname và một số chứng thư công khai đã được ghi nhận | CT không bao phủ chứng thư nội bộ và không chứng minh chứng thư còn đang được triển khai |
-| Web server / reverse proxy | Chứng thư được cấu hình cho virtual host hoặc listener | File path, cấu hình thực tế và tiến trình đang nạp chứng thư |
-| Kubernetes / ingress / service mesh | Chứng thư của ingress, workload và control plane | Secret reference, issuer, namespace, rotation và vị trí mount |
-| Secret manager / HSM / keystore | Tham chiếu chứng thư và nơi quản lý khóa riêng | Quyền truy cập, chủ sở hữu, phiên bản và quan hệ với dịch vụ |
-| CA nội bộ / PKI portal | Chứng thư đã cấp, thu hồi hoặc chờ cấp | Serial, profile, owner, expiry và trạng thái CA |
-| Endpoint scan trong phạm vi cho phép | Chứng thư mà dịch vụ đang trình bày khi kết nối | Hostname, cổng, SNI, chain và thời điểm quan sát |
-| Repository và cấu hình IaC | Tên chứng thư, tham chiếu secret, cấu hình listener và automation | Có thể là cấu hình cũ hoặc chưa được triển khai |
-| Thiết bị và hệ thống người dùng | Chứng thư VPN, thiết bị, smart card hoặc ứng dụng | Phân phối, thu hồi, người dùng và trạng thái thiết bị |
+| Cloud certificate manager | Certificates issued or imported into cloud services | Status, domains, attached resources, and renewal schedules |
+| Load balancer / API gateway | Certificates bound to listeners or hostnames | Listener, SNI, backend, and environment |
+| DNS and certificate transparency logs | Hostnames and some logged public certificates | CT does not cover internal certs and does not prove a cert is still deployed |
+| Web server / reverse proxy | Certificates configured for virtual hosts or listeners | File path, actual configuration, and active process loading the cert |
+| Kubernetes / ingress / service mesh | Ingress, workload, and control plane certificates | Secret reference, issuer, namespace, rotation, and mount locations |
+| Secret manager / HSM / keystore | Certificate references and private key management locations | Access permissions, owner, version, and service relationships |
+| Internal CA / PKI portal | Issued, revoked, or pending certificates | Serial, profile, owner, expiry, and CA status |
+| Approved endpoint scans | Certificates actually presented by services on connection | Hostname, port, SNI, chain, and observation timestamp |
+| Repositories and IaC configs | Certificate names, secret references, listener configs, and automation | May reflect outdated or undeployed configurations |
+| Devices and user systems | VPN, device, smart card, or application certificates | Distribution, revocation, user, and device status |
 
-Certificate Transparency (CT) logs hữu ích để phát hiện chứng thư công khai được cấp cho tên miền của tổ chức, kể cả chứng thư được cấp bởi CA mà nhóm chưa biết. Tuy nhiên, CT không liệt kê đầy đủ chứng thư private/internal, không xác định chắc chắn chứng thư nào đang được cài và không thay thế inventory vận hành.
+Certificate Transparency (CT) logs are useful for discovering public certificates issued for an organization's domains, including certificates issued by CAs the team was unaware of. However, CT does not list private/internal certificates completely, cannot confirm with certainty which certificates are currently installed, and does not replace an operational inventory.
 
-Quét endpoint có thể phát hiện chứng thư mà dịch vụ thực sự trình bày tại một thời điểm. Kết quả cần được đối chiếu với hostname, SNI, cổng, môi trường và tài sản. Chỉ thực hiện quét trên địa chỉ và hệ thống thuộc phạm vi được phép; tránh suy diễn rằng một endpoint không trả chứng thư nghĩa là không có chứng thư được cấu hình ở một vị trí khác.
+Endpoint scanning can detect the certificate a service actually presents at a given time. Results must be reconciled against hostname, SNI, port, environment, and asset. Scan only addresses and systems within authorized scope; avoid inferring that an endpoint returning no certificate has no certificate configured elsewhere.
 
-## 7. Quy trình xây dựng inventory
+## 7. Inventory Building Process
 
-### Bước 1: Xác định phạm vi
+### Step 1: Define Scope
 
-Xác định ứng dụng, domain, subdomain, API, môi trường cloud, mạng nội bộ, cluster, thiết bị và nhà cung cấp cần kiểm kê. Làm rõ có bao gồm chứng thư TLS, mTLS, user/device, CA, code signing và các chứng thư đặc thù khác hay không.
+Identify applications, domains, subdomains, APIs, cloud environments, internal networks, clusters, devices, and vendors to inventory. Clarify whether TLS, mTLS, user/device, CA, code-signing, and other specialized certificates are included.
 
-Ghi rõ tổ chức sở hữu CA nào, tin cậy CA bên ngoài nào và dịch vụ nào được nhà cung cấp quản lý. Với phần do nhà cung cấp vận hành, xác định thông tin nào có thể truy cập, ai chịu trách nhiệm gia hạn và cơ chế thông báo sự cố.
+Specify which CAs the organization owns, which external CAs it trusts, and which services are vendor-managed. For vendor-operated components, identify accessible information, renewal accountability, and incident notification mechanisms.
 
-### Bước 2: Thu thập từ nguồn có thẩm quyền
+### Step 2: Collect from Authoritative Sources
 
-Lấy dữ liệu từ CA, cloud certificate manager, gateway, ingress, secret manager, cấu hình máy chủ và service catalog. Ghi nguồn, thời điểm lấy và phạm vi dữ liệu. Không xuất private key để phục vụ kiểm kê; metadata công khai và tham chiếu khóa thường đã đủ cho mục đích inventory.
+Pull data from CAs, cloud certificate managers, gateways, ingresses, secret managers, server configs, and service catalogs. Record source, collection time, and data scope. Do not export private keys for inventorying; public metadata and key references are typically sufficient for inventory purposes.
 
-### Bước 3: Chuẩn hóa và loại trùng
+### Step 3: Normalize and Deduplicate
 
-Chuẩn hóa fingerprint, serial, issuer, Subject, SAN, thời gian UTC, tên môi trường và định danh tài sản. Dùng fingerprint để nhận diện cùng một nội dung chứng thư khi dữ liệu đến từ nhiều nguồn. Giữ lại quan hệ giữa một chứng thư và nhiều vị trí triển khai thay vì xóa các bản ghi vị trí như bản trùng.
+Normalize fingerprints, serials, issuers, Subjects, SANs, UTC timestamps, environment names, and asset identifiers. Use fingerprints to recognize identical certificate contents across multiple sources. Preserve the relationship between one certificate and multiple deployment locations instead of deleting location records as duplicates.
 
-### Bước 4: Gắn tài sản và chủ sở hữu
+### Step 4: Link Assets and Owners
 
-Liên kết chứng thư với hostname, service ID, load balancer, API, workload, thiết bị hoặc pipeline. Gán owner có khả năng gia hạn, thay thế, xử lý cảnh báo và xác nhận nhu cầu. Nếu không xác định được owner, ghi trạng thái cần điều tra và chuyển vào quy trình xử lý tài sản mồ côi.
+Link certificates to hostnames, service IDs, load balancers, APIs, workloads, devices, or pipelines. Assign an owner capable of renewing, replacing, handling alerts, and confirming needs. If no owner can be identified, mark the record as needing investigation and route it into orphaned-asset handling.
 
-### Bước 5: Đánh giá cấu hình và mức độ quan trọng
+### Step 5: Evaluate Configuration and Criticality
 
-Kiểm tra SAN, EKU, Key Usage, issuer, chain, thuật toán, thời hạn, vị trí triển khai và mức phơi lộ của dịch vụ. Xác định chứng thư nào bảo vệ dịch vụ trọng yếu, danh tính đặc quyền hoặc nhiều hệ thống cùng lúc.
+Inspect SAN, EKU, Key Usage, issuer, chain, algorithms, validity period, deployment locations, and service exposure. Identify which certificates protect critical services, privileged identities, or many systems simultaneously.
 
-### Bước 6: Ghi nhận trạng thái và hành động
+### Step 6: Record Status and Actions
 
-Đánh dấu chứng thư đang hoạt động, sắp hết hạn, không hợp lệ, đã thu hồi, đã thay thế, không còn sử dụng hoặc chưa xác minh. Gắn người xử lý và hạn hoàn thành cho phát hiện cần khắc phục.
+Flag certificates as active, expiring soon, invalid, revoked, replaced, unused, or unverified. Assign handlers and completion deadlines for findings requiring remediation.
 
-### Bước 7: Đối chiếu và duy trì
+### Step 7: Reconcile and Maintain
 
-So sánh inventory với các nguồn định kỳ và sau thay đổi kiến trúc. Tìm chứng thư mới chưa đăng ký, chứng thư trong inventory không còn được quan sát, hostname mới, vị trí triển khai chưa biết hoặc thay đổi owner. Ghi lại chênh lệch và quyết định xử lý.
+Compare the inventory against sources periodically and after architectural changes. Look for newly unregistered certificates, inventory certificates no longer observed, new hostnames, unknown deployment locations, or owner changes. Record discrepancies and remediation decisions.
 
-## 8. Quản lý khóa riêng
+## 8. Managing Private Keys
 
-Chứng thư chứa khóa công khai; khóa riêng tương ứng được dùng để chứng minh quyền kiểm soát danh tính hoặc ký dữ liệu. Ai có khóa riêng có thể thực hiện các thao tác mà hệ thống chấp nhận từ danh tính đó, tùy mục đích chứng thư và chính sách xác minh.
+A certificate contains a public key; the corresponding private key proves identity control or signs data. Anyone holding the private key can perform actions accepted by systems for that identity, depending on the certificate's purpose and verification policies.
 
-Các nguyên tắc bảo vệ khóa:
+Key protection principles:
 
-- Tạo khóa trong môi trường được kiểm soát và ưu tiên tạo tại nơi sử dụng hoặc trong HSM/KMS khi kiến trúc hỗ trợ.
-- Không commit private key vào repository, image, artifact, ticket, tài liệu hoặc log.
-- Hạn chế quyền đọc và sử dụng khóa theo danh tính workload hoặc nhóm vận hành được chỉ định.
-- Tách quyền quản trị khóa khỏi quyền sử dụng khóa khi phù hợp.
-- Dùng mã hóa và cơ chế bảo vệ phù hợp cho keystore; quản lý mật khẩu keystore như secret.
-- Theo dõi hoạt động truy cập, xuất, ký và thay đổi chính sách khóa.
-- Có quy trình backup, khôi phục, xoay vòng và thu hồi theo yêu cầu của loại khóa.
-- Không tái sử dụng một khóa riêng cho nhiều mục đích hoặc nhiều dịch vụ nếu điều đó làm tăng phạm vi ảnh hưởng.
+- Generate keys in controlled environments and prefer generating them in place or inside an HSM/KMS when supported by the architecture.
+- Never commit private keys into repositories, images, artifacts, tickets, documentation, or logs.
+- Restrict read and usage permissions on keys to designated workload identities or operations teams.
+- Separate key administration permissions from key usage permissions where appropriate.
+- Use encryption and proper protection for keystores; manage keystore passwords as secrets.
+- Monitor key access, export, signing, and policy modification activities.
+- Maintain backup, recovery, rotation, and revocation processes suited to each key type.
+- Do not reuse a single private key across multiple purposes or multiple services if doing so expands blast radius.
 
-Nếu một chứng thư được triển khai trên nhiều máy chủ bằng cùng một private key, cần biết chính xác các bản sao khóa nằm ở đâu và ai có thể truy cập. Khi một máy chủ bị xâm nhập, nhóm phải đánh giá mọi vị trí dùng chung khóa đó. Với hệ thống có thể hỗ trợ, cấp chứng thư và khóa riêng riêng cho từng workload sẽ giúp giới hạn phạm vi khi một khóa bị lộ.
+If a certificate is deployed across multiple servers using the same private key, know exactly where copies of the key reside and who can access them. When one server is compromised, the team must evaluate every location sharing that key. Where systems allow, issuing separate certificates and private keys per workload limits scope if a key is leaked.
 
-## 9. Vòng đời chứng thư
+## 9. Certificate Lifecycle
 
-Chứng thư có thời hạn hiệu lực. Vòng đời cần bao gồm yêu cầu cấp, phê duyệt, tạo khóa, cấp phát, triển khai, giám sát, gia hạn, thu hồi và đóng hồ sơ.
+Certificates have a finite validity period. The lifecycle must cover request, approval, key generation, issuance, deployment, monitoring, renewal, revocation, and record closure.
 
 ```mermaid
 flowchart TD
-    A[Yêu cầu chứng thư] --> B[Xác minh chủ sở hữu và tên]
-    B --> C[Tạo khóa và CSR]
-    C --> D[CA cấp chứng thư]
-    D --> E[Kiểm tra SAN, EKU, chain và thời hạn]
-    E --> F[Triển khai và xác minh dịch vụ]
-    F --> G[Giám sát và lập lịch gia hạn]
-    G -->|Đến kỳ gia hạn| H[Cấp chứng thư mới]
-    H --> I[Triển khai, kiểm thử và xác nhận]
-    I --> J[Thu hồi hoặc ngừng chứng thư cũ khi phù hợp]
-    G -->|Không còn nhu cầu / bị xâm phạm| J
-    J --> K[Cập nhật inventory và bằng chứng]
+    A[Certificate request] --> B[Verify owner and name]
+    B --> C[Generate key and CSR]
+    C --> D[CA issues certificate]
+    D --> E[Check SAN, EKU, chain, and validity]
+    E --> F[Deploy and verify service]
+    F --> G[Monitor and schedule renewal]
+    G -->|Renewal window reached| H[Issue new certificate]
+    H --> I[Deploy, test, and confirm]
+    I --> J[Revoke or retire old certificate when appropriate]
+    G -->|No longer needed / compromised| J
+    J --> K[Update inventory and evidence]
 ```
 
-### 9.1. Cấp phát
+### 9.1. Issuance
 
-Yêu cầu cấp cần xác định mục đích, tên hoặc danh tính, môi trường, chủ sở hữu, CA/profile phù hợp, thời hạn, vị trí triển khai và cơ chế gia hạn. CA hoặc hệ thống tự động cần xác minh quyền kiểm soát tên hoặc danh tính theo chính sách trước khi cấp.
+An issuance request must specify purpose, names or identities, environment, owner, appropriate CA/profile, validity period, deployment locations, and renewal mechanism. The CA or automated system must verify control over the name or identity per policy prior to issuance.
 
-Không nên cấp chứng thư chỉ vì người yêu cầu có thể tạo CSR. Cần xác minh họ có quyền yêu cầu chứng thư cho hostname, dịch vụ hoặc vai trò đó. Profile cấp phát nên giới hạn SAN, EKU, Key Usage, thời hạn và loại khóa theo mục đích.
+Certificates should not be issued solely because a requester can generate a CSR. Verify they are authorized to request a certificate for that hostname, service, or role. Issuance profiles should constrain SAN, EKU, Key Usage, lifetime, and key type by purpose.
 
-### 9.2. Triển khai và xác minh
+### 9.2. Deployment and Verification
 
-Sau khi cài chứng thư, kiểm tra dịch vụ thực sự trình bày đúng fingerprint, SAN, chain và thời hạn dự kiến. Kiểm tra trên từng điểm kết thúc, bao gồm listener phụ, endpoint IPv4/IPv6, hostname alias và đường truy cập qua CDN hoặc load balancer nếu có.
+After installing a certificate, verify the service actually presents the expected fingerprint, SAN, chain, and validity. Check every termination point, including secondary listeners, IPv4/IPv6 endpoints, hostname aliases, and CDN or load balancer paths if present.
 
-Đối với mTLS, kiểm tra cả chứng thư client và server, trust store của hai phía, quy tắc ánh xạ danh tính và quyền sau xác thực. Kết nối TLS thành công không tự chứng minh rằng client đã được cấp quyền nghiệp vụ phù hợp.
+For mTLS, verify both client and server certificates, both sides' trust stores, identity mapping rules, and post-authentication authorization. A successful TLS connection does not automatically prove the client holds appropriate business permissions.
 
-### 9.3. Gia hạn và thay thế
+### 9.3. Renewal and Replacement
 
-Gia hạn nên bắt đầu đủ sớm để có thời gian xử lý lỗi CA, DNS validation, thay đổi cấu hình, phân phối đến nhiều node và kiểm thử. Với chứng thư tự động, cần giám sát cả quá trình cấp mới lẫn việc triển khai thành công; việc CA đã cấp chứng thư mới không có nghĩa dịch vụ đã nạp chứng thư đó.
+Renewal should start early enough to allow time for handling CA errors, DNS validation, configuration changes, distribution across nodes, and testing. For automated certificates, monitor both re-issuance and successful deployment; the CA having issued a new certificate does not mean services have loaded it.
 
-Khi thay chứng thư, xác minh chuỗi tin cậy và khả năng tương thích của client. Nếu thay CA hoặc intermediate, có thể cần cập nhật trust store trước khi triển khai leaf certificate mới. Theo dõi thời gian chuyển tiếp để tránh gián đoạn do một số node vẫn trình bày chứng thư cũ.
+When replacing a certificate, verify the trust chain and client compatibility. If changing CAs or intermediates, trust stores may need updating before deploying the new leaf certificate. Monitor transition periods to prevent outages caused by some nodes still presenting the old certificate.
 
-### 9.4. Thu hồi
+### 9.4. Revocation
 
-Thu hồi cần được cân nhắc khi khóa riêng bị lộ, chứng thư cấp sai, danh tính không còn hợp lệ hoặc tài sản ngừng sử dụng theo chính sách. Cơ chế có thể gồm CRL, OCSP hoặc cơ chế thu hồi riêng của nền tảng. Hiệu lực phụ thuộc vào việc client có kiểm tra và xử lý trạng thái thu hồi như thế nào; một số client có thể cache hoặc có hành vi soft-fail khi dịch vụ kiểm tra không sẵn sàng.
+Revocation should be considered when a private key is compromised, a certificate is misissued, an identity is no longer valid, or an asset is retired per policy. Mechanisms may include CRL, OCSP, or platform-specific revocation methods. Effectiveness depends on how clients check and handle revocation status; some clients may cache responses or soft-fail when checking services are unavailable.
 
-Do đó, khi thu hồi chứng thư, không chỉ gửi yêu cầu đến CA. Cần xác định các dịch vụ và client chấp nhận chứng thư đó, triển khai chứng thư thay thế hoặc cấu hình trust mới, cập nhật trust store nếu cần, kiểm tra trạng thái thu hồi ở các điểm liên quan và xác nhận chứng thư cũ không còn được trình bày.
+Therefore, when revoking a certificate, do not merely submit a request to the CA. Identify services and clients trusting that certificate, deploy replacement certificates or new trust configs, update trust stores if needed, check revocation status at relevant points, and confirm the old certificate is no longer presented.
 
-## 10. Theo dõi thời hạn và cấu hình
+## 10. Monitoring Expiration and Configuration
 
-Theo dõi ngày hết hạn là yêu cầu tối thiểu, nhưng inventory tốt cần theo dõi cả thay đổi và cấu hình.
+Tracking expiration dates is the minimum requirement, but a good inventory monitors both changes and configurations.
 
-Các cảnh báo nên bao gồm:
+Alerts should cover:
 
-- Chứng thư sẽ hết hạn trong các ngưỡng thời gian do tổ chức quy định.
-- Chứng thư đã hết hạn nhưng vẫn được trình bày hoặc được tham chiếu trong cấu hình.
-- Chứng thư mới được phát hiện nhưng chưa có owner hoặc chưa có bản ghi.
-- Fingerprint trên endpoint thay đổi ngoài lịch triển khai.
-- SAN không khớp hostname được sử dụng hoặc có tên ngoài phạm vi dự kiến.
-- Issuer hoặc chain thay đổi ngoài kế hoạch.
-- Thuật toán, tham số khóa, Key Usage hoặc EKU không đáp ứng baseline.
-- Chứng thư wildcard hoặc chứng thư dùng chung xuất hiện ở nhiều vị trí hơn dự kiến.
-- Chứng thư đã thu hồi vẫn được sử dụng hoặc còn được chấp nhận ở một số client.
-- Khóa riêng hoặc keystore bị truy cập, xuất hoặc thay đổi bất thường.
+- Certificates expiring within organization-defined time thresholds.
+- Expired certificates still being presented or referenced in configurations.
+- Newly discovered certificates without owners or records.
+- Endpoint fingerprint changes outside deployment schedules.
+- SANs not matching used hostnames or containing unexpected names.
+- Unplanned issuer or chain changes.
+- Algorithms, key parameters, Key Usage, or EKU failing to meet baselines.
+- Wildcard or shared certificates appearing in more locations than expected.
+- Revoked certificates still in use or accepted by some clients.
+- Abnormal access, export, or modification of private keys or keystores.
 
-Ngưỡng cảnh báo cần tính đến thời gian cấp, triển khai và kiểm thử. Ví dụ, một chứng thư dùng cho nhiều node hoặc thiết bị có thể cần thời gian gia hạn dài hơn một chứng thư tự động được quản lý tập trung. Mỗi cảnh báo cần có owner, hướng xử lý và đường escalations nếu gần hết hạn mà chưa được thay thế.
+Alert thresholds must factor in issuance, deployment, and testing lead times. For example, a certificate used across many nodes or devices may need a longer renewal window than a centrally managed automated certificate. Each alert needs an owner, remediation playbook, and escalation path if approaching expiration without replacement.
 
-## 11. Đánh giá mức độ ưu tiên của chứng thư
+## 11. Prioritizing Certificates
 
-Không phải mọi chứng thư đều có cùng mức độ quan trọng. Có thể ưu tiên theo các yếu tố:
+Not all certificates hold equal importance. Prioritization can consider these factors:
 
-| Yếu tố | Câu hỏi đánh giá |
+| Factor | Assessment Question |
 |---|---|
-| Phơi lộ | Chứng thư bảo vệ dịch vụ Internet-facing, mạng nội bộ hay thiết bị giới hạn? |
-| Giá trị dịch vụ | Nếu chứng thư lỗi hoặc hết hạn, chức năng kinh doanh nào bị gián đoạn? |
-| Phạm vi sử dụng | Một chứng thư/khóa được dùng ở một node hay nhiều dịch vụ, tenant và môi trường? |
-| Quyền danh tính | Chứng thư đại diện danh tính server, client, workload, thiết bị hay CA? |
-| Dữ liệu và quyền phía sau | Kết nối được bảo vệ cho phép truy cập dữ liệu hoặc thao tác nào? |
-| Khả năng thay thế | Có thể cấp và triển khai chứng thư mới nhanh chóng không? |
-| Phát hiện | Có theo dõi expiry, fingerprint, issuer, thu hồi và truy cập khóa không? |
+| Exposure | Does the certificate protect an Internet-facing service, internal network, or restricted device? |
+| Service value | If the certificate fails or expires, which business functions are disrupted? |
+| Usage scope | Is one certificate/key used on one node or across many services, tenants, and environments? |
+| Identity privilege | Does the certificate represent a server, client, workload, device, or CA identity? |
+| Underlying data and permissions | What data or operations does the protected connection allow access to? |
+| Replaceability | Can a new certificate be issued and deployed rapidly? |
+| Detection | Are expiry, fingerprint, issuer, revocation, and key access monitored? |
 
-Chứng thư của root/intermediate CA, code signing, identity provider, API gateway công khai hoặc workload có quyền cao thường cần mức kiểm soát chặt vì phạm vi ảnh hưởng lớn. Chứng thư của một endpoint thử nghiệm có thể ít quan trọng hơn, nhưng vẫn cần quản lý để tránh bị dùng làm điểm tin cậy ngoài dự kiến.
+Root/intermediate CA, code-signing, identity provider, public API gateway, or high-privilege workload certificates generally require strict controls because of their large impact scope. A test endpoint certificate may be less critical, yet still needs management to avoid becoming an unintended trust point.
 
-## 12. Ví dụ: kiểm kê chứng thư cho API công khai và microservices
+## 12. Example: Certificate Inventory for a Public API and Microservices
 
-Giả sử một nền tảng có `api.example.com` đi qua public load balancer, các microservice giao tiếp bằng mTLS và một số workload chạy trong Kubernetes.
+Suppose a platform exposes `api.example.com` through a public load balancer, microservices communicate via mTLS, and several workloads run in Kubernetes.
 
-Nhóm kiểm kê phát hiện:
+The inventory team discovers:
 
-| Chứng thư | Vị trí | Mục đích | Chủ sở hữu | Hành động |
+| Certificate | Location | Purpose | Owner | Action |
 |---|---|---|---|---|
-| Public TLS leaf | Public load balancer | Xác thực `api.example.com` | API platform | Theo dõi expiry, SAN và gia hạn tự động |
-| Internal CA intermediate | PKI service | Cấp chứng thư workload | Security/PKI team | Bảo vệ khóa CA và rà soát profile cấp phát |
-| Workload certificate | Kubernetes service mesh | mTLS giữa Orders và Payments | Platform team | Theo dõi rotation và danh tính workload |
-| Client certificate | Batch integration | Xác thực kết nối đến đối tác | Integration team | Rà soát quyền, owner và lịch thay thế với đối tác |
+| Public TLS leaf | Public load balancer | Authenticate `api.example.com` | API platform | Track expiry, SAN, and automated renewal |
+| Internal CA intermediate | PKI service | Issue workload certificates | Security/PKI team | Protect CA key and review issuance profiles |
+| Workload certificate | Kubernetes service mesh | mTLS between Orders and Payments | Platform team | Monitor rotation and workload identity |
+| Client certificate | Batch integration | Authenticate connection to partner | Integration team | Review permissions, owner, and replacement schedule with partner |
 
-Trong quá trình đối chiếu, nhóm thấy public load balancer đã được gia hạn nhưng một ingress phụ vẫn trình bày fingerprint cũ. Inventory cho phép xác định ingress đó thuộc cluster nào và nhóm nào chịu trách nhiệm. Nhóm kiểm tra cấu hình, cập nhật chứng thư, xác minh chain và hostname trên endpoint, sau đó đánh dấu vị trí triển khai đã đồng bộ.
+During reconciliation, the team sees the public load balancer was renewed while a secondary ingress still presents the old fingerprint. The inventory identifies which cluster owns that ingress and which team is responsible. The team checks configurations, updates the certificate, verifies the chain and hostname on the endpoint, and marks the deployment location synchronized.
 
-Ở luồng mTLS, một workload certificate sắp hết hạn. Nhóm xác minh cơ chế cấp tự động, quyền của service identity và trust bundle trên cả hai dịch vụ. Sau khi rotation, nhóm kiểm tra cả hai phía đã chấp nhận chứng thư mới và chứng thư cũ không còn được dùng. Nhờ gắn chứng thư với service ID và namespace, việc tìm phạm vi thay đổi rõ ràng hơn so với chỉ tìm file trong cluster.
+In the mTLS flow, a workload certificate is nearing expiration. The team verifies the automated issuance mechanism, service identity permissions, and trust bundles on both services. After rotation, the team verifies both sides accept the new certificate and the old one is no longer used. Linking certificates to service IDs and namespaces makes scoping changes clearer than merely searching for files in the cluster.
 
-## 13. Ứng phó khi chứng thư hoặc khóa bị xâm phạm
+## 13. Responding When a Certificate or Key Is Compromised
 
-Dấu hiệu cần điều tra có thể gồm khóa riêng xuất hiện trong repository hoặc log, fingerprint thay đổi không rõ lý do, chứng thư mới được cấp cho hostname lạ, CA cấp chứng thư ngoài profile, hoặc hoạt động ký bất thường.
+Signals requiring investigation may include a private key appearing in a repository or log, unexplained fingerprint changes, a new certificate issued for an unfamiliar hostname, a CA issuing outside profiles, or abnormal signing activity.
 
-Quy trình phản ứng nên bao gồm:
+A response procedure should include:
 
-1. Xác định fingerprint, serial, issuer, SAN, mục đích và các vị trí triển khai của chứng thư liên quan.
-2. Xác định khóa riêng có khả năng bị lộ hay chỉ chứng thư công khai bị sao chép; đánh giá nơi khóa được lưu và các danh tính có quyền sử dụng.
-3. Xác định dịch vụ, client, workload, thiết bị và đối tác đang tin cậy chứng thư hoặc CA liên quan.
-4. Phối hợp với CA/PKI owner để thu hồi chứng thư hoặc vô hiệu hóa danh tính/khóa theo quy trình.
-5. Tạo khóa và chứng thư thay thế theo nguồn đã được xác minh; tránh tái sử dụng khóa nghi bị lộ.
-6. Cập nhật cấu hình, trust store và triển khai thay thế trên tất cả vị trí liên quan.
-7. Kiểm tra endpoint, chain, trạng thái thu hồi và hành vi client sau khi thay thế.
-8. Bảo toàn log, hồ sơ cấp phát, truy cập secret và bằng chứng để điều tra nguyên nhân.
-9. Cập nhật inventory, ghi nhận tác động và xử lý các bản sao hoặc chứng thư còn sót.
+1. Identify the fingerprint, serial, issuer, SAN, purpose, and deployment locations of the involved certificate.
+2. Determine whether the private key may be exposed or only the public certificate was copied; assess where the key is stored and which identities have usage permissions.
+3. Identify services, clients, workloads, devices, and partners trusting the involved certificate or CA.
+4. Coordinate with the CA/PKI owner to revoke the certificate or disable the identity/key per procedure.
+5. Generate replacement keys and certificates from a verified source; avoid reusing a suspected compromised key.
+6. Update configurations, trust stores, and deploy replacements across all involved locations.
+7. Check endpoints, chains, revocation status, and client behavior after replacement.
+8. Preserve logs, issuance records, secret access history, and evidence for root-cause investigation.
+9. Update the inventory, document impact, and clean up remaining copies or certificates.
 
-Nếu CA hoặc khóa intermediate bị xâm phạm, phạm vi ảnh hưởng có thể rộng hơn một chứng thư leaf. Cần phối hợp với người quản lý PKI để đánh giá chứng thư đã cấp từ CA đó, quyết định thay intermediate hoặc trust anchor và triển khai kế hoạch cập nhật trust store. Đây là thay đổi có thể ảnh hưởng nhiều dịch vụ nên cần quản lý theo quy trình sự cố và thay đổi khẩn cấp của tổ chức.
+If a CA or intermediate key is compromised, the impact may extend beyond a single leaf certificate. Coordinate with PKI managers to evaluate certificates issued by that CA, decide on replacing the intermediate or trust anchor, and execute a trust store update plan. Because such changes can affect many services, manage them through organizational incident and emergency change procedures.
 
-## 14. Tự động hóa và chỉ số vận hành
+## 14. Automation and Operational Metrics
 
-Tự động hóa giúp inventory theo kịp chứng thư ngắn hạn, workload động và thay đổi thường xuyên. Có thể kết nối dữ liệu từ CA, cloud certificate manager, ingress, load balancer, secret manager và endpoint scanner vào một danh mục chung.
+Automation helps the inventory keep pace with short-lived certificates, dynamic workloads, and frequent changes. Data from CAs, cloud certificate managers, ingresses, load balancers, secret managers, and endpoint scanners can be fed into a unified catalog.
 
-Các hoạt động có thể tự động hóa:
+Activities suited for automation:
 
-- Khám phá chứng thư mới và phát hiện fingerprint chưa có trong inventory.
-- Chuẩn hóa metadata, tính ngày còn hiệu lực và tạo cảnh báo.
-- Đối chiếu SAN với hostname và tài sản đã đăng ký.
-- Kiểm tra cấu hình chain, EKU, thuật toán và thời hạn theo baseline.
-- Tạo yêu cầu gia hạn hoặc kích hoạt quy trình cấp mới.
-- Theo dõi chứng thư đã cấp nhưng chưa được triển khai hoặc chứng thư cũ còn được trình bày.
-- Ghi nhận trạng thái thu hồi và các vị trí đã thay thế.
-- Phát hiện owner không hợp lệ hoặc bản ghi chưa được xác minh trong chu kỳ.
+- Discovering new certificates and detecting fingerprints absent from the inventory.
+- Normalizing metadata, calculating remaining validity days, and generating alerts.
+- Reconciling SANs against registered hostnames and assets.
+- Checking chain, EKU, algorithm, and validity configurations against baselines.
+- Triggering renewal requests or re-issuance workflows.
+- Tracking issued-but-undeployed certificates or old certificates still presented.
+- Recording revocation states and replaced locations.
+- Detecting invalid owners or records unverified within their review cycle.
 
-Một số chỉ số có thể theo dõi:
+Metrics that can be tracked:
 
-- Tỷ lệ chứng thư đang hoạt động có owner và service ID hợp lệ.
-- Số chứng thư sắp hết hạn theo các ngưỡng thời gian.
-- Số chứng thư hết hạn vẫn đang được trình bày trên endpoint.
-- Số fingerprint mới chưa được giải thích hoặc chưa có trong inventory.
-- Tỷ lệ chứng thư quan trọng được gia hạn và xác minh triển khai tự động.
-- Số chứng thư không rõ owner, không rõ vị trí hoặc không còn mục đích sử dụng.
-- Thời gian trung bình để thay thế chứng thư sau khi phát hiện sự cố.
-- Số trường hợp private key được lưu ngoài hệ thống quản lý khóa được phê duyệt.
+- Percentage of active certificates with valid owners and service IDs.
+- Count of certificates expiring within defined time thresholds.
+- Count of expired certificates still presented on endpoints.
+- Count of unexplained or uninventoried new fingerprints.
+- Percentage of critical certificates with automated renewal and deployment verification.
+- Count of certificates with unknown owners, unknown locations, or no remaining purpose.
+- Mean time to replace a certificate after incident detection.
+- Count of private keys stored outside approved key management systems.
 
-Chỉ số cần phân biệt giữa chứng thư đã cấp, chứng thư đang hoạt động và chứng thư thực sự được endpoint trình bày. Nếu chỉ đếm số chứng thư trong CA, nhóm có thể bỏ sót chứng thư được nhập thủ công hoặc vẫn đang chạy ở một thiết bị chưa được quản lý.
+Metrics must distinguish issued certificates, active certificates, and certificates actually presented by endpoints. Counting only certificates in the CA can miss manually imported certificates or certificates still running on unmanaged devices.
 
-## 15. Những sai lầm thường gặp
+## 15. Common Mistakes
 
-- **Chỉ kiểm kê chứng thư công khai:** bỏ qua mTLS, chứng thư nội bộ, thiết bị, CA và chứng thư ký mã.
-- **Chỉ theo dõi ngày hết hạn:** bỏ qua SAN, chain, EKU, thuật toán, fingerprint, vị trí triển khai và trạng thái thu hồi.
-- **Coi chứng thư và khóa riêng là một:** chứng thư thường có thể chia sẻ để xác minh; khóa riêng phải được bảo vệ và kiểm soát truy cập.
-- **Gom mọi chứng thư cùng hostname thành một bản ghi:** có thể che khuất nhiều fingerprint, khóa, CA hoặc vị trí triển khai khác nhau.
-- **Tin CT logs là danh mục đầy đủ:** CT hỗ trợ khám phá chứng thư công khai nhưng không bao phủ PKI nội bộ hoặc mọi điểm triển khai.
-- **Cho rằng CA đã gia hạn là dịch vụ đã cập nhật:** chứng thư mới có thể chưa được phân phối hoặc nạp vào tất cả node.
-- **Thu hồi nhưng không thay thế và xác minh:** một số client có thể chưa nhận trạng thái thu hồi hoặc vẫn trình bày chứng thư cũ.
-- **Dùng một wildcard hoặc khóa chung quá rộng:** một sự cố có thể ảnh hưởng nhiều hostname và dịch vụ.
-- **Không quản lý CA nội bộ:** khóa root/intermediate và profile cấp phát có thể tạo phạm vi ảnh hưởng rất lớn.
-- **Không gỡ chứng thư khi tài sản ngừng hoạt động:** chứng thư, trust relationship và quyền liên quan vẫn có thể tồn tại.
+- **Inventorying only public certificates:** omitting mTLS, internal, device, CA, and code-signing certificates.
+- **Tracking only expiration dates:** ignoring SAN, chain, EKU, algorithms, fingerprints, deployment locations, and revocation status.
+- **Treating certificates and private keys as identical:** certificates can generally be shared for verification; private keys must be protected and access-controlled.
+- **Collapsing all certificates with the same hostname into one record:** can obscure multiple distinct fingerprints, keys, CAs, or deployment locations.
+- **Trusting CT logs as a complete catalog:** CT aids public certificate discovery but does not cover internal PKI or all deployment points.
+- **Assuming CA renewal means services are updated:** the new certificate may not yet be distributed or loaded on all nodes.
+- **Revoking without replacing and verifying:** some clients may not receive revocation status or may still be presented the old certificate.
+- **Using an overly broad wildcard or shared key:** a single incident can impact many hostnames and services.
+- **Failing to govern internal CAs:** root/intermediate keys and issuance profiles can create massive impact scopes.
+- **Failing to remove certificates when assets retire:** certificates, trust relationships, and associated permissions can linger.
 
-## 16. Checklist certificate inventory
+## 16. Certificate Inventory Checklist
 
-- [ ] Đã xác định phạm vi chứng thư công khai, nội bộ, client, workload, thiết bị, CA và ký mã chưa?
-- [ ] Mỗi chứng thư có fingerprint, serial, Subject, SAN, issuer, chain và thời hạn chưa?
-- [ ] Đã ghi Key Usage, EKU, thuật toán và profile cấp phát chưa?
-- [ ] Đã liên kết chứng thư với Asset ID, hostname, service ID, môi trường và vị trí triển khai chưa?
-- [ ] Đã có owner và nhóm vận hành chịu trách nhiệm gia hạn, thay thế và thu hồi chưa?
-- [ ] Khóa riêng có được quản lý qua secret manager, HSM/KMS hoặc cơ chế được phê duyệt không?
-- [ ] Đã phát hiện chứng thư qua CA, cloud manager, gateway, ingress, secret store và nguồn quan sát phù hợp chưa?
-- [ ] Đã theo dõi expiry, SAN, chain, fingerprint, issuer và trạng thái thu hồi chưa?
-- [ ] Quy trình gia hạn có xác minh dịch vụ thực sự nạp chứng thư mới trên mọi vị trí không?
-- [ ] Có quy trình thu hồi, thay khóa, cập nhật trust store và xử lý chứng thư bị xâm phạm không?
-- [ ] Đã rà soát chứng thư mồ côi, wildcard và khóa dùng chung chưa?
-- [ ] Inventory có nguồn dữ liệu, thời điểm xác minh và lịch rà soát rõ ràng không?
+- [ ] Is the scope defined across public, internal, client, workload, device, CA, and code-signing certificates?
+- [ ] Does each certificate record fingerprint, serial, Subject, SAN, issuer, chain, and validity?
+- [ ] Are Key Usage, EKU, algorithms, and issuance profiles recorded?
+- [ ] Is the certificate linked to Asset ID, hostname, service ID, environment, and deployment locations?
+- [ ] Are an owner and operations team assigned accountability for renewal, replacement, and revocation?
+- [ ] Are private keys managed via a secret manager, HSM/KMS, or approved mechanism?
+- [ ] Are certificates discovered via CAs, cloud managers, gateways, ingresses, secret stores, and appropriate observation sources?
+- [ ] Are expiry, SAN, chain, fingerprint, issuer, and revocation status monitored?
+- [ ] Does the renewal process verify that services actually load the new certificate across all locations?
+- [ ] Are processes in place for revocation, key rotation, trust store updates, and compromised certificate handling?
+- [ ] Have orphaned certificates, wildcards, and shared keys been reviewed?
+- [ ] Does the inventory have clear data sources, verification timestamps, and review schedules?
 
-## Kết luận
+## Conclusion
 
-Certificate inventory giúp tổ chức biết những chứng thư nào đang tạo niềm tin giữa ứng dụng, API, workload, thiết bị và dịch vụ bên ngoài. Khi ghi nhận đầy đủ metadata, liên kết chứng thư với tài sản và chủ sở hữu, bảo vệ khóa riêng, theo dõi chuỗi tin cậy và tự động hóa vòng đời, đội ngũ có thể giảm nguy cơ gián đoạn do hết hạn, phát hiện cấu hình hoặc cấp phát bất thường và giới hạn tác động khi chứng thư hay khóa bị xâm phạm.
+A certificate inventory tells the organization which certificates establish trust among applications, APIs, workloads, devices, and external services. By recording complete metadata, linking certificates to assets and owners, protecting private keys, monitoring trust chains, and automating lifecycle workflows, teams can reduce outage risks from expiration, detect abnormal configurations or issuance, and contain impact when certificates or keys are compromised.

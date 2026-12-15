@@ -1,132 +1,132 @@
-# Reveal có phê duyệt: mở hiển thị dữ liệu bị masking đúng quyền và đúng mục đích
+# Approved reveal: unlocking masked data with the right permission and purpose
 
-## 1. Reveal có phê duyệt là gì?
+## 1. What is an approved reveal?
 
-**Reveal có phê duyệt** (approved reveal) là quy trình cho phép **một người hoặc workload được xác thực** xem hoặc sử dụng **giá trị đầy đủ** của một trường dữ liệu vốn được **che mặc định**, nhưng **chỉ sau khi thỏa các điều kiện cấp quyền, mục đích, phạm vi và — khi chính sách yêu cầu — một quyết định phê duyệt độc lập**. Quyền này phải có **thời hạn, dấu vết và khả năng thu hồi**, thay vì một nút “Hiện tất cả” cấp quyền vĩnh viễn.
+**Approved reveal** is a workflow allowing an **authenticated person or workload** to view or use the **full value** of a data field that is **masked by default**, **only after satisfying authorization, purpose, scope, and—when policy requires—an independent approval decision**. This access must be **time-bounded, traceable, and revocable**, rather than a "Show all" button granting permanent access.
 
-Ví dụ, ứng dụng chăm sóc khách hàng hiển thị:
+For example, a customer support application displays:
 
 ~~~text
-Mã đơn: ORD-DEMO-042
-Số liên hệ: ******1234
-Địa điểm giao: [ĐÃ CHE]
-Trạng thái: Đang giao
+Order ID: ORD-DEMO-042
+Contact number: ******1234
+Delivery location: [MASKED]
+Status: In delivery
 ~~~
 
-Nhân viên hỗ trợ đang giải quyết một ticket được phân công có thể cần xem **đúng một số điện thoại** để xác minh thông tin giao. Hệ thống có thể cho gửi yêu cầu reveal với **ticket_ref, order_ref, field_id, purpose, justification**; người có thẩm quyền xem xét nếu cần; backend đánh giá quyền hiện hành trước khi mở dữ liệu. Quyền được cấp chỉ có hiệu lực với **record/field/actor/action** được phê duyệt, trong một khoảng thời gian ngắn. Hết phiên hoặc hết nhiệm vụ, giao diện trở về dạng che.
+A support agent resolving an assigned ticket may need to see **one specific phone number** to verify delivery details. The system can let them submit a reveal request with **`ticket_ref`, `order_ref`, `field_id`, `purpose`, and `justification`**; an authorized reviewer evaluates if required; and the backend checks active permissions before unlocking data. Granted access applies solely to the approved **record/field/actor/action** for a short window. Once the session or task ends, the interface reverts to masked form.
 
-Trong module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**, reveal có phê duyệt là một **control bổ trợ** cho kiểm kê, phân loại/gắn nhãn, mục đích sử dụng, masking, redaction, phân quyền, giới hạn thu thập/chia sẻ, retention và xóa. Nó **không hợp thức hóa** việc thu thập dữ liệu thừa hoặc cho phép dữ liệu đã bị xóa quay trở lại.
+Within the `SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION` module, approved reveal is a **supporting control** alongside inventory, classification/labeling, purpose limitation, masking, redaction, access control, collection/sharing minimization, retention, and deletion. It **never legitimizes** excess data collection or allows deleted data to return.
 
-> **Nguyên tắc:** **Mặc định chỉ hiển thị lượng dữ liệu tối thiểu.** Muốn xem thêm phải có nhu cầu được chứng minh, quyền nghiệp vụ hợp lệ và điều kiện phê duyệt/kiểm soát tương ứng. **Approval không thay thế authorization**; **reveal một lần không mặc nhiên cho quyền export, download hay chia sẻ tiếp**.
+> **Principle:** **Display only the minimum amount of data by default.** Viewing more requires a demonstrated need, valid business authority, and commensurate approval/controls. **Approval does not replace authorization**; **a single reveal does not automatically grant export, download, or onward sharing rights**.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Người học có thể:
+Learners can:
 
-1. Phân biệt **masking, redaction, pseudonymization, encryption/decryption, reveal, unmask và export**.
-2. Xác định trường hợp **không cần reveal** nhờ dùng flag, mã tham chiếu hoặc giá trị đã giảm độ chi tiết.
-3. Thiết kế quyền reveal dựa trên **actor, tenant, object, field, purpose, ticket, mức nhạy cảm, người nhận và thời hạn**.
-4. Phân biệt **request, approval, grant, enforcement, use, audit và revocation**.
-5. Áp dụng **separation of duties, dual control, step-up authentication, just-in-time access** và ngoại lệ khẩn cấp khi phù hợp.
-6. Phòng ngừa **IDOR/BOLA, confused deputy, stale approval, over-reveal, mass enumeration và leakage qua UI/log/cache/API**.
-7. Xây flow chính sách, ví dụ Java/Spring Boot, SQL và test cho reveal có phê duyệt.
-8. Kết nối reveal với **decrypt permission, retention/deletion, bên nhận, backup, data map và dữ liệu kiểm thử**.
+1. Distinguish **masking, redaction, pseudonymization, encryption/decryption, reveal, unmasking, and export**.
+2. Identify cases where **no reveal is needed** by using flags, reference codes, or reduced-granularity values.
+3. Design reveal permissions around **actor, tenant, object, field, purpose, ticket, sensitivity tier, recipient, and duration**.
+4. Distinguish **request, approval, grant, enforcement, use, audit, and revocation**.
+5. Apply **separation of duties, dual control, step-up authentication, just-in-time access**, and emergency exceptions when appropriate.
+6. Prevent **IDOR/BOLA, confused deputy, stale approvals, over-reveal, mass enumeration, and leakage via UI/logs/caches/APIs**.
+7. Build policy flows, Java/Spring Boot examples, SQL, and tests for approved reveals.
+8. Connect reveals with **decrypt permissions, retention/deletion, recipients, backups, data maps, and test data**.
 
-## 2. Masking, redaction và reveal: cần phân biệt trước khi thiết kế
+## 2. Masking, redaction, and reveal: distinctions to make before designing
 
-| Cơ chế | Ý nghĩa | Có thể reveal bản gốc không? | Ví dụ |
-| --- | --- | --- | --- |
-| **Presentation masking** | Che giá trị ở giao diện/response, bản gốc vẫn ở nguồn được bảo vệ. | **Có điều kiện**, nếu nguồn vẫn giữ và actor được phép. | Phone hiển thị ******1234, backend có phone trong kho được quản trị. |
-| **Dynamic data masking** | Hệ thống trả bản đã che tùy role/context, có thể thực hiện ở DB/API. | Chỉ khi policy và nguồn cho phép truy cập bản đầy đủ; không tự vì có nút reveal. | Viewer xem email dạng m***@example.test. |
-| **Static masking** | Biến đổi dữ liệu thành một tập dữ liệu đã che, thường phục vụ môi trường thấp hơn. | Không chắc; tập masked có thể không có bản gốc. | Dataset test chứa email giả. |
-| **Redaction đúng nghĩa** | Loại bỏ nội dung khỏi bản phát hành/tài liệu/đầu ra, lý tưởng là **không thể phục hồi từ bản đã phát hành**. | **Không từ chính bản đã redacted** nếu redaction đã loại bỏ nội dung thật; chỉ có thể xin quyền xem **một nguồn gốc khác còn hợp lệ**. | PDF được loại hẳn text nhạy cảm và các lớp ẩn. |
-| **Encryption** | Bảo vệ dữ liệu bằng khóa; ciphertext có thể được giải mã khi có khóa và quyền. | Có thể decrypt khi key và quyền còn hợp lệ, nhưng **decrypt ≠ reveal approval**. | Field AEAD với DEK do KMS quản trị. |
-| **Pseudonymization/tokenization** | Thay định danh bằng mã hoặc ánh xạ. | Có thể đảo ngược nếu tồn tại mapping/key có quyền. | customer_ref thay cho số điện thoại. |
-| **Anonymization thực sự** | Loại khả năng nhận diện theo đánh giá áp dụng. | Không có “reveal danh tính” từ bản đã ẩn danh đúng nghĩa. | Tổng hợp đủ mức không còn khả năng nhận diện trong bối cảnh. |
-| **Export/download** | Tạo bản sao có thể rời vùng kiểm soát. | Là **hành động riêng** phải được duyệt theo recipient/purpose/fields. | CSV chứa phone đã mở hoàn toàn. |
+| Mechanism | Meaning | Can the original be revealed? | Example |
+|---|---|---|---|
+| **Presentation masking** | Obscures values in UI/responses while original remains in a protected store. | **Conditionally**, if source remains and actor is authorized. | Phone displays `******1234`; backend holds phone in governed store. |
+| **Dynamic data masking** | System returns masked versions per role/context at DB/API. | Only if policy and source permit full access; never merely because a reveal button exists. | Viewer sees email as `m***@example.test`. |
+| **Static masking** | Transforms data into a masked dataset, typically for lower environments. | Unlikely; masked dataset may lack originals. | Test dataset contains fake emails. |
+| **True redaction** | Removes content from a release/document/output, ideally **unrecoverable from the released artifact**. | **Not from the redacted release** if content was truly stripped; requires requesting access to a **separate still-valid original source**. | PDF with sensitive text and hidden layers truly stripped. |
+| **Encryption** | Protects data with keys; ciphertext can be decrypted given key and permission. | Decryptable when key and rights are valid, yet **decrypt ≠ reveal approval**. | Field AEAD with KMS-managed DEKs. |
+| **Pseudonymization/tokenization** | Replaces identifiers with codes or mappings. | Reversible if authorized mapping/key exists. | `customer_ref` instead of phone number. |
+| **True anonymization** | Eliminates identifiability per applicable assessment. | No "identity reveal" exists from truly anonymized outputs. | Aggregation sufficient to prevent identification in context. |
+| **Export/download** | Creates a copy that can leave the control boundary. | A **separate action** needing approval by recipient/purpose/fields. | CSV containing fully unmasked phones. |
 
-### Một điểm thường bị nhầm
+### A common point of confusion
 
-Khi PDF được **redaction an toàn** để công bố, một nhân viên không được phép “bấm nút unredact” bản đã phát hành để lấy text. Nếu doanh nghiệp còn **tài liệu gốc** trong kho pháp lý có quyền và retention riêng, một nhu cầu hợp lệ phải được xử lý như **truy cập nguồn gốc có kiểm soát**, không phải khôi phục dữ liệu từ bản redacted.
+When a PDF is **safely redacted** for publication, staff must not "click an unredact button" on the published file to recover text. If the enterprise retains the **original document** in a legal store with separate permissions and retention, valid needs must be handled as **controlled access to the original source**, not recovering data from the redacted release.
 
-Ngược lại, với **presentation masking**, bản gốc có thể đang tồn tại hợp lệ. Reveal thực chất là một **hoạt động đọc giá trị gốc có nâng quyền**, nên phải kiểm soát giống một truy cập dữ liệu nhạy cảm khác.
+Conversely, with **presentation masking**, the original legitimately exists. Reveal is essentially a **privileged read of the original value**, and must be controlled like any other sensitive data access.
 
-### Không coi che một phần là “an toàn tuyệt đối”
+### Never treat partial masking as "absolute safety"
 
-Ngay cả ****1234**, 4 số cuối, ký tự đầu email, mã bưu chính hoặc địa chỉ rút gọn vẫn có thể hỗ trợ liên kết danh tính khi kết hợp nguồn khác. Mức che phù hợp phụ thuộc **mục đích, số lượng record, đối tượng xem, khả năng suy luận**. Không mặc định một mẫu mask chung cho mọi loại dữ liệu.
+Even `****1234`, last 4 digits, email initials, postal codes, or shortened addresses can assist identity linkage when combined with other sources. Appropriate masking depends on **purpose, record count, audience, and inference potential**. Never default one mask across all data types.
 
-## 3. Reveal có phê duyệt giải quyết vấn đề nào?
+## 3. What problem does approved reveal solve?
 
-Một chính sách dữ liệu thực dụng cần cân bằng:
+A pragmatic data policy balances:
 
-- **Hạn chế phơi lộ:** phần lớn tác vụ chỉ cần trạng thái, cờ tồn tại liên hệ, mã tỉnh hoặc vài ký tự để xác nhận.
-- **Nhiệm vụ chính đáng:** một số tác vụ điều phối, hỗ trợ, khắc phục sự cố hoặc xử lý yêu cầu có thể cần giá trị đầy đủ.
-- **Khả năng chịu trách nhiệm:** biết ai yêu cầu, ai duyệt, xem trường nào, trong ngữ cảnh nào, có chuyển tiếp hay không.
-- **Tính hữu hạn:** quyền phải tự kết thúc khi ticket hoàn tất, assignment thay đổi, purpose hết hiệu lực hoặc thời gian cấp quyền kết thúc.
+- **Limiting exposure:** most tasks need only statuses, contact-present flags, province codes, or a few characters for confirmation.
+- **Legitimate tasks:** certain coordination, support, troubleshooting, or request-handling tasks genuinely require full values.
+- **Accountability:** knowing who requested, who approved, which field was viewed, in what context, and whether anything was forwarded.
+- **Finiteness:** permissions must terminate automatically when tickets close, assignments change, purposes expire, or grant durations end.
 
-**Thiết kế sai thường gặp** là cấp role **FULL_CUSTOMER_VIEW** vĩnh viễn cho cả bộ phận chỉ vì đôi khi có một ticket cần xem phone. Một nút reveal có phê duyệt, nếu triển khai ở backend và được giới hạn đúng scope, có thể giảm rủi ro truy cập đại trà.
+A **common flawed design** is giving an entire department a permanent `FULL_CUSTOMER_VIEW` role just because a ticket occasionally needs a phone number. An approved reveal button, if backend-enforced and tightly scoped, curbs broad bulk access.
 
-Tuy vậy, reveal **không phải mặc định bắt buộc mọi lúc**. Với luồng có nhu cầu sử dụng thường xuyên, được kiểm soát bằng quan hệ nghiệp vụ và quyền hẹp, chính sách có thể cho phép **just-in-time reveal không cần con người duyệt từng request**, nhưng vẫn phải có authorization, MFA/step-up khi cần, audit, scope và thời hạn. Mức kiểm soát do **risk assessment** quyết định, không do một danh sách vai trò cố định.
+Still, human approval is **not mandatory every single time**. For frequent, relationship-bounded, tightly permissioned flows, policy may allow **just-in-time policy reveal without human approval per request**, while still enforcing authorization, MFA/step-up when needed, audits, scope, and expiration. Control strength comes from **risk assessment**, not a static list of roles.
 
-## 4. Xác định ranh giới: nhu cầu xem, xử lý và chia sẻ
+## 4. Defining boundaries: viewing, processing, and sharing needs
 
-| Hành động | Người dùng có thể cần gì? | Quyền/phê duyệt tương ứng |
-| --- | --- | --- |
-| **View masked** | Xem số đã che hoặc cờ có liên hệ. | Quyền xem thông tin tối thiểu của record. |
-| **Reveal one field** | Xem full phone của đúng một shipment. | Quyền field/record/purpose và approval nếu policy yêu cầu. |
-| **Reveal multiple fields** | Xem phone và địa điểm của case đặc biệt. | Grant chỉ định từng field; rủi ro cao hơn một field. |
-| **Perform action without reveal** | Gọi người nhận qua gateway hoặc gửi nhắc lịch. | Service được phép xử lý plaintext nội bộ; actor có thể chỉ nhận trạng thái thao tác. |
-| **Copy to clipboard** | Sao chép giá trị đầy đủ. | Hành động egress riêng; nên hạn chế và audit khi phù hợp. |
-| **Print/screenshot/export** | Tạo bản sao khó thu hồi. | Quyền và kiểm soát riêng; UI không thể ngăn tuyệt đối ảnh chụp bằng thiết bị khác. |
-| **Bulk reveal** | Xem hàng trăm/hàng nghìn record. | Quyền riêng với review tác động và giới hạn số lượng/recipient. |
-| **Decrypt at KMS** | Workload dùng key để xử lý field. | Quyền mật mã của service; **không tự cấp quyền xem cho actor**. |
-| **Access original redacted source** | Xin nguồn gốc chưa redaction. | Quyền truy cập tài sản gốc, mục đích, retention và approval riêng. |
+| Action | What might the user need? | Corresponding permission/approval |
+|---|---|---|
+| **View masked** | See masked number or contact-present flag. | Permission to view minimal record details. |
+| **Reveal one field** | View full phone for one exact shipment. | Field/record/purpose permission plus approval if policy requires. |
+| **Reveal multiple fields** | View phone and address for a special case. | Grant enumerating each field; higher risk than one field. |
+| **Perform action without reveal** | Call recipient via gateway or send reminder. | Service processes plaintext internally; actor sees only operation status. |
+| **Copy to clipboard** | Copy full value. | Separate egress action; restrict and audit when appropriate. |
+| **Print/screenshot/export** | Create hard-to-recall copies. | Separate permission and controls; UI cannot stop external device photos. |
+| **Bulk reveal** | View hundreds/thousands of records. | Separate permission with impact review and quantity/recipient caps. |
+| **Decrypt at KMS** | Workload uses key to process field. | Service cryptographic permission; **does not grant actor view rights**. |
+| **Access original redacted source** | Request unredacted original. | Separate source-asset access, purpose, retention, and approval. |
 
-**Không nhập nhằng “reveal to operator” và “send to partner”.** Carrier có thể được phép nhận địa chỉ giao của những đơn được phân công qua một contract; điều đó không tự cho mọi nhân viên xem địa chỉ trên UI hoặc tải tất cả địa chỉ thành CSV.
+**Do not conflate "reveal to operator" with "send to partner."** A carrier may receive delivery addresses for assigned shipments under a contract; that does not grant all staff UI address views or full CSV downloads.
 
-### Ví dụ giảm nhu cầu reveal
+### Example of reducing reveal demand
 
-Nếu Support cần biết **khách đã có email chưa**, thay vì xin reveal full email, server có thể trả **contact_email_present=true** từ dữ liệu đã kiểm soát. Nếu cần xác minh một phần, giá trị mask phù hợp có thể đủ. Quyền reveal full chỉ có ý nghĩa khi **thật sự cần nội dung đầy đủ**, không phải để tiện tay kiểm tra.
+If Support only needs to know **whether a customer has an email on file**, instead of requesting full email reveal, the server can return `contact_email_present=true` from controlled data. If partial verification is needed, an appropriate masked value may suffice. Full reveal makes sense only when **complete content is genuinely required**, not for casual checking.
 
-## 5. Đánh giá dữ liệu và mức nhạy cảm trước khi cho reveal
+## 5. Evaluating data and sensitivity tiers before allowing reveal
 
-Đối với một taxonomy minh họa gồm **Public, Internal, Confidential, Restricted**, quy trình có thể phân tầng:
+For an illustrative taxonomy of **Public, Internal, Confidential, Restricted**, workflows can tier controls:
 
-| Nhãn | Reveal khi nào? | Kiểm soát cần xem |
-| --- | --- | --- |
-| **Public** | Dữ liệu đã được công bố theo phiên bản được duyệt thường không cần reveal riêng. | Phải xác minh đây là **bản công khai đã duyệt**, không phải record nội bộ chưa phân loại. |
-| **Internal** | Khi actor cần xem thêm nội dung nội bộ theo công việc. | Quyền object/role, purpose và kênh phù hợp; có thể không cần human approval cho mọi field. |
-| **Confidential** | Với field như phone, địa chỉ, nội dung case được phép và nhu cầu cụ thể. | Default masking, scope nhỏ, approval/JIT theo rủi ro, step-up, audit và hạn thời gian. |
-| **Restricted** | Chỉ trong workflow rất hẹp nếu chính sách cho phép; nhiều loại secret không nên được reveal tới người dùng. | Deny mặc định, phê duyệt tăng cường, tách chức năng/khóa, không export, review và incident controls khi cần. |
-| **Unknown / unlabeled** | Chưa đủ căn cứ để tự mở full value. | Giữ bảo vệ tạm, phân loại/owner review; không dùng unlabeled như Public. |
+| Label | When to reveal? | Controls to consider |
+|---|---|---|
+| **Public** | Data published under an approved release usually needs no separate reveal. | Verify it is the **approved public version**, not an unclassified internal record. |
+| **Internal** | When actors need extra internal details for work. | Object/role permissions, purpose, and proper channel; human approval may not be needed per field. |
+| **Confidential** | Fields like phone, address, authorized case details for specific needs. | Default masking, narrow scope, risk-based approval/JIT, step-up, audit, and time limits. |
+| **Restricted** | Only in very narrow workflows if policy permits; many secret types should never be revealed to users. | Default deny, enhanced approvals, split functions/keys, no export, reviews, and incident controls when needed. |
+| **Unknown / unlabeled** | Insufficient basis to unlock full values automatically. | Keep under interim protection, classify/owner review; never treat unlabeled as `Public`. |
 
-**Nhãn không tự cấp quyền.** Hai record cùng nhãn Confidential có thể có owner, mục đích và người nhận khác nhau. Một approval cho **case A** không cho phép reveal **case B** chỉ vì cùng mức nhãn.
+**Labels do not grant permissions.** Two `Confidential` records can have different owners, purposes, and recipients. Approval for **Case A** never authorizes revealing **Case B** simply because both share a label.
 
-### Tác động cộng gộp
+### Cumulative impact
 
-Xem một phone có thể ít rủi ro hơn xuất 50.000 phone, dù tất cả đều có nhãn Confidential. Policy cần xem **số record, tần suất reveal, khả năng join dữ liệu, nhóm người bị ảnh hưởng và hậu quả lộ thông tin**. Giới hạn theo request đơn lẻ có thể bị vượt bằng nhiều request nhỏ; cần giám sát **cộng dồn theo actor/workflow/tenant**.
+Viewing one phone carries less risk than exporting 50,000 phones, even though all carry the `Confidential` label. Policies must assess **record counts, reveal frequency, data-join potential, affected populations, and disclosure impact**. Single-request caps can be bypassed by many small requests; monitor **cumulative totals per actor/workflow/tenant**.
 
-## 6. Định nghĩa một yêu cầu reveal có thể thẩm định
+## 6. Defining an evaluable reveal request
 
-Một yêu cầu nên xác định **đủ ngữ cảnh để quyết định**, nhưng không thu thêm nội dung nhạy cảm vào trường justification hoặc ticket nếu không cần.
+A request must capture **enough context to decide**, without collecting extra sensitive content inside justification or ticket fields unnecessarily.
 
-| Thuộc tính | Vai trò | Nguồn/điều kiện tin cậy |
-| --- | --- | --- |
-| **request_ref** | Mã yêu cầu ổn định, chống tạo trùng. | Backend tạo. |
-| **requester_ref** | Người yêu cầu. | Identity đã xác minh, không lấy từ body tự khai. |
-| **tenant_ref** | Phạm vi tenant của dữ liệu. | Server xác định từ record và membership. |
-| **asset_ref, record_ref** | Tài sản và object mục tiêu. | Asset registry, row authorization. |
-| **field_ids** | Những field muốn reveal. | Tập field thuộc schema và contract được duyệt. |
-| **purpose_ref** | Mục đích nghiệp vụ cụ thể. | Purpose/workflow registry, không chỉ chuỗi user tự nhập. |
-| **case_ref / assignment_ref** | Quan hệ đang tồn tại với ticket/job. | Case/assignment system có quyền. |
-| **action** | View full, perform action, export, v.v. | Action registry, không dùng một cờ allow_all. |
-| **justification_code** | Lý do theo danh mục được duyệt. | Rule/approval workflow. |
-| **requested_duration** | Khoảng thời gian muốn có quyền. | Bị giới hạn bởi policy; thời lượng cấp thực tế có thể ngắn hơn. |
-| **recipient/channel** | Plaintext sẽ hiển thị/chuyển tới đâu. | Recipient registry và egress policy. |
-| **risk/label snapshot** | Dữ liệu tại thời điểm yêu cầu để đánh giá. | Registry tin cậy; phải đối chiếu lại khi dùng. |
-| **expiry** | Thời điểm grant tự hết hiệu lực. | Server cấp, không do client tự chọn quá hạn. |
+| Attribute | Role | Trusted source/condition |
+|---|---|---|
+| **`request_ref`** | Stable ID preventing duplicates. | Backend-generated. |
+| **`requester_ref`** | Requesting party. | Verified identity, never from body assertions. |
+| **`tenant_ref`** | Data tenant scope. | Server-resolved from record and membership. |
+| **`asset_ref`, `record_ref`** | Target asset and object. | Asset registry, row authorization. |
+| **`field_ids`** | Fields requested for reveal. | Fields within approved schema and contract. |
+| **`purpose_ref`** | Specific business purpose. | Purpose/workflow registry, not free-form user strings. |
+| **`case_ref` / `assignment_ref`** | Active link to ticket/job. | Authoritative case/assignment system. |
+| **`action`** | View full, perform action, export, etc. | Action registry, no `allow_all` flag. |
+| **`justification_code`** | Reason from approved catalog. | Rule/approval workflow. |
+| **`requested_duration`** | Desired access window. | Capped by policy; actual grant may be shorter. |
+| **`recipient`/`channel`** | Where plaintext displays/transfers. | Recipient registry and egress policy. |
+| **`risk`/`label snapshot`** | Request-time metadata for evaluation. | Trusted registry; must recheck at use time. |
+| **`expiry`** | When grant automatically lapses. | Server-issued, never client-extended. |
 
-### Request minh họa
+### Illustrative request
 
 ~~~json
 {
@@ -141,15 +141,15 @@ Một yêu cầu nên xác định **đủ ngữ cảnh để quyết định**,
 }
 ~~~
 
-**Dữ liệu trên là giả.** Backend không được tin rằng vì request có **purpose_ref** hoặc **case_ref** thì người gọi thật sự được phân công. Nó phải tra nguồn đáng tin và xác minh quyền độc lập. Không chấp nhận field wildcard hoặc tự gán tenant từ body.
+**All data above is fake.** The backend must never trust that because a request carries `purpose_ref` or `case_ref`, the caller is genuinely assigned. It must look up trusted sources and verify permissions independently. Reject field wildcards or client-supplied tenants in the body.
 
-### Justification không nên là nơi chép raw dữ liệu
+### Justifications should not duplicate raw data
 
-Thay vì “Tôi cần xem số 09... của khách ... vì địa chỉ ...”, có thể dùng **reason_code + ticket_ref + nội dung giải thích tối thiểu**. Nếu cần thông tin điều tra chi tiết, lưu ở **case system có quyền** theo retention của nó, không nhân bản vào bảng yêu cầu reveal.
+Instead of "I need to see 09... of customer ... at address ...", use **`reason_code` + `ticket_ref` + minimal explanation**. If detailed investigative notes are needed, store them in an **authorized case system** under its retention rather than copying them into reveal request tables.
 
-## 7. Quyết định reveal phải ghép nhiều tầng quyền
+## 7. Reveal decisions must combine multiple permission layers
 
-Một hệ thống có thể dùng RBAC, ABAC, ReBAC và purpose-based constraints:
+Systems can combine RBAC, ABAC, ReBAC, and purpose-based constraints:
 
 ~~~text
 ALLOW_REVEAL if and only if:
@@ -171,21 +171,21 @@ OTHERWISE:
     DENY_OR_HOLD_WITHOUT_PLAINTEXT
 ~~~
 
-**Approval và authorization phải giao nhau.** Một approver có thể duyệt nhu cầu của ticket nhưng không thể biến người yêu cầu không thuộc tenant thành người có quyền. Tương tự, support role có thể được quyền xử lý ticket nhưng policy vẫn yêu cầu phê duyệt riêng trước khi reveal **full address**.
+**Approval and authorization must intersect.** An approver can endorse a ticket need, yet cannot turn an out-of-tenant requester into an authorized user. Likewise, a support role may handle tickets yet policy still requires separate approval before revealing **full address**.
 
-### RBAC, ABAC và ReBAC
+### RBAC, ABAC, and ReBAC
 
-| Cơ chế | Ví dụ | Chưa giải quyết |
-| --- | --- | --- |
-| **RBAC** | SUPPORT_AGENT có thể tạo reveal request. | Không biết agent đang xử lý ticket nào. |
-| **ABAC** | Field Confidential, actor ở tenant A, request trong giờ làm việc. | Không chứng minh quan hệ với record, approval hợp lệ. |
-| **ReBAC** | Agent được phân công ticket và ticket liên quan đúng shipment. | Không tự cấp quyền mọi field của shipment. |
-| **Approval policy** | Reviewer duyệt phone trong 5 phút cho ticket X. | Không thay KMS IAM, object policy hoặc quyền người nhận. |
-| **KMS IAM** | Service được unwrap DEK của tenant A. | Không biết agent có quyền xem phone của shipment X. |
+| Mechanism | Example | What it does NOT solve alone |
+|---|---|---|
+| **RBAC** | `SUPPORT_AGENT` can submit reveal requests. | Does not know which ticket the agent handles. |
+| **ABAC** | Field `Confidential`, actor in tenant A, request during work hours. | Does not prove record relationship or valid approval. |
+| **ReBAC** | Agent assigned to ticket linked to matching shipment. | Does not grant every field on the shipment. |
+| **Approval policy** | Reviewer approves phone for 5 minutes on ticket X. | Does not replace KMS IAM, object policies, or recipient permissions. |
+| **KMS IAM** | Service may unwrap tenant A's DEK. | Does not know whether the agent may see shipment X's phone. |
 
-## 8. Vòng đời: request, approve, grant, reveal, revoke
+## 8. Lifecycle: request, approve, grant, reveal, revoke
 
-Không nên thiết kế **approved=true** lưu trong hồ sơ khách, vì một cờ như vậy có thể vô tình mở toàn bộ dữ liệu lâu dài. Nên mô hình hóa **yêu cầu/approval/grant** là tài sản nghiệp vụ riêng có vòng đời, scope và retention.
+Avoid storing **`approved=true`** inside customer records, as a persistent flag can accidentally unlock data long-term. Model **requests/approvals/grants** as dedicated business assets with lifecycles, scopes, and retention.
 
 ~~~mermaid
 stateDiagram-v2
@@ -211,75 +211,75 @@ stateDiagram-v2
     Rejected --> [*]
 ~~~
 
-Đây là **mô hình logic**, không giả định mọi hệ phải lưu từng trạng thái thành một row. Điểm bắt buộc là **không có trạng thái nào cho phép bỏ qua kiểm tra điều kiện hiện hành**.
+This is a **logical model**, not an assumption every system persists every state as a row. Mandatory rule: **no state permits skipping active-condition checks**.
 
-### Approval khác grant
+### Approval vs. grant
 
-- **Approval:** người/cơ chế có thẩm quyền xác nhận một nhu cầu/phạm vi có thể được phép.
-- **Grant:** quyền thực thi có điều kiện, có ID, actor, field set, TTL, usage limit và trạng thái hiện hành.
-- **Use/reveal event:** một lần quyền được dùng để hiển thị/tiếp nhận dữ liệu đã mở.
-- **Revocation:** ngăn lần dùng mới và xử lý các phiên/cached content còn tồn tại trong phạm vi kiểm soát.
+- **Approval:** an authorized person/mechanism confirming a need/scope may proceed.
+- **Grant:** a conditional execution right carrying ID, actor, field set, TTL, usage limit, and current status.
+- **Use/reveal event:** a single instance where the grant displays/delivers unlocked data.
+- **Revocation:** blocks new uses and addresses active sessions/cached content within control scope.
 
-Nếu approval được cấp khi ticket còn mở nhưng lúc sử dụng ticket đã đóng, grant phải **không còn đủ điều kiện**. Không dựa chỉ vào thời gian hết hạn.
+If an approval was granted while a ticket was open yet by use time the ticket closed, the grant must **no longer be eligible**. Never rely solely on expiration timestamps.
 
-## 9. Khi nào cần phê duyệt con người, khi nào đủ phê duyệt theo policy?
+## 9. When is human approval needed vs. policy-based approval?
 
-Không phải mọi lượt nhìn dữ liệu cần một manager bấm Approve, nhưng cũng không nên tự động duyệt mọi trường hợp có role phù hợp. Hãy áp **risk-based approval**:
+Not every data view needs a manager clicking Approve, yet neither should every matching role auto-approve. Apply **risk-based approval**:
 
-| Trường hợp | Hướng kiểm soát minh họa |
-| --- | --- |
-| Nhân viên xem masked phone của ticket được giao. | Có thể chỉ cần object authorization, không cần reveal. |
-| Nhân viên reveal một phone để hoàn tất case giao bị lỗi. | Có thể áp policy-based approval/JIT + step-up, field/record hẹp và audit. |
-| Reveal địa chỉ đầy đủ với dữ liệu nhạy cảm hoặc tình huống bất thường. | Human approval độc lập khi mức rủi ro yêu cầu. |
-| Reveal nhiều field của nhiều người. | Review rủi ro/cấp quyền mạnh hơn, hạn mức, giám sát và có thể tách workflow bulk export. |
-| Break-glass trong sự cố có thể ảnh hưởng người dùng. | Quy trình khẩn cấp được phê duyệt trước về nguyên tắc, cấp quyền ngắn hạn, giám sát và hậu kiểm. |
-| Người xin reveal thông tin đã bị xóa đúng quy tắc. | **Không phê duyệt khôi phục chỉ để reveal**; đánh giá lifecycle và quyền theo nguồn còn hợp lệ. |
+| Case | Illustrative control direction |
+|---|---|
+| Staff views masked phone for assigned ticket. | Object authorization alone may suffice; no reveal needed. |
+| Staff reveals one phone to resolve failed delivery. | Policy-based approval/JIT + step-up, narrow field/record, and audit. |
+| Revealing full address with sensitive details or anomalies. | Independent human approval when risk level requires. |
+| Revealing multiple fields across many people. | Stronger risk review/authority, quotas, monitoring, and possibly separate bulk export workflow. |
+| Break-glass during incidents affecting users. | Principled pre-approved emergency workflow, short grant, monitoring, and post-use review. |
+| Requesting reveal of properly deleted data. | **Never approve restoration merely to reveal**; evaluate lifecycle and permissions against valid remaining sources. |
 
-**Không có thời hạn 5 phút hoặc 15 phút áp dụng cho mọi tổ chức.** Ngưỡng phải dựa trên mức nhạy cảm, đặc tính workflow, hậu quả, khả năng thu hồi và khả năng người vận hành hoàn tất nhiệm vụ. Một hạn quá ngắn có thể khuyến khích nhân viên chụp ảnh/ghi ra ngoài; một hạn quá dài tăng exposure. Cần kiểm thử và điều chỉnh với owner.
+**No 5-minute or 15-minute timeout fits every organization.** Thresholds depend on sensitivity, workflow traits, consequences, revocability, and operators' ability to complete tasks. Too short invites photographing/jotting down data; too long widens exposure. Test and tune with owners.
 
-## 10. Separation of duties và phê duyệt độc lập
+## 10. Separation of duties and independent approval
 
-**Segregation/Separation of Duties (SoD)** ngăn một người vừa tự yêu cầu vừa tự duyệt quyền reveal rủi ro cao nếu policy yêu cầu review độc lập.
+**Segregation/Separation of Duties (SoD)** stops one person from both requesting and self-approving high-risk reveals when policy mandates independent review.
 
-### Điều kiện cho approver
+### Conditions for approvers
 
-1. Có **approval authority** cho đúng asset/field/risk tier; không phải ai có role manager cũng duyệt được mọi dữ liệu.
-2. **Không phải requester** đối với nhóm yêu cầu cấm tự duyệt.
-3. Không có xung đột lợi ích theo chính sách; có thể cần reviewer khác tenant/team cho loại dữ liệu đặc biệt.
-4. Nhìn thấy **metadata đủ quyết định** nhưng không nhất thiết được xem plaintext trước khi phê duyệt.
-5. Không thể tự tăng scope/duration/recipient so với yêu cầu nếu workflow không cho phép; thay đổi scope cần một quyết định mới.
-6. Quyết định có **approver_ref, timestamp, policy_version, reason, expiry và grant scope**.
-7. Có đường xử lý khi reviewer không sẵn sàng; không mở wildcard access để bỏ qua quy trình.
+1. Holds **approval authority** for the exact asset/field/risk tier; not every manager can approve all data.
+2. **Is not the requester** for categories banning self-approval.
+3. Free of policy-defined conflicts of interest; special data types may require cross-tenant/team reviewers.
+4. Sees **metadata sufficient to decide** without necessarily seeing plaintext prior to approval.
+5. Cannot unilaterally expand scope/duration/recipient beyond the request if disallowed; scope changes need a new decision.
+6. Decisions record **`approver_ref`, timestamp, `policy_version`, reason, expiry, and grant scope**.
+7. Fallback path exists when reviewers are unavailable; never open wildcard access to bypass workflows.
 
-### Phê duyệt không đồng nghĩa được xem
+### Approval does not equal viewing
 
-Approver có thể cần duyệt một ticket dựa trên **record_ref, field_id và lý do**, chứ không cần decrypt trường đó. Đừng cho quyền reveal tự động chỉ vì một người là approver. Quyền **approve grants** và quyền **view plaintext** là hai quyền riêng.
+An approver can judge a request from **`record_ref`, `field_id`, and reason** without decrypting the field. Never grant automatic reveal permission simply for being an approver. **Approving grants** and **viewing plaintext** are two separate rights.
 
-### Dual control có giới hạn
+### Bounded dual control
 
-Một số trường hợp mức tác động rất cao có thể yêu cầu **hai approver độc lập** hoặc một reviewer chuyên môn. Điều này không có nghĩa mọi số điện thoại cần hai chữ ký; áp khi **mức rủi ro và chính sách** thực sự yêu cầu. Kiểm tra tính độc lập bằng identity, không chỉ hai tài khoản có thể thuộc cùng một người.
+Very high-impact cases may require **two independent approvers** or a domain reviewer. That does not mean every phone number needs two signatures; apply when **risk and policy** truly require it. Verify independence by real identity, not merely two accounts controlled by one person.
 
-## 11. Step-up authentication và quyền gắn với phiên
+## 11. Step-up authentication and session-bound grants
 
-Một session đã đăng nhập từ nhiều giờ trước có thể đủ để xem status nhưng **chưa đủ để reveal Restricted field**. Step-up có thể yêu cầu xác thực lại hoặc yếu tố bổ sung theo mức rủi ro.
+A session logged in hours earlier may suffice for viewing status yet **be insufficient to reveal `Restricted` fields**. Step-up can demand re-authentication or an additional factor based on risk.
 
-### Điều kiện cần cân nhắc
+### Factors to consider
 
-- **Freshness của xác thực**: sự kiện xác thực tăng cường còn trong cửa sổ được duyệt hay không.
-- **Assurance level**: phương thức phù hợp, tránh coi một mã gửi qua kênh dễ chiếm quyền là mặc định đủ cho mọi rủi ro.
-- **Device/session binding**: grant có bị sử dụng ở session khác hoặc thiết bị không tin cậy không?
-- **Action binding**: step-up dành cho **record/field/action** cụ thể, không trở thành mở toàn tài khoản.
-- **Expiry/revocation**: khi session logout, ticket đổi assignment hoặc grant hết hạn, phải từ chối tiếp.
+- **Authentication freshness:** whether the step-up event falls within the approved window.
+- **Assurance level:** suitable methods, avoiding treating easily hijacked channels as sufficient for all risks.
+- **Device/session binding:** can a grant be redeemed on another session or untrusted device?
+- **Action binding:** step-up scopes to a specific **record/field/action**, not unlocking the whole account.
+- **Expiry/revocation:** logout, ticket reassignment, or grant expiry must block further use.
 
-### Không lưu thông tin xác thực trong approval
+### Never store authentication secrets in approvals
 
-Approval record chỉ nên ghi **assurance evidence metadata** phù hợp như thời điểm step-up và loại bằng chứng đã được identity provider xác nhận, **không lưu mật khẩu, OTP hoặc token raw**. Nếu yêu cầu step-up mới, backend phải xác minh qua nguồn tin cậy, không tin cờ **mfa_passed=true** do client gửi.
+Approval records should log only appropriate **assurance evidence metadata** like step-up timestamp and IdP-verified evidence type—**never passwords, OTPs, or raw tokens**. If fresh step-up is required, the backend must verify via trusted sources, never trusting a client-sent **`mfa_passed=true`** flag.
 
-## 12. JIT reveal và grant một lần sử dụng
+## 12. JIT reveal and single-use grants
 
-**Just-in-time (JIT)** chỉ cấp quyền gần thời điểm cần và hủy khi hoàn tất. **Single-use reveal** có thể giới hạn grant dùng một lần, giảm nguy cơ refresh trang hoặc reuse token lâu dài.
+**Just-in-time (JIT)** grants access near the moment of need and terminates upon completion. **Single-use reveal** restricts a grant to one use, cutting risks from page refreshes or long-lived token reuse.
 
-### Các thuộc tính grant
+### Grant attributes
 
 ~~~text
 grant_ref: reveal-grant-demo-091
@@ -297,108 +297,108 @@ session_binding_ref: approved_current_session
 status: ACTIVE
 ~~~
 
-**Token/grant ref không nên chứa plaintext**. Nếu dùng signed token thay vì stateful grant, cần giải quyết **revocation, one-time consumption, race, expiry, actor/session binding, key rotation và replay**; chữ ký hợp lệ không chứng minh assignment hiện còn hiệu lực.
+**Tokens/`grant_ref` must not contain plaintext.** If using signed tokens instead of stateful grants, solve **revocation, one-time consumption, races, expiry, actor/session binding, key rotation, and replay**; a valid signature does not prove an assignment remains active.
 
-### Một lần sử dụng chưa đủ chống screenshot
+### Single-use alone cannot block screenshots
 
-Single-use ngăn backend phục vụ lại nhiều lần nếu được thực thi đúng, **không xóa kiến thức người đã nhìn thấy**. Sau lần reveal, browser có thể giữ plaintext trong DOM, accessibility tree, state, clipboard, extension hoặc ảnh chụp. UI phải hạn chế exposure và hướng dẫn người dùng, nhưng không tuyên bố có thể ngăn tuyệt đối việc chụp nội dung bằng thiết bị bên ngoài.
+Single-use prevents the backend from re-serving data if enforced properly, **yet cannot erase what a viewer already saw**. After reveal, browsers can hold plaintext in DOM, accessibility tree, state, clipboard, extensions, or captures. UI must limit exposure and guide users without promising total prevention of external device photography.
 
-### Race khi hai tab dùng cùng grant
+### Race condition when two tabs redeem the same grant
 
-Nếu **max_uses=1**, hai request đồng thời có thể cùng qua kiểm tra nếu hệ thống chỉ đọc uses còn lại rồi cập nhật sau. Cần **atomic claim/consume** trong storage tin cậy và xử lý idempotency theo thiết kế; không dùng một biến frontend để quyết định grant đã được dùng hay chưa.
+If **`max_uses=1`**, two concurrent requests can both pass a check that reads remaining uses then updates later. Use an **atomic claim/consume** in trusted storage with proper idempotency; never rely on a frontend variable to decide whether a grant was spent.
 
-## 13. Phê duyệt có thể hết hiệu lực trước expiry: TOCTOU
+## 13. Approvals can invalidate before expiry: TOCTOU
 
-**Time-of-check to time-of-use (TOCTOU)** xuất hiện khi điều kiện phê duyệt đúng tại thời điểm request nhưng thay đổi trước lúc reveal.
+**Time-of-check to time-of-use (TOCTOU)** occurs when approval conditions held at request time yet shifted prior to reveal.
 
-### Kịch bản
+### Scenario
 
 ~~~text
-09:00 - Support agent A đang được phân công ticket X.
-09:01 - Approver duyệt reveal recipient_phone cho ticket X.
-09:02 - Ticket X được chuyển sang agent B.
-09:03 - Agent A bấm Reveal khi grant chưa hết hạn.
+09:00 - Support agent A is assigned ticket X.
+09:01 - Approver approves revealing recipient_phone for ticket X.
+09:02 - Ticket X reassigns to agent B.
+09:03 - Agent A clicks Reveal while grant is still unexpired.
 ~~~
 
-**Không nên ALLOW chỉ vì approval chưa hết hạn.** Backend phải kiểm tra **assignment/case state hiện hành** trước khi đọc/decrypt trường dữ liệu. Nếu ticket đã chuyển, grant cần **revoked/invalidated** hoặc được đánh giá lại; approval cũ không tự chuyển quyền sang actor mới.
+**Never `ALLOW` solely because the approval has not expired.** The backend must verify **current assignment/case state** before reading/decrypting fields. Once reassigned, the grant must be **revoked/invalidated** or re-evaluated; old approvals do not transfer rights or linger for departed assignees.
 
-### Những thay đổi cần revalidate
+### Changes requiring revalidation
 
-| Thay đổi | Hành vi cần xem |
-| --- | --- |
-| Ticket đóng/chuyển assignee. | Ngừng grant liên quan hoặc reauthorize với quan hệ mới. |
-| Record đổi tenant/owner hoặc phiên bản. | Không dùng scope của phiên bản cũ để mở bản mới. |
-| Field được nâng nhãn nhạy cảm. | Áp policy mới; có thể cần approval cao hơn. |
-| Purpose hết hiệu lực. | Dừng reveal cho purpose đã kết thúc. |
-| KMS key/grant bị thu hồi. | Không bypass bằng key dự phòng hoặc cached DEK không được duyệt. |
-| Tài liệu gốc bị xóa hoặc hết retention. | Không phục hồi từ bản sao cũ chỉ để đáp ứng grant. |
-| Reviewer bị thu hồi quyền hoặc approval bị điều tra. | Re-evaluate theo chính sách; không tự dựa trên cờ approved lưu lâu. |
-| Recipient/channel thay đổi. | Cần kiểm tra quyền egress mới; approval hiển thị trên màn hình không cho export. |
+| Change | Behavior to evaluate |
+|---|---|
+| Ticket closed/reassigned. | Terminate related grants or reauthorize under new link. |
+| Record changed tenant/owner or version. | Never use old-version scopes to open new versions. |
+| Field escalated in sensitivity label. | Enforce new policy; may need higher approval. |
+| Purpose ended. | Halt reveals for ended purposes. |
+| KMS key/grant revoked. | Never bypass via fallback keys or unapproved cached DEKs. |
+| Original document deleted or past retention. | Never restore from old copies solely to honor a grant. |
+| Reviewer lost authority or approval under investigation. | Re-evaluate per policy; never trust persistent `approved` flags. |
+| Recipient/channel changed. | Check new egress permissions; screen-view approval does not permit export. |
 
-### Phạm vi một quyết định nên bất biến
+### Grant scopes should be immutable
 
-Nên ràng buộc **requester, tenant, record_ref, field_ids, purpose, action, recipient/channel, max uses, expiry, asset/policy version** khi cấp grant. Muốn tăng từ phone sang cả address hoặc từ UI reveal sang CSV export phải có **yêu cầu/approval khác**, không tự sửa một grant đang active.
+Bind **requester, tenant, `record_ref`, `field_ids`, purpose, action, recipient/channel, max uses, expiry, and asset/policy version** at grant issuance. Expanding from phone to address or from UI reveal to CSV export requires a **new request/approval**, never mutating an active grant.
 
-## 14. Kiến trúc end-to-end: request, PDP, approval, PEP và dữ liệu gốc
+## 14. End-to-end architecture: request, PDP, approval, PEP, and source data
 
-Thiết kế tốt phân biệt **Policy Decision Point (PDP)** và **Policy Enforcement Point (PEP)**:
+Sound designs separate **Policy Decision Point (PDP)** and **Policy Enforcement Point (PEP)**:
 
-- **PDP** tính quyền dựa trên actor, mục đích, field, ticket, trạng thái approval, classification, thời gian và rủi ro.
-- **Approval workflow** thu nhận quyết định của người có thẩm quyền khi policy cần human approval; nó **không thay PDP**.
-- **PEP** là nơi chặn/cho phép tại API hoặc nghiệp vụ trước khi **load/decrypt hoặc trả giá trị gốc**.
-- **Data gateway** chỉ đọc **đúng trường được phê duyệt** của record thuộc quyền, có thể gọi KMS nếu lưu ciphertext.
-- **Response/egress gate** chỉ trả full/masked value theo action, kiểm soát cache và quyền người nhận.
-- **Audit** ghi quyết định/lần dùng với metadata tối thiểu; không lưu plaintext để chứng minh đã reveal.
+- **PDP** computes permissions from actor, purpose, field, ticket, approval state, classification, time, and risk.
+- **Approval workflow** captures human reviewer decisions when policy demands it; it **does not replace the PDP**.
+- **PEP** blocks/permits at APIs or business logic before **loading/decrypting or returning original values**.
+- **Data gateway** reads **only approved fields** of authorized records, calling KMS when ciphertexts are stored.
+- **Response/egress gate** emits full/masked values per action, enforcing caches and recipient rights.
+- **Audit** logs decisions/uses with minimal metadata, never storing plaintext to prove reveal occurred.
 
 ~~~mermaid
 flowchart TD
-    U["Actor đã xác thực"] --> R["Request reveal: record, fields, purpose"]
+    U["Authenticated actor"] --> R["Request reveal: record, fields, purpose"]
     R --> P["PDP: tenant, relation, label, purpose, risk"]
-    P --> D{"Cần approval độc lập?"}
-    D -- "Không: policy-based JIT" --> G["Issue scoped grant"]
-    D -- "Có" --> A["Approval task: metadata tối thiểu"]
-    A --> V{"Approver hợp lệ & đồng ý?"}
-    V -- "Không" --> X["Deny / no plaintext"]
-    V -- "Có" --> G
+    P --> D{"Independent approval needed?"}
+    D -- "No: policy-based JIT" --> G["Issue scoped grant"]
+    D -- "Yes" --> A["Approval task: minimal metadata"]
+    A --> V{"Valid approver & agrees?"}
+    V -- "No" --> X["Deny / no plaintext"]
+    V -- "Yes" --> G
     G --> S["Step-up/session + TTL + usage limit"]
     S --> E["PEP revalidate current scope"]
-    E --> Q{"Quyền vẫn hợp lệ?"}
-    Q -- "Không" --> X
-    Q -- "Có" --> C["Atomic claim of grant"]
+    E --> Q{"Permission still valid?"}
+    Q -- "No" --> X
+    Q -- "Yes" --> C["Atomic claim of grant"]
     C --> F["Field-limited source read"]
-    F --> K["KMS/AEAD decrypt nếu cần"]
+    F --> K["KMS/AEAD decrypt if needed"]
     K --> O["Minimal full-value response/action"]
-    O --> Z["UI reveal có giới hạn & no-store"]
+    O --> Z["Bounded UI reveal & no-store"]
     X -. "Reason code" .-> L[("Audit events")]
     C -. "Use metadata" .-> L
     O -. "Action outcome" .-> L
 ~~~
 
-**Sơ đồ là mô hình logic:** cần chọn thứ tự transaction và xử lý lỗi phù hợp với nền tảng. **Atomic claim** ngăn nhiều tab dùng một grant, nhưng nếu bước decrypt hoặc network lỗi sau claim thì phải có **trạng thái lỗi, idempotency và cơ chế xin/retry có quyền**, không tự tái cấp grant vô hạn. Nếu người dùng yêu cầu **thực hiện hành động** thay vì xem full value, nhánh đầu ra nên trả **operation receipt**, không raw field.
+**The diagram is a logical model:** pick transaction boundaries and error handling suited to your platform. **Atomic claim** stops multiple tabs from reusing one grant; if decrypt or network fails post-claim, define **error states, idempotency, and authorized re-request/retry mechanisms** rather than infinitely reissuing grants. If users ask to **perform an action** instead of viewing full values, the output branch should return an **operation receipt**, not raw fields.
 
-### Không cho frontend quyết định quyền
+### Never let the frontend decide permissions
 
-Nút Reveal có thể ẩn nếu UI biết policy, nhưng quyết định chính vẫn phải được thực thi tại **API, worker và data gateway**. Người dùng có thể sửa DOM, gọi API trực tiếp, thay request JSON hoặc dùng một client cũ. Client không được cung cấp một cờ **approved=true** để backend tin.
+The Reveal button may hide when the UI knows policy, yet authoritative enforcement sits in **APIs, workers, and data gateways**. Users can edit DOM, call APIs directly, alter request JSON, or run outdated clients. Clients must never send an `approved=true` flag trusted by the backend.
 
-## 15. Thiết kế grant và approval trong database
+## 15. Database design for grants and approvals
 
-Các bảng quản trị reveal có thể lưu metadata tối thiểu:
+Reveal-governance tables store minimal metadata:
 
-| Bảng/đối tượng | Thành phần cần thiết | Không nên lưu |
-| --- | --- | --- |
-| **reveal_requests** | request_ref, requester_ref, tenant/asset/record ref, field set, purpose/case, action, requested duration, policy version, state. | Phone/address gốc hoặc full customer profile. |
-| **reveal_approvals** | request_ref, approver_ref, decision, approved scope/duration, approval time, reason code, review metadata. | Screenshot raw data trước approval. |
-| **reveal_grants** | grant_ref, immutable scope hash/ref, actor/session binding, expiry, max uses, uses, status, version. | Raw plaintext, DEK/KEK, key access token. |
-| **reveal_use_events** | grant_ref, field ID, record ref, actor/workload, decision/result, timestamp, correlation. | Full field value hoặc serialized response. |
-| **field/asset registry** | Field policy, classification, purpose, key mapping, retention schedule ref. | Bí mật người dùng chỉ để lập policy. |
+| Table/object | Necessary fields | Do NOT store |
+|---|---|---|
+| **`reveal_requests`** | `request_ref`, `requester_ref`, tenant/asset/record ref, field set, purpose/case, action, requested duration, policy version, state. | Original phone/address or full customer profiles. |
+| **`reveal_approvals`** | `request_ref`, `approver_ref`, decision, approved scope/duration, approval time, reason code, review metadata. | Raw data screenshots pre-approval. |
+| **`reveal_grants`** | `grant_ref`, immutable scope hash/ref, actor/session binding, expiry, max uses, uses, status, version. | Raw plaintext, DEK/KEK, key access tokens. |
+| **`reveal_use_events`** | `grant_ref`, field ID, record ref, actor/workload, decision/result, timestamp, correlation. | Full field values or serialized responses. |
+| **`field`/`asset registry`** | Field policy, classification, purpose, key mapping, retention schedule ref. | User secrets merely to build policies. |
 
-**Không nhất thiết phải tạo bảng riêng cho mọi mục** nếu kiến trúc khác phù hợp. Nhưng các sự kiện quyết định, phê duyệt, sử dụng và thu hồi phải **phân biệt được**, nhất là lúc đánh giá sự cố hoặc quyền đã được cấp nhưng chưa dùng.
+**Separate tables for every item are not mandatory** if another schema fits. However, decision, approval, usage, and revocation events must stay **distinguishable**, especially during incident investigations or auditing unspent grants.
 
-### SQL minh họa: schema có scope và usage limit
+### Illustrative SQL: schema with scope and usage limits
 
 ~~~sql
--- Ví dụ gần PostgreSQL; cần điều chỉnh theo hệ quản trị và
--- phương án lưu danh sách field ở thiết kế thực.
+-- Near PostgreSQL syntax; adjust for actual DBMS and
+-- field-list storage design.
 CREATE TABLE reveal_grants (
     grant_ref VARCHAR(80) PRIMARY KEY,
     request_ref VARCHAR(80) NOT NULL,
@@ -425,13 +425,13 @@ CREATE TABLE reveal_grants (
 );
 ~~~
 
-Trong thực tế, **field_scope_hash** phải tham chiếu tới một **immutable field allowlist** được lưu và kiểm tra có quyền; chỉ có hash không đủ để biết những field được cấp. **session_binding_ref** không nên là session token thực hay cookie. **TIMESTAMP** và timezone phải được định nghĩa rõ; có thể chọn TIMESTAMP WITH TIME ZONE hoặc mô hình UTC nhất quán theo DB.
+In practice, **`field_scope_hash`** must reference a persisted, permission-checked **immutable field allowlist**; a hash alone cannot tell which fields were granted. **`session_binding_ref`** must never be the raw session token or cookie. **`TIMESTAMP`** and timezones must be explicit, e.g., `TIMESTAMP WITH TIME ZONE` or consistent DB-wide UTC.
 
-### Atomic claim cho một grant một lần dùng
+### Atomic claim for a single-use grant
 
 ~~~sql
--- Ví dụ claim nguyên tử cho single-use reveal,
--- chỉ chạy SAU khi app đã reauthorize actor, record, purpose và field.
+-- Atomic claim example for single-use reveal,
+-- executed ONLY AFTER app reauthorizes actor, record, purpose, and field.
 UPDATE reveal_grants
 SET status = 'CLAIMED',
     uses = uses + 1,
@@ -449,22 +449,22 @@ WHERE grant_ref = :approved_grant_ref
   AND expires_at > :trusted_now;
 ~~~
 
-Nếu **affected rows = 1**, grant đã được claim tại DB. Nếu **0**, không được tự coi là “đã dùng thành công”: có thể hết hạn, bị thu hồi, sai actor, sai asset version hoặc có request đồng thời. Backend **không được trả plaintext** nếu claim thất bại. Một thiết kế mạnh cần ràng buộc thêm **current policy, field allowlist, case/assignment, approval status, recipient** tại PEP, và có kế hoạch xử lý nếu dữ liệu đổi sau claim.
+If **affected rows = 1**, the grant is claimed in the DB. If **0**, never assume "already succeeded": it may be expired, revoked, wrong actor, stale asset version, or concurrent race. The backend **must not return plaintext** if claim fails. Strong designs also bind **current policy, field allowlist, case/assignment, approval status, and recipient** at the PEP, and handle data changes post-claim.
 
-### Consume và lỗi không thuộc một transaction chung
+### Consume and errors do not share a single distributed transaction
 
-Claim DB và decrypt KMS thường không nằm trong một transaction phân tán. Sau claim:
+DB claims and KMS decrypts rarely sit inside one distributed transaction. Post-claim:
 
-- **Decrypt + response thành công**: ghi outcome tối thiểu, chuyển sang CONSUMED khi chính sách một lần dùng.
-- **KMS/DB source lỗi**: ghi FAILED/CONSUMED_WITH_ERROR hoặc trạng thái tương đương; không cho phép replay tùy tiện.
-- **Client mất kết nối sau khi server đã trả plaintext**: không thể chắc client đã đọc; không tự phát lại một raw value chỉ vì client retry.
-- **Grant có nhiều lần dùng**: cần giới hạn uses bằng update nguyên tử và revalidate ở **mỗi lần**.
+- **Decrypt + response succeeds**: log minimal outcome, transition to `CONSUMED` under single-use policy.
+- **KMS/DB source fails**: log `FAILED`/`CONSUMED_WITH_ERROR` or equivalent; disallow arbitrary replays.
+- **Client drops after server sent plaintext**: cannot prove client did not read; never automatically re-send raw on client retry.
+- **Multi-use grants**: cap uses via atomic updates and revalidate on **every use**.
 
-Không giữ transaction mở trong suốt quá trình chờ người duyệt hoặc gọi endpoint bên ngoài. Quyết định transaction, claim token và retry phải do kiến trúc thực tế thiết kế để tránh **double reveal** và mất dữ liệu audit.
+Never hold DB transactions open waiting for human reviewers or external endpoints. Design transactions, claim tokens, and retries explicitly to avoid **double reveals** and lost audit records.
 
-## 16. Spring Boot: tách yêu cầu, phê duyệt và thực thi reveal
+## 16. Spring Boot: separating request, approval, and reveal execution
 
-Một implementation Java/Spring cần tránh controller **nhận keyRef từ client rồi gọi decrypt**. Nên tổ chức theo:
+A Java/Spring implementation must avoid controllers **accepting `keyRef` from clients and calling decrypt**. Structure as:
 
 ~~~text
 RevealRequestController
@@ -481,7 +481,7 @@ RevealUseController
     -> SecurityAudit: metadata only
 ~~~
 
-### 16.1. DTO tối thiểu
+### 16.1. Minimal DTOs
 
 ~~~java
 package com.example.privacy.reveal;
@@ -503,9 +503,9 @@ public record RevealResultDto(
 ) {}
 ~~~
 
-**RevealResultDto** cố ý chứa plaintext vì action mẫu là **VIEW_FULL_ON_SCREEN**; không dùng kiểu này cho log, queue, domain event, cache, export hoặc serialization ở endpoint khác. Trong một API thật phải **validation độ dài, allowlist field và mapping tenant/asset tin cậy**, tránh nhận String tùy ý rồi dùng trong SQL/lookup.
+`RevealResultDto` intentionally carries plaintext because the sample action is `VIEW_FULL_ON_SCREEN`; never pass this type to logs, queues, domain events, caches, exports, or serializers on other endpoints. Real APIs must enforce **length validation, field allowlists, and trusted tenant/asset mappings**, never interpolating arbitrary strings into SQL/lookups.
 
-### 16.2. Service kiểm tra quyền trước decrypt
+### 16.2. Service checking permissions before decrypt
 
 ~~~java
 package com.example.privacy.reveal;
@@ -539,7 +539,7 @@ public class ApprovedRevealService {
         TrustedActor actor,
         String grantRef
     ) {
-        // Đọc scope đã cấp, không cho caller đặt tenant/field/key tùy ý.
+        // Read granted scope; never let caller pick arbitrary tenant/field/key.
         ScopedRevealGrant grant = grants.load(grantRef)
             .orElseThrow(RevealNotAvailableException::new);
 
@@ -548,7 +548,7 @@ public class ApprovedRevealService {
             actor, grant, "VIEW_FULL_ON_SCREEN"
         );
 
-        // Claim chỉ thành công một lần, kiểm tra expiry/version ở storage.
+        // Claim succeeds once, checking expiry/version in storage.
         if (!grants.claimAtomically(scope)) {
             throw new RevealNotAvailableException();
         }
@@ -585,11 +585,11 @@ public class ApprovedRevealService {
 }
 ~~~
 
-**Đây là code mô tả kiến trúc, không biên dịch độc lập**: **TrustedActor, ScopedRevealGrant, ApprovedRevealScope, RevealPolicyEngine, RevealGrantRegistry, ProtectedFieldRepository, ProtectedFieldEnvelope, AuthorizedDecryptGateway, RevealAudit, RevealNotAvailableException** là abstraction giả định. Cần triển khai rõ transaction/atomic claim, quyền từng field, allowed key scope, idempotency, error handling và không đưa plaintext vào exception. Trong hệ thực, **catch** nên xử lý cả các lỗi kiểm soát khác bằng cơ chế được phê duyệt, nhưng không log raw value hoặc bao một lỗi mất quyền thành cho phép tiếp tục.
+**This is architectural illustration code, not standalone compilable**: `TrustedActor`, `ScopedRevealGrant`, `ApprovedRevealScope`, `RevealPolicyEngine`, `RevealGrantRegistry`, `ProtectedFieldRepository`, `ProtectedFieldEnvelope`, `AuthorizedDecryptGateway`, `RevealAudit`, and `RevealNotAvailableException` are hypothetical abstractions. Real systems need explicit transaction/atomic claim logic, per-field permissions, allowed key scopes, idempotency, error handling, and zero plaintext in exceptions. In production, `catch` should handle checked/other exceptions under approved mechanisms without logging raw values or turning lost-permission errors into continuation.
 
-**Giới hạn kỹ thuật:** Revalidate giữa khi đọc và decrypt giúp giảm cửa sổ TOCTOU nhưng **không bảo đảm atomicity giữa KMS, database và client**; cần version, event invalidation và policy nhất quán. **finally** có thể đánh dấu claim đã kết thúc ngay cả khi network/client lỗi; đó là hành vi bảo thủ của single-use, không phải framework tự có. Cần định nghĩa cách cấp lại grant hợp lệ khi tác vụ lỗi.
+**Technical limitation:** Revalidating between read and decrypt shrinks the TOCTOU window yet **does not guarantee atomicity across KMS, database, and client**; use versions, event invalidation, and consistent policies. `finally` may mark the claim finished even on network/client failures; that is conservative single-use behavior, not automatic from frameworks. Define valid grant re-issuance workflows when tasks fail.
 
-### 16.3. Controller trả response không được cache
+### 16.3. Controller returning non-cacheable responses
 
 ~~~java
 package com.example.privacy.reveal;
@@ -625,31 +625,31 @@ public class RevealUseControllerExample {
 }
 ~~~
 
-**ApprovedRevealFacade** là abstraction giả định phải lấy actor/session từ nguồn xác thực, không từ request body; route, controller và service cần có **authentication, CSRF protections phù hợp với cơ chế session, method authorization và throttling**. **Cache-Control: no-store** giúp yêu cầu các cache tuân thủ không lưu response; nó **không xóa bản sao đã nằm trong browser extension, screenshot, debugger hoặc máy người xem**, và không thay việc tắt body logging ở proxy/APM.
+`ApprovedRevealFacade` is a hypothetical abstraction that must pull actor/session from authenticated context rather than request bodies; routes, controllers, and services require **authentication, session-appropriate CSRF protections, method authorization, and throttling**. `Cache-Control: no-store` instructs compliant caches not to store responses; it **does not remove copies inside browser extensions, screenshots, debuggers, or viewer devices**, nor replace disabling body logging at proxies/APM.
 
-### 16.4. Không dùng lỗi reveal để “debug dữ liệu”
+### 16.4. Never use reveal errors to "debug data"
 
 ~~~java
-// KHÔNG NÊN:
+// DO NOT:
 // log.error("Could not reveal phone {}", plaintext);
 // throw new RuntimeException("Invalid address " + fullAddress);
 
-// ĐÚNG HƯỚNG:
+// BETTER:
 // audit.record(reasonCode, grantRef, recordRef, fieldId, outcome);
 // response.status = "REVEAL_NOT_AVAILABLE";
 ~~~
 
-**Log của exception, SQL tracing và HTTP body capture** cũng cần kiểm tra. Không chỉ tự tin vì controller không gọi logger mà bỏ qua framework/proxy ở những lớp khác.
+**Exception logs, SQL tracing, and HTTP body capture** must also be checked. Never assume controller logger hygiene covers frameworks/proxies in other layers.
 
-## 17. SQL projection: không load toàn hồ sơ rồi mới che
+## 17. SQL projection: never load entire profiles just to mask afterward
 
-Một anti-pattern là **SELECT *** toàn bộ customer record, decrypt tất cả, rồi chỉ gửi một trường được phê duyệt. Nó mở rộng plaintext trong memory, query result, ORM snapshot và đôi khi cache. Với reveal một field, query nên chỉ đọc **encrypted envelope của đúng field**.
+An anti-pattern is `SELECT *` on the entire customer record, decrypting everything, and returning only one approved field. That widens plaintext exposure in memory, query results, ORM snapshots, and possibly caches. For single-field reveals, queries should fetch **only the encrypted envelope of the exact field**.
 
-### Query hạn chế theo tenant/record/case
+### Query constrained by tenant/record/case
 
 ~~~sql
--- Bảng minh họa, tên cột/kiểu dữ liệu tùy hệ thống thực.
--- Identity và tenant từ server, không từ client tự khai.
+-- Illustrative table; column names/types depend on real schema.
+-- Identity and tenant come from server, not client assertions.
 SELECT
     s.tenant_ref,
     s.shipment_ref,
@@ -675,88 +675,88 @@ WHERE s.tenant_ref = :authorized_tenant
   AND t.status = 'OPEN';
 ~~~
 
-SQL này **không đủ tự thân**: phải kiểm tra grant còn hiệu lực, field allowlist, policy purpose, step-up, KMS IAM và egress. Nó minh họa rằng dữ liệu source có thể được lấy **chỉ sau khi giới hạn quan hệ hiện hành và tenant**, thay vì trả cả bảng cho code Java.
+This SQL **is insufficient alone**: also check active grants, field allowlists, purpose policies, step-up, KMS IAM, and egress. It illustrates fetching source data **only after constraining active relationships and tenant**, rather than handing whole tables to Java code.
 
-### Kiểm tra field scope
+### Checking field scope
 
-Không build tên cột từ request không tin cậy như **"SELECT " + requestedField**. Dùng **allowlist mapping** từ field ID được policy duyệt sang query/DTO cụ thể, parameter hóa điều kiện dữ liệu và cấm identifier injection. Một grant cho **recipient_phone** không cho phép gọi một query **support_note_ciphertext** chỉ vì cả hai cùng ở bảng.
+Never build column names from untrusted requests like `"SELECT " + requestedField`. Use an **allowlist mapping** from policy-approved field IDs to explicit queries/DTOs, parameterize predicates, and ban identifier injection. A grant for `recipient_phone` must never permit querying `support_note_ciphertext` merely because both live in the same table.
 
-### Khi chỉ cần xem masked
+### When only masked viewing is needed
 
-Đường **view masked** có thể dùng **masked projection do server tạo theo policy**, nhưng đừng để API public trả cả **phone_ciphertext + wrapped DEK** chỉ vì không phải plaintext. Ciphertext và metadata vẫn có thể nhạy cảm và bị dùng để khai thác đường giải mã nếu có lỗ hổng khác.
+The **view masked** path can use **server-generated masked projections per policy**, yet never let public APIs return `phone_ciphertext + wrapped DEK` simply because it is not plaintext. Ciphertext and metadata remain sensitive and could aid decryption-path exploits if another flaw exists.
 
-## 18. Decrypt permission và reveal approval là hai lớp độc lập
+## 18. Decrypt permissions and reveal approvals are two independent layers
 
-Một hệ thống có thể mã hóa field bằng **AES-GCM** và dùng **envelope encryption**: DEK mã hóa dữ liệu, KEK được quản lý trong KMS. Tại reveal, backend thường cần **quyền KMS Decrypt/Unwrap** để sử dụng key, cộng với **business reveal grant**.
+Systems may encrypt fields via **AES-GCM** and **envelope encryption**: DEKs encrypt data, KEKs reside in KMS. On reveal, the backend typically needs **KMS Decrypt/Unwrap permission** to use keys plus a **business reveal grant**.
 
-### So sánh quyền
+### Comparing permissions
 
-| Câu hỏi | Ai quyết định? |
-| --- | --- |
-| Service có thể gọi KMS Decrypt trên key X? | KMS/IAM/key policy. |
-| Requester được phép xem field Y của record Z? | Application policy / PDP. |
-| Có cần reviewer phê duyệt reveal? | Approval workflow theo risk policy. |
-| Grant còn thời hạn, số lần dùng, assignment? | Grant registry + nguồn nghiệp vụ hiện hành. |
-| Ciphertext đúng tenant/field/version? | Key registry và AEAD/AAD authentication. |
-| Response được chuyển tới browser/recipient nào? | Output/egress policy và PEP. |
-| Được sao chép/export kết quả không? | Quyền riêng cho clipboard, export hoặc sharing. |
+| Question | Who decides? |
+|---|---|
+| Can the service call KMS Decrypt on key X? | KMS/IAM/key policy. |
+| May the requester view field Y of record Z? | Application policy / PDP. |
+| Does reveal need reviewer approval? | Risk-based approval workflow. |
+| Are grant TTL, uses, and assignment still valid? | Grant registry + current business sources. |
+| Does ciphertext match tenant/field/version? | Key registry and AEAD/AAD authentication. |
+| Which browser/recipient gets the response? | Output/egress policy and PEP. |
+| May results be copied/exported? | Separate permissions for clipboard, export, or sharing. |
 
-### AAD không phải approval
+### AAD is not approval
 
-**Additional Authenticated Data (AAD)** có thể ràng buộc ciphertext với **tenant_ref, record_ref, field_id, format_version**. Nếu decrypt với context khác, tag AEAD phải fail. Nhưng **AAD không chứng minh actor có quyền**. Tương tự, KMS encryption context do caller cung cấp không tự chứng minh caller thuộc tenant đó; phải dùng nguồn tin cậy.
+**Additional Authenticated Data (AAD)** binds ciphertexts to **`tenant_ref`, `record_ref`, `field_id`, `format_version`**. Decrypting under a mismatched context must fail the AEAD tag. Yet **AAD does not prove the actor is authorized**. Likewise, caller-supplied KMS encryption context does not prove the caller belongs to that tenant; rely on trusted sources.
 
-### Không tạo “decrypt oracle”
+### Never build a "decrypt oracle"
 
-**Nguy hiểm:** API nhận **ciphertext, key_ref, approved=true** từ client rồi dùng quyền KMS của backend để trả plaintext. Đây là **confused deputy**: service có quyền cao bị caller ít quyền sai khiến. **Hướng đúng:** API nhận business request **record_ref + approved action**, backend tự resolve tenant/field/key theo registry, check quyền rồi thực hiện duy nhất hành động được phép.
+**Dangerous:** API accepts **ciphertext, `key_ref`, `approved=true`** from clients and uses backend KMS privileges to return plaintext. That is a **confused deputy**: a high-privilege service obeys a low-privilege caller. **Right direction:** API receives business request **`record_ref` + approved action**, backend resolves tenant/field/key via registries, verifies permissions, and executes solely the permitted action.
 
-### Khi không cần trả plaintext
+### When returning plaintext is unnecessary
 
-Ví dụ nhân viên cần **xác nhận người nhận đã được liên hệ**, service có thể giải mã phone nội bộ để gọi kênh được phép rồi trả **CONTACT_ATTEMPTED**, chứ không cấp reveal full number. Đây là lựa chọn **tối thiểu hóa** đáng ưu tiên trước khi tạo thêm quyền.
+If staff need to **confirm a recipient was contacted**, the service can decrypt the phone internally to dial via an approved channel and return `CONTACT_ATTEMPTED` instead of revealing the full number. This **minimization** step should take priority before adding reveal rights.
 
-## 19. UI/UX an toàn khi reveal trên màn hình
+## 19. Safe UI/UX during on-screen reveal
 
-Reveal có phê duyệt không chỉ là policy ở backend. Giao diện cần tránh tạo cảm giác **đã thu hồi được dữ liệu** trong khi plaintext vẫn tồn tại ở nhiều nơi.
+Approved reveal is not only a backend policy. Interfaces must avoid creating an illusion of **having recalled data** while plaintext lingers in multiple places.
 
-### Trước khi reveal
+### Before reveal
 
-- Hiển thị **masked value hoặc field label**, không gửi raw value vào HTML rồi ẩn bằng CSS.
-- Giải thích **mục đích, trường, phạm vi và thời hạn** mà người dùng đang xin.
-- Nếu cần step-up, kiểm tra qua identity flow tin cậy, không tin một toggle tại client.
-- Với human approval, chỉ hiển thị trạng thái Pending/Approved/Rejected mà **không preload plaintext**.
+- Display **masked values or field labels**, never embedding raw values in HTML hidden by CSS.
+- Explain **purpose, fields, scope, and duration** being requested.
+- If step-up is needed, verify via trusted identity flows, never a client toggle.
+- During human approval, display only Pending/Approved/Rejected without **preloading plaintext**.
 
-### Trong phiên reveal
+### During reveal session
 
-- Chỉ hiển thị **trường thực sự đã được cấp**, không hiển thị toàn customer card.
-- Đặt **giới hạn phiên hiển thị** và chủ động đóng khi navigation/timeout/assignment change.
-- Cân nhắc **watermark có nội dung metadata** như user/session trên màn hình rủi ro cao; watermark răn đe/truy vết nhưng **không ngăn chụp ảnh**.
-- Hạn chế **copy/print/export** theo quyền độc lập; không tuyên bố có thể ngăn tuyệt đối clipboard hoặc ảnh chụp.
-- Không đưa plaintext vào **URL, title, browser history, analytics events, error messages, localStorage/sessionStorage, service worker cache**.
-- Với screen sharing hoặc hỗ trợ từ xa, xem xét nguy cơ người thứ ba nhìn được màn hình; có quy trình che trước khi chia sẻ nếu phù hợp.
+- Display **only granted fields**, never the full customer card.
+- Enforce **display session limits** and proactively close on navigation/timeout/assignment change.
+- Consider **metadata watermarks** like user/session on high-risk screens; watermarks deter/trace leaks yet **never stop photography**.
+- Restrict **copy/print/export** under independent permissions; never promise absolute blocking of clipboards or cameras.
+- Keep plaintext out of **URLs, titles, browser history, analytics events, error messages, `localStorage`/`sessionStorage`, and service worker caches**.
+- During screen sharing or remote support, evaluate third-party screen visibility risks; enforce pre-share masking procedures if appropriate.
 
-### Sau khi reveal
+### After reveal
 
-- Thay giá trị full bằng masked, xóa state/DOM trong **phạm vi app kiểm soát** và không giữ dữ liệu trong state manager dài hạn.
-- Không coi **xóa DOM** là xóa mọi copy khỏi memory, ảnh chụp, clipboard hoặc thiết bị.
-- Hết grant phải **không cấp response full mới**, kể cả refresh trang hay gọi API trực tiếp.
-- Ghi outcome của lần dùng và có khả năng phát hiện truy cập bất thường.
+- Replace full values with masked text, clear state/DOM within **app-controlled scope**, and avoid keeping data in long-lived state managers.
+- Never treat **DOM clearing** as erasing copies from memory, photos, clipboards, or devices.
+- Expired grants must **never yield fresh full responses**, even on page reload or direct API calls.
+- Log usage outcomes and detect anomalous access.
 
-### Không dùng CSS để mask giá trị gốc
+### Never use CSS to mask source values
 
 ~~~html
-<!-- KHÔNG AN TOÀN: raw value vẫn nằm trong DOM -->
+<!-- UNSAFE: raw value remains in DOM -->
 <span class="masked">0900000000</span>
 
-<!-- HƯỚNG TỐT: server chỉ trả giá trị đã che ở endpoint mặc định -->
+<!-- BETTER: server returns only masked value on default endpoint -->
 <span>******0000</span>
 ~~~
 
-Ví dụ HTML là **minh họa anti-pattern**, không có nghĩa masked suffix này an toàn với mọi dataset. Người dùng có thể inspect DOM, accessibility tree, network response hoặc browser extension; che bằng visual CSS thuần không bảo vệ raw value đã được gửi xuống client.
+This HTML illustrates an **anti-pattern**—not a claim that this masked suffix is safe for every dataset. Users can inspect DOM, accessibility trees, network responses, or browser extensions; visual CSS masking never protects raw values already sent to the client.
 
-## 20. Audit, observability và giới hạn dữ liệu bằng chứng
+## 20. Audit, observability, and limiting evidence data
 
-**Một lần reveal** có thể là sự kiện nhạy cảm. Nếu audit không có gì, khó điều tra overuse; nếu audit lưu full value, nó tạo **kho dữ liệu gốc thứ hai** mà việc masking ban đầu muốn tránh.
+**A reveal action** can be a sensitive event. Without audits, overuse is invisible; if audits store full values, they create a **second raw data store** defeating masking.
 
-### Event metadata đề xuất
+### Proposed event metadata
 
 ~~~json
 {
@@ -782,93 +782,93 @@ Ví dụ HTML là **minh họa anti-pattern**, không có nghĩa masked suffix n
 }
 ~~~
 
-**Dữ liệu hoàn toàn giả.** Metadata vẫn có thể liên kết với cá nhân và tài sản, nên audit phải có **classification, quyền đọc, retention, hạn export và bảo vệ tính toàn vẹn**. Không ghi full phone/address, raw token, DEK, plaintext, request body hoặc screenshot đầy đủ để chứng minh một lần reveal.
+**All data above is completely fake.** Metadata remains linkable to individuals and assets, requiring **classification, read permissions, retention, export caps, and integrity protection**. Never write full phones/addresses, raw tokens, DEKs, plaintext, request bodies, or full screenshots just to prove a reveal happened.
 
-### Ba loại event
+### Three event types
 
-| Sự kiện | Nội dung chính | Không được suy ra |
-| --- | --- | --- |
-| **REQUEST_SUBMITTED** | Có nhu cầu xin xem; scope và lý do. | Dữ liệu đã được xem. |
-| **APPROVED/REJECTED** | Có quyết định của workflow; reviewer, policy version. | Approval chắc chắn đã được dùng. |
-| **GRANT_USED / REVEAL_SUCCEEDED** | Backend đã thực hiện một use theo scope; kết quả. | Người dùng đã đọc/không chụp ảnh, hoặc mọi bản sao đã biến mất sau timeout. |
+| Event | Core content | What must NOT be inferred |
+|---|---|---|
+| **`REQUEST_SUBMITTED`** | Demand to view; scope and reason. | Data was viewed. |
+| **`APPROVED`/`REJECTED`** | Workflow decision; reviewer, policy version. | Approval was definitely redeemed. |
+| **`GRANT_USED` / `REVEAL_SUCCEEDED`** | Backend executed one scoped use; outcome. | User read/did not photograph, or copies vanished after timeout. |
 
-### KMS audit không thay ứng dụng audit
+### KMS audits do not replace application audits
 
-Một KMS có thể chỉ ghi **service account đã unwrap DEK**, không ghi **nhân viên, ticket hay từng field** dùng từ DEK đó. Vì vậy cần liên kết **key operation metadata** với **business use events** mà không đưa plaintext vào log. Nếu cache DEK cho nhiều lần dùng, audit KMS **không bằng** số lần reveal thực tế.
+A KMS often records only **which service account unwrapped a DEK**, not **which employee, ticket, or field** used it. Correlate **key operation metadata** with **business use events** without logging plaintext. If DEKs are cached across uses, KMS audit counts **do not equal** actual reveal counts.
 
-### Chỉ số vận hành đáng theo dõi
+### Operational metrics worth tracking
 
-**Approval rate, rejection rate, request-to-approval latency, grants expired unused, single-use consumption, failed revalidation, step-up failures, reveal count theo actor/workload/field, high-risk bulk attempts, external recipient attempts, break-glass use và audit coverage**. Không đưa giá trị gốc vào metric label hay log để tăng khả năng quan sát.
+**Approval rates, rejection rates, request-to-approval latency, grants expired unused, single-use consumption, failed revalidations, step-up failures, reveal counts by actor/workload/field, high-risk bulk attempts, external recipient attempts, break-glass uses, and audit coverage**. Never put raw values into metric labels or logs to boost observability.
 
-## 21. Reveal và tài liệu đã redaction: một ranh giới đặc biệt
+## 21. Reveal and redacted documents: a special boundary
 
-Với tài liệu PDF, ảnh, hồ sơ đính kèm hoặc bản xuất văn bản, **redaction** thường có mục tiêu **loại dữ liệu khỏi bản công bố**, không chỉ che bằng hình chữ nhật. Nếu dữ liệu đã được redaction đúng cách, người xem không nên có khả năng khôi phục nó từ bản công bố.
+For PDFs, images, attachments, or text exports, **redaction** typically aims to **strip data from the released artifact**, not merely cover it with rectangles. When data is properly redacted, viewers should be unable to recover it from the release.
 
-### Redaction an toàn phải xét các lớp
+### Safe redaction must address all layers
 
-| Thành phần | Sai lầm | Kiểm tra thích hợp |
-| --- | --- | --- |
-| **Text layer** | Vẽ một hình chữ nhật đen lên chữ, text vẫn copy được. | Xóa thật nội dung thuộc vùng redacted khỏi object/text stream. |
-| **OCR layer** | Chỉ che ảnh scan, OCR text phía dưới vẫn chứa dữ liệu. | Kiểm tra và loại nội dung OCR tương ứng. |
-| **Annotations/comments** | Comment chứa tên, email hoặc giá trị gốc. | Rà annotation và phần đính kèm liên quan. |
-| **Metadata/XMP** | Tiêu đề/tác giả/keyword chứa thông tin không nên công bố. | Loại metadata không cần thiết theo contract. |
-| **Embedded files/attachments** | Tệp nhúng vẫn chứa bản chưa redacted. | Kiểm kê và xử lý file nhúng. |
-| **Layers/hidden elements** | Layer ẩn hoặc object bị phủ vẫn tồn tại. | Kiểm tra cấu trúc và xuất bản đã sanitize. |
-| **Revision/history** | Bản lưu trước hoặc phiên bản cloud còn dữ liệu gốc. | Quản trị quyền/version và lịch retention nguồn gốc. |
-| **Thumbnail/preview/search** | Preview hoặc index còn đoạn văn gốc. | Làm sạch hoặc tái tạo từ bản đã redacted. |
+| Component | Mistake | Proper check |
+|---|---|---|
+| **Text layer** | Drawing black boxes over text while text stays copyable. | Truly delete redacted region content from objects/text streams. |
+| **OCR layer** | Masking scanned image while OCR text underneath keeps data. | Inspect and remove matching OCR content. |
+| **Annotations/comments** | Comments holding names, emails, or raw values. | Audit annotations and related attachments. |
+| **Metadata/XMP** | Title/author/keywords exposing confidential info. | Strip unneeded metadata per contract. |
+| **Embedded files/attachments** | Embedded files holding unredacted copies. | Inventory and sanitize embedded files. |
+| **Layers/hidden elements** | Hidden layers or covered objects still present. | Inspect structure and export sanitized version. |
+| **Revisions/history** | Prior saves or cloud versions retaining raw data. | Govern version access and source retention schedules. |
+| **Thumbnails/previews/search** | Previews or indexes retaining raw excerpts. | Purge or regenerate from redacted version. |
 
-**Một nút “Reveal vùng đã che” trên bản PDF công khai không nên được thiết kế nếu redaction thực sự đã loại dữ liệu.** Nếu cần cho người được phép xem nội dung gốc, hãy cấp quyền đối với **tài liệu nguyên bản trong kho Restricted/Confidential còn hợp lệ**, có workflow riêng và không thay đổi bản đã công bố.
+**Never build a "Reveal redacted region" button on a public PDF if true redaction removed the data.** If authorized users need original content, grant access to the **still-valid original document in a Restricted/Confidential store** via a separate workflow without altering the released copy.
 
-### Khi tài liệu chỉ dùng presentation mask
+### When documents use only presentation masking
 
-Nếu tài liệu chỉ hiển thị overlay che nhưng giữ raw text trong tệp, đó **không phải bản redacted an toàn**. Việc cho phép reveal bằng cách tắt overlay là thao tác giao diện, không bảo vệ trước người tải file, copy text hoặc công cụ trích xuất. Đừng dùng cơ chế này cho tài liệu phát hành ra ngoài với yêu cầu redaction.
+If a document only shows a covering overlay while keeping raw text in the file, it is **not a safely redacted document**. Toggling an overlay to reveal is purely a UI action and gives zero protection against downloads, copy-paste, or extraction tools. Never use this for external releases requiring redaction.
 
-### Kiểm thử bản đã redaction
+### Testing redacted documents
 
-Với **fixture dữ liệu giả**, kiểm tra cả **render, copy/paste text, text extraction, PDF structure, OCR, annotation, metadata, embedded file và search index** trước khi công bố. Kiểm thử cần phù hợp định dạng; không dựa chỉ vào ảnh chụp “vùng đã đen” để tuyên bố nội dung không thể truy xuất.
+Using **fake data fixtures**, test **rendering, text copy/paste, text extraction, PDF structure, OCR, annotations, metadata, embedded files, and search indexes** before publishing. Testing must suit the format; never declare content unrecoverable based solely on looking at "blacked-out screenshots."
 
-## 22. Copy, download, print, screenshot và sharing là hành động riêng
+## 22. Copy, download, print, screenshot, and sharing are separate actions
 
-Sau khi value được reveal trên UI, nguy cơ lớn nhất có thể chuyển từ **đọc không đúng quyền** sang **phát tán không kiểm soát**. Quyền **VIEW_FULL_ON_SCREEN** không mặc nhiên là:
+Once a value reveals on UI, the top risk often shifts from **unauthorized reading** to **uncontrolled dissemination**. `VIEW_FULL_ON_SCREEN` does not automatically grant:
 
-- **COPY_FULL_VALUE** vào clipboard.
-- **PRINT_FULL_VIEW** hoặc xuất qua browser print.
-- **EXPORT_CSV/PDF** chứa một hay nhiều trường đầy đủ.
-- **BULK_DOWNLOAD** hoặc chạy API truy xuất hàng loạt.
-- **SHARE_WITH_EXTERNAL_RECIPIENT**.
-- **WRITE_FULL_VALUE_TO_TICKET** hoặc ghi lại trong case note.
+- **`COPY_FULL_VALUE`** to clipboard.
+- **`PRINT_FULL_VIEW`** or printing via browser print.
+- **`EXPORT_CSV`/`PDF`** containing one or more full fields.
+- **`BULK_DOWNLOAD`** or running batch retrieval APIs.
+- **`SHARE_WITH_EXTERNAL_RECIPIENT`**.
+- **`WRITE_FULL_VALUE_TO_TICKET`** or pasting into case notes.
 
-### Policy theo action
+### Policy by action
 
-| Action | Ví dụ | Kiểm soát |
-| --- | --- | --- |
-| **View masked** | Ẩn các ký tự nhạy cảm. | Default, không cần reveal grant. |
-| **Reveal one field** | Full phone của một shipment. | Scoped approval/JIT, bước xác thực, TTL và audit. |
-| **Copy** | Dán phone vào công cụ điều phối được duyệt. | Có thể yêu cầu action riêng hoặc cấm nếu có đường tích hợp trực tiếp. |
-| **Print** | In phiếu giao có trường cần thiết. | Print template/recipient, nhãn, kiểm soát bản giấy, retention. |
-| **Export** | Tạo CSV cho carrier. | Field/row allowlist, tenant/assignment, expiry, storage và recipient. |
-| **Share** | Gửi dữ liệu cho đối tác khác. | Sharing grant riêng, purpose và hợp đồng/điều kiện xử lý. |
+| Action | Example | Control |
+|---|---|---|
+| **View masked** | Hides sensitive characters. | Default; needs no reveal grant. |
+| **Reveal one field** | Full phone of one shipment. | Scoped approval/JIT, authentication step, TTL, and audit. |
+| **Copy** | Paste phone into approved dispatch tool. | Separate action or blocked when direct integration exists. |
+| **Print** | Print delivery slip with needed fields. | Print templates/recipients, labels, paper handling, retention. |
+| **Export** | Generate CSV for carrier. | Field/row allowlist, tenant/assignment, expiry, storage, and recipient. |
+| **Share** | Send data to another partner. | Separate sharing grant, purpose, and contracts/processing terms. |
 
-### Screenshot không thể được ngăn tuyệt đối
+### Screenshots cannot be blocked absolutely
 
-Frontend có thể ẩn nút copy, đặt timeout, không cho in hoặc dùng watermark, nhưng người dùng có thể **chụp ảnh màn hình bằng thiết bị khác**. Vì thế phải giảm **số lượt reveal, số field và thời gian hiển thị**, kết hợp kiểm soát tổ chức, giám sát và trách nhiệm sử dụng. **Không quảng cáo tính năng “chống chụp màn hình tuyệt đối”**.
+Frontends can hide copy buttons, set timeouts, disable printing, or apply watermarks, yet users can **photograph screens with another device**. Therefore minimize **reveal frequency, field count, and display duration**, combined with organizational controls, monitoring, and user accountability. **Never market "100% screenshot-proof" features.**
 
-### Không gửi raw data qua email để xin approval
+### Never email raw data to request approval
 
-Một workflow sai là gửi email: “Bạn có đồng ý để nhân viên xem số 09... và địa chỉ ... không?”. Chính email approval đã **tiết lộ giá trị gốc trước khi phê duyệt**. Task gửi approver nên chứa **metadata/thông tin đã mask đủ quyết định**, link tới case đúng quyền và không dùng token approve không có xác thực.
+A flawed workflow emails: "Do you approve staff viewing 09... and address ...?". The approval email itself **disclosed raw values prior to approval**. Approver tasks should contain **metadata/masked details sufficient to decide**, links to authorized cases, and authenticated approval mechanisms.
 
-## 23. Bản sao, cache và nguy cơ lộ dữ liệu sau reveal
+## 23. Copies, caches, and post-reveal exposure risks
 
-Một lần backend trả raw value có thể tạo ra các bản sao mới. Cần nhìn theo **data map**, không chỉ theo màn hình.
+Every time the backend returns a raw value, new copies can emerge. Look at the **data map**, not just the screen.
 
 ~~~mermaid
 flowchart LR
     S[("Protected source / encrypted field")] --> A["Authorized reveal service"]
     A --> UI["Browser memory / DOM"]
-    A -. "Nguy cơ body capture" .-> L[("Proxy / APM / logs")]
-    UI -. "Nguy cơ" .-> B[("Clipboard / screenshot / downloads")]
-    UI -. "Nguy cơ" .-> C[("Cache / local storage / extensions")]
-    A -. "Nếu sai workflow" .-> Q[("Queue / retry / DLQ")]
+    A -. "Risk of body capture" .-> L[("Proxy / APM / logs")]
+    UI -. "Risk" .-> B[("Clipboard / screenshot / downloads")]
+    UI -. "Risk" .-> C[("Cache / local storage / extensions")]
+    A -. "If wrong workflow" .-> Q[("Queue / retry / DLQ")]
     A --> E["Policy-controlled action/recipient"]
     E --> R[("Recipient storage / backup")]
     A --> M[("Audit metadata only")]
@@ -879,70 +879,70 @@ flowchart LR
     L --> T
 ~~~
 
-### Rủi ro theo từng tầng
+### Risks by layer
 
-| Nơi | Rủi ro | Biện pháp phù hợp |
-| --- | --- | --- |
-| **HTTP reverse proxy/CDN** | Cache raw response; log body/query string. | HTTPS, no-store, tắt body capture, hạn chế logs và cache theo policy. |
-| **Browser DOM/state** | Raw field tồn tại dù hiển thị lại masked. | Chỉ đưa raw khi reveal, xóa state sau thời gian dùng; không lưu localStorage. |
-| **Clipboard** | Người dùng dán sang hệ không được duyệt. | Action riêng/hướng dẫn, ưu tiên thao tác qua backend; không tin có thể thu hồi clipboard mọi thiết bị. |
-| **Application cache** | Giá trị có thể phục vụ lại sau grant hết hạn. | Không cache full reveal; nếu cache nào cần, bắt buộc gắn scope và revalidate. |
-| **Redis** | Raw payload tồn tại trong persistence/replica. | Tránh lưu raw; quản lý TLS/IAM/TTL/lifecycle và bản sao. |
-| **Queue/retry** | Job chứa phone/address vẫn chạy sau revoke. | Queue tham chiếu + purpose + version; reauthorize ở lúc thực thi. |
-| **Log/APM/tracing** | Framework tự ghi request/response body. | Redaction filter, loại raw payload, kiểm thử bằng marker giả. |
-| **PDF/CSV export** | Tạo bản không còn được UI kiểm soát. | Separate export approval, recipient validation, expiry và deletion rule. |
-| **Search index** | Đoạn raw xuất hiện khi full value đã được index. | Không index raw field nếu không có nhu cầu; query/retention controls. |
-| **Backup** | Snapshot chứa data/source đã có thể hết hạn. | Retention và restore reconciliation; không hồi sinh grant đã thu hồi. |
+| Place | Risk | Appropriate control |
+|---|---|---|
+| **HTTP reverse proxy/CDN** | Caches raw responses; logs bodies/query strings. | HTTPS, `no-store`, disable body capture, limit logs and caches per policy. |
+| **Browser DOM/state** | Raw fields linger after masking returns. | Fetch raw only on reveal, clear state post-use; never use `localStorage`. |
+| **Clipboard** | User pastes into unapproved apps. | Separate actions/guidance, prefer backend integration; never trust clipboard recall across devices. |
+| **Application cache** | Values served again after grant expires. | Never cache full reveals; if caching anything, bind scope and revalidate. |
+| **Redis** | Raw payloads sit in persistence/replicas. | Avoid storing raw; govern TLS/IAM/TTL/lifecycle and copies. |
+| **Queues/retries** | Jobs holding phone/address still run post-revocation. | Queue references + purpose + version; reauthorize at execution time. |
+| **Logs/APM/tracing** | Frameworks auto-log request/response bodies. | Redaction filters, drop raw payloads, test with fake markers. |
+| **PDF/CSV exports** | Create copies outside UI control. | Separate export approval, recipient validation, expiry, and deletion rules. |
+| **Search indexes** | Raw excerpts surface when full values are indexed. | Never index raw fields without need; query/retention controls. |
+| **Backups** | Snapshots hold expired data/sources. | Retention and restore reconciliation; never resurrect revoked grants. |
 
-**Hết thời gian reveal chỉ ngăn các lần đọc mới nếu PEP thực thi đúng.** Nó **không đồng nghĩa đã xóa mọi plaintext được hiển thị trước đó**. Cần phân biệt **session exposure** với **managed data lifecycle**.
+**Reveal timeout only stops new reads if the PEP enforces it properly.** It **does not mean every previously displayed plaintext was deleted**. Distinguish **session exposure** from **managed data lifecycle**.
 
-## 24. Retention, deletion và legal hold liên quan reveal thế nào?
+## 24. How do retention, deletion, and legal holds relate to reveals?
 
-Reveal chỉ được phép trên dữ liệu **đang tồn tại và được xử lý hợp lệ**. Một approval cũ không cho phép lấy dữ liệu đã xóa, một **legal hold** không tự cấp quyền sử dụng dữ liệu giữ lại cho mọi mục đích.
+Reveals are permitted only on data **still existing and legitimately processed**. Old approvals cannot retrieve deleted data, and a **legal hold** does not automatically authorize using held data for arbitrary purposes.
 
-### Các tình huống
+### Scenarios
 
-| Tình huống | Quyết định phù hợp |
-| --- | --- |
-| Record còn hợp lệ cho workflow, approval còn hiệu lực. | Có thể reveal sau khi kiểm tra tất cả quyền hiện hành. |
-| Purpose ban đầu đã kết thúc, dữ liệu vẫn giữ vì nghĩa vụ khác. | **Không tự reveal cho purpose cũ**; phải xem quyền phục vụ nghĩa vụ còn hiệu lực. |
-| Dữ liệu bị giữ bởi hold trong một case. | Hold có thể hạn chế xóa, **không phải grant** cho nhân viên bất kỳ. |
-| Trường đã được xóa theo deletion rule. | Không khôi phục từ backup chỉ để đáp ứng một grant cũ. |
-| Record bị gắn trạng thái DELETE_PENDING. | Theo policy, có thể ngừng reveal mới trước khi thao tác xóa vật lý hoàn tất. |
-| Backup chứa dữ liệu cũ. | Reconcile retention và current permissions trước khi phục vụ lại. |
-| Reveal audit hết hạn. | Xử lý theo **lịch lưu audit riêng**, không giữ metadata vô hạn. |
-| Dữ liệu gốc đã thật sự anonymized. | Không có cơ chế “reveal danh tính” chỉ từ bản đã ẩn danh phù hợp. |
+| Scenario | Appropriate decision |
+|---|---|
+| Record valid for workflow; approval active. | May reveal after checking all active permissions. |
+| Original purpose ended; data retained for another obligation. | **Do not reveal under old purpose**; verify rights serving the remaining obligation. |
+| Data retained under a case hold. | Holds restrict deletion, **never act as access grants** for random staff. |
+| Field deleted per deletion rules. | Never restore from backups just to satisfy an old grant. |
+| Record marked `DELETE_PENDING`. | Per policy, block new reveals even before physical deletion completes. |
+| Backups contain old data. | Reconcile retention and active permissions before serving again. |
+| Reveal audits expire. | Dispose under **separate audit retention schedules**, never keeping metadata forever. |
+| Source truly anonymized. | No "identity reveal" exists from properly anonymized versions. |
 
-### Phân biệt thời hạn
+### Distinguishing durations
 
-- **Retention của dữ liệu nguồn:** do mục đích/loại dữ liệu và lịch đã phê duyệt.
-- **Expiry của reveal grant:** thường ngắn, gắn use case và mức rủi ro.
-- **Thời gian hiển thị UI:** có thể ngắn hơn grant; kết thúc sau thao tác hoặc navigation.
-- **Retention của approval/audit evidence:** có thể khác nguồn và phải có lý do riêng.
-- **Retention của export/temporary file:** phụ thuộc recipient, contract và vòng đời của bản sao.
+- **Source data retention:** driven by purpose/data class and approved schedules.
+- **Reveal grant expiry:** typically short, tied to use case and risk.
+- **UI display window:** may be shorter than the grant; ends after action or navigation.
+- **Approval/audit evidence retention:** may differ from source and needs separate justification.
+- **Export/temp file retention:** depends on recipient, contract, and copy lifecycle.
 
-**Không lấy thời hạn grant làm retention của bản gốc**, hoặc ngược lại. Một phone có thể phải giữ trong workflow giao dịch lâu hơn vài phút, nhưng không có nghĩa agent được reveal phone trong suốt thời gian lưu đó.
+**Never treat grant duration as source retention**, or vice versa. A phone may remain in a transaction workflow for more than a few minutes without granting agents reveal rights throughout that entire retention window.
 
-### Crypto-erasure và key permission
+### Crypto-erasure and key permissions
 
-Nếu field được mã hóa, revoke Decrypt permission không phải xóa ciphertext. Hủy key chỉ có thể hỗ trợ crypto-erasure khi key scope và các bản plaintext/backup đáp ứng điều kiện chặt; không hủy key dùng chung với dữ liệu đang có nghĩa vụ giữ chỉ để giải quyết một reveal request bị thu hồi.
+When fields are encrypted, revoking `Decrypt` is not ciphertext deletion. Destroying keys supports crypto-erasure only when key scope and plaintext/backup copies satisfy strict conditions; never destroy shared keys protecting data still under retention obligations just to resolve one revoked reveal request.
 
-## 25. Break-glass: mở dữ liệu khẩn cấp dưới kiểm soát
+## 25. Break-glass: controlled emergency data unlocking
 
-Một số sự cố hoặc nhiệm vụ nguy cấp có thể yêu cầu **reveal ngoài quy trình thông thường**, nhưng **break-glass không phải superuser bypass tất cả**. Quy trình phải được tổ chức phê duyệt trước về nguyên tắc và có các giới hạn rõ.
+Some incidents or critical tasks require **out-of-band reveals**, yet **break-glass is not a superuser bypass for everything**. Workflows must be pre-approved in principle with explicit boundaries.
 
-### Thành phần tối thiểu
+### Minimum components
 
-1. **Incident/case ref** có thể kiểm tra, không là “urgent” tự khai.
-2. **Requester** được xác thực mạnh; lý do được mã hóa dưới dạng reason code hoặc nội dung tối thiểu.
-3. **Scope** rõ tenant, record, field, action, recipient và thời lượng.
-4. **Approval/dual control** nếu policy và tình huống cho phép; trong trường hợp cần hành động ngay, có thể áp cơ chế emergency authorization được thiết kế trước cùng **hậu kiểm độc lập**.
-5. **Không vượt hard prohibition** hoặc mục đích xử lý bị cấm theo điều kiện áp dụng.
-6. **Theo dõi gần thời gian thực** nếu mức rủi ro yêu cầu.
-7. **Hết hạn/revoke tự động**, không để quyền đặc biệt trở thành permanent role.
-8. **Báo cáo hậu kiểm** và xử lý bản sao nếu có plaintext đã được chuyển ra ngoài.
+1. **Verifiable incident/case ref**, never self-declared "urgent."
+2. **Strongly authenticated requester**; reason coded via reason code or minimal text.
+3. **Explicit scope** across tenant, record, field, action, recipient, and duration.
+4. **Approval/dual control** when policy and situation allow; for immediate emergencies, pre-designed emergency authorization paired with **independent post-use review**.
+5. **Never override hard prohibitions** or banned processing purposes under applicable rules.
+6. **Near real-time monitoring** when risk warrants.
+7. **Automatic expiry/revocation**, preventing temporary privileges from turning permanent.
+8. **Post-use review reports** and copy handling if plaintext moved externally.
 
-### Ví dụ chính sách ngoại lệ
+### Exception policy example
 
 ~~~yaml
 exception_ref: reveal-breakglass-demo-022
@@ -964,136 +964,136 @@ post_use_review_ref: incident-review-demo-022
 audit_ref: reveal-breakglass-audit-demo-022
 ~~~
 
-Đây là **dữ liệu giả và policy minh họa**, không phải mẫu pháp lý chung. Nếu một nhóm thường xuyên dùng break-glass để xử lý công việc hàng ngày, phải xem lại **workflow chính, thiếu quyền nghiệp vụ hợp lệ hoặc xu hướng lạm quyền**, không chỉ tăng hạn mức exception.
+This is **fake data and illustrative policy**, not a generic legal template. If a team routinely relies on break-glass for daily work, fix **main workflows, missing legitimate business permissions, or misuse trends**, rather than merely raising exception quotas.
 
-## 26. Vận hành approval khi hệ thống phụ thuộc bị lỗi
+## 26. Operating approvals when dependent systems fail
 
-Hệ thống reveal có thể phụ thuộc **IdP/step-up, case service, approval workflow, policy registry, KMS, database, cache và network**. Cần phân biệt lỗi quyền với lỗi khả dụng.
+Reveal systems depend on **IdP/step-up, case services, approval workflows, policy registries, KMS, databases, caches, and networks**. Separate authorization failures from availability failures.
 
-| Lỗi | Phản ứng đúng hướng |
-| --- | --- |
-| **Approval service không phản hồi** | Không tự tạo approval giả; giữ Pending hoặc áp emergency workflow đã định nghĩa nếu hợp lệ. |
-| **Policy registry thiếu rule** | Deny/hold cho đến khi được xác minh; không coi missing policy là allow. |
-| **Case/assignment source lỗi** | Không đoán actor còn được phân công; chọn fail-safe behavior đã duyệt. |
-| **Step-up không xác minh được** | Không tin cờ frontend; yêu cầu lại hoặc từ chối. |
-| **KMS/Decrypt unavailable** | Không dùng static fallback key; thông báo an toàn và retry có giới hạn. |
-| **Grant đã dùng/hết hạn** | Không trả plaintext thêm; hướng dẫn xin lại nếu nhu cầu còn hợp lệ. |
-| **Record version đổi** | Re-evaluate scope/approval; không lấy grant cũ mở object mới. |
-| **Audit sink tạm lỗi** | Hành vi theo risk policy: có thể hold high-risk reveal hoặc dùng cơ chế buffer bảo vệ đã duyệt, không bỏ audit âm thầm. |
-| **UI không gửi được response** | Không mặc định cấp lại raw value; xử lý idempotency và xác minh lại. |
+| Failure | Right response |
+|---|---|
+| **Approval service unresponsive** | Never fake approvals; keep Pending or invoke pre-defined valid emergency workflow. |
+| **Policy registry missing rule** | Deny/hold until verified; never treat missing policy as allow. |
+| **Case/assignment source fails** | Never guess actor remains assigned; take approved fail-safe behavior. |
+| **Step-up unverifiable** | Never trust frontend flags; re-prompt or deny. |
+| **KMS/Decrypt unavailable** | Never use static fallback keys; return safe error and bounded retries. |
+| **Grant spent/expired** | Never return extra plaintext; guide re-request if need persists. |
+| **Record version changed** | Re-evaluate scope/approval; never unlock new objects with old grants. |
+| **Audit sink temporarily down** | Follow risk policy: hold high-risk reveals or use approved protected buffers—never drop audits silently. |
+| **UI fails to deliver response** | Never auto-reissue raw values; enforce idempotency and re-verify. |
 
-### Fail closed không đồng nghĩa đóng toàn bộ nghiệp vụ
+### Fail closed does not mean halting all operations
 
-Khi không thể reveal full address, hệ thống có thể vẫn cho xem **masked phone, status hoặc reference code** nếu những hành động này độc lập và đã được cấp quyền. Đây là **graceful degradation**: không mở thêm dữ liệu nhạy cảm để chữa lỗi, nhưng không cần làm ngừng mọi chức năng không cần plaintext.
+When full addresses cannot be revealed, the system can still display **masked phones, statuses, or reference codes** if those actions are independent and permitted. That is **graceful degradation**: never unlock more sensitive data to work around errors, yet avoid breaking functions that need no plaintext.
 
-### Thông báo lỗi không nên tiết lộ metadata
+### Error messages must not disclose metadata
 
-Phản hồi cho caller không đủ quyền có thể dùng **REVEAL_NOT_AVAILABLE** hoặc thông điệp phù hợp, tránh tiết lộ “số điện thoại thuộc tenant B đã tồn tại nhưng bạn thiếu KMS grant”. Audit nội bộ có quyền có thể phân biệt **wrong tenant, grant expired, approval missing, record version mismatch** để xử lý.
+Responses to under-privileged callers can return **`REVEAL_NOT_AVAILABLE`** or safe messages, avoiding leaks like "phone in tenant B exists but you lack KMS grant." Authorized internal audits can distinguish **wrong tenant, grant expired, approval missing, record version mismatch** for troubleshooting.
 
-## 27. Đo hiệu lực: từ approval tới hành động reveal thực tế
+## 27. Measuring effectiveness: from approval to actual reveal actions
 
-Một dashboard chỉ đếm **số request được Approve** chưa chứng minh PEP đã chặn những lượt reveal trái quyền. Cần đo cả **policy, enforcement, audit và exposure**.
+Dashboards counting only **approved requests** do not prove the PEP blocked unauthorized reveals. Measure **policies, enforcement, audits, and exposure**.
 
-### Metric và rủi ro diễn giải
+### Metrics and interpretation risks
 
-| Chỉ số | Mục tiêu | Không nên suy ra |
-| --- | --- | --- |
-| **Requests by field/action/risk tier** | Biết nhu cầu reveal tăng ở đâu, có thể thay bằng masked/flag không. | Nhiều request luôn là dấu hiệu lạm dụng. |
-| **Approval/rejection rate** | Theo dõi quyết định reviewer và thay đổi hành vi. | Approval cao nghĩa là chính sách tốt. |
-| **Unauthorized attempts blocked** | Ghi nhận deny tại PEP trước plaintext. | Mọi đường API/worker đã được kiểm soát nếu thiếu coverage. |
-| **Grant-to-use ratio** | Có bao nhiêu grant được dùng so với được cấp. | Grant unused không có rủi ro nếu vẫn còn active quá lâu. |
-| **Expired/revoked grants** | Kiểm tra expiry và khả năng thu hồi. | Mọi cached plaintext đã bị xóa. |
-| **Single-use duplicate attempts** | Phát hiện replay/race/multiple tabs. | Mọi duplicate là tấn công; có thể là retry do lỗi mạng. |
-| **Step-up assurance coverage** | Tỷ lệ high-risk reveal có xác thực tăng cường hợp lệ. | MFA đã kiểm tra đúng object/field/purpose. |
-| **SoD compliance** | Reviewer độc lập khi policy yêu cầu. | Hai account chắc chắn là hai người nếu identity không được quản lý. |
-| **Bulk/suspicious access** | Xác định nhiều field/record bị mở trong một khoảng thời gian. | Một lượt reveal nhỏ luôn an toàn. |
-| **Downstream copy leakage** | Test raw value có xuất hiện ở log, cache hoặc export không. | Không tìm thấy trong một log nghĩa là mọi kho sạch. |
-| **Audit correlation coverage** | Kết nối request, approval, grant, business use và KMS event. | KMS event luôn tương đương một lần reveal. |
-| **Exception aging** | Break-glass, pending review và quyền tạm chưa kết thúc. | Mọi exception lâu là hợp pháp. |
+| Metric | Goal | What must NOT be inferred |
+|---|---|---|
+| **Requests by field/action/risk tier** | Spot rising reveal demand and whether masks/flags suffice. | High counts always mean abuse. |
+| **Approval/rejection rates** | Track reviewer decisions and behavioral shifts. | High approval means good policy. |
+| **Unauthorized attempts blocked** | Record PEP denials prior to plaintext. | All API/worker paths are controlled if coverage is missing. |
+| **Grant-to-use ratio** | How many issued grants are actually redeemed. | Unused grants are harmless if left active too long. |
+| **Expired/revoked grants** | Verify expiry and revocation effectiveness. | All cached plaintext was erased. |
+| **Single-use duplicate attempts** | Detect replay/races/multiple tabs. | Every duplicate is an attack; may be network retries. |
+| **Step-up assurance coverage** | % of high-risk reveals with valid step-up auth. | MFA validated exact object/field/purpose. |
+| **SoD compliance** | Independent reviewers when required by policy. | Two accounts definitely belong to two people if identities are unmanaged. |
+| **Bulk/suspicious access** | Identify many fields/records opened in a window. | Small reveal counts are always safe. |
+| **Downstream copy leakage** | Test whether raw appears in logs, caches, or exports. | Absent from one log means all stores are clean. |
+| **Audit correlation coverage** | Link request, approval, grant, business use, and KMS events. | One KMS event always equals one reveal. |
+| **Exception aging** | Open break-glass, pending reviews, and temporary grants. | All aged exceptions are legitimate. |
 
-### Ví dụ định nghĩa cohort
+### Example cohort definition
 
 ~~~text
 eligible_reveal_attempts =
-    những request đến đúng PEP của các endpoints trong phạm vi giám sát
+    requests reaching the PEP of endpoints within monitored scope
 evaluated_attempts =
-    những attempt có quyết định policy ghi nhận đầy đủ
+    attempts with fully recorded policy decisions
 verified_denials =
-    số attempt bị chặn trước plaintext khi policy deny
+    attempts blocked prior to plaintext when policy denied
 verified_allowed_uses =
-    số lần PEP cho phép một scoped use và ghi outcome
+    instances where PEP permitted a scoped use and recorded outcome
 
 policy_evaluation_coverage =
     evaluated_attempts / eligible_reveal_attempts
-    (nếu mẫu số > 0)
+    (when denominator > 0)
 
 grant_use_ratio =
-    số scoped grants được sử dụng / số scoped grants được cấp
-    (chỉ khi cohort và khoảng thời gian nhất quán)
+    used scoped grants / issued scoped grants
+    (only when cohorts and time windows align)
 ~~~
 
-**Không tự gán 100% khi denominator bằng 0**; dùng **NO_DATA/NOT_APPLICABLE** theo định nghĩa. Quan trọng hơn, **eligible_reveal_attempts** chỉ có ý nghĩa nếu biết tất cả đường plaintext: API, job, export, admin console, debug endpoint và decrypt broker. Nếu thiếu coverage, phải báo rõ **UNKNOWN/PARTIAL**, không công bố một KPI bảo vệ tuyệt đối.
+**Never report 100% when the denominator is 0**; use **`NO_DATA`/`NOT_APPLICABLE`** per definition. More importantly, `eligible_reveal_attempts` is meaningful only when all plaintext paths are known: APIs, jobs, exports, admin consoles, debug endpoints, and decrypt brokers. Where coverage lags, state **`UNKNOWN`/`PARTIAL`** rather than claiming absolute protection KPIs.
 
-### Phát hiện over-reveal
+### Detecting over-reveal
 
-Một người có thể reveal **mỗi lần một record** nhưng thực hiện hàng nghìn lần, vượt mục đích ban đầu. Cần giám sát **tổng lượt reveal, độ đa dạng record, field, tenant, case và khối lượng theo cửa sổ**, với ngưỡng được owner phê duyệt, không tự đặt con số “10 lần/ngày” áp mọi nhóm.
+Someone can reveal **one record at a time** thousands of times, exceeding original purpose. Monitor **total reveals, record diversity, fields, tenants, cases, and windowed volume** against owner-approved thresholds rather than imposing one arbitrary "10/day" cap on every group.
 
-## 28. Ma trận kiểm thử: từ preflight tới chống lộ bản sao
+## 28. Test matrix: from preflight to copy leak prevention
 
-Kiểm thử nên dùng **dữ liệu giả** và bao quát cả policy logic, race, lỗi dịch vụ, UI, egress, audit, retention và các luồng không đi qua controller thông thường.
+Tests should use **fake data** and cover policy logic, races, service outages, UI, egress, audits, retention, and non-standard paths bypassing regular controllers.
 
-| Nhóm | Fixture/kịch bản | Kết quả kỳ vọng |
-| --- | --- | --- |
-| **Masked default** | Người có quyền xem trạng thái nhưng không có reveal grant. | API chỉ trả field đã mask/giảm độ chi tiết; raw value không có trong DOM/network. |
-| **Happy path** | Requester đúng tenant/ticket; approval và step-up đầy đủ. | Chỉ một field được reveal trong thời hạn/số lần được cấp. |
-| **No valid purpose** | Role support xin full contact “để tham khảo”. | Deny hoặc không cấp approval vì không có use case hợp lệ. |
-| **No relation** | Agent không được phân công case. | Deny trước đọc/decrypt dữ liệu gốc. |
-| **Cross-tenant** | Tenant A dùng record_ref tương tự tenant B. | Không reveal B; không lộ sự tồn tại nếu response policy yêu cầu. |
-| **Wrong field** | Grant phone nhưng request address. | Deny; grant không mở rộng field. |
-| **Action mismatch** | Grant VIEW_FULL_ON_SCREEN dùng cho CSV export. | Deny export; cần action approval riêng. |
-| **Missing approval** | Policy yêu cầu human review nhưng request mới ở Pending. | Không cấp grant hoặc plaintext. |
-| **Approver outside scope** | Reviewer không có quyền với asset/risk tier. | Không thể Approve hợp lệ. |
-| **Self-approval** | Requester tự duyệt yêu cầu thuộc nhóm bắt buộc độc lập. | Deny approval, log reason code. |
-| **Two-person integrity** | Policy cần hai người duyệt nhưng hai account do cùng người kiểm soát. | Workflow kiểm soát danh tính thực theo thiết kế, không chỉ count accounts. |
-| **Approval tampering** | Client gửi approved=true/approver_ref giả. | Server bỏ qua claim tự khai, kiểm tra approval registry. |
-| **Expired grant** | Dùng sau expires_at. | Backend từ chối trước decrypt. |
-| **Single-use replay** | Cùng grant gọi hai lần. | Một lần sử dụng hợp lệ; lần sau deny theo policy. |
-| **Concurrent tabs** | Hai request đồng thời cùng grant một lần. | Atomic claim chỉ cho một request vượt, không double reveal. |
-| **Session change** | Grant từ session A được dùng ở session B. | Deny nếu session binding là điều kiện. |
-| **Step-up stale** | MFA được thực hiện quá cửa sổ theo policy. | Require new step-up, chưa reveal. |
-| **Assignment changed** | Ticket chuyển agent sau approval. | Revalidate và deny agent cũ. |
-| **Asset version changed** | Record được chuyển tenant/sửa version sau grant. | Không dùng grant cũ để reveal phiên bản mới. |
-| **Classification changed** | Field nâng từ Confidential lên Restricted. | Re-evaluate theo policy hiện hành. |
-| **KMS granted, business denied** | Workload có key nhưng requester không có record permission. | Deny trước KMS; không trộn key capability với application grant. |
-| **Wrong AAD/tag** | Ciphertext context sai hoặc bị sửa. | Authenticated decrypt fail; không trả plaintext một phần. |
-| **Unknown key scope** | Client gửi arbitrary keyRef. | Không dùng; key do server trusted registry resolve. |
-| **Policy service unavailable** | Không tải được rule hiện hành. | Không fail-open; deny/hold theo policy. |
-| **Approval service unavailable** | Human reviewer không phản hồi. | Pending, không trả raw; emergency workflow riêng nếu được duyệt. |
-| **KMS unavailable** | Key service timeout. | Bounded retry/hold, không hardcode fallback key. |
-| **Audit sink failure** | Không ghi được event high-risk reveal. | Xử lý theo fail-safe policy, không im lặng bỏ audit. |
-| **No-store response** | Reveal qua API/proxy. | Response có cache directives, không bị cache trong managed layer. |
-| **Frontend CSS-only mask** | Raw phone có mặt trong response mặc định. | Test fail; cần masked backend projection. |
-| **Browser navigation** | Reveal xong điều hướng sang màn khác. | UI xóa raw state trong phạm vi kiểm soát; không tái phục vụ từ cache. |
-| **Copy/export** | User có reveal grant nhưng thiếu copy/export grant. | Không mở endpoint export; không coi ẩn nút là enforcement duy nhất. |
-| **Logging/APM** | Fixture có chuỗi nhận diện giả. | Không có chuỗi raw trong log, trace, exception, support ticket ngoài scope. |
-| **Async replay** | Job cũ mang approval hết hạn. | Không dùng grant cũ; reauthorize tại thời điểm sử dụng. |
-| **Mass enumeration** | Nhiều request record nhỏ liên tiếp. | Row policy + aggregate risk/rate monitoring hoạt động. |
-| **Irreversible redaction** | Bản PDF đã redaction an toàn với dữ liệu giả. | Không extract được raw content từ bản công bố/lớp ẩn/metadata. |
-| **Redaction source access** | Cần xem bản PDF gốc còn hợp lệ. | Qua workflow truy cập original source riêng, không “unredact” bản công bố. |
-| **Deletion complete** | Field đã được xóa theo rule. | Approval cũ không kích hoạt restore từ backup. |
-| **Legal hold** | Dữ liệu giữ vì case có hold. | Hold không tự cấp quyền reveal cho một actor khác. |
-| **Backup restore** | Khôi phục bản chứa grant hoặc data cũ. | Current permission/lifecycle được reconcile trước khi phục vụ. |
-| **New field** | Thêm free_text_note vào customer entity. | Không tự kế thừa quyền reveal/serializer từ phone. |
+| Group | Fixture/scenario | Expected outcome |
+|---|---|---|
+| **Masked default** | User may view status yet lacks reveal grant. | API returns only masked/coarsened fields; raw absent from DOM/network. |
+| **Happy path** | Requester matches tenant/ticket; valid approval and step-up. | Only one field reveals within granted duration/use cap. |
+| **No valid purpose** | Support requests full contact "for reference." | Denied or unapproved due to missing valid use case. |
+| **No relationship** | Agent unassigned to case. | Denied before reading/decrypting source data. |
+| **Cross-tenant** | Tenant A tries tenant B `record_ref`. | Does not reveal B; does not leak existence if response policy requires. |
+| **Wrong field** | Grant covers phone, request asks for address. | Denied; grant does not expand fields. |
+| **Action mismatch** | `VIEW_FULL_ON_SCREEN` grant used for CSV export. | Export denied; requires separate action approval. |
+| **Missing approval** | Policy needs human review while request is Pending. | Grants neither grant nor plaintext. |
+| **Approver out of scope** | Reviewer lacks authority for asset/risk tier. | Cannot issue valid approval. |
+| **Self-approval** | Requester self-approves an independent-review request. | Approval denied, reason code logged. |
+| **Two-person integrity** | Policy requires two approvers yet one person controls both accounts. | Workflow checks real identities per design, not merely account count. |
+| **Approval tampering** | Client sends fake `approved=true`/`approver_ref`. | Server ignores self-asserted claims, checks approval registry. |
+| **Expired grant** | Redeemed past `expires_at`. | Backend denies prior to decryption. |
+| **Single-use replay** | Same grant called twice. | One valid use; second denied per policy. |
+| **Concurrent tabs** | Two concurrent calls on single-use grant. | Atomic claim allows only one, preventing double reveal. |
+| **Session change** | Grant from session A redeemed in session B. | Denied if session binding is required. |
+| **Stale step-up** | MFA completed outside policy window. | Requires fresh step-up before reveal. |
+| **Assignment changed** | Ticket reassigned post-approval. | Revalidates and denies former agent. |
+| **Asset version changed** | Record moved tenant/bumped version post-grant. | Old grant cannot reveal new version. |
+| **Classification changed** | Field escalated `Confidential` → `Restricted`. | Re-evaluates under active policy. |
+| **KMS granted, business denied** | Workload holds key while requester lacks record permission. | Denied before KMS; never conflate key capability with app grant. |
+| **Wrong AAD/tag** | Ciphertext context wrong or tampered. | Authenticated decrypt fails; never returns partial plaintext. |
+| **Unknown key scope** | Client sends arbitrary `keyRef`. | Ignored; server resolves keys from trusted registry. |
+| **Policy service unavailable** | Active rules unreachable. | Never fails open; denies/holds per policy. |
+| **Approval service unavailable** | Human reviewers unreachable. | Pending, no raw; separate emergency flow only if approved. |
+| **KMS unavailable** | Key service times out. | Bounded retry/hold; never hardcodes fallback keys. |
+| **Audit sink failure** | High-risk reveal event fails to log. | Follows fail-safe policy; never drops audits silently. |
+| **No-store response** | Reveal via API/proxy. | Response carries cache directives; uncached in managed layers. |
+| **Frontend CSS-only mask** | Raw phone appears in default response. | Test fails; requires masked backend projection. |
+| **Browser navigation** | Navigates away after reveal. | UI clears app-controlled raw state; not re-served from cache. |
+| **Copy/export** | User holds reveal grant without copy/export grant. | Export endpoints blocked; never treat hiding buttons as sole control. |
+| **Logging/APM** | Fixture uses fake identifying string. | Zero raw strings in logs, traces, exceptions, out-of-scope tickets. |
+| **Async replay** | Old job carries expired approval. | Refuses old grant; reauthorizes at execution time. |
+| **Mass enumeration** | Many consecutive single-record requests. | Row policy + aggregate risk/rate monitoring engage. |
+| **Irreversible redaction** | PDF safely redacted with fake data. | Raw content unextractable from release/hidden layers/metadata. |
+| **Redaction source access** | Legitimate need for valid original PDF. | Separate original-source workflow; never "unredacts" release. |
+| **Deletion complete** | Field deleted per rules. | Old approval does not trigger backup restore. |
+| **Legal hold** | Data kept under case hold. | Hold never grants reveal to arbitrary actors. |
+| **Backup restore** | Restores snapshot with old grants/data. | Active permissions/lifecycles reconciled prior to serving. |
+| **New field** | Adds `free_text_note` to customer entity. | Never auto-inherits phone's reveal/serializer rights. |
 
-### Kiểm thử phải quan sát cả side effects
+### Tests must observe side effects
 
-Nếu chỉ assert **HTTP 403**, test có thể bỏ qua việc backend **đã gọi KMS và ghi raw field vào log** trước khi từ chối. Với các ca deny quan trọng, cần kiểm tra **KMS adapter not called, DB projection không lấy trường cấm, event không chứa raw, audit reason hợp lệ**. Với ca allow, phải xác nhận **chỉ field được cấp xuất hiện**, không có dữ liệu dư từ serializer.
+Asserting only **HTTP 403** can miss the backend **calling KMS and logging raw fields** before denying. For critical deny cases, verify **KMS adapter not called, DB projection skips banned fields, events hold no raw, and audit reason is accurate**. For allow cases, confirm **only granted fields appear**, with zero excess serializer data.
 
-### Tài liệu redaction cần test ngoài UI
+### Redacted documents require testing beyond the UI
 
-Không chỉ xem hình render. Với fixture đã gắn chuỗi đánh dấu giả, có thể kiểm tra **text extraction, OCR/hidden text, metadata, comments, embedded files, search indexing**; công cụ kiểm tra/độ bao phủ phải được ghi rõ. Không dùng một kết quả kiểm tra ảnh để khẳng định tệp đã được redacted an toàn hoàn toàn.
+Never rely only on rendered previews. Using fixtures with synthetic markers, inspect **text extraction, OCR/hidden text, metadata, comments, embedded files, and search indexing**; record tooling and coverage explicitly. Never use one image scan to certify an entire document safely redacted.
 
-## 29. Gherkin: tiêu chí nghiệm thu cho approved reveal
+## 29. Gherkin: acceptance criteria for approved reveal
 
 ~~~gherkin
 Feature: Approved reveal of protected fields
@@ -1165,24 +1165,24 @@ Feature: Approved reveal of protected fields
     And no non-overridable prohibition is bypassed
 ~~~
 
-Các scenario là **tiêu chí thiết kế**, chưa phải kết quả đã chạy. Trong test thực, phải định nghĩa observable signals tương ứng với kiến trúc, sử dụng fixture giả và key test riêng; không yêu cầu operator reveal dữ liệu thật để xác minh logic.
+These scenarios are **design criteria**, not executed test results. In real suites, define observable signals matching your architecture, using synthetic fixtures and dedicated test keys; never require operators to reveal real data to verify logic.
 
-## 30. Tình huống xuyên suốt: Reveal liên hệ giao hàng theo ticket
+## 30. End-to-end scenario: ticket-based delivery contact reveal
 
-### 30.1. Bối cảnh
+### 30.1. Context
 
-Một nền tảng thương mại điện tử đa tenant gồm:
+A multi-tenant e-commerce platform includes:
 
-- **Order Service:** mã đơn, trạng thái và thông tin giao nhận cần thiết.
-- **Shipment Service:** carrier assignment, thời điểm giao, tenant và trạng thái.
-- **Support System:** ticket, người được phân công, lý do hỗ trợ và approval workflow.
-- **Contact Vault:** bản mã hóa của recipient_phone và delivery_address.
-- **KMS:** quản lý DEK/KEK hoặc key operations theo policy.
-- **Partner Gateway:** gửi dữ liệu cần thiết cho carrier được duyệt.
-- **Audit/Monitoring:** metadata của request, approval, reveal use và chuyển dữ liệu.
-- **Redis/backup/object exports:** các bản sao cần data map, quyền và retention riêng.
+- **Order Service:** order codes, statuses, and necessary delivery info.
+- **Shipment Service:** carrier assignments, delivery times, tenant, and status.
+- **Support System:** tickets, assignees, support reasons, and approval workflow.
+- **Contact Vault:** encrypted `recipient_phone` and `delivery_address`.
+- **KMS:** manages DEK/KEK or key operations per policy.
+- **Partner Gateway:** sends needed data to approved carriers.
+- **Audit/Monitoring:** metadata for requests, approvals, reveal uses, and transfers.
+- **Redis/backups/object exports:** copies needing separate data maps, permissions, and retention.
 
-Một UI hỗ trợ đang hiển thị:
+A support UI currently displays:
 
 ~~~text
 Ticket: T-DEMO-017
@@ -1197,22 +1197,22 @@ Actions:
   [Contact recipient through approved gateway]
 ~~~
 
-**Tất cả mã, giá trị và trạng thái đều giả.** UI mặc định không nên chứa raw phone/address trong HTML hoặc một state object chỉ bị ẩn bằng CSS.
+**All codes, values, and statuses are fake.** The default UI must not hold raw phone/address in HTML or a CSS-hidden state object.
 
-### 30.2. Luồng được phép
+### 30.2. Permitted flow
 
-1. Nhân viên A đã xác thực mở **ticket T-DEMO-017** đang được giao cho họ.
-2. Họ muốn xác minh phone để giải quyết một lần giao thất bại; trước hết hệ thống đề xuất **Contact via Gateway** không cần reveal full nếu phù hợp.
-3. Nếu use case thật sự cần xem, A yêu cầu **recipient_phone của S-DEMO-042**, action **VIEW_FULL_ON_SCREEN**, reason **verify_delivery_contact**.
-4. PDP kiểm tra **tenant, case, current assignment, purpose, label, field và quyền requester**.
-5. Rule xác định **human approval** cần thiết; reviewer B có thẩm quyền nhìn metadata và duyệt **một field, một shipment, một phiên**.
-6. A hoàn thành **step-up** theo mức assurance của policy.
-7. Backend tạo grant **short-lived, max_uses=1**, gắn actor/session/case/record/field/action/policy version.
-8. Khi A bấm Reveal, PEP **revalidate case và record**, atomic claim grant, đọc **chỉ phone envelope** và sử dụng key được duyệt.
-9. UI nhận full phone chỉ ở endpoint reveal, response **no-store**, không được cache/log.
-10. Sau lần dùng, grant chuyển **CONSUMED**; hệ thống ghi metadata và không cho refresh lấy full value lần nữa bằng grant cũ.
+1. Authenticated agent A opens **ticket `T-DEMO-017`** assigned to them.
+2. They need to confirm the phone to resolve a failed delivery; the system first suggests **Contact via Gateway** without full reveal if suitable.
+3. If viewing is genuinely needed, A requests **`recipient_phone` of `S-DEMO-042`**, action **`VIEW_FULL_ON_SCREEN`**, reason **`verify_delivery_contact`**.
+4. PDP checks **tenant, case, current assignment, purpose, label, field, and requester rights**.
+5. Rules require **human approval**; authorized reviewer B inspects metadata and approves **one field, one shipment, one session**.
+6. A completes **step-up** at the policy's assurance tier.
+7. Backend issues a **short-lived, `max_uses=1`** grant bound to actor/session/case/record/field/action/policy version.
+8. When A clicks Reveal, PEP **revalidates case and record**, atomically claims the grant, fetches **only the phone envelope**, and uses the approved key.
+9. UI receives full phone solely from the reveal endpoint with **`no-store`**, never cached/logged.
+10. After use, the grant transitions to **`CONSUMED`**; metadata is logged and page refreshes cannot retrieve full values with the spent grant.
 
-### 30.3. Sơ đồ sequence
+### 30.3. Sequence diagram
 
 ~~~mermaid
 sequenceDiagram
@@ -1247,32 +1247,32 @@ sequenceDiagram
     UI->>GR: Finalize single-use claim
 ~~~
 
-**Sơ đồ logic** không hàm ý UI/browser thực sự giữ khóa hoặc tự gọi DB: các mũi tên từ UI trong luồng giải mã tượng trưng cho **backend API xử lý request xuất phát từ UI**. Trong triển khai thật, **DB, KMS và grant registry nằm phía server**. Quyền không được quyết định bởi browser và grant không được đưa raw key ra client.
+This **logical diagram** does not imply the UI/browser holds keys or calls the DB directly: arrows from UI in the decryption flow represent **backend APIs handling UI-initiated requests**. In real implementations, **DB, KMS, and grant registry reside server-side**. Permissions are never decided by browsers, and grants never ship raw keys to clients.
 
-### 30.4. Các tình huống biên
+### 30.4. Edge cases
 
-| Tình huống | Phản ứng đúng hướng |
-| --- | --- |
-| Reviewer B đã duyệt, A bị chuyển khỏi ticket. | Deny khi use; revoke/revalidate grant. |
-| A muốn reveal cả delivery_address. | Yêu cầu field/scope riêng; không chỉnh grant phone cũ. |
-| A bấm Copy sau reveal. | Áp quyền COPY hoặc chính sách cấm riêng; không coi VIEW là EXPORT. |
-| Carrier được đổi giữa request và use. | Kiểm tra lại assignment/recipient trước khi chuyển bất kỳ plaintext. |
-| Approval service timeout. | Pending; không cho phép mặc định. |
-| Contact Vault trả record version mới. | Không dùng approval cũ cho version khác nếu policy yêu cầu reapproval. |
-| KMS decrypt thành công nhưng UI/network lỗi. | Grant use outcome không tự hoàn tác; không replay raw value không có kiểm tra. |
-| Audit event không gửi được. | Safe fallback đã duyệt; không ghi raw phone vào logger dự phòng. |
-| Phone đã bị xóa hợp lệ. | Không khôi phục từ backup để “sửa lỗi reveal”. |
-| Cần xuất danh sách giao cho carrier. | Quy trình export theo field/row/recipient/retention riêng. |
+| Situation | Right response |
+|---|---|
+| Reviewer B approved, then A was unassigned. | Deny at use time; revoke/revalidate grant. |
+| A wants to reveal `delivery_address` too. | Require separate field/scope request; never mutate old phone grant. |
+| A clicks Copy after reveal. | Enforce separate `COPY` permission or ban; never equate `VIEW` with `EXPORT`. |
+| Carrier changed between request and use. | Revalidate assignment/recipient before transferring any plaintext. |
+| Approval service times out. | Pending; never allow by default. |
+| Contact Vault returns a new record version. | Never apply old approval to a different version if policy demands reapproval. |
+| KMS decrypt succeeds yet UI/network fails. | Grant consumption does not auto-undo; never replay raw without checks. |
+| Audit event fails to emit. | Approved safe fallback; never dump raw phone to fallback logger. |
+| Phone was legitimately deleted. | Never restore from backup to "fix reveal error." |
+| Need to export delivery list for carrier. | Separate export workflow by field/row/recipient/retention. |
 
-### 30.5. Vì sao không chỉ cho xem mọi phone trong 10 phút?
+### 30.5. Why not just allow viewing all phones for 10 minutes?
 
-Một quyền **all contact fields for all records in tenant A** trong 10 phút có blast radius lớn, dù TTL ngắn. Giới hạn **một record + một field + một case + một action** thường giảm rủi ro hơn. Nếu workflow yêu cầu nhiều record, cần **bulk access policy có owner, mục đích, hạn số lượng, giám sát và người nhận riêng**, không lặp vô hạn quyền một-record để đi vòng kiểm soát.
+A grant for **all contact fields on all records in tenant A** for 10 minutes carries a huge blast radius, even with a short TTL. Scoping to **one record + one field + one case + one action** limits risk far better. Workflows requiring multiple records need a **bulk access policy with owner, purpose, volume caps, monitoring, and dedicated recipients**, rather than looping single-record reveals endlessly to evade controls.
 
-## 31. Bài tập thực hành: hệ thống đặt lịch có Masked view và Approved reveal
+## 31. Practice exercise: booking system with Masked view and Approved reveal
 
-### 31.1. Đề bài
+### 31.1. Prompt
 
-Một nền tảng đặt lịch đa tenant có các trường:
+A multi-tenant booking platform holds these fields:
 
 ~~~text
 appointment_ref, tenant_ref, customer_ref,
@@ -1282,155 +1282,155 @@ payment_reference, assigned_support_case_ref,
 asset_version, created_at, completed_at
 ~~~
 
-Các use case:
+Use cases:
 
-1. **Booking Status:** người dùng xem trạng thái lịch của mình.
-2. **Notification:** service nhắc qua **email hoặc SMS** theo kênh và điều kiện xử lý được duyệt.
-3. **Support:** agent xử lý ticket được phân công; chỉ một số case cần full contact.
-4. **Analytics:** báo cáo số lịch theo cơ sở/tuần.
-5. **Export:** cơ sở được duyệt nhận lịch phục vụ buổi làm việc.
-6. **Document release:** tạo một bản PDF công bố đã redaction thông tin không cần công khai.
+1. **Booking Status:** users view their own booking status.
+2. **Notification:** reminder service via **email or SMS** per approved channel and processing conditions.
+3. **Support:** agents resolve assigned tickets; only certain cases need full contact.
+4. **Analytics:** appointment count reports by location/week.
+5. **Export:** approved locations receive schedules for daily operations.
+6. **Document release:** produce a redacted public PDF stripping non-public info.
 
-Kiến trúc có **PostgreSQL, KMS, Redis, message broker, object storage, audit service và backup**, cùng một bảng approval/grant đang được phát triển. Đội kỹ thuật hiện đề xuất:
+Architecture includes **PostgreSQL, KMS, Redis, message broker, object storage, audit service, and backups**, plus an approval/grant table in development. Engineering currently proposes:
 
 ~~~text
-1. React nhận toàn bộ appointment JSON và dùng CSS che phone.
-2. Bất kỳ support agent nào có role SUPPORT có nút Reveal.
-3. Khi bấm nút, React gửi approved=true, tenant_ref và key_ref.
-4. Backend gọi KMS decrypt trước, rồi kiểm tra ticket ownership.
-5. Approval được lưu thành boolean trong appointment row.
-6. Human reviewer được xem phone gốc ngay trên email approval.
-7. Mọi lần reveal đều cho Copy, Print và Export.
-8. Grant có TTL dài và không có giới hạn số lần dùng.
-9. Một job queued từ trước vẫn được phép gửi contact dù ticket đổi assignee.
-10. Log ghi full phone để chứng minh đã reveal.
-11. PDF dùng hình chữ nhật đen che chữ rồi cho phép tải xuống.
-12. Khi record đã bị xóa, hệ thống restore backup để đáp ứng grant cũ.
+1. React receives full appointment JSON and masks phone via CSS.
+2. Any agent with role SUPPORT gets a Reveal button.
+3. On click, React sends approved=true, tenant_ref, and key_ref.
+4. Backend calls KMS decrypt first, then checks ticket ownership.
+5. Approval is stored as a boolean on the appointment row.
+6. Human reviewers see the raw phone right in the approval email.
+7. Every reveal enables Copy, Print, and Export.
+8. Grants carry a long TTL and unlimited uses.
+9. Previously queued jobs still send contacts even if ticket assignee changes.
+10. Logs write full phone numbers to prove reveal succeeded.
+11. PDFs draw black rectangles over text then allow downloads.
+12. When a record is deleted, the system restores backups to honor old grants.
 ~~~
 
-### 31.2. Yêu cầu bài làm
+### 31.2. Assignment requirements
 
-1. Nêu **ít nhất mười hai** sai lầm về masking, redaction, authorization, KMS, lifecycle và dữ liệu ngoài mục đích.
-2. Vẽ **purpose-to-field mapping** cho từng use case, đánh dấu **Required, Conditional, Derived, Not Needed**.
-3. Thiết kế **default masked API** cho Booking Status chỉ trả dữ liệu được phép, không load full contact.
-4. Viết **reveal request contract** gồm record, field set, purpose, case và action; chỉ định những thuộc tính bắt buộc server tự suy từ identity.
-5. Định nghĩa điều kiện **RBAC/ABAC/ReBAC**: tenant, active ticket assignment, label, field, time và purpose.
-6. Chọn trường hợp cần **human approval** và trường hợp có thể **JIT policy approval**, giải thích bằng risk assessment.
-7. Thiết kế **SoD**: requester không tự duyệt yêu cầu rủi ro cao; approver xem metadata, không cần phone.
-8. Xây **state machine** cho request, approval, grant, use, expiry và revoke; nêu điểm atomic claim.
-9. Mô tả **step-up authentication** và cách ràng buộc grant với actor/session/record/version.
-10. Viết **SQL projection** hạn chế theo tenant và ticket; không dùng SELECT * rồi che ở frontend.
-11. Thiết kế **KMS/decrypt gateway** không nhận arbitrary key_ref từ caller, có AAD và field policy.
-12. Phân biệt quyền **VIEW_FULL**, **COPY**, **EXPORT** và **CONTACT_THROUGH_GATEWAY**.
-13. Tạo **audit event chỉ có metadata** và retention của riêng nó; không chép full phone/address.
-14. Nêu cách xử lý khi **Redis/APM, queue, browser state, PDF export và backup** có khả năng chứa dữ liệu gốc.
-15. Phân biệt **presentation masking của UI** với **redaction thực sự trên PDF**, có cách kiểm thử hidden text/OCR/metadata.
-16. Thiết kế **break-glass** cho case khẩn cấp có approval hoặc hậu kiểm được phê duyệt, không cho bypass hard prohibition.
-17. Liên kết **retention/deletion**: nếu appointment hoặc trường đã hết purpose và được xóa, grant cũ phải không làm sống lại dữ liệu.
-18. Viết **ít nhất mười hai integration/security tests**, gồm cross-tenant, role-only bypass, self-approval, single-use concurrent tabs, stale assignment, tampered grant, KMS denial, no-store, log leak và PDF hidden text.
-19. Định nghĩa metrics theo **eligible/evaluated requests, valid approvals, actual uses, blocked attempts và log/egress leakage coverage**.
-20. Giải thích cách giảm số lần reveal bằng **notification adapter, masked contact confirmation và data projection**, không ép mọi agent xin quyền khi không cần full value.
+1. Identify **at least twelve** flaws across masking, redaction, authorization, KMS, lifecycle, and out-of-purpose data.
+2. Map **purpose-to-field** per use case, labeling **Required, Conditional, Derived, Not Needed**.
+3. Design the **default masked API** for Booking Status returning only permitted data without loading full contacts.
+4. Write the **reveal request contract** with record, field set, purpose, case, and action; specify attributes the server must derive from identity.
+5. Define **RBAC/ABAC/ReBAC** conditions: tenant, active ticket assignment, label, field, time, and purpose.
+6. Distinguish cases needing **human approval** vs. **JIT policy approval**, justified by risk assessment.
+7. Design **SoD**: requesters never self-approve high-risk requests; approvers see metadata without needing phones.
+8. Build the **state machine** for requests, approvals, grants, uses, expiry, and revocation, noting the atomic claim point.
+9. Describe **step-up authentication** and binding grants to actor/session/record/version.
+10. Write **SQL projections** scoped by tenant and ticket; never `SELECT *` and mask on the frontend.
+11. Design the **KMS/decrypt gateway** rejecting arbitrary caller `key_ref`, enforcing AAD and field policies.
+12. Separate **`VIEW_FULL`, `COPY`, `EXPORT`, and `CONTACT_THROUGH_GATEWAY`**.
+13. Create **metadata-only audit events** with dedicated retention; never copy full phones/addresses.
+14. Explain how to handle **Redis/APM, queues, browser state, PDF exports, and backups** potentially holding raw data.
+15. Distinguish **UI presentation masking** from **true PDF redaction**, including tests for hidden text/OCR/metadata.
+16. Design **break-glass** for emergencies with approved review/post-audit, barring overrides of hard prohibitions.
+17. Link **retention/deletion**: once appointments/fields expire purpose and are deleted, old grants must not resurrect data.
+18. Write **at least twelve integration/security tests** covering cross-tenant, role-only bypass, self-approval, concurrent single-use tabs, stale assignment, tampered grants, KMS denial, `no-store`, log leaks, and PDF hidden text.
+19. Define metrics around **eligible/evaluated requests, valid approvals, actual uses, blocked attempts, and log/egress leakage coverage**.
+20. Explain how to cut reveal volume using **notification adapters, masked contact confirmation, and data projections** rather than forcing agents to request full values unnecessarily.
 
-### 31.3. Ma trận gợi ý
+### 31.3. Reference matrix
 
-| Use case | Dữ liệu tối thiểu | Có cần reveal full? |
-| --- | --- | --- |
-| **Booking Status** | appointment_ref, status, time. | Không; chỉ object authorization. |
-| **Email Reminder** | Email theo điều kiện và appointment cần nhắc. | Service có thể cần plaintext nội bộ, UI không cần reveal. |
-| **SMS Reminder** | Phone theo điều kiện và appointment cần nhắc. | Service có thể cần plaintext nội bộ, UI không cần reveal. |
-| **Support Ticket** | Case ref, trạng thái, masked contact. | Có thể cần reveal một field khi purpose/approval hợp lệ. |
-| **Analytics** | location_code, kỳ và chỉ số. | Không; dùng aggregate/projection. |
-| **Approved Export** | Những field/row cần cho recipient cụ thể. | Là **export permission**, không kế thừa grant xem trên màn hình. |
-| **Public Redacted PDF** | Phần được duyệt công bố. | Không thể recover nội dung đã redaction từ file phát hành; nguồn gốc có quyền riêng. |
+| Use case | Minimal data | Is full reveal needed? |
+|---|---|---|
+| **Booking Status** | `appointment_ref`, `status`, `time`. | No; object authorization only. |
+| **Email Reminder** | Conditional email and appointment needing reminder. | Service may need internal plaintext; UI needs no reveal. |
+| **SMS Reminder** | Conditional phone and appointment needing reminder. | Service may need internal plaintext; UI needs no reveal. |
+| **Support Ticket** | Case ref, status, masked contact. | May need single-field reveal with valid purpose/approval. |
+| **Analytics** | `location_code`, period, and metrics. | No; use aggregates/projections. |
+| **Approved Export** | Fields/rows needed for specific recipient. | Separate **export permission**, never inherited from screen-view grants. |
+| **Public Redacted PDF** | Approved public portions. | Cannot recover redacted content from release; source has separate rights. |
 
-### 31.4. Đầu ra được mong đợi
+### 31.4. Expected deliverables
 
-Người học có thể nộp:
+Learners can submit:
 
-- **Một policy YAML** theo field/purpose/action với deny mặc định.
-- **Một sơ đồ luồng reveal** từ identity/PDP → approval → grant → PEP → source/KMS → response/audit.
-- **Pseudocode/SQL** kiểm tra quyền theo tenant/ticket và atomic single-use.
-- **Ma trận test** gồm deny/allow, race, failure, API/DOM, retention và file redaction.
-- **Runbook xử lý sự cố** khi phát hiện nhiều raw phone trong log hoặc một grant bị sử dụng ngoài phạm vi.
+- **A YAML policy** per field/purpose/action defaulting to deny.
+- **A reveal flow diagram** from identity/PDP → approval → grant → PEP → source/KMS → response/audit.
+- **Pseudocode/SQL** enforcing tenant/ticket permissions and atomic single-use claims.
+- **A test matrix** covering deny/allow, races, failures, API/DOM, retention, and file redaction.
+- **An incident runbook** for discovering raw phones in logs or out-of-scope grant usage.
 
-Kết quả tốt không chỉ là “nút Reveal có popup Approve”. Người học phải chứng minh **backend không trả raw field khi thiếu quyền**, reviewer không được xem dữ liệu trước approval, và một lần reveal hợp lệ **không lan sang export, logs, queue hoặc quyền sử dụng lâu dài**.
+Good solutions go beyond "a Reveal button with an Approve popup." Learners must prove **the backend never returns raw fields without authority**, reviewers never see data pre-approval, and a valid reveal **never spills into exports, logs, queues, or long-term privileges**.
 
-## 32. Anti-pattern và cách sửa
+## 32. Anti-patterns and fixes
 
-| Anti-pattern | Hệ quả | Hướng khắc phục |
-| --- | --- | --- |
-| Che raw value bằng CSS nhưng trả full JSON. | Người xem có thể inspect/network và lấy dữ liệu. | Backend trả masked projection theo mặc định. |
-| Reveal chỉ dựa trên role SUPPORT. | Có thể xem record ngoài case/tenant. | RBAC + ReBAC + field/purpose/tenant authorization. |
-| Approval là boolean trên customer row. | Mở dữ liệu lâu dài, không biết scope/lần dùng. | Request/approval/grant riêng có actor, TTL, version, uses. |
-| Client gửi approved=true để được mở. | Approval giả, bypass workflow. | Trust server-side registry và identity. |
-| Cho requester tự phê duyệt high-risk request. | Không có SoD, lạm quyền. | Independent reviewer theo policy. |
-| Approver thấy raw value trước khi duyệt. | Chính approval workflow đã rò dữ liệu. | Review metadata/masked evidence đủ quyết định. |
-| Reviewer có thể duyệt mọi tenant. | Vượt phạm vi trách nhiệm. | Approval authority theo asset/tenant/risk. |
-| Mọi reveal đều cần manager dù low-risk. | Tạo tắc nghẽn và hành vi lách quy trình. | Risk-based JIT/step-up/human approval phù hợp. |
-| Decrypt trước rồi mới kiểm tra permission. | Plaintext có thể vào memory/log dù bị deny. | Reauthorize trước source read và KMS, trước egress. |
-| KMS Decrypt là bằng chứng user được xem. | Confused deputy/decrypt oracle. | Tách key IAM và business reveal grant. |
-| Caller tự chọn keyRef/ciphertext. | Có thể giải mã dữ liệu ngoài scope. | Server resolve từ asset/key registry. |
-| Dùng AAD như role permission. | AAD chỉ xác thực ciphertext/context. | Authorization độc lập theo actor/record. |
-| Grant cho phone được dùng để xem address. | Field scope bị nới ngầm. | Immutable field allowlist + action binding. |
-| Grant view tự có export/download. | Plaintext bị sao chép ra ngoài. | Egress approval và recipient policy riêng. |
-| Single-use chỉ đếm trên frontend. | Hai tab hoặc API trực tiếp có thể replay. | Atomic claim ở backend. |
-| TTL còn hiệu lực nên bỏ qua ticket state. | Quyền cũ được dùng sau reassignment. | Revalidate current relationship và asset version. |
-| Step-up chỉ là toggle client. | Caller tự tuyên bố đã xác thực mạnh. | IdP/session evidence từ nguồn tin cậy. |
-| Lưu plaintext trong queue rồi retry. | Job chạy sau thu hồi quyền vẫn phát tán. | Queue reference; reauthorize khi sử dụng. |
-| “No-store” là ngăn được screenshot. | Hứa quá khả năng browser. | Giảm exposure, watermark khi phù hợp, controls tổ chức. |
-| Audit log chép raw phone để chứng minh reveal. | Tạo kho PII thứ hai. | Metadata/reason/field ID, retention riêng. |
-| KMS audit thay toàn bộ business audit. | Không thấy actor, ticket hoặc local DEK uses. | Correlate key operations và business events. |
-| Log/trace mặc định ghi body reveal response. | Rò raw value qua observability. | Disable capture và test bằng marker giả. |
-| PDF vẽ hình chữ nhật đen lên text. | Text/annotation/OCR có thể trích xuất. | Redaction công cụ/phương pháp đúng, verify hidden content. |
-| “Unredact” bản đã công bố an toàn. | Nhầm khả năng phục hồi và quản lý source. | Truy cập original source qua workflow riêng khi hợp lệ. |
-| Legal hold tự tạo quyền xem. | Dữ liệu giữ cho case bị dùng ngoài mục đích. | Hold và access permission là hai cơ chế khác nhau. |
-| Grant cũ làm restore dữ liệu đã xóa. | Resurrection sau retention. | Lifecycle check và restore reconciliation. |
-| Break-glass cấp quyền vĩnh viễn. | Backdoor và mất kiểm soát. | Incident scope/expiry/review độc lập. |
-| Dùng global limit thấp thay ngữ cảnh. | Cản workflow hợp lệ, khuyến khích workaround. | Risk-based thresholds + aggregate anomaly detection. |
-| Không rà khi thêm field hoặc endpoint mới. | New data tự lộ qua serializer/role cũ. | Default deny, schema contract tests và policy review. |
+| Anti-pattern | Consequence | Fix |
+|---|---|---|
+| Mask raw values with CSS while returning full JSON. | Viewers inspect network/DOM and steal data. | Backend returns masked projection by default. |
+| Reveal gated solely by `SUPPORT` role. | Can view records outside case/tenant. | RBAC + ReBAC + field/purpose/tenant authorization. |
+| Approval stored as boolean on customer row. | Unlocks data long-term; loses scope/use tracking. | Dedicated request/approval/grant with actor, TTL, version, uses. |
+| Client sends `approved=true` to unlock. | Forged approvals bypassing workflow. | Trust server-side registries and identities. |
+| Letting requesters self-approve high-risk requests. | Zero SoD, privilege abuse. | Independent reviewers per policy. |
+| Approvers see raw values before approving. | Approval workflow itself leaks data. | Review metadata/masked evidence sufficient to decide. |
+| Reviewers can approve across all tenants. | Exceeds responsibility scope. | Scope approval authority by asset/tenant/risk. |
+| Every low-risk reveal requires a manager. | Bottlenecks and policy-evasion workarounds. | Risk-appropriate JIT/step-up/human approval. |
+| Decrypt first then check permissions. | Plaintext enters memory/logs despite denial. | Reauthorize before source reads, KMS, and egress. |
+| KMS Decrypt proves user may view. | Confused deputy / decrypt oracle. | Separate key IAM from business reveal grants. |
+| Caller selects `keyRef`/ciphertext. | Can decrypt out-of-scope data. | Server resolves from asset/key registry. |
+| Treating AAD as role permission. | AAD only authenticates ciphertext/context. | Independent authorization by actor/record. |
+| Phone grant used to view address. | Silent field-scope creep. | Immutable field allowlist + action binding. |
+| Screen-view grant allows export/download. | Plaintext copied externally. | Separate egress approvals and recipient policies. |
+| Counting single-use on the frontend. | Multiple tabs or direct API calls replay. | Atomic backend claims. |
+| Ignoring ticket state because TTL remains. | Stale rights abused post-reassignment. | Revalidate current relationships and asset versions. |
+| Step-up as a client toggle. | Callers self-assert strong auth. | IdP/session evidence from trusted sources. |
+| Storing plaintext in queues for retries. | Jobs execute post-revocation and leak. | Queue references; reauthorize at execution. |
+| Claiming `no-store` stops screenshots. | Overpromises browser capabilities. | Cut exposure, watermark when suitable, org controls. |
+| Audit logs copying raw phone to prove reveal. | Builds a second PII store. | Metadata/reason/field IDs with separate retention. |
+| KMS audits replacing all business audits. | Misses actors, tickets, or local DEK reuse. | Correlate key operations and business events. |
+| Logs/traces recording reveal response bodies. | Raw values leak into observability. | Disable body capture and test with fake markers. |
+| Drawing black boxes on PDFs. | Text/annotations/OCR remain extractable. | Proper redaction tools/methods; verify hidden content. |
+| "Unredacting" safely redacted public files. | Conflates recovery with source governance. | Access original sources via separate valid workflows. |
+| Legal holds acting as view grants. | Held data misused out of purpose. | Holds and access rights are distinct controls. |
+| Old grants restoring deleted data. | Resurrection past retention. | Lifecycle checks and restore reconciliation. |
+| Break-glass granting permanent privileges. | Backdoors and lost control. | Incident scope/expiry/independent reviews. |
+| Rigid low global caps ignoring context. | Blocks valid work, drives workarounds. | Risk-based thresholds + aggregate anomaly detection. |
+| Adding fields/endpoints without review. | New data leaks via old serializers/roles. | Default deny, schema contract tests, policy reviews. |
 
-## 33. Checklist phê duyệt tính năng Reveal
+## 33. Reveal feature sign-off checklist
 
-1. **Dữ liệu đã được phân loại đúng chưa?** Có xử lý unknown/unlabeled theo bảo vệ tạm?
-2. **Đang nói đến masking hay redaction?** Nếu redaction thật, có nguồn gốc riêng còn hợp lệ không?
-3. **Có thể tránh reveal bằng data minimization không?** Dùng masked, flag, token, mã vùng hoặc backend action?
-4. **Purpose cụ thể chưa?** Không cho reason mơ hồ thay bằng chứng nhu cầu.
-5. **Scope asset/tenant/record/field có rõ chưa?** Không wildcard, không tự mở toàn bộ bảng.
-6. **Action có tách View, Copy, Export, Share không?** Không cho egress tự kế thừa.
-7. **Requester được xác thực chưa?** Không tin actor/tenant/role tự gửi từ body.
-8. **Có row/field authorization hiện hành không?** Kiểm tra ticket/assignment/owner và purpose.
-9. **Approval policy theo mức rủi ro chưa?** Tự động JIT hay human approval có căn cứ?
-10. **Reviewer có đúng thẩm quyền không?** Không cho requester tự duyệt high-risk case.
-11. **Approver chỉ xem metadata cần chưa?** Không lộ raw value trong email/phê duyệt.
-12. **Step-up có do IdP xác nhận không?** Không dựa vào client toggle.
-13. **Grant gắn actor/session/version/purpose/field/action chưa?** Có TTL và max uses?
-14. **Single-use có atomic claim không?** Không bị dùng đồng thời qua hai tab.
-15. **Có revalidate trước khi dùng không?** Assignment, label, lifecycle và recipient có thể đổi.
-16. **Có deny mặc định khi thiếu policy/approval không?** Không fail-open vì timeout.
-17. **Backend có kiểm tra trước decrypt không?** Không gửi raw data trước quyết định.
-18. **KMS/DEK scope có hẹp không?** KMS grant không thay quyền nghiệp vụ.
-19. **KeyRef/encryption context từ nguồn tin cậy chưa?** Không arbitrary decrypt oracle.
-20. **SQL/DTO có chỉ lấy field cần không?** Không SELECT * rồi che ở React.
-21. **Endpoint reveal có no-store không?** Proxy/APM/browser cache được kiểm thử?
-22. **Frontend không chứa raw value trước reveal chứ?** Không CSS mask hoặc hidden input chứa plaintext.
-23. **Plaintext không nằm trong URL/localStorage/analytics chứ?** Có kiểm tra network/log/debug?
-24. **Copy/print/screenshot có giới hạn phù hợp không?** Không hứa ngăn tuyệt đối thiết bị bên ngoài.
-25. **Approval/use audit đủ nhưng tối thiểu không?** Có requester, reviewer, scope, policy, outcome, correlation?
-26. **Audit và grant có retention riêng chưa?** Không lưu metadata hoặc quyền vô hạn.
-27. **Bulk reveal có workflow riêng chưa?** Có giới hạn lượng record/field và recipient?
-28. **Async queue/retry có kiểm tra quyền hiện hành không?** Không gửi từ stale approval.
-29. **Break-glass có owner/expiry/hậu kiểm chưa?** Không vượt hard prohibition.
-30. **Legal hold không bị nhầm là access grant chứ?** Purpose đang còn áp dụng?
-31. **Deletion/restore đã được xét chưa?** Grant cũ không làm dữ liệu sống lại.
-32. **Tài liệu PDF/ảnh redaction được kiểm thử đúng chưa?** Text/OCR/metadata/attachment không còn nội dung cấm?
-33. **Có test deny và side effects không?** KMS không bị gọi khi policy deny, không có plaintext trong logs/events.
-34. **Có review khi thêm schema, tenant, người nhận, kênh hoặc mức nhạy cảm không?** Không tự mở rộng policy.
-35. **Kết luận an toàn có đúng giới hạn kỹ thuật không?** “Không trả response mới” khác “đã thu hồi mọi bản sao từng hiển thị”.
+1. **Is data properly classified?** Are unknown/unlabeled fields under interim protection?
+2. **Are we talking about masking or redaction?** For true redaction, is a valid separate original source maintained?
+3. **Can reveals be avoided via data minimization?** Use masks, flags, tokens, region codes, or backend actions?
+4. **Is the purpose explicit?** Never accept vague reasons in place of demonstrated need.
+5. **Are asset/tenant/record/field scopes clear?** No wildcards, no auto-opening whole tables.
+6. **Are View, Copy, Export, and Share separated?** No inherited egress rights.
+7. **Is the requester authenticated?** Never trust body-asserted actor/tenant/role.
+8. **Is active row/field authorization enforced?** Verify ticket/assignment/owner and purpose.
+9. **Is approval policy risk-tiered?** Automated JIT vs. justified human approval?
+10. **Do reviewers hold exact authority?** Bar self-approval on high-risk cases.
+11. **Do approvers see only needed metadata?** Never leak raw values in approval emails/tasks.
+12. **Is step-up IdP-verified?** Never rely on client toggles.
+13. **Do grants bind actor/session/version/purpose/field/action?** With TTLs and max uses?
+14. **Are single-use claims atomic?** Immune to concurrent double-tab races.
+15. **Do we revalidate before use?** Assignments, labels, lifecycles, and recipients can change.
+16. **Do missing policies/approvals fail closed?** Never fail open on timeouts.
+17. **Does the backend verify before decrypting?** Never emit raw before decisions.
+18. **Are KMS/DEK scopes narrow?** KMS grants never replace business permissions.
+19. **Do `keyRef`/encryption contexts come from trusted sources?** No arbitrary decrypt oracles.
+20. **Do SQL/DTOs select only needed fields?** Never `SELECT *` and hide in React.
+21. **Do reveal endpoints enforce `no-store`?** Are proxies/APM/browser caches tested?
+22. **Does the frontend exclude raw prior to reveal?** No CSS masks or plaintext hidden inputs.
+23. **Is plaintext absent from URLs/`localStorage`/analytics?** Checked network/logs/debuggers?
+24. **Are copy/print/screenshots appropriately bounded?** Never promise absolute blocking of external devices.
+25. **Are approval/use audits sufficient yet minimal?** Capturing requester, reviewer, scope, policy, outcome, correlation?
+26. **Do audits and grants have dedicated retention?** Never store metadata or rights forever.
+27. **Do bulk reveals have a separate workflow?** Capping record/field volume and recipients?
+28. **Do async queues/retries re-check active rights?** Never fire from stale approvals.
+29. **Do break-glass flows have owners/expiry/post-review?** Never override hard prohibitions.
+30. **Are legal holds kept distinct from access grants?** Does purpose still apply?
+31. **Are deletion/restores addressed?** Old grants must never resurrect deleted data.
+32. **Are redacted PDFs/images properly tested?** Zero prohibited content in text/OCR/metadata/attachments?
+33. **Do tests verify denials and side effects?** KMS uncalled on deny, zero plaintext in logs/events.
+34. **Do reviews trigger on new schemas, tenants, recipients, channels, or sensitivity levels?** Never auto-expand policies.
+35. **Do security claims match technical limits?** "No new responses issued" differs from "all previously shown copies recalled."
 
-## 34. Tổng kết
+## 34. Summary
 
-**Reveal có phê duyệt** là cơ chế **giảm quyền đọc giá trị đầy đủ xuống đúng trường hợp cần thiết**, thay vì mở toàn bộ dữ liệu đã được che cho một vai trò rộng. Nó đòi hỏi **default masking ở backend, authorization theo actor/tenant/record/field/purpose, approval theo mức rủi ro, step-up nếu cần, scoped JIT/single-use grant và revalidation khi dùng**. Với dữ liệu được mã hóa, quyền KMS/DEK chỉ là khả năng mật mã; **phê duyệt nghiệp vụ và quyền giải mã phải cùng hợp lệ**, không thay thế lẫn nhau.
+**Approved reveal** narrows full-value read privileges down to **only genuine case-by-case needs**, rather than exposing masked data to broad roles. It demands **backend default masking, actor/tenant/record/field/purpose authorization, risk-based approvals, step-up when warranted, scoped JIT/single-use grants, and use-time revalidation**. For encrypted data, KMS/DEK permissions provide cryptographic capability only; **business approvals and decryption rights must both hold**, never substituting for one another.
 
-Một bản **redaction đã loại bỏ nội dung** không nên được “unredact” từ bản công bố; trường hợp cần bản gốc phải được xét như một **tài sản riêng với quyền và retention riêng**. Ngược lại, presentation masking có thể được reveal có kiểm soát, nhưng thời gian hiển thị ngắn **không chứng minh các bản copy/screenshot/log đã biến mất**.
+A **redacted document with content removed** must never be "unredacted" from the release; legitimate needs for the original require treating it as a **separate asset with its own permissions and retention**. Conversely, presentation masking can allow controlled reveals, yet brief display windows **do not prove copies, screenshots, or logs vanished**.
 
-Trong toàn bộ vòng đời dữ liệu, thiết kế tốt không chỉ ghi **“Approved”**: nó có **PEP thực thi, scope bất biến, audit tối thiểu, kiểm soát egress, bảo vệ bản sao, quyền khẩn cấp có hạn, retention/deletion và bộ kiểm thử chống vượt quyền**. Thành công là **chỉ đúng người, tại đúng thời điểm, với đúng mục đích và đúng giá trị tối thiểu mới được xem hoặc sử dụng dữ liệu đã che**, và hệ thống **không tiếp tục cấp quyền khi điều kiện đó không còn**.
+Across the data lifecycle, sound engineering goes beyond recording **"Approved"**: it enforces **active PEPs, immutable scopes, minimal audits, egress controls, copy protection, time-bounded emergency access, retention/deletion, and anti-bypass test suites**. Success means **only the right person, at the right moment, for the right purpose, with the minimum necessary value** accesses masked data—and the system **stops granting access the instant those conditions cease**.

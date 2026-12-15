@@ -1,171 +1,171 @@
-# Lập bản đồ dữ liệu qua service boundary
+# Mapping Data Across Service Boundaries
 
-> **Chương:** Khám phá và lập bản đồ dữ liệu  
-> **Phạm vi:** Nhận diện, mô tả và kiểm soát dữ liệu cá nhân khi di chuyển qua ranh giới giữa các dịch vụ phần mềm, kho lưu trữ, hàng đợi sự kiện, nhóm vận hành và nhà cung cấp bên ngoài. Bài học thuộc nội dung bảo vệ quyền riêng tư trong toàn bộ vòng đời dữ liệu cá nhân.
+> **Chapter:** Data Discovery and Mapping  
+> **Scope:** Identifying, describing, and controlling personal data as it moves across boundaries between software services, data stores, event queues, operational teams, and external vendors. This lesson is part of protecting privacy across the entire personal data lifecycle.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích **service boundary** là gì và vì sao quyền riêng tư phải được theo dõi trên từng luồng dữ liệu vượt qua ranh giới đó.
-2. Phân biệt **service map**, **data flow diagram (DFD)**, **data inventory**, **data lineage** và hồ sơ hoạt động xử lý; biết cách kết hợp chúng thành bản đồ có thể sử dụng.
-3. Lập danh sách đầy đủ các **điểm vào, điểm ra, bản sao và nơi nhận** dữ liệu cá nhân qua API, event bus, database, log, cache, kho phân tích, backup và dịch vụ thuê ngoài.
-4. Ghi rõ **mục đích xử lý, trường dữ liệu, chủ thể dữ liệu, bên gửi, bên nhận, vị trí xử lý, căn cứ và điều kiện áp dụng, thời hạn giữ, chủ sở hữu và kiểm soát** cho mỗi luồng.
-5. Dùng bản đồ dữ liệu để thiết kế **Privacy by Design**, tối thiểu hóa dữ liệu, minh bạch, xử lý quyền của chủ thể dữ liệu và đánh giá tác động quyền riêng tư.
-6. Tổ chức hoạt động duy trì bản đồ để phản ánh thay đổi kiến trúc và phát hiện luồng dữ liệu ngoài dự kiến.
+1. Explain what a **service boundary** is and why privacy must be tracked on every data flow crossing that boundary.
+2. Distinguish **service map**, **Data Flow Diagram (DFD)**, **data inventory**, **data lineage**, and record of processing activities; know how to combine them into a usable map.
+3. Compile a complete list of **ingress points, egress points, copies, and destinations** of personal data via APIs, event buses, databases, logs, caches, analytics stores, backups, and outsourced services.
+4. Specify **processing purpose, data fields, data subjects, sender, recipient, processing location, applicable basis and conditions, retention period, owner, and controls** for each flow.
+5. Use the data map to design **Privacy by Design**, data minimization, transparency, data subject rights handling, and privacy impact assessments.
+6. Organize ongoing map maintenance to reflect architectural changes and detect unintended data flows.
 
-## 1. Service boundary là gì và vì sao dữ liệu vượt ranh giới tạo rủi ro?
+## 1. What is a service boundary and why does crossing it create risk?
 
-**Service boundary** là ranh giới về trách nhiệm hoặc quyền kiểm soát của một thành phần phần mềm. Nó có thể nằm giữa hai microservice, giữa frontend và backend, giữa hệ thống giao dịch và hệ thống phân tích, hoặc giữa doanh nghiệp và nhà cung cấp bên ngoài.
+A **service boundary** is a boundary of responsibility or control of a software component. It may lie between two microservices, between frontend and backend, between transactional and analytics systems, or between an enterprise and an external vendor.
 
-Ví dụ trong một nền tảng học trực tuyến:
+Example in an online learning platform:
 
-- `Account Service` lưu hồ sơ tài khoản và email.
-- `Learning Service` lưu tiến độ học.
-- `Recommendation Service` gợi ý khóa học dựa trên dữ liệu được phép sử dụng.
-- `Analytics Service` nhận sự kiện để tạo thống kê vận hành.
-- `Notification Service` gửi yêu cầu đến nhà cung cấp email.
+- `Account Service` stores account profiles and emails.
+- `Learning Service` stores learning progress.
+- `Recommendation Service` suggests courses using authorized data.
+- `Analytics Service` receives events to produce operational statistics.
+- `Notification Service` sends requests to an email provider.
 
-Khi `Learning Service` gửi `learner_id`, `course_id` và `completion_time` tới `Analytics Service`, dữ liệu đã **vượt qua một service boundary**. Bên nhận có thể có chủ sở hữu nghiệp vụ, mục đích, cơ chế truy cập và thời gian lưu giữ khác bên gửi.
+When `Learning Service` sends `learner_id`, `course_id`, and `completion_time` to `Analytics Service`, the data has **crossed a service boundary**. The recipient may have a different business owner, purpose, access mechanism, and retention duration than the sender.
 
-Ranh giới không nhất thiết trùng với một máy chủ, Kubernetes namespace hay VPC. Hai service chạy cùng cluster vẫn có thể thuộc hai mục đích xử lý khác nhau. Ngược lại, một service phân tán qua nhiều cluster có thể là một thành phần logic nhưng có nhiều nơi lưu dữ liệu và nhiều vùng pháp lý cần xem xét.
+Boundaries do not necessarily align with a host, Kubernetes namespace, or VPC. Two services running in the same cluster can still serve two distinct processing purposes. Conversely, a service distributed across multiple clusters may be one logical component yet have multiple data stores and jurisdictions to review.
 
-**Điểm quan trọng:** việc truyền dữ liệu qua ranh giới không tự động là sai. Vấn đề là tổ chức có **biết chính xác luồng truyền, chứng minh nhu cầu, giới hạn phạm vi và kiểm soát toàn bộ vòng đời** hay không.
+**Key point:** transmitting data across a boundary is not automatically wrong. The issue is whether the organization **knows the exact flow, proves necessity, limits scope, and controls the entire lifecycle**.
 
-### Bảo vệ security và privacy ở mỗi ranh giới
+### Security and privacy protections at every boundary
 
-| Câu hỏi | Security thường xem xét | Privacy còn cần xem xét |
+| Question | What security typically examines | What privacy also needs to examine |
 | --- | --- | --- |
-| Ai gọi dịch vụ? | Xác thực, mTLS, OAuth, service identity | Bên gọi có được xử lý dữ liệu này cho mục đích đang thực hiện không? |
-| Dữ liệu có an toàn trên đường truyền? | TLS, chữ ký, chống nghe lén, kiểm tra toàn vẹn | Có chuyển quá nhiều trường hoặc gửi cho bên nhận không cần thiết không? |
-| Bên nhận được truy cập gì? | ACL, RBAC/ABAC, scope và network policy | Có giới hạn mục đích, thời hạn giữ và yêu cầu quyền dữ liệu tương ứng không? |
-| Có ghi log được không? | Audit trail, lỗi và truy vết | Trace/log có vô tình sao chép email, token hoặc dữ liệu nhạy cảm không? |
-| Có thể gửi lại khi lỗi không? | Retry, idempotency, queue, DLQ | Bản sao ở hàng đợi, DLQ, bộ nhớ đệm và lịch sử retry được giữ đến bao giờ? |
-| Có chuyển đến nhà cung cấp khác không? | Quản lý khóa, hợp đồng bảo mật, kiểm tra kết nối | Người dùng có được thông báo phù hợp, căn cứ xử lý/bên nhận và nghĩa vụ dữ liệu đã được xác định không? |
+| Who calls the service? | Authentication, mTLS, OAuth, service identity | Is the caller authorized to process this data for the current purpose? |
+| Is data safe in transit? | TLS, signatures, anti-eavesdropping, integrity checks | Are too many fields sent or is data sent to an unneeded recipient? |
+| What can the recipient access? | ACLs, RBAC/ABAC, scopes, and network policies | Are purpose limitation, retention limits, and corresponding rights requests enforced? |
+| Can it be logged? | Audit trail, errors, and tracing | Do traces/logs inadvertently copy emails, tokens, or sensitive data? |
+| Can it be resent on error? | Retries, idempotency, queues, DLQ | How long are copies kept in queues, DLQs, caches, and retry histories? |
+| Is it transferred to another vendor? | Key management, security contracts, connection checks | Have users been properly informed, and have processing basis/recipients and data obligations been defined? |
 
-Một hệ thống có thể dùng mTLS, xác thực chặt và mã hóa toàn bộ luồng, nhưng vẫn gặp vấn đề privacy nếu sao chép hồ sơ người học cho nhiều dịch vụ khi mỗi dịch vụ chỉ cần một vài trường.
+A system can use mTLS, strict authentication, and full transport encryption, yet still have a privacy issue if it copies learner profiles to many services when each service only needs a couple of fields.
 
-## 2. Bản đồ dữ liệu khác gì sơ đồ kiến trúc?
+## 2. How does a data map differ from an architecture diagram?
 
-Các loại tài liệu thường được dùng song song:
+Related artifacts are often used side-by-side:
 
-| Công cụ | Trả lời chủ yếu | Điểm còn thiếu nếu dùng riêng |
+| Tool | Primary question answered | What is missing if used alone |
 | --- | --- | --- |
-| **Service map** | Những service nào phụ thuộc và giao tiếp với nhau? | Không nhất thiết ghi các trường dữ liệu, mục đích hoặc thời gian giữ. |
-| **Data Flow Diagram (DFD)** | Dữ liệu đi qua tiến trình, kho lưu, tác nhân và ranh giới tin cậy nào? | Có thể vẫn quá tổng quát nếu chỉ ghi “user data”. |
-| **Data inventory / data catalog** | Có những tập dữ liệu nào, nằm ở đâu, ai sở hữu, độ nhạy cảm ra sao? | Không thể hiện đầy đủ hướng truyền và bản sao phát sinh. |
-| **Data lineage** | Dữ liệu nào được biến đổi từ nguồn nào và đi đến sản phẩm dữ liệu nào? | Có thể không ghi mục đích, căn cứ xử lý và quyền của chủ thể. |
-| **Hồ sơ hoạt động xử lý** | Mục đích, loại dữ liệu/chủ thể, bên nhận, lưu giữ và biện pháp liên quan? | Có thể thiếu chi tiết vận hành như topic, endpoint, queue, log và hệ thống thực tế. |
+| **Service map** | Which services depend on and communicate with each other? | Does not necessarily list data fields, purposes, or retention durations. |
+| **Data Flow Diagram (DFD)** | Which processes, stores, actors, and trust boundaries does data traverse? | Can remain overly generic if labeled only "user data". |
+| **Data inventory / data catalog** | Which datasets exist, where are they, who owns them, and how sensitive are they? | Does not fully show transmission directions and resulting copies. |
+| **Data lineage** | Which data was transformed from which sources and goes to which data products? | May omit purpose, processing basis, and data subject rights. |
+| **Record of processing activities** | Purpose, data/subject categories, recipients, retention, and related safeguards? | Often lacks operational details like topics, endpoints, queues, logs, and actual systems. |
 
-Một **bản đồ dữ liệu qua service boundary** hữu ích cần kết nối các góc nhìn trên. Có thể biểu diễn bằng **đồ thị có hướng**:
+A useful **cross-boundary data map** needs to connect these perspectives. It can be represented as a **directed graph**:
 
-- **Node (nút)** là nơi xử lý hoặc lưu dữ liệu: service, ứng dụng, database, data warehouse, topic, đối tác, backup.
-- **Edge (cạnh)** là một luồng cụ thể giữa hai nút: HTTP request, gRPC, sự kiện, đồng bộ ETL, export CSV, webhook, truy cập trực tiếp kho dữ liệu.
-- **Nhãn của edge** mô tả trường dữ liệu và loại dữ liệu, mục đích, điều kiện truyền, tần suất, kiểm soát, chủ sở hữu và lưu giữ.
-- **Thuộc tính của node** mô tả vùng triển khai, người vận hành, tập dữ liệu được lưu, thời hạn giữ, vai trò và biện pháp bảo vệ.
+- **Nodes** are places processing or storing data: services, applications, databases, data warehouses, topics, partners, backups.
+- **Edges** are concrete flows between two nodes: HTTP requests, gRPC, events, ETL syncs, CSV exports, webhooks, direct data-store access.
+- **Edge labels** describe data fields and categories, purpose, transfer conditions, frequency, controls, owner, and retention.
+- **Node attributes** describe deployment region, operator, stored datasets, retention period, role, and safeguards.
 
-**Chỉ vẽ mũi tên “Service A → Service B” chưa đủ** nếu người xem không biết dữ liệu cá nhân nào đang qua mũi tên đó.
+**Simply drawing "Service A → Service B" is insufficient** if viewers do not know what personal data traverses that arrow.
 
-## 3. Xác định những gì được xem là dữ liệu cá nhân khi qua service
+## 3. Identifying what counts as personal data across services
 
-Bản đồ cần bao quát cả dữ liệu nhận diện trực tiếp và gián tiếp. Trong hệ thống học tập, những trường dưới đây đều cần đánh giá theo ngữ cảnh:
+The map must cover both direct and indirect identifiers. In a learning system, all of the fields below require contextual assessment:
 
-| Loại | Ví dụ trường | Lưu ý khi lập bản đồ |
+| Category | Example fields | Mapping notes |
 | --- | --- | --- |
-| Định danh trực tiếp | `full_name`, `email`, `phone` | Dễ xác định cá nhân; hạn chế lan truyền cho service không cần. |
-| Định danh nội bộ | `user_id`, `learner_id`, `account_ref` | Có thể liên kết đến hồ sơ hoặc nhiều sự kiện của cùng cá nhân. |
-| Định danh thiết bị/phiên | `device_id`, cookie ID, địa chỉ IP, session ID | Không mặc nhiên vô danh; cần xem khả năng liên kết. |
-| Dữ liệu sử dụng | `course_id` cùng `learner_id`, thời điểm xem, tiến độ, điểm kiểm tra | Có thể phản ánh hành vi, năng lực, thói quen và lịch học của cá nhân. |
-| Dữ liệu suy luận | Điểm gợi ý, nguy cơ bỏ học, phân nhóm hành vi | Là kết quả dẫn xuất nhưng có thể tiếp tục là dữ liệu cá nhân. |
-| Dữ liệu nhạy cảm theo ngữ cảnh | Sức khỏe, sinh trắc học, tài chính hoặc loại dữ liệu nhạy cảm theo luật áp dụng | Có thể làm tăng mức ảnh hưởng và nghĩa vụ xử lý. |
-| Metadata | Trace ID gắn với ID tài khoản, URL chứa email, header, error message | Thường đi vào log hoặc công cụ giám sát ngoài đường nghiệp vụ. |
+| Direct identifiers | `full_name`, `email`, `phone` | Easily identifies individuals; limit sprawl to unneeded services. |
+| Internal identifiers | `user_id`, `learner_id`, `account_ref` | Can link to profiles or multiple events of the same individual. |
+| Device/session identifiers | `device_id`, cookie ID, IP address, session ID | Not inherently anonymous; assess linkability. |
+| Usage data | `course_id` with `learner_id`, view timestamp, progress, quiz scores | Can reflect an individual's behavior, ability, habits, and schedule. |
+| Inferred data | Recommendation scores, dropout risk, behavioral segments | Derived outputs that can continue to be personal data. |
+| Contextually sensitive data | Health, biometrics, financial, or sensitive data categories under applicable law | Can increase impact level and processing obligations. |
+| Metadata | Trace ID tied to account ID, URL containing email, headers, error messages | Often enters logs or monitoring tools outside business paths. |
 
-**Giả danh hóa không đồng nghĩa ẩn danh hóa.** Nếu `learner_id` có thể nối với bảng hồ sơ, dữ liệu sự kiện mang ID đó vẫn có khả năng gắn với người học. Băm một địa chỉ email không tự loại bỏ khả năng nhận diện do có thể đối chiếu với danh sách email dự đoán được.
+**Pseudonymization is not anonymization.** If `learner_id` can join with a profile table, event data carrying that ID remains linkable to the learner. Hashing an email address does not automatically eliminate identifiability, as it can be matched against predictable email lists.
 
-**Dữ liệu tổng hợp** giảm mức chi tiết trong nhiều trường hợp, nhưng bảng thống kê nhóm rất nhỏ hoặc nhiều truy vấn có thể khiến cá nhân bị suy ra. Khi ghi “aggregated” trên bản đồ, cần ghi thêm điều kiện kiểm soát ngưỡng nhóm, truy vấn và công bố nếu có.
+**Aggregate data** reduces granularity in many cases, yet very small group statistics or combined queries can allow individuals to be inferred. When labeling "aggregated" on a map, also record group-size thresholds, query controls, and disclosure controls if any.
 
-## 4. Ví dụ kiến trúc: một người học đi qua nhiều service
+## 4. Architecture Example: A Learner Moving Through Multiple Services
 
-Giả sử người học đăng nhập, hoàn thành bài học và nhận email nhắc lịch. Một sơ đồ dịch vụ ở mức tổng quan có thể như sau:
+Suppose a learner logs in, completes a lesson, and receives a reminder email. A high-level service diagram might look like this:
 
 ~~~mermaid
 flowchart LR
-    U["Người học<br/>Web/Mobile"] --> GW["API Gateway"]
-    subgraph CORE["Dịch vụ lõi"]
+    U["Learner<br/>Web/Mobile"] --> GW["API Gateway"]
+    subgraph CORE["Core services"]
       ACC["Account Service"] --- ACCDB[("Account DB")]
       LEARN["Learning Service"] --- LEARNDB[("Learning DB")]
       EVT["Event Broker"] --- DLQ[("Dead-letter Queue")]
       NOTI["Notification Service"]
     end
-    subgraph ANALYSIS["Phân tích nội bộ"]
+    subgraph ANALYSIS["Internal analytics"]
       ANA["Analytics Consumer"] --> WH[("Analytics Warehouse")]
       REC["Recommendation Service"]
     end
-    subgraph OUTSIDE["Bên xử lý ngoài"]
+    subgraph OUTSIDE["External processor"]
       MAIL["Email Provider"]
     end
-    GW -->|"Xác thực / hồ sơ giới hạn"| ACC
-    GW -->|"Xem và hoàn thành bài"| LEARN
+    GW -->|"Auth / scoped profile"| ACC
+    GW -->|"View and complete lesson"| LEARN
     LEARN -->|"learning.completed"| EVT
-    EVT -->|"Sự kiện cho báo cáo"| ANA
-    EVT -->|"Sự kiện thông báo"| NOTI
-    NOTI -->|"Email + mẫu thông báo"| MAIL
-    REC -->|"Dữ liệu theo mục đích đã duyệt"| LEARN
-    ACC -->|"Thông tin liên hệ tối thiểu"| NOTI
+    EVT -->|"Events for reporting"| ANA
+    EVT -->|"Notification events"| NOTI
+    NOTI -->|"Email + template"| MAIL
+    REC -->|"Purpose-approved data"| LEARN
+    ACC -->|"Minimal contact info"| NOTI
 ~~~
 
-Sơ đồ này làm rõ quan hệ chức năng nhưng **chưa phải bản đồ privacy hoàn chỉnh**. Cần mở rộng: những trường nào đi qua cạnh, vì sao, căn cứ nào áp dụng, bản sao tồn tại ở đâu và chính sách giữ/xóa tương ứng.
+This diagram clarifies functional relationships but **is not yet a complete privacy map**. It must be expanded with: which fields cross each edge, why, what basis applies, where copies exist, and corresponding retention/deletion policies.
 
-Chẳng hạn, khi `Learning Service` phát sự kiện `learning.completed`, các consumer có thể nhận cùng một payload. Nếu payload chứa toàn bộ hồ sơ người học, mỗi consumer trở thành một nơi nhận dữ liệu dư thừa. Việc cho thêm consumer vào broker có thể mở rộng phạm vi xử lý dù không thay đổi API đăng ký hoặc database nguồn.
+For example, when `Learning Service` emits `learning.completed`, consumers may receive the same payload. If the payload contains the entire learner profile, every consumer becomes a recipient of redundant data. Adding another consumer to the broker expands processing scope without touching signup APIs or source databases.
 
-### 4.1. Bản đồ luồng ở mức trường dữ liệu
+### 4.1. Field-level flow map
 
-| ID luồng | Từ → Đến | Kênh / điều kiện kích hoạt | Trường dữ liệu đi qua | Mục đích chính | Bản sao hoặc nơi lưu mới |
+| Flow ID | From → To | Channel / trigger | Fields traversing | Primary purpose | New copy or storage location |
 | --- | --- | --- | --- | --- | --- |
-| F01 | Client → Gateway → Account | HTTPS khi đăng nhập | Định danh tài khoản và bằng chứng xác thực cần thiết | Xác thực phiên | Phiên xác thực; log tối thiểu |
-| F02 | Client → Gateway → Learning | HTTPS khi hoàn thành bài | `learner_id`, `lesson_id`, `completed_at` | Ghi nhận tiến độ | Learning DB |
-| F03 | Learning → Event Broker | Sự kiện `learning.completed` | Mã người học, mã bài, thời điểm hoàn thành | Phát trạng thái cho consumer được duyệt | Topic; có thể có retry/DLQ |
-| F04 | Broker → Analytics | Consumer theo topic | Tập trường sự kiện tối thiểu | Báo cáo hoàn tất khóa học | Kho trung gian và warehouse |
-| F05 | Broker → Notification | Consumer theo topic | Mã người học, loại sự kiện, mã khóa | Tạo thông báo dịch vụ | Queue/outbox gửi |
-| F06 | Account → Notification | API nội bộ theo nhu cầu gửi | Email và trạng thái nhận thông báo cần thiết | Xác định địa chỉ và điều kiện gửi | Cache ngắn hạn nếu thật sự cần |
-| F07 | Notification → Email Provider | HTTPS API gửi thông báo | Địa chỉ email, mẫu và biến tối thiểu | Gửi email phục vụ khóa học | Hệ thống nhà cung cấp; có thể có event/log |
-| F08 | Các service → Observability | Log/metric/trace | ID theo dõi, trạng thái lỗi và metadata tối thiểu | Giám sát và ứng phó sự cố | Kho log/trace |
-| F09 | Database → Backup | Sao lưu theo lịch | Bản sao dữ liệu trong phạm vi đã phê duyệt | Phục hồi sự cố | Backup/snapshot ở vùng đã xác định |
+| F01 | Client → Gateway → Account | HTTPS on login | Account ID and required auth credentials | Session authentication | Auth session; minimal logs |
+| F02 | Client → Gateway → Learning | HTTPS on lesson completion | `learner_id`, `lesson_id`, `completed_at` | Record progress | Learning DB |
+| F03 | Learning → Event Broker | Event `learning.completed` | Learner ref, lesson ref, completion time | Broadcast status to approved consumers | Topic; possible retry/DLQ |
+| F04 | Broker → Analytics | Topic consumer | Minimal event field set | Course completion reporting | Staging store and warehouse |
+| F05 | Broker → Notification | Topic consumer | Learner ref, event type, course ref | Build service notification | Outbound send queue/outbox |
+| F06 | Account → Notification | Internal API on send need | Email and required notification preferences | Determine address and send eligibility | Short-lived cache if truly needed |
+| F07 | Notification → Email Provider | HTTPS send API | Email address, template, and minimal variables | Send course-related email | Vendor systems; possible events/logs |
+| F08 | Services → Observability | Logs/metrics/traces | Trace ID, error status, and minimal metadata | Monitoring and incident response | Log/trace stores |
+| F09 | Database → Backup | Scheduled backup | Data copies within approved scope | Disaster recovery | Backups/snapshots in defined region |
 
-Các luồng F08 và F09 thường không hiện lên trong service map nghiệp vụ, nhưng có thể chứa dữ liệu cá nhân. Bản đồ đầy đủ phải ghi chúng cùng luồng phân tích, sự kiện và tích hợp.
+Flows F08 and F09 rarely appear on business service maps, yet may contain personal data. A complete map must document them alongside analytics, event, and integration flows.
 
-### 4.2. Ranh giới xử lý khác ranh giới tin cậy
+### 4.2. Processing boundaries differ from trust boundaries
 
-**Ranh giới service** cho biết ai phụ trách dữ liệu và điều kiện sử dụng. **Ranh giới tin cậy** cho biết dữ liệu chuyển giữa những vùng có mức tin cậy, danh tính hoặc quyền quản trị khác nhau. **Ranh giới pháp lý/địa lý** có thể xuất hiện khi dữ liệu chuyển sang quốc gia, vùng xử lý hoặc nhà cung cấp khác.
+A **service boundary** shows who owns data and usage conditions. A **trust boundary** shows data moving between zones with different trust levels, identities, or administrative control. A **legal/geographic boundary** may arise when data transfers to another country, processing region, or vendor.
 
-Một cạnh có thể cắt qua nhiều loại ranh giới cùng lúc. Ví dụ, `Notification Service → Email Provider` thường là luồng ra tổ chức, có quyền truy cập của bên thứ ba, điều kiện xử lý riêng và có thể phát sinh nghĩa vụ chuyển dữ liệu qua biên giới. Việc dùng TLS mới giải quyết một phần an toàn truyền dữ liệu.
+One edge can cross multiple boundary types simultaneously. For example, `Notification Service → Email Provider` typically exits the organization, involves third-party access, carries distinct processing conditions, and may trigger cross-border transfer obligations. Using TLS solves only part of transmission security.
 
-## 5. Mỗi luồng trên bản đồ phải có metadata nào?
+## 5. What metadata must each flow on the map have?
 
-Bản đồ chỉ hữu ích cho kiểm tra privacy khi có metadata đủ để truy vết từng đường đi.
+A map is only useful for privacy verification when it carries enough metadata to trace every path.
 
-| Trường metadata | Ý nghĩa và câu hỏi kiểm chứng |
+| Metadata field | Meaning and verification questions |
 | --- | --- |
-| `flow_id` | Định danh ổn định để liên kết sơ đồ, bảng dữ liệu, ticket và review. |
-| `source` / `destination` | Điểm gửi/điểm nhận và chủ sở hữu hai bên; có vượt ranh giới tổ chức không? |
-| `interface` | API endpoint, queue/topic, webhook, batch, CDC, export hoặc cơ chế khác. |
-| `trigger` / `frequency` | Khi nào dữ liệu truyền? Theo yêu cầu, thời gian thực hay theo lịch? |
-| `subject_type` | Dữ liệu của ai: người học, giảng viên, khách truy cập, nhân viên...? |
-| `fields` / `classification` | Các trường cụ thể, độ nhạy cảm, định danh trực tiếp/gián tiếp và dữ liệu suy luận. |
-| `purpose` / `processing_basis` | Vì sao bên nhận cần dữ liệu và căn cứ xử lý nào áp dụng theo đánh giá đã duyệt? |
-| `recipient_role` | Bên nhận xử lý theo hướng dẫn, độc lập quyết định mục đích hay vai trò khác theo quy định áp dụng? |
-| `storage_and_copies` | Nơi lưu của bên nhận, cache, retry, log, DLQ, bản sao và kho phân tích liên quan. |
-| `retention` / `deletion` | Quy tắc giữ, sự kiện hết hạn, xử lý xóa/ẩn danh và ngoại lệ hợp lệ. |
-| `jurisdiction` / `location` | Khu vực xử lý, sao lưu và khả năng chuyển dữ liệu giữa các quốc gia/vùng. |
-| `technical_controls` | Kiểm soát quyền, mã hóa, lọc payload, giám sát, mã hóa khóa, kiểm soát truy vấn. |
-| `transparency_and_rights` | Nội dung thông báo/liên hệ và cơ chế thực hiện quyền có liên quan đến luồng. |
-| `owner` / `evidence` / `last_reviewed` | Người chịu trách nhiệm, bằng chứng kiểm tra và ngày/điều kiện đánh giá lại. |
+| `flow_id` | Stable identifier linking diagrams, tables, tickets, and reviews. |
+| `source` / `destination` | Sender/receiver points and both owners; does it cross organizational boundaries? |
+| `interface` | API endpoint, queue/topic, webhook, batch, CDC, export, or other mechanism. |
+| `trigger` / `frequency` | When is data transmitted? On demand, real-time, or scheduled? |
+| `subject_type` | Whose data: learners, instructors, visitors, employees...? |
+| `fields` / `classification` | Specific fields, sensitivity, direct/indirect identifiers, and inferred data. |
+| `purpose` / `processing_basis` | Why the recipient needs data and which processing basis applies per approved assessment? |
+| `recipient_role` | Does the recipient process on instructions, independently decide purpose, or hold another role per applicable rules? |
+| `storage_and_copies` | Recipient storage, caches, retries, logs, DLQ, copies, and related analytics stores. |
+| `retention` / `deletion` | Retention rule, expiration event, deletion/anonymization handling, and valid exceptions. |
+| `jurisdiction` / `location` | Processing region, backups, and potential transfers across countries/regions. |
+| `technical_controls` | Access controls, encryption, payload filtering, monitoring, key management, query controls. |
+| `transparency_and_rights` | Notice/contact content and rights-execution mechanisms relevant to the flow. |
+| `owner` / `evidence` / `last_verified` | Accountable owner, verification evidence, and review date/trigger. |
 
-Không phải mọi tổ chức đều cần đúng một biểu mẫu, nhưng **thiếu nguồn, đích, loại dữ liệu, mục đích hoặc nơi lưu** thường khiến bản đồ không đủ để trả lời các yêu cầu thực tế.
+Not every organization needs the exact same form, yet **missing source, destination, data categories, purpose, or storage locations** typically renders a map insufficient to answer real requests.
 
-**Lưu ý:** `processing_basis` phải phản ánh đánh giá phù hợp theo luật áp dụng, không tự mặc định “consent” cho tất cả luồng. Một mục đích vận hành bắt buộc và một mục đích quảng cáo tùy chọn có thể có căn cứ và cơ chế kiểm soát khác nhau.
+**Note:** `processing_basis` must reflect an appropriate assessment under applicable law, never defaulting to "consent" for every flow. A mandatory operational purpose and an optional advertising purpose may have different bases and control mechanisms.
 
-### Ví dụ tài liệu mô tả một cạnh
+### Example document describing an edge
 
 ~~~yaml
 flow_id: F03
@@ -211,128 +211,128 @@ review_trigger:
   - new_processing_purpose
 ~~~
 
-Đây là **mẫu hồ sơ quản trị**. Các giá trị như `refer_to_approved_event_retention_policy` là vị trí cần điền chính sách thực tế; YAML không tự tạo ra giới hạn xử lý, quyền hoặc thời hạn lưu. Tên topic, trường và consumer chỉ là giả định minh họa.
+This is a **governance record template**. Values like `refer_to_approved_event_retention_policy` are placeholders where real policies must be filled in; YAML does not by itself enforce processing limits, rights, or retention durations. Topic, field, and consumer names are illustrative assumptions.
 
-## 6. Quy trình lập bản đồ từ khám phá đến xác minh
+## 6. Mapping Process from Discovery to Verification
 
-### Bước 1 — Chốt phạm vi, chủ thể và mục đích khảo sát
+### Step 1 — Finalize survey scope, data subjects, and purpose
 
-Xác định phạm vi khảo sát gồm những hành trình nào: đăng ký, xác thực, học bài, thanh toán (nếu có), báo cáo, thông báo, hỗ trợ, xuất/xóa dữ liệu và phục hồi. Ghi rõ **chủ thể dữ liệu** tương ứng và hệ thống nào là điểm bắt đầu.
+Define which journeys fall within survey scope: registration, authentication, learning, payments (if any), reporting, notifications, support, data export/deletion, and recovery. Specify corresponding **data subjects** and which system is the starting point.
 
-Không nên bắt đầu chỉ từ danh sách bảng trong database, vì dữ liệu có thể xuất hiện ở SDK phía client, log ứng dụng, dịch vụ hỗ trợ, kho phân tích hoặc nhà cung cấp không trực tiếp truy cập database.
+Do not start solely from a database table list, as data may appear in client-side SDKs, application logs, support tools, analytics stores, or vendors without direct database access.
 
-### Bước 2 — Liệt kê node và người chịu trách nhiệm
+### Step 2 — List nodes and accountable owners
 
-Tập hợp service, frontend, gateway, identity provider, database, object storage, cache, queue, topic, consumer, batch job, warehouse, BI dashboard, công cụ giám sát, backup và bên thứ ba. Với mỗi node, ghi:
+Inventory services, frontends, gateways, identity providers, databases, object storage, caches, queues, topics, consumers, batch jobs, warehouses, BI dashboards, monitoring tools, backups, and third parties. For each node, record:
 
-- Chức năng và chủ sở hữu kỹ thuật/nghiệp vụ.
-- Vùng triển khai, quyền vận hành, khu vực xử lý.
-- Tập dữ liệu cá nhân hoặc bản sao có thể được lưu.
-- Đối tượng có thể truy cập và điều kiện truy cập.
-- Chính sách lưu giữ và quy trình xử lý dữ liệu khi hết nhu cầu.
+- Function and technical/business owners.
+- Deployment region, operational permissions, processing jurisdiction.
+- Personal datasets or copies that may be stored.
+- Who can access and under what conditions.
+- Retention policy and disposition workflow when data is no longer needed.
 
-Không giả định rằng “service trung gian chỉ chuyển tiếp” thì không lưu dữ liệu; nó có thể ghi log, retry hoặc cache.
+Do not assume an "intermediary passthrough service" stores no data; it may log, retry, or cache.
 
-### Bước 3 — Tìm mọi cạnh truyền dữ liệu
+### Step 3 — Find every data transmission edge
 
-Dùng các nguồn bằng chứng phù hợp trong phạm vi được cấp quyền:
+Use appropriate evidence sources within authorized scope:
 
-- Hợp đồng OpenAPI/gRPC và schema request/response.
-- Publisher/consumer của event, topic, queue, webhook và CDC.
-- SDK trên frontend/mobile, sự kiện telemetry và công cụ phân tích.
-- Scheduled job, ETL/ELT, export CSV, workflow hỗ trợ, webhook đối tác.
-- Cấu hình API gateway, service mesh, quyền dịch vụ, outbound proxy.
-- Data catalog, hợp đồng nhà cung cấp, cấu hình môi trường, nhật ký lưu lượng tối thiểu.
-- Quy trình backup/restore, môi trường test, bản sao chẩn đoán và kho log.
+- OpenAPI/gRPC contracts and request/response schemas.
+- Publishers/consumers of events, topics, queues, webhooks, and CDC.
+- Frontend/mobile SDKs, telemetry events, and analytics tools.
+- Scheduled jobs, ETL/ELT, CSV exports, support workflows, partner webhooks.
+- API gateway configs, service meshes, service permissions, outbound proxies.
+- Data catalogs, vendor contracts, environment configs, minimal traffic logs.
+- Backup/restore procedures, test environments, diagnostic copies, and log stores.
 
-**Kiểm tra cả chiều trả về.** API phản hồi có thể chứa dữ liệu cá nhân nhiều hơn request. Một câu lệnh query chỉ đọc cũng có thể tạo bản sao trong cache hoặc kết quả xuất tải.
+**Check the return direction too.** API responses may contain more personal data than requests. A read-only query can also create copies in caches or downloadable exports.
 
-### Bước 4 — Ghi từng trường và mục đích theo cạnh
+### Step 4 — Record individual fields and purposes per edge
 
-Không mô tả payload bằng cụm từ chung chung như “profile data”. Liệt kê trường chính, phân loại, khả năng liên kết đến cá nhân, mục đích và tiêu chí cần thiết. Nếu bên nhận chỉ cần biết bài học hoàn thành, không truyền toàn bộ profile.
+Do not describe payloads with vague phrases like "profile data". List key fields, classifications, individual linkability, purpose, and necessity criteria. If a recipient only needs to know a lesson was completed, do not transmit the entire profile.
 
-Một trường có thể phục vụ nhiều mục đích nhưng mỗi mục đích cần được xác định và đánh giá. Ví dụ, `completed_at` phục vụ cập nhật tiến độ không đồng nghĩa tự động được phép dùng để xây hồ sơ hành vi quảng cáo.
+A field may serve multiple purposes, but each purpose must be identified and evaluated. For example, `completed_at` serving progress updates does not automatically permit using it to build ad behavioral profiles.
 
-### Bước 5 — Truy theo các nhánh và bản sao thứ cấp
+### Step 5 — Trace branches and secondary copies
 
-Khi một service nhận dữ liệu, tiếp tục hỏi:
+When a service receives data, keep asking:
 
-1. Nó lưu vào DB, cache, file, log, trace, metric hoặc message history nào?
-2. Nó gửi dữ liệu cho API khác, phát event mới hoặc ghi vào warehouse không?
-3. Có retry, dead-letter queue, outbox, replay, snapshot hoặc backup không?
-4. Có môi trường thử nghiệm, export thủ công hay công cụ hỗ trợ truy cập không?
-5. Khi xóa/sửa dữ liệu ở nguồn, những bản sao này có nhận được thay đổi tương ứng không?
+1. Which DB, cache, file, log, trace, metric, or message history does it write to?
+2. Does it forward data to another API, emit new events, or write to a warehouse?
+3. Are there retries, dead-letter queues, outboxes, replays, snapshots, or backups?
+4. Do test environments, manual exports, or support tools access it?
+5. When source data is deleted/updated, do these copies receive corresponding changes?
 
-Một yêu cầu có thể **fan-out** đến nhiều service. Bản đồ cần mô tả từng nhánh đến điểm kết thúc, kể cả nơi nằm ngoài tổ chức.
+One request can **fan out** to many services. The map must trace each branch to its termination point, including those outside the organization.
 
-### Bước 6 — Xác thực với chủ sở hữu và luồng thực tế
+### Step 6 — Validate against owners and live flows
 
-Đối chiếu thiết kế với hành vi hệ thống trong phạm vi quan sát hợp lệ. Ví dụ, schema API nói có ba trường, nhưng middleware log thêm request URL chứa email; hoặc event broker cho phép một consumer mới đọc topic mà tài liệu chưa cập nhật.
+Reconcile design against system behavior within valid observation scope. For example, the API schema says three fields, yet middleware logs the full request URL containing email; or the event broker lets a new consumer read a topic before docs are updated.
 
-Hãy dùng **schema, cấu hình và bằng chứng lưu lượng đã được kiểm soát** thay vì tùy tiện sao chép payload chứa dữ liệu thật sang tài liệu khảo sát. Khi cần ví dụ, nên dùng dữ liệu tổng hợp hoặc dữ liệu giả.
+Use **schemas, configs, and controlled traffic evidence** rather than arbitrarily copying payloads with real data into survey docs. When examples are needed, use synthetic or dummy data.
 
-### Bước 7 — Đánh giá tính phù hợp và rủi ro ở từng ranh giới
+### Step 7 — Assess appropriateness and risks at each boundary
 
-Với mỗi edge, kiểm tra tính cần thiết, mục đích/căn cứ, minh bạch, quyền, bên nhận, vị trí và thời hạn giữ. Kết hợp threat modeling về security với đánh giá tác động lên cá nhân. Luồng chưa rõ mục đích hoặc chưa thể kiểm soát bản sao cần được ghi thành vấn đề để xử lý.
+For each edge, check necessity, purpose/basis, transparency, rights, recipients, location, and retention duration. Combine security threat modeling with assessment of impact on individuals. Flows with unclear purpose or uncontrollable copies must be logged as issues for remediation.
 
-### Bước 8 — Phê duyệt và đưa bản đồ vào vận hành
+### Step 8 — Approve and operationalize the map
 
-Gắn `flow_id` với tài liệu thiết kế, chủ sở hữu và thay đổi mã nguồn/cấu hình. Thiết lập điều kiện bắt buộc đánh giá lại khi thêm trường nhạy cảm, consumer, topic, vendor, vùng lưu hoặc mục đích xử lý.
+Link `flow_id` to design docs, owners, and code/config changes. Set mandatory re-assessment triggers when adding sensitive fields, consumers, topics, vendors, storage regions, or processing purposes.
 
-### Bước 9 — Duy trì bản đồ theo thời gian
+### Step 9 — Maintain the map over time
 
-Bản đồ là **tài liệu sống**. Kiểm tra định kỳ sự chênh lệch giữa mô tả và thực tế, đặc biệt ở dịch vụ phân tích, hạ tầng observability, tích hợp đối tác và quy trình restore. Một bản đồ được lập một lần rồi bỏ quên sẽ nhanh chóng mất giá trị.
+The map is a **living document**. Periodically check discrepancies between documentation and reality, especially in analytics services, observability infrastructure, partner integrations, and restore workflows. A map created once and forgotten quickly loses value.
 
-## 7. Những đường truyền dễ bị bỏ sót
+## 7. Transmission Paths Easily Missed
 
-### 7.1. Event bus và nhiều consumer
+### 7.1. Event buses and multiple consumers
 
-Một sự kiện `learner.completed` chỉ có ba trường có thể được năm consumer đăng ký. Khi đó số **bên nhận** tăng từ một lên năm mà publisher có thể không biết. Mọi consumer phải được ghi trong bản đồ, cùng mục đích, quyền subscribe, nơi lưu, retention và xử lý quyền.
+A `learner.completed` event with just three fields can be subscribed to by five consumers. The number of **recipients** grows from one to five without the publisher necessarily knowing. Every consumer must appear in the map with its purpose, subscription permissions, storage, retention, and rights handling.
 
-**Payload tối thiểu** giúp hạn chế sự lan truyền: nếu consumer chỉ cần mã tham chiếu và trạng thái, không đưa email hoặc họ tên vào event. Bên cần thông tin liên hệ có thể gọi service chuyên trách theo quyền và mục đích được đánh giá.
+**Minimal payloads** limit sprawl: if consumers only need a reference ID and status, omit email or full name from the event. Services needing contact info can call a dedicated service subject to evaluated permissions and purposes.
 
-### 7.2. Retry, dead-letter queue và replay
+### 7.2. Retries, dead-letter queues, and replay
 
-Khi consumer lỗi, message có thể được gửi lại hoặc nằm lâu trong DLQ. Đây vẫn là **bản sao dữ liệu cá nhân** và có thể được đọc bởi người vận hành. Cần thiết lập TTL, quyền truy cập, quy trình xử lý lỗi, xóa khi hết điều kiện giữ và kiểm tra tác dụng của việc replay sự kiện cũ.
+When a consumer fails, messages may be retried or sit long-term in a DLQ. These remain **copies of personal data** readable by operators. Configure TTLs, access permissions, error handling workflows, deletion when retention conditions expire, and test effects of replaying old events.
 
-Nếu người học đã được xử lý yêu cầu xóa, một event cũ được replay không được vô tình tái tạo hồ sơ. Consumer cần quy tắc kiểm tra trạng thái hiện hành hoặc áp dụng sự kiện xóa/hạn chế theo thiết kế đã duyệt.
+If a learner's deletion request has been fulfilled, replaying an old event must not accidentally recreate the profile. Consumers need rules checking current state or applying deletion/restriction events per approved design.
 
-### 7.3. Log, tracing, APM và công cụ giám sát
+### 7.3. Logs, tracing, APM, and monitoring tools
 
-Công cụ quan sát thường nhận `trace_id`, route, header, URL và lỗi. Một trace có thể nối request từ client qua nhiều service; nếu trace liên kết được với tài khoản, nó có thể mang dữ liệu cá nhân dù không có tên người học.
+Observability tools typically receive `trace_id`, routes, headers, URLs, and errors. A trace can connect a client request across services; if the trace links to an account, it can carry personal data even without the learner's name.
 
-Tránh log token, session ID, nội dung request body, kết quả học tập chi tiết và thông tin nhạy cảm. Cần quản lý cấu hình lọc, quyền truy cập, hạn lưu và cả công cụ observability do bên thứ ba vận hành.
+Avoid logging tokens, session IDs, request bodies, detailed learning results, and sensitive info. Manage filtering configs, access permissions, retention limits, and third-party-operated observability tools.
 
-### 7.4. Database chung và truy cập trực tiếp
+### 7.4. Shared databases and direct access
 
-Hai microservice cùng đọc một database làm mờ ranh giới sở hữu. Nếu `Analytics Service` có thể tự query bảng hồ sơ của `Account Service`, cần ghi **cạnh truy cập trực tiếp**, mục đích và tập trường được đọc; không được bỏ qua chỉ vì không có network API giữa chúng.
+Two microservices reading one database blur ownership boundaries. If `Analytics Service` directly queries `Account Service`'s profile tables, record a **direct-access edge**, its purpose, and read field set; do not omit it just because no network API sits between them.
 
-Khi có thể, tách quyền tối thiểu qua interface rõ ràng hoặc tập dữ liệu dẫn xuất đã giới hạn trường. Việc thay đổi kiến trúc phải cân nhắc cả tính nhất quán và khả năng kiểm chứng.
+Where possible, separate least-privilege access via explicit interfaces or field-scoped derived datasets. Architectural changes must weigh both consistency and verifiability.
 
-### 7.5. Data warehouse và công cụ BI
+### 7.5. Data warehouses and BI tools
 
-ELT/CDC có thể nhân bản dữ liệu từ nhiều nguồn rồi kết hợp thành hồ sơ đầy đủ hơn. Warehouse không phải “đích kết thúc” nếu còn cung cấp dataset, dashboard, CSV, notebook hoặc mô hình máy học. Bản đồ cần ghi **nguồn, phép biến đổi, người dùng cuối và khả năng tái nhận diện**.
+ELT/CDC can replicate data from multiple sources and join it into richer profiles. A warehouse is not a "terminal destination" if it feeds datasets, dashboards, CSVs, notebooks, or ML models. The map must record **sources, transformations, end users, and re-identification potential**.
 
-### 7.6. Nhà cung cấp ngoài và chuyển vùng
+### 7.6. External vendors and cross-region transfers
 
-Một công cụ gửi email có thể lưu payload, lịch sử gửi, bounce, click tracking và log lỗi. Một nhà cung cấp hỗ trợ có thể sao chép nội dung ticket. Cần xác định nơi nhận thực tế, nhà thầu phụ nếu có, vị trí lưu, điều kiện hợp đồng và khả năng phối hợp xử lý yêu cầu dữ liệu.
+An email tool may store payloads, send history, bounces, click tracking, and error logs. A support vendor may copy ticket contents. Identify actual recipients, subprocessors if any, storage locations, contract terms, and ability to coordinate data requests.
 
-Chuyển dữ liệu giữa quốc gia/khu vực có thể phát sinh nghĩa vụ pháp lý riêng; đừng suy từ tên vùng database chính rằng mọi bản sao, log hoặc backup đều ở cùng vùng.
+Transferring data across countries/regions may trigger distinct legal obligations; do not infer from the primary database region name that all copies, logs, or backups reside in the same region.
 
-### 7.7. Backup, snapshot và bản copy tạm
+### 7.7. Backups, snapshots, and temporary copies
 
-Bản sao lưu, bản xuất phục vụ debug và môi trường kiểm thử có thể tồn tại sau khi database hoạt động đã xóa dữ liệu. Cần đưa chúng vào node của bản đồ, ghi cơ chế hết hạn và hạn chế truy cập. Khi khôi phục bản sao cũ, quy trình phải đối soát để **không làm sống lại** dữ liệu đã được xóa hoặc hạn chế xử lý hợp lệ.
+Backups, debug exports, and test environments may outlive deletion in the active database. Include them as nodes on the map, documenting expiration mechanisms and access restrictions. When restoring old backups, workflows must reconcile so as **not to resurrect** validly deleted or restricted data.
 
-## 8. Cách giảm dữ liệu khi đi qua service boundary
+## 8. How to Minimize Data Crossing Service Boundaries
 
-### 8.1. Anti-pattern: truyền toàn bộ object
+### 8.1. Anti-pattern: passing the entire object
 
-Giả sử `Notification Service` chỉ cần địa chỉ email và mã mẫu thông báo, nhưng `Account Service` trả toàn bộ đối tượng:
+Suppose `Notification Service` only needs an email address and template ID, yet `Account Service` returns the full object:
 
 ~~~json
 {
   "learnerId": "demo-100",
-  "displayName": "Học viên minh họa",
+  "displayName": "Illustrative Learner",
   "email": "learner@example.invalid",
   "phone": "0000000000",
   "dateOfBirth": "2001-01-01",
@@ -341,231 +341,231 @@ Giả sử `Notification Service` chỉ cần địa chỉ email và mã mẫu t
 }
 ~~~
 
-Dữ liệu trên hoàn toàn giả định; việc sử dụng tên trường nhạy cảm chỉ nhằm minh họa **phạm vi payload dư thừa**. Với nghiệp vụ gửi thông báo, service không cần các trường như `phone`, `dateOfBirth`, `lastLoginIp` hoặc toàn bộ sở thích học tập.
+The data above is completely fictional; sensitive field names merely illustrate **excess payload scope**. For sending notifications, the service does not need `phone`, `dateOfBirth`, `lastLoginIp`, or full learning preferences.
 
-### 8.2. Pattern tốt hơn: hợp đồng theo mục đích
+### 8.2. Better pattern: purpose-scoped contract
 
 ~~~json
 {
   "recipient": "learner@example.invalid",
   "templateId": "course-reminder",
   "templateData": {
-    "courseTitle": "Khóa học minh họa"
+    "courseTitle": "Illustrative Course"
   }
 }
 ~~~
 
-Từ góc độ privacy, chỉ truyền các trường cần thiết, xác định người nhận và cơ chế dừng gửi khi áp dụng. Từ góc độ security, giới hạn caller được phép thực hiện thao tác, mã hóa đường truyền và không ghi payload email vào log không cần thiết.
+From a privacy standpoint, send only needed fields, identify the recipient, and support opt-out/suppression where applicable. From a security standpoint, restrict authorized callers, encrypt transit, and avoid logging email payloads unnecessarily.
 
-### 8.3. Sử dụng tham chiếu một cách có kiểm soát
+### 8.3. Controlled use of references
 
-Một event có thể chứa `learner_ref` thay vì email. Bên cần email có thể gọi đúng service sở hữu thông tin, qua kiểm tra quyền và mục đích. Điều này làm giảm phạm vi phát tán nhưng **không tự loại bỏ tính chất dữ liệu cá nhân**: `learner_ref` vẫn có khả năng liên kết đến người học.
+An event may carry `learner_ref` instead of email. Services needing email can call the owning service under permission and purpose checks. This reduces broadcast sprawl yet **does not eliminate personal data status**: `learner_ref` remains linkable to the learner.
 
-Đổi lại, cần tính thêm độ trễ, khả năng truy cập dữ liệu khi service nguồn gặp sự cố và nguy cơ một consumer gọi tra cứu hàng loạt. Thiết kế tốt phải xử lý đồng thời hiệu năng, an toàn và quyền riêng tư.
+In return, account for latency, data availability when the source service fails, and risk of a consumer performing bulk lookups. Good design balances performance, security, and privacy simultaneously.
 
-### 8.4. Dữ liệu tổng hợp cho báo cáo
+### 8.4. Aggregate data for reporting
 
-Nếu nhu cầu chỉ là “tỷ lệ hoàn thành theo tháng”, không nhất thiết chuyển từng event nhận diện cá nhân sang mọi dashboard. Có thể tính toán trong vùng kiểm soát rồi xuất chỉ số tổng hợp phù hợp. Tuy nhiên, báo cáo nhóm nhỏ và truy vấn kết hợp vẫn có thể suy ra thông tin cá nhân; cần kiểm soát độ chi tiết và khả năng nhận diện lại.
+If the need is simply "monthly completion rate", individually identifiable events need not flow to every dashboard. Compute inside a controlled zone and export appropriate aggregate metrics. However, small-group reports and combined queries can still infer individuals; control granularity and re-identification potential.
 
-## 9. Dùng bản đồ để thực hiện quyền của chủ thể dữ liệu
+## 9. Using the Map to Fulfill Data Subject Rights
 
-Một yêu cầu truy cập, sửa, xóa hoặc hạn chế xử lý không chỉ tác động `Account DB`. Bản đồ giúp biết cần tìm nơi nào, liên hệ service nào, bên nhận nào và loại bản sao nào.
+An access, rectification, erasure, or restriction request affects more than `Account DB`. The map shows where to search, which services and recipients to contact, and what copy types exist.
 
-### 9.1. Ví dụ luồng xử lý xóa dữ liệu đã đủ điều kiện
+### 9.1. Example workflow for deleting eligible data
 
 ~~~mermaid
 sequenceDiagram
-    participant U as Người học
+    participant U as Learner
     participant R as Privacy Request Service
     participant A as Account Service
     participant L as Learning Service
     participant E as Event / Consumer
     participant W as Analytics Warehouse
-    participant P as Nhà cung cấp liên quan
-    U->>R: Gửi yêu cầu và xác minh
-    Note over R: Kiểm tra phạm vi, căn cứ và ngoại lệ giữ
-    R->>A: Xử lý dữ liệu tài khoản đủ điều kiện
-    R->>L: Xử lý tiến độ học đủ điều kiện
-    R->>E: Đồng bộ xóa/hạn chế xử lý
-    E->>W: Xóa/ẩn danh phần được xác định
-    R->>P: Yêu cầu phối hợp theo nghĩa vụ áp dụng
-    A-->>R: Trạng thái + kết quả
-    L-->>R: Trạng thái + kết quả
-    W-->>R: Kết quả qua cơ chế theo dõi
-    P-->>R: Xác nhận hoặc ngoại lệ
-    R-->>U: Phản hồi kết quả theo quy trình
+    participant P as Relevant Vendor
+    U->>R: Submit and verify request
+    Note over R: Check scope, basis, and retention exceptions
+    R->>A: Process eligible account data
+    R->>L: Process eligible learning progress
+    R->>E: Sync deletion/restriction processing
+    E->>W: Delete/anonymize identified portions
+    R->>P: Request coordination per applicable obligations
+    A-->>R: Status + outcome
+    L-->>R: Status + outcome
+    W-->>R: Outcome via tracking mechanism
+    P-->>R: Confirmation or exception
+    R-->>U: Respond with outcome per workflow
 ~~~
 
-Sơ đồ là mô hình phối hợp, không áp đặt rằng mọi loại dữ liệu luôn được xóa ngay. Một số dữ liệu có thể phải tiếp tục giữ vì nghĩa vụ hợp lệ; cần tách, hạn chế mục đích và ghi nhận ngoại lệ phù hợp.
+This diagram is a coordination model and does not impose immediate deletion of all data types. Some data may need to remain under valid obligations; segregate it, restrict purpose, and document applicable exceptions.
 
-### 9.2. Các thuộc tính cần có trong thiết kế
+### 9.2. Required properties in design
 
-- **Danh mục đích xử lý:** xác định DB, cache, topic, DLQ, analytics, search index, export và bên thứ ba có dữ liệu liên quan.
-- **Khả năng đối chiếu định danh:** hiểu các biến thể `account_id`, `learner_ref` và token để tìm đúng bản ghi, tránh xóa nhầm.
-- **Tác vụ có thể kiểm chứng:** từng service trả trạng thái, thời gian, lý do lỗi/ngoại lệ, không chỉ một HTTP 200 từ gateway.
-- **Idempotency và thử lại:** xử lý tác vụ xóa lặp lại an toàn; lỗi tạm thời phải được theo dõi đến khi có kết quả.
-- **Phân biệt dữ liệu hoạt động và backup:** xây chính sách giữ backup và cách áp lại yêu cầu xóa/sửa sau restore.
-- **Dấu vết tối thiểu:** giữ bằng chứng cần thiết để chứng minh đã xử lý mà không sao chép lại toàn bộ hồ sơ cá nhân.
-- **Phản hồi trong thời hạn áp dụng:** đội pháp lý/quyền riêng tư xác định điều kiện và nghĩa vụ theo luật liên quan.
+- **Processing target catalog:** identify DBs, caches, topics, DLQs, analytics, search indexes, exports, and third parties holding relevant data.
+- **Identifier reconciliation:** understand variants like `account_id`, `learner_ref`, and tokens to locate the right records without deleting the wrong user's data.
+- **Verifiable tasks:** each service returns status, timestamp, and failure/exception reasons—not merely an HTTP 200 from the gateway.
+- **Idempotency and retries:** handle repeated deletion tasks safely; transient failures must be tracked until resolved.
+- **Distinguish active data from backups:** establish backup retention policies and re-application of deletions/edits after restore.
+- **Minimal audit trail:** retain evidence needed to demonstrate fulfillment without copying entire personal profiles.
+- **Respond within applicable deadlines:** legal/privacy teams determine conditions and obligations under relevant law.
 
-Một bản đồ chỉ ghi “người học → ứng dụng → database” không thể giúp làm được các công việc trên.
+A map stating only "learner → app → database" cannot support the tasks above.
 
-## 10. Lưu giữ dữ liệu theo từng bản sao, không chỉ bản gốc
+## 10. Retaining Data Per Copy, Not Only the Original
 
-Mỗi service có thể có chính sách lưu giữ khác nhau do mục đích xử lý khác nhau. Tuy nhiên, chính sách đó phải cụ thể và được phê duyệt; không được giữ vô thời hạn chỉ vì storage rẻ.
+Each service may have different retention policies due to different processing purposes. However, policies must be specific and approved; do not retain indefinitely just because storage is cheap.
 
-| Nơi tồn tại dữ liệu | Mục đích | Câu hỏi lưu giữ/xóa |
+| Where data exists | Purpose | Retention/deletion questions |
 | --- | --- | --- |
-| Account DB | Vận hành tài khoản | Khi đóng tài khoản, trường nào xóa, trường nào giữ vì nghĩa vụ hợp lệ? |
-| Learning DB | Theo dõi tiến độ | Tiến độ có cần giữ sau khi chấm dứt dịch vụ không? |
-| Event topic | Phân phối sự kiện | TTL topic, replay và các consumer được giới hạn ra sao? |
-| Retry/DLQ | Phục hồi lỗi xử lý | Message lỗi bị giữ bao lâu? Có tự xóa và hạn quyền vận hành không? |
-| Warehouse | Phân tích | Tập nào còn liên kết cá nhân? Hạn giữ và khả năng xóa/ẩn danh? |
-| Search index/cache | Phục vụ truy vấn | Sau sửa/xóa nguồn, bản sao được vô hiệu hóa khi nào? |
-| Log/trace | Vận hành và bảo mật | Trường nhạy cảm có được che? Hạn lưu và mục đích điều tra? |
-| Backup/snapshot | Khôi phục | Chu kỳ hết hạn, vùng lưu và áp lại yêu cầu dữ liệu sau restore? |
-| Nhà cung cấp ngoài | Dịch vụ thuê ngoài | Điều kiện giữ, nhà thầu phụ, xóa khi kết thúc hợp đồng/yêu cầu áp dụng? |
+| Account DB | Account operations | On account closure, which fields delete and which remain under valid obligations? |
+| Learning DB | Progress tracking | Must progress be kept after service termination? |
+| Event topic | Event distribution | How are topic TTL, replay, and consumers restricted? |
+| Retry/DLQ | Processing failure recovery | How long are failed messages kept? Are they auto-deleted and operator access restricted? |
+| Warehouse | Analytics | Which sets remain individually linked? Retention limits and deletion/anonymization capability? |
+| Search index/cache | Query serving | After source edit/delete, when are copies invalidated? |
+| Logs/traces | Operations and security | Are sensitive fields masked? Retention limits and investigation purpose? |
+| Backups/snapshots | Recovery | Expiration cycle, storage region, and re-applying data requests after restore? |
+| External vendors | Outsourced services | Retention terms, subprocessors, deletion at contract end or upon valid request? |
 
-**Quy tắc quan trọng:** theo dõi *mục đích và vòng đời của từng nơi nhận*. Không mặc định thời hạn của database chính sẽ tự lan tới queue, log, warehouse hoặc bên thứ ba. Một job xóa đạt trạng thái thành công phải có bằng chứng tương ứng với phạm vi đã cam kết.
+**Crucial rule:** track *the purpose and lifecycle of each destination*. Never assume primary database retention automatically propagates to queues, logs, warehouses, or third parties. A deletion job marked successful must have evidence matching its committed scope.
 
-## 11. Đánh giá tác động quyền riêng tư tại các điểm giao cắt
+## 11. Privacy Impact Assessment at Intersections
 
-Bản đồ service boundary là đầu vào để làm **Privacy Impact Assessment (PIA)** hoặc **Data Protection Impact Assessment (DPIA)** khi phù hợp. Nó làm lộ những thay đổi có thể khó thấy trong một pull request cục bộ: thêm một consumer, đưa dữ liệu sang đối tác mới, kết hợp hai tập dữ liệu hoặc lưu payload lâu hơn.
+A service-boundary map is an input for **Privacy Impact Assessments (PIA)** or **Data Protection Impact Assessments (DPIA)** where appropriate. It exposes changes hard to spot in a local pull request: adding a consumer, sending data to a new partner, combining two datasets, or retaining payloads longer.
 
-### Ví dụ bảng rủi ro theo cạnh
+### Example edge-based risk table
 
-| Rủi ro | Luồng liên quan | Tác động có thể xảy ra | Biện pháp xem xét |
+| Risk | Related flow | Potential impact | Controls to consider |
 | --- | --- | --- | --- |
-| Email bị phát cho mọi subscriber | Learning → Broker → Consumers | Mở rộng số người và hệ thống có thể nhận diện người học | Loại email khỏi event; dùng tham chiếu và tra cứu có kiểm soát. |
-| Kho phân tích gộp điểm học và lịch truy cập | Learning/Account → Warehouse | Xây hồ sơ hành vi vượt mục đích hoặc dẫn đến suy luận bất lợi | Đánh giá mục đích, căn cứ và mức dữ liệu cần; giới hạn người xem và thời hạn. |
-| DLQ chứa message nhiều năm | Service → Queue → DLQ | Dữ liệu cá nhân vẫn tồn tại ngoài dự kiến | TTL, quyền tối thiểu, giám sát tồn đọng, xóa khi hết thời hạn. |
-| Đối tác tiếp tục giữ payload | Notification → Vendor | Mất quyền kiểm soát hoặc không hoàn tất yêu cầu xóa | Thỏa thuận xử lý, rà soát điều kiện giữ và cơ chế phối hợp yêu cầu. |
-| Restore tái tạo dữ liệu đã xóa | DB → Backup → Restore | Đảo ngược kết quả thực hiện quyền của cá nhân | Ghi và tái áp dụng sự kiện xóa/hạn chế theo quy trình kiểm chứng. |
-| Trace ghi định danh và URL chi tiết | Gateway/Service → APM | Bộc lộ hành vi và định danh ở hệ thống observability | Che dữ liệu, giảm trường và hạn lưu, hạn truy cập. |
+| Email broadcast to all subscribers | Learning → Broker → Consumers | Expands people and systems able to identify learners | Drop email from event; use references and controlled lookups. |
+| Warehouse joins learning scores and access history | Learning/Account → Warehouse | Builds behavioral profile beyond purpose or causes adverse inference | Assess purpose, basis, and needed data; limit viewers and retention. |
+| DLQ retains messages for years | Service → Queue → DLQ | Personal data persists unexpectedly | TTL, least privilege, backlog monitoring, expire-time deletion. |
+| Partner keeps payloads | Notification → Vendor | Loss of control or incomplete deletion requests | Processing agreement, review retention terms and request coordination. |
+| Restore resurrects deleted data | DB → Backup → Restore | Reverses individual's rights fulfillment | Record and re-apply deletion/restriction events via verified workflow. |
+| Traces log identifiers and detailed URLs | Gateway/Service → APM | Exposes behavior and identity in observability systems | Mask data, strip fields, limit retention and access. |
 
-Khi đánh giá cần xem **khả năng xảy ra và mức độ tác động đối với cá nhân**; các biện pháp kỹ thuật như TLS, mã hóa, phân quyền chỉ giải quyết một phần. Tình huống truy cập được cấp đúng quyền nhưng xử lý sai mục đích vẫn là rủi ro privacy.
+Assessment must consider **likelihood and severity of impact on individuals**; technical controls like TLS, encryption, and RBAC address only part of the risk. Authorized access used for an improper purpose remains a privacy risk.
 
-**Khi nào cần đánh giá lại?** Khi có loại dữ liệu mới, mục đích mới, kết hợp tập dữ liệu, phân tích ở mức cá nhân sâu hơn, thay đổi vùng lưu, nhà cung cấp mới, consumer mới hoặc cơ chế lưu giữ/xóa thay đổi. Việc DPIA có bắt buộc theo luật hay không phải được xác định theo từng bối cảnh.
+**When to re-assess?** When introducing new data types, new purposes, dataset combinations, deeper individual-level analytics, storage region changes, new vendors, new consumers, or changed retention/deletion mechanisms. Whether a DPIA is legally mandatory must be determined per context.
 
-## 12. Quản trị chất lượng và cập nhật bản đồ theo thay đổi code
+## 12. Quality Governance and Updating Maps with Code Changes
 
-Để bản đồ không “chết” sau lần khảo sát đầu tiên, mỗi thay đổi cần có đường cập nhật hồ sơ:
+To prevent the map from dying after the initial survey, every change needs a path to update records:
 
 ~~~mermaid
 flowchart TD
-    C["Thay đổi tính năng, API,<br/>schema, consumer hoặc vendor"] --> Q{"Có thay đổi dữ liệu cá nhân,<br/>mục đích hay điểm nhận?"}
-    Q -->|"Không"| S["Ghi xác nhận phạm vi đánh giá"]
-    Q -->|"Có"| M["Cập nhật node, edge,<br/>fields và metadata"]
-    M --> P["Review privacy:<br/>mục đích, dữ liệu tối thiểu,<br/>quyền, retention, bên nhận"]
-    M --> T["Review security:<br/>identity, access, transmission,<br/>logging, threat model"]
-    P --> D{"Rủi ro đã được xử lý<br/>và điều kiện đáp ứng?"}
+    C["Change to feature, API,<br/>schema, consumer, or vendor"] --> Q{"Changes personal data,<br/>purpose, or destination?"}
+    Q -->|"No"| S["Record scope confirmation"]
+    Q -->|"Yes"| M["Update nodes, edges,<br/>fields, and metadata"]
+    M --> P["Privacy review:<br/>purpose, minimal data,<br/>rights, retention, recipients"]
+    M --> T["Security review:<br/>identity, access, transit,<br/>logging, threat model"]
+    P --> D{"Risks mitigated<br/>and conditions met?"}
     T --> D
-    D -->|"Chưa"| F["Sửa thiết kế hoặc<br/>giảm phạm vi xử lý"]
+    D -->|"Not yet"| F["Revise design or<br/>reduce processing scope"]
     F --> M
-    D -->|"Có"| R["Phê duyệt triển khai<br/>và lưu dấu vết đánh giá"]
-    R --> O["Đối chiếu vận hành<br/>và rà soát định kỳ"]
+    D -->|"Yes"| R["Approve deployment<br/>and save review trail"]
+    R --> O["Operational reconciliation<br/>and periodic review"]
     S --> O
 ~~~
 
-### 12.1. Tín hiệu kỹ thuật có thể tự động phát hiện
+### 12.1. Technical signals detectable automatically
 
-Không phải mọi câu hỏi privacy đều tự động hóa được, nhưng có thể phát hiện nhiều **thay đổi cấu trúc**:
+Not every privacy question can be automated, yet many **structural changes** can be detected:
 
-- Schema API/event thêm trường như `email`, `phone`, `birth_date`, `address` hoặc dữ liệu hành vi mới.
-- Consumer mới đăng ký topic chứa dữ liệu gắn với người học.
-- Có webhook, SDK, outbound domain hoặc dịch vụ cloud mới.
-- Job ETL tạo bảng dẫn xuất mới; view hoặc dashboard tăng quyền tải bản ghi.
-- Cấu hình log/trace thay đổi khiến request/response body được ghi.
-- Backup thêm vùng lưu, thay đổi thời hạn hoặc xuất hiện bản sao mới.
-- Luồng xóa thiếu consumer, task lỗi kéo dài hoặc restore làm lộ trạng thái cũ.
+- API/event schemas add fields like `email`, `phone`, `birth_date`, `address`, or new behavioral data.
+- A new consumer subscribes to a topic carrying learner-linked data.
+- A new webhook, SDK, outbound domain, or cloud service appears.
+- An ETL job creates a new derived table; a view or dashboard gains record-download permissions.
+- Log/trace configuration changes cause request/response bodies to be logged.
+- Backups add storage regions, change retention, or new copies appear.
+- Deletion flows miss a consumer, tasks fail persistently, or restores expose stale states.
 
-Những tín hiệu này nên tạo yêu cầu review hoặc cập nhật data map. Chúng **không tự kết luận** hoạt động xử lý hợp lệ hay bất hợp lệ; con người vẫn phải đánh giá mục đích và tác động.
+These signals should trigger a review or data map update request. They **do not automatically conclude** whether processing is valid or invalid; humans still evaluate purpose and impact.
 
-### 12.2. Một số chỉ số hữu ích
+### 12.2. Useful metrics
 
-| Chỉ số | Cách diễn giải |
+| Metric | Interpretation |
 | --- | --- |
-| Tỷ lệ service có chủ sở hữu và phân loại dữ liệu | Độ bao phủ quản trị dữ liệu ở cấp thành phần. |
-| Tỷ lệ cạnh có trường, mục đích, đích và nơi lưu rõ | Chất lượng thực dụng của data map. |
-| Số luồng ra bên thứ ba chưa được review | Điểm cần ưu tiên xác minh trách nhiệm và nghĩa vụ. |
-| Tỷ lệ topic/queue có TTL và chủ sở hữu | Khả năng kiểm soát bản sao sự kiện. |
-| Số dataset và bản sao chưa có retention policy | Rủi ro lưu giữ không giới hạn. |
-| Tỷ lệ yêu cầu xóa hoàn tất ở các đích liên quan | Khả năng thực thi quyền xuyên service. |
-| Số thay đổi schema/consumer chưa được phản ánh vào bản đồ | Mức độ sai lệch giữa tài liệu và vận hành. |
+| Percentage of services with owners and data classification | Component-level data governance coverage. |
+| Percentage of edges with clear fields, purpose, destination, and storage | Practical quality of the data map. |
+| Number of unreviewed outbound third-party flows | Priority gaps for verifying accountability and obligations. |
+| Percentage of topics/queues with TTL and owner | Control over event copies. |
+| Number of datasets and copies lacking a retention policy | Unbounded retention risk. |
+| Completion rate of deletion requests across relevant targets | Cross-service rights execution capability. |
+| Number of schema/consumer changes not yet reflected in the map | Drift between documentation and operations. |
 
-Đo theo tỷ lệ, trạng thái và định danh kỹ thuật phù hợp; không tạo một hệ thống telemetry mới thu thập toàn bộ dữ liệu cá nhân chỉ để thống kê việc tuân thủ.
+Measure using appropriate ratios, statuses, and technical identifiers; do not build a new telemetry system collecting full personal data just to track compliance stats.
 
-## 13. Bài tập tình huống: thêm service “Gợi ý khóa học”
+## 13. Case Study Exercise: Adding a "Course Recommendations" Service
 
-Nhóm sản phẩm muốn xây `Recommendation Service` bằng cách kết hợp tiến độ học và hành vi truy cập. Thiết kế ban đầu dự kiến:
+The product team wants to build `Recommendation Service` by combining learning progress and browsing behavior. The initial design plans:
 
-1. `Learning Service` gửi đầy đủ `user_profile` cùng mỗi sự kiện hoàn thành.
-2. `API Gateway` ghi toàn bộ request body để hỗ trợ debug.
-3. `Analytics Service` ghi sự kiện mức cá nhân vào warehouse.
-4. `Recommendation Service` đọc warehouse và xuất điểm gợi ý.
-5. Một dịch vụ ngoài nhận dữ liệu chi tiết để thử mô hình.
-6. Khi người dùng xóa tài khoản, chỉ `Account DB` được xóa.
+1. `Learning Service` sends the full `user_profile` with every completion event.
+2. `API Gateway` logs the entire request body to aid debugging.
+3. `Analytics Service` writes individual-level events to the warehouse.
+4. `Recommendation Service` reads the warehouse and outputs recommendation scores.
+5. An external service receives detailed data to test models.
+6. When a user deletes their account, only `Account DB` is deleted.
 
-### 13.1. Yêu cầu thực hiện
+### 13.1. Tasks
 
-Hãy tìm tất cả các cạnh chính cần đưa vào bản đồ, loại bản sao bị bỏ sót và câu hỏi privacy chưa được trả lời.
+Identify all core edges to add to the map, omitted copy types, and unanswered privacy questions.
 
-### 13.2. Gợi ý giải quyết
+### 13.2. Suggested approach
 
-| Cạnh/đích | Lỗ hổng trong bản đồ ban đầu | Hướng xử lý |
+| Edge/destination | Gap in initial map | Remediation direction |
 | --- | --- | --- |
-| Learning → Event Broker | Payload chứa toàn bộ profile không cần cho cập nhật tiến độ | Chỉ phát trường cần thiết; xác định mục đích và consumer được duyệt. |
-| Gateway → Log/APM | Request body có thể chứa định danh và dữ liệu học tập | Giảm và che dữ liệu trong log; đặt hạn lưu và quyền xem. |
-| Broker → Analytics → Warehouse | Các bản sao và biến đổi chưa có bản đồ đến đích cuối | Ghi topic, consumer, dataset, quyền, retention và dữ liệu dẫn xuất. |
-| Warehouse → Recommendation | Sử dụng lại dữ liệu cho mục đích dự đoán chưa được xác định | Kiểm tra tính cần thiết, căn cứ xử lý, minh bạch và tác động suy luận. |
-| Recommendation → External Model Provider | Chưa rõ nơi nhận, trường chuyển, vùng xử lý và điều kiện xóa | Đánh giá nhà cung cấp, giới hạn payload, nghĩa vụ và bảo vệ phù hợp. |
-| Xóa tài khoản → Các kho/bên nhận | Xóa nguồn chính nhưng còn dữ liệu ở broker, warehouse, cache, log, nhà cung cấp và backup | Thiết kế workflow xóa xuyên service, xử lý ngoại lệ, theo dõi và phục hồi. |
+| Learning → Event Broker | Payload contains entire profile unnecessary for progress updates | Emit only needed fields; define purpose and approved consumers. |
+| Gateway → Log/APM | Request body may contain identifiers and learning data | Minimize and mask log data; set retention limits and viewing rights. |
+| Broker → Analytics → Warehouse | Copies and transformations lack mapping to final destinations | Record topics, consumers, datasets, permissions, retention, and derived data. |
+| Warehouse → Recommendation | Data reused for undefined predictive purpose | Check necessity, processing basis, transparency, and inference impacts. |
+| Recommendation → External Model Provider | Unclear recipients, transferred fields, processing region, and deletion terms | Assess vendor, limit payloads, obligations, and appropriate safeguards. |
+| Account deletion → Stores/recipients | Primary source deleted while data persists in broker, warehouse, cache, logs, vendor, and backups | Design cross-service deletion workflow, handle exceptions, track, and address restores. |
 
-### 13.3. Thiết kế điều chỉnh
+### 13.3. Adjusted design
 
-- **Giới hạn mục đích:** xác định gợi ý dựa trên dữ liệu nào; xem xét phương án ít dữ liệu hơn, như tiến độ học và sở thích do người dùng chọn.
-- **Giảm lan truyền:** không phát nguyên profile vào broker; không sao chép email sang các service phân tích không cần gửi email.
-- **Minh bạch và quyền:** mô tả mục đích gợi ý, vai trò các bên nhận và cơ chế thực hiện quyền áp dụng.
-- **Kiểm soát truy cập:** hạn scope của consumer, đối tác, warehouse, API và truy cập dữ liệu theo mục đích.
-- **Lưu giữ:** có quy tắc cho event, DLQ, dataset và kết quả gợi ý, kèm điều kiện kết thúc.
-- **Đánh giá tác động:** xem xét nguy cơ suy luận sai, theo dõi hành vi và ảnh hưởng đến người học trước khi tăng mức độ cá nhân hóa.
-- **Duy trì bản đồ:** bổ sung `flow_id`, owner, metadata, bằng chứng review và điều kiện đánh giá lại khi có nguồn dữ liệu/đối tác mới.
+- **Purpose limitation:** define which data drives recommendations; consider less-data options like learning progress and user-selected interests.
+- **Limit sprawl:** do not publish full profiles to the broker; do not copy emails to analytics services that do not send emails.
+- **Transparency and rights:** describe recommendation purpose, recipient roles, and applicable rights mechanisms.
+- **Access control:** restrict scopes of consumers, partners, warehouse, APIs, and data access by purpose.
+- **Retention:** define rules for events, DLQs, datasets, and recommendation outputs with termination conditions.
+- **Impact assessment:** evaluate risks of inaccurate inference, behavioral tracking, and learner impact before increasing personalization.
+- **Maintain map:** add `flow_id`, owner, metadata, review evidence, and re-assessment triggers for new data sources/partners.
 
-Một sơ đồ “đã đúng” chỉ mô tả kiến trúc mong muốn. Cần **xác minh theo triển khai thực tế** để biết tất cả bản sao và đường truyền đã được nhận diện.
+A "correct-looking" diagram only describes the intended architecture. **Verify against actual implementation** to ensure all copies and transmission paths are identified.
 
-## 14. Checklist review một service boundary
+## 14. Checklist for Reviewing a Service Boundary
 
-Khi thiết kế, kiểm tra code hoặc mở kết nối mới, dùng các câu hỏi sau:
+When designing, reviewing code, or opening a new connection, use these questions:
 
-### Xác định luồng
+### Identify flows
 
-- [ ] Đã xác định rõ service gửi, service nhận, API/topic/job và thời điểm truyền.
-- [ ] Đã phân loại từng trường có thể nhận diện cá nhân, kể cả ID giả danh, metadata và kết quả suy luận.
-- [ ] Đã ghi luồng response, webhook callback, retry, DLQ, log, trace, cache và các bản sao dẫn xuất.
-- [ ] Đã biết node/edge nào ra ngoài tổ chức hoặc chuyển qua vùng xử lý khác.
+- [ ] Sending service, receiving service, API/topic/job, and transmission timing are clearly identified.
+- [ ] Every field capable of identifying an individual is classified, including pseudonymous IDs, metadata, and inferred outputs.
+- [ ] Response flows, webhook callbacks, retries, DLQs, logs, traces, caches, and derived copies are recorded.
+- [ ] It is known which nodes/edges exit the organization or cross processing regions.
 
-### Mục đích và thiết kế privacy
+### Purpose and privacy design
 
-- [ ] Mỗi luồng có mục đích cụ thể, được duyệt, có người chịu trách nhiệm.
-- [ ] Đã đánh giá căn cứ xử lý và yêu cầu thông báo/lựa chọn theo pháp luật áp dụng.
-- [ ] Các trường gửi là tối thiểu cho mục đích; không chia sẻ toàn bộ object vì thuận tiện kỹ thuật.
-- [ ] Bên nhận không tự mở rộng mục đích hoặc sao chép dữ liệu khi chưa được đánh giá.
-- [ ] Đã cân nhắc giảm độ chi tiết, xử lý cục bộ, thống kê tổng hợp hoặc giả danh hóa phù hợp.
+- [ ] Every flow has a specific, approved purpose and an accountable owner.
+- [ ] Processing basis and notice/choice requirements have been assessed under applicable law.
+- [ ] Transmitted fields are minimal for the purpose; full objects are not shared for engineering convenience.
+- [ ] Recipients do not unilaterally expand purposes or copy data without assessment.
+- [ ] Granularity reduction, local processing, aggregate statistics, or appropriate pseudonymization have been considered.
 
-### Kiểm soát và vòng đời
+### Controls and lifecycle
 
-- [ ] Đã có xác thực, phân quyền tối thiểu, bảo vệ truyền/lưu và logging phù hợp.
-- [ ] Đã biết dữ liệu được giữ ở đâu, bao lâu và do ai vận hành.
-- [ ] Có quy trình xóa/ẩn danh hoặc hạn chế dữ liệu tại các đích đủ điều kiện, kể cả bên xử lý.
-- [ ] Có cách xử lý bản sao từ backup và dữ liệu replay sau khi yêu cầu quyền có hiệu lực.
-- [ ] Luồng mới/được thay đổi đã được xem xét rủi ro và đánh giá tác động phù hợp.
+- [ ] Authentication, least-privilege authorization, transit/storage protection, and appropriate logging are in place.
+- [ ] Where data is kept, for how long, and by whom it is operated are known.
+- [ ] Deletion/anonymization or restriction workflows exist at eligible destinations, including processors.
+- [ ] Handling exists for backup copies and replayed data after a rights request takes effect.
+- [ ] New/changed flows have undergone appropriate risk review and impact assessment.
 
-### Duy trì và chứng minh
+### Maintenance and evidence
 
-- [ ] Bản đồ có ID ổn định, chủ sở hữu, ngày review và liên kết với hợp đồng API/schema.
-- [ ] Có cách phát hiện consumer, trường, vendor hoặc nơi lưu mới ngoài dự kiến.
-- [ ] Có bằng chứng kiểm tra thực tế và quy trình cập nhật khi thay đổi kiến trúc.
+- [ ] The map has stable IDs, owners, review dates, and links to API/schema contracts.
+- [ ] Mechanisms exist to detect unexpected new consumers, fields, vendors, or storage locations.
+- [ ] Live inspection evidence and an update workflow for architectural changes exist.
 
-## Ghi nhớ
+## Takeaways
 
-**Lập bản đồ dữ liệu qua service boundary là theo dõi hành trình và mục đích của dữ liệu cá nhân, không chỉ vẽ kết nối giữa các microservice.** Một luồng phải được mô tả từ nguồn đến mọi nơi nhận, kể cả event, cache, log, kho phân tích, backup và nhà cung cấp ngoài, với các thông tin về trường dữ liệu, mục đích, quyền, lưu giữ, xóa và người chịu trách nhiệm. Bản đồ chính xác là nền tảng để thực hiện **Privacy by Design**, hạn chế thu thập/chia sẻ, cung cấp thông báo minh bạch, đáp ứng quyền chủ thể dữ liệu và đánh giá tác động quyền riêng tư trong hệ thống phân tán.
+**Mapping data across service boundaries means tracking the journey and purpose of personal data, not merely drawing microservice connections.** A flow must be described from source to every destination—including events, caches, logs, analytics stores, backups, and external vendors—along with data fields, purpose, permissions, retention, deletion, and accountable owners. An accurate map is the foundation for practicing **Privacy by Design**, limiting collection/sharing, providing transparent notices, fulfilling data subject rights, and conducting privacy impact assessments in distributed systems.

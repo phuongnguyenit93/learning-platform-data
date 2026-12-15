@@ -1,117 +1,117 @@
-# Giảm snapshot: tối thiểu hóa bản chụp lưu trữ mà vẫn khôi phục được dữ liệu
+# Snapshot Minimization: Reducing Storage Snapshots While Preserving Recoverability
 
-**Giảm snapshot (snapshot minimization)** là việc chủ động giới hạn **số bản chụp, phạm vi dữ liệu, thời điểm tạo, thời gian tồn tại và số nơi sao chép snapshot** theo nhu cầu khôi phục, nghĩa vụ lưu giữ và rủi ro thực tế. Mục tiêu không chỉ là tiết kiệm dung lượng; mục tiêu còn là giảm số bản sao dữ liệu nhạy cảm cần bảo vệ và giảm khả năng dữ liệu đã xóa hoặc hạn chế sử dụng xuất hiện trở lại từ ảnh chụp cũ.
+**Snapshot minimization** is the deliberate restriction of **snapshot count, data scope, creation timing, lifetime, and replication destinations** based on recovery needs, retention obligations, and actual risk. The goal is not merely saving storage; it also reduces the number of sensitive data copies requiring protection and lowers the chance that deleted or restricted data reappears from old snapshots.
 
-Bài thuộc chương **Minimization lưu trữ** của module `SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION`. Trong bối cảnh kiểm kê, gắn nhãn nhạy cảm, xác định mục đích xử lý và phạm vi chia sẻ, snapshot là một loại **data copy** quan trọng: thường chứa cả dữ liệu nguồn, bản ghi tạm, secret hoặc metadata tại một thời điểm. Vì vậy thiết kế snapshot phải gắn với **data inventory, data map, phân loại, quyền truy cập, masking, retention, xóa, bảo vệ log và môi trường kiểm thử** trên toàn vòng đời.
+This lesson belongs to the **Storage Minimization** chapter of module `SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION`. Within inventorying, sensitivity labeling, purpose definition, and sharing scope, snapshots represent a critical **data copy** type: they frequently capture source data, temp records, secrets, or metadata at a point in time. Consequently, snapshot design must tie into **data inventory, data maps, classification, access control, masking, retention, deletion, log protection, and test environments** across the entire lifecycle.
 
-> **Nguyên tắc:** Giữ **ít snapshot nhất nhưng đủ** để đáp ứng mục tiêu khôi phục đã được phê duyệt. Không được xóa tùy tiện bản phụ thuộc, giảm tần suất đến mức không đạt RPO hoặc dùng yêu cầu tiết kiệm làm lý do bỏ qua chứng từ và nghĩa vụ lưu giữ hợp lệ.
+> **Principle:** Keep the **fewest snapshots necessary** to satisfy approved recovery objectives. Never arbitrarily delete dependent copies, drop frequency below RPO, or cite cost savings as an excuse to bypass records or valid retention obligations.
 
-## 1. Snapshot là gì và không phải là gì?
+## 1. What a Snapshot Is—and Is Not
 
-**Snapshot** là điểm ghi nhận trạng thái của một tài nguyên lưu trữ hoặc tập dữ liệu tại **một thời điểm logic**. Tùy nền tảng, snapshot có thể là:
+A **snapshot** captures the state of a storage resource or dataset at **a logical point in time**. Depending on the platform, a snapshot may be:
 
-- Bản chụp **block volume** hoặc virtual disk dùng cơ chế copy-on-write/redirect-on-write.
-- Snapshot của **VM** gồm disk state và, nếu cấu hình hỗ trợ, trạng thái bộ nhớ hoặc cấu hình.
-- Snapshot của **database** hoặc công cụ backup nhất quán với giao dịch.
-- **VolumeSnapshot** của persistent volume trên Kubernetes thông qua CSI driver.
-- Bản ghi phiên bản/điểm khôi phục trong object storage hoặc dịch vụ sao lưu có quản lý.
-- Một **recovery point** được nhà cung cấp gọi là snapshot, nhưng cơ chế vật lý có thể khác hoàn toàn nền tảng khác.
+- A **block volume** or virtual disk capture using copy-on-write/redirect-on-write.
+- A **VM** snapshot containing disk state and, if configured, memory or configuration state.
+- A **database** or backup-tool transactionally consistent snapshot.
+- A Kubernetes **`VolumeSnapshot`** of a persistent volume via a CSI driver.
+- A versioned/recovery point in object storage or a managed backup service.
+- A provider-termed "snapshot" **recovery point** whose physical mechanics differ entirely from another platform.
 
-Không nên suy từ chữ “snapshot” rằng mọi bản chụp là **một bản sao đầy đủ độc lập**. Nhiều hệ thống chỉ lưu các block đã thay đổi và chia sẻ block với snapshot trước. Một số khác tạo dữ liệu riêng hoặc truyền snapshot sang vùng khác. Chi phí vật lý, quyền xóa và phụ thuộc restore cần được xác minh theo **cơ chế thực tế**.
+Do not assume from the word "snapshot" that every capture is an **independent full copy**. Many systems store only changed blocks and share blocks with prior snapshots. Others create distinct copies or replicate snapshots across regions. Physical cost, deletion permissions, and restore dependencies must be verified against **actual platform mechanics**.
 
-### Snapshot khác backup, archive và replication
+### How Snapshots Differ From Backups, Archives, and Replication
 
-| Cơ chế | Mục đích chính | Điểm cần hiểu |
-| --- | --- | --- |
-| **Snapshot** | Khôi phục trạng thái tại một recovery point. | Có thể nằm cùng storage/failure domain, phụ thuộc block và metadata của nguồn. |
-| **Backup độc lập** | Phục hồi khi nguồn chính hoặc vùng lưu nguồn bị mất/hỏng. | Phải kiểm tra cô lập, quyền, khóa, địa điểm, tính toàn vẹn và khả năng restore. |
-| **Replication** | Duy trì bản sao cập nhật để tăng khả dụng hoặc phục vụ đọc. | Lỗi logic/xóa nhầm có thể nhân bản sang replica. |
-| **Point-in-time recovery (PITR)** | Khôi phục database tới một điểm thời gian trong khoảng hỗ trợ. | Thường cần base backup/snapshot và log giao dịch liên tục, còn đọc được. |
-| **Archive** | Giữ hồ sơ cần truy xuất trong thời gian dài hoặc ít sử dụng. | Không mặc nhiên phục hồi dịch vụ nhanh, không thay thế kế hoạch DR. |
-| **Object versioning** | Truy cập các phiên bản object theo lịch sử. | Có thể làm tăng lưu bản cũ, cần lifecycle và bảo vệ xóa theo quy định. |
+| Mechanism | Primary Purpose | Key Understanding |
+|---|---|---|
+| **Snapshot** | Restore state to a recovery point. | May share the same storage/failure domain and depend on source blocks and metadata. |
+| **Independent backup** | Recover when the primary source or storage zone is lost/corrupted. | Must verify isolation, permissions, keys, location, integrity, and restore capability. |
+| **Replication** | Maintain up-to-date copies for availability or read scaling. | Logic bugs/accidental deletes can replicate to replicas. |
+| **Point-in-time recovery (PITR)** | Restore a database to a timestamp within a supported window. | Typically requires a base backup/snapshot plus continuous, readable transaction logs. |
+| **Archive** | Retain records for long-term or infrequent retrieval. | Does not inherently restore services fast; does not replace a DR plan. |
+| **Object versioning** | Access historical versions of objects. | Can accumulate old copies; requires lifecycle and deletion protection per rules. |
 
-**Snapshot không tự là một chiến lược backup đầy đủ.** Nếu snapshot, dữ liệu gốc và tài khoản quản trị cùng một ranh giới bảo mật, một lỗi phá hoại hoặc sự cố vùng có thể ảnh hưởng tất cả. Kể cả snapshot được gọi là “immutable”, cần kiểm tra nó thực sự chống được thao tác nào và có độc lập với quyền quản trị nguồn hay không.
+**Snapshots alone are not a complete backup strategy.** If snapshots, source data, and admin accounts share one security boundary, destructive errors or regional outages can wipe out everything. Even for snapshots labeled "immutable," verify what operations they actually resist and whether they are independent of source admin permissions.
 
-## 2. Vì sao số snapshot thường phình to?
+## 2. Why Do Snapshot Counts Balloon?
 
-Những nguyên nhân thường gặp:
+Common causes include:
 
-1. **Tạo theo lịch nhưng không có TTL:** job chạy mỗi giờ, bản cũ không được đánh giá để xóa.
-2. **Tạo snapshot trước mọi thay đổi:** deploy, patch, migration, release đều tạo bản chụp; bản “tạm” tồn tại lâu dài.
-3. **Mỗi nhóm tự tạo bản riêng:** vận hành, DBA, bảo mật, BI và nhà cung cấp cùng giữ một tập dữ liệu.
-4. **Clone phục vụ test/debug:** snapshot production được sao ra staging hoặc máy cá nhân rồi quên dọn.
-5. **Nhiều vùng/địa điểm:** snapshot đồng bộ hoặc copy cross-region không được ghi trong data map.
-6. **Giữ theo tâm lý “biết đâu cần”:** không có mục đích, thời hạn hoặc owner chịu trách nhiệm.
-7. **Nhầm snapshot với yêu cầu chứng từ:** giữ toàn bộ ảnh database nhiều năm dù chỉ một tập hồ sơ phải lưu.
-8. **Không xóa được vì phụ thuộc kỹ thuật:** incremental chain, clone/volume đang tham chiếu hoặc trạng thái lock.
-9. **Quyền không rõ:** không ai được phép phê duyệt xóa, nên cleanup bị trì hoãn vô hạn.
-10. **Không đo restore:** đội vận hành không tin bản chụp nào có thể khôi phục, nên giữ tất cả.
+1. **Scheduled creation without TTL:** hourly jobs run while old captures are never evaluated for deletion.
+2. **Pre-change snapshots before every action:** deploys, patches, migrations, and releases create "temporary" snapshots that linger permanently.
+3. **Each team keeps its own copies:** ops, DBAs, security, BI, and vendors each retain overlapping datasets.
+4. **Clones for testing/debugging:** production snapshots copied to staging or personal machines and forgotten.
+5. **Multiple regions/locations:** synced or cross-region snapshots unrecorded in the data map.
+6. **"Just in case" retention:** lacking purpose, expiration, or accountable owner.
+7. **Confusing snapshots with record retention:** keeping full database images for years when only a small record subset must be preserved.
+8. **Technical deletion blocks:** incremental chains, active volume clones referencing snapshots, or retention locks.
+9. **Unclear deletion authority:** nobody is authorized to approve deletion, deferring cleanup indefinitely.
+10. **Unmeasured restores:** ops teams distrust which captures actually work, so they keep all of them.
 
-Hậu quả là **dung lượng/cost tăng**, số nơi chứa dữ liệu nhạy cảm tăng, thời gian tìm đúng recovery point dài hơn và khả năng lộ dữ liệu cũ trong export, restore hoặc môi trường test cao hơn.
+The result is **rising storage/costs**, more locations holding sensitive data, longer searches for valid recovery points, and higher risk of exposing old data in exports, restores, or test environments.
 
-## 3. Bắt đầu từ câu hỏi: snapshot phục vụ mục đích gì?
+## 3. Start With the Question: What Purpose Does the Snapshot Serve?
 
-Mỗi nhóm snapshot phải có **mục đích rõ ràng**, thay vì một chu kỳ sao lưu đồng nhất cho toàn bộ hệ thống.
+Every snapshot group must have a **clear purpose**, rather than one uniform backup cadence across the entire system.
 
-| Mục đích | Câu hỏi thiết kế | Chính sách có thể khác |
-| --- | --- | --- |
-| Khôi phục lỗi thao tác gần đây | Cần quay về những điểm nào, trong bao lâu? | Recovery point dày gần hiện tại, thời gian giữ ngắn. |
-| Khôi phục lỗi logic phát hiện muộn | Thường phát hiện sau bao lâu? | Một số điểm cũ hơn và khả năng PITR/transaction log. |
-| Khôi phục sau ransomware/phá hoại | Nguồn và bản chụp có thể cùng bị chiếm quyền không? | Recovery copy độc lập/được bảo vệ, thử restore. |
-| Disaster recovery theo vùng | Có cần khôi phục khi một vùng storage mất? | Bản copy ở vùng/tài khoản/failure domain phù hợp. |
-| Hỗ trợ rollback migration | Cần giữ snapshot đến khi nào xác nhận migration thành công? | Snapshot theo release ID với expiry sau giai đoạn xác minh. |
-| Kiểm thử phục hồi | Cần bộ dữ liệu có đặc điểm gì? | Synthetic snapshot/test dataset theo kiểm soát, không giữ production đầy đủ mặc định. |
-| Đối soát/chứng từ | Dữ liệu nào phải giữ theo nghĩa vụ thực tế? | Có thể lưu **hồ sơ chọn lọc** thay vì full system snapshot. |
+| Purpose | Design Question | How Policy May Differ |
+|---|---|---|
+| Recover recent operator errors | Which points are needed, and for how long? | Dense recent recovery points, short retention. |
+| Recover late-detected logic bugs | How long does detection usually take? | Some older points plus PITR/transaction logs. |
+| Recover from ransomware/sabotage | Can source and snapshots be compromised together? | Isolated/protected recovery copy, tested restores. |
+| Regional disaster recovery | Must recovery survive losing a storage zone? | Copies in an appropriate region/account/failure domain. |
+| Support migration rollback | Until when is post-migration validation complete? | Release-ID snapshots expiring after verification. |
+| Recovery testing | What dataset characteristics are needed? | Controlled synthetic/test snapshots, not full production by default. |
+| Reconciliation/records | Which data must be kept per real obligations? | Store **selective records** instead of full system snapshots. |
 
-Một snapshot phục vụ **recovery** có thể chứa dữ liệu quá mức nếu được tái sử dụng cho **analytics** hoặc **debug** mà không đánh giá lại. Không dùng một snapshot “đang có” như giấy phép cho mục đích mới.
+A **recovery** snapshot may contain excessive data if reused for **analytics** or **debugging** without re-evaluation. Never treat an "already existing" snapshot as authorization for a new purpose.
 
-## 4. BIA, RPO và RTO quyết định số điểm khôi phục cần thiết
+## 4. BIA, RPO, and RTO Determine Required Recovery Points
 
-Trước khi giảm tần suất hoặc thời hạn giữ snapshot, cần làm **Business Impact Analysis (BIA)** cho quy trình phụ thuộc dữ liệu.
+Before reducing snapshot frequency or retention, conduct a **Business Impact Analysis (BIA)** for data-dependent workflows.
 
-- **RPO — Recovery Point Objective:** giới hạn mất dữ liệu mục tiêu, thường biểu diễn như khoảng thời gian giữa điểm dữ liệu có thể khôi phục và sự cố.
-- **RTO — Recovery Time Objective:** mục tiêu thời gian để khôi phục dịch vụ đến mức sử dụng được đã định.
-- **Maximum tolerable interruption:** khoảng gián đoạn tối đa nghiệp vụ còn chịu được theo tiêu chí tổ chức.
-- **Detection delay:** thời gian thông thường cần để phát hiện hỏng dữ liệu/xóa nhầm; ảnh hưởng số điểm cũ phải còn.
-- **Restore confidence:** có bằng chứng snapshot, log giao dịch, khóa và công cụ thật sự khôi phục được không?
+- **RPO — Recovery Point Objective:** target data-loss bound, usually expressed as the time between the recoverable point and the incident.
+- **RTO — Recovery Time Objective:** target time to restore service to a defined usable state.
+- **Maximum tolerable interruption:** maximum downtime the business can sustain per organizational criteria.
+- **Detection delay:** typical time needed to notice data corruption/accidental deletion; dictates how far back points must reach.
+- **Restore confidence:** is there evidence that snapshots, transaction logs, keys, and tools actually restore?
 
-Ví dụ giả định:
+Hypothetical examples:
 
-| Quy trình | Yêu cầu minh họa | Ý nghĩa với snapshot |
-| --- | --- | --- |
-| Tạo đơn đang hoạt động | RPO vài phút theo BIA được phê duyệt. | Snapshot hàng ngày **đơn lẻ** có thể không đủ; cân nhắc transaction log/PITR hoặc cơ chế khác đã kiểm chứng. |
-| Báo cáo tổng hợp tái tạo được | Có thể chạy lại trong khung cho phép. | Có thể không cần nhiều bản chụp warehouse riêng nếu nguồn còn và thời gian tái tạo phù hợp. |
-| Kho tài liệu hợp đồng | Cần phục hồi khi xóa nhầm và bảo toàn hồ sơ. | Có thể ưu tiên version/recovery copy theo nghĩa vụ, kiểm soát quyền và tài liệu gốc. |
-| Cache kết quả tìm kiếm | Tái tạo được từ nguồn trong thời gian phù hợp. | Có thể loại khỏi snapshot nếu năng lực rebuild đã thử. |
-| Sổ cái giao dịch | Cần dữ liệu chính xác và đối soát. | Snapshot phải có điểm nhất quán; có thể cần log giao dịch và bằng chứng độc lập. |
+| Workflow | Illustrative Requirement | Implication for Snapshots |
+|---|---|---|
+| Active order creation | RPO of a few minutes per approved BIA. | Daily snapshots **alone** may be insufficient; consider transaction logs/PITR or other verified mechanisms. |
+| Rebuildable aggregate reports | Recomputable within allowed window. | Multiple warehouse snapshots may be unnecessary if source remains and rebuild time fits. |
+| Contract document store | Recover accidental deletes and preserve records. | Prioritize obligation-aligned versioning/recovery copies, permission controls, and originals. |
+| Search result cache | Rebuildable from source in acceptable time. | Exclude from snapshots if rebuild capability is tested. |
+| Transaction ledger | Requires exact data and reconciliation. | Snapshots need consistent points; may require transaction logs and independent evidence. |
 
-**Giảm snapshot mà không chứng minh vẫn đáp ứng RPO/RTO là rút bớt bảo vệ, không phải minimization có kiểm soát.** Ngược lại, giữ nhiều bản chụp không tự giúp RTO nếu phục hồi mất hàng giờ, thiếu key hoặc bản snapshot lỗi.
+**Cutting snapshots without proving RPO/RTO compliance reduces protection rather than achieving controlled minimization.** Conversely, keeping many snapshots does not improve RTO if recovery takes hours, lacks keys, or uses corrupt captures.
 
-## 5. Kiểm kê snapshot như một loại data copy
+## 5. Inventorying Snapshots as a Data Copy Type
 
-Một inventory hữu ích phải ghi từng snapshot/recovery point quan trọng hoặc ít nhất **nhóm chính sách + danh sách bản thực tế**.
+A useful inventory records each critical snapshot/recovery point, or at least **policy groups + active snapshot lists**.
 
-| Trường | Ý nghĩa | Ví dụ |
-| --- | --- | --- |
-| `snapshot_id` | Định danh không nhầm lẫn. | `snap_orders_20261130_0100` |
-| `source_asset_id` | Nguồn nào được chụp? | `orders_primary` |
-| `source_version_or_time` | Điểm dữ liệu được ghi lại. | `2026-11-30T01:00:00Z` |
-| `purpose` | Khôi phục/rollback/DR/test? | `OPERATIONAL_RECOVERY` |
-| `business_owner` | Ai quyết định nhu cầu và retention? | Fulfillment |
-| `technical_owner` | Ai vận hành snapshot, restore và xóa? | Platform SRE |
-| `classification` / `categories` | Loại và mức bảo vệ dữ liệu trong bản chụp. | `CONFIDENTIAL`, `PERSONAL` |
-| `storage_location` | Region/account/bucket/volume/failure domain. | Vùng đã duyệt |
-| `snapshot_type` | Full, incremental, COW hoặc cơ chế nhà cung cấp. | `incremental_managed` |
-| `dependency_refs` | Phụ thuộc vào base/block/log/clone nào? | Recovery chain reference |
-| `retention_policy_id` | Chính sách áp dụng và phiên bản. | `orders_recovery_v3` |
-| `expires_at` / `hold_state` | Mốc dọn và trạng thái giữ hợp lệ. | Có ngày hết hạn |
-| `access_policy` | Ai có quyền đọc, copy, restore, delete? | Restricted restore role |
-| `last_restore_test` | Bằng chứng kiểm thử khả năng phục hồi. | Drill ID |
-| `deletion_status` | Đã lên lịch, đang chờ, lỗi, đã xác minh. | `PENDING` |
+| Field | Meaning | Example |
+|---|---|---|
+| `snapshot_id` | Unambiguous identifier. | `snap_orders_20261130_0100` |
+| `source_asset_id` | Which source was captured? | `orders_primary` |
+| `source_version_or_time` | Point-in-time recorded. | `2026-11-30T01:00:00Z` |
+| `purpose` | Recovery/rollback/DR/test? | `OPERATIONAL_RECOVERY` |
+| `business_owner` | Who decides necessity and retention? | Fulfillment |
+| `technical_owner` | Who operates snapshots, restores, and deletions? | Platform SRE |
+| `classification` / `categories` | Data types and protection level inside capture. | `CONFIDENTIAL`, `PERSONAL` |
+| `storage_location` | Region/account/bucket/volume/failure domain. | Approved zone |
+| `snapshot_type` | Full, incremental, COW, or provider mechanism. | `incremental_managed` |
+| `dependency_refs` | Dependent base/blocks/logs/clones? | Recovery chain reference |
+| `retention_policy_id` | Applicable policy and version. | `orders_recovery_v3` |
+| `expires_at` / `hold_state` | Cleanup milestone and valid hold state. | Has expiration date |
+| `access_policy` | Who can read, copy, restore, delete? | Restricted restore role |
+| `last_restore_test` | Evidence of recoverability testing. | Drill ID |
+| `deletion_status` | Scheduled, pending, failed, verified. | `PENDING` |
 
-**Không đưa dữ liệu cá nhân thật vào inventory** chỉ để minh họa. Nếu cần bằng chứng chi tiết, đặt trong kho có quyền và retention riêng. Snapshot có thể chứa secret và thông tin định danh, dù người tạo chỉ ghi tên “test-snap”.
+**Do not put real personal data in inventories** just for illustration. If detailed evidence is required, place it in an access- and retention-governed store. Snapshots can contain secrets and identifiers even when named "test-snap."
 
-### Metadata policy mẫu
+### Sample Policy Metadata
 
 ```yaml
 snapshot_group_id: orders_primary_recovery
@@ -122,11 +122,11 @@ technical_owner: platform_sre
 data_classification: CONFIDENTIAL
 category_tags: [PERSONAL, TRANSACTIONAL, FINANCIAL]
 recovery_targets:
-  rpo: "Theo BIA đã phê duyệt"
-  rto: "Theo diễn tập và mục tiêu đã phê duyệt"
+  rpo: "Per approved BIA"
+  rto: "Per drills and approved objectives"
 strategy:
-  snapshot_schedule: "Theo nhu cầu đã đo"
-  transaction_log_recovery: "Đánh giá nếu cần PITR"
+  snapshot_schedule: "Per measured need"
+  transaction_log_recovery: "Assess if PITR needed"
   independent_recovery_copy: required_by_risk_review
 retention_policy_ref: orders_recovery_policy_v3
 dependency_handling: provider_aware
@@ -145,182 +145,182 @@ review_triggers:
   - retention_requirement_change
 ```
 
-Đây là **hồ sơ thiết kế**, không phải cấu hình sao lưu chạy được trên cloud hoặc database cụ thể.
+This is a **design record**, not a runnable backup config for a specific cloud or database.
 
-## 6. Data map: snapshot không tồn tại đơn độc
+## 6. Data Map: Snapshots Do Not Exist in Isolation
 
-Một hệ thống có thể tạo **snapshot nguồn**, **copy sang nơi khác**, **clone để restore/test**, **archive**, **temporary disk** và **backup catalog**. Mỗi bản là một chỗ dữ liệu có thể tồn tại.
+A system may generate **source snapshots**, **cross-destination copies**, **restore/test clones**, **archives**, **temporary disks**, and **backup catalogs**. Every copy is a place where data can persist.
 
 ```mermaid
 flowchart LR
-    APP["Order API / nghiệp vụ"] --> DB[("Orders Database")]
-    DB --> SN[("Snapshot / recovery points")]
+    APP["Order API / business"] --> DB[("Orders Database")]
+    DB --> SN[("Snapshots / recovery points")]
     DB --> LOG[("Transaction logs / WAL")]
-    SN --> DR[("Recovery copy khác failure domain")]
-    SN --> CL["Restore/clone được duyệt"]
-    CL --> TEST[("Môi trường kiểm thử cô lập")]
+    SN --> DR[("Recovery copy in another failure domain")]
+    SN --> CL["Approved restore/clone"]
+    CL --> TEST[("Isolated test environment")]
     SN --> CAT[("Catalog + metadata")]
-    DB --> ANA[("Analytics có projection")]
-    SN --> EXP["Export/backup sao chép ngoài luồng"]
-    EXP --> AUD["Review bản sao ngoài chính sách"]
-    DR --> REST["Quy trình restore + reconcile xóa"]
+    DB --> ANA[("Analytics with projection")]
+    SN --> EXP["Out-of-band export/backup copy"]
+    EXP --> AUD["Review non-compliant copies"]
+    DR --> REST["Restore + deletion reconcile workflow"]
     LOG --> REST
 ```
 
-Sơ đồ có cả luồng **được kiểm soát** và một đường export cần được phát hiện/kiểm tra; không khuyến nghị tạo toàn bộ bản sao mặc định. Data map phải trả lời: **ai tạo bản, nơi lưu, quyền, dữ liệu chứa, mục đích, thời gian tồn tại, đường xóa và ảnh hưởng khi nguồn bị xóa**.
+The diagram shows both **controlled flows** and an export path needing discovery/review; it does not recommend creating all copies by default. The data map must answer: **who creates copies, storage locations, permissions, data contained, purpose, lifetime, deletion path, and impact when source is deleted**.
 
-Nếu một snapshot được copy qua tài khoản cloud khác hoặc dùng để tạo volume mới, việc xóa snapshot gốc **không tự xóa** bản copy hoặc volume đích. Phải theo lineage, tag, audit và hệ thống tài nguyên của nhà cung cấp.
+If a snapshot is copied to another cloud account or used to provision a new volume, deleting the original snapshot **does not automatically delete** destination copies or volumes. Track via lineage, tags, audits, and provider resource catalogs.
 
-## 7. Giảm số snapshot theo lịch và cửa sổ khôi phục
+## 7. Reducing Snapshots by Schedule and Recovery Window
 
-Mối quan hệ cơ bản giữa tần suất và số recovery point là:
+The basic relationship between cadence and recovery points is:
 
 ```text
-Số điểm được giữ gần đúng = ceil(khoảng thời gian giữ / khoảng tạo)
+Approximate retained points = ceil(retention window / capture interval)
 ```
 
-Công thức chỉ có giá trị **ước lượng số điểm** khi lịch đều và không có tiering, manual snapshots, copy hay giữ ngoại lệ. Không thể suy dung lượng vật lý chỉ từ số điểm.
+This formula only **estimates point count** under uniform schedules without tiering, manual snapshots, copies, or exception holds. Physical storage cannot be inferred from point count alone.
 
-Ví dụ một volume có lịch **mỗi giờ trong 30 ngày** có thể dẫn tới khoảng **720 recovery point** (giả định mỗi giờ thành công và mỗi điểm còn hiệu lực). Một chính sách phù hợp hơn có thể giữ:
+For example, an **hourly schedule over 30 days** can yield roughly **720 recovery points** (assuming every hour succeeds and remains valid). A better policy might retain:
 
-- Một số điểm dày **trong khoảng gần hiện tại** để phục hồi lỗi thao tác.
-- Điểm thưa hơn **trong khoảng nhiều ngày/tuần** cho lỗi phát hiện muộn.
-- Recovery copy dài hạn **chỉ với loại dữ liệu/mục đích có căn cứ**.
-- Điểm bổ sung cho migration quan trọng, có **expire sau xác minh**.
+- Dense points **near the present** for operator error recovery.
+- Sparser points **across days/weeks** for late-detected errors.
+- Long-term recovery copies **only for justified data/purposes**.
+- Extra points for major migrations, **expiring after validation**.
 
-Đây là logic **tiering/rotation**, không phải đề nghị số giờ/ngày cố định cho mọi hệ thống.
+This is **tiering/rotation logic**, not a prescription of fixed hours/days for every system.
 
-### Cách tối ưu có căn cứ
+### How to Optimize With Justification
 
-1. Lấy lịch sử **đã dùng snapshot nào** khi restore, thời gian phát hiện lỗi và sự cố gần đây.
-2. Xác định cần điểm phục hồi **dày đến mức nào** để đạt RPO; PITR có thể hỗ trợ độ mịn khác snapshot.
-3. Xác định cần truy ngược **bao xa** để bắt lỗi phát hiện muộn.
-4. Thử khôi phục theo lịch đề xuất, kể cả thời điểm gần mép cửa sổ.
-5. So sánh hiệu quả và rủi ro trước khi dọn bản cũ.
+1. Gather history on **which snapshots were actually used** in restores, error detection times, and recent incidents.
+2. Determine how **dense** recovery points must be to meet RPO; PITR may provide finer granularity than snapshots.
+3. Determine how **far back** you must go to catch late-detected errors.
+4. Test restoring under the proposed schedule, including points near window boundaries.
+5. Compare efficiency and risk before pruning old points.
 
-**Không xóa các điểm chỉ vì “không ai restore trong tháng vừa rồi”** nếu chúng là một phần bắt buộc của kế hoạch DR, nghĩa vụ hoặc chuỗi snapshot cần thiết.
+**Never delete points simply because "nobody restored last month"** if they are mandatory parts of the DR plan, obligations, or required snapshot chains.
 
-## 8. Giảm phạm vi dữ liệu được chụp: tối thiểu hóa ngay từ nguồn
+## 8. Reducing Captured Scope: Source-Level Minimization
 
-Một số snapshot quá lớn vì **chụp cả tài sản**, trong khi chỉ một phần cần cho nghiệp vụ phục hồi.
+Some snapshots are oversized because they **capture entire assets**, when only a subset is needed for recovery.
 
-| Nhóm dữ liệu trong hệ thống | Câu hỏi minimization | Phương án cần đánh giá |
-| --- | --- | --- |
-| Dữ liệu giao dịch còn hợp lệ | Cần những bảng/đối tượng nào để phục hồi? | Bảo vệ bằng giải pháp nhất quán với DB và phụ thuộc. |
-| Cache có thể tái tạo | Có thể rebuild trong RTO không? | Có thể không snapshot nếu có phương án và test. |
-| File tạm/upload dở | Có cần khôi phục trạng thái tạm? | TTL, tách volume hoặc exclude có căn cứ. |
-| Debug dump/log chi tiết | Có mục đích và thời hạn riêng? | Hạn chế log PII; backup phần cần theo chính sách, tránh copy mặc định. |
-| Search index | Reindex mất bao lâu, dữ liệu nguồn còn không? | Cân nhắc rebuild thay backup toàn bộ index. |
-| Dataset phân tích dẫn xuất | Có thể tái tạo từ nguồn có quyền? | Giảm điểm snapshot nếu thời gian tái tạo chấp nhận được. |
-| Secret/khóa/cấu hình | Có đủ dependency để phục hồi không? | Không bỏ khỏi kế hoạch DR; dùng backup bảo vệ riêng theo cơ chế phù hợp. |
-| Hồ sơ phải lưu | Phần nào thực sự cần theo nghĩa vụ? | Có thể tách archival records khỏi snapshot vận hành dài hạn. |
+| System Data Group | Minimization Question | Options to Evaluate |
+|---|---|---|
+| Active valid transactional data | Which tables/objects are needed to recover? | Protect via DB-consistent, dependency-aware mechanisms. |
+| Rebuildable cache | Can it be rebuilt within RTO? | May exclude from snapshots if tested and planned. |
+| Temp files/partial uploads | Must temporary state be restored? | TTL, separate volume, or justified exclusion. |
+| Detailed debug dumps/logs | Do they have separate purposes and limits? | Minimize PII in logs; back up needed items per policy, avoid blanket copies. |
+| Search index | How long does reindexing take, and is source intact? | Consider rebuilding instead of backing up full indexes. |
+| Derived analytics datasets | Can they be recomputed from authorized sources? | Reduce snapshot points if recompute time is acceptable. |
+| Secrets/keys/configs | Are dependencies sufficient for recovery? | Never omit from DR plan; use dedicated protected backups. |
+| Mandatory retention records | Which subset is actually obligated? | Separate archival records from long-term operational snapshots. |
 
-**Cẩn trọng:** Exclude một thư mục hoặc bảng không được làm mất khả năng phục hồi nhất quán. Chẳng hạn bỏ transaction log, schema metadata, encryption key hoặc file quan hệ có thể khiến backup “nhẹ” nhưng vô dụng.
+**Caution:** Excluding a directory or table must not break consistent recovery. Dropping transaction logs, schema metadata, encryption keys, or relational files can yield a "lightweight" yet useless backup.
 
-Một chiến lược tốt có thể **tách volume theo mục đích và retention** ngay từ thiết kế: dữ liệu hoạt động, cache tái tạo được, bản tạm và hồ sơ có nghĩa vụ giữ được quản lý riêng. Nhưng việc chuyển cấu trúc storage để giảm snapshot cũng cần migration an toàn và kiểm thử restore.
+A good strategy **separates volumes by purpose and retention** by design: live data, rebuildable caches, temp artifacts, and obligated records are managed distinctly. Still, restructuring storage to trim snapshots requires safe migration and restore testing.
 
-## 9. Full, incremental, copy-on-write và dung lượng thực
+## 9. Full, Incremental, Copy-on-Write, and Actual Storage
 
-Không phải “10 snapshot của volume 1 TB = 10 TB dung lượng” trong mọi nền tảng.
+It is not true that "10 snapshots of a 1 TB volume = 10 TB used" on every platform.
 
-| Cơ chế | Cách sử dụng dung lượng thường gặp | Rủi ro khi tối ưu |
-| --- | --- | --- |
-| **Full snapshot/backup độc lập** | Lưu phần dữ liệu được chụp theo từng điểm, có thể có nén. | Tốn dung lượng nếu quá nhiều bản trùng; nhưng có thể dễ tách phục hồi. |
-| **Incremental backup** | Lưu phần thay đổi kể từ điểm tham chiếu theo thiết kế. | Chuỗi phụ thuộc, catalog và tính toàn vẹn quyết định restore. |
-| **Copy-on-write snapshot** | Dùng block chia sẻ; khi nguồn thay đổi, block cũ được giữ lại. | Snapshot lâu không dọn có thể giữ lượng dữ liệu lịch sử lớn. |
-| **Redirect-on-write** | Ghi block mới qua cấu trúc dẫn xuất của snapshot. | Hiệu năng/phụ thuộc và yêu cầu compact tùy nền tảng. |
-| **Deduplication** | Nhiều điểm tham chiếu cùng block trùng. | Không tự chứng minh giảm dữ liệu logic hoặc đáp ứng chính sách xóa. |
-| **Compression** | Lưu byte nén nhỏ hơn. | Không xóa nội dung không cần; còn chi phí CPU và phục hồi. |
-| **Synthetic full** | Tái hợp các bản incremental thành điểm full logic. | Cần kiểm chứng khả năng restore và hoạt động catalog/chain. |
+| Mechanism | Typical Storage Usage | Optimization Risks |
+|---|---|---|
+| **Full snapshot/independent backup** | Stores captured data per point, possibly compressed. | Wastes space if overly duplicated; easier isolated recovery. |
+| **Incremental backup** | Stores changes since a reference point per design. | Dependency chains, catalogs, and integrity govern restores. |
+| **Copy-on-write snapshot** | Shares blocks; when source changes, old blocks are retained. | Stale unpruned snapshots can pin huge historical data volumes. |
+| **Redirect-on-write** | Writes new blocks via snapshot derivation structures. | Performance/dependency and compaction vary by platform. |
+| **Deduplication** | Multiple points reference identical blocks. | Does not prove logical data reduction or deletion compliance. |
+| **Compression** | Stores fewer physical bytes. | Does not remove unneeded content; adds CPU and restore cost. |
+| **Synthetic full** | Merges incrementals into a logical full point. | Must verify restore capability and catalog/chain behavior. |
 
-**Giảm snapshot và giảm byte là hai mục tiêu khác nhau**. Nén/dedup có thể tiết kiệm dung lượng vật lý nhưng **không giảm số recovery point chứa dữ liệu cũ** hoặc số người có quyền truy cập những điểm đó.
+**Reducing snapshot counts and reducing bytes are distinct goals.** Compression/dedup saves physical capacity yet **does not reduce the number of recovery points holding old data** or who can access them.
 
-### Ví dụ định lượng có giả định rõ
+### Quantitative Example With Explicit Assumptions
 
-Giả sử một tập dữ liệu có **base 600 GB**, lượng block thay đổi thực sự cần lưu mỗi ngày trung bình **12 GB**, giữ 30 ngày và không tính metadata, compression, bản copy khác:
+Suppose a dataset has a **600 GB base**, true daily changed blocks average **12 GB**, retained for 30 days excluding metadata, compression, and extra copies:
 
 ```text
-30 bản full độc lập (mô hình đơn giản):
-    30 × 600 GB = 18.000 GB
+30 independent fulls (simple model):
+    30 × 600 GB = 18,000 GB
 
-1 full + 29 bản incremental, nếu mỗi ngày tạo 12 GB block mới:
+1 full + 29 incrementals, assuming 12 GB new blocks per day:
     600 GB + 29 × 12 GB = 948 GB
 ```
 
-**Không suy đây là tiết kiệm thực tế của mọi sản phẩm.** Block thay đổi có thể nhiều hơn dữ liệu nghiệp vụ mới (ví dụ cập nhật/compaction/index), snapshot incremental có thể chia sẻ block khác cách tính, giữ nhiều recovery point có metadata riêng và bản copy đa vùng làm thay đổi tổng dung lượng. Đo thực tế bằng **billed bytes, unique changed blocks, chain và restore test**.
+**Do not extrapolate these as real savings for every product.** Changed blocks can exceed new business data (e.g., updates/compaction/indexes), incremental snapshots share blocks differently, maintaining many recovery points adds metadata, and multi-region copies change totals. Measure real usage via **billed bytes, unique changed blocks, chains, and restore tests**.
 
-## 10. Phụ thuộc snapshot: xóa một điểm có thể ảnh hưởng điểm khác
+## 10. Snapshot Dependencies: Deleting One Point Can Affect Others
 
-Đây là lý do giảm snapshot phải **provider-aware**.
+This is why snapshot minimization must be **provider-aware**.
 
-- Với một số nền tảng, xóa snapshot cũ chỉ giảm **reference count**; block vẫn được giữ vì snapshot khác còn dùng.
-- Với một số chuỗi incremental truyền thống, xóa một file backup ở giữa **có thể làm mất khả năng restore** nếu không có rebase/synthetic full/merge phù hợp.
-- Với snapshot phục vụ clone/volume, bản clone đang hoạt động có thể **giữ tham chiếu hoặc ngăn xóa**.
-- Với điểm phục hồi kèm transaction logs, mất một đoạn log liên tục có thể làm **đứt cửa sổ PITR** dù snapshot base còn.
-- Với snapshot được bảo vệ bởi lock/legal hold, thao tác xóa có thể bị từ chối và cần được ghi nhận, không “lách khóa” bằng quyền quản trị mạnh hơn.
+- On some platforms, deleting an old snapshot only decrements a **reference count**; blocks stay retained by other snapshots.
+- In some traditional incremental chains, deleting a middle backup file **can break restorability** without proper rebasing/synthetic full/merging.
+- For snapshots backing clones/volumes, active clones can **pin references or block deletion**.
+- For recovery points paired with transaction logs, losing a contiguous log segment can **break the PITR window** even if the base snapshot survives.
+- For snapshots protected by locks/legal holds, deletion may be denied and must be logged rather than bypassed using higher admin privileges.
 
-### Nguyên tắc trước khi xóa
+### Pre-Deletion Principles
 
-1. Tra **catalog** và dependency graph do nền tảng cung cấp.
-2. Xác minh recovery point nào **phải còn phục hồi được**.
-3. Kiểm tra các ràng buộc base/incremental/log/clone/retention lock.
-4. Ước lượng byte có thể thực sự giải phóng, không giả định bằng kích thước logical.
-5. Thử **restore từ một số điểm đại diện** sau mô phỏng cleanup.
-6. Sử dụng API/chức năng **retention-aware deletion/pruning** được nhà cung cấp hỗ trợ.
-7. Theo dõi trạng thái cuối; yêu cầu xóa thành công chưa chắc nghĩa là mọi byte đã giải phóng ngay.
+1. Query the **catalog** and dependency graph provided by the platform.
+2. Verify which recovery points **must remain restorable**.
+3. Check base/incremental/log/clone/retention-lock constraints.
+4. Estimate actually reclaimable bytes instead of assuming logical sizes.
+5. Test **restoring from representative points** after simulating cleanup.
+6. Use provider-supported **retention-aware deletion/pruning** APIs.
+7. Monitor final state; an accepted delete request does not mean bytes are immediately freed.
 
-**Không tự xóa file incremental bằng thao tác filesystem** nếu công cụ backup quản lý chain qua catalog. Xóa “nhanh” ở cấp file có thể làm hỏng những recovery point còn hiệu lực.
+**Never manually delete incremental files via filesystem operations** when a backup tool manages chains via a catalog. "Quick" file-level deletion can corrupt valid recovery points.
 
-## 11. Snapshot rotation và tiered retention
+## 11. Snapshot Rotation and Tiered Retention
 
-Một chiến lược hay gặp là giữ **điểm dày ở giai đoạn gần**, **điểm thưa ở giai đoạn xa** (thường gọi bằng các họ chính sách daily/weekly/monthly), và bản bảo vệ độc lập theo rủi ro.
+A common strategy retains **dense recent points**, **sparser older points** (often called daily/weekly/monthly tiers), and risk-aligned independent copies.
 
-| Tầng minh họa | Mục đích | Quyết định cần đo |
-| --- | --- | --- |
-| **Recent operational** | Phục hồi lỗi mới phát sinh. | Khoảng tạo, RPO, tốc độ restore, thời gian giữ ngắn. |
-| **Short historical** | Lỗi được phát hiện sau vài ngày. | Số mốc cần truy ngược và khả năng PITR. |
-| **Long historical, nếu có căn cứ** | DR hoặc nhu cầu hợp lệ dài hơn. | Chọn điểm thưa, phụ thuộc chain, nghĩa vụ và chi phí. |
-| **Independent recovery copy** | Sự cố mất/hỏng vùng nguồn hoặc ransomware. | Cô lập quyền, vị trí, lock, khóa, test và thời hạn. |
-| **Pre-change snapshot** | Rollback một migration/upgrade cụ thể. | Release ID, owner, expiry sau kiểm chứng thành công. |
+| Illustrative Tier | Purpose | Metrics to Measure |
+|---|---|---|
+| **Recent operational** | Recover newly occurring errors. | Capture interval, RPO, restore speed, short retention. |
+| **Short historical** | Errors detected after several days. | Reachback points needed and PITR capability. |
+| **Long historical, if justified** | DR or valid longer needs. | Sparse point selection, chain dependencies, obligations, cost. |
+| **Independent recovery copy** | Source-zone loss or ransomware. | Permission isolation, location, locks, keys, tests, duration. |
+| **Pre-change snapshot** | Rollback a specific migration/upgrade. | Release ID, owner, expiry after validation passes. |
 
-**Ví dụ chính sách giả định để thảo luận**, không phải khuyến nghị thời hạn mặc định: giữ các điểm ngắn hạn theo yêu cầu phục hồi trong vài ngày, một số mốc đại diện cho các tuần tiếp theo, và không giữ điểm theo tháng nếu không có mục đích rõ. Số lượng/chu kỳ thực tế phải được phê duyệt bằng BIA, tình huống phát hiện lỗi muộn và kết quả restore.
+**Hypothetical policy example for discussion**, not a universal duration recommendation: retain short-term points per recovery need for a few days, representative milestones for subsequent weeks, and no monthly points without a clear purpose. Actual counts/cadences must be approved via BIA, late-detection scenarios, and restore results.
 
-### Tránh retention chỉ dựa vào ngày tạo
+### Avoid Retention Based Solely on Creation Date
 
-Một điểm tạo gần đây vẫn có thể chứa dữ liệu **đã hết mục đích trước khi chụp**. Ngược lại, một điểm cũ có thể thuộc chuỗi khôi phục cần thiết. Chính sách nên xét **mục đích snapshot, source, vòng đời, phụ thuộc, nghĩa vụ và trạng thái bảo vệ**, không chỉ tuổi.
+A recently created snapshot may still contain data whose **purpose ended before capture**. Conversely, an old point may anchor an essential recovery chain. Policies should weigh **snapshot purpose, source, lifecycle, dependencies, obligations, and protection state**, not just age.
 
-## 12. Database snapshot, transaction log và nhất quán dữ liệu
+## 12. Database Snapshots, Transaction Logs, and Data Consistency
 
-Một volume snapshot chỉ phản ánh **block ở thời điểm chụp**; để phục hồi database cần xem liệu snapshot có **crash-consistent** hay **application-consistent**.
+A volume snapshot captures **blocks at capture time**; database recovery requires checking whether snapshots are **crash-consistent** or **application-consistent**.
 
-| Khía cạnh | Điều cần xác minh | Ví dụ hậu quả nếu bỏ qua |
-| --- | --- | --- |
-| Trạng thái transaction | Database có phục hồi được transaction đang ghi không? | Bản chụp có file dữ liệu nhưng thiếu trạng thái nhất quán. |
-| Multi-volume consistency | Data file, WAL/redo log, tablespace ở nhiều volume? | Các volume được chụp lệch thời điểm. |
-| PITR window | Base backup và log liên tục trong cửa sổ mục tiêu? | Không thể quay tới phút trước khi xóa nhầm. |
-| Encryption keys | Key và metadata giải mã có phục hồi được? | Byte vẫn còn nhưng DB không mở được. |
-| Schema/application version | Phiên bản ứng dụng tương thích điểm snapshot? | DB restore xong nhưng service lỗi migration. |
-| Cross-service dependencies | Payment, queue, order, ledger có cần đối soát? | Trạng thái liên hệ không đồng nhất hoặc xử lý trùng. |
+| Aspect | What to Verify | Example Consequence if Ignored |
+|---|---|---|
+| Transaction state | Can the database recover in-flight transactions? | Capture holds data files lacking consistent state. |
+| Multi-volume consistency | Are data files, WAL/redo logs, tablespaces on multiple volumes? | Volumes captured at skewed timestamps. |
+| PITR window | Are base backups and continuous logs intact across the target window? | Cannot rewind to the minute before accidental deletion. |
+| Encryption keys | Are decryption keys and metadata recoverable? | Bytes remain, yet DB cannot be opened. |
+| Schema/app version | Does application version match the snapshot point? | DB restores, yet service fails migrations. |
+| Cross-service dependencies | Do payments, queues, orders, ledgers need reconciliation? | Cross-system state mismatch or duplicate processing. |
 
-Nếu mục tiêu RPO là **vài phút**, chỉ tạo snapshot **mỗi ngày** thường không đạt nếu không có cơ chế bổ sung như transaction-log-based recovery. Đồng thời, giảm số snapshot có thể **không cần** làm giảm độ mịn PITR nếu log và base backups vẫn đáp ứng yêu cầu; phải tính tổng chi phí và rủi ro của **cả log**, không chỉ snapshot.
+If target RPO is **a few minutes**, **daily** snapshots alone usually fail without complementary mechanisms like transaction-log recovery. Meanwhile, trimming snapshot counts need **not** reduce PITR granularity if logs and base backups still cover requirements; account for total cost and risk of **logs as well**, not just snapshots.
 
-### Không nhầm "restore lên được" với "nghiệp vụ đúng"
+### Do Not Confuse "It Restored" With "Business Correctness"
 
-Sau restore database, cần kiểm tra giao dịch trùng/mất, số tiền, currency, trạng thái đơn, kết nối nhà cung cấp và backlog. Một snapshot phục hồi thành công về mặt hạ tầng có thể vẫn chưa đáp ứng RTO/RPO hoặc tính toàn vẹn nghiệp vụ.
+After restoring a database, verify duplicate/missing transactions, amounts, currencies, order states, provider connections, and backlogs. An infrastructure-successful snapshot restore may still fail RTO/RPO or business integrity.
 
-## 13. VM, Kubernetes VolumeSnapshot và object versioning
+## 13. VMs, Kubernetes VolumeSnapshots, and Object Versioning
 
-### VM và filesystem
+### VMs and Filesystems
 
-Snapshot VM hữu ích cho rollback trước update hoặc migration. Tuy nhiên, giữ nhiều snapshot trong thời gian dài có thể làm tăng chi phí và độ phức tạp I/O tùy hypervisor. Snapshot của **cả VM** có thể chứa memory state, file tạm, secret hoặc dữ liệu cá nhân không cần cho mục đích rollback.
+VM snapshots help roll back updates or migrations. However, retaining many snapshots long-term increases cost and I/O overhead depending on the hypervisor. **Full-VM** snapshots can capture memory states, temp files, secrets, or personal data unnecessary for rollback.
 
-Cần xác định rõ **snapshot nào dùng cho rollback ngắn hạn** và **backup nào là phương án DR**. Sau khi xác minh bản cập nhật ổn định, dọn snapshot tạm bằng quy trình an toàn của hypervisor.
+Clearly separate **short-term rollback snapshots** from **DR backup plans**. Once updates stabilize, clean up temporary snapshots using safe hypervisor workflows.
 
 ### Kubernetes/CSI
 
-`VolumeSnapshot` thường yêu cầu CSI driver hỗ trợ và liên kết tới `PersistentVolumeClaim`. Snapshot của volume **không mặc nhiên bao gồm** toàn bộ cấu hình ứng dụng, Secret, database-level consistency hoặc các dependency bên ngoài.
+`VolumeSnapshot` typically requires a supporting CSI driver linked to a `PersistentVolumeClaim`. Volume snapshots **do not automatically include** full app configs, Secrets, database-level consistency, or external dependencies.
 
-Mẫu metadata mô tả mục đích (không phải YAML resource Kubernetes):
+Purpose-descriptive metadata sample (not a Kubernetes resource YAML):
 
 ```yaml
 asset: checkout-db-pvc
@@ -336,86 +336,86 @@ dependencies:
   - encryption_key_recovery
 ```
 
-Nếu cần dùng Kubernetes `VolumeSnapshot` thật, phải kiểm tra snapshot class, deletion policy của snapshot content, storage driver, RBAC, quiescing và khả năng restore thực tế. **Xóa Kubernetes object không nên được diễn giải là mọi block và copy vật lý đã biến mất** nếu provider còn retention/copy độc lập.
+When using real Kubernetes `VolumeSnapshots`, inspect snapshot classes, `VolumeSnapshotContent` deletion policies, storage drivers, RBAC, quiescing, and actual restores. **Deleting a Kubernetes object does not guarantee all blocks and physical copies vanished** if the provider keeps independent retention/copies.
 
-### Object storage/versioning
+### Object Storage/Versioning
 
-Object versioning giữ các phiên bản trước, có thể phục hồi xóa nhầm nhưng cũng **tăng dữ liệu tồn lưu**. Quy tắc vòng đời phải xét current/noncurrent versions, delete markers, multipart uploads, replication, retention lock và cơ chế archive. Không coi delete marker là bằng chứng dữ liệu của mọi phiên bản đã bị xóa.
+Object versioning preserves prior versions, aiding accidental-delete recovery while **increasing retained data**. Lifecycle rules must cover current/noncurrent versions, delete markers, multipart uploads, replication, retention locks, and archives. Never treat delete markers as proof all version data was erased.
 
-Các tài sản này có ngôn ngữ và API riêng; trong data inventory nên tách **volume snapshot**, **object version**, **backup restore point** để tránh áp cùng một job cleanup sai loại.
+These assets have distinct terminology and APIs; in the data inventory, separate **volume snapshots**, **object versions**, and **backup restore points** to avoid running mismatched cleanup jobs.
 
-## 14. Data classification và minimization trong snapshot
+## 14. Data Classification and Minimization in Snapshots
 
-Một snapshot có thể **kế thừa mức bảo vệ tương ứng với nội dung nguồn**, nhưng không phải mọi bản chụp đều có cùng tập dữ liệu:
+A snapshot generally **inherits protection commensurate with source content**, yet not all captures contain the same datasets:
 
-- Snapshot toàn bộ `orders` chứa số điện thoại, địa chỉ và thông tin giao dịch cần bảo vệ.
-- Snapshot của báo cáo tổng hợp có thể ít PII hơn, nhưng còn nguy cơ suy luận và bí mật kinh doanh.
-- Snapshot của kho mã nguồn/cấu hình có thể chứa **credential**, khóa hoặc file môi trường.
-- Snapshot của filesystem có thể chứa **file xóa tạm, swap, export, debug dump hoặc cache** tùy cơ chế.
-- Snapshot sinh từ staging có thể vẫn chứa production PII nếu môi trường test từng được copy từ nguồn thật.
+- Full `orders` snapshots hold phone numbers, addresses, and transaction details needing protection.
+- Aggregate report snapshots may hold less PII, yet retain inference risks and business secrets.
+- Code/config repository snapshots can contain **credentials**, keys, or environment files.
+- Filesystem snapshots can retain **deleted temp files, swap, exports, debug dumps, or caches** depending on mechanics.
+- Staging snapshots can still hold production PII if test environments were cloned from live sources.
 
-### Nhãn không làm giảm dữ liệu trong snapshot
+### Labels Do Not Shrink Snapshot Data
 
-Gắn `RESTRICTED` chỉ định bảo vệ, **không loại dữ liệu thừa**. Minimization thực tế cần:
+Applying `RESTRICTED` specifies protection; it **does not remove excess data**. Practical minimization requires:
 
-1. **Giảm dữ liệu nguồn** chưa có mục đích và xóa dữ liệu hết hạn theo quy trình.
-2. Tách **vùng có nhu cầu retention khác nhau** để không chụp mọi loại dữ liệu cùng một lịch.
-3. Chụp **phạm vi cần phục hồi** đúng nghiệp vụ và dependency.
-4. Giảm **số copy, số destination và thời hạn giữ** theo BIA.
-5. Không dùng snapshot production làm nguồn mặc định cho BI/test/debug.
-6. Kiểm tra bản clone/export dẫn xuất có nhãn và permission riêng.
+1. **Minimizing source data** lacking purpose and deleting expired data per workflow.
+2. Separating **zones with distinct retention needs** so everything isn't captured on one schedule.
+3. Capturing the **recovery-necessary scope** aligned with business needs and dependencies.
+4. Reducing **copy count, destinations, and retention durations** per BIA.
+5. Never using production snapshots as default sources for BI/testing/debugging.
+6. Ensuring derived clones/exports carry separate labels and permissions.
 
-**Tối thiểu hóa không có nghĩa bỏ dữ liệu cần cho khôi phục**: khóa, schema, metadata hệ thống, transaction logs hoặc bút toán có căn cứ có thể thiết yếu. Quyết định phải cân bằng **confidentiality, integrity và availability**.
+**Minimization does not mean dropping recovery essentials**: keys, schemas, system metadata, transaction logs, or justified ledger entries may be vital. Balance **confidentiality, integrity, and availability**.
 
-## 15. Retention và xóa dữ liệu cá nhân khi có snapshot lịch sử
+## 15. Retention and Personal Data Deletion With Historical Snapshots
 
-Snapshot lưu **trạng thái ở thời điểm chụp**, nên có thể chứa dữ liệu người dùng đã được xóa/hạn chế khỏi production về sau.
+Snapshots store **point-in-time state**, so they can hold user data subsequently deleted or restricted in production.
 
-Ví dụ:
+Example:
 
-1. Ngày D0, snapshot ghi hồ sơ người dùng còn hợp lệ.
-2. Ngày D1, có yêu cầu xóa hợp lệ; production đã thực hiện.
-3. Snapshot D0 vẫn giữ bản ghi trong khoảng retention.
-4. Ngày D2, hệ thống restore từ D0 vì sự cố.
-5. Nếu đưa dịch vụ lên ngay, record đã xóa có thể **tái xuất hiện**.
+1. On D0, a snapshot captures a valid user profile.
+2. On D1, a valid deletion request completes in production.
+3. Snapshot D0 retains the record during its retention window.
+4. On D2, the system restores D0 due to an outage.
+5. If traffic resumes immediately, the deleted record can **reappear**.
 
-Vì vậy, việc giảm thời hạn snapshot có thể giảm thời gian tồn lưu bản cũ, nhưng **không thay thế kiểm soát restore**.
+Thus, shortening snapshot retention shrinks old-copy exposure time, yet **cannot replace restore controls**.
 
-### Hai lớp biện pháp
+### Two Control Layers
 
-| Lớp | Biện pháp | Giới hạn |
-| --- | --- | --- |
-| **Lifecycle snapshot** | Giảm thời hạn, số bản và phạm vi theo chính sách đã duyệt. | Một số snapshot có thể phải giữ vì an toàn/ nghĩa vụ và có dependency. |
-| **Restore reconciliation** | Áp lại deletion/tombstone, quyền, consent/hạn chế xử lý và cập nhật sau mốc snapshot. | Cần sổ thay đổi đáng tin, phù hợp quy định và không sao chép PII vô hạn. |
+| Layer | Measure | Limitation |
+|---|---|---|
+| **Snapshot lifecycle** | Reduce durations, counts, and scope per approved policy. | Some snapshots must be kept for safety/obligations and dependencies. |
+| **Restore reconciliation** | Reapply deletions/tombstones, permissions, consent/processing restrictions, and post-snapshot updates. | Requires a reliable change ledger compliant with rules without storing infinite PII. |
 
-Một deletion/change ledger có thể giữ **định danh tham chiếu tối thiểu, phiên bản, thời điểm, loại thao tác** theo mục đích chứng minh và phục hồi. Nó vẫn có thể liên kết tới cá nhân, nên phải có classification, quyền và retention riêng. Không lưu toàn bộ hồ sơ “đã xóa” trong ledger rồi gọi đó là minimization.
+A deletion/change ledger can retain **minimal reference IDs, versions, timestamps, and action types** for proof and recovery reconciliation. Since it can still link to individuals, it needs dedicated classification, access controls, and retention. Do not store entire "deleted" profiles in the ledger and call it minimization.
 
-### Không hứa xóa tức thời ở mọi nơi nếu không có khả năng thực hiện
+### Do Not Promise Instant Universal Deletion When Infeasible
 
-Bản snapshot bất biến/locked hoặc bản copy của đối tác có thể có vòng đời riêng. Cần mô tả trung thực **nơi đã xóa, nơi chỉ hạn chế truy cập, nơi còn giữ theo nghĩa vụ, thời hạn xóa dự kiến và quy trình xử lý sau restore**. Thỏa mãn yêu cầu pháp lý thực tế cần được đánh giá theo từng loại dữ liệu và bối cảnh, không mặc định mọi snapshot được miễn trách nhiệm.
+Immutable/locked snapshots or partner copies may follow separate lifecycles. Accurately document **where data is deleted, where access is restricted, where obligations require retention, expected deletion dates, and post-restore procedures**. Compliance must be evaluated per data type and context rather than assuming all snapshots are exempt.
 
-## 16. An toàn thông tin của snapshot và quyền restore
+## 16. Snapshot Information Security and Restore Permissions
 
-Giảm số snapshot giúp giảm bề mặt tấn công, nhưng các điểm còn lại phải đủ an toàn để phục hồi.
+Reducing snapshot count shrinks the attack surface, while remaining points must be secure enough to restore reliably.
 
-| Nguy cơ | Vì sao xảy ra | Kiểm soát cần xét |
-| --- | --- | --- |
-| Snapshot chứa secret/PII | Chụp toàn bộ volume không lọc field. | Classification, mã hóa và scope đủ dùng; tránh copy ra test. |
-| Người có quyền đọc snapshot không cần thiết | Quyền storage quá rộng. | Least privilege, tách quyền create/list/copy/restore/delete. |
-| Kẻ tấn công xóa snapshot và dữ liệu nguồn | Cùng account hoặc credential. | Backup isolation, quyền xóa hạn chế, lock/immutability phù hợp. |
-| Khóa giải mã mất | Không có quy trình phục hồi key. | Key management và diễn tập restore bảo vệ riêng. |
-| Chia sẻ snapshot nhầm account | ACL hoặc resource sharing sai. | Duyệt recipient, kiểm tra destination và audit. |
-| Snapshot clone phục vụ test bị bỏ quên | Job tạm không có owner/expiry. | TTL/cleanup, inventory tự động và kiểm tra dữ liệu giả. |
-| Cross-region copy thiếu kiểm soát | Vị trí lưu và bên xử lý khác. | Data map, đánh giá địa điểm/quy định, quyền và retention. |
-| Lỗi immutable policy | Không xóa được khi hết nhu cầu hoặc không chống xóa như tưởng. | Thiết kế thời hạn/khóa đúng mức, test khả năng xử lý. |
+| Threat | Root Cause | Controls to Consider |
+|---|---|---|
+| Snapshots hold secrets/PII | Capturing whole volumes without field filtering. | Classification, encryption, scoped capture; block copying to test. |
+| Unnecessary snapshot read access | Overly broad storage permissions. | Least privilege; split create/list/copy/restore/delete roles. |
+| Attacker wipes snapshots and primary | Shared account or credentials. | Backup isolation, restricted deletes, appropriate locks/immutability. |
+| Decryption keys lost | Missing key recovery workflow. | Dedicated protected key management and restore drills. |
+| Snapshot shared to wrong account | Misconfigured ACL or resource sharing. | Approve recipients, verify destinations, audit. |
+| Abandoned test clone snapshots | Temp jobs lack owner/expiry. | TTL/cleanup, automated inventory, synthetic-data checks. |
+| Uncontrolled cross-region copies | Different locations and processors. | Data map, regional/regulatory assessment, permissions, retention. |
+| Flawed immutable policies | Un-deletable after need ends or bypassable. | Design appropriate durations/locks, test handling. |
 
-**Quyền DELETE và quyền RESTORE không nhất thiết thuộc cùng vai trò.** Một người vận hành có thể cần tạo snapshot phục vụ rollback nhưng không cần khả năng xuất một bản chụp dữ liệu khách hàng sang môi trường tự quản. Phải bảo vệ cả backup catalog, key, restore destination và audit.
+**DELETE and RESTORE permissions need not belong to the same role.** An operator may need rollback snapshot creation without the ability to export customer snapshots into self-managed environments. Protect the backup catalog, keys, restore destinations, and audit logs alike.
 
-## 17. Tự động hóa lifecycle: chính sách, approval và dry-run
+## 17. Lifecycle Automation: Policy, Approval, and Dry-Run
 
-Với nhiều nguồn dữ liệu, automation thường cần; nhưng **một job “delete snapshot older than 30 days” đơn giản có thể nguy hiểm** nếu không xét chain, lock và mục tiêu phục hồi.
+Across many data sources, automation helps, yet **a naive "delete snapshots older than 30 days" job is dangerous** if it ignores chains, locks, and recovery targets.
 
-Một mô hình policy-as-code **minh họa**:
+An **illustrative** policy-as-code model:
 
 ```yaml
 policy_id: orders_snapshot_minimization
@@ -428,10 +428,10 @@ recovery_requirements:
   rpo_ref: approved_bia_orders
   rto_ref: approved_dr_plan_orders
 retention:
-  recent_recovery_points: "Giữ theo cửa sổ đã duyệt"
-  historical_points: "Giữ các mốc đại diện có căn cứ"
-  pre_change_snapshots: "Hết hạn sau khi migration được xác minh"
-  independent_recovery_copy: "Giữ theo threat model đã duyệt"
+  recent_recovery_points: "Retain per approved window"
+  historical_points: "Retain justified representative milestones"
+  pre_change_snapshots: "Expire after migration validation"
+  independent_recovery_copy: "Retain per approved threat model"
 guards:
   require_dependency_validation: true
   require_recent_restore_evidence: true
@@ -449,21 +449,21 @@ outcomes:
   - deletion_verified
 ```
 
-Không copy YAML vào bất kỳ công cụ backup nào mà kỳ vọng nó tự chạy. Engine thật phải định nghĩa cách đọc policy, quyền quyết định và tương tác provider.
+Do not paste YAML into any backup tool expecting it to run natively. Real engines must define policy parsing, authorization, and provider integration.
 
-### Quy trình một đợt dọn snapshot
+### Workflow for a Snapshot Cleanup Run
 
-1. **Discover:** liệt kê snapshot cùng source, owner, loại, clone, copy và dependency.
-2. **Classify:** xác định mức nhạy cảm và nhóm recovery policy.
-3. **Assess:** kiểm tra RPO/RTO, căn cứ giữ, retention lock và điểm cần phục hồi.
-4. **Dry-run:** tạo danh sách **candidate deletion**, danh sách giữ, nguyên nhân và ảnh hưởng dự kiến.
-5. **Approve:** owner/SRE/security phê duyệt theo rủi ro, đặc biệt khi thay đổi policy.
-6. **Prune qua cơ chế được hỗ trợ:** không phá chuỗi incremental hoặc dữ liệu clone.
-7. **Verify:** xác minh catalog, điểm có thể restore, trạng thái xóa thực tế và dung lượng được trả lại.
-8. **Reconcile:** cập nhật inventory/data map, exception và những bản còn lỗi.
-9. **Review:** theo dõi các bản ngoài chính sách hoặc bản tạm mới xuất hiện.
+1. **Discover:** list snapshots with sources, owners, types, clones, copies, and dependencies.
+2. **Classify:** determine sensitivity and recovery policy groups.
+3. **Assess:** verify RPO/RTO, retention bases, locks, and required recovery points.
+4. **Dry-run:** produce **candidate deletion** lists, retained lists, rationales, and expected impacts.
+5. **Approve:** owner/SRE/security approve by risk, especially for policy changes.
+6. **Prune via supported mechanisms:** never break incremental chains or clone data.
+7. **Verify:** validate catalog, restorable points, actual deletion state, and reclaimed space.
+8. **Reconcile:** update inventory/data map, exceptions, and remaining failures.
+9. **Review:** monitor non-compliant copies or newly appearing temporary captures.
 
-### Pseudocode deletion có guard
+### Guarded Deletion Pseudocode
 
 ```text
 function planSnapshotCleanup(group, policy, approvedContext):
@@ -486,7 +486,7 @@ function planSnapshotCleanup(group, policy, approvedContext):
         candidates.append(snapshot)
 
     proposal = createDryRunReport(candidates, evidenceReferencesOnly=True)
-    return proposal  // Chỉ là kế hoạch, chưa xóa
+    return proposal  // Plan only; no deletion yet
 
 function executeApprovedCleanup(proposal, approver):
     require proposal.hasValidApprovalFrom(approver)
@@ -496,224 +496,223 @@ function executeApprovedCleanup(proposal, approver):
     verifyRemainingRestorePointsAndUpdateInventory()
 ```
 
-Pseudocode nhấn mạnh **không xóa** trước khi có review/version và kiểm tra phụ thuộc. Trong hệ thống thật phải xử lý transaction giữa catalog/provider, retry có kiểm soát, race condition với snapshot/clone mới, quyền và tính nhất quán khi job chạy một phần.
+The pseudocode stresses **not deleting** before review, version verification, and dependency checks. Production systems must handle catalog/provider transactions, bounded retries, races with new snapshots/clones, permissions, and partial-run consistency.
 
-## 18. Sơ đồ quyết định khi giảm snapshot
+## 18. Decision Flow for Snapshot Minimization
 
 ```mermaid
 flowchart TD
-    A["Khởi tạo review nhóm snapshot"] --> B["Kiểm kê tất cả recovery point và bản sao"]
-    B --> C["Xác định BIA, RPO/RTO, thời gian phát hiện lỗi"]
-    C --> D["Đối chiếu retention, hold và yêu cầu DR"]
-    D --> E{"Có điểm đang giữ vì hold/dependency/last-good?"}
-    E -- "Có" --> F["Giữ, gắn lý do và ngày review"]
-    E -- "Không" --> G["Mô phỏng chính sách giữ điểm ít hơn"]
-    G --> H{"Vẫn đáp ứng recoverability qua thử nghiệm?"}
-    H -- "Chưa chứng minh" --> I["Tạm giữ, bổ sung restore test"]
-    H -- "Có" --> J["Dry-run danh sách có thể prune"]
-    J --> K["Owner/SRE duyệt theo rủi ro"]
-    K --> L["Xóa bằng API hỗ trợ và kiểm tra catalog"]
-    L --> M["Restore smoke test + đối soát bản sao"]
-    M --> N["Cập nhật inventory, metrics và policy"]
+    A["Initiate snapshot group review"] --> B["Inventory all recovery points and copies"]
+    B --> C["Determine BIA, RPO/RTO, error detection delay"]
+    C --> D["Cross-check retention, holds, and DR requirements"]
+    D --> E{"Points held for hold/dependency/last-good?"}
+    E -- "Yes" --> F["Retain, record reason and review date"]
+    E -- "No" --> G["Simulate policy retaining fewer points"]
+    G --> H{"Recoverability still proven via testing?"}
+    H -- "Unproven" --> I["Retain temporarily, add restore tests"]
+    H -- "Yes" --> J["Dry-run prunable candidate list"]
+    J --> K["Owner/SRE approve per risk"]
+    K --> L["Delete via supported API and check catalog"]
+    L --> M["Restore smoke test + copy reconciliation"]
+    M --> N["Update inventory, metrics, and policy"]
 ```
 
-Một workflow tốt phân biệt **snapshot hết hạn**, **snapshot chưa cần nhưng đang phụ thuộc**, **snapshot không được phép xóa** và **snapshot đã xóa được xác minh**. Nếu câu trả lời không rõ, dừng ở trạng thái review thay vì xóa “cho sạch”.
+A strong workflow distinguishes **expired snapshots**, **unneeded yet dependency-pinned snapshots**, **non-deletable snapshots**, and **verified deleted snapshots**. When uncertain, stop in a review state rather than deleting "to tidy up."
 
-## 19. Đo chi phí, lợi ích và rủi ro sau tối ưu
+## 19. Measuring Cost, Benefit, and Risk Post-Optimization
 
-**Số snapshot giảm** không nhất thiết khiến **dung lượng lưu giảm tương ứng**. Để đánh giá nên đo trước/sau:
+**Fewer snapshots** does not automatically mean **proportionally less storage**. Measure before and after:
 
-| Chỉ số | Mục tiêu kiểm soát | Diễn giải thận trọng |
-| --- | --- | --- |
-| `snapshot_count_by_asset` | Phát hiện bản không có mục đích hoặc quá hạn. | Đếm cả manual và cross-region copies. |
-| `billed_backup_bytes` | Chi phí dung lượng thực tế. | Bị ảnh hưởng bởi dedup, compression, tiering và billing model. |
-| `unique_changed_bytes` | Hiểu tăng trưởng lưu lịch sử. | Khác kích thước database đang sử dụng. |
-| `orphan_snapshot_count` | Bản thiếu owner/source/policy. | Không xóa ngay nếu chưa tìm dependency. |
-| `snapshot_age_distribution` | Đo thời gian tồn lưu. | Điểm cũ có thể cần do DR hoặc nghĩa vụ hợp lệ. |
-| `restore_success_rate` | Có thể phục hồi các điểm giữ lại? | Kèm kiểm tra dữ liệu sử dụng được, không chỉ mount volume. |
-| `actual_rto_rpo` | Khả năng phục hồi thực tế sau thay đổi. | Đo trên diễn tập đại diện và sự cố thật khi có. |
-| `dependency_blocked_deletes` | Những bản không thể prune do chain/clone. | Hướng tới cấu trúc chain và governance, không xóa cưỡng bức. |
-| `pii_snapshot_copy_exposure` | Số vị trí/role có thể tiếp cận dữ liệu nhạy cảm. | Phải kết hợp quyền thực tế và loại nội dung. |
-| `temporary_clone_ttl_violations` | Restore/test clone còn sau thời hạn. | Rủi ro bản sao bị bỏ quên. |
-| `deletion_reappearance_incidents` | Dữ liệu đã xóa có tái xuất hiện sau restore? | Kiểm tra tombstone/reconciliation và quy trình vụ việc. |
-| `policy_compliance_coverage` | Nguồn nào còn snapshot không được quản lý. | Đừng chỉ đo các nguồn đã có tag tốt. |
+| Metric | Control Goal | Cautious Interpretation |
+|---|---|---|
+| `snapshot_count_by_asset` | Spot purposeless or overdue points. | Include manual and cross-region copies. |
+| `billed_backup_bytes` | Actual storage cost. | Affected by dedup, compression, tiering, and billing models. |
+| `unique_changed_bytes` | Track historical growth. | Differs from live database size. |
+| `orphan_snapshot_count` | Captures lacking owner/source/policy. | Do not delete immediately before checking dependencies. |
+| `snapshot_age_distribution` | Measure retention age. | Old points may be needed for DR or valid obligations. |
+| `restore_success_rate` | Can retained points actually recover? | Include usable-data checks, not just volume mounts. |
+| `actual_rto_rpo` | Real recoverability post-change. | Measure in representative drills and real incidents when any. |
+| `dependency_blocked_deletes` | Points blocked from pruning by chains/clones. | Address chain architecture and governance, never force-delete. |
+| `pii_snapshot_copy_exposure` | Locations/roles able to reach sensitive data. | Combine actual permissions and content types. |
+| `temporary_clone_ttl_violations` | Restore/test clones lingering past expiry. | Risk of forgotten copies. |
+| `deletion_reappearance_incidents` | Did deleted data reappear after restore? | Check tombstones/reconciliation and incident workflows. |
+| `policy_compliance_coverage` | Which sources still hold unmanaged snapshots. | Do not measure only well-tagged sources. |
 
-### Phân tích chi phí minh họa
+### Illustrative Cost Analysis
 
-Giả sử snapshot chiếm **4 TB được tính phí**, trong đó nhóm snapshot tạm phục vụ migration chiếm **0,7 TB** và đã hết nhu cầu sau khi rollback test đạt. Nếu dọn được thật **0,7 TB dữ liệu tính phí**, dung lượng còn lại xấp xỉ **3,3 TB**, chưa tính chuyển đổi tier, shared blocks hoặc cơ chế tính phí khác.
+Suppose snapshots consume **4 TB billed**, where temporary migration snapshots take **0.7 TB** and are no longer needed after rollback tests pass. If **0.7 TB of billed data** is genuinely freed, roughly **3.3 TB** remains, excluding tier transitions, shared blocks, or other billing rules.
 
-**Nhưng** nếu 0,7 TB là dung lượng logical trong một cấu trúc deduplicated, số byte thực sự giải phóng có thể thấp hơn đáng kể. Dashboard nên ghi **ước tính trước** và **billed bytes thực tế sau** tách biệt, tránh công bố tiết kiệm chưa có bằng chứng.
+**However**, if 0.7 TB is logical size in a deduplicated system, actual freed bytes may be far lower. Dashboards should separate **pre-cleanup estimates** from **actual post-cleanup billed bytes**, avoiding unverified savings claims.
 
-## 20. Backup/restore drill là điều kiện bảo vệ trước khi cắt giảm
+## 20. Backup/Restore Drills Are a Guardrail Before Reduction
 
-Một đợt giảm snapshot chỉ nên coi là thành công nếu **điểm còn lại vẫn phục hồi được** theo các tình huống đã phê duyệt.
+A snapshot reduction effort is successful only if **remaining points remain restorable** across approved scenarios.
 
-### Diễn tập theo kịch bản
+### Scenario-Based Drills
 
-| Kịch bản | Điểm cần thử | Điều không được bỏ qua |
-| --- | --- | --- |
-| Xóa nhầm bảng hoặc file | Phục hồi trạng thái trước lỗi. | Khả năng chọn đúng recovery point và đối soát thay đổi sau đó. |
-| Corruption được phát hiện muộn | Tìm điểm đủ cũ chưa hỏng. | Retention đủ sâu theo detection delay. |
-| Database/volume hỏng | Khôi phục dữ liệu và service dependencies. | Key, schema, transaction log và thời gian khôi phục. |
-| Mất một failure domain | Restore từ copy độc lập. | Quyền, network, credential, catalog và vị trí được duyệt. |
-| Ransomware/xóa ác ý | Khả năng dùng bản chống sửa/xóa phù hợp. | Không chỉ dựa vào snapshot cùng tài khoản bị chiếm. |
-| Restore snapshot cũ có PII | Áp lại trạng thái xóa/hạn chế mới nhất. | Không tái phục vụ dữ liệu trái chính sách. |
-| Incremental chain/prune | Phục hồi tại các mốc giữ lại sau cleanup. | Base/log/dependency còn đầy đủ. |
-| Migration rollback | Khôi phục bản trước migration và kiểm tra ứng dụng. | Snapshot tạm có thể được xóa khi thật sự không còn cần. |
+| Scenario | What to Test | What Must Not Be Skipped |
+|---|---|---|
+| Accidental table or file drop | Restore pre-error state. | Selecting the right recovery point and reconciling subsequent changes. |
+| Late-detected corruption | Locate a sufficiently old uncorrupted point. | Retention deep enough for detection delay. |
+| Database/volume corruption | Restore data and service dependencies. | Keys, schemas, transaction logs, and recovery time. |
+| Loss of a failure domain | Restore from an independent copy. | Permissions, networking, credentials, catalog, and approved location. |
+| Ransomware/malicious deletion | Use tamper/delete-resistant copies properly. | Never rely solely on snapshots inside a compromised account. |
+| Restoring old PII snapshots | Reapply latest deletion/restriction states. | Do not re-serve data against policy. |
+| Incremental chain/prune | Recover at retained points post-cleanup. | Bases/logs/dependencies remain intact. |
+| Migration rollback | Restore pre-migration state and validate app. | Temporary snapshots deletable only when truly unneeded. |
 
-### Tối thiểu những gì phải xác nhận sau restore
+### Minimum Confirmations After Restore
 
-1. Snapshot/recovery point **được đọc và giải mã** bằng credential/key dự kiến.
-2. Database/filesystem có **trạng thái nhất quán** và khớp schema/app.
-3. Dữ liệu quan trọng không bị thiếu, trùng hoặc sai khi **đối soát nghiệp vụ**.
-4. **RTO/RPO thực tế** được đo theo định nghĩa BIA, bao gồm bước kiểm tra tính sử dụng.
-5. Tenant, quyền, classification, retention và trạng thái xóa được áp lại sau restore.
-6. Cache/search/queue/event backlog được đồng bộ đúng.
-7. Restore test clone được **xóa đúng vòng đời** và không chứa dữ liệu production thật ngoài phạm vi được duyệt.
-8. Đã ghi bằng chứng kết quả, lỗi, owner và điều cần sửa mà **không lưu raw PII** trong log báo cáo.
+1. Snapshot/recovery point **is read and decrypted** using expected credentials/keys.
+2. Database/filesystem has **consistent state** matching schema/app.
+3. Critical data is free of gaps, duplicates, or errors on **business reconciliation**.
+4. **Actual RTO/RPO** measured per BIA definitions, including usability checks.
+5. Tenants, permissions, classification, retention, and deletion states reapplied post-restore.
+6. Caches/search/queues/event backlogs synchronized properly.
+7. Restore test clones **deleted per lifecycle** and free of unapproved real production data.
+8. Outcomes, errors, owners, and fixes recorded **without storing raw PII** in report logs.
 
-Nếu chưa thử, ghi **`NOT_VERIFIED`**, không khẳng định khả năng phục hồi chỉ dựa trên ảnh chụp tạo thành công.
+If untested, mark **`NOT_VERIFIED`**; never claim recoverability solely from snapshot creation success.
 
-## 21. Tình huống xuyên suốt: hệ thống thương mại điện tử
+## 21. End-to-End Scenario: E-Commerce System
 
-**Hạ tầng giả định:** nền tảng bán hàng có:
+**Hypothetical infrastructure:** a sales platform has:
 
-- **Orders DB:** đơn đang xử lý, địa chỉ giao hàng, thanh toán được tham chiếu qua PSP.
-- **Catalog DB:** sản phẩm đã công bố và bản nháp, giá công khai và giá nội bộ.
-- **Search index/cache:** có thể xây lại từ nguồn.
-- **Analytics warehouse:** dữ liệu dẫn xuất để báo cáo.
-- **Logs:** chẩn đoán, audit theo mục đích.
-- **Snapshot:** tạo theo lịch trên database/volume và snapshot trước migration.
-- **DR copy:** một số bản copy sang vùng phục hồi được phê duyệt.
-- **Staging:** thỉnh thoảng dùng clone snapshot production để tái hiện sự cố.
+- **Orders DB:** active orders, delivery addresses, PSP-referenced payments.
+- **Catalog DB:** published and draft products, public and internal prices.
+- **Search index/cache:** rebuildable from source.
+- **Analytics warehouse:** derived reporting data.
+- **Logs:** diagnostics and purpose-aligned audits.
+- **Snapshots:** scheduled DB/volume captures and pre-migration snapshots.
+- **DR copies:** copies in an approved recovery region.
+- **Staging:** occasionally uses cloned production snapshots to reproduce incidents.
 
-### 21.1. Kiểm kê vấn đề
+### 21.1. Issue Inventory
 
-| Tài sản | Hiện trạng giả định | Vấn đề cần xử lý |
-| --- | --- | --- |
-| Orders DB | Snapshot dày, giữ nhiều điểm cũ không có BIA. | Tăng PII lưu lịch sử; chưa chứng minh đủ RPO/RTO. |
-| Catalog DB | Snapshot cùng lịch Orders dù nhiều nội dung có thể tái dựng. | Có thể giữ quá mức; bản nháp vẫn cần bảo vệ. |
-| Search index | Snapshot toàn bộ dù có thể rebuild. | Trùng dữ liệu nguồn và tốn dung lượng; phải thử thời gian rebuild. |
-| Analytics | Snapshot và export lưu vô hạn. | Trùng thông tin giao dịch, phát sinh rủi ro tái nhận diện. |
-| Logs | Raw request đôi khi có địa chỉ. | Snapshot có thể giữ PII từ log quá mức. |
-| Pre-migration snapshots | Không gắn release ID hoặc expiry. | Bản tạm hóa thành bản lưu lâu dài. |
-| Staging clone | Chưa có TTL, quyền ít chặt hơn production. | Copy PII tới môi trường không đúng mục đích. |
+| Asset | Hypothetical Current State | Issue to Address |
+|---|---|---|
+| Orders DB | Dense snapshots, many old points without BIA. | Increases historical PII; RPO/RTO unproven. |
+| Catalog DB | Same schedule as Orders despite rebuildable content. | Potentially over-retained; drafts still need protection. |
+| Search index | Full snapshots despite rebuildability. | Duplicates source and consumes storage; test rebuild time. |
+| Analytics | Snapshots and exports retained indefinitely. | Duplicates transactions, raises re-identification risk. |
+| Logs | Raw requests sometimes contain addresses. | Snapshots can over-retain PII from logs. |
+| Pre-migration snapshots | No release ID or expiration attached. | Temporary captures become permanent copies. |
+| Staging clones | No TTL, looser permissions than production. | Copies PII into an out-of-purpose environment. |
 
-### 21.2. Kế hoạch cải tiến
+### 21.2. Remediation Plan
 
-**Bước 1:** Xây BIA riêng cho Orders, Catalog, Search, Analytics và đối soát. Xác định loại dữ liệu cần giữ, mục tiêu phục hồi, detection delay và nghĩa vụ hồ sơ.
+**Step 1:** Build distinct BIAs for Orders, Catalog, Search, Analytics, and reconciliation. Define needed data types, recovery targets, detection delays, and record obligations.
 
-**Bước 2:** Kiểm kê snapshot/backup/copy/clone thực tế, bao gồm nơi DR, snapshot migration và backup nội bộ nhà cung cấp nếu nằm trong phạm vi quản trị.
+**Step 2:** Inventory actual snapshots/backups/copies/clones, including DR sites, migration snapshots, and provider-managed backups within governance scope.
 
-**Bước 3:** Phân tách lifecycle. Với dữ liệu cần phục hồi thời gian gần, đánh giá snapshot + PITR; với search/index có thể rebuild, thử khả năng tái tạo; với chứng từ cần giữ, thiết kế lưu hồ sơ có chọn lọc.
+**Step 3:** Separate lifecycles. For near-real-time recovery data, evaluate snapshots + PITR; for rebuildable search/indexes, test rebuild times; for obligated records, design selective recordkeeping.
 
-**Bước 4:** Chặn copy production sang staging theo mặc định. Dùng dataset tổng hợp và test restore trong môi trường có kiểm soát; nếu cần dữ liệu thật phải qua phê duyệt, minimization, quyền và thời hạn.
+**Step 4:** Block copying production to staging by default. Use synthetic datasets and controlled restore tests; if real data is required, enforce approval, minimization, permissions, and expiry.
 
-**Bước 5:** Lên phương án giảm snapshot theo tier, kèm kiểm tra dependency/hold và khả năng khôi phục. Tách bản migration khỏi lịch vận hành và đặt expiry sau validation.
+**Step 5:** Design tiered snapshot reduction with dependency/hold checks and verified recoverability. Decouple migration snapshots from operational schedules and set post-validation expiry.
 
-**Bước 6:** Thiết kế sổ trạng thái xóa và restore reconciliation để không tái tạo dữ liệu cá nhân đã xóa hợp lệ sau snapshot.
+**Step 6:** Design a deletion state ledger and restore reconciliation so valid deleted personal data is not resurrected after restores.
 
-**Bước 7:** Canary policy theo một tập tài sản có rủi ro thấp hơn, đo restore và billed bytes, xử lý lỗi rồi mới mở rộng.
+**Step 7:** Canary the policy on a lower-risk asset group, measure restores and billed bytes, fix issues, then expand.
 
-### 21.3. Nhận diện trade-off
+### 21.3. Recognizing Trade-Offs
 
-- Giảm snapshot có thể **giảm dữ liệu nhạy cảm tồn lưu** nhưng tăng tác động nếu không còn điểm khôi phục đủ sâu.
-- Incremental/dedup có thể **giảm chi phí** nhưng làm phụ thuộc chain/catalog phức tạp hơn.
-- Tách storage theo lifecycle có thể giúp minimization nhưng cần migration và kiểm tra dữ liệu nhất quán.
-- Snapshot clone phục vụ kiểm thử restore có thể cần thiết trong một số tình huống; mục tiêu là **kiểm soát scope, quyền, TTL**, không cấm mọi diễn tập.
-- Cross-region recovery copy có thể cần cho DR; mục tiêu là **đủ bản đã phê duyệt, không tùy tiện sao chép nhiều nơi**.
+- Reducing snapshots can **cut sensitive historical data** while increasing impact if recovery depth becomes too shallow.
+- Incrementals/dedup can **lower costs** while complicating chain/catalog dependencies.
+- Splitting storage by lifecycle aids minimization yet requires migration and consistency checks.
+- Snapshot clones for restore drills may be necessary in some cases; aim to **govern scope, permissions, and TTL**, not ban all drills.
+- Cross-region recovery copies may be essential for DR; aim for **approved necessary copies**, not arbitrary multi-site duplication.
 
-## 22. Anti-pattern thường gặp
+## 22. Common Anti-Patterns
 
-**“Xóa tất cả snapshot cũ hơn 7 ngày để tiết kiệm.”** Không đúng nếu BIA, lỗi phát hiện muộn, PITR window, chain hoặc nghĩa vụ cần các điểm cũ hơn.
+**"Delete all snapshots older than 7 days to save money."** Wrong if BIA, late-detection delay, PITR windows, chains, or obligations require older points.
 
-**“Snapshot incremental thì cứ xóa file giữa chuỗi.”** Có thể làm mất khả năng restore. Phải dùng công cụ quản lý retention/dependency của nền tảng.
+**"For incremental snapshots, just delete files in the middle of the chain."** Can break recoverability. Use platform retention/dependency tooling.
 
-**“Giảm số snapshot sẽ giảm byte tương ứng.”** Dung lượng vật lý phụ thuộc shared blocks, compression, dedup và copy khác. Phải đo billed bytes thực tế.
+**"Reducing snapshot counts cuts bytes proportionally."** Physical usage depends on shared blocks, compression, dedup, and other copies. Measure actual billed bytes.
 
-**“Có nhiều snapshot là có DR tốt.”** Nếu tất cả cùng account/vùng và cùng bị xóa, chiến lược vẫn có thể thất bại.
+**"Many snapshots equals good DR."** If all sit in one account/region and get wiped together, the strategy still fails.
 
-**“Giữ full database snapshot nhiều năm là cách đáp ứng nghĩa vụ chứng từ.”** Có thể dư thừa và rủi ro; cần đánh giá tập hồ sơ thật sự phải giữ, không đồng nhất archive với full operational backup.
+**"Keeping full DB snapshots for years satisfies record obligations."** Can be excessive and risky; evaluate the actual records required rather than equating archives with full operational backups.
 
-**“Tài liệu Public thì snapshot không chứa dữ liệu nhạy cảm.”** Volume có thể gồm bản nháp, metadata, credential, log hoặc file khác. Phân loại phải theo nội dung thực.
+**"Public docs mean snapshots have no sensitive data."** Volumes may hold drafts, metadata, credentials, logs, or other files. Classify by actual content.
 
-**“Snapshot staging không phải production.”** Nếu được clone từ production, nó có thể chứa PII và secret tương đương; phải bảo vệ theo nguồn.
+**"Staging snapshots aren't production."** If cloned from production, they can hold equivalent PII and secrets; protect at source level.
 
-**“Chỉ cần mã hóa snapshot thì được giữ vô hạn.”** Mã hóa không thay thế purpose, retention hoặc xóa; khóa/quyền vẫn tạo rủi ro.
+**"Just encrypt snapshots and keep forever."** Encryption does not replace purpose, retention, or deletion; keys/permissions remain risks.
 
-**“Xóa snapshot nghĩa là dữ liệu đã xóa ở mọi nơi.”** Clone, cross-region copy, object version, backup và bản phục hồi đã tạo có lifecycle riêng.
+**"Deleting a snapshot deletes data everywhere."** Clones, cross-region copies, object versions, backups, and restored targets have separate lifecycles.
 
-**“Đã xóa tài khoản trong production thì restore backup không ảnh hưởng.”** Snapshot cũ có thể tái tạo record; cần áp lại trạng thái xóa/hạn chế từ nguồn đáng tin.
+**"Account deleted in prod, so backup restores don't matter."** Old snapshots can recreate records; reapply deletion/restriction state from a trusted source.
 
-**“Backup job báo thành công nghĩa là restore đạt RTO/RPO.”** Không có bằng chứng cho đến khi phục hồi thử và đối soát dữ liệu sử dụng được.
+**"Backup job succeeded means RTO/RPO met."** Unproven until restore-tested and verified for usable data.
 
-**“Chỉ data owner hoặc chỉ SRE quyết định mọi chuyện.”** Mục tiêu nghiệp vụ, kỹ thuật phụ thuộc, bảo vệ dữ liệu và nghĩa vụ giữ cần trách nhiệm rõ ràng và phối hợp theo rủi ro.
+**"Only data owner or only SRE decides everything."** Business targets, technical dependencies, data protection, and retention obligations require clear accountability and risk-based collaboration.
 
-## 23. Bài tập thực hành: chọn snapshot cần giữ
+## 23. Practice Exercise: Selecting Snapshots to Retain
 
-**Tình huống giả định:** Một hệ thống có ba asset:
+**Hypothetical scenario:** A system has three assets:
 
-1. **Orders DB:** chứa giao dịch đang hoạt động và dữ liệu giao hàng; RPO mục tiêu ngắn, có log giao dịch; snapshot theo giờ và copy DR.
-2. **Search index:** có thể rebuild từ Orders/Catalog; thời gian rebuild cần được đo.
-3. **Analytics warehouse:** chứa nhiều bản tổng hợp và các bản export; dùng báo cáo hằng tuần.
+1. **Orders DB:** active transactions and delivery data; short target RPO with transaction logs; hourly snapshots and DR copy.
+2. **Search index:** rebuildable from Orders/Catalog; rebuild time must be measured.
+3. **Analytics warehouse:** contains many aggregates and exports; used for weekly reporting.
 
-Đội vận hành phát hiện **900 recovery point**, nhiều pre-migration snapshot chưa có hạn dùng, clone phục vụ staging còn tồn tại và tài khoản backup có quyền xóa cả nguồn lẫn điểm DR. Đề xuất mới là **giữ đúng một snapshot tuần cho toàn bộ hệ thống**, xóa tất cả bản còn lại và dùng bản snapshot gần nhất restore khi cần.
+Operations discovers **900 recovery points**, many un-expiring pre-migration snapshots, lingering staging clones, and a backup account permitted to delete both sources and DR targets. A new proposal suggests **keeping only one weekly snapshot system-wide**, deleting everything else, and restoring the latest snapshot when needed.
 
-### Nhiệm vụ
+### Tasks
 
-1. Phân biệt mục đích của **snapshot theo lịch, pre-migration snapshot, DR copy, log PITR và clone test**.
-2. Chỉ ra vì sao “một snapshot tuần cho tất cả asset” có thể không đáp ứng **RPO và detection delay** của Orders.
-3. Đề xuất **policy tiering** dựa trên BIA, không cần đưa ra số ngày cố định nếu chưa có dữ liệu.
-4. Xác định dữ liệu nào có thể **tái tạo** thay vì lưu nhiều snapshot; nêu điều kiện để phương án đó an toàn.
-5. Thiết kế inventory và sơ đồ phụ thuộc tối thiểu trước khi prune.
-6. Nêu cách xử lý pre-migration snapshots và test clones không owner/expiry.
-7. Thiết kế kiểm soát dữ liệu cá nhân khi snapshot cũ được restore sau một yêu cầu xóa.
-8. Phác thảo quyền tạo, copy, delete, restore và bảo vệ bản DR độc lập.
-9. Đưa ra ít nhất **sáu negative tests** và **năm KPI** để chứng minh việc giảm snapshot không làm mất khả năng phục hồi.
+1. Distinguish the purposes of **scheduled snapshots, pre-migration snapshots, DR copies, PITR logs, and test clones**.
+2. Explain why "one weekly snapshot for all assets" fails **RPO and detection delay** for Orders.
+3. Propose a **tiering policy** grounded in BIA without inventing fixed day counts lacking data.
+4. Identify which data can be **rebuilt** instead of keeping many snapshots; state conditions making that safe.
+5. Design a minimal inventory and dependency map prior to pruning.
+6. Specify how to handle ownerless/un-expiring pre-migration snapshots and test clones.
+7. Design personal-data controls when an old snapshot is restored after a deletion request.
+8. Outline permissions for creating, copying, deleting, restoring, and protecting independent DR copies.
+9. Provide at least **six negative tests** and **five KPIs** proving snapshot reduction preserves recoverability.
 
-### Gợi ý lời giải
+### Suggested Solution
 
-- Orders cần **điểm phục hồi đủ gần** theo RPO, có thể dùng base snapshot/backup và transaction logs nếu hệ thống hỗ trợ và đã kiểm thử. Snapshot tuần đơn độc không thể mặc định thay thế tất cả.
-- Search index có thể không cần nhiều snapshot **nếu** rebuild từ nguồn đạt thời gian, đầy đủ metadata và quyền; kiểm thử trước khi loại.
-- Analytics có thể cân nhắc giữ **kết quả tổng hợp/tập tối thiểu** hoặc tái tính thay vì clone nguyên warehouse; đánh giá thời hạn báo cáo và khả năng tái nhận diện.
-- Pre-migration snapshot phải có release ID, owner, ngày review/hết hạn sau kiểm tra rollback; clone staging cần quyền riêng, TTL và synthetic data theo mặc định.
-- Catalog/danh sách dependency phải được kiểm tra trước prune; không xóa file incremental hoặc log tùy tiện.
-- Dữ liệu đã xóa sau snapshot phải được **áp lại trạng thái xóa/hạn chế** và kiểm tra downstream trước khi hệ thống phục hồi được phục vụ.
-- Recovery copy độc lập cần bảo vệ khỏi cùng sự cố/quyền phá hoại; tách quyền xóa, restore, key và audit.
-- Negative tests: clone không tag bị phát hiện, snapshot có hold không bị xóa, xóa base bị chặn khi còn phụ thuộc, mất log PITR được phát hiện, phục hồi sai tenant/permission bị chặn, restore không tái tạo record đã xóa, backup key thiếu gây cảnh báo, bản DR không thể bị xóa bằng account vận hành thường.
-- KPI: số recovery point theo asset, billed bytes, bản orphan, restore success, RTO/RPO đo được, số copy chứa PII, lỗi dependency, snapshot hết hạn vẫn còn và mức độ hoàn tất deletion reconciliation.
+- Orders needs **sufficiently close recovery points** per RPO, potentially combining base snapshots/backups with transaction logs if supported and tested. A single weekly snapshot cannot replace everything by default.
+- Search indexes may need fewer snapshots **if** source rebuilds meet time budgets with full metadata and permissions; test before dropping.
+- Analytics may retain **minimal aggregates/subsets** or recompute rather than cloning the whole warehouse; evaluate report lifetimes and re-identification risk.
+- Pre-migration snapshots need release IDs, owners, and post-rollback-validation review/expiry dates; staging clones need separate permissions, TTLs, and synthetic defaults.
+- Catalogs/dependency lists must be checked prior to pruning; never arbitrarily delete incremental files or logs.
+- Records deleted after a snapshot must have **deletion/restriction states reapplied** and downstream checked before serving recovered traffic.
+- Independent recovery copies must be isolated from shared outages/destructive permissions; separate delete, restore, key, and audit privileges.
+- Negative tests: untagged clone detected, held snapshot protected from deletion, base deletion blocked while dependencies remain, missing PITR log detected, cross-tenant/bad-permission restore blocked, restore does not resurrect deleted records, missing backup key triggers alert, DR copy cannot be deleted by routine ops accounts.
+- KPIs: recovery points per asset, billed bytes, orphans, restore success, measured RTO/RPO, PII copy count, dependency errors, expired snapshots lingering, and deletion reconciliation completion.
 
-**Tiêu chí đạt:** Phương án không chỉ làm giảm số lượng snapshot mà phải **giải thích được lý do giữ từng nhóm, kiểm chứng cách phục hồi và quản lý đúng dữ liệu nhạy cảm ở những bản còn lại**.
+**Acceptance criteria:** Solutions must not merely lower snapshot counts, but **justify retaining each group, verify recovery methods, and properly govern sensitive data in remaining copies**.
 
-## 24. Checklist trước khi áp dụng chính sách giảm snapshot
+## 24. Checklist Before Applying Snapshot Minimization
 
-- [ ] Đã lập inventory snapshot, copy, clone, version, backup, catalog và các điểm recovery quan trọng.
-- [ ] Mỗi nhóm snapshot có **mục đích**, business owner, technical owner và nguồn dữ liệu xác định.
-- [ ] Đã đánh giá **classification/data categories**, bao gồm PII, financial data và secret trong snapshot.
-- [ ] Đã có BIA và mục tiêu **RPO/RTO**, độ trễ phát hiện lỗi và yêu cầu DR thực tế.
-- [ ] Đã phân biệt snapshot, replication, backup độc lập, PITR và archive.
-- [ ] Đã xác định loại snapshot và **dependency chain**, clone, base và log cần giữ.
-- [ ] Đã xem có thể **tái tạo** cache, search index, warehouse hay dữ liệu dẫn xuất hay không; thời gian rebuild đã được thử.
-- [ ] Đã xem xét tách source theo mục đích/retention để giảm dữ liệu chụp không cần thiết.
-- [ ] Có chính sách **snapshot rotation/tiering**, không một TTL cố định cho mọi tài sản.
-- [ ] Pre-change snapshot và restore-test clone có release/owner/expiry.
-- [ ] Có kiểm tra **hold, retention lock, immutability và nghĩa vụ hồ sơ** trước xóa.
-- [ ] Không dùng deletion trực tiếp làm hỏng incremental chain; có API prune được nền tảng hỗ trợ.
-- [ ] Snapshot và bản DR có phân quyền tối thiểu, mã hóa, quản lý key và biện pháp cô lập phù hợp.
-- [ ] Không copy snapshot production sang staging hoặc nhà cung cấp khi không có mục đích/phê duyệt.
-- [ ] Có dry-run, approval, kiểm tra inventory version và cách xử lý job cleanup chạy một phần.
-- [ ] Có restore drill trước/sau thay đổi; kiểm chứng **dữ liệu và nghiệp vụ**, không chỉ volume mount.
-- [ ] Có cơ chế áp lại **deletion, nhãn, quyền và hạn chế sử dụng** sau restore.
-- [ ] Inventory/data map cập nhật đủ nơi giữ snapshot, backup, export và downstream.
-- [ ] Đã đo cả **số snapshot, byte được tính phí thực tế và mức rủi ro tồn lưu**.
-- [ ] Có giám sát bản orphan, snapshot quá hạn, restore failure, dependency và DR copy.
-- [ ] Có quy trình review lại khi schema, mục đích, yêu cầu retention, provider, RPO/RTO hoặc kiến trúc thay đổi.
+- [ ] Inventoried snapshots, copies, clones, versions, backups, catalogs, and key recovery points.
+- [ ] Every snapshot group has a defined **purpose**, business owner, technical owner, and source asset.
+- [ ] Evaluated **classification/data categories**, including PII, financial data, and secrets inside snapshots.
+- [ ] Established BIA, **RPO/RTO** targets, error detection delays, and concrete DR needs.
+- [ ] Distinguished snapshots, replication, independent backups, PITR, and archives.
+- [ ] Identified snapshot types and required **dependency chains**, clones, bases, and logs.
+- [ ] Assessed whether caches, search indexes, warehouses, or derived data can be **rebuilt**, and tested rebuild times.
+- [ ] Evaluated splitting sources by purpose/retention to avoid capturing unneeded data.
+- [ ] Implemented **snapshot rotation/tiering** policies rather than one fixed TTL across all assets.
+- [ ] Pre-change snapshots and restore-test clones carry release/owner/expiry metadata.
+- [ ] Checked **holds, retention locks, immutability, and record obligations** before deleting.
+- [ ] Avoided raw deletions that break incremental chains; used platform-supported prune APIs.
+- [ ] Enforced least privilege, encryption, key management, and isolation on snapshots and DR copies.
+- [ ] Blocked copying production snapshots to staging or vendors without purpose/approval.
+- [ ] Enforced dry-runs, approvals, inventory version checks, and partial-cleanup handling.
+- [ ] Conducted restore drills before/after changes; verified **data and business state**, not just volume mounts.
+- [ ] Implemented post-restore reapplication of **deletions, labels, permissions, and use restrictions**.
+- [ ] Updated inventories/data maps across snapshot, backup, export, and downstream locations.
+- [ ] Measured **snapshot counts, actual billed bytes, and residual storage risk**.
+- [ ] Monitored orphan copies, overdue snapshots, restore failures, dependencies, and DR copies.
+- [ ] Established re-review triggers when schemas, purposes, retention rules, providers, RPO/RTO, or architectures change.
 
-## 25. Tổng kết
+## 25. Summary
 
-**Giảm snapshot** là một bài toán **thiết kế vòng đời bản sao**, không phải thao tác dọn disk đơn giản. Chiến lược có trách nhiệm phải bắt đầu từ **mục đích lưu và khả năng khôi phục cần chứng minh**, sau đó giới hạn **điểm chụp, phạm vi dữ liệu, thời gian tồn tại và nơi sao chép**. Incremental, dedup, tiering và backup chuyên biệt có thể giúp giảm dung lượng, nhưng không thay thế quản trị quyền, retention, xóa và dependency của các recovery point.
+**Snapshot minimization** is a **copy-lifecycle design problem**, not a simple disk-cleanup exercise. A responsible strategy starts from **retention purpose and provable recoverability**, then bounds **capture points, data scope, lifetime, and replication targets**. Incrementals, dedup, tiering, and purpose-built backups help reduce capacity, yet do not replace access governance, retention, deletion, and dependency management for recovery points.
 
-Trong hệ thống bảo vệ dữ liệu, snapshot phải được quản lý như **data asset có nhãn, owner, mục đích, người được truy cập và chính sách vòng đời**. Mỗi lần prune hay restore cần bảo vệ tính nhất quán của ứng dụng, bảo toàn khả năng phục hồi theo RPO/RTO, đồng thời ngăn bản chụp cũ **tái phát tán dữ liệu cá nhân đã phải xóa hoặc hạn chế sử dụng**.
+In data protection systems, snapshots must be governed as **data assets with labels, owners, purposes, authorized readers, and lifecycle policies**. Every prune or restore must preserve application consistency, uphold RPO/RTO recoverability, and prevent old captures from **re-exposing personal data that was required to be deleted or restricted**.
 
-Một thiết kế đạt yêu cầu không dừng ở “ít snapshot hơn” hay “chi phí thấp hơn”, mà chứng minh được **ít dữ liệu lưu lịch sử ngoài nhu cầu, ít bản sao nhạy cảm ngoài kiểm soát và vẫn phục hồi đúng, đủ, đúng thời hạn khi có sự cố**.
-
+A successful design does not stop at "fewer snapshots" or "lower cost," but proves **less historical data stored beyond need, fewer ungoverned sensitive copies, and accurate, complete, timely recovery during incidents**.

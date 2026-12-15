@@ -1,55 +1,55 @@
-# Test resource server với JWT
+# Testing Resource Servers with JWTs
 
-## 1. Mục tiêu của integration testing
+## 1. Purpose of Integration Testing
 
-Resource server là ứng dụng hoặc API nhận access token, xác minh token và quyết định request có được phép truy cập tài nguyên hay không. Khi token là JWT, resource server thường tự xác minh chữ ký bằng public key của issuer, kiểm tra issuer, audience, thời hạn và các claim cần thiết trước khi tạo security context cho request.
+A resource server is an application or API that receives an access token, verifies it, and decides whether the request is permitted to access the resource. When the token is a JWT, the resource server usually verifies the signature itself using the issuer's public key, checks the issuer, audience, expiration, and required claims before establishing a security context for the request.
 
-**Integration testing** kiểm tra các thành phần đó phối hợp đúng trong một luồng HTTP thực tế: request đi qua security filter chain, bearer token được trích xuất, JWT decoder xác minh token, claim được ánh xạ thành authority, authorization rule quyết định quyền và controller chỉ chạy khi request hợp lệ.
+**Integration testing** verifies that those components work together properly in a real HTTP flow: the request passes through the security filter chain, the bearer token is extracted, the JWT decoder validates the token, claims are mapped to authorities, authorization rules decide permissions, and the controller runs only when the request is valid.
 
-Điểm quan trọng là test phải sử dụng JWT được ký thật bằng khóa riêng của môi trường test và gửi qua HTTP Authorization header. Nếu test chỉ tạo một đối tượng JWT giả hoặc mock decoder trả về một principal đã xác thực, test đó có thể kiểm tra authorization rule nhưng chưa chứng minh resource server xác minh chữ ký và claim đúng.
+A critical point is that tests must use JWTs genuinely signed with a test-environment private key and sent via the HTTP `Authorization` header. If a test only constructs a fake JWT object or mocks the decoder to return an authenticated principal, that test can verify authorization rules, but it does not prove that the resource server verifies signatures and claims properly.
 
-Bài học tập trung vào **kiểm thử resource server với JWT trong OAuth 2.0/OIDC**, theo phạm vi bảo mật token của module. Sau bài học, người học có thể:
+This lesson focuses on **testing resource servers with JWTs in OAuth 2.0/OIDC**, within the scope of the token security module. After this lesson, you will be able to:
 
-- Dựng issuer/JWKS test cục bộ và phát hành JWT test có chữ ký hợp lệ.
-- Gửi token qua HTTP để kiểm tra toàn bộ security filter chain của resource server.
-- Xác minh chữ ký, thuật toán, `kid`, issuer, audience, `exp`, `nbf` và claim theo profile.
-- Kiểm tra ánh xạ scope/role thành authority và phân biệt `401` với `403`.
-- Kiểm thử JWT sai chữ ký, hết hạn, sai issuer/audience, thiếu claim và sai quyền.
-- Kiểm tra JWKS cache, key rotation, issuer không truy cập được và hành vi fail-closed.
-- Xác nhận request bị từ chối không tạo side effect và log không làm lộ token.
+- Set up a local test issuer/JWKS and issue test JWTs with valid signatures.
+- Send tokens over HTTP to exercise the resource server's entire security filter chain.
+- Verify signatures, algorithms, `kid`, issuer, audience, `exp`, `nbf`, and profile claims.
+- Test scope/role mapping to authorities and distinguish `401` from `403`.
+- Test JWTs with invalid signatures, expired timestamps, wrong issuer/audience, missing claims, and insufficient permissions.
+- Test JWKS caching, key rotation, unreachable issuers, and fail-closed behavior.
+- Confirm that rejected requests produce no side effects and logs do not leak tokens.
 
-## 2. Phân biệt unit test, slice test và integration test
+## 2. Distinguishing Unit Tests, Slice Tests, and Integration Tests
 
-Mỗi cấp test trả lời một câu hỏi khác nhau. Không nên dùng một loại test để kết luận mọi lớp bảo mật đều đúng.
+Each test level answers a different question. Do not rely on a single test type to conclude that every security layer is correct.
 
-| Loại test | Thành phần được kiểm tra | Có xác minh JWT thật không? | Phù hợp để chứng minh |
+| Test Type | Component Under Test | Really Verifies JWT? | Suitable to Prove |
 | --- | --- | --- | --- |
-| Unit test validator | Một validator hoặc policy riêng lẻ | Có thể không; thường truyền claim fixture | Logic kiểm tra một claim hoặc quy tắc |
-| Authorization test với principal giả | Quy tắc endpoint sau khi đã có principal | Không nhất thiết | Scope/role nào được gọi endpoint |
-| Security slice test | Một phần Spring Security/filter/controller | Tùy cách dựng decoder | Ánh xạ authority và cấu hình filter trong phạm vi slice |
-| Integration test resource server | HTTP request qua ứng dụng, decoder, JWKS và authorization | **Có** | Chuỗi xác minh và phân quyền phối hợp đúng |
-| End-to-end test | Client, issuer, resource server và hạ tầng tích hợp | Có | Hành vi của nhiều dịch vụ qua ranh giới triển khai |
+| Validator unit test | An isolated validator or policy | Possibly not; often passes claim fixtures | Logic checking a specific claim or rule |
+| Authorization test with mock principal | Endpoint rules after a principal exists | Not necessarily | Which scopes/roles can invoke an endpoint |
+| Security slice test | A slice of Spring Security/filters/controllers | Depends on how the decoder is wired | Authority mapping and filter config within the slice |
+| Resource server integration test | HTTP request through the app, decoder, JWKS, and authorization | **Yes** | Verification and authorization chain working together properly |
+| End-to-end test | Client, issuer, resource server, and integrated infrastructure | Yes | Multi-service behavior across deployment boundaries |
 
-Ví dụ, Spring Security Test có request post-processor `jwt()` giúp tạo principal JWT thuận tiện. Cách này hữu ích khi kiểm tra endpoint yêu cầu `SCOPE_orders.read`, nhưng nó thường thiết lập authentication trực tiếp cho test request và **bỏ qua việc giải mã bearer token từ header bằng JwtDecoder thật**. Vì vậy:
+For example, Spring Security Test provides the `jwt()` request post-processor, which conveniently constructs a JWT principal. That approach is helpful when testing endpoints requiring `SCOPE_orders.read`, but it typically sets authentication directly on the test request and **bypasses decoding the bearer token from the header with the real `JwtDecoder`**. Therefore:
 
-- Dùng `jwt()` hoặc mock principal cho test tập trung vào authorization mapping.
-- Dùng `Authorization: Bearer <signed-jwt>` và JWKS test để kiểm tra chữ ký, issuer, audience, thời hạn, decoder và filter chain.
-- Nếu mục tiêu là kiểm tra ứng dụng như một resource server, phải có ít nhất một nhóm integration test không mock thành phần xác minh JWT.
+- Use `jwt()` or mock principals for tests focused on authorization mapping.
+- Use `Authorization: Bearer <signed-jwt>` and a test JWKS to verify signatures, issuer, audience, expiration, decoder, and filter chain.
+- If the goal is to test the application as a resource server, there must be at least one group of integration tests that does not mock the JWT verification component.
 
-## 3. Mô hình hệ thống và luồng kiểm thử
+## 3. System Model and Testing Flow
 
-Giả sử có một authorization server phát hành access token JWT và một API đơn hàng làm resource server:
+Suppose an authorization server issues JWT access tokens and an orders API acts as the resource server:
 
 - Issuer: `https://issuer.test.example`
-- JWKS: endpoint test cục bộ cung cấp public key.
+- JWKS: local test endpoint providing public keys.
 - Resource server: `orders-api`.
-- Audience hợp lệ: `orders-api`.
-- Endpoint đọc: `GET /api/orders`, yêu cầu `orders.read`.
-- Endpoint ghi: `POST /api/orders`, yêu cầu `orders.write`.
-- Subject mẫu: `user-42`.
-- Signing key: RSA key pair chỉ dùng trong test.
+- Valid audience: `orders-api`.
+- Read endpoint: `GET /api/orders`, requires `orders.read`.
+- Write endpoint: `POST /api/orders`, requires `orders.write`.
+- Sample subject: `user-42`.
+- Signing key: test-only RSA key pair.
 
-Luồng kiểm thử:
+Testing flow:
 
 ```mermaid
 sequenceDiagram
@@ -58,64 +58,64 @@ sequenceDiagram
     participant R as Resource server
     participant D as JWT decoder
     participant C as Controller
-    T->>I: Lấy JWKS public key
-    T->>T: Ký JWT bằng private test key
+    T->>I: Get JWKS public key
+    T->>T: Sign JWT with private test key
     T->>R: HTTP request + Authorization: Bearer JWT
-    R->>D: Decode và validate JWT
-    D->>I: Lấy/cập nhật JWKS khi cần
+    R->>D: Decode and validate JWT
+    D->>I: Fetch/refresh JWKS as needed
     I-->>D: JWKS public key
     D->>D: Verify signature, iss, aud, exp, nbf
-    alt Token hợp lệ
+    alt Token valid
         D-->>R: Authenticated principal + authorities
-        R->>R: Kiểm tra scope/authorization
-        alt Đủ quyền
-            R->>C: Thực thi controller
+        R->>R: Check scope/authorization
+        alt Sufficient permissions
+            R->>C: Execute controller
             C-->>T: 2xx + response
-        else Thiếu quyền
+        else Insufficient permissions
             R-->>T: 403 Forbidden
         end
-    else Token không hợp lệ
+    else Token invalid
         R-->>T: 401 Unauthorized
     end
 ```
 
-Trong integration test, issuer/JWKS nên chạy trên loopback hoặc mock HTTP server do test quản lý. Không gọi issuer production, không tải khóa tùy ý từ Internet và không dùng private key thật. Test phải kiểm soát được thời gian, khóa, phản hồi JWKS và trạng thái server để có thể tái lập.
+In integration tests, the issuer/JWKS should run on loopback or a test-managed mock HTTP server. Do not call production issuers, do not fetch arbitrary keys from the Internet, and do not use real private keys. Tests must control time, keys, JWKS responses, and server state for repeatability.
 
-## 4. Dựng test issuer và JWKS
+## 4. Setting Up a Test Issuer and JWKS
 
-### 4.1. Tạo cặp khóa riêng cho test
+### 4.1. Generating a Test-Only Key Pair
 
-Dùng thư viện mật mã/JWT đã được dự án chấp nhận để sinh RSA key pair. Private key chỉ dùng ký token test; public key được xuất thành JWK để resource server tải từ JWKS endpoint.
+Use a project-approved cryptography/JWT library to generate an RSA key pair. The private key is used only to sign test tokens; the public key is exported as a JWK for the resource server to fetch from the JWKS endpoint.
 
-Một fixture nên chứa:
+A fixture should contain:
 
-| Thuộc tính | Giá trị minh họa |
+| Attribute | Illustrative Value |
 | --- | --- |
 | `kid` | `test-key-1` |
 | `kty` | `RSA` |
 | `use` | `sig` |
 | `alg` | `RS256` |
-| Private key | Chỉ nằm trong test process |
-| Public JWK | Được trả qua JWKS endpoint |
+| Private key | Resides only in the test process |
+| Public JWK | Returned via the JWKS endpoint |
 | Issuer | `https://issuer.test.example` |
 
-JWKS endpoint thường trả một JSON object có mảng `keys`. Không đưa private exponent hoặc private key material vào JWKS. Không commit private key test có thể bị tái sử dụng ngoài test; tốt nhất sinh khóa khi khởi chạy suite hoặc dùng fixture test không có quyền truy cập production.
+A JWKS endpoint typically returns a JSON object with a `keys` array. Do not put private exponents or private key material in JWKS. Do not commit test private keys that could be reused outside tests; ideally generate keys at suite startup or use test fixtures with no production access.
 
-### 4.2. Khởi chạy JWKS server giả lập
+### 4.2. Starting a Mock JWKS Server
 
-Có thể dùng MockWebServer, WireMock hoặc HTTP server test tương đương. Server cần hỗ trợ:
+You can use MockWebServer, WireMock, or an equivalent test HTTP server. The server must support:
 
-- Trả JWKS chứa public key hiện hành.
-- Thay JWKS để kiểm tra key rotation.
-- Trả JWKS rỗng hoặc thiếu `kid` để kiểm tra key không xác định.
-- Trả HTTP 500, timeout hoặc JSON sai định dạng để kiểm tra lỗi tải khóa.
-- Đếm số lần gọi JWKS để xác minh cache và refresh.
+- Returning JWKS containing the current public key.
+- Swapping JWKS to test key rotation.
+- Returning an empty JWKS or missing `kid` to test unknown keys.
+- Returning HTTP 500, timeouts, or malformed JSON to test key-loading errors.
+- Counting JWKS calls to verify caching and refreshes.
 
-Không mock phương thức `JwtDecoder.decode()` trong bài test này. JWKS server là dependency HTTP được giả lập; việc parse token và xác minh chữ ký vẫn do decoder thật thực hiện.
+Do not mock `JwtDecoder.decode()` in this test. The JWKS server is the simulated HTTP dependency; parsing the token and verifying the signature are still performed by the real decoder.
 
-### 4.3. Cấu hình issuer và audience
+### 4.3. Configuring Issuer and Audience
 
-Resource server cần biết issuer tin cậy và nguồn JWKS. Với Spring Security, cấu hình minh họa có thể dùng `jwk-set-uri` trỏ tới JWKS test, đồng thời khai báo validator kiểm tra `iss`, `exp`, `nbf` và `aud`.
+The resource server needs to know the trusted issuer and JWKS source. With Spring Security, an illustrative configuration can use `jwk-set-uri` pointing to the test JWKS while declaring validators for `iss`, `exp`, `nbf`, and `aud`.
 
 ```yaml
 spring:
@@ -127,11 +127,11 @@ spring:
           jwk-set-uri: http://127.0.0.1:<dynamic-test-port>/jwks
 ```
 
-Tên property và cách khởi tạo decoder cần được điều chỉnh theo phiên bản Spring Security của dự án. Khi cấu hình cả issuer và JWKS URI, phải xác nhận decoder vẫn thực hiện issuer validation; chỉ cung cấp JWKS URI không tự động chứng minh issuer của token là đúng. Audience cũng thường cần validator riêng nếu cấu hình ứng dụng không tự kiểm tra.
+Property names and decoder setup should be adjusted to your project's Spring Security version. When configuring both issuer and JWKS URI, verify that the decoder still performs issuer validation; providing only a JWKS URI does not automatically prove the token's issuer is right. Audience also generally requires a dedicated validator if the application configuration does not check it automatically.
 
-Trong test, nên override `spring.security.oauth2.resourceserver.jwt.jwk-set-uri` bằng URL có port động của JWKS server và override issuer bằng giá trị test. Ví dụ `DynamicPropertySource` bên dưới đăng ký trực tiếp hai property này, vì vậy không phụ thuộc placeholder môi trường của máy chạy CI.
+In tests, override `spring.security.oauth2.resourceserver.jwt.jwk-set-uri` with the URL containing the JWKS server's dynamic port and override the issuer with the test value. The `DynamicPropertySource` example below registers both properties directly, avoiding dependence on CI runner environment placeholders.
 
-Ví dụ validator audience theo Java, diễn giải theo API Spring Security hiện đại:
+Example Java audience validator, expressed in modern Spring Security API style:
 
 ```java
 OAuth2TokenValidator<Jwt> audienceValidator = jwt ->
@@ -150,11 +150,11 @@ OAuth2TokenValidator<Jwt> validator =
 decoder.setJwtValidator(validator);
 ```
 
-Đây là ví dụ cấu hình, không phải mã copy nguyên xi cho mọi phiên bản. Cần kiểm tra API và cách kết hợp validator đang dùng trong dự án. Tránh vô tình thay validator mặc định bằng validator chỉ kiểm tra audience, làm mất kiểm tra thời hạn hoặc issuer.
+This is a configuration example, not copy-paste code for every version. Check the APIs and validator composition used in your project. Avoid accidentally replacing the default validator with one that checks only audience, dropping expiration or issuer checks.
 
-## 5. Tạo JWT test có chữ ký thật
+## 5. Creating Really Signed Test JWTs
 
-JWT test cần được ký bằng private key tương ứng với public key đang có trong JWKS. Một token hợp lệ thường có các claim minh họa:
+Test JWTs must be signed with the private key corresponding to the public key currently in JWKS. A valid token typically has illustrative claims such as:
 
 ```json
 {
@@ -168,22 +168,22 @@ JWT test cần được ký bằng private key tương ứng với public key đ
 }
 ```
 
-Các thời điểm trên chỉ là giá trị ví dụ; test thực tế nên dùng `Clock` cố định hoặc thời điểm tương đối với clock mà ứng dụng sử dụng. Token factory nên cho phép ghi đè một thuộc tính mỗi lần:
+The timestamps above are example values only; real tests should use a fixed `Clock` or timestamps relative to the clock used by the application. The token factory should allow overriding one attribute at a time:
 
-- Issuer đúng hoặc issuer giả.
-- Audience đúng hoặc API khác.
-- Expiration còn hạn hoặc đã hết hạn.
-- Not-before trong quá khứ hoặc tương lai.
-- Scope đủ hoặc thiếu.
-- `kid` đúng hoặc không tồn tại.
-- Chữ ký bằng private key tương ứng hoặc bằng khóa khác.
-- Claim bắt buộc có mặt, vắng mặt hoặc sai kiểu dữ liệu.
+- Right issuer or fake issuer.
+- Right audience or another API.
+- Unexpired or expired expiration.
+- Past or future not-before.
+- Sufficient or missing scope.
+- Valid `kid` or nonexistent `kid`.
+- Signature with the matching private key or a different key.
+- Required claims present, absent, or of the wrong data type.
 
-Một test âm tốt chỉ thay đổi một điều kiện so với token chuẩn. Ví dụ test audience sai vẫn phải có chữ ký hợp lệ, issuer đúng và thời gian còn hạn. Như vậy kết quả từ chối chứng minh audience validator đang hoạt động.
+A good negative test changes only one condition relative to the baseline token. For example, a wrong-audience test must still have a valid signature, right issuer, and unexpired timestamps. That way, rejection proves the audience validator is functioning.
 
-## 6. Ví dụ integration test với Spring Boot và MockMvc
+## 6. Spring Boot and MockMvc Integration Test Example
 
-Ví dụ sau mô tả cách tổ chức test. Tên helper `JwtTestIssuer`, `SignedJwtFactory` và `TestJwksServer` là abstraction minh họa; dự án cần triển khai bằng thư viện JWT/JWK đã được chấp nhận. Mục tiêu là giữ **decoder thật và HTTP bearer flow thật** trong test.
+The example below shows how to structure tests. The helper names `JwtTestIssuer`, `SignedJwtFactory`, and `TestJwksServer` are illustrative abstractions; projects should implement them using an approved JWT/JWK library. The goal is to preserve the **real decoder and real HTTP bearer flow** in tests.
 
 ```java
 @SpringBootTest
@@ -263,11 +263,11 @@ class OrdersResourceServerIT {
 }
 ```
 
-Để đoạn test có thể chạy trong một dự án cụ thể, cần bổ sung cấu hình endpoint, security filter chain, test server và token factory phù hợp. Cần đảm bảo test không vô tình dùng test slice hoặc profile khiến filter chain production bị thay thế. Nếu `@DynamicPropertySource` cần đọc port JWKS, hãy khởi động test server trước khi Spring context được tạo và quản lý vòng đời fixture phù hợp với test framework.
+To make this snippet runnable in a specific project, add the corresponding endpoints, security filter chain, test server, and token factory. Ensure the test does not accidentally activate a test slice or profile that replaces the production filter chain. If `@DynamicPropertySource` needs to read the JWKS port, start the test server before the Spring context is created and manage fixture lifecycles appropriately for the test framework.
 
-### 6.1. Vì sao phải gửi bearer header?
+### 6.1. Why Send the Bearer Header?
 
-Request dùng:
+The request uses:
 
 ```http
 GET /api/orders HTTP/1.1
@@ -276,30 +276,30 @@ Authorization: Bearer <SIGNED_TEST_JWT>
 Accept: application/json
 ```
 
-Nhờ đó, test đi qua bearer token authentication filter và decoder được cấu hình trong resource server. Nếu test chỉ dùng:
+This ensures the test passes through the bearer token authentication filter and decoder configured in the resource server. If a test only uses:
 
 ```java
 mockMvc.perform(get("/api/orders").with(jwt()));
 ```
 
-thì test có thể tạo authentication đã được xác thực mà không chạy toàn bộ quá trình decode token từ header. Cách đó vẫn hữu ích để kiểm tra scope-to-authority mapping, nhưng không thay thế test JWT chữ ký thật.
+the test may inject an already-authenticated principal without running token decoding from the header. That remains useful for checking scope-to-authority mapping, but does not replace tests with genuinely signed JWTs.
 
-## 7. Kiểm tra ánh xạ scope và quyền endpoint
+## 7. Testing Scope Mapping and Endpoint Permissions
 
-Resource server cần chuyển scope trong access token thành authority theo quy tắc nhất quán. Trong Spring Security, cấu hình mặc định thường ánh xạ scope thành authority có tiền tố `SCOPE_`, ví dụ `orders.read` thành `SCOPE_orders.read`. Nếu dự án tùy chỉnh converter để dùng `roles`, `scp` hoặc claim riêng, test phải phản ánh chính xác converter đó.
+The resource server must convert scopes in the access token into authorities using consistent rules. In Spring Security, the default configuration typically maps scopes to authorities prefixed with `SCOPE_`, e.g., `orders.read` becomes `SCOPE_orders.read`. If the project customizes the converter to read `roles`, `scp`, or custom claims, tests must reflect that exact converter.
 
-| Token | Endpoint | Kết quả mong đợi |
+| Token | Endpoint | Expected Result |
 | --- | --- | --- |
-| `scope=orders.read` | `GET /api/orders` | Cho phép |
-| `scope=orders.write` | `GET /api/orders` | Từ chối nếu endpoint yêu cầu read |
-| `scope=orders.read` | `POST /api/orders` | Từ chối nếu endpoint yêu cầu write |
-| `scope=orders.read orders.write` | GET và POST | Cho phép nếu các điều kiện resource khác đạt |
-| Không có scope | Endpoint yêu cầu scope | Từ chối theo authorization policy |
-| Scope đúng nhưng tenant sai | Truy cập order tenant khác | Từ chối theo object/tenant policy |
+| `scope=orders.read` | `GET /api/orders` | Allowed |
+| `scope=orders.write` | `GET /api/orders` | Rejected if endpoint requires read |
+| `scope=orders.read` | `POST /api/orders` | Rejected if endpoint requires write |
+| `scope=orders.read orders.write` | GET and POST | Allowed if other resource conditions pass |
+| No scope | Endpoint requiring scope | Rejected per authorization policy |
+| Valid scope, wrong tenant | Accessing another tenant's order | Rejected per object/tenant policy |
 
-Test scope không nên chỉ kiểm tra response status. Với endpoint ghi, hãy xác nhận database hoặc fake repository không nhận lệnh ghi khi request bị từ chối. Với endpoint đọc, xác nhận không trả dữ liệu ngoài phạm vi subject/tenant.
+Scope tests should not just assert response status. For write endpoints, verify that the database or fake repository receives no write calls when the request is rejected. For read endpoints, verify that no data outside the subject/tenant boundary is returned.
 
-Ví dụ một security rule có thể yêu cầu authority:
+For example, a security rule might require an authority:
 
 ```java
 .requestMatchers(HttpMethod.GET, "/api/orders")
@@ -308,211 +308,210 @@ Ví dụ một security rule có thể yêu cầu authority:
     .hasAuthority("SCOPE_orders.write")
 ```
 
-Test phải khớp với rule thật của ứng dụng. Nếu quyền được kiểm tra ở method security hoặc service layer, cần kiểm tra đường đi qua các lớp đó thay vì chỉ test matcher ở filter chain.
+Tests must match the application's actual rules. If permissions are checked in method security or the service layer, test paths through those layers rather than testing only filter chain matchers.
 
-## 8. Ma trận negative testing cho JWT
+## 8. Negative Testing Matrix for JWTs
 
-Dùng một JWT chuẩn hợp lệ làm baseline rồi tạo các biến thể sau. Mỗi test nên ghi rõ điều kiện sai, kết quả mong đợi và lớp chịu trách nhiệm kiểm tra.
+Use a standard valid JWT as the baseline and generate the following variants. Each test should document the invalid condition, expected result, and responsible verification layer.
 
-| Test case | Biến thể token | Kết quả tại resource server |
+| Test Case | Token Variant | Resource Server Outcome |
 | --- | --- | --- |
-| Không có bearer token | Không gửi Authorization | `401 Unauthorized` |
-| Header sai scheme | `Basic ...` hoặc scheme không hỗ trợ | Từ chối xác thực |
-| JWT malformed | Thiếu segment, base64url sai, JSON lỗi | `401 Unauthorized` |
-| Sai chữ ký | Sửa payload hoặc ký bằng private key khác | `401 Unauthorized` |
-| Thuật toán không được cho phép | `alg=none` hoặc thuật toán ngoài allowlist | `401 Unauthorized` |
-| `kid` không tồn tại | Key ID không có trong JWKS | `401 Unauthorized` |
-| Issuer sai | `iss` khác issuer tin cậy | `401 Unauthorized` |
-| Audience sai | `aud` chỉ tới API khác | `401 Unauthorized` |
-| Hết hạn | `exp` ở quá khứ | `401 Unauthorized` |
-| Chưa hiệu lực | `nbf` vượt clock skew | `401 Unauthorized` |
-| Thiếu claim bắt buộc | Thiếu claim theo access token profile | Từ chối xác thực |
-| Claim sai kiểu | `aud`, `exp` hoặc claim policy sai kiểu | Từ chối xác thực |
-| Token đúng nhưng thiếu scope | Scope không đủ cho endpoint | `403 Forbidden` khi phù hợp |
-| Tenant không khớp | Scope đúng nhưng tài nguyên thuộc tenant khác | Từ chối theo policy dữ liệu |
+| Missing bearer token | No Authorization header sent | `401 Unauthorized` |
+| Wrong header scheme | `Basic ...` or unsupported scheme | Authentication rejected |
+| Malformed JWT | Missing segment, invalid base64url, broken JSON | `401 Unauthorized` |
+| Invalid signature | Altered payload or signed with another private key | `401 Unauthorized` |
+| Disallowed algorithm | `alg=none` or algorithm outside allowlist | `401 Unauthorized` |
+| Nonexistent `kid` | Key ID not in JWKS | `401 Unauthorized` |
+| Wrong issuer | `iss` differs from trusted issuer | `401 Unauthorized` |
+| Wrong audience | `aud` targets another API | `401 Unauthorized` |
+| Expired | `exp` in the past | `401 Unauthorized` |
+| Not yet valid | `nbf` in the future beyond clock skew | `401 Unauthorized` |
+| Missing required claim | Missing claim per access token profile | Authentication rejected |
+| Wrong claim type | `aud`, `exp`, or policy claim has wrong type | Authentication rejected |
+| Valid token, missing scope | Insufficient scope for endpoint | `403 Forbidden` when appropriate |
+| Tenant mismatch | Right scope, but resource belongs to another tenant | Rejected per data policy |
 
-Không gộp tất cả test âm thành một test “token invalid”. Ví dụ, token sai chữ ký có thể bị từ chối trước khi issuer/audience validator chạy. Nếu cùng lúc sai chữ ký và sai audience, test không chứng minh audience validation. Tạo test riêng cho từng điều kiện để xác định chính xác lỗ hổng nếu một validator bị bỏ sót.
+Do not collapse all negative tests into a single "token invalid" test. For example, a token with an invalid signature might be rejected before the issuer/audience validator runs. If both signature and audience are wrong at once, the test does not prove audience validation. Create separate tests for each condition so a missing validator can be pinpointed precisely.
 
-### 8.1. Ranh giới thời gian và clock skew
+### 8.1. Time Boundaries and Clock Skew
 
-Kiểm tra các thời điểm:
+Test these timestamps:
 
-- `exp` nhỏ hơn thời điểm hiện tại một giây.
-- `exp` đúng tại thời điểm hiện tại theo quy tắc so sánh của verifier.
-- `nbf` ở tương lai nhưng nằm trong clock skew được phép.
-- `nbf` ở tương lai vượt clock skew.
-- `iat` trong tương lai hoặc token có tuổi vượt giới hạn ứng dụng.
+- `exp` one second before the current time.
+- `exp` exactly at the current time according to the verifier's comparison semantics.
+- `nbf` in the future, within allowed clock skew.
+- `nbf` in the future, beyond clock skew.
+- `iat` in the future or token age exceeding application limits.
 
-Dùng clock cố định hoặc injectable clock. Tránh `Thread.sleep()` để chờ token hết hạn; cách này làm test chậm và không ổn định. Nếu decoder đang sử dụng system clock khó thay thế, có thể tạo token với thời gian tương đối đủ xa và cấu hình tolerance rõ ràng, nhưng cần có test riêng cho ranh giới bằng validator unit test.
+Use a fixed or injectable clock. Avoid `Thread.sleep()` to wait for tokens to expire; this makes tests slow and flaky. If the decoder uses a system clock that is hard to substitute, you can issue tokens with timestamps far enough apart and explicit tolerances, while maintaining dedicated boundary unit tests for the validator.
 
-## 9. Kiểm thử JWKS cache và key rotation
+## 9. Testing JWKS Caching and Key Rotation
 
-Resource server thường cache public key lấy từ JWKS để giảm số lần gọi issuer. Điều này giúp tăng hiệu năng nhưng tạo ra các trạng thái cần kiểm tra.
+Resource servers normally cache public keys fetched from JWKS to reduce calls to the issuer. This improves performance but introduces states that must be tested.
 
-**Kịch bản key rotation:**
+**Key rotation scenario:**
 
-1. JWKS ban đầu chứa public key `key-1`.
-2. Token được ký bằng private key tương ứng và có `kid=key-1`; resource server xác minh thành công.
-3. Issuer thêm `key-2` vào JWKS trong giai đoạn overlap.
-4. Token mới ký bằng `key-2`; resource server tải hoặc refresh JWKS và xác minh thành công.
-5. Issuer ngừng phát hành bằng `key-1`, sau đó loại key cũ theo chính sách.
-6. Xác minh hành vi với token ký bằng `key-1` theo cache, overlap và thời hạn token đã công bố.
+1. Initial JWKS contains public key `key-1`.
+2. A token signed with the corresponding private key and `kid=key-1` is verified successfully by the resource server.
+3. The issuer adds `key-2` to JWKS during the overlap period.
+4. A new token signed with `key-2` causes the resource server to load or refresh JWKS and verifies successfully.
+5. The issuer stops issuing with `key-1`, then removes the old key per policy.
+6. Verify behavior for tokens signed with `key-1` according to caching, overlap, and published token lifetime.
 
-| Tình huống JWKS | Điều cần xác minh |
+| JWKS Situation | What to Verify |
 | --- | --- |
-| JWKS bình thường | Token ký bằng key có `kid` tương ứng được xác minh |
-| `kid` mới chưa có trong cache | Decoder có refresh JWKS theo cơ chế thư viện và tìm thấy key mới |
-| `kid` không tồn tại sau refresh | Token bị từ chối |
-| JWKS trả 500 hoặc timeout | Token không xác minh được phải bị từ chối; không dùng key tùy tiện |
-| JWKS JSON malformed | Không chấp nhận key chưa xác minh |
-| JWKS có nhiều key | Chọn đúng key theo `kid`, `kty`, `use`, `alg` và chính sách |
-| Key cũ bị loại | Hành vi chấp nhận/từ chối phù hợp overlap và cache policy |
+| Normal JWKS | Token signed with key having matching `kid` is verified |
+| New `kid` not in cache | Decoder refreshes JWKS per library mechanism and finds new key |
+| `kid` nonexistent after refresh | Token is rejected |
+| JWKS returns 500 or times out | Unverifiable tokens must be rejected; do not use arbitrary keys |
+| Malformed JWKS JSON | Do not accept unverified keys |
+| Multiple keys in JWKS | Select right key by `kid`, `kty`, `use`, `alg`, and policy |
+| Old key removed | Acceptance/rejection matches overlap and cache policy |
 
-Một số thư viện cache negative lookup hoặc JWKS response trong một khoảng thời gian. Test không nên giả định mọi lần token có `kid` lạ đều lập tức tạo một HTTP request mới. Hãy xác minh hành vi theo cache policy của decoder và phiên bản thư viện đang dùng.
+Some libraries cache negative lookups or JWKS responses for a period. Tests should not assume every token with an unknown `kid` immediately triggers a new HTTP request. Verify behavior against the decoder's cache policy and the library version in use.
 
-Không để test tự truy cập JWKS production. Nếu decoder đang được cấu hình với issuer URI thật, test có nguy cơ phụ thuộc Internet hoặc tải khóa thật. Dùng property override cho issuer/JWKS test và kiểm tra cấu hình được nạp trong Spring context.
+Never let tests hit production JWKS. If the decoder is configured with a real issuer URI, tests risk depending on the Internet or fetching real keys. Override properties for test issuer/JWKS and verify the configuration loaded in the Spring context.
 
-## 10. Kiểm thử lỗi hạ tầng và fail-closed
+## 10. Testing Infrastructure Failures and Fail-Closed Behavior
 
-Resource server có thể không lấy được JWKS do DNS, TLS, timeout, HTTP 5xx hoặc dữ liệu lỗi. Hành vi cần an toàn: không thể xác minh chữ ký thì không được coi token là hợp lệ.
+A resource server might fail to retrieve JWKS due to DNS, TLS, timeouts, HTTP 5xx, or corrupted data. Safe behavior is required: if the signature cannot be verified, the token must not be treated as valid.
 
-Các kịch bản nên có:
+Scenarios to include:
 
-- JWKS server không khởi động hoặc không thể kết nối.
-- JWKS request timeout.
-- JWKS trả `500`.
-- TLS certificate của issuer không được tin cậy trong test TLS.
-- JWKS trả JSON thiếu `keys`, key không hợp lệ hoặc `kid` trùng.
-- Cache có key cũ nhưng issuer đã thay đổi cấu hình; xác định giới hạn stale key theo policy.
-- Issuer discovery metadata và JWKS URI không nhất quán nếu ứng dụng sử dụng OIDC discovery.
+- JWKS server not started or unreachable.
+- JWKS request times out.
+- JWKS returns `500`.
+- Issuer's TLS certificate is untrusted in TLS tests.
+- JWKS returns JSON missing `keys`, invalid keys, or duplicate `kid`.
+- Cache holds an old key while the issuer changed configuration; verify stale key limits per policy.
+- Inconsistent issuer discovery metadata and JWKS URI if the app uses OIDC discovery.
 
-Phân biệt lỗi token và lỗi hạ tầng. Một JWT sai chữ ký thường dẫn đến `401`; nếu issuer/JWKS không khả dụng, ứng dụng cũng phải từ chối request chưa xác minh, nhưng log/metric nên giúp vận hành nhận biết lỗi dependency thay vì quy kết mọi trường hợp là người dùng gửi token sai.
+Distinguish token errors from infrastructure errors. An invalid JWT signature usually leads to `401`; if the issuer/JWKS is unavailable, the application must also reject unverified requests, while logs/metrics should help operations recognize a dependency failure instead of attributing everything to bad client tokens.
 
-Không retry vô hạn trong request path. Timeout, số lần retry và cache phải có giới hạn để tránh một issuer lỗi làm cạn thread hoặc connection pool của resource server.
+Do not retry unboundedly on the request path. Timeouts, retry counts, and caches must be bounded so a failing issuer cannot exhaust the resource server's thread or connection pool.
 
-## 11. Kiểm tra response, side effect và log
+## 11. Verifying Responses, Side Effects, and Logs
 
-Integration test cần xác minh cả những gì **không được xảy ra** khi request bị từ chối.
+Integration tests must also verify what **must not happen** when a request is rejected.
 
-Với request sai token hoặc thiếu quyền:
+For requests with invalid tokens or insufficient permissions:
 
-- Không gọi service xử lý nghiệp vụ nếu authorization phải chặn ở filter chain.
-- Không ghi hoặc cập nhật dữ liệu.
-- Không trả response body chứa dữ liệu bảo vệ.
-- Không đưa JWT, refresh token, private key hoặc toàn bộ Authorization header vào log.
-- Không trả stack trace hoặc chi tiết cấu hình nội bộ cho client.
-- Trả status và Bearer challenge phù hợp với API contract.
+- Do not invoke business services if authorization must block at the filter chain.
+- Do not write or update data.
+- Do not return response bodies containing protected data.
+- Do not write JWTs, refresh tokens, private keys, or full Authorization headers to logs.
+- Do not return stack traces or internal configuration details to clients.
+- Return status codes and Bearer challenges conforming to the API contract.
 
-Với request hợp lệ:
+For valid requests:
 
-- Principal được tạo từ đúng `sub` và issuer đã xác minh.
-- Scope/authority được ánh xạ đúng.
-- Tenant và actor context được truyền đúng nếu ứng dụng hỗ trợ.
-- Chỉ dữ liệu subject được phép truy cập mới xuất hiện trong response.
-- Audit event không ghi token thô.
+- Principal is created from the right verified `sub` and issuer.
+- Scopes/authorities are mapped properly.
+- Tenant and actor contexts are propagated properly if supported by the application.
+- Only data the subject is authorized to access appears in the response.
+- Audit events do not record raw tokens.
 
-Có thể dùng spy hoặc fake repository để xác nhận số lần gọi service. Nhưng không mock decoder trong test xác minh JWT thật. Nếu cần xác minh transaction không ghi dữ liệu, dùng database test hoặc repository fixture có thể kiểm tra trạng thái trước và sau request.
+You can use a spy or fake repository to verify service invocation counts. However, do not mock the decoder in tests verifying real JWT validation. To verify transactions write no data, use a test database or repository fixture capable of checking state before and after the request.
 
-## 12. Phân biệt 401 và 403 trong test
+## 12. Distinguishing 401 and 403 in Tests
 
-Với Bearer token theo RFC 6750, cần kiểm tra ngữ nghĩa lỗi:
+With Bearer tokens per RFC 6750, check error semantics:
 
-| Tình huống | Kết quả thường dùng | Ý nghĩa |
+| Situation | Common Outcome | Meaning |
 | --- | --- | --- |
-| Không có token | `401 Unauthorized` | Request chưa được xác thực |
-| Token sai chữ ký, hết hạn, sai issuer/audience | `401 Unauthorized`, `invalid_token` khi phù hợp | Bearer token không hợp lệ |
-| Token hợp lệ nhưng thiếu scope | `403 Forbidden`, `insufficient_scope` khi phù hợp | Đã xác thực nhưng không đủ quyền |
-| Token đủ scope nhưng không sở hữu resource | `403` hoặc `404` theo policy | Authorization ở cấp tài nguyên từ chối |
+| Missing token | `401 Unauthorized` | Request is unauthenticated |
+| Invalid signature, expired, wrong issuer/audience | `401 Unauthorized`, `invalid_token` when appropriate | Invalid bearer token |
+| Valid token, missing scope | `403 Forbidden`, `insufficient_scope` when appropriate | Authenticated but lacks permissions |
+| Sufficient scope, does not own resource | `403` or `404` per policy | Rejected by resource-level authorization |
 
-Cấu trúc `WWW-Authenticate` và response body cần theo API contract. Không nên phụ thuộc vào nội dung lỗi nội bộ của một phiên bản framework nếu nội dung đó không thuộc hợp đồng công khai; hãy kiểm tra status, challenge và các trường cần thiết.
+`WWW-Authenticate` structure and response bodies must follow the API contract. Avoid coupling tests to internal error wording of a specific framework version if that wording is not part of the public contract; assert status codes, challenges, and required fields.
 
-## 13. Mẫu test plan cho một resource server
+## 13. Sample Test Plan for a Resource Server
 
-Trước khi chạy suite, ghi lại phiên bản framework, cấu hình issuer/audience, cách ánh xạ authority, nguồn JWKS, clock skew và cache policy. Mẫu plan sau có thể dùng để review độ bao phủ:
+Before running the suite, document the framework version, issuer/audience configuration, authority mapping rules, JWKS source, clock skew, and cache policy. The sample plan below can be used to review coverage:
 
-| Nhóm | Test tối thiểu | Tiêu chí đạt |
+| Group | Minimum Tests | Passing Criteria |
 | --- | --- | --- |
-| HTTP bearer flow | Token hợp lệ qua Authorization header | Request đi qua decoder thật và trả kết quả |
-| Signature | Chữ ký sai, thuật toán cấm | Bị từ chối |
-| Trust | Issuer sai, `kid` lạ | Bị từ chối |
-| Audience | Đúng API, sai API | Chỉ token đúng target được chấp nhận |
-| Time | Hết hạn, chưa hiệu lực, clock skew | Kết quả đúng ranh giới đã cấu hình |
-| Claims | Thiếu claim, sai kiểu | Bị từ chối theo profile |
-| Authorization | Đủ scope, thiếu scope | Cho phép đúng endpoint; thiếu quyền bị chặn |
-| Resource ownership | Sai tenant hoặc owner | Không lộ dữ liệu và không có side effect |
-| JWKS | Rotation, timeout, 5xx, malformed | Refresh và fail-closed đúng policy |
-| Observability | Audit/log/error | Không lộ token hoặc secret |
-| Repeatability | Clock và key test xác định | Suite chạy ổn định, không phụ thuộc production |
+| HTTP bearer flow | Valid token via Authorization header | Request traverses real decoder and returns expected result |
+| Signature | Invalid signature, disallowed algorithm | Rejected |
+| Trust | Wrong issuer, unknown `kid` | Rejected |
+| Audience | Matching API, wrong API | Only tokens targeting the right API are accepted |
+| Time | Expired, not yet valid, clock skew | Outcome matches configured boundaries |
+| Claims | Missing claim, wrong type | Rejected per profile |
+| Authorization | Sufficient scope, missing scope | Allowed on permitted endpoints; insufficient privileges blocked |
+| Resource ownership | Wrong tenant or owner | No data leaked and no side effects |
+| JWKS | Rotation, timeout, 5xx, malformed | Refresh and fail-closed per policy |
+| Observability | Audit/logs/errors | No token or secret leaked |
+| Repeatability | Deterministic test clock and keys | Suite runs reliably, independent of production |
 
-Một suite tốt có cả test thành công và thất bại, kiểm tra response lẫn trạng thái dữ liệu. Với các test key rotation hoặc cache, nên chạy tuần tự theo kịch bản rõ ràng để tránh test song song làm thay đổi JWKS fixture của nhau.
+A good suite covers both passing and failing tests, checking responses as well as data state. For key rotation or caching tests, run sequentially in explicit scenarios so parallel tests do not mutate each other's JWKS fixtures.
 
-## 14. Những sai lầm thường gặp
+## 14. Common Mistakes
 
-**Chỉ dùng `jwt()` trong tất cả test.** Test chứng minh authorization mapping nhưng không kiểm tra chữ ký, issuer, audience hoặc JWKS. Bổ sung integration test gửi JWT đã ký qua bearer header.
+**Using only `jwt()` across all tests.** Tests prove authorization mapping but do not check signature, issuer, audience, or JWKS. Add integration tests sending signed JWTs via the bearer header.
 
-**Mock `JwtDecoder` rồi kết luận resource server xác minh JWT an toàn.** Mock bỏ qua thành phần đang cần kiểm tra. Giữ decoder thật và chỉ giả lập JWKS HTTP server.
+**Mocking `JwtDecoder` and concluding the resource server validates JWTs safely.** Mocking bypasses the exact component under test. Keep the real decoder and mock only the JWKS HTTP server.
 
-**Chỉ kiểm tra chữ ký.** JWT có chữ ký đúng vẫn có thể sai issuer, audience, thời hạn hoặc token type. Bổ sung validator theo access token profile.
+**Checking only the signature.** A JWT with a valid signature can still have the wrong issuer, audience, expiration, or token type. Add validators matching the access token profile.
 
-**Không kiểm tra audience.** Token cấp cho API A có thể được chấp nhận tại API B nếu resource server chỉ kiểm tra issuer và chữ ký. Phải có audience validator và test sai audience.
+**Skipping audience validation.** A token issued for API A could be accepted at API B if the resource server checks only issuer and signature. Always attach an audience validator and test wrong audiences.
 
-**Dùng issuer/JWKS production trong CI.** Test phụ thuộc mạng, khóa và trạng thái bên ngoài. Dựng test issuer/JWKS cục bộ, override cấu hình và chặn kết nối ngoài nếu cần.
+**Using production issuer/JWKS in CI.** Tests depend on external network, keys, and state. Run local test issuer/JWKS, override configuration, and block outbound calls if needed.
 
-**Tắt filter chain trong test để tiện gọi controller.** Test đó không còn kiểm tra resource server. Chỉ tắt security trong test controller không thuộc phạm vi kiểm chứng này.
+**Disabling the filter chain in tests to call controllers easily.** Those tests no longer test the resource server. Only disable security in controller tests outside this verification scope.
 
-**Kiểm tra status nhưng không kiểm tra side effect.** Request bị từ chối vẫn có thể đã ghi dữ liệu nếu authorization được đặt sai vị trí. Xác minh repository/database và service invocation.
+**Asserting status codes without checking side effects.** A rejected request might still have written data if authorization is misplaced. Verify repository/database state and service invocations.
 
-**Không kiểm tra key rotation và cache.** Ứng dụng có thể từ chối token mới hợp lệ hoặc tiếp tục chấp nhận key đã bị loại ngoài khoảng overlap. Kiểm tra JWKS refresh và cache behavior.
+**Ignoring key rotation and caching.** The application could reject valid new tokens or keep accepting removed keys past the overlap window. Test JWKS refresh and cache behavior.
 
-## 15. Checklist nghiệm thu
+## 15. Acceptance Checklist
 
-- [ ] Test chạy qua HTTP và bearer authentication filter thực tế.
-- [ ] JWT được ký bằng private test key; public key nằm trong JWKS test.
-- [ ] Decoder thật xác minh chữ ký và thuật toán allowlist.
-- [ ] Issuer, audience, `exp`, `nbf` và claim theo profile được kiểm tra.
-- [ ] Có test sai chữ ký, `kid` lạ, token malformed và token hết hạn.
-- [ ] Có test scope/authority và phân biệt `401` với `403`.
-- [ ] Có test tenant/resource ownership và không phát sinh side effect khi bị từ chối.
-- [ ] Có test JWKS rotation, cache, timeout và HTTP 5xx.
-- [ ] Không gọi issuer/JWKS production trong CI.
-- [ ] Không mock decoder trong nhóm test xác minh JWT thật.
-- [ ] Log, trace và response không làm lộ token hoặc secret.
-- [ ] Test có thể chạy lặp lại bằng khóa và thời gian xác định.
+- [ ] Tests execute over HTTP and the real bearer authentication filter.
+- [ ] JWTs are signed with a test private key; public keys reside in test JWKS.
+- [ ] Real decoder verifies signatures and enforces the algorithm allowlist.
+- [ ] Issuer, audience, `exp`, `nbf`, and profile claims are checked.
+- [ ] Tests cover invalid signature, unknown `kid`, malformed tokens, and expired tokens.
+- [ ] Tests cover scopes/authorities and distinguish `401` from `403`.
+- [ ] Tests cover tenant/resource ownership and confirm no side effects on rejection.
+- [ ] Tests cover JWKS rotation, caching, timeouts, and HTTP 5xx.
+- [ ] No production issuer/JWKS calls occur in CI.
+- [ ] Decoder is not mocked in the real JWT validation test group.
+- [ ] Logs, traces, and responses do not leak tokens or secrets.
+- [ ] Tests are repeatable using deterministic keys and time.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-**1. Vì sao integration test resource server cần gửi JWT qua Authorization header?**
+**1. Why must resource server integration tests send JWTs in the Authorization header?**
 
-Để request đi qua bearer authentication filter, JWT decoder và các validator thật. Tạo principal trực tiếp có thể bỏ qua bước xác minh token.
+So requests pass through the real bearer authentication filter, JWT decoder, and validators. Injecting a principal directly bypasses token validation.
 
-**2. Token có chữ ký đúng và issuer đúng nhưng audience là `billing-api` có được `orders-api` chấp nhận không?**
+**2. Is a token with a valid signature and valid issuer but audience `billing-api` accepted by `orders-api`?**
 
-Không, nếu policy yêu cầu audience `orders-api`. Chữ ký và issuer không chứng minh token được phát hành cho resource server hiện tại.
+No, if policy requires audience `orders-api`. Signature and issuer alone do not prove the token was issued for the current resource server.
 
-**3. Vì sao cần kiểm thử scope riêng với chữ ký?**
+**3. Why should scopes be tested separately from signatures?**
 
-Chữ ký hợp lệ chỉ xác nhận token toàn vẹn và nguồn phát hành; scope quyết định quyền. Token hợp lệ nhưng thiếu scope thường phải được xác thực thành công rồi bị authorization từ chối.
+A valid signature only confirms token integrity and issuer; scopes govern permissions. A valid token lacking required scopes should authenticate successfully and then be denied by authorization.
 
-**4. JWKS server trả lỗi thì resource server có thể cho request tiếp tục không?**
+**4. If the JWKS server returns an error, may the resource server let requests proceed?**
 
-Không thể chấp nhận token mới nếu không có public key đáng tin để xác minh. Nếu cache còn key hợp lệ, hành vi phụ thuộc cache policy; khi không xác minh được, phải fail-closed.
+It cannot accept new tokens without a trusted public key to verify them. If the cache holds a valid key, behavior depends on cache policy; when verification is impossible, it must fail closed.
 
-**5. Có thể chỉ dùng `jwt()` của Spring Security Test để nghiệm thu resource server không?**
+**5. Can Spring Security Test's `jwt()` alone be used to sign off on a resource server?**
 
-Không. Nó hữu ích cho test authorization mapping, nhưng không thay thế integration test dùng signed JWT và decoder thật.
+No. It is useful for testing authorization mapping, but does not replace integration tests using signed JWTs and the real decoder.
 
-**6. Test key rotation cần xác minh điều gì?**
+**6. What must key rotation tests verify?**
 
-Resource server nhận key mới, chọn đúng `kid`, duy trì key cũ trong khoảng overlap được phép, và ngừng tin key cũ theo chính sách sau khi rotation hoàn tất.
+That the resource server picks up the new key, selects the right `kid`, keeps the old key during the allowed overlap window, and stops trusting the old key per policy after rotation completes.
 
-## Tài liệu chuẩn tham khảo
+## Reference Standards
 
-- [RFC 7519 – JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): cấu trúc token và các claim registered như `iss`, `sub`, `aud`, `exp`, `nbf`, `iat`.
-- [RFC 8725 – JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): xác minh thuật toán, issuer, audience và các rủi ro JWT.
-- [RFC 9068 – JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): profile access token JWT.
-- [RFC 6750 – OAuth 2.0 Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750): bearer header, `invalid_token` và `insufficient_scope`.
-- [RFC 8414 – OAuth 2.0 Authorization Server Metadata](https://www.rfc-editor.org/rfc/rfc8414): metadata của authorization server.
-- [OpenID Connect Discovery 1.0](https://openid.net/specs/openid-connect-discovery-1_0.html): discovery metadata và JWKS URI.
-- [Spring Security – OAuth 2.0 Resource Server JWT](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/jwt.html): cấu hình resource server và JWT decoder.
-- [Spring Security – Testing OAuth 2.0](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/oauth2.html): hỗ trợ test OAuth2/JWT trong MockMvc.
-
+- [RFC 7519 – JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): token structure and registered claims such as `iss`, `sub`, `aud`, `exp`, `nbf`, `iat`.
+- [RFC 8725 – JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): validating algorithms, issuer, audience, and JWT risks.
+- [RFC 9068 – JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): JWT access token profile.
+- [RFC 6750 – OAuth 2.0 Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750): bearer header, `invalid_token`, and `insufficient_scope`.
+- [RFC 8414 – OAuth 2.0 Authorization Server Metadata](https://www.rfc-editor.org/rfc/rfc8414): authorization server metadata.
+- [OpenID Connect Discovery 1.0](https://openid.net/specs/openid-connect-discovery-1_0.html): discovery metadata and JWKS URI.
+- [Spring Security – OAuth 2.0 Resource Server JWT](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/jwt.html): configuring resource servers and JWT decoders.
+- [Spring Security – Testing OAuth 2.0](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/oauth2.html): OAuth2/JWT testing support in MockMvc.

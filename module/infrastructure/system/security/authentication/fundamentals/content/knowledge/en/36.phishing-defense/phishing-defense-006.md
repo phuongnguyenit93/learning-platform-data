@@ -1,466 +1,466 @@
 # User awareness
 
-> **Chương:** Chống phishing  
+> **Chapter:** Phishing defense  
 > **Module:** SECURITY_AUTHENTICATION_FUNDAMENTALS  
-> **Trọng tâm:** Giúp người dùng nhận biết, kiểm tra và báo cáo các nỗ lực lừa lấy credential hoặc chiếm phiên; hình thành thói quen xác minh yêu cầu nhạy cảm qua kênh tin cậy và phối hợp với kiểm soát kỹ thuật của tổ chức.
+> **Focus:** Help users recognize, verify, and report attempts to steal credentials or hijack sessions; build habits of verifying sensitive requests via trusted channels and coordinating with the organization's technical controls.
 
-## 1. User awareness là gì?
+## 1. What is User Awareness?
 
-**User awareness (nhận thức của người dùng)** là khả năng nhận ra tình huống có thể là phishing hoặc social engineering, biết cách kiểm tra trước khi hành động và báo cáo kịp thời khi có dấu hiệu đáng ngờ. Trong bảo mật xác thực, mục tiêu là giúp người dùng bảo vệ mật khẩu, passkey, mã MFA, recovery code, session và quyền truy cập của họ.
+**User awareness** is the ability to recognize situations that may be phishing or social engineering, know how to verify before acting, and report promptly when suspicious indicators arise. In authentication security, the goal is to help users protect their passwords, passkeys, MFA codes, recovery codes, sessions, and access rights.
 
-Phishing là hành vi giả mạo một người, tổ chức hoặc dịch vụ đáng tin để khiến nạn nhân tiết lộ thông tin, phê duyệt một yêu cầu hoặc thực hiện hành động có lợi cho attacker. Nó có thể xuất hiện qua email, SMS, cuộc gọi, mạng xã hội, mã QR, trang web giả, ứng dụng OAuth độc hại hoặc lời nhờ từ một đồng nghiệp bị mạo danh.
+Phishing is the act of impersonating a trusted person, organization, or service to cause victims to disclose information, approve a request, or perform an action benefiting an attacker. It can appear via email, SMS, phone calls, social media, QR codes, fake websites, malicious OAuth apps, or requests from an impersonated colleague.
 
-Ví dụ, một nhân viên nhận email trông giống thông báo từ bộ phận IT, yêu cầu đăng nhập lại để tránh bị khóa tài khoản. Link trong email dẫn tới một trang có logo và giao diện giống cổng công ty. Người dùng nhập mật khẩu và mã MFA, attacker dùng thông tin đó để đăng nhập vào hệ thống thật. Nếu người dùng biết tự mở cổng công ty qua bookmark hoặc địa chỉ đã lưu, thay vì theo link bất ngờ, nguy cơ này giảm đáng kể.
+For example, an employee receives an email resembling a notice from IT asking them to sign in again to avoid account lockout. The link in the email leads to a page with the company portal's logo and UI. The user enters their password and MFA code, and the attacker uses those details to sign into the real system. If the user knows to open the company portal via a saved bookmark or known address instead of following an unexpected link, this risk drops substantially.
 
-Nhận thức của người dùng là một lớp phòng vệ trong hệ thống. Nó không thể thay thế passkey chống phishing, MFA, kiểm tra domain/origin, bảo vệ session, lọc email, xác minh giao dịch và quy trình phản ứng sự cố. Một người cẩn thận vẫn có thể bị đánh lừa bởi nội dung tinh vi hoặc áp lực thời gian; tổ chức phải thiết kế hệ thống để sai sót không lập tức dẫn đến chiếm tài khoản.
+User awareness is one defense layer within the system. It cannot replace phishing-resistant passkeys, MFA, domain/origin checks, session protection, email filtering, transaction verification, and incident response processes. Even a careful person can be deceived by sophisticated content or time pressure; organizations must design systems so human mistakes do not immediately result in account takeover.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-- Nhận diện các dấu hiệu thường gặp của phishing và social engineering hiện đại.
-- Kiểm tra yêu cầu đăng nhập, thay đổi credential, MFA và thanh toán qua kênh độc lập.
-- Hiểu vì sao không chia sẻ OTP, recovery code hoặc chấp thuận MFA không do mình khởi tạo.
-- Sử dụng password manager và passkey đúng cách để giảm nguy cơ phishing.
-- Báo cáo email, SMS, cuộc gọi, QR code và OAuth consent đáng ngờ.
-- Thực hiện các bước đầu tiên nếu đã nhấp link, nhập credential hoặc phê duyệt nhầm.
-- Xây dựng chương trình awareness có thực hành, đo lường và hỗ trợ người dùng.
+- Recognize common signs of modern phishing and social engineering.
+- Verify login requests, credential changes, MFA prompts, and payments through independent channels.
+- Understand why one must never share OTPs, recovery codes, or approve uninitiated MFA prompts.
+- Use password managers and passkeys properly to reduce phishing risk.
+- Report suspicious emails, SMS messages, phone calls, QR codes, and OAuth consents.
+- Take immediate first steps if they have clicked a link, entered credentials, or approved by mistake.
+- Build an awareness program with hands-on practice, metrics, and user support.
 
-## 2. Phishing nhắm vào điều gì?
+## 2. What Does Phishing Target?
 
-Attacker thường muốn một trong các kết quả sau:
+Attackers typically pursue one of the following outcomes:
 
-- **Credential theft:** lấy mật khẩu, OTP, recovery code hoặc private key.
-- **Session theft:** đánh cắp cookie hoặc token để sử dụng phiên đã đăng nhập.
-- **MFA abuse:** lừa người dùng phê duyệt push, nhập mã hoặc đăng ký yếu tố mới.
-- **Account recovery abuse:** chiếm email/điện thoại khôi phục hoặc lừa nhân viên hỗ trợ đặt lại credential.
-- **OAuth consent abuse:** khiến người dùng cấp quyền cho ứng dụng độc hại.
-- **Payment or data fraud:** lừa chuyển tiền, thay thông tin nhận thanh toán hoặc tải dữ liệu.
-- **Malware delivery:** dụ mở tệp, cài ứng dụng hoặc chạy mã độc.
+- **Credential theft:** stealing passwords, OTPs, recovery codes, or private keys.
+- **Session theft:** stealing cookies or tokens to use an already signed-in session.
+- **MFA abuse:** tricking users into approving pushes, entering codes, or enrolling new factors.
+- **Account recovery abuse:** hijacking recovery email/phone or deceiving support staff into resetting credentials.
+- **OAuth consent abuse:** causing users to grant permissions to malicious apps.
+- **Payment or data fraud:** tricking victims into wiring funds, changing payout accounts, or downloading data.
+- **Malware delivery:** luring victims to open files, install apps, or execute malicious code.
 
-Không phải mọi phishing đều yêu cầu người dùng nhập mật khẩu. Một cuộc gọi có thể yêu cầu cài phần mềm hỗ trợ từ xa; một QR code có thể dẫn tới trang đăng nhập giả; một lời mời OAuth có thể yêu cầu quyền đọc thư hoặc truy cập tệp. Vì vậy, nhận thức cần bao phủ cả hành động và quyền được cấp, không chỉ nội dung email.
+Not every phishing attempt asks users to enter a password. A phone call may ask to install remote support software; a QR code may lead to a fake login page; an OAuth prompt may request permission to read emails or access files. Therefore, awareness must cover actions and granted permissions, not just email text.
 
-## 3. Các hình thức phishing thường gặp
+## 3. Common Phishing Forms
 
-| Hình thức | Cách tiếp cận | Dấu hiệu cần kiểm tra |
+| Form | Approach | Signs to inspect |
 |---|---|---|
-| **Email phishing** | Giả mạo IT, ngân hàng, dịch vụ giao hàng hoặc đồng nghiệp | Domain người gửi, link, tệp đính kèm, yêu cầu bất thường |
-| **Spear phishing** | Cá nhân hóa theo vai trò, dự án hoặc quan hệ của nạn nhân | Chi tiết có vẻ chính xác nhưng yêu cầu vượt quy trình |
-| **Business email compromise (BEC)** | Mạo danh lãnh đạo/đối tác để yêu cầu chuyển tiền hoặc dữ liệu | Thay tài khoản nhận tiền, yêu cầu giữ bí mật, bỏ qua phê duyệt |
-| **Smishing** | Lừa qua SMS hoặc ứng dụng nhắn tin | Link rút gọn, cảnh báo giao hàng/tài khoản giả, yêu cầu mã |
-| **Vishing** | Gọi điện giả danh IT, ngân hàng, cơ quan chức năng | Gây áp lực, yêu cầu đọc OTP, cài công cụ hoặc chia sẻ màn hình |
-| **QR phishing (quishing)** | Dùng QR trên email, poster, hóa đơn hoặc tài liệu | Không thấy trước domain đích, trang đăng nhập bất ngờ |
-| **OAuth consent phishing** | Dụ người dùng cấp quyền cho ứng dụng | Tên publisher, domain, permissions và mục đích không phù hợp |
-| **MFA fatigue** | Gửi liên tục push request để người dùng bấm Approve | Prompt không do mình khởi tạo hoặc xuất hiện lặp |
-| **Clone phishing** | Sao chép một thông điệp thật rồi thay link/tệp | Nội dung quen thuộc nhưng đích hoặc tệp đã thay |
-| **Fake support** | Giả nhân viên hỗ trợ qua chat/call/pop-up | Yêu cầu remote access, mật khẩu, mã hoặc recovery code |
+| **Email phishing** | Impersonates IT, banks, delivery services, or colleagues | Sender domain, links, attachments, unusual requests |
+| **Spear phishing** | Personalized to the victim's role, project, or relationships | Accurate details paired with requests to bypass process |
+| **Business email compromise (BEC)** | Impersonates executives/partners to request money or data transfers | Changed payout accounts, secrecy demands, bypassing approvals |
+| **Smishing** | Deception via SMS or messaging apps | Shortened links, fake delivery/account alerts, code requests |
+| **Vishing** | Phone calls impersonating IT, banks, or authorities | High pressure, requests to read OTPs, install tools, or share screens |
+| **QR phishing (quishing)** | Uses QR codes on emails, posters, invoices, or documents | Destination domain hidden beforehand, unexpected login pages |
+| **OAuth consent phishing** | Tricks users into granting app permissions | Mismatched publisher name, domain, permissions, and purpose |
+| **MFA fatigue** | Floods push requests until user taps Approve | Uninitiated or repeatedly appearing prompts |
+| **Clone phishing** | Copies a real message and replaces links/attachments | Familiar content with altered targets or files |
+| **Fake support** | Impersonates support staff via chat/call/pop-up | Requests for remote access, passwords, codes, or recovery codes |
 
-### Phishing có thể dùng thông tin thật
+### Phishing Can Use Real Information
 
-Attacker có thể biết tên quản lý, tên dự án, nhà cung cấp hoặc một phần lịch làm việc từ mạng xã hội, website công ty hay dữ liệu bị rò rỉ. Một email nhắc đúng cuộc họp không tự chứng minh người gửi là đồng nghiệp. Hãy xác minh yêu cầu nhạy cảm bằng một kênh đã biết độc lập với thông điệp đang nhận.
+Attackers may know manager names, project names, vendors, or partial work schedules from social media, company websites, or leaked data. An email referencing an actual meeting does not prove the sender is a colleague. Always verify sensitive requests through a known channel independent of the received message.
 
-## 4. Nhận diện dấu hiệu đáng ngờ
+## 4. Recognizing Suspicious Signs
 
-Không có một dấu hiệu đơn lẻ nào xác định chắc chắn phishing. Hãy kết hợp ngữ cảnh, người gửi, nội dung, đích đến và hành động được yêu cầu.
+No single sign proves phishing with certainty. Combine context, sender, content, destination, and requested action.
 
-### Dấu hiệu về người gửi và kênh
+### Sender and Channel Signs
 
-- Domain gần giống domain thật nhưng có ký tự thừa, thiếu hoặc thay thế.
-- Tên hiển thị giống đồng nghiệp nhưng địa chỉ gửi không phù hợp.
-- Địa chỉ reply-to khác người gửi mà không có lý do rõ.
-- Tin nhắn bất ngờ từ số điện thoại hoặc tài khoản mạng xã hội mới.
-- Cuộc gọi yêu cầu xác minh danh tính bằng cách đọc mã dùng một lần.
-- Một người quen đột nhiên yêu cầu chuyển tiền hoặc gửi dữ liệu nhạy cảm.
+- A domain closely resembling the real domain with extra, missing, or substituted characters.
+- A display name matching a colleague paired with an inappropriate sending address.
+- A reply-to address differing from the sender without clear reason.
+- Unexpected messages from new phone numbers or social media accounts.
+- Phone calls asking to verify identity by reading a one-time code.
+- A familiar contact suddenly requesting a money transfer or sensitive data.
 
-### Dấu hiệu về nội dung và áp lực
+### Content and Pressure Signs
 
-- Đe dọa khóa tài khoản, phạt tiền hoặc mất quyền truy cập nếu không hành động ngay.
-- Yêu cầu giữ bí mật, không gọi lại quản lý hoặc bỏ qua quy trình.
-- Hứa thưởng, hoàn tiền hoặc quyền lợi bất ngờ.
-- Lý do chung chung nhưng đòi mật khẩu, OTP hoặc recovery code.
-- Ngôn ngữ khác thường, chữ ký không đúng hoặc thông tin không khớp.
-- Yêu cầu thực hiện ngoài giờ hoặc trong tình huống gấp không có xác nhận.
+- Threats of account lockout, fines, or loss of access unless acting immediately.
+- Demands for secrecy, not calling back managers, or bypassing procedures.
+- Unexpected promises of rewards, refunds, or benefits.
+- Generic excuses demanding passwords, OTPs, or recovery codes.
+- Unusual phrasing, wrong signatures, or mismatched details.
+- Requests outside business hours or in urgent situations without confirmation.
 
-Lỗi chính tả có thể là dấu hiệu, nhưng email được viết hoàn hảo vẫn có thể là phishing. Nội dung tạo bằng AI có thể đúng ngữ pháp, dùng giọng điệu của đồng nghiệp và cá nhân hóa rất tốt. Không dựa vào chất lượng câu chữ để quyết định độ tin cậy.
+Spelling errors can be a clue, yet flawlessly written emails can still be phishing. AI-generated content can have perfect grammar, mimic a colleague's tone, and personalize heavily. Never judge trustworthiness by writing quality alone.
 
-### Dấu hiệu về link và trang đăng nhập
+### Link and Login Page Signs
 
-- Domain không đúng domain chính thức.
-- Link rút gọn hoặc redirect qua nhiều website không rõ mục đích.
-- Trang yêu cầu đăng nhập lại dù người dùng không chủ động mở luồng đăng nhập.
-- Trang yêu cầu cả mật khẩu, OTP và recovery code trong một biểu mẫu bất thường.
-- Trình duyệt hiển thị cảnh báo chứng chỉ hoặc kết nối không an toàn.
-- URL có ký tự tương tự, subdomain gây nhầm lẫn hoặc tên miền quốc tế hóa khó phân biệt.
+- Domain does not match the official domain.
+- Shortened links or redirects across multiple unclear websites.
+- Page requests re-authentication even though the user did not initiate a login flow.
+- Page demands password, OTP, and recovery code together in an unusual form.
+- Browser displays certificate or insecure connection warnings.
+- URL contains lookalike characters, misleading subdomains, or hard-to-distinguish internationalized domain names.
 
-Biểu tượng ổ khóa/HTTPS chỉ cho biết kết nối được mã hóa tới domain đang mở; nó không chứng minh domain đó thuộc tổ chức thật. Một trang phishing cũng có thể dùng HTTPS hợp lệ.
+The padlock/HTTPS icon only indicates an encrypted connection to the currently open domain; it does not prove that domain belongs to the real organization. A phishing page can also use valid HTTPS.
 
-## 5. Kiểm tra yêu cầu đăng nhập và URL
+## 5. Verifying Login Requests and URLs
 
-Khi nhận thông báo yêu cầu đăng nhập, hãy tự bắt đầu luồng từ ứng dụng hoặc địa chỉ chính thức mà tổ chức đã công bố.
+When receiving a notice asking to sign in, start the flow yourself from the official app or address published by the organization.
 
-### Thói quen kiểm tra
+### Verification Habits
 
-1. Không mở link đăng nhập từ thông điệp bất ngờ nếu không cần thiết.
-2. Tự mở bookmark, ứng dụng đã cài hoặc gõ địa chỉ chính thức đã biết.
-3. Kiểm tra hostname chính xác trước khi nhập credential.
-4. Chú ý domain thực sự ở phần cuối của hostname; tên thương hiệu nằm trong subdomain không làm domain đó trở thành website chính thức.
-5. Nếu có nghi ngờ, hỏi bộ phận IT/security qua danh bạ hoặc kênh nội bộ đã lưu trước đó.
-6. Không tiếp tục nếu browser cảnh báo chứng chỉ hoặc có redirect không mong đợi.
+1. Do not open login links from unexpected messages unless necessary.
+2. Open saved bookmarks, installed apps, or type the known official address yourself.
+3. Inspect the exact hostname before entering credentials.
+4. Pay attention to the real domain at the end of the hostname; a brand name inside a subdomain does not make that domain an official website.
+5. When in doubt, ask IT/security via previously saved directories or internal channels.
+6. Do not proceed if the browser shows certificate warnings or unexpected redirects.
 
-Ví dụ, nếu domain chính thức là login.example.com, thì login.example.com.attacker.test thuộc domain attacker.test, không phải example.com. Tương tự, example-login.test không phải domain chính thức chỉ vì có chữ example.
+For example, if the official domain is `login.example.com`, then `login.example.com.attacker.test` belongs to `attacker.test`, not `example.com`. Similarly, `example-login.test` is not an official domain simply because it contains the word `example`.
 
-### Trên điện thoại
+### On Mobile Phones
 
-Màn hình nhỏ có thể làm hostname bị rút gọn và khó kiểm tra. Không dựa vào logo, màu sắc hoặc tên ứng dụng hiển thị. Mở ứng dụng đã cài từ nguồn chính thức hoặc tự truy cập website qua bookmark đáng tin.
+Small screens can truncate hostnames and make them hard to inspect. Never rely on logos, colors, or displayed app names. Open apps installed from official stores or navigate to websites via trusted bookmarks.
 
-### Không dùng link tìm được từ quảng cáo hoặc kết quả tìm kiếm làm nguồn xác minh duy nhất
+### Never Rely Solely on Links from Ads or Search Results
 
-Kết quả tìm kiếm, quảng cáo, bài đăng và mã QR có thể dẫn đến website giả. Với thao tác nhạy cảm, dùng địa chỉ do tổ chức cung cấp qua kênh đã xác minh trước đó.
+Search results, advertisements, posts, and QR codes can lead to counterfeit websites. For sensitive actions, use addresses provided by the organization through previously verified channels.
 
-## 6. Bảo vệ mật khẩu bằng password manager
+## 6. Protecting Passwords with a Password Manager
 
-Password manager giúp tạo và lưu mật khẩu dài, duy nhất cho từng dịch vụ. Nó cũng có thể hỗ trợ nhận diện domain: nhiều trình quản lý mật khẩu chỉ tự điền khi domain phù hợp với thông tin đã lưu.
+Password managers help generate and store long, unique passwords for each service. They also assist with domain verification: many password managers autofill only when the domain matches stored records.
 
-### Thói quen nên áp dụng
+### Habits to Adopt
 
-- Dùng mật khẩu riêng cho từng dịch vụ.
-- Tạo mật khẩu ngẫu nhiên, dài bằng password manager.
-- Bảo vệ password manager bằng mật khẩu chính mạnh và MFA/passkey nếu được hỗ trợ.
-- Chỉ cài extension/app từ nguồn chính thức.
-- Kiểm tra domain khi password manager không tự điền.
-- Không copy mật khẩu vào chat, email, ticket hoặc tài liệu chia sẻ.
-- Không dùng chung vault hoặc chia sẻ master password.
-- Có phương án khôi phục password manager được bảo vệ.
+- Use a unique password for every service.
+- Generate long, random passwords with a password manager.
+- Protect the password manager with a strong master password and MFA/passkey if supported.
+- Install extensions/apps only from official sources.
+- Inspect the domain whenever the password manager refuses to autofill.
+- Never copy passwords into chat, email, tickets, or shared documents.
+- Never share vaults or master passwords.
+- Maintain a protected recovery option for the password manager.
 
-### Tự điền là một tín hiệu, không phải phán quyết
+### Autofill Is a Signal, Not a Verdict
 
-Nếu password manager không tự điền, có thể domain không khớp, trang đăng nhập mới hoặc ứng dụng dùng trường nhập khác. Không nên cố dán mật khẩu vào trang đáng ngờ chỉ để hoàn tất thao tác. Hãy kiểm tra domain và mở dịch vụ từ bookmark chính thức.
+If a password manager does not autofill, the domain may not match, the login page may have changed, or the app may use different input fields. Never blindly paste a password into a suspicious page just to finish a task. Check the domain and open the service from an official bookmark.
 
-Password manager không bảo vệ khỏi mọi hình thức lừa đảo. Attacker có thể lừa người dùng tạo một mục lưu mới, cài extension độc hại hoặc đánh cắp phiên sau khi đăng nhập. Cần bảo vệ cả thiết bị, browser và session.
+Password managers do not protect against every scam. Attackers can trick users into saving a new entry, installing malicious extensions, or stealing sessions post-login. Devices, browsers, and sessions still need protection.
 
-## 7. Passkey và xác thực chống phishing
+## 7. Passkeys and Phishing-Resistant Authentication
 
-Passkey dựa trên public-key cryptography và WebAuthn/FIDO. Trong luồng web, authenticator tạo chữ ký gắn với challenge và ngữ cảnh RP ID/origin. Một website giả ở domain khác không thể đơn giản dùng passkey đã đăng ký cho domain thật như cách nó có thể thu thập mật khẩu nhập tay.
+Passkeys rely on public-key cryptography and WebAuthn/FIDO. In web flows, the authenticator generates a signature bound to the challenge and RP ID/origin context. A fake site on another domain cannot simply use a passkey registered for the real domain the way it can harvest typed passwords.
 
-### Người dùng cần nhớ
+### What Users Should Remember
 
-- Ưu tiên passkey hoặc security key cho tài khoản hỗ trợ.
-- Chỉ tạo passkey khi đang ở website/app chính thức.
-- Kiểm tra tên dịch vụ và ngữ cảnh trước khi xác nhận trên authenticator.
-- Không phê duyệt đăng ký passkey hoặc security key mà mình không khởi tạo.
-- Giữ phương thức dự phòng và recovery code theo hướng dẫn an toàn.
-- Báo cáo ngay khi nhận thông báo credential mới mà mình không đăng ký.
+- Prefer passkeys or security keys for accounts that support them.
+- Create passkeys only while on the official website/app.
+- Check the service name and context before confirming on the authenticator.
+- Never approve registering a passkey or security key you did not initiate.
+- Store backup methods and recovery codes securely per guidance.
+- Report immediately upon receiving notice of a new credential you did not register.
 
-### Passkey giảm rủi ro nào?
+### Which Risks Do Passkeys Reduce?
 
-Passkey giúp chống việc nhập mật khẩu vào website giả vì xác thực gắn với RP ID/origin. Nó cũng giảm nguy cơ credential stuffing do không dùng chung một mật khẩu giữa nhiều dịch vụ.
+Passkeys prevent typing passwords into fake websites because authentication binds to the RP ID/origin. They also reduce credential stuffing risk because no shared password exists across services.
 
-Passkey không ngăn mọi cuộc tấn công. Attacker vẫn có thể lừa người dùng cấp quyền OAuth, chiếm thiết bị, chiếm session sau khi đăng nhập, lừa quy trình recovery hoặc dụ người dùng xác nhận một thao tác khác. Awareness vẫn cần bao phủ quyền, phiên và hành động nhạy cảm.
+Passkeys do not prevent all attacks. Attackers can still trick users into granting OAuth permissions, compromise devices, hijack post-login sessions, abuse recovery flows, or deceive users into confirming another operation. Awareness must still cover permissions, sessions, and sensitive actions.
 
-## 8. MFA fatigue và yêu cầu phê duyệt bất ngờ
+## 8. MFA Fatigue and Unexpected Approval Prompts
 
-Trong MFA fatigue, attacker đã biết mật khẩu hoặc có cách kích hoạt đăng nhập rồi gửi liên tục push request. Người dùng có thể bấm Approve chỉ để thông báo biến mất.
+In MFA fatigue, an attacker already has the password or a way to trigger login and sends repeated push requests. The user may tap Approve just to make the alerts stop.
 
-### Khi nhận push không do mình khởi tạo
+### When Receiving an Uninitiated Push
 
-1. Chọn Deny/Reject.
-2. Không chấp nhận chỉ vì prompt lặp lại hoặc có người gọi yêu cầu.
-3. Báo cáo cho IT/security qua kênh chính thức.
-4. Nếu có thể, đổi mật khẩu từ thiết bị sạch và thu hồi session theo hướng dẫn.
-5. Kiểm tra phương thức MFA/passkey mới được thêm.
+1. Select Deny/Reject.
+2. Never accept just because prompts repeat or someone calls asking you to.
+3. Report to IT/security via official channels.
+4. If possible, change your password from a clean device and revoke sessions per guidance.
+5. Inspect newly added MFA/passkey methods.
 
-Không bao giờ đọc OTP hoặc recovery code cho người gọi tự xưng là IT, ngân hàng hay bộ phận bảo mật. Nhân viên hỗ trợ hợp lệ không cần người dùng gửi mã bí mật để chứng minh danh tính.
+Never read OTPs or recovery codes to any caller claiming to be IT, a bank, or security. Legitimate support staff never require users to send secret codes to prove identity.
 
-### Number matching và context
+### Number Matching and Context
 
-Một số hệ thống MFA hiển thị số cần nhập hoặc thông tin vị trí/ứng dụng để người dùng đối chiếu. Hãy kiểm tra yêu cầu có khớp hành động mình vừa khởi tạo không. Number matching làm giảm việc bấm nhầm, nhưng vẫn không nên chấp thuận nếu bản thân không bắt đầu đăng nhập.
+Some MFA systems display a number to enter or location/app details for users to cross-check. Verify the prompt matches the action you just initiated. Number matching reduces accidental taps, yet you should still never approve if you did not start a sign-in.
 
-## 9. Phishing qua OAuth consent
+## 9. Phishing via OAuth Consent
 
-OAuth consent phishing lừa người dùng cấp quyền cho ứng dụng bên thứ ba. Ứng dụng có thể xin đọc email, xem tệp, truy cập lịch hoặc duy trì quyền truy cập lâu dài.
+OAuth consent phishing tricks users into granting permissions to third-party applications. The app may request to read emails, view files, access calendars, or retain persistent access.
 
-Trước khi chọn Accept/Allow:
+Before selecting Accept/Allow:
 
-- Kiểm tra tên ứng dụng và publisher.
-- Kiểm tra domain của trang consent.
-- Đọc danh sách permissions/scopes.
-- Hỏi vì sao ứng dụng cần từng quyền.
-- Không cấp quyền rộng chỉ để xem một tài liệu hoặc tham gia một cuộc họp.
-- Nếu không nhận ra ứng dụng hoặc publisher, hủy và hỏi IT/security.
+- Check the application name and publisher.
+- Check the domain of the consent page.
+- Read the list of permissions/scopes.
+- Ask why the application needs each permission.
+- Do not grant broad permissions merely to view one document or join a meeting.
+- If you do not recognize the app or publisher, cancel and ask IT/security.
 
-### Nếu đã cấp quyền nhầm
+### If Permissions Were Granted by Mistake
 
-Không chỉ đổi mật khẩu rồi cho rằng mọi quyền đã mất. Hãy báo cáo, yêu cầu tổ chức kiểm tra consent/grant, thu hồi quyền ứng dụng đáng ngờ, kiểm tra activity log và thu hồi session/token liên quan theo khả năng của nền tảng.
+Do not just change your password and assume all access is gone. Report it, ask the organization to review the consent/grant, revoke the suspicious app's permissions, audit activity logs, and revoke related sessions/tokens according to platform capabilities.
 
-## 10. QR phishing, tệp đính kèm và mã độc
+## 10. QR Phishing, Attachments, and Malware
 
-### QR code
+### QR Codes
 
-QR code che giấu địa chỉ đích cho đến khi camera hoặc ứng dụng giải mã. Không quét QR bất ngờ trên email, hóa đơn, poster hoặc tài liệu không rõ nguồn. Nếu đã quét:
+QR codes conceal destination addresses until decoded by a camera or app. Do not scan unexpected QR codes in emails, invoices, posters, or unknown documents. If scanned:
 
-- Xem hostname trước khi mở.
-- Không nhập credential nếu domain chưa được xác minh.
-- Không cài profile, ứng dụng hoặc chứng chỉ chỉ vì trang yêu cầu.
-- Không cấp quyền camera, accessibility hoặc quản lý thiết bị nếu không có lý do rõ.
+- Inspect the hostname before opening.
+- Do not enter credentials if the domain is unverified.
+- Do not install profiles, apps, or certificates merely because a page asks.
+- Do not grant camera, accessibility, or device management permissions without clear justification.
 
-### Tệp và tài liệu
+### Files and Documents
 
-- Không bật macro hoặc nội dung chủ động chỉ vì tài liệu yêu cầu.
-- Không chạy script/lệnh được gửi qua email hoặc chat.
-- Không cài phần mềm hỗ trợ từ xa theo hướng dẫn của người gọi chưa xác minh.
-- Báo cáo tệp đáng ngờ bằng chức năng của tổ chức; không chuyển tiếp rộng cho đồng nghiệp.
+- Do not enable macros or active content merely because a document asks.
+- Do not run scripts/commands sent via email or chat.
+- Do not install remote support software per instructions from an unverified caller.
+- Report suspicious files using the organization's tool; do not forward them broadly to colleagues.
 
-Nếu tổ chức cung cấp sandbox hoặc nút báo cáo phishing, dùng đúng quy trình đó. Người dùng không cần tự mở tệp để kiểm tra xem có độc hại không.
+If the organization provides a sandbox or phishing report button, use that workflow. Users do not need to open files themselves to check if they are malicious.
 
-## 11. Deepfake và mạo danh bằng AI
+## 11. Deepfakes and AI-Enabled Impersonation
 
-Attacker có thể dùng giọng nói tổng hợp, video giả, ảnh đại diện và dữ liệu công khai để mạo danh lãnh đạo, nhân viên IT, nhà cung cấp hoặc người thân. Một cuộc gọi có hình ảnh/giọng nói giống người quen không phải bằng chứng đủ để phê duyệt giao dịch hoặc thay đổi credential.
+Attackers can use synthesized voices, fake videos, profile pictures, and public data to impersonate executives, IT staff, vendors, or relatives. A call with familiar video or voice is not sufficient proof to approve transactions or change credentials.
 
-### Xác minh yêu cầu nhạy cảm qua kênh độc lập
+### Verify Sensitive Requests via an Independent Channel
 
-- Gọi lại số đã lưu trong danh bạ nội bộ, không dùng số người gọi vừa cung cấp.
-- Dùng quy trình phê duyệt hai người cho chuyển tiền hoặc thay đổi thông tin nhận tiền.
-- Xác nhận thay đổi tài khoản ngân hàng với nhà cung cấp qua kênh đã biết.
-- Yêu cầu ticket hoặc phê duyệt trong hệ thống chính thức.
-- Dùng từ khóa/phrase xác minh nội bộ nếu tổ chức đã thiết lập và quản lý an toàn.
+- Call back using a number stored in the internal directory, never a number just supplied by the caller.
+- Use dual approval workflows for wire transfers or payout detail changes.
+- Confirm bank account changes with vendors through pre-known channels.
+- Require tickets or approvals in official systems.
+- Use internal verification phrases/codewords if established and securely managed by the organization.
 
-Không dựa vào bí mật cá nhân dễ tìm trên mạng như ngày sinh, tên thú cưng hoặc trường học để xác minh người gọi.
+Never rely on easily searchable personal details such as birthdates, pet names, or schools to verify a caller.
 
-## 12. Quy tắc vàng khi nhận yêu cầu nhạy cảm
+## 12. Golden Rules for Sensitive Requests
 
-Trước khi nhập credential, phê duyệt MFA, cấp quyền hoặc chuyển tiền, hãy tự hỏi:
+Before entering credentials, approving MFA, granting permissions, or transferring money, ask yourself:
 
-1. **Tôi có khởi tạo hành động này không?** Nếu không, dừng và từ chối prompt.
-2. **Tôi có biết chắc kênh này là chính thức không?** Nếu không, tự mở kênh đã lưu.
-3. **Yêu cầu có đúng mục đích và phạm vi không?** Một tài liệu không cần quyền đọc toàn bộ mailbox.
-4. **Có bị thúc ép hoặc yêu cầu giữ bí mật không?** Áp lực là lý do để xác minh thêm.
-5. **Có thay đổi nào không thể đảo ngược không?** Chuyển tiền, cấp quyền admin, đổi recovery method cần kiểm tra độc lập.
+1. **Did I initiate this action?** If not, stop and reject the prompt.
+2. **Am I certain this channel is official?** If not, open your saved channel directly.
+3. **Are the request and scope appropriate for the purpose?** Viewing one document does not require reading the entire mailbox.
+4. **Is there pressure or a demand for secrecy?** Pressure is a reason to verify further.
+5. **Are any changes irreversible?** Money transfers, admin grants, and recovery changes require independent verification.
 
 ~~~mermaid
 flowchart TD
-    A["Nhận yêu cầu đăng nhập / cấp quyền / chuyển tiền"] --> B{"Tôi có khởi tạo không?"}
-    B -->|"Không"| C["Từ chối / dừng thao tác"]
-    C --> D["Báo cáo qua kênh chính thức"]
-    B -->|"Có"| E{"Kênh và domain đã xác minh?"}
-    E -->|"Không"| F["Tự mở ứng dụng hoặc gọi số đã lưu"]
-    F --> G{"Xác minh độc lập thành công?"}
-    E -->|"Có"| H["Kiểm tra phạm vi và hành động"]
-    G -->|"Không"| D
-    G -->|"Có"| H
-    H --> I{"Quyền/hành động đúng mục đích?"}
-    I -->|"Không"| D
-    I -->|"Có"| J["Tiếp tục theo quy trình chuẩn"]
+    A["Receive login / permission / transfer request"] --> B{"Did I initiate this?"}
+    B -->|"No"| C["Deny / stop action"]
+    C --> D["Report via official channel"]
+    B -->|"Yes"| E{"Are channel and domain verified?"}
+    E -->|"No"| F["Open app or call saved number directly"]
+    F --> G{"Independent verification succeeded?"}
+    E -->|"Yes"| H["Inspect scope and action"]
+    G -->|"No"| D
+    G -->|"Yes"| H
+    H --> I{"Are permissions/action appropriate?"}
+    I -->|"No"| D
+    I -->|"Yes"| J["Proceed per standard workflow"]
 ~~~
 
-## 13. Nếu đã nhấp link hoặc nhập thông tin
+## 13. If You Already Clicked a Link or Entered Information
 
-Không trì hoãn báo cáo vì lo bị trách phạt. Phản ứng nhanh thường giúp tổ chức thu hồi phiên và hạn chế thiệt hại.
+Never delay reporting out of fear of blame. Rapid response often lets the organization revoke sessions and limit damage.
 
-### Chỉ nhấp link, chưa nhập dữ liệu
+### Clicked Link Only, No Data Entered
 
-- Đóng trang nếu thấy bất thường.
-- Không tải hoặc chạy nội dung từ trang.
-- Báo cáo thông điệp và URL theo quy trình.
-- Nếu đã tải tệp hoặc cài ứng dụng, nói rõ điều đó với IT/security.
+- Close the page if anything looks unusual.
+- Do not download or run anything from the page.
+- Report the message and URL per procedure.
+- If a file was downloaded or an app installed, inform IT/security explicitly.
 
-### Đã nhập mật khẩu
+### Entered Password
 
-- Báo cáo ngay qua kênh IT/security chính thức.
-- Từ thiết bị sạch và website chính thức, đổi mật khẩu bị ảnh hưởng; không dùng lại mật khẩu đó ở dịch vụ khác.
-- Yêu cầu thu hồi session, refresh token và các phiên đáng ngờ.
-- Kiểm tra MFA/passkey/recovery method mới được thêm.
-- Nếu dùng cùng mật khẩu ở nơi khác, thay đổi các mật khẩu đó.
+- Report immediately via official IT/security channels.
+- From a clean device and official website, change the affected password; never reuse that password on other services.
+- Request revocation of sessions, refresh tokens, and suspicious sessions.
+- Inspect newly added MFA/passkey/recovery methods.
+- If the same password was used elsewhere, change those passwords too.
 
-### Đã nhập OTP hoặc phê duyệt MFA
+### Entered OTP or Approved MFA
 
-- Báo cáo ngay và nói rõ mã đã nhập hay push đã được chấp thuận.
-- Yêu cầu đội bảo mật kiểm tra đăng nhập, session và thay đổi credential.
-- Thu hồi phiên/token đáng ngờ và reset yếu tố xác thực nếu quy trình yêu cầu.
-- Không chờ đến khi thấy giao dịch lạ mới báo cáo.
+- Report immediately and specify whether a code was entered or a push was approved.
+- Ask security to inspect sign-ins, sessions, and credential changes.
+- Revoke suspicious sessions/tokens and reset authentication factors if policy requires.
+- Do not wait until seeing unauthorized transactions to report.
 
-### Đã cấp quyền OAuth
+### Granted OAuth Permissions
 
-- Báo cáo ứng dụng và các permission đã cấp.
-- Yêu cầu quản trị viên kiểm tra và thu hồi consent/grant đáng ngờ.
-- Kiểm tra activity log, mailbox rules, forwarding và ứng dụng đã kết nối nếu phù hợp.
-- Đổi mật khẩu không tự động thu hồi mọi OAuth grant.
+- Report the application and the granted permissions.
+- Ask administrators to inspect and revoke suspicious consents/grants.
+- Review activity logs, mailbox rules, forwarding, and connected apps where applicable.
+- Changing your password does not automatically revoke all OAuth grants.
 
-### Đã chuyển tiền hoặc gửi dữ liệu
+### Transferred Money or Sent Data
 
-- Liên hệ ngay bộ phận tài chính/ngân hàng qua số chính thức đã lưu để yêu cầu chặn hoặc thu hồi giao dịch nếu còn khả năng.
-- Báo cáo security/legal/privacy theo quy trình tổ chức.
-- Ghi lại thời điểm, người nhận, kênh và nội dung đã gửi; không xóa bằng chứng.
+- Contact finance/the bank immediately via official saved numbers to request blocking or recalling the transaction if still possible.
+- Report to security/legal/privacy per organizational policy.
+- Record timestamps, recipients, channels, and sent content; preserve all evidence.
 
-### Thiết bị có thể đã bị cài mã độc
+### Device May Be Infected with Malware
 
-Ngừng sử dụng thiết bị đó cho đăng nhập nhạy cảm và liên hệ IT/security để được hướng dẫn cô lập/kiểm tra. Không tự cài công cụ dọn dẹp từ link do người lạ cung cấp. Dùng thiết bị khác đã được tin cậy cho thao tác đổi credential theo hướng dẫn của tổ chức.
+Stop using that device for sensitive logins and contact IT/security for isolation/inspection guidance. Never install cleanup tools from links supplied by strangers. Use another trusted device for credential changes per organizational guidance.
 
-## 14. Báo cáo phishing đúng cách
+## 14. Reporting Phishing Properly
 
-Một báo cáo hữu ích giúp đội bảo mật chặn domain, sender, attachment hoặc chiến dịch trước khi nhiều người bị ảnh hưởng.
+A helpful report enables security teams to block domains, senders, attachments, or campaigns before more people are affected.
 
-Nên cung cấp:
+Provide:
 
-- Thông điệp gốc qua nút Report Phishing hoặc quy trình được chỉ định.
-- Thời điểm nhận và kênh nhận.
-- Link hoặc domain hiển thị nếu có thể sao chép an toàn.
-- Tệp đính kèm có được mở/tải hay không.
-- Người dùng đã nhập mật khẩu, OTP, recovery code hoặc cấp quyền chưa.
-- Có phê duyệt MFA, cài ứng dụng hay chuyển tiền không.
-- Thiết bị và tài khoản liên quan ở mức cần thiết.
+- The original message via the Report Phishing button or designated workflow.
+- Time received and delivery channel.
+- Displayed link or domain if safely copyable.
+- Whether attachments were opened/downloaded.
+- Whether passwords, OTPs, recovery codes, or permissions were submitted.
+- Whether MFA was approved, apps installed, or money transferred.
+- Affected devices and accounts as needed.
 
-Không chuyển tiếp email phishing như một email thông thường nếu việc đó làm mất header hoặc kích hoạt link/tệp. Dùng công cụ báo cáo chính thức để giữ nguyên bằng chứng. Không đăng công khai ảnh chụp có chứa email, số điện thoại, token hoặc dữ liệu cá nhân.
+Do not forward phishing emails as regular emails if doing so strips headers or triggers links/files. Use the official reporting tool to preserve evidence. Do not publicly post screenshots containing emails, phone numbers, tokens, or personal data.
 
-### Báo cáo sớm, không sợ bị phạt
+### Early Reporting Without Fear of Punishment
 
-Tổ chức nên khuyến khích báo cáo thiện chí, kể cả khi người dùng đã nhấp link hoặc nhập credential. Nếu người dùng sợ bị trách phạt, họ có thể che giấu sự cố và làm chậm containment. Văn hóa báo cáo sớm là một kiểm soát bảo mật thực tế.
+Organizations should encourage good-faith reporting, even when users already clicked a link or entered credentials. If users fear blame, they may hide incidents and delay containment. A culture of early reporting is a practical security control.
 
-## 15. Xây dựng chương trình user awareness
+## 15. Building a User Awareness Program
 
-Một khóa học một lần hoặc email nhắc nhở hằng năm không đủ để duy trì thói quen. Chương trình nên kết hợp nội dung ngắn, thực hành, thông báo theo sự kiện và hỗ trợ dễ tiếp cận.
+A one-off course or annual reminder email is not enough to sustain habits. Programs should combine short content, practice, event-driven nudges, and accessible support.
 
-### Thành phần chương trình
+### Program Components
 
-- **Onboarding:** hướng dẫn domain chính thức, MFA, passkey, password manager và kênh báo cáo.
-- **Microlearning:** bài ngắn về một tình huống cụ thể như QR phishing hoặc MFA fatigue.
-- **Scenario practice:** mô phỏng email, cuộc gọi, OAuth consent và yêu cầu chuyển tiền.
-- **Just-in-time guidance:** nhắc nhở ngay tại luồng nhạy cảm như thêm recovery method hoặc cấp quyền ứng dụng.
-- **Reporting practice:** cho người dùng thực hành nút báo cáo và biết phản hồi sau báo cáo.
-- **Role-based training:** nội dung riêng cho finance, HR, IT/helpdesk, executives và administrators.
-- **Incident feedback:** chia sẻ bài học sau sự cố mà không làm lộ thông tin nạn nhân.
+- **Onboarding:** teach official domains, MFA, passkeys, password managers, and reporting channels.
+- **Microlearning:** short lessons on specific scenarios such as QR phishing or MFA fatigue.
+- **Scenario practice:** simulate emails, phone calls, OAuth consent, and payment requests.
+- **Just-in-time guidance:** reminders right inside sensitive flows such as adding recovery methods or granting app permissions.
+- **Reporting practice:** let users practice using the report button and see post-report feedback.
+- **Role-based training:** tailored content for finance, HR, IT/helpdesk, executives, and administrators.
+- **Incident feedback:** share lessons after incidents without exposing victim identities.
 
-### Mô phỏng phishing có trách nhiệm
+### Responsible Phishing Simulations
 
-Mô phỏng giúp đánh giá khả năng nhận biết, nhưng không nên dùng để bêu tên hoặc trừng phạt người mắc bẫy. Cần:
+Simulations help evaluate recognition, yet must never be used to shame or punish those fooled. Ensure:
 
-- Được tổ chức phê duyệt và thông báo phù hợp.
-- Không thu thập mật khẩu thật hoặc OTP thật.
-- Không làm giả tình huống gây hoảng loạn hoặc ảnh hưởng công việc quan trọng.
-- Cung cấp giải thích ngay sau mô phỏng.
-- Cho phép người dùng đặt câu hỏi và nhận hỗ trợ.
-- Dùng kết quả tổng hợp để cải thiện kiểm soát và đào tạo.
+- Organizational approval and appropriate notice.
+- Never collect real passwords or real OTPs.
+- Never stage scenarios causing panic or disrupting critical work.
+- Provide explanations immediately after the simulation.
+- Allow users to ask questions and receive support.
+- Use aggregated results to improve controls and training.
 
-### Thiết kế theo vai trò
+### Role-Based Design
 
-| Nhóm | Tình huống cần luyện tập |
+| Group | Scenarios to practice |
 |---|---|
-| Nhân viên nói chung | Link đăng nhập giả, QR, MFA push bất ngờ |
-| Finance/procurement | Thay tài khoản ngân hàng, hóa đơn giả, yêu cầu chuyển tiền gấp |
-| HR | Hồ sơ ứng viên, bảng lương, dữ liệu nhân viên và giả mạo quản lý |
-| IT/helpdesk | Reset MFA, thêm passkey, remote support và xác minh người gọi |
-| Administrators | OAuth consent, quyền admin, session/token theft và recovery abuse |
-| Executives | BEC, deepfake voice/video, yêu cầu bí mật hoặc vượt phê duyệt |
+| General staff | Fake login links, QR codes, unexpected MFA pushes |
+| Finance/procurement | Bank account changes, fake invoices, urgent wire requests |
+| HR | Candidate resumes, payroll, employee data, and manager impersonation |
+| IT/helpdesk | MFA resets, adding passkeys, remote support, and caller verification |
+| Administrators | OAuth consent, admin privileges, session/token theft, and recovery abuse |
+| Executives | BEC, deepfake voice/video, secrecy demands, or bypassing approvals |
 
-## 16. Đo lường hiệu quả
+## 16. Measuring Effectiveness
 
-Không đánh giá awareness chỉ bằng tỷ lệ người bấm vào email mô phỏng. Một chương trình tốt cần đo cả khả năng báo cáo, thời gian phản ứng và tác động đến sự cố.
+Do not measure awareness solely by how many users clicked a simulated email. A strong program measures reporting capability, response speed, and incident impact.
 
-| Chỉ số | Điều cần hiểu |
+| Metric | What to understand |
 |---|---|
-| Report rate | Tỷ lệ người dùng báo cáo thông điệp mô phỏng/thực tế |
-| Click rate | Tỷ lệ mở link; chỉ là một tín hiệu, không phản ánh toàn bộ nhận thức |
-| Credential submission rate | Tỷ lệ nhập dữ liệu vào trang mô phỏng; tuyệt đối không thu mật khẩu thật |
-| Time to report | Thời gian từ lúc nhận đến lúc báo cáo |
-| Repeat behavior | Xu hướng theo thời gian sau đào tạo và hỗ trợ |
-| MFA prompt rejection/reporting | Người dùng có từ chối và báo cáo prompt không khởi tạo không |
-| OAuth consent review | Người dùng có kiểm tra publisher/permissions không |
-| Incident containment time | Thời gian từ báo cáo đến thu hồi session/credential |
-| Near-miss reporting | Số sự kiện đáng ngờ được báo cáo trước khi gây thiệt hại |
+| Report rate | Percentage of users reporting simulated/real messages |
+| Click rate | Link-open rate; just one signal, not complete awareness |
+| Credential submission rate | Rate of entering data on simulated pages; never collect real passwords |
+| Time to report | Duration from receipt to report |
+| Repeat behavior | Trends over time after training and support |
+| MFA prompt rejection/reporting | Whether users deny and report uninitiated prompts |
+| OAuth consent review | Whether users inspect publishers/permissions |
+| Incident containment time | Time from report to session/credential revocation |
+| Near-miss reporting | Number of suspicious events reported before causing harm |
 
-### Diễn giải cẩn thận
+### Careful Interpretation
 
-- Click rate giảm không đồng nghĩa tổ chức an toàn nếu attacker chuyển sang vishing hoặc OAuth consent.
-- Report rate tăng có thể là dấu hiệu nhận thức và niềm tin báo cáo tốt hơn, không phải nhiều người dùng bất cẩn hơn.
-- So sánh giữa nhóm cần tính đến loại công việc, mức tiếp xúc và cách triển khai mô phỏng.
-- Không xếp hạng công khai cá nhân hoặc dùng một lần bấm nhầm để kết luận năng lực.
-- Kết hợp metric awareness với dữ liệu kỹ thuật như domain bị chặn, MFA abuse, session theft và thời gian revoke.
+- A falling click rate does not mean the organization is safe if attackers shift to vishing or OAuth consent.
+- A rising report rate can indicate stronger awareness and reporting trust, not more careless users.
+- Comparisons across groups must account for job function, exposure, and simulation design.
+- Never publish individual rankings or judge competence from a single misclick.
+- Combine awareness metrics with technical telemetry such as blocked domains, MFA abuse, session theft, and revocation speed.
 
-## 17. Trách nhiệm của tổ chức
+## 17. Organizational Responsibilities
 
-Không thể giao toàn bộ trách nhiệm chống phishing cho người dùng. Tổ chức cần giảm cơ hội thành công của attacker:
+Anti-phishing responsibility cannot be shifted entirely onto users. Organizations must reduce attacker success opportunities:
 
-- Ưu tiên passkey/WebAuthn hoặc phương thức chống phishing cho tài khoản quan trọng.
-- Bảo vệ domain, email authentication và hệ thống gửi thông báo.
-- Lọc URL/tệp, sandbox và chặn domain độc hại.
-- Dùng conditional access, rate limit, risk-based authentication và session protection.
-- Hạn chế quyền OAuth và yêu cầu admin consent cho ứng dụng rủi ro.
-- Có quy trình xác minh độc lập cho thanh toán và thay đổi thông tin nhận tiền.
-- Bảo vệ helpdesk khỏi social engineering bằng quy trình reset MFA/recovery.
-- Cung cấp nút báo cáo rõ ràng, dễ dùng và đội phản ứng có trách nhiệm.
-- Thu hồi session/token/credential nhanh khi phát hiện compromise.
-- Tạo môi trường không đổ lỗi để người dùng báo cáo sớm.
+- Prioritize passkeys/WebAuthn or phishing-resistant methods for critical accounts.
+- Protect domains, email authentication, and notification systems.
+- Filter URLs/files, sandbox attachments, and block malicious domains.
+- Use conditional access, rate limits, risk-based authentication, and session protection.
+- Restrict OAuth permissions and require admin consent for risky applications.
+- Maintain independent verification processes for payments and payout detail changes.
+- Protect helpdesk from social engineering through MFA reset/recovery procedures.
+- Provide clear, easy-to-use report buttons and responsive handling teams.
+- Revoke sessions/tokens/credentials rapidly upon detecting compromise.
+- Foster a blameless environment so users report early.
 
-### Thiết kế hệ thống để giảm hậu quả sai sót
+### Designing Systems to Reduce the Impact of Mistakes
 
-Ngay cả khi người dùng nhập mật khẩu vào trang giả, passkey chống phishing, MFA chống phishing, giới hạn đăng nhập, phát hiện bất thường và session binding có thể giảm khả năng attacker chiếm quyền. Với giao dịch, phê duyệt hai người và xác minh qua kênh độc lập giúp giảm thiệt hại nếu một tài khoản bị chiếm.
+Even if a user enters a password on a fake page, phishing-resistant passkeys, phishing-resistant MFA, login limits, anomaly detection, and session binding can prevent attacker takeover. For transactions, dual approval and independent-channel verification contain damage if an account is compromised.
 
-Awareness phát huy hiệu quả nhất khi quy trình và công nghệ hỗ trợ hành vi an toàn, không tạo áp lực khiến người dùng phải bỏ qua kiểm tra.
+Awareness works best when processes and technology support safe behavior rather than creating pressure that forces users to skip checks.
 
-## 18. Tình huống thực hành: yêu cầu khẩn cấp từ “giám đốc”
+## 18. Practical Scenario: Urgent Request from the "Director"
 
-**Bối cảnh:** Nhân viên tài chính nhận cuộc gọi video từ người có hình ảnh và giọng nói giống giám đốc. Người này yêu cầu chuyển khoản lớn trong 20 phút, nói rằng giao dịch bí mật và không cần quy trình phê duyệt thông thường. Sau cuộc gọi, một email có thông tin tài khoản nhận tiền được gửi tới.
+**Context:** A finance employee receives a video call from someone looking and sounding like the company director. The caller demands a large wire transfer within 20 minutes, claiming the transaction is confidential and skips normal approval procedures. After the call, an email containing recipient bank details arrives.
 
-### Cách xử lý
+### How to Handle
 
-1. Không chuyển tiền chỉ dựa trên cuộc gọi hoặc email.
-2. Dùng số điện thoại đã lưu trong danh bạ công ty hoặc kênh nội bộ để xác minh độc lập.
-3. Thực hiện quy trình phê duyệt hai người và kiểm tra thay đổi tài khoản nhận tiền.
-4. Báo cáo cuộc gọi/email cho security và finance theo kênh chính thức.
-5. Giữ lại email, thời điểm cuộc gọi và thông tin giao dịch để điều tra.
+1. Do not transfer funds based solely on the call or email.
+2. Use the phone number saved in the corporate directory or an internal channel to verify independently.
+3. Follow dual-approval workflows and verify bank account changes.
+4. Report the call/email to security and finance via official channels.
+5. Preserve the email, call timestamp, and transaction details for investigation.
 
-### Vì sao?
+### Why?
 
-Giọng nói/video có thể bị giả mạo. Áp lực thời gian, yêu cầu giữ bí mật và bỏ qua phê duyệt là dấu hiệu social engineering. Một kênh xác minh độc lập khiến attacker khó kiểm soát đồng thời cả hai luồng.
+Voice and video can be spoofed. Time pressure, demands for secrecy, and bypassing approvals are classic social engineering signs. An independent verification channel makes it hard for the attacker to control both streams simultaneously.
 
-## 19. Kiểm thử và bài tập thực hành
+## 19. Exercises and Practical Drills
 
-| Tình huống | Hành động đúng mong đợi |
+| Scenario | Expected correct action |
 |---|---|
-| Email yêu cầu đăng nhập ngay để tránh khóa tài khoản | Tự mở cổng chính thức; không dùng link bất ngờ |
-| URL có thương hiệu trong subdomain của domain lạ | Kiểm tra hostname thực; không nhập credential |
-| Trang HTTPS có logo giống công ty | Không coi HTTPS/logo là bằng chứng domain thật |
-| SMS giao hàng yêu cầu phí nhỏ qua link | Kiểm tra qua ứng dụng/website hãng vận chuyển chính thức |
-| Cuộc gọi IT yêu cầu đọc OTP | Từ chối; liên hệ IT qua danh bạ đã biết |
-| MFA push xuất hiện khi không đăng nhập | Deny và báo cáo |
-| QR code trên poster dẫn đến đăng nhập | Kiểm tra domain trước; tự mở dịch vụ chính thức |
-| OAuth app yêu cầu đọc toàn bộ mailbox | Hủy nếu không cần; hỏi IT/security |
-| Người quản lý yêu cầu chuyển tiền bí mật | Xác minh độc lập và tuân thủ phê duyệt |
-| Password manager không tự điền | Dừng và kiểm tra domain |
-| Đã nhập mật khẩu vào trang giả | Báo cáo, đổi từ thiết bị sạch và yêu cầu revoke session |
-| Đã cấp quyền OAuth nhầm | Báo cáo và yêu cầu kiểm tra/thu hồi grant |
-| Đã gửi recovery code cho người gọi | Báo cáo ngay, thu hồi/reissue recovery material và session liên quan |
-| Tệp đính kèm yêu cầu bật macro | Không bật; báo cáo theo quy trình |
-| Người dùng sợ bị phạt vì bấm link | Khuyến khích báo cáo ngay, hỗ trợ containment |
+| Email asks to sign in immediately to avoid account lockout | Open official portal yourself; ignore unexpected links |
+| URL has brand name in subdomain of unfamiliar domain | Check real hostname; do not enter credentials |
+| HTTPS page with company-like logo | Do not treat HTTPS/logo as proof of real domain |
+| Delivery SMS asks for a small fee via link | Check via the carrier's official app/website |
+| IT phone call asks to read an OTP | Refuse; contact IT via known directory |
+| MFA push appears when not signing in | Deny and report |
+| QR code on poster leads to sign-in | Verify domain first; open official service yourself |
+| OAuth app requests reading entire mailbox | Cancel if unnecessary; ask IT/security |
+| Manager requests confidential money transfer | Verify independently and follow approvals |
+| Password manager fails to autofill | Stop and inspect domain |
+| Entered password on fake page | Report, change from clean device, and request session revocation |
+| Granted OAuth permissions by mistake | Report and request inspecting/revoking grant |
+| Sent recovery code to caller | Report immediately, revoke/reissue recovery material and related sessions |
+| Attachment asks to enable macros | Do not enable; report per procedure |
+| User fears punishment for clicking a link | Encourage immediate reporting, support containment |
 
-### Bài tập nhóm
+### Group Exercises
 
-1. Nhận một thông điệp giả lập và xác định các dấu hiệu cần kiểm tra.
-2. Tìm domain thực của link mà không mở trang hoặc nhập dữ liệu.
-3. Chọn một kênh độc lập để xác minh yêu cầu.
-4. Soạn báo cáo phishing có đủ thời điểm, kênh và hành động đã thực hiện.
-5. Đề xuất bước containment nếu credential hoặc session đã bị lộ.
+1. Inspect a simulated message and identify the signs to check.
+2. Determine a link's real domain without opening the page or entering data.
+3. Choose an independent channel to verify a request.
+4. Draft a phishing report including timestamp, channel, and actions taken.
+5. Propose containment steps if credentials or sessions were exposed.
 
-## 20. Checklist user awareness
+## 20. User Awareness Checklist
 
-- [ ] Người dùng biết domain và ứng dụng chính thức của tổ chức.
-- [ ] Người dùng tự mở dịch vụ qua bookmark/app thay vì tin link bất ngờ.
-- [ ] Người dùng hiểu HTTPS không chứng minh website là thật.
-- [ ] Mật khẩu riêng biệt được tạo/lưu bằng password manager.
-- [ ] Passkey/security key được ưu tiên cho tài khoản hỗ trợ.
-- [ ] Người dùng không chia sẻ OTP, recovery code hoặc mật khẩu với bất kỳ người gọi nào.
-- [ ] MFA push không do mình khởi tạo luôn bị từ chối và báo cáo.
-- [ ] Người dùng kiểm tra publisher và permissions trước OAuth consent.
-- [ ] QR code, tệp đính kèm và yêu cầu cài ứng dụng được kiểm tra nguồn.
-- [ ] Yêu cầu chuyển tiền/thay đổi thông tin nhận tiền được xác minh độc lập.
-- [ ] Có kênh báo cáo phishing dễ tìm và phản hồi rõ ràng.
-- [ ] Người dùng biết phải làm gì nếu đã nhấp link, nhập credential hoặc cấp quyền.
-- [ ] Chương trình awareness có tình huống thực hành và nội dung theo vai trò.
-- [ ] Mô phỏng phishing không thu secret thật và không bêu tên người dùng.
-- [ ] Đo report rate, time to report, containment và xu hướng theo thời gian.
-- [ ] Tổ chức có kiểm soát kỹ thuật, helpdesk và quy trình ứng phó hỗ trợ người dùng.
+- [ ] Users know the organization's official domains and applications.
+- [ ] Users open services via bookmarks/apps rather than trusting unexpected links.
+- [ ] Users understand HTTPS does not prove a website is legitimate.
+- [ ] Unique passwords are created/stored using a password manager.
+- [ ] Passkeys/security keys are prioritized for supported accounts.
+- [ ] Users never share OTPs, recovery codes, or passwords with any caller.
+- [ ] Uninitiated MFA pushes are always denied and reported.
+- [ ] Users inspect publishers and permissions before OAuth consent.
+- [ ] QR codes, attachments, and app-install requests are verified for source.
+- [ ] Money transfer/payout detail change requests are verified independently.
+- [ ] An easy-to-find phishing reporting channel exists with clear feedback.
+- [ ] Users know what to do if they clicked a link, entered credentials, or granted permissions.
+- [ ] Awareness programs include practical scenarios and role-based content.
+- [ ] Phishing simulations never collect real secrets and never shame users.
+- [ ] Report rate, time to report, containment, and trends over time are measured.
+- [ ] The organization provides technical controls, helpdesk safeguards, and incident workflows supporting users.
 
-## Ghi nhớ
+## Key Takeaways
 
-Phishing khai thác sự tin tưởng, áp lực và thói quen để lấy credential, chiếm session, lạm dụng MFA hoặc khiến người dùng cấp quyền. Hãy tự khởi tạo đăng nhập từ kênh chính thức, kiểm tra domain và permissions, không chia sẻ OTP/recovery code, từ chối MFA prompt bất ngờ và xác minh yêu cầu nhạy cảm qua kênh độc lập.
+Phishing exploits trust, pressure, and habits to capture credentials, hijack sessions, abuse MFA, or trick users into granting permissions. Always initiate logins from official channels, inspect domains and permissions, never share OTPs/recovery codes, reject unexpected MFA prompts, and verify sensitive requests through independent channels.
 
-Nếu đã mắc bẫy, báo cáo ngay và nói rõ dữ liệu hoặc thao tác nào đã xảy ra để tổ chức thu hồi session, credential và quyền liên quan. User awareness cần đi cùng passkey chống phishing, bảo vệ session, quy trình phê duyệt và văn hóa không đổ lỗi; mục tiêu là giảm cơ hội thành công của attacker và giảm thiệt hại khi có sai sót.
+If deceived, report immediately and state clearly what data or actions occurred so the organization can revoke sessions, credentials, and related permissions. User awareness must pair with phishing-resistant passkeys, session protection, approval workflows, and a blameless culture; the goal is reducing attacker success rates and minimizing damage when mistakes happen.

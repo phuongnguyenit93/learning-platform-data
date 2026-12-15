@@ -1,10 +1,10 @@
-# Fuzz query parser — kiểm thử độ bền và tính nhất quán của query trong xác thực HMAC
+# Fuzzing the Query Parser — Testing Query Robustness and Consistency in HMAC Authentication
 
-## 1. Vì sao query parser là một bề mặt tấn công?
+## 1. Why Is the Query Parser an Attack Surface?
 
-Trong module `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`, client và server dùng **shared secret** để tạo và xác minh chữ ký HMAC cho HTTP request. Một hợp đồng ký thường chứa HTTP method, URI (path và query), các header được chọn, timestamp/nonce và digest của body. Phần query đặc biệt nhạy cảm: nhiều chuỗi ký tự khác nhau có thể cùng biểu thị một tập tham số, hoặc **bị các tầng xử lý hiểu thành những tập tham số khác nhau**.
+In the `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION` module, the client and server use a **shared secret** to generate and verify HMAC signatures for HTTP requests. A signing contract typically includes the HTTP method, URI (path and query), selected headers, timestamp/nonce, and body digest. The query portion is especially sensitive: many different character sequences can represent the same parameter set, or **be interpreted as different parameter sets by different processing layers**.
 
-Ví dụ, các request sau có thể đi qua gateway, framework và business code theo những cách khác nhau:
+For example, the following requests can traverse the gateway, framework, and business code in different ways:
 
 ~~~http
 GET /v1/orders?user=alice&role=viewer HTTP/1.1
@@ -14,84 +14,84 @@ GET /v1/orders?redirect=%252Fadmin HTTP/1.1
 GET /v1/orders?search=hello+world HTTP/1.1
 ~~~
 
-Nếu lớp xác minh HMAC ký theo một phiên bản của query, còn controller sử dụng phiên bản khác, attacker có thể tìm được request **được xác thực nhưng có ý nghĩa nghiệp vụ khác với dữ liệu đã ký**. Các lớp có thể vô tình giải mã `%xx` hai lần, đổi `+` thành dấu cách, bỏ tham số trùng lặp, chọn giá trị đầu/cuối hoặc diễn giải dấu `;` thành dấu phân tách.
+If the HMAC verification layer signs one version of the query while the controller uses another version, an attacker may find a request that **authenticates successfully yet carries a different business meaning from the signed data**. Layers may inadvertently decode `%xx` twice, turn `+` into a space, drop duplicate parameters, choose the first/last value, or treat `;` as a delimiter.
 
-**Fuzz query parser** là kỹ thuật tự động đưa vào query parser nhiều đầu vào hợp lệ, bất thường và sai định dạng để phát hiện crash, xử lý không nhất quán, vượt giới hạn tài nguyên và sai lệch giữa những cách diễn giải. Trong bối cảnh HMAC, trọng tâm an ninh là: **request được chấp nhận phải có một ý nghĩa tham số duy nhất, nhất quán với canonical request mà HMAC bảo vệ**.
+**Fuzzing the query parser** is the technique of automatically feeding the query parser a wide range of valid, anomalous, and malformed inputs to uncover crashes, inconsistent handling, resource exhaustion, and discrepancies between interpretations. In an HMAC context, the security focus is: **an accepted request must have a single parameter meaning, consistent with the canonical request protected by HMAC**.
 
-Bài này thuộc chương **Security testing**. Sau khi học, người học có thể:
+This lesson belongs to the **Security testing** chapter. After studying it, learners will be able to:
 
-- Định nghĩa rõ một hợp đồng parse/canonicalize query, bao gồm điều kiện từ chối.
-- Tạo corpus và fuzz harness có thể chạy lại nhờ seed cố định.
-- Viết property/invariant test cho tính ổn định của canonicalization, giới hạn tài nguyên và duplicate keys.
-- Kiểm thử sự nhất quán giữa HTTP gateway, Spring/Spring Security, HMAC verifier và handler nghiệp vụ.
-- Phân biệt xác thực bằng HMAC, chống replay bằng timestamp/nonce và phân quyền sau xác thực.
+- Clearly define a query parsing/canonicalization contract, including rejection conditions.
+- Build a corpus and a fuzz harness that are reproducible via a fixed seed.
+- Write property/invariant tests for canonicalization stability, resource bounds, and duplicate keys.
+- Test consistency across the HTTP gateway, Spring/Spring Security, HMAC verifier, and business handler.
+- Distinguish HMAC authentication, timestamp/nonce replay protection, and post-authentication authorization.
 
-## 2. Threat model: attacker điều khiển những gì?
+## 2. Threat Model: What Does the Attacker Control?
 
-Giả sử attacker có thể tự gửi HTTP request với request-target tùy ý đến endpoint công khai. Attacker **không biết shared secret** của client khác, nhưng có thể thử query được encode bất thường hoặc phát lại một request từng được ký hợp lệ. Ở một hệ thống có client hợp lệ nhưng bị lạm dụng, attacker thậm chí có thể tạo request có chữ ký đúng cho query do mình chọn. Vì vậy lỗi parser vẫn quan trọng kể cả khi phần HMAC dùng thuật toán mật mã chính xác.
+Assume an attacker can send HTTP requests with an arbitrary request-target to a public endpoint. The attacker **does not know the shared secret** of other clients, but can try unusually encoded queries or replay a previously validly signed request. In a system with a legitimate but abused client, the attacker might even obtain a validly signed request for a query of their choosing. Therefore, parser bugs matter even when the HMAC uses a sound cryptographic algorithm.
 
-| Nhóm đầu vào | Ví dụ | Lỗi cần tìm |
+| Input group | Example | Bugs to look for |
 |---|---|---|
-| Thứ tự tham số | `b=2&a=1` / `a=1&b=2` | Canonicalization không nhất quán |
-| Khóa trùng lặp | `role=user&role=admin` | HTTP parameter pollution; first-wins/last-wins |
-| Trùng sau decode | `role=user&%72ole=admin` | Bypass kiểm tra duplicate trước khi decode |
-| Percent-encoding | `x=%2F`, `x=%2f`, `x=%252F` | Decode sai số lần; chữ ký không khớp |
-| Dấu cộng và khoảng trắng | `q=a+b`, `q=a%20b`, `q=a%2Bb` | Nhầm URI query với form encoding |
-| Phân tách | `a=1;b=2`, `x=%26y%3D2` | Một tầng xem `;`/`&`/`=` là delimiter khác tầng kia |
-| Chuỗi sai | `x=%`, `x=%G0`, `x=%C0%AF` | Exception không kiểm soát, UTF-8 không hợp lệ |
-| Ký tự điều khiển | `x=%00`, `x=%0D%0Aadmin` | Header/log injection, khác cách xử lý |
-| Empty/missing | `x=`, `x`, `&x=1` | Hợp đồng mơ hồ về tham số rỗng |
-| Đầu vào lớn | 5.000 ký tự, hàng nghìn cặp `a=b` | CPU/memory amplification, DoS |
-| Unicode | `q=%C3%A9`, `q=e%CC%81` | Chuẩn hóa Unicode không thống nhất |
-| Gateway rewrite | thay thứ tự query, decode trước khi forward | Verifier và handler thấy dữ liệu khác nhau |
+| Parameter order | `b=2&a=1` / `a=1&b=2` | Inconsistent canonicalization |
+| Duplicate keys | `role=user&role=admin` | HTTP parameter pollution; first-wins/last-wins |
+| Duplicate after decoding | `role=user&%72ole=admin` | Bypassing duplicate checks performed before decoding |
+| Percent-encoding | `x=%2F`, `x=%2f`, `x=%252F` | Wrong number of decodes; signature mismatch |
+| Plus and space | `q=a+b`, `q=a%20b`, `q=a%2Bb` | Confusing URI query with form encoding |
+| Delimiters | `a=1;b=2`, `x=%26y%3D2` | One layer treats `;`/`&`/`=` as a delimiter differently from another |
+| Malformed strings | `x=%`, `x=%G0`, `x=%C0%AF` | Unhandled exceptions, invalid UTF-8 |
+| Control characters | `x=%00`, `x=%0D%0Aadmin` | Header/log injection, divergent handling |
+| Empty/missing | `x=`, `x`, `&x=1` | Ambiguous contract for empty parameters |
+| Large inputs | 5,000 characters, thousands of `a=b` pairs | CPU/memory amplification, DoS |
+| Unicode | `q=%C3%A9`, `q=e%CC%81` | Inconsistent Unicode normalization |
+| Gateway rewrite | reorders query, decodes before forwarding | Verifier and handler observe different data |
 
-Mục tiêu fuzz không chỉ là "không bị lỗi 500". Một parser trả 200 cho mọi input nhưng làm mất tham số hoặc tự sửa query theo nhiều cách cũng có thể tạo lỗ hổng liên quan đến HMAC và phân quyền.
+The goal of fuzzing is not merely "no 500 errors." A parser that returns 200 for every input while silently dropping parameters or rewriting queries in multiple ways can still create HMAC and authorization vulnerabilities.
 
-## 3. Cố định hợp đồng query trước khi fuzz
+## 3. Locking Down the Query Contract Before Fuzzing
 
-**Không có một thuật toán canonical query chung đúng cho mọi API.** Mỗi hệ thống phải thống nhất phiên bản hợp đồng giữa client, verifier, gateway và handler. Ví dụ phía dưới chọn chính sách **strict, fail-closed** để minh họa; hãy điều chỉnh cho API thực tế trước khi áp dụng.
+**There is no single canonical query algorithm valid for every API.** Each system must agree on a contract version across the client, verifier, gateway, and handler. The example below adopts a **strict, fail-closed** policy for illustration; adapt it to your real API before applying it.
 
-| Quy tắc của ví dụ | Chính sách |
+| Example rule | Policy |
 |---|---|
-| Đầu vào parser | `rawQuery`, không chứa ký tự `?` đầu chuỗi; `null`/chuỗi rỗng biểu thị không có tham số |
-| Mã hóa trên wire | Chỉ nhận ký tự ASCII thô thuộc nhóm unreserved, dấu `+` trong value hoặc chuỗi escape `%HH` |
-| Phân tách | `&` giữa các cặp; bắt buộc `=` giữa khóa và giá trị; `k=` hợp lệ, `k` không hợp lệ |
-| Khóa | Sau giải mã phải thuộc `[A-Za-z0-9_.~-]+`, dài không quá 128 byte |
-| Giá trị | Có thể rỗng, UTF-8 hợp lệ, dài không quá 1.024 byte sau giải mã |
-| Dấu `+` | **Dấu cộng thật**, không phải dấu cách; canonical thành `%2B` |
-| Percent-encoding | Decode **đúng một lần**; `%2f` và `%2F` cùng thành `%2F` |
-| Ký tự điều khiển | Từ chối byte 0x00–0x1F và 0x7F sau giải mã |
-| Khóa trùng | Từ chối sau decode, kể cả `a` và `%61` |
-| Chuẩn hóa Unicode | Giữ nguyên code point; **không** áp dụng NFC/NFD ngầm |
-| Sắp xếp | Sort khóa sau khi canonical encode; vì khóa duy nhất nên không có thứ tự trùng |
-| Giới hạn | Raw query tối đa 4.096 ký tự ASCII, tối đa 64 cặp, canonical output tối đa 4.096 ký tự |
+| Parser input | `rawQuery`, without a leading `?`; `null`/empty string indicates no parameters |
+| Wire encoding | Accepts only raw ASCII unreserved characters, `+` in values, or `%HH` escape sequences |
+| Delimiters | `&` between pairs; `=` required between key and value; `k=` is valid, `k` is invalid |
+| Keys | After decoding, must match `[A-Za-z0-9_.~-]+` and be at most 128 bytes |
+| Values | May be empty, valid UTF-8, at most 1,024 bytes after decoding |
+| Plus sign `+` | **Literal plus**, not a space; canonicalized as `%2B` |
+| Percent-encoding | Decoded **exactly once**; `%2f` and `%2F` both become `%2F` |
+| Control characters | Reject bytes `0x00–0x1F` and `0x7F` after decoding |
+| Duplicate keys | Reject after decoding, including `a` and `%61` |
+| Unicode normalization | Preserve code points; **do not** implicitly apply NFC/NFD |
+| Sorting | Sort keys after canonical encoding; because keys are unique, there is no tie-breaking order |
+| Limits | Raw query at most 4,096 ASCII characters, at most 64 pairs, canonical output at most 4,096 characters |
 
-Ở ví dụ này, parser giữ nguyên giá trị có ý nghĩa nhưng sắp xếp các **khóa duy nhất**. Với ứng dụng mà thứ tự tham số có ý nghĩa, hợp đồng phải giữ thứ tự hoặc từ chối dạng không hỗ trợ; không được tự ý sắp xếp.
+In this example, the parser preserves meaningful values while sorting **unique keys**. For applications where parameter order is significant, the contract must preserve order or reject unsupported forms; never sort arbitrarily.
 
-Các trường hợp điển hình:
+Typical cases:
 
-| Query đầu vào | Canonical query hoặc kết quả |
+| Input query | Canonical query or outcome |
 |---|---|
 | `b=2&a=1` | `a=1&b=2` |
 | `x=%7e` | `x=~` |
 | `q=hello+world` | `q=hello%2Bworld` |
 | `q=hello%20world` | `q=hello%20world` |
 | `x=%2f` | `x=%2F` |
-| `x=%252F` | `x=%252F` (không decode lần hai) |
-| `q=%C3%A9` | `q=%C3%A9` (UTF-8 hợp lệ) |
-| `x=` | `x=` (giá trị rỗng hợp lệ) |
-| `x` | **REJECT**: thiếu dấu bằng |
-| `a=1&%61=2` | **REJECT**: khóa `a` trùng sau decode |
-| `role=user&role=admin` | **REJECT**: tham số trùng |
-| `x=%C0%AF` | **REJECT**: UTF-8 không hợp lệ |
-| `x=%0D%0A` | **REJECT**: ký tự điều khiển |
-| `x=é` | **REJECT**: ký tự non-ASCII phải được percent-encode |
+| `x=%252F` | `x=%252F` (not decoded a second time) |
+| `q=%C3%A9` | `q=%C3%A9` (valid UTF-8) |
+| `x=` | `x=` (empty value is valid) |
+| `x` | **REJECT**: missing equals sign |
+| `a=1&%61=2` | **REJECT**: duplicate key `a` after decoding |
+| `role=user&role=admin` | **REJECT**: duplicate parameter |
+| `x=%C0%AF` | **REJECT**: invalid UTF-8 |
+| `x=%0D%0A` | **REJECT**: control character |
+| `x=é` | **REJECT**: non-ASCII characters must be percent-encoded |
 
-Một số hệ thống cố ý dùng repeated keys để biểu diễn array. Khi đó phải định nghĩa cụ thể cách ký **và cách handler tiêu thụ tất cả giá trị**. Chính sách từ chối duplicate trong ví dụ giúp loại bỏ rủi ro verifier xem hai giá trị, nhưng controller chỉ lấy giá trị đầu hoặc cuối.
+Some systems intentionally use repeated keys to represent arrays. In that case, you must specify exactly how they are signed **and how the handler consumes all values**. The duplicate-rejection policy in the example eliminates the risk of the verifier inspecting two values while the controller reads only the first or last.
 
-### Ranh giới với path, body và những header khác
+### Boundaries with Path, Body, and Other Headers
 
-`rawQuery` chỉ là **một phần** của canonical request. HTTP method, path, host/header đã ký, body digest, timestamp và nonce có quy tắc riêng. Không được để query parser tự xử lý `..` trong path, xóa slash hoặc làm thay đổi body bytes. Ví dụ về chuỗi ký đã thống nhất có thể là:
+`rawQuery` is only **one part** of the canonical request. The HTTP method, path, signed host/headers, body digest, timestamp, and nonce each have their own rules. Do not let the query parser resolve `..` in the path, strip slashes, or alter body bytes. An example agreed signing string might look like:
 
 ~~~text
 <UPPERCASE_HTTP_METHOD>
@@ -102,11 +102,11 @@ Một số hệ thống cố ý dùng repeated keys để biểu diễn array. K
 <LOWERCASE_HEX_SHA256_OF_BODY>
 ~~~
 
-Các dòng nối bằng byte LF, encode UTF-8; HMAC-SHA256 được tính trên **đúng byte chuỗi ký**. Ví dụ này minh họa ranh giới; format thực tế cần được version hóa, có test vector độc lập giữa client và server.
+Lines are joined with LF bytes and UTF-8 encoded; HMAC-SHA256 is computed over the **exact signing string bytes**. This example illustrates the boundary; a real format should be versioned with independent test vectors shared between client and server.
 
-## 4. Parser Java 17 dùng để xây fuzz oracle
+## 4. A Java 17 Parser for Building the Fuzz Oracle
 
-Code tham chiếu sau giới hạn kích thước trước khi tạo cấu trúc tạm, decode percent bằng byte, kiểm tra UTF-8 nghiêm ngặt, kiểm tra duplicate **sau** decode rồi mới sinh canonical query. Mọi input vi phạm hợp đồng trả về `BadQueryException`, để HTTP adapter chuyển thành lỗi client phù hợp thay vì phát sinh 500.
+The following reference code enforces size limits before allocating temporary structures, byte-decodes percent escapes, strictly validates UTF-8, checks duplicates **after** decoding, and then emits the canonical query. Any contract violation throws `BadQueryException`, allowing the HTTP adapter to map it to an appropriate client error rather than a 500.
 
 **`QueryCanonicalizer.java`**
 
@@ -157,14 +157,14 @@ public final class QueryCanonicalizer {
         for (String item : items) {
             int separator = item.indexOf('=');
             if (separator <= 0) {
-                // Cấm key-only, empty key và empty segment (&&, & cuối).
+                // Disallow key-only, empty key, and empty segments (&&, trailing &).
                 throw new BadQueryException("expected_key_equals_value");
             }
 
             String decodedKey = decode(item.substring(0, separator), 128);
             String decodedValue = decode(item.substring(separator + 1), 1024);
 
-            // Policy: key chỉ dùng unreserved ASCII, value có thể là UTF-8.
+            // Policy: keys allow only unreserved ASCII; values may be UTF-8.
             if (!decodedKey.matches("[A-Za-z0-9_.~-]+")) {
                 throw new BadQueryException("invalid_parameter_key");
             }
@@ -175,7 +175,7 @@ public final class QueryCanonicalizer {
             pairs.add(new Pair(encode(decodedKey), encode(decodedValue)));
         }
 
-        // Khóa duy nhất: đảo thứ tự cặp không đổi canonical query.
+        // Unique keys: permuting pair order does not alter canonical query.
         pairs.sort(Comparator.comparing(Pair::key));
         StringJoiner result = new StringJoiner("&");
         for (Pair pair : pairs) {
@@ -206,11 +206,11 @@ public final class QueryCanonicalizer {
                 bytes.write((hi << 4) | lo);
                 i += 3;
             } else if (c < 128 && (isUnreserved(c) || c == '+')) {
-                // '+' giữ nguyên là plus; không dùng form-url-decoder.
+                // Keep '+' as literal plus; do not use form-url-decoder.
                 bytes.write(c);
                 i++;
             } else {
-                // Bao gồm raw non-ASCII, dấu ;, #, ?, space, raw '='.
+                // Includes raw non-ASCII, ';', '#', '?', space, raw '='.
                 throw new BadQueryException("disallowed_raw_character");
             }
 
@@ -269,39 +269,39 @@ public final class QueryCanonicalizer {
 }
 ~~~
 
-Với query `b=2&a=1`, parser tạo canonical `a=1&b=2`. Với `a=1&%61=2`, cả `a` và `%61` đều decode thành `a`, vì thế bị từ chối. Với `x=%252F`, decode một lần tạo chuỗi ký tự `%2F`, sau đó encode lại thành `%252F`: dữ liệu không bị âm thầm đổi thành dấu slash.
+Given `b=2&a=1`, the parser produces `a=1&b=2`. Given `a=1&%61=2`, both `a` and `%61` decode to `a`, so it is rejected. Given `x=%252F`, decoding once yields the literal characters `%2F`, which re-encodes back to `%252F`: the data is not silently turned into a slash.
 
-**Giới hạn của mẫu:** Đây là policy minh họa cho một API chấp nhận unique keys; chỉ dùng parser này khi lớp framework, route và business code có cùng cách diễn giải. `String` Java ở đây biểu diễn raw ASCII query đã trích xuất đúng cách từ request target. Hệ thống có thể cần xử lý cấp byte trực tiếp nếu HTTP stack biến đổi request-target trước khi ứng dụng nhìn thấy.
+**Limitations of this sample:** This is an illustrative policy for an API that accepts unique keys; use this parser only when the framework, routing, and business code layers share the same interpretation. Java `String` here represents the raw ASCII query properly extracted from the request target. A system may need byte-level handling directly if the HTTP stack transforms the request-target before the application sees it.
 
-## 5. Các bất biến cần fuzz
+## 5. Invariants to Fuzz
 
-Fuzz hiệu quả cần oracle rõ ràng: test phải biết điều kiện nào là **luôn đúng**, thay vì chỉ kiểm tra không crash.
+Effective fuzzing needs a clear oracle: tests must know what conditions **always hold**, rather than merely checking for no crashes.
 
-**Bất biến A — tổng quát và an toàn:** mọi input đều đi đến một trong hai kết quả: canonical query hợp lệ hoặc `BadQueryException` đã kiểm soát. Không có `NullPointerException`, `ArrayIndexOutOfBoundsException`, lỗi giải mã lọt lên thành HTTP 500 hoặc tiêu thụ tài nguyên không giới hạn.
+**Invariant A — totality and safety:** every input ends in one of two outcomes: a valid canonical query or a controlled `BadQueryException`. No `NullPointerException`, `ArrayIndexOutOfBoundsException`, decoding failure leaking as an HTTP 500, or unbounded resource consumption.
 
-**Bất biến B — idempotence:** với query được chấp nhận, canonical hóa kết quả thêm lần nữa không làm thay đổi dữ liệu:
+**Invariant B — idempotence:** for any accepted query, canonicalizing the result again does not alter the data:
 
 \[
 C(C(q)) = C(q)
 \]
 
-**Bất biến C — thứ tự cặp:** nếu tập các khóa **duy nhất** không đổi, mọi hoán vị cặp tham số tạo cùng canonical query, theo chính sách ví dụ:
+**Invariant C — pair ordering:** if the set of **unique** keys is unchanged, any permutation of parameter pairs produces the same canonical query under the example policy:
 
 \[
 C(a=1\ \&\ b=2) = C(b=2\ \&\ a=1)
 \]
 
-**Bất biến D — không nhập nhằng:** tham số trùng sau percent decode đều bị từ chối, bao gồm `a=1&a=2` và `a=1&%61=2`. Đổi `+` thành `%20` phải tạo canonical khác; đổi `%2f` thành `%2F` phải tạo cùng canonical.
+**Invariant D — no ambiguity:** parameters duplicated after percent-decoding are rejected, including `a=1&a=2` and `a=1&%61=2`. Changing `+` to `%20` must produce a different canonical output; changing `%2f` to `%2F` must produce the same canonical output.
 
-**Bất biến E — giới hạn:** parser từ chối kích thước vượt ngưỡng đã công bố và không trả kết quả lớn hơn giới hạn canonical. Kiểm tra cả raw length, decoded component length và số cặp.
+**Invariant E — bounds:** the parser rejects sizes exceeding the published thresholds and never returns output larger than the canonical limit. Check raw length, decoded component length, and pair count.
 
-**Bất biến F — gắn với HMAC:** mọi thay đổi có ý nghĩa nghiệp vụ **khác** phải đổi canonical bytes hoặc bị từ chối. Chỉ những biến thể được hợp đồng coi là tương đương (ví dụ đảo thứ tự cặp có khóa duy nhất, chữ hoa/thường của hex escape) mới được dùng chung chữ ký. Trong phép thử này, verify chữ ký bằng HMAC thực tế; đừng kết luận an toàn chỉ vì hai chuỗi có độ dài khác nhau.
+**Invariant F — binding to HMAC:** any **differing** business-meaningful change must change the canonical bytes or be rejected. Only variants considered equivalent by the contract (e.g., permuting unique-key pairs, hex escape casing) may share a signature. In this check, verify the signature with a real HMAC; do not conclude safety merely because two strings have different lengths.
 
-**Bất biến G — chống replay và phân quyền:** parser không được tự gia hạn timestamp, đổi nonce hay bỏ kiểm tra chữ ký. Sau khi HMAC hợp lệ, endpoint vẫn phải kiểm tra principal có quyền với tài nguyên đã yêu cầu.
+**Invariant G — replay protection and authorization:** the parser must not extend timestamps, alter nonces, or skip signature verification. After a valid HMAC, the endpoint must still verify that the principal is authorized for the requested resource.
 
-## 6. JUnit 5: corpus cố định và fuzz lặp lại được
+## 6. JUnit 5: Fixed Corpus and Reproducible Fuzzing
 
-Để bắt đầu mà không cần thêm thư viện fuzzing, có thể dùng JUnit 5 với corpus và vòng lặp random theo **seed cố định**. Các ca cụ thể giữ vai trò regression test, còn random tạo biến thể tự động. Những test này chạy bằng framework test Java hiện có; bài không yêu cầu tự chạy Gradle trong STEP 4.
+To get started without adding a fuzzing library, you can use JUnit 5 with a fixed corpus and a random loop driven by a **fixed seed**. Concrete cases act as regression tests, while randomization generates variants automatically. These tests run using the existing Java test framework; this lesson does not require running Gradle yourself in STEP 4.
 
 **`QueryCanonicalizerTest.java`**
 
@@ -421,21 +421,21 @@ class QueryCanonicalizerTest {
                 assertEquals(canonical, QueryCanonicalizer.canonicalize(canonical),
                         "iteration=" + iteration);
             } catch (QueryCanonicalizer.BadQueryException expected) {
-                // Đầu vào bị từ chối đúng hợp đồng.
-                // Exception ngoài loại này phải làm bài test thất bại.
+                // Input rejected per contract.
+                // Any other exception type must fail the test.
             }
         }
     }
 }
 ~~~
 
-**Vì sao cần hai vòng fuzz?** Bộ phát sinh ngẫu nhiên ký tự thô thường tạo rất nhiều input không hợp lệ. Nếu chỉ bắt exception rồi bỏ qua, test có thể cho kết quả xanh dù hầu hết nhánh xử lý dữ liệu hợp lệ chưa được thực thi. Vòng `fuzzValidUniquePairsAcrossPermutations` chủ động tạo dữ liệu hợp lệ để kiểm tra biến đổi có ý nghĩa; vòng `fuzzArbitraryAsciiWithoutUnexpectedCrashes` tìm lỗi parser ở dữ liệu hỗn loạn.
+**Why two fuzz loops?** A raw random character generator mostly produces invalid inputs. If you simply catch exceptions and ignore them, tests can pass green even though most valid-data code paths were never exercised. The `fuzzValidUniquePairsAcrossPermutations` loop intentionally generates valid data to test meaningful transformations; `fuzzArbitraryAsciiWithoutUnexpectedCrashes` hunts parser bugs on chaotic inputs.
 
-Trong CI, lưu seed, số iteration và input tối giản gây lỗi. Khi một input gây lỗi, đưa nó vào bộ test hồi quy cố định, sau đó mới mở rộng thời lượng fuzz. Không ghi token, shared secret hoặc body nhạy cảm vào artifact fuzz.
+In CI, record the seed, iteration count, and minimal failing input. When an input triggers a bug, promote it to the fixed regression suite before extending the fuzz duration. Do not write tokens, shared secrets, or sensitive bodies into fuzz artifacts.
 
-## 7. Dùng fuzzing engine để đào sâu parser
+## 7. Using a Fuzzing Engine to Dig Deeper into the Parser
 
-Với hệ thống cần fuzz liên tục, có thể dùng một Java coverage-guided fuzzing engine như **Jazzer**. Đặt target minh họa sau vào cấu hình target của engine theo hướng dẫn phiên bản đang dùng. Engine có thể biến đổi byte input để khám phá các nhánh `%HH`, UTF-8 lỗi, duplicate key và giới hạn độ dài.
+For systems requiring continuous fuzzing, you can use a Java coverage-guided fuzzing engine such as **Jazzer**. Configure the illustrative target below according to the documentation for your engine version. The engine mutates input bytes to explore `%HH` branches, malformed UTF-8, duplicate keys, and length limits.
 
 **`QueryParserFuzzTarget.java`**
 
@@ -445,7 +445,7 @@ import java.nio.charset.StandardCharsets;
 public final class QueryParserFuzzTarget {
     private QueryParserFuzzTarget() {}
 
-    // Entry point nhận byte[] theo convention của Jazzer.
+    // Entry point accepting byte[] per Jazzer convention.
     public static void fuzzerTestOneInput(byte[] input) {
         String raw = new String(input, StandardCharsets.ISO_8859_1);
         try {
@@ -455,19 +455,19 @@ public final class QueryParserFuzzTarget {
                 throw new AssertionError("Non-idempotent canonical query: " + raw);
             }
         } catch (QueryCanonicalizer.BadQueryException expected) {
-            // Rejection là kết quả bình thường của parser strict.
+            // Rejection is the normal outcome for a strict parser.
         }
     }
 }
 ~~~
 
-Có thể cung cấp corpus hạt giống với các chuỗi `a=1`, `b=2&a=1`, `a=%2f`, `a=%252f`, `a=%C3%A9`, `a=+`, `a=1&%61=2`, `a=%`, `a=%FF`, `a=%00`, `a=1&&b=2`. Nên bổ sung từ điển token `%`, `&`, `=`, `+`, `;`, `#`, `%25`, `%2F`, `%20`, `%00` và ranh giới 4.096/4.097 ký tự.
+You can seed a corpus with strings such as `a=1`, `b=2&a=1`, `a=%2f`, `a=%252f`, `a=%C3%A9`, `a=+`, `a=1&%61=2`, `a=%`, `a=%FF`, `a=%00`, and `a=1&&b=2`. Add a token dictionary including `%`, `&`, `=`, `+`, `;`, `#`, `%25`, `%2F`, `%20`, `%00`, and the 4,096/4,097-character boundary.
 
-Engine báo crash khi target ném exception không dự kiến hoặc assertion thất bại. Tập hợp coverage và lỗi cần được triage: lỗi parser có thể là lỗi an ninh nếu request HMAC được chấp nhận sai, nhưng cũng có thể chỉ là vấn đề ổn định hoặc hiệu năng. Các giới hạn CPU/memory và timeout nên được giám sát riêng; một property test ngắn không chứng minh parser chống được mọi kiểu DoS.
+The engine reports a crash when the target throws an unexpected exception or fails an assertion. Coverage data and failures must be triaged: a parser bug can be a security bug if an HMAC request is wrongly accepted, or a stability/performance issue. CPU/memory limits and timeouts should be monitored separately; a short property test does not prove the parser resists every form of DoS.
 
-## 8. Kiểm thử end-to-end: parser ↔ HMAC ↔ gateway ↔ controller
+## 8. End-to-End Testing: Parser ↔ HMAC ↔ Gateway ↔ Controller
 
-Fuzz unit riêng chỉ xác minh parser nội bộ. Với HMAC request authentication, còn phải kiểm tra rằng **dữ liệu được ký, dữ liệu được xác minh và dữ liệu được handler dùng để quyết định** có cùng ngữ nghĩa. Một hệ thống có thể dùng parser hoàn hảo ở verifier nhưng mất an toàn khi Spring MVC hoặc gateway parse theo quy tắc khác.
+Unit fuzzing alone only verifies the internal parser. For HMAC request authentication, you must also verify that **the signed data, the verified data, and the data the handler acts upon** share the same semantics. A system can have a flawless parser in the verifier yet still be insecure if Spring MVC or the gateway parses under different rules.
 
 ~~~mermaid
 flowchart LR
@@ -478,49 +478,49 @@ flowchart LR
     E --> F["Authorization<br/>business action"]
 ~~~
 
-Với mỗi input fuzz, ghi kết quả có kiểm soát từ hai phía: canonical bytes hoặc hash của canonical bytes ở verifier, danh sách tham số mà handler nhìn thấy (chỉ trong test environment), principal sau xác thực và HTTP status. Đối chiếu với hợp đồng đã chọn. Trường hợp verifier từ chối phải dừng trước controller.
+For each fuzz input, capture controlled observations from both ends: canonical bytes or a hash of canonical bytes at the verifier, the parameter list seen by the handler (in test environments only), the authenticated principal, and the HTTP status. Compare against the chosen contract. Cases rejected by the verifier must stop before reaching the controller.
 
-Các kịch bản cốt lõi:
+Core scenarios:
 
-1. **Giống ngữ nghĩa, khác cách viết.** Ký `b=2&a=1` và gửi `a=1&b=2`. Nếu chính sách sắp xếp unique keys, cả hai có chung canonical bytes. Gateway/handler phải hiểu cùng tập tham số. Nếu framework bảo toàn thứ tự để quyết định nghiệp vụ, chính sách canonical cần đổi.
-2. **Khác ngữ nghĩa, cố giữ chữ ký.** Ký `role=user`, sau đó gửi `role=admin` với chữ ký cũ. Phải từ chối `signature_invalid`. Nếu ký `role=user&role=admin`, phải từ chối duplicate trước khi thực hiện nghiệp vụ.
-3. **Trùng sau decode.** Gửi `role=user&%72ole=admin`. Parser ở verifier phải từ chối ngay; không để controller chọn `role=admin` trong khi verifier từng chỉ nhìn `role=user`.
-4. **Plus/space differential.** Ký `q=a+b`. Nếu gateway đổi `+` thành space trước verifier hoặc controller, kết quả có thể lệch. Tùy hợp đồng, từ chối request hoặc cấu hình gateway bảo toàn ngữ nghĩa, rồi kiểm chứng bằng test.
-5. **Double decode.** `file=%252Fadmin` phải khác `file=%2Fadmin`. Nếu service decode lần hai, business value có thể biến thành `/admin` dù HMAC ký một giá trị khác.
-6. **Percent encoding chữ hoa/thường.** `x=%2f` và `x=%2F` phải canonical như nhau, nhưng chỉ khi tất cả các tầng nhất trí.
-7. **Request hết hạn hoặc nonce lặp.** Dù query hợp lệ và HMAC đúng, request có timestamp ngoài cửa sổ hoặc nonce đã dùng phải bị từ chối; fuzz không bỏ qua replay protection.
-8. **Key rotation.** Ký bằng key cũ còn được phép xác minh trong giai đoạn rotation, rồi fuzz query. Không key nào được cho phép bỏ qua lỗi parser hoặc chính sách timestamp.
-9. **Authorization.** Một request HMAC hợp lệ có thể vẫn không có quyền gọi endpoint, truy cập `tenantId` hoặc cập nhật đơn hàng. Test đảm bảo kết quả phân quyền không bị bypass qua tham số trùng, encode bất thường hoặc rewrite.
+1. **Same semantics, different spelling.** Sign `b=2&a=1` and send `a=1&b=2`. If the policy sorts unique keys, both share canonical bytes. The gateway/handler must see the same parameter set. If the framework preserves order for business decisions, the canonical policy must change.
+2. **Different semantics, reusing the signature.** Sign `role=user`, then send `role=admin` with the old signature. Must be rejected as `signature_invalid`. If `role=user&role=admin` is signed, duplicates must be rejected before executing business logic.
+3. **Duplicate after decoding.** Send `role=user&%72ole=admin`. The verifier's parser must reject immediately; do not allow the controller to pick `role=admin` while the verifier only saw `role=user`.
+4. **Plus/space differential.** Sign `q=a+b`. If the gateway converts `+` to a space before the verifier or controller, results can diverge. Depending on the contract, reject the request or configure the gateway to preserve semantics, then verify with a test.
+5. **Double decoding.** `file=%252Fadmin` must differ from `file=%2Fadmin`. If the service decodes a second time, the business value could turn into `/admin` even though the HMAC signed a different value.
+6. **Percent-encoding case.** `x=%2f` and `x=%2F` should canonicalize identically, but only if every layer agrees.
+7. **Expired request or replayed nonce.** Even with a valid query and valid HMAC, a request with an out-of-window timestamp or reused nonce must be rejected; fuzzing must not bypass replay protection.
+8. **Key rotation.** Sign with an old key still permitted for verification during rotation, then fuzz the query. No key may allow bypassing parser errors or timestamp policies.
+9. **Authorization.** A request with a valid HMAC may still lack permission to call the endpoint, access a `tenantId`, or update an order. Tests ensure authorization results cannot be bypassed via duplicate parameters, unusual encoding, or rewrites.
 
-### Các điểm kiểm tra cụ thể trong Spring
+### Specific Checkpoints in Spring
 
-- Bảo đảm verifier và controller dùng cùng nguồn dữ liệu query có ngữ nghĩa thống nhất. Đừng xác minh trên raw query một cách rồi để `@RequestParam` hoặc `MultiValueMap` được phân tích theo một cách khác mà chưa kiểm thử.
-- Kiểm tra hành vi HTTP server và proxy đối với dấu `;`, percent-encoded delimiters, multi-value query, ký tự không hợp lệ và những request-target bị từ chối trước khi vào filter. Những trường hợp đó vẫn phải được ghi nhận như kết quả security test có chủ đích.
-- Định nghĩa rõ verifier chạy trước endpoint authorization, xử lý timestamp/nonce sau parse hợp đồng và xác minh chữ ký, đồng thời không gửi request bị reject xuống business handler.
-- Nếu gateway có chức năng rewrite query hoặc normalize URL, so sánh input thật **trước gateway**, payload gửi đến verifier và giá trị handler bind được. Không giả định các tầng tự bảo toàn byte hoặc thứ tự tham số.
-- Tránh log toàn bộ query chứa PII, token hoặc signature; dùng mã lỗi, correlation ID và hash an toàn trong test diagnostics.
+- Ensure the verifier and controller read from query data with unified semantics. Do not verify over the raw query one way while letting `@RequestParam` or `MultiValueMap` parse differently without testing.
+- Test HTTP server and proxy behavior on `;`, percent-encoded delimiters, multi-value queries, invalid characters, and request-targets rejected before entering the filter. Those rejections must still be recorded as deliberate security test outcomes.
+- Ensure the verifier runs before endpoint authorization, checks timestamp/nonce per contract and verifies the signature, and never passes a rejected request to the business handler.
+- If the gateway rewrites queries or normalizes URLs, compare the actual input **before the gateway**, the payload delivered to the verifier, and the values bound by the handler. Never assume layers preserve bytes or parameter ordering automatically.
+- Avoid logging entire queries containing PII, tokens, or signatures; use error codes, correlation IDs, and safe hashes in test diagnostics.
 
-## 9. Bộ tiêu chí hoàn thành và cách phân loại lỗi
+## 9. Completion Criteria and Defect Classification
 
-| Phát hiện | Phân loại thực tế | Hướng xử lý |
+| Finding | Practical classification | Remediation |
 |---|---|---|
-| Query sai làm ném exception không kiểm soát | Robustness / availability | Bắt lỗi parse, trả mã 4xx theo API |
-| Duplicate key khiến HMAC và controller hiểu khác | **Security correctness** | Thống nhất parser hoặc từ chối duplicate |
-| Chuỗi ký thay đổi theo gateway rewrite | Compatibility / security boundary | Chốt lại canonical target và proxy contract |
-| Input quá dài gây CPU/memory tăng mạnh | Availability / DoS | Giới hạn chiều dài, số cặp, kích thước decoded |
-| Query thay đổi ngữ nghĩa nhưng chữ ký cũ vẫn được chấp nhận | **Authentication bypass candidate** | Kiểm tra canonicalization, phân tích chuỗi xử lý và sửa ngay |
-| HMAC hợp lệ nhưng principal truy cập trái quyền | **Authorization issue** | Kiểm soát quyền theo principal, resource, tenant |
-| Timestamp/nonce bị bỏ qua khi parser throw/fallback | Replay protection failure | Fail closed; không đi tiếp sau lỗi |
-| Fuzz corpus gây lỗi đã được thu gọn | Regression finding | Thêm test tối giản có seed, đầu vào và expected result |
+| Malformed query throws an unhandled exception | Robustness / availability | Catch parse errors, return API-defined 4xx |
+| Duplicate key makes HMAC and controller disagree | **Security correctness** | Align parsers or reject duplicates |
+| Signed string changes across gateway rewrites | Compatibility / security boundary | Finalize canonical target and proxy contract |
+| Oversized input spikes CPU/memory | Availability / DoS | Cap length, pair count, decoded size |
+| Query changes semantics yet old signature still accepted | **Authentication bypass candidate** | Audit canonicalization, trace pipeline, fix immediately |
+| Valid HMAC yet principal accesses unauthorized resource | **Authorization issue** | Enforce access control by principal, resource, tenant |
+| Timestamp/nonce skipped when parser throws/falls back | Replay protection failure | Fail closed; do not proceed after errors |
+| Minimized failing fuzz corpus case | Regression finding | Add minimal test with seed, input, and expected result |
 
-Checklist áp dụng khi làm bài thực hành:
+Practical checklist when completing the exercise:
 
-- [ ] Có hợp đồng query chính thức và bộ vector positive/negative theo hợp đồng đó.
-- [ ] Fuzz cả đầu vào hợp lệ và không hợp lệ; seed tái hiện được; lưu input tối giản.
-- [ ] Kiểm tra duplicate sau decode, Unicode/UTF-8, percent-encoding, `+`, `&`, `=`, `;` và giới hạn độ dài.
-- [ ] Test được tính ổn định `C(C(q)) = C(q)` và tính nhất quán canonical hóa.
-- [ ] Bất kỳ query thay đổi ngữ nghĩa đều bị từ chối hoặc dẫn đến canonical bytes/HMAC khác.
-- [ ] Các tầng gateway, security filter và controller xử lý query nhất quán.
-- [ ] Timestamp, nonce, key rotation, canonical body/header và authorization không bị ảnh hưởng bởi lỗi parser.
+- [ ] Formal query contract and positive/negative vectors aligned with that contract.
+- [ ] Fuzz both valid and invalid inputs; reproducible seeds; minimized failing inputs saved.
+- [ ] Test duplicates after decoding, Unicode/UTF-8, percent-encoding, `+`, `&`, `=`, `;`, and length limits.
+- [ ] Test stability `C(C(q)) = C(q)` and canonicalization consistency.
+- [ ] Any query altering semantics is rejected or yields different canonical bytes/HMAC.
+- [ ] Gateway, security filter, and controller handle queries consistently.
+- [ ] Timestamp, nonce, key rotation, canonical body/headers, and authorization remain intact under parser errors.
 
-**Bài thực hành mở rộng:** Thêm một property test dùng generator chỉ tạo query có khóa duy nhất và giá trị UTF-8 đa dạng; sau đó chủ động đưa `a=1&%61=2` vào harness end-to-end qua gateway. Xác minh request bị từ chối **trước handler**, bất kể giá trị chữ ký và thứ tự query. Tiếp theo ký hai request `x=%2F` và `x=%252F`, chứng minh chúng biểu thị hai giá trị khác nhau trong hợp đồng và không được dùng chung chữ ký HMAC.
+**Extended exercise:** Add a property test using a generator that produces only queries with unique keys and diverse UTF-8 values; then deliberately feed `a=1&%61=2` into the end-to-end harness through the gateway. Verify the request is rejected **before the handler**, regardless of signature value or query order. Next, sign two requests `x=%2F` and `x=%252F`, proving they represent two distinct values under the contract and cannot share an HMAC signature.

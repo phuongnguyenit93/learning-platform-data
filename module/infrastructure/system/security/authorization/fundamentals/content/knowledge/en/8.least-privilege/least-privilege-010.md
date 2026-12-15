@@ -1,242 +1,242 @@
-# Thu hồi quyền dư trong nguyên tắc Least Privilege
+# Revoking excess privileges under the Principle of Least Privilege
 
-## Mục tiêu học tập
+## Learning objectives
 
-**Thu hồi quyền dư** (revocation of excessive or unnecessary privileges) là quá trình phát hiện và loại bỏ những quyền truy cập **không còn cần thiết, vượt phạm vi nhiệm vụ hoặc tồn tại lâu hơn thời hạn được phê duyệt**. Đây là phần thiết yếu của **least privilege**: chỉ cấp quyền tối thiểu cần thiết chưa đủ; khi công việc, vai trò hoặc ranh giới tài nguyên thay đổi, quyền cũng phải được thu hẹp hoặc kết thúc.
+**Revoking excess privileges** (revocation of excessive or unnecessary privileges) is the process of detecting and removing access rights that are **no longer needed, exceed task scope, or persist beyond their approved duration**. It is an essential part of **least privilege**: granting minimal permissions upfront is not enough; when duties, roles, or resource boundaries change, permissions must also be narrowed or terminated.
 
-Trong một nền tảng học tập nhiều tổ chức (tenant), giảng viên An từng được phân công chấm bài tại khóa học `course-42` thuộc tenant A. Sau khi học kỳ kết thúc, An không còn nhiệm vụ chấm bài, nhưng quyền `submission:grade` vẫn còn. Nếu hệ thống giữ quyền này vô thời hạn, tài khoản An có thể tiếp tục sửa điểm, dù việc cấp quyền ban đầu là hoàn toàn hợp lệ.
+In a multi-tenant learning platform, instructor An was once assigned to grade submissions in course `course-42` under tenant A. After the semester ended, An no longer had grading duties, yet the `submission:grade` permission remained. If the system keeps this permission indefinitely, An's account can continue modifying grades—even though the original grant was completely legitimate.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **quyền dư**, quyền hợp lệ đang sử dụng và quyền cần giữ cho nhiệm vụ hiếm gặp hoặc khẩn cấp.
-2. Tìm nguồn quyền hiệu lực từ **role, nhóm, grant trực tiếp, quan hệ với đối tượng, chính sách ABAC và quyền ở cấp tenant**.
-3. Thiết kế quy trình phát hiện, đánh giá, phê duyệt và thu hồi quyền có thể kiểm toán.
-4. Hiểu sự khác biệt giữa **thu hồi grant** và **chặn truy cập thực tế** qua session, token, cache, API, job nền và đường dẫn tải file.
-5. Thực thi thu hồi an toàn trên server, xử lý truy cập đồng thời và kiểm thử chống truy cập tiếp sau khi thu hồi.
+1. Distinguish **excess privileges**, active legitimate permissions, and permissions retained for rare or emergency duties.
+2. Trace sources of effective permissions across **roles, groups, direct grants, object relationships, ABAC policies, and tenant-level permissions**.
+3. Design an auditable workflow for detecting, evaluating, approving, and revoking permissions.
+4. Understand the difference between **revoking a grant** and **blocking actual access** across sessions, tokens, caches, APIs, background jobs, and file-download paths.
+5. Enforce revocation safely on the server, handle concurrent access, and test against continued access after revocation.
 
-## 1. Quyền dư là gì?
+## 1. What are excess privileges?
 
-Một quyền chỉ thực sự phù hợp khi nó cần thiết cho **chủ thể, hành động, tài nguyên và ngữ cảnh** đang xét:
+A permission is truly appropriate only when it is necessary for the **subject, action, resource, and context** under consideration:
 
 ```text
 authorize(subject, action, resource, context) -> Permit | Deny
 ```
 
-Ví dụ:
+Example:
 
-| Thành phần | Khi còn nhiệm vụ | Sau khi kết thúc nhiệm vụ |
-| --- | --- | --- |
-| Subject | An, trợ giảng tenant A | Vẫn là An, tài khoản có thể còn hoạt động |
-| Action | `submission:grade` | Không còn cần action chấm bài |
-| Resource | Bài nộp của `course-42` | Khóa học đã bàn giao |
-| Context | Trong học kỳ, được phân công | Học kỳ kết thúc, assignment đã thu hồi |
-| Kỳ vọng | `Permit` nếu đáp ứng chính sách | `Deny` cho hành động không còn được ủy quyền |
+| Component | While on assignment | After assignment ends |
+|---|---|---|
+| Subject | An, teaching assistant in tenant A | Still An; account may remain active |
+| Action | `submission:grade` | No longer needs grading action |
+| Resource | Submissions of `course-42` | Course has been handed over |
+| Context | During semester, assigned | Semester ended, assignment revoked |
+| Expectation | `Permit` if policy is satisfied | `Deny` for unauthorized action |
 
-**Quyền dư** có thể xuất hiện ngay lúc cấp (quyền quá rộng), sau khi công việc thay đổi (quyền tồn dư), hoặc khi chính sách cho phép nhiều hơn mức người dùng thật sự cần. Nên phân biệt:
+**Excess privileges** can arise at grant time (over-provisioning), after duties change (stale access), or when policies grant more than users genuinely need. Distinguish:
 
-- **Excessive privilege:** quyền rộng hơn yêu cầu nghiệp vụ, ví dụ `tenant_admin` cho người chỉ cần cập nhật khóa học.
-- **Stale privilege:** quyền từng hợp lệ nhưng không còn cần thiết, ví dụ giáo viên đã rời nhóm dự án vẫn có `course:update`.
-- **Orphaned access:** quyền của tài khoản, khóa API, service account hoặc nhóm không còn chủ sở hữu/trách nhiệm vận hành rõ ràng.
-- **Privilege creep:** quyền tích lũy qua nhiều dự án, đợt hỗ trợ hoặc lần thay vai trò mà không được gỡ quyền cũ.
-- **Standing privilege:** quyền đặc biệt có hiệu lực thường trực dù công việc chỉ cần kích hoạt trong thời gian ngắn.
+- **Excessive privilege:** permissions broader than business needs, e.g., `tenant_admin` for someone who only needs to update a course.
+- **Stale privilege:** once-valid permissions that are no longer needed, e.g., an instructor who left a project team still holding `course:update`.
+- **Orphaned access:** permissions held by accounts, API keys, service accounts, or groups with no clear owner or operational accountability.
+- **Privilege creep:** permissions accumulated across projects, support rotations, or role changes without removing old grants.
+- **Standing privilege:** elevated permissions permanently active even though the job only requires brief activation.
 
-Không phải mọi quyền ít dùng đều là quyền dư. Quyền phục hồi sự cố hiếm khi sử dụng có thể chính đáng; nên giữ qua **quy trình riêng có kiểm soát**, với phạm vi, thời hạn, trách nhiệm, phương thức kích hoạt và audit rõ ràng, thay vì xóa dựa vào một chỉ số duy nhất.
+Not every rarely used permission is excess privilege. Infrequently used incident-recovery access can be legitimate; retain it via a **dedicated, controlled process** with clear scope, duration, accountability, activation method, and auditing rather than deleting based on a single metric.
 
-## 2. Thu hồi quyền là một quyết định quản trị và một yêu cầu thực thi
+## 2. Revocation is both a governance decision and an enforcement requirement
 
-Có hai việc cần đạt được:
+Two goals must be achieved:
 
-1. **Quyết định nguồn quyền:** grant, membership, quan hệ, role hoặc policy gây ra quyền dư phải được thay đổi hoặc hết hiệu lực theo đúng quy trình.
-2. **Thực thi kết quả:** mọi đường truy cập còn lại phải không cho phép hành động trái quyền, kể cả khi người dùng đã đăng nhập, có token cũ, mở sẵn giao diện hoặc đã tạo một job trước đó.
+1. **Resolve the permission source:** the grant, membership, relationship, role, or policy causing the excess privilege must be updated or expired through the proper workflow.
+2. **Enforce the outcome:** every remaining access path must disallow unauthorized actions—even if the user is already logged in, holds an old token, has an open UI tab, or previously queued a job.
 
-Ví dụ, sau khi gỡ role `editor` của An ở tenant A, trang quản trị hiển thị role mới đúng. Nhưng một JWT tự chứa cấp trước khi gỡ vẫn mang claim `editor` và API tin claim đó suốt nhiều giờ. Về mặt quản trị role đã bị thu hồi, nhưng **quyền thực tế chưa chắc đã bị chặn**.
+For example, after removing An's `editor` role in tenant A, the admin console correctly displays the updated role. Yet a self-contained JWT issued before removal still carries the `editor` claim, and the API trusts that claim for hours. Administratively the role was revoked, yet **actual access has not necessarily been blocked**.
 
-Vì thế, quy trình thu hồi phải định nghĩa rõ:
+Therefore, a revocation process must clearly define:
 
-- **Quyền nào** bị thu hồi: action, role, membership, grant trên đối tượng hoặc capability.
-- **Trong phạm vi nào**: đối tượng, dự án, tenant hay toàn hệ thống.
-- **Từ lúc nào** quyền phải mất hiệu lực.
-- **Thành phần nào** thực thi và làm mới trạng thái quyền.
-- **Bằng chứng nào** cho thấy truy cập sau thu hồi bị từ chối.
+- **Which permission** is revoked: action, role, membership, object grant, or capability.
+- **Within what scope**: object, project, tenant, or system-wide.
+- **From what time** the permission must lose effect.
+- **Which components** enforce and refresh authorization state.
+- **What evidence** proves post-revocation access is denied.
 
-## 3. Tìm đúng nguồn của quyền hiệu lực
+## 3. Finding all sources of effective permissions
 
-Không thể thu hồi hiệu quả nếu chỉ xóa một permission trực tiếp trong khi quyền còn đến từ role hoặc nhóm khác.
+Revocation fails if you delete only one direct permission while access continues via another role or group.
 
-Ví dụ An có quyền đọc báo cáo theo nhiều đường:
+For example, An holds report-reading access through multiple paths:
 
 ```mermaid
 flowchart TD
     U[User An] --> M[Membership tenant A]
-    U --> G[Nhóm học vụ]
-    U --> D[Grant trực tiếp cho report:read]
+    U --> G[Academic affairs group]
+    U --> D[Direct grant for report:read]
     M --> R[Role analyst]
     G --> GR[Group permission report:read]
     R --> RP[Role permission report:read]
-    D --> P[Quyền đọc báo cáo]
+    D --> P[Permission to read reports]
     GR --> P
     RP --> P
 ```
 
-Nếu thu hồi **một** grant trực tiếp nhưng An vẫn thuộc nhóm học vụ, kết quả đánh giá quyền có thể vẫn là `Permit`. Hệ thống phải xác định toàn bộ **nguồn tạo ra quyền hiệu lực** (effective permissions).
+If you revoke **one** direct grant while An remains in the academic affairs group, permission evaluation may still return `Permit`. The system must identify every **source generating effective permissions**.
 
-| Nguồn quyền | Ví dụ | Cách thu hẹp/thu hồi |
-| --- | --- | --- |
-| Role gán trực tiếp | `editor` ở tenant A | Gỡ role tại membership của tenant A |
-| Group/nhóm | Nhóm `report_reviewers` có quyền xem báo cáo | Gỡ thành viên khỏi nhóm hoặc sửa quyền nhóm, tùy phạm vi ảnh hưởng |
-| Grant trực tiếp | `document:read` trên `doc-42` | Thu hồi grant của đúng subject/resource |
-| ACL/chia sẻ | Tài liệu chia sẻ cho một người hoặc nhóm | Gỡ entry ACL hoặc quyền chia sẻ |
-| Quan hệ sở hữu/phân công | An là reviewer của `course-42` | Cập nhật quan hệ reviewer/assignment |
-| Chính sách ABAC | `department=sales` được xem dashboard | Cập nhật thuộc tính đúng sự thật hoặc chính sách theo nhiệm vụ; không “giả” thuộc tính để lách quyền |
-| Tenant membership | An còn thuộc tenant B dù đã chuyển bộ phận | Thu hồi membership trong tenant B |
-| Service credential/capability | API key, token tải hoặc liên kết chia sẻ | Vô hiệu hóa/thu hồi credential hoặc scope thích hợp |
+| Permission source | Example | How to narrow/revoke |
+|---|---|---|
+| Directly assigned role | `editor` in tenant A | Remove role from tenant A membership |
+| Group | `report_reviewers` group has report read rights | Remove member from group or edit group permissions, depending on blast radius |
+| Direct grant | `document:read` on `doc-42` | Revoke grant for exact subject/resource |
+| ACL/share | Document shared with a user or group | Remove ACL entry or share grant |
+| Ownership/assignment relation | An is a reviewer of `course-42` | Update reviewer/assignment relationship |
+| ABAC policy | `department=sales` grants dashboard access | Update attributes truthfully or adjust policy per duty; never "fake" attributes to bypass access rules |
+| Tenant membership | An still belongs to tenant B after team transfer | Revoke membership in tenant B |
+| Service credential/capability | API key, download token, or share link | Disable/revoke appropriate credential or scope |
 
-**Cần phân biệt sửa chính sách toàn cục và thu hồi quyền của một người.** Nếu chỉ An không còn cần đọc báo cáo, không nên xóa permission `report:read` khỏi role `analyst` của tất cả nhân viên. Hãy thay đúng nguồn quyền của An, trừ khi kết quả rà soát xác định **cả role** đang bị cấp quá rộng.
+**Distinguish editing a global policy from revoking one person's access.** If only An no longer needs to read reports, do not strip `report:read` from the `analyst` role used by all staff. Modify An's specific permission source instead, unless a review finds that **the entire role** was over-provisioned.
 
-### Một nguồn quyền có thể tác động nhiều người
+### One permission source can affect many people
 
-Khi gỡ `report:export` khỏi role `tenant_admin`, mọi người đang giữ role đó có thể mất quyền xuất. Đây có thể là mục đích bảo mật đúng, nhưng cần đánh giá các tác động nghiệp vụ và có người phê duyệt thay đổi policy. Với quyền nhóm, phải phân biệt **gỡ một thành viên** với **gỡ quyền của nhóm**.
+Removing `report:export` from `tenant_admin` removes export rights from everyone holding that role. That may be the intended security goal, but it requires impact assessment and policy-change approval. For group permissions, distinguish **removing one member** from **removing a permission from the group**.
 
-### Thứ tự ưu tiên khi có nhiều policy
+### Precedence when multiple policies apply
 
-Một số policy engine có quy tắc kết hợp giữa `Permit`, `Deny`, `NotApplicable` và `Indeterminate`. Không nên giả định “xóa một dòng grant” chắc chắn tạo `Deny` nếu vẫn còn đường cấp quyền khác. Phải hiểu semantics của engine, quy tắc kế thừa và thứ tự ưu tiên chính sách, rồi kiểm tra **quyền hiệu lực sau thay đổi**.
+Policy engines define combining rules across `Permit`, `Deny`, `NotApplicable`, and `Indeterminate`. Never assume "deleting one grant row" guarantees `Deny` if another granting path remains. Understand your engine's semantics, inheritance rules, and policy precedence, then verify **effective permissions after the change**.
 
-## 4. Phân biệt quyền dư với quyền cần thiết
+## 4. Distinguishing excess privilege from necessary access
 
-Việc tìm quyền ít sử dụng là tín hiệu tốt để rà soát, nhưng **không đủ để ra quyết định thu hồi**. Ví dụ người phụ trách khôi phục dữ liệu chỉ dùng quyền mỗi quý, người hỗ trợ sự cố có nhiệm vụ đột xuất, hoặc nhóm chuyên trách cần xem audit khi điều tra.
+Finding rarely used permissions is a good review signal, **not enough by itself to revoke**. For instance, a data-recovery lead uses permissions once a quarter, an on-call responder handles occasional incidents, or a dedicated team inspects audit logs during investigations.
 
-Một bảng đánh giá có thể gồm:
+An evaluation checklist may include:
 
-| Tiêu chí | Câu hỏi rà soát |
-| --- | --- |
-| Nhiệm vụ hiện tại | Công việc nào đang yêu cầu quyền này? |
-| Chủ sở hữu | Người/quản lý nào xác nhận nhiệm vụ đó? |
-| Action | Có cần `delete`/`export` hay chỉ `read`/`comment`? |
-| Resource | Có thể thu hẹp xuống một khóa học, tài liệu hoặc dataset không? |
-| Tenant | Quyền có bị mở rộng sang tenant không liên quan không? |
-| Thời hạn | Có thể cấp tạm hoặc JIT thay vì thường trực không? |
-| Hoạt động sử dụng | Khi nào quyền được sử dụng gần nhất? Có thể giải thích được không? |
-| Rủi ro | Nếu tài khoản bị chiếm, phạm vi ảnh hưởng của quyền này là gì? |
-| Phụ thuộc | Có integration, job định kỳ hoặc luồng khôi phục thật sự cần quyền không? |
+| Criterion | Review question |
+|---|---|
+| Current duties | Which task currently requires this permission? |
+| Owner | Which manager/owner confirms that duty? |
+| Action | Are `delete`/`export` needed, or only `read`/`comment`? |
+| Resource | Can scope be narrowed to a single course, document, or dataset? |
+| Tenant | Has access expanded into unrelated tenants? |
+| Duration | Can it be time-bound or JIT instead of standing? |
+| Usage activity | When was the permission last used? Can it be explained? |
+| Risk | If the account is compromised, what is the blast radius of this permission? |
+| Dependencies | Does any integration, scheduled job, or recovery flow genuinely require it? |
 
-Ví dụ khi An rời dự án, quyết định phù hợp có thể là **thu hồi ngay role `editor` của dự án**, nhưng giữ role `viewer` trong tenant nếu An vẫn là người học hoặc nhân viên của tenant đó.
+For example, when An leaves a project, the right decision may be to **immediately revoke the project's `editor` role**, while keeping the `viewer` role in the tenant if An remains a student or employee there.
 
-Thu hồi nên được thực hiện **theo đúng phạm vi thay đổi**, tránh tự động khóa tài khoản hoặc xóa mọi permission khi chỉ cần giảm một quyền riêng.
+Revocation should match **the exact scope of change**, avoiding disabling entire accounts or wiping all permissions when only a single grant needs reduction.
 
-## 5. Những sự kiện nên kích hoạt rà soát hoặc thu hồi
+## 5. Events that should trigger review or revocation
 
-Thu hồi quyền dư cần gắn vào vòng đời tổ chức và tài nguyên, thay vì chỉ kiểm tra định kỳ khi có thời gian.
+Revoking excess privileges should be tied to organizational and resource lifecycles rather than occasional ad-hoc reviews.
 
-| Sự kiện | Quyền cần xét | Thời điểm/nguyên tắc |
-| --- | --- | --- |
-| Nhân viên nghỉ việc | Session, membership, role, credential và access của người đó | Theo thời điểm chấm dứt được phê duyệt, có luồng khẩn cấp khi cần |
-| Chuyển bộ phận | Role, group và quyền thuộc bộ phận cũ | Rà soát quyền cũ và cấp phạm vi mới |
-| Kết thúc khóa học/dự án | Quyền editor, reviewer, grader trên đối tượng | Gỡ assignment/grant khi nhiệm vụ kết thúc |
-| Hết thời hạn hỗ trợ | Admin tạm, quyền debug/export và JIT | Tự hết hạn, xác minh đã mất hiệu lực |
-| Tenant membership chấm dứt | Quyền của user trong đúng tenant đó | Thu hồi tenant-scoped grants và quyền kế thừa |
-| Service đã nghỉ dùng | API key, workload identity, secret, permission DB | Vô hiệu hóa credential và gỡ quyền tài nguyên |
-| Lỗi cấp quyền quá rộng được phát hiện | Grants/policy gây vượt quyền | Đánh giá tác động, ưu tiên thu hẹp hoặc thu hồi khẩn cấp |
-| Đối tượng chuyển trạng thái | Quyền sửa bản nháp, quyền xuất dữ liệu tạm | Re-evaluate theo status/ownership, cập nhật grant nếu cần |
-| Review định kỳ | Role hiếm dùng, quyền lâu dài, group lớn | Xác nhận, giảm phạm vi hoặc thu hồi có audit |
+| Event | Permissions to inspect | Timing/principle |
+|---|---|---|
+| Employee departure | User's sessions, memberships, roles, credentials, and access | At approved termination time, with emergency flow when needed |
+| Department transfer | Roles, groups, and permissions from former department | Review old access and grant new scope |
+| Course/project completion | Editor, reviewer, grader permissions on objects | Remove assignment/grant when duty ends |
+| Support window expires | Temporary admin, debug/export, and JIT rights | Auto-expire and verify loss of effect |
+| Tenant membership ends | User's access in that exact tenant | Revoke tenant-scoped grants and inherited rights |
+| Service decommissioned | API keys, workload identities, secrets, DB permissions | Disable credentials and remove resource grants |
+| Over-provisioning flaw discovered | Grants/policies causing excess access | Assess impact; prioritize narrowing or emergency revocation |
+| Object state transition | Draft-editing rights, temporary data export rights | Re-evaluate by status/ownership; update grants if needed |
+| Periodic review | Rarely used roles, long-lived grants, large groups | Certify, reduce scope, or revoke with audit |
 
-Mỗi tổ chức có thể đặt mức ưu tiên và thời hạn xử lý khác nhau. Các quyền có thể xóa dữ liệu, cấp role, tải dữ liệu nhạy cảm hoặc vượt tenant thường cần quy trình nhanh và xác minh nghiêm ngặt hơn.
+Organizations set different priorities and SLAs. Permissions that delete data, assign roles, download sensitive data, or cross tenant boundaries typically require faster workflows and stricter verification.
 
-## 6. Thiết kế quy trình thu hồi có thể kiểm chứng
+## 6. Designing a verifiable revocation workflow
 
-Một quy trình thực tế có thể gồm các bước:
+A practical workflow can include these steps:
 
-1. **Phát hiện:** hệ thống IAM, audit, job rà soát, quản lý nhân sự hoặc chủ sở hữu tài nguyên phát hiện quyền cần kiểm tra.
-2. **Xác nhận phạm vi:** xác định subject, action, resource, tenant, grant ID, nguồn quyền, thời điểm thu hồi và phụ thuộc.
-3. **Ra quyết định:** người có thẩm quyền xác nhận thu hồi theo policy; ngoại lệ được ghi lý do, người phê duyệt và ngày hết hạn.
-4. **Thực hiện ở nguồn quyền:** xóa/gỡ membership, role, ACL hoặc đánh dấu grant bị thu hồi trong dữ liệu tin cậy; không chỉ cập nhật giao diện.
-5. **Phát tán hiệu lực:** vô hiệu hóa session hoặc credential thích hợp, làm mới cache, đánh giá job và quyền tải file đang còn hiệu lực.
-6. **Xác minh:** truy vấn quyền hiệu lực và gửi yêu cầu kiểm thử sau thu hồi để chắc chắn action không được thực hiện.
-7. **Ghi audit và theo dõi:** lưu ai yêu cầu, ai phê duyệt, grant nào thay đổi, thời điểm, kết quả và các sự cố phát tán.
+1. **Detect:** IAM systems, audits, review jobs, HR managers, or resource owners flag permissions needing inspection.
+2. **Confirm scope:** identify subject, action, resource, tenant, grant ID, source, effective revocation time, and dependencies.
+3. **Decide:** an authorized person confirms revocation per policy; exceptions record justification, approver, and expiration date.
+4. **Apply at the source:** remove/detach memberships, roles, ACLs, or mark grants revoked in authoritative data—not merely in the UI.
+5. **Propagate enforcement:** invalidate appropriate sessions or credentials, refresh caches, and evaluate active jobs and download grants.
+6. **Verify:** query effective permissions and send post-revocation test requests to confirm the action cannot run.
+7. **Audit and monitor:** record who requested, who approved, which grant changed, timestamps, outcome, and any propagation failures.
 
-Sơ đồ:
+Flowchart:
 
 ```mermaid
 flowchart TD
-    A[Phát hiện grant có thể dư] --> B[Xác định nguồn quyền và phạm vi]
-    B --> C{Còn cần cho công việc?}
-    C -->|Có và được xác nhận| D[Giữ với giới hạn hoặc thời hạn rõ]
-    C -->|Không| E[Phê duyệt hoặc áp quy tắc thu hồi]
-    E --> F[Cập nhật nguồn quyền tin cậy]
-    F --> G[Đồng bộ hiệu lực token cache session job]
-    G --> H[Kiểm tra quyền hiệu lực và API thực tế]
-    H -->|Chưa bị chặn| I[Điều tra nguồn cấp khác hoặc dữ liệu cũ]
+    A[Detect potentially excess grant] --> B[Identify permission source and scope]
+    B --> C{Still needed for duties?}
+    C -->|Yes and confirmed| D[Keep with clear bounds or expiration]
+    C -->|No| E[Approve or apply revocation rule]
+    E --> F[Update authoritative permission source]
+    F --> G[Sync token cache session job state]
+    G --> H[Verify effective permissions and real API]
+    H -->|Not yet blocked| I[Investigate alternate paths or stale data]
     I --> G
-    H -->|Đã bị chặn| J[Ghi nhận kết quả và đóng yêu cầu]
+    H -->|Blocked| J[Record outcome and close request]
 ```
 
-**Điểm kết thúc thực sự** là quyền không còn cho phép truy cập trái phạm vi. Một lệnh API “revoke succeeded” chỉ chứng minh **thao tác cập nhật grant** thành công, chưa chứng minh mọi điểm thực thi đã quan sát thay đổi.
+**The true completion point** is when the permission no longer allows out-of-scope access. An API response saying "revoke succeeded" proves only that **the grant update succeeded**, not that every enforcement point has observed the change.
 
-### Thu hồi thường xuyên và thu hồi khẩn cấp
+### Routine vs. emergency revocation
 
-- **Thường xuyên:** trong quy trình rời dự án, hết kỳ phân công hoặc rà soát định kỳ; có thể lên lịch và thông báo người liên quan.
-- **Khẩn cấp:** khi có nguy cơ tài khoản bị chiếm, khóa bị lộ hoặc grant gây lộ dữ liệu; cần cơ chế chặn nhanh, vô hiệu hóa session/token phù hợp và tăng giám sát.
+- **Routine:** during project offboarding, assignment end, or periodic reviews; can be scheduled with stakeholder notice.
+- **Emergency:** when account compromise, key exposure, or data-leaking grants are suspected; requires rapid blocking, invalidating affected sessions/tokens, and heightened monitoring.
 
-Trong trường hợp cấp quyền quá rộng đang bị khai thác, không nên chờ chu kỳ review tiếp theo. Sau khi chặn, cần rà soát các thao tác đã xảy ra và dữ liệu có thể bị ảnh hưởng theo quy trình ứng phó sự cố của hệ thống.
+When over-provisioned access is actively being abused, do not wait for the next review cycle. After blocking access, review actions that occurred and potentially impacted data per your incident response process.
 
-## 7. Quyền đã thu hồi nhưng vẫn còn hiệu lực: những đường dễ sót
+## 7. Revoked yet still active: easily missed paths
 
-### 7.1. Session và token tự chứa
+### 7.1. Sessions and self-contained tokens
 
-Một JWT đã ký có thể chứa `roles: ["editor"]`, còn hạn 60 phút. Khi role bị gỡ ở database, một API **chỉ dựa vào claim này** vẫn có thể cho phép tới khi token hết hạn.
+A signed JWT may carry `roles: ["editor"]` valid for 60 minutes. Once the role is removed in the database, an API **relying solely on that claim** can keep allowing access until the token expires.
 
-Các chiến lược thường dùng:
+Common strategies:
 
-- **Token ngắn hạn:** hạn chế cửa sổ quyền cũ, nhưng không đảm bảo thu hồi tức thì.
-- **Tra cứu quyền hiện hành:** xác minh membership/role ở backend khi thực hiện action nhạy cảm.
-- **Session/token version:** gắn phiên bản quyền hoặc phiên bản session, kiểm tra với trạng thái server và từ chối phiên bản cũ.
-- **Token introspection hoặc revocation state:** với kiến trúc hỗ trợ, kiểm tra hiệu lực của credential trên mỗi yêu cầu hoặc tại các điểm nhạy cảm.
-- **Vô hiệu hóa phiên phù hợp:** khi người dùng rời hệ thống hoặc credential bị nghi lộ, kết thúc những session liên quan.
+- **Short-lived tokens:** bound the stale-permission window, though they do not guarantee instant revocation.
+- **Live permission lookups:** verify current membership/role on the backend for sensitive actions.
+- **Session/token versioning:** embed a permission or session version, compare against server state, and reject older versions.
+- **Token introspection or revocation state:** in supporting architectures, check credential validity per request or at sensitive checkpoints.
+- **Terminate affected sessions:** when users leave or credentials are suspected compromised, end related sessions.
 
-Không có một kỹ thuật chung tốt nhất cho mọi ứng dụng. Điểm quan trọng là **định nghĩa yêu cầu độ trễ thu hồi** và không hứa quyền “mất hiệu lực ngay” nếu API chỉ tin token tự chứa còn hạn mà không có bước kiểm tra trạng thái quyền hiện hành.
+No single technique fits every application. What matters is **defining your revocation latency requirement** and never promising "instant revocation" if APIs trust unexpired self-contained tokens without checking live permission state.
 
-### 7.2. Cache của PDP, middleware và service
+### 7.2. PDP, middleware, and service caches
 
-Một quyết định đã cache:
+A cached decision:
 
 ```text
 Permit(user-17, course:update, course-42)
 ```
 
-có thể trở nên sai ngay khi owner thay đổi, role bị gỡ hoặc course được xuất bản. Cache cần giới hạn thời gian sống, phạm vi khóa và cơ chế invalidation.
+becomes stale the moment the owner changes, the role is removed, or the course is published. Caches require bounded TTLs, properly scoped keys, and invalidation mechanisms.
 
-Nếu cache key thiếu tenant, role version, action hoặc resource, quyết định `Permit` của tenant A có thể bị dùng nhầm cho tenant B. Thu hồi phải được xét trong **tất cả các lớp cache**: ứng dụng, PDP, gateway, service, máy chủ download và kết quả truy vấn.
+If a cache key omits tenant, role version, action, or resource, a `Permit` from tenant A can be mistakenly served for tenant B. Revocation must account for **every cache layer**: application, PDP, gateway, service, download server, and query cache.
 
-### 7.3. Job nền, lệnh đã xếp hàng và tác vụ lâu dài
+### 7.3. Background jobs, queued commands, and long-running tasks
 
-An được phép xuất báo cáo lúc 9 giờ; lúc 9 giờ 05 quyền bị thu hồi; worker bắt đầu lúc 9 giờ 10. Job có còn được thực hiện không?
+An is authorized to export a report at 9:00; at 9:05 the permission is revoked; the worker starts at 9:10. Should the job still execute?
 
-Hệ thống cần chính sách rõ:
+Systems need an explicit policy:
 
-- **Đánh giá lại khi chạy:** worker kiểm tra quyền hiện hành của actor, action, dataset và tenant.
-- **Ủy nhiệm có hạn:** sử dụng một capability/authorization lease đã phê duyệt, phạm vi chặt và hiệu lực ngắn nếu quy trình yêu cầu tiếp tục.
-- **Hủy tác vụ:** đối với thu hồi khẩn cấp hoặc tác vụ nhạy cảm, hủy job chờ và chặn quyền tải kết quả.
-- **Giới hạn dữ liệu bất biến:** dù job còn được chạy, truy vấn vẫn phải giữ đúng tenant, hàng/cột và điều kiện đã cấp.
+- **Re-evaluate at execution time:** the worker verifies current permissions for the actor, action, dataset, and tenant.
+- **Bounded delegation:** use an approved, tightly scoped, short-lived capability/authorization lease if workflow rules allow continuation.
+- **Cancel tasks:** for emergency revocation or sensitive operations, cancel queued jobs and block result downloads.
+- **Immutable data bounds:** even if a job proceeds, queries must retain the exact tenant, rows/columns, and conditions originally granted.
 
-Một boolean `isAuthorized: true` đặt trong queue message không tự chứng minh quyền sau thu hồi. Dịch vụ nền thường có quyền hạ tầng rộng; cần tránh việc nó trở thành đường vòng (*confused deputy*) cho người dùng đã mất quyền.
+A boolean `isAuthorized: true` placed inside a queue message does not prove post-revocation authority. Background services often hold broad infrastructure rights; prevent them from becoming a bypass (**confused deputy**) for users whose access was revoked.
 
-### 7.4. File đã xuất, signed URL và cache phân phối nội dung
+### 7.4. Exported files, signed URLs, and CDN caches
 
-Thu hồi `report:export` **không tự động xóa** file đã tạo hoặc vô hiệu hóa signed URL đang còn hiệu lực. Nếu chính sách yêu cầu dừng truy cập, cần kiểm tra quyền `report:download` trên file, vô hiệu hóa link/capability hoặc thu hồi/di chuyển đối tượng lưu trữ phù hợp.
+Revoking `report:export` **does not automatically delete** previously generated files or invalidate active signed URLs. If policy requires cutting off access, check `report:download` on the file, revoke links/capabilities, or move/remove the stored object as appropriate.
 
-Một signed URL tự chứa có thể không thu hồi được ngay nếu không có cơ chế chặn ở gateway hoặc tầng storage. Vì vậy phải quản lý TTL, phạm vi, phiên bản khóa và khả năng thu hồi theo độ nhạy dữ liệu. Nếu CDN cache phản hồi riêng tư, cần thiết kế cache policy để không trả dữ liệu cho người đã mất quyền.
+Self-contained signed URLs may not be immediately revocable without gateway or storage-layer enforcement. Manage TTL, scope, key versions, and revocation capabilities according to data sensitivity. If a CDN caches private responses, configure cache policies so revoked users cannot retrieve cached data.
 
-### 7.5. Các đường truy cập khác API chính
+### 7.5. Access paths beyond the primary API
 
-Một role đã được gỡ nhưng GraphQL resolver, WebSocket subscription, endpoint export, batch API, CLI nội bộ hoặc thao tác database bằng service account vẫn dùng role cũ. Thu hồi chỉ an toàn khi **tất cả điểm thực thi (PEP)** cùng tôn trọng trạng thái mới.
+A role is removed, yet GraphQL resolvers, WebSocket subscriptions, export endpoints, batch APIs, internal CLIs, or service-account DB operations continue honoring the old role. Revocation is safe only when **every enforcement point (PEP)** respects the updated state.
 
-## 8. Thu hồi quyền theo đối tượng và tenant
+## 8. Object- and tenant-scoped revocation
 
-Giả sử An có những quyền:
+Suppose An holds these permissions:
 
 ```text
 tenant-A:
   role = teacher
-  course-42 -> submission:grade (assignment riêng)
+  course-42 -> submission:grade (specific assignment)
   course-43 -> submission:read
 
 tenant-B:
@@ -244,21 +244,21 @@ tenant-B:
   course-99 -> course:read
 ```
 
-Khi An không còn chấm ở `course-42`, lựa chọn hợp lý là **gỡ assignment/grant chấm ở course-42 trong tenant A**. Không nên vô tình gỡ toàn bộ quyền tại tenant B, đồng thời cũng không được giữ một grant chấm rộng như `submission:grade tenant-A/*` nếu nó tiếp tục tạo quyền tương đương.
+When An stops grading `course-42`, the proper step is to **remove the grading assignment/grant on `course-42` in tenant A**. Do not accidentally strip all rights in tenant B, and do not leave a broad grant such as `submission:grade tenant-A/*` active if it continues granting equivalent access.
 
-### Phân biệt grant theo vai trò với quyền từ quan hệ
+### Distinguishing role grants from relationship-based permissions
 
-Nếu chính sách cho phép giảng viên chấm bài chỉ khi `assignedCourseIds` chứa course, việc gỡ assignment có thể lập tức khiến PDP trả `Deny` khi đánh giá lại. Nhưng nếu vẫn tồn tại một role `teacher` cho phép chấm **mọi khóa học trong tenant**, gỡ assignment sẽ không đủ.
+If policy lets instructors grade only when `assignedCourseIds` includes the course, removing the assignment immediately causes the PDP to return `Deny` upon re-evaluation. However, if a `teacher` role permits grading **all courses in the tenant**, removing the assignment alone is not enough.
 
-Nên thiết kế khả năng **giải thích quyết định cấp quyền**: vì sao yêu cầu được `Permit`, policy nào áp dụng, role/quan hệ/grant nào tạo ra quyền. Điều này vừa hỗ trợ điều tra vừa tránh thu hồi không đúng nguồn.
+Design **explainable authorization decisions**: why a request received `Permit`, which policy applied, and which role/relationship/grant produced the access. This supports investigations and prevents revoking the wrong source.
 
-### Thu hồi membership không đồng nghĩa xóa dữ liệu
+### Revoking membership does not mean deleting data
 
-Gỡ An khỏi tenant A phải chặn truy cập tài nguyên của tenant A; việc giữ lại lịch sử chấm điểm hoặc log trước đó là một vấn đề vòng đời dữ liệu riêng. Không tự động xóa bài nộp hoặc audit vì người dùng mất quyền, trừ khi chính sách lưu giữ/xóa dữ liệu yêu cầu.
+Removing An from tenant A must block access to tenant A's resources; retaining prior grading history or logs is a separate data-lifecycle concern. Do not automatically delete submissions or audit records when a user loses permissions unless retention/deletion policies require it.
 
-## 9. Code minh họa: kiểm tra quyền hiện hành sau thu hồi
+## 9. Illustrative code: checking live permissions after revocation
 
-Ví dụ TypeScript dưới đây dùng một grant cụ thể cho action `submission:grade`. Hệ thống thực tế có thể kết hợp RBAC, ABAC, ACL và quan hệ nhóm; ví dụ tập trung vào **thời gian hiệu lực, tenant và trạng thái thu hồi**.
+The TypeScript example below uses a specific grant for `submission:grade`. Real systems may combine RBAC, ABAC, ACLs, and group relationships; this example focuses on **validity windows, tenant alignment, and revocation status**.
 
 ```ts
 type Grant = {
@@ -273,8 +273,8 @@ type Grant = {
 };
 
 type Subject = {
-  id: string;                   // Đã được xác thực.
-  activeTenantId: string;       // Backend đã xác minh membership.
+  id: string;                   // Already authenticated.
+  activeTenantId: string;       // Backend has verified membership.
 };
 
 type Submission = {
@@ -305,12 +305,12 @@ function canGrade(
 }
 ```
 
-Hàm này chỉ cho `Permit` nếu có **ít nhất một grant còn hiệu lực và khớp tài nguyên**. Nếu grant đã bị thu hồi hoặc hết hạn, quyết định chuyển thành `Deny`. Trong hệ thống có nhiều nguồn permission khác, cần kiểm tra **tổng quyền hiệu lực**; không được cho rằng một grant hết hạn sẽ chặn mọi grant khác.
+This function returns `Permit` only if **at least one grant is valid and matches the resource**. Once the grant is revoked or expired, the decision switches to `Deny`. In systems with multiple permission sources, evaluate **overall effective permissions**; never assume one expired grant blocks all other grants.
 
-### 9.1. PEP tại endpoint chấm bài
+### 9.1. PEP at the grading endpoint
 
 ```ts
-// Các interface request/repository/audit là minh họa.
+// Request/repository/audit interfaces are illustrative.
 async function gradeSubmission(req: RequestContext, res: ResponseContext) {
   const subject: Subject = req.authenticatedSubject;
   const submission = await submissions.findByIdAndTenant(
@@ -319,8 +319,8 @@ async function gradeSubmission(req: RequestContext, res: ResponseContext) {
   );
   if (!submission) return res.sendStatus(404);
 
-  // Đọc trạng thái quyền hiện hành từ nguồn tin cậy hoặc cache
-  // có đảm bảo thu hồi theo chính sách của hệ thống.
+  // Read live permission state from an authoritative source or a cache
+  // that guarantees revocation per system policy.
   const grants = await grantsRepository.findEffectiveCandidates(
     subject.id,
     "submission:grade",
@@ -334,9 +334,9 @@ async function gradeSubmission(req: RequestContext, res: ResponseContext) {
 
   const grade = validateGradeInput(req.body);
 
-  // Repository PHẢI kiểm tra lại role/membership, grant chưa
-  // bị thu hồi, thời hạn grant và status submission tại lúc ghi
-  // trong transaction hoặc cơ chế nhất quán tương đương.
+  // Repository MUST re-verify role/membership, unrevoked grant,
+  // grant expiration, and submission status at write time
+  // inside a transaction or equivalent consistency mechanism.
   const result = await submissions.gradeWithAuthorizationGuards({
     actorId: subject.id,
     submissionId: submission.id,
@@ -354,16 +354,16 @@ async function gradeSubmission(req: RequestContext, res: ResponseContext) {
 }
 ```
 
-Hợp đồng `gradeWithAuthorizationGuards` cần được hiện thực thật. Chỉ đặt tên hàm có chữ “Guards” không tạo ra bảo mật. Nếu grant bị thu hồi **sau khi PDP trả `Permit` nhưng trước lúc cập nhật**, transaction/điểm ghi phải xử lý theo mô hình nhất quán của hệ thống (*time of check/time of use*). Với nghiệp vụ không cho phép hành động sau thời điểm thu hồi, kiểm tra quyền hiện hành phải được đồng bộ với transaction ghi.
+The `gradeWithAuthorizationGuards` contract must actually be implemented. Merely naming a function with "Guards" creates no security. If a grant is revoked **after the PDP returns `Permit` but before the update executes**, the transaction/write point must enforce the system's consistency model (*time of check/time of use*). For workflows that forbid actions after revocation, live permission checks must be synchronized with the write transaction.
 
-### 9.2. Thu hồi grant với quyền của người thực hiện
+### 9.2. Revoking a grant with caller authorization
 
-Thu hồi bản thân cũng là **admin action**, ví dụ `permission:revoke`. Backend phải kiểm tra người yêu cầu có quyền quản lý grant của **đúng tenant, đúng phạm vi**; không cho người dùng đoán grant ID ở tenant khác để chỉnh sửa tùy ý.
+Revocation itself is an **admin action**, such as `permission:revoke`. The backend must verify the requester is authorized to manage grants for **the right tenant and scope**; never let users guess grant IDs from other tenants to alter them arbitrarily.
 
 ```ts
-// Minh họa API thu hồi một grant cá nhân trong tenant.
-// authorizeRevoker và revokeGrantInTransaction là các hợp đồng
-// cần thực thi đầy đủ ở backend.
+// Illustrates an API revoking an individual grant within a tenant.
+// authorizeRevoker and revokeGrantInTransaction are contracts
+// that must be fully enforced on the backend.
 async function revokeGradeGrant(
   req: RequestContext,
   res: ResponseContext,
@@ -372,12 +372,12 @@ async function revokeGradeGrant(
   const tenantId = req.trustedTenantContext.tenantId;
   const grant = await grantsRepository.findById(req.params.grantId);
 
-  // Không tiết lộ grant ngoài phạm vi tenant.
+  // Do not disclose grants outside the tenant scope.
   if (!grant || grant.tenantId !== tenantId) {
     return res.sendStatus(404);
   }
 
-  // Kiểm tra action permission:revoke trên chính grant này.
+  // Check permission:revoke on this exact grant.
   if (!(await authorizeRevoker(actor, "permission:revoke", grant))) {
     return res.sendStatus(403);
   }
@@ -388,44 +388,44 @@ async function revokeGradeGrant(
     actorId: actor.id,
     revokedAtMs: Date.now(),
     requiredAction: "permission:revoke",
-    // Phần transaction kiểm tra actor VẪN có quyền thu hồi
-    // và ghi audit/outbox một cách đáng tin cậy.
+    // Transaction checks that the actor STILL holds revocation rights
+    // and reliably records audit/outbox entries.
   });
 
   if (result === "not_authorized") return res.sendStatus(403);
   if (result === "conflict") return res.sendStatus(409);
 
-  // Hệ thống cần bảo đảm sự kiện invalidation được phát đi
-  // đáng tin cậy (ví dụ transactional outbox).
+  // System must ensure invalidation events are reliably emitted
+  // (e.g., transactional outbox).
   return res.sendStatus(204);
 }
 ```
 
-Việc thu hồi nên có tính **idempotent** khi phù hợp: gọi lại cùng thao tác thu hồi không được tái cấp quyền hoặc làm hỏng trạng thái. Tuy nhiên, kết quả HTTP, hành vi khi grant không tồn tại và log được quyết định bởi hợp đồng API; không được dùng idempotency để bỏ kiểm tra quyền của người gọi.
+Revocation should be **idempotent** where appropriate: repeating the same revocation call must never re-grant access or corrupt state. However, HTTP responses, missing-grant behavior, and logs are dictated by the API contract; never use idempotency as an excuse to skip caller authorization checks.
 
-**Thứ tự an toàn:** commit thay đổi grant và sự kiện cần phát tán theo một cơ chế tin cậy (ví dụ outbox cùng transaction), sau đó các thành phần tiêu thụ sự kiện làm mới trạng thái. Nếu yêu cầu thu hồi khẩn cấp với độ trễ rất thấp, có thể cần đường kiểm tra quyền hiện hành tại mỗi hành động nhạy cảm, thay vì chỉ đợi cache invalidation bất đồng bộ.
+**Safe ordering:** commit the grant update and event emission via a reliable mechanism (such as a transactional outbox), then have consumers refresh state. If emergency revocation requires very low latency, sensitive actions may need live permission lookups rather than waiting solely on asynchronous cache invalidation.
 
-## 10. Kiểm soát các bất biến khi thu hồi quyền quản trị
+## 10. Enforcing invariants when revoking administrative privileges
 
-Một số quyền quản trị không nên bị xóa tùy tiện nếu việc đó làm mất khả năng vận hành và khôi phục của tổ chức. Ví dụ tenant A có hai admin; trước khi thu hồi admin cuối cùng, chính sách có thể yêu cầu có người thay thế hoặc một quy trình phục hồi đặc biệt.
+Some administrative privileges must not be deleted arbitrarily if doing so breaks the organization's ability to operate or recover. For example, tenant A has two admins; before revoking the last admin, policy may require designating a replacement or invoking a special recovery procedure.
 
-Các quy tắc thường cần xét:
+Common rules to consider:
 
-- **Không tự nâng quyền thông qua API thu hồi:** người dùng không được dùng một request “revoke” để chuyển owner hoặc cấp quyền mới cho mình.
-- **Thẩm quyền thu hồi:** tenant admin chỉ thu hồi grant trong tenant được giao; quyền global cần cơ chế riêng.
-- **Quyền cấp cao được bảo vệ:** gỡ role của admin khác có thể cần phê duyệt hoặc điều kiện đặc biệt.
-- **Bất biến admin cuối cùng:** nếu nghiệp vụ yêu cầu ít nhất một admin hoạt động, thao tác thu hồi phải kiểm tra invariant trong transaction.
-- **Cấp quyền thay thế:** trước khi gỡ đặc quyền đang cần cho vận hành, có thể thực hiện bàn giao có kiểm chứng.
-- **Audit không thể chỉnh sửa tùy tiện:** người thực hiện thao tác thu hồi không được âm thầm xóa lịch sử cấp/thu hồi quyền.
-- **Break-glass:** tài khoản hoặc quyền phục hồi khẩn cấp cần được kiểm soát riêng, không trở thành quyền mặc định thường trực.
+- **No self-elevation via revocation APIs:** users must not use a "revoke" request to transfer ownership or grant themselves new rights.
+- **Revocation authority:** a tenant admin revokes grants only within their assigned tenant; global privileges require separate controls.
+- **Protected high-level roles:** removing another admin's role may require approval or special conditions.
+- **Last-admin invariant:** if business rules require at least one active admin, revocation must enforce that invariant inside the transaction.
+- **Handover before removal:** before removing privileges needed for operations, conduct a verified handover.
+- **Tamper-resistant auditing:** actors performing revocation must not silently erase grant/revocation history.
+- **Break-glass:** emergency recovery accounts or privileges must be governed separately and never become standing default rights.
 
-Những ràng buộc này **không có nghĩa phải giữ quyền dư vô hạn**. Chúng định nghĩa cách thu hồi an toàn, đặc biệt với hệ thống sản xuất có tác vụ quan trọng.
+These constraints **do not mean keeping excess privileges indefinitely**. They define how to revoke safely, especially in production systems with critical workloads.
 
-## 11. Kiểm toán và giải thích trạng thái quyền
+## 11. Auditing and explaining permission state
 
-Một bản ghi thu hồi cần trả lời: **ai yêu cầu, ai quyết định, quyền nào bị thu hồi, thuộc tenant/tài nguyên nào, thời điểm có hiệu lực và việc thực thi có hoàn tất không?**
+A revocation record should answer: **who requested it, who decided, which permission was revoked, which tenant/resource it belonged to, when it took effect, and whether enforcement completed?**
 
-Ví dụ log:
+Example log:
 
 ```json
 {
@@ -445,127 +445,127 @@ Ví dụ log:
 }
 ```
 
-Đây là dữ liệu minh họa. Nên phân biệt **quyết định cho phép thu hồi** với **kết quả thao tác thu hồi**. Nếu database ghi thất bại, không báo `Applied`. Nếu việc đổi grant thành công nhưng thành phần cache chưa áp thay đổi, có thể cần theo dõi trạng thái phát tán riêng.
+This is illustrative data. Distinguish **authorization decision to revoke** from **revocation operation outcome**. If the database write fails, do not report `Applied`. If the grant update succeeds while a cache node has not yet applied the change, track propagation status separately if needed.
 
-Audit nên ghi đủ lý do nghiệp vụ và phạm vi để điều tra, nhưng không chứa password, token, secret hoặc thông tin cá nhân không cần thiết. Log cần kiểm soát quyền đọc, chống sửa đổi trái phép và thời hạn lưu phù hợp.
+Audit logs should capture enough business reason and scope for investigation, without storing passwords, tokens, secrets, or unnecessary personal data. Logs require access control, tamper protection, and appropriate retention.
 
-### Những chỉ số đáng theo dõi
+### Useful metrics to track
 
-- Số grant quá hạn vẫn còn hiệu lực thực tế.
-- Số user/service account không có chủ sở hữu quản lý.
-- Số quyền admin dài hạn trong mỗi tenant.
-- Tỉ lệ grant được xác nhận cần thiết/được thu hồi sau mỗi đợt review.
-- Độ trễ từ lúc thu hồi ở nguồn đến lúc mọi PEP nhạy cảm từ chối.
-- Những lần dùng role/token cũ bị chặn sau thu hồi.
-- Quyền phát sinh qua nhiều nhóm/role không còn mục đích rõ.
+- Number of expired grants still effectively active.
+- Number of user/service accounts lacking an accountable owner.
+- Number of long-lived admin grants per tenant.
+- Ratio of grants confirmed needed vs. revoked per review cycle.
+- Latency from source revocation until every sensitive PEP denies access.
+- Blocked attempts using stale roles/tokens after revocation.
+- Permissions inherited through multiple groups/roles with no clear remaining purpose.
 
-Các chỉ số này giúp **chọn đối tượng rà soát và phát hiện vấn đề**, không tự đủ để quyết định xóa hàng loạt quyền.
+These metrics help **select review targets and detect issues**, but are not sufficient on their own to justify bulk permission deletion.
 
-## 12. Các lỗi thường gặp khi thu hồi quyền dư
+## 12. Common pitfalls when revoking excess privileges
 
-### 12.1. Chỉ ẩn quyền trên giao diện
+### 12.1. Hiding permissions only in the UI
 
-Trang quản trị không còn hiển thị nút “Chấm bài” nhưng API vẫn chấp nhận `POST /submissions/{id}/grade`. Cần PEP ở server xác minh quyền hiện hành, không dựa vào UI.
+The admin console hides the "Grade" button, yet the API still accepts `POST /submissions/{id}/grade`. A server-side PEP must verify current permissions rather than relying on the UI.
 
-### 12.2. Xóa grant trực tiếp nhưng quên quyền kế thừa
+### 12.2. Deleting a direct grant while forgetting inherited access
 
-An vẫn đọc báo cáo qua role `analyst` hoặc nhóm `report_reviewers`. Phải tính và xác minh **quyền hiệu lực sau thu hồi**, không chỉ xác nhận một hàng grant đã bị xóa.
+An can still read reports via the `analyst` role or the `report_reviewers` group. Compute and verify **effective permissions after revocation**, rather than merely confirming one grant row was deleted.
 
-### 12.3. Thu hồi role ở tenant A nhưng cache dùng claim toàn hệ thống
+### 12.3. Revoking a role in tenant A while caching global claims
 
-API chỉ kiểm tra `roles.includes("editor")` nên một role editor tại tenant B vẫn bị hiểu là có quyền sửa tài nguyên tenant A. Cần scope tenant và key cache phù hợp.
+The API checks only `roles.includes("editor")`, so an editor role in tenant B is treated as allowing edits to tenant A's resources. Use proper tenant scoping and cache keys.
 
-### 12.4. Session tồn tại dài hơn yêu cầu thu hồi
+### 12.4. Sessions outliving revocation requirements
 
-Tài khoản bị vô hiệu hóa nhưng refresh token còn hoạt động, hoặc JWT tự chứa vẫn hợp lệ. Cần định nghĩa cách chặn các session/token liên quan theo độ nhạy, thay vì coi cập nhật database là đủ.
+An account is disabled, yet refresh tokens remain active or self-contained JWTs stay valid. Define how related sessions/tokens are invalidated based on sensitivity instead of assuming a database update suffices.
 
-### 12.5. Worker tiếp tục dùng quyền trước khi thu hồi
+### 12.5. Workers continuing with pre-revocation authority
 
-Job xuất dữ liệu xếp hàng đã lâu, quyền người yêu cầu bị gỡ nhưng job vẫn chạy bằng service account rộng quyền. Cần đánh giá lại, hủy hoặc kiểm soát ủy nhiệm và giới hạn dữ liệu.
+A queued export job sits waiting, the requester's access is revoked, and the worker still runs under a broad service account. Re-evaluate, cancel, or constrain delegation and data bounds.
 
-### 12.6. Thu hồi quá rộng gây gián đoạn không cần thiết
+### 12.6. Overly broad revocation causing unnecessary outages
 
-Chỉ cần gỡ quyền `submission:grade` cho một course, nhưng hệ thống xóa toàn bộ membership của nhân viên trong tenant, làm mất quyền đọc hợp lệ. Cần xác định chính xác source, scope và công việc còn lại.
+Only `submission:grade` for one course needed removal, yet the system deleted the employee's entire tenant membership, breaking valid read access. Identify the exact source, scope, and remaining duties.
 
-### 12.7. Thu hồi quyền nhưng file và link vẫn mở
+### 12.7. Revoking access while files and links stay open
 
-Quyền xuất bị gỡ nhưng file CSV cũ hoặc signed URL vẫn tải được. Cần chính sách riêng cho quyền download, thời hạn tồn tại và khả năng vô hiệu hóa artifact.
+Export permission is removed, yet old CSV files or signed URLs remain downloadable. Maintain explicit policies for download rights, lifetimes, and artifact invalidation.
 
-### 12.8. Chỉ kiểm tra HTTP status, bỏ qua dữ liệu
+### 12.8. Checking only HTTP status codes and ignoring data
 
-API trả `403` nhưng trước đó đã cập nhật điểm, tạo job hoặc phát sự kiện. Phải kiểm tra hậu quả sau từ chối, nhất là ở các thao tác nhạy cảm.
+The API returns `403`, yet had already updated the grade, created a job, or emitted an event beforehand. Verify post-denial state, especially for sensitive operations.
 
-### 12.9. Bỏ qua lỗi từ policy engine
+### 12.9. Ignoring policy engine errors
 
-Một service không đọc được trạng thái grant mới nên cho phép dựa trên quyết định cũ. Với action nhạy cảm, phải định nghĩa hành vi **fail closed** phù hợp: khi không xác minh được quyền, không cho thực hiện thao tác trái quyền.
+A service fails to read updated grant state and falls back to an old decision. For sensitive actions, define proper **fail closed** behavior: when permissions cannot be verified, disallow the protected operation.
 
-## 13. Ma trận kiểm thử quyền sau thu hồi
+## 13. Post-revocation permission test matrix
 
-Giả định An là trợ giảng tenant A; quyền `submission:grade` ở `course-42` đã bị thu hồi tại thời điểm `T`.
+Assume An is a teaching assistant in tenant A whose `submission:grade` permission for `course-42` was revoked at time `T`.
 
-| Tình huống | Action và tài nguyên | Kỳ vọng sau thời điểm T |
-| --- | --- | --- |
-| An gọi trực tiếp API chấm bài | `submission:grade` ở `course-42` | `Deny`, điểm không đổi |
-| An mở sẵn trang chấm bài | Gửi request từ UI cũ | Server từ chối dù nút vẫn hiển thị |
-| An dùng access token cấp trước T | Chấm bài ở `course-42` | Từ chối theo cam kết hiệu lực thu hồi của hệ thống |
-| An vẫn có `submission:read` hợp lệ | Đọc bài được phép tại `course-42` | Có thể `Permit` nếu policy vẫn cho phép |
-| An có quyền chấm ở course khác | `submission:grade` ở `course-43` | Có thể `Permit` nếu grant riêng còn hợp lệ |
-| An thử thay ID sang tenant B | Chấm bài thuộc tenant B | `Deny` |
-| An có grant khác qua nhóm | Chấm bài ở course được nhóm cấp | Quyết định theo **toàn bộ nguồn quyền hiệu lực**, cần review nguồn còn lại |
-| Job chấm hàng loạt đã enqueue trước T | Chấm ở `course-42` sau T | Theo chính sách thu hồi/ủy nhiệm: chặn hoặc xử lý an toàn đã định |
-| Actor không có quyền revoke | Gửi API thu hồi grant của người khác | `Deny`, grant không thay đổi |
-| Tenant admin A cố thu hồi grant của B | `permission:revoke` trên grant tenant B | `Deny`/che giấu, không đổi quyền B |
-| Quyền thu hồi của admin bị rút trong lúc xử lý | Thu hồi grant tại transaction ghi | Không commit thao tác nếu không còn được ủy quyền theo chính sách |
+| Scenario | Action and resource | Expected after time T |
+|---|---|---|
+| An calls the grading API directly | `submission:grade` on `course-42` | `Deny`, grade unchanged |
+| An kept the grading page open | Submits request from stale UI | Server denies even though button is visible |
+| An uses an access token issued before T | Grades in `course-42` | Denied per system's revocation enforcement SLA |
+| An still holds valid `submission:read` | Reads allowed submission in `course-42` | May `Permit` if policy still allows |
+| An holds grading rights in another course | `submission:grade` on `course-43` | May `Permit` if separate grant remains valid |
+| An tries changing ID to tenant B | Grades submission in tenant B | `Deny` |
+| An holds another grant via a group | Grades in a group-granted course | Decided by **all effective permission sources**; review remaining source |
+| Bulk grading job enqueued before T | Grades `course-42` after T | Per revocation/delegation policy: blocked or safely handled as defined |
+| Actor lacks revoke permission | Calls API to revoke another user's grant | `Deny`, grant unchanged |
+| Tenant A admin tries to revoke B's grant | `permission:revoke` on tenant B grant | `Deny`/hidden, tenant B permissions unchanged |
+| Admin's revoke right is removed mid-request | Revokes grant at write transaction | Does not commit if no longer authorized per policy |
 
-### Hai loại kiểm thử cần thực hiện
+### Two required test layers
 
-**Unit test cho PDP:** kiểm tra điều kiện `revokedAtMs`, `expiresAtMs`, role/group/assignment, tenant, resource cụ thể và policy kết hợp. Chú ý cùng một quyền có nhiều nguồn; xóa một grant có thể vẫn còn `Permit` nếu một nguồn hợp lệ khác tiếp tục cấp quyền.
+**PDP unit tests:** check `revokedAtMs`, `expiresAtMs`, role/group/assignment, tenant, exact resource, and combining policies. Watch out for multiple sources of the same permission; deleting one grant may leave `Permit` if another valid source still grants access.
 
-**Integration test cho PEP:** gọi API chấm bài trước và sau khi thu hồi, sử dụng token cũ, đổi resource ID, chạy GraphQL/worker và truy cập qua endpoint phụ. Cần kiểm tra **dữ liệu và tác dụng phụ thực tế**, không chỉ mã phản hồi.
+**PEP integration tests:** call the grading API before and after revocation using old tokens, swapped resource IDs, GraphQL/workers, and secondary endpoints. Verify **actual data and side effects**, not just response codes.
 
-Ví dụ đặc tả:
+Example specification:
 
 ```text
-Given: An có grant chấm bài ở course-42 trong tenant A
-When:  tenant_admin A thu hồi grant và thao tác có hiệu lực
-Then:  grant được đánh dấu revoked với audit hợp lệ
+Given: An has a grading grant for course-42 in tenant A
+When:  tenant_admin A revokes the grant and the operation takes effect
+Then:  the grant is marked revoked with a valid audit entry
 
-Given: grant chấm bài của An ở course-42 đã bị thu hồi
-When:  An dùng token cũ gọi POST /submissions/sub-7/grade
-Then:  API từ chối theo chính sách hiệu lực
-And:   điểm, trạng thái bài nộp, version không thay đổi
-And:   không phát event SubmissionGraded
+Given: An's grading grant for course-42 has been revoked
+When:  An uses an old token to call POST /submissions/sub-7/grade
+Then:  the API denies according to revocation policy
+And:   grade, submission status, and version remain unchanged
+And:   no SubmissionGraded event is emitted
 
-Given: An vẫn có grant đọc bài nộp hợp lệ
-When:  An gọi GET /submissions/sub-7
-Then:  chỉ trả dữ liệu theo quyền đọc còn hiệu lực
+Given: An still holds a valid submission read grant
+When:  An calls GET /submissions/sub-7
+Then:  only data permitted by active read rights is returned
 
-Given: An đã bị rút role editor của tenant A nhưng vẫn là viewer B
-When:  An yêu cầu thay đổi tài nguyên tenant A
-Then:  role tại tenant B không được dùng để cấp quyền tại A
+Given: An lost the editor role in tenant A while remaining viewer in B
+When:  An requests modifying a resource in tenant A
+Then:  the role in tenant B never grants permission in A
 
-Given: job chấm hàng loạt bắt đầu sau khi grant bị thu hồi
-When:  worker nhận message cũ ghi isAuthorized=true
-Then:  worker không chấm trái quyền bằng credential hệ thống
+Given: a bulk grading job starts after the grant was revoked
+When:  the worker receives an old message stating isAuthorized=true
+Then:  the worker does not grade unauthorized records using system credentials
 ```
 
-Với yêu cầu thu hồi gần thời gian thực, cần thử cả **race condition** khi hành động và thu hồi đồng thời, nhiều instance API với cache khác nhau, token refresh và worker đang chạy. Đo **độ trễ hiệu lực thực tế** so với mức bảo đảm sản phẩm quy định.
+For near-real-time revocation requirements, also test **race conditions** with concurrent action and revocation, multiple API instances with separate caches, token refreshes, and active workers. Measure **actual effective latency** against product guarantees.
 
-## 14. Bài tập thực hành
+## 14. Practice exercise
 
-Một nền tảng học tập có ba tenant A, B và C. Người dùng Mai từng là `tenant_admin` của A, `editor` của B và `viewer` của C. Mai chuyển bộ phận, chỉ còn cần xem dữ liệu trong C. Đồng thời, một service account từng xuất báo cáo A vẫn có quyền đọc dữ liệu ở cả A, B và C.
+A learning platform has three tenants: A, B, and C. User Mai used to be `tenant_admin` in A, `editor` in B, and `viewer` in C. Mai transfers teams and now only needs to view data in C. Meanwhile, a service account that previously exported reports for A still has read access across A, B, and C.
 
-Hãy thiết kế quy trình xử lý:
+Design the remediation workflow:
 
-1. Liệt kê các nguồn cấp quyền của Mai: role trực tiếp, nhóm, membership, ACL, grant trên từng khóa học và token/session cũ.
-2. Đề xuất **thu hồi đúng phạm vi** ở A và B nhưng bảo toàn quyền `viewer` hợp lệ trong C.
-3. Thiết kế quyền tối thiểu cho service account: dataset, bảng/cột cần đọc, tenant được phép, thời hạn và cơ chế thu hồi credential.
-4. Mô tả cách làm mới trạng thái quyền tại PEP của REST API, GraphQL, worker báo cáo, database và gateway tải tệp.
-5. Viết ít nhất sáu kiểm thử: dùng token cũ, đổi tenant ID, quyền tới từ nhóm, job chờ trong queue, signed URL còn hạn và thay quyền đồng thời với giao dịch ghi.
-6. Đề xuất mẫu audit và cách xác minh **quyền hiệu lực sau khi đã gỡ grant**.
+1. List Mai's permission sources: direct roles, groups, memberships, ACLs, per-course grants, and old tokens/sessions.
+2. Propose **precisely scoped revocation** in A and B while preserving legitimate `viewer` access in C.
+3. Design least privilege for the service account: datasets, required tables/columns, allowed tenant, lifetime, and credential revocation mechanism.
+4. Describe how to refresh permission state at PEPs for REST APIs, GraphQL, report workers, databases, and file-download gateways.
+5. Write at least six test cases: old token reuse, swapped tenant ID, group-inherited access, queued job, unexpired signed URL, and concurrent permission change during a write transaction.
+6. Propose an audit record format and explain how to verify **effective permissions after removing grants**.
 
-**Câu hỏi tự đánh giá:** Mai không còn role admin ở A, nhưng vẫn có thể gán role cho người khác trong A bằng token cũ. Đâu là lỗi? **Nguồn quyền đã thay đổi nhưng đường thực thi chưa quan sát được trạng thái thu hồi**. Cần thiết kế cơ chế kiểm tra hiện hành, vô hiệu hóa session/token hoặc thời hạn token phù hợp, và kiểm thử thao tác gán role thật sự bị chặn.
+**Self-check question:** Mai no longer has the admin role in A, yet can still assign roles to others in A using an old token. What is the bug? **The permission source changed, but the enforcement path has not observed the revocation state.** You need live permission checks, session/token invalidation or bounded token lifetimes, and tests proving role assignment is actually blocked.
 
-## Ghi nhớ
+## Key takeaways
 
-**Thu hồi quyền dư là phần tiếp diễn của least privilege trong toàn bộ vòng đời truy cập.** Hệ thống cần biết **vì sao một chủ thể có quyền**, quyền đó bắt nguồn từ role, nhóm, grant, quan hệ hay chính sách nào, và nhiệm vụ nào còn cần nó. Khi thu hồi, phải giới hạn chính xác action, resource, tenant và thời gian; đồng thời bảo đảm API, service, token, cache, job nền và file kết quả **thực sự ngừng cho phép truy cập ngoài thẩm quyền**. Quản lý chính sách, audit và kiểm thử ở cả PDP lẫn PEP giúp chứng minh trạng thái quyền đã thay đổi một cách an toàn, nhất quán và có thể truy vết.
+**Revoking excess privileges is the continuation of least privilege across the entire access lifecycle.** Systems must know **why a subject has access**, which role, group, grant, relationship, or policy produces it, and which duties still require it. When revoking, scope precisely by action, resource, tenant, and time; ensure APIs, services, tokens, caches, background jobs, and generated files **actually stop allowing unauthorized access**. Policy governance, auditing, and testing at both the PDP and PEP prove that permission state changes safely, consistently, and traceably.

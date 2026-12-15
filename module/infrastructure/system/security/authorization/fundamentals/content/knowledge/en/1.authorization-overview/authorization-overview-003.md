@@ -1,133 +1,133 @@
-# Authorization so với access control
+# Authorization vs. Access Control
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Trong bảo mật hệ thống, **authorization** (ủy quyền hoặc quyết định cấp quyền) và **access control** (kiểm soát truy cập) thường được dùng gần như đồng nghĩa. Hai thuật ngữ có liên hệ chặt chẽ, nhưng phân biệt chúng giúp thiết kế hệ thống dễ kiểm chứng hơn: **authorization trả lời yêu cầu có được phép hay không**, còn **access control bao gồm các quy tắc, thành phần và biện pháp thực thi để việc truy cập thực tế tuân theo quyết định đó**.
+In systems security, **authorization** and **access control** are often used almost synonymously. The two terms are closely related, yet distinguishing them helps make system designs easier to verify: **authorization answers whether a request is permitted**, while **access control encompasses the rules, components, and enforcement measures ensuring that actual access complies with that decision**.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt authentication, authorization và access control trong một yêu cầu truy cập cụ thể.
-2. Mô tả một quyết định cấp quyền dựa trên **chủ thể, hành động, tài nguyên và ngữ cảnh**.
-3. Xác định vai trò của chính sách, bộ ra quyết định và điểm thực thi trong kiến trúc ứng dụng.
-4. Nhận diện những trường hợp hệ thống có kiểm tra quyền nhưng vẫn để lộ dữ liệu, nhất là ở cấp đối tượng và cấp tenant.
-5. Thiết kế các ca kiểm thử chứng minh quyền được kiểm tra **và được thực thi** trên server.
+1. Distinguish authentication, authorization, and access control in a specific access request.
+2. Describe an authorization decision based on **subject, action, resource, and context**.
+3. Identify the roles of policies, decision points, and enforcement points in application architecture.
+4. Recognize cases where a system checks permissions yet still leaks data, especially at the object and tenant levels.
+5. Design test cases that prove permissions are both checked **and enforced** on the server.
 
-## 1. Bắt đầu từ một yêu cầu truy cập
+## 1. Starting from an Access Request
 
-Giả sử một nền tảng học trực tuyến có nhiều tổ chức (tenant). Người dùng An đã đăng nhập vào tổ chức A, có vai trò `editor` và gửi yêu cầu:
+Suppose an online learning platform has multiple organizations (tenants). User An is logged into organization A with the `editor` role and sends a request:
 
 ```http
 PATCH /api/documents/doc-42
 Content-Type: application/json
 
-{"title":"Bản cập nhật"}
+{"title":"Updated version"}
 ```
 
-Máy chủ cần trả lời nhiều câu hỏi khác nhau:
+The server must answer several different questions:
 
-- **Authentication:** Người gửi yêu cầu có đúng là An hay không? Phiên/token có hợp lệ không?
-- **Authorization:** An có được **sửa** tài liệu `doc-42` **trong tình huống hiện tại** không?
-- **Access control:** Máy chủ có thực sự chặn thao tác sửa nếu An không được phép, kể cả khi An gọi API trực tiếp, đổi `documentId`, hoặc bỏ qua giao diện không?
+- **Authentication:** Is the sender truly An? Is the session/token valid?
+- **Authorization:** Is An allowed to **edit** document `doc-42` **in the current situation**?
+- **Access control:** Does the server actually block the edit operation if An is not permitted, even if An calls the API directly, swaps `documentId`, or bypasses the UI?
 
-Đăng nhập thành công **không** tự động cho phép sửa mọi tài liệu. Việc màn hình không hiển thị nút “Sửa” cũng **không** chứng minh API đã được bảo vệ.
+Logging in successfully does **not** automatically allow editing every document. The UI not showing an "Edit" button also does **not** prove that the API is protected.
 
-## 2. Ba khái niệm và mối quan hệ
+## 2. The Three Concepts and Their Relationships
 
-| Khái niệm | Câu hỏi cốt lõi | Đầu vào điển hình | Kết quả hoặc trách nhiệm |
+| Concept | Core question | Typical inputs | Output or responsibility |
 | --- | --- | --- | --- |
-| **Authentication** (xác thực) | “Ai đang gửi yêu cầu?” | Mật khẩu, passkey, session, token, chứng thực dịch vụ | Xác lập danh tính đáng tin cậy ở mức cần thiết |
-| **Authorization** (quyết định cấp quyền) | “Chủ thể này có được làm hành động đó với tài nguyên này, trong ngữ cảnh này không?” | Danh tính đã xác thực, vai trò, thuộc tính, quan hệ, chính sách | Quyết định `Permit`/`Deny` và có thể kèm điều kiện/nghĩa vụ |
-| **Access control** (kiểm soát truy cập) | “Làm thế nào chỉ những truy cập được phép mới thực hiện được?” | Chính sách, quyết định authorization, điểm kiểm soát, cơ chế thực thi | Cho qua hoặc chặn thao tác; áp dụng ràng buộc tại API, dịch vụ, cơ sở dữ liệu hoặc lớp khác |
+| **Authentication** | "Who is sending the request?" | Password, passkey, session, token, service credential | Establish a trusted identity at the required level |
+| **Authorization** | "Is this subject allowed to perform that action on this resource, in this context?" | Authenticated identity, roles, attributes, relationships, policies | `Permit`/`Deny` decision, potentially accompanied by conditions/obligations |
+| **Access control** | "How do we ensure only authorized access can occur?" | Policies, authorization decisions, checkpoints, enforcement mechanisms | Allow or block operations; apply constraints at API, service, database, or other layers |
 
-**Một cách hiểu thực dụng:** authorization là phần **ra quyết định** nằm trong quy trình access control rộng hơn. Access control còn liên quan đến cách mô tả chính sách, thu thập thuộc tính, đặt điểm kiểm tra, thực thi quyết định và theo dõi hoạt động. Trong tài liệu sản phẩm hoặc tiêu chuẩn, ranh giới từ ngữ có thể khác nhau: đôi khi “authorization” được dùng cho toàn bộ quá trình cho phép truy cập, còn “access control” nhấn mạnh cơ chế kiểm soát. Khi trao đổi kỹ thuật, hãy nói rõ đang bàn về **chính sách**, **quyết định** hay **thực thi** để tránh hiểu nhầm.
+**A pragmatic view:** authorization is the **decision-making** part within the broader access control process. Access control also involves how policies are described, attributes are collected, checkpoints are placed, decisions are enforced, and activities are monitored. In product documentation or standards, terminology boundaries may vary: sometimes "authorization" is used for the entire access-granting process, while "access control" emphasizes control mechanisms. In technical discussions, specify whether you are referring to **policy**, **decision**, or **enforcement** to avoid misunderstandings.
 
-Ví dụ:
+Examples:
 
-- “An đã đăng nhập” là kết quả liên quan đến **authentication**.
-- “An là `editor`, sở hữu `doc-42`, và tài liệu còn là bản nháp nên được phép sửa” là một **quyết định authorization**.
-- “API từ chối `PATCH` của người không đủ quyền và không cập nhật dữ liệu” là **access control đang được thực thi**.
+- "An is logged in" is an outcome related to **authentication**.
+- "An is an `editor`, owns `doc-42`, and the document is still a draft so editing is allowed" is an **authorization decision**.
+- "The API rejects `PATCH` from unauthorized users and does not update data" is **access control being enforced**.
 
-### Authorization không đồng nghĩa với chỉ kiểm tra role
+### Authorization Is Not Equivalent to Just Checking a Role
 
-Một quyết định quyền thường có dạng:
+A permission decision typically takes the form:
 
 ```text
 authorize(subject, action, resource, context) -> decision
 ```
 
-Trong đó:
+Where:
 
-| Thành phần | Ý nghĩa | Ví dụ |
+| Component | Meaning | Example |
 | --- | --- | --- |
-| `subject` (chủ thể) | Người dùng, tài khoản dịch vụ hoặc tiến trình yêu cầu truy cập | An, `userId=u-17`, thành viên tenant A, role `editor` |
-| `action` (hành động) | Việc muốn làm | `document:read`, `document:update`, `course:publish` |
-| `resource` (tài nguyên) | Đối tượng cụ thể bị tác động | Tài liệu `doc-42`, thuộc tenant A, owner là An |
-| `context` (ngữ cảnh) | Điều kiện có ý nghĩa đối với chính sách | Trạng thái bản nháp, thời gian, mức bảo đảm xác thực, kênh truy cập |
-| `decision` (quyết định) | Kết quả đánh giá chính sách | `Permit` hoặc `Deny` |
+| `subject` | User, service account, or process requesting access | An, `userId=u-17`, tenant A member, role `editor` |
+| `action` | Action intended to be performed | `document:read`, `document:update`, `course:publish` |
+| `resource` | Specific target object affected | Document `doc-42`, belonging to tenant A, owner is An |
+| `context` | Conditions meaningful to the policy | Draft status, time, authentication assurance level, access channel |
+| `decision` | Policy evaluation result | `Permit` or `Deny` |
 
-Với cùng một chủ thể và vai trò, đổi hành động từ `read` sang `update`, đổi chủ sở hữu, đổi tenant hoặc đổi trạng thái tài liệu đều có thể làm kết quả khác đi. Vì vậy, chỉ kiểm tra `isAuthenticated === true` hoặc `role === "editor"` thường chưa đủ.
+With the same subject and role, changing the action from `read` to `update`, changing the owner, changing the tenant, or changing the document status can produce a different outcome. Therefore, merely checking `isAuthenticated === true` or `role === "editor"` is usually insufficient.
 
-Trong các policy engine có thể xuất hiện thêm `NotApplicable` (không có chính sách phù hợp) và `Indeterminate` (không đủ dữ liệu hoặc lỗi đánh giá). **Đừng mặc định hai trạng thái này tương đương được phép**; hệ thống phải có quy tắc kết hợp và xử lý lỗi rõ ràng, thường là từ chối theo nguyên tắc *fail closed*.
+In policy engines, additional results such as `NotApplicable` (no matching policy) and `Indeterminate` (insufficient data or evaluation error) may appear. **Do not default these two states to permitted**; the system must have explicit combining rules and error handling, typically denying under the *fail closed* principle.
 
-## 3. Quyết định đúng vẫn cần thực thi đúng
+## 3. A Correct Decision Still Requires Proper Enforcement
 
-Một hệ thống có thể tính ra `Deny` rất chính xác nhưng vẫn lộ dữ liệu nếu lập trình viên quên áp dụng kết quả vào một endpoint. Chiều ngược lại cũng xảy ra: endpoint có middleware và trả `403`, nhưng chính sách kiểm tra sai phạm vi tenant nên vẫn cho phép truy cập chéo ở các đường đi khác.
+A system can compute `Deny` accurately yet still leak data if developers forget to apply the result on an endpoint. The reverse also occurs: an endpoint has middleware and returns `403`, but the policy checks the wrong tenant scope and thus still permits cross-tenant access on other paths.
 
-Một kiến trúc thường tách các trách nhiệm như sau:
+An architecture typically separates responsibilities as follows:
 
 ```mermaid
 flowchart TD
-    A[Client gọi API] --> B[Server xác thực phiên hoặc token]
-    B --> C[PEP: điểm chặn truy cập]
-    C --> D[Thu thập subject, action, resource, context]
-    D --> E[PDP: đánh giá chính sách authorization]
-    F[PAP: quản lý chính sách] --> E
-    G[PIP: nguồn thuộc tính tin cậy] --> E
-    E -->|Permit| H[PEP cho phép thao tác được bảo vệ]
-    E -->|Deny hoặc lỗi không an toàn| I[PEP từ chối]
-    H --> J[Thao tác dữ liệu và ghi audit khi phù hợp]
-    I --> K[Phản hồi từ chối và ghi audit khi phù hợp]
+    A[Client calls API] --> B[Server verifies session or token]
+    B --> C[PEP: access enforcement point]
+    C --> D[Collect subject, action, resource, context]
+    D --> E[PDP: evaluate authorization policy]
+    F[PAP: policy administration] --> E
+    G[PIP: trusted attribute source] --> E
+    E -->|Permit| H[PEP allows protected operation]
+    E -->|Deny or unsafe error| I[PEP denies]
+    H --> J[Perform data operation and log audit if appropriate]
+    I --> K[Return denial response and log audit if appropriate]
 ```
 
-Các thành phần trong sơ đồ:
+Components in the diagram:
 
-- **PDP — Policy Decision Point:** Đánh giá các chính sách để đưa ra quyết định. Có thể là một hàm trong ứng dụng hoặc một dịch vụ/policy engine riêng.
-- **PEP — Policy Enforcement Point:** Chặn ngay trên đường thực hiện thao tác; nhận quyết định và thực sự cho qua hoặc từ chối. Ví dụ: lớp xử lý API, service, database row-level security.
-- **PAP — Policy Administration Point:** Nơi khai báo, phê duyệt, phiên bản hóa và quản lý chính sách.
-- **PIP — Policy Information Point:** Nguồn cung cấp thuộc tính cần thiết, chẳng hạn vai trò theo tenant, chủ sở hữu và trạng thái tài nguyên. PIP phải trả về dữ liệu mà hệ thống có thể tin cậy.
+- **PDP — Policy Decision Point:** Evaluates policies to produce a decision. Can be a function inside the application or a separate service/policy engine.
+- **PEP — Policy Enforcement Point:** Intercepts directly on the execution path; receives the decision and actually allows or denies execution. Examples: API handler layer, service, database row-level security.
+- **PAP — Policy Administration Point:** Where policies are declared, approved, versioned, and managed.
+- **PIP — Policy Information Point:** Source providing needed attributes, such as tenant-scoped roles, ownership, and resource state. The PIP must return data the system can trust.
 
-Không bắt buộc triển khai bốn dịch vụ độc lập. Với ứng dụng nhỏ, chúng có thể là các hàm và bảng dữ liệu trong cùng một backend. Điều quan trọng là **có điểm ra quyết định, có điểm thực thi không thể bị bỏ qua và có nguồn dữ liệu chính sách đáng tin cậy**.
+Deploying four independent services is not mandatory. For small applications, they can be functions and database tables in the same backend. What matters is **having a decision point, a non-bypassable enforcement point, and a trusted policy data source**.
 
-### Một kịch bản so sánh
+### A Comparative Scenario
 
-Chính sách: *Người có vai trò `editor` chỉ được sửa tài liệu bản nháp do chính họ sở hữu trong tenant của mình; `tenant_admin` được sửa tài liệu thuộc tenant đó.*
+Policy: *Users with the `editor` role may only edit draft documents they own within their own tenant; `tenant_admin` may edit documents belonging to that tenant.*
 
-| Giai đoạn | Ví dụ với yêu cầu của An | Phần chịu trách nhiệm chính |
+| Stage | Example with An's request | Primary responsible part |
 | --- | --- | --- |
-| Xác thực | Session cho biết chủ thể là `u-17`; hệ thống xác minh session | Authentication |
-| Tải thông tin | Tìm `doc-42`; xác định tenant, owner, trạng thái | Thu thập dữ liệu cho authorization |
-| Đánh giá | `editor` + cùng tenant + đúng owner + `draft` ⇒ `Permit` | Authorization / PDP |
-| Thực thi | Backend thực hiện cập nhật; nếu `Deny`, từ chối trước khi sửa | Access control / PEP |
-| Kiểm toán | Ghi ai đã yêu cầu, hành động, kết quả, tài nguyên và mã truy vết | Giám sát và audit của hệ thống kiểm soát |
+| Authentication | Session indicates subject is `u-17`; system verifies session | Authentication |
+| Data loading | Look up `doc-42`; determine tenant, owner, status | Data collection for authorization |
+| Evaluation | `editor` + same tenant + matching owner + `draft` ⇒ `Permit` | Authorization / PDP |
+| Enforcement | Backend performs update; if `Deny`, rejects before modifying | Access control / PEP |
+| Auditing | Record who requested, action, outcome, resource, and trace ID | Monitoring and audit of control system |
 
-Lưu ý: **audit không thay thế enforcement**. Ghi nhận một lượt truy cập trái phép sau khi dữ liệu đã bị trả về là quá muộn.
+Note: **audit does not replace enforcement**. Recording an unauthorized access after data has already been returned is too late.
 
-## 4. RBAC, ABAC và quyền trên đối tượng nằm ở đâu?
+## 4. Where Do RBAC, ABAC, and Object-Level Permissions Fit?
 
-RBAC, ABAC và các mô hình liên quan giúp **biểu diễn quy tắc để ra quyết định authorization**. Chúng không tự đảm bảo quyền được thực thi tại mọi điểm truy cập.
+RBAC, ABAC, and related models help **express rules for making authorization decisions**. They do not by themselves guarantee that permissions are enforced at every access point.
 
-| Cách tiếp cận | Dựa trên điều gì? | Ví dụ | Điều cần lưu ý |
+| Approach | Based on what? | Example | Things to watch |
 | --- | --- | --- | --- |
-| **RBAC** (role-based access control) | Vai trò và quyền gán cho vai trò | `viewer` được xem tài liệu, `editor` được đề nghị sửa | Phải xác định phạm vi role: toàn hệ thống hay trong tenant; role đơn thuần không chứng minh quyền với từng đối tượng |
-| **ABAC** (attribute-based access control) | Thuộc tính của subject, resource, action và context | Chỉ được sửa tài liệu `status=draft` và `classification=internal` | Không tin thuộc tính nhạy cảm do client tự khai; phải có nguồn dữ liệu và quy tắc cập nhật rõ ràng |
-| **ACL** (access control list) | Danh sách ai hoặc nhóm nào có quyền trên đối tượng cụ thể | Tài liệu cho phép `u-17:read`, `group-reviewers:comment` | Cần kiểm soát thừa kế, thu hồi quyền và khả năng quản lý khi số lượng đối tượng lớn |
-| **Quan hệ/ownership** | Quan hệ giữa chủ thể và tài nguyên | Người tạo đơn được sửa đơn khi còn nháp | Phải lấy owner/quan hệ từ dữ liệu tin cậy; không suy owner chỉ từ URL hoặc tham số gửi lên |
-| **Tenant scoping** | Phạm vi tổ chức mà chủ thể và tài nguyên thuộc về | Admin tenant A không được sửa tài liệu tenant B | Vai trò `admin` thường vẫn bị giới hạn theo tenant; phải kiểm tra cả tenant lẫn quyền cụ thể |
+| **RBAC** (role-based access control) | Roles and permissions assigned to roles | `viewer` can view documents, `editor` can propose edits | Must define role scope: system-wide or per-tenant; role alone does not prove permission on each object |
+| **ABAC** (attribute-based access control) | Attributes of subject, resource, action, and context | Only edit documents with `status=draft` and `classification=internal` | Do not trust sensitive attributes self-declared by the client; must have trusted data sources and clear update rules |
+| **ACL** (access control list) | List of which users or groups have permissions on a specific object | Document permits `u-17:read`, `group-reviewers:comment` | Must control inheritance, permission revocation, and manageability when object count is large |
+| **Relationship/ownership** | Relationship between subject and resource | Order creator can edit order while still draft | Must fetch owner/relationship from trusted data; do not infer owner solely from URL or submitted parameters |
+| **Tenant scoping** | Organizational scope to which subject and resource belong | Tenant A admin cannot edit tenant B documents | `admin` roles are typically still tenant-scoped; must verify both tenant and specific permissions |
 
-Ví dụ một quyết định thực tế có thể **kết hợp** các cách trên:
+A real decision can **combine** the approaches above:
 
 ```text
-ALLOW update(document) khi
+ALLOW update(document) when
     subject.tenantId == document.tenantId
     AND (
         subject.hasRole("tenant_admin")
@@ -137,28 +137,28 @@ ALLOW update(document) khi
             AND document.status == "draft"
         )
     )
-DENY trong mọi trường hợp còn lại
+DENY in all other cases
 ```
 
-Phần `hasRole` là RBAC; điều kiện về owner, tenant và trạng thái là kiểm tra thuộc tính/quan hệ ở cấp đối tượng. **Đây vẫn chỉ là chính sách/quyết định** cho tới khi backend sử dụng nó để bảo vệ thao tác thật.
+The `hasRole` part is RBAC; conditions on owner, tenant, and status are attribute/relationship checks at the object level. **This is still only a policy/decision** until the backend uses it to protect real operations.
 
-### Phạm vi tenant và quyền cấp đối tượng là hai tầng riêng
+### Tenant Scope and Object-Level Permissions Are Two Separate Layers
 
-Giả sử An có quyền `editor` ở tenant A. Việc An đoán được ID của tài liệu thuộc tenant B không làm An trở thành thành viên tenant B. Tương tự, hai tài liệu cùng thuộc tenant A vẫn có thể có owner khác nhau và chính sách sửa khác nhau.
+Suppose An has `editor` permission in tenant A. An guessing the ID of a document belonging to tenant B does not make An a member of tenant B. Similarly, two documents within the same tenant A can still have different owners and different edit policies.
 
-Do đó, không thể rút gọn điều kiện `canUpdate` thành `role === 'editor'`. Một kiểm tra hợp lệ tối thiểu cần quan tâm đến **quyền đối với hành động**, **đúng tài nguyên**, **đúng tenant** và các điều kiện bổ sung (ví dụ owner, status). Nếu người dùng thuộc nhiều tenant, tenant đang hoạt động cũng cần được kiểm chứng với danh sách thành viên thực tế; không tin `X-Tenant-Id` hoặc `tenantId` trong body nếu chưa xác minh.
+Therefore, `canUpdate` cannot be simplified to `role === 'editor'`. A valid check at minimum needs to consider **permission for the action**, **the exact resource**, **the exact tenant**, and additional conditions (such as owner, status). If a user belongs to multiple tenants, the active tenant must also be verified against actual membership records; do not trust `X-Tenant-Id` or `tenantId` in the body without verification.
 
-## 5. Ví dụ triển khai trên server
+## 5. Server-Side Implementation Example
 
-Đoạn mã TypeScript dưới đây minh họa tách **hàm quyết định** và **điểm thực thi**. Giả định `principal` đã được middleware xác thực, còn dữ liệu tài liệu và vai trò theo tenant đến từ backend. Các hàm repository/validation là giao diện minh họa, cần được cài đặt phù hợp ứng dụng.
+The TypeScript snippet below illustrates separating the **decision function** and the **enforcement point**. It assumes `principal` has already been verified by authentication middleware, while document data and tenant-scoped roles come from the backend. Repository and validation functions are illustrative interfaces to be implemented as appropriate for the application.
 
 ```ts
 type Role = "viewer" | "editor" | "tenant_admin";
 
 type Principal = {
   id: string;
-  tenantId: string;        // Backend xác minh membership trong tenant này.
-  roles: ReadonlySet<Role>; // Role được nạp từ nguồn tin cậy.
+  tenantId: string;         // Backend verifies membership in this tenant.
+  roles: ReadonlySet<Role>; // Roles loaded from trusted source.
 };
 
 type Document = {
@@ -169,7 +169,7 @@ type Document = {
   version: number;
 };
 
-// PDP: tính quyết định dựa trên chủ thể, tài nguyên và quy tắc.
+// PDP: computes decision based on subject, resource, and rules.
 function canUpdateDocument(p: Principal, d: Document): boolean {
   if (p.tenantId !== d.tenantId) return false;
   if (p.roles.has("tenant_admin")) return true;
@@ -179,12 +179,12 @@ function canUpdateDocument(p: Principal, d: Document): boolean {
     && d.status === "draft";
 }
 
-// PEP: handler server buộc mọi yêu cầu PATCH phải đi qua kiểm tra.
+// PEP: server handler enforces every PATCH request goes through checks.
 async function updateDocumentHandler(req: RequestContext, res: ResponseContext) {
-  const p = req.authenticatedPrincipal; // Không lấy userId/roles từ req.body.
+  const p = req.authenticatedPrincipal; // Do not take userId/roles from req.body.
   const document = await repository.findDocument(req.params.documentId);
 
-  // Che giấu sự tồn tại của tài liệu ngoài phạm vi tenant.
+  // Hide existence of documents outside tenant scope.
   if (!document || document.tenantId !== p.tenantId) {
     return res.sendStatus(404);
   }
@@ -193,11 +193,11 @@ async function updateDocumentHandler(req: RequestContext, res: ResponseContext) 
     return res.sendStatus(403);
   }
 
-  const patch = validateAndPickEditableFields(req.body); // Chỉ title, description...
+  const patch = validateAndPickEditableFields(req.body); // Only title, description...
 
-  // Phần ghi phải kiểm tra lại version và điều kiện chính sách trong
-  // một thao tác/transaction, tránh tài nguyên đổi trạng thái giữa
-  // lúc kiểm tra và lúc cập nhật (time-of-check/time-of-use).
+  // The write must re-verify version and policy conditions in
+  // a single operation/transaction, preventing resource state changes between
+  // time of check and time of update (time-of-check/time-of-use).
   const updated = await repository.updateDocumentWithGuards({
     documentId: document.id,
     tenantId: p.tenantId,
@@ -206,112 +206,112 @@ async function updateDocumentHandler(req: RequestContext, res: ResponseContext) 
     canActAsTenantAdmin: p.roles.has("tenant_admin"),
     patch,
   });
-  if (!updated) return res.sendStatus(409); // Ví dụ: version/điều kiện đã đổi.
+  if (!updated) return res.sendStatus(409); // e.g., version/condition changed.
 
   await auditAccess(p, "document:update", document.id, "permit");
   return res.sendStatus(204);
 }
 ```
 
-Ý nghĩa của ví dụ:
+Meaning of the example:
 
-- `canUpdateDocument` là **quyết định authorization**. Hàm này thuần dữ liệu, dễ kiểm thử theo bảng chính sách.
-- `updateDocumentHandler` là **điểm thực thi access control**. Nó từ chối yêu cầu không có quyền trước khi ghi dữ liệu.
-- Việc tải tài liệu từ backend giúp kiểm tra đúng `ownerId`, `status` và `tenantId` của **đối tượng được yêu cầu**, thay vì tin giá trị trong request.
-- `updateDocumentWithGuards` cần giữ nguyên các ràng buộc tenant, owner, status và version khi thực hiện cập nhật; lời gọi trong ví dụ chưa phải bản cài đặt hoàn chỉnh. Nếu cập nhật quyền/role diễn ra đồng thời, hệ thống còn phải xác định cách xử lý hiệu lực thu hồi quyền trong transaction hoặc theo phiên bản chính sách.
-- `validateAndPickEditableFields` ngăn client tự thay `ownerId`, `tenantId`, `status` hoặc các trường nhạy cảm qua kỹ thuật *mass assignment*.
+- `canUpdateDocument` is the **authorization decision**. This function is pure over data and easy to test against a policy table.
+- `updateDocumentHandler` is the **access control enforcement point**. It rejects unauthorized requests before writing data.
+- Loading the document from the backend enables checking the exact `ownerId`, `status`, and `tenantId` of the **requested object**, rather than trusting values in the request.
+- `updateDocumentWithGuards` must preserve tenant, owner, status, and version constraints when performing the update; the call in the example is not yet a complete implementation. If permission/role updates occur concurrently, the system must also determine how to enforce permission revocation within transactions or by policy version.
+- `validateAndPickEditableFields` prevents clients from altering `ownerId`, `tenantId`, `status`, or sensitive fields via *mass assignment*.
 
-Một điểm cần phân biệt: **`403 Forbidden` hay `404 Not Found` là cách biểu đạt kết quả ra HTTP**, còn tính an toàn phụ thuộc vào việc dữ liệu hoặc thao tác có thực sự bị chặn không. `401 Unauthorized` thường dùng khi chưa có thông tin xác thực hợp lệ; `403` khi đã xác định chủ thể nhưng không có quyền; `404` có thể dùng để không tiết lộ tài nguyên ngoài phạm vi truy cập. Phản hồi nên nhất quán và tránh rò rỉ thông tin về đối tượng ngoài tenant.
+One point to distinguish: **`403 Forbidden` or `404 Not Found` is how the outcome is expressed in HTTP**, whereas security depends on whether the data or operation is actually blocked. `401 Unauthorized` is typically used when valid authentication credentials are missing; `403` when the subject has been identified but lacks permission; `404` can be used to avoid disclosing out-of-scope resources. Responses should be consistent and avoid leaking information about objects outside the tenant.
 
-## 6. Những khoảng hở thường gặp giữa authorization và access control
+## 6. Common Gaps Between Authorization and Access Control
 
-### 6.1. Chỉ ẩn nút ở giao diện
+### 6.1. Only Hiding Buttons in the UI
 
-Frontend ẩn nút “Xóa” với `viewer`, nhưng `DELETE /api/documents/:id` không kiểm tra role. Người dùng gọi HTTP trực tiếp vẫn xóa được. **Giao diện chỉ giúp trải nghiệm người dùng; điểm thực thi phải nằm ở phía đáng tin cậy**, thông thường là backend. Có thể bổ sung phòng thủ ở tầng cơ sở dữ liệu.
+The frontend hides the "Delete" button for `viewer`, but `DELETE /api/documents/:id` does not check roles. Users making direct HTTP calls can still delete. **The UI is only for user experience; the enforcement point must reside on the trusted side**, typically the backend. Defense can be supplemented at the database layer.
 
-### 6.2. Chỉ kiểm tra quyền ở cấp chức năng, bỏ qua đối tượng
+### 6.2. Checking Only Function-Level Permissions, Skipping the Object
 
-Middleware xác nhận người dùng có quyền `document:read`, rồi trả bất kỳ tài liệu nào theo ID. Kẻ tấn công thay `doc-42` thành `doc-43` và đọc tài liệu của người khác. Đây là kiểu lỗi **Broken Object Level Authorization (BOLA)**, thường được gọi là IDOR trong nhiều ngữ cảnh. Muốn ngăn, phải ràng buộc quyền với **từng tài nguyên cụ thể**.
+Middleware confirms the user has `document:read`, then returns any document by ID. An attacker changes `doc-42` to `doc-43` and reads another user's document. This is **Broken Object Level Authorization (BOLA)**, often referred to as IDOR in many contexts. To prevent it, permissions must be bound to **each specific resource**.
 
-### 6.3. Quên kiểm tra phạm vi tenant
+### 6.3. Forgetting Tenant Scope Checks
 
-Admin tenant A gọi API với ID tài liệu tenant B. Nếu handler chỉ kiểm tra `isAdmin`, thao tác vẫn được phép dù tài liệu ngoài phạm vi. Phải đặt điều kiện tenant tại mọi đường truy cập, kể cả danh sách, xuất dữ liệu, truy vấn hàng loạt, tác vụ nền và API nội bộ. Database row-level security có thể tăng khả năng phòng vệ, nhưng vẫn cần cấu hình và kiểm thử đúng.
+An admin of tenant A calls an API with the ID of a tenant B document. If the handler only checks `isAdmin`, the operation is still allowed even though the document is out of scope. Tenant conditions must be placed on every access path, including lists, exports, batch queries, background jobs, and internal APIs. Database row-level security can increase protection, but still requires proper configuration and testing.
 
-### 6.4. PDP trả `Deny` nhưng kết quả không được sử dụng
+### 6.4. PDP Returns `Deny` but the Result Is Unused
 
-Ví dụ một handler gọi `authorize(...)` chỉ để ghi log, sau đó luôn chạy lệnh cập nhật. Quyết định chính sách có mặt trong mã nhưng **không tạo thành rào chắn**. Mọi đường thực hiện thao tác nhạy cảm phải kiểm tra quyết định tại điểm không thể bỏ qua.
+For example, a handler calls `authorize(...)` only to log, then always executes the update command. The policy decision exists in code but **does not form a barrier**. Every path executing sensitive operations must check the decision at a non-bypassable point.
 
-### 6.5. Dữ liệu hoặc chính sách đã thay đổi sau khi kiểm tra
+### 6.5. Data or Policy Changed After the Check
 
-Tại thời điểm kiểm tra, tài liệu là `draft`, nhưng trước lúc ghi, người khác đã chuyển sang `published`. Nếu cập nhật vẫn thành công mà không kiểm tra lại điều kiện/version, chính sách có thể bị vượt qua. Dùng transaction, điều kiện `WHERE` có guard, optimistic locking hoặc cơ chế tương đương. Các hệ thống có cache quyền cũng phải tính đến việc thu hồi quyền và làm mới dữ liệu.
+At check time, the document was `draft`, but before writing, someone else changed it to `published`. If the update still succeeds without re-checking conditions/version, the policy can be bypassed. Use transactions, guarded `WHERE` clauses, optimistic locking, or equivalent mechanisms. Systems with permission caching must also account for permission revocation and data freshness.
 
-### 6.6. Nhận thuộc tính cấp quyền từ client
+### 6.6. Accepting Authorization Attributes from the Client
 
-Ví dụ client gửi `{"role":"tenant_admin","tenantId":"B"}` rồi backend dùng trực tiếp để quyết định. Client được quyền **yêu cầu** hành động, không được tự chứng nhận vai trò, tenant membership, owner hoặc trạng thái tài nguyên. Các giá trị đó cần được xác minh từ session/token hợp lệ và nguồn dữ liệu server đáng tin cậy.
+For instance, the client sends `{"role":"tenant_admin","tenantId":"B"}` and the backend uses it directly to decide. The client is allowed to **request** an action, not self-certify roles, tenant membership, ownership, or resource status. Those values must be verified from a valid session/token and trusted server data sources.
 
-### 6.7. Áp dụng không nhất quán giữa nhiều giao diện
+### 6.7. Inconsistent Application Across Multiple Interfaces
 
-REST API có chặn truy cập nhưng GraphQL resolver, endpoint export, upload, WebSocket, job xử lý hàng loạt hoặc truy vấn nội bộ lại bỏ qua. Nên tập trung logic cấp quyền vào những dịch vụ/hàm có thể tái sử dụng, quy định rõ PEP ở mỗi đường vào và bổ sung kiểm tra ở tầng dữ liệu khi phù hợp.
+The REST API blocks access, while GraphQL resolvers, export endpoints, uploads, WebSockets, batch jobs, or internal queries bypass it. Centralize authorization logic into reusable services/functions, clearly designate PEPs at every entry point, and add data-layer checks where appropriate.
 
-## 7. Thiết kế chính sách để dễ vận hành và kiểm toán
+## 7. Designing Policies for Operability and Auditability
 
-Một hệ thống access control đáng tin cần thêm các nguyên tắc quản trị:
+A trustworthy access control system requires additional governance principles:
 
-**Quyền tối thiểu (least privilege).** Chỉ cấp quyền cần thiết cho nhiệm vụ. `viewer` không tự động được sửa, và `tenant_admin` không tự động là global admin.
+**Least privilege.** Grant only permissions needed for the task. `viewer` cannot automatically edit, and `tenant_admin` is not automatically a global admin.
 
-**Mặc định từ chối (deny by default).** Khi thiếu quyền, thiếu thuộc tính, không khớp chính sách hoặc policy engine gặp lỗi, hệ thống không nên vô tình cấp quyền. Những luồng cần “step-up authentication” phải được biểu diễn và thực thi rõ, không âm thầm cho phép.
+**Deny by default.** When permissions are missing, attributes are missing, no policy matches, or the policy engine errors, the system must not accidentally grant permission. Flows requiring "step-up authentication" must be explicitly modeled and enforced, never silently permitted.
 
-**Một nguồn quy tắc có thể kiểm chứng.** Cần biết chính sách nào được áp dụng cho hành động nào, ai phê duyệt/sửa chính sách, phiên bản đang dùng, thời điểm có hiệu lực và cách thu hồi quyền. Tránh tản mát những điều kiện quyền mâu thuẫn ở nhiều endpoint.
+**A single verifiable source of rules.** You must know which policy applies to which action, who approves/modifies policies, which version is active, when it takes effect, and how permissions are revoked. Avoid scattering conflicting permission conditions across endpoints.
 
-**Kiểm toán đủ ngữ cảnh, bảo vệ dữ liệu nhạy cảm.** Với thao tác quan trọng, có thể ghi `actorId`, `tenantId`, `action`, loại/ID tài nguyên, `decision`, lý do/mã chính sách, phiên bản chính sách, timestamp và request/trace ID. Không ghi token, mật khẩu hoặc nội dung tài liệu nhạy cảm vào log. Audit log cần được kiểm soát quyền xem và chống sửa đổi trái phép.
+**Context-rich auditing while protecting sensitive data.** For critical operations, log `actorId`, `tenantId`, `action`, resource type/ID, `decision`, reason/policy code, policy version, timestamp, and request/trace ID. Do not log tokens, passwords, or sensitive document content. Audit logs need view access controls and tamper protection.
 
-**Phòng thủ nhiều lớp.** Kiểm tra tại ứng dụng là bắt buộc cho nghiệp vụ, có thể kết hợp ràng buộc SQL, row-level security, giới hạn quyền service account, và kiểm soát truy cập hạ tầng. Mỗi lớp cần nhất quán về tenant và hành động.
+**Defense in depth.** Application-level checks are mandatory for business rules, and can be combined with SQL constraints, row-level security, service account privilege limits, and infrastructure access controls. Each layer must be consistent on tenant and action.
 
-## 8. Kiểm thử: chứng minh cả quyết định và thực thi
+## 8. Testing: Proving Both Decision and Enforcement
 
-Với chính sách ở phần 4, lập bảng các trường hợp sau. Đặt giả thiết tất cả chủ thể đã được xác thực và danh sách role được lấy đúng từ backend.
+With the policy in section 4, build the following test table. Assume all subjects are authenticated and role lists are loaded accurately from the backend.
 
-| Chủ thể | Tài liệu | Hành động | Quyết định mong đợi |
+| Subject | Document | Action | Expected Decision |
 | --- | --- | --- | --- |
-| `editor` tenant A | Tài liệu tenant A, chính mình sở hữu, `draft` | `update` | `Permit` |
-| `editor` tenant A | Tài liệu tenant A, chính mình sở hữu, `published` | `update` | `Deny` |
-| `editor` tenant A | Tài liệu tenant A, người khác sở hữu, `draft` | `update` | `Deny` |
-| `viewer` tenant A | Tài liệu tenant A, chính mình sở hữu, `draft` | `update` | `Deny` |
-| `tenant_admin` tenant A | Tài liệu tenant A, người khác sở hữu, `published` | `update` | `Permit` |
-| `tenant_admin` tenant A | Tài liệu tenant B, bất kỳ owner/trạng thái | `update` | `Deny` |
-| Người dùng đã mất membership tenant A | Tài liệu tenant A | `update` | `Deny` |
+| `editor` tenant A | Tenant A document, owned by self, `draft` | `update` | `Permit` |
+| `editor` tenant A | Tenant A document, owned by self, `published` | `update` | `Deny` |
+| `editor` tenant A | Tenant A document, owned by someone else, `draft` | `update` | `Deny` |
+| `viewer` tenant A | Tenant A document, owned by self, `draft` | `update` | `Deny` |
+| `tenant_admin` tenant A | Tenant A document, owned by someone else, `published` | `update` | `Permit` |
+| `tenant_admin` tenant A | Tenant B document, any owner/status | `update` | `Deny` |
+| User who lost tenant A membership | Tenant A document | `update` | `Deny` |
 
-Kiểm thử nên có **hai cấp**:
+Testing should have **two levels**:
 
-1. **Unit test cho authorization/PDP:** gọi trực tiếp `canUpdateDocument` hoặc policy engine với nhiều kết hợp subject–action–resource–context; kiểm tra `Permit`, `Deny`, trạng thái thiếu dữ liệu và quy tắc ưu tiên.
-2. **Integration/API test cho access control/PEP:** gửi yêu cầu thật đến endpoint, kể cả khi sửa ID, tenant ID, role trong body/header hoặc gọi không qua giao diện. Xác nhận phản hồi thích hợp, **không có bản ghi nào bị xem/sửa/xóa trái quyền**, không có tác dụng phụ, và audit được ghi đúng ở nơi cần thiết.
+1. **Unit tests for authorization/PDP:** call `canUpdateDocument` or the policy engine directly with various subject–action–resource–context combinations; check `Permit`, `Deny`, missing-data states, and precedence rules.
+2. **Integration/API tests for access control/PEP:** send real requests to endpoints, including tampering with IDs, tenant IDs, or roles in the body/header, or calling without the UI. Verify appropriate responses, **that no records are viewed/edited/deleted unauthorized**, no side effects occur, and audit logs are recorded where required.
 
-Ví dụ hai kiểm thử cho cùng một tình huống:
+Example of two tests for the same scenario:
 
 ```text
 Unit test:
   canUpdateDocument(editorA, documentOfTenantB) == false
 
 API test:
-  PATCH /api/documents/<id-cua-tenant-B> với session editorA
-  -> yêu cầu bị từ chối hoặc tài nguyên bị che giấu
-  -> đọc lại database: dữ liệu tenant B không thay đổi
+  PATCH /api/documents/<tenant-B-id> with editorA session
+  -> request is denied or resource is hidden
+  -> re-read database: tenant B data is unchanged
 ```
 
-Nếu chỉ unit test ra `false`, ta chưa biết endpoint có gọi hàm này hay không. Nếu chỉ kiểm tra status HTTP, ta chưa chứng minh thao tác không gây tác dụng phụ. **Phải kiểm tra cả quyết định lẫn kết quả thực tế**.
+If only the unit test returns `false`, we do not yet know whether the endpoint calls this function. If only HTTP status is checked, we have not yet proven the operation caused no side effects. **Both the decision and the actual outcome must be verified**.
 
-Ngoài các trường hợp trên, nên kiểm thử truy cập đồng thời khi tài nguyên đổi trạng thái, quyền bị thu hồi, lối vào qua endpoint phụ, truy vấn nhiều tài nguyên, và lỗi không liên lạc được policy engine. Với list/export, cần xác minh **toàn bộ tập kết quả** đều nằm trong phạm vi được phép, không chỉ kiểm tra một ID.
+In addition to the cases above, test concurrent access when resources change state, permission revocation, entry via secondary endpoints, multi-resource queries, and policy engine unreachability errors. For list/export, verify that **the entire result set** falls within the permitted scope, not just a single ID.
 
-## 9. Tự đánh giá qua ba tình huống
+## 9. Self-Assessment Through Three Scenarios
 
-**Tình huống A:** Giao diện đã ẩn nút “Xuất dữ liệu” với `viewer`, nhưng API export vẫn trả danh sách học viên. Đây là lỗi ở đâu? Ở **access control/enforcement**: kiểm tra UI không bảo vệ endpoint server. Cần đặt PEP trên API export và lọc dữ liệu theo quyền thật.
+**Scenario A.** The UI hid the "Export Data" button from `viewer`, yet the export API still returns the student list. Where is the bug? In **access control/enforcement**: UI checks do not protect server endpoints. A PEP must be placed on the export API and data filtered according to actual permissions.
 
-**Tình huống B:** API gọi đầy đủ hàm `authorize`, nhận `Permit` cho một `tenant_admin` A khi sửa hồ sơ thuộc tenant B. Đây là lỗi ở đâu? Quyết định **authorization/policy** sai: thiếu phạm vi tenant, hoặc nguồn thuộc tính tenant không tin cậy. PEP có thể đang thực thi chính xác một quyết định sai.
+**Scenario B.** The API properly calls `authorize`, receiving `Permit` for a `tenant_admin` A when editing a record belonging to tenant B. Where is the bug? The **authorization/policy** decision is wrong: missing tenant scope, or an untrusted tenant attribute source. The PEP may be accurately enforcing a wrong decision.
 
-**Tình huống C:** Người dùng có role `editor`, đã xác thực, nhưng không sở hữu bản nháp muốn sửa. `401`, `403` hay `404`? Nếu danh tính hợp lệ, nguyên nhân là **không đủ quyền** (`403`). Hệ thống có thể chọn `404` để tránh tiết lộ sự tồn tại của tài nguyên ngoài phạm vi. Dù mã trả về là gì, backend đều phải chặn việc sửa.
+**Scenario C.** A user has the `editor` role and is authenticated, but does not own the draft they want to edit. `401`, `403`, or `404`? If the identity is valid, the cause is **insufficient permissions** (`403`). The system may choose `404` to avoid disclosing the existence of out-of-scope resources. Regardless of the return code, the backend must block the edit.
 
-## Kết luận
+## Conclusion
 
-**Authentication** xác định chủ thể; **authorization** quyết định chủ thể ấy được làm gì với tài nguyên nào, trong điều kiện nào; **access control** đưa chính sách và quyết định vào các điểm kiểm soát thực tế. RBAC, ABAC, ACL, quan hệ sở hữu và ranh giới tenant giúp biểu diễn quyền, nhưng chỉ an toàn khi backend áp dụng chúng ở mọi đường truy cập và kiểm thử được rằng thao tác trái phép không thể xảy ra.
+**Authentication** identifies the subject; **authorization** decides what that subject can do with which resource, under what conditions; **access control** puts policies and decisions into real enforcement checkpoints. RBAC, ABAC, ACL, ownership relationships, and tenant boundaries help express permissions, but are only safe when the backend applies them on every access path and tests prove unauthorized operations cannot occur.
 
-Khi xem xét một tính năng mới, hãy luôn hỏi đủ bốn câu: **Ai thực hiện? Làm hành động gì? Trên đối tượng nào? Trong ngữ cảnh nào?** Sau đó hỏi thêm câu quyết định: **Chỗ nào trên server buộc quyết định ấy phải được thực thi?**
+When reviewing a new feature, always ask all four questions: **Who performs it? What action? On which object? In what context?** Then ask the decisive follow-up question: **Where on the server is that decision forced to be executed?**

@@ -1,642 +1,641 @@
-# SLA bảo mật
+# Security SLA
 
-Một nền tảng SaaS quản lý tài liệu sử dụng nhà cung cấp dịch vụ xác thực (IdP), object storage trên cloud và một dịch vụ bên thứ ba để chuyển đổi tệp. Hợp đồng ghi rằng nhà cung cấp “cam kết bảo mật cao”, “hỗ trợ 24/7” và “duy trì uptime 99,9%”. Một ngày, nhà cung cấp chuyển đổi tệp phát hiện nghi vấn lộ access token của một tích hợp khách hàng. Đội ứng cứu của SaaS cần biết **nhà cung cấp phải thông báo trong bao lâu, tính từ thời điểm nào, nội dung tối thiểu ra sao, ai liên hệ, khi nào phải khóa token hoặc chặn xử lý, khi nào có bằng chứng khắc phục và làm gì nếu vượt hạn**.
+A document management SaaS platform uses an external identity provider (IdP), cloud object storage, and a third-party file conversion service. The contract states that the vendor "commits to high security", provides "24/7 support", and "maintains 99.9% uptime". One day, the file conversion vendor detects a suspected leak of a customer integration's access token. The SaaS incident response team needs to know **how fast the vendor must notify, from which timestamp the clock starts, what minimum content is required, whom to contact, when tokens must be locked or processing halted, when remediation evidence arrives, and what happens if deadlines are missed**.
 
-Những câu “bảo mật cao” và “hỗ trợ 24/7” không đủ để đưa ra quyết định. **SLA bảo mật (Security Service Level Agreement)** giúp chuyển các kỳ vọng an ninh đối với bên thứ ba thành **cam kết có phạm vi, mức dịch vụ, thời điểm đo, nguồn chứng cứ, trách nhiệm, ngoại lệ và cơ chế xử lý sai lệch được xác định rõ**.
+Phrases like "high security" and "24/7 support" are insufficient to make operational decisions. A **Security SLA (Security Service Level Agreement)** turns security expectations for third parties into **commitments with clearly defined scope, service levels, measurement clocks, evidence sources, accountability, exceptions, and deviation-handling mechanisms**.
 
-Trong chương **Third-party assurance** của module **SECURITY_SECURITY_ASSURANCE**, SLA bảo mật không chỉ là điều khoản mua sắm: đó là một phần của chuỗi **risk → security requirement → hợp đồng/control obligation → bằng chứng vận hành → kiểm thử/giám sát → finding → remediation/risk acceptance → assurance decision**. Tổ chức không thể tuyên bố “nhà cung cấp an toàn” chỉ vì hợp đồng có chữ *security*; tổ chức cần chứng minh từng cam kết liên quan đến rủi ro được thực hiện và kiểm tra ở phạm vi áp dụng.
+In the **Third-party assurance** chapter of the **SECURITY_SECURITY_ASSURANCE** module, a Security SLA is not merely a procurement clause: it is part of the chain **risk → security requirement → contract/control obligation → operational evidence → testing/monitoring → finding → remediation/risk acceptance → assurance decision**. An organization cannot declare "the vendor is secure" simply because the contract contains the word *security*; it must substantiate that each risk-relevant commitment is executed and verified within the applicable scope.
 
-> **Nguyên tắc cốt lõi:** SLA bảo mật hiệu quả phải trả lời rõ **ai cam kết làm gì, cho tài sản và dịch vụ nào, trong điều kiện nào, đo bằng đồng hồ và nguồn dữ liệu nào, báo cáo cho ai, bằng chứng nào chứng minh đạt, và hệ quả/đường xử lý nào xảy ra khi không đạt**.
+> **Core principle:** An effective Security SLA must explicitly answer **who commits to do what, for which assets and services, under which conditions, measured by which clock and data source, reported to whom, proven by which evidence, and with what consequences or escalation paths when unmet**.
 
-## 1. SLA bảo mật là gì và giải quyết vấn đề nào?
+## 1. What is a Security SLA and what problem does it solve?
 
-**SLA bảo mật** là tập hợp những mức dịch vụ hoặc nghĩa vụ an ninh đo được, được thỏa thuận giữa bên sử dụng và nhà cung cấp, thường nằm trong hợp đồng chính, phụ lục security hoặc tài liệu được dẫn chiếu có hiệu lực. Nội dung có thể bao gồm thời gian thông báo sự cố, phản hồi sự kiện, khắc phục lỗ hổng, cung cấp audit evidence, kiểm soát truy cập, backup/recovery, hỗ trợ điều tra và xử lý thay đổi bảo mật.
+A **Security SLA** is a set of measurable security service levels or obligations agreed between the service consumer and provider, typically housed in the main contract, security addendum, or incorporated reference documents. Scope may include incident notification windows, event response, vulnerability remediation, audit evidence delivery, access controls, backup/recovery, investigative cooperation, and handling security changes.
 
-Không phải mọi điều khoản bảo mật đều có thể biểu diễn tốt thành một con số. Ví dụ “không được bán dữ liệu khách hàng” là **nghĩa vụ/giới hạn hành vi**, không phải metric mà chỉ cần đạt 99%. Một thỏa thuận mạnh thường kết hợp:
+Not every security clause reduces cleanly to a percentage. For instance, "must not sell customer data" is a **behavioral obligation/prohibition**, not a metric where 99% compliance suffices. A strong agreement typically combines:
 
-- **Security requirements:** trạng thái hoặc hành vi bắt buộc.
-- **Service-level commitments:** thời hạn, mức phục vụ, tính sẵn sàng hoặc chu kỳ đo.
-- **Evidence/reporting obligations:** cách chứng minh thực hiện.
-- **Governance/escalation:** ai đánh giá, phản hồi sai lệch, phê duyệt ngoại lệ.
-- **Contractual remedies:** biện pháp khi không đáp ứng theo hợp đồng và pháp luật áp dụng.
+- **Security requirements:** mandatory states or behaviors.
+- **Service-level commitments:** deadlines, service levels, availability, or measurement cycles.
+- **Evidence/reporting obligations:** how execution is proven.
+- **Governance/escalation:** who evaluates, responds to deviations, and approves exceptions.
+- **Contractual remedies:** actions when commitments are unmet under the contract and applicable law.
 
-### 1.1. Vì sao không chỉ dựa vào SLA uptime?
+### 1.1. Why not rely solely on an uptime SLA?
 
-Uptime chủ yếu mô tả **availability của một dịch vụ theo định nghĩa và exclusions cụ thể**. Nó không tự trả lời:
+Uptime primarily describes **service availability under specific definitions and exclusions**. It does not answer:
 
-1. Nhà cung cấp đã ghi log việc truy cập dữ liệu nhạy cảm chưa?
-2. Một vulnerability đang bị khai thác sẽ được containment khi nào?
-3. Security contact có sẵn ngoài giờ hành chính không?
-4. Thay đổi quyền của nhân viên vendor có được thu hồi khi rời công ty?
-5. Nhà cung cấp có báo cho khách hàng khi subprocessor bị compromise không?
-6. Khách hàng có thể nhận bằng chứng forensic hoặc audit logs đủ để điều tra không?
-7. Dữ liệu có được xóa/xuất an toàn khi kết thúc hợp đồng?
-8. Bản backup có thật sự restore được với RPO/RTO phù hợp không?
+1. Has the vendor logged access to sensitive data?
+2. When will an actively exploited vulnerability be contained?
+3. Is a security contact reachable outside business hours?
+4. Are vendor employee privileges revoked upon departure?
+5. Will the vendor notify customers if a subprocessor is compromised?
+6. Can the customer obtain sufficient forensic evidence or audit logs to investigate?
+7. Is data securely deleted/exported upon contract termination?
+8. Can backups actually restore to meet required RPO/RTO?
 
-Một dịch vụ có thể **đạt uptime 99,99%** mà vẫn bị lộ dữ liệu vì quyền cloud quá rộng hoặc thông báo incident quá muộn.
+A service can achieve **99.99% uptime** while still leaking data due to overly permissive cloud rights or delayed incident notice.
 
-### 1.2. SLA bảo mật không thay thế toàn bộ hợp đồng
+### 1.2. A Security SLA does not replace the full contract
 
-SLA là phần có thể đo/giám sát của một cấu trúc pháp lý và vận hành lớn hơn. Cần liên kết với nghĩa vụ bảo vệ dữ liệu, confidentiality, intellectual property, audit rights, incident cooperation, trách nhiệm, giới hạn trách nhiệm, xử lý tranh chấp, kết thúc và chuyển giao dịch vụ. Cách áp dụng, hiệu lực và thời hạn cụ thể phải được bộ phận pháp lý/pháp chế xác định theo hợp đồng, luật và khu vực liên quan; **không có một SLA thời gian chung bắt buộc cho mọi nhà cung cấp**.
+An SLA is the measurable/monitorable portion of a broader legal and operational structure. It must connect to obligations around data protection, confidentiality, intellectual property, audit rights, incident cooperation, liability, limitation of liability, dispute resolution, termination, and service transition. Specific applicability, enforceability, and timelines must be determined by legal/compliance teams according to the contract, laws, and relevant jurisdictions; **there is no universal fixed SLA timeframe mandated for every vendor**.
 
-## 2. Phân biệt SLA, SLO, SLI, OLA và các điều khoản liên quan
+## 2. Distinguishing SLA, SLO, SLI, OLA, and related terms
 
-| Thuật ngữ | Định nghĩa ngắn | Ví dụ trong third-party security | Điểm cần chú ý |
+| Term | Brief definition | Example in third-party security | Points to watch |
 | --- | --- | --- | --- |
-| **SLA** | Cam kết mức dịch vụ được thỏa thuận giữa các bên | “Thông báo cho đầu mối được chỉ định trong X giờ sau khi nhận biết sự kiện thuộc định nghĩa” | Phải có phạm vi, trigger, đo lường và điều khoản hiệu lực |
-| **SLI** | Chỉ báo/đại lượng dùng đo hành vi thực tế | Thời gian từ vendor awareness đến customer notification | Cần nguồn timestamp tin cậy |
-| **SLO** | Mục tiêu mong muốn của SLI | “100% các sự cố thuộc loại A được báo trong X giờ” | SLO nội bộ không tự là cam kết hợp đồng |
-| **OLA** | Thỏa thuận vận hành giữa các nhóm trong tổ chức | SOC ↔ pháp chế ↔ account owner phối hợp tiếp nhận notice | Phải hỗ trợ SLA phía ngoài |
-| **Underpinning contract** | Cam kết nhà thầu phụ hỗ trợ dịch vụ | Subprocessor phải cung cấp log/điều tra đủ để prime vendor báo đúng hạn | Thiếu hợp đồng phụ có thể làm SLA đầu cuối không thực thi |
-| **MSA / Master Agreement** | Hợp đồng khung về quan hệ dịch vụ | Trách nhiệm, quyền chấm dứt, biện pháp xử lý tranh chấp | Thường chứa điều khoản pháp lý nền |
-| **DPA / Data Processing Agreement** | Điều khoản thỏa thuận xử lý dữ liệu cá nhân khi áp dụng | Vai trò dữ liệu, subprocessor, sự cố, xóa/trả dữ liệu | Không thể thay thế bằng SLA uptime |
-| **Security addendum** | Phụ lục về security controls và nghĩa vụ | Mã hóa, IAM, audit, pentest, báo cáo thay đổi | Một phần có thể đo bằng SLA |
-| **RTO/RPO** | Mục tiêu thời gian phục hồi / mốc mất dữ liệu | Dịch vụ vendor phải có DR evidence đáp ứng nhu cầu khách hàng | Cần định nghĩa recovery capability thực tế |
+| **SLA** | Service-level commitment agreed between parties | "Notify designated contact within X hours after awareness of a qualifying event" | Must specify scope, triggers, measurement, and enforceability |
+| **SLI** | Indicator/metric measuring actual behavior | Elapsed time from vendor awareness to customer notification | Requires trustworthy timestamp sources |
+| **SLO** | Target goal for an SLI | "100% of Category A incidents notified within X hours" | Internal SLOs are not automatically binding contract terms |
+| **OLA** | Operational agreement among internal teams | SOC ↔ legal ↔ account owner coordinate notice intake | Must support external SLA timelines |
+| **Underpinning contract** | Subcontractor commitments supporting the service | Subprocessor must supply logs/investigation fast enough for prime vendor to meet notice deadlines | Missing subcontracts can break end-to-end SLAs |
+| **MSA / Master Agreement** | Framework contract governing the service relationship | Liability, termination rights, dispute mechanisms | Typically holds foundational legal clauses |
+| **DPA / Data Processing Agreement** | Agreement governing personal data processing where applicable | Data roles, subprocessors, incidents, data deletion/return | Cannot be replaced by an uptime SLA |
+| **Security addendum** | Schedule detailing security controls and obligations | Encryption, IAM, audits, pentesting, change notices | Portions may be measured via SLAs |
+| **RTO/RPO** | Recovery time objective / recovery point objective | Vendor DR evidence must meet customer recovery needs | Requires defining real recovery capability |
 
-Ví dụ: một provider đặt SLO nội bộ là 30 phút để xác nhận ticket, nhưng hợp đồng chỉ cam kết acknowledgment 2 giờ. **Không tự suy rằng mục tiêu nội bộ có thể được thực thi như điều khoản hợp đồng**. Ngược lại, đội khách hàng có thể cần OLA tiếp nhận và phân loại sự cố trong 15 phút để đáp ứng nghĩa vụ thông báo của chính mình, dù vendor SLA là 2 giờ.
+Example: a provider sets an internal SLO of 30 minutes to acknowledge tickets, while the contract commits only to 2-hour acknowledgment. **Do not assume internal targets are legally enforceable like contract clauses.** Conversely, the customer team may need a 15-minute internal OLA to triage notices to meet its own reporting duties, even when the vendor SLA is 2 hours.
 
-### 2.1. Security requirement và SLA có thể tồn tại song song
+### 2.1. Security requirements and SLAs can coexist
 
-**Requirement:** “Nhà cung cấp không được lưu plaintext private key của khách hàng.”
+**Requirement:** "The vendor must not store customer plaintext private keys."
 
-**Cam kết có thể đo/kiểm chứng:** “Nhà cung cấp cung cấp kết quả rà soát quản trị khóa, chính sách truy cập, key-rotation evidence theo chu kỳ được thỏa thuận; khi phát hiện ngoại lệ phải thông báo theo escalation process.”
+**Measurable/verifiable commitment:** "The vendor provides key-management review results, access policies, and key-rotation evidence on the agreed schedule; any detected exception must be reported via the escalation process."
 
-Không nên viết “99% private keys không bị lộ” như thể 1% còn lại là mức vi phạm được phép. Một số control là **điều kiện bắt buộc tuyệt đối**, không phù hợp với error budget.
+Do not write "99% of private keys remain unexposed" as if a 1% breach budget were acceptable. Certain controls are **absolute mandatory conditions**, unsuitable for error budgets.
 
-## 3. SLA dựa trên risk và criticality, không dùng một mẫu cho tất cả
+## 3. Risk- and criticality-driven SLAs, not one template for all
 
-Trước khi đàm phán, cần lập **third-party inventory**: ai cung cấp thành phần nào, dữ liệu/quyền gì họ sở hữu, có thể ảnh hưởng tới business service nào và mô hình phân chia trách nhiệm ra sao.
+Before negotiating, build a **third-party inventory**: who supplies which component, what data/privileges they hold, which business services they impact, and what shared-responsibility model applies.
 
-### 3.1. Các chiều phân loại rủi ro
+### 3.1. Risk classification dimensions
 
-- **Data classification:** thông tin công khai, nội bộ, cá nhân, bí mật, regulated.
-- **Access privilege:** nhà cung cấp có quyền cloud admin, CI/CD, production database, key hay chỉ API hạn chế?
-- **Business dependency:** khi vendor dừng, năng lực nghiệp vụ nào dừng?
-- **Exposure:** service Internet-facing hay private, có xử lý input không tin cậy?
-- **Multi-tenancy:** dữ liệu nhiều tenant nằm cùng một service hoặc boundary?
-- **Concentration risk:** cùng provider được dùng bởi nhiều hệ thống thiết yếu?
-- **Subprocessor chain:** có những bên thứ tư nào xử lý dữ liệu hoặc quản trị hạ tầng?
-- **Exit feasibility:** có chuyển dịch vụ, export dữ liệu, thu hồi credential được không?
-- **Incident impact:** khả năng ảnh hưởng confidentiality, integrity, availability.
-- **Assurance visibility:** có quyền audit, đọc log, evidence và kiểm chứng kết quả hay chỉ nhận tuyên bố?
+- **Data classification:** public, internal, personal, confidential, regulated.
+- **Access privilege:** does the vendor hold cloud admin, CI/CD, production database, keys, or only a restricted API?
+- **Business dependency:** if the vendor halts, which business capabilities stop?
+- **Exposure:** Internet-facing or private service; does it process untrusted input?
+- **Multi-tenancy:** does data from multiple tenants coexist on one service or boundary?
+- **Concentration risk:** is the same provider used across multiple critical systems?
+- **Subprocessor chain:** which fourth parties process data or manage infrastructure?
+- **Exit feasibility:** can you switch services, export data, and revoke credentials?
+- **Incident impact:** potential impact on confidentiality, integrity, and availability.
+- **Assurance visibility:** do you hold audit rights, log access, evidence, and verification rights, or only assertions?
 
-Phân hạng nhà cung cấp có thể dùng `critical/high/medium/low`, nhưng phải căn cứ vào policy tổ chức. Một nhà cung cấp giá trị hợp đồng thấp vẫn có thể là **critical** nếu giữ credential hoặc xử lý dữ liệu nhạy cảm của nhiều khách hàng.
+Vendor tiering may use `critical/high/medium/low`, grounded in organizational policy. A low-contract-value supplier can still be **critical** if it holds credentials or processes sensitive data for many customers.
 
-### 3.2. Ma trận bên thứ ba cho SaaS minh họa
+### 3.2. Illustrative third-party matrix for a SaaS
 
-| Vendor | Vai trò | Critical dependency | SLA bảo mật cần chú trọng |
+| Vendor | Role | Critical dependency | Security SLA focus areas |
 | --- | --- | --- | --- |
-| IdP bên ngoài | Authentication và federation | Rất cao | Notice/identity incident, revocation, audit export, continuity |
-| Object storage | Chứa tài liệu và export files | Rất cao | Data access, IAM responsibilities, deletion/retention, availability/DR |
-| File conversion API | Xử lý tệp của khách hàng | Cao | Data isolation, temporary retention, incident notice, deletion và secure processing |
-| Email delivery | Gửi thông báo | Trung bình hoặc cao tùy dịch vụ | Abuse detection, access, data privacy, incident response |
-| Logging/SIEM vendor | Lưu security telemetry | Cao | Data confidentiality, query/retention, log loss notice, evidence access |
-| Managed CI/CD service | Build, ký và triển khai artifact | Rất cao | Credential protection, supply chain, pipeline incidents, audit |
-| Support portal | Nhận ticket khách hàng | Tùy data exposure | Access logging, PII retention, support impersonation, export/delete |
+| External IdP | Authentication and federation | Very high | Identity incident notice, revocation, audit export, continuity |
+| Object storage | Stores documents and export files | Very high | Data access, IAM duties, deletion/retention, availability/DR |
+| File conversion API | Processes customer files | High | Data isolation, temporary retention, incident notice, deletion, secure processing |
+| Email delivery | Sends notifications | Medium or high depending on service | Abuse detection, access, data privacy, incident response |
+| Logging/SIEM vendor | Stores security telemetry | High | Data confidentiality, query/retention, log loss notice, evidence access |
+| Managed CI/CD service | Builds, signs, and deploys artifacts | Very high | Credential protection, supply chain, pipeline incidents, audits |
+| Support portal | Handles customer tickets | Depends on data exposure | Access logging, PII retention, support impersonation, export/delete |
 
-Bảng trên là ví dụ; phạm vi quyền và mục tiêu SLA phải theo kiến trúc thực, không gán sẵn từ loại dịch vụ.
+The table is illustrative; privilege scopes and SLA targets must derive from actual architecture rather than generic service categories.
 
-### 3.3. Yêu cầu nội bộ đặt ra trước khi hỏi vendor
+### 3.3. Internal requirements established before questioning vendors
 
-Một requirement tốt phải nêu:
-1. **Rủi ro cần quản lý.**
-2. **Tài sản và luồng dữ liệu trong phạm vi.**
-3. **Security property phải đạt.**
-4. **Event hoặc trạng thái tạo căn cứ đo.**
-5. **Bằng chứng và tần suất/trigger cần nhận.**
-6. **Mức độ quan trọng khi vendor không đạt.**
-7. **Control bù và kế hoạch chuyển đổi nếu chưa thể đáp ứng.**
+A sound requirement must state:
+1. **Risk to manage.**
+2. **In-scope assets and data flows.**
+3. **Security property to achieve.**
+4. **Event or state providing the measurement basis.**
+5. **Required evidence and frequency/triggers.**
+6. **Severity if the vendor fails to meet it.**
+7. **Compensating controls and transition plans if currently unmet.**
 
-## 4. Shared responsibility và “điểm bàn giao” giữa hai tổ chức
+## 4. Shared responsibility and "handoff points" between two organizations
 
-SLA tốt không thể sửa sự thiếu rõ ràng về trách nhiệm. Cần phân biệt **provider-operated control**, **customer-configured control**, **shared control** và **inherited control**.
+A strong SLA cannot fix unclear ownership. Distinguish **provider-operated controls**, **customer-configured controls**, **shared controls**, and **inherited controls**.
 
 ### 4.1. Shared responsibility matrix
 
-| Control | Vendor chịu trách nhiệm | Khách hàng chịu trách nhiệm | Điểm bàn giao/evidence |
+| Control | Vendor responsibility | Customer responsibility | Handoff point / evidence |
 | --- | --- | --- | --- |
-| Managed IdP | Vận hành dịch vụ xác thực, ghi events theo tính năng | Role mapping, MFA policy, account lifecycle | Audit events, config export, notice |
-| Managed storage | Hạ tầng/durability theo cam kết | Bucket policy, data classification, access grants, key selection | Provider report + effective config + test |
-| File conversion API | Bảo vệ processing environment, xóa dữ liệu theo thỏa thuận | Không gửi dữ liệu trái quyền, token hạn chế, chọn region | Processing records, deletion attestations |
-| SaaS logging | Lưu/thu log theo gói và chính sách | Bật sources, định nghĩa event và retention | Test event, archive/query evidence |
-| Managed CI/CD | Bảo vệ runner infrastructure theo dịch vụ | Quản lý workflow, token scope, branch protection | Job audit, artifact provenance, incident notice |
-| DR/recovery | Phục hồi hạ tầng mà vendor quản lý | Kiểm thử end-to-end nghiệp vụ và dependencies | Vendor DR report + customer restore drill |
+| Managed IdP | Operates auth service, emits events per features | Role mapping, MFA policy, account lifecycle | Audit events, config exports, notices |
+| Managed storage | Infrastructure/durability per commitment | Bucket policies, classification, access grants, key choice | Provider report + effective config + tests |
+| File conversion API | Protects processing environment, deletes data per agreement | Avoids sending unauthorized data, scopes tokens, picks region | Processing records, deletion attestations |
+| SaaS logging | Stores/collects logs per plan and policy | Enables sources, defines events and retention | Test events, archive/query evidence |
+| Managed CI/CD | Protects runner infrastructure per service | Manages workflows, token scopes, branch protection | Job audits, artifact provenance, incident notices |
+| DR/recovery | Recovers vendor-managed infrastructure | Tests end-to-end business flows and dependencies | Vendor DR report + customer restore drills |
 
-Một nhà cung cấp có báo cáo kiểm toán không tự chứng minh **khách hàng đã cấu hình đúng bucket policy**. Ngược lại, khách hàng không thể kiểm tra trực tiếp security host nội bộ vendor thì cần **bằng chứng inherited control** có phạm vi, thời hạn và giới hạn rõ.
+A vendor holding an audit report does not prove **the customer configured bucket policies correctly**. Conversely, where customers cannot directly inspect internal vendor hosts, they require **inherited control evidence** with clear scope, timeframe, and limitations.
 
-### 4.2. RACI cho vendor incident
+### 4.2. RACI for a vendor incident
 
-Giả định vendor phát hiện sự cố truy cập trái phép:
-- **Vendor security/on-call:** xác minh, containment trong phần họ kiểm soát, bảo toàn evidence, gửi notification.
-- **Vendor account/service owner:** bảo đảm khách hàng nhận đúng kênh, phối hợp kỹ thuật.
-- **Customer security/SOC:** tiếp nhận, phân loại ảnh hưởng trên hệ thống khách hàng, containment tại phía khách hàng.
-- **Customer privacy/legal:** xác định nghĩa vụ xử lý dữ liệu/thông báo theo bối cảnh áp dụng.
-- **Customer service owner/SRE:** đánh giá failover, disable integration, rotate credentials.
-- **Risk owner/assurance:** quyết định chấp nhận rủi ro còn lại và kết luận đối với vendor.
-- **Subprocessor:** cung cấp điều tra và bằng chứng theo cam kết phù hợp với vendor đầu mối.
+Suppose the vendor detects unauthorized access:
+- **Vendor security/on-call:** verifies, contains within vendor control, preserves evidence, sends notification.
+- **Vendor account/service owner:** ensures customer receives notice via the right channel, coordinates technical follow-up.
+- **Customer security/SOC:** receives notice, triages impact on customer systems, executes customer-side containment.
+- **Customer privacy/legal:** determines data-handling/notification duties under applicable context.
+- **Customer service owner/SRE:** evaluates failover, disables integrations, rotates credentials.
+- **Risk owner/assurance:** decides residual risk acceptance and vendor assessment conclusions.
+- **Subprocessor:** supplies investigative details and evidence per commitments with the prime vendor.
 
-Phải xác định **contact coverage 24/7**, kênh thứ cấp, xác thực người liên hệ và đường escalation. “Email tới account manager” không nhất thiết đảm bảo tiếp nhận incident critical vào cuối tuần.
+Define **24/7 contact coverage**, secondary channels, sender authentication, and escalation paths. "Emailing the account manager" does not guarantee handling a critical weekend incident.
 
-## 5. Viết cam kết “đo được” và kiểm chứng được
+## 5. Writing "measurable" and verifiable commitments
 
-Một điều khoản kiểu “nhà cung cấp xử lý các vấn đề bảo mật nhanh chóng” thường không đủ cho assurance vì không có trigger hoặc tiêu chí đạt.
+Clauses like "the vendor resolves security issues quickly" are usually insufficient for assurance because they lack triggers or pass criteria.
 
-### 5.1. Cấu trúc một SLA item
+### 5.1. Structure of an SLA item
 
-Mỗi mục SLA nên mô tả:
+Each SLA item should describe:
 
-| Trường | Câu hỏi cần trả lời |
+| Field | Question to answer |
 | --- | --- |
-| **ID/version** | Cam kết nào, phiên bản hiệu lực nào? |
-| **Service/scope** | API, account, region, dữ liệu, subprocessor nào? |
-| **Obligation/control** | Vendor phải làm hành động/trạng thái gì? |
-| **Trigger** | Khi nào bắt đầu đo? |
-| **Severity/tier** | Incident/vulnerability được phân loại thế nào? |
-| **Clock** | 24x7 hay business hours? Timezone? Tạm dừng khi nào? |
-| **Threshold/target** | Hạn tối đa hoặc tỷ lệ đạt được là bao nhiêu? |
-| **Completion** | Sự kiện nào kết thúc đồng hồ? |
-| **Data source** | Ticket, audit API, alert, timestamp được ghi bởi ai? |
-| **Evidence** | Log, notice, report, change record và retention? |
-| **Owner/contacts** | Ai thực hiện, ai nhận và ai phê duyệt? |
-| **Exclusions/dependencies** | Điều gì thật sự không tính và ai chứng minh? |
-| **Review/remedy** | Báo cáo, dispute, breach escalation và khắc phục ra sao? |
+| **ID/version** | Which commitment and effective version? |
+| **Service/scope** | Which API, account, region, data, and subprocessors? |
+| **Obligation/control** | Exact action or state the vendor must achieve? |
+| **Trigger** | When does measurement begin? |
+| **Severity/tier** | How are incidents/vulnerabilities classified? |
+| **Clock** | 24x7 or business hours? Timezone? When can it pause? |
+| **Threshold/target** | Maximum deadline or target compliance rate? |
+| **Completion** | Which event stops the clock? |
+| **Data source** | Ticket, audit API, alert—whose timestamps govern? |
+| **Evidence** | Logs, notices, reports, change records, and retention? |
+| **Owner/contacts** | Who executes, receives, and approves? |
+| **Exclusions/dependencies** | What genuinely does not count and who proves it? |
+| **Review/remedy** | Reporting, disputes, breach escalation, and remediation? |
 
-### 5.2. Ví dụ mơ hồ và rõ ràng hơn
+### 5.2. Vague vs. clearer phrasing
 
-| Cam kết mơ hồ | Mẫu diễn đạt để đàm phán rõ hơn |
+| Vague commitment | Clearer negotiation phrasing |
 | --- | --- |
-| “Thông báo nhanh khi có sự cố” | “Thông báo cho security contact được chỉ định trong X giờ 24x7 kể từ mốc awareness thuộc định nghĩa; gửi bổ sung khi biết thêm.” |
-| “Vá lỗi nghiêm trọng kịp thời” | “Severity Critical theo tiêu chí phân loại đã thỏa thuận phải containment/mitigate trong X; verified remediation trong Y hoặc có ngoại lệ do bên có thẩm quyền phê duyệt.” |
-| “Cung cấp log khi có yêu cầu” | “Trong X giờ sau yêu cầu hợp lệ, cung cấp log thuộc loại/retention đã mô tả qua kênh bảo mật, kèm giới hạn coverage.” |
-| “Đảm bảo bảo mật dữ liệu” | “Áp các controls trong security schedule; cung cấp evidence/attestation với phạm vi và ngày hiệu lực, thông báo sự thay đổi materially adverse.” |
-| “Có DR plan” | “Thực hiện restore exercise theo phạm vi/tần suất đã thỏa thuận, cung cấp kết quả đo recovery và findings, cùng phương án khắc phục.” |
-| “Support 24/7” | “Kênh nhận incident hoạt động 24x7 và acknowledgment deadline cho severity được định nghĩa, không nhầm với fix deadline.” |
+| "Notify quickly on incidents" | "Notify designated security contacts within X hours 24x7 from defined awareness; provide supplemental updates as new facts emerge." |
+| "Patch critical flaws promptly" | "Critical severity per agreed criteria must be contained/mitigated within X; verified remediation within Y or governed by an authorized exception." |
+| "Provide logs upon request" | "Within X hours of a valid request, deliver logs of the described types/retention over a secure channel, stating coverage limits." |
+| "Ensure data security" | "Implement controls in the security schedule; supply scoped, dated evidence/attestations and notify of materially adverse changes." |
+| "Maintain a DR plan" | "Execute restore exercises per agreed scope/cadence, sharing measured recovery metrics, findings, and remediation plans." |
+| "24/7 Support" | "24x7 incident intake channel with defined acknowledgment deadlines per severity—distinct from fix deadlines." |
 
-Các chữ `X` và `Y` là **placeholder đàm phán**, không phải con số pháp lý hoặc tiêu chuẩn áp dụng cho mọi hệ thống.
+Variables `X` and `Y` are **negotiation placeholders**, not legal numbers or universal standards.
 
-### 5.3. Không đánh đồng acknowledge, respond, contain, resolve
+### 5.3. Never conflate acknowledge, respond, contain, and resolve
 
-- **Acknowledgment:** vendor xác nhận nhận được issue và giao owner.
-- **Triage:** kiểm tra sơ bộ, xác định severity/scope và hướng xử lý.
-- **Initial response:** thông tin ban đầu và kế hoạch hành động.
-- **Containment:** biện pháp đã có hiệu lực để giảm/khóa đường ảnh hưởng.
-- **Mitigation:** giảm khả năng khai thác hoặc mức tác động nhưng có thể chưa sửa tận gốc.
-- **Remediation:** triển khai bản sửa/loại bỏ nguyên nhân.
-- **Verified remediation:** xác minh bằng test/evidence ở phạm vi đã định.
-- **Closure:** quyết định đóng ticket theo quy tắc đã thỏa thuận.
+- **Acknowledgment:** vendor confirms receipt and assigns an owner.
+- **Triage:** preliminary review determining severity/scope and response path.
+- **Initial response:** initial facts and action plan.
+- **Containment:** active measures in force to limit/block impact paths.
+- **Mitigation:** reduces exploitability or impact without necessarily fixing the root cause.
+- **Remediation:** deploys fix/eliminates root cause.
+- **Verified remediation:** confirmed via testing/evidence in defined scope.
+- **Closure:** ticket closed per agreed rules.
 
-Nếu SLA chỉ cam kết “respond within 1 hour”, điều đó **không thể được hiểu là sửa xong lỗ hổng trong 1 giờ**.
+If an SLA commits only to "respond within 1 hour", that **cannot be interpreted as fixing the vulnerability within 1 hour**.
 
-## 6. SLA thông báo security incident và phối hợp ứng cứu
+## 6. Security incident notification and response coordination SLAs
 
-Incident notification là một trong những mục quan trọng nhất khi sử dụng vendor có quyền truy cập dữ liệu, hệ thống hoặc credential nhạy cảm.
+Incident notification is among the most critical clauses when vendors hold access to sensitive data, systems, or credentials.
 
-### 6.1. Định nghĩa điều kiện phải báo
+### 6.1. Defining notifiable conditions
 
-Phải thống nhất các lớp event như:
-- Confirmed compromise ảnh hưởng dữ liệu/khả năng hoạt động.
-- Suspected security incident có căn cứ đáng tin và có thể ảnh hưởng khách hàng.
-- Unauthorized access, credential compromise hoặc secret exposure.
-- Exfiltration hoặc nghi lộ dữ liệu nhạy cảm.
-- Ransomware, destructive activity, tamper audit/backup.
-- Việc bên thứ tư/subprocessor bị ảnh hưởng trong phạm vi dịch vụ.
-- Mất security logging hoặc detection coverage trong khoảng thời gian critical.
-- Security misconfiguration tạo exposure đáng kể.
-- Incident làm ảnh hưởng cam kết RPO/RTO hoặc khả năng đáp ứng nghĩa vụ của khách hàng.
+Agree on event classes such as:
+- Confirmed compromise affecting data or availability.
+- Credibly suspected security incident potentially affecting customers.
+- Unauthorized access, credential compromise, or secret exposure.
+- Exfiltration or suspected exposure of sensitive data.
+- Ransomware, destructive activity, or audit/backup tampering.
+- Fourth-party/subprocessor compromise affecting service scope.
+- Loss of security logging or detection coverage over critical windows.
+- Security misconfigurations creating material exposure.
+- Incidents impacting RPO/RTO commitments or customer compliance duties.
 
-Tổ chức cần quy định **điều kiện kích hoạt riêng cho mỗi loại**, tránh bắt vendor chỉ báo khi “đã có chứng cứ chắc chắn bị breach” dù quá trình điều tra kéo dài. Đồng thời không phải mọi scan noise hay false positive đều phải gửi thông báo critical.
+Organizations should set **specific triggers per class**, avoiding clauses requiring vendor notice only after "conclusive proof of breach" amid lengthy forensics. At the same time, noisy scans or benign false positives should not flood critical notifications.
 
-### 6.2. Mốc bắt đầu đồng hồ notification
+### 6.2. Notification clock start points
 
-Các mốc có thể khác nhau:
+Possible starting points differ:
 
-- Event xảy ra.
-- Vendor có tín hiệu đầu tiên từ monitoring.
-- Người trực vendor nhận và xác nhận.
-- Vendor có cơ sở hợp lý nhận biết một sự kiện thuộc phạm vi thỏa thuận.
-- Đã xác nhận impact hoặc data breach.
-- Customer gửi incident report cho vendor.
+- Event occurs.
+- Vendor receives first monitoring signal.
+- Vendor on-call reviews and confirms.
+- Vendor has a reasonable basis to recognize an in-scope event.
+- Impact or data breach is confirmed.
+- Customer submits an incident report to the vendor.
 
-**Điểm khởi đầu phải được nêu trong SLA**, ví dụ `vendor awareness` được định nghĩa thế nào và cần cung cấp timestamp. Nếu chỉ bắt đầu khi vendor “chính thức xác nhận”, vendor có thể có khoảng trễ dài mà khách hàng không nhìn thấy.
+**The starting point must be stated in the SLA**, e.g., how `vendor awareness` is defined and timestamped. Starting the clock only upon vendor "formal confirmation" can introduce long hidden delays invisible to customers.
 
-### 6.3. Nội dung notification ban đầu
+### 6.3. Initial notification content
 
-Một notification sơ bộ nên chứa những gì **đã biết ở thời điểm gửi**, không yêu cầu suy đoán:
-1. Incident/event ID và thời điểm nguồn phát hiện/awareness.
-2. Dịch vụ, tài sản/region hoặc nhóm dữ liệu có thể bị ảnh hưởng.
-3. Hành vi/symptoms và độ tin cậy hiện tại.
-4. Trạng thái containment/mitigation đã thực hiện.
-5. Rủi ro khẩn đối với credentials, data flows hoặc service availability.
-6. Hành động khách hàng nên thực hiện ngay nếu cần.
-7. Đầu mối liên hệ và kênh escalation 24x7.
-8. Thời điểm cập nhật tiếp theo.
-9. Các điểm chưa biết và dự kiến điều tra.
+A preliminary notice should share what is **known at dispatch**, without demanding speculation:
+1. Incident/event ID and detection/awareness timestamps.
+2. Potentially affected services, assets/regions, or data categories.
+3. Observed behavior/symptoms and current confidence.
+4. Containment/mitigation actions already executed.
+5. Urgent risks to credentials, data flows, or service availability.
+6. Immediate actions recommended for the customer if needed.
+7. Point of contact and 24x7 escalation channel.
+8. Time of next scheduled update.
+9. Outstanding unknowns and planned investigation steps.
 
-Không nên trì hoãn thông báo ban đầu chỉ để có báo cáo RCA hoàn chỉnh. Các bản cập nhật sau có thể bổ sung impact, timeline, technical indicators, phạm vi dữ liệu và remediation evidence theo quyền/pháp luật.
+Do not delay initial notice waiting for a finalized RCA report. Subsequent updates can add impact details, timelines, technical indicators, data scope, and remediation evidence per contractual/legal rules.
 
-### 6.4. Bảo vệ tính xác thực của thông báo
+### 6.4. Protecting notice authenticity
 
-Attacker có thể giả email “security incident” để lừa người nhận mở link hoặc cung cấp credentials. Nên thống nhất kênh được xác thực, contact directory, alternate channel nếu portal không hoạt động và quy trình callback khi yêu cầu có tác động như rotate key hoặc chuyển traffic.
+Attackers may spoof "security incident" emails to trick recipients into clicking links or yielding credentials. Pre-agree on authenticated channels, contact directories, fallback channels if portals fail, and callback verification for high-impact requests like rotating keys or rerouting traffic.
 
-### 6.5. Vendor notification khác regulatory notification
+### 6.5. Vendor notice differs from regulatory notice
 
-Một SLA thông báo vendor→customer không tự xác định nghĩa vụ khách hàng thông báo cơ quan nhà nước, chủ thể dữ liệu hoặc đối tác. Nghĩa vụ đó phụ thuộc pháp luật, vai trò controller/processor, hợp đồng và bản chất incident. Bộ phận pháp chế/privacy phải xây **timeline nội bộ đáp ứng nghĩa vụ thực tế**, không suy rằng hạn vendor luôn đủ cho nghĩa vụ của khách hàng.
+A vendor-to-customer notice SLA does not automatically satisfy the customer's duties to notify regulators, data subjects, or partners. Those obligations depend on law, controller/processor roles, contracts, and incident nature. Legal/privacy teams must build **internal timelines meeting actual obligations**, rather than assuming vendor SLAs leave sufficient time.
 
-## 7. SLA về vulnerability, patching và exposure
+## 7. Vulnerability, patching, and exposure SLAs
 
-Một nhà cung cấp có thể có nhiều nhóm vulnerability: code service, dependency, container image, VM, managed platform, API misconfiguration hoặc third-party component. SLA phải phân biệt **time to acknowledge**, **time to mitigate** và **time to verified fix**.
+A vendor may manage multiple vulnerability classes: service code, dependencies, container images, VMs, managed platforms, API misconfigurations, or third-party components. SLAs must separate **time to acknowledge**, **time to mitigate**, and **time to verified fix**.
 
-### 7.1. Phân loại severity có ngữ cảnh
+### 7.1. Contextual severity classification
 
-Không nên chỉ dựa vào điểm CVSS để quyết định mọi deadline. Cần xét:
-- Có khai thác trong thực tế hay threat intelligence liên quan?
-- Internet/external exposure và prerequisites.
-- Loại dữ liệu, quyền truy cập và business impact.
-- Có active exploit hoặc compromise indicators không?
-- Có control bù hiệu quả, được test?
-- Asset criticality và blast radius.
-- Bên nào kiểm soát remediation?
-- Service version/config nào thực sự bị ảnh hưởng?
+Do not rely on CVSS scores alone for every deadline. Consider:
+- Active in-the-wild exploitation or relevant threat intelligence?
+- Internet/external exposure and prerequisites?
+- Data types, privileges, and business impact?
+- Active exploits or indicators of compromise?
+- Effective, tested compensating controls?
+- Asset criticality and blast radius?
+- Which party controls remediation?
+- Which service version/configuration is actually affected?
 
-Có thể tham chiếu tiêu chí chung (CVSS, CWE, KEV khi phù hợp) nhưng SLA cần quy tắc phân loại rõ với quyền tranh luận/điều chỉnh khi có bằng chứng, tránh một vendor tự hạ severity không kiểm soát chỉ để đổi hạn.
+Reference shared criteria (CVSS, CWE, KEV where appropriate), yet establish clear classification rules with dispute/adjustment rights backed by evidence—preventing a vendor from unilaterally downgrading severity to evade deadlines.
 
-### 7.2. Matrix minh họa, không phải chuẩn chung
+### 7.2. Illustrative matrix (not a universal standard)
 
-| Severity / scenario | Acknowledge | Containment/mitigation | Verified remediation | Lưu ý |
+| Severity / scenario | Acknowledge | Containment/mitigation | Verified remediation | Notes |
 | --- | --- | --- | --- | --- |
-| Critical, active exploitation | 1 giờ 24x7 | 4 giờ | Theo deadline đã đàm phán hoặc emergency exception | Có thể phải cô lập/tắt tính năng ngay |
-| High, exploitable exposed service | 4 giờ 24x7 | 24 giờ | 7 ngày | Có retest/control bù |
-| Medium, limited exposure | 1 ngày làm việc | Theo risk review | 30 ngày | Điều chỉnh theo kiến trúc |
-| Low, low impact | 3 ngày làm việc | Theo risk review | Theo chu kỳ release được duyệt | Vẫn có owner và hạn |
+| Critical, active exploitation | 1 hour 24x7 | 4 hours | Per negotiated deadline or emergency exception | May require immediate isolation/feature disable |
+| High, exploitable exposed service | 4 hours 24x7 | 24 hours | 7 days | Requires retest/compensating controls |
+| Medium, limited exposure | 1 business day | Per risk review | 30 days | Adjust per architecture |
+| Low, low impact | 3 business days | Per risk review | Approved release cycle | Still requires owner and deadline |
 
-**Toàn bộ số trong bảng chỉ là giá trị giả định để học cách viết và đo SLA**, không phải lời khuyên chấp nhận mọi trường hợp hoặc nghĩa vụ pháp lý. Tổ chức phải điều chỉnh theo risk, hợp đồng, quy định và khả năng thực tế; với zero-day có thể chỉ có containment đáng tin trước khi có patch chính thức.
+**All numbers in this table are hypothetical values for learning SLA structure**, not universal advice or legal mandates. Organizations must calibrate to risk, contracts, regulations, and practical capability; for zero-days, credible containment may precede official patches.
 
-### 7.3. Trạng thái remediation cần phân biệt
+### 7.3. Remediation states to distinguish
 
-| Status | Ý nghĩa |
+| Status | Meaning |
 | --- | --- |
-| `REPORTED` | Issue đã được gửi và ghi nhận |
-| `ACKNOWLEDGED` | Có người chịu trách nhiệm tiếp nhận |
-| `TRIAGED` | Xác định impact, affected versions/assets |
-| `CONTAINED` | Đường ảnh hưởng đang được giới hạn theo evidence |
-| `MITIGATED` | Rủi ro giảm nhờ control bù, lỗi gốc có thể còn |
-| `PATCHED/DEPLOYED` | Đã triển khai bản sửa ở phạm vi được nêu |
-| `VERIFIED_FIXED` | Test/runtimes chứng minh cơ chế lỗi không còn ở scope |
-| `EXCEPTION_APPROVED` | Rủi ro có thẩm quyền chấp nhận có hạn; **không** là fixed |
-| `INCOMPLETE/UNKNOWN` | Thiếu dữ liệu hoặc test cần thiết |
+| `REPORTED` | Issue submitted and logged |
+| `ACKNOWLEDGED` | Accountable recipient assigned |
+| `TRIAGED` | Impact and affected versions/assets determined |
+| `CONTAINED` | Impact path constrained per evidence |
+| `MITIGATED` | Risk reduced via compensating controls; root flaw may persist |
+| `PATCHED/DEPLOYED` | Fix deployed in the stated scope |
+| `VERIFIED_FIXED` | Tests/runtime prove the flaw mechanism no longer exists in scope |
+| `EXCEPTION_APPROVED` | Authorized time-bound risk acceptance; **not** fixed |
+| `INCOMPLETE/UNKNOWN` | Missing required data or verification tests |
 
-### 7.4. Vendor advisory và customer impact
+### 7.4. Vendor advisories and customer impact
 
-Vendor có thể công bố lỗi ở bản dịch vụ nhưng khách hàng cần biết **môi trường nào, endpoint nào, dữ liệu nào** liên quan để thực hiện response. Hợp đồng nên xác định phương thức cung cấp affected-service notice, mitigations, schedule và căn cứ verified fix mà không buộc vendor tiết lộ chi tiết kỹ thuật gây hại hoặc bí mật của khách hàng khác.
+A vendor may publish a flaw advisory, yet the customer needs to know **which environments, endpoints, and data** are affected to respond. Contracts should specify affected-service notices, mitigations, schedules, and verified-fix evidence without forcing vendors to leak harmful exploit details or other customers' secrets.
 
-## 8. SLA về kiểm soát danh tính, quyền và secret
+## 8. Identity, access, and secret-control SLAs
 
-Với nhà cung cấp có quyền truy cập hệ thống của khách hàng, SLA/các nghĩa vụ bảo mật thường cần đề cập:
+For vendors accessing customer systems, security SLAs/obligations typically address:
 
-- Quy trình cấp quyền đúng người, đúng vai trò và mục đích.
-- Định kỳ access review và least privilege.
-- MFA hoặc cơ chế xác thực mạnh theo phân loại rủi ro.
-- Thời hạn thu hồi quyền khi nhân sự/vendor rời vai trò.
-- Quy trình cấp quyền khẩn (*break-glass*), logging và post-use review.
-- Hạn chế shared accounts, hard-coded keys và long-lived credentials.
-- Quản lý key/secret rotation và incident-driven revocation.
-- Audit về privileged access hoặc impersonation support.
-- Quyền của subprocessor vào production/customer data.
-- Notification khi có quyền quá mức, credential lộ hoặc thất bại kiểm soát access.
+- Provisioning access only to authorized individuals, roles, and purposes.
+- Periodic access reviews and least privilege.
+- MFA or strong authentication matched to risk tier.
+- Deadlines to revoke access when vendor staff change roles or depart.
+- Emergency (*break-glass*) access workflows, logging, and post-use reviews.
+- Prohibitions on shared accounts, hard-coded keys, and long-lived credentials.
+- Key/secret rotation and incident-driven revocation.
+- Auditing privileged access or support impersonation.
+- Subprocessor access to production/customer data.
+- Notification upon excessive permissions, exposed credentials, or access-control failures.
 
-### 8.1. Ví dụ cam kết offboarding
+### 8.1. Example offboarding commitment
 
-Thay vì “nhà cung cấp thu hồi quyền nhân viên kịp thời”, cần định nghĩa:
-- Sự kiện kích hoạt: chấm dứt hợp đồng lao động, chuyển role, thu hồi quyền yêu cầu.
-- Hệ thống: portal, API, cloud IAM, VPN, support impersonation, machine tokens.
-- Hạn: tính từ thông báo HR/owner hoặc yêu cầu hợp lệ.
+Instead of "vendor revokes departing employee access promptly", specify:
+- Triggering event: employment termination, role change, revocation request.
+- Systems: portal, API, cloud IAM, VPN, support impersonation, machine tokens.
+- Deadline: measured from HR/owner notice or valid request.
 - Evidence: offboarding ticket, IAM audit, effective access test.
-- Ngoại lệ: service identities còn phụ thuộc nghiệp vụ cần phương án rollover.
-- Trách nhiệm: ai phát thông tin, ai thực hiện, ai xác minh.
+- Exceptions: service identities supporting live operations requiring rollover plans.
+- Accountability: who signals, who executes, who verifies.
 
-Không dùng “đã disable tài khoản web” để kết luận mọi API token, SSH key hoặc federated session đều đã bị thu hồi.
+Do not treat "web account disabled" as proof that all API tokens, SSH keys, or federated sessions are revoked.
 
-### 8.2. Customer-owned credentials trong vendor integration
+### 8.2. Customer-owned credentials in vendor integrations
 
-Nếu vendor xử lý token do khách hàng cấp, cần làm rõ quyền yêu cầu rotate/revoke, phương án phát hiện compromise, scope token, expiration và thời điểm thông báo. Không đưa token vào ticket, log hỗ trợ hoặc bằng chứng SLA; dùng credential reference hoặc test token khi xác minh.
+Where a vendor handles customer-issued tokens, clarify rotation/revocation rights, compromise detection, token scopes, expirations, and notification timing. Never paste live tokens into tickets, support logs, or SLA evidence; use credential references or test tokens when verifying.
 
-## 9. SLA về audit logs, forensic evidence và kiểm chứng control
+## 9. Audit log, forensic evidence, and control-verification SLAs
 
-Một SLA bảo mật không thể được giám sát nếu thiếu **khả năng quan sát**.
+A Security SLA cannot be monitored without **observability**.
 
-### 9.1. Những điều khoản evidence hữu ích
+### 9.1. Useful evidence clauses
 
-- Các loại audit events được tạo theo từng service/plan.
-- Retention hot/archive và khả năng export an toàn.
-- Thời gian cung cấp log khi có incident/request hợp lệ.
-- Quyền và phương thức truy vấn dữ liệu của khách hàng.
-- Time synchronization, timezone và correlation IDs nếu hỗ trợ.
-- Các trường có/không có trong provider logs, sampling và exclusions.
-- Cách thông báo logging configuration change, log loss hoặc ingestion outage.
-- Integrity controls và cách bảo vệ trước sửa/xóa trái phép.
-- Hạn chế vì dữ liệu của những khách hàng khác hoặc thông tin nhạy cảm vendor.
-- Bằng chứng thay thế phù hợp khi provider không thể bàn giao raw logs.
+- Audit event types generated per service/plan.
+- Hot/archive retention and secure export capability.
+- Log delivery SLAs upon valid incidents/requests.
+- Customer query rights and mechanisms.
+- Time synchronization, timezones, and correlation IDs if supported.
+- Fields included/excluded in provider logs, sampling, and exclusions.
+- Notifications for logging config changes, log loss, or ingestion outages.
+- Integrity controls and protections against unauthorized edits/deletions.
+- Limitations protecting other customers' data or sensitive vendor details.
+- Suitable alternative evidence when raw logs cannot be handed over.
 
-### 9.2. “Có log” không có nghĩa auditability đã đạt
+### 9.2. "Logs exist" does not mean auditability is met
 
-Một nhà cung cấp có thể ghi API logs nhưng không ghi admin actions, data access hoặc customer-specific actor. Cần kiểm tra **source→collector→archive→query**, độ trễ, coverage, retention và quyền. Test canary trong phạm vi được phép có thể chứng minh các event được tạo và xuất theo contract.
+A vendor may log API calls while omitting admin actions, data reads, or customer-specific actors. Verify **source → collector → archive → query**, latency, coverage, retention, and access rights. Authorized canary tests can prove events generate and export per contract.
 
-### 9.3. Hỗ trợ điều tra và chain of custody
+### 9.3. Investigative support and chain of custody
 
-Hợp đồng có thể cần nghĩa vụ:
-- bảo toàn evidence khi nhận preservation request hợp lệ;
-- đầu mối pháp chứng/IR có sẵn;
-- cung cấp timeline, event references và phạm vi ảnh hưởng;
-- mô tả integrity của evidence, ai thu thập và khi nào;
-- cập nhật nếu phát hiện thêm tài sản/tenant bị ảnh hưởng;
-- hỗ trợ điều tra hoặc review theo điều khoản được phê duyệt.
+Contracts may require obligations to:
+- preserve evidence upon a valid preservation request;
+- maintain available forensic/IR points of contact;
+- supply timelines, event references, and impact scope;
+- describe evidence integrity, collector identity, and collection timestamps;
+- issue updates if additional affected assets/tenants surface;
+- support investigations or reviews under approved terms.
 
-**Không mặc định nhà cung cấp phải cung cấp raw memory image hay tất cả log nội bộ.** Quyền yêu cầu, giới hạn bảo mật, pháp lý, third-party confidentiality và chi phí phải thỏa thuận rõ. Nếu vendor không thể cung cấp chứng cứ cần thiết, tổ chức phải ghi **assurance limitation**, không lặng lẽ suy luận rằng không có sự kiện.
+**Do not assume the vendor must hand over raw memory images or all internal logs.** Request rights, security limits, legal constraints, third-party confidentiality, and costs must be explicitly agreed. If the vendor cannot supply necessary evidence, record an **assurance limitation** rather than quietly assuming no event occurred.
 
-## 10. SLA dữ liệu, privacy và xử lý kết thúc hợp đồng
+## 10. Data, privacy, and contract-termination SLAs
 
-SLA bảo mật của vendor xử lý dữ liệu phải liên kết với data classification, nơi lưu/xử lý, loại dữ liệu, retention, xóa, bảo vệ truy cập và subprocessor obligations.
+Security SLAs for data-processing vendors must align with data classification, storage/processing locations, data types, retention, deletion, access safeguards, and subprocessor duties.
 
-### 10.1. Các câu hỏi hợp đồng quan trọng
+### 10.1. Key contractual questions
 
-1. Dữ liệu nào vendor thu thập và vì mục đích gì?
-2. Có data residency, cross-border transfer hoặc hạn chế vùng không?
-3. Có subprocessor nào, họ giữ loại dữ liệu gì?
-4. Có dùng dữ liệu khách hàng để training/analytics ngoài mục đích thỏa thuận không?
-5. Dữ liệu in transit/at rest được bảo vệ bằng control nào?
-6. Có chính sách về customer key management hoặc BYOK nếu cần?
-7. Log, crash dump, support tickets có chứa dữ liệu khách hàng không?
-8. Thời gian xóa bản chính, cache, backup và dữ liệu subprocessor ra sao?
-9. Quy trình return/export khi kết thúc hợp đồng có định dạng và integrity check không?
-10. Có bằng chứng/attestation xóa, phạm vi và ngoại lệ lưu giữ bắt buộc không?
-11. Ai hỗ trợ yêu cầu liên quan dữ liệu cá nhân, và trong hạn nào khi áp dụng?
-12. Khi security incident xảy ra, cách hỗ trợ impact assessment thế nào?
+1. Which data does the vendor collect and for what purpose?
+2. Do data residency, cross-border transfer, or regional limits apply?
+3. Which subprocessors exist and what data do they hold?
+4. Is customer data used for model training/analytics beyond agreed purposes?
+5. Which controls protect data in transit and at rest?
+6. Are customer-managed keys or BYOK supported where needed?
+7. Do logs, crash dumps, or support tickets capture customer data?
+8. What are deletion timelines for primary copies, caches, backups, and subprocessors?
+9. Do termination return/export workflows specify formats and integrity checks?
+10. Are deletion proofs/attestations, scopes, and mandatory retention exceptions defined?
+11. Who supports data-subject requests and within what deadlines where applicable?
+12. During security incidents, how is impact assessment supported?
 
-### 10.2. Xóa dữ liệu là một hành vi cần xác minh
+### 10.2. Data deletion is a verifiable behavior
 
-Ví dụ “xóa ngay” có thể mâu thuẫn với bản backup có retention, legal hold và disaster-recovery policy. Nên phân biệt:
-- ngừng xử lý/disable access;
-- xóa dữ liệu hoạt động;
-- xóa cache/temporary objects;
-- xóa bản sao/replicas theo policy;
-- backup expiry/deletion schedule;
-- exceptions do luật/nghĩa vụ áp dụng;
-- evidence xóa trong phạm vi có thể chứng minh.
+For example, "immediate deletion" can conflict with backup retention, legal holds, and disaster-recovery policies. Distinguish:
+- halting processing / disabling access;
+- deleting active data;
+- clearing caches/temporary objects;
+- purging replicas per policy;
+- backup expiration/deletion schedules;
+- exceptions mandated by applicable law/obligations;
+- deletion evidence within verifiable scope.
 
-Một xác nhận “deleted” từ API không chứng minh mọi bản sao, subprocessor và backup đã hết dữ liệu nếu không có cam kết và bằng chứng tương ứng.
+An API response saying "deleted" does not prove every copy, subprocessor store, and backup is purged without aligned commitments and evidence.
 
 ### 10.3. Multi-tenant assurance
 
-Với dịch vụ xử lý dữ liệu của nhiều khách hàng, nên yêu cầu controls phân tách quyền, dữ liệu, keys, logs và support access theo threat model. **Thông tin audit của tenant A không được tiết lộ cho tenant B** chỉ để chứng minh SLA; vendor có thể cần cung cấp báo cáo tổng hợp, redacted logs hoặc chứng nhận bên độc lập.
+For multi-tenant services, require controls isolating permissions, data, keys, logs, and support access per the threat model. **Tenant A's audit records must never be disclosed to Tenant B** merely to prove an SLA; vendors may supply aggregated reports, redacted logs, or independent auditor attestations.
 
-## 11. SLA về availability, DR, backup và cyber recovery
+## 11. Availability, DR, backup, and cyber-recovery SLAs
 
-Availability thường được nhắc đầu tiên trong hợp đồng dịch vụ; security assurance cần đi xa hơn uptime.
+Availability is often listed first in service contracts; security assurance must go beyond uptime.
 
-### 11.1. Định nghĩa uptime
+### 11.1. Defining uptime
 
-Một uptime SLA cần mô tả:
-- Endpoint/business function đo.
-- Vùng/tenant/plan nằm trong scope.
-- Cửa sổ đo: lịch tháng, rolling period, giờ 24x7.
-- Mức lỗi: HTTP timeout, request failure, latency threshold hay toàn phần.
-- Sampling và test location.
-- Planned maintenance, exclusions và cách thông báo.
-- Các trường hợp lỗi do customer configuration hoặc force majeure theo hợp đồng.
-- Cơ chế kiểm chứng độc lập/dispute khi data hai phía khác nhau.
+An uptime SLA must specify:
+- Measured endpoints/business functions.
+- In-scope regions/tenants/plans.
+- Measurement window: calendar month, rolling window, 24x7 hours.
+- Failure criteria: HTTP timeouts, request errors, latency thresholds, or total outage.
+- Sampling and probe locations.
+- Planned maintenance, exclusions, and notice rules.
+- Failures caused by customer configuration or contractual force majeure.
+- Independent verification/dispute processes when parties' telemetry disagrees.
 
-**“99,9% availability” không tự tương ứng 99,9% của toàn bộ khả năng nghiệp vụ**. API health endpoint có thể xanh trong khi dịch vụ export hoặc xác thực không hoạt động.
+**"99.9% availability" does not automatically equal 99.9% of end-to-end business capability.** An API health endpoint may return green while exports or authentication are broken.
 
-### 11.2. RTO/RPO của vendor so với business recovery của khách hàng
+### 11.2. Vendor RTO/RPO vs. customer business recovery
 
-Một nhà cung cấp có thể cam kết phục hồi hạ tầng của họ trong RTO X và dữ liệu đến RPO Y, nhưng khách hàng còn phụ thuộc IdP, DNS, network, keys, custom application config và kết nối sang vendor khác. **End-to-end customer RTO có thể dài hơn provider RTO**. Cần lập dependency map và test ở mức nghiệp vụ.
+A vendor may commit to recovering its infrastructure within RTO X and RPO Y, yet the customer also relies on IdPs, DNS, networks, keys, custom app configs, and links to other vendors. **End-to-end customer RTO can exceed provider RTO.** Map dependencies and test at the business-process level.
 
-### 11.3. Bằng chứng DR nên yêu cầu
+### 11.3. DR evidence to request
 
-- BIA/recovery scope cho dịch vụ liên quan.
-- Backup types, retention, recovery point semantics.
-- Restore/DR exercise report và thời điểm gần nhất.
-- Kết quả measured RPO/RTO theo scenario.
-- Findings, deviations, residual risks và remediation status.
-- Cách bảo vệ backup trước unauthorized delete/modify/ransomware.
-- Khả năng hoạt động ở vùng DR và các giới hạn capacity.
-- Dependencies KMS/IAM/network/logging và data residency.
-- Kênh hỗ trợ customer trong failover/failback.
-- Cơ chế notify khi vendor thay đổi khả năng DR đáng kể.
+- BIA/recovery scope for the relevant service.
+- Backup types, retention, recovery-point semantics.
+- Latest restore/DR exercise report and date.
+- Measured RPO/RTO results per scenario.
+- Findings, deviations, residual risks, and remediation status.
+- Protections safeguarding backups against unauthorized deletion/modification/ransomware.
+- DR-region capability and capacity constraints.
+- Dependencies on KMS/IAM/networking/logging and data residency.
+- Customer support channels during failover/failback.
+- Notification mechanisms when the vendor materially alters DR capability.
 
-Một PDF nói “DR drill completed” mà thiếu scope, kiểm chứng dịch vụ và findings **không đủ để khẳng định mọi scenario được bảo vệ**.
+A PDF stating "DR drill completed" without scope, service checks, and findings **does not prove all scenarios are protected**.
 
-## 12. SLA về supply chain và các nhà thầu phụ
+## 12. Supply-chain and subcontractor SLAs
 
-Bên thứ ba có thể phụ thuộc bên thứ tư. Khi sử dụng một dịch vụ file conversion, người vận hành có thể thuê cloud hosting, OCR engine, malware scanning và helpdesk providers; chuỗi này ảnh hưởng security obligations.
+Third parties may rely on fourth parties. A file conversion operator may engage cloud hosting, OCR engines, malware scanners, and helpdesk vendors; this chain affects security obligations.
 
-### 12.1. Các nội dung nên xem xét
+### 12.1. Items to examine
 
-- Danh sách/loại subprocessor và thay đổi có ảnh hưởng trọng yếu.
-- Quyền được thông báo trước hoặc phản đối thay đổi theo hợp đồng áp dụng.
-- Nghĩa vụ flow-down của vendor tới subprocessor về data protection, incident notification, evidence và exit.
-- Quy trình đánh giá suppliers quan trọng của vendor.
-- Bằng chứng software supply chain: secure build, dependency management, artifact provenance, vulnerability disclosure khi cần.
-- Cơ chế quản lý update, planned downtime và breaking security changes.
-- Phương án thay thế nếu subprocessor critical không đáp ứng.
-- Hạn cung cấp thông tin khi sự cố bắt đầu tại subprocessor.
-- Quyền kiểm tra/attestation và giới hạn data sharing.
+- Subprocessor list/categories and material changes.
+- Advance notice or objection rights per applicable contract.
+- Vendor flow-down duties to subprocessors covering data protection, incident notice, evidence, and exit.
+- Vendor assessment process for critical suppliers.
+- Software supply-chain evidence: secure builds, dependency management, artifact provenance, vulnerability disclosure where applicable.
+- Management of updates, planned downtime, and breaking security changes.
+- Fallback options if a critical subprocessor fails to perform.
+- Delivery deadlines when incidents originate at a subprocessor.
+- Inspection/attestation rights and data-sharing boundaries.
 
-### 12.2. Không để contract chain phá incident deadline
+### 12.2. Do not let the contract chain break incident deadlines
 
-Nếu vendor cam kết thông báo trong X giờ sau awareness nhưng subprocessor chỉ cam kết báo vendor sau X+Y giờ, lời hứa vendor có thể khó đáp ứng. Cần **liên kết underpinning contracts** với mục tiêu đầu cuối và xác định vendor chịu trách nhiệm phối hợp trong phạm vi thỏa thuận.
+If a vendor promises notice within X hours of awareness, yet its subprocessor only notifies the vendor after X+Y hours, the vendor's promise becomes hard to meet. **Align underpinning contracts** with end-to-end targets and define the vendor's coordination duties within agreed scope.
 
-### 12.3. Báo cáo kiểm toán không phải bảo đảm tuyệt đối
+### 12.3. Audit reports are not absolute guarantees
 
-Chứng nhận, audit report hoặc pentest summary có ích để đánh giá controls, nhưng cần xét:
-- tổ chức và dịch vụ nào được đánh giá;
-- vùng, môi trường và customer responsibilities;
-- tiêu chuẩn/phạm vi/phương pháp;
-- thời kỳ kiểm tra và ngày ban hành;
-- exceptions, findings và remediation;
-- các hệ thống/subprocessors bị loại trừ;
-- thay đổi trọng yếu kể từ báo cáo;
-- chính sách bảo vệ báo cáo có thông tin nhạy cảm.
+Certifications, audit reports, or pentest summaries help evaluate controls, provided you check:
+- which legal entity and service were assessed;
+- regions, environments, and customer responsibilities;
+- standards/scope/methodology;
+- examination period and issuance date;
+- exceptions, findings, and remediation;
+- excluded systems/subprocessors;
+- material changes since the report;
+- handling rules for confidential report content.
 
-**SOC 2 report, chứng nhận ISO/IEC 27001, CSA CAIQ hay pentest report không thay thế SLA cụ thể hoặc bằng chứng runtime của cấu hình khách hàng.** Không tuyên bố nhà cung cấp “được chứng nhận = không có lỗ hổng”.
+**SOC 2 reports, ISO/IEC 27001 certificates, CSA CAIQ, or pentest reports do not replace specific SLAs or runtime evidence of customer configurations.** Never claim "certified = zero vulnerabilities".
 
-## 13. SLA thay đổi bảo mật và cấu hình
+## 13. Security and configuration change SLAs
 
-Một vendor có thể thay IP ranges, TLS policies, API scopes, logging retention, data regions, encryption implementation hoặc identity integration. Các thay đổi đó có thể tạo rủi ro dù dịch vụ vẫn hoạt động.
+A vendor may modify IP ranges, TLS policies, API scopes, log retention, data regions, encryption implementations, or identity integrations. Such changes can introduce risk even while the service stays online.
 
-### 13.1. Security-relevant change
+### 13.1. Security-relevant changes
 
-Nên định nghĩa các thay đổi đòi hỏi thông báo/approval phù hợp:
-- Thay loại dữ liệu xử lý hoặc mục đích sử dụng.
-- Bổ sung hoặc thay subprocessor có quyền dữ liệu.
-- Chuyển data residency/region/hosting topology.
-- Giảm khả năng audit logs, retention hoặc evidence access.
-- Thay cơ chế mã hóa/KMS/trust root theo cách tác động khách hàng.
-- Thay MFA/SSO/IAM integration hoặc API permission model.
-- Thay network/egress IP allowlisting và security endpoints.
-- Thay API contract bắt buộc để duy trì authorization.
-- Ngừng hỗ trợ phiên bản/khả năng security critical.
-- Thay DR/recovery options hoặc service dependency critical.
+Define changes requiring appropriate notice/approval:
+- Altering processed data types or processing purposes.
+- Adding or replacing subprocessors with data access.
+- Shifting data residency/regions/hosting topology.
+- Reducing audit logging, retention, or evidence access.
+- Altering encryption/KMS/trust roots in customer-impacting ways.
+- Changing MFA/SSO/IAM integrations or API permission models.
+- Modifying network/egress IP allowlisting and security endpoints.
+- Breaking API contracts needed to enforce authorization.
+- Deprecating security-critical versions or capabilities.
+- Altering DR/recovery options or critical service dependencies.
 
-### 13.2. Notification ≠ khách hàng phải phê duyệt mọi thay đổi
+### 13.2. Notification ≠ customer approval for every change
 
-Một số dịch vụ nhiều khách hàng không thể xin phê duyệt từng customer cho từng patch bảo mật. Hợp đồng cần phân biệt **emergency fix**, **planned material change** và **backward-compatible change**. Mục tiêu là giảm surprise risk, cung cấp thời gian kiểm tra và có đường escalation khi thay đổi ảnh hưởng security requirement.
+Multi-tenant services cannot seek individual customer approval for every security patch. Contracts must distinguish **emergency fixes**, **planned material changes**, and **backward-compatible changes**. The goal is reducing surprise risk, giving test windows, and establishing escalation paths when changes impact security requirements.
 
-### 13.3. Test kiểm soát thay đổi
+### 13.3. Testing change controls
 
-Nếu vendor đổi TLS trust root hoặc API token format, khách hàng có thể cần chạy integration tests và cập nhật config. Một SLA về thông báo thay đổi chỉ có giá trị khi khách hàng biết chính xác mốc effective date, affected service versions, tài liệu migration và nơi liên hệ khi regression.
+If a vendor rotates TLS trust roots or API token formats, customers may need integration testing and config updates. A change-notification SLA holds value only when customers receive exact effective dates, affected service versions, migration guides, and regression contacts.
 
-## 14. Security support, triage và escalation
+## 14. Security support, triage, and escalation
 
-“Có support 24/7” cần làm rõ **24/7 tiếp nhận**, **24/7 có kỹ sư security**, hay **24/7 xử lý sự cố critical**.
+"24/7 support" must clarify whether it means **24/7 intake**, **24/7 security engineers**, or **24/7 critical incident handling**.
 
-### 14.1. Những mốc cần đo
+### 14.1. Milestones to measure
 
-| Mốc | Định nghĩa có thể áp dụng |
+| Milestone | Applicable definition |
 | --- | --- |
-| `received_at` | Ticket được hệ thống support nhận |
-| `acknowledged_at` | Vendor xác nhận và giao owner |
-| `triaged_at` | Có severity/initial hypothesis và plan |
-| `customer_updated_at` | Khách hàng nhận cập nhật |
-| `containment_effective_at` | Biện pháp ngăn ảnh hưởng có hiệu lực |
-| `remediation_deployed_at` | Fix đã triển khai ở scope được nêu |
-| `verified_fixed_at` | Fix được test/đối chiếu evidence |
-| `closed_at` | Ticket đóng theo quy định |
-| `reopened_at` | Phát hiện fix chưa đạt hoặc lỗi tái xuất hiện |
+| `received_at` | Ticket received by support system |
+| `acknowledged_at` | Vendor confirms receipt and assigns owner |
+| `triaged_at` | Severity, initial hypothesis, and plan established |
+| `customer_updated_at` | Customer receives status update |
+| `containment_effective_at` | Measures halting impact take effect |
+| `remediation_deployed_at` | Fix deployed in stated scope |
+| `verified_fixed_at` | Fix verified via tests/evidence |
+| `closed_at` | Ticket closed per rules |
+| `reopened_at` | Fix found ineffective or issue recurs |
 
-Không lấy `closed_at` làm bằng chứng `verified_fixed_at` nếu vendor đóng ticket theo lý do “khách hàng không phản hồi” hoặc “không thể tái hiện”.
+Never treat `closed_at` as proof of `verified_fixed_at` if the vendor closed the ticket citing "customer unresponsive" or "unable to reproduce".
 
 ### 14.2. Escalation ladder
 
-Ví dụ:
-1. On-call support nhận event, tự động tạo ticket ID và acknowledgment.
-2. Nếu quá ngưỡng, chuyển security duty manager.
-3. Với critical incident, thiết lập bridge giữa vendor security và customer SOC.
-4. Nếu không thể containment, kích hoạt customer mitigation/disable integration.
-5. Nếu evidence thiếu hoặc nghĩa vụ không đạt, chuyển vendor governance/risk/legal theo thỏa thuận.
-6. Đánh giá contractual remedies, exit/alternative service nếu rủi ro không chấp nhận được.
+Example:
+1. On-call support receives event, auto-generates ticket ID and acknowledgment.
+2. If threshold exceeded, escalates to security duty manager.
+3. For critical incidents, establishes a bridge between vendor security and customer SOC.
+4. If containment fails, triggers customer mitigation / disables integration.
+5. If evidence is missing or obligations fail, escalates to vendor governance/risk/legal per agreement.
+6. Evaluates contractual remedies, exit, or alternate services if risk is unacceptable.
 
-Cần thử kênh này trước sự cố; một danh sách email trong hợp đồng cũ có thể không còn hoạt động.
+Test this channel prior to real incidents; an email list in an old contract may no longer be monitored.
 
-## 15. Thiết kế ma trận SLA bảo mật cho vendor quan trọng
+## 15. Designing a Security SLA matrix for critical vendors
 
-Ma trận dưới đây là **ví dụ cấu trúc**, không phải bộ thời hạn quy định bắt buộc. Các giá trị X/Y phải được thay bằng những mức đã được phê duyệt theo rủi ro.
+The matrix below is a **structural example**, not mandatory timeframes. Replace X/Y with risk-approved targets.
 
-| Control ID | Cam kết | Trigger/mốc hoàn thành | Evidence | Customer owner |
+| Control ID | Commitment | Trigger / completion milestone | Evidence | Customer owner |
 | --- | --- | --- | --- | --- |
-| `TP-SLA-01` | Nhận và xác nhận security incident critical | Report nhận được → acknowledgment trong X giờ 24x7 | Ticket timestamps và contact test | SOC |
-| `TP-SLA-02` | Vendor notification khi có incident thuộc phạm vi | Awareness đã định nghĩa → notice trong Y giờ 24x7 | Initial notice và audit trail | IR/privacy |
-| `TP-SLA-03` | Cập nhật incident đang diễn ra | Initial notice → cập nhật mỗi Z giờ hoặc khi thay đổi trọng yếu | Update log có timestamps | IR |
-| `TP-SLA-04` | Contain actively exploited vulnerability | Trigger severity/exploit → containment hiệu lực | Config/effective-state/test evidence | Security engineering |
-| `TP-SLA-05` | Khắc phục lỗ hổng có ảnh hưởng | Triage → verified remediation theo severity | Advisory, change, verification | AppSec/Vendor owner |
-| `TP-SLA-06` | Export audit evidence | Request hợp lệ → evidence có scope trong X | Log archive refs/transfer receipt | SOC/audit |
-| `TP-SLA-07` | Review privileged access | Mốc review hoặc role change | Access review and revocation records | IAM |
-| `TP-SLA-08` | Giữ/xóa/trả dữ liệu | Termination hoặc deletion request → deadline theo nghĩa vụ | Export receipt, deletion attestation | Data owner |
-| `TP-SLA-09` | Bằng chứng DR | Chu kỳ exercise hoặc material change | Restore report, measured RTO/RPO | SRE/BCP |
-| `TP-SLA-10` | Thông báo subprocessor/material change | Quyết định thay đổi → notice trước effective date khi áp dụng | Change notice, risk assessment | Procurement/privacy |
-| `TP-SLA-11` | Thông báo service security telemetry loss | Vendor phát hiện mất nguồn bắt buộc → notice theo hạn | Pipeline health và incident record | SOC |
-| `TP-SLA-12` | Hỗ trợ exit và thu hồi credential | Chấm dứt hợp đồng → chuyển dữ liệu/khóa quyền trong scope | Export, revocation và cleanup test | Vendor owner |
+| `TP-SLA-01` | Intake and acknowledge critical security incidents | Report received → acknowledged within X hours 24x7 | Ticket timestamps and contact tests | SOC |
+| `TP-SLA-02` | Vendor notification on in-scope incidents | Defined awareness → notice within Y hours 24x7 | Initial notice and audit trail | IR/privacy |
+| `TP-SLA-03` | Ongoing incident updates | Initial notice → updates every Z hours or on material change | Timestamped update logs | IR |
+| `TP-SLA-04` | Contain actively exploited vulnerabilities | Qualifying severity/exploit → effective containment | Config/effective-state/test evidence | Security engineering |
+| `TP-SLA-05` | Remediate impacting vulnerabilities | Triage → verified remediation by severity | Advisories, changes, verification | AppSec/Vendor owner |
+| `TP-SLA-06` | Export audit evidence | Valid request → scoped evidence within X | Log archive refs/transfer receipts | SOC/audit |
+| `TP-SLA-07` | Review privileged access | Review milestone or role change | Access review and revocation records | IAM |
+| `TP-SLA-08` | Retain/delete/return data | Termination or deletion request → deadline per obligations | Export receipts, deletion attestations | Data owner |
+| `TP-SLA-09` | DR evidence | Exercise cycle or material change | Restore reports, measured RTO/RPO | SRE/BCP |
+| `TP-SLA-10` | Subprocessor/material change notice | Change decision → advance notice before effective date where applicable | Change notices, risk assessments | Procurement/privacy |
+| `TP-SLA-11` | Service security telemetry loss notice | Vendor detects loss of required source → notice per SLA | Pipeline health and incident records | SOC |
+| `TP-SLA-12` | Exit and credential revocation support | Contract end → data transfer/access lock within scope | Export, revocation, and cleanup tests | Vendor owner |
 
-Một số yêu cầu có **zero-tolerance behavior** (ví dụ không gửi secret plaintext vào log) chứ không dùng phần trăm cho phép. Các yêu cầu này nên là control obligations, có bằng chứng, incident xử lý và remedy phù hợp.
+Some requirements demand **zero-tolerance behavior** (e.g., never logging plaintext secrets) rather than percentage targets. Frame those as control obligations backed by evidence, incident handling, and appropriate remedies.
 
-## 16. Viết điều khoản đo lường tránh tranh chấp
+## 16. Writing measurement clauses to prevent disputes
 
-### 16.1. Một mốc thời gian phải có định nghĩa kỹ thuật
+### 16.1. Timelines require technical definitions
 
-Ví dụ “trong 4 giờ” cần làm rõ:
-- tính theo **giờ đồng hồ 24x7** hay business hours;
-- timezone và đơn vị đo;
-- timestamp chuẩn khi hai hệ thống lệch giờ;
-- điều kiện pause/resume clock;
-- nếu báo qua kênh không được nhận thì có được tính là notice;
-- data nào là authoritative source;
-- nếu severity được nâng từ High lên Critical thì clock tính lại hay không;
-- khi có incident ảnh hưởng nhiều khách hàng, notification được ghi riêng hay chung;
-- khách hàng có quyền đối chiếu bằng chứng khi dữ liệu mâu thuẫn không.
+For instance, "within 4 hours" must specify:
+- **24x7 elapsed clock hours** or business hours;
+- timezone and unit of measurement;
+- authoritative clock when two systems drift;
+- conditions for pausing/resuming the clock;
+- whether delivery to an unmonitored channel counts as notice;
+- which data constitutes the authoritative source;
+- if severity escalates from High to Critical, whether the clock resets;
+- for multi-customer incidents, whether notices are individual or broadcast;
+- whether customers can reconcile conflicting telemetry.
 
-Nếu bên bán cam kết “4 business hours” và bên mua kỳ vọng “4 elapsed hours 24x7”, một incident xảy ra tối thứ Sáu có thể tạo khác biệt rất lớn.
+If the seller commits to "4 business hours" while the buyer expects "4 elapsed 24x7 hours", a Friday evening incident creates a vast discrepancy.
 
-### 16.2. Clock pause không được trở thành lối né cam kết
+### 16.2. Clock pauses must not become loopholes
 
-Một số service-level commitments cho phép tạm dừng khi chờ khách hàng cung cấp thông tin. Nếu có, cần ghi **điều kiện hợp lệ**, khi nào bắt đầu/kết thúc pause, evidence về request và ai xác nhận. Không dừng đồng hồ incident notification chỉ vì vendor đang điều tra root cause nếu notification ban đầu vẫn có thể thực hiện.
+Some commitments permit pausing clocks while awaiting customer input. If used, define **valid conditions**, pause start/end triggers, request evidence, and confirmation roles. Never pause the incident-notification clock simply because the vendor is investigating root cause when initial notice is still feasible.
 
-### 16.3. Severity dispute
+### 16.3. Severity disputes
 
-Nếu vendor đánh giá Moderate, khách hàng đánh giá Critical vì dữ liệu nhạy cảm và exploitation thực tế, cần quy trình:
-1. Nêu sự kiện, affected assets và tiêu chí severity.
-2. Trao đổi evidence bảo mật qua kênh phù hợp.
-3. Chỉ định người có thẩm quyền phân xử/escalation.
-4. Ghi version của phân loại và thời điểm thay đổi.
-5. Không để tranh luận severity làm ngừng containment khẩn cần thiết.
-6. Xác định tác động tới đồng hồ SLA theo hợp đồng.
+If the vendor rates an issue Moderate while the customer rates it Critical due to sensitive data and active exploitation, establish a workflow:
+1. Document event, affected assets, and severity criteria.
+2. Exchange security evidence over approved channels.
+3. Designate authorized escalation/arbitration roles.
+4. Version classification changes and timestamps.
+5. Never let severity debates halt urgent containment.
+6. Specify impact on contractual SLA clocks.
 
-**Không tự cho phép vendor hạ severity hồi tố mà không có audit** để biến một vi phạm SLA thành đạt.
+**Never allow retroactive severity downgrades without auditing** to turn an SLA breach into a pass.
 
-### 16.4. Contractual remedies không thay thế risk reduction
+### 16.4. Contractual remedies do not replace risk reduction
 
-Service credits, fee reduction, audit quyền và termination có thể là biện pháp xử lý theo hợp đồng, nhưng **tiền hoàn lại không khôi phục dữ liệu đã lộ**. Risk owner cần quyết định tiếp tục, tăng control bù, hạn chế tích hợp hoặc thay vendor. Những remedies cụ thể phụ thuộc văn bản hợp đồng và luật áp dụng; phần này là kiến thức quản trị, không phải tư vấn pháp lý cụ thể.
+Service credits, fee reductions, audit rights, and termination are contractual remedies, yet **refunds do not un-leak exposed data**. The risk owner must decide whether to continue, add compensating controls, restrict integrations, or replace the vendor. Specific remedies depend on contract text and applicable law; this section covers governance concepts, not specific legal advice.
 
-## 17. Đo SLA: mẫu số, cửa sổ và exception
+## 17. Measuring SLAs: denominators, windows, and exceptions
 
-Một metric phải có cách tính rõ. Ví dụ tỷ lệ thông báo đúng hạn trong tháng:
+Every metric needs a clear formula. Example monthly on-time notification rate:
 
 \[
 \text{Timely notification rate} =
-\frac{\text{Số incident thuộc phạm vi được thông báo đúng hạn}}
-{\text{Tổng số incident thuộc phạm vi với deadline đã qua}} \times 100\%
+\frac{\text{In-scope incidents notified within deadline}}
+{\text{Total in-scope incidents whose deadline elapsed}} \times 100\%
 \]
 
-Điều quan trọng hơn công thức là **tập incident được đưa vào mẫu số**. Phải xác định:
-- những incidents thuộc phạm vi vendor/customer;
-- các severity/tier bắt buộc báo;
-- điều kiện đã vượt/đến deadline;
-- dữ liệu thiếu, disputed hoặc chưa phân loại xử lý thế nào;
-- duplicate incident IDs có được gộp không;
-- dữ liệu nhận muộn có tính lại chu kỳ trước không;
-- thay đổi scope giữa kỳ;
-- trường hợp ngoại lệ đã được duyệt và cách báo cáo.
+More critical than the formula is **which incidents enter the denominator**. Specify:
+- incidents within vendor/customer scope;
+- reportable severities/tiers;
+- conditions when deadlines elapsed;
+- handling of missing, disputed, or unclassified data;
+- whether duplicate incident IDs are deduplicated;
+- whether late-arriving data recalculates prior periods;
+- mid-period scope changes;
+- pre-approved exceptions and how they are reported.
 
-### 17.1. Không mặc định unknown = compliant
+### 17.1. Never default unknown to compliant
 
-Nếu vendor báo có 8 incident nhưng chỉ cung cấp timestamps cho 5, không được tự ghi 8/8 đúng hạn. Có thể báo **5 measured, 3 unknown**, và để separate completeness metric. Nếu một sự kiện không phát hiện được vì logging chưa bật, tỷ lệ chỉ tính incident đã biết có thể đánh giá quá tốt.
+If a vendor reports 8 incidents yet supplies timestamps for only 5, never report 8/8 on time. Report **5 measured, 3 unknown**, paired with a separate completeness metric. If events went undetected because logging was disabled, a rate counting only known incidents paints an overly rosy picture.
 
-### 17.2. Per-incident và aggregate metrics
+### 17.2. Per-incident vs. aggregate metrics
 
-- **Per-incident maximum:** từng incident critical phải báo trong X giờ; một incident chậm có thể vi phạm dù 99% còn lại đúng.
-- **Aggregate monthly rate:** ≥Y% cases được xử lý trong hạn; cần nêu số lượng mẫu.
-- **Percentile latency:** P95 time to acknowledge; có thể che những trường hợp cực chậm nếu chỉ dùng percentile.
-- **Long-term trend:** tỷ lệ SLA misses qua nhiều kỳ; không tự loại incident nguy hiểm khỏi mẫu số.
-- **Data completeness:** % records đủ timestamps và event types.
-- **Evidence freshness:** số ngày kể từ audit/DR test gần nhất.
+- **Per-incident maximum:** every critical incident must be notified within X hours; one late incident can breach even if 99% were timely.
+- **Aggregate monthly rate:** ≥Y% of cases handled on time; state sample sizes.
+- **Percentile latency:** P95 time to acknowledge; percentiles alone can hide severe outliers.
+- **Long-term trend:** SLA misses across periods; never scrub severe incidents from denominators.
+- **Data completeness:** % of records with full timestamps and event types.
+- **Evidence freshness:** days elapsed since latest audit/DR test.
 
-SLA critical nên cân nhắc cả **absolute cap** lẫn metric xu hướng, không chỉ trung bình. Một SLA đạt 98% với 1 event cực kỳ nghiêm trọng chưa được thông báo có thể không đáp ứng risk acceptance.
+Critical SLAs should pair **absolute caps** with trend metrics rather than averages alone. A 98% SLA masking one unnotified severe event may violate risk tolerance.
 
-### 17.3. Ví dụ đo thời gian
+### 17.3. Timing calculation example
 
-Một security incident của vendor được ghi:
+A vendor security incident records:
 - `aware_at = 02:10 UTC`;
 - `notice_received_at = 03:05 UTC`;
-- contract yêu cầu notice trong **2 elapsed hours 24x7** sau awareness.
+- contract requires notice within **2 elapsed hours 24x7** from awareness.
 
-Elapsed time = **55 phút**, nên notification timing **đạt với dữ liệu ví dụ**. Nhưng muốn kết luận SLA item đầy đủ, còn phải kiểm nội dung notice, service scope, authoritative clock và cách gửi theo hợp đồng. Nếu chỉ có thời điểm ticket được mở ở customer 03:05 mà không có proof vendor sent, cần làm rõ semantics.
+Elapsed time = **55 minutes**, so notification timing **passes in this example**. Yet concluding the full SLA item passes also requires verifying notice content, service scope, authoritative clocks, and contractual delivery channel. If only the customer ticket timestamp 03:05 exists without proof of vendor dispatch, clarify semantics.
 
-### 17.4. Mẫu monitoring dashboard
+### 17.4. Sample monitoring dashboard
 
-| Metric | Mục tiêu | Thực đo | Trạng thái |
+| Metric | Target | Observed | Status |
 | --- | --- | --- | --- |
-| Critical incident notification latency | ≤2 giờ elapsed | 55 phút | Measured pass |
-| Severity High containment | ≤24 giờ | 29 giờ | Miss cần triage |
-| Evidence delivery | ≤2 ngày làm việc | Chưa đủ timestamp | Inconclusive |
-| Required audit log coverage | 100% sources trong scope | 3/4 sources | Gap |
-| Quarterly DR evidence | Đúng chu kỳ đã cam kết | Report cũ hơn kỳ đánh giá | Overdue |
-| Security contact reachability | Test escalation đạt | Kênh phụ không phản hồi | Finding |
+| Critical incident notification latency | ≤2 elapsed hours | 55 minutes | Measured pass |
+| Severity High containment | ≤24 hours | 29 hours | Miss needing triage |
+| Evidence delivery | ≤2 business days | Incomplete timestamps | Inconclusive |
+| Required audit log coverage | 100% in-scope sources | 3/4 sources | Gap |
+| Quarterly DR evidence | Committed cadence | Report older than period | Overdue |
+| Security contact reachability | Escalation test passed | Secondary channel unresponsive | Finding |
 
-Những số trong bảng là **số liệu giả định**. Không đưa lên dashboard production nếu chưa có dữ liệu, nguồn đo và phê duyệt mục tiêu thực tế.
+Values in this table are **fictional figures**. Do not publish production dashboards without real data, measurement sources, and approved targets.
 
+## 18. Third-party Security SLA governance lifecycle
 
-## 18. Vòng đời quản trị SLA bảo mật của bên thứ ba
-
-Một SLA chỉ có giá trị nếu được thực thi xuyên suốt vòng đời vendor, không chỉ xuất hiện ở bước ký hợp đồng.
+An SLA holds value only when enforced across the vendor lifecycle, not just at signing.
 
 ```mermaid
 flowchart TD
@@ -645,10 +644,10 @@ flowchart TD
     C --> D["Negotiate SLA / shared responsibility"]
     D --> E["Onboarding: controls + contacts + tests"]
     E --> F["Continuous monitoring / security reports"]
-    F --> G{"SLA met và evidence đủ?"}
-    G -->|"Đủ"| H["Periodic review + renewal"]
-    G -->|"Không / chưa rõ"| I["Finding + remediation / risk decision"]
-    I --> J["Verify control and retest SLA"]
+    F --> G{"SLAs met and evidence sufficient?"}
+    G -->|"Yes"| H["Periodic review + renewal"]
+    G -->|"No / unclear"| I["Finding + remediation / risk decision"]
+    I --> J["Verify controls and retest SLA"]
     J --> F
     H --> K["Material change / new risk"]
     K --> B
@@ -657,52 +656,52 @@ flowchart TD
 
 ### 18.1. Pre-contract due diligence
 
-Trước hợp đồng hoặc khi thay vendor cần:
-- Xác định dữ liệu, identity, keys, environments và business capabilities vendor tác động.
-- Thu thập tài liệu security posture và quy trình IR/BCP/DR.
-- Kiểm tra audit report/certification theo phạm vi/period và exceptions.
-- Đánh giá incident history và kết quả khắc phục nếu được cung cấp hợp lệ.
-- Xác nhận khả năng thông báo incident và hỗ trợ forensic.
-- Xác định subprocessor và data handling chain.
-- So sánh SLA đề xuất với requirements nội bộ, nghĩa vụ pháp lý/hợp đồng của khách hàng.
-- Ghi gaps, owners, control bù và điều kiện chấp thuận trước khi triển khai.
+Prior to contracting or switching vendors:
+- Identify data, identities, keys, environments, and business capabilities impacted.
+- Collect security posture docs and IR/BCP/DR processes.
+- Inspect audit reports/certifications by scope/period and exceptions.
+- Evaluate incident history and remediation outputs if legitimately shared.
+- Confirm incident notification and forensic support capabilities.
+- Map subprocessors and data-handling chains.
+- Compare proposed SLAs against internal requirements and customer legal/contractual duties.
+- Log gaps, owners, compensating controls, and pre-deployment conditions.
 
-Đừng yêu cầu thông tin mà vendor không có quyền tiết lộ, như dữ liệu của customer khác; ưu tiên **bằng chứng có thể dùng hợp pháp và có giới hạn được nêu rõ**.
+Do not demand information the vendor lacks authority to disclose, such as other customers' data; prioritize **legitimately usable evidence with stated bounds**.
 
-### 18.2. Contract approval và onboarding
+### 18.2. Contract approval and onboarding
 
-Một vendor có thể ký SLA nghiêm ngặt nhưng đội vận hành không biết cách dùng. Onboarding phải thực hiện:
-1. Ghi nhận bản SLA/security addendum/version đã phê duyệt.
-2. Tạo danh sách service/assets trong scope.
-3. Định nghĩa data sources và dashboard metrics.
-4. Đăng ký contact primary/secondary 24x7 và kênh xác thực.
-5. Test security incident intake và escalation.
-6. Xác nhận customer IAM, integration tokens, network routing và logging.
-7. Gắn obligations tới risk register, supplier record và responsible owners.
-8. Định nghĩa reporting cadence, review date và material-change triggers.
-9. Tạo phương án containment khi vendor mất liên lạc/không đạt SLA.
-10. Xác định exit/transition plan và khả năng thu hồi quyền.
+A vendor may sign strict SLAs while operations teams have no idea how to invoke them. Onboarding must execute:
+1. Record approved SLA/security addendum versions.
+2. Build in-scope service/asset lists.
+3. Define data sources and dashboard metrics.
+4. Register 24x7 primary/secondary contacts and verification channels.
+5. Test security incident intake and escalation.
+6. Confirm customer IAM, integration tokens, network routing, and logging.
+7. Link obligations to the risk register, supplier record, and accountable owners.
+8. Set reporting cadences, review dates, and material-change triggers.
+9. Establish containment fallbacks if the vendor goes silent or breaches SLAs.
+10. Document exit/transition plans and access-revocation procedures.
 
 ### 18.3. Continuous assurance
 
-Theo nhịp hoạt động đã phê duyệt:
-- Nhận báo cáo performance và security control evidence.
-- Đối chiếu incident tickets/timestamps, không chỉ nhìn summary tự khai.
-- Kiểm tra exceptions, missing data, disputed severity và SLA misses.
-- Theo dõi vulnerability advisories và remediation evidence.
-- Cập nhật account/region/tenant/subprocessor scopes khi thay đổi.
-- Review quyền của vendor, customer-owned credentials và privileged access.
-- Diễn tập hoặc test kênh incident/escalation.
-- Đánh giá bằng chứng DR/audit/pentest với thời hạn và scope hiện tại.
-- Đưa findings/renewal risk vào báo cáo cho governance.
+At approved operational cadences:
+- Receive performance reports and security control evidence.
+- Reconcile incident tickets/timestamps rather than trusting self-reported summaries alone.
+- Audit exceptions, missing data, disputed severities, and SLA misses.
+- Track vulnerability advisories and remediation evidence.
+- Update account/region/tenant/subprocessor scopes when they change.
+- Review vendor permissions, customer-owned credentials, and privileged access.
+- Drill or test incident/escalation channels.
+- Evaluate DR/audit/pentest evidence against current timeframes and scope.
+- Feed findings/renewal risks into governance reporting.
 
-### 18.4. Renewal hoặc exit
+### 18.4. Renewal or exit
 
-Đến kỳ gia hạn, không nên chỉ hỏi “vendor có đạt uptime năm qua không?”. Cần xem sự cố, nghĩa vụ chưa đạt, rủi ro còn mở, chất lượng thông báo, phụ thuộc vendor và khả năng thay thế. Khi kết thúc, kiểm tra **export data, xóa/revoke quyền, key/token rotation, log retention, backup expiry và subprocessor handling** theo thỏa thuận.
+At renewal, do not ask only "did the vendor hit uptime last year?". Review incidents, unmet obligations, open risks, notification quality, dependency depth, and alternatives. At termination, verify **data export, access deletion/revocation, key/token rotation, log retention, backup expiry, and subprocessor handling** per agreement.
 
-## 19. Mẫu đặc tả SLA bảo mật dưới dạng YAML
+## 19. Security SLA specification template in YAML
 
-Mẫu sau dùng cho quản lý/kiểm chứng trong nội bộ, **không phải mẫu hợp đồng có hiệu lực pháp lý**, cũng không phải schema của một hệ thống vendor-management cụ thể. Nên liên kết tới bản hợp đồng có hiệu lực thay vì nghĩ YAML này tự tạo nghĩa vụ pháp lý.
+The template below serves internal management/verification; it is **not a legally binding contract template**, nor a schema for a specific vendor-management tool. Link it to executed contracts rather than treating YAML as creating legal duties on its own.
 
 ```yaml
 third_party_security_sla:
@@ -744,7 +743,7 @@ third_party_security_sla:
       trigger: "vendor-awareness-as-contract-defined"
       scope: "defined-critical-customer-impacting-security-incident"
       clock: "elapsed-time-24x7"
-      target: "2h"        # Ví dụ giả định, không phải chuẩn chung.
+      target: "2h"        # Hypothetical example, not a universal standard.
       end_event: "customer-notice-delivered-per-contract"
       required_content_ref: "<initial-notice-template>"
       measurement_source:
@@ -789,93 +788,93 @@ third_party_security_sla:
     exit_plan_ref: "<secure-offboarding-plan>"
 ```
 
-### 19.1. Vì sao cần phân biệt nguồn hợp đồng và hệ thống đo?
+### 19.1. Why separate the contract source from measurement tooling?
 
-YAML có thể ghi target “2h” nhưng nếu hợp đồng thực tế nói “2 business hours”, dashboard dùng elapsed hours sẽ báo sai. **Contract source of truth** phải được quản trị, version và được pháp chế xác nhận. Các bản dịch/metadata/biểu diễn bằng code phải có mapping tới clause/schedule version chính xác.
+YAML might say target "2h", yet if the actual contract says "2 business hours", a dashboard using elapsed hours misreports. Maintain a governed, versioned **contract source of truth** confirmed by legal. Any code/metadata mappings must link to exact clause/schedule versions.
 
-### 19.2. Không mã hóa ngoại lệ thành mặc định
+### 19.2. Never hardcode exceptions as defaults
 
-Nếu vendor đang có ngoại lệ về data-access logs trong ba tháng, nên ghi **exception ID, approver, expiry, control bù, evidence và recheck**, không sửa âm thầm baseline thành “không yêu cầu data-access logs” rồi khiến mọi báo cáo đều xanh.
+If a vendor holds a three-month exception for data-access logs, record **exception ID, approver, expiration, compensating controls, evidence, and recheck date** rather than quietly deleting the data-access log baseline so reports turn green.
 
-## 20. Timeline minh họa: đo và phản ứng với sự cố từ vendor
+## 20. Illustrative timeline: measuring and responding to a vendor incident
 
-Một vendor xử lý tài liệu có incident liên quan credential. Giả sử trong thỏa thuận học thuật này, vendor phải **thông báo sơ bộ trong 2 giờ 24x7 kể từ khi nhận biết sự kiện thuộc định nghĩa**, acknowledgment customer support ticket critical trong 1 giờ, và cập nhật tình hình theo lịch riêng.
+A document-processing vendor suffers a credential incident. Suppose in this academic agreement, the vendor must send **preliminary notice within 2 hours 24x7 of defined awareness**, acknowledge critical customer tickets within 1 hour, and issue updates on a defined schedule.
 
-| Thời điểm UTC | Sự kiện | Ai biết gì? | Bằng chứng giả định |
+| UTC Time | Event | Who knows what? | Fictional evidence |
 | --- | --- | --- | --- |
-| 01:55 | Hệ thống vendor ghi token anomaly | Vendor monitoring có tín hiệu; awareness chưa xác nhận | Source alert ref |
-| 02:10 | Vendor on-call xác nhận tín hiệu thuộc phạm vi notification | Vendor biết khả năng credential exposure | Vendor awareness log |
-| 02:18 | Vendor khóa affected token trong phạm vi đã xác minh | Containment đã áp ở một phần dịch vụ | Identity audit |
-| 02:25 | Vendor mở critical incident | Đội ứng cứu vendor được huy động | Incident ID |
-| 03:05 | Notice đầu tiên tới customer security channel | Khách hàng biết scope sơ bộ và mitigation cần làm | Signed notice receipt |
-| 03:12 | Customer SOC nhận, mở case và rotate integration key của mình | Customer containment bắt đầu | Case/change logs |
-| 03:30 | Khách hàng xác nhận đường tích hợp được giới hạn | Không có evidence impact cuối cùng | Effective config test |
-| 04:10 | Vendor gửi cập nhật về những tenant/resources được xét | Một số giả thuyết vẫn đang điều tra | Second update |
-| Ngày tiếp theo | Vendor cung cấp evidence bổ sung đã redact | Có thể review impact sâu hơn | Audit package ref |
-| Sau remediation | Vendor triển khai fix và có retest evidence | Risk owner xem xét đóng finding | Change + test records |
+| 01:55 | Vendor system logs token anomaly | Vendor monitoring sees signal; awareness unconfirmed | Source alert ref |
+| 02:10 | Vendor on-call confirms signal falls in notification scope | Vendor aware of potential credential exposure | Vendor awareness log |
+| 02:18 | Vendor locks affected tokens in verified scope | Containment applied to part of service | Identity audit |
+| 02:25 | Vendor opens critical incident | Vendor response team mobilized | Incident ID |
+| 03:05 | First notice reaches customer security channel | Customer learns preliminary scope and needed mitigations | Signed notice receipt |
+| 03:12 | Customer SOC receives, opens case, rotates own integration key | Customer containment starts | Case/change logs |
+| 03:30 | Customer confirms integration path restricted | No final impact evidence yet | Effective config test |
+| 04:10 | Vendor sends update on examined tenants/resources | Some hypotheses still under investigation | Second update |
+| Next day | Vendor supplies redacted supplemental evidence | Enables deeper impact review | Audit package ref |
+| Post-fix | Vendor deploys fix and provides retest evidence | Risk owner reviews finding closure | Change + test records |
 
-**Phép đo notification:** 03:05 − 02:10 = **55 phút**. Nếu timestamp 02:10 là mốc awareness được định nghĩa, kênh giao nhận phù hợp và notice đạt nội dung tối thiểu, điều kiện timing **đạt** trong ví dụ. Không suy ra toàn incident SLA đạt chỉ vì notification đúng hạn.
+**Notification measurement:** 03:05 − 02:10 = **55 minutes**. If 02:10 is the contractually defined awareness point, delivery used the right channel, and minimum notice fields were present, timing **passes** in this example. Never infer the entire incident SLA passed solely from timely notice.
 
-### 20.1. Tại sao phải ghi nhận `01:55`?
+### 20.1. Why record `01:55`?
 
-Nếu vendor và customer tranh luận awareness là lúc anomaly alert lúc 01:55 hay lúc human xác nhận lúc 02:10, cần đối chiếu **định nghĩa awareness trong hợp đồng, mức tin cậy của alert và audit trail**, không chọn mốc có lợi cho bên nào theo cảm tính. Reviewer phải lưu kết quả diễn giải và evidence.
+If vendor and customer debate whether awareness occurred at the 01:55 anomaly alert or the 02:10 human confirmation, evaluate against the **contractual awareness definition, alert fidelity, and audit trail**, rather than picking whichever favors either side. Document the interpretation and evidence.
 
-### 20.2. Containment của vendor không thay containment của customer
+### 20.2. Vendor containment does not replace customer containment
 
-Vendor khóa token mà họ quản lý nhưng customer có thể vẫn phải thu hồi API keys, disable webhook, quarantine messages, kiểm soát file export links hoặc thông báo đội nghiệp vụ. **Hai bên có OLA/IR runbook tương thích với SLA** mới giảm được tổng thời gian exposure.
+The vendor locks tokens it manages, yet the customer may still need to revoke API keys, disable webhooks, quarantine messages, restrict file export links, or alert business teams. **Aligned internal OLAs/IR runbooks compatible with vendor SLAs** are what shrink total exposure time.
 
-### 20.3. Không coi notice là RCA
+### 20.3. Do not treat initial notice as RCA
 
-Thông báo ban đầu cần kịp thời và chính xác theo thông tin sẵn có. RCA có thể hoàn thiện sau, với scope/causal confidence rõ. Quy định “phải có RCA đầy đủ mới gửi notice” có thể xung đột mục tiêu phát hiện sớm.
+Initial notice must be timely and accurate based on available facts. RCA can mature later with explicit scope and causal confidence. Requiring "complete RCA before sending notice" undermines early warning.
 
-## 21. Kiểm chứng SLA bằng các phép thử được phê duyệt
+## 21. Verifying SLAs through authorized tests
 
-SLA security có thể tồn tại trên giấy nhưng không hoạt động khi cần. Third-party assurance nên **kiểm thử theo đúng kịch bản**, không chỉ nhận vendor attestation.
+Security SLAs can exist on paper while failing under pressure. Third-party assurance should **test realistic scenarios** rather than trusting vendor attestations alone.
 
 ### 21.1. Test matrix
 
-| Test ID | Thử nghiệm | Điều kiện mong đợi | Bằng chứng |
+| Test ID | Exercise | Expected condition | Evidence |
 | --- | --- | --- | --- |
-| `SLA-T01` | Gửi security support ticket giả lập được đánh dấu test | Ticket nhận và acknowledgment trong scope | Ticket/receipt, timestamps |
-| `SLA-T02` | Test kênh security contact phụ | Người trực xác thực và phản hồi theo runbook | Escalation log |
-| `SLA-T03` | Giả lập vendor incident tabletop | Các vai trò và notice template được áp dụng | Exercise record |
-| `SLA-T04` | Yêu cầu log từ tài nguyên test có quyền | Evidence được cung cấp đúng loại và an toàn | Log ref/transfer receipt |
-| `SLA-T05` | Test event từ integration trong sandbox | Có audit và correlation ID | Event + search result |
-| `SLA-T06` | Review vulnerability advisory giả lập | Severity, owner và triage timeline rõ | Ticket/decision log |
-| `SLA-T07` | Đề xuất subprocessor/material change giả lập | Kênh review/risk owner nhận đủ thông tin | Change notice, owner approval |
-| `SLA-T08` | Test thu hồi vendor support access | Effective privileges bị thu hồi theo policy | IAM readback/negative test |
-| `SLA-T09` | Kiểm chứng data deletion trên test fixtures | Deletion scope/receipt và giới hạn backup rõ | Deletion attestation/test |
-| `SLA-T10` | Đánh giá DR exercise report và proof of restore | Scenario/RTO/RPO và findings có scope | DR evidence |
-| `SLA-T11` | Cắt một đường contact trong tabletop | Escalation path thứ cấp hoạt động | Decision log |
-| `SLA-T12` | Đối chiếu hai bộ timestamp khác nguồn | Có policy giải quyết disagreement | Review record |
-| `SLA-T13` | Incident false-positive giả lập | Không tạo disclosure trái quyền hoặc incident giả | Safe test receipt |
-| `SLA-T14` | Khi vendor báo logging pipeline degraded | Customer biết coverage gap và containment options | Health notice/runbook |
-| `SLA-T15` | Check expired SLA exceptions | Escalation/risk review được kích hoạt | Exception register |
-| `SLA-T16` | Thử chuyển vendor theo sandbox | Xuất data và thu hồi credentials có kiểm chứng | Exit drill |
+| `SLA-T01` | Send synthetic test-tagged security ticket | Ticket received and acknowledged in scope | Ticket/receipt, timestamps |
+| `SLA-T02` | Test secondary security contact channel | On-call authenticates and responds per runbook | Escalation log |
+| `SLA-T03` | Run simulated vendor incident tabletop | Roles and notice templates executed properly | Exercise record |
+| `SLA-T04` | Request logs from authorized test resources | Correct evidence supplied securely | Log ref/transfer receipt |
+| `SLA-T05` | Trigger sandbox integration test event | Audit entry and correlation ID present | Event + search result |
+| `SLA-T06` | Review simulated vulnerability advisory | Severity, owner, and triage timeline clear | Ticket/decision log |
+| `SLA-T07` | Propose simulated subprocessor/material change | Review/risk owner receives complete details | Change notice, owner approval |
+| `SLA-T08` | Test revoking vendor support access | Effective privileges revoked per policy | IAM readback/negative test |
+| `SLA-T09` | Verify data deletion on test fixtures | Deletion scope/receipt and backup limits clear | Deletion attestation/test |
+| `SLA-T10` | Review DR exercise report and restore proof | Scenario/RTO/RPO and findings scoped | DR evidence |
+| `SLA-T11` | Cut primary contact channel in tabletop | Secondary escalation path succeeds | Decision log |
+| `SLA-T12` | Reconcile two timestamp sets from different sources | Policy resolves clock discrepancies | Review record |
+| `SLA-T13` | Simulated false-positive incident | Triggers no unauthorized disclosure or fake incident | Safe test receipt |
+| `SLA-T14` | Simulate vendor logging pipeline degraded notice | Customer sees coverage gap and containment options | Health notice/runbook |
+| `SLA-T15` | Check expired SLA exceptions | Escalation/risk review triggers properly | Exception register |
+| `SLA-T16` | Sandbox vendor migration drill | Data export and credential revocation verified | Exit drill |
 
-### 21.2. Quy tắc an toàn
+### 21.2. Safety rules
 
-- Chỉ dùng test identities, test objects và approval của vendor/customer.
-- Không giả mạo một data breach thật, tấn công vendor hoặc yêu cầu cấp quyền trái thỏa thuận.
-- Tách các kênh test khỏi thông báo sự cố thật; test message được đánh dấu rõ.
-- Không gây chi phí phá hoại hoặc làm gián đoạn SLA của khách hàng khác.
-- Không yêu cầu vendor gửi raw secret, PII hoặc log của tenant khác.
-- Ghi preconditions, start/end timestamps, người thực hiện và cleanup.
-- Nếu vendor chỉ cho phép tabletop/contract review thay vì active test, ghi hạn chế evidence tương ứng.
+- Use only test identities, test objects, and vendor/customer approvals.
+- Never fabricate real data breaches, attack vendors, or demand unauthorized access.
+- Segregate test channels from live incident alerts; clearly tag test messages.
+- Never incur destructive costs or degrade SLAs for other tenants.
+- Never demand vendors transmit raw secrets, PII, or other tenants' logs.
+- Record preconditions, start/end timestamps, actors, and cleanup.
+- If the vendor permits only tabletops/contract reviews instead of active tests, record the corresponding evidence limitation.
 
 ### 21.3. Positive/negative verification
 
-**Positive:** security ticket test qua kênh chuẩn được nhận và acknowledgment; API export log test được cung cấp đúng quyền.
+**Positive:** test security ticket sent through official channel is received and acknowledged; authorized log export test delivers expected output.
 
-**Negative:** user/identity không có thẩm quyền không tải được evidence của tenant khác; account/vendor credential đã thu hồi không thể tiếp tục truy cập customer assets; unauthorized change request không được áp.
+**Negative:** unauthorized users/identities cannot download another tenant's evidence; revoked vendor credentials cannot access customer assets; unauthorized change requests are rejected.
 
-**Failure path:** vendor contact chính không phản hồi thì kênh dự phòng/escalation hoạt động; khi API export log lỗi, có status/degraded notice theo quy định.
+**Failure path:** when the primary vendor contact fails to answer, secondary/escalation paths engage; when log export API fails, status/degraded notices fire per policy.
 
-Một negative test không chứng minh control nếu **đích hệ thống bị down**. Phải có positive control và preconditions đáng tin.
+A negative test proves nothing if **the target system was down**. Pair negative checks with positive controls and verified preconditions.
 
-## 22. Hệ thống giám sát SLA và kiểm tra dữ liệu đo
+## 22. SLA monitoring systems and measurement data validation
 
-Một dashboard đo SLA có thể lấy ticket events, webhook receipts, log archive và report của vendor. Cần hiểu **nguồn nào là authoritative** và **độ tin cậy mỗi trường**.
+An SLA dashboard can ingest ticket events, webhook receipts, log archives, and vendor reports. Understand **which source is authoritative** and the **confidence of each field**.
 
 ```mermaid
 flowchart LR
@@ -895,19 +894,19 @@ flowchart LR
 
 ### 22.1. Data quality gates
 
-Trước khi tính SLA:
-1. Event IDs unique hay có duplicates/reopens?
-2. Có đầy đủ incident scope/plan/region không?
-3. Timestamp kèm timezone, nguồn và precision?
-4. Clock của vendor và customer có đáng tin?
-5. Severity history và lần nâng/hạ severity?
-6. Đã xác định awareness và notification end event chưa?
-7. Các khoảng clock pause có chứng cứ và hợp lệ không?
-8. Có exclusions/exception được phê duyệt trước hay chỉ sau khi trễ?
-9. Điều kiện hợp đồng/phiên bản áp dụng đúng giai đoạn chưa?
-10. Evidence ở đâu, ai đọc được và còn được giữ không?
+Before computing SLAs:
+1. Are event IDs unique, or are there duplicates/reopens?
+2. Are incident scope/plan/region complete?
+3. Do timestamps include timezone, provenance, and precision?
+4. Are vendor and customer clocks trustworthy?
+5. Is severity history tracked, including upgrades/downgrades?
+6. Are awareness and notification end events clearly defined?
+7. Are clock-pause intervals backed by valid evidence?
+8. Were exclusions/exceptions pre-approved, or added retroactively after misses?
+9. Do contract clauses/versions match the evaluated timeframe?
+10. Where is evidence stored, who can view it, and is it retained?
 
-### 22.2. JSON đo một nghĩa vụ giả lập
+### 22.2. JSON measuring a simulated obligation
 
 ```json
 {
@@ -930,166 +929,166 @@ Trước khi tính SLA:
 }
 ```
 
-Đoạn JSON chỉ là **dữ liệu ví dụ**, không phải incident thật. Lưu ý `timing_result=PASS` nhưng `content_validation=PENDING_REVIEW`; cả nghĩa vụ **chưa được kết luận PASS toàn diện** nếu nội dung là một điều kiện bắt buộc.
+This JSON is **sample data**, not a real incident. Note that `timing_result=PASS` while `content_validation=PENDING_REVIEW`; the full obligation **cannot be concluded PASS** if required content is mandatory.
 
-### 22.3. Độ tin cậy khi vendor tự báo cáo
+### 22.3. Reliability of vendor self-reporting
 
-Self-attested metrics có thể hữu ích nhưng chưa đủ với nghĩa vụ critical. Có thể yêu cầu ticket exports có timestamp, signed notice receipts, logs đã redact, review của kiểm toán độc lập hoặc test end-to-end. Cân bằng quyền audit với bảo mật/confidentiality của vendor; không cần mọi doanh nghiệp truy cập hệ thống nội bộ của nhau.
+Self-attested metrics help but fall short for critical obligations. Request timestamped ticket exports, signed notice receipts, redacted logs, independent audit reviews, or end-to-end tests. Balance audit rights with vendor confidentiality; organizations do not need unfettered access to one another's internal systems.
 
-### 22.4. Measurement dispute
+### 22.4. Measurement disputes
 
-Khi hai bộ dữ liệu mâu thuẫn, reviewer ghi:
-- mốc vendor báo, mốc customer quan sát;
-- định nghĩa hợp đồng của trigger/end;
-- độ lệch đồng hồ, routing delay và dữ liệu thiếu;
-- evidence đã chia sẻ;
-- người có thẩm quyền xử lý;
-- status `DISPUTED/INCONCLUSIVE` nếu chưa thống nhất.
+When two datasets conflict, reviewers record:
+- vendor-reported vs. customer-observed timestamps;
+- contractual definitions of trigger/end events;
+- clock skew, routing delays, and missing records;
+- shared evidence;
+- authorized decision-maker;
+- `DISPUTED/INCONCLUSIVE` status until resolved.
 
-Không chuyển `DISPUTED` thành `PASS` chỉ vì kỳ báo cáo sắp đóng.
+Never flip `DISPUTED` to `PASS` simply because a reporting period is closing.
 
-## 23. Findings, remediation và xử lý không đáp ứng SLA
+## 23. Findings, remediation, and handling SLA misses
 
-Một vi phạm SLA có thể là **symptom của control gap** và cần xử lý ở nhiều lớp.
+An SLA breach is often a **symptom of a control gap** requiring multi-layered treatment.
 
-### 23.1. Ví dụ finding
+### 23.1. Example finding
 
-**Finding ID:** `TP-FIND-007` — Vendor phản hồi security incident chậm và thiếu evidence.
+**Finding ID:** `TP-FIND-007` — Delayed vendor security incident notification and missing evidence.
 
-**Requirement:** `SR-TP-IR-02` — Nhà cung cấp gửi notice cho critical customer-impacting security incident trong thời hạn đã thỏa thuận, với thông tin tối thiểu và khả năng xác nhận nhận được.
+**Requirement:** `SR-TP-IR-02` — Vendor sends notice for critical customer-impacting security incidents within the agreed timeframe, containing minimum details and delivery confirmation.
 
-**Observed:** Có evidence awareness tại 02:10 UTC, notice đến 05:05 UTC trong giả định target 2 giờ elapsed; nội dung ban đầu thiếu customer-impact field.
+**Observed:** Evidence shows awareness at 02:10 UTC, notice arrived at 05:05 UTC against a hypothetical 2-hour elapsed target; initial notice omitted the customer-impact field.
 
-**Measured timing:** 2 giờ 55 phút > 2 giờ, **breach của timing condition** trong phạm vi ví dụ.
+**Measured timing:** 2 hours 55 minutes > 2 hours, **timing condition breach** within the example scope.
 
-**Impact:** khách hàng chậm đánh giá token rotation và phạm vi ảnh hưởng; mức tác động thực tế cần incident assessment, không tự suy từ thời gian.
+**Impact:** Customer delayed evaluating token rotation and impact scope; true impact requires incident assessment rather than inferring from elapsed time alone.
 
-**Contributing factors (hypotheses):** không có on-call security owner ở cuối tuần, portal notice queue trì hoãn, form không có required fields.
+**Contributing factors (hypotheses):** No weekend on-call security owner, portal notice queue delay, form lacked required-field validation.
 
-**Remediation:** security duty rota, authenticated secondary alert, required-fields validation, e2e notice test và revised escalation.
+**Remediation:** Security duty rota, authenticated secondary alerting, required-field validation, end-to-end notice test, revised escalation.
 
-**Verification:** tabletop với incident test-only theo lịch kiểm tra, timestamps đủ và notice template đạt; reviewer đối chiếu source.
+**Verification:** Scheduled test-only incident tabletop with full timestamps and passing notice template; reviewer verifies sources.
 
-**Governance:** owner, deadline, contract remedies review nếu có, residual risk và cân nhắc customer-side containment.
+**Governance:** Owner, deadline, contract remedies review if applicable, residual risk, and customer-side containment consideration.
 
-### 23.2. Mỗi finding cần cấu trúc
+### 23.2. Required finding structure
 
-| Field | Mục đích |
+| Field | Purpose |
 | --- | --- |
 | ID + SLA clause + version | Traceability |
-| Vendor/service/account/region scope | Không lan kết luận sai |
-| Expected commitment | Mục tiêu cần đạt |
-| Observed behavior | Sự kiện thực tế |
-| Timing/calculation/data source | Có thể tái kiểm |
-| Confidence / contradictions | Không đánh đồng phỏng đoán và evidence |
-| Risk/business impact | Tại sao cần xử lý |
-| Owner + severity + deadline | Trách nhiệm |
-| Vendor/customer corrective actions | Xác định cả hai phía |
-| Verification plan | Điều kiện đóng |
-| Exception/contract remedy | Quản trị sai lệch |
+| Vendor/service/account/region scope | Prevents invalid overgeneralization |
+| Expected commitment | Target criteria |
+| Observed behavior | Actual events |
+| Timing/calculation/data source | Reproducibility |
+| Confidence / contradictions | Prevents conflating guesses with evidence |
+| Risk/business impact | Rationale for priority |
+| Owner + severity + deadline | Accountability |
+| Vendor/customer corrective actions | Captures both sides |
+| Verification plan | Closure criteria |
+| Exception/contract remedy | Deviation governance |
 | Reviewer + closure evidence | Assurance |
 
-### 23.3. Phân biệt breach, gap và risk
+### 23.3. Distinguishing breach, gap, and risk
 
-- **SLA breach:** cam kết có hiệu lực bị vi phạm theo định nghĩa và đủ evidence.
-- **Control gap:** control cần thiết thiếu hoặc không hoạt động, dù chưa có một incident tạo breach.
-- **Assurance gap:** chưa có dữ liệu để chứng minh cam kết được thực hiện.
-- **Residual risk:** rủi ro còn tồn tại sau remediation/control bù.
-- **Contractual dispute:** hai bên chưa thống nhất cách áp nghĩa vụ hoặc evidence.
+- **SLA breach:** effective commitment violated per definition with sufficient evidence.
+- **Control gap:** required control missing or ineffective, even before an incident causes a breach.
+- **Assurance gap:** insufficient data to prove the commitment is executed.
+- **Residual risk:** risk remaining after remediation/compensating controls.
+- **Contractual dispute:** parties disagree on applying obligations or interpreting evidence.
 
-Một vendor không có audit evidence để đo có thể là **assurance gap nghiêm trọng**, dù chưa có trường hợp breach được xác minh. Đừng ghi “0 breaches” thành “100% compliant” khi thiếu khả năng quan sát.
+A vendor lacking measurable audit evidence represents a **serious assurance gap**, even with zero confirmed breaches. Never turn "0 breaches" into "100% compliant" when observability is missing.
 
-## 24. Escalation, risk acceptance và điều kiện rời vendor
+## 24. Escalation, risk acceptance, and vendor exit conditions
 
-### 24.1. Ladder xử lý vi phạm
+### 24.1. Breach-handling ladder
 
-1. Triage nhanh theo mức ảnh hưởng, không đợi báo cáo tháng.
-2. Vendor xác nhận finding, cung cấp dữ liệu còn thiếu.
-3. Customer đánh giá ảnh hưởng tới confidentiality/integrity/availability.
-4. Tạm thời giới hạn tích hợp hoặc kích hoạt control bù nếu cần.
-5. Giao corrective action, deadline, owner và acceptance criteria.
-6. Tăng reporting/independent assurance theo mức risk.
-7. Nếu repeated/material breach, đánh giá contractual remedies và risk acceptance.
-8. Nếu rủi ro không thể giảm tới mức chấp nhận, xem exit/transition plan.
-9. Kiểm chứng data return/deletion, access revocation và dependency migration.
-10. Cập nhật supplier risk register và assurance status.
+1. Triage quickly by impact without waiting for monthly reports.
+2. Vendor acknowledges finding and supplies missing data.
+3. Customer assesses CIA impact.
+4. Temporarily restrict integration or enable compensating controls if needed.
+5. Assign corrective actions, deadlines, owners, and acceptance criteria.
+6. Increase reporting/independent assurance proportional to risk.
+7. For repeated/material breaches, evaluate contractual remedies and risk acceptance.
+8. If risk cannot drop to acceptable thresholds, execute exit/transition plans.
+9. Verify data return/deletion, access revocation, and dependency migration.
+10. Update the supplier risk register and assurance status.
 
-### 24.2. Exception hợp lệ phải có giới hạn
+### 24.2. Valid exceptions must be bounded
 
-Một ngoại lệ thường cần:
-- SLA/control ID, scope asset/data và lý do.
-- Risk assessment về khả năng xảy ra/tác động.
-- Các biện pháp bù và evidence về hiệu lực.
-- Owner, approver có thẩm quyền.
-- Ngày bắt đầu/hết hạn, trigger review.
-- Vendor remediation plan và alternative controls.
-- Cơ chế monitoring cho phần coverage thiếu.
-- Điều kiện dừng sử dụng dịch vụ nếu rủi ro tăng.
+An exception typically requires:
+- SLA/control ID, asset/data scope, and rationale.
+- Risk assessment of likelihood and impact.
+- Compensating controls and effectiveness evidence.
+- Owner and authorized approver.
+- Start/expiration dates and review triggers.
+- Vendor remediation plan and alternative controls.
+- Monitoring for uncovered gaps.
+- Stop-use conditions if risk escalates.
 
-**Accepted exception không làm biến mất việc control không đạt.** Trạng thái nên thể hiện `CONDITIONAL/ACCEPTED_RISK` trong thời hạn, không gọi `VERIFIED_FIXED`.
+**An accepted exception does not erase the unmet control.** Record status as `CONDITIONAL/ACCEPTED_RISK` with an expiration, never `VERIFIED_FIXED`.
 
-### 24.3. Exit plan cũng là một security control
+### 24.3. An exit plan is also a security control
 
-Khi vendor trở nên không đáng tin, doanh nghiệp có thể cần:
-- Export dữ liệu trong định dạng và thời hạn đã thỏa thuận.
-- Xác minh integrity và quyền của dữ liệu chuyển sang provider mới.
-- Revoke SSO/API tokens, service principals, certificates và network access.
-- Tắt webhooks/queued jobs theo thứ tự tránh side effects.
-- Xử lý caches, logs, backups và subprocessor-retained data theo hợp đồng.
-- Đảm bảo audit/forensic preservation khi có incident đang mở.
-- Cập nhật DNS, routing, user consent/privacy notices nếu cần.
-- Bằng chứng hoàn thành và những dữ liệu chưa thể xóa ngay.
+When a vendor becomes untrustworthy, the enterprise may need to:
+- Export data in agreed formats and timeframes.
+- Verify integrity and permissions of data migrated to a new provider.
+- Revoke SSO/API tokens, service principals, certificates, and network access.
+- Disable webhooks/queued jobs cleanly to avoid side effects.
+- Handle caches, logs, backups, and subprocessor-retained data per contract.
+- Preserve audit/forensic evidence for open incidents.
+- Update DNS, routing, and user consent/privacy notices as needed.
+- Document completion proof and data not immediately erasable.
 
-Hợp đồng có thể cho phép transition assistance, data portability và termination rights. **Không chờ đến ngày sự cố lớn mới kiểm tra dữ liệu có thể rời khỏi vendor hay không.**
+Contracts can provide transition assistance, data portability, and termination rights. **Do not wait for a major incident to discover whether data can leave the vendor.**
 
 ## 25. Assurance case: Claim – Argument – Evidence
 
-Trong **SECURITY_SECURITY_ASSURANCE**, Security SLA là một phần của assurance case về năng lực nhà cung cấp, không phải chứng minh an toàn tuyệt đối.
+In **SECURITY_SECURITY_ASSURANCE**, a Security SLA forms part of an assurance case regarding vendor capability, not proof of absolute security.
 
-### 25.1. Claim có phạm vi
+### 25.1. Scoped claim
 
-> **CLM-TP-SLA-01:** Đối với các vendor, dịch vụ, dữ liệu và thời kỳ đánh giá đã định, những cam kết SLA bảo mật trọng yếu được liên kết với security requirements và hợp đồng có hiệu lực, có phương pháp đo/bằng chứng phù hợp; việc tuân thủ, vi phạm, thiếu dữ liệu và các ngoại lệ được theo dõi, xử lý với owner và quyết định rủi ro có căn cứ.
+> **CLM-TP-SLA-01:** For defined vendors, services, data, and assessment periods, critical Security SLA commitments are linked to security requirements and effective contracts, backed by appropriate measurement methods and evidence; compliance, breaches, data gaps, and exceptions are tracked and addressed with owners and reasoned risk decisions.
 
-Claim này **không** khẳng định:
-- không có sự cố nào tại vendor;
-- mọi subprocessor đều đạt mọi control;
-- vendor có chứng nhận nghĩa là không có vulnerability;
-- tất cả log chưa xem đều chứng minh vendor compliant;
-- khách hàng đã hoàn thành nghĩa vụ pháp lý chỉ vì vendor gửi notice đúng hạn.
+This claim **does not** assert:
+- zero incidents at the vendor;
+- every subprocessor meets every control;
+- vendor certifications mean zero vulnerabilities;
+- unexamined logs prove vendor compliance;
+- the customer satisfied its legal duties merely because the vendor notified on time.
 
-### 25.2. Lập luận hỗ trợ claim
+### 25.2. Arguments supporting the claim
 
-1. Asset/vendor inventory và phân loại criticality phản ánh dependency thực.
-2. Security objectives và requirements được ánh xạ tới từng vendor control.
-3. Shared responsibility và subprocessor chain được xác định.
-4. Contract/SLA version đang có hiệu lực, scope, clock, thresholds rõ.
-5. Security contacts và escalation đã được kiểm thử có thẩm quyền.
-6. Data sources và evidence/retention đủ để đo các nghĩa vụ critical.
-7. Incident/remediation/DR/privacy obligations có verification strategy.
-8. Metric calculation và exclusions/unknowns được audit.
-9. Violations/control gaps có findings, owner và corrective actions.
-10. Exceptions có risk approval, expiry và monitoring.
-11. Assurance report gắn kỳ, scope, evidence freshness và limitations.
-12. Có trigger re-review khi vendor thay change/subprocessor/control hoặc khi incident mới xảy ra.
+1. Asset/vendor inventory and criticality tiers reflect real dependencies.
+2. Security objectives and requirements map to each vendor control.
+3. Shared responsibilities and subprocessor chains are defined.
+4. Active contract/SLA versions clearly state scope, clocks, and thresholds.
+5. Security contacts and escalations are tested with authorized participants.
+6. Data sources and evidence/retention suffice to measure critical obligations.
+7. Incident/remediation/DR/privacy obligations have verification strategies.
+8. Metric calculations, exclusions, and unknowns are audited.
+9. Breaches/control gaps have findings, owners, and corrective actions.
+10. Exceptions have risk approvals, expiries, and monitoring.
+11. Assurance reports tie to periods, scope, evidence freshness, and limitations.
+12. Re-review triggers fire on vendor changes, subprocessors, controls, or new incidents.
 
 ### 25.3. Evidence matrix
 
-| Evidence ID | Hiện vật | Hỗ trợ kết luận | Giới hạn |
+| Evidence ID | Artifact | Supports conclusion | Limitations |
 | --- | --- | --- | --- |
-| `EV-TP-01` | Vendor inventory/BIA và risk tiering | Scope và criticality | Shadow vendors có thể thiếu |
-| `EV-TP-02` | Hợp đồng, SLA/security addendum đã ký và version | Cam kết chính thức | Không chứng minh vendor thực hiện |
-| `EV-TP-03` | Shared responsibility + subprocessor register | Ranh giới trách nhiệm | Chưa chứng minh mọi subprocessor phù hợp |
-| `EV-TP-04` | Due diligence, audit reports, findings | Nền tảng đánh giá control | Scope/time limitations |
-| `EV-TP-05` | Incident timestamps và signed notifications | Đo timing/content notification | Awareness có thể disputed |
-| `EV-TP-06` | Vulnerability advisory + containment/fix tests | Remediation có căn cứ | Chỉ services/versions đã kiểm |
-| `EV-TP-07` | Secure log/evidence export và source coverage test | Vendor hỗ trợ audit/IR | Một canary không chứng minh mọi event |
-| `EV-TP-08` | IAM revocation/access review tests | Quyền được giới hạn trong scope | Session/token khác có thể còn |
-| `EV-TP-09` | DR/restore report có RPO/RTO và test | Khả năng phục hồi theo scenario | Không bao phủ mọi disaster |
-| `EV-TP-10` | Data deletion/return attestation | Xử lý data theo scope | Backup/subprocessor retention có thể khác |
-| `EV-TP-11` | Dashboard có source IDs/clock rules | Đo liên tục và audit được | Unknowns có thể làm metric sai lệch |
-| `EV-TP-12` | Findings, exceptions, retest, sign-off | Governance và cải tiến | Accepted risk không là fix |
+| `EV-TP-01` | Vendor inventory/BIA and risk tiering | Scope and criticality | Shadow vendors may be missing |
+| `EV-TP-02` | Signed contract, SLA/security addendum, versions | Formal commitments | Does not prove vendor execution |
+| `EV-TP-03` | Shared responsibility + subprocessor register | Responsibility boundaries | Does not verify every subprocessor |
+| `EV-TP-04` | Due diligence, audit reports, findings | Baseline control evaluation | Scope/time limitations |
+| `EV-TP-05` | Incident timestamps and signed notices | Measures notice timing/content | Awareness may be disputed |
+| `EV-TP-06` | Vulnerability advisories + containment/fix tests | Evidence-based remediation | Limited to tested services/versions |
+| `EV-TP-07` | Secure log/evidence export and coverage tests | Vendor supports audit/IR | One canary does not prove all events |
+| `EV-TP-08` | IAM revocation/access review tests | Access bounded in scope | Other sessions/tokens may persist |
+| `EV-TP-09` | DR/restore report with RPO/RTO and tests | Recovery capability per scenario | Does not cover every disaster |
+| `EV-TP-10` | Data deletion/return attestation | Data handling within scope | Backup/subprocessor retention may differ |
+| `EV-TP-11` | Dashboard with source IDs/clock rules | Continuous auditable metrics | Unknowns can skew metrics |
+| `EV-TP-12` | Findings, exceptions, retests, sign-offs | Governance and improvement | Accepted risk is not a fix |
 
-### 25.4. Truy vết nghĩa vụ tới quyết định
+### 25.4. Tracing obligations to decisions
 
 ```mermaid
 flowchart LR
@@ -1105,9 +1104,9 @@ flowchart LR
     MON --> SR
 ```
 
-**Không nhảy trực tiếp từ “SLA đã ký” sang “risk được kiểm soát”.** Cần chứng minh cam kết đã được thực hiện hoặc ghi rõ ngoại lệ/rủi ro và điều gì không thể xác minh.
+**Never jump straight from "SLA signed" to "risk controlled".** Prove commitments are executed, or document exceptions, risks, and unverifiable areas.
 
-### 25.5. Mẫu assurance record
+### 25.5. Sample assurance record
 
 ```yaml
 third_party_sla_assurance:
@@ -1161,68 +1160,68 @@ third_party_sla_assurance:
     next_review_trigger: "<contract-change-or-review-date>"
 ```
 
-Các placeholders chỉ là minh họa, **không phải bằng chứng đã tồn tại**. Assurance reviewer phải đối chiếu mỗi reference với hiện vật thật, đúng quyền truy cập và thời điểm.
+Placeholders are illustrative, **not existing evidence**. Assurance reviewers must verify every reference against genuine artifacts, permissions, and timestamps.
 
-## 26. Vai trò trong chương trình SLA bảo mật
+## 26. Roles in a Security SLA program
 
-| Vai trò | Trách nhiệm chính | Artifact |
+| Role | Core responsibilities | Artifacts |
 | --- | --- | --- |
-| **Vendor/business owner** | Inventory, dependency, business impact, engagement | Vendor register/BIA |
-| **Procurement** | Negotiation process, renewal, commercially enforceable terms | Contract metadata |
-| **Legal/privacy** | Điều khoản, nghĩa vụ pháp lý, dữ liệu, thông báo và remedies | MSA/DPA/security schedule |
-| **Security architect/AppSec** | Chuyển threat model thành requirements và control scope | Security obligations |
-| **SOC/Incident response** | Kênh nhận notice, response, evidence delivery, tests | IR case, contact drills |
-| **IAM/cloud team** | Customer-side identities, keys và resource policies | IAM configs/revocation logs |
-| **SRE/BCP** | Uptime, dependency recovery, DR evidence và failover | Restore drills, availability SLI |
+| **Vendor/business owner** | Inventory, dependencies, business impact, engagement | Vendor register/BIA |
+| **Procurement** | Negotiation workflow, renewals, commercially enforceable terms | Contract metadata |
+| **Legal/privacy** | Clauses, legal duties, data, notice, and remedies | MSA/DPA/security schedule |
+| **Security architect/AppSec** | Translates threat models into requirements and control scope | Security obligations |
+| **SOC/Incident response** | Notice intake channels, response, evidence delivery, drills | IR cases, contact drills |
+| **IAM/cloud team** | Customer-side identities, keys, and resource policies | IAM configs/revocation logs |
+| **SRE/BCP** | Uptime, dependency recovery, DR evidence, failover | Restore drills, availability SLIs |
 | **Vendor security contact** | Security notices, incident updates, remediation evidence | Vendor tickets/reports |
 | **Data owner** | Data classification, retention, deletion/transfer | Data flows/attestations |
-| **Risk owner** | Priority và chấp nhận ngoại lệ có hạn | Risk register |
-| **Assurance/audit reviewer** | Kiểm tra claim, evidence, scope và closure | Review records |
+| **Risk owner** | Priorities and time-bound exception approvals | Risk register |
+| **Assurance/audit reviewer** | Verifies claims, evidence, scope, and closure | Review records |
 
-### 26.1. Trách nhiệm không nên đổ hết cho procurement
+### 26.1. Do not dump all responsibility on procurement
 
-Procurement có thể thương lượng điều khoản, nhưng **SOC biết điều gì cần trong incident**, SRE biết dependencies/RTO, privacy biết data obligations, IAM biết đường quyền, assurance biết evidence. Nếu chỉ giao vendor SLA cho mua sắm, nhiều cam kết dễ trở thành chữ trên giấy.
+Procurement negotiates commercial agreements, yet **SOC knows incident needs**, SRE knows dependencies/RTO, privacy knows data obligations, IAM knows privilege paths, and assurance knows evidence. Leaving Security SLAs solely to procurement turns commitments into paper exercises.
 
-### 26.2. Người đánh giá cần xem quyền và độc lập
+### 26.2. Assessors need authority and independence
 
-Với rủi ro critical, không nên để cùng một người tự thay metric definition, tự chấp nhận ngoại lệ và tự ký kết luận PASS mà không có review phù hợp. Separation of duties có thể điều chỉnh theo quy mô tổ chức, nhưng tính độc lập của assurance cần đủ để phát hiện sai lệch.
+For critical risks, the same person should not unilaterally alter metric definitions, approve exceptions, and sign PASS conclusions without independent review. Segregation of duties scales to organization size, yet assurance independence must suffice to catch deviations.
 
-## 27. Metrics quản trị SLA bảo mật
+## 27. Governance metrics for Security SLAs
 
-| Metric | Câu hỏi | Không được suy diễn |
+| Metric | Question | Do not infer |
 | --- | --- | --- |
-| **Critical vendor coverage** | Nhà cung cấp critical nào có SLA/evidence đầy đủ? | Có clause không bằng kiểm chứng |
-| **On-time incident notification** | Thông báo đúng trigger/hạn? | Không đo được nếu awareness unknown |
-| **Ack/contain/fix latency** | Mỗi giai đoạn response mất bao lâu? | Acknowledgment không bằng containment |
-| **Vulnerability remediation adherence** | Issues in-scope được verified fixed đúng hạn? | Patch deployed không bằng verified |
-| **Audit evidence delivery adherence** | Vendor cung cấp đúng dữ liệu/hạn? | Có file không chứng minh full coverage |
-| **Missing evidence ratio** | Bao nhiêu obligation thiếu source/timestamp? | Không tính missing như compliant |
-| **Expired vendor exceptions** | Những thiếu sót nào quá hạn? | Exception không là fix |
-| **Incident-contact reachability** | Kênh 24x7 được test hoạt động? | Email có trong hợp đồng chưa chắc được đọc |
-| **Material change notice adherence** | Thay đổi được báo trước theo policy? | Không thay requirement về security posture |
-| **DR evidence freshness** | Restore report còn đại diện hệ thống hiện tại? | Có chứng nhận không bằng restore |
-| **Subprocessor transparency** | Chuỗi xử lý dữ liệu có inventory? | List name không chứng minh controls |
-| **Repeated SLA misses** | Loại vi phạm nào tái diễn? | Chỉ nhìn trung bình che critical event |
-| **Assurance review lead time** | Từ evidence mới đến risk decision mất bao lâu? | Nhanh không có nghĩa đánh giá đủ |
-| **Exit readiness** | Có thể chuyển data và thu hồi access không? | Chưa từng test không thể gọi READY |
+| **Critical vendor coverage** | Which critical vendors have complete SLAs/evidence? | Having clauses equals verification |
+| **On-time incident notification** | Notices meet triggers/deadlines? | Unmeasurable if awareness is unknown |
+| **Ack/contain/fix latency** | How long did each response stage take? | Acknowledgment equals containment |
+| **Vulnerability remediation adherence** | In-scope issues verified fixed on time? | Patch deployed equals verified |
+| **Audit evidence delivery adherence** | Vendor supplies accurate data on time? | Receiving a file proves full coverage |
+| **Missing evidence ratio** | How many obligations lack sources/timestamps? | Missing equals compliant |
+| **Expired vendor exceptions** | Which deficiencies are past due? | Exception equals fix |
+| **Incident-contact reachability** | 24x7 channels tested and working? | Contract email is actively read |
+| **Material change notice adherence** | Changes reported ahead of policy limits? | Replaces security posture requirements |
+| **DR evidence freshness** | Restore reports still reflect live systems? | Certificate equals restore |
+| **Subprocessor transparency** | Data processing chain inventoried? | Name list proves controls |
+| **Repeated SLA misses** | Which breach types recur? | Averages hide critical events |
+| **Assurance review lead time** | Lag from new evidence to risk decision? | Fast means thorough |
+| **Exit readiness** | Can data move and access be revoked? | Untested equals READY |
 
-### 27.1. Báo cáo phải đi kèm mẫu số và độ tin cậy
+### 27.1. Reports must show denominators and confidence
 
-Ví dụ “100% critical incidents được thông báo đúng hạn” với **chỉ một incident đã ghi nhận** và hệ thống logging chưa đủ coverage không mạnh bằng kết luận có samples, sources, health checks và independent validation. Dashboard nên thể hiện **sample count, scope, confidence, missing data và periods**.
+Saying "100% of critical incidents notified on time" based on **one logged incident** amid incomplete logging is weak compared to conclusions backed by samples, provenance, health checks, and independent validation. Dashboards should display **sample counts, scope, confidence, missing data, and periods**.
 
-### 27.2. Tránh incentive xấu
+### 27.2. Avoid perverse incentives
 
-Nếu đánh giá vendor chỉ bằng “0 security incidents”, họ có thể có động cơ chậm phân loại hoặc không báo suspected events. Tốt hơn đánh giá **transparency, detection timeliness, evidence completeness, remediation quality** cùng với sự cố và mức ảnh hưởng thực tế.
+Evaluating vendors solely on "0 security incidents" incentivizes delayed triage or hiding suspected events. Measure **transparency, detection timeliness, evidence completeness, and remediation quality** alongside actual incidents and impacts.
 
-## 28. Case study: File conversion vendor trong SaaS đa tenant
+## 28. Case study: File conversion vendor in a multi-tenant SaaS
 
-Giả sử nền tảng tài liệu cho tenant A/B gửi tệp tới một file conversion API. Tệp chứa dữ liệu kinh doanh nhạy cảm; API cần temporary storage, có processing workers và trả file output. Vendor dùng một hosting provider là subprocessor. Customer có trách nhiệm xác thực user và quyết định file nào được phép chuyển đổi.
+Suppose a document platform for Tenants A and B sends files to a file conversion API. Files hold sensitive business data; the API needs temporary storage, processing workers, and returns output files. The vendor uses a hosting provider as a subprocessor. The customer is responsible for authenticating users and deciding which files may be converted.
 
-### 28.1. Data flow và security boundaries
+### 28.1. Data flows and security boundaries
 
 ```mermaid
 flowchart LR
-    U["User tenant A/B"] --> API["Customer Document API"]
+    U["Users tenant A/B"] --> API["Customer Document API"]
     API --> Q["Conversion request queue"]
     Q --> WK["Customer connector / worker"]
     WK --> V["Vendor conversion API"]
@@ -1236,244 +1235,244 @@ flowchart LR
     LOG --> SOC
 ```
 
-### 28.2. Threats và SLA obligations
+### 28.2. Threats and SLA obligations
 
-| Threat/risk | Phần vendor kiểm soát | Phần customer kiểm soát | SLA/evidence |
+| Threat/risk | Vendor-controlled part | Customer-controlled part | SLA/evidence |
 | --- | --- | --- | --- |
-| Vendor token bị lộ | Detection/notice, containment token tại vendor | Scope/rotate token, disable integration | Notification timing, key rotation coordination |
-| File nhạy cảm lưu quá hạn | Temporary storage, cache, subcontractor retention | Data classification/selection | Deletion lifecycle và attestations |
-| Tenant B nhận output A | Vendor tenant segregation theo service contract | Authz trước request/sau output, job binding | Event refs, access logs, control test |
-| Conversion service unavailable | Service availability và recovery | Queue/backoff/failover/feature policy | Uptime, RTO, service status |
-| Subprocessor bị compromise | Subprocessor oversight và vendor incident response | Risk review/vendor choice | Change notice, incident flow-down |
-| Audit data không đủ | Vendor log source/retention/export | Correlation ID, logging nội bộ | Evidence delivery và coverage |
-| Output bị sửa trong transit | TLS/integrity ở API/vendor | Verify result/data pipeline | Protocol/control commitments |
+| Vendor token exposed | Detection/notice, vendor-side token lock | Scope/rotate token, disable integration | Notice timing, key rotation coordination |
+| Sensitive files kept past retention | Temporary storage, caches, subcontractor retention | Data classification/selection | Deletion lifecycle and attestations |
+| Tenant B receives Tenant A output | Vendor tenant segregation per contract | Pre-request/post-output authz, job binding | Event refs, access logs, control tests |
+| Conversion service unavailable | Service availability and recovery | Queue/backoff/failover/feature policy | Uptime, RTO, service status |
+| Subprocessor compromised | Subprocessor oversight and vendor IR | Risk review/vendor choice | Change notice, incident flow-down |
+| Insufficient audit data | Vendor log sources/retention/exports | Correlation IDs, internal logging | Evidence delivery and coverage |
+| Output altered in transit | API/vendor TLS/integrity | Result/pipeline verification | Protocol/control commitments |
 
-### 28.3. Một event được phát hiện
+### 28.3. An event is detected
 
-Vào cuối tuần, vendor nghi một credential cấp quyền truy cập temporary files đã bị lộ. Vendor xác nhận impact sơ bộ chưa rõ. Customer SOC cần:
-1. Nhận notice đúng kênh, xác minh danh tính gửi.
-2. Xác định các transactions/tenant thuộc thời gian và scope có thể ảnh hưởng.
-3. Disable/rotate token hoặc tạm ngừng tích hợp theo containment plan.
-4. Xác minh queue chưa tiếp tục gửi file vào endpoint rủi ro.
-5. Bảo toàn customer-side job IDs, API events và notices.
-6. Đối chiếu vendor audit references được cấp trong phạm vi.
-7. Hỗ trợ privacy/legal impact assessment nếu cần.
-8. Tạo finding khi notice chậm hoặc evidence thiếu.
-9. Kiểm chứng vendor remediation và customer-side negative tests.
-10. Theo dõi residual risk, subprocessor impact, dữ liệu còn tồn tại và exit options.
+Over the weekend, the vendor suspects a credential granting access to temporary files was exposed. Initial impact remains unclear. Customer SOC must:
+1. Receive notice via the right channel and verify sender identity.
+2. Identify transactions/tenants within the potentially impacted timeframe and scope.
+3. Disable/rotate tokens or pause integration per containment plan.
+4. Verify queues stop pushing files to the risky endpoint.
+5. Preserve customer-side job IDs, API events, and notices.
+6. Reconcile vendor audit references provided within scope.
+7. Support privacy/legal impact assessments as needed.
+8. Open findings if notices are late or evidence is missing.
+9. Verify vendor remediation and customer-side negative tests.
+10. Track residual risk, subprocessor impact, remaining data, and exit options.
 
-### 28.4. Vì sao một SLA có thể PASS trong khi assurance vẫn NEEDS_REVIEW?
+### 28.4. Why can an SLA PASS while assurance remains NEEDS_REVIEW?
 
-Giả sử vendor notice trong 55 phút, đúng hạn 2 giờ; nhưng:
-- không thể cung cấp danh sách test-file requests từ subprocessor;
-- retention claim chưa có bằng chứng;
-- customer connector token có quyền quá rộng;
-- chưa kiểm tra deletion của temporary files.
+Suppose the vendor notifies in 55 minutes, beating the 2-hour target; however:
+- it cannot supply test-file request logs from the subprocessor;
+- retention claims lack evidence;
+- the customer connector token holds overly broad privileges;
+- temporary file deletion remains untested.
 
-**Notification SLA đạt không chứng minh toàn bộ third-party assurance đã đạt.** Risk owner cần đánh giá từng nghĩa vụ, controls customer-side và gaps riêng biệt.
+**Passing a notification SLA does not prove total third-party assurance.** The risk owner must assess each obligation, customer-side control, and gap individually.
 
-### 28.5. Nếu vendor không chấp nhận audit quyền truy vấn raw logs?
+### 28.5. What if the vendor refuses raw log queries?
 
-Có thể đàm phán phương án khác: anonymized/redacted event extracts, independent auditor report theo scope, timestamped attestations, aggregate incident metrics hoặc sandbox event tests. Nếu không biện pháp nào đáp ứng security requirement, phải ghi **assurance limitation và quyết định sử dụng/không sử dụng**, không bí mật hạ requirement xuống.
+Negotiate alternatives: anonymized/redacted event extracts, scoped independent audit reports, timestamped attestations, aggregate incident metrics, or sandbox event tests. If no option meets security requirements, document the **assurance limitation and go/no-go risk decision**, rather than secretly lowering the requirement.
 
-## 29. Anti-patterns thường gặp
+## 29. Common anti-patterns
 
-| Anti-pattern | Hậu quả | Cách cải thiện |
+| Anti-pattern | Consequence | Improvement |
 | --- | --- | --- |
-| Uptime 99,9% được gọi là “SLA bảo mật đầy đủ” | Bỏ mất incident/data/IAM obligations | Security addendum và risk-driven matrix |
-| “Sớm nhất có thể” không có mốc đo | Không kiểm chứng/escalate được | Trigger, deadline, clock và evidence |
-| Gộp ack, containment, fix thành một trường | Báo sai hiệu quả response | Milestones riêng và status rõ |
-| Chỉ đo khi vendor xác nhận đã breach | Có thể chậm notice suspected incident | Định nghĩa awareness/qualifying events |
-| Business hours không khớp kỳ vọng 24x7 | Chậm xử lý ngoài giờ | Clock và timezone cụ thể |
-| Không có security contact thực hoạt động | Incident không tới người trực | Test verified channels |
-| Chỉ đòi bản RCA cuối cùng | Mất thông báo sớm | Initial notice + periodic updates |
-| CVSS thấp là luôn deadline dài | Không xét exposure/active exploit | Risk-based severity |
-| Patch merged = verified fixed | Runtime có thể chưa đổi | Deployed-state retest |
-| SLA đo bằng dữ liệu vendor tự tổng hợp không có source | Sai số và khó dispute | Evidence/ticket timestamps |
-| Missing timestamps được tính pass | Đánh giá quá lạc quan | INCONCLUSIVE + data completeness |
-| 99% compliance che một critical incident | Risk trọng yếu không được phản ánh | Per-event caps và risk review |
-| Certification = tất cả controls đạt | Scope/audit exceptions bị bỏ qua | Đọc report và customer responsibility |
-| Không xem subprocessor | Incident/backup/data chain bị đứt | Flow-down obligations/inventory |
-| Xóa dữ liệu qua API được coi là xóa backup ngay | Sai về lifecycle/retention | Phân biệt bản chính, cache và backup |
-| Hợp đồng yêu cầu raw log không thể xuất | Nghĩa vụ không thực tế | Thống nhất evidence mechanism có thể dùng |
-| Customer không kiểm integration tokens | Trust boundary chưa được bảo vệ | Least privilege và revocation drill |
-| Không gắn SLA với release/architecture change | Evidence lỗi thời | Event-triggered reassessment |
-| Vendor exception vô thời hạn | Rủi ro bị che giấu | Owner, approval, expiry và monitoring |
-| Đóng vendor finding khi có lời hứa | Chưa chứng minh remediation | Acceptance tests và reviewer |
-| Dùng service credit thay phương án containment | Rủi ro dữ liệu vẫn tồn tại | Business/security response và exit |
-| Không thử data export khi exit | Vendor lock-in | Exit drill và portability evidence |
-| Chia sẻ raw report chứa dữ liệu khách hàng | Lộ dữ liệu thứ cấp | Data minimization + restricted vault |
+| Calling 99.9% uptime a "complete security SLA" | Misses incident/data/IAM duties | Security addendum and risk-driven matrix |
+| "As soon as possible" without measurement points | Unverifiable and unenforceable | Triggers, deadlines, clocks, and evidence |
+| Merging ack, containment, and fix into one field | Distorts response effectiveness | Separate milestones and clear statuses |
+| Measuring only after vendor confirms a breach | Delays notice on suspected incidents | Define awareness/qualifying events |
+| Business hours mismatched with 24x7 expectations | Slow after-hours response | Explicit clock and timezone |
+| No working live security contact | Incident alerts miss on-call staff | Test verified channels |
+| Demanding final RCA before any notice | Loses early warning | Initial notice + periodic updates |
+| Low CVSS always gets a long deadline | Ignores exposure/active exploits | Risk-based severity |
+| Patch merged = verified fixed | Runtime may remain unpatched | Deployed-state retesting |
+| Measuring SLAs via unsourced vendor summaries | Errors and hard-to-resolve disputes | Ticket evidence and timestamps |
+| Missing timestamps counted as pass | Overly optimistic metrics | INCONCLUSIVE + data completeness |
+| 99% compliance masks one critical incident | Major risk goes invisible | Per-event caps and risk reviews |
+| Certification = all controls pass | Overlooks scope/audit exceptions | Read reports and customer duties |
+| Ignoring subprocessors | Broken incident/backup/data chains | Flow-down obligations/inventory |
+| Treating API deletion as instant backup purge | Misunderstands retention lifecycles | Separate active, cache, and backup |
+| Contract demands unexportable raw logs | Impractical obligation | Agree on viable evidence mechanisms |
+| Customer ignores integration tokens | Unprotected trust boundary | Least privilege and revocation drills |
+| Not tying SLAs to release/architecture changes | Stale evidence | Event-triggered reassessments |
+| Open-ended vendor exceptions | Hidden lingering risk | Owners, approvals, expiries, monitoring |
+| Closing vendor findings on promises | Unproven remediation | Acceptance tests and reviewers |
+| Using service credits instead of containment | Data risk persists | Business/security response and exit |
+| Never testing exit data exports | Vendor lock-in | Exit drills and portability evidence |
+| Sharing raw reports holding customer data | Secondary data leaks | Data minimization + restricted vaults |
 
-## 30. Checklist đánh giá SLA bảo mật
+## 30. Security SLA evaluation checklist
 
-- [ ] Vendor/service inventory và risk tier được xác định.
-- [ ] Data categories, regions, accounts, tenants và business dependencies có scope.
-- [ ] Có shared-responsibility matrix và owner rõ cho từng control.
-- [ ] MSA/DPA/security addendum và SLA version có hiệu lực được lưu.
-- [ ] Các nghĩa vụ bảo mật được ánh xạ tới risk và requirement.
-- [ ] Có sự khác biệt rõ giữa SLA, SLI, SLO, OLA và contract support.
-- [ ] Incident triggering conditions và các severity được định nghĩa.
-- [ ] Clock start/end, timezone, 24x7/business hours được xác định.
-- [ ] Các pause/exclusion/exception có policy và audit.
-- [ ] Có primary/secondary authenticated security contacts.
-- [ ] Kênh hỗ trợ khẩn và escalation được kiểm thử có thẩm quyền.
-- [ ] Vendor initial notice yêu cầu đủ scope/impact/mitigation và unknowns.
-- [ ] Có quy tắc update incident và forensic cooperation.
-- [ ] Vendor notice timeline được đối chiếu với nghĩa vụ của customer khi áp dụng.
-- [ ] Vulnerability SLA phân biệt ack, mitigate, deploy và verified fix.
-- [ ] Severity phản ánh exposure/exploitability/asset criticality.
-- [ ] Có quyền và khả năng nhận audit logs/evidence trong phạm vi.
-- [ ] Source coverage, retention và data quality có được mô tả.
-- [ ] Chứng chỉ/audit reports được kiểm tra service scope, period và exceptions.
-- [ ] Vendor IAM/privileged access/offboarding có control/evidence.
-- [ ] Customer-side integration tokens và roles tuân least privilege.
-- [ ] Privacy, subprocessor, data residency và retention có nghĩa vụ rõ.
-- [ ] Data return/deletion/backup expiry và exit support được làm rõ.
-- [ ] Có security-relevant change notification và transition window khi phù hợp.
-- [ ] Availability đo theo business function, không chỉ health URL.
-- [ ] Vendor DR RTO/RPO được đối chiếu dependency và customer business RTO.
-- [ ] Restore/DR evidence có scope, timestamp và findings.
-- [ ] SLA dashboard cho biết denominator, data completeness và confidence.
-- [ ] Missing/unknown/disputed không tự bị ghi PASS.
-- [ ] Có phương án positive, negative và failure-path verification an toàn.
-- [ ] Có governance cadence, periodic reviews và material-change triggers.
-- [ ] Repeated/material SLA breaches có escalation và owner.
-- [ ] Findings có evidence, remediation, test và residual risk.
-- [ ] Exceptions có approver, hạn, control bù và risk acceptance.
-- [ ] Contractual remedies không thay thế containment/risk reduction.
-- [ ] Exit plan được kiểm thử về dữ liệu, secrets và quyền.
-- [ ] Assurance claim gắn đúng vendor/service/time/scope và evidence.
-- [ ] Các thông tin bảo mật/PII trong báo cáo được redact và phân quyền.
-- [ ] Rủi ro bên thứ tư được theo dõi liên tục sau onboarding.
+- [ ] Vendor/service inventory and risk tier established.
+- [ ] Data categories, regions, accounts, tenants, and business dependencies scoped.
+- [ ] Shared-responsibility matrix and clear owners per control exist.
+- [ ] Active MSA/DPA/security addendum and SLA versions archived.
+- [ ] Security obligations mapped to risks and requirements.
+- [ ] Clear distinction among SLA, SLI, SLO, OLA, and support terms.
+- [ ] Incident triggering conditions and severities defined.
+- [ ] Clock start/end, timezone, and 24x7 vs. business hours specified.
+- [ ] Clock pauses/exclusions/exceptions governed by policy and audited.
+- [ ] Primary and secondary authenticated security contacts established.
+- [ ] Emergency support and escalation channels tested with authorization.
+- [ ] Vendor initial notices require scope/impact/mitigation and unknowns.
+- [ ] Incident update rules and forensic cooperation defined.
+- [ ] Vendor notice timelines cross-checked against customer reporting duties.
+- [ ] Vulnerability SLAs distinguish ack, mitigate, deploy, and verified fix.
+- [ ] Severity reflects exposure, exploitability, and asset criticality.
+- [ ] Rights and capability to receive scoped audit logs/evidence exist.
+- [ ] Source coverage, retention, and data quality described.
+- [ ] Certificates/audit reports checked for service scope, period, and exceptions.
+- [ ] Vendor IAM/privileged access/offboarding have controls and evidence.
+- [ ] Customer integration tokens and roles enforce least privilege.
+- [ ] Clear duties for privacy, subprocessors, data residency, and retention.
+- [ ] Data return/deletion, backup expiry, and exit support clarified.
+- [ ] Security-relevant change notices and transition windows defined where suitable.
+- [ ] Availability measured by business function, not just health URLs.
+- [ ] Vendor DR RTO/RPO mapped to dependencies and customer business RTO.
+- [ ] Restore/DR evidence includes scope, timestamps, and findings.
+- [ ] SLA dashboards report denominators, data completeness, and confidence.
+- [ ] Missing/unknown/disputed items are never auto-marked PASS.
+- [ ] Safe positive, negative, and failure-path tests planned.
+- [ ] Governance cadence, periodic reviews, and material-change triggers active.
+- [ ] Repeated/material SLA misses trigger escalation and ownership.
+- [ ] Findings include evidence, remediation, tests, and residual risk.
+- [ ] Exceptions have approvers, expiries, compensating controls, and risk acceptance.
+- [ ] Contractual remedies do not substitute for containment/risk reduction.
+- [ ] Exit plans tested for data, secrets, and access revocation.
+- [ ] Assurance claims tie accurately to vendor/service/time/scope and evidence.
+- [ ] Sensitive info/PII in reports redacted and access-controlled.
+- [ ] Fourth-party risk monitored continuously post-onboarding.
 
-## 31. Tình huống vận dụng và hướng giải
+## 31. Applied scenarios and solutions
 
-### Tình huống A — Cam kết “phản hồi trong một giờ”
+### Scenario A — Commitment to "respond within one hour"
 
-Vendor acknowledgment một incident critical sau 30 phút, nhưng chưa containment sau 20 giờ. Họ báo SLA đã đạt. Đúng không?
+A vendor acknowledges a critical incident in 30 minutes yet has not contained it after 20 hours, claiming the SLA is met. Is that accurate?
 
-**Chỉ có thể kết luận acknowledgment condition đạt** nếu mốc đo được xác minh. Nếu SLA cũng có containment deadline thì phải đo riêng. Không gọi phản hồi ticket là khắc phục rủi ro.
+**Only the acknowledgment condition can be judged met** if timestamps verify. If a separate containment deadline applies, measure it separately. Never equate ticket acknowledgment with risk remediation.
 
-### Tình huống B — Lỗi phát hiện hôm thứ Sáu
+### Scenario B — Friday evening discovery
 
-Vendor ghi support “4 business hours”; customer hiểu “4 elapsed hours 24x7”. Event đến tối thứ Sáu và thông báo thứ Hai. Giải quyết thế nào?
+The vendor specifies "4 business hours" support; the customer expected "4 elapsed hours 24x7". An event hits Friday evening and notice arrives Monday. How to resolve?
 
-Cần đọc **clock/business calendar/timezone của hợp đồng có hiệu lực**; không tự suy từ mong đợi của một bên. Về assurance, gap trong cách diễn đạt nên được khắc phục để kỳ sau không xảy ra tranh chấp và không bỏ lỡ incident quan trọng.
+Inspect the **clock/business calendar/timezone in the active contract** rather than relying on one side's assumptions. From an assurance standpoint, fix the wording gap before the next cycle so critical incidents are not missed.
 
-### Tình huống C — Khác mốc awareness
+### Scenario C — Disputed awareness timestamp
 
-Monitoring báo anomaly 01:55, vendor on-call xác nhận 02:10 và thông báo 03:05. SLA tính từ vendor awareness nhưng không định nghĩa chính xác. Có thể tự chọn mốc 02:10?
+Monitoring flags an anomaly at 01:55, vendor on-call confirms at 02:10, and notice arrives at 03:05. The SLA starts at vendor awareness without defining it precisely. Can we arbitrarily pick 02:10?
 
-**Không nên tự chọn.** Cần đánh giá mức nhận biết từ nguồn alert, contract interpretation và evidence, ghi disagreement; nếu có thể, sửa điều khoản trước kỳ tiếp theo.
+**Do not pick arbitrarily.** Evaluate awareness against alert provenance, contract interpretation, and audit trails; document disagreements and tighten definitions before the next term.
 
-### Tình huống D — Vendor không thấy incident vì mất log
+### Scenario D — Vendor saw zero incidents due to lost logs
 
-Vendor báo không có sự cố trong quý nhưng audit pipeline của region phụ ngừng một tuần. Có đủ để kết luận compliance tuyệt đối?
+The vendor reports zero quarterly incidents, yet the secondary region's audit pipeline was down for a week. Is full compliance proven?
 
-**Không.** Có evidence coverage gap. Báo metrics về source health/data completeness và kết luận INCONCLUSIVE cho những claims phụ thuộc nguồn thiếu.
+**No.** There is an evidence coverage gap. Report source-health/data-completeness metrics and mark dependent claims INCONCLUSIVE.
 
-### Tình huống E — “Đã vá” nhưng vẫn có exploit path
+### Scenario E — "Patched" yet still exploitable
 
-Vendor triển khai code fix song chưa áp trên region khách hàng dùng; ticket đóng. Trạng thái đúng?
+The vendor merged a code fix but has not deployed it to the customer's region; the ticket is closed. Correct status?
 
-**Chưa verified fixed.** Cần runtime deployment proof và retest theo affected service/region. Nếu deadline đã qua thì đánh giá SLA miss theo định nghĩa.
+**Not verified fixed.** Require runtime deployment proof and retesting in the affected service/region. If the deadline passed, assess an SLA miss per definition.
 
-### Tình huống F — Có chứng nhận ISO, không có log truy cập
+### Scenario F — ISO certified, no access logs
 
-Vendor cung cấp chứng nhận ISO/IEC 27001 nhưng không thể chứng minh actor nào truy cập files theo requirement đã ký. Có thể bỏ qua gap không?
+The vendor supplies an ISO/IEC 27001 certificate yet cannot prove which actors accessed files per signed requirements. Can we waive the gap?
 
-**Không.** Chứng nhận có phạm vi, không thay thế event coverage/contract-specific auditability. Cần evidence khác hoặc risk decision có giới hạn.
+**No.** Certifications are scoped and do not replace event coverage or contract-specific auditability. Require alternative evidence or a bounded risk decision.
 
-### Tình huống G — Credit hợp đồng nhưng dữ liệu đã lộ
+### Scenario G — Contractual credits after leaked data
 
-Vendor chấp nhận trả service credit vì notification trễ. Customer có thể đóng security risk không?
+The vendor agrees to pay service credits for late notice. Can the customer close the security risk?
 
-**Không.** Credit là một cơ chế thương mại. Cần incident containment, impact assessment, key rotation, remediation và ongoing assurance độc lập với remedy.
+**No.** Credits are a commercial remedy. Execute containment, impact assessment, key rotation, remediation, and ongoing assurance independently of commercial credits.
 
-### Tình huống H — Subprocessor thông báo muộn
+### Scenario H — Late subprocessor notice
 
-Vendor cam kết báo customer trong 2 giờ sau awareness, nhưng subprocessor chỉ báo vendor sau 24 giờ. Điều gì cần xem?
+The vendor commits to 2-hour post-awareness notice, yet its subprocessor notifies the vendor after 24 hours. What must be examined?
 
-Cần đánh giá **flow-down obligations** và mốc awareness của vendor theo hợp đồng, đồng thời xem customer có blind spot nào. Đàm phán underpinning commitments hoặc control bù để đáp ứng mục tiêu đầu cuối.
+Evaluate **flow-down obligations** and the vendor's contractual awareness clock, alongside customer blind spots. Negotiate underpinning commitments or compensating controls to meet end-to-end objectives.
 
-### Tình huống I — Xóa dữ liệu trong 24 giờ
+### Scenario I — 24-hour data deletion
 
-Vendor xác nhận xóa active objects trong 24 giờ, nhưng backup chứa dữ liệu sẽ hết hạn theo retention đã thỏa thuận. Có thể tuyên bố “mọi bản sao đã xóa sau 24 giờ” không?
+The vendor confirms active objects deleted in 24 hours, while backups expire per agreed retention. Can we claim "all copies deleted after 24 hours"?
 
-**Không**, trừ khi phạm vi và bằng chứng thật sự hỗ trợ. Phải ghi tách active/cache/backup/subprocessor/hold, điều kiện bảo vệ và mốc deletion.
+**No**, unless scope and evidence genuinely substantiate it. Separately record active/cache/backup/subprocessor/legal-hold states, protective controls, and deletion schedules.
 
-### Tình huống J — Exit chưa từng kiểm thử
+### Scenario J — Untested exit
 
-Vendor có điều khoản export data 30 ngày nhưng chưa ai thử tải toàn bộ file và metadata. Rủi ro gì?
+The vendor offers a 30-day data export clause, yet nobody has ever tried pulling all files and metadata. What risks arise?
 
-Có thể gặp data portability failure, incomplete metadata, key compatibility hoặc downtime kéo dài khi chuyển đổi. Cần controlled exit drill, data integrity và IAM cleanup test.
+Risks include data portability failures, missing metadata, key incompatibility, or extended downtime during migration. Run a controlled exit drill, data integrity verification, and IAM cleanup test.
 
-### Tình huống K — Severity bị hạ hồi tố
+### Scenario K — Retroactive severity downgrade
 
-Một vulnerability đang khai thác được vendor tự đổi từ Critical xuống Medium sau khi quá hạn containment. Dashboard chuyển từ FAIL sang PASS. Có nên chấp nhận?
+An actively exploited vulnerability is unilaterally downgraded by the vendor from Critical to Medium after missing the containment deadline, flipping the dashboard from FAIL to PASS. Accept?
 
-Không tự động. Phải kiểm severity history, tiêu chí classification, evidence và authority. Mọi thay đổi phải audit; trong khi tranh luận không nên ngừng containment.
+Never automatically. Inspect severity history, classification rules, evidence, and authority. All changes must be audited; debates must never halt containment.
 
-### Tình huống L — Notice đúng giờ nhưng không có thông tin
+### Scenario L — Timely notice lacking details
 
-Vendor gửi mail “chúng tôi đang gặp vấn đề” đúng hạn nhưng không có service scope, action hoặc security contact. Có được coi nghĩa vụ hoàn thành?
+The vendor emails "we are experiencing an issue" on time without service scope, actions, or security contacts. Is the obligation complete?
 
-Có thể **timing đạt nhưng content chưa đạt**, phụ thuộc thông tin tối thiểu thỏa thuận. Báo riêng các thành phần, yêu cầu bổ sung và remediation.
+**Timing may pass while content fails**, depending on agreed minimum fields. Report components separately and require supplemental details and remediation.
 
-### Tình huống M — Vendor có DR report nhưng customer không thể failover
+### Scenario M — Vendor DR report vs. customer failover failure
 
-Vendor đo RTO 30 phút cho storage nền tảng; customer cần 1 giờ end-to-end, nhưng IdP/keys/DNS của customer mất hơn 2 giờ. Ai cần action?
+The vendor measures a 30-minute RTO for base storage; the customer requires 1 hour end-to-end, yet customer IdP/keys/DNS take over 2 hours. Who must act?
 
-**Cả ranh giới trách nhiệm và dependency design phải được đánh giá.** Vendor có thể đạt phần cam kết trong scope, nhưng customer business recovery chưa đạt. Cần runbook, integrations và end-to-end test.
+**Both responsibility boundaries and dependency design need review.** The vendor may satisfy its scoped commitment while customer business recovery fails. Align runbooks, integrations, and end-to-end tests.
 
-### Tình huống N — Vendor dashboard báo 100% nhưng thiếu records
+### Scenario N — Vendor dashboard claims 100% despite missing records
 
-Có 8 incidents trong kỳ; 5 có timestamp đầy đủ và đúng hạn, 3 thiếu dữ liệu. Báo cáo ghi 100% SLA adherence. Hợp lý không?
+Eight incidents occurred: 5 have full on-time timestamps, 3 lack timestamps. The report claims 100% SLA adherence. Reasonable?
 
-**Không đủ bằng chứng.** Có thể báo 5/5 đo được đúng hạn, 3/8 chưa đánh giá với data completeness 5/8. Không ghi toàn bộ 8 events PASS.
+**Insufficient evidence.** Report 5/5 measured on time and 3/8 unassessed with 5/8 data completeness. Never mark all 8 PASS.
 
-### Tình huống O — Security contact đã rời công ty
+### Scenario O — Security contact left the company
 
-Đội customer cần rotate token cuối tuần nhưng số hotline và contact trong hợp đồng đã ngừng hoạt động. Vendor có SLA support 24x7. Bài học?
+Customer teams need weekend key rotation, yet contract hotlines and contacts are disconnected despite a 24x7 SLA. Lesson?
 
-Cần kiểm khả năng tiếp nhận thực tế, escalation backup, contact test và ownership. Tạo finding về operational readiness thay vì chỉ sửa số điện thoại trong PDF.
+Verify actual reachability, backup escalations, contact drills, and ownership. Log an operational-readiness finding rather than merely editing a phone number in a PDF.
 
-### Tình huống P — Audit log của tenant khác
+### Scenario P — Logs containing other tenants
 
-Customer yêu cầu vendor gửi raw log toàn hệ thống để điều tra một vụ việc, trong đó có dữ liệu của tenant khác. Vendor từ chối. Đây có chắc là SLA breach không?
+A customer demands full system raw logs to investigate an incident, which include other tenants' data. The vendor refuses. Is that an SLA breach?
 
-**Không chắc.** Phải xem hợp đồng, quyền riêng tư và loại evidence đã thỏa thuận. Vendor có thể cung cấp redacted events, references, báo cáo kiểm toán hoặc kênh pháp chứng bảo mật đúng phạm vi.
+**Not necessarily.** Inspect contract terms, privacy boundaries, and agreed evidence types. Vendors can supply redacted events, references, audit reports, or scoped forensic channels.
 
-### Tình huống Q — Patch zero-day chưa có từ nhà sản xuất
+### Scenario Q — Unpatched vendor zero-day
 
-Vendor chưa thể verified fix trong hạn vì chưa có patch, nhưng đã chặn đường bị khai thác, có test và cập nhật khách hàng. Có nên gọi là fixed?
+A vendor cannot verify a fix on time because no upstream patch exists, yet it blocks the exploit path, tests the mitigation, and updates customers. Mark fixed?
 
-**Không.** Ghi `MITIGATED/CONTAINED` theo evidence và có risk exception/escalation khi cần. Theo dõi patch và verified remediation khi khả thi; cách đánh giá SLA phải theo nghĩa vụ đã thỏa thuận.
+**No.** Record `MITIGATED/CONTAINED` per evidence with a risk exception/escalation as needed. Track patching and verified remediation once available; evaluate SLAs per contract terms.
 
-### Tình huống R — Vendor SLA đã ký nhưng owner chưa đọc
+### Scenario R — Signed SLA unread by owners
 
-Một hợp đồng có incident notice trong 2 giờ, nhưng SOC không biết kênh nhận và vendor gửi email cho nhân viên procurement nghỉ phép. Ai chịu trách nhiệm?
+A contract mandates 2-hour incident notice, yet SOC does not know the intake channel and the vendor emails a vacationing procurement buyer. Who owns this?
 
-Đây là **operationalization gap giữa hợp đồng và quy trình thực thi**. Cần xác định nghĩa vụ vendor (đúng kênh được chỉ định?) và customer (duy trì contact/OLA), sửa cả hai phía, diễn tập và đo lại.
+This is an **operationalization gap between contract and execution**. Evaluate vendor duties (correct designated channel?) and customer duties (maintaining contacts/OLAs), fix both sides, drill, and re-measure.
 
-### Tình huống S — Một lần missed notification không làm tỷ lệ tháng giảm nhiều
+### Scenario S — One missed notification barely dents monthly rate
 
-Vendor có 200 requests bình thường đúng hạn và một incident critical trễ nghiêm trọng. Chỉ số tổng hợp là 99,5% nên vendor nói đạt. Đủ không?
+The vendor handles 200 routine requests on time and misses one critical incident notice badly. Reporting 99.5% overall, the vendor claims compliance. Sufficient?
 
-Cần xem **định nghĩa mẫu số và từng nghĩa vụ**. Incident notification không được pha vào mẫu số support requests không tương đương. Nếu contract có per-critical-incident deadline, một trường hợp có thể là breach dù aggregate cao.
+Check **denominator definitions and per-obligation rules**. Incident notifications must not be diluted inside unrelated support request counts. If contracts carry per-critical-incident caps, one miss can breach regardless of high aggregate scores.
 
-### Tình huống T — Renewal bỏ qua data-flow mới
+### Scenario T — Renewal overlooks new data flows
 
-SaaS ban đầu dùng vendor để chuyển file không nhạy cảm; nay gửi dữ liệu regulated và vendor thêm subprocessor mới. Có dùng nguyên security SLA cũ không?
+A SaaS initially processed non-sensitive files; now it handles regulated data and added a subprocessor. Keep the old Security SLA unchanged?
 
-Cần **material change/risk reclassification**, đánh giá data obligations, residency, retention, audit và incident conditions. Những điều khoản cũ có thể không đại diện data flow mới; cần phê duyệt lại trước khi mở rộng scope.
+Trigger **material change / risk reclassification**, assessing data obligations, residency, retention, audits, and incident terms. Old clauses may not fit new flows; re-approve before expanding scope.
 
-## 32. Kết luận
+## 32. Conclusion
 
-**SLA bảo mật** biến trách nhiệm security của bên thứ ba thành các nghĩa vụ **có phạm vi, có thể đo, kiểm chứng và quản trị**. Một security SLA đáng tin cần đi xa hơn lời hứa “an toàn, hỗ trợ 24/7 và uptime cao”: nó mô tả rõ incident notification, vulnerability handling, quyền truy cập, dữ liệu/retention, logging/evidence, subprocessor changes, DR/recovery, transition và các điều kiện escalation khi không đạt.
+**A Security SLA** transforms third-party security duties into **scoped, measurable, verifiable, and governable** obligations. A credible Security SLA goes beyond promising "security, 24/7 support, and high uptime": it explicitly defines incident notification, vulnerability handling, access rights, data/retention, logging/evidence, subprocessor changes, DR/recovery, transition, and escalation triggers when unmet.
 
-Trong **SECURITY_SECURITY_ASSURANCE**, mỗi cam kết phải liên kết từ **risk/security requirement tới contract clause, clock/metric, nguồn bằng chứng, kiểm thử, finding và quyết định residual risk**. Cần phân biệt đúng acknowledgment với containment, triển khai fix với verified remediation, SLA timing PASS với control effectiveness PASS, accepted exception với fixed, và missing data với compliance.
+In **SECURITY_SECURITY_ASSURANCE**, every commitment must trace from **risk/security requirement to contract clause, clock/metric, evidence source, testing, finding, and residual risk decision**. Distinguish acknowledgment from containment, fix deployment from verified remediation, SLA timing PASS from control effectiveness PASS, accepted exceptions from fixed controls, and missing data from compliance.
 
-Một tổ chức có thể lựa chọn nhà cung cấp khác nhau và chấp nhận mức rủi ro khác nhau, nhưng quyết định đó phải dựa trên **shared responsibility rõ ràng, evidence có thể kiểm tra, kiểm soát bên thứ tư, khả năng ứng cứu thực tế và exit options**. Assurance là hoạt động liên tục khi vendor, data flow, subprocessor, technology và threat thay đổi.
+Organizations may select different vendors and tolerate different risk levels, provided decisions rest on **clear shared responsibility, inspectable evidence, fourth-party controls, real response readiness, and tested exit options**. Assurance remains continuous as vendors, data flows, subprocessors, technologies, and threats evolve.
 
-**SLA bảo mật chỉ tạo được niềm tin có căn cứ khi những cam kết quan trọng không dừng ở chữ ký trên hợp đồng mà được thực thi, đo lường, thử nghiệm và kiểm chứng bằng bằng chứng trong đúng phạm vi dịch vụ và rủi ro mà tổ chức phụ thuộc.**
+**A Security SLA builds justified confidence only when critical commitments move beyond signatures on a contract and are executed, measured, tested, and verified with evidence across the exact services and risks the organization relies upon.**

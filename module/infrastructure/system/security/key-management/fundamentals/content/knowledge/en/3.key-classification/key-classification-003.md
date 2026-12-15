@@ -1,58 +1,58 @@
-# Root key — Khóa gốc trong hệ thống quản lý khóa mật mã
+# Root Key — The Top-Level Key in a Cryptographic Key Management System
 
-## 1. Root key là gì?
+## 1. What Is a Root Key?
 
-**Root key (khóa gốc)** là khóa nằm ở cấp cao nhất trong **một miền hoặc một hệ phân cấp khóa đã xác định**, được dùng làm điểm khởi đầu tin cậy để bảo vệ, tạo ra hoặc xác thực các khóa ở cấp dưới. Root key có thể là khóa đối xứng hoặc khóa bất đối xứng, tùy mô hình và mục đích sử dụng.
+A **root key** is the key residing at the highest level within **a defined domain or key hierarchy**, serving as the starting point of trust to protect, derive, or authenticate lower-tier keys. A root key can be symmetric or asymmetric, depending on the model and intended use.
 
-Tên gọi **root** nói về *vị trí, vai trò và phạm vi tin cậy*, không tự xác định thuật toán, độ dài khóa hay cách lưu trữ. Một tổ chức có thể có nhiều root key cho nhiều hệ thống, tenant, vùng triển khai hoặc miền tin cậy; không nhất thiết tồn tại một khóa gốc duy nhất cho toàn doanh nghiệp.
+The term **root** describes *position, role, and trust scope*, not automatically an algorithm, key length, or storage medium. An organization may have multiple root keys across different systems, tenants, deployment regions, or trust domains; there does not have to be a single root key for the entire enterprise.
 
-Trong học phần **Phân loại key** thuộc **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS**, root key là khái niệm nền tảng để hiểu cách bảo vệ khóa trong suốt vòng đời: **tạo, cấp phát, lưu trữ, sử dụng, xoay vòng, thu hồi và hủy**. Khi quản lý sai root key, hậu quả có thể lan xuống toàn bộ các khóa và tài sản phụ thuộc vào nó.
+In the **Key Classification** chapter of **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS**, the root key is a foundational concept for understanding key protection throughout the lifecycle: **generation, provisioning, storage, usage, rotation, revocation, and destruction**. Mismanaging a root key can cascade consequences down to all dependent keys and assets.
 
-Ví dụ, hệ thống mã hóa dữ liệu có thể sử dụng một khóa gốc nằm trong HSM để bảo vệ các khóa mã hóa khóa (KEK). Mỗi KEK lại bảo vệ nhiều khóa mã hóa dữ liệu (DEK). Nếu chỉ một DEK bị lộ, phạm vi ảnh hưởng có thể giới hạn ở dữ liệu sử dụng DEK đó. Nếu root key bị lộ **và** kẻ tấn công tiếp cận được các khóa con đã được bọc phù hợp, nhiều miền dữ liệu có thể bị ảnh hưởng cùng lúc.
+For example, a data encryption system may keep a root key inside an HSM to protect Key Encryption Keys (KEKs). Each KEK in turn protects multiple Data Encryption Keys (DEKs). If only one DEK is exposed, the impact can be bounded to data encrypted with that DEK. If a root key is compromised **and** an attacker accesses the corresponding wrapped child keys, multiple data domains can be compromised simultaneously.
 
-> **Ghi nhớ:** Root key là vị trí cao nhất **trong một hệ phân cấp cụ thể**. Cần chỉ rõ hệ phân cấp và thao tác mật mã của nó trước khi đánh giá tác động, quyền hạn hoặc biện pháp bảo vệ.
+> **Remember:** A root key is the highest level **within a specific hierarchy**. Specify the hierarchy and its cryptographic operations before assessing impact, permissions, or protective controls.
 
-## 2. Root key xuất hiện ở những ngữ cảnh nào?
+## 2. In Which Contexts Does a Root Key Appear?
 
-Thuật ngữ root key thường được dùng trong các kiến trúc khác nhau. Không nên mặc định chúng có cùng chức năng.
+The term root key is used across different architectures. Do not assume they all share the same function.
 
-| Ngữ cảnh | Root key có thể là gì? | Chức năng điển hình | Điểm cần phân biệt |
+| Context | What Might the Root Key Be? | Typical Function | Key Distinction |
 | --- | --- | --- | --- |
-| **Hệ phân cấp mã hóa dữ liệu** | Khóa đối xứng cấp cao, được bảo vệ trong HSM/KMS | Bọc (wrap) KEK cấp dưới, hoặc làm bí mật gốc để dẫn xuất khóa con | Không nhất thiết trực tiếp mã hóa dữ liệu ứng dụng |
-| **PKI / hệ thống chứng chỉ** | Khóa riêng của Root CA | Ký chứng chỉ của Intermediate CA hoặc thực hiện các nghiệp vụ CA được quy định | Khóa công khai trong chứng chỉ gốc có thể là trust anchor; **private key** phải tuyệt đối được bảo vệ |
-| **Phần cứng và secure boot** | Khóa bí mật gốc hoặc khóa công khai neo tin cậy lưu trong phần cứng | Khởi tạo chuỗi tin cậy, xác minh firmware, dẫn xuất khóa cho phần cứng | Một trust anchor công khai có thể không cần bí mật; chính sách bảo vệ phụ thuộc loại khóa |
-| **Giao thức dẫn xuất khóa** | Bí mật đầu vào cấp cao (root secret) cho một cây KDF | Dẫn xuất các khóa khác nhau cho từng mục đích/ngữ cảnh | Bí mật nguồn phải có entropy đủ mạnh; các khóa con cần được tách mục đích |
-| **Dịch vụ quản lý khóa trên cloud** | Khóa gốc nội bộ của dịch vụ hoặc một khóa cấp cao do khách hàng kiểm soát, theo kiến trúc nhà cung cấp | Bảo vệ các tầng khóa và thực thi thao tác mật mã | **KMS key** khách hàng nhìn thấy không đương nhiên là root key nội bộ của nhà cung cấp |
+| **Data encryption hierarchy** | High-tier symmetric key protected in an HSM/KMS | Wraps lower-tier KEKs, or serves as root secret to derive child keys | Does not necessarily encrypt application data directly |
+| **PKI / certificate systems** | Root CA private key | Signs Intermediate CA certificates or performs designated CA operations | The public key in the root certificate can be a trust anchor; the **private key** must be strictly protected |
+| **Hardware and secure boot** | Hardware-stored root secret or trust-anchor public key | Initializes chain of trust, verifies firmware, derives hardware keys | A public trust anchor may not need secrecy; protection policy depends on key type |
+| **Key derivation protocols** | High-tier input secret (root secret) for a KDF tree | Derives distinct keys per purpose/context | Source secret must have sufficient entropy; child keys must have separated purposes |
+| **Cloud key management services** | Service-internal root key or a high-tier customer-controlled key, depending on provider architecture | Protects key tiers and executes cryptographic operations | A customer-visible **KMS key** is not automatically the provider's internal root key |
 
-Trong bài này, trọng tâm là **root key trong hệ phân cấp quản lý khóa để bảo vệ dữ liệu**. Các phần về Root CA và phần cứng giúp tránh nhầm lẫn khi kết nối với mật mã bất đối xứng và chữ ký số.
+In this lesson, the focus is on **the root key in a key management hierarchy protecting data**. Sections on Root CAs and hardware help avoid confusion when connecting to asymmetric cryptography and digital signatures.
 
-### 2.1. Root key không đồng nghĩa với tài khoản root
+### 2.1. A Root Key Is Not a Root Account
 
-**Root key** là vật liệu khóa mật mã hoặc tham chiếu đến vật liệu đó. **Root account**, tài khoản quản trị, mật khẩu và API token là các khái niệm quyền truy cập hoặc xác thực. Một người dùng có quyền quản trị KMS không nhất thiết đọc được root key bên trong HSM; ngược lại, một ứng dụng có quyền thực hiện thao tác bằng khóa cũng không nhất thiết có quyền xuất vật liệu khóa.
+A **root key** is cryptographic key material or a reference to that material. A **root account**, administrative account, password, and API token are access or authentication concepts. A user with KMS administrative permissions cannot necessarily read a root key inside an HSM; conversely, an application authorized to perform operations with a key does not necessarily have permission to export key material.
 
-Đặc biệt cần tách:
+Specifically, separate these concerns:
 
-- **Quản lý chính sách:** Tạo, thay đổi, phê duyệt quyền và cấu hình vòng đời khóa.
-- **Sử dụng khóa:** Yêu cầu Wrap/Unwrap, Encrypt/Decrypt, Sign/Verify theo quyền được cấp.
-- **Truy xuất vật liệu khóa:** Lấy khóa dạng rõ ra ngoài ranh giới bảo vệ. Với root key, thao tác này thường cần bị cấm hoặc giới hạn rất nghiêm ngặt.
+- **Policy management:** creating, modifying, and approving permissions and key lifecycle configurations.
+- **Key usage:** requesting Wrap/Unwrap, Encrypt/Decrypt, or Sign/Verify per granted permissions.
+- **Key material extraction:** retrieving plaintext key bytes outside the protection boundary. For root keys, this operation should generally be prohibited or strictly restricted.
 
-## 3. Root key nằm ở đâu trong hệ phân cấp?
+## 3. Where Does the Root Key Sit in a Hierarchy?
 
-Một mô hình phổ biến của **envelope encryption** có ba tầng: root key, KEK và DEK.
+A common **envelope encryption** model has three tiers: root key, KEK, and DEK.
 
 ~~~mermaid
 flowchart TD
-    R["Root key<br/>Giữ trong HSM / ranh giới bảo vệ cao"]
-    K1["KEK tenant A<br/>Được root bảo vệ"]
-    K2["KEK tenant B<br/>Được root bảo vệ"]
-    D1["DEK A-01<br/>Được KEK A bảo vệ"]
-    D2["DEK A-02<br/>Được KEK A bảo vệ"]
-    D3["DEK B-01<br/>Được KEK B bảo vệ"]
+    R["Root key<br/>Kept in HSM / high-protection boundary"]
+    K1["Tenant A KEK<br/>Protected by root"]
+    K2["Tenant B KEK<br/>Protected by root"]
+    D1["DEK A-01<br/>Protected by KEK A"]
+    D2["DEK A-02<br/>Protected by KEK A"]
+    D3["DEK B-01<br/>Protected by KEK B"]
     C1["Ciphertext A-01"]
     C2["Ciphertext A-02"]
     C3["Ciphertext B-01"]
-    R -->|"Wrap / bảo vệ"| K1
-    R -->|"Wrap / bảo vệ"| K2
+    R -->|"Wrap / protect"| K1
+    R -->|"Wrap / protect"| K2
     K1 -->|"Wrap"| D1
     K1 -->|"Wrap"| D2
     K2 -->|"Wrap"| D3
@@ -61,171 +61,171 @@ flowchart TD
     D3 -->|"Encrypt"| C3
 ~~~
 
-Sơ đồ này là **mô hình khái niệm**, không phải tuyên bố rằng mọi KMS đều có thể nhìn thấy hoặc cấu hình trực tiếp tầng root theo cách trên. Dịch vụ thực tế có thể sử dụng thêm các khóa nội bộ, nhiều lớp wrap hoặc kiến trúc khác.
+This diagram is a **conceptual model**, not a claim that every KMS exposes or lets you configure the root tier directly in this way. Real services may use additional internal keys, multiple wrapping layers, or different architectures.
 
-| Tầng | Nhiệm vụ | Phạm vi phụ thuộc thường gặp | Quy tắc bảo vệ |
+| Tier | Responsibility | Typical Dependency Scope | Protection Rules |
 | --- | --- | --- | --- |
-| **Root key** | Bảo vệ hoặc dẫn xuất khóa cấp cao dưới nó | Nhiều KEK, miền hệ thống hoặc nhóm dữ liệu | Quyền rất hạn chế, ưu tiên HSM và thao tác không xuất khóa |
-| **KEK (Key Encryption Key)** | Bọc/giải bọc các DEK hoặc khóa con | Nhiều DEK, có thể chia theo tenant/môi trường | Giới hạn mục đích, workload và phạm vi dữ liệu |
-| **DEK (Data Encryption Key)** | Mã hóa/giải mã dữ liệu ứng dụng | Một đối tượng, lô bản ghi, tệp hoặc nhóm dữ liệu | Hạn chế lộ dạng rõ, quản lý nonce và phiên bản |
+| **Root key** | Protects or derives high-tier keys beneath it | Multiple KEKs, system domains, or data groups | Very strict permissions, prefer HSM and non-exportable operations |
+| **KEK (Key Encryption Key)** | Wraps/unwraps DEKs or child keys | Multiple DEKs, potentially split by tenant/environment | Restrict purpose, workload, and data scope |
+| **DEK (Data Encryption Key)** | Encrypts/decrypts application data | One object, batch of records, file, or dataset | Minimize plaintext exposure, manage nonces and versions |
 
-**Root key và KEK không phải hai loại loại trừ nhau.** Một root key có thể **đóng vai trò KEK** ở tầng cao nhất. Từ “root” nhấn mạnh vị trí trong cây; “KEK” nhấn mạnh chức năng mã hóa/bọc khóa khác. Tương tự, một khóa có tên “master key” chỉ có nghĩa chính xác khi tài liệu thiết kế chỉ rõ chức năng và quan hệ với các khóa con.
+**Root key and KEK are not mutually exclusive categories.** A root key can **act as a KEK** at the topmost tier. The word "root" emphasizes its position in the tree; "KEK" emphasizes its function of encrypting/wrapping other keys. Likewise, a key named "master key" has precise meaning only when design documentation specifies its function and relationship to child keys.
 
-### 3.1. Hai cách sử dụng root key thường gặp
+### 3.1. Two Common Ways to Use a Root Key
 
-**Cách A — Bảo vệ khóa con bằng key wrapping:** Một KEK được sinh ngẫu nhiên và được bọc bằng root key, sử dụng cơ chế bọc khóa thích hợp. Khi được phép sử dụng, hệ thống giải bọc KEK trong ranh giới bảo mật cần thiết, rồi dùng KEK để bảo vệ DEK. Root key vẫn nằm trong HSM/KMS, nếu dịch vụ hỗ trợ thao tác này mà không xuất khóa gốc.
+**Approach A — Protecting child keys via key wrapping:** A randomly generated KEK is wrapped by the root key using an appropriate key-wrapping mechanism. When authorized for use, the system unwraps the KEK inside the required security boundary and uses the KEK to protect DEKs. The root key stays inside the HSM/KMS if the service supports this operation without exporting the root key.
 
-**Cách B — Dẫn xuất khóa con bằng KDF:** Khóa hoặc bí mật gốc có entropy đủ mạnh làm đầu vào cho một **Key Derivation Function** phù hợp như HKDF (với trường hợp và loại khóa được hỗ trợ). Tham số ngữ cảnh xác định miền, mục đích và phiên bản để tạo các khóa con khác nhau.
+**Approach B — Deriving child keys via a KDF:** A root key or secret with sufficient entropy serves as input to an appropriate **Key Derivation Function** such as HKDF (for supported use cases and key types). Context parameters specify domain, purpose, and version to produce distinct child keys.
 
 ~~~text
-rootSecret = bí mật gốc có entropy phù hợp, lưu trong ranh giới tin cậy
+rootSecret = root secret with sufficient entropy, stored in trusted boundary
 
 tenantKeyA = KDF(rootSecret, salt, info="tenant:A|wrap|v1", length=...)
 tenantKeyB = KDF(rootSecret, salt, info="tenant:B|wrap|v1", length=...)
 
-tenantKeyA và tenantKeyB dùng cho các miền riêng biệt.
-Các tham số thuật toán và độ dài đầu ra phải được quy định rõ.
+tenantKeyA and tenantKeyB are used for separate domains.
+Algorithm parameters and output lengths must be explicitly specified.
 ~~~
 
-Đây là **mã giả để hiểu nguyên tắc**, không phải hướng dẫn tự xây dựng KMS. Thực tế cần chọn KDF đúng chuẩn, xử lý salt/ngữ cảnh nhất quán và có chính sách phiên bản, sao lưu, quyền sử dụng. Dẫn xuất khóa không làm bí mật yếu trở nên có entropy cao. Nếu root secret bị lộ, kẻ tấn công có thể dẫn xuất lại các khóa con khi có đủ tham số liên quan.
+This is **pseudocode to illustrate the principle**, not instructions to build your own KMS. In practice, you must choose a standardized KDF, handle salts/context consistently, and define versioning, backup, and usage permission policies. Key derivation does not give high entropy to a weak secret. If the root secret is exposed, an attacker can re-derive child keys once they obtain the relevant parameters.
 
-## 4. Mục tiêu bảo mật khi quản lý root key
+## 4. Security Goals When Managing a Root Key
 
-Root key thường có phạm vi ảnh hưởng rộng, vì vậy mức bảo vệ cần tương ứng với các khóa và tài sản phụ thuộc.
+A root key typically has a broad blast radius, so its protection level must match the value of its dependent keys and assets.
 
-### 4.1. Bí mật và giới hạn lộ vật liệu khóa
+### 4.1. Confidentiality and Limiting Key Material Exposure
 
-Đối với **root key bí mật**, yêu cầu là chỉ những thành phần thật sự cần thiết mới được sử dụng; càng ít thành phần có thể nhìn thấy khóa dạng rõ càng tốt.
+For a **secret root key**, only genuinely necessary components may use it; as few components as possible should ever see the plaintext key.
 
-- Sinh khóa trong **CSPRNG** đáng tin cậy hoặc HSM theo quy trình được kiểm soát.
-- Ưu tiên lưu và sử dụng root key trong **HSM** hoặc một ranh giới KMS có kiểm soát. Khi kiến trúc hỗ trợ, đặt chế độ **non-exportable** để vật liệu khóa không được xuất ra API ứng dụng.
-- Tránh nhúng root key trong mã nguồn, cấu hình, biến môi trường, bản build, ảnh container, log hoặc cơ sở dữ liệu cùng ciphertext.
-- Kiểm soát bộ nhớ tiến trình, crash dump, kênh truyền và bản sao lưu của mọi thành phần được phép xử lý khóa.
+- Generate the key in a trusted **CSPRNG** or HSM via a controlled procedure.
+- Prefer storing and using the root key inside an **HSM** or controlled KMS boundary. Where supported by architecture, set **non-exportable** mode so key material cannot be exported via application APIs.
+- Avoid embedding root keys in source code, config files, environment variables, build artifacts, container images, logs, or databases alongside ciphertext.
+- Control process memory, crash dumps, transport channels, and backups of every component permitted to handle keys.
 
-**Non-exportable không đồng nghĩa với không thể bị lạm dụng.** Nếu kẻ tấn công chiếm được workload có quyền Wrap/Unwrap hoặc Sign, họ có thể yêu cầu HSM/KMS thực hiện phép toán được cấp quyền. Vì thế, quyền gọi thao tác cũng là tài sản cần bảo vệ.
+**Non-exportable does not mean impossible to abuse.** If an attacker compromises a workload authorized to call Wrap/Unwrap or Sign, they can instruct the HSM/KMS to execute authorized operations. Therefore, permission to invoke operations is also an asset requiring protection.
 
-### 4.2. Toàn vẹn, nguồn gốc và tính xác thực
+### 4.2. Integrity, Provenance, and Authenticity
 
-Hệ thống cần chứng minh mình đang sử dụng **đúng root key**, đúng phiên bản và đúng mục đích. Metadata như **rootKeyId**, loại thuật toán, phiên bản, trạng thái, quyền và quan hệ phụ thuộc phải được bảo vệ trước sửa đổi trái phép.
+The system must verify it is using **the right root key**, the right version, and the right purpose. Metadata such as **rootKeyId**, algorithm type, version, state, permissions, and dependency relationships must be protected against unauthorized modification.
 
-Ví dụ, nếu một khóa gốc khác bị gán nhầm cho các KEK đã wrap, thao tác giải bọc sẽ thất bại hoặc gây mất khả năng truy cập. Với Root CA, việc thay khóa công khai neo tin cậy có thể khiến hệ thống xác minh chữ ký của một đối tượng không được tin cậy.
+For example, if the wrong root key is mistakenly associated with wrapped KEKs, unwrapping will fail or cause loss of access. With a Root CA, replacing the trust-anchor public key could cause the system to verify signatures from an untrusted entity.
 
-### 4.3. Sẵn sàng và khôi phục
+### 4.3. Availability and Recovery
 
-Khi root key bị mất mà không có cơ chế phục hồi hợp lệ, nhiều KEK hoặc khóa con có thể không còn sử dụng được; dữ liệu vẫn tồn tại ở dạng mã hóa nhưng không thể giải mã.
+When a root key is lost without a valid recovery mechanism, many KEKs or child keys can become unusable; data still exists in encrypted form but cannot be decrypted.
 
-Các hệ thống có yêu cầu khôi phục phải thiết kế **backup/replication theo chính sách**, quy trình phục hồi được kiểm thử và sự phụ thuộc giữa các phiên bản khóa. Đối với root key, bản sao dự phòng phải có mức bảo vệ tương đương bản chính. Không nên mặc định mọi dịch vụ KMS cho phép khách hàng sao lưu hay khôi phục vật liệu khóa gốc: phải đối chiếu khả năng thực tế của nền tảng.
+Systems with recovery requirements must design **policy-driven backup/replication**, tested recovery procedures, and dependency tracking across key versions. For a root key, backup copies must have protection equivalent to the primary key. Never assume every KMS service allows customers to back up or restore root key material: verify actual platform capabilities.
 
-### 4.4. Kiểm soát quyền và tách nhiệm vụ
+### 4.4. Access Control and Separation of Duties
 
-Root key thường cần mô hình **least privilege** và **separation of duties** nghiêm ngặt:
+A root key typically requires strict **least privilege** and **separation of duties**:
 
-1. Ứng dụng nghiệp vụ chỉ được dùng API mật mã cần thiết; thường không có quyền quản trị root.
-2. Người vận hành không mặc nhiên vừa có quyền tạo bản sao, thay chính sách, sử dụng, vừa xóa root key.
-3. Các thao tác nhạy cảm như kích hoạt, xuất khóa (nếu có hỗ trợ), phục hồi, thay chính sách hoặc hủy có thể yêu cầu **dual control/quorum** (nhiều người phê duyệt).
-4. Quyền phải được ràng buộc với danh tính workload, môi trường, tenant, mục đích, điều kiện và phạm vi khóa.
+1. Business applications may call only required cryptographic APIs; they generally have no root administrative permissions.
+2. Operators do not implicitly hold combined permissions to create copies, alter policies, use, and delete the root key.
+3. Sensitive operations such as activation, export (if supported), recovery, policy changes, or destruction may require **dual control/quorum** (multiple approvers).
+4. Permissions must be bound to workload identity, environment, tenant, purpose, conditions, and key scope.
 
-Một số mô hình HSM sử dụng **split knowledge** hoặc cơ chế chia sẻ bí mật như Shamir's Secret Sharing để bảo vệ một bí mật nhất định trong quy trình phục hồi. Đây là một lựa chọn kiến trúc, **không phải tính năng mặc định của mọi KMS/HSM**. Phải thiết kế và thử quy trình phục hồi thật trước khi dựa vào nó.
+Some HSM models use **split knowledge** or secret-sharing schemes like Shamir's Secret Sharing to protect a given secret during recovery workflows. This is an architectural option, **not a default feature of every KMS/HSM**. You must design and test the real recovery workflow before relying on it.
 
-### 4.5. Kiểm toán và khả năng điều tra
+### 4.5. Auditing and Investigation Capability
 
-Cần ghi lại việc **tạo, nhập (nếu được phép), kích hoạt, sử dụng, đổi quyền, xoay vòng, vô hiệu hóa, phục hồi và hủy** root key. Log nên chứa danh tính, thao tác, key ID/phiên bản, thời điểm, kết quả và ngữ cảnh phù hợp.
+Record **generation, import (if permitted), activation, usage, permission changes, rotation, disabling, recovery, and destruction** of the root key. Logs should capture identity, operation, key ID/version, timestamp, outcome, and appropriate context.
 
-Không ghi root key dạng rõ, plaintext, private key, thông tin xác thực hoặc bí mật phục hồi vào log. Bảo vệ log khỏi sửa/xóa trái phép và cảnh báo các sự kiện như thay chính sách bất thường, tăng đột biến Unwrap, yêu cầu từ danh tính mới hoặc thao tác hủy ngoài quy trình.
+Never log plaintext root keys, plaintext data, private keys, authentication credentials, or recovery secrets. Protect logs against unauthorized modification/deletion and alert on events such as unusual policy changes, Unwrap spikes, requests from new identities, or out-of-process destruction actions.
 
-## 5. Vòng đời root key và những điểm cần kiểm soát
+## 5. Root Key Lifecycle and Control Points
 
-| Giai đoạn | Yêu cầu đối với root key | Lỗi thường gặp |
+| Stage | Requirements for Root Key | Common Mistakes |
 | --- | --- | --- |
-| **Thiết kế/tạo** | Xác định miền tin cậy, thuật toán, độ dài khóa, nơi sinh, quyền và người chịu trách nhiệm; sinh khóa ngẫu nhiên hoặc tạo cặp khóa theo chuẩn | Sử dụng secret yếu, dùng chung root cho các môi trường không liên quan |
-| **Cấp phát/khởi tạo** | Đưa khóa vào ranh giới tin cậy với quy trình xác thực, kiểm soát nhiều người nếu cần; ghi nhận key ID và phiên bản | Truyền khóa qua kênh không an toàn, thay khóa không rõ nguồn |
-| **Lưu trữ** | Giữ trong HSM/KMS hoặc hệ bảo vệ tương ứng; kế hoạch khôi phục và quản lý bản sao có kiểm soát | Sao lưu root key dạng rõ, để cạnh tập KEK đã wrap |
-| **Sử dụng** | Chỉ thao tác đúng chức năng, đúng chủ thể và đúng phạm vi; giám sát các sự kiện bất thường | Cấp quyền Unwrap hoặc Sign quá rộng cho ứng dụng |
-| **Xoay vòng** | Có phiên bản root mới và kế hoạch chuyển toàn bộ phụ thuộc, đồng thời giữ khả năng truy cập dữ liệu cũ | Hủy root cũ trước khi KEK/chuỗi chứng chỉ liên quan được chuyển đổi |
-| **Vô hiệu hóa/thu hồi** | Chặn quyền sử dụng theo chính sách, xử lý phiên, cache, bản sao và các tin cậy liên quan | Chỉ tắt một alias trong khi đường sử dụng khác vẫn hoạt động |
-| **Hủy** | Xác nhận không còn nghĩa vụ đọc/xác minh hoặc dữ liệu phụ thuộc, phê duyệt theo quy trình; xử lý mọi bản sao khả dụng | Hủy nhầm làm mất dữ liệu dài hạn hoặc còn bản sao khóa ở nơi kém an toàn |
+| **Design / Generation** | Define trust domain, algorithm, key length, generation location, permissions, and accountable owner; generate randomly or create key pair per standard | Using weak secrets, sharing one root across unrelated environments |
+| **Provisioning / Initialization** | Place key inside trusted boundary using authenticated workflow, multi-party control if needed; record key ID and version | Transmitting key over insecure channels, swapping keys without provenance |
+| **Storage** | Keep in HSM/KMS or equivalent protection system; controlled recovery and replica management plan | Backing up plaintext root key, storing next to wrapped KEK sets |
+| **Usage** | Perform only authorized functions, by authorized principals, within scope; monitor anomalous events | Granting overly broad Unwrap or Sign permissions to applications |
+| **Rotation** | Establish new root version and migration plan for all dependencies while retaining access to historical data | Destroying old root before associated KEKs/certificate chains are migrated |
+| **Disabling / Revocation** | Block usage per policy; handle active sessions, caches, copies, and associated trust entries | Disabling only one alias while another access path remains active |
+| **Destruction** | Confirm no remaining read/verification obligations or dependent data, approve per process; handle all usable copies | Accidental destruction causing loss of long-term data, or leaving key copies in less secure locations |
 
-### 5.1. Xoay vòng root key khác xoay vòng DEK
+### 5.1. Root Key Rotation Differs from DEK Rotation
 
-Giả sử root v1 đang bảo vệ KEK của các tenant A/B. Khi triển khai root v2:
+Suppose root v1 protects tenant A/B KEKs. When deploying root v2:
 
-1. Tạo root v2 trong ranh giới tin cậy; đặt chính sách và kiểm thử khả năng sử dụng.
-2. Lập danh sách **mọi KEK/khóa con** đang phụ thuộc root v1 cùng phiên bản, môi trường và trạng thái.
-3. Nếu dùng wrapping, thực hiện **unwrap/rewrap** KEK bằng root v1 và root v2 trong ranh giới được bảo vệ, hoặc dùng chức năng chuyển đổi khóa do KMS/HSM hỗ trợ.
-4. Nếu dùng dẫn xuất bằng KDF, các khóa con dẫn xuất từ root mới thường **khác** khóa cũ. Phải chuyển đổi vật liệu được bảo vệ hoặc duy trì khóa cũ theo chính sách cho đến khi chuyển đổi xong.
-5. Cập nhật metadata và quy tắc chọn phiên bản; kiểm thử toàn bộ các đường đọc/giải mã trước khi ngừng sử dụng root v1.
-6. Chỉ vô hiệu hóa/hủy root v1 sau khi xác định không còn phụ thuộc cần thiết và đáp ứng yêu cầu lưu giữ, khôi phục, kiểm toán.
+1. Generate root v2 inside the trusted boundary; set policies and test usability.
+2. Inventory **every KEK/child key** depending on root v1 along with version, environment, and state.
+3. If using wrapping, execute **unwrap/rewrap** of KEKs using root v1 and root v2 inside the protected boundary, or use the key transition function supported by the KMS/HSM.
+4. If using KDF derivation, child keys derived from the new root will typically **differ** from the old keys. Protected material must be migrated, or the old key retained per policy until migration finishes.
+5. Update metadata and version selection rules; test all read/decryption paths before retiring root v1.
+6. Disable/destroy root v1 only after confirming no needed dependencies remain and retention, recovery, and audit requirements are met.
 
-**Không mặc định “rotate root” tự động mã hóa lại dữ liệu.** Trong hệ bọc khóa nhiều tầng, rewrap KEK có thể không cần mã hóa lại ciphertext do DEK tạo ra. Nhưng nếu đổi chính DEK, phải mã hóa lại dữ liệu phụ thuộc. Hành vi thật phụ thuộc API, thuật toán và kiến trúc KMS/HSM.
+**Do not assume "rotate root" automatically re-encrypts data.** In a multi-tier wrapping hierarchy, rewrapping KEKs may not require re-encrypting ciphertexts created by DEKs. However, if the DEK itself changes, dependent data must be re-encrypted. Actual behavior depends on KMS/HSM APIs, algorithms, and architecture.
 
-### 5.2. Root key bị lộ hoặc nghi bị lạm dụng
+### 5.2. Compromised or Suspected Abused Root Key
 
-Root key bị lộ có thể ảnh hưởng **nhiều khóa con** và nhiều phiên bản dữ liệu; hành vi lạm dụng quyền Sign/Unwrap cũng có thể gây hậu quả lớn ngay cả khi root key không xuất khỏi HSM.
+A compromised root key can impact **many child keys** and data versions; abuse of Sign/Unwrap permissions can also cause major harm even when the root key never leaves the HSM.
 
-Quy trình ứng phó cần:
+An incident response plan must:
 
-- Chặn danh tính/quyền hoặc endpoint đáng ngờ, cô lập phạm vi bị ảnh hưởng và bảo toàn log phục vụ điều tra.
-- Xác định root key, các khóa con, tenant, môi trường và dữ liệu phụ thuộc; kiểm tra đường sử dụng khóa và bản sao.
-- Tạo root mới và chuyển đổi khóa/con đường mật mã theo kế hoạch; đánh giá nhu cầu thay DEK và mã hóa lại dữ liệu.
-- Nếu là khóa ký, xác định chữ ký/chứng chỉ đã phát hành, quy trình thu hồi, phân phối trust anchor mới và tác động đến xác minh.
-- Nhận diện dữ liệu đã bị giải mã hoặc chữ ký đã bị tạo trái phép; việc thay khóa **không thể tự thu hồi** plaintext đã bị sao chép hay chữ ký đã tồn tại.
+- Block suspicious identities/permissions or endpoints, isolate the affected scope, and preserve logs for investigation.
+- Identify the root key, child keys, tenants, environments, and dependent data; inspect key usage paths and copies.
+- Generate a new root and rotate cryptographic keys/paths per plan; evaluate the need to replace DEKs and re-encrypt data.
+- If it is a signing key, identify issued signatures/certificates, revocation workflows, new trust-anchor distribution, and verification impacts.
+- Identify which data was decrypted or which signatures were forged; rotating keys **cannot retroactively revoke** copied plaintext or already-issued signatures.
 
-## 6. Root key trong PKI và chữ ký số
+## 6. Root Keys in PKI and Digital Signatures
 
-Trong **Public Key Infrastructure (PKI)**, Root CA thường có một cặp khóa bất đối xứng:
+In **Public Key Infrastructure (PKI)**, a Root CA typically holds an asymmetric key pair:
 
-- **Root CA private key:** Bí mật, dùng để ký chứng chỉ của các CA cấp dưới và những nghiệp vụ được chính sách CA cho phép. Với hệ thống lớn, khóa riêng có thể được giữ trong HSM và **Root CA thường vận hành offline** để giảm nguy cơ bị chiếm quyền.
-- **Root CA public key:** Thường được phân phối trong chứng chỉ gốc. Hệ thống tin cậy khóa công khai này như **trust anchor** theo chính sách quản lý chứng chỉ. Khóa công khai không cần bí mật nhưng nguồn gốc của nó phải được bảo vệ.
-- **Intermediate CA private key:** Ký chứng chỉ cấp dưới hoặc chứng chỉ end-entity tùy chuỗi CA; giúp giới hạn tác động vận hành so với việc dùng Root CA private key cho mọi thao tác thường ngày.
+- **Root CA private key:** secret, used to sign Intermediate CA certificates and other operations permitted by CA policy. In large systems, the private key may reside in an HSM and the **Root CA often operates offline** to reduce compromise risk.
+- **Root CA public key:** typically distributed inside a root certificate. Systems trust this public key as a **trust anchor** under certificate management policy. The public key does not require secrecy, but its origin must be protected.
+- **Intermediate CA private key:** signs subordinate CA or end-entity certificates depending on the CA chain; limits operational impact compared to using the Root CA private key for daily operations.
 
 ~~~mermaid
 flowchart TD
-    RA["Root CA<br/>Khóa riêng ký CA cấp dưới"]
-    IA["Intermediate CA<br/>Khóa riêng ký chứng chỉ dịch vụ"]
-    EE["Chứng chỉ TLS của dịch vụ<br/>Public key và định danh"]
-    RV["Bộ xác minh<br/>Trust anchor được quản lý"]
-    RA -->|"Ký chứng chỉ CA"| IA
-    IA -->|"Ký chứng chỉ dịch vụ"| EE
-    RV -.->|"Kiểm tra chuỗi tin cậy"| EE
+    RA["Root CA<br/>Private key signs subordinate CAs"]
+    IA["Intermediate CA<br/>Private key signs service certificates"]
+    EE["Service TLS certificate<br/>Public key and identity"]
+    RV["Verifier<br/>Managed trust anchor"]
+    RA -->|"Signs CA certificate"| IA
+    IA -->|"Signs service certificate"| EE
+    RV -.->|"Verifies trust chain"| EE
 ~~~
 
-Ở đây, Root CA private key phục vụ **chữ ký/chứng thực**, khác với root key đối xứng dùng **key wrapping**. Việc **xoay vòng Root CA** liên quan đến phân phối trust anchor, tương thích client, chứng chỉ đang sử dụng và chính sách thời gian hiệu lực; không thể áp dụng nguyên xi quy trình rewrap KEK.
+Here, the Root CA private key serves **signing/attestation**, unlike a symmetric root key used for **key wrapping**. **Rotating a Root CA** involves trust-anchor distribution, client compatibility, active certificates, and validity policies; you cannot directly apply a KEK rewrapping workflow to it.
 
-**Lưu ý:** Việc một chứng chỉ Root CA thường tự ký (self-signed) không tự khiến nó đáng tin. Mức tin cậy đến từ quá trình quản lý và phân phối trust anchor đúng cách. Cũng không nên nhầm việc thu hồi chứng chỉ với xóa private key: chúng xử lý các khía cạnh khác nhau của tin cậy và vòng đời.
+**Note:** The fact that a Root CA certificate is typically self-signed does not by itself make it trustworthy. Trust comes from properly managing and distributing trust anchors. Likewise, do not confuse certificate revocation with private key deletion: they address different aspects of trust and lifecycle.
 
-## 7. Ví dụ thực tế: ứng dụng Java dùng KMS nhưng không đọc root key
+## 7. Practical Example: A Java Application Using KMS Without Reading the Root Key
 
-Giả sử dịch vụ Java lưu hồ sơ khách hàng, dùng **AES-GCM** với DEK riêng cho từng nhóm dữ liệu. KMS/HSM quản lý KEK và các tầng khóa cao hơn. Ứng dụng chỉ được yêu cầu tạo DEK và giải bọc DEK khi người dùng có quyền truy cập bản ghi.
+Suppose a Java service stores customer profiles using **AES-GCM** with dedicated DEKs per data group. The KMS/HSM manages KEKs and higher key tiers. The application is only allowed to request DEK creation and DEK unwrapping when a user is authorized to access a record.
 
 ~~~text
-Kiến trúc (minh họa):
+Architecture (illustrative):
 
-  Root key nội bộ KMS/HSM
-      └── Bảo vệ KEK của ứng dụng (tenant-specific, versioned)
-              └── Wrap DEK AES cho từng tập dữ liệu
-                      └── AES-GCM mã hóa bản ghi
+  KMS/HSM internal root key
+      └── Protects application KEK (tenant-specific, versioned)
+              └── Wraps AES DEK per dataset
+                      └── AES-GCM encrypts records
 
-Khi ghi:
-  1. Xác thực người dùng + kiểm tra quyền ghi của tenant.
-  2. Gọi KMS tạo DEK theo KEK và encryption context tương ứng.
-  3. Dùng DEK rõ tạm thời để mã hóa AES-GCM với nonce duy nhất.
-  4. Lưu ciphertext, nonce, tag, wrapped DEK, key ID/version, metadata.
-  5. Giảm tối đa thời gian lưu DEK rõ trong bộ nhớ.
+On write:
+  1. Authenticate user + verify tenant write permission.
+  2. Call KMS to generate DEK under corresponding KEK and encryption context.
+  3. Use temporary plaintext DEK for AES-GCM encryption with unique nonce.
+  4. Store ciphertext, nonce, tag, wrapped DEK, key ID/version, metadata.
+  5. Minimize lifetime of plaintext DEK in memory.
 
-Khi đọc:
-  1. Xác thực người dùng + kiểm tra quyền đọc bản ghi/tenant.
-  2. Đọc wrapped DEK và metadata gắn với ciphertext.
-  3. Yêu cầu KMS giải bọc DEK theo quyền workload và context.
-  4. Dùng DEK để kiểm tra tag/AAD, giải mã; từ chối khi xác thực lỗi.
-  5. Ghi log key ID, thao tác, quyết định quyền và kết quả; không ghi key rõ.
+On read:
+  1. Authenticate user + verify record/tenant read permission.
+  2. Read wrapped DEK and metadata attached to ciphertext.
+  3. Request KMS to unwrap DEK per workload permissions and context.
+  4. Use DEK to verify tag/AAD and decrypt; reject on authentication error.
+  5. Log key ID, operation, authorization decision, and outcome; never log plaintext keys.
 ~~~
 
-Trong luồng này, ứng dụng không biết vật liệu root key. Nếu KMS thực tế không công bố tầng root nội bộ, ứng dụng cũng **không nên giả định** root key nằm ở cấp nào, sử dụng thuật toán nào hoặc có thể rotate trực tiếp. Kiến trúc phải dựa trên hợp đồng API và tài liệu của dịch vụ đang dùng.
+In this flow, the application never knows the root key material. If an actual KMS does not expose an internal root tier, the application must **not assume** which tier the root key sits at, which algorithm it uses, or that it can be rotated directly. The architecture must rely on the API contract and documentation of the actual service in use.
 
-Một thiết kế Java tốt nên **tham chiếu đến key ID/alias** thay vì chứa bytes của root key trong source code. Dưới đây là ví dụ về ranh giới API ở mức khái niệm:
+Good Java design **references a key ID/alias** rather than holding root key bytes in source code. Below is a conceptual API boundary example:
 
 ~~~java
-// Interface minh họa của ứng dụng, không phải SDK của nhà cung cấp KMS.
+// Illustrative application interface, not a KMS provider SDK.
 interface KeyService {
     WrappedDataKey generateDataKey(String kekId, String context);
 
@@ -238,46 +238,46 @@ interface KeyService {
 
 record WrappedDataKey(byte[] plaintextDek, byte[] wrappedDek) {}
 
-// Business service chỉ biết kekId/context; không nhận root key.
-// Quyền và chính sách thao tác được thực thi ở KMS/HSM.
+// Business service only knows kekId/context; never receives the root key.
+// Permissions and operation policies are enforced at KMS/HSM.
 ~~~
 
-Ví dụ này nhằm minh họa **phân quyền theo tầng**. Thực tế, trả DEK rõ khiến ứng dụng phải bảo vệ byte trong bộ nhớ; có thể dùng API không xuất khóa hoặc thao tác trong HSM nếu mô hình và hiệu năng phù hợp. Để chạy ứng dụng thật cần triển khai adapter KMS, kiểm tra quyền nghiệp vụ, xử lý lỗi, quản lý nonce/AAD và chính sách vòng đời hoàn chỉnh.
+This example illustrates **tiered privilege separation**. In practice, returning a plaintext DEK requires the application to protect bytes in memory; non-exportable APIs or in-HSM operations can be used where the model and performance permit. Running a real application requires implementing a KMS adapter, business authorization checks, error handling, nonce/AAD management, and complete lifecycle policies.
 
-## 8. Các lỗi thiết kế thường gặp
+## 8. Common Design Mistakes
 
-| Lỗi | Hậu quả tiềm ẩn | Cách khắc phục |
+| Mistake | Potential Consequence | Remediation |
 | --- | --- | --- |
-| Một root key được dùng chung không kiểm soát cho mọi môi trường và tenant | Khi bị lộ, phạm vi ảnh hưởng lan rộng | Chia miền tin cậy, phân tách root/KEK hoặc giới hạn quyền phù hợp |
-| Root key tồn tại dạng rõ trong file cấu hình hoặc repository | Rò rỉ qua Git, pipeline, backup hoặc quyền truy cập máy | Sinh/lưu trong HSM/KMS, giới hạn xuất khóa, thay và xử lý khóa đã lộ |
-| Ứng dụng có quyền quản trị/xóa root key cùng quyền giải mã | Một workload bị chiếm có thể lạm dụng hoặc phá hủy hệ thống | Tách người quản trị, ứng dụng và người phê duyệt; least privilege |
-| Không có danh sách khóa phụ thuộc và phiên bản | Xoay vòng hoặc hủy nhầm gây lỗi giải mã hàng loạt | Lưu key ID/version, metadata quan hệ root–KEK–DEK và kế hoạch migration |
-| Giữ duy nhất một bản root key, không có phương án khôi phục khi cần | Lỗi phần cứng hoặc xóa nhầm có thể làm mất dữ liệu | Dùng cơ chế dự phòng, khôi phục được hỗ trợ và kiểm thử định kỳ |
-| Tưởng rằng root key không xuất được thì không thể bị khai thác | API được phép vẫn có thể bị gọi trái mục đích | Ràng buộc danh tính, ngữ cảnh, giám sát và quyền nghiệp vụ |
-| Dùng Root CA private key để ký mọi chứng chỉ dịch vụ hàng ngày | Tăng bề mặt tấn công đối với điểm neo tin cậy | Phân tầng Root CA/Intermediate CA, bảo vệ khóa gốc và quy trình ký |
-| Đổi root key nhưng bỏ qua các bản sao, cache và dữ liệu cũ | Dữ liệu mất khả năng đọc hoặc khóa đã lộ vẫn dùng được | Kiểm kê phụ thuộc, chuyển đổi có kiểm thử, thu hồi và xử lý bản sao |
+| Sharing one root key uncontrollably across all environments and tenants | Upon compromise, blast radius spreads widely | Separate trust domains, isolate root/KEK, or constrain permissions appropriately |
+| Plaintext root key in config files or repositories | Leaks via Git, pipelines, backups, or host access | Generate/store in HSM/KMS, restrict export, rotate and remediate exposed keys |
+| Application holds root admin/delete permissions alongside decryption | A compromised workload can abuse or destroy the system | Separate administrators, applications, and approvers; least privilege |
+| Missing inventory of dependent keys and versions | Rotation or accidental deletion causes mass decryption failures | Store key ID/version, root–KEK–DEK metadata relationships, and migration plan |
+| Keeping only a single root key instance with no recovery plan | Hardware failure or accidental deletion causes data loss | Use supported redundancy, recovery mechanisms, and periodic drills |
+| Assuming a non-exportable root key cannot be exploited | Authorized APIs can still be invoked maliciously | Bind identity, context, monitoring, and business authorization |
+| Using the Root CA private key to sign daily service certificates | Increases attack surface on the trust anchor | Tier Root CA / Intermediate CA, protect root key and signing ceremonies |
+| Rotating a root key while ignoring copies, caches, and historical data | Data loses readability or compromised keys stay usable | Inventory dependencies, run tested transitions, revoke and remediate copies |
 
-## 9. Checklist đánh giá root key
+## 9. Root Key Assessment Checklist
 
-Trước khi đưa một kiến trúc quản lý khóa vào production, hãy trả lời:
+Before taking a key management architecture to production, answer:
 
-1. **Định nghĩa:** Root key đang nói đến khóa mã hóa gốc, bí mật dẫn xuất, Root CA private key hay trust anchor phần cứng?
-2. **Phạm vi:** Khóa bảo vệ những hệ thống, tenant, môi trường và loại dữ liệu nào? Có phân vùng hợp lý để hạn chế phạm vi sự cố không?
-3. **Tạo và lưu:** Khóa được sinh ở đâu, bằng cơ chế nào và có thể bị xuất dạng rõ không?
-4. **Quyền:** Ai được quản trị, ai được Wrap/Unwrap hoặc Sign, ai được phê duyệt thao tác nhạy cảm?
-5. **Tin cậy:** Hệ thống xác thực được đúng key ID, phiên bản, mục đích và chuỗi tin cậy hay không?
-6. **Phụ thuộc:** Có theo dõi được KEK, DEK, chứng chỉ và dữ liệu nào phụ thuộc root key không?
-7. **Khôi phục:** Nếu HSM/KMS lỗi hoặc root key mất, có cơ chế phục hồi hợp lệ và đã kiểm thử không?
-8. **Xoay vòng:** Có phương án chuyển đổi khóa con, dữ liệu và trust anchor trước khi khóa cũ ngừng hoạt động không?
-9. **Thu hồi/hủy:** Biện pháp vô hiệu hóa có xét đến bản sao, phiên bản cũ, dữ liệu đang lưu và nghĩa vụ lưu trữ không?
-10. **Kiểm toán:** Có thể điều tra mọi thay đổi và thao tác quan trọng mà không làm lộ vật liệu khóa không?
+1. **Definition:** Does "root key" refer to an encryption root key, a derivation secret, a Root CA private key, or a hardware trust anchor?
+2. **Scope:** Which systems, tenants, environments, and data types does the key protect? Is it partitioned appropriately to limit blast radius?
+3. **Generation and storage:** Where is the key generated, by what mechanism, and can it be exported in plaintext?
+4. **Permissions:** Who can administer, who can Wrap/Unwrap or Sign, and who approves sensitive operations?
+5. **Trust:** Does the system verify the exact key ID, version, purpose, and trust chain?
+6. **Dependencies:** Are all KEKs, DEKs, certificates, and data depending on the root key tracked?
+7. **Recovery:** If the HSM/KMS fails or the root key is lost, is there a valid, tested recovery mechanism?
+8. **Rotation:** Is there a transition plan for child keys, data, and trust anchors before the old key stops working?
+9. **Revocation/destruction:** Does the deactivation plan account for replicas, old versions, stored data, and retention obligations?
+10. **Auditing:** Can every critical change and operation be investigated without exposing key material?
 
-## 10. Tổng kết
+## 10. Summary
 
-- **Root key** là khóa cấp cao nhất trong một miền phân cấp khóa xác định; vai trò thực tế phụ thuộc kiến trúc.
-- Trong hệ mã hóa dữ liệu, root key có thể **bảo vệ KEK**; KEK bảo vệ **DEK**; DEK mã hóa dữ liệu. Root key cũng có thể là bí mật đầu vào cho **KDF**.
-- Trong **PKI**, root private key là khóa ký của Root CA, còn khóa công khai được quản lý như **trust anchor**. Vai trò này khác với khóa đối xứng dùng để wrap DEK.
-- **KMS/HSM** giúp giới hạn tiếp xúc với vật liệu khóa, nhưng vẫn phải kiểm soát danh tính, thao tác được phép, metadata, cache, kiểm toán và quyền nghiệp vụ.
-- Root key cần được bảo vệ xuyên suốt **tạo, cấp phát, lưu trữ, sử dụng, xoay vòng, thu hồi và hủy**. Sai sót ở cấp root có thể tác động đến nhiều khóa và tài sản phụ thuộc hơn sai sót ở cấp DEK.
+- **A root key** is the topmost key within a defined key hierarchy domain; its exact role depends on the architecture.
+- In a data encryption system, a root key may **protect KEKs**; KEKs protect **DEKs**; DEKs encrypt data. A root key may also serve as an input secret to a **KDF**.
+- In **PKI**, the root private key is the Root CA's signing key, while the public key is managed as a **trust anchor**. This role differs from a symmetric key used to wrap DEKs.
+- **KMS/HSM** limits exposure of key material, yet identity, allowed operations, metadata, caches, auditing, and business authorization must still be controlled.
+- A root key must be protected across **generation, provisioning, storage, usage, rotation, revocation, and destruction**. Mistakes at the root tier can impact far more dependent keys and assets than mistakes at the DEK tier.
 
-Khi thiết kế hệ thống bảo vệ khóa, hãy xác định **root key nào, nằm ở miền tin cậy nào, bảo vệ các khóa con nào và điều gì xảy ra khi nó bị lộ hoặc mất**. Những câu hỏi đó quyết định cách phân quyền, phục hồi, xoay vòng và ứng phó sự cố.
+When designing a key protection system, clarify **which root key, in which trust domain, protecting which child keys, and what happens if it is exposed or lost**. Those questions determine authorization, recovery, rotation, and incident response.

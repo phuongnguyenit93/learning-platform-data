@@ -1,75 +1,75 @@
-# Nhà cung cấp OIDC, SAML và đăng nhập mạng xã hội
+# OIDC, SAML, and Social Login Providers
 
-Một nền tảng học tập có thể phục vụ đồng thời nhân viên đăng nhập bằng tài khoản doanh nghiệp, đối tác sử dụng SAML và người học cá nhân chọn đăng nhập bằng tài khoản mạng xã hội. Nếu từng ứng dụng tích hợp riêng với từng nguồn danh tính, số quan hệ tin cậy, callback và quy tắc ánh xạ sẽ tăng nhanh.
+A learning platform can simultaneously serve employees logging in with corporate accounts, partners using SAML, and individual learners choosing social login accounts. If each application integrates individually with every identity source, the number of trust relationships, callbacks, and mapping rules grows rapidly.
 
-Trong mô hình **identity brokering**, Keycloak đứng giữa ứng dụng và các nhà cung cấp danh tính bên ngoài. Ứng dụng thiết lập quan hệ tin cậy với Keycloak; Keycloak thiết lập những quan hệ tin cậy riêng với từng nguồn danh tính. Mô hình này tập trung việc điều phối đăng nhập, nhưng vẫn cần quyết định rõ danh tính nào được tin cậy và có thể làm gì.
+In the **identity brokering** model, Keycloak sits between applications and external identity providers. Applications establish trust relationships with Keycloak; Keycloak establishes separate trust relationships with each identity source. This model centralizes login orchestration, yet still requires explicit decisions about which identities are trusted and what they are allowed to do.
 
-Bài học thuộc chương **Identity brokering** của `SECURITY_IDENTITY_ACCESS_MANAGEMENT_KEYCLOAK`. Nội dung tập trung vào giao thức, cấu hình và ranh giới bảo mật dùng chung cho mọi công nghệ ứng dụng, không phụ thuộc Java hay Spring.
+This lesson belongs to the **Identity brokering** chapter of `SECURITY_IDENTITY_ACCESS_MANAGEMENT_KEYCLOAK`. The content focuses on protocols, configuration, and security boundaries shared across all application technologies, independent of Java or Spring.
 
-## 1. Hai phía của một identity broker
+## 1. Two Sides of an Identity Broker
 
-Keycloak có vai trò khác nhau trên hai chặng:
+Keycloak takes on different roles across the two legs:
 
-| Quan hệ | Vai trò của Keycloak | Bên tin cậy kết quả do Keycloak phát hành hoặc xác thực |
+| Relationship | Keycloak's Role | Party Trusting Results Issued or Verified by Keycloak |
 |---|---|---|
-| Ứng dụng OIDC → Keycloak | OpenID Provider đối với ứng dụng | Ứng dụng kiểm tra kết quả OIDC của Keycloak |
-| Keycloak → OIDC IdP ngoài | OIDC client/Relying Party | Keycloak kiểm tra kết quả từ IdP ngoài |
-| Ứng dụng SAML → Keycloak | SAML Identity Provider đối với ứng dụng | Ứng dụng kiểm tra assertion của Keycloak |
-| Keycloak → SAML IdP ngoài | SAML Service Provider | Keycloak kiểm tra assertion từ IdP ngoài |
+| OIDC Application → Keycloak | OpenID Provider to the application | Application validates Keycloak's OIDC results |
+| Keycloak → External OIDC IdP | OIDC client/Relying Party | Keycloak validates results from the external IdP |
+| SAML Application → Keycloak | SAML Identity Provider to the application | Application validates Keycloak's assertions |
+| Keycloak → External SAML IdP | SAML Service Provider | Keycloak validates assertions from the external IdP |
 
-Hai chặng không bắt buộc dùng cùng giao thức. Một ứng dụng dùng OIDC có thể nhận người dùng đã xác thực tại một IdP SAML thông qua Keycloak. Ngược lại, ứng dụng SAML có thể sử dụng nguồn danh tính được Keycloak kết nối bằng OIDC.
+The two legs do not have to use the same protocol. An application using OIDC can receive users authenticated at a SAML IdP through Keycloak. Conversely, a SAML application can use an identity source that Keycloak connects to via OIDC.
 
 ```mermaid
 flowchart LR
-    A[Ứng dụng web OIDC] --> K[Keycloak realm learning]
-    B[Ứng dụng cũ SAML] --> K
-    K --> O[IdP doanh nghiệp OIDC]
-    K --> S[IdP đối tác SAML]
-    K --> G[Nhà cung cấp đăng nhập xã hội]
+    A[OIDC Web Application] --> K[Keycloak realm learning]
+    B[Legacy SAML Application] --> K
+    K --> O[OIDC Enterprise IdP]
+    K --> S[SAML Partner IdP]
+    K --> G[Social Login Provider]
 ```
 
-Trong hành trình broker thông thường, Keycloak xác thực kết quả từ upstream rồi phát hành kết quả của mình cho ứng dụng. Không coi ID token, access token hoặc assertion của upstream là dữ liệu được chuyển nguyên vẹn xuống mọi ứng dụng. [Tổng quan identity brokering của Keycloak](https://www.keycloak.org/docs/latest/server_admin/#_identity_broker).
+In a typical broker journey, Keycloak validates results from upstream and then issues its own results to the application. Do not treat upstream ID tokens, access tokens, or assertions as data forwarded verbatim down to every application. [Keycloak Identity Brokering Overview](https://www.keycloak.org/docs/latest/server_admin/#_identity_broker).
 
-Điều này tạo ra hai hợp đồng độc lập:
+This establishes two independent contracts:
 
-- **Hợp đồng nguồn danh tính:** Keycloak chấp nhận issuer, khóa, định danh và thuộc tính nào từ upstream?
-- **Hợp đồng ứng dụng:** Keycloak phát hành claim, role, audience và điều kiện xác thực nào cho client?
+- **Identity source contract:** Which issuer, keys, identifiers, and attributes does Keycloak accept from upstream?
+- **Application contract:** Which claims, roles, audiences, and authentication conditions does Keycloak issue to the client?
 
-Một upstream thêm claim mới không có nghĩa claim đó phải tự xuất hiện trong token của mọi client. Một group của upstream cũng không tự trở thành quyền quản trị trong realm.
+An upstream adding a new claim does not mean that claim should automatically appear in every client's token. Nor does an upstream group automatically become administrative permission inside the realm.
 
-## 2. OIDC, SAML và social login khác nhau thế nào?
+## 2. How Do OIDC, SAML, and Social Login Differ?
 
-OIDC và SAML là các giao thức. **Social login** mô tả cách dùng tài khoản của một dịch vụ bên ngoài để đăng nhập; đó không phải tên của một giao thức duy nhất.
+OIDC and SAML are protocols. **Social login** describes using an account from an external service to log in; it is not the name of a single protocol.
 
-| Tiêu chí | OIDC | SAML 2.0 | Đăng nhập mạng xã hội |
+| Criterion | OIDC | SAML 2.0 | Social Login |
 |---|---|---|---|
-| Bản chất | Lớp danh tính trên OAuth 2.0 | Chuẩn trao đổi assertion và giao thức liên quan | Nhóm tích hợp theo nhà cung cấp |
-| Dữ liệu quen thuộc | ID token, claim, endpoint JSON/HTTP | XML response, assertion, attribute | Phụ thuộc API và giao thức của dịch vụ |
-| Thiết lập tin cậy | Issuer, client, endpoint, khóa xác minh | Entity ID, metadata, endpoint, chứng thư | App registration và cấu hình riêng của provider |
-| Ngữ cảnh thường gặp | Ứng dụng và nền tảng danh tính hiện đại | SSO doanh nghiệp, liên kết đối tác | Sản phẩm phục vụ người dùng cá nhân hoặc cộng đồng |
-| Điểm cần kiểm tra | Định danh `sub`, issuer, audience và vòng đời khóa | NameID, chữ ký, audience, binding và thời gian | Email thiếu/ẩn, scope, chính sách app và thay đổi API |
+| Nature | Identity layer on top of OAuth 2.0 | Assertion exchange standard and related protocols | Provider-specific integration group |
+| Common data | ID tokens, claims, JSON/HTTP endpoints | XML responses, assertions, attributes | Depends on the service's API and protocol |
+| Trust setup | Issuer, client, endpoints, verification keys | Entity ID, metadata, endpoints, certificates | App registration and provider-specific configuration |
+| Common context | Modern applications and identity platforms | Enterprise SSO, partner federation | Products serving individual or community users |
+| Key checks | `sub` identifier, issuer, audience, and key lifecycle | NameID, signature, audience, binding, and timestamps | Missing/hidden email, scopes, app policies, and API changes |
 
-Không có kết luận chung rằng OIDC luôn an toàn hơn SAML hoặc social login luôn đủ cho mọi chức năng. Tính an toàn phụ thuộc quan hệ tin cậy, cấu hình, chính sách tài khoản và cách kiểm tra kết quả.
+There is no blanket conclusion that OIDC is always safer than SAML or that social login is sufficient for every feature. Security depends on the trust relationship, configuration, account policies, and how results are validated.
 
-Một nền tảng có thể cho phép tài khoản xã hội đọc khóa học công khai nhưng yêu cầu nguồn danh tính doanh nghiệp và mức xác thực cao hơn để quản trị dữ liệu nhân sự. Quyết định đó phải được thể hiện bằng chính sách truy cập, không chỉ bằng vị trí của nút đăng nhập.
+A platform might allow social accounts to read public courses while requiring a corporate identity source and higher assurance level to administer HR data. That decision must be enforced by access policies, not merely by login button placement.
 
-## 3. Kết nối một nhà cung cấp OIDC
+## 3. Connecting an OIDC Provider
 
-### 3.1. Các thành phần phải thống nhất
+### 3.1. Components That Must Be Agreed Upon
 
-Đối với upstream OIDC, Keycloak đóng vai trò client đã đăng ký tại nhà cung cấp. Bộ thông tin cơ bản gồm:
+For an OIDC upstream, Keycloak acts as a registered client at the provider. The core set of information includes:
 
-- Issuer được chấp nhận.
-- Authorization endpoint và token endpoint.
-- Khóa công khai hoặc JWKS để kiểm tra token theo cấu hình.
-- Client ID và phương thức xác thực client được hai bên hỗ trợ.
-- Redirect URI của broker tại Keycloak.
-- Scope và các claim cần thiết.
-- UserInfo endpoint nếu tích hợp sử dụng nó.
+- Accepted issuer.
+- Authorization endpoint and token endpoint.
+- Public keys or JWKS for token verification per configuration.
+- Client ID and client authentication method supported by both sides.
+- Broker redirect URI at Keycloak.
+- Required scopes and claims.
+- UserInfo endpoint if used by the integration.
 
-OIDC Discovery cho phép lấy metadata từ vị trí chuẩn, bao gồm endpoint và thông tin liên quan đến khóa. Việc discovery trả JSON hợp lệ không thay thế việc kiểm tra đúng issuer và nguồn metadata đáng tin cậy. [OpenID Connect Discovery](https://openid.net/specs/openid-connect-discovery-1_0.html).
+OIDC Discovery allows fetching metadata from a standard location, including endpoints and key-related information. Returning valid JSON from discovery does not replace verifying the exact issuer and a trusted metadata source. [OpenID Connect Discovery](https://openid.net/specs/openid-connect-discovery-1_0.html).
 
-Ví dụ metadata rút gọn dưới đây chỉ minh họa các khái niệm, không phải cấu hình nhập trực tiếp cho Keycloak:
+The abbreviated metadata example below only illustrates concepts, not direct import configuration for Keycloak:
 
 ```json
 {
@@ -80,13 +80,13 @@ Ví dụ metadata rút gọn dưới đây chỉ minh họa các khái niệm, k
 }
 ```
 
-Chỉ sử dụng endpoint hoặc discovery URL do quản trị viên có thẩm quyền cấu hình. Nếu sản phẩm cho tenant tự khai báo IdP, cần kiểm soát đầu vào và kết nối ra ngoài; không để một URL tùy ý trở thành cách truy cập dịch vụ nội bộ qua máy chủ Keycloak.
+Use only endpoints or discovery URLs configured by authorized administrators. If a product allows tenants to self-declare IdPs, control inputs and outbound connections; do not let an arbitrary URL become a way to reach internal services via the Keycloak server.
 
-### 3.2. Định danh ổn định quan trọng hơn email
+### 3.2. Stable Identifiers Matter More Than Email
 
-Trong OIDC, danh tính người dùng được phân biệt bằng cặp **issuer và subject**. `sub` chỉ có ý nghĩa trong phạm vi issuer; email và tên hiển thị không phải định danh bất biến dùng chung giữa mọi nhà cung cấp. [OpenID Connect Core về tính ổn định của claim](https://openid.net/specs/openid-connect-core-1_0.html#ClaimStability).
+In OIDC, a user identity is distinguished by the **issuer and subject** pair. `sub` is only meaningful within the scope of an issuer; email and display name are not immutable identifiers shared across all providers. [OpenID Connect Core on Claim Stability](https://openid.net/specs/openid-connect-core-1_0.html#ClaimStability).
 
-Ví dụ:
+For example:
 
 ```text
 issuer: https://login.company-a.example
@@ -96,266 +96,266 @@ issuer: https://login.company-b.example
 sub: 8741
 ```
 
-Hai bản ghi trên không phải cùng danh tính chỉ vì cùng giá trị `sub`. Tương tự, hai upstream trả cùng email chưa đủ chứng minh người dùng đã có quyền liên kết vào cùng tài khoản Keycloak.
+The two records above are not the same identity just because they share the same `sub` value. Similarly, two upstreams returning the same email does not prove the user is authorized to link into the same Keycloak account.
 
-Khi nguồn OIDC có subject theo từng client, thay đổi app registration có thể làm định danh nhận được thay đổi. Trước khi thay client hoặc di chuyển provider, cần kiểm tra tác động tới liên kết đã tồn tại.
+When an OIDC source uses per-client subjects, changing the app registration can alter the received identifier. Before changing clients or migrating providers, inspect the impact on existing links.
 
-### 3.3. Đường đi cơ bản
+### 3.3. Basic Flow Path
 
-Một luồng Authorization Code qua upstream OIDC có thể được hiểu như sau:
+An Authorization Code flow through an OIDC upstream can be understood as follows:
 
-1. Keycloak tạo yêu cầu gắn với giao dịch broker.
-2. Trình duyệt được chuyển đến authorization endpoint của upstream.
-3. Upstream xác thực người dùng hoặc sử dụng phiên của họ theo chính sách.
-4. Upstream đưa authorization code về callback của Keycloak.
-5. Keycloak đổi code tại token endpoint và xử lý kết quả theo giao thức.
-6. Sau khi kết quả hợp lệ và các bước tài khoản hoàn tất, Keycloak tiếp tục chặng đăng nhập của ứng dụng.
+1. Keycloak creates a request bound to the broker transaction.
+2. The browser is redirected to the upstream authorization endpoint.
+3. Upstream authenticates the user or uses their session according to policy.
+4. Upstream sends the authorization code back to Keycloak's callback.
+5. Keycloak exchanges the code at the token endpoint and processes the result per the protocol.
+6. After validating the result and completing account steps, Keycloak continues the application's login leg.
 
-Việc kiểm tra phải bao gồm issuer, audience, thời hạn và bảo vệ giao dịch phù hợp với flow; không chỉ giải mã token để đọc email. Các cơ chế như state, nonce hoặc PKCE cần được đánh giá theo giao thức và khả năng của phiên bản tích hợp, thay vì tự thay thế bằng một tham số tự đặt.
+Validation must cover issuer, audience, expiration, and transaction protection appropriate to the flow—not merely decoding the token to read an email. Mechanisms like state, nonce, or PKCE must be evaluated per the protocol and capabilities of the integrated version, rather than substituted with a custom parameter.
 
-### 3.4. Những lỗi hay gặp
+### 3.4. Common Errors
 
-| Lỗi | Nguyên nhân cần điều tra |
+| Error | Root Cause to Investigate |
 |---|---|
-| Redirect URI không hợp lệ | Đăng ký callback của ứng dụng nghiệp vụ thay cho callback broker |
-| Issuer không khớp | Nhầm tenant, môi trường hoặc URL issuer |
-| Đổi code thất bại | Client credential, phương thức xác thực hoặc endpoint không đúng |
-| Không lấy được khóa xác minh | Kết nối mạng, JWKS URL, TLS hoặc luân chuyển khóa |
-| Thiếu email | Scope, consent, chính sách hồ sơ hoặc provider không cung cấp |
-| Đăng nhập được nhưng thiếu quyền | Ánh xạ upstream và chính sách client chưa đáp ứng hợp đồng |
+| Invalid redirect URI | Registered the business application's callback instead of the broker callback |
+| Issuer mismatch | Wrong tenant, environment, or issuer URL |
+| Code exchange failure | Incorrect client credentials, authentication method, or endpoint |
+| Unable to fetch verification keys | Network connectivity, JWKS URL, TLS, or key rotation |
+| Missing email | Scopes, consent, profile policy, or provider does not supply it |
+| Login succeeds but lacks permissions | Upstream mapping and client policies do not satisfy the contract |
 
-Không sửa lỗi kiểm tra chữ ký bằng cách tắt kiểm tra. Trước tiên cần xác định issuer, khóa và cấu hình thuật toán mà hai bên đã thống nhất.
+Never fix signature verification errors by disabling verification. First verify the issuer, keys, and algorithm configuration agreed upon by both sides.
 
-## 4. Kết nối một nhà cung cấp SAML
+## 4. Connecting a SAML Provider
 
-### 4.1. Entity ID và endpoint có vai trò khác nhau
+### 4.1. Entity IDs and Endpoints Have Different Roles
 
-Ở chặng này, Keycloak là Service Provider và hệ thống bên ngoài là Identity Provider. Các thành phần cần thống nhất gồm:
+On this leg, Keycloak is the Service Provider and the external system is the Identity Provider. Components to align include:
 
-| Thành phần | Mục đích |
+| Component | Purpose |
 |---|---|
-| IdP Entity ID | Nhận diện IdP phát hành assertion |
-| SP Entity ID | Nhận diện Keycloak trong quan hệ SAML này |
-| SSO endpoint và binding | Điểm và cách gửi yêu cầu đăng nhập tới IdP |
-| ACS endpoint | Điểm Keycloak nhận phản hồi xác thực |
-| Chứng thư/khóa xác minh | Kiểm tra dữ liệu đã ký từ bên được tin cậy |
-| NameID và thuộc tính | Xác định chủ thể và dữ liệu hồ sơ |
-| Endpoint/chính sách logout | Phối hợp kết thúc phiên nếu hai bên hỗ trợ |
+| IdP Entity ID | Identifies the IdP issuing assertions |
+| SP Entity ID | Identifies Keycloak in this SAML relationship |
+| SSO endpoint and binding | Destination and method for sending login requests to the IdP |
+| ACS endpoint | Endpoint where Keycloak receives authentication responses |
+| Verification certificates/keys | Validates signed data from the trusted party |
+| NameID and attributes | Identifies the subject and profile data |
+| Logout endpoint/policy | Coordinates session termination if supported by both parties |
 
-**Entity ID là định danh, không đơn thuần là URL để truy cập.** Hai bên phải thống nhất giá trị chính xác. ACS cũng không phải callback OIDC của ứng dụng đích.
+**An Entity ID is an identifier, not merely a reachable URL.** Both sides must agree on the exact value. Nor is the ACS an OIDC callback of the target application.
 
-SAML assertion có thể mang thông tin xác thực, thuộc tính và các điều kiện áp dụng. Việc xử lý đúng cần xem xét chủ thể, bên nhận, audience, thời gian và quan hệ với yêu cầu theo profile đang dùng. [OASIS SAML 2.0 Core](https://docs.oasis-open.org/security/saml/v2.0/saml-core-2.0-os.pdf).
+A SAML assertion can carry authentication statements, attributes, and applicable conditions. Proper handling requires inspecting subject, recipient, audience, timestamps, and request correlation per the profile in use. [OASIS SAML 2.0 Core](https://docs.oasis-open.org/security/saml/v2.0/saml-core-2.0-os.pdf).
 
-### 4.2. Metadata hỗ trợ trao đổi cấu hình, không tự tạo niềm tin
+### 4.2. Metadata Assists Configuration Exchange, Not Automatic Trust
 
-Metadata giúp giảm sai sót khi trao đổi entity ID, endpoint và khóa. Nhưng một file XML được import thành công chưa chứng minh nó thuộc đúng đối tác. Cần xác thực nguồn metadata và đối chiếu thông tin qua kênh quản trị đã thống nhất.
+Metadata reduces errors when exchanging entity IDs, endpoints, and keys. However, a successfully imported XML file does not prove it belongs to the right partner. Authenticate the metadata source and cross-check values through an agreed administrative channel.
 
-Khi cấu hình, cần trả lời:
+When configuring, answer:
 
-- Có kiểm tra đúng issuer không?
-- Dữ liệu nào bắt buộc phải được ký, bằng khóa nào?
-- Keycloak có xác minh chữ ký bằng nguồn khóa được tin cậy không?
-- Có yêu cầu ký AuthnRequest hoặc mã hóa assertion không?
-- Binding nào được hai bên hỗ trợ?
-- Sai lệch đồng hồ cho phép là bao nhiêu?
-- Khi đối tác thay chứng thư, khoảng chuyển tiếp được xử lý ra sao?
+- Is the exact issuer verified?
+- Which elements must be signed, and with which key?
+- Does Keycloak verify signatures using a trusted key source?
+- Is AuthnRequest signing or assertion encryption required?
+- Which bindings are supported by both sides?
+- What clock skew is allowed?
+- When the partner rotates certificates, how is the transition period handled?
 
-Mã hóa assertion và ký assertion giải quyết hai mục tiêu khác nhau. Mã hóa bảo vệ khả năng đọc nội dung theo cơ chế đã chọn; chữ ký hỗ trợ kiểm tra nguồn và tính toàn vẹn. Không dùng một cơ chế để suy ra cơ chế còn lại đã được bảo đảm.
+Assertion encryption and assertion signing solve two different goals. Encryption protects content readability under the chosen mechanism; signatures support source verification and integrity. Do not infer from one mechanism that the other is guaranteed.
 
-### 4.3. Chọn định danh lâu dài
+### 4.3. Choosing a Long-Lived Identifier
 
-Không nên dùng một NameID thay đổi theo phiên làm khóa bền vững để liên kết cùng người dùng qua nhiều lần đăng nhập. Cần thống nhất NameID hoặc thuộc tính định danh có độ ổn định, phạm vi và chính sách tái cấp phù hợp.
+Do not use a session-scoped transient NameID as a persistent key to link the same user across logins. Agree on a NameID or identifier attribute with appropriate stability, scope, and reissue policy.
 
-Một địa chỉ email có thể đổi khi người dùng đổi tên, chuyển bộ phận hoặc thay domain. Một mã nhân sự có thể bị tái sử dụng nếu tổ chức không có chính sách giữ định danh. Cần hỏi chủ sở hữu IdP về ngữ nghĩa và vòng đời, không chỉ nhìn giá trị mẫu trong một assertion.
+An email address can change when users change names, switch departments, or change domains. An employee ID can be recycled if the organization lacks a retention policy. Ask the IdP owner about semantics and lifecycle rather than looking only at a sample value in one assertion.
 
-Khi chứng thư hết hạn hoặc chữ ký không hợp lệ, xử lý cấu hình tin cậy và luân chuyển khóa. Không mở đường chấp nhận assertion không được kiểm tra chỉ để đăng nhập tạm thời.
+When a certificate expires or a signature is invalid, resolve trust configuration and key rotation. Do not open a path accepting unverified assertions just to keep login working temporarily.
 
-## 5. Đăng nhập mạng xã hội là tích hợp theo nhà cung cấp
+## 5. Social Login Is Provider-Specific Integration
 
-### 5.1. Đừng mặc định mọi social provider là OIDC
+### 5.1. Do Not Assume Every Social Provider Is OIDC
 
-Một dịch vụ có thể dùng OIDC chuẩn, trong khi dịch vụ khác cung cấp OAuth 2.0 và API hồ sơ riêng. OAuth 2.0 tự nó không quy định đầy đủ một giao thức đăng nhập với ID token giống OIDC.
+One service may use standard OIDC, while another provides OAuth 2.0 and a custom profile API. OAuth 2.0 by itself does not fully specify a login protocol with ID tokens like OIDC does.
 
-Ví dụ, tài liệu GitHub mô tả web application flow để nhận authorization code, lấy access token và gọi API theo danh tính người dùng. Đây là lý do một social adapter cần hiểu đặc điểm của provider thay vì chỉ thay URL vào một cấu hình OIDC bất kỳ. [GitHub: Authorizing OAuth apps](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/authorizing-oauth-apps).
+For example, GitHub documentation describes the web application flow to receive an authorization code, obtain an access token, and call user identity APIs. This is why a social adapter must understand provider characteristics instead of just swapping URLs in a generic OIDC configuration. [GitHub: Authorizing OAuth apps](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/authorizing-oauth-apps).
 
-Trong Keycloak, chọn provider dựng sẵn nếu nó phù hợp với dịch vụ và phiên bản đang dùng; nếu dịch vụ công bố OIDC chuẩn, có thể đánh giá provider OIDC tổng quát. Không chọn theo logo hoặc mức độ phổ biến mà bỏ qua khả năng giao thức.
+In Keycloak, choose a built-in provider if it matches the service and version in use; if the service publishes standard OIDC, evaluate the generic OIDC provider. Do not choose based on logos or popularity while ignoring protocol capabilities.
 
-### 5.2. Quy trình thiết lập chung
+### 5.2. General Setup Procedure
 
-1. Tạo app registration tại dịch vụ bên ngoài bằng tài khoản quản trị thuộc tổ chức.
-2. Chọn phạm vi môi trường và người được phép sử dụng app.
-3. Lấy callback do cấu hình provider trong Keycloak hiển thị.
-4. Đăng ký callback chính xác tại dịch vụ bên ngoài.
-5. Lưu client ID và secret bằng quy trình quản lý secret phù hợp.
-6. Yêu cầu scope tối thiểu cho nhu cầu đăng nhập và hồ sơ.
-7. Kiểm tra tài khoản mới, tài khoản đã liên kết, từ chối consent và email thiếu.
-8. Kiểm tra khả năng mở rộng từ chế độ thử nghiệm sang đối tượng người dùng dự kiến.
+1. Create an app registration at the external service using an organizational admin account.
+2. Select the environment scope and allowed user audience for the app.
+3. Obtain the callback displayed by the provider configuration in Keycloak.
+4. Register the exact callback at the external service.
+5. Store the client ID and secret using a proper secret management workflow.
+6. Request minimal scopes needed for login and profile needs.
+7. Test new accounts, linked accounts, consent denial, and missing email.
+8. Verify expansion from testing mode to the intended user audience.
 
-Tên mục, yêu cầu duyệt app và quyền API có thể thay đổi theo provider. Khi triển khai thực tế, dùng tài liệu chính thức của nhà cung cấp cho phiên bản và loại app đang sử dụng.
+Field names, app review requirements, and API permissions can vary by provider. During actual implementation, consult the provider's official documentation for the version and app type in use.
 
-### 5.3. Email có thể không tồn tại trong phản hồi
+### 5.3. Email May Be Absent in the Response
 
-Một tài khoản xã hội có thể không công khai email, có nhiều email, dùng địa chỉ trung gian hoặc không cấp quyền chia sẻ email. Thiết kế luồng không nên mặc định mọi provider luôn trả email hợp lệ đã xác minh.
+A social account might not expose a public email, have multiple emails, use a relay address, or withhold email-sharing consent. Flow design should not assume every provider always returns a valid verified email.
 
-Cần xác định trước:
+Determine in advance:
 
-- Email có bắt buộc cho sản phẩm không?
-- Nếu thiếu, người dùng bổ sung ở đâu và xác minh thế nào?
-- Thay đổi email upstream có cập nhật hồ sơ local không?
-- Ai có thẩm quyền quyết định trạng thái đã xác minh?
-- Khi email trùng tài khoản local, bước nào chứng minh quyền liên kết?
+- Is email mandatory for the product?
+- If missing, where does the user supply and verify it?
+- Do upstream email changes update the local profile?
+- Who has authority to determine verified status?
+- When email matches a local account, which step proves linking rights?
 
-Không yêu cầu thêm quyền đọc dữ liệu rộng chỉ để làm nút đăng nhập hoạt động. Scope cho phép đọc kho mã nguồn, danh bạ hoặc tài liệu không nên được thêm vào nếu sản phẩm chỉ cần biết danh tính cơ bản.
+Do not request broad data-reading permissions just to make a login button work. Scopes granting read access to source repositories, contacts, or documents should not be added if the product only needs basic identity.
 
-### 5.4. Tính sẵn sàng và quyền sở hữu app
+### 5.4. Availability and App Ownership
 
-App registration không nên thuộc duy nhất tài khoản cá nhân của một nhân viên. Cần có chủ sở hữu, người thay thế, quy trình xoay secret và nơi nhận thông báo thay đổi chính sách của provider.
+App registrations should not belong solely to an individual employee's personal account. There must be an owner, backup maintainers, a secret rotation procedure, and a destination for provider policy change notifications.
 
-Nếu provider gặp sự cố, người dùng có thể không đăng nhập mới được dù Keycloak vẫn khỏe. Việc có thêm nút đăng nhập khác không tự tạo đường khôi phục cho cùng tài khoản; người dùng chỉ dùng được đường đó khi liên kết và chính sách đã được thiết kế trước.
+If the provider suffers an outage, users may be unable to perform new logins even if Keycloak is healthy. Having another login button does not automatically create a recovery path for the same account; users can only use that path if linking and policies were designed beforehand.
 
-## 6. Ba loại URL dễ bị nhầm
+## 6. Three Easily Confused Types of URLs
 
-Giả sử nền tảng có:
+Suppose the platform has:
 
 ```text
-Ứng dụng: https://learn.example.com
+Application: https://learn.example.com
 Keycloak: https://id.example.com
-IdP ngoài: https://login.partner.example
+External IdP: https://login.partner.example
 ```
 
-Các địa chỉ cần phân biệt:
+Addresses to distinguish:
 
-| Địa chỉ | Ai sử dụng? | Đăng ký hoặc cấu hình ở đâu? |
+| Address | Who Uses It? | Where Is It Registered or Configured? |
 |---|---|---|
-| Callback của ứng dụng | Keycloak trả kết quả cho ứng dụng | Client trong Keycloak |
-| Callback của broker | IdP ngoài trả kết quả cho Keycloak | App/SP registration tại IdP ngoài |
-| Endpoint đăng nhập của IdP | Keycloak đưa người dùng sang upstream | Provider trong Keycloak |
+| Application callback | Keycloak returns results to the application | Client in Keycloak |
+| Broker callback | External IdP returns results to Keycloak | App/SP registration at external IdP |
+| IdP login endpoint | Keycloak sends users upstream | Provider in Keycloak |
 
-Một callback OIDC broker có thể có hình dạng:
+An OIDC broker callback might look like:
 
 ```text
 https://id.example.com/realms/learning/broker/corporate-oidc/endpoint
 ```
 
-Đây là ví dụ cho một triển khai cụ thể. Khi cấu hình thực tế, ưu tiên giá trị Keycloak cung cấp vì hostname, đường dẫn gốc và alias của môi trường có thể khác.
+This is an example for a specific deployment. When configuring in practice, prioritize the value provided by Keycloak because hostnames, base paths, and aliases vary by environment.
 
-Alias nhận diện provider trong realm và tham gia định tuyến của broker. Chọn tên ổn định như `corporate-oidc` hoặc `partner-saml`; đổi alias sau khi có người dùng cần được xem là thay đổi có tác động đến callback và liên kết, không chỉ đổi nhãn giao diện.
+The alias identifies the provider in the realm and participates in broker routing. Pick stable names like `corporate-oidc` or `partner-saml`; changing an alias after users exist must be treated as a change impacting callbacks and links, not just a UI label update.
 
-Phân tách cấu hình phát triển, thử nghiệm và production. Việc dùng cùng một app registration với nhiều callback không kiểm soát làm tăng phạm vi tác động khi một môi trường bị cấu hình sai.
+Separate development, testing, and production configurations. Using the same app registration with multiple uncontrolled callbacks increases blast radius when one environment is misconfigured.
 
-## 7. Từ danh tính upstream đến tài khoản Keycloak
+## 7. From Upstream Identity to Keycloak Account
 
-### 7.1. Lần đăng nhập đầu tiên cần một quyết định tài khoản
+### 7.1. First Login Requires an Account Decision
 
-Sau khi kiểm tra kết quả upstream, Keycloak vẫn phải xác định tài khoản local tương ứng. Có thể đã có liên kết từ trước, chưa có tài khoản hoặc có tài khoản trùng một thuộc tính như email.
+After validating the upstream result, Keycloak must still determine the corresponding local account. There might already be a link, no account yet, or an account matching an attribute such as email.
 
-Đây là trách nhiệm của thiết kế first broker login và account linking. Không nên tự động gộp tài khoản chỉ vì trùng email trong môi trường mà nguồn email hoặc đăng ký người dùng chưa được kiểm soát.
+This is the responsibility of first broker login and account linking design. Do not automatically merge accounts solely on matching emails in environments where email sources or user registration are uncontrolled.
 
-Tắt tự đăng ký tại realm cũng không nên được coi là đã vô hiệu mọi khả năng tạo người dùng qua broker. Cần kiểm tra riêng chính sách tạo tài khoản từ IdP và flow được gắn cho provider. [First login flow của Keycloak](https://www.keycloak.org/docs/latest/server_admin/#_first_login_flow).
+Disabling self-registration in the realm should also not be treated as disabling all user creation through the broker. Account creation policies from IdPs and the flow bound to each provider must be inspected separately. [Keycloak First Login Flow](https://www.keycloak.org/docs/latest/server_admin/#_first_login_flow).
 
-Một mô hình nhận diện khái niệm là:
+A conceptual identification model is:
 
 ```text
-realm + provider đã cấu hình + định danh ngoài ổn định
-    → liên kết được kiểm soát
-    → user ID nội bộ của Keycloak
+realm + configured provider + stable external identifier
+    → controlled link
+    → internal Keycloak user ID
 ```
 
-Ứng dụng có thể tiếp tục dùng danh tính do Keycloak phát hành mà không phải tự gộp người dùng từ từng social provider.
+Applications can continue using the identity issued by Keycloak without manually reconciling users across each social provider.
 
-### 7.2. Tin email khác với tin quyền truy cập
+### 7.2. Trusting Email Differs from Trusting Access Permissions
 
-Cấu hình **Trust Email** cần dựa trên ngữ nghĩa và mức tin cậy của dữ liệu upstream. Cần kiểm tra cả tín hiệu xác minh mà provider thực sự trả về và chính sách đồng bộ. Không coi một chuỗi giống địa chỉ email là bằng chứng quyền sở hữu hộp thư.
+**Trust Email** configuration must rely on the semantics and trustworthiness of upstream data. Verify both the verification signal the provider actually returns and the sync policy. Do not treat an email-like string as proof of mailbox ownership.
 
-Ngay cả khi email đã được xác minh, điều đó cũng không tự chứng minh người dùng còn là nhân viên, thuộc tenant hợp lệ hoặc được phép quản trị ứng dụng. Những điều kiện đó cần nguồn và quy tắc riêng.
+Even if an email is verified, that does not prove the user is still an employee, belongs to a valid tenant, or is allowed to administer an application. Those conditions require separate sources and rules.
 
-### 7.3. Quyết định nguồn nào làm chủ từng thuộc tính
+### 7.3. Decide Which Source Owns Each Attribute
 
-Ví dụ một bảng hợp đồng dữ liệu:
+Example data contract table:
 
-| Dữ liệu | Nguồn có thẩm quyền | Quy tắc cập nhật |
+| Data | Authoritative Source | Update Rule |
 |---|---|---|
-| Định danh ngoài | Provider đã tin cậy | Giữ ổn định để liên kết |
-| Tên hiển thị | Có thể là upstream hoặc người dùng | Xác định có ghi đè ở lần đăng nhập sau không |
-| Email công việc | Nguồn nhân sự/IdP doanh nghiệp theo chính sách | Kiểm tra thay đổi và trạng thái xác minh |
-| Tenant được phép | Hệ thống quản trị tenant | Không suy ra từ domain email tùy ý |
-| Quyền quản trị ứng dụng | Quy trình phân quyền được phê duyệt | Không nhập mọi group upstream thành role đặc quyền |
+| External identifier | Trusted provider | Keep stable for linking |
+| Display name | May be upstream or user | Define whether subsequent logins overwrite it |
+| Work email | HR source / enterprise IdP per policy | Check changes and verification status |
+| Allowed tenant | Tenant governance system | Do not infer from arbitrary email domains |
+| Application admin rights | Approved authorization process | Do not import arbitrary upstream groups as privileged roles |
 
-Đồng bộ hồ sơ tại đăng nhập không phải quy trình đầy đủ để cấp và thu hồi quyền theo vòng đời nhân sự. Nếu người dùng không đăng nhập lại, một thay đổi ở upstream có thể chưa được phản ánh theo cơ chế đồng bộ đang dùng.
+Profile syncing on login is not a complete workflow for provisioning and revoking permissions across the HR lifecycle. If a user does not log in again, an upstream change might not be reflected under the active sync mechanism.
 
-## 8. Điều hướng provider không phải kiểm soát truy cập
+## 8. Provider Routing Is Not Access Control
 
-Ứng dụng có thể gợi ý provider bằng cơ chế như `kc_idp_hint`, hoặc realm có thể được cấu hình chuyển thẳng đến IdP mặc định. Điều này giúp trải nghiệm đăng nhập, nhưng tham số điều hướng không phải bằng chứng người dùng thuộc tổ chức nào.
+Applications can suggest a provider using mechanisms like `kc_idp_hint`, or a realm can be configured to redirect straight to a default IdP. This improves the login experience, but routing parameters are not proof of which organization a user belongs to.
 
-Tương tự, ẩn provider trên trang đăng nhập chỉ thay đổi khả năng nhìn thấy nút. Nếu yêu cầu là “ứng dụng quản trị chỉ chấp nhận danh tính doanh nghiệp”, cần có chính sách được thực thi tại các điểm phù hợp, thay vì chỉ giấu nút social login.
+Similarly, hiding a provider on the login page only changes button visibility. If the requirement is "the admin application only accepts corporate identities," policies must be enforced at appropriate points rather than merely hiding social login buttons.
 
-Ở môi trường nhiều tenant, một domain email có thể hỗ trợ tìm đúng hành trình nhưng không nên tự quyết định quyền thành viên. Ngữ cảnh tenant phải được xác nhận và gắn với danh tính bằng quy trình đáng tin cậy.
+In multi-tenant environments, an email domain can help find the right journey but should not decide membership. Tenant context must be verified and bound to the identity via a trustworthy process.
 
-Tránh chọn provider bằng cách phản chiếu một giá trị tùy ý từ URL vào cấu hình tin cậy. Ứng dụng có thể dùng danh sách alias được phép, còn điều kiện truy cập cuối cùng phải được kiểm tra bằng chính sách và kết quả xác thực hợp lệ.
+Avoid selecting providers by reflecting an arbitrary URL value into trust configurations. Applications may use an allowlist of aliases, while final access conditions must be verified via policies and valid authentication results.
 
-## 9. MFA, phiên, logout và token upstream
+## 9. MFA, Sessions, Logout, and Upstream Tokens
 
-### 9.1. Xác thực ở upstream có đáp ứng chính sách không?
+### 9.1. Does Upstream Authentication Satisfy Policy?
 
-Một lượt đăng nhập qua IdP không tự chứng minh đã dùng MFA. Muốn dựa vào mức xác thực của upstream, cần có hợp đồng về ngữ nghĩa, cách truyền và kiểm tra bằng chứng đó. Một tên claim giống nhau giữa hai provider không bảo đảm cùng ý nghĩa.
+A login via an IdP does not automatically prove MFA was used. To rely on upstream authentication assurance, there must be a contract regarding semantics, transmission, and verification of that evidence. Identical claim names across two providers do not guarantee identical meanings.
 
-Nếu cần bước bổ sung tại Keycloak sau khi broker đăng nhập, hãy thiết kế flow sau đăng nhập phù hợp. Không mặc định các bước đặt sau redirect trong browser flow sẽ luôn chạy theo cách dự đoán cho mọi hành trình broker. Kiểm thử đường đi hiệu lực của provider và phiên bản đang dùng.
+If additional steps are needed in Keycloak after broker login, design an appropriate post-login flow. Do not assume steps placed after a redirect in the browser flow will always execute predictably across every broker journey. Test the effective path for the provider and version in use.
 
-### 9.2. Các lớp phiên độc lập
+### 9.2. Independent Session Layers
 
-Có thể cùng tồn tại phiên ở ứng dụng, Keycloak và IdP. Đăng xuất một lớp không bảo đảm mọi lớp khác đã kết thúc. Sự phối hợp còn phụ thuộc giao thức, endpoint logout, khả năng của provider và cấu hình client.
+Sessions can simultaneously exist at the application, Keycloak, and the IdP. Logging out of one layer does not guarantee all other layers have terminated. Coordination also depends on protocols, logout endpoints, provider capabilities, and client configuration.
 
-Cần kiểm thử:
+Must test:
 
-- Đăng xuất từ ứng dụng rồi đăng nhập lại.
-- Đăng xuất từ Keycloak khi upstream vẫn có SSO.
-- Tài khoản upstream bị vô hiệu nhưng phiên Keycloak còn tồn tại.
-- Yêu cầu xác thực lại cho chức năng nhạy cảm.
-- Chuyển tài khoản tại upstream trong khi đang có phiên ứng dụng.
+- Logging out from the application and logging back in.
+- Logging out from Keycloak while upstream still holds an SSO session.
+- Upstream account disabled while a Keycloak session still exists.
+- Requiring re-authentication for sensitive actions.
+- Switching accounts at upstream while an application session is active.
 
-### 9.3. Chỉ lưu token upstream khi có nhu cầu rõ ràng
+### 9.3. Store Upstream Tokens Only When Explicitly Needed
 
-Đăng nhập và gọi API của provider là hai nhu cầu khác nhau. Một ứng dụng có thể chỉ cần token do Keycloak phát hành để vào dịch vụ nội bộ; nó không cần đọc access token của upstream.
+Logging in and calling a provider's API are two different requirements. An application might only need tokens issued by Keycloak to access internal services; it does not need to read upstream access tokens.
 
-Nếu sản phẩm phải gọi API ngoài thay mặt người dùng, cần thiết kế riêng scope, lưu trữ, thời hạn, refresh, thu hồi và bên được phép lấy token upstream. Không bật khả năng lưu/đọc token cho nhiều client chỉ vì tích hợp đăng nhập cần hoạt động.
+If the product must call external APIs on behalf of the user, separately design scopes, storage, expiration, refresh, revocation, and which parties may retrieve upstream tokens. Do not enable storing/reading tokens for many clients simply to get login working.
 
-Token upstream bị thu hồi không nhất thiết làm mọi phiên local biến mất ngay. Ngược lại, đăng xuất ứng dụng cũng không tự bảo đảm token ngoài đã bị thu hồi. Các hành vi này phải nằm trong hợp đồng và bài kiểm thử vận hành.
+A revoked upstream token does not necessarily invalidate all local sessions immediately. Conversely, application logout does not guarantee external tokens are revoked. These behaviors must belong in the operational contract and test suite.
 
-## 10. Ví dụ lựa chọn cho một nền tảng học tập
+## 10. Example Selection for a Learning Platform
 
-Giả sử nền tảng có ba nhóm người dùng:
+Suppose the platform has three user groups:
 
-| Nhóm | Nguồn đăng nhập | Chính sách cần thiết |
+| Group | Login Source | Required Policy |
 |---|---|---|
-| Nhân viên công ty A | IdP OIDC của doanh nghiệp | Đúng issuer/tenant, định danh ổn định, quyền theo nguồn quản trị |
-| Nhân viên đối tác B | IdP SAML hiện có | Metadata và khóa đã duyệt, NameID ổn định, ánh xạ thuộc tính rõ ràng |
-| Người học cá nhân | Social provider phù hợp | Scope tối thiểu, xử lý email thiếu, linking và khôi phục an toàn |
+| Company A employees | Enterprise OIDC IdP | Correct issuer/tenant, stable identifier, permissions from governed source |
+| Partner B employees | Existing SAML IdP | Approved metadata and keys, stable NameID, explicit attribute mapping |
+| Individual learners | Suitable social provider | Minimal scopes, missing-email handling, safe linking and recovery |
 
-Ứng dụng học tập có thể dùng OIDC với Keycloak cho cả ba nhóm. Đội ứng dụng không cần tích hợp riêng từng upstream, nhưng vẫn phải kiểm tra token do Keycloak phát hành và thực thi quyền truy cập.
+The learning application can use OIDC with Keycloak for all three groups. The application team does not need to integrate individually with each upstream, yet still must validate tokens issued by Keycloak and enforce access permissions.
 
-Một cấu hình không đạt yêu cầu là cho rằng mọi người đăng nhập thành công đều trở thành thành viên công ty A. Một cấu hình khác dễ sai là nhập group tên `admin` từ mọi upstream thành role quản trị realm.
+An unsatisfactory configuration assumes anyone who logs in successfully becomes a member of Company A. Another common error is importing a group named `admin` from every upstream as a realm admin role.
 
-Thiết kế tốt cần nêu rõ: ai được tạo tài khoản, ai được liên kết, provider nào được tin cho dữ liệu nào, nguồn nào cấp quyền và điều kiện nào cho phép truy cập từng tenant. Sự thống nhất giao thức ở phía ứng dụng giúp giảm số tích hợp, không thay cho các quyết định đó.
+A solid design states explicitly: who may create accounts, who may link, which provider is trusted for which data, which source grants permissions, and which conditions allow access to each tenant. Protocol uniformity on the application side reduces integration count—it does not replace those decisions.
 
-## 11. Kiểm tra trước khi đưa provider vào sử dụng
+## 11. Pre-Production Verification for a Provider
 
-| Kịch bản | Kết quả cần quan sát |
+| Scenario | Expected Observation |
 |---|---|
-| Người dùng mới hợp lệ | Tạo hoặc liên kết theo đúng chính sách |
-| Người dùng đã liên kết | Quay về đúng user ID nội bộ |
-| Hai provider trả cùng email | Không gộp sai tài khoản |
-| Email thiếu hoặc chưa xác minh | Có hành vi rõ ràng và giữ điều kiện bảo mật |
-| Email hoặc tên thay đổi | Không tạo tài khoản mới ngoài ý muốn chỉ vì thuộc tính hiển thị đổi |
-| Người dùng từ chối consent | Kết thúc an toàn, không tạo phiên nhầm |
-| Token/assertion sai issuer hoặc hết hạn | Bị từ chối |
-| Khóa/chứng thư upstream thay đổi | Có kế hoạch chuyển tiếp và xác minh đúng |
-| Provider hoặc endpoint khóa không truy cập được | Lỗi có kiểm soát, có dấu vết vận hành |
-| Callback không khớp | Phát hiện đúng cấu hình sai và không nới lỏng tùy ý |
-| Đổi realm hoặc tenant | Không dùng nhầm cấu hình, mapping hoặc liên kết |
-| Đăng xuất và đăng nhập lại | Hành vi của từng lớp phiên được hiểu rõ |
-| Tài khoản upstream bị thu hồi | Thời điểm mất quyền phù hợp với thiết kế vòng đời |
-| Provider bị ẩn hoặc người dùng sửa hint | Chính sách truy cập vẫn được thực thi |
+| Valid new user | Created or linked strictly per policy |
+| Already linked user | Resolves to the exact internal user ID |
+| Two providers return the same email | Does not merge accounts erroneously |
+| Missing or unverified email | Clear behavior while preserving security conditions |
+| Email or name changes | Does not create an unintended new account merely because display attributes changed |
+| User denies consent | Terminates safely without creating an erroneous session |
+| Token/assertion with wrong issuer or expired | Rejected |
+| Upstream keys/certificates rotate | Transition plan exists and verification succeeds |
+| Provider or key endpoint unreachable | Controlled failure with operational trace |
+| Callback mismatch | Misconfiguration detected accurately without arbitrarily loosening rules |
+| Realm or tenant change | No cross-use of wrong config, mappings, or links |
+| Logout and re-login | Behavior of each session layer is well understood |
+| Upstream account revoked | Timing of access loss matches lifecycle design |
+| Provider hidden or user alters hint | Access policy remains enforced |
 
-Không ghi authorization code, token, assertion đầy đủ hay secret vào log thông thường. Khi điều tra, dùng mã giao dịch và metadata cần thiết, giới hạn truy cập vào dữ liệu nhạy cảm.
+Do not log authorization codes, tokens, full assertions, or secrets in routine logs. During investigations, use transaction IDs and necessary metadata while restricting access to sensitive data.
 
-Bài thực hành là chọn một upstream OIDC, một upstream SAML và một social provider cho hệ thống giả định. Với mỗi lựa chọn, lập hồ sơ về giao thức, callback, định danh ổn định, nguồn khóa, dữ liệu cần lấy, chính sách liên kết và cách thu hồi quyền. Hồ sơ chỉ hoàn chỉnh khi giải thích được cả đăng nhập thành công lẫn các trường hợp người dùng đổi email, provider lỗi và tài khoản ngoài không còn hợp lệ.
+The exercise is to choose one OIDC upstream, one SAML upstream, and one social provider for a hypothetical system. For each choice, document the protocol, callback, stable identifier, key source, required data, linking policy, and permission revocation approach. The profile is complete only when it explains both successful logins and cases where users change emails, providers fail, or external accounts become invalid.

@@ -1,91 +1,91 @@
-# Production promotion cho thay đổi phân quyền
+# Production Promotion for Authorization Changes
 
-**Production promotion** là quá trình đưa một phiên bản phần mềm, cấu hình hoặc policy đã được kiểm tra qua các môi trường phát triển và kiểm thử để triển khai vào production theo quy trình có kiểm soát. Với hệ thống phân quyền, một thay đổi nhỏ trong policy có thể mở quyền đọc dữ liệu, cho phép sửa tài nguyên hoặc làm gián đoạn toàn bộ hoạt động của tenant. Vì vậy, promotion phải bảo đảm **đúng phiên bản được kiểm thử, đúng phạm vi được phê duyệt, đúng thời điểm có hiệu lực và có khả năng quan sát/khôi phục**.
+**Production promotion** is the process of advancing a tested software version, configuration, or policy through development and testing environments into production under controlled governance. In authorization systems, a small policy mistake can open data-read access, permit resource modification, or disrupt operations across an entire tenant. Therefore, promotion must ensure **the exact tested version, exact approved scope, right effective time, and full observability/recovery capability**.
 
-Bài học thuộc chương **CI/CD** của module `SECURITY_AUTHORIZATION_FUNDAMENTALS`. Trọng tâm là triển khai thay đổi authorization một cách an toàn: policy-as-code, RBAC, ABAC, quyền cấp đối tượng và tenant phải tiếp tục được thực thi ở server. CI xác minh thay đổi; CD triển khai thay đổi; production promotion quyết định artifact/policy nào được phép đi tới môi trường production và theo những điều kiện nào.
+This lesson belongs to the **CI/CD** chapter of the `SECURITY_AUTHORIZATION_FUNDAMENTALS` module. The focus is safely deploying authorization changes: policy-as-code, RBAC, ABAC, object-level and tenant permissions must continue to be enforced on the server. CI verifies changes; CD deploys changes; production promotion decides which artifact/policy is allowed to reach production and under what conditions.
 
-## 1. Vì sao thay đổi authorization cần promotion chặt chẽ?
+## 1. Why Do Authorization Changes Require Strict Promotion?
 
-Một thay đổi có thể xuất hiện ở nhiều nơi:
+A change can appear in many places:
 
-- Code của Policy Enforcement Point (PEP), middleware hoặc API handler.
-- Policy Decision Point (PDP), policy bundle, rule set, role/action registry.
-- Cấu hình role, membership, tenant, ACL, resource tags hoặc feature flags.
-- Schema dữ liệu và migration phục vụ authorization.
-- Cấu hình IAM, resource policy, service account hoặc quyền của workload.
-- Hạ tầng cache, policy distribution, audit pipeline và hệ thống thu hồi quyền.
+- Code for the Policy Enforcement Point (PEP), middleware, or API handlers.
+- Policy Decision Point (PDP), policy bundles, rule sets, or role/action registries.
+- Role configurations, memberships, tenants, ACLs, resource tags, or feature flags.
+- Data schemas and migrations serving authorization.
+- IAM configurations, resource policies, service accounts, or workload permissions.
+- Caching infrastructure, policy distribution, audit pipelines, and revocation systems.
 
-Một lỗi có thể làm tăng quyền ngoài dự kiến, ví dụ đổi điều kiện:
+A bug can unintentionally expand access, for example changing the condition:
 
 ~~~text
 subject.tenant_id == resource.tenant_id
 AND subject.role == "editor"
 ~~~
 
-thành:
+to:
 
 ~~~text
 subject.role == "editor"
 ~~~
 
-Điều kiện tenant bị mất, khiến editor của tenant A có thể sửa tài liệu tenant B. Unit test chỉ kiểm tra user editor sửa tài liệu thông thường có thể vẫn pass. Promotion an toàn phải có kiểm thử phủ định cho truy cập chéo tenant và kiểm tra diff policy trước khi cho phép release.
+The tenant predicate is lost, allowing an editor from tenant A to edit tenant B's documents. Unit tests that only verify a regular editor editing a document may still pass. Safe promotion requires negative tests for cross-tenant access and policy diff inspection before allowing a release.
 
-Các tác động chính của một promotion lỗi:
+Primary impacts of a faulty promotion:
 
-| Loại lỗi | Hậu quả có thể xảy ra |
+| Error Type | Potential Consequence |
 | --- | --- |
-| Policy Allow quá rộng | Đọc, sửa, xóa hoặc export dữ liệu ngoài phạm vi |
-| Policy Deny sai phạm vi | Người dùng hợp lệ bị khóa khỏi hệ thống |
-| Thiếu tenant/resource predicate | BOLA/IDOR, truy cập chéo tenant |
-| Role/action registry lệch phiên bản | API gọi action mới nhưng policy cũ không hiểu hoặc wildcard cấp nhầm |
-| Policy bundle phân phối không đồng nhất | Các instance đưa ra quyết định khác nhau |
-| Cache không invalidation | Quyền vừa thu hồi vẫn được chấp nhận |
-| Migration không tương thích | PEP/PDP không đọc được dữ liệu quyền trong lúc rollout |
-| Rollback mù quáng | Khôi phục policy cũ vô tình khôi phục quyền đã bị thu hồi |
+| Overly broad Allow policy | Out-of-scope reading, modifying, deleting, or exporting of data |
+| Mis-scoped Deny policy | Legitimate users locked out of the system |
+| Missing tenant/resource predicate | BOLA/IDOR, cross-tenant access |
+| Role/action registry version skew | API invokes new action unrecognized by old policy, or wildcard mis-grants access |
+| Inconsistent policy bundle distribution | Instances make conflicting decisions |
+| Uninvalidated cache | Recently revoked permissions remain accepted |
+| Incompatible migration | PEP/PDP cannot read permission data during rollout |
+| Blind rollback | Reverting to an old policy unintentionally restores revoked permissions |
 
-## 2. Phân biệt CI, CD và production promotion
+## 2. Distinguishing CI, CD, and Production Promotion
 
-| Giai đoạn | Mục tiêu | Ví dụ kiểm soát |
+| Stage | Goal | Control Examples |
 | --- | --- | --- |
-| **Continuous Integration (CI)** | Kiểm tra thay đổi trước khi tích hợp | Lint, schema validation, unit test, policy test, security test |
-| **Continuous Delivery/Deployment (CD)** | Đóng gói và triển khai phiên bản đã qua kiểm tra | Build artifact, ký, deploy staging, rollout theo đợt |
-| **Production promotion** | Cho phép phiên bản cụ thể được đưa vào production | Phê duyệt, xác minh digest, kiểm tra môi trường, rollout và theo dõi |
-| **Post-deployment verification** | Xác nhận hệ thống sau promotion hoạt động đúng | Smoke test, audit events, authorization metrics, tenant isolation checks |
+| **Continuous Integration (CI)** | Validate changes prior to integration | Linting, schema validation, unit tests, policy tests, security tests |
+| **Continuous Delivery/Deployment (CD)** | Package and deploy validated versions | Build artifacts, sign, deploy to staging, staged rollout |
+| **Production promotion** | Authorize a specific version to enter production | Approval, digest verification, environment checks, rollout, and monitoring |
+| **Post-deployment verification** | Confirm the post-promotion system behaves properly | Smoke tests, audit events, authorization metrics, tenant isolation checks |
 
-CI thành công không tự động có nghĩa thay đổi được phép lên production. Production promotion là một quyết định có căn cứ: **commit nào, artifact digest nào, policy version nào, environment nào, ai phê duyệt, test nào đã đạt và rollback/recovery ra sao**.
+CI success does not automatically mean a change is permitted in production. Production promotion is an evidence-backed decision: **which commit, which artifact digest, which policy version, which environment, who approved, which tests passed, and what the rollback/recovery plan is**.
 
 ~~~mermaid
 flowchart TD
     A["Pull request: code / policy / config"] --> B["CI: lint + schema + tests"]
-    B --> C{"CI và security checks đạt?"}
-    C -->|Không| X["Block merge / sửa lỗi"]
-    C -->|Có| D["Build artifact bất biến<br/>digest + signature + provenance"]
+    B --> C{"CI and security checks pass?"}
+    C -->|No| X["Block merge / fix issues"]
+    C -->|Yes| D["Build immutable artifact<br/>digest + signature + provenance"]
     D --> E["Deploy test / staging"]
     E --> F["Integration + negative auth tests"]
-    F --> G{"Staging đạt và được review?"}
-    G -->|Không| X
-    G -->|Có| H["Production approval<br/>đúng digest / policy version"]
+    F --> G{"Staging passes and reviewed?"}
+    G -->|No| X
+    G -->|Yes| H["Production approval<br/>exact digest / policy version"]
     H --> I["Canary / progressive rollout"]
-    I --> J["Theo dõi metrics + audit + smoke tests"]
-    J --> K{"Health và policy behavior đạt?"}
-    K -->|Không| L["Stop rollout / rollback hoặc forward-fix"]
-    K -->|Có| M["Hoàn tất promotion<br/>ghi release evidence"]
+    I --> J["Monitor metrics + audit + smoke tests"]
+    J --> K{"Health and policy behavior pass?"}
+    K -->|No| L["Stop rollout / rollback or forward-fix"]
+    K -->|Yes| M["Complete promotion<br/>record release evidence"]
 ~~~
 
-## 3. Build once, promote the same immutable artifact
+## 3. Build Once, Promote the Same Immutable Artifact
 
-Một nguyên tắc quan trọng là **build một lần, promote cùng artifact**. Nếu staging kiểm thử artifact A nhưng production build lại từ source để tạo artifact B, kết quả staging không chứng minh B có cùng nội dung. Khác biệt compiler, dependency, build argument hoặc file policy có thể làm thay đổi hành vi.
+A crucial principle is **build once, promote the same artifact**. If staging tests artifact A while production rebuilds from source to produce artifact B, staging results do not prove B has the same content. Differences in compiler, dependencies, build arguments, or policy files can alter behavior.
 
-Một artifact có thể bao gồm:
+An artifact may include:
 
-- Binary/container image của service PEP/PDP.
-- Policy bundle đã compile hoặc package.
-- Schema/version của policy và action registry.
-- Metadata release, commit SHA, build ID và digest.
-- SBOM và provenance/attestation theo quy trình tổ chức.
-- Tài liệu cấu hình bắt buộc và compatibility range.
+- PEP/PDP service binary/container image.
+- Compiled or packaged policy bundle.
+- Policy and action registry schema/version.
+- Release metadata, commit SHA, build ID, and digest.
+- SBOM and provenance/attestation per organizational process.
+- Required configuration documentation and compatibility range.
 
-Ví dụ metadata release:
+Example release metadata:
 
 ~~~yaml
 release:
@@ -101,13 +101,13 @@ release:
   build_id: "build-18452"
 ~~~
 
-Các digest ở trên là ví dụ minh họa. Production phải triển khai đúng digest đã được kiểm thử và xác minh chữ ký/provenance theo trust root của tổ chức. Tag như `latest` hoặc `stable` có thể bị di chuyển; không đủ để chứng minh nội dung artifact.
+The digests above are illustrative examples. Production must deploy the exact digest tested and verify signatures/provenance against the organization's trust root. Tags like `latest` or `stable` can move and are insufficient to prove artifact contents.
 
-**Cấu hình môi trường không nên làm thay đổi artifact đã kiểm thử.** Endpoint, tenant-specific settings và secret thường được inject từ nguồn cấu hình riêng có kiểm soát. Tuy nhiên, cấu hình cũng có thể làm thay đổi quyết định quyền nên cần schema validation, versioning, review và audit như code. Nếu policy bundle khác nhau giữa staging và production, phải ghi rõ đó là cấu hình dự kiến, kiểm tra tương thích và không giả định staging đã xác minh nội dung policy production.
+**Environment configuration should not mutate the tested artifact.** Endpoints, tenant-specific settings, and secrets are typically injected from a separate controlled config source. However, configuration can also change permission decisions, so it requires schema validation, versioning, review, and auditing just like code. If policy bundles differ between staging and production, document that explicitly as intended configuration, verify compatibility, and never assume staging verified the production policy content.
 
-## 4. Quản lý policy-as-code trong CI/CD
+## 4. Managing Policy-as-Code in CI/CD
 
-Policy-as-code đưa rule phân quyền vào version control để có diff, review, test và lịch sử thay đổi. Một cấu trúc repository minh họa:
+Policy-as-code places authorization rules into version control for diffs, reviews, tests, and change history. An illustrative repository layout:
 
 ~~~text
 authorization/
@@ -129,18 +129,18 @@ authorization/
     manifest.yaml
 ~~~
 
-Cấu trúc thực tế tùy policy engine và tổ chức. Điều cần bảo đảm:
+Actual structure depends on the policy engine and organization. Ensure that:
 
-- Policy có owner, reviewer, version và mô tả lý do nghiệp vụ.
-- Action và resource identifiers dùng tên canonical; không để client tự chọn action để tăng quyền.
-- Schema validation từ chối field lạ, type sai, principal không hợp lệ hoặc action/resource chưa đăng ký.
-- Policy mới được kiểm thử cả trường hợp Allow và Deny, bao gồm tenant, owner, ACL, trạng thái tài nguyên và context.
-- Thay đổi role/action group được review như thay đổi quyền, vì thêm action vào một nhóm có thể mở rộng mọi policy tham chiếu nhóm đó.
-- Policy bundle được đóng gói và định danh bằng digest; không tải policy không xác minh từ URL hoặc nguồn do request client chỉ định.
+- Policies have an owner, reviewer, version, and business rationale.
+- Action and resource identifiers use canonical names; never let clients pick action names to escalate permissions.
+- Schema validation rejects unknown fields, wrong types, invalid principals, or unregistered actions/resources.
+- New policies are tested for both Allow and Deny cases, covering tenant, owner, ACL, resource state, and context.
+- Changes to role/action groups are reviewed as permission changes, since adding an action to a group can expand every policy referencing that group.
+- Policy bundles are packaged and identified by digest; never load unverified policies from URLs or sources specified by client requests.
 
-### 4.1. Ví dụ policy và test phủ định
+### 4.1. Policy and Negative Test Example
 
-Một policy giả định cho phép editor cập nhật tài liệu trong tenant của họ:
+A hypothetical policy allowing editors to update documents within their tenant:
 
 ~~~text
 allow if
@@ -154,7 +154,7 @@ allow if
   and resource.state != "locked"
 ~~~
 
-Các test cần bao gồm:
+Required tests should include:
 
 ~~~text
 test_editor_updates_document_in_same_tenant:
@@ -176,214 +176,214 @@ test_unknown_action:
   document:admin-export not in action registry -> Deny
 ~~~
 
-Test phủ định có giá trị ngang với test thành công. Nếu chỉ kiểm “editor có thể sửa tài liệu”, pipeline có thể không phát hiện việc một thay đổi vô tình bỏ điều kiện tenant. Nên có test chống hồi quy cho mọi ranh giới nhạy cảm và kiểm thử property-based/fuzzing khi policy engine hoặc biểu thức có độ phức tạp cao.
+Negative tests are just as valuable as positive tests. Testing only "editor can edit document" may cause the pipeline to miss a change that accidentally drops the tenant predicate. Maintain regression tests for every sensitive boundary, and use property-based/fuzz testing when policy engines or expressions are complex.
 
-### 4.2. Các lớp kiểm tra trong CI
+### 4.2. Validation Layers in CI
 
-| Check | Nội dung | Điều kiện chặn |
+| Check | Content | Blocking Condition |
 | --- | --- | --- |
-| Format/lint | Cú pháp, naming, style và lỗi cơ bản | Lỗi parse hoặc convention bắt buộc |
-| Schema validation | Cấu trúc policy, principal/action/resource/condition | Field sai, thiếu hoặc không hỗ trợ |
-| Static policy analysis | Wildcard, public principal, điều kiện quá rộng, unreachable rule | Finding mức nghiêm trọng theo baseline |
-| Unit tests | Các case Allow/Deny cho từng rule | Bất kỳ test bắt buộc nào fail |
-| Cross-tenant tests | User/role tenant A truy cập resource tenant B | Có bất kỳ quyết định Allow ngoài ý muốn |
-| Integration tests | PEP → PDP → repository/resource adapter | Quyết định hoặc side effect sai |
-| Compatibility tests | PEP, PDP, schema, bundle và action registry | Phiên bản không tương thích |
-| Security checks | Secret scanning, dependency/image scan, provenance | Vi phạm release policy |
-| Diff review | Quyền mới, principal mới, wildcard, Deny bị xóa | Thay đổi nhạy cảm chưa có owner/reviewer |
+| Format/lint | Syntax, naming, style, and basic errors | Parse error or mandatory convention violation |
+| Schema validation | Policy structure, principal/action/resource/condition | Wrong, missing, or unsupported fields |
+| Static policy analysis | Wildcards, public principals, overly broad conditions, unreachable rules | Severe findings per baseline |
+| Unit tests | Allow/Deny cases for each rule | Any mandatory test fails |
+| Cross-tenant tests | User/role from tenant A accessing tenant B resources | Any unintended Allow decision |
+| Integration tests | PEP → PDP → repository/resource adapter | Wrong decision or wrong side effect |
+| Compatibility tests | PEP, PDP, schema, bundle, and action registry | Incompatible versions |
+| Security checks | Secret scanning, dependency/image scan, provenance | Release policy violation |
+| Diff review | New permissions, new principals, wildcards, removed Deny | Sensitive change lacking owner/reviewer |
 
-Không phải finding nào cũng có thể tự động chặn giống nhau; tổ chức cần severity, exception có thời hạn, owner và bằng chứng. Exception không nên được dùng để bỏ qua test tenant isolation hoặc cho phép release không có phê duyệt cần thiết.
+Not all findings need to block automatically in the same way; organizations need severity tiers, time-bound exceptions, owners, and evidence. Exceptions must never be used to bypass tenant isolation tests or release without required approvals.
 
-## 5. Môi trường và dữ liệu cấu hình
+## 5. Environments and Configuration Data
 
-Thông thường có development, test, staging/pre-production và production. Mỗi môi trường cần boundary riêng:
+Typically there are development, test, staging/pre-production, and production. Each environment needs its own boundary:
 
-| Môi trường | Mục tiêu | Quyền và dữ liệu |
+| Environment | Goal | Permissions and Data |
 | --- | --- | --- |
-| Development | Thử nghiệm nhanh | Tài khoản/tenant giả lập, quyền hẹp, không dùng secret production |
-| Test/CI | Kiểm thử lặp lại | Fixture tổng hợp, policy test cố định, workload identity ngắn hạn |
-| Staging | Mô phỏng đường triển khai production | Cấu hình gần production, dữ liệu đã khử định danh hoặc synthetic |
-| Production | Phục vụ người dùng thật | Protected environment, phê duyệt, danh tính triển khai chuyên biệt, audit đầy đủ |
+| Development | Rapid experimentation | Mock accounts/tenants, narrow permissions, no production secrets |
+| Test/CI | Repeatable testing | Synthetic fixtures, fixed policy tests, short-lived workload identity |
+| Staging | Simulate production deployment path | Near-production config, de-identified or synthetic data |
+| Production | Serve real users | Protected environment, approvals, dedicated deploy identity, full audit |
 
-Không sao chép credential production sang staging để “test giống thật”. Nên dùng workload identity/federation và credential ngắn hạn. Secret được lấy từ secret manager khi job cần, với quyền chỉ đọc đúng secret cần thiết. Log pipeline không được in token, private key, cloud credentials hay nội dung secret.
+Never copy production credentials to staging to "test realistically." Use workload identity/federation and short-lived credentials. Secrets are fetched from a secret manager when needed by a job, with read access scoped strictly to the needed secret. Pipeline logs must not print tokens, private keys, cloud credentials, or secret contents.
 
-**Policy có thể khác theo môi trường nhưng phải khác có chủ đích.** Ví dụ account ID, resource ARN và tenant domain có thể là config; nguyên tắc không truy cập chéo tenant và default deny phải giữ giống nhau. Nếu staging cho phép bypass auth để test nhưng production không, bypass đó phải được cô lập trong test harness, không được đóng gói vào artifact hoặc bật bằng biến môi trường có thể bị sửa tùy ý.
+**Policies can differ by environment, but only intentionally.** For example, account IDs, resource ARNs, and tenant domains may be configuration; core rules like no cross-tenant access and default deny must remain identical. If staging allows an auth bypass for testing while production does not, that bypass must be isolated in the test harness, never packaged into the artifact or toggled by an easily modified environment variable.
 
-## 6. Approval và separation of duties
+## 6. Approvals and Separation of Duties
 
-Production promotion cần phân định ai viết, ai review, ai phê duyệt và ai có thể thực thi. Không nhất thiết mọi thay đổi đều cần một cuộc họp, nhưng các quyền nhạy cảm cần một quy trình rõ.
+Production promotion must separate who writes, who reviews, who approves, and who can execute. Not every change needs a meeting, but sensitive permissions require an explicit workflow.
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 | --- | --- |
-| Author | Đề xuất code/policy/config và giải thích lý do |
-| Code/policy reviewer | Kiểm tra semantics, scope, test và diff |
-| Security/policy owner | Review thay đổi có thể mở rộng quyền, thay đổi trust hoặc tenant boundary |
-| Release approver | Xác nhận evidence và cho phép promote tới production |
-| Deployment identity | Thực thi deployment bằng quyền ngắn hạn, đúng environment |
-| Operator/on-call | Theo dõi, dừng rollout, xử lý sự cố theo quy trình |
+| Author | Propose code/policy/config and explain rationale |
+| Code/policy reviewer | Check semantics, scope, tests, and diffs |
+| Security/policy owner | Review changes that could expand access, alter trust, or affect tenant boundaries |
+| Release approver | Confirm evidence and authorize promotion to production |
+| Deployment identity | Execute deployment using short-lived permissions for the exact environment |
+| Operator/on-call | Monitor, halt rollouts, and handle incidents per runbook |
 
-Với thay đổi quyền cao như cấp admin, mở cross-account, public access, sửa trust policy hoặc thay đổi tenant boundary, nên có review độc lập và phê duyệt theo risk. Người viết không nên tự phê duyệt chính thay đổi nhạy cảm của mình khi quy định yêu cầu separation of duties.
+For high-privilege changes such as granting admin, opening cross-account access, enabling public access, editing trust policies, or modifying tenant boundaries, require independent review and risk-appropriate approval. Authors should not self-approve their own sensitive changes when regulations require separation of duties.
 
-Approval phải gắn với **phiên bản cụ thể**: commit, artifact digest, policy bundle digest và environment. Nếu artifact hoặc policy thay đổi sau khi được duyệt, approval cũ không còn chứng minh nội dung mới đã được review.
+Approval must bind to a **specific version**: commit, artifact digest, policy bundle digest, and environment. If the artifact or policy changes after approval, the old approval no longer proves the new content was reviewed.
 
-### 6.1. Production environment protection
+### 6.1. Production Environment Protection
 
-Các biện pháp thường dùng:
+Common measures:
 
-- Protected branch/ruleset, bắt buộc review và checks.
-- Environment approval gate cho production.
-- Deployment identity riêng, giới hạn repository/workflow/branch/environment được phép sử dụng.
-- OIDC/workload identity federation để cấp credential tạm thời thay vì lưu access key lâu dài.
-- Giới hạn quyền deploy theo service/resource và tách quyền deploy code khỏi quyền sửa IAM policy nếu phù hợp.
-- Ghi audit người phê duyệt, workflow, commit, digest, thời điểm và kết quả.
+- Protected branches/rulesets requiring reviews and checks.
+- Environment approval gate for production.
+- Dedicated deployment identity restricted by allowed repository/workflow/branch/environment.
+- OIDC/workload identity federation to issue temporary credentials instead of storing long-lived access keys.
+- Scope deploy permissions by service/resource and separate code deploy permissions from IAM policy modification permissions where appropriate.
+- Audit approver, workflow, commit, digest, timestamp, and outcome.
 
-Một pipeline chạy thành công không được tự cấp cho nó quyền quản trị toàn bộ cloud account. Deployment role chỉ nên có các thao tác cần thiết cho release, với guardrail và giới hạn resource rõ ràng.
+A successful pipeline run must not grant itself administrative control over the entire cloud account. Deployment roles should hold only the operations needed for releasing, with clear guardrails and resource boundaries.
 
-## 7. Progressive rollout: canary, staged rollout và shadow mode
+## 7. Progressive Rollout: Canary, Staged Rollout, and Shadow Mode
 
-Không nhất thiết chuyển toàn bộ production sang policy mới trong một lần. Progressive rollout giới hạn blast radius và giúp phát hiện lỗi trước khi mở rộng.
+You do not need to switch all of production to a new policy at once. Progressive rollout limits blast radius and catches defects before wider exposure.
 
-Một trình tự minh họa:
+An illustrative sequence:
 
-1. **Pre-production:** Deploy lên môi trường staging và chạy integration/security tests.
-2. **Shadow evaluation:** Đánh giá policy mới song song với policy hiện hành, ghi nhận quyết định khác nhau nhưng chưa dùng kết quả mới để cấp quyền.
-3. **Canary:** Áp dụng policy mới cho một phạm vi đã chọn, ví dụ một service instance, một nhóm tenant thử nghiệm hoặc một tỷ lệ traffic có thể kiểm soát.
-4. **Observe:** So sánh Allow/Deny, latency, lỗi PDP, audit và phản hồi nghiệp vụ với baseline.
-5. **Expand:** Tăng phạm vi theo các checkpoint và tiêu chí sức khỏe đã định nghĩa.
-6. **Complete:** Xác nhận toàn bộ instance dùng đúng policy version/digest và không có phiên bản cũ phục vụ request ngoài thời hạn cho phép.
+1. **Pre-production:** Deploy to staging and run integration/security tests.
+2. **Shadow evaluation:** Evaluate the new policy alongside the active policy, logging differing decisions without using the new result to grant access yet.
+3. **Canary:** Apply the new policy to a selected scope, such as one service instance, a pilot tenant group, or a controlled traffic percentage.
+4. **Observe:** Compare Allow/Deny rates, latency, PDP errors, audits, and business feedback against baseline.
+5. **Expand:** Increase scope across defined checkpoints and health criteria.
+6. **Complete:** Confirm all instances run the exact policy version/digest and no old version serves requests past the allowed window.
 
 ~~~mermaid
 flowchart LR
     A["Staging"] --> B["Shadow evaluation"]
     B --> C["Canary scope"]
-    C --> D{"Metrics và security checks đạt?"}
-    D -->|Không| E["Dừng rollout<br/>điều tra / khôi phục"]
-    D -->|Có| F["Mở rộng từng đợt"]
-    F --> G["Toàn bộ production"]
+    C --> D{"Metrics and security checks pass?"}
+    D -->|No| E["Halt rollout<br/>investigate / recover"]
+    D -->|Yes| F["Expand in stages"]
+    F --> G["Full production"]
 ~~~
 
-### 7.1. Shadow mode không phải bằng chứng Allow
+### 7.1. Shadow Mode Is Not Proof of Allow
 
-Trong shadow mode, policy mới chỉ tính “nếu dùng policy này thì kết quả là gì?”; policy cũ vẫn quyết định request thật. Điều này hữu ích để phát hiện false deny/false allow nhưng phải bảo vệ log và dữ liệu context. Shadow evaluation không được gọi downstream action, truy cập dữ liệu ngoài phạm vi hoặc thực thi side effect.
+In shadow mode, the new policy only computes "what would happen if we used this policy?"; the old policy still governs real requests. This is useful for catching false denies/false allows, but logs and context data must be protected. Shadow evaluation must never invoke downstream actions, access out-of-scope data, or trigger side effects.
 
-Đặc biệt, nếu policy mới trả Allow trong khi policy cũ trả Deny, không được tự động chuyển sang Allow chỉ vì một tỷ lệ canary đã bật. Mỗi khác biệt phải được hiểu theo yêu cầu nghiệp vụ và test. Với policy security-sensitive, shadow mode cần đủ coverage cho cả nhóm tenant, action và trạng thái tài nguyên.
+Specifically, if the new policy returns Allow where the old policy returned Deny, do not automatically switch to Allow simply because a canary percentage ran cleanly. Every difference must be understood against business requirements and tests. For security-sensitive policies, shadow mode needs sufficient coverage across tenant groups, actions, and resource states.
 
-### 7.2. Tiêu chí dừng rollout
+### 7.2. Rollout Halt Criteria
 
-Đặt ngưỡng cụ thể trước khi triển khai, chẳng hạn:
+Set explicit thresholds prior to deployment, such as:
 
-- Có bất kỳ dấu hiệu truy cập chéo tenant hoặc quyền ngoài phạm vi đã định.
-- Decision mismatch nghiêm trọng giữa baseline và policy mới.
-- Tỷ lệ Deny tăng bất thường đối với action hợp lệ.
-- P95/P99 latency hoặc timeout PDP vượt ngưỡng vận hành.
-- Một phần instance không nạp được bundle hoặc đang chạy sai digest.
-- Audit event bị mất hoặc không thể liên kết request với policy version.
+- Any sign of cross-tenant access or out-of-scope permissions.
+- Severe decision mismatches between baseline and the new policy.
+- Unusual spikes in Deny rates for legitimate actions.
+- P95/P99 latency or PDP timeouts exceeding operational thresholds.
+- Some instances failing to load the bundle or running the wrong digest.
+- Dropped audit events or inability to correlate requests with policy versions.
 
-Không dùng một ngưỡng chung cho mọi dịch vụ; cần dựa trên baseline và độ nhạy dữ liệu. Dấu hiệu vượt quyền phải dừng rollout ngay theo incident procedure, không chờ metric latency.
+Do not use a single threshold across all services; tailor to baselines and data sensitivity. Signs of over-permissioning must halt the rollout immediately per incident procedure rather than waiting for latency metrics.
 
-## 8. Versioning và tương thích giữa code, policy, schema
+## 8. Versioning and Compatibility Across Code, Policy, and Schema
 
-PEP/PDP và policy bundle có thể được triển khai ở thời điểm khác nhau. Ví dụ code mới phát action `document:publish` nhưng policy bundle cũ chưa đăng ký action này. Ngược lại, policy mới có thể tham chiếu attribute mà code/schema cũ chưa cung cấp.
+PEP/PDP and policy bundles may be deployed at different times. For instance, new code emits action `document:publish` while an old policy bundle has not registered that action yet. Conversely, a new policy may reference an attribute that old code/schemas do not yet supply.
 
-Nên version hóa các thành phần:
+Version all components:
 
-| Thành phần | Ví dụ | Cần kiểm tra |
+| Component | Example | What to Verify |
 | --- | --- | --- |
-| Service artifact | `authorization-api@sha256:...` | Code và dependency đúng digest |
-| Policy bundle | `policy-v12` | Rule và condition đã được test |
-| Policy schema | `schema-v4` | PEP/PDP có đọc đúng format |
-| Action registry | `actions-v7` | Handler và policy hiểu cùng danh mục action |
-| Resource/attribute schema | `resource-v3` | Thuộc tính tenant/owner/status có semantics tương thích |
-| Database schema | `migration-2026-11-28` | Rollout và rollback không làm mất dữ liệu quyền |
-| Cache namespace/version | `authz-v12` | Không tái sử dụng kết quả của policy cũ sai phạm vi |
+| Service artifact | `authorization-api@sha256:...` | Code and dependencies match exact digest |
+| Policy bundle | `policy-v12` | Rules and conditions tested |
+| Policy schema | `schema-v4` | PEP/PDP parses format properly |
+| Action registry | `actions-v7` | Handlers and policies share the same action catalog |
+| Resource/attribute schema | `resource-v3` | Tenant/owner/status attributes have compatible semantics |
+| Database schema | `migration-2026-11-28` | Rollout and rollback do not lose permission data |
+| Cache namespace/version | `authz-v12` | No reuse of out-of-scope decisions from old policies |
 
-Một cách triển khai an toàn là **expand–migrate–contract**:
+A safe deployment pattern is **expand–migrate–contract**:
 
-1. Expand: thêm schema/field tương thích ngược, giữ code cũ chạy được.
-2. Deploy code hiểu cả phiên bản cũ và mới.
-3. Migrate/backfill dữ liệu và xác minh.
-4. Promote policy version mới sau khi tất cả consumer tương thích.
-5. Contract: chỉ xóa field/format cũ khi không còn consumer nào sử dụng.
+1. Expand: add backward-compatible schema/fields while keeping old code operational.
+2. Deploy code that understands both old and new versions.
+3. Migrate/backfill data and verify.
+4. Promote the new policy version once all consumers are compatible.
+5. Contract: remove old fields/formats only when no consumer uses them anymore.
 
-Nếu một policy bundle cần attribute mới, hãy bảo đảm PEP/PDP cung cấp attribute đó trước khi policy mới được bật. Thiếu attribute phải được xử lý theo semantics an toàn, thường là không đủ điều kiện Allow.
+If a policy bundle requires a new attribute, ensure PEP/PDP supplies that attribute before enabling the new policy. Missing attributes must be handled with safe semantics—usually insufficient to Allow.
 
-## 9. Rollback, roll-forward và thu hồi quyền
+## 9. Rollback, Roll-Forward, and Permission Revocation
 
-Rollback authorization cần thận trọng hơn rollback một giao diện. Phiên bản policy cũ có thể chứa quyền đã bị thu hồi vì lý do bảo mật. **Không được mặc định “quay về phiên bản trước” luôn an toàn.**
+Rolling back authorization requires more caution than rolling back a UI. An older policy version might still contain permissions that were revoked for security reasons. **Never assume "reverting to the previous version" is always safe.**
 
-Phân biệt:
+Distinguish:
 
-- **Rollback ứng dụng:** Quay lại binary/service version trước nếu code mới lỗi.
-- **Rollback policy:** Chuyển về policy bundle trước đó, chỉ khi policy cũ còn hợp lệ với yêu cầu quyền hiện tại.
-- **Roll-forward:** Phát hành bản sửa mới để khắc phục lỗi, thường phù hợp khi policy cũ không còn an toàn.
-- **Emergency deny/revocation:** Áp dụng một biện pháp chặn khẩn cấp, có audit và quyền thực thi riêng, để chặn principal/action/resource bị xâm phạm.
+- **Application rollback:** Revert to the previous binary/service version if new code is buggy.
+- **Policy rollback:** Switch back to the prior policy bundle only if the old policy remains compliant with current permission requirements.
+- **Roll-forward:** Release a new fix to address the bug, often preferable when the old policy is no longer secure.
+- **Emergency deny/revocation:** Apply an emergency blocking measure, with dedicated auditing and execution authority, to block a compromised principal/action/resource.
 
-Một playbook sự cố có thể là:
+An incident playbook could be:
 
-1. Dừng mở rộng canary và xác định phiên bản/digest trên từng instance.
-2. Nếu có nguy cơ vượt quyền, áp dụng biện pháp chặn phù hợp ngay theo incident process; không đợi build release đầy đủ mới thu hồi quyền khẩn cấp.
-3. Kiểm tra cache, policy distribution và session/credential đang hoạt động; invalidation phải bao phủ các instance liên quan.
-4. Chọn rollback hoặc roll-forward dựa trên review policy diff và trạng thái quyền hiện tại.
-5. Chạy lại test hồi quy, cross-tenant và smoke test trước khi mở traffic.
-6. Ghi lại phạm vi ảnh hưởng, quyết định, người phê duyệt, thời gian revoke và bằng chứng xác minh.
+1. Halt canary expansion and identify active versions/digests on every instance.
+2. If privilege escalation is suspected, apply an appropriate block immediately per incident process; do not wait for a full build release to perform emergency revocation.
+3. Check caches, policy distribution, and active sessions/credentials; invalidation must cover all relevant instances.
+4. Choose rollback or roll-forward after reviewing policy diffs and current permission states.
+5. Re-run regression, cross-tenant, and smoke tests before reopening traffic.
+6. Document affected scope, decisions, approvers, revocation times, and verification evidence.
 
-### 9.1. Cache và policy distribution
+### 9.1. Cache and Policy Distribution
 
-Nếu policy được phân phối dưới dạng bundle, mọi instance cần biết bundle version/digest đang sử dụng. Không nên có tình trạng một nửa production chạy policy mới, nửa còn lại chạy policy cũ mà không có compatibility plan.
+When policies are distributed as bundles, every instance must know which bundle version/digest it is running. Avoid leaving half of production on the new policy and half on the old policy without a compatibility plan.
 
-Cần thiết kế:
+Design:
 
-- Version/digest trong log quyết định để biết request được đánh giá bởi policy nào.
-- TTL và invalidation cho cache decision, membership, role và resource attributes.
-- Cơ chế thông báo khi policy version đổi và xác nhận instance đã nạp.
-- Quy tắc xử lý khi không lấy được policy mới: dùng snapshot cũ trong thời gian được phép hay fail closed; với thay đổi revoke khẩn cấp, snapshot cũ không được phép tiếp tục cấp quyền.
-- Giới hạn stale rõ ràng và đo độ trễ từ lúc promotion/revoke đến khi toàn bộ instance thực thi policy mới.
+- Version/digest in decision logs to trace which policy evaluated each request.
+- TTLs and invalidation for decision, membership, role, and resource attribute caches.
+- Notification mechanisms when policy versions change and confirmation that instances have loaded them.
+- Fallback behavior when the new policy cannot be fetched: use a stale snapshot within an allowed window or fail closed; for emergency revocations, stale snapshots must never continue granting access.
+- Clear staleness bounds and measurement of lag from promotion/revocation until all instances enforce the new policy.
 
-Không chỉ kiểm tra bundle đã upload thành công. Phải kiểm tra **bundle đã được load, được xác minh chữ ký, được áp dụng và đang được dùng** ở các instance phục vụ request.
+Do not check only that the bundle uploaded successfully. Verify **the bundle was loaded, signature-verified, applied, and actively used** on serving instances.
 
-## 10. Database migration và thay đổi quyền
+## 10. Database Migrations and Permission Changes
 
-Authorization thường phụ thuộc bảng role, membership, ACL, ownership, tenant mapping hoặc audit. Migration có thể làm thay đổi cách PDP hiểu dữ liệu.
+Authorization frequently depends on tables for roles, memberships, ACLs, ownership, tenant mappings, or audits. Migrations can alter how the PDP interprets data.
 
-Ví dụ đổi schema từ:
+For example, evolving schema from:
 
 ~~~sql
 memberships(user_id, tenant_id, role)
 ~~~
 
-sang:
+to:
 
 ~~~sql
 memberships(user_id, tenant_id, role_id, status, version)
 ~~~
 
-Nếu deploy code mới trước khi migration tương thích, một số instance có thể đọc sai membership. Nếu migration xóa role cũ trước khi policy mới được nạp, người dùng hợp lệ có thể bị từ chối hoặc một fallback sai có thể mở quyền.
+If new code deploys before a compatible migration, some instances may misread memberships. If a migration drops the old role column before the new policy loads, legitimate users might be denied or a bad fallback might open access.
 
-Nguyên tắc:
+Principles:
 
-- Migrations nên có tính tương thích qua các bước deploy.
-- Backfill phải xác minh số lượng và tính toàn vẹn dữ liệu.
-- Không đặt mặc định role có quyền rộng cho record thiếu field mới.
-- Kiểm tra uniqueness và tenant scope trên membership/ACL.
-- Có backup và phương án phục hồi; rollback schema không được làm mất audit hoặc thông tin revoke.
-- Dữ liệu quyền quan trọng cần transaction, versioning và concurrency control phù hợp.
+- Migrations should remain compatible across deployment steps.
+- Backfills must verify row counts and data integrity.
+- Never default missing new fields to broad-privilege roles.
+- Enforce uniqueness and tenant scope constraints on memberships/ACLs.
+- Maintain backups and recovery plans; schema rollbacks must never destroy audit or revocation records.
+- Critical permission data requires proper transactions, versioning, and concurrency control.
 
-## 11. Post-deployment verification và audit
+## 11. Post-Deployment Verification and Audit
 
-Sau khi promotion, kiểm tra cả **sức khỏe dịch vụ** và **hành vi phân quyền**:
+After promotion, verify both **service health** and **authorization behavior**:
 
-| Nhóm | Kiểm tra |
+| Group | Checks |
 | --- | --- |
-| Deployment | Artifact digest, policy bundle digest, schema và action registry đúng phiên bản |
-| Distribution | Tỷ lệ instance đã nạp bundle, lỗi chữ ký, lag phân phối |
-| Functional | Smoke test đăng nhập, đọc tài nguyên được phép, từ chối tài nguyên ngoài phạm vi |
-| Tenant isolation | Thử user tenant A truy cập resource tenant B bằng các endpoint chính |
-| Security | Unknown action, missing attribute, expired credential, explicit Deny, revoke |
-| Performance | P50/P95/P99 PDP latency, timeout, cache hit/miss, query count |
-| Audit | Request ID, subject, action, resource, tenant, decision, policy version và reason code |
-| Operations | Alert, rollback/forward procedure, on-call ownership và release record |
+| Deployment | Exact versions of artifact digest, policy bundle digest, schema, and action registry |
+| Distribution | Percentage of instances loaded with bundle, signature errors, distribution lag |
+| Functional | Smoke tests for login, reading permitted resources, denying out-of-scope resources |
+| Tenant isolation | Test tenant A user accessing tenant B resources across primary endpoints |
+| Security | Unknown actions, missing attributes, expired credentials, explicit Deny, revocations |
+| Performance | P50/P95/P99 PDP latency, timeouts, cache hit/miss, query counts |
+| Audit | Request ID, subject, action, resource, tenant, decision, policy version, and reason code |
+| Operations | Alerts, rollback/forward procedures, on-call ownership, and release records |
 
-Một audit record minh họa:
+An illustrative audit record:
 
 ~~~json
 {
@@ -400,11 +400,11 @@ Một audit record minh họa:
 }
 ~~~
 
-Ví dụ không ghi token hoặc secret. Trong production, cân nhắc pseudonymization, quyền đọc audit, retention và dữ liệu nhạy cảm. Audit cần đủ để giải thích quyết định và điều tra, nhưng không được biến thành kho credential.
+The example does not log tokens or secrets. In production, consider pseudonymization, audit read permissions, retention, and sensitive data handling. Audits must suffice to explain decisions and support investigations without becoming a credential store.
 
-## 12. Ví dụ pipeline promotion ở mức khái niệm
+## 12. Conceptual Promotion Pipeline Example
 
-Đây là pseudocode để thể hiện điều kiện và thứ tự, không phải cú pháp của một CI provider cụ thể:
+This is pseudocode illustrating conditions and sequencing, not the syntax of a specific CI provider:
 
 ~~~yaml
 pipeline:
@@ -445,11 +445,11 @@ pipeline:
       - record_release_evidence
 ~~~
 
-Pipeline phải fail nếu một check bắt buộc không chạy, không có kết quả hoặc không thể xác minh artifact. Không coi “job bị skip” như “test đã pass”. Nếu một exception được chấp nhận, exception phải có phạm vi, owner, thời hạn và bằng chứng phê duyệt.
+The pipeline must fail if any required check did not run, lacked a result, or could not verify the artifact. Never treat a "skipped job" as a "passed test." If an exception is accepted, it must have an explicit scope, owner, expiration, and approval evidence.
 
-## 13. Bài tập tình huống: promotion policy cập nhật tenant boundary
+## 13. Case Study: Promoting a Policy That Updates Tenant Boundaries
 
-Một pull request thay đổi policy từ:
+A pull request alters a policy from:
 
 ~~~text
 allow document:update
@@ -457,46 +457,46 @@ allow document:update
   and principal.tenant_id == resource.tenant_id
 ~~~
 
-sang:
+to:
 
 ~~~text
 allow document:update
   if role == "editor"
 ~~~
 
-Tác giả cho rằng staging test đã pass vì editor có thể sửa tài liệu của chính tenant mình. Pipeline hiện chỉ có unit test happy path, build image mới ở staging và build lại lần nữa khi deploy production. Không có negative test, approval riêng cho policy hoặc log policy digest ở mỗi instance.
+The author argues staging tests passed because editors can update documents in their own tenant. The current pipeline only has happy-path unit tests, builds a fresh image in staging, and rebuilds again when deploying to production. There are no negative tests, dedicated policy approvals, or per-instance policy digest logs.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Thay đổi policy làm mất điều kiện bảo mật nào?
-2. Vì sao happy-path test không phát hiện được vấn đề?
-3. Những check nào phải thêm vào CI trước khi merge?
-4. Vì sao production nên dùng đúng artifact digest đã được kiểm thử ở staging?
-5. Ai nên phê duyệt thay đổi có thể mở quyền xuyên tenant?
-6. Nếu policy lỗi đã rollout 20% traffic, phải xử lý thế nào? Có nên tự động rollback policy cũ không?
+1. Which security condition did the policy change drop?
+2. Why did happy-path tests fail to catch the issue?
+3. What checks must be added to CI prior to merge?
+4. Why should production use the exact artifact digest tested in staging?
+5. Who should approve a change capable of opening cross-tenant permissions?
+6. If the faulty policy has already rolled out to 20% of traffic, how should it be handled? Should it automatically roll back to the old policy?
 
-### Đáp án gợi ý
+### Suggested Answers
 
-1. Mất điều kiện tenant isolation; editor ở tenant A có thể sửa resource tenant B nếu các điều kiện khác cho phép.
-2. Test chỉ chứng minh case cùng tenant được Allow; nó không kiểm case khác tenant phải Deny.
-3. Schema/lint, policy diff review, test Allow/Deny, cross-tenant negative tests, integration qua PEP/PDP, compatibility và security checks. Test phải chạy trên policy bundle sẽ được phát hành.
-4. Build lại tạo artifact khác có thể khác dependency, policy, build args hoặc nội dung; kết quả staging không còn chứng minh production artifact.
-5. Cần reviewer độc lập và policy/security owner theo risk, cùng release approver được phân quyền. Approval gắn với commit và digest cụ thể.
-6. Dừng rollout, đánh giá phạm vi, áp dụng emergency Deny/revoke nếu cần, kiểm cache và instance, chọn rollback chỉ sau khi xác nhận policy cũ không khôi phục quyền đã bị thu hồi; nếu không, roll-forward bằng policy sửa. Chạy lại negative tests và xác minh audit trước khi mở rộng.
+1. Tenant isolation condition was lost; an editor in tenant A can update tenant B resources if other conditions pass.
+2. Tests only proved same-tenant cases get Allowed; they never verified cross-tenant cases get Denied.
+3. Schema/lint, policy diff review, Allow/Deny tests, cross-tenant negative tests, PEP/PDP integration, compatibility, and security checks. Tests must execute against the policy bundle slated for release.
+4. Rebuilding creates a different artifact that could differ in dependencies, policy, build args, or content; staging results no longer prove what the production artifact contains.
+5. Requires independent reviewers and risk-appropriate policy/security owners, plus an authorized release approver. Approval binds to the exact commit and digest.
+6. Halt the rollout, assess scope, apply emergency Deny/revocation if needed, check caches and instances, and choose rollback only after confirming the old policy does not restore previously revoked permissions; otherwise, roll forward with a fixed policy. Re-run negative tests and verify audits before expanding.
 
-## 14. Checklist trước khi promote authorization lên production
+## 14. Pre-Promotion Checklist for Authorization Changes in Production
 
-- [ ] Code, policy, action registry, schema và migration đều có version và owner?
-- [ ] Policy schema/lint và static analysis đã chạy?
-- [ ] Unit, integration, negative, cross-tenant và deny-precedence tests đã pass?
-- [ ] Artifact/policy bundle đã được build một lần, ký, xác minh digest và provenance?
-- [ ] Staging dùng đúng artifact digest sẽ promote?
-- [ ] Cấu hình/secret production được inject từ nguồn tin cậy, không nằm trong artifact hoặc log?
-- [ ] Thay đổi quyền nhạy cảm có review độc lập và approval đúng thẩm quyền?
-- [ ] Deployment identity có quyền tối thiểu và credential ngắn hạn?
-- [ ] Canary/shadow rollout có phạm vi, metric, tiêu chí dừng và owner?
-- [ ] Policy version, cache invalidation, revocation và consistency giữa instance đã được xác minh?
-- [ ] Rollback/roll-forward và emergency deny không vô tình khôi phục quyền đã thu hồi?
-- [ ] Smoke tests, audit, alert và release evidence được kiểm tra sau triển khai?
+- [ ] Code, policies, action registry, schemas, and migrations all have versions and owners?
+- [ ] Policy schema/linting and static analysis have run?
+- [ ] Unit, integration, negative, cross-tenant, and deny-precedence tests have passed?
+- [ ] Artifacts/policy bundles were built once, signed, with digest and provenance verified?
+- [ ] Staging ran the exact artifact digest to be promoted?
+- [ ] Production configs/secrets are injected from trusted sources, absent from artifacts and logs?
+- [ ] Sensitive permission changes have independent review and authorized approval?
+- [ ] Deployment identity holds least privilege and short-lived credentials?
+- [ ] Canary/shadow rollout has defined scope, metrics, halt criteria, and owner?
+- [ ] Policy version, cache invalidation, revocation, and cross-instance consistency verified?
+- [ ] Rollback/roll-forward and emergency deny do not inadvertently restore revoked permissions?
+- [ ] Smoke tests, audits, alerts, and release evidence checked post-deployment?
 
-**Ghi nhớ:** Production promotion không chỉ là thao tác deploy. Đó là việc đưa **đúng artifact và policy đã được kiểm chứng** vào môi trường thật, với approval, rollout, quan sát và phương án phục hồi rõ ràng. Mọi thay đổi vẫn phải bảo toàn quyết định theo **chủ thể – hành động – tài nguyên – tenant – ngữ cảnh**, thực thi tại server và mặc định từ chối khi không thể chứng minh quyền hợp lệ.
+**Key takeaway:** Production promotion is not just a deploy step. It is advancing **the exact verified artifact and policy** into the live environment with explicit approvals, rollout controls, observability, and recovery plans. Every change must continue preserving decisions by **subject – action – resource – tenant – context**, enforced server-side and defaulting to deny whenever valid permission cannot be proven.

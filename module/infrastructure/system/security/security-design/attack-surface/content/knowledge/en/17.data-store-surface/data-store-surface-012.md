@@ -1,54 +1,54 @@
 # Migration tool
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Giải thích vai trò của migration tool trong thay đổi schema và di chuyển dữ liệu giữa các data store.
-- Xác định migration runner, migration script, changelog, metadata table, connection credential và pipeline là các thành phần của attack surface.
-- Phân biệt schema migration, data migration, ETL, replication và change data capture (CDC).
-- Đánh giá rủi ro khi migration tool chạy với quyền database hoặc cloud quá rộng.
-- Bảo vệ tính toàn vẹn và nguồn gốc của migration artifact, kiểm soát thứ tự, checksum, version và phê duyệt.
-- Thiết kế source/target isolation, secret handling, network policy và execution identity theo least privilege.
-- Lập kế hoạch migration có kiểm tra trước, backup, expand-contract, validation và rollback/recovery.
-- Kiểm thử migration về bảo mật, dữ liệu, tương thích và khả năng phục hồi trong phạm vi được phê duyệt.
-- Giám sát migration job, phát hiện thay đổi bất thường và ứng phó khi migration tool hoặc credential bị xâm nhập.
+- Explain the role of migration tools in schema changes and moving data across data stores.
+- Identify migration runners, migration scripts, changelogs, metadata tables, connection credentials, and pipelines as attack surface components.
+- Distinguish schema migration, data migration, ETL, replication, and change data capture (CDC).
+- Assess risks when migration tools execute with overly broad database or cloud privileges.
+- Protect integrity and provenance of migration artifacts, controlling ordering, checksums, versions, and approvals.
+- Design source/target isolation, secret handling, network policies, and least-privilege execution identities.
+- Plan migrations with preflight checks, backups, expand-contract, validation, and rollback/recovery.
+- Test migrations for security, data integrity, compatibility, and recoverability within approved scope.
+- Monitor migration jobs, detect anomalous changes, and respond when migration tools or credentials are compromised.
 
-## 1. Migration tool là gì?
+## 1. What is a migration tool?
 
-**Migration tool** là công cụ hoặc thành phần tự động hóa việc thay đổi cấu trúc data store hoặc chuyển dữ liệu từ nguồn này sang đích khác. Công cụ có thể quản lý phiên bản schema, chạy DDL/DML, chuyển đổi dữ liệu, đồng bộ thay đổi hoặc điều phối quá trình chuyển đổi giữa database, warehouse, object storage và hệ thống khác.
+A **migration tool** is a tool or component that automates modifying data store structures or moving data from a source to a target. Tools may manage schema versions, run DDL/DML, transform data, synchronize changes, or orchestrate transitions across databases, warehouses, object storage, and other systems.
 
-Các công cụ phổ biến có thể thuộc những nhóm như:
+Common tools fall into categories such as:
 
-- Schema migration: Flyway, Liquibase, Alembic, Entity Framework migrations, Prisma Migrate và công cụ tương đương.
-- Data migration/ETL: pipeline trích xuất, biến đổi và nạp dữ liệu.
-- Replication/CDC: công cụ đọc transaction log hoặc change stream để đồng bộ dữ liệu.
-- Cloud migration service: dịch vụ chuyển database, storage hoặc workload giữa môi trường.
-- Custom migration runner: script hoặc job nội bộ chạy SQL, code hoặc tác vụ chuyển đổi.
+- Schema migration: Flyway, Liquibase, Alembic, Entity Framework migrations, Prisma Migrate, and equivalents.
+- Data migration/ETL: pipelines extracting, transforming, and loading data.
+- Replication/CDC: tools reading transaction logs or change streams to synchronize data.
+- Cloud migration services: managed services moving databases, storage, or workloads across environments.
+- Custom migration runners: internal scripts or jobs running SQL, code, or conversion tasks.
 
-Migration tool thường có quyền đọc hoặc ghi lượng dữ liệu lớn, thay đổi schema và đôi khi tạo/xóa database object. Nó có thể chạy bằng credential đặc quyền trong môi trường production. Vì vậy, migration tool là một phần quan trọng của **data-store attack surface** và cần được quản lý như một workload có quyền cao.
+Migration tools typically hold rights to read or write large datasets, alter schemas, and sometimes create/drop database objects. They often execute with privileged credentials in production. Consequently, migration tools are a key part of the **data-store attack surface** and must be governed as high-privilege workloads.
 
-### 1.1. Vì sao migration tool nhạy cảm?
+### 1.1. Why Are Migration Tools Sensitive?
 
-Một migration có thể:
+A migration can:
 
-- Thay đổi bảng, cột, index, constraint, role hoặc permission.
-- Đọc, sao chép, biến đổi và ghi lại dữ liệu nhạy cảm.
-- Chuyển dữ liệu giữa account, region, cloud provider hoặc tenant.
-- Tạo tài khoản, credential hoặc database object mới.
-- Xóa hoặc ghi đè dữ liệu nếu script sai hoặc bị sửa.
-- Làm gián đoạn ứng dụng khi lock, scan hoặc rewrite bảng lớn.
-- Bỏ qua lớp authorization của ứng dụng vì chạy trực tiếp bằng database identity.
+- Modify tables, columns, indexes, constraints, roles, or permissions.
+- Read, copy, transform, and rewrite sensitive data.
+- Move data across accounts, regions, cloud providers, or tenants.
+- Create new accounts, credentials, or database objects.
+- Delete or overwrite data if scripts are flawed or tampered with.
+- Disrupt applications when locking, scanning, or rewriting large tables.
+- Bypass application-layer authorization by running directly under a database identity.
 
-Migration tool có thể trở thành đường tấn công nếu script, pipeline, secret, runner hoặc target database bị kiểm soát trái phép.
+Migration tools become attack paths if scripts, pipelines, secrets, runners, or target databases are controlled without authorization.
 
-### 1.2. Phạm vi bài học
+### 1.2. Lesson Scope
 
-Bài học tập trung vào bảo vệ công cụ và quy trình migration của data store: schema migration, data migration, ETL/CDC và database cutover. Các nguyên tắc áp dụng cho cả công cụ thương mại, mã nguồn mở và script tự phát triển.
+This lesson focuses on securing tools and workflows for data-store migrations: schema migrations, data migrations, ETL/CDC, and database cutovers. Principles apply equally to commercial, open-source, and custom tools.
 
-## 2. Migration flow và trust boundary
+## 2. Migration flow and trust boundaries
 
-Một luồng migration thường có các thành phần:
+A typical migration flow includes these components:
 
 ~~~text
 Developer / Data owner
@@ -80,579 +80,578 @@ Target database / storage
 Validation + application cutover
 ~~~
 
-Mỗi mũi tên là một trust boundary cần xác định danh tính, quyền, dữ liệu và bằng chứng kiểm soát.
+Every arrow is a trust boundary requiring clear identities, privileges, data scope, and control evidence.
 
-### 2.1. Trust boundary cần rà soát
+### 2.1. Trust Boundaries to Review
 
-- Developer và repository.
-- Pull request, reviewer và branch protection.
-- CI runner, build artifact và release system.
-- Migration orchestrator và runtime job.
-- Secret manager và credential provider.
-- Source database, replica hoặc object storage.
-- Network path giữa source, runner và target.
-- Target database, schema và cloud account.
-- Application cutover, DNS và downstream consumer.
-- Backup, audit log và nơi lưu kết quả migration.
+- Developers and repositories.
+- Pull requests, reviewers, and branch protection.
+- CI runners, build artifacts, and release systems.
+- Migration orchestrators and runtime jobs.
+- Secret managers and credential providers.
+- Source databases, replicas, or object storage.
+- Network paths among source, runner, and target.
+- Target databases, schemas, and cloud accounts.
+- Application cutovers, DNS, and downstream consumers.
+- Backups, audit logs, and migration result stores.
 
-### 2.2. Câu hỏi threat modeling
+### 2.2. Threat Modeling Questions
 
-- Ai có quyền tạo, sửa, approve và chạy migration?
-- Migration runner dùng identity nào và có quyền gì?
-- Có thể chạy migration thủ công ngoài pipeline không?
-- Script có thể kết nối tới database hoặc account nào?
-- Source và target có thể bị đảo nhầm không?
-- Artifact được xác minh checksum/provenance như thế nào?
-- Dữ liệu có được mã hóa trong truyền và lưu trữ không?
-- Có backup và restore đã được kiểm chứng không?
-- Migration có thể chạy đồng thời hoặc chạy lại không?
-- Khi thất bại, hệ thống dừng, rollback hay tiếp tục ở trạng thái nào?
+- Who can create, modify, approve, and run migrations?
+- Which identity does the migration runner use, and what permissions does it hold?
+- Can migrations be run manually outside the pipeline?
+- Which databases or accounts can scripts connect to?
+- Could source and target be swapped accidentally?
+- How are artifact checksums/provenance verified?
+- Is data encrypted in transit and at rest?
+- Do tested backups and restores exist?
+- Can migrations run concurrently or be re-executed?
+- Upon failure, does the system halt, roll back, or remain in an intermediate state?
 
-## 3. Các loại migration và rủi ro khác nhau
+## 3. Migration types and distinct risks
 
-| Loại | Mục đích | Rủi ro chính |
+| Type | Purpose | Primary Risks |
 |---|---|---|
-| Schema migration | Thay đổi bảng, cột, index, constraint | Lock, data loss, privilege change, incompatibility |
-| Data migration | Chuyển hoặc biến đổi record | Sai mapping, lộ dữ liệu, mất hoặc nhân đôi record |
-| ETL/ELT | Extract, transform, load | Source/target scope rộng, dữ liệu trung gian |
-| Replication | Duy trì bản sao dữ liệu | Sai quyền, lag, ghi nhầm chiều |
-| CDC | Đọc và phát thay đổi liên tục | Lộ transaction data, checkpoint sai, replay |
-| Database consolidation | Gộp nhiều database | Tenant mix-up, duplicate, conflict |
-| Cloud migration | Chuyển giữa account/region/provider | Public exposure, key access, data residency |
-| Version upgrade | Nâng cấp engine hoặc schema | Incompatibility, extension và driver mismatch |
+| Schema migration | Modify tables, columns, indexes, constraints | Locks, data loss, privilege changes, incompatibility |
+| Data migration | Move or transform records | Mapping errors, data leakage, record loss or duplication |
+| ETL/ELT | Extract, transform, load | Broad source/target scopes, intermediate copies |
+| Replication | Maintain data copies | Wrong privileges, lag, reversed write direction |
+| CDC | Continuously read and emit changes | Transaction data exposure, bad checkpoints, replay |
+| Database consolidation | Merge multiple databases | Tenant mix-ups, duplicates, conflicts |
+| Cloud migration | Move across accounts/regions/providers | Public exposure, key access, data residency |
+| Version upgrade | Upgrade engine or schema | Incompatibilities, extension and driver mismatches |
 
-Không áp dụng cùng một kế hoạch cho mọi loại. Schema migration có thể tập trung vào compatibility và lock; data migration cần đối soát record và lineage; CDC cần quản lý checkpoint, ordering và replay.
+Never apply an identical plan across all migration types. Schema migrations focus on compatibility and locks; data migrations require record reconciliation and lineage; CDC requires checkpoint, ordering, and replay management.
 
-## 4. Migration tool và dependency inventory
+## 4. Migration tool and dependency inventory
 
-Cần biết chính xác công cụ nào có thể chạy thay đổi lên data store.
+Organizations need to know exactly which tools can execute changes against data stores.
 
-### 4.1. Thành phần cần kiểm kê
+### 4.1. Components to Inventory
 
-- Migration framework và phiên bản.
-- Database driver, ORM và native library.
-- Migration runner, container image và base image.
-- Changelog, migration script và template.
-- Plugin, extension, callback và hook.
-- Cloud migration service hoặc connector.
-- CI/CD workflow, runner và deployment identity.
-- Secret provider, certificate và network endpoint.
-- Metadata table lưu version/checksum/lock.
-- Backup, staging storage và temporary workspace.
+- Migration frameworks and versions.
+- Database drivers, ORMs, and native libraries.
+- Migration runners, container images, and base images.
+- Changelogs, migration scripts, and templates.
+- Plugins, extensions, callbacks, and hooks.
+- Cloud migration services or connectors.
+- CI/CD workflows, runners, and deployment identities.
+- Secret providers, certificates, and network endpoints.
+- Metadata tables storing versions/checksums/locks.
+- Backups, staging storage, and temporary workspaces.
 
-### 4.2. Inventory tối thiểu
+### 4.2. Minimum Inventory
 
-Với mỗi migration component, ghi:
+For each migration component, record:
 
-- Tên và phiên bản.
-- Repository và owner.
-- Service/data store sử dụng.
-- Source/target environment.
-- Runtime identity và quyền hiệu lực.
-- Network path và endpoint được phép.
-- Artifact source và checksum/signature.
-- Cách quản lý secret.
-- Cơ chế lock, retry và rollback.
-- Lịch chạy, approval và audit evidence.
+- Name and version.
+- Repository and owner.
+- Consuming services/data stores.
+- Source/target environments.
+- Runtime identity and effective permissions.
+- Network paths and permitted endpoints.
+- Artifact source and checksum/signature.
+- Secret management method.
+- Locking, retry, and rollback mechanisms.
+- Execution schedule, approvals, and audit evidence.
 
-### 4.3. Không bỏ quên script thủ công
+### 4.3. Do Not Overlook Manual Scripts
 
-Một script chạy từ laptop, bastion hoặc CI runner vẫn có thể có quyền production. Kiểm kê scheduled task, notebook, shell script, stored procedure và công cụ hỗ trợ do data team vận hành. Đường migration ngoài pipeline chính cần owner và kiểm soát tương đương.
+A script launched from a laptop, bastion, or ad-hoc CI runner may still carry production privileges. Inventory scheduled tasks, notebooks, shell scripts, stored procedures, and helper tools operated by data teams. Migration paths outside the main pipeline require owners and equivalent controls.
 
-## 5. Migration script và tính toàn vẹn của artifact
+## 5. Migration scripts and artifact integrity
 
-Migration script là code có khả năng thay đổi dữ liệu và schema. Nó cần được review như code ứng dụng có quyền cao.
+Migration scripts are code capable of altering data and schemas. Review them as rigorously as high-privilege application code.
 
-### 5.1. Version và checksum
+### 5.1. Versions and Checksums
 
-Các công cụ thường lưu migration history hoặc changelog để biết script nào đã chạy. Một số công cụ lưu version, timestamp, trạng thái hoặc checksum. Nếu script đã được áp dụng bị sửa nhưng công cụ không phát hiện, môi trường có thể lệch nhau hoặc thực thi không nhất quán.
+Tools typically maintain a migration history or changelog tracking which scripts have executed. Many store version, timestamp, status, or checksum. If an already-applied script is modified silently and the tool misses it, environments diverge or behave inconsistently.
 
-- Không sửa migration đã chạy ở môi trường dùng chung trừ quy trình sửa lỗi được định nghĩa.
-- Tạo migration mới để điều chỉnh trạng thái.
-- Kiểm tra checksum và history trước khi chạy.
-- Bảo vệ metadata table khỏi sửa trái phép.
-- Đồng bộ migration artifact giữa các môi trường.
-- Không xóa lịch sử chỉ để làm pipeline chạy qua.
+- Never edit migrations already applied to shared environments outside a defined hotfix procedure.
+- Create new migrations to adjust state.
+- Verify checksums and history prior to execution.
+- Protect metadata tables from unauthorized edits.
+- Keep migration artifacts consistent across environments.
+- Never delete history entries simply to force a pipeline through.
 
-### 5.2. Code review
+### 5.2. Code Review
 
-Review cần xem:
+Reviews should inspect:
 
-- DDL/DML và phạm vi bảng/collection.
-- Thao tác xóa, truncate, drop hoặc overwrite.
-- Thay đổi role, grant, owner và permission.
-- Dynamic SQL hoặc expression.
-- Data transformation và mapping.
-- Lock, transaction và thời gian chạy.
-- Khả năng chạy lại và hành vi khi thất bại.
-- Tác động đến ứng dụng đang hoạt động.
-- PII, secret và dữ liệu được ghi ra nơi trung gian.
+- DDL/DML and affected table/collection scope.
+- Deletions, truncates, drops, or overwrites.
+- Changes to roles, grants, owners, and permissions.
+- Dynamic SQL or expressions.
+- Data transformations and mappings.
+- Locks, transactions, and execution duration.
+- Re-runnability and failure behavior.
+- Impact on live running applications.
+- PII, secrets, and data written to intermediate locations.
 
-### 5.3. Dynamic SQL và input
+### 5.3. Dynamic SQL and Inputs
 
-Nếu migration nhận tham số như schema, table, tenant hoặc source name, không ghép trực tiếp input không tin cậy vào câu lệnh. Dùng parameter binding cho value và allowlist cho identifier. Migration nên dùng cấu hình được phê duyệt, không lấy đích database tùy ý từ request hoặc biến môi trường không kiểm soát.
+If migrations accept parameters such as schema, table, tenant, or source names, never concatenate untrusted inputs directly into statements. Use parameter binding for values and allowlists for identifiers. Migrations should rely on approved configurations rather than accepting arbitrary database targets from requests or uncontrolled environment variables.
 
-### 5.4. Migration bất biến và reproducibility
+### 5.4. Immutable Migrations and Reproducibility
 
-Artifact đã được phê duyệt cần bất biến giữa test, staging và production. Không build lại script khác nội dung dưới cùng version. Gắn release với commit, artifact digest, tool version và target scope để có thể truy vết.
+Approved artifacts must remain immutable across test, staging, and production. Never rebuild scripts with altered contents under the same version. Tie releases to commits, artifact digests, tool versions, and target scopes for traceability.
 
-## 6. Quyền và identity của migration runner
+## 6. Privileges and identities of migration runners
 
-Migration runner thường cần quyền cao hơn ứng dụng runtime. Không nên dùng chung identity với application service nếu hai vai trò có nhu cầu khác nhau.
+Migration runners require higher privileges than runtime applications. Never share an identity with the application service when duties differ.
 
-### 6.1. Tách identity
+### 6.1. Separating Identities
 
-- Application runtime identity chỉ có quyền cần cho hoạt động bình thường.
-- Migration identity chỉ được cấp quyền trong cửa sổ và scope migration.
-- Backup/restore identity có quyền riêng.
-- CI build identity không tự động có quyền database production.
-- Human break-glass identity cần approval, MFA và audit.
+- Application runtime identities hold only rights needed for normal operations.
+- Migration identities receive rights strictly for the migration window and scope.
+- Backup/restore identities hold separate privileges.
+- CI build identities do not automatically hold production database rights.
+- Human break-glass identities require approval, MFA, and auditing.
 
-### 6.2. Least privilege
+### 6.2. Least Privilege
 
-Giới hạn quyền theo database, schema, table và operation. Nếu migration chỉ thay đổi schema trong một database, không cấp quyền quản trị toàn bộ cloud account hoặc cluster.
+Restrict rights by database, schema, table, and operation. If a migration alters schemas inside one database, never grant cluster-wide or cloud-account-wide admin privileges.
 
-Tách quyền DDL khỏi quyền đọc dữ liệu khi công cụ và database hỗ trợ. Với data migration, cấp quyền đọc source và ghi target riêng, tránh dùng một credential quản trị chung cho cả hai.
+Separate DDL rights from data-read rights when supported by the tool and database. For data migrations, grant source-read and target-write rights separately rather than sharing one administrative credential across both.
 
-### 6.3. Just-in-time privilege
+### 6.3. Just-in-Time Privileges
 
-Có thể cấp quyền migration trong một cửa sổ ngắn, sau khi approval và preflight hoàn tất. Khi job kết thúc, thu hồi quyền hoặc credential. Theo dõi session, principal và thời gian chạy để xác minh không có quyền tồn tại lâu hơn cần thiết.
+Grant migration permissions for a narrow window after approvals and preflight checks pass. Revoke privileges or credentials once the job finishes. Monitor sessions, principals, and runtimes to verify privileges do not linger beyond need.
 
-### 6.4. Separation of duties
+### 6.4. Separation of Duties
 
-Người viết migration không nhất thiết là người duyệt và người thực thi production. Tách trách nhiệm giúp giảm nguy cơ một tài khoản hoặc pipeline thay đổi dữ liệu production mà không có review độc lập.
+The migration author need not be the production approver or executor. Separating responsibilities reduces the chance a single account or pipeline alters production data without independent review.
 
-## 7. Source, target và môi trường
+## 7. Sources, targets, and environments
 
-Nhầm source/target có thể gây mất dữ liệu hoặc sao chép dữ liệu nhạy cảm tới môi trường không phù hợp.
+Confusing source and target can destroy data or copy sensitive records to improper environments.
 
-### 7.1. Xác minh đích trước khi chạy
+### 7.1. Confirming Targets Before Execution
 
-Trước migration, xác minh:
+Prior to running migrations, verify:
 
 - Account/project/subscription.
 - Database/cluster identifier.
-- Hostname, region và environment.
-- Schema và tenant scope.
-- Source read endpoint và target write endpoint.
-- Encryption key và data classification.
-- Owner và approval của target.
+- Hostname, region, and environment.
+- Schema and tenant scope.
+- Source read endpoint and target write endpoint.
+- Encryption keys and data classification.
+- Target owner and approval.
 
-Không chỉ dựa vào tên database như `prod` hoặc `staging`; dùng resource ID và thông tin kết nối được quản lý.
+Never rely solely on names like `prod` or `staging`; verify managed resource IDs and connection targets.
 
-### 7.2. Tách môi trường
+### 7.2. Separating Environments
 
-- Production và non-production dùng identity/credential riêng.
-- Không copy dữ liệu production vào development nếu chưa có phê duyệt và biện pháp masking.
-- Hạn chế target ngoài tổ chức.
-- Không dùng chung bucket staging cho export nhạy cảm.
-- Kiểm soát cross-account và cross-region transfer.
-- Xác định data residency và retention requirement.
+- Production and non-production use distinct identities/credentials.
+- Never copy production data into development without approval and masking.
+- Restrict targets outside the organization.
+- Never share staging buckets for sensitive exports.
+- Control cross-account and cross-region transfers.
+- Verify data residency and retention mandates.
 
-### 7.3. Source read và target write
+### 7.3. Source Read vs. Target Write
 
-Data migration thường cần quyền đọc source và ghi target. Phân tách credential và policy theo chiều. Tránh cấp target quyền đọc source nếu không cần hoặc source identity quyền ghi vào production target.
+Data migrations typically require reading the source and writing the target. Segregate credentials and policies by direction. Avoid granting the target read access to the source unnecessarily, or granting the source identity write access to the production target.
 
-### 7.4. Network isolation
+### 7.4. Network Isolation
 
-Chỉ mở network path từ runner tới source/target cần thiết. Dùng private endpoint, firewall và egress allowlist. Không expose database listener công khai chỉ để migration job có thể kết nối; ưu tiên network path được phê duyệt hoặc runner nằm trong network phù hợp.
+Open network paths from runners strictly to required sources/targets. Use private endpoints, firewalls, and egress allowlists. Never expose database listeners publicly just so a migration job can connect; use approved network paths or place runners inside the appropriate network.
 
-## 8. Secret và credential handling
+## 8. Secret and credential handling
 
-Migration job cần kết nối database, storage, cloud API hoặc message broker. Credential có thể bị lộ trong pipeline, log, process environment hoặc file tạm.
+Migration jobs connect to databases, storage, cloud APIs, or message brokers. Credentials can leak in pipelines, logs, process environments, or temporary files.
 
-### 8.1. Không hardcode secret
+### 8.1. Never Hardcode Secrets
 
-Không đặt password, token, private key hoặc connection string nhạy cảm trong:
+Never place passwords, tokens, private keys, or sensitive connection strings in:
 
-- Migration script hoặc changelog.
-- Repository và manifest.
-- Dockerfile, image layer hoặc build argument.
-- CI log, shell trace và command line.
-- Notebook, ticket hoặc tài liệu.
-- Backup không được mã hóa.
+- Migration scripts or changelogs.
+- Repositories and manifests.
+- Dockerfiles, image layers, or build arguments.
+- CI logs, shell traces, and command lines.
+- Notebooks, tickets, or documentation.
+- Unencrypted backups.
 
-### 8.2. Secret manager và workload identity
+### 8.2. Secret Managers and Workload Identities
 
-Ưu tiên secret manager hoặc workload identity để cấp credential ngắn hạn. Scope credential theo job, source/target và thời gian. Không dùng một secret dài hạn cho mọi môi trường.
+Prefer secret managers or workload identities issuing short-lived credentials. Scope credentials per job, source/target, and timeframe. Never reuse one long-lived secret across all environments.
 
-### 8.3. Process và temporary file
+### 8.3. Processes and Temporary Files
 
-Hạn chế secret xuất hiện trong process arguments, environment dump, temporary file và debug bundle. Nếu công cụ yêu cầu file cấu hình, đặt permission chặt, workspace riêng và cleanup sau job. Không in connection string khi báo lỗi.
+Prevent secrets from appearing in process arguments, environment dumps, temporary files, and debug bundles. If a tool requires a config file, enforce strict permissions, an isolated workspace, and post-job cleanup. Never print connection strings on errors.
 
-### 8.4. Rotation và revocation
+### 8.4. Rotation and Revocation
 
-Có quy trình đổi credential sau migration hoặc khi có dấu hiệu lộ. Khi sự cố xảy ra, revoke tại hệ thống đích; xóa file local hoặc Secret object không đảm bảo credential cũ mất hiệu lực.
+Maintain procedures to rotate credentials post-migration or upon suspected exposure. During incidents, revoke at target systems; deleting a local file or Secret object does not invalidate the underlying credential.
 
-## 9. Schema migration và backward compatibility
+## 9. Schema migrations and backward compatibility
 
-Schema migration thường diễn ra khi ứng dụng đang chạy. Thay đổi không tương thích có thể làm gián đoạn service hoặc khiến các phiên bản ứng dụng đọc/ghi dữ liệu khác nhau.
+Schema migrations frequently run against live applications. Breaking changes can disrupt services or cause running app versions to read/write inconsistent shapes.
 
-### 9.1. Expand-contract
+### 9.1. Expand-Contract
 
-Một chiến lược phổ biến:
+A common pattern:
 
-1. **Expand:** thêm cột/bảng/index mới theo cách tương thích ngược.
-2. **Migrate:** cập nhật dữ liệu hoặc dual-write có kiểm soát.
-3. **Switch:** triển khai ứng dụng đọc/ghi cấu trúc mới.
-4. **Verify:** xác minh traffic và dữ liệu đã chuyển.
-5. **Contract:** chỉ xóa cấu trúc cũ sau khi không còn consumer.
+1. **Expand:** add new columns/tables/indexes in a backward-compatible way.
+2. **Migrate:** backfill data or perform controlled dual-writes.
+3. **Switch:** deploy application versions reading/writing the new structure.
+4. **Verify:** confirm traffic and data have transitioned.
+5. **Contract:** drop old structures only once zero consumers remain.
 
-Không xóa cột hoặc đổi kiểu dữ liệu ngay khi ứng dụng cũ vẫn có thể truy cập.
+Never drop columns or change data types while older application instances can still query them.
 
-### 9.2. Zero-downtime considerations
+### 9.2. Zero-Downtime Considerations
 
-DDL có thể lock hoặc rewrite bảng tùy database/engine. Kiểm tra lock behavior, index build mode, transaction semantics và replication lag. Thử trên dữ liệu có kích thước tương tự production.
+DDL can lock or rewrite tables depending on database/engine. Inspect locking behavior, online index modes, transaction semantics, and replication lag. Test against production-sized datasets.
 
-### 9.3. Migration tuần tự
+### 9.3. Sequential Execution
 
-Dùng lock hoặc cơ chế orchestration để tránh hai runner cùng áp dụng một migration. Nếu có nhiều region/cluster, xác định thứ tự và trạng thái đồng bộ. Không giả định migration tool tự ngăn mọi race trong mọi cách triển khai.
+Use locks or orchestration to prevent two runners from applying the same migration simultaneously. Across multiple regions/clusters, define sequencing and sync state. Never assume migration tools automatically block all race conditions across every deployment topology.
 
 ### 9.4. Idempotency
 
-Migration có thể bị retry sau timeout hoặc mất kết nối. Xác định script có thể chạy lại an toàn không, hoặc công cụ ghi nhận trạng thái từng bước thế nào. Không dùng kiểm tra tồn tại đơn giản để che giấu trạng thái nửa hoàn tất mà không có reconciliation.
+Migrations may retry after timeouts or dropped connections. Determine whether scripts are safely re-runnable or how the tool records step state. Never use naive existence checks to mask half-finished states without reconciliation.
 
-## 10. Data migration, ETL và CDC
+## 10. Data migration, ETL, and CDC
 
-### 10.1. Data migration
+### 10.1. Data Migration
 
-Data migration đọc record từ source, biến đổi và ghi vào target. Cần bảo đảm mapping đúng, không bỏ sót, không nhân đôi và không trộn tenant.
+Data migrations read records from sources, transform them, and write to targets. Ensure accurate mapping without dropped records, duplicates, or cross-tenant mixing.
 
 ### 10.2. ETL/ELT
 
-Pipeline có thể tạo staging table, file trung gian hoặc object storage. Những bản sao này cũng chứa dữ liệu nhạy cảm và cần encryption, access control, retention và cleanup.
+Pipelines may create staging tables, intermediate files, or object storage artifacts. These copies hold sensitive data and require encryption, access controls, retention, and cleanup.
 
 ### 10.3. Change Data Capture
 
-CDC đọc transaction log hoặc change stream để phát thay đổi tới target. Bảo vệ quyền đọc log, replication slot, offset/checkpoint và message queue. CDC event có thể chứa toàn bộ row hoặc field nhạy cảm.
+CDC reads transaction logs or change streams to propagate updates to targets. Protect log-reading privileges, replication slots, offsets/checkpoints, and message queues. CDC events can contain entire rows or sensitive fields.
 
-### 10.4. Ordering và replay
+### 10.4. Ordering and Replay
 
-Xác định thứ tự event, duplicate handling, checkpoint và retry semantics. Nếu consumer xử lý lại event, thao tác cần idempotent hoặc có deduplication. Không bỏ qua event chỉ để pipeline bắt kịp mà không có reconciliation.
+Define event ordering, duplicate handling, checkpoints, and retry semantics. If consumers replay events, operations must be idempotent or deduplicated. Never skip events merely to catch up without reconciliation.
 
-### 10.5. Data lineage
+### 10.5. Data Lineage
 
-Ghi nguồn, transformation version, thời điểm, target và job ID. Lineage giúp xác định dữ liệu nào đã được sao chép, biến đổi hoặc xóa khi migration gặp sự cố.
+Record source, transformation version, timestamp, target, and job ID. Lineage helps pinpoint which data was copied, transformed, or deleted if a migration fails.
 
-## 11. Data integrity và validation
+## 11. Data integrity and validation
 
-Migration thành công về mặt exit code không chứng minh dữ liệu đã đúng.
+A zero exit code from a migration does not prove the data is correct.
 
-### 11.1. Kiểm tra trước migration
+### 11.1. Pre-Migration Checks
 
-- Row/document count.
-- Schema version và constraint.
-- Nullability và unique key.
+- Row/document counts.
+- Schema versions and constraints.
+- Nullability and unique keys.
 - Referential integrity.
-- Data classification và tenant boundary.
-- Dung lượng source/target.
-- Replication lag và write activity.
+- Data classification and tenant boundaries.
+- Source/target storage capacity.
+- Replication lag and write activity.
 - Backup/restore readiness.
 
-### 11.2. Kiểm tra sau migration
+### 11.2. Post-Migration Checks
 
-- Record count theo bảng, partition hoặc tenant.
-- Checksum/hash hoặc aggregate có kiểm soát.
-- Foreign key và constraint.
-- Null, duplicate và orphan record.
-- Giá trị min/max, range và distribution.
-- Encoding, timezone, decimal precision và collation.
-- Permission, owner, index và schema version.
-- Application smoke test và read/write behavior.
+- Record counts by table, partition, or tenant.
+- Controlled checksums/hashes or aggregates.
+- Foreign keys and constraints.
+- Nulls, duplicates, and orphan records.
+- Min/max values, ranges, and distributions.
+- Encoding, timezones, decimal precision, and collations.
+- Permissions, owners, indexes, and schema versions.
+- Application smoke tests and read/write behavior.
 
-Không chỉ so sánh tổng row count nếu transformation có lọc hoặc gộp. Xác định invariant nghiệp vụ và đối soát theo key/scope.
+Do not compare only total row counts if transformations filter or aggregate rows. Define business invariants and reconcile by key/scope.
 
-### 11.3. Validation không làm lộ dữ liệu
+### 11.3. Validating Without Exposing Data
 
-Dùng count, checksum, aggregate và sampled verification có kiểm soát. Không đưa toàn bộ PII hoặc row content vào log để chứng minh migration đúng.
+Use counts, checksums, aggregates, and controlled sampled checks. Never dump full PII or row contents into logs to prove migration accuracy.
 
-## 12. Backup, rollback và recovery
+## 12. Backups, rollback, and recovery
 
-Migration có thể không rollback đơn giản, đặc biệt khi đã biến đổi hoặc xóa dữ liệu.
+Migrations cannot always roll back cleanly, particularly after transforming or deleting data.
 
-### 12.1. Backup trước migration
+### 12.1. Pre-Migration Backups
 
-- Xác định backup point và consistency.
-- Kiểm tra backup encryption và access policy.
-- Xác minh retention đủ cho cửa sổ migration.
-- Kiểm thử restore trước khi dựa vào backup.
-- Xác định owner và thời gian khôi phục.
-- Bảo vệ backup khỏi bị ghi/xóa bởi migration identity.
+- Identify backup points and consistency guarantees.
+- Verify backup encryption and access policies.
+- Confirm retention covers the migration window.
+- Test restores before relying on backups.
+- Identify owners and recovery times.
+- Protect backups against modification/deletion by the migration identity.
 
-### 12.2. Rollback schema
+### 12.2. Schema Rollback
 
-Một số DDL có thể rollback trong transaction; một số database operation không transactional hoặc gây lock lâu. Migration script có thể có down migration nhưng down script không phải lúc nào cũng đảo ngược dữ liệu đã mất.
+Some DDL rolls back inside transactions; other operations are non-transactional or hold long locks. Migration tools may support down migrations, yet down scripts cannot always restore lost data.
 
-Đánh giá rollback theo từng operation. Với thay đổi không thể đảo ngược, cần recovery plan dựa trên backup, forward fix hoặc restore.
+Assess rollback per operation. For irreversible changes, prepare recovery plans via backups, forward fixes, or restores.
 
-### 12.3. Forward fix
+### 12.3. Forward Fixes
 
-Trong hệ thống production, đôi khi sửa bằng migration mới an toàn hơn chạy down migration. Cần có kế hoạch phục hồi dữ liệu, compatibility và kiểm tra ứng dụng.
+In production, deploying a new forward migration is often safer than running a down migration. Plan data recovery, compatibility, and application checks.
 
-### 12.4. Point-in-time recovery
+### 12.4. Point-in-Time Recovery
 
-Với data store hỗ trợ PITR, xác định retention, log availability và thời gian phục hồi. Thực hiện restore thử nghiệm trong môi trường cô lập, xác minh dữ liệu và quyền trước khi cutover.
+For data stores supporting PITR, check retention, log availability, and restore duration. Run test restores in isolated environments and verify both data and permissions prior to cutover.
 
-### 12.5. Backup độc lập
+### 12.5. Independent Backups
 
-Migration runner không nên có quyền xóa cả database và backup của database đó. Tách backup identity, storage account và deletion policy để giảm nguy cơ một credential bị lộ phá hủy cả dữ liệu lẫn khả năng khôi phục.
+Migration runners should never hold privileges to delete both a database and its backups. Separate backup identities, storage accounts, and deletion policies so one compromised credential cannot destroy both data and recoverability.
 
-## 13. Locking, concurrency và availability
+## 13. Locking, concurrency, and availability
 
-Migration có thể ảnh hưởng đến workload đang phục vụ người dùng.
+Migrations can disrupt active user workloads.
 
-### 13.1. Lock và transaction
+### 13.1. Locks and Transactions
 
-Xác định lock level, lock duration, transaction boundary và tác động tới query đang chạy. Dùng online index operation hoặc batch khi database hỗ trợ và use case phù hợp.
+Determine lock levels, lock durations, transaction boundaries, and impact on active queries. Use online index operations or batching where supported and appropriate.
 
-### 13.2. Connection và resource limit
+### 13.2. Connection and Resource Limits
 
-Giới hạn connection, CPU, I/O và concurrency của migration job. Không để migration chiếm toàn bộ connection pool hoặc làm cạn tài nguyên của application workload.
+Cap connections, CPU, I/O, and concurrency for migration jobs. Never let migrations exhaust connection pools or starve application workloads.
 
-### 13.3. Retry và timeout
+### 13.3. Retries and Timeouts
 
-Retry chỉ phù hợp khi thao tác có semantics an toàn. Tránh retry vô hạn với DDL hoặc data transform chưa idempotent. Ghi nhận trạng thái trước khi tiếp tục.
+Retry only when operations have safe semantics. Avoid infinite retries on DDL or non-idempotent transforms. Verify current state before resuming.
 
-### 13.4. Maintenance window
+### 13.4. Maintenance Windows
 
-Chọn cửa sổ dựa trên workload, replication, backup và khả năng rollback. Migration online vẫn cần theo dõi và kế hoạch dừng nếu latency hoặc error vượt ngưỡng.
+Choose windows accounting for workload, replication, backups, and rollback capacity. Online migrations still require active monitoring and abort thresholds if latency or errors spike.
 
-## 14. CI/CD, approval và execution control
+## 14. CI/CD, approvals, and execution controls
 
-Pipeline migration có thể là đường trực tiếp tới production database. Bảo vệ nó như deployment pipeline đặc quyền.
+Migration pipelines can act as direct pathways into production databases. Protect them as privileged deployment pipelines.
 
-### 14.1. Pipeline separation
+### 14.1. Pipeline Separation
 
-- Build artifact không đồng nghĩa có quyền chạy production migration.
-- Tách job test, staging và production.
-- Dùng protected environment và approval cho production.
-- Giới hạn ai có thể sửa pipeline và secret.
-- Runner production nên cô lập khỏi job untrusted.
-- Không chạy migration từ fork hoặc pull request chưa tin cậy.
+- Building artifacts must not confer production migration execution rights.
+- Separate test, staging, and production jobs.
+- Require protected environments and approvals for production.
+- Restrict who can edit pipelines and secrets.
+- Isolate production runners from untrusted jobs.
+- Never run migrations from untrusted forks or unreviewed pull requests.
 
-### 14.2. Artifact promotion
+### 14.2. Artifact Promotion
 
-Promote cùng artifact đã test qua các môi trường. Xác minh digest, commit và version. Không tạo lại migration package với nội dung khác khi lên production.
+Promote the exact tested artifact across environments. Verify digests, commits, and versions. Never rebuild a differently packaged migration for production.
 
-### 14.3. Preflight và dry run
+### 14.3. Preflight and Dry Runs
 
-Trước khi chạy:
+Before executing:
 
-- Xác minh source/target identity.
-- Kiểm tra current schema/version và migration history.
-- Kiểm tra checksum và artifact provenance.
-- Ước lượng lock, dung lượng và thời gian.
-- Xác nhận backup và recovery.
-- Kiểm tra permission và network path.
-- Review destructive operation.
-- Có approval và người trực xử lý.
+- Verify source/target identities.
+- Inspect current schema/version and migration history.
+- Verify checksums and artifact provenance.
+- Estimate locks, storage space, and runtime.
+- Confirm backups and recovery readiness.
+- Check permissions and network paths.
+- Review destructive operations.
+- Ensure approvals and on-call operators are in place.
 
-Dry run có thể phát hiện một số lỗi nhưng không thay thế test trên dữ liệu đại diện hoặc backup restore.
+Dry runs catch certain errors yet do not replace testing on representative datasets or verifying backup restores.
 
-### 14.4. Single execution control
+### 14.4. Single Execution Control
 
-Dùng orchestration/lock để tránh nhiều runner đồng thời. Có thể dùng advisory lock hoặc migration metadata lock tùy công cụ/database. Theo dõi job đang chạy và không khởi động lại mù quáng khi job timeout ở client nhưng server-side statement còn hoạt động.
+Use orchestration/locks to prevent concurrent runners. Depending on the tool/database, use advisory locks or migration metadata locks. Monitor active jobs and never blindly restart a job that timed out client-side while its server-side statement is still running.
 
 ## 15. Migration tool supply chain
 
-Migration tool và plugin là dependency có quyền cao. Lỗ hổng hoặc artifact bị thay thế có thể dẫn tới thay đổi dữ liệu production.
+Migration tools and plugins are high-privilege dependencies. Vulnerabilities or tampered artifacts can lead to production data tampering.
 
-### 15.1. Dependency inventory
+### 15.1. Dependency Inventory
 
-Ghi tool version, driver, plugin, runtime, container image, native library và source registry. Theo dõi advisory và end-of-life.
+Record tool versions, drivers, plugins, runtimes, container images, native libraries, and source registries. Monitor security advisories and end-of-life dates.
 
-### 15.2. Artifact integrity
+### 15.2. Artifact Integrity
 
-- Dùng package registry được phê duyệt.
-- Pin version và image digest.
-- Xác minh checksum/signature theo khả năng hệ sinh thái.
-- Bảo vệ release artifact và build runner.
-- Review plugin và custom extension.
-- Tạo SBOM cho migration runner image khi phù hợp.
+- Pull packages from approved registries.
+- Pin versions and image digests.
+- Verify checksums/signatures as supported by the ecosystem.
+- Protect release artifacts and build runners.
+- Review plugins and custom extensions.
+- Generate SBOMs for migration runner images where appropriate.
 
-### 15.3. Runtime hardening
+### 15.3. Runtime Hardening
 
-Chạy runner với user không đặc quyền ở OS, filesystem hạn chế và network allowlist. Không mount Docker socket, host path hoặc secret không cần. Tách runner theo môi trường và data classification.
+Run runners as non-privileged OS users with restricted filesystems and network allowlists. Never mount Docker sockets, host paths, or unneeded secrets. Separate runners by environment and data classification.
 
-### 15.4. Update và rollback tool
+### 15.4. Updating and Rolling Back Tools
 
-Nâng cấp tool/driver cần kiểm thử tương thích với database, migration history và checksum behavior. Giữ artifact cũ theo quy trình rollback nhưng không tiếp tục chạy version có lỗ hổng đã biết mà không có exception được quản lý.
+Upgrading tools/drivers requires testing compatibility with the database, migration history, and checksum behavior. Retain old artifacts for rollback, yet do not keep running versions with known vulnerabilities without managed exceptions.
 
-## 16. Logging, monitoring và audit
+## 16. Logging, monitoring, and auditing
 
-### 16.1. Sự kiện cần ghi
+### 16.1. Events to Record
 
-- Migration ID, version, checksum và artifact digest.
-- Runner identity, actor, approval và pipeline run ID.
-- Source/target resource ID và environment.
-- Start/end time, duration và exit status.
-- Schema change và operation category.
-- Row count, batch count và validation result.
-- Lock wait, timeout, retry và error category.
-- Backup ID và recovery point.
-- Cutover event và application version.
+- Migration ID, version, checksum, and artifact digest.
+- Runner identity, actor, approver, and pipeline run ID.
+- Source/target resource IDs and environments.
+- Start/end times, duration, and exit status.
+- Schema changes and operation categories.
+- Row counts, batch counts, and validation outcomes.
+- Lock waits, timeouts, retries, and error categories.
+- Backup IDs and recovery points.
+- Cutover events and application versions.
 
-Không ghi raw secret, connection string, PII hoặc toàn bộ row data. Log nên giúp truy vết mà không trở thành nơi lưu bản sao dữ liệu nhạy cảm.
+Never log raw secrets, connection strings, PII, or full row data. Logs should provide traceability without becoming another sensitive data copy.
 
-### 16.2. Dấu hiệu cần cảnh báo
+### 16.2. Signals That Should Alert
 
-- Migration chạy ngoài change window.
-- Artifact checksum khác với bản đã review.
-- Runner identity hoặc target database bất thường.
-- Script thực hiện DROP/TRUNCATE/GRANT ngoài kế hoạch.
-- Số row thay đổi vượt ngưỡng.
-- Migration lock hoặc query duration tăng cao.
-- Source/target endpoint thay đổi.
-- CDC lag, duplicate hoặc dropped event.
-- Backup không có hoặc không restore được.
-- Migration metadata table bị sửa ngoài runner.
-- Credential được truy cập từ pipeline/job không dự kiến.
+- Migrations running outside change windows.
+- Artifact checksums differing from reviewed versions.
+- Unusual runner identities or target databases.
+- Scripts executing unplanned `DROP`/`TRUNCATE`/`GRANT`.
+- Modified row counts exceeding thresholds.
+- Elevated migration lock waits or query durations.
+- Source/target endpoints changing.
+- CDC lag, duplicates, or dropped events.
+- Missing or unrestorable backups.
+- Migration metadata tables modified outside runners.
+- Credentials accessed from unexpected pipelines/jobs.
 
-### 16.3. Ứng phó sự cố
+### 16.3. Incident Response
 
-1. Dừng runner hoặc ngăn migration tiếp tục nếu an toàn.
-2. Xác định artifact, version, identity, source/target và operation đã chạy.
-3. Giữ audit log, migration history, job output đã redacted và database event.
-4. Xác định dữ liệu/schema bị thay đổi và phạm vi record.
-5. Ngăn các job khác chạy tiếp hoặc ghi vào target khi cần.
-6. Thu hồi credential và pipeline token nếu có dấu hiệu lộ.
-7. Đánh giá restore, forward fix hoặc replay từ source.
-8. Kiểm tra dữ liệu sau phục hồi và application compatibility.
-9. Xác minh runner, artifact và dependency không còn bị kiểm soát.
-10. Cập nhật inventory, approval và guardrail.
+1. Halt runners or stop further migration execution if safe to do so.
+2. Identify artifacts, versions, identities, sources/targets, and executed operations.
+3. Preserve audit logs, migration history, redacted job outputs, and database events.
+4. Determine modified data/schemas and affected record scope.
+5. Prevent additional jobs from running or writing to targets as needed.
+6. Revoke credentials and pipeline tokens if exposure is suspected.
+7. Evaluate restore, forward fix, or replay from source.
+8. Verify post-recovery data and application compatibility.
+9. Confirm runners, artifacts, and dependencies are clean.
+10. Update the inventory, approvals, and guardrails.
 
-## 17. Kiểm thử migration tool có phạm vi
+## 17. Scoped testing of migration tools
 
-Kiểm thử cần xác định database, source/target, môi trường, dataset, runner identity và cửa sổ thời gian. Dùng dữ liệu thử nghiệm hoặc bản sao đã được phê duyệt; không thử migration phá hủy trên production ngoài kế hoạch.
+Testing must define databases, sources/targets, environments, datasets, runner identities, and time windows. Use test data or approved copies; never run destructive migration tests on live production outside approved plans.
 
-| Nhóm | Trường hợp cần xác minh | Kết quả mong đợi |
+| Category | Cases to Verify | Expected Outcome |
 |---|---|---|
-| Artifact | Script bị sửa sau review | Checksum/provenance mismatch bị phát hiện |
-| Authorization | Runner dùng quyền ngoài scope | Bị từ chối |
-| Environment | Target trỏ nhầm production/non-production | Preflight dừng job |
-| Secrets | Credential trong log/manifest/args | Không bị lộ |
-| Network | Runner kết nối database ngoài allowlist | Bị chặn |
-| Concurrency | Hai runner cùng migration | Chỉ một runner được thực thi |
-| Idempotency | Retry sau timeout hoặc job restart | Không nhân đôi hoặc phá dữ liệu |
-| Schema compatibility | App cũ và mới chạy cùng lúc | Không có breaking change ngoài kế hoạch |
-| Data integrity | Mapping, count, checksum và constraints | Đạt invariant đã xác định |
-| Tenant isolation | Record thuộc tenant khác | Không bị trộn hoặc chuyển nhầm |
-| Backup | Restore trước migration | Khôi phục được trong RTO/RPO mục tiêu |
-| Rollback | Down migration hoặc forward fix | Hành vi và giới hạn được chứng minh |
-| Resource | Table lớn, lock và batch | Không vượt giới hạn vận hành |
-| CDC | Duplicate, ordering và checkpoint | Có replay/dedup/reconciliation |
-| Logging | PII và secret trong output | Được redacted |
-| Audit | Actor, approval, artifact và target | Truy vết đầy đủ |
-| Supply chain | Tool/plugin/image có advisory | Có inventory và patch plan |
+| Artifacts | Script modified post-review | Checksum/provenance mismatch detected |
+| Authorization | Runner uses out-of-scope rights | Rejected |
+| Environment | Target accidentally points across prod/non-prod | Preflight halts job |
+| Secrets | Credentials in logs/manifests/args | Not exposed |
+| Network | Runner connects to out-of-allowlist DB | Blocked |
+| Concurrency | Two runners run same migration | Only one executes |
+| Idempotency | Retry after timeout or restart | No duplicates or data corruption |
+| Schema compatibility | Old and new apps coexist | No unplanned breaking changes |
+| Data integrity | Mappings, counts, checksums, constraints | Defined invariants met |
+| Tenant isolation | Records from other tenants | Never mixed or misrouted |
+| Backups | Pre-migration restore | Restores within RTO/RPO targets |
+| Rollback | Down migration or forward fix | Behavior and limits proven |
+| Resources | Large tables, locks, batching | Within operational limits |
+| CDC | Duplicates, ordering, checkpoints | Replay/dedup/reconciliation verified |
+| Logging | PII and secrets in outputs | Redacted |
+| Auditing | Actor, approval, artifact, target | Complete traceability |
+| Supply chain | Tools/plugins/images with advisories | Inventoried with patch plans |
 
-### 17.1. Kiểm thử sau thay đổi
+### 17.1. Post-Change Testing
 
-Đánh giá lại khi:
+Re-evaluate when:
 
-- Thêm migration tool, plugin, driver hoặc runner image.
-- Thay source/target database hoặc cloud account.
-- Thay credential, workload identity hoặc network route.
-- Thay migration script, changelog hoặc naming/version convention.
-- Thay CI/CD, approval, artifact promotion hoặc GitOps.
-- Thay schema lớn, partition, index hoặc replication.
-- Thay ETL/CDC, checkpoint hoặc transformation.
-- Thay backup, restore, retention hoặc cutover plan.
+- Adding migration tools, plugins, drivers, or runner images.
+- Changing source/target databases or cloud accounts.
+- Changing credentials, workload identities, or network routes.
+- Changing migration scripts, changelogs, or naming/version conventions.
+- Changing CI/CD, approvals, artifact promotion, or GitOps.
+- Making major schema, partition, index, or replication changes.
+- Changing ETL/CDC, checkpoints, or transformations.
+- Changing backup, restore, retention, or cutover plans.
 
-Mỗi phát hiện cần gắn migration ID, artifact digest, runner identity, source/target, data scope, bằng chứng và kết quả xác minh lại.
+Link each finding to migration ID, artifact digest, runner identity, source/target, data scope, evidence, and retest result.
 
-## 18. Ví dụ: migration database khách hàng sang schema mới
+## 18. Example: migrating customer database to a new schema
 
-Một dịch vụ SaaS cần tách địa chỉ giao hàng khỏi bảng khách hàng để hỗ trợ nhiều địa chỉ. Ứng dụng hiện tại vẫn đang hoạt động và có nhiều phiên bản được triển khai.
+A SaaS service needs to separate shipping addresses from the customer table to support multiple addresses. The application remains live with multiple deployed versions running.
 
-### 18.1. Thiết kế có rủi ro
+### 18.1. Risky Design
 
-- Developer sửa trực tiếp schema production.
-- Migration runner dùng database admin account.
-- Script drop cột cũ ngay trong cùng release.
-- Pipeline lấy connection string từ variable dùng chung.
-- Không có backup restore test.
-- Không kiểm tra record count hoặc quan hệ tenant.
-- Hai runner có thể chạy cùng lúc.
-- Log chứa toàn bộ dữ liệu mẫu và connection string.
+- Developers edit production schemas directly.
+- Migration runner uses a database admin account.
+- Script drops old columns in the same release.
+- Pipeline pulls connection strings from shared variables.
+- No backup restore tests exist.
+- No record count or tenant relationship checks run.
+- Two runners can execute concurrently.
+- Logs print sample data rows and connection strings.
 
-Các lỗi này có thể dẫn tới data loss, downtime, lộ credential hoặc migration sai target.
+These flaws risk data loss, downtime, credential leakage, or migrating the wrong target.
 
-### 18.2. Thiết kế an toàn hơn
+### 18.2. Safer Design
 
-1. Tạo migration artifact có version và checksum trong repository.
-2. Review DDL/DML, quyền và compatibility.
-3. Dùng runner identity chỉ có quyền trên schema liên quan.
-4. Cấp credential ngắn hạn từ secret manager.
-5. Xác minh target resource ID và backup restore.
-6. Expand: tạo bảng địa chỉ mới và index tương thích.
-7. Deploy ứng dụng có thể đọc cấu trúc cũ và mới.
-8. Backfill theo batch, tenant scope và checkpoint.
-9. Đối soát count, key, duplicate và dữ liệu mẫu đã kiểm soát.
-10. Switch ứng dụng sang cấu trúc mới và theo dõi.
-11. Contract: chỉ xóa cột cũ sau khi không còn consumer.
-12. Thu hồi migration credential và lưu audit evidence.
+1. Create versioned migration artifacts with checksums in the repository.
+2. Review DDL/DML, privileges, and compatibility.
+3. Run under a runner identity scoped solely to relevant schemas.
+4. Fetch short-lived credentials from a secret manager.
+5. Verify target resource IDs and backup restore capability.
+6. Expand: add the new address table and compatible indexes.
+7. Deploy applications capable of reading both old and new structures.
+8. Backfill in batches scoped by tenant with checkpoints.
+9. Reconcile counts, keys, duplicates, and controlled samples.
+10. Switch applications to the new structure and monitor.
+11. Contract: drop old columns only after zero consumers remain.
+12. Revoke migration credentials and store audit evidence.
 
-### 18.3. Kiểm soát theo lớp
+### 18.3. Layered Controls
 
-| Lớp | Kiểm soát |
+| Layer | Control |
 |---|---|
-| Source control | Versioned migration, review và checksum |
-| CI/CD | Protected environment, approval và artifact promotion |
-| Identity | Runner riêng, just-in-time privilege |
-| Secret | Secret manager, credential ngắn hạn |
-| Network | Private path tới source/target |
-| Database | Schema scope, lock và timeout |
-| Data | Batch, checkpoint, reconciliation và tenant validation |
-| Recovery | Backup restore, forward fix và cutover plan |
-| Operations | Audit, monitoring và revoke sau job |
+| Source control | Versioned migrations, reviews, and checksums |
+| CI/CD | Protected environments, approvals, and artifact promotion |
+| Identity | Dedicated runner, just-in-time privileges |
+| Secrets | Secret manager, short-lived credentials |
+| Network | Private paths to source/target |
+| Database | Schema scope, locks, and timeouts |
+| Data | Batching, checkpoints, reconciliation, and tenant validation |
+| Recovery | Backup restores, forward fixes, and cutover plans |
+| Operations | Auditing, monitoring, and post-job revocation |
 
-## 19. Sai lầm thường gặp
+## 19. Common mistakes
 
-- **Dùng database admin account cho mọi migration:** mở rộng blast radius khi runner bị xâm nhập.
-- **Chạy script trực tiếp từ laptop:** thiếu artifact integrity, approval và audit nhất quán.
-- **Sửa migration đã chạy:** làm checksum và history lệch giữa môi trường.
-- **Tin migration tool tự ngăn concurrency:** cách triển khai có thể tạo nhiều runner hoặc race.
-- **Không xác minh target:** có thể chạy nhầm account, region hoặc database.
-- **Copy production data sang staging không masking:** mở thêm nơi lưu dữ liệu nhạy cảm.
-- **Đặt credential trong script hoặc image:** tạo bản sao secret khó thu hồi.
-- **Không kiểm tra dynamic SQL:** input hoặc config có thể thay đổi query structure.
-- **Coi exit code 0 là dữ liệu đúng:** cần validation và reconciliation.
-- **Giả định mọi DDL rollback được:** nhiều thay đổi không đảo ngược hoặc không transactional.
-- **Không có backup restore test:** backup tồn tại nhưng có thể không phục hồi được.
-- **Retry vô hạn:** có thể lặp thao tác hoặc gây quá tải.
-- **Không dùng expand-contract:** ứng dụng cũ có thể lỗi khi schema đổi.
-- **Bỏ qua CDC checkpoint và replay:** có thể mất hoặc nhân đôi event.
-- **Log toàn bộ row/connection string:** lộ PII và credential.
-- **Không thu hồi quyền runner:** quyền đặc quyền tồn tại sau khi migration hoàn tất.
+- **Using database admin accounts for all migrations:** expands blast radius if a runner is compromised.
+- **Running scripts straight from laptops:** lacks artifact integrity, approvals, and consistent audits.
+- **Editing already-applied migrations:** breaks checksums and history across environments.
+- **Assuming migration tools always prevent concurrency:** deployment setups can still spawn parallel runners or races.
+- **Skipping target verification:** risks running against the wrong account, region, or database.
+- **Copying unmasked production data to staging:** creates new sensitive data copies.
+- **Placing credentials in scripts or images:** creates lingering secrets hard to revoke.
+- **Ignoring dynamic SQL:** inputs or configs can alter query structure.
+- **Treating exit code 0 as data correctness:** validation and reconciliation are still required.
+- **Assuming all DDL is reversible:** many operations cannot roll back or are non-transactional.
+- **Skipping backup restore tests:** backups may exist yet fail recovery.
+- **Retrying infinitely:** can duplicate work or overload systems.
+- **Skipping expand-contract:** older app versions fail during schema transitions.
+- **Ignoring CDC checkpoints and replay:** risks lost or duplicated events.
+- **Logging full rows/connection strings:** leaks PII and credentials.
+- **Failing to revoke runner privileges:** elevated privileges linger after migrations finish.
 
-## 20. Checklist rà soát Migration tool
+## 20. Migration tool review checklist
 
-- [ ] Migration tool, runner, driver, plugin và phiên bản được inventory.
-- [ ] Mỗi migration có owner, purpose, source/target và data scope.
-- [ ] Script/changelog được version control, review và gắn checksum/artifact digest.
-- [ ] Migration đã chạy không bị sửa trực tiếp ngoài quy trình.
-- [ ] Runner identity tách khỏi application identity và có least privilege.
-- [ ] Production privilege được cấp có thời hạn và có approval.
-- [ ] Source/target account, region, database và environment được xác minh trước khi chạy.
-- [ ] Network path tới source/target là private hoặc được giới hạn theo policy.
-- [ ] Credential lấy từ secret manager/workload identity, không hardcode hoặc log.
-- [ ] CI/CD runner, pipeline và artifact repository được bảo vệ.
-- [ ] Không chạy migration từ untrusted branch/fork hoặc runner dùng chung không kiểm soát.
-- [ ] Migration có lock/concurrency control và retry semantics rõ.
-- [ ] Schema change có compatibility/expand-contract plan.
-- [ ] Data migration có batch, checkpoint, idempotency và tenant scope.
-- [ ] ETL/CDC có ordering, replay, deduplication và reconciliation.
-- [ ] Data integrity được xác minh trước/sau migration.
-- [ ] Backup được tạo, mã hóa và restore test.
-- [ ] Rollback/forward fix và cutover plan được ghi rõ.
-- [ ] Resource, lock, timeout và connection limit được kiểm soát.
-- [ ] Tool, plugin, driver và runner image có SBOM/advisory monitoring phù hợp.
-- [ ] Log/audit có actor, artifact, target, operation và kết quả nhưng không chứa secret/PII.
-- [ ] Có alert cho target drift, artifact mismatch, destructive operation và job bất thường.
-- [ ] Credential và quyền migration được thu hồi sau khi hoàn tất.
-- [ ] Kiểm thử được thực hiện trong phạm vi phê duyệt và sau thay đổi.
+- [ ] Migration tools, runners, drivers, plugins, and versions inventoried.
+- [ ] Every migration has an owner, purpose, source/target, and data scope.
+- [ ] Scripts/changelogs version-controlled, reviewed, and tied to checksums/digests.
+- [ ] Applied migrations never edited directly outside defined processes.
+- [ ] Runner identity separated from application identity with least privilege.
+- [ ] Production privileges granted time-bound with approvals.
+- [ ] Source/target accounts, regions, databases, and environments verified pre-run.
+- [ ] Network paths to sources/targets are private or policy-restricted.
+- [ ] Credentials fetched from secret managers/workload identities, never hardcoded or logged.
+- [ ] CI/CD runners, pipelines, and artifact repositories protected.
+- [ ] Migrations blocked from untrusted branches/forks or uncontrolled shared runners.
+- [ ] Migrations enforce lock/concurrency controls and explicit retry semantics.
+- [ ] Schema changes follow compatibility/expand-contract plans.
+- [ ] Data migrations implement batching, checkpoints, idempotency, and tenant scope.
+- [ ] ETL/CDC implements ordering, replay, deduplication, and reconciliation.
+- [ ] Data integrity verified before and after migration.
+- [ ] Backups created, encrypted, and restore-tested.
+- [ ] Rollback/forward-fix and cutover plans documented clearly.
+- [ ] Resource, lock, timeout, and connection limits enforced.
+- [ ] Tools, plugins, drivers, and runner images covered by SBOM/advisory monitoring.
+- [ ] Logs/audits capture actor, artifact, target, operation, and outcome without secrets/PII.
+- [ ] Alerts configured for target drift, artifact mismatches, destructive ops, and anomalous jobs.
+- [ ] Migration credentials and privileges revoked upon completion.
+- [ ] Testing executed within approved scope and after changes.
 
-## Kết luận
+## Conclusion
 
-Migration tool có quyền thay đổi cấu trúc và di chuyển lượng lớn dữ liệu, vì vậy nó là một workload đặc quyền trong data-store attack surface. Bảo vệ quy trình cần kiểm soát nguồn gốc migration artifact, tách identity, giới hạn source/target, quản lý secret, kiểm tra tương thích, bảo đảm data integrity và có backup/restore thực sự hoạt động. CI/CD approval, concurrency control, monitoring và thu hồi quyền giúp giảm nguy cơ script hoặc runner bị lạm dụng. Một migration chỉ nên được xem là hoàn tất khi schema và dữ liệu đã được xác minh, ứng dụng hoạt động đúng và đường quyền tạm thời đã được đóng.
-
+Migration tools hold rights to alter structures and move massive datasets, making them privileged workloads within the data-store attack surface. Securing migration workflows requires verifying artifact provenance, separating identities, scoping sources/targets, protecting secrets, testing compatibility, verifying data integrity, and maintaining proven backups/restores. CI/CD approvals, concurrency controls, monitoring, and prompt privilege revocation limit abuse of scripts or runners. A migration is complete only when schemas and data are verified, applications operate properly, and temporary privilege paths are closed.

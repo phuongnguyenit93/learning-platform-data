@@ -1,79 +1,79 @@
-# Public resource exposure
+# Public Resource Exposure
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích public resource exposure và phân biệt tài nguyên có thể truy cập từ Internet với tài nguyên cho phép truy cập ẩn danh.
-- Kiểm kê các loại tài nguyên cloud có thể bị phơi lộ như compute, network, storage, database, snapshot, container registry, Kubernetes và serverless.
-- Phân tích đường truy cập từ DNS, public IP, load balancer, gateway và firewall tới workload và dữ liệu.
-- Đánh giá quyền truy cập kết hợp giữa network rule, IAM, resource policy, ACL và cấu hình ứng dụng.
-- Phát hiện cấu hình public ngoài chủ đích, đường truy cập trực tiếp bỏ qua CDN/gateway và quyền chia sẻ liên tài khoản.
-- Thiết kế guardrail, private-by-default, least privilege và quy trình phê duyệt ngoại lệ.
-- Ưu tiên xử lý exposure theo khả năng truy cập, độ nhạy cảm, quyền của identity và khả năng bị khai thác.
-- Giám sát thay đổi cấu hình, kiểm thử public exposure và ứng phó khi tài nguyên bị lộ.
+- Explain public resource exposure and distinguish Internet-reachable resources from resources permitting anonymous access.
+- Inventory cloud resource types prone to exposure including compute, networks, storage, databases, snapshots, container registries, Kubernetes, and serverless.
+- Trace access paths from DNS, public IPs, load balancers, gateways, and firewalls down to workloads and data.
+- Evaluate combined access permissions across network rules, IAM, resource policies, ACLs, and application configurations.
+- Detect unintended public configurations, direct access paths bypassing CDNs/gateways, and cross-account sharing permissions.
+- Design guardrails, private-by-default architectures, least privilege, and exception approval workflows.
+- Prioritize exposure remediation by reachability, sensitivity, identity permissions, and exploitability.
+- Monitor configuration changes, test public exposure, and respond when resources become exposed.
 
-## 1. Public resource exposure là gì?
+## 1. What is public resource exposure?
 
-**Public resource exposure** là tình trạng tài nguyên cloud có thể được truy cập từ một phạm vi rộng hơn dự kiến, đặc biệt từ Internet hoặc từ principal bên ngoài tổ chức. Exposure có thể đến từ địa chỉ mạng công khai, firewall rule quá rộng, public endpoint, resource policy, ACL, cấu hình chia sẻ hoặc lỗi xác thực và phân quyền.
+**Public resource exposure** is the condition where a cloud resource is accessible from a broader scope than intended, particularly from the Internet or principals outside the organization. Exposure can stem from public network addresses, overly broad firewall rules, public endpoints, resource policies, ACLs, sharing settings, or authentication and authorization flaws.
 
-Cần phân biệt hai khái niệm:
+Distinguish two concepts:
 
-- **Publicly reachable:** tài nguyên có đường mạng từ Internet hoặc mạng không tin cậy tới endpoint. Tài nguyên vẫn có thể yêu cầu authentication và authorization.
-- **Publicly accessible:** dữ liệu hoặc hành động có thể được truy cập bởi người dùng ẩn danh hoặc principal công khai mà không có kiểm soát phù hợp.
+- **Publicly reachable:** a resource has a network path from the Internet or untrusted networks to its endpoint. The resource may still enforce authentication and authorization.
+- **Publicly accessible:** data or actions can be accessed by anonymous users or public principals without appropriate controls.
 
-Một website công khai có thể được thiết kế để publicly reachable. Một database quản trị hoặc bucket chứa dữ liệu khách hàng thường không nên publicly reachable, và càng không nên publicly accessible.
+A public website may be intentionally designed to be publicly reachable. An administrative database or bucket holding customer data should generally not be publicly reachable, and certainly never publicly accessible.
 
-Public exposure không nhất thiết đồng nghĩa đã xảy ra xâm nhập. Nó cho biết có một đường tiếp cận cần được đánh giá theo mục đích, dữ liệu, identity, cấu hình và các lớp kiểm soát.
+Public exposure does not automatically mean an intrusion has occurred. It indicates an access path that must be evaluated by purpose, data, identity, configuration, and layered controls.
 
-### 1.1. Vì sao cloud dễ phát sinh exposure?
+### 1.1. Why does exposure arise easily in the cloud?
 
-Cloud cho phép tạo tài nguyên nhanh bằng console, API, IaC và pipeline. Một thay đổi nhỏ như gắn public IP, mở port, bật anonymous access hoặc sửa bucket policy có thể làm thay đổi phạm vi truy cập ngay lập tức.
+Cloud platforms allow rapid resource provisioning via consoles, APIs, IaC, and pipelines. A tiny change such as attaching a public IP, opening a port, enabling anonymous access, or editing a bucket policy can alter access scope immediately.
 
-Exposure cũng có thể xuất hiện gián tiếp:
+Exposure can also emerge indirectly:
 
-- Một load balancer mới được tạo với listener công khai.
-- Một security group được tái sử dụng cho workload khác.
-- Một object storage bucket được bật public website hosting.
-- Một snapshot hoặc machine image được chia sẻ với account ngoài.
-- Một database được chuyển từ private subnet sang subnet có route Internet.
-- Một CDN được cấu hình đúng nhưng origin vẫn truy cập trực tiếp.
-- Một IAM role hoặc resource policy cho phép principal ngoài tổ chức.
+- A new load balancer created with a public listener.
+- A security group reused for another workload.
+- An object storage bucket enabled for public website hosting.
+- A snapshot or machine image shared with an external account.
+- A database moved from a private subnet to a subnet with an Internet route.
+- A properly configured CDN whose origin remains directly reachable.
+- An IAM role or resource policy permitting external-organization principals.
 
-### 1.2. Public exposure là vấn đề nhiều lớp
+### 1.2. Public exposure is a multi-layer issue
 
-Để xác định một tài nguyên có thực sự lộ hay không, cần xem đồng thời:
+To determine whether a resource is truly exposed, examine concurrently:
 
-1. **Network reachability:** có đường mạng tới endpoint không?
-2. **Service exposure:** port, protocol và ứng dụng nào đang lắng nghe?
-3. **Authentication:** người gọi có phải chứng minh danh tính không?
-4. **Authorization:** principal được phép làm gì trên resource?
-5. **Data sensitivity:** tài nguyên chứa dữ liệu hoặc chức năng gì?
-6. **Operational context:** exposure có chủ đích, có owner và có giám sát không?
+1. **Network reachability:** does a network path reach the endpoint?
+2. **Service exposure:** which ports, protocols, and applications are listening?
+3. **Authentication:** must callers prove their identity?
+4. **Authorization:** what is the principal permitted to do on the resource?
+5. **Data sensitivity:** what data or functionality does the resource hold?
+6. **Operational context:** is the exposure intentional, owned, and monitored?
 
-Chỉ kiểm tra một lớp có thể dẫn tới kết luận sai. Ví dụ, database có public IP nhưng firewall chỉ cho phép một địa chỉ quản trị cố định có mức exposure khác database mở cho toàn Internet.
+Inspecting only one layer can lead to wrong conclusions. For instance, a database with a public IP whose firewall permits only one fixed management IP has a different exposure level than a database open to the entire Internet.
 
-## 2. Tài sản cloud thường bị phơi lộ
+## 2. Cloud assets commonly exposed
 
-| Nhóm tài sản | Ví dụ | Rủi ro chính |
+| Asset category | Examples | Primary risks |
 |---|---|---|
-| Compute | VM, instance, public IP | Port quản trị hoặc dịch vụ dễ tổn thương |
-| Network | Security group, firewall, route, NAT | Đường vào rộng hoặc sai phân đoạn |
-| Load balancing | Public load balancer, ingress | Lộ backend hoặc route không cần thiết |
-| Object storage | Bucket, container, blob | Đọc/ghi dữ liệu ẩn danh |
-| Database | SQL/NoSQL, cache, search cluster | Lộ dữ liệu, credential hoặc management port |
-| Backup và snapshot | Disk snapshot, backup vault, image | Sao chép dữ liệu nhạy cảm ngoài phạm vi |
-| Container | Registry, image, orchestration API | Image hoặc control plane bị truy cập công khai |
-| Kubernetes | API server, dashboard, ingress | Truy cập cluster hoặc workload |
-| Serverless | Function URL, API endpoint, event trigger | Endpoint không xác thực hoặc role quá rộng |
-| Secrets | Secret store, key management endpoint | Lộ credential hoặc quyền giải mã |
-| Monitoring/admin | Dashboard, metrics, tracing, console | Lộ topology và thông tin vận hành |
+| Compute | VMs, instances, public IPs | Exposed management ports or vulnerable services |
+| Network | Security groups, firewalls, routes, NAT | Overly broad entry paths or flawed segmentation |
+| Load balancing | Public load balancers, ingress | Exposing backends or unneeded routes |
+| Object storage | Buckets, containers, blobs | Anonymous data reads/writes |
+| Databases | SQL/NoSQL, caches, search clusters | Exposing data, credentials, or management ports |
+| Backups and snapshots | Disk snapshots, backup vaults, images | Sensitive data copied outside controlled bounds |
+| Containers | Registries, images, orchestration APIs | Publicly accessible images or control planes |
+| Kubernetes | API servers, dashboards, ingress | Unauthorized cluster or workload access |
+| Serverless | Function URLs, API endpoints, event triggers | Unauthenticated endpoints or overly broad roles |
+| Secrets | Secret stores, key management endpoints | Leaked credentials or decryption rights |
+| Monitoring/admin | Dashboards, metrics, tracing, consoles | Leaked topology and operational info |
 
-Inventory phải bao gồm cả tài nguyên tạm, tài nguyên thử nghiệm, bản sao và tài nguyên không còn owner. Một snapshot cũ có thể chứa dữ liệu production dù workload gốc đã bị xóa.
+The inventory must include temporary resources, experimental resources, copies, and unowned resources. A stale snapshot can hold production data long after the source workload was deleted.
 
-## 3. Public attack path và trust boundary
+## 3. Public attack paths and trust boundaries
 
-Một tài nguyên có thể bị phơi lộ qua nhiều thành phần nối tiếp. Cần lập sơ đồ đường đi thực tế thay vì chỉ đánh dấu một thuộc tính như `public_ip=true`.
+A resource can be exposed through multiple chained components. Diagram actual paths rather than merely flagging a single attribute like `public_ip=true`.
 
 ~~~text
 Internet / External principal
@@ -101,496 +101,495 @@ Internet / External principal
        Backup / snapshots
 ~~~
 
-Các trust boundary thường gồm:
+Common trust boundaries include:
 
-- Internet tới cloud perimeter.
-- CDN hoặc WAF tới origin.
-- Public subnet tới private subnet.
-- Ingress gateway tới service.
-- Workload tới managed database/storage.
-- Một cloud account/project/subscription tới account khác.
-- Production tới staging hoặc môi trường phát triển.
-- Organization tới partner hoặc SaaS provider.
+- Internet to cloud perimeter.
+- CDN or WAF to origin.
+- Public subnet to private subnet.
+- Ingress gateway to service.
+- Workload to managed database/storage.
+- One cloud account/project/subscription to another.
+- Production to staging or development environments.
+- Organization to partners or SaaS providers.
 
-### 3.1. Kiểm tra cả đường truy cập trực tiếp
+### 3.1. Checking direct access paths too
 
-Nếu website chỉ được dự kiến truy cập qua CDN/WAF, cần xác minh origin không thể bị truy cập trực tiếp từ Internet ngoài policy. Nếu ứng dụng dùng API gateway, kiểm tra endpoint backend và load balancer không tạo đường bypass.
+If a website is meant to be reached exclusively via a CDN/WAF, verify the origin cannot be reached directly from the Internet outside policy. If an application uses an API gateway, verify backend endpoints and load balancers create no bypass paths.
 
-Không coi việc DNS trỏ tới CDN là bằng chứng origin đã được bảo vệ. Attacker có thể thử truy cập public IP hoặc hostname gốc nếu biết được.
+Never treat DNS pointing to a CDN as proof the origin is protected. Attackers can try hitting the origin's public IP or original hostname directly if discovered.
 
-### 3.2. Control plane và data plane
+### 3.2. Control plane and data plane
 
-- **Data plane exposure:** endpoint phục vụ request, dữ liệu hoặc traffic ứng dụng.
-- **Control plane exposure:** console, API quản trị, Kubernetes API, database admin endpoint hoặc giao diện điều khiển hạ tầng.
+- **Data plane exposure:** endpoints serving application requests, data, or traffic.
+- **Control plane exposure:** consoles, management APIs, Kubernetes APIs, database admin endpoints, or infrastructure control interfaces.
 
-Control plane thường có quyền cao và có thể làm thay đổi nhiều tài nguyên. Cần bảo vệ bằng private access, strong authentication, MFA, RBAC, privileged access workflow và audit.
+The control plane typically holds high privileges and can alter many resources. Protect it with private access, strong authentication, MFA, RBAC, privileged access workflows, and auditing.
 
-## 4. Public IP, subnet và route
+## 4. Public IPs, subnets, and routes
 
-### 4.1. Public IP không đồng nghĩa mọi port đều mở
+### 4.1. Public IP does not mean every port is open
 
-Public IP tạo khả năng định tuyến tới instance nhưng truy cập còn phụ thuộc route, firewall/security group, network ACL, host firewall và service listener. Ngược lại, tài nguyên không có public IP vẫn có thể bị lộ qua load balancer, NAT mapping, proxy hoặc dịch vụ công khai khác.
+A public IP provides routability to an instance, yet access still depends on routes, firewalls/security groups, network ACLs, host firewalls, and service listeners. Conversely, a resource without a public IP can still be exposed via a load balancer, NAT mapping, proxy, or other public service.
 
-### 4.2. Public subnet và private subnet
+### 4.2. Public subnets and private subnets
 
-Tên subnet không chứng minh tính chất truy cập. Cần kiểm tra route table, Internet gateway, NAT gateway, firewall và cấu hình địa chỉ của workload.
+Subnet names do not prove access behavior. Inspect route tables, Internet gateways, NAT gateways, firewalls, and workload address configurations.
 
-- Subnet có route tới Internet gateway có thể cho phép tài nguyên public trao đổi trực tiếp nếu có địa chỉ phù hợp và rule cho phép.
-- Private subnet thường dùng NAT hoặc egress proxy để truy cập outbound mà không nhận inbound trực tiếp.
-- Route tới peering, VPN, transit gateway hoặc private link có thể mở đường từ mạng khác.
+- A subnet with a route to an Internet gateway can allow public resources to communicate directly if properly addressed and permitted by rules.
+- Private subnets typically use NAT or egress proxies for outbound access without receiving direct inbound traffic.
+- Routes to peering, VPNs, transit gateways, or private links can open paths from other networks.
 
-### 4.3. Inbound rule quá rộng
+### 4.3. Overly broad inbound rules
 
-Các rule như `0.0.0.0/0` hoặc `::/0` mở nguồn tới mọi địa chỉ IPv4 hoặc IPv6 tương ứng. Chúng có thể phù hợp cho listener web công khai nhưng thường không phù hợp với SSH, RDP, database, admin port hoặc giao thức quản trị.
+Rules such as `0.0.0.0/0` or `::/0` open sources to all IPv4 or IPv6 addresses respectively. They may be suitable for public web listeners, yet are generally inappropriate for SSH, RDP, databases, admin ports, or management protocols.
 
-Mỗi rule cần có:
+Every rule needs:
 
-- Mục đích và service.
-- Source CIDR hoặc security principal cụ thể.
-- Port/protocol cần thiết.
-- Owner và thời hạn nếu là ngoại lệ.
-- Log/monitoring và review định kỳ.
+- Purpose and service.
+- Specific source CIDR or security principal.
+- Required ports/protocols.
+- Owner and expiration date if it is an exception.
+- Logging/monitoring and periodic review.
 
-Không chỉ kiểm tra IPv4. IPv6 rule có thể mở exposure độc lập nếu chỉ rà soát `0.0.0.0/0`.
+Do not inspect only IPv4. IPv6 rules can independently open exposure if reviews only scan for `0.0.0.0/0`.
 
-### 4.4. Egress cũng quan trọng
+### 4.4. Egress matters too
 
-Outbound rule quá rộng có thể giúp workload bị xâm nhập gọi command-and-control, tải payload hoặc truy cập dịch vụ nội bộ khác. Kiểm soát egress theo use case, DNS, destination, protocol và proxy; không coi exposure chỉ là vấn đề inbound.
+Overly broad outbound rules can help compromised workloads reach command-and-control servers, download payloads, or reach other internal services. Control egress by use case, DNS, destinations, protocols, and proxies; never treat exposure solely as an inbound problem.
 
-## 5. Load balancer, ingress và API endpoint
+## 5. Load balancers, ingress, and API endpoints
 
-Load balancer và gateway thường là điểm vào công khai có chủ đích. Cần xác định chính xác service, route và backend mà chúng expose.
+Load balancers and gateways are often intentional public entry points. Precisely define which services, routes, and backends they expose.
 
-### 5.1. Listener và route
+### 5.1. Listeners and routes
 
-- Chỉ mở port và protocol cần thiết.
-- Ưu tiên HTTPS và cấu hình TLS được duy trì.
-- Tắt listener HTTP hoặc redirect tới HTTPS theo policy.
-- Kiểm tra host-based và path-based routing.
-- Không để route mặc định trỏ tới admin service hoặc backend nhạy cảm.
-- Giới hạn upload size, request timeout và rate.
-- Xác minh health check endpoint không tiết lộ dữ liệu.
+- Open only necessary ports and protocols.
+- Prefer HTTPS and maintained TLS configurations.
+- Disable HTTP listeners or redirect to HTTPS per policy.
+- Inspect host-based and path-based routing.
+- Never let default routes point to admin services or sensitive backends.
+- Cap upload sizes, request timeouts, and rates.
+- Verify health check endpoints leak no data.
 
-### 5.2. WAF không thay thế xác thực
+### 5.2. WAF does not replace authentication
 
-WAF có thể lọc một số request và giảm rủi ro khai thác phổ biến. Nó không thay thế authentication, authorization, patching hoặc bảo vệ backend. Không coi việc có WAF là lý do để mở database hay management endpoint ra Internet.
+WAFs filter certain requests and reduce common exploitation risks. They do not replace authentication, authorization, patching, or backend hardening. Never treat having a WAF as justification to open databases or management endpoints to the Internet.
 
 ### 5.3. Origin protection
 
-Nếu dùng CDN/WAF, origin nên chỉ nhận traffic từ CDN/gateway được phê duyệt hoặc qua cơ chế xác thực origin phù hợp. Kiểm tra public IP, DNS record cũ, load balancer phụ và endpoint debug để tránh direct-origin bypass.
+When using a CDN/WAF, origins should accept traffic solely from approved CDNs/gateways or via appropriate origin authentication mechanisms. Check public IPs, legacy DNS records, secondary load balancers, and debug endpoints to prevent direct-origin bypasses.
 
-### 5.4. API endpoint
+### 5.4. API endpoints
 
-API công khai cần authentication phù hợp, authorization theo object/tenant, rate limit, schema validation và monitoring. Endpoint chỉ dùng nội bộ nên được đặt trong private network hoặc bảo vệ bằng identity/network policy thay vì dựa vào URL khó đoán.
+Public APIs require appropriate authentication, object/tenant-level authorization, rate limits, schema validation, and monitoring. Internal-only endpoints should sit in private networks or be protected by identity/network policies rather than relying on obscure URLs.
 
-## 6. Object storage và public bucket
+## 6. Object storage and public buckets
 
-Object storage thường bị lộ do ACL, bucket/container policy, public website setting hoặc quyền chia sẻ liên tài khoản.
+Object storage frequently leaks via ACLs, bucket/container policies, public website settings, or cross-account sharing permissions.
 
-### 6.1. Phân biệt public read và public write
+### 6.1. Distinguishing public read and public write
 
-- Public read có thể làm lộ tài liệu, backup, log hoặc dữ liệu cá nhân.
-- Public write có thể cho phép upload nội dung độc hại, thay thế object, lưu trữ dữ liệu trái phép hoặc gây chi phí.
-- Public list có thể làm lộ tên object, cấu trúc dự án và dữ liệu metadata.
-- Quyền ghi rộng kết hợp public hosting có thể biến bucket thành nguồn phát nội dung giả mạo.
+- Public read can leak documents, backups, logs, or personal data.
+- Public write can permit uploading malicious content, overwriting objects, unauthorized storage, or incurring costs.
+- Public list can expose object names, project structures, and metadata.
+- Broad write permissions combined with public hosting can turn a bucket into a distributor of spoofed content.
 
-### 6.2. Kiểm soát mặc định
+### 6.2. Default controls
 
-- Tắt anonymous/public access nếu use case không yêu cầu.
-- Dùng block-public-access hoặc public-access-prevention guardrail ở cấp tổ chức/account/project khi phù hợp.
-- Ưu tiên private bucket và cấp quyền qua identity cụ thể.
-- Tách bucket public asset khỏi bucket chứa dữ liệu nghiệp vụ.
-- Không lưu backup, log, export hoặc secret trong bucket public.
-- Dùng signed URL có thời hạn và scope hẹp nếu cần chia sẻ tạm thời.
-- Bật versioning, audit và bảo vệ xóa cho dữ liệu quan trọng.
+- Disable anonymous/public access unless required by a valid use case.
+- Enable organization/account/project-level block-public-access or public-access-prevention guardrails where appropriate.
+- Prefer private buckets and grant access via specific identities.
+- Separate public asset buckets from business data buckets.
+- Never store backups, logs, exports, or secrets in public buckets.
+- Use time-bounded, narrow-scope signed URLs when temporary sharing is needed.
+- Enable versioning, auditing, and deletion protection for critical data.
 
-Ví dụ theo provider có thể gồm Amazon S3 Block Public Access, Google Cloud Public Access Prevention và cấu hình ngăn anonymous blob access của Azure Storage. Tên tính năng và phạm vi áp dụng cần xác minh theo dịch vụ, account và phiên bản triển khai thực tế.
+Provider-specific examples include Amazon S3 Block Public Access, Google Cloud Public Access Prevention, and Azure Storage settings preventing anonymous blob access. Verify exact feature names and scopes against the actual service, account, and deployment version.
 
-### 6.3. Signed URL
+### 6.3. Signed URLs
 
-Signed URL là cơ chế cấp quyền truy cập có thời hạn. Cần giới hạn object, method, thời gian và quyền; không ghi URL đầy đủ vào log hoặc ticket nếu query chứa chữ ký. Không dùng signed URL dài hạn như thay thế cho IAM.
+Signed URLs grant time-bounded access. Constrain objects, methods, durations, and permissions; never log full URLs in logs or tickets when queries contain signatures. Never use long-lived signed URLs as a replacement for IAM.
 
-## 7. Database, cache và managed service
+## 7. Databases, caches, and managed services
 
-Database và cache thường chứa dữ liệu nhạy cảm, nhưng đôi khi bị đặt trong subnet có route công khai hoặc có firewall rule quá rộng.
+Databases and caches hold sensitive data, yet are occasionally placed in subnets with public routes or overly permissive firewall rules.
 
-### 7.1. Kiểm soát network
+### 7.1. Network controls
 
-- Tắt public endpoint nếu ứng dụng không cần.
-- Dùng private endpoint/private service access khi phù hợp.
-- Giới hạn source theo security group, subnet hoặc workload identity.
-- Không mở port database cho toàn Internet.
-- Hạn chế admin console và management interface.
-- Xác minh host firewall và network policy cùng cloud firewall.
+- Disable public endpoints unless applications require them.
+- Use private endpoints/private service access where appropriate.
+- Restrict sources by security group, subnet, or workload identity.
+- Never open database ports to the entire Internet.
+- Restrict admin consoles and management interfaces.
+- Verify host firewalls and network policies alongside cloud firewalls.
 
-### 7.2. Authentication và authorization
+### 7.2. Authentication and authorization
 
-Network private không phải bằng chứng đủ về quyền. Database vẫn cần authentication mạnh, TLS, account riêng, least privilege và phân tách read/write/admin. Không dùng một credential quản trị chung cho mọi service.
+Private networks are not sufficient proof of authorization. Databases still require strong authentication, TLS, separate accounts, least privilege, and separation of read/write/admin. Never share one admin credential across all services.
 
-### 7.3. Cache, search và message broker
+### 7.3. Caches, search, and message brokers
 
-Redis, Memcached, Elasticsearch/OpenSearch, Kafka và broker tương tự có thể bị lộ qua public listener hoặc policy quá rộng. Kiểm tra authentication, TLS, network exposure, anonymous access, management port và data retention.
+Redis, Memcached, Elasticsearch/OpenSearch, Kafka, and similar brokers can be exposed via public listeners or overly broad policies. Inspect authentication, TLS, network exposure, anonymous access, management ports, and data retention.
 
-### 7.4. Backup và snapshot
+### 7.4. Backups and snapshots
 
-Snapshot hoặc backup có thể chứa dữ liệu đầy đủ của hệ thống. Kiểm soát quyền chia sẻ, cross-account copy, encryption key, retention và restore role. Public sharing hoặc chia sẻ với account ngoài cần phê duyệt rõ và có thời hạn.
+Snapshots or backups can hold full system datasets. Control sharing permissions, cross-account copies, encryption keys, retention, and restore roles. Public sharing or sharing with external accounts requires explicit approval and expiration dates.
 
-## 8. Compute, container và Kubernetes
+## 8. Compute, containers, and Kubernetes
 
-### 8.1. Compute instance
+### 8.1. Compute instances
 
-Kiểm tra public IP, inbound rule, host firewall, service listener, patch level và quyền instance role. Tách management access qua bastion, VPN, zero-trust access hoặc session manager được kiểm soát; tránh mở SSH/RDP cho toàn Internet.
+Inspect public IPs, inbound rules, host firewalls, service listeners, patch levels, and instance role permissions. Isolate management access via controlled bastions, VPNs, zero-trust access, or session managers; avoid opening SSH/RDP to the entire Internet.
 
-### 8.2. Container registry
+### 8.2. Container registries
 
-Registry công khai có thể là lựa chọn chủ đích cho image public, nhưng image nội bộ không nên vô tình public. Kiểm tra quyền pull/push, tag mutable, secret trong layer, image provenance và scan. Không đưa credential vào image build context hoặc layer.
+Public registries may be intentional for public images, yet internal images must not become public accidentally. Inspect pull/push rights, mutable tags, secrets inside layers, image provenance, and scanning. Never put credentials into image build contexts or layers.
 
 ### 8.3. Kubernetes control plane
 
-API server, dashboard, metrics và management endpoint cần giới hạn nguồn và yêu cầu identity mạnh. Kiểm tra public endpoint setting, authorized network, RBAC, admission policy và quyền service account.
+API servers, dashboards, metrics, and management endpoints require source restrictions and strong identities. Inspect public endpoint settings, authorized networks, RBAC, admission policies, and service account permissions.
 
-### 8.4. Ingress và service type
+### 8.4. Ingress and service types
 
-Service có thể được expose qua LoadBalancer, NodePort, ingress hoặc gateway. Kiểm kê mọi đường public và route tới service. Không giả định service nội bộ chỉ vì namespace hoặc tên service có chữ internal.
+Services can be exposed via `LoadBalancer`, `NodePort`, ingress, or gateways. Inventory every public path and route to services. Never assume a service is internal merely because its namespace or service name includes `internal`.
 
 ### 8.5. Workload identity
 
-Pod hoặc container không cần quyền cloud không nên nhận identity có quyền rộng. Tách service account, dùng workload identity, hạn chế node role và kiểm soát truy cập metadata endpoint.
+Pods or containers not needing cloud permissions should never receive overly broad identities. Separate service accounts, use workload identities, restrict node roles, and control access to metadata endpoints.
 
-## 9. Serverless và managed application endpoint
+## 9. Serverless and managed application endpoints
 
-Serverless function, API endpoint, event handler và managed application có thể được expose trực tiếp qua URL công khai.
+Serverless functions, API endpoints, event handlers, and managed applications can be exposed directly via public URLs.
 
-Kiểm tra:
+Check:
 
-- Function URL hoặc HTTP trigger có anonymous invocation không.
-- API gateway có yêu cầu authentication không.
-- Authorization được kiểm tra ở từng operation.
-- Event source có thể được giả mạo hoặc gửi từ account ngoài không.
-- Function role có quyền vượt nhu cầu không.
-- CORS có allow origin quá rộng không.
-- Secret và environment variable có được bảo vệ không.
-- Concurrency, timeout, payload size và rate limit có giới hạn không.
+- Do function URLs or HTTP triggers allow anonymous invocation?
+- Does the API gateway require authentication?
+- Is authorization verified per operation?
+- Can event sources be spoofed or emitted from external accounts?
+- Do function roles hold permissions beyond need?
+- Does CORS allow overly broad origins?
+- Are secrets and environment variables protected?
+- Are concurrency, timeouts, payload sizes, and rate limits capped?
 
-Một endpoint có URL khó đoán vẫn là endpoint công khai nếu không yêu cầu identity hoặc policy phù hợp.
+An endpoint with a hard-to-guess URL is still a public endpoint if it lacks required identities or policies.
 
-## 10. IAM, resource policy và chia sẻ liên tài khoản
+## 10. IAM, resource policies, and cross-account sharing
 
-Public exposure có thể được tạo bởi quyền identity hoặc resource policy ngay cả khi network path không mở.
+Public exposure can arise from identity permissions or resource policies even when network paths are closed.
 
-### 10.1. Identity policy và resource policy
+### 10.1. Identity policies and resource policies
 
-- Identity policy gắn quyền cho user, role hoặc service account.
-- Resource policy gắn quyền trực tiếp trên resource như bucket, key, queue hoặc secret.
-- ACL có thể bổ sung một lớp chia sẻ riêng.
-- Organization policy hoặc service control policy có thể đặt guardrail ở cấp cao hơn.
+- Identity policies attach permissions to users, roles, or service accounts.
+- Resource policies attach permissions directly to resources like buckets, keys, queues, or secrets.
+- ACLs may add a separate sharing layer.
+- Organization policies or service control policies set guardrails at higher levels.
 
-Cần đánh giá quyền hiệu lực (effective permissions), không chỉ đọc một policy riêng lẻ. Một policy deny có thể chặn quyền; một policy allow rộng ở lớp khác có thể tạo quyền ngoài dự kiến tùy semantics của provider.
+Evaluate effective permissions rather than reading a single policy in isolation. A deny policy can block access; a broad allow policy at another layer can open unintended access depending on provider semantics.
 
-### 10.2. Public principal và wildcard
+### 10.2. Public principals and wildcards
 
-Các policy dùng principal wildcard hoặc điều kiện quá rộng có thể cấp quyền cho bên ngoài. Đánh giá cả action, resource, condition, source account, organization ID, network và encryption context khi có.
+Policies using principal wildcards or overly broad conditions can grant external access. Evaluate actions, resources, conditions, source accounts, organization IDs, networks, and encryption contexts where present.
 
-Không kết luận policy an toàn chỉ vì có điều kiện; xác minh điều kiện thực sự ràng buộc được principal và resource như mong muốn.
+Never conclude a policy is safe solely because a condition exists; verify the condition genuinely constrains principals and resources as intended.
 
 ### 10.3. Cross-account sharing
 
-Chia sẻ snapshot, image, key, bucket, database hoặc service với account khác cần:
+Sharing snapshots, images, keys, buckets, databases, or services with other accounts requires:
 
-- Account ID và owner được xác minh.
-- Resource và action cụ thể.
-- Thời hạn hoặc điều kiện thu hồi.
-- Encryption key policy tương ứng.
-- Audit và review định kỳ.
-- Quy trình khi đối tác hoặc account không còn tin cậy.
+- Verified account IDs and owners.
+- Specific resources and actions.
+- Expiration dates or revocation conditions.
+- Matching encryption key policies.
+- Auditing and periodic reviews.
+- Procedures when partners or accounts are no longer trusted.
 
-### 10.4. Public access guardrail
+### 10.4. Public access guardrails
 
-Dùng organization-level policy hoặc cơ chế tương đương để ngăn public access ngoài ngoại lệ được duyệt. Guardrail nên có owner, scope, quy trình exception và cảnh báo khi bị thay đổi. Không tạo exception toàn account chỉ để hỗ trợ một bucket public asset.
+Use organization-level policies or equivalent mechanisms to prevent public access outside approved exceptions. Guardrails need owners, scopes, exception processes, and alerts upon modification. Never create an account-wide exception merely to support one public asset bucket.
 
-## 11. DNS, domain và chứng thư
+## 11. DNS, domains, and certificates
 
-Public exposure còn phụ thuộc DNS và cấu hình domain.
+Public exposure also depends on DNS and domain configurations.
 
-- Kiểm kê public DNS record, wildcard và subdomain.
-- Xóa record trỏ tới tài nguyên đã bị decommission.
-- Kiểm tra dangling CNAME hoặc alias có thể dẫn tới subdomain takeover.
-- Bảo vệ registrar, DNS provider và quyền sửa zone.
-- Bật MFA và audit cho tài khoản quản trị domain.
-- Quản lý certificate, expiry và hostname.
-- Tránh để staging/admin hostname công khai không cần thiết.
-- Kiểm tra origin IP và endpoint cũ không bị lộ ngoài policy.
+- Inventory public DNS records, wildcards, and subdomains.
+- Remove records pointing to decommissioned resources.
+- Check for dangling CNAMEs or aliases vulnerable to subdomain takeover.
+- Protect registrars, DNS providers, and zone modification permissions.
+- Enable MFA and auditing on domain management accounts.
+- Manage certificates, expirations, and hostnames.
+- Avoid making staging/admin hostnames public unnecessarily.
+- Confirm origin IPs and legacy endpoints are not exposed outside policy.
 
-DNS record không tự tạo quyền truy cập, nhưng có thể tiết lộ tài nguyên hoặc duy trì đường tới endpoint đã quên.
+DNS records do not grant access permissions themselves, yet they can reveal resources or preserve paths to forgotten endpoints.
 
-## 12. Discovery và inventory public exposure
+## 12. Discovering and inventorying public exposure
 
-### 12.1. Nguồn inventory
+### 12.1. Inventory sources
 
-Kết hợp:
+Combine:
 
-- Cloud asset inventory và configuration API.
-- Network route, public IP, firewall/security group.
-- Load balancer, gateway, ingress và DNS.
-- Storage, database, snapshot và registry policy.
-- IAM/resource policy và cross-account sharing.
-- Kubernetes service, ingress và API server.
-- External attack surface discovery từ DNS/certificate/public scan.
-- IaC, CI/CD và cloud posture management.
+- Cloud asset inventories and configuration APIs.
+- Network routes, public IPs, firewalls/security groups.
+- Load balancers, gateways, ingress, and DNS.
+- Storage, database, snapshot, and registry policies.
+- IAM/resource policies and cross-account sharing.
+- Kubernetes services, ingress, and API servers.
+- External attack surface discovery from DNS/certificates/public scans.
+- IaC, CI/CD, and cloud posture management.
 
-Không dựa vào một nguồn duy nhất. Cloud inventory có thể không phát hiện subdomain cũ hoặc origin public không còn gắn đúng với resource; external scan có thể không biết policy IAM và dữ liệu bên trong.
+Do not rely on a single source. Cloud inventories can miss stale subdomains or public origins disconnected from resources; external scans cannot see IAM, anonymous policies, or internal data.
 
-### 12.2. Asset record
+### 12.2. Asset records
 
-Mỗi tài nguyên nên có:
+Every resource should capture:
 
-- Resource ID, account/project/subscription và region.
-- Service type, owner và environment.
-- Public endpoint, IP, hostname và port.
-- Network path và firewall rule.
-- Authentication/authorization mode.
-- Data classification và business criticality.
-- Resource/IAM policy và sharing principal.
-- Exposure rationale, exception và expiry.
-- Last observed time và evidence source.
+- Resource ID, account/project/subscription, and region.
+- Service type, owner, and environment.
+- Public endpoints, IPs, hostnames, and ports.
+- Network paths and firewall rules.
+- Authentication/authorization modes.
+- Data classification and business criticality.
+- Resource/IAM policies and shared principals.
+- Exposure rationale, exceptions, and expirations.
+- Last observed time and evidence sources.
 
-### 12.3. Phát hiện drift
+### 12.3. Detecting drift
 
-So sánh trạng thái thực tế với baseline hoặc IaC. Cảnh báo khi:
+Compare actual state against baselines or IaC. Alert when:
 
-- Public IP mới xuất hiện.
-- Inbound rule mở rộng.
-- Bucket hoặc registry chuyển sang public.
-- Database bật public endpoint.
-- Resource policy thêm principal ngoài.
-- Snapshot/image được chia sẻ.
-- DNS record hoặc certificate mới xuất hiện.
-- Kubernetes service được chuyển sang LoadBalancer.
-- API/serverless endpoint đổi sang anonymous.
+- New public IPs appear.
+- Inbound rules widen.
+- Buckets or registries turn public.
+- Databases enable public endpoints.
+- Resource policies add external principals.
+- Snapshots/images are shared.
+- New DNS records or certificates appear.
+- Kubernetes services switch to `LoadBalancer`.
+- API/serverless endpoints switch to anonymous.
 
-### 12.4. Exposure review
+### 12.4. Exposure reviews
 
-Review không chỉ hỏi “có public không?” mà cần hỏi “ai truy cập được, bằng cách nào, tới dữ liệu nào, vì sao và trong bao lâu?”. Một exposure hợp lệ phải có business owner, technical owner, scope và ngày review.
+Reviews should not ask merely "is it public?" but "who can access it, how, to what data, why, and for how long?" Valid exposures require a business owner, technical owner, scope, and review date.
 
-## 13. Ưu tiên rủi ro và remediation
+## 13. Risk prioritization and remediation
 
-Không phải mọi public endpoint đều có cùng mức rủi ro. Ưu tiên dựa trên exposure, sensitivity, identity và exploitability.
+Not every public endpoint carries identical risk. Prioritize based on exposure, sensitivity, identity, and exploitability.
 
-### 13.1. Yếu tố đánh giá
+### 13.1. Evaluation factors
 
-- Reachability từ Internet hoặc mạng không tin cậy.
-- Anonymous access hay authentication bắt buộc.
-- Dữ liệu public, internal, confidential hay regulated.
-- Quyền read, write, execute, admin hoặc control plane.
-- Có lỗ hổng đã biết hoặc dấu hiệu bị khai thác không.
-- Endpoint có WAF, rate limit, MFA hoặc network restriction không.
-- Có đường bypass qua origin, IPv6, DNS hoặc alternate port không.
-- Resource có thể tạo đường di chuyển sang account/service khác không.
+- Reachability from the Internet or untrusted networks.
+- Anonymous access vs. mandatory authentication.
+- Public, internal, confidential, or regulated data.
+- Read, write, execute, admin, or control plane permissions.
+- Presence of known vulnerabilities or signs of exploitation.
+- Whether endpoints enforce WAF, rate limits, MFA, or network restrictions.
+- Whether bypass paths exist via origins, IPv6, DNS, or alternate ports.
+- Whether the resource enables lateral movement to other accounts/services.
 
-### 13.2. Ma trận ưu tiên tham khảo
+### 13.2. Reference prioritization matrix
 
-| Exposure | Dữ liệu/quyền | Ưu tiên tham khảo |
+| Exposure | Data/permissions | Reference priority |
 |---|---|---|
-| Public anonymous write/admin | Dữ liệu hoặc control plane nhạy cảm | Critical |
-| Public anonymous read | PII, backup, secret hoặc dữ liệu regulated | Critical/High |
-| Public management port | Service có quyền cao hoặc dễ tổn thương | High/Critical |
-| Public app endpoint có auth và patch tốt | Dữ liệu theo quyền | Theo mức nhạy cảm và kiểm soát |
-| Public static asset đã phê duyệt | Nội dung công khai | Thấp hơn, vẫn cần integrity/abuse controls |
-| Private endpoint có quyền cross-account rộng | Resource nhạy cảm | High tùy principal và đường mạng |
+| Public anonymous write/admin | Sensitive data or control plane | Critical |
+| Public anonymous read | PII, backups, secrets, or regulated data | Critical/High |
+| Public management port | High-privilege or vulnerable service | High/Critical |
+| Public app endpoint with strong auth and patching | Permission-scoped data | Based on sensitivity and controls |
+| Approved public static assets | Public content | Lower, still needs integrity/abuse controls |
+| Private endpoint with broad cross-account access | Sensitive resources | High depending on principals and network paths |
 
-Ma trận chỉ là điểm khởi đầu. Cần xem exploitability, business impact, regulatory scope và threat intelligence.
+This matrix is only a starting point. Factor in exploitability, business impact, regulatory scope, and threat intelligence.
 
 ### 13.3. Remediation
 
-Các hành động thường gặp:
+Common actions:
 
-- Tắt public endpoint hoặc public access.
-- Chuyển resource sang private subnet/private endpoint.
-- Thu hẹp CIDR, port, protocol và source identity.
-- Sửa IAM/resource policy và loại bỏ principal không cần.
-- Tách public asset khỏi dữ liệu nội bộ.
-- Bảo vệ origin và management plane.
-- Bật authentication, MFA, TLS và authorization.
-- Xoay credential nếu có khả năng đã lộ.
-- Xóa hoặc bảo vệ snapshot, backup và object public.
-- Thêm guardrail để ngăn tái diễn.
+- Disable public endpoints or public access.
+- Move resources to private subnets/private endpoints.
+- Narrow CIDRs, ports, protocols, and source identities.
+- Fix IAM/resource policies and strip unneeded principals.
+- Separate public assets from internal data.
+- Protect origins and the management plane.
+- Enforce authentication, MFA, TLS, and authorization.
+- Rotate credentials if exposure may have leaked them.
+- Delete or protect public snapshots, backups, and objects.
+- Add guardrails to prevent recurrence.
 
 ### 13.4. Exception management
 
-Nếu business cần public exposure, ghi rõ:
+If business requires public exposure, document:
 
-- Resource và endpoint.
-- Mục đích.
+- Resource and endpoint.
+- Purpose.
 - Data classification.
-- Owner và approver.
-- Controls bổ sung.
-- Ngày hết hạn/review.
-- Điều kiện thu hồi.
-- Evidence và monitoring.
+- Owner and approver.
+- Compensating controls.
+- Expiration/review date.
+- Revocation conditions.
+- Evidence and monitoring.
 
-Ngoại lệ cần tự hết hạn hoặc được review định kỳ. Không để rule mở rộng tồn tại vô thời hạn vì “có thể cần”.
+Exceptions should auto-expire or undergo periodic review. Never let open rules persist indefinitely "just in case."
 
-## 14. Logging, monitoring và incident response
+## 14. Logging, monitoring, and incident response
 
-### 14.1. Sự kiện cần theo dõi
+### 14.1. Events to monitor
 
-- Thay đổi public IP, route, firewall và security group.
-- Public access setting của bucket/container/registry.
-- Database, cache hoặc control plane bật public endpoint.
-- IAM/resource policy, ACL và cross-account sharing.
-- Snapshot/image export hoặc share.
-- DNS, certificate và gateway route changes.
-- Anonymous request, access denied và unusual data download.
-- Tăng đột biến outbound traffic hoặc data egress.
-- Thay đổi organization guardrail hoặc exception.
-- Drift giữa IaC và cloud runtime.
+- Changes to public IPs, routes, firewalls, and security groups.
+- Public access settings on buckets/containers/registries.
+- Enabling public endpoints on databases, caches, or control planes.
+- IAM/resource policies, ACLs, and cross-account sharing.
+- Snapshot/image exports or shares.
+- DNS, certificate, and gateway route changes.
+- Anonymous requests, access denials, and unusual data downloads.
+- Spikes in outbound traffic or data egress.
+- Changes to organization guardrails or exceptions.
+- Drift between IaC and cloud runtime.
 
-### 14.2. Dấu hiệu cần cảnh báo
+### 14.2. Signals requiring alerts
 
-- Tài nguyên mới public ngoài change window.
-- Bucket chứa dữ liệu nhạy cảm có anonymous read.
-- Public write hoặc admin action được cấp.
-- Database port mở từ mọi nguồn.
-- Origin được truy cập trực tiếp ngoài CDN.
-- Một principal ngoài tổ chức truy cập resource lần đầu.
-- Snapshot hoặc image được chia sẻ với account lạ.
-- DNS trỏ tới resource không còn owner.
-- Public exposure tồn tại quá thời hạn exception.
+- New resources becoming public outside change windows.
+- Buckets holding sensitive data gaining anonymous read.
+- Public write or admin actions granted.
+- Database ports opened from all sources.
+- Origins accessed directly bypassing CDNs.
+- External principals accessing resources for the first time.
+- Snapshots or images shared with unfamiliar accounts.
+- DNS pointing to unowned resources.
+- Public exposures persisting past exception expirations.
 
-### 14.3. Ứng phó khi tài nguyên bị lộ
+### 14.3. Responding when resources are exposed
 
-1. Xác định resource, account/project, region, owner và thời gian exposure.
-2. Thu thập policy, network config, access log, audit event và bằng chứng.
-3. Chặn public access hoặc thu hẹp đường truy cập theo quy trình khẩn cấp.
-4. Xác định dữ liệu, hành động và principal có thể đã truy cập.
-5. Xoay/revoke credential hoặc key nếu có khả năng bị lộ.
-6. Kiểm tra snapshot, object copy, CDN cache và backup liên quan.
-7. Kiểm tra persistence hoặc thay đổi cấu hình sau khi exposure bắt đầu.
-8. Thông báo owner và bộ phận xử lý dữ liệu theo quy trình tổ chức.
-9. Sửa IaC/guardrail để ngăn tái diễn.
-10. Xác minh exposure đã đóng từ cả cloud config và góc nhìn external.
+1. Identify resource, account/project, region, owner, and exposure duration.
+2. Collect policies, network configs, access logs, audit events, and evidence.
+3. Block public access or narrow access paths per emergency procedures.
+4. Determine which data, actions, and principals may have accessed it.
+5. Rotate/revoke credentials or keys if possibly exposed.
+6. Check related snapshots, object copies, CDN caches, and backups.
+7. Hunt for persistence or config modifications occurring after exposure started.
+8. Notify owners and data protection teams per organizational workflow.
+9. Fix IaC/guardrails to prevent recurrence.
+10. Verify exposure is closed from both cloud config and external perspectives.
 
-Không chỉ xóa public rule rồi kết thúc điều tra. Cần xác định dữ liệu đã bị truy cập hoặc sao chép chưa và kiểm tra đường truy cập thay thế.
+Never merely delete a public rule and end the investigation. Confirm whether data was accessed or copied and inspect alternative access paths.
 
-## 15. Kiểm thử public resource exposure có phạm vi
+## 15. Scoped public resource exposure testing
 
-Kiểm thử phải xác định rõ account/project/subscription, region, resource, domain, IP, môi trường và cửa sổ thời gian. Chỉ quét hoặc truy cập tài nguyên do tổ chức sở hữu hoặc được ủy quyền. Không tải dữ liệu thật không cần thiết để chứng minh exposure.
+Testing must explicitly define accounts/projects/subscriptions, regions, resources, domains, IPs, environments, and time windows. Scan or access only organization-owned or authorized resources. Never download unnecessary real data to prove exposure.
 
-| Nhóm | Trường hợp cần xác minh | Kết quả mong đợi |
+| Category | Cases to verify | Expected outcome |
 |---|---|---|
-| Public IP | Instance có public IP ngoài nhu cầu | Bị loại bỏ hoặc có exception |
-| Inbound rule | SSH/RDP/database/admin mở rộng | Chỉ nguồn quản trị được phép |
-| IPv6 | Rule `::/0` không được rà soát | Có policy tương đương IPv4 |
-| Load balancer | Listener/route/backend ngoài scope | Chỉ endpoint đã phê duyệt |
-| Origin bypass | Truy cập trực tiếp origin ngoài CDN/WAF | Bị chặn hoặc yêu cầu kiểm soát tương đương |
-| Object storage | Anonymous list/read/write | Bị chặn nếu không có use case |
-| Database/cache | Public endpoint hoặc management port | Private hoặc source restriction chặt |
-| Snapshot/image | Chia sẻ ngoài account/organization | Chỉ principal đã duyệt |
-| Container registry | Image nội bộ public hoặc push rộng | Private, pull/push theo role |
-| Kubernetes | API server/dashboard/ingress công khai | Access theo identity và source policy |
-| Serverless | Function/API anonymous invocation | Authentication/authorization đúng contract |
-| IAM/resource policy | Wildcard hoặc external principal ngoài nhu cầu | Least privilege và explicit trust |
-| DNS | Dangling record hoặc origin cũ | Không còn endpoint bỏ quên |
-| Cross-account | Resource share tới account lạ | Bị thu hồi hoặc có approval |
-| Drift | Runtime khác IaC/baseline | Có alert và remediation |
-| Logging | Public access/download bất thường | Có audit và cảnh báo |
-| Incident response | Tắt public access và xác minh lại | Exposure đóng, evidence được giữ |
+| Public IPs | Instances with unneeded public IPs | Removed or covered by exceptions |
+| Inbound rules | Broadly open SSH/RDP/databases/admin | Only approved management sources allowed |
+| IPv6 | Unreviewed `::/0` rules | Policies equivalent to IPv4 enforced |
+| Load balancers | Out-of-scope listeners/routes/backends | Only approved endpoints |
+| Origin bypass | Direct origin access bypassing CDN/WAF | Blocked or protected by equivalent controls |
+| Object storage | Anonymous list/read/write | Blocked absent a valid use case |
+| Databases/caches | Public endpoints or management ports | Private or tightly source-restricted |
+| Snapshots/images | Shared outside account/organization | Only approved principals |
+| Container registries | Public internal images or broad push | Private, role-scoped pull/push |
+| Kubernetes | Public API servers/dashboards/ingress | Identity and source-policy controlled |
+| Serverless | Anonymous function/API invocation | Auth/authz matching contract |
+| IAM/resource policies | Unneeded wildcards or external principals | Least privilege and explicit trust |
+| DNS | Dangling records or stale origins | No forgotten endpoints |
+| Cross-account | Resources shared to unfamiliar accounts | Revoked or approved |
+| Drift | Runtime diverging from IaC/baseline | Alerted and remediated |
+| Logging | Anomalous public access/downloads | Audited and alerted |
+| Incident response | Disabling public access and re-verifying | Exposure closed, evidence preserved |
 
-### 15.1. Kiểm thử sau thay đổi
+### 15.1. Post-change testing
 
-Đánh giá lại khi:
+Re-evaluate when:
 
-- Tạo account/project/subscription hoặc region mới.
-- Thêm public IP, load balancer, API gateway hoặc CDN.
-- Thay security group, firewall, route hoặc network ACL.
-- Thay bucket policy, ACL hoặc public access prevention.
-- Thay IAM role, resource policy hoặc cross-account sharing.
-- Thêm database, snapshot, registry, Kubernetes hoặc serverless endpoint.
-- Thay DNS, certificate, origin hoặc WAF.
-- Thay organization guardrail hoặc IaC module.
+- Creating new accounts/projects/subscriptions or regions.
+- Adding public IPs, load balancers, API gateways, or CDNs.
+- Modifying security groups, firewalls, routes, or network ACLs.
+- Changing bucket policies, ACLs, or public access prevention.
+- Modifying IAM roles, resource policies, or cross-account sharing.
+- Adding databases, snapshots, registries, Kubernetes, or serverless endpoints.
+- Changing DNS, certificates, origins, or WAFs.
+- Changing organization guardrails or IaC modules.
 
-Mỗi phát hiện cần gắn resource ID, endpoint, principal, data classification, policy, bằng chứng, owner, remediation và kết quả xác minh lại.
+Every finding must link resource ID, endpoint, principal, data classification, policy, evidence, owner, remediation, and re-verification results.
 
-## 16. Ví dụ: phát hiện và xử lý bucket backup public
+## 16. Example: detecting and handling a public backup bucket
 
-Một nhóm vận hành tạo bucket để lưu backup phục vụ khôi phục. Trong một lần thử nghiệm, policy được thay đổi để cho phép anonymous read và bucket chứa snapshot export có dữ liệu nội bộ.
+An operations team creates a bucket for recovery backups. During testing, the policy was changed to permit anonymous read, and the bucket holds snapshot exports containing internal data.
 
-### 16.1. Đường exposure
+### 16.1. Exposure path
 
-- Bucket có public endpoint.
-- Resource policy cho phép principal công khai đọc object.
-- Object backup chứa dữ liệu production.
-- Không có exception được phê duyệt.
-- Access log chưa được review thường xuyên.
+- Bucket has a public endpoint.
+- Resource policy permits public principals to read objects.
+- Backup objects contain production data.
+- No approved exception exists.
+- Access logs were not reviewed regularly.
 
-### 16.2. Xử lý
+### 16.2. Remediation
 
-1. Xác nhận bucket, account, owner và phân loại dữ liệu.
-2. Chặn public access ở cấp bucket và áp dụng guardrail ở account/organization nếu phù hợp.
-3. Kiểm tra ACL, policy, access point và các đường chia sẻ khác.
-4. Rà soát access log và audit event trong khoảng thời gian exposure.
-5. Xác định object đã được đọc hoặc tải xuống hay chưa.
-6. Kiểm tra bản sao, replication, signed URL và CDN cache.
-7. Xoay credential nếu backup có chứa secret hoặc token.
-8. Chuyển backup vào bucket private, mã hóa và cấp quyền theo role.
-9. Sửa IaC/pipeline để ngăn public policy.
-10. Kiểm thử lại anonymous access và lưu bằng chứng.
+1. Confirm bucket, account, owner, and data classification.
+2. Block public access at the bucket level and enforce account/organization guardrails if appropriate.
+3. Inspect ACLs, policies, access points, and other sharing paths.
+4. Review access logs and audit events across the exposure window.
+5. Determine whether objects were read or downloaded.
+6. Check copies, replication, signed URLs, and CDN caches.
+7. Rotate credentials if backups contained secrets or tokens.
+8. Move backups into private, encrypted buckets with role-scoped access.
+9. Fix IaC/pipelines to prevent public policies.
+10. Retest anonymous access and retain evidence.
 
-### 16.3. Kiểm soát theo lớp
+### 16.3. Layered controls
 
-| Lớp | Kiểm soát |
+| Layer | Control |
 |---|---|
 | Organization | Public access guardrail |
-| Storage | Private-by-default, bucket policy và ACL review |
-| Identity | Role riêng cho backup writer/reader |
-| Network | Private endpoint khi phù hợp |
-| Data | Encryption, classification và retention |
-| Detection | Config drift, access log và alert |
-| Operations | Owner, exception, incident response và verification |
+| Storage | Private-by-default, bucket policy, and ACL reviews |
+| Identity | Dedicated roles for backup writers/readers |
+| Network | Private endpoints where appropriate |
+| Data | Encryption, classification, and retention |
+| Detection | Config drift, access logs, and alerts |
+| Operations | Owners, exceptions, incident response, and verification |
 
-## 17. Sai lầm thường gặp
+## 17. Common mistakes
 
-- **Coi public IP đồng nghĩa mọi dịch vụ đều mở:** cần kiểm tra route, firewall và listener.
-- **Coi không có public IP là private tuyệt đối:** load balancer, proxy hoặc service khác có thể tạo đường public.
-- **Chỉ kiểm tra IPv4:** bỏ sót IPv6 rule và endpoint.
-- **Tin bucket name khó đoán:** bảo mật dựa vào bí mật tên không thay authorization.
-- **Chỉ kiểm tra IAM identity policy:** resource policy, ACL và organization policy cũng ảnh hưởng quyền hiệu lực.
-- **Tin WAF bảo vệ mọi backend:** origin có thể bị truy cập trực tiếp.
-- **Coi authentication là đủ:** principal đã đăng nhập vẫn có thể có quyền quá rộng.
-- **Bỏ quên snapshot và backup:** bản sao có thể giữ dữ liệu nhạy cảm lâu hơn workload gốc.
-- **Bỏ quên staging và tài nguyên tạm:** môi trường không production vẫn có thể chứa dữ liệu thật hoặc credential.
-- **Dùng wildcard để xử lý nhanh:** rule rộng có thể mở nhiều resource ngoài mục đích.
-- **Không có owner cho exception:** public rule tồn tại vô thời hạn.
-- **Chỉ dựa vào IaC scan:** runtime drift và cấu hình sửa trực tiếp có thể không được phát hiện.
-- **Chỉ dựa vào external scan:** không nhìn thấy IAM, anonymous policy hoặc dữ liệu bên trong.
-- **Đóng exposure mà không điều tra:** không xác định được dữ liệu đã bị truy cập hoặc sao chép.
-- **Không kiểm tra đường bypass:** alternate hostname, origin IP hoặc gateway phụ có thể vẫn mở.
+- **Equating public IP with all services open:** must inspect routes, firewalls, and listeners.
+- **Equating no public IP with absolute privacy:** load balancers, proxies, or other services can create public paths.
+- **Checking only IPv4:** misses IPv6 rules and endpoints.
+- **Trusting hard-to-guess bucket names:** security by obscurity does not replace authorization.
+- **Checking only IAM identity policies:** resource policies, ACLs, and organization policies also shape effective permissions.
+- **Assuming WAF protects all backends:** origins can be accessed directly.
+- **Treating authentication as enough:** authenticated principals can still hold overly broad permissions.
+- **Overlooking snapshots and backups:** copies can retain sensitive data longer than source workloads.
+- **Overlooking staging and temporary resources:** non-production environments can still hold real data or credentials.
+- **Using wildcards for quick fixes:** broad rules expose unintended resources.
+- **Lacking owners for exceptions:** public rules persist indefinitely.
+- **Relying solely on IaC scans:** runtime drift and manual edits go undetected.
+- **Relying solely on external scans:** misses IAM, anonymous policies, and internal data.
+- **Closing exposure without investigating:** leaves unknown whether data was accessed or copied.
+- **Not checking bypass paths:** alternate hostnames, origin IPs, or secondary gateways may remain open.
 
-## 18. Checklist rà soát Public resource exposure
+## 18. Public resource exposure review checklist
 
-- [ ] Tất cả public endpoint, public IP, DNS và cloud resource được kiểm kê.
-- [ ] Phân biệt public reachability với anonymous/public data access.
-- [ ] Mỗi exposure có business owner, technical owner và mục đích.
-- [ ] Network route, subnet, security group, firewall và IPv4/IPv6 được rà soát.
-- [ ] SSH, RDP, database, cache và admin port không mở rộng ngoài nhu cầu.
-- [ ] Load balancer, ingress, API gateway và backend route có scope rõ.
-- [ ] CDN/WAF origin không có đường bypass ngoài policy.
-- [ ] Object storage, registry và static hosting không bật public access ngoài phê duyệt.
-- [ ] Database, cache, search và message broker dùng private access khi phù hợp.
-- [ ] Snapshot, backup, image và cross-account share được kiểm soát.
-- [ ] Kubernetes API, dashboard và management endpoint được bảo vệ.
-- [ ] Serverless/API endpoint có authentication, authorization và rate limit phù hợp.
-- [ ] IAM, resource policy, ACL và effective permission được đánh giá cùng nhau.
-- [ ] Organization-level public access guardrail được bật và có quy trình exception.
-- [ ] DNS, subdomain, certificate và dangling record được quản lý.
-- [ ] IaC, cloud inventory và external discovery được đối chiếu để phát hiện drift.
-- [ ] Data classification và business impact được gắn với từng resource.
-- [ ] Public exposure exception có owner, approval, expiry và review date.
-- [ ] Log/audit/alert theo dõi public access, policy change và data egress.
-- [ ] Có quy trình đóng exposure, điều tra, rotate credential và xác minh lại.
-- [ ] Kiểm thử được thực hiện trong phạm vi phê duyệt và sau thay đổi.
+- [ ] All public endpoints, public IPs, DNS, and cloud resources are inventoried.
+- [ ] Public reachability is distinguished from anonymous/public data access.
+- [ ] Every exposure has a business owner, technical owner, and purpose.
+- [ ] Network routes, subnets, security groups, firewalls, and IPv4/IPv6 are reviewed.
+- [ ] SSH, RDP, databases, caches, and admin ports are not opened beyond need.
+- [ ] Load balancers, ingress, API gateways, and backend routes have clear scopes.
+- [ ] CDN/WAF origins have no out-of-policy bypass paths.
+- [ ] Object storage, registries, and static hosting have no unapproved public access.
+- [ ] Databases, caches, search, and message brokers use private access where appropriate.
+- [ ] Snapshots, backups, images, and cross-account shares are controlled.
+- [ ] Kubernetes APIs, dashboards, and management endpoints are protected.
+- [ ] Serverless/API endpoints enforce proper authentication, authorization, and rate limits.
+- [ ] IAM, resource policies, ACLs, and effective permissions are evaluated together.
+- [ ] Organization-level public access guardrails are enabled with an exception workflow.
+- [ ] DNS, subdomains, certificates, and dangling records are managed.
+- [ ] IaC, cloud inventories, and external discovery are reconciled to detect drift.
+- [ ] Data classification and business impact are tied to every resource.
+- [ ] Public exposure exceptions have owners, approvals, expirations, and review dates.
+- [ ] Logs/audits/alerts monitor public access, policy changes, and data egress.
+- [ ] Procedures exist to close exposure, investigate, rotate credentials, and re-verify.
+- [ ] Testing is executed within approved scope and after changes.
 
-## Kết luận
+## Conclusion
 
-Public resource exposure xảy ra khi tài nguyên cloud có thể được tiếp cận từ phạm vi rộng hơn mục đích thiết kế. Rủi ro không chỉ phụ thuộc public IP mà còn nằm ở route, firewall, gateway, resource policy, IAM, ACL, DNS và các đường truy cập thay thế. Quản lý hiệu quả cần inventory liên tục, private-by-default, least privilege, guardrail ở cấp tổ chức, exception có thời hạn và monitoring cấu hình thực tế. Khi kết hợp kiểm tra từ góc nhìn cloud control plane với external reachability và phân loại dữ liệu, tổ chức có thể phát hiện exposure ngoài chủ đích, ưu tiên remediation và giảm nguy cơ lộ dữ liệu hoặc chiếm quyền tài nguyên.
-
+Public resource exposure occurs when cloud resources become reachable from a scope broader than intended by design. Risk depends not solely on public IPs, but on routes, firewalls, gateways, resource policies, IAM, ACLs, DNS, and alternate access paths. Effective governance requires continuous inventorying, private-by-default architectures, least privilege, organization-level guardrails, time-bounded exceptions, and monitoring actual runtime configurations. Combining cloud control plane inspection with external reachability analysis and data classification allows organizations to catch unintended exposures early, prioritize remediation, and reduce risks of data leakage or resource takeover.

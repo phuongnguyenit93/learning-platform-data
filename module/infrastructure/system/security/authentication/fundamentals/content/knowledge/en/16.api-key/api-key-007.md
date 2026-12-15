@@ -1,273 +1,273 @@
-# Key leakage: phòng ngừa, phát hiện và ứng phó khi API key bị lộ
+# Key leakage: preventing, detecting, and responding to exposed API keys
 
-> **Chương:** API key  
-> **Phạm vi:** Module **SECURITY_AUTHENTICATION_FUNDAMENTALS** tìm hiểu nguyên lý xác thực danh tính từ credential, mật khẩu, MFA, passkey và chứng chỉ đến token, phiên, liên kết danh tính và khôi phục tài khoản. Bài này tập trung vào rò rỉ API key như một sự cố credential: hiểu key đại diện cho ai, phát hiện nơi lộ, thu hồi và xoay vòng an toàn, điều tra việc sử dụng trái phép và giảm khả năng tái diễn.
+> **Chapter:** API key  
+> **Scope:** Module **SECURITY_AUTHENTICATION_FUNDAMENTALS** explores identity authentication principles from credentials, passwords, MFA, passkeys, and certificates to tokens, sessions, identity federation, and account recovery. This lesson focuses on API key leakage as a credential incident: understanding who the key represents, detecting leak points, revoking and rotating safely, investigating unauthorized usage, and reducing recurrence.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích vì sao API key là credential/bearer secret và việc lộ key có thể cho phép bên khác sử dụng quyền được gắn với key.
-2. Nhận diện các bề mặt rò rỉ phổ biến: source code, Git history, frontend bundle, log, CI/CD, artifact, ticket, chat, container image và cấu hình.
-3. Phân biệt phát hiện bí mật với xác nhận key đã bị khai thác; đánh giá phạm vi ảnh hưởng theo owner, scope, môi trường và thời hạn.
-4. Xây dựng quy trình containment, revoke, rotate, kiểm tra usage và khôi phục dịch vụ.
-5. Thiết kế secret scanning, quản lý secret tập trung, least privilege, giới hạn mạng và giám sát bất thường.
-6. Xử lý key trong Java/Spring và pipeline CI/CD mà không ghi secret vào repository hoặc log.
-7. Kiểm thử quy trình phát hiện và ứng phó rò rỉ mà không phát tán hoặc sử dụng credential thật.
+1. Explain why an API key is a credential/bearer secret and how exposing it can let others exercise permissions attached to the key.
+2. Recognize common leak surfaces: source code, Git history, frontend bundles, logs, CI/CD, artifacts, tickets, chats, container images, and configs.
+3. Distinguish detecting a secret from confirming the key was exploited; assess blast radius by owner, scope, environment, and expiration.
+4. Build workflows for containment, revocation, rotation, usage inspection, and service recovery.
+5. Design secret scanning, centralized secret management, least privilege, network restrictions, and anomaly monitoring.
+6. Handle keys in Java/Spring and CI/CD pipelines without writing secrets to repositories or logs.
+7. Test leak detection and response workflows without distributing or using real credentials.
 
-## 2. API key là credential, không phải một chuỗi cấu hình vô hại
+## 2. An API key is a credential, not a harmless config string
 
-**API key** là một giá trị do nhà cung cấp hoặc hệ thống cấp để nhận diện một client, project, service hoặc workload khi gọi API. Tùy thiết kế, key có thể đồng thời mang quyền truy cập, định danh project, quota hoặc một chính sách cụ thể.
+An **API key** is a value issued by a provider or system to identify a client, project, service, or workload when calling an API. Depending on design, a key can simultaneously carry access permissions, project identity, quotas, or a specific policy.
 
-Nhiều API key hoạt động như **bearer secret**: ai nắm giữ giá trị hợp lệ có thể trình nó để được hệ thống chấp nhận. Vì vậy, khi key bị lộ, rủi ro không phụ thuộc vào việc người nhận có phải chủ sở hữu ban đầu hay không; điều quan trọng là key còn hiệu lực và quyền gắn với nó.
+Many API keys act as **bearer secrets**: anyone holding a valid value can present it to be accepted by the system. Thus, when a key is leaked, the risk does not depend on whether the holder is the original owner; what matters is whether the key remains valid and what privileges are attached to it.
 
-Một số key chỉ nhận diện project hoặc dùng cho dữ liệu công khai; một số khác có thể đọc dữ liệu riêng, tạo tài nguyên, gửi thông điệp, phát sinh chi phí hoặc quản trị hệ thống. Không nên giả định mọi API key có cùng mức nhạy cảm.
+Some keys only identify a project or serve public data; others can read private data, create resources, send messages, incur costs, or administer systems. Never assume all API keys carry the same sensitivity.
 
-| Thuộc tính | Câu hỏi cần trả lời |
+| Attribute | Question to Answer |
 |---|---|
-| Owner | Key thuộc user, team, service account, project hay workload nào? |
-| Environment | Development, staging hay production? |
-| Scope/permission | Key có thể đọc, ghi, xóa, quản trị hay gọi những API nào? |
-| Audience/service | Key được phép dùng ở API hoặc tài nguyên nào? |
-| Expiration | Có ngày hết hạn hoặc chu kỳ xoay vòng không? |
-| Network restrictions | Có giới hạn IP, private network hoặc mTLS không? |
-| Quota/billing | Key có thể tiêu thụ quota hoặc tạo chi phí đến mức nào? |
-| Revocation path | Ai có quyền thu hồi và việc thu hồi mất bao lâu để có hiệu lực? |
+| Owner | Which user, team, service account, project, or workload owns the key? |
+| Environment | Development, staging, or production? |
+| Scope/permission | Can the key read, write, delete, administer, or call which APIs? |
+| Audience/service | Which APIs or resources is the key permitted to access? |
+| Expiration | Is there an expiration date or rotation cycle? |
+| Network restrictions | Are there IP limits, private networks, or mTLS? |
+| Quota/billing | How much quota can the key consume or cost can it incur? |
+| Revocation path | Who has authority to revoke and how long does revocation take to apply? |
 
-**Key leakage** là việc credential vượt khỏi ranh giới kiểm soát dự kiến: bị đưa vào repository công khai, gửi nhầm cho người không được phép, ghi vào log, đóng gói trong ứng dụng client, lưu trong artifact có quyền truy cập quá rộng hoặc bị lấy qua hệ thống bị xâm nhập.
+**Key leakage** occurs when a credential crosses outside its intended control boundary: pushed to a public repository, sent mistakenly to unauthorized recipients, written to logs, packaged in a client app, stored in overly permissive artifacts, or stolen via a compromised system.
 
-Rò rỉ không đồng nghĩa chắc chắn đã có truy cập trái phép. Tuy nhiên, nếu không chứng minh được key vẫn nằm trong phạm vi kiểm soát, hãy xử lý theo mức độ credential có thể đã bị lộ.
+A leak does not guarantee unauthorized access has already occurred. However, unless you can prove the key stayed within controlled boundaries, treat it as a potentially compromised credential.
 
-## 3. Key leakage khác gì các sự cố xác thực khác?
+## 3. How does key leakage differ from other authentication incidents?
 
-| Sự cố | Bản chất | Ví dụ |
+| Incident | Nature | Example |
 |---|---|---|
-| **Key leakage** | Giá trị credential bị tiết lộ hoặc sao chép ngoài phạm vi tin cậy | API key xuất hiện trong commit công khai |
-| Credential stuffing | Dùng cặp credential bị lộ ở dịch vụ khác để thử đăng nhập | Tên đăng nhập/mật khẩu bị tái sử dụng |
-| Token theft | Lấy access token, refresh token hoặc session token đang có hiệu lực | Token bị ghi vào log request |
-| Key misuse | Key còn được giữ kín nhưng bị dùng sai mục đích/quyền | Service dùng key production cho tác vụ thử nghiệm |
-| Key compromise | Bên trái phép có khả năng kiểm soát key hoặc môi trường quản lý key | Secret manager hoặc máy build bị xâm nhập |
-| Key expiration | Key hết hạn theo vòng đời bình thường | Credential cũ bị từ chối |
+| **Key leakage** | Credential value is disclosed or copied outside the trust boundary | API key appears in a public commit |
+| Credential stuffing | Using credentials leaked from another service to attempt logins | Reused username/password pairs |
+| Token theft | Stealing an active access token, refresh token, or session token | Token written into request logs |
+| Key misuse | Key stays confidential but is used outside intended purpose/privileges | Service uses a production key for testing tasks |
+| Key compromise | Unauthorized party gains control over the key or key-management environment | Secret manager or build machine is breached |
+| Key expiration | Key expires under normal lifecycle rules | Old credential rejected |
 
-Các tình huống có thể chồng lấp. Một API key bị lộ có thể được sử dụng để tạo token khác, truy cập dữ liệu hoặc phát sinh chi phí; điều tra cần xem cả key gốc lẫn credential downstream được cấp từ nó.
+Scenarios can overlap. A leaked API key can be used to mint other tokens, access data, or incur costs; investigations must examine both the original key and downstream credentials issued from it.
 
-## 4. Những nơi API key thường bị lộ
+## 4. Where API keys commonly leak
 
-### 4.1. Source code và Git
+### 4.1. Source code and Git
 
-- Key được hardcode trong Java, JavaScript, YAML, JSON, shell script hoặc file cấu hình môi trường.
-- Commit nhầm cấu hình thật, kể cả repository private.
-- Key bị xóa ở commit mới nhưng vẫn còn trong Git history, tag, fork, pull request hoặc clone.
-- Secret xuất hiện trong test fixture, sample config, notebook hoặc script migration.
-- Key được dán vào issue, pull request, code review hoặc tài liệu hướng dẫn.
+- Keys hardcoded in Java, JavaScript, YAML, JSON, shell scripts, or environment config files.
+- Real configs accidentally committed, even in private repositories.
+- Keys removed in a newer commit yet remaining in Git history, tags, forks, pull requests, or clones.
+- Secrets appearing in test fixtures, sample configs, notebooks, or migration scripts.
+- Keys pasted into issues, pull requests, code reviews, or documentation guides.
 
-Xóa dòng chứa key khỏi file hiện tại **không thu hồi credential** và không xóa các bản sao trong lịch sử, fork, cache hay clone của người khác. Nếu key có khả năng đã bị lộ, phải revoke/rotate trước; việc xử lý lịch sử Git là công việc vệ sinh bổ sung.
+Deleting a line containing a key from the current file **does not revoke the credential** and does not remove copies in history, forks, caches, or others' clones. If a key may have been exposed, revoke/rotate first; cleaning Git history is supplementary hygiene.
 
-### 4.2. Frontend và ứng dụng phân phối tới người dùng
+### 4.2. Frontend and user-distributed applications
 
-Một secret đặt trong JavaScript bundle, source map, mobile binary, desktop package hoặc file cấu hình tải xuống có thể được người dùng trích xuất. Minify, obfuscate, Base64 hoặc đổi tên biến không biến key thành bí mật.
+A secret placed inside a JavaScript bundle, source map, mobile binary, desktop package, or downloadable configuration file can be extracted by users. Minification, obfuscation, Base64, or variable renaming does not make a key secret.
 
-Nếu một dịch vụ yêu cầu key bí mật, hãy gọi dịch vụ đó từ backend. Với API key công khai được nhà cung cấp thiết kế để dùng trong browser, cần cấu hình giới hạn origin/referrer, API được phép, quota và quyền phù hợp; không dùng public key như thể nó là credential server-side.
+If a service requires a secret key, call that service from a backend. For public API keys designed by the provider for browser use, configure origin/referrer restrictions, allowed APIs, quotas, and appropriate permissions; do not treat a public key as a server-side credential.
 
-### 4.3. Log, tracing và telemetry
+### 4.3. Logs, tracing, and telemetry
 
-- Authorization header hoặc query string chứa key được ghi vào access log.
-- Exception in toàn bộ request/response hoặc cấu hình.
-- Distributed tracing, APM, crash report, analytics ghi lại header.
-- Debug log hoặc lệnh in biến môi trường.
-- Audit event lưu nguyên payload có credential.
+- `Authorization` headers or query strings containing keys recorded in access logs.
+- Exceptions printing entire request/response objects or configurations.
+- Distributed tracing, APM, crash reports, and analytics capturing headers.
+- Debug logs or commands printing environment variables.
+- Audit events saving raw payloads containing credentials.
 
-Không truyền API key qua URL query nếu nhà cung cấp hỗ trợ header, vì URL dễ xuất hiện trong browser history, proxy log, analytics và referrer. Dùng header được tài liệu API quy định và redaction ở mọi lớp log.
+Do not pass API keys in URL query parameters if the provider supports headers, because URLs easily appear in browser history, proxy logs, analytics, and referrers. Use headers specified by API docs and redact at every logging layer.
 
-### 4.4. CI/CD, build artifact và container
+### 4.4. CI/CD, build artifacts, and containers
 
-- Secret được khai báo trong command line rồi bị lưu vào process log.
-- Build script in toàn bộ environment hoặc bật shell tracing.
-- Artifact, test report, package cache hoặc Docker layer chứa file cấu hình có key.
-- Pull request từ fork chạy workflow có quyền đọc secret production.
-- Runner dùng chung không được cô lập, workspace còn dữ liệu sau job.
+- Secrets passed on command lines and saved into process logs.
+- Build scripts printing entire environments or enabling shell tracing.
+- Artifacts, test reports, package caches, or Docker layers containing config files with keys.
+- Pull requests from forks running workflows permitted to read production secrets.
+- Unisolated shared runners leaving workspace data behind after jobs.
 
-CI secret cần được cấp theo job/repository/environment tối thiểu; không để pull request không tin cậy có quyền đọc secret production. Ưu tiên workload identity/OIDC federation để runner lấy credential ngắn hạn thay cho key tĩnh khi nền tảng hỗ trợ.
+CI secrets must be scoped to least-privilege job/repository/environment levels; never allow untrusted pull requests to read production secrets. Prefer workload identity/OIDC federation so runners fetch short-lived credentials instead of static keys where supported.
 
-### 4.5. Con người và hệ thống hỗ trợ
+### 4.5. Humans and support systems
 
-Key có thể bị gửi vào email, chat, ticket, ảnh chụp màn hình, pastebin, tài liệu chia sẻ công khai hoặc công cụ không được phép nhận bí mật. Cần hướng dẫn rõ cách chia sẻ thông tin cấu hình bằng secret manager và cách báo cáo khi gửi nhầm.
+Keys can be sent via email, chat, tickets, screenshots, pastebins, publicly shared docs, or tools unapproved for secrets. Provide clear guidance on sharing configuration via secret managers and how to report accidental disclosure.
 
-## 5. Phân loại mức độ nghiêm trọng
+## 5. Severity classification
 
-Không phải mọi phát hiện đều có cùng tác động. Đánh giá tối thiểu:
+Not every finding has the same impact. Assess at minimum:
 
-| Tiêu chí | Rủi ro cao hơn khi |
+| Criterion | Risk Is Higher When |
 |---|---|
-| Phạm vi quyền | Có quyền ghi/xóa/quản trị, đọc dữ liệu nhạy cảm hoặc cấp credential khác |
-| Môi trường | Production hoặc môi trường chứa dữ liệu thật |
-| Khả năng tiếp cận | Repository công khai, artifact tải công khai, log chia sẻ rộng |
-| Thời gian lộ | Không rõ thời điểm, đã tồn tại lâu hoặc không có thời hạn |
-| Khả năng sử dụng | Key còn hiệu lực, không có IP/scope restriction, quota lớn |
-| Dấu hiệu khai thác | Request lạ, địa chỉ nguồn mới, usage spike, resource/charge bất thường |
-| Phạm vi downstream | Key có thể cấp token, tạo webhook, tài khoản hoặc key khác |
-| Khả năng thu hồi | Không rõ owner hoặc không có quy trình revoke nhanh |
+| Permission scope | Grants write/delete/admin access, reads sensitive data, or issues other credentials |
+| Environment | Production or an environment containing real data |
+| Accessibility | Public repository, publicly downloadable artifact, widely shared logs |
+| Exposure duration | Unknown exposure time, long-lived, or no expiration |
+| Usability | Key still active, no IP/scope restrictions, large quota |
+| Exploitation signs | Strange requests, new source addresses, usage spikes, unusual resources/charges |
+| Downstream reach | Key can mint tokens, create webhooks, accounts, or other keys |
+| Revocability | Unclear owner or no rapid revocation workflow |
 
-Một key chỉ có quyền đọc dữ liệu công khai vẫn cần được xử lý theo chính sách nhà cung cấp, nhưng có thể có mức ảnh hưởng thấp hơn key production có quyền quản trị. Đừng dựa vào tên biến PUBLIC_API_KEY để kết luận an toàn; phải kiểm tra quyền thực tế và nơi sử dụng.
+A key with read access only to public data still needs handling per provider policy, though its impact may be lower than a production admin key. Never rely on a variable name like `PUBLIC_API_KEY` to conclude safety; verify actual permissions and usage locations.
 
-## 6. Phát hiện key leakage
+## 6. Detecting key leakage
 
-Phát hiện hiệu quả cần nhiều lớp:
+Effective detection requires multiple layers:
 
-1. **Secret scanning khi commit:** quét thay đổi mới trước khi được merge.
-2. **Repository history scanning:** quét lịch sử, tag và nhánh; secret có thể nằm trong commit cũ.
-3. **Organization-wide scanning:** quét repository, snippet, wiki và nơi lưu code được quản lý.
-4. **CI/CD scanning:** kiểm tra source, artifact, image và file cấu hình được đóng gói.
-5. **Runtime monitoring:** phát hiện key được dùng từ IP/ASN, quốc gia, thời gian hoặc user agent bất thường.
-6. **Provider alerts:** tiếp nhận cảnh báo key xuất hiện trong nguồn công khai hoặc có usage bất thường nếu nhà cung cấp hỗ trợ.
-7. **Human reporting:** tạo kênh báo cáo một lần dán nhầm key, không yêu cầu người báo gửi lại nguyên secret.
+1. **Secret scanning on commit:** scan new changes before merge.
+2. **Repository history scanning:** scan commit history, tags, and branches; secrets may sit in old commits.
+3. **Organization-wide scanning:** scan managed repositories, snippets, wikis, and code stores.
+4. **CI/CD scanning:** inspect source, artifacts, images, and packaged configuration files.
+5. **Runtime monitoring:** detect keys used from unusual IPs/ASNs, countries, times, or user agents.
+6. **Provider alerts:** ingest alerts when keys appear in public sources or show anomalous usage if supported by the provider.
+7. **Human reporting:** provide a reporting channel when someone accidentally pastes a key, without asking the reporter to resend the raw secret.
 
-### Secret scanner hoạt động như thế nào?
+### How do secret scanners work?
 
-Scanner có thể tìm theo:
+Scanners can match on:
 
-- Pattern/prefix của nhà cung cấp.
-- Entropy hoặc hình dạng chuỗi.
-- Tên biến nhạy cảm như API_KEY, TOKEN, SECRET.
-- Context xung quanh chuỗi, file path và loại file.
-- Kiểm tra xác thực với nhà cung cấp trong môi trường được phép, nếu tính năng này an toàn và được cấu hình rõ.
+- Provider patterns/prefixes.
+- String entropy or shape.
+- Sensitive variable names like `API_KEY`, `TOKEN`, `SECRET`.
+- Surrounding string context, file paths, and file types.
+- Validity checks against providers in authorized environments, if safe and explicitly configured.
 
-Scanner có thể tạo false positive (chuỗi mẫu, fixture giả) và false negative (key bị biến đổi, mã hóa, chia nhỏ hoặc định dạng mới). Vì vậy cần quy trình triage và không xem “scan sạch” là chứng minh không có key bị lộ.
+Scanners can produce false positives (sample strings, fake fixtures) and false negatives (transformed, encoded, split keys, or new formats). Thus, maintain a triage workflow and never treat a “clean scan” as proof that no keys leaked.
 
-### Khi phát hiện
+### Upon detection
 
-- Không copy secret vào ticket/chat để nhờ người khác kiểm tra.
-- Ghi nhận fingerprint hoặc định danh an toàn, provider, owner, repository/path, commit/URL và thời điểm phát hiện.
-- Chỉ hiển thị giá trị đã che một phần, ví dụ prefix/suffix tối thiểu cần phân biệt.
-- Xác minh key còn hiệu lực qua console/secret inventory có quyền truy cập; không thử gọi API bằng key nghi lộ từ máy cá nhân.
-- Mở incident theo quy trình nội bộ và thông báo đúng owner/security team.
+- Do not copy the secret into tickets/chat to ask others to check.
+- Record a safe fingerprint or identifier, provider, owner, repository/path, commit/URL, and detection timestamp.
+- Display only a partially masked value, such as the minimal prefix/suffix needed to distinguish.
+- Verify whether the key is still active via an authorized console/secret inventory; do not test calling APIs with a suspected leaked key from personal machines.
+- Open an incident per internal process and notify the right owner/security team.
 
-## 7. Ứng phó khi key bị lộ
+## 7. Responding to a leaked key
 
-**Ưu tiên containment và revoke.** Xóa key khỏi source không làm key cũ mất hiệu lực; đừng chờ hoàn tất Git cleanup mới thu hồi.
+**Prioritize containment and revocation.** Removing a key from source does not invalidate the old key; do not wait for Git cleanup to finish before revoking.
 
 ~~~mermaid
 flowchart TD
-    A["Phát hiện key có thể bị lộ"] --> B["Ghi nhận vị trí, owner, provider và thời điểm"]
-    B --> C["Đánh giá scope, môi trường và quyền"]
-    C --> D["Containment: revoke/disable key nghi lộ"]
-    D --> E["Tạo key mới an toàn nếu dịch vụ cần tiếp tục"]
-    E --> F["Cập nhật secret manager và workload"]
-    F --> G["Kiểm tra hoạt động, quota và lỗi"]
-    G --> H["Điều tra usage và credential downstream"]
-    H --> I["Làm sạch source, history, log và artifact"]
-    I --> J["Tăng giám sát, ghi nhận bài học và đóng incident"]
+    A["Detect potentially leaked key"] --> B["Record location, owner, provider, and time"]
+    B --> C["Assess scope, environment, and permissions"]
+    C --> D["Containment: revoke/disable suspected key"]
+    D --> E["Create new key safely if service must continue"]
+    E --> F["Update secret manager and workloads"]
+    F --> G["Verify operation, quotas, and errors"]
+    G --> H["Investigate usage and downstream credentials"]
+    H --> I["Clean source, history, logs, and artifacts"]
+    I --> J["Increase monitoring, capture lessons, close incident"]
 ~~~
 
-### Trình tự xử lý thực tế
+### Practical handling sequence
 
-1. **Triage:** xác định provider, key owner, scope, environment, ngày phát hiện, vị trí lộ và mức độ công khai. Nếu không rõ key có bị sử dụng hay không, coi là có khả năng bị compromise.
-2. **Contain:** thu hồi/disable key ở provider hoặc secret manager; nếu có thể, giới hạn quyền/nguồn sử dụng ngay trong khi chuẩn bị revoke. Với key có quyền rất cao, ưu tiên hành động khẩn cấp theo quy trình incident.
-3. **Rotate:** tạo credential mới qua kênh quản trị tin cậy, với scope tối thiểu, thời hạn và restriction phù hợp. Không tạo key mới trong cùng file/commit công khai.
-4. **Migrate:** cập nhật secret manager hoặc workload identity; triển khai theo cách tránh đưa giá trị mới vào log, artifact hay command history.
-5. **Verify:** xác nhận ứng dụng dùng key mới, request hợp lệ hoạt động, key cũ bị từ chối và không còn workload nào phụ thuộc key cũ.
-6. **Investigate:** xem usage trước/sau thời điểm lộ, IP/ASN, user agent, endpoint, quota, tài nguyên được tạo/sửa/xóa, billing và token/credential downstream.
-7. **Clean up:** xử lý source hiện tại, Git history, artifact, cache, log, ticket và bản sao theo chính sách. Thu hồi vẫn là bước quyết định bảo mật.
-8. **Monitor:** theo dõi key mới và tài khoản/project liên quan để phát hiện tiếp tục lạm dụng hoặc persistence.
-9. **Learn:** tìm nguyên nhân gốc, cập nhật secret scanning, quyền CI, hướng dẫn developer và thời hạn xoay vòng.
+1. **Triage:** determine provider, key owner, scope, environment, detection date, exposure location, and public reach. If uncertain whether the key was used, treat it as potentially compromised.
+2. **Contain:** revoke/disable the key at the provider or secret manager; if possible, narrow permissions/source access immediately while preparing revocation. For very high-privilege keys, prioritize emergency action per incident procedures.
+3. **Rotate:** create a new credential through a trusted admin channel with least-privilege scope, expiration, and restrictions. Never create the new key in the same public file/commit.
+4. **Migrate:** update the secret manager or workload identity; deploy in a way that avoids putting the new value into logs, artifacts, or command history.
+5. **Verify:** confirm the application uses the new key, valid requests succeed, the old key is rejected, and no workloads still depend on the old key.
+6. **Investigate:** review usage before/after exposure, IPs/ASNs, user agents, endpoints, quotas, created/modified/deleted resources, billing, and downstream tokens/credentials.
+7. **Clean up:** remediate current source, Git history, artifacts, caches, logs, tickets, and copies per policy. Revocation remains the decisive security step.
+8. **Monitor:** watch the new key and related accounts/projects for ongoing abuse or persistence.
+9. **Learn:** find the root cause; update secret scanning, CI permissions, developer guidance, and rotation schedules.
 
-Không xóa log phục vụ điều tra trước khi bảo toàn bằng chứng theo quy trình. Không chia sẻ key nghi lộ rộng hơn để chứng minh sự cố.
+Do not delete investigative logs before preserving evidence per policy. Do not share a suspected leaked key more broadly just to prove the incident.
 
-## 8. Xoay vòng key không gây gián đoạn dịch vụ
+## 8. Zero-downtime key rotation
 
-Nếu hệ thống hỗ trợ nhiều key đồng thời, có thể dùng quy trình chuyển đổi:
+If the system supports multiple concurrent keys, a transition workflow can be used:
 
-1. Tạo key mới với scope và restriction tương đương hoặc nhỏ hơn.
-2. Lưu key mới vào secret manager, phân quyền workload cần sử dụng.
-3. Triển khai workload đọc key mới; nếu có thể, kiểm tra health và request thực tế.
-4. Xác nhận toàn bộ instance/job đã dùng key mới.
-5. Thu hồi key cũ và kiểm tra provider từ chối key cũ.
-6. Theo dõi lỗi xác thực và usage bất thường sau cutover.
+1. Create a new key with equal or narrower scopes and restrictions.
+2. Store the new key in the secret manager and grant workload access.
+3. Deploy workloads reading the new key; verify health and real requests if possible.
+4. Confirm all instances/jobs use the new key.
+5. Revoke the old key and verify the provider rejects it.
+6. Monitor authentication errors and anomalous usage after cutover.
 
-Trong sự cố key đang bị khai thác, không kéo dài thời gian overlap chỉ để thuận tiện triển khai. Revoke key cũ ngay theo mức khẩn cấp; nếu cần giảm gián đoạn, có thể tạm hạn chế scope/network hoặc dùng cơ chế chuyển đổi đã được chuẩn bị trước.
+During an active key-exploitation incident, do not extend the overlap window just for deployment convenience. Revoke the old key immediately per emergency level; if disruption must be reduced, temporarily tighten scopes/network rules or use pre-prepared failover mechanisms.
 
-### Hai key active có lợi và có rủi ro
+### Two active keys carry benefits and risks
 
-- Có thể hỗ trợ rotation không downtime nếu thời gian overlap ngắn và có giám sát.
-- Cũng mở rộng số credential hợp lệ; key cũ bị lộ vẫn dùng được trong thời gian overlap.
-- Cần owner, ngày hết hạn và trạng thái rõ cho từng key.
-- Không dùng key mới như bản sao vô thời hạn của key cũ; xóa/thu hồi credential đã hết mục đích.
+- Can support zero-downtime rotation if overlap is short and monitored.
+- Also expands the number of valid credentials; a leaked old key stays usable during overlap.
+- Require explicit owner, expiration date, and status for each key.
+- Never keep the new key as an indefinite duplicate of the old key; delete/revoke credentials that fulfilled their purpose.
 
-## 9. Ngăn key xuất hiện trong Git và code review
+## 9. Preventing keys from appearing in Git and code reviews
 
-### Quy tắc phát triển
+### Development rules
 
-- Không hardcode key thật trong source, test, sample, README hoặc script.
-- Dùng placeholder không thể sử dụng, ví dụ REPLACE_WITH_TEST_KEY, trong tài liệu.
-- Thêm secret scanner vào pre-commit hoặc pre-receive hook và CI; hook phía client chỉ là lớp tiện ích vì có thể bị bỏ qua.
-- Bảo vệ nhánh chính và yêu cầu scanner chạy trước merge.
-- Không đưa secret vào commit để “tạm thử”; dùng secret manager hoặc local secret file đã được ignore và cấp quyền phù hợp.
-- Nếu cần lịch sử để audit, không chỉnh sửa commit cũ theo cách làm mất bằng chứng incident; xử lý theo quy trình repository.
+- Never hardcode real keys in source, tests, samples, READMEs, or scripts.
+- Use unusable placeholders, such as `REPLACE_WITH_TEST_KEY`, in documentation.
+- Add secret scanners to pre-commit or pre-receive hooks and CI; client-side hooks are only a convenience layer because they can be bypassed.
+- Protect main branches and require scanners to pass before merge.
+- Never commit secrets just to “test temporarily”; use a secret manager or a gitignored local secret file with proper permissions.
+- If history is needed for auditing, do not rewrite old commits in ways that destroy incident evidence; handle per repository policy.
 
 ### Git history
 
-Xóa key khỏi file ở commit mới không xóa blob chứa key ở commit cũ. Nếu cần loại khỏi history:
+Removing a key from a file in a new commit does not delete blobs containing the key in older commits. If removal from history is needed:
 
-- Trước hết revoke key.
-- Xác định repository, branch, tag, fork, mirror, clone và cache liên quan.
-- Phối hợp owner repository để rewrite history theo chính sách, thông báo người dùng cần re-clone/rebase và tránh merge lại lịch sử cũ.
-- Làm sạch pull request, artifact hoặc bản mirror mà tổ chức kiểm soát; với bản sao bên ngoài, đánh giá và liên hệ chủ quản theo quy trình.
+- Revoke the key first.
+- Identify related repositories, branches, tags, forks, mirrors, clones, and caches.
+- Coordinate with repository owners to rewrite history per policy, notify users to re-clone/rebase, and avoid re-merging old history.
+- Clean up pull requests, artifacts, or mirrors under organizational control; for external copies, assess and contact maintainers per procedure.
 
-History rewrite là biện pháp giảm tiếp tục phát tán; **không thay thế revoke**.
+History rewriting reduces further spread; **it does not replace revocation**.
 
-## 10. Secret trong CI/CD, container và cloud workload
+## 10. Secrets in CI/CD, containers, and cloud workloads
 
 ### CI/CD
 
-- Cấp secret ở cấp environment/job, không truyền cho workflow từ fork hoặc branch không tin cậy.
-- Tắt shell tracing quanh lệnh có secret; không in environment hoặc command chứa credential.
-- Dùng secret masking của CI nhưng không dựa hoàn toàn vào masking: encoded/substring/biến đổi có thể không được che.
-- Xóa secret khỏi artifact, test report, cache và workspace sau job theo khả năng runner.
-- Giới hạn runner, quyền truy cập secret, thời gian sống credential và khả năng network egress.
-- Ưu tiên OIDC workload identity hoặc federation để cấp token ngắn hạn theo job thay cho key dài hạn nếu nhà cung cấp hỗ trợ.
+- Grant secrets at the environment/job level; never pass them to workflows from untrusted forks or branches.
+- Disable shell tracing around commands handling secrets; never print environments or commands containing credentials.
+- Use CI secret masking, but do not rely solely on masking: encoded/substring/transformed values may go unmasked.
+- Clean secrets from artifacts, test reports, caches, and workspaces after jobs according to runner capabilities.
+- Restrict runners, secret access permissions, credential lifetimes, and network egress.
+- Prefer OIDC workload identity or federation to issue short-lived per-job tokens instead of long-lived keys when providers support it.
 
-### Container và cloud
+### Containers and cloud
 
-- Không dùng ENV hoặc ARG để đóng secret vào image; layer lịch sử có thể còn giá trị.
-- Không copy file .env thật vào image hoặc build context.
-- Mount secret lúc runtime từ secret manager/volume với quyền file tối thiểu.
-- Dùng workload identity/managed identity khi có thể để workload lấy credential theo danh tính máy.
-- Tránh lưu secret trong Terraform state, plan output, cloud-init, startup log hoặc metadata công khai; bảo vệ state như dữ liệu nhạy cảm.
+- Never use `ENV` or `ARG` to bake secrets into images; layer history can retain values.
+- Never copy real `.env` files into images or build contexts.
+- Mount secrets at runtime from secret managers/volumes with minimal file permissions.
+- Use workload identity/managed identity where possible so workloads obtain credentials via machine identity.
+- Avoid storing secrets in Terraform state, plan output, cloud-init, startup logs, or public metadata; protect state as sensitive data.
 
-## 11. Bảo vệ log, tracing và error handling
+## 11. Protecting logs, tracing, and error handling
 
-API key không nên xuất hiện trong URL, log hoặc exception. Nếu provider bắt buộc một cách truyền đặc biệt, cần redaction tương ứng ở proxy, application, APM và tracing.
+API keys should not appear in URLs, logs, or exceptions. If a provider requires a specific transport method, apply corresponding redaction at proxies, applications, APM, and tracing.
 
-| Vị trí | Rủi ro | Kiểm soát |
+| Location | Risk | Control |
 |---|---|---|
-| HTTP Authorization header | Access log hoặc debug middleware ghi header | Redact header nhạy cảm ở ingress và app |
-| Query string | URL xuất hiện trong history, referrer, proxy log | Dùng header theo tài liệu provider |
-| Exception | In request config hoặc object chứa key | Exception message không chứa secret; structured logging |
-| APM/tracing | Span attribute ghi header/body | Mask field, tắt capture payload nhạy cảm |
-| Audit | Lưu nguyên credential thay vì metadata | Lưu key ID/fingerprint, owner, action và kết quả |
-| Support ticket | Người dùng dán key thật để nhờ hỗ trợ | Hướng dẫn che key và báo cáo bằng metadata |
+| HTTP `Authorization` header | Access logs or debug middleware record headers | Redact sensitive headers at ingress and app layers |
+| Query string | URLs appear in history, referrers, proxy logs | Use headers per provider documentation |
+| Exceptions | Printing request configs or objects holding keys | Keep secrets out of exception messages; structured logging |
+| APM/tracing | Span attributes capture headers/bodies | Mask fields, disable sensitive payload capture |
+| Auditing | Storing raw credentials instead of metadata | Store key ID/fingerprint, owner, action, and outcome |
+| Support tickets | Users paste real keys asking for help | Instruct masking keys and reporting via metadata |
 
-Log nên ghi **key identifier** hoặc fingerprint không thể dùng để xác thực, owner, scope, source, thời gian và kết quả. Không log toàn bộ secret để điều tra; provider console và audit trail là nguồn ưu tiên.
+Logs should record the **key identifier** or a non-authenticating fingerprint, owner, scope, source, timestamp, and outcome. Never log full secrets for troubleshooting; provider consoles and audit trails are the preferred sources.
 
-## 12. Giới hạn quyền và giảm tác động khi key lộ
+## 12. Restricting permissions and reducing blast radius when leaked
 
-Không thể bảo đảm mọi key sẽ không bao giờ bị lộ. Thiết kế nên giả định credential có thể bị sao chép và giới hạn thiệt hại:
+No system can guarantee keys will never leak. Designs should assume credentials can be copied and limit damage:
 
-- **Least privilege:** chỉ cấp endpoint/action cần thiết; tách read/write/admin.
-- **Environment separation:** key dev/staging không dùng được ở production; không chia sẻ một key cho nhiều môi trường.
-- **Per-service key:** mỗi workload có credential riêng để có thể revoke một thành phần mà không ảnh hưởng tất cả.
-- **Short lifetime:** ưu tiên token ngắn hạn hoặc workload identity khi hỗ trợ; giảm thời gian hữu ích của credential bị lấy.
-- **Scope/audience restriction:** giới hạn API, project, tenant và tài nguyên.
-- **Network restrictions:** IP allowlist/private endpoint/mTLS khi phù hợp; đây là lớp bổ sung, không thay authentication.
-- **Quota and budget:** đặt giới hạn usage, cảnh báo chi phí và tốc độ tạo tài nguyên.
-- **Rotation and inventory:** có owner, purpose, createdAt, expiresAt, lastUsedAt và trạng thái.
-- **Revocation drill:** diễn tập thu hồi và chuyển đổi key để biết thời gian phản ứng thực tế.
+- **Least privilege:** grant only needed endpoints/actions; separate read/write/admin.
+- **Environment separation:** dev/staging keys cannot be used in production; never share one key across environments.
+- **Per-service keys:** each workload has its own credential so one component can be revoked without affecting all others.
+- **Short lifetimes:** prefer short-lived tokens or workload identities when supported; reduce the useful window of stolen credentials.
+- **Scope/audience restriction:** restrict APIs, projects, tenants, and resources.
+- **Network restrictions:** IP allowlists/private endpoints/mTLS when suitable; this is an added layer, not a substitute for authentication.
+- **Quota and budget:** set usage limits, cost alerts, and resource-creation rate limits.
+- **Rotation and inventory:** track owner, purpose, `createdAt`, `expiresAt`, `lastUsedAt`, and status.
+- **Revocation drills:** rehearse revoking and rotating keys to know real response times.
 
-Nếu key được dùng trong hệ thống không hỗ trợ scope hoặc expiration, cân nhắc proxy backend làm lớp kiểm soát, giảm quyền của key upstream và không phát key trực tiếp cho client.
+If a key is used in a system lacking scope or expiration support, consider a backend proxy as a control layer, reduce upstream key privileges, and never issue keys directly to clients.
 
-## 13. Java/Spring: đọc secret từ môi trường quản lý
+## 13. Java/Spring: reading secrets from a managed environment
 
-Ứng dụng Java không nên chứa API key trong source hoặc cấu hình được commit. Ví dụ dưới đây minh họa lấy key từ cấu hình runtime do secret manager cấp:
+Java applications should not contain API keys in source or committed configurations. The example below illustrates reading a key from runtime config supplied by a secret manager:
 
 ~~~java
 @ConfigurationProperties(prefix = "vendor.api")
@@ -293,118 +293,118 @@ class ExternalApiConfiguration {
 }
 ~~~
 
-Đây là ví dụ khung; ExternalApiClient là client do ứng dụng hoặc SDK định nghĩa. Cần đăng ký cấu hình properties và cấp giá trị ở runtime từ secret manager/secret volume hoặc workload identity theo nền tảng. Không log giá trị apiKey, không đưa nó vào exception, actuator endpoint, debug representation hoặc metrics label. Quyền đọc secret cần tối thiểu và có cơ chế rotation.
+This is a skeleton example; `ExternalApiClient` is defined by the application or SDK. Register configuration properties and supply values at runtime from a secret manager/secret volume or platform workload identity. Never log `apiKey`, and never place it in exceptions, actuator endpoints, debug representations, or metric labels. Secret read permissions must be minimal and paired with rotation mechanisms.
 
-### Không đưa key vào frontend
+### Never put keys in the frontend
 
 ~~~javascript
-// Không an toàn: giá trị sẽ xuất hiện trong bundle hoặc runtime của browser.
+// Insecure: the value will appear in the browser's bundle or runtime.
 const apiKey = "REAL_SERVER_SIDE_API_KEY";
 ~~~
 
-Browser nên gọi backend của chính ứng dụng. Backend xác thực user, kiểm tra authorization, sau đó gọi API bên ngoài bằng key được giữ ở server. Nếu nhà cung cấp có public browser key, chỉ dùng đúng loại key được thiết kế công khai và cấu hình origin/API/quota restrictions.
+Browsers should call the application's own backend. The backend authenticates the user, checks authorization, and then calls external APIs using keys kept on the server. If a provider offers a public browser key, use only the designated public key type and configure origin/API/quota restrictions.
 
-### Tránh log request chứa secret
+### Avoid logging requests containing secrets
 
 ~~~java
-// Không log Authorization header hoặc API key.
+// Do not log Authorization headers or API keys.
 log.info("Calling vendor API: endpoint={}, requestId={}",
     endpointPath, requestId);
 ~~~
 
-Không log toàn bộ URL nếu key có thể nằm trong query string; log path đã chuẩn hóa và request ID.
+Do not log full URLs if keys could reside in query strings; log normalized paths and request IDs.
 
-## 14. Điều tra dấu hiệu sử dụng key trái phép
+## 14. Investigating signs of unauthorized key usage
 
-Sau khi revoke hoặc trong lúc containment, xem xét:
+After revocation or during containment, examine:
 
-- Key được dùng lần cuối khi nào, trước/sau thời điểm phát hiện?
-- Có nguồn IP/ASN, vùng mạng, user agent hoặc thời gian bất thường không?
-- Endpoint nào được gọi? Có request liệt kê, export, delete hoặc tạo tài nguyên mới không?
-- Usage/quota/billing có tăng đột biến không?
-- Có credential khác được tạo ra, token được cấp hoặc webhook bị thay đổi không?
-- Có thay đổi permission, allowlist, project settings hoặc billing account không?
-- Key có được dùng ở nhiều service/host không đúng inventory không?
-- Secret có xuất hiện ở nhiều nơi khác nhau, dẫn đến nhiều bên có thể đã sao chép không?
+- When was the key last used, before and after detection?
+- Are there unusual source IPs/ASNs, network regions, user agents, or timestamps?
+- Which endpoints were called? Were there list, export, delete, or new resource-creation requests?
+- Did usage/quota/billing spike suddenly?
+- Were other credentials created, tokens issued, or webhooks modified?
+- Were permissions, allowlists, project settings, or billing accounts changed?
+- Was the key used across multiple services/hosts outside its inventory?
+- Did the secret appear in multiple places, meaning multiple parties might have copied it?
 
-Phân biệt **dấu hiệu xác thực** với **dấu hiệu sử dụng**: log có request thành công chứng minh key đã được chấp nhận, nhưng không luôn cho biết ai là người dùng thật; IP có thể là proxy/NAT và user agent có thể giả. Ghép provider audit, application audit, cloud audit, billing và incident timeline.
+Distinguish **authentication evidence** from **usage evidence**: logs showing successful requests prove the key was accepted, yet do not always reveal who the real actor is; IPs can be proxies/NAT and user agents can be spoofed. Correlate provider audits, application audits, cloud audits, billing, and the incident timeline.
 
-Nếu key có quyền tạo credential mới, hãy rà soát các key/token/service account downstream. Revoke key gốc chưa chắc thu hồi những credential đã được tạo trước đó.
+If a key had permission to create new credentials, inspect downstream keys/tokens/service accounts. Revoking the root key does not necessarily revoke credentials created earlier.
 
-## 15. Ma trận kiểm thử key leakage
+## 15. Key leakage test matrix
 
-| Kiểm thử | Kết quả mong đợi |
+| Test | Expected Result |
 |---|---|
-| Commit chứa chuỗi khớp pattern API key giả lập | Secret scanner chặn hoặc tạo finding đúng |
-| Secret chỉ bị xóa ở commit mới nhưng còn trong Git history | History scan vẫn phát hiện |
-| Pull request từ fork không tin cậy | Workflow không được đọc secret production |
-| Frontend bundle chứa server-side key giả lập | CI/build scan phát hiện; build bị chặn |
-| Debug log nhận request có Authorization header | Header bị redaction; log không chứa secret |
-| Exception do SDK trả về có request config | Error handler không in key |
-| Docker image có file cấu hình secret | Image scan/build policy phát hiện |
-| Artifact/test report chứa env dump | Scan phát hiện và artifact không được publish |
-| Key bị đánh dấu compromised | Quy trình revoke/rotate có thể thực hiện và được audit |
-| Key mới được triển khai trong rotation | Workload hoạt động với key mới, không lộ trong log |
-| Key cũ sau revoke | Provider từ chối key cũ |
-| Usage bất thường từ nguồn mới | Alert tạo đúng owner/security triage |
-| Key read-only bị lộ | Phạm vi dữ liệu đọc được được xác định và key vẫn được revoke theo policy |
-| Secret scanner có false positive | Có cơ chế triage/suppress có lý do, không tắt scanner toàn bộ |
-| Key downstream được tạo từ key gốc | Incident review phát hiện và đánh giá thu hồi credential liên quan |
+| Commit contains string matching simulated API key pattern | Secret scanner blocks or generates accurate finding |
+| Secret deleted only in latest commit yet remains in Git history | History scan still detects it |
+| Pull request from untrusted fork | Workflow cannot read production secrets |
+| Frontend bundle contains simulated server-side key | CI/build scan detects; build blocked |
+| Debug log receives request with `Authorization` header | Header redacted; logs contain no secret |
+| Exception returned by SDK contains request config | Error handler does not print key |
+| Docker image contains secret config file | Image scan/build policy detects |
+| Artifact/test report contains env dump | Scan detects and artifact is blocked from publishing |
+| Key marked compromised | Revoke/rotate workflow executes and is audited |
+| New key deployed during rotation | Workload operates with new key, no secret in logs |
+| Old key after revocation | Provider rejects old key |
+| Unusual usage from new source | Alert routed to right owner/security triage |
+| Read-only key leaked | Readable data scope determined and key still revoked per policy |
+| Secret scanner has false positive | Justified triage/suppression mechanism exists without disabling scanner globally |
+| Downstream keys created from root key | Incident review detects and evaluates revoking related credentials |
 
-Chỉ sử dụng key giả lập hoặc môi trường sandbox để thử scanner, revoke và rotation. Không đưa credential production thật vào test case hoặc repository thử nghiệm.
+Use only simulated keys or sandbox environments to test scanners, revocation, and rotation. Never place real production credentials into test cases or test repositories.
 
-## 16. Tình huống phân tích
+## 16. Case analysis
 
-### Tình huống A: key xuất hiện trong repository công khai
+### Case A: key appears in a public repository
 
-Developer commit nhầm API key production vào file cấu hình. Một scanner bên ngoài phát hiện sau vài phút; commit mới đã xóa dòng chứa key.
+A developer accidentally commits a production API key to a config file. An external scanner detects it within minutes; a new commit deletes the line containing the key.
 
-**Phân tích:** key vẫn có thể nằm trong Git history và đã bị sao chép. Cần revoke/disable key ngay theo quy trình, tạo key mới với scope tối thiểu, cập nhật secret manager/workload, điều tra provider usage và downstream credential. Sau đó mới làm sạch history, fork, artifact và cache trong phạm vi kiểm soát.
+**Analysis:** the key may still reside in Git history and have been copied. Immediately revoke/disable the key per procedure, create a new key with least-privilege scope, update the secret manager/workloads, and investigate provider usage and downstream credentials. Only then clean history, forks, artifacts, and caches within your control.
 
-### Tình huống B: key xuất hiện trong log CI
+### Case B: key appears in CI logs
 
-Một job bật shell tracing và in command chứa biến môi trường API key. Log chỉ chia sẻ trong nhóm phát triển nhưng có retention dài.
+A job enables shell tracing and prints a command containing an API key environment variable. Logs are shared only within the development team, yet have long retention.
 
-**Phân tích:** coi log là một nơi credential đã vượt khỏi phạm vi cần thiết. Xác định ai có quyền đọc log, thời gian lưu, bản export/cache; revoke/rotate nếu có khả năng người không được phép truy cập. Tắt tracing quanh secret, bật redaction và chuyển sang workload identity nếu hỗ trợ.
+**Analysis:** treat logs as a place where the credential left its necessary boundary. Identify who can read logs, retention period, and exports/caches; revoke/rotate if unauthorized access is possible. Disable tracing around secrets, enable redaction, and move to workload identity if supported.
 
-### Tình huống C: key trong ứng dụng mobile
+### Case C: key in a mobile app
 
-Ứng dụng mobile gọi trực tiếp một API server-side bằng key nhúng trong binary. Key được trích xuất từ package và dùng từ nhiều thiết bị.
+A mobile app calls a server-side API directly using a key embedded in the binary. The key is extracted from the package and used from many devices.
 
-**Phân tích:** obfuscation không bảo vệ secret trong client. Revoke key, chuyển lời gọi nhạy cảm qua backend, xác thực user và giới hạn quyền ở backend. Nếu API có public key dành cho mobile, chỉ sử dụng loại key công khai được thiết kế như vậy và giới hạn API/quota; không dùng nó để bảo vệ thao tác đặc quyền.
+**Analysis:** obfuscation does not protect secrets in clients. Revoke the key, route sensitive calls through a backend, authenticate users, and enforce permissions on the backend. If the API offers a mobile public key, use only that designated public key type and restrict APIs/quotas; never use it to guard privileged operations.
 
-### Tình huống D: key bị dùng sau khi đã xóa khỏi source
+### Case D: key used after removal from source
 
-Nhóm phát triển xóa key khỏi repository nhưng provider audit tiếp tục ghi nhận request từ IP lạ.
+The development team deletes the key from the repository, yet provider audits keep recording requests from unfamiliar IPs.
 
-**Phân tích:** việc xóa source không thu hồi key. Revoke key tại provider, kiểm tra token/credential được cấp từ key đó, xác minh workload hợp lệ đã chuyển sang key mới và tiếp tục giám sát.
+**Analysis:** removing from source does not revoke the key. Revoke the key at the provider, inspect tokens/credentials issued from it, verify legitimate workloads moved to a new key, and continue monitoring.
 
-## 17. Quy trình thiết kế và vận hành
+## 17. Design and operational checklist
 
-Trước khi phát hành một API key, hãy xác định:
+Before issuing an API key, verify:
 
-1. Key thuộc owner/service nào, dùng ở môi trường nào và có mục đích gì?
-2. Key có scope, audience, quota, network restriction và expiration nhỏ nhất cần thiết chưa?
-3. Có thể dùng workload identity hoặc token ngắn hạn thay key tĩnh không?
-4. Secret được lưu trong secret manager, runtime hoặc HSM phù hợp chưa?
-5. Key có xuất hiện trong source, frontend, log, trace, artifact hoặc build context không?
-6. Secret scanner được chạy ở commit, CI, repository history và image/artifact chưa?
-7. Ai được đọc secret, ai có quyền revoke, và các quyền này có audit không?
-8. Rotation có thể thực hiện mà không gây downtime hoặc kéo dài overlap nguy hiểm không?
-9. Có cảnh báo usage, billing, IP/ASN, endpoint và hành vi bất thường không?
-10. Khi key lộ, incident owner và quy trình revoke/rotate/downstream review có rõ không?
-11. Sau incident, có xử lý Git history, cache, artifact, log và bản sao không?
-12. Có diễn tập revoke/rotation bằng key giả lập định kỳ không?
+1. Which owner/service does the key belong to, in which environment is it used, and for what purpose?
+2. Does the key have the smallest necessary scope, audience, quota, network restrictions, and expiration?
+3. Can workload identity or short-lived tokens replace static keys?
+4. Is the secret stored in an appropriate secret manager, runtime, or HSM?
+5. Could the key appear in source, frontend, logs, traces, artifacts, or build contexts?
+6. Does secret scanning run on commits, CI, repository history, and images/artifacts?
+7. Who can read secrets, who can revoke, and are these permissions audited?
+8. Can rotation execute without downtime or dangerously long overlaps?
+9. Are alerts configured for usage, billing, IP/ASN, endpoints, and anomalous behavior?
+10. When a key leaks, are the incident owner and revoke/rotate/downstream review procedures clear?
+11. After an incident, are Git history, caches, artifacts, logs, and copies remediated?
+12. Are revoke/rotation drills conducted periodically using simulated keys?
 
-## 18. Ghi nhớ trọng tâm
+## 18. Key takeaways
 
-- **API key là credential.** Nếu key có thể được dùng như bearer secret, người nắm giữ giá trị có thể sử dụng quyền gắn với key cho đến khi key bị giới hạn hoặc thu hồi.
-- **Rò rỉ có thể xảy ra ở bất kỳ nơi nào secret đi qua:** Git, frontend, log, CI/CD, container, artifact, ticket và chat.
-- **Xóa key khỏi source không làm key cũ mất hiệu lực.** Containment/revoke là ưu tiên; Git cleanup và artifact cleanup là các bước bổ sung.
-- **Secret scanning cần nhiều lớp và triage.** Scanner có false positive/negative; cần repository history scan, CI scan và runtime/provider monitoring.
-- **Rotation phải có owner, kế hoạch chuyển đổi và xác minh revoke.** Giới hạn scope, môi trường, audience, thời hạn và quota để giảm thiệt hại.
-- **Không đặt server-side key trong browser/mobile hoặc log.** Dùng backend, secret manager và workload identity khi phù hợp.
-- **Điều tra cả credential downstream.** Key gốc có thể đã tạo token, webhook hoặc key khác trước khi bị thu hồi.
-- **Diễn tập ứng phó bằng credential giả lập.** Biết rõ ai revoke, cập nhật workload, kiểm tra key cũ và theo dõi usage trước khi sự cố thật xảy ra.
+- **An API key is a credential.** If a key can act as a bearer secret, anyone holding its value can exercise its bound permissions until the key is restricted or revoked.
+- **Leaks can happen anywhere a secret travels:** Git, frontends, logs, CI/CD, containers, artifacts, tickets, and chats.
+- **Deleting a key from source does not invalidate the old key.** Containment/revocation comes first; Git cleanup and artifact cleanup are follow-up steps.
+- **Secret scanning needs multiple layers and triage.** Scanners have false positives/negatives; combine repository history scans, CI scans, and runtime/provider monitoring.
+- **Rotation requires an owner, transition plan, and revocation verification.** Limit scope, environment, audience, lifetime, and quota to curb damage.
+- **Never put server-side keys in browsers/mobile apps or logs.** Use backends, secret managers, and workload identities when appropriate.
+- **Investigate downstream credentials too.** The root key may have minted tokens, webhooks, or other keys before revocation.
+- **Rehearse incident response with simulated credentials.** Know clearly who revokes, updates workloads, tests the old key, and monitors usage before a real incident happens.
 
-Quản lý API key an toàn không dừng ở việc cất một chuỗi vào secret manager. Cần kiểm soát toàn bộ vòng đời credential: cấp đúng quyền, giới hạn nơi sử dụng, phát hiện khi vượt ranh giới, thu hồi nhanh, điều tra tác động và ngăn secret xuất hiện trở lại.
+Secure API key management does not stop at placing a string in a secret manager. The entire credential lifecycle must be controlled: issuing minimal permissions, restricting usage locations, detecting boundary crossings, revoking fast, investigating impact, and preventing secrets from reappearing.

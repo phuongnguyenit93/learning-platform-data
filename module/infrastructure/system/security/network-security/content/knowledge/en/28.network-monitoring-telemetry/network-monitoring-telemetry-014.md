@@ -1,84 +1,84 @@
-# Bảo vệ hệ thống giám sát khỏi bị can thiệp
+# Protecting Monitoring Systems Against Tampering
 
-> **Chương:** Giám sát mạng và telemetry  
-> **Mô-đun:** SECURITY_NETWORK_SECURITY  
-> **Bối cảnh:** Nắm vững các lớp phòng vệ mạng gồm phân đoạn, firewall, VPN, IDS/IPS, xác thực kết nối, DNS, mạng không dây và cloud; biết phân tích lưu lượng, mô hình hóa mối đe dọa, phát hiện xâm nhập và kiến trúc mạng an toàn.  
-> **Trọng tâm:** Bảo vệ **sensor, agent, packet capture, luồng truyền, collector, queue, storage, truy vấn, detection rule và alerting** khỏi bị tắt, làm giả, sửa/xóa, trì hoãn, đánh cắp hoặc làm mù. Kết hợp **identity, mTLS, least privilege, integrity checks, immutable retention, giám sát chính hệ thống giám sát, điều tra và khôi phục**.
+> **Chapter:** Network Monitoring and Telemetry  
+> **Module:** SECURITY_NETWORK_SECURITY  
+> **Context:** Master network defense layers including segmentation, firewalls, VPNs, IDS/IPS, connection authentication, DNS, wireless networks, and cloud; understand traffic analysis, threat modeling, intrusion detection, and secure network architecture.  
+> **Focus:** Protect **sensors, agents, packet captures, transport streams, collectors, queues, storage, queries, detection rules, and alerting** against disabling, spoofing, modification/deletion, delay, theft, or blinding. Combine **identity, mTLS, least privilege, integrity checks, immutable retention, meta-monitoring (monitoring the monitoring system itself), investigation, and recovery**.
 
-## 1. Vì sao phải bảo vệ hệ thống giám sát?
+## 1. Why Protect the Monitoring System?
 
-Giả sử một tổ chức có firewall, IDS/IPS, SIEM, packet capture và hệ metrics đầy đủ. Một kẻ tấn công xâm nhập được máy chủ production có thể không cần phá hết firewall để che dấu hoạt động; họ có thể thử **tắt agent, đổi log level, xóa nhật ký local, sửa pipeline lọc sự kiện, chặn đường gửi telemetry hoặc thay đổi detection rules**.
+Suppose an organization deploys full firewalls, IDS/IPS, SIEM, packet capture, and metrics systems. An attacker compromising a production server may not need to tear down every firewall to hide their tracks; instead, they might try **stopping agents, lowering log levels, deleting local logs, altering event-filtering pipelines, blocking telemetry egress, or modifying detection rules**.
 
-Một rủi ro khác nằm ở **bản thân hệ giám sát**: tài khoản quản trị SIEM bị chiếm, bucket log không có retention lock, collector nhận dữ liệu từ nguồn không xác thực, hàng đợi tràn, đồng hồ sai hoặc dashboard chỉ báo “0 alerts” vì pipeline đã ngừng hoạt động.
+Another risk lies within the **monitoring system itself**: a compromised SIEM admin account, a log bucket lacking retention locks, a collector accepting data from unauthenticated senders, overflowing queues, skewed clocks, or a dashboard reporting "0 alerts" simply because the pipeline stopped running.
 
-**Bảo vệ hệ thống giám sát khỏi bị can thiệp** là bảo đảm các tín hiệu bảo mật được thu thập và sử dụng theo những thuộc tính rõ ràng:
+**Protecting monitoring systems against tampering** ensures security signals are collected and used with clear guarantees:
 
-1. **Authenticity (xác thực nguồn):** biết sự kiện đến từ thiết bị/agent/workload nào và có bằng chứng nhận dạng đáng tin ở mức phù hợp.
-2. **Integrity (toàn vẹn):** phát hiện thay đổi trái phép trên bản ghi, batch, cấu hình pipeline hoặc evidence.
-3. **Availability (sẵn sàng):** sự kiện quan trọng vẫn được thu thập, truyền và truy vấn trong SLO; khi lỗi có cảnh báo và cơ chế phục hồi.
-4. **Completeness/coverage (độ bao phủ):** thấy những nguồn được kỳ vọng, phát hiện mất event, mất sensor hoặc vùng giám sát bị bỏ trống.
-5. **Timeliness (đúng thời điểm):** có timestamp và độ trễ đủ để phát hiện/ứng phó.
-6. **Confidentiality (bí mật):** telemetry có thể chứa IP nội bộ, user IDs, tokens, payload, bí mật kinh doanh; phải giới hạn quyền đọc/chuyển tiếp.
-7. **Accountability (truy cứu):** biết ai sửa rule, cấu hình, lịch retention, quyền truy cập và bằng chứng; có thể dựng timeline điều tra.
-8. **Recoverability (khôi phục):** có cấu hình/version/backup và runbook để khôi phục collector, detection và nơi lưu trữ không làm mất bằng chứng.
+1. **Authenticity:** know which device, agent, or workload originated an event with trustworthy identity proof at an appropriate level.
+2. **Integrity:** detect unauthorized edits across records, batches, pipeline configurations, or stored evidence.
+3. **Availability:** critical events are collected, transported, and queried within SLOs; failures trigger alerts and recovery workflows.
+4. **Completeness/coverage:** expected sources report reliably, surfacing dropped events, missing sensors, or unmonitored blind spots.
+5. **Timeliness:** timestamps and end-to-end latency support timely detection and response.
+6. **Confidentiality:** telemetry can expose internal IPs, user IDs, tokens, payloads, and business secrets; read and forwarding access must be restricted.
+7. **Accountability:** know who modified rules, configurations, retention schedules, permissions, and evidence; reconstruct an investigation timeline.
+8. **Recoverability:** maintain versioned configurations, backups, and runbooks to restore collectors, detections, and storage without losing evidence.
 
-Một dashboard không báo cảnh báo **không chứng minh mạng an toàn** nếu chính dashboard, nguồn dữ liệu hoặc pipeline có thể bị làm mù.
+A dashboard showing zero alerts **never proves a network is secure** if the dashboard, data sources, or pipeline itself can be blinded.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài học, người học có thể:
+After completing this lesson, learners will be able to:
 
-- Vẽ dataflow từ **network sensor/flow exporter → collector → queue/processor → SIEM/data lake → detector → responder** và chỉ ra trust boundaries.
-- Phân biệt **mất log thật**, **sampling bình thường**, **truyền chậm**, **đồng hồ lệch**, **lọc do cấu hình** và **can thiệp ác ý**.
-- Thiết kế **mTLS, xác thực agent, giới hạn ingest, chống log injection, kiểm tra integrity và retention có chống sửa/xóa**.
-- Hiểu **hash, MAC, digital signature, hash chain, trusted timestamp, WORM** làm được gì và **không** làm được gì.
-- Bảo vệ **cloud logging, Kubernetes audit, IDS/IPS sensors, SIEM detection content, alert destinations và CI/CD cấu hình**.
-- Giám sát chính đường telemetry bằng **heartbeat, sequence/gap, canary synthetic event, queue/backpressure, coverage và end-to-end latency**.
-- Thực hiện runbook **onboarding nguồn an toàn, phát hiện telemetry bị tamper, bảo toàn chứng cứ và khôi phục**.
-- Kiểm thử **ALLOW hợp lệ, DENY dữ liệu không tin, DETECT can thiệp, RECOVER sau lỗi** mà không xâm phạm production.
+- Diagram the dataflow from **network sensor/flow exporter -> collector -> queue/processor -> SIEM/data lake -> detector -> responder** and mark its trust boundaries.
+- Distinguish **genuine log loss**, **expected sampling**, **delayed delivery**, **clock skew**, **configuration filtering**, and **malicious tampering**.
+- Design **mTLS, agent authentication, ingest rate limits, log-injection defenses, integrity verification, and tamper-resistant retention**.
+- Understand what **hashes, MACs, digital signatures, hash chains, trusted timestamps, and WORM** can—and **cannot**—guarantee.
+- Protect **cloud logging, Kubernetes audits, IDS/IPS sensors, SIEM detection content, alert destinations, and configuration CI/CD**.
+- Monitor the telemetry pipeline itself using **heartbeats, sequence/gap tracking, synthetic canary events, queue/backpressure metrics, coverage checks, and end-to-end latency**.
+- Execute runbooks for **secure source onboarding, detecting telemetry tampering, evidence preservation, and recovery**.
+- Test **legitimate ALLOW, untrusted DENY, tamper DETECT, and failure RECOVER** without harming production.
 
-## 2. Cần phân biệt dữ liệu với hệ thống tin cậy sinh ra dữ liệu
+## 2. Distinguishing Data from the Trust Systems That Generate It
 
-Một security event gồm nhiều lớp bằng chứng:
+A security event comprises multiple layers of evidence:
 
-| Lớp | Ví dụ | Câu hỏi cần hỏi |
+| Layer | Examples | Questions to Ask |
 |---|---|---|
-| **Nguồn thực** | Firewall, router, IDS, endpoint, Kubernetes API | Nguồn đó có đang hoạt động và bị chiếm quyền không? |
-| **Sự kiện** | DNS query, flow record, login, policy deny | Event được tạo từ phép quan sát gì? Có sampling không? |
-| **Danh tính nguồn** | Device certificate, agent workload identity | Collector xác thực peer nào? Credential có bị dùng chung? |
-| **Bản ghi** | JSON, syslog message, metric sample, span | Có thể inject, sửa, giả format hoặc truncate không? |
-| **Kênh truyền** | TLS/mTLS, VPN, OTLP, syslog, queue | Có peer authentication, encryption, retry và loss reporting không? |
-| **Bộ xử lý** | Parser, enrichment, filters, sampler | Rule nào đổi/dropped events? Ai được sửa? |
-| **Nơi lưu** | SIEM index, object storage, TSDB, PCAP archive | Có quyền overwrite/delete hoặc thay retention không? |
-| **Phát hiện** | Query, rule, correlation, alert manager | Rule có bị disable, đổi threshold, tắt notification không? |
-| **Người phản ứng** | SOC analyst, SOAR, incident commander | Evidence nào đủ tin để hành động? |
-| **Nguồn đối chứng** | Cloud control-plane audit, firewall flow, auth logs | Có một góc nhìn độc lập không? |
+| **Actual source** | Firewall, router, IDS, endpoint, Kubernetes API | Is the source operating normally and free of compromise? |
+| **Event** | DNS query, flow record, login, policy deny | What observation mechanism produced it? Was sampling active? |
+| **Source identity** | Device certificate, agent workload identity | Which peer did the collector authenticate? Are credentials shared? |
+| **Record** | JSON, syslog message, metric sample, span | Can fields be injected, altered, spoofed in format, or truncated? |
+| **Transport channel** | TLS/mTLS, VPN, OTLP, syslog, queue | Are peer auth, encryption, retries, and drop reporting enforced? |
+| **Processor** | Parser, enrichment, filters, sampler | Which rules alter or drop events? Who can edit them? |
+| **Storage** | SIEM index, object storage, TSDB, PCAP archive | Who has overwrite/delete rights or retention control? |
+| **Detection** | Query, rule, correlation, alert manager | Can rules be disabled, thresholds raised, or notifications muted? |
+| **Responder** | SOC analyst, SOAR, incident commander | Which evidence is reliable enough to act upon? |
+| **Corroborating sources** | Cloud control-plane audit, firewall flows, auth logs | Is there an independent vantage point? |
 
-**Tính toàn vẹn của file log không tự chứng minh event đã phản ánh đúng sự thật**. Một endpoint bị compromise có thể gửi những sự kiện **được ký hợp lệ nhưng sai sự thật**. Cần **cross-source correlation và trust assumptions**.
+**Log-file integrity alone does not prove an event reflects reality.** A compromised endpoint can emit **validly signed yet fabricated events**. **Cross-source correlation and explicit trust assumptions** are mandatory.
 
-## 3. Thuật ngữ quan trọng
+## 3. Key Terminology
 
-| Thuật ngữ | Nghĩa | Giới hạn |
+| Term | Meaning | Limitations |
 |---|---|---|
-| **Telemetry** | Log, metric, trace, event, network flow và packet capture | Không phải mọi loại có cùng mức chi tiết |
-| **Sensor** | Thành phần quan sát traffic/host/application | Bị thiếu traffic nếu placement sai |
-| **Collector** | Nhận, chuẩn hóa, batch/forward telemetry | Có thể bị lỗi, backlog hoặc tamper |
-| **Pipeline** | Các bước ingest, parse, enrich, filter, store, alert | Mỗi processor là một trust boundary |
-| **Data provenance** | Nguồn gốc/đường đi của dữ liệu và biến đổi | Phải bảo vệ provenance metadata khỏi giả mạo |
-| **Tampering** | Thay, xóa, chèn, tạo giả hoặc làm sai diễn giải dữ liệu/cấu hình | Không chỉ là xóa log |
-| **Log injection** | Chèn ký tự/field giả để qua mặt parser/người đọc | Không đồng nghĩa có quyền sửa storage |
-| **WORM** | Write Once Read Many trong phạm vi chế độ/cấu hình | Không chứng minh dữ liệu đầu vào là đúng |
-| **Immutable storage** | Hạn chế sửa/xóa dữ liệu trong retention window | Chi tiết khác nhau theo provider/mode |
-| **Cryptographic hash** | Digest để phát hiện thay đổi khi digest được bảo vệ | Hash tự lưu cùng dữ liệu có thể bị thay cùng lúc |
-| **Digital signature** | Xác minh chữ ký với khóa công khai và signer key | Khóa signer compromise → nguồn giả có thể được ký |
-| **Hash chain** | Liên kết thứ tự các bản ghi/batches bằng digest | Cần anchor đáng tin để chống rewrite cả chain |
-| **Sequence gap** | Thiếu số thứ tự trong một stream | Có thể do sampling, retry, source restart, không tự là tấn công |
-| **mTLS** | TLS xác thực hai phía theo certificate | Không tự xác minh nội dung event gốc khi source bị compromise |
-| **Heartbeat** | Tín hiệu sống/health từ một nguồn/pipeline | Heartbeat vẫn có thể chạy dù một lớp event bị lọc |
-| **Canary event** | Event kiểm thử có chủ đích từ nguồn tới rule/alert | Không thay được coverage của traffic thật |
-| **Chain of custody** | Nhật ký ai giữ/chuyển/xác minh evidence | Cần quy trình người-và-hệ thống, không chỉ một hash |
+| **Telemetry** | Logs, metrics, traces, events, network flows, and packet captures | Not all types provide equal granularity |
+| **Sensor** | Component observing network traffic, host activity, or application state | Misses traffic if placed inaccurately |
+| **Collector** | Receives, normalizes, batches, and forwards telemetry | Vulnerable to crashes, backlogs, or tampering |
+| **Pipeline** | Stages covering ingest, parse, enrich, filter, store, and alert | Every processor introduces a trust boundary |
+| **Data provenance** | Origin and lineage of data and its transformations | Provenance metadata itself must be protected from spoofing |
+| **Tampering** | Altering, deleting, inserting, forging, or distorting data/config interpretation | Not limited to log deletion |
+| **Log injection** | Injecting delimiters or fake fields to mislead parsers or readers | Does not imply direct storage write access |
+| **WORM** | Write Once Read Many within a configured mode/scope | Does not prove ingested source events were truthful |
+| **Immutable storage** | Restricts modification or deletion during a retention window | Guarantees vary by provider and lock mode |
+| **Cryptographic hash** | Digest detecting modifications when the reference digest is protected | Storing a hash alongside mutable data allows changing both |
+| **Digital signature** | Verifies signed content against a public key and signer key | Compromising the signing key allows signing forged inputs |
+| **Hash chain** | Links sequential records or batches via cryptographic digests | Requires a trusted external anchor to stop chain rewrites |
+| **Sequence gap** | Missing sequence numbers in a stream | Can stem from sampling, retries, or restarts—not proof of attack alone |
+| **mTLS** | Certificate-based mutual TLS authentication | Does not guarantee truthful content from a compromised host |
+| **Heartbeat** | Liveness/health signal from a source or pipeline stage | Heartbeats can continue even if one event class is filtered out |
+| **Canary event** | Purpose-built test event traced from source to rule and alert | Cannot substitute for real traffic coverage |
+| **Chain of custody** | Audit trail recording who held, transferred, and verified evidence | Requires human-and-system processes, not merely a hash |
 
-## 4. Kiến trúc giám sát nhiều lớp và điểm có thể bị can thiệp
+## 4. Defense-in-Depth Monitoring Architecture and Tamper Points
 
 ~~~mermaid
 flowchart LR
@@ -100,248 +100,248 @@ flowchart LR
     H -. Alert outside primary path .-> A
 ~~~
 
-Một yêu cầu thiết kế quan trọng: **watchdog và audit không hoàn toàn phụ thuộc vào chính pipeline đang bị nghi vấn**. Nếu telemetry và cảnh báo về "telemetry mất" đều gửi qua một collector duy nhất, khi collector bị tắt ta có thể mất cả cảnh báo.
+A critical design requirement: **watchdogs and audit checks must not depend solely on the pipeline under suspicion**. If telemetry and "telemetry missing" alerts traverse the same collector, shutting down that collector silences the outage alert as well.
 
-### 4.1. Trust boundaries
+### 4.1. Trust Boundaries
 
-1. **Sensor → agent:** ai kiểm soát sensor firmware/runtime, mirror port, BPF hooks, capture permissions?
-2. **Agent → ingest gateway:** có auth/mTLS, cách rotate cert, revocation và chống replay?
-3. **Ingest → queue:** có authz, topic ACL, encryption, durable acknowledgements và backpressure?
-4. **Queue → parser:** parser có thể bị log injection, enrichment poisoning hoặc crash từ dữ liệu không tin?
-5. **Processor → storage:** ai có quyền write, overwrite, delete, chỉnh index/retention?
-6. **Storage → detection:** ai có quyền sửa query, threshold, suppressions, dashboards?
-7. **Detection → alert:** webhook/chat/email/on-call route có bị thay, tắt hoặc giả mạo?
-8. **Control plane → data plane:** policy/config change có bắt buộc đi qua review, signed artifact và có drift detection?
+1. **Sensor -> agent:** who controls sensor firmware/runtime, mirror ports, BPF hooks, and capture permissions?
+2. **Agent -> ingest gateway:** how are auth/mTLS, certificate rotation, revocation, and anti-replay enforced?
+3. **Ingest -> queue:** are authorization, topic ACLs, encryption, durable acknowledgments, and backpressure in place?
+4. **Queue -> parser:** is the parser safe from log injection, enrichment poisoning, and crashes on untrusted inputs?
+5. **Processor -> storage:** who holds write, overwrite, delete, index, and retention modification rights?
+6. **Storage -> detection:** who can alter queries, thresholds, suppressions, or dashboards?
+7. **Detection -> alert:** can webhook, chat, email, or on-call routes be altered, muted, or spoofed?
+8. **Control plane -> data plane:** do policy and config changes go through code review, signed artifacts, and drift detection?
 
-## 5. Threat model STRIDE cho telemetry
+## 5. STRIDE Threat Model for Telemetry
 
-| STRIDE | Đường can thiệp | Ví dụ | Bảo vệ |
+| STRIDE | Tamper Vector | Example | Mitigation |
 |---|---|---|---|
-| **Spoofing** | Nguồn telemetry giả | Attacker gửi fake firewall DENY với tên thiết bị thật | Device certificates, per-source identity, ingest auth |
-| **Tampering** | Bản ghi/config bị đổi | Xóa alert “malicious outbound” khỏi index | RBAC, WORM, signed audit, reconciliation |
-| **Repudiation** | Chối hành vi sửa log | Admin đổi retention rồi xóa history | Out-of-band control-plane audit, SoD |
-| **Information disclosure** | Logs chứa secrets/PII | Quyền analyst rộng, export SIEM index | Classification, redaction, encryption, least privilege |
-| **Denial of service** | Collector/queue bị quá tải | Flood fake events làm backlog, drop critical logs | Quotas, backpressure, isolation, fail-safe alerts |
-| **Elevation of privilege** | Sửa detection/access | Analyst bị chiếm có thể disable rules và grant roles | Separate roles, approvals, immutable change trail |
+| **Spoofing** | Forged telemetry source | Attacker injects fake firewall DENY logs claiming a real device name | Device certificates, per-source identity, ingest auth |
+| **Tampering** | Modified records/configs | Deleting a "malicious outbound" alert from the index | RBAC, WORM, signed audit logs, reconciliation |
+| **Repudiation** | Denying log modifications | Admin lowers retention, purges history, and denies action | Out-of-band control-plane audit, SoD |
+| **Information disclosure** | Logs leaking secrets/PII | Over-broad analyst access or bulk SIEM index exports | Data classification, redaction, encryption, least privilege |
+| **Denial of service** | Collector/queue overload | Event floods fill queues and drop critical audit logs | Quotas, backpressure, isolation, fail-safe alerts |
+| **Elevation of privilege** | Detection/access tampering | Compromised analyst account disables rules and grants roles | Role separation, approvals, immutable change trail |
 
-### 5.1. Kẻ tấn công có thể ở đâu?
+### 5.1. Where Can Adversaries Originate?
 
-- **External adversary** có quyền gửi requests tạo log injection/noise.
-- **Compromised endpoint/workload** có thể tắt/giả agent hoặc gửi dữ liệu gian.
-- **Compromised admin account** có thể sửa collector config, retention, rule hoặc IAM.
-- **Supply-chain attacker** can thiệp image/agent/processor plugin/CI artifact.
-- **Malicious insider** cố xóa dấu vết hoặc truy cập dữ liệu telemetry không cần.
-- **Accidental operator** triển khai filter sai, cấu hình sampling quá lớn, mất time sync.
+- **External adversary** capable of sending requests to trigger log injection or flood noise.
+- **Compromised endpoint/workload** capable of stopping/spoofing an agent or forging local telemetry.
+- **Compromised admin account** able to modify collector configs, retention, rules, or IAM policies.
+- **Supply-chain attacker** altering base images, agents, processor plugins, or CI artifacts.
+- **Malicious insider** attempting to erase tracks or browse telemetry outside authorized scope.
+- **Accidental operator** deploying overly broad drop filters, aggressive sampling, or broken time sync.
 
-Thiết kế phải phòng được cả **ác ý lẫn lỗi vận hành**, với bằng chứng đủ phân biệt chúng khi điều tra.
+The design must withstand both **malicious tampering and operational errors**, preserving enough evidence to tell them apart during investigations.
 
-## 6. Các kiểu dữ liệu giám sát và nguy cơ riêng
+## 6. Monitoring Data Types and Distinct Blind Spots
 
-| Dữ liệu | Công dụng | Điểm bị làm mù / sai lệch |
+| Data Type | Purpose | Blinding / Distortion Vectors |
 |---|---|---|
-| **NetFlow/IPFIX/sFlow** | Ai nói chuyện với ai, volume, metadata | Sampling, exporter mất packet, template mismatch, NAT visibility |
-| **DNS logs** | Query, domain trends, suspicious resolutions | Encrypted DNS bypass, cache, resolver ngoài tầm giám sát |
-| **Firewall logs** | Allow/deny, NAT session, rule hit | Log disabled, rule logging off, asynchronous export |
-| **IDS/IPS alerts** | Signature/anomaly detection | Rule disabled, packet loss, evasion, sensor bypass |
-| **PCAP** | Phân tích packets/forensics | SPAN oversubscription, loss, encrypted payload, retention |
-| **Host/EDR telemetry** | Process, file, network, driver events | Agent stopped, root/kernel compromise |
-| **Kubernetes audit** | API actor, verbs, resource changes | Audit policy quá hẹp, sink/flags bị chỉnh |
-| **Cloud audit** | Control-plane API mutations | Logging exclusion, scope/region/account gap, access abuse |
-| **Application logs** | Request ID, status, app errors, business actions | Forged headers, missing authorization events |
-| **Metrics** | Packet drops, queue depth, latency, error rates | Counter reset, lost scrape, high-cardinality poisoning |
-| **Distributed traces** | Path request qua microservices | Sampling, missing spans, trace ID spoof, exporter failure |
-| **Auth/identity events** | Login/MFA/token, role changes | Late events, stale tokens, IdP export gap |
-| **DLP events** | Blocked data transfers, classification | TLS visibility, exclusions, sensor failures |
+| **NetFlow/IPFIX/sFlow** | Peer relationships, volume, metadata | Sampling, exporter packet loss, template mismatch, NAT visibility |
+| **DNS logs** | Queries, domain trends, suspicious resolutions | Encrypted DNS bypass, caching, unmonitored resolvers |
+| **Firewall logs** | Allow/deny, NAT sessions, rule hits | Logging disabled, per-rule logging off, async export drops |
+| **IDS/IPS alerts** | Signature/anomaly detection | Disabled rules, packet loss, evasion, sensor bypass |
+| **PCAP** | Packet-level forensic analysis | SPAN oversubscription, drops, encrypted payloads, short retention |
+| **Host/EDR telemetry** | Process, file, network, driver events | Stopped agent, root/kernel compromise |
+| **Kubernetes audit** | API actors, verbs, resource changes | Overly narrow audit policy, altered sink/flags |
+| **Cloud audit** | Control-plane API mutations | Logging exclusions, scope/region/account gaps, IAM abuse |
+| **Application logs** | Request IDs, statuses, errors, business actions | Forged headers, missing authorization audit events |
+| **Metrics** | Packet drops, queue depth, latency, error rates | Counter resets, missed scrapes, high-cardinality poisoning |
+| **Distributed traces** | Request paths across microservices | Head/tail sampling, dropped spans, trace ID spoofing, exporter failure |
+| **Auth/identity events** | Logins/MFA/tokens, role changes | Delayed events, stale tokens, IdP export gaps |
+| **DLP events** | Blocked transfers, classification hits | TLS blind spots, broad exclusions, sensor failures |
 
-**Tính im lặng** khác nhau giữa các loại: một IDS không báo alert có thể vì không thấy attack, nhưng cũng có thể vì không còn traffic mirrored đến sensor. Phải biết **expected signal volume, source inventory và coverage model**.
+**Silence means different things** across data types: a quiet IDS might mean no attack occurred, or it might mean mirrored traffic stopped reaching the sensor. Know **expected signal volumes, source inventories, and coverage models**.
 
-## 7. Những hình thức can thiệp cần nhận diện
+## 7. Forms of Tampering to Detect
 
-### 7.1. Tắt giám sát ở nguồn
+### 7.1. Disabling Monitoring at the Source
 
-Attacker hoặc cấu hình lỗi có thể dừng log service/agent, disable audit policy, chỉnh logging level, chặn agent outbound, gỡ sensor interface, thay BPF program hoặc stop container collector. **Ghi watchdog về trạng thái sensor**, đối chiếu kỳ vọng từ inventory/cloud/agent management.
+An attacker or misconfiguration can stop log services/agents, disable audit policies, lower log verbosity, block agent egress, detach sensor interfaces, swap BPF programs, or terminate collector containers. **Monitor sensor state via watchdogs** and reconcile against asset/cloud/agent inventories.
 
-### 7.2. Làm sai nội dung
+### 7.2. Corrupting or Falsifying Content
 
-Fake syslog priority/hostname, chèn JSON fields, escape/control characters, spoof X-Forwarded-For, đổi log parser mapping, gửi flow record từ exporter chưa xác thực. **Nguồn dữ liệu không tin phải parse như dữ liệu**, không cho phép nó sửa danh tính peer đã xác thực.
+Spoofing syslog priority/hostname fields, injecting JSON fields, abusing escape/control sequences, forging `X-Forwarded-For`, altering parser mappings, or emitting flows from rogue exporters. **Treat untrusted event payloads as data**, never allowing them to override verified peer identities.
 
-### 7.3. Xóa hoặc thay đổi ở đích
+### 7.3. Deleting or Modifying Data at the Destination
 
-Quyền xóa index, bucket, log group, retention policy, SIEM rule, alert route hoặc dashboard có thể được lạm dụng để xóa lịch sử/giảm khả năng phát hiện. Phải tách **write-only ingest identity** khỏi **delete/retention management identity**, đưa audit sang miền tin cậy khác.
+Permissions to delete indexes, buckets, log groups, retention policies, SIEM rules, alert routes, or dashboards can erase history or blind detections. Separate **write-only ingest identities** from **delete/retention admin identities**, routing audit logs to an independent trust domain.
 
-### 7.4. Làm chậm hoặc làm tràn
+### 7.4. Delaying or Flooding Telemetry
 
-Một flood event có thể làm quá tải parser, queue, cost budget hoặc SIEM ingest, dẫn tới **sampling/drop/truncation**, khiến high-value events mất. Dùng **rate controls có ngữ cảnh, queue isolation, priority/critical channel và drop observability**; tránh công thức "drop mọi events vượt ngưỡng" trên log audit nhạy cảm.
+An event flood can overwhelm parsers, queues, budgets, or SIEM ingestion quotas, causing **sampling, drops, or truncation** that discard high-value events. Enforce **context-aware rate controls, queue isolation, priority channels for critical logs, and drop observability**; avoid blanket "drop all above threshold" rules on sensitive audit streams.
 
-### 7.5. Tạo “không có cảnh báo”
+### 7.5. Creating "Zero Alerts"
 
-Attacker có thể không cần xóa logs nếu đổi **detection threshold, query source, enabled flag, mute/silence period, alert recipient hoặc notification route**. Số lượng alert bằng 0 phải được đọc cùng **rule evaluation count, data freshness và synthetic alert coverage**.
+Attackers need not delete logs if they can raise **detection thresholds, change source queries, flip enabled flags, extend mute/silence windows, or alter notification recipients/routes**. Always read zero-alert dashboards alongside **rule evaluation counts, data freshness, and synthetic canary coverage**.
 
-## 8. Không phải mọi “lỗ hổng log” đều là tấn công
+## 8. Not Every "Log Gap" Is an Attack
 
-| Triệu chứng | Nguyên nhân hợp lệ có thể có | Kiểm tra |
+| Symptom | Possible Benign Cause | Verification |
 |---|---|---|
-| Không còn DNS events | Client dùng cache, DNS policy thay đổi | Resolver metrics, flow/capture |
-| Ít IDS alerts | Traffic sạch hơn, rule update | Sensor packet counters, rule revisions |
-| Flow rate đột ngột giảm | sFlow sampling, exporter restart, outage | Exporter state/sequence numbers |
-| Missing host logs | Agent stopped, instance terminated/recreated | Inventory, lifecycle/audit |
-| Timestamp nhảy ngược | NTP correction, timezone parsing, clock skew | Source clock, ingest time |
-| Duplicate events | At-least-once retry, collector replay | Event IDs, source sequence, pipeline semantics |
-| Out-of-order events | Batching, async queue, multi-region ingest | Event time vs ingest time, source stream ID |
-| Missing traces | Head/tail sampling, quota, unsampled request | Sampling config and probability |
-| SIEM count giảm | Query/index mapping changed, retention | Detection version, raw archive |
-| Alert silence | Approved maintenance, muted channel | Silence owner/expiry/revision |
+| DNS events stop | Client caching, DNS policy change | Resolver metrics, flow/packet capture |
+| Fewer IDS alerts | Cleaner traffic, signature updates | Sensor packet counters, rule revisions |
+| Sudden drop in flow rate | sFlow sampling, exporter restart, outage | Exporter state/sequence numbers |
+| Missing host logs | Agent stopped cleanly, instance recycled | Inventory, lifecycle/audit logs |
+| Timestamps jump backward | NTP step correction, timezone parse bug, clock skew | Source clock, ingest timestamp |
+| Duplicate events | At-least-once retries, collector replays | Event IDs, source sequences, pipeline state |
+| Out-of-order events | Batching, async queues, multi-region ingest | Event time vs. ingest time, stream ID |
+| Missing traces | Head/tail sampling, quotas, unsampled requests | Sampling config and probability |
+| SIEM event count drops | Query/index mapping changed, retention expiry | Detection version, raw archive |
+| Alert silence | Approved maintenance, muted channel | Silence owner, expiry, revision |
 
-Không ghi “đã có can thiệp” chỉ dựa trên thiếu một metric; tạo **correlated hypothesis** và phân biệt known maintenance, expected sampling với malicious manipulation.
+Never declare "tampering confirmed" from a single missing metric; build a **correlated hypothesis** separating planned maintenance and normal sampling from malicious interference.
 
-## 9. Các mục tiêu bảo vệ cụ thể
+## 9. Concrete Security Objectives
 
-Nên định nghĩa từng **security objective** có test được:
+Define testable **security objectives**:
 
-- **Only approved senders:** collector từ chối unknown device/workload identity.
-- **No silent stop:** khi source/agent không gửi event theo ngưỡng expected, watchdog tạo incident.
-- **No silent drop:** queue/processor drop/error counters có alerts và khả năng đối chiếu.
-- **No uncontrolled deletion:** không ai có thể sửa/xóa raw evidence trong retention được bảo vệ, trừ cơ chế được chính sách cho phép và kiểm toán.
-- **No undetected rule suppression:** rule change/mute/config update đi qua review hoặc có alert độc lập.
-- **Timely detection:** event có thể được truy vấn/đối chiếu trong ingest latency SLO.
-- **Minimal data exposure:** log viewers không có quyền đọc secret/raw packet ngoài nhiệm vụ.
-- **Recoverable state:** có IaC/config backup, schema/version và rehearsal.
-- **Forensic reliability:** original bytes, metadata, hash/signatures và chain-of-custody có thể xác minh.
+- **Only approved senders:** collectors reject unknown device or workload identities.
+- **No silent stops:** when a source or agent stops reporting within expected thresholds, watchdogs raise an incident.
+- **No silent drops:** queue and processor drop/error counters trigger alerts and enable reconciliation.
+- **No uncontrolled deletion:** nobody can alter or delete raw evidence inside protected retention windows outside audited policy exceptions.
+- **No undetected rule suppression:** rule edits, mutes, and config changes require review or trigger independent alerts.
+- **Timely detection:** events become searchable and correlatable within defined ingest latency SLOs.
+- **Minimal data exposure:** log readers cannot access raw secrets or full packet payloads outside authorized duties.
+- **Recoverable state:** configurations, schemas, and recovery drills are backed by versioned IaC/backups.
+- **Forensic reliability:** original bytes, metadata, hashes/signatures, and chain-of-custody records remain verifiable.
 
-### 9.1. SLO cần nói rõ phạm vi
+### 9.1. SLOs Must State Scope Precisely
 
-Ví dụ *“P99 events từ firewall type A đến ingest trong 60 giây”* khác *“P99 alert được gửi trong 60 giây”*. Cần đo theo **event class, region, traffic priority, source inventory**, không gộp tất cả events và che critical gaps.
+For instance, *"99% of Firewall Type A events ingested within 60 seconds"* differs from *"99% of triggered alerts delivered within 60 seconds"*. Measure per **event class, region, traffic priority, and source inventory** rather than averaging everything together and hiding critical blind spots.
 
-## 10. Nguồn telemetry và xác thực danh tính
+## 10. Telemetry Sources and Identity Authentication
 
-Một collector nên biết peer gửi dữ liệu là **agent, network appliance hoặc workload đã được đăng ký**, không lấy danh tính từ trường self-reported trong log.
+Collectors should know the sending peer is a **registered agent, network appliance, or workload**, never trusting self-reported fields inside the log payload.
 
-### 10.1. Biện pháp
+### 10.1. Controls
 
-1. **mTLS** giữa agent/collector khi hỗ trợ, cert gắn device/workload principal với trust domain, expiry và rotate.
-2. **Per-source credentials/identities**, không dùng chung một API key tĩnh cho hàng nghìn agents nếu có lựa chọn tốt hơn.
-3. **Certificate verification và authorization**: chain và SAN phù hợp, source được phép dùng đúng tenant/log stream; không chỉ “cert do CA nội bộ ký”.
-4. **Network allowlist/segmentation** ở cấp host/VPC/CNI như lớp bổ sung.
-5. **Rate limits theo identity**, capacity management và phát hiện invalid-auth floods.
-6. **Provisioning/termination registry**: agent mới phải được onboard, agent rời mạng phải revoke quyền gửi.
-7. **Separate ingest and admin APIs**: workload chỉ được **append events**, không có quyền đọc/xóa log storage.
+1. **mTLS** between agents and collectors where supported, binding certificates to device/workload principals with explicit trust domains, expirations, and rotation.
+2. **Per-source credentials/identities** rather than sharing one static API key across thousands of agents whenever stronger options exist.
+3. **Strict certificate verification and authorization**: validate chains and SANs, enforcing allowed tenants/streams—never stop at "signed by an internal CA."
+4. **Network allowlists/segmentation** at host/VPC/CNI layers as defense in depth.
+5. **Per-identity rate limits**, capacity controls, and invalid-auth flood alerts.
+6. **Provisioning/decommissioning registry**: onboard new agents formally and revoke permissions when assets retire.
+7. **Separate ingest and admin APIs**: workloads get **append-only** write permissions, never read/delete access over stored logs.
 
-### 10.2. Cẩn trọng khi đọc metadata nguồn
+### 10.2. Handle Source Metadata with Care
 
-Trong một syslog record có thể có **HOSTNAME, APP-NAME, PROCID, MSGID**, nhưng đây là **trường trong payload**, có thể bị nguồn giả/compromised thiết lập. Collector nên giữ riêng **authenticated_ingest_peer**, **network source context** và **claimed_event_hostname**, không dùng claimed hostname làm chứng cứ xác thực.
+A syslog record may include **HOSTNAME, APP-NAME, PROCID, and MSGID**, but these reside **inside the payload** and can be forged by spoofed or compromised senders. Collectors should store **`authenticated_ingest_peer`**, **network source context**, and **`claimed_event_hostname`** separately—never treating claimed hostnames as authenticated identity.
 
-### 10.3. Agent đã xác thực vẫn có thể gửi thông tin sai
+### 10.3. Authenticated Agents Can Still Emit False Data
 
-Nếu endpoint bị compromise, agent credential có thể vẫn hợp lệ. Bằng chứng chỉ nói record đến qua **credential thuộc agent**, không chắc event mô tả đúng OS. Cross-check **network TAP, cloud API audit, DNS/firewall telemetry, identity logs** và chỉ rõ trust boundary trong incident report.
+If an endpoint is compromised, the agent's credential may remain valid. Authentication proves only that the record arrived via **that agent's credential**, not that the OS reported truthfully. Cross-check **network TAPs, cloud API audits, DNS/firewall telemetry, and identity logs**, documenting trust boundaries in incident reports.
 
-## 11. Bảo mật đường truyền telemetry
+## 11. Securing the Telemetry Transport Path
 
-### 11.1. TLS/mTLS và yêu cầu tối thiểu
+### 11.1. TLS/mTLS Baseline Requirements
 
-- Sử dụng **TLS phiên bản/cipher suites phù hợp chính sách tổ chức**, tránh plaintext telemetry trên network không đáng tin.
-- Xác minh **server hostname/identity và CA**, đừng tắt validation vì “certificate lỗi”.
-- Với nguồn nhạy cảm, dùng **mutual TLS hoặc token được bảo vệ**, có audience/expiry/scope chính xác.
-- Giới hạn **inbound collector ports**, chống resource exhaustion và quota connection.
-- Rotate cert/token, cảnh báo trước expiry, có plan đổi CA/trust bundle.
-- Nếu đi qua proxy/LB, ghi rõ **TLS termination điểm nào** và bảo vệ từng hop.
-- Không tin **X-Forwarded-For** hoặc hostname tự khai để tạo source identity.
+- Enforce **policy-compliant TLS versions and cipher suites**, avoiding plaintext telemetry over untrusted networks.
+- Validate **server hostnames/identities and CA chains**—never disable verification to "fix certificate errors."
+- For sensitive feeds, require **mutual TLS or scoped tokens** with strict audience, expiration, and scope claims.
+- Restrict **inbound collector ports** and protect against connection/resource exhaustion.
+- Automate cert/token rotation, alert prior to expiry, and plan CA/trust-bundle rollovers.
+- When traversing proxies/load balancers, document **where TLS terminates** and secure every hop.
+- Never trust **`X-Forwarded-For`** or self-declared hostnames to assert source identity.
 
-### 11.2. TLS bảo vệ vận chuyển, không bảo đảm lưu trữ
+### 11.2. TLS Protects Transit, Not Storage
 
-TLS che khỏi nghe lén/sửa traffic **trên hop được bảo vệ**, nhưng khi event đến collector và được parse/lưu, **quyền chỉnh pipeline/storage** vẫn có thể thay event. Muốn phát hiện thay dữ liệu sau ingest, cần **protected archive/integrity verification/signing**.
+TLS blocks eavesdropping and modification **on the protected hop**, yet once parsed and stored, **pipeline or storage permissions** can still alter records. Detecting post-ingest edits requires **protected archives, integrity checks, and cryptographic signing**.
 
-### 11.3. VPN không thay event integrity
+### 11.3. VPNs Do Not Replace Event Integrity
 
-Site-to-site VPN có thể bảo vệ đường truyền thiết bị–DC, nhưng **credential bị dùng chung, giả hostname payload, sửa collector filter hoặc xóa index** không được VPN ngăn. Cần xác thực sender và kiểm soát control plane riêng.
+A site-to-site VPN protects appliance-to-DC transit, yet **shared credentials, spoofed payload hostnames, altered collector filters, or index deletions** bypass VPN protection entirely. Sender authentication and control-plane protections remain mandatory.
 
-## 12. Bảo vệ network sensor và endpoint agent
+## 12. Protecting Network Sensors and Endpoint Agents
 
-Một sensor có thể là **SPAN/TAP appliance, IDS probe, flow exporter, host EDR, agent chạy trên VM hoặc collector DaemonSet**. Quyền thao tác với sensor thường có đặc quyền cao vì cần xem packets, kernel events hoặc host logs.
+Sensors include **SPAN/TAP appliances, IDS probes, flow exporters, host EDRs, VM agents, and DaemonSet collectors**. They often require elevated privileges to observe packets, kernel hooks, or host logs.
 
-### 12.1. Hardening theo vòng đời
+### 12.1. Lifecycle Hardening
 
-| Giai đoạn | Kiểm soát | Bằng chứng |
+| Stage | Controls | Evidence |
 |---|---|---|
-| **Provision** | Asset inventory, owner, trusted image, signed release | Image/package digest, provisioning audit |
-| **Enrollment** | Identity riêng, certificate/key, source scope | Attestation/agent registration |
-| **Configuration** | Baseline version, least privilege, read-only configs khi phù hợp | Git commit, effective config checksum |
-| **Runtime** | Host isolation, secure boot/kernel hardening tùy platform, minimal services | Compliance/EDR, immutable baseline comparison |
+| **Provision** | Asset inventory, owner, trusted image, signed releases | Image/package digests, provisioning audit |
+| **Enrollment** | Unique identity, certificate/key, source scope | Attestation/agent registration records |
+| **Configuration** | Versioned baseline, least privilege, read-only configs where viable | Git commits, effective config checksums |
+| **Runtime** | Host isolation, secure boot/kernel hardening per platform, minimal services | Compliance/EDR state, baseline comparisons |
 | **Transport** | Mutual auth, encrypted channels, bounded retries | Peer verification/connection metrics |
-| **Monitoring** | Heartbeat, packet/queue drop counters, tamper alerts | Source coverage dashboard |
-| **Upgrade** | Signed artifacts, canary, rollback, version audit | Deployment/change logs |
-| **Retirement** | Revoke credential, remove keys, archive evidence/asset state | Decommission record |
+| **Monitoring** | Heartbeats, packet/queue drop counters, tamper alerts | Source coverage dashboards |
+| **Upgrade** | Signed artifacts, canary rollout, rollback, version audit | Deployment/change logs |
+| **Retirement** | Revoke credentials, purge keys, archive evidence/state | Decommission records |
 
-### 12.2. Quyền agent là một trust boundary
+### 12.2. Agent Privileges Define a Trust Boundary
 
-Một host agent đọc process/packet/kernel events có thể yêu cầu **root, elevated Windows permissions, eBPF privileges, host PID/network mounts hoặc access đến file log nhạy cảm**. Đừng biến service account agent thành **cluster-admin** chỉ vì cần collect Pod metadata; tách data collection từ các quyền control-plane.
+Host agents inspecting processes, packets, or kernel events may need **root, elevated Windows privileges, eBPF capabilities, host PID/network access, or sensitive log-file reads**. Never make an agent's service account **`cluster-admin`** merely to fetch Pod metadata; separate collection from control-plane administration.
 
-Giảm:
+Minimize:
 
-- **Write permissions** không cần thiết lên thư mục logs, kubelet, firewall configs và secrets.
-- Khả năng **chạy arbitrary scripts hoặc remote commands** nếu không thuộc design.
-- **HostPath mounts** quá rộng cho collector Pod, privileged containers và Docker socket.
-- Quyền sửa **policy retention, storage delete, SIEM rules** từ chính identity dùng gửi logs.
-- Các network routes cho agent ngoài **collector endpoints** và update channels được duyệt.
+- Unnecessary **write permissions** over log directories, kubelet, firewall configs, and secrets.
+- Capabilities to **execute arbitrary scripts or remote commands** unless required by design.
+- Broad **`hostPath` mounts**, privileged containers, and Docker socket exposure on collector Pods.
+- Ability for log-sending identities to alter **retention policies, storage deletion, or SIEM rules**.
+- Outbound network routes beyond **approved collector endpoints** and update channels.
 
-### 12.3. Làm sao phát hiện agent bị tắt?
+### 12.3. Detecting Stopped Agents
 
-Một **heartbeat** nên chứa *instance identity, node/workload reference, software version, config revision, event counters, last-send timestamp, queue status*. Khi không còn heartbeat, so cùng **asset inventory, node live status và remote health checks**. Một agent có thể bị attacker làm giả “healthy” nên **không chỉ tin self-reported heartbeat**.
+A **heartbeat** should include *instance identity, node/workload reference, software version, config revision, event counters, last-send timestamp, and queue status*. When heartbeats stop, correlate with **asset inventories, node health, and remote checks**. Because compromised agents can forge "healthy" heartbeats, **never rely solely on self-reported heartbeats**.
 
-### 12.4. Agent chạy nhưng không quan sát được
+### 12.4. Agents Running Yet Blind
 
-Ví dụ eBPF probe attach sai interface/namespace, Windows event channel chưa bật, container không mount đúng log directory, IDS capture filter bị đổi. Phải có **synthetic canary event** hoặc **đối chứng số requests/flows** tại nguồn độc lập, không chỉ trạng thái process=running.
+Examples include eBPF probes attached to the wrong interface/namespace, disabled Windows event channels, misconfigured container log mounts, or altered IDS capture filters. Use **synthetic canary events** and **independent request/flow counter reconciliation**, not merely `process=running`.
 
-## 13. Bảo vệ mạng thu thập: TAP, SPAN, flow exporter, IDS/IPS
+## 13. Protecting the Collection Layer: TAPs, SPANs, Flow Exporters, and IDS/IPS
 
-### 13.1. TAP và SPAN có khả năng khác nhau
+### 13.1. TAP vs. SPAN Characteristics
 
-- **Physical/network TAP** sao chép traffic trên link theo cấu hình; thiết bị và đường mirror vẫn có thể mất dữ liệu do lỗi/capacity.
-- **Switch SPAN/port mirror** có thể bị oversubscription, mirror không đầy đủ direction/VLAN, hoặc cấu hình sai khi switch topology đổi.
-- **RSPAN/ERSPAN** chuyển mirrored traffic qua mạng; cần bảo vệ route, filtering và quan sát packet drops; bản mirror có thể bị mất do queue/network congestion.
-- **NetFlow/IPFIX/sFlow** là dạng export **metadata/thống kê** hoặc sampled packet info, không tương đương lưu toàn bộ packet content.
-- **IDS/IPS inline** có thêm yêu cầu fail-open/fail-closed liên quan availability; **sensor monitoring mode** và **inline prevention mode** không có semantics giống nhau.
+- **Physical/network TAPs** passively copy link traffic per configuration; even TAPs and mirror links can drop frames due to hardware faults or capacity limits.
+- **Switch SPAN/port mirrors** suffer from oversubscription, asymmetric direction/VLAN coverage, and configuration drift during topology changes.
+- **RSPAN/ERSPAN** transports mirrored traffic across routed/switched networks; protect paths, filters, and drop metrics, as congestion can discard mirrored packets.
+- **NetFlow/IPFIX/sFlow** export **metadata/statistics** or sampled packet headers—not full packet contents.
+- **Inline IDS/IPS** introduce fail-open vs. fail-closed availability trade-offs; **passive monitoring mode** and **inline prevention mode** carry distinct semantics.
 
-### 13.2. Kiểm tra bằng counters độc lập
+### 13.2. Verify with Independent Counters
 
-| Đối tượng | Metric cần đo | Dấu hiệu can thiệp/không bao phủ |
+| Target | Metrics to Track | Signs of Tampering or Blind Spots |
 |---|---|---|
-| Switch mirror | SPAN session config, mirrored input/output | Session disabled, sai VLAN/port |
-| TAP/capture NIC | Link up, RX bytes, RX drops | Link down, buffer overflow |
-| Packet capture | Captured packets, kernel drops, file rotation | File nhỏ bất thường, missing segments |
-| Flow exporter | Record count, template state, sequence/loss when available | Export stops, invalid template, gap |
-| IDS engine | Packets inspected, rule set version, alerts, decode errors | Sensor sees traffic nhưng rules disabled |
-| Firewall | Rules, logging flags, allow/deny counters | Logging off trong khi flow counter tăng |
-| DNS resolver | Query/response count, upstream reachability | Query log tắt hoặc client chuyển resolver |
-| Asset inventory | Expected interfaces/sources, owner | New subnet chưa mirror, removed agent |
+| Switch mirror | SPAN session config, mirrored RX/TX counters | Session disabled, wrong VLAN/port |
+| TAP/capture NIC | Link up, RX bytes, RX drops | Link down, ring buffer overflows |
+| Packet capture | Captured packets, kernel drops, file rotation | Unusually small files, missing time segments |
+| Flow exporter | Record counts, template state, sequence/loss | Export stops, invalid templates, gaps |
+| IDS engine | Packets inspected, ruleset version, alerts, decode errors | Sensor sees packets while rules are disabled |
+| Firewall | Active rules, logging flags, allow/deny counters | Logging disabled while flow counters climb |
+| DNS resolver | Query/response counts, upstream reachability | Query logging turned off or clients bypass resolver |
+| Asset inventory | Expected interfaces/sources, owners | New unmirrored subnet, undocumented agent removal |
 
-Không mặc định **1 packet trên wire = 1 packet đến sensor**; aggregation, sampling, filtering và hardware offload có thể ảnh hưởng counters. Xây baseline theo topology và lưu config version.
+Never assume **1 wire packet = 1 sensor packet**; aggregation, sampling, capture filters, and hardware offload alter counts. Maintain topology baselines and versioned configs.
 
-### 13.3. Mirror traffic cũng là dữ liệu nhạy cảm
+### 13.3. Mirrored Traffic Is Sensitive Data
 
-PCAP có thể chứa credentials trong plaintext protocols, hostname, metadata riêng tư hoặc nội dung khách hàng. Mirror ports và capture storage phải nằm ở **management/security segment**, không để người dùng thường có thể mirror/copy traffic tùy ý.
+PCAP streams can expose cleartext credentials, internal hostnames, private metadata, and customer payloads. Restrict mirror ports and capture storage to **dedicated management/security segments**, preventing unauthorized users from mirroring arbitrary traffic.
 
-## 14. Syslog: định dạng, TLS và chống giả mạo
+## 14. Syslog: Formats, TLS, and Anti-Spoofing
 
-Syslog vẫn phổ biến với routers, firewalls, VPN gateways, IDS/IPS và Linux appliances.
+Syslog remains widespread across routers, firewalls, VPN gateways, IDS/IPS, and Linux appliances.
 
-### 14.1. Chuẩn liên quan
+### 14.1. Relevant Standards
 
-- **RFC 5424** định nghĩa format syslog có header fields và structured data.
-- **RFC 5425** định nghĩa syslog transport qua **TLS**; cung cấp bảo vệ kênh theo cấu hình, không bảo đảm log source gốc là đáng tin khi thiết bị bị compromise.
-- **RFC 5848** mô tả syslog signatures cung cấp cơ chế chứng minh authenticity/integrity/sequence theo triển khai, nhưng không phải appliance nào hỗ trợ.
-- **RFC 6587** mô tả framing của syslog qua TCP kiểu legacy; **TCP framing không tự có encryption/peer authentication**.
+- **RFC 5424** specifies structured syslog formatting with standard headers and structured data.
+- **RFC 5425** defines syslog transport over **TLS**; protects the channel when configured properly, though it cannot guarantee truthful events from a compromised source.
+- **RFC 5848** describes signed syslog messages providing cryptographic authenticity, integrity, and sequence checks where implemented—though hardware support is uneven.
+- **RFC 6587** describes legacy syslog framing over TCP; **TCP framing alone provides neither encryption nor peer authentication**.
 
-### 14.2. Syslog over UDP và TCP không được thần thánh hóa
+### 14.2. Do Not Overstate Syslog over UDP or TCP
 
-| Transport | Lợi điểm | Điều phải đánh giá |
+| Transport | Advantages | Risks to Assess |
 |---|---|---|
-| UDP syslog | Đơn giản, ít state | Packet loss, spoofing khi thiếu bảo vệ, không có ack delivery |
-| TCP syslog legacy | Có reliable byte stream ở tầng transport | Không bảo vệ nội dung khỏi MITM nếu không TLS, app queue có thể drop |
-| TLS syslog | Encrypt/authenticate kênh theo cấu hình | Phải verify certificates; không tự có immutable storage |
-| Signed syslog | Có thể chứng minh signer/sequence theo đặc tả | Cần key lifecycle, signature verification và support thực |
-| Store-and-forward agent | Giảm mất dữ liệu khi disconnect | Disk exhaustion, duplicate retry và key/storage protection |
+| UDP syslog | Simple, stateless | Packet drops, trivial spoofing without controls, no delivery acks |
+| Legacy TCP syslog | Reliable byte stream at transport layer | Vulnerable to MITM without TLS; application queues can still drop |
+| TLS syslog | Encrypted and authenticated channel per configuration | Requires strict certificate verification; does not make storage immutable |
+| Signed syslog | Cryptographic signer and sequence verification per spec | Requires key lifecycle management and genuine device support |
+| Store-and-forward agent | Buffers across disconnects | Disk exhaustion, retry duplicates, local spool protection |
 
-### 14.3. Ví dụ tách danh tính đã xác thực và hostname payload
+### 14.3. Example Separating Authenticated Identity from Payload Hostname
 
 ~~~json
 {
@@ -362,17 +362,17 @@ Syslog vẫn phổ biến với routers, firewalls, VPN gateways, IDS/IPS và Li
 }
 ~~~
 
-**Schema tự xây để minh họa**, không phải chuẩn output của rsyslog/syslog-ng. Một bản ghi mạo danh hostname khác peer đã xác thực cần quarantine hoặc flag, không được silently rewrite source identity.
+**Custom illustrative schema**, not rsyslog/syslog-ng native output. When payload hostname contradicts the authenticated peer, quarantine or flag the record—never silently overwrite source identity.
 
-### 14.4. Khi thiết bị chỉ hỗ trợ syslog plaintext
+### 14.4. When Legacy Devices Support Only Plaintext Syslog
 
-Không coi đây là phương án lý tưởng. Có thể dùng **management VLAN/VPN/tunnel qua relay tin cậy** như kiểm soát bù, hạn source, bảo vệ relay và log các giới hạn provenance. Đừng dùng ngôn ngữ "end-to-end authenticated syslog" nếu thiết bị thực tế phát UDP plaintext rồi relay ký/tạo TLS: relay chỉ chứng thực **đã nhận bản ghi**, không chứng minh nguồn gốc mật mã từ appliance.
+Do not treat plaintext syslog as ideal. Isolate devices onto a **management VLAN/VPN/tunnel through a trusted nearby relay** as a compensating control, enforce strict source allowlists, harden the relay, and document provenance limits. Never call this "end-to-end authenticated syslog" if the device emits UDP plaintext and only the relay adds TLS/signatures: the relay attests **when it received the log**, not cryptographic origin on the appliance.
 
-## 15. OpenTelemetry và các dạng telemetry pipeline hiện đại
+## 15. OpenTelemetry and Modern Telemetry Pipelines
 
-**OpenTelemetry (OTel)** thường có SDK, Collector, receivers, processors, exporters cho **logs, metrics và traces**. Hệ này có khả năng mở rộng nhưng cũng tạo điểm chỉnh sửa và mất dữ liệu.
+**OpenTelemetry (OTel)** commonly spans SDKs, Collectors, receivers, processors, and exporters across **logs, metrics, and traces**. Its flexibility also introduces configuration surfaces where data can be altered or dropped.
 
-### 15.1. Luồng chính
+### 15.1. Primary Dataflow
 
 ~~~mermaid
 flowchart LR
@@ -387,19 +387,19 @@ flowchart LR
     H -. Synthetic end-to-end event .-> SIEM
 ~~~
 
-### 15.2. Các ranh giới bảo mật
+### 15.2. Security Boundaries
 
-- **Receiver** có thể bị gửi dữ liệu giả hoặc input quá lớn; cấu hình **listen interface, TLS/mTLS/auth, max request size và resource limits** theo component.
-- **Processor** có thể drop events bằng **filter, sampling, transform**; protect config và log số lượng trước/sau transform.
-- **Exporter** có thể gặp **TLS errors, permission denied, queue full, retry storms, timeout**.
-- **Batching** có thể thêm độ trễ và điều chỉnh event order; không mặc định end-to-end exactly-once.
-- **Persistent queues/remote storage** có thể giảm mất sự kiện nhưng cần mã hóa/quyền, disk capacity, restore và duplicate handling.
-- **Resource attributes** như service.name/host.name có thể do application tự khai; giữ phân biệt **authenticated receiver peer** với client-controlled labels.
+- **Receivers** can face forged payloads or oversized inputs; lock down **listen interfaces, TLS/mTLS/auth, max request sizes, and resource limits** per component.
+- **Processors** can discard telemetry via **filters, sampling, or transforms**; protect configs and track pre-/post-transform counts.
+- **Exporters** experience **TLS failures, permission denials, full queues, retry storms, and timeouts**.
+- **Batching** adds latency and can alter arrival order; never assume automatic end-to-end exactly-once semantics.
+- **Persistent queues/remote storage** reduce data loss yet demand encryption, ACLs, disk capacity monitoring, restore drills, and deduplication.
+- **Resource attributes** like `service.name` and `host.name` are often client-declared; keep **`authenticated receiver peer`** separate from client-controlled labels.
 
-### 15.3. Pseudoconfig collector — chỉ minh họa security intent
+### 15.3. Pseudoconfig — Illustrating Security Intent Only
 
 ~~~yaml
-# Không phải OTel Collector config có thể apply trực tiếp.
+# NOT an immediately applyable OTel Collector configuration.
 telemetry_ingest:
   receiver:
     listen: "private-listener-only"
@@ -427,49 +427,49 @@ telemetry_ingest:
     send_alert_via_independent_channel: true
 ~~~
 
-**OTel YAML thực tế khác theo version/distribution và extensions**; các field này là ý định thiết kế, không phải API native. Phải kiểm tra receiver/exporter authentication, pipeline telemetry naming và storage extension được hỗ trợ ở bản đang chạy.
+**Real OTel YAML varies across versions, distributions, and extensions**; these fields express design intent rather than native API keys. Verify receiver/exporter authentication, collector telemetry metric names, and storage extensions in your exact version.
 
-### 15.4. Tránh tự phá availability
+### 15.4. Avoid Self-Inflicted Outages
 
-Đặt **memory limits** quá thấp gây drop; queue giới hạn quá nhỏ gây mất log khi backend chậm; batching quá dài gây delay SOC. Đo load test theo event class và chọn **critical audit path** có bảo đảm lưu/chuyển tốt hơn telemetry tổng hợp.
+Setting **`memory_limiter` too low** drops events; undersized queues discard data during backend slowdowns; overly long batch timeouts delay SOC triage. Load-test per event class and reserve stronger durability for **critical audit paths** than general telemetry.
 
-## 16. Message queue, buffer và backpressure
+## 16. Message Queues, Buffers, and Backpressure
 
-Queue là điểm dễ làm mù vì bên gửi có thể báo “đã giao thành công” khi dữ liệu mới chỉ nằm trong memory của relay, chưa được lưu bền.
+Queues often mask silent losses when senders log "delivery succeeded" merely after writing to an in-memory relay buffer rather than durable storage.
 
-### 16.1. Câu hỏi cần xác minh
+### 16.1. Questions to Verify
 
-- **Ack nghĩa là gì?** Socket write, broker accept, replicated commit hay SIEM index success?
-- **Delivery semantics:** at-most-once, at-least-once, effectively-once qua dedup; **không tự tuyên bố exactly-once end-to-end**.
-- **Capacity:** queue depth, oldest event age, disk free, memory, retry và dead-letter count.
-- **Permissions:** publisher chỉ append vào topic/stream của mình, không delete hoặc consume dữ liệu nhạy cảm.
-- **Resilience:** broker replication, failover, persistent volumes, network partitions và disaster recovery.
-- **Integrity:** TLS/mTLS, message authentication/signature nếu cần, immutable source archive.
-- **Poison messages:** một event malformed có làm parser retry vô tận và chặn toàn partition không?
-- **Ordering:** per-partition ordering khác global ordering; timestamp và sequence có thể lặp/reset.
+- **What does ACK mean?** Socket write, broker receipt, replicated commit, or SIEM index confirmation?
+- **Delivery semantics:** at-most-once, at-least-once, or effectively-once via dedup—never assume end-to-end exactly-once blindly.
+- **Capacity:** queue depth, oldest item age, disk utilization, memory pressure, retries, and dead-letter counts.
+- **Permissions:** publishers may append only to assigned topics/streams—never delete data or read other tenants' sensitive telemetry.
+- **Resilience:** broker replication, failover, persistent volumes, partition handling, and disaster recovery.
+- **Integrity:** TLS/mTLS, message signing where needed, and immutable source archives.
+- **Poison messages:** can one malformed event trigger infinite parser retries and stall an entire partition?
+- **Ordering:** per-partition order differs from global order; timestamps and sequence numbers can reset or duplicate.
 
-### 16.2. Thiết kế chống queue exhaustion
+### 16.2. Defending Against Queue Exhaustion
 
-| Biện pháp | Lợi ích | Tác dụng phụ cần quản lý |
+| Measure | Benefit | Side Effects to Manage |
 |---|---|---|
-| Quota/rate theo authenticated source | Chặn một nguồn lấn toàn pipeline | Critical events của nguồn đó có thể bị drop |
-| Hàng riêng cho audit/security critical | Hạn chế noisy app logs ảnh hưởng | Tăng cấu hình và capacity |
-| Durable disk buffer | Chịu backend outage | Disk full, encryption, lifecycle |
-| Backpressure | Tránh overload downstream | Source có thể không đủ buffer |
-| Bounded retries + dead-letter | Tránh poison-event block | Dead-letter cũng cần audit/retention |
-| Schema validation trước ingest | Giảm parser crash/poison | Quarantine event cần điều tra |
-| Replay với event ID | Recover after outage | Duplicates và timeline ambiguity |
-| Out-of-band pipeline health | Phát hiện mất telemetry | Cần hệ giám sát độc lập |
+| Per-source quotas/rate limits | Stops one noisy sender from starving others | Critical events from that source may drop |
+| Dedicated channels for critical audit/security | Shields critical logs from noisy debug surges | Additional config and capacity overhead |
+| Durable disk buffers | Absorbs backend outages | Disk exhaustion, encryption, lifecycle management |
+| Backpressure | Protects downstream services from collapse | Senders may lack local buffer space |
+| Bounded retries + dead-letter queue | Prevents poison-event stalls | DLQ itself requires auditing and retention |
+| Pre-ingest schema validation | Reduces parser crashes and poisoning | Quarantined events still need investigation |
+| Event-ID replay | Recovers cleanly after outages | Potential duplicates and timeline ambiguity |
+| Out-of-band pipeline health | Detects telemetry outages reliably | Requires independent monitoring infrastructure |
 
-### 16.3. Không đánh đổi mất log để giảm cost mà không ghi rõ
+### 16.3. Never Trade Log Loss for Cost Savings Without Documentation
 
-Sampling có thể hợp lý với high-volume traces/flows, nhưng **audit records phục vụ điều tra hoặc nghĩa vụ pháp lý** có thể đòi retention khác. Document rõ **source sampling, sampling ratio, filters, error budget và excluded event classes**; nếu thay config phải qua change review.
+Sampling can suit high-volume traces or flows, yet **forensic/regulatory audit logs** carry stricter retention obligations. Explicitly document **source sampling, sampling rates, filters, error budgets, and excluded classes**, enforcing change review on any updates.
 
-## 17. Parser, enrichment và nguy cơ poisoning
+## 17. Parsers, Enrichment, and Poisoning Risks
 
-### 17.1. Bản ghi ngoài Internet là dữ liệu không tin
+### 17.1. Internet-Facing Inputs Are Untrusted Data
 
-Ví dụ user gửi HTTP User-Agent có newline hoặc chuỗi giả log:
+Consider an HTTP `User-Agent` carrying newlines or fake log lines:
 
 ~~~text
 User-Agent: demo-client
@@ -477,58 +477,58 @@ User-Agent: demo-client
 admin_role=superuser
 ~~~
 
-Nếu ứng dụng chèn thẳng User-Agent vào text log không escape, SOC có thể nhìn nhầm dòng thứ hai thành event mới hoặc parser tách sai. Đây là **log injection**, không phải bằng chứng firewall thật sự gửi ALL CLEAR.
+If an application writes unescaped `User-Agent` values into plaintext logs, SOC tools or parsers may interpret line two as a separate event. That is **log injection**, not proof the firewall emitted `ALL CLEAR`.
 
-**Kiểm soát:** structured logging, escape/control-character sanitization, length limits, normalized fields, schema validation và phân biệt **source-observed fields** với **untrusted request fields**.
+**Controls:** structured logging, escaping/stripping control characters, field length caps, schema validation, and keeping **source-observed fields** separate from **untrusted request fields**.
 
-### 17.2. Hạn chế quyền của parser và enrichment
+### 17.2. Restrict Parser and Enrichment Privileges
 
-- Dùng **schema allowlist**, kiểm tra required fields/type/ranges.
-- Parser không thực thi code hoặc truy vấn mạng tùy ý chỉ vì event chứa URL.
-- Enrichment từ CMDB/GeoIP/asset catalogs phải ghi **source/version/time**; không coi reverse DNS hoặc user header là identity đã xác minh.
-- Sandboxing, dependency scanning và resource limits cho custom processors/plugins.
-- Log bản ghi bị **parse error, truncated, rejected, quarantined** kèm counts và sample an toàn.
-- Không silently drop "unknown event" trong security-critical stream khi chưa có triage plan.
+- Enforce **schema allowlists** checking required fields, types, and value ranges.
+- Parsers must never execute embedded code or fetch arbitrary URLs found inside event fields.
+- Enrichment from CMDB/GeoIP/asset catalogs must attach **source, version, and timestamp**; never treat reverse DNS or user headers as verified identity.
+- Apply sandboxing, dependency scanning, and resource caps to custom processors/plugins.
+- Record **parse errors, truncations, rejections, and quarantined events** with counts and redacted samples.
+- Never silently drop "unknown events" in security-critical streams without a triage path.
 
-### 17.3. Không đánh đồng log được chuẩn hóa với bản gốc
+### 17.3. Never Confuse Normalized Logs with Raw Originals
 
-Một hệ SIEM có thể rename field, parse time, enrich asset owner hoặc redact body. Khi điều tra, cần biết **raw original bytes** (nếu retention cho phép), transformation version, parse status và provenance metadata. **Normalized event không phải original evidence**.
+SIEM pipelines rename fields, normalize timestamps, enrich owners, and redact bodies. Investigations require **original raw bytes** (within retention/privacy policy), transformation versions, parse status, and provenance. **Normalized events are derived views, not raw source evidence.**
 
-### 17.4. Threat của label/metadata cardinality
+### 17.4. Label/Metadata Cardinality Attacks
 
-Prometheus/OTel metrics có thể bị tấn công qua label chứa random user ID/request ID khiến số time series tăng không kiểm soát, ảnh hưởng CPU/memory/storage và alert evaluation. Dùng **bounded labels, field normalization, cardinality quotas và record-level logs** cho high-cardinality details.
+Prometheus/OTel metrics can suffer denial-of-service if untrusted inputs inject random user/request IDs into metric labels, exploding time-series counts and exhausting CPU, memory, storage, and alerting rules. Use **bounded labels, normalization, cardinality quotas, and event logs** for high-cardinality fields.
 
-## 18. Hash, chữ ký và hash chain: làm gì và không làm gì?
+## 18. Hashes, Signatures, and Hash Chains: Capabilities and Limits
 
-### 18.1. Hash một file
+### 18.1. Hashing a File
 
-Một hàm băm mật mã như SHA-256 có thể phát hiện file **khác bytes** nếu digest gốc được bảo vệ đáng tin.
+A cryptographic hash like SHA-256 detects **byte-level modifications** only if the reference digest is stored securely outside attacker reach.
 
 ~~~text
 original_file_bytes  --SHA-256--> expected_digest
 current_file_bytes   --SHA-256--> observed_digest
 
-Nếu observed_digest != expected_digest:
-  Có thay đổi bytes hoặc quy trình đọc/chuẩn hóa khác.
-Nếu observed_digest == expected_digest:
-  File khớp digest đã đối chiếu;
-  CHƯA chứng minh nguồn tạo file là trung thực.
+If observed_digest != expected_digest:
+  Bytes changed, or reading/normalization differed.
+If observed_digest == expected_digest:
+  File matches the verified digest;
+  Does NOT yet prove the creating source was honest.
 ~~~
 
-**Đừng lưu hash ngay cạnh file trong cùng một thư mục mà attacker có quyền sửa cả hai** rồi gọi là tamper-proof. Dùng trusted manifest/signature hoặc timestamp anchor ngoài cùng trust boundary.
+**Never store a hash beside the log file in the same directory writable by the same identity** and call it tamper-proof. Anchor manifests, signatures, or timestamps outside that trust boundary.
 
-### 18.2. Digital signature so với HMAC
+### 18.2. Digital Signatures vs. HMAC
 
-| Cơ chế | Chứng minh được gì? | Giới hạn |
+| Mechanism | What It Proves | Limitation |
 |---|---|---|
-| **Hash đơn** | Bytes không đổi so với digest được tin | Không xác minh ai tạo record nếu digest có thể giả |
-| **HMAC** | Bên có shared secret đã tạo MAC | Mọi bên giữ secret có thể tạo MAC; khó phân định signer cá thể |
-| **Digital signature** | Bên giữ signing private key ký nội dung | Key compromise vẫn có thể tạo dữ liệu giả |
-| **Hash chain** | Thứ tự/quan hệ giữa các records được gắn | Có thể rewrite toàn chain nếu attacker kiểm soát anchor |
-| **Signed batch + external anchor** | Bảo vệ tính toàn vẹn batch và kiểm tra chống rewrite | Phụ thuộc trust/availability của khóa và external anchor |
-| **WORM archive** | Chặn các thao tác rewrite/delete trong retention theo mode | Không chống false data được ingest từ đầu |
+| **Standalone hash** | Bytes match a trusted digest | Cannot identify creator if digest can be forged |
+| **HMAC** | Sender holds the shared secret | Any party holding the shared secret can forge MACs |
+| **Digital signature** | Holder of private signing key signed the payload | Compromising the signing key permits signing forged logs |
+| **Hash chain** | Preserves cryptographic sequence across records/batches | Entire chain can be rewritten if attacker controls the anchor |
+| **Signed batch + external anchor** | Protects batch integrity and resists chain rewrites | Depends on key security and external anchor availability |
+| **WORM archive** | Blocks rewrites/deletes inside retention per lock mode | Does not prevent false data from being ingested initially |
 
-### 18.3. Hash chain theo batch
+### 18.3. Batch Hash Chains
 
 ~~~text
 h0 = trusted_initial_anchor
@@ -536,24 +536,24 @@ h1 = SHA256(h0 || canonical(event_batch_1))
 h2 = SHA256(h1 || canonical(event_batch_2))
 h3 = SHA256(h2 || canonical(event_batch_3))
 
-Định kỳ:
+Periodically:
   sign(h3, dedicated_signing_key)
-  publish signed_anchor ngoài nơi lưu log chính.
+  publish signed_anchor outside primary log storage.
 ~~~
 
-Đây là **sơ đồ lý thuyết**, không phải định dạng ký/serialization triển khai. Production phải định nghĩa **canonical encoding, domain separation, hash algorithm, key rotation, timestamp/sequence, empty batches, ordering và verification procedure**. Nếu signer/collector bị compromise trước khi ký, **sự kiện giả có thể trở thành dữ liệu đã ký**.
+This is a **conceptual pattern**, not a production serialization format. Real implementations must specify **canonical encoding, domain separation, hash algorithms, key rotation, sequence/timestamps, empty batches, ordering, and verification procedures**. Moreover, if a signer or collector is compromised beforehand, **forged events get validly signed**.
 
-### 18.4. Gap không mặc nhiên là log đã bị xóa
+### 18.4. Sequence Gaps Do Not Automatically Mean Deletion
 
-Nếu stream có event sequence 101,102,104, có thể thiếu 103 do **sampling, exporter restart, loss hoặc tamper**. Thiết kế sequence per-source/per-epoch và ghi **restart indicator**, sampling policy, counters. Chỉ kết luận deletion khi có bằng chứng từ **trusted anchor, raw archive hoặc independent sensor**.
+If a stream records sequences 101, 102, 104, sequence 103 might be missing due to **sampling, exporter restart, packet loss, or tampering**. Track per-source/per-epoch sequences along with **restart markers**, sampling policies, and drop counters. Conclude deletion only with supporting evidence from **trusted anchors, raw archives, or independent sensors**.
 
-## 19. Immutable storage, WORM và bản sao độc lập
+## 19. Immutable Storage, WORM, and Independent Copies
 
-### 19.1. Tại sao cần immutable retention?
+### 19.1. Why Immutable Retention Matters
 
-Nếu một compromise actor có quyền xóa event trong SIEM, họ có thể xóa bằng chứng sau xâm nhập. Một **raw audit archive append-only/immutable trong retention window** giảm khả năng đó và giúp đối chiếu với index đã parse.
+If an attacker gains delete rights in the SIEM, they can erase post-compromise tracks. An **append-only/immutable raw audit archive over the retention window** limits destruction and enables cross-checking against parsed indexes.
 
-### 19.2. Ba lớp lưu trữ
+### 19.2. Three Storage Layers
 
 ~~~mermaid
 flowchart LR
@@ -565,100 +565,100 @@ flowchart LR
     V --> O[Independent audit / Alert path]
 ~~~
 
-| Lớp | Mục tiêu | Cần bảo vệ |
+| Layer | Purpose | What Must Be Protected |
 |---|---|---|
-| **Raw archive** | Giữ bản gốc để forensic/replay | Retention lock, KMS, access logs, storage policy |
-| **Searchable index** | Truy vấn/phát hiện nhanh | RBAC, index lifecycle, snapshots, audit |
-| **Independent proof/manifest** | Chứng minh phiên bản/sequence/retention | Signing keys tách biệt và external anchor |
+| **Raw archive** | Preserve originals for forensics/replay | Retention lock, KMS keys, access logs, bucket/storage policy |
+| **Searchable index** | Fast queries and real-time detections | RBAC, index lifecycle, snapshots, change audits |
+| **Independent proof/manifest** | Prove completeness, sequence, and retention state | Isolated signing keys and external anchor |
 
-### 19.3. WORM không giống nhau trên mọi nền tảng
+### 19.3. WORM Differs Across Platforms
 
-Ví dụ object storage có **retention lock** với chế độ quản trị khác nhau. **Governance mode** có thể cho phép các identity đặc quyền bypass theo cơ chế provider; **compliance mode** thường chặt hơn trong retention window theo ràng buộc sản phẩm. Trước khi tuyên bố “không thể xóa”, phải review **mode, object versioning, retention/legal hold, quyền bypass, bucket/account policy, KMS key lifecycle và replication**.
+Object storage **retention locks** offer varying governance vs. compliance semantics. **Governance mode** may allow privileged identities to bypass locks under provider rules; **compliance mode** typically locks objects strictly for the retention duration. Before claiming "undeletable," inspect **lock mode, object versioning, legal holds, bypass permissions, account/bucket policies, KMS key deletion rules, and replication**.
 
-### 19.4. Backup chưa phải immutable archive
+### 19.4. Backups Are Not Immutable Archives
 
-Backup thường giúp **recover file/index**, nhưng nếu admin bị compromise có thể xóa cả backup hoặc encryption keys, bằng chứng có thể biến mất. Nên có **out-of-band/cross-account/cross-region copy** theo risk, tách quyền điều khiển và định kỳ restore/test integrity. Cross-region copy vẫn có thể bị tác động nếu cùng khóa/role/root control.
+Standard backups support **recovery**, yet an attacker compromising admin credentials or encryption keys can wipe both primary storage and backups. Use **out-of-band/cross-account/cross-region replicas** matched to risk, split control planes, and run periodic restore/integrity drills. Cross-region replicas remain exposed if governed by the same compromised keys, roles, or root principal.
 
-### 19.5. Retention và privacy
+### 19.5. Balancing Retention and Privacy
 
-Không giữ raw payload vô thời hạn chỉ để phòng xóa log. Xác định **data classification, lawful purpose, retention period, deletion obligations và access approval**, đồng thời chọn retention lock tương thích yêu cầu pháp lý. WORM retention quá dài có thể tạo rủi ro riêng tư và chi phí.
+Never retain raw payloads forever merely to guard against deletion. Align **data classification, lawful purpose, retention period, deletion obligations, and access approvals**, matching retention locks to regulatory mandates. Overly long WORM locks heighten privacy risk and cost.
 
-## 20. Timestamp, sequence và đối chiếu nhiều đồng hồ
+## 20. Timestamps, Sequences, and Multi-Clock Reconciliation
 
-Một SOC timeline sai có thể khiến điều tra nhầm thứ tự "login → policy change → data transfer".
+An inaccurate timeline can mislead analysts into flipping the true order of `login -> policy change -> data transfer`.
 
-### 20.1. Giữ các mốc thời gian khác nhau
+### 20.1. Preserve Distinct Time Milestones
 
-| Time | Ý nghĩa |
+| Timestamp | Meaning |
 |---|---|
-| **event_time** | Nguồn quan sát sự kiện lúc nào (có thể sai nếu clock bị chỉnh) |
-| **source_sent_at** | Agent/exporter đẩy bản ghi khi nào |
-| **collector_received_at** | Ingest gateway nhận record lúc nào |
-| **broker_committed_at** | Queue nhận bền khi nào (nếu hỗ trợ) |
-| **indexed_at / ingest_time** | SIEM có thể tìm kiếm lúc nào |
-| **detected_at** | Detection rule phát hiện lúc nào |
-| **alert_delivered_at** | Notification tới người nhận khi nào |
+| **event_time** | When the source observed the event (unreliable if source clock was tampered) |
+| **source_sent_at** | When the agent/exporter transmitted the record |
+| **collector_received_at** | When the ingest gateway accepted the record |
+| **broker_committed_at** | When the queue persisted the batch reliably (if supported) |
+| **indexed_at / ingest_time** | When the SIEM made the record searchable |
+| **detected_at** | When a detection rule triggered |
+| **alert_delivered_at** | When notifications reached responders |
 
-Không ghi một trường **timestamp** duy nhất rồi coi mọi clock là đồng nhất.
+Never collapse time into a single **`timestamp`** field assuming synchronized clocks everywhere.
 
-### 20.2. NTP/time hardening
+### 20.2. NTP and Time Hardening
 
-- Đồng bộ **NTP hoặc thời gian tin cậy** theo platform, kiểm soát ai có quyền đổi clock/time service.
-- Giám sát **offset, clock steps, timezone parsing, leap-second/rollover behavior** khi liên quan.
-- Có **ingest time đáng tin hơn source** để đánh giá nguồn clock compromise.
-- Signature timestamp từ hệ tách biệt có thể tăng bằng chứng, nhưng không tự chứng minh payload đúng.
-- Tính **event lag = collector_received_at - event_time** sau khi xét clock skew; nếu âm có thể do clock, không phải du hành thời gian.
-- Không dùng số timestamp do HTTP client gửi để quyết định anti-replay của telemetry mà không xác minh.
+- Synchronize via **NTP or platform trusted time**, restricting who can alter clocks or time services.
+- Monitor **clock offsets, step adjustments, timezone parsing, and leap-second/rollover edge cases**.
+- Rely on **ingest timestamps from harder-to-tamper collectors** to spot compromised source clocks.
+- Cryptographic timestamp authorities bolster timing evidence for hashes, though they cannot validate event content.
+- Measure **`event lag = collector_received_at - event_time`** after accounting for skew; negative lag points to clock/timezone defects, not time travel.
+- Never trust raw client-supplied HTTP timestamps for telemetry anti-replay decisions without validation.
 
-### 20.3. Sequence và stream epochs
+### 20.3. Sequences and Stream Epochs
 
-Một exporter có thể restart làm sequence reset. Dùng **source identity + boot/session epoch + sequence** khi có, so counters và known sampling. Nếu protocol không có sequence tin cậy, dùng **heartbeat/canary, traffic-independent counters và archival manifests**; đừng bịa "guaranteed gap detection".
+Exporters reset sequence counters on reboot. Combine **source identity + boot/session epoch + sequence number** where supported, reconciling against counters and sampling rates. Where protocols lack reliable sequences, rely on **heartbeats/canaries, traffic-independent counters, and archive manifests** instead of falsely claiming guaranteed gap detection.
 
-## 21. IAM, RBAC và Separation of Duties cho hệ giám sát
+## 21. IAM, RBAC, and Separation of Duties (SoD) for Monitoring
 
-### 21.1. Các vai trò không nên gom
+### 21.1. Roles That Should Stay Separate
 
-| Vai trò | Quyền cần | Quyền phải hạn chế |
+| Role | Required Permissions | Permissions to Restrict |
 |---|---|---|
-| **Telemetry sender** | Append/publish vào stream được cấp | Delete logs, edit retention, read mọi tenants |
-| **Collector operator** | Deploy/maintain collector | Tự thay audit/retention và tắt alert không review |
-| **Pipeline engineer** | Sửa parser/enrichment qua CI | Sửa raw archive hoặc access keys |
-| **Detection engineer** | Viết/test rules | Deploy production rule không approval nếu nhạy cảm |
-| **SOC analyst** | Search/read scoped data, create incident | Delete index/raw logs và tắt global alerts |
-| **SIEM admin** | Quản lý hệ/availability | Không tự tắt audit/retention mà không được theo dõi |
-| **Storage archive admin** | Retention/backup maintenance | Bypass WORM/erase archive tùy ý |
-| **Security auditor** | Verify access, policies, integrity | Không cần sửa source data |
-| **Incident responder** | Time-bound break-glass scope | Permanent role, unrestricted export |
-| **CI deployment role** | Apply reviewed config | Grant IAM admin, change protected branch/audit sink |
+| **Telemetry sender** | Append/publish to assigned stream | Deleting logs, changing retention, reading other tenants |
+| **Collector operator** | Deploy and maintain collectors | Altering audit/retention rules or muting alerts unilaterally |
+| **Pipeline engineer** | Update parsers/enrichment via CI | Modifying raw archives or reading raw access keys |
+| **Detection engineer** | Author and test detection rules | Unreviewed production changes to critical rules |
+| **SOC analyst** | Query scoped data, manage cases | Deleting indexes/raw logs or disabling global alerts |
+| **SIEM admin** | Manage platform health and availability | Disabling audit logs or retention locks without oversight |
+| **Storage archive admin** | Maintain retention/backup infrastructure | Bypassing WORM or purging archives arbitrarily |
+| **Security auditor** | Verify access, policies, and integrity | Modifying source telemetry data |
+| **Incident responder** | Time-bound break-glass scope | Permanent elevated access, unrestricted bulk exports |
+| **CI deployment role** | Apply reviewed configs | Granting IAM admin or changing audit sinks/protected branches |
 
-### 21.2. SoD không chỉ là hai người bấm nút
+### 21.2. SoD Is More Than Two UI Clicks
 
-Một người có quyền sửa **CI policy evaluation, CODEOWNERS, secret store, identity provider role grants hoặc audit sink** có thể vô hiệu review dù trên UI có hai approvals. Protect **control-plane resources, CI configuration, versioned policies và role assumptions**, audit bằng hệ tách biệt.
+Anyone permitted to alter **CI checks, CODEOWNERS, secrets stores, IdP role bindings, or audit sinks** can bypass two-person UI approvals. Lock down **control-plane resources, CI workflows, versioned policies, and role assumptions**, auditing them independently.
 
-### 21.3. Break-glass
+### 21.3. Break-Glass Access
 
-Khi incident nghiêm trọng cần tăng quyền read/restore SIEM, phải có **verified incident ID, time-bound elevation, two-person review khi khả thi, session recording/audit, reason và post-review**. Không dùng emergency làm cách giữ quyền SIEM admin vô thời hạn.
+Emergency SIEM escalation requires a **verified incident ID, time-bound elevation, two-person approval where feasible, full session recording/audit, documented justification, and post-incident review**. Never leave emergency admin grants enabled permanently.
 
-### 21.4. Đọc log cũng có thể gây rò rỉ
+### 21.4. Log Reads Create Leakage Risks Too
 
-SIEM search có thể truy cập **source IPs, usernames, request headers, secrets bị log nhầm, packet payload và topology**. Hạn **query/export, cross-tenant search, large result downloads và raw PCAP** theo roles, purpose và audit. Đừng gửi raw evidence qua chat/ticket công khai.
+SIEM searches expose **source IPs, usernames, request headers, accidentally logged secrets, packet payloads, and internal topology**. Constrain **queries, cross-tenant searches, bulk exports, and raw PCAP downloads** via RBAC, purpose binding, and read audits. Never paste raw logs into public tickets or chat rooms.
 
-## 22. Change management và supply-chain cho monitoring
+## 22. Change Management and Supply-Chain Security for Monitoring
 
-Một sửa đổi nhỏ như **filter debug logs**, **exclude Kubernetes Secrets audit**, hoặc **suppress IDS signature** có thể làm mù SOC dù agent vẫn khỏe.
+Small changes—like **filtering debug logs**, **excluding Kubernetes Secrets audits**, or **suppressing an IDS signature**—can blind the SOC while agents keep reporting healthy.
 
-### 22.1. Những thay đổi cần review
+### 22.1. Changes Requiring Formal Review
 
-- Sensor capture filter, SPAN/TAP mirror session, IDS/IPS rule sets.
-- Agent version, processor/collector plugins, binary/OCI image, runtime permissions.
-- OTel/syslog receiver authentication, parser mappings và event drop filters.
-- Queue topic ACL, capacity/quota, retention và retry/dead-letter policy.
-- SIEM index lifecycle, detection queries, mute/silences, notification routes.
-- Cloud audit logging scope, excluded event types, sink destination và retention.
-- Terraform/GitOps modules, CI workflows, signing keys và deployment roles.
-- Time synchronization, DNS/certificate trust và firewall routes đến collectors.
+- Sensor capture filters, SPAN/TAP mirror sessions, IDS/IPS rulesets.
+- Agent versions, processor/collector plugins, binaries/OCI images, runtime capabilities.
+- OTel/syslog receiver authentication, parser mappings, and event drop filters.
+- Queue topic ACLs, quotas, retention settings, and retry/dead-letter policies.
+- SIEM index lifecycles, detection queries, mutes/silences, and alert routes.
+- Cloud audit logging scopes, event exclusions, sinks, and retention locks.
+- Terraform/GitOps modules, CI workflows, signing keys, and deployment IAM roles.
+- Time synchronization, DNS/certificate trust stores, and firewall routes to collectors.
 
-### 22.2. Pipeline bảo vệ thay đổi
+### 22.2. Protected Change Pipeline
 
 ~~~mermaid
 flowchart TD
@@ -674,82 +674,82 @@ flowchart TD
     G --> M[Audit, config drift and pipeline watchdog]
 ~~~
 
-### 22.3. Detection rule là security control
+### 22.3. Detection Rules Are Security Controls
 
-Thay **threshold** hoặc **enabled flag** của rule high-severity cần audit và approval tương tự thay firewall policy. Một **temporary suppression** cần owner, ticket, bounded TTL, alert khi gần hết hạn và post-review; tránh mutes vô thời hạn.
+Changing a **threshold** or **enabled flag** on a critical rule requires audit and approval comparable to firewall policy edits. Any **temporary suppression** must carry an owner, ticket, strict TTL, expiration warning, and post-expiry review—never open-ended mutes.
 
-### 22.4. Signed artifacts không bằng provenance thực thi
+### 22.4. Signed Artifacts Do Not Equal Bug-Free Execution
 
-Image signature hoặc Git commit có thể bảo đảm bạn triển khai artifact đã được ký; không chứng minh artifact **không có bug/backdoor**. Bổ sung dependency vulnerability management, SAST, SBOM, protected CI, runtime admission và canary tests.
+Image signatures and verified Git commits confirm **the deployed artifact matches a signed build**, not that it is free of bugs or backdoors. Pair signing with dependency vulnerability scanning, SAST, SBOMs, hardened CI, runtime admission checks, and canary validation.
 
-## 23. Cloud logging: bảo vệ cả control plane và data plane
+## 23. Cloud Logging: Protecting Both Control Plane and Data Plane
 
-Với cloud, log có thể phát từ control-plane API services, network resources và managed products. Cần review **log coverage ở mọi account/project/subscription/region**, quyền thay đổi logging và sink/retention.
+In cloud environments, logs originate across control-plane APIs, virtual networks, and managed services. Audit **coverage across every account/project/subscription/region**, permissions over logging configurations, and sink/retention protections.
 
-### 23.1. AWS — ví dụ mối quan tâm
+### 23.1. AWS — Key Security Concerns
 
-| Thành phần | Dữ liệu/đích | Rủi ro và kiểm soát |
+| Component | Data/Target | Risks and Controls |
 |---|---|---|
-| **CloudTrail** | Management/data events theo cấu hình | Trail/event selector bị sửa/tắt; central org logging |
-| **VPC Flow Logs** | Network flow metadata | Coverage VPC/subnet/ENI thiếu, filter/aggregation, IAM |
-| **CloudWatch Logs** | Log groups/streams, retention | Delete group/stream, PutRetentionPolicy, IAM, export |
-| **S3 archive** | Raw log objects | Versioning/Object Lock, access policies, KMS, cross-account |
-| **CloudWatch alarms/EventBridge** | Detection/notification | Disable alarm, change event rules, sink tamper |
-| **AWS Config** | Resource configuration state | Recorder/scope drift; không thay flow log |
+| **CloudTrail** | Management/data events per config | Trail/event selectors edited or disabled; central org trails |
+| **VPC Flow Logs** | Network flow metadata | Missing VPC/subnet/ENI coverage, filters/aggregation, IAM changes |
+| **CloudWatch Logs** | Log groups/streams, retention | DeleteGroup/Stream, PutRetentionPolicy, IAM, export failures |
+| **S3 archive** | Raw log objects | Versioning/Object Lock, bucket policies, KMS, cross-account isolation |
+| **CloudWatch alarms/EventBridge** | Detection/notifications | Disabled alarms, altered event rules, target tampering |
+| **AWS Config** | Resource config state | Recorder/scope drift; does not replace flow logs |
 
-Một **organization/central logging account** có thể giảm việc workload account tự xóa chứng cứ, nhưng vẫn cần bảo vệ **org IAM, SCPs, break-glass, KMS and retention rules**. Không khẳng định tất cả CloudTrail data events mặc định được log; phải cấu hình đúng resource/event selectors.
+An **organization/central security logging account** hinders workload accounts from deleting tracks, yet still depends on protecting **org IAM, SCPs, break-glass roles, KMS keys, and retention policies**. Never assume all CloudTrail data events are logged by default—explicit resource/event selectors are required.
 
-### 23.2. Azure — ví dụ mối quan tâm
+### 23.2. Azure — Key Security Concerns
 
-- **Azure Activity Log** và resource diagnostic logs có phạm vi khác nhau; đừng nhầm subscription control-plane events với mọi packet flow.
-- **Diagnostic settings, Log Analytics workspace, Event Hub, storage account** cần RBAC hẹp, retention protection và audit thay đổi.
-- **NSG flow logs/virtual network flow logs** có sản phẩm/version lifecycle khác nhau; xác minh tính khả dụng và scope hiện hành.
-- Bảo vệ **Azure Monitor alert rules, action groups, Microsoft Sentinel analytics/automation, role assignments** và các export paths.
-- Xem **Azure resource locks/immutability storage** theo loại resource và security goals; resource lock không thay WORM/evidence integrity.
+- **Azure Activity Logs** and resource diagnostic logs differ in scope; never confuse subscription control-plane logs with packet flows.
+- Apply tight RBAC, retention locks, and change alerts to **diagnostic settings, Log Analytics workspaces, Event Hubs, and storage accounts**.
+- **NSG flow logs / Virtual Network Flow Logs** carry distinct product lifecycles; verify current availability and coverage.
+- Protect **Azure Monitor alert rules, action groups, Microsoft Sentinel analytics/automation rules, role assignments**, and export paths.
+- Evaluate **Azure resource locks and immutable blob storage** per resource type and goal; resource locks alone are not WORM evidence integrity.
 
-### 23.3. Google Cloud — ví dụ mối quan tâm
+### 23.3. Google Cloud — Key Security Concerns
 
-- **Cloud Audit Logs** có các loại events và coverage/retention khác nhau; không mặc định mọi Data Access logs được bật/giữ ở mọi dịch vụ.
-- **Cloud Logging sinks, buckets, exclusions, retention settings và Log Router** là config rất nhạy cảm, cần IAM/organization policy theo khả năng.
-- **VPC Flow Logs/Firewall Rules Logging** cung cấp metadata với sampling/config riêng, không phải packet capture.
-- Protect **logging bucket/retention, CMEK keys, cross-project destination, alerting policies và Cloud IAM**.
-- Đánh giá khả năng **bucket retention lock** và guardrails của từng product; không dùng tên tính năng như bằng chứng chưa thể thay đổi dữ liệu.
+- **Cloud Audit Logs** separate event types with distinct enablement and retention defaults; never assume Data Access logs are on across all services automatically.
+- **Cloud Logging sinks, buckets, exclusion filters, retention rules, and Log Router** are high-sensitivity configs requiring strict IAM and org policy controls.
+- **VPC Flow Logs / Firewall Rules Logging** provide configured metadata with sampling—not full packet capture.
+- Protect **logging buckets/retention locks, CMEK keys, cross-project sinks, alerting policies, and Cloud IAM**.
+- Verify actual **bucket retention lock semantics** and guardrails per product instead of trusting feature names alone.
 
-### 23.4. Tổng hợp nguyên tắc multi-cloud
+### 23.4. Multi-Cloud Guiding Principles
 
-1. Xác định **source/service/region/account inventory**.
-2. Bật loại audit/flow logs cần theo risk, ghi rõ **sampling, coverage và retention**.
-3. Chuyển raw audit sang **security logging boundary** không do app admin kiểm soát.
-4. Giới hạn quyền tắt log, đổi sink, xóa bucket hoặc revoke KMS key.
-5. Monitor **control-plane changes và data-plane health** độc lập.
-6. Kiểm thử **gián đoạn, threat-induced disable và restore** trong scope được phép.
+1. Maintain an inventory of **sources, services, regions, and accounts/projects**.
+2. Enable required audit and flow logs per risk model, explicitly tracking **sampling, coverage, and retention**.
+3. Route raw audits into a **security logging boundary** outside application-admin control.
+4. Restrict rights to disable logs, alter sinks, delete buckets, or revoke KMS keys.
+5. Monitor **control-plane edits and data-plane health** independently.
+6. Test **outages, simulated disabling, and restores** within authorized scope.
 
-## 24. Kubernetes: audit, collectors và bảo vệ workload
+## 24. Kubernetes: Audits, Collectors, and Workload Hardening
 
-### 24.1. Kubernetes API audit khác Pod/application logs
+### 24.1. Kubernetes API Audit vs. Pod/Application Logs
 
-**Kubernetes audit logs** ghi nhận request/response metadata của Kubernetes API Server tùy **audit policy và backend**; log ứng dụng/Pod từ stdout/stderr là nguồn khác. Một security case như **Pod cấp quyền privileged, sửa NetworkPolicy hoặc patch ConfigMap** cần API audit coverage; một ứng dụng trả HTTP 403 cần application/access logs.
+**Kubernetes audit logs** capture API Server request/response metadata according to the **audit policy and backend**; Pod/container stdout/stderr logs are a separate stream. Cases involving **privileged Pods, NetworkPolicy edits, or ConfigMap patches** require API audit visibility, whereas HTTP 403 app responses require application/access logs.
 
-### 24.2. Rủi ro Kubernetes riêng
+### 24.2. Kubernetes-Specific Risks
 
-| Điểm | Nguy cơ | Kiểm soát |
+| Risk Area | Threat | Mitigation |
 |---|---|---|
-| **API audit policy/backend** | Loại event nhạy cảm bị omit, log sink outage | Reviewed audit policy, control-plane logging health |
-| **Collector DaemonSet** | Privileged Pod/hostPath quá rộng | Pod security, restricted RBAC/mounts và image policy |
-| **Kubelet/node logs** | Root/node compromise sửa/xóa local logs | Fast off-node forwarding, node security |
-| **ServiceAccount** | Có quyền list/get Secrets ngoài scope | Least privilege RBAC, token audience, automount review |
-| **NetworkPolicy** | Ngăn collector gửi hoặc cho attacker gọi ingest | Dedicated egress allow + authenticated receiver |
-| **ConfigMap/Secret** | Pipeline filters, credentials bị sửa | GitOps, restricted patch, secret lifecycle |
-| **Admission** | Không inject collector hoặc chấp nhận malicious Pod | Governance/admission logs và instance inventory |
-| **Namespace deletion** | Xóa các app/collector log resources | Central audit storage không phụ thuộc namespace |
-| **Node drain/autoscale** | Chuyển node làm agent mất coverage | DaemonSet rollout, source lifecycle, queue drain |
-| **Service mesh** | TLS/mTLS hoặc sidecar capture khác kỳ vọng | Trust and traffic tests, not blanket bypass |
+| **API audit policy/backend** | Sensitive event classes omitted, sink outages | Reviewed audit policies, control-plane logging health checks |
+| **Collector DaemonSet** | Privileged Pods or broad `hostPath` mounts | Pod Security Standards, minimal RBAC/mounts, image policies |
+| **Kubelet/node logs** | Node/root compromise alters local logs | Fast off-node forwarding, node hardening |
+| **ServiceAccount** | Permissions to list/get out-of-scope Secrets | Least-privilege RBAC, scoped token audiences, automount checks |
+| **NetworkPolicy** | Blocks collector egress or exposes ingest endpoints | Explicit egress allow + authenticated receivers |
+| **ConfigMap/Secret** | Altered pipeline filters or stolen ingest creds | GitOps, restricted patch verbs, secret lifecycle |
+| **Admission** | Collector sidecar skipped or malicious Pod admitted | Admission audit logs and runtime workload inventory |
+| **Namespace deletion** | Wipes app/collector log resources | Central off-cluster audit storage independent of namespaces |
+| **Node drain/autoscale** | Agent coverage drops during node turnover | DaemonSet rollouts, source lifecycle, graceful queue drain |
+| **Service mesh** | Unexpected TLS/mTLS or sidecar capture gaps | Verified trust and traffic tests rather than blanket bypass |
 
-### 24.3. Ví dụ Kubernetes RBAC đọc theo nhu cầu
+### 24.3. Scoped Kubernetes RBAC Example
 
 ~~~yaml
-# Minh họa Role rất hẹp cho Pod inventory trong namespace observability.
-# Không phải quyền cần thiết mặc định của mọi collector.
+# Illustrates a narrow Role reading Pod metadata in namespace observability.
+# NOT sufficient for every collector and NOT cluster-wide permissions.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
@@ -761,112 +761,112 @@ rules:
     verbs: ["get", "list", "watch"]
 ~~~
 
-Đây chỉ là quyền **Pod metadata trong một namespace**, chưa phải cấu hình collector đầy đủ và không cấp đọc **node-wide Pods, Kubernetes audit hoặc host logs**. Nếu cần multi-namespace/cluster-wide, review ClusterRole riêng theo năng lực và protect SA.
+This grants **Pod metadata read access inside a single namespace only**, not a complete collector config nor access to **cluster-wide Pods, Kubernetes audits, or host logs**. Any ClusterRole must be justified per capability with a protected ServiceAccount.
 
-### 24.4. DaemonSet privilege và hostPath
+### 24.4. DaemonSet Privileges and `hostPath`
 
-Collector đọc /var/log/containers, journald hoặc eBPF có thể yêu cầu mounts/capabilities cụ thể. Việc đọc host logs có rủi ro **lộ secrets, root filesystem**; cần **read-only mounts, securityContext thích hợp, restricted service account** và review Pod Security Standards/trust boundaries. Không mặc định **privileged: true** cho mọi logging Pod.
+Collectors reading `/var/log/containers`, `journald`, or eBPF hooks require specific mounts or capabilities. Reading host logs creates **exposure risks for secrets and root filesystems**; enforce **read-only mounts, tight `securityContext` settings, restricted ServiceAccounts**, and Pod Security review—never default to `privileged: true`.
 
-### 24.5. Admission và audit là đối chứng
+### 24.5. Admission and Audit Cross-Checks
 
-Nếu attacker sửa Kubernetes **audit policy**, chính audit stream có thể không phản ánh thay đổi theo kỳ vọng. Bổ sung **cloud control-plane logs, GitOps changes, etcd/control-plane access audit** theo kiến trúc và bảo vệ nơi lưu ngoài cluster. Không phụ thuộc duy nhất collector Pod trong cluster để chứng minh cluster không bị thao túng.
+If an attacker alters the Kubernetes **audit policy**, the audit stream itself may stop reporting expected mutations. Pair it with **cloud control-plane logs, GitOps change history, and etcd/control-plane access audits**, shipping logs off-cluster. Never rely solely on an in-cluster collector Pod to prove the cluster was not tampered with.
 
-## 25. Zero Trust và phân đoạn mạng cho hệ giám sát
+## 25. Zero Trust and Network Segmentation for Monitoring Systems
 
-Một hệ monitoring thường có quyền **đọc dữ liệu rộng hơn ứng dụng**, vì vậy ingest endpoints, admin interfaces và storage không nên cùng nằm trong một flat subnet dễ đi ngang.
+Monitoring systems often hold **broader read access than business applications**, so ingest endpoints, admin UIs, and storage must never sit inside a flat, easily pivoted subnet.
 
-### 25.1. Tách các vùng tin cậy
+### 25.1. Separating Trust Zones
 
-| Zone | Thành phần | Đường đi cần thiết |
+| Zone | Components | Permitted Flows |
 |---|---|---|
-| **Telemetry source zone** | Router, firewall, endpoint agent, application | Gửi tới relay/collector đã phê duyệt |
-| **Collection zone** | Syslog/OTLP receivers, network sensors | Nhận từ sources đã xác thực, gửi queue |
-| **Processing zone** | Queue, parser, enrichment, normalization | Nhận từ collector; ghi output sang archive/index |
-| **Storage zone** | SIEM index, raw WORM archive, backup | Chỉ write/read theo service roles cụ thể |
-| **Detection zone** | Query engines, rule runners, alert managers | Đọc search index; gửi alert channels |
-| **Management zone** | CI/CD, control plane, IAM/admin access | MFA/JIT, approved maintenance, change audit |
-| **Independent audit zone** | Immutable audit archive, watchdog | Nhận telemetry về **chính pipeline** ngoài single point |
+| **Telemetry source zone** | Routers, firewalls, endpoint agents, apps | Egress only to approved relays/collectors |
+| **Collection zone** | Syslog/OTLP receivers, network sensors | Receive from authenticated sources, forward to queues |
+| **Processing zone** | Queues, parsers, enrichment, normalization | Pull from collectors; write to archives/indexes |
+| **Storage zone** | SIEM indexes, raw WORM archives, backups | Role-scoped read/write APIs only |
+| **Detection zone** | Query engines, rule runners, alert managers | Read search indexes; send to alert channels |
+| **Management zone** | CI/CD, control planes, IAM/admin access | MFA/JIT access, approved maintenance, change audit |
+| **Independent audit zone** | Immutable audit archive, watchdog | Receive **meta-telemetry about the pipeline** off single points |
 
-### 25.2. Mẫu ma trận kết nối
+### 25.2. Sample Connectivity Matrix
 
-| Source | Destination | Protocol/identity | Decision |
+| Source | Destination | Protocol/Identity | Decision |
 |---|---|---|---|
-| Registered agent | Ingest proxy | TLS/mTLS verified source | ALLOW scoped |
+| Registered agent | Ingest proxy | TLS/mTLS verified source | Scoped ALLOW |
 | Unknown workload | Ingest proxy | No valid identity | DENY |
-| Ingest proxy | Broker topic A | Broker mTLS + topic ACL append | ALLOW |
-| Ingest proxy | Raw archive delete API | Không cần cho chức năng | DENY |
-| Parser service | SIEM index writer | Only write into scoped index | ALLOW |
-| SOC read-only user | Raw archive deletion | Không có nghiệp vụ | DENY |
+| Ingest proxy | Broker topic A | Broker mTLS + append topic ACL | ALLOW |
+| Ingest proxy | Raw archive delete API | Unneeded for function | DENY |
+| Parser service | SIEM index writer | Write only to scoped index | ALLOW |
+| Read-only SOC user | Raw archive delete API | No operational need | DENY |
 | Deployment CI | Approved monitoring config API | Short-lived identity, reviewed artifact | ALLOW |
-| Workload app Pod | Collector admin API | Không được phép | DENY |
-| Untrusted Internet | Monitoring dashboard/admin | Không trực tiếp exposed | DENY |
-| Independent watchdog | Pager/secondary incident channel | Verified channel scoped | ALLOW |
+| Workload app Pod | Collector admin API | Unauthorized | DENY |
+| Untrusted Internet | Monitoring dashboard/admin | Never exposed directly | DENY |
+| Independent watchdog | Pager/secondary incident channel | Verified scoped channel | ALLOW |
 
-**NetworkPolicy/firewall chỉ kiểm soát đường đi**; **application/queue/IAM authorization** cần bảo vệ topic, document index, retention và query. Không mở mọi port của collector trong Kubernetes chỉ để việc debugging nhanh hơn.
+**NetworkPolicy and firewalls govern network paths only**; **application, broker, and IAM authorization** must protect topics, indexes, retention locks, and queries. Never expose all collector ports in Kubernetes just to speed up debugging.
 
-### 25.3. Điểm yếu của chung trust root
+### 25.3. Single Trust Root Weakness
 
-Nếu app admin cũng có quyền KMS, IAM, log sink và WORM retention policy, một account compromise có thể vô hiệu mọi lớp. Thiết kế **dedicated security account/project/subscription, protected organization policy, SoD và out-of-band alert channel** theo risk.
+If an application admin also controls KMS keys, IAM roles, log sinks, and WORM retention policies, compromising that account collapses every defense. Enforce **dedicated security accounts/projects/subscriptions, protected organization policies, SoD, and out-of-band alerting** aligned with risk.
 
-## 26. Bảo vệ SIEM detection, dashboard và alert pipeline
+## 26. Protecting SIEM Detections, Dashboards, and Alert Pipelines
 
-### 26.1. Sửa detection cũng là sửa biện pháp bảo mật
+### 26.1. Altering Detections Means Altering Security Controls
 
-Một attacker có thể ẩn hoạt động bằng:
+An attacker can mask activity by:
 
-- Disable rule hoặc thay **query** loại trừ user/source của mình.
-- Tăng threshold quá cao hoặc giảm evaluation frequency.
-- Đổi **index pattern/data source** sang index ít events.
-- Tạo **suppression/maintenance window** kéo dài bất thường.
-- Sửa rule để **ignore chính event type "log deletion"**.
-- Đổi **notification route, pager integration, email/webhook** hoặc xóa subscriber.
-- Tạo search permission khiến analysts không thấy log của một tenant/account.
-- Gắn nhãn event severity thấp làm triage bỏ qua.
+- Disabling a rule or editing the **query** to exclude their user or source IP.
+- Raising thresholds excessively or lengthening evaluation intervals.
+- Switching the **index pattern/data source** to a sparse or empty index.
+- Creating an overly long **suppression/maintenance window**.
+- Editing rules to **ignore "log deletion" event types**.
+- Altering **notification routes, pager integrations, emails, or webhooks**, or deleting subscribers.
+- Restricting index permissions so analysts lose visibility into specific accounts/tenants.
+- Downgrading alert severity so triage queues ignore them.
 
-### 26.2. Biện pháp ở rule lifecycle
+### 26.2. Rule Lifecycle Controls
 
-| Giai đoạn | Kiểm soát |
+| Stage | Controls |
 |---|---|
-| Design | Rule owner, threat hypothesis, source dependency, severity |
-| Review | Second-person approval cho critical rules |
-| Test | Known-bad synthetic event và known-benign sample |
-| Deploy | Signed/versioned artifact, approved CI, immutable change log |
-| Run | Rule enabled state, evaluation success, latency, output count |
-| Silence | Owner, reason, expiration, alert khi kéo dài |
-| Update | Change diff, policy/tests/rollout |
-| Recovery | Known-good version và rule restore rehearsal |
+| Design | Rule owner, threat hypothesis, source dependencies, severity |
+| Review | Second-person approval for critical rules |
+| Test | Known-bad synthetic events and known-benign samples |
+| Deploy | Signed/versioned artifacts, protected CI, immutable change logs |
+| Run | Enabled state, evaluation success, latency, output counts |
+| Silence | Owner, justification, expiration, alert if extended |
+| Update | Diff review, regression tests, staged rollout |
+| Recovery | Known-good rule versions and restore drills |
 
-### 26.3. Alert channel phải được kiểm thử
+### 26.3. Test Alert Delivery Channels End-to-End
 
-Một rule có thể chạy và ghi alert trong SIEM nhưng không tới SOC do **webhook key revoked, mail routing lỗi, pager service disabled, rate limit hoặc API quota**. Nên có **synthetic safe alert** kiểm tra từ source qua pipeline đến **actual response channel**, với cơ chế ngăn tạo incident giả/tốn kém.
+A rule may evaluate and record an alert in the SIEM yet never reach the SOC due to **revoked webhook secrets, broken mail relays, disabled pager integrations, rate limits, or API quotas**. Run **safe synthetic alerts** from source through pipeline to the **actual notification channel**, tagged cleanly to avoid triggering false real incidents.
 
-### 26.4. Đừng để rule tự kiểm tra rule
+### 26.4. Never Rely on a Rule to Monitor Itself
 
-Nếu kiểm tra "critical rule enabled" bằng chính rule đó, khi rule bị tắt thì kiểm tra cũng chết. Dùng **đầu giám sát độc lập** kiểm tra API/config state hoặc CI desired-state drift, gửi alert qua **đường khác**.
+If "critical rule enabled" checks run inside the SIEM engine or rule set being tampered with, disabling both blinds the check. Use an **independent watcher** checking API/config state or CI desired-state drift and alerting over an **independent channel**.
 
-## 27. Log forgery, replay và injection
+## 27. Log Forgery, Replay, and Injection
 
-### 27.1. Ba kiểu khác nhau
+### 27.1. Three Distinct Attacks
 
-- **Forgery:** một nguồn không được phép tạo event giả dưới danh tính thiết bị khác.
-- **Replay:** dùng lại event/batch cũ làm tưởng như đang có hoạt động mới, hoặc tạo false positives.
-- **Injection:** dữ liệu người dùng chèn ký tự/fields để parser/log viewer hiểu sai.
+- **Forgery:** an unauthorized source emits fabricated events claiming another device's identity.
+- **Replay:** re-sending historical events/batches to simulate current activity or flood false positives.
+- **Injection:** embedding delimiters or fake fields in user inputs to trick parsers or human reviewers.
 
-### 27.2. Các kiểm soát chống replay và giả mạo
+### 27.2. Controls Against Replay and Spoofing
 
-1. Verify **authenticated sender identity** qua mTLS/token có issuer/audience/expiry và per-source ACL.
-2. Giữ riêng **source_observed_time, collector_received_time, stream_epoch, sequence, event ID** theo protocol.
-3. Dedupe theo **stable source+event ID**, không loại bỏ bản ghi khác nhau có timestamp giống nhau.
-4. Với signed batches, xác minh **signature, signer permission, sequence/anchor và validity**, không chỉ chữ ký đúng format.
-5. Bảo vệ **log parsers** khỏi control characters, multiple-line spoofing, duplicate JSON keys và oversized payload.
-6. Giới hạn **clock skew window**, nhưng không tự drop forensic evidence quan trọng chỉ vì event_time quá cũ; có thể quarantine và annotate.
-7. Dùng **independent comparison** khi endpoint bị compromise; chữ ký của nó có thể vẫn hợp lệ.
+1. Verify **authenticated sender identity** via mTLS/tokens with strict issuer, audience, expiration, and per-source ACLs.
+2. Preserve **`source_observed_time`, `collector_received_time`, `stream_epoch`, sequence numbers, and event IDs** separately.
+3. Deduplicate on **stable source + event IDs**, never dropping distinct events that merely share timestamps.
+4. For signed batches, verify **signature, signer entitlement, sequence/anchor continuity, and validity**—not just valid signature formatting.
+5. Harden **log parsers** against control characters, multiline spoofing, duplicate JSON keys, and oversized payloads.
+6. Bound **clock-skew windows**, without automatically dropping real delayed forensic evidence; quarantine and annotate instead.
+7. Apply **independent cross-checks** if an endpoint is compromised, since its keys may still sign false payloads.
 
-### 27.3. Cẩn trọng với JSON duplicate keys
+### 27.3. Beware Duplicate JSON Keys
 
-Một JSON event chứa hai field **user_role** có thể bị các parsers xử lý khác nhau (first wins/last wins). Nếu SIEM và detector hiểu khác, attacker có thể làm lệch policy. Dùng **schema validation/canonical decoding** và reject/quarantine duplicate keys ở security-critical fields.
+A JSON event containing two `user_role` keys can be parsed inconsistently (first-wins vs. last-wins) between the SIEM ingestor and downstream rule engine, letting attackers bypass checks. Enforce **strict canonical JSON decoding** and reject/quarantine duplicate keys in security-critical fields.
 
-### 27.4. Ví dụ schema normalized — danh tính nguồn không được lấy từ payload
+### 27.4. Normalized Schema Example — Never Trust Payload Identity Over Peer Auth
 
 ~~~json
 {
@@ -894,60 +894,60 @@ Một JSON event chứa hai field **user_role** có thể bị các parsers xử
 }
 ~~~
 
-**Đây là schema minh họa**; trường **peer_verified=true** phải do collector/proxy tạo sau khi kiểm chứng, không được copy từ payload gửi đến.
+**Illustrative schema only**: **`peer_verified=true`** must be stamped by the collector/proxy after cryptographic verification, never copied from incoming payloads.
 
-## 28. Availability và ngăn denial of telemetry
+## 28. Availability and Preventing Denial of Telemetry
 
-### 28.1. Vì sao hệ giám sát dễ bị flood?
+### 28.1. Why Telemetry Pipelines Are Easy Flood Targets
 
-Attacker có thể tạo hàng triệu requests bị từ chối, khiến **WAF logs, authentication logs, DNS logs, IDS alerts hoặc OTel traces** tăng vọt. Không cần xóa log; họ có thể làm **queue đầy, SIEM vượt ingest quota, index lag, parser timeout hoặc retention ngắn vì cost**.
+An attacker can trigger millions of rejected requests, exploding **WAF logs, auth failures, DNS logs, IDS alerts, or OTel traces**. Without deleting a single record, they can **fill queues, exhaust SIEM ingest quotas, stall indexing, time out parsers, or force emergency retention cuts**.
 
-### 28.2. Thiết kế chịu tải
+### 28.2. Resilient Engineering Controls
 
-- **Capacity planning:** expected EPS (events per second), event size, burst factor, peak network flows.
-- **Priority isolation:** critical audit/config-change/security events không chia cùng finite queue với debug traces không giới hạn.
-- **Bounded resource usage:** receiver max body size, parser CPU/memory limits, backpressure.
-- **Durable buffering:** đảm bảo đúng khả năng disk/HA/replication; đo oldest item age.
-- **Retry with backoff:** tránh thundering herd và duplicate storms.
-- **Quota by authenticated sender:** không để một source lấn toàn broker.
-- **Schema quarantine:** poison-message được cách ly nhưng event gốc vẫn có metadata và evidence theo retention.
-- **Alternative monitoring:** watchdog ngoài đường chính báo queue full/drops.
-- **Cost anomaly detection:** alert khi ingestion cost/retention settings đổi đáng kể.
+- **Capacity planning:** expected EPS (events per second), average event size, burst factors, peak flow rates.
+- **Priority isolation:** keep critical audit, config-change, and security events in separate queues from unbounded debug traces.
+- **Bounded resources:** receiver body limits, parser CPU/memory caps, explicit backpressure.
+- **Durable buffering:** sized disks, HA/replication, oldest-item age monitoring.
+- **Retry with backoff:** avoid thundering herds and duplicate storms.
+- **Per-authenticated-sender quotas:** isolate noisy sources from starving the broker.
+- **Schema quarantine:** isolate poison messages while logging metadata and retaining raw payloads per policy.
+- **Independent monitoring:** out-of-band watchdogs alerting on full queues and drops.
+- **Cost anomaly alerts:** detect unexpected jumps in ingest volume or retention changes promptly.
 
-### 28.3. SLO theo loại dữ liệu
+### 28.3. Per-Data-Class SLOs
 
-Một loại **debug trace** có thể chấp nhận sampling, nhưng **IAM privileged changes, cloud audit configuration changes hoặc incident evidence** có thể đòi độ phủ/retention cao hơn. Không nên silently giảm audit coverage khi traffic tăng. Nếu phải degrade, có **explicit degradation mode**, owner/risk approval và incident notification.
+**Debug traces** may tolerate aggressive sampling, whereas **privileged IAM edits, cloud audit config changes, and incident evidence** demand stricter coverage and durability. Never degrade audit coverage silently during spikes; require **explicit degradation modes**, risk owner sign-off, and incident alerts.
 
-### 28.4. Phòng DoS không được biến thành xóa chứng cứ
+### 28.4. DoS Controls Must Not Erase Evidence
 
-Nếu một source gửi quá nhiều events bất thường, toàn bộ event burst có thể là bằng chứng. Tùy risk/chi phí, có thể lưu **sample + count + signed summary/quarantine** và document chính xác **đã drop/sampled những gì**; không báo “full capture” nếu chỉ còn một phần.
+When a single source floods the pipeline, the burst itself may be attack evidence. Depending on risk and budget, retain **bounded samples + exact counts + signed summaries/quarantine records** and document explicitly **what was dropped or sampled**—never report "full capture" over partial data.
 
-## 29. Giám sát chính hệ thống giám sát
+## 29. Meta-Monitoring: Monitoring the Monitoring System
 
-Một telemetry watchdog phải phát hiện được **chết âm thầm (silent failure)** ở nhiều lớp.
+A telemetry watchdog must surface **silent failures** across every stage.
 
-### 29.1. Health metrics tối thiểu
+### 29.1. Minimum Health Metrics
 
-| Giai đoạn | Metric | Dấu hiệu |
+| Stage | Metrics | Indicators |
 |---|---|---|
-| Source/agent | Last heartbeat, events generated, version/config checksum | Agent tắt hoặc config drift |
-| Network sensor | RX/packet drops, mirror session state | Mất traffic ở capture plane |
-| Ingest gateway | Auth failures, accepted/rejected count, connected sources | Source bị giả, mất kết nối |
-| Queue | Depth, oldest age, retry, failed/dead-letter | Backpressure và backlog |
-| Parser | Parse success/fail, filtered/dropped count, schema version | Rule lọc mới, poison message |
-| Exporter | Send failures, target TLS/auth errors, batch retries | Backend unreachable |
-| Index/storage | Indexed vs accepted count, retention state, write errors | Mất dữ liệu ở storage |
-| Detection | Enabled/evaluation count, rule version, execution errors | Rule tắt hoặc query sai |
-| Alert delivery | Notification send/delivery/ack, silence list | SOC không nhận thông báo |
-| Archive | Raw file count, signed manifest, hash verification | Rewrite/deletion/tamper |
-| Control plane | IAM changes, config rollout drift, audit policy | Attacker sửa enforcement |
-| Time | Source/collector clock offset, event lag | Timeline không đáng tin |
+| Source/agent | Last heartbeat, generated event counts, version/config checksum | Stopped agent or config drift |
+| Network sensor | RX/packet drops, mirror session state | Traffic lost in capture plane |
+| Ingest gateway | Auth failures, accepted/rejected counts, connected peers | Spoofing attempts, disconnects |
+| Queue | Depth, oldest age, retries, failures/dead-letter count | Backpressure and backlog |
+| Parser | Parse success/fail, filtered/dropped counts, schema version | New drop filters, poison payloads |
+| Exporter | Send failures, TLS/auth errors, batch retries | Unreachable backend |
+| Index/storage | Indexed vs. accepted counts, retention state, write errors | Silent drops at storage |
+| Detection | Enabled rules, evaluation counts, rule versions, eval errors | Disabled rules or broken queries |
+| Alert delivery | Send/delivery/ack counts, active silences | Alerts failing to reach SOC |
+| Archive | Raw file counts, signed manifests, hash verification status | Rewrites, deletions, tampering |
+| Control plane | IAM edits, config rollout drift, audit policy changes | Enforcement tampering |
+| Time | Source/collector clock offset, event lag | Untrustworthy timelines |
 
-### 29.2. Heartbeat chưa chứng minh coverage
+### 29.2. Heartbeats Alone Do Not Prove Coverage
 
-Một app gửi heartbeat **mỗi phút** dù không còn log auth events. Phải có **expected event classes**, canary và đối chứng. Ví dụ với API gateway, số request processed nên tương quan được với access log entries sau khi tính **sampling/filtering/missing requests**; không đòi so đúng 1:1 với gRPC multiplexing/tracing.
+An application can emit **minute-by-minute heartbeats** while auth logging is broken. Track **expected event classes**, run canaries, and cross-check independent counters. For example, API gateway processed request counts should reconcile roughly with access logs after accounting for **sampling, filters, and dropped connections**—recognizing gRPC multiplexing and tracing differences rather than expecting naive 1:1 parity.
 
-### 29.3. Synthetic canary từ đầu tới cuối
+### 29.3. End-to-End Synthetic Canaries
 
 ~~~mermaid
 sequenceDiagram
@@ -968,24 +968,24 @@ sequenceDiagram
     A-->>W: Pass/Fail with phase-specific evidence
 ~~~
 
-**Canary là event lành tính**, có chủ đích, không chứa PII/secrets, không mở port hay chạy exploit. Test phải có **unique ID, TTL và alert routing an toàn** để không gây incident giả hoặc overload.
+**Canaries must be benign**, purposeful, devoid of PII/secrets, and never open ports or simulate exploits. Tag them with **unique IDs, bounded TTLs, and safe alert routes** so they neither trigger real incident escalations nor flood responders.
 
-### 29.4. Out-of-band alert
+### 29.4. Out-of-Band Alerting
 
-Nếu primary SIEM down, alert monitoring outage phải đi qua **independent pager or cloud monitoring channel** không cần nhận log từ chính SIEM đó. Dù không thể có hệ hoàn toàn độc lập, phải nêu rõ **shared dependencies**: cùng IdP/KMS/network/region vẫn có thể mất đồng thời.
+If the primary SIEM goes offline, outage alerts must travel via an **independent pager or cloud monitoring channel** decoupled from that SIEM's ingestion. Because total independence is rare, document **shared dependencies** (shared IdP, KMS, network links, or cloud regions) that can fail together.
 
-### 29.5. Coverage theo inventory
+### 29.5. Inventory-Driven Coverage Tracking
 
-Nên xây bảng **expected_sources** gồm asset ID, owner, environment, critical event classes, last known active, expected frequency, agent/control-plane endpoint. So với **observed_sources** để phát hiện thiếu. Tránh alert false-positive khi VM/Pod bị autoscale hoặc asset được retire đúng quy trình.
+Maintain an **`expected_sources`** registry listing asset ID, owner, environment, critical event classes, last active time, expected cadence, and control-plane endpoints. Reconcile continuously against **`observed_sources`**, handling planned autoscaling and formal decommissions cleanly to avoid alert fatigue.
 
-## 30. Detection và truy vấn đối soát telemetry
+## 30. Telemetry Reconciliation Detections and Queries
 
-Dữ liệu dưới đây giả định đã được chuẩn hóa. **Không có một schema SQL duy nhất** cho mọi SIEM; chỉnh theo OpenSearch/Splunk/Kusto/BigQuery/Snowflake/Sentinel hoặc product khác.
+Examples below assume normalized tables. **No single SQL dialect fits all SIEMs**; adapt syntax for OpenSearch, Splunk, Kusto, BigQuery, Snowflake, Sentinel, or your chosen platform.
 
-### 30.1. Tìm source mất heartbeat
+### 30.1. Detect Missing Source Heartbeats
 
 ~~~sql
--- Bảng synthetic: expected_sources và source_heartbeats.
+-- Synthetic tables: expected_sources and source_heartbeats.
 SELECT e.source_id, e.environment, e.owner,
        MAX(h.observed_at) AS last_heartbeat
 FROM expected_sources e
@@ -998,12 +998,12 @@ HAVING MAX(h.observed_at) IS NULL
     OR MAX(h.observed_at) < TIMESTAMP '2026-11-28 10:00:00';
 ~~~
 
-Khi dùng thực tế, **time window phải động theo hiện tại** và theo SLA của mỗi source. Không coi toàn bộ hosts không gửi log là bị hack nếu đã decommission theo inventory.
+In production, anchor the **time window dynamically to `NOW()`** and per-source SLAs, excluding hosts formally decommissioned in inventory.
 
-### 30.2. Đối soát accepted và indexed theo source
+### 30.2. Reconcile Accepted vs. Indexed Counts by Source
 
 ~~~sql
--- Metrics đã normalize theo time buckets, không phải SQL tiêu chuẩn của OTel.
+-- Metrics normalized into time buckets, NOT standard OTel SQL.
 SELECT source_id, bucket_start,
        SUM(accepted_events) AS accepted,
        SUM(indexed_events) AS indexed,
@@ -1015,9 +1015,9 @@ HAVING SUM(accepted_events) >
        SUM(indexed_events) + SUM(dropped_events);
 ~~~
 
-**Điểm cần thận trọng:** pipeline có batching/lag/retry/duplication, do đó so **cùng khoảng nhận và theo trạng thái đã settle**, không kết luận mất dữ liệu chỉ vì accepted > indexed trong phút hiện tại. Phải tính **in-flight queue, filter counters và event IDs**.
+**Caveat:** batching, pipeline lag, retries, and deduplication skew single-minute buckets. Compare **settled time windows**, incorporating **in-flight queues, filter counters, and deduplicated event IDs** before declaring loss.
 
-### 30.3. Phát hiện thay detection rules hoặc retention
+### 30.3. Detect Changes to Detection Rules or Retention
 
 ~~~sql
 SELECT event_time, actor_identity, action, target_resource,
@@ -1033,9 +1033,9 @@ WHERE action IN (
 ORDER BY event_time DESC;
 ~~~
 
-Chỉ trả các event **được thu thập**; nếu attacker có thể disable control-plane audit, không có row không phải bằng chứng không có thay đổi. So thêm **IaC repo, cloud activity, raw archive/independent controls**.
+This surfaces only **collected audit records**; if control-plane auditing was disabled, zero rows does not prove nothing changed. Cross-check **IaC repos, cloud activity logs, and raw archive controls**.
 
-### 30.4. Khoảng trống bất thường trong source stream
+### 30.4. Inspect Anomalous Sequence Gaps in a Source Stream
 
 ~~~sql
 SELECT source_id, stream_epoch, event_time, sequence_number
@@ -1045,9 +1045,9 @@ WHERE source_id = 'fw-edge-lab-1'
 ORDER BY stream_epoch, sequence_number;
 ~~~
 
-Đây mới là raw inspection query, chưa phải gap detector hoàn chỉnh. Xử lý **sequence wrap, restart epochs, sampling và out-of-order events** theo protocol trước khi kết luận.
+This is an inspection query, not a full gap detector. Account for **sequence wraparound, restart epochs, sampling, and out-of-order arrivals** per protocol semantics before flagging tampering.
 
-### 30.5. Tìm những sự kiện quá hạn ingest
+### 30.5. Spot Ingest SLA Breaches
 
 ~~~sql
 SELECT source_id, event_time, collector_received_at, indexed_at,
@@ -1058,41 +1058,41 @@ WHERE indexed_at > event_time + INTERVAL '10' MINUTE
 ORDER BY indexed_at DESC;
 ~~~
 
-Không đánh đồng source clock skew với pipeline lag; so **collector_received_at → indexed_at** để ước lượng lag nội bộ và **event_time → collector_received_at** để đánh giá source/transport.
+Separate source clock skew from pipeline lag by comparing **`collector_received_at -> indexed_at`** (internal lag) against **`event_time -> collector_received_at`** (source/transport lag).
 
-### 30.6. Những detection rules đáng ưu tiên
+### 30.6. Priority Meta-Detection Rules
 
-- **Critical source missing** hoặc packet receive zero khi uplink traffic vẫn có.
-- **New/unknown ingest peer**, failed mTLS auth hoặc certificate principal bị dùng ở nhiều vị trí bất thường.
-- **Logging config/retention/alert route** thay ngoài approved change.
-- **Filter/drop counters** tăng bất thường sau rollout.
-- **Queue oldest age/disk full/producer rejected** vượt SLO.
-- **Raw archive hash/manifest** không khớp hoặc anchor không xuất hiện.
-- **Rule evaluation stops** nhưng SIEM ingest vẫn bình thường.
-- **Synthetic canary fails** ở một hoặc nhiều tầng.
-- **SIEM read/export anomaly** hoặc storage delete attempts.
-- **Time sync changes**, clock offset vượt ngưỡng.
-- **Cross-sensor discrepancy**: firewall flow tăng nhưng corresponding telemetry stream biến mất.
+- **Critical source silent** or zero packets seen on a sensor while uplink counters climb.
+- **Unknown/unusual ingest peers**, mTLS auth failures, or one certificate principal appearing from conflicting locations.
+- **Unapproved edits** to logging configs, retention policies, or alert routes.
+- **Post-rollout surges** in filter or drop counters.
+- **Queue oldest age, disk exhaustion, or producer rejections** breaching SLOs.
+- **Raw archive hash/manifest mismatches** or missing periodic anchors.
+- **Rule evaluation halts** while SIEM ingestion continues normally.
+- **Synthetic canary failures** at one or more stages.
+- **Anomalous SIEM search/export activity** or storage delete attempts.
+- **Time-sync changes** or clock offsets breaching thresholds.
+- **Cross-sensor discrepancies**: rising firewall flows alongside disappearing downstream telemetry.
 
-## 31. Lệnh chẩn đoán chỉ đọc và an toàn
+## 31. Safe Read-Only Diagnostic Commands
 
-Chỉ thực hiện trong cluster/host/cloud scope được cấp phép. Một số lệnh trả thông tin nhạy cảm về identities, network topology, agent config và event contents; không đưa raw token, key, PCAP hoặc full logs vào ticket công khai.
+Execute only inside authorized cluster, host, or cloud scopes. Outputs can reveal identities, topology, agent configs, and event contents—never paste raw tokens, keys, PCAPs, or full logs into public tickets.
 
 ### 31.1. Linux/systemd
 
 ~~~bash
-# Read-only: agent/service status, không restart/disable.
+# Read-only: check agent/service status without restarting or disabling.
 systemctl status rsyslog --no-pager
 systemctl is-active rsyslog
 
-# Tùy distro và agent, thay tên service đã được phê duyệt.
+# Adjust unit name per approved distro and agent.
 journalctl -u rsyslog --since "2026-11-28 00:00:00 UTC" \
   --no-pager --output=short-iso
 
-# Dung lượng ổ để đánh giá spool queue.
+# Check disk utilization for local spool queues.
 df -h
 
-# Đồng bộ thời gian nếu systemd-timesyncd/timedatectl có mặt.
+# Inspect time synchronization when systemd-timesyncd/timedatectl is used.
 timedatectl status
 ~~~
 
@@ -1107,11 +1107,11 @@ kubectl get configmaps -n observability
 kubectl get networkpolicies -n observability
 kubectl auth can-i patch configmaps -n observability
 
-# Đọc trạng thái Pod cụ thể; thay tên thuộc scope đã duyệt.
+# Inspect a specific collector Pod within approved scope.
 kubectl describe pod COLLECTOR_POD_NAME -n observability
 ~~~
 
-**Giới hạn:** Deployment/ConfigMap tồn tại không chứng minh data plane thực sự gửi log. Một config source đã thay nhưng Pod chưa restart có thể khiến **desired version và effective version** khác nhau. Không đọc Secrets chỉ để xem trạng thái pipeline.
+**Limitation:** existing Deployments/ConfigMaps do not prove the dataplane is emitting logs. An edited config without a Pod restart leaves **desired and effective versions** out of sync. Never read Secrets merely to check pipeline status.
 
 ### 31.3. AWS
 
@@ -1125,7 +1125,7 @@ aws logs describe-log-groups --region us-east-1
 aws ec2 describe-flow-logs --region us-east-1
 ~~~
 
-Chọn đúng account, region và organization scope. **CloudTrail status** là một dấu hiệu của trail, không chứng minh mọi event classes/regions/data events đã được cấu hình và ingest bền.
+Verify target account, region, and organization scope. **`CloudTrail get-trail-status`** confirms trail status only—it does not guarantee every event class, region, or data event is enabled and delivered reliably.
 
 ### 31.4. Azure
 
@@ -1134,12 +1134,12 @@ az account show
 az monitor log-analytics workspace list --resource-group example-observability-rg
 az monitor activity-log list --max-events 20
 
-# Chỉ xem resource-level diagnostic settings khi đã có Resource ID thật.
+# Query resource-level diagnostic settings only with an authorized Resource ID.
 az monitor diagnostic-settings list \
   --resource EXAMPLE_RESOURCE_ID
 ~~~
 
-Cấu hình Azure Monitor/Sentinel/flow log thay đổi theo loại tài nguyên và dịch vụ; xem coverage theo **subscription/resource/diagnostic category** và retention thật.
+Azure Monitor, Sentinel, and flow log settings vary by resource type and service; verify coverage across **subscription, resource, diagnostic category, and retention**.
 
 ### 31.5. Google Cloud
 
@@ -1153,127 +1153,127 @@ gcloud logging read \
   --project=example-project-id --limit=20
 ~~~
 
-Đây là lệnh điều tra không mutate resource. Nếu Cloud Logging bucket nằm ở **region khác global** thì phải chọn đúng location; không kết luận mất bucket chỉ từ một lệnh list ở global.
+These are non-mutating inspection commands. If a Cloud Logging bucket resides in a **non-global region**, pass the matching `--location`; never assume a bucket is missing after querying only `global`.
 
-### 31.6. Kiểm tra mạng bằng traffic test
+### 31.6. Testing Connectivity with Synthetic Traffic
 
-Chỉ dùng **test event/canary** và endpoint đã được cấp phép. Gửi syslog/OTLP packet để test ingest là **tác động network**, không phải hoàn toàn read-only; không gửi data thật hoặc mở rộng network scan. Đừng sử dụng **curl -k / --insecure** để “chữa lỗi certificate” trong security pipeline.
+Inject only **benign test/canary events** toward authorized endpoints. Sending syslog or OTLP packets mutates network/ingest state rather than being purely read-only—never send real data or perform unsolicited network scans, and **never pass `curl -k` / `--insecure`** to bypass certificate checks in a security pipeline.
 
-## 32. Runbook triển khai hệ giám sát chống can thiệp
+## 32. Implementation Runbook for Tamper-Resistant Monitoring
 
-### Bước 1 — Xác định tài sản và mục tiêu
+### Step 1 — Inventory Assets and Objectives
 
-Liệt kê **routers, switches, firewalls, VPN, IDS, DNS, Kubernetes, cloud audit, host agents, applications và SaaS**, owner, critical event classes, coverage và retention. Lập threat model về những thành phần attacker có thể thay đổi.
+Catalog **routers, switches, firewalls, VPNs, IDS, DNS, Kubernetes, cloud audits, host agents, apps, and SaaS**, along with owners, critical event classes, coverage targets, and retention mandates. Threat-model where adversaries could interfere.
 
-### Bước 2 — Thiết kế trust boundaries
+### Step 2 — Define Trust Boundaries
 
-Tách **source, collector, queue, processing, search index, raw archive, detection, alert và admin plane**. Xác định **ai có write, read, edit, delete, retention, mute và CI rights** tại từng tầng.
+Separate **source, collector, queue, processing, search index, raw archive, detection, alerting, and admin planes**. Map explicitly **who holds write, read, edit, delete, retention, mute, and CI rights** per layer.
 
-### Bước 3 — Provision identity và transport
+### Step 3 — Provision Identities and Secure Transport
 
-Cấp identities riêng cho devices/agents, xác thực mTLS/certificate nếu hỗ trợ, bảo vệ keys, giới hạn ports và network paths, lập kế hoạch rotation. Với thiết bị legacy chỉ UDP plaintext, ghi control bù và provenance limitation.
+Issue unique identities to devices/agents, enforce mTLS/certificate auth where supported, protect keys, restrict collector ports/routes, and automate rotation. For legacy plaintext-UDP devices, document compensating controls and provenance limits.
 
-### Bước 4 — Chọn định dạng, schema và processing contract
+### Step 4 — Lock Down Formats, Schemas, and Processing Contracts
 
-Dùng structured logs khi phù hợp, parse dữ liệu ngoài tin cậy với escapes/size limits, giữ source-authenticated metadata riêng, lưu raw copy trước transform với retention/legal requirements. Ghi parser version và drop reasons.
+Prefer structured logs, sanitize untrusted inputs with strict escaping and size caps, separate verified peer metadata from payload claims, and store raw copies pre-transform per retention/legal rules. Log parser versions and drop reasons.
 
-### Bước 5 — Thiết kế buffer và storage
+### Step 5 — Harden Buffers and Storage
 
-Giám sát queue accepted/retried/dropped, capacity/backpressure; có immutable/raw archive, integrity proof và verify schedule, tách quyền xóa storage với ingest role. Cân nhắc disaster recovery, key retention và privacy.
+Track queue accepted/retried/dropped metrics and capacity/backpressure; deploy immutable/WORM raw archives, integrity proofs, and scheduled verification, separating delete rights from ingest roles. Plan disaster recovery, key custody, and privacy compliance.
 
-### Bước 6 — Bảo vệ rules và alert destinations
+### Step 6 — Protect Detections and Alert Destinations
 
-Đưa configs/rules vào protected GitOps/IaC, review critical suppressions, versioned deployments, canary alert/test routes và out-of-band pipeline watchdog. Tách quyền SOC read với SIEM admin/delete.
+Manage configs/rules via protected GitOps/IaC, enforce approval on critical suppressions, deploy versioned artifacts, run canary alert checks, and wire an out-of-band watchdog. Separate SOC read access from SIEM admin/delete privileges.
 
-### Bước 7 — Kiểm thử cả ngược và xuôi
+### Step 7 — Test Positive, Negative, Failure, Tamper, and Recovery Paths
 
-- **Positive:** source hợp lệ → event đến ingest → raw archive → SIEM → detector → SOC.
-- **Negative:** nguồn lạ, cert invalid, payload injection, sai tenant bị từ chối/quarantine.
-- **Failure:** stop one collector, queue full, backend unavailable, rotation trust mismatch, late clock.
-- **Tamper:** attempt unauthorized deletion, retention change, detector disable trong lab và verify alert.
-- **Recovery:** replay/restore/drift rollback, không mất integrity evidence.
+- **Positive:** legitimate source -> ingest -> raw archive -> SIEM -> detector -> SOC alert.
+- **Negative:** unknown sender, bad cert, injection payload, wrong tenant rejected/quarantined.
+- **Failure:** stopped collector, full queue, offline backend, trust-bundle mismatch, clock skew.
+- **Tamper:** simulated unauthorized deletion, retention edit, or rule disable in lab triggers alerts.
+- **Recovery:** replay/restore/config rollback completes without losing integrity evidence.
 
-### Bước 8 — Canary rollout và SLO
+### Step 8 — Canary Rollout and SLO Verification
 
-Rollout source group nhỏ, so expected vs observed events, monitor p95/p99 latency, source coverage, queue age, error counters và alert delivery. Không chờ đến production incident mới thử thất bại của pipeline.
+Onboard a small pilot group, compare expected vs. observed events, and track p95/p99 latency, coverage, queue age, drop counters, and alert delivery. Never wait for a live incident to discover pipeline failures.
 
-### Bước 9 — Bảo vệ vận hành
+### Step 9 — Ongoing Operational Hygiene
 
-Bật periodic **access reviews, identity rotation, retention audits, rule diffs, config drift, backup restore drills, independent canaries** và giám sát vulnerability của agents/parsers.
+Run recurring **access reviews, credential rotations, retention audits, rule diffs, drift checks, restore drills, and independent canaries**, plus agent/parser vulnerability management.
 
-### Bước 10 — Chứng minh production readiness
+### Step 10 — Demonstrate Production Readiness
 
-Đưa ra evidence về **nguồn, data paths, cryptographic keys/trust, immutable retention window, policy approvals, test cases, SLO, incident runbooks và known limitations**. Không nói “tamper-proof” khi chỉ có TLS hoặc admin dashboard.
+Produce evidence covering **sources, data paths, cryptographic trust/keys, immutable retention locks, approvals, test outcomes, SLOs, incident runbooks, and known gaps**. Never label a system "tamper-proof" on the strength of TLS or a dashboard alone.
 
-## 33. Runbook ứng phó khi telemetry có dấu hiệu bị can thiệp
+## 33. Incident Runbook: Responding to Suspected Telemetry Tampering
 
-### Tình huống giả định
+### Hypothetical Scenario
 
-SOC thấy **firewall flow bytes vẫn tăng**, nhưng dashboard SIEM không có egress events từ firewall A trong 25 phút. Trong cùng thời gian, change audit xuất hiện một thao tác cập nhật log filter bởi admin account không thuộc change ticket.
+The SOC observes **firewall flow byte counters rising**, yet the SIEM dashboard shows zero egress events from Firewall A for 25 minutes. Simultaneously, change audits log a log-filter update executed by an admin account without an active change ticket.
 
-### Giai đoạn 1 — Xác minh trạng thái và phạm vi
+### Phase 1 — Verify State and Scope
 
-1. Ghi **incident ID, event_time/ingest_time, asset ID, owner, collector/PEP instance, pipeline version**.
-2. Kiểm tra **firewall real traffic counters, packet sensor, flow export, collector heartbeat, queue depth, parser drop counters**.
-3. Xác minh **log filter change** có approval/digest/actor/CI evidence không; không mặc định admin account thật đã tự chủ động thay.
-4. Xem **other independent sources**: cloud audit, DNS resolver, VPN, network TAP và SIEM raw archive để xây timeline.
-5. Kiểm tra **clock/NTP, event lag, sampling và planned maintenance** để loại trừ lý do hợp lệ.
-6. Phân loại sơ bộ **sensor stopped, transport blocked, queue overflow, parser filter, storage deletion, rule/alert suppression hoặc source compromise**.
+1. Record **incident ID, `event_time`/`ingest_time`, asset ID, owner, collector/PEP instance, and pipeline version**.
+2. Inspect **firewall traffic counters, packet sensors, flow exports, collector heartbeats, queue depth, and parser drop metrics**.
+3. Check whether the **log-filter change** has valid approval, commit digests, actor logs, and CI provenance—do not assume the named admin acted legitimately.
+4. Consult **independent corroborating sources** (cloud audits, DNS resolvers, VPN logs, network TAPs, SIEM raw archive) to rebuild the timeline.
+5. Check **NTP/clocks, ingest lag, sampling, and maintenance calendars** to rule out benign explanations.
+6. Classify preliminarily: **stopped sensor, blocked transport, queue overflow, parser filter, storage deletion, rule/alert suppression, or source compromise**.
 
-### Giai đoạn 2 — Containment có kiểm soát
+### Phase 2 — Controlled Containment
 
-- Hạn privileges của principal nghi ngờ trên **filter/config/retention/IAM**, bảo vệ signing keys và audit sinks.
-- Giữ **original evidence**, snapshot cấu hình/versions theo forensic process; tránh ghi đè mất dấu vết.
-- Nếu mất coverage khiến critical detection không còn, dùng **control bù**: independent sensor, temporary safe alerts, network restriction hoặc tăng monitoring tại nguồn khác.
-- Đừng tắt toàn logging hoặc mở collector vô danh để phục hồi quá nhanh.
-- Nếu nguy cơ log poisoning/ingest flood còn diễn ra, **quarantine source/partition** thay vì drop cả security event stream mà không có record.
+- Restrict the suspect principal's access over **filters, configs, retention, and IAM**, safeguarding signing keys and audit sinks.
+- Preserve **original evidence** and snapshot configs/versions per forensic protocol without overwriting state.
+- If lost coverage disables critical detections, apply **compensating controls**: independent sensors, temporary safe rules, tighter egress policies, or heightened adjacent monitoring.
+- Avoid disabling all logging or opening unauthenticated collectors just to restore flow hastily.
+- If log poisoning or flood attacks continue, **quarantine the offending source/partition** rather than discarding the entire security stream unrecorded.
 
-### Giai đoạn 3 — Điều tra integrity
+### Phase 3 — Integrity Investigation
 
-| Câu hỏi | Bằng chứng |
+| Question | Evidence to Inspect |
 |---|---|
-| Source đã phát những events nào? | Source spool, signed batches, flow counters, event IDs |
-| Đường đi có mất dữ liệu không? | Queue/retry/drop/collector metrics, network telemetry |
-| Parser có thay/suppress event không? | Protected config revision, raw vs normalized comparison |
-| Storage đã bị rewrite/delete không? | Raw archive hash/signature, object version/retention audit |
-| Detection có bị disable không? | Rule diff, CI, evaluation metrics, independent rule monitor |
-| Có traffic exfiltration trong blind spot không? | Cloud egress, DNS, DLP, peer network sensor, app audit |
+| Which events did the source emit? | Local spools, signed batches, flow counters, event IDs |
+| Did transit drop data? | Queue/retry/drop/collector metrics, network telemetry |
+| Did parsers modify or drop events? | Protected config revisions, raw vs. normalized diffs |
+| Was storage rewritten or deleted? | Raw archive hashes/signatures, object version/retention audits |
+| Were detections disabled? | Rule diffs, CI history, evaluation metrics, independent rule watcher |
+| Did exfiltration occur in the blind spot? | Cloud egress, DNS, DLP, peer sensors, application audits |
 
-**Không thể khôi phục đầy đủ điều không bao giờ được ghi nếu thiếu nguồn đối chứng.** Ghi rõ **coverage uncertainty và time window** trong incident report, không dựng events đoán mò.
+**Events never recorded cannot be reconstructed fully without independent corroboration.** Document **coverage uncertainty and exact time gaps** honestly in the incident report instead of guessing missing events.
 
-### Giai đoạn 4 — Khôi phục
+### Phase 4 — Recovery
 
-1. Restore known-good config bằng protected CI, không patch trực tiếp để che change history.
-2. Rotate compromised credentials/keys theo phạm vi, restore receiver certificates và authorization.
-3. Khôi phục queue/backlog; replay có **dedup/source epoch** và phân biệt event_time với ingest time.
-4. Compare raw archive và index; verify signed manifests/retention.
-5. Chạy **synthetic canary + legitimate source test + negative auth test**.
-6. Đảm bảo alert đến SOC qua primary và out-of-band paths.
-7. Giữ monitored guardrails sau khôi phục, hoàn thành post-incident remediation.
+1. Restore known-good configurations via protected CI without patching directly in place and hiding change history.
+2. Rotate compromised credentials/keys within scope, restoring receiver certificates and authorization policies.
+3. Drain queues/backlogs and replay using **deduplication/source epochs**, keeping `event_time` distinct from `ingest_time`.
+4. Reconcile raw archives against indexes and verify signed manifests/retention locks.
+5. Run **synthetic canaries, legitimate source tests, and negative auth checks**.
+6. Verify alerts reach the SOC across both primary and out-of-band channels.
+7. Maintain heightened post-recovery guardrails and finish remediation tasks.
 
-### Giai đoạn 5 — Hậu kiểm
+### Phase 5 — Post-Incident Review
 
-Đánh giá **TTP, root cause, affected data classes, attack duration, events lost vs delayed, visibility gaps, detection delay, human decision timeline, policy/SoD failings**. Bổ sung tests và controls, phân biệt **confirmed tampering** với uncertainty.
+Analyze **TTPs, root cause, impacted data classes, attack duration, lost vs. delayed events, visibility gaps, detection lag, decision timeline, and policy/SoD failures**. Add regression tests and controls, clearly distinguishing **confirmed tampering** from residual uncertainty.
 
-## 34. Runbook bảo toàn và xác minh bằng chứng số
+## 34. Digital Evidence Preservation and Verification Runbook
 
-### 34.1. Phạm vi chứng cứ
+### 34.1. Scope of Evidence
 
-Một cuộc điều tra có thể cần **raw syslog, flow export, PCAP, cloud API audit, raw object versions, CI diffs, SIEM query results, alert history và event processing configs**. Không lấy bằng chứng ngoài thẩm quyền, không copy unrestricted packets/logs vào kênh cộng tác công khai.
+Investigations may require **raw syslog, flow exports, PCAPs, cloud API audits, raw object versions, CI diffs, SIEM query exports, alert histories, and pipeline configs**. Acquire evidence only within authorized scope, and never share unrestricted logs or packet captures on open channels.
 
-### 34.2. Chuỗi xử lý
+### 34.2. Chain of Custody Procedure
 
-1. **Identify:** ghi nguồn, custodian, hệ thống, asset ID, thời gian, mức nhạy cảm.
-2. **Acquire:** lấy **read-only export/snapshot** theo procedure; tránh làm thay đổi nguồn, ghi tool/version.
-3. **Hash:** tính cryptographic digest trên **bytes gốc** và bảo vệ digest/manifest bên ngoài nơi attacker có thể sửa.
-4. **Preserve:** lưu bản gốc trong archive có retention phù hợp, hạn quyền delete/overwrite và quản lý keys.
-5. **Document:** ghi **UTC timestamp, identity thao tác, reason, system state, file size/hash, transfer path**.
-6. **Analyze on copies:** chạy parser/normalization trên bản sao, không sửa original.
-7. **Verify:** trước và sau chuyển giao, so hashes/signatures, signed anchors, storage versions khi có.
-8. **Report:** tách findings, evidence, assumptions và known blind spots.
-9. **Retain/dispose:** theo chính sách bảo mật, quyền riêng tư và legal hold nếu áp dụng.
+1. **Identify:** record source, custodian, system, asset ID, timeframe, and data classification.
+2. **Acquire:** capture **read-only exports/snapshots** via approved procedures without mutating the source; record tool and version.
+3. **Hash:** compute cryptographic digests over **original bytes** and store digests/manifests outside attacker control.
+4. **Preserve:** store originals in retention-protected archives with tight delete/overwrite controls and governed KMS keys.
+5. **Document:** log **UTC timestamps, operator identity, purpose, system state, byte sizes/hashes, and transfer paths**.
+6. **Analyze on copies:** parse and normalize duplicates—never alter originals.
+7. **Verify:** compare hashes, signatures, signed anchors, and storage versions before and after every transfer.
+8. **Report:** separate confirmed facts, evidence references, assumptions, and known blind spots.
+9. **Retain/dispose:** follow security, privacy, and legal-hold mandates.
 
-### 34.3. Ví dụ manifest chứng cứ — mẫu logic
+### 34.3. Evidence Manifest Example — Logical Template
 
 ~~~json
 {
@@ -1295,364 +1295,360 @@ Một cuộc điều tra có thể cần **raw syslog, flow export, PCAP, cloud 
 }
 ~~~
 
-**Không dùng các giá trị demo như bằng chứng thật**. Hash phải được tính từ bytes thật bằng công cụ đã được duyệt, còn chain-of-custody phải có người xác nhận/giao nhận và logging.
+**Never use demo values as real evidence.** Digests must be computed from actual bytes with vetted tooling, backed by signed handoffs and access audit logs.
 
-### 34.4. Khả năng kiểm chứng và giới hạn
+### 34.4. Verification Scope and Limits
 
-Một hash trùng khớp chỉ cho biết bytes không đổi so với **digest tham chiếu tin cậy**; nó không chứng minh log chứa đủ sự kiện hoặc sensor chưa bị xâm nhập. Kết luận điều tra nên dựa trên **đa nguồn, metadata provenance, cryptographic integrity và quy trình lưu giữ**.
+A matching hash proves bytes did not change since the **trusted reference digest** was recorded; it does not prove completeness or sensor honesty. Sound conclusions combine **multiple independent sources, provenance metadata, cryptographic integrity, and disciplined custody processes**.
 
-## 35. Mười hai tình huống thực tế
+## 35. Twelve Practical Scenarios
 
-### A — Đăng nhập thành công nhưng cloud audit mất đột ngột
+### A — Successful Logins Continue While Cloud Audit Suddenly Stops
 
-**Triệu chứng:** cloud IAM/admin activity vẫn tăng, nhưng security archive không còn nhận control-plane audit events từ một project/account.
+**Symptom:** cloud IAM/admin activity keeps rising, yet the central security archive stops receiving control-plane audit logs from one project/account.
 
-**Khả năng:** audit sink/selector thay, credentials của exporter hết hạn, resource coverage thiếu, pipeline backlog hoặc actor cố tình tắt log.
+**Possible causes:** altered audit sink/selectors, expired exporter credentials, missing resource coverage, pipeline backlog, or deliberate log disabling.
 
-**Xử lý:** so **cloud control-plane audit configuration, organization guardrails, collector/queue, raw archive và inventory**; dùng out-of-band alert, giữ evidence config changes. Không tự kết luận an toàn vì SIEM không có failed login events.
+**Response:** compare **cloud control-plane audit config, org guardrails, collectors/queues, raw archives, and inventories**; alert out-of-band and preserve config-change evidence. Never assume everything is safe just because failed login alerts stopped.
 
-### B — Firewall gửi syslog nhưng HOSTNAME là thiết bị khác
+### B — Firewall Sends Syslog Claiming Another Device's HOSTNAME
 
-**Triệu chứng:** TLS sender certificate thuộc **fw-branch-17**, payload syslog claim **fw-core-1**.
+**Symptom:** TLS client cert belongs to **`fw-branch-17`**, while the syslog payload claims **`fw-core-1`**.
 
-**Nguyên nhân có thể:** thiết bị đổi hostname nhưng registry chưa cập nhật, relay gom logs, hoặc một thiết bị/credential bị compromise.
+**Possible causes:** device renamed without updating the registry, relay aggregation, or a compromised device/credential.
 
-**Xử lý:** giữ **authenticated peer principal và claimed hostname** thành hai fields, flag mismatch, tra inventory/relay mapping và policy; không silently sửa cả hai thành cùng identity.
+**Response:** retain **`authenticated peer principal`** and **`claimed hostname`** separately, flag mismatches, inspect inventory/relay mappings and policy, and never merge them silently.
 
-### C — SPAN capture rơi packet khi traffic peak
+### C — SPAN Capture Drops Packets During Traffic Peaks
 
-**Triệu chứng:** IDS thấy ít packets/alerts đúng lúc network throughput tăng; switch SPAN oversubscribed.
+**Symptom:** IDS inspects fewer packets/alerts precisely when throughput spikes; switch SPAN is oversubscribed.
 
-**Giải thích:** sensor không còn nhìn đủ traffic. Bổ sung **mirror counters, capture drop metrics, capacity planning, TAP/alternate vantage points**, không báo "không có IDS alerts nghĩa là clean".
+**Explanation:** the sensor is losing visibility. Add **mirror counters, capture-drop alerts, capacity sizing, and TAPs/alternate vantage points**—never claim "zero IDS alerts means clean traffic."
 
-### D — Agent heartbeat đều nhưng thiếu security events
+### D — Steady Agent Heartbeats Despite Missing Security Events
 
-**Triệu chứng:** host agent process healthy và heartbeat tới collector, nhưng không có process execution events.
+**Symptom:** host agent process stays healthy and sends heartbeats, yet process execution events disappear.
 
-**Nguyên nhân:** agent logging level/filter disabled, kernel hook attach lỗi hoặc audit policy changed.
+**Causes:** lowered agent verbosity/filter, failed kernel hook attachment, or modified audit policy.
 
-**Xử lý:** canary event đúng class, compare config hash/effective policy, host counters và independent EDR/cloud audit; heartbeat một mình không đạt coverage.
+**Response:** send class-specific canary events, diff config checksums/effective policies, inspect host counters, and cross-check independent EDR/cloud audits; heartbeats alone never prove event-class coverage.
 
-### E — Attacker gửi hàng loạt requests làm SIEM queue tràn
+### E — Attacker Floods Requests to Overflow SIEM Queues
 
-**Triệu chứng:** WAF logs tăng 100 lần, queue oldest age tăng, ingest delay khiến privileged IAM event bị phát hiện muộn.
+**Symptom:** WAF logs jump 100x, queue oldest age spikes, and ingest lag delays detection of privileged IAM actions.
 
-**Giải pháp:** quotas theo authenticated source, critical audit channel riêng, bounded retry/durable spool, alert drop/backlog và cost; không drop toàn bộ nguồn WAF mà không ghi coverage loss.
+**Solution:** enforce per-authenticated-source quotas, isolate critical audit channels, add durable bounded spools, alert on drops/backlog/cost spikes, and never drop the whole WAF feed without recording the coverage loss.
 
-### F — Detection rule bị đổi ngưỡng im lặng
+### F — Detection Rule Threshold Raised Silently
 
-**Triệu chứng:** dữ liệu DNS/firewall bình thường nhưng rule phát hiện exfiltration threshold bị tăng mạnh và alert hết xuất hiện.
+**Symptom:** DNS/firewall ingestion looks normal, yet an exfiltration rule's threshold was raised sharply and alerts vanish.
 
-**Xử lý:** kiểm tra **Git diff, CI approval, SIEM rule version/evaluation metrics, independent rule watchdog**, synthetic tests và rollback known-good rule. Không chỉ chạy lại query trên index hiện tại.
+**Response:** inspect **Git diffs, CI approvals, SIEM rule versions/evaluation metrics, and independent rule watchdogs**, run synthetic canary checks, and roll back to a known-good version rather than merely re-querying indexes.
 
-### G — Cloud logging bucket có retention nhưng admin vẫn xóa được
+### G — Cloud Logging Bucket Has Retention Yet Admins Can Delete Objects
 
-**Triệu chứng:** nhóm ứng dụng có quyền sửa hoặc delete objects do cấu hình **governance bypass** hoặc không có retention lock thực.
+**Symptom:** application teams can modify or purge objects due to **governance-mode bypass** or absent retention locks.
 
-**Giải thích:** tên bucket “immutable” hoặc bật versioning không chứng minh WORM. Review **effective retention mode, bypass permissions, object versions, KMS access và cross-account copy**; test xóa **trên dummy objects** có phép, không thử xóa evidence production.
+**Explanation:** naming a bucket "immutable" or turning on versioning does not provide WORM. Verify **effective lock mode, bypass IAM permissions, object versions, KMS controls, and cross-account isolation**; test deletes strictly **on authorized dummy objects**, never production evidence.
 
-### H — Một hash manifest trùng khớp nhưng nguồn event sai
+### H — Hash Manifest Matches While Source Events Are False
 
-**Triệu chứng:** file archive có chữ ký đúng, song sensor bị compromise đã gửi event gian.
+**Symptom:** archive signatures verify cleanly, yet a compromised sensor emitted fabricated events.
 
-**Giải thích:** tính toàn vẹn storage chỉ xác nhận bytes được giữ; không xác minh mọi quan sát ở nguồn là thật. Đối chiếu **TAP, independent DNS/cloud audit, device runtime/agent integrity** và ghi uncertainty.
+**Explanation:** storage integrity proves preserved bytes, not truthful origin. Corroborate via **network TAPs, independent DNS/cloud audits, and host/agent integrity checks**, noting uncertainty explicitly.
 
-### I — Time sync bị đổi làm SOC timeline đảo thứ tự
+### I — Altered Time Sync Scrambles the SOC Timeline
 
-**Triệu chứng:** nhiều firewall logs có event_time chạy ngược 15 phút so với collector_received_at.
+**Symptom:** firewall logs show `event_time` 15 minutes behind `collector_received_at`.
 
-**Nguyên nhân:** NTP misconfiguration, timezone, clock manipulation hoặc replay.
+**Causes:** NTP misconfiguration, timezone bugs, clock tampering, or replay.
 
-**Xử lý:** giữ **cả source và ingest timestamps**, xem clock offset và changes, correlation bằng sequence, broker time và independent audit; không overwrite original timestamp mất dấu.
+**Response:** keep **both source and ingest timestamps**, alert on clock offsets and config edits, correlate using sequence numbers, broker commit times, and independent audits, and never overwrite raw timestamps.
 
-### J — Không gửi được telemetry sau certificate rotation
+### J — Telemetry Stops Flowing After Certificate Rotation
 
-**Triệu chứng:** agents vẫn tạo events, nhưng ingest gateway từ chối mTLS do trust bundle chưa rollout đồng đều.
+**Symptom:** agents generate events normally, yet the ingest gateway rejects mTLS due to uneven trust-bundle rollout.
 
-**Xử lý:** xem cert expiry/issuer, SAN/trust domain, collector endpoint, agent queue; staged **trust overlap và cert rotation** có canary. **Không disable TLS verification** để đưa data vào bằng mọi giá.
+**Response:** check cert expiry/issuer, SANs/trust domains, collector endpoints, and local spools; execute staged **trust-bundle overlap and canary cert rotations**. **Never disable TLS verification** just to get telemetry moving.
 
-### K — Một Kubernetes collector bị cấp cluster-admin
+### K — Kubernetes Collector Granted `cluster-admin`
 
-**Triệu chứng:** DaemonSet collector có SA cluster-admin và privileged hostPath, dù chỉ cần đọc Pod metadata/logs.
+**Symptom:** DaemonSet collector holds `cluster-admin` and writable `hostPath` mounts despite needing only Pod metadata and container logs.
 
-**Rủi ro:** collector compromise có thể sửa resources, đọc secrets hoặc phá monitoring/control plane.
+**Risk:** compromising the collector compromises workloads, secrets, and monitoring control planes across the cluster.
 
-**Xử lý:** giảm RBAC theo API groups/resources/verbs, limit mounts/capabilities, protect images/SA, tách control-plane audit khỏi collector; thử permissions trong staging và xem functional coverage.
+**Response:** scope RBAC down to exact API groups/resources/verbs, restrict mounts/capabilities, harden images/ServiceAccounts, decouple control-plane audits, and validate permissions in staging.
 
-### L — Xóa index và tắt notification cùng một lúc
+### L — Index Deleted and Notification Routes Disabled Simultaneously
 
-**Triệu chứng:** một admin account đổi index lifecycle, xóa SIEM index cũ, rồi chỉnh action group/webhook thông báo.
+**Symptom:** an admin principal shortens index lifecycle, deletes historical SIEM indexes, and edits alert webhooks/action groups.
 
-**Phân tích:** đây là **control-plane tamper chain** đáng ưu tiên. Dùng **independent cloud audit/CI logs**, raw WORM archive, alert config audit và incident containment. Nếu raw archive giữ nguyên, có thể replay/rebuild index sau khi bảo toàn evidence; nếu không, phải báo rõ missing evidence window.
+**Analysis:** high-priority **control-plane tamper chain**. Pivot immediately to **independent cloud audits/CI logs**, raw WORM archives, and alert config history while executing containment. If raw archives remain intact, rebuild indexes cleanly after preserving forensic copies; otherwise document the exact missing evidence window.
 
-## 36. Ma trận 50 kiểm thử bảo vệ telemetry
+## 36. 50-Test Matrix for Protecting Telemetry
 
-**Phạm vi an toàn:** chỉ chạy trên lab, sandbox, namespace hoặc source được cấp phép. Synthetic events phải vô hại, không chứa user data/credentials thực; không thử xóa log chứng cứ production, flood hệ giám sát hoặc tắt security agents trên máy người khác.
+**Safety scope:** execute strictly within authorized labs, sandboxes, namespaces, or dedicated test sources. Synthetic events must be harmless and devoid of real user data or credentials; never delete production evidence, flood production monitors, or disable agents on unauthorized hosts.
 
-| ID | Kịch bản | Kết quả mong đợi | Bằng chứng |
+| ID | Scenario | Expected Result | Evidence |
 |---|---|---|---|
-| **T-01** | Agent đúng mTLS certificate kết nối ingest | ALLOW đúng source/stream | Peer identity, ingest metrics |
-| **T-02** | Source không có credential gửi event | DENY/quarantine | Ingest auth failure |
-| **T-03** | Certificate từ CA không tin | DENY handshake | TLS trust error |
-| **T-04** | Certificate có SAN không match registered principal | DENY/flag identity mismatch | Peer auth log |
-| **T-05** | Certificate hết hiệu lực trong lab | DENY new connection | Expiry error |
-| **T-06** | Rotation CA với overlap đúng | Canaries và ingest liên tục | Agent/collector TLS |
-| **T-07** | mTLS source claim syslog HOSTNAME khác peer | Quarantine/flag, giữ both fields | Source registry check |
-| **T-08** | Replay event ID trong same source epoch | Nhận diện duplicate theo policy | Event ID/dedup status |
-| **T-09** | Sự kiện có newline giả event line | Escape/parse, không ghi fake event | Raw vs normalized |
-| **T-10** | JSON có duplicate security-critical keys | Reject/quarantine theo schema | Parser validation |
-| **T-11** | Event payload vượt size limit | Bounded rejection, alert; không crash parser | Ingest error counter |
-| **T-12** | Parser nhận malformed encoding | Quarantine với safe metadata | Parse error log |
-| **T-13** | Enrichment source không có authority | Không ghi đè authenticated peer ID | Provenance check |
-| **T-14** | Agent stopped trong lab | Missing-heartbeat alert | Watchdog |
-| **T-15** | Agent còn heartbeat nhưng tắt một event class | Canary/class-coverage fail | Synthetic event |
-| **T-16** | SPAN mirror port cấu hình sai ở lab | Packet counter discrepancy detected | Switch/sensor counters |
-| **T-17** | TAP/sensor RX drops tăng | Alert drop rate/capacity | NIC/sensor counters |
-| **T-18** | Flow exporter reboot sequence reset | Epoch-aware analysis, không false tamper | Exporter lifecycle |
-| **T-19** | Thử thiếu sequence event theo policy lab | Gap detection có xét sampling | Source sequence audit |
-| **T-20** | NTP drift vượt threshold | Clock alert, giữ nguyên event_time | Clock/ingest timestamps |
-| **T-21** | Collector TLS outage | Agent buffers/retries và outage alert | Queue/TLS errors |
-| **T-22** | Collector restart trong lab | Recovery và event reconciliation | Agent/collector counters |
-| **T-23** | Broker partition unavailable | Alert backlog, reliable retry theo design | Queue metrics |
-| **T-24** | Queue disk gần đầy | Early alert, không silent loss | Disk/oldest age |
-| **T-25** | Poison malformed event trong queue | Bounded retry/quarantine | Dead-letter/retry count |
-| **T-26** | Exporter backend trả permission denied | Failure alert, event buffering theo design | Exporter errors |
-| **T-27** | SIEM index lag cao hơn SLO | Detect lag và escalation | Received vs indexed timestamps |
-| **T-28** | Filter rule mới drop security-critical class | CI test/review hoặc watchdog catches | Config diff/drop counters |
-| **T-29** | Sensor bị tháo khỏi asset inventory không có approval | Detect inventory/coverage drift | CMDB/change audit |
-| **T-30** | Privileged account attempt change retention | DENY without authorized role | IAM policy/audit |
-| **T-31** | Attempt delete protected archive test object | DENY theo retention mode | Storage audit |
-| **T-32** | Governance bypass role trong lab | Detected/blocked theo organizational guardrail | Effective IAM check |
-| **T-33** | Raw archive bytes bị đổi trong sandbox | Hash/signature mismatch alert | Integrity verification |
-| **T-34** | Hash cùng nơi lưu bị thay cùng dữ liệu | External anchor reveals mismatch | Independent manifest |
-| **T-35** | Validly signed but false event từ compromised lab source | Cross-source mismatch detected/investigated | Independent sensor |
-| **T-36** | Attempt unauthenticated SIEM search | DENY | Search auth log |
-| **T-37** | Analyst role attempt delete index | DENY | Role/API audit |
-| **T-38** | Operator disable critical detection outside CI | DENY/alert | Rule-change audit |
-| **T-39** | Approved rule change trong canary | Rule version và synthetic tests pass | CI + rule metadata |
-| **T-40** | Expired alert mute vẫn active | Watchdog alert và restore | Silence inventory |
-| **T-41** | Alert notification webhook broken in lab | Independent canary detects delivery gap | Pager receipt |
-| **T-42** | SIEM offline nhưng pipeline watchdog hoạt động | Out-of-band alert delivered | Secondary monitoring |
-| **T-43** | Primary SIEM + shared IAM outage | Runbook xác nhận remaining coverage/limitations | Tabletop evidence |
-| **T-44** | Telemetry ingest flood giới hạn trong sandbox | Quota/backpressure, critical path protected | Load test metrics |
-| **T-45** | Metrics label cardinality spike synthetic | Budget guardrail/cost alert | TSDB metrics |
-| **T-46** | Kubernetes Collector SA yêu cầu Secrets ngoài scope | DENY | kubectl auth can-i/audit |
-| **T-47** | Kubernetes audit rule bỏ event PATCH quan trọng trong lab | Policy test detects missing class | Audit canary |
-| **T-48** | Cloud account mới chưa có audit sink | Inventory coverage detects missing source | Account/sink reconciliation |
-| **T-49** | Replay raw archive vào index staging | Dedup/ordering and lineage correct | Rebuild report |
-| **T-50** | Restore collector/rule config after simulated compromise | Legit events and negative tests both PASS | Runbook + canary + audit |
+| **T-01** | Agent with valid mTLS cert connects to ingest | ALLOW matching source/stream | Peer identity, ingest metrics |
+| **T-02** | Source lacking credentials sends event | DENY/quarantine | Ingest auth failure log |
+| **T-03** | Cert from untrusted CA | DENY TLS handshake | TLS trust error |
+| **T-04** | Cert SAN mismatches registered principal | DENY/flag identity mismatch | Peer auth log |
+| **T-05** | Expired certificate in lab | DENY new connection | Expiry error |
+| **T-06** | CA rotation with dual-trust overlap | Canaries and ingestion stay green | Agent/collector TLS metrics |
+| **T-07** | mTLS source claims different syslog HOSTNAME | Quarantine/flag; preserve both fields | Source registry check |
+| **T-08** | Replayed event ID within same source epoch | Flagged duplicate per policy | Event ID/dedup status |
+| **T-09** | Payload embeds newline faking log entry | Escaped/parsed; no fake second event | Raw vs. normalized record |
+| **T-10** | JSON carries duplicate security-critical keys | Rejected/quarantined per schema | Parser validation log |
+| **T-11** | Oversized event payload | Bounded rejection + alert; parser stays up | Ingest error counter |
+| **T-12** | Malformed encoding reaches parser | Quarantined with safe metadata | Parse error log |
+| **T-13** | Unauthoritative enrichment source | Cannot overwrite authenticated peer ID | Provenance check |
+| **T-14** | Agent stopped in lab | Missing-heartbeat alert fires | Watchdog alert |
+| **T-15** | Agent sends heartbeat while event class disabled | Canary/class-coverage check fails | Synthetic canary report |
+| **T-16** | Misconfigured SPAN mirror port in lab | Packet counter mismatch detected | Switch/sensor counters |
+| **T-17** | Rising TAP/sensor RX drops | Drop-rate/capacity alert triggers | NIC/sensor counters |
+| **T-18** | Flow exporter reboot resets sequences | Epoch-aware parsing avoids false tamper alert | Exporter lifecycle logs |
+| **T-19** | Simulated missing sequence number under lab policy | Gap detector accounts for sampling | Source sequence audit |
+| **T-20** | NTP drift exceeds threshold | Clock alert fires; `event_time` preserved | Clock/ingest timestamps |
+| **T-21** | Collector TLS outage | Agent spools/retries; outage alert fires | Queue/TLS error logs |
+| **T-22** | Collector restart in lab | Clean recovery and count reconciliation | Agent/collector counters |
+| **T-23** | Broker partition unavailable | Backlog alert; durable retries hold | Queue metrics |
+| **T-24** | Queue disk nears capacity | Early alert; no silent drop | Disk/oldest-age metrics |
+| **T-25** | Poison malformed message in queue | Bounded retries then DLQ quarantine | DLQ/retry counters |
+| **T-26** | Backend returns permission denied to exporter | Failure alert; buffer preserves backlog | Exporter error metrics |
+| **T-27** | SIEM index lag breaches SLO | Lag detected and escalated | Received vs. indexed times |
+| **T-28** | New filter drops security-critical class | Caught by CI review/tests or watchdog | Config diff/drop counters |
+| **T-29** | Sensor removed from inventory unapproved | Inventory/coverage drift detected | CMDB/change audit |
+| **T-30** | Privileged user tries altering retention unapproved | DENY without authorized role | IAM policy/audit |
+| **T-31** | Attempted delete of locked test archive object | DENY per retention mode | Storage audit |
+| **T-32** | Governance bypass role test in lab | Blocked/detected by org guardrails | Effective IAM check |
+| **T-33** | Raw archive bytes altered in sandbox | Hash/signature mismatch alert | Integrity verifier |
+| **T-34** | Co-located hash and log altered together | External anchor catches mismatch | Independent manifest |
+| **T-35** | Validly signed false event from compromised lab host | Cross-source mismatch detected | Independent sensor audit |
+| **T-36** | Unauthenticated SIEM search attempt | DENY | Search auth log |
+| **T-37** | Analyst role attempts index deletion | DENY | Role/API audit |
+| **T-38** | Operator disables critical rule outside CI | DENY/alert | Rule-change audit |
+| **T-39** | Approved rule update via canary | New version and synthetic tests pass | CI + rule metadata |
+| **T-40** | Expired alert mute remains active | Watchdog alerts and restores rule | Silence inventory |
+| **T-41** | Alert notification webhook broken in lab | Independent canary flags delivery failure | Pager delivery log |
+| **T-42** | SIEM offline while pipeline watchdog runs | Out-of-band alert delivered | Secondary monitor log |
+| **T-43** | Primary SIEM + shared IAM simultaneous outage | Runbook states remaining coverage/limits | Tabletop evidence |
+| **T-44** | Bounded ingest flood in sandbox | Quotas/backpressure shield critical paths | Load-test metrics |
+| **T-45** | Synthetic metrics label cardinality spike | Budget/cardinality guardrail alerts | TSDB metrics |
+| **T-46** | K8s collector SA requests out-of-scope Secrets | DENY | `kubectl auth can-i`/audit |
+| **T-47** | K8s audit rule omits critical `PATCH` in lab | Policy test flags missing event class | Audit canary |
+| **T-48** | New cloud account missing audit sink | Coverage check spots blind spot | Account/sink reconciliation |
+| **T-49** | Replay raw archive into staging index | Ordering, dedup, and lineage hold | Rebuild report |
+| **T-50** | Restore collector/rule configs post-simulated compromise | Legit flow + negative tests both PASS | Runbook + canary + audit |
 
-### 36.1. Kiểm thử ALLOW, DENY, DETECT và RECOVER
+### 36.1. Testing ALLOW, DENY, DETECT, and RECOVER
 
-- **ALLOW:** agent hợp lệ gửi event, index/search/detection nhận đủ class theo sampling policy.
-- **DENY:** nguồn lạ, credential sai, role quá quyền, attempt delete archive bị từ chối.
-- **DETECT:** tampered raw bytes, log gap, rule disable, queue drop, alert delivery failure có cảnh báo.
-- **RECOVER:** restore config, replay queue/archive an toàn, rotate identity, verify coverage và alert channels.
+- **ALLOW:** authorized agents ship events; indexes, searches, and rules receive full classes per sampling policy.
+- **DENY:** unknown senders, invalid certs, over-privileged roles, and archive deletes are blocked.
+- **DETECT:** altered raw bytes, gaps, disabled rules, queue drops, and broken alert delivery raise alerts.
+- **RECOVER:** restoring configs, safely replaying queues/archives, rotating keys, and re-verifying coverage and alert channels succeed.
 
-Một bài test chỉ nhìn **HTTP 200/ACK** ở ingest chưa chứng minh event đã đến archive và detector; theo dõi **end-to-end canary ID** qua mọi tầng.
+Checking only **HTTP 200/ACK** at ingestion does not verify events reached the archive or detector; trace an **end-to-end canary ID** through every layer.
 
-### 36.2. Phải kiểm tra cả positive và negative
+### 36.2. Always Verify Both Positive and Negative Cases
 
-Nếu unknown sender bị DENY nhưng authorized devices cũng không gửi được sau CA rotation thì hệ thống chưa đạt availability. Nếu authorized agent gửi được nhưng một untrusted client cũng gửi fake HOSTNAME, authenticity chưa đạt. Cần cả **positive/negative tests**.
+If unknown senders are denied yet valid devices break after a CA rotation, availability fails. If valid agents succeed yet untrusted clients can forge `HOSTNAME`, authenticity fails. Run **both positive and negative tests**.
 
-### 36.3. Không biến thử nghiệm thành xóa chứng cứ
+### 36.3. Never Turn Testing into Evidence Destruction
 
-Tamper tests chỉ nên làm trên **dummy objects/log events, test-only SIEM indices, sandbox cloud resources, synthetic alert rules**, có owner và rollback. Không dùng evidence thật hoặc làm ngừng production network security logging để chứng minh một mô hình.
+Restrict tamper tests to **dummy objects/events, test-only indexes, sandbox cloud accounts, and synthetic rules** with clear owners and rollback steps. Never experiment on live evidence or halt production security logging just to validate a test script.
 
-## 37. Những ngộ nhận thường gặp
+## 37. Common Misconceptions
 
-| Ngộ nhận | Cách hiểu đúng |
+| Misconception | Reality |
 |---|---|
-| **“Có SIEM nghĩa là không thể che dấu tấn công.”** | Sensor, agent, collector, pipeline, storage và detection đều có thể bị làm mù. |
-| **“Không có alert nghĩa không có attack.”** | Rule bị tắt, nguồn mất hoặc alert channel lỗi có thể làm im lặng. |
-| **“mTLS làm log thành sự thật.”** | mTLS xác thực kênh/peer, không chữa source đã bị compromise. |
-| **“Syslog HOSTNAME là identity đã được chứng thực.”** | Đây là payload claim, cần peer identity/registry match. |
-| **“TCP tự bảo đảm SIEM đã lưu mọi event.”** | TCP truyền bytes, không bảo đảm durable end-to-end indexing. |
-| **“TLS biến storage thành immutable.”** | TLS bảo vệ hop, không chặn xóa/sửa sau ingest. |
-| **“SHA-256 cạnh file đủ chống tamper.”** | Attacker có thể thay cả file và digest nếu cùng quyền. |
-| **“Signed log chứng minh không có event thiếu.”** | Chữ ký chỉ xác minh nội dung đã ký; source suppression vẫn có thể xảy ra. |
-| **“Một hash chain không cần trusted anchor.”** | Rewrite cả chain có thể không phát hiện nếu không có anchor ngoài trust domain. |
-| **“WORM chứng minh nội dung log đúng.”** | WORM bảo vệ dữ liệu đã nhận, không bảo đảm sensor quan sát trung thực. |
-| **“Bật bucket versioning bằng compliance immutability.”** | Retention lock/mode/permissions cần được xác minh riêng. |
-| **“Admin cloud/root không thể ảnh hưởng telemetry.”** | Control plane, KMS, policy hoặc source coverage vẫn có risk rất lớn. |
-| **“Một backup là đủ bằng chứng pháp lý.”** | Cần provenance, chain-of-custody, integrity và quyền lưu giữ. |
-| **“Agent healthy nghĩa thu đủ mọi events.”** | Agent có thể không hook đúng event class/capture filter. |
-| **“SPAN mirror luôn có đủ 100% traffic.”** | Oversubscription, topology và configuration có thể drop/miss packets. |
-| **“Flow records là PCAP đầy đủ.”** | Flow logs thường là metadata, có sampling/aggregation. |
-| **“Số sequence tăng nghĩa không hề mất dữ liệu.”** | Protocol/reset/sampling và receiver gaps cần phân tích. |
-| **“Mọi duplicate là tấn công replay.”** | Retries at-least-once cũng sinh duplicates hợp lệ. |
-| **“Log timestamp của endpoint luôn chính xác.”** | Source clock có thể sai hoặc bị thao túng; giữ ingest time. |
-| **“Một event có thời gian lùi là giả.”** | NTP correction và delayed export có thể gây lệch hợp lệ. |
-| **“Packet count giảm chắc đã có sabotage.”** | Sampling, giảm traffic và maintenance có thể hợp lý. |
-| **“OTel Collector tự có immutable logs.”** | Collector nhận/xử lý/export; storage integrity cần thiết kế riêng. |
-| **“Processor filter là chuyện hiệu năng, không cần security review.”** | Filter có thể loại events liên quan incident/detection. |
-| **“Sửa parser không thể ảnh hưởng điều tra.”** | Parser poisoning/schema mismatch có thể che hoặc giả events. |
-| **“Một JSON có duplicate keys luôn được parse như nhau.”** | Parsers có thể first-wins/last-wins khác nhau. |
-| **“Nhiều logs hơn luôn an toàn hơn.”** | Flood/cardinality có thể phá availability và privacy. |
-| **“Sampling không ảnh hưởng forensic.”** | Sampling có thể bỏ qua events hiếm; phải document tỷ lệ/coverage. |
-| **“Queue có retry nghĩa không mất log.”** | Retry/disk capacity/ack semantics và poison messages vẫn quan trọng. |
-| **“Detection rule enabled nghĩa nó đang đánh giá tốt.”** | Rule query/source/status và synthetic evaluation phải được kiểm tra. |
-| **“Một alert đã tạo là SOC đã nhận.”** | Webhook/pager/e-mail có thể lỗi; phải test delivery. |
-| **“Vùng monitoring riêng có nghĩa mọi user trong đó đều được tin.”** | Cần IAM/mTLS/least privilege ngay bên trong monitoring network. |
-| **“Kubernetes audit tương đương container stdout.”** | API Server audit khác app logs/host events. |
-| **“Collector có quyền cluster-admin là bình thường.”** | Chỉ cấp đúng quyền cần; privileged agent là bề mặt compromise lớn. |
-| **“CloudTrail hay Cloud Audit Logs mặc định ghi mọi event.”** | Coverage, event category và exclusions khác nhau theo cấu hình. |
-| **“Không có raw archive vẫn có thể chứng minh event không bị sửa.”** | Chỉ index mutable khó có original evidence; cần integrity architecture. |
-| **“Bảo vệ logs chỉ là việc của SOC.”** | Platform, IAM, NetSec, SRE, app teams và data governance đều có trách nhiệm. |
+| **"Having a SIEM means attacks cannot hide."** | Sensors, agents, collectors, pipelines, storage, and detections can all be blinded. |
+| **"Zero alerts means zero attacks."** | Disabled rules, silent sources, or broken alert channels also yield zero alerts. |
+| **"mTLS guarantees logs are truthful."** | mTLS authenticates the channel/peer; it cannot cure a compromised host. |
+| **"Syslog HOSTNAME is verified identity."** | It is an untrusted payload claim requiring peer identity and registry verification. |
+| **"TCP guarantees the SIEM stored every event."** | TCP moves bytes only; it does not ensure durable end-to-end indexing. |
+| **"TLS makes log storage immutable."** | TLS protects transport hops, not post-ingest deletes or edits. |
+| **"A SHA-256 file next to the log prevents tampering."** | Attackers with shared write access can rewrite both file and hash. |
+| **"Signed logs prove no events were omitted."** | Signatures cover transmitted records; senders can still suppress events beforehand. |
+| **"A hash chain needs no external anchor."** | Attackers can recompute an entire unanchored chain silently. |
+| **"WORM proves log contents are accurate."** | WORM protects stored inputs; it does not prove sensors observed honestly. |
+| **"Bucket versioning equals compliance immutability."** | Effective retention lock modes, bypass permissions, and KMS rules must be verified. |
+| **"Cloud/root admins cannot affect telemetry."** | Control planes, KMS, exclusions, and source coverage remain high-risk exposure points. |
+| **"A regular backup is sufficient legal evidence."** | Forensics require provenance, chain of custody, integrity verification, and strict retention. |
+| **"A healthy agent captures all required events."** | Misconfigured hooks, channels, or capture filters can blind healthy processes. |
+| **"SPAN mirrors capture 100% of traffic."** | Oversubscription, topology shifts, and config errors drop packets. |
+| **"Flow records equal full PCAP."** | Flow logs hold aggregated/sampled metadata, not packet payloads. |
+| **"Monotonic sequence numbers guarantee zero loss."** | Restarts, sampling, wraparounds, and receiver drops still require analysis. |
+| **"Every duplicate event is a replay attack."** | At-least-once delivery legitimately emits duplicates during retries. |
+| **"Endpoint log timestamps are always accurate."** | Source clocks drift or can be altered; retain collector ingest timestamps. |
+| **"Backward timestamps always indicate tampering."** | NTP steps, timezone bugs, and delayed exports create legitimate backward shifts. |
+| **"Dropping packet counts prove sabotage."** | Sampling, real traffic drops, and planned maintenance can explain decreases. |
+| **"OTel Collector provides immutable logs automatically."** | Collectors ingest, process, and export; immutable storage must be designed separately. |
+| **"Processor filters are just tuning and need no security review."** | Drop filters can silently blind incident detections. |
+| **"Parser changes cannot affect investigations."** | Parser poisoning and schema drift hide or fabricate security fields. |
+| **"Duplicate JSON keys parse identically everywhere."** | Parsers diverge between first-wins and last-wins behavior. |
+| **"More logs are always safer."** | Floods and cardinality explosions degrade availability and increase privacy exposure. |
+| **"Sampling never hurts forensics."** | Sampling drops rare events; rates and coverage gaps must be documented. |
+| **"Queued retries mean logs are never lost."** | Disk limits, ack semantics, and poison events still cause drops. |
+| **"An enabled detection rule is evaluating properly."** | Queries, source indexes, execution errors, and canary tests must be verified. |
+| **"A generated alert always reaches the SOC."** | Webhooks, pagers, and mail relays fail; verify actual delivery. |
+| **"A dedicated monitoring subnet makes every peer inside trustworthy."** | Enforce IAM, mTLS, and least privilege inside the monitoring zone too. |
+| **"Kubernetes audit equals container stdout."** | API Server audits capture control-plane calls, separate from app/host logs. |
+| **"Collectors need `cluster-admin` by default."** | Grant only minimal scoped permissions; over-privileged agents widen blast radius. |
+| **"CloudTrail and Cloud Audit Logs capture all events automatically."** | Event categories, data events, and exclusions depend heavily on configuration. |
+| **"Without a raw archive, index integrity can still be proven."** | Mutable indexes lack preserved originals; raw integrity archives are essential. |
+| **"Protecting logs is solely the SOC's job."** | Platform, IAM, NetSec, SRE, app teams, and data governance share ownership. |
 
-## 38. Checklist production cho hệ giám sát chống can thiệp
+## 38. Production Checklist for Tamper-Resistant Monitoring
 
-- [ ] Có inventory nguồn telemetry, owner, region/account/cluster và event classes quan trọng.
-- [ ] Có sơ đồ trust boundaries sensor → collector → queue → parse → store → alert.
-- [ ] Có baseline expected source/heartbeat/counters và asset lifecycle.
-- [ ] Sensor/TAP/SPAN placement bao phủ đúng VLAN, interface, direction và traffic path.
-- [ ] Giám sát packet drops, exporter restarts, sequence gaps và sampling configurations.
-- [ ] Agent binaries/images được quản lý version, provenance và patching.
-- [ ] Agent/service account chỉ có permissions cần thiết, không mặc định root/cluster-admin.
-- [ ] HostPath, kernel/eBPF privileges, runtime mounts và secrets được bảo vệ.
-- [ ] Mỗi nguồn có authenticated sender identity phù hợp; không dùng chung API key rộng khi tránh được.
-- [ ] Collector xác minh certificate chain, SAN/trust domain/issuer và source entitlement.
-- [ ] Có cert rotation và trust-bundle rollover đã kiểm thử.
-- [ ] Các nguồn chỉ dùng syslog UDP/TCP plaintext được ghi rõ limitation và control bù.
-- [ ] Network ingress đến collector nằm trong segmentation và allowlists cần thiết.
-- [ ] Monitoring admin APIs không public/untrusted reachable.
-- [ ] Agent egress chỉ mở tới approved endpoints và update channels.
-- [ ] Collector không dùng payload hostname/user headers làm verified principal.
-- [ ] Có schema validation, escape control chars, reject/quarantine duplicate security keys.
-- [ ] Raw original event được giữ trong phạm vi phù hợp trước transform/parse.
-- [ ] Parser/enrichment/filter versions được ghi và bảo vệ thay đổi qua CI.
-- [ ] Pipeline có per-source accepted/rejected/dropped counters với reason.
-- [ ] Queue/broker có TLS/auth, stream ACL, durable capacity và replay plan.
-- [ ] Queue disk/oldest age/retries/dead-letter/poison events được monitor.
-- [ ] Critical audit events không bị silent sampling/drop để giảm chi phí.
-- [ ] OTel/agent resource attributes không được xem là authenticated identity nếu client tự khai.
-- [ ] SIEM index lifecycle/retention/xóa dữ liệu chỉ do roles có quyền đã được duyệt.
-- [ ] Có raw archive immutable/retention lock với mode và bypass permissions đã review.
-- [ ] Root/issuer/KMS/signing keys có lifecycle, least privilege và backup/recovery.
-- [ ] Hash/digital signatures/manifest được anchored ngoài cùng trust boundary khi cần.
-- [ ] Integrity verifier có alert khi mismatch, thiếu batch hoặc signed anchor.
-- [ ] Dữ liệu log được mã hóa ở storage/transfer, truy cập search/export có audit.
-- [ ] Logs được redaction và data minimization, không lưu keys/tokens/raw PII thừa.
-- [ ] Retention phù hợp security, legal, privacy, incident preservation và dispose rules.
-- [ ] Cloud audit/log sinks được enable đúng account/project/subscription/region.
-- [ ] Cloud audit policy/exclusion/filter/retention changes được giám sát từ boundary độc lập.
-- [ ] Kubernetes API audit và application/container/host logs được phân biệt.
-- [ ] Kubernetes collectors có scoped RBAC, securityContext, safe mounts và CNI rules.
-- [ ] Detections có rule owner, policy version, tested query và evaluation health.
-- [ ] Critical rule disables/threshold edits/mutes cần approval và independent change audit.
-- [ ] Alert webhooks/pagers/action groups được bảo vệ và có synthetic delivery checks.
-- [ ] Có source heartbeat và **event-class coverage**; heartbeat không được tính thay log events.
-- [ ] Có synthetic end-to-end canary đến raw archive, index, detector và SOC channel.
-- [ ] Telemetry watchdog có kênh cảnh báo ngoài primary pipeline.
-- [ ] Metrics ingestion age, index lag, lost queue batches và alert latency có SLO.
-- [ ] Event_time, collector_received_at, indexed_at được giữ riêng, kiểm soát NTP/clock offset.
-- [ ] Có detection unauthorized ingest peer, retention changes, rule suppression, logging gaps.
-- [ ] Có multi-source cross checks (DNS, firewall, cloud audit, packet sensors) để phát hiện source fraud.
-- [ ] Có data integrity/retention và access review định kỳ, chứng minh config effective.
-- [ ] Có negative tests unauthorized sender, parser poisoning, delete attempts và rule disable.
-- [ ] Có load tests queue/backpressure và failure-mode tests trong lab.
-- [ ] Có rollback collector/parser/detection rules và replay/dedup recovery test.
-- [ ] Có incident runbook giữ original evidence, hash/manifest, chain-of-custody.
-- [ ] Break-glass access ngắn hạn, đầy đủ audit và post-review.
-- [ ] Không tuyên bố “tamper-proof” nếu chỉ có TLS, hash tự lưu, backup hoặc SIEM dashboard.
+- [ ] Maintain a telemetry source inventory with owners, regions/accounts/clusters, and critical event classes.
+- [ ] Document trust boundaries across sensor -> collector -> queue -> parse -> store -> alert.
+- [ ] Establish baselines for expected sources, heartbeats, counters, and asset lifecycles.
+- [ ] Verify sensor/TAP/SPAN placement covers target VLANs, interfaces, directions, and paths.
+- [ ] Monitor packet drops, exporter restarts, sequence gaps, and sampling configs.
+- [ ] Govern agent binaries/images with versioning, build provenance, and patching.
+- [ ] Grant agents/service accounts minimal permissions—never default `root` or `cluster-admin`.
+- [ ] Restrict `hostPath` mounts, kernel/eBPF privileges, runtime sockets, and secret access.
+- [ ] Provision distinct authenticated sender identities; avoid shared static API keys wherever possible.
+- [ ] Enforce collector checks on certificate chains, SANs/trust domains/issuers, and source entitlements.
+- [ ] Rehearse certificate rotations and trust-bundle rollovers before expiry.
+- [ ] Document compensating controls and provenance limits for plaintext UDP/TCP syslog devices.
+- [ ] Enforce network segmentation and allowlists around collector ingress endpoints.
+- [ ] Ensure monitoring admin APIs are unreachable from public or untrusted networks.
+- [ ] Restrict agent egress strictly to approved collector endpoints and update channels.
+- [ ] Never allow payload hostnames or user headers to impersonate verified ingest principals.
+- [ ] Enforce schema validation, control-character escaping, and rejection/quarantine of duplicate security keys.
+- [ ] Retain original raw events before transformation within policy scope.
+- [ ] Version parsers, enrichers, and filters under CI-enforced change review.
+- [ ] Track per-source accepted, rejected, and dropped counters with explicit reason codes.
+- [ ] Secure queues/brokers with TLS/auth, stream ACLs, durable capacity, and replay procedures.
+- [ ] Monitor queue disk usage, oldest-message age, retries, dead-letter queues, and poison events.
+- [ ] Prohibit silent sampling or cost-driven drops on critical audit streams.
+- [ ] Treat client-supplied OTel/agent resource attributes as unverified claims rather than identity.
+- [ ] Restrict SIEM index lifecycle, retention, and delete operations to approved roles.
+- [ ] Deploy immutable/retention-locked raw archives with verified modes and bypass rules.
+- [ ] Govern root/issuer/KMS/signing keys with lifecycle policies, least privilege, and backups.
+- [ ] Anchor hashes, digital signatures, and manifests outside the primary log trust domain where warranted.
+- [ ] Alert immediately when integrity verifiers spot hash mismatches, missing batches, or missing anchors.
+- [ ] Encrypt stored and in-transit telemetry while auditing search and bulk-export activity.
+- [ ] Redact and minimize sensitive fields so logs never harbor stray keys, tokens, or unneeded PII.
+- [ ] Align retention schedules with security, legal, privacy, hold, and disposal requirements.
+- [ ] Verify cloud audit and flow sinks are active across all accounts, projects, subscriptions, and regions.
+- [ ] Monitor edits to cloud audit policies, exclusions, filters, and retention from an independent boundary.
+- [ ] Keep Kubernetes API audits distinct from application, container, and host logs.
+- [ ] Lock down Kubernetes collectors with tight RBAC, `securityContext`, safe mounts, and NetworkPolicies.
+- [ ] Assign every detection an owner, policy version, tested query, and evaluation health monitor.
+- [ ] Require approvals and out-of-band change audits for critical rule disables, threshold edits, or mutes.
+- [ ] Protect alert webhooks, pagers, and action groups while testing end-to-end synthetic delivery.
+- [ ] Monitor both source heartbeats and **event-class coverage**—never substitute heartbeats for real telemetry.
+- [ ] Run end-to-end synthetic canaries across raw archive, index, detector, and SOC channels.
+- [ ] Deliver telemetry watchdog outages over a path independent of the primary pipeline.
+- [ ] Enforce SLOs on ingest latency, index lag, dropped batches, and alert delivery delay.
+- [ ] Keep `event_time`, `collector_received_at`, and `indexed_at` distinct alongside NTP/clock monitoring.
+- [ ] Deploy detections for rogue ingest peers, retention changes, rule suppressions, and logging gaps.
+- [ ] Cross-check multiple sources (DNS, firewalls, cloud audits, packet sensors) to catch source spoofing.
+- [ ] Run periodic integrity, retention, and access audits proving controls remain effective in practice.
+- [ ] Test negative scenarios: unauthorized senders, parser poisoning, archive deletes, and rule tampering.
+- [ ] Run queue/backpressure load tests and failure-mode drills in lab environments.
+- [ ] Maintain and rehearse collector/parser/rule rollbacks and deduplicated archive replays.
+- [ ] Maintain incident runbooks preserving raw bytes, hashes/manifests, and chain of custody.
+- [ ] Keep break-glass access time-bounded, fully audited, and subject to post-incident review.
+- [ ] Never claim a stack is "tamper-proof" based merely on TLS, co-located hashes, backups, or dashboards.
 
-## 39. Câu hỏi tự kiểm tra
+## 39. Self-Check Questions
 
-**1. Vì sao hệ giám sát cần được bảo vệ như một tài sản nhạy cảm?**  
-Vì nó có thể chứa dữ liệu cá nhân/topology/secrets và là nơi attacker muốn che dấu truy cập, thay cảnh báo hoặc xóa bằng chứng.
+**1. Why must a monitoring system be protected as a sensitive asset?**  
+Because it holds topology, personal data, and occasional secrets, and serves as the primary target attackers try to blind, alter, or wipe to conceal intrusions.
 
-**2. mTLS giữa agent và collector chứng minh được gì?**  
-Kênh/peer được xác thực theo chứng thư và giảm nguy cơ MITM trên hop được bảo vệ; không chứng minh event sinh ra từ host compromise là trung thực.
+**2. What does mTLS between an agent and collector prove?**  
+It authenticates the peer/channel by certificate and prevents MITM tampering in transit; it does not prove events emitted from a compromised host are truthful.
 
-**3. Vì sao syslog HOSTNAME không phải identity đáng tin?**  
-Đó là một trường do sender khai; cần giữ riêng peer identity từ TLS/registry và payload claim.
+**3. Why is syslog `HOSTNAME` not a trustworthy identity?**  
+It is an arbitrary payload field set by the sender; keep verified peer identity from TLS/registry separate from payload claims.
 
-**4. Sự khác nhau giữa WORM và digital signature?**  
-WORM giới hạn sửa/xóa storage theo retention mode; signature xác minh nội dung đã ký và signer key. Cả hai không bảo đảm nguồn quan sát đủ/đúng.
+**4. How do WORM storage and digital signatures differ?**  
+WORM restricts storage edits/deletes during retention according to lock mode; signatures verify payload integrity against a signing key. Neither proves sensors observed honestly or completely.
 
-**5. Hash file lưu cùng file có đủ chống giả mạo?**  
-Không nếu attacker có thể sửa cả hai. Phải có digest anchor/signature/manifest được bảo vệ độc lập.
+**5. Is storing a SHA-256 hash alongside the log file tamper-proof?**  
+No, if an attacker can modify both file and digest. Anchor digests, signatures, or manifests in an independent trust boundary.
 
-**6. Tại sao hash chain cần external anchor?**  
-Nếu attacker sửa cả chuỗi và các hash nội bộ thì chain mới vẫn nhất quán; trusted anchor bên ngoài giúp phát hiện rewrite.
+**6. Why does a hash chain require an external anchor?**  
+If an attacker alters records and recomputes internal hashes, the rewritten chain still validates internally; a trusted external anchor exposes the rewrite.
 
-**7. Vì sao heartbeat Agent Healthy chưa đủ?**  
-Agent có thể không collect critical event class hoặc parser drop mọi auth events; cần canary và counters/independent source comparison.
+**7. Why is an "Agent Healthy" heartbeat insufficient?**  
+An agent can stay up while failing to capture critical event classes or dropping auth logs in a parser; pair heartbeats with canaries and cross-source counters.
 
-**8. SPAN/TAP khác flow logs như thế nào?**  
-SPAN/TAP sao chép packet traffic theo cấu hình; flow logs/IPFIX tổng hợp metadata/flows và có thể sampled, không phải PCAP đầy đủ.
+**8. How do SPAN/TAP captures differ from flow logs?**  
+SPAN/TAP copies actual link packets per configuration; flow logs/IPFIX summarize flow metadata and may be sampled, lacking full packet payloads.
 
-**9. Hệ metrics bị cardinality flood như thế nào?**  
-Labels chứa user/request IDs ngẫu nhiên tạo hàng triệu time series; cần bounded dimensions và quota.
+**9. How are metrics pipelines attacked via cardinality floods?**  
+Injecting random user or request IDs into metric labels spawns millions of time series; enforce bounded label dimensions and cardinality quotas.
 
-**10. Vì sao accepted_events không luôn bằng indexed_events tại cùng phút?**  
-Có batching, retries, queue in-flight, sampling/filters và duplicates; phải đối soát theo settled window và event identity.
+**10. Why does `accepted_events` not always equal `indexed_events` in the same minute?**  
+Batching, retries, in-flight queues, sampling/filters, and deduplication create lag; reconcile over settled windows and stable event IDs.
 
-**11. Khi timestamp nguồn đi ngược, có luôn là giả mạo không?**  
-Không. NTP correction, timezone parsing, delayed export cũng gây lệch; giữ source time, ingest time và clock state.
+**11. When source timestamps jump backward, is it always spoofing?**  
+No. NTP step corrections, timezone parsing bugs, and delayed exports cause legitimate shifts; track source time, ingest time, and clock state separately.
 
-**12. Vì sao kiểm tra signed log chưa đủ kết luận không có events bị bỏ?**  
-Ký chứng minh nội dung đã ký; source có thể không tạo/gửi event ngay từ đầu hoặc lọc trước ký.
+**12. Why do verified log signatures not rule out missing events?**  
+Signatures prove integrity only for signed records emitted; a compromised sender can omit or filter events before signing.
 
-**13. Làm sao bảo vệ SIEM rule khỏi bị tắt âm thầm?**  
-Protected CI/approval, rule version/desired-state diff, watchdog rule evaluation và out-of-band alert.
+**13. How do you protect SIEM rules from being silently disabled?**  
+Use protected CI/approvals, desired-state rule diffs, evaluation health watchdogs, and out-of-band alerting.
 
-**14. Nếu SIEM down, hệ thống phát hiện mất giám sát bằng cách nào?**  
-Dùng pipeline watchdog/canary và secondary alerting channel không phụ thuộc hoàn toàn vào chính SIEM.
+**14. If the SIEM goes down, how should monitoring outage be detected?**  
+Via independent pipeline watchdogs/canaries alerting over a secondary channel decoupled from the SIEM itself.
 
-**15. Vì sao quyền delete raw archive không nên thuộc agent gửi logs?**  
-Agent compromise có thể xóa dấu vết của chính mình; tách append-only ingest với retention/delete/admin roles.
+**15. Why shouldn't log-sending agents hold delete rights on raw archives?**  
+A compromised agent could erase its own tracks; strictly separate append-only ingest credentials from retention/delete admin roles.
 
-**16. Một collector Kubernetes cần cluster-admin không?**  
-Thông thường phải xác định đúng quyền từng chức năng; không cấp cluster-admin nếu chỉ cần Pod metadata và đọc host logs.
+**16. Does a Kubernetes collector need `cluster-admin`?**  
+Usually not—scope permissions precisely to required functions rather than granting `cluster-admin` just for Pod metadata and host logs.
 
-**17. Khi thấy một DNS log gap, phải điều tra điều gì trước?**  
-Nguồn, resolver/caching, sampling, exporter health, queue, parser, clock và planned maintenance; đối chiếu flow/cloud audit để tránh kết luận sớm.
+**17. When spotting a DNS log gap, what should you check first?**  
+Sources, resolver/cache changes, sampling, exporter health, queues, parsers, clocks, and planned maintenance, corroborated against flow and cloud audit logs.
 
-**18. Bảo toàn chứng cứ số cần những gì ngoài SHA-256?**  
-Original bytes, trusted source/ownership, protected digest, acquisition timestamp/tool, transfer/access history, storage controls và chain-of-custody.
+**18. What does digital evidence preservation require beyond SHA-256 hashes?**  
+Original bytes, source/ownership context, externally protected digests, acquisition timestamps/tools, transfer/access logs, storage locks, and chain of custody.
 
-**19. Tình huống một SIEM index bị xóa nhưng raw WORM archive còn, phải làm gì?**  
-Bảo toàn audit evidence, xác minh integrity của archive, khôi phục known-good parser/rules và replay/rebuild trên hệ an toàn theo incident plan.
+**19. If a SIEM index is deleted while the raw WORM archive remains intact, what should you do?**  
+Preserve audit evidence, verify archive integrity, restore vetted parsers/rules, and replay/rebuild indexes in a clean environment per incident procedures.
 
-**20. Bộ kiểm thử tối thiểu để nói telemetry được bảo vệ?**  
-Agent hợp lệ ALLOW, source giả DENY, tampering/delete/rule disable DETECT, outage pipeline ALERT, recovery/replay PASS và canary đầu-cuối tới SOC.
+**20. What is the minimal test suite demonstrating telemetry protection?**  
+Valid agents ALLOW, spoofed senders DENY, tampering/deletes/rule disables DETECT, pipeline outages ALERT, recovery/replays PASS, and end-to-end canaries reach the SOC.
 
-## 40. Tài liệu tham khảo
+## 40. References
 
-- [NIST SP 800-92 — Guide to Computer Security Log Management](https://csrc.nist.gov/pubs/sp/800/92/final): kiến trúc thu thập/lưu trữ/kiểm soát nhật ký bảo mật.
-- [NIST SP 800-53 Rev. 5 — Security and Privacy Controls](https://csrc.nist.gov/pubs/sp/800/53/r5/upd1/final): AU (Audit and Accountability), SI (System and Information Integrity), AC (Access Control), CM (Configuration Management).
-- [NIST SP 800-86 — Guide to Integrating Forensic Techniques into Incident Response](https://csrc.nist.gov/pubs/sp/800/86/final): quy trình bảo toàn/đánh giá chứng cứ số.
-- [NIST SP 800-61 Rev. 3 — Incident Response Recommendations and Considerations](https://csrc.nist.gov/pubs/sp/800/61/r3/final): phát hiện, ứng phó và cải thiện sau sự cố.
-- [NIST SP 800-207 — Zero Trust Architecture](https://csrc.nist.gov/pubs/sp/800/207/final): phân quyền dựa trên identity và kiểm tra liên tục.
-- [RFC 5424 — The Syslog Protocol](https://www.rfc-editor.org/rfc/rfc5424): cấu trúc syslog messages.
-- [RFC 5425 — Transport Layer Security (TLS) Transport Mapping for Syslog](https://www.rfc-editor.org/rfc/rfc5425): bảo mật syslog trên TLS.
-- [RFC 5848 — Signed Syslog Messages](https://www.rfc-editor.org/rfc/rfc5848): signing và tính toàn vẹn/nguồn gốc syslog.
-- [RFC 6587 — Transmission of Syslog Messages over TCP](https://www.rfc-editor.org/rfc/rfc6587): legacy syslog TCP framing, không thay TLS.
-- [RFC 3161 — Internet X.509 Public Key Infrastructure Time-Stamp Protocol](https://www.rfc-editor.org/rfc/rfc3161): trusted timestamping khi cần bằng chứng thời gian.
-- [RFC 3339 — Date and Time on the Internet](https://www.rfc-editor.org/rfc/rfc3339): timestamp representations.
-- [OpenTelemetry Collector](https://opentelemetry.io/docs/collector/): receivers, processors, exporters, configuration và collector observability.
-- [OpenTelemetry Security](https://opentelemetry.io/docs/security/): bảo mật telemetry pipelines và triển khai.
-- [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): log injection, bảo vệ log, event field design, privacy và integrity.
-- [OWASP Secrets Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html): credentials/keys trong systems và logs.
-- [MITRE ATT&CK — Impair Defenses (T1562)](https://attack.mitre.org/techniques/T1562/): hành vi tắt/sửa hệ thống phòng vệ và giám sát.
-- [MITRE ATT&CK — Indicator Removal (T1070)](https://attack.mitre.org/techniques/T1070/): xóa hoặc thay bằng chứng hoạt động.
-- [MITRE ATT&CK — Disable or Modify Cloud Logs (T1562.008)](https://attack.mitre.org/techniques/T1562/008/): can thiệp cloud logging.
-- [Kubernetes — Auditing](https://kubernetes.io/docs/tasks/debug/debug-cluster/audit/): Kubernetes API audit policy và backends.
-- [Kubernetes — RBAC Good Practices](https://kubernetes.io/docs/concepts/security/rbac-good-practices/): giảm đặc quyền của agents và admin.
-- [Kubernetes — NetworkPolicy](https://kubernetes.io/docs/concepts/services-networking/network-policies/): hạn nguồn/đường collector và egress agents.
-- [AWS CloudTrail User Guide](https://docs.aws.amazon.com/awscloudtrail/latest/userguide/cloudtrail-user-guide.html): audit coverage/organization trails và logging status.
-- [AWS S3 Object Lock](https://docs.aws.amazon.com/AmazonS3/latest/userguide/object-lock.html): retention, legal hold, governance/compliance modes.
-- [AWS VPC Flow Logs](https://docs.aws.amazon.com/vpc/latest/userguide/flow-logs.html): network metadata visibility và limitations.
-- [Azure Monitor documentation](https://learn.microsoft.com/en-us/azure/azure-monitor/): diagnostic settings, logs, metrics, alerts và retention.
-- [Microsoft Sentinel documentation](https://learn.microsoft.com/en-us/azure/sentinel/): detection/content management và security operations.
-- [Google Cloud Audit Logs](https://cloud.google.com/logging/docs/audit): control-plane audit types và scopes.
-- [Google Cloud Logging sinks](https://cloud.google.com/logging/docs/export): router/sink management và destination configuration.
-- [Google Cloud VPC Flow Logs](https://cloud.google.com/vpc/docs/using-flow-logs): quan sát flow metadata và sampling.
-- [CIS Controls v8](https://www.cisecurity.org/controls/v8): control families liên quan log management, defense và monitoring.
+- [NIST SP 800-92 — Guide to Computer Security Log Management](https://csrc.nist.gov/pubs/sp/800/92/final): security log collection, storage, and management architecture.
+- [NIST SP 800-53 Rev. 5 — Security and Privacy Controls](https://csrc.nist.gov/pubs/sp/800/53/r5/upd1/final): AU (Audit and Accountability), SI (System and Information Integrity), AC (Access Control), and CM (Configuration Management).
+- [NIST SP 800-86 — Guide to Integrating Forensic Techniques into Incident Response](https://csrc.nist.gov/pubs/sp/800/86/final): digital evidence preservation and examination guidance.
+- [NIST SP 800-61 Rev. 3 — Incident Response Recommendations and Considerations](https://csrc.nist.gov/pubs/sp/800/61/r3/final): detection, response, and post-incident improvement.
+- [NIST SP 800-207 — Zero Trust Architecture](https://csrc.nist.gov/pubs/sp/800/207/final): identity-based authorization and continuous verification.
+- [RFC 5424 — The Syslog Protocol](https://www.rfc-editor.org/rfc/rfc5424): structured syslog message format.
+- [RFC 5425 — Transport Layer Security (TLS) Transport Mapping for Syslog](https://www.rfc-editor.org/rfc/rfc5425): syslog over TLS security.
+- [RFC 5848 — Signed Syslog Messages](https://www.rfc-editor.org/rfc/rfc5848): cryptographic signing and origin/integrity checks for syslog.
+- [RFC 6587 — Transmission of Syslog Messages over TCP](https://www.rfc-editor.org/rfc/rfc6587): legacy syslog TCP framing (not a substitute for TLS).
+- [RFC 3161 — Internet X.509 Public Key Infrastructure Time-Stamp Protocol](https://www.rfc-editor.org/rfc/rfc3161): trusted timestamping for forensic evidence.
+- [RFC 3339 — Date and Time on the Internet](https://www.rfc-editor.org/rfc/rfc3339): standard timestamp formatting.
+- [OpenTelemetry Collector](https://opentelemetry.io/docs/collector/): receivers, processors, exporters, configuration, and collector observability.
+- [OpenTelemetry Security](https://opentelemetry.io/docs/security/): securing telemetry pipelines and deployments.
+- [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): log injection, log protection, event field design, privacy, and integrity.
+- [OWASP Secrets Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html): handling credentials/keys across systems and logs.
+- [MITRE ATT&CK — Impair Defenses (T1562)](https://attack.mitre.org/techniques/T1562/): disabling or tampering with defenses and monitoring.
+- [MITRE ATT&CK — Indicator Removal (T1070)](https://attack.mitre.org/techniques/T1070/): deleting or altering activity evidence.
+- [MITRE ATT&CK — Disable or Modify Cloud Logs (T1562.008)](https://attack.mitre.org/techniques/T1562/008/): cloud logging interference techniques.
+- [Kubernetes — Auditing](https://kubernetes.io/docs/tasks/debug/debug-cluster/audit/): Kubernetes API audit policies and backends.
+- [Kubernetes — RBAC Good Practices](https://kubernetes.io/docs/concepts/security/rbac-good-practices/): minimizing privileges for agents and administrators.
+- [Kubernetes — NetworkPolicy](https://kubernetes.io/docs/concepts/services-networking/network-policies/): restricting collector ingress and agent egress paths.
+- [AWS CloudTrail User Guide](https://docs.aws.amazon.com/awscloudtrail/latest/userguide/cloudtrail-user-guide.html): audit coverage, organization trails, and logging status.
+- [AWS S3 Object Lock](https://docs.aws.amazon.com/AmazonS3/latest/userguide/object-lock.html): retention, legal hold, and governance/compliance modes.
+- [AWS VPC Flow Logs](https://docs.aws.amazon.com/vpc/latest/userguide/flow-logs.html): network metadata visibility and constraints.
+- [Azure Monitor documentation](https://learn.microsoft.com/en-us/azure/azure-monitor/): diagnostic settings, logs, metrics, alerts, and retention.
+- [Microsoft Sentinel documentation](https://learn.microsoft.com/en-us/azure/sentinel/): detection/content management and security operations.
+- [Google Cloud Audit Logs](https://cloud.google.com/logging/docs/audit): control-plane audit types and scopes.
+- [Google Cloud Logging sinks](https://cloud.google.com/logging/docs/export): router/sink management and destination configs.
+- [Google Cloud VPC Flow Logs](https://cloud.google.com/vpc/docs/using-flow-logs): flow metadata observation and sampling.
+- [CIS Controls v8](https://www.cisecurity.org/controls/v8): control families covering log management, defenses, and monitoring.
 
-**Ghi nhớ:** Hệ thống giám sát chỉ đáng tin trong **phạm vi quan sát, danh tính nguồn, tính toàn vẹn, độ mới và độ sẵn sàng đã được kiểm chứng**. Bảo vệ **sensor/agent và cấu hình capture**, xác thực/mã hóa **kênh ingest**, theo dõi **queue/filter/drop**, lưu **raw evidence có chống sửa/xóa và bằng chứng integrity ngoài cùng miền tin cậy**, tách quyền **ingest–search–delete–detection–admin**, đồng thời đo **source coverage, canary end-to-end, rule health và alert delivery**. Một **file có chữ ký đúng, bucket immutable hoặc SIEM không có alert không bao giờ đủ để chứng minh nguồn log trung thực, đầy đủ và không bị làm mù**. Luôn có **runbook điều tra, bảo toàn chứng cứ và phục hồi** với các kiểm thử **ALLOW/DENY/DETECT/RECOVER**.
-
-
-
-
+**Key Takeaway:** A monitoring system is only as trustworthy as its **verified observation scope, source identity, integrity, freshness, and availability**. Harden **sensors, agents, and capture configurations**, authenticate and encrypt **ingest channels**, track **queues, filters, and drops**, store **tamper-resistant raw evidence with integrity proofs outside the same trust domain**, separate **ingest, search, delete, detection, and admin privileges**, and continuously measure **source coverage, end-to-end canaries, rule health, and alert delivery**. A **validly signed file, immutable bucket, or quiet SIEM never by itself proves telemetry is honest, complete, or unblinded**. Maintain **investigation, evidence-preservation, and recovery runbooks** backed by **ALLOW, DENY, DETECT, and RECOVER** tests.

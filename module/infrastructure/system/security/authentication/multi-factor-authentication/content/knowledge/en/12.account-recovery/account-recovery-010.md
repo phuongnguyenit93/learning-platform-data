@@ -1,334 +1,334 @@
-# Thời gian chờ, thông báo độc lập và khả năng ngăn thay đổi trái phép
+# Waiting Periods, Independent Notifications, and Preventing Unauthorized Changes
 
-Khi người dùng mất điện thoại, khóa bảo mật hoặc toàn bộ phương thức xác thực đa yếu tố (MFA), hệ thống phải có cách **khôi phục quyền truy cập**. Nhưng quy trình khôi phục cũng có thể là đường tấn công nguy hiểm: kẻ đã chiếm email, biết mật khẩu hoặc lừa nhân viên hỗ trợ có thể yêu cầu thay authenticator, rồi dùng thiết bị của mình để đăng nhập như chủ tài khoản.
+When users lose a phone, security key, or all multi-factor authentication (MFA) methods, systems must provide a way to **recover access**. Yet recovery flows can also become dangerous attack paths: adversaries who hijacked email, know passwords, or deceive support staff can request authenticator replacement and then sign in as the account owner using their own devices.
 
-Ba lớp kiểm soát giúp chủ tài khoản có cơ hội nhận biết và ngăn thay đổi không mong muốn là:
+Three control layers give account owners a chance to notice and stop unwanted changes:
 
-1. **Thời gian chờ có kiểm soát (*security hold/cooling-off period*):** trì hoãn hiệu lực của thao tác rủi ro cao sau khi đã kiểm tra quyền khôi phục, thay vì kích hoạt phương thức mới ngay lập tức.
-2. **Thông báo qua kênh độc lập:** báo cho chủ tài khoản bằng một kênh đáng tin cậy đã được thiết lập trước, không chỉ dùng kênh mà người yêu cầu khôi phục vừa cung cấp hoặc có thể đã chiếm.
-3. **Khả năng ngăn thay đổi trái phép:** cho chủ tài khoản báo “Không phải tôi”, tạm dừng yêu cầu, bảo vệ phiên/credential và chuyển sang xác minh hoặc xử lý sự cố trước khi thay đổi có hiệu lực.
+1. **Controlled waiting periods (*security hold / cooling-off period*):** delaying when high-risk operations take effect after verifying recovery rights, instead of activating new methods immediately.
+2. **Independent-channel notifications:** alerting the account owner through a pre-established trusted channel, not solely the channel just provided or potentially compromised by the requester.
+3. **Ability to block unauthorized changes:** letting the owner report “Not me,” pause the request, safeguard sessions/credentials, and pivot to verification or incident response before changes take effect.
 
-Các lớp này **bổ sung** cho xác minh danh tính, không thay thế việc chứng minh người yêu cầu khôi phục là chủ tài khoản. Bài thuộc chương **Khôi phục quyền truy cập** của mô-đun bảo mật **xác thực đa yếu tố**, áp dụng cho các dịch vụ và tổ chức nói chung, **không phụ thuộc ngôn ngữ lập trình**.
+These layers **supplement** identity verification; they never replace proving the recovery requester is the account owner. This lesson belongs to the **Access Recovery** chapter of the **multi-factor authentication** security module, applying to services and organizations broadly, **independent of programming languages**.
 
-Sau bài học, bạn có thể mô hình hóa một recovery request, lựa chọn khi nào cần thời gian chờ, thiết kế thông báo có khả năng phát hiện chiếm đoạt, xây nút báo cáo/ngăn thay đổi an toàn và kiểm thử những cuộc đua giữa **hết hạn chờ – kích hoạt – hủy – thu hồi**.
+After this lesson, you can model a recovery request, choose when waiting periods are warranted, design notifications capable of detecting takeovers, build safe reporting/blocking buttons, and test races across **hold expiry – activation – cancellation – revocation**.
 
-## 1. Vì sao recovery là điểm yếu của MFA?
+## 1. Why Is Recovery a Weak Spot of MFA?
 
-Trong đăng nhập thông thường, bộ xác minh yêu cầu bằng chứng từ authenticator **đã được đăng ký**. Khi người dùng mất authenticator, hệ thống không còn dựa hoàn toàn vào bằng chứng ấy. Nó phải dùng **quy trình khôi phục**: mã dự phòng, authenticator khác, xác minh danh tính theo chính sách hoặc hỗ trợ có kiểm soát.
+During normal sign-in, verifiers demand proof from a **registered authenticator**. When users lose authenticators, the system can no longer rely fully on that proof. It must invoke **recovery workflows**: backup codes, alternate authenticators, policy-matched identity verification, or controlled support.
 
-Nếu quy trình này yếu, kẻ tấn công không cần vượt MFA lúc đăng nhập; họ chỉ cần **thay chính MFA của nạn nhân**.
+If this workflow is weak, attackers need not break login MFA; they simply **replace the victim's MFA itself**.
 
 ```mermaid
 flowchart LR
-    A["Kẻ tấn công có mật khẩu<br/>hoặc quyền vào kênh recovery"] --> B["Yêu cầu thay authenticator"]
-    B --> C{"Quy trình recovery<br/>kiểm tra đủ mạnh?"}
-    C -->|Không| D["Thêm phương tiện của kẻ tấn công"]
-    D --> E["Đăng nhập hoặc thay đổi bảo mật về sau"]
-    C -->|Có| F["Xác minh quyền khôi phục"]
-    F --> G["Chờ có kiểm soát + thông báo độc lập"]
-    G --> H{"Chủ tài khoản báo bất thường?"}
-    H -->|Có| I["Dừng và điều tra trước khi kích hoạt"]
-    H -->|Không| J["Đánh giá lại rồi mới cho hoàn tất"]
+    A["Attacker holds password<br/>or recovery-channel access"] --> B["Requests authenticator swap"]
+    B --> C{"Recovery workflow<br/>checks strong enough?"}
+    C -->|No| D["Adds attacker's method"]
+    D --> E["Signs in or makes future security changes"]
+    C -->|Yes| F["Verify recovery authority"]
+    F --> G["Controlled wait + independent alert"]
+    G --> H{"Owner reports anomaly?"}
+    H -->|Yes| I["Halt and investigate before activation"]
+    H -->|No| J["Re-evaluate before allowing completion"]
 ```
 
-**Không nhận được phản hồi không đồng nghĩa người dùng đã đồng ý.** Hết thời gian chờ chỉ là một điều kiện có thể cho phép hệ thống **tiếp tục đánh giá** yêu cầu, không tự xác thực danh tính hoặc tự cấp quyền.
+**Receiving no reply does not imply user consent.** Waiting period expiry is merely one condition letting the system **continue evaluating** the request—never automatically proving identity or granting access.
 
-### Các tài sản bị đe dọa
+### Assets at Risk
 
-| Tài sản | Hậu quả nếu quy trình bị lạm dụng |
+| Asset | Consequence if workflow is abused |
 | --- | --- |
-| **Tài khoản và danh tính** | Người khác được coi là chủ tài khoản hợp lệ. |
-| **Danh sách authenticator** | Thêm yếu tố của kẻ tấn công, xóa hoặc vô hiệu yếu tố của chủ tài khoản. |
-| **Kênh khôi phục** | Email/số điện thoại được đổi để chiếm quyền recovery về sau. |
-| **Phiên và token** | Phiên cũ hoặc mới tiếp tục truy cập dữ liệu sau sự cố. |
-| **Quyền và dữ liệu quan trọng** | Truy cập thông tin cá nhân, tài chính, quyền quản trị hoặc API. |
-| **Audit và quy trình hỗ trợ** | Không thể giải thích ai yêu cầu, ai phê duyệt và vì sao thao tác có hiệu lực. |
+| **Account and identity** | Someone else is treated as the legitimate account owner. |
+| **Authenticator list** | Attacker's factors added; owner's factors deleted or disabled. |
+| **Recovery channels** | Email/phone altered to seize future recovery control. |
+| **Sessions and tokens** | Old or new sessions keep accessing data post-incident. |
+| **Critical privileges and data** | Access to personal data, finances, admin rights, or APIs. |
+| **Audits and support workflows** | Unable to explain who requested, who approved, and why changes took effect. |
 
-Mức bảo vệ recovery cần tương xứng với **quyền mà tài khoản có thể nhận lại**, đặc biệt đối với tài khoản quản trị hoặc giao dịch rủi ro cao.
+Recovery protection must match **the privileges an account can regain**, especially for administrative accounts or high-risk transactions.
 
-## 2. Ba cơ chế phòng vệ khác nhau
+## 2. Three Distinct Defense Mechanisms
 
-| Cơ chế | Câu hỏi được giải quyết | Không tự giải quyết được |
+| Mechanism | Question answered | What it cannot solve alone |
 | --- | --- | --- |
-| **Xác minh quyền khôi phục** | Người yêu cầu có đủ cơ sở để được khôi phục tài khoản không? | Không chắc chủ tài khoản biết rằng có yêu cầu. |
-| **Thời gian chờ** | Có một khoảng để phát hiện, đánh giá và ngăn thay đổi trước khi nó có hiệu lực không? | Không chứng minh người yêu cầu là đúng người. |
-| **Thông báo độc lập** | Chủ tài khoản có cơ hội nhận ra yêu cầu bất thường qua kênh không cùng điểm bị chiếm không? | Không bảo đảm người dùng đã đọc hoặc sẽ phản hồi. |
-| **Ngăn thay đổi/kháng nghị** | Khi thấy yêu cầu lạ, người dùng có cách hiệu quả để dừng hoặc làm an toàn tài khoản không? | Không tự xác minh mọi yêu cầu báo “không phải tôi” đều hợp lệ. |
-| **Kiểm soát phiên/credential** | Có ngăn kẻ tấn công khai thác quyền trong và sau recovery không? | Không thay thế chính sách xác minh danh tính ban đầu. |
+| **Recovery authority verification** | Does the requester have sufficient grounds to recover the account? | Cannot ensure the owner knows a request exists. |
+| **Waiting period** | Is there a window to detect, evaluate, and halt changes before taking effect? | Does not prove the requester is the rightful person. |
+| **Independent notification** | Does the owner have a chance to spot unusual requests on a non-compromised path? | Cannot guarantee the user read it or will respond. |
+| **Change blocking / dispute** | Upon seeing an odd request, can the user effectively halt or secure the account? | Does not automatically confirm every “not me” report is legitimate. |
+| **Session/credential controls** | Stops attackers from exploiting privileges during and after recovery? | Does not replace initial identity proofing policies. |
 
-Một hệ thống tốt kết hợp các cơ chế đúng vị trí. Ví dụ, **chờ 24 giờ nhưng gửi thông báo vào hộp thư đã bị chiếm** chỉ tạo cảm giác an toàn; kẻ tấn công có thể xóa thông báo hoặc cố ngăn chủ tài khoản nhìn thấy nó.
+Good systems combine mechanisms in the right places. For instance, **waiting 24 hours while sending alerts to an already-compromised inbox** creates only an illusion of security; attackers can delete alerts or prevent owners from seeing them.
 
-## 3. Khi nào nên dùng thời gian chờ?
+## 3. When Should Waiting Periods Be Used?
 
-Thời gian chờ là khoảng **giữa một mốc khôi phục đáng tin cậy và thời điểm thao tác rủi ro có thể có hiệu lực**. Nó thường được cân nhắc khi người dùng không còn một authenticator đủ mạnh và phải dùng phương thức recovery có độ tin cậy thấp hơn.
+A waiting period is the interval **between a trusted recovery milestone and when a risky operation may take effect**. It is typically considered when users lack a strong remaining authenticator and must use lower-trust recovery methods.
 
-Các tình huống có thể cần thời gian chờ hoặc bước kiểm tra bổ sung:
+Situations potentially needing waiting periods or extra verification steps:
 
-- Thay **toàn bộ** authenticator khi người dùng không còn phương thức đã đăng ký.
-- Thay số điện thoại/email khôi phục đồng thời với thêm phương thức MFA mới.
-- Yêu cầu recovery sau đăng nhập từ thiết bị/vị trí bất thường hoặc dấu hiệu credential bị lộ.
-- Khôi phục **tài khoản đặc quyền** có quyền tạo tài khoản khác, quản lý khóa hoặc xuất dữ liệu nhạy cảm.
-- Helpdesk cần xác minh chủ tài khoản theo một quy trình ngoại lệ có rủi ro cao.
+- Replacing **all** authenticators when no registered methods remain.
+- Changing recovery phone/email simultaneously with adding a new MFA method.
+- Recovery requested after login from an unfamiliar device/location or signs of credential leaks.
+- Recovering **privileged accounts** empowered to create accounts, manage keys, or export sensitive data.
+- Helpdesk needing to verify owners via high-risk exception processes.
 
-Không nhất thiết áp cùng một khoảng chờ cho tất cả tình huống. Nếu người dùng còn **authenticator dự phòng mạnh**, có thể xác thực lại theo chính sách và thay thiết bị an toàn mà không cần trì hoãn kéo dài. Ngược lại, một trường hợp recovery chỉ dựa vào email yếu có thể **không đủ an toàn để cho phép**, kể cả sau một tuần chờ.
+Uniform waiting periods need not apply everywhere. If users retain a **strong backup authenticator**, they can re-authenticate per policy and swap devices safely without prolonged delays. Conversely, recovery relying solely on weak email may be **too unsafe to permit**, even after a week-long wait.
 
-### Không có một mốc giờ chung cho mọi hệ thống
+### No Single Hour Count Applies to Every System
 
-Các khoảng như **15 phút, 24 giờ, 48 giờ** chỉ có thể là **ví dụ chính sách**, không phải quy tắc chung bắt buộc của NIST hoặc mọi hệ thống MFA. Việc chọn thời gian phải cân nhắc:
+Intervals like **15 minutes, 24 hours, or 48 hours** are strictly **policy examples**, not mandatory universal rules from NIST or every MFA system. Choosing durations requires weighing:
 
-- Hậu quả nếu recovery bị chiếm đoạt.
-- Độ tin cậy của bằng chứng khôi phục.
-- Khả năng chủ tài khoản thực sự nhận được cảnh báo và phản hồi.
-- Nhu cầu tiếp cận khẩn cấp, tính liên tục dịch vụ và khả năng bị kẻ xấu dùng thời gian chờ để gây từ chối dịch vụ.
-- Quy trình hỗ trợ, phê duyệt và ứng phó sự cố đang có.
+- Consequence if recovery is hijacked.
+- Reliability of recovery evidence.
+- Likelihood the real owner receives alerts and responds.
+- Urgent access needs, service continuity, and risk of adversaries abusing holds for denial of service.
+- Existing support, approval, and incident response workflows.
 
-**Thời gian chờ là kiểm soát bổ trợ, không phải yếu tố xác thực thứ ba.** Một yêu cầu không đủ bằng chứng danh tính phải bị từ chối hoặc chuyển sang quy trình xác minh thích hợp, không được tự chuyển thành hợp lệ chỉ vì hết giờ.
+**Waiting periods are supplementary controls, not a third authentication factor.** Requests lacking sufficient identity evidence must be rejected or routed to proper verification, never maturing into valid merely by running out a clock.
 
-## 4. Định nghĩa các mốc thời gian để không tạo lỗ hổng
+## 4. Defining Timestamps to Avoid Gaps
 
-Một quy trình recovery có nhiều đồng hồ khác nhau:
+A recovery workflow tracks several distinct clocks:
 
-| Mốc/thời hạn | Ý nghĩa |
+| Timestamp / deadline | Meaning |
 | --- | --- |
-| `created_at` | Thời điểm yêu cầu khôi phục được tạo. |
-| `proof_verified_at` | Thời điểm kiểm tra quyền khôi phục đạt theo chính sách. |
-| `notification_dispatched_at` | Thời điểm hệ thống xác nhận đã đưa thông báo vào kênh phân phối được phép. |
-| `hold_until` | Thời điểm sớm nhất có thể **xem xét** hoàn tất thay đổi. |
-| `request_expires_at` | Hạn cuối để tiếp tục giao dịch recovery; sau đó cần bắt đầu quy trình mới. |
-| `activated_at` | Thời điểm credential mới thực sự được kích hoạt sau kiểm tra cuối. |
+| `created_at` | When the recovery request was created. |
+| `proof_verified_at` | When recovery authority checks passed per policy. |
+| `notification_dispatched_at` | When the system confirmed alerts entered allowed delivery channels. |
+| `hold_until` | Earliest time completion may be **considered**. |
+| `request_expires_at` | Hard deadline to proceed with the recovery transaction; afterward a new flow is required. |
+| `activated_at` | When the new credential actually activates after final checks. |
 
-**Đừng bắt đầu tính thời gian chờ từ thời điểm một kẻ bất kỳ bấm “Quên MFA”** nếu quy trình chưa xác minh quyền khôi phục hoặc chưa triển khai thông báo theo chính sách. Nếu bắt đầu quá sớm, chủ tài khoản có thể chỉ nhận cảnh báo sau khi khoảng chờ gần kết thúc.
+**Never start the hold clock the moment anyone clicks “Forgot MFA”** if the workflow has not yet verified recovery authority or dispatched policy alerts. Starting too early risks owners receiving warnings right as the hold expires.
 
-### Ví dụ minh họa: yêu cầu thay thiết bị có mức rủi ro cao
+### Illustrative Example: High-Risk Device Replacement Request
 
-Giả sử tổ chức quyết định phải chờ **24 giờ** sau bước xác minh ban đầu và khởi tạo thông báo qua kênh tin cậy. Đây là **chính sách ví dụ**, không phải tiêu chuẩn bắt buộc.
+Suppose an organization decides on a **24-hour** wait after initial verification and dispatching alerts over trusted channels. This is an **example policy**, not a mandatory standard.
 
-| Thời điểm | Sự kiện | Trạng thái |
+| Time | Event | State |
 | --- | --- | --- |
-| Ngày 1, 09:00 | Người dùng tạo yêu cầu recovery. | `REQUESTED`, chưa có quyền mới. |
-| Ngày 1, 09:10 | Quy trình xác minh quyền khôi phục đạt. | `PROOF_VERIFIED`. |
-| Ngày 1, 09:12 | Thông báo được đưa vào kênh độc lập theo chính sách. | `WAITING`, `hold_until` là ngày 2 lúc 09:12. |
-| Ngày 1, 11:00 | Chủ tài khoản nhìn thấy yêu cầu lạ và báo “Không phải tôi”. | `ON_HOLD`, không kích hoạt credential mới. |
-| Ngày 2, 09:12 | Khoảng chờ kết thúc. | **Vẫn không được hoàn tất** vì yêu cầu đang bị chặn. |
+| Day 1, 09:00 | User creates recovery request. | `REQUESTED`, no new access yet. |
+| Day 1, 09:10 | Recovery authority verification passes. | `PROOF_VERIFIED`. |
+| Day 1, 09:12 | Alerts enter independent channels per policy. | `WAITING`, `hold_until` is Day 2 at 09:12. |
+| Day 1, 11:00 | Owner spots odd request and reports “Not me.” | `ON_HOLD`, new credential not activated. |
+| Day 2, 09:12 | Waiting period ends. | **Still cannot complete** because request is held. |
 
-Nếu không có cảnh báo và không có tín hiệu nguy cơ, thời điểm `hold_until` đến chỉ đưa yêu cầu vào trạng thái **đủ điều kiện để đánh giá tiếp**; server còn phải kiểm tra quyền khôi phục, thông báo, trạng thái, chính sách và tính hợp lệ của authenticator mới.
+If no alerts or risk signals occur, reaching `hold_until` only moves the request into **eligible for further evaluation**; the server must still re-verify recovery rights, notifications, status, policy, and new authenticator validity.
 
-### Giao hàng không đồng nghĩa người dùng đã đọc
+### Delivery Does Not Equal User Reading
 
-Hệ thống thông báo có thể cho biết `queued`, `sent` hoặc `delivered`, nhưng các tín hiệu này **không chứng minh chủ tài khoản đã nhìn thấy cảnh báo**. Nếu với tài khoản rủi ro cao, quy trình phụ thuộc vào khả năng cảnh báo đến nơi, cần định nghĩa rõ phải làm gì khi **không gửi được hoặc kênh độc lập đã bị mất**: chuyển kênh khác, tăng xác minh, giữ yêu cầu để rà soát hoặc dừng; không tự mặc định “không ai phản đối nên có thể làm”.
+Notification systems may report `queued`, `sent`, or `delivered`, yet these signals **do not prove the account owner saw the alert**. For high-risk accounts whose flows depend on warning delivery, explicitly define what happens if **delivery fails or independent channels are gone**: try another channel, escalate verification, hold for manual review, or halt—never assuming “nobody objected so proceed.”
 
-## 5. Thông báo độc lập là độc lập với điều gì?
+## 5. Independent Notification: Independent of What?
 
-**Thông báo độc lập (*out-of-band security notification*)** là thông báo qua một đường **không phụ thuộc hoàn toàn vào kênh đang dùng để yêu cầu/khôi phục quyền truy cập**. Tính độc lập phải được đánh giá theo **mô hình đe dọa**, không chỉ theo tên công nghệ.
+**Independent notification (*out-of-band security notification*)** travels via a path **not wholly reliant on the channel used to request/recover access**. Independence must be assessed against the **threat model**, not just tech labels.
 
-| Kênh thông báo | Có thể hữu ích khi | Rủi ro cần lưu ý |
+| Notification channel | Useful when | Risks to watch |
 | --- | --- | --- |
-| **Email phụ đã xác minh từ trước** | Recovery bắt đầu từ một thiết bị/ứng dụng khác và email phụ không cùng tài khoản bị chiếm. | Nếu email phụ chia sẻ mật khẩu, recovery hoặc có chuyển tiếp tới hộp thư bị chiếm thì không độc lập. |
-| **Ứng dụng xác thực/thiết bị còn được tin cậy** | Người dùng mất một thiết bị nhưng vẫn còn thiết bị khác được đăng ký. | Nếu đã mất toàn bộ authenticator hoặc thiết bị còn lại bị chiếm, kênh không đáng tin. |
-| **Thông báo trong phiên đã được xác thực mạnh** | Chủ tài khoản có phiên tin cậy trên thiết bị còn kiểm soát. | Phiên có thể bị đánh cắp hoặc hết hạn; không nên chỉ dựa vào cookie cũ. |
-| **Số điện thoại đã đăng ký từ trước** | Có kênh dự phòng với mức bảo vệ phù hợp. | SIM swap, chuyển tiếp cuộc gọi/SMS, số được tái cấp và chiếm thiết bị. |
-| **Kênh hỗ trợ/quy trình trực tiếp của tổ chức** | Tài khoản đặc quyền hoặc không còn kênh số đáng tin cậy. | Cần xác minh danh tính người liên hệ, phân quyền và chống social engineering. |
-| **Email/số điện thoại vừa nhập ở màn hình recovery** | Có thể dùng để liên lạc với người yêu cầu. | **Không độc lập** để cảnh báo chủ tài khoản về chính yêu cầu đó. |
+| **Pre-verified secondary email** | Recovery started from another device/app and secondary email is not under the same hijacked account. | Fails independence if sharing password, recovery, or auto-forwarding to the hijacked inbox. |
+| **Still-trusted authenticator app/device** | User lost one device yet retains another registered device. | Untrustworthy if all authenticators lost or remaining device compromised. |
+| **Alerts inside strongly authenticated session** | Owner holds a trusted session on a still-controlled device. | Session may be stolen or expired; never rely solely on old cookies. |
+| **Pre-registered phone number** | Backup channel exists with appropriate protection. | SIM swap, call/SMS forwarding, recycled numbers, device takeover. |
+| **Organizational support/in-person channel** | Privileged accounts or no trusted digital channels remain. | Needs contact identity verification, RBAC, and anti-social-engineering. |
+| **Email/number newly typed on recovery screen** | Usable to contact the requester. | **Not independent** to alert the owner about that exact request. |
 
-**Ví dụ:** nếu kẻ tấn công đã vào được email chính và đang dùng email đó đặt lại MFA, việc chỉ gửi thông báo vào **cùng email chính** không tạo ranh giới phát hiện đáng tin cậy. Cần kênh khác đã thiết lập trước hoặc quy trình xác minh bổ sung.
+**Example:** if an attacker entered primary email and uses it to reset MFA, alerting **only that same primary email** creates no reliable detection boundary. Pre-established alternate channels or extra checks are needed.
 
-### Không có “độc lập tuyệt đối”
+### No “Absolute Independence”
 
-Hai email đều nằm trong một tài khoản đồng bộ, hai số điện thoại cùng nhà mạng hoặc hai ứng dụng được mở trên cùng thiết bị bị chiếm có thể có **điểm hỏng chung**. Trong thiết kế rủi ro cao, phải xác định **các phụ thuộc chung** trước khi tuyên bố kênh thông báo đủ độc lập.
+Two emails inside one sync account, two phone numbers on one carrier, or two apps on one compromised device may share **common failure points**. In high-risk designs, map **shared dependencies** before declaring a channel sufficiently independent.
 
-Mục tiêu không phải “càng nhiều thông báo càng an toàn”, mà là ít nhất một **đường phát hiện đủ khác biệt với đường tấn công đang được xét**.
+The goal is not “more notifications equal more security,” but at least one **detection path distinct enough from the attack vector under consideration**.
 
-## 6. Nội dung thông báo: đủ hành động, không làm lộ bí mật
+## 6. Notification Content: Actionable Without Leaking Secrets
 
-Một cảnh báo hữu ích nên trả lời:
+A helpful alert should answer:
 
-- **Điều gì đang xảy ra?** Có yêu cầu thay authenticator hoặc cập nhật kênh recovery.
-- **Tài khoản/dịch vụ nào?** Tên dịch vụ đáng tin cậy và mô tả tài khoản được tối thiểu hóa.
-- **Yêu cầu được tạo khi nào?** Thời gian và múi giờ rõ ràng.
-- **Khi nào thay đổi sớm nhất có thể có hiệu lực?** Nếu có thời gian chờ, hiển thị mốc cụ thể.
-- **Nếu không phải bạn, phải làm gì?** Hướng dẫn mở ứng dụng/trang chính thức hoặc liên hệ bộ phận bảo mật qua kênh đã biết.
-- **Thao tác có cần hành động không?** Tránh tạo cảm giác người dùng phải nhập mật khẩu hoặc cung cấp OTP để “hủy” yêu cầu.
+- **What is happening?** An authenticator change or recovery channel update was requested.
+- **Which account/service?** Trusted service name and minimized account descriptor.
+- **When was the request created?** Clear timestamp and timezone.
+- **When is the earliest time changes could take effect?** If a hold applies, show the exact time.
+- **If not you, what to do?** Instruct opening the official app/site or contacting security via known channels.
+- **Is action required?** Avoid implying users must enter passwords or OTPs to “cancel” a request.
 
-**Ví dụ thông báo** (câu chữ minh họa):
+**Sample alert** (illustrative wording):
 
-> Chúng tôi nhận được yêu cầu thay phương thức xác thực cho tài khoản của bạn lúc 09:12. Thay đổi hiện chưa có hiệu lực. Nếu không thực hiện yêu cầu này, hãy mở ứng dụng chính thức, vào mục Bảo mật và chọn “Báo cáo yêu cầu không phải tôi”, hoặc liên hệ kênh hỗ trợ bảo mật đã được công bố. Không chia sẻ mật khẩu, mã OTP hoặc mã khôi phục.
+> We received a request to change authentication methods for your account at 09:12. The change is not active yet. If you did not make this request, open the official app, go to Security, and select “Report unauthorized request,” or contact our published security support channel. Never share passwords, OTPs, or recovery codes.
 
-### Những nội dung không nên gửi
+### What Never to Send
 
-- Seed TOTP, mã dự phòng, private key, session cookie hoặc access/refresh token.
-- Toàn bộ dữ liệu cá nhân hay chi tiết thiết bị không cần thiết.
-- Liên kết yêu cầu người dùng **nhập ngay mật khẩu/OTP trên một website lạ**.
-- Token có thể trực tiếp kích hoạt credential mới nếu thư bị chuyển tiếp.
+- TOTP seeds, backup codes, private keys, session cookies, or access/refresh tokens.
+- Full personal data or unnecessary device details.
+- Links demanding users **immediately type passwords/OTPs on an unfamiliar website**.
+- Tokens that could directly activate new credentials if messages are forwarded.
 
-Một liên kết báo cáo có thể dẫn tới **trang chính thức**; nếu nó chứa capability token thì token phải ngẫu nhiên, có thời hạn, giới hạn mục đích và được kiểm tra server-side. Với hành động có hậu quả lớn, cần xác minh thêm qua **phiên hoặc authenticator còn tin cậy** thay vì cho một click từ email quyết định mọi thay đổi tài khoản.
+A reporting link can point to an **official page**; any capability token inside must be random, expiring, purpose-limited, and server-verified. High-impact actions require verification via **trusted sessions or authenticators** rather than letting a single email click decide account changes.
 
-### Chống giả mạo cảnh báo
+### Defending Against Spoofed Alerts
 
-Kẻ tấn công có thể gửi **thông báo giả** để lừa người dùng cung cấp mã hoặc bấm link. Vì vậy nội dung chính thống nên hướng dẫn người dùng **tự mở ứng dụng hoặc gõ địa chỉ dịch vụ đã biết**, không bắt buộc click một liên kết khó kiểm tra. Hệ thống cũng cần có lịch sử sự kiện bảo mật ngay trong khu vực tài khoản.
+Attackers can send **fake alerts** tricking users into sharing codes or clicking links. Official alerts should guide users to **open apps or type known service URLs themselves**, avoiding mandatory clicks on hard-to-verify links. Systems should also maintain a security event history directly inside account settings.
 
-## 7. “Ngăn thay đổi” không chỉ là một nút Cancel
+## 7. “Blocking Changes” Is More Than a Cancel Button
 
-Quyền phản đối hữu ích phải **có hiệu lực tại điểm kiểm soát server**, gắn đúng recovery request và diễn ra trước khi credential mới có thể được sử dụng.
+Effective dispute rights must **enforce at the server control point**, bind to the exact recovery request, and occur before new credentials become usable.
 
-### Ba mức phản ứng
+### Three Response Tiers
 
-| Mức | Tình huống | Hành động phù hợp |
+| Tier | Scenario | Appropriate action |
 | --- | --- | --- |
-| **Báo nghi vấn** | Người nhận thông báo nói “Không phải tôi” nhưng chưa có phiên xác thực. | Ghi tín hiệu rủi ro, tạm giữ yêu cầu rủi ro cao khi phù hợp, yêu cầu xác minh thêm. |
-| **Hủy có xác minh** | Chủ tài khoản dùng một authenticator/phiên tin cậy còn hiệu lực. | Hủy yêu cầu cụ thể; giữ chứng cứ và thông báo kết quả. |
-| **Phản ứng sự cố** | Có bằng chứng tài khoản hoặc recovery channel đang bị chiếm. | Đóng băng thao tác nhạy cảm, thu hồi session/credential đáng ngờ, điều tra và hỗ trợ recovery an toàn. |
+| **Report suspicion** | Alert recipient says “Not me” without an authenticated session. | Record risk signal, pause high-risk request when appropriate, require extra verification. |
+| **Authenticated cancellation** | Owner uses a still-valid trusted authenticator/session. | Cancel the exact request; preserve evidence and confirm result. |
+| **Incident response** | Evidence shows account or recovery channel compromised. | Freeze sensitive actions, revoke suspicious sessions/credentials, investigate and assist safe recovery. |
 
-**Không nên cho bất kỳ người nào biết địa chỉ email được bấm “Hủy” vô hạn**: đó có thể trở thành công cụ từ chối dịch vụ (DoS) chống lại người dùng hợp lệ. Một tín hiệu chưa xác thực có thể **kích hoạt rà soát/tạm giữ rủi ro có kiểm soát**, nhưng thay đổi lâu dài hoặc khóa không thời hạn cần có cơ chế xác minh và hỗ trợ phù hợp.
+**Never let anyone knowing an email address click “Cancel” infinitely:** that becomes a denial-of-service (DoS) tool against legitimate users. An unauthenticated signal can **trigger a bounded risk hold/review**, whereas lasting edits or indefinite locks require proper verification and support.
 
-### Khi chủ tài khoản báo “Không phải tôi”
+### When the Owner Reports “Not Me”
 
-1. **Ghi nhận sự kiện** theo đúng recovery transaction ID.
-2. **Ngăn kích hoạt mới** trước khi đánh giá; nếu cần, chuyển request sang `ON_HOLD` hoặc `DISPUTED`.
-3. Xác minh người phản đối bằng **kênh còn tin cậy** hoặc quy trình hỗ trợ phù hợp; tránh tiết lộ thông tin nhạy cảm.
-4. Đánh giá các thay đổi gần đây: password reset, thêm thiết bị, đổi email/số điện thoại, session/tokens mới, quyền bất thường.
-5. Thu hồi hoặc giới hạn phiên/credential đáng ngờ **theo chứng cứ và chính sách**, không mặc định cắt mọi quyền của chủ tài khoản hợp lệ.
-6. Thông báo kết quả và hướng dẫn khôi phục qua kênh được xác minh; ghi audit để điều tra về sau.
+1. **Log the event** against the exact recovery transaction ID.
+2. **Prevent new activation** before assessment; move request to `ON_HOLD` or `DISPUTED` if needed.
+3. Verify the disputer via **still-trusted channels** or suitable support workflows; avoid leaking sensitive info.
+4. Review recent changes: password resets, added devices, email/phone edits, new sessions/tokens, odd permissions.
+5. Revoke or limit suspicious sessions/credentials **based on evidence and policy**, not blindly cutting all legitimate owner access.
+6. Communicate outcomes and guide safe recovery via verified channels; retain audit logs for investigation.
 
-Một nút “Không phải tôi” cần **được nối tới quy trình xử lý thật**, không chỉ đánh dấu trên giao diện hoặc gửi email vào hộp thư không ai theo dõi.
+A “Not me” button must **wire into real handling workflows**, not merely flip a UI badge or drop mail into an unmonitored inbox.
 
-## 8. Mô hình trạng thái của yêu cầu recovery
+## 8. State Model for a Recovery Request
 
 ```mermaid
 stateDiagram-v2
-    [*] --> REQUESTED: Khởi tạo yêu cầu
-    REQUESTED --> PROOF_VERIFIED: Xác minh quyền recovery
-    REQUESTED --> REJECTED: Không đủ bằng chứng / quá giới hạn
-    PROOF_VERIFIED --> WAITING: Chính sách thông báo và hold đạt
-    PROOF_VERIFIED --> ON_HOLD: Có tín hiệu rủi ro
-    WAITING --> ON_HOLD: Báo không phải tôi / nguy cơ / lỗi thông báo
-    WAITING --> ELIGIBLE: Hết thời gian chờ, còn hợp lệ
-    ELIGIBLE --> ON_HOLD: Chính sách thay đổi / dấu hiệu bất thường
-    ELIGIBLE --> ACTIVATED: Kiểm tra cuối và commit nguyên tử
-    REQUESTED --> EXPIRED: Hết thời hạn
-    WAITING --> EXPIRED: Hết thời hạn
-    ELIGIBLE --> EXPIRED: Hết thời hạn
-    ON_HOLD --> CANCELLED: Xác minh phản đối / phát hiện gian lận
-    ON_HOLD --> PROOF_VERIFIED: Rà soát và phê duyệt tiếp hợp lệ
+    [*] --> REQUESTED: Initiate request
+    REQUESTED --> PROOF_VERIFIED: Verify recovery rights
+    REQUESTED --> REJECTED: Insufficient proof / limit exceeded
+    PROOF_VERIFIED --> WAITING: Notification and hold policies met
+    PROOF_VERIFIED --> ON_HOLD: Risk signal present
+    WAITING --> ON_HOLD: Reported not me / risk / alert failure
+    WAITING --> ELIGIBLE: Hold ended, still valid
+    ELIGIBLE --> ON_HOLD: Policy changed / anomaly
+    ELIGIBLE --> ACTIVATED: Final checks and atomic commit
+    REQUESTED --> EXPIRED: Deadline passed
+    WAITING --> EXPIRED: Deadline passed
+    ELIGIBLE --> EXPIRED: Deadline passed
+    ON_HOLD --> CANCELLED: Dispute confirmed / fraud found
+    ON_HOLD --> PROOF_VERIFIED: Review and valid re-approval
     ACTIVATED --> [*]
     CANCELLED --> [*]
     EXPIRED --> [*]
     REJECTED --> [*]
 ```
 
-Các tên trạng thái chỉ là **mô hình thiết kế tham khảo**. Điều cần giữ là các **bất biến bảo mật**:
+State names are **reference design models**. What must hold are the **security invariants**:
 
-- Credential mới ở trạng thái **pending** trước khi hoàn tất recovery; không được xác thực như một yếu tố active.
-- **Hết hold ≠ tự động kích hoạt**: phải kiểm lại quyền, trạng thái, deadline và chính sách tại điểm quyết định.
-- Yêu cầu bị **hủy, hết hạn hoặc từ chối** không được khôi phục bằng một callback đến muộn.
-- Một recovery transaction được **tiêu thụ tối đa một lần** theo chính sách; nhiều request đồng thời không tạo nhiều credential ngoài ý định.
-- Người có quyền báo rủi ro **không tự có quyền thay đổi người sở hữu tài khoản hoặc thêm credential**.
-- Recovery session có phạm vi hạn chế, không tự trở thành phiên ứng dụng có quyền đầy đủ.
+- New credentials remain **pending** prior to recovery completion; unusable as active factors.
+- **Hold expiry ≠ automatic activation:** re-check authority, status, deadline, and policy at decision time.
+- **Cancelled, expired, or rejected** requests never resurrect from late callbacks.
+- A recovery transaction is **consumed at most once** per policy; concurrent requests never mint extra unintended credentials.
+- Authority to flag risk **does not grant authority to change account ownership or add credentials**.
+- Recovery sessions are scope-limited, never turning into full-privilege app sessions.
 
-## 9. Tách giai đoạn chờ khỏi giai đoạn kích hoạt
+## 9. Separating the Waiting Phase from the Activation Phase
 
-Việc khôi phục toàn bộ yếu tố nên phân biệt **chứng minh quyền** với **cấp quyền xác thực tương lai**.
+Full factor recovery should separate **proving authority** from **granting future auth power**.
 
 ```mermaid
 sequenceDiagram
-    actor U as Người yêu cầu recovery
+    actor U as Recovery requester
     participant S as Recovery Service
     participant P as Policy / Identity Check
-    participant N as Kênh thông báo độc lập
+    participant N as Independent Alert Channel
     participant V as MFA Verifier / Credential Registry
-    actor O as Chủ tài khoản (nếu có thể phản hồi)
-    U->>S: Bắt đầu yêu cầu thay authenticator
-    S->>P: Kiểm chứng quyền recovery
-    P-->>S: Kết quả và mức assurance
-    S->>S: Tạo request có hạn và trạng thái pending
-    S->>N: Gửi cảnh báo qua contact đã đăng ký trước
-    N-->>O: Thông báo thay đổi đang chờ
-    S-->>U: Hiển thị trạng thái WAITING / hold_until
-    alt Chủ tài khoản báo trái phép
-        O->>S: Báo không phải tôi qua kênh tin cậy
-        S->>S: Đóng băng request và điều tra
-        S-->>U: Chưa thể hoàn tất thay đổi
-    else Hold kết thúc mà không có ngăn chặn
-        S->>P: Đánh giá lại trạng thái, rủi ro và bằng chứng
-        P-->>S: Đủ điều kiện / không đủ điều kiện
-        S->>V: Chỉ kích hoạt credential sau kiểm tra cuối
-        V-->>S: Kết quả commit nguyên tử
-        S->>N: Thông báo kết quả qua kênh tin cậy
+    actor O as Account owner (if reachable)
+    U->>S: Start authenticator swap request
+    S->>P: Verify recovery authority
+    P-->>S: Result and assurance level
+    S->>S: Create expiring request in pending state
+    S->>N: Send alert via pre-registered contact
+    N-->>O: Pending change notification
+    S-->>U: Display WAITING / hold_until status
+    alt Owner reports unauthorized
+        O->>S: Report not me via trusted channel
+        S->>S: Freeze request and investigate
+        S-->>U: Cannot complete change yet
+    else Hold ends without objection
+        S->>P: Re-evaluate state, risk, and evidence
+        P-->>S: Eligible / ineligible
+        S->>V: Activate credential only after final check
+        V-->>S: Atomic commit result
+        S->>N: Send outcome alert via trusted channel
     end
 ```
 
-### Trong thời gian chờ, người yêu cầu có quyền gì?
+### During the Waiting Period, What Privileges Does the Requester Have?
 
-Cần áp dụng **quyền tối thiểu**:
+Apply **least privilege**:
 
-- Cho xem **trạng thái recovery** và những hướng dẫn cần thiết.
-- Có thể cho tiếp tục xác minh danh tính, cung cấp bằng chứng bổ sung hoặc hủy yêu cầu của chính họ theo policy.
-- **Không cho authenticator đang chờ đăng nhập vào ứng dụng** hoặc thực hiện thao tác nhạy cảm.
-- Không cấp phiên quản trị đầy đủ vì “đã gửi hồ sơ khôi phục”.
-- Không cho thay email/số điện thoại cũ bằng contact mới rồi coi contact mới là kênh cảnh báo độc lập cho chính request đó.
+- View **recovery status** and necessary guidance.
+- Optionally continue identity verification, supply extra proof, or cancel their own request per policy.
+- **Block pending authenticators from signing into apps** or performing sensitive actions.
+- Grant no full admin sessions merely for “having submitted a recovery packet.”
+- Block replacing old email/phone with a new contact and treating that new contact as an independent alert channel for the same request.
 
-Đối với tài khoản đang bị nghi chiếm, có thể cần **tạm hạn chế thay đổi credential, quyền và kênh recovery**. Việc hạn chế truy cập đang hoạt động phải được cân nhắc theo rủi ro, tránh tự khóa nhầm chủ tài khoản hợp lệ.
+For suspected compromised accounts, **temporarily freeze credential, permission, and recovery-channel edits**. Restricting active access must weigh risks carefully to avoid wrongfully locking out legitimate owners.
 
-## 10. Thứ tự thay yếu tố và xử lý phiên đang tồn tại
+## 10. Order of Factor Replacement and Handling Existing Sessions
 
-Có hai đối tượng khác nhau: **authenticator mới đang chờ kích hoạt** và **authenticator/phiên hiện có**.
+Two distinct targets exist: the **pending new authenticator** and **existing authenticators/sessions**.
 
-### Nếu người dùng còn một yếu tố tin cậy
+### If the User Retains One Trusted Factor
 
-Người dùng có thể hoàn tất **step-up** bằng yếu tố còn lại, thêm credential mới, kiểm thử và thu hồi thiết bị cũ theo quy trình. Không phải lúc nào cũng cần hold dài, nhưng hành động thêm/xóa yếu tố vẫn cần audit và thông báo.
+The user can complete **step-up** via the remaining factor, add a new credential, test it, and revoke the old device per workflow. Long holds are not always needed, yet factor additions/removals still require audits and alerts.
 
-### Nếu mất toàn bộ yếu tố
+### If All Factors Are Lost
 
-Việc chứng minh danh tính thông qua recovery có thể không đạt cùng assurance với authenticator cũ. Có thể phải sử dụng **hold, kiểm tra độc lập, phê duyệt bổ sung hoặc đăng ký credential mới từ phiên giới hạn quyền**, tùy yêu cầu của tài khoản.
+Verifying identity through recovery may not reach the assurance of old authenticators. **Holds, independent checks, extra approvals, or enrolling new credentials from restricted sessions** may be required depending on account rules.
 
-### Nếu nghi thiết bị hoặc session đã bị chiếm
+### If Device or Session Compromise Is Suspected
 
-- Đánh giá **thu hồi authenticator bị nghi lộ** và hủy các recovery requests đáng ngờ.
-- Xem xét **session cookie, refresh token, access token** hiện có; đổi mật khẩu/đổi yếu tố không nhất thiết vô hiệu hóa mọi phiên đã được cấp.
-- Với token không thể thu hồi ngay, áp dụng giới hạn thời hạn, kiểm tra trạng thái tại tài nguyên và các biện pháp ứng phó đã được thiết kế.
-- Thông báo cho chủ tài khoản về **credential mới được kích hoạt, credential cũ bị thu hồi** qua kênh tin cậy.
+- Evaluate **revoking suspected exposed authenticators** and cancel suspicious recovery requests.
+- Inspect existing **session cookies, refresh tokens, access tokens**; password/factor swaps do not inherently invalidate issued sessions.
+- For tokens unrevocable immediately, enforce short lifetimes, resource-side state checks, and designed incident controls.
+- Notify the owner regarding **activated new credentials and revoked old credentials** over trusted channels.
 
-**Không tự vô hiệu tất cả yếu tố cũ ngay khi bất kỳ ai tạo yêu cầu khôi phục** nếu điều đó cho phép kẻ ngoài gây khóa tài khoản hàng loạt. Quy tắc thu hồi phụ thuộc chứng cứ, trạng thái và quyền xác minh của người yêu cầu.
+**Never automatically wipe all old factors the instant anyone initiates recovery** if outsiders could abuse that for mass account lockouts. Revocation rules depend on evidence, state, and requester verification authority.
 
-## 11. Kẻ tấn công có thể đi vòng những lớp bảo vệ nào?
+## 11. How Can Attackers Bypass These Control Layers?
 
-| Đường tấn công | Sai lầm thiết kế | Biện pháp |
+| Attack vector | Design mistake | Mitigation |
 | --- | --- | --- |
-| **Chiếm email chính** | Khôi phục bằng email và chỉ cảnh báo về cùng email đó. | Kênh đã xác minh độc lập, kiểm thêm quyền recovery. |
-| **SIM swap** | SMS là đường khôi phục duy nhất cho tài khoản đặc quyền. | Phương thức recovery mạnh hơn, phát hiện thay số và quy trình kiểm tra độc lập. |
-| **Thay contact trước recovery** | Contact mới được dùng ngay làm kênh cảnh báo. | Phân biệt contact cũ đã tin cậy và contact mới đang chờ; trì hoãn/kiểm tra thay đổi contact. |
-| **Helpdesk social engineering** | Nhân viên hỗ trợ có thể bỏ MFA, bỏ hold mà không kiểm chứng. | Quyền tối thiểu, quy trình xác minh danh tính, phê duyệt thứ hai khi cần, audit. |
-| **Thông báo giả mạo** | Email bảo người dùng nhập OTP để “ngăn thay đổi”. | Hướng dẫn tự mở ứng dụng/trang chính thức, không chia sẻ mã. |
-| **Lợi dụng nút “Không phải tôi”** | Một kẻ không xác thực có thể khóa mọi yêu cầu vô hạn. | Rate limit, xác minh phản đối, hold có kiểm soát và quy trình tranh chấp. |
-| **Race giữa hủy và kích hoạt** | Hai node cùng chấp nhận trạng thái cũ. | Chuyển trạng thái nguyên tử, kiểm lại hold/risk/expiry tại commit. |
-| **Gửi lại request sau khi hết hạn** | Retry tự gia hạn thời gian chờ hoặc hồi sinh giao dịch. | TTL cố định có kiểm soát, transaction ID và trạng thái server. |
-| **Đường fallback** | Khi gửi thông báo lỗi thì bỏ hold hoặc dùng OTP yếu. | Fail closed với thay đổi rủi ro cao, kiểm kênh khác hoặc rà soát. |
-| **Đánh cắp session trước recovery** | Hold áp cho đăng nhập mới nhưng session cũ vẫn thay credential tùy ý. | Step-up và policy cho mọi đường thay đổi bảo mật. |
+| **Primary email takeover** | Email-based recovery alerting only that same email. | Pre-verified independent channels, extra recovery checks. |
+| **SIM swap** | SMS as sole recovery path for privileged accounts. | Stronger recovery methods, number-change detection, independent verification. |
+| **Swapping contact pre-recovery** | New contact immediately serves as alert channel. | Separate trusted old contacts from pending new ones; delay/verify contact edits. |
+| **Helpdesk social engineering** | Staff can bypass MFA/holds without verification. | Least privilege, identity checks, second approver when needed, audit. |
+| **Spoofed alerts** | Emails telling users to enter OTPs to “stop a change.” | Guide opening official apps/sites directly, never share codes. |
+| **Abusing “Not me” button** | Unauthenticated actor locks every request endlessly. | Rate limits, verified disputes, bounded holds, dispute resolution. |
+| **Cancel vs. activate race** | Two nodes accept stale state concurrently. | Atomic transitions, re-check hold/risk/expiry at commit. |
+| **Resending expired requests** | Retries auto-extend holds or revive transactions. | Fixed policy TTL, transaction IDs, server state. |
+| **Fallback bypass** | Alert delivery failure drops holds or uses weak OTP. | Fail closed on high-risk edits, try alternate channel or review. |
+| **Session theft pre-recovery** | Hold applies to new logins while old sessions freely edit credentials. | Step-up and policy enforcement across all security-edit endpoints. |
 
-### Trường hợp người dùng không còn kênh cảnh báo nào
+### When the User Has No Alert Channels Left
 
-Đây là trường hợp vận hành khó, không thể “giải quyết” bằng cách gửi thông báo tới một contact chưa chứng minh. Tổ chức cần **đường khôi phục thay thế đã thiết kế trước**: mã dự phòng còn hợp lệ, authenticator dự phòng, xác minh danh tính phù hợp mức rủi ro hoặc quy trình hỗ trợ được phê duyệt. Có thể cần trì hoãn hoặc phê duyệt bổ sung; không được giả định rằng **không gửi được cảnh báo thì cứ kích hoạt**.
+This is a difficult operational edge case, never “solved” by alerting an unverified contact. Organizations need **pre-designed alternative recovery paths**: valid backup codes, backup authenticators, risk-aligned identity verification, or approved support workflows. Delays or extra approvals may apply; never assume **unable to alert means go ahead and activate**.
 
-## 12. Thiết kế kỹ thuật: trạng thái và phép kiểm cuối cùng
+## 12. Technical Design: State and Final Verification Checks
 
-Ví dụ bản ghi request recovery ở mức logic:
+Logical recovery request record example:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| `recovery_id` | ID khó đoán cho một lần yêu cầu. |
-| `account_id` | Tài khoản cố định ở server. |
-| `purpose` | Ví dụ `REPLACE_MFA`; không được đổi thành cấp quyền quản trị. |
-| `requested_credential_id` | Credential mới ở trạng thái pending. |
-| `proof_context` | Kết quả xác minh quyền recovery đã kiểm chứng, không lưu bí mật thô. |
-| `notice_channels_snapshot` | Các kênh đã đáng tin trước request, theo chính sách dữ liệu tối thiểu. |
-| `created_at`, `hold_until`, `expires_at` | Thời điểm do server kiểm soát. |
-| `notice_status` | Trạng thái gửi thông báo và lỗi cần xử lý. |
-| `status`, `version` | Trạng thái có kiểm soát đồng thời. |
-| `risk_flags`, `dispute_status` | Những tín hiệu chặn hoặc đòi rà soát bổ sung. |
-| `approval_record` | Thông tin phê duyệt khi chính sách yêu cầu. |
+| `recovery_id` | Unpredictable ID for a single request. |
+| `account_id` | Server-fixed account identifier. |
+| `purpose` | E.g., `REPLACE_MFA`; cannot mutate into granting admin access. |
+| `requested_credential_id` | New credential in pending state. |
+| `proof_context` | Verified recovery authority result, storing no raw secrets. |
+| `notice_channels_snapshot` | Channels trusted prior to request, under data-minimization policy. |
+| `created_at`, `hold_until`, `expires_at` | Server-controlled timestamps. |
+| `notice_status` | Delivery state and failures requiring handling. |
+| `status`, `version` | State with concurrency control. |
+| `risk_flags`, `dispute_status` | Signals blocking or demanding extra review. |
+| `approval_record` | Approval details when policy requires. |
 
-**Không nên lưu bản rõ mã khôi phục, mật khẩu hoặc OTP** trong `proof_context`. Có thể lưu thông tin dạng “đã kiểm bằng phương pháp nào, khi nào, ai kiểm, đạt mức chính sách nào” phục vụ audit.
+**Never store plaintext recovery codes, passwords, or OTPs** in `proof_context`. Store audit info like “verified via which method, when, by whom, meeting which policy level.”
 
-### Pseudocode độc lập ngôn ngữ
+### Language-Agnostic Pseudocode
 
 ```text
 request_recovery(account, requester, purpose):
@@ -366,7 +366,7 @@ report_unauthorized_recovery(recovery_id, reporter_context):
 
 
 finalize_recovery(recovery_id, verified_context):
-    # Khoá/transaction nhất quán xuyên suốt kiểm tra và cập nhật
+    # Consistent locking/transaction across checks and updates
     begin_consistent_transaction()
     rec = lock_and_read_recovery(recovery_id)
     account = lock_and_read_account(rec.account_id)
@@ -389,168 +389,168 @@ finalize_recovery(recovery_id, verified_context):
     return RECOVERY_COMPLETED_WITHOUT_AUTOMATIC_FULL_SESSION
 ```
 
-**Đây là mô hình bảo mật, không phải code triển khai.** Khi triển khai thực tế phải giải quyết giao dịch dữ liệu, tính nhất quán giữa recovery store và credential registry, lỗi mạng, thông báo qua hàng đợi, phê duyệt thủ công và việc phát hành phiên riêng. `ensure_required_notifications_dispatched` cần quy tắc lỗi rõ ràng: nếu không thể xác minh việc gửi theo mức chính sách, **không được âm thầm bỏ bước bảo vệ**.
+**This is a security model, not implementation code.** Production implementations must solve data transactions, consistency between recovery store and credential registry, network errors, queued alerts, manual approvals, and separate session issuance. `ensure_required_notifications_dispatched` needs explicit error rules: if policy-level dispatch cannot be confirmed, **never silently skip the protection**.
 
-### Đồng thời: Cancel và Activate đến cùng lúc
+### Concurrency: Cancel and Activate Arrive Simultaneously
 
-Giả sử một node nhận báo “Không phải tôi” và chuyển request sang `ON_HOLD`, trong khi node khác định kích hoạt credential sau thời gian chờ.
+Suppose one node receives “Not me” and shifts the request to `ON_HOLD`, while another node tries activating the credential post-hold.
 
 ```text
-Trước khi thao tác:
+Before operation:
   recovery.status = WAITING
   recovery.version = 8
 
-Node A: báo trái phép
+Node A: unauthorized report
   CAS WAITING/version=8 -> ON_HOLD/version=9
 
-Node B: kích hoạt sau hold
-  Chỉ được commit nếu vẫn WAITING/version=8 và mọi policy đạt
+Node B: post-hold activation
+  Only commits if still WAITING/version=8 and all policies pass
 
-Kết quả: tối đa một thao tác trạng thái thắng.
-Nếu A thắng, B không được kích hoạt credential.
-Nếu B đã commit trước A, cần xử lý hậu sự cố và revoke
-credential/phiên phù hợp; không giả vờ rằng Cancel đã hoàn tác.
+Result: at most one state operation wins.
+If A wins, B cannot activate the credential.
+If B committed before A, trigger post-incident handling and revoke
+appropriate credentials/sessions; never pretend Cancel rolled it back.
 ```
 
-Quan trọng là **tính nguyên tử giữa kiểm tra trạng thái và kích hoạt credential**. Nếu recovery service đã chuyển `COMPLETED` nhưng credential registry vẫn cho phép một luồng khác kích hoạt bằng transaction cũ, lỗi race chưa được giải quyết.
+Crucial is **atomicity between state checking and credential activation**. If the recovery service flips to `COMPLETED` while the credential registry lets another thread activate using a stale transaction, the race persists.
 
-## 13. Bảo vệ người dùng hợp lệ và khả năng tiếp cận
+## 13. Protecting Legitimate Users and Accessibility
 
-Thời gian chờ giúp phát hiện gian lận nhưng cũng gây trì hoãn cho người đang cần truy cập. Một chính sách quá cứng có thể khiến chủ tài khoản bị khóa lâu, còn kẻ tấn công lạm dụng yêu cầu recovery để gây **DoS**.
+Waiting periods help catch fraud yet delay users needing access. Overly rigid rules trap real owners in long lockouts, while attackers abuse recovery requests for **DoS**.
 
-Các biện pháp cân bằng:
+Balancing measures:
 
-- **Phân tầng rủi ro:** thay một thiết bị khi còn khóa dự phòng mạnh khác với mất toàn bộ yếu tố của tài khoản quản trị.
-- **Đường dự phòng đủ mạnh:** có recovery code dùng một lần, authenticator dự phòng hoặc quy trình identity verification phù hợp để giảm lệ thuộc vào một thiết bị.
-- **Thông tin minh bạch:** hiển thị trạng thái, thời gian dự kiến theo chính sách, việc còn cần xác minh gì và các kênh hỗ trợ chính thức.
-- **Hỗ trợ tiếp cận:** không bắt buộc chỉ có smartphone/SMS/sinh trắc nếu tồn tại lựa chọn phù hợp bảo mật và khả năng của người dùng.
-- **Không tạo hold vô tận bằng request trùng:** giới hạn tần suất, chống enumeration và quản lý đúng một request còn hiệu lực theo phạm vi.
-- **Ngoại lệ có quản trị:** nếu cần xử lý khẩn cấp, sử dụng phê duyệt có trách nhiệm, đủ bằng chứng, quyền hạn chế và audit, không “tắt MFA tạm” cho mọi người.
+- **Tier by risk:** replacing one device while holding a strong backup key differs from losing all admin factors.
+- **Strong backup paths:** single-use recovery codes, backup authenticators, or suitable identity verification curb dependence on one device.
+- **Transparent info:** display status, policy-expected timelines, remaining checks, and official support paths.
+- **Accessibility support:** avoid mandating smartphones/SMS/biometrics alone when secure, user-compatible options exist.
+- **Prevent endless holds via duplicate requests:** rate limit, stop enumeration, and keep at most one active request per scope.
+- **Governed exceptions:** urgent overrides require accountable approval, adequate proof, restricted rights, and audit—never “temporarily turn off MFA” globally.
 
-**Quyền được hỗ trợ không đồng nghĩa phải giảm mức xác minh**. Mục tiêu là cung cấp các đường recovery có tính khả thi và mức bảo vệ tương xứng, được chuẩn bị trước sự cố.
+**Right to support does not mean lowering verification standards.** Aim for feasible recovery paths with commensurate protections, prepared before incidents.
 
-## 14. Ví dụ phân tích ba tình huống
+## 14. Three Case Studies
 
-### Tình huống A — Email chính bị chiếm, kẻ tấn công đòi thay passkey
+### Case A — Primary Email Hijacked, Attacker Demands Passkey Swap
 
-**Bối cảnh:** kẻ tấn công có quyền truy cập email chính và gửi yêu cầu reset MFA. Tài khoản có một điện thoại đang đăng ký passkey và một kênh thông báo bảo mật khác được xác minh từ trước.
+**Context:** Attacker accesses primary email and submits an MFA reset. Account holds a passkey phone and a pre-verified secondary security alert channel.
 
-**Thiết kế cần có:**
+**Required design:**
 
-1. Recovery không được tự thành công chỉ vì người yêu cầu đọc được email chính.
-2. Gửi cảnh báo qua **kênh độc lập trước đó** nếu còn đáng tin.
-3. Đặt yêu cầu ở trạng thái pending/hold theo rủi ro, chưa kích hoạt passkey mới.
-4. Khi chủ tài khoản báo không thực hiện, dừng yêu cầu và kiểm tra phiên, contact và credential.
-5. Nếu không thể xác minh danh tính người yêu cầu, **không cho thay MFA**, dù đã hết thời gian chờ.
+1. Recovery cannot succeed merely because the requester reads primary email.
+2. Alert the **prior independent channel** while still trusted.
+3. Place the request in pending/hold per risk, keeping the new passkey inactive.
+4. When the owner reports unauthorized activity, halt the request and inspect sessions, contacts, and credentials.
+5. Without verifying the requester's identity, **refuse MFA swap** even after hold expiry.
 
-**Bài học:** hold và thông báo có ích khi **độc lập với nguồn rủi ro**, không thể chữa một đường xác minh khôi phục sai từ đầu.
+**Lesson:** holds and alerts work when **independent of the risk source**; they cannot fix an inherently broken recovery verification path.
 
-### Tình huống B — Người dùng mất toàn bộ thiết bị, không nhận được thông báo cũ
+### Case B — User Lost All Devices, Cannot Receive Old Alerts
 
-**Bối cảnh:** người dùng thực sự mất điện thoại, không có authenticator dự phòng; email phụ trước đây không còn truy cập được.
+**Context:** User genuinely lost their phone, lacks backups, and old secondary email is inaccessible.
 
-**Cách xử lý:** không cố gửi vào contact mới do chính yêu cầu khôi phục vừa nhập rồi coi đó là kênh độc lập. Chuyển sang quy trình recovery được phê duyệt: xác minh danh tính phù hợp, có thể cần phê duyệt bổ sung/hold theo chính sách; ghi audit và cấp quyền giới hạn cho đến khi authenticator mới được đăng ký an toàn.
+**Handling:** Do not send alerts to a newly entered contact from the same recovery form and treat it as independent. Route to an approved recovery process: commensurate identity proofing, potential extra approvals/holds per policy; audit and restrict privileges until the new authenticator safely enrolls.
 
-**Bài học:** thiếu kênh cảnh báo không nên là lý do **fail open**, nhưng dịch vụ cần có một con đường hỗ trợ có trách nhiệm để người dùng hợp lệ không bị mất quyền vĩnh viễn.
+**Lesson:** missing alert channels must not cause **fail-open** behavior, yet services need responsible support paths so legitimate users are not locked out forever.
 
-### Tình huống C — Chủ tài khoản bấm “Không phải tôi” sát thời điểm kích hoạt
+### Case C — Owner Clicks “Not Me” Right Near Activation
 
-**Bối cảnh:** khoảng chờ kết thúc lúc 10:00; tại 09:59:59, người dùng gửi yêu cầu ngăn thay đổi. Đồng thời, một worker chạy hoàn tất recovery.
+**Context:** Hold ends at 10:00; at 09:59:59, user submits a block request. Concurrently, a worker runs finalization.
 
-**Yêu cầu kỹ thuật:** cả hai phải gặp **một nguồn trạng thái có thẩm quyền** và cập nhật nguyên tử. Nếu phản đối được ghi nhận trước commit, **không kích hoạt**. Nếu credential đã được kích hoạt trước khi phản đối được xử lý, phải đưa yêu cầu sang **ứng phó sự cố**, đánh giá revoke credential/phiên và bảo vệ chủ tài khoản; không nói “đã hủy thành công” khi thay đổi đã có hiệu lực.
+**Technical requirement:** both must meet at an **authoritative state store** with atomic updates. If the objection records before commit, **do not activate**. If the credential already activated prior to processing the objection, shift to **incident response**, evaluate credential/session revocation, and protect the owner; never claim “successfully cancelled” after activation took effect.
 
-**Bài học:** khả năng ngăn thay đổi chỉ thật sự có ý nghĩa nếu được kết nối với **điểm quyết định cuối cùng** và có quy trình xử lý sự cố khi phát hiện muộn.
+**Lesson:** blocking capability only matters if wired to the **final decision gate** and paired with post-activation incident response.
 
-## 15. Ma trận kiểm thử
+## 15. Test Matrix
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected result |
 | --- | --- |
-| Người yêu cầu có recovery proof không đủ mạnh | Không được cho tiếp tục chỉ nhờ thời gian chờ. |
-| Yêu cầu mới tạo nhưng chưa xác minh quyền | Không kích hoạt hoặc dùng credential pending. |
-| Chủ tài khoản còn authenticator dự phòng mạnh | Có thể dùng đường thay thế an toàn theo chính sách, không nhất thiết hold dài. |
-| Mất toàn bộ yếu tố của tài khoản đặc quyền | Áp quy trình recovery mức cao, phê duyệt/hold khi chính sách yêu cầu. |
-| Chưa gửi được thông báo bắt buộc | Không tự coi thông báo đã đạt yêu cầu, không fail open. |
-| Thông báo chỉ đi đến contact vừa nhập lúc recovery | Không được coi đó là kênh độc lập. |
-| Địa chỉ thông báo chính nằm trong email đang nghi bị chiếm | Kênh ấy không được coi là kiểm soát độc lập đủ cho tình huống. |
-| Người dùng không nhận hoặc không đọc thông báo | Không suy ra người dùng đồng ý; vẫn cần hoàn tất đủ policy. |
-| Hold kết thúc, recovery chưa đủ chứng cứ | Không kích hoạt. |
-| Hold kết thúc, request đang `ON_HOLD` | Không kích hoạt. |
-| Request hết hạn trước khi hold kết thúc | Từ chối hoàn tất và áp quy trình yêu cầu mới. |
-| Refresh trang/retry request recovery | Không tự gia hạn hold hoặc tạo vô hạn giao dịch mới. |
-| Request bị hủy, sau đó callback cũ đến | Không hồi sinh hoặc kích hoạt credential. |
-| Hai worker hoàn tất cùng một request | Tối đa một lần tiêu thụ và một credential active theo policy. |
-| Hủy và kích hoạt đồng thời | Một chuyển trạng thái thắng; trạng thái và credential luôn nhất quán. |
-| Click “Không phải tôi” không xác thực nhiều lần | Có rate limit và xử lý tín hiệu rủi ro, không khóa tài khoản vĩnh viễn do DoS. |
-| Chủ tài khoản xác thực bằng thiết bị còn tin cậy để hủy | Yêu cầu được hủy và không thể hoàn tất sau đó. |
-| Kẻ tấn công đổi email rồi yêu cầu recovery | Kiểm liên hệ cũ và rủi ro thay contact, không chỉ tin contact mới. |
-| Recovery thành công nhưng session cũ đáng ngờ vẫn sống | Áp chính sách thu hồi/đánh giá session và token liên quan. |
-| Credential mới bị kích hoạt nhưng sau đó báo gian lận | Có thể revoke credential, hạn chế phiên, điều tra và hỗ trợ chủ tài khoản. |
-| Email cảnh báo chứa seed/OTP/recovery token | Bị coi là lỗi bảo vệ dữ liệu; nội dung cần tối thiểu hóa. |
-| Tài khoản chưa từng đăng ký kênh thông báo phụ | Có đường recovery thay thế được kiểm soát, không giả vờ có kênh độc lập. |
-| Recovery request từ một tài khoản gửi tới tài khoản khác | Kiểm account binding, không cho thay credential của người khác. |
-| Đổi mục đích `REPLACE_MFA` thành `GRANT_ADMIN` | Từ chối purpose mismatch. |
-| Đồng hồ client bị chỉnh sai | Không làm đổi hold/deadline do server quản lý. |
-| Credential active khi đang ở trạng thái `WAITING` | Bị phát hiện là lỗi nghiêm trọng; verifier không cho dùng credential pending. |
+| Requester lacks sufficiently strong recovery proof | Cannot proceed merely by waiting out the hold. |
+| Newly created request without verified rights | Cannot activate or use pending credentials. |
+| Owner holds strong backup authenticator | Can use safe policy replacement path without necessarily waiting long. |
+| All factors lost on privileged account | Applies high-tier recovery, approvals/holds per policy. |
+| Mandatory alert fails to send | Never assumes alert criteria met, never fails open. |
+| Alert goes only to contact typed during recovery | Not treated as an independent channel. |
+| Primary alert address sits in suspected hijacked email | Channel not trusted as sufficient independent control for scenario. |
+| User never received or read alert | Never infers consent; full policy still required. |
+| Hold ended, recovery lacks evidence | Does not activate. |
+| Hold ended, request is `ON_HOLD` | Does not activate. |
+| Request expires before hold finishes | Refuses completion and enforces new request flow. |
+| Page refresh / retry recovery request | Does not auto-extend holds or spawn endless new transactions. |
+| Cancelled request receives stale callback | Never resurrects or activates credential. |
+| Two workers finalize same request | At most one consumption and one active credential per policy. |
+| Concurrent cancel and activate | One state transition wins; state and credential stay consistent. |
+| Repeated unauthenticated “Not me” clicks | Rate limited with risk handling, no permanent DoS lockout. |
+| Owner authenticates with trusted device to cancel | Request cancelled and cannot complete afterward. |
+| Attacker swaps email then requests recovery | Checks old contacts and contact-swap risk, not trusting new contact alone. |
+| Recovery succeeds while suspicious old session lives | Applies revocation/review policy to related sessions and tokens. |
+| New credential activated yet later reported fraudulent | Supports revoking credential, restricting sessions, investigating, and assisting owner. |
+| Alert email holds seed/OTP/recovery token | Treated as data-protection bug; content minimized. |
+| Account never registered secondary alert channel | Controlled alternate recovery exists without faking independence. |
+| Recovery request from one account targets another | Account binding blocks altering another user's credentials. |
+| Changing purpose `REPLACE_MFA` to `GRANT_ADMIN` | Rejects purpose mismatch. |
+| Client clock tampered | Does not alter server-managed holds/deadlines. |
+| Credential active while status is `WAITING` | Flagged as critical bug; verifier blocks pending credentials. |
 
-Các trường hợp này nên được thực hiện trong **môi trường thử nghiệm và với tài khoản/thiết bị được cấp quyền**. Đánh giá không chỉ màn hình thông báo mà cả **recovery state, credential registry, session và audit log** sau mỗi tình huống.
+Execute tests in **test environments with authorized accounts/devices**. Inspect not just alert screens, but also **recovery state, credential registry, sessions, and audit logs** after each run.
 
-## 16. Audit và chỉ số vận hành
+## 16. Audits and Operational Metrics
 
-### Sự kiện nên ghi
+### Events to Log
 
-- Tạo yêu cầu recovery: tài khoản, mục đích, thời điểm, mã giao dịch và nguồn ngữ cảnh tối thiểu.
-- Kết quả xác minh quyền khôi phục: phương pháp/assurance đã dùng, actor hoặc người phê duyệt khi có.
-- Chọn kênh thông báo: loại kênh, trạng thái gửi; tránh lưu contact đầy đủ nếu không cần.
-- Bắt đầu/kết thúc hold, lý do tạm giữ, sự kiện “Không phải tôi”.
-- Chuyển trạng thái recovery, kích hoạt/thu hồi authenticator và các phiên có liên quan.
-- Lỗi gửi thông báo, lỗi commit hoặc race conflict cần điều tra.
+- Recovery request creation: account, purpose, timestamp, transaction ID, and minimal context source.
+- Recovery authority check outcome: method/assurance used, actor or approver if present.
+- Notification channel selection: channel type, delivery status; avoid storing full contacts unnecessarily.
+- Hold start/end, hold reason, “Not me” events.
+- Recovery state transitions, authenticator activation/revocation, and related sessions.
+- Alert delivery errors, commit failures, or race conflicts needing investigation.
 
-**Không ghi** mật khẩu, OTP, TOTP seed, private key, recovery code, token phiên, liên kết bearer còn hiệu lực hoặc dữ liệu sinh trắc thô.
+**Never log** passwords, OTPs, TOTP seeds, private keys, recovery codes, session tokens, live bearer links, or raw biometrics.
 
-### Các chỉ số hữu ích
+### Useful Metrics
 
-| Chỉ số | Câu hỏi trả lời |
+| Metric | Question answered |
 | --- | --- |
-| Số yêu cầu recovery theo phương thức và nhóm rủi ro | Đâu là đường khôi phục được sử dụng nhiều nhất? |
-| Tỷ lệ recovery bị chặn do thiếu bằng chứng | Chính sách xác minh có đang hoạt động? |
-| Tỷ lệ thông báo gửi được qua kênh độc lập | Chủ tài khoản có cơ hội phát hiện hợp lý không? |
-| Số yêu cầu bị báo “Không phải tôi” | Có dấu hiệu bị lạm dụng hoặc người dùng nhầm quy trình không? |
-| Thời gian từ thông báo đến phản đối | Khoảng chờ hiện tại có đủ giá trị để người dùng phản ứng không? |
-| Tỷ lệ recovery bị hold và được rà soát | Có quá nhiều false positive hoặc điểm nghẽn hỗ trợ không? |
-| Số thay đổi bị phát hiện trái phép sau khi hoàn tất | Kiểm soát đang bỏ sót điều gì? |
-| Tỷ lệ tài khoản hợp lệ bị khóa oan | Thời gian chờ/quy trình phản đối có bị lạm dụng để gây DoS không? |
+| Recovery requests by method and risk tier | Which recovery paths see highest use? |
+| Rate of recovery blocked for lacking proof | Is verification policy working? |
+| Rate of alerts delivered via independent channels | Do owners have a fair chance to detect? |
+| Requests flagged “Not me” | Signs of abuse or user workflow confusion? |
+| Time from alert to dispute | Is the current hold window long enough for users to react? |
+| Rate of held and reviewed recoveries | Excessive false positives or support bottlenecks? |
+| Unauthorized changes detected post-completion | What are controls missing? |
+| Rate of wrongful lockouts of legitimate accounts | Are holds/disputes abused for DoS? |
 
-Đo hiệu quả bằng **số vụ chiếm quyền được ngăn, tốc độ phản ứng và tác động tới người dùng hợp lệ**, không chỉ bằng số email đã gửi hoặc số giờ người dùng phải chờ.
+Measure effectiveness by **prevented takeovers, response speed, and legitimate user impact**, not just emails sent or hours waited.
 
-## 17. Checklist thiết kế khôi phục an toàn
+## 17. Secure Recovery Design Checklist
 
-- [ ] Đã xác định **những quyền và tài sản** mà một yêu cầu recovery có thể khôi phục.
-- [ ] Xác minh quyền recovery là bước **bắt buộc**, không được thay bằng việc chờ đủ giờ.
-- [ ] Có phân tầng rủi ro: thay một yếu tố khi còn backup khác với mất toàn bộ yếu tố.
-- [ ] Thời gian chờ được định nghĩa theo **mốc server tin cậy** và policy, không theo đồng hồ client.
-- [ ] `hold_until` và `expires_at` được phân biệt; hết hold không tự kích hoạt credential.
-- [ ] Kênh cảnh báo đã được **xác minh trước request** và được đánh giá độc lập với đường recovery bị nghi chiếm.
-- [ ] Có phương án khi email/điện thoại cũ không truy cập được hoặc gửi thông báo thất bại.
-- [ ] Thông báo nêu hành động, tài khoản/dịch vụ, thời điểm và đường báo cáo chính thức.
-- [ ] Không đưa secret, OTP, token phiên hoặc bearer recovery link có quyền cao vào thông báo/log.
-- [ ] Người dùng có thể báo “Không phải tôi” qua một đường rõ ràng, được thực thi tại server.
-- [ ] Hành động tạm giữ có giới hạn và chống DoS; hủy/tác động lớn có xác minh phù hợp.
-- [ ] Credential mới giữ **pending** trong thời gian chờ và chỉ active sau kiểm tra cuối.
-- [ ] Kiểm tra account, purpose, policy, mức xác minh, trạng thái tranh chấp và thông báo ngay tại thời điểm commit.
-- [ ] Chuyển trạng thái/kích hoạt credential nhất quán và **chống replay/race**.
-- [ ] Request đã hủy, hết hạn, từ chối không thể hồi sinh bằng retry hoặc callback đến muộn.
-- [ ] Có quy trình ứng phó nếu chủ tài khoản phát hiện thay đổi **sau khi đã kích hoạt**.
-- [ ] Đăng ký/thay/thu hồi authenticator có audit và thông báo độc lập.
-- [ ] Recovery session có quyền hạn chế, không tự là phiên đăng nhập đầy đủ.
-- [ ] Đã xem xét session/token còn sống sau thay đổi credential.
-- [ ] Nhân viên hỗ trợ có quyền tối thiểu, phê duyệt rõ và được đào tạo chống social engineering.
-- [ ] Có recovery dự phòng phù hợp khả năng tiếp cận, không phụ thuộc bắt buộc vào smartphone/sinh trắc.
-- [ ] Đã kiểm thử tình huống mất toàn bộ yếu tố, email bị chiếm, đổi contact, lỗi gửi cảnh báo, hủy sát thời điểm kích hoạt và nhiều request song song.
-- [ ] Có chỉ số về gian lận, khóa oan, thời gian xử lý và khả năng nhận được thông báo.
+- [ ] Defined **which privileges and assets** a recovery request can restore.
+- [ ] Verifying recovery rights is **mandatory**, never replaced by waiting out a clock.
+- [ ] Risk tiering exists: swapping one factor with backup differs from losing all factors.
+- [ ] Waiting periods rely on **trusted server clocks** and policy, never client clocks.
+- [ ] `hold_until` and `expires_at` separated; hold expiry never auto-activates credentials.
+- [ ] Alert channels were **verified pre-request** and evaluated independently of suspected hijacked recovery paths.
+- [ ] Fallbacks exist when old email/phone is unreachable or alert delivery fails.
+- [ ] Notifications specify action, account/service, timestamp, and official reporting path.
+- [ ] Never place secrets, OTPs, session tokens, or high-privilege bearer recovery links in alerts/logs.
+- [ ] Users can report “Not me” via a clear server-enforced path.
+- [ ] Hold actions are rate-limited against DoS; cancellations/major impacts appropriately verified.
+- [ ] New credentials stay **pending** during holds and activate only after final checks.
+- [ ] Re-verify account, purpose, policy, verification level, dispute state, and alerts at commit time.
+- [ ] State transitions/credential activations are consistent and **replay/race-safe**.
+- [ ] Cancelled, expired, or rejected requests cannot resurrect via retries or late callbacks.
+- [ ] Response workflow handles cases where owners detect changes **post-activation**.
+- [ ] Authenticator registration/replacement/revocation emits audits and independent alerts.
+- [ ] Recovery sessions hold restricted privileges, never full login sessions.
+- [ ] Existing sessions/tokens reviewed post-credential change.
+- [ ] Support staff hold least privilege, clear approvals, and anti-social-engineering training.
+- [ ] Accessible backup recovery exists without forcing smartphones/biometrics.
+- [ ] Tested loss of all factors, compromised email, contact swaps, alert failures, near-activation cancels, and concurrent requests.
+- [ ] Track metrics on fraud, wrongful lockouts, resolution times, and alert reachability.
 
-**Kết luận:** Trong khôi phục MFA, **thời gian chờ tạo cơ hội phản ứng**, **thông báo độc lập giúp chủ tài khoản phát hiện yêu cầu lạ**, còn **khả năng ngăn thay đổi buộc hệ thống phải dừng hoặc rà soát trước khi cấp quyền xác thực mới**. Cả ba chỉ có hiệu lực nếu được gắn với một giao dịch recovery có kiểm tra danh tính, trạng thái server, giới hạn thời gian, chống race và audit. Một yêu cầu không đủ bằng chứng không trở thành an toàn nhờ hết giờ; một cảnh báo gửi vào kênh đã bị chiếm không phải độc lập; và một nút “Không phải tôi” không có tác động đến việc kích hoạt credential chỉ là hình thức. Thiết kế recovery tốt bảo vệ cả **tài khoản khỏi kẻ mạo danh** lẫn **khả năng lấy lại quyền truy cập của người dùng hợp lệ**.
+**Conclusion:** In MFA recovery, **waiting periods buy reaction time**, **independent notifications help owners spot strange requests**, and **blocking capability forces halting or reviewing before issuing new auth rights**. All three work only when bound to a recovery transaction enforcing identity checks, server state, expirations, anti-race protections, and audits. An unverified request never becomes safe simply by running out a timer; an alert sent into a hijacked channel is not independent; and a “Not me” button detached from credential activation is pure theater. Strong recovery protects both **accounts against impersonators** and **legitimate users' ability to regain access**.
 
-### Tài liệu tham khảo
+### References
 
 - [NIST SP 800-63B-4 – Authentication and Authenticator Management (Account Recovery)](https://pages.nist.gov/800-63-4/sp800-63b.html)
 - [OWASP – Multifactor Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html)

@@ -1,103 +1,103 @@
 # Create data
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học này, người học có thể:
+After this lesson, learners will be able to:
 
-- Giải thích **Create data (tạo dữ liệu)** là giai đoạn phát sinh một bản ghi, thuộc tính, sự kiện, file hoặc dữ liệu dẫn xuất mới trong **data lifecycle**, không chỉ là thao tác `HTTP POST` hay `INSERT`.
-- Phân biệt **tạo dữ liệu**, **thu thập dữ liệu**, **nhập từ nguồn ngoài**, **sao chép**, **biến đổi/dẫn xuất**, **cập nhật** và **phục hồi**; hiểu vì sao mọi hành động có thể tạo một asset mới phải được kiểm soát.
-- Xác định trước khi tạo: **mục đích xử lý, dữ liệu tối thiểu, chủ thể có quyền, nguồn gốc, nhãn phân loại, thời điểm bắt đầu retention, nơi lưu, người nhận, bản sao và người chịu trách nhiệm**.
-- Thiết kế form/API/event/data pipeline theo **data minimization, privacy by design và least privilege**, tránh lưu toàn bộ request, full entity, metadata không cần và thông tin người dùng chưa được phê duyệt.
-- Xây dựng **data contract** ở thời điểm tạo: field allowlist, schema/version, validation, provenance, subject/tenant reference, purpose reference, classification label và lifecycle policy reference.
-- Biết xử lý dữ liệu **do người dùng cung cấp, hệ thống tự sinh, đo đạc/telemetry, suy luận/AI, nhập từ đối tác, bản sao và synthetic test data** theo mức độ tin cậy và giới hạn sử dụng khác nhau.
-- Thiết kế ranh giới **authentication, authorization, idempotency, concurrency, validation, encryption và audit** trước khi dữ liệu được ghi vào hệ thống.
-- Liên kết dữ liệu mới với **retention, correction, deletion, backup, logs, queues, cache, export và bên thứ ba**, tránh để một bản sao phát sinh ngoài vòng đời quản trị.
-- Đọc các ví dụ **Mermaid, YAML, JSON, Java/Spring Boot, SQL và transactional outbox**; xây dựng ma trận kiểm thử, risk register, case study và checklist triển khai có thể review.
+- Explain **Create data** as the stage where a new record, attribute, event, file, or derived datum originates in the **data lifecycle**, rather than merely an `HTTP POST` or `INSERT` operation.
+- Distinguish **creating data**, **collecting data**, **ingesting from external sources**, **copying**, **transforming/deriving**, **updating**, and **restoring**; understand why every action capable of creating a new asset must be controlled.
+- Determine before creation: **processing purpose, minimum data, authorized subject, provenance, classification label, retention start time, storage location, recipients, copies, and accountable owner**.
+- Design forms/APIs/events/data pipelines following **data minimization, privacy by design, and least privilege**, avoiding storing entire requests, full entities, unnecessary metadata, and unapproved user information.
+- Build a **data contract** at creation time: field allowlist, schema/version, validation, provenance, subject/tenant reference, purpose reference, classification label, and lifecycle policy reference.
+- Handle **user-supplied, system-generated, telemetry/measurement, inferred/AI, partner-ingested, copied, and synthetic test data** according to different trust levels and usage limits.
+- Design **authentication, authorization, idempotency, concurrency, validation, encryption, and audit** boundaries before data is written into the system.
+- Link new data with **retention, correction, deletion, backup, logs, queues, cache, export, and third parties**, avoiding letting a copy arise outside lifecycle governance.
+- Read **Mermaid, YAML, JSON, Java/Spring Boot, SQL, and transactional outbox** examples; build a test matrix, risk register, case study, and reviewable implementation checklist.
 
-## 1. Create data là gì trong vòng đời dữ liệu?
+## 1. What is Create data in the data lifecycle?
 
-**Create data** là thời điểm một hệ thống hoặc con người **làm xuất hiện một đơn vị dữ liệu mới** hoặc khiến một giá trị mới trở thành một asset có thể được lưu, truy cập, xử lý, đối chiếu hoặc chia sẻ.
+**Create data** is the point at which a system or human **brings a new unit of data into existence** or causes a new value to become an asset that can be stored, accessed, processed, cross-referenced, or shared.
 
-Ví dụ:
+Examples:
 
-- Khách hàng nhập số điện thoại và địa chỉ để tạo đơn.
-- Dịch vụ tạo `shipment_ref` và trạng thái vận đơn.
-- Hệ thống tạo một `payment_attempt` từ hành động thanh toán.
-- Một thiết bị phát sinh sự kiện đo lường hoặc access log.
-- Pipeline tính `delivery_delay_score` từ lịch sử giao vận.
-- BI tạo bảng aggregate theo ngày, hoặc tạo một bản raw export.
-- Một job sao chép production data sang staging.
-- Một mô hình AI phát sinh đánh giá hoặc nhãn rủi ro từ dữ liệu đầu vào.
-- Một API tạo token/pseudonym hoặc bản ánh xạ token–danh tính.
+- A customer enters a phone number and address to create an order.
+- A service generates a `shipment_ref` and waybill status.
+- The system creates a `payment_attempt` from a payment action.
+- A device generates a telemetry event or access log.
+- A pipeline computes `delivery_delay_score` from shipping history.
+- BI creates a daily aggregate table, or creates a raw export.
+- A job copies production data to staging.
+- An AI model produces an evaluation or risk label from input data.
+- An API generates a token/pseudonym or a token-to-identity mapping.
 
-Các hoạt động này không có cùng ý nghĩa nghiệp vụ, nhưng đều có thể dẫn tới **dữ liệu mới cần được phân loại, giới hạn quyền, mục đích và vòng đời**.
+These activities do not have the same business meaning, but all of them can result in **new data that requires classification, access limits, purpose, and lifecycle governance**.
 
-Trong module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**, mục tiêu không phải “tạo càng nhiều dữ liệu càng tốt” mà là **tạo đúng dữ liệu thật sự cần, tại đúng nơi, đúng mục đích, với bằng chứng quản trị đủ dùng ngay từ đầu**.
+In module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**, the goal is not to "create as much data as possible" but to **create the right data that is genuinely needed, in the right place, for the right purpose, with sufficient governance evidence from the very beginning**.
 
-> **Nguyên tắc cốt lõi:** Mỗi field được thu hoặc sinh ra đều tạo khả năng sử dụng, sao chép, lộ và lưu giữ về sau. Cách bảo vệ hiệu quả nhất là **không tạo hoặc không thu dữ liệu không cần ngay từ thời điểm khởi tạo**.
+> **Core Principle:** Every field collected or generated creates future possibilities for use, copying, exposure, and retention. The most effective protection is **not creating or collecting unnecessary data right at initialization time**.
 
-### 1.1. Bản ghi mới không đồng nghĩa dữ liệu cá nhân mới
+### 1.1. A new record does not mean new personal data
 
-Một record `order` có thể chứa:
+An `order` record may contain:
 
-- `order_ref` hệ thống tự sinh;
-- `recipient_phone` do khách cung cấp;
-- `shipping_address` từ tài khoản đã có;
-- `status` từ workflow;
-- `created_at` do hệ thống tạo;
-- `risk_score` hệ thống suy luận sau đó.
+- System-generated `order_ref`;
+- Customer-provided `recipient_phone`;
+- `shipping_address` from an existing account;
+- `status` from a workflow;
+- System-created `created_at`;
+- `risk_score` inferred by the system afterward.
 
-Có thể cùng được lưu trong một row, nhưng mỗi field có **nguồn, thời điểm tạo, purpose, khả năng nhận diện, độ tin cậy và thời hạn cần giữ khác nhau**.
+They may be stored together in one row, yet each field has a **different source, creation time, purpose, identifiability, reliability, and required retention duration**.
 
-Một giá trị `order_ref` ngẫu nhiên có thể trở thành **định danh gián tiếp** nếu có thể nối với tên hoặc địa chỉ. Không tự coi dữ liệu “không nhạy cảm” vì nó là ID thay vì số điện thoại.
+A random `order_ref` value can become an **indirect identifier** if it can be joined with a name or address. Do not automatically treat data as "non-sensitive" just because it is an ID rather than a phone number.
 
-### 1.2. Data creation là điểm bắt đầu, không phải giấy phép giữ vĩnh viễn
+### 1.2. Data creation is the starting point, not a license to keep forever
 
-Khi một object được tạo, chính sách phải biết:
+When an object is created, policy must know:
 
-1. Ai được phép tạo hoặc ra lệnh tạo?
-2. Đơn vị dữ liệu phục vụ mục đích nào?
-3. Nguồn và độ tin cậy của từng field ra sao?
-4. Dữ liệu được phân loại thế nào?
-5. Những vai trò hoặc dịch vụ nào được phép đọc/ghi sau khi tạo?
-6. Những bản copy, event, cache, log, backup nào được phát sinh?
-7. Retention bắt đầu từ **creation time, completion time hay một trigger khác**?
-8. Khi mục đích kết thúc, dữ liệu cần được sửa, giảm, lưu trữ, xóa hoặc giữ theo ngoại lệ nào?
+1. Who is permitted to create or command creation?
+2. Which purpose does the unit of data serve?
+3. What are the source and reliability of each field?
+4. How is the data classified?
+5. Which roles or services are allowed to read/write after creation?
+6. Which copies, events, caches, logs, and backups are generated?
+7. Does retention start from **creation time, completion time, or another trigger**?
+8. When the purpose ends, under what exceptions must the data be corrected, reduced, archived, deleted, or retained?
 
-Không được coi `created_at` là trigger retention cho **mọi asset** nếu chính sách thực tế tính từ ngày giao hàng xong, ngày đóng case hoặc mốc nghiệp vụ khác.
+`created_at` must not be treated as the retention trigger for **all assets** if actual policy calculates from delivery completion date, case closure date, or another business milestone.
 
-## 2. Phân biệt create, collect, ingest, transform, copy và update
+## 2. Distinguishing create, collect, ingest, transform, copy, and update
 
-| Hoạt động | Điều xảy ra | Đơn vị dữ liệu cần xét | Rủi ro chính |
+| Activity | What happens | Data unit to evaluate | Key risk |
 |---|---|---|---|
-| **Create** | Phát sinh đối tượng/thông tin mới | Entity, event, metadata, inference | Tạo dữ liệu thừa hoặc ngoài purpose |
-| **Collect** | Nhận thông tin từ một chủ thể/nguồn | Form input, sensor, user response | Thu quá nhiều hoặc thiếu minh bạch |
-| **Ingest** | Đưa dữ liệu đã tồn tại vào hệ thống | Batch partner, import, CDC, log | Tin nhầm dữ liệu nguồn và sai mục đích |
-| **Transform/derive** | Tính dữ liệu mới từ dữ liệu đã có | Score, aggregate, embedding, token | Mở rộng purpose, tạo thuộc tính nhạy cảm |
-| **Copy/replicate** | Tạo bản biểu diễn/bản sao ở nơi khác | Cache, queue, export, backup | Nhiều bản với retention/quyền khác nhau |
-| **Update/correct** | Sửa thuộc tính đang tồn tại | Phiên bản mới, lịch sử thay đổi | Giữ oldValue không cần hoặc mất provenance |
-| **Restore/replay** | Tái tạo trạng thái từ backup/event | Database, index, snapshots | Hồi sinh dữ liệu đã xóa/thu hồi |
-| **Delete** | Xử lý giảm/loại dữ liệu theo phạm vi | Source và các bản sao | Bỏ sót downstream targets |
+| **Create** | Brings a new object/information into existence | Entity, event, metadata, inference | Creating surplus data or outside purpose |
+| **Collect** | Receives information from a subject/source | Form input, sensor, user response | Collecting too much or lacking transparency |
+| **Ingest** | Brings existing data into the system | Partner batch, import, CDC, log | Blindly trusting source data and wrong purpose |
+| **Transform/derive** | Computes new data from existing data | Score, aggregate, embedding, token | Expanding purpose, creating sensitive attributes |
+| **Copy/replicate** | Creates another representation/copy elsewhere | Cache, queue, export, backup | Multiple copies with differing retention/permissions |
+| **Update/correct** | Modifies an existing attribute | New version, change history | Keeping unnecessary oldValue or losing provenance |
+| **Restore/replay** | Recreates state from backup/event | Database, index, snapshots | Resurrecting deleted/revoked data |
+| **Delete** | Processes reduction/removal of data by scope | Source and copies | Missing downstream targets |
 
-**Một hành động có thể thuộc nhiều nhóm cùng lúc.** Import một file từ đối tác là ingest đối với nguồn, nhưng tạo mới record ở hệ đích. Một bản export là copy, đồng thời tạo một asset file mới có recipient, label, retention và owner riêng.
+**One action can belong to multiple categories simultaneously.** Importing a file from a partner is ingest relative to the source, while creating new records in the target system. An export is a copy, while simultaneously creating a new file asset with its own recipient, label, retention, and owner.
 
-### 2.1. “Dữ liệu mới” và “bản sao mới” đều cần metadata
+### 2.1. "New data" and "new copy" both require metadata
 
-Sao chép bảng khách sang analytics dù không thêm giá trị nào vẫn tạo **nguy cơ truy cập, chia sẻ và retention** mới. Không bỏ qua bước quản trị chỉ vì kỹ thuật nói “đây không phải insert business record”.
+Copying a customer table to analytics without adding any new values still creates **new access, sharing, and retention risks**. Do not skip governance steps just because engineering says "this is not inserting a business record".
 
-### 2.2. Dữ liệu dẫn xuất có thể nhạy cảm hơn đầu vào
+### 2.2. Derived data can be more sensitive than inputs
 
-Một tập sự kiện click riêng lẻ có thể không ghi tên, nhưng mô hình suy luận sở thích, hành vi hoặc thuộc tính liên quan đến cá nhân từ nhiều nguồn có thể tạo **thông tin có tác động lớn hơn** đối với chủ thể.
+An individual set of click events may not record a name, but a model inferring interests, behaviors, or personal attributes from multiple sources can produce **information with greater impact** on the subject.
 
-Không tự thừa kế nhãn `PUBLIC` hoặc `INTERNAL` từ một input mà không đánh giá **khả năng liên kết, mục đích suy luận, mức độ chính xác và tác động**.
+Do not automatically inherit a `PUBLIC` or `INTERNAL` label from an input without evaluating **linkability, inference purpose, accuracy, and impact**.
 
-### 2.3. Bản aggregate không tự là dữ liệu ẩn danh
+### 2.3. Aggregates are not automatically anonymous data
 
-Báo cáo theo vùng/quý có thể an toàn hơn raw events, nhưng nhóm rất nhỏ, bộ lọc chi tiết hoặc kết hợp nhiều bảng có thể làm suy ngược dữ liệu người. Cần review trước khi hạ label hoặc đưa vào vùng chia sẻ rộng.
+A regional/quarterly report may be safer than raw events, but very small groups, detailed filters, or combining multiple tables can allow reverse inference about individuals. Review is needed before downgrading a label or moving into a broad-sharing zone.
 
-## 3. Bản đồ giai đoạn Create data trong data lifecycle
+## 3. Map of the Create data stage in the data lifecycle
 
-Một vòng đời tham khảo:
+A reference lifecycle:
 
 ```mermaid
 flowchart LR
@@ -115,215 +115,215 @@ flowchart LR
     B --> A
 ```
 
-Sơ đồ minh họa **quan hệ quản trị**, không nhất thiết mọi record đều qua tất cả các trạng thái. Một số event chỉ tồn tại trong queue trong thời gian ngắn; một số output không cần lưu; một số dữ liệu có thể cần giữ theo nghĩa vụ/ngoại lệ đã được xác minh.
+The diagram illustrates **governance relationships**, not that every record must pass through all states. Some events only exist briefly in a queue; some outputs do not need to be stored; some data may need to be retained under verified obligations/exceptions.
 
-### 3.1. Hai quyết định phải có trước create
+### 3.1. Two decisions required before create
 
-**Necessity decision:** Có thật sự cần thu hoặc sinh field này để hoàn thành purpose đã xác định không?
+**Necessity decision:** Is it genuinely necessary to collect or generate this field to fulfill the defined purpose?
 
-**Authority decision:** Ai hoặc hệ thống nào có quyền tạo giá trị đó trong asset/tenant/workflow, và có căn cứ xử lý nào phù hợp theo bối cảnh?
+**Authority decision:** Who or which system has authority to create that value within the asset/tenant/workflow, and what processing basis is appropriate for the context?
 
-Nếu một field không cần, **loại khỏi contract** tốt hơn là thu rồi hy vọng masking/xóa sau. Nếu quyền hoặc purpose chưa rõ, không nên dùng “lưu tạm trước” làm mặc định cho dữ liệu nhạy cảm.
+If a field is not needed, **removing it from the contract** is better than collecting it and hoping to mask/delete later. If permissions or purpose are unclear, "store temporarily first" should not be used as the default for sensitive data.
 
-### 3.2. Không tạo “shadow lifecycle”
+### 3.2. Do not create a "shadow lifecycle"
 
-Một event được lưu vào DLQ, một temp file ở notebook hoặc một ảnh đính kèm ticket có thể không xuất hiện trong danh sách source DB, nhưng vẫn phải có owner, quyền và thời hạn.
+An event stored in a DLQ, a temp file in a notebook, or a ticket attachment may not appear in the source DB list, yet must still have an owner, permissions, and retention limit.
 
-Thiết kế create data nên lập **data map cho mọi bản sao được chủ động tạo**, chứ không chỉ cho bảng có `created_at`.
+Create data design should build a **data map for all proactively created copies**, not only for tables with `created_at`.
 
-## 4. Các nguồn tạo dữ liệu và ranh giới tin cậy
+## 4. Data creation sources and trust boundaries
 
-| Nguồn | Ví dụ | Độ tin cậy / kiểm soát cần xem |
+| Source | Examples | Trust level / controls to review |
 |---|---|---|
-| **Người dùng cuối** | Form giao hàng, ghi chú đơn | Input không tin cậy; validate và giới hạn field |
-| **Nhân viên có quyền** | Tạo case hỗ trợ, gắn nhãn hồ sơ | Xác thực role/case/tenant và audit |
-| **Dịch vụ nội bộ** | Sinh order ref, trạng thái, metadata | Workload identity và integrity của event |
-| **Đối tác/vendor** | Carrier status, bảng đối soát | Provenance, contract, data accuracy, sharing purpose |
-| **Cảm biến/telemetry** | Device/IP/timestamp/behavior | Thu đúng mục đích, giảm độ hạt và thời gian |
-| **Mô hình ML/AI** | Predicted risk, classification, embedding | Nhãn inference, confidence, version, impact |
-| **Event replay/CDC** | Tái tạo read model hoặc index | Không tạo duplicate/khôi phục dữ liệu đã xóa |
-| **Backup/restore** | Phục hồi data, config, keys | Restore reconciliation, policy phiên bản mới |
-| **Data scientist/BI** | Aggregate, report, notebook dataset | Dataset derivation, quyền/raw copy và output sensitivity |
-| **CI/test/development** | Synthetic fixtures, seed data | Tách prod, không tái nhận diện từ sample |
+| **End user** | Delivery form, order note | Untrusted input; validate and restrict fields |
+| **Privileged staff** | Creating support case, labeling record | Authenticate role/case/tenant and audit |
+| **Internal service** | Generating order ref, status, metadata | Workload identity and event integrity |
+| **Partner/vendor** | Carrier status, reconciliation sheet | Provenance, contract, data accuracy, sharing purpose |
+| **Sensor/telemetry** | Device/IP/timestamp/behavior | Collect strictly for purpose, reduce granularity and duration |
+| **ML/AI model** | Predicted risk, classification, embedding | Inference label, confidence, version, impact |
+| **Event replay/CDC** | Rebuilding read model or index | Do not create duplicates/resurrect deleted data |
+| **Backup/restore** | Restoring data, config, keys | Restore reconciliation, current policy version |
+| **Data scientist/BI** | Aggregate, report, notebook dataset | Dataset derivation, raw copy rights, and output sensitivity |
+| **CI/test/development** | Synthetic fixtures, seed data | Isolate from prod, do not re-identify from samples |
 
-### 4.1. Không tin dữ liệu hệ thống chỉ vì do backend sinh
+### 4.1. Do not trust system data just because the backend generated it
 
-Timestamp có thể sai nếu clock lệch. Một job chạy với service account rộng có thể tạo sai tenant. Một AI prediction có thể không chính xác hoặc lệch. Một data integration có thể gửi duplicate.
+Timestamps can be wrong if clocks skew. A job running with a broad service account can create records in the wrong tenant. An AI prediction can be inaccurate or biased. A data integration can send duplicates.
 
-Provenance và validation cũng áp dụng cho **system-generated/derived data**, không chỉ thông tin nhập qua form.
+Provenance and validation also apply to **system-generated/derived data**, not only information entered via forms.
 
-### 4.2. Data provenance cần đủ để điều tra nhưng không tạo hồ sơ mới
+### 4.2. Data provenance needs to be sufficient for investigation without creating a new dossier
 
-Thông tin hữu ích có thể gồm:
+Useful information can include:
 
 - Source system/asset reference.
-- Actor hoặc workload reference đã xác thực.
+- Authenticated actor or workload reference.
 - Event/request/correlation reference.
-- Creation time và event time khi khác nhau.
+- Creation time and event time when they differ.
 - Data contract/schema version.
 - Purpose/policy/label reference.
-- Source record/version khi có căn cứ.
-- Transform/model version đối với output dẫn xuất.
+- Source record/version when justified.
+- Transform/model version for derived outputs.
 
-**Không mặc định lưu toàn bộ request, file gốc hoặc danh sách nguồn dữ liệu cá nhân trong provenance**. Khi cần trace chi tiết, dùng scoped evidence store hoặc mapping có quyền, retention riêng.
+**Do not store the entire request, original file, or list of personal data sources in provenance by default.** When detailed tracing is needed, use a scoped evidence store or mapping with separate permissions and retention.
 
-## 5. Purpose-first: xác định vì sao dữ liệu cần được tạo
+## 5. Purpose-first: defining why data needs to be created
 
-Trước khi thêm field hoặc log một hành vi, viết **purpose statement** cụ thể.
+Before adding a field or logging a behavior, write a specific **purpose statement**.
 
-### 5.1. Purpose statement tốt
+### 5.1. Good purpose statement
 
-Ví dụ:
+Example:
 
-> Thu thập và xử lý **thông tin liên hệ người nhận, địa chỉ giao hàng và chỉ dẫn vận chuyển cần thiết** để tạo và hoàn thành vận đơn được đặt, chỉ chia sẻ cho đơn vị giao hàng được phân công, giới hạn theo trạng thái và chính sách lưu giữ có thẩm quyền.
+> Collect and process **recipient contact information, delivery address, and necessary shipping instructions** to create and fulfill the placed shipment, share only with the assigned delivery carrier, bounded by status and an authorized retention policy.
 
-Statement này tạo cơ sở review:
+This statement provides a basis for review:
 
-- Những trường nào thực sự cần để giao đơn?
-- Có cần ngày sinh, sở thích mua sắm hoặc thông tin thanh toán chi tiết không?
-- Khi nào carrier được phép nhận?
-- Mục đích nào là khác biệt: marketing, support, analytics, fraud?
-- Khi giao xong, cần giữ gì để xử lý khiếu nại/đối soát và trong bao lâu theo schedule áp dụng?
+- Which fields are actually needed to deliver the order?
+- Are date of birth, shopping preferences, or detailed payment information needed?
+- When is the carrier allowed to receive it?
+- Which purposes are distinct: marketing, support, analytics, fraud?
+- After delivery completes, what needs to be kept for complaints/reconciliation and for how long under the applicable schedule?
 
-### 5.2. Purpose quá rộng làm hỏng minimization
+### 5.2. Overbroad purposes break minimization
 
-| Purpose mơ hồ | Vấn đề | Cách diễn đạt phù hợp hơn |
+| Vague purpose | Problem | More appropriate phrasing |
 |---|---|---|
-| “Cải thiện dịch vụ” | Không giới hạn field/recipient | “Tính tỷ lệ giao đúng hạn theo tuần ở mức aggregate” |
-| “Vận hành hệ thống” | Dễ biện minh raw logs vô hạn | “Điều tra lỗi request theo mã sự kiện và correlation ID trong scope” |
-| “Phân tích dữ liệu” | Không nói phân tích gì và ai dùng | “Tổng hợp doanh thu theo kỳ và đơn vị kinh doanh” |
-| “Phục vụ đối tác” | Không biết đối tác nào nhận field gì | “Gửi địa chỉ/điện thoại cho carrier được phân công” |
-| “Lưu để dùng sau” | Purpose không xác định | Không tạo/lưu nếu thiếu mục đích hợp lệ |
+| "Improve service" | Does not bound fields/recipients | "Calculate weekly on-time delivery rate at aggregate level" |
+| "Operate the system" | Easily justifies indefinite raw logs | "Investigate request errors by event code and correlation ID within scope" |
+| "Analyze data" | Does not state what is analyzed or who uses it | "Aggregate revenue by period and business unit" |
+| "Serve partners" | Unclear which partner receives which fields | "Send address/phone to the assigned carrier" |
+| "Store for later use" | Undefined purpose | Do not create/store without a valid purpose |
 
-Không tự đưa ra kết luận pháp lý về **legal basis/consent** cho mọi hệ thống. Điều kiện xử lý cụ thể có thể khác theo hoạt động, đối tượng, khu vực pháp lý và vai trò tổ chức. Nếu cần xác định cơ sở xử lý, phải qua người/bộ phận có thẩm quyền, **không gán “consent=true” mặc định**.
+Do not make blanket legal conclusions about **legal basis/consent** for all systems. Specific processing conditions may differ by activity, subject, jurisdiction, and organizational role. If processing basis needs determination, it must go through an authorized person/department; **do not assign "consent=true" by default**.
 
-### 5.3. New purpose cần review trước khi reuse
+### 5.3. New purpose requires review before reuse
 
-Một trường `recipient_phone` được tạo để giao hàng không tự được dùng để xây tệp marketing. Một event click được thu để debug không tự là nguồn để profiling khách.
+A `recipient_phone` field created for delivery is not automatically permitted to build a marketing list. A click event collected for debugging is not automatically a source for customer profiling.
 
-Các bước cần kiểm tra:
+Steps to verify:
 
-1. Mục đích mới có được phép áp dụng hay không.
-2. Có cần field ở mức cá nhân hay có thể aggregate/giảm độ hạt.
-3. Quyền và recipients mới là ai.
-4. Retention/hold và quyền liên quan có đổi không.
-5. Metadata, data map, audit, policy và test có được cập nhật không.
+1. Whether the new purpose is permitted to apply.
+2. Whether individual-level fields are needed or can be aggregated/coarsened.
+3. Who the new permissions and recipients are.
+4. Whether retention/holds and related rights change.
+5. Whether metadata, data map, audit, policy, and tests are updated.
 
-## 6. Data minimization ngay trong thiết kế tạo dữ liệu
+## 6. Data minimization right inside data creation design
 
-### 6.1. Ma trận field necessity
+### 6.1. Field necessity matrix
 
-Ví dụ với form **tạo vận đơn**:
+Example with a **create shipment** form:
 
-| Field đề xuất | Nguồn | Purpose | Quyết định mẫu | Lý do |
+| Proposed field | Source | Purpose | Sample decision | Rationale |
 |---|---|---|---|---|
-| `shipment_ref` | Server-generated | Theo dõi vận đơn | Tạo | ID ngẫu nhiên, không tự chứa PII |
-| `recipient_name` | Người đặt/địa chỉ có quyền | Bàn giao đúng người | Thu khi cần | Chỉ dùng trong phạm vi giao nhận |
-| `recipient_phone` | Người đặt | Liên lạc giao hàng | Thu khi cần | Không đưa vào analytics raw |
-| `delivery_address` | Người đặt | Giao đúng địa điểm | Thu khi cần | Hạn field và export |
-| `delivery_note` | Người đặt | Chỉ dẫn cần thiết | Tùy chọn, có cảnh báo | Free text dễ chứa PII không dự kiến |
-| `customer_birth_date` | User profile | Không cần cho giao hàng thông thường | **Không thu** | Không có necessity theo purpose |
-| `marketing_interest` | Data warehouse | Không cần cho giao hàng | **Không thu** | Khác purpose |
-| `card_full_number` | Payment source | Không cần để tạo vận đơn | **Không thu/lưu tại đây** | Tránh mở vùng dữ liệu thanh toán |
-| `carrier_ref` | Workflow/assignment | Giao vận | Tạo từ server | Không tin assignment do caller tự khai |
-| `created_at` | Server clock | Vòng đời, audit | Tạo | Cần precision phù hợp |
-| `last_client_ip` | HTTP transport | Không thiết yếu với mọi vận đơn | Đánh giá riêng | Có thể là dữ liệu cá nhân/metadata |
-| `processing_purpose_ref` | Policy server | Governance | Gắn tham chiếu đáng tin | Không dựa raw string client |
-| `retention_policy_ref` | Policy registry | Lifecycle | Gắn tham chiếu | Không hardcode xóa tất cả sau một mốc |
+| `shipment_ref` | Server-generated | Track shipment | Create | Random ID, does not self-contain PII |
+| `recipient_name` | Order placer/authorized address | Handover to right person | Collect when needed | Used only within delivery scope |
+| `recipient_phone` | Order placer | Delivery contact | Collect when needed | Do not send to raw analytics |
+| `delivery_address` | Order placer | Deliver to right location | Collect when needed | Restrict fields and exports |
+| `delivery_note` | Order placer | Necessary instructions | Optional, with warning | Free text easily contains unintended PII |
+| `customer_birth_date` | User profile | Not needed for ordinary delivery | **Do not collect** | No necessity for the purpose |
+| `marketing_interest` | Data warehouse | Not needed for delivery | **Do not collect** | Different purpose |
+| `card_full_number` | Payment source | Not needed to create shipment | **Do not collect/store here** | Avoid expanding payment data zone |
+| `carrier_ref` | Workflow/assignment | Delivery execution | Create on server | Do not trust caller self-declared assignment |
+| `created_at` | Server clock | Lifecycle, audit | Create | Requires appropriate precision |
+| `last_client_ip` | HTTP transport | Not essential for every shipment | Evaluate separately | May be personal data/metadata |
+| `processing_purpose_ref` | Policy server | Governance | Attach trusted reference | Do not rely on client raw string |
+| `retention_policy_ref` | Policy registry | Lifecycle | Attach reference | Do not hardcode deleting everything after one point |
 
-Đây là **đánh giá mẫu**, không tuyên bố mọi workflow luôn cần số điện thoại hoặc phải lưu tên người nhận. Nếu carrier có thể nhận mã giao hàng hoặc kênh liên lạc trung gian thay thế, cân nhắc tiếp tục giảm dữ liệu.
+This is a **sample assessment**, not a claim that every workflow always needs a phone number or must store the recipient's name. If the carrier can receive a delivery code or an intermediary communication channel instead, consider reducing data further.
 
-### 6.2. Bốn phép kiểm tra tính tối thiểu
+### 6.2. Four minimization checks
 
-**Adequacy:** Dữ liệu có đủ để hoàn thành purpose không?
+**Adequacy:** Is the data sufficient to fulfill the purpose?
 
-**Relevance:** Field có liên quan trực tiếp hoặc có cơ sở cụ thể không?
+**Relevance:** Is the field directly relevant or specifically justified?
 
-**Necessity:** Có phương án ít dữ liệu hơn vẫn đáp ứng được không?
+**Necessity:** Can a less data-intensive option still meet the goal?
 
-**Retention bound:** Có mốc kết thúc dùng và lịch xử lý bản sao không?
+**Retention bound:** Is there an end-of-use milestone and a copy-handling schedule?
 
-Ví dụ “thu ngày sinh để kiểm tra đúng người nhận” có thể không cần nếu giao hàng dùng mã xác nhận một lần. Không lấy thông lệ cũ làm lý do tất yếu.
+For example, "collect date of birth to verify the right recipient" may not be needed if delivery uses a one-time confirmation code. Do not use legacy habit as proof of necessity.
 
-### 6.3. Tránh dữ liệu phát sinh ngoài danh sách field
+### 6.3. Avoid data generated outside the field list
 
-Ngay cả khi DTO chỉ có 4 field, hệ thống vẫn có thể tạo thêm:
+Even if the DTO only has 4 fields, the system can still generate more:
 
-- Raw HTTP body trong logging middleware.
+- Raw HTTP body in logging middleware.
 - Request headers, cookies, Authorization token, IP, User-Agent.
-- ORM snapshots và oldValue/newValue.
-- Analytics events chứa toàn bộ form.
-- Query parameters trong APM traces.
-- Error messages với user input.
-- Cache key chứa email hoặc số điện thoại.
-- Audit raw JSON.
-- Kafka event `OrderCreated` gửi full entity.
-- Backup/snapshot của temporary upload.
+- ORM snapshots and oldValue/newValue.
+- Analytics events containing the entire form.
+- Query parameters in APM traces.
+- Error messages with user input.
+- Cache keys containing email or phone number.
+- Raw JSON audit records.
+- Kafka `OrderCreated` event sending the full entity.
+- Backups/snapshots of temporary uploads.
 
-Minimization phải được kiểm tra **trên toàn data flow**, không chỉ schema chính.
+Minimization must be checked **across the entire data flow**, not only the primary schema.
 
-## 7. Data classification tại thời điểm tạo
+## 7. Data classification at creation time
 
-### 7.1. Label là metadata có giá trị vận hành
+### 7.1. Labels are operationally valuable metadata
 
-Tạo record mới cần xác định data categories và classification phù hợp, ví dụ taxonomy minh họa:
+Creating a new record requires determining appropriate data categories and classification, for example an illustrative taxonomy:
 
-| Label | Mô tả theo chính sách giả định | Control cần xem xét |
+| Label | Description under hypothetical policy | Controls to consider |
 |---|---|---|
-| `PUBLIC` | Được phép công khai theo quy trình | Vẫn validate không chứa secret do gắn nhãn sai |
-| `INTERNAL` | Sử dụng trong tổ chức | Không tự export sang bên ngoài |
-| `CONFIDENTIAL` | Cần giới hạn người/nhóm | Field/row permissions, encryption, logs tối thiểu |
-| `RESTRICTED` | Mức tác động cao theo taxonomy | Purpose/recipient/key access và auditing chặt hơn |
-| `UNCLASSIFIED` | Chưa có bằng chứng phân loại | Không mặc định PUBLIC |
-| `DERIVED_REVIEW_REQUIRED` | Output inference hoặc join chưa review | Hạn sử dụng/chia sẻ đến khi xác minh |
+| `PUBLIC` | Permitted to be public per process | Still validate no secrets due to mislabeling |
+| `INTERNAL` | Used within the organization | Do not auto-export externally |
+| `CONFIDENTIAL` | Needs person/group restrictions | Field/row permissions, encryption, minimal logs |
+| `RESTRICTED` | High impact level per taxonomy | Stricter purpose/recipient/key access and auditing |
+| `UNCLASSIFIED` | No classification evidence yet | Do not default to PUBLIC |
+| `DERIVED_REVIEW_REQUIRED` | Unreviewed inference or join output | Restrict use/sharing until verified |
 
-Không xem đây là tiêu chuẩn chung cho mọi công ty. Một data category và mức độ nhạy cảm cần được xác định bằng **chính sách có thẩm quyền**, không chỉ tên cột.
+Do not treat this as a universal standard for every company. A data category and sensitivity level must be determined by **authoritative policy**, not column names alone.
 
-### 7.2. Nguồn phân loại
+### 7.2. Sources of classification
 
-- **Schema-based:** cột `recipient_phone` thường thuộc contact information.
-- **Source-based:** data từ mapping vault hoặc payment domain có yêu cầu đặc biệt.
-- **Content/context:** free text có thể chứa thông tin nhạy cảm không dự đoán từ tên field.
-- **Derived-based:** score, aggregate hoặc inferred attribute cần đánh giá riêng.
-- **Manual label:** chuyên gia/data owner gắn nhãn có review, không cho ai cũng hạ nhãn.
+- **Schema-based:** column `recipient_phone` usually belongs to contact information.
+- **Source-based:** data from a mapping vault or payment domain has special requirements.
+- **Content/context:** free text can contain sensitive info unpredictable from the field name.
+- **Derived-based:** scores, aggregates, or inferred attributes require separate evaluation.
+- **Manual label:** specialist/data owner applies reviewed labels; do not allow arbitrary downgrading.
 
-Nhãn trên **request client** là dữ liệu không đáng tin; ứng dụng có thể nhận `requested_label` nhưng phải giải quyết **effective_label** từ policy, source/owner và kiểm tra nội dung nếu cần.
+Labels on a **client request** are untrusted data; the application may accept `requested_label` but must resolve **effective_label** from policy, source/owner, and content inspection if needed.
 
-### 7.3. Gán nhãn theo mức field/object/asset
+### 7.3. Labeling at field/object/asset level
 
-Nếu cả object `Shipment` gồm trạng thái công khai và số liên hệ, có thể cần metadata ở nhiều mức:
+If a `Shipment` object includes both public status and a contact number, metadata may be needed at multiple levels:
 
 - Asset: `orders.shipping_details`.
-- Field: `recipient_phone`, `delivery_address` thuộc nhóm contact.
-- Record: tenant/recipient assignment và lifecycle scope.
-- Export object: label theo **những field/records thật sự được xuất**.
-- Data product: aggregate đã review có thể có label khác raw.
+- Field: `recipient_phone`, `delivery_address` belong to contact category.
+- Record: tenant/recipient assignment and lifecycle scope.
+- Export object: labeled according to **fields/records actually exported**.
+- Data product: a reviewed aggregate may carry a different label than raw.
 
-Không tự gán nhãn cho tất cả bản dẫn xuất giống input, nhưng cũng không tự hạ cấp nhãn khi copy/transform.
+Do not automatically assign the same label to all derived copies as the input, nor automatically downgrade labels upon copy/transform.
 
-### 7.4. Label provenance và version
+### 7.4. Label provenance and version
 
-Lưu `classification_ref` hoặc `policy_version` được kiểm chứng khi cần, để biết **quyết định ở thời điểm tạo dựa trên phiên bản nào**. Khi taxonomy hoặc trường dữ liệu đổi, đánh giá migration và downstream copies.
+Store a verified `classification_ref` or `policy_version` when needed, so you know **which version the creation-time decision was based on**. When taxonomy or data fields change, evaluate migration and downstream copies.
 
-Không biến nhãn thành “nguồn sự thật bất biến”; chủ thể có thẩm quyền có thể sửa phân loại khi bối cảnh hoặc output thay đổi.
+Do not turn labels into an "immutable source of truth"; authorized subjects may update classification when context or outputs change.
 
-## 8. Thiết kế data contract trước khi mở endpoint
+## 8. Designing the data contract before opening an endpoint
 
-### 8.1. Data contract trả lời những câu hỏi gì?
+### 8.1. What questions does a data contract answer?
 
-- Asset, chủ thể và tenant nào?
-- Fields bắt buộc/tùy chọn nào?
-- Field source và mức tin cậy ra sao?
-- Allowed types, format, lengths, range và enum?
-- Dữ liệu nào do client cung cấp, dữ liệu nào **bắt buộc do server tạo**?
-- Actor, purpose, recipient, retention và classification từ registry nào?
-- Khi validation lỗi, có tạo temporary data/log không?
-- Idempotency, retry và conflict được xử lý thế nào?
-- Có phát event/analytics/cache/backup gì?
-- Data subject/correction/deletion workflow dựa vào key/reference nào?
-- Contract versioning và backward compatibility ra sao?
+- Which asset, subject, and tenant?
+- Which required/optional fields?
+- What are the field sources and trust levels?
+- What are the allowed types, formats, lengths, ranges, and enums?
+- Which data is client-provided, and which data is **mandatory server-generated**?
+- Actor, purpose, recipient, retention, and classification from which registry?
+- When validation fails, is any temporary data/log created?
+- How are idempotency, retries, and conflicts handled?
+- What events/analytics/caches/backups are emitted?
+- Which key/reference do data subject/correction/deletion workflows rely on?
+- How are contract versioning and backward compatibility managed?
 
-### 8.2. JSON contract mẫu có kiểm soát
+### 8.2. Controlled sample JSON contract
 
 ```json
 {
@@ -358,160 +358,160 @@ Không biến nhãn thành “nguồn sự thật bất biến”; chủ thể c
 }
 ```
 
-Đây là **đặc tả minh họa**, không phải API contract tự thi hành. Các field/thời hạn phải được xác nhận theo nghiệp vụ, hệ thống và nghĩa vụ áp dụng.
+This is an **illustrative specification**, not a self-enforcing API contract. Fields/durations must be confirmed against actual business, system, and applicable obligations.
 
-### 8.3. Reject unknown fields thay vì thu thừa
+### 8.3. Reject unknown fields instead of over-collecting
 
-Nếu API nhận:
+If the API receives:
 
 ```json
 {
-  "recipient_name": "Người nhận giả lập",
+  "recipient_name": "Simulated Recipient",
   "recipient_phone": "0000000000",
-  "delivery_address": "Địa chỉ kiểm thử",
+  "delivery_address": "Test Address",
   "customer_birth_date": "1990-01-01",
   "marketing_score": 87
 }
 ```
 
-Nên có chính sách **không chấp nhận hoặc không lưu các field ngoài allowlist**. Nếu backend serialize toàn bộ JSON input vào một cột `metadata` “để tương thích tương lai”, mục đích minimization thất bại.
+There should be a policy **not to accept or store fields outside the allowlist**. If the backend serializes the entire JSON input into a `metadata` column "for future compatibility", minimization fails.
 
-Với sự tương thích API, có thể cần chiến lược versioned schema và thông báo lỗi phù hợp; không tự silently accept and persist unknown fields.
+For API compatibility, a versioned schema strategy and appropriate error messages may be needed; do not silently accept and persist unknown fields.
 
-### 8.4. Optional không đồng nghĩa luôn được phép thu
+### 8.4. Optional does not mean always allowed to collect
 
-Một field `delivery_note` tùy chọn vẫn có thể thu địa chỉ phụ, số điện thoại người khác hoặc ghi chú nhạy cảm. Cần:
+An optional `delivery_note` field can still collect secondary addresses, another person's phone number, or sensitive notes. Required controls:
 
-- UI hướng dẫn không nhập thông tin ngoài purpose.
-- Giới hạn độ dài.
-- Validation/sanitization và kiểm tra abuse theo risk.
-- Retention/field projection không phát toàn bộ note sang BI.
-- Cân nhắc không tạo field note nếu workflow không cần.
+- UI guidance not to enter info outside the purpose.
+- Length limits.
+- Validation/sanitization and risk-based abuse checks.
+- Retention/field projection not forwarding the entire note to BI.
+- Consider omitting the note field if the workflow does not need it.
 
 ### 8.5. Privacy-preserving defaults
 
-- Không tự chọn opt-in cho hoạt động không cần.
-- Không prefill data từ mục đích khác nếu không phù hợp.
-- Không gửi analytics event full form.
-- Không giữ draft không cần sau timeout.
-- Không đặt dữ liệu nhạy cảm trong URL.
-- Không bật verbose logging ở production.
-- Không tạo duplicate profile khi có object tồn tại và phù hợp mục đích.
+- Do not pre-select opt-ins for unnecessary activities.
+- Do not prefill data from another purpose if inappropriate.
+- Do not send full-form analytics events.
+- Do not keep unnecessary drafts past timeout.
+- Do not put sensitive data in URLs.
+- Do not enable verbose logging in production.
+- Do not create duplicate profiles when an existing object fits the purpose.
 
-## 9. Trust boundaries và quyền Create data
+## 9. Trust boundaries and Create data permissions
 
-### 9.1. Authentication không đủ
+### 9.1. Authentication is not enough
 
-Một user đã đăng nhập vẫn có thể cố tạo:
+An authenticated user can still attempt to create:
 
-- Vận đơn ở tenant khác.
-- Hồ sơ gán cho customer khác.
-- Payment attempt có quyền truy cập sai.
-- Một record có trạng thái `DELIVERED` dù chỉ backend workflow mới được đổi.
-- Object label `PUBLIC` để tránh kiểm soát.
-- Retention `FOREVER` hoặc `legal_hold=true` do client tự khai.
+- A shipment in another tenant.
+- A record assigned to another customer.
+- A payment attempt with wrong access rights.
+- A record with status `DELIVERED` even though only the backend workflow may change it.
+- An object labeled `PUBLIC` to bypass controls.
+- Retention `FOREVER` or `legal_hold=true` self-declared by the client.
 
-Server cần **object/tenant/business authorization** trên hành động create và kiểm soát **server-owned fields**.
+The server needs **object/tenant/business authorization** on the create action and control over **server-owned fields**.
 
-### 9.2. Phân biệt requester và effective actor
+### 9.2. Distinguishing requester and effective actor
 
-Một API có thể được gọi bởi người dùng, nhưng một worker tạo dữ liệu thay mặt họ. Một background job có thể tạo record do scheduler. Một webhook partner có thể tạo event từ nguồn ngoài.
+An API may be called by a user, while a worker creates data on their behalf. A background job may create records due to a scheduler. A partner webhook may create events from an external source.
 
-Metadata thích hợp có thể gồm:
+Appropriate metadata may include:
 
-| Thuộc tính | Ý nghĩa | Cảnh báo |
+| Attribute | Meaning | Warning |
 |---|---|---|
-| `authenticated_principal_ref` | Identity đã xác thực ở boundary | Không lấy từ header user tự khai |
-| `initiating_actor_ref` | Người/hệ thống kích hoạt luồng | Cần nguồn/provenance có thể kiểm chứng |
-| `service_identity_ref` | Workload thực thi ghi dữ liệu | Không dùng shared superuser cho mọi luồng |
-| `effective_tenant_ref` | Tenant được server xác minh | Không tin body `tenant_id` |
-| `approved_purpose_ref` | Purpose nghiệp vụ thực sự | Không lấy raw purpose claim |
-| `policy_version` | Quyết định dựa trên policy nào | Version có thể đổi giữa request |
-| `request_ref` | Correlation không chứa PII | Không cần lưu raw token |
-| `creation_source_ref` | UI/webhook/batch/job nào | Phân biệt trusted và untrusted |
+| `authenticated_principal_ref` | Identity authenticated at boundary | Do not take from user-declared header |
+| `initiating_actor_ref` | Person/system triggering the flow | Needs verifiable source/provenance |
+| `service_identity_ref` | Workload executing data write | Do not use shared superuser for all flows |
+| `effective_tenant_ref` | Server-verified tenant | Do not trust body `tenant_id` |
+| `approved_purpose_ref` | Actual business purpose | Do not take raw purpose claim |
+| `policy_version` | Which policy the decision relied on | Version can change between requests |
+| `request_ref` | Correlation containing no PII | No need to store raw token |
+| `creation_source_ref` | Which UI/webhook/batch/job | Distinguish trusted and untrusted |
 
-### 9.3. Fail-closed ở hành động rủi ro
+### 9.3. Fail-closed on risky actions
 
-Nếu không xác minh được quyền tạo object nhạy cảm, nên **không tạo**; không dùng “ghi trước, phân quyền sau” như mặc định. Với workflow có yêu cầu availability đặc biệt, có thể đưa vào vùng **pending/review không được phát tán** theo policy; không coi pending data đã được phép chia sẻ.
+If permission to create a sensitive object cannot be verified, **do not create it**; do not use "write first, authorize later" as a default. For workflows with special availability requirements, data may be placed in a **pending/review zone that cannot be disseminated** per policy; do not treat pending data as permitted for sharing.
 
-### 9.4. Không tự biến input thành quyền
+### 9.4. Do not turn input into permissions
 
-Một chuỗi `carrier_ref=CarrierA`, `is_admin=true`, `approved=true`, `classification=PUBLIC` hoặc `retention_days=999999` trong request có thể được ghi nhận như yêu cầu, nhưng không được dùng làm sự thật quản trị.
+Strings like `carrier_ref=CarrierA`, `is_admin=true`, `approved=true`, `classification=PUBLIC`, or `retention_days=999999` in a request can be recorded as a request, but must not be treated as governance truth.
 
-## 10. Validation, normalization và chất lượng dữ liệu khi tạo
+## 10. Validation, normalization, and data quality at creation
 
-### 10.1. Cần phân biệt bốn loại validation
+### 10.1. Distinguish four types of validation
 
-1. **Syntax:** loại dữ liệu, format, length, encoding, enum, nullability.
-2. **Semantic:** số liên hệ có hợp lệ với workflow? Address có đủ trường cần?
-3. **Authorization:** user có quyền tạo record trong tenant/subject/case này không?
-4. **Policy:** data category/purpose/retention/recipient có phù hợp không?
+1. **Syntax:** data type, format, length, encoding, enum, nullability.
+2. **Semantic:** is the contact number valid for the workflow? Does the address have required fields?
+3. **Authorization:** does the user have permission to create a record in this tenant/subject/case?
+4. **Policy:** are data category/purpose/retention/recipient appropriate?
 
-Một `@NotBlank` không chứng minh dữ liệu đúng người hay đã có cơ sở thu thập.
+A `@NotBlank` annotation does not prove the data belongs to the right person or has a basis for collection.
 
-### 10.2. Normalize vừa đủ và giữ nghĩa
+### 10.2. Normalize sufficiently while preserving meaning
 
-Chuẩn hóa khoảng trắng, mã vùng hoặc định dạng ngày cần tránh làm mất ngữ nghĩa; nếu phải giữ giá trị gốc phục vụ correction/audit, cần xác định lý do và retention, không mặc định lưu cả `raw_value` và `normalized_value` cho mọi field.
+Normalizing whitespace, area codes, or date formats must avoid losing meaning; if the original value must be kept for correction/audit, define the reason and retention rather than storing both `raw_value` and `normalized_value` for every field by default.
 
-### 10.3. Tính chính xác và provenance
+### 10.3. Accuracy and provenance
 
-Dữ liệu người dùng có thể sai hoặc thay đổi. Nên có:
+User data can be wrong or change. There should be:
 
-- Trạng thái `UNVERIFIED` khi chưa xác minh.
-- Cách sửa/cập nhật bởi chủ thể có quyền.
-- Reference tới nguồn đáng tin hoặc bản khai.
-- Lịch sử thay đổi tối thiểu theo nhu cầu/ nghĩa vụ.
-- Quy trình đồng bộ correction tới recipients/bản copy phù hợp.
+- An `UNVERIFIED` state when not yet verified.
+- A way to correct/update by an authorized subject.
+- A reference to a trusted source or declaration.
+- Minimal change history per need/obligation.
+- A process to sync corrections to appropriate recipients/copies.
 
-Không suy rằng một giá trị được ghi bởi server là chính xác tuyệt đối.
+Do not assume a value written by the server is absolutely accurate.
 
-### 10.4. Free text và file upload
+### 10.4. Free text and file uploads
 
-Free text/file có thể chứa PII, mã độc, bí mật và nội dung ngoài purpose. Kiểm soát:
+Free text/files can contain PII, malware, secrets, and out-of-purpose content. Controls:
 
-- Kích thước, loại file, MIME/content validation và scanning phù hợp.
-- Không đặt file raw vào thư mục public trước khi xét quyền.
-- Không log file name/path có PII khi không cần.
-- Quarantine có owner, giới hạn quyền và retention.
-- Không dùng client-supplied filename làm storage path.
-- Không tự tin rằng scan file đồng nghĩa đã loại hết rủi ro.
+- Size, file type, MIME/content validation, and appropriate scanning.
+- Do not place raw files in a public directory before permission checks.
+- Do not log file names/paths containing PII unnecessarily.
+- Quarantine with owner, restricted access, and retention.
+- Do not use client-supplied filenames as storage paths.
+- Do not assume scanning a file eliminates all risks.
 
-### 10.5. Không ghi raw validation error
+### 10.5. Do not log raw validation errors
 
-Một message kiểu `Invalid phone: +84xxxx...` đưa vào log/APM hoặc response có thể tiết lộ chính dữ liệu không hợp lệ. Nên dùng **field identifier, error code và correlation ref**, phản hồi cho user trong UI phù hợp mà không để backend telemetry sao chép toàn bộ input.
+A message like `Invalid phone: +84xxxx...` sent to logs/APM or responses can disclose the invalid data itself. Use **field identifier, error code, and correlation ref**, providing appropriate UI feedback to the user without having backend telemetry copy the entire input.
 
-## 11. Idempotency và concurrency: không tạo bản sao vì retry
+## 11. Idempotency and concurrency: do not create copies on retry
 
-### 11.1. Một create request có thể được gửi nhiều lần
+### 11.1. A create request can be sent multiple times
 
-Mobile app có thể retry sau timeout; webhook vendor có thể deliver at-least-once; consumer có thể reprocess event; user bấm submit hai lần.
+Mobile apps can retry after timeouts; vendor webhooks can deliver at-least-once; consumers can reprocess events; users double-click submit.
 
-Nếu mỗi lần tạo một đơn mới không có kiểm soát, phát sinh:
+If each attempt creates a new order without control, this causes:
 
-- Dữ liệu trùng.
-- Export và email/notification trùng.
-- Số liệu BI sai.
-- Nhiều bản contact cùng retention khó đồng bộ.
-- Khó quyết định bản nào là source of truth.
+- Duplicate data.
+- Duplicate exports and emails/notifications.
+- Incorrect BI figures.
+- Multiple contact copies with hard-to-sync retention.
+- Difficulty deciding which copy is the source of truth.
 
-### 11.2. Idempotency key không nên là dữ liệu cá nhân
+### 11.2. Idempotency keys should not be personal data
 
-Một idempotency key có thể là opaque random token nằm trong scope `tenant + operation + caller` hoặc business reference được xác minh. Không dùng số điện thoại làm idempotency key vì có thể làm lộ PII trong cache/log và không đủ phân biệt các thao tác hợp lệ.
+An idempotency key can be an opaque random token scoped to `tenant + operation + caller` or a verified business reference. Do not use a phone number as an idempotency key because it can leak PII in caches/logs and fails to distinguish legitimate separate operations.
 
-### 11.3. Mô hình kết quả idempotent
+### 11.3. Idempotent result model
 
-- Request lần đầu được xác thực và tạo entity.
-- Cùng key/cùng semantic request trong scope hợp lệ trả về kết quả tương đương, **không tạo bản sao mới**.
-- Cùng key nhưng **payload khác** cần xử lý conflict, không silently trả record cũ như đúng dữ liệu.
-- Key hết TTL phải theo policy, không giữ vô hạn.
-- Atomic uniqueness/transaction để tránh race khi hai request đến cùng lúc.
-- Không lưu raw request làm fingerprint nếu không cần; dùng digest có thiết kế phù hợp và scope, tránh dữ liệu dễ đoán.
+- The first request is authenticated and creates the entity.
+- The same key/same semantic request within a valid scope returns an equivalent result, **without creating a new copy**.
+- The same key with a **different payload** must be handled as a conflict, not silently returning the old record as valid data.
+- Expired key TTL must follow policy, not be kept indefinitely.
+- Atomic uniqueness/transactions to prevent races when two requests arrive concurrently.
+- Do not store the raw request as a fingerprint unnecessarily; use a well-designed scoped digest, avoiding easily guessable data.
 
-### 11.4. Không nhầm idempotent API với exactly-once toàn hệ thống
+### 11.4. Do not confuse an idempotent API with system-wide exactly-once
 
-Một database transaction có thể commit nhưng event publisher chưa gửi, hoặc outbox gửi lại. Idempotency ở API **không bảo đảm** event processing exactly once qua tất cả dịch vụ; cần consumer dedup, event ID, outbox/transaction và đối chiếu.
+A database transaction may commit while the event publisher has not yet sent, or the outbox resends. API-level idempotency **does not guarantee** exactly-once event processing across all services; consumer dedup, event IDs, outbox/transactions, and reconciliation are needed.
 
-## 12. Sơ đồ kiến trúc Create data có nhiều trust boundary
+## 12. Create data architecture diagram across multiple trust boundaries
 
 ```mermaid
 flowchart TD
@@ -539,39 +539,39 @@ flowchart TD
 
 ### 12.1. Control points
 
-| Vị trí | Điều cần cưỡng chế | Điều dễ bỏ sót |
+| Location | What must be enforced | Easily overlooked |
 |---|---|---|
-| Gateway | Authentication, request limits, transport security | Gateway log raw body/URL |
-| API DTO | Field allowlist/format | ORM entity binding toàn bộ request |
-| Authorization | Tenant, object/subject, purpose, role | Trust user-supplied tenant/approval |
-| Validation | Syntax, semantic, integrity | Ghi raw rejected input |
-| Classification | Category/label từ trusted policy | Client hạ label thành PUBLIC |
-| Create service | Business invariant, idempotency | Duplicate record sau retry |
-| Database | Constraint, encryption, row scoping | Bảng raw temp hoặc trigger tạo bản copy |
-| Outbox | Event tối thiểu, delivery coordination | Full entity in event |
-| Consumer | Recipient purpose, schema, retention | Tạo raw copy trong search/analytics |
-| Audit | Actor, asset, action, decision/outcome | Full payload và key material |
-| Backup/DR | Restore/retention reconciliation | Hồi sinh record đã xóa |
-| Data lifecycle | Trigger, hold, deletion scope | TTL chỉ ở source, không xử lý copies |
+| Gateway | Authentication, request limits, transport security | Gateway logging raw body/URL |
+| API DTO | Field allowlist/format | ORM entity binding full request |
+| Authorization | Tenant, object/subject, purpose, role | Trusting user-supplied tenant/approval |
+| Validation | Syntax, semantic, integrity | Logging raw rejected input |
+| Classification | Category/label from trusted policy | Client downgrading label to PUBLIC |
+| Create service | Business invariants, idempotency | Duplicate records after retry |
+| Database | Constraints, encryption, row scoping | Raw temp tables or triggers creating copies |
+| Outbox | Minimal event, delivery coordination | Full entity in event |
+| Consumer | Recipient purpose, schema, retention | Creating raw copies in search/analytics |
+| Audit | Actor, asset, action, decision/outcome | Full payload and key material |
+| Backup/DR | Restore/retention reconciliation | Resurrecting deleted records |
+| Data lifecycle | Trigger, hold, deletion scope | TTL only at source, ignoring copies |
 
-### 12.2. Một object có thể có nhiều ngày “sinh”
+### 12.2. An object can have multiple "birth" dates
 
-Phân biệt:
+Distinguish:
 
-- `occurred_at`: thời điểm sự kiện nghiệp vụ thực sự xảy ra theo nguồn.
-- `received_at`: lúc hệ thống nhận thông tin.
-- `created_at`: lúc entity được ghi ở hệ này.
-- `ingested_at`: lúc data pipeline nhận bản copy.
-- `derived_at`: lúc output mới được tính.
-- `effective_at`: thời điểm quyền/chính sách áp dụng, nếu cần.
+- `occurred_at`: when the business event actually happened per source.
+- `received_at`: when the system received the information.
+- `created_at`: when the entity was written in this system.
+- `ingested_at`: when the data pipeline received a copy.
+- `derived_at`: when a new output was computed.
+- `effective_at`: when permissions/policies take effect, if needed.
 
-Không ghi đè tất cả bằng `now()` rồi dùng chúng để quyết định retention mà không hiểu ý nghĩa.
+Do not overwrite all of them with `now()` and use them to decide retention without understanding their semantics.
 
-## 13. Spring Boot: thiết kế Create API theo minimization
+## 13. Spring Boot: designing a Create API with minimization
 
-Các ví dụ Java sau là **minh họa kiến trúc**, không là ứng dụng production hoàn chỉnh. Cần gắn vào Spring Security, policy registry, validation, transaction, outbox, database, audit và xử lý lỗi có thật của hệ thống.
+The following Java examples are **architectural illustrations**, not complete production applications. They must be integrated with real Spring Security, policy registry, validation, transactions, outbox, database, audit, and error handling.
 
-### 13.1. DTO đầu vào chỉ chứa field được phép
+### 13.1. Input DTO contains only allowed fields
 
 ```java
 import jakarta.validation.constraints.NotBlank;
@@ -585,12 +585,12 @@ public record CreateShipmentRequest(
 ) {}
 ```
 
-**Không cho client gửi** `tenantId`, `shipmentId`, `createdAt`, `classification`, `retentionUntil`, `approvedPurpose` hoặc `isAdmin` như fields được tin cậy. Những giá trị này phải được **resolver/policy server** gắn vào nếu cần.
+**Do not allow clients to send** `tenantId`, `shipmentId`, `createdAt`, `classification`, `retentionUntil`, `approvedPurpose`, or `isAdmin` as trusted fields. These values must be attached by the **resolver/policy server** when needed.
 
-### 13.2. Controller xác thực, không nhận full entity
+### 13.2. Controller authenticates, does not accept full entity
 
 ```java
-// Pseudocode Spring Boot; principal và services là abstraction giả định.
+// Spring Boot pseudocode; principal and services are hypothetical abstractions.
 @RestController
 @RequestMapping("/api/shipments")
 final class ShipmentController {
@@ -606,7 +606,7 @@ final class ShipmentController {
             Authentication authentication,
             @RequestHeader(value = "Idempotency-Key",
                            required = false) String idempotencyKey) {
-        // Không log request hoặc authentication credentials.
+        // Do not log request or authentication credentials.
         AuthenticatedActor actor = trustedActorResolver(authentication);
         CreateShipmentResponse result =
             creation.create(actor, request, idempotencyKey);
@@ -615,19 +615,19 @@ final class ShipmentController {
 
     private AuthenticatedActor trustedActorResolver(
             Authentication authentication) {
-        // Minh họa: lấy identity từ Spring Security thật,
-        // không từ client body/header tự khai.
+        // Illustration: extract identity from real Spring Security,
+        // not from client body/self-declared headers.
         throw new UnsupportedOperationException("Provide trusted resolver");
     }
 }
 ```
 
-Ví dụ cố ý dùng stub để **không tạo cảm giác code có thể triển khai trực tiếp**. Chưa xử lý idempotent replay trả `200/201` phù hợp, duplicate key, error mapping, consent/notice, rate limits, tracing hay transaction. Cần thiết kế những phần đó theo hệ thống thực.
+The example intentionally uses a stub so it **does not create the impression of directly deployable code**. It does not yet handle returning appropriate `200/201` on idempotent replay, duplicate keys, error mapping, consent/notice, rate limits, tracing, or transactions. Those parts must be designed per the real system.
 
-### 13.3. Service tạo dữ liệu theo policy đáng tin
+### 13.3. Service creates data per trusted policy
 
 ```java
-// Pseudocode: các collaborator phải được inject trong ứng dụng thực.
+// Pseudocode: collaborators must be injected in a real application.
 @Transactional
 public CreateShipmentResponse create(
         AuthenticatedActor actor,
@@ -680,44 +680,44 @@ public CreateShipmentResponse create(
 }
 ```
 
-Mã trên **chưa đầy đủ để chạy**, không định nghĩa các collaborator và business classes. Một implementation thực cần đảm bảo:
+The code above is **not complete enough to run**, lacking definitions of collaborators and business classes. A real implementation must ensure:
 
-- Record được mã hóa/bảo vệ theo policy trước hoặc trong persistence.
-- `idempotencyService` dùng transaction/unique constraint đúng và **không lưu raw input payload** ngoài nhu cầu.
-- `clock.instant()` được dùng nhất quán; retention trigger có thể khác creation time.
-- `auditRecorder` không tạo side effect thiếu cơ chế đảm bảo khi transaction rollback.
-- `outbox.insert` nằm trong cùng transaction với entity khi chọn transactional outbox.
-- Không tự ghi event `SUCCESS` nếu transaction có thể rollback; event/audit semantics cần xác định rõ.
-- Identity/tenant không lấy từ `input` hay header giả mạo.
-- Object/reference được sinh ngẫu nhiên thích hợp, không encode phone/email.
-- Không trả nguyên `ShipmentRecord` chứa contact khi response chỉ cần mã vận đơn.
+- Records are encrypted/protected per policy before or during persistence.
+- `idempotencyService` uses proper transactions/unique constraints and **does not store raw input payloads** beyond necessity.
+- `clock.instant()` is used consistently; retention triggers may differ from creation time.
+- `auditRecorder` does not create unguaranteed side effects when a transaction rolls back.
+- `outbox.insert` is in the same transaction as the entity when choosing transactional outbox.
+- Do not emit a `SUCCESS` event if the transaction may roll back; event/audit semantics must be clearly defined.
+- Identity/tenant are not taken from `input` or spoofed headers.
+- Objects/references are generated with appropriate randomness, without encoding phone/email.
+- Do not return the full `ShipmentRecord` containing contact info when the response only needs the shipment code.
 
-### 13.4. Cảnh báo mass assignment
+### 13.4. Mass assignment warning
 
-Thiết kế nguy hiểm:
+Dangerous design:
 
 ```java
-// Không dùng: client có thể điều khiển field không được phép.
+// Do not use: client can control disallowed fields.
 Shipment entity = mapper.convertValue(requestBody, Shipment.class);
 repository.save(entity);
 ```
 
-Nếu entity có `tenantId`, `approvalState`, `isAdmin` hoặc `retentionUntil`, raw binding có thể cho người dùng sửa fields server-owned. Dùng **explicit allowlist mapping** và kiểm tra invariants ở service/domain/database.
+If the entity has `tenantId`, `approvalState`, `isAdmin`, or `retentionUntil`, raw binding can let users alter server-owned fields. Use **explicit allowlist mapping** and check invariants in service/domain/database.
 
-### 13.5. Error handling phải giảm dữ liệu
+### 13.5. Error handling must minimize data
 
-- Validation error gửi field identifier và error code phù hợp.
-- Không phản hồi stack trace/SQL/secret.
-- Không log request body, số điện thoại hoặc full DTO để debug.
-- Đối với duplicate/create conflict, không làm lộ sự tồn tại record của tenant khác.
-- Trạng thái lỗi phải phản ánh **đã commit hay chưa**, tránh client retry tạo duplicate.
+- Validation errors send appropriate field identifiers and error codes.
+- Do not return stack traces/SQL/secrets.
+- Do not log request bodies, phone numbers, or full DTOs for debugging.
+- For duplicate/create conflicts, do not disclose the existence of another tenant's record.
+- Error states must reflect **whether commit succeeded**, avoiding client retries creating duplicates.
 
-## 14. SQL: schema và persistence ở thời điểm create
+## 14. SQL: schema and persistence at creation time
 
-### 14.1. DDL minh họa
+### 14.1. Illustrative DDL
 
 ```sql
--- PostgreSQL-like SQL minh họa, không phải migration production.
+-- Illustrative PostgreSQL-like SQL, not a production migration.
 CREATE TABLE shipment_record (
     shipment_ref          VARCHAR(64) PRIMARY KEY,
     tenant_ref            VARCHAR(64) NOT NULL,
@@ -736,59 +736,59 @@ CREATE TABLE shipment_record (
 CREATE INDEX idx_shipment_tenant_created
   ON shipment_record (tenant_ref, created_at);
 
--- Tùy chính sách, ciphertext có thể yêu cầu
--- wrapped DEK / key ref / IV / tag / AAD format ở bảng riêng.
+-- Depending on policy, ciphertext may require
+-- wrapped DEK / key ref / IV / tag / AAD format in a separate table.
 ```
 
-Schema sử dụng `*_ct` cho ciphertext **chỉ mang tính biểu tượng**. Nếu chọn encrypted fields, storage format phải ghi nonce/IV, authentication tag, wrapped DEK, key ID, algorithm/AAD version và có chính sách quyền/rotation/backup. Không tự coi BYTEA là mã hóa.
+The schema uses `*_ct` for ciphertext **purely symbolically**. If encrypted fields are chosen, the storage format must record nonce/IV, authentication tag, wrapped DEK, key ID, algorithm/AAD version, and have permission/rotation/backup policies. Do not treat `BYTEA` alone as encryption.
 
-### 14.2. Không tạo cột metadata vô hạn
+### 14.2. Do not create unbounded metadata columns
 
-Một cột `extra_data JSONB` có thể hợp lý với dữ liệu có contract cụ thể, nhưng cũng dễ trở thành nơi chứa mọi field client gửi. Nếu dùng, nên có **schema/allowlist/version, giới hạn kích thước, data classification và retention**; không chỉ gắn “flexible” là đủ.
+An `extra_data JSONB` column may make sense for data with a specific contract, but easily becomes a dumping ground for every field the client sends. If used, it should have **schema/allowlist/version, size limits, data classification, and retention**; simply labeling it "flexible" is not enough.
 
-### 14.3. Database constraints và race condition
+### 14.3. Database constraints and race conditions
 
-Database cần uniqueness/foreign key/check constraints theo business key, tenant scope và reference validity. Không chỉ kiểm tra ở frontend. Với create concurrent, transaction isolation, locking hoặc unique index phù hợp để ngăn duplicate và sai quan hệ.
+Databases need uniqueness/foreign key/check constraints by business key, tenant scope, and reference validity. Do not validate only on the frontend. For concurrent creates, use appropriate transaction isolation, locking, or unique indexes to prevent duplicates and invalid relationships.
 
-### 14.4. Data lifecycle metadata không nên do client quyết định
+### 14.4. Data lifecycle metadata should not be decided by the client
 
-`created_at`, `lifecycle_state`, `retention_policy_ref` và `classification_ref` nên được gắn từ **server policy/clock/workflow**. Một client gửi `retention_policy_ref=NEVER_DELETE` không có quyền thay đổi chính sách lưu.
+`created_at`, `lifecycle_state`, `retention_policy_ref`, and `classification_ref` should be attached from **server policy/clock/workflow**. A client sending `retention_policy_ref=NEVER_DELETE` has no authority to alter retention policy.
 
-### 14.5. Không tự áp index cho mọi field nhạy cảm
+### 14.5. Do not blindly index every sensitive field
 
-Index trên plaintext contact làm tăng bản sao dữ liệu và đường truy cập; index hoặc search token có thể làm lộ patterns. Cần đánh giá **tìm kiếm bằng phone/email có thực sự cần** không, rồi chọn kỹ thuật được review, hạn quyền và scope.
+Indexes on plaintext contact fields increase data copies and access paths; indexes or search tokens can leak patterns. Evaluate **whether searching by phone/email is truly needed**, then choose a reviewed, permission-restricted, scoped technique.
 
-## 15. Transactional outbox và tạo dữ liệu qua event
+## 15. Transactional outbox and creating data via events
 
-### 15.1. Vì sao phải quan tâm outbox?
+### 15.1. Why care about outbox?
 
-Khi API ghi đơn vào DB rồi publish `ShipmentCreated` qua broker, có hai bước:
+When an API writes an order to the DB and then publishes `ShipmentCreated` via a broker, there are two steps:
 
 1. Commit entity.
 2. Publish event.
 
-Nếu DB commit thành công nhưng publish lỗi, consumer không biết đơn mới. Nếu publish trước commit, consumer có thể xử lý dữ liệu chưa tồn tại hoặc bị rollback.
+If the DB commit succeeds but publishing fails, consumers do not know about the new order. If published before commit, consumers may process data that does not exist or gets rolled back.
 
-**Transactional outbox** là một thiết kế giúp ghi **business state và thông điệp cần phát trong cùng transaction local**, rồi một publisher lấy outbox để gửi. Nó không tự bảo đảm end-to-end exactly-once, không thay consumer idempotency.
+**Transactional outbox** is a design that writes **business state and the message to emit in the same local transaction**, and a publisher reads the outbox to send. It does not by itself guarantee end-to-end exactly-once, nor replace consumer idempotency.
 
-### 15.2. Event nên là data contract tối thiểu
+### 15.2. Events should be minimal data contracts
 
-Không nên:
+Avoid:
 
 ```json
 {
   "event_type": "ShipmentCreated",
   "full_customer": {
-    "name": "Bản ghi khách hàng đầy đủ",
+    "name": "Full customer record",
     "phone": "0000000000",
-    "address": "Địa chỉ kiểm thử",
-    "history": ["toàn bộ các đơn cũ"]
+    "address": "Test address",
+    "history": ["all previous orders"]
   },
   "auth_header": "NOT_A_REAL_SECRET"
 }
 ```
 
-Thay bằng event reference:
+Replace with a reference event:
 
 ```json
 {
@@ -805,9 +805,9 @@ Thay bằng event reference:
 }
 ```
 
-Các ID đều **giả lập**. Event metadata vẫn có thể liên kết cá nhân, cần IAM, encryption, retention của topic, replay và DLQ. Nếu consumer cần contact, nó phải gọi **service đã phân quyền** hoặc sử dụng một payload tối thiểu được duyệt theo nhu cầu kiến trúc, chứ không tự động có quyền toàn bộ hồ sơ.
+All IDs are **synthetic**. Event metadata can still be linkable to individuals, requiring IAM, encryption, topic retention, replay, and DLQ governance. If a consumer needs contact info, it must call an **authorized service** or use a minimal payload approved per architectural need, rather than automatically receiving full record rights.
 
-### 15.3. Outbox table SQL mẫu
+### 15.3. Sample outbox table SQL
 
 ```sql
 CREATE TABLE application_outbox (
@@ -822,102 +822,102 @@ CREATE TABLE application_outbox (
 );
 ```
 
-`payload_metadata` cần **allowlist**, không chứa raw entity/contact. Publisher và consumer cần delivery acknowledgements, retry/idempotency, versioning, DLQ handling, access control và lifecycle cleanup.
+`payload_metadata` needs an **allowlist**, containing no raw entity/contact data. Publishers and consumers need delivery acknowledgements, retry/idempotency, versioning, DLQ handling, access control, and lifecycle cleanup.
 
-### 15.4. Không để mọi consumer tự nhân bản dữ liệu
+### 15.4. Do not let every consumer replicate data on its own
 
-Một event mới có thể được đăng ký bởi Analytics, Email, Search, Support và Vendor Adapter. Mỗi consumer cần:
+A new event may be subscribed to by Analytics, Email, Search, Support, and Vendor Adapter. Each consumer needs:
 
-- Purpose và scope đã được duyệt.
-- Field/row projection tối thiểu.
-- Storage/retention riêng được quản trị.
-- Authorization khi truy cập source.
-- Cơ chế correction/deletion propagation.
-- Audit và ownership.
-- Không tự nhận event metadata là quyền đọc dữ liệu nguồn.
+- Approved purpose and scope.
+- Minimal field/row projection.
+- Separately governed storage/retention.
+- Authorization when accessing the source.
+- Correction/deletion propagation mechanisms.
+- Audit and ownership.
+- Do not treat event metadata as permission to read source data.
 
-Nếu chỉ cần đếm số shipment, consumer không cần raw address.
+If a consumer only needs to count shipments, it does not need raw addresses.
 
-### 15.5. Replay phải tính tới trạng thái retention/deletion
+### 15.5. Replay must account for retention/deletion state
 
-Một event cũ trong topic/archive có thể khôi phục dữ liệu đã xóa trong read model. Khi replay phải đối chiếu **trạng thái deletion, consent/permission changes nếu liên quan, policy version và retention eligibility**; tránh tạo lại bản copy không còn được phép giữ.
+An old event in a topic/archive can restore deleted data in a read model. During replay, reconcile **deletion state, consent/permission changes if relevant, policy version, and retention eligibility**; avoid recreating copies no longer permitted to be kept.
 
-## 16. Tạo dữ liệu dẫn xuất, suy luận và AI output
+## 16. Creating derived data, inferences, and AI outputs
 
-### 16.1. Derived data cũng là data creation
+### 16.1. Derived data is also data creation
 
-Một hệ thống không chỉ tạo dữ liệu khi người dùng nhập form. Nó còn có thể **tạo thêm giá trị mới từ dữ liệu có sẵn**:
+A system does not only create data when a user fills a form. It can also **generate new values from existing data**:
 
-- Tính thời gian giao hàng từ `picked_up_at` và `delivered_at`.
-- Tạo dự đoán `delivery_delay_risk` từ lịch sử vận chuyển.
-- Tạo phân khúc khách từ hành vi mua hàng.
-- Sinh embedding vector cho tìm kiếm.
-- Tạo transcript/summarization của cuộc gọi.
-- Tạo ảnh hoặc văn bản theo prompt chứa thông tin nghiệp vụ.
-- Tạo profile thống kê hoặc synthetic data.
+- Calculating delivery duration from `picked_up_at` and `delivered_at`.
+- Creating a `delivery_delay_risk` prediction from shipping history.
+- Creating customer segments from purchasing behavior.
+- Generating vector embeddings for search.
+- Creating call transcripts/summarizations.
+- Generating images or text from prompts containing business information.
+- Creating statistical profiles or synthetic data.
 
-**Bản dẫn xuất không tự được phép sử dụng chỉ vì đầu vào đã được phép thu.** Cần đánh giá purpose mới, data category, khả năng liên kết, nguồn, độ chính xác, người nhận và vòng đời.
+**Derived copies are not automatically permitted for use simply because the inputs were permitted for collection.** New purpose, data category, linkability, source, accuracy, recipients, and lifecycle must be evaluated.
 
-### 16.2. Dữ liệu suy luận có thể gây tác động tới người
+### 16.2. Inferred data can impact individuals
 
-Một `risk_score` từ mô hình có thể ảnh hưởng quyết định hỗ trợ, ưu tiên, kiểm tra hoặc dịch vụ. Cần cân nhắc:
+A `risk_score` from a model can influence support, prioritization, screening, or service decisions. Consider:
 
-- Mô hình dùng input nào và có cần tất cả không?
-- Output có là thuộc tính nhạy cảm hoặc có thể suy đoán đặc điểm cá nhân không?
-- Có người chịu trách nhiệm review/giải thích khi dùng output không?
-- Nguồn có thiếu chính xác, outdated, biased hay ngoài scope?
-- Có cách correction/challenge/recompute khi thông tin nguồn sai không?
-- Output có retention và access policy riêng không?
+- Which inputs does the model use, and are all of them necessary?
+- Is the output a sensitive attribute or capable of inferring personal characteristics?
+- Is someone accountable for reviewing/explaining when the output is used?
+- Is the source inaccurate, outdated, biased, or out of scope?
+- Is there a way to correct/challenge/recompute when source info is wrong?
+- Does the output have its own retention and access policy?
 
-Không coi một prediction là “sự thật đã xác minh”. Có thể lưu `model_version`, `derived_at`, `confidence_band` khi có mục đích, cùng với khả năng kiểm chứng bằng evidence có quyền, thay vì lưu toàn bộ input/prompt raw vô hạn.
+Do not treat a prediction as "verified fact". Store `model_version`, `derived_at`, `confidence_band` when purposeful, along with verifiability via authorized evidence, rather than storing full raw inputs/prompts indefinitely.
 
-### 16.3. Prompt và response của mô hình là luồng dữ liệu mới
+### 16.3. Model prompts and responses are new data flows
 
-Nếu một ứng dụng gửi nội dung ticket hoặc hồ sơ khách đến một AI provider để tạo summary, có ít nhất ba vấn đề:
+If an application sends ticket contents or customer records to an AI provider to generate summaries, there are at least three issues:
 
-1. **Input sharing:** dữ liệu đã ra khỏi boundary ứng dụng hay chưa, recipient/processor có được duyệt không?
-2. **Output creation:** summary mới có thể tái chứa tên, địa chỉ hoặc thông tin chưa được phê duyệt.
-3. **Observability/copies:** prompt, response, error, trace, evaluation dataset và cache có được ghi ở nơi khác không?
+1. **Input sharing:** has data left the application boundary, and is the recipient/processor approved?
+2. **Output creation:** the new summary may re-contain names, addresses, or unapproved info.
+3. **Observability/copies:** are prompts, responses, errors, traces, evaluation datasets, and caches recorded elsewhere?
 
-Cần **tối thiểu hóa input**, tránh đưa trường cá nhân không cần vào prompt; kiểm soát output schema, labels, quyền, retention và bản sao. Không coi “LLM tóm tắt” là “đã ẩn danh” nếu summary còn nhận diện được người.
+**Minimize inputs**, avoid putting unnecessary personal fields in prompts; control output schemas, labels, permissions, retention, and copies. Do not treat "LLM summarized" as "anonymized" if the summary can still identify individuals.
 
-### 16.4. Embeddings cũng cần quản trị
+### 16.4. Embeddings also require governance
 
-Vector embedding có thể giữ một số đặc điểm của văn bản nguồn, hỗ trợ tìm kiếm và có rủi ro suy luận tùy mô hình/ứng dụng. Không mặc định embedding là dữ liệu công khai hay không thể phục hồi thông tin.
+Vector embeddings can retain features of source text, aid search, and carry inference risks depending on the model/application. Do not default to treating embeddings as public data or unrecoverable information.
 
-Một vector store mới cần:
+A new vector store needs:
 
-- Asset/owner/purpose riêng.
-- Source document refs và deletion propagation.
-- Access control theo tenant/chủ thể, không chỉ vector similarity.
+- Its own asset/owner/purpose.
+- Source document refs and deletion propagation.
+- Access control by tenant/subject, not only vector similarity.
 - Retention/backup/index lifecycle.
-- Kiểm thử cross-tenant retrieval và kết quả chứa dữ liệu nhạy cảm.
+- Testing cross-tenant retrieval and results containing sensitive data.
 
-### 16.5. Aggregate chỉ được hạ nhãn sau đánh giá
+### 16.5. Aggregates may only be downgraded in label after assessment
 
-Một KPI `successful_deliveries_by_week` có thể phù hợp để chia sẻ rộng hơn record-level data nếu đã giảm khả năng nhận diện. Nhưng **nhóm nhỏ, tính hiếm và các chiều filter** có thể làm suy ngược. Lưu cả đánh giá và **version của data contract** thay vì mặc định mọi aggregate là anonymous.
+A `successful_deliveries_by_week` KPI may be suitable for broader sharing than record-level data if identifiability has been reduced. However, **small groups, rarity, and filter dimensions** can allow reverse inference. Store both the assessment and **data contract version** rather than assuming every aggregate is anonymous.
 
-## 17. Tạo record từ đối tác, webhook và batch import
+## 17. Creating records from partners, webhooks, and batch imports
 
-### 17.1. Xác định ranh giới nguồn
+### 17.1. Define source boundaries
 
-Dữ liệu từ carrier, payment processor hoặc vendor có thể đến qua webhook/API/file. Hãy kiểm tra:
+Data from carriers, payment processors, or vendors can arrive via webhooks/APIs/files. Check:
 
-- Sender identity/authentication và kênh transport.
-- Message integrity/nonce/timestamp/replay policy theo giao thức.
-- Contract/version của đối tác.
-- Field allowlist và data categories thực sự cần.
+- Sender identity/authentication and transport channel.
+- Message integrity/nonce/timestamp/replay policy per protocol.
+- Partner's contract/version.
+- Field allowlist and truly required data categories.
 - Tenant/recipient assignment.
-- Event ID và duplicate/retry behavior.
-- Source event time khác receive time.
-- Validity, correlation, error handling và quarantine.
-- Retention/owner và downstream copies.
+- Event ID and duplicate/retry behavior.
+- Source event time vs receive time.
+- Validity, correlation, error handling, and quarantine.
+- Retention/owner and downstream copies.
 
-Không lấy `partner_id` trong payload chưa xác thực làm bằng chứng rằng sự kiện thuộc Carrier A.
+Do not take `partner_id` inside an unauthenticated payload as proof that the event belongs to Carrier A.
 
-### 17.2. Import không nhất thiết được lưu toàn bộ
+### 17.2. Imports do not necessarily need to be stored in full
 
-Ví dụ carrier gửi:
+For example, a carrier sends:
 
 ```json
 {
@@ -925,43 +925,43 @@ Ví dụ carrier gửi:
   "carrier_ref": "CARRIER-TEST-A",
   "status": "DELIVERED",
   "event_time": "2026-11-30T08:00:00Z",
-  "driver_name": "Tên giả",
+  "driver_name": "Fake Name",
   "driver_phone": "0000000000",
   "full_trip_history": ["not_required_here"]
 }
 ```
 
-Nếu mục đích chỉ là cập nhật trạng thái giao, có thể chỉ cần **shipment ref, status, event time và provenance**; không lưu số điện thoại tài xế hoặc toàn bộ lịch sử chuyến đi vào Order DB chỉ vì webhook cung cấp.
+If the purpose is only to update delivery status, only **shipment ref, status, event time, and provenance** may be needed; do not store the driver's phone number or full trip history in the Order DB just because the webhook provides them.
 
-### 17.3. Reject hoặc quarantine phải có lifecycle
+### 17.3. Reject or quarantine must have a lifecycle
 
-Dữ liệu sai schema/không có quyền không nên được lưu thành `rejected_payload_raw` vô thời hạn. Có thể cần lưu **error code, sender, event ref và metadata ít nhất**; nếu phải cách ly raw để điều tra, cần vùng hạn quyền, mục đích cụ thể, thời hạn và quy trình xóa.
+Data with invalid schemas/missing permissions should not be stored as `rejected_payload_raw` indefinitely. It may be necessary to store **error code, sender, event ref, and minimal metadata**; if raw data must be quarantined for investigation, it needs a restricted-access zone, specific purpose, retention limit, and deletion process.
 
-### 17.4. Import history và bản sao
+### 17.4. Import history and copies
 
-Batch import có thể tạo staging table, temp file, error report, log và backup. Cần liệt kê mỗi nơi, owner, TTL và cách xác minh cleanup. Không tuyên bố đã xóa bản import vì chỉ drop bảng staging.
+Batch imports can create staging tables, temp files, error reports, logs, and backups. List each location, owner, TTL, and how cleanup is verified. Do not claim an import copy is deleted simply because the staging table was dropped.
 
-### 17.5. Tránh cập nhật lại dữ liệu đã correction
+### 17.5. Avoid overwriting corrected data
 
-Một event trễ có thể ghi đè trạng thái mới hoặc hồi sinh giá trị khách đã sửa. Cần logic version/event ordering và source priority, không chỉ `UPSERT latest arrival wins`. Đối với dữ liệu có quyền sửa, thiết kế cách phản ánh correction tới downstream.
+A late event can overwrite a newer status or resurrect a value the customer corrected. Version/event ordering logic and source priority are needed, not just `UPSERT latest arrival wins`. For data with correction rights, design how corrections propagate downstream.
 
-## 18. Audit dữ liệu mới được tạo mà không tạo bản sao PII
+## 18. Auditing newly created data without creating PII copies
 
-### 18.1. Mục tiêu của creation audit
+### 18.1. Goals of creation audit
 
-Audit Create data nhằm có thể trả lời:
+Auditing Create data aims to answer:
 
-- Ai hoặc workload nào đã tạo data object?
-- Purpose và authorization nào được áp dụng?
-- Asset/data category và scope nào liên quan?
-- Data contract/policy version gì đã được dùng?
-- Tạo thành công, bị từ chối, partial hay lỗi?
-- Các event hoặc copy downstream nào đã phát sinh?
-- Dữ liệu có vòng đời và owner xác định không?
+- Who or which workload created the data object?
+- Which purpose and authorization applied?
+- Which asset/data category and scope were involved?
+- Which data contract/policy version was used?
+- Did creation succeed, get rejected, partially succeed, or fail?
+- Which downstream events or copies were generated?
+- Does the data have a defined lifecycle and owner?
 
-Một audit event **không cần chứa toàn bộ giá trị dữ liệu mới**.
+An audit event **does not need to contain the full values of the new data**.
 
-### 18.2. JSON audit metadata mẫu
+### 18.2. Sample JSON audit metadata
 
 ```json
 {
@@ -982,19 +982,19 @@ Một audit event **không cần chứa toàn bộ giá trị dữ liệu mới*
 }
 ```
 
-ID trong ví dụ **không là dữ liệu thật**. `object_ref` và `actor_ref` vẫn có thể liên kết về cá nhân, vì vậy audit store cần classification/IAM/retention riêng.
+The IDs in the example **are not real data**. `object_ref` and `actor_ref` can still be linkable to individuals, so the audit store needs its own classification/IAM/retention.
 
-### 18.3. Không ghi raw payload vào application logs
+### 18.3. Do not write raw payloads into application logs
 
-Ví dụ sai:
+Bad example:
 
 ```java
-// Không dùng cho dữ liệu nhạy cảm.
+// Do not use for sensitive data.
 log.info("Created shipment from request {}", request);
 log.debug("Shipment entity after save {}", shipment);
 ```
 
-Ví dụ đúng hướng:
+Better direction:
 
 ```java
 log.info(
@@ -1004,29 +1004,29 @@ log.info(
 );
 ```
 
-Không dùng `safeRequestRef` nếu giá trị thực tế được đặt bằng số điện thoại/email; reference phải là opaque ID có thiết kế.
+Do not use `safeRequestRef` if the actual value is set to a phone number/email; references must be purpose-designed opaque IDs.
 
-### 18.4. Error traces và analytics SDK
+### 18.4. Error traces and analytics SDKs
 
-Một validation error có thể chứa raw user input trong exception; một auto-capture analytics SDK có thể gửi form values, IP, URL, session identifiers, keystroke hoặc DOM text. Cần kiểm tra:
+A validation error can put raw user input inside an exception; an auto-capture analytics SDK can send form values, IPs, URLs, session identifiers, keystrokes, or DOM text. Check:
 
-- HTTP access logs và query strings.
+- HTTP access logs and query strings.
 - Application/ORM SQL bind logging.
-- APM/tracing attributes và baggage.
+- APM/tracing attributes and baggage.
 - Frontend analytics, session replay, crash reporting.
-- Error reports và support tickets.
-- Audit event schemas và DLQ.
+- Error reports and support tickets.
+- Audit event schemas and DLQs.
 - Monitoring metrics labels.
 
-**Mục tiêu** là metadata cho debug và điều tra, không bản sao raw contact.
+The **goal** is metadata for debugging and investigation, not raw contact copies.
 
-### 18.5. Audit outcome phải đúng transaction state
+### 18.5. Audit outcome must match transaction state
 
-Nếu một `CREATE` bị rollback, không được ghi `SUCCESS` như thể record đang tồn tại; nếu transaction commit nhưng response lỗi, không được ghi hai lần tạo khi client retry. Cần thống nhất semantics giữa **attempt, authorization, commit và publication**, có correlation và idempotency.
+If a `CREATE` rolls back, do not record `SUCCESS` as if the record exists; if a transaction commits but the response fails, do not record two creations when the client retries. Align semantics across **attempt, authorization, commit, and publication**, with correlation and idempotency.
 
-## 19. Data minimization của logs, metrics và tracing
+## 19. Data minimization of logs, metrics, and tracing
 
-### 19.1. Phân loại telemetry ngay khi nó được tạo
+### 19.1. Classify telemetry as soon as it is created
 
 ```text
 business record created
@@ -1039,56 +1039,56 @@ business record created
    +-- error / retry / DLQ
 ```
 
-Mỗi nhánh đều có khả năng trở thành **asset dữ liệu**. Một ứng dụng có policy retention cho Orders không tự áp dụng chính sách ấy cho Datadog-like APM, file logs, SIEM hoặc metrics store.
+Each branch has the potential to become a **data asset**. An application with a retention policy for Orders does not automatically apply that policy to Datadog-like APM, log files, SIEM, or metrics stores.
 
-### 19.2. Metrics không phải nơi chứa subject ID
+### 19.2. Metrics are not a place for subject IDs
 
-Không nên:
+Avoid:
 
 ```text
 shipment_created_total{phone="0000000000",customer_id="CUST-007"} 1
 ```
 
-Nên dùng chiều có cardinality thấp, đã review:
+Use reviewed low-cardinality dimensions:
 
 ```text
 shipment_created_total{service="shipping",result="success"} 1
 ```
 
-Vẫn cần cẩn thận khi nhóm quá nhỏ hoặc dimensions có thể liên kết nhạy cảm.
+Caution is still needed when groups are very small or dimensions can create sensitive linkages.
 
 ### 19.3. Logging by default
 
-- Không log raw HTTP body.
-- Không log Authorization/cookie/API key.
-- Không log toàn bộ DTO/entity.
-- Không ghi phone, address vào exception string.
-- Không tạo file debug dump chứa production records.
-- Không dùng PII trong path/URL/metric labels.
-- Bảo vệ log readers và exports.
-- Có retention và deletion/hold theo policy, kể cả archive và backup.
+- Do not log raw HTTP bodies.
+- Do not log Authorization/cookies/API keys.
+- Do not log entire DTOs/entities.
+- Do not put phone numbers or addresses into exception strings.
+- Do not create debug dump files containing production records.
+- Do not use PII in paths/URLs/metric labels.
+- Protect log readers and exports.
+- Have retention and deletion/holds per policy, including archives and backups.
 
-### 19.4. Dữ liệu cần giữ để audit không đồng nghĩa raw history
+### 19.4. Data needed for audit does not mean raw history
 
-Khi một record được tạo và sau đó sửa, audit có thể giữ **object reference, changed field identifiers, actor, timestamp, policy và source version** thay vì lưu mọi giá trị trước/sau ở bản rõ. Nếu có nghĩa vụ lưu giá trị lịch sử cụ thể, phải phân tách evidence vault và quyền phù hợp.
+When a record is created and later modified, audit can keep **object reference, changed field identifiers, actor, timestamp, policy, and source version** instead of storing every before/after value in plaintext. If there is an obligation to store specific historical values, separate an evidence vault and apply appropriate permissions.
 
-## 20. Retention từ thời điểm tạo: thiết kế trigger rõ ràng
+## 20. Retention from creation time: designing clear triggers
 
-### 20.1. Chọn trigger đúng purpose
+### 20.1. Choose triggers matching the purpose
 
-Những mốc phổ biến có thể là:
+Common milestones can include:
 
-- Ngày tạo object.
-- Ngày hoàn tất giao dịch hoặc vận đơn.
-- Ngày đóng support case.
-- Ngày hết hiệu lực hợp đồng hoặc quan hệ.
-- Ngày cuối cùng của một kỳ báo cáo.
-- Sự kiện điều chỉnh/xác minh.
-- Một mốc được xác định theo nghĩa vụ đã được thẩm định.
+- Object creation date.
+- Transaction or shipment completion date.
+- Support case closure date.
+- Contract or relationship expiration date.
+- End of a reporting period.
+- Correction/verification event.
+- A milestone determined by an assessed obligation.
 
-Không tự áp thời hạn cố định cho mọi dữ liệu; các điều kiện pháp lý và nghiệp vụ có thể thay đổi theo tổ chức, nơi xử lý và loại dữ liệu.
+Do not apply a fixed duration to all data; legal and business conditions may vary by organization, processing location, and data type.
 
-### 20.2. Trường lifecycle metadata mẫu
+### 20.2. Sample lifecycle metadata fields
 
 ```yaml
 asset_ref: orders.shipping_details
@@ -1104,25 +1104,25 @@ copies_registry_ref: shipping-data-map-v2
 policy_version: 5
 ```
 
-Đây là metadata **minh họa**, không phải quyết định có tính pháp lý. `hold_required` không được tin nếu là cờ client gửi; hold phải được xác minh từ workflow có thẩm quyền.
+This is **illustrative metadata**, not a legally binding decision. `hold_required` must not be trusted if sent by a client flag; holds must be verified from an authorized workflow.
 
-### 20.3. Created-at chỉ là một mốc kiểm toán
+### 20.3. Created-at is only one audit milestone
 
-Nếu `created_at` là ngày 1, nhưng giao xong ngày 7, retention trigger có thể là ngày 7 theo purpose được duyệt. Không hardcode SQL `DELETE WHERE created_at < now() - interval '30 days'` khi schedule thực tế không tính từ create.
+If `created_at` is day 1, but delivery finishes on day 7, the retention trigger may be day 7 per approved purpose. Do not hardcode SQL `DELETE WHERE created_at < now() - interval '30 days'` when the actual schedule does not calculate from create.
 
-### 20.4. Dữ liệu có nhiều purpose
+### 20.4. Data with multiple purposes
 
-Một đơn có thể cần giữ **mã giao dịch đối soát** trong khi địa chỉ giao hàng không còn cần ở dạng raw. Nếu cả record là một JSON blob mã hóa bằng một key chung, selective deletion sẽ khó hơn. Tách field/asset lifecycle **ngay khi thiết kế create schema** thường tiết kiệm hơn migration sau này.
+An order may need to retain **reconciliation transaction codes** while the delivery address is no longer needed in raw form. If the entire record is one JSON blob encrypted with a single shared key, selective deletion becomes harder. Separating field/asset lifecycles **when designing the create schema** is usually cheaper than migrating later.
 
-### 20.5. Không coi retention=forever là default
+### 20.5. Do not treat retention=forever as default
 
-Một job `archive raw for later analytics` cần lý do, data minimization, classification, access, retention trigger và review. “Có thể có ích trong tương lai” không đủ để mặc định giữ mọi raw dữ liệu.
+An `archive raw for later analytics` job needs justification, data minimization, classification, access, retention trigger, and review. "Might be useful in the future" is insufficient to keep all raw data by default.
 
-## 21. Các bản sao được sinh ngay sau Create data
+## 21. Copies generated immediately after Create data
 
 ### 21.1. Copy graph
 
-Một transaction tạo `Shipment` có thể kéo theo:
+A transaction creating a `Shipment` can lead to:
 
 ```mermaid
 flowchart TD
@@ -1144,71 +1144,71 @@ flowchart TD
     J --> L
 ```
 
-Đây là đồ thị **khả năng**, không có nghĩa mọi app phải tạo tất cả bản sao. Ngay từ thiết kế, nên **loại các nhánh không cần thiết**; dữ liệu không được nhân bản thì ít rủi ro hơn khi có sự cố.
+This is a graph of **possibilities**, not that every app must create all copies. Right from design, **eliminate unnecessary branches**; data that is not replicated poses less risk during incidents.
 
 ### 21.2. Copy inventory
 
-| Bản copy | Tại sao xuất hiện? | Quyền cần | Vòng đời cần |
+| Copy | Why does it appear? | Permissions needed | Lifecycle needed |
 |---|---|---|---|
-| Primary DB | Nghiệp vụ chính | Tenant/field/object permissions | Schedule theo business trigger |
-| Outbox | Phát event bền vững | Producer/publisher | Cleanup sau publication/retention |
-| Queue/DLQ | Delivery/retry/replay | Topic ACL, scoped consumers | Message TTL, DLQ review |
-| Cache | Tăng tốc đọc | Scoped cache keys, reauthorization | Invalidate khi sửa/xóa/quyền đổi |
-| Search index | Query tìm kiếm | Filter theo tenant/purpose | Correction/deletion propagation |
-| BI dataset | Tính metric | Ưu tiên aggregate | Raw dataset TTL và downsampling |
-| Object export | Gửi đối tác/report | Recipient-specific rights | Link expiry, file deletion |
+| Primary DB | Core business operation | Tenant/field/object permissions | Scheduled per business trigger |
+| Outbox | Durable event emission | Producer/publisher | Cleanup after publication/retention |
+| Queue/DLQ | Delivery/retry/replay | Topic ACLs, scoped consumers | Message TTL, DLQ review |
+| Cache | Speed up reads | Scoped cache keys, reauthorization | Invalidate on edit/delete/permission change |
+| Search index | Search queries | Filter by tenant/purpose | Correction/deletion propagation |
+| BI dataset | Compute metrics | Prefer aggregates | Raw dataset TTL and downsampling |
+| Object export | Send to partners/reports | Recipient-specific rights | Link expiry, file deletion |
 | Logs/traces | Debug/audit | Metadata-only | Log retention, archive cleanup |
-| Backup/DR | Phục hồi | Key/IAM/recovery controls | Backup lifecycle + restore reconciliation |
-| Staging/test | Kiểm thử | Synthetic/default isolation | Test lifecycle không prod raw |
+| Backup/DR | Recovery | Key/IAM/recovery controls | Backup lifecycle + restore reconciliation |
+| Staging/test | Testing | Synthetic/default isolation | Test lifecycle without raw prod |
 
-### 21.3. Đừng để một bản event tạo quyền rộng
+### 21.3. Do not let an event grant broad permissions
 
-Event `ShipmentCreated` chứa `shipment_ref` không phải giấy phép cho subscriber lấy toàn bộ phone/address. Consumer cần authorization khi truy vấn source và chỉ nhận những field/rows cần theo purpose.
+A `ShipmentCreated` event containing `shipment_ref` is not a license for subscribers to fetch all phone/address data. Consumers need authorization when querying the source and should only receive fields/rows needed per purpose.
 
-### 21.4. Gửi đối tác là một quyết định mới
+### 21.4. Sending to partners is a new decision
 
-Giao dữ liệu sang Carrier A có thể hợp lệ, nhưng phải biết:
+Delivering data to Carrier A may be valid, but you must know:
 
-- Carrier identity và assignment.
+- Carrier identity and assignment.
 - Data contract/field projection.
-- Delivery channel và protection.
+- Delivery channel and protection.
 - Time/retention, onward sharing.
-- Audit/acknowledgment khi phù hợp.
-- Correction/deletion requests và offboarding.
+- Audit/acknowledgment when applicable.
+- Correction/deletion requests and offboarding.
 
-Không kết luận mọi bản vendor đã xóa chỉ vì xóa record tại nguồn.
+Do not conclude all vendor copies are deleted simply because the record was deleted at the source.
 
-## 22. Encryption, masking và pseudonymization ở Create data
+## 22. Encryption, masking, and pseudonymization in Create data
 
-### 22.1. Mã hóa không sửa được việc thu thừa
+### 22.1. Encryption does not fix over-collection
 
-Có thể mã hóa số điện thoại, nhưng nếu dữ liệu này không cần thì **không nên thu**. Nếu dữ liệu cần cho shipping, hãy hạn quyền giải mã và hạn nơi bản rõ được sử dụng.
+You can encrypt a phone number, but if the data is unnecessary, **do not collect it**. If the data is needed for shipping, restrict decryption permissions and restrict where plaintext is used.
 
-Một thiết kế nên đánh giá:
+A design should evaluate:
 
-- **In transit:** TLS và danh tính service/người nhận.
-- **At rest:** DB, object storage, backup, encrypted fields theo threat model.
-- **In use:** plaintext trong memory, logs, exports, client.
-- **Key separation:** key scope theo environment, tenant, purpose/data category nếu cần.
-- **Key lifecycle:** rotation, recovery, revocation/crypto-erasure có điều kiện.
-- **Object/field auth:** encryption không thay authorization.
+- **In transit:** TLS and service/recipient identity.
+- **At rest:** DB, object storage, backup, encrypted fields per threat model.
+- **In use:** plaintext in memory, logs, exports, clients.
+- **Key separation:** key scope by environment, tenant, purpose/data category if needed.
+- **Key lifecycle:** rotation, recovery, conditional revocation/crypto-erasure.
+- **Object/field auth:** encryption does not replace authorization.
 
-### 22.2. Envelope encryption và metadata
+### 22.2. Envelope encryption and metadata
 
-Nếu tạo encrypted field với DEK per object, metadata cần có thể gồm:
+If creating encrypted fields with per-object DEKs, required metadata may include:
 
-- Algorithm và format version.
-- Key ID/version hoặc KEK reference.
+- Algorithm and format version.
+- Key ID/version or KEK reference.
 - Wrapped DEK.
-- Nonce/IV và tag của AEAD.
-- AAD schema gắn tenant/asset/object/field theo context đáng tin.
-- Policy version cần để decrypt/migrate.
+- AEAD nonce/IV and tag.
+- AAD schema binding tenant/asset/object/field per trusted context.
+- Policy version needed to decrypt/migrate.
 
-Không lưu plaintext DEK cạnh ciphertext hoặc log KMS responses. Không tự dùng AES-GCM với nonce lặp cho cùng key.
+Do not store plaintext DEKs next to ciphertext or log KMS responses. Never reuse AES-GCM nonces with the same key.
 
-### 22.3. Masking khi trả về response
+### 22.3. Masking when returning responses
 
-API tạo vận đơn có thể trả:
+A shipment creation API can return:
 
 ```json
 {
@@ -1217,197 +1217,197 @@ API tạo vận đơn có thể trả:
 }
 ```
 
-Không nhất thiết echo `recipient_phone` và `delivery_address` sau khi tạo. Một response tối thiểu giảm dữ liệu trên client, browser history, frontend logs và tracing.
+It is unnecessary to echo `recipient_phone` and `delivery_address` after creation. A minimal response reduces data on the client, browser history, frontend logs, and tracing.
 
-### 22.4. Pseudonymization tại nguồn
+### 22.4. Pseudonymization at source
 
-Đối với analytics cần liên kết sự kiện theo subject mà không cần định danh trực tiếp, có thể tạo token/pseudonym theo scope. Tuy nhiên:
+For analytics needing to link events by subject without direct identification, scoped tokens/pseudonyms can be created. However:
 
-- Mapping/token vault phải có quyền.
-- Stable token có rủi ro linkage giữa purposes.
-- Hash không khóa của phone/email không mặc định là anonymous.
-- Token/key có retention/xóa theo lifecycle.
-- Không giải quyết việc thu dữ liệu ngoài purpose bằng cách thay giá trị bằng token nếu nền tảng còn đủ khả năng tái nhận diện.
+- Mapping/token vaults must have permissions.
+- Stable tokens carry linkage risks across purposes.
+- Unkeyed hashes of phone/email are not anonymous by default.
+- Tokens/keys have lifecycle retention/deletion.
+- Do not solve out-of-purpose data collection by replacing values with tokens if the platform still retains re-identification capability.
 
-### 22.5. Không copy raw credential
+### 22.5. Do not copy raw credentials
 
-Tạo user profile không có nghĩa được lưu plaintext password. Password cần cơ chế **password hashing chuyên dụng** được phê duyệt, không mã hóa reversible như một field tùy ý; credential/token/key phải được quản lý theo tiêu chuẩn phù hợp. Không log credential khi validation hoặc tạo account.
+Creating a user profile does not permit storing plaintext passwords. Passwords need an approved **dedicated password hashing** mechanism, not reversible encryption like an arbitrary field; credentials/tokens/keys must be managed per appropriate standards. Do not log credentials during validation or account creation.
 
-## 23. Privacy by design và lựa chọn UI khi dữ liệu ra đời
+## 23. Privacy by design and UI choices when data is born
 
-### 23.1. Form tối thiểu
+### 23.1. Minimal forms
 
-Một form tốt đặt những câu hỏi:
+A good form asks:
 
-- Những field nào bắt buộc vì purpose?
-- Những field nào tùy chọn thật sự?
-- Có thể tạo vận đơn bằng mã/relay contact thay vì địa chỉ phụ?
-- Ghi chú tự do có cần không?
-- User có được thông báo về mục đích/recipient liên quan không?
-- Có cơ chế sửa lại dữ liệu không chính xác không?
-- Tại sao field đó được chia sẻ với carrier hoặc support?
-- Draft có bị lưu tự động, ở đâu và trong bao lâu?
-- Có phân biệt các purpose không đồng nhất không?
+- Which fields are required for the purpose?
+- Which fields are genuinely optional?
+- Can the shipment be created using a code/relay contact instead of a secondary address?
+- Are free-text notes needed?
+- Is the user notified of the relevant purpose/recipients?
+- Is there a mechanism to correct inaccurate data?
+- Why is that field shared with the carrier or support?
+- Are drafts auto-saved, where, and for how long?
+- Are heterogeneous purposes separated?
 
-### 23.2. Defaults ảnh hưởng đến data creation
+### 23.2. Defaults affect data creation
 
-Nếu checkbox “đồng ý nhận marketing” được prechecked và application coi đó là consent hợp lệ, cần review theo điều kiện cụ thể; không tự coi mặc định như vậy hợp pháp. Với dịch vụ cần tạo đơn, nên tránh **bắt buộc nhập thông tin marketing** không cần thiết để hoàn thành đơn.
+If an "agree to receive marketing" checkbox is prechecked and the application treats that as valid consent, this must be reviewed against specific conditions; do not assume such a default is lawful. For order creation services, avoid **requiring marketing info** unnecessary to complete the order.
 
-### 23.3. Drafts cũng là dữ liệu
+### 23.3. Drafts are also data
 
-Một user gõ địa chỉ rồi rời form; autosave có thể đã tạo draft. Draft cần access policy, classification, lifecycle và xóa phù hợp, không tự giữ vô hạn. Không đẩy raw form values vào analytics/session replay.
+A user types an address and leaves the form; autosave may have created a draft. Drafts need access policies, classification, lifecycle, and appropriate deletion, not indefinite retention. Do not push raw form values into analytics/session replay.
 
-### 23.4. Error screen và browser storage
+### 23.4. Error screens and browser storage
 
-LocalStorage, IndexedDB, service worker cache, autofill hoặc error boundary có thể giữ bản sao giá trị. Không mặc định cho tất cả trường nhạy cảm vào persistent client storage; chọn lưu tạm theo nhu cầu, quyền và TTL, tránh lộ qua shared device.
+LocalStorage, IndexedDB, service worker cache, autofill, or error boundaries can retain value copies. Do not put all sensitive fields into persistent client storage by default; cache temporarily only as needed with permissions and TTL, avoiding exposure via shared devices.
 
-### 23.5. Không yêu cầu người dùng cung cấp lại dữ liệu không cần
+### 23.5. Do not ask users to re-provide unnecessary data
 
-Nếu hệ thống đã có **địa chỉ hiện hành được dùng hợp lệ cho đơn**, việc yêu cầu upload giấy tờ/ảnh bổ sung chỉ vì tiện xác minh có thể tạo rủi ro. Cần so sánh phương án xác thực ít dữ liệu hơn, đồng thời bảo đảm dữ liệu đủ chính xác để thực hiện purpose.
+If the system already has a **valid current address used appropriately for the order**, requiring additional document/photo uploads merely for verification convenience can create risk. Compare less data-intensive verification options while ensuring data is accurate enough to fulfill the purpose.
 
-## 24. Security threat modeling tại giai đoạn tạo
+## 24. Security threat modeling at the creation stage
 
-| ID | Kịch bản | Điểm yếu | Biện pháp cần kiểm chứng |
+| ID | Scenario | Weakness | Control to verify |
 |---|---|---|---|
-| `C-01` | Client tạo record ở tenant khác | Tin `tenant_id` từ body | Tenant từ principal, object/tenant auth |
-| `C-02` | Client gán `is_admin` hoặc `status=APPROVED` | Mass assignment | DTO allowlist/server-owned fields |
-| `C-03` | Client hạ label `RESTRICTED` thành `PUBLIC` | Tin client classification | Trusted policy/label registry |
-| `C-04` | Form thu ngày sinh dù chỉ cần giao hàng | Không đánh giá necessity | Field minimization và purpose review |
-| `C-05` | Analytics SDK thu full form | Auto-capture ngoài contract | Instrumentation allowlist/privacy test |
-| `C-06` | Request lỗi lộ phone trong log | Exception/raw request logging | Structured metadata-only logs |
-| `C-07` | Retry tạo nhiều shipment | Không idempotent | Unique/idempotency key và transaction |
-| `C-08` | Webhook vendor giả mạo | Không xác thực source | Verified sender/event integrity |
-| `C-09` | Event replay hồi sinh deleted record | Không đối chiếu lifecycle state | Tombstone/deletion replay policy |
-| `C-10` | Outbox phát full entity | Subscriber có raw contact thừa | Event reference/field allowlist |
-| `C-11` | Support note chứa secret/PII ngoài scope | Free text không kiểm soát | UI guidance, length, review |
-| `C-12` | Tạo scoring profile từ raw data ngoài purpose | Cross-purpose inference | Approval, minimization, derived classification |
-| `C-13` | Staging copy production contacts | Test data không kiểm soát | Synthetic fixture và isolation |
-| `C-14` | DB encrypt nhưng cache/log plaintext | Trust boundary sau decrypt | Cache TTL, audit, no raw logs |
-| `C-15` | Retention tính từ mốc sai | Trigger lifecycle không rõ | Policy registry/verified event time |
-| `C-16` | Xóa nguồn nhưng backup hồi sinh data | Restore không reconcile | Deletion/hold states khi restore |
-| `C-17` | Partner nhận toàn bộ historical orders | Export scope quá rộng | Recipient-specific field/row projection |
-| `C-18` | ID đoán được làm lộ record của người khác | Insecure direct object references | Random opaque refs + object authorization |
-| `C-19` | AI output lộ dữ liệu nguồn | Prompt/output không được review | Input minimization, output classification |
-| `C-20` | Key dùng chung cho prod/test | Secret boundary yếu | Environment/key isolation |
-| `C-21` | Một raw import được giữ trong DLQ vô hạn | Quarantine lifecycle thiếu | Queue retention/review/cleanup |
-| `C-22` | User tự bật hold/retention forever | Governance fields nằm trong client | Hold policy theo authority |
-| `C-23` | Dữ liệu bị ghi hai lần với creation timestamp khác | Retry/time semantics sai | Source event IDs, idempotency, provenance |
-| `C-24` | Metrics labels chứa customer ID | Overcollection và cardinality | Metrics dimensions allowlist |
+| `C-01` | Client creates record in another tenant | Trusting `tenant_id` from body | Tenant from principal, object/tenant auth |
+| `C-02` | Client sets `is_admin` or `status=APPROVED` | Mass assignment | DTO allowlist/server-owned fields |
+| `C-03` | Client downgrades `RESTRICTED` label to `PUBLIC` | Trusting client classification | Trusted policy/label registry |
+| `C-04` | Form collects birth date when only delivery needed | Lack of necessity review | Field minimization and purpose review |
+| `C-05` | Analytics SDK captures full form | Out-of-contract auto-capture | Instrumentation allowlist/privacy tests |
+| `C-06` | Failed request leaks phone in logs | Exception/raw request logging | Structured metadata-only logs |
+| `C-07` | Retry creates multiple shipments | Non-idempotent | Unique/idempotency key and transaction |
+| `C-08` | Spoofed vendor webhook | Unauthenticated source | Verified sender/event integrity |
+| `C-09` | Event replay resurrects deleted record | Not reconciling lifecycle state | Tombstone/deletion replay policy |
+| `C-10` | Outbox emits full entity | Subscribers get surplus raw contact | Reference event/field allowlist |
+| `C-11` | Support note contains out-of-scope secret/PII | Uncontrolled free text | UI guidance, length, review |
+| `C-12` | Creating scoring profile from raw data outside purpose | Cross-purpose inference | Approval, minimization, derived classification |
+| `C-13` | Staging copies production contacts | Uncontrolled test data | Synthetic fixtures and isolation |
+| `C-14` | DB encrypted but cache/logs plaintext | Trust boundary after decrypt | Cache TTL, audit, no raw logs |
+| `C-15` | Retention calculated from wrong milestone | Unclear lifecycle trigger | Policy registry/verified event time |
+| `C-16` | Source deleted but backup resurrects data | Unreconciled restore | Deletion/hold states on restore |
+| `C-17` | Partner receives entire historical orders | Overbroad export scope | Recipient-specific field/row projection |
+| `C-18` | Guessable ID exposes another's record | Insecure direct object references | Random opaque refs + object authorization |
+| `C-19` | AI output leaks source data | Unreviewed prompt/output | Input minimization, output classification |
+| `C-20` | Shared key for prod/test | Weak secret boundary | Environment/key isolation |
+| `C-21` | Raw import kept in DLQ indefinitely | Missing quarantine lifecycle | Queue retention/review/cleanup |
+| `C-22` | User sets hold/retention forever | Governance fields on client | Authority-controlled hold policy |
+| `C-23` | Data written twice with different creation timestamps | Broken retry/time semantics | Source event IDs, idempotency, provenance |
+| `C-24` | Metrics labels contain customer ID | Overcollection and cardinality | Metrics dimensions allowlist |
 
-### 24.1. Threat model phải xét cả quyền và khả năng sử dụng
+### 24.1. Threat models must cover both permissions and usability
 
-Một record có thể được mã hóa at rest đúng nhưng app có IAM `Decrypt` cho toàn bộ tenant và endpoint response trả full entity. Khi đó **tách khóa có thể không ngăn lộ do quyền object sai**. Mỗi control nên có bằng chứng **thực thi tại boundary**.
+A record may be properly encrypted at rest, yet the app has IAM `Decrypt` for all tenants and the endpoint response returns the full entity. Then **key separation may fail to prevent exposure due to flawed object permissions**. Each control should have evidence of **enforcement at the boundary**.
 
-### 24.2. Không tự coi threat matrix là phát hiện thật
+### 24.2. Do not treat a threat matrix as real findings
 
-Các kịch bản trên là **case giả định**, không chứng minh hệ thống có lỗi. Chỉ cập nhật `VERIFIED` sau khi kiểm tra cấu hình, source code, runtime và quyền thực tế theo nhiệm vụ được phê duyệt.
+The scenarios above are **hypothetical cases**, not proof that a system has vulnerabilities. Only update to `VERIFIED` after inspecting configuration, source code, runtime, and actual permissions under an approved assignment.
 
-## 25. Monitoring, chất lượng và bằng chứng kiểm soát
+## 25. Monitoring, quality, and control evidence
 
-### 25.1. Những chỉ số có thể theo dõi
+### 25.1. Metrics that can be tracked
 
-| Chỉ số | Điều đo | Giới hạn/đề phòng |
+| Metric | What it measures | Limits/precautions |
 |---|---|---|
-| `create_success_by_asset` | Tạo thành công theo asset/workflow | Không dùng customer ID/phone làm metric label |
-| `rejected_unknown_fields` | Client gửi field ngoài contract | Không log raw values |
-| `create_denied_by_policy` | Authorization từ chối | Không coi mọi denied là attacker |
-| `idempotency_replays` | Request retry được xử lý an toàn | Không tự coi replay là duplicate data |
-| `duplicate_create_findings` | Bản ghi bị tạo trùng thật | Dựa business key/scope có quyền |
-| `unclassified_new_assets` | Asset mới thiếu label có thẩm quyền | Không tự cho vào PUBLIC |
-| `purpose_mapping_gaps` | Dữ liệu tạo chưa map purpose | Có review và owner |
-| `retention_policy_gaps` | Record mới không biết lifecycle | Không auto-forever |
-| `unexpected_raw_field_copies` | Event/log/cache lưu field ngoài contract | Test privacy bằng marker synthetic |
-| `event_outbox_backlog` | Outbox chưa publish | Không kết luận publish exactly-once |
-| `cross_tenant_denied` | Thử tạo sai tenant | Cần context, không suy động cơ |
-| `correction_deletion_lag` | Downstream phản ánh sửa/xóa chậm | Xác định semantics/target scope |
-| `backup_restore_policy_mismatch` | Snapshot không theo policy hiện hành | Không tự mở quyền khi restore |
-| `derived_data_review_backlog` | Inferences/exports mới chưa review | Hạn dùng/chia sẻ khi pending |
+| `create_success_by_asset` | Successful creations by asset/workflow | Do not use customer ID/phone as metric label |
+| `rejected_unknown_fields` | Client sending out-of-contract fields | Do not log raw values |
+| `create_denied_by_policy` | Authorization denials | Do not treat every denial as an attacker |
+| `idempotency_replays` | Retried requests handled safely | Do not treat replays as duplicate data |
+| `duplicate_create_findings` | Actual duplicate records created | Based on authorized business key/scope |
+| `unclassified_new_assets` | New assets missing authoritative label | Do not auto-put into PUBLIC |
+| `purpose_mapping_gaps` | Created data unmapped to purpose | Have review and owner |
+| `retention_policy_gaps` | New records lacking lifecycle | Do not auto-set forever |
+| `unexpected_raw_field_copies` | Events/logs/caches storing off-contract fields | Privacy test with synthetic markers |
+| `event_outbox_backlog` | Unpublished outbox entries | Do not conclude publish is exactly-once |
+| `cross_tenant_denied` | Attempts to create in wrong tenant | Needs context, do not infer motive |
+| `correction_deletion_lag` | Delayed downstream reflection of edits/deletes | Define semantics/target scope |
+| `backup_restore_policy_mismatch` | Snapshots out of sync with current policy | Do not auto-open access on restore |
+| `derived_data_review_backlog` | Unreviewed new inferences/exports | Restrict use/sharing while pending |
 
-### 25.2. Số record nhiều không mặc định là thành công
+### 25.2. More records is not success by default
 
-Tăng lượng dữ liệu thu thập có thể làm metrics phong phú nhưng **trái data minimization**. Một KPI tốt hơn có thể là **giảm số raw fields/exports, không tạo redundant data, đúng mục đích, độ chính xác và retention coverage**.
+Increasing collected data can enrich metrics but **violates data minimization**. A better KPI might be **reducing raw fields/exports, creating no redundant data, purpose accuracy, data correctness, and retention coverage**.
 
-### 25.3. Bằng chứng kiểm soát có version
+### 25.3. Versioned control evidence
 
-Mỗi assessment nên nêu:
+Each assessment should state:
 
 - Asset, purpose, data categories.
 - Contract/schema/policy versions.
-- Môi trường và thời điểm test.
+- Environment and test time.
 - Actor/role, tenant, recipient test scope.
-- Controls verified vs pending.
-- Negative tests và outcome.
-- Residual risk/owner và review triggers.
+- Verified vs pending controls.
+- Negative tests and outcomes.
+- Residual risk/owner and review triggers.
 
-Không tuyên bố mọi vấn đề đã được xử lý chỉ vì unit tests cho DTO PASS.
+Do not claim all issues are resolved just because DTO unit tests PASS.
 
-### 25.4. Tránh metrics trở thành bản sao dữ liệu
+### 25.4. Avoid metrics becoming a data copy
 
-Một metric có label `email`, `order_ref` hoặc `file_path` sẽ tạo độ chi tiết lớn và dễ lộ thông tin trong dashboard. Chọn dimensions tổng hợp an toàn, review rủi ro suy luận từ nhóm nhỏ và giới hạn quyền drill-down.
+A metric with an `email`, `order_ref`, or `file_path` label creates high granularity and easily leaks info in dashboards. Choose safe aggregated dimensions, review small-group inference risks, and restrict drill-down permissions.
 
-## 26. Case study: tạo đơn giao hàng với dữ liệu tối thiểu
+## 26. Case study: creating a delivery order with minimal data
 
-### 26.1. Bối cảnh giả định
+### 26.1. Hypothetical context
 
-Một nền tảng thương mại điện tử có:
+An e-commerce platform has:
 
-- **Checkout UI**: khách tạo đơn, nhập địa chỉ/người nhận.
-- **Order API**: xác thực tài khoản và tạo order.
-- **Shipping Service**: tạo vận đơn, gán carrier.
-- **Payment Service**: quản lý trạng thái giao dịch.
-- **Support Tool**: xử lý case có quyền.
-- **Analytics Platform**: tính tỷ lệ giao đúng hạn.
-- **Message Broker**: chuyển `OrderCreated`, `ShipmentCreated`.
-- **Object Storage**: xuất file cho carrier hoặc báo cáo.
+- **Checkout UI**: customer creates order, enters address/recipient.
+- **Order API**: authenticates account and creates order.
+- **Shipping Service**: creates waybill, assigns carrier.
+- **Payment Service**: manages transaction state.
+- **Support Tool**: handles authorized cases.
+- **Analytics Platform**: computes on-time delivery rate.
+- **Message Broker**: delivers `OrderCreated`, `ShipmentCreated`.
+- **Object Storage**: exports files for carriers or reports.
 - **Log Collector/APM, Backup/DR, Staging/Test**.
 
-Mục đích: hoàn tất giao hàng với dữ liệu thật sự cần, không thu thêm trường chỉ để dùng cho marketing hoặc BI.
+Purpose: fulfill delivery with genuinely necessary data, without collecting extra fields just to use for marketing or BI.
 
-### 26.2. Thiết kế ban đầu có vấn đề
+### 26.2. Problematic initial design
 
-1. Checkout form yêu cầu cả ngày sinh, sở thích mua sắm và ghi chú tự do, dù shipping không cần.
-2. Controller bind thẳng request JSON thành `OrderEntity`, cho phép client gửi `tenant_id` và `status`.
-3. API tạo order ID từ email + timestamp, dễ liên kết danh tính.
-4. Sau khi save, app ghi full DTO vào log.
-5. `OrderCreated` event chứa toàn bộ profile, payment metadata và lịch sử đơn.
-6. Analytics nhận full event để tính tổng số đơn.
-7. Job import carrier lưu full webhook kể cả thông tin tài xế không cần.
-8. Retry khi network lỗi có thể tạo hai đơn.
-9. Bản CSV export không có recipient-specific field projection.
-10. Retention chỉ thiết lập ở primary DB, không biết cache, DLQ, backup, search hay vendor.
-11. Staging chạy test bằng dump dữ liệu production.
-12. Dashboard metrics dùng `customer_email` làm label.
+1. Checkout form asks for birth date, shopping interests, and free-text notes, even though shipping does not need them.
+2. Controller binds request JSON directly into `OrderEntity`, letting clients send `tenant_id` and `status`.
+3. API constructs order ID from email + timestamp, making identity linkage easy.
+4. After saving, the app writes the full DTO to logs.
+5. `OrderCreated` event contains full profile, payment metadata, and order history.
+6. Analytics consumes the full event to count total orders.
+7. Carrier import job stores full webhooks including unnecessary driver info.
+8. Retries on network error can create two orders.
+9. CSV exports lack recipient-specific field projection.
+10. Retention is configured only on the primary DB, ignoring caches, DLQs, backups, search, or vendors.
+11. Staging runs tests using a production data dump.
+12. Dashboard metrics use `customer_email` as a label.
 
-Đây là **tình huống mô phỏng**, không phải mô tả hệ thống người dùng hoặc công ty thật.
+This is a **simulated scenario**, not a description of any real user or company system.
 
-### 26.3. Bước 1: xác nhận necessity
+### 26.3. Step 1: confirm necessity
 
-| Dữ liệu | Giữ khi tạo shipment? | Hướng xử lý |
+| Data | Keep when creating shipment? | Handling approach |
 |---|---|---|
-| Opaque shipment ID | Có | Sinh từ server, không encode email |
-| Tên liên hệ | Chỉ nếu carrier cần | Giới hạn field + lifecycle |
-| Số liên lạc | Chỉ nếu workflow cần | Không đưa vào BI event |
-| Địa chỉ | Khi cần giao | Encrypt/field authorization |
-| Ghi chú | Tùy nhu cầu thực | Hướng dẫn không nhập thông tin thừa |
-| Ngày sinh | Không theo purpose shipping thường | Không thu tại flow này |
-| Payment card data | Không | Thuộc vùng xử lý thanh toán riêng |
-| Sở thích marketing | Không | Không phát vào shipping |
-| Carrier assignment | Có | Sinh từ trusted workflow |
-| Created timestamp | Có | Server clock, tách retention trigger |
+| Opaque shipment ID | Yes | Server-generated, does not encode email |
+| Contact name | Only if carrier needs it | Restrict field + lifecycle |
+| Contact number | Only if workflow needs it | Exclude from BI events |
+| Address | When delivery needed | Encrypt/field authorization |
+| Note | Based on real need | Guide against surplus info |
+| Date of birth | No for normal shipping purpose | Do not collect in this flow |
+| Payment card data | No | Belongs to separate payment zone |
+| Marketing interests | No | Do not emit to shipping |
+| Carrier assignment | Yes | Generated from trusted workflow |
+| Created timestamp | Yes | Server clock, separate retention trigger |
 
-### 26.4. Bước 2: xác định quyền và hợp đồng
+### 26.4. Step 2: define permissions and contract
 
-- User đã xác thực tạo order cho identity/tenant đã được xác minh.
-- Client chỉ gửi field allowlist theo contract V2.
-- Service validate field và quyền.
-- Carrier assignment/policy/retention/label từ nguồn tin cậy.
-- Duplicate request được xử lý theo idempotency.
-- Data store áp encryption, IAM và object-level authorization.
-- Response trả ID và status, không echo raw address.
-- Event chỉ có metadata/refs hoặc projection tối thiểu.
-- Consumer mới phải được review purpose.
+- Authenticated user creates an order for a verified identity/tenant.
+- Client only sends allowlisted fields per contract V2.
+- Service validates fields and permissions.
+- Carrier assignment/policy/retention/label come from trusted sources.
+- Duplicate requests are handled via idempotency.
+- Data store enforces encryption, IAM, and object-level authorization.
+- Response returns ID and status, without echoing raw address.
+- Event contains only metadata/refs or minimal projection.
+- New consumers must undergo purpose review.
 
-### 26.5. Bước 3: luồng dữ liệu cải tiến
+### 26.5. Step 3: improved data flow
 
 ```mermaid
 flowchart TD
@@ -1433,172 +1433,172 @@ flowchart TD
     X --> D
 ```
 
-### 26.6. Bước 4: audit và minh bạch
+### 26.6. Step 4: audit and transparency
 
-Một creation event lưu **actor ref, asset ref, purpose, contract version, decision, outcome và request ref**, không lưu raw contact. Khi một carrier được cấp quyền xem data, service audit **truy cập** riêng, không suy rằng creation event chứng minh ai đã đọc.
+A creation event stores **actor ref, asset ref, purpose, contract version, decision, outcome, and request ref**, without raw contacts. When a carrier is granted permission to view data, the service audits **access** separately, rather than inferring from the creation event who read it.
 
-### 26.7. Bước 5: lifecycle
+### 26.7. Step 5: lifecycle
 
-- Shipping contact có retention theo trigger do chính sách xác định.
-- Payment metadata ở vùng mục đích riêng.
-- BI chỉ nhận aggregate, có lịch xử lý riêng.
-- Kafka topic/outbox/DLQ, log, cache, search, export object và backup có owner/lifecycle.
-- Partner được quản trị copy và offboarding.
-- Khi có correction/deletion request hợp lệ, target downstream nhận cập nhật theo khả năng, với verification và exception.
-- Khi restore snapshot cũ, chạy reconciliation để không hồi sinh data đã xóa hoặc quyền hết hạn.
+- Shipping contacts have retention per policy-defined trigger.
+- Payment metadata resides in its own purpose zone.
+- BI receives only aggregates, with its own processing schedule.
+- Kafka topics/outbox/DLQs, logs, caches, search, export objects, and backups have owners/lifecycles.
+- Partners are governed on copies and offboarding.
+- On valid correction/deletion requests, downstream targets receive updates as feasible, with verification and exceptions.
+- When restoring old snapshots, run reconciliation so deleted data or expired permissions are not resurrected.
 
-### 26.8. Kết quả có thể kiểm chứng
+### 26.8. Verifiable outcomes
 
-**Control cần đạt:**
+**Controls to achieve:**
 
-- Không có ngày sinh và marketing fields trong shipping DTO/event.
-- Client không tạo record tenant khác hoặc sửa server-owned fields.
-- Retry không tạo duplicate đơn.
-- Contact không vào metrics/APM/log raw.
-- BI không cần quyền decrypt contact.
-- Carrier chỉ nhận assigned shipments.
-- Dữ liệu mới gắn label, purpose và policy/lifecycle version.
-- Có bằng chứng quản trị copies và deletion/restore.
+- No birth date or marketing fields in shipping DTOs/events.
+- Clients cannot create records in another tenant or modify server-owned fields.
+- Retries do not create duplicate orders.
+- Contacts do not enter raw metrics/APM/logs.
+- BI does not need permission to decrypt contacts.
+- Carriers only receive assigned shipments.
+- New data carries label, purpose, and policy/lifecycle version.
+- Evidence of copy governance and deletion/restore exists.
 
-**Điểm cần thừa nhận:** Một bài test đơn lẻ không chứng minh vendor đã xóa mọi copy, pháp lý đã đáp ứng mọi trường hợp hay agent endpoint chặn mọi rò rỉ.
+**Points to acknowledge:** A single test does not prove a vendor deleted every copy, legal requirements are met in all cases, or endpoint agents block every leak.
 
-## 27. Ma trận kiểm thử Create data
+## 27. Create data test matrix
 
-### 27.1. Kiểm thử tại API và database
+### 27.1. Testing at API and database
 
-| Test | Tình huống | Kỳ vọng |
+| Test | Scenario | Expected outcome |
 |---|---|---|
-| **CT-01** | Submit field allowlist hợp lệ | Tạo đúng record với metadata policy |
-| **CT-02** | Gửi `customer_birth_date` ngoài contract | Không lưu field, response theo contract |
-| **CT-03** | Gửi `tenant_id` khác tenant principal | Không tạo record cross-tenant |
-| **CT-04** | Gửi `is_admin=true` | Không mass-assign quyền |
-| **CT-05** | Gửi `retention_policy_ref=forever` | Server không tin field |
-| **CT-06** | Gửi `classification_ref=PUBLIC` | Effective label vẫn lấy từ trusted policy |
-| **CT-07** | Purpose không được phép | Create bị từ chối, không lưu data |
-| **CT-08** | User thiếu quyền tạo thuộc subject khác | Không tạo record thay người khác |
-| **CT-09** | Gửi null/blank/range sai | Validate và báo lỗi an toàn |
-| **CT-10** | Gửi Unicode/encoding hợp lệ | Không làm mất nghĩa, không log raw |
-| **CT-11** | Gửi free text quá dài | Không lưu nội dung thừa |
-| **CT-12** | Duplicate idempotency key + same request | Không tạo bản mới |
-| **CT-13** | Same idempotency key + changed request | Conflict/decision rõ, không silent overwrite |
-| **CT-14** | Hai requests song song cùng business key | Unique/transaction kiểm soát duplicate |
-| **CT-15** | Database commit rollback | Không ghi `CREATE_SUCCESS` sai |
-| **CT-16** | Response timeout sau commit | Retry không tạo duplicate |
-| **CT-17** | Key/reference đoán được | Không tiết lộ record cross-tenant |
-| **CT-18** | Tạo record với status server-owned | Không cho client tạo trạng thái cuối trái quyền |
-| **CT-19** | Stale policy version ở một instance | Không âm thầm áp policy không hợp lệ |
-| **CT-20** | Missing retention registry | Không tự gán giữ vô hạn cho sensitive data |
+| **CT-01** | Submit valid allowlisted fields | Creates correct record with policy metadata |
+| **CT-02** | Send out-of-contract `customer_birth_date` | Field not stored, response per contract |
+| **CT-03** | Send `tenant_id` differing from principal's tenant | No cross-tenant record created |
+| **CT-04** | Send `is_admin=true` | No permission mass assignment |
+| **CT-05** | Send `retention_policy_ref=forever` | Server ignores untrusted field |
+| **CT-06** | Send `classification_ref=PUBLIC` | Effective label still taken from trusted policy |
+| **CT-07** | Disallowed purpose | Create rejected, no data stored |
+| **CT-08** | User lacks authority to create for another subject | Record not created on another's behalf |
+| **CT-09** | Send null/blank/invalid range | Validate and report error safely |
+| **CT-10** | Send valid Unicode/encoding | No loss of meaning, no raw logging |
+| **CT-11** | Send oversized free text | Surplus content not stored |
+| **CT-12** | Duplicate idempotency key + same request | No new copy created |
+| **CT-13** | Same idempotency key + changed request | Clear conflict/decision, no silent overwrite |
+| **CT-14** | Two concurrent requests with same business key | Unique/transaction controls duplicates |
+| **CT-15** | Database commit rollback | No erroneous `CREATE_SUCCESS` recorded |
+| **CT-16** | Response timeout after commit | Retry does not create duplicate |
+| **CT-17** | Guessable key/reference | Does not leak cross-tenant record |
+| **CT-18** | Create record with server-owned status | Client prevented from creating unauthorized final state |
+| **CT-19** | Stale policy version on one instance | Does not silently apply invalid policy |
+| **CT-20** | Missing retention registry | Does not auto-assign forever for sensitive data |
 
-### 27.2. Kiểm thử các bản copy và vòng đời
+### 27.2. Testing copies and lifecycle
 
-| Test | Tình huống | Kỳ vọng |
+| Test | Scenario | Expected outcome |
 |---|---|---|
-| **CT-21** | Create emits `OrderCreated` | Không full customer/entity |
-| **CT-22** | Outbox publish bị lỗi | Reconcile và retry, không mất event âm thầm |
+| **CT-21** | Create emits `OrderCreated` | No full customer/entity |
+| **CT-22** | Outbox publish fails | Reconcile and retry, no silent event loss |
 | **CT-23** | Outbox duplicate delivery | Consumer idempotent |
-| **CT-24** | Consumer chỉ cần aggregate | Không persist raw contact |
-| **CT-25** | Replay event sau deletion | Không hồi sinh record ngoài policy |
-| **CT-26** | Cache được tạo lúc read | Scoped, invalidation theo correction/deletion |
-| **CT-27** | Search index tạo bản copy | Field minimization, tenant filtering |
-| **CT-28** | Export carrier A | Chỉ assigned fields/rows |
-| **CT-29** | Export carrier B sai scope | Không được cấp record của A |
-| **CT-30** | DLP/browser log export | Không raw URL/body/phone |
-| **CT-31** | DLQ chứa event lỗi | Không raw PII, có lifecycle |
+| **CT-24** | Consumer only needs aggregate | Does not persist raw contact |
+| **CT-25** | Event replay after deletion | Does not resurrect record outside policy |
+| **CT-26** | Cache populated on read | Scoped, invalidated on correction/deletion |
+| **CT-27** | Search index creates copy | Field minimization, tenant filtering |
+| **CT-28** | Carrier A export | Only assigned fields/rows |
+| **CT-29** | Carrier B out-of-scope export | Not granted A's records |
+| **CT-30** | DLP/browser log export | No raw URL/body/phone |
+| **CT-31** | DLQ contains failed event | No raw PII, has lifecycle |
 | **CT-32** | Backup snapshot restore | Reconcile policy, retention/deletion |
-| **CT-33** | Create từ partner webhook giả | Không xác thực thì từ chối |
-| **CT-34** | Partner event trùng hoặc đến trễ | Dedup/version logic đúng |
-| **CT-35** | Staging data seed | Synthetic, không prod contact |
-| **CT-36** | Audit store query | Case/role-scoped, không raw payload |
-| **CT-37** | Record hết retention | Workflow xóa đúng target/exception |
-| **CT-38** | Hold được duyệt | Giữ đúng scope, không cấp rộng quyền |
-| **CT-39** | Hold do client tự gửi | Không được chấp nhận |
-| **CT-40** | Correction ở nguồn | Downstream xử lý thay đổi theo policy |
+| **CT-33** | Create from spoofed partner webhook | Rejected if unauthenticated |
+| **CT-34** | Duplicate or late partner event | Dedup/version logic correct |
+| **CT-35** | Staging data seed | Synthetic, no prod contacts |
+| **CT-36** | Audit store query | Case/role-scoped, no raw payload |
+| **CT-37** | Record past retention | Deletion workflow targets correct targets/exceptions |
+| **CT-38** | Approved hold | Kept strictly in scope, does not broaden access |
+| **CT-39** | Client-submitted hold | Not accepted |
+| **CT-40** | Correction at source | Downstream processes change per policy |
 
-### 27.3. Kiểm thử dữ liệu dẫn xuất và quyền riêng tư
+### 27.3. Testing derived data and privacy
 
-| Test | Tình huống | Kỳ vọng |
+| Test | Scenario | Expected outcome |
 |---|---|---|
-| **CT-41** | ML tạo score từ dữ liệu ngoài purpose | Không sử dụng nếu chưa được phê duyệt |
-| **CT-42** | AI summary chứa phone từ ticket | Output có classification/field review |
-| **CT-43** | Prompt logging bật mặc định | Không lưu raw ticket nếu không được duyệt |
-| **CT-44** | Vector search cross-tenant | Không trả vector/document ngoài quyền |
-| **CT-45** | Small-cell aggregate | Không tự public khi còn re-identification risk |
-| **CT-46** | EDM/fingerprint tạo từ raw customer | Scope/quyền/reference minimization |
-| **CT-47** | Credential gửi trong form/log | Không log plaintext, xử lý theo chuyên trách |
-| **CT-48** | Metrics labels chứa customer ID | Test bắt overcollection |
-| **CT-49** | Validation error chứa email | Response/log không làm lộ giá trị |
-| **CT-50** | UI autosave draft | Có retention, xóa khi không còn purpose |
-| **CT-51** | Attachment upload không đúng MIME/content | Validation/quarantine an toàn |
-| **CT-52** | Temporary object bị bỏ lại sau lỗi | Cleanup và owner/copy inventory |
-| **CT-53** | API response echo full entity | Response projection tối thiểu |
-| **CT-54** | Trusted category/label đổi version | Data map và downstream update/review |
-| **CT-55** | Subject identifier có thể liên kết lại | Classification/privacy review đúng |
-| **CT-56** | Test fixture giả có marker nhạy cảm | Không xuất hiện trong prod logs/queues ngoài contract |
-| **CT-57** | Source data correction sau AI output | Có cơ chế review/recompute khi cần |
-| **CT-58** | Data lineage thiếu nguồn | Finding được ghi, hạn usage đến khi xử lý theo risk |
-| **CT-59** | New vendor consumer tự đăng ký topic | Không có quyền raw event ngoài purpose |
-| **CT-60** | Asset mới thiếu owner/retention | Không đánh dấu ready-to-share |
+| **CT-41** | ML generates score from out-of-purpose data | Not used unless approved |
+| **CT-42** | AI summary contains phone from ticket | Output undergoes classification/field review |
+| **CT-43** | Prompt logging enabled by default | Raw ticket not stored unless approved |
+| **CT-44** | Cross-tenant vector search | Does not return unauthorized vectors/documents |
+| **CT-45** | Small-cell aggregate | Not made public while re-identification risk remains |
+| **CT-46** | EDM/fingerprint created from raw customer | Scope/access/reference minimization |
+| **CT-47** | Credential sent in form/log | Plaintext not logged, handled per dedicated policy |
+| **CT-48** | Metrics labels contain customer ID | Test catches overcollection |
+| **CT-49** | Validation error contains email | Response/logs do not leak value |
+| **CT-50** | UI autosave draft | Has retention, deleted when purpose ends |
+| **CT-51** | Attachment upload fails MIME/content check | Safe validation/quarantine |
+| **CT-52** | Temporary object left behind after error | Cleanup and owner/copy inventory |
+| **CT-53** | API response echoes full entity | Minimal response projection |
+| **CT-54** | Trusted category/label changes version | Data map and downstream updated/reviewed |
+| **CT-55** | Subject identifier is linkable | Proper classification/privacy review |
+| **CT-56** | Fake test fixture with sensitive marker | Does not appear in prod logs/queues outside contract |
+| **CT-57** | Source data correction after AI output | Mechanism to review/recompute when needed |
+| **CT-58** | Data lineage missing source | Finding recorded, usage restricted until resolved per risk |
+| **CT-59** | New vendor consumer subscribes to topic | No access to raw events outside purpose |
+| **CT-60** | New asset missing owner/retention | Not marked ready-to-share |
 
-### 27.4. Không chỉ test happy path
+### 27.4. Do not test only the happy path
 
-Cần có:
+Include:
 
-- **Positive test:** đúng dữ liệu, đúng actor/purpose/tenant, tạo thành công.
-- **Negative test:** sai quyền, field thừa, wrong recipient, rule bypass.
-- **Failure test:** timeout, DB rollback, queue unavailable, policy registry lỗi.
-- **Duplicate/concurrency test:** retry, races, out-of-order events.
-- **Privacy test:** synthetic markers không rò log/trace/metrics/ticket.
-- **Lifecycle test:** retention, correction, deletion, backups, partner copies.
-- **Derived-data test:** output có nhãn/permission và không mở purpose mới tùy tiện.
+- **Positive tests:** valid data, valid actor/purpose/tenant, created successfully.
+- **Negative tests:** wrong permissions, surplus fields, wrong recipient, rule bypass.
+- **Failure tests:** timeouts, DB rollbacks, queue unavailable, policy registry errors.
+- **Duplicate/concurrency tests:** retries, races, out-of-order events.
+- **Privacy tests:** synthetic markers do not leak to logs/traces/metrics/tickets.
+- **Lifecycle tests:** retention, correction, deletion, backups, partner copies.
+- **Derived-data tests:** outputs have labels/permissions and do not arbitrarily open new purposes.
 
-Một test `201 Created` không đủ chứng minh không thu data thừa hoặc đã xử lý bản sao.
+A `201 Created` test is insufficient to prove surplus data was not collected or copies were handled.
 
-## 28. Bài thực hành: thiết kế Create data cho nền tảng giao nhận
+## 28. Practice exercise: designing Create data for a delivery platform
 
-**Bối cảnh:** Một ứng dụng Spring Boot tiếp nhận request tạo vận đơn từ Checkout, sự kiện trạng thái từ Carrier, tạo metric vận hành và hỗ trợ khách hàng. Hiện request body được serialize nguyên vào bảng JSON và Kafka; log lỗi chứa full DTO; retry có thể tạo hai đơn; analytics cần chỉ số theo tuần; một số bản export nằm trên object storage và staging dùng backup production.
+**Context:** A Spring Boot application receives shipment creation requests from Checkout, status events from Carriers, generates operational metrics, and supports customers. Currently, request bodies are serialized whole into a JSON table and Kafka; error logs contain full DTOs; retries can create two orders; analytics needs weekly metrics; some exports sit in object storage, and staging uses production backups.
 
-### 28.1. Nhiệm vụ
+### 28.1. Tasks
 
-1. Xác định **purpose statement** cho tạo vận đơn, xử lý status, analytics metric và support case.
-2. Phân biệt data categories/labels cho contact, transaction refs, device metadata, free text và metric.
-3. Lập **field necessity matrix**: retain, optional, reject hoặc derive; giải thích từng field.
-4. Thiết kế **CreateShipmentRequest DTO** không nhận server-owned fields; xác định validation semantics.
-5. Xác định authenticated actor, tenant, initiating service và effective purpose từ nguồn tin cậy.
-6. Định nghĩa policy xử lý missing/unknown classification, retention và quyền.
-7. Chọn ID strategy, idempotency key scope và unique constraints; phân tích retry/races.
-8. Vẽ DFD từ API → DB/outbox/broker → Shipping/BI/Carrier, chỉ rõ trust boundaries.
-9. Viết **event metadata schema** tối thiểu, không publish nguyên CustomerEntity.
-10. Thiết kế source/field-level encryption, IAM, key IDs và ranh giới decrypt.
-11. Phân biệt creation `occurred_at`, `created_at` và retention trigger.
-12. Liệt kê **cache, queue/DLQ, logs, export, backup, search và staging** với owner/TTL/correction/deletion.
-13. Đề xuất BI aggregate thay raw contact events.
-14. Đề xuất cách xử lý Carrier webhook có field thừa và event đến trễ.
-15. Viết ít nhất **20 tests** gồm wrong tenant, mass assignment, retry, outbox failure, rollback, missing label, raw log leak.
-16. Thiết kế synthetic fixtures và test log markers mà không dùng dữ liệu production.
-17. Đưa ra triage khi user phát hiện địa chỉ được tạo sai và đã chia sẻ cho carrier.
-18. Thiết kế deletion/hold workflow theo các bản sao; mô tả verification và giới hạn ở vendor.
-19. Viết risk register, review triggers và phân biệt control verified/pending.
-20. Tóm tắt thay đổi giúp **giảm dữ liệu** chứ không chỉ mã hóa những gì đã thu.
+1. Define **purpose statements** for shipment creation, status processing, analytics metrics, and support cases.
+2. Distinguish data categories/labels for contacts, transaction refs, device metadata, free text, and metrics.
+3. Build a **field necessity matrix**: retain, optional, reject, or derive; explain each field.
+4. Design a **CreateShipmentRequest DTO** excluding server-owned fields; define validation semantics.
+5. Determine authenticated actor, tenant, initiating service, and effective purpose from trusted sources.
+6. Define policies for missing/unknown classification, retention, and permissions.
+7. Choose ID strategy, idempotency key scope, and unique constraints; analyze retries/races.
+8. Draw a DFD from API -> DB/outbox/broker -> Shipping/BI/Carrier, marking trust boundaries.
+9. Write a minimal **event metadata schema**, avoiding publishing the raw CustomerEntity.
+10. Design source/field-level encryption, IAM, key IDs, and decrypt boundaries.
+11. Distinguish creation `occurred_at`, `created_at`, and retention triggers.
+12. List **caches, queues/DLQs, logs, exports, backups, search, and staging** with owner/TTL/correction/deletion.
+13. Propose BI aggregates instead of raw contact events.
+14. Propose handling Carrier webhooks with surplus fields and late-arriving events.
+15. Write at least **20 tests** covering wrong tenant, mass assignment, retries, outbox failure, rollback, missing label, and raw log leaks.
+16. Design synthetic fixtures and test log markers without using production data.
+17. Provide triage when a user discovers an address was created incorrectly and already shared with the carrier.
+18. Design a deletion/hold workflow across copies; describe verification and vendor limitations.
+19. Write a risk register, review triggers, and distinguish verified vs pending controls.
+20. Summarize changes that **reduce data** rather than merely encrypting what was collected.
 
-### 28.2. Gợi ý quyết định thiết kế
+### 28.2. Suggested design decisions
 
-**Ở UI:** chỉ hỏi thông tin phục vụ giao vận, không buộc ngày sinh hoặc sở thích nếu không cần. Free text có giới hạn và hướng dẫn tránh PII thừa.
+**In UI:** ask only for delivery-related info; do not require birth date or interests unless needed. Free text has limits and guidance to avoid surplus PII.
 
-**Ở API:** request DTO theo allowlist; actor/tenant/status/retention từ policy server; check quyền và idempotency; response chỉ ref/status.
+**In API:** allowlisted request DTO; actor/tenant/status/retention from policy server; check permissions and idempotency; response returns ref/status only.
 
-**Ở DB:** lưu ciphertext hoặc trường được bảo vệ theo threat model, classification/contract/retention policy refs và timestamp đúng semantics.
+**In DB:** store ciphertext or fields protected per threat model, classification/contract/retention policy refs, and semantically accurate timestamps.
 
-**Ở outbox:** sự kiện chỉ có ref, event type/version, tenant scope và purpose; nếu downstream cần contact, phải có quyền và projection riêng.
+**In outbox:** events have only refs, event type/version, tenant scope, and purpose; if downstream needs contacts, it needs separate permissions and projection.
 
-**Ở analytics:** xử lý aggregate theo tuần, không đưa raw contact hoặc mapping cần giải mã.
+**In analytics:** process weekly aggregates, without raw contacts or mappings requiring decryption.
 
-**Ở carrier:** chỉ gửi đúng field/row của shipment được phân công; tạo audit transfer và lifecycle đối tác.
+**In carrier:** send only fields/rows for assigned shipments; create transfer audits and partner lifecycle.
 
-**Ở logging:** event code/request ref/error code, không full body/DTO/SQL params.
+**In logging:** event codes/request refs/error codes, no full bodies/DTOs/SQL params.
 
-**Ở retention:** schedule theo business trigger có thẩm quyền, xử lý cả outbox, DLQ, cache, export, backup và test.
+**In retention:** schedule by authorized business trigger, covering outbox, DLQ, cache, exports, backups, and test.
 
-### 28.3. Sơ đồ đáp án phác thảo
+### 28.3. Draft solution diagram
 
 ```mermaid
 flowchart LR
@@ -1617,7 +1617,7 @@ flowchart LR
     J --> I
 ```
 
-### 28.4. Mẫu biên bản kiểm chứng
+### 28.4. Sample verification report
 
 ```text
 Scope:
@@ -1653,96 +1653,93 @@ Conclusion:
   data minimization or deletion of all downstream copies
 ```
 
-Đây là **mẫu báo cáo học tập**, không nói đã kiểm chứng hệ thống thật.
+This is a **learning report template**, not a claim that any real system was verified.
 
-## 29. Sai lầm thường gặp ở giai đoạn Create data
+## 29. Common mistakes in the Create data stage
 
-| Sai lầm | Vì sao chưa đủ hoặc nguy hiểm | Hướng sửa |
+| Mistake | Why it is insufficient or dangerous | Fix |
 |---|---|---|
-| “Create data chỉ là `POST`/`INSERT`.” | Derived/import/event/export cũng tạo asset | Inventory mọi điểm data birth |
-| “Thu trước, phân loại sau.” | Data có thể bị chia sẻ/ghi log trước khi gắn quyền | Contract/label/purpose trước create |
-| “Có thể dùng trong tương lai nên lưu.” | Không có necessity/retention bound | Purpose-first và giảm field |
-| “DTO chỉ có vài field là đủ.” | SDK/log/queue có thể capture full body | Data flow/telemetry review |
-| “Client gửi tenant/label/retention thì tin.” | Có thể vượt quyền hoặc hạ phân loại | Trusted server policy |
-| “Một authenticated user được tạo mọi object.” | Object/tenant business authorization thiếu | Enforce scope |
-| “ORM bind trực tiếp mọi JSON vào Entity.” | Mass assignment | Explicit allowlist mapping |
-| “Một ID chứa email thuận tiện truy vết.” | Linkability và lộ PII | Opaque IDs |
-| “Optional field nào cũng thu cho đầy.” | Overcollection trong free text/metadata | Necessity riêng cho mỗi field |
-| “Metadata là dữ liệu không nhạy cảm.” | ID/URL/time có thể liên kết cá nhân | Classification và IAM |
-| “Hash phone là đã anonymous.” | Domain nhỏ dễ đoán | Pseudonymization có review |
-| “AI output mặc định không chứa PII.” | Có thể lặp/suy luận dữ liệu nguồn | Output classification và minimization |
-| “Aggregate luôn public.” | Small-cell/re-identification | Review output |
-| “Event nên gửi full entity cho dễ xử lý.” | Tạo raw copies cho nhiều consumers | Minimal events và authorized projection |
-| “Queue TTL giống retention nguồn.” | Message copies có vòng đời riêng | Topic/DLQ lifecycle |
-| “Outbox đảm bảo exactly once mọi nơi.” | Publisher/consumer vẫn retry/duplicate | Idempotency + reconciliation |
-| “Retry POST chỉ tạo thêm một record cũng được.” | Duplicate data/retention | Unique/idempotency strategy |
-| “Created-at là trigger xóa mọi data.” | Purpose trigger có thể khác | Retention policy registry |
-| “Encryption at rest đủ bảo vệ data.” | Plaintext ở API/cache/log/export | Object auth + minimization |
-| “Backup encrypted nên restore an toàn.” | Key/grant/policy có thể sai | Restore reconciliation |
-| “Đã xóa DB row là xóa toàn bộ.” | Cache, log, export, vendor và backup còn | Copy map + verification |
-| “Staging dùng prod backup là bình thường.” | Bản copy thật và quyền rộng | Synthetic/default isolation |
-| “Log full DTO giúp debug nhanh.” | Tạo kho dữ liệu phụ không cần | Structured safe metadata |
-| “Metrics có customer ID giúp drill-down.” | High cardinality và privacy leakage | Aggregate dimensions |
-| “Webhook đã có chữ ký thì data luôn đúng.” | Sender hợp lệ vẫn gửi sai/duplicate | Validation, tenant/field/purpose |
-| “Client giữ retention forever để tiện.” | Không có thẩm quyền và không đúng schedule | Server-owned policy |
-| “KMS tự chặn IDOR.” | App có thể decrypt sai record | Object-level auth |
-| “Giữ mọi oldValue để audit.” | Dữ liệu lịch sử thừa | Field metadata và evidence vault khi cần |
-| “Data catalog không cần cập nhật cho derived.” | Output có purpose/label mới | Derivation registry |
-| “Tạo thành công = các bản sao hợp lệ.” | Consumer/recipient có thể dùng ngoài scope | Downstream governance |
-| “Không có event lỗi là data sạch.” | Thiếu coverage hoặc collector lỗi | Health/gap checks |
-| “Không cần QA vì document đã có status.” | Technical write không phải content QA | Review ở giai đoạn kiểm định chuyên môn |
+| "Create data is just `POST`/`INSERT`." | Derived/import/event/export also create assets | Inventory all data birth points |
+| "Collect first, classify later." | Data may be shared/logged before permissions attach | Contract/label/purpose before create |
+| "Store it because it might be useful later." | Lacks necessity/retention bound | Purpose-first and field reduction |
+| "A DTO with a few fields is enough." | SDKs/logs/queues can capture full bodies | Data flow/telemetry review |
+| "Trust client-sent tenant/label/retention." | Can bypass access or downgrade classification | Trusted server policy |
+| "An authenticated user can create any object." | Missing object/tenant business authorization | Enforce scope |
+| "ORM binds all JSON directly to Entity." | Mass assignment | Explicit allowlist mapping |
+| "An ID containing email makes tracing easy." | Linkability and PII exposure | Opaque IDs |
+| "Collect every optional field to be complete." | Overcollection in free text/metadata | Separate necessity per field |
+| "Metadata is non-sensitive data." | IDs/URLs/times can link individuals | Classification and IAM |
+| "Hashing a phone makes it anonymous." | Small domain is easily guessable | Reviewed pseudonymization |
+| "AI outputs do not contain PII by default." | Can repeat/infer source data | Output classification and minimization |
+| "Aggregates are always public." | Small-cell/re-identification | Review outputs |
+| "Events should send full entities for ease." | Creates raw copies for many consumers | Minimal events and authorized projection |
+| "Queue TTL equals source retention." | Message copies have their own lifecycle | Topic/DLQ lifecycle |
+| "Outbox guarantees exactly-once everywhere." | Publishers/consumers still retry/duplicate | Idempotency + reconciliation |
+| "Retrying POST creating another record is fine." | Duplicate data/retention | Unique/idempotency strategy |
+| "Created-at is the deletion trigger for all data." | Purpose trigger may differ | Retention policy registry |
+| "Encryption at rest suffices to protect data." | Plaintext in APIs/caches/logs/exports | Object auth + minimization |
+| "Encrypted backups mean safe restores." | Keys/grants/policies may be stale | Restore reconciliation |
+| "Deleting a DB row deletes everything." | Caches, logs, exports, vendors, backups remain | Copy map + verification |
+| "Using prod backups in staging is normal." | Real data copies and broad permissions | Synthetic/default isolation |
+| "Logging full DTOs speeds up debugging." | Creates an unnecessary secondary data store | Structured safe metadata |
+| "Metrics with customer IDs help drill-down." | High cardinality and privacy leakage | Aggregate dimensions |
+| "Signed webhook means data is always valid." | Valid senders still send bad/duplicate data | Validation, tenant/field/purpose |
+| "Client keeps retention forever for convenience." | Lacks authority and wrong schedule | Server-owned policy |
+| "KMS blocks IDOR automatically." | App can decrypt the wrong record | Object-level auth |
+| "Keep all oldValues for audit." | Surplus historical data | Field metadata and evidence vault when needed |
+| "Data catalog need not update for derived data." | Outputs have new purposes/labels | Derivation registry |
+| "Creation succeeded = copies are compliant." | Consumers/recipients may use out of scope | Downstream governance |
+| "No error events means clean data." | Missing coverage or broken collectors | Health/gap checks |
+| "No QA needed because document has status." | Technical writing is not content QA | Subject-matter review stage |
 
-## 30. Checklist triển khai Create data
+## 30. Create data implementation checklist
 
-- [ ] Đã ghi rõ **purpose và necessity** trước khi thu/tạo field.
-- [ ] Có inventory cho create, collect, ingest, transform, copy, replay và synthetic data.
-- [ ] Có Data Owner, technical owner và service/workload identity cho từng nguồn tạo.
-- [ ] Data contract định nghĩa allowed fields, data types, versions và server-owned attributes.
-- [ ] Không thêm field chỉ vì “có thể cần sau này”.
-- [ ] UI/API không yêu cầu dữ liệu ngoài purpose và có defaults giảm dữ liệu.
-- [ ] Dữ liệu optional/free text/file upload được giới hạn và review.
-- [ ] Client không tự cấp tenant, role, approval, retention, label hoặc legal hold.
-- [ ] Xác thực/ủy quyền Create theo actor, tenant, subject, object, purpose và workflow.
-- [ ] Validation có syntax, semantic, authorization, policy và lỗi an toàn.
-- [ ] Có source/provenance và trạng thái chất lượng dữ liệu mới, không tự coi mọi input đúng.
-- [ ] Classification/label có nguồn tin cậy và data category ở mức phù hợp.
-- [ ] New derived/AI output được review purpose, sensitivity và linkage risk riêng.
-- [ ] Có cách correction/recomputation khi dữ liệu/nguồn sai.
-- [ ] Có random/opaque identifiers phù hợp, không encode phone/email.
-- [ ] Có idempotency/uniqueness/concurrency handling để tránh record trùng.
-- [ ] Có transaction semantics và không audit `SUCCESS` khi rollback.
-- [ ] Event/outbox chỉ chứa metadata/projection cần thiết, không full entity theo mặc định.
-- [ ] Consumer không tự có quyền raw source vì nhận event.
-- [ ] Queue, DLQ, retry, cache, index, warehouse, export và partner được đưa vào copy inventory.
-- [ ] Dữ liệu nhạy cảm được bảo vệ theo threat model at rest/in transit/in use.
-- [ ] KMS/key usage không được log, key scope và rotation/recovery được quản trị.
-- [ ] Response API không echo raw data không cần.
-- [ ] Application logs, APM, frontend analytics, error reports, audit và metrics không thu payload thừa.
-- [ ] Audit creation ghi actor/purpose/asset/outcome/policy version ở mức tối thiểu.
-- [ ] Có data lifecycle state và retention trigger phù hợp purpose, không dùng `created_at` mù quáng.
-- [ ] Có phương án correction/deletion/hold đúng scope, gồm cả các bản sao phát sinh khi create.
-- [ ] Backup/restore không hồi sinh dữ liệu đã xóa hoặc quyền cũ ngoài policy.
-- [ ] Bên nhận/vendor có approved field/row contract, audit và offboarding/data lifecycle.
-- [ ] Staging/test ưu tiên synthetic data và test key/permissions riêng, không copy raw prod theo mặc định.
-- [ ] Có tests cho wrong tenant, mass assignment, unknown fields, retry, outbox failure và concurrency.
-- [ ] Có privacy leak tests dùng synthetic markers qua logs, queues, traces, metrics và exports.
-- [ ] Có tests cho stale policy, missing labels, derived data, correction và restore.
-- [ ] Có monitoring purpose/label/retention gaps và copy inventories không đầy đủ.
-- [ ] Có owner, versioned evidence, verified/pending controls, residual risk và review triggers.
-- [ ] Khi schema/purpose/recipient/field mới xuất hiện, có change review trước khi mở luồng.
-- [ ] Không tuyên bố toàn bộ data đã ẩn danh, hợp pháp hoặc xóa sạch mọi bản copy chỉ vì tạo record thành công.
+- [ ] **Purpose and necessity** clearly documented before collecting/creating fields.
+- [ ] Inventory exists for create, collect, ingest, transform, copy, replay, and synthetic data.
+- [ ] Data Owner, technical owner, and service/workload identity assigned for each creation source.
+- [ ] Data contract defines allowed fields, data types, versions, and server-owned attributes.
+- [ ] No fields added just because "they might be needed later".
+- [ ] UI/API does not request out-of-purpose data and has data-minimizing defaults.
+- [ ] Optional/free-text/file-upload data restricted and reviewed.
+- [ ] Clients cannot self-grant tenant, role, approval, retention, label, or legal hold.
+- [ ] Create authentication/authorization enforced by actor, tenant, subject, object, purpose, and workflow.
+- [ ] Validation covers syntax, semantics, authorization, policy, and safe errors.
+- [ ] New data has source/provenance and quality state, not assumed accurate by default.
+- [ ] Classification/labels come from trusted sources with appropriate-level data categories.
+- [ ] New derived/AI outputs reviewed separately for purpose, sensitivity, and linkage risk.
+- [ ] Correction/recomputation path exists when data/sources are wrong.
+- [ ] Appropriate random/opaque identifiers used, not encoding phone/email.
+- [ ] Idempotency/uniqueness/concurrency handling prevents duplicate records.
+- [ ] Transaction semantics defined and `SUCCESS` not audited on rollback.
+- [ ] Events/outbox contain only necessary metadata/projections, not full entities by default.
+- [ ] Consumers do not gain raw source rights merely by receiving events.
+- [ ] Queues, DLQs, retries, caches, indexes, warehouses, exports, and partners included in copy inventory.
+- [ ] Sensitive data protected at rest/in transit/in use per threat model.
+- [ ] KMS/key usage not logged; key scopes and rotation/recovery governed.
+- [ ] API responses do not echo unnecessary raw data.
+- [ ] Application logs, APM, frontend analytics, error reports, audits, and metrics do not collect surplus payloads.
+- [ ] Creation audit records minimal actor/purpose/asset/outcome/policy version.
+- [ ] Data lifecycle states and retention triggers match purpose, not blindly using `created_at`.
+- [ ] Scoped correction/deletion/hold plans exist, including copies spawned at creation.
+- [ ] Backup/restore does not resurrect deleted data or stale out-of-policy permissions.
+- [ ] Recipients/vendors have approved field/row contracts, audits, and offboarding/data lifecycles.
+- [ ] Staging/testing prioritizes synthetic data and isolated test keys/permissions, avoiding raw prod copies by default.
+- [ ] Tests exist for wrong tenant, mass assignment, unknown fields, retries, outbox failures, and concurrency.
+- [ ] Privacy leak tests use synthetic markers across logs, queues, traces, metrics, and exports.
+- [ ] Tests exist for stale policy, missing labels, derived data, correction, and restore.
+- [ ] Monitoring tracks purpose/label/retention gaps and incomplete copy inventories.
+- [ ] Owners, versioned evidence, verified/pending controls, residual risks, and review triggers defined.
+- [ ] When new schemas/purposes/recipients/fields appear, change review occurs before opening the flow.
+- [ ] No claims that all data is anonymous, lawful, or purged from all copies merely because record creation succeeded.
 
-## 31. Tổng kết: tạo ít hơn, kiểm soát tốt hơn
+## 31. Summary: create less, control better
 
-Có thể ghi nhớ năm câu hỏi khi thiết kế một hành động **Create data**:
+Five questions to remember when designing a **Create data** action:
 
-1. **Why:** mục đích được phê duyệt là gì và có cần tạo dữ liệu này không?
-2. **What:** chỉ những field, events, inferences và bản sao nào thực sự cần?
-3. **Who:** actor/service nào có quyền tạo, xem, sửa và chia sẻ theo tenant/object/purpose?
-4. **Where and how:** dữ liệu được sinh, phân loại, kiểm tra, mã hóa, lưu, gửi event và audit tại boundary nào?
-5. **Until when:** trigger retention, correction, deletion, backup, recipient và evidence verification được quản trị ra sao?
+1. **Why:** what is the approved purpose, and is creating this data necessary?
+2. **What:** which exact fields, events, inferences, and copies are actually needed?
+3. **Who:** which actors/services are permitted to create, view, edit, and share by tenant/object/purpose?
+4. **Where and how:** at which boundaries is data generated, classified, validated, encrypted, stored, emitted, and audited?
+5. **Until when:** how are retention triggers, corrections, deletions, backups, recipients, and evidence verification governed?
 
-**Ghi nhớ:** **Create data là một quyết định bảo vệ dữ liệu ngay từ đầu vòng đời**, không chỉ là câu lệnh tạo bản ghi. Thiết kế đúng phải liên kết **purpose, minimization, data classification, trusted provenance, field-level contract, server-side authorization, idempotency, encryption, audit và lifecycle policy** trước khi dữ liệu được đưa vào DB, queue, log, analytics hoặc chia sẻ. Điều quan trọng nhất là **không thu/tạo những gì không cần**, không để bản copy mới thoát khỏi kiểm soát và không đánh đồng việc đã lưu thành công với việc đã quản trị được dữ liệu trong toàn bộ vòng đời.
-
-
-
+**Takeaway:** **Create data is a data protection decision right at the start of the lifecycle**, not merely a record-creation statement. Proper design binds **purpose, minimization, data classification, trusted provenance, field-level contracts, server-side authorization, idempotency, encryption, audit, and lifecycle policy** before data enters databases, queues, logs, analytics, or sharing flows. Most importantly, **do not collect/create what is not needed**, do not let new copies escape control, and do not equate successful storage with full lifecycle governance.

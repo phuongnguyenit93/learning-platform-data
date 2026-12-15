@@ -1,356 +1,356 @@
-# Recovery authorization: kiểm soát ai được khôi phục khóa và dữ liệu
+# Recovery Authorization: Controlling Who Can Recover Keys and Data
 
-> **Chương:** Backup và recovery  
+> **Chapter:** Backup and recovery  
 > **Module:** SECURITY_KEY_MANAGEMENT_FUNDAMENTALS
 
-Một dịch vụ lưu trữ hồ sơ khách hàng bằng **envelope encryption**. Dữ liệu được mã hóa bởi DEK, DEK được bọc bởi KEK trong KMS/HSM. Sau sự cố ở region chính, đội vận hành cần khôi phục database và key access tại region DR. Nếu bất kỳ operator nào có quyền tải backup, khôi phục KEK, cấp quyền Decrypt và đọc toàn bộ dữ liệu, recovery có thể trở thành **đường truy cập đặc quyền vượt qua tenant isolation**. Ngược lại, nếu mọi thao tác đều cần một người duy nhất đang không sẵn sàng, hệ thống có thể không phục hồi trong RTO đã cam kết.
+A customer-record storage service uses **envelope encryption**. Data is encrypted with DEKs, and DEKs are wrapped by KEKs inside KMS/HSM. After a primary region outage, operations must restore the database and key access in the DR region. If any operator can download backups, restore KEKs, grant Decrypt permissions, and read all data, recovery turns into a **privileged path bypassing tenant isolation**. Conversely, if every action requires a single person who is unavailable, the system misses its committed RTO.
 
-**Recovery authorization** là tập hợp chính sách, danh tính, phê duyệt và kiểm soát kỹ thuật quyết định **ai được phép khởi tạo, phê duyệt, thực hiện, xác minh và kết thúc một hoạt động khôi phục**, với **tài nguyên, phạm vi dữ liệu, key material, môi trường đích, mục đích và thời hạn cụ thể**. Quyền khôi phục backup không mặc nhiên là quyền sử dụng key; quyền phục hồi key không mặc nhiên là quyền đọc plaintext; quyền vận hành DR không mặc nhiên là quyền truy cập mọi tenant.
+**Recovery authorization** is the set of policies, identities, approvals, and technical controls governing **who is permitted to initiate, approve, execute, verify, and close a recovery operation**, scoped to specific **resources, data scope, key material, target environment, purpose, and duration**. Permission to restore a backup does not automatically grant permission to use keys; permission to recover keys does not automatically grant permission to read plaintext; DR operations rights do not automatically grant access across all tenants.
 
-Trong module **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS**, recovery authorization gắn với vòng đời khóa **tạo → cấp phát → lưu trữ → sử dụng → xoay vòng → thu hồi → hủy**. Nó kết nối backup/recovery với **mật mã đối xứng, bất đối xứng, chữ ký số, KMS/HSM, envelope encryption, IAM, key custody, separation of duties và audit**. Mục tiêu là phục hồi đúng dịch vụ và dữ liệu được phép, đồng thời không tạo ra lối tắt để đọc dữ liệu ngoài thẩm quyền.
+In the **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS** module, recovery authorization aligns with the key lifecycle **generation → provisioning → storage → usage → rotation → revocation → destruction**. It bridges backup/recovery with **symmetric cryptography, asymmetric cryptography, digital signatures, KMS/HSM, envelope encryption, IAM, key custody, separation of duties, and auditing**. The goal is restoring authorized services and data without creating shortcuts to read unauthorized data.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt **backup authorization, key recovery authorization, key-use authorization và data/object authorization**.
-- Xác định **ai yêu cầu, ai phê duyệt, ai thực hiện, ai xác minh** một recovery, và vì sao các vai trò cần được phân tách.
-- Thiết kế scope của recovery request theo **incident, backup set, tenant, data class, key purpose, key version, region, target environment và TTL**.
-- Áp dụng **M-of-N approval, dual control, split knowledge, break-glass và just-in-time access** đúng mục đích.
-- Đánh giá danh tính, thiết bị, session, workload identity, approver independence và nguy cơ collusion.
-- Kiểm tra backup provenance/integrity, chống rollback và phục hồi metadata cần thiết để sử dụng ciphertext.
-- Phân biệt **restore key object, restore key material, re-enable key, import/unwrap recovery key, replicate KMS key và rewrap DEK** theo semantics của provider.
-- Xây quy trình recovery cho **KEK/DEK, private signing key, HMAC secret, KEM recipient key và HSM backup**.
-- Dùng **Java 17 decision workflow** minh họa authorization có giới hạn và fail-closed; không gọi API khôi phục/xóa khóa thật.
-- Lập runbook, negative tests, audit evidence, case studies và checklist để kiểm chứng recovery an toàn.
+- Distinguish **backup authorization, key recovery authorization, key-use authorization, and data/object authorization**.
+- Define **who requests, who approves, who executes, and who verifies** a recovery, and why those roles must be separated.
+- Design recovery request scopes across **incidents, backup sets, tenants, data classes, key purposes, key versions, regions, target environments, and TTLs**.
+- Properly apply **M-of-N approval, dual control, split knowledge, break-glass, and just-in-time access**.
+- Evaluate identities, devices, sessions, workload identities, approver independence, and collusion risks.
+- Verify backup provenance/integrity, prevent rollback, and restore metadata needed to consume ciphertext.
+- Distinguish **restoring key objects, restoring key material, re-enabling keys, importing/unwrapping recovery keys, replicating KMS keys, and rewrapping DEKs** per provider semantics.
+- Build recovery workflows for **KEKs/DEKs, private signing keys, HMAC secrets, KEM recipient keys, and HSM backups**.
+- Use a **Java 17 decision workflow** demonstrating bounded, fail-closed authorization without calling real key recovery/deletion APIs.
+- Write runbooks, negative tests, audit evidence, case studies, and checklists proving secure recovery.
 
-## 1. Recovery authorization giải quyết vấn đề gì?
+## 1. What Problems Does Recovery Authorization Solve?
 
-Backup bảo vệ **khả năng có lại bản dữ liệu hoặc cấu hình** sau mất mát. Cryptography bảo vệ **bí mật, toàn vẹn và tính xác thực** của dữ liệu/khóa. Recovery authorization quyết định **ai được nối các khả năng đó lại thành quyền sử dụng thực tế**.
+Backups protect **availability of data or configuration copies** after loss. Cryptography protects **confidentiality, integrity, and authenticity** of data/keys. Recovery authorization governs **who is allowed to connect those capabilities back into operational usage**.
 
-Một backup có thể chứa ciphertext, wrapped DEKs, tenant IDs, data classes, AAD schema và immutable key references. Operator có quyền restore storage có thể khôi phục ciphertext mà không cần đọc plaintext. Key custodian có thể khôi phục key service nhưng không nên tự có quyền xem dữ liệu của mọi khách hàng. Application workload chỉ nên Decrypt object mà principal của nó được phép đọc. **Các quyền đó cần được quyết định độc lập.**
+A backup may hold ciphertext, wrapped DEKs, tenant IDs, data classes, AAD schemas, and immutable key references. Operators holding storage restore permissions can restore ciphertext without reading plaintext. Key custodians can restore key services without automatically reading every customer's data. Application workloads should Decrypt only objects their principals are authorized to read. **Those decisions must remain independent.**
 
-### 1.1. Bốn quyền khác nhau
+### 1.1. Four Distinct Permissions
 
-| Quyền | Cho phép | Không tự cho phép |
+| Permission | Permits | Does Not Automatically Permit |
 |---|---|---|
-| **Backup restore** | Khôi phục backup artifact vào target được duyệt | Dùng KEK, unwrap DEK hoặc đọc plaintext |
-| **Key recovery** | Khôi phục key object/material/replica hoặc recovery capability theo provider | Decrypt mọi record được bảo vệ bởi key |
-| **Key use** | Gọi Encrypt/Decrypt/Wrap/Unwrap/Sign/Verify theo operation scope | Đọc mọi object hoặc tenant |
-| **Data/object access** | Đọc/ghi object theo ACL và business purpose | Thay đổi key policy, export raw KEK hoặc phục hồi root key |
+| **Backup restore** | Restoring backup artifacts into an approved target | Using KEKs, unwrapping DEKs, or reading plaintext |
+| **Key recovery** | Restoring key objects/material/replicas or recovery capability per provider | Decrypting all records protected by that key |
+| **Key use** | Calling Encrypt/Decrypt/Wrap/Unwrap/Sign/Verify within operation scope | Reading all objects or tenants |
+| **Data/object access** | Reading/writing objects per ACL and business purpose | Changing key policies, exporting raw KEKs, or recovering root keys |
 
-### 1.2. “Có thể restore” khác “được phép restore”
+### 1.2. "Restorable" Differs from "Authorized to Restore"
 
-Một backup kỹ thuật có thể đọc được nhưng vẫn không được phép phục hồi vào production vì nó chứa dữ liệu tenant khác; retention/legal hold không cho phép; snapshot có policy/key state đã bị revoke; backup không có provenance đáng tin; requester không có thẩm quyền; hoặc target không đáp ứng residency, isolation và security controls.
+A backup may be technically readable yet still disallowed from production restoration because it holds another tenant's data; retention/legal holds disallow it; the snapshot carries revoked policies/key states; provenance is untrusted; the requester lacks authority; or the target lacks required residency, isolation, and security controls.
 
-**Khả năng kỹ thuật là điều kiện cần, không phải authorization.** Recovery có thể tác động confidentiality, integrity, availability và auditability cùng lúc.
+**Technical feasibility is a prerequisite, not authorization.** Recovery can impact confidentiality, integrity, availability, and auditability all at once.
 
-## 2. Threat model của recovery
+## 2. Recovery Threat Model
 
-| Threat | Kịch bản | Kiểm soát chính |
+| Threat | Scenario | Primary Controls |
 |---|---|---|
-| **Privileged insider** | Operator restore backup tenant A rồi tự cấp quyền đọc | SoD, scoped approval, audit độc lập |
-| **Compromised admin account** | Attacker dùng break-glass role để phục hồi key/backup | Strong identity, phishing-resistant MFA, JIT, dual control |
-| **Ransomware** | Malware xóa backup, sửa retention hoặc key policies | Immutable/offline backup, separate admin domain |
-| **Rollback attack** | Snapshot cũ làm sống lại revoked grants hoặc key bị compromise | Monotonic epochs, signed manifests, reconciliation |
-| **Cross-tenant restore** | Khôi phục dữ liệu A vào môi trường B hoặc cấp nhầm DEK | Tenant-bound scope, object authorization, isolation tests |
-| **Key substitution** | Thay recovery key bằng key do attacker kiểm soát | Authenticated key registry, fingerprints, custody ceremony |
-| **Approval collusion** | Hai approver cùng identity domain bị chiếm | Independent identities, role diversity, SoD |
-| **Emergency bypass** | Break-glass role không expire hoặc không có audit | TTL, alerting, post-use review, auto-revoke |
-| **Backup poisoning** | Backup chứa malware, altered ciphertext hoặc malicious config | Provenance, integrity, scanning, isolated restore |
-| **Evidence tampering** | Operator sửa log hoặc approval record | Append-only audit, external log sink, signed evidence |
+| **Privileged insider** | Operator restores tenant A backup then grants self read access | SoD, scoped approvals, independent auditing |
+| **Compromised admin account** | Attacker uses break-glass role to recover keys/backups | Strong identity, phishing-resistant MFA, JIT, dual control |
+| **Ransomware** | Malware deletes backups, alters retention or key policies | Immutable/offline backups, separate admin domains |
+| **Rollback attack** | Old snapshot resurrects revoked grants or compromised keys | Monotonic epochs, signed manifests, reconciliation |
+| **Cross-tenant restore** | Restoring A's data into B's environment or issuing wrong DEKs | Tenant-bound scope, object authorization, isolation tests |
+| **Key substitution** | Replacing recovery keys with attacker-controlled keys | Authenticated key registries, fingerprints, custody ceremonies |
+| **Approval collusion** | Two approvers share one compromised identity domain | Independent identities, role diversity, SoD |
+| **Emergency bypass** | Break-glass role never expires or lacks auditing | TTL, alerting, post-use review, auto-revoke |
+| **Backup poisoning** | Backup embeds malware, altered ciphertext, or malicious config | Provenance, integrity, scanning, isolated restore |
+| **Evidence tampering** | Operator alters logs or approval records | Append-only auditing, external log sinks, signed evidence |
 
-### 2.1. Trust boundaries
+### 2.1. Trust Boundaries
 
-- **Identity boundary:** xác thực người, service account và approver.
-- **Control plane:** IAM, KMS/HSM policy, backup catalog và approval workflow.
-- **Data plane:** backup bytes, ciphertext, wrapped DEKs và plaintext.
-- **Recovery environment:** isolated staging/clean room hoặc DR production.
-- **Audit boundary:** nơi lưu bằng chứng ngoài quyền sửa của operator thực hiện.
+- **Identity boundary:** authenticates humans, service accounts, and approvers.
+- **Control plane:** IAM, KMS/HSM policies, backup catalog, and approval workflows.
+- **Data plane:** backup bytes, ciphertext, wrapped DEKs, and plaintext.
+- **Recovery environment:** isolated staging/clean room or DR production.
+- **Audit boundary:** evidence store outside execution operators' edit/delete reach.
 
-Nếu cùng một admin account có thể **thay backup catalog, cấp quyền KMS, đọc plaintext và xóa audit**, recovery authorization gần như không còn ý nghĩa.
+If one admin account can **alter the backup catalog, grant KMS permissions, read plaintext, and delete audit logs**, recovery authorization becomes largely meaningless.
 
-### 2.2. Phân biệt sự cố cần phục hồi
+### 2.2. Distinguishing Recovery Scenarios
 
-| Sự cố | Câu hỏi authorization |
+| Incident | Authorization Question |
 |---|---|
-| Mất database | Ai được restore dataset và vào environment nào? |
-| Mất KMS availability | Ai được chuyển sang replica/provider/region khác? |
-| Key bị disable nhầm | Ai được re-enable và ai xác minh trạng thái? |
-| Key bị compromise | Có được phục hồi key cũ không, hay phải tạo key mới? |
-| HSM mất thiết bị/partition | Ai có quyền tham gia ceremony/restore backup? |
-| Ransomware phá backup | Bản immutable nào được phép dùng, ai xác thực clean point? |
-| Tenant yêu cầu khôi phục | Ai xác minh tenant owner, retention và object scope? |
+| Database loss | Who may restore the dataset and into which environment? |
+| KMS availability loss | Who may fail over to another replica/provider/region? |
+| Key accidentally disabled | Who may re-enable it and who verifies its state? |
+| Key compromised | Should the old key be restored, or must a new key be generated? |
+| HSM device/partition loss | Who may join the ceremony/restore backups? |
+| Ransomware wipes backups | Which immutable copy is valid and who certifies the clean point? |
+| Tenant requests restore | Who verifies tenant owner, retention, and object scope? |
 
-## 3. Recovery authorization theo nguyên tắc least privilege
+## 3. Recovery Authorization Under Least Privilege
 
-Một request nên được ràng buộc với **một mục đích cụ thể** và phạm vi nhỏ nhất đủ để phục hồi.
+A request should bind to a **specific purpose** and the minimal scope necessary to recover.
 
-### 3.1. Thuộc tính của recovery scope
+### 3.1. Recovery Scope Attributes
 
-| Thuộc tính | Ví dụ | Mục đích |
+| Attribute | Example | Purpose |
 |---|---|---|
-| Incident/request ID | `DR-2026-041` | Liên kết lý do và evidence |
-| Requester identity | `oncall-storage-prod` | Xác định người khởi tạo |
-| Tenant/data owner | `tenant-A` | Chống phục hồi xuyên tenant |
-| Backup set/snapshot | `orders-db-snap-2026-11-27T02` | Giới hạn artifact |
-| Data class | `CONFIDENTIAL` | Chọn mức bảo vệ/approval |
-| Key purpose | `DATA_KEY_WRAP` | Không nhầm key Encrypt với key Sign |
-| Key reference/version | `orders-kek-v7` | Xác định đúng key material |
-| Source region/account | `region-1/prod-account` | Provenance và residency |
-| Target environment | `dr-prod-isolated` | Tránh restore nhầm môi trường |
-| Operations | `RESTORE_BACKUP, UNWRAP_DEK` | Giới hạn API/operation |
-| Object/dataset scope | `orders/tenant-A/partition-7` | Tránh quyền rộng toàn hệ thống |
-| Purpose | `service-recovery` | Phân biệt DR, forensic, legal hold |
-| Validity window | 30 phút theo policy | Giảm thời gian quyền đặc biệt |
-| Approval set | data owner + key custodian + security | Kiểm soát đa bên |
+| Incident/request ID | `DR-2026-041` | Links rationale and evidence |
+| Requester identity | `oncall-storage-prod` | Identifies initiator |
+| Tenant/data owner | `tenant-A` | Blocks cross-tenant restoration |
+| Backup set/snapshot | `orders-db-snap-2026-11-27T02` | Bounds artifacts |
+| Data class | `CONFIDENTIAL` | Selects protection/approval tier |
+| Key purpose | `DATA_KEY_WRAP` | Prevents confusing Encrypt vs. Sign keys |
+| Key reference/version | `orders-kek-v7` | Identifies exact key material |
+| Source region/account | `region-1/prod-account` | Provenance and residency |
+| Target environment | `dr-prod-isolated` | Prevents restoring to wrong environment |
+| Operations | `RESTORE_BACKUP, UNWRAP_DEK` | Limits APIs/operations |
+| Object/dataset scope | `orders/tenant-A/partition-7` | Prevents system-wide privileges |
+| Purpose | `service-recovery` | Distinguishes DR, forensics, legal hold |
+| Validity window | 30 minutes per policy | Limits elevated privilege duration |
+| Approval set | data owner + key custodian + security | Multi-party governance |
 
-### 3.2. Không dùng một cờ `recoveryApproved=true` cho mọi hành động
+### 3.2. Never Use a Single `recoveryApproved=true` Flag Across All Actions
 
-Phê duyệt restore backup không đồng nghĩa phê duyệt **Unwrap DEK**. Có thể cần approval riêng cho:
+Approving a backup restore does not equate to approving **Unwrap DEK**. Separate approvals may apply for:
 
-1. Khôi phục encrypted snapshot vào isolated staging.
-2. Sử dụng key version cụ thể để verify/decrypt records được chọn.
-3. Promote dữ liệu đã xác minh vào production.
-4. Thay đổi key policy/replication nếu recovery cần điều chỉnh control plane.
+1. Restoring encrypted snapshots into isolated staging.
+2. Using a specific key version to verify/decrypt selected records.
+3. Promoting verified data into production.
+4. Altering key policies/replication if recovery requires control-plane changes.
 
-Việc tách approval giúp giảm quyền thừa và tạo audit trail rõ ràng.
+Separating approvals reduces excess privileges and creates clearer audit trails.
 
-### 3.3. Scope phải bất biến sau phê duyệt
+### 3.3. Scope Must Remain Immutable Post-Approval
 
-Nếu request đã được duyệt cho `tenant-A`, `snapshot-17`, `DR-STAGING`, operator không thể tự đổi sang `tenant-B`, `snapshot-18`, `PRODUCTION`. Thay đổi quan trọng phải tạo **request/version mới và xin phê duyệt lại**. Dùng immutable request ID, content digest hoặc signed approval record để phát hiện thay đổi.
+If a request was approved for `tenant-A`, `snapshot-17`, `DR-STAGING`, operators cannot change it to `tenant-B`, `snapshot-18`, `PRODUCTION`. Material changes must open a **new request/version requiring fresh approval**. Use immutable request IDs, content digests, or signed approval records to catch modifications.
 
-## 4. Vai trò, separation of duties và dual control
+## 4. Roles, Separation of Duties, and Dual Control
 
-| Vai trò | Trách nhiệm | Không mặc định có |
+| Role | Responsibility | Not Granted by Default |
 |---|---|---|
-| **Requester / Incident Commander** | Mở request, nêu incident, business impact và scope | Quyền tự restore key hoặc đọc mọi plaintext |
-| **Data owner** | Xác nhận quyền khôi phục dữ liệu, tenant, retention và mục đích | Quyền export KEK/HSM root |
-| **Key custodian** | Xác minh key ID/version, custody và khả năng recovery | Quyền tự quyết định data access |
-| **Security approver** | Đánh giá threat, integrity, blast radius và ngoại lệ | Quyền sửa evidence |
-| **Compliance/legal** | Xác minh legal hold, residency, contractual duties | Quyền dùng key cho mục đích khác |
-| **Recovery operator** | Thực hiện thao tác đã duyệt theo scope | Quyền thay đổi scope hoặc tự approve |
-| **Verifier/auditor** | Kiểm tra kết quả, evidence và authorization | Raw key/plaintext không cần thiết |
-| **KMS/HSM administrator** | Quản lý key resource, policies và provider integration | Quyền đọc mọi application object |
+| **Requester / Incident Commander** | Opens request, states incident, business impact, and scope | Authority to unilaterally restore keys or read all plaintext |
+| **Data owner** | Confirms authority to recover data, tenant, retention, and purpose | Authority to export KEKs/HSM roots |
+| **Key custodian** | Verifies key ID/version, custody, and recovery capability | Authority to unilaterally decide data access |
+| **Security approver** | Evaluates threats, integrity, blast radius, and exceptions | Authority to alter evidence |
+| **Compliance/legal** | Verifies legal holds, residency, contractual duties | Authority to use keys for unrelated purposes |
+| **Recovery operator** | Executes approved operations within scope | Authority to alter scope or self-approve |
+| **Verifier/auditor** | Inspects outcomes, evidence, and authorization | Unnecessary raw keys/plaintext |
+| **KMS/HSM administrator** | Manages key resources, policies, and provider integrations | Authority to read all application objects |
 
-### 4.1. Separation of duties (SoD)
+### 4.1. Separation of Duties (SoD)
 
-SoD ngăn một người vừa tạo request, vừa tự approve, thực hiện rồi tự xác nhận thành công. Với recovery rủi ro cao, cần **ít nhất hai vai trò độc lập**. Tách tên tài khoản chưa đủ nếu credentials do cùng một người hoặc automation kiểm soát; cần xét identity provider, device/session, administrative group, approval channel và organizational independence.
+SoD stops one person from creating a request, self-approving it, executing it, and certifying success. High-risk recovery requires **at least two independent roles**. Separate usernames fail if credentials share one person or one automation pipeline; check identity providers, devices/sessions, admin groups, approval channels, and organizational independence.
 
-### 4.2. Dual control
+### 4.2. Dual Control
 
-Dual control yêu cầu hai người độc lập cùng tham gia thao tác nhạy cảm. Ví dụ, một người khởi tạo khôi phục HSM backup, người khác xác minh backup set và cùng tham gia ceremony. Dual control không có nghĩa hai người chia sẻ một password.
+Dual control requires two independent people participating together in sensitive operations. For instance, one initiates HSM backup restoration while another verifies the backup set and joins the ceremony. Dual control does not mean two people sharing one password.
 
-### 4.3. M-of-N approval và threshold
+### 4.3. M-of-N Approvals and Thresholds
 
-Với key root, HSM backup hoặc recovery có blast radius lớn, tổ chức có thể yêu cầu **M trong N custodians** phê duyệt/tham gia. Mỗi approver phải có identity và credential riêng; không dùng nhiều danh tính của một người để đủ quorum; có quy trình thay thế approver; approval có scope, expiry, purpose và audit.
+For root keys, HSM backups, or large-blast-radius recoveries, organizations may mandate **M of N custodians** to approve/participate. Each approver must hold separate identities and credentials; never count multiple identities of one person toward quorum; maintain approver succession plans; bind approvals to scope, expiry, purpose, and auditing.
 
-**M-of-N approval không đồng nghĩa mọi hệ thống đều cần chia raw key thành M-of-N shares.** Threshold cryptography, split knowledge và approval quorum là các cơ chế khác nhau.
+**M-of-N approval does not automatically mean every system must split raw keys into M-of-N shares.** Threshold cryptography, split knowledge, and approval quorums are distinct mechanisms.
 
-### 4.4. Split knowledge
+### 4.4. Split Knowledge
 
-Split knowledge đảm bảo một cá nhân không biết/không giữ toàn bộ thông tin cần thiết để khôi phục secret. Recovery material có thể được bảo vệ bằng cơ chế chia phần theo quy trình HSM/custody được đánh giá. **Không tự chia byte của AES key thành các mảnh tùy ý** rồi tuyên bố an toàn; phải dùng cơ chế threshold/split-knowledge phù hợp và có kiểm chứng.
+Split knowledge guarantees no single individual knows/holds all information needed to reconstruct a secret. Recovery material can be split under vetted HSM/custody procedures. **Never manually slice AES key bytes into chunks** and claim security; use appropriate, verified threshold/split-knowledge mechanisms.
 
-## 5. Xác thực danh tính và điều kiện của approver
+## 5. Identity Authentication and Approver Requirements
 
-Recovery có thể cấp quyền tạm thời rất mạnh. Vì vậy **xác thực requester và approver** phải đủ tin cậy cho mức rủi ro, không chỉ dựa trên việc người đó đăng nhập được vào một dashboard.
+Recovery grants powerful temporary rights. Therefore **authenticating requesters and approvers** must match the risk level rather than trusting simple dashboard logins.
 
-### 5.1. Các lớp kiểm tra identity
+### 5.1. Identity Verification Layers
 
-- **Human identity:** tài khoản nhân viên đang hoạt động, vai trò và quan hệ với service/data owner.
-- **Phishing-resistant MFA:** xác thực mạnh theo policy; tránh chỉ dựa vào OTP dễ bị phishing cho thao tác root/high-impact.
-- **Device/session posture:** thiết bị quản trị được quản lý, session có tuổi và risk phù hợp, không có dấu hiệu token bị chiếm.
-- **Workload identity:** service account có issuer, audience, subject và environment ràng buộc; không dùng long-lived shared credentials tùy tiện.
-- **Approver independence:** requester không tự phê duyệt; các approvers không dùng chung credential/session hoặc cùng một automation identity.
-- **Re-authentication:** thao tác khôi phục root key/HSM backup có thể cần xác thực lại ngay trước execution.
+- **Human identity:** active employee account, role, and relationship to service/data owner.
+- **Phishing-resistant MFA:** strong authentication per policy; avoid relying solely on phishable OTPs for root/high-impact actions.
+- **Device/session posture:** managed admin workstation, appropriate session age and risk score, no token compromise indicators.
+- **Workload identity:** service account bound to issuer, audience, subject, and environment; avoid arbitrary long-lived shared credentials.
+- **Approver independence:** requesters never self-approve; approvers share no credentials/sessions or common automation identities.
+- **Re-authentication:** root key/HSM backup recovery may require step-up re-auth right before execution.
 
-### 5.2. Approval phải gắn với nội dung request
+### 5.2. Approvals Must Bind to Request Content
 
-Approver cần nhìn thấy **đúng backup, tenant, key reference/version, target environment, operation và TTL**. Một nút “Approve recovery” không có scope cụ thể không đủ để tạo authorization có ý nghĩa.
+Approvers must see **the exact backup, tenant, key reference/version, target environment, operation, and TTL**. A generic "Approve recovery" button lacking explicit scope fails to establish meaningful authorization.
 
-Approval record nên chứa:
+Approval records should include:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| Request ID + version | Liên kết request bất biến |
-| Request digest | Phát hiện nội dung bị sửa sau phê duyệt |
-| Approver identity/role | Xác định người phê duyệt |
+| Request ID + version | Immutable request binding |
+| Request digest | Detects post-approval tampering |
+| Approver identity/role | Identifies approver |
 | Approval decision | Approve/deny/conditional |
 | Approved scope | Backup, tenant, key version, operations, target |
-| Valid-from / expires-at | Giới hạn thời gian |
-| Authentication context | MFA/device/session evidence theo policy |
-| Reason/comment | Lý do và ngoại lệ |
-| Timestamp + signature/audit ID | Chứng minh thời điểm và provenance |
+| Valid-from / expires-at | Time bounding |
+| Authentication context | MFA/device/session evidence per policy |
+| Reason/comment | Rationale and exceptions |
+| Timestamp + signature/audit ID | Proves timing and provenance |
 
-### 5.3. Không cho phép đổi scope bằng cách sửa request sau approval
+### 5.3. Block Scope Changes via Post-Approval Edits
 
-Nếu người thực hiện đổi backup ID, tenant, region hoặc key version, digest không còn khớp. Workflow phải **từ chối**, yêu cầu request version mới và approval lại. Không cho phép operator tự “sửa lỗi nhỏ” sau khi approver đã duyệt.
+If an executor alters backup ID, tenant, region, or key version, digests mismatch. Workflows must **reject** and demand a new request version and fresh approvals. Never let operators "tweak a minor parameter" post-approval.
 
-### 5.4. Approval hết hạn
+### 5.4. Approval Expiration
 
-Approval có thể hết hiệu lực khi:
+Approvals become invalid when:
 
-- TTL đã qua.
-- Incident chuyển trạng thái hoặc scope ảnh hưởng thay đổi.
-- Key bị đánh dấu compromised sau thời điểm duyệt.
-- Backup catalog/manifest thay đổi.
-- Target environment hoặc region khác với request.
-- Một approver bị revoke hoặc session bị đánh dấu rủi ro.
+- TTL elapses.
+- Incident status or impact scope shifts.
+- Keys are flagged compromised post-approval.
+- Backup catalogs/manifests change.
+- Target environment or region differs from the request.
+- An approver is revoked or a session flagged risky.
 
-**Approval cũ không phải giấy phép vô thời hạn.** Trước execution, kiểm tra trạng thái hiện tại và yêu cầu phê duyệt mới nếu điều kiện đã thay đổi.
+**Old approvals are never permanent licenses.** Prior to execution, re-check current state and demand fresh approvals if conditions changed.
 
-## 6. Break-glass và emergency recovery
+## 6. Break-Glass and Emergency Recovery
 
-Break-glass là cơ chế **truy cập khẩn cấp có kiểm soát** khi quy trình thông thường không đáp ứng tình huống nghiêm trọng hoặc hệ thống identity/approval chính bị gián đoạn. Nó không phải một tài khoản admin luôn hoạt động và không bị kiểm toán.
+Break-glass is **controlled emergency access** when standard workflows cannot meet severe incidents or primary identity/approval systems go down. It is never an always-on, unaudited admin account.
 
-### 6.1. Khi nào có thể cần break-glass?
+### 6.1. When Might Break-Glass Be Needed?
 
-- Region identity provider chính bị outage, không thể hoàn tất luồng approval bình thường.
-- Sự cố làm gián đoạn toàn bộ dịch vụ và cần khôi phục key access để đáp ứng RTO.
-- HSM/KMS control plane bị lỗi, cần chuyển sang recovery site/replica theo plan đã thử.
-- Incident Commander xác định chậm trễ của quy trình thường tạo nguy cơ lớn hơn, trong phạm vi emergency policy cho phép.
+- Primary regional identity provider suffers an outage, blocking standard approval flows.
+- Severe outages take down core services requiring rapid key access restoration to meet RTO.
+- HSM/KMS control planes fail, requiring failover to tested recovery sites/replicas.
+- Incident Commander determines standard workflow delays pose greater risk within emergency policy bounds.
 
-### 6.2. Điều kiện bắt buộc của break-glass
+### 6.2. Mandatory Break-Glass Controls
 
-1. **Eligibility:** chỉ người/role đã được chỉ định trước mới được sử dụng.
-2. **Strong authentication:** xác thực lại, thiết bị/kênh quản trị tin cậy và kiểm tra session.
-3. **Bounded scope:** chỉ key, backup, tenant, environment và operations cần thiết.
-4. **Short TTL:** quyền tự hết hạn; không cấp permanent admin.
-5. **Independent alert:** thông báo SOC/IC/owner qua kênh ngoài phiên break-glass.
-6. **Session recording/audit:** ghi hành động và request IDs, không ghi raw key/plaintext.
-7. **Post-use review:** người độc lập kiểm tra mục đích, phạm vi, actions và revoke quyền.
-8. **Credential rotation:** thay/revoke credential break-glass nếu có dấu hiệu bị lộ hoặc theo policy.
+1. **Eligibility:** restricted strictly to pre-designated personnel/roles.
+2. **Strong authentication:** step-up auth, trusted admin devices/channels, session checks.
+3. **Bounded scope:** strictly needed keys, backups, tenants, environments, and operations.
+4. **Short TTL:** permissions auto-expire; never grant standing admin.
+5. **Independent alerts:** notify SOC/IC/owners out-of-band outside the break-glass session.
+6. **Session recording/auditing:** log actions and request IDs without logging raw keys/plaintext.
+7. **Post-use review:** independent party inspects purpose, scope, actions, and revokes rights.
+8. **Credential rotation:** rotate/revoke break-glass credentials on suspected exposure or per policy.
 
-### 6.3. Break-glass không bỏ qua mọi approval
+### 6.3. Break-Glass Does Not Skip All Approvals
 
-Một số sự cố cần action ngay, nhưng có thể thiết kế **emergency quorum**, ví dụ IC + key custodian, rồi hoàn tất legal/security review sau theo policy. Cần định nghĩa trước ai có thẩm quyền, giới hạn nào được bypass, giới hạn nào không, và bằng chứng hậu kiểm bắt buộc.
+Urgent incidents may still enforce an **emergency quorum** (e.g., IC + key custodian), followed by legal/security review per policy. Pre-define who holds authority, which limits may relax, which never relax, and mandatory post-audit evidence.
 
-### 6.4. Không dùng một break-glass account chung
+### 6.4. Never Use a Shared Break-Glass Account
 
-Tài khoản dùng chung làm mất khả năng quy trách nhiệm. Nên dùng **named identities**, emergency credentials có custody, checkout/rotation, alert và kiểm soát hai người nếu yêu cầu. Không gửi mật khẩu break-glass trong chat hoặc tài liệu runbook.
+Shared accounts destroy accountability. Use **named identities**, custodied emergency credentials, checkout/rotation, alerting, and dual-person controls where required. Never paste break-glass passwords into chats or runbooks.
 
-## 7. Quyền khôi phục dữ liệu và quyền khôi phục key phải tách biệt
+## 7. Data Recovery Privileges and Key Recovery Privileges Must Stay Separate
 
-Đây là ranh giới cốt lõi của recovery authorization.
+This is a core boundary in recovery authorization.
 
-### 7.1. Restore encrypted backup không cần plaintext access
+### 7.1. Restoring Encrypted Backups Needs No Plaintext Access
 
-Recovery operator có thể:
+Recovery operators can:
 
-1. Lấy encrypted backup theo đúng scope.
-2. Kiểm tra signature/checksum/manifest và provenance.
-3. Restore ciphertext, wrapped DEKs và metadata vào **isolated recovery environment**.
-4. Chạy integrity/consistency checks không cần mở dữ liệu nhạy cảm.
-5. Chuyển yêu cầu riêng tới key custodian để kiểm tra key availability.
+1. Fetch encrypted backups within exact scope.
+2. Verify signatures/checksums/manifests and provenance.
+3. Restore ciphertext, wrapped DEKs, and metadata into an **isolated recovery environment**.
+4. Run integrity/consistency checks without opening sensitive data.
+5. Route separate requests to key custodians to verify key availability.
 
-Chỉ khi business/service validation cần đọc dữ liệu, **application principal có quyền trên object** mới thực hiện Decrypt. Operator không tự dùng quyền root để mở toàn bộ database.
+Only when business/service validation requires reading data should an **application principal authorized on the object** invoke Decrypt. Operators never use root powers to browse the entire database.
 
-### 7.2. Khôi phục key không đồng nghĩa cấp quyền đọc dữ liệu
+### 7.2. Restoring Keys Does Not Grant Data Read Rights
 
-Một key custodian có thể phục hồi key service hoặc replica, nhưng sau đó:
+A key custodian may restore key services or replicas, yet afterward:
 
-- IAM grants vẫn phải được kiểm tra.
-- Application identities phải được xác thực lại.
-- Tenant/object ACL vẫn phải có hiệu lực.
-- Key usage phải đúng purpose và encryption context.
-- Không tự cấp quyền Decrypt cho người thực hiện ceremony.
+- IAM grants must still be checked.
+- Application identities must re-authenticate.
+- Tenant/object ACLs remain enforced.
+- Key usage must match purpose and encryption context.
+- Ceremony executors receive no automatic Decrypt grants.
 
-### 7.3. Restore sang clean room
+### 7.3. Restoring into a Clean Room
 
-Với ransomware hoặc suspected compromise, ưu tiên **isolated clean room**:
+For ransomware or suspected compromise, prefer an **isolated clean room**:
 
-- Môi trường có identity/network/policy tách biệt.
-- Không tự động nối với production hoặc gửi traffic ra ngoài.
-- Backup được kiểm tra malware/configuration và provenance.
-- Key access giới hạn vào các key/version cần thiết.
-- Dữ liệu nhạy cảm không được export ra workstation của operator.
-- Có approval riêng trước khi promote về production.
+- Environment with separate identities/networks/policies.
+- Disconnected from production and outbound internet by default.
+- Backups scanned for malware/configs and provenance verified.
+- Key access constrained strictly to required keys/versions.
+- Sensitive data blocked from exporting to operator workstations.
+- Separate approval required prior to production promotion.
 
-### 7.4. Không dùng recovery để bypass data retention
+### 7.4. Never Use Recovery to Bypass Data Retention
 
-Restore một snapshot cũ có thể làm sống lại records đã xóa, consent đã rút, grants đã revoke hoặc user đã offboard. Sau restore cần **reconcile với authoritative current state**: deletion tombstones, access revocations, tenant status, retention và legal holds. Bản backup không được phép tự khôi phục những quyền đã bị thu hồi.
+Restoring an old snapshot can resurrect deleted records, withdrawn consents, revoked grants, or offboarded users. Post-restore, **reconcile against authoritative current state**: deletion tombstones, access revocations, tenant statuses, retention, and legal holds. Backups must never unilaterally restore revoked privileges.
 
-## 8. KMS/HSM recovery: hiểu đúng semantics của key material
+## 8. KMS/HSM Recovery: Understanding Key Material Semantics
 
-Không phải mọi KMS key đều có thể “download backup rồi import lại”. Một số provider quản lý key material trong HSM; một số hỗ trợ imported key material, external key store, replica hoặc key backup theo quy trình riêng.
+Not every KMS key can be "downloaded as a backup and re-imported". Some providers manage key material inside HSMs; others support imported key material, external key stores, replicas, or dedicated key backup workflows.
 
-### 8.1. Những thao tác không được đánh đồng
+### 8.1. Operations That Must Not Be Equated
 
-| Thao tác | Ý nghĩa | Recovery authorization cần xác minh |
+| Operation | Meaning | Recovery Authorization Must Verify |
 |---|---|---|
-| **Re-enable key** | Mở lại key đang disabled nếu provider cho phép | Ai có quyền, vì sao disable, có compromise không |
-| **Restore key object/metadata** | Khôi phục resource/configuration/reference | Policy, aliases, grants và key material có thật sự tồn tại? |
-| **Restore HSM backup** | Nạp backup partition/key objects theo ceremony | Backup provenance, quorum, HSM domain, custodian |
-| **Replicate KMS key** | Tạo/khôi phục replica theo provider | Region, material semantics, policy và key version |
-| **Import key material** | Nạp material bên ngoài vào key resource | Origin, integrity, import wrapping key, expiry và custody |
-| **Recover external key store** | Khôi phục hệ thống giữ material bên ngoài KMS | External HSM/vendor availability và trust |
-| **Rewrap DEK** | Bọc lại DEK dưới KEK khác | Quyền trên đúng DEK/object, context và target key |
-| **Reencrypt data** | Mã hóa lại dữ liệu bằng DEK mới | Data authorization, source/target key use và atomic migration |
+| **Re-enable key** | Re-enables a disabled key if provider permits | Who has authority, why disabled, any compromise? |
+| **Restore key object/metadata** | Restores resource/config/references | Do policies, aliases, grants, and actual key material exist? |
+| **Restore HSM backup** | Loads partition/key backups via ceremony | Backup provenance, quorum, HSM domain, custodians |
+| **Replicate KMS key** | Creates/restores replicas per provider | Region, material semantics, policies, and key versions |
+| **Import key material** | Loads external material into a key resource | Origin, integrity, import wrapping key, expiry, custody |
+| **Recover external key store** | Restores external system holding material | External HSM/vendor availability and trust |
+| **Rewrap DEK** | Re-wraps DEK under another KEK | Permissions on exact DEK/object, context, and target key |
+| **Re-encrypt data** | Encrypts data again with a fresh DEK | Data authorization, source/target key usage, atomic migration |
 
-### 8.2. Key material không phải metadata
+### 8.2. Key Material Is Not Metadata
 
-Một backup của **key policy, alias, key ID hoặc IAM configuration** không khôi phục được raw key material. Ngược lại, có key material mà thiếu metadata (algorithm, key usage, version, context, owner, lifecycle) có thể khiến hệ thống không dùng được key an toàn.
+Backing up **key policies, aliases, key IDs, or IAM configs** never restores raw key material. Conversely, having key material without metadata (algorithm, usage, version, context, owner, lifecycle) prevents safe key usage.
 
-### 8.3. HSM backup và key ceremony
+### 8.3. HSM Backups and Key Ceremonies
 
-HSM backup/recovery có thể yêu cầu:
+HSM backup/recovery may require:
 
-- HSM model/firmware/partition tương thích.
-- Backup encryption/wrapping key và custody.
-- M-of-N custodians, dual control và split knowledge theo vendor procedure.
-- Kiểm tra tamper/attestation và chain of custody.
-- Ghi audit ceremony, participants, backup identifier và kết quả.
+- Compatible HSM model/firmware/partition.
+- Backup encryption/wrapping keys and custody.
+- M-of-N custodians, dual control, and split knowledge per vendor procedure.
+- Tamper/attestation verification and chain of custody.
+- Auditing ceremonies, participants, backup identifiers, and outcomes.
 
-Không tự dùng file backup HSM như file dữ liệu thường hoặc tự tái tạo quy trình split knowledge ngoài hướng dẫn đã đánh giá.
+Never treat HSM backup files like ordinary data files or improvise split-knowledge workflows outside vetted guidance.
 
-### 8.4. Provider-managed key và giới hạn khôi phục
+### 8.4. Provider-Managed Keys and Recovery Limits
 
-Một KMS provider có thể **không cho export hoặc restore key material**. Khả năng recovery có thể là re-enable, restore replica, support case, hoặc dùng key mới và reencrypt dữ liệu. Cần kiểm tra **provider contract/API và integration tests**, không hứa rằng mọi key đã xóa đều phục hồi được.
+A KMS provider may **prohibit exporting or restoring key material**. Recovery might rely on re-enabling, restoring replicas, support cases, or creating fresh keys and re-encrypting data. Verify **provider contracts/APIs and integration tests** rather than promising every deleted key is recoverable.
 
-### 8.5. Compromised key không nên tự động restore lại
+### 8.5. Compromised Keys Should Not Auto-Restore
 
-Nếu key bị nghi compromise, restore nguyên key material cũ có thể khôi phục luôn khả năng attacker đã biết. Phải xác định mục đích:
+If a key is suspected compromised, restoring original material can restore attacker capabilities. Clarify intent:
 
-- **Availability recovery:** key chỉ bị disable nhầm, chưa có compromise evidence.
-- **Security recovery:** key bị lộ/lạm dụng, cần thay key và reencrypt/rewrap.
-- **Forensic preservation:** giữ evidence/key reference trong môi trường cô lập, không đưa lại vào active production use.
+- **Availability recovery:** key was accidentally disabled with no compromise evidence.
+- **Security recovery:** key was exposed/abused; replace keys and re-encrypt/rewrap.
+- **Forensic preservation:** retain evidence/key references inside isolation without returning to active production.
 
-Khôi phục một key cũ vào production chỉ vì nó làm dữ liệu mở được là quyết định nguy hiểm nếu compromise chưa được giải quyết.
+Restoring an old key into production merely because it opens data is perilous when compromise remains unresolved.
 
-## 9. Backup provenance, integrity và anti-rollback
+## 9. Backup Provenance, Integrity, and Anti-Rollback
 
-Authorization chỉ trả lời **ai được phép dùng backup**. Nó không chứng minh backup là bản hợp lệ, không bị sửa và phù hợp để phục hồi.
+Authorization answers **who may use a backup**. It does not prove the backup is legitimate, untampered, and safe to restore.
 
-### 9.1. Xác minh backup trước khi restore
+### 9.1. Verifying Backups Before Restoration
 
-Trước khi đưa backup vào môi trường phục hồi, xác minh:
+Before admitting backups into recovery environments, check:
 
-- **Origin:** backup được tạo bởi service/account/region được phép.
-- **Manifest:** backup ID, timestamp, dataset, tenant, schema và key references khớp catalog.
-- **Integrity:** checksum/hash/signature theo thiết kế được kiểm tra.
-- **Authenticity:** manifest/signature được xác minh bằng trust anchor đáng tin, không lấy public key từ chính backup chưa xác thực.
-- **Completeness:** tất cả chunks/objects cần thiết đều có, không bị thiếu hoặc trộn phiên bản.
-- **Consistency:** database snapshot, object store, transaction log và key metadata thuộc cùng recovery point.
-- **Malware/configuration safety:** backup được scan/validate trong môi trường cô lập nếu threat model yêu cầu.
+- **Origin:** created by an authorized service/account/region.
+- **Manifest:** backup ID, timestamp, dataset, tenant, schema, and key references match the catalog.
+- **Integrity:** checksums/hashes/signatures verified per design.
+- **Authenticity:** manifest/signatures validated via a trusted anchor—never pulling public keys from unverified backups.
+- **Completeness:** all required chunks/objects present without missing or mismatched versions.
+- **Consistency:** database snapshots, object stores, transaction logs, and key metadata share the same recovery point.
+- **Malware/configuration safety:** scanned/validated in isolation if the threat model demands it.
 
-### 9.2. Checksum không thay thế chữ ký hoặc nguồn tin cậy
+### 9.2. Checksums Do Not Replace Signatures or Trusted Sources
 
-Hash/checksum có thể phát hiện lỗi ngẫu nhiên hoặc thay đổi nếu digest được bảo vệ. Nếu attacker có thể thay cả backup lẫn checksum, checksum không chứng minh nguồn gốc. Dùng **signed manifest, protected catalog, append-only audit hoặc authenticated storage metadata** theo threat model.
+Hashes/checksums catch random corruption or edits when digests are protected. If attackers can replace both backups and checksums, checksums prove nothing about origin. Use **signed manifests, protected catalogs, append-only audits, or authenticated storage metadata** per threat model.
 
-### 9.3. Chống rollback
+### 9.3. Preventing Rollback
 
-Một snapshot cũ có thể hợp lệ về mật mã nhưng đã lỗi thời về trạng thái quyền:
+An older snapshot can be cryptographically valid yet obsolete in authorization state:
 
-- User đã bị offboard.
-- Tenant đã revoke quyền chia sẻ.
-- Key đã bị compromise và bị cấm dùng.
-- Grant đã hết hạn.
-- Data đã được xóa theo retention.
-- Signing certificate đã bị revoke.
+- Users offboarded.
+- Tenants revoked sharing permissions.
+- Keys compromised and banned.
+- Grants expired.
+- Data deleted per retention.
+- Signing certificates revoked.
 
-Sau restore, cần so sánh với **authoritative current state** và áp dụng các tombstones/revocations mới hơn. Không để backup cũ tự làm sống lại quyền.
+Post-restore, compare against **authoritative current state** and apply newer tombstones/revocations. Never let old backups resurrect revoked permissions.
 
-### 9.4. Monotonic epoch và signed recovery manifest
+### 9.4. Monotonic Epochs and Signed Recovery Manifests
 
-Một manifest có thể lưu:
+A manifest might store:
 
 ```json
 {
@@ -371,11 +371,11 @@ Một manifest có thể lưu:
 }
 ```
 
-Đây là ví dụ định dạng, không phải chuẩn chung. **Policy epoch** giúp phát hiện snapshot được tạo trước một thay đổi quyền; chữ ký chỉ có giá trị khi verifier key/trust source được xác thực độc lập. Không dùng manifest để thay thế object ACL.
+This is an illustrative format, not a universal standard. **Policy epochs** detect snapshots predating permission changes; signatures matter only when verifier keys/trust sources are independently authenticated. Never substitute manifests for object ACLs.
 
-## 10. Recovery của envelope encryption: từ backup tới plaintext có kiểm soát
+## 10. Envelope Encryption Recovery: From Backups to Controlled Plaintext
 
-Một encrypted record thường có:
+An encrypted record typically contains:
 
 ```text
 plaintext
@@ -389,27 +389,27 @@ DEK
 wrapped DEK + immutable KEK reference
 ```
 
-Để phục hồi dữ liệu, cần cả **data ciphertext**, **wrapped DEK**, **key reference/version**, **AAD schema**, **nonce/tag** và quyền thích hợp. Khôi phục riêng database mà thiếu metadata hoặc key access có thể không đủ.
+To recover data, you need **data ciphertext**, **wrapped DEKs**, **key references/versions**, **AAD schemas**, **nonces/tags**, and proper permissions. Restoring the database alone without metadata or key access fails.
 
-### 10.1. Recovery sequence theo lớp quyền
+### 10.1. Privilege-Layered Recovery Sequence
 
-1. **Backup operator** restore encrypted bytes và metadata vào isolated target.
-2. **Integrity verifier** xác thực manifest, chunk hashes, schema và snapshot consistency.
-3. **Key custodian** xác nhận KEK object/version/replica có thể dùng theo provider semantics.
-4. **Security approver** xác nhận key state không bị compromised và operation scope đúng.
-5. **Application identity** được cấp quyền tạm thời, đúng tenant/object/purpose để Unwrap/Decrypt.
-6. **Data verifier** kiểm tra AEAD authentication tag, AAD và business consistency.
-7. **Promotion approver** duyệt đưa dữ liệu đã kiểm chứng vào production.
+1. **Backup operator** restores encrypted bytes and metadata into an isolated target.
+2. **Integrity verifier** validates manifests, chunk hashes, schemas, and snapshot consistency.
+3. **Key custodian** confirms KEK objects/versions/replicas are usable per provider semantics.
+4. **Security approver** confirms keys are uncompromised and operation scope is valid.
+5. **Application identity** receives temporary, scoped Unwrap/Decrypt grants for exact tenant/object/purpose.
+6. **Data verifier** validates AEAD tags, AAD, and business consistency.
+7. **Promotion approver** approves promoting verified data to production.
 
-Không một bước nào tự động trao cho operator toàn quyền.
+No single step automatically hands full control to an operator.
 
-### 10.2. AAD và context phải giữ nguyên
+### 10.2. AAD and Context Must Stay Intact
 
-Nếu AES-GCM record ban đầu dùng AAD gồm tenant ID, object ID, data class, purpose và revision, restore phải tái tạo **đúng canonical AAD**. Không được bỏ AAD hoặc thử nhiều biến thể cho tới khi tag pass. Nếu metadata không khớp, quarantine và điều tra.
+If the original AES-GCM record bound AAD holding tenant ID, object ID, data class, purpose, and revision, restoration must reconstruct the **exact canonical AAD**. Never drop AAD or iterate guesses until tags pass. On metadata mismatch, quarantine and investigate.
 
-### 10.3. KMS encryption context là một ràng buộc authorization bổ sung
+### 10.3. KMS Encryption Context Is an Extra Authorization Constraint
 
-Một số KMS hỗ trợ encryption context/associated metadata để ràng buộc cryptographic operation. Ví dụ logic:
+Some KMSs bind encryption context/associated metadata to cryptographic operations. Logical example:
 
 ```text
 tenantId = tenant-A
@@ -418,90 +418,90 @@ purpose = ORDER_DATA_KEY_WRAP
 backupSet = snapshot-2026-11-27
 ```
 
-Chỉ dùng các context fields đã được provider hỗ trợ và được policy kiểm tra. **Encryption context thường không bí mật** và không thay thế authorization của application trên object. Context không đúng phải fail closed.
+Use only context fields supported by the provider and enforced in policies. **Encryption context is generally non-secret** and never replaces application object authorization. Mismatched context must fail closed.
 
-### 10.4. Rewrap trong recovery
+### 10.4. Rewrapping During Recovery
 
-Nếu KEK cũ còn dùng được nhưng không nên tiếp tục ở DR, có thể:
+If an old KEK works yet should not remain active in DR, you can:
 
-- Unwrap DEK theo quyền recovery đã duyệt.
-- Wrap lại dưới KEK của recovery domain hoặc KEK mới.
-- Ghi wrapped DEK mới, immutable keyRef, context và record revision atomically.
-- Xác minh DEK mới unwrap được và ciphertext gốc decrypt/verify được.
+- Unwrap DEKs under approved recovery rights.
+- Re-wrap under a recovery-domain KEK or new KEK.
+- Atomically record new wrapped DEKs, immutable keyRefs, contexts, and record revisions.
+- Verify new DEKs unwrap and original ciphertext decrypts/verifies cleanly.
 
-Nếu raw DEK bị nghi lộ, **rewrap cùng DEK không đủ**; phải đánh giá reencrypt bằng DEK mới.
+If raw DEKs are suspected exposed, **rewrapping the same DEKs is insufficient**; evaluate re-encrypting with fresh DEKs.
 
-### 10.5. Không xuất raw KEK để “đơn giản hóa restore”
+### 10.5. Never Export Raw KEKs to "Simplify Restore"
 
-Recovery operator không nên tải KEK root ra workstation hoặc file share. Ưu tiên provider-supported replica/restore, HSM ceremony, scoped Unwrap hoặc broker service. Nếu một mô hình bắt buộc import/export key material, cần **custody procedure riêng**, protected transport, split knowledge, approvals và evidence theo chuẩn nội bộ/provider.
+Recovery operators should not download root KEKs onto workstations or file shares. Prefer provider-supported replicas/restores, HSM ceremonies, scoped Unwrap, or broker services. If a model mandates importing/exporting key material, enforce **dedicated custody procedures**, protected transport, split knowledge, approvals, and evidence per internal/provider standards.
 
-## 11. Recovery authorization theo tenant, data class và region
+## 11. Recovery Authorization by Tenant, Data Class, and Region
 
-Một recovery request toàn hệ thống thường quá rộng. Scope nên giữ các ranh giới dữ liệu như lúc vận hành bình thường.
+System-wide recovery requests are usually overly broad. Scope must preserve normal operational data boundaries.
 
-### 11.1. Tenant isolation
+### 11.1. Tenant Isolation
 
-- Tenant A chỉ được phục hồi dữ liệu A vào target đã được phê duyệt.
-- Operator dùng shared platform role không mặc nhiên có quyền đọc plaintext của mọi tenant.
-- KMS context/key scope phải khớp tenant và purpose.
-- Backup catalog phải chống việc thay tenant ID hoặc object mapping.
-- Sau restore phải áp dụng current tenant state, revocations và deletion tombstones.
+- Tenant A may restore only A's data into an approved target.
+- Operators using shared platform roles do not automatically get plaintext access across all tenants.
+- KMS context/key scopes must match tenant and purpose.
+- Backup catalogs must block swapping tenant IDs or object mappings.
+- Post-restore, apply current tenant statuses, revocations, and deletion tombstones.
 
-### 11.2. Data class ảnh hưởng mức phê duyệt
+### 11.2. Data Class Drives Approval Strictness
 
-| Data class minh họa | Recovery controls có thể cần |
+| Illustrative Data Class | Potential Recovery Controls |
 |---|---|
-| **PUBLIC** | Provenance/integrity và change control cơ bản |
-| **INTERNAL** | Workload identity, scoped operator, audit |
+| **PUBLIC** | Basic provenance/integrity and change control |
+| **INTERNAL** | Workload identity, scoped operator, auditing |
 | **CONFIDENTIAL** | Data-owner approval, tenant scope, key custodian, isolated staging |
 | **RESTRICTED** | Dual control/quorum, stronger identity, HSM custody, explicit promotion approval |
 
-Taxonomy này là ví dụ. Tổ chức phải dùng chính sách thực tế; nhãn data class không tự cấp hoặc thu hồi quyền.
+This taxonomy is illustrative. Use real organizational policies; data class labels do not grant or revoke permissions by themselves.
 
-### 11.3. Region và data residency
+### 11.3. Regions and Data Residency
 
-Restore sang region khác có thể làm thay đổi:
+Restoring to another region can alter:
 
-- Nơi lưu backup bytes và plaintext.
-- KMS/HSM key resource, replicas và key material provenance.
-- Quyền của operator/processor tại region đích.
-- Residency, contractual controls và legal hold.
-- Audit location và khả năng cross-region evidence.
+- Where backup bytes and plaintext live.
+- KMS/HSM key resources, replicas, and material provenance.
+- Operator/processor privileges in the destination region.
+- Residency, contractual controls, and legal holds.
+- Audit storage locations and cross-region evidence rules.
 
-Không giả định copy key ID sang region DR là có cùng material hoặc được phép dùng. Cần provider-supported replication hoặc migration được phê duyệt.
+Never assume copying a key ID to a DR region yields matching material or legal usage rights. Require provider-supported replication or approved migrations.
 
-### 11.4. Môi trường đích là một phần của authorization
+### 11.4. Target Environments Are Part of Authorization
 
-Restore vào **isolated staging**, **forensic clean room** và **production** có rủi ro khác nhau. Request phải định danh target, network boundary, identity realm, encryption policy và ai có thể đọc plaintext. Thay target sau approval là thay scope, cần phê duyệt lại.
+Restoring into **isolated staging**, **forensic clean rooms**, and **production** carries distinct risk profiles. Requests must name targets, network boundaries, identity realms, encryption policies, and who can read plaintext. Changing targets post-approval alters scope and requires re-approval.
 
-## 12. Recovery authorization cho các loại key khác nhau
+## 12. Recovery Authorization Across Key Types
 
-| Key purpose | Recovery cần bảo vệ | Những điều phải xác minh |
+| Key Purpose | What Recovery Protects | Must Verify |
 |---|---|---|
-| **KEK** | Key object/material/replica bảo vệ DEKs | Provider semantics, key version, IAM, wrapped DEK dependencies |
-| **DEK** | Data key hoặc wrapped DEK cho một object | Object scope, AAD, nonce/tag, raw DEK exposure |
-| **Private signing key** | Khả năng Sign hoặc giữ bằng chứng lịch sử | HSM custody, signer identity, certificate status, trust/incident |
-| **Public verification key** | Khả năng Verify signatures | Authenticity, certificate chain, historical trust evidence |
-| **HMAC secret** | Generate/Verify MAC | Producer/consumer scope, shared-secret custody, replay |
-| **KEM/RSA recipient key** | Mở envelopes đã gửi tới recipient | Private key custody, package inventory, offline copies |
-| **KDF root/master secret** | Tái tạo derived keys | Derivation context/version, descendant inventory, purpose separation |
-| **Backup encryption key** | Mở backup archives | Backup set, recovery key custody, restore test, retention |
+| **KEK** | Key objects/material/replicas protecting DEKs | Provider semantics, key versions, IAM, wrapped DEK dependencies |
+| **DEK** | Data keys or wrapped DEKs per object | Object scope, AAD, nonce/tag, raw DEK exposure |
+| **Private signing key** | Signing capability or historical evidence | HSM custody, signer identity, certificate status, trust/incidents |
+| **Public verification key** | Signature verification capability | Authenticity, certificate chain, historical trust evidence |
+| **HMAC secret** | Generate/Verify MACs | Producer/consumer scope, shared-secret custody, replay protection |
+| **KEM/RSA recipient key** | Opening envelopes addressed to recipients | Private key custody, package inventories, offline copies |
+| **KDF root/master secret** | Regenerating derived keys | Derivation context/version, descendant inventory, purpose separation |
+| **Backup encryption key** | Opening backup archives | Backup sets, recovery key custody, restore tests, retention |
 
-### 12.1. Không restore signing key chỉ để đọc chữ ký
+### 12.1. Never Restore Signing Keys Solely to Read Signatures
 
-Chữ ký bất đối xứng thường Verify bằng public key. Nếu private signing key đã bị compromise hoặc bị hủy, **không cần khôi phục private key chỉ để xác minh chữ ký lịch sử**; cần public verification material và trust evidence phù hợp.
+Asymmetric signatures verify via public keys. If a private signing key was compromised or destroyed, **never recover the private key merely to verify legacy signatures**; retain public verification material and appropriate trust evidence.
 
-### 12.2. HMAC và shared secret
+### 12.2. HMAC and Shared Secrets
 
-Nếu cần xác minh message cũ, HMAC verifier có thể vẫn cần shared secret. Tuy nhiên, khôi phục HMAC secret cũng khôi phục khả năng tạo MAC cho principal được cấp secret. Cân nhắc **bounded verification service** thay vì cấp raw secret cho operator hoặc user.
+Verifying old messages via HMAC may still require the shared secret. However, restoring an HMAC secret also restores MAC-forging capability to whichever principal receives it. Consider **bounded verification services** instead of handing raw secrets to operators or users.
 
-### 12.3. KDF root và descendant keys
+### 12.3. KDF Roots and Descendant Keys
 
-Khôi phục root/master secret có thể tái tạo nhiều derived keys. Authorization phải bao gồm **derivation context, version, salt/labels, descendant scope và purpose**. Không cấp root key chỉ để phục hồi một DEK nếu có đường recovery hẹp hơn.
+Recovering a root/master secret can regenerate many derived keys. Authorization must specify **derivation context, version, salts/labels, descendant scope, and purpose**. Never grant root keys just to recover a single DEK when narrower paths exist.
 
-## 13. Recovery authorization lifecycle: request → approve → execute → verify → expire
+## 13. Recovery Authorization Lifecycle: Request → Approve → Execute → Verify → Expire
 
-Một recovery authorization nên có **trạng thái rõ ràng**, không chỉ một ticket đang mở.
+Recovery authorization needs **explicit lifecycle states**, not merely an open ticket.
 
 ```mermaid
 stateDiagram-v2
@@ -527,65 +527,65 @@ stateDiagram-v2
     Revoked --> [*]
 ```
 
-### 13.1. Các trạng thái cần phân biệt
+### 13.1. States to Distinguish
 
-| Trạng thái | Ý nghĩa |
+| State | Meaning |
 |---|---|
-| **DRAFT** | Requester đang tạo yêu cầu, chưa có hiệu lực |
-| **SUBMITTED** | Đã gửi với scope/version xác định |
-| **VALIDATING** | Kiểm tra identity, evidence, policy và backup provenance |
-| **AWAITING_APPROVAL** | Đang chờ các approvers độc lập |
-| **APPROVED** | Quorum đạt, nhưng chưa cấp quyền thực thi |
-| **EXECUTING** | JIT capabilities được cấp trong thời gian giới hạn |
-| **VERIFYING** | Restore/crypto operations đã xong, đang kiểm chứng |
-| **COMPLETED** | Scope, integrity, data/key access và audit được xác minh |
-| **QUARANTINED** | Có mismatch hoặc rủi ro, giữ dữ liệu cô lập |
-| **FAILED** | Thao tác thất bại, phải thu hồi quyền và xử lý |
-| **EXPIRED/REVOKED** | Quyền tạm thời đã hết hạn hoặc bị rút |
+| **DRAFT** | Requester drafting request, inactive |
+| **SUBMITTED** | Submitted with fixed scope/version |
+| **VALIDATING** | Checking identity, evidence, policy, and backup provenance |
+| **AWAITING_APPROVAL** | Pending independent approvers |
+| **APPROVED** | Quorum met, execution privileges not yet issued |
+| **EXECUTING** | Time-limited JIT capabilities granted |
+| **VERIFYING** | Restore/crypto steps finished, under verification |
+| **COMPLETED** | Scope, integrity, data/key access, and audits verified |
+| **QUARANTINED** | Mismatch or risk detected; data isolated |
+| **FAILED** | Operation failed; revoke permissions and remediate |
+| **EXPIRED/REVOKED** | Temporary rights timed out or withdrawn |
 
-### 13.2. Approval không tự cấp credential dài hạn
+### 13.2. Approval Does Not Grant Long-Lived Credentials
 
-Sau khi request được duyệt, workflow nên cấp **JIT role/session/capability** cho đúng resource và operation, với TTL ngắn. Khi kết thúc hoặc thất bại, thu hồi quyền; không để recovery role tồn tại vô thời hạn.
+Once approved, workflows should issue **JIT roles/sessions/capabilities** scoped strictly to exact resources and operations with short TTLs. Upon completion or failure, revoke access; never leave recovery roles standing indefinitely.
 
-### 13.3. Thay đổi trạng thái incident có thể làm approval mất hiệu lực
+### 13.3. Incident State Changes Can Invalidate Approvals
 
-Nếu key bị xác định compromised sau approval, request phục hồi key cũ phải quay lại **security review**. Nếu backup catalog phát hiện snapshot bị sửa, request phải bị block/quarantine. Authorization là quyết định theo **state tại thời điểm thực hiện**, không chỉ tại thời điểm phê duyệt.
+If a key is declared compromised post-approval, requests to restore the old key must return to **security review**. If backup catalogs flag snapshot tampering, block/quarantine the request. Authorization evaluates **state at execution time**, not solely at approval time.
 
-### 13.4. Idempotency và retry
+### 13.4. Idempotency and Retries
 
-Recovery có thể bị retry do timeout. Cần operation ID/idempotency key và expected resource version để tránh restore lặp lại làm ghi đè dữ liệu mới, tạo nhiều bản key resource ngoài dự kiến, cấp nhiều JIT sessions không được revoke hoặc promote snapshot cũ sau khi request đã bị hủy. Retry phải đọc lại **current authorization state và target state**, không mặc định dùng lại approval cũ.
+Recoveries may retry on timeouts. Use operation IDs/idempotency keys and expected resource versions so retries never overwrite newer data, spawn stray key resources, leak unrevoked JIT sessions, or promote snapshots after cancellation. Retries must re-read **current authorization and target states** rather than blindly reusing old approvals.
 
-## 14. Ràng buộc authorization với retention, legal hold và deletion tombstones
+## 14. Binding Authorization to Retention, Legal Holds, and Deletion Tombstones
 
-Khôi phục một snapshot cũ có thể làm sống lại dữ liệu hoặc quyền đã bị xóa. Recovery cần biết **dữ liệu nào được phép tồn tại và ai còn quyền truy cập tại thời điểm hiện tại**.
+Restoring an old snapshot can resurrect deleted data or revoked rights. Recovery must know **which data may legally persist and who currently holds access**.
 
-### 14.1. Restore không được rollback chính sách dữ liệu
+### 14.1. Restore Must Never Roll Back Data Policies
 
-Sau khi restore:
+Post-restore:
 
-- Áp dụng **deletion tombstones** được ghi sau thời điểm backup.
-- Đối chiếu tenant status, user offboarding và consent/revocation.
-- Reconcile key grants, IAM policies, object ACL và data sharing grants.
-- Kiểm tra retention/legal hold theo **authoritative current register**.
-- Ngăn snapshot cũ tái tạo user/service accounts hoặc credentials đã revoke.
+- Apply **deletion tombstones** recorded after the backup timestamp.
+- Reconcile tenant statuses, user offboarding, and consent/revocations.
+- Reconcile key grants, IAM policies, object ACLs, and data sharing grants.
+- Verify retention/legal holds against the **authoritative current register**.
+- Block old snapshots from recreating revoked user/service accounts or credentials.
 
-### 14.2. Legal hold có thể cho phép lưu nhưng không cho phép mọi người đọc
+### 14.2. Legal Holds Permit Retention Without Universal Read Access
 
-Một hồ sơ có legal hold có thể cần được bảo toàn, nhưng điều đó không tự cấp quyền Decrypt cho recovery operator. Cần **custodian/forensic role** và process riêng, audit chặt, purpose giới hạn và không promote dữ liệu vào luồng business bình thường.
+Records under legal hold require preservation, yet that never gives recovery operators automatic Decrypt privileges. Use **custodian/forensic roles**, dedicated workflows, strict auditing, narrow purpose, and keep held data out of normal business flows.
 
-### 14.3. Right to delete và crypto-erasure
+### 14.3. Right to Delete and Crypto-Erasure
 
-Nếu một object đã được xóa theo policy, restore snapshot cũ phải áp dụng lại tombstone hoặc deletion workflow. Không được bỏ qua vì backup còn ciphertext. Nếu thiết kế dùng DEK per-object và crypto-erasure, cần bảo đảm **không còn raw DEK/wrapped DEK/recovery copy** có thể phục hồi ngoài phạm vi được phép.
+If objects were deleted per policy, restoring old snapshots must re-apply tombstones or deletion workflows. Never skip deletion simply because backups contain ciphertext. If using per-object DEKs and crypto-erasure, ensure **no raw DEKs/wrapped DEKs/recovery copies** remain recoverable outside permitted bounds.
 
-### 14.4. Data residency và third-party processing
+### 14.4. Data Residency and Third-Party Processors
 
-Nếu backup thuộc region A nhưng DR ở region B, authorization phải xét **vị trí plaintext và key operations**, không chỉ vị trí file backup. Nếu target là provider/processor khác, cần đánh giá hợp đồng, custody và subprocessor permissions.
+When backups sit in region A yet DR runs in region B, authorization must evaluate **where plaintext and key operations run**, not solely backup storage locations. If targets involve alternate providers/processors, review contracts, custody, and subprocessor terms.
 
-## 15. Audit và evidence của recovery authorization
+## 15. Auditing and Evidence for Recovery Authorization
 
-Một quy trình recovery có thể được review sau nhiều tháng phải chứng minh được **ai yêu cầu, ai phê duyệt, ai thực hiện, trên phạm vi nào, dựa trên bằng chứng nào và kết quả ra sao**.
+A recovery workflow reviewed months later must prove **who requested, who approved, who executed, over which scope, based on what evidence, and with what outcome**.
 
-### 15.1. Audit event tối thiểu
+### 15.1. Minimum Audit Event
 
 ```json
 {
@@ -611,52 +611,52 @@ Một quy trình recovery có thể được review sau nhiều tháng phải ch
 }
 ```
 
-Đây là **schema minh họa**, không phải định dạng chuẩn của KMS. Key reference, tenant ID và approver identities có thể là metadata nhạy cảm; cần kiểm soát quyền đọc và retention.
+This is an **illustrative schema**, not a KMS standard format. Key references, tenant IDs, and approver identities may be sensitive metadata; control read permissions and retention.
 
-### 15.2. Evidence bundle
+### 15.2. Evidence Bundle
 
-- Incident/request ID, purpose và risk assessment.
-- Backup manifest, provenance, integrity results và snapshot timestamp.
-- Immutable key references/material versions, key state và provider capability.
-- Request digest, approvals, approver identity context và TTL.
-- JIT role/session grant, operations và provider request IDs.
-- Restore target, environment isolation và network policy.
-- AEAD/tag/manifest validation và business consistency checks.
-- Post-restore reconciliation của revocations/tombstones/retention.
-- Temporary permission revocation và completion/failed status.
+- Incident/request ID, purpose, and risk assessment.
+- Backup manifest, provenance, integrity results, and snapshot timestamp.
+- Immutable key references/material versions, key state, and provider capabilities.
+- Request digest, approvals, approver identity context, and TTL.
+- JIT role/session grants, operations, and provider request IDs.
+- Restore target, environment isolation, and network policy.
+- AEAD/tag/manifest validations and business consistency checks.
+- Post-restore reconciliation of revocations/tombstones/retention.
+- Temporary permission revocations and completion/failed status.
 
-### 15.3. Audit phải độc lập với operator
+### 15.3. Audits Must Be Independent of Operators
 
-Không để recovery operator có thể sửa/xóa cùng lúc **approval record, KMS logs và restore evidence**. Dùng append-only/immutable log sink hoặc hệ thống audit tách quyền. Chữ ký số cho evidence cần trust key và retention phù hợp; không ghi raw key để chứng minh key use.
+Prevent recovery operators from editing/deleting **approval records, KMS logs, and restore evidence**. Use append-only/immutable log sinks or permission-separated audit systems. Signing evidence requires appropriate trust keys and retention; never log raw keys to prove key usage.
 
-### 15.4. Không log plaintext hoặc key material
+### 15.4. Never Log Plaintext or Key Material
 
-Audit chỉ nên chứa **key ID/version, operation, principal, scope, context reference, timestamps, result và evidence ID**. Raw DEK/KEK, private key, HMAC secret, recovery shares và plaintext không thuộc audit log.
+Audits should record only **key IDs/versions, operations, principals, scopes, context references, timestamps, outcomes, and evidence IDs**. Raw DEKs/KEKs, private keys, HMAC secrets, recovery shares, and plaintext do not belong in audit logs.
 
-## 16. Metrics và cảnh báo
+## 16. Metrics and Alerts
 
-| Tín hiệu | Ý nghĩa cần điều tra |
+| Signal | What Needs Investigation |
 |---|---|
-| Recovery request ngoài incident/change window | Có thể là misuse hoặc quy trình sai |
-| Một approver approve quá nhiều request khẩn cấp | Collusion/approval fatigue |
-| Break-glass role hoạt động lâu hơn TTL | Quyền khẩn cấp không được thu hồi |
-| Request đổi tenant/backup/keyRef sau approval | Scope tampering |
-| Recovery vào production thay vì isolated target | Bypass promotion gate |
-| Restore snapshot cũ làm grants sống lại | Rollback/reconciliation failure |
-| KMS Unwrap từ recovery principal ngoài scope | Excessive privilege |
-| Backup manifest/signature mismatch | Backup poisoning hoặc corruption |
-| Key recovery từ region/device chưa phê duyệt | Custody/replication risk |
-| Không có post-restore audit event | Evidence pipeline bị gián đoạn |
-| JIT session không expire | Recovery access còn tồn tại |
-| Một người vừa requester vừa approver | SoD violation |
+| Recovery request outside incident/change windows | Potential misuse or flawed workflow |
+| One approver rubber-stamping too many emergency requests | Collusion/approval fatigue |
+| Break-glass role active past TTL | Emergency privileges unrevoked |
+| Request mutates tenant/backup/keyRef post-approval | Scope tampering |
+| Recovery targeting production directly instead of isolated target | Promotion gate bypass |
+| Old snapshot restore resurrects revoked grants | Rollback/reconciliation failure |
+| KMS Unwrap from out-of-scope recovery principal | Excessive privilege |
+| Backup manifest/signature mismatch | Backup poisoning or corruption |
+| Key recovery from unapproved region/device | Custody/replication risk |
+| Missing post-restore audit event | Broken evidence pipeline |
+| Unexpired JIT session | Residual recovery access |
+| Same person acting as requester and approver | SoD violation |
 
-### 16.1. Metrics không thay thế kiểm tra từng request
+### 16.1. Metrics Do Not Replace Per-Request Checks
 
-Dashboard có thể cho biết recovery count, approval latency và restore success rate, nhưng mỗi recovery vẫn cần **scope, purpose, identity, approval và evidence**. Tỷ lệ thành công cao không chứng minh authorization an toàn.
+Dashboards show recovery counts, approval latencies, and restore success rates, yet every recovery still needs **scope, purpose, identity, approval, and evidence**. High success rates do not prove authorization security.
 
-## 17. Java 17: decision workflow cho recovery authorization
+## 17. Java 17: Decision Workflow for Recovery Authorization
 
-Ví dụ mô phỏng **đánh giá request trước khi cấp quyền thực thi**. Nó không gọi KMS/HSM, không đọc backup, không khôi phục key và không tạo credentials.
+The example models **evaluating a request prior to issuing execution rights**. It calls no KMS/HSM, reads no backups, restores no keys, and mints no credentials.
 
 ```java
 import java.time.Clock;
@@ -748,24 +748,24 @@ public final class RecoveryAuthorizationDemo {
 }
 ```
 
-### 17.1. Kết quả mong đợi
+### 17.1. Expected Output
 
 ```text
 AUTHORIZED_FOR_SCOPED_EXECUTION
 BLOCK
 ```
 
-### 17.2. Giới hạn của demo
+### 17.2. Demo Limitations
 
-- `Scope.canonical()` chỉ minh họa serialization; production cần canonical encoding, digest mật mã và chữ ký approval được xác minh.
-- `Evidence` là dữ liệu giả lập; production lấy từ backup catalog, KMS/HSM, identity provider, legal register và audit sources có provenance.
-- Demo không xác minh organizational independence, thiết bị, MFA, HSM attestation hoặc provider recovery semantics.
-- Demo không cấp JIT credentials và **không thực hiện restore/Decrypt**. Kết quả chỉ là precheck, không phải lệnh cho phép truy cập plaintext.
-- Không dùng boolean trong request body do client gửi làm bằng chứng approval; phải xác minh approval độc lập, scope, expiry và signer identity.
+- `Scope.canonical()` illustrates serialization only; production needs canonical encoding, cryptographic digests, and verified approval signatures.
+- `Evidence` uses mocked flags; production pulls from backup catalogs, KMS/HSM, identity providers, legal registers, and provenance-backed audits.
+- Demo does not verify organizational independence, hardware devices, MFA, HSM attestation, or provider recovery semantics.
+- Demo issues no JIT credentials and **executes no restore/Decrypt**. Result is strictly a precheck, not permission to access plaintext.
+- Never trust client-supplied request booleans as proof of approval; verify independent approvals, scopes, expiries, and signer identities.
 
-## 18. Policy-as-code cho recovery authorization
+## 18. Policy-as-Code for Recovery Authorization
 
-YAML sau mô tả ý định kiểm soát, không phải cú pháp của một KMS provider:
+The YAML below expresses control intent, not syntax for a specific KMS provider:
 
 ```yaml
 schemaVersion: 1
@@ -816,368 +816,368 @@ audit:
   neverLogRawKeyMaterial: true
 ```
 
-### 18.1. Policy không tự cưỡng chế quyền
+### 18.1. Policy Does Not Enforce Permissions on Its Own
 
-Các trường như `requireBackupIntegrity: true` chỉ có ý nghĩa khi workflow lấy evidence từ backup catalog/manifest và xác minh chữ ký/checksum. `separateBackupRestoreFromKeyUse: true` cần IAM roles, KMS policies và API boundaries tương ứng.
+Fields such as `requireBackupIntegrity: true` only mean something when workflows pull evidence from backup catalogs/manifests and validate signatures/checksums. `separateBackupRestoreFromKeyUse: true` requires matching IAM roles, KMS policies, and API boundaries.
 
-### 18.2. Deny-by-default
+### 18.2. Deny-by-Default
 
-Nếu không biết key version, target environment, tenant owner, approval state hoặc backup provenance, request phải **BLOCK/QUARANTINE**. Không dùng giá trị mặc định như “tenant chung”, “region hiện tại” hoặc “key alias current” để tự suy ra scope.
+If key version, target environment, tenant owner, approval status, or backup provenance is unknown, requests must **BLOCK/QUARANTINE**. Never fall back to defaults like "shared tenant", "current region", or "key alias current" to infer scope.
 
-## 19. Ma trận kiểm thử recovery authorization
+## 19. Recovery Authorization Test Matrix
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected Outcome |
 |---|---|
-| Request thiếu incident ID hoặc requester identity | **BLOCK** |
-| Requester tự approve hoặc approver trùng identity | **BLOCK** |
-| Approval hết hạn hoặc scope digest mismatch | **BLOCK** |
-| Backup manifest/provenance không xác thực | **QUARANTINE** |
-| Key state UNKNOWN hoặc COMPROMISED | **BLOCK normal recovery** |
-| Key đã DESTROYED và provider không hỗ trợ restore | **BLOCK** |
-| Target là production trong khi approval chỉ cho staging | **BLOCK** |
-| Tenant A request nhưng backup chứa tenant B | **BLOCK** |
-| Legal hold chưa được kiểm tra | **BLOCK** |
-| Snapshot cũ có grants đã revoke | Quarantine, reconcile current state |
-| Backup restore được nhưng không có quyền Unwrap | Restore ciphertext; key operation **DENY** |
-| Key custodian phục hồi key service nhưng không có object ACL | Không được đọc plaintext |
-| KMS Unwrap context không khớp tenant/object | **DENY** |
-| JIT session còn hoạt động sau TTL | Revoke + alert |
-| Restore thành công nhưng AEAD tag fail | **QUARANTINE**, không promote |
-| Restore staging đã verify nhưng chưa có promotion approval | Không promote production |
-| Audit sink không khả dụng | Dừng hoặc dùng fallback audit đã duyệt |
+| Request missing incident ID or requester identity | **BLOCK** |
+| Requester self-approves or approvers share identity | **BLOCK** |
+| Approval expired or scope digest mismatch | **BLOCK** |
+| Unauthenticated backup manifest/provenance | **QUARANTINE** |
+| Key state UNKNOWN or COMPROMISED | **BLOCK normal recovery** |
+| Key DESTROYED and provider supports no restore | **BLOCK** |
+| Target is production when approval covers only staging | **BLOCK** |
+| Tenant A requests yet backup holds tenant B | **BLOCK** |
+| Legal hold unverified | **BLOCK** |
+| Old snapshot contains revoked grants | Quarantine, reconcile current state |
+| Backup restores yet lacks Unwrap permission | Ciphertext restored; key operation **DENIED** |
+| Key custodian restores key service yet lacks object ACL | Cannot read plaintext |
+| KMS Unwrap context mismatches tenant/object | **DENY** |
+| JIT session active beyond TTL | Revoke + alert |
+| Restore succeeds yet AEAD tag fails | **QUARANTINE**, no promotion |
+| Staging restore verified yet lacks promotion approval | No production promotion |
+| Audit sink unavailable | Halt or use approved audit fallback |
 
-### 19.1. Positive tests
+### 19.1. Positive Tests
 
-- Request đúng scope, backup provenance/integrity hợp lệ và đủ approvers được chuyển tới **scoped execution**.
-- Backup operator restore ciphertext nhưng không có Decrypt grant phải bị từ chối ở bước key use.
-- Key custodian phục hồi key service nhưng không có data ACL không được đọc object.
-- JIT permission hết hạn và bị thu hồi; request mới phải approval lại.
-- Clean-room restore giữ tenant isolation, revocations và audit evidence.
+- Properly scoped requests with valid backup provenance/integrity and sufficient approvers advance to **scoped execution**.
+- Backup operators restoring ciphertext without Decrypt grants fail at the key-use step.
+- Key custodians restoring key services without data ACLs cannot read objects.
+- Expired JIT permissions are revoked; new requests need fresh approvals.
+- Clean-room restores preserve tenant isolation, revocations, and audit evidence.
 
-### 19.2. Integration tests
+### 19.2. Integration Tests
 
-Unit tests với boolean giả lập không chứng minh IAM thực tế. Cần test identities/roles, KMS/HSM test keys và backup fixtures; kiểm tra direct API calls, inherited grants, impersonation, session expiry và cross-tenant denial.
+Unit tests with mocked booleans do not prove real IAM. Test actual identities/roles, KMS/HSM test keys, and backup fixtures; verify direct API calls, inherited grants, impersonation, session expiry, and cross-tenant denial.
 
-## 20. Case study A: ransomware phá database và tìm cách chiếm recovery path
+## 20. Case Study A: Ransomware Damages Database and Targets the Recovery Path
 
-Một nền tảng đơn hàng bị ransomware làm hỏng database production. Backup gần nhất còn nguyên trong immutable storage. DEKs được wrap bởi KEK trong KMS. Attacker cũng đã chiếm một tài khoản admin của application platform và đang tìm cách xóa backup hoặc cấp quyền Decrypt rộng.
+An orders platform suffers ransomware corrupting the production database. The newest clean backup sits inside immutable storage. DEKs are wrapped by a KEK in KMS. The attacker also compromised an application platform admin account and tries to delete backups or grant broad Decrypt access.
 
-### 20.1. Request và kiểm soát
+### 20.1. Request and Controls
 
-Incident Commander mở request với dataset orders của tenant A, snapshot trước thời điểm ransomware, target clean room ở DR region, KEK version đã xác minh và TTL ngắn. Operations chỉ gồm restore encrypted backup và verify integrity; quyền đọc plaintext cần approval riêng.
+The Incident Commander opens a request scoped to tenant A's orders dataset, pre-ransomware snapshot, clean-room target in the DR region, verified KEK version, and short TTL. Operations include only restoring encrypted backups and verifying integrity; reading plaintext requires separate approval.
 
-1. Security cô lập compromised admin identity và xác minh không còn session/grants tương ứng.
-2. Backup operator lấy snapshot immutable, kiểm tra signed manifest, provenance và clean point.
-3. Data owner xác nhận tenant/dataset/retention; key custodian xác minh key state/material version.
-4. Security approver kiểm tra key không bị compromise và request scope bất biến.
-5. Quorum phê duyệt trước khi cấp JIT access.
-6. Restore ciphertext vào clean room; không nối production network.
-7. Application identity chỉ Unwrap/Decrypt object cần xác minh; operator không đọc toàn bộ dữ liệu.
-8. Reconcile grants, deletion tombstones và IAM state mới hơn snapshot.
-9. Verifier kiểm tra AEAD tags, business consistency và malware/configuration.
-10. Promotion vào production cần approval riêng và revoke mọi recovery grants sau đó.
+1. Security isolates the compromised admin identity and confirms all sessions/grants are gone.
+2. Backup operator retrieves the immutable snapshot, checks signed manifests, provenance, and clean point.
+3. Data owner confirms tenant/dataset/retention; key custodian confirms key state/material version.
+4. Security approver confirms key is uncompromised and request scope is immutable.
+5. Quorum approves prior to issuing JIT access.
+6. Ciphertext restores into the clean room; disconnected from production networks.
+7. Application identity Unwraps/Decrypts only verification targets; operators do not browse all data.
+8. Reconcile grants, deletion tombstones, and IAM state newer than the snapshot.
+9. Verifier confirms AEAD tags, business consistency, and absence of malware/tampered config.
+10. Production promotion needs separate approval, followed by revoking all recovery grants.
 
-### 20.2. Bài học
+### 20.2. Lesson
 
-Restore snapshot cũ vào production ngay có thể làm sống lại **service accounts, users, grants hoặc credentials đã revoke**. Recovery hoàn tất khi đúng backup, tenant, target, key version, integrity, revocations và audit đều được xác minh.
+Restoring an old snapshot straight to production can resurrect **revoked service accounts, users, grants, or credentials**. Recovery finishes only after exact backup, tenant, target, key version, integrity, revocations, and auditing are verified.
 
-## 21. Case study B: KMS region chính mất khả năng phục vụ
+## 21. Case Study B: Primary KMS Region Loses Availability
 
-Một ứng dụng thanh toán dùng KMS ở region chính. Region gặp outage kéo dài; ciphertext và backups vẫn truy cập được nhưng workload không thể Unwrap DEKs. Hệ thống có kế hoạch DR dùng replica/key service ở region thứ hai.
+A payments application uses KMS in the primary region. The region suffers a prolonged outage; ciphertext and backups stay accessible yet workloads cannot Unwrap DEKs. The system's DR plan uses replicas/key services in a second region.
 
-### 21.1. Các quyết định authorization
+### 21.1. Authorization Decisions
 
-- Ai xác nhận outage và cho phép kích hoạt DR?
-- Replica có cùng key material semantics/provider guarantee không?
-- Principal nào được dùng replica, ở region/account nào?
-- Data residency có cho phép plaintext xử lý ở region DR không?
-- Backup metadata và key references có khớp replica/version không?
-- Có cần rewrap DEKs dưới recovery KEK hay chỉ chuyển endpoint?
-- Khi region chính hoạt động lại, làm sao tránh split-brain hoặc rollback key policy?
+- Who confirms the outage and authorizes DR activation?
+- Do replicas share matching key material semantics/provider guarantees?
+- Which principals may use replicas, in which region/account?
+- Does data residency permit processing plaintext in the DR region?
+- Do backup metadata and key references match replicas/versions?
+- Must DEKs rewrap under a recovery KEK or simply switch endpoints?
+- When the primary region returns, how are split-brain or key policy rollbacks prevented?
 
-### 21.2. Quy trình an toàn
+### 21.2. Safe Procedure
 
-1. IC xác nhận incident và mở DR request có scope/epoch.
-2. Key custodian kiểm tra provider status, replica state, key version và recovery capability.
-3. Data owner/legal xác nhận region đích phù hợp.
-4. Security approver kiểm tra IAM, target isolation và blast radius.
-5. Quorum cấp quyền JIT cho workload identity tại DR.
-6. Restore/verify bằng test objects và selected production data theo scope.
-7. Theo dõi KMS operations, latency, failures và access patterns.
-8. Khi failback, dùng cutover epoch, drain writers và reconcile key versions/grants trước khi đổi route.
+1. IC confirms incident and opens a scoped/epoched DR request.
+2. Key custodian checks provider status, replica state, key versions, and recoverability.
+3. Data owner/legal confirms destination region compliance.
+4. Security approver checks IAM, target isolation, and blast radius.
+5. Quorum grants JIT rights to DR workload identities.
+6. Restore/verify using test objects and scoped production samples.
+7. Monitor KMS operations, latency, failures, and access patterns.
+8. On failback, use cutover epochs, drain writers, and reconcile key versions/grants before switching routes.
 
-### 21.3. Bài học
+### 21.3. Lesson
 
-Một key reference có cùng tên ở hai region có thể trỏ tới material khác hoặc resource khác. Chỉ provider-supported replica/verified material mapping mới chứng minh khả năng tương thích. Operator không cần được cấp plaintext access chỉ vì họ điều phối failover.
+Same-named key references across two regions may point to distinct material or resources. Only provider-supported replicas/verified material mappings prove compatibility. Operators do not need plaintext access merely because they coordinate failover.
 
-## 22. Runbook recovery authorization
+## 22. Recovery Authorization Runbook
 
-Runbook dưới đây là quy trình tham khảo cho recovery có kiểm soát. Từng bước KMS/HSM/backup phải điều chỉnh theo provider, key type, kiến trúc và policy của tổ chức.
+The runbook below is a reference workflow for controlled recovery. Tailor KMS/HSM/backup steps to your provider, key types, architecture, and policies.
 
-### Phase A — Mở request và xác định scope
+### Phase A — Open Request and Define Scope
 
-1. Tạo **incident/request ID** và xác định người chịu trách nhiệm điều phối.
-2. Xác thực requester, vai trò và session/device theo risk policy.
-3. Xác định tenant/data owner, backup set, data class, key purpose, keyRef/version.
-4. Ghi source account/region, target environment, operations và mục đích.
-5. Xác định yêu cầu RTO/RPO và lý do cần recovery.
-6. Đóng băng scope bằng request version/digest; không cho thay đổi âm thầm.
+1. Create an **incident/request ID** and assign coordinator.
+2. Authenticate requester, role, and session/device per risk policy.
+3. Identify tenant/data owner, backup set, data class, key purpose, keyRef/version.
+4. Record source account/region, target environment, operations, and purpose.
+5. Define RTO/RPO requirements and recovery rationale.
+6. Freeze scope via request version/digest; disallow silent edits.
 
-**Gate A:** thiếu identity, scope, purpose hoặc key reference → **BLOCK**.
+**Gate A:** missing identity, scope, purpose, or key reference → **BLOCK**.
 
-### Phase B — Xác minh backup và key custody
+### Phase B — Verify Backup and Key Custody
 
-7. Lấy manifest/catalog từ nguồn đáng tin.
-8. Xác minh provenance, signature/checksum, completeness và snapshot consistency.
-9. Kiểm tra malware/configuration trong clean room nếu threat model yêu cầu.
-10. Xác minh key object/material version, provider semantics, key state và custody.
-11. Xác định key có bị compromise/retired/destroyed hay không.
-12. Kiểm tra legal hold, retention, residency và tenant ownership.
+7. Fetch manifest/catalog from trusted sources.
+8. Verify provenance, signatures/checksums, completeness, and snapshot consistency.
+9. Scan for malware/config tampering in clean room if threat model requires.
+10. Verify key objects/material versions, provider semantics, key states, and custody.
+11. Determine whether keys are compromised/retired/destroyed.
+12. Check legal holds, retention, residency, and tenant ownership.
 
-**Gate B:** backup không tin cậy, key state UNKNOWN/COMPROMISED hoặc legal check chưa đạt → **BLOCK/QUARANTINE**.
+**Gate B:** untrusted backup, key state UNKNOWN/COMPROMISED, or failed legal checks → **BLOCK/QUARANTINE**.
 
-### Phase C — Thu thập approval độc lập
+### Phase C — Collect Independent Approvals
 
-13. Data owner xác nhận quyền khôi phục dữ liệu và tenant.
-14. Key custodian xác nhận key version/custody/recovery capability.
-15. Security approver xác nhận threat, target isolation, key use và blast radius.
-16. Legal/compliance tham gia khi có retention, legal hold hoặc nghĩa vụ đặc biệt.
-17. Kiểm tra requester không tự approve; approvers có identity/role riêng.
-18. Xác minh scope digest, approval expiry và strong authentication.
+13. Data owner confirms authority to recover data and tenant.
+14. Key custodian confirms key version/custody/recovery capability.
+15. Security approver confirms threats, target isolation, key usage, and blast radius.
+16. Legal/compliance joins for retention, legal holds, or special obligations.
+17. Verify requester did not self-approve; approvers hold distinct identities/roles.
+18. Verify scope digest, approval expiry, and strong authentication.
 
-**Gate C:** thiếu quorum hoặc scope mismatch → **BLOCK**.
+**Gate C:** insufficient quorum or scope mismatch → **BLOCK**.
 
-### Phase D — Cấp quyền và thực hiện trong môi trường cô lập
+### Phase D — Grant Access and Execute in Isolation
 
-19. Cấp **JIT role/session** với TTL và operations tối thiểu.
-20. Restore encrypted backup vào isolated staging/clean room.
-21. Chạy integrity, schema, malware/configuration và consistency checks.
-22. Nếu cần Decrypt, cấp quyền riêng cho application identity và object scope đã duyệt.
-23. Dùng đúng key version/context/AAD; không export raw KEK hoặc plaintext DEK ngoài custody policy.
-24. Ghi provider request IDs, operation result và audit events.
+19. Issue **JIT role/session** with minimal TTL and operations.
+20. Restore encrypted backups into isolated staging/clean room.
+21. Run integrity, schema, malware/configuration, and consistency checks.
+22. If Decrypt is needed, issue separate grants strictly to approved application identities and object scopes.
+23. Use exact key versions/contexts/AAD; never export raw KEKs or plaintext DEKs outside custody policy.
+24. Log provider request IDs, operation outcomes, and audit events.
 
-**Gate D:** KMS context/AEAD/tag mismatch hoặc target isolation thất bại → **QUARANTINE**, không promote.
+**Gate D:** KMS context/AEAD/tag mismatch or target isolation failure → **QUARANTINE**, no promotion.
 
-### Phase E — Verify, reconcile và promote
+### Phase E — Verify, Reconcile, and Promote
 
-25. Xác minh dữ liệu phục hồi theo test/business invariants.
-26. Reconcile deletion tombstones, grants/revocations, tenant status và policy epochs mới hơn backup.
-27. Kiểm tra key usage/IAM không mở rộng quyền ngoài scope.
-28. Data owner và promotion approver duyệt đưa dữ liệu vào production.
-29. Thực hiện cutover/failback có fencing, tránh split-brain hoặc stale writers.
-30. Thu hồi JIT sessions/grants và xác minh quyền đã hết hiệu lực.
+25. Verify restored data against test/business invariants.
+26. Reconcile deletion tombstones, grants/revocations, tenant statuses, and policy epochs newer than the backup.
+27. Confirm key usage/IAM did not widen permissions past scope.
+28. Data owner and promotion approver approve pushing data to production.
+29. Execute cutover/failback with fencing, avoiding split-brain or stale writers.
+30. Revoke JIT sessions/grants and confirm permissions expired.
 
-**Gate E:** chưa có promotion approval hoặc current-state reconciliation → không đưa vào production.
+**Gate E:** missing promotion approval or current-state reconciliation → keep out of production.
 
-### Phase F — Kết thúc và hậu kiểm
+### Phase F — Closeout and Post-Review
 
-31. Ghi completion/failure/quarantine state, timestamps và evidence references.
-32. Auditor độc lập đối chiếu request, approvals, provider operations và data verification.
-33. Đóng break-glass session, rotate emergency credentials nếu cần.
-34. Cập nhật inventory, DR runbook, RTO/RPO metrics và lessons learned.
-35. Xác nhận residual risk và owner của các hành động còn lại.
+31. Record completion/failure/quarantine status, timestamps, and evidence references.
+32. Independent auditor reconciles request, approvals, provider operations, and data checks.
+33. Close break-glass sessions; rotate emergency credentials if needed.
+34. Update inventories, DR runbooks, RTO/RPO metrics, and lessons learned.
+35. Confirm residual risks and owners for remaining action items.
 
-### 22.1. Điều kiện hoàn tất
+### 22.1. Completion Criteria
 
-Recovery chỉ được đánh dấu **COMPLETED** khi backup provenance/integrity PASS; đúng tenant, data class, key version và target đã được phục hồi; key use và object authorization được kiểm tra độc lập; current revocations/tombstones/retention đã reconcile; dữ liệu đã verify; JIT permissions đã revoke; audit evidence và independent verification đầy đủ.
+Recovery marks **COMPLETED** only when backup provenance/integrity PASS; exact tenant, data class, key version, and target restored; key usage and object authorization verified independently; current revocations/tombstones/retention reconciled; data verified; JIT rights revoked; audit evidence and independent verification complete.
 
-### 22.2. Điều kiện dừng
+### 22.2. Stop Conditions
 
-Dừng hoặc chuyển QUARANTINED nếu requester/approver identity không xác thực được; scope thay đổi sau approval; backup manifest hoặc key provenance không hợp lệ; key bị compromise nhưng request muốn restore vào active production; legal hold/residency/tenant ownership chưa rõ; key reference/material version không khớp; AEAD tag/AAD/signature verification thất bại; hoặc không thể ghi audit/revoke temporary permissions.
+Halt or move to QUARANTINED if requester/approver identities fail verification; scope changes post-approval; backup manifest or key provenance fails; a compromised key is requested for active production; legal holds/residency/tenant ownership remain unclear; key references/material versions mismatch; AEAD tag/AAD/signature checks fail; or auditing/temporary permission revocation fails.
 
-## 23. Anti-pattern trong recovery authorization
+## 23. Anti-Patterns in Recovery Authorization
 
-| Anti-pattern | Rủi ro | Cách làm đúng |
+| Anti-Pattern | Risk | Proper Practice |
 |---|---|---|
-| Một admin có quyền restore, Unwrap và đọc mọi tenant | Recovery thành đường exfiltration | Tách backup, key use và object access |
-| Request chỉ có cờ approved | Không biết ai duyệt, scope nào | Approval identity + request digest + expiry |
-| Requester tự phê duyệt | Self-authorization | SoD và quorum độc lập |
-| Dùng shared break-glass account | Không truy trách nhiệm | Named identities, TTL, alert, post-review |
-| Restore thẳng vào production | Backup poisoning/rollback | Isolated staging và promotion gate |
-| Tin checksum lưu cùng backup | Attacker có thể thay cả hai | Signed manifest/protected catalog |
-| Tin backup mới nhất luôn sạch | Ransomware có thể đã nằm trong snapshot | Clean-point analysis, scanning và restore tests |
-| Restore snapshot cũ rồi bỏ qua tombstones | User/grants đã revoke sống lại | Reconcile authoritative current state |
-| Key custodian tự đọc plaintext | Custody vượt thành data access | Application identity + object ACL |
-| Khôi phục key bị compromise vào active | Khôi phục cả khả năng attacker biết key | Security recovery, replace key, reencrypt |
-| Coi key policy backup là key material backup | Không thể dùng key sau restore | Phân biệt metadata/material/provider capability |
-| Copy key ID sang region DR rồi giả định cùng material | Decrypt thất bại hoặc dùng sai key | Provider-supported replica/verified mapping |
-| Cấp permanent recovery role | Quyền đặc biệt tồn tại lâu dài | JIT/short TTL/auto-revoke |
-| Thay target/tenant sau approval | Approval không còn bao phủ hành động | Immutable scope và approval lại |
-| Dùng backup restore approval cho KMS Decrypt | Quyền quá rộng | Approval riêng theo operation |
-| Không kiểm tra legal hold/retention | Vi phạm nghĩa vụ hoặc phục hồi dữ liệu đã xóa | Legal/data-owner review |
-| Dùng HSM backup như file thường | Mất custody/tamper boundary | Vendor ceremony, M-of-N, audit |
-| Chia key bytes tùy ý thành shares | Không có threshold security được chứng minh | Cơ chế split-knowledge/threshold đã đánh giá |
-| Không ghi lại JIT session và provider request IDs | Không audit được recovery | Append-only evidence |
-| Cho operator sửa/xóa audit | Che giấu misuse | Audit sink tách quyền/immutable |
-| Retry restore bằng approval cũ vô hạn | Replay/stale authorization | Idempotency, expiry, revalidate state |
-| Promote dữ liệu chỉ vì decrypt thành công | Có thể sai schema/tenant/business state | Data validation và promotion approval |
-| Cấp raw KEK cho operator để dễ DR | Tăng blast radius | KMS/HSM replica, scoped unwrap, broker |
-| Restore signing private key chỉ để Verify | Mở quyền Sign không cần thiết | Public verification key/trust archive |
-| Không revoke break-glass sau recovery | Emergency access thành permanent backdoor | Revoke + credential rotation + review |
+| Single admin can restore, Unwrap, and read all tenants | Recovery turns into exfiltration | Separate backup, key use, and object access |
+| Request holds only an approved flag | Unknown who approved or over what scope | Approver identity + request digest + expiry |
+| Requester self-approves | Self-authorization | SoD and independent quorum |
+| Shared break-glass accounts | Zero accountability | Named identities, TTL, alerts, post-review |
+| Restoring directly to production | Backup poisoning/rollback | Isolated staging and promotion gates |
+| Trusting checksums stored beside backups | Attackers swap both | Signed manifests/protected catalogs |
+| Assuming newest backup is always clean | Ransomware may reside inside snapshots | Clean-point analysis, scanning, restore tests |
+| Restoring old snapshots while ignoring tombstones | Revoked users/grants resurrect | Reconcile authoritative current state |
+| Key custodians reading plaintext | Custody escalates into data access | Application identity + object ACLs |
+| Restoring compromised keys into active use | Restores attacker capability | Security recovery, replace keys, re-encrypt |
+| Treating key policy backups as key material backups | Cannot use keys post-restore | Distinguish metadata/material/provider features |
+| Copying key IDs to DR region assuming identical material | Decryption fails or uses wrong keys | Provider-supported replicas/verified mappings |
+| Granting permanent recovery roles | Elevated privileges linger indefinitely | JIT/short TTL/auto-revoke |
+| Changing target/tenant post-approval | Approval no longer covers action | Immutable scope and re-approval |
+| Reusing backup restore approval for KMS Decrypt | Overly broad privileges | Operation-specific approvals |
+| Ignoring legal holds/retention | Violates obligations or restores deleted data | Legal/data-owner reviews |
+| Treating HSM backups like plain files | Breaks custody/tamper boundaries | Vendor ceremonies, M-of-N, auditing |
+| Slicing key bytes arbitrarily into shares | Unproven threshold security | Vetted split-knowledge/threshold mechanisms |
+| Omitting JIT sessions and provider request IDs from logs | Unauditable recovery | Append-only evidence |
+| Letting operators edit/delete audits | Conceals misuse | Permission-separated/immutable audit sinks |
+| Retrying restores infinitely with old approvals | Replay/stale authorization | Idempotency, expiry, state revalidation |
+| Promoting data purely because decryption worked | Flawed schemas/tenants/business states | Data validation and promotion approvals |
+| Handing raw KEKs to operators for DR convenience | Expands blast radius | KMS/HSM replicas, scoped unwraps, brokers |
+| Restoring private signing keys solely to Verify | Opens unnecessary Sign surface | Public verification keys/trust archives |
+| Failing to revoke break-glass post-recovery | Emergency access becomes permanent backdoor | Revoke + credential rotation + reviews |
 
-## 24. Checklist trước, trong và sau recovery
+## 24. Pre-, During-, and Post-Recovery Checklist
 
-**A. Request và scope**
+**A. Request and Scope**
 
-- [ ] Incident/request ID, requester identity và purpose được xác minh.
-- [ ] Tenant/data owner, backup set, data class, key purpose và immutable keyRef/version rõ.
-- [ ] Source region/account, target environment và operations được giới hạn.
-- [ ] Scope digest/version được khóa; thay đổi phải xin approval mới.
-- [ ] TTL/RTO/RPO và lý do recovery được ghi.
+- [ ] Incident/request ID, requester identity, and purpose verified.
+- [ ] Tenant/data owner, backup set, data class, key purpose, and immutable keyRef/version explicit.
+- [ ] Source region/account, target environment, and operations bounded.
+- [ ] Scope digest/version locked; edits demand fresh approval.
+- [ ] TTL/RTO/RPO and recovery rationale recorded.
 
-**B. Identity và approvals**
+**B. Identities and Approvals**
 
-- [ ] Requester/approvers dùng named identities, strong authentication và session/device phù hợp.
-- [ ] Requester không tự approve; approvers độc lập theo SoD.
-- [ ] Data owner, key custodian, Security và Legal/Compliance khi áp dụng đã duyệt đúng phần việc.
-- [ ] Approval gắn đúng scope digest, keyRef, target, operation và expiry.
-- [ ] Break-glass có eligibility, TTL, independent alert và post-use review.
+- [ ] Requesters/approvers use named identities, strong auth, and compliant sessions/devices.
+- [ ] Requester does not self-approve; approvers are independent per SoD.
+- [ ] Data owner, key custodian, Security, and Legal/Compliance approved their respective parts.
+- [ ] Approvals bind exact scope digest, keyRef, target, operations, and expiry.
+- [ ] Break-glass enforces eligibility, TTL, independent alerts, and post-use reviews.
 
-**C. Backup và key integrity**
+**C. Backup and Key Integrity**
 
-- [ ] Backup provenance, manifest signature/checksum, completeness và consistency PASS.
-- [ ] Backup/target được kiểm tra malware/configuration trong isolated environment khi cần.
-- [ ] Key material/version/custody/provider recovery semantics được xác minh.
-- [ ] Key compromised/disabled/destroyed được phân loại; không tự động restore key cũ.
-- [ ] AAD, encryption context, nonce/tag và key references được bảo toàn.
+- [ ] Backup provenance, manifest signatures/checksums, completeness, and consistency PASS.
+- [ ] Backups/targets scanned for malware/configuration in isolation where needed.
+- [ ] Key material/versions/custody/provider recovery semantics verified.
+- [ ] Compromised/disabled/destroyed keys classified; never auto-restore old keys.
+- [ ] AAD, encryption contexts, nonces/tags, and key references preserved.
 
-**D. Execution và data access**
+**D. Execution and Data Access**
 
-- [ ] Backup restore, key recovery, key use và data read là quyền riêng.
-- [ ] JIT permissions có TTL, operation/resource scope tối thiểu.
-- [ ] Restore vào isolated staging/clean room trước promotion.
-- [ ] KMS/HSM operations có đúng principal, keyRef, context và tenant.
-- [ ] Operator không nhận raw KEK/plaintext ngoài custody policy.
-- [ ] AEAD/signature/integrity và business checks được thực hiện.
+- [ ] Backup restore, key recovery, key use, and data reads remain separate rights.
+- [ ] JIT permissions carry TTLs and minimal operation/resource scopes.
+- [ ] Restored into isolated staging/clean room prior to promotion.
+- [ ] KMS/HSM operations use exact principals, keyRefs, contexts, and tenants.
+- [ ] Operators never receive raw KEKs/plaintext outside custody policy.
+- [ ] AEAD/signature/integrity and business checks completed.
 
-**E. Post-restore**
+**E. Post-Restore**
 
-- [ ] Current revocations, deletion tombstones, tenant status và retention đã reconcile.
-- [ ] Region/residency và data processor permissions phù hợp.
-- [ ] Promotion có approval riêng.
-- [ ] Temporary roles/grants/sessions đã revoke và xác minh.
-- [ ] Audit evidence append-only, không chứa raw keys/plaintext.
-- [ ] Independent verifier xác nhận kết quả và residual risk.
+- [ ] Current revocations, deletion tombstones, tenant statuses, and retention reconciled.
+- [ ] Region/residency and data processor permissions compliant.
+- [ ] Separate promotion approval granted.
+- [ ] Temporary roles/grants/sessions revoked and verified.
+- [ ] Append-only audit evidence holds no raw keys/plaintext.
+- [ ] Independent verifier confirms results and residual risks.
 
-## 25. Câu hỏi tự kiểm tra
+## 25. Self-Check Questions
 
-**1. Recovery authorization là gì?**  
-Là chính sách xác định ai được yêu cầu, phê duyệt, thực hiện và xác minh recovery trong scope, purpose, target và thời hạn cụ thể.
+**1. What is recovery authorization?**  
+Policies defining who can request, approve, execute, and verify recovery within specific scopes, purposes, targets, and timeframes.
 
-**2. Quyền restore backup có đồng nghĩa quyền Decrypt không?**  
-Không. Restore có thể chỉ đưa ciphertext về storage; Decrypt cần key-use authorization và object ACL riêng.
+**2. Does permission to restore backups equal permission to Decrypt?**  
+No. Restore may only move ciphertext into storage; Decrypt requires separate key-use authorization and object ACLs.
 
-**3. Quyền phục hồi key có đồng nghĩa quyền đọc mọi dữ liệu không?**  
-Không. Key custodian quản lý key custody; application identity vẫn cần quyền trên từng object/tenant.
+**3. Does permission to recover keys equal permission to read all data?**  
+No. Key custodians manage key custody; application identities still require per-object/tenant authorization.
 
-**4. Vì sao recovery là hành động đặc quyền?**  
-Nó có thể mở dữ liệu, khôi phục quyền đã revoke, thay key policies và ảnh hưởng confidentiality lẫn availability.
+**4. Why is recovery a privileged action?**  
+It can unlock data, restore revoked permissions, alter key policies, and impact both confidentiality and availability.
 
-**5. Recovery scope cần những thuộc tính nào?**  
-Incident ID, requester, tenant, backup set, data class, keyRef/version, purpose, operations, source/target region, TTL và approvals.
+**5. Which attributes belong in a recovery scope?**  
+Incident ID, requester, tenant, backup set, data class, keyRef/version, purpose, operations, source/target regions, TTL, and approvals.
 
-**6. Separation of duties ngăn điều gì?**  
-Ngăn một người tự tạo request, tự approve, thực hiện rồi tự xác nhận kết quả.
+**6. What does separation of duties prevent?**  
+Prevents one individual from creating requests, self-approving, executing, and self-certifying outcomes.
 
-**7. Dual control khác split knowledge thế nào?**  
-Dual control yêu cầu nhiều người tham gia thao tác; split knowledge phân tách thông tin/secret để một cá nhân không nắm toàn bộ.
+**7. How does dual control differ from split knowledge?**  
+Dual control requires multiple participants to authorize/perform actions; split knowledge splits secret info so no individual holds all of it.
 
-**8. M-of-N approval có luôn là threshold cryptography không?**  
-Không. Approval quorum và threshold key material là hai cơ chế khác nhau.
+**8. Is M-of-N approval always threshold cryptography?**  
+No. Approval quorums and threshold key material are distinct mechanisms.
 
-**9. Break-glass có nên là tài khoản admin chung không?**  
-Không. Dùng named identities, scope giới hạn, TTL, alert, audit và hậu kiểm.
+**9. Should break-glass be a shared admin account?**  
+No. Use named identities, bounded scopes, TTLs, alerting, auditing, and post-reviews.
 
-**10. Khi nào cần restore vào clean room?**  
-Khi có ransomware, suspected compromise, backup poisoning hoặc cần kiểm tra snapshot trước khi nối production.
+**10. When must restoration target a clean room?**  
+During ransomware, suspected compromises, backup poisoning, or whenever snapshots need inspection before connecting to production.
 
-**11. Vì sao cần kiểm tra backup provenance?**  
-Để biết backup đến từ nguồn tin cậy, đúng dataset/tenant và chưa bị thay thế.
+**11. Why verify backup provenance?**  
+To confirm backups came from trusted sources, match the right dataset/tenant, and were not substituted.
 
-**12. Checksum có đủ chứng minh backup authenticity không?**  
-Không nếu attacker có thể thay cả backup và checksum. Cần manifest/signature/catalog được bảo vệ.
+**12. Are checksums enough to prove backup authenticity?**  
+No if attackers can alter both backups and checksums. Require protected manifests/signatures/catalogs.
 
-**13. Rollback attack trong recovery là gì?**  
-Khôi phục snapshot cũ khiến grants, credentials, users hoặc policies đã revoke sống lại.
+**13. What is a rollback attack in recovery?**  
+Restoring old snapshots to resurrect revoked grants, credentials, users, or policies.
 
-**14. Sau restore cần reconcile những gì?**  
-Deletion tombstones, tenant status, user offboarding, consent, IAM grants, object ACL, key state và retention.
+**14. What must be reconciled post-restore?**  
+Deletion tombstones, tenant statuses, user offboarding, consents, IAM grants, object ACLs, key states, and retention.
 
-**15. KMS key ID giống nhau ở hai region có chứng minh cùng key material không?**  
-Không. Cần provider-supported replica hoặc verified material mapping.
+**15. Do identical KMS key IDs in two regions prove identical key material?**  
+No. Require provider-supported replicas or verified material mappings.
 
-**16. Backup key policy có đủ để phục hồi key không?**  
-Không. Policy/alias/metadata không phải key material.
+**16. Is backing up key policies enough to recover keys?**  
+No. Policies/aliases/metadata are not key material.
 
-**17. Provider-managed KMS có luôn cho export/restore key material không?**  
-Không. Có thể chỉ hỗ trợ replica/re-enable/provider recovery; phải kiểm tra semantics cụ thể.
+**17. Do provider-managed KMSs always permit exporting/restoring key material?**  
+No. They may only support replicas/re-enabling/provider recovery; check specific semantics.
 
-**18. Vì sao không tự khôi phục key đã compromised?**  
-Vì attacker có thể vẫn biết raw material hoặc có thể tiếp tục sử dụng capability cũ.
+**18. Why not automatically restore compromised keys?**  
+Because attackers may still hold raw material or retain usage capabilities.
 
-**19. Khôi phục private signing key có cần thiết để Verify chữ ký lịch sử không?**  
-Thường không; Verify dùng public key và trust evidence phù hợp.
+**19. Is recovering private signing keys needed to Verify historical signatures?**  
+Usually no; verification uses public keys and appropriate trust evidence.
 
-**20. Vì sao recovery request cần immutable scope?**  
-Để operator không thể đổi tenant, backup, key version hoặc target sau khi được duyệt.
+**20. Why do recovery requests need immutable scope?**  
+So operators cannot switch tenants, backups, key versions, or targets after approval.
 
-**21. Approval digest dùng để làm gì?**  
-Ràng buộc approval với nội dung request; sửa scope làm digest không khớp.
+**21. What are approval digests used for?**  
+Binding approvals to request contents; tampering with scope invalidates the digest.
 
-**22. JIT access có lợi ích gì?**  
-Chỉ cấp quyền trong thời gian và phạm vi cần thiết, sau đó tự thu hồi.
+**22. What are the benefits of JIT access?**  
+Grants permissions strictly for required windows and scopes, then automatically revokes them.
 
-**23. Vì sao legal hold cần kiểm tra trước restore?**  
-Nó có thể yêu cầu bảo toàn dữ liệu nhưng không tự cấp quyền đọc plaintext cho mọi operator.
+**23. Why check legal holds before restoring?**  
+They may mandate preserving data without automatically granting operators plaintext read rights.
 
-**24. Restore snapshot cũ có thể sai privacy deletion thế nào?**  
-Nó có thể khôi phục record đã xóa; phải áp dụng lại tombstones và deletion workflow.
+**24. How can restoring old snapshots violate privacy deletions?**  
+They can restore previously deleted records; tombstones and deletion workflows must re-apply.
 
-**25. Encryption context có thay thế object authorization không?**  
-Không. Context ràng buộc crypto operation; application vẫn phải authorize caller trên object.
+**25. Does encryption context replace object authorization?**  
+No. Context binds crypto operations; applications must still authorize callers per object.
 
-**26. Nếu AEAD tag fail sau restore, có nên bỏ AAD để mở dữ liệu không?**  
-Không. Quarantine và điều tra metadata/key/context; không bỏ integrity protection.
+**26. If AEAD tags fail post-restore, should AAD be dropped to open data?**  
+No. Quarantine and investigate metadata/keys/context; never drop integrity protection.
 
-**27. Audit recovery cần ghi gì?**  
-Request/scope, approvers, keyRef, operations, provider request IDs, target, result và evidence references; không ghi raw key/plaintext.
+**27. What must recovery audits record?**  
+Request/scope, approvers, keyRef, operations, provider request IDs, targets, outcomes, and evidence references; never raw keys/plaintext.
 
-**28. Khi nào được promote staging lên production?**  
-Sau integrity/business checks, current-state reconciliation, tenant isolation tests và promotion approval riêng.
+**28. When can staging promote to production?**  
+After integrity/business checks, current-state reconciliation, tenant isolation tests, and separate promotion approval.
 
-**29. Nếu JIT session còn hiệu lực sau recovery thì sao?**  
-Đó là residual privileged access; revoke, alert và kiểm tra quyền đã bị dùng ngoài scope chưa.
+**29. What if JIT sessions remain active post-recovery?**  
+That is residual privileged access; revoke, alert, and audit whether out-of-scope use occurred.
 
-**30. Nguyên tắc cốt lõi của recovery authorization là gì?**  
-**Chỉ cấp đúng người, đúng quyền, đúng backup/key/data scope, đúng môi trường và đúng thời hạn; tách restore, key use và plaintext access; mọi bước phải có evidence và được xác minh.**
+**30. What is the core principle of recovery authorization?**  
+**Grant strictly the right people, the right permissions, the right backup/key/data scope, the right environment, and the right duration; separate restore, key use, and plaintext access; audit and verify every step.**
 
-## 26. Thuật ngữ nhanh và kết luận
+## 26. Quick Glossary and Conclusion
 
-| Thuật ngữ | Ý nghĩa |
+| Term | Meaning |
 |---|---|
-| **Recovery authorization** | Quyền có điều kiện để yêu cầu/phê duyệt/thực hiện/xác minh recovery |
-| **Backup restore** | Đưa backup artifact trở lại storage/target |
-| **Key recovery** | Khôi phục key object/material/replica hoặc recovery capability |
-| **Key use** | Encrypt/Decrypt/Wrap/Unwrap/Sign/Verify theo scope |
-| **Data/object authorization** | Quyền đọc/ghi object theo tenant, owner và purpose |
-| **SoD** | Separation of Duties, phân tách quyền |
-| **Dual control** | Hai người độc lập cùng kiểm soát thao tác |
-| **M-of-N** | Quorum gồm M trong N custodians/approvers |
-| **Split knowledge** | Phân tách thông tin/secret giữa các custodian |
-| **Break-glass** | Quyền khẩn cấp có scope, TTL và audit |
-| **JIT access** | Quyền được cấp tạm thời theo nhu cầu |
-| **Clean room** | Môi trường cô lập để phục hồi/kiểm tra |
-| **Provenance** | Nguồn gốc và chuỗi custody của backup/key |
-| **Anti-rollback** | Ngăn snapshot cũ khôi phục state/quyền đã bị thu hồi |
-| **Deletion tombstone** | Bằng chứng record đã bị xóa, cần áp dụng lại sau restore |
-| **Envelope encryption** | Mã hóa data bằng DEK, bọc DEK bằng KEK |
-| **KMS/HSM** | Dịch vụ/thiết bị bảo vệ key material và thực hiện crypto operations |
-| **Immutable scope** | Scope không thể bị thay sau approval mà không xin duyệt lại |
-| **Promotion approval** | Phê duyệt riêng trước khi đưa dữ liệu staging vào production |
-| **Evidence bundle** | Hồ sơ request, approvals, integrity, provider actions và verification |
+| **Recovery authorization** | Conditional rights to request/approve/execute/verify recovery |
+| **Backup restore** | Returning backup artifacts to storage/targets |
+| **Key recovery** | Restoring key objects/material/replicas or recovery capabilities |
+| **Key use** | Encrypt/Decrypt/Wrap/Unwrap/Sign/Verify within scope |
+| **Data/object authorization** | Read/write permissions per tenant, owner, and purpose |
+| **SoD** | Separation of Duties |
+| **Dual control** | Two independent people jointly controlling an action |
+| **M-of-N** | Quorum of M out of N custodians/approvers |
+| **Split knowledge** | Dividing info/secrets among custodians |
+| **Break-glass** | Scoped, time-bounded, audited emergency access |
+| **JIT access** | Temporary permissions issued on demand |
+| **Clean room** | Isolated environment for recovery/inspection |
+| **Provenance** | Origin and custody chain of backups/keys |
+| **Anti-rollback** | Blocking old snapshots from restoring revoked states/rights |
+| **Deletion tombstone** | Record proving deletion, re-applied post-restore |
+| **Envelope encryption** | Encrypting data with DEKs, wrapping DEKs with KEKs |
+| **KMS/HSM** | Services/devices protecting key material and running crypto ops |
+| **Immutable scope** | Scope locked post-approval without re-approval |
+| **Promotion approval** | Dedicated approval before moving staging data to production |
+| **Evidence bundle** | Records of requests, approvals, integrity, provider actions, and checks |
 
-**Recovery authorization là ranh giới giữa khả năng phục hồi và quyền sử dụng tài sản được phục hồi.** Một operator có thể được phép khôi phục ciphertext nhưng không được đọc plaintext; key custodian có thể phục hồi key service nhưng không được truy cập mọi tenant; application workload chỉ được Unwrap/Decrypt các object đúng ACL và purpose.
+**Recovery authorization is the boundary between recoverability and authority to use recovered assets.** An operator may restore ciphertext without reading plaintext; key custodians may restore key services without accessing all tenants; application workloads may Unwrap/Decrypt solely objects matching their ACLs and purposes.
 
-Trong vòng đời **tạo → cấp phát → lưu trữ → sử dụng → xoay vòng → thu hồi → hủy**, backup/recovery phải giữ nguyên các ranh giới về key purpose, tenant, data class, region và custody. Hãy xác thực backup provenance/integrity, chống rollback, dùng approval scope bất biến, SoD/dual control, JIT access và audit độc lập. Với KMS/HSM, luôn xác minh provider semantics thay vì giả định key material có thể export, restore hoặc replicate theo cách giống nhau.
+Across the **generation → provisioning → storage → usage → rotation → revocation → destruction** lifecycle, backup/recovery must uphold boundaries of key purpose, tenant, data class, region, and custody. Authenticate backup provenance/integrity, block rollbacks, enforce immutable approval scopes, SoD/dual control, JIT access, and independent auditing. With KMS/HSM, verify exact provider semantics rather than assuming uniform export, restore, or replication behavior.
 
-Một quy trình an toàn kết thúc khi **đúng backup đã được xác minh, đúng key version được dùng trong đúng scope, dữ liệu được kiểm tra, revocations/retention được reconcile, quyền tạm thời bị thu hồi và evidence được lưu độc lập**. Recovery không phải một lối tắt để cấp quyền rộng hơn; đó là một thao tác đặc quyền cần được chứng minh từ đầu đến cuối.
+A secure workflow concludes when **the exact backup is verified, the exact key version runs within exact scope, data passes checks, revocations/retention reconcile, temporary rights are revoked, and evidence resides independently**. Recovery is never a shortcut to broader permissions; it is a privileged workflow requiring end-to-end proof.

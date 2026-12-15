@@ -1,101 +1,101 @@
-# Thiết kế HSM boundary
+# Designing an HSM Boundary
 
-Một HSM boundary là ranh giới bảo mật xác định nơi key material được tạo, lưu giữ và sử dụng dưới sự kiểm soát của phần cứng mật mã chuyên dụng. Thiết kế boundary tốt phải trả lời rõ những thành phần nào nằm trong vùng bảo vệ của HSM, những thành phần nào chỉ được phép gọi operation qua API, identity nào được quyền gọi, dữ liệu nào được phép đi qua ranh giới và cách phát hiện hoặc ngăn việc lạm dụng quyền hợp lệ.
+An HSM boundary is a security boundary defining where key material is generated, stored, and used under the control of dedicated cryptographic hardware. A sound boundary design must clearly answer which components reside inside the HSM's protected boundary, which components may only invoke operations via API, which identities are authorized to call them, what data may cross the boundary, and how to detect or prevent abuse of legitimate privileges.
 
-Case study này thiết kế ranh giới HSM cho một nền tảng thanh toán đa tenant. Hệ thống cần mã hóa dữ liệu giao dịch, bảo vệ khóa ký, hỗ trợ rotation và recovery, đồng thời vận hành được khi một thiết bị HSM hoặc một vùng triển khai gặp sự cố. Thiết kế tập trung vào việc giữ KEK và private signing key trong HSM, giới hạn quyền của ứng dụng, và làm rõ trường hợp DEK phải đi qua bộ nhớ ứng dụng trong mô hình envelope encryption.
+This case study designs an HSM boundary for a multi-tenant payment platform. The system must encrypt transaction data, protect signing keys, support rotation and recovery, and remain operable when an HSM device or deployment zone experiences an outage. The design focuses on keeping KEKs and private signing keys inside the HSM, constraining application permissions, and clarifying cases where DEKs must pass through application memory under envelope encryption.
 
-HSM không tự động bảo vệ toàn bộ ứng dụng. HSM có thể ngăn key material bị trích xuất trực tiếp, nhưng một ứng dụng bị chiếm quyền vẫn có thể lạm dụng API Encrypt, Decrypt, Sign hoặc Unwrap mà identity của ứng dụng được phép gọi. Vì vậy, HSM boundary phải kết hợp phần cứng, network, workload identity, authorization theo tenant, key policy, operator control, audit, recovery và quy trình vận hành.
+An HSM does not automatically protect the entire application. An HSM can prevent key material from being directly extracted, yet a compromised application can still abuse the `Encrypt`, `Decrypt`, `Sign`, or `Unwrap` APIs that the application's identity is permitted to invoke. Therefore, the HSM boundary must combine hardware, networking, workload identity, per-tenant authorization, key policies, operator controls, auditing, recovery, and operational procedures.
 
-## 1. Bối cảnh case study
+## 1. Case Study Context
 
-Một nền tảng thanh toán giả định xử lý giao dịch cho nhiều merchant. Các service lưu trữ thông tin giao dịch, token tham chiếu, dữ liệu đối soát và chứng từ. Một số dữ liệu cần mã hóa ở tầng ứng dụng để kiểm soát key theo tenant. Hệ thống cũng ký thông điệp trao đổi với đối tác và ký một số artifact nội bộ.
+A hypothetical payment platform processes transactions for multiple merchants. Services store transaction records, reference tokens, reconciliation data, and vouchers. Certain data requires application-layer encryption for per-tenant key control. The system also signs messages exchanged with partners and signs internal artifacts.
 
-Các nhóm yêu cầu:
+Requirement groups:
 
-- Mỗi môi trường production, staging và development có trust domain riêng.
-- Tenant không được sử dụng key của tenant khác.
-- KEK và private signing key phải được tạo hoặc import theo ceremony được kiểm soát và không được export ở dạng plaintext.
-- Ứng dụng chỉ gọi operation đã được cấp quyền; không có quyền quản trị HSM.
-- Rotation phải hỗ trợ đọc dữ liệu cũ trong thời gian migration.
-- Backup và recovery phải hoạt động khi một thiết bị hoặc một site không khả dụng.
-- Audit phải truy vết được actor, key ID/version, operation, tenant và kết quả.
-- Thay đổi policy, restore và destruction phải có approval phù hợp.
-- HSM outage không được dẫn tới fallback âm thầm sang software key.
+- Each environment (production, staging, and development) has its own trust domain.
+- Tenants must never use another tenant's keys.
+- KEKs and private signing keys must be generated or imported under controlled ceremonies and never exported in plaintext.
+- Applications may invoke only authorized operations; they hold no HSM administration privileges.
+- Rotation must support reading historical data during migration.
+- Backup and recovery must function when a device or site is unavailable.
+- Audits must trace actor, key ID/version, operation, tenant, and outcome.
+- Policy changes, restores, and destruction require appropriate approvals.
+- HSM outages must never trigger silent fallback to software keys.
 
-Các con số throughput, latency, RPO và RTO sẽ được xác định từ workload thực tế và hợp đồng vận hành. Case study không giả định một giá trị chung phù hợp cho mọi HSM.
+Exact throughput, latency, RPO, and RTO figures are derived from real workloads and operational SLAs. This case study does not assume a single universal value suited to every HSM.
 
-## 2. Mục tiêu bảo mật và ranh giới tin cậy
+## 2. Security Objectives and Trust Boundaries
 
-Mục tiêu là giới hạn việc tiếp xúc trực tiếp với key material, giảm số principal có quyền sử dụng key, và làm cho mọi operation qua HSM có thể kiểm soát và kiểm toán.
+The objective is to limit direct exposure to key material, minimize the number of principals authorized to use keys, and make every HSM operation controllable and auditable.
 
-Các tài sản cần bảo vệ:
+Assets to protect:
 
-- Tenant KEK dùng wrap/unwrap DEK.
-- Private signing key dùng ký thông điệp.
-- Key bảo vệ backup hoặc recovery package.
-- HSM security domain, partition và operator credential.
-- Policy, grant, key metadata và key version mapping.
-- Audit evidence về việc sử dụng và quản trị key.
-- Plaintext và DEK trong thời gian xử lý tại ứng dụng.
+- Tenant KEKs used to wrap/unwrap DEKs.
+- Private signing keys used to sign messages.
+- Keys protecting backups or recovery packages.
+- HSM security domains, partitions, and operator credentials.
+- Policies, grants, key metadata, and key version mappings.
+- Audit evidence of key usage and administration.
+- Plaintext and DEKs during in-application processing.
 
-Trust boundary không chỉ là đường biên mạng. Nó gồm boundary phần cứng, identity, process, tenant authorization, control plane, data plane, administrative access và evidence storage.
+A trust boundary is more than a network perimeter. It encompasses hardware, identity, process, tenant authorization, control plane, data plane, administrative access, and evidence storage boundaries.
 
-## 3. Threat model
+## 3. Threat Model
 
-Thiết kế cần xem xét các mối đe dọa sau:
+The design must address the following threats:
 
-| Threat | Mục tiêu của attacker | Kiểm soát trọng tâm |
+| Threat | Attacker Objective | Primary Controls |
 |---|---|---|
-| Application RCE | Gọi Decrypt/Sign bằng quyền hợp lệ | Workload identity, tenant authorization, rate limit, anomaly detection |
-| Credential theft | Giả mạo workload | Short-lived identity, mTLS, attestation, revoke session |
-| Network interception | Đọc hoặc sửa request | Private network, TLS/mTLS, endpoint validation |
-| Operator compromise | Thay policy hoặc export key | Separation of duties, quorum, PAM, audit độc lập |
-| HSM admin misuse | Tạo principal hoặc thay partition | Dual control, restricted admin plane, ceremony |
-| Malicious deployment | Đưa code gọi HSM trái phép | CI/CD controls, artifact signing, workload attestation |
-| Backup theft | Lấy key backup hoặc recovery package | Encrypted backup, independent custody, quorum |
-| Audit tampering | Xóa dấu vết | Append-only/WORM storage, independent collector |
-| HSM outage | Ép hệ thống dùng key yếu hơn | Fail closed cho crypto-critical path, HA/DR |
-| Cross-tenant bug | Dùng nhầm key tenant | Server-side tenant binding, AAD, negative tests |
+| Application RCE | Invoke `Decrypt`/`Sign` using legitimate permissions | Workload identity, tenant authorization, rate limiting, anomaly detection |
+| Credential theft | Impersonate a workload | Short-lived identities, mTLS, attestation, session revocation |
+| Network interception | Read or alter requests | Private networking, TLS/mTLS, endpoint validation |
+| Operator compromise | Alter policies or export keys | Separation of duties, quorum, PAM, independent auditing |
+| HSM admin misuse | Create principals or modify partitions | Dual control, restricted admin plane, ceremonies |
+| Malicious deployment | Deploy code making unauthorized HSM calls | CI/CD controls, artifact signing, workload attestation |
+| Backup theft | Steal key backups or recovery packages | Encrypted backups, independent custody, quorum |
+| Audit tampering | Erase forensic trails | Append-only/WORM storage, independent collectors |
+| HSM outage | Force the system onto weaker keys | Fail closed on crypto-critical paths, HA/DR |
+| Cross-tenant bug | Use the wrong tenant's key | Server-side tenant binding, AAD, negative tests |
 
-Threat model cần phân biệt key extraction với key misuse. HSM có thể giữ private key không thể export nhưng vẫn ký dữ liệu do một service bị chiếm quyền gửi tới. Tương tự, KEK không rời HSM nhưng một attacker có quyền Unwrap có thể yêu cầu HSM unwrap nhiều DEK.
+The threat model must distinguish key extraction from key misuse. An HSM can keep a private key non-extractable while still signing data sent by a compromised service. Likewise, KEKs never leave the HSM, yet an attacker holding `Unwrap` permissions can ask the HSM to unwrap numerous DEKs.
 
-## 4. HSM boundary gồm những gì?
+## 4. What Does the HSM Boundary Encompass?
 
-Ranh giới phần cứng của HSM thường bao gồm thiết bị, firmware và vùng lưu giữ/thi hành cryptographic operation được bảo vệ theo chứng nhận hoặc security model của nhà cung cấp. Key object có thể được đánh dấu sensitive và non-extractable theo khả năng của thiết bị.
+The hardware boundary of an HSM typically encompasses the device, firmware, and the protected enclave storing/executing cryptographic operations per the vendor's certification or security model. Key objects can be marked sensitive and non-extractable according to device capabilities.
 
-Các thành phần thường nằm ngoài boundary phần cứng:
+Components typically outside the hardware boundary:
 
-- Ứng dụng nghiệp vụ.
-- Crypto gateway hoặc key service.
-- SDK, JCA provider hoặc PKCS#11 client library.
-- Host operating system và container runtime.
-- Network switch, firewall và load balancer.
-- CI/CD, secrets delivery và deployment controller.
-- Operator workstation và privileged access system.
-- Audit collector và SIEM.
+- Business applications.
+- Crypto gateways or key services.
+- SDKs, JCA providers, or PKCS#11 client libraries.
+- Host operating systems and container runtimes.
+- Network switches, firewalls, and load balancers.
+- CI/CD, secrets delivery, and deployment controllers.
+- Operator workstations and privileged access systems.
+- Audit collectors and SIEMs.
 
-Một số cloud HSM có boundary vật lý do provider vận hành; tổ chức kiểm soát partition, identity và policy theo dịch vụ. Một số HSM on-premises cho phép tổ chức kiểm soát thiết bị, phòng máy, network và ceremony. Cần đọc security boundary và shared-responsibility model của đúng sản phẩm.
+Some cloud HSMs have physical boundaries operated by the provider; the organization controls partitions, identities, and policies per service. Some on-premises HSMs let the organization control devices, server rooms, networks, and ceremonies. Read the security boundary and shared-responsibility model of the exact product.
 
-Không được mô tả PKCS#11 client library hoặc ứng dụng là nằm bên trong HSM boundary chỉ vì chúng gọi HSM. Chúng là thành phần bên ngoài gửi request qua giao diện được kiểm soát.
+Never describe a PKCS#11 client library or application as residing inside the HSM boundary merely because it calls the HSM. They are external components sending requests across a controlled interface.
 
-## 5. Phân vùng trust zone
+## 5. Trust Zone Segmentation
 
-Case study chia hệ thống thành các vùng:
+This case study divides the system into zones:
 
-| Zone | Thành phần | Mức tin cậy và kiểm soát |
+| Zone | Components | Trust Level and Controls |
 |---|---|---|
-| Z0 | Merchant, partner và internet client | Không tin cậy; xác thực ở edge |
-| Z1 | API gateway và ingress | Chặn request, xác thực client, rate limit |
-| Z2 | Payment application | Xử lý nghiệp vụ, không có quyền HSM admin |
-| Z3 | Crypto gateway | Workload identity, tenant authorization, operation allowlist |
-| Z4 | HSM client network | Private endpoint, mTLS hoặc cơ chế xác thực của provider |
-| Z5 | HSM device/cluster | Key object, crypto engine, partition và HSM policy |
-| Z6 | Admin/custody plane | PAM, operator identity, quorum và ceremony |
-| Z7 | Audit/evidence plane | Collector độc lập, immutable storage và restricted read |
+| Z0 | Merchants, partners, and internet clients | Untrusted; authenticated at the edge |
+| Z1 | API gateway and ingress | Filters requests, authenticates clients, rate-limits |
+| Z2 | Payment application | Business processing; no HSM admin privileges |
+| Z3 | Crypto gateway | Workload identity, tenant authorization, operation allowlists |
+| Z4 | HSM client network | Private endpoints, mTLS, or provider authentication |
+| Z5 | HSM device/cluster | Key objects, crypto engine, partitions, and HSM policies |
+| Z6 | Admin/custody plane | PAM, operator identities, quorum, and ceremonies |
+| Z7 | Audit/evidence plane | Independent collectors, immutable storage, restricted reads |
 
-Z3 là một lớp trung gian hữu ích khi nhiều ứng dụng cần dùng chung HSM. Nó thực thi authorization theo tenant và business context trước khi gọi HSM. Tuy nhiên, crypto gateway cũng trở thành thành phần có đặc quyền cao; cần harden, phân tách workload, kiểm thử và giám sát chặt chẽ.
+Z3 is a valuable intermediary when multiple applications share an HSM. It enforces tenant and business-context authorization before calling the HSM. However, the crypto gateway also becomes a high-privilege component; harden it, isolate workloads, test thoroughly, and monitor closely.
 
-## 6. Sơ đồ kiến trúc tổng thể
+## 6. Overall Architecture Diagram
 
 ~~~~mermaid
 flowchart TB
@@ -132,28 +132,28 @@ flowchart TB
     COL --> W --> SIEM
 ~~~~
 
-Ứng dụng không kết nối trực tiếp tới administrative interface. Crypto gateway dùng endpoint dành cho crypto operation; operator dùng một đường quản trị riêng. Audit được chuyển sang evidence plane độc lập để người vận hành HSM không thể âm thầm xóa toàn bộ dấu vết.
+Applications do not connect directly to the administrative interface. The crypto gateway uses endpoints dedicated to cryptographic operations; operators use a separate administrative path. Audits are routed to an independent evidence plane so HSM operators cannot silently erase all traces.
 
-Subgraph HSM trong sơ đồ biểu diễn deployment/management zone của cluster. Mỗi HSM module vật lý có security boundary riêng theo chứng nhận và security model của thiết bị; cluster hoặc partition không tự động trở thành một FIPS boundary duy nhất bao quanh mọi node.
+The HSM subgraph in the diagram depicts the cluster's deployment/management zone. Each physical HSM module maintains its own security boundary per device certification and security model; clustering or partitioning does not automatically merge nodes into one single FIPS boundary spanning every node.
 
-## 7. Ranh giới control plane và data plane
+## 7. Control Plane and Data Plane Boundaries
 
-**Data plane** thực hiện operation trên key: Encrypt, Decrypt, Sign, Verify, Wrap và Unwrap. **Control plane** quản lý key object, policy, partition, role, grant, rotation, backup, restore và destruction.
+The **data plane** executes key operations: `Encrypt`, `Decrypt`, `Sign`, `Verify`, `Wrap`, and `Unwrap`. The **control plane** manages key objects, policies, partitions, roles, grants, rotation, backup, restore, and destruction.
 
-Phân tách hai plane giúp giảm quyền của workload:
+Separating these planes reduces workload privileges:
 
-- Payment application chỉ gọi business API được công bố.
-- Crypto gateway chỉ gọi một allowlist operation trên key cụ thể.
-- Key administrator quản lý metadata/policy theo quy trình.
-- HSM custodian tham gia backup, restore và ceremony.
-- Security approver phê duyệt thay đổi đặc quyền.
-- Auditor đọc evidence nhưng không có quyền thay key policy.
+- Payment applications call only published business APIs.
+- Crypto gateways invoke only an allowlisted set of operations on specific keys.
+- Key administrators manage metadata/policies per procedure.
+- HSM custodians participate in backups, restores, and ceremonies.
+- Security approvers authorize privileged changes.
+- Auditors read evidence without permission to alter key policies.
 
-Không cấp quyền quản trị HSM cho runtime workload chỉ để ứng dụng có thể lấy key handle. Key handle hoặc alias được resolve trong service theo registry đã xác thực.
+Never grant HSM admin privileges to a runtime workload just so it can retrieve key handles. Key handles or aliases are resolved inside the service from a verified registry.
 
-## 8. Key hierarchy cho nền tảng thanh toán
+## 8. Key Hierarchy for the Payment Platform
 
-Một hierarchy tham khảo:
+A reference hierarchy:
 
 ~~~~mermaid
 flowchart TD
@@ -174,60 +174,60 @@ flowchart TD
     K2 --> D3
 ~~~~
 
-Giải thích:
+Explanation:
 
-- HSM internal master/security domain bảo vệ key object theo cơ chế nội bộ của thiết bị; không nhất thiết là key mà ứng dụng gọi trực tiếp.
-- Tenant KEK dùng wrap/unwrap DEK của tenant tương ứng.
-- DEK mã hóa dữ liệu bằng authenticated encryption như AES-256-GCM.
-- Signing private key dùng riêng cho mục đích ký; không tái sử dụng làm KEK.
-- Backup protection key thuộc recovery domain và có custody riêng.
+- The HSM internal master/security domain protects key objects via the device's internal mechanisms; it is not necessarily a key applications call directly.
+- Tenant KEKs wrap/unwrap DEKs belonging to their respective tenants.
+- DEKs encrypt data using authenticated encryption such as AES-256-GCM.
+- The signing private key is dedicated solely to signing; never reuse it as a KEK.
+- The backup protection key belongs to the recovery domain and has separate custody.
 
-Các mũi tên từ HSM security domain trong sơ đồ biểu diễn quan hệ bảo vệ và quản lý key object theo mô hình triển khai. Chúng không khẳng định internal master key trực tiếp wrap từng tenant KEK, signing key hoặc backup key bằng cùng một cơ chế trên mọi vendor. Phải dùng tài liệu security domain và backup semantics của thiết bị cụ thể để mô tả quan hệ thực tế.
+Arrows from the HSM security domain in the diagram represent protection and key-object management relationships in the deployment model. They do not assert that an internal master key directly wraps every tenant KEK, signing key, or backup key identically across all vendors. Consult the specific device's security domain and backup semantics documentation to describe actual relationships.
 
-Không dùng một KEK chung cho mọi tenant nếu yêu cầu isolation đòi hỏi key riêng. Nếu số lượng tenant quá lớn, có thể dùng hierarchy theo tenant group hoặc domain, nhưng phải phân tích blast radius và khả năng rewrap khi một tenant rời hệ thống.
+Do not share one KEK across all tenants if isolation requires dedicated keys. If tenant count is too high, group by tenant group or domain, while analyzing blast radius and rewrap feasibility when a tenant offboards.
 
-## 9. Phân loại key và vị trí lưu giữ
+## 9. Key Classification and Storage Location
 
-| Key | Vị trí | Có export plaintext? | Ai sử dụng |
+| Key | Location | Plaintext Exportable? | Used By |
 |---|---|---|---|
-| HSM internal master key | Bên trong HSM | Không qua API thông thường | Firmware/security domain |
-| Tenant KEK | HSM key object | Không | Crypto gateway qua Wrap/Unwrap |
-| Signing private key | HSM key object | Không | Signing service qua Sign |
-| DEK | Bộ nhớ xử lý ngắn hạn hoặc HSM object tùy mô hình | Có thể tồn tại tạm trong app ở mô hình envelope client-side | Crypto service |
-| Public verification key | Registry/certificate store | Có | Application/verifier |
-| Backup wrapping key | Recovery HSM/security domain | Theo cơ chế backup được kiểm soát | Custodian/restore workflow |
+| HSM internal master key | Inside HSM | No, via normal APIs | Firmware/security domain |
+| Tenant KEK | HSM key object | No | Crypto gateway via Wrap/Unwrap |
+| Signing private key | HSM key object | No | Signing service via Sign |
+| DEK | Short-lived processing memory or HSM object depending on model | May exist briefly in app memory under client-side envelope model | Crypto service |
+| Public verification key | Registry/certificate store | Yes | Applications/verifiers |
+| Backup wrapping key | Recovery HSM/security domain | Per controlled backup mechanism | Custodians/restore workflow |
 
-Điểm quan trọng là boundary của KEK và boundary của DEK có thể khác nhau. Với envelope encryption phía client, plaintext DEK thường phải xuất hiện trong memory của crypto service để mã hóa dữ liệu. Thiết kế phải công khai rủi ro này và giới hạn process có thể nhìn thấy DEK.
+Crucially, the KEK boundary and DEK boundary can differ. With client-side envelope encryption, plaintext DEKs typically appear in the crypto service's memory to encrypt data. The design must explicitly acknowledge this risk and constrain which processes can observe DEKs.
 
-## 10. Chọn mô hình xử lý dữ liệu
+## 10. Selecting the Data Processing Model
 
-Có hai mô hình chính:
+There are two primary models:
 
-| Mô hình | Cách làm | Ưu điểm | Chi phí/rủi ro |
+| Model | How It Works | Pros | Costs / Risks |
 |---|---|---|---|
-| HSM xử lý payload | HSM giữ DEK và thực hiện Encrypt/Decrypt | DEK không đi vào application memory | Throughput, payload size, latency và session capacity phụ thuộc thiết bị |
-| Envelope encryption | Ứng dụng dùng DEK; HSM bảo vệ KEK để wrap/unwrap | Phù hợp payload lớn và scale ứng dụng | DEK plaintext tồn tại tạm trong crypto service |
+| HSM processes payload | HSM holds DEK and executes `Encrypt`/`Decrypt` | DEK never enters application memory | Throughput, payload size, latency, and session capacity depend on device |
+| Envelope encryption | App uses DEK; HSM protects KEK to wrap/unwrap | Fits large payloads and application scaling | Plaintext DEK resides briefly in crypto service memory |
 
-Case study chọn envelope encryption cho dữ liệu giao dịch lớn và HSM-held signing key cho operation ký. Crypto gateway là nơi duy nhất được phép xử lý DEK plaintext. Với dữ liệu nhỏ hoặc operation có yêu cầu non-extractable DEK nghiêm ngặt, có thể dùng HSM thực hiện trực tiếp crypto operation nếu hiệu năng và provider hỗ trợ.
+This case study chooses envelope encryption for large transaction data and HSM-held signing keys for signing operations. The crypto gateway is the sole component permitted to handle plaintext DEKs. For small payloads or operations with strict non-extractable DEK mandates, the HSM can execute cryptographic operations directly if performance and the provider support it.
 
-Không tuyên bố envelope encryption giữ DEK hoàn toàn trong HSM khi ứng dụng nhận plaintext DEK từ Unwrap. Đó là một boundary crossing có chủ đích.
+Never claim envelope encryption keeps DEKs entirely inside the HSM when the application receives plaintext DEKs from `Unwrap`. That is an intentional boundary crossing.
 
-## 11. Data flow: mã hóa dữ liệu
+## 11. Data Flow: Data Encryption
 
-Quy trình Encrypt:
+Encryption workflow:
 
-1. API gateway xác thực caller và chuyển identity context đã xác minh.
-2. Payment application xác định tenant và object từ dữ liệu server-side.
-3. Crypto gateway kiểm tra caller, tenant, purpose và quyền Encrypt.
-4. Crypto gateway tạo DEK ngẫu nhiên bằng CSPRNG trong process được harden.
-5. DEK mã hóa payload bằng AES-256-GCM với nonce duy nhất cho key.
-6. Crypto gateway gửi DEK tới HSM để Wrap bằng tenant KEK version đã resolve.
-7. HSM trả wrapped DEK (EDK); KEK không rời HSM.
-8. Hệ thống lưu ciphertext, nonce, authentication tag, EDK, key ID/version và encryption context.
-9. Crypto gateway xóa tham chiếu DEK và thực hiện best-effort zeroization nếu API cho phép.
-10. Audit event ghi operation, principal, tenant, key ID/version và outcome.
+1. API gateway authenticates the caller and forwards a verified identity context.
+2. Payment application determines tenant and object from server-side data.
+3. Crypto gateway verifies caller, tenant, purpose, and `Encrypt` permission.
+4. Crypto gateway generates a random DEK via CSPRNG inside a hardened process.
+5. The DEK encrypts the payload using AES-256-GCM with a key-unique nonce.
+6. Crypto gateway sends the DEK to the HSM to be wrapped under the resolved tenant KEK version.
+7. HSM returns the wrapped DEK (EDK); the KEK never leaves the HSM.
+8. System stores ciphertext, nonce, authentication tag, EDK, key ID/version, and encryption context.
+9. Crypto gateway clears DEK references and performs best-effort zeroization where APIs allow.
+10. Audit event logs operation, principal, tenant, key ID/version, and outcome.
 
-Zeroization trong managed runtime như Java chỉ là best effort; garbage collector, heap copy và provider implementation có thể giữ bản sao. Không tuyên bố đã xóa vật lý mọi bản sao chỉ vì gọi Arrays.fill trên một byte array.
+Zeroization in a managed runtime like Java is best-effort only; the garbage collector, heap copies, and provider implementations can retain copies. Never claim all physical copies were wiped solely because `Arrays.fill` was called on a byte array.
 
 ~~~~mermaid
 sequenceDiagram
@@ -246,222 +246,222 @@ sequenceDiagram
     CG->>CG: Best-effort clear DEK buffer
 ~~~~
 
-## 12. Data flow: giải mã dữ liệu
+## 12. Data Flow: Data Decryption
 
-Quy trình Decrypt:
+Decryption workflow:
 
-1. Application yêu cầu đọc object và cung cấp business authorization context.
-2. Crypto gateway lấy tenant/object identity từ registry và storage metadata đã xác thực.
-3. Gateway kiểm tra caller có quyền đọc object và dùng key purpose tương ứng.
-4. Gateway resolve đúng KEK ID/version; không dùng alias chưa được xác minh.
-5. Gateway gửi EDK tới HSM để Unwrap.
-6. Trong mô hình envelope client-side, DEK plaintext được trả về crypto gateway trong memory.
-7. Gateway kiểm tra encryption context và dùng AES-GCM để xác minh tag trước khi trả plaintext.
-8. Nếu authentication tag sai, tenant mismatch hoặc AAD mismatch, từ chối và không trả plaintext.
-9. Audit ghi Decrypt/Unwrap, actor, resource, outcome và request reference.
-10. Gateway best-effort xóa DEK buffer và kết thúc session.
+1. Application requests to read an object and supplies business authorization context.
+2. Crypto gateway resolves tenant/object identity from the registry and verified storage metadata.
+3. Gateway verifies the caller is authorized to read the object and use the corresponding key purpose.
+4. Gateway resolves the exact KEK ID/version; never use an unverified alias.
+5. Gateway sends the EDK to the HSM for `Unwrap`.
+6. Under the client-side envelope model, the plaintext DEK is returned into crypto gateway memory.
+7. Gateway checks encryption context and uses AES-GCM to verify the tag before returning plaintext.
+8. On authentication tag mismatch, tenant mismatch, or AAD mismatch, reject and return no plaintext.
+9. Audits log `Decrypt`/`Unwrap`, actor, resource, outcome, and request reference.
+10. Gateway performs best-effort DEK buffer clearing and closes the session.
 
-HSM bảo vệ KEK khỏi export trực tiếp, nhưng không thể ngăn một crypto gateway bị chiếm quyền sử dụng DEK plaintext đã nhận. Do đó, process này phải có isolation, memory protection, least privilege, patching, runtime monitoring và network egress restriction.
+The HSM protects KEKs from direct export, yet cannot prevent a compromised crypto gateway from misusing a plaintext DEK it received. Thus, that process requires isolation, memory protection, least privilege, patching, runtime monitoring, and egress restrictions.
 
-## 13. Encryption context và tenant binding
+## 13. Encryption Context and Tenant Binding
 
-Mỗi encrypted object cần metadata đủ để giải mã đúng context:
+Every encrypted object needs sufficient metadata to decrypt in the right context:
 
-- tenant ID.
-- object ID hoặc record ID.
-- purpose.
-- algorithm và format version.
+- Tenant ID.
+- Object ID or record ID.
+- Purpose.
+- Algorithm and format version.
 - KEK ID/version.
 - DEK wrapping mechanism.
-- AEAD nonce và authentication tag.
+- AEAD nonce and authentication tag.
 - Ciphertext reference.
 
-AAD của AES-GCM nên bind các thuộc tính như tenant ID, object ID, purpose và schema version theo encoding canonical. AAD không bí mật nhưng phải được xác thực. Không lấy tenant ID từ header do caller tự gửi rồi tin tuyệt đối; gateway phải resolve tenant từ authorization context.
+AES-GCM AAD should bind attributes like tenant ID, object ID, purpose, and schema version using canonical encoding. AAD is not secret, but it must be authenticated. Never take a caller-supplied tenant ID header at face value; the gateway must resolve the tenant from the authorization context.
 
-Nếu ciphertext của tenant A bị copy sang tenant B, AAD mismatch phải làm authentication fail. Test phải kiểm tra cả swap object, swap tenant, swap purpose và sửa key version metadata.
+If tenant A's ciphertext is copied to tenant B, an AAD mismatch must cause authentication to fail. Tests must verify object swapping, tenant swapping, purpose swapping, and altering key version metadata.
 
-## 14. Network boundary
+## 14. Network Boundary
 
-HSM client endpoint chỉ được truy cập từ crypto gateway hoặc workload được phê duyệt.
+HSM client endpoints must be reachable only from the crypto gateway or approved workloads.
 
-Kiểm soát mạng:
+Network controls:
 
-- Đặt HSM trên private subnet hoặc network segment chuyên dụng.
-- Không expose HSM management interface ra internet.
-- Dùng firewall/security group allowlist theo source workload và port cần thiết.
-- Tách crypto traffic khỏi admin traffic.
-- Dùng TLS/mTLS nếu endpoint và vendor protocol hỗ trợ; xác minh certificate và hostname.
-- Không tắt certificate validation để xử lý lỗi kết nối.
-- Hạn chế egress từ crypto gateway.
-- Ghi flow log và cảnh báo kết nối từ source lạ.
-- Dùng private connectivity hoặc dedicated link khi mô hình triển khai yêu cầu.
-- Có quy trình rotation certificate cho HSM client channel.
+- Place HSMs on a dedicated private subnet or network segment.
+- Never expose HSM management interfaces to the internet.
+- Use firewall/security-group allowlists scoped to source workloads and required ports.
+- Separate cryptographic traffic from administrative traffic.
+- Use TLS/mTLS where endpoints and vendor protocols support it; verify certificates and hostnames.
+- Never disable certificate validation to work around connection errors.
+- Restrict egress from the crypto gateway.
+- Collect flow logs and alert on connections from unknown sources.
+- Use private connectivity or dedicated links when required by the deployment model.
+- Maintain a certificate rotation process for the HSM client channel.
 
-Network segmentation không thay thế authentication và authorization ở HSM. Một host nằm trong subnet được phép vẫn phải xác thực bằng identity và chỉ được gọi đúng operation.
+Network segmentation does not replace HSM authentication and authorization. A host residing in an allowed subnet must still authenticate by identity and be permitted only the specific operations it needs.
 
-## 15. Workload identity và authorization
+## 15. Workload Identity and Authorization
 
-Mỗi crypto gateway instance cần identity riêng hoặc identity workload có thể truy vết. Tránh dùng một PIN, password hoặc API credential chia sẻ cho toàn bộ application fleet.
+Each crypto gateway instance needs its own identity or a traceable workload identity. Avoid sharing a single PIN, password, or API credential across the entire application fleet.
 
-Authorization phải xét:
+Authorization must evaluate:
 
-- workload identity đã xác thực.
-- tenant được phép phục vụ.
-- key ID/version và purpose.
-- operation được phép: Wrap, Unwrap, Sign...
-- environment và security domain.
-- request rate và batch limit.
-- incident state hoặc key lifecycle state.
-- approval reference với control-plane operation.
+- Verified workload identity.
+- Authorized tenant.
+- Key ID/version and purpose.
+- Allowed operation: `Wrap`, `Unwrap`, `Sign`, etc.
+- Environment and security domain.
+- Request rates and batch limits.
+- Incident state or key lifecycle state.
+- Approval references for control-plane operations.
 
-Không cho phép caller gửi một key alias bất kỳ rồi gateway thực hiện operation. Gateway phải map business purpose và tenant sang immutable key ID/version từ registry authoritative.
+Never let callers pass an arbitrary key alias for the gateway to execute against. The gateway must map business purpose and tenant to an immutable key ID/version from an authoritative registry.
 
-## 16. HSM partition và tenant isolation
+## 16. HSM Partitions and Tenant Isolation
 
-Partition là cơ chế phân vùng tài nguyên/quyền trong HSM, nhưng semantics khác nhau theo vendor và model.
+Partitions are resource/permission isolation constructs inside an HSM, though semantics vary across vendors and models.
 
-Một chiến lược:
+A strategy:
 
-- Partition riêng cho production và non-production.
-- Partition riêng cho signing/CA hoặc key có blast radius đặc biệt nếu cần.
-- Tenant KEK riêng trong partition production theo policy.
-- Role operator, crypto user và auditor tách biệt.
-- Giới hạn session và operation theo partition.
-- Key object có label/attribute theo inventory; label không thay thế authorization.
-- Không dùng chung operator credential giữa môi trường.
+- Separate partitions for production and non-production.
+- Separate partitions for signing/CA or unusually high-blast-radius keys if needed.
+- Dedicated tenant KEKs inside the production partition per policy.
+- Separate operator, crypto user, and auditor roles.
+- Scope sessions and operations per partition.
+- Key objects carry inventory labels/attributes; labels do not replace authorization.
+- Never share operator credentials across environments.
 
-Không nhất thiết tạo một partition cho mỗi tenant. Quyết định phụ thuộc giới hạn thiết bị, quản trị, isolation requirement, quota và khả năng phục hồi. Nếu dùng chung partition, phải chứng minh tenant authorization được enforcement ở gateway và key policy, đồng thời có test cross-tenant denial.
+Creating one partition per tenant is not always necessary. The choice depends on device limits, administration, isolation requirements, quotas, and recoverability. When sharing a partition, prove tenant authorization is enforced at the gateway and key policies, and maintain cross-tenant denial tests.
 
-## 17. Key generation, import và non-exportability
+## 17. Key Generation, Import, and Non-Exportability
 
-Key nhạy cảm nên được tạo bên trong HSM khi provider hỗ trợ. Key object cần thuộc tính phù hợp với mục đích:
+Sensitive keys should be generated inside the HSM whenever supported by the provider. Key objects require attributes suited to their purpose:
 
 - Sensitive.
 - Non-extractable.
-- Chỉ cho phép operation cần thiết.
-- Không cho phép derive hoặc wrap nếu không cần.
-- Có key usage và algorithm constraint.
-- Có owner, purpose, tenant và version trong registry.
-- Có lifecycle state và cryptoperiod.
+- Permitted only for required operations.
+- Disallowed from deriving or wrapping unless needed.
+- Constrained by key usage and algorithm.
+- Tracked in the registry with owner, purpose, tenant, and version.
+- Assigned lifecycle state and cryptoperiod.
 
-Nếu phải import key material, dùng quy trình custody được phê duyệt, xác minh nguồn, integrity, key check value hoặc mechanism tương ứng theo vendor. Không truyền key qua email, ticket, clipboard hoặc shell history.
+If key material must be imported, use an approved custody workflow verifying origin, integrity, key check values, or vendor-equivalent mechanisms. Never transmit keys over email, tickets, clipboards, or shell history.
 
-Non-extractable là thuộc tính của HSM/provider và key object; cần xác minh semantics, không suy ra từ việc application chỉ nhận một object kiểu PrivateKey. Test phải thử export path bị từ chối theo policy và kiểm tra key attribute từ HSM management interface.
+Non-extractable is a property of the HSM/provider and key object; verify its semantics rather than inferring it merely because an application receives a `PrivateKey` object. Tests must confirm export paths are rejected by policy and inspect key attributes from the HSM management interface.
 
-## 18. Operator và administrative boundary
+## 18. Operator and Administrative Boundary
 
-Administrative plane cần được cô lập khỏi runtime crypto traffic.
+The administrative plane must be isolated from runtime cryptographic traffic.
 
-Các kiểm soát:
+Controls:
 
-- Operator dùng danh tính cá nhân, MFA và PAM.
-- Tách Security Officer, Crypto Officer, Crypto User và Auditor theo vendor role.
-- Dùng dual control/quorum cho security domain initialization, backup, restore và thao tác critical.
-- Không chia sẻ smart card, PIN hoặc token.
-- Ghi nhận ceremony participants, device, firmware, operation và thời điểm.
-- Session admin có thời hạn, được ghi log và review.
-- Break-glass có scope và TTL.
-- Operator không có quyền đọc plaintext business data qua application.
-- Auditor đọc log nhưng không có quyền thay key object hoặc policy.
+- Operators use individual identities, MFA, and PAM.
+- Separate Security Officer, Crypto Officer, Crypto User, and Auditor per vendor roles.
+- Enforce dual control/quorum for security domain initialization, backup, restore, and critical operations.
+- Never share smart cards, PINs, or tokens.
+- Log ceremony participants, devices, firmware, operations, and timestamps.
+- Time-bound admin sessions, logged and reviewed.
+- Break-glass access is scoped and TTL-limited.
+- Operators hold no permission to read plaintext business data via applications.
+- Auditors read logs without permission to alter key objects or policies.
 
-Approval workflow ở ứng dụng không thay thế quorum enforcement bên trong HSM. Với operation mà HSM yêu cầu nhiều custodian, phải duy trì kiểm soát đó ở thiết bị.
+Application-level approval workflows do not replace quorum enforcement inside the HSM. For operations where the HSM requires multiple custodians, enforce that control on the device itself.
 
-## 19. HSM backup và disaster recovery
+## 19. HSM Backup and Disaster Recovery
 
-HA và backup là hai mục tiêu khác nhau. HSM cluster có thể chịu lỗi một node nhưng không đảm bảo phục hồi khi mất toàn bộ security domain, site hoặc credential custody.
+HA and backup serve different goals. An HSM cluster can survive a node failure, yet cannot recover from losing an entire security domain, site, or custodian credentials.
 
-Thiết kế recovery:
+Recovery design:
 
-- Có HSM node ở failure domain khác nhau theo kiến trúc được vendor hỗ trợ.
-- Xác minh key replication semantics: synchronous, asynchronous hay không tự động.
-- Tạo secure HSM backup theo cơ chế vendor.
-- Bảo vệ backup bằng security domain/backup key phù hợp.
-- Lưu backup ở vị trí và account tách biệt.
-- Dùng quorum/split knowledge cho recovery material.
-- Giữ manifest, version, device compatibility và custody record.
-- Kiểm thử restore trên thiết bị hoặc môi trường phục hồi tương thích.
-- Định kỳ thực hiện recovery drill và đo thời gian.
-- Kiểm tra backup của key policy, partition mapping và metadata registry.
+- Place HSM nodes in separate failure domains per vendor-supported topology.
+- Verify key replication semantics: synchronous, asynchronous, or manual.
+- Create secure HSM backups using vendor-supported mechanisms.
+- Protect backups with an appropriate security domain/backup key.
+- Store backups in separate locations and accounts.
+- Enforce quorum/split knowledge for recovery material.
+- Maintain manifests, versions, device compatibility, and custody records.
+- Test restores on compatible recovery devices or environments.
+- Conduct periodic recovery drills and measure recovery times.
+- Verify backups of key policies, partition mappings, and the metadata registry.
 
-Không copy raw HSM storage file như backup nếu vendor không hỗ trợ. Không giả định HSM replication đồng nghĩa backup độc lập hoặc có thể restore sang model khác.
+Never copy raw HSM storage files as a backup unless vendor-supported. Never assume HSM replication equals an independent backup or can restore onto a different model.
 
-## 20. Rotation và lifecycle
+## 20. Rotation and Lifecycle
 
-Key version phải được quản lý rõ ràng. Khi tạo KEK mới:
+Key versions must be explicitly managed. When creating a new KEK:
 
-1. Tạo version mới trong HSM.
-2. Kiểm tra key attributes, policy và owner.
-3. Cập nhật registry với immutable key ID/version.
-4. Cho phép new writes dùng KEK mới.
-5. Tiếp tục unwrap dữ liệu cũ bằng KEK version cũ trong thời gian migration.
-6. Rewrap EDK theo batch có checkpoint và idempotency.
-7. Kiểm tra backup, archive, replica và DR.
-8. Chuyển key cũ sang trạng thái không dùng cho new writes.
-9. Chỉ schedule deletion sau dependency, retention và approval gate.
+1. Generate the new version inside the HSM.
+2. Verify key attributes, policy, and owner.
+3. Update the registry with the immutable key ID/version.
+4. Direct new writes to the new KEK.
+5. Continue unwrapping older data with the prior KEK version during migration.
+6. Batch-rewrap EDKs with checkpoints and idempotency.
+7. Check backups, archives, replicas, and DR.
+8. Transition the old key out of use for new writes.
+9. Schedule deletion only after passing dependency, retention, and approval gates.
 
-Signing key rotation có flow riêng: phát hành public key/certificate mới, cập nhật trust và verifier, lưu public key cũ cho verify lịch sử theo policy, rồi xử lý private key cũ theo retention và evidence requirements.
+Signing key rotation has its own flow: publish the new public key/certificate, update trust and verifiers, retain the old public key for historical verification per policy, then dispose of the old private key per retention and evidence requirements.
 
-Không disable KEK cũ ngay sau khi tạo KEK mới nếu còn EDK hoặc backup cần unwrap bằng key cũ.
+Never disable an old KEK immediately after creating a new KEK if EDKs or backups still require unwrapping under the old key.
 
-## 21. Audit và evidence
+## 21. Auditing and Evidence
 
-Audit phải có ít nhất hai lớp:
+Auditing must span at least two layers:
 
-- HSM/provider audit ghi operation và administrative event mà thiết bị/provider quan sát.
-- Crypto gateway audit ghi business context như tenant, object reference, request ID và authorization decision.
+- HSM/provider audits capture operations and administrative events observed by the device/provider.
+- Crypto gateway audits capture business context such as tenant, object reference, request ID, and authorization decisions.
 
-Các field nên liên kết:
+Fields to correlate:
 
-- actor/workload identity.
-- request ID, trace ID và correlation ID.
-- provider operation ID.
-- HSM cluster, partition và key ID/version.
-- operation và outcome.
-- tenant/purpose.
-- policy version và approval reference.
-- source endpoint và thời điểm.
-- key lifecycle state.
+- Actor/workload identity.
+- Request ID, trace ID, and correlation ID.
+- Provider operation ID.
+- HSM cluster, partition, and key ID/version.
+- Operation and outcome.
+- Tenant/purpose.
+- Policy version and approval reference.
+- Source endpoint and timestamp.
+- Key lifecycle state.
 
-Không log key bytes, PIN, token, plaintext hoặc full DEK. Audit collector và evidence store nên độc lập với HSM administrator; dùng append-only hoặc immutable storage khi phù hợp. Kiểm tra clock synchronization và ghi rõ event time/ingest time.
+Never log key bytes, PINs, tokens, plaintext, or full DEKs. Audit collectors and evidence stores should be independent of HSM administrators; use append-only or immutable storage where appropriate. Verify clock synchronization and record both event time and ingest time.
 
-## 22. Monitoring và operational signals
+## 22. Monitoring and Operational Signals
 
-Các tín hiệu cần theo dõi:
+Signals to monitor:
 
-- HSM node availability, health và tamper alarm.
-- Session exhaustion, login failure và operation latency.
-- Wrap/unwrap/sign/decrypt volume theo principal, key và tenant.
-- Authorization denied tăng đột biến.
-- Key policy, partition hoặc role thay đổi.
-- Operator login và ceremony ngoài lịch.
-- Backup age, backup failure và restore drill result.
-- Rotation backlog và key version cũ còn được dùng.
-- Network connection từ source không nằm allowlist.
-- Audit ingestion lag, gap và integrity failure.
-- HSM failover và error rate theo mechanism.
+- HSM node availability, health, and tamper alarms.
+- Session exhaustion, login failures, and operation latency.
+- `Wrap`/`Unwrap`/`Sign`/`Decrypt` volume by principal, key, and tenant.
+- Spikes in authorization denials.
+- Key policy, partition, or role modifications.
+- Unscheduled operator logins and ceremonies.
+- Backup age, backup failures, and restore drill outcomes.
+- Rotation backlogs and lingering usage of old key versions.
+- Network connections from non-allowlisted sources.
+- Audit ingestion lag, gaps, and integrity failures.
+- HSM failovers and error rates by mechanism.
 
-Alert phải phân biệt lỗi thiết bị, lỗi client, policy denial, capacity saturation và nghi ngờ compromise. Không tự động failover sang software key khi HSM lỗi.
+Alerts must differentiate hardware faults, client errors, policy denials, capacity saturation, and suspected compromise. Never fail over automatically to software keys on HSM failure.
 
-## 23. Performance và capacity planning
+## 23. Performance and Capacity Planning
 
-HSM có giới hạn session, operation rate, key object count và algorithm support. Capacity test cần dùng workload thực tế:
+HSMs have limits on sessions, operation rates, key object counts, and supported algorithms. Capacity tests must use realistic workloads:
 
-- Phân biệt Wrap/Unwrap, Sign/Verify và bulk Encrypt/Decrypt.
-- Đo p50/p95/p99 latency.
-- Đo throughput khi concurrency tăng.
-- Kiểm tra session pool và reconnect.
-- Test batch size và backpressure.
-- Đo failover khi một node ngừng hoạt động.
-- Kiểm tra rate limit theo tenant.
-- Test queue saturation và timeout.
-- Đánh giá tác động của audit logging.
-- Xác định headroom cho rotation, recovery và incident response.
+- Separate `Wrap`/`Unwrap`, `Sign`/`Verify`, and bulk `Encrypt`/`Decrypt`.
+- Measure p50/p95/p99 latency.
+- Measure throughput under rising concurrency.
+- Test session pools and reconnection.
+- Test batch sizes and backpressure.
+- Measure failover when a node goes offline.
+- Verify per-tenant rate limits.
+- Test queue saturation and timeouts.
+- Measure audit logging overhead.
+- Reserve headroom for rotation, recovery, and incident response.
 
-Không tối ưu bằng cách cache plaintext KEK hoặc private key. Có thể cache metadata, certificate/public key và mapping đã xác thực. Nếu cache DEK, phải có TTL, memory isolation, scope, invalidation và risk acceptance rõ ràng.
+Never optimize by caching plaintext KEKs or private keys. Metadata, certificates/public keys, and verified mappings can be cached. If caching DEKs, enforce TTLs, memory isolation, scoping, invalidation, and explicit risk acceptance.
 
-## 24. Java 17: kết nối signing key qua SunPKCS11
+## 24. Java 17: Accessing a Signing Key via SunPKCS11
 
-Ví dụ sau minh họa cách Java JCA truy cập private key trong token PKCS#11. Private key được lấy dưới dạng provider-backed key object; ứng dụng không đọc raw private key bytes.
+The following example illustrates how Java JCA accesses a private key on a PKCS#11 token. The private key is obtained as a provider-backed key object; the application does not read raw private key bytes.
 
 ~~~~java
 import java.security.Key;
@@ -520,24 +520,24 @@ public final class HsmSigningExample {
 }
 ~~~~
 
-Các điều kiện khi áp dụng:
+Conditions when applying:
 
-- Đường dẫn cấu hình PKCS#11 do administrator quản lý và không lấy từ request.
-- Vendor library, firmware và JCA provider version phải tương thích.
-- Key alias được resolve từ registry tin cậy.
-- PIN lấy từ credential provider/PAM phù hợp, không hardcode trong source hoặc image.
-- Key object phải được tạo với attributes phù hợp, bao gồm non-extractable theo provider.
-- Algorithm SHA256withRSA chỉ là ví dụ; chọn mechanism đúng với key type và crypto policy.
-- HSM/provider phải thực sự thực hiện operation; không âm thầm fallback sang provider software.
-- Kiểm tra provider behavior, session lifecycle, login/logout và error semantics trên HSM test environment.
+- The PKCS#11 config path is administrator-managed and never taken from requests.
+- Vendor library, firmware, and JCA provider versions must be compatible.
+- Key aliases are resolved from a trusted registry.
+- PINs come from an appropriate credential provider/PAM, never hardcoded in source or images.
+- Key objects must be created with proper attributes, including non-extractable per provider.
+- `SHA256withRSA` is illustrative; choose mechanisms matching the key type and cryptographic policy.
+- The HSM/provider must actually execute the operation; never fall back silently to a software provider.
+- Verify provider behavior, session lifecycles, login/logout, and error semantics in an HSM test environment.
 
-Xóa mảng PIN là best effort trong Java. Credential provider, native library hoặc JVM có thể tạo bản sao nội bộ; cần giảm thời gian sống và quyền truy cập của credential ở các lớp đó.
+Clearing the PIN array is best-effort in Java. Credential providers, native libraries, or the JVM may hold internal copies; minimize credential lifetimes and access at those layers too.
 
-## 25. Crypto gateway API và policy gate
+## 25. Crypto Gateway API and Policy Gate
 
-Không để business application gọi PKCS#11 trực tiếp. Gateway nên cung cấp API business-level giới hạn operation.
+Never let business applications call PKCS#11 directly. The gateway should expose operation-constrained business-level APIs.
 
-Ví dụ contract:
+Example contract:
 
 ~~~~text
 WrapDataKey(
@@ -567,261 +567,260 @@ Sign(
 ) -> signature
 ~~~~
 
-Gateway phải:
+The gateway must:
 
-- Xác minh workload identity từ channel đã xác thực.
-- Resolve tenant và object từ server-side authorization context.
-- Allowlist operation theo service.
-- Kiểm tra key state, purpose, version và algorithm.
-- Áp dụng quota, rate limit và request size limit.
-- Ghi audit decision trước/sau operation theo policy.
-- Không trả key handle nội bộ hoặc HSM admin metadata cho caller.
-- Chặn caller sửa key ID/version tùy ý.
-- Có idempotency và reconciliation cho operation bất đồng bộ.
+- Verify workload identity from an authenticated channel.
+- Resolve tenant and object from server-side authorization context.
+- Allowlist operations per service.
+- Verify key state, purpose, version, and algorithm.
+- Enforce quotas, rate limits, and request size limits.
+- Audit decisions before/after operations per policy.
+- Never return internal key handles or HSM admin metadata to callers.
+- Block callers from tampering with key IDs/versions arbitrarily.
+- Provide idempotency and reconciliation for asynchronous operations.
 
-Unwrap API là API nhạy cảm. Không chỉ kiểm tra caller có quyền tới HSM; phải kiểm tra caller có quyền đọc object cụ thể thuộc tenant đó.
+The `Unwrap` API is highly sensitive. Do not check merely whether the caller can reach the HSM; verify the caller is authorized to read the specific object belonging to that tenant.
 
-## 26. Failure mode và failover
+## 26. Failure Modes and Failover
 
-| Failure | Hành vi mong muốn |
+| Failure | Desired Behavior |
 |---|---|
-| HSM node down | Chuyển sang node còn khỏe theo cluster policy đã kiểm thử |
-| Toàn bộ HSM unavailable | Từ chối hoặc queue có kiểm soát; không dùng software key thay thế |
-| Client session expired | Re-authenticate và retry theo idempotency policy |
-| Provider timeout | Reconcile operation ID trước khi retry |
-| Key version missing | Fail closed, cảnh báo inventory mismatch |
-| Unwrap denied | Không thử KEK khác một cách tự động |
-| Audit sink unavailable | Durable buffer hoặc dừng operation nhạy cảm theo policy |
-| HSM tamper alarm | Cô lập theo vendor runbook và incident response |
-| Backup restore mismatch | Dừng recovery, preserve evidence và điều tra |
-| Clock skew | Gắn timestamp quality flag, không làm mất event |
+| HSM node down | Shift to healthy nodes per tested cluster policy |
+| Entire HSM unavailable | Reject or queue safely; never substitute software keys |
+| Client session expired | Re-authenticate and retry per idempotency policy |
+| Provider timeout | Reconcile operation ID before retrying |
+| Key version missing | Fail closed; alert inventory mismatch |
+| Unwrap denied | Never automatically try another KEK |
+| Audit sink unavailable | Durable buffer or halt sensitive operations per policy |
+| HSM tamper alarm | Isolate per vendor runbook and incident response |
+| Backup restore mismatch | Halt recovery, preserve evidence, and investigate |
+| Clock skew | Attach timestamp quality flag without dropping events |
 
-Fallback sang software key làm thay đổi trust boundary và security property. Nếu business yêu cầu degraded mode, phải thiết kế một key domain thay thế độc lập, approval, audit, data compatibility và explicit failover decision từ trước.
+Falling back to software keys alters the trust boundary and security properties. If the business requires a degraded mode, design a separate standby key domain, approvals, auditing, data compatibility, and explicit failover decisions upfront.
 
-## 27. Case: ứng dụng bị chiếm quyền nhưng HSM không bị trích xuất key
+## 27. Case: Compromised Application Without Key Extraction
 
-Giả sử attacker chiếm được một container payment service. HSM private signing key vẫn non-extractable và KEK không thể export. Tuy nhiên, container có workload identity hợp lệ và crypto gateway cho phép Sign hoặc Unwrap.
+Suppose an attacker compromises a payment service container. HSM private signing keys remain non-extractable and KEKs cannot be exported. However, the container holds a valid workload identity, and the crypto gateway authorizes `Sign` or `Unwrap`.
 
-Các biện pháp containment:
+Containment measures:
 
-1. Revoke workload identity/session.
-2. Chặn network source và isolate workload.
-3. Tạm dừng operation bất thường theo principal/key/tenant.
-4. Bảo toàn HSM, gateway, IAM và deployment audit.
-5. Xác định operation Sign/Unwrap/Decrypt thành công trong time window.
-6. Xác định dữ liệu hoặc thông điệp có thể đã bị truy cập/tạo.
-7. Kiểm tra policy/grant và credential issuance.
-8. Phát hành identity mới sau khi loại bỏ nguyên nhân.
-9. Rotation/rekey nếu key hoặc trust domain bị ảnh hưởng.
-10. Xác minh principal cũ bị từ chối và không còn session.
+1. Revoke the workload identity/session.
+2. Block network sources and isolate the workload.
+3. Suspend anomalous operations by principal/key/tenant.
+4. Preserve HSM, gateway, IAM, and deployment audits.
+5. Identify successful `Sign`/`Unwrap`/`Decrypt` operations within the time window.
+6. Identify data or messages potentially accessed or forged.
+7. Inspect policies/grants and credential issuance.
+8. Issue fresh identities after eliminating the root cause.
+9. Rotate/rekey if keys or trust domains were impacted.
+10. Verify the old principal is rejected and holds no active sessions.
 
-Bài học: HSM giảm nguy cơ key extraction nhưng không tự ngăn misuse qua API. Authorization phải gắn với tenant, object, purpose và business request.
+Lesson: HSMs reduce key extraction risk, but do not automatically prevent API misuse. Authorization must bind to tenant, object, purpose, and business request.
 
-## 28. Case: HSM site outage và recovery
+## 28. Case: HSM Site Outage and Recovery
 
-Một site mất kết nối với toàn bộ HSM node. Hệ thống chuyển traffic tới failure domain còn lại nếu cluster topology và provider support cho phép. Nếu security domain không còn khả dụng, recovery team sử dụng backup theo ceremony đã định nghĩa.
+A site loses connectivity to all HSM nodes. The system shifts traffic to the surviving failure domain if cluster topology and provider support permit. If the security domain is lost, the recovery team restores from backups following a defined ceremony.
 
-Các bước:
+Steps:
 
-- Xác định phạm vi outage và trạng thái key object.
-- Không tự tạo key mới cùng alias để thay thế key cũ.
-- Kiểm tra backup manifest, key version, device compatibility và custody.
-- Đạt quorum custodian và approval.
-- Restore trong partition/security domain phù hợp.
-- Xác minh key attributes, key ID mapping và test operation.
-- Đối soát audit và inventory.
-- Mở lại traffic theo canary.
-- Kiểm tra khả năng decrypt dữ liệu lịch sử và verify chữ ký cũ.
+- Scope the outage and key object states.
+- Never create a new key with the same alias to replace an old key.
+- Verify backup manifest, key versions, device compatibility, and custody.
+- Assemble custodian quorum and approvals.
+- Restore into the appropriate partition/security domain.
+- Verify key attributes, key ID mappings, and run test operations.
+- Reconcile audits and inventory.
+- Reopen traffic via canary.
+- Verify decryption of historical data and verification of prior signatures.
 
-Recovery test cần chứng minh cả key material và metadata/policy/registry mapping được khôi phục. Có key nhưng mất mapping tới ciphertext version vẫn có thể làm dữ liệu không đọc được.
+Recovery tests must prove both key material and metadata/policy/registry mappings are restored. Having keys without mappings to ciphertext versions can still render data unreadable.
 
-## 29. Test strategy cho HSM boundary
+## 29. Test Strategy for the HSM Boundary
 
-Test phải bao phủ cả boundary enforcement và behavior khi có lỗi.
+Tests must cover both boundary enforcement and failure behavior.
 
-| Test | Kết quả mong đợi |
+| Test | Expected Result |
 |---|---|
-| App không có HSM network route | Connection bị từ chối |
-| Workload identity không hợp lệ | Gateway/HSM từ chối |
-| Cross-tenant unwrap | Denied, không trả DEK |
-| Wrong object AAD | AEAD authentication fail |
-| Key alias substitution | Resolve immutable ID/version hoặc reject |
-| Export non-extractable KEK | HSM từ chối |
-| Runtime gọi admin API | IAM/network/HSM role từ chối |
-| Operator đơn lẻ thực hiện ceremony cần quorum | HSM/workflow từ chối |
-| HSM node failover | Operation tiếp tục theo HA policy |
-| Toàn bộ HSM unavailable | Không fallback âm thầm |
-| Old KEK sau rotation | Chỉ được dùng theo historical unwrap policy |
-| Key policy tampering | Alert và approval gate |
-| Audit sink outage | Buffer/fail behavior đúng policy |
-| HSM backup restore | Key và metadata được xác minh |
-| HSM tamper alarm | Incident/runbook được kích hoạt |
-| High concurrency | Không vượt capacity và không mất audit |
-| Session expiry | Re-authenticate an toàn |
-| Duplicate request | Idempotent/reconcile đúng |
-| Signing key isolation | Chỉ signing service được Sign |
-| Software provider fallback | Test phát hiện và fail nếu policy cấm |
+| App without HSM network route | Connection refused |
+| Invalid workload identity | Rejected by gateway/HSM |
+| Cross-tenant unwrap | Denied; no DEK returned |
+| Wrong object AAD | AEAD authentication fails |
+| Key alias substitution | Resolves immutable ID/version or rejects |
+| Export non-extractable KEK | Rejected by HSM |
+| Runtime calls admin API | Rejected by IAM/network/HSM role |
+| Single operator runs quorum-gated ceremony | Rejected by HSM/workflow |
+| HSM node failover | Operations continue per HA policy |
+| Entire HSM unavailable | No silent fallback |
+| Old KEK post-rotation | Permitted only under historical unwrap policy |
+| Key policy tampering | Alerts and approval gates trigger |
+| Audit sink outage | Buffering/failure behavior matches policy |
+| HSM backup restore | Keys and metadata verified |
+| HSM tamper alarm | Incident/runbook triggered |
+| High concurrency | Within capacity and zero audit loss |
+| Session expiry | Safe re-authentication |
+| Duplicate requests | Proper idempotency/reconciliation |
+| Signing key isolation | Only signing service can invoke `Sign` |
+| Software provider fallback | Test detects and fails if prohibited by policy |
 
-Ngoài test chức năng, cần penetration test network boundary, workload identity, operator plane, gateway authorization và CI/CD path. Test HSM thật phải dùng partition/account thử nghiệm, key test và dữ liệu giả.
+Beyond functional testing, penetration-test network boundaries, workload identities, the operator plane, gateway authorization, and CI/CD paths. Real HSM tests must use test partitions/accounts, test keys, and synthetic data.
 
-## 30. Quyết định kiến trúc và trade-off
+## 30. Architecture Decisions and Trade-Offs
 
-| Quyết định | Lý do | Trade-off |
+| Decision | Rationale | Trade-off |
 |---|---|---|
-| Giữ KEK trong HSM | Giảm nguy cơ export key wrapping | Phụ thuộc HSM availability/capacity |
-| Envelope encryption cho payload lớn | Tách bulk crypto khỏi HSM throughput | DEK xuất hiện trong memory gateway |
-| Crypto gateway trung tâm | Authorization/audit nhất quán | Gateway là high-value component |
-| Partition theo environment/domain | Giảm blast radius | Tăng vận hành và quota |
-| Tenant KEK riêng | Tenant isolation và crypto erasure granularity | Nhiều key object và rotation work |
-| Separate admin plane | Ngăn runtime credential quản trị HSM | Cần vận hành PAM/custody riêng |
-| Immutable audit store | Chống sửa/xóa evidence | Chi phí lưu trữ và truy xuất |
-| No silent software fallback | Giữ nguyên trust boundary | Availability phụ thuộc HSM/DR |
+| Keep KEKs in HSM | Reduces key-wrapping export risk | Depends on HSM availability/capacity |
+| Envelope encryption for large payloads | Decouples bulk crypto from HSM throughput | DEKs appear in gateway memory |
+| Central crypto gateway | Consistent authorization/auditing | Gateway is a high-value component |
+| Partition by environment/domain | Reduces blast radius | Increases operations and quotas |
+| Dedicated tenant KEKs | Tenant isolation and crypto-erasure granularity | More key objects and rotation effort |
+| Separate admin plane | Prevents runtime credentials from managing HSM | Requires operating separate PAM/custody |
+| Immutable audit store | Resists evidence alteration/deletion | Storage and retrieval costs |
+| No silent software fallback | Preserves trust boundary | Availability depends on HSM/DR |
 
-Mỗi quyết định cần được ghi thành architecture decision record với threat model, owner, assumptions, failure mode và tiêu chí xem xét lại.
+Every decision should be captured in an architecture decision record noting threat model, owner, assumptions, failure modes, and review criteria.
 
-## 31. Lộ trình triển khai
+## 31. Implementation Roadmap
 
-Một rollout có thể chia thành các giai đoạn:
+A rollout can be staged as follows:
 
-1. Inventory key, workload, tenant và operation hiện tại.
-2. Chốt threat model, trust zone và key hierarchy.
-3. Thiết lập HSM security domain, partition và operator custody.
-4. Thiết lập private network, workload identity và audit source.
-5. Xây crypto gateway với API allowlist và policy enforcement.
-6. Tạo key test, kiểm tra non-exportability và audit.
-7. Tích hợp một service canary, kiểm tra encrypt/decrypt/sign.
-8. Kiểm thử cross-tenant denial, HSM outage và audit failure.
-9. Chuyển dữ liệu/key theo batch có checkpoint.
-10. Mở rộng workload theo canary và theo dõi capacity.
-11. Diễn tập rotation, backup restore và incident response.
-12. Review quyền operator, workload và evidence sau rollout.
+1. Inventory existing keys, workloads, tenants, and operations.
+2. Finalize threat model, trust zones, and key hierarchy.
+3. Establish HSM security domains, partitions, and operator custody.
+4. Set up private networking, workload identities, and audit sinks.
+5. Build the crypto gateway with API allowlists and policy enforcement.
+6. Provision test keys; verify non-exportability and auditing.
+7. Onboard a canary service; test encrypt/decrypt/sign.
+8. Test cross-tenant denials, HSM outages, and audit failures.
+9. Migrate data/keys in checkpointed batches.
+10. Expand workloads via canary while monitoring capacity.
+11. Rehearse rotation, backup restores, and incident response.
+12. Review operator, workload, and evidence access post-rollout.
 
-Không chuyển toàn bộ workload trước khi xác minh recovery path. Một hệ thống có encrypt/decrypt thành công trong happy path nhưng không restore được key hoặc không truy vết được key version chưa sẵn sàng production.
+Never migrate all workloads before verifying the recovery path. A system that succeeds on happy-path encrypt/decrypt yet cannot restore keys or trace key versions is not ready for production.
 
-## 32. Checklist thiết kế HSM boundary
+## 32. HSM Boundary Design Checklist
 
-### Boundary và network
+### Boundary and Network
 
-- [ ] HSM hardware/security boundary được mô tả theo tài liệu provider.
-- [ ] Ứng dụng và PKCS#11 client được xác định là thành phần bên ngoài HSM.
-- [ ] Crypto data plane và administrative plane tách biệt.
-- [ ] HSM chỉ có private endpoint/route từ workload được phép.
-- [ ] TLS/mTLS và certificate validation được bật theo hỗ trợ.
-- [ ] Egress và source allowlist được kiểm soát.
+- [ ] HSM hardware/security boundary documented per provider manuals.
+- [ ] Applications and PKCS#11 clients classified as external to the HSM.
+- [ ] Crypto data plane and administrative plane separated.
+- [ ] HSM exposed only via private endpoints/routes from authorized workloads.
+- [ ] TLS/mTLS and certificate validation enabled where supported.
+- [ ] Egress and source allowlists enforced.
 
-### Key và workload
+### Keys and Workloads
 
-- [ ] KEK/signing private key được tạo/import theo custody policy.
-- [ ] Non-extractability và key usage attributes được xác minh.
-- [ ] Tenant/purpose/key version được bind server-side.
-- [ ] Workload identity riêng, không dùng credential chia sẻ.
-- [ ] Crypto gateway có allowlist operation và rate limit.
-- [ ] DEK memory exposure được ghi nhận và giảm thiểu.
-- [ ] Không có software fallback ngoài policy.
+- [ ] KEKs/signing private keys generated/imported per custody policy.
+- [ ] Non-extractability and key usage attributes verified.
+- [ ] Tenant/purpose/key version bound server-side.
+- [ ] Distinct workload identities; no shared credentials.
+- [ ] Crypto gateway enforces operation allowlists and rate limits.
+- [ ] DEK memory exposure documented and minimized.
+- [ ] No out-of-policy software fallbacks.
 
-### Operations và evidence
+### Operations and Evidence
 
-- [ ] Operator, approver, custodian và auditor được phân tách.
-- [ ] Quorum/dual control được enforcement ở đúng lớp.
-- [ ] HA và backup được thiết kế riêng.
-- [ ] Restore drill đã kiểm tra key và metadata mapping.
-- [ ] Rotation giữ khả năng đọc dữ liệu lịch sử.
-- [ ] Audit có actor, key ID/version, operation và outcome.
-- [ ] Audit store độc lập với HSM admin.
-- [ ] Có monitoring capacity, policy change và anomaly.
-- [ ] Có incident playbook cho app compromise và HSM outage.
-- [ ] Có negative test cross-tenant, export, direct admin và fallback.
+- [ ] Operators, approvers, custodians, and auditors separated.
+- [ ] Quorum/dual control enforced at the appropriate layer.
+- [ ] HA and backups designed separately.
+- [ ] Restore drills tested keys and metadata mappings.
+- [ ] Rotation preserves readability of historical data.
+- [ ] Audits record actor, key ID/version, operation, and outcome.
+- [ ] Audit store independent of HSM administrators.
+- [ ] Capacity, policy changes, and anomalies monitored.
+- [ ] Incident playbooks exist for app compromise and HSM outages.
+- [ ] Negative tests cover cross-tenant, export, direct admin, and fallback paths.
 
-## 33. Câu hỏi tự kiểm tra
+## 33. Self-Check Questions
 
-**1. HSM boundary là gì?**
+**1. What is an HSM boundary?**
 
-Là ranh giới phần cứng, firmware, key object và operation được bảo vệ theo security model của HSM, cùng các lớp kiểm soát xung quanh nó.
+The hardware, firmware, key objects, and operations protected under the HSM's security model, together with the surrounding control layers.
 
-**2. PKCS#11 client có nằm trong HSM hardware boundary không?**
+**2. Is a PKCS#11 client inside the HSM hardware boundary?**
 
-Không. Client library và host application ở bên ngoài, gửi request qua giao diện HSM.
+No. Client libraries and host applications reside outside and send requests across the HSM interface.
 
-**3. HSM có ngăn ứng dụng bị chiếm quyền gọi Decrypt không?**
+**3. Does an HSM prevent a compromised application from calling Decrypt?**
 
-Không tự động. HSM có thể giữ key không exportable nhưng vẫn xử lý operation được identity/policy cho phép.
+Not automatically. The HSM keeps keys non-extractable yet still executes operations authorized by identity and policy.
 
-**4. Vì sao cần crypto gateway?**
+**4. Why is a crypto gateway needed?**
 
-Để tập trung workload identity, tenant authorization, operation allowlist, key resolution, rate limit và audit trước khi gọi HSM.
+To centralize workload identity, tenant authorization, operation allowlists, key resolution, rate limiting, and auditing before calling the HSM.
 
-**5. KEK và DEK khác nhau thế nào?**
+**5. How do a KEK and a DEK differ?**
 
-KEK wrap/unwrap DEK; DEK mã hóa dữ liệu thực tế.
+A KEK wraps/unwraps DEKs; a DEK encrypts actual data.
 
-**6. Envelope encryption có giữ DEK hoàn toàn trong HSM không?**
+**6. Does envelope encryption keep DEKs completely inside the HSM?**
 
-Không nhất thiết. Trong mô hình client-side, DEK plaintext có thể đi vào memory của crypto service.
+Not necessarily. In the client-side model, plaintext DEKs enter crypto service memory.
 
-**7. AAD giúp gì cho tenant isolation?**
+**7. How does AAD aid tenant isolation?**
 
-AAD bind ciphertext với tenant/object/purpose; thay context sẽ làm AEAD authentication fail nếu encoding và validation đúng.
+AAD binds ciphertext to tenant/object/purpose; altering context causes AEAD authentication to fail when encoded and validated properly.
 
-**8. Có nên dùng chung KEK cho mọi tenant không?**
+**8. Should one KEK be shared across all tenants?**
 
-Chỉ khi threat model và yêu cầu isolation cho phép; key riêng giảm blast radius nhưng tăng chi phí quản trị.
+Only if threat model and isolation requirements permit; dedicated keys reduce blast radius at higher management cost.
 
-**9. Non-extractable có nghĩa ứng dụng không thể lạm dụng key không?**
+**9. Does non-extractable mean an application cannot abuse a key?**
 
-Không. Ứng dụng vẫn có thể gọi operation mà policy cho phép.
+No. Applications can still invoke operations permitted by policy.
 
-**10. Control plane khác data plane thế nào?**
+**10. How does the control plane differ from the data plane?**
 
-Control plane quản trị key/policy/lifecycle; data plane thực hiện crypto operation.
+The control plane administers keys/policies/lifecycles; the data plane executes cryptographic operations.
 
-**11. Vì sao tách admin network khỏi crypto network?**
+**11. Why separate the admin network from the crypto network?**
 
-Để runtime workload không tiếp cận giao diện quản trị và giảm khả năng leo thang đặc quyền.
+So runtime workloads cannot reach administrative interfaces and privilege escalation risk is reduced.
 
-**12. Dual control có thể chỉ thực hiện ở web workflow không?**
+**12. Can dual control live solely in a web workflow?**
 
-Không khi HSM yêu cầu quorum riêng; thiết bị phải enforce ceremony theo security model.
+Not when the HSM requires hardware quorum; the device must enforce ceremonies per its security model.
 
-**13. HSM cluster có thay thế backup không?**
+**13. Does an HSM cluster replace backups?**
 
-Không. HA xử lý lỗi node; backup/recovery xử lý mất security domain, site hoặc custody.
+No. HA handles node failures; backup/recovery handles loss of security domain, site, or custody.
 
-**14. Có nên fallback sang software key khi HSM outage không?**
+**14. Should a system fall back to software keys during an HSM outage?**
 
-Không âm thầm. Fallback làm thay đổi trust boundary và phải được thiết kế, phê duyệt và audit trước.
+Never silently. Fallback alters the trust boundary and must be designed, approved, and audited in advance.
 
-**15. Khi rotate KEK, có thể destroy key cũ ngay không?**
+**15. When rotating a KEK, can the old key be destroyed immediately?**
 
-Không nếu còn EDK, backup, archive hoặc dữ liệu cần unwrap bằng key cũ.
+No, if EDKs, backups, archives, or data still need unwrapping under the old key.
 
-**16. Vì sao cần giữ immutable key ID/version?**
+**16. Why retain immutable key IDs/versions?**
 
-Để tránh alias đổi đích và bảo đảm ciphertext được giải mã bằng đúng key version.
+To avoid alias repointing and ensure ciphertexts are decrypted with the exact key version.
 
-**17. Java PrivateKey object có đồng nghĩa raw private key được tải vào heap không?**
+**17. Does a Java PrivateKey object mean the raw private key was loaded into the heap?**
 
-Không nhất thiết; với PKCS#11 provider, object có thể là handle tới key trong token. Phải xác minh provider behavior.
+Not necessarily; with a PKCS#11 provider, the object may be a handle to a token key. Verify provider behavior.
 
-**18. Vì sao audit cần cả HSM event và gateway event?**
+**18. Why do audits need both HSM events and gateway events?**
 
-HSM event ghi operation ở provider; gateway event bổ sung tenant, business purpose và authorization context.
+HSM events record provider-level operations; gateway events add tenant, business purpose, and authorization context.
 
-**19. Khi app bị compromise nhưng HSM key không exportable, rủi ro còn gì?**
+**19. When an app is compromised while HSM keys are non-extractable, what risk remains?**
 
-Attacker có thể lạm dụng quyền Sign/Decrypt/Unwrap của workload bị chiếm.
+Attackers can abuse the compromised workload's `Sign`/`Decrypt`/`Unwrap` privileges.
 
-**20. Thiết kế HSM boundary được coi là hoàn chỉnh khi nào?**
+**20. When is an HSM boundary design considered complete?**
 
-Khi hardware, network, identity, key policy, tenant isolation, admin custody, HA/DR, audit, monitoring và negative tests đều được xác minh.
+When hardware, network, identity, key policies, tenant isolation, admin custody, HA/DR, auditing, monitoring, and negative tests are all verified.
 
-## 34. Tài liệu tham khảo
+## 34. References
 
 - NIST SP 800-57 Part 1 Rev. 5 — Recommendation for Key Management.
-- NIST SP 800-53 Rev. 5 — Security and Privacy Controls: access control, separation of duties, audit và system integrity.
+- NIST SP 800-53 Rev. 5 — Security and Privacy Controls: access control, separation of duties, audit, and system integrity.
 - FIPS 140-3 — Security Requirements for Cryptographic Modules.
 - PKCS #11 Cryptographic Token Interface Base Specification.
-- Java Cryptography Architecture (JCA) Reference Guide và SunPKCS11 Provider Documentation.
+- Java Cryptography Architecture (JCA) Reference Guide and SunPKCS11 Provider Documentation.
 - NIST SP 800-207 — Zero Trust Architecture.
-- Tài liệu HSM security boundary, partition, key attributes, backup/restore, HA và operator roles của vendor đang triển khai.
-- Chính sách nội bộ về key inventory, workload identity, change approval, incident response và disaster recovery.
-
+- Vendor documentation for the deployed HSM's security boundary, partitions, key attributes, backup/restore, HA, and operator roles.
+- Internal policies covering key inventory, workload identity, change approval, incident response, and disaster recovery.

@@ -1,189 +1,189 @@
 # Audit retention
 
-## 1. Retention là chính sách vòng đời, không chỉ là số ngày lưu log
+## 1. Retention is a lifecycle policy, not just a day count for keeping logs
 
-**Audit retention** là việc xác định và thực thi thời gian, phạm vi, cách lưu giữ cùng điều kiện kết thúc lưu giữ đối với dữ liệu audit. Trong IAM, dữ liệu này có thể ghi nhận đăng nhập, cấp token, thay đổi mật khẩu, cấp hoặc thu hồi quyền và hoạt động quản trị đặc quyền.
+**Audit retention** is defining and enforcing the duration, scope, storage method, and disposal conditions for audit data. In IAM, this data can record logins, token issuances, password changes, permission grants or revocations, and privileged administrative activities.
 
-Một chính sách retention cần trả lời được:
+A retention policy must answer:
 
-- Loại sự kiện nào được lưu, phục vụ mục đích gì?
-- Tính thời gian lưu từ mốc nào?
-- Trong thời gian đó, ai được truy xuất và mất bao lâu để tìm được bằng chứng?
-- Dữ liệu có được giữ đầy đủ, đúng nghĩa và phát hiện sửa đổi không?
-- Khi nào phải tạm dừng xóa để bảo toàn bằng chứng?
-- Khi hết hạn, những bản sao nào cần được xử lý và làm sao biết việc xử lý đã hoàn tất?
+- Which event types are stored, and for what purpose?
+- From which milestone is the retention period measured?
+- During that period, who may retrieve it and how long does it take to find evidence?
+- Is data kept complete, semantically intact, and tamper-detectable?
+- When must deletion be paused to preserve evidence?
+- Upon expiration, which copies must be processed and how is completion verified?
 
-Đặt một cấu hình “giữ 180 ngày” trên kho tìm kiếm chưa đủ nếu backup vẫn giữ vô hạn, file xuất được sao chép khắp nơi hoặc dữ liệu đã lưu không còn đọc được. Ngược lại, lưu rất lâu nhưng không truy ra sự kiện cần thiết cũng không đạt mục đích audit.
+Setting a "keep 180 days" config on the search store is insufficient if backups retain indefinitely, exported files are copied everywhere, or stored data becomes unreadable. Conversely, storing for a very long time without being able to trace needed events also fails audit goals.
 
-Thời hạn cụ thể phải được xác định từ mục đích, rủi ro và các yêu cầu thực sự áp dụng cho tổ chức. Các con số trong bài chỉ là ví dụ thiết kế, không phải thời hạn mặc định hay kết luận về nghĩa vụ áp dụng cho một hệ thống cụ thể.
+Specific periods must be determined from purpose, risk, and requirements actually applying to the organization. Numbers in this article are design examples, not default periods or conclusions about obligations applying to any specific system.
 
-## 2. Xác định phạm vi dữ liệu cần quản lý
+## 2. Identifying the data scope to manage
 
-Một sự kiện IAM có thể tồn tại ở nhiều nơi trong đường xử lý:
+An IAM event can exist in multiple places along the processing path:
 
 ```text
-Nguồn phát sinh
-    -> bộ đệm / outbox / hàng đợi
-    -> kho tiếp nhận
-    -> kho tìm kiếm
-    -> kho lưu trữ dài hạn
-    -> bản sao / backup / file xuất
+Emitting source
+    -> buffer / outbox / queue
+    -> ingestion store
+    -> search store
+    -> long-term archive store
+    -> replicas / backups / export files
 ```
 
-Retention cần bao phủ những nơi thực sự lưu dữ liệu, không chỉ giao diện truy vấn chính.
+Retention must cover places that actually store data, not just the main query UI.
 
-| Nơi lưu | Vai trò thường gặp | Câu hỏi retention |
+| Storage location | Common role | Retention questions |
 | --- | --- | --- |
-| Bộ đệm tại nguồn hoặc outbox | Giữ dữ liệu trong khi chờ phát | Sau khi phát thành công, giữ bao lâu và xử lý lỗi thế nào? |
-| Hàng đợi | Vận chuyển, thử lại, phát lại | Sự kiện còn tồn tại ở đâu sau khi bên nhận xử lý? |
-| Kho tìm kiếm | Truy vấn nhanh và phát hiện | Khi nào sự kiện hết thời gian tìm kiếm trực tiếp? |
-| Kho archive | Giữ bằng chứng với chi phí phù hợp | Có thể khôi phục và đọc được dữ liệu trong thời hạn cam kết không? |
-| Bản sao và backup | Khả năng phục hồi | Dữ liệu hết hạn được xử lý hoặc ngăn tái xuất hiện ra sao? |
-| File xuất điều tra | Phân tích hoặc bàn giao bằng chứng | Ai sở hữu, ai nhận và khi nào kết thúc lưu giữ? |
+| Source buffer or outbox | Hold data while waiting to ship | After successful emission, how long kept and how are errors handled? |
+| Queues | Transport, retries, replays | Where do events remain after receivers process them? |
+| Search store | Fast queries and detection | When do events expire from direct search? |
+| Archive store | Hold evidence at appropriate cost | Can data be restored and read throughout committed period? |
+| Replicas and backups | Recovery capability | How is expired data processed or prevented from reappearing? |
+| Investigative export files | Analysis or evidence handover | Who owns, who receives, and when does retention end? |
 
-Metrics tổng hợp, trace và cache cũng cần được xem xét nếu chúng vẫn giữ thông tin có thể liên kết với chủ thể hoặc chứa bản sao nội dung audit. Không tự coi dữ liệu đã chuyển sang một công cụ khác là nằm ngoài trách nhiệm quản lý.
+Aggregated metrics, traces, and caches must also be reviewed if they still hold subject-linkable information or copies of audit contents. Do not assume data moved to another tool falls outside management responsibility.
 
-## 3. Phân loại trước khi chọn thời hạn
+## 3. Classifying before choosing durations
 
-Không phải mọi dòng log có cùng giá trị hoặc độ nhạy. Có thể phân loại theo loại sự kiện, mức đặc quyền, tài nguyên, tenant và mục đích sử dụng.
+Not every log line has the same value or sensitivity. Classify by event type, privilege level, resource, tenant, and usage purpose.
 
-Ví dụ:
+Examples:
 
-- Sự kiện xác thực thành công hoặc thất bại.
-- Thay đổi tài khoản, phương thức MFA hoặc kênh khôi phục.
-- Cấp, sửa và thu hồi vai trò hoặc chính sách.
-- Hoạt động quản trị đặc quyền.
-- Truy cập hoặc xuất chính dữ liệu audit.
-- Log kỹ thuật phục vụ xử lý lỗi pipeline.
+- Successful or failed authentication events.
+- Changes to accounts, MFA methods, or recovery channels.
+- Granting, editing, and revoking roles or policies.
+- Privileged administrative activities.
+- Accessing or exporting audit data itself.
+- Technical logs serving pipeline error handling.
 
-Một chính sách có cấu trúc có thể ghi nhận:
+A structured policy can capture:
 
 ```text
 policyId: iam-privileged-change-retention
 policyVersion: 4
-scope: sự kiện thay đổi đặc quyền trong môi trường được chỉ định
-purpose: điều tra và kiểm chứng quản trị quyền
-timeAnchor: mốc tiếp nhận đầu tiên được hệ thống xác lập
-searchablePeriod: theo yêu cầu truy vấn đã phê duyệt
-totalRetention: theo thời hạn được xác định cho nhóm này
-holdHandling: kiểm tra trạng thái bảo toàn trước khi xóa
-deletionScope: kho chính, archive, bản sao và các bản xuất được quản lý
-owner: đơn vị chịu trách nhiệm chính sách
+scope: privileged change events in designated environments
+purpose: investigation and access governance verification
+timeAnchor: initial ingestion milestone established by the system
+searchablePeriod: per approved query requirements
+totalRetention: per duration defined for this category
+holdHandling: check preservation status before deletion
+deletionScope: primary store, archive, replicas, and managed exports
+owner: unit accountable for the policy
 ```
 
-Đây là mô hình mô tả, không phải schema bắt buộc của một sản phẩm. Chính sách cần có người chịu trách nhiệm và phiên bản để giải thích vì sao một nhóm sự kiện được lưu hoặc xóa ở một thời điểm.
+This is a descriptive model, not a mandatory product schema. Policies need accountable owners and versions to explain why a group of events was kept or deleted at a given time.
 
-Lưu lâu hơn không tự làm dữ liệu tốt hơn. Nếu log chứa mật khẩu, token hay bí mật không nên ghi, kéo dài retention chỉ làm tăng thời gian tồn tại của rủi ro. Cần giảm dữ liệu không cần thiết ngay từ lúc tạo sự kiện.
+Storing longer does not automatically make data better. If logs contain passwords, tokens, or secrets that should not be logged, extending retention only increases how long the risk persists. Minimize unnecessary data right at event creation.
 
-## 4. Chọn mốc thời gian và xử lý sự kiện đến muộn
+## 4. Choosing time anchors and handling late events
 
-Một sự kiện thường có nhiều thời điểm:
+An event typically has multiple timestamps:
 
-| Mốc | Ý nghĩa |
+| Milestone | Meaning |
 | --- | --- |
-| `occurredAt` | Thời điểm sự kiện được nguồn ghi nhận là đã xảy ra |
-| `recordedAt` | Thời điểm nguồn hoàn tất ghi bản ghi audit |
-| `firstAcceptedAt` | Thời điểm pipeline quản lý tiếp nhận sự kiện lần đầu |
-| `archivedAt` | Thời điểm chuyển hoặc sao chép vào archive |
-| `expiresAt` | Thời điểm đủ điều kiện xem xét kết thúc lưu giữ theo chính sách |
+| `occurredAt` | Time the event was recorded as occurring by the source |
+| `recordedAt` | Time the source finished writing the audit record |
+| `firstAcceptedAt` | Time the managed pipeline first accepted the event |
+| `archivedAt` | Time moved or copied into archive |
+| `expiresAt` | Time eligible for retention disposal consideration per policy |
 
-Chính sách phải chọn rõ mốc tính thời hạn. Tính từ thời điểm xảy ra phù hợp với một số mục đích, nhưng sự kiện đến muộn hoặc timestamp nguồn sai có thể khiến dữ liệu bị xóa ngay sau khi tiếp nhận. Tính từ thời điểm tiếp nhận có đặc tính khác và không nên bị hiểu nhầm là cùng một quy tắc.
+Policies must explicitly choose the anchor for calculating duration. Calculating from occurrence time suits some purposes, yet late-arriving events or wrong source timestamps can cause data to be deleted immediately upon ingestion. Calculating from ingestion time has different properties and should not be mistaken for the same rule.
 
-Ví dụ một hệ thống chọn mốc tiếp nhận đầu tiên do pipeline tin cậy xác lập:
+Example of a system choosing initial ingestion established by a trusted pipeline:
 
 ```text
 expiresAt = firstAcceptedAt + totalRetention
 ```
 
-Nếu sự kiện được gửi lại do retry, không tự đặt lại `firstAcceptedAt` mỗi lần rồi kéo dài thời hạn vô hạn. Cần nhận diện cùng sự kiện bằng định danh và nguồn tương ứng, giữ đúng mốc theo chính sách đã chọn.
+If an event is redelivered due to retries, do not reset `firstAcceptedAt` each time and extend its retention indefinitely. Identify the same event via corresponding ID and source, preserving the milestone per chosen policy.
 
-Không dùng timestamp client tự khai báo làm căn cứ duy nhất để quyết định xóa bằng chứng. Cần có cách xử lý thời gian không hợp lệ, quá cũ, ở tương lai hoặc không phù hợp với nguồn. Việc quản lý múi giờ và đồng hồ cũng ảnh hưởng đến truy vấn và xác định hạn.
+Do not use client-declared timestamps as the sole basis to decide evidence deletion. Handle invalid, overly old, future, or source-inconsistent timestamps. Timezone and clock management also affect queries and expiration checks.
 
-Khi thay đổi chính sách, phải xác định nó chỉ áp dụng cho dữ liệu mới hay có tác động đến dữ liệu đang giữ. Lưu phiên bản và kết quả áp dụng; không âm thầm thay ý nghĩa của những mốc đã tính mà không có khả năng giải thích.
+When changing policies, define whether it applies only to new data or affects existing retained data. Save versions and application outcomes; do not silently change the meaning of calculated milestones without explainability.
 
-## 5. Lưu nhanh, archive và khả năng đọc lại bằng chứng
+## 5. Hot storage, archive, and evidence readability
 
-Có thể chia dữ liệu thành nhiều lớp để cân bằng chi phí và nhu cầu:
+Data can be tiered to balance cost and need:
 
-- **Kho truy vấn nhanh:** phục vụ điều tra gần thời điểm xảy ra và các truy vấn thường xuyên.
-- **Archive:** phục vụ truy xuất ít thường xuyên hơn trong thời hạn còn lại.
-- **Bản sao phục hồi:** phục vụ khôi phục khi có sự cố, với vòng đời riêng đã được quản lý.
+- **Hot query store:** serves investigations near occurrence time and frequent queries.
+- **Archive:** serves less frequent retrieval for the remaining retention period.
+- **Recovery copies:** serves incident restoration, with separately managed lifecycles.
 
-Giả sử một nhóm sự kiện có tổng retention minh họa là 180 ngày, trong đó 30 ngày đầu ở kho truy vấn nhanh và ngày 31–180 ở archive. Tổng là 180 ngày, không phải 30 cộng thêm 180 ngày. Việc chuyển lớp không tự khởi động lại thời hạn.
+Suppose an event category has an illustrative total retention of 180 days, with the first 30 days in hot query storage and days 31–180 in archive. The total is 180 days, not 30 plus 180 days. Tier transitions do not restart the clock.
 
-Archive cần giữ đủ ngữ cảnh để diễn giải dữ liệu: phiên bản schema, định danh nguồn, cách biểu diễn thời gian và những ánh xạ cần thiết. Một file vẫn còn nhưng không có bộ đọc phù hợp, mất khóa giải mã hoặc mất ý nghĩa trường dữ liệu có thể không còn sử dụng được cho audit.
+Archives must preserve enough context to interpret data: schema version, source identifiers, timestamp representations, and required mappings. A file still existing without a compatible reader, missing decryption keys, or lost field meanings may no longer be usable for auditing.
 
-Ngoài việc kiểm tra file tồn tại, cần kiểm chứng:
+Beyond checking file existence, verify:
 
-- Tìm được đúng tenant, chủ thể, tài nguyên và khoảng thời gian.
-- Khôi phục được dữ liệu theo mục tiêu thời gian đã xác định.
-- Đọc được sự kiện ở phiên bản schema cũ.
-- Kiểm tra được tính toàn vẹn theo cơ chế đã triển khai.
-- Không vô tình cấp quyền đọc toàn bộ tenant khi chỉ cần trích một phạm vi điều tra.
+- Ability to locate the right tenant, subject, resource, and time range.
+- Ability to restore data within defined time targets.
+- Ability to read events in older schema versions.
+- Ability to verify integrity per deployed mechanisms.
+- Not accidentally granting read access to an entire tenant when only extracting one investigative scope.
 
-Quyền truy cập archive không nên rộng hơn kho hoạt động chỉ vì archive ít được dùng. Bằng chứng cũ vẫn có thể tiết lộ cấu trúc danh tính và hoạt động nhạy cảm.
+Archive access permissions should not be broader than active storage merely because archives are rarely used. Old evidence can still reveal identity structures and sensitive operations.
 
-## 6. Tính toàn vẹn và giới hạn của cơ chế chống sửa đổi
+## 6. Integrity and limits of tamper-resistance mechanisms
 
-Retention chỉ có giá trị nếu dữ liệu được giữ vẫn đáng tin trong phạm vi cơ chế bảo vệ. Cần quản lý quyền ghi, sửa, xóa, thay chính sách và quản trị khóa.
+Retention only has value if retained data remains trustworthy within protective mechanism scopes. Manage permissions for writing, editing, deleting, changing policies, and administering keys.
 
-Các biện pháp có thể gồm lưu trữ chỉ bổ sung, hạn chế sửa/xóa trong khoảng bảo vệ, bản sao ở miền quản trị độc lập và cơ chế phát hiện thay đổi bằng mật mã. Việc lựa chọn phụ thuộc yêu cầu của hệ thống.
+Measures can include append-only storage, restricted edit/delete during protection windows, copies in independent admin domains, and cryptographic tamper detection. Choices depend on system requirements.
 
-Cần hiểu những giới hạn:
+Understand limitations:
 
-- Một checksum đặt cùng file và cùng quyền sửa không tự chống được người có thể thay cả hai.
-- Một chữ ký có thể hỗ trợ kiểm tra dữ liệu đã ký, nhưng không chứng minh mọi sự kiện đều đã được nguồn tạo ra và gửi đầy đủ.
-- Chỉ bổ sung hoặc khóa xóa không tự bảo đảm nội dung ban đầu là đúng hoặc không chứa bí mật.
-- Mã hóa giúp bảo vệ tính bí mật nhưng không thay thế phân quyền, kiểm tra tính toàn vẹn và khả năng truy xuất.
+- A checksum stored alongside the file under the same edit privilege does not stop someone who can replace both.
+- A signature supports checking signed data, yet does not prove all events were created and completely sent by the source.
+- Append-only or delete locks do not guarantee initial content is accurate or secret-free.
+- Encryption protects confidentiality but does not replace authorization, integrity checks, and retrievability.
 
-Khóa giải mã, khóa kiểm tra và metadata liên quan có vòng đời cần tương thích với thời gian giữ bằng chứng. Không xóa khóa còn cần để đọc dữ liệu đang được yêu cầu giữ; cũng không giữ dữ liệu vô hạn chỉ vì chưa quản lý được vòng đời khóa.
+Decryption keys, verification keys, and related metadata have lifecycles that must align with evidence retention periods. Do not delete keys still needed to read data required to be retained; nor keep data indefinitely merely because key lifecycles are unmanaged.
 
-Chính sách bất biến ở cấp object hoặc partition cũng ảnh hưởng khả năng xóa chọn lọc. Nếu trộn dữ liệu có thời hạn và điều kiện bảo toàn khác nhau trong cùng một đơn vị không thể tách, việc thực thi retention có thể khó hoặc không đáp ứng được thiết kế. Cần xét điều này khi chọn cấu trúc lưu trữ.
+Immutability policies at the object or partition level also affect selective deletion. Mixing data with different retention durations and preservation conditions into one inseparable unit can make enforcing retention difficult or non-compliant with design. Consider this when choosing storage structures.
 
-## 7. Bảo toàn bằng chứng và tạm dừng xóa
+## 7. Evidence preservation and suspension of deletion
 
-Trong một cuộc điều tra hoặc một yêu cầu bảo toàn có thẩm quyền, một tập dữ liệu có thể cần được giữ vượt lịch xóa thông thường. Có thể quản lý điều đó bằng **hold**, tức trạng thái tạm dừng việc xóa đối với phạm vi đã xác định.
+During an investigation or an authorized preservation request, a dataset may need to be kept beyond normal deletion schedules. Manage this via a **hold**, a state suspending deletion for a defined scope.
 
-Một hold cần mô tả ít nhất:
+A hold must describe at least:
 
-- Ai có quyền tạo, sửa và kết thúc hold.
-- Căn cứ hoặc tham chiếu công việc.
-- Phạm vi sự kiện, chủ thể, tenant, nguồn và thời gian liên quan.
-- Thời điểm có hiệu lực và cơ chế rà soát.
-- Nơi lưu trạng thái và cách các tác vụ xóa kiểm tra trạng thái đó.
+- Who has authority to create, modify, and release the hold.
+- Rationale or work reference.
+- Scope of relevant events, subjects, tenants, sources, and time ranges.
+- Effective time and review mechanism.
+- Where state is stored and how deletion jobs check that state.
 
-Không gắn hold toàn bộ kho theo mặc định nếu chỉ cần giữ một phạm vi nhỏ. Nhưng cũng không giả định giữ một file xuất là đủ nếu bằng chứng cần bao gồm sự kiện ở các nguồn hoặc giai đoạn khác.
+Do not place a hold on the entire store by default if only a narrow scope is needed. Nor assume keeping one exported file suffices if evidence must include events from other sources or stages.
 
-Khi kết thúc hold, dữ liệu không nhất thiết được giữ lại trọn một chu kỳ mới. Cần áp dụng chính sách đã định nghĩa: có thể xem xét xóa ngay nếu đã hết hạn thông thường và không còn điều kiện giữ nào khác.
+When a hold ends, data need not necessarily be kept for a full new cycle. Apply defined policy: it may be eligible for immediate deletion if past normal retention and no other retention conditions remain.
 
-Nếu các yêu cầu áp dụng có vẻ mâu thuẫn về lưu giữ hoặc xóa, hệ thống cần có đường chuyển xử lý cho người chịu trách nhiệm chính sách. Không tự coi hold là lý do hợp lệ cho mọi trường hợp giữ vô hạn hoặc tự xóa để giải quyết mâu thuẫn chưa được xác định.
+If applicable requirements appear to conflict regarding retention or deletion, the system needs an escalation path to policy owners. Do not automatically treat holds as valid grounds for infinite retention in all cases or self-delete to resolve undetermined conflicts.
 
-## 8. Xóa hết hạn là một quy trình có thể kiểm chứng
+## 8. Expiration deletion is a verifiable process
 
-`expiresAt` thường chỉ là điều kiện đầu vào để xét xóa, không phải bằng chứng dữ liệu đã được xóa. Một bộ lọc làm sự kiện biến mất khỏi kết quả tìm kiếm cũng chưa chứng minh bản sao vật lý hoặc archive đã hết tồn tại.
+`expiresAt` is usually only an input condition for deletion eligibility, not proof data was deleted. A filter hiding events from search results also does not prove physical copies or archives ceased to exist.
 
-Một quy trình khái quát:
+A general workflow:
 
 ```text
-Tìm dữ liệu đến hạn theo chính sách
+Find data due per policy
                 |
                 v
-Kiểm tra phạm vi, phiên bản chính sách và hold hiện tại
+Check scope, policy version, and active holds
                 |
                 v
-Lập tác vụ xóa đúng các nơi lưu được quản lý
+Schedule deletion tasks across managed stores
                 |
                 v
-Thực hiện với kiểm soát đồng thời và xử lý lỗi
+Execute with concurrency control and error handling
                 |
                 v
-Xác nhận kết quả từng nơi lưu
+Confirm outcomes per storage location
                 |
                 v
-Ghi bằng chứng hoàn tất hoặc phần còn tồn đọng
+Record completion evidence or remaining backlog
 ```
 
-Mã giả cho bước xét điều kiện:
+Pseudocode for eligibility evaluation:
 
 ```text
 evaluateDeletionCandidate(candidate, trustedNow):
@@ -203,78 +203,78 @@ evaluateDeletionCandidate(candidate, trustedNow):
     )
 ```
 
-Đây là mã giả thiết kế, không phải lệnh xóa dữ liệu. Tạo tác vụ không có nghĩa xóa đã hoàn tất. Nơi thực hiện cần kiểm soát khả năng chính sách hoặc hold thay đổi giữa lúc lập kế hoạch và lúc xóa, theo cơ chế đồng thời của hệ thống.
+This is design pseudocode, not a data deletion command. Creating a task does not mean deletion completed. Executors must guard against policy or hold changes between planning and deletion using the system's concurrency mechanisms.
 
-Nếu một nơi lưu thất bại, trạng thái tổng không được ghi thành hoàn tất toàn bộ. Cần biết dữ liệu còn ở đâu, tác vụ nào cần thử lại và sự cố ảnh hưởng phạm vi nào.
+If one store fails, overall status must not be recorded as fully completed. Know where data remains, which tasks need retrying, and what scope the failure affects.
 
-Bằng chứng xóa có thể gồm policy/version, phạm vi, khoảng thời gian, định danh tác vụ, kết quả và thời điểm. Không cần sao chép lại toàn bộ sự kiện vừa xóa vào một log mới, vì điều đó tạo bản sao khác của chính dữ liệu cần kết thúc lưu giữ.
+Deletion evidence can include policy/version, scope, time range, task ID, outcome, and timestamp. Do not copy all deleted events into a new log, as that creates another replica of the very data whose retention was meant to end.
 
-## 9. Backup, bản xuất và khả năng tái xuất hiện dữ liệu
+## 9. Backups, exports, and data reappearance
 
-### 9.1. Backup có vòng đời riêng
+### 9.1. Backups have their own lifecycle
 
-Một kho backup bất biến có thể không hỗ trợ xóa ngay từng bản ghi. Thiết kế retention phải tính trước khả năng này, chu kỳ hết hạn backup, giới hạn truy cập và cách xử lý khi phục hồi. Không tuyên bố đã xóa mọi bản sao nếu backup vẫn còn giữ dữ liệu.
+An immutable backup store may not support immediate per-record deletion. Retention design must account for this upfront, including backup expiration cycles, access limits, and restoration handling. Do not claim all copies were deleted if backups still hold the data.
 
-Khi khôi phục backup, cần đối soát chính sách và trạng thái xóa/hold hiện tại trước khi đưa dữ liệu trở lại phục vụ. Nếu không, một bản khôi phục có thể làm dữ liệu đã hết hạn xuất hiện lại trong kho tìm kiếm hoặc được phát lại vào pipeline.
+When restoring backups, reconcile current deletion/hold policies and states before returning data to service. Otherwise, a restore can cause expired data to reappear in search stores or be replayed into pipelines.
 
-Nhật ký hoặc metadata phục vụ đối soát cần được thiết kế vừa đủ để ngăn tái xuất hiện ngoài chính sách, với vòng đời riêng. Không lưu nguyên nội dung nhạy cảm vô hạn dưới tên gọi “danh sách đã xóa”.
+Reconciliation logs or metadata must be designed just sufficiently to prevent out-of-policy reappearance, with their own lifecycle. Do not store raw sensitive contents indefinitely under the label "deleted list".
 
-### 9.2. File xuất cũng là dữ liệu audit
+### 9.2. Export files are also audit data
 
-File xuất phục vụ điều tra cần có chủ sở hữu, người nhận, phạm vi sử dụng và thời hạn. Việc chuyển sang máy cá nhân hoặc công cụ phân tích không làm mất nhu cầu quản lý quyền và xóa.
+Exports serving investigations need an owner, recipient, usage scope, and expiration. Moving files to personal machines or analytics tools does not remove the need for permission management and deletion.
 
-Một bộ bằng chứng điều tra có thể cần giữ lâu hơn log thông thường theo điều kiện đã xác định. Khi đó phải quản lý nó như một tập dữ liệu có mục đích và phạm vi riêng, không phải file tạm bị bỏ quên.
+An investigative evidence package may need longer retention than routine logs under defined conditions. Manage it as a dataset with a dedicated purpose and scope, not an abandoned temporary file.
 
-### 9.3. Mã hóa và xóa khóa
+### 9.3. Encryption and key destruction
 
-Trong một số thiết kế, việc xóa khóa có thể được sử dụng như một phần cơ chế làm dữ liệu không thể giải mã. Điều này chỉ có ý nghĩa nếu vòng đời và mọi bản sao khóa thực sự được kiểm soát.
+In some designs, deleting keys can serve as part of a mechanism rendering data undecryptable. This is only meaningful if lifecycles and all copies of keys are genuinely controlled.
 
-Không mặc định xóa một khóa dùng chung là cách xóa chọn lọc an toàn: nó có thể làm mất cả dữ liệu còn phải giữ. Cũng không coi thao tác khóa quyền đọc tạm thời tương đương việc xóa dữ liệu hoặc xóa khóa không thể phục hồi.
+Do not assume deleting a shared key is safe selective deletion: it can destroy data that still must be kept. Nor equate temporarily revoking read permissions with deleting data or irreversibly destroying keys.
 
-## 10. Dung lượng, chi phí và quyền riêng tư
+## 10. Capacity, cost, and privacy
 
-Một ước lượng thô về dung lượng chưa tính nén hoặc chỉ mục là:
-
-```text
-rawBytes = số sự kiện mỗi ngày × kích thước trung bình × số ngày
-```
-
-Ví dụ minh họa có 2.000.000 sự kiện/ngày, trung bình 800 byte/sự kiện:
+A rough capacity estimate excluding compression or indexes is:
 
 ```text
-Mỗi ngày: 2.000.000 × 800 = 1.600.000.000 byte, khoảng 1,6 GB thập phân
-30 ngày đầu: khoảng 48 GB dữ liệu thô
-150 ngày còn lại: khoảng 240 GB dữ liệu thô
-Tổng 180 ngày: khoảng 288 GB dữ liệu thô
+rawBytes = events per day × average size × number of days
 ```
 
-Đây không phải ước lượng chi phí cuối cùng. Cần tính thêm tăng trưởng, cao điểm, chỉ mục, bản sao, backup, metadata, nén, chi phí truy vấn và phục hồi archive. Một sự cố có thể làm tăng mạnh số sự kiện thất bại, nên trung bình thường ngày chưa đủ để thiết kế dung lượng.
+Illustrative example with 2,000,000 events/day at 800 bytes/event average:
 
-Giảm dữ liệu không cần thiết thường có ích hơn việc chỉ tăng dung lượng: không ghi token, loại bỏ payload dư thừa, giữ metadata có mục đích và phân quyền đúng phạm vi. Tuy nhiên, không lấy mẫu tùy ý những sự kiện cần đầy đủ để chứng minh chuỗi thay đổi đặc quyền hoặc kết quả kiểm soát.
+```text
+Per day: 2,000,000 × 800 = 1,600,000,000 bytes, ~1.6 decimal GB
+First 30 days: ~48 GB raw data
+Remaining 150 days: ~240 GB raw data
+180-day total: ~288 GB raw data
+```
 
-Ẩn bớt email hoặc thay user ID bằng một mã có thể giảm lộ trực tiếp, nhưng nếu vẫn có thể liên kết lại với người dùng thì dữ liệu chưa tự trở thành vô danh. Cần xét cả bảng ánh xạ, quyền truy vấn và khả năng liên kết qua nhiều nguồn.
+This is not a final cost estimate. Factor in growth, spikes, indexes, replicas, backups, metadata, compression, query costs, and archive restoration. An incident can sharply spike failed events, so daily averages alone are insufficient for capacity planning.
 
-## 11. Giám sát retention và kiểm chứng định kỳ
+Minimizing unnecessary data is usually more helpful than merely scaling storage: omit tokens, strip redundant payloads, keep purposeful metadata, and scope permissions properly. However, do not arbitrarily sample events required in full to prove privilege change chains or control outcomes.
 
-Các chỉ số hữu ích có thể gồm dữ liệu quá hạn chưa xử lý, tác vụ xóa thất bại, hold chưa được rà soát, độ trễ chuyển archive, lỗi khôi phục và các bản xuất chưa có chủ sở hữu rõ ràng.
+Partially hiding emails or replacing user IDs with codes reduces direct exposure, yet if still linkable back to users, data is not automatically anonymous. Consider mapping tables, query permissions, and cross-source linkability.
 
-Tác vụ retention cũng cần audit: ai đổi chính sách, phạm vi nào bị tác động, phiên bản nào được dùng và kết quả xóa đến đâu. Quyền sửa chính sách hoặc gỡ hold có thể ảnh hưởng trực tiếp đến bằng chứng điều tra, nên không nên rộng hơn nhu cầu công việc.
+## 11. Retention monitoring and periodic verification
 
-Các tình huống kiểm chứng quan trọng:
+Useful metrics include overdue unprocessed data, failed deletion tasks, unreviewed holds, archive transfer lag, restore failures, and exports lacking clear owners.
 
-| Tình huống | Điều cần xác nhận |
+Retention operations themselves need auditing: who changed policies, which scope was affected, which version was used, and deletion progress. Permissions to edit policies or release holds can directly impact investigative evidence, so they should not exceed job needs.
+
+Important verification scenarios:
+
+| Scenario | What must be confirmed |
 | --- | --- |
-| Sự kiện đến muộn hoặc timestamp nguồn sai | Không bị xử lý theo mốc chưa được tin cậy ngoài chính sách |
-| Cùng sự kiện được gửi lại | Không vô tình kéo dài retention mỗi lần retry |
-| Chuyển từ kho nhanh sang archive | Không khởi động lại thời hạn hoặc mất ngữ cảnh đọc |
-| Truy xuất một sự kiện schema cũ | Có thể tìm, đọc và kiểm tra theo thiết kế |
-| Hold có hiệu lực khi tác vụ xóa đang chờ | Điểm thực thi xử lý thay đổi theo cơ chế đồng thời đã xác định |
-| Kết thúc hold khi dữ liệu đã quá hạn | Áp dụng đúng quy tắc sau hold, không mặc định giữ lại vô hạn |
-| Kho chính đã xóa nhưng archive thất bại | Không báo hoàn tất toàn bộ, có khả năng theo dõi và thử lại |
-| Khôi phục từ backup cũ | Không tái đưa dữ liệu hết hạn vào phục vụ ngoài chính sách |
-| File xuất phục vụ điều tra | Có chủ sở hữu, quyền truy cập và vòng đời rõ ràng |
-| Khóa cần để đọc archive bị xoay vòng | Bằng chứng còn trong thời hạn vẫn đọc được theo cơ chế quản lý khóa |
-| Chính sách áp dụng khác nhau giữa tenant | Thực thi đúng phạm vi, không xóa hoặc giữ nhầm dữ liệu tenant khác |
-| Hệ thống lọc log khỏi giao diện | Không nhầm ẩn kết quả với xóa mọi nơi lưu |
+| Late-arriving events or wrong source timestamps | Not processed by untrusted milestones out of policy |
+| Same event redelivered | Does not accidentally extend retention on each retry |
+| Tier move from hot store to archive | Does not restart duration or lose reading context |
+| Retrieve an old-schema event | Can be found, read, and verified per design |
+| Hold becomes active while deletion task pending | Enforcement handles change per defined concurrency mechanism |
+| Hold ends when data is already past expiration | Applies post-hold rule accurately, does not default to infinite retention |
+| Primary store deleted while archive fails | Does not report full completion; trackable and retryable |
+| Restore from old backup | Does not reintroduce expired data into service out of policy |
+| Export file for investigation | Has clear owner, access permissions, and lifecycle |
+| Key needed to read archive rotated | Evidence still within period remains readable per key management |
+| Different policies apply across tenants | Enforced accurately by scope; no accidental deletion/retention of another tenant's data |
+| System filters logs from UI | Does not confuse hiding results with deleting across all stores |
 
-Audit retention đạt mục đích khi bằng chứng cần thiết còn truy xuất được trong đúng thời gian, được bảo vệ đúng phạm vi và được kết thúc lưu giữ theo một quy trình có thể chứng minh. Quản lý đầy đủ vòng đời này giúp IAM vừa hỗ trợ điều tra, vừa tránh tích lũy dữ liệu nhạy cảm không còn mục đích sử dụng.
+Audit retention fulfills its purpose when required evidence remains retrievable for the right duration, protected within the right scope, and disposed of through a provable process. Managing this full lifecycle enables IAM to both support investigations and avoid accumulating sensitive data without purpose.

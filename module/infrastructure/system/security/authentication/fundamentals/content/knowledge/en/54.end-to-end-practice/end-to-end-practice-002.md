@@ -1,468 +1,468 @@
-# Xác định identity và factor: mô hình hóa chủ thể và yếu tố xác thực trong một luồng end-to-end
+# Identifying Identity and Factors: Modeling Principals and Authentication Factors in an End-to-End Flow
 
-Một hệ thống xác thực an toàn bắt đầu bằng hai câu hỏi tưởng đơn giản: **ai đang yêu cầu truy cập, và bằng chứng nào cho thấy yêu cầu đó thực sự đến từ chủ thể ấy?** Câu hỏi thứ nhất xác định identity và principal. Câu hỏi thứ hai xác định authenticator và authentication factor. Nếu trộn lẫn các khái niệm này, hệ thống có thể nhận nhầm email là danh tính, coi địa chỉ IP là yếu tố xác thực, hoặc cho rằng hai bước nhập mã đều tạo thành MFA.
+A secure authentication system begins with two deceptively simple questions: **who is requesting access, and what proof shows that the request genuinely comes from that principal?** The first question identifies the identity and principal. The second question identifies the authenticator and authentication factor. Confusing these concepts can cause a system to mistake an email for an identity, treat an IP address as an authentication factor, or assume any two code-entry steps constitute MFA.
 
-Bài thực hành này hướng dẫn người học xây dựng mô hình identity và factor cho một luồng xác thực hoàn chỉnh. Người học sẽ xác định chủ thể, chọn định danh ổn định, phân loại authenticator, đánh giá tính độc lập của các yếu tố, gắn mức bảo đảm với hành động và thiết kế các bước đăng ký, đăng nhập, xác thực tăng cường, khôi phục và thu hồi.
+This practice guides learners through building an identity and factor model for a complete authentication flow. Learners will identify principals, choose stable identifiers, classify authenticators, evaluate factor independence, bind assurance levels to actions, and design enrollment, sign-in, step-up authentication, recovery, and revocation steps.
 
-Phạm vi thuộc module **SECURITY_AUTHENTICATION_FUNDAMENTALS**: tìm hiểu nguyên lý xác thực danh tính từ credential, mật khẩu, MFA, passkey và chứng chỉ đến token, phiên, liên kết danh tính và khôi phục tài khoản. Trọng tâm của bài là mô hình hóa identity và factor trước khi lựa chọn công nghệ hoặc viết luồng đăng nhập.
+The scope belongs to the **SECURITY_AUTHENTICATION_FUNDAMENTALS** module: studying identity authentication principles from credentials, passwords, MFA, passkeys, and certificates to tokens, sessions, identity federation, and account recovery. The focus of this lesson is modeling identity and factors before selecting technologies or writing login flows.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài thực hành, người học có thể:
+After this practice, learners can:
 
-- Phân biệt thực thể ngoài đời, digital identity, account, identifier, principal, subject, credential, authenticator và factor.
-- Xác định loại principal cần xác thực: người dùng, quản trị viên, workload hoặc danh tính liên kết.
-- Chọn định danh nội bộ ổn định và liên kết danh tính bên ngoài theo issuer và subject.
-- Phân loại bằng chứng theo knowledge, possession và inherence; nhận biết tín hiệu ngữ cảnh không phải factor.
-- Đánh giá một hoặc nhiều authenticator có thực sự tạo thành MFA hay không.
-- So sánh khả năng chống phishing, replay và chiếm đoạt của password, OTP, push, passkey và chứng chỉ.
-- Xác định mức bảo đảm phù hợp với từng hành động và rủi ro.
-- Mô hình hóa đăng ký, xác thực, step-up, recovery và thu hồi authenticator.
-- Tạo được bảng quyết định, sơ đồ luồng, mô hình dữ liệu và bộ kiểm thử cho một hệ thống xác thực.
+- Distinguish a real-world entity, digital identity, account, identifier, principal, subject, credential, authenticator, and factor.
+- Identify the types of principals to authenticate: human users, administrators, workloads, or federated identities.
+- Choose a stable internal identifier and link external identities by issuer and subject.
+- Classify proof into knowledge, possession, and inherence; recognize contextual signals that are not factors.
+- Evaluate whether one or more authenticators genuinely form MFA.
+- Compare resistance to phishing, replay, and compromise across passwords, OTP, push, passkeys, and certificates.
+- Determine appropriate assurance levels for each action and risk.
+- Model enrollment, authentication, step-up, recovery, and revocation of authenticators.
+- Produce decision tables, flow diagrams, data models, and test suites for an authentication system.
 
-## 1. Bài toán thực hành
+## 1. Practice Problem
 
-Hãy hình dung một cổng học tập trực tuyến có người học, giảng viên và nhân viên vận hành. Người dùng có thể đăng nhập bằng tài khoản nội bộ hoặc tài khoản từ một identity provider đã được tổ chức chấp nhận. Hệ thống hỗ trợ mật khẩu, passkey và một phương thức MFA dự phòng. Một số thao tác nhạy cảm yêu cầu xác thực lại gần đây.
+Imagine an online learning portal with learners, instructors, and operations staff. Users can sign in with an internal account or an account from an organization-approved identity provider. The system supports passwords, passkeys, and a fallback MFA method. Some sensitive operations require recent re-authentication.
 
-Các hành động chính:
+Key actions:
 
-| Hành động | Ví dụ | Điều hệ thống cần xác minh |
+| Action | Example | What the System Needs to Verify |
 |---|---|---|
-| Truy cập thông thường | Xem trang học tập, xem lịch học | Chủ thể có account hợp lệ và đã xác thực |
-| Thay đổi thông tin | Đổi email, số điện thoại khôi phục | Đúng chủ tài khoản; phiên đủ mới và có thể cần step-up |
-| Quản lý credential | Thêm hoặc xóa passkey, đổi mật khẩu, đăng ký MFA | Người thực hiện kiểm soát tài khoản bằng bằng chứng hiện có |
-| Truy cập dữ liệu nhạy cảm | Tải bảng điểm, xuất dữ liệu cá nhân | Principal được phép và mức xác thực đáp ứng policy |
-| Quản trị | Thay đổi quyền, quản lý người dùng | Danh tính quản trị được xác minh với mức bảo đảm cao |
-| Tích hợp hệ thống | Một workload gọi API đồng bộ dữ liệu | Danh tính workload và quyền của workload được xác minh |
+| Normal access | View learning pages, view schedule | The principal has a valid, authenticated account |
+| Profile changes | Change email, recovery phone number | Legitimate account owner; session is fresh enough and may need step-up |
+| Credential management | Add or remove passkey, change password, enroll MFA | The actor controls the account via existing proof |
+| Sensitive data access | Download transcripts, export personal data | Principal is authorized and authentication level meets policy |
+| Administration | Change permissions, manage users | Administrative identity verified at high assurance |
+| System integration | A workload calls a data-sync API | Workload identity and workload permissions are verified |
 
-Bài toán không yêu cầu chọn ngay một nhà cung cấp xác thực. Trước tiên hãy trả lời:
+The problem does not ask you to immediately pick an authentication vendor. First, answer:
 
-1. Có những loại chủ thể nào?
-2. Mỗi chủ thể được nhận diện bằng identifier nào?
-3. Hệ thống dựa vào authenticator nào để xác minh chủ thể?
-4. Những yếu tố đó thuộc loại nào và có độc lập không?
-5. Hành động nào yêu cầu mức bảo đảm cao hơn?
-6. Khi credential bị mất hoặc bị chiếm đoạt, hệ thống khôi phục và thu hồi ra sao?
+1. What types of principals exist?
+2. Which identifier represents each principal?
+3. Which authenticators does the system rely on to verify the principal?
+4. Which categories do those factors belong to, and are they independent?
+5. Which actions require higher assurance?
+6. When a credential is lost or compromised, how does the system recover and revoke it?
 
-## 2. Phân biệt identity, account và credential
+## 2. Distinguishing Identity, Account, and Credential
 
-Các thuật ngữ liên quan chặt chẽ nhưng không thể dùng thay thế cho nhau.
+These terms are closely related but cannot be used interchangeably.
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| Thực thể (entity) | Người, tổ chức, thiết bị hoặc workload tồn tại trong phạm vi nghiệp vụ | Một học viên hoặc dịch vụ đồng bộ |
-| Digital identity | Tập hợp thuộc tính và quan hệ mà hệ thống dùng để biểu diễn một thực thể | Hồ sơ người học có mã nội bộ và trạng thái |
-| Account | Bản ghi và tập quyền của thực thể trong một dịch vụ cụ thể | Tài khoản trên cổng học tập |
-| Identifier | Giá trị dùng để tìm hoặc tham chiếu một identity/account | Email, username, mã nhân viên, subject ID |
-| Principal | Thực thể đã được hệ thống đưa vào ngữ cảnh bảo mật để đánh giá quyền | Người dùng sau khi xác thực thành công |
-| Subject | Định danh principal trong token hoặc quyết định truy cập | Claim subject nội bộ |
-| Credential | Bí mật hoặc bằng chứng được dùng trong một cơ chế xác thực | Password verifier, private key, TOTP secret |
-| Authenticator | Thiết bị, ứng dụng hoặc cơ chế tạo bằng chứng xác thực | Passkey trên điện thoại, security key, ứng dụng TOTP |
-| Authentication factor | Nhóm thuộc tính/bằng chứng mà người xác thực dựa vào | Knowledge, possession, inherence |
-| Claim | Phát biểu về principal được truyền hoặc suy ra | Email đã xác minh, nhóm, vai trò, thời điểm xác thực |
-| Session | Trạng thái tương tác được duy trì sau khi xác thực | Phiên trình duyệt có session cookie |
+| Entity | A person, organization, device, or workload existing within the business scope | A student or a sync service |
+| Digital identity | Set of attributes and relationships the system uses to represent an entity | Learner profile with internal ID and status |
+| Account | An entity's record and permission set within a specific service | Account on the learning portal |
+| Identifier | Value used to look up or reference an identity/account | Email, username, employee ID, subject ID |
+| Principal | Entity brought into a security context by the system to evaluate access | User after successful authentication |
+| Subject | Principal identifier in a token or access decision | Internal subject claim |
+| Credential | Secret or proof used in an authentication mechanism | Password verifier, private key, TOTP secret |
+| Authenticator | Device, application, or mechanism producing authentication proof | Passkey on phone, security key, TOTP app |
+| Authentication factor | Category of attribute/proof the verifier relies upon | Knowledge, possession, inherence |
+| Claim | Assertion about a principal transmitted or derived | Verified email, group, role, authentication time |
+| Session | Interactive state maintained after authentication | Browser session with a session cookie |
 
-### 2.1. Email không phải identity
+### 2.1. Email Is Not an Identity
 
-Email thường là identifier hoặc thuộc tính liên hệ. Nó có thể thay đổi, được chuyển tiếp, bị thu hồi, được tái cấp cho người khác hoặc chưa được xác minh. Hai hệ thống cũng có thể dùng cùng một email cho hai account khác nhau.
+Email is usually an identifier or contact attribute. It can change, be forwarded, revoked, reassigned to someone else, or remain unverified. Two systems can also use the same email for two different accounts.
 
-Vì vậy:
+Therefore:
 
-- Không dùng email làm khóa chính bất biến cho identity.
-- Không tự động hợp nhất hai account chỉ vì email giống nhau.
-- Phân biệt email người dùng khai báo với email đã được xác minh.
-- Khi email thay đổi, cập nhật thuộc tính/identifier theo quy trình có kiểm soát.
-- Ghi nhận nguồn và thời điểm xác minh thuộc tính nếu policy cần.
+- Do not use email as an immutable primary key for identity.
+- Do not automatically merge two accounts solely because their emails match.
+- Distinguish user-declared email from verified email.
+- When an email changes, update the attribute/identifier through a controlled process.
+- Record the source and verification timestamp of attributes if policy requires.
 
-Một người có thể có nhiều email hoặc đổi email theo thời gian nhưng vẫn là cùng một identity nội bộ. Ngược lại, một email có thể được tái sử dụng sau khi chủ cũ rời tổ chức.
+A person may have multiple emails or change emails over time while remaining the same internal identity. Conversely, an email address can be recycled after a previous owner leaves an organization.
 
-### 2.2. Chọn subject nội bộ ổn định
+### 2.2. Choosing a Stable Internal Subject
 
-Hệ thống nên cấp một mã định danh nội bộ ổn định, không mang ý nghĩa nghiệp vụ dễ thay đổi. Ví dụ minh họa:
+The system should issue a stable internal identifier without mutable business meaning. Illustrative example:
 
 ~~~text
 principal_id = usr_01J8M7K4...
 ~~~
 
-Mã này dùng để liên kết account, credential, session, audit event và quyền. Không nên đưa email hoặc username có thể thay đổi vào mọi quan hệ dữ liệu như thể chúng là định danh vĩnh viễn.
+This identifier links accounts, credentials, sessions, audit events, and permissions. Do not embed mutable emails or usernames into every data relationship as if they were permanent identifiers.
 
-Đối với workload, dùng subject riêng cho workload hoặc service account, không giả làm người dùng. Một service có thể có nhiều deployment identity tùy môi trường và quyền cần thiết.
+For workloads, use dedicated workload or service account subjects rather than impersonating humans. A service may have multiple deployment identities depending on the environment and required permissions.
 
-### 2.3. Xác thực khác với phân quyền
+### 2.3. Authentication Differs from Authorization
 
-Xác thực (authentication) trả lời: “Bằng chứng có đủ để tin rằng principal là chủ thể được khai báo không?”
+Authentication answers: “Is the proof sufficient to trust that the principal is the claimed subject?”
 
-Phân quyền (authorization) trả lời: “Principal này được phép thực hiện hành động nào trên tài nguyên nào?”
+Authorization answers: “Which actions on which resources is this principal permitted to perform?”
 
-Đăng nhập thành công không có nghĩa người dùng được phép xem bảng điểm của mọi người. Tương tự, việc token chứa một claim role không thay thế việc kiểm tra quyền trên từng tài nguyên. Identity và factor cung cấp ngữ cảnh cho quyết định truy cập; authorization policy vẫn phải được đánh giá riêng.
+A successful login does not mean the user is allowed to view everyone's transcripts. Similarly, a token containing a role claim does not replace per-resource permission checks. Identity and factors provide context for access decisions; authorization policy must still be evaluated separately.
 
-## 3. Xác định loại principal
+## 3. Identifying Principal Types
 
-Trước khi chọn factor, hãy xác định ai hoặc cái gì đang truy cập.
+Before choosing factors, determine who or what is accessing the system.
 
-| Principal | Ví dụ | Cơ chế nhận diện thường gặp | Điều cần chú ý |
+| Principal | Example | Common Recognition Mechanism | What to Watch |
 |---|---|---|---|
-| Người dùng cuối | Học viên, giảng viên | Account nội bộ, passkey, password, MFA hoặc federation | Cần trải nghiệm recovery và bảo vệ chống phishing |
-| Quản trị viên | Nhân viên vận hành | Identity workforce, passkey/security key, MFA mạnh | Quyền cao, cần step-up và audit rõ |
-| Workload | Dịch vụ đồng bộ, job nền | Workload identity, certificate, managed identity hoặc key ngắn hạn | Không dùng password cá nhân; quản lý vòng đời machine credential |
-| Client ứng dụng | Web app, mobile app, CLI | Client ID và cơ chế client authentication thích hợp | Client ID tự nó không chứng minh danh tính hoặc quyền |
-| Identity liên kết | Người dùng được xác thực bởi IdP ngoài | Issuer và subject của IdP, ánh xạ sang principal nội bộ | Phải xác minh token/assertion và quy tắc liên kết |
-| Principal được ủy quyền | Ứng dụng hành động thay mặt người dùng | Token có actor/delegation context | Phải phân biệt người dùng gốc và ứng dụng đang hành động |
+| End user | Learner, instructor | Internal account, passkey, password, MFA, or federation | Needs recovery experience and phishing protection |
+| Administrator | Operations staff | Workforce identity, passkey/security key, strong MFA | High privilege; needs step-up and clear audit |
+| Workload | Sync service, background job | Workload identity, certificate, managed identity, or short-lived key | No personal passwords; manage machine credential lifecycle |
+| Application client | Web app, mobile app, CLI | Client ID and appropriate client authentication mechanism | Client ID alone proves neither identity nor permissions |
+| Federated identity | User authenticated by external IdP | IdP issuer and subject mapped to internal principal | Must verify tokens/assertions and linking rules |
+| Delegated principal | App acting on behalf of a user | Token with actor/delegation context | Must distinguish originating user and acting app |
 
-### 3.1. Người dùng và workload không dùng chung mô hình credential
+### 3.1. Users and Workloads Do Not Share Credential Models
 
-Người dùng có thể dùng password, passkey, OTP hoặc chứng chỉ người dùng. Workload thường dùng certificate, managed identity, workload federation hoặc credential ngắn hạn.
+Users may use passwords, passkeys, OTPs, or user certificates. Workloads typically use certificates, managed identities, workload federation, or short-lived credentials.
 
-Không nên:
+Do not:
 
-- Nhúng mật khẩu của nhân viên vào cron job.
-- Dùng chung một API key cho nhiều dịch vụ.
-- Cấp cho workload quyền tương đương tài khoản quản trị cá nhân.
-- Dùng email người vận hành làm subject của một service account.
-- Để token của người dùng được tái sử dụng làm danh tính máy mà không có delegation policy.
+- Embed an employee's password in a cron job.
+- Share a single API key across multiple services.
+- Grant a workload permissions equivalent to a personal admin account.
+- Use an operator's email as the subject of a service account.
+- Allow a user's token to be reused as a machine identity without a delegation policy.
 
-Với workload, câu hỏi chính là workload nào, chạy ở đâu, được phát hành credential bởi trust domain nào và được phép gọi API nào.
+For workloads, the key questions are which workload it is, where it runs, which trust domain issued its credential, and which APIs it is allowed to call.
 
-## 4. Liên kết identity từ nhiều nguồn
+## 4. Linking Identities from Multiple Sources
 
-Một người dùng có thể đăng nhập bằng tài khoản nội bộ hôm nay và tài khoản federation ngày mai. Hệ thống cần liên kết hai phương thức với cùng principal mà không tạo cơ hội chiếm tài khoản.
+A user might sign in with an internal account today and a federated account tomorrow. The system must link both methods to the same principal without creating account takeover opportunities.
 
-### 4.1. Dùng issuer và subject cho external identity
+### 4.1. Using Issuer and Subject for External Identities
 
-Trong OIDC, cặp issuer và subject xác định một danh tính trong phạm vi issuer:
+In OIDC, the pair of issuer and subject identifies a single identity within that issuer's scope:
 
 ~~~text
 external_identity_key = (issuer, subject)
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~text
 issuer  = https://idp.example.edu
 subject = 00u8abc123
 ~~~
 
-Một subject chỉ có ý nghĩa trong trust domain của issuer đó. Không giả định subject của hai issuer khác nhau là cùng một người dù chuỗi giống nhau.
+A subject is meaningful only within the trust domain of that issuer. Never assume subjects from two different issuers are the same person even if the strings match.
 
-Đối với SAML, cần dùng định danh NameID hoặc subject theo quy tắc của federation agreement và xét phạm vi/độ bền của định danh được phát hành. Không lấy một thuộc tính hiển thị bất kỳ làm khóa liên kết nếu hợp đồng federation không bảo đảm tính duy nhất và ổn định.
+For SAML, use the NameID or subject identifier per the federation agreement and consider the scope/persistence of the issued identifier. Do not pick an arbitrary display attribute as a linking key if the federation contract does not guarantee uniqueness and stability.
 
-### 4.2. Vì sao không tự động liên kết chỉ bằng email?
+### 4.2. Why Not Auto-Link by Email Alone?
 
-Giả sử account nội bộ có email learner@example.edu. Một IdP bên ngoài gửi assertion có cùng email. Nếu hệ thống tự động liên kết chỉ theo email, một lỗi xác minh email, domain tái cấp hoặc cấu hình IdP có thể cho phép account ngoài chiếm account nội bộ.
+Suppose an internal account has email `learner@example.edu`. An external IdP sends an assertion with the same email. If the system auto-links solely by email, an email verification flaw, domain reassignment, or IdP misconfiguration could allow an external account to take over the internal account.
 
-Quy trình liên kết an toàn nên:
+A safe linking workflow should:
 
-1. Người dùng đã đăng nhập vào account đích bằng một authenticator hiện có.
-2. Người dùng chủ động chọn liên kết một IdP hoặc account khác.
-3. Hệ thống chuyển đến IdP chính thức và xác minh response.
-4. Hệ thống kiểm tra issuer, audience, chữ ký, thời hạn, state/nonce và các điều kiện federation.
-5. Hệ thống xác nhận identity ngoài chưa bị liên kết với principal khác theo policy.
-6. Hệ thống ghi liên kết và phát thông báo.
-7. Người dùng có thể xem và thu hồi liên kết trong trang quản lý account.
+1. Require the user to already be signed into the target account using an existing authenticator.
+2. Have the user explicitly initiate linking another IdP or account.
+3. Redirect to the official IdP and verify the response.
+4. Validate issuer, audience, signature, expiry, state/nonce, and federation conditions.
+5. Confirm the external identity is not already linked to another principal per policy.
+6. Record the link and send a notification.
+7. Allow the user to view and revoke links in account management.
 
-Nếu cần quy trình hỗ trợ liên kết khi người dùng không còn authenticator cũ, phải dùng quy trình recovery/identity proofing có assurance tương ứng. Không biến email trùng thành bằng chứng đủ.
+If linking must be supported when the user no longer has an old authenticator, use a recovery/identity-proofing process with commensurate assurance. Never treat a matching email as sufficient proof.
 
-### 4.3. Thuộc tính identity cần có nguồn gốc
+### 4.3. Identity Attributes Need Provenance
 
-Với mỗi claim hoặc thuộc tính, hãy ghi:
+For every claim or attribute, record:
 
-- Ai phát hành?
-- Đã xác minh bằng cách nào?
-- Có thể thay đổi không?
-- Có hết hạn hoặc cần xác minh lại không?
-- Dùng cho đăng nhập, liên hệ, phân quyền hay chỉ hiển thị?
-- Có được phép ghi đè thuộc tính nội bộ không?
+- Who issued it?
+- How was it verified?
+- Can it change?
+- Does it expire or require re-verification?
+- Is it used for sign-in, contact, authorization, or display only?
+- Is it permitted to overwrite internal attributes?
 
-Ví dụ, email do IdP gửi có thể chỉ là thuộc tính liên hệ. Role quản trị phải đến từ nguồn phân quyền được tin cậy, không tự động lấy từ một claim không nằm trong hợp đồng federation.
+For example, an email sent by an IdP might only be a contact attribute. Administrative roles must come from a trusted authorization source, not automatically from an uncontracted claim.
 
-## 5. Nhận diện các loại authentication factor
+## 5. Recognizing Authentication Factor Categories
 
-Mô hình phổ biến chia yếu tố xác thực thành ba nhóm:
+A common model divides authentication factors into three categories:
 
-| Nhóm factor | Câu hỏi | Ví dụ |
+| Factor Category | Question | Example |
 |---|---|---|
-| Knowledge — điều người dùng biết | Chủ thể biết bí mật nào? | Password, PIN, passphrase |
-| Possession — thứ người dùng sở hữu/kiểm soát | Chủ thể kiểm soát thiết bị hoặc khóa nào? | Security key, private key, authenticator tạo OTP |
-| Inherence — đặc điểm sinh trắc học | Chủ thể có đặc điểm sinh học nào? | Vân tay, khuôn mặt, giọng nói trong cơ chế xác minh phù hợp |
+| Knowledge — something the user knows | What secret does the principal know? | Password, PIN, passphrase |
+| Possession — something the user owns/controls | Which device or key does the principal control? | Security key, private key, OTP-generating authenticator |
+| Inherence — biometric characteristic | Which biological trait does the principal have? | Fingerprint, face, voice in a suitable verification mechanism |
 
-Cách phân loại cần xem xét cơ chế thực tế, không chỉ tên sản phẩm. Một điện thoại có thể chứa passkey và yêu cầu PIN hoặc sinh trắc học để mở khóa. Trong trường hợp này, authenticator có thể kết hợp possession với user verification tại thiết bị.
+Classification must inspect the actual mechanism, not just the product name. A phone may hold a passkey and require a PIN or biometric to unlock. In that case, the authenticator can combine possession with user verification on the device.
 
-### 5.1. Knowledge factor
+### 5.1. Knowledge Factors
 
-Knowledge factor là bí mật người dùng phải nhớ hoặc biết:
+Knowledge factors are secrets the user must remember or know:
 
 - Password.
 - Passphrase.
-- PIN được dùng để xác minh ở một hệ thống cụ thể.
-- Một số shared secret được dùng trong quy trình xác thực.
+- PIN used to verify against a specific system.
+- Certain shared secrets used in authentication procedures.
 
-Điểm mạnh là dễ triển khai và không đòi hỏi thiết bị đặc biệt. Điểm yếu là có thể bị phishing, đoán, tái sử dụng, keylogging hoặc rò rỉ qua dữ liệu khác.
+Strengths are ease of deployment and no special hardware required. Weaknesses include phishing, guessing, reuse, keylogging, or leaks via other breaches.
 
-Câu hỏi bảo mật như tên trường học, ngày sinh hoặc tên thú cưng thường có entropy thấp, dễ tìm trên mạng xã hội và khó thay đổi. Không nên dùng chúng làm yếu tố xác thực độc lập cho tài khoản quan trọng.
+Security questions like school name, birth date, or pet name typically have low entropy, are easily found on social media, and are hard to rotate. They should not be used as standalone authentication factors for important accounts.
 
-### 5.2. Possession factor
+### 5.2. Possession Factors
 
-Possession factor dựa trên việc kiểm soát một thiết bị, khóa hoặc vật mang credential:
+Possession factors rely on controlling a device, key, or credential carrier:
 
-- Security key FIDO2.
-- Private key trong authenticator.
-- Ứng dụng tạo TOTP bằng shared secret.
-- Smart card hoặc certificate token.
-- Điện thoại nhận OTP qua SMS, với mức bảo đảm thấp hơn và phụ thuộc mạng di động.
+- FIDO2 security key.
+- Private key inside an authenticator.
+- App generating TOTP using a shared secret.
+- Smart card or certificate token.
+- Phone receiving OTP via SMS, with lower assurance and reliance on mobile networks.
 
-Sự hiện diện của một thiết bị trong hồ sơ account chưa đủ chứng minh người dùng đang kiểm soát thiết bị đó ở thời điểm đăng nhập. Hệ thống cần challenge-response hoặc một cơ chế xác minh possession khác, có ràng buộc với giao dịch và chống replay.
+Merely having a device listed in an account profile does not prove the user controls that device at sign-in time. The system needs challenge-response or another possession verification mechanism bound to the transaction with replay protection.
 
-### 5.3. Inherence factor
+### 5.3. Inherence Factors
 
-Inherence factor dùng đặc điểm sinh học như vân tay hoặc khuôn mặt. Trong các nền tảng passkey, sinh trắc học thường được dùng cục bộ để mở khóa authenticator hoặc xác minh user verification.
+Inherence factors use biological traits such as fingerprint or face. On passkey platforms, biometrics are typically used locally to unlock the authenticator or perform user verification.
 
-Cần phân biệt:
+Distinguish clearly:
 
-- Website nhận được kết quả xác minh từ authenticator theo giao thức.
-- Website thường không nhận và không cần lưu ảnh vân tay/khuôn mặt thô.
-- Sinh trắc học có thể không thay đổi được như password nếu bị lộ.
-- Cảm biến và quy trình kiểm tra sinh trắc học có giới hạn, false accept và false reject.
-- Sinh trắc học không tự động chống phishing nếu không gắn với giao thức xác thực ràng buộc origin.
+- The website receives a verification result from the authenticator per the protocol.
+- The website typically does not receive and need not store raw fingerprint/facial images.
+- Biometrics may not be changeable like passwords if compromised.
+- Biometric sensors and matching processes have limits, false accepts, and false rejects.
+- Biometrics do not automatically resist phishing unless coupled to an origin-bound authentication protocol.
 
-Không gọi mọi thao tác Face ID hoặc fingerprint là một MFA độc lập ở phía server. Nếu sinh trắc học chỉ mở khóa private key trên thiết bị, hãy mô tả đúng vai trò local user verification của authenticator.
+Do not call every Face ID or fingerprint prompt an independent server-side MFA factor. If biometrics only unlock a private key on the device, accurately describe its role as local user verification of the authenticator.
 
-### 5.4. Những tín hiệu không phải factor
+### 5.4. Signals That Are Not Factors
 
-| Tín hiệu | Vai trò đúng | Vì sao không tự là factor |
+| Signal | Proper Role | Why Not a Factor on Its Own |
 |---|---|---|
-| Địa chỉ IP | Context/risk signal | Có thể thay đổi, dùng chung qua NAT/VPN hoặc bị giả mạo ở một số lớp |
-| Vị trí địa lý | Context/risk signal | Không chứng minh chủ thể kiểm soát một bí mật hoặc authenticator |
-| User-agent/browser | Context/risk signal | Có thể giả mạo hoặc giống nhau giữa nhiều người |
-| Device fingerprint | Tín hiệu nhận diện/rủi ro | Không phải bằng chứng possession đủ mạnh; có thể biến đổi và xâm phạm riêng tư |
-| Email address | Identifier/thuộc tính liên hệ | Biết địa chỉ không chứng minh kiểm soát mailbox |
-| Số điện thoại | Identifier/kênh liên hệ | Biết số không chứng minh kiểm soát SIM hoặc thiết bị |
-| CAPTCHA | Chống lạm dụng tự động | Không chứng minh danh tính người dùng |
-| Cookie phiên | Session bearer credential | Đại diện trạng thái phiên; bị đánh cắp có thể bị replay |
+| IP address | Context/risk signal | Can change, be shared via NAT/VPN, or be spoofed at some layers |
+| Geographic location | Context/risk signal | Does not prove the principal controls a secret or authenticator |
+| User-agent/browser | Context/risk signal | Easily spoofed or identical across many people |
+| Device fingerprint | Recognition/risk signal | Not strong proof of possession; mutable and privacy-invasive |
+| Email address | Identifier/contact attribute | Knowing an address does not prove mailbox control |
+| Phone number | Identifier/contact channel | Knowing a number does not prove SIM or device control |
+| CAPTCHA | Anti-automation control | Does not prove user identity |
+| Session cookie | Session bearer credential | Represents session state; if stolen, can be replayed |
 
-Context có thể làm policy yêu cầu step-up hoặc từ chối truy cập. Nhưng không nên cộng IP, browser và vị trí thành “ba yếu tố MFA”.
+Context can trigger policy to require step-up or deny access. Never add IP, browser, and location together as “three MFA factors.”
 
-## 6. Authenticator không đồng nghĩa với factor
+## 6. An Authenticator Is Not the Same as a Factor
 
-Authenticator là thiết bị hoặc cơ chế tạo ra bằng chứng. Một authenticator có thể sử dụng một hoặc nhiều factor.
+An authenticator is the device or mechanism that produces proof. One authenticator may use one or more factors.
 
-| Authenticator | Factor hoặc thuộc tính thường liên quan | Lưu ý |
+| Authenticator | Associated Factor or Attribute | Notes |
 |---|---|---|
-| Password | Knowledge | Bí mật được xác minh từ verifier phía server |
-| TOTP app | Possession | Ứng dụng giữ seed; mã có thời hạn nhưng có thể bị phishing/relay |
-| SMS OTP | Possession theo kiểm soát số điện thoại/SIM | Có rủi ro SIM swap, chuyển tiếp, SS7 và phishing |
-| FIDO2 security key | Possession; có thể có user verification | Chữ ký được ràng buộc với RP ID/origin và challenge |
-| Passkey trên điện thoại | Possession; có thể kết hợp local PIN/biometric UV | Có thể đồng bộ hoặc gắn thiết bị tùy loại credential |
-| Smart card + PIN | Possession + knowledge | PIN mở khóa private key; mức bảo đảm phụ thuộc triển khai |
-| Client certificate + private key | Possession | Cần xác minh chain, purpose, subject mapping và trạng thái chứng chỉ |
-| Biometric unlock của passkey | Inherence tại thiết bị kết hợp authenticator possession | Server nhận assertion, không nhất thiết nhận dữ liệu sinh trắc học |
+| Password | Knowledge | Secret verified against a server-side verifier |
+| TOTP app | Possession | App holds seed; time-limited code, but vulnerable to phishing/relay |
+| SMS OTP | Possession via phone number/SIM control | Risks of SIM swap, forwarding, SS7, and phishing |
+| FIDO2 security key | Possession; may have user verification | Signature bound to RP ID/origin and challenge |
+| Passkey on phone | Possession; may combine local PIN/biometric UV | May sync or be device-bound depending on credential type |
+| Smart card + PIN | Possession + knowledge | PIN unlocks private key; assurance depends on implementation |
+| Client certificate + private key | Possession | Requires verifying chain, purpose, subject mapping, and certificate status |
+| Biometric unlock of passkey | Device-local inherence combined with authenticator possession | Server receives assertion, not necessarily biometric data |
 
-Không đếm số màn hình, số lần nhấn nút hoặc số mã nhập vào để xác định số factor. Hãy xác định loại bằng chứng độc lập mà mỗi bước thực sự yêu cầu.
+Do not count screens, button taps, or entered codes to determine factor count. Identify the independent proof categories each step genuinely requires.
 
-## 7. Khi nào một luồng thực sự là MFA?
+## 7. When Is a Flow Truly MFA?
 
-MFA (multi-factor authentication) yêu cầu ít nhất hai yếu tố thuộc các nhóm khác nhau, được dùng để xác minh cùng một phiên hoặc giao dịch theo một policy có ý nghĩa.
+MFA (multi-factor authentication) requires at least two factors from distinct categories used to verify the same session or transaction under a meaningful policy.
 
-Ví dụ:
+Examples:
 
-| Luồng | Có phải MFA? | Giải thích |
+| Flow | Is It MFA? | Explanation |
 |---|---|---|
-| Password + PIN dùng cùng kho password | Không mặc định | Cả hai có thể đều là knowledge |
-| Password + TOTP app | Có, nếu TOTP authenticator được kiểm soát độc lập | Knowledge kết hợp possession |
-| Password + SMS OTP | Thường được xem là hai nhóm, nhưng possession qua SMS có rủi ro cao | Cần đánh giá SIM swap, phishing và recovery |
-| Password + security key | Có | Knowledge + possession |
-| Passkey yêu cầu user verification trên authenticator | Có thể đáp ứng nhiều thuộc tính trong một ceremony | Cần đánh giá cách authenticator thực hiện UV và policy assurance |
-| Hai mã OTP gửi qua hai kênh | Không tự động là MFA | Cả hai thường là possession qua kênh; phải xem có factor độc lập thực sự không |
-| Password + địa chỉ IP quen thuộc | Không | IP là context, không phải factor |
-| Password + CAPTCHA | Không | CAPTCHA là anti-automation control |
-| Security key + cùng security key được mở bằng PIN | Có thể là possession + knowledge trong một authenticator | Cần dựa trên đặc tính và chứng nhận của authenticator |
-| Password + câu hỏi bí mật | Không nên coi là MFA mạnh | Cả hai đều là knowledge và câu hỏi thường yếu |
+| Password + PIN using the same password store | Not by default | Both may be knowledge |
+| Password + TOTP app | Yes, if TOTP authenticator is independently controlled | Knowledge combined with possession |
+| Password + SMS OTP | Usually treated as two categories, but SMS possession carries high risk | Must evaluate SIM swap, phishing, and recovery |
+| Password + security key | Yes | Knowledge + possession |
+| Passkey requiring user verification on authenticator | May satisfy multiple attributes in one ceremony | Must evaluate how the authenticator enforces UV and policy assurance |
+| Two OTP codes sent over two channels | Not automatically MFA | Both are usually channel-based possession; check for genuine independent factors |
+| Password + familiar IP address | No | IP is context, not a factor |
+| Password + CAPTCHA | No | CAPTCHA is an anti-automation control |
+| Security key + same security key unlocked by PIN | May be possession + knowledge within one authenticator | Must rely on authenticator properties and attestation/assurance |
+| Password + secret question | Should not be considered strong MFA | Both are knowledge and questions are usually weak |
 
-### 7.1. Factor independence
+### 7.1. Factor Independence
 
-Hai yếu tố cần có tính độc lập đủ để việc mất một yếu tố không tự động làm lộ yếu tố còn lại.
+Two factors must be sufficiently independent that losing one does not automatically expose the other.
 
-Hãy hỏi:
+Ask:
 
-- Hai yếu tố có được lưu trong cùng một nơi không?
-- Kẻ tấn công kiểm soát một thiết bị có thể lấy cả hai không?
-- Cùng một phishing page có thể lấy cả hai bằng chứng không?
-- Một quy trình recovery yếu có thể bỏ qua cả hai không?
-- Có cùng một khóa hoặc cùng một kênh bảo vệ cho cả hai không?
-- Một thao tác mở khóa có làm lộ cả password và OTP không?
+- Are both factors stored in the same place?
+- Can an attacker controlling one device obtain both?
+- Can the same phishing page capture both proofs?
+- Can a weak recovery workflow bypass both?
+- Do both rely on the same key or the same protection channel?
+- Does a single unlock operation expose both password and OTP?
 
-Ví dụ, password và TOTP trên cùng điện thoại có thể tiện lợi nhưng rủi ro phụ thuộc vào cách ứng dụng lưu secret và bảo vệ thiết bị. Việc chúng nằm trên một thiết bị không tự động phủ nhận MFA, nhưng phải phân tích sự độc lập và khả năng chiếm đoạt chung.
+For example, password and TOTP on the same phone may be convenient, but risk depends on how the app stores secrets and protects the device. Co-location on one device does not automatically negate MFA, yet independence and shared compromise must be analyzed.
 
-### 7.2. MFA không đồng nghĩa phishing-resistant
+### 7.2. MFA Does Not Equal Phishing-Resistant
 
-MFA có thể giảm rủi ro khi password bị lộ nhưng vẫn bị tấn công qua phishing thời gian thực. Một trang phishing kiểu adversary-in-the-middle có thể chuyển tiếp password và OTP đến website thật rồi lấy session cookie hoặc token.
+MFA reduces risk when a password leaks, yet remains vulnerable to real-time phishing. An adversary-in-the-middle phishing site can relay both password and OTP to the real website and steal the session cookie or token.
 
-Phishing-resistant authentication cần ràng buộc bằng chứng với verifier/origin hoặc kênh tin cậy, chẳng hạn FIDO/WebAuthn đúng cấu hình. SMS OTP, email OTP và TOTP thường không có khả năng chống phishing ở mức tương đương passkey/WebAuthn.
+Phishing-resistant authentication binds proof to the verifier/origin or a trusted channel, such as properly configured FIDO/WebAuthn. SMS OTP, email OTP, and TOTP generally do not provide phishing resistance comparable to passkey/WebAuthn.
 
-## 8. Đánh giá authenticator theo khả năng chống tấn công
+## 8. Evaluating Authenticators by Attack Resistance
 
-| Phương thức | Phishing | Replay | Khả năng thu hồi/thay thế | Ghi chú |
+| Method | Phishing | Replay | Revocation/Replacement | Notes |
 |---|---|---|---|---|
-| Password | Dễ bị trang giả thu thập | Có thể phát lại nếu bị lộ | Đổi password và thu hồi phiên | Cần password hashing, rate limit và blocklist |
-| SMS OTP | Có thể bị relay/phishing | Mã dùng một lần và ngắn hạn giảm replay sau khi dùng, nhưng vẫn có thể bị relay trước khi hết hạn | Đổi số hoặc thay phương thức; quy trình SIM có rủi ro | Không nên là phương thức duy nhất cho hành động rủi ro cao |
-| Email OTP | Có thể bị phishing nếu mailbox bị chiếm | Phải dùng một lần và có TTL | Đổi kênh email và thu hồi token | Mailbox thường là kênh recovery, không mặc định là factor độc lập |
-| TOTP | Có thể bị relay theo thời gian thực | Time step giới hạn nhưng server phải ngăn reuse theo policy | Reset enrollment và thay seed | Bảo vệ seed và chống brute force |
-| Push approval | Có thể bị lừa chấp thuận | Challenge/number matching giảm một số kiểu lạm dụng | Hủy thiết bị hoặc enrollment | Chống push fatigue; hiển thị rõ giao dịch |
-| Passkey/WebAuthn | Có khả năng chống phishing mạnh nhờ origin/RP ID binding | Challenge mới, one-time và chữ ký ràng buộc request | Thu hồi credential ID; đăng ký authenticator khác | Cần xác minh challenge, origin, RP ID, chữ ký và UV |
-| Client certificate | Khó phishing hơn password nếu private key được bảo vệ và TLS binding đúng | TLS handshake có freshness; phải kiểm tra policy và trạng thái | Thu hồi certificate/rotate key | Cần quản lý PKI, mapping danh tính và revocation |
+| Password | Easily captured by fake sites | Can be replayed if leaked | Change password and revoke sessions | Needs password hashing, rate limit, and blocklist |
+| SMS OTP | Vulnerable to relay/phishing | One-time, short-lived codes reduce replay after use, but can be relayed before expiry | Change number or method; SIM processes carry risk | Should not be sole method for high-risk actions |
+| Email OTP | Phishable if mailbox is compromised | Must be single-use with TTL | Change email channel and revoke tokens | Mailbox is often the recovery channel, not an independent factor by default |
+| TOTP | Vulnerable to real-time relay | Time step limits window, yet server must prevent reuse per policy | Reset enrollment and rotate seed | Protect seed and prevent brute force |
+| Push approval | User can be tricked into approving | Challenge/number matching reduces some abuse | Revoke device or enrollment | Prevent push fatigue; display clear transaction details |
+| Passkey/WebAuthn | Strong phishing resistance via origin/RP ID binding | Fresh one-time challenge and request-bound signature | Revoke credential ID; enroll another authenticator | Must verify challenge, origin, RP ID, signature, and UV |
+| Client certificate | Harder to phish than passwords if private key is protected and TLS binding is sound | TLS handshake has freshness; must check policy and status | Revoke certificate/rotate key | Requires PKI management, identity mapping, and revocation |
 
-Bảng là so sánh khái quát. Cấu hình, triển khai, thiết bị, giao thức và quy trình recovery có thể làm mức bảo đảm thực tế thay đổi đáng kể.
+This table is a high-level comparison. Configuration, implementation, device, protocol, and recovery processes can substantially alter actual assurance.
 
-### 8.1. Challenge và chống replay
+### 8.1. Challenges and Replay Prevention
 
-Với cơ chế challenge-response, server tạo challenge ngẫu nhiên, gắn với phiên hoặc giao dịch, có thời hạn và chỉ được chấp nhận một lần. Authenticator ký hoặc tạo response cho challenge đó.
+In challenge-response mechanisms, the server generates a random challenge bound to the session or transaction, time-limited, and accepted only once. The authenticator signs or computes a response to that challenge.
 
-Một challenge tốt cần:
+A sound challenge should be:
 
-- Đủ ngẫu nhiên và không thể đoán.
-- Gắn với đúng principal hoặc credential context.
-- Có TTL ngắn phù hợp với giao thức.
-- Được đánh dấu đã tiêu thụ một cách nguyên tử.
-- Không được dùng lại giữa các giao dịch.
-- Được kiểm tra cùng origin, RP ID hoặc audience theo giao thức.
+- Sufficiently random and unpredictable.
+- Bound to the right principal or credential context.
+- Given a short TTL appropriate to the protocol.
+- Marked consumed atomically.
+- Never reused across transactions.
+- Verified together with origin, RP ID, or audience per protocol.
 
-TOTP dùng thời gian thay challenge riêng cho từng request. Server cần giới hạn time window, rate limit và cân nhắc lưu trạng thái để ngăn cùng mã được chấp nhận nhiều lần trong cùng cửa sổ nếu policy yêu cầu.
+TOTP uses time instead of a per-request challenge. The server must constrain the time window, rate limit attempts, and consider tracking state to prevent the same code from being accepted multiple times within the same window if policy requires.
 
-### 8.2. Phishing-resistant không loại bỏ mọi rủi ro
+### 8.2. Phishing-Resistant Does Not Eliminate All Risks
 
-Passkey có thể chống phishing ở luồng xác thực vì assertion được ràng buộc với RP ID/origin. Tuy vậy, vẫn cần bảo vệ:
+Passkeys resist phishing during authentication because assertions are bound to the RP ID/origin. Even so, you must still protect:
 
-- Thiết bị và hệ điều hành chứa authenticator.
-- Quy trình enrollment và account recovery.
-- Khóa đồng bộ và tài khoản cloud của nhà cung cấp passkey.
-- Session cookie và access token sau khi đăng nhập.
-- Quy trình hỗ trợ khách hàng và thay đổi yếu tố.
-- Chính sách authorization cho hành động nhạy cảm.
+- The device and OS hosting the authenticator.
+- Enrollment and account recovery flows.
+- Sync keys and cloud accounts of the passkey provider.
+- Session cookies and access tokens after login.
+- Customer support and factor replacement workflows.
+- Authorization policies for sensitive actions.
 
-Nếu session token bị đánh cắp sau khi passkey xác thực thành công, attacker có thể tiếp tục sử dụng session cho đến khi bị thu hồi hoặc hết hạn. Phishing-resistant login không thay thế session security.
+If a session token is stolen after successful passkey authentication, an attacker can continue using the session until it is revoked or expires. Phishing-resistant login does not replace session security.
 
-## 9. Chọn mức xác thực theo hành động
+## 9. Selecting Authentication Level per Action
 
-Không phải mọi thao tác đều cần cùng mức bảo đảm. Xác định mức yêu cầu dựa trên tác động nếu tài khoản bị chiếm, dữ liệu liên quan, khả năng đảo ngược và bối cảnh sử dụng.
+Not every operation requires the same assurance. Set requirements based on the impact of account compromise, data involved, reversibility, and usage context.
 
-| Hành động | Mức yêu cầu tham khảo | Ví dụ policy |
+| Action | Reference Requirement | Policy Example |
 |---|---|---|
-| Xem nội dung học tập công khai | Thấp | Session hợp lệ, account không bị khóa |
-| Xem nội dung cá nhân | Cơ bản | Đăng nhập thành công, session còn hiệu lực |
-| Đổi email hoặc số khôi phục | Trung bình/cao | Step-up bằng authenticator hiện có; thông báo thay đổi |
-| Thêm hoặc xóa passkey/MFA | Cao | Xác thực lại gần đây; xác nhận bằng yếu tố hiện có; thông báo |
-| Tải dữ liệu nhạy cảm | Cao | MFA hoặc passkey với user verification; session freshness |
-| Thay đổi quyền quản trị | Rất cao | Phishing-resistant authenticator, step-up, audit và approval nếu cần |
-| Workload truy cập API nhạy cảm | Theo trust policy | Workload identity, credential ngắn hạn, audience và scope giới hạn |
+| View public learning content | Low | Valid session, account not locked |
+| View personal content | Basic | Successful login, valid session |
+| Change email or recovery number | Medium/high | Step-up with existing authenticator; change notification |
+| Add or remove passkey/MFA | High | Recent re-authentication; confirm with existing factor; notify |
+| Download sensitive data | High | MFA or passkey with user verification; session freshness |
+| Change admin permissions | Very high | Phishing-resistant authenticator, step-up, audit, and approval if needed |
+| Workload accessing sensitive API | Per trust policy | Workload identity, short-lived credential, narrow audience and scope |
 
-Đây là ma trận minh họa, không phải chuẩn assurance được chứng nhận. Tổ chức phải đặt policy dựa trên threat model, yêu cầu pháp lý và mức bảo đảm cần thiết.
+This is an illustrative matrix, not a certified assurance standard. Organizations must set policies based on threat models, legal obligations, and required assurance.
 
-### 9.1. Context ảnh hưởng quyết định nhưng không tạo thêm factor
+### 9.1. Context Influences Decisions Without Adding Factors
 
-Risk engine có thể dùng:
+A risk engine can evaluate:
 
-- Thiết bị mới hoặc chưa từng thấy.
-- IP/ASN và vị trí bất thường.
-- Hành vi đăng nhập khác baseline.
-- Thời điểm hoặc tốc độ request bất thường.
-- Phiên đã quá lâu kể từ lần xác thực gần nhất.
-- Tài khoản vừa thay đổi email, password hoặc recovery factor.
-- Tín hiệu từ threat intelligence hoặc endpoint protection.
+- New or unseen device.
+- Unusual IP/ASN and location.
+- Login behavior deviating from baseline.
+- Unusual request timing or velocity.
+- Session elapsed time since last authentication.
+- Recent changes to email, password, or recovery factor.
+- Signals from threat intelligence or endpoint protection.
 
-Các tín hiệu này giúp quyết định yêu cầu step-up, giới hạn quyền hoặc từ chối. Không gọi chúng là factor thứ hai. Nếu IP quen thuộc, điều đó không biến password-only thành MFA.
+These signals help decide whether to require step-up, restrict permissions, or deny. Do not call them a second factor. A familiar IP does not turn password-only into MFA.
 
-### 9.2. Freshness và step-up
+### 9.2. Freshness and Step-Up
 
-Một phiên được tạo từ xác thực mạnh cách đây nhiều giờ không nhất thiết đủ cho thao tác thay đổi khóa hoặc chuyển quyền. Policy có thể yêu cầu:
+A session established hours ago with strong authentication is not necessarily sufficient for key changes or privilege grants. Policy may require:
 
-- Xác thực lại trong khoảng thời gian nhất định.
-- Dùng authenticator cụ thể cho thao tác.
-- Xác minh transaction details.
-- Kiểm tra session chưa bị đánh dấu rủi ro.
-- Tạo audit event có liên kết với request và principal.
+- Re-authentication within a defined time window.
+- Using a specific authenticator for the operation.
+- Verifying transaction details.
+- Checking the session is not flagged for risk.
+- Creating an audit event linked to the request and principal.
 
-Freshness là thuộc tính thời gian của lần xác thực, không phải factor mới.
+Freshness is a temporal property of authentication, not a new factor.
 
-## 10. Thiết kế vòng đời authenticator
+## 10. Designing the Authenticator Lifecycle
 
-Một authenticator không chỉ xuất hiện ở màn hình đăng nhập. Nó có vòng đời từ enrollment đến sử dụng, thay thế, thu hồi và xóa.
+An authenticator does not appear only on the login screen. It has a lifecycle from enrollment through use, replacement, revocation, and deletion.
 
-### 10.1. Enrollment — đăng ký authenticator
+### 10.1. Enrollment — Registering an Authenticator
 
-Một quy trình enrollment an toàn cần:
+A secure enrollment flow requires:
 
-1. Xác định principal và account đích.
-2. Yêu cầu xác thực hiện có hoặc identity proofing phù hợp.
-3. Tạo challenge hoặc enrollment transaction mới.
-4. Gắn credential mới với đúng account.
-5. Xác minh response trước khi lưu trạng thái active.
-6. Lưu metadata cần thiết, không lưu private key hoặc secret ở dạng lộ.
-7. Thông báo cho chủ tài khoản về authenticator mới.
-8. Cung cấp cách thu hồi nếu enrollment không phải do họ thực hiện.
+1. Identifying the principal and target account.
+2. Requiring existing authentication or appropriate identity proofing.
+3. Generating a fresh challenge or enrollment transaction.
+4. Binding the new credential to the right account.
+5. Verifying the response before saving active status.
+6. Storing required metadata without exposing private keys or secrets.
+7. Notifying the account owner about the new authenticator.
+8. Providing a way to revoke it if they did not perform the enrollment.
 
-Không nên cho phép một phiên yếu hoặc vừa recovery bằng kênh dễ chiếm đoạt thêm một authenticator có assurance cao mà không có kiểm soát bổ sung.
+Do not allow a weak session or one freshly recovered via a hijackable channel to add a high-assurance authenticator without additional controls.
 
-### 10.2. Authentication — sử dụng authenticator
+### 10.2. Authentication — Using an Authenticator
 
-Ở mỗi lần đăng nhập, hệ thống cần:
+On every sign-in, the system must:
 
-- Xác định principal/account dự định truy cập.
-- Chọn authenticator được policy chấp nhận.
-- Phát challenge hoặc tạo giao dịch xác thực mới khi giao thức yêu cầu.
-- Xác minh bằng chứng, trạng thái credential và ràng buộc giao dịch.
-- Kiểm tra account còn active và authenticator chưa bị thu hồi.
-- Tạo authentication context cho session.
-- Phát hành session/token với thời hạn, scope và assurance context phù hợp.
+- Identify the intended principal/account.
+- Select an authenticator accepted by policy.
+- Issue a challenge or create a new authentication transaction when the protocol requires.
+- Verify the proof, credential status, and transaction binding.
+- Check that the account is active and the authenticator is not revoked.
+- Build the authentication context for the session.
+- Issue the session/token with appropriate expiry, scope, and assurance context.
 
-Không phát hành session chỉ vì client gửi lên một cờ như authenticated=true. Server phải tự xác minh kết quả từ authenticator hoặc trust provider.
+Never issue a session merely because the client submits a flag like `authenticated=true`. The server must independently verify the result from the authenticator or trust provider.
 
-### 10.3. Step-up — xác thực tăng cường
+### 10.3. Step-Up — Elevated Authentication
 
-Khi người dùng thực hiện hành động nhạy cảm:
+When a user performs a sensitive action:
 
-1. Policy đánh giá principal, hành động, tài nguyên, session freshness và risk context.
-2. Nếu assurance hiện tại chưa đủ, server yêu cầu step-up.
-3. Step-up challenge gắn với đúng session và hành động.
-4. Người dùng hoàn tất bằng authenticator được chấp nhận.
-5. Server xác minh response và ghi nhận thời điểm, phương thức, assurance.
-6. Chỉ hành động đã được ràng buộc mới được tiếp tục.
+1. Policy evaluates principal, action, resource, session freshness, and risk context.
+2. If current assurance is insufficient, the server demands step-up.
+3. Step-up challenge binds to the exact session and action.
+4. User completes verification with an accepted authenticator.
+5. Server verifies the response and records timestamp, method, and assurance.
+6. Only the bound action is allowed to proceed.
 
-Không dùng một lần step-up để mở quyền vô thời hạn cho mọi thao tác khác. Có thể cần transaction binding hoặc giới hạn quyền theo một hành động cụ thể.
+Do not let a single step-up grant indefinite permission for unrelated operations. Transaction binding or scoping permission to a specific action may be necessary.
 
-### 10.4. Recovery — khôi phục authenticator
+### 10.4. Recovery — Recovering an Authenticator
 
-Khi người dùng mất thiết bị hoặc authenticator:
+When a user loses a device or authenticator:
 
-- Xác minh danh tính theo quy trình recovery được thiết kế riêng.
-- Đánh giá recovery factor có yếu hơn factor ban đầu không.
-- Áp dụng thời gian chờ hoặc giới hạn hành động rủi ro cao khi phù hợp.
-- Thông báo qua kênh đã xác minh trước đó.
-- Thu hồi authenticator cũ nếu mất hoặc nghi bị chiếm.
-- Đăng ký authenticator mới theo quy trình enrollment.
-- Kiểm tra session, token và phương thức recovery còn tồn tại.
-- Ghi audit event và lưu bằng chứng quyết định.
+- Verify identity via a dedicated recovery process.
+- Assess whether recovery factors are weaker than original factors.
+- Apply waiting periods or restrict high-risk actions when appropriate.
+- Notify via previously verified channels.
+- Revoke the old authenticator if lost or suspected compromised.
+- Enroll the new authenticator via the enrollment process.
+- Review existing sessions, tokens, and recovery methods.
+- Record an audit event and preserve decision evidence.
 
-Recovery là một phần của ranh giới xác thực. Một hệ thống có passkey rất mạnh nhưng cho phép đổi email recovery chỉ bằng một câu hỏi bí mật sẽ có đường vòng yếu hơn.
+Recovery is part of the authentication boundary. A system with strong passkeys that permits changing the recovery email using only a secret question creates a weaker bypass path.
 
-### 10.5. Revocation — thu hồi authenticator
+### 10.5. Revocation — Revoking an Authenticator
 
-Cần cho phép thu hồi khi:
+Revocation must be supported when:
 
-- Thiết bị bị mất hoặc bị đánh cắp.
-- Người dùng không còn kiểm soát private key/seed.
-- Credential có dấu hiệu bị sao chép hoặc sử dụng bất thường.
-- Nhân viên rời tổ chức hoặc workload bị ngừng.
-- Certificate hết hạn, bị thu hồi hoặc khóa riêng có nguy cơ bị lộ.
-- Người dùng chủ động xóa authenticator.
+- A device is lost or stolen.
+- The user no longer controls the private key/seed.
+- The credential shows signs of cloning or anomalous usage.
+- An employee leaves the organization or a workload is decommissioned.
+- A certificate expires, is revoked, or its private key is at risk of exposure.
+- The user proactively removes the authenticator.
 
-Sau thu hồi, xác minh mọi verifier, session và token liên quan đã cập nhật trạng thái. Xóa credential khỏi giao diện người dùng không nhất thiết làm credential ngừng hoạt động ở server.
+After revocation, verify that all related verifiers, sessions, and tokens have updated states. Removing a credential from the UI does not necessarily stop the credential from working on the server.
 
-## 11. Mô hình dữ liệu identity và authenticator
+## 11. Identity and Authenticator Data Model
 
-Một mô hình dữ liệu rõ ràng giúp tránh nhầm identifier, credential và factor.
+A clear data model prevents mixing up identifiers, credentials, and factors.
 
-### 11.1. Principal và external identity
+### 11.1. Principal and External Identity
 
-Ví dụ cấu trúc khái niệm:
+Illustrative conceptual structure:
 
 ~~~yaml
 principal:
@@ -481,11 +481,11 @@ principal:
       linked_at: 2026-02-02T10:30:00Z
 ~~~
 
-Đây là mô hình minh họa. Trong triển khai thực tế, email và subject phải được lưu theo schema, ràng buộc uniqueness và chính sách thay đổi phù hợp. Không lưu token IdP như định danh lâu dài thay cho cặp issuer/subject.
+This is an illustrative model. In real implementations, email and subject must follow schema, uniqueness constraints, and change policies. Do not store an IdP token as a long-term identifier in place of the issuer/subject pair.
 
-### 11.2. Authenticator registry
+### 11.2. Authenticator Registry
 
-Ví dụ cấu trúc metadata:
+Illustrative metadata structure:
 
 ~~~yaml
 authenticators:
@@ -511,24 +511,24 @@ authenticators:
     created_at: 2026-02-02T10:40:00Z
 ~~~
 
-Không lưu private key của passkey trong registry ứng dụng. Với WebAuthn, lưu credential public key, credential ID và metadata cần thiết theo giao thức. Với TOTP, shared secret cần được bảo vệ bằng cơ chế mã hóa và kiểm soát truy cập; không đưa seed vào log hoặc bản ghi hiển thị.
+Do not store a passkey's private key in the application registry. For WebAuthn, store the credential public key, credential ID, and required protocol metadata. For TOTP, shared secrets must be protected via encryption and access control; never put seeds into logs or displayed records.
 
-### 11.3. Lưu verifier, không lưu bí mật thô
+### 11.3. Store Verifiers, Not Raw Secrets
 
-| Credential | Dữ liệu phía server thường cần | Không được làm |
+| Credential | Typical Server-Side Data Needed | Must Not Do |
 |---|---|---|
-| Password | Password hash/verifier với salt và tham số KDF | Lưu password plaintext |
-| Passkey/WebAuthn | Credential ID, public key, counter/metadata cần thiết | Yêu cầu hoặc lưu private key |
-| TOTP | Secret được bảo vệ, trạng thái enrollment và replay policy | Ghi seed hoặc OTP vào log |
-| Client certificate | Trust chain, mapping subject/SAN, trạng thái certificate theo policy | Tin certificate chỉ vì client gửi một chuỗi subject |
-| SMS/email OTP | Hash/verifier của mã tạm thời, TTL, attempt count, purpose | Lưu mã ở dạng lộ hoặc tái dùng không giới hạn |
-| Recovery code | Verifier của mã, trạng thái used/revoked | Lưu hoặc hiển thị lại mã sau khi tạo |
+| Password | Password hash/verifier with salt and KDF parameters | Store plaintext passwords |
+| Passkey/WebAuthn | Credential ID, public key, counter/needed metadata | Request or store private keys |
+| TOTP | Protected secret, enrollment state, and replay policy | Log seeds or OTPs |
+| Client certificate | Trust chain, subject/SAN mapping, certificate status per policy | Trust certificate just because client sent a subject string |
+| SMS/email OTP | Hash/verifier of temporary code, TTL, attempt count, purpose | Store codes in plaintext or allow unlimited reuse |
+| Recovery code | Code verifier, used/revoked status | Store or redisplay codes after generation |
 
-### 11.4. Tách identity, authenticator và session
+### 11.4. Separating Identity, Authenticator, and Session
 
-Một principal có thể có nhiều authenticator. Một authenticator có thể bị thu hồi mà account vẫn tồn tại. Một session được tạo từ một hoặc nhiều authenticator và có authentication context riêng.
+One principal can have many authenticators. An authenticator can be revoked while the account remains. A session is created from one or more authenticators and has its own authentication context.
 
-Quan hệ khái niệm:
+Conceptual relationships:
 
 ~~~text
 Principal
@@ -544,232 +544,232 @@ Principal
   └── Authorization assignments
 ~~~
 
-Không gộp toàn bộ dữ liệu vào một trường “login_type”. Cần phân biệt phương thức xác thực, factor category, authenticator ID, thời điểm xác thực, issuer và quyền được cấp.
+Do not collapse everything into a single `login_type` field. Distinguish authentication method, factor category, authenticator ID, authentication time, issuer, and granted permissions.
 
-## 12. Bảng quyết định cho bài toán cổng học tập
+## 12. Decision Table for the Learning Portal Problem
 
-Giả sử cổng học tập hỗ trợ người dùng nội bộ và giảng viên. Hãy tạo policy minh họa:
+Suppose the learning portal supports internal users and instructors. Create an illustrative policy:
 
-| Principal/action | Authenticator được chấp nhận | Điều kiện bổ sung |
+| Principal/Action | Accepted Authenticator | Additional Conditions |
 |---|---|---|
-| Học viên xem nội dung | Passkey hoặc password; MFA nếu policy yêu cầu | Account active, session hợp lệ |
-| Học viên đổi email | Passkey hoặc password + MFA | Xác thực gần đây, thông báo email cũ và mới |
-| Giảng viên xuất bảng điểm | Passkey với UV hoặc MFA được phê duyệt | Step-up, scope phù hợp, audit event |
-| Quản trị viên thay quyền | Phishing-resistant authenticator | Xác thực lại, session mới, audit và approval theo policy |
-| Workload đồng bộ dữ liệu | Workload identity/certificate | Audience và scope giới hạn, credential ngắn hạn |
-| Người dùng recovery | Recovery flow đã xác minh | Hạn chế thay đổi nhạy cảm trong thời gian chờ nếu policy yêu cầu |
+| Learner views content | Passkey or password; MFA if policy requires | Active account, valid session |
+| Learner changes email | Passkey or password + MFA | Recent authentication, notify old and new email |
+| Instructor exports transcripts | Passkey with UV or approved MFA | Step-up, proper scope, audit event |
+| Admin changes permissions | Phishing-resistant authenticator | Re-authentication, fresh session, audit and approval per policy |
+| Workload syncs data | Workload identity/certificate | Narrow audience and scope, short-lived credential |
+| User recovers account | Verified recovery flow | Restrict sensitive changes during waiting period if policy requires |
 
-Khi hoàn thiện bảng, cần ghi rõ phương thức nào là fallback, điều kiện nào làm fallback không còn đủ assurance và ai phê duyệt ngoại lệ.
+When finalizing the table, explicitly record which methods are fallbacks, under what conditions a fallback no longer suffices for assurance, and who approves exceptions.
 
-## 13. Sơ đồ tổng quan của luồng end-to-end
+## 13. Overview Diagram of the End-to-End Flow
 
 ~~~mermaid
 flowchart TD
-    A[Người dùng hoặc workload yêu cầu truy cập] --> B[Xác định principal và account]
-    B --> C{Identity đã được liên kết và active?}
-    C -->|Không| D[Enrollment hoặc quy trình identity proofing]
-    D --> E[Liên kết identifier và authenticator]
-    C -->|Có| F[Chọn authenticator theo policy]
+    A[User or workload requests access] --> B[Identify principal and account]
+    B --> C{Identity linked and active?}
+    C -->|No| D[Enrollment or identity proofing flow]
+    D --> E[Link identifier and authenticator]
+    C -->|Yes| F[Select authenticator per policy]
     E --> F
-    F --> G[Challenge hoặc xác minh credential]
-    G --> H{Bằng chứng hợp lệ?}
-    H -->|Không| I[Rate limit, ghi sự kiện và xử lý lỗi]
-    H -->|Có| J[Tạo authentication context]
-    J --> K{Hành động cần assurance cao hơn?}
-    K -->|Có| L[Step-up bằng authenticator phù hợp]
-    L --> M{Step-up thành công?}
-    M -->|Không| I
-    M -->|Có| N[Đánh giá authorization]
-    K -->|Không| N
-    N --> O{Được phép?}
-    O -->|Không| P[Từ chối và audit]
-    O -->|Có| Q[Thực hiện hành động và duy trì session]
+    F --> G[Challenge or verify credential]
+    G --> H{Proof valid?}
+    H -->|No| I[Rate limit, log event, and handle error]
+    H -->|Yes| J[Create authentication context]
+    J --> K{Action needs higher assurance?}
+    K -->|Yes| L[Step-up with suitable authenticator]
+    L --> M{Step-up succeeded?}
+    M -->|No| I
+    M -->|Yes| N[Evaluate authorization]
+    K -->|No| N
+    N --> O{Allowed?}
+    O -->|No| P[Deny and audit]
+    O -->|Yes| Q[Execute action and maintain session]
 ~~~
 
-Sơ đồ tách các bước xác định principal, xác minh authenticator, đánh giá assurance và authorization. Mỗi bước có thể thuộc một service khác nhau nhưng hợp đồng dữ liệu và trust boundary phải rõ ràng.
+The diagram separates identifying the principal, verifying the authenticator, evaluating assurance, and authorization. Each step may belong to a different service, yet data contracts and trust boundaries must remain clear.
 
-## 14. Luồng chi tiết: enrollment và login
+## 14. Detailed Flows: Enrollment and Login
 
-### 14.1. Enrollment passkey
+### 14.1. Passkey Enrollment
 
 ~~~mermaid
 sequenceDiagram
-    participant U as Người dùng
-    participant RP as Ứng dụng
+    participant U as User
+    participant RP as Application
     participant A as Authenticator
-    U->>RP: Đã đăng nhập và yêu cầu thêm passkey
-    RP->>RP: Step-up và tạo challenge mới
+    U->>RP: Already signed in and requests to add passkey
+    RP->>RP: Step-up and generate fresh challenge
     RP-->>U: PublicKeyCredentialCreationOptions
-    U->>A: Chọn authenticator và xác minh người dùng
+    U->>A: Select authenticator and verify user
     A-->>U: Credential response
-    U->>RP: Gửi credential response
-    RP->>RP: Kiểm tra challenge, origin, RP ID, user verification
-    RP->>RP: Lưu credential public key và metadata
-    RP-->>U: Thông báo passkey đã đăng ký
+    U->>RP: Submit credential response
+    RP->>RP: Verify challenge, origin, RP ID, user verification
+    RP->>RP: Store credential public key and metadata
+    RP-->>U: Notify passkey registered
 ~~~
 
-Các điểm phải xác minh:
+Points to verify:
 
-- Challenge mới, gắn với phiên và có thời hạn.
-- Origin và RP ID đúng.
-- User handle gắn với principal nội bộ.
-- Public key và credential ID được lưu an toàn.
-- Credential không được đăng ký hai lần trái policy.
-- Người dùng nhận thông báo và có cách thu hồi.
+- Fresh challenge bound to session with expiry.
+- Correct origin and RP ID.
+- User handle bound to internal principal.
+- Public key and credential ID stored securely.
+- Credential not registered twice against policy.
+- User receives notification and has a revocation path.
 
-### 14.2. Login bằng passkey
+### 14.2. Login with Passkey
 
 ~~~mermaid
 sequenceDiagram
-    participant U as Người dùng
-    participant RP as Ứng dụng
+    participant U as User
+    participant RP as Application
     participant A as Authenticator
-    U->>RP: Bắt đầu đăng nhập
-    RP->>RP: Tạo challenge ngẫu nhiên
+    U->>RP: Start sign-in
+    RP->>RP: Generate random challenge
     RP-->>U: PublicKeyCredentialRequestOptions
-    U->>A: Chọn passkey và xác minh người dùng
-    A-->>U: Assertion đã ký
-    U->>RP: Gửi assertion
-    RP->>RP: Kiểm tra challenge, origin, RP ID và chữ ký
-    RP->>RP: Kiểm tra credential active và account status
-    RP-->>U: Tạo session với authentication context
+    U->>A: Select passkey and verify user
+    A-->>U: Signed assertion
+    U->>RP: Submit assertion
+    RP->>RP: Verify challenge, origin, RP ID, and signature
+    RP->>RP: Verify credential active and account status
+    RP-->>U: Create session with authentication context
 ~~~
 
-Nếu kiểm tra thất bại, không tạo session. Phản hồi client nên đủ hữu ích để người dùng thử lại hoặc dùng recovery, nhưng không tiết lộ dữ liệu nhạy cảm về account hoặc credential.
+If verification fails, do not create a session. Client responses should be helpful enough for the user to retry or use recovery without disclosing sensitive details about the account or credential.
 
-## 15. Phân tích threat và trust boundary
+## 15. Threat and Trust Boundary Analysis
 
-Dùng bảng sau để xác định nơi identity/factor có thể bị tấn công:
+Use the following table to identify where identities/factors can be attacked:
 
-| Trust boundary | Tài sản | Threat | Kiểm soát cần xem |
+| Trust Boundary | Asset | Threat | Controls to Review |
 |---|---|---|---|
-| Người dùng ↔ trình duyệt | Password, OTP, passkey interaction | Phishing, malware, shoulder surfing | Origin rõ, WebAuthn, bảo vệ thiết bị |
-| Trình duyệt ↔ website | Credential, session cookie | XSS, CSRF, form injection, session theft | TLS, CSP, CSRF, cookie flags, input semantics |
-| Website ↔ IdP | Assertion, ID token, access token | Issuer/audience sai, replay, redirect abuse | Signature, issuer, audience, state, nonce, PKCE |
-| Ứng dụng ↔ database | Password verifier, TOTP secret, public key | Data breach, privilege escalation | KDF, encryption, least privilege, audit |
+| User ↔ browser | Password, OTP, passkey interaction | Phishing, malware, shoulder surfing | Clear origin, WebAuthn, device protection |
+| Browser ↔ website | Credential, session cookie | XSS, CSRF, form injection, session theft | TLS, CSP, CSRF, cookie flags, input semantics |
+| Website ↔ IdP | Assertion, ID token, access token | Wrong issuer/audience, replay, redirect abuse | Signature, issuer, audience, state, nonce, PKCE |
+| App ↔ database | Password verifier, TOTP secret, public key | Data breach, privilege escalation | KDF, encryption, least privilege, audit |
 | CI/CD ↔ artifact registry | Signing key, build credential | Dependency compromise, artifact substitution | Short-lived credentials, provenance, signature verification |
 | Service ↔ service | Workload identity, certificate, token | Token theft, confused deputy, overbroad scope | Audience, mTLS/workload identity, rotation |
 | Recovery channel ↔ account | Recovery token, email/phone | SIM swap, mailbox takeover, social engineering | One-time token, TTL, step-up, notification, delay |
 
-### 15.1. Threats thường gặp
+### 15.1. Common Threats
 
-- **Account enumeration:** phản hồi khác nhau làm lộ account có tồn tại.
-- **Credential stuffing:** dùng mật khẩu rò rỉ từ dịch vụ khác.
-- **MFA fatigue:** gửi nhiều push để người dùng chấp thuận theo phản xạ.
-- **OTP relay:** attacker chuyển tiếp OTP trong phiên phishing thời gian thực.
-- **Replay:** dùng lại response hoặc mã đã được chấp nhận.
-- **Account linking abuse:** liên kết identity ngoài vào account nạn nhân.
-- **Authenticator enrollment abuse:** thêm factor của attacker sau khi chiếm một phiên yếu.
-- **Recovery bypass:** quy trình khôi phục yếu hơn xác thực bình thường.
-- **Session theft:** lấy cookie hoặc token sau khi xác thực mạnh.
-- **Workload impersonation:** dùng nhầm client ID hoặc secret dùng chung để giả danh service khác.
+- **Account enumeration:** differing responses disclose whether an account exists.
+- **Credential stuffing:** using passwords leaked from other services.
+- **MFA fatigue:** sending repeated pushes so the user approves reflexively.
+- **OTP relay:** attacker forwards OTPs during a real-time phishing session.
+- **Replay:** reusing an already accepted response or code.
+- **Account linking abuse:** linking an external identity to a victim's account.
+- **Authenticator enrollment abuse:** adding an attacker's factor after compromising a weak session.
+- **Recovery bypass:** recovery workflow weaker than normal authentication.
+- **Session theft:** stealing cookies or tokens after strong authentication.
+- **Workload impersonation:** misusing client IDs or shared secrets to impersonate another service.
 
-## 16. Bài tập thực hành theo từng bước
+## 16. Step-by-Step Practice Exercise
 
-Hãy hoàn thành bài tập như một buổi design review. Không cần viết ứng dụng hoàn chỉnh; cần tạo ra các quyết định có thể kiểm tra được.
+Complete the exercise like a design review. You do not need to build a full application; you need to produce testable decisions.
 
-### Bước 1 — Liệt kê principal
+### Step 1 — List Principals
 
-Viết danh sách các chủ thể có thể truy cập hệ thống. Tối thiểu gồm:
+List all principals that can access the system. At minimum include:
 
-- Học viên.
-- Giảng viên.
-- Quản trị viên.
-- Workload đồng bộ dữ liệu.
+- Learner.
+- Instructor.
+- Administrator.
+- Data-sync workload.
 
-Với mỗi principal, ghi loại (human/workload), account owner, nguồn identity và phạm vi quyền.
+For each principal, record type (human/workload), account owner, identity source, and permission scope.
 
-### Bước 2 — Chọn identifier
+### Step 2 — Choose Identifiers
 
-Với từng principal:
+For each principal:
 
-- Chọn internal principal ID bất biến.
-- Liệt kê identifier đăng nhập và thuộc tính liên hệ.
-- Ghi nguồn phát hành và trạng thái xác minh.
-- Xác định thuộc tính nào có thể đổi.
-- Chọn external identity key nếu có federation.
+- Choose an immutable internal principal ID.
+- List login identifiers and contact attributes.
+- Record issuing source and verification status.
+- Identify which attributes may change.
+- Choose external identity keys if federated.
 
-Không dùng email làm khóa chính. Nếu dùng OIDC, ghi cặp issuer/subject.
+Do not use email as the primary key. If using OIDC, record the issuer/subject pair.
 
-### Bước 3 — Phân loại authenticator
+### Step 3 — Classify Authenticators
 
-Tạo danh sách authenticator được hỗ trợ:
+List supported authenticators:
 
 - Password.
 - TOTP.
-- SMS OTP hoặc email OTP nếu policy cho phép.
+- SMS OTP or email OTP if policy allows.
 - Passkey/WebAuthn.
-- Client certificate hoặc workload identity cho service.
+- Client certificate or workload identity for services.
 
-Với mỗi loại, ghi factor category, khả năng chống phishing, replay, cách thu hồi và recovery.
+For each type, note factor category, phishing resistance, replay resistance, revocation method, and recovery.
 
-### Bước 4 — Xác định assurance theo hành động
+### Step 4 — Define Assurance per Action
 
-Liệt kê ít nhất năm hành động. Đánh dấu hành động nào yêu cầu session freshness, MFA, phishing-resistant authentication hoặc approval.
+List at least five actions. Mark which actions require session freshness, MFA, phishing-resistant authentication, or approval.
 
-### Bước 5 — Vẽ luồng enrollment và login
+### Step 5 — Draw Enrollment and Login Flows
 
-Vẽ sơ đồ hoặc viết sequence cho:
+Draw diagrams or write sequences for:
 
-- Người dùng đăng ký passkey.
-- Người dùng đăng nhập bằng password + TOTP.
-- Người dùng thực hiện step-up để thay email.
-- Workload gọi API bằng certificate/managed identity.
+- User enrolling a passkey.
+- User signing in with password + TOTP.
+- User performing step-up to change email.
+- Workload calling an API with certificate/managed identity.
 
-### Bước 6 — Thiết kế recovery
+### Step 6 — Design Recovery
 
-Mô tả cách xử lý khi:
+Describe how to handle when:
 
-- Người dùng mất điện thoại chứa passkey.
-- Người dùng mất TOTP seed.
-- Email khôi phục bị thay đổi.
-- Quản trị viên mất security key.
-- Workload certificate bị lộ.
+- User loses the phone holding their passkey.
+- User loses their TOTP seed.
+- Recovery email is changed.
+- Administrator loses their security key.
+- Workload certificate is compromised.
 
-Với mỗi trường hợp, xác định bằng chứng thay thế, người phê duyệt, thời gian chờ, thông báo và hành động thu hồi.
+For each case, specify alternative proof, approvers, waiting period, notifications, and revocation actions.
 
-### Bước 7 — Tạo test matrix
+### Step 7 — Create Test Matrix
 
-Viết ít nhất tám test case dương và âm. Phải có:
+Write at least eight positive and negative test cases. Must include:
 
-- Credential đúng và sai.
-- Challenge hết hạn.
-- Challenge đã dùng.
-- Token sai issuer hoặc audience.
-- Passkey sai origin/RP ID.
-- Account bị khóa hoặc authenticator bị revoke.
-- Liên kết identity bằng email trùng nhưng chưa xác minh.
-- Recovery sau khi mất factor.
+- Valid and invalid credentials.
+- Expired challenge.
+- Already used challenge.
+- Token with wrong issuer or audience.
+- Passkey with wrong origin/RP ID.
+- Locked account or revoked authenticator.
+- Identity linking using matching but unverified email.
+- Recovery after losing a factor.
 
-### Bước 8 — Review tính nhất quán
+### Step 8 — Review Consistency
 
-Kiểm tra xem identifier, factor, session và authorization có bị trộn lẫn không. Một quyết định tốt phải giải thích được vì sao bằng chứng đủ, hành động nào được phép và cách thu hồi khi có sự cố.
+Check that identifiers, factors, sessions, and authorization are not mixed together. A good decision explains why the proof is sufficient, which actions are permitted, and how to revoke during an incident.
 
-## 17. Worksheet để ghi kết quả
+## 17. Worksheet for Recording Results
 
-Dùng bảng sau làm bản ghi quyết định.
+Use the following table as a decision record.
 
-| Trường | Giá trị cần ghi |
+| Field | Value to Record |
 |---|---|
 | Principal type | Human / workload / client / delegated |
-| Internal principal ID | Mã ổn định, không phụ thuộc email |
+| Internal principal ID | Stable ID, independent of email |
 | Account source | Internal / federated / provisioned |
-| Identifier | Username, email, employee ID hoặc subject |
-| Identifier issuer | Hệ thống phát hành identifier |
-| Identifier verified | Cách và thời điểm xác minh |
+| Identifier | Username, email, employee ID, or subject |
+| Identifier issuer | System issuing the identifier |
+| Identifier verified | How and when verified |
 | Authenticator | Password, TOTP, passkey, certificate... |
 | Factor category | Knowledge / possession / inherence |
-| Factor independence | Phân tích phụ thuộc chung |
-| Phishing resistance | Có/không/mức giới hạn và lý do |
-| Replay protection | Challenge, TTL, one-time consume, counter hoặc policy |
-| Enrollment proof | Bằng chứng trước khi gắn authenticator |
-| Recovery method | Phương thức dự phòng và assurance |
-| Revocation path | Cách vô hiệu hóa authenticator/session |
-| Allowed actions | Tài nguyên và hành động được phép |
-| Step-up requirement | Điều kiện và freshness |
-| Audit evidence | Event ID, actor, thời điểm, kết quả |
+| Factor independence | Shared-dependency analysis |
+| Phishing resistance | Yes/no/limited level and rationale |
+| Replay protection | Challenge, TTL, one-time consume, counter, or policy |
+| Enrollment proof | Proof prior to binding authenticator |
+| Recovery method | Fallback method and assurance |
+| Revocation path | How to invalidate authenticator/session |
+| Allowed actions | Permitted resources and actions |
+| Step-up requirement | Conditions and freshness |
+| Audit evidence | Event ID, actor, timestamp, outcome |
 
-### 17.1. Mẫu ghi một principal
+### 17.1. Sample Entry for One Principal
 
 ~~~yaml
 principal:
@@ -797,127 +797,126 @@ principal:
     sensitive_action: recent_phishing_resistant_authentication
 ~~~
 
-Mẫu trên minh họa cách diễn đạt, không phải schema chuẩn. Hệ thống thực tế cần xác định kiểu dữ liệu, kiểm tra uniqueness, mã hóa, quyền đọc/ghi và quy tắc migration.
+The sample illustrates expression, not a standard schema. Real systems must specify data types, uniqueness checks, encryption, read/write permissions, and migration rules.
 
-## 18. Bộ test chấp nhận
+## 18. Acceptance Test Suite
 
-| ID | Kịch bản | Kết quả mong đợi |
+| ID | Scenario | Expected Result |
 |---|---|---|
-| IDF-01 | Người dùng đăng nhập bằng principal ID nội bộ hợp lệ | Server ánh xạ đúng account |
-| IDF-02 | Hai account có cùng email chưa xác minh | Không tự động hợp nhất |
-| IDF-03 | Hai issuer có cùng subject string | Tạo hai external identity khác nhau |
-| IDF-04 | Email thay đổi sau khi xác minh | Principal ID không đổi; identifier cập nhật theo policy |
-| IDF-05 | Password đúng nhưng account bị khóa | Không tạo session |
-| IDF-06 | Password + TOTP hợp lệ | MFA hoàn tất theo policy |
-| IDF-07 | Password + IP quen thuộc | Không được tính là MFA |
-| IDF-08 | OTP đã dùng được gửi lại | Bị từ chối theo replay policy |
-| IDF-09 | Passkey assertion có origin sai | Bị từ chối |
-| IDF-10 | Challenge hết TTL | Bị từ chối |
-| IDF-11 | Authenticator đã revoke | Không thể xác thực |
-| IDF-12 | Người dùng thêm passkey từ session cũ | Yêu cầu step-up theo policy |
-| IDF-13 | Người dùng recovery bằng email vừa thay đổi | Áp dụng delay/kiểm soát theo policy, không tự bỏ qua factor |
-| IDF-14 | Workload dùng credential của workload khác | Bị từ chối do subject/audience/scope không khớp |
-| IDF-15 | ID token được gửi đến API như access token | API từ chối nếu audience/token type không đúng |
-| IDF-16 | User role claim đến từ issuer không tin cậy | Không cấp quyền dựa trên claim đó |
+| IDF-01 | User signs in with valid internal principal ID | Server maps to the right account |
+| IDF-02 | Two accounts share an unverified email | Not automatically merged |
+| IDF-03 | Two issuers share the same subject string | Creates two distinct external identities |
+| IDF-04 | Email changes after verification | Principal ID unchanged; identifier updated per policy |
+| IDF-05 | Valid password but locked account | No session created |
+| IDF-06 | Valid password + TOTP | MFA completes per policy |
+| IDF-07 | Password + familiar IP address | Not counted as MFA |
+| IDF-08 | Already used OTP resubmitted | Rejected per replay policy |
+| IDF-09 | Passkey assertion has wrong origin | Rejected |
+| IDF-10 | Challenge exceeds TTL | Rejected |
+| IDF-11 | Revoked authenticator | Cannot authenticate |
+| IDF-12 | User adds passkey from old session | Step-up required per policy |
+| IDF-13 | User recovers via recently changed email | Policy delay/controls applied; factor not bypassed automatically |
+| IDF-14 | Workload uses another workload's credential | Rejected due to subject/audience/scope mismatch |
+| IDF-15 | ID token sent to API as access token | API rejects due to wrong audience/token type |
+| IDF-16 | User role claim comes from untrusted issuer | No permissions granted based on that claim |
 
-### 18.1. Kiểm thử factor independence
+### 18.1. Testing Factor Independence
 
-Ngoài test chức năng, hãy thử các câu hỏi sau:
+Beyond functional tests, ask these questions:
 
-- Nếu điện thoại bị chiếm, attacker có lấy được cả password và TOTP không?
-- Nếu mailbox bị chiếm, attacker có thể reset password và MFA không?
-- Nếu session cookie bị đánh cắp, attacker có thêm authenticator mới không?
-- Nếu recovery code bị lộ, nó có thể được dùng nhiều lần không?
-- Nếu một IdP bị xâm phạm, account nội bộ có bị liên kết tự động không?
+- If the phone is compromised, can the attacker get both password and TOTP?
+- If the mailbox is compromised, can the attacker reset both password and MFA?
+- If the session cookie is stolen, can the attacker add a new authenticator?
+- If a recovery code is leaked, can it be used multiple times?
+- If an IdP is breached, are internal accounts automatically linked?
 
-Nếu câu trả lời cho thấy một điểm lỗi đơn có thể bỏ qua toàn bộ factor, cần sửa thiết kế hoặc ghi nhận rủi ro và biện pháp giảm thiểu.
+If answers show a single point of failure can bypass all factors, revise the design or document the risk and mitigations.
 
-## 19. Các lỗi mô hình hóa thường gặp
+## 19. Common Modeling Mistakes
 
-| Lỗi | Hệ quả | Cách sửa |
+| Mistake | Consequence | How to Fix |
 |---|---|---|
-| Dùng email làm primary key | Thay email làm gãy quan hệ hoặc tạo nhầm identity | Dùng principal ID bất biến |
-| Tự động liên kết account theo email | Account takeover qua claim không đáng tin hoặc email tái cấp | Dùng issuer+subject và xác minh account đích |
-| Gọi IP là factor | Đánh giá sai MFA | Phân loại IP là context/risk signal |
-| Đếm password + PIN là hai factor | MFA giả | Xem cả hai thuộc knowledge nếu cùng bản chất |
-| Cho rằng mọi OTP chống phishing | Bị relay qua phishing thời gian thực | Dùng passkey/WebAuthn khi cần phishing resistance |
-| Cho rằng passkey giải quyết recovery | Account vẫn có thể bị chiếm qua recovery yếu | Bảo vệ enrollment và recovery |
-| Không phân biệt authenticator với factor | Ghi sai assurance và policy | Lưu loại authenticator và factor capability riêng |
-| Gộp user và workload | Credential dùng chung, audit không rõ | Principal type và credential policy riêng |
-| Tạo session trước khi xác minh đầy đủ | Session trái phép | Chỉ phát hành session sau khi server xác minh |
-| Xóa authenticator chỉ ở UI | Credential vẫn được chấp nhận | Thu hồi ở verifier/server và kiểm tra propagation |
-| Dùng một lần MFA cho mọi hành động | Quyền step-up tồn tại quá lâu | Gắn freshness và transaction context |
-| Recovery yếu hơn login | Attacker bỏ qua factor mạnh | Thiết kế recovery theo threat model và assurance |
+| Using email as primary key | Email change breaks links or confuses identities | Use immutable principal ID |
+| Auto-linking accounts by email | Account takeover via untrusted claims or recycled email | Use issuer+subject and verify target account |
+| Calling IP a factor | Misjudged MFA | Classify IP as context/risk signal |
+| Counting password + PIN as two factors | Fake MFA | Treat both as knowledge if same nature |
+| Assuming all OTP resists phishing | Vulnerable to real-time phishing relay | Use passkey/WebAuthn when phishing resistance is needed |
+| Assuming passkeys solve recovery | Account still hijacked via weak recovery | Protect enrollment and recovery |
+| Not distinguishing authenticator and factor | Wrong assurance and policy recorded | Store authenticator type and factor capabilities separately |
+| Mixing users and workloads | Shared credentials, unclear audit | Separate principal types and credential policies |
+| Creating session before full verification | Unauthorized session | Issue session only after server verifies |
+| Removing authenticator only in UI | Credential still accepted | Revoke at verifier/server and test propagation |
+| Using one MFA for all actions | Step-up privilege persists too long | Bind freshness and transaction context |
+| Recovery weaker than login | Attacker bypasses strong factors | Design recovery per threat model and assurance |
 
-## 20. Kết quả cần nộp
+## 20. Required Deliverables
 
-Một bài thực hành được xem là hoàn tất khi có đủ các sản phẩm sau:
+A practice submission is complete when it includes all of the following artifacts:
 
-1. **Principal inventory:** danh sách loại principal và chủ thể.
-2. **Identity map:** internal principal ID, identifier, issuer và external identity link.
-3. **Authenticator matrix:** loại authenticator, factor category, independence, phishing resistance và revocation.
-4. **Action assurance matrix:** hành động và mức xác thực yêu cầu.
-5. **Enrollment/login flow:** sơ đồ hoặc sequence diagram có challenge và trust boundary.
-6. **Recovery plan:** phương thức thay thế, delay, notification và revocation.
-7. **Test matrix:** test dương/âm bao gồm replay, phishing, identity linking và recovery.
-8. **Decision record:** lý do chọn, giả định, rủi ro còn lại và người chịu trách nhiệm.
+1. **Principal inventory:** list of principal types and entities.
+2. **Identity map:** internal principal ID, identifiers, issuers, and external identity links.
+3. **Authenticator matrix:** authenticator types, factor categories, independence, phishing resistance, and revocation.
+4. **Action assurance matrix:** actions and required authentication levels.
+5. **Enrollment/login flow:** diagrams or sequence diagrams with challenges and trust boundaries.
+6. **Recovery plan:** replacement methods, delays, notifications, and revocation.
+7. **Test matrix:** positive/negative tests covering replay, phishing, identity linking, and recovery.
+8. **Decision record:** rationale, assumptions, residual risks, and owners.
 
-Không chấp nhận kết quả chỉ liệt kê “password + OTP + passkey”. Người học phải giải thích principal nào dùng credential nào, factor thuộc nhóm gì, bằng chứng được xác minh ở đâu và policy cho phép hành động nào.
+Merely listing “password + OTP + passkey” is not acceptable. Learners must explain which principal uses which credential, which factor category it belongs to, where proof is verified, and which actions policy permits.
 
-## 21. Câu hỏi tự kiểm tra
+## 21. Self-Check Questions
 
-**Câu 1.** Vì sao email không nên là khóa chính bất biến của identity?
+**Question 1.** Why should email not be an immutable primary key for identity?
 
-**Gợi ý:** Email có thể đổi, bị thu hồi hoặc tái cấp cho người khác. Dùng principal ID nội bộ ổn định và lưu email như identifier có trạng thái xác minh.
+**Hint:** Emails can change, be revoked, or be reassigned to someone else. Use a stable internal principal ID and store email as an identifier with verification status.
 
-**Câu 2.** Trong OIDC, vì sao cần liên kết external identity bằng issuer và subject?
+**Question 2.** In OIDC, why must external identities be linked by issuer and subject?
 
-**Gợi ý:** Subject có ý nghĩa trong phạm vi issuer. Hai issuer khác nhau có thể phát hành cùng một chuỗi subject cho hai người khác nhau.
+**Hint:** Subject is meaningful only within the issuer's scope. Two different issuers can assign the same subject string to two different people.
 
-**Câu 3.** Password + địa chỉ IP quen thuộc có phải MFA không?
+**Question 3.** Is password + familiar IP address MFA?
 
-**Gợi ý:** Không. Password là knowledge factor; IP chỉ là context/risk signal, không chứng minh possession hoặc inherence.
+**Hint:** No. Password is a knowledge factor; IP is only a context/risk signal and proves neither possession nor inherence.
 
-**Câu 4.** Password + TOTP có thể được xem là MFA trong điều kiện nào?
+**Question 4.** Under what conditions can password + TOTP be considered MFA?
 
-**Gợi ý:** Khi password là knowledge, TOTP authenticator chứng minh possession, hai yếu tố được xác minh trong cùng giao dịch và policy xử lý replay, rate limit và enrollment phù hợp.
+**Hint:** When password is knowledge, the TOTP authenticator proves possession, both factors are verified in the same transaction, and policy handles replay, rate limits, and enrollment appropriately.
 
-**Câu 5.** Vì sao OTP có thể bị phishing dù có thời hạn ngắn?
+**Question 5.** Why can OTP be phished despite a short lifetime?
 
-**Gợi ý:** Attacker có thể relay mã trong thời gian nó còn hiệu lực và lấy session từ website thật. TTL ngắn giảm cửa sổ replay nhưng không tạo origin binding.
+**Hint:** An attacker can relay the code while it is valid and obtain a session from the real website. Short TTL reduces the replay window but creates no origin binding.
 
-**Câu 6.** Passkey có thể dùng sinh trắc học mà website không cần lưu sinh trắc học bằng cách nào?
+**Question 6.** How can passkeys use biometrics without the website storing biometric data?
 
-**Gợi ý:** Authenticator thực hiện user verification cục bộ rồi ký assertion. Website xác minh assertion và cờ user verification theo giao thức, không cần nhận ảnh sinh trắc học.
+**Hint:** The authenticator performs local user verification and signs the assertion. The website verifies the assertion and user verification flag per protocol without receiving biometric images.
 
-**Câu 7.** Vì sao cần step-up khi thêm authenticator mới?
+**Question 7.** Why is step-up required when adding a new authenticator?
 
-**Gợi ý:** Nếu một phiên yếu bị chiếm, attacker có thể gắn authenticator của mình vào account rồi duy trì truy cập. Step-up và thông báo giúp bảo vệ quá trình binding.
+**Hint:** If a weak session is compromised, an attacker could attach their own authenticator to the account and maintain access. Step-up and notifications protect the binding process.
 
-**Câu 8.** Nếu người dùng mất điện thoại chứa passkey, có nên tự động chuyển sang email là đủ không?
+**Question 8.** If a user loses the phone containing their passkey, is automatically falling back to email sufficient?
 
-**Gợi ý:** Không mặc định. Recovery phải được đánh giá theo assurance và rủi ro của account; email có thể là kênh liên hệ yếu hơn và cần kiểm soát bổ sung.
+**Hint:** Not by default. Recovery must be evaluated against assurance and account risk; email can be a weaker contact channel and requires additional controls.
 
-**Câu 9.** Một certificate client có subject đúng tên người dùng đã đủ xác thực chưa?
+**Question 9.** Is a client certificate with a subject matching the username sufficient for authentication?
 
-**Gợi ý:** Chưa. Phải xác minh chain, issuer/trust anchor, thời hạn, key usage/EKU, proof of private-key possession, revocation policy và mapping subject sang principal.
+**Hint:** Not yet. You must verify the chain, issuer/trust anchor, validity period, key usage/EKU, proof of private-key possession, revocation policy, and mapping of subject to principal.
 
-**Câu 10.** Đăng nhập thành công có tự cấp quyền quản trị không?
+**Question 10.** Does a successful login automatically grant administrative privileges?
 
-**Gợi ý:** Không. Authentication xác minh principal; authorization policy quyết định principal được phép thực hiện hành động nào.
+**Hint:** No. Authentication verifies the principal; authorization policy determines which actions the principal may perform.
 
-## 22. Nguyên tắc cần ghi nhớ
+## 22. Principles to Remember
 
-1. Identity là biểu diễn của chủ thể; account là quan hệ với một dịch vụ; identifier chỉ giúp tìm hoặc tham chiếu.
-2. Dùng principal ID nội bộ ổn định; với federation, liên kết external identity theo issuer và subject.
-3. Authenticator là thiết bị/cơ chế tạo bằng chứng; factor là nhóm thuộc tính mà bằng chứng dựa vào.
-4. Knowledge, possession và inherence là các nhóm factor phổ biến; IP, vị trí, browser và CAPTCHA là context hoặc anti-abuse signal.
-5. MFA cần các factor khác nhóm và đủ độc lập; nhiều bước hoặc nhiều mã không tự tạo MFA.
-6. OTP có thể bị relay; passkey/WebAuthn giúp chống phishing khi challenge, origin và RP ID được xác minh đúng.
-7. Enrollment, step-up, recovery và revocation là các phần của vòng đời xác thực, không phải chức năng phụ.
-8. Authentication context không thay thế authorization; mọi hành động vẫn cần kiểm tra quyền và phạm vi.
-9. Không lưu bí mật thô khi verifier hoặc public-key metadata là đủ; bảo vệ secret theo đúng loại credential.
-10. Một mô hình identity/factor tốt phải giải thích được chủ thể, bằng chứng, trust boundary, mức bảo đảm, hành động và cách thu hồi.
+1. Identity represents the entity; account is the relationship with a service; identifier merely helps look up or reference.
+2. Use a stable internal principal ID; with federation, link external identities by issuer and subject.
+3. An authenticator is the device/mechanism producing proof; a factor is the category of attribute the proof relies on.
+4. Knowledge, possession, and inherence are standard factor categories; IP, location, browser, and CAPTCHA are context or anti-abuse signals.
+5. MFA requires factors from distinct categories with sufficient independence; multiple steps or multiple codes do not automatically make MFA.
+6. OTP can be relayed; passkey/WebAuthn helps resist phishing when challenge, origin, and RP ID are properly verified.
+7. Enrollment, step-up, recovery, and revocation are parts of the authentication lifecycle, not secondary features.
+8. Authentication context does not replace authorization; every action still requires checking permissions and scope.
+9. Do not store raw secrets when a verifier or public-key metadata suffices; protect secrets according to credential type.
+10. A good identity/factor model must explain the principal, the proof, trust boundaries, assurance level, actions, and revocation mechanism.
 
-Kết quả của bài thực hành là một mô hình có thể review và kiểm thử: mỗi principal có định danh rõ ràng, mỗi authenticator có factor và vòng đời cụ thể, mỗi hành động có yêu cầu assurance phù hợp, và mọi đường enrollment/recovery đều được xem như một phần của bề mặt tấn công.
-
+The outcome of this practice is a reviewable and testable model: every principal has a clear identifier, every authenticator has a defined factor and lifecycle, every action has an appropriate assurance requirement, and every enrollment/recovery path is treated as part of the attack surface.

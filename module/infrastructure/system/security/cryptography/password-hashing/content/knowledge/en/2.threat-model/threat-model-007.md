@@ -1,184 +1,184 @@
-# Backup bị lấy cắp: mô hình đe dọa đối với mật khẩu đã hash
+# Stolen Backups: Threat Model for Hashed Passwords
 
-Một hệ thống có thể triển khai đăng nhập qua HTTPS, giới hạn số lần thử sai và chỉ lưu mật khẩu dưới dạng hash, nhưng vẫn gặp sự cố nghiêm trọng khi **bản sao lưu (backup) cơ sở dữ liệu bị lấy cắp**. Bản sao lưu thường tồn tại ngoài máy chủ ứng dụng, được lưu lâu hơn dữ liệu đang hoạt động và có thể đi qua nhiều tài khoản dịch vụ, kho lưu trữ, hệ thống vận hành hoặc môi trường kiểm thử.
+A system may enforce login over HTTPS, limit failed attempts, and store passwords only as hashes, yet still suffer a severe incident when a **database backup is stolen**. Backups typically reside outside the application server, are retained longer than active data, and can pass through many service accounts, storage repositories, operational systems, or test environments.
 
-Khi một bản backup chứa bảng người dùng rơi vào tay kẻ tấn công, họ có thể mang dữ liệu về máy của mình và **thử đoán mật khẩu ngoại tuyến**. Họ không cần gửi từng yêu cầu tới API đăng nhập nên giới hạn tốc độ, khóa tài khoản sau nhiều lần sai và CAPTCHA trên website không ngăn được bước thử đoán này. Vì vậy, tình huống “backup bị lấy cắp” phải được xem xét đồng thời ở hai lớp: **bảo vệ đường đi của bản backup** và **giới hạn thiệt hại ngay cả khi nội dung backup đã bị lộ**.
+When a backup containing the users table falls into an attacker's hands, they can take the data to their own machine and **guess passwords offline**. They do not need to send requests to the login API, so rate limiting, account lockouts after repeated failures, and website CAPTCHAs do not stop this guessing step. Therefore, the "stolen backup" scenario must be addressed simultaneously at two layers: **protecting the backup pipeline** and **limiting damage even if backup contents are exposed**.
 
-Bài học này xây dựng mô hình đe dọa, phân tích những điều kẻ tấn công thật sự làm được, so sánh mức độ bảo vệ của Argon2id, scrypt, bcrypt và PBKDF2, rồi thực hành đánh giá biện pháp phòng ngừa và ứng phó sự cố.
+This lesson builds the threat model, analyzes what attackers can genuinely do, compares the protective strength of Argon2id, scrypt, bcrypt, and PBKDF2, and walks through evaluating preventive measures and incident response.
 
-## 1. Xác định tài sản và phạm vi tin cậy
+## 1. Identifying Assets and Trust Boundaries
 
-Giả sử một dịch vụ web có các thành phần:
+Suppose a web service consists of the following components:
 
-- **Ứng dụng đăng nhập:** nhận mật khẩu do người dùng nhập, xác minh bằng thuật toán password hashing và quản lý phiên.
-- **Cơ sở dữ liệu chính:** chứa định danh tài khoản, chuỗi hash mật khẩu, thông tin liên hệ và trạng thái xác thực.
-- **Tiến trình sao lưu:** định kỳ tạo snapshot hoặc bản dump và chuyển đến kho lưu trữ.
-- **Kho backup:** có thể là object storage, ổ đĩa, hệ thống lưu trữ bên ngoài hoặc bản sao ở khu vực khác.
-- **Dịch vụ quản lý khóa/bí mật:** quản lý khóa giải mã backup và, nếu có, bí mật *pepper* hỗ trợ bảo vệ hash.
-- **Nhân sự và tài khoản tự động:** có quyền tạo, đọc, khôi phục, xóa hoặc kiểm tra bản sao lưu.
+- **Login application:** receives user-entered passwords, verifies them using a password hashing algorithm, and manages sessions.
+- **Primary database:** stores account identifiers, password hash strings, contact information, and authentication status.
+- **Backup process:** periodically creates snapshots or dumps and transfers them to a storage repository.
+- **Backup store:** may be object storage, disk volumes, external storage systems, or cross-region replicas.
+- **Key/secret management service:** manages backup decryption keys and, if used, a *pepper* secret supporting hash protection.
+- **Personnel and automated accounts:** authorized to create, read, restore, delete, or verify backups.
 
-### Tài sản nào có giá trị đối với kẻ tấn công?
+### Which Assets Are Valuable to an Attacker?
 
-| Tài sản trong hoặc liên quan tới backup | Kẻ tấn công có thể khai thác thế nào? | Cách bảo vệ trọng tâm |
+| Asset in or related to a backup | How can an attacker exploit it? | Primary protection |
 | --- | --- | --- |
-| Chuỗi password hash, salt và tham số chi phí | Thử các mật khẩu ứng viên ngoại tuyến, sau đó dùng mật khẩu đoán được để chiếm tài khoản | Password hashing chuyên dụng, salt riêng, chi phí đủ cao, MFA và giám sát |
-| Email, tên người dùng, số điện thoại | Xác định mục tiêu, lừa đảo có chủ đích, ghép danh tính với dữ liệu rò rỉ khác | Giảm thiểu dữ liệu, phân quyền, mã hóa backup |
-| Token đăng nhập, refresh token, API key hoặc khóa riêng (nếu bị sao lưu) | Có thể cho phép truy cập trực tiếp mà không cần đoán mật khẩu | Tránh lưu bí mật không cần thiết trong backup, quản lý và thu hồi bí mật riêng |
-| Khóa mã hóa backup hoặc pepper (nếu bị sao lưu chung) | Làm mất một hoặc nhiều lớp bảo vệ dự kiến | Tách miền tin cậy, khóa trong KMS/HSM hoặc kho bí mật được kiểm soát độc lập |
-| Bản backup lịch sử | Chứa hash với thuật toán/chi phí cũ hoặc dữ liệu đã xóa ở hệ thống chính | Quản lý vòng đời và thời hạn lưu, cập nhật thuật toán, kiểm soát quyền với mọi phiên bản |
+| Password hash strings, salts, and cost parameters | Test candidate passwords offline, then use guessed passwords to take over accounts | Dedicated password hashing, per-record salts, sufficiently high cost, MFA, and monitoring |
+| Email, username, phone number | Target identification, targeted phishing, correlating identities with other breaches | Data minimization, least-privilege permissions, backup encryption |
+| Login tokens, refresh tokens, API keys, or private keys (if backed up) | May allow direct access without guessing passwords | Avoid storing unnecessary secrets in backups; manage and revoke secrets separately |
+| Backup encryption keys or pepper (if backed up together) | Defeats one or more intended protective layers | Separate trust domains; keep keys in KMS/HSM or independently controlled secret stores |
+| Historical backups | Contain hashes with older algorithms/costs or data deleted from the primary system | Lifecycle and retention management, algorithm updates, access controls across all versions |
 
-Ranh giới tin cậy quan trọng là **từ cơ sở dữ liệu đang hoạt động sang hệ thống backup**. Chính sách truy cập của máy chủ ứng dụng không tự động bảo vệ được file dump đã xuất ra. Một tài khoản chỉ được phép thực hiện sao lưu chưa chắc nên có quyền đọc lại toàn bộ nội dung ở dạng rõ; tài khoản vận hành khôi phục dữ liệu cũng không mặc nhiên cần quyền quản lý khóa mã hóa.
+A critical trust boundary runs **from the primary database to the backup system**. Application server access policies do not automatically protect an exported dump file. An account authorized solely to perform backups should not necessarily have permission to read full contents in plaintext; an operations account restoring data does not automatically need encryption key management rights either.
 
-## 2. Xây dựng mô hình đe dọa
+## 2. Building the Threat Model
 
-### Giả định tình huống
+### Scenario Assumptions
 
-Trong tình huống chính, kẻ tấn công lấy được **một bản backup có thể đọc được nội dung** của bảng tài khoản. Họ không nhất thiết kiểm soát máy chủ đang chạy, không có quyền truy cập API nội bộ và không biết mật khẩu gốc. Tuy nhiên, họ có thể sao chép file, sử dụng phần cứng của riêng mình, chạy chương trình thử đoán trong thời gian dài và đối chiếu kết quả với các dữ liệu rò rỉ khác.
+In the primary scenario, an attacker obtains **a readable backup** of the accounts table. They do not necessarily control the running server, lack internal API access, and do not know original passwords. However, they can copy the file, use their own hardware, run guessing programs over extended periods, and cross-reference results with other leaked datasets.
 
-Điều kiện “có thể đọc được nội dung” rất quan trọng. Nếu file backup được mã hóa đúng cách và kẻ tấn công **không có quyền giải mã**, họ chưa có dữ liệu hash để thử đoán. Ngược lại, nếu đánh cắp tài khoản dịch vụ có quyền tải và giải mã file, hoặc khóa giải mã nằm ngay trong cùng gói backup, lớp mã hóa có thể không còn giúp ích.
+The "readable contents" condition is critical. If the backup file is properly encrypted and the attacker **lacks decryption access**, they do not yet have hash data to guess against. Conversely, if a service account with both download and decryption permissions is compromised, or the decryption key sits inside the same backup package, encryption may no longer help.
 
 ```mermaid
 flowchart LR
-    A[Ứng dụng đăng nhập] --> B[(CSDL chính)]
-    B --> C[Tiến trình sao lưu]
-    C --> D[(Kho backup)]
-    K[Quản lý khóa độc lập] -. Cấp quyền giải mã có kiểm soát .-> C
-    D -. Sao chép trái phép .-> E[Hệ thống của kẻ tấn công]
-    E --> F[Thử mật khẩu ngoại tuyến]
-    F --> G{Đoán đúng?}
-    G -->|Có| H[Thử đăng nhập hoặc tái sử dụng mật khẩu]
-    G -->|Chưa| I[Tiếp tục thử ứng viên khác]
+    A[Login application] --> B[(Primary DB)]
+    B --> C[Backup process]
+    C --> D[(Backup store)]
+    K[Independent key management] -. Controlled decryption access .-> C
+    D -. Unauthorized copy .-> E[Attacker system]
+    E --> F[Offline password guessing]
+    F --> G{Guessed correctly?}
+    G -->|Yes| H[Attempt login or reuse password]
+    G -->|Not yet| I[Continue testing other candidates]
 ```
 
-Hãy phân biệt **mục tiêu**, **năng lực** và **giới hạn** của đối thủ:
+Distinguish the adversary's **objectives**, **capabilities**, and **limits**:
 
-| Thành phần mô hình | Giả định cần kiểm tra |
+| Model element | Assumption to verify |
 | --- | --- |
-| Mục tiêu | Chiếm tài khoản, thu thập dữ liệu cá nhân hoặc lấy thêm quyền bằng mật khẩu tái sử dụng |
-| Đường vào | Object storage cấu hình sai, quyền IAM rộng, tài khoản backup bị chiếm, file dump gửi nhầm, máy trạm vận hành bị xâm nhập |
-| Năng lực sau khi có backup | Đọc file, trích xuất hash, thử đoán ngoại tuyến, lựa chọn mục tiêu và chuyển sang tấn công trực tuyến |
-| Điều kẻ tấn công **chưa mặc nhiên có** | Mật khẩu bản rõ, pepper lưu độc lập, khóa giải mã được tách riêng, phiên đăng nhập đang hoạt động |
-| Yếu tố làm tăng tác động | Hash nhanh hoặc không có salt, mật khẩu yếu, backup cũ, không dùng MFA, tái sử dụng mật khẩu |
-| Yếu tố làm giảm tác động | Backup được mã hóa với khóa độc lập; Argon2id/scrypt có chi phí phù hợp; mật khẩu mạnh; pepper độc lập; MFA |
+| Objective | Account takeover, personal data collection, or privilege acquisition via reused passwords |
+| Entry vector | Misconfigured object storage, overly broad IAM permissions, compromised backup account, misdirected dump file, compromised operator workstation |
+| Capabilities once holding backup | Read file, extract hashes, run offline guessing, select targets, and pivot to online attacks |
+| What attacker **does not automatically have** | Plaintext passwords, independently stored pepper, isolated decryption keys, active login sessions |
+| Factors increasing impact | Fast or unsalted hashes, weak passwords, old backups, lack of MFA, password reuse |
+| Factors reducing impact | Encrypted backups with isolated keys; properly costed Argon2id/scrypt; strong passwords; independent pepper; MFA |
 
-Mô hình này chủ yếu xét **rò rỉ tính bí mật (information disclosure)**. Nếu đối thủ còn có khả năng sửa bản backup rồi khiến hệ thống khôi phục từ dữ liệu đó, sẽ phát sinh thêm bài toán **toàn vẹn** và **khả năng phục hồi**; cần kiểm soát độc lập chữ ký/kiểm tra tính toàn vẹn và quy trình restore. Không nên suy ra quyền sửa hoặc quyền truy cập máy chủ chỉ từ việc biết rằng backup đã bị sao chép.
+This model primarily examines **confidentiality leaks (information disclosure)**. If the adversary can also tamper with a backup and cause the system to restore from it, **integrity** and **recoverability** issues arise as well; independent signature/integrity checks and restore procedures are required. Do not infer modification rights or server access merely from knowing a backup was copied.
 
-## 3. Chuỗi tấn công sau khi bản backup bị lộ
+## 3. Attack Chain After a Backup Is Exposed
 
-Một cuộc tấn công điển hình có thể diễn ra theo các giai đoạn:
+A typical attack can unfold across these stages:
 
-1. **Tiếp cận bản sao lưu.** Đối thủ tìm thấy một đối tượng trong bucket công khai, chiếm quyền truy cập tài khoản có quyền tải bản backup, hoặc lấy file từ máy tính của người vận hành.
-2. **Khả năng đọc dữ liệu.** Đối thủ kiểm tra định dạng; nếu backup được mã hóa và không có khóa giải mã, họ chưa thể đọc bảng người dùng. Nếu backup ở dạng có thể đọc, họ trích xuất các bản ghi hash và thông tin nhận diện.
-3. **Phân nhóm hash.** Họ nhận biết bản ghi dùng thuật toán nào, salt ra sao, tham số chi phí mạnh hay yếu. Một bản backup có thể chứa lẫn hash mới và hash rất cũ.
-4. **Thử đoán ngoại tuyến.** Đối thủ kiểm tra các mật khẩu phổ biến, biến thể dễ đoán và dữ liệu lấy từ các vụ rò rỉ khác; mỗi ứng viên được kiểm tra theo đúng thuật toán và tham số của bản ghi đích.
-5. **Khai thác kết quả.** Nếu đoán đúng mật khẩu, họ có thể thử đăng nhập vào dịch vụ hoặc các dịch vụ khác nơi người dùng tái sử dụng mật khẩu. Lúc này, hệ thống kiểm soát đăng nhập trực tuyến và MFA mới trở thành các rào cản bổ sung.
+1. **Backup access.** The adversary finds an object in a public bucket, compromises an account permitted to download backups, or retrieves a file from an operator's machine.
+2. **Data readability.** The adversary inspects the format; if the backup is encrypted without decryption keys, they cannot read the users table yet. If readable, they extract hash records and identifying fields.
+3. **Hash classification.** They identify which algorithm each record uses, how salts are formatted, and whether cost parameters are strong or weak. A single backup may mix new hashes and very old ones.
+4. **Offline guessing.** The adversary tests common passwords, predictable variations, and datasets from other breaches; each candidate is checked using the exact algorithm and parameters of the target record.
+5. **Exploitation.** If a password is guessed, they can try logging into the service or other services where users reuse passwords. At that stage, online login controls and MFA become the additional barriers.
 
-### Vì sao rate limiting không giải quyết được giai đoạn 4?
+### Why Doesn't Rate Limiting Solve Stage 4?
 
-Trong đăng nhập thông thường, máy chủ kiểm soát số lần gọi hàm xác minh:
-
-```text
-Ứng viên mật khẩu -> HTTPS -> API đăng nhập -> verify -> chấp nhận/từ chối
-                           ^ giới hạn tốc độ, theo dõi bất thường
-```
-
-Sau khi backup bị đánh cắp, đường đi khác hẳn:
+During normal login, the server controls how often the verify function runs:
 
 ```text
-Bản backup bị lộ -> hash + salt + tham số -> thiết bị của đối thủ
-                                         -> thử nhiều ứng viên tại chỗ
-                           (không có lời gọi API để ứng dụng chặn)
+Candidate password -> HTTPS -> Login API -> verify -> accept/reject
+                                 ^ rate limiting, anomaly monitoring
 ```
 
-Tốc độ thử đoán phụ thuộc vào phần cứng, thuật toán, chi phí được cấu hình và danh sách ứng viên, không phụ thuộc vào số lần đăng nhập mà website cho phép. **Không có thuật toán hash nào bảo đảm mật khẩu yếu sẽ không bị đoán ra.** Mục tiêu của password hashing là tăng chi phí cho mỗi lần thử và thu hẹp khả năng thử quy mô lớn.
+After a backup is stolen, the path is completely different:
 
-### Salt giúp gì khi toàn bộ bảng hash bị lộ?
+```text
+Exposed backup -> hash + salt + parameters -> adversary device
+                                           -> test many candidates locally
+                         (no API calls for the app to block)
+```
 
-Salt là giá trị ngẫu nhiên được tạo riêng cho mỗi bản ghi mật khẩu, thường được lưu cùng hash. Nếu hai người dùng chọn cùng mật khẩu nhưng có salt khác nhau, kết quả hash sẽ khác nhau. Điều này ngăn đối thủ áp dụng một bảng hash tính sẵn cho mọi tài khoản và làm giảm khả năng chia sẻ phép tính giữa những bản ghi có salt khác nhau.
+Guessing speed depends on hardware, algorithm, configured cost, and candidate list—not on how many login attempts the website allows. **No hash algorithm guarantees a weak password cannot be guessed.** The purpose of password hashing is to raise the cost per attempt and shrink large-scale guessing feasibility.
 
-**Salt không được coi là bí mật.** Trong tình huống backup bị lấy cắp, phải giả định đối thủ biết salt. Một lỗi thường gặp là tin rằng chỉ cần thêm salt vào SHA-256 là đủ: salt giúp chống dùng lại phép tính, nhưng SHA-256 vẫn quá nhanh cho việc lưu mật khẩu. Thuật toán password hashing chuyên dụng mới là cơ chế tăng chi phí thử đoán.
+### How Does a Salt Help When the Entire Hash Table Is Exposed?
 
-## 4. Đánh giá mức bảo vệ của thuật toán hash
+A salt is a random value generated uniquely for each password record, usually stored alongside the hash. If two users pick the same password but have different salts, their hash outputs differ. This prevents an adversary from applying one precomputed hash table across all accounts and reduces computation sharing across records with distinct salts.
 
-Khi một bản backup chứa nhiều đời hash, độ khó thử đoán có thể khác nhau rất lớn giữa các nhóm tài khoản:
+**Salts are not treated as secret.** In a stolen-backup scenario, assume the adversary knows the salt. A common mistake is believing adding a salt to SHA-256 is enough: salt stops computation reuse, yet SHA-256 remains far too fast for password storage. Dedicated password hashing algorithms are the mechanism that raises guessing cost.
 
-| Cách lưu mật khẩu trong backup | Khi đối thủ đọc được bản ghi | Đánh giá |
+## 4. Evaluating Hash Algorithm Protection
+
+When a backup contains multiple generations of hashes, guessing difficulty can vary dramatically across account groups:
+
+| How password is stored in backup | When adversary reads the record | Assessment |
 | --- | --- | --- |
-| Mật khẩu bản rõ | Biết mật khẩu ngay, không cần đoán | Rủi ro rất cao; tuyệt đối không lưu như vậy |
-| Mật khẩu mã hóa có thể giải mã, khóa bị lộ cùng backup | Có thể khôi phục bản rõ | Không phù hợp với mục tiêu chỉ xác minh mật khẩu |
-| `SHA256(password)` | Thử đoán rất nhanh, hash trùng với mật khẩu trùng | Không phù hợp để lưu mật khẩu |
-| `SHA256(salt || password)` | Hạn chế bảng tính sẵn nhưng vẫn tính rất nhanh | Không đủ cho password hashing |
-| **PBKDF2** với salt và số vòng lặp thích hợp | Tốn nhiều phép tính CPU hơn mỗi lần thử | Có thể phù hợp khi cần tương thích hoặc đáp ứng yêu cầu triển khai; phải hiệu chỉnh chi phí |
-| **bcrypt** với salt và `cost` phù hợp | Tăng công việc CPU theo `cost` | Được sử dụng rộng rãi; cần xử lý đúng giới hạn đầu vào thường gặp 72 byte |
-| **scrypt** với salt và tham số phù hợp | Tốn cả thời gian và bộ nhớ | Hạn chế phần nào lợi thế thử đoán song song quy mô lớn |
-| **Argon2id** với salt và tham số phù hợp | Điều chỉnh được bộ nhớ, thời gian và song song | Thường là lựa chọn ưu tiên cho hệ thống mới khi có thư viện hỗ trợ tốt |
+| Plaintext password | Password known immediately, no guessing needed | Very high risk; never store this way |
+| Decryptable encrypted password, key exposed with backup | Plaintext can be recovered | Unsuitable when the goal is only password verification |
+| `SHA256(password)` | Very fast guessing, identical hashes for identical passwords | Unsuitable for storing passwords |
+| `SHA256(salt || password)` | Hinders precomputed tables but still computes very fast | Insufficient for password hashing |
+| **PBKDF2** with salt and adequate iterations | More CPU computations per attempt | Can fit compatibility or deployment requirements; cost must be tuned |
+| **bcrypt** with salt and appropriate `cost` | Scales CPU work via `cost` | Widely used; must properly handle the common 72-byte input limit |
+| **scrypt** with salt and appropriate parameters | Consumes both time and memory | Limits some advantages of large-scale parallel guessing |
+| **Argon2id** with salt and appropriate parameters | Tunable memory, time, and parallelism | Usually the preferred choice for new systems when well supported by libraries |
 
-Argon2id và scrypt được gọi là các thiết kế **memory-hard**: một lần tính hash cần lượng bộ nhớ đáng kể theo tham số cấu hình. Điều này làm cho việc tăng quy mô thử đoán trên GPU/ASIC tốn tài nguyên hơn so với dùng các hàm hash nhanh. Bcrypt và PBKDF2 vẫn có ứng dụng thực tế, nhưng cần hiểu giới hạn về chi phí bộ nhớ và khả năng mở rộng trên phần cứng của đối thủ.
+Argon2id and scrypt are called **memory-hard** designs: computing a hash once requires significant memory per configured parameters. This makes scaling guesses on GPUs/ASICs more resource-expensive than with fast hash functions. Bcrypt and PBKDF2 still have practical uses, provided their memory-cost limits and scaling behavior on adversary hardware are understood.
 
-Không có một giá trị chi phí áp dụng an toàn cho mọi hệ thống. Quản trị viên phải đo thời gian xác minh, lượng RAM dùng đồng thời, sức chịu tải của API và nguy cơ từ chối dịch vụ khi tăng chi phí. Với Argon2id, các tham số chính thường gồm **bộ nhớ**, **số lượt xử lý** và **mức song song**; với bcrypt là `cost`; với PBKDF2 là **số vòng lặp**; với scrypt thường là các tham số liên quan đến chi phí CPU/bộ nhớ và mức song song.
+There is no single cost value safely applicable to every system. Administrators must measure verification latency, concurrent RAM usage, API load capacity, and denial-of-service risk when raising cost. For Argon2id, primary parameters typically include **memory**, **iterations/passes**, and **parallelism**; for bcrypt, `cost`; for PBKDF2, **iteration count**; for scrypt, parameters tied to CPU/memory cost and parallelism.
 
-Một chuỗi hash được định dạng tốt thường chứa đủ thông tin về thuật toán, salt và tham số để thư viện có thể kiểm tra lại mật khẩu về sau. Ví dụ minh họa **cấu trúc**, không phải một hash có thể dùng để xác minh:
+A well-formatted hash string usually embeds enough algorithm, salt, and parameter metadata for a library to re-verify passwords later. Illustrative example of **structure**, not a verifiable hash:
 
 ```text
 $argon2id$v=19$m=65536,t=3,p=1$<salt>$<derived-hash>
 ```
 
-Vì các tham số nằm trong bản ghi, đối thủ có thể biết tài khoản nào dùng cấu hình yếu; do đó **không dựa vào việc che giấu tên thuật toán hoặc tham số** để bảo vệ dữ liệu.
+Because parameters sit inside the record, an adversary can tell which accounts use weak configurations; therefore **do not rely on hiding algorithm names or parameters** to protect data.
 
-## 5. Bảo vệ backup trước khi xảy ra sự cố
+## 5. Protecting Backups Before an Incident Occurs
 
-Phòng ngừa có nhiều lớp độc lập; một lớp thất bại không nên làm mất toàn bộ khả năng bảo vệ.
+Prevention relies on multiple independent layers; failure of one layer should not eliminate all protection.
 
-### Lớp 1: Giảm khả năng lấy được bản backup
+### Layer 1: Reduce the Likelihood of Backup Acquisition
 
-- **Kiểm kê đường đi của dữ liệu:** biết backup nào được tạo, bởi tiến trình nào, lưu ở đâu, ai đọc được và bao lâu sẽ xóa. Bao gồm cả bản dump thủ công, snapshot, bản sao xuyên khu vực và bản copy trong môi trường thử nghiệm.
-- **Quyền tối thiểu:** tách quyền tạo backup, đọc backup, xóa backup và giải mã backup. Tài khoản tác vụ chỉ có các quyền thực sự cần.
-- **Không công khai kho lưu trữ:** tắt quyền truy cập ẩn danh/công khai, kiểm soát chia sẻ liên tổ chức và các đường dẫn tải tạm thời.
-- **Bảo vệ danh tính vận hành:** dùng MFA ở tài khoản quản trị có hỗ trợ, thông tin xác thực thời hạn ngắn, hạn chế khóa truy cập lâu dài và theo dõi thay đổi IAM.
-- **Kiểm tra cấu hình định kỳ:** xác minh chính sách bucket, quyền truy cập trên từng phiên bản và các bản sao cũ; kiểm soát cả dữ liệu sao chép phục vụ restore thử nghiệm.
-- **Ghi nhật ký và cảnh báo:** theo dõi thao tác đọc/tải hàng loạt, truy cập từ vị trí hoặc danh tính bất thường và thay đổi quyền quản lý khóa. Lưu log ở miền tin cậy riêng, có thời hạn đủ phục vụ điều tra.
+- **Inventory data paths:** know which backups are created, by what jobs, where stored, who can read them, and when they are deleted. Include manual dumps, snapshots, cross-region replicas, and copies in test environments.
+- **Least privilege:** separate permissions to create backups, read backups, delete backups, and decrypt backups. Task accounts should hold only genuinely required permissions.
+- **Never expose storage publicly:** disable anonymous/public access, control cross-organization sharing and pre-signed download URLs.
+- **Protect operational identities:** enforce MFA on privileged accounts where supported, use short-lived credentials, minimize long-lived access keys, and monitor IAM changes.
+- **Periodic configuration checks:** verify bucket policies, per-version permissions, and older replicas; govern data copied for restore testing as well.
+- **Logging and alerting:** monitor bulk reads/downloads, access from unusual locations or identities, and key-management permission changes. Store logs in a separate trust domain with retention sufficient for investigation.
 
-### Lớp 2: Mã hóa backup và tách khóa
+### Layer 2: Encrypt Backups and Separate Keys
 
-Bản backup chứa dữ liệu có thể khôi phục phải được **mã hóa với cơ chế quản lý khóa chặt chẽ**. Mã hóa dữ liệu backup và password hashing bổ trợ cho nhau:
+Backups containing recoverable data must be **encrypted with strict key management**. Backup encryption and password hashing complement each other:
 
-- **Mã hóa backup** có thể ngăn đối thủ xem dữ liệu khi họ chỉ có file mã hóa và **không có khả năng giải mã**.
-- **Password hashing** tăng chi phí đoán mật khẩu khi đối thủ đã đọc được bảng hash, chẳng hạn do khóa giải mã cũng bị lộ.
+- **Backup encryption** can prevent an adversary from viewing data when they only hold the encrypted file and **lack decryption capability**.
+- **Password hashing** raises password-guessing cost when an adversary can read the hash table, such as when decryption keys are also compromised.
 
-Không nên đặt khóa giải mã hoặc bản xuất bí mật trong cùng gói backup. Với mã hóa phía nhà cung cấp lưu trữ, phải xem xét cả quyền gọi dịch vụ giải mã: một tài khoản có thể tải về dữ liệu đã được giải mã nếu quyền đối với kho lưu trữ và KMS bị cấp quá rộng. Cần thử nghiệm bằng một danh tính chỉ có quyền đọc object nhưng không được giải mã để xác nhận ranh giới thực tế.
+Do not place decryption keys or secret exports inside the same backup bundle. With storage-provider-side encryption, evaluate decryption-call permissions too: an account may download decrypted contents if permissions on both storage and KMS are overly broad. Test with an identity holding object-read permission without decryption permission to confirm the actual boundary.
 
-### Lớp 3: Giảm giá trị của dữ liệu trong backup
+### Layer 3: Reduce the Value of Data Inside Backups
 
-Backup cần đủ dữ liệu để phục hồi, nhưng không nên vô tình sao lưu mật khẩu bản rõ từ log, payload HTTP, bản dump bộ nhớ, token phiên không cần thiết hoặc file cấu hình chứa khóa riêng. Các bí mật cần phục hồi phải có quy trình mã hóa, quản lý khóa, thu hồi và khôi phục riêng.
+Backups must contain enough data for recovery, yet should not inadvertently capture plaintext passwords from logs, HTTP payloads, memory dumps, unnecessary session tokens, or config files holding private keys. Secrets required for recovery need separate encryption, key management, revocation, and recovery procedures.
 
-Thiết lập chính sách thời hạn lưu hợp lý và kiểm soát cả phiên bản cũ. Backup rất cũ có thể còn chứa các hash SHA-256, bcrypt chi phí thấp hoặc tài khoản đã bị xóa; đổi thuật toán ở CSDL chính **không tự thay đổi các file backup đã tồn tại**. Mặt khác, việc xóa backup cũng phải phù hợp yêu cầu khôi phục, lưu giữ và điều tra; không tự xóa bằng chứng đang liên quan đến một sự cố.
+Establish reasonable retention policies and control older versions too. Very old backups may still hold SHA-256 hashes, low-cost bcrypt hashes, or deleted accounts; changing the algorithm in the primary DB **does not retroactively alter existing backup files**. On the other hand, backup deletion must also align with recovery, retention, and investigation requirements; never delete evidence related to an active incident.
 
-### Lớp 4: Làm khó việc đoán mật khẩu từ dữ liệu lộ
+### Layer 4: Make Password Guessing Harder from Exposed Data
 
-Dùng thư viện password hashing được duy trì, tạo salt ngẫu nhiên riêng cho mỗi mật khẩu, cấu hình chi phí dựa trên tải thực tế và **nâng cấp hash sau lần đăng nhập hợp lệ** khi tham số/thuật toán cũ không còn đáp ứng chính sách. Khuyến khích mật khẩu dài, khó đoán, tránh các mật khẩu đã lộ và bổ sung MFA cho các tài khoản quan trọng.
+Use a maintained password hashing library, generate unique random salts per password, tune cost based on real load, and **upgrade hashes upon valid login** when older parameters/algorithms no longer meet policy. Encourage long, unpredictable passwords, block already-exposed passwords, and add MFA for critical accounts.
 
-Một **pepper** bảo mật độc lập có thể tăng thêm lớp bảo vệ: đây là một bí mật toàn hệ thống, không được lưu trong backup của CSDL. Nó phải nằm trong KMS/HSM hoặc kho bí mật với quyền truy cập tách biệt. Không xem pepper là biện pháp thay thế salt, thuật toán password hashing hay tham số chi phí. Luồng xoay vòng pepper phải được thiết kế trước, bởi việc thay bí mật thường đòi hỏi người dùng nhập lại mật khẩu hoặc đặt lại mật khẩu để tạo bản ghi xác minh mới.
+An independent, protected **pepper** can add another defensive layer: this is a system-wide secret not stored in DB backups. It must live in KMS/HSM or a secret store with separated access rights. Do not treat a pepper as a replacement for salts, password hashing algorithms, or cost parameters. Pepper rotation flows must be designed up front, because changing the secret typically requires users to re-enter or reset passwords to generate new verification records.
 
-## 6. Đánh giá theo các kịch bản rò rỉ khác nhau
+## 6. Assessing Different Leak Scenarios
 
-Không phải mọi thông báo “backup bị lấy cắp” đều đồng nghĩa mật khẩu đã bị lộ ở cùng mức độ.
+Not every "backup stolen" alert means passwords are exposed to the same degree.
 
-| Kịch bản | Đối thủ có thể làm gì ngay? | Hướng xử lý ưu tiên |
+| Scenario | What can the adversary do immediately? | Priority response direction |
 | --- | --- | --- |
-| **A.** Chỉ lấy được file backup mã hóa; khóa và quyền giải mã vẫn an toàn | Chưa thể đọc hash; vẫn có rủi ro nếu lớp mã hóa hoặc khóa bị xâm phạm sau này | Xác minh thuật toán mã hóa, quyền KMS, log truy cập, phạm vi dữ liệu và tình trạng khóa |
-| **B.** Đọc được CSDL với hash Argon2id/scrypt có salt riêng, chi phí tốt | Thử đoán ngoại tuyến, nhưng mỗi ứng viên tốn tài nguyên hơn | Khoanh vùng tài khoản, đánh giá độ mạnh hash/mật khẩu, theo dõi tấn công tiếp diễn và cân nhắc reset dựa trên rủi ro |
-| **C.** Đọc được CSDL với hash nhanh hoặc mật khẩu bản rõ | Tìm ra nhiều mật khẩu yếu rất nhanh, hoặc biết mật khẩu ngay | Ưu tiên cưỡng chế đặt lại mật khẩu, thu hồi phiên/token liên quan, chuyển sang password hashing phù hợp |
-| **D.** Đọc được hash và cả pepper/khóa dùng để giải mã | Lớp bí mật bổ sung không còn độc lập, hoặc dữ liệu mã hóa có thể bị giải mã | Thu hồi/xoay vòng bí mật bị lộ, xử lý mật khẩu và phiên bị ảnh hưởng, sửa ranh giới quyền truy cập |
-| **E.** Đọc được backup chứa refresh token, khóa API hoặc khóa ký | Một số bí mật có thể bị dùng trực tiếp, không cần đoán mật khẩu | Thu hồi, xoay vòng các bí mật đó ngay theo phạm vi ảnh hưởng; kiểm tra tài khoản và phiên liên quan |
+| **A.** Obtained only encrypted backup file; keys and decryption permissions remain safe | Cannot read hashes yet; risk remains if encryption or keys are compromised later | Verify encryption mechanism, KMS permissions, access logs, data scope, and key status |
+| **B.** Read DB with per-record salted, well-costed Argon2id/scrypt hashes | Run offline guessing, though each candidate is more resource-intensive | Scope accounts, assess hash/password strength, monitor ongoing attacks, consider risk-based resets |
+| **C.** Read DB with fast hashes or plaintext passwords | Recover many weak passwords very fast, or know passwords immediately | Prioritize forced password resets, revoke related sessions/tokens, migrate to proper password hashing |
+| **D.** Read both hashes and pepper/decryption keys | Additional secret layer is no longer independent, or encrypted data can be decrypted | Revoke/rotate exposed secrets, handle affected passwords and sessions, fix access boundaries |
+| **E.** Read backup containing refresh tokens, API keys, or signing keys | Certain secrets can be used directly without guessing passwords | Revoke and rotate those secrets immediately per scope; inspect related accounts and sessions |
 
-Các kịch bản có thể xảy ra **đồng thời**. Chẳng hạn backup bị lộ có thể chứa hash rất mạnh nhưng lại kèm một file cấu hình với API key có hiệu lực. Không đánh giá sự cố chỉ dựa trên thuật toán hash.
+Scenarios can occur **simultaneously**. For example, an exposed backup might hold very strong hashes alongside a config file containing an active API key. Never evaluate an incident solely by the password hash algorithm.
 
-## 7. Thực hành: lập bảng kiểm kê rủi ro cho một bản backup
+## 7. Practice: Building a Risk Inventory for a Backup
 
-Giả sử dịch vụ quản lý người học có bản backup hằng ngày gồm các thành phần dưới đây:
+Suppose a learner management service has a daily backup containing the following elements:
 
 ```yaml
-# Ví dụ giả định phục vụ phân tích, không phải cấu hình triển khai
+# Hypothetical example for analysis, not a deployment config
 backup_id: users-snapshot-2026-11-01
 contents:
   - table: users
@@ -194,111 +194,111 @@ storage:
 retention_days: 90
 ```
 
-**Bước 1 — Xác định điều cần chứng minh.** Không dừng ở trường `encryption: enabled`. Cần trả lời ai có quyền tải object, ai có quyền giải mã, quyền có tách biệt hay không, và bản backup giải mã có từng được sao chép sang máy khác hay không.
+**Step 1 — Define what needs proof.** Do not stop at `encryption: enabled`. Answer who can download objects, who can decrypt, whether permissions are separated, and whether decrypted backups have ever been copied to other machines.
 
-**Bước 2 — Phân loại dữ liệu.** `password_hash` là dữ liệu để thử đoán ngoại tuyến nếu lộ; `email` giúp xác định mục tiêu; `refresh_token` và `third_party_api_key` là bí mật có thể cần thu hồi ngay. File cấu hình cũ thường bị bỏ sót trong chính sách bảo vệ backup.
+**Step 2 — Classify data.** `password_hash` enables offline guessing if exposed; `email` aids targeting; `refresh_token` and `third_party_api_key` are secrets that may require immediate revocation. Legacy config files are frequently overlooked in backup protection policies.
 
-**Bước 3 — Kiểm tra độ mạnh hash.** Lấy một tập mẫu **metadata hash** (thuật toán, tham số, định dạng và tính duy nhất của salt) qua kênh truy cập được phê duyệt; không cần xuất mật khẩu hay thử đoán mật khẩu thực. Phân nhóm bản ghi theo phiên bản, đánh giá thuật toán lỗi thời, hash không hợp lệ hoặc chi phí quá thấp.
+**Step 3 — Check hash strength.** Sample **hash metadata** (algorithm, parameters, format, and salt uniqueness) through an approved access channel; do not export or attempt to guess real passwords. Group records by version, assessing outdated algorithms, invalid hashes, or overly low costs.
 
-**Bước 4 — Xác định phạm vi thời gian.** Backup ngày 01/11 có thể chứa tài khoản, mật khẩu và token ở thời điểm đó. Việc người dùng đổi mật khẩu vào ngày 10/11 có thể làm mật khẩu cũ hết hiệu lực trên dịch vụ này, nhưng không bảo đảm mật khẩu cũ không bị tái sử dụng ở nơi khác. Cần kiểm tra hiệu lực của token/khóa theo từng loại.
+**Step 4 — Define time scope.** A Nov 01 backup captures accounts, passwords, and tokens as of that date. Users changing passwords on Nov 10 may invalidate old passwords on this service, yet that does not ensure old passwords aren't reused elsewhere. Check token/key validity by type.
 
-**Bước 5 — Đề xuất kiểm soát.** Tách quyền đọc và giải mã; loại token/bí mật không cần thiết khỏi backup; điều chỉnh vòng đời; bổ sung cảnh báo tải bất thường; triển khai kế hoạch nâng cấp hash và chính sách ứng phó sự cố.
+**Step 5 — Propose controls.** Separate read and decryption rights; remove unnecessary tokens/secrets from backups; adjust lifecycle; add anomalous download alerts; execute a hash upgrade plan and incident response policy.
 
-### Bảng ghi nhận kết quả khảo sát
+### Survey Findings Table
 
-| Câu hỏi kiểm tra | Minh chứng cần tìm | Nếu chưa đạt |
+| Verification question | Evidence to find | If not met |
 | --- | --- | --- |
-| Có thể tải bản backup bằng tài khoản ngoài phạm vi phục hồi không? | IAM policy, kiểm tra quyền bằng tài khoản giới hạn | Thu hẹp quyền và gỡ các đường dẫn truy cập thừa |
-| Người có quyền đọc file mã hóa có tự giải mã được không? | Chính sách KMS, phân tách vai trò, kết quả thử truy cập | Tách quyền giải mã, xem lại chính sách khóa |
-| Backup có chứa token hoặc khóa còn hiệu lực không? | Danh sách schema/file, chính sách thời hạn sống của token | Bỏ bí mật khỏi backup nếu có thể; chuẩn bị phương án thu hồi |
-| Mỗi bản ghi dùng salt riêng và KDF phù hợp không? | Metadata hash và chính sách tạo hash | Lập kế hoạch nâng cấp và xử lý tài khoản dùng hash cũ |
-| Có biết ai đã đọc hoặc xuất bản backup không? | Log đọc object, audit KMS, nhật ký job sao lưu | Bật audit và cảnh báo bất thường với quyền truy cập phù hợp |
-| Có thể xác nhận backup cũ đã hết hạn được xử lý đúng không? | Chính sách retention, phiên bản/lifecycle và kết quả kiểm tra | Sửa vòng đời trên toàn bộ bản sao được quản lý |
+| Can the backup be downloaded by accounts outside the recovery scope? | IAM policies, permission test using a restricted account | Narrow permissions and remove excess access paths |
+| Can someone authorized to read encrypted files also decrypt them? | KMS policies, role separation, access test results | Separate decryption rights, review key policies |
+| Does the backup contain still-valid tokens or keys? | Schema/file inventory, token lifetime policies | Exclude secrets from backup where possible; prepare revocation plan |
+| Does every record use a unique salt and proper KDF? | Hash metadata and hash generation policy | Plan upgrades and handle legacy-hash accounts |
+| Is there visibility into who read or exported backups? | Object read logs, KMS audit logs, backup job logs | Enable auditing and anomaly alerts with appropriate access controls |
+| Can expired backups be verified as properly purged? | Retention policies, versioning/lifecycle rules, and audit checks | Fix lifecycle policies across all managed copies |
 
-## 8. Ứng phó khi nghi ngờ backup đã bị lấy cắp
+## 8. Responding When Backup Theft Is Suspected
 
-Ứng phó phải dựa trên **nội dung thực sự có nguy cơ lộ** và mức độ tin cậy của bằng chứng, đồng thời giữ lại thông tin phục vụ điều tra.
+Response must be grounded in the **data genuinely at risk of exposure** and the confidence level of evidence, while preserving investigative artifacts.
 
-### Giai đoạn 1 — Phát hiện, cô lập và bảo toàn chứng cứ
+### Phase 1 — Detection, Containment, and Evidence Preservation
 
-1. Ghi nhận thời điểm cảnh báo, tên bản backup, vùng lưu trữ, tài khoản truy cập và lý do nghi ngờ lộ dữ liệu.
-2. Chặn đường truy cập trái phép: sửa quyền bucket/IAM, thu hồi thông tin xác thực bị chiếm, vô hiệu hóa liên kết chia sẻ hoặc tiến trình đã bị lợi dụng.
-3. Bảo toàn log đọc/tải đối tượng, log KMS, lịch sử thay đổi quyền và bản sao bằng chứng cần thiết trong nơi lưu trữ có kiểm soát.
-4. Tránh kết luận “không có tải xuống” chỉ vì không tìm thấy log; nhiều hệ thống không ghi đầy đủ truy cập dữ liệu nếu chưa bật đúng chế độ audit trước sự cố.
+1. Record the alert timestamp, backup name, storage location, accessing account, and reason exposure is suspected.
+2. Block unauthorized access paths: fix bucket/IAM permissions, revoke compromised credentials, disable abused share links or jobs.
+3. Preserve object read/download logs, KMS logs, permission change history, and required evidentiary copies in controlled storage.
+4. Avoid concluding "no downloads occurred" simply because logs weren't found; many systems fail to capture full data-access logs unless proper auditing was enabled beforehand.
 
-### Giai đoạn 2 — Xác minh phạm vi và mức độ khẩn cấp
+### Phase 2 — Verify Scope and Urgency
 
-Xác định file bị truy cập có được mã hóa không, khóa có lộ không, có thể giải mã bằng danh tính đã bị lộ không, dữ liệu là phiên bản ngày nào và chứa những loại bí mật gì. Với bảng người dùng, thống kê số tài khoản theo **thuật toán hash, phiên bản và tham số chi phí**, kiểm tra có mật khẩu bản rõ hay không và đánh giá nhóm tài khoản có quyền cao.
+Determine whether accessed files were encrypted, whether keys were exposed, whether compromised identities could decrypt them, which date's snapshot was involved, and what types of secrets were included. For the users table, count accounts by **hash algorithm, version, and cost parameters**, check for any plaintext passwords, and evaluate high-privilege account groups.
 
-Phân biệt ba phát biểu:
+Distinguish three statements:
 
-- **“Một danh tính trái phép đã có quyền đọc backup”**: có nguy cơ rò rỉ, cần điều tra khả năng truy cập và tải.
-- **“Đã xác nhận nội dung backup bị lấy ra”**: có bằng chứng lộ file; mức độ đọc được nội dung còn phụ thuộc mã hóa và quyền giải mã.
-- **“Một số mật khẩu đã bị đoán hoặc dùng để đăng nhập”**: có bằng chứng khai thác thông tin xác thực; phải xử lý các tài khoản, phiên và hành vi đăng nhập liên quan.
+- **"An unauthorized identity had read access to backups"**: risk of exposure; investigate access and download capability.
+- **"Backup exfiltration has been confirmed"**: evidence of file exposure; readability still depends on encryption and decryption access.
+- **"Some passwords have been guessed or used to log in"**: evidence of credential exploitation; handle affected accounts, sessions, and login behavior.
 
-Không thay thế phân tích bằng phỏng đoán; mức độ chắc chắn của từng kết luận cần được ghi rõ.
+Never replace analysis with speculation; explicitly record the confidence level of each conclusion.
 
-### Giai đoạn 3 — Thu hồi quyền và giảm thiệt hại
+### Phase 3 — Revoke Access and Mitigate Harm
 
-- Xoay vòng **API key, token, khóa riêng và bí mật đã thực sự bị lộ** theo quy trình của từng hệ thống; thu hồi token/phiên bị ảnh hưởng và ưu tiên tài khoản đặc quyền.
-- Nếu có khả năng mật khẩu bản rõ hoặc hash yếu đã lộ, thực hiện chính sách **bắt buộc đặt lại mật khẩu** phù hợp với mức độ sự cố. Token đặt lại phải có thời hạn ngắn, một lần dùng và gửi qua kênh an toàn.
-- Với hash chậm có salt và chi phí đủ cao, vẫn đánh giá rủi ro mật khẩu yếu, tái sử dụng và thời gian đối thủ đã sở hữu file. Quyết định có ép đặt lại mật khẩu đại trà hay không dựa trên phạm vi, hướng dẫn pháp lý và tình trạng điều tra.
-- Tăng giám sát đăng nhập bất thường, credential stuffing và hoạt động trên các tài khoản rủi ro; tăng cường MFA khi phù hợp.
-- Nếu **pepper** bị lộ, chuẩn bị quy trình chuyển đổi bí mật và tái tạo bản ghi xác minh khi có mật khẩu người dùng. Không giả định chỉ đổi pepper là mọi hash cũ lập tức được bảo vệ lại.
+- Rotate **API keys, tokens, private keys, and actually exposed secrets** per each system's workflow; revoke affected tokens/sessions, prioritizing privileged accounts.
+- If plaintext passwords or weak hashes may have been exposed, enforce a **mandatory password reset** policy proportional to incident severity. Reset tokens must be short-lived, single-use, and delivered via secure channels.
+- For salted slow hashes with adequate cost, still assess weak-password risk, reuse, and how long the adversary held the file. Base decisions on mass forced resets on scope, legal guidance, and investigation status.
+- Increase monitoring for anomalous logins, credential stuffing, and activity on high-risk accounts; strengthen MFA where appropriate.
+- If a **pepper** was exposed, prepare a secret-rotation process and regenerate verification records when user passwords are available. Never assume rotating the pepper alone instantly re-protects old hashes.
 
-**Giới hạn kỹ thuật cần nhớ:** nếu không biết mật khẩu gốc, hệ thống không thể biến mọi hash yếu đã lưu thành hash Argon2id mạnh chỉ bằng cách đổi tham số cấu hình. Có thể xác minh mật khẩu rồi rehash ở lần đăng nhập hợp lệ, hoặc yêu cầu người dùng đặt lại mật khẩu. Đơn thuần chạy `Argon2id(old_hash)` mà không có thiết kế chuyển đổi và xác minh rõ ràng không tương đương với hash lại mật khẩu gốc, và có thể để lại rủi ro của lớp hash cũ.
+**Technical limit to remember:** without knowing original passwords, the system cannot turn all stored weak hashes into strong Argon2id hashes simply by changing configuration parameters. You can verify passwords and rehash on valid login, or require users to reset passwords. Simply running `Argon2id(old_hash)` without an explicit migration and verification design is not equivalent to rehashing the original password, and can leave behind risks from the legacy hash layer.
 
-### Giai đoạn 4 — Khắc phục dài hạn
+### Phase 4 — Long-Term Remediation
 
-Rà soát quyền truy cập backup, tách biệt hệ thống quản lý khóa, kiểm soát file cấu hình/bí mật, cấu hình logging, thời hạn lưu, bản sao lịch sử và phương pháp restore. Kiểm thử khả năng phục hồi với một danh tính giới hạn quyền và ghi lại bài học để cập nhật mô hình đe dọa. Thực hiện nghĩa vụ thông báo sự cố theo chính sách tổ chức và quy định áp dụng.
+Review backup access permissions, isolate key management, control config/secret files, fix logging config, retention, historical copies, and restore procedures. Test recovery using a restricted-privilege identity and document lessons learned to update the threat model. Fulfill incident notification obligations under organizational policy and applicable regulations.
 
-## 9. Những sai lầm thường khiến sự cố trầm trọng hơn
+## 9. Mistakes That Often Worsen Incidents
 
-| Nhận định hoặc hành động sai | Vấn đề thực tế | Cách hiểu đúng |
+| Incorrect claim or action | Actual problem | Accurate understanding |
 | --- | --- | --- |
-| “Backup chỉ có hash, coi như không lộ mật khẩu.” | Hash bị đánh cắp cho phép thử đoán ngoại tuyến. | Đánh giá thuật toán, salt, chi phí và độ mạnh mật khẩu. |
-| “Đã bật HTTPS và rate limiting nên backup an toàn.” | Các biện pháp này bảo vệ luồng giao tiếp/đăng nhập, không bảo vệ file đã tải. | Bảo vệ riêng đường đi, quyền truy cập, khóa và dữ liệu trong backup. |
-| “Đã mã hóa backup nên ai tải cũng không sao.” | Quyền đọc và giải mã có thể đi cùng nhau; khóa có thể bị lộ. | Chứng minh việc tách quyền đọc file và quyền giải mã. |
-| “Salt là bí mật; kẻ tấn công không biết salt.” | Salt thường nằm ngay trong chuỗi hash. | Giả định salt đã lộ; dùng KDF chậm và tham số hợp lý. |
-| “Chuyển CSDL chính sang Argon2id là mọi backup cũ an toàn.” | Backup cũ vẫn chứa hash với cấu hình/thuật toán lịch sử. | Quản lý vòng đời backup và lập kế hoạch nâng cấp mật khẩu. |
-| “Đổi khóa backup sẽ khiến file cũ đã bị lấy không thể đọc.” | Nếu đối thủ đã có bản rõ hoặc khóa cũ, thay khóa ở hệ thống hiện tại không thu hồi được dữ liệu trước đó. | Giới hạn thiệt hại, xử lý bí mật/mật khẩu lộ và đánh giá lịch sử truy cập. |
-| “Không thấy log truy cập nên chắc chắn không có exfiltration.” | Audit có thể chưa bật hoặc không đủ chi tiết. | Nêu rõ mức tin cậy, lỗ hổng chứng cứ và phạm vi điều tra. |
-| “Xóa ngay mọi file backup để hết rủi ro.” | Có thể mất khả năng khôi phục và bằng chứng điều tra. | Cô lập, bảo toàn chứng cứ và xử lý retention theo quy trình. |
+| "The backup only had hashes, so no passwords were leaked." | Stolen hashes enable offline guessing. | Evaluate algorithm, salt, cost, and password strength. |
+| "HTTPS and rate limiting are on, so backups are safe." | Those protect transit/login flows, not downloaded files. | Independently secure pipeline, access rights, keys, and backup contents. |
+| "Backups are encrypted, so anyone downloading them is fine." | Read and decryption permissions may overlap; keys can leak. | Prove separation between file-read and decryption permissions. |
+| "Salts are secret; attackers don't know them." | Salts usually sit right inside the hash string. | Assume salts are exposed; use slow KDFs and sensible parameters. |
+| "Migrating the primary DB to Argon2id makes all old backups safe." | Old backups still hold hashes with historical algorithms/configs. | Manage backup lifecycle and plan password upgrades. |
+| "Rotating backup keys makes previously stolen files unreadable." | If the adversary already holds plaintext or old keys, rotating current keys does not claw back prior data. | Limit damage, handle exposed secrets/passwords, and audit access history. |
+| "No access logs appear, so exfiltration definitely didn't happen." | Auditing may have been off or lacked sufficient granularity. | State confidence levels, evidence gaps, and investigation scope. |
+| "Immediately delete all backup files to eliminate risk." | Can destroy recovery capability and forensic evidence. | Isolate, preserve evidence, and handle retention per procedure. |
 
-## 10. Tình huống tự đánh giá
+## 10. Self-Assessment Scenarios
 
-### Tình huống 1 — Backup có hash tốt
+### Scenario 1 — Backup with Strong Hashes
 
-Một bản backup chứa 80.000 tài khoản bị tải xuống qua tài khoản vận hành bị chiếm. Mỗi tài khoản có hash Argon2id với salt riêng, tham số đã được đo đạc trên hạ tầng hiện tại. Không có token hoặc khóa giải mã trong file; một số người dùng có thể dùng mật khẩu yếu.
+A backup containing 80,000 accounts is downloaded via a compromised operations account. Every account has an Argon2id hash with per-record salt, using parameters benchmarked on current infrastructure. No tokens or decryption keys are in the file; some users may have weak passwords.
 
-**Câu hỏi:** Có thể tuyên bố không có rủi ro chỉ vì dùng Argon2id không?
+**Question:** Can you declare zero risk solely because Argon2id was used?
 
-**Gợi ý trả lời:** Không. Đối thủ vẫn có thể thử đoán ngoại tuyến, đặc biệt đối với mật khẩu phổ biến. Cần thu hồi quyền truy cập, điều tra exfiltration, khoanh vùng tài khoản, đánh giá chính sách reset phù hợp, tăng giám sát và bảo vệ MFA. Argon2id làm giảm tốc độ thử đoán chứ không chứng minh rằng không mật khẩu nào bị đoán ra.
+**Suggested answer:** No. The adversary can still run offline guessing, especially against common passwords. You must revoke access, investigate exfiltration, scope accounts, evaluate appropriate reset policies, increase monitoring, and enforce MFA protection. Argon2id slows guessing rather than proving no password will be guessed.
 
-### Tình huống 2 — Backup mã hóa nhưng quyền KMS rộng
+### Scenario 2 — Encrypted Backup with Broad KMS Permissions
 
-Một object backup được mã hóa. Tài khoản bị chiếm có quyền `GetObject` và quyền giải mã KMS đúng khóa dùng cho object đó. Quản trị viên kết luận “đã có mã hóa nên không thể đọc hash”.
+A backup object is encrypted. The compromised account holds `GetObject` permission and KMS decrypt permission on the exact key used for that object. An administrator concludes "encryption is enabled, so hashes cannot be read."
 
-**Câu hỏi:** Phần nào trong kết luận không đứng vững?
+**Question:** Which part of that conclusion does not hold up?
 
-**Gợi ý trả lời:** Tài khoản có cả quyền đọc object và quyền giải mã nên có thể nhận được nội dung đã giải mã; cần kiểm tra cơ chế mã hóa thực tế và log để xác nhận. Phải thu hồi quyền và điều tra phạm vi truy cập, đồng thời tách quyền KMS khỏi các danh tính không cần giải mã.
+**Suggested answer:** Because the account has both object-read and decryption rights, it can receive decrypted contents; check the actual encryption mechanism and logs to confirm. Permissions must be revoked, access scope investigated, and KMS permissions separated from identities that do not need to decrypt.
 
-### Tình huống 3 — Backup cũ chứa SHA-256
+### Scenario 3 — Old Backup Containing SHA-256
 
-Ứng dụng hiện tại dùng Argon2id, nhưng snapshot sáu tháng trước có 20.000 tài khoản lưu bằng `SHA256(password)` không có salt; nhiều người dùng đã đổi mật khẩu từ đó.
+The application currently uses Argon2id, but a snapshot from six months ago has 20,000 accounts stored with unsalted `SHA256(password)`; many users have changed their passwords since then.
 
-**Câu hỏi:** Việc đổi thuật toán ở hiện tại đã xử lý triệt để snapshot bị lấy cắp chưa?
+**Question:** Has switching algorithms today fully resolved the stolen snapshot?
 
-**Gợi ý trả lời:** Chưa. Đối thủ vẫn có thể thử đoán hash cũ; những mật khẩu đã đổi có thể không còn đăng nhập được vào dịch vụ này nhưng vẫn có giá trị ở dịch vụ khác nếu bị tái sử dụng. Cần xác định tài khoản chịu ảnh hưởng theo thời điểm snapshot, thực hiện biện pháp bảo vệ thích hợp và xử lý các bản backup cũ còn tồn tại.
+**Suggested answer:** Not yet. The adversary can still guess old hashes; changed passwords may no longer log into this service, yet still retain value on other services if reused. Identify accounts affected as of the snapshot date, apply appropriate protective measures, and address remaining legacy backups.
 
-### Tình huống 4 — Pepper nằm chung với backup
+### Scenario 4 — Pepper Stored Alongside Backups
 
-Nhóm phát triển dùng pepper để tăng bảo vệ hash, nhưng file backup đồng thời chứa cấu hình môi trường với chính giá trị pepper.
+The engineering team uses a pepper to strengthen hash protection, but the backup archive also contains the environment configuration with the exact pepper value.
 
-**Câu hỏi:** Pepper còn tạo ra ranh giới tin cậy độc lập không?
+**Question:** Does the pepper still provide an independent trust boundary?
 
-**Gợi ý trả lời:** Không. Đối thủ có được cả hash lẫn bí mật bổ sung. Phải tách pepper sang nơi quản lý bí mật độc lập, hạn chế quyền truy cập, lập kế hoạch xoay vòng và tái tạo bản ghi xác minh theo quy trình phù hợp.
+**Suggested answer:** No. The adversary obtains both hashes and the supplemental secret. Move the pepper to an independent secret manager, restrict access, plan rotation, and regenerate verification records via an appropriate workflow.
 
-## 11. Ghi nhớ khi thiết kế hệ thống
+## 11. Takeaways for System Design
 
-Mô hình đe dọa “backup bị lấy cắp” buộc người thiết kế nhìn ra ngoài màn hình đăng nhập. **Mã hóa và kiểm soát truy cập backup** giảm khả năng đối thủ lấy được dữ liệu có thể đọc; **Argon2id, scrypt, bcrypt hoặc PBKDF2 với salt riêng và chi phí phù hợp** làm việc thử đoán mật khẩu khó hơn nếu hash đã lộ; **MFA, quản lý phiên và quy trình ứng phó** giảm tác động khi mật khẩu bị đoán hoặc bí mật khác trong backup bị khai thác. Các lớp bảo vệ này giải quyết những điểm khác nhau trên cùng một chuỗi tấn công và phải được thiết kế, kiểm tra, cập nhật xuyên suốt vòng đời của cả dữ liệu chính lẫn các bản sao lưu.
+The "stolen backup" threat model forces designers to look beyond the login screen. **Backup encryption and access control** reduce the chance an adversary obtains readable data; **Argon2id, scrypt, bcrypt, or PBKDF2 with per-record salts and proper cost** make password guessing harder if hashes are exposed; **MFA, session management, and response procedures** reduce impact when passwords are guessed or other backup secrets are exploited. These defenses address different points along the same attack chain and must be designed, tested, and maintained across the entire lifecycle of both primary data and backups.

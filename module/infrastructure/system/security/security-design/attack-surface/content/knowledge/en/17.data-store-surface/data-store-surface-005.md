@@ -1,470 +1,470 @@
 # Backup endpoint
 
-Backup endpoint (điểm cuối sao lưu và khôi phục) là giao diện mạng, API, dịch vụ hoặc điểm kết nối mà hệ thống dùng để tạo, truyền, lưu, quản lý hoặc khôi phục bản sao dữ liệu. Endpoint có thể là API của backup server, cổng quản trị của nền tảng backup, dịch vụ snapshot của cloud, giao diện database backup, agent listener trên máy chủ, object storage repository, replication target, catalog service hoặc restore portal.
+A backup endpoint (backup and recovery endpoint) is a network interface, API, service, or connection point that a system uses to create, transmit, store, manage, or restore data copies. An endpoint can be a backup server API, backup platform management port, cloud snapshot service, database backup interface, host agent listener, object storage repository, replication target, catalog service, or restore portal.
 
-Trong data store attack surface, backup endpoint có giá trị cao vì nó thường có quyền đọc lượng lớn dữ liệu và có thể ghi, xóa hoặc khôi phục bản sao trên nhiều hệ thống. Attacker chiếm được endpoint hoặc credential backup có thể lấy dữ liệu hàng loạt, xóa bản sao để cản trở phục hồi, thay đổi retention, làm hỏng catalog hoặc khôi phục dữ liệu độc hại vào production. Một endpoint chỉ nằm trong mạng nội bộ vẫn có thể bị khai thác sau khi một máy chủ, workload hoặc tài khoản quản trị bị xâm nhập.
+Within the data store attack surface, backup endpoints are high-value targets because they typically hold permissions to read large volumes of data and can write, delete, or restore copies across many systems. An attacker who compromises a backup endpoint or credential can exfiltrate data at scale, delete copies to impede recovery, shorten retention, corrupt catalogs, or restore malicious data into production. Even an endpoint inside an internal network can be exploited once a host, workload, or administrative account is compromised.
 
-Bảo vệ backup endpoint cần kiểm kê toàn bộ đường đi của dữ liệu và lệnh điều khiển, tách danh tính backup khỏi danh tính production, giới hạn network reachability, mã hóa dữ liệu và khóa, bảo vệ bản sao khỏi sửa/xóa, kiểm soát restore và xác minh khả năng phục hồi. Trạng thái backup job thành công chưa đủ để chứng minh dữ liệu có thể khôi phục; cần kiểm tra integrity và diễn tập restore theo RPO/RTO đã xác định.
+Securing backup endpoints requires inventorying all data and control paths, separating backup identities from production identities, restricting network reachability, encrypting data and keys, protecting copies against modification/deletion, controlling restores, and verifying recoverability. A successful backup job status alone does not prove data is recoverable; integrity checks and restore drills must be conducted against defined RPO/RTO targets.
 
-## 1. Các loại backup endpoint
+## 1. Types of backup endpoints
 
-Một hệ thống backup thường có nhiều endpoint với quyền và mục đích khác nhau:
+A backup system typically involves multiple endpoints with distinct permissions and purposes:
 
-| Loại endpoint | Chức năng | Rủi ro cần đánh giá |
+| Endpoint Type | Function | Risks to Evaluate |
 |---|---|---|
-| Backup management API | Tạo job, cấu hình policy, quản lý repository và lịch chạy | Chiếm quyền điều khiển hoặc thay đổi retention |
-| Backup server/console | Quản trị hệ thống backup | Quyền admin rộng, credential và cấu hình nhạy cảm |
-| Agent endpoint | Nhận lệnh hoặc truyền dữ liệu từ máy chủ được bảo vệ | Bị truy cập từ nguồn không được phép |
-| Database backup endpoint | Tạo dump, snapshot hoặc stream dữ liệu database | Đọc dữ liệu lớn hoặc lạm dụng quyền backup |
-| Snapshot API | Tạo, sao chép hoặc xóa snapshot của volume/VM | Xóa bản sao hoặc tạo snapshot ngoài policy |
-| Backup repository | Lưu backup file, object, block hoặc archive | Đọc, ghi đè, xóa hoặc mã hóa dữ liệu sao lưu |
-| Replication endpoint | Đồng bộ bản sao sang site, region hoặc account khác | Lây lan dữ liệu sai hoặc xóa đồng bộ |
-| Catalog/index service | Lưu metadata để tìm và khôi phục backup | Lộ tên tài sản, cấu trúc dữ liệu và vị trí bản sao |
-| Restore API/portal | Chọn bản sao và ghi dữ liệu trở lại hệ thống | Khôi phục nhầm, ghi đè production hoặc đưa malware trở lại |
-| Monitoring endpoint | Thu thập trạng thái job, capacity và cảnh báo | Lộ thông tin vận hành hoặc bị dùng để che giấu lỗi |
+| Backup management API | Creates jobs, configures policies, manages repositories and schedules | Control takeover or altering retention |
+| Backup server/console | Administers the backup system | Broad admin rights, credentials, and sensitive configs |
+| Agent endpoint | Receives commands or transfers data from protected hosts | Reachable from unauthorized sources |
+| Database backup endpoint | Creates dumps, snapshots, or database streams | Bulk data reading or abuse of backup privileges |
+| Snapshot API | Creates, copies, or deletes volume/VM snapshots | Deleting copies or creating out-of-policy snapshots |
+| Backup repository | Stores backup files, objects, blocks, or archives | Reading, overwriting, deleting, or encrypting backup data |
+| Replication endpoint | Synchronizes copies to another site, region, or account | Spreading corrupted data or propagating deletions |
+| Catalog/index service | Stores metadata to locate and restore backups | Exposing asset names, data structures, and copy locations |
+| Restore API/portal | Selects copies and writes data back to systems | Erroneous restores, overwriting production, or reintroducing malware |
+| Monitoring endpoint | Collects job status, capacity, and alerts | Exposing operational info or hiding failures |
 
-Không nên coi một backup product là một endpoint duy nhất. Control plane, data plane, repository, agent và restore path có thể chạy ở các host, subnet, account hoặc dịch vụ khác nhau. Inventory phải mô tả từng thành phần và quan hệ giữa chúng.
+Do not treat a backup product as a single endpoint. The control plane, data plane, repository, agents, and restore paths may run on different hosts, subnets, accounts, or services. The inventory must document each component and their relationships.
 
-## 2. Luồng dữ liệu và luồng điều khiển
+## 2. Data flows and control flows
 
-Một luồng backup điển hình gồm hai loại traffic khác nhau:
+A typical backup flow involves two distinct types of traffic:
 
-- **Data plane:** dữ liệu thực tế được đọc từ nguồn, truyền qua mạng, ghi vào repository, nhân bản hoặc phục hồi.
-- **Control plane:** lệnh tạo job, cấu hình policy, quản lý danh tính, đặt lịch, chọn snapshot, thay retention và khởi tạo restore.
+- **Data plane:** actual data read from sources, transmitted over the network, written to repositories, replicated, or restored.
+- **Control plane:** commands to create jobs, configure policies, manage identities, schedule runs, select snapshots, adjust retention, and initiate restores.
 
-Hai luồng có thể dùng endpoint và quyền khác nhau. Nếu cùng một credential hoặc cùng một mạng có thể điều khiển job, đọc mọi dữ liệu và xóa mọi bản sao, một compromise đơn lẻ có thể ảnh hưởng toàn bộ chuỗi backup.
+The two flows can use different endpoints and permissions. If a single credential or network can control jobs, read all data, and delete all copies, a single compromise can impact the entire backup chain.
 
-Với mỗi luồng, cần ghi nguồn, đích, hướng kết nối, protocol, port, identity, loại dữ liệu, quyền thao tác, mã hóa, owner và mục đích. Ví dụ, agent có thể khởi tạo kết nối outbound tới backup gateway; gateway ghi dữ liệu vào repository riêng; quản trị viên dùng một management endpoint khác để phê duyệt policy và restore.
+For each flow, record source, destination, connection direction, protocol, port, identity, data types, operation permissions, encryption, owner, and purpose. For instance, an agent might initiate outbound connections to a backup gateway; the gateway writes data to a dedicated repository; administrators use a separate management endpoint to approve policies and restores.
 
-Không giả định hướng kết nối dựa trên tên sản phẩm. Một số hệ thống dùng agent push, một số dùng backup server pull, một số kết hợp cả hai. Cần xác minh kiến trúc và cấu hình runtime thực tế.
+Do not assume connection direction from a product's name. Some systems use agent push, some use backup server pull, and others combine both. Verify the actual architecture and runtime configuration.
 
-## 3. Kiểm kê backup endpoint
+## 3. Inventorying backup endpoints
 
-Inventory cần liên kết endpoint với dữ liệu được bảo vệ, danh tính có quyền truy cập và quy trình phục hồi.
+The inventory must link endpoints to the protected data, identities with access permissions, and recovery procedures.
 
-| Trường | Nội dung cần ghi |
+| Field | Details to Record |
 |---|---|
-| Endpoint ID | Định danh duy nhất của API, server, agent hoặc repository |
-| Cluster/account/site | Phạm vi hạ tầng và vị trí triển khai |
-| Endpoint type | Management, agent, database, storage, replication, catalog hoặc restore |
-| Hostname/address | DNS, IP, service name hoặc private endpoint |
-| Protocol/port | Giao thức, cổng và phiên bản |
-| Direction | Ingress, egress hoặc kết nối hai chiều |
-| Source/destination | Workload, subnet, account hoặc site được phép |
-| Identity | User, service account, workload identity hoặc certificate |
-| Permissions | Read, backup, restore, write, delete, retention admin hoặc policy admin |
-| Data classification | Mức nhạy cảm của dữ liệu đi qua hoặc được lưu |
-| Encryption | TLS, encryption at rest và key reference |
-| Retention/immutability | Thời gian giữ, lock và quyền thay đổi |
-| Owner | Nhóm vận hành và người chịu trách nhiệm |
-| Logging | Audit, data access và thời gian lưu |
-| Recovery evidence | Ngày restore test gần nhất và kết quả |
+| Endpoint ID | Unique identifier of the API, server, agent, or repository |
+| Cluster/account/site | Infrastructure scope and deployment location |
+| Endpoint type | Management, agent, database, storage, replication, catalog, or restore |
+| Hostname/address | DNS, IP, service name, or private endpoint |
+| Protocol/port | Protocol, port, and version |
+| Direction | Ingress, egress, or bidirectional connection |
+| Source/destination | Permitted workloads, subnets, accounts, or sites |
+| Identity | User, service account, workload identity, or certificate |
+| Permissions | Read, backup, restore, write, delete, retention admin, or policy admin |
+| Data classification | Sensitivity of data traversing or stored |
+| Encryption | TLS, encryption at rest, and key references |
+| Retention/immutability | Retention period, locks, and modification permissions |
+| Owner | Operations team and accountable individual |
+| Logging | Audits, data access logs, and retention period |
+| Recovery evidence | Date of last restore test and outcome |
 
-Cần kiểm kê endpoint đang chạy, endpoint được khai báo trong IaC, endpoint được cấu hình trong backup console và endpoint xuất hiện trong network flow. Các nguồn có thể không đồng nhất; khác biệt cần được điều tra thay vì tự động coi một nguồn là đầy đủ.
+Inventory running endpoints, IaC-declared endpoints, endpoints configured in the backup console, and endpoints observed in network flows. Sources may disagree; investigate discrepancies rather than assuming any single source is complete.
 
-## 4. Xác định exposure và trust boundary
+## 4. Determining exposure and trust boundaries
 
-Backup endpoint có thể được đặt trong mạng quản trị, subnet riêng, VPC/VNet, mạng storage, data center hoặc dịch vụ cloud. Private address không tự động đồng nghĩa với private access: route, peering, VPN, transit gateway, bastion, proxy hoặc workload trong cùng mạng có thể mở rộng phạm vi kết nối.
+Backup endpoints may sit in management networks, dedicated subnets, VPCs/VNets, storage networks, data centers, or cloud services. Private addresses do not automatically imply private access: routes, peering, VPNs, transit gateways, bastions, proxies, or co-located workloads can widen connectivity.
 
-Cần phân loại exposure:
+Classify exposure:
 
-- Public endpoint truy cập từ Internet.
-- Private endpoint chỉ trong một mạng hoặc account.
-- Management endpoint chỉ dành cho admin network.
-- Agent endpoint nhận kết nối từ backup server hoặc gateway.
-- Storage endpoint truy cập qua private service endpoint hoặc public service URL.
-- Replication endpoint kết nối giữa site, region hoặc organization.
-- Restore endpoint có quyền ghi vào production hoặc recovery environment.
+- Public endpoints reachable from the Internet.
+- Private endpoints within a single network or account.
+- Management endpoints restricted to admin networks.
+- Agent endpoints receiving connections from backup servers or gateways.
+- Storage endpoints accessed via private service endpoints or public service URLs.
+- Replication endpoints connecting sites, regions, or organizations.
+- Restore endpoints permitted to write to production or recovery environments.
 
-Các biện pháp:
+Measures:
 
-- Ưu tiên private connectivity và giới hạn source theo nhu cầu.
-- Không mở management console hoặc agent listener ra Internet nếu không cần.
-- Tách mạng backup khỏi mạng user và workload thông thường.
-- Giới hạn đường từ production tới repository để workload production không thể tùy ý xóa bản sao.
-- Kiểm soát peering, VPN, transit và đường quản trị.
-- Rà soát cả IPv4 và IPv6, DNS và endpoint cũ.
-- Xác minh endpoint nào có thể truy cập trực tiếp ngoài gateway hoặc proxy.
+- Prefer private connectivity and restrict sources by need.
+- Never open management consoles or agent listeners to the Internet unnecessarily.
+- Separate backup networks from user and general workload networks.
+- Restrict paths from production to repositories so production workloads cannot arbitrarily delete copies.
+- Control peering, VPNs, transit, and administrative paths.
+- Review both IPv4 and IPv6, DNS, and legacy endpoints.
+- Verify which endpoints are reachable directly outside gateways or proxies.
 
-Network isolation giảm khả năng tiếp cận, nhưng không thay thế authentication, authorization và integrity check. Một workload được phép kết nối vẫn có thể bị xâm nhập; dịch vụ đích phải xác minh danh tính và giới hạn thao tác.
+Network isolation reduces reachability, but does not replace authentication, authorization, and integrity checks. An authorized workload can still be compromised; target services must verify identities and constrain operations.
 
-## 5. Threat model cho backup endpoint
+## 5. Threat modeling backup endpoints
 
-Các tài sản cần bảo vệ gồm dữ liệu nguồn, bản backup, catalog, khóa mã hóa, credential, policy, lịch chạy, log và năng lực restore. Các actor có thể gồm người vận hành, developer, workload, service account, nhà cung cấp, đối tác replication và attacker đã chiếm một phần hạ tầng.
+Assets to protect include source data, backups, catalogs, encryption keys, credentials, policies, schedules, logs, and restore capability. Actors may include operators, developers, workloads, service accounts, vendors, replication partners, and attackers who have compromised part of the infrastructure.
 
-Các kịch bản cần xem xét:
+Scenarios to evaluate:
 
-- Ransomware xâm nhập production rồi dùng credential backup để xóa hoặc mã hóa repository.
-- Credential quản trị backup bị đánh cắp và dùng để giảm retention hoặc tắt job.
-- Backup endpoint public hoặc agent listener không xác thực bị truy cập.
-- Service account production có quyền đọc hoặc xóa backup ngoài nhu cầu.
-- Replication đồng bộ thao tác xóa hoặc dữ liệu bị hỏng sang bản sao khác.
-- Backup catalog bị sửa khiến operator không tìm được bản sao hợp lệ.
-- Backup file hoặc snapshot bị đọc để đánh cắp dữ liệu hàng loạt.
-- Restore endpoint bị lạm dụng để ghi dữ liệu độc hại hoặc ghi đè hệ thống.
-- Signing key hoặc encryption key bị xóa cùng account chứa backup.
-- Backup job báo thành công nhưng dữ liệu không nhất quán hoặc không thể phục hồi.
+- Ransomware compromises production and uses backup credentials to delete or encrypt the repository.
+- Backup admin credentials are stolen and used to shorten retention or disable jobs.
+- Public backup endpoints or unauthenticated agent listeners are accessed.
+- Production service accounts hold permissions to read or delete backups unnecessarily.
+- Replication propagates deletions or corrupted data to secondary copies.
+- Backup catalogs are altered so operators cannot locate valid copies.
+- Backup files or snapshots are read for bulk data theft.
+- Restore endpoints are abused to write malicious data or overwrite systems.
+- Signing keys or encryption keys are deleted alongside the backup account.
+- Backup jobs report success while data is inconsistent or unrecoverable.
 
-Đánh giá từng kịch bản theo khả năng tiếp cận, quyền cần có, dữ liệu bị ảnh hưởng, khả năng phát hiện và thời gian phục hồi. Đặc biệt xem xét trường hợp production identity bị compromise nhưng backup control plane và repository vẫn có thể bị bảo vệ độc lập hay không.
+Assess each scenario by reachability, required permissions, affected data, detectability, and recovery time. Specifically evaluate whether the backup control plane and repository remain independently protected if production identities are compromised.
 
-## 6. Authentication và authorization
+## 6. Authentication and authorization
 
-Backup endpoint thường xử lý dữ liệu có độ nhạy cảm cao, vì vậy cần xác thực mạnh và phân quyền theo chức năng.
+Backup endpoints handle highly sensitive data and therefore require strong authentication and functional segregation of duties.
 
-Nên tách các vai trò:
+Separate roles:
 
-- Backup operator: theo dõi job và xử lý lỗi thường ngày.
-- Backup policy administrator: tạo hoặc sửa policy và lịch.
-- Repository administrator: quản lý storage, quota và lifecycle.
-- Restore operator: khôi phục dữ liệu theo quy trình được duyệt.
-- Security/audit reviewer: đọc log và kiểm tra policy.
-- Service identity: agent, backup server hoặc replication workload.
-- Break-glass administrator: quyền khẩn cấp có kiểm soát riêng.
+- Backup operator: monitors jobs and resolves routine failures.
+- Backup policy administrator: creates or modifies policies and schedules.
+- Repository administrator: manages storage, quotas, and lifecycles.
+- Restore operator: restores data under approved procedures.
+- Security/audit reviewer: reads logs and inspects policies.
+- Service identity: agents, backup servers, or replication workloads.
+- Break-glass administrator: emergency privileges under separate controls.
 
-Các nguyên tắc:
+Principles:
 
-- Không dùng chung tài khoản quản trị giữa nhiều người hoặc pipeline.
-- Bật MFA cho truy cập quản trị tương tác.
-- Dùng workload identity, certificate hoặc credential ngắn hạn cho service khi hỗ trợ.
-- Tách quyền backup/read khỏi quyền delete/retention administration.
-- Giới hạn repository, source asset và thao tác theo owner.
-- Dùng just-in-time access cho quyền cao.
-- Yêu cầu phê duyệt kép cho xóa backup, thay retention hoặc tắt immutability khi phù hợp.
-- Thu hồi identity khi host, agent hoặc nhân sự không còn được quản lý.
+- Never share administrative accounts across multiple individuals or pipelines.
+- Enforce MFA for interactive administrative access.
+- Use workload identities, certificates, or short-lived credentials for services where supported.
+- Separate backup/read permissions from delete/retention administration permissions.
+- Scope repositories, source assets, and operations by owner.
+- Use just-in-time access for elevated privileges.
+- Require dual approval for deleting backups, altering retention, or disabling immutability where appropriate.
+- Revoke identities when hosts, agents, or personnel are no longer managed.
 
-Quyền backup có thể cho phép đọc toàn bộ dữ liệu ứng dụng. Quyền restore có thể ghi đè dữ liệu hiện có. Vì vậy, không nên coi các quyền này là quyền vận hành thông thường hoặc gộp tất cả vào một role.
+Backup privileges can permit reading all application data. Restore privileges can overwrite existing data. Do not treat these as routine operational permissions or bundle them into one role.
 
-## 7. Credential và secret của backup service
+## 7. Credentials and secrets of backup services
 
-Credential backup có thể nằm trên agent, backup server, CI job, cloud role, database account, Kubernetes Secret hoặc file cấu hình. Nếu credential bị lộ, attacker có thể truy cập nhiều nguồn dữ liệu hoặc repository.
+Backup credentials may live on agents, backup servers, CI jobs, cloud roles, database accounts, Kubernetes Secrets, or config files. If credentials leak, an attacker can access multiple data sources or repositories.
 
-Cần áp dụng:
+Apply:
 
-- Tạo identity riêng cho từng agent, workload hoặc nhóm tài sản.
-- Ưu tiên credential ngắn hạn và workload identity.
-- Lưu secret trong secret manager hoặc kho credential được bảo vệ.
-- Hạn chế quyền đọc file cấu hình, memory dump và log.
-- Không hardcode password, token hoặc private key trong script và image.
-- Không truyền secret qua command line hoặc environment nếu cơ chế đó làm lộ trong process listing/log.
-- Tách credential đọc dữ liệu nguồn khỏi credential ghi repository.
-- Xoay vòng credential và kiểm thử quy trình rotation.
-- Thu hồi nhanh credential khi endpoint hoặc host bị compromise.
-- Theo dõi việc sử dụng credential ngoài lịch hoặc nguồn dự kiến.
+- Issue distinct identities per agent, workload, or asset group.
+- Prefer short-lived credentials and workload identities.
+- Store secrets in a secret manager or protected credential store.
+- Restrict read permissions on config files, memory dumps, and logs.
+- Never hardcode passwords, tokens, or private keys in scripts or images.
+- Never pass secrets via command lines or environments if those mechanisms expose them in process listings/logs.
+- Separate credentials that read source data from credentials that write to repositories.
+- Rotate credentials and test the rotation workflow.
+- Rapidly revoke credentials if an endpoint or host is compromised.
+- Monitor credential usage outside expected schedules or sources.
 
-Nếu một backup server cần truy cập nhiều database, hãy tránh dùng tài khoản database có quyền quản trị toàn cục. Cấp quyền backup phù hợp theo database và chức năng; đánh giá quyền đọc transaction log, snapshot hoặc metadata riêng.
+If a backup server accesses multiple databases, avoid using a database account with global admin privileges. Grant backup permissions scoped by database and function; separately evaluate privileges to read transaction logs, snapshots, or metadata.
 
-## 8. Network segmentation và firewall rule
+## 8. Network segmentation and firewall rules
 
-Backup network nên được thiết kế thành vùng riêng với các đường giao tiếp tối thiểu. Mục tiêu là giới hạn workload production có thể kết nối tới backup control plane và repository, đồng thời cho phép luồng backup/restore cần thiết.
+Backup networks should be designed as dedicated zones with minimal communication paths. The goal is to prevent production workloads from reaching the backup control plane and repositories while allowing required backup/restore flows.
 
-Một mô hình có thể gồm:
+A model may include:
 
 - Production workload zone.
 - Backup gateway/management zone.
 - Backup repository/storage zone.
-- Replication hoặc offsite zone.
+- Replication or offsite zone.
 - Recovery/clean-room zone.
 - Admin access zone.
 - Monitoring zone.
 
-Với mỗi luồng, xác định source, destination, protocol, port, direction và owner. Dùng allowlist cụ thể; tránh cho toàn bộ production CIDR kết nối tới mọi endpoint backup. Chỉ mở management port từ admin network hoặc access proxy được phê duyệt.
+For each flow, define source, destination, protocol, port, direction, and owner. Use specific allowlists; avoid letting entire production CIDRs connect to every backup endpoint. Open management ports only from approved admin networks or access proxies.
 
-Cần xem xét cả kết nối backup và restore. Luồng restore có thể đi theo hướng ngược với backup và thường có quyền ghi vào hệ thống. Không mở đường hai chiều rộng chỉ để đơn giản hóa cấu hình. Kiểm tra stateful/stateless behavior, traffic phản hồi, DNS và endpoint service discovery.
+Evaluate both backup and restore connections. Restore flows may reverse backup direction and usually carry write privileges to systems. Never open broad bidirectional rules just to simplify configuration. Check stateful/stateless behavior, return traffic, DNS, and endpoint service discovery.
 
-## 9. Tách backup control plane khỏi production
+## 9. Separating the backup control plane from production
 
-Nếu cùng một danh tính hoặc miền quản trị có thể điều khiển production và xóa backup, ransomware có thể phá hủy cả hệ thống nguồn lẫn khả năng phục hồi.
+If the same identity or administrative domain can control production and delete backups, ransomware can destroy both source systems and recovery capabilities.
 
-Các biện pháp tách biệt:
+Separation measures:
 
-- Dùng account, project hoặc subscription riêng cho backup repository.
-- Dùng danh tính quản trị backup riêng với production admin.
-- Tách credential của backup operator khỏi workload production.
-- Giới hạn production chỉ có quyền gửi dữ liệu backup cần thiết.
-- Không cho production workload sửa retention hoặc xóa repository.
-- Bảo vệ management endpoint qua admin network và MFA.
-- Dùng approval riêng cho hành động phá hủy hoặc giảm bảo vệ.
-- Giữ audit log ở hệ thống độc lập với control plane backup.
-- Thiết kế recovery credential và break-glass access ngoài phạm vi compromise thông thường.
+- Use a separate account, project, or subscription for backup repositories.
+- Use backup admin identities separate from production admins.
+- Separate backup operator credentials from production workloads.
+- Restrict production to sending only required backup data.
+- Prevent production workloads from altering retention or deleting repositories.
+- Protect management endpoints behind admin networks and MFA.
+- Require separate approvals for destructive actions or weakening protections.
+- Keep audit logs in a system independent of the backup control plane.
+- Design recovery credentials and break-glass access outside normal compromise scope.
 
-Tách account không tự động bảo vệ dữ liệu nếu role cross-account quá rộng hoặc cùng identity có quyền quản trị cả hai. Cần kiểm tra effective permission, trust relationship và quyền assume role.
+Account separation does not automatically protect data if cross-account roles are overly broad or the same identity administers both. Inspect effective permissions, trust relationships, and role assumption rights.
 
-## 10. Repository immutability và chống xóa bản sao
+## 10. Repository immutability and deletion protection
 
-Immutable backup giúp ngăn thay đổi hoặc xóa bản sao trong thời gian retention được bảo vệ. Tùy nền tảng, cơ chế có thể là WORM/object lock, retention lock, immutable snapshot, append-only repository hoặc bản sao offline.
+Immutable backups prevent modifying or deleting copies during a protected retention window. Depending on the platform, mechanisms include WORM/object lock, retention lock, immutable snapshots, append-only repositories, or offline copies.
 
-Cần xác minh:
+Verify:
 
-- Retention có thể bị rút ngắn bởi ai?
-- Ai có thể tắt immutability hoặc xóa repository?
-- Lock áp dụng cho object, snapshot, volume hay toàn repository?
-- Có chế độ governance/compliance và cơ chế override nào?
-- Credential production có thể xóa bản sao không?
-- Backup admin có thể thay đổi retention mà không có phê duyệt không?
-- Bản sao có nằm trong account hoặc domain quản trị độc lập không?
-- Lifecycle hoặc garbage collection có xóa dữ liệu còn cần thiết không?
-- Restore có thể truy cập được bản sao trong thời gian lock không?
+- Who can shorten retention?
+- Who can disable immutability or delete the repository?
+- Does the lock apply to objects, snapshots, volumes, or the entire repository?
+- Are there governance/compliance modes and what override mechanisms exist?
+- Can production credentials delete copies?
+- Can backup admins alter retention without approval?
+- Do copies reside in an independent account or administrative domain?
+- Could lifecycle or garbage collection delete needed data?
+- Can restores access copies while locked?
 
-Immutable không có nghĩa là không thể bị mất trong mọi tình huống. Quyền quản trị đặc biệt, key destruction, account closure, lỗi cấu hình hoặc mất hạ tầng vẫn có thể ảnh hưởng khả năng phục hồi. Kết hợp immutability với bản sao độc lập, separation of duties, audit và restore test.
+Immutability does not mean data cannot be lost in any scenario. Special admin privileges, key destruction, account closure, misconfiguration, or infrastructure loss can still impair recovery. Combine immutability with independent copies, separation of duties, auditing, and restore testing.
 
-## 11. Encryption và quản lý khóa
+## 11. Encryption and key management
 
-Backup thường chứa bản sao đầy đủ của dữ liệu production, vì vậy cần mã hóa cả khi truyền và khi lưu.
+Backups typically contain full copies of production data and therefore require encryption both in transit and at rest.
 
-- **Encryption in transit:** dùng TLS cho kết nối agent, backup server, repository, replication và restore.
-- **Encryption at rest:** mã hóa file, object, volume hoặc snapshot theo khả năng nền tảng.
-- **Client-side encryption:** mã hóa trước khi dữ liệu rời nguồn nếu threat model yêu cầu.
-- **Key management:** kiểm soát tạo, lưu, sử dụng, rotation, backup và thu hồi khóa.
+- **Encryption in transit:** use TLS for connections involving agents, backup servers, repositories, replication, and restores.
+- **Encryption at rest:** encrypt files, objects, volumes, or snapshots per platform capabilities.
+- **Client-side encryption:** encrypt before data leaves the source if required by the threat model.
+- **Key management:** control key creation, storage, usage, rotation, backup, and revocation.
 
-Cần tách quyền quản lý backup khỏi quyền quản lý encryption key. Nếu cùng một principal có thể xóa repository và xóa key, attacker có thể làm bản backup không thể giải mã. Ngược lại, key bị mất có thể khiến backup còn nguyên nhưng không thể restore.
+Separate backup management permissions from encryption key management permissions. If the same principal can delete repositories and delete keys, an attacker can render backups unrecoverable. Conversely, losing a key can leave intact backups undecryptable.
 
-Quy trình recovery phải kiểm tra khả năng lấy lại key khi control plane chính gặp sự cố. Bảo vệ key backup, escrow hoặc recovery material theo policy; kiểm thử khôi phục khóa trong môi trường kiểm soát. Không ghi key hoặc credential vào backup catalog, log hay ticket.
+Recovery procedures must verify key retrieval when the primary control plane is unavailable. Protect key backups, escrow, or recovery material per policy; test key recovery in a controlled environment. Never record keys or credentials in backup catalogs, logs, or tickets.
 
-## 12. Bảo vệ giao thức và endpoint dịch vụ
+## 12. Protecting service protocols and endpoints
 
-Backup endpoint có thể dùng HTTPS API, giao thức database-native, agent protocol, SMB/NFS, block storage, object storage API hoặc giao thức riêng của vendor. Mỗi giao thức có cách xác thực và rủi ro riêng.
+Backup endpoints may use HTTPS APIs, database-native protocols, agent protocols, SMB/NFS, block storage, object storage APIs, or proprietary vendor protocols. Each protocol carries distinct authentication and security risks.
 
-Cần:
+Ensure you:
 
-- Chỉ bật protocol và port cần thiết.
-- Dùng phiên bản giao thức được hỗ trợ và vá lỗi.
-- Bắt buộc TLS hoặc cơ chế mã hóa tương đương khi truyền qua mạng.
-- Xác minh certificate, hostname và peer identity.
-- Tắt anonymous access, guest access và tài khoản mặc định.
-- Giới hạn share, export hoặc mount theo client được duyệt.
-- Tránh cho repository mount writable từ mọi production host.
-- Giới hạn quyền filesystem và service process.
-- Tách management interface khỏi data transfer interface.
-- Theo dõi listener và service mới xuất hiện.
+- Enable only necessary protocols and ports.
+- Use supported and patched protocol versions.
+- Require TLS or equivalent encryption over networks.
+- Verify certificates, hostnames, and peer identities.
+- Disable anonymous access, guest access, and default accounts.
+- Restrict shares, exports, or mounts to approved clients.
+- Avoid mounting repositories writable from all production hosts.
+- Restrict filesystem and service process permissions.
+- Separate management interfaces from data transfer interfaces.
+- Monitor for newly appearing listeners and services.
 
-Không dùng số port để kết luận giao thức hoặc mức bảo vệ. Một dịch vụ có thể dùng port tùy chỉnh hoặc được proxy qua cổng phổ biến. Inventory phải xác minh process, protocol, endpoint và policy thực tế.
+Never use port numbers to conclude protocol type or protection level. A service may use custom ports or be proxied over standard ports. Inventories must verify actual processes, protocols, endpoints, and policies.
 
-## 13. Backup database và quyền nhất quán dữ liệu
+## 13. Database backups and data consistency privileges
 
-Database backup endpoint có thể dùng native backup API, logical dump, physical snapshot, transaction log shipping hoặc storage snapshot. Mỗi cách có yêu cầu khác nhau về consistency và quyền.
+Database backup endpoints may use native backup APIs, logical dumps, physical snapshots, transaction log shipping, or storage snapshots. Each approach imposes different consistency and privilege requirements.
 
-Cần xác định:
+Determine:
 
-- Backup là logical, physical, snapshot hay point-in-time recovery.
-- Account backup có quyền tối thiểu nào trên database.
-- Có cần quyền đọc transaction log hoặc system catalog không.
-- Snapshot có application-consistent hay chỉ crash-consistent.
-- Cách đồng bộ giữa database, filesystem và application state.
-- Backup có chứa dữ liệu mã hóa, key hoặc credential phụ thuộc không.
-- Có kiểm tra checksum và restore validation không.
-- Có tách quyền tạo backup khỏi quyền xóa snapshot không.
+- Whether backups are logical, physical, snapshot, or point-in-time recovery.
+- Minimal database privileges required by the backup account.
+- Whether reading transaction logs or system catalogs is needed.
+- Whether snapshots are application-consistent or only crash-consistent.
+- How database, filesystem, and application state are synchronized.
+- Whether backups contain encrypted data, keys, or dependent credentials.
+- Whether checksums and restore validations are performed.
+- Whether creating backups is separated from deleting snapshots.
 
-Một snapshot volume đơn lẻ có thể không đủ để khôi phục database đang ghi liên tục. Cần dùng cơ chế quiesce, checkpoint, database-native backup hoặc quy trình consistency phù hợp. Kiểm tra restore trên môi trường tương đương để phát hiện thiếu transaction log, dependency hoặc metadata.
+A single volume snapshot may be insufficient to restore a continuously writing database. Use quiescing, checkpoints, database-native backups, or appropriate consistency workflows. Test restores in an equivalent environment to catch missing transaction logs, dependencies, or metadata.
 
-## 14. Catalog, metadata và thông tin bị lộ
+## 14. Catalogs, metadata, and exposed information
 
-Backup catalog giúp tìm kiếm asset, phiên bản, thời gian và vị trí bản sao. Catalog có thể chứa thông tin nhạy cảm ngay cả khi không chứa nội dung file.
+Backup catalogs help search assets, versions, timestamps, and copy locations. Catalogs can contain sensitive information even without containing file contents.
 
-Metadata có thể tiết lộ:
+Metadata can reveal:
 
-- Tên host, database, namespace, tenant hoặc ứng dụng.
-- Đường dẫn filesystem và object key.
-- Tên khách hàng hoặc người dùng trong filename.
-- Thời gian hoạt động, lịch backup và mô hình retention.
-- Vị trí repository, region, bucket hoặc snapshot ID.
-- Kích thước, loại dữ liệu và tần suất thay đổi.
-- Tên job, service account, credential reference hoặc key ID.
+- Host, database, namespace, tenant, or application names.
+- Filesystem paths and object keys.
+- Customer or user names inside filenames.
+- Operational windows, backup schedules, and retention models.
+- Repository locations, regions, buckets, or snapshot IDs.
+- Data sizes, types, and change frequencies.
+- Job names, service accounts, credential references, or key IDs.
 
-Giới hạn quyền list/search catalog theo vai trò. Không public dashboard hoặc export metadata nếu không có nhu cầu. Redact thông tin nhạy cảm trong log và ticket. Bảo vệ catalog backup riêng vì nếu catalog bị sửa hoặc mất, operator có thể không tìm được bản sao dù dữ liệu vẫn còn.
+Restrict catalog list/search permissions by role. Never make metadata dashboards or exports public unnecessarily. Redact sensitive info in logs and tickets. Protect backup catalogs separately because if catalogs are altered or lost, operators may be unable to locate copies even if the underlying data remains intact.
 
-## 15. Restore endpoint và clean recovery zone
+## 15. Restore endpoints and clean recovery zones
 
-Restore endpoint thường có quyền ghi dữ liệu trở lại production, mount volume, tạo VM hoặc triển khai database. Đây là endpoint có tác động cao và cần kiểm soát chặt như một thao tác thay đổi production.
+Restore endpoints typically hold permissions to write data back into production, mount volumes, launch VMs, or deploy databases. They are high-impact endpoints and must be controlled as rigorously as production changes.
 
-Các nguyên tắc:
-
-- Chỉ người hoặc service có vai trò restore được phê duyệt mới có quyền.
-- Yêu cầu ticket, mục đích, target và thời điểm restore rõ ràng.
-- Dùng dual approval cho restore lớn hoặc ghi đè hệ thống trọng yếu.
-- Xác minh digest, checksum, snapshot ID và nguồn backup.
-- Restore vào clean-room hoặc recovery zone trước khi đưa vào production khi có nghi ngờ compromise.
-- Quét malware và kiểm tra integrity trước khi kết nối lại.
-- Xác minh cấu hình, secret và persistence mechanism có thể đã nằm trong bản backup.
-- Giới hạn destination và không cho phép ghi đè nhầm asset.
-- Ghi audit đầy đủ cho ai yêu cầu, ai duyệt, nguồn nào và target nào.
-- Kiểm tra quyền sau restore và xoay vòng credential nếu cần.
+Principles:
+
+- Grant permissions only to personnel or services with approved restore roles.
+- Require clear tickets, purpose, target, and restore point.
+- Enforce dual approval for major restores or overwriting critical systems.
+- Verify digests, checksums, snapshot IDs, and backup sources.
+- Restore into a clean-room or recovery zone before reconnecting to production when compromise is suspected.
+- Scan for malware and verify integrity before reconnecting.
+- Check for configurations, secrets, and persistence mechanisms that may already exist inside the backup.
+- Restrict destinations and prevent accidental asset overwrites.
+- Log complete audits of requester, approver, source, and target.
+- Review permissions post-restore and rotate credentials if necessary.
 
-Backup cũ có thể chứa lỗ hổng hoặc malware đã tồn tại trước khi sự cố được phát hiện. Restore không đồng nghĩa với sạch. Cần chọn restore point đáng tin cậy và xác minh trong môi trường cô lập trước khi đưa hệ thống trở lại hoạt động.
+Older backups may contain vulnerabilities or malware that existed before an incident was detected. Restoring does not mean clean. Select a trusted restore point and verify in an isolated environment before returning systems to service.
 
-## 16. Replication, offsite và bản sao độc lập
+## 16. Replication, offsite copies, and independent copies
 
-Replication giúp duy trì bản sao ở site hoặc region khác, nhưng có thể nhân rộng cả dữ liệu bị hỏng và thao tác xóa. Nếu hai repository dùng chung identity hoặc cùng control plane, compromise một nơi có thể ảnh hưởng cả hai.
+Replication maintains copies at another site or region, but can also propagate corrupted data and deletions. If two repositories share an identity or control plane, compromising one can impact both.
 
-Cần đánh giá:
+Evaluate:
 
-- Replication một chiều hay hai chiều.
-- Nguồn nào có quyền khởi tạo và xóa bản sao đích.
-- Delete propagation và versioning behavior.
-- Có độ trễ đủ để phát hiện thay đổi độc hại không.
-- Account, region và admin domain có độc lập không.
-- Có bản sao offline hoặc không thể truy cập thường xuyên không.
-- Có immutability và retention riêng ở đích không.
-- Key và credential của đích có tách khỏi nguồn không.
-- Có kiểm tra integrity sau replication không.
+- One-way or two-way replication.
+- Which source is permitted to initiate and delete destination copies.
+- Delete propagation and versioning behavior.
+- Whether sufficient delay exists to detect malicious changes.
+- Whether accounts, regions, and admin domains are independent.
+- Whether offline or infrequently reachable copies exist.
+- Whether separate immutability and retention exist at the destination.
+- Whether destination keys and credentials are separated from the source.
+- Whether integrity is verified after replication.
 
-Không coi replication là backup độc lập nếu thao tác xóa hoặc mã hóa được đồng bộ ngay lập tức. Kết hợp nhiều bản sao với domain quản trị khác nhau, retention lock và khả năng phục hồi từ một bản không bị ảnh hưởng.
+Do not treat replication as an independent backup if deletions or encryption replicate immediately. Combine multiple copies across separate administrative domains, retention locks, and the ability to recover from an unaffected copy.
 
-## 17. Logging, audit và phát hiện bất thường
+## 17. Logging, auditing, and anomaly detection
 
-Backup endpoint cần audit cả hoạt động dữ liệu và hoạt động quản trị.
+Backup endpoints require auditing for both data operations and administrative operations.
 
-Các sự kiện quan trọng:
+Key events:
 
-- Đăng nhập thành công/thất bại và cấp phát token.
-- Tạo, sửa, tạm dừng hoặc xóa backup job.
-- Thay đổi schedule, retention, encryption hoặc immutability.
-- Tạo, đọc, tải xuống hoặc xóa snapshot/object.
-- Thay đổi repository, bucket policy, ACL hoặc replication.
-- Tắt agent, monitoring hoặc audit.
-- Tạo hoặc sử dụng restore job.
-- Thay đổi credential, service account hoặc key.
-- Tăng đột biến read/download hoặc xóa hàng loạt.
-- Truy cập từ source, identity hoặc thời điểm bất thường.
-
-Cảnh báo ưu tiên:
+- Successful/failed logins and token issuance.
+- Creating, modifying, pausing, or deleting backup jobs.
+- Changing schedules, retention, encryption, or immutability.
+- Creating, reading, downloading, or deleting snapshots/objects.
+- Modifying repositories, bucket policies, ACLs, or replication.
+- Disabling agents, monitoring, or auditing.
+- Creating or executing restore jobs.
+- Modifying credentials, service accounts, or keys.
+- Spikes in reads/downloads or mass deletions.
+- Access from anomalous sources, identities, or times.
+
+Priority alerts:
 
-- Backup job bị tắt hoặc thất bại liên tiếp.
-- Retention bị rút ngắn hoặc immutability bị thay đổi.
-- Nhiều bản sao bị xóa trong thời gian ngắn.
-- Identity production truy cập management endpoint.
-- Repository bị truy cập từ mạng ngoài allowlist.
-- Encryption key bị disable, delete hoặc policy bị thay đổi.
-- Restore tới target không thường lệ.
-- Catalog hoặc audit log bị xóa.
-- Replication bị dừng hoặc đổi destination.
-
-Log nên ghi principal, endpoint, action, resource, source, target, result, timestamp và request ID. Không ghi password, token, private key hoặc URL có chữ ký đầy đủ. Lưu audit log ở account hoặc hệ thống độc lập để attacker chiếm backup control plane không dễ xóa dấu vết.
-
-## 18. Kiểm thử endpoint và khả năng restore
-
-Kiểm thử cần xác minh cả kiểm soát truy cập và kết quả phục hồi. Chỉ kiểm tra dashboard báo job success là chưa đủ.
-
-Các nhóm kiểm tra:
-
-1. **Exposure:** xác minh endpoint chỉ reachable từ source zone được duyệt.
-2. **Authentication:** request không credential hoặc credential sai bị từ chối.
-3. **Authorization:** identity backup chỉ thực hiện đúng thao tác và repository được cấp.
-4. **Separation of duties:** production identity không thể xóa backup hoặc thay retention.
-5. **Encryption:** xác minh TLS, certificate validation và encryption at rest.
-6. **Immutability:** thử xác minh backup không thể bị sửa/xóa trong thời hạn lock theo role thông thường.
-7. **Catalog access:** user không được phép không thể liệt kê metadata hoặc vị trí backup.
-8. **Replication:** xác minh bản sao có integrity và không bị xóa ngoài policy.
-9. **Restore:** khôi phục file, database hoặc workload trong môi trường cô lập.
-10. **Consistency:** kiểm tra dữ liệu, transaction log và dependency sau restore.
-11. **RPO/RTO:** đo thời gian và mức mất dữ liệu thực tế so với mục tiêu.
-12. **Incident simulation:** mô phỏng credential bị lộ hoặc repository bị cô lập theo kế hoạch được phê duyệt.
-13. **Key recovery:** xác minh có thể lấy lại khóa cần thiết trong kịch bản disaster recovery.
-14. **Audit:** xác minh hành động nhạy cảm có log và cảnh báo.
-
-Test restore cần có tần suất, phạm vi, owner, tiêu chí pass/fail và bằng chứng. Không chỉ restore một file nhỏ nếu hệ thống yêu cầu phục hồi database hoặc dịch vụ hoàn chỉnh.
-
-## 19. Incident response khi backup endpoint bị compromise
-
-Khi endpoint hoặc credential backup bị nghi ngờ bị chiếm quyền, ưu tiên là bảo vệ các bản sao còn an toàn, ngăn thao tác phá hoại và giữ bằng chứng.
-
-Quy trình tham khảo:
-
-1. Xác định endpoint, account, repository, principal và khoảng thời gian bị ảnh hưởng.
-2. Bảo toàn audit log, network flow, job history, catalog metadata và policy hiện tại.
-3. Cô lập endpoint hoặc identity bị compromise theo kế hoạch ứng phó.
-4. Thu hồi token, certificate và credential liên quan; giữ credential recovery độc lập.
-5. Tạm dừng thao tác xóa, lifecycle hoặc replication có nguy cơ lan truyền.
-6. Xác định bản backup, snapshot và replica nào còn integrity.
-7. Kiểm tra thay đổi retention, encryption key, policy, schedule và catalog.
-8. Xác định dữ liệu đã bị đọc hoặc tải xuống nếu log hỗ trợ.
-9. Khôi phục từ bản sao đã xác minh trong clean recovery zone.
-10. Xoay vòng credential production và backup có liên quan.
-11. Kiểm thử lại endpoint, quyền và khả năng restore trước khi mở lại.
-12. Cập nhật inventory, threat model và guardrail để ngăn tái diễn.
-
-Không xóa repository hoặc reset catalog một cách vội vàng khi chưa bảo toàn bằng chứng. Cần phối hợp đội hạ tầng, database, cloud, identity, security và owner nghiệp vụ để xác định tác động dữ liệu và thứ tự khôi phục.
-
-## 20. Ví dụ: bảo vệ backup database production
-
-Một tổ chức có database production được backup hàng ngày vào object storage. Ban đầu, database host dùng credential có quyền ghi và xóa trong bucket; backup console dùng cùng account quản trị cloud với production; bản sao ở region thứ hai nhận delete propagation.
-
-Rà soát cho thấy attacker chiếm database host có thể lấy credential và xóa backup. Nếu chiếm production cloud admin, attacker có thể thay đổi policy ở cả nguồn và đích.
-
-Cách gia cố:
-
-1. Tách backup account/project khỏi production account.
-2. Dùng workload identity riêng cho backup agent, chỉ có quyền ghi vào prefix/repository được chỉ định.
-3. Không cấp quyền delete, retention admin hoặc policy admin cho database host.
-4. Bật immutable retention ở repository đích với quyền override được tách riêng.
-5. Tách replication identity và ngăn production credential điều khiển bản sao.
-6. Bảo vệ encryption key bằng role và recovery procedure riêng.
-7. Chỉ cho backup gateway và admin network truy cập endpoint tương ứng.
-8. Gửi audit log tới hệ thống độc lập và cảnh báo delete/retention change.
-9. Thực hiện restore test database trong recovery zone, kiểm tra consistency và RPO/RTO.
-10. Ghi lại owner, permission, endpoint và bằng chứng kiểm thử trong inventory.
-
-Sau khi gia cố, compromise một database host không còn đủ quyền để xóa toàn bộ bản backup. Khả năng phục hồi vẫn cần được xác minh bằng diễn tập định kỳ và kiểm tra key recovery.
-
-## 21. Chỉ số quản lý backup endpoint
-
-Các chỉ số có thể theo dõi:
-
-- **Tỷ lệ endpoint có owner và inventory đầy đủ:** gồm exposure, protocol, identity và data classification.
-- **Tỷ lệ endpoint private/restricted theo baseline:** phân loại theo nhu cầu truy cập.
-- **Tỷ lệ service identity riêng:** đo mức độ tách credential giữa source, backup, restore và admin.
-- **Số quyền có thể xóa backup hoặc thay retention:** theo dõi đặc quyền nguy hiểm.
-- **Tỷ lệ repository có immutability:** theo dữ liệu quan trọng và thời hạn yêu cầu.
-- **Tỷ lệ backup được mã hóa và key có recovery test:** đánh giá cả bảo vệ lẫn khả năng giải mã.
-- **Tỷ lệ backup job thành công:** chỉ số vận hành, cần đi kèm restore validation.
-- **Tỷ lệ restore test thành công:** đo khả năng phục hồi thực tế.
-- **Mức đạt RPO/RTO:** so sánh kết quả diễn tập với mục tiêu nghiệp vụ.
-- **Thời gian phát hiện backup job bị tắt hoặc retention bị đổi:** đo khả năng giám sát.
-- **Thời gian thu hồi credential backup bị lộ:** đo phản ứng.
-- **Số bản sao độc lập đã xác minh:** phản ánh khả năng chống phá hoại đồng thời.
-
-Không nên coi tỷ lệ job success là chỉ số duy nhất. Một backup có thể hoàn tất nhưng không nhất quán, thiếu transaction log, không có key hoặc không thể restore. Cần kết hợp job health, integrity, restore success và RPO/RTO.
-
-## 22. Sai lầm thường gặp
-
-- **Coi backup endpoint nội bộ là an toàn:** bỏ qua workload và tài khoản đã bị xâm nhập.
-- **Dùng chung identity production và backup:** cho phép compromise nguồn ảnh hưởng bản sao.
-- **Cấp quyền delete cho backup agent:** tăng khả năng ransomware xóa repository.
-- **Đặt backup và production trong cùng domain quản trị:** làm giảm tính độc lập của recovery.
-- **Chỉ có replication:** delete hoặc corruption có thể lan sang bản sao.
-- **Tin snapshot là backup hoàn chỉnh:** snapshot có thể thiếu consistency hoặc dependency.
-- **Mã hóa nhưng không kiểm tra key recovery:** backup còn nhưng không giải mã được.
-- **Bảo vệ data plane mà bỏ control plane:** attacker có thể tắt job hoặc đổi retention.
-- **Không bảo vệ catalog:** mất metadata làm chậm hoặc cản trở restore.
-- **Restore thẳng vào production:** đưa malware hoặc cấu hình bị compromise trở lại.
-- **Chỉ kiểm tra job success:** không chứng minh restore được.
-- **Không ghi audit độc lập:** attacker có thể xóa dấu vết cùng hệ thống backup.
-- **Cho phép mạng quá rộng:** endpoint và repository có thể bị dò tìm hoặc truy cập ngang.
-- **Không kiểm tra quyền replication:** thao tác xóa có thể lan rộng qua nhiều site.
-
-## 23. Checklist thực hành
-
-Khi thiết kế hoặc rà soát backup endpoint, hãy kiểm tra:
-
-- [ ] Đã kiểm kê management API, agent, database backup, repository, replication, catalog và restore endpoint chưa?
-- [ ] Mỗi endpoint có owner, purpose, protocol, port, direction và data classification không?
-- [ ] Đã phân biệt data plane với control plane và xác định mọi đường truy cập chưa?
-- [ ] Endpoint chỉ reachable từ source zone và identity được phê duyệt chưa?
-- [ ] Management console và agent listener có bị public ngoài nhu cầu không?
-- [ ] Backup identity được tách khỏi production identity và có quyền tối thiểu không?
-- [ ] Quyền backup, read, restore, delete, retention admin và policy admin được tách không?
-- [ ] MFA, workload identity, credential rotation và break-glass access được quản lý không?
-- [ ] TLS, certificate validation và encryption at rest được bật phù hợp không?
-- [ ] Encryption key được tách quyền, backup và kiểm thử recovery không?
-- [ ] Repository có immutability/retention lock và quyền override được kiểm soát không?
-- [ ] Production workload có thể xóa hoặc thay retention của backup không?
-- [ ] Account, region, admin domain và replication path có đủ độc lập không?
-- [ ] Backup database có đảm bảo application consistency và transaction log cần thiết không?
-- [ ] Catalog và metadata được bảo vệ khỏi truy cập hoặc thay đổi trái phép không?
-- [ ] Restore endpoint có approval, target restriction và clean-room validation không?
-- [ ] Có audit cho job, policy, retention, snapshot, delete, replication và restore không?
-- [ ] Log được lưu độc lập và không chứa credential hoặc signed URL đầy đủ không?
-- [ ] Có cảnh báo cho backup job bị tắt, delete hàng loạt, key change và retention change không?
-- [ ] Có restore test định kỳ, key recovery test và đo RPO/RTO không?
-- [ ] Có incident playbook để cô lập endpoint, bảo toàn bản sao và phục hồi an toàn không?
-
-Backup endpoint là một phần có đặc quyền cao của data store attack surface vì nó kết nối dữ liệu nguồn với bản sao, khóa, catalog và quy trình phục hồi. Khi các endpoint được kiểm kê theo cả data plane và control plane, danh tính và quyền được tách biệt, mạng được giới hạn, repository có khả năng chống sửa/xóa, khóa được bảo vệ độc lập và restore được kiểm thử trong môi trường sạch, tổ chức có thể giảm nguy cơ mất dữ liệu hàng loạt và duy trì khả năng phục hồi khi production hoặc hệ thống backup bị xâm nhập.
+- Backup jobs disabled or failing repeatedly.
+- Retention shortened or immutability altered.
+- Multiple copies deleted in a short period.
+- Production identities accessing management endpoints.
+- Repositories accessed from networks outside allowlists.
+- Encryption keys disabled, deleted, or policies modified.
+- Restores targeting unusual destinations.
+- Catalogs or audit logs deleted.
+- Replication stopped or destination changed.
+
+Logs should capture principal, endpoint, action, resource, source, target, result, timestamp, and request ID. Never log passwords, tokens, private keys, or full pre-signed URLs. Store audit logs in an independent account or system so an attacker compromising the backup control plane cannot easily erase tracks.
+
+## 18. Testing endpoints and restore capabilities
+
+Testing must verify both access controls and recovery outcomes. Checking a dashboard showing job success is not enough.
+
+Test categories:
+
+1. **Exposure:** verify endpoints are reachable only from approved source zones.
+2. **Authentication:** requests lacking credentials or using invalid credentials are rejected.
+3. **Authorization:** backup identities can perform only granted operations on granted repositories.
+4. **Separation of duties:** production identities cannot delete backups or modify retention.
+5. **Encryption:** verify TLS, certificate validation, and encryption at rest.
+6. **Immutability:** verify backups cannot be altered/deleted during lock periods under normal roles.
+7. **Catalog access:** unauthorized users cannot list metadata or backup locations.
+8. **Replication:** verify copies maintain integrity and cannot be deleted out of policy.
+9. **Restore:** restore files, databases, or workloads in an isolated environment.
+10. **Consistency:** verify data, transaction logs, and dependencies post-restore.
+11. **RPO/RTO:** measure actual recovery time and data loss against targets.
+12. **Incident simulation:** simulate credential exposure or repository isolation under an approved plan.
+13. **Key recovery:** verify required keys can be retrieved in disaster recovery scenarios.
+14. **Auditing:** verify sensitive actions produce logs and alerts.
+
+Restore tests require defined cadence, scope, owner, pass/fail criteria, and evidence. Do not restore only a small file if the system requires recovering a full database or service.
+
+## 19. Incident response when a backup endpoint is compromised
+
+When a backup endpoint or credential is suspected compromised, priorities are protecting intact copies, stopping destructive actions, and preserving evidence.
+
+Reference workflow:
+
+1. Identify affected endpoints, accounts, repositories, principals, and timeframes.
+2. Preserve audit logs, network flows, job histories, catalog metadata, and current policies.
+3. Isolate compromised endpoints or identities per the response plan.
+4. Revoke related tokens, certificates, and credentials; keep recovery credentials independent.
+5. Pause deletions, lifecycles, or replication that could propagate damage.
+6. Determine which backups, snapshots, and replicas retain integrity.
+7. Inspect changes to retention, encryption keys, policies, schedules, and catalogs.
+8. Determine what data was read or downloaded if logs allow.
+9. Restore from verified copies inside a clean recovery zone.
+10. Rotate related production and backup credentials.
+11. Retest endpoints, privileges, and restore capability before reopening.
+12. Update inventories, threat models, and guardrails to prevent recurrence.
+
+Do not hastily delete repositories or reset catalogs before preserving evidence. Coordinate infrastructure, database, cloud, identity, security, and business owners to assess data impact and recovery order.
+
+## 20. Example: securing production database backups
+
+An organization backs up its production database daily to object storage. Initially, the database host held credentials permitting writes and deletes in the bucket; the backup console shared the production cloud admin account; copies in a second region received delete propagation.
+
+A review showed an attacker compromising the database host could obtain credentials and delete backups. Compromising the production cloud admin could alter policies at both source and destination.
+
+Hardening steps:
+
+1. Separate the backup account/project from the production account.
+2. Assign a dedicated workload identity to the backup agent with write-only access to the designated prefix/repository.
+3. Remove delete, retention admin, and policy admin permissions from the database host.
+4. Enable immutable retention on the destination repository with segregated override rights.
+5. Separate replication identities and prevent production credentials from controlling copies.
+6. Protect encryption keys with dedicated roles and recovery procedures.
+7. Restrict endpoint access to backup gateways and admin networks only.
+8. Ship audit logs to an independent system and alert on deletions/retention changes.
+9. Perform database restore tests in a recovery zone, checking consistency and RPO/RTO.
+10. Document owners, permissions, endpoints, and test evidence in the inventory.
+
+After hardening, compromising a single database host no longer yields sufficient rights to erase backups. Recoverability must still be confirmed via periodic drills and key recovery tests.
+
+## 21. Backup endpoint management metrics
+
+Metrics to track:
+
+- **Percentage of endpoints with owners and complete inventories:** covering exposure, protocols, identities, and data classification.
+- **Percentage of private/restricted endpoints per baseline:** categorized by access requirements.
+- **Percentage of dedicated service identities:** measuring credential separation across source, backup, restore, and admin.
+- **Count of principals able to delete backups or alter retention:** tracking dangerous privileges.
+- **Percentage of repositories with immutability:** aligned to critical data and required durations.
+- **Percentage of encrypted backups with key recovery tests:** measuring both protection and decryptability.
+- **Backup job success rate:** operational metric paired with restore validation.
+- **Restore test success rate:** measuring actual recoverability.
+- **RPO/RTO attainment:** comparing drill results against business objectives.
+- **Time to detect disabled backup jobs or altered retention:** measuring monitoring effectiveness.
+- **Time to revoke exposed backup credentials:** measuring response speed.
+- **Count of verified independent copies:** reflecting resilience against simultaneous destruction.
+
+Do not treat job success rate as the sole metric. A backup can finish while being inconsistent, missing transaction logs, lacking keys, or failing restore. Combine job health, integrity, restore success, and RPO/RTO.
+
+## 22. Common mistakes
+
+- **Assuming internal backup endpoints are safe:** ignores compromised workloads and accounts.
+- **Sharing production and backup identities:** lets source compromise affect backup copies.
+- **Granting delete rights to backup agents:** increases risk of ransomware wiping repositories.
+- **Placing backups and production in the same admin domain:** undermines recovery independence.
+- **Relying solely on replication:** deletions or corruption can propagate to copies.
+- **Treating snapshots as complete backups:** snapshots may lack consistency or dependencies.
+- **Encrypting without testing key recovery:** backups survive but cannot be decrypted.
+- **Protecting the data plane while neglecting the control plane:** attackers can disable jobs or alter retention.
+- **Leaving catalogs unprotected:** losing metadata slows or blocks restores.
+- **Restoring straight into production:** reintroduces malware or compromised configs.
+- **Checking only job success:** does not prove data can be restored.
+- **Lacking independent audits:** attackers can wipe logs alongside backups.
+- **Overly broad network access:** endpoints and repositories can be discovered or accessed laterally.
+- **Ignoring replication permissions:** deletions can propagate across multiple sites.
+
+## 23. Practical checklist
+
+When designing or reviewing backup endpoints, check:
+
+- [ ] Inventoried management APIs, agents, database backups, repositories, replication, catalogs, and restore endpoints?
+- [ ] Does every endpoint have an owner, purpose, protocol, port, direction, and data classification?
+- [ ] Distinguished data plane from control plane and mapped all access paths?
+- [ ] Endpoints reachable only from approved source zones and identities?
+- [ ] Management consoles and agent listeners free of unnecessary public exposure?
+- [ ] Backup identities separated from production identities with least privilege?
+- [ ] Backup, read, restore, delete, retention admin, and policy admin permissions separated?
+- [ ] MFA, workload identities, credential rotation, and break-glass access managed?
+- [ ] TLS, certificate validation, and encryption at rest enabled properly?
+- [ ] Encryption keys segregated, backed up, and tested for recovery?
+- [ ] Repositories enforce immutability/retention locks with controlled overrides?
+- [ ] Production workloads prevented from deleting backups or altering retention?
+- [ ] Accounts, regions, admin domains, and replication paths sufficiently independent?
+- [ ] Database backups ensure application consistency and required transaction logs?
+- [ ] Catalogs and metadata protected from unauthorized access or alteration?
+- [ ] Restore endpoints enforce approvals, target restrictions, and clean-room validation?
+- [ ] Audits cover jobs, policies, retention, snapshots, deletions, replication, and restores?
+- [ ] Logs stored independently without containing credentials or full signed URLs?
+- [ ] Alerts configured for disabled backup jobs, mass deletions, key changes, and retention changes?
+- [ ] Periodic restore tests, key recovery tests, and RPO/RTO measurements performed?
+- [ ] Incident playbook exists to isolate endpoints, preserve copies, and recover safely?
+
+Backup endpoints are a highly privileged part of the data store attack surface because they link source data to copies, keys, catalogs, and recovery workflows. When endpoints are inventoried across both data plane and control plane, identities and privileges are segregated, networks are restricted, repositories resist tampering/deletion, keys are independently protected, and restores are tested in clean environments, organizations can reduce mass data loss risks and preserve recoverability even when production or backup infrastructure is compromised.

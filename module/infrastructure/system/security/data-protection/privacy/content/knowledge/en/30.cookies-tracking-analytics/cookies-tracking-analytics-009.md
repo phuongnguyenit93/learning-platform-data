@@ -1,156 +1,156 @@
-# Tắt tracking khi người dùng phản đối
+# Disabling tracking when a user objects
 
-## 1. Bài toán: một lựa chọn quyền riêng tư phải thay đổi hành vi hệ thống
+## 1. The problem: a privacy choice must alter system behavior
 
-Một website bán hàng sử dụng cookie phân tích, pixel đo lường quảng cáo, hệ thống cá nhân hóa gợi ý sản phẩm và SDK đo lường trên ứng dụng di động. Người dùng chọn **“Phản đối theo dõi để tiếp thị”**, nhưng sau đó trình duyệt vẫn gửi sự kiện xem sản phẩm tới mạng quảng cáo. Giao diện đã hiện “Đã lưu lựa chọn”, trong khi quyền riêng tư thực tế chưa được thực thi.
+An e-commerce website uses analytics cookies, ad-measurement pixels, a personalized product-recommendation system, and a mobile app measurement SDK. A user chooses **"Object to tracking for marketing,"** yet afterward the browser still sends product-view events to an ad network. The UI displayed "Preferences saved," while actual privacy was not enforced.
 
-**Tắt tracking khi người dùng phản đối** là việc chuyển lựa chọn hợp lệ của họ thành chính sách kỹ thuật được áp dụng trên mọi điểm thu thập, xử lý và chia sẻ dữ liệu theo dõi có liên quan. Đây là chủ đề của chương **Cookie, tracking và analytics** thuộc module **SECURITY_DATA_PROTECTION_PRIVACY**. Nó gắn trực tiếp với cách tiếp cận **Privacy by Design**: xác định mục đích trước khi thu thập, giảm lượng dữ liệu lấy vào hệ thống, giải thích minh bạch, kiểm soát bên nhận, giới hạn lưu giữ và hỗ trợ quyền của chủ thể dữ liệu.
+**Disabling tracking when a user objects** means translating their valid choice into technical policy enforced across all relevant tracking collection, processing, and data sharing points. This is a topic in the **Cookies, tracking, and analytics** chapter of the **SECURITY_DATA_PROTECTION_PRIVACY** module. It ties directly to **Privacy by Design**: defining purpose before collection, minimizing data ingested, explaining transparently, controlling recipients, limiting retention, and supporting data subject rights.
 
-Bài học giúp người học:
+This lesson helps learners:
 
-1. Phân biệt **phản đối xử lý**, **rút lại đồng ý** và **tắt tùy chọn theo dõi** trên giao diện.
-2. Xác định hoạt động nào phải dừng theo **mục đích, cơ sở xử lý và quy định áp dụng**.
-3. Thiết kế cơ chế chặn tracking **trước khi SDK, pixel, cookie hoặc sự kiện máy chủ hoạt động**, đồng thời xử lý tracker đã khởi chạy.
-4. Đồng bộ lựa chọn trên website, ứng dụng, API, máy chủ, tag manager và đối tác được tích hợp.
-5. Chứng minh hiệu lực của lựa chọn bằng kiểm thử lưu lượng mạng, cookie, sự kiện backend và nhật ký kiểm toán được giảm dữ liệu.
+1. Distinguish **objection to processing**, **withdrawal of consent**, and **toggling tracking off** in a UI.
+2. Determine which activities must stop based on **purpose, legal basis, and applicable rules**.
+3. Design mechanisms to block tracking **before SDKs, pixels, cookies, or server-side events run**, while handling already-started trackers.
+4. Synchronize choices across websites, apps, APIs, servers, tag managers, and integrated partners.
+5. Prove choice effectiveness by testing network traffic, cookies, backend events, and data-minimized audit logs.
 
-## 2. Tracking là gì và vì sao việc “tắt” có nhiều lớp?
+## 2. What is tracking and why does "disabling" have multiple layers?
 
-Trong phạm vi bài này, **tracking** là hoạt động thu thập, lưu hoặc liên kết tín hiệu về người dùng/thiết bị/phiên để nhận biết hành vi theo thời gian, đo lường, phân tích hoặc cá nhân hóa. Công nghệ có thể gồm cookie, local storage, mobile advertising ID, pixel ảnh, JavaScript SDK, API đo lường từ máy chủ, dấu vân tay trình duyệt, session replay hoặc những định danh liên kết hồ sơ.
+Within this lesson, **tracking** is collecting, storing, or linking signals about a user/device/session to recognize behavior over time, measure, analyze, or personalize. Technologies may include cookies, local storage, mobile advertising IDs, image pixels, JavaScript SDKs, server-side measurement APIs, browser fingerprinting, session replay, or profile-linking identifiers.
 
-| Cơ chế | Dữ liệu có thể liên quan | Khi người dùng phản đối cần kiểm tra |
+| Mechanism | Potentially involved data | What to check when the user objects |
 |---|---|---|
-| Cookie phân tích | Mã phiên, mã khách truy cập, sự kiện tương tác | Cookie có còn được ghi/đọc? Có tiếp tục gửi analytics event? |
-| Pixel quảng cáo | Sự kiện xem trang, chuyển đổi, mã nhận dạng | Request mạng và sự kiện gửi từ máy chủ có được chặn? |
-| Tag manager | Điều kiện kích hoạt nhiều nhà cung cấp | Có tag nào tải trước khi hệ thống biết lựa chọn? |
-| SDK ứng dụng | Sự kiện mở màn hình, advertising ID, thiết bị | SDK đã khởi tạo có dừng thu thập? Có hàng đợi offline? |
-| API tracking phía máy chủ | Chuyển đổi, lịch sử đơn hàng gửi đối tác | Backend có áp dụng lựa chọn trước khi gửi sự kiện? |
-| Session replay/heatmap | Thao tác, cuộn trang, nhập liệu và vùng giao diện | Có dừng thu/ghi phiên và xóa dữ liệu tạm theo chính sách? |
-| Fingerprinting | Tập thuộc tính trình duyệt/thiết bị dùng để liên kết | Có dừng lấy và kết hợp tín hiệu nhận dạng khi thuộc phạm vi phản đối? |
+| Analytics cookies | Session ID, visitor ID, interaction events | Are cookies still written/read? Are analytics events still sent? |
+| Ad pixels | Page views, conversions, identifiers | Are browser network requests and server-sent events blocked? |
+| Tag manager | Trigger conditions across multiple vendors | Do any tags load before the system knows the choice? |
+| App SDK | Screen open events, advertising ID, device info | Does an initialized SDK stop collecting? Is there an offline queue? |
+| Server-side tracking API | Conversions, order history sent to partners | Does the backend check the choice before sending events? |
+| Session replay/heatmap | Interactions, scrolling, inputs, UI regions | Does session recording stop and clear temporary data per policy? |
+| Fingerprinting | Set of browser/device traits used for linkage | Does gathering and combining identifying signals stop within objection scope? |
 
-**Không gửi cookie** không đồng nghĩa **không tracking**: hệ thống vẫn có thể ghi lại IP, user ID hoặc chuyển sự kiện máy chủ tới đối tác. Ngược lại, một cookie thuần túy giữ lựa chọn quyền riêng tư có thể cần thiết để ghi nhớ “đã phản đối”, miễn được giới hạn đúng mục đích và không bị tận dụng để theo dõi hành vi.
+**Not sending cookies** does not mean **not tracking**: systems can still log IPs, user IDs, or forward server-side events to partners. Conversely, a cookie purely storing privacy choices may be necessary to remember "objected," provided it is strictly scoped to that purpose and not repurposed to track behavior.
 
-## 3. Phân biệt phản đối, rút lại đồng ý và các mục đích thiết yếu
+## 3. Distinguishing objection, consent withdrawal, and essential purposes
 
-Để thực thi chính xác, hệ thống phải lưu ít nhất **mục đích** và **loại lựa chọn**. Các quyền và hậu quả pháp lý khác nhau tùy khuôn khổ, bối cảnh và cơ sở xử lý; không mặc định mọi dữ liệu hoặc mọi hình thức tracking đều dựa trên cùng một cơ sở.
+To enforce accurately, the system must store at least the **purpose** and **choice type**. Rights and legal consequences vary by framework, context, and processing basis; never assume all data or all tracking relies on the same basis.
 
-| Tình huống | Ý nghĩa cần nhận biết | Hành vi hệ thống cần thiết kế |
+| Situation | Meaning to recognize | System behavior to design |
 |---|---|---|
-| Người dùng **từ chối đồng ý** ngay từ đầu | Không cấp quyền cho hoạt động cần sự đồng ý | Không kích hoạt các tag/SDK/luồng xử lý thuộc mục đích cần đồng ý |
-| Người dùng **rút lại đồng ý** đã cấp | Thay đổi lựa chọn cho hoạt động dựa trên đồng ý | Ngừng xử lý liên quan cho tương lai; xử lý dữ liệu đã thu theo quy định/chính sách áp dụng |
-| Người dùng **phản đối** xử lý dựa trên lợi ích hợp pháp hoặc căn cứ khác có quyền phản đối tương ứng | Yêu cầu tổ chức đánh giá hoặc ngừng mục đích xử lý cụ thể theo luật áp dụng | Ghi nhận yêu cầu, áp dụng hạn chế tức thời khi thích hợp và xử lý theo quy trình quyền của chủ thể |
-| Phản đối **tiếp thị trực tiếp** theo khuôn khổ có quy định tương ứng, ví dụ GDPR | Có quy tắc riêng nghiêm ngặt với mục đích tiếp thị trực tiếp, gồm profiling có liên quan | Ngừng xử lý dữ liệu cho mục đích tiếp thị trực tiếp trong phạm vi luật áp dụng |
-| Tắt **analytics tùy chọn** trong cài đặt sản phẩm | Chính sách sản phẩm hoặc căn cứ xử lý quyết định hiệu lực | Chặn thu thập phân tích tùy chọn đã mô tả; không lén thay bằng kênh server-side |
-| Xử lý **thiết yếu** cho đăng nhập, bảo mật hoặc giỏ hàng | Có thể có mục đích/cơ sở khác với tracking tiếp thị | Đánh giá riêng; không gộp bừa mọi cookie kỹ thuật vào mục đích tiếp thị |
+| User **rejects consent** upfront | Permission not granted for consent-based activity | Do not activate tags/SDKs/flows serving consent-requiring purposes |
+| User **withdraws consent** previously given | Changes choice for consent-based activity | Stop related future processing; handle already collected data per applicable rules/policy |
+| User **objects** to processing based on legitimate interests or other bases carrying an objection right | Requests organization to assess or stop specific processing under applicable law | Log request, apply immediate restriction where appropriate, and process via subject rights workflow |
+| Objection to **direct marketing** under frameworks with specific rules, e.g., GDPR | Carries strict specific rules for direct marketing, including related profiling | Stop data processing for direct marketing within applicable legal scope |
+| Turning off **optional analytics** in product settings | Product policy or legal basis determines effect | Block described optional analytics collection; never secretly replace with server-side channels |
+| **Essential** processing for login, security, or cart | May have different purpose/basis from marketing tracking | Evaluate separately; never lump technical cookies indiscriminately into marketing |
 
-Ví dụ, theo **GDPR, Điều 21**, phản đối xử lý cho **tiếp thị trực tiếp** có hệ quả khác so với phản đối xử lý theo lợi ích hợp pháp vì mục đích khác. Trong các trường hợp khác, tổ chức có thể cần đánh giá căn cứ tiếp tục xử lý theo yêu cầu pháp lý. Khi xây dựng sản phẩm tại Việt Nam hoặc đa quốc gia, cần đối chiếu **quy định hiện hành áp dụng và chính sách đã công bố**, thay vì coi một hành vi “opt-out” đơn giản là đáp án pháp lý cho mọi trường hợp.
+For example, under **GDPR Article 21**, objecting to processing for **direct marketing** has different consequences from objecting to processing under legitimate interests for other purposes. In other cases, an organization may need to evaluate grounds to continue processing under legal requirements. When building products in Vietnam or internationally, check **applicable current laws and published policies**, rather than treating a simple "opt-out" action as a universal legal answer.
 
-Đồng thời, **phản đối hoặc rút lại đồng ý không mặc nhiên xóa mọi dữ liệu trong quá khứ**. Nghĩa vụ xóa, giới hạn xử lý, lưu giữ bằng chứng hoặc xử lý yêu cầu quyền của chủ thể được đánh giá riêng, có thời hạn và trách nhiệm cụ thể.
+At the same time, **objection or consent withdrawal does not automatically erase all historical data**. Obligations to erase, restrict processing, retain proof, or fulfill subject rights requests are assessed separately with clear timelines and responsibilities.
 
-### 3.1. Định nghĩa “đã tắt tracking” có thể kiểm chứng
+### 3.1. A verifiable definition of "tracking disabled"
 
-Với một mục đích đã bị từ chối/phản đối hợp lệ, hệ thống cần đạt các kết quả phù hợp phạm vi:
+For a validly rejected/objected purpose, the system should achieve results fitting its scope:
 
-- Không bắt đầu tracker, tag hoặc SDK tùy chọn thuộc mục đích đã chặn trên lượt tải trang hoặc phiên tiếp theo.
-- Không phát sinh **sự kiện mới** từ website/ứng dụng hoặc backend cho hoạt động theo dõi bị chặn.
-- Không đọc/ghi tiếp định danh phục vụ mục đích đó; xử lý cookie và lưu trữ đã tạo khi có khả năng kỹ thuật và nghĩa vụ áp dụng.
-- Không gửi lại sự kiện offline/hàng đợi tồn đọng sau khi người dùng đã phản đối mà chưa kiểm tra lại chính sách.
-- Cập nhật trạng thái/nhà cung cấp liên quan và ghi nhận kết quả gửi yêu cầu khi tích hợp hỗ trợ.
-- Lựa chọn được duy trì đúng phạm vi người dùng/thiết bị, không bị tự đặt lại thành “đồng ý” do phiên hết hạn hay lỗi mạng.
+- Do not start optional trackers, tags, or SDKs for blocked purposes on the current or subsequent page loads.
+- Generate no **new events** from website/app or backend for the blocked tracking activity.
+- Stop reading/writing identifiers serving that purpose; handle already created cookies and storage where technically feasible and legally obligated.
+- Do not replay offline/queued events after the user objects without rechecking policy.
+- Update relevant states/vendors and log transmission outcomes where integrations support it.
+- Persist choices in the right user/device scope, never resetting automatically to "consented" upon session expiry or network errors.
 
-Chỉ đổi màu nút thành “Off”, thay đổi thông báo banner hoặc ngừng hiển thị quảng cáo cá nhân hóa **không đủ** để kết luận dữ liệu đã ngừng được thu thập cho mục đích đó.
+Merely changing a button color to "Off," updating banner text, or hiding personalized ads **is not enough** to conclude data collection for that purpose has stopped.
 
-## 4. Lập bản đồ mục đích, công nghệ và bên nhận
+## 4. Mapping purposes, technologies, and recipients
 
-Trước khi lập trình, nhóm sản phẩm và quyền riêng tư cần lập **inventory** cho các tracker đang dùng, phân nhóm theo mục đích. Một tracker có thể phục vụ nhiều mục đích: ví dụ cùng một SDK vừa đo lường hiệu năng ứng dụng vừa gửi sự kiện phục vụ tiếp thị. Cần cấu hình tách luồng hoặc chọn công nghệ thay thế nếu nhà cung cấp không hỗ trợ phân tách.
+Before coding, product and privacy teams must build an **inventory** of active trackers grouped by purpose. One tracker can serve multiple purposes: e.g., a single SDK may measure app performance while also emitting marketing events. Configure stream separation or pick an alternative tool if the vendor cannot separate them.
 
-| Mục đích | Ví dụ xử lý | Phân tích cần thực hiện khi có phản đối |
+| Purpose | Processing examples | Analysis needed upon objection |
 |---|---|---|
-| Vận hành thiết yếu | Giữ phiên đăng nhập, bảo vệ chống gian lận, lưu lựa chọn quyền riêng tư | Xác định đúng chức năng thiết yếu; ngăn dùng chung định danh cho tiếp thị |
-| Analytics sản phẩm | Page view, clickstream, funnel, phép đo tính năng | Xác định cơ sở xử lý; dừng các luồng thuộc lựa chọn/nghĩa vụ cần áp dụng |
-| Cá nhân hóa | Hồ sơ sở thích, đề xuất dựa trên lịch sử hành vi | Dừng xây dựng/cập nhật hồ sơ thuộc phạm vi phản đối |
-| Tiếp thị / đo chuyển đổi | Retargeting, pixel quảng cáo, server-side conversions | Dừng gửi/nhận dữ liệu mục đích quảng cáo theo lựa chọn và luật áp dụng |
-| A/B testing và experimentation | Liên kết định danh với biến thể, phân tích hành vi | Xác định có thuộc tracking tùy chọn và chính sách nào quản lý |
-| Session replay | Quay lại thao tác của người dùng | Đánh giá độ nhạy cảm cao, tránh ghi trường nhập liệu; dừng khi thuộc phạm vi |
+| Essential operations | Maintain login session, fraud protection, store privacy choices | Confirm genuinely essential function; prevent sharing identifier for marketing |
+| Product analytics | Page views, clickstream, funnels, feature metrics | Verify legal basis; halt flows covered by applicable choice/obligations |
+| Personalization | Interest profiles, behavior-based recommendations | Stop building/updating profiles within objection scope |
+| Marketing / conversion measurement | Retargeting, ad pixels, server-side conversions | Stop sending/receiving ad-purpose data per choice and applicable law |
+| A/B testing and experimentation | Link identifier to variant, analyze behavior | Determine whether optional tracking applies and which policy governs |
+| Session replay | Record user interactions | Assess high sensitivity, avoid capturing inputs; stop when in scope |
 
-Inventory tối thiểu cần có: **tên công cụ, owner, mục đích, cơ sở xử lý, danh mục dữ liệu, cách khởi tạo, cookie/local storage, endpoint mạng, sự kiện phía máy chủ, bên nhận, thời hạn lưu và cách tắt**, cùng bằng chứng kiểm thử. Không giữ một “danh sách cookie” tĩnh rồi bỏ qua tag mới được triển khai.
+A minimum inventory should capture: **tool name, owner, purpose, legal basis, data categories, initialization method, cookies/local storage, network endpoints, server-side events, recipients, retention, and how to disable**, alongside test evidence. Do not maintain a static "cookie list" while ignoring newly deployed tags.
 
-### 4.1. Mô hình quyết định theo mục đích
+### 4.1. Per-purpose decision model
 
-Trạng thái riêng cho từng mục đích thường rõ hơn một biến duy nhất `trackingEnabled`.
+Separate state per purpose is far clearer than a single `trackingEnabled` variable.
 
-| Trạng thái | Diễn giải | Hệ quả kỹ thuật |
+| State | Interpretation | Technical consequence |
 |---|---|---|
-| `unknown` | Chưa xác định được lựa chọn/căn cứ cho xử lý tùy chọn | **Không khởi chạy** tracking cần quyền trước đó |
-| `allowed` | Đã có điều kiện xử lý hợp lệ cho mục đích này | Cho phép trong phạm vi đã công bố và chính sách hiện hành |
-| `blocked` | Bị từ chối/rút đồng ý/phản đối có hiệu lực | Chặn thu thập, xử lý và chuyển tiếp thuộc phạm vi |
-| `pending_review` | Yêu cầu phản đối cần đánh giá theo căn cứ và luật áp dụng | Áp dụng biện pháp hạn chế/tạm ngừng phù hợp trong lúc xử lý; không tự đánh dấu chấp thuận |
+| `unknown` | Choice/basis for optional processing not yet determined | **Do not start** tracking requiring prior permission |
+| `allowed` | Valid processing conditions exist for this purpose | Permit within disclosed scope and current policy |
+| `blocked` | Validly rejected/withdrawn/objected | Block in-scope collection, processing, and forwarding |
+| `pending_review` | Objection requires assessment under legal grounds and law | Apply appropriate interim restriction/pause while reviewing; never mark as accepted |
 
-Một quyết định phải gắn với **mục đích**, không chỉ tên vendor; nếu SDK không tắt được từng chức năng, nên coi việc khởi tạo SDK đó là hành vi có rủi ro và thay thế hoặc chỉ khởi chạy khi tất cả điều kiện liên quan đều đạt.
+Decisions must bind to **purpose**, not merely vendor name; if an SDK cannot disable individual functions, treat initializing that SDK as risky and replace it or launch only when all relevant conditions are satisfied.
 
-## 5. Thiết kế luồng thực thi Privacy by Design
+## 5. Designing a Privacy by Design enforcement flow
 
 ```mermaid
 flowchart TD
-    A[Người dùng mở trang hoặc ứng dụng] --> B[Khởi tạo mặc định: tracker tùy chọn bị chặn]
-    B --> C[Đọc lựa chọn hợp lệ từ thiết bị / máy chủ]
-    C --> D{Kiểm tra chính sách theo từng mục đích}
-    D -->|Cho phép| E[Khởi tạo tag/SDK đúng mục đích]
-    D -->|Từ chối, phản đối hoặc chưa rõ| F[Không nạp tag/SDK hoặc gửi event]
-    G[Người dùng thay đổi lựa chọn] --> H[Ghi lựa chọn và cập nhật trạng thái chặn ngay]
-    H --> I[Hủy tác vụ đang chờ và ngăn sự kiện mới]
-    I --> J[Tắt SDK / dọn cookie, storage phù hợp]
-    J --> K[Đồng bộ backend, tag manager và bên nhận]
-    K --> L[Kiểm thử, kiểm toán tối thiểu, phản hồi trạng thái]
+    A[User opens page or app] --> B[Default init: optional trackers blocked]
+    B --> C[Read valid choice from device / server]
+    C --> D{Evaluate policy per purpose}
+    D -->|Allowed| E[Initialize purpose-specific tag/SDK]
+    D -->|Rejected, objected, or unknown| F[Do not load tag/SDK or send events]
+    G[User changes choice] --> H[Record choice and update block state immediately]
+    H --> I[Cancel pending tasks and prevent new events]
+    I --> J[Disable SDK / clean eligible cookies & storage]
+    J --> K[Sync backend, tag manager, and recipients]
+    K --> L[Verify, minimal audit, display status]
     E --> G
     F --> G
 ```
 
-**Điểm quyết định quan trọng:** chính sách phải được thực thi ở **nơi phát sinh dữ liệu**, không chỉ ở banner. Backend, ứng dụng di động, tag manager, hệ thống gửi sự kiện đến đối tác và queue xử lý có thể vẫn hoạt động dù JavaScript giao diện đã dừng.
+**Critical decision point:** policy must be enforced **where data originates**, not just in the banner. Backends, mobile apps, tag managers, partner event dispatchers, and processing queues can keep running even after frontend JavaScript stops.
 
-### 5.1. Khi khởi động trang hoặc ứng dụng
+### 5.1. On page or app startup
 
-1. Thiết lập **mặc định chặn** các tracker tùy chọn chưa có điều kiện kích hoạt hợp lệ.
-2. Đọc trạng thái đã lưu (cookie cấu hình, local storage, dịch vụ quản lý lựa chọn/CMP hoặc hồ sơ người dùng) theo quy tắc ưu tiên rõ ràng.
-3. Kiểm tra phiên bản chính sách và phạm vi mục đích; nếu dữ liệu lựa chọn không hợp lệ hoặc chưa thể đọc được, không tự suy thành chấp thuận.
-4. Chỉ nạp tag/SDK và cho phép sự kiện sau khi **điều kiện cho từng mục đích** đã được xác nhận.
-5. Kiểm tra lại trạng thái ngay trước khi gửi event; không coi kiểm tra khi khởi tạo là đủ cho toàn bộ vòng đời phiên.
+1. Set **default block** for optional trackers lacking valid activation conditions.
+2. Read stored state (preference cookie, local storage, CMP, or user profile) following a clear precedence rule.
+3. Verify policy version and purpose scope; if choice data is invalid or unreadable, never default to acceptance.
+4. Load tags/SDKs and allow events only after **per-purpose conditions** are confirmed.
+5. Recheck state right before sending an event; do not assume startup checks suffice for the whole session lifecycle.
 
-Ví dụ sai: đặt script pixel bên trong `<head>` chạy tự động, rồi chỉ đọc lựa chọn sau khi trang đã tải. Dù người dùng từ chối, request đầu tiên đã xảy ra.
+Anti-pattern: placing a pixel script inside `<head>` that auto-runs, then reading choices only after the page finishes loading. Even if the user rejects, the first request has already occurred.
 
-### 5.2. Khi người dùng phản đối trong một phiên đang hoạt động
+### 5.2. When a user objects during an active session
 
-1. Ghi trạng thái **blocked** vào bộ nhớ thực thi ngay khi nhận thao tác; mọi luồng gửi mới phải kiểm tra trạng thái này.
-2. Hủy tác vụ chờ phát, ngừng các lịch gửi theo lô hoặc hàng đợi client; xử lý các request đã gửi trên cơ sở dữ liệu và năng lực hệ thống.
-3. Gọi chức năng tắt tracking của SDK/vendor nếu có; không giả định dừng gọi API là đủ khi SDK còn tự gửi sự kiện.
-4. Xóa hoặc vô hiệu các định danh tracking liên quan có thể kiểm soát; xem xét cả cookie first-party, local/session storage và bộ nhớ cache do tracker dùng.
-5. Đồng bộ quyết định tới backend và các đối tác liên quan; hàng đợi server-side phải **kiểm tra trạng thái mới trước khi phát**.
-6. Nếu tracker đã nạp và không có khả năng tắt đầy đủ, có thể cần **tải lại trang an toàn** sau khi lưu lựa chọn để loại bỏ mã đang hoạt động; lần tải lại phải chặn tracker ngay từ đầu.
-7. Cho người dùng thấy trạng thái đã ghi nhận, phạm vi tắt và cách thay đổi; nếu đồng bộ bên nhận thất bại, xử lý theo cơ chế retry và công khai trạng thái phù hợp thay vì báo hoàn tất sai.
+1. Write **blocked** state to runtime memory immediately upon action; all new dispatch paths must check this state.
+2. Cancel pending dispatches, stop batch schedules or client queues; handle already-sent requests within data and system capabilities.
+3. Invoke the SDK/vendor's tracking disable method if available; never assume stopping API calls suffices if the SDK auto-emits events.
+4. Delete or invalidate controllable tracking identifiers; check first-party cookies, local/session storage, and tracker caches.
+5. Sync the decision to the backend and relevant partners; server-side queues must **recheck current state before dispatching**.
+6. If a loaded tracker cannot be fully disabled, a **safe page reload** after saving the choice may be needed to unload active code; the reload must block the tracker from the very start.
+7. Show the user the recorded status, disabled scope, and how to modify; if recipient sync fails, retry per policy and surface accurate status rather than falsely reporting completion.
 
-JavaScript không thể xóa mọi cookie của bên thứ ba hoặc “unload” mọi SDK đã chạy. Cookie có cờ `HttpOnly` cần phía máy chủ xóa qua phản hồi phù hợp; cookie khác domain thuộc quyền kiểm soát của domain tương ứng. Xóa cookie cũng không ngăn tracker tạo lại định danh nếu cấu hình vẫn tiếp tục chạy.
+JavaScript cannot delete all third-party cookies or "unload" every running SDK. `HttpOnly` cookies require the server to expire them via appropriate responses; cross-domain cookies are controlled by their respective domains. Deleting cookies also does not stop trackers from recreating IDs if their scripts keep running.
 
-## 6. Ví dụ mã điều khiển tracker tùy chọn
+## 6. Code example controlling optional trackers
 
-Đoạn mã minh họa một **lớp chặn theo mục đích**. Các hàm `readPrivacyChoice`, `savePrivacyChoice`, `activateApprovedTracker` và `stopAndPurgeTracker` là giao diện cần được triển khai theo công cụ thực tế. Mọi module tracker phải được bảo đảm **không tự phát dữ liệu khi được import hoặc nạp**, nếu không việc kiểm tra trước khi nạp sẽ không đủ.
+The snippet illustrates a **purpose-based gating layer**. `readPrivacyChoice`, `savePrivacyChoice`, `activateApprovedTracker`, and `stopAndPurgeTracker` are interfaces to implement for actual tools. Every tracker module must be guaranteed **not to auto-emit data upon import or load**, otherwise pre-load checks will fail.
 
 ```javascript
 const purposes = ["analytics", "personalization", "marketing"];
 const choices = Object.fromEntries(purposes.map(p => [p, "blocked"]));
 
-// Mặc định chặn: đoạn này phải được thiết lập trước mọi tag tùy chọn.
+// Default block: this must run before any optional tags.
 function allowed(purpose) {
   return choices[purpose] === "allowed";
 }
 
 async function startOptionalTracking() {
-  const saved = await readPrivacyChoice(); // Có kiểm tra tính hợp lệ
+  const saved = await readPrivacyChoice(); // Includes validity check
   for (const purpose of purposes) {
     choices[purpose] = saved[purpose] === "allowed" ? "allowed" : "blocked";
   }
   for (const purpose of purposes) {
     if (allowed(purpose)) {
-      // Tracker chỉ được nạp sau khi kiểm tra, và không có side effect khi nạp.
+      // Tracker loads only after check, with zero side effects on load.
       await activateApprovedTracker(purpose, () => allowed(purpose));
     }
   }
@@ -159,10 +159,10 @@ async function startOptionalTracking() {
 async function onUserObjection(purpose) {
   if (!purposes.includes(purpose)) throw new Error("Unknown purpose");
 
-  choices[purpose] = "blocked"; // Chặn ngay cả khi lưu từ xa chưa xong.
-  await stopAndPurgeTracker(purpose); // Tắt SDK, queue, định danh có thể xóa.
+  choices[purpose] = "blocked"; // Block immediately even before remote save finishes.
+  await stopAndPurgeTracker(purpose); // Disable SDK, queues, erasable identifiers.
   await savePrivacyChoice({ purpose, state: "blocked", reason: "objection" });
-  // Phía máy chủ cũng phải kiểm tra lựa chọn trước khi xử lý/gửi tiếp.
+  // Server side must also verify choice before further processing/forwarding.
 }
 
 function sendOptionalEvent(purpose, eventName, safePayload) {
@@ -171,15 +171,15 @@ function sendOptionalEvent(purpose, eventName, safePayload) {
 }
 ```
 
-**Giới hạn cần xử lý khi triển khai thật:**
+**Limitations to handle in real implementation:**
 
-- `startOptionalTracking()` có thể bất đồng bộ. Nếu người dùng phản đối đúng lúc SDK đang khởi tạo, phải dùng cơ chế **hủy/đóng vòng đời**, kiểm tra lại trạng thái trước và trong mọi lệnh gửi, và không cho mã tải xong tự bật tracker.
-- `sendViaApprovedAdapter` phải kiểm tra lại quyền bên trong adapter, kể cả trước khi flush hàng đợi; không dựa vào mỗi kiểm tra của caller.
-- Nếu `savePrivacyChoice` thất bại, vẫn **giữ chặn ở phiên hiện tại**, thông báo lỗi lưu phù hợp, retry theo chính sách và không tự bật tracking trở lại.
-- Nếu dữ liệu cần đồng bộ giữa các tab, dùng cơ chế đồng bộ được sản phẩm hỗ trợ; sự kiện `storage` hoặc `BroadcastChannel` có thể giúp đồng bộ local nhưng không thay thế xác minh backend.
-- Code minh họa chỉ điều khiển client. Cần triển khai kiểm soát ở **API, event pipeline, queue và hệ thống bên thứ ba**.
+- `startOptionalTracking()` can be asynchronous. If the user objects right while an SDK is initializing, use a **cancellation/lifecycle-close** mechanism, recheck state before and inside every send command, and prevent late-loading code from enabling the tracker.
+- `sendViaApprovedAdapter` must recheck permission inside the adapter, including before flushing queues; never rely solely on caller checks.
+- If `savePrivacyChoice` fails, **keep blocking in the current session**, surface an accurate save error, retry per policy, and never re-enable tracking.
+- If data needs cross-tab synchronization, use product-supported sync mechanisms; `storage` events or `BroadcastChannel` can sync locally but do not replace backend verification.
+- The snippet controls only the client. Enforce controls across **APIs, event pipelines, queues, and third-party systems**.
 
-Ví dụ một lớp kiểm soát backend ở mức pseudocode:
+Pseudocode example of a backend enforcement layer:
 
 ```text
 on event_received(event):
@@ -197,23 +197,23 @@ before queue_worker_sends(batch):
     send_only_still_authorized_events()
 ```
 
-Lựa chọn `ALLOWED` ở đây là kết quả **đánh giá chính sách theo mục đích**, không mặc định đồng nghĩa “đã nhấn đồng ý”. Việc xử lý dữ liệu theo quyền phản đối có thể có trạng thái và quy trình khác; cách ánh xạ trạng thái cần được phê duyệt cho từng phạm vi pháp lý.
+`ALLOWED` here is the outcome of **purpose-based policy evaluation**, not automatically "clicked accept." Processing under objection rights may involve distinct states and workflows; state mappings must be approved per jurisdiction.
 
-## 7. Quản lý lựa chọn và đồng bộ đa kênh
+## 7. Managing choices and multi-channel synchronization
 
-Một hệ thống thường có nhiều nguồn quyết định: banner/CMP trên web, cài đặt trong ứng dụng, tài khoản đã đăng nhập, trang quản lý quyền riêng tư và yêu cầu gửi tới bộ phận hỗ trợ. Cần chính sách xác định **nguồn có thẩm quyền**, trạng thái ưu tiên và thời gian áp dụng.
+Systems often have multiple decision sources: web banner/CMP, in-app settings, logged-in account, privacy center, and support tickets. Define a policy specifying the **authoritative source**, precedence, and effective timing.
 
-| Trường hợp | Nguyên tắc thiết kế |
+| Case | Design principle |
 |---|---|
-| Khách ẩn danh trên một trình duyệt | Lưu lựa chọn tối thiểu trên thiết bị để áp dụng ở các lượt truy cập tiếp theo |
-| Người dùng đăng nhập ở nhiều thiết bị | Đồng bộ theo tài khoản trong phạm vi đã công bố; không tự ý liên kết các thiết bị ẩn danh |
-| Hai tab hoạt động cùng lúc | Đồng bộ tín hiệu thay đổi và kiểm tra trạng thái trước khi gửi sự kiện |
-| Ứng dụng offline | Áp dụng trạng thái chặn cục bộ; khi kết nối lại, xác minh trước khi gửi sự kiện chờ |
-| Người dùng phản đối qua kênh hỗ trợ | Xác thực yêu cầu, ghi nhận phạm vi và chuyển đến các hệ thống xử lý có liên quan |
-| Dữ liệu nhập từ hệ thống cũ | Không tự chuyển trạng thái thiếu/mâu thuẫn thành đồng ý; xử lý migration theo chính sách |
-| Có nhiều mục đích | Lưu lựa chọn riêng theo từng mục đích, không “bật tất cả” khi người dùng chỉ cho phép một mục đích |
+| Anonymous visitor on one browser | Store minimal choice on device to apply on subsequent visits |
+| Logged-in user across multiple devices | Sync by account within disclosed scope; do not arbitrarily link anonymous devices |
+| Two tabs open simultaneously | Sync change signals and check state before emitting events |
+| Offline app | Enforce local block state; upon reconnect, verify before flushing queued events |
+| User objects via support channel | Authenticate request, record scope, and propagate to relevant processing systems |
+| Migrated data from legacy systems | Never convert missing/conflicting state into consent; migrate per policy |
+| Multiple purposes | Store separate choices per purpose; never "enable all" when user allowed only one |
 
-Một bản ghi tối thiểu có thể gồm:
+A minimal record might include:
 
 ```json
 {
@@ -228,205 +228,205 @@ Một bản ghi tối thiểu có thể gồm:
 }
 ```
 
-Đây là dữ liệu **minh họa**; không cần lưu dấu vết nhấp chuột chi tiết, nội dung hành vi lướt web hoặc định danh quảng cáo chỉ để chứng minh đã tắt. Nếu phải ghi lại bằng chứng lựa chọn, giới hạn dữ liệu và thời hạn giữ theo mục đích, nghĩa vụ áp dụng và chính sách nội bộ.
+This is **illustrative data**; do not store detailed clickstreams, browsing contents, or ad IDs solely to prove opt-out. If proof of choice must be logged, limit fields and retention by purpose, applicable obligations, and internal policy.
 
-### 7.1. Mức độ ưu tiên khi lựa chọn xung đột
+### 7.1. Precedence when choices conflict
 
-Không có quy tắc kỹ thuật chung tự động giải quyết mọi xung đột quyền. Một cơ chế hợp lý cần:
+No single technical rule automatically resolves every preference conflict. A sound mechanism must:
 
-1. Xác định lựa chọn áp dụng cho **người nào/thiết bị nào, mục đích nào, phiên bản chính sách nào**.
-2. Ghi thời điểm **có hiệu lực** và nguồn dữ liệu, thay vì chỉ lấy bản ghi cập nhật sau cùng khi các nguồn có khác biệt về thẩm quyền.
-3. Với tác vụ tùy chọn chưa đủ căn cứ, ưu tiên **ngừng gửi** trong lúc chờ xác minh.
-4. Không khôi phục `allowed` chỉ vì đăng xuất, cookie hết hạn, API lỗi hoặc máy chủ không trả trạng thái.
-5. Có cơ chế xử lý yêu cầu quyền từ con người khi chưa thể giải quyết xung đột một cách an toàn.
+1. Identify **which person/device, which purpose, and which policy version** the choice applies to.
+2. Record **effective timestamp** and data source, rather than naively taking last-write-wins across sources of unequal authority.
+3. For optional tasks lacking clear grounds, prefer **pausing transmission** while verifying.
+4. Never revert to `allowed` simply due to logout, cookie expiry, API errors, or missing server status.
+5. Provide a human review workflow for rights requests when conflicts cannot be safely auto-resolved.
 
-## 8. Tag manager, đối tác và các công nghệ chuyên biệt
+## 8. Tag managers, partners, and specialized technologies
 
-### 8.1. Tag manager và cookie banner
+### 8.1. Tag managers and cookie banners
 
-Việc người dùng chọn “Từ chối” trong banner phải dẫn tới điều kiện chạy tag **tại thời điểm khởi tạo**. Định cấu hình mỗi tag theo mục đích, bảo đảm tag không tự chạy trước CMP và không có lối đi vòng qua script hardcoded bên ngoài tag manager. Khi có chức năng “Chấp nhận” hoặc “Từ chối”, thiết kế giao diện dễ hiểu, tránh lựa chọn gây nhầm lẫn hoặc khiến thao tác từ chối khó hơn không cần thiết.
+Choosing "Reject" in a banner must govern tag execution **at initialization time**. Configure every tag by purpose, ensure tags never run before the CMP, and leave no bypasses via hardcoded scripts outside the tag manager. When offering "Accept" or "Reject," keep UI clear, avoiding misleading options or making rejection unnecessarily harder.
 
-Tín hiệu **Do Not Track (DNT)** và **Global Privacy Control (GPC)** là những cơ chế/trình duyệt có thể truyền ý định hoặc lựa chọn của người dùng. Mức độ hỗ trợ và hệ quả pháp lý phụ thuộc khu vực, công nghệ và quy định áp dụng; không mặc định mọi trình duyệt, vendor hoặc quốc gia xử lý chúng giống nhau. Cần xác định trách nhiệm đọc, áp dụng và kiểm thử từng tín hiệu trong phạm vi sản phẩm.
+**Do Not Track (DNT)** and **Global Privacy Control (GPC)** are browser/client signals conveying user intent or preference. Support levels and legal consequences depend on region, technology, and applicable law; do not assume all browsers, vendors, or jurisdictions treat them identically. Define responsibilities for reading, enforcing, and testing each signal in product scope.
 
-### 8.2. SDK đã khởi chạy
+### 8.2. Already-initialized SDKs
 
-SDK có thể tạo định danh hoặc tự gửi request ngay khi được nạp. Một nút “Off” tại giao diện không chắc dừng SDK. Phải xem tài liệu kỹ thuật hoặc khả năng thực tế của SDK để phân biệt:
+SDKs may create IDs or send requests immediately upon loading. A UI "Off" toggle may not stop an SDK. Check technical documentation and actual SDK behavior to distinguish:
 
-- **Không khởi tạo** SDK khi chưa đủ điều kiện.
-- **Disable/opt-out** chức năng gửi sự kiện trong lúc chạy.
-- **Reset identifiers** và xóa cache/queue được phép quản lý.
-- **Reload/restart an toàn** để dừng mã đã nạp nếu không có cách vô hiệu hoàn toàn.
-- **Chuyển sang công cụ khác** khi nhà cung cấp không đáp ứng yêu cầu chặn theo mục đích.
+- **Not initializing** the SDK until conditions are met.
+- **Disabling/opting out** of event dispatch at runtime.
+- **Resetting identifiers** and clearing manageable caches/queues.
+- **Safe reload/restart** to stop loaded code if full disablement is impossible.
+- **Switching tools** when a vendor cannot support per-purpose blocking.
 
-Đặc biệt lưu ý SDK mobile có thể giữ hàng đợi và gửi lại khi thiết bị trực tuyến. Không nên xóa bừa bộ nhớ ứng dụng phục vụ chức năng thiết yếu; hãy xóa đúng vùng lưu của tracker và bảo đảm adapter không tiếp tục phát dữ liệu bị chặn.
+Note especially that mobile SDKs can hold queues and send later when online. Never wipe app storage needed for essential functions; purge only tracker-owned storage and ensure adapters do not keep sending blocked data.
 
-### 8.3. Server-side tracking và bên thứ ba
+### 8.3. Server-side tracking and third parties
 
-Sự kiện mua hàng có thể đi từ hệ thống đơn hàng sang dịch vụ marketing qua webhook, ETL hoặc API server-side dù trình duyệt không có cookie quảng cáo. Trước mỗi lần truyền, backend cần đối chiếu **mục đích, lựa chọn hiện hành, đối tượng dữ liệu và đối tác**. Khi có lựa chọn mới, phải cập nhật các hệ thống liên quan, dừng luồng chuyển tiếp thuộc phạm vi và thực hiện yêu cầu hạn chế/xóa dữ liệu đã chia sẻ nếu cần theo hợp đồng, luật và khả năng kỹ thuật.
+Purchase events can flow from an order system to a marketing service via webhooks, ETL, or server-side APIs even if the browser has no ad cookies. Before every transfer, the backend must verify **purpose, current choice, data subject, and partner**. On a new choice, update connected systems, halt in-scope forwarding, and execute restriction/deletion requests for shared data where required by contract, law, and technical capability.
 
-Đối với dữ liệu đã gửi cho bên nhận, không nên khẳng định “đã thu hồi dữ liệu” chỉ vì hệ thống nguồn tắt API. Cần phân biệt:
+For data already sent to recipients, do not claim "data has been recalled" merely because the source disabled an API. Distinguish:
 
-- **Đã ngừng gửi mới**.
-- **Đã gửi thông báo thay đổi lựa chọn** tới nhà cung cấp.
-- **Nhà cung cấp xác nhận áp dụng** hoặc có bằng chứng đáp ứng.
-- **Dữ liệu đã xử lý trước đó** được xử lý tiếp theo theo quy định và cam kết tương ứng.
+- **Stopped new transmissions**.
+- **Sent choice-change notification** to vendor.
+- **Vendor confirmed enforcement** or provided fulfillment evidence.
+- **Previously processed data** handled further per applicable rules and commitments.
 
-Các trạng thái này cần có owner, thời hạn xử lý và cơ chế giải quyết nếu đồng bộ thất bại.
+Each status needs an owner, SLA, and escalation path if synchronization fails.
 
-## 9. Cookie, local storage và cách ghi nhớ lựa chọn
+## 9. Cookies, local storage, and remembering choices
 
-Khi người dùng phản đối, một số tracker có thể đã lưu định danh. Cần rà soát đầy đủ các nơi lưu và tính khả thi khi xóa:
+When a user objects, some trackers may have already stored identifiers. Review all storage locations and deletion feasibility:
 
-| Nơi lưu | Có thể làm gì? | Lưu ý |
+| Storage location | What can be done? | Notes |
 |---|---|---|
-| Cookie first-party không HttpOnly | Xóa với cấu hình `name`, `path`, `domain` phù hợp | Nếu cấu hình xóa sai, cookie cũ vẫn tồn tại |
-| Cookie HttpOnly của domain thuộc quyền kiểm soát | Máy chủ gửi `Set-Cookie` để hết hạn theo path/domain liên quan | JavaScript phía trình duyệt không thể trực tiếp đọc/xóa |
-| Cookie third-party | Tắt tracker và dùng cơ chế nhà cung cấp nếu được hỗ trợ | Website không có quyền tùy ý xóa cookie ở domain khác |
-| Local/session storage | Xóa khóa thuộc tracking tương ứng | Tránh xóa nhầm dữ liệu phục vụ phiên hoặc lựa chọn quyền riêng tư |
-| IndexedDB hoặc cache của SDK | Dùng API reset/erase được nhà cung cấp hỗ trợ | Phải xem SDK có queue offline hoặc định danh lưu riêng không |
-| Mobile advertising ID | Dừng sử dụng/truyền theo phạm vi lựa chọn | Ứng dụng không mặc nhiên được thay đổi ID ở cấp hệ điều hành |
-| Máy chủ và kho dữ liệu phân tích | Chặn sự kiện mới, kiểm tra dữ liệu đã lưu và yêu cầu xử lý tiếp | Ngừng thu thập khác với việc xóa dữ liệu đã có |
+| Non-`HttpOnly` first-party cookie | Delete with matching `name`, `path`, `domain` | Mismatched deletion attributes leave old cookies intact |
+| `HttpOnly` cookie on controlled domain | Server sends expiring `Set-Cookie` for relevant path/domain | Browser JavaScript cannot directly read or delete it |
+| Third-party cookie | Disable tracker and use vendor mechanism if supported | Website cannot arbitrarily delete cookies on external domains |
+| Local/session storage | Remove tracking-specific keys | Avoid deleting keys serving sessions or privacy choices |
+| IndexedDB or SDK caches | Invoke vendor-supported reset/erase API | Check if SDK keeps offline queues or separate persistent IDs |
+| Mobile advertising ID | Stop using/transmitting within choice scope | Apps cannot arbitrarily change OS-level IDs |
+| Servers and analytics warehouses | Block new events, inspect stored data, and trigger downstream handling | Stopping collection differs from erasing existing data |
 
-**Cookie lưu lựa chọn phản đối** có thể được giữ để ngăn tracking bật lại ở lượt truy cập sau. Nó cần có mục đích hẹp, thời hạn phù hợp, không được chia sẻ để quảng cáo và không trở thành ID theo dõi thay thế. Nếu không lưu được lựa chọn trên một trình duyệt ẩn danh (ví dụ người dùng xóa dữ liệu trình duyệt), thiết kế cần giải thích giới hạn và duy trì cơ chế hỏi/lấy lại trạng thái một cách phù hợp.
+A **cookie remembering the objection** may be retained to prevent tracking from re-enabling on future visits. It requires a narrow purpose, reasonable lifetime, zero sharing for ads, and must never become a substitute tracking ID. If choices cannot be persisted in private/incognito browsers (e.g., user clears browser data), explain the limitation and maintain an appropriate re-prompt mechanism.
 
-## 10. Thiết kế giao diện cho quyền phản đối
+## 10. Designing the UI for the right to object
 
-Người dùng cần có nơi rõ ràng để xem và thay đổi lựa chọn, chẳng hạn **“Cài đặt quyền riêng tư”** hoặc trang **“Quản lý theo dõi”**. Nội dung thông báo không nên dùng thuật ngữ kỹ thuật mơ hồ thay cho mục đích thực tế.
+Users need a clear place to view and modify choices, such as **"Privacy Settings"** or **"Manage Tracking."** Notices should not hide actual purposes behind vague technical jargon.
 
-Một luồng giao diện tốt:
+A solid UI flow:
 
-1. **Giải thích mục đích ngắn gọn:** ví dụ “Phân tích cách sử dụng để cải thiện tính năng”, “Đo lường quảng cáo”, “Cá nhân hóa nội dung”, và bên nhận chính khi phù hợp.
-2. **Nêu cách chọn rõ ràng:** cho phép, từ chối, thay đổi về sau; tránh công tắc có nhãn nước đôi hoặc được bật sẵn trái chính sách áp dụng.
-3. **Cho phép rút lại hoặc phản đối dễ tìm:** có lối truy cập từ footer, cài đặt tài khoản hay mục quyền riêng tư phù hợp; thiết kế truy cập được bằng bàn phím và công nghệ hỗ trợ.
-4. **Thông báo hiệu lực chính xác:** “Đã dừng gửi dữ liệu cho tiếp thị từ thời điểm này” chỉ được hiển thị khi luồng đó thực sự đã bị chặn. Nếu cần xử lý yêu cầu bởi con người hoặc chờ bên nhận, nêu trạng thái đang xử lý.
-5. **Tách mục đích:** người dùng phản đối tiếp thị không nhất thiết muốn ngừng mọi hoạt động thiết yếu, và ngược lại hệ thống không được tự coi việc cần cookie thiết yếu là lý do bật lại quảng cáo.
-6. **Giữ dấu vết tối thiểu:** lưu trạng thái và nguồn của lựa chọn vừa đủ để hỗ trợ kiểm toán và giải quyết yêu cầu.
+1. **Brief purpose explanations:** e.g., "Analyze usage to improve features," "Measure advertising," "Personalize content," plus key recipients where appropriate.
+2. **Clear choice controls:** allow, reject, change later; avoid ambiguous toggle labels or pre-enabled switches violating applicable policy.
+3. **Easy-to-find withdrawal or objection:** accessible from footer, account settings, or privacy section; keyboard- and assistive-tech accessible.
+4. **Accurate status messaging:** display "Stopped sending data for marketing as of now" only once those collection flows are actually blocked. If human review or vendor sync is pending, show pending status.
+5. **Separate purposes:** objecting to marketing does not mean halting essential operations, nor can needing essential cookies justify re-enabling ads.
+6. **Minimal audit trail:** store choice status and source just enough to support audits and request fulfillment.
 
-Nếu tổ chức còn cơ sở xử lý khác và định tiếp tục một hoạt động bị phản đối trong trường hợp pháp luật cho phép, vấn đề cần được giải quyết bằng **quy trình quyền của chủ thể, giải thích và đánh giá thích hợp**; không nên ẩn lựa chọn hay dùng lỗi giao diện để duy trì tracking.
+If the organization has another legal basis to continue an objected activity where law permits, resolve it through **data subject rights procedures, clear explanation, and proper assessment**; never hide choices or exploit UI bugs to preserve tracking.
 
-## 11. Kiểm thử: chứng minh đã tắt ở cả frontend và backend
+## 11. Testing: proving disabled on both frontend and backend
 
-Kiểm thử nên quan sát **hành vi thực tế**, không chỉ trạng thái công tắc hay cờ trong local storage. Chuẩn bị môi trường kiểm thử có công cụ xem request mạng, cookie/storage, event pipeline, tag manager, API log và cấu hình nhà cung cấp.
+Testing must observe **actual behavior**, not merely toggle states or flags in `localStorage`. Prepare a test environment with tools to inspect network requests, cookies/storage, event pipelines, tag managers, API logs, and vendor configs.
 
-| Kịch bản | Hành động | Kết quả mong đợi |
+| Scenario | Action | Expected result |
 |---|---|---|
-| Truy cập lần đầu, chưa chọn | Mở trang ở hồ sơ mới | Tracker cần quyền trước đó không phát request hoặc ghi định danh trước quyết định |
-| Từ chối từ banner | Chọn từ chối analytics/marketing theo mục đích | Không có sự kiện tùy chọn mới; lựa chọn được lưu và dùng ở lần tải tiếp |
-| Rút lại khi SDK đang chạy | Bật tracking hợp lệ rồi phản đối trong phiên | Ngừng sự kiện mới, queue được xử lý an toàn, định danh liên quan được dọn khi có thể |
-| Tải lại hoặc mở tab mới | Phản đối rồi reload/mở tab khác | Trạng thái blocked có hiệu lực trước khi tracker khởi chạy |
-| Mất kết nối khi lưu lựa chọn | Chặn mạng tới API lưu preferences | Phiên hiện tại vẫn chặn; hiển thị lỗi đồng bộ đúng và retry theo chính sách |
-| Phiên mobile offline | Phản đối trước khi có mạng, sau đó reconnect | Hàng đợi không gửi lại event thuộc mục đích bị chặn |
-| Chuyển đổi phía máy chủ | Tạo đơn hàng sau khi phản đối marketing | Không có event quảng cáo/conversion server-side vượt qua chính sách |
-| Người dùng nhiều thiết bị | Đổi lựa chọn trên thiết bị A rồi truy cập B có đăng nhập | Đồng bộ theo phạm vi tài khoản được công bố; B không khởi tạo tag trái lựa chọn |
-| Có vendor mới | Thêm tag hoặc cập nhật SDK trong bản phát hành | Tag/SDK mới không chạy ngoài mục đích và quy tắc kiểm soát |
-| Có dữ liệu cũ | Người dùng phản đối sau một thời gian tracking | Thu thập mới dừng; dữ liệu cũ được xử lý theo quy trình quyền và lưu giữ áp dụng |
+| First visit, no choice yet | Open page in fresh profile | Trackers requiring prior permission emit no requests or IDs before decision |
+| Reject from banner | Reject analytics/marketing by purpose | No new optional events; choice saved and applied on subsequent loads |
+| Withdraw while SDK running | Enable allowed tracking, then object in-session | Stops new events, safely handles queues, clears controllable IDs |
+| Reload or new tab | Object then reload/open another tab | `blocked` state takes effect before any tracker initializes |
+| Network lost while saving choice | Block network to preferences API | Current session stays blocked; accurate sync error shown and retried per policy |
+| Offline mobile session | Object before connectivity, then reconnect | Queues do not flush events for blocked purposes |
+| Server-side conversion | Place order after objecting to marketing | No server-side ad/conversion events bypass policy |
+| Multi-device user | Change choice on device A, visit logged-in on B | Syncs per disclosed account scope; B initializes no disallowed tags |
+| New vendor added | Add tag or update SDK in release | New tag/SDK respects purpose and enforcement controls |
+| Existing historical data | User objects after period of tracking | New collection stops; old data handled per rights and retention rules |
 
-### 11.1. Kiểm chứng trên trình duyệt
+### 11.1. Browser verification
 
-Trong môi trường thử nghiệm, có thể:
+In a test environment, you can:
 
-- Mở **Network** và lọc request tới endpoint analytics, pixel, replay và các domain nhà cung cấp; so sánh trạng thái trước và sau khi phản đối.
-- Kiểm tra **Cookies / Local Storage / IndexedDB** để xác định các định danh tracking không được tạo lại sau khi bị chặn.
-- Quan sát **tag manager debug mode** để biết tag nào đã chạy, điều kiện nào kích hoạt và thay đổi lựa chọn có được phản ánh không.
-- Tạo sự kiện giả lập (xem trang, thêm vào giỏ, mua hàng) rồi kiểm tra **event queue, API gửi marketing và bảng tiếp nhận phía server**, thay vì chỉ tìm trong request của trình duyệt.
-- Thử race condition: click phản đối ngay khi trang khởi chạy, đổi nhanh nhiều lần, refresh, vào qua deep link và giữ nhiều tab mở.
+- Open **Network** and filter requests to analytics, pixel, replay endpoints, and vendor domains; compare before and after objection.
+- Inspect **Cookies / Local Storage / IndexedDB** to verify tracking IDs are not recreated once blocked.
+- Use **tag manager debug mode** to see which tags fired, trigger conditions, and whether choice updates take effect.
+- Trigger synthetic events (page view, add to cart, purchase) and inspect **event queues, marketing APIs, and server ingestion tables**, rather than checking browser requests alone.
+- Test race conditions: click object right during startup, toggle rapidly, refresh, enter via deep link, and keep multiple tabs open.
 
-Khi test có request còn xuất hiện, cần phân biệt **request kỹ thuật thực sự cần thiết** với **request gửi dữ liệu theo dõi**. Việc còn tải một thư viện không tự chứng minh đang tracking, nhưng nếu thư viện có side effect hoặc gửi identifier thì phải sửa luồng khởi tạo.
+If a request still appears during tests, distinguish **genuinely necessary technical requests** from **tracking data transmissions**. Loading a library alone does not prove tracking, yet if it causes side effects or sends identifiers, fix the initialization flow.
 
-### 11.2. Kiểm thử tích hợp và hồi quy
+### 11.2. Integration and regression testing
 
-Nên đưa các trường hợp cốt lõi vào kiểm thử tự động: chế độ chưa đồng ý không phát sự kiện không thiết yếu, lựa chọn blocked tồn tại sau reload, các endpoint server-side không forward dữ liệu bị chặn, và những thay đổi tag mới không bỏ qua policy. Đặt kiểm thử theo **mục đích và đầu ra quan sát được**, tránh chỉ assert giá trị biến `trackingEnabled`.
+Include core scenarios in automated tests: undecided mode emits no non-essential events, `blocked` choice survives reload, server-side endpoints drop blocked data, and new tag changes cannot bypass policy. Base assertions on **purposes and observable outputs**, avoiding asserting only a `trackingEnabled` variable.
 
-Khi thay đổi SDK, tag manager, biểu mẫu marketing hay đối tác, cần cập nhật inventory và chạy hồi quy. Nhà cung cấp có thể thay endpoint hoặc cách lưu định danh theo phiên bản, vì vậy bài test không nên phụ thuộc duy nhất vào một hostname cố định.
+When changing SDKs, tag managers, marketing forms, or partners, update the inventory and run regressions. Vendors can change endpoints or ID storage across versions, so tests should not rely solely on one fixed hostname.
 
-## 12. Kiểm toán lựa chọn mà không tạo thêm tracking
+## 12. Auditing choices without creating additional tracking
 
-Hệ thống có thể cần bằng chứng rằng phản đối đã được nhận và xử lý. Tuy nhiên, nhật ký kiểm toán quyền riêng tư cũng chứa dữ liệu cá nhân và có thể bị lạm dụng.
+Systems may need proof that objections were received and processed. However, privacy audit logs also contain personal data and can be misused.
 
-| Sự kiện | Thông tin tối thiểu gợi ý | Tránh ghi |
+| Event | Suggested minimal fields | Avoid logging |
 |---|---|---|
-| `PRIVACY_CHOICE_RECORDED` | Mã tham chiếu chủ thể/thiết bị phù hợp, mục đích, trạng thái, nguồn, thời gian, phiên bản thông báo | Toàn bộ lịch sử lướt web, ID quảng cáo không cần thiết |
-| `TRACKER_DISABLED` | Mục đích, ứng dụng/phiên bản, kết quả, mã lỗi nếu có | Payload event, số điện thoại, email thô |
-| `DOWNSTREAM_SYNC_REQUESTED` | Tên đối tác, purpose, request_ref, thời điểm | API key, access token hoặc đường dẫn có chữ ký |
-| `DOWNSTREAM_SYNC_CONFIRMED` | Tham chiếu xác nhận, trạng thái, thời điểm | Phản hồi chứa dữ liệu cá nhân không cần thiết |
-| `PRIVACY_REQUEST_REVIEWED` | Mã yêu cầu, loại quyền, trạng thái, người được ủy nhiệm xử lý | Hồ sơ nhạy cảm đính kèm trong log mở rộng |
+| `PRIVACY_CHOICE_RECORDED` | Appropriate subject/device ref, purpose, state, source, timestamp, notice version | Full browsing history, unnecessary ad IDs |
+| `TRACKER_DISABLED` | Purpose, app/version, outcome, error code if any | Event payloads, raw phone numbers, raw emails |
+| `DOWNSTREAM_SYNC_REQUESTED` | Partner name, purpose, `request_ref`, timestamp | API keys, access tokens, or signed URLs |
+| `DOWNSTREAM_SYNC_CONFIRMED` | Confirmation ref, status, timestamp | Responses containing unnecessary personal data |
+| `PRIVACY_REQUEST_REVIEWED` | Request ID, right type, status, authorized handler | Sensitive attachments inside broad logs |
 
-Phải phân quyền xem log, mã hóa khi truyền/lưu, có chính sách giữ và xóa, giám sát thay đổi trái phép và bảo vệ khả năng giải trình. Không dùng log lựa chọn quyền riêng tư như một định danh chéo website hoặc nguyên liệu mới cho profiling. Việc dùng mã tham chiếu hoặc pseudonym chỉ giảm rủi ro; nếu còn liên kết về người dùng thì vẫn cần quản trị như dữ liệu cá nhân.
+Restrict log view access, encrypt in transit/at rest, enforce retention and deletion policies, monitor unauthorized tampering, and protect accountability. Never use privacy choice logs as a cross-site identifier or raw material for profiling. Using reference IDs or pseudonyms only reduces risk; if still linkable to a user, govern them as personal data.
 
-## 13. Tình huống thực hành: nền tảng thương mại điện tử
+## 13. Practical case study: e-commerce platform
 
-Một hệ thống thương mại điện tử sử dụng:
+An e-commerce system uses:
 
-- Cookie **thiết yếu** để duy trì giỏ hàng và đăng nhập.
-- Analytics tùy chọn để xem funnel thanh toán.
-- Pixel quảng cáo trên website và conversion API phía máy chủ.
-- Công cụ cá nhân hóa đề xuất sản phẩm từ hành vi duyệt.
+- **Essential** cookies for cart and login.
+- Optional analytics for checkout funnels.
+- Website ad pixels and server-side conversion APIs.
+- Personalization recommending products from browsing behavior.
 
-Người dùng chọn **phản đối việc dùng hành vi để quảng cáo cá nhân hóa và tiếp thị trực tiếp** tại trang cài đặt quyền riêng tư.
+A user selects **object to using behavior for personalized advertising and direct marketing** on the privacy settings page.
 
-### 13.1. Cách xử lý cần có
+### 13.1. Required handling
 
-**Ngay khi bấm phản đối:** cập nhật trạng thái marketing blocked; ngăn mọi sự kiện marketing mới từ trình duyệt, đồng thời backend ngừng đưa sự kiện conversion của người này vào hàng đợi quảng cáo. Tag manager không được kích hoạt pixel sau thay đổi. Quy trình cần bảo đảm không có sự kiện queued còn hợp lệ trước đó bị gửi lại trái chính sách khi refresh hoặc reconnect.
+**Immediately on clicking object:** set marketing state to `blocked`; block all new marketing events from the browser, and have the backend stop enqueuing this user's conversion events for ads. The tag manager must not trigger pixels after the change. Ensure previously queued events do not flush contrary to policy on refresh or reconnect.
 
-**Với SDK đang chạy:** gọi cơ chế tắt của nhà cung cấp, vô hiệu bộ lập lịch gửi, dọn định danh quảng cáo thuộc quyền kiểm soát và tải lại an toàn nếu SDK không thể dừng hoàn toàn. Cookie giỏ hàng dùng đúng mục đích vận hành có thể tiếp tục tồn tại theo cơ sở và chính sách riêng.
+**For running SDKs:** call the vendor's disable mechanism, cancel dispatch timers, purge controllable ad IDs, and safely reload if the SDK cannot be fully stopped. Cart cookies used strictly for operations may continue per their separate basis and policy.
 
-**Với analytics:** nếu người dùng chỉ phản đối **marketing**, không tự kết luận mọi analytics đều phải dừng; cần xem mục đích, cơ sở xử lý, thông báo và cách lựa chọn được thiết kế. Nếu analytics dùng chung tracking ID và chuyển dữ liệu sang mạng quảng cáo, phải tách dữ liệu, bỏ tích hợp hoặc ngừng luồng có rủi ro.
+**For analytics:** if the user objected only to **marketing**, do not automatically assume all analytics must stop; review purpose, legal basis, notices, and choice design. If analytics shares a tracking ID and forwards data to ad networks, separate the data, remove the integration, or halt the risky flow.
 
-**Với dữ liệu cũ:** ghi nhận quyền phản đối, xem xét việc chấm dứt sử dụng hồ sơ cho tiếp thị; đánh giá yêu cầu xóa/giới hạn xử lý theo chính sách và luật áp dụng. Đồng bộ tới bên nhận có liên quan, theo dõi xác nhận; không tự tuyên bố xóa hoàn toàn dữ liệu bên thứ ba khi chưa có bằng chứng.
+**For historical data:** record the objection, cease using profiles for marketing; evaluate deletion/restriction requests per policy and applicable law. Sync to relevant recipients and track confirmations; never claim third-party data is completely erased without proof.
 
-**Với giao diện:** thể hiện rõ “Đã tắt hoạt động theo dõi cho quảng cáo và tiếp thị trực tiếp” khi các điểm thu thập nội bộ đã thực sự bị chặn, kèm trạng thái xử lý yêu cầu liên quan đến bên nhận nếu còn tiếp diễn. Cung cấp nơi xem/chỉnh sửa lựa chọn.
+**For the UI:** clearly show "Stopped tracking for advertising and direct marketing" once internal collection points are actually blocked, alongside status of ongoing recipient requests if applicable. Provide a place to view/edit choices.
 
-### 13.2. Một số lỗi cần tránh
+### 13.2. Mistakes to avoid
 
-| Thiết kế sai | Vì sao nguy hiểm | Hướng khắc phục |
+| Faulty design | Why it is dangerous | Fix |
 |---|---|---|
-| Chỉ ẩn banner sau khi chọn “Từ chối” | Pixel vẫn tải trước hoặc sau thao tác | Chặn tag ở thời điểm khởi tạo và đường gửi thực tế |
-| Chỉ xóa cookie | Server-side API vẫn gửi conversion | Kiểm tra policy ở backend và điểm chuyển tiếp |
-| Chỉ tắt SDK mới khởi tạo | SDK cũ và queue offline tiếp tục hoạt động | Dừng, hủy queue và reload nếu cần |
-| Xem mất cookie như “đồng ý” | Tracking có thể tự bật lại | Trạng thái không rõ phải theo chính sách mặc định an toàn |
-| Gộp mục đích analytics và marketing | Khó thực thi lựa chọn đúng phạm vi | Tách mục đích, quyền, SDK và nhà cung cấp |
-| Lưu full IP/clickstream để chứng minh opt-out | Tạo một hình thức tracking mới | Lưu bằng chứng lựa chọn tối thiểu, truy cập hạn chế |
-| Bật lại tracking khi API lưu lỗi | Vi phạm kỳ vọng về trạng thái bị chặn | Chặn ngay cục bộ, báo lỗi đồng bộ và retry |
-| Chỉ dựa vào cam kết vendor | Không chứng minh hành vi thực tế của sản phẩm | Kiểm thử request, event và kết quả đồng bộ |
+| Only hiding banner after "Reject" | Pixels still load before or after action | Gate tags at init and real dispatch paths |
+| Only deleting cookies | Server-side API still sends conversions | Check policy on backend and forwarding points |
+| Disabling only newly initialized SDKs | Existing SDKs and offline queues keep running | Stop, purge queues, and reload if needed |
+| Treating missing cookies as "consent" | Tracking can silently re-enable | Unknown state must follow safe default |
+| Bundling analytics and marketing purposes | Hard to enforce scoped choices | Separate purposes, permissions, SDKs, and vendors |
+| Logging full IP/clickstream to prove opt-out | Creates a new form of tracking | Store minimal choice proof with restricted access |
+| Re-enabling tracking when save API fails | Violates expected blocked state | Block locally immediately, surface sync error, and retry |
+| Relying solely on vendor assurances | Does not prove actual product behavior | Test live requests, events, and sync results |
 
-## 14. Checklist triển khai
+## 14. Implementation checklist
 
-- [ ] Đã mô tả rõ mục đích tracking, căn cứ xử lý, lựa chọn của người dùng và phạm vi quyền phản đối/thu hồi áp dụng.
-- [ ] Có inventory cookie, SDK, pixel, tag, server-side event, hàng đợi và bên nhận, kèm chủ sở hữu.
-- [ ] Tracker tùy chọn mặc định bị chặn đến khi có điều kiện xử lý phù hợp; không chạy trước khi đọc lựa chọn.
-- [ ] Trạng thái được quản lý theo mục đích: `unknown`, `allowed`, `blocked`, `pending_review` khi cần.
-- [ ] Người dùng có thể phản đối hoặc rút lại đồng ý bằng giao diện dễ tìm, dễ dùng; thông báo đúng trạng thái thực thi.
-- [ ] Thao tác phản đối chặn gửi mới **ngay lập tức ở nơi thu thập**, xử lý SDK đã chạy và hàng đợi còn tồn.
-- [ ] Backend và đối tác không tiếp tục gửi dữ liệu cho mục đích bị chặn; trạng thái đồng bộ có bằng chứng, retry và xử lý lỗi.
-- [ ] Cookie và storage phục vụ tracker được dọn trong phạm vi kiểm soát; cookie ghi nhớ lựa chọn được giữ đúng mục đích.
-- [ ] Lựa chọn được duy trì đúng phạm vi qua reload, tab, đăng nhập, thiết bị và offline theo quy tắc minh bạch.
-- [ ] Có quy trình riêng cho dữ liệu đã thu trong quá khứ, yêu cầu xóa, hạn chế xử lý và quyền chủ thể dữ liệu.
-- [ ] Audit chứa metadata tối thiểu, bảo mật và lưu giữ có hạn; không tạo luồng tracking mới để giám sát opt-out.
-- [ ] Đã kiểm thử mạng, cookie/storage, SDK, API backend, server-side conversions và tích hợp đối tác sau mỗi thay đổi lớn.
-- [ ] Rủi ro còn lại và khả năng kiểm soát bên nhận đã được đưa vào đánh giá tác động quyền riêng tư khi cần.
+- [ ] Clearly documented tracking purposes, legal bases, user choices, and applicable objection/withdrawal scope.
+- [ ] Inventoried cookies, SDKs, pixels, tags, server-side events, queues, and recipients, with owners.
+- [ ] Optional trackers blocked by default until appropriate processing conditions exist; never run before reading choices.
+- [ ] States managed per purpose: `unknown`, `allowed`, `blocked`, and `pending_review` when needed.
+- [ ] Users can object or withdraw consent via an easy-to-find, usable UI; accurately communicates enforcement status.
+- [ ] Objection blocks new emissions **immediately at collection points**, stops active SDKs, and handles pending queues.
+- [ ] Backend and partners stop forwarding data for blocked purposes; sync status has evidence, retries, and error handling.
+- [ ] Tracker cookies and storage are cleaned within controllable scope; choice-remembering cookies stay strictly scoped.
+- [ ] Choices persist accurately across reloads, tabs, logins, devices, and offline states per transparent rules.
+- [ ] Separate processes exist for previously collected data, deletion requests, processing restrictions, and subject rights.
+- [ ] Audits contain minimal metadata, are secured, and have bounded retention; no new tracking created to monitor opt-outs.
+- [ ] Tested network, cookies/storage, SDKs, backend APIs, server-side conversions, and partner integrations after major changes.
+- [ ] Residual risks and recipient controllability included in privacy impact assessments where needed.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-check questions
 
-**1. Nếu người dùng phản đối quảng cáo, vì sao xóa cookie quảng cáo chưa chắc là đủ?**
+**1. If a user objects to advertising, why is deleting advertising cookies rarely enough?**
 
-Vì các sự kiện có thể vẫn được gửi bằng JavaScript SDK, fingerprinting, API server-side hoặc queue đã tồn tại. Phải chặn việc thu thập/xử lý/chuyển tiếp theo mục đích, kể cả kênh không dùng cookie.
+Because events may still be sent via JavaScript SDKs, fingerprinting, server-side APIs, or existing queues. Collection/processing/forwarding must be blocked by purpose, including cookieless channels.
 
-**2. Có nên vô hiệu hóa cookie đăng nhập khi người dùng phản đối marketing?**
+**2. Should login cookies be invalidated when a user objects to marketing?**
 
-Không tự động. Cần phân biệt mục đích và cơ sở của cookie vận hành thiết yếu với tracking phục vụ tiếp thị. Không được tận dụng cookie đăng nhập làm định danh marketing sau khi người dùng phản đối.
+Not automatically. Distinguish the purpose and basis of essential operational cookies from marketing tracking. Never repurpose login cookies as marketing identifiers after a user objects.
 
-**3. Nếu người dùng bấm từ chối nhưng server lưu tùy chọn đang lỗi mạng, hệ thống nên làm gì?**
+**3. If a user clicks reject while the preference server has a network error, what should the system do?**
 
-Chặn tracking liên quan ngay trong phiên hiện tại, phản hồi trung thực trạng thái lưu/đồng bộ và retry hợp lệ. Không tự bật lại tracker tùy chọn do lỗi lưu.
+Block relevant tracking immediately in the current session, honestly surface the save/sync status, and retry appropriately. Never re-enable optional trackers due to a save failure.
 
-**4. Nếu analytics SDK chỉ có một công tắc cho cả analytics và marketing, có thể cứ khởi tạo rồi bỏ một số event không?**
+**4. If an analytics SDK has only one switch for both analytics and marketing, can we initialize it anyway and just drop some events?**
 
-Chỉ khi đã chứng minh SDK không tự phát dữ liệu trái chính sách và công tắc đủ khả năng tách mục đích. Nếu không, cần đổi cấu hình/kiến trúc hoặc công cụ.
+Only if proven the SDK auto-emits no policy-violating data and the switch reliably separates purposes. Otherwise, change the configuration/architecture or switch tools.
 
-**5. Vì sao cần kiểm thử request mạng và sự kiện backend thay vì chỉ kiểm tra nút “Off”?**
+**5. Why test network requests and backend events instead of checking only the "Off" button?**
 
-Nút có thể thay đổi mà tag đã nạp, sự kiện queued, đối tác hoặc API server-side vẫn chạy. Chỉ hành vi thực tế mới chứng minh lựa chọn được thực thi.
+The button can change while loaded tags, queued events, partners, or server-side APIs keep running. Only observed actual behavior proves the choice is enforced.
 
-## 16. Ghi nhớ
+## 16. Takeaways
 
-**Tắt tracking khi người dùng phản đối là một nghĩa vụ hành vi, không chỉ là trạng thái giao diện.** Thiết kế cần hiểu rõ mục đích và cơ sở xử lý; chặn trước khi tracker tùy chọn khởi động, dừng các luồng đang chạy, đồng bộ lựa chọn xuống backend và bên nhận, kiểm soát vòng đời cookie/dữ liệu, rồi chứng minh bằng kiểm thử và kiểm toán tối thiểu. Khi được thiết kế theo **Privacy by Design**, lựa chọn của người dùng trở thành quy tắc thực thi nhất quán trong toàn bộ vòng đời dữ liệu cá nhân.
+**Disabling tracking when a user objects is a behavioral obligation, not merely a UI state.** Design requires understanding purposes and legal bases; blocking optional trackers before startup, stopping active flows, syncing choices to backends and recipients, managing cookie/data lifecycles, and proving enforcement via testing and minimal auditing. When designed under **Privacy by Design**, user choices become consistent enforcement rules across the entire personal data lifecycle.

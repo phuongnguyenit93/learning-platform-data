@@ -1,30 +1,30 @@
-# Timestamp và nonce
+# Timestamp and nonce
 
-## 1. Vì sao HMAC request authentication cần timestamp và nonce?
+## 1. Why does HMAC request authentication need timestamp and nonce?
 
-**HMAC request authentication** cho phép client chứng minh một request được tạo bởi bên đang kiểm soát secret đã chia sẻ với server. Client tính mã xác thực thông điệp (MAC) trên dữ liệu request; server tính lại MAC bằng secret tương ứng và so sánh. Nếu MAC hợp lệ, server có căn cứ tin rằng nội dung được ký đã được tạo bởi một bên có khả năng sử dụng khóa.
+**HMAC request authentication** allows a client to prove that a request was created by a party controlling the secret shared with the server. The client computes a message authentication code (MAC) over the request data; the server recomputes the MAC using the corresponding secret and compares them. If the MAC is valid, the server has grounds to trust that the signed content was created by a party able to use the key.
 
-Tuy nhiên, một request có MAC hợp lệ vẫn có thể bị kẻ tấn công ghi lại rồi gửi lại. HMAC kiểm tra **tính toàn vẹn và tính xác thực của nội dung đã ký**; bản thân HMAC không biết request này mới hay đã được chấp nhận trước đó.
+However, a request with a valid MAC can still be captured and resent by an attacker. HMAC verifies **the integrity and authenticity of the signed content**; HMAC itself does not know whether this request is new or was already accepted earlier.
 
-Hai thành phần thường được dùng để xử lý vấn đề này:
+Two components are commonly used to address this issue:
 
-- **Timestamp:** cho biết thời điểm client tạo request, giúp server giới hạn cửa sổ thời gian chấp nhận.
-- **Nonce (number used once):** giá trị dùng một lần cho từng request hoặc từng lần thử, giúp server nhận biết một thông điệp đã được sử dụng trước đó.
+- **Timestamp:** indicates when the client created the request, helping the server enforce a bounded acceptance time window.
+- **Nonce (number used once):** a single-use value for each request or attempt, helping the server recognize whether a message has been used previously.
 
-Hai giá trị này phải được đưa vào dữ liệu được ký. Nếu attacker sửa timestamp hoặc nonce mà chữ ký không bao phủ các trường đó, họ có thể thay giá trị để né kiểm tra freshness.
+Both values must be included in the signed data. If an attacker modifies the timestamp or nonce without signature coverage over those fields, they can replace values to bypass freshness checks.
 
-| Thành phần | Câu hỏi được trả lời | Giới hạn |
+| Component | Question answered | Limitation |
 | --- | --- | --- |
-| HMAC | Request có được tạo bởi bên kiểm soát secret và nội dung có bị sửa không? | Không tự phát hiện request bị gửi lại. |
-| Timestamp | Request có nằm trong cửa sổ thời gian được phép không? | Một request vẫn có thể bị phát lại trong cửa sổ đó. |
-| Nonce | Request này đã được chấp nhận trước đó chưa? | Cần lưu trạng thái và kiểm tra dùng một lần một cách nguyên tử. |
-| Idempotency key | Retry cùng một thao tác nghiệp vụ có tránh tạo tác động trùng không? | Không thay authentication hoặc replay protection. |
+| HMAC | Was the request created by a party controlling the secret, and is content unaltered? | Does not automatically detect re-sent requests. |
+| Timestamp | Is the request within the allowed time window? | A request can still be replayed within that window. |
+| Nonce | Has this request been accepted previously? | Requires storing state and checking single-use atomically. |
+| Idempotency key | Will retrying the same business operation avoid duplicate side effects? | Does not replace authentication or replay protection. |
 
-Trong module `SECURITY_AUTHENTICATION_FUNDAMENTALS`, timestamp và nonce là hai yếu tố quan trọng để phòng chống replay trong xác thực request máy-máy. Chúng phải được thiết kế cùng canonicalization, quản lý khóa, authorization, đồng hồ hệ thống và trạng thái dùng một lần.
+In the `SECURITY_AUTHENTICATION_FUNDAMENTALS` module, timestamps and nonces are two essential elements for preventing replay in machine-to-machine request authentication. They must be designed alongside canonicalization, key management, authorization, system clocks, and single-use state.
 
-## 2. Mô hình một request được ký
+## 2. Model of a signed request
 
-Một API có thể định nghĩa các header minh họa:
+An API might define illustrative headers:
 
 ~~~http
 POST /v1/payments HTTP/1.1
@@ -38,9 +38,9 @@ Content-Type: application/json
 {"amount":250000,"currency":"VND","recipient":"merchant-42"}
 ~~~
 
-Đây là **quy ước minh họa do ứng dụng tự định nghĩa**, không phải tên header hoặc chuẩn giao thức phổ quát. Hợp đồng thực tế cần xác định chính xác định dạng timestamp, nonce, chữ ký, cách canonicalize và phạm vi request được ký.
+These are **illustrative application-defined conventions**, not universal header names or protocol standards. The actual contract must specify exact formats for timestamp, nonce, signature, canonicalization rules, and signed request scope.
 
-Một transcript có thể bao gồm:
+A transcript may include:
 
 ~~~text
 request_signature = HMAC-SHA256(
@@ -59,140 +59,140 @@ request_signature = HMAC-SHA256(
 )
 ~~~
 
-Trong đó:
+Where:
 
-- `protocol_version` ngăn diễn giải nhầm giữa các phiên bản quy tắc ký.
-- `key_id` giúp server tra khóa đúng; nó không phải secret nhưng cần được ràng buộc vào chữ ký.
-- `audience` xác định dịch vụ nhận request, giúp hạn chế chuyển chữ ký sang API khác.
-- Method, path và query ràng buộc chữ ký với thao tác và endpoint cụ thể.
-- `body_hash` ràng buộc chữ ký với đúng nội dung body.
-- Timestamp và nonce cung cấp freshness và khả năng phát hiện dùng lại.
+- `protocol_version` prevents misinterpretation across signing rule versions.
+- `key_id` helps the server look up the right key; it is not a secret but must be bound to the signature.
+- `audience` identifies the receiving service, helping restrict forwarding signatures to another API.
+- Method, path, and query bind the signature to the specific operation and endpoint.
+- `body_hash` binds the signature to exact body content.
+- Timestamp and nonce provide freshness and reuse detection.
 
-**Không ký riêng timestamp và nonce rồi bỏ qua phần còn lại của request.** Nếu body hoặc path không được ký, attacker có thể giữ nguyên chữ ký nhưng thay đổi số tiền, người nhận hoặc endpoint.
+**Never sign only the timestamp and nonce while omitting the rest of the request.** If the body or path is unsigned, an attacker can keep the signature while changing the amount, recipient, or endpoint.
 
-## 3. Timestamp: giới hạn tuổi của request
+## 3. Timestamp: limiting request age
 
-Timestamp thường biểu diễn thời điểm client tạo request theo Unix time (số giây hoặc mili giây kể từ epoch UTC). Server dùng đồng hồ của mình để kiểm tra request có đủ mới hay không.
+The timestamp typically represents when the client created the request in Unix time (seconds or milliseconds since the UTC epoch). The server uses its own clock to check whether the request is sufficiently fresh.
 
-Ví dụ, server chấp nhận sai lệch tối đa 300 giây:
+For example, the server accepts a maximum skew of 300 seconds:
 
 ~~~text
-server_now = thời gian hiện tại của server (giây)
-request_time = timestamp đã được ký trong request
+server_now = server's current time (seconds)
+request_time = signed timestamp in request
 
 accept_time = abs(server_now - request_time) <= 300
 ~~~
 
-Con số 300 giây chỉ là ví dụ. Cửa sổ thực tế phải cân bằng giữa sai lệch đồng hồ, độ trễ mạng, thời gian xử lý và mức rủi ro. Cửa sổ càng rộng, request cũ càng có thời gian bị phát lại.
+300 seconds is only an example. The actual window must balance clock skew, network latency, processing time, and risk tolerance. The wider the window, the longer an old request can be replayed.
 
-### 3.1. Timestamp phải được xác thực
+### 3.1. Timestamps must be authenticated
 
-Server chỉ được dùng timestamp sau khi kiểm tra rằng nó nằm trong dữ liệu HMAC hợp lệ. Nếu timestamp không được ký, attacker có thể thay timestamp cũ thành thời điểm hiện tại rồi gửi lại request.
+The server may rely on the timestamp only after verifying it falls within valid HMAC-signed data. If the timestamp is not signed, an attacker can replace an old timestamp with the current time and resend the request.
 
-Trình tự xử lý thường là:
+The typical processing order is:
 
-1. Parse timestamp theo định dạng cố định, giới hạn độ dài và loại bỏ cách biểu diễn nhập nhằng.
-2. Tra key ID và lấy secret còn hiệu lực.
-3. Tạo lại canonical request từ dữ liệu nhận thực tế.
-4. Xác minh HMAC bao gồm timestamp.
-5. So sánh timestamp đã xác thực với đồng hồ server.
-6. Chỉ tiếp tục nếu timestamp nằm trong cửa sổ chấp nhận.
+1. Parse the timestamp in a fixed format, enforce length limits, and reject ambiguous representations.
+2. Look up the key ID and retrieve an active secret.
+3. Reconstruct the canonical request from the actually received data.
+4. Verify the HMAC covering the timestamp.
+5. Compare the authenticated timestamp against the server clock.
+6. Proceed only if the timestamp lies within the acceptance window.
 
-Một số hệ thống có thể kiểm tra định dạng và giới hạn sơ bộ trước bước xác minh HMAC để giảm tải, nhưng không được xem timestamp do client gửi là thời gian đáng tin cho đến khi chữ ký hợp lệ.
+Some systems pre-check format and coarse bounds before HMAC verification to shed load, but never treat a client-supplied timestamp as trustworthy time until the signature validates.
 
-### 3.2. Chọn đơn vị và định dạng thống nhất
+### 3.2. Choose a single consistent unit and format
 
-Các lỗi thường gặp:
+Common mistakes:
 
-- Client gửi mili giây, server hiểu là giây, khiến request bị coi là ở tương lai rất xa.
-- Một node làm tròn timestamp, node khác giữ phần mili giây.
-- Dùng chuỗi thời gian có timezone khác nhau nhưng canonicalization không thống nhất.
-- Chấp nhận nhiều định dạng số hoặc ký hiệu khoa học, tạo ra nhiều cách diễn giải cùng một giá trị.
+- Client sends milliseconds while server interprets seconds, making requests appear far in the future.
+- One node rounds timestamps while another keeps milliseconds.
+- Using time strings with varying timezones without consistent canonicalization.
+- Accepting multiple numeric formats or scientific notation, creating multiple interpretations of the same value.
 
-Nên quy định rõ một định dạng duy nhất, ví dụ số nguyên Unix time tính bằng giây, không dấu, không phần thập phân. Cả hai phía phải ký và xác minh cùng chuỗi byte đã quy định. Nếu dùng RFC 3339, cần chuẩn hóa chính xác timezone và độ chính xác trước khi ký.
+Specify a single unambiguous format, such as unsigned integer Unix time in seconds with no fractional part. Both sides must sign and verify the exact byte string defined. If using RFC 3339, normalize timezone and precision identically before signing.
 
-### 3.3. Đồng bộ đồng hồ
+### 3.3. Clock synchronization
 
-Timestamp chỉ hữu ích nếu đồng hồ các hệ thống đủ gần nhau. Client có thể chạy trên máy ảo, container, thiết bị di động hoặc môi trường bị sleep; server có thể có nhiều node và vùng địa lý.
+Timestamps are useful only if system clocks stay reasonably close. Clients may run on VMs, containers, mobile devices, or sleeping environments; servers may span multiple nodes and regions.
 
-Biện pháp vận hành:
+Operational measures:
 
-- Đồng bộ đồng hồ máy chủ bằng nguồn thời gian đáng tin cậy, theo dõi độ lệch và cảnh báo khi vượt ngưỡng.
-- Theo dõi sai lệch đồng hồ client qua lỗi xác thực, nhưng không tự động nới cửa sổ vô hạn cho từng client.
-- Dùng cửa sổ vừa đủ với độ trễ thực tế; tránh cửa sổ quá lớn chỉ để che vấn đề đồng bộ.
-- Dùng đồng hồ wall-clock đã đồng bộ để so timestamp tuyệt đối; đồng hồ monotonic phù hợp đo khoảng thời gian trong một tiến trình, không thay cho Unix timestamp giữa các máy.
-- Xử lý trường hợp server clock nhảy lùi/nhảy tiến và đảm bảo các node có chính sách nhất quán.
+- Synchronize server clocks using reliable time sources, monitor drift, and alert above thresholds.
+- Monitor client clock skew via auth failures, without infinitely widening windows per client.
+- Keep the window tight enough for real latency; avoid oversized windows merely to mask synchronization issues.
+- Use synchronized wall-clock time for absolute timestamp comparisons; monotonic clocks measure elapsed intervals within one process, not Unix timestamps across machines.
+- Handle backward/forward server clock jumps and ensure consistent policy across nodes.
 
-Nếu một request đến quá sớm hoặc quá muộn, server nên từ chối với phản hồi chung và log mã lỗi nội bộ đủ để điều tra. Không tiết lộ secret, expected MAC hoặc dữ liệu xác thực nhạy cảm.
+If a request arrives too early or too late, the server should reject with a generic response and log sufficient internal error codes for investigation. Never expose secrets, expected MACs, or sensitive auth material.
 
-## 4. Nonce: nhận biết request đã được dùng
+## 4. Nonce: detecting previously used requests
 
-Nonce là giá trị dùng một lần trong phạm vi giao thức. Với HMAC request authentication, client thường tạo nonce ngẫu nhiên cho mỗi request, đưa nonce vào transcript được ký và gửi nó cùng request.
+A nonce is a single-use value within the protocol scope. With HMAC request authentication, the client typically generates a random nonce per request, includes it in the signed transcript, and sends it with the request.
 
-Ví dụ Node.js:
+Node.js example:
 
 ~~~ts
 import { randomBytes } from "node:crypto";
 
 const nonce = randomBytes(32).toString("base64url");
-// 32 byte ngẫu nhiên = 256 bit entropy trước khi mã hóa.
+// 32 random bytes = 256 bits of entropy before encoding.
 ~~~
 
-Nonce nên được tạo bằng CSPRNG. Không dùng timestamp, số tăng dần dễ đoán, tên máy, request body hash đơn thuần hoặc `Math.random()` làm nonce bảo mật.
+Nonces should be generated with a CSPRNG. Never use timestamps, predictable sequential numbers, hostnames, plain request body hashes, or `Math.random()` as security nonces.
 
-### 4.1. Nonce cần duy nhất trong phạm vi nào?
+### 4.1. In what scope must a nonce be unique?
 
-Một lựa chọn phổ biến là yêu cầu nonce duy nhất theo key ID:
+A common choice is requiring nonce uniqueness per key ID:
 
 ~~~text
 UNIQUE(key_id, nonce)
 ~~~
 
-Khi một key ký nhiều request, nonce không được lặp lại trong thời gian server còn chấp nhận request mang timestamp tương ứng. Có thể chọn phạm vi rộng hơn nếu nhiều key của cùng một principal chia sẻ không gian nonce; điều quan trọng là phạm vi phải được định nghĩa rõ và được áp dụng nhất quán ở mọi node.
+When a key signs multiple requests, nonces must not repeat while the server still accepts requests carrying the corresponding timestamp. A broader scope can be chosen if multiple keys of the same principal share a nonce namespace; what matters is that the scope is clearly defined and consistently enforced across every node.
 
-Nếu chỉ kiểm tra nonce theo endpoint, một request bị ký cho endpoint A có thể được phát lại ở endpoint B nếu phần audience/path không được ràng buộc đúng. Ràng buộc nonce theo key ID trên toàn bộ phạm vi API thường dễ suy luận và an toàn hơn, miễn là hệ thống chia sẻ trạng thái phù hợp.
+If nonces are checked only per endpoint, a request signed for endpoint A could be replayed at endpoint B if audience/path are improperly bound. Scoping nonces by key ID across the entire API is usually easier to reason about and safer, provided shared state is appropriately maintained.
 
-### 4.2. Nonce phải được ký
+### 4.2. Nonces must be signed
 
-Nonce phải nằm trong canonical request. Nếu không, attacker có thể lấy một request đã ký, thay nonce bằng giá trị chưa từng dùng và gửi lại mà HMAC vẫn hợp lệ.
+The nonce must be part of the canonical request. Otherwise, an attacker can take a signed request, replace the nonce with an unused value, and resend it while the HMAC remains valid.
 
-Tương tự, key ID, audience, timestamp, method, path, query và body hash cũng cần được ràng buộc theo đúng giao thức. Trường nào ảnh hưởng tới việc xác thực hoặc xử lý request thì phải được ký hoặc lấy từ ngữ cảnh tin cậy phía server.
+Similarly, key ID, audience, timestamp, method, path, query, and body hash must be bound per the protocol. Any field affecting authentication or request handling must either be signed or come from trusted server-side context.
 
-### 4.3. Nonce ngẫu nhiên không tự chống replay
+### 4.3. Random nonces alone do not stop replay
 
-Chỉ sinh nonce mới ở client là chưa đủ. Server phải ghi nhận nonce đã chấp nhận và từ chối lần xuất hiện tiếp theo. Nếu server không lưu trạng thái, nó không thể biết nonce đã được dùng.
+Generating a fresh nonce on the client is not enough. The server must record accepted nonces and reject subsequent appearances. If the server stores no state, it cannot tell whether a nonce was already used.
 
-Với request ký bằng HMAC, nonce thường do client sinh. Một số giao thức challenge–response lại để server sinh challenge/nonce. Hai mô hình có thể cùng chống replay nhưng bên tạo giá trị và cách ràng buộc flow khác nhau; cần theo thiết kế giao thức cụ thể.
+With HMAC-signed requests, nonces are typically client-generated. Some challenge–response protocols instead have the server generate challenges/nonces. Both models prevent replay, though the generator and flow binding differ; follow the specific protocol design.
 
-## 5. Kết hợp timestamp và nonce
+## 5. Combining timestamp and nonce
 
-Timestamp và nonce giải quyết hai phần bổ sung cho nhau:
+Timestamp and nonce solve complementary halves of the problem:
 
-- Timestamp giới hạn **khoảng thời gian** request có thể được chấp nhận.
-- Nonce giúp phát hiện **cùng một request/bằng chứng** đã được chấp nhận trước đó.
+- Timestamp bounds **the time interval** during which a request can be accepted.
+- Nonce detects whether **the same request/proof** was previously accepted.
 
 ~~~mermaid
 sequenceDiagram
     participant C as Client
     participant S as API server
     participant R as Replay store
-    C->>C: Sinh timestamp và nonce mới
-    C->>C: Ký method/path/body/timestamp/nonce
+    C->>C: Generate fresh timestamp and nonce
+    C->>C: Sign method/path/body/timestamp/nonce
     C->>S: Request + key ID + timestamp + nonce + MAC
-    S->>S: Tra key, canonicalize và xác minh MAC
-    S->>S: Kiểm tra timestamp với server clock
-    S->>R: Insert (key ID, nonce) nếu chưa tồn tại
-    alt Nonce mới và request còn hạn
-        R-->>S: Insert thành công
-        S->>S: Kiểm tra principal, scope và quyền
-        S-->>C: Xử lý request
-    else Timestamp quá hạn hoặc nonce đã dùng
-        R-->>S: Từ chối
+    S->>S: Lookup key, canonicalize, and verify MAC
+    S->>S: Check timestamp against server clock
+    S->>R: Insert (key ID, nonce) if absent
+    alt Fresh nonce and unexpired request
+        R-->>S: Insert succeeded
+        S->>S: Check principal, scope, and permissions
+        S-->>C: Process request
+    else Expired timestamp or used nonce
+        R-->>S: Reject
         S-->>C: Authentication failed
     end
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~text
 Request A:
@@ -200,34 +200,34 @@ Request A:
   nonce = N1
   MAC = HMAC(secret, request + 10:00:00 + N1)
 
-Server xác minh MAC, timestamp và ghi N1 vào replay store.
+Server verifies MAC, timestamp, and writes N1 into replay store.
 
-Attacker gửi lại nguyên Request A:
-  MAC vẫn đúng
-  timestamp có thể vẫn nằm trong cửa sổ
-  nonce N1 đã tồn tại -> từ chối
+Attacker resends exact Request A:
+  MAC is still valid
+  timestamp may still be inside window
+  nonce N1 already exists -> rejected
 
-Attacker sửa timestamp hoặc nonce:
-  transcript thay đổi -> MAC không còn đúng -> từ chối
+Attacker alters timestamp or nonce:
+  transcript changes -> MAC no longer matches -> rejected
 ~~~
 
-Nếu timestamp hết cửa sổ, server có thể từ chối trước khi tra replay store. Nếu request còn trong cửa sổ nhưng nonce đã được tiêu thụ, server phải từ chối dù HMAC đúng.
+If the timestamp is outside the window, the server can reject before querying the replay store. If the request is within the window but the nonce was already consumed, the server must reject even though the HMAC matches.
 
-## 6. Lưu trạng thái chống replay và tính nguyên tử
+## 6. Storing anti-replay state and atomicity
 
-Server cần một replay store để ghi nhận các nonce đã được chấp nhận. Có thể dùng database có unique constraint, Redis với thao tác set-if-absent hoặc một kho trạng thái phân tán phù hợp.
+The server needs a replay store to record accepted nonces. A database with a unique constraint, Redis with set-if-absent, or a suitable distributed state store can be used.
 
-Một bản ghi khái niệm:
+Conceptual record:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| `keyId` | Key ID đã ký request. |
-| `nonce` | Nonce của request. |
-| `acceptedAt` | Thời điểm server chấp nhận. |
-| `expiresAt` | Thời điểm có thể xóa bản ghi mà không mở lại cửa sổ replay. |
-| `requestId` | Mã tương quan để log/điều tra, không phải secret. |
+| `keyId` | Key ID that signed the request. |
+| `nonce` | Request nonce. |
+| `acceptedAt` | Time when the server accepted it. |
+| `expiresAt` | Time when the record can be deleted without reopening the replay window. |
+| `requestId` | Correlation ID for logging/investigation, not a secret. |
 
-Điểm bắt buộc là thao tác **kiểm tra chưa tồn tại và ghi nhận phải nguyên tử**. Mô hình sai:
+A mandatory requirement is that **checking absence and recording must be atomic**. Broken pattern:
 
 ~~~text
 if not exists(keyId, nonce):
@@ -235,51 +235,51 @@ if not exists(keyId, nonce):
     accept()
 ~~~
 
-Hai request đồng thời có thể cùng thấy nonce chưa tồn tại rồi cùng được chấp nhận. Mô hình đúng phải dựa trên một thao tác nguyên tử như:
+Two concurrent requests can both observe the nonce as absent and both be accepted. The correct pattern must rely on an atomic operation such as:
 
 ~~~text
 insert-if-absent(keyId, nonce, expiresAt)
-  -> success: request đầu tiên chiếm nonce
-  -> duplicate: nonce đã được dùng, từ chối
+  -> success: first request claims the nonce
+  -> duplicate: nonce already used, reject
 ~~~
 
-Trong SQL, có thể dùng unique index trên key_id và nonce rồi xử lý lỗi duplicate key. Với Redis, có thể dùng lệnh SET có điều kiện NX và TTL. Cần kiểm tra đặc tính nhất quán và độ bền của kho lưu trữ được chọn; không giả định một cache eventual-consistent luôn đủ để chống replay trên nhiều region.
+In SQL, use a unique index on key_id and nonce and handle duplicate key errors. With Redis, use conditional SET with NX and TTL. Verify the consistency and durability guarantees of the chosen store; never assume an eventually consistent cache always suffices for multi-region replay prevention.
 
-### 6.1. TTL phải bao phủ cửa sổ chấp nhận
+### 6.1. TTL must cover the acceptance window
 
-Giả sử server chấp nhận timestamp trong khoảng ±W giây. Một request có timestamp ở tương lai gần vẫn có thể được chấp nhận trong một khoảng thời gian dài hơn kể từ lần đầu nó đến. Do đó, không nên đặt TTL replay record cố định quá ngắn tính từ thời điểm nhận request.
+Suppose the server accepts timestamps within ±W seconds. A request carrying a timestamp in the near future can remain acceptable for longer than W from its first arrival. Therefore, do not set a fixed replay record TTL that is too short relative to request arrival time.
 
-Một cách tính an toàn về khái niệm:
+A conceptual safe formula:
 
 ~~~text
 replay_record_expires_at >= request_timestamp + allowed_window + safety_margin
 ~~~
 
-Trong đó safety margin bao gồm độ lệch đồng hồ và biên vận hành được chính sách cho phép. Nếu bản ghi nonce bị xóa trong khi timestamp của request vẫn còn nằm trong cửa sổ chấp nhận, cùng request có thể được phát lại và được nhận lần nữa.
+Where the safety margin covers clock drift and policy-permitted operational variance. If a nonce record expires while the request's timestamp still sits inside the acceptance window, the exact same request can be replayed and accepted a second time.
 
-### 6.2. Không để kho replay thành điểm bỏ qua kiểm tra
+### 6.2. Do not let replay store outages bypass checks
 
-Nếu replay store không khả dụng, server không thể xác định nonce đã dùng hay chưa. Với endpoint nhạy cảm, nên **fail closed**: từ chối tạm thời thay vì bỏ qua chống replay. Có thể dùng nhiều node hoặc vùng dự phòng, nhưng mọi node xác minh cùng credential phải chia sẻ trạng thái chống lặp theo chính sách nhất quán.
+If the replay store is unavailable, the server cannot tell whether a nonce was used. For sensitive endpoints, **fail closed**: reject temporarily rather than skipping replay protection. Multiple nodes or fallback regions can be used, but every node verifying the same credential must share anti-replay state under consistent policy.
 
-## 7. Trình tự xử lý phía server
+## 7. Server-side processing sequence
 
-Một pipeline tham khảo:
+A reference pipeline:
 
-1. Kiểm tra kích thước và định dạng header; từ chối request có trường thiếu, quá dài hoặc biểu diễn không hợp lệ.
-2. Tra key ID và kiểm tra key còn hoạt động, đúng môi trường và audience.
-3. Parse timestamp theo định dạng cố định; kiểm tra phạm vi giá trị.
-4. Tạo canonical request từ method, authority/audience, raw path/query, body bytes hoặc body hash và các header được quy định.
-5. Tính lại HMAC và so sánh theo cách không để lộ khác biệt timing.
-6. Kiểm tra timestamp đã được xác thực có nằm trong cửa sổ cho phép so với đồng hồ server không.
-7. Atomically claim nonce trong replay store với TTL đủ dài.
-8. Ánh xạ key sang principal; kiểm tra tenant, scope, trạng thái tài khoản và authorization trên tài nguyên/hành động.
-9. Thực hiện nghiệp vụ, áp dụng idempotency nếu cần và ghi audit event không chứa secret.
+1. Validate header sizes and formats; reject requests with missing, oversized, or malformed fields.
+2. Look up key ID and verify the key is active, matches the environment, and matches the audience.
+3. Parse timestamp in fixed format; check value bounds.
+4. Build canonical request from method, authority/audience, raw path/query, body bytes or body hash, and required headers.
+5. Recompute HMAC and compare without leaking timing differences.
+6. Verify the authenticated timestamp lies within the allowed window against the server clock.
+7. Atomically claim the nonce in the replay store with a sufficiently long TTL.
+8. Map key to principal; verify tenant, scope, account status, and authorization on the resource/action.
+9. Execute business logic, apply idempotency if needed, and write secret-free audit events.
 
-Một số hệ thống có thể tra key ID trước khi parse timestamp để lấy verifier; một số kiểm tra định dạng trước để giảm tải. Thứ tự chi tiết có thể khác, nhưng không được thực hiện nghiệp vụ trước khi xác minh MAC, freshness, nonce và quyền.
+Some systems look up key ID before parsing timestamps to load the verifier; others check formatting first to shed load. The exact ordering can vary, provided business logic never runs before MAC verification, freshness, nonce check, and permissions.
 
-## 8. Ví dụ TypeScript: tạo request có timestamp và nonce
+## 8. TypeScript example: creating a request with timestamp and nonce
 
-Đoạn mã dưới đây minh họa một client backend tạo request. Quy ước canonicalization là ví dụ riêng của ứng dụng; hai phía phải triển khai giống hệt và kiểm thử bằng test vector chung.
+The code below illustrates a backend client constructing a request. The canonicalization convention is an application-specific example; both sides must implement it identically and test with shared test vectors.
 
 ~~~ts
 import {
@@ -340,19 +340,19 @@ function signRequest(input: {
 }
 ~~~
 
-Điểm cần giữ nhất quán:
+Points to keep consistent:
 
-- `rawTarget` phải đúng chuỗi path/query thực sự gửi; không để proxy hoặc client tự chuẩn hóa khác nhau sau khi ký.
-- `bodyHash` phải được tính trên đúng bytes gửi đi. Nếu serialize JSON sau khi ký, body có thể khác bytes đã được ký.
-- `audience` phải là định danh API server đã cấu hình, không phải giá trị client tự chọn tùy ý.
-- Key ID, method, content type, body hash, timestamp và nonce đều nằm trong transcript.
-- Secret phải lấy từ secret manager/runtime an toàn, không hard-code hoặc log.
+- `rawTarget` must be the exact path/query sent; do not allow proxies or clients to normalize differently after signing.
+- `bodyHash` must be computed over the exact transmitted bytes. Re-serializing JSON after signing can make the body diverge from the signed bytes.
+- `audience` must be the configured API server identifier, not an arbitrary client-chosen value.
+- Key ID, method, content type, body hash, timestamp, and nonce are all inside the transcript.
+- Secrets must be obtained from a secure secret manager/runtime, never hardcoded or logged.
 
-Đây là minh họa cho một giao thức HMAC tùy chỉnh, không thay thế thư viện hoặc chuẩn request-signing đã được đánh giá.
+This illustrates a custom HMAC protocol and does not replace evaluated request-signing standards or libraries.
 
-## 9. Ví dụ kiểm tra phía server
+## 9. Server-side verification example
 
-Pseudocode dưới đây cho thấy các quyết định quan trọng. Các hàm lưu trữ, canonicalization và authorization là phần phụ thuộc hạ tầng:
+The pseudocode below shows key decisions. Storage, canonicalization, and authorization helpers depend on infrastructure:
 
 ~~~ts
 async function authenticateSignedRequest(req) {
@@ -398,82 +398,82 @@ async function authenticateSignedRequest(req) {
 }
 ~~~
 
-Ví dụ dùng 300 giây chỉ để minh họa. Server thực tế cần giới hạn nonce length/charset, xác minh chữ ký và key state, kiểm tra body bytes, đồng hồ và TTL. `insertIfAbsent` phải nguyên tử và chia sẻ trạng thái giữa các node có thể nhận request. Không nên tự viết hàm HMAC so sánh bằng phép so sánh chuỗi thông thường.
+Using 300 seconds is illustrative only. A real server must enforce nonce length/charset, check signature and key state, validate body bytes, clock, and TTL. `insertIfAbsent` must be atomic and share state across nodes capable of receiving requests. Never write your own HMAC comparison using ordinary string equality.
 
-Nếu replay store lỗi, endpoint nhạy cảm phải từ chối theo fail-closed. Nếu việc ghi nonce thành công nhưng xử lý nghiệp vụ thất bại, client không nên gửi lại nguyên request với nonce cũ; nó tạo timestamp/nonce mới và dùng idempotency key để server biết đó là retry cùng một thao tác.
+If the replay store fails, sensitive endpoints must fail closed. If recording the nonce succeeds but business processing fails, the client should not resend the exact request with the old nonce; it generates a new timestamp/nonce and uses an idempotency key so the server recognizes a retry of the same operation.
 
-## 10. Timestamp, nonce và idempotency key khác nhau thế nào?
+## 10. How do timestamp, nonce, and idempotency key differ?
 
-Ba giá trị này thường cùng xuất hiện trong API nhưng có mục tiêu riêng:
+These three values often appear together in APIs, each serving a distinct purpose:
 
-| Giá trị | Ai tạo? | Có dùng lại không? | Mục tiêu |
+| Value | Who creates it? | Reusable? | Goal |
 | --- | --- | --- | --- |
-| Timestamp | Client hoặc bên ký request | Có thể giống nhau giữa nhiều request trong cùng giây. | Giới hạn tuổi request. |
-| Nonce | Thường client tạo bằng CSPRNG cho mỗi request | Không được dùng lại trong phạm vi replay policy. | Nhận biết request đã được chấp nhận. |
-| Idempotency key | Client tạo cho một ý định nghiệp vụ | Có thể giữ nguyên qua các lần retry cùng ý định. | Tránh thực thi tác động nghiệp vụ nhiều lần. |
+| Timestamp | Client or request signer | May repeat across multiple requests in the same second. | Limit request age. |
+| Nonce | Typically client-generated via CSPRNG per request | Never reused within replay policy scope. | Detect that a request was already accepted. |
+| Idempotency key | Client-generated for a business intent | Kept identical across retries of the same intent. | Avoid executing business side effects multiple times. |
 
-Ví dụ: client gửi yêu cầu tạo thanh toán nhưng timeout trước khi nhận phản hồi. Request đầu đã tiêu thụ nonce N1. Khi retry, client tạo timestamp mới và nonce N2, nhưng giữ idempotency key I1. Server xác thực request mới, thấy I1 đã được xử lý với cùng principal và payload, rồi trả kết quả đã lưu thay vì tạo giao dịch lần hai.
+Example: a client submits a payment creation request but times out before receiving a response. The first request already consumed nonce N1. On retry, the client creates a new timestamp and nonce N2, while keeping idempotency key I1. The server authenticates the new request, sees I1 was already processed for the same principal and payload, and returns the stored result instead of creating a second transaction.
 
-Idempotency key cần được ràng buộc với principal, endpoint và payload; server phải lưu trạng thái xử lý và kết quả một cách nhất quán. Nó không thay HMAC, timestamp hoặc nonce.
+Idempotency keys should be bound to principal, endpoint, and payload; the server must persist processing state and results consistently. They do not replace HMAC, timestamps, or nonces.
 
-## 11. Các lỗi thiết kế phổ biến
+## 11. Common design mistakes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Mitigation |
 | --- | --- | --- |
-| Chỉ ký body, không ký timestamp/nonce | Attacker có thể sửa freshness field mà MAC vẫn đúng. | Ký toàn bộ trường xác thực và nội dung có ảnh hưởng. |
-| Chỉ dùng timestamp | Request cũ vẫn bị phát lại trong cửa sổ. | Kết hợp nonce và replay store. |
-| Chỉ sinh nonce ở client, server không lưu | Server không biết nonce đã dùng. | Atomically ghi nhận nonce sau xác minh MAC. |
-| Nonce dùng timestamp hoặc Math.random() | Giá trị có thể trùng hoặc dự đoán. | CSPRNG với entropy đủ cao. |
-| TTL replay record quá ngắn | Nonce bị xóa trong khi request còn được chấp nhận. | Tính TTL theo timestamp + cửa sổ + safety margin. |
-| Check-then-insert không nguyên tử | Hai request đồng thời cùng được chấp nhận. | Unique constraint hoặc insert-if-absent nguyên tử. |
-| Mỗi API node có replay cache riêng | Request phát lại đến node khác vẫn qua. | Dùng trạng thái chia sẻ/nhất quán hoặc partition đúng phạm vi. |
-| Nới cửa sổ timestamp quá rộng | Tăng thời gian replay. | Đồng bộ clock và chọn cửa sổ theo độ trễ thực tế. |
-| Không ràng buộc audience/path/method/body | Chữ ký có thể bị chuyển sang endpoint hoặc nội dung khác. | Canonicalize và ký toàn bộ request context. |
-| Gửi lại nonce cũ khi retry | Request hợp lệ bị từ chối hoặc client xử lý sai. | Nonce mới cho mỗi request; idempotency key giữ nguyên cho cùng thao tác. |
-| Fail-open khi replay store lỗi | Không còn kiểm soát dùng lại. | Fail closed với endpoint cần chống replay. |
-| Log timestamp/nonce cùng secret/signature nhạy cảm không kiểm soát | Tăng dữ liệu hỗ trợ attacker và rủi ro lộ credential. | Redact secret, giới hạn log và chỉ lưu metadata điều tra cần thiết. |
+| Signing only body, omitting timestamp/nonce | Attacker alters freshness fields while MAC stays valid. | Sign all authentication fields and impactful content. |
+| Using timestamp alone | Old requests can still be replayed within the window. | Combine with nonces and a replay store. |
+| Generating nonces on client without storing on server | Server has no memory of used nonces. | Atomically record nonces after MAC verification. |
+| Using timestamps or Math.random() as nonces | Values can collide or be predicted. | CSPRNG with sufficiently high entropy. |
+| Replay record TTL too short | Nonce deleted while request is still acceptable. | Compute TTL from timestamp + window + safety margin. |
+| Non-atomic check-then-insert | Two concurrent requests both accepted. | Unique constraint or atomic insert-if-absent. |
+| Each API node keeps a local replay cache | Replayed request hitting another node succeeds. | Shared/consistent state or properly scoped partitioning. |
+| Overly wide timestamp window | Lengthens replay window. | Synchronize clocks and size window to real latency. |
+| Not binding audience/path/method/body | Signature can be transplanted to another endpoint or content. | Canonicalize and sign full request context. |
+| Reusing old nonce on retries | Valid retries rejected or handled improperly by client. | Fresh nonce per request; idempotency key preserved for same operation. |
+| Fail-open on replay store error | Reuse control disappears during outages. | Fail closed for endpoints requiring replay protection. |
+| Logging timestamp/nonce alongside secrets/sensitive signatures | Increases attacker-useful data and credential leak risk. | Redact secrets, restrict logs, store only necessary forensic metadata. |
 
-## 12. Mô hình hóa threat và vận hành nhiều node
+## 12. Threat modeling and multi-node operations
 
-Khi đánh giá một hệ thống HMAC request authentication, hãy xác định:
+When evaluating an HMAC request authentication system, determine:
 
-| Câu hỏi | Lý do |
+| Question | Rationale |
 | --- | --- |
-| Attacker có thể quan sát request ở đâu? | Proxy, log, tracing, CI, máy client hoặc queue có thể làm lộ request đã ký. |
-| Request được chấp nhận trong bao lâu? | Quyết định cửa sổ timestamp và thời gian lưu nonce. |
-| Nonce duy nhất theo key, principal hay endpoint? | Quyết định phạm vi replay cache và cách phân vùng dữ liệu. |
-| Mọi node có dùng chung trạng thái nonce không? | Tránh replay chuyển qua node/region khác. |
-| Đồng hồ lệch tối đa bao nhiêu? | Đặt cửa sổ thời gian và safety margin. |
-| Khi store/KMS/time service lỗi thì sao? | Tránh fail-open ngoài ý muốn. |
-| Retry hợp lệ được xử lý thế nào? | Phân biệt replay với idempotency. |
-| Key bị lộ thì phản ứng ra sao? | Nonce không ngăn attacker tạo request mới nếu họ có secret. |
+| Where can an attacker observe requests? | Proxies, logs, tracing, CI, client hosts, or queues can expose signed requests. |
+| How long are requests accepted? | Determines timestamp window and nonce retention period. |
+| Are nonces unique per key, principal, or endpoint? | Determines replay cache scope and data partitioning. |
+| Do all nodes share nonce state? | Prevents cross-node or cross-region replay. |
+| What is maximum clock skew? | Sets time window and safety margin. |
+| What happens when store/KMS/time service fails? | Prevents unintended fail-open behavior. |
+| How are valid retries handled? | Distinguishes replay from idempotency. |
+| What is the response if a key leaks? | Nonces do not stop an attacker with the secret from minting new requests. |
 
-Trong hệ thống phân tán, cần quan tâm:
+In distributed systems, watch for:
 
-- **Race condition:** hai node cùng nhận một nonce gần như đồng thời. Unique constraint hoặc atomic insert phải bảo đảm chỉ một request thắng.
-- **Eventual consistency:** node A đã ghi nonce nhưng node B chưa thấy. Cần kho dữ liệu có mức nhất quán phù hợp, không chỉ dựa vào cache cục bộ.
-- **Clock skew:** các node dùng thời gian khác nhau có thể chấp nhận khác nhau. Giám sát đồng hồ và thống nhất policy.
-- **TTL và cleanup:** tác vụ dọn dữ liệu không được xóa nonce trước khi request tương ứng hết cửa sổ hợp lệ.
-- **Backup/restore:** khôi phục snapshot cũ không được làm sống lại nonce đã dùng trong khi request vẫn có thể được chấp nhận.
-- **Lạm dụng lưu trữ:** attacker có thể gửi nhiều request có MAC hợp lệ bằng key bị chiếm để làm tăng replay store. Giới hạn tốc độ theo key/principal và quota.
+- **Race conditions:** two nodes receive the same nonce nearly simultaneously. Unique constraints or atomic inserts must guarantee only one wins.
+- **Eventual consistency:** node A recorded the nonce but node B does not see it yet. Use a datastore with appropriate consistency, not merely local caches.
+- **Clock skew:** nodes running different times make inconsistent acceptance decisions. Monitor clocks and standardize policy.
+- **TTL and cleanup:** purge jobs must never delete nonces before their corresponding request windows expire.
+- **Backup/restore:** restoring an old snapshot must never resurrect consumed nonces while requests remain within the acceptance window.
+- **Storage abuse:** an attacker with a compromised key can send bursts of MAC-valid requests to bloat the replay store. Apply per-key/principal rate limits and quotas.
 
-Nếu attacker chỉ có một request đã ký, nonce và timestamp giúp ngăn phát lại. Nếu attacker đã chiếm secret, họ có thể tạo timestamp mới, nonce mới và MAC mới. Khi đó cần thu hồi key, giới hạn scope, bảo vệ runtime và điều tra nguồn lộ; replay store không phải biện pháp thay thế.
+If an attacker only captured one signed request, nonces and timestamps block replay. If the attacker obtained the secret, they can mint new timestamps, nonces, and MACs. In that case, revoke the key, restrict scope, secure runtimes, and investigate the leak; a replay store is no substitute.
 
-## 13. Checklist triển khai
+## 13. Implementation checklist
 
-Trước khi đưa HMAC request authentication lên production, hãy kiểm tra:
+Before deploying HMAC request authentication to production, verify:
 
-1. Timestamp có định dạng và đơn vị duy nhất, được đưa vào dữ liệu HMAC không?
-2. Server so timestamp với đồng hồ tin cậy của mình, có cửa sổ vừa đủ và giám sát clock skew không?
-3. Nonce có được sinh bằng CSPRNG, đủ entropy và khác nhau cho từng request không?
-4. Nonce có nằm trong canonical request và được ràng buộc với key ID, audience, method, path, query và body không?
-5. Server có xác minh HMAC trước khi chấp nhận timestamp/nonce và trước khi chạy nghiệp vụ không?
-6. Replay store có thao tác insert-if-absent nguyên tử, unique scope rõ và chia sẻ giữa các node không?
-7. TTL có kéo dài ít nhất tới hết cửa sổ timestamp cộng safety margin không?
-8. Endpoint nhạy cảm có fail closed khi không thể kiểm tra replay store không?
-9. Retry có dùng nonce mới nhưng idempotency key phù hợp cho cùng thao tác không?
-10. Log có tránh secret, chữ ký nhạy cảm và dữ liệu không cần thiết không?
-11. Có rate limit, quota, cảnh báo replay và quy trình revoke/rotate khi key bị lộ không?
-12. Có test vector chung và kiểm thử request hợp lệ, timestamp cũ/tương lai, nonce trùng, sửa body, sửa path, race condition và failover nhiều node không?
+1. Does the timestamp have a single format and unit, included inside HMAC-signed data?
+2. Does the server compare timestamps against its own trusted clock, with a tight window and clock skew monitoring?
+3. Are nonces generated with a CSPRNG, high entropy, and unique per request?
+4. Is the nonce inside the canonical request and bound to key ID, audience, method, path, query, and body?
+5. Does the server verify HMAC before trusting timestamp/nonce and before running business logic?
+6. Does the replay store provide atomic insert-if-absent, an explicit unique scope, and cross-node sharing?
+7. Does TTL extend at least until the end of the timestamp window plus safety margin?
+8. Do sensitive endpoints fail closed when the replay store cannot be checked?
+9. Do retries use fresh nonces while keeping an appropriate idempotency key for the same operation?
+10. Do logs exclude secrets, sensitive signatures, and unnecessary data?
+11. Are rate limits, quotas, replay alerts, and key revocation/rotation procedures in place?
+12. Are there shared test vectors and tests for valid requests, stale/future timestamps, duplicate nonces, tampered bodies/paths, race conditions, and multi-node failover?
 
-**Kết luận:** Timestamp giới hạn tuổi của request; nonce giúp server nhận biết một request đã được sử dụng; HMAC ràng buộc cả hai với nội dung và ngữ cảnh request. Chống replay chỉ hiệu quả khi server kiểm tra thời gian bằng đồng hồ tin cậy, xác minh MAC, tiêu thụ nonce nguyên tử và giữ trạng thái đủ lâu trên mọi node. Retry nghiệp vụ cần idempotency riêng. Nếu secret bị chiếm, attacker vẫn có thể tạo request mới, nên hệ thống còn phải bảo vệ khóa, giới hạn quyền và có quy trình thu hồi.
+**Conclusion:** Timestamps limit request age; nonces let the server recognize a request was already used; HMAC binds both to request content and context. Replay protection works only when the server checks time against a trusted clock, verifies MACs, consumes nonces atomically, and retains state long enough across all nodes. Business retries require separate idempotency. If a secret is compromised, attackers can still craft fresh requests, so systems must also protect keys, limit permissions, and maintain revocation workflows.

@@ -1,85 +1,85 @@
-# Kiểm thử trợ năng, độ trễ và gián đoạn nhà cung cấp
+# Testing Accessibility, Latency, and Provider Outages
 
-## 1. Mục tiêu và ranh giới
+## 1. Objectives and Boundaries
 
-Một hệ thống MFA chỉ an toàn khi người dùng hợp lệ có thể hoàn tất xác thực trong điều kiện thực tế, kể cả khi dùng công nghệ hỗ trợ, kết nối chậm hoặc một nhà cung cấp tạm ngừng hoạt động. Bài này xây dựng kế hoạch kiểm thử ba thuộc tính: **khả năng tiếp cận**, **độ trễ có thể chấp nhận**, và **khả năng phục hồi khi phụ thuộc ngoài gặp sự cố**. Ba thuộc tính phải được đánh giá cùng với bảo đảm xác thực: cải thiện trải nghiệm không được biến thành đường vòng bỏ MFA.
+An MFA system is secure only when legitimate users can complete authentication under real-world conditions, including while using assistive technologies, on slow connections, or during a temporary provider outage. This lesson builds a test plan for three properties: **accessibility**, **acceptable latency**, and **resilience during external dependency failures**. All three properties must be evaluated alongside authentication assurance: improving experience must never turn into an MFA bypass.
 
-Phạm vi gồm trang đăng nhập, bước chọn phương thức, thử thách TOTP, passkey/WebAuthn, khóa bảo mật, push approval, SMS/voice nếu chính sách cho phép, thông báo trạng thái, quá trình đăng ký phương tiện và luồng khôi phục. Không chỉ kiểm thử giao diện trình duyệt; API, mobile app, hệ thống IAM/SSO, nhà cung cấp SMS/push và bộ xác minh đều tham gia đường đi tới kết quả cuối.
+Scope covers the login page, method selection step, TOTP challenge, passkey/WebAuthn, security keys, push approval, SMS/voice if permitted by policy, status notifications, factor enrollment, and recovery flows. Do not test only the browser UI; APIs, mobile apps, IAM/SSO systems, SMS/push providers, and verifiers all participate on the path to the final outcome.
 
-Kết quả mong đợi là bộ bằng chứng có thể chạy lặp lại: ma trận tình huống, số đo có ngữ cảnh, log đã khử dữ liệu nhạy cảm, quyết định PASS/FAIL và danh sách rủi ro còn lại. Không lấy một lần đăng nhập thành công trong môi trường phát triển làm bằng chứng sản xuất an toàn.
+The expected deliverable is a repeatable evidence pack: scenario matrix, contextualized measurements, redacted logs, PASS/FAIL determinations, and a list of residual risks. Do not treat a single successful login in a development environment as proof of production readiness.
 
-## 2. Mô hình luồng và các lỗi cần phát hiện
+## 2. Flow Model and Failures to Detect
 
-Luồng điển hình là: người dùng chọn phương thức → ứng dụng tạo thử thách gắn tài khoản, phiên và thời hạn → giao diện trình bày yêu cầu → thiết bị hoặc nhà cung cấp chuyển phản hồi → bộ xác minh kiểm tra → ứng dụng cấp phiên đúng mức bảo đảm. Mỗi chặng có thể lỗi khác nhau.
+A typical flow is: user selects method -> application creates a challenge bound to account, session, and deadline -> UI presents the prompt -> device or provider relays response -> verifier checks -> application issues a session at the right assurance level. Each leg can fail differently.
 
-- **Trợ năng:** tiêu điểm bàn phím bị mất, thông báo lỗi không được đọc, mã OTP bị chia ô khó dán, đồng hồ đếm ngược không đủ thời gian, biểu tượng push chỉ có màu sắc, xác minh sinh trắc học không có lựa chọn khác.
-- **Độ trễ:** mạng chậm, gửi SMS có hàng đợi, dịch vụ WebAuthn phản hồi trễ, nhiều lần bấm tạo thử thách trùng, hiển thị loading mãi hoặc hết hạn trước khi mã đến.
-- **Phụ thuộc ngoài:** SMS gateway trả lỗi, nhà cung cấp push mất kết nối, IdP tăng lỗi 5xx, kênh voice bị giới hạn, vùng đám mây mất kết nối, đồng hồ sai làm TOTP thất bại.
-- **An ninh:** khi timeout, backend vô tình cấp token chưa MFA; retry làm tiêu thụ OTP hai lần; fallback từ passkey xuống SMS không qua chính sách; chuyển nhà cung cấp làm mất ràng buộc challenge.
+- **Accessibility:** keyboard focus lost, error messages unread, split OTP boxes hard to paste into, countdown timer lacking sufficient time, push status relying solely on color, biometric verification lacking an alternative.
+- **Latency:** slow networks, queued SMS delivery, delayed WebAuthn service responses, repeated clicks creating duplicate challenges, perpetual loading spinners, or expiration before the code arrives.
+- **External dependencies:** SMS gateway returning errors, push provider disconnected, IdP 5xx spikes, voice channel throttled, cloud region disconnected, clock skew causing TOTP failures.
+- **Security:** upon timeout, backend accidentally issues a pre-MFA token; retry consumes an OTP twice; fallback from passkey to SMS bypasses policy; provider failover drops challenge binding.
 
-Ranh giới tin cậy cần ghi rõ: UI không quyết định đã vượt MFA, nhà cung cấp thông báo không được tự cấp quyền, và trạng thái cuối được xác thực ở phía máy chủ với giao dịch nguyên tử.
+Trust boundaries must be explicit: the UI does not decide whether MFA passed, notification providers must never grant privileges on their own, and final state is verified server-side with atomic transactions.
 
-## 3. Kiểm thử trợ năng có phương pháp
+## 3. Methodical Accessibility Testing
 
-Bắt đầu từ tiêu chí WCAG phù hợp với sản phẩm và kiểm thử thủ công bằng bàn phím, trình đọc màn hình, phóng to, giảm chuyển động, tương phản, ngôn ngữ và thiết bị di động. Công cụ tự động có thể chỉ ra lỗi kỹ thuật nhưng không thay thế người sử dụng công nghệ hỗ trợ.
+Start from WCAG criteria applicable to the product and test manually with a keyboard, screen reader, zoom, reduced motion, contrast, localization, and mobile devices. Automated tools can flag technical errors but cannot replace users relying on assistive technologies.
 
-1. Dùng phím Tab/Shift+Tab/Enter/Escape đi hết lựa chọn MFA, gửi lại mã, đổi phương thức và hủy. Thứ tự focus phải hợp lý; dialog mở phải đưa focus vào đúng vị trí và trả focus khi đóng.
-2. Kiểm tra label, mô tả trợ giúp, lỗi gắn với trường và vùng thông báo động. Trình đọc màn hình phải diễn đạt nguyên nhân thất bại và hướng khắc phục, không đọc to mã bí mật trong log hoặc vùng công khai.
-3. Kiểm thử nhập OTP bằng trình quản lý mật khẩu, dán chuỗi, IME, bàn phím số trên di động và chức năng tự điền có kiểm soát. Không cấm dán nếu không có lý do an ninh cụ thể; ngăn dán không chống được phishing.
-4. Khi giới hạn thời gian là đặc tính bảo mật của mã, trình bày thời lượng rõ ràng và có phương thức thay thế an toàn thay vì tăng thời gian hiệu lực vô hạn. Thông báo mã hết hạn phải dễ hiểu, thao tác yêu cầu mã mới không tự động tăng cấp quyền.
-5. Thử trường hợp người dùng không thể dùng vân tay, không nhận thông báo push, không có sóng di động hoặc không cầm được thiết bị; lựa chọn thay thế phải đạt chính sách bảo đảm, không phải “bỏ qua MFA”.
+1. Use Tab/Shift+Tab/Enter/Escape to navigate through MFA selection, code resend, method switching, and cancellation. Focus order must be logical; opening a dialog must move focus inside and restore focus upon closing.
+2. Check labels, helper descriptions, field-bound errors, and live announcement regions. Screen readers must articulate failure reasons and remediation steps without reading secrets aloud in logs or public regions.
+3. Test OTP entry with password managers, string pasting, IMEs, mobile numeric keypads, and controlled autofill. Do not prohibit pasting without a specific security justification; blocking paste does not prevent phishing.
+4. When a time limit is a security property of the code, state the duration clearly and provide a safe alternative method rather than extending validity infinitely. Expired-code notices must be easy to understand, and requesting a new code must not automatically elevate privileges.
+5. Test cases where users cannot use fingerprints, do not receive push notifications, lack cellular reception, or cannot hold a device; alternative options must satisfy the assurance policy rather than "skipping MFA."
 
-Phân biệt **trợ năng của UI** và **khả dụng của phương tiện xác thực**. Một trang tuân thủ WCAG vẫn có thể loại trừ người dùng chỉ vì doanh nghiệp bắt buộc duy nhất một loại thiết bị. Tập kiểm thử vì thế phải bao gồm chính sách đăng ký, thay thế và trợ giúp hỗ trợ.
+Distinguish **UI accessibility** from **authenticator availability**. A WCAG-compliant page can still exclude users simply because the enterprise mandates only one device type. The test suite must therefore cover enrollment, replacement, and support-assisted policies.
 
-## 4. Đo độ trễ và xác lập ngưỡng
+## 4. Measuring Latency and Setting Thresholds
 
-Định nghĩa riêng các mốc: lúc người dùng yêu cầu thử thách, lúc API chấp nhận, lúc nhà cung cấp nhận hàng đợi, lúc thiết bị nhận thông báo, lúc người dùng phê duyệt, lúc bộ xác minh hoàn tất. Không gom toàn bộ vào một con số “MFA chậm”.
+Define distinct milestones: when the user requests a challenge, when the API accepts, when the provider queues it, when the device receives the notification, when the user approves, and when the verifier finishes. Do not lump everything into a single "MFA is slow" metric.
 
-Thu thập p50, p95, p99, tỷ lệ timeout, tỷ lệ gửi thành công, tỷ lệ thử lại, thời gian đến mã và tỷ lệ hoàn thành theo phương thức, thiết bị, vùng mạng và thời điểm. Các ngưỡng trong ví dụ dưới đây chỉ là **giả định của kịch bản thử**, không phải tiêu chuẩn áp dụng chung.
+Collect p50, p95, p99, timeout rates, delivery success rates, retry rates, code arrival times, and completion rates segmented by method, device, network region, and time of day. Thresholds in the example below are **lab scenario assumptions**, not universal standards.
 
-| Chỉ số | Ngưỡng giả định trong lab | Cách đánh giá |
+| Metric | Assumed lab threshold | How to evaluate |
 | --- | --- | --- |
-| API tạo thử thách p95 | Dưới 800 ms | Đo tại server, tách thời gian nhà cung cấp |
-| Tỷ lệ lỗi gửi thông báo | Dưới 1% khi provider bình thường | Phân biệt lỗi vĩnh viễn/tạm thời |
-| Thời gian UI có thông báo rõ ràng | Dưới 2 giây | Kiểm thử với mạng chậm và screen reader |
-| Phần trăm người dùng hoàn tất luồng | Mức mục tiêu do tổ chức phê duyệt | Phân nhóm, tránh lấy trung bình che nhóm yếu thế |
+| Challenge creation API p95 | Under 800 ms | Measure at server, isolating provider time |
+| Notification delivery failure rate | Under 1% during normal provider health | Distinguish permanent vs. transient errors |
+| Time for UI to show clear status | Under 2 seconds | Test on slow networks and with screen readers |
+| Percentage of users completing flow | Organization-approved target | Segment cohorts to avoid averages masking disadvantaged groups |
 
-Không điều chỉnh TTL của OTP chỉ để đạt một dashboard đẹp. Nếu mã đến sau khi hết hạn, phải phát hiện nguyên nhân về hàng đợi, đồng hồ, vùng mạng hoặc lựa chọn kênh. Thử thách mới phải hủy hoặc vô hiệu hóa thử thách cũ theo quy tắc đã thiết kế; không để hai mã cùng hợp lệ tùy tiện.
+Do not adjust OTP TTLs merely to make a dashboard look good. If codes arrive after expiry, diagnose the root cause across queues, clocks, network regions, or channel selection. New challenges must cancel or invalidate old challenges per designed rules; never leave two codes arbitrarily valid at the same time.
 
-## 5. Thử nghiệm gián đoạn nhà cung cấp
+## 5. Testing Provider Outages
 
-Tạo **stub provider** trong môi trường thử nghiệm có thể trả 429, 500, 503, timeout, chậm ngẫu nhiên, gửi trùng, giao thông báo sai thứ tự và xác nhận thành công nhưng thực tế không giao. Không phát sinh SMS/push thật với số hay tài khoản người dùng sản xuất.
+Build a **stub provider** in the test environment capable of returning 429, 500, 503, timeouts, random delays, duplicate deliveries, out-of-order notifications, and delivery-success ACKs that never actually deliver. Never trigger real SMS/pushes to production user numbers or accounts.
 
-Kịch bản kiểm thử chuẩn:
+Standard test scenarios:
 
-- **Provider chậm:** backend có timeout hữu hạn, giao diện thông báo đang chờ, người dùng không bị mắc kẹt. Hàng đợi không tăng vô hạn và retry có backoff/jitter, tôn trọng giới hạn tốc độ.
-- **Provider lỗi hoàn toàn:** hệ thống ghi sự cố, ngừng gửi lại vô ích, đưa ra lựa chọn phương thức khác **chỉ nếu policy và trạng thái đăng ký cho phép**. Không tự cấp phiên bỏ qua.
-- **Provider trả phản hồi trùng:** xử lý idempotent theo request/challenge ID; một lần phê duyệt không tạo nhiều phiên.
-- **Chuyển vùng/nhà cung cấp:** bảo toàn ràng buộc user, challenge, TTL, số lần thử và dấu vết kiểm toán; không tái sử dụng secret ở môi trường sai.
-- **Phục hồi sau sự cố:** kiểm tra hàng đợi tồn, thông báo cũ đến muộn phải bị từ chối nếu challenge đã hết hạn hoặc bị thay thế; không “phê duyệt bù” cho phiên đã hủy.
+- **Slow provider:** backend enforces bounded timeouts, UI shows pending status, users are not stuck. Queues do not grow unbounded, and retries use backoff/jitter while respecting rate limits.
+- **Total provider failure:** system logs the incident, stops futile retries, and offers another method **only if policy and enrollment state permit**. Never issue a bypass session.
+- **Provider returns duplicate responses:** handle idempotently by request/challenge ID; a single approval never creates multiple sessions.
+- **Region/provider failover:** preserve user, challenge, TTL, attempt count, and audit trail bindings; do not reuse secrets in the wrong environment.
+- **Post-incident recovery:** inspect backlogged queues; delayed old notifications must be rejected if the challenge has expired or been superseded; never "retroactively approve" a cancelled session.
 
-Luồng dự phòng quan trọng nhất là **fail closed cho tài nguyên nhạy cảm**: người dùng có thể nhận thông báo lỗi, được hướng dẫn thử phương thức đã đăng ký khác hoặc dùng quy trình truy cập khẩn cấp được phê duyệt, nhưng không được vượt qua cổng bảo đảm chỉ vì SMS gateway gặp sự cố.
+The single most critical fallback rule is **fail closed for sensitive resources**: users may see an error notice, be guided to try another enrolled method, or use an approved emergency access process, yet must never bypass the assurance gate simply because an SMS gateway failed.
 
-## 6. Ma trận test case tối thiểu
+## 6. Minimum Test Case Matrix
 
-| ID | Điều kiện | Thao tác | Kết quả phải kiểm chứng |
+| ID | Condition | Action | Result to verify |
 | --- | --- | --- | --- |
-| A01 | Chỉ dùng bàn phím | Đăng nhập, chọn TOTP, nhập mã | Focus tuần tự, lỗi đọc được, không thao tác chuột bắt buộc |
-| A02 | Screen reader bật | Thử mã sai và mã hết hạn | Thông báo phân biệt, không lộ secret |
-| A03 | Phóng to 200–400% | Đổi phương thức và hủy | Không mất nút chính hoặc nội dung |
-| L01 | RTT cao, mất gói | Yêu cầu SMS rồi gửi lại | UI có trạng thái, rate limit, không trùng challenge vô hạn |
-| L02 | Thông báo đến sau TTL | Nhập mã cũ | Bị từ chối, có đường yêu cầu mới |
-| P01 | Gateway trả 503 | Bắt đầu MFA qua SMS | Không cấp session trước khi verify |
-| P02 | Push trả callback trùng | Phê duyệt một lần | Một kết quả duy nhất, audit đủ |
-| P03 | Provider hồi phục | Nhận push cũ sau khi đã hủy | Phản hồi cũ không có hiệu lực |
-| P04 | Fallback bị policy cấm | Cố ép tham số “sms” qua API | 403/deny hoặc lỗi chính sách tương đương, không hạ bảo đảm |
-| C01 | Người dùng thiếu phương tiện chính | Chọn luồng hỗ trợ | Có phương án an toàn/được phê duyệt, không backdoor |
+| A01 | Keyboard-only | Sign in, choose TOTP, enter code | Sequential focus, readable errors, no mouse required |
+| A02 | Screen reader enabled | Try wrong code and expired code | Distinct announcements, no secrets exposed |
+| A03 | Zoom 200–400% | Switch method and cancel | Primary buttons and content remain visible |
+| L01 | High RTT, packet loss | Request SMS then resend | UI shows state, rate-limited, no infinite duplicate challenges |
+| L02 | Notification arrives after TTL | Enter old code | Rejected, path to request a new one |
+| P01 | Gateway returns 503 | Initiate SMS MFA | No session issued before verification |
+| P02 | Push returns duplicate callback | Approve once | Single outcome, complete audit |
+| P03 | Provider recovers | Receive old push after cancellation | Old response has no effect |
+| P04 | Fallback forbidden by policy | Force "sms" parameter via API | 403/deny or equivalent policy error, no assurance downgrade |
+| C01 | User lacks primary device | Select support flow | Safe/approved option exists, no backdoor |
 
-Mỗi test cần lưu: mã ca thử, phiên bản policy, loại tài khoản, phương thức, điều kiện mạng, hành động, kết quả API, trạng thái server, sự kiện audit, thời điểm và kết luận. Tách dữ liệu giả khỏi dữ liệu cá nhân thật.
+Each test must record: test ID, policy version, account type, method, network condition, action, API outcome, server state, audit event, timestamp, and conclusion. Keep synthetic data separate from real personal data.
 
-## 7. Mẫu thực hành fault injection
+## 7. Fault Injection Practice Template
 
-Một bộ giả lập có thể cung cấp các chế độ sau mà không cần tích hợp nhà cung cấp thật:
+A simulator can offer the following modes without integrating a real provider:
 
 ~~~yaml
 provider_stub:
@@ -95,22 +95,22 @@ test_expect:
   audit_event: provider_delivery_failed
 ~~~
 
-Chạy cùng tình huống cho SMS, push và các luồng có provider ngoài. Với passkey/WebAuthn, mô phỏng thiết bị không hỗ trợ, user cancel và challenge hết hạn thay vì giả vờ đã có chữ ký hợp lệ. Kiểm thử có thể tự động hóa bằng API/UI integration, nhưng quan sát screen reader, ngôn ngữ và trải nghiệm nhận thông báo vẫn cần kiểm thử thủ công.
+Run the same scenarios across SMS, push, and other external-provider flows. For passkey/WebAuthn, simulate unsupported devices, user cancellation, and expired challenges instead of faking valid signatures. Testing can be automated via API/UI integration, while screen reader behavior, wording, and notification delivery experience still require manual verification.
 
-## 8. Quan sát và dữ liệu nhạy cảm
+## 8. Observability and Sensitive Data
 
-Correlation ID cần xuyên suốt request → challenge → provider → verification → audit mà không chứa mã OTP, bí mật TOTP, số điện thoại đầy đủ, dữ liệu sinh trắc học hoặc nội dung chữ ký. Giám sát theo tỷ lệ lỗi và độ trễ, không đưa secret vào logs/traces. Mọi trace phục vụ kiểm thử phải có chính sách lưu giữ và quyền truy cập giới hạn.
+Correlation IDs must span request -> challenge -> provider -> verification -> audit without containing OTP codes, TOTP secrets, full phone numbers, biometric data, or signature payloads. Monitor error rates and latencies without putting secrets into logs/traces. Every trace kept for testing must have a retention policy and restricted access controls.
 
-Khi giả lập lỗi nhà cung cấp, cần kiểm tra cả cảnh báo vận hành: cảnh báo có phát hiện tăng timeout không; người trực có phân biệt nhà cung cấp hỏng với credential stuffing; dashboard có cho thấy người dùng bị ảnh hưởng theo vùng/phương thức; runbook có nêu hành động dự phòng đúng bảo đảm và rollback hay không.
+When simulating provider failures, also verify operational alerts: do alerts detect rising timeouts; can on-call engineers distinguish a broken provider from credential stuffing; do dashboards show impacted users by region/method; and do runbooks specify assurance-preserving fallback and rollback actions?
 
-## 9. Tiêu chí nghiệm thu và bài tập
+## 9. Acceptance Criteria and Exercises
 
-Một đợt thử PASS khi mọi trường hợp bắt buộc trong ma trận có bằng chứng, không có đường vòng cấp phiên khi MFA chưa được xác minh, không có lỗi trợ năng nghiêm trọng chưa được xử lý, và các SLO đã phê duyệt được đo theo đúng điều kiện. Lỗi về bảo đảm xác thực luôn có ưu tiên cao hơn việc cải thiện vài phần trăm tốc độ.
+A test cycle PASSES when every mandatory case in the matrix has evidence, no bypass path issues sessions before MFA verification, no critical accessibility defects remain unresolved, and approved SLOs are measured under valid conditions. Authentication assurance defects always take higher priority than shaving a few percent off latency.
 
-**Bài tập 1:** thiết kế luồng có ba phương thức TOTP, passkey và SMS; chọn cách xử lý khi SMS chậm hai phút nhưng TTL mã chỉ một phút. Giải thích tại sao kéo dài TTL không phải giải pháp mặc định.
+**Exercise 1:** Design a flow with three methods—TOTP, passkey, and SMS—and decide how to handle SMS delayed by two minutes when the code TTL is one minute. Explain why extending TTL is not the default solution.
 
-**Bài tập 2:** dựng ma trận bàn phím/screen reader cho bước đăng ký passkey; xác định sự kiện focus, lỗi canceled, phương án thay thế và bằng chứng.
+**Exercise 2:** Build a keyboard/screen reader matrix for passkey enrollment; specify focus events, cancellation errors, alternative methods, and evidence.
 
-**Bài tập 3:** tạo bảng fault injection 429/503/timeout/duplicate/late callback và chỉ rõ server state cần quan sát, tiêu chí idempotence, retry và fail-closed.
+**Exercise 3:** Create a fault injection table for 429/503/timeout/duplicate/late callbacks and specify the server states to observe, idempotency criteria, retries, and fail-closed behavior.
 
-**Checklist cuối:** có kiểm thử người dùng với công nghệ hỗ trợ; có số đo p95/p99 theo phân nhóm; có fault injection không dùng dữ liệu thật; có kiểm soát downgrade; có cảnh báo/runbook; có bằng chứng về challenge binding và quyền truy cập sau lỗi. Đây là điểm cân bằng giữa an toàn, tin cậy và khả năng sử dụng trong vận hành MFA.
+**Final checklist:** user testing with assistive technology conducted; p95/p99 measurements segmented by cohort; fault injection performed without real data; downgrade controls verified; alerts/runbooks in place; evidence of challenge binding and post-failure access restrictions collected. This represents the balance among security, reliability, and usability in operating MFA.

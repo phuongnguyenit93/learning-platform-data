@@ -1,112 +1,112 @@
-# Attack surface thay đổi theo thời gian
+# Attack Surface Changes Over Time
 
-Attack surface (bề mặt tấn công) là tập hợp tài sản, giao diện, danh tính, luồng dữ liệu và điểm kết nối mà qua đó một tác nhân có thể tương tác với hệ thống hoặc tác động đến tính bảo mật, tính toàn vẹn và tính sẵn sàng của hệ thống. Bề mặt này không cố định. Nó thay đổi khi tổ chức phát hành phiên bản mới, thêm tích hợp, mở cổng mạng, cấp quyền, chuyển dữ liệu lên cloud, thay nhà cung cấp hoặc ngừng một dịch vụ.
+An attack surface is the collection of assets, interfaces, identities, data flows, and connection points through which an actor can interact with a system or impact its confidentiality, integrity, and availability. This surface is not static. It changes when organizations ship new releases, add integrations, open network ports, grant permissions, migrate data to the cloud, switch vendors, or retire a service.
 
-Vì vậy, một bản kiểm kê đúng tại thời điểm lập ra có thể trở nên thiếu chính xác chỉ sau một lần triển khai. Quản trị attack surface cần theo dõi cả **trạng thái hiện tại** lẫn **sự thay đổi giữa các thời điểm**, sau đó xác định thay đổi nào tạo ra khả năng tấn công mới hoặc làm tăng rủi ro.
+Therefore, an inventory that is accurate when created can become inaccurate after just one deployment. Attack surface governance must track both **current state** and **changes between points in time**, then determine which changes introduce new attack possibilities or heighten risk.
 
-Bài học này tập trung vào cách nhận biết, đánh giá và quản lý sự biến động đó trên ứng dụng, API, hạ tầng cloud, danh tính, mạng và chuỗi cung ứng.
+This lesson focuses on recognizing, assessing, and managing that drift across applications, APIs, cloud infrastructure, identities, networks, and the supply chain.
 
-## 1. Vì sao attack surface luôn biến động?
+## 1. Why Does the Attack Surface Always Fluctuate?
 
-Một hệ thống hiện đại thường được tạo thành từ nhiều thành phần có vòng đời và tốc độ thay đổi khác nhau. Một số thay đổi do con người chủ động thực hiện; một số khác phát sinh tự động từ nền tảng hoặc từ bên thứ ba.
+A modern system typically consists of many components with varying lifecycles and rates of change. Some changes are intentionally made by humans; others arise automatically from platforms or third parties.
 
-| Nguồn thay đổi | Ví dụ | Tác động có thể có |
+| Change source | Example | Potential impact |
 |---|---|---|
-| Phát triển ứng dụng | Thêm trang quản trị, endpoint API, chức năng tải tệp hoặc webhook | Xuất hiện điểm vào mới, thay đổi cách xác thực và xử lý dữ liệu |
-| Triển khai và cấu hình | Mở ingress, đổi security group, bật debug, tạo môi trường preview | Dịch vụ vốn nội bộ có thể trở nên truy cập được từ Internet |
-| Cloud và container | Autoscaling, workload tạm thời, serverless function, cluster mới | Tài sản xuất hiện và biến mất nhanh, dễ bị bỏ sót trong kiểm kê thủ công |
-| Danh tính và quyền | Tạo tài khoản dịch vụ, thêm role, thay chính sách IAM, nhân viên rời tổ chức | Quyền truy cập hoặc đường di chuyển giữa các hệ thống thay đổi |
-| Dữ liệu và tích hợp | Kết nối SaaS, thêm bucket, đổi pipeline, chia sẻ dữ liệu với đối tác | Xuất hiện luồng dữ liệu và ranh giới tin cậy mới |
-| Chuỗi cung ứng | Nâng phiên bản thư viện, thêm package, đổi image nền hoặc nhà cung cấp | Thành phần phụ thuộc và nguồn rủi ro bên ngoài thay đổi |
-| DNS và chứng chỉ | Thêm subdomain, đổi bản ghi, cấp chứng chỉ, bỏ domain cũ | Tạo hoặc để lại hostname có thể truy cập, kể cả khi dịch vụ gốc đã ngừng |
-| Vận hành và ứng phó sự cố | Mở quyền tạm thời, tạo máy xử lý sự cố, thay tuyến mạng | Cấu hình tạm có thể tồn tại lâu hơn dự kiến |
+| Application development | Adding an admin page, API endpoint, file upload feature, or webhook | New entry points appear; authentication and data handling change |
+| Deployment and configuration | Opening ingress, changing security groups, enabling debug, creating preview environments | Previously internal services may become reachable from the Internet |
+| Cloud and containers | Autoscaling, ephemeral workloads, serverless functions, new clusters | Assets appear and vanish rapidly, easily missed in manual inventories |
+| Identity and permissions | Creating service accounts, adding roles, changing IAM policies, employee departures | Access rights or pivot paths across systems shift |
+| Data and integrations | Connecting SaaS, adding buckets, modifying pipelines, sharing data with partners | New data flows and trust boundaries emerge |
+| Supply chain | Upgrading library versions, adding packages, changing base images or vendors | Dependencies and external risk sources change |
+| DNS and certificates | Adding subdomains, changing records, issuing certificates, dropping old domains | Creates or leaves behind reachable hostnames even when original services stopped |
+| Operations and incident response | Opening temporary access, spinning up troubleshooting hosts, altering network routes | Temporary configs may persist longer than intended |
 
-Không phải mọi thay đổi đều làm tăng rủi ro. Thêm một kiểm soát, đóng một endpoint hoặc thu hẹp quyền có thể làm attack surface nhỏ đi. Mục tiêu là nhận diện được **điều gì đã thay đổi, thay đổi đó có được dự kiến và phê duyệt hay không, và hệ quả bảo mật của nó là gì**.
+Not every change increases risk. Adding a control, closing an endpoint, or narrowing permissions can shrink the attack surface. The objective is to recognize **what changed, whether that change was expected and approved, and what its security implications are**.
 
-## 2. Nhìn attack surface như một trạng thái có vòng đời
+## 2. Viewing the Attack Surface as a Stateful Lifecycle
 
-Có thể mô tả vòng đời của một tài sản bằng các trạng thái sau:
+An asset's lifecycle can be described by the following states:
 
-1. **Được tạo:** tài nguyên, tài khoản, endpoint hoặc thành phần phụ thuộc được khởi tạo.
-2. **Được cấu hình:** thiết lập mạng, danh tính, xác thực, logging, mã hóa và quyền sở hữu được áp dụng.
-3. **Được đưa vào sử dụng:** tài sản kết nối với người dùng, Internet, hệ thống nội bộ hoặc dữ liệu.
-4. **Được thay đổi:** phiên bản, cấu hình, quyền, vị trí, chủ sở hữu hoặc quan hệ phụ thuộc thay đổi.
-5. **Được ngừng sử dụng:** chức năng hoặc tài nguyên được đánh dấu không còn phục vụ nghiệp vụ.
-6. **Được thu hồi và xác minh:** endpoint bị đóng, quyền và thông tin xác thực bị thu hồi, bản ghi DNS và tích hợp được xử lý, dữ liệu được lưu trữ hoặc xóa theo chính sách.
+1. **Created:** a resource, account, endpoint, or dependency is provisioned.
+2. **Configured:** network settings, identity, authentication, logging, encryption, and ownership are applied.
+3. **Put into use:** the asset connects to users, the Internet, internal systems, or data.
+4. **Modified:** version, configuration, permissions, location, owner, or dependency relationships change.
+5. **Deprecated:** a feature or resource is marked as no longer serving business needs.
+6. **Decommissioned and verified:** endpoints closed, permissions and credentials revoked, DNS records and integrations handled, data archived or deleted per policy.
 
-Trạng thái “ngừng sử dụng” chưa đồng nghĩa với “đã loại khỏi attack surface”. Một máy ảo đã tắt vẫn có thể để lại ổ đĩa chứa dữ liệu, snapshot, khóa truy cập, bản ghi DNS hoặc tài khoản dịch vụ. Một API cũ có thể không còn được giao diện chính gọi đến nhưng vẫn truy cập được trực tiếp. Việc kết thúc vòng đời chỉ hoàn tất sau khi các điểm truy cập và phụ thuộc liên quan đã được kiểm tra.
+"Deprecated" status does not equate to "removed from the attack surface." A powered-off VM can still leave behind disks containing data, snapshots, access keys, DNS records, or service accounts. A legacy API may no longer be called by the main UI yet remain directly reachable. End-of-life is complete only after related access points and dependencies have been checked.
 
-Đặc biệt, tài nguyên tạm thời trong cloud có thể tồn tại vài phút hoặc vài giờ. Nếu chỉ kiểm kê theo tháng, tổ chức có thể bỏ lỡ toàn bộ vòng đời của chúng. Cần lưu được sự kiện tạo, thay đổi và xóa, đồng thời giữ lịch sử đủ lâu để điều tra khi cần.
+Specifically, ephemeral resources in the cloud may exist for minutes or hours. If inventorying occurs only monthly, an organization can miss their entire lifecycle. Creation, modification, and deletion events must be recorded, with history retained long enough for investigation when needed.
 
-## 3. Các loại thay đổi cần theo dõi
+## 3. Types of Changes to Monitor
 
-### 3.1. Thay đổi về tài sản và điểm vào
+### 3.1. Asset and Entry Point Changes
 
-Theo dõi hostname, địa chỉ IP, cổng, listener, ứng dụng, API, cổng quản trị, cổng tải tệp, webhook và các dịch vụ công khai. Khi có tài sản mới, cần xác định chủ sở hữu, môi trường, mục đích, nguồn truy cập được phép và dữ liệu mà tài sản có thể chạm tới.
+Monitor hostnames, IP addresses, ports, listeners, applications, APIs, admin portals, upload portals, webhooks, and public services. When a new asset appears, determine its owner, environment, purpose, allowed access sources, and data the asset can touch.
 
-Khi tài sản biến mất khỏi một nguồn kiểm kê, hãy xác minh nó đã được thu hồi thực sự. Không nên tự động coi việc một tài nguyên không còn xuất hiện trong lần quét mới là bằng chứng rằng mọi đường truy cập đã đóng.
+When an asset disappears from an inventory source, verify it was genuinely retired. Do not automatically assume a resource missing from a new scan proves all access paths are closed.
 
-### 3.2. Thay đổi về cấu hình và khả năng tiếp cận
+### 3.2. Configuration and Reachability Changes
 
-Một ứng dụng không cần thay đổi mã vẫn có thể có attack surface mới nếu cấu hình thay đổi. Ví dụ:
+An application can acquire a new attack surface without any code changes if configurations shift. Examples:
 
-- Một security group cho phép truy cập từ mọi địa chỉ thay vì chỉ từ mạng quản trị.
-- Một bucket chuyển từ private sang public.
-- Một cổng quản trị được đưa ra Internet.
-- Một môi trường thử nghiệm được tạo từ dữ liệu gần giống dữ liệu production.
-- Một API gateway bỏ qua bước xác thực cho một route mới.
+- A security group permits access from all addresses instead of only the management network.
+- A bucket switches from private to public.
+- An admin port is exposed to the Internet.
+- A test environment is populated with data closely resembling production data.
+- An API gateway bypasses authentication for a newly added route.
 
-Cần so sánh cấu hình thực tế với cấu hình chuẩn đã được phê duyệt. Infrastructure as Code (IaC) cho biết trạng thái mong muốn trong mã; hệ thống đang chạy mới cho biết trạng thái thực tế. Hai trạng thái có thể lệch nhau do thay đổi thủ công, lỗi triển khai hoặc cơ chế tự động của nền tảng.
+Compare actual configurations against approved baseline configurations. Infrastructure as Code (IaC) shows desired state in code; the running system shows actual state. The two states can diverge due to manual edits, deployment bugs, or automated platform mechanisms.
 
-### 3.3. Thay đổi về danh tính và quyền
+### 3.3. Identity and Permission Changes
 
-Tài khoản người dùng, tài khoản dịch vụ, role, nhóm, khóa truy cập và quan hệ tin cậy đều có thể mở thêm đường vào hệ thống. Cần theo dõi:
+User accounts, service accounts, roles, groups, access keys, and trust relationships can all open additional paths into the system. Track:
 
-- Danh tính mới được tạo, kích hoạt hoặc liên kết với nhà cung cấp danh tính khác.
-- Quyền được thêm, mở rộng hoặc gán ở phạm vi rộng hơn.
-- Quyền truy cập liên tài khoản hoặc liên tenant được thiết lập.
-- Khóa, token, chứng chỉ hoặc thông tin xác thực được tạo, xoay vòng hay thu hồi.
-- Tài khoản không còn chủ sở hữu hoặc không còn hoạt động nhưng vẫn có quyền.
+- New identities created, activated, or federated with external identity providers.
+- Permissions added, broadened, or assigned at wider scopes.
+- Cross-account or cross-tenant access permissions established.
+- Keys, tokens, certificates, or credentials created, rotated, or revoked.
+- Accounts lacking owners or inactive yet retaining permissions.
 
-Một thay đổi quyền nhỏ có thể có tác động lớn nếu danh tính đó truy cập được dữ liệu nhạy cảm hoặc có thể tạo thêm danh tính khác.
+A small permission change can carry huge impact if that identity can reach sensitive data or create additional identities.
 
-### 3.4. Thay đổi về luồng dữ liệu và ranh giới tin cậy
+### 3.4. Data Flow and Trust Boundary Changes
 
-Khi hệ thống bắt đầu gửi dữ liệu sang một SaaS, gọi API của đối tác hoặc cho phép một workload truy cập cơ sở dữ liệu mới, ranh giới tin cậy đã thay đổi. Cần ghi nhận dữ liệu nào đi qua, nguồn và đích là gì, giao thức nào được sử dụng, danh tính nào thực hiện kết nối, dữ liệu có nhạy cảm hay không và kiểm soát nào bảo vệ luồng đó.
+When a system starts sending data to a SaaS tool, calling a partner API, or allowing a workload to access a new database, trust boundaries change. Record what data passes through, source and destination, protocol used, identity making the connection, whether data is sensitive, and which controls protect the flow.
 
-Đừng chỉ theo dõi kết nối mạng. Một dịch vụ có thể không mở cổng inbound nhưng vẫn tạo rủi ro qua kết nối outbound, webhook, quyền truy cập kho mã hoặc token được chia sẻ.
+Do not monitor only network connections. A service might open no inbound ports yet still create risk via outbound connections, webhooks, repository access rights, or shared tokens.
 
-### 3.5. Thay đổi về phần mềm và chuỗi cung ứng
+### 3.5. Software and Supply Chain Changes
 
-Một lần nâng cấp dependency có thể thay đổi mã được thực thi, quyền của tiến trình, hành vi mạng hoặc thành phần được đóng gói vào image. Theo dõi package mới, phiên bản, nguồn tải, image nền, plugin, action trong pipeline và quyền của runner CI/CD. Khi dependency bị loại bỏ, cũng cần xác minh nó không còn được tham chiếu trong image, artifact hoặc quy trình build đang hoạt động.
+A dependency upgrade can change executed code, process privileges, network behavior, or components packaged into an image. Track new packages, versions, download sources, base images, plugins, pipeline actions, and CI/CD runner permissions. When a dependency is removed, verify it is also no longer referenced in active images, artifacts, or build processes.
 
-## 4. Xây dựng cơ chế phát hiện thay đổi
+## 4. Building Change Detection Mechanisms
 
-Một quy trình hiệu quả thường kết hợp ba loại tín hiệu:
+An effective process typically combines three types of signals:
 
-- **Tín hiệu khai báo:** IaC, cấu hình chuẩn, danh mục dịch vụ, sơ đồ kiến trúc, hồ sơ API và yêu cầu thay đổi. Chúng mô tả trạng thái dự kiến.
-- **Tín hiệu vận hành:** nhật ký audit của cloud, sự kiện triển khai, thay đổi DNS, chứng chỉ, firewall, gateway, nền tảng danh tính, container và hệ thống giám sát. Chúng phản ánh điều đã xảy ra.
-- **Tín hiệu khám phá:** kiểm kê tài sản, quan sát endpoint, quét dịch vụ trong phạm vi được phép, phát hiện subdomain và kiểm kê dependency. Chúng giúp tìm tài sản đang tồn tại nhưng chưa được khai báo.
+- **Declarative signals:** IaC, standard configurations, service catalogs, architecture diagrams, API records, and change requests. These describe intended state.
+- **Operational signals:** cloud audit logs, deployment events, DNS changes, certificates, firewalls, gateways, identity platforms, containers, and monitoring systems. These reflect what occurred.
+- **Discovery signals:** asset inventories, endpoint observation, authorized-scope service scans, subdomain discovery, and dependency inventories. These uncover existing assets not yet declared.
 
-Không một nguồn đơn lẻ nào đảm bảo đầy đủ. Ví dụ, danh mục CMDB có thể chưa cập nhật tài nguyên vừa được tạo; IaC có thể không chứa thay đổi thủ công; một lần quét mạng có thể không nhìn thấy endpoint chỉ hoạt động trong thời gian ngắn. Cần đối chiếu nhiều nguồn và lưu lại nguồn bằng chứng cho mỗi tài sản.
+No single source guarantees completeness. For example, a CMDB might not yet reflect newly provisioned resources; IaC might omit manual edits; a network scan might miss short-lived endpoints. Cross-reference multiple sources and retain evidence provenance for each asset.
 
-### 4.1. Thiết lập đường cơ sở
+### 4.1. Establishing a Baseline
 
-Đường cơ sở (baseline) là ảnh chụp trạng thái đã được xác minh tại một thời điểm. Baseline nên mô tả tối thiểu:
+A baseline is a snapshot of verified state at a point in time. A baseline should minimally describe:
 
-| Thuộc tính | Câu hỏi cần trả lời |
+| Attribute | Question to answer |
 |---|---|
-| Định danh tài sản | Đây là tài sản nào? Có định danh ổn định nào để đối chiếu qua các lần ghi nhận? |
-| Loại và môi trường | Ứng dụng, API, máy chủ, bucket, tài khoản hay dependency? Dev, test hay production? |
-| Chủ sở hữu | Nhóm hoặc cá nhân nào chịu trách nhiệm? |
-| Vị trí và phạm vi | Nằm trong cloud account, tenant, cluster, mạng hoặc khu vực nào? |
-| Khả năng tiếp cận | Ai hoặc hệ thống nào có thể truy cập? Có public exposure không? |
-| Danh tính và quyền | Dùng cơ chế xác thực nào? Có role hoặc quyền đặc biệt nào? |
-| Dữ liệu và phụ thuộc | Xử lý loại dữ liệu gì? Kết nối tới hệ thống nào? |
-| Vòng đời | Khi nào được tạo, lần cuối được thấy, dự kiến hết hạn hoặc ngừng sử dụng? |
-| Nguồn bằng chứng | Được phát hiện từ IaC, audit log, CMDB hay hoạt động khám phá nào? |
+| Asset identifier | Which asset is this? Is there a stable identifier for reconciliation across observations? |
+| Type and environment | Application, API, server, bucket, account, or dependency? Dev, test, or production? |
+| Owner | Which team or individual is accountable? |
+| Location and scope | In which cloud account, tenant, cluster, network, or region does it reside? |
+| Reachability | Who or which system can access it? Is there public exposure? |
+| Identity and permissions | Which authentication mechanism is used? Are there special roles or privileges? |
+| Data and dependencies | What data types does it process? Which systems does it connect to? |
+| Lifecycle | When was it created, last seen, expected to expire, or decommissioned? |
+| Evidence source | Discovered from IaC, audit logs, CMDB, or which discovery activity? |
 
-Ví dụ một bản ghi rút gọn:
+Abbreviated example record:
 
 ~~~json
 {
@@ -125,110 +125,110 @@ Ví dụ một bản ghi rút gọn:
 }
 ~~~
 
-Đây là ví dụ minh họa về cấu trúc dữ liệu, không phải định dạng bắt buộc cho mọi tổ chức. Điều quan trọng là định danh tài sản có thể đối chiếu được, trường dữ liệu có ý nghĩa nhất quán và mỗi phát hiện có nguồn gốc rõ ràng.
+This illustrates data structure, not a mandatory schema for every organization. What matters is that asset identifiers can be reconciled, fields carry consistent semantics, and every finding has clear provenance.
 
-### 4.2. So sánh trạng thái theo thời gian
+### 4.2. Comparing State Over Time
 
-Với mỗi chu kỳ hoặc sự kiện, so sánh trạng thái mới với baseline gần nhất để phân loại:
+For each cycle or event, compare the new state against the latest baseline to classify:
 
-- **New:** tài sản hoặc điểm vào mới được phát hiện.
-- **Changed:** thuộc tính bảo mật thay đổi, chẳng hạn exposure, quyền, chủ sở hữu hoặc dependency.
-- **Removed:** tài sản không còn được quan sát hoặc đã có bằng chứng thu hồi.
-- **Unchanged:** chưa thấy thay đổi đáng kể.
-- **Unknown:** dữ liệu không đủ để kết luận, ví dụ nguồn kiểm kê bị gián đoạn.
+- **New:** newly discovered asset or entry point.
+- **Changed:** security-relevant attributes altered, such as exposure, permissions, owner, or dependencies.
+- **Removed:** asset no longer observed or accompanied by retirement evidence.
+- **Unchanged:** no significant changes observed.
+- **Unknown:** insufficient data to conclude, e.g., an inventory source experienced an outage.
 
-Phân loại “Removed” cần thận trọng. Nếu một nguồn dữ liệu ngừng gửi log, kết quả có thể trông giống như tài sản đã biến mất. Trước khi đóng hồ sơ, hãy kiểm tra trạng thái từ nguồn độc lập hoặc sự kiện thu hồi chính thức.
+Treat "Removed" classifications cautiously. If a data source stops sending logs, results can look as though an asset vanished. Before closing a record, check status from an independent source or formal decommissioning event.
 
-Để tránh tạo cảnh báo giả, cần chuẩn hóa định danh. Một workload có thể xuất hiện dưới nhiều tên hoặc địa chỉ IP khác nhau qua các lần triển khai. Ngược lại, hai tài sản khác nhau có thể dùng chung một IP hoặc hostname thông qua proxy. Nên kết hợp ID từ nền tảng, tài khoản, vùng, loại tài nguyên và quan hệ với dịch vụ để đối chiếu.
+To avoid generating false alerts, normalize identifiers. A workload may appear under different names or IP addresses across deployments. Conversely, two distinct assets may share an IP or hostname behind a proxy. Combine platform IDs, accounts, regions, resource types, and service relationships when reconciling.
 
-## 5. Đánh giá mức độ rủi ro của thay đổi
+## 5. Evaluating the Risk Level of Changes
 
-Không phải thay đổi nào cũng cần xử lý khẩn cấp. Ưu tiên dựa trên khả năng một thay đổi tạo ra đường tấn công có thể sử dụng và mức thiệt hại nếu đường đó bị khai thác.
+Not every change requires urgent action. Prioritize based on the likelihood a change creates a usable attack path and the damage if that path is exploited.
 
-Có thể đánh giá từng thay đổi theo các khía cạnh sau:
+Evaluate each change across these dimensions:
 
-| Khía cạnh | Mức cần chú ý cao khi |
+| Dimension | High attention warranted when |
 |---|---|
-| Mức phơi lộ | Tài sản chuyển từ nội bộ sang Internet hoặc mở cho nhiều nguồn không xác định |
-| Khả năng khai thác | Dịch vụ có điểm yếu đã biết, cấu hình yếu hoặc cơ chế xác thực thiếu chặt chẽ |
-| Quyền và khả năng lan truyền | Danh tính có quyền quản trị, truy cập nhiều tài khoản hoặc tạo thêm quyền |
-| Mức nhạy cảm của dữ liệu | Tài sản xử lý dữ liệu cá nhân, bí mật kinh doanh hoặc thông tin xác thực |
-| Khả năng tiếp cận đường tấn công | Có thể đi từ điểm vào mới tới tài sản quan trọng qua các kết nối hiện có |
-| Mức độ không được kiểm soát | Không có chủ sở hữu, không có phê duyệt, không có logging hoặc không rõ mục đích |
+| Exposure level | Asset transitions from internal to Internet or opens to broad unknown sources |
+| Exploitability | Service has known weaknesses, weak configuration, or lax authentication mechanisms |
+| Privileges and propagation | Identity holds admin rights, accesses multiple accounts, or can mint additional permissions |
+| Data sensitivity | Asset handles personal data, trade secrets, or credentials |
+| Attack path reachability | It is possible to traverse from the new entry point to critical assets via existing connections |
+| Lack of governance | No owner, no approval, no logging, or unclear purpose |
 
-Ví dụ, một endpoint công khai mới xử lý dữ liệu nhạy cảm và dùng xác thực yếu thường cần ưu tiên cao hơn một máy chủ thử nghiệm nội bộ không chứa dữ liệu quan trọng. Một thay đổi quyền IAM có thể đặc biệt nghiêm trọng nếu nó cho phép đọc secret, sửa pipeline hoặc triển khai mã lên production.
+For example, a new public endpoint processing sensitive data with weak authentication generally requires higher priority than an internal test server holding no critical data. An IAM permission change can be especially severe if it allows reading secrets, altering pipelines, or deploying code to production.
 
-Hãy đánh giá **đường tấn công**, không chỉ từng tài sản riêng lẻ. Một API có thể được bảo vệ tốt khi xem độc lập, nhưng nếu token của nó có thể đọc secret trong CI/CD và secret đó cho phép truy cập cloud account, toàn bộ chuỗi cần được xem xét. Sự kết hợp giữa điểm vào, danh tính, quyền, dữ liệu và phụ thuộc mới cho thấy mức rủi ro thực tế.
+Assess **attack paths**, not merely individual assets. An API may look well protected in isolation, yet if its token can read CI/CD secrets and those secrets allow accessing a cloud account, the entire chain must be assessed. Combining the entry point, identity, permissions, data, and new dependencies reveals actual risk.
 
-Có thể dùng thang điểm nội bộ để sắp xếp ưu tiên, nhưng tiêu chí và trọng số phải được thống nhất, hiệu chỉnh theo môi trường và không được xem là xác suất khai thác chính xác. Những thay đổi làm lộ dữ liệu nhạy cảm, mở quyền quản trị hoặc tạo đường đi trực tiếp tới hệ thống trọng yếu cần được xử lý ngay theo quy trình ứng phó của tổ chức.
+An internal scoring rubric can assist prioritization, provided criteria and weights are agreed upon, calibrated to the environment, and not treated as exact exploitation probabilities. Changes exposing sensitive data, opening administrative privileges, or creating direct paths to critical systems require immediate handling per organizational incident procedures.
 
-## 6. Quy trình xử lý một thay đổi đáng chú ý
+## 6. Workflow for Handling a Notable Change
 
-Một quy trình quản lý thay đổi attack surface có thể triển khai theo các bước sau:
+An attack surface change management process can follow these steps:
 
-1. **Phát hiện:** nhận sự kiện từ cloud, CI/CD, hệ thống danh tính, DNS, gateway, công cụ kiểm kê hoặc hoạt động khám phá.
-2. **Đối chiếu:** xác định tài sản liên quan, trạng thái trước đó, nguồn dữ liệu và thời điểm thay đổi.
-3. **Xác minh:** kiểm tra thay đổi có thực sự xảy ra, có nằm trong phạm vi được phép và có yêu cầu/phê duyệt tương ứng hay không.
-4. **Đánh giá:** xác định exposure, dữ liệu, quyền, phụ thuộc, ranh giới tin cậy và đường tấn công bị ảnh hưởng.
-5. **Gán trách nhiệm:** chuyển phát hiện tới chủ sở hữu dịch vụ hoặc nhóm kiểm soát phù hợp, kèm bằng chứng và thời hạn xử lý.
-6. **Khắc phục:** đóng điểm vào không cần thiết, thu hẹp quyền, sửa cấu hình, cập nhật dependency, bổ sung xác thực hoặc điều chỉnh luồng dữ liệu.
-7. **Xác minh sau xử lý:** kiểm tra trạng thái thực tế đã thay đổi đúng như mong muốn; cập nhật baseline và hồ sơ tài sản.
-8. **Rút kinh nghiệm:** nếu thay đổi không được dự kiến, tìm nguyên nhân trong quy trình triển khai, quyền vận hành, kiểm soát IaC hoặc quản lý nhà cung cấp.
+1. **Detect:** receive events from cloud, CI/CD, identity systems, DNS, gateways, inventory tools, or discovery activities.
+2. **Reconcile:** identify the associated asset, prior state, data source, and change timestamp.
+3. **Verify:** check whether the change actually occurred, falls within authorized scope, and has a corresponding request/approval.
+4. **Assess:** determine affected exposure, data, permissions, dependencies, trust boundaries, and attack paths.
+5. **Assign accountability:** route the finding to the service owner or appropriate control team with evidence and a remediation deadline.
+6. **Remediate:** close unneeded entry points, narrow permissions, fix configurations, update dependencies, add authentication, or adjust data flows.
+7. **Post-remediation verification:** confirm the live state changed as intended; update the baseline and asset record.
+8. **Learn and improve:** if the change was unintended, trace the root cause in deployment workflows, operational permissions, IaC controls, or vendor management.
 
-Nếu phát hiện cho thấy hệ thống đang bị xâm nhập hoặc thông tin xác thực có thể đã bị lộ, hãy chuyển sang quy trình ứng phó sự cố phù hợp. Không nên chờ hết chu kỳ kiểm kê định kỳ mới xử lý một đường truy cập nguy hiểm đang hoạt động.
+If a finding indicates active system compromise or potential credential exposure, escalate to the appropriate incident response process. Never wait for the next periodic inventory cycle to address a live hazardous access path.
 
-## 7. Ví dụ: môi trường preview vô tình mở ra Internet
+## 7. Example: A Preview Environment Accidentally Exposed to the Internet
 
-Một nhóm phát triển tạo môi trường preview để kiểm tra phiên bản mới của dịch vụ đơn hàng. Pipeline tự động cấp một hostname mới và triển khai ứng dụng lên cloud. Cấu hình mạng mặc định của môi trường này cho phép truy cập công khai. Ứng dụng dùng một token dịch vụ có quyền đọc dữ liệu từ hệ thống thử nghiệm.
+A development team spins up a preview environment to test a new version of the order service. The pipeline automatically provisions a new hostname and deploys the app to the cloud. Default network configuration for this environment allows public access. The app uses a service token permitted to read data from the test system.
 
-Nếu chỉ dựa vào danh mục tài sản cập nhật hàng tháng, môi trường preview có thể không xuất hiện trong danh sách. Một quy trình theo dõi thay đổi sẽ phát hiện:
+Relying solely on monthly asset catalogs, the preview environment might never appear in the list. A change-tracking process detects:
 
-- Sự kiện tạo workload và hostname mới từ nền tảng cloud hoặc pipeline.
-- Endpoint mới có thể truy cập từ Internet.
-- Danh tính dịch vụ được gắn với workload và quyền mà danh tính đó đang có.
-- Luồng kết nối từ preview tới hệ thống dữ liệu thử nghiệm.
-- Thiếu thông tin chủ sở hữu hoặc thời điểm tự động hết hạn.
+- Creation events for a new workload and hostname from the cloud platform or pipeline.
+- A new endpoint reachable from the Internet.
+- The service identity attached to the workload and the permissions it holds.
+- Outbound connection flows from the preview to the test data system.
+- Missing owner metadata or automatic expiration timestamp.
 
-Nhóm bảo mật xác minh đây là môi trường preview hợp lệ nhưng exposure công khai không nằm trong thiết kế được phê duyệt. Nhóm phát triển giới hạn truy cập qua cơ chế xác thực hoặc mạng được phép, giảm quyền của token, kiểm tra dữ liệu trong môi trường và đặt thời hạn tự động thu hồi. Sau khi sửa, nhóm kiểm tra endpoint từ bên ngoài, xác minh quyền thực tế và cập nhật hồ sơ tài sản.
+The security team verifies this is a valid preview environment, but public exposure was outside the approved design. The development team restricts access via authentication or allowed networks, narrows token permissions, audits data in the environment, and sets an automatic teardown timer. After fixes, the team retests the endpoint externally, verifies effective permissions, and updates the asset record.
 
-Bài học ở đây là một thay đổi có thể hợp lệ về mặt phát triển nhưng vẫn làm tăng attack surface ngoài dự kiến. Theo dõi vòng đời tài sản, exposure và danh tính cùng lúc giúp phát hiện sớm hơn.
+The lesson here is that a change may be valid from a development standpoint yet still expand the attack surface unexpectedly. Tracking asset lifecycle, exposure, and identities concurrently enables earlier detection.
 
-## 8. Theo dõi hiệu quả quản trị
+## 8. Tracking Governance Effectiveness
 
-Các chỉ số nên phản ánh khả năng nhìn thấy và xử lý thay đổi, thay vì chỉ đếm số lượng tài sản hoặc cảnh báo.
+Metrics should reflect the ability to see and handle changes rather than merely counting assets or alerts.
 
-- **Độ bao phủ kiểm kê:** tỷ lệ tài sản quan trọng có chủ sở hữu, môi trường, mức exposure và nguồn bằng chứng.
-- **Thời gian phát hiện thay đổi:** khoảng thời gian từ khi thay đổi xảy ra đến khi hệ thống ghi nhận được.
-- **Thời gian xác minh và giao xử lý:** thời gian để xác định thay đổi có hợp lệ hay không và chuyển tới đúng chủ sở hữu.
-- **Thời gian khắc phục:** thời gian xử lý theo mức độ rủi ro.
-- **Số tài sản không rõ chủ sở hữu:** tài sản đang hoạt động nhưng chưa có nhóm chịu trách nhiệm.
-- **Số thay đổi cấu hình ngoài quy trình:** thay đổi thực tế không khớp trạng thái đã khai báo hoặc phê duyệt.
-- **Số tài sản tồn dư:** endpoint, tài khoản, secret, DNS record hoặc tài nguyên còn tồn tại sau khi dịch vụ được tuyên bố ngừng sử dụng.
+- **Inventory coverage:** percentage of critical assets with owners, environments, exposure levels, and evidence sources.
+- **Time to detect changes:** elapsed time from when a change occurs to when systems record it.
+- **Time to verify and triage:** time needed to determine whether a change is valid and route it to the right owner.
+- **Time to remediate:** handling duration segmented by risk level.
+- **Unowned assets:** active assets lacking an accountable team.
+- **Out-of-band configuration changes:** live state diverging from declared or approved configurations.
+- **Residual assets:** endpoints, accounts, secrets, DNS records, or resources persisting after a service is declared retired.
 
-Nên phân tích xu hướng theo môi trường, nhóm sở hữu và loại thay đổi. Một số lượng cảnh báo tăng có thể phản ánh độ bao phủ phát hiện tốt hơn; cần xem tỷ lệ cảnh báo có giá trị, thời gian xử lý và số đường truy cập rủi ro còn tồn tại trước khi kết luận hiệu quả đang giảm.
+Analyze trends by environment, owning team, and change type. Rising alert volumes can reflect better detection coverage; inspect true-positive rates, handling times, and remaining risky access paths before concluding effectiveness is declining.
 
-## 9. Sai lầm thường gặp
+## 9. Common Mistakes
 
-- **Chỉ kiểm kê theo từng đợt:** bỏ lỡ workload ngắn hạn, thay đổi quyền và endpoint mới giữa hai lần kiểm tra.
-- **Tin hoàn toàn vào IaC:** bỏ sót thay đổi thủ công hoặc cấu hình do nền tảng tự tạo.
-- **Coi tài sản biến mất là đã được thu hồi:** bỏ lại DNS, snapshot, secret, tài khoản dịch vụ hoặc quyền liên kết.
-- **Chỉ theo dõi inbound:** bỏ qua kết nối outbound, webhook, token, quyền truy cập kho mã và đường đi qua dịch vụ trung gian.
-- **Chỉ đếm số lượng tài sản:** không thể hiện exposure, mức nhạy cảm dữ liệu, quyền và khả năng nối thành đường tấn công.
-- **Không gắn chủ sở hữu:** phát hiện có thể tồn tại lâu vì không ai chịu trách nhiệm xử lý.
-- **Quét ngoài phạm vi được phép:** gây gián đoạn hoặc tạo hoạt động không được phê duyệt. Việc khám phá phải có phạm vi, thời gian và giới hạn tác động rõ ràng.
+- **Inventorying only in batches:** missing short-lived workloads, permission edits, and new endpoints between inspections.
+- **Trusting IaC completely:** missing manual edits or platform-generated configurations.
+- **Assuming disappeared assets are retired:** leaving behind DNS, snapshots, secrets, service accounts, or federated permissions.
+- **Monitoring only inbound:** overlooking outbound connections, webhooks, tokens, repository access rights, and paths through intermediary services.
+- **Counting only asset totals:** failing to capture exposure, data sensitivity, privileges, and attack-path chaining potential.
+- **Failing to assign owners:** findings persist because no one is accountable for remediation.
+- **Scanning outside authorized scope:** causing disruption or unapproved activity. Discovery requires clear scope, timing, and impact limits.
 
-## 10. Checklist thực hành
+## 10. Practical Checklist
 
-Khi đánh giá một thay đổi có thể ảnh hưởng tới attack surface, hãy tự hỏi:
+When evaluating a change that may affect the attack surface, ask:
 
-- [ ] Tài sản, endpoint, danh tính hoặc dependency nào vừa được tạo, sửa hay thu hồi?
-- [ ] Thay đổi được phát hiện từ nguồn nào và thời điểm nào?
-- [ ] Trạng thái thực tế có khớp với cấu hình và phê duyệt dự kiến không?
-- [ ] Tài sản có thể truy cập từ đâu, bởi ai và qua cơ chế xác thực nào?
-- [ ] Dữ liệu nào đi qua tài sản và ranh giới tin cậy nào đã thay đổi?
-- [ ] Quyền mới có cho phép truy cập tài sản khác hoặc mở rộng đường tấn công không?
-- [ ] Có chủ sở hữu và thời hạn xử lý rõ ràng không?
-- [ ] Sau khi khắc phục, đã kiểm tra lại trạng thái thực tế và cập nhật baseline chưa?
-- [ ] Nếu tài sản bị ngừng sử dụng, DNS, secret, quyền, snapshot và tích hợp liên quan đã được xử lý chưa?
+- [ ] Which asset, endpoint, identity, or dependency was just created, modified, or retired?
+- [ ] From which source and at what timestamp was the change detected?
+- [ ] Does actual state match expected configuration and approvals?
+- [ ] From where, by whom, and through which authentication mechanism can the asset be accessed?
+- [ ] Which data passes through the asset and which trust boundaries changed?
+- [ ] Do new permissions allow accessing other assets or expanding attack paths?
+- [ ] Are there a clear owner and remediation deadline?
+- [ ] After remediation, was live state re-verified and the baseline updated?
+- [ ] If an asset was deprecated, were related DNS, secrets, permissions, snapshots, and integrations handled?
 
-Attack surface luôn chuyển động cùng hệ thống. Một chương trình quản trị tốt cần duy trì kiểm kê có nguồn gốc, phát hiện thay đổi đủ sớm, đánh giá ảnh hưởng theo đường tấn công và xác minh việc khắc phục trong trạng thái thực tế. Khi những hoạt động này gắn với vòng đời phát triển và vận hành, tổ chức có thể ưu tiên gia cố đúng nơi, kiểm thử trong phạm vi được phép và nhận ra sớm những rủi ro phát sinh từ thay đổi.
+The attack surface moves alongside the system. A strong governance program maintains provenance-backed inventories, detects changes early enough, assesses impact along attack paths, and verifies remediation against live state. When these activities integrate into development and operations lifecycles, organizations can prioritize hardening in the right places, test within authorized scope, and catch change-induced risks early.

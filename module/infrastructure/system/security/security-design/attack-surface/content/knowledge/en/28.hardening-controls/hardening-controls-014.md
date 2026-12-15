@@ -1,466 +1,466 @@
-# Audit logging
+# Audit Logging
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau bài này, bạn có thể thiết kế audit logging để ghi nhận các hành động quan trọng trên identity, dữ liệu, cấu hình và hạ tầng; phân biệt audit event với application log, debug log và metric; xác định actor, action, target, outcome và context cần lưu; bảo vệ tính toàn vẹn, khả năng truy cập và thời hạn lưu trữ của evidence; đồng thời giảm nguy cơ log injection, rò rỉ secret và mất sự kiện. Bạn cũng sẽ biết cách kiểm tra pipeline thu thập, phát hiện bất thường, điều tra sự cố và duy trì audit trail trong môi trường nhiều service/tenant.
+After this lesson, you can design audit logging to record critical actions across identity, data, configuration, and infrastructure; distinguish audit events from application logs, debug logs, and metrics; specify actor, action, target, outcome, and context fields; protect evidence integrity, accessibility, and retention; and mitigate log injection, secret leakage, and event loss. You will also learn how to verify collection pipelines, detect anomalies, investigate incidents, and maintain audit trails in multi-service/multi-tenant environments.
 
-## 1. Audit logging là gì?
+## 1. What Is Audit Logging?
 
-**Audit logging** là việc ghi lại có cấu trúc những hành động, quyết định và thay đổi quan trọng để có thể xác định ai hoặc thành phần nào đã làm gì, trên tài nguyên nào, vào thời điểm nào, trong ngữ cảnh nào và kết quả ra sao.
+**Audit logging** is the structured recording of significant actions, decisions, and changes so investigators can determine who or what component performed what action, on which resource, at what time, in what context, and with what outcome.
 
-Audit log hỗ trợ:
+Audit logs support:
 
-- Điều tra truy cập trái phép và thay đổi ngoài ý muốn.
-- Truy vết thao tác quản trị, cấp quyền và thay đổi cấu hình.
-- Xác định dữ liệu hoặc tenant có thể bị đọc, sửa, xóa hoặc export.
-- Kiểm tra tuân thủ và nghĩa vụ hợp đồng.
-- Phát hiện hành vi bất thường hoặc lạm dụng quyền.
-- Xác nhận remediation và thay đổi đã được thực hiện đúng.
-- Khôi phục timeline khi xảy ra incident.
+- Investigating unauthorized access and unintended changes.
+- Tracing administrative actions, privilege grants, and configuration modifications.
+- Identifying which data or tenants may have been read, modified, deleted, or exported.
+- Verifying compliance and contractual obligations.
+- Detecting anomalous behavior or privilege abuse.
+- Confirming remediations and changes were executed accurately.
+- Reconstructing timelines during incidents.
 
-Audit logging là một phần của security control và attack-surface management. Nếu không ghi nhận hành động nhạy cảm, tổ chức có thể không biết một entry point đã bị lạm dụng, không xác định được asset bị ảnh hưởng hoặc không chứng minh được ai đã thay đổi trust policy.
+Audit logging is part of security controls and attack-surface management. Without recording sensitive actions, an organization may never know an entry point was abused, fail to identify affected assets, or be unable to prove who modified a trust policy.
 
-## 2. Phân biệt audit log, application log, debug log và metric
+## 2. Distinguishing Audit Logs, Application Logs, Debug Logs, and Metrics
 
-Các loại telemetry phục vụ mục đích khác nhau và có thể được lưu ở hệ thống khác nhau.
+Telemetry types serve different purposes and may live in separate systems.
 
-| Loại | Mục đích | Ví dụ |
+| Type | Purpose | Examples |
 |---|---|---|
-| Audit log | Ghi hành động/quyết định có ý nghĩa bảo mật hoặc nghiệp vụ | User đổi role, admin export dữ liệu, service tạo key |
-| Application log | Ghi trạng thái xử lý và lỗi của ứng dụng | Request timeout, validation failure, retry |
-| Debug log | Chi tiết phục vụ phát triển/chẩn đoán | Stack trace, variable, SQL detail |
-| Metric | Số liệu tổng hợp theo thời gian | Request rate, error count, latency |
-| Trace | Quan hệ và thời gian của các span trong một request | Gateway → service → database |
+| Audit log | Record security- or business-significant actions/decisions | User role changed, admin exported data, service generated key |
+| Application log | Record processing status and application errors | Request timeout, validation failure, retry |
+| Debug log | Diagnostics for development/troubleshooting | Stack traces, variables, SQL details |
+| Metric | Aggregated counts/values over time | Request rate, error count, latency |
+| Trace | Relationships and timings of spans across a request | Gateway → service → database |
 
-Một event có thể được phản ánh ở nhiều loại telemetry, nhưng audit record cần schema và integrity phù hợp với mục đích điều tra. Không coi application log là audit trail đầy đủ nếu log không ghi actor, target, outcome và các thay đổi quan trọng.
+A single event may appear across multiple telemetry types, yet audit records require schemas and integrity suited for investigation. Never treat application logs as complete audit trails if they lack actor, target, outcome, and key modifications.
 
-Debug log thường chứa dữ liệu nhạy cảm và có thể bật/tắt theo môi trường. Audit log cần chính sách retention, access control và integrity riêng; không nên bị xóa cùng log tạm khi debug.
+Debug logs frequently contain sensitive data and are toggled by environment. Audit logs need dedicated retention, access control, and integrity policies; they should never be purged alongside temporary debug logs.
 
-## 3. Xác định sự kiện cần audit
+## 3. Identifying Events to Audit
 
-Không cần ghi mọi dòng code. Ưu tiên sự kiện có thể ảnh hưởng đến identity, quyền, dữ liệu, cấu hình, availability hoặc bằng chứng điều tra.
+You do not need to log every line of code. Prioritize events affecting identity, permissions, data, configuration, availability, or investigative evidence.
 
-Nhóm sự kiện:
+Event categories:
 
-- **Authentication:** login success/failure, MFA, token issue/revoke, session creation/termination.
-- **Authorization:** allow/deny cho thao tác nhạy cảm, permission change, role assignment, policy evaluation bất thường.
-- **Identity lifecycle:** account create/disable/delete, group membership, service account, workload identity và key rotation.
-- **Data access:** read/export/download/update/delete đối với dữ liệu nhạy cảm hoặc bulk operation.
-- **Administrative action:** thay đổi cấu hình, feature flag, firewall, IAM, network, database hoặc tenant setting.
-- **Security control:** bật/tắt logging, debug interface, WAF, policy, admission control hoặc detection rule.
-- **Cloud/control plane:** assume role, create resource, change resource policy, KMS/secret access.
-- **CI/CD và supply chain:** workflow trigger, approval, artifact publish/sign, deployment và rollback.
-- **Operational recovery:** backup/restore, break-glass, failover và incident containment.
-- **Tenant lifecycle:** provisioning, suspension, deletion, tenant switch và delegated support access.
+- **Authentication:** login success/failure, MFA, token issuance/revocation, session creation/termination.
+- **Authorization:** allow/deny for sensitive actions, permission changes, role assignments, anomalous policy evaluations.
+- **Identity lifecycle:** account creation/disabling/deletion, group memberships, service accounts, workload identities, and key rotation.
+- **Data access:** reads/exports/downloads/updates/deletes on sensitive data or bulk operations.
+- **Administrative actions:** configuration, feature flag, firewall, IAM, network, database, or tenant setting changes.
+- **Security controls:** enabling/disabling logging, debug interfaces, WAF, policies, admission control, or detection rules.
+- **Cloud/control plane:** assume-role, resource creation, resource policy changes, KMS/secret access.
+- **CI/CD and supply chain:** workflow triggers, approvals, artifact publishing/signing, deployments, and rollbacks.
+- **Operational recovery:** backup/restore, break-glass, failover, and incident containment.
+- **Tenant lifecycle:** provisioning, suspension, deletion, tenant switching, and delegated support access.
 
-Chọn event theo risk assessment, data classification và nghĩa vụ áp dụng. Một hệ thống có thể cần audit mọi lần đọc hồ sơ y tế, trong khi ứng dụng khác chỉ cần audit bulk export và thao tác quản trị.
+Select events based on risk assessment, data classification, and applicable obligations. One system may audit every medical record read, while another audits only bulk exports and admin operations.
 
-## 4. Audit event schema
+## 4. Audit Event Schema
 
-Một event cần đủ ngữ cảnh để tái dựng hành động mà không lưu quá nhiều dữ liệu.
+An event needs enough context to reconstruct actions without storing excessive data.
 
-| Field | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `event_id` | Định danh duy nhất để deduplicate và tham chiếu |
-| `event_type` | Tên sự kiện có version và namespace |
-| `occurred_at` | Thời điểm hành động xảy ra |
-| `recorded_at` | Thời điểm collector ghi nhận event |
-| `actor` | User, service identity hoặc workload đã xác minh |
-| `actor_type` | Human, service, system hoặc delegated actor |
-| `tenant_id` | Tenant context đã xác minh nếu có |
-| `action` | Operation được thực hiện hoặc yêu cầu |
-| `target` | Resource type và ID theo policy |
-| `outcome` | Success, denied, failed hoặc partial |
-| `reason_code` | Lý do/decision code đã chuẩn hóa |
-| `source` | Service, host, IP/proxy context hoặc client app phù hợp |
-| `auth_context` | Authentication method, MFA/session/token reference đã redact |
+| `event_id` | Unique identifier for deduplication and reference |
+| `event_type` | Versioned and namespaced event name |
+| `occurred_at` | Timestamp when the action occurred |
+| `recorded_at` | Timestamp when the collector ingested the event |
+| `actor` | Verified user, service identity, or workload |
+| `actor_type` | Human, service, system, or delegated actor |
+| `tenant_id` | Verified tenant context if applicable |
+| `action` | Operation performed or requested |
+| `target` | Resource type and ID per policy |
+| `outcome` | Success, denied, failed, or partial |
+| `reason_code` | Standardized reason/decision code |
+| `source` | Service, host, IP/proxy context, or client app as appropriate |
+| `auth_context` | Redacted authentication method, MFA/session/token reference |
 | `request_id` | Correlation/request ID |
-| `trace_id` | Distributed trace reference nếu có |
-| `change_reference` | Ticket, approval, deployment hoặc incident ID |
-| `before/after` | Diff tối thiểu cho thay đổi được phép audit |
-| `schema_version` | Phiên bản event schema |
+| `trace_id` | Distributed trace reference if available |
+| `change_reference` | Ticket, approval, deployment, or incident ID |
+| `before/after` | Minimal diff for auditable changes |
+| `schema_version` | Event schema version |
 
-Không phải mọi field đều phù hợp cho mọi event. Ví dụ, event authentication failure có thể không có target resource; event batch export có thể cần số lượng record và export job ID thay vì liệt kê mọi record.
+Not every field applies to every event. For instance, a failed authentication event may lack a target resource; a batch export event may record record count and export job ID rather than listing every record.
 
-### 4.1. Actor và delegated identity
+### 4.1. Actor and delegated identity
 
-Khi một service thực hiện hành động thay user, ghi cả service identity và end-user/delegated identity nếu có. Nếu chỉ ghi service account, điều tra viên có thể không biết ai đã yêu cầu thao tác. Nếu chỉ ghi user, có thể bỏ sót service trung gian đã thực thi.
+When a service acts on behalf of a user, record both the service identity and the end-user/delegated identity where present. Logging only the service account obscures who initiated the action; logging only the user misses which intermediary service executed it.
 
 ### 4.2. Outcome
 
-Ghi rõ success, denied, failed hoặc partial. Một request có HTTP 200 nhưng một số item trong batch bị từ chối cần biểu diễn kết quả partial và số lượng phù hợp. Không ghi success chỉ vì request đã vào handler.
+Explicitly record `success`, `denied`, `failed`, or `partial`. An HTTP 200 request where some batch items were rejected must indicate `partial` and accurate counts. Never log `success` merely because execution entered a handler.
 
 ### 4.3. Before/after data
 
-Với thay đổi role, policy hoặc cấu hình, diff có thể cần thiết để điều tra. Chỉ ghi field cần thiết, redact secret/PII và tránh copy toàn bộ object. Với dữ liệu lớn, lưu reference đến versioned change record có quyền truy cập riêng.
+For role, policy, or configuration changes, diffs can be vital for investigations. Record only necessary fields, redact secrets/PII, and avoid copying entire objects. For large payloads, store a reference to a separately access-controlled versioned change record.
 
-## 5. Thời gian, thứ tự và correlation
+## 5. Time, Ordering, and Correlation
 
-Audit trail cần timeline đáng tin cậy khi sự kiện đi qua nhiều service, queue và region.
+Audit trails need reliable timelines as events cross services, queues, and regions.
 
-Kiểm soát:
+Controls:
 
-- Đồng bộ clock bằng nguồn thời gian được quản lý.
-- Lưu timestamp UTC với độ chính xác phù hợp.
-- Phân biệt `occurred_at` và `recorded_at` để nhận diện event trễ.
-- Dùng event ID duy nhất và sequence/version khi cần thứ tự theo aggregate.
-- Truyền correlation ID/trace ID qua service boundary.
-- Không tin timestamp do client tự gửi làm thời điểm có thẩm quyền.
-- Ghi source service và region để phân biệt đồng hồ/collector.
-- Theo dõi clock skew và event ordering bất thường.
+- Synchronize clocks using managed time sources.
+- Store UTC timestamps with appropriate precision.
+- Separate `occurred_at` and `recorded_at` to spot delayed events.
+- Use unique event IDs and sequences/versions when per-aggregate ordering is needed.
+- Propagate correlation IDs/trace IDs across service boundaries.
+- Never trust client-supplied timestamps as authoritative event times.
+- Record source service and region to distinguish clocks/collectors.
+- Monitor clock skew and anomalous event ordering.
 
-Distributed system không luôn có một thứ tự toàn cục tuyệt đối. Khi cần chứng minh thứ tự, dùng sequence, transaction ID hoặc event version từ nguồn có thẩm quyền; không chỉ sort theo timestamp khi clock skew đáng kể.
+Distributed systems lack a strict global ordering. When sequence must be proven, use sequences, transaction IDs, or event versions from an authoritative source rather than sorting solely by timestamp when clock skew is significant.
 
-## 6. Audit authentication và session
+## 6. Auditing Authentication and Sessions
 
-Các sự kiện quan trọng:
+Key events:
 
-- Login success/failure và reason code.
-- MFA enrollment, challenge, success/failure và recovery.
-- Password reset hoặc credential change.
-- Token issue, refresh, revoke và invalid audience/issuer.
-- Session create, rotate, expire, logout và forced termination.
-- Account lock, disable, recovery và suspicious login.
-- API key/service credential create, rotate, revoke và use bất thường.
+- Login success/failure and reason codes.
+- MFA enrollment, challenges, success/failure, and recovery.
+- Password resets or credential changes.
+- Token issuance, refresh, revocation, and invalid audience/issuer rejections.
+- Session creation, rotation, expiration, logout, and forced termination.
+- Account lockouts, disabling, recovery, and suspicious logins.
+- API key/service credential creation, rotation, revocation, and anomalous use.
 
-Không log password, bearer token, refresh token, session cookie, private key hoặc full Authorization header. Dùng credential ID/fingerprint hoặc reference đã redact để liên kết sự kiện.
+Never log passwords, bearer tokens, refresh tokens, session cookies, private keys, or full `Authorization` headers. Use credential IDs/fingerprints or redacted references to link events.
 
-## 7. Audit authorization và data access
+## 7. Auditing Authorization and Data Access
 
-Ghi nhận decision cho thao tác nhạy cảm và các truy cập có rủi ro cao.
+Record decisions for sensitive operations and high-risk access.
 
-Thông tin hữu ích:
+Useful details:
 
-- Principal đã xác minh và tenant context.
-- Action, resource type/ID và permission/scope được áp dụng.
-- Decision allow/deny và policy version/reason code.
-- Bulk read/export count hoặc job reference.
-- Object ownership/tenant check result theo mức cần thiết.
-- Delegation/support case nếu có.
+- Verified principal and tenant context.
+- Action, resource type/ID, and applied permission/scope.
+- Allow/deny decision and policy version/reason code.
+- Bulk read/export counts or job references.
+- Object ownership/tenant check outcomes as needed.
+- Delegation/support case reference if applicable.
 - Request/correlation ID.
 
-Không nhất thiết audit mọi lần đọc metadata ít nhạy cảm nếu volume quá lớn; có thể dùng sampling hoặc aggregate cho mục đích vận hành, nhưng không sampling các event bắt buộc theo policy/compliance. Quyết định sampling cần được security/data owner phê duyệt và ghi rõ coverage.
+It is not always necessary to audit every low-sensitivity metadata read if volume is huge; sampling or aggregation may suit operational telemetry, yet mandatory policy/compliance events must never be sampled. Sampling decisions require security/data owner approval and documented coverage.
 
-### 7.1. Denied action
+### 7.1. Denied actions
 
-Denied action có giá trị phát hiện probing, privilege abuse và policy drift. Ghi actor, target reference, reason code và rate/volume phù hợp. Không ghi raw input chứa password/token hoặc payload nhạy cảm.
+Denied actions help detect probing, privilege abuse, and policy drift. Record actor, target reference, reason code, and appropriate rate/volume. Never log raw input containing passwords/tokens or sensitive payloads.
 
-### 7.2. Batch và partial success
+### 7.2. Batches and partial success
 
-Với batch, ghi batch ID, principal, tenant, operation, total/accepted/denied/failed count và references cần thiết. Tránh ghi hàng nghìn ID vào một event nếu có thể lưu manifest có kiểm soát. Mỗi item nhạy cảm cần traceable khi yêu cầu nghiệp vụ/compliance đòi hỏi.
+For batches, record batch ID, principal, tenant, operation, total/accepted/denied/failed counts, and needed references. Avoid stuffing thousands of IDs into one event when a controlled manifest can be stored. Individual sensitive items must remain traceable where business/compliance rules require.
 
-## 8. Audit privileged và administrative action
+## 8. Auditing Privileged and Administrative Actions
 
-Các hành động sau cần audit có mức ưu tiên cao:
+The following actions require high-priority auditing:
 
-- Role/permission assignment và removal.
-- IAM policy, trust relationship và service account change.
-- Firewall, security group, route, ingress và DNS change.
-- Secret/key create, read, rotate, disable và delete.
-- Debug interface, audit logging hoặc security control enable/disable.
-- Tenant configuration, data export và support impersonation.
-- Production deployment, rollback và artifact promotion.
-- Backup deletion, restore và recovery configuration.
-- Break-glass access và emergency override.
+- Role/permission assignments and removals.
+- IAM policies, trust relationships, and service account changes.
+- Firewall, security group, route, ingress, and DNS changes.
+- Secret/key creation, reads, rotation, disabling, and deletion.
+- Enabling/disabling debug interfaces, audit logging, or security controls.
+- Tenant configurations, data exports, and support impersonation.
+- Production deployments, rollbacks, and artifact promotion.
+- Backup deletions, restores, and recovery configuration changes.
+- Break-glass access and emergency overrides.
 
-Ghi actor, target, action, before/after summary, approval/ticket, outcome và source. Với thao tác đặc quyền, audit record nên được chuyển tới hệ thống mà actor không thể tự sửa/xóa bằng cùng credential.
+Record actor, target, action, before/after summary, approval/ticket, outcome, and source. For privileged actions, audit records should be shipped to a system where the actor cannot modify/delete them using the same credentials.
 
-## 9. Integrity và tamper resistance
+## 9. Integrity and Tamper Resistance
 
-Audit log chỉ hữu ích khi có thể tin rằng event không bị sửa hoặc xóa mà không bị phát hiện.
+Audit logs are useful only when you can trust events have not been silently altered or deleted.
 
-Biện pháp:
+Measures:
 
-- Gửi log gần thời gian thực tới collector trung tâm qua kênh xác thực.
-- Tách quyền ghi log khỏi quyền đọc, quản trị và xóa.
-- Dùng immutable/WORM storage hoặc retention lock khi phù hợp.
-- Mã hóa dữ liệu khi truyền và lưu trữ.
-- Dùng hash chain, signed batch hoặc integrity manifest nếu cần phát hiện sửa đổi.
-- Lưu key ký tách biệt khỏi workload phát event.
-- Audit thao tác thay đổi retention, bucket policy, collector và alert rule.
-- Replicate log sang security account/project có quyền riêng.
-- Theo dõi gap, sequence break, event drop và collector lag.
+- Ship logs near real-time to a central collector over authenticated channels.
+- Separate log-write permissions from read, admin, and delete permissions.
+- Use immutable/WORM storage or retention locks where appropriate.
+- Encrypt data in transit and at rest.
+- Use hash chains, signed batches, or integrity manifests when tampering detection is required.
+- Store signing keys separately from event-producing workloads.
+- Audit changes to retention, bucket policies, collectors, and alert rules.
+- Replicate logs to a security account/project with separate permissions.
+- Monitor for gaps, sequence breaks, dropped events, and collector lag.
 
-Hash chain hoặc chữ ký không tự bảo đảm log đầy đủ. Nếu producer bị compromise trước khi tạo event, event có thể bị bỏ qua hoặc giả mạo. Cần bảo vệ source, collector, key và pipeline; đối chiếu audit với control-plane logs độc lập khi có thể.
+Hash chains or signatures do not guarantee completeness on their own. If a producer is compromised before emitting an event, events can be omitted or forged. Protect sources, collectors, keys, and pipelines, and cross-check against independent control-plane logs whenever possible.
 
-## 10. Centralization và pipeline
+## 10. Centralization and Pipelines
 
-Một pipeline thường gồm source → local buffer/agent → transport → collector → normalize/enrich → storage → SIEM/alerting.
+A typical pipeline runs: source → local buffer/agent → transport → collector → normalize/enrich → storage → SIEM/alerting.
 
-Thiết kế cần xem xét:
+Design considerations:
 
-- Durable buffer khi collector tạm thời không khả dụng.
-- Retry có giới hạn và backpressure.
-- Event ID để deduplicate.
-- Schema validation và version compatibility.
-- Dead-letter queue cho event lỗi.
-- Encryption/TLS và workload identity.
-- Tenant/source tagging từ nguồn có thẩm quyền.
-- Monitoring drop rate, lag, queue depth và storage capacity.
-- Access control và retention ở từng tier.
+- Durable buffering when collectors are temporarily unavailable.
+- Bounded retries and backpressure.
+- Event IDs for deduplication.
+- Schema validation and version compatibility.
+- Dead-letter queues for malformed events.
+- Encryption/TLS and workload identity.
+- Authoritative tenant/source tagging.
+- Monitoring drop rates, lag, queue depth, and storage capacity.
+- Access controls and retention at each tier.
 
-Không để log pipeline gây deadlock toàn bộ application khi collector lỗi. Với event audit quan trọng, dùng durable local queue/outbox hoặc cơ chế đồng bộ phù hợp; nếu không thể ghi audit bắt buộc, xác định rõ hành động nào phải fail closed hoặc chuyển trạng thái pending.
+Do not let the logging pipeline deadlock the entire application if a collector fails. For critical audit events, use durable local queues/outboxes or appropriate synchronous mechanisms; if mandatory auditing cannot be written, explicitly define which actions must fail closed or move to a pending state.
 
-## 11. Audit event reliability
+## 11. Audit Event Reliability
 
-Mất event có thể tạo blind spot trong điều tra. Cần kiểm soát:
+Dropped events create investigative blind spots. Controls:
 
-- Đảm bảo event được tạo sau khi xác định outcome thực tế.
-- Dùng transactional outbox khi business transaction và audit event cần nhất quán.
-- Với transaction rollback, ghi nhận denied/failed event qua kênh không bị rollback cùng business data nếu policy yêu cầu.
-- Xử lý duplicate delivery bằng event ID.
-- Theo dõi sequence gap và event loss.
-- Kiểm tra log source/agent bị tắt hoặc cấu hình sai.
-- Kiểm thử collector outage và storage full.
-- Ghi `recorded_at` để phân biệt late arrival với missing event.
+- Emit events only after determining the actual outcome.
+- Use transactional outboxes when business transactions and audit events must stay consistent.
+- When transactions roll back, log denied/failed events through a channel not rolled back alongside business data if policy requires.
+- Handle duplicate deliveries via event IDs.
+- Monitor sequence gaps and event loss.
+- Detect disabled or misconfigured log sources/agents.
+- Test collector outages and full-storage conditions.
+- Record `recorded_at` to distinguish late arrivals from missing events.
 
-Không tuyên bố audit trail đầy đủ chỉ vì log agent đang chạy. Cần đo source coverage, delivery success và integrity.
+Never claim an audit trail is complete simply because the log agent is running. Measure source coverage, delivery success, and integrity.
 
-## 12. Privacy và data minimization trong log
+## 12. Privacy and Data Minimization in Logs
 
-Audit log có thể chứa thông tin cá nhân và dữ liệu nhạy cảm. Ghi quá nhiều có thể biến hệ thống log thành một kho dữ liệu rủi ro cao.
+Audit logs can contain personal information and sensitive data. Over-logging turns logging infrastructure into a high-risk data store.
 
-Nguyên tắc:
+Principles:
 
-- Ghi metadata cần cho accountability, không copy toàn bộ request/response.
-- Redact password, token, cookie, API key, private key và secret.
-- Mask/pseudonymize PII khi raw value không cần thiết.
-- Không log file content, payment data hoặc health data trừ khi có mục đích/approval cụ thể.
-- Hạn chế field có cardinality cao và payload size.
-- Áp dụng access control theo role và purpose.
-- Có retention, deletion, legal hold và data residency policy.
-- Kiểm tra log sink/third-party APM có được phép nhận loại dữ liệu đó không.
+- Log metadata needed for accountability, not full copies of requests/responses.
+- Redact passwords, tokens, cookies, API keys, private keys, and secrets.
+- Mask/pseudonymize PII when raw values are unneeded.
+- Exclude file contents, payment data, or health data unless backed by explicit purpose/approval.
+- Limit high-cardinality fields and payload sizes.
+- Enforce role- and purpose-based access controls.
+- Maintain retention, deletion, legal hold, and data residency policies.
+- Verify whether log sinks/third-party APMs are authorized to receive those data types.
 
-Redaction nên xảy ra ở source hoặc trước khi dữ liệu rời trust boundary. Không dựa hoàn toàn vào dashboard filter vì raw secret vẫn có thể tồn tại trong storage, backup hoặc export.
+Redaction should occur at the source or before data leaves the trust boundary. Do not rely solely on dashboard filters, because raw secrets may persist in storage, backups, or exports.
 
-## 13. Log injection và input normalization
+## 13. Log Injection and Input Normalization
 
-Giá trị do user/partner gửi có thể chứa newline, delimiter, control character hoặc chuỗi giống log field. Nếu nối trực tiếp vào log text, attacker có thể tạo dòng giả hoặc làm sai lệch điều tra.
+Values sent by users/partners can contain newlines, delimiters, control characters, or sequences mimicking log fields. Direct string concatenation into log text enables attackers to forge entries or mislead investigations.
 
-Kiểm soát:
+Controls:
 
-- Dùng structured logging với serializer chuẩn.
-- Escape control character và normalize field theo schema.
-- Giới hạn độ dài và kích thước field.
-- Không dùng user input làm event type, severity hoặc trusted identity.
-- Tách `actor_id` đã xác minh khỏi `claimed_user_id` trong payload.
-- Không render HTML/terminal control sequence trực tiếp trong viewer.
-- Giữ raw evidence riêng nếu cần, với access control và content type rõ.
+- Use structured logging with standard serializers.
+- Escape control characters and normalize fields per schema.
+- Limit field lengths and sizes.
+- Never let user input determine event type, severity, or trusted identity.
+- Separate verified `actor_id` from `claimed_user_id` in payloads.
+- Do not render HTML/terminal control sequences raw in viewers.
+- Preserve raw evidence separately if needed, with strict access controls and explicit content types.
 
-Không loại bỏ mọi ký tự đặc biệt một cách tùy tiện nếu chúng cần cho forensic. Giữ dữ liệu an toàn theo encoding và schema, đồng thời bảo toàn evidence trong kho phù hợp.
+Do not blindly strip special characters if they are needed for forensics. Keep data safe via encoding and schema, while preserving evidence in appropriate repositories.
 
-## 14. Retention, access và lifecycle
+## 14. Retention, Access, and Lifecycle
 
-Retention phụ thuộc loại sự kiện, yêu cầu pháp lý/hợp đồng, thời gian điều tra và chi phí.
+Retention depends on event type, legal/contractual requirements, investigation timelines, and cost.
 
-Thiết kế:
+Design:
 
-- Phân loại audit stream theo sensitivity và purpose.
-- Định nghĩa retention period theo policy được phê duyệt.
-- Tách hot searchable storage và immutable archive nếu cần.
-- Kiểm soát read/search/export/delete/restore permission.
-- Dùng approval cho bulk export và retention change.
-- Hỗ trợ legal hold và incident preservation.
-- Xóa theo lifecycle khi hết hạn, kể cả replica/backup theo policy.
-- Audit mọi truy cập và thay đổi đối với chính audit log.
+- Classify audit streams by sensitivity and purpose.
+- Define retention periods per approved policy.
+- Separate hot searchable storage from immutable archives if needed.
+- Control read/search/export/delete/restore permissions.
+- Require approvals for bulk exports and retention changes.
+- Support legal holds and incident preservation.
+- Delete upon expiration per lifecycle policy, including replicas/backups where required.
+- Audit all access and modifications to the audit logs themselves.
 
-Không giữ mọi log vô thời hạn “để phòng khi cần”. Retention quá dài tăng privacy risk, cost và blast radius khi log store bị xâm nhập.
+Do not retain all logs indefinitely "just in case." Overly long retention increases privacy risk, costs, and blast radius if log stores are breached.
 
-## 15. Time synchronization và source identity
+## 15. Time Synchronization and Source Identity
 
-Audit event cần xác định chính xác nguồn tạo ra nó.
+Audit events must accurately identify their origin.
 
-Ghi:
+Record:
 
-- Service/workload ID và environment.
-- Host/container/cluster/region reference theo policy.
+- Service/workload ID and environment.
+- Host/container/cluster/region reference per policy.
 - Collector/source agent identity.
-- Event timestamp và ingest timestamp.
-- Schema version và event producer version.
+- Event timestamp and ingest timestamp.
+- Schema version and event producer version.
 - Correlation/trace/request ID.
-- Clock skew hoặc source health khi có.
+- Clock skew or source health where available.
 
-Không tin hostname hoặc IP do request client khai báo là source identity. Dùng workload identity, mTLS hoặc metadata từ collector được xác thực.
+Never trust client-declared hostnames or IPs as source identity. Rely on workload identities, mTLS, or metadata from authenticated collectors.
 
-## 16. Audit logging trong môi trường đa tenant
+## 16. Audit Logging in Multi-Tenant Environments
 
-Tenant context cần được xác minh và ghi nhất quán để điều tra truy cập chéo tenant.
+Tenant context must be verified and logged consistently to investigate cross-tenant access.
 
-Kiểm soát:
+Controls:
 
-- Gắn canonical tenant ID từ server-side context.
-- Ghi cả actor và delegated/support identity khi có.
-- Không lấy tenant từ header/body chưa xác minh.
-- Phân quyền người xem log theo tenant hoặc security function.
-- Không cho tenant admin đọc audit của tenant khác.
-- Tách platform audit và tenant audit nếu cần.
-- Ghi tenant switch, membership change và cross-tenant support access.
-- Kiểm tra event không bị mất tenant context khi qua queue/worker.
+- Attach canonical tenant IDs from server-side context.
+- Record both actor and delegated/support identities when present.
+- Never pull tenant from unverified headers/bodies.
+- Scope log-viewing permissions by tenant or security function.
+- Prevent tenant admins from reading another tenant's audit logs.
+- Separate platform audits from tenant audits when needed.
+- Log tenant switches, membership changes, and cross-tenant support access.
+- Verify events do not lose tenant context across queues/workers.
 
-Với platform operator, access cross-tenant cần được audit riêng, có ticket/approval, thời hạn và hậu kiểm.
+For platform operators, cross-tenant access must be separately audited with tickets/approvals, expirations, and post-review.
 
-## 17. Alerting và detection use cases
+## 17. Alerting and Detection Use Cases
 
-Audit event là đầu vào cho detection. Một số use case:
+Audit events feed detection. Common use cases:
 
-- Nhiều login failure hoặc MFA failure trên một principal.
-- Login thành công từ context bất thường sau chuỗi thất bại.
-- Role/permission tăng bất ngờ hoặc tạo admin account.
-- Service account truy cập resource ngoài baseline.
-- Bulk read/export hoặc truy cập dữ liệu nhiều tenant.
-- Secret/key read hoặc rotate ngoài change window.
-- Audit logging bị disable, collector lag hoặc storage policy bị thay đổi.
-- Public access hoặc firewall/IAM policy được mở rộng.
-- Kubernetes exec, privileged pod hoặc cloud console session bất thường.
-- CI workflow/deployment từ ref hoặc artifact không được duyệt.
-- Backup bị xóa, retention giảm hoặc restore role được dùng bất thường.
+- Multiple login or MFA failures against a principal.
+- Successful login from an unusual context following a failure streak.
+- Unexpected role/permission escalation or admin account creation.
+- Service account accessing out-of-baseline resources.
+- Bulk reads/exports or multi-tenant data access.
+- Secret/key reads or rotations outside change windows.
+- Disabled audit logging, collector lag, or storage policy changes.
+- Expanded public access or firewall/IAM policies.
+- Anomalous Kubernetes `exec`, privileged pods, or cloud console sessions.
+- CI workflows/deployments from unapproved refs or artifacts.
+- Deleted backups, shortened retention, or anomalous restore-role usage.
 
-Alert cần có severity, owner, threshold, suppression và runbook. Không alert mọi denied request riêng lẻ nếu volume cao; kết hợp rate, context và sequence để giảm false positive.
+Alerts need severity, owner, thresholds, suppression, and runbooks. Do not alert on every individual denied request at high volume; combine rates, context, and sequences to curb false positives.
 
-## 18. Audit logging và incident response
+## 18. Audit Logging and Incident Response
 
-Trong incident, audit log giúp xây dựng timeline và phạm vi ảnh hưởng.
+During incidents, audit logs help build timelines and impact scope.
 
-Quy trình:
+Procedure:
 
-1. Xác định nguồn log và coverage của service/identity/data liên quan.
-2. Bảo toàn log, integrity manifest, sequence và collector metadata.
-3. Chuẩn hóa timestamp và correlation ID giữa các hệ thống.
-4. Xác định actor, service identity, tenant và credential đã dùng.
-5. Truy vết action, target, outcome và downstream effect.
-6. Đối chiếu control-plane audit, application audit và network telemetry.
-7. Xác định khoảng trống log, clock skew hoặc event loss.
-8. Ghi rõ điều đã xác nhận và điều chỉ là giả thuyết.
-9. Giữ evidence theo incident/legal hold policy.
-10. Sau incident, bổ sung event coverage và detection rule thiếu.
+1. Identify relevant log sources and coverage across services/identities/data.
+2. Preserve logs, integrity manifests, sequences, and collector metadata.
+3. Normalize timestamps and correlation IDs across systems.
+4. Identify actors, service identities, tenants, and used credentials.
+5. Trace actions, targets, outcomes, and downstream effects.
+6. Cross-reference control-plane audits, application audits, and network telemetry.
+7. Identify log gaps, clock skew, or event loss.
+8. Clearly separate confirmed facts from hypotheses.
+9. Retain evidence under incident/legal-hold policies.
+10. Post-incident, close missing event coverage and detection rules.
 
-Không kết luận không có truy cập trái phép chỉ vì không tìm thấy event. Xác minh source coverage, pipeline health và khả năng log bị sửa hoặc bị tắt.
+Never conclude no unauthorized access occurred simply because no event was found. Verify source coverage, pipeline health, and whether logs could have been altered or disabled.
 
-## 19. Audit logging cho cloud và control plane
+## 19. Audit Logging for Cloud and Control Planes
 
-Cloud control plane có nhiều thao tác nhạy cảm được thực hiện ngoài application.
+Cloud control planes execute many sensitive actions outside applications.
 
-Audit cần bao phủ:
+Audits must cover:
 
-- IAM role/policy/trust change.
-- Public access và network rule change.
-- Resource create/delete/modify.
-- KMS key use và key policy change.
-- Secret access và rotation.
-- Storage bucket/object policy change.
-- Kubernetes cluster/RBAC/admission change.
-- Cloud console, API call và assume-role.
-- Backup, restore và DR configuration.
-- Logging/monitoring config change.
+- IAM role/policy/trust changes.
+- Public access and network rule changes.
+- Resource creation/deletion/modification.
+- KMS key usage and key policy changes.
+- Secret access and rotation.
+- Storage bucket/object policy changes.
+- Kubernetes cluster/RBAC/admission changes.
+- Cloud console, API calls, and assume-role events.
+- Backup, restore, and DR configuration changes.
+- Logging/monitoring configuration changes.
 
-Gửi control-plane log đến account/project lưu trữ có quyền tách biệt. Cấu hình log phải được bảo vệ bằng policy và drift detection; không để admin của workload tự xóa bằng chứng về thay đổi của chính họ.
+Ship control-plane logs to a storage account/project with separate permissions. Protect logging configs via policies and drift detection; never allow workload admins to delete evidence of their own changes.
 
-## 20. Audit logging trong CI/CD và supply chain
+## 20. Audit Logging in CI/CD and Supply Chain
 
-Ghi nhận:
+Record:
 
-- Repository, branch/ref, commit và actor.
-- Workflow trigger và runner identity.
-- Approval/review và bypass.
-- Secret/token access theo event phù hợp, không log giá trị.
-- Build artifact digest, SBOM, provenance và signer identity.
-- Registry push/pull/delete và tag mutation.
-- Deployment target, environment, approver và result.
-- Rollback, emergency deploy và exception.
+- Repository, branch/ref, commit, and actor.
+- Workflow triggers and runner identity.
+- Approvals/reviews and bypasses.
+- Secret/token access via appropriate events without logging values.
+- Build artifact digests, SBOMs, provenance, and signer identities.
+- Registry pushes/pulls/deletes and tag mutations.
+- Deployment targets, environments, approvers, and outcomes.
+- Rollbacks, emergency deploys, and exceptions.
 
-Liên kết commit → build run → artifact digest → deployment để có thể xác định phiên bản nào đang chạy khi xảy ra supply-chain incident.
+Link commit → build run → artifact digest → deployment so investigators can identify exactly which version is running during a supply-chain incident.
 
-## 21. Kiểm thử audit logging có kiểm soát
+## 21. Controlled Testing of Audit Logging
 
-Kiểm thử cần xác định event, source, collector, storage, retention và quyền xem. Dùng test identity, synthetic data và staging; không tạo giao dịch thật hoặc log secret.
+Testing must specify events, sources, collectors, storage, retention, and read permissions. Use test identities, synthetic data, and staging; never generate real transactions or log real secrets.
 
-Quy trình tham khảo:
+Reference procedure:
 
-1. **Xác nhận scope:** liệt kê service, IdP, gateway, database, cloud control plane, queue và CI/CD.
-2. **Kiểm tra event coverage:** thực hiện test login, denied access, permission change và data export giả.
-3. **Kiểm tra schema:** xác minh actor, action, target, outcome, tenant, timestamp và correlation ID.
-4. **Kiểm tra identity:** giả lập service/delegated actor và xác minh nguồn được ghi đúng.
-5. **Kiểm tra redaction:** dùng marker giả cho token/PII và xác minh không xuất hiện raw trong log.
-6. **Kiểm tra integrity:** xác minh app identity không thể sửa/xóa event đã lưu.
-7. **Kiểm tra delivery:** mô phỏng collector unavailable, retry, duplicate và recovery trong test.
-8. **Kiểm tra ordering/time:** xác minh event timestamp, ingest time, sequence và clock skew.
-9. **Kiểm tra retention/access:** xác minh role đọc/export/delete và expiry policy.
-10. **Kiểm tra alert:** tạo synthetic pattern cho privilege change hoặc bulk access.
-11. **Kiểm tra incident retrieval:** truy vết một test request xuyên gateway/service/worker.
-12. **Retest:** xác minh event không bị mất sau deployment hoặc schema migration.
+1. **Confirm scope:** list services, IdP, gateway, databases, cloud control plane, queues, and CI/CD.
+2. **Test event coverage:** execute synthetic logins, denied access, permission changes, and mock data exports.
+3. **Test schema:** verify actor, action, target, outcome, tenant, timestamp, and correlation ID.
+4. **Test identity:** simulate service/delegated actors and verify origins are logged accurately.
+5. **Test redaction:** use fake markers for tokens/PII and confirm none appear raw in logs.
+6. **Test integrity:** verify application identities cannot modify/delete stored events.
+7. **Test delivery:** simulate collector unavailability, retries, duplicates, and recovery in test.
+8. **Test ordering/time:** verify event timestamps, ingest times, sequences, and clock skew.
+9. **Test retention/access:** verify read/export/delete roles and expiration policies.
+10. **Test alerts:** generate synthetic patterns for privilege changes or bulk access.
+11. **Test incident retrieval:** trace a test request across gateway/service/worker.
+12. **Retest:** verify events are not dropped after deployments or schema migrations.
 
-Không tắt logging production, sửa audit record thật hoặc tạo event chứa credential thật để kiểm thử. Dùng test namespace và marker vô hại.
+Never disable production logging, modify real audit records, or emit real credentials for testing. Use test namespaces and harmless markers.
 
-## 22. Ghi nhận finding và ưu tiên xử lý
+## 22. Recording Findings and Prioritizing Remediation
 
-Một finding audit logging nên ghi event type, source, coverage gap, schema field thiếu, delivery/integrity issue, retention/access policy, evidence và owner.
+An audit logging finding should document event type, source, coverage gap, missing schema fields, delivery/integrity issues, retention/access policies, evidence, and owner.
 
-| Phát hiện | Tác động có thể có | Hướng xử lý |
+| Finding | Potential Impact | Remediation |
 |---|---|---|
-| Privileged action không được audit | Không truy vết thay đổi quyền/cấu hình | Thêm event ở control plane và application |
-| Không ghi actor/delegated identity | Không biết ai yêu cầu thao tác | Ghi principal và on-behalf-of context |
-| Log chứa token/PII | Credential/privacy exposure | Redact tại source và giảm payload |
-| Application có thể xóa audit | Mất bằng chứng khi bị compromise | Tách quyền và immutable storage |
-| Collector drop event | Blind spot trong timeline | Durable buffer, retry, gap monitoring |
-| Timestamp không đồng bộ | Timeline sai | NTP/time service và ingest timestamp |
-| Tenant context bị mất | Không xác định phạm vi cross-tenant | Propagate canonical tenant reference |
-| Retention không có policy | Evidence quá ngắn hoặc privacy risk | Retention class, expiry và legal hold |
-| Audit access không được log | Không biết ai đọc evidence | Audit mọi search/export/admin action |
+| Privileged action unaudited | Cannot trace permission/config changes | Add events at control plane and application |
+| Missing actor/delegated identity | Unknown who initiated action | Log principal and on-behalf-of context |
+| Logs contain tokens/PII | Credential/privacy exposure | Redact at source and minimize payloads |
+| Application can delete audits | Evidence destroyed on compromise | Separate permissions and immutable storage |
+| Collector drops events | Timeline blind spots | Durable buffers, retries, gap monitoring |
+| Unsynchronized timestamps | Inaccurate timelines | NTP/time services and ingest timestamps |
+| Lost tenant context | Cannot scope cross-tenant impact | Propagate canonical tenant references |
+| No retention policy | Evidence too brief or privacy risk | Retention classes, expiry, and legal holds |
+| Audit access unaudited | Unknown who reads evidence | Audit all search/export/admin actions |
 
-Ưu tiên theo mức độ nhạy cảm của event, khả năng attacker xóa evidence, asset được bảo vệ và nghĩa vụ điều tra. Mất audit cho IAM change hoặc secret access thường nghiêm trọng hơn thiếu log debug của một endpoint ít rủi ro.
+Prioritize based on event sensitivity, attacker's ability to erase evidence, protected assets, and investigative obligations. Missing audits for IAM changes or secret access are typically far more severe than missing debug logs on a low-risk endpoint.
 
-## 23. Ví dụ: audit trail cho thao tác cấp quyền
+## 23. Example: Audit Trail for Permission Changes
 
-Một SaaS cho phép tenant admin mời user, gán role và thu hồi membership. Nền tảng cũng có support operator với quyền delegated cross-tenant.
+A SaaS platform lets tenant admins invite users, assign roles, and revoke memberships. The platform also has support operators with delegated cross-tenant access.
 
 Audit design:
 
-- Ghi `membership.invite`, `membership.role_changed`, `membership.revoked` và `support.access_started/ended`.
-- Event chứa actor đã xác minh, target user reference, tenant ID canonical, role trước/sau, outcome, approval/ticket và correlation ID.
-- Không ghi invite token, password hoặc session cookie.
-- Event được gửi qua durable outbox tới collector trung tâm.
-- Storage audit có immutable retention; application role chỉ được append, không được delete.
-- Support access yêu cầu ticket, approver, expiry và event kết thúc.
-- Alert khi một actor thay đổi nhiều role admin hoặc support access ngoài giờ bất thường.
-- Incident response có thể truy vết ai cấp quyền, ai phê duyệt và service nào thực hiện thay đổi.
+- Log `membership.invite`, `membership.role_changed`, `membership.revoked`, and `support.access_started/ended`.
+- Events include verified actor, target user reference, canonical tenant ID, before/after roles, outcome, approval/ticket, and correlation ID.
+- Never log invite tokens, passwords, or session cookies.
+- Events ship via a durable outbox to the central collector.
+- Audit storage enforces immutable retention; application roles have append-only access with no delete rights.
+- Support access requires a ticket, approver, expiry, and termination event.
+- Alert when one actor modifies many admin roles or initiates off-hours support access.
+- Incident response can trace who granted permissions, who approved, and which service executed the change.
 
-Trong test, nhóm tạo membership giả, nâng role rồi thu hồi. Họ xác minh event có before/after role, tenant context và outcome; collector xử lý duplicate không tạo bản ghi nghiệp vụ trùng; dashboard không hiển thị raw token hoặc PII không cần thiết.
+In testing, the team creates a synthetic membership, elevates a role, and revokes it. They verify events contain before/after roles, tenant context, and outcome; collectors deduplicate without creating duplicate business records; dashboards omit raw tokens or unnecessary PII.
 
-## 24. Những hiểu lầm thường gặp
+## 24. Common Misconceptions
 
-- **“Application log là audit log.”** Application log có thể thiếu actor, target, outcome và integrity.
-- **“Chỉ cần log login.”** Permission, data access, admin, deployment và control-plane change cũng quan trọng.
-- **“Log càng nhiều càng tốt.”** Ghi quá mức tăng privacy risk và làm điều tra khó hơn.
-- **“Collector đang chạy nghĩa không mất event.”** Cần đo delivery, sequence gap và source coverage.
-- **“Log ở cùng server là đủ.”** Attacker có quyền host có thể xóa cả application và log.
-- **“Hash log đảm bảo log đầy đủ.”** Integrity không chứng minh producer đã ghi mọi event.
-- **“Timestamp từ client đủ tin cậy.”** Cần source time, ingest time và clock synchronization.
-- **“Không có event nghĩa hành động không xảy ra.”** Có thể source không được instrument hoặc pipeline bị lỗi.
-- **“Không cần audit người đọc log.”** Search/export audit cũng có thể tiết lộ dữ liệu nhạy cảm.
-- **“Giữ log vô thời hạn là an toàn.”** Retention quá dài tăng privacy và exposure risk.
-- **“Redaction ở dashboard là đủ.”** Raw secret có thể còn trong storage và backup.
-- **“Sampling mọi event để giảm chi phí là được.”** Event bắt buộc phải có coverage đầy đủ theo policy.
+- **"Application logs are audit logs."** Application logs often lack actor, target, outcome, and integrity.
+- **"Logging logins is enough."** Permissions, data access, admin actions, deployments, and control-plane changes are equally critical.
+- **"More logging is always better."** Over-logging increases privacy risk and makes investigations harder.
+- **"A running collector means no lost events."** Measure delivery, sequence gaps, and source coverage.
+- **"Logs on the same server are enough."** Attackers with host access can wipe both the application and logs.
+- **"Log hashing guarantees completeness."** Integrity does not prove producers emitted every event.
+- **"Client timestamps are trustworthy."** Require source time, ingest time, and clock synchronization.
+- **"No events means the action didn't happen."** Sources may lack instrumentation or pipelines may be broken.
+- **"No need to audit who reads logs."** Audit searches/exports can expose sensitive data too.
+- **"Keeping logs forever is safe."** Indefinite retention raises privacy and exposure risks.
+- **"Dashboard redaction is enough."** Raw secrets can still linger in storage and backups.
+- **"Sampling every event saves cost."** Mandatory compliance/security events require full coverage per policy.
 
-## 25. Checklist audit logging review
+## 25. Audit Logging Review Checklist
 
-- [ ] Đã xác định sự kiện cần audit theo identity, data, admin, cloud, CI/CD và incident chưa?
-- [ ] Audit event phân biệt với application/debug log và metric chưa?
-- [ ] Schema có event ID, actor, action, target, outcome, time, source và correlation ID không?
-- [ ] Delegated/service identity và tenant context được ghi đúng không?
-- [ ] Privileged action, permission change và data export có audit không?
-- [ ] Before/after diff chỉ chứa field cần thiết và đã redact secret/PII chưa?
-- [ ] Clock sync, event ordering, sequence và ingest time có được kiểm soát không?
-- [ ] Structured logging và input normalization chống log injection chưa?
-- [ ] Log được truyền qua kênh xác thực/mã hóa và có durable buffer/retry không?
-- [ ] App identity không thể sửa/xóa audit record đã lưu không?
-- [ ] Immutable storage/hash/signature/integrity control có phù hợp không?
-- [ ] Retention, legal hold, deletion và access control có owner không?
-- [ ] Mọi search/export/admin action trên audit log có được audit không?
-- [ ] Alert bao phủ privilege escalation, bulk export, policy change và logging disable không?
-- [ ] Pipeline drop/lag/sequence gap được giám sát không?
-- [ ] Test bao phủ redaction, duplicate, outage, retrieval và schema migration chưa?
-- [ ] Incident runbook có bảo toàn evidence và xác định coverage gap không?
+- [ ] Are auditable events defined across identity, data, admin, cloud, CI/CD, and incidents?
+- [ ] Are audit events separated from application/debug logs and metrics?
+- [ ] Does the schema include event ID, actor, action, target, outcome, time, source, and correlation ID?
+- [ ] Are delegated/service identities and tenant contexts accurately recorded?
+- [ ] Are privileged actions, permission changes, and data exports audited?
+- [ ] Do before/after diffs include only necessary fields with secrets/PII redacted?
+- [ ] Are clock sync, event ordering, sequences, and ingest times controlled?
+- [ ] Do structured logging and input normalization prevent log injection?
+- [ ] Are logs shipped over authenticated/encrypted channels with durable buffering/retries?
+- [ ] Are application identities prevented from modifying/deleting stored audit records?
+- [ ] Are immutable storage/hashes/signatures/integrity controls appropriate?
+- [ ] Do retention, legal holds, deletion, and access controls have owners?
+- [ ] Are all searches/exports/admin actions on audit logs themselves audited?
+- [ ] Do alerts cover privilege escalation, bulk exports, policy changes, and disabled logging?
+- [ ] Are pipeline drops/lag/sequence gaps monitored?
+- [ ] Do tests cover redaction, duplicates, outages, retrieval, and schema migrations?
+- [ ] Do incident runbooks preserve evidence and check for coverage gaps?
 
-## Kết luận
+## Conclusion
 
-Audit logging tạo bằng chứng có thể truy vết về actor, hành động, tài nguyên, kết quả và ngữ cảnh. Thiết kế tốt cần event schema nhất quán, identity và tenant context đáng tin, timestamp/correlation phù hợp, redaction dữ liệu nhạy cảm, pipeline đáng tin cậy, storage chống sửa/xóa và retention có kiểm soát. Khi audit bao phủ cả application, identity, data, cloud, CI/CD và chính hệ thống log, tổ chức có thể phát hiện thay đổi bất thường, xác định phạm vi sự cố và chứng minh các hành động quan trọng đã được thực hiện như thế nào.
+Audit logging creates traceable evidence of actor, action, resource, outcome, and context. Sound design requires consistent event schemas, reliable identity and tenant contexts, proper timestamps and correlation, redaction of sensitive data, resilient pipelines, tamper-resistant storage, and controlled retention. When auditing spans applications, identities, data, cloud, CI/CD, and the logging system itself, organizations can spot anomalous changes, scope incidents, and prove how critical actions were carried out.

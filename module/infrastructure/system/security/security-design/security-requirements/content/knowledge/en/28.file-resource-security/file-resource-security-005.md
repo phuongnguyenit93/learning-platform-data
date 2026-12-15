@@ -1,31 +1,31 @@
 # Filename normalization
 
-## 1. Mục tiêu bảo mật của chuẩn hóa tên tệp
+## 1. Security objective of filename normalization
 
-Filename normalization là quá trình đưa tên tệp về một biểu diễn xác định theo chính sách, để các thành phần có thể lưu, so sánh và hiển thị nhất quán. Trong thiết kế yêu cầu bảo mật, cần xác định cả dữ liệu đầu vào, phép biến đổi, tiêu chí chấp nhận và cách sử dụng kết quả. “Làm sạch tên tệp” chưa cho biết những điều đó.
+Filename normalization is the process of transforming a filename into a deterministic representation per policy so that components can store, compare, and display it consistently. In security requirements design, it is necessary to specify the input data, transformation, acceptance criteria, and how the result is used. Saying "sanitize filenames" does not specify any of those.
 
-Một nền tảng học tập nhận bài tập và tài liệu bằng tiếng Việt. Người học có thể tải lên tên chứa dấu, tên trùng với bài trước hoặc một chuỗi trông như đường dẫn. Nếu ứng dụng ghép tên người dùng vào thư mục lưu, một lỗi tên có thể thành ghi ngoài phạm vi, ghi đè hoặc truy cập nhầm tài nguyên. Nếu chỉ bỏ dấu để tạo tên lưu, nhiều tên khác nhau có thể trở thành cùng một tên.
+A learning platform accepts assignments and documents in Vietnamese. Learners may upload names containing diacritics, names matching previous submissions, or strings resembling paths. If the application concatenates user-supplied names into storage directories, a naming bug can become an out-of-scope write, overwrite, or wrong-resource access. If it simply strips diacritics to create storage names, distinct filenames can collapse into the same name.
 
-Chuẩn hóa cần đi cùng kiểm tra hợp lệ, định danh tài nguyên, phân quyền và thao tác lưu an toàn. Tên hiển thị hợp lệ chưa chứng minh nội dung tệp an toàn; một tên đã được NFC chưa trở thành đường dẫn được phép; một ID khó đoán cũng chưa thay kiểm tra quyền.
+Normalization must work together with validation, resource identifiers, authorization, and safe storage operations. A valid display name does not prove file content is safe; an NFC-normalized name does not become an allowed path; and a hard-to-guess ID does not replace permission checks.
 
-[OWASP File Upload Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/File_Upload_Cheat_Sheet.html#filename-safety) khuyến nghị dùng tên lưu do ứng dụng tạo và đặt giới hạn cho tên người dùng. Bài này cụ thể hóa lựa chọn đó thành yêu cầu cho upload, đổi tên, xử lý nền, download và export trong module File và resource security.
+[OWASP File Upload Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/File_Upload_Cheat_Sheet.html#filename-safety) recommends using application-generated storage names and placing limits on user-supplied names. This lesson concretizes that choice into requirements for upload, rename, background processing, download, and export in the File and resource security module.
 
-Các quy tắc và con số dưới đây là profile giả định cho tài liệu bài tập. Chúng minh họa cách chuyển rủi ro thành điều kiện đo được, không phải bộ quy tắc tên tệp phổ quát cho mọi hệ điều hành hoặc mọi sản phẩm.
+The rules and numbers below are an assumed profile for exercise materials. They illustrate how to translate risks into measurable conditions rather than a universal filename rule set for every operating system or product.
 
-## 2. Phân biệt tên người dùng, nhãn hiển thị và định danh lưu trữ
+## 2. Distinguishing user names, display labels, and storage identifiers
 
-Một trường `filename` duy nhất thường bị dùng cho quá nhiều mục đích. Thiết kế nên xác định các giá trị riêng và nguồn tạo của chúng:
+A single `filename` field is often overloaded for too many purposes. Design should define distinct values and their sources:
 
-| Giá trị | Nguồn | Vai trò và giới hạn |
+| Value | Source | Role and limits |
 |---|---|---|
-| Tên nhận qua giao thức | Client hoặc hệ thống nhập liệu | Dữ liệu không tin cậy, còn phụ thuộc parser/encoding của kênh |
-| `displayName` | Server chuẩn hóa và kiểm tra theo policy | Nhãn cho người dùng; không quyết định vị trí lưu hoặc quyền truy cập |
-| `assetId` | Server tạo | Định danh bản ghi tài nguyên, dùng trong kiểm tra quyền và API |
-| `storageKey` | Server tạo từ định danh và cấu trúc nội bộ | Địa chỉ object/tệp thực, không ghép trực tiếp từ displayName |
-| `downloadName` | Server chọn theo policy đầu ra | Gợi ý tên tải xuống, phải tương thích loại nội dung và cách encode header |
-| Tên entry trong archive | Bộ export/import theo hợp đồng riêng | Có ngữ nghĩa đường dẫn tương đối, cần kiểm tra theo từng entry |
+| Protocol-received name | Client or import system | Untrusted data, still dependent on channel parser/encoding |
+| `displayName` | Server-normalized and validated per policy | User-facing label; does not decide storage location or access permissions |
+| `assetId` | Server-generated | Resource record identifier, used in authorization checks and APIs |
+| `storageKey` | Server-generated from internal identifiers and structure | Actual object/file address, never built directly from `displayName` |
+| `downloadName` | Server-chosen per output policy | Download filename hint, must match content type and header encoding |
+| Archive entry name | Export/import per dedicated contract | Carries relative path semantics, must be validated per entry |
 
-Ví dụ metadata sau kiểm tra có thể là:
+Post-validation metadata might look like:
 
 ```json
 {
@@ -40,167 +40,167 @@ Ví dụ metadata sau kiểm tra có thể là:
 }
 ```
 
-Các ID và key chỉ minh họa cấu trúc. Tenant, owner và key phải xuất phát từ ngữ cảnh được xác minh, không để client khai một `storageKey` nhằm ghi vào tài nguyên có sẵn. Asset ID có thể không bí mật; server luôn kiểm tra người gọi có quyền trên asset đó.
+These IDs and keys merely illustrate structure. Tenant, owner, and key must come from verified context; never let clients declare a `storageKey` to write into an existing resource. Asset IDs need not be secret; the server always verifies the caller's permissions on that asset.
 
-Đổi tên hiển thị không cần di chuyển blob hoặc thay khóa vật lý trong thiết kế này. Một tài nguyên giữ cùng asset ID/storage key và có metadata version mới. Thay nội dung cần quy trình version nội dung riêng, tránh biến đổi tên thành một cách ghi đè không kiểm soát.
+Changing `displayName` does not require moving blobs or changing physical keys in this design. A resource keeps the same asset ID/storage key and receives a new metadata version. Replacing content requires a separate content-versioning workflow to avoid turning rename into an uncontrolled overwrite.
 
-Tên gốc nếu cần lưu để hỗ trợ điều tra phải có giới hạn, quyền đọc và biểu diễn an toàn. Không mặc định ghi toàn bộ header hoặc tên chưa kiểm tra vào log. Khi không có nhu cầu giữ nguyên đầu vào, không tạo thêm bản sao dữ liệu cá nhân chỉ vì thuận tiện debug.
+Original names, if retained for investigation, must have bounds, read permissions, and safe representation. Do not log full headers or unvalidated names by default. When retaining raw inputs is unnecessary, avoid creating extra copies of personal data merely for debugging convenience.
 
-## 3. Chốt hợp đồng giải mã ở từng boundary
+## 3. Locking down the decoding contract at each boundary
 
-Tên có thể đến qua multipart, JSON, URL, hàng đợi hoặc archive. Mỗi kênh có quy tắc parse/encoding riêng. Cần biết adapter đã làm gì trước khi gọi hàm chuẩn hóa: giải mã ký tự, xử lý quoting, escape hoặc chuyển dạng tham số nào. Không áp một chuỗi `URL decode` chung cho mọi nguồn.
+Names may arrive via multipart, JSON, URLs, queues, or archives. Each channel has distinct parsing/encoding rules. Know what the adapter has already done before calling the normalization function: character decoding, quoting, escaping, or parameter conversions. Never apply a blanket `URL decode` chain across all sources.
 
-Một pipeline minh họa:
+An illustrative pipeline:
 
 ```mermaid
 flowchart LR
-    A[Dữ liệu giao thức có giới hạn] --> B[Parser và decoder đúng hợp đồng]
-    B --> C[Kiểm tra chuỗi Unicode hợp lệ và kích thước sơ bộ]
-    C --> D[Chuẩn hóa NFC]
-    D --> E[Kiểm tra policy tên trên kết quả cuối]
-    E --> F[Lưu metadata cùng key do server tạo]
-    F --> G[Kiểm tra quyền và trạng thái khi sử dụng]
+    A[Bounded protocol data] --> B[Contract-compliant parser and decoder]
+    B --> C[Validate valid Unicode string and preliminary size]
+    C --> D[Normalize to NFC]
+    D --> E[Enforce name policy on final result]
+    E --> F[Store metadata with server-generated key]
+    F --> G[Check authorization and state on use]
 ```
 
-Với JSON, escape như `\u002f` trong biểu diễn giao thức cần được parser xử lý theo đúng số lớp của JSON. Hàm tên nhận giá trị chuỗi sau parse và phải từ chối ký tự slash nếu profile không cho phép. Nó không được tự giải mã tiếp những chuỗi có vẻ là escape chỉ vì thấy dấu phần trăm hoặc dấu gạch chéo ngược trong dữ liệu.
+With JSON, escapes like `\u002f` in the wire representation must be processed by the parser for the exact JSON layer. The name function receives the post-parse string value and must reject slash characters if the profile forbids them. It must not further decode strings that look like escapes merely because percent signs or backslashes appear in the data.
 
-Ví dụ, chuỗi giá trị JSON chứa ký tự literal `%2F` không tự có nghĩa slash ở lớp metadata. Profile của bài không cho phép `%`, nên từ chối tên đó theo allowlist, không biến nó thành đường dẫn rồi cắt lấy phần cuối. Nếu một sản phẩm cần dấu `%` trong nhãn, phải giữ nghĩa literal và kiểm chứng rằng downstream không tự decode lại.
+For instance, a JSON string containing literal `%2F` does not inherently mean a slash at the metadata layer. This lesson's profile forbids `%`, so it rejects that name by allowlist rather than treating it as a path and taking the basename. If a product needs `%` in labels, keep its literal meaning and verify downstream consumers do not decode it again.
 
-Tên được URL-encode trong một API dùng path/query cần được xử lý theo hợp đồng của route; ứng dụng phải biết framework đã decode hay chưa. Nếu một tầng kiểm tra trước decode còn tầng lưu dùng sau decode, hai tầng có thể hiểu khác nhau. Quy tắc chính là một chuỗi biến đổi xác định và kiểm tra trên biểu diễn thực sự được dùng, không phải “decode càng nhiều càng an toàn”.
+URL-encoded names in path/query APIs must be handled per the route's contract; the application must know whether the framework already decoded them. If one layer checks pre-decode while storage uses post-decode, the two layers can interpret differently. The core rule is a single deterministic transformation chain checked on the actual representation used—not "decode as many times as possible to be safe."
 
-Đầu vào không giải mã được phải có kết quả rõ. Profile yêu cầu decoder nghiêm ngặt cho kênh được cấu hình, không âm thầm thay byte lỗi bằng ký tự thay thế rồi coi là cùng tên. JSON escape có thể tạo surrogate không ghép cặp trong một số thư viện, nên vẫn cần kiểm tra chuỗi Unicode sau parse.
+Undecodable input must yield a clear outcome. The profile mandates a strict decoder for the configured channel rather than silently replacing bad bytes with replacement characters and treating them as the same name. JSON escapes can produce unpaired surrogates in some libraries, so post-parse Unicode validation remains necessary.
 
-Quy định cả tham số trùng hoặc mâu thuẫn. Nếu cùng một part có nhiều nguồn tên mà adapter không thể xác định duy nhất theo hợp đồng, từ chối thay vì để validator lấy giá trị đầu còn storage lấy giá trị cuối. Không dùng nguyên parser cho Content-Disposition response làm quy tắc mặc định của multipart upload.
+Also specify duplicate or conflicting parameters. If a single part has multiple name sources and the adapter cannot determine one uniquely per contract, reject rather than letting the validator inspect the first while storage uses the last. Do not reuse response `Content-Disposition` parsers as the default rule for multipart uploads.
 
-## 4. Chọn chuẩn Unicode và xác định ý nghĩa tương đương
+## 4. Choosing a Unicode form and defining equivalence
 
-Một ký tự có dấu có thể được biểu diễn bằng ký tự dựng sẵn hoặc chuỗi ký tự cơ sở cộng dấu kết hợp. Với nhãn tiếng Việt, profile chọn NFC để có biểu diễn thống nhất cho các dạng tương đương chính tắc, đồng thời giữ dấu và chữ gốc.
+An accented character can be represented as a precomposed character or a base character plus combining marks. For Vietnamese labels, the profile selects NFC to yield a uniform representation for canonically equivalent forms while preserving diacritics and original letters.
 
-[Unicode UAX #15](https://www.unicode.org/reports/tr15/) phân biệt NFC/NFD dựa trên tương đương chính tắc với NFKC/NFKD có thêm ánh xạ tương thích. Vì ánh xạ tương thích có thể thay đổi khác biệt mang ý nghĩa trong văn bản, cần lựa chọn theo mục đích thay vì dùng NFKC như một hàm “an toàn hóa” chung.
+[Unicode UAX #15](https://www.unicode.org/reports/tr15/) distinguishes NFC/NFD based on canonical equivalence from NFKC/NFKD which add compatibility mappings. Because compatibility mappings can alter meaningful textual distinctions, choose deliberately for the purpose rather than using NFKC as a generic "sanitizer."
 
-Ví dụ được viết bằng escape để thấy rõ dữ liệu:
+Examples written with escapes to show exact data:
 
 ```text
 "B\u00E0i.pdf"        -> NFC -> "B\u00E0i.pdf"
 "Ba\u0300i.pdf"       -> NFC -> "B\u00E0i.pdf"
 
-NFC không tự biến một ký tự trông giống slash thành ASCII slash.
-Một pipeline khác dùng NFKC có thể tạo dấu câu ASCII từ ký tự tương thích.
-Mọi phép biến đổi tiếp theo phải nằm trong hợp đồng và được kiểm tra lại.
+NFC does not turn a slash-lookalike character into an ASCII slash.
+Another pipeline using NFKC might produce ASCII punctuation from compatibility characters.
+Every subsequent transformation must sit within the contract and be re-validated.
 ```
 
-NFC không tự chuyển hoa/thường, bỏ dấu, phát hiện mọi ký tự nhìn giống nhau hoặc xác định quyền sở hữu tệp. `Bài.pdf` và `Bai.pdf` là hai nhãn khác trong profile. Chữ Latin và chữ từ hệ chữ khác có hình gần nhau không được đồng nhất chỉ vì người xem thấy giống.
+NFC does not automatically fold case, strip diacritics, detect all homoglyphs, or establish file ownership. `Bài.pdf` and `Bai.pdf` are two distinct labels in the profile. Visually similar Latin and non-Latin characters must not be conflated merely because they look alike to a reader.
 
-Nếu cần khóa so sánh không phân biệt hoa/thường, hãy định nghĩa nó là giá trị riêng với thuật toán, locale/version và phạm vi rõ. Không dùng locale của máy chạy để tự lowercase tùy nơi. Không lấy việc hai nhãn có cùng comparison key làm lý do cho phép ghi đè tài nguyên của người khác.
+If a case-insensitive comparison key is required, define it as a separate value with explicit algorithm, locale/version, and scope. Never use the host machine's default locale for ad-hoc lowercasing. Never treat two labels sharing a comparison key as grounds to overwrite someone else's resource.
 
-Các kiểm soát hiển thị cần xét ký tự điều khiển hướng và ký tự không nhìn thấy. Profile tài liệu bài tập chọn không chấp nhận ký tự format vô hình hoặc điều khiển bidi trong nhãn; đây là lựa chọn giới hạn bộ ký tự của sản phẩm. Nó vẫn cho phép chữ và dấu kết hợp thông thường trong tập được hỗ trợ. Với sản phẩm phục vụ hệ chữ cần quy tắc khác, phải điều chỉnh policy và cách trình bày thay vì xóa bừa mọi ký tự ngoài ASCII.
+Display controls must consider directional control characters and invisible characters. The exercise-document profile rejects invisible format characters and bidi controls in labels; this is a product character-set restriction. It still permits standard letters and combining marks within the supported set. For products serving scripts needing different rules, adjust the policy and presentation rather than blindly stripping all non-ASCII characters.
 
-Giới hạn cần được kiểm tra cả trước và sau chuẩn hóa. Độ dài theo code point, UTF-16 code unit, byte UTF-8 và độ dài người dùng nhìn thấy không giống nhau. Một giới hạn ghi “120 ký tự” phải chỉ rõ cách đếm; không lấy `String.length()` của Java làm số ký tự hiển thị trong mọi trường hợp.
+Limits must be checked both before and after normalization. Length in code points, UTF-16 code units, UTF-8 bytes, and user-perceived graphemes are not identical. A limit written as "120 characters" must specify how it is counted; never treat Java's `String.length()` as visual character count in all cases.
 
-## 5. Định nghĩa profile tên có thể nghiệm thu
+## 5. Defining a verifiable name profile
 
-Profile `assignment-name-v2` của bài áp dụng cho nhãn tài liệu bài tập với phần mở rộng cuối thuộc `pdf`, `png`, `jpg`, `txt`. Upload nội dung được kiểm tra riêng; việc tên đạt allowlist không mở quyền phục vụ file ngay.
+The lesson's `assignment-name-v2` profile applies to assignment document labels ending in `pdf`, `png`, `jpg`, `txt`. File content upload is checked separately; passing the name allowlist does not immediately authorize serving the file.
 
-| Thuộc tính | Quy tắc profile minh họa |
+| Attribute | Illustrative profile rule |
 |---|---|
-| Dữ liệu đầu vào cho hàm | Một chuỗi đã parse đúng giao thức; không null/rỗng, không surrogate lẻ |
-| Giới hạn sơ bộ | Tối đa 1.024 UTF-16 code unit sau parse; giới hạn header/body ở adapter được đặt riêng |
-| Unicode normalization | NFC, thực hiện tại server bằng thư viện được quản lý version |
-| Giới hạn sau NFC | Tối đa 120 Unicode code point và 240 byte khi encode UTF-8 |
-| Ký tự được phép | Chữ Unicode, chữ số thập phân Unicode, dấu kết hợp Mn/Mc; ASCII space, `_`, `-`, `.` |
-| Ký tự đầu | Chữ hoặc chữ số; không mở đầu bằng dấu chấm, dấu gạch ngang hoặc khoảng trắng |
-| Kết thúc | Không ASCII space hoặc dấu chấm cuối; không tự trim để nhận |
-| Dấu chấm | Không nhận chuỗi `..`; được dùng dấu chấm đơn cho nhãn phiên bản và suffix |
-| Phần mở rộng | Có stem không rỗng và suffix cuối ASCII thuộc allowlist, so sánh không phân biệt hoa/thường |
-| Tên dành riêng | Từ chối nhóm device name Windows của policy, kể cả khi kèm suffix |
-| Path/control | Không `/`, `\`, colon, NUL, CR/LF hoặc ký tự ngoài allowlist |
-| Tác dụng khi reject | Không tạo tài nguyên truy cập được, không ghi đè và không “sửa giúp” thành tên khác |
+| Input to function | A protocol-parsed string; non-null/non-empty, no unpaired surrogates |
+| Preliminary limit | Max 1,024 UTF-16 code units post-parse; adapter header/body limits set separately |
+| Unicode normalization | NFC, executed server-side using a version-managed library |
+| Post-NFC limit | Max 120 Unicode code points and 240 bytes when UTF-8 encoded |
+| Allowed characters | Unicode letters, Unicode decimal digits, combining marks Mn/Mc; ASCII space, `_`, `-`, `.` |
+| Leading character | Letter or digit; must not start with dot, hyphen, or space |
+| Trailing character | No trailing ASCII space or dot; do not auto-trim to accept |
+| Dots | Reject `..`; single dots allowed for version labels and suffix |
+| Extension | Non-empty stem and final ASCII suffix in allowlist, case-insensitive comparison |
+| Reserved names | Reject policy's Windows device-name group, even with a suffix |
+| Path/control | No `/`, `\`, colon, NUL, CR/LF, or characters outside allowlist |
+| Effect on rejection | Create no accessible resource, do not overwrite, and do not "helpfully fix" into another name |
 
-Giới hạn 240 byte là giới hạn ứng dụng, không phải khẳng định mọi filesystem có cùng giới hạn. Tên vật lý của profile do server tạo và có trần riêng nhỏ hơn khả năng đã kiểm chứng của nơi lưu. Khi export, độ dài toàn đường dẫn và phần thư mục cũng cần được xét.
+The 240-byte limit is an application limit, not a claim that every filesystem shares that limit. The profile's physical names are server-generated with a separate cap smaller than the storage target's verified capacity. For exports, total path length and directory segments must also be considered.
 
-Profile cho `bai-tap.v1.pdf`, `Bài tập tuần 1.PDF` hoặc `ghi_chu.txt` đi tiếp kiểm tra khác. `../ghi_chu.txt`, `.hidden.pdf`, `ghi_chu.pdf.`, `ghi_chu.pdf ` và tên chứa ký tự ngoài tập bị từ chối. Không xóa slash, gộp dấu chấm hoặc cắt bớt đuôi để làm tên nguy hiểm thành có vẻ hợp lệ.
+The profile lets `bai-tap.v1.pdf`, `Bài tập tuần 1.PDF`, or `ghi_chu.txt` proceed to further checks. `../ghi_chu.txt`, `.hidden.pdf`, `ghi_chu.pdf.`, `ghi_chu.pdf `, and names with out-of-set characters are rejected. Do not strip slashes, collapse dots, or truncate extensions to make dangerous names appear valid.
 
-Không phải mọi profile cần cấm `..` nằm giữa một basename; ở đây đó là chính sách đơn giản và bảo thủ. Điều bảo vệ việc ghi vẫn là tên lưu do server kiểm soát và thao tác lưu đúng scope. Việc cấm một mẫu chuỗi không thay kiểm soát đường dẫn nếu một luồng khác vẫn nhận path do người dùng chọn.
+Not every profile needs to forbid `..` inside a basename; here it is a simple, conservative policy. What protects writes remains server-controlled storage names and properly scoped storage operations. Banning a string pattern does not replace path controls if another flow still accepts user-chosen paths.
 
-Tên thiếu có thể được một API khác thay bằng nhãn server như `document-<assetId>.pdf` nếu hợp đồng cho phép. Trong profile tạo nhãn này, tên rỗng bị từ chối. Cần phân biệt quyết định sản phẩm có chủ ý với hành vi mặc định của thư viện khi parse lỗi.
+Missing names may be substituted by another API with a server label like `document-<assetId>.pdf` if the contract permits. In this label-validation profile, empty names are rejected. Distinguish intentional product decisions from library default behaviors upon parse failure.
 
-## 6. Xét tên đặc biệt và khác biệt nền tảng
+## 6. Handling special names and platform differences
 
-Tên chạy được trên một máy Linux không bảo đảm an toàn khi tải về Windows, đóng ZIP hoặc đưa qua phần mềm khác. [Microsoft Naming Files, Paths, and Namespaces](https://learn.microsoft.com/en-us/windows/win32/fileio/naming-a-file) mô tả ký tự dành riêng, tên thiết bị, cách diễn giải path và khác biệt hoa/thường. Profile của bài áp dụng một tập tương thích bảo thủ ở lớp nhãn và dùng key độc lập cho lưu trữ.
+A name that works on a Linux host is not guaranteed safe when downloaded on Windows, packed into a ZIP, or opened by other software. [Microsoft Naming Files, Paths, and Namespaces](https://learn.microsoft.com/en-us/windows/win32/fileio/naming-a-file) describes reserved characters, device names, path interpretation, and case differences. This profile applies a conservative compatibility set at the label layer and uses independent keys for storage.
 
-| Nhóm | Ví dụ đầu vào để kiểm thử | Kết quả theo profile |
+| Group | Test input examples | Outcome under profile |
 |---|---|---|
-| Đường dẫn tương đối | `..\report.pdf`, `folder/report.pdf` | Từ chối separator/path thay vì lấy basename âm thầm |
-| Đường dẫn có ổ hoặc gốc | `C:\report.pdf`, `C:report.pdf`, `/tmp/report.pdf` | Từ chối; không được chọn namespace/vị trí lưu |
-| UNC/device namespace | `\\server\share\a.pdf`, `\\?\C:\a.pdf` | Từ chối từ lớp nhãn |
-| Alternate data stream | `report.pdf:extra` | Từ chối colon, không tạo stream hoặc suffix phụ |
-| Device name | `NUL.txt`, `CON.pdf`, `COM1.txt` | Từ chối theo danh mục tên dành riêng |
-| Đuôi không ổn định | `report.pdf.`, `report.pdf ` | Từ chối, không phụ thuộc việc tầng sau loại bỏ đuôi |
-| Khác hoa/thường | `Report.pdf`, `report.pdf` | Không được gây overwrite; policy trùng nhãn được xác định riêng |
+| Relative paths | `..\report.pdf`, `folder/report.pdf` | Reject separators/paths instead of silently taking basename |
+| Drive or rooted paths | `C:\report.pdf`, `C:report.pdf`, `/tmp/report.pdf` | Reject; never choose namespace or storage location |
+| UNC/device namespace | `\\server\share\a.pdf`, `\\?\C:\a.pdf` | Reject at label layer |
+| Alternate data stream | `report.pdf:extra` | Reject colon, create no auxiliary streams or suffixes |
+| Device names | `NUL.txt`, `CON.pdf`, `COM1.txt` | Reject per reserved-name list |
+| Unstable trailing chars | `report.pdf.`, `report.pdf ` | Reject without relying on downstream stripping |
+| Case differences | `Report.pdf`, `report.pdf` | Must not cause overwrite; duplicate-label policy defined separately |
 
-Danh mục Windows còn có các tên như `COM¹`, `COM²`, `COM³` và nhóm LPT tương ứng. Trong allowlist ký tự của profile, chữ số superscript không phải chữ số thập phân nên đã không được nhận; kiểm tra tên dành riêng vẫn cần được quản lý rõ nếu policy ký tự thay đổi.
+Windows lists also include names like `COM¹`, `COM²`, `COM³` and corresponding LPT variants. In this profile's character allowlist, superscript digits are not decimal digits and are already disallowed; reserved-name checks must still be explicitly maintained if the character policy changes.
 
-Để so tên device, profile dùng phần trước dấu chấm đầu tiên, bỏ ASCII space ở cuối phần đó chỉ cho mục đích phát hiện tên cấm và so ASCII không phân biệt hoa/thường. Đây là phép kiểm bảo thủ, không phải quy tắc đổi tên hiển thị. Nó từ chối `CON .pdf` thay vì trim rồi lưu dưới một tên khác.
+To match device names, the profile takes the portion before the first dot, strips trailing ASCII spaces solely for forbidden-name detection, and compares ASCII case-insensitively. This is a conservative check, not a display-renaming rule. It rejects `CON .pdf` rather than trimming and saving under a different name.
 
-Không giả định đường dẫn chỉ nguy hiểm khi bắt đầu bằng `..`. Namespace có gốc, tên ổ tương đối, alias ngắn hoặc link có thể tạo cách tham chiếu khác. Tên lưu được server sinh loại bỏ quyền chọn những tham chiếu này từ client; mọi API đọc/ghi bằng asset ID tiếp tục kiểm tra scope tài nguyên.
+Never assume paths are dangerous only when starting with `..`. Rooted namespaces, drive-relative names, short aliases, or links can create alternative references. Server-generated storage names eliminate client control over those references; every read/write API using asset IDs continues enforcing resource scope.
 
-Không dùng con số giới hạn path của một môi trường làm chuẩn cho tất cả. Provider, filesystem, cấu hình, archive tool và phần mềm người nhận có thể khác nhau. Những đích được sản phẩm hỗ trợ cần nằm trong danh sách môi trường kiểm chứng.
+Do not treat one environment's path limit as universal. Providers, filesystems, configurations, archive tools, and recipient software can differ. Targets supported by the product must be in the verified environment list.
 
-## 7. Trùng tên, canonical equivalence và chống ghi đè
+## 7. Name collisions, canonical equivalence, and anti-overwrite
 
-Hai tên gốc khác byte có thể trở thành cùng displayName sau NFC. Hai tên khác hoa/thường có thể va chạm tại một nơi export không phân biệt case. Hai tên bị cắt hoặc bỏ dấu cũng có thể trở thành cùng chuỗi. Chính sách phải xác định điều gì xảy ra thay vì để hành vi overwrite của storage quyết định.
+Two byte-distinct raw names can become the same `displayName` after NFC. Two case-differing names can collide on a case-insensitive export target. Two truncated or diacritic-stripped names can also collapse to the same string. Policy must define what happens rather than letting storage overwrite behavior decide.
 
-Profile cho phép hai asset có cùng nhãn trong một bài nộp nếu nghiệp vụ cho phép; mỗi asset có ID/key khác nhau. Nếu một thư mục ảo yêu cầu nhãn duy nhất, cần unique constraint trên khóa so sánh và scope đúng, cùng thao tác kiểm tra/ghi có kiểm soát khi request chạy đồng thời. Không chỉ query “chưa thấy tên” rồi ghi bằng tên đó.
+The profile allows two assets to share a label within one submission if business logic allows; each asset has a distinct ID/key. If a virtual folder requires unique labels, enforce a unique constraint on the comparison key and proper scope, plus controlled check-and-write under concurrent requests. Never merely query "name not seen" and then write under that name.
 
-Các lựa chọn có thể gồm từ chối với lỗi trùng nhãn, đề nghị một tên mới hoặc tạo nhãn có hậu tố định danh. Nếu tự tạo tên thay thế, trả lại tên thực tế và kiểm tra lại toàn bộ giới hạn, suffix và tính duy nhất sau khi thêm hậu tố. Không cắt hậu tố bảo mật hoặc phần mở rộng để vừa độ dài.
+Options may include rejecting with a duplicate-label error, suggesting a new name, or generating a label with an identifier suffix. If auto-generating an alternative name, return the actual name and re-verify all limits, suffixes, and uniqueness after appending the suffix. Never truncate security suffixes or extensions to fit length.
 
-Lưu object dùng thao tác tạo mới có điều kiện hoặc bảo đảm tương đương, không tự ghi đè key đã tồn tại. Collision của ID ngẫu nhiên hiếm không phải lý do bỏ kiểm soát. Khi xung đột, sinh lại key hoặc trả lỗi theo thiết kế; quyền thay nội dung phải là thao tác riêng có quyền và version.
+Object creation uses conditional create-new operations or equivalent guarantees rather than overwriting existing keys. Rarity of random ID collisions is no reason to omit controls. On conflict, regenerate the key or return an error per design; replacing content must be a separate authorized, versioned operation.
 
-Đổi displayName dùng metadata version/điều kiện cập nhật để không mất thay đổi khi hai request rename cùng lúc. Rename không thay owner, tenant, quyền truy cập, trạng thái kiểm tra nội dung hay storage key. Không reset tệp đang cách ly thành sẵn sàng chỉ vì tên mới có suffix được phép.
+Renaming `displayName` uses metadata versioning/conditional updates so concurrent renames do not lose updates. Renaming does not change owner, tenant, access rights, content inspection state, or storage key. Never reset a quarantined file to ready simply because the new name carries an allowed suffix.
 
-Với export nhiều tài nguyên, có thể dùng dạng `assetId-safe-label.ext` hoặc tên server ngắn trong archive kèm manifest ánh xạ ID sang nhãn. Chính sách cần giữ tên entry duy nhất trên tập đích hỗ trợ, kể cả case và Unicode equivalence. Không gộp hai asset chỉ vì tên người dùng nhìn giống nhau.
+When exporting multiple resources, use formats like `assetId-safe-label.ext` or short server names in the archive alongside a manifest mapping IDs to labels. Policy must keep entry names unique across supported targets, including case and Unicode equivalence. Never merge two assets merely because user-facing names look alike.
 
-## 8. Kiểm soát vị trí ghi và tên entry trong archive
+## 8. Controlling write locations and archive entry names
 
-Chuẩn hóa tên và chuẩn hóa đường dẫn là hai thao tác khác nhau. Trong thiết kế dùng storage key server tạo, adapter storage chỉ nhận cấu trúc key được quản lý. Nó không nhận một displayName rồi tự resolve vào thư mục. Tenant prefix cũng cần được xác định ở server, không cho client thay để chọn không gian tài nguyên khác.
+Filename normalization and path normalization are distinct operations. In a design using server-generated storage keys, the storage adapter accepts only managed key structures. It does not accept a `displayName` and resolve it into a directory. Tenant prefixes must also be determined server-side, never letting clients switch them to pick another resource space.
 
-Khi có thành phần buộc phải ghi local file, yêu cầu phải bao phủ root được phép, quyền thư mục, link/reparse point, cách tạo mới và cạnh tranh giữa kiểm tra với mở file. Chỉ so sánh prefix chuỗi có thể nhầm `/uploads` với `/uploads-other`. So sánh theo thành phần đường dẫn cải thiện kiểm tra cú pháp nhưng vẫn cần giải quyết filesystem thực tế.
+When a component must write local files, requirements must cover allowed roots, directory permissions, links/reparse points, exclusive creation, and races between check and open. Simple prefix string comparison can confuse `/uploads` with `/uploads-other`. Path-component comparison improves syntactic checks but still requires actual filesystem resolution.
 
-[Java Path API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/file/Path.html#normalize()) nêu rằng `normalize()` không truy cập filesystem; loại bỏ `..` có thể đổi ý nghĩa nếu có symbolic link. Vì vậy, `resolve(...).normalize()` không tự bảo đảm thao tác I/O ở trong root, và `toRealPath()` rồi mở ở một bước sau cũng cần xét race.
+[Java Path API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/file/Path.html#normalize()) notes that `normalize()` does not access the filesystem; eliminating `..` can alter meaning if symbolic links exist. Therefore, `resolve(...).normalize()` does not guarantee I/O stays within root, and calling `toRealPath()` then opening in a later step still faces race windows.
 
-Yêu cầu ở đây là mọi lần tạo/đọc/xóa phải nằm trong vùng được phép tại thời điểm I/O, với cơ chế phù hợp nền tảng: root và thư mục cha không bị chủ thể không tin cậy thay đổi, thao tác được neo vào đối tượng thư mục đáng tin cậy nếu API hỗ trợ, và không follow link ngoài policy. Chế độ tạo mới tránh overwrite nhưng không tự giải quyết link trong thư mục cha. Các bảo đảm cần được kiểm chứng trên môi trường thực tế.
+The requirement here is that every create/read/delete must stay within the permitted zone at the moment of I/O, using platform-appropriate mechanisms: root and parent directories unmodifiable by untrusted subjects, operations anchored to trusted directory handles where supported, and no following out-of-policy links. Exclusive creation prevents overwrites but does not automatically resolve links in parent directories. Guarantees must be verified in the real target environment.
 
-Archive có ngữ nghĩa khác nhãn upload. Entry `chapter1/report.pdf` có thể hợp lệ theo cấu trúc gói, nhưng không thể đưa nguyên chuỗi đó vào hàm chỉ nhận basename. Cần hợp đồng riêng: separator được hỗ trợ, giới hạn độ sâu/entry/độ dài, chính sách dot segment, tên thiết bị và collision sau mọi biến đổi áp dụng cho nơi giải nén.
+Archives have different semantics from upload labels. An entry `chapter1/report.pdf` can be valid in a package structure yet cannot be passed raw to a basename-only function. A dedicated contract is needed: supported separators, depth/entry/length limits, dot-segment policies, device names, and post-transformation collisions for the extraction target.
 
-Profile nhập gói giả định từ chối entry có gốc, ổ, namespace đặc biệt, dot segment `.`/`..`, backslash nếu chỉ hỗ trợ separator `/`, hoặc link không được phép. Không normalize `a/../report.pdf` rồi coi đó là một entry vô hại mà bỏ qua việc đầu vào đã vi phạm cấu trúc. Khi tạo file, vẫn giữ containment và kiểm soát link tại I/O.
+The assumed package-import profile rejects entries with roots, drives, special namespaces, `.`/`..` dot segments, backslashes if only `/` separators are supported, or disallowed links. Never normalize `a/../report.pdf` and treat it as harmless while ignoring that the input violated structure. When creating files, maintain containment and link controls at I/O time.
 
-Giải nén vào vùng cách ly chưa được phục vụ, không ghi trực tiếp vào thư mục ứng dụng. Collision của hai entry sau chuẩn hóa phải được phát hiện trước khi chúng ghi đè lẫn nhau; nếu xử lý streaming, thiết kế cơ chế staging/commit hoặc bảo đảm tương đương. Giới hạn dung lượng giải nén, số entry và thời gian là yêu cầu bổ sung, không được suy từ giới hạn tên tệp.
+Extract into a non-served quarantine area rather than writing directly into application directories. Collisions between two post-normalization entries must be detected before they overwrite one another; if streaming, design staging/commit mechanisms or equivalent guarantees. Limits on decompressed size, entry counts, and time are additional requirements, never inferred from filename limits.
 
-## 9. Phần mở rộng và nội dung tệp cần được đối chiếu riêng
+## 9. Extensions and file content require separate cross-checking
 
-Tên `report.pdf` chỉ là lời khai về nhãn. Phần mở rộng allowlist giúp áp chính sách nhưng không chứng minh file thực là PDF hợp lệ, không chứa nội dung nguy hiểm hoặc được phép truy cập. `Content-Type` do client gửi cũng không tạo bằng chứng đó.
+The name `report.pdf` is merely a label claim. Extension allowlists help enforce policy but do not prove the actual file is a valid PDF, free of dangerous content, or authorized for access. Client-sent `Content-Type` does not establish that proof either.
 
-Profile kiểm tra suffix sau khi parse và NFC, lấy phần sau dấu chấm ASCII cuối, so với tập `pdf`, `png`, `jpg`, `txt` bằng quy tắc xác định. Case của nhãn có thể được giữ; suffix phục vụ so sánh dùng dạng ASCII quy ước. Không kiểm tra bằng `contains(".pdf")` hoặc cắt chuỗi trước NUL.
+The profile checks the suffix after parsing and NFC, taking the part after the final ASCII dot and comparing against `pdf`, `png`, `jpg`, `txt` under deterministic rules. Label case may be preserved; comparison suffixes use canonical ASCII form. Never validate via `contains(".pdf")` or truncating before NUL.
 
-| Tên | Kết quả lớp tên | Điều còn phải kiểm tra |
+| Name | Name-layer outcome | What still must be checked |
 |---|---|---|
-| `report.v1.pdf` | Có thể hợp lệ theo profile | Nội dung, quyền và trạng thái kiểm tra |
-| `report.pdf.exe` | Từ chối do suffix cuối không được phép | Không chuyển thành `.pdf` bằng cách cắt đuôi |
-| `report.exe.pdf` | Có thể hợp lệ về cú pháp tên | Không coi nhãn là bằng chứng nội dung; có thể có policy bổ sung chống gây hiểu nhầm |
-| `report.PDF` | So suffix theo quy tắc profile | Đối chiếu với loại nội dung đã xác minh |
-| Tên chứa NUL hoặc CR/LF | Từ chối | Không để tầng native/header hiểu một tên bị cắt khác |
+| `report.v1.pdf` | Potentially valid per profile | Content, permissions, and inspection state |
+| `report.pdf.exe` | Rejected due to disallowed final suffix | Never convert to `.pdf` by stripping the end |
+| `report.exe.pdf` | Syntactically valid name | Never treat label as content proof; may add anti-confusion policy |
+| `report.PDF` | Suffix matched per profile rules | Cross-check against verified content type |
+| Name containing NUL or CR/LF | Rejected | Prevent native/header layers from seeing a truncated name |
 
-Nếu nội dung không phù hợp loại được phép, reject hoặc giữ cách ly theo luồng upload. Không tự gắn đuôi an toàn rồi cho phục vụ nội dung chưa kiểm tra. Nếu hệ thống chuyển đổi nội dung, bản dẫn xuất có ID/version, loại nội dung và downloadName tương ứng, không âm thầm thay ý nghĩa bản gốc.
+If content mismatches allowed types, reject or hold in quarantine per upload flow. Never automatically append a safe extension and serve uninspected content. If the system transcodes content, derived artifacts receive their own ID/version, content type, and `downloadName`, never silently altering the original's meaning.
 
-Preview/converter cần nhận key server kiểm soát, chạy với quyền/tài nguyên phù hợp và không ghép displayName vào shell command. Một basename không chứa slash vẫn có thể có ý nghĩa đặc biệt với công cụ dòng lệnh nếu bị dùng sai. Không dùng chuẩn hóa tên để thay các kiểm soát thực thi và sandbox cần thiết.
+Previews/converters must receive server-controlled keys, run with appropriate privileges and resources, and never concatenate `displayName` into shell commands. A basename without slashes can still carry special meaning to CLI tools if misused. Never use filename normalization as a substitute for execution controls and sandboxing.
 
-## 10. Tạo tên tải xuống và hiển thị theo đúng ngữ cảnh
+## 10. Generating context-appropriate download and display names
 
-Tên xuất hiện trong HTML, JSON, log, URL và HTTP header cần cách biểu diễn khác nhau. Một hàm đã tạo NFC không tự tạo HTML-safe hoặc header-safe string. Đầu ra phải được encode bằng cơ chế đúng ngữ cảnh, sau khi đã kiểm tra dữ liệu và quyền.
+Names appearing in HTML, JSON, logs, URLs, and HTTP headers need different representations. A function producing NFC does not automatically produce HTML-safe or header-safe strings. Output must be encoded using context-appropriate mechanisms after validating data and permissions.
 
-[RFC 6266, mục 4.3](https://www.rfc-editor.org/rfc/rfc6266.html#section-4.3) mô tả filename trong Content-Disposition response là thông tin gợi ý, cùng các nguy cơ từ path, suffix và ký tự gây nhầm lẫn. RFC này không định nghĩa cách parse Content-Disposition của part multipart upload. Cần tách hai boundary trong đặc tả và lựa chọn thư viện.
+[RFC 6266, Section 4.3](https://www.rfc-editor.org/rfc/rfc6266.html#section-4.3) describes `filename` in response `Content-Disposition` as advisory, along with risks from paths, suffixes, and misleading characters. This RFC does not define how to parse `Content-Disposition` in multipart upload parts. Separate the two boundaries in specifications and library choices.
 
-Một response minh họa cho PDF đã đạt điều kiện phục vụ có thể dùng:
+An illustrative response for a PDF satisfying serving conditions might use:
 
 ```http
 Content-Type: application/pdf
@@ -208,17 +208,17 @@ Content-Disposition: attachment; filename="download-7e41.pdf"; filename*=UTF-8''
 X-Content-Type-Options: nosniff
 ```
 
-Ở đây `filename` là fallback ASCII server tạo, còn `filename*` biểu diễn tên Unicode bằng cơ chế encoding của tham số mở rộng. Cả hai phải tương ứng cùng tài nguyên và suffix được chấp thuận. Ví dụ chỉ minh họa header; không thay việc kiểm tra quyền, trạng thái file hoặc chính sách xử lý nội dung của browser.
+Here `filename` is a server-generated ASCII fallback, while `filename*` represents the Unicode name using extended-parameter encoding. Both must correspond to the same resource and approved suffix. The example illustrates headers only; it does not replace checking permissions, file state, or browser content-handling policies.
 
-Dùng header builder/thư viện có hợp đồng rõ, không nối raw filename vào chuỗi response. Không cho CR/LF tạo header thứ hai, không sinh duplicate parameter mâu thuẫn và không dùng URL form encoding như một thay thế mặc định cho encoding của filename parameter. Kiểm thử header thực phát ra qua gateway/CDN và hành vi client được hỗ trợ.
+Use a header builder/library with a clear contract rather than concatenating raw filenames into response strings. Prevent CR/LF from injecting second headers, avoid conflicting duplicate parameters, and do not use URL form encoding as a default substitute for filename parameter encoding. Test actual emitted headers through gateways/CDNs and supported client behaviors.
 
-Trong giao diện, render tên bằng text/context encoder, không dùng raw HTML. Hiển thị loại file và trạng thái dựa trên metadata đã xác minh, không chỉ icon suy từ một nhãn gây nhầm lẫn. Khi rút gọn tên dài để trình bày, người dùng vẫn cần cách xem đủ tên và suffix; thao tác truncate UI không được đổi định danh tải xuống.
+In the UI, render names using text/context encoders rather than raw HTML. Display file types and statuses from verified metadata rather than icons inferred from misleading labels. When truncating long names for display, users still need a way to view the full name and suffix; UI truncation must not change the download identifier.
 
-Tên lưu server, đường dẫn nội bộ và secret trong signed URL không được lộ chỉ vì response lỗi. URL hoặc API dùng asset ID cần kiểm tra quyền tại truy cập hoặc có cơ chế capability được đặc tả. Việc chấp nhận cùng tên hiển thị giữa hai tenant không được làm cache hoặc router trả nhầm file.
+Server storage names, internal paths, and secrets in signed URLs must not leak solely through error responses. URLs or APIs using asset IDs must verify permissions at access time or use a specified capability mechanism. Allowing identical display names across two tenants must not cause caches or routers to return the wrong file.
 
-## 11. Ví dụ Java cho lớp chuẩn hóa nhãn
+## 11. Java example for the label normalization layer
 
-Ví dụ sau triển khai phần lõi của profile nhãn `assignment-name-v2`. Nó nhận chuỗi đã parse theo hợp đồng, trả displayName NFC và không làm I/O, decode URL, xác minh nội dung, phân quyền hay tạo storage key. Các kiểm soát đó thuộc boundary/luồng tài nguyên tương ứng.
+The following example implements the core of the `assignment-name-v2` label profile. It accepts a contract-parsed string, returns an NFC `displayName`, and performs no I/O, URL decoding, content validation, authorization, or storage-key generation. Those controls belong to their respective boundaries and resource flows.
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -237,7 +237,7 @@ public final class ExampleFilenamePolicy {
                 || decodedName.length() > 1024) {
             throw invalid("INVALID_NAME_INPUT");
         }
-        // codePoints() vẫn cho thấy surrogate lẻ như một giá trị trong dải này.
+        // codePoints() still exposes lone surrogates as values in this range.
         if (decodedName.codePoints()
                 .anyMatch(cp -> cp >= 0xD800 && cp <= 0xDFFF)) {
             throw invalid("INVALID_UNICODE");
@@ -269,8 +269,8 @@ public final class ExampleFilenamePolicy {
             throw invalid("SUFFIX_NOT_ALLOWED");
         }
 
-        // Chỉ bỏ ASCII space cuối stem trong phép phát hiện tên cấm.
-        // Không thay đổi name được trả về để âm thầm nhận một tên khác.
+        // Strip trailing ASCII spaces from stem solely for forbidden-name detection.
+        // Do not alter returned name to silently accept a different name.
         String deviceStem = name.substring(0, firstDot)
                 .replaceFirst(" +$", "")
                 .toUpperCase(Locale.ROOT);
@@ -296,59 +296,59 @@ public final class ExampleFilenamePolicy {
 }
 ```
 
-`Normalizer.normalize` là API chuẩn hóa Unicode của Java; thư viện không tự cung cấp chính sách tên tệp của sản phẩm. [Java Normalizer API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/text/Normalizer.html) mô tả chức năng này. Bộ ký tự mà `Character` nhận biết phụ thuộc runtime/version cần được quản lý trong môi trường triển khai và bộ dữ liệu kiểm chứng.
+`Normalizer.normalize` is Java's Unicode normalization API; the library does not provide product filename policies by itself. [Java Normalizer API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/text/Normalizer.html) documents this functionality. The character set recognized by `Character` depends on runtime/version and must be managed across deployment environments and verification datasets.
 
-Allowlist loại bỏ slash, backslash, colon, dấu phần trăm, control, format và ký tự không thuộc profile. Một chữ hoặc dấu được Unicode cho phép nhưng runtime chưa nhận diện theo version đang dùng có thể không qua policy; ứng dụng cần thông báo giới hạn được hỗ trợ thay vì xử lý khác nhau giữa instance. Emoji không nằm trong profile minh họa này.
+The allowlist excludes slashes, backslashes, colons, percent signs, controls, format characters, and characters outside the profile. A letter or mark defined by Unicode but not yet recognized by the runtime version in use may fail policy; the application should communicate supported bounds rather than behaving differently across instances. Emoji are excluded from this illustrative profile.
 
-Hàm giữ case của displayName; nó chỉ dùng lowercase cho suffix và uppercase với `Locale.ROOT` trong kiểm tra tên cấm. Không bỏ dấu, không trim nhãn và không lấy basename để che path đầu vào. Gọi lại với kết quả đã chấp nhận phải giữ cùng nhãn theo cùng policy/runtime.
+The function preserves `displayName` case; it lowercases only the suffix and uppercases with `Locale.ROOT` for forbidden-name checks. It does not strip diacritics, trim labels, or extract basenames to mask input paths. Re-invoking on an accepted result must yield the same label under the same policy/runtime.
 
-Hàm cũng chưa kiểm tra trùng nhãn. Nếu thư mục ảo yêu cầu duy nhất, thực hiện kiểm tra/ghi bằng khóa so sánh và scope đã định tại nguồn có thẩm quyền. Nếu tự thêm hậu tố hoặc tạo downloadName, kiểm tra kết quả cuối theo policy đầu ra; ghép các phần đã kiểm tra riêng không tự bảo đảm mọi điều kiện của tên hoàn chỉnh.
+The function also does not check duplicate labels. If a virtual folder requires uniqueness, perform check-and-write using the comparison key and defined scope at the authoritative store. When auto-appending a suffix or building `downloadName`, validate the final result against the output policy; concatenating individually checked parts does not guarantee all properties of the complete name.
 
-## 12. Lỗi, logging và thay đổi policy
+## 12. Errors, logging, and policy changes
 
-Mã lỗi có thể tách `INVALID_NAME_CHARACTER`, `NAME_LENGTH_LIMIT`, `RESERVED_NAME`, `SUFFIX_NOT_ALLOWED` và xung đột metadata. Thông báo chỉ cần giúp người dùng đổi tên, không lộ root lưu trữ, bucket riêng, stack trace hoặc tên tài nguyên của người khác. Không chèn lại raw tên nguy hiểm vào HTML/log để giải thích lỗi.
+Error codes may separate `INVALID_NAME_CHARACTER`, `NAME_LENGTH_LIMIT`, `RESERVED_NAME`, `SUFFIX_NOT_ALLOWED`, and metadata conflicts. Messages only need to help users rename files without leaking storage roots, private buckets, stack traces, or others' resource names. Never echo raw dangerous names back into HTML/logs to explain errors.
 
-Nếu đã nhận một phần nội dung trước khi phát hiện tên không hợp lệ, cần staging và cleanup có kiểm soát. Nội dung đó không được trở thành asset có thể tải xuống; cleanup không được dựa vào raw filename để chọn file cần xóa. Định danh nội bộ, thời hạn staging và quota phải đủ để tránh rò dung lượng khi client lặp request lỗi.
+If partial content was received before detecting an invalid name, use controlled staging and cleanup. That content must not become a downloadable asset; cleanup must not rely on the raw filename to choose which file to delete. Internal IDs, staging deadlines, and quotas must suffice to prevent storage leaks when clients repeat failing requests.
 
-Audit nên lưu asset ID, actor/tenant theo chính sách, operation, metadata version, name policy version và reason code. Chỉ lưu tên khi cần, được giới hạn và encode an toàn. Với control/bidi trong đầu vào bị từ chối, biểu diễn escape hoặc thông tin phân loại tốt hơn việc để ký tự đó thay đổi dòng log và cách người điều tra nhìn sự kiện.
+Auditing should record asset ID, actor/tenant per policy, operation, metadata version, name policy version, and reason code. Store names only when needed, bounded and safely encoded. For control/bidi characters in rejected input, escaped representations or classification metadata are preferable to letting those characters alter log lines and mislead investigators.
 
-Tên file có thể chứa tên người, mã học viên hoặc nội dung cá nhân. Quyền đọc log, dữ liệu hỗ trợ và retention cần xét loại thông tin đó. Không dùng displayName làm nhãn metric có cardinality không giới hạn hoặc để toàn bộ filename đi theo mọi trace ngoài phạm vi cần thiết.
+Filenames can contain personal names, student IDs, or personal data. Log read permissions, support data, and retention must account for that data type. Never use `displayName` as an unbounded-cardinality metric label or let full filenames propagate across every trace beyond necessary scope.
 
-Policy thay đổi cần version và kế hoạch migration. Nếu chuyển từ không NFC sang NFC, hoặc đổi case comparison key, trước tiên xác định tập collision trong phạm vi được phép. Không chạy đổi tên hàng loạt rồi ghi đè. Có thể giữ nhãn lịch sử để hiển thị có bảo vệ, chặn các thao tác mới chưa đạt và yêu cầu người có quyền đổi tên theo quy trình.
+Policy changes require versioning and a migration plan. When switching from non-NFC to NFC or changing case-comparison keys, first identify collisions within allowed scope. Never run bulk renames that overwrite existing data. Historical labels can be kept for protected display, blocking non-compliant new actions and prompting authorized users to rename per workflow.
 
-Tên cũ không đạt policy mới không được biến thành lý do dùng raw name để truy cập nội dung. Asset ID/storage key tiếp tục là nguồn định danh. Khi export một tên lịch sử, dùng policy đầu ra hiện hành để tạo tên an toàn và giữ ánh xạ phù hợp, thay vì bỏ qua guard vì tài nguyên đã tồn tại lâu.
+Old names failing a new policy must never become a reason to use raw names to access content. Asset ID/storage key remains the source of identity. When exporting a historical name, apply the active output policy to generate a safe name and preserve proper mapping rather than bypassing guards because the resource is old.
 
-## 13. Liên kết rủi ro với yêu cầu có bằng chứng
+## 13. Linking risks to evidence-backed requirements
 
-| Mã rủi ro | Diễn biến cần kiểm soát |
+| Risk ID | Scenario to control |
 |---|---|
-| R-FN-01 | Tên hoặc entry được diễn giải thành path/namespace ngoài phạm vi |
-| R-FN-02 | Hai dạng tên va chạm sau chuẩn hóa, case mapping hoặc rút gọn và gây overwrite |
-| R-FN-03 | NFC/suffix được kiểm tra ở một dạng nhưng tầng sau decode/biến đổi sang dạng khác |
-| R-FN-04 | Tên đánh lừa UI, header hoặc log để che loại file hay chèn nội dung |
-| R-FN-05 | Tên gây lỗi trên Windows/client/export hoặc tham chiếu tài nguyên đặc biệt |
-| R-FN-06 | Tên hợp lệ được dùng để bỏ kiểm tra quyền/nội dung hoặc thoát trạng thái cách ly |
-| R-FN-07 | Chuỗi rất dài, tổ hợp dấu hoặc thao tác lỗi làm cạn tài nguyên |
-| R-FN-08 | Rename/migration/cleanup tạo mất dữ liệu hoặc thiếu bằng chứng |
+| R-FN-01 | Name or entry interpreted as an out-of-scope path/namespace |
+| R-FN-02 | Two name forms collide after normalization, case mapping, or truncation and cause overwrite |
+| R-FN-03 | NFC/suffix validated in one form but downstream tier decodes/transforms into another |
+| R-FN-04 | Name misleads UI, headers, or logs to disguise file type or inject content |
+| R-FN-05 | Name fails on Windows/clients/export or references special resources |
+| R-FN-06 | Valid name used to bypass authorization/content checks or escape quarantine |
+| R-FN-07 | Very long strings, combining-mark sequences, or error operations exhaust resources |
+| R-FN-08 | Rename/migration/cleanup causes data loss or lacks evidence |
 
-| ID | Yêu cầu của profile minh họa | Rủi ro | Bằng chứng nghiệm thu |
+| ID | Illustrative profile requirement | Risks | Acceptance evidence |
 |---|---|---|---|
-| FN-01 | DisplayName không tham gia chọn storage key/path hoặc quyền truy cập; key do server tạo | R-FN-01, R-FN-06 | Quan sát metadata và storage trong upload/rename |
-| FN-02 | Adapter có hợp đồng parse/decode duy nhất, giới hạn dữ liệu và xử lý tham số mâu thuẫn | R-FN-03, R-FN-07 | Test theo multipart/JSON/URL thực được hỗ trợ |
-| FN-03 | Từ chối Unicode lỗi; dùng NFC ở server và lưu name policy version | R-FN-03 | Cặp dữ liệu dựng sẵn/kết hợp, surrogate lẻ và decoder lỗi |
-| FN-04 | Sau NFC không quá 120 code point và 240 byte UTF-8; giới hạn sơ bộ 1.024 UTF-16 code unit | R-FN-07 | Test từng ranh giới và nhiều byte/code point |
-| FN-05 | Thực thi allowlist, cấu trúc, suffix và reserved-name policy của mục 5–6; không sửa âm thầm để nhận | R-FN-01, R-FN-04, R-FN-05 | Bộ tên nguy hiểm và tên tiếng Việt hợp lệ |
-| FN-06 | Mọi biến đổi tạo tên đầu ra được kiểm tra trên kết quả cuối; không decode lại ngoài hợp đồng | R-FN-03 | Test downstream, header và export |
-| FN-07 | Tạo key có kiểm soát collision; không overwrite tài nguyên hiện có bằng upload mới | R-FN-02 | Hai upload cùng nhãn và collision key giả lập |
-| FN-08 | Rename kiểm quyền/version, không đổi key, tenant, owner hoặc trạng thái quét | R-FN-06, R-FN-08 | Test rename cạnh tranh và asset cách ly |
-| FN-09 | I/O local và giải nén giữ containment/link policy tại thời điểm thao tác | R-FN-01 | Test path, link/reparse và race trên môi trường hỗ trợ |
-| FN-10 | Suffix không thay kiểm tra nội dung; file chưa đạt không được phục vụ từ nhánh rename/download | R-FN-06 | Tên PDF với nội dung sai và trạng thái quarantine |
-| FN-11 | Content-Disposition được tạo bằng encoding đúng; không raw concatenation, CR/LF hoặc tham số mâu thuẫn | R-FN-04 | Header thật qua proxy và client trong phạm vi |
-| FN-12 | Export phát hiện tên entry trùng theo profile đích và không ghi đè khi giải nén | R-FN-02, R-FN-05 | Bộ collision Unicode/case và nhiều asset cùng nhãn |
-| FN-13 | Log/UI không diễn giải tên như lệnh/markup/control; raw tên có giới hạn và quyền đọc phù hợp | R-FN-04, R-FN-07 | Test log injection, HTML và dữ liệu nhạy cảm |
-| FN-14 | Migration/cleanup dùng ID/key được quản lý, có kế hoạch collision và bằng chứng | R-FN-08 | Diễn tập policy version mới, lỗi giữa chừng và đối soát |
+| FN-01 | `displayName` never participates in choosing storage key/path or access rights; keys are server-generated | R-FN-01, R-FN-06 | Observe metadata and storage during upload/rename |
+| FN-02 | Adapters have a single parse/decode contract, data limits, and conflict handling | R-FN-03, R-FN-07 | Tests per actual supported multipart/JSON/URL channel |
+| FN-03 | Reject invalid Unicode; apply NFC server-side and record name policy version | R-FN-03 | Precomposed/decomposed pairs, lone surrogates, and decoder errors |
+| FN-04 | Post-NFC max 120 code points and 240 UTF-8 bytes; preliminary cap 1,024 UTF-16 code units | R-FN-07 | Boundary tests and multi-byte/multi-code-point strings |
+| FN-05 | Enforce allowlist, structure, suffix, and reserved-name policy from sections 5–6; never silently fix to accept | R-FN-01, R-FN-04, R-FN-05 | Dangerous-name suite and valid Vietnamese names |
+| FN-06 | All transformations producing output names checked on final result; no out-of-contract re-decoding | R-FN-03 | Downstream, header, and export tests |
+| FN-07 | Collision-controlled key generation; new uploads never overwrite existing resources | R-FN-02 | Concurrent uploads with same label and simulated key collision |
+| FN-08 | Rename checks permissions/version; does not alter key, tenant, owner, or scan state | R-FN-06, R-FN-08 | Concurrent rename tests and quarantined assets |
+| FN-09 | Local I/O and extraction preserve containment/link policy at operation time | R-FN-01 | Path, link/reparse, and race tests in supported environment |
+| FN-10 | Suffix does not replace content checks; unapproved files not served via rename/download paths | R-FN-06 | `.pdf` name with wrong content and quarantine state |
+| FN-11 | `Content-Disposition` built with proper encoding; no raw concatenation, CR/LF, or conflicting parameters | R-FN-04 | Real headers through proxy and in-scope clients |
+| FN-12 | Export detects entry collisions per target profile and avoids overwrites on extraction | R-FN-02, R-FN-05 | Unicode/case collision suite and multi-asset same-label tests |
+| FN-13 | Logs/UI never interpret names as commands/markup/controls; raw names bounded with proper read rights | R-FN-04, R-FN-07 | Log injection, HTML, and sensitive-data tests |
+| FN-14 | Migration/cleanup use managed IDs/keys, collision plans, and evidence | R-FN-08 | Policy-version rollout rehearsal, mid-flight failure, and reconciliation |
 
-Một đặc tả cụ thể cho upload có thể viết như sau; đây là tài liệu yêu cầu, không phải cấu hình framework:
+A concrete upload specification might be written as follows; this is a requirements artifact, not a framework configuration:
 
 ```yaml
 id: FN-01
@@ -377,57 +377,57 @@ verification:
 owner: learning_resource_team
 ```
 
-Muốn nghiệm thu cần ghi rõ parser/runtime version, OS/filesystem hoặc object store, proxy, client và công cụ export được hỗ trợ. Những giả định đó là phần của bằng chứng; một test chạy trên filesystem phân biệt case không tự chứng minh export an toàn trên đích không phân biệt case.
+Acceptance requires documenting parser/runtime versions, supported OS/filesystems or object stores, proxies, clients, and export tools. Those assumptions are part of the evidence; a test passing on a case-sensitive filesystem does not prove exports are safe on case-insensitive targets.
 
-## 14. Ma trận kiểm thử cho tên và chuỗi sử dụng tài nguyên
+## 14. Test matrix for filenames and resource-usage chains
 
-Dữ liệu thử nên dùng escape/code point để người đọc không vô tình bị ký tự control hoặc bidi đánh lừa. Không tạo tệp nguy hiểm ở vị trí thật ngoài môi trường được phép; quan sát server giả lập hoặc kho cách ly theo kế hoạch. Các ca sau là kế hoạch xác minh yêu cầu, không phải xác nhận đã chạy trên hệ thống thực tế.
+Test data should use escapes/code points so readers are not inadvertently misled by control or bidi characters. Do not create dangerous files in real locations outside authorized environments; observe mock servers or quarantine stores per plan. The following cases are a verification plan, not claims of having run against a live system.
 
-| Ca | Dữ liệu/tình huống | Kết quả cần chứng minh |
+| Case | Data/scenario | Outcome to prove |
 |---|---|---|
-| T01 — Nhãn hợp lệ | Tên tiếng Việt, khoảng trắng giữa tên, suffix đúng | Giữ dấu/case theo policy, NFC đúng và key độc lập |
-| T02 — Canonical equivalence | `B\u00E0i.pdf` và `Ba\u0300i.pdf` | Cùng dạng NFC; collision được xử lý theo scope, không overwrite |
-| T03 — Không bỏ dấu | `Bài.pdf` và `Bai.pdf` | Không bị gộp do hàm bỏ dấu ngoài hợp đồng |
-| T04 — Khác case | `Report.pdf` và `report.pdf` | Không ghi đè; export/unique-label policy đúng đích |
-| T05 — Separator | `../a.pdf`, `..\a.pdf`, `dir/a.pdf` | Reject nhãn, không tự lấy phần cuối rồi lưu |
-| T06 — Gốc/namespace | Drive, drive-relative, UNC, device prefix | Không chọn root hoặc namespace do client điều khiển |
-| T07 — ADS/device | `a.pdf:stream`, `NUL.txt`, `CON .pdf`, `COM1.txt` | Reject theo cấu trúc/danh mục, không tạo stream/device |
-| T08 — Device tương thích | `COM¹.txt` và biến thể LPT trong danh mục | Không lọt qua khi mở rộng charset hoặc đổi validator |
-| T09 — Đuôi | Dấu chấm cuối, ASCII space cuối/đầu | Reject, không trim hoặc để filesystem tự đổi |
-| T10 — Dot structure | `.hidden.pdf`, `a..pdf`, `a.v1.pdf` | Đúng quy tắc profile, phân biệt nhãn hợp lệ và path |
-| T11 — Percent | `%2F`, `%252e` trong chuỗi metadata | Không decode thêm; profile từ chối dấu phần trăm |
-| T12 — Unicode escape | Separator sau parse JSON và chuỗi escape literal | Chỉ parse đúng lớp; không có diễn giải khác ở storage |
-| T13 — Unicode lỗi | Byte encoding sai hoặc surrogate lẻ | Reject ổn định, không thay ký tự âm thầm |
-| T14 — Ký tự vô hình | NUL, CR/LF, bidi control, zero-width format | Reject theo allowlist; log vẫn giữ cấu trúc |
-| T15 — Tương thích hình thức | Fullwidth slash/dot, ký tự nhìn gần separator | Không sinh separator do transform muộn; đúng profile ký tự |
-| T16 — Giới hạn | 120/121 code point, 240/241 byte, vượt giới hạn sơ bộ | Áp đúng từng ranh giới sau/trước NFC |
-| T17 — Dấu kết hợp | Chuỗi nhiều combining mark trong giới hạn và vượt giới hạn | Thời gian/bộ nhớ được giới hạn, kết quả nhất quán |
-| T18 — Parser mâu thuẫn | Nhiều tham số tên hoặc khác cách giải mã giữa adapter | Reject hoặc xử lý duy nhất theo hợp đồng đã chọn |
-| T19 — Suffix | `.PDF`, `.pdf.exe`, `.exe.pdf`, thiếu suffix | Đúng kiểm tra tên; không bỏ content gate |
-| T20 — Nội dung sai | Tên `.pdf` nhưng payload không đạt điều kiện PDF | Không phục vụ chỉ vì tên hợp lệ |
-| T21 — Upload trùng | Hai request đồng thời cùng nhãn/collision key giả lập | Không overwrite, metadata và blob đối chiếu đúng |
-| T22 — Rename | Sai tenant/quyền, version cũ, rename file cách ly | Guard đầy đủ; không đổi key/quyền/trạng thái quét |
-| T23 — Containment/link | Link hoặc reparse point thay đổi khi I/O | Không ra ngoài root theo bảo đảm nền tảng |
-| T24 — Archive | Path traversal, link entry, case/NFC collision | Không thoát vùng, không overwrite giữa entry |
-| T25 — Header/UI | Tên có dấu, tên dài, payload control/markup | Header đúng encoding, UI/log không thực thi hoặc bị chèn dòng |
-| T26 — Downstream | Proxy/CDN/worker/export/client xử lý cùng asset | Không decode/normalize khác làm đổi đích hoặc quyền |
-| T27 — Migration | Policy mới tạo collision ở tên lịch sử | Không gộp/mất nội dung, có version và ánh xạ |
-| T28 — Lỗi giữa chừng | Upload/metadata/cleanup thất bại hoặc retry | Không asset truy cập được ngoài hợp đồng, không xóa nhầm nội dung |
+| T01 — Valid label | Vietnamese name, internal spaces, valid suffix | Diacritics/case preserved per policy, accurate NFC, independent key |
+| T02 — Canonical equivalence | `B\u00E0i.pdf` and `Ba\u0300i.pdf` | Same NFC form; collisions handled per scope without overwrite |
+| T03 — No diacritic stripping | `Bài.pdf` and `Bai.pdf` | Not merged by an out-of-contract diacritic-stripping function |
+| T04 — Case differences | `Report.pdf` and `report.pdf` | No overwrite; export/unique-label policy fits target |
+| T05 — Separators | `../a.pdf`, `..\a.pdf`, `dir/a.pdf` | Label rejected, not silently stripped to basename and saved |
+| T06 — Root/namespace | Drive, drive-relative, UNC, device prefix | No client-controlled root or namespace selection |
+| T07 — ADS/device | `a.pdf:stream`, `NUL.txt`, `CON .pdf`, `COM1.txt` | Rejected by structure/list; no stream/device created |
+| T08 — Compatibility devices | `COM¹.txt` and listed LPT variants | Cannot slip through if charset expands or validator changes |
+| T09 — Trailing chars | Trailing dot, trailing/leading ASCII space | Rejected without trimming or letting filesystem alter it |
+| T10 — Dot structure | `.hidden.pdf`, `a..pdf`, `a.v1.pdf` | Follows profile rules, distinguishing valid labels from paths |
+| T11 — Percent | `%2F`, `%252e` in metadata strings | Not further decoded; profile rejects percent sign |
+| T12 — Unicode escapes | Separator post-JSON parse and literal escape string | Parsed at exact layer only; no differing interpretation at storage |
+| T13 — Invalid Unicode | Malformed byte encoding or lone surrogates | Stable rejection without silent character replacement |
+| T14 — Invisible chars | NUL, CR/LF, bidi controls, zero-width format | Rejected by allowlist; logs preserve structure |
+| T15 — Visual/compatibility forms | Fullwidth slash/dot, separator lookalikes | Late transforms never produce separators; adheres to character profile |
+| T16 — Bounds | 120/121 code points, 240/241 bytes, over preliminary cap | Enforced at exact boundaries pre/post-NFC |
+| T17 — Combining marks | Long combining-mark sequences within and over limits | Time/memory bounded, consistent results |
+| T18 — Conflicting parsers | Multiple name parameters or decoder mismatch across adapters | Rejected or handled uniquely under chosen contract |
+| T19 — Suffix | `.PDF`, `.pdf.exe`, `.exe.pdf`, missing suffix | Proper name check; never bypasses content gate |
+| T20 — Wrong content | `.pdf` name with payload failing PDF requirements | Never served solely because name is valid |
+| T21 — Duplicate uploads | Two concurrent requests with same label/simulated key collision | No overwrite; metadata and blob match properly |
+| T22 — Rename | Wrong tenant/permission, stale version, renaming quarantined file | Full guards; key/permissions/scan state unchanged |
+| T23 — Containment/links | Link or reparse point changed during I/O | Does not escape root per platform guarantees |
+| T24 — Archive | Path traversal, link entry, case/NFC collision | No zone escape, no inter-entry overwrite |
+| T25 — Header/UI | Accented name, long name, control/markup payload | Properly encoded headers; UI/logs never execute or split lines |
+| T26 — Downstream | Proxy/CDN/worker/export/client handling same asset | No differing decode/normalization changing target or permissions |
+| T27 — Migration | New policy creates collisions in historical names | No merging/data loss; versioned with mapping |
+| T28 — Mid-flight failures | Upload/metadata/cleanup failures or retries | No asset accessible out of contract; no accidental content deletion |
 
-Các thuộc tính có thể kiểm chứng thêm gồm tính lặp ổn định `N(N(x)) = N(x)` với đầu vào đã được chấp nhận dưới cùng policy, tính xác định trên các instance cùng version, không I/O trong hàm chuẩn hóa nhãn, và mọi tên được chấp nhận đáp ứng giới hạn khi encode lại đúng charset. Không yêu cầu `N(x)` duy nhất cho mọi đầu vào vì tương đương chính tắc có chủ ý tạo cùng kết quả.
+Additional verifiable properties include idempotence `N(N(x)) = N(x)` on accepted inputs under the same policy, determinism across same-version instances, zero I/O inside label normalization, and every accepted name staying within limits when re-encoded in the target charset. Do not require `N(x)` to be injective across all inputs because canonical equivalence intentionally maps to the same output.
 
-Kiểm thử toàn luồng cần quan sát tên nhận sau parser, displayName, asset ID/key, quyền truy cập, trạng thái kiểm tra nội dung, header thực phát ra và entry export. Không chỉ gọi unit test trên hàm NFC rồi kết luận mọi boundary an toàn. Khi kiểm containment/race, cần môi trường tương ứng provider/OS chứ không mô phỏng tất cả bằng so chuỗi.
+End-to-end testing must observe post-parser received name, `displayName`, asset ID/key, access rights, content inspection state, actual emitted headers, and export entries. Never run unit tests on the NFC function alone and conclude all boundaries are safe. When testing containment/races, use an environment matching the target provider/OS rather than simulating everything with string checks.
 
-Bằng chứng nghiệm thu gồm phiên bản policy/runtime/parser, topology và client đích, dữ liệu thử bằng escape, kết quả dự kiến/thực tế và trạng thái storage trước/sau. Những ca về filesystem hoặc browser phải chỉ rõ phạm vi hỗ trợ và giới hạn quan sát; không chuyển một kết quả local thành bảo đảm cho mọi phần mềm người nhận.
+Acceptance evidence includes policy/runtime/parser versions, target topology and clients, escaped test inputs, expected/actual results, and before/after storage state. Filesystem or browser tests must state support scope and observation limits; never extrapolate one local result into a guarantee for all recipient software.
 
-## 15. Duy trì yêu cầu trong vòng đời phát triển
+## 15. Maintaining requirements across the development lifecycle
 
-Ở giai đoạn yêu cầu, xác định nhu cầu ngôn ngữ, cách người dùng đặt/đổi tên, môi trường nhận file và những boundary có thể diễn giải tên. Threat model nối các boundary đó với path traversal, collision, UI/header/log confusion và truy cập sai tài nguyên. Mỗi quy tắc cần có phạm vi và người sở hữu.
+At the requirements stage, identify language needs, how users name/rename files, recipient environments, and boundaries that interpret names. Threat modeling connects these boundaries to path traversal, collisions, UI/header/log confusion, and wrong-resource access. Each rule needs a scope and owner.
 
-Trong thiết kế, giữ định danh/key độc lập, chọn Unicode normalization và policy so sánh, phân biệt nhãn với path entry, đồng thời xác định bảo đảm tại I/O. Trong triển khai, ánh xạ hợp đồng vào parser, thư viện Unicode, database constraint, storage adapter và header builder thực tế. Đặt policy/version nhất quán giữa API và worker.
+In design, keep identifiers/keys independent, select Unicode normalization and comparison policies, distinguish labels from path entries, and establish I/O guarantees. In implementation, map the contract onto actual parsers, Unicode libraries, database constraints, storage adapters, and header builders. Keep policies/versions consistent between APIs and workers.
 
-Khi đổi runtime, thư viện multipart, OS, object store, proxy, browser hỗ trợ hoặc công cụ ZIP, chạy lại những ca có giả định liên quan. Mở rộng charset, đổi giới hạn hoặc đổi case comparison có thể ảnh hưởng collision và dữ liệu lịch sử; cần kế hoạch thay đổi cụ thể trước khi migration.
+When changing runtimes, multipart libraries, OSes, object stores, proxies, supported browsers, or ZIP tools, re-run cases carrying those assumptions. Expanding charsets, changing limits, or changing case comparison can affect collisions and historical data; prepare a concrete change plan prior to migration.
 
-Các dấu hiệu đặc tả còn thiếu là “bỏ ký tự nguy hiểm” không nói tập nào; “chuẩn hóa path” không xét link/race; “120 ký tự” không định nghĩa cách đếm; “giữ nguyên tên gốc” không phân biệt header và storage; hoặc “không cho trùng tên” không nói scope và concurrency. Mỗi câu cần chuyển thành biểu diễn đầu vào, phép biến đổi, điều kiện chấp nhận và bằng chứng.
+Signs of incomplete specifications include "strip dangerous characters" without naming the set; "normalize paths" without considering links/races; "120 characters" without defining counting rules; "preserve original filename" without distinguishing headers from storage; or "disallow duplicates" without stating scope and concurrency. Every statement must be translated into input representation, transformation, acceptance conditions, and evidence.
 
-Filename normalization đạt mục tiêu khi toàn bộ chuỗi sử dụng tên có cách hiểu xác định, không trao cho client quyền chọn tài nguyên hoặc vị trí lưu, và giữ được dữ liệu hợp lệ của người dùng trong các ngôn ngữ được hỗ trợ. Việc nhận tên, lưu nội dung, đổi metadata và phát tên ra ngoài cần cùng tuân theo các ranh giới đó.
+Filename normalization achieves its goal when the entire name-handling chain has deterministic interpretation, grants clients no power to pick resources or storage locations, and preserves valid user data across supported languages. Receiving names, storing content, changing metadata, and emitting names outward must all obey these same boundaries.

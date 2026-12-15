@@ -1,97 +1,97 @@
-# Hành vi đổi mật khẩu
+# Password Change Behavior
 
-> **Chương:** Vòng đời mật khẩu
+> **Chapter:** Password Lifecycle
 >
-> **Học phần:** `SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING` — lưu và xác minh mật khẩu trước nguy cơ dò đoán ngoại tuyến; phân biệt password hashing với mã hóa thông thường; sử dụng Argon2id, bcrypt, scrypt, PBKDF2, salt, tham số chi phí, cơ chế nâng cấp hash và các biện pháp bảo vệ luồng đăng nhập.
+> **Module:** `SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING` — storing and verifying passwords against offline guessing threats; distinguishing password hashing from general encryption; using Argon2id, bcrypt, scrypt, PBKDF2, salts, cost parameters, hash upgrade mechanisms, and login-flow protections.
 
-## 1. Đổi mật khẩu là một thao tác bảo mật nhạy cảm
+## 1. Password change is a sensitive security operation
 
-**Đổi mật khẩu (password change)** là thao tác người dùng đã đăng nhập chủ động thay thế mật khẩu hiện tại bằng mật khẩu mới. Kết quả mong muốn không chỉ là cột `password_hash` thay đổi. Hệ thống cần bảo đảm **người yêu cầu có quyền thực hiện thao tác**, **mật khẩu mới đáp ứng chính sách**, **hash mới được tạo đúng cách**, **các phiên cũ được xử lý**, và **người dùng nhận được xác nhận**.
+**Password change** is the action where a logged-in user proactively replaces their current password with a new one. The desired outcome is not merely updating the `password_hash` column. The system must ensure **the requester is authorized to perform the action**, **the new password meets policy**, **the new hash is generated properly**, **old sessions are handled**, and **the user receives confirmation**.
 
-Ví dụ: Lan phát hiện mình đã dùng cùng một mật khẩu trên nhiều website. Lan mở **Cài đặt → Bảo mật → Đổi mật khẩu**, xác thực lại bằng mật khẩu hiện tại, nhập mật khẩu mới, xác nhận và lưu. Khi thao tác thành công, tài khoản của Lan phải xác minh được mật khẩu mới và không chấp nhận mật khẩu cũ. Những phiên đăng nhập đã mở trên thiết bị khác cần được xử lý theo chính sách bảo vệ tài khoản.
+Example: Lan discovers she reused the same password across multiple websites. Lan opens **Settings → Security → Change Password**, reauthenticates with her current password, enters the new password, confirms, and saves. Upon success, Lan's account must verify the new password and reject the old one. Login sessions already open on other devices must be handled according to account security policy.
 
-Trong chương **Vòng đời mật khẩu**, thao tác đổi mật khẩu kết nối các công đoạn:
+In the **Password Lifecycle** chapter, password change connects these stages:
 
-`Mật khẩu hiện tại → Xác minh quyền đổi → Chấp nhận mật khẩu mới → Tạo hash mới → Cập nhật an toàn → Xử lý phiên → Thông báo`.
+`Current password → Verify permission to change → Accept new password → Generate new hash → Safe update → Session handling → Notification`.
 
-**Phân biệt thuật ngữ:** đổi mật khẩu thường yêu cầu người dùng biết mật khẩu hiện tại; **đặt lại mật khẩu (password reset)** là luồng khôi phục khi họ quên mật khẩu hoặc không thể xác thực bằng mật khẩu cũ. Hai luồng có bước tạo hash mới tương tự, nhưng cách chứng minh quyền kiểm soát tài khoản khác nhau.
+**Terminology distinction:** password change normally requires the user to know their current password; **password reset** is the recovery flow when they have forgotten their password or cannot authenticate with the old one. Both flows share a similar step for creating a new hash, yet how account control is proven differs.
 
-## 2. Khi nào người dùng cần đổi mật khẩu?
+## 2. When should users change their passwords?
 
-Không nên coi việc đổi mật khẩu định kỳ theo lịch cứng là giải pháp bảo vệ mặc định. Việc ép người dùng thay đổi liên tục dù không có dấu hiệu rủi ro có thể khiến họ chọn mật khẩu dễ đoán hoặc chỉ sửa một ký tự cuối. Thay vào đó, hệ thống nên hỗ trợ đổi mật khẩu bất cứ lúc nào và yêu cầu đổi khi có căn cứ bảo mật phù hợp.
+Periodic password changes on a rigid schedule should not be treated as a default security measure. Forcing users to rotate passwords continuously without signs of risk can lead them to pick easily guessed passwords or merely change a trailing character. Instead, systems should support changing passwords at any time and require a change when justified by security signals.
 
-| Tình huống | Hành vi mong đợi |
+| Scenario | Expected behavior |
 | --- | --- |
-| Người dùng chủ động nâng cao bảo mật | Có thể đổi trong phần cài đặt tài khoản sau khi xác thực lại phù hợp. |
-| Có bằng chứng hoặc nghi ngờ mật khẩu bị lộ | Đổi sớm, kiểm tra phiên đang hoạt động, thu hồi phiên có rủi ro và cân nhắc MFA. |
-| Tài khoản bị xâm nhập | Vô hiệu hóa truy cập đáng ngờ, yêu cầu thiết lập mật khẩu mới qua quy trình an toàn, rà soát sự cố và phiên cũ. |
-| Người dùng quên mật khẩu hiện tại | Dùng quy trình **reset**; không tạo ngoại lệ bỏ qua xác minh trong luồng đổi thông thường. |
-| Hệ thống nâng tham số Argon2id hoặc chuyển từ bcrypt/PBKDF2 | Thường **rehash khi đăng nhập thành công**, không nhất thiết bắt người dùng tự đổi mật khẩu. |
+| User proactively improves security | Can change in account settings after appropriate reauthentication. |
+| Evidence or suspicion of password exposure | Change promptly, review active sessions, revoke risky sessions, and consider MFA. |
+| Account compromise | Disable suspicious access, require setting a new password through a secure flow, review incident and old sessions. |
+| User forgot current password | Use the **reset** flow; do not create exceptions bypassing verification inside the normal change flow. |
+| System raises Argon2id parameters or migrates from bcrypt/PBKDF2 | Typically **rehash on successful login**, not necessarily forcing users to change passwords themselves. |
 
-Thay đổi cấu hình thuật toán hashing và thay đổi chính mật khẩu là hai sự kiện riêng. **Rehash** có thể diễn ra mà mật khẩu người dùng không thay đổi; **đổi mật khẩu** cần tạo hash của một bí mật mới và xử lý tác động lên phiên.
+Changing hashing algorithm configuration and changing the password itself are two distinct events. **Rehashing** can happen without the user's password changing; **password change** must hash a new secret and handle session impact.
 
-## 3. Các đe dọa cần tính đến
+## 3. Threats to account for
 
-Một chức năng đổi mật khẩu có thể bị lạm dụng ngay cả khi thuật toán password hashing rất mạnh:
+A password change feature can be abused even when the password hashing algorithm itself is very strong:
 
-- **Chiếm phiên (session hijacking):** kẻ tấn công có cookie đăng nhập hợp lệ có thể thử đổi mật khẩu để chiếm quyền lâu dài. Một phiên còn hiệu lực chưa luôn đủ để cho phép thay đổi.
-- **CSRF:** nếu endpoint chỉ dựa vào cookie trình duyệt, website độc hại có thể kích hoạt request từ phiên nạn nhân. Cần chống CSRF phía server.
-- **Dò đoán mật khẩu hiện tại:** endpoint đổi mật khẩu trở thành nơi thử mật khẩu nếu không có giới hạn tốc độ.
-- **Mật khẩu mới yếu hoặc dùng lại:** chuyển `MatKhauCu#1` thành `MatKhauCu#2` thường không cải thiện nhiều về an toàn.
-- **Cập nhật tranh chấp:** đăng nhập đang nâng cấp hash hoặc hai yêu cầu đổi mật khẩu cùng lúc có thể ghi đè lẫn nhau.
-- **Phiên cũ vẫn hợp lệ:** kẻ tấn công giữ session hoặc refresh token bị đánh cắp vẫn truy cập được dù mật khẩu đăng nhập đã đổi.
-- **Rò rỉ bí mật:** request body, log, exception, telemetry, URL hoặc sự kiện phân tích có thể vô tình giữ mật khẩu gốc.
+- **Session hijacking:** an attacker holding a valid login cookie could try to change the password for persistent takeover. An active session alone is not always enough to permit changes.
+- **CSRF:** if the endpoint relies solely on browser cookies, a malicious website could trigger a request from the victim's session. Server-side CSRF protection is required.
+- **Guessing the current password:** the password change endpoint becomes a password-guessing oracle if rate limiting is absent.
+- **Weak or reused new password:** changing `MatKhauCu#1` to `MatKhauCu#2` usually provides little security improvement.
+- **Concurrent update races:** a login upgrading the hash or two simultaneous password-change requests can overwrite each other.
+- **Old sessions remain valid:** an attacker holding a stolen session or refresh token retains access even though the login password changed.
+- **Secret leakage:** request bodies, logs, exceptions, telemetry, URLs, or analytics events might inadvertently retain plaintext passwords.
 
-Vì vậy, thiết kế phải kết hợp **xác thực lại, bảo vệ yêu cầu, password hashing, tính nhất quán dữ liệu và quản lý phiên**.
+Therefore, the design must combine **reauthentication, request protection, password hashing, data consistency, and session management**.
 
-## 4. Luồng đổi mật khẩu từ phía người dùng
+## 4. User-facing password change flow
 
-Giao diện thường có ba trường: **Mật khẩu hiện tại**, **Mật khẩu mới**, **Nhập lại mật khẩu mới**. Trường xác nhận tránh gõ nhầm ở phía giao diện; server vẫn phải kiểm tra toàn bộ điều kiện. Trình quản lý mật khẩu cần được phép tạo, dán và tự điền mật khẩu dài; không nên vô hiệu hóa paste.
+The UI typically provides three fields: **Current password**, **New password**, and **Confirm new password**. The confirmation field catches client-side typos; the server must still validate all conditions. Password managers must be allowed to generate, paste, and autofill long passwords; pasting should not be disabled.
 
 ~~~mermaid
 sequenceDiagram
-    actor U as Người dùng
-    participant UI as Trình duyệt
-    participant API as Dịch vụ xác thực
-    participant DB as Cơ sở dữ liệu
-    participant S as Quản lý phiên
-    U->>UI: Nhập mật khẩu hiện tại và mật khẩu mới
-    UI->>API: POST qua HTTPS kèm bảo vệ CSRF
-    API->>API: Kiểm tra session và xác thực lại
-    API->>DB: Đọc hash hiện tại và version
+    actor U as User
+    participant UI as Browser
+    participant API as Auth service
+    participant DB as Database
+    participant S as Session manager
+    U->>UI: Enter current password and new password
+    UI->>API: POST over HTTPS with CSRF protection
+    API->>API: Validate session and reauthentication
+    API->>DB: Read current hash and version
     DB-->>API: Hash + version
-    API->>API: Verify mật khẩu hiện tại, kiểm tra mật khẩu mới
-    alt Không hợp lệ
-        API-->>UI: Báo lỗi phù hợp, áp dụng giới hạn thử
-    else Hợp lệ
-        API->>API: Hash mật khẩu mới với salt mới
-        API->>DB: Cập nhật có điều kiện và tăng version
-        alt Tranh chấp cập nhật
-            DB-->>API: 0 dòng được cập nhật
-            API-->>UI: Yêu cầu xác minh lại
-        else Cập nhật thành công
-            API->>S: Thu hồi hoặc làm mới phiên
-            API-->>UI: Xác nhận đổi thành công
-            API-->>U: Thông báo bảo mật
+    API->>API: Verify current password, validate new password
+    alt Invalid
+        API-->>UI: Return appropriate error, apply attempt limits
+    else Valid
+        API->>API: Hash new password with fresh salt
+        API->>DB: Conditional update and increment version
+        alt Update conflict
+            DB-->>API: 0 rows updated
+            API-->>UI: Ask user to verify again
+        else Update succeeded
+            API->>S: Revoke or refresh sessions
+            API-->>UI: Confirm successful change
+            API-->>U: Security notification
         end
     end
 ~~~
 
-Các bước phía server:
+Server-side steps:
 
-1. **Xác định đúng tài khoản bằng session:** không tin `userId` do client gửi làm nguồn quyết định tài khoản cần đổi; kiểm tra session còn hợp lệ và không bị thu hồi.
-2. **Bảo vệ request:** HTTPS, chống CSRF nếu dùng cookie, giới hạn tốc độ, kích thước input và số phép hash chạy đồng thời.
-3. **Xác thực lại:** kiểm tra mật khẩu hiện tại hoặc cơ chế reauthentication được chấp nhận; yêu cầu MFA/step-up khi phù hợp mức rủi ro.
-4. **Kiểm tra mật khẩu mới:** áp dụng độ dài, chính sách mật khẩu yếu/đã lộ, xác nhận nhập lại, không trùng mật khẩu hiện tại.
-5. **Tạo hash mới:** thuật toán chuyên dụng với salt ngẫu nhiên mới và tham số chi phí hiện hành; lưu chuỗi hash đầy đủ.
-6. **Cập nhật có điều kiện:** chỉ thay mật khẩu nếu hash/phiên bản đọc lúc xác minh vẫn là phiên bản hiện hành.
-7. **Xử lý phiên và thông báo:** vô hiệu hóa hoặc luân chuyển các phiên theo chính sách, thông báo qua kênh đã xác minh và hiển thị kết quả rõ ràng.
+1. **Identify the target account via session:** do not trust a client-supplied `userId` as the authority for which account to modify; check that the session is valid and not revoked.
+2. **Protect the request:** HTTPS, CSRF defense if using cookies, rate limits, input size caps, and concurrent hashing limits.
+3. **Reauthenticate:** verify the current password or an accepted reauthentication mechanism; require MFA/step-up when commensurate with risk.
+4. **Validate the new password:** enforce length, weak/breached password policy, confirmation match, and ensure it differs from the current password.
+5. **Compute new hash:** dedicated algorithm with a fresh random salt and current cost parameters; store the full hash string.
+6. **Conditional update:** replace the password only if the hash/version read during verification is still the current version.
+7. **Handle sessions and notify:** invalidate or rotate sessions per policy, send a notice over a verified channel, and display a clear result.
 
-Không gửi mật khẩu mới qua email/SMS; thông báo chỉ nên nói thông tin xác thực đã thay đổi, thời điểm thay đổi và cách báo cáo nếu đây không phải hành động của chủ tài khoản.
+Never send the new password via email/SMS; the notification should only state that credentials changed, when it occurred, and how to report if the account owner did not initiate the action.
 
-## 5. Xác minh mật khẩu hiện tại và xác thực lại
+## 5. Verifying the current password and reauthentication
 
-Hệ thống không so sánh mật khẩu người dùng nhập với plaintext lưu trong DB, cũng không “giải mã” hash. Dịch vụ lấy **hash đang lưu** rồi dùng hàm `verify` của thư viện tương ứng. Ví dụ với Python và thư viện `argon2-cffi`:
+The system does not compare the entered password against plaintext in the DB, nor does it "decrypt" the hash. The service fetches the **stored hash** and calls the corresponding library's `verify` function. Example using Python and `argon2-cffi`:
 
 ~~~bash
 pip install argon2-cffi
@@ -105,8 +105,8 @@ from argon2.exceptions import (
     VerifyMismatchError,
 )
 
-# Ví dụ Argon2id: memory_cost là KiB, tương ứng 64 MiB RAM.
-# Tham số sản xuất cần được benchmark trên hạ tầng thật.
+# Argon2id example: memory_cost is in KiB, corresponding to 64 MiB RAM.
+# Production parameters must be benchmarked on real infrastructure.
 hasher = PasswordHasher(
     time_cost=3,
     memory_cost=65536,
@@ -124,51 +124,51 @@ def is_correct_password(password: str, stored_hash: str) -> bool:
 
 
 def hash_new_password(new_password: str) -> str:
-    # Thư viện tự sinh salt mới cho mỗi lần gọi.
+    # The library automatically generates a fresh salt on each call.
     return hasher.hash(new_password)
 ~~~
 
-`verify` sử dụng salt và thông số chi phí mã hóa trong `stored_hash`; tạo salt mới khi xác minh sẽ làm kết quả kiểm tra sai. Nếu hệ thống có hash cũ theo bcrypt, scrypt hoặc PBKDF2, lớp xác minh cần chọn đúng verifier dựa trên định dạng được lưu, thay vì đoán thuật toán theo độ dài chuỗi. Mật khẩu mới nên dùng thuật toán được phê duyệt theo chính sách hiện hành; **Argon2id** phù hợp với nhiều hệ thống mới nhờ khả năng dùng nhiều bộ nhớ để tăng chi phí dò đoán ngoại tuyến. bcrypt cần chú ý giới hạn đầu vào **72 byte** ở nhiều thư viện; scrypt và PBKDF2 có những yêu cầu chi phí/tương thích riêng.
+`verify` uses the salt and cost parameters encoded inside `stored_hash`; generating a new salt during verification will cause the check to fail. If the system holds legacy bcrypt, scrypt, or PBKDF2 hashes, the verification layer must select the right verifier based on the stored format rather than guessing the algorithm from string length. New passwords should use an algorithm approved by current policy; **Argon2id** fits many new systems due to its memory usage raising offline guessing costs. Watch the **72-byte** input limit in many bcrypt libraries; scrypt and PBKDF2 carry their own cost/compatibility considerations.
 
-### Recent authentication và MFA
+### Recent authentication and MFA
 
-Session có thể đã được cấp từ nhiều ngày trước. Vì đổi mật khẩu là thao tác nhạy cảm, ứng dụng có thể yêu cầu nhập lại mật khẩu, hoàn thành yếu tố xác thực bổ sung hoặc thực hiện reauthentication theo rủi ro. Nếu có một “vé” cho phép thay đổi thông tin bảo mật sau khi xác thực lại, vé đó cần **thời hạn ngắn, gắn với tài khoản/session và mục đích sử dụng**, chống phát lại.
+A session might have been issued days earlier. Because changing a password is a sensitive operation, the application can require re-entering the password, completing an additional authentication factor, or performing risk-based reauthentication. If a "ticket" grants permission to modify security settings after reauthentication, that ticket must be **short-lived, bound to the account/session and intended purpose**, and protected against replay.
 
-Số lần nhập sai mật khẩu hiện tại cần được kiểm soát theo tài khoản và tín hiệu nguồn request; tránh khóa vĩnh viễn khiến kẻ xấu gây từ chối dịch vụ. Ghi nhận số lần thất bại và loại sự kiện, **không log giá trị mật khẩu**.
+Failed attempts on the current password must be controlled by account and request-source signals; avoid permanent lockouts that allow attackers to cause denial of service. Record failure counts and event types, **never log password values**.
 
-## 6. Tiếp nhận mật khẩu mới đúng cách
+## 6. Accepting the new password properly
 
-Chính sách mật khẩu nên hướng tới khả năng chống đoán thay vì ép các quy tắc tổ hợp khó nhớ. Khuyến khích mật khẩu dài, passphrase và trình quản lý mật khẩu; kiểm tra mật khẩu phổ biến hoặc đã lộ khi có nguồn đáng tin cậy. Không ép đổi định kỳ vô lý.
+Password policy should focus on resistance to guessing rather than forcing hard-to-remember composition rules. Encourage long passwords, passphrases, and password managers; check common or breached passwords using trustworthy sources. Avoid arbitrary periodic rotation.
 
-| Kiểm tra | Nên làm | Tránh |
+| Check | Do | Avoid |
 | --- | --- | --- |
-| Độ dài | Mức tối thiểu theo chính sách, giới hạn trên đủ rộng nhưng an toàn tài nguyên. | Cắt mật khẩu âm thầm khi quá dài. |
-| Ký tự | Cho phép khoảng trắng, Unicode và passphrase khi thư viện hỗ trợ. | Tự ý `trim`, đổi hoa/thường hoặc chuẩn hóa thiếu nhất quán. |
-| Không dùng lại | Từ chối mật khẩu mới trùng mật khẩu hiện tại; xử lý password history khi có chính sách. | Hash mật khẩu mới rồi so sánh chuỗi với hash cũ (salt làm các chuỗi khác nhau). |
-| Chất lượng | Từ chối mật khẩu quá phổ biến/đã lộ; giải thích đủ rõ để chọn lại. | Chỉ dựa vào quy tắc có chữ hoa, số và ký tự đặc biệt. |
-| Xác nhận | Hỗ trợ nhập lại và nút hiện/ẩn mật khẩu. | Coi validation trên client là đủ. |
-| Truyền nhận | HTTPS, body request, hạn chế log/telemetry. | Đưa mật khẩu vào URL/query string/analytics. |
+| Length | Policy minimum, generous upper bound that remains resource-safe. | Silently truncating overly long passwords. |
+| Characters | Allow spaces, Unicode, and passphrases when supported by libraries. | Silently trimming, changing case, or normalizing inconsistently. |
+| Non-reuse | Reject a new password matching the current password; handle password history if policy requires. | Hashing the new password and comparing strings to the old hash (salts make strings differ). |
+| Quality | Reject overly common/breached passwords; explain clearly so users pick another. | Relying solely on uppercase, digit, and special-character rules. |
+| Confirmation | Support re-entry and a show/hide password toggle. | Treating client-side validation as sufficient. |
+| Transit | HTTPS, request body, minimize logs/telemetry. | Placing passwords in URLs/query strings/analytics. |
 
-### Salt mới là bắt buộc cho hash mới
+### A new salt is mandatory for a new hash
 
-Salt là chuỗi byte ngẫu nhiên, thường được thư viện tạo tự động và lưu trong chuỗi hash cùng tên thuật toán và tham số. Salt **không cần bí mật**, nhưng phải riêng cho mỗi hash mới. Cùng một mật khẩu nếu được hash hai lần với salt khác nhau sẽ tạo chuỗi hash khác nhau. Không tái sử dụng salt cũ hoặc dùng email, username làm salt cố định.
+A salt is a random byte string, typically generated automatically by the library and stored inside the hash string alongside the algorithm name and parameters. The salt **does not need to be secret**, but must be unique for every new hash. Hashing the same password twice with different salts produces different hash strings. Never reuse an old salt or use email or username as a static salt.
 
-Salt và work factor có hai vai trò riêng: salt hạn chế tính sẵn và dùng lại kết quả giữa bản ghi, còn phép hashing tốn CPU/RAM làm mỗi lần thử mật khẩu của kẻ tấn công đắt hơn. Salt không thể biến một mật khẩu quá yếu thành mật khẩu mạnh.
+Salts and work factors serve two separate roles: salts prevent precomputation and cross-record reuse, while CPU/RAM-intensive hashing makes each individual password guess more expensive for attackers. A salt cannot turn a weak password into a strong one.
 
-### Có cần lưu lịch sử mật khẩu?
+### Should password history be stored?
 
-Nếu chính sách yêu cầu không dùng lại một số mật khẩu trước đây, **không lưu plaintext** hoặc tạo một hash nhanh như SHA-256 để tra cứu. Có thể giữ số lượng giới hạn những hash mật khẩu cũ và gọi đúng verifier để kiểm tra mật khẩu ứng viên. Cách này tiêu tốn tài nguyên và làm tăng số hash nhạy cảm phải bảo vệ khi DB bị lộ; cần thời hạn lưu, quyền truy cập và giới hạn số bản ghi rõ ràng. Mật khẩu mới trùng mật khẩu hiện tại có thể được so sánh với mật khẩu hiện tại đã được người dùng cung cấp sau khi xác minh thành công.
+If policy prohibits reusing a number of previous passwords, **do not store plaintext** or create a fast hash such as SHA-256 for lookups. You can retain a bounded number of previous password hashes and invoke the appropriate verifier against candidate passwords. This consumes resources and increases the number of sensitive hashes to protect if the DB leaks; clear retention limits, access controls, and record caps are required. Checking whether a new password matches the current password can be done against the current password supplied by the user after successful verification.
 
-## 7. Cập nhật mật khẩu phải chống ghi đè
+## 7. Password updates must prevent overwrites
 
-Giả sử cả hai request cùng đọc `password_hash = H0`:
+Suppose two requests concurrently read `password_hash = H0`:
 
-- Request A đổi mật khẩu từ `P0` thành `P1`, muốn lưu `H1 = hash(P1)`.
-- Request B đăng nhập bằng `P0` và đang nâng cấp tham số hash cũ, muốn ghi `H0_new = rehash(P0)`.
+- Request A changes the password from `P0` to `P1`, intending to store `H1 = hash(P1)`.
+- Request B logs in with `P0` and upgrades the old hash parameters, intending to write `H0_new = rehash(P0)`.
 
-Nếu A ghi `H1` rồi B ghi vô điều kiện `H0_new`, **mật khẩu mới bị mất và mật khẩu cũ có hiệu lực trở lại**. Vì vậy cả luồng đổi mật khẩu và rehash khi đăng nhập cần cập nhật có điều kiện hoặc một cơ chế khóa/phiên bản tương đương.
+If A writes `H1` and then B unconditionally writes `H0_new`, **the new password is lost and the old password becomes valid again**. Therefore, both password-change flows and rehash-on-login flows need conditional updates or an equivalent locking/versioning mechanism.
 
-Ví dụ SQL với cột `credential_version`:
+SQL example using a `credential_version` column:
 
 ~~~sql
 UPDATE users
@@ -180,53 +180,53 @@ WHERE id = :authenticated_user_id
   AND password_hash = :hash_read_before_verify;
 ~~~
 
-Chỉ thông báo thành công khi số dòng được cập nhật là **1**. Nếu **0**, dữ liệu có thể đã được một request khác thay đổi; không ghi đè, không tự động giả định thành công, yêu cầu xác minh lại khi phù hợp.
+Report success only when the updated row count is **1**. If **0**, the data may have been modified by another request; do not overwrite, do not assume success, and prompt for re-verification as appropriate.
 
-**Phân biệt thay đổi mật khẩu và rehash:** nếu `credential_version` được dùng để thu hồi phiên khi mật khẩu đổi, quá trình rehash cho **cùng mật khẩu** không nên tự động khiến mọi session bị hủy. Có thể cập nhật rehash bằng điều kiện hash cũ mà không tăng version của thông tin xác thực, hoặc dùng version riêng cho thay đổi mật khẩu và version kỹ thuật của hash.
+**Distinguishing password change from rehash:** if `credential_version` is used to revoke sessions when a password changes, rehashing the **same password** should not automatically invalidate every session. A rehash can update conditionally on the old hash without incrementing the credential-change version, or use separate versions for password changes and technical hash versions.
 
-Sau khi đổi từ `P0` sang `P1`, ba bất biến cần giữ là:
+After changing from `P0` to `P1`, three invariants must hold:
 
 ~~~text
-verify(P0, H0) == true        # Mật khẩu cũ hợp lệ trước khi đổi
-verify(P1, H1) == true        # Mật khẩu mới hợp lệ sau khi đổi
-verify(P0, H1) == false       # Mật khẩu cũ không còn được chấp nhận
+verify(P0, H0) == true        # Old password was valid before the change
+verify(P1, H1) == true        # New password is valid after the change
+verify(P0, H1) == false       # Old password is no longer accepted
 ~~~
 
-Hash mới phải dùng salt mới, thuật toán/cost phù hợp chính sách và được lưu sau khi quyền thay đổi đã được kiểm tra.
+The new hash must use a new salt, policy-compliant algorithm/cost, and be stored only after change authorization has been verified.
 
-## 8. Xử lý phiên và thông báo sau khi đổi
+## 8. Session handling and notifications after change
 
-Đổi mật khẩu chỉ thay cách xác minh ở **những lần đăng nhập tiếp theo**. Cookie phiên hay refresh token cũ có thể vẫn có hiệu lực nếu không được thu hồi.
+Changing a password only alters verification for **subsequent logins**. Existing session cookies or refresh tokens may remain valid unless revoked.
 
-| Chính sách | Cách thực hiện | Đánh đổi |
+| Policy | Implementation | Trade-offs |
 | --- | --- | --- |
-| **Thu hồi mọi phiên, kể cả phiên hiện tại** | Tăng version thông tin xác thực, từ chối session/token mang version cũ, thu hồi refresh token; yêu cầu đăng nhập lại. | Dễ kiểm chứng, có lợi khi nghi ngờ xâm nhập; gián đoạn phiên hiện tại. |
-| **Giữ phiên vừa xác thực lại, thu hồi phiên khác** | Làm mới/luân chuyển phiên hiện tại sang version mới, thu hồi các phiên khác. | Trải nghiệm mượt hơn nhưng cần quản lý tính nhất quán DB/session/token chặt chẽ. |
+| **Revoke all sessions, including current** | Increment credential version, reject sessions/tokens carrying older versions, revoke refresh tokens; require re-login. | Easy to verify, beneficial on suspected compromise; interrupts the current session. |
+| **Keep newly reauthenticated session, revoke others** | Refresh/rotate the current session to the new version, revoke all other sessions. | Smoother UX, yet requires tight consistency across DB/session/token stores. |
 
-Với hệ thống cần triển khai đơn giản, **thu hồi mọi phiên và yêu cầu đăng nhập lại** là lựa chọn dễ kiểm tra. Với JWT tự chứa, chỉ cập nhật hash trong DB không tự vô hiệu hóa token đã phát hành. Cần cơ chế kiểm tra version/tình trạng phiên ở backend, danh sách thu hồi hoặc giải pháp có thời hạn token và refresh token phù hợp.
+For systems needing straightforward implementation, **revoking all sessions and requiring re-login** is easy to audit. With self-contained JWTs, merely updating the hash in the DB does not invalidate already-issued tokens. You need backend version/session-status checks, revocation lists, or appropriate short token lifetimes and refresh token designs.
 
-Sau khi cập nhật thành công:
+After a successful update:
 
-- Trả trạng thái chính xác và hướng dẫn người dùng đăng nhập bằng mật khẩu mới nếu phiên đã bị thu hồi.
-- Gửi thông báo đến email/kênh **đã xác minh**, chỉ mô tả thay đổi, thời điểm và cách báo cáo khi không nhận ra. Không gửi mật khẩu hay hash.
-- Ghi sự kiện audit như `password_changed`, `sessions_revoked`, `reauth_failed` với ID, timestamp, kết quả; loại mật khẩu, token, hash và mã khôi phục khỏi log.
-- Phát thông báo sau khi commit qua hàng đợi/outbox nếu cần. Lỗi gửi email không được làm DB quay về mật khẩu cũ.
+- Return an accurate status and direct the user to log in with the new password if the session was revoked.
+- Send a notice to a **verified** email/channel, describing only the change, timestamp, and how to report unrecognized activity. Never include passwords or hashes.
+- Emit audit events such as `password_changed`, `sessions_revoked`, and `reauth_failed` with ID, timestamp, and outcome; omit passwords, tokens, hashes, and recovery codes from logs.
+- Dispatch notifications after commit via a queue/outbox if needed. Email delivery failures must never roll the DB back to the old password.
 
-## 9. Đổi mật khẩu và đặt lại mật khẩu khác nhau thế nào?
+## 9. How password change and password reset differ
 
-| Nội dung | Đổi mật khẩu | Đặt lại mật khẩu |
+| Aspect | Password change | Password reset |
 | --- | --- | --- |
-| Ban đầu | Thường đã đăng nhập. | Có thể chưa đăng nhập hoặc quên mật khẩu. |
-| Chứng minh quyền kiểm soát | Session + xác thực lại, thường bằng mật khẩu hiện tại và có thể MFA. | Token khôi phục một lần hoặc cơ chế recovery được thiết kế an toàn. |
-| Rủi ro chính | Chiếm session, CSRF, đoán mật khẩu hiện tại. | Lộ/tái sử dụng token, account enumeration, chiếm kênh khôi phục. |
-| Tạo mật khẩu mới | Hash với salt mới, cập nhật có điều kiện. | Tương tự, nhưng chỉ sau khi quyền reset được xác minh hợp lệ. |
-| Sau thành công | Quản lý session và thông báo. | Vô hiệu hóa token reset, quản lý session và thông báo. |
+| Starting state | Usually already logged in. | May be logged out or have forgotten password. |
+| Proof of control | Session + reauthentication, typically via current password and possibly MFA. | Single-use recovery token or securely designed recovery flow. |
+| Main risks | Session hijacking, CSRF, guessing current password. | Token leakage/reuse, account enumeration, recovery channel takeover. |
+| Creating new password | Hash with new salt, conditional update. | Similar, but only after reset authority is validly verified. |
+| After success | Session management and notification. | Invalidate reset token, session management, and notification. |
 
-Liên kết reset cần token ngẫu nhiên khó đoán, thời hạn ngắn, chỉ dùng một lần, lưu dạng an toàn (chẳng hạn chỉ lưu hash token trên server), giới hạn thử và gắn đúng tài khoản. Endpoint yêu cầu reset nên có phản hồi chung dù email/tài khoản không tồn tại. Không dùng luồng “quên mật khẩu” làm đường tắt đổi mật khẩu mà không kiểm tra quyền kiểm soát tài khoản.
+Reset links require unpredictable random tokens, short lifetimes, single-use semantics, secure storage (such as storing only token hashes on the server), attempt limits, and binding to the right account. Reset request endpoints should return generic responses regardless of whether the email/account exists. Do not let "forgot password" become a shortcut to change passwords without proving account control.
 
-## 10. Phác thảo triển khai API đổi mật khẩu
+## 10. Outline of a password change API implementation
 
-Ví dụ sau là **pseudocode** cho endpoint `POST /account/password` sử dụng session cookie. Các hàm chỉ thể hiện trách nhiệm của thành phần được triển khai bằng thư viện đáng tin cậy.
+The following is **pseudocode** for a `POST /account/password` endpoint using session cookies. Function names represent component responsibilities implemented with trustworthy libraries.
 
 ~~~text
 changePassword(request):
@@ -242,24 +242,24 @@ changePassword(request):
     confirmation = request.body.confirmPassword
 
     if newPassword != confirmation:
-        return error("Hai mật khẩu mới không khớp")
+        return error("New passwords do not match")
     if not meetsPasswordPolicy(newPassword):
-        return error("Mật khẩu mới chưa đáp ứng yêu cầu")
+        return error("New password does not meet requirements")
 
     record = db.loadCredentials(actor.id)  # hash + version
     if record is None:
-        return error("Không thể hoàn tất yêu cầu")
+        return error("Unable to complete request")
 
     if not verifyPassword(oldPassword, record.password_hash):
         audit("password_change_failed", actor.id)
-        return error("Mật khẩu hiện tại không đúng")
+        return error("Current password is incorrect")
 
     if newPassword == oldPassword:
-        return error("Mật khẩu mới phải khác mật khẩu hiện tại")
+        return error("New password must differ from current password")
     if violatesPasswordHistoryPolicy(actor.id, newPassword):
-        return error("Vui lòng chọn mật khẩu khác")
+        return error("Please choose a different password")
 
-    freshHash = hashPassword(newPassword)  # Argon2id, salt mới
+    freshHash = hashPassword(newPassword)  # Argon2id, new salt
 
     updated = db.compareAndSwapCredentials(
         userId=actor.id,
@@ -270,49 +270,49 @@ changePassword(request):
     )
 
     if not updated:
-        return conflict("Thông tin xác thực đã thay đổi; hãy thử lại")
+        return conflict("Credentials changed; please try again")
 
     revokeAllExistingSessionsAndRefreshTokens(actor.id)
     audit("password_changed", actor.id)
     enqueueVerifiedSecurityNotification(actor.id)
-    return success("Đã đổi mật khẩu; vui lòng đăng nhập lại")
+    return success("Password changed; please sign in again")
 ~~~
 
-Trong hệ thống thật, việc lưu hash và lên kế hoạch thu hồi phiên/thông báo cần bảo đảm nhất quán phù hợp kiến trúc. Ví dụ, lưu `credential_version` trong DB và đối chiếu phiên bản ở **mỗi lần sử dụng session** có thể khiến phiên cũ mất hiệu lực ngay khi cập nhật mật khẩu commit, kể cả khi thao tác dọn refresh token thất bại. Nếu thu hồi phiên dựa trên một session store riêng, cần cơ chế retry và kiểm tra trạng thái tài khoản để không tạo khoảng hở.
+In real systems, storing the hash and scheduling session revocation/notifications must guarantee consistency matching the architecture. For instance, storing `credential_version` in the DB and checking the version on **every session use** can invalidate old sessions the moment the password update commits, even if refresh-token cleanup fails. If session revocation relies on a separate session store, implement retries and account-status checks to avoid leaving gaps.
 
-Trường hợp sử dụng xác thực lại thay cho việc nhập mật khẩu hiện tại phải tuân thủ chính sách và mô hình xác thực của hệ thống. Không bỏ qua mọi bằng chứng xác thực chỉ vì session vẫn còn tồn tại.
+Using reauthentication in place of entering the current password must align with system policy and authentication model. Never waive all authentication proof merely because a session still exists.
 
-## 11. Kiểm thử hành vi đúng và sai
+## 11. Testing expected and failure behaviors
 
-| Tình huống | Kết quả kỳ vọng |
+| Scenario | Expected outcome |
 | --- | --- |
-| Mật khẩu hiện tại đúng, mật khẩu mới hợp lệ | Một cập nhật thành công; mật khẩu mới đăng nhập được. |
-| Mật khẩu hiện tại sai | Hash không đổi, lượt sai được tính vào hạn mức. |
-| Mật khẩu mới trùng mật khẩu cũ | Bị từ chối, không cập nhật hash. |
-| Mật khẩu mới không đáp ứng chính sách | Báo lỗi; không tự cắt hoặc sửa input. |
-| Hai yêu cầu đổi đồng thời | Tối đa một request cập nhật thành công theo version cũ. |
-| Rehash khi login đồng thời với đổi mật khẩu | Rehash không thể khôi phục mật khẩu cũ sau khi đổi. |
-| Session đã hết hạn hoặc chưa xác thực lại | Yêu cầu đăng nhập/xác thực lại; không thay DB. |
-| Thiếu CSRF token khi dùng cookie | Request bị chặn trước khi ghi dữ liệu. |
-| Phiên/token cũ dùng lại sau khi đổi | Bị từ chối theo chính sách thu hồi đã chọn. |
-| Gửi thông báo thất bại sau khi commit | Hash mới vẫn tồn tại; có thể thử gửi lại mà không đổi mật khẩu lần nữa. |
-| Input Unicode, dấu cách hoặc chuỗi dài | Xử lý nhất quán theo chính sách công bố, không biến đổi bí mật âm thầm. |
+| Valid current password, valid new password | Single update succeeds; new password works for login. |
+| Incorrect current password | Hash unchanged, failed attempt counts toward limits. |
+| New password matches old password | Rejected, hash not updated. |
+| New password fails policy | Error returned; input not truncated or silently altered. |
+| Two concurrent change requests | At most one request updates successfully against the old version. |
+| Rehash on login concurrent with password change | Rehash cannot restore the old password after the change. |
+| Expired session or missing reauthentication | Prompt to log in/reauthenticate; DB untouched. |
+| Missing CSRF token when using cookies | Request blocked before writing data. |
+| Reusing old session/token after change | Rejected per chosen revocation policy. |
+| Notification delivery fails after commit | New hash persists; notification can be retried without changing password again. |
+| Unicode, spaces, or long string input | Handled consistently per published policy without silently altering secrets. |
 
-Một bài kiểm thử tích hợp nên xác minh cả **quyền đổi**, **thay hash**, **xung đột cập nhật**, **hiệu lực phiên**, **giới hạn tốc độ** và **không lộ bí mật trong log**. Đánh giá thời gian xử lý Argon2id/scrypt/bcrypt/PBKDF2 và giới hạn concurrency để tránh endpoint đổi mật khẩu gây cạn RAM/CPU.
+An integration test suite should verify **change authorization**, **hash replacement**, **update races**, **session validity**, **rate limiting**, and **absence of secrets in logs**. Evaluate Argon2id/scrypt/bcrypt/PBKDF2 processing times and concurrency caps so the password change endpoint cannot exhaust RAM/CPU.
 
-## 12. Các sai lầm cần tránh
+## 12. Mistakes to avoid
 
-| Sai lầm | Cách xử lý |
+| Mistake | Remediation |
 | --- | --- |
-| Session còn hiệu lực là đủ để đổi mật khẩu | Thực hiện reauthentication/step-up theo rủi ro và bảo vệ CSRF. |
-| Lưu plaintext, mã hóa có thể giải mã hoặc dùng SHA-256 trực tiếp | Dùng password hashing chuyên dụng, salt riêng và work factor phù hợp. |
-| Hash lại hash cũ để “đổi” mật khẩu | Hash **mật khẩu mới do người dùng nhập**. |
-| Ghi DB mà không kiểm tra version | Dùng cập nhật có điều kiện và kiểm tra số dòng ảnh hưởng. |
-| Chỉ đổi `password_hash`, bỏ mặc phiên/token cũ | Có chính sách thu hồi hoặc luân chuyển phiên thực thi ở backend. |
-| Bắt đổi mật khẩu theo lịch dù không có rủi ro | Đổi khi có dấu hiệu lộ lọt, yêu cầu bảo mật cụ thể hoặc người dùng chủ động. |
-| Gửi mật khẩu mới trong email | Chỉ gửi thông báo sự kiện và cách xử lý khi không nhận ra. |
-| Chỉ kiểm tra ở giao diện | Server lặp lại tất cả điều kiện bắt buộc. |
+| Treating an active session as enough to change password | Perform risk-based reauthentication/step-up and CSRF protection. |
+| Storing plaintext, decryptable encryption, or raw SHA-256 | Use dedicated password hashing, per-record salts, and appropriate work factors. |
+| Rehashing the old hash to "change" the password | Hash the **new password entered by the user**. |
+| Writing to DB without checking version | Use conditional updates and verify affected row count. |
+| Changing only `password_hash` and ignoring old sessions/tokens | Enforce a backend session revocation or rotation policy. |
+| Forcing scheduled password changes despite no risk | Change on signs of exposure, specific security requirements, or user initiative. |
+| Sending the new password in email | Send only an event notice and instructions if unrecognized. |
+| Validating only in the UI | Re-enforce all mandatory checks on the server. |
 
-**Tiêu chí hoàn thành:** người dùng có cách đổi dễ hiểu; quyền thay đổi được xác minh lại; mật khẩu mới được hash với salt mới và tham số có kiểm soát; dữ liệu được ghi chống xung đột; phiên cũ được xử lý; thông báo và audit không rò rỉ bí mật; đường thất bại giữ nguyên mật khẩu hiện tại.
+**Completion criteria:** users have a clear way to change passwords; change authorization is re-verified; the new password is hashed with a fresh salt and controlled parameters; data writes prevent races; old sessions are handled; notifications and audits leak no secrets; failure paths preserve the current password.
 
-**Tham khảo:** [OWASP Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html), [OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html), [OWASP Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html), [OWASP CSRF Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html), [NIST SP 800-63B](https://pages.nist.gov/800-63-4/sp800-63b.html). Các tham số hashing và chính sách phiên cần được đánh giá theo môi trường triển khai thực tế.
+**References:** [OWASP Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html), [OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html), [OWASP Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html), [OWASP CSRF Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html), [NIST SP 800-63B](https://pages.nist.gov/800-63-4/sp800-63b.html). Hashing parameters and session policies should be evaluated against your actual deployment environment.

@@ -1,237 +1,237 @@
-# Step-up recovery — Khôi phục an toàn khi không hoàn tất được xác thực nâng cấp
+# Step-up recovery — Recovering securely when elevated authentication cannot be completed
 
-## 1. Step-up recovery là gì?
+## 1. What is step-up recovery?
 
-**Step-up authentication** là yêu cầu người dùng cung cấp bằng chứng xác thực mạnh hơn hoặc mới hơn trước khi thực hiện một hành động nhạy cảm. **Step-up recovery** là quy trình giúp người dùng tiếp tục truy cập hợp lệ khi họ không thể hoàn tất bước xác thực nâng cấp, chẳng hạn mất thiết bị passkey, điện thoại hết pin, ứng dụng TOTP không còn đồng bộ hoặc authenticator push không khả dụng.
+**Step-up authentication** requires users to provide stronger or fresher authentication evidence before performing a sensitive action. **Step-up recovery** is the workflow that enables users to continue legitimate access when they cannot complete the elevated authentication step—for example, losing a passkey device, a dead phone battery, an out-of-sync TOTP app, or an unavailable push authenticator.
 
-Ví dụ: nhân viên đã đăng nhập hệ thống nhân sự bằng mật khẩu và TOTP từ đầu ngày. Khi thay đổi tài khoản nhận lương, ứng dụng yêu cầu xác thực gần đây bằng passkey. Người dùng làm mất điện thoại chứa passkey. Hệ thống cần một quy trình khôi phục đủ tin cậy để người dùng chứng minh quyền kiểm soát tài khoản, đăng ký lại phương thức mạnh và thực hiện lại step-up. Hệ thống không được tự động bỏ yêu cầu xác thực chỉ vì người dùng không còn thiết bị.
+Example: an employee logged into an HR system with a password and TOTP earlier in the day. When changing their payroll deposit account, the application requests recent passkey authentication. The user lost the phone holding their passkey. The system needs a sufficiently trustworthy recovery workflow so the user can prove account control, re-enroll a strong method, and complete step-up again. The system must never automatically drop the authentication requirement simply because the user lacks the device.
 
-Trong chương **Step-up** của module **SECURITY_AUTHENTICATION_FUNDAMENTALS**, chủ đề này kết nối credential, mật khẩu, MFA, passkey, chứng chỉ, token, session, liên kết danh tính và khôi phục tài khoản. Người học cần thiết kế luồng khôi phục có ranh giới tin cậy rõ ràng, chống phishing, replay, social engineering và lạm dụng quy trình hỗ trợ.
+Within the **Step-up** chapter of the **SECURITY_AUTHENTICATION_FUNDAMENTALS** module, this topic connects credentials, passwords, MFA, passkeys, certificates, tokens, sessions, identity federation, and account recovery. Learners must design recovery flows with clear trust boundaries, defending against phishing, replay, social engineering, and abuse of support workflows.
 
-**Khôi phục step-up không phải là bỏ qua step-up.** Nó khôi phục khả năng chứng minh danh tính và đạt mức assurance cần thiết. Sau recovery, ứng dụng phải đánh giá lại authentication context và yêu cầu step-up cho hành động đang chờ theo chính sách ban đầu.
+**Step-up recovery is not bypassing step-up.** It restores the ability to prove identity and achieve the required assurance level. Post-recovery, the application must re-evaluate the authentication context and require step-up for the pending action per the original policy.
 
-## 2. Phân biệt step-up, reauthentication và account recovery
+## 2. Distinguishing step-up, reauthentication, and account recovery
 
-Các thuật ngữ có liên quan nhưng không đồng nghĩa:
+These terms are related but not synonymous:
 
-| Quy trình | Mục tiêu | Ví dụ |
+| Workflow | Goal | Example |
 | --- | --- | --- |
-| **Step-up authentication** | Nâng mức assurance hoặc làm mới bằng chứng trước một hành động. | Yêu cầu passkey trước khi thay đổi thông tin nhận lương. |
-| **Reauthentication** | Xác minh lại người dùng, có thể bằng yếu tố hiện tại. | Nhập lại mật khẩu hoặc xác nhận passkey vì phiên đã cũ. |
-| **Step-up recovery** | Khôi phục khả năng hoàn tất step-up khi phương thức yêu cầu không khả dụng. | Dùng passkey dự phòng hoặc recovery code để khôi phục authenticator. |
-| **Account recovery** | Khôi phục quyền kiểm soát tài khoản khi người dùng không thể đăng nhập hoặc đã mất các credential chính. | Quy trình recovery có xác minh danh tính và kiểm tra rủi ro. |
-| **Factor replacement** | Thay authenticator đã mất/hỏng bằng authenticator mới. | Thu hồi passkey trên thiết bị mất, đăng ký khóa mới. |
+| **Step-up authentication** | Elevate assurance level or refresh evidence before an action. | Requiring a passkey before changing payroll details. |
+| **Reauthentication** | Re-verify the user, potentially using the current factor. | Re-entering password or confirming passkey because session is stale. |
+| **Step-up recovery** | Restore the ability to complete step-up when the required method is unavailable. | Using a backup passkey or recovery code to restore an authenticator. |
+| **Account recovery** | Restore account control when the user cannot log in or lost primary credentials. | Recovery flow with identity proofing and risk checks. |
+| **Factor replacement** | Replace a lost/broken authenticator with a new one. | Revoking passkey on lost device, enrolling a new key. |
 
-Một recovery code có thể hỗ trợ account/factor recovery, nhưng việc nhập mã đó không tự động chứng minh người dùng đã đạt mọi mức assurance mà thao tác nhạy cảm yêu cầu. Policy phải xác định recovery evidence có thể khôi phục yếu tố nào, trong điều kiện nào và có cần xác thực mạnh bổ sung hay không.
+A recovery code can assist account/factor recovery, yet entering that code does not automatically prove the user satisfies every assurance level demanded by a sensitive operation. Policy must define which factors recovery evidence can restore, under what conditions, and whether additional strong authentication is required.
 
-## 3. Vì sao step-up có thể thất bại?
+## 3. Why can step-up fail?
 
-Không phải mọi lần step-up thất bại đều có nghĩa tài khoản bị tấn công. Có thể phân loại nguyên nhân:
+Not every failed step-up indicates an account is under attack. Causes can be categorized as:
 
-| Nhóm nguyên nhân | Ví dụ | Cách xử lý ban đầu |
+| Cause category | Example | Initial handling |
 | --- | --- | --- |
-| **Thiết bị không khả dụng** | Điện thoại mất, khóa bảo mật bị hỏng, thiết bị hết pin. | Kiểm tra authenticator dự phòng hoặc bắt đầu recovery đã phê duyệt. |
-| **Authenticator lỗi kỹ thuật** | TOTP lệch thời gian, push không tới, browser không hỗ trợ WebAuthn. | Hiển thị hướng dẫn khắc phục an toàn; không hạ assurance tự động. |
-| **Người dùng không còn kiểm soát yếu tố** | Đổi điện thoại, mất SIM, mất khóa bảo mật. | Xác minh qua phương thức độc lập đã đăng ký hoặc recovery process. |
-| **Context không đạt policy** | Authentication quá cũ, ACR không phù hợp, thiếu claim cần thiết. | Yêu cầu IdP reauthenticate/step-up theo giao thức. |
-| **Tín hiệu rủi ro** | Đăng nhập bất thường, thiết bị mới, nhiều lần thất bại. | Tạm dừng, đánh giá rủi ro và có thể chuyển sang xác minh tăng cường. |
-| **Lỗi dịch vụ** | IdP, session store hoặc notification service tạm ngừng. | Báo lỗi tạm thời và cho phép thử lại có kiểm soát; không fail-open. |
+| **Device unavailable** | Lost phone, broken security key, dead battery. | Check backup authenticators or initiate approved recovery. |
+| **Technical authenticator error** | TOTP clock drift, push not arriving, browser lacks WebAuthn support. | Display safe troubleshooting guidance; never auto-downgrade assurance. |
+| **User lost control of factor** | Switched phone, lost SIM, lost security key. | Verify via registered independent method or recovery process. |
+| **Context fails policy** | Authentication too old, mismatched ACR, missing required claim. | Request IdP reauthentication/step-up per protocol. |
+| **Risk signals** | Anomalous login, new device, multiple failures. | Pause, assess risk, and potentially escalate to enhanced verification. |
+| **Service outage** | IdP, session store, or notification service temporarily down. | Report temporary error and allow controlled retry; never fail-open. |
 
-Giao diện nên phân biệt lỗi kỹ thuật có thể thử lại với tình huống cần recovery. Không tiết lộ thông tin giúp attacker xác định yếu tố của tài khoản khác hoặc đoán trạng thái credential.
+The UI should distinguish retryable technical errors from scenarios needing recovery. Never disclose information helping attackers enumerate factors on other accounts or guess credential states.
 
-## 4. Mô hình ranh giới tin cậy
+## 4. Trust boundary model
 
-Step-up recovery thường liên quan ứng dụng RP, IdP, authenticator, recovery service, kênh thông báo và nhân viên hỗ trợ. Mỗi bên chỉ được phép thực hiện phần việc đã được phân quyền:
+Step-up recovery typically involves the RP application, IdP, authenticators, recovery service, notification channels, and support staff. Each party may perform only its authorized duties:
 
 ~~~mermaid
 flowchart LR
-    U["Người dùng"]
-    RP["Ứng dụng / RP<br/>giữ hành động đang chờ"]
-    IDP["IdP / Authenticator service<br/>xác minh step-up"]
-    REC["Recovery service<br/>xác minh recovery evidence"]
+    U["User"]
+    RP["Application / RP<br/>holds pending action"]
+    IDP["IdP / Authenticator service<br/>verifies step-up"]
+    REC["Recovery service<br/>verifies recovery evidence"]
     REG[("Credential registry<br/>factor status")]
     AUD[("Audit / risk signals")]
     HELP["Helpdesk / approver"]
     U <--> RP
     RP <--> IDP
-    RP -->|"Tạo recovery transaction"| REC
+    RP -->|"Create recovery transaction"| REC
     REC <--> REG
     REC --> AUD
-    HELP -->|"Xác minh theo quy trình"| REC
-    REC -->|"Kết quả recovery có ràng buộc"| RP
-    IDP -->|"Authentication context đã xác minh"| RP
+    HELP -->|"Verify per procedure"| REC
+    REC -->|"Bound recovery outcome"| RP
+    IDP -->|"Verified authentication context"| RP
 ~~~
 
-RP quyết định hành động nào đang chờ và mức assurance cần thiết. IdP xác minh credential và phát hành authentication context. Recovery service kiểm tra bằng chứng khôi phục, quản lý trạng thái yếu tố và ghi audit. Helpdesk chỉ được hỗ trợ theo quy trình đã xác minh, không thể tự tuyên bố người dùng đã đạt MFA.
+The RP decides which action is pending and what assurance level is required. The IdP verifies credentials and issues authentication context. The recovery service verifies recovery evidence, manages factor status, and logs audits. Helpdesk may only assist under verified procedures and cannot unilaterally declare a user passed MFA.
 
-Không tin các cờ do client tự gửi như step_up_passed=true, recovered=true hoặc device_trusted=true. Kết quả recovery phải được lưu và xác minh ở phía server, gắn với principal, tenant, session, purpose và transaction.
+Never trust client-submitted flags such as `step_up_passed=true`, `recovered=true`, or `device_trusted=true`. Recovery results must be stored and verified server-side, bound to principal, tenant, session, purpose, and transaction.
 
-## 5. Giữ nguyên hành động đang chờ trong suốt recovery
+## 5. Preserving the pending action throughout recovery
 
-Khi người dùng yêu cầu hành động nhạy cảm, ứng dụng nên tạo một giao dịch chờ có ràng buộc:
+When a user requests a sensitive action, the application should create a bound pending transaction:
 
-- Principal và tenant đã xác minh.
-- Resource và action cụ thể.
-- Nội dung hoặc tham số quan trọng của giao dịch, hoặc hash/phiên bản để phát hiện thay đổi.
-- Session khởi tạo và mức assurance hiện tại.
-- Assurance cần đạt, thời hạn và policy version.
-- State/transaction ID ngẫu nhiên, một lần.
+- Verified principal and tenant.
+- Specific resource and action.
+- Critical transaction contents or parameters, or a hash/version to detect modification.
+- Initiating session and current assurance level.
+- Required assurance, expiry, and policy version.
+- Random, single-use state/transaction ID.
 
-Ví dụ, nếu người dùng bắt đầu thay đổi tài khoản nhận lương rồi phải recovery passkey, hệ thống cần giữ chính xác yêu cầu thay đổi đang chờ. Sau recovery, người dùng phải xem lại thông tin nhận lương và xác nhận lại. Không để một giao dịch khác được thay thế vào cùng transaction chỉ vì recovery đã hoàn tất.
+For example, if a user starts changing their payroll deposit account and then must recover their passkey, the system must preserve the exact pending change request. Post-recovery, the user must review the payroll details and confirm again. Never allow another transaction to be substituted into the same transaction merely because recovery finished.
 
-### Không tự thực hiện hành động sau recovery
+### Do not auto-execute action after recovery
 
-Recovery chỉ khôi phục khả năng xác thực. Sau đó:
+Recovery only restores the ability to authenticate. Afterward:
 
-1. Xác minh recovery transaction đã hoàn tất.
-2. Đăng ký hoặc khôi phục authenticator theo policy.
-3. Tạo authentication event mới và xác minh context.
-4. Thực hiện step-up riêng cho resource/action đang chờ.
-5. Kiểm tra lại authorization và trạng thái dữ liệu ngay trước commit.
+1. Verify the recovery transaction completed.
+2. Enroll or restore the authenticator per policy.
+3. Generate a new authentication event and verify context.
+4. Perform dedicated step-up for the pending resource/action.
+5. Re-check authorization and data state right before commit.
 
-Điều này ngăn recovery bị dùng như một đường tắt để bỏ qua xác thực giao dịch.
+This prevents recovery from being used as a shortcut to bypass transaction authentication.
 
-## 6. Chọn phương thức recovery theo assurance
+## 6. Choosing recovery methods by assurance
 
-Không có một phương thức recovery phù hợp cho mọi tài khoản. Cần đánh giá mức tin cậy của bằng chứng, khả năng bị chiếm và hậu quả nếu attacker khôi phục thành công:
+No single recovery method suits all accounts. Evaluate evidence trustworthiness, takeover exposure, and consequences if an attacker succeeds in recovery:
 
-| Phương thức | Khi có thể phù hợp | Giới hạn cần đánh giá |
+| Method | When potentially appropriate | Limitations to evaluate |
 | --- | --- | --- |
-| **Passkey/khóa bảo mật dự phòng** | Người dùng đã đăng ký nhiều authenticator độc lập. | Thiết bị dự phòng cũng có thể bị mất; phải kiểm tra credential còn active. |
-| **Recovery code dùng một lần** | Người dùng đã tạo và lưu mã trước sự cố. | Là bearer secret; có thể bị sao chép hoặc lưu không an toàn. |
-| **Authenticator khác đã đăng ký** | TOTP hoặc push dự phòng còn kiểm soát được. | Có thể cùng phụ thuộc một thiết bị/kênh hoặc không đạt mức chống phishing. |
-| **Thiết bị quản lý bởi tổ chức** | Có MDM, device identity và quy trình xác minh nhân viên. | Thiết bị quản lý không tự chứng minh người đang cầm máy là chủ tài khoản. |
-| **Helpdesk/administrator recovery** | Người dùng mất các yếu tố và cần quy trình có người phê duyệt. | Dễ bị social engineering, giả danh và lạm quyền nội bộ. |
-| **Recovery có thời gian chờ** | Thay đổi rủi ro cao cần thời gian phát hiện và phản đối. | Không phù hợp cho mọi tình huống khẩn cấp; cần thông báo và ngoại lệ có kiểm soát. |
+| **Backup passkey/security key** | User enrolled multiple independent authenticators. | Backup device can also be lost; must verify credential remains active. |
+| **One-time recovery codes** | User generated and stored codes prior to incident. | Bearer secret; can be copied or stored insecurely. |
+| **Another registered authenticator** | Backup TOTP or push still under user control. | May share dependency on one device/channel or lack phishing resistance. |
+| **Organization-managed device** | Has MDM, device identity, and employee verification flow. | Managed device alone does not prove the person holding it is the account owner. |
+| **Helpdesk/administrator recovery** | User lost all factors and needs an approver-backed flow. | Prone to social engineering, impersonation, and insider abuse. |
+| **Time-delayed recovery** | High-risk changes needing window for detection and dispute. | Unsuitable for all emergencies; requires notifications and controlled exceptions. |
 
-Policy cần đặt **assurance floor**: mức bảo đảm tối thiểu mà recovery phải đạt. Nếu bằng chứng hiện có không đáp ứng mức này, hệ thống có thể trì hoãn hoặc từ chối hành động nhạy cảm, đồng thời hướng người dùng tới kênh hỗ trợ chính thức.
+Policies need an **assurance floor**: the minimum assurance level recovery must meet. If available evidence fails this floor, the system can defer or deny the sensitive action while directing the user to official support channels.
 
-## 7. Recovery bằng authenticator dự phòng
+## 7. Recovery via backup authenticator
 
-Đây thường là đường recovery ít phức tạp nhất nếu người dùng đã đăng ký trước một passkey hoặc khóa bảo mật khác:
+This is usually the least complex recovery path if the user previously enrolled another passkey or security key:
 
-1. Người dùng chọn phương thức dự phòng đã được liệt kê trong tài khoản.
-2. Server kiểm tra credential ID thuộc đúng principal/tenant và trạng thái vẫn active.
-3. Tạo challenge mới gắn với recovery/step-up transaction.
-4. Người dùng thực hiện WebAuthn assertion hoặc bằng chứng tương ứng.
-5. Server xác minh challenge, origin, RP ID, chữ ký và trạng thái credential.
-6. Tạo authentication event mới; đánh giá assurance theo policy.
-7. Nếu thiết bị cũ bị mất, thu hồi credential đó sau khi xác minh quyền và thông báo.
+1. User selects a backup method listed on the account.
+2. Server verifies the credential ID belongs to the exact principal/tenant and remains active.
+3. Generate a fresh challenge bound to the recovery/step-up transaction.
+4. User performs WebAuthn assertion or corresponding evidence.
+5. Server verifies challenge, origin, RP ID, signature, and credential status.
+6. Create new authentication event; evaluate assurance per policy.
+7. If the old device was lost, revoke that credential after verifying permissions and notifying.
 
-Không cho phép client gửi credential ID tùy ý rồi tự chọn tài khoản. Server phải lấy danh sách authenticator thuộc principal đã xác minh và kiểm tra bằng chứng mật mã.
+Never let the client submit an arbitrary credential ID to pick an account. The server must retrieve the authenticator list belonging to the verified principal and verify cryptographic evidence.
 
-## 8. Recovery bằng recovery code
+## 8. Recovery via recovery codes
 
-Recovery code nên được tạo **trước khi người dùng mất yếu tố**, trong lúc thiết lập MFA hoặc quản lý bảo mật tài khoản:
+Recovery codes should be generated **before the user loses a factor**, during MFA setup or account security management:
 
-- Mỗi mã có entropy đủ mạnh và dùng một lần.
-- Server lưu verifier/hash phù hợp; không lưu mã bản rõ nếu không cần.
-- Mã được hiển thị một lần và người dùng được hướng dẫn lưu ở nơi an toàn.
-- Khi dùng, mã được tiêu thụ nguyên tử để ngăn hai request đồng thời sử dụng cùng mã.
-- Bộ mã mới làm vô hiệu hóa bộ mã cũ.
-- Việc sử dụng recovery code tạo audit event và thông báo chủ tài khoản.
+- Each code has strong entropy and is single-use.
+- Server stores an appropriate verifier/hash; never store plaintext codes unless required.
+- Codes are displayed once and users are instructed to store them safely.
+- Upon use, a code is atomically consumed to prevent two concurrent requests from using the same code.
+- Generating a new set invalidates old sets.
+- Using a recovery code emits an audit event and notifies the account owner.
 
 ~~~mermaid
 sequenceDiagram
-    participant U as Người dùng
-    participant A as Ứng dụng
+    participant U as User
+    participant A as Application
     participant R as Recovery service
     participant D as Credential store
-    U->>A: Chọn dùng recovery code
-    A->>R: Gửi transaction ID + code
-    R->>D: Tra verifier theo principal
-    R->>R: Kiểm tra expiry, purpose, attempts
+    U->>A: Choose to use recovery code
+    A->>R: Send transaction ID + code
+    R->>D: Look up verifier by principal
+    R->>R: Check expiry, purpose, attempts
     R->>D: Consume code atomically
-    D-->>R: Consume thành công
-    R->>R: Ghi recovery event
-    R-->>A: Recovery evidence hợp lệ
-    A-->>U: Yêu cầu đăng ký/xác minh authenticator mới
+    D-->>R: Consume succeeded
+    R->>R: Record recovery event
+    R-->>A: Valid recovery evidence
+    A-->>U: Require enrolling/verifying new authenticator
 ~~~
 
-Recovery code chỉ chứng minh người dùng có một bí mật dự phòng đã được cấp trước. Tùy policy, nó có thể cho phép bắt đầu factor replacement nhưng chưa chắc đủ để hoàn tất một hành động rủi ro cao. Không hiển thị code đã dùng, không gửi code qua email/chat hỗ trợ và không cho phép nhân viên helpdesk yêu cầu người dùng đọc mã.
+A recovery code only proves the user possesses a previously issued backup secret. Depending on policy, it may authorize starting factor replacement without necessarily being sufficient to complete a high-risk action. Never display already-used codes, never transmit codes over support email/chat, and never let helpdesk staff ask users to read codes aloud.
 
-## 9. Helpdesk và recovery có người phê duyệt
+## 9. Helpdesk and approver-backed recovery
 
-Khi người dùng mất mọi authenticator, có thể cần quy trình hỗ trợ. Đây là một ranh giới rủi ro cao vì attacker có thể giả danh nhân viên hoặc gây áp lực lên helpdesk.
+When a user loses every authenticator, support workflows may be required. This is a high-risk boundary because attackers can impersonate employees or pressure helpdesk staff.
 
-Một quy trình có kiểm soát nên:
+A controlled workflow should:
 
-1. Người dùng mở yêu cầu qua cổng hỗ trợ chính thức hoặc kênh đã xác minh.
-2. Helpdesk kiểm tra danh tính bằng các nguồn độc lập được tổ chức phê duyệt; không dựa chỉ vào email/điện thoại mà attacker có thể kiểm soát.
-3. Yêu cầu có mã tham chiếu, principal, tenant, lý do và phạm vi recovery; không chứa secret.
-4. Thao tác nhạy cảm cần phê duyệt độc lập/dual control nếu policy yêu cầu.
-5. Recovery token hoặc invitation có thời hạn ngắn, ràng buộc đúng tài khoản, purpose và một lần.
-6. Người dùng đăng ký authenticator mới và xác minh bằng chứng trước khi kích hoạt.
-7. Hệ thống thu hồi yếu tố đã mất, session/token liên quan theo policy và gửi thông báo qua kênh độc lập.
-8. Audit actor, approver, thời điểm và kết quả.
+1. User opens a request through an official support portal or verified channel.
+2. Helpdesk verifies identity via organization-approved independent sources; never rely solely on email/phone that an attacker might control.
+3. Request records a reference ID, principal, tenant, rationale, and recovery scope; never contains secrets.
+4. Sensitive operations require independent approval/dual control if mandated by policy.
+5. Recovery tokens or invitations are short-lived, bound to the exact account and purpose, and single-use.
+6. User enrolls a new authenticator and verifies evidence prior to activation.
+7. System revokes lost factors, related sessions/tokens per policy, and notifies via independent channels.
+8. Audit actor, approver, timestamp, and outcome.
 
-Helpdesk không được hỏi mật khẩu, OTP, recovery code hoặc private key. Không chấp nhận yêu cầu thay số điện thoại/email khôi phục chỉ dựa trên cuộc gọi đến. Nếu không đủ bằng chứng, cần từ chối hoặc chuyển sang quy trình xác minh cao hơn.
+Helpdesk must never ask for passwords, OTPs, recovery codes, or private keys. Never accept requests to change recovery phone/email based solely on an incoming phone call. If evidence is insufficient, deny or escalate to higher-assurance verification.
 
-## 10. Thời gian chờ, thông báo và quyền phản đối
+## 10. Waiting periods, notifications, and dispute rights
 
-Với thay đổi có rủi ro cao, hệ thống có thể áp dụng thời gian chờ trước khi authenticator mới được dùng cho thao tác nhạy cảm. Thời gian chờ giúp chủ tài khoản phát hiện thay đổi không do mình yêu cầu:
+For high-risk changes, systems may enforce a waiting period before a new authenticator can be used for sensitive operations. Waiting periods give account owners time to detect unauthorized changes:
 
-- Gửi thông báo qua kênh đã đăng ký trước, không chỉ kênh vừa được thay đổi.
-- Hiển thị thiết bị, thời gian và loại yếu tố được thêm/xóa ở mức không lộ bí mật.
-- Cung cấp nút báo cáo/khóa recovery nếu người dùng không thực hiện yêu cầu.
-- Có thời gian chờ hoặc hạn chế giao dịch nhạy cảm sau recovery theo risk policy.
-- Không gửi recovery code, QR, secret hoặc token trong thông báo.
+- Send notifications via previously registered channels, not only the channel just modified.
+- Display device, timestamp, and factor type added/removed without leaking secrets.
+- Provide a button to report/lock recovery if the user did not initiate the request.
+- Enforce waiting periods or restrict sensitive transactions post-recovery per risk policy.
+- Never send recovery codes, QRs, secrets, or tokens in notifications.
 
-Thời gian chờ không thay thế xác minh danh tính. Nó là biện pháp giảm thiệt hại và tạo cơ hội phát hiện, cần cân nhắc trải nghiệm và tình huống khẩn cấp.
+Waiting periods do not replace identity verification. They serve as damage-containment and detection controls, balanced against UX and urgent scenarios.
 
-## 11. Session, token và credential sau recovery
+## 11. Sessions, tokens, and credentials post-recovery
 
-Recovery có thể cho thấy credential hoặc session cũ đã bị mất kiểm soát. Hệ thống phải quyết định những trạng thái nào cần thu hồi:
+Recovery can indicate that old credentials or sessions are no longer under control. The system must decide which states require revocation:
 
-| Tài sản | Hành động có thể cần |
+| Asset | Potential action needed |
 | --- | --- |
-| Authenticator bị mất | Đánh dấu revoked; không chấp nhận assertion/OTP mới từ credential đó. |
-| Recovery code đã dùng | Consume một lần; không thể sử dụng lại. |
-| Session đang hoạt động | Thu hồi session nghi bị chiếm hoặc tất cả session theo incident policy. |
-| Refresh token family | Thu hồi khi có khả năng token bị lộ hoặc được tạo từ session bị chiếm. |
-| Access token | Dùng TTL ngắn, introspection/denylist hoặc cơ chế revocation nếu cần chặn sớm. |
-| Recovery transaction | Hoàn tất, hủy hoặc hết hạn; không tái sử dụng challenge. |
-| Credential mới | Chỉ active sau khi xác minh; ghi nhận thời điểm và nguồn recovery. |
+| Lost authenticator | Mark revoked; reject any new assertions/OTPs from that credential. |
+| Used recovery code | Consume once; cannot be reused. |
+| Active sessions | Revoke suspected hijacked sessions or all sessions per incident policy. |
+| Refresh token family | Revoke when tokens may be exposed or minted from a compromised session. |
+| Access tokens | Rely on short TTLs, introspection/denylist, or revocation mechanisms if early cutoff is needed. |
+| Recovery transaction | Complete, cancel, or expire; never reuse challenge. |
+| New credential | Active only after verification; record timestamp and recovery source. |
 
-Thu hồi một passkey hoặc TOTP secret không tự động vô hiệu hóa mọi session/token đã được phát hành trước đó. Phải có quan hệ chính sách rõ giữa credential, authentication event, session và token.
+Revoking a passkey or TOTP secret does not automatically invalidate all previously issued sessions/tokens. Explicit policy links are required between credentials, authentication events, sessions, and tokens.
 
-Sau recovery, ứng dụng có thể yêu cầu đăng xuất các phiên cũ và tạo session mới. Nếu giữ lại một số phiên để tránh gián đoạn, cần xác định rõ lý do, giới hạn và cách kiểm tra rủi ro.
+Post-recovery, the application may force logout of old sessions and establish a new session. If preserving certain sessions to avoid disruption, clearly define rationale, limits, and risk checks.
 
-## 12. Ngăn hạ cấp assurance trong recovery
+## 12. Preventing assurance downgrade during recovery
 
-Một hệ thống có thể quảng bá passkey chống phishing nhưng lại cho phép người dùng chuyển sang email OTP hoặc câu hỏi bảo mật khi passkey thất bại. Attacker sẽ nhắm vào nhánh recovery yếu nhất.
+A system might advertise phishing-resistant passkeys yet let users switch to email OTP or security questions when a passkey fails. Attackers will target the weakest recovery branch.
 
-Các nguyên tắc:
+Principles:
 
-- Xác định assurance floor cho từng nhóm hành động và tài khoản.
-- Không tự động hạ từ passkey/WebAuthn sang SMS/email chỉ vì authenticator lỗi.
-- Recovery phải có bằng chứng độc lập đủ mạnh hoặc quy trình phê duyệt tương đương.
-- Nếu recovery chỉ cho phép khôi phục yếu tố, yêu cầu đăng ký lại và step-up trước khi hành động ban đầu được thực hiện.
-- Thay đổi phương thức recovery cần step-up và thông báo.
-- Không để support override assurance mà không có dual control, lý do và audit.
+- Define an assurance floor for each action category and account tier.
+- Never auto-downgrade from passkey/WebAuthn to SMS/email solely because an authenticator failed.
+- Recovery must carry sufficiently strong independent evidence or equivalent approval workflows.
+- If recovery only permits restoring factors, require re-enrollment and step-up before executing the original action.
+- Modifying recovery methods requires step-up and notification.
+- Never allow support to override assurance without dual control, rationale, and auditing.
 
-Nếu không có recovery method đủ tin cậy, lựa chọn an toàn có thể là trì hoãn thao tác nhạy cảm và yêu cầu xác minh danh tính qua quy trình chính thức. Availability không nên được duy trì bằng cách âm thầm bỏ kiểm soát cốt lõi.
+If no trustworthy recovery method exists, the safe choice may be deferring the sensitive operation and requiring identity verification through an official process. Availability must never be maintained by silently dropping core controls.
 
-## 13. Các tấn công nhắm vào step-up recovery
+## 13. Attacks targeting step-up recovery
 
-| Rủi ro | Kịch bản | Biện pháp |
+| Risk | Scenario | Control |
 | --- | --- | --- |
-| **Recovery phishing** | Attacker gửi trang giả yêu cầu recovery code hoặc OTP. | Dùng domain/kênh chính thức, không yêu cầu đọc mã qua hỗ trợ, thông báo giao dịch. |
-| **Helpdesk social engineering** | Attacker giả danh nhân viên để yêu cầu reset MFA. | Xác minh độc lập, dual control, audit và đào tạo hỗ trợ. |
-| **SIM swap** | Attacker chiếm số điện thoại rồi dùng SMS recovery. | Không dùng SMS làm recovery duy nhất cho tài khoản assurance cao. |
-| **Email account takeover** | Attacker chiếm hộp thư và đặt lại yếu tố. | Kênh độc lập, recovery assurance và không tin email mới vừa thay. |
-| **Recovery code replay** | Mã đã dùng được gửi lại hoặc hai request cùng tiêu thụ. | One-time use, atomic consume và transaction binding. |
-| **Transaction substitution** | Recovery hoàn tất nhưng action/resource chờ bị thay đổi. | Gắn recovery với transaction/action; xác nhận lại nội dung trước commit. |
-| **Session hijack** | Attacker dùng session yếu để bắt đầu recovery. | Step-up hiện có, risk checks, session binding và notification. |
-| **Factor downgrade** | Chuyển sang phương thức yếu hơn để vượt policy. | Assurance floor và phê duyệt thay đổi. |
-| **Recovery token theft** | Token hỗ trợ hết hạn dài hoặc dùng nhiều lần. | TTL ngắn, purpose/account binding, one-time use và không đưa vào URL/log. |
-| **Race condition** | Hai yêu cầu recovery đồng thời kích hoạt hai authenticator. | State transition nguyên tử, unique constraints và idempotency. |
-| **Insider abuse** | Nhân viên hỗ trợ tự ý thêm yếu tố hoặc bỏ kiểm soát. | Least privilege, dual control, immutable audit và cảnh báo. |
-| **Notification suppression** | Attacker đổi kênh thông báo trước rồi recovery. | Thông báo qua kênh cũ/độc lập và trì hoãn thay đổi nhạy cảm. |
+| **Recovery phishing** | Attacker sends spoofed page asking for recovery code or OTP. | Use official domains/channels, never ask for codes via support, send transaction notifications. |
+| **Helpdesk social engineering** | Attacker impersonates employee requesting MFA reset. | Independent verification, dual control, auditing, and support training. |
+| **SIM swap** | Attacker hijacks phone number and uses SMS recovery. | Do not use SMS as sole recovery for high-assurance accounts. |
+| **Email account takeover** | Attacker compromises mailbox and resets factors. | Independent channels, recovery assurance, and distrusting newly altered emails. |
+| **Recovery code replay** | Used code resubmitted or two requests consume concurrently. | Single-use, atomic consume, and transaction binding. |
+| **Transaction substitution** | Recovery finishes yet pending action/resource is swapped. | Bind recovery to transaction/action; re-confirm contents prior to commit. |
+| **Session hijack** | Attacker uses weak session to initiate recovery. | Existing step-up, risk checks, session binding, and notification. |
+| **Factor downgrade** | Switching to weaker method to bypass policy. | Assurance floor and change approvals. |
+| **Recovery token theft** | Support token is long-lived or multi-use. | Short TTL, purpose/account binding, single-use, and omit from URLs/logs. |
+| **Race condition** | Two concurrent recovery requests activate two authenticators. | Atomic state transitions, unique constraints, and idempotency. |
+| **Insider abuse** | Support agent arbitrarily adds factor or bypasses controls. | Least privilege, dual control, immutable audits, and alerts. |
+| **Notification suppression** | Attacker alters notification channel first, then recovers. | Notify via old/independent channel and delay sensitive changes. |
 
-## 14. Mã giả: recovery có ràng buộc và không bỏ qua step-up
+## 14. Pseudocode: bound recovery without bypassing step-up
 
-Mã giả sau mô tả logic khái niệm, không thay thế triển khai mật mã hoặc identity proofing đã được kiểm thử:
+The following pseudocode describes conceptual logic and does not replace vetted cryptographic or identity proofing implementations:
 
 ~~~text
 beginStepUpRecovery(session, pendingActionId):
@@ -287,119 +287,119 @@ resumeSensitiveAction(txId, newAuthenticationContext):
     return success()
 ~~~
 
-Trong triển khai thật:
+In real implementations:
 
-- Recovery evidence phải được xác minh bằng verifier chuyên dụng; không tin cờ client gửi.
-- atomicallyConsumeRecoveryEvidence phải chống hai request đồng thời dùng cùng mã.
-- Transaction phải ràng buộc principal, tenant, session, action, resource, purpose và expiry.
-- Không phát hành context assurance cao chỉ vì recovery code hợp lệ; cần xác minh authenticator mới hoặc policy recovery tương ứng.
-- Action phải được kiểm tra lại nội dung, trạng thái và quyền ngay trước commit.
-- Lỗi dependency không được chuyển trạng thái recovery thành verified hoặc action thành completed.
+- Recovery evidence must be verified by a dedicated verifier; never trust client-submitted flags.
+- `atomicallyConsumeRecoveryEvidence` must prevent two concurrent requests from using the same code.
+- Transactions must bind principal, tenant, session, action, resource, purpose, and expiry.
+- Do not issue high-assurance context solely because a recovery code was valid; require verifying a new authenticator or matching recovery policy.
+- Action contents, state, and permissions must be re-checked right before commit.
+- Dependency errors must never transition recovery state to verified or action state to completed.
 
-## 15. Tình huống thực tế: mất passkey trước giao dịch nhạy cảm
+## 15. Real-world scenario: losing a passkey before a sensitive transaction
 
-Một nhân viên đã đăng nhập ứng dụng tài chính bằng passkey buổi sáng. Buổi chiều họ yêu cầu thay đổi tài khoản nhận lương; policy yêu cầu passkey hoặc phương thức chống phishing tương đương trong vòng vài phút. Nhân viên làm mất điện thoại có passkey.
+An employee logged into a finance app with a passkey in the morning. In the afternoon, they request to change their payroll deposit account; policy requires a passkey or equivalent phishing-resistant method within the last few minutes. The employee lost the phone holding their passkey.
 
-### Đánh giá
+### Assessment
 
-| Kiểm tra | Trạng thái | Quyết định |
+| Check | Status | Decision |
 | --- | --- | --- |
-| RP session | Active | Có thể tiếp tục quy trình recovery, chưa đủ cho giao dịch. |
-| Authentication context cũ | Passkey nhưng đã quá thời hạn | Không đạt freshness. |
-| Passkey chính | Không còn kiểm soát được | Đánh dấu cần thu hồi sau xác minh. |
-| Passkey dự phòng | Đã đăng ký trên khóa bảo mật riêng | Có thể dùng để xác thực recovery/step-up. |
-| Recovery code | Có, chưa sử dụng | Dự phòng nếu khóa bảo mật không khả dụng theo policy. |
-| Hành động đổi tài khoản | Đang pending | Không thực hiện trước step-up mới. |
+| RP session | Active | Can continue recovery workflow, insufficient for transaction. |
+| Old authentication context | Passkey but expired freshness | Fails freshness. |
+| Primary passkey | No longer controlled | Mark for revocation upon verification. |
+| Backup passkey | Enrolled on a separate security key | Can be used for recovery/step-up authentication. |
+| Recovery code | Present, unused | Fallback if security key unavailable per policy. |
+| Account change action | Pending | Do not execute prior to new step-up. |
 
-### Luồng xử lý
+### Workflow
 
-1. Ứng dụng giữ yêu cầu đổi tài khoản ở trạng thái pending, gắn với principal và dữ liệu đã nhập.
-2. Người dùng chọn passkey/khóa bảo mật dự phòng đã đăng ký.
-3. Server tạo challenge mới và xác minh origin, RP ID, chữ ký và credential status.
-4. Nếu đạt policy, hệ thống ghi authentication event mới; thu hồi passkey trên điện thoại bị mất theo xác nhận.
-5. Ứng dụng xoay session ID, cập nhật context đã xác minh và yêu cầu xác nhận lại thông tin nhận lương.
-6. Authorization policy được kiểm tra lại trước khi commit.
-7. Hệ thống thông báo về yếu tố bị thu hồi và yếu tố dự phòng đã sử dụng.
+1. Application keeps the account change request in pending status, bound to principal and submitted data.
+2. User chooses the registered backup passkey/security key.
+3. Server creates a new challenge and verifies origin, RP ID, signature, and credential status.
+4. If policy passes, system records a new authentication event; revokes the passkey on the lost phone upon confirmation.
+5. Application rotates session ID, updates verified context, and requires re-confirming payroll details.
+6. Authorization policy is re-checked prior to commit.
+7. System sends notifications about the revoked factor and the backup factor used.
 
-Nếu không còn yếu tố dự phòng, nhân viên phải đi theo helpdesk recovery. Hệ thống có thể áp dụng thời gian chờ và hạn chế giao dịch nhạy cảm cho đến khi đăng ký passkey mới và đạt assurance policy. Việc này có thể gây chậm nhưng tránh biến mất thiết bị thành cơ hội cho attacker.
+If no backup factor remains, the employee must go through helpdesk recovery. The system may enforce a waiting period and restrict sensitive transactions until a new passkey is enrolled and satisfies assurance policy. This introduces delay, yet prevents device loss from becoming an attacker opportunity.
 
-## 16. Kiểm thử step-up recovery
+## 16. Testing step-up recovery
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected result |
 | --- | --- |
-| Người dùng có authenticator dự phòng active | Có thể xác minh và tiếp tục step-up theo policy. |
-| Recovery code đúng, chưa dùng, còn hạn | Consume một lần; bắt đầu factor replacement hoặc recovery action được phép. |
-| Recovery code đã dùng hoặc hết hạn | Từ chối; không thay đổi credential/session. |
-| Hai request dùng cùng recovery code đồng thời | Chỉ một request consume thành công. |
-| Client đổi principal/tenant/action ID | Server từ chối do transaction binding không khớp. |
-| Recovery transaction hết hạn | Từ chối và yêu cầu bắt đầu lại. |
-| Session bị thu hồi trong khi recovery đang chạy | Không hoàn tất recovery qua session cũ; yêu cầu xác minh lại theo policy. |
-| Helpdesk không đủ bằng chứng hoặc thiếu approver | Không cấp recovery token/không kích hoạt yếu tố. |
-| Recovery token bị replay | Từ chối; token đã consume hoặc hết hạn. |
-| Passkey mới chưa hoàn tất registration | Không đánh dấu active và không đạt step-up. |
-| Recovery hoàn tất nhưng action đã thay đổi | Yêu cầu xác nhận/giao dịch mới; không thực hiện action khác. |
-| Tài khoản bị khóa trong quá trình recovery | Hủy hoặc đình chỉ transaction theo policy. |
-| Notification service lỗi | Không làm yếu kiểm soát; retry/ghi nhận theo policy và không báo hoàn tất nếu notification là điều kiện bắt buộc. |
-| Credential cũ bị mất đã revoke | Assertion/OTP từ credential cũ bị từ chối. |
-| Session/token cũ còn tồn tại sau recovery | Thu hồi hoặc giới hạn theo chính sách đã định; không giả định tự hết hiệu lực. |
+| User has an active backup authenticator | Can verify and proceed with step-up per policy. |
+| Valid, unused, unexpired recovery code | Consumed once; starts allowed factor replacement or recovery action. |
+| Used or expired recovery code | Reject; make no credential/session changes. |
+| Two requests use same recovery code concurrently | Only one request consumes successfully. |
+| Client swaps principal/tenant/action ID | Server rejects due to transaction binding mismatch. |
+| Expired recovery transaction | Reject and require starting over. |
+| Session revoked while recovery is running | Do not complete recovery via old session; require re-verification per policy. |
+| Helpdesk lacks sufficient evidence or missing approver | Do not issue recovery token/activate factor. |
+| Recovery token replayed | Reject; token already consumed or expired. |
+| New passkey registration incomplete | Do not mark active and fail step-up. |
+| Recovery completed yet action changed | Require new confirmation/transaction; do not execute different action. |
+| Account locked mid-recovery | Cancel or suspend transaction per policy. |
+| Notification service error | Do not weaken controls; retry/log per policy and do not report complete if notification is mandatory. |
+| Lost old credential revoked | Assertions/OTPs from old credential rejected. |
+| Old sessions/tokens remain active post-recovery | Revoke or restrict per defined policy; never assume automatic invalidation. |
 
-### Kiểm thử vận hành
+### Operational checks
 
-- Kiểm tra thông báo tới kênh đã xác minh trước recovery.
-- Kiểm tra dual control và audit của helpdesk.
-- Kiểm tra không log recovery code, OTP, token, QR hoặc private key.
-- Đo thời gian xử lý recovery, tỷ lệ thất bại và trường hợp nghi gian lận.
-- Kiểm tra người dùng có thể hủy yêu cầu và biết cách liên hệ hỗ trợ chính thức.
-- Kiểm tra policy không cho fallback yếu hơn assurance floor.
+- Verify notifications go to channels verified prior to recovery.
+- Verify helpdesk dual control and auditing.
+- Verify logs do not record recovery codes, OTPs, tokens, QRs, or private keys.
+- Measure recovery completion time, failure rates, and suspected fraud cases.
+- Verify users can cancel requests and know how to contact official support.
+- Verify policy disallows fallbacks weaker than the assurance floor.
 
-## 17. Checklist thiết kế step-up recovery
+## 17. Step-up recovery design checklist
 
-- [ ] Phân biệt step-up, reauthentication, factor replacement và account recovery.
-- [ ] Giữ nguyên hành động nhạy cảm ở trạng thái pending; recovery không tự thực thi hành động.
-- [ ] Ràng buộc transaction với principal, tenant, session, purpose, action/resource và expiry.
-- [ ] Xác định assurance floor và phương thức recovery được phép cho từng nhóm hành động.
-- [ ] Ưu tiên authenticator dự phòng đã đăng ký và còn active.
-- [ ] Recovery code có entropy cao, one-time use, verifier được bảo vệ và consume nguyên tử.
-- [ ] Helpdesk dùng xác minh độc lập, dual control và least privilege theo rủi ro.
-- [ ] Recovery token ngắn hạn, purpose-bound, account-bound và không dùng trong URL/log.
-- [ ] Có thông báo qua kênh đã xác minh trước đó và quyền phản đối thay đổi.
-- [ ] Thu hồi authenticator bị mất và session/token liên quan theo policy.
-- [ ] Yếu tố mới chỉ active sau khi xác minh registration; không dùng pending factor để step-up.
-- [ ] Sau recovery, tạo authentication context mới và kiểm tra lại freshness/assurance.
-- [ ] Kiểm tra lại authorization và dữ liệu action ngay trước commit.
-- [ ] Không fallback âm thầm xuống SMS/email hoặc mật khẩu khi policy yêu cầu phương thức mạnh.
-- [ ] Kiểm thử replay, CSRF, IDOR, race condition, social engineering và lỗi dịch vụ.
+- [ ] Distinguish step-up, reauthentication, factor replacement, and account recovery.
+- [ ] Keep sensitive actions in pending status; recovery does not auto-execute actions.
+- [ ] Bind transactions to principal, tenant, session, purpose, action/resource, and expiry.
+- [ ] Define assurance floor and allowed recovery methods per action category.
+- [ ] Prioritize enrolled, active backup authenticators.
+- [ ] Enforce high-entropy recovery codes, single-use, protected verifiers, and atomic consumption.
+- [ ] Helpdesk uses independent verification, dual control, and least privilege by risk.
+- [ ] Recovery tokens are short-lived, purpose-bound, account-bound, and omitted from URLs/logs.
+- [ ] Notifications sent to previously verified channels with dispute capability.
+- [ ] Revoke lost authenticators and related sessions/tokens per policy.
+- [ ] New factors activate only after registration verification; never use pending factors for step-up.
+- [ ] Post-recovery, generate new authentication context and re-evaluate freshness/assurance.
+- [ ] Re-check authorization and action data right before commit.
+- [ ] Never silently fall back to SMS/email or password when policy mandates strong methods.
+- [ ] Test replay, CSRF, IDOR, race conditions, social engineering, and service failures.
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-check questions
 
-**Câu 1.** Vì sao step-up recovery không được tự động cho phép hành động đang chờ?
+**Question 1.** Why must step-up recovery not automatically permit the pending action?
 
-**Gợi ý:** Recovery khôi phục khả năng xác thực; hành động vẫn cần authentication context đạt policy và authorization được kiểm tra lại.
+**Hint:** Recovery restores the ability to authenticate; the action still requires an authentication context meeting policy and re-verified authorization.
 
-**Câu 2.** Recovery code hợp lệ có luôn tương đương passkey chống phishing không?
+**Question 2.** Is a valid recovery code always equivalent to a phishing-resistant passkey?
 
-**Gợi ý:** Không. Recovery code là bearer secret dự phòng; policy phải xác định nó cho phép khôi phục yếu tố hay đạt assurance nào.
+**Hint:** No. A recovery code is a backup bearer secret; policy must define whether it permits factor recovery or what assurance it achieves.
 
-**Câu 3.** Vì sao helpdesk không nên chỉ dựa vào email hoặc số điện thoại người gọi cung cấp?
+**Question 3.** Why should helpdesk not rely solely on an email or phone number supplied by the caller?
 
-**Gợi ý:** Kênh có thể đã bị chiếm hoặc thay đổi; cần nguồn xác minh độc lập, phê duyệt và audit.
+**Hint:** Channels could be compromised or modified; independent verification sources, approvals, and auditing are required.
 
-**Câu 4.** Vì sao phải thông báo qua kênh đã xác minh trước recovery?
+**Question 4.** Why notify via channels verified prior to recovery?
 
-**Gợi ý:** Nếu attacker vừa thay kênh liên hệ, thông báo tới kênh mới sẽ không giúp chủ tài khoản phát hiện hành vi trái phép.
+**Hint:** If an attacker just changed contact channels, notifying the new channel would not alert the account owner to unauthorized activity.
 
-**Câu 5.** Khi mất passkey, có nên chuyển tự động sang SMS OTP?
+**Question 5.** When a passkey is lost, should systems automatically switch to SMS OTP?
 
-**Gợi ý:** Không nếu SMS không đáp ứng assurance floor. Cần yếu tố dự phòng hoặc recovery flow được phê duyệt.
+**Hint:** Not if SMS fails the assurance floor. A backup factor or approved recovery workflow is required.
 
-**Câu 6.** Vì sao recovery transaction cần gắn với action/resource?
+**Question 6.** Why must recovery transactions bind to action/resource?
 
-**Gợi ý:** Ngăn transaction substitution, nơi recovery cho một hành động lại bị dùng để thực hiện hành động khác.
+**Hint:** Prevents transaction substitution, where recovery for one action is abused to carry out a different action.
 
-**Câu 7.** Thu hồi passkey bị mất có tự động vô hiệu hóa mọi session đã tạo trước đó không?
+**Question 7.** Does revoking a lost passkey automatically invalidate all previously created sessions?
 
-**Gợi ý:** Không. Credential, session và token có vòng đời riêng; cần policy thu hồi liên kết và kiểm tra ở verifier.
+**Hint:** No. Credentials, sessions, and tokens have independent lifecycles; linked revocation policies and verifier checks are needed.
 
-## 19. Ghi nhớ
+## 19. Takeaways
 
-**Step-up recovery khôi phục khả năng đạt mức xác thực cần thiết khi authenticator không khả dụng, nhưng không phải đường tắt bỏ qua step-up.** Hệ thống cần giữ hành động nhạy cảm ở trạng thái pending, ràng buộc recovery với đúng principal/session/action, dùng yếu tố dự phòng hoặc recovery evidence đủ tin cậy, chống replay và social engineering, rồi đăng ký/xác minh authenticator mới. Sau recovery, ứng dụng phải nhận authentication context mới, đánh giá freshness/assurance và kiểm tra lại authorization trước khi thực hiện hành động. Recovery an toàn còn bao gồm thu hồi credential bị mất, quản lý session/token liên quan, thông báo qua kênh độc lập và audit đầy đủ.
+**Step-up recovery restores the ability to reach required authentication levels when an authenticator is unavailable, yet it is never a shortcut bypassing step-up.** Systems must keep sensitive actions pending, bind recovery to the exact principal/session/action, rely on trustworthy backup factors or recovery evidence, defend against replay and social engineering, and enroll/verify new authenticators. Post-recovery, the application must receive a new authentication context, evaluate freshness/assurance, and re-check authorization prior to executing the action. Secure recovery also encompasses revoking lost credentials, managing related sessions/tokens, notifying via independent channels, and comprehensive auditing.

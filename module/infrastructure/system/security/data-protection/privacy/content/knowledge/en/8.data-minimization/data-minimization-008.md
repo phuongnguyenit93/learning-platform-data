@@ -1,30 +1,30 @@
-# Tối thiểu hóa dữ liệu trong response
+# Data Minimization in Responses
 
-> **Chương:** Tối thiểu hóa dữ liệu  
-> **Phạm vi:** Thiết kế response của API, ứng dụng Java và các tích hợp sao cho chỉ tiết lộ dữ liệu cá nhân cần thiết cho mục đích, người nhận và ngữ cảnh cụ thể. Kết hợp Privacy by Design, giới hạn mục đích, thông báo minh bạch, quản lý chia sẻ, thời hạn lưu giữ, xóa dữ liệu, quyền của chủ thể và đánh giá tác động quyền riêng tư.
+> **Chapter:** Data Minimization  
+> **Scope:** Designing API responses, Java applications, and integrations so that they disclose only personal data necessary for the specific purpose, recipient, and context. Combines Privacy by Design, purpose limitation, transparent notice, sharing controls, retention limits, deletion, data subject rights, and privacy impact assessments.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích tại sao **trả quá nhiều trường dữ liệu trong response** là rủi ro quyền riêng tư ngay cả khi kết nối HTTPS và người gọi đã đăng nhập.
-2. Xác định tập trường tối thiểu theo **mục đích sử dụng, vai trò, quyền theo đối tượng, giai đoạn nghiệp vụ và độ nhạy cảm**.
-3. Dùng **DTO, projection, allowlist và kiểm soát phân quyền phía máy chủ** để giới hạn dữ liệu trả về trong Java/Spring Boot.
-4. Nhận biết các vị trí dữ liệu bị tiết lộ ngoài JSON body như header, đường dẫn, thông báo lỗi, trường lồng nhau, log, tracing, cache hoặc phản hồi từ bên thứ ba.
-5. Thiết kế kiểm thử đảm bảo response không vô tình xuất trường cá nhân khi entity hay schema thay đổi.
-6. Liên hệ tối thiểu hóa response với giới hạn mục đích, bảo vệ quyền của chủ thể dữ liệu, quản lý chia sẻ và PIA/DPIA.
+1. Explain why **returning too many fields in a response** is a privacy risk even over HTTPS and for authenticated callers.
+2. Determine the minimal field set by **usage purpose, role, object-level permissions, business stage, and sensitivity**.
+3. Use **DTOs, projections, allowlists, and server-side authorization controls** to limit returned data in Java/Spring Boot.
+4. Recognize places data leaks outside JSON bodies, such as headers, URLs, error messages, nested fields, logs, tracing, caches, or third-party responses.
+5. Design tests ensuring responses do not accidentally expose personal fields when entities or schemas evolve.
+6. Connect response minimization with purpose limitation, protecting data subject rights, sharing management, and PIA/DPIA.
 
-## 1. Response chỉ nên chứa dữ liệu người nhận thực sự cần
+## 1. Responses Should Contain Only Data the Recipient Genuinely Needs
 
-Giả sử một ứng dụng mua sắm có endpoint `GET /api/orders/{id}` để khách hàng xem trạng thái đơn hàng. Trong cơ sở dữ liệu, một bản ghi `Order` có thể chứa tên đầy đủ, địa chỉ giao hàng, số điện thoại, email, định danh tài khoản, trạng thái thanh toán, ghi chú nội bộ, thông tin rủi ro và lịch sử chăm sóc khách hàng.
+Suppose a shopping app has an endpoint `GET /api/orders/{id}` for customers to check order status. In the database, an `Order` record might hold full name, delivery address, phone number, email, account ID, payment status, internal notes, risk info, and customer support history.
 
-Nếu màn hình chỉ hiển thị **mã đơn, trạng thái và tổng tiền**, response trả đủ các trường kể trên là quá mức. Việc người gọi có quyền xem **đơn hàng của mình** không có nghĩa mọi thuộc tính của đơn hàng đều cần đưa về trình duyệt.
+If the screen displays only **order ID, status, and total amount**, returning all the fields above in the response is excessive. Having permission to view **one's own order** does not mean every order attribute must be sent to the browser.
 
-**Response minimization** là việc lựa chọn và giới hạn dữ liệu mà một giao diện/API trả cho người nhận theo đúng nhu cầu đã xác định. Đây là một ứng dụng cụ thể của nguyên tắc **tối thiểu hóa dữ liệu**: không thu thập, truy xuất, truyền, công bố hoặc lưu thừa dữ liệu cá nhân khi có thể hoàn thành mục đích bằng ít dữ liệu hơn.
+**Response minimization** means selecting and restricting the data an interface/API returns to a recipient strictly to the defined need. It is a concrete application of the **data minimization** principle: do not collect, retrieve, transmit, disclose, or store excess personal data when the purpose can be achieved with less.
 
-### 1.1. So sánh hai response
+### 1.1. Comparing Two Responses
 
-**Phản ví dụ — trả nguyên entity:**
+**Anti-example — returning the entire entity:**
 
 ```json
 {
@@ -35,13 +35,13 @@ Nếu màn hình chỉ hiển thị **mã đơn, trạng thái và tổng tiền
   "customerId": "22222222-2222-4222-8222-222222222222",
   "customerEmail": "customer@example.test",
   "customerPhone": "+84xxxxxxxxx",
-  "deliveryAddress": "Địa chỉ chi tiết của khách hàng",
+  "deliveryAddress": "Customer detailed address",
   "internalRiskScore": 0.74,
-  "supportNotes": "Ghi chú chỉ dành cho nhân viên"
+  "supportNotes": "Staff-only internal notes"
 }
 ```
 
-**Response phù hợp với màn hình theo dõi đơn cơ bản:**
+**Response suited to a basic order-tracking screen:**
 
 ```json
 {
@@ -52,99 +52,99 @@ Nếu màn hình chỉ hiển thị **mã đơn, trạng thái và tổng tiền
 }
 ```
 
-Trong ví dụ thứ hai, dữ liệu trả về vừa đủ cho mục đích đang xét. Mã đơn hàng vẫn có thể là dữ liệu cá nhân nếu liên kết được với khách hàng, nên vẫn cần kiểm tra người gọi có quyền xem đơn và có chính sách truy cập phù hợp.
+In the second example, the returned data is just enough for the purpose at hand. Order ID can still be personal data if linkable to the customer, so you must still verify the caller is authorized to view the order and enforce suitable access policies.
 
-**Không có một response tối thiểu duy nhất cho mọi trường hợp.** Khi khách mở màn hình chỉnh sửa địa chỉ giao hàng, một số trường địa chỉ có thể trở nên cần thiết; khi nhân viên giao nhận thực hiện giao hàng, họ có thể cần một phạm vi khác. Quyết định phải dựa trên **mục đích và bối cảnh**, không chỉ tên bảng dữ liệu.
+**There is no single minimal response for all situations.** When a customer opens an address-editing screen, certain address fields become necessary; when a courier executes delivery, they may need a different scope. Decisions must rest on **purpose and context**, not merely database table names.
 
-## 2. Tối thiểu hóa response khác với phân quyền và che dữ liệu
+## 2. How Response Minimization Differs from Authorization and Masking
 
-| Khái niệm | Câu hỏi giải quyết | Ví dụ |
-| --- | --- | --- |
-| **Authentication (xác thực)** | Người gửi yêu cầu là ai? | Kiểm tra phiên đăng nhập hợp lệ |
-| **Authorization (phân quyền)** | Người đó có được truy cập tài nguyên và thuộc tính tương ứng không? | Chỉ khách sở hữu đơn mới được xem dữ liệu đơn |
-| **Response minimization** | Với thao tác cụ thể, cần trả **những trường nào**? | Màn hình danh sách chỉ cần mã, trạng thái, số tiền |
-| **Masking/redaction** | Có cần che một phần trường được phép hiển thị không? | Hiển thị `***1234` thay cho số điện thoại đầy đủ |
-| **Pseudonymization (bí danh hóa)** | Có thể giảm thông tin nhận diện trực tiếp bằng cách thay định danh không? | Dùng mã tham chiếu thay email trong một luồng |
-| **Purpose limitation (giới hạn mục đích)** | Dữ liệu được sử dụng và tiết lộ vì mục đích nào? | Email giao dịch không tự động được trả cho API phân tích tiếp thị |
+| Concept | Question Addressed | Example |
+|---|---|---|
+| **Authentication** | Who is sending the request? | Verify valid login session |
+| **Authorization** | Is that person permitted to access the corresponding resource and attributes? | Only the customer owning the order may view order data |
+| **Response minimization** | For a specific operation, **which fields** need to be returned? | List screen needs only ID, status, amount |
+| **Masking / redaction** | Should a displayed field be partially hidden? | Display `***1234` instead of full phone number |
+| **Pseudonymization** | Can direct identifiers be reduced by substituting IDs? | Use a reference code instead of email in a workflow |
+| **Purpose limitation** | For what purpose is data used and disclosed? | Transactional email is not automatically returned to marketing analytics APIs |
 
-Các biện pháp bổ sung cho nhau. **Chỉ ẩn một trường bằng dấu sao không đồng nghĩa đã tối thiểu hóa** nếu response vẫn chứa nhiều thuộc tính không cần thiết. Cũng không được lấy phương án “mã hóa JSON trên đường truyền” để biện minh việc trả quá nhiều thông tin: HTTPS bảo vệ kênh truyền, nhưng dữ liệu vẫn đến client, trình duyệt, plugin, SDK hoặc người dùng API.
+Controls complement each other. **Hiding a field with asterisks alone does not equal minimization** if the response still carries unneeded attributes. Likewise, never use "JSON encrypted in transit" to excuse returning excessive info: HTTPS protects the transport channel, yet data still reaches clients, browsers, plugins, SDKs, or API consumers.
 
-### 2.1. Rủi ro khi trả thừa trường
+### 2.1. Risks of Returning Excess Fields
 
-- **Tiết lộ trực tiếp:** người nhận thấy email, số điện thoại, địa chỉ hoặc ghi chú mà chức năng không cần.
-- **Liên kết dữ liệu:** ID ổn định, vị trí, timestamp và trạng thái hành vi cho phép ghép với nguồn khác.
-- **Truyền tiếp ngoài dự kiến:** client đưa nguyên response vào analytics, log trình duyệt, crash report hoặc công cụ hỗ trợ.
-- **Tăng phạm vi sự cố:** nếu token hoặc tài khoản bị chiếm, API cung cấp nhiều dữ liệu hơn cần thiết.
-- **Lưu giữ không kiểm soát:** cache của trình duyệt, proxy, CDN và bản export có thể giữ dữ liệu mà lẽ ra không được gửi.
-- **Dùng lại sai mục đích:** một đội khác tận dụng trường “sẵn trong response” cho tính năng chưa được đánh giá.
+- **Direct disclosure:** recipients see emails, phone numbers, addresses, or notes the feature does not need.
+- **Data linkage:** persistent IDs, locations, timestamps, and behavioral states enable joining with other sources.
+- **Unintended onward transmission:** clients forward full responses to analytics, browser logs, crash reports, or support tools.
+- **Expanded blast radius:** if a token or account is compromised, the API yields more data than needed.
+- **Uncontrolled retention:** browser, proxy, CDN caches, and exports retain data that never needed to be sent.
+- **Out-of-purpose reuse:** another team leverages fields "already in the response" for an unassessed feature.
 
-Ngay cả khi người dùng được phép xem một số dữ liệu, việc tự động trả chúng trong mọi request có thể làm tăng rủi ro lộ dữ liệu không cần thiết.
+Even when a user is permitted to view certain data, returning it automatically in every request unnecessarily raises exposure risk.
 
-## 3. Lập ma trận trường dữ liệu theo màn hình và mục đích
+## 3. Building a Field Matrix by Screen and Purpose
 
-Trước khi viết DTO, hãy mô tả **người nhận, chức năng, trường cần và điều kiện cấp quyền**.
+Before writing DTOs, document **recipient, function, required fields, and authorization conditions**.
 
-Ví dụ với hệ thống đơn hàng:
+Example for an order system:
 
-| Trường | Danh sách đơn của khách | Chi tiết giao hàng của khách | Công việc giao hàng | Báo cáo số đơn |
-| --- | --- | --- | --- | --- |
-| `orderId` | Có | Có | Có, nếu cần đối chiếu | Không cần ID từng đơn nếu chỉ tổng hợp |
-| `status` | Có | Có | Có thể cần | Có thể tổng hợp theo trạng thái |
-| `totalAmount` | Có | Có | Chỉ khi nghiệp vụ giao nhận cần | Dùng tổng số tiền theo nhóm nếu phù hợp |
-| `currency` | Có | Có | Tùy chức năng | Có nếu báo cáo nhiều loại tiền |
-| `deliveryAddress` | Không | Có khi mục đích hiển thị yêu cầu | Có trong phạm vi đơn đang giao | Không |
-| `customerPhone` | Không | Chỉ khi có mục đích cần thiết | Có thể cần khi thực hiện giao nhận | Không |
-| `customerEmail` | Không | Không mặc định | Không mặc định | Không |
-| `customerId` | Không | Không mặc định | Không mặc định | Không nếu thống kê tổng hợp |
-| `internalRiskScore` | Không | Không | Không | Không nếu chỉ đếm đơn |
-| `supportNotes` | Không | Không | Không | Không |
+| Field | Customer Order List | Customer Delivery Details | Delivery Task | Order Count Report |
+|---|---|---|---|---|
+| `orderId` | Yes | Yes | Yes, if needed for reconciliation | No per-order ID if aggregate only |
+| `status` | Yes | Yes | May be needed | Can aggregate by status |
+| `totalAmount` | Yes | Yes | Only if delivery workflow requires it | Use group total if suitable |
+| `currency` | Yes | Yes | Depends on feature | Yes if reporting multiple currencies |
+| `deliveryAddress` | No | Yes when display purpose requires | Yes within scope of active assigned order | No |
+| `customerPhone` | No | Only with necessary purpose | May be needed while executing delivery | No |
+| `customerEmail` | No | Not by default | Not by default | No |
+| `customerId` | No | Not by default | Not by default | No if aggregate statistics |
+| `internalRiskScore` | No | No | No | No if merely counting orders |
+| `supportNotes` | No | No | No | No |
 
-Một số nội dung trong bảng là **giả định nghiệp vụ**, không phải quy định bắt buộc cho mọi ứng dụng. Các quyết định “có” cần được kiểm tra căn cứ xử lý, phân quyền và rủi ro riêng tư theo bối cảnh. Ví dụ, địa chỉ giao hàng chỉ nên cung cấp cho bên giao nhận **trong khoảng thời gian và phạm vi đơn được phân công**, không phải cho mọi nhân viên công ty vận chuyển.
+Parts of this table are **business assumptions**, not mandatory rules for every app. Any "Yes" decision must be checked against legal basis, authorization, and contextual privacy risk. For instance, delivery addresses should be provided to couriers **only during the window and scope of assigned orders**, not to every employee of the logistics company.
 
-### 3.1. Quy tắc “ba đúng”
+### 3.1. The "Three Rights" Rule
 
-Khi quyết định một trường xuất hiện trong response, phải đáp ứng đồng thời:
+When deciding whether a field appears in a response, satisfy all three simultaneously:
 
-1. **Đúng mục đích:** trường giúp thực hiện hành động/màn hình cụ thể đã xác định.
-2. **Đúng người nhận:** chủ thể/ứng dụng/dịch vụ nhận có quyền đối với đối tượng và thuộc tính.
-3. **Đúng thời điểm và độ chi tiết:** trả trường ở mức chính xác, thời gian và số lượng bản ghi cần thiết.
+1. **Right purpose:** the field enables the specific defined action/screen.
+2. **Right recipient:** the receiving subject/app/service holds authorization for both the object and attribute.
+3. **Right time and granularity:** return the field at only the required precision, timing, and record volume.
 
-Một màn hình chỉ cần hiển thị “đơn đang được giao” không cần các điểm GPS chi tiết của tài xế trong nhiều ngày. Nếu phải hiển thị vị trí thời gian thực, chỉ trả vị trí phục vụ đơn đang hoạt động với độ chính xác và thời hạn cần thiết.
+A screen needing only to display "order in transit" does not need the driver's detailed multi-day GPS trail. If real-time location must be shown, return only the active order's position at needed precision and duration.
 
-## 4. Mô hình nguy cơ: response có thể rò rỉ ở đâu?
+## 4. Threat Model: Where Can Responses Leak?
 
 ```mermaid
 flowchart LR
-    U[Người dùng / client] -->|Request| API[API Spring Boot]
-    API --> SVC[Service và kiểm tra quyền]
+    U[User / client] -->|Request| API[Spring Boot API]
+    API --> SVC[Service & authz checks]
     SVC --> DB[(Database)]
     DB --> SVC
-    SVC --> DTO[DTO theo mục đích]
-    DTO -->|JSON tối thiểu| U
-    SVC -.->|Rủi ro nếu trả entity| LEAK[Trường không cần thiết]
+    SVC --> DTO[Purpose-specific DTO]
+    DTO -->|Minimal JSON| U
+    SVC -.->|Risk if returning entity| LEAK[Unneeded fields]
     DTO -.-> CACHE[Browser / Proxy Cache]
     API -.-> LOG[Access Log / APM / Error]
     U -.-> SDK[Client SDK / Analytics]
     DTO -.-> PARTNER[Consumer / API Partner]
 ```
 
-Sơ đồ mô tả những nơi dữ liệu có thể tiếp tục đi đến sau khi server tạo response. Cần phân biệt **dữ liệu thực sự được đưa vào body** với dữ liệu có thể xuất hiện trong **header, log, cache, SDK hoặc request/response tới dịch vụ ngoài**.
+The diagram shows where data can continue traveling after the server builds a response. Distinguish **data actually placed in the body** from data appearing in **headers, logs, caches, SDKs, or outbound requests/responses**.
 
-| Vị trí | Nguy cơ | Kiểm soát |
-| --- | --- | --- |
-| JSON body | Trường nội bộ bị serialize tự động | Response DTO và allowlist |
-| Đối tượng lồng nhau | `customer`, `payment`, `address` kéo theo dữ liệu không cần | DTO con được định nghĩa riêng, không serialize entity graph |
-| Mã lỗi/exception | Lỗi chứa email, query, token, ID của người khác | Error DTO an toàn, lọc dữ liệu trong log |
-| HTTP header | `Location`, custom header hoặc token chứa PII | Chỉ đưa thông tin cần thiết; không đưa bí mật vào URL/header tùy tiện |
-| HTTP cache | Client/CDN lưu response riêng tư | Chính sách cache phù hợp, ví dụ `Cache-Control: no-store` cho dữ liệu nhạy cảm |
-| Log/APM/tracing | Ghi nguyên body, request, response hoặc span attributes | Filter và allowlist trường log |
-| GraphQL | Client chọn thêm nhiều field trong schema | Phân quyền từng field và theo đối tượng, giới hạn schema/purpose |
-| Event/WebSocket/SSE | Stream đẩy liên tục thuộc tính thừa | Event DTO riêng, scope subscription, kiểm soát fan-out |
-| Đối tác/SDK | Gửi nguyên response sang công cụ ngoài | Contract và outbound allowlist theo mục đích |
+| Location | Threat | Control |
+|---|---|---|
+| JSON body | Internal fields auto-serialized | Response DTOs and allowlists |
+| Nested objects | `customer`, `payment`, `address` pull in unneeded data | Dedicated child DTOs; do not serialize entity graphs |
+| Error codes / exceptions | Errors contain emails, queries, tokens, or others' IDs | Safe error DTOs; sanitize log outputs |
+| HTTP headers | `Location`, custom headers, or tokens carrying PII | Include only needed info; avoid arbitrary secrets in URLs/headers |
+| HTTP cache | Clients/CDNs cache private responses | Proper cache policy, e.g., `Cache-Control: no-store` for sensitive data |
+| Log / APM / tracing | Recording raw bodies, requests, responses, or span attributes | Filters and log-field allowlists |
+| GraphQL | Clients query extra schema fields | Per-field and per-object authorization; schema/purpose limits |
+| Events / WebSocket / SSE | Streams continuously push excess attributes | Dedicated event DTOs, scoped subscriptions, controlled fan-out |
+| Partners / SDKs | Forwarding raw responses to external tools | Purpose-specific contracts and outbound allowlists |
 
-## 5. Phản ví dụ trong Java: trả entity JPA trực tiếp
+## 5. Java Anti-Example: Returning JPA Entities Directly
 
-Giả sử entity sau tồn tại trong ứng dụng Spring Boot:
+Suppose the following entity exists in a Spring Boot application:
 
 ```java
 import jakarta.persistence.*;
@@ -166,35 +166,35 @@ public class OrderEntity {
     private String deliveryAddress;
     private String internalSupportNotes;
 
-    // Constructors, getters, mappings được lược bớt.
+    // Constructors, getters, and mappings omitted.
 }
 ```
 
-**Phản ví dụ:**
+**Anti-example:**
 
 ```java
-// Không nên: entity persistence trở thành hợp đồng JSON công khai.
+// Avoid: persistence entity becomes the public JSON contract.
 @GetMapping("/api/orders/{id}")
 public OrderEntity getOrder(@PathVariable UUID id) {
     return orderRepository.findById(id).orElseThrow();
 }
 ```
 
-Các vấn đề có thể phát sinh:
+Issues that can arise:
 
-- Jackson serialize mọi getter được công khai, kể cả thuộc tính được bổ sung trong tương lai.
-- Nếu có quan hệ JPA, response có thể tự kéo `customer`, `payment`, `lineItems`, làm lộ bản ghi lồng nhau hoặc gặp chu kỳ serialization.
-- Ví dụ không kiểm tra người gọi có quyền xem `orderId`, tạo nguy cơ truy cập chéo tài khoản (IDOR/BOLA).
-- Entity bị gắn thêm trường `internalSupportNotes` có thể làm **hợp đồng JSON thay đổi ngoài dự kiến**.
-- Việc response thừa còn làm tăng payload, bề mặt tấn công và dữ liệu có thể bị client lưu lại.
+- Jackson serializes every exposed getter, including attributes added in the future.
+- With JPA relationships, responses can pull in `customer`, `payment`, `lineItems`, leaking nested records or hitting serialization cycles.
+- The example does not verify caller authorization to view `orderId`, creating cross-account access risk (IDOR/BOLA).
+- Adding `internalSupportNotes` to the entity can **alter the public JSON contract unexpectedly**.
+- Oversized responses also inflate payloads, attack surface, and data cached by clients.
 
-Các annotation như `@JsonIgnore`, `@JsonView` và `@JsonProperty(access = WRITE_ONLY)` có thể hữu ích trong ngữ cảnh riêng, nhưng dễ tạo phụ thuộc giữa model lưu trữ và API công khai. Chúng **không thay thế phân quyền và DTO theo mục đích**. Dùng `@JsonIgnore` cũng không ngăn log hoặc một mapper khác đọc thuộc tính đó.
+Annotations like `@JsonIgnore`, `@JsonView`, and `@JsonProperty(access = WRITE_ONLY)` can help in narrow contexts, yet couple persistence models to public APIs. They **do not replace authorization and purpose-specific DTOs**. Using `@JsonIgnore` also fails to stop logs or other mappers from reading that attribute.
 
-## 6. Cách làm trong Spring Boot: response DTO theo mục đích
+## 6. Spring Boot Practice: Purpose-Specific Response DTOs
 
-### 6.1. Bắt đầu bằng DTO chỉ có trường được phép
+### 6.1. Start with a DTO Containing Only Permitted Fields
 
-Ví dụ Java 17:
+Java 17 example:
 
 ```java
 import java.math.BigDecimal;
@@ -208,19 +208,19 @@ public record OrderSummaryResponse(
 ) {}
 ```
 
-DTO chỉ có bốn trường phục vụ danh sách/trạng thái đơn hàng. Nếu một trường mới được thêm vào entity, DTO **không tự xuất thêm dữ liệu**.
+The DTO has only four fields serving order lists/status. Adding a new column to the entity **does not cause the DTO to emit extra data automatically**.
 
-Một số lưu ý:
+Notes:
 
-- `UUID` không tự bảo đảm ẩn danh; `orderId` vẫn có thể liên kết tới người mua.
-- `totalAmount` có thể là thông tin cá nhân theo ngữ cảnh khi đi cùng một đơn cụ thể.
-- Không dùng chung DTO cho cả người mua, giao nhận, nhân viên hỗ trợ và báo cáo nếu nhu cầu dữ liệu khác nhau.
+- `UUID` does not guarantee anonymity; `orderId` can still link to the buyer.
+- `totalAmount` can be personal information in context when tied to a specific order.
+- Do not share one DTO across buyers, couriers, support staff, and reporting if data needs differ.
 
-### 6.2. Giới hạn dữ liệu ngay ở tầng truy vấn
+### 6.2. Limit Data Right at the Query Layer
 
-Việc ánh xạ từ entity đầy đủ sang DTO giúp tránh lộ ở HTTP response, nhưng ứng dụng vẫn đọc thêm trường nhạy cảm vào bộ nhớ. Khi hợp lý, có thể **chỉ truy xuất đúng cột cần thiết** bằng projection.
+Mapping from a full entity to a DTO prevents HTTP response leaks, yet the application still reads extra sensitive fields into memory. Where sensible, **fetch only required columns** via projections.
 
-Ví dụ Spring Data JPA (để minh họa; giả định entity có thuộc tính như phần trước):
+Spring Data JPA example (illustrative; assumes entity properties as above):
 
 ```java
 import java.math.BigDecimal;
@@ -258,9 +258,9 @@ public interface OrderReadRepository extends Repository<OrderEntity, UUID> {
 }
 ```
 
-Câu truy vấn giới hạn cả **cột** lẫn **hàng**: chỉ chọn trường cần cho response và chỉ đọc đơn thuộc khách có ID tương ứng. Trong hệ thống thực tế, `customerId` phải được lấy từ **danh tính đã xác thực phía máy chủ**, không tin vào query param hoặc body do client tự khai.
+The query restricts both **columns** and **rows**: selecting only fields needed for the response and reading only orders belonging to the matching customer ID. In real systems, `customerId` must come from **server-verified authenticated identity**, never trusting client-supplied query params or bodies.
 
-### 6.3. Service kiểm tra người nhận trước khi trả kết quả
+### 6.3. Service Checks Recipient Before Returning Results
 
 ```java
 import java.util.UUID;
@@ -291,13 +291,13 @@ public class OrderQueryService {
 }
 ```
 
-Ví dụ dùng `404` chung cho đơn không tồn tại và đơn không thuộc người gọi để hạn chế suy đoán sự hiện diện của tài nguyên; việc chọn mã lỗi phải phù hợp hợp đồng API và chính sách an toàn. Đây là service minh họa, chưa có đầy đủ cấu hình Spring Security, xử lý giao dịch, phân trang hoặc kiểm soát tải.
+The example returns a unified `404` for nonexistent orders and orders belonging to others to curb resource enumeration; error code selection must align with API contracts and security policy. This is an illustrative service omitting full Spring Security config, transactions, pagination, or load controls.
 
-**Chú ý:** Chỉ lọc theo `customerId` chưa đủ cho mọi mô hình phân quyền. Hệ thống B2B có thể cần tenant ID; trường hợp chia sẻ đơn có thể cần quan hệ ủy quyền; nhân viên hỗ trợ cần scope công việc. Chính sách phải được đánh giá cho **người, tài nguyên, mục đích và thuộc tính**.
+**Attention:** Filtering by `customerId` alone does not fit every authorization model. B2B systems may need tenant IDs; shared orders may need delegation relationships; support staff need task scopes. Policies must be evaluated across **subject, resource, purpose, and attributes**.
 
-### 6.4. Controller lấy danh tính từ nguồn tin cậy
+### 6.4. Controller Obtains Identity from a Trusted Source
 
-Ví dụ giả định ứng dụng có principal `AppPrincipal` do lớp xác thực tạo ra:
+Example assuming the app has an `AppPrincipal` produced by the authentication layer:
 
 ```java
 import java.util.UUID;
@@ -318,18 +318,18 @@ public class OrderController {
             @PathVariable UUID orderId,
             @AuthenticationPrincipal AppPrincipal principal) {
 
-        // AppPrincipal là kiểu ứng dụng tự định nghĩa.
+        // AppPrincipal is an application-defined type.
         return queryService.getOwnOrder(
             orderId, principal.customerId());
     }
 }
 ```
 
-Các ví dụ là từng lát cắt để học; `AppPrincipal` phải được định nghĩa, xác thực và liên kết an toàn với tài khoản trong ứng dụng. Không dùng ví dụ như một endpoint production đã hoàn chỉnh.
+These examples are learning slices; `AppPrincipal` must be properly defined, authenticated, and securely bound to the application account. Do not treat snippets as a complete production endpoint.
 
-### 6.5. Khi cần endpoint cho nhân viên hỗ trợ
+### 6.5. When an Endpoint for Support Staff Is Needed
 
-Nhân viên hỗ trợ có thể cần một số thông tin mà người mua không cần trên màn hình danh sách. Đừng tự động tái sử dụng entity đầy đủ. Thiết kế **DTO và endpoint riêng** theo mục đích, ví dụ:
+Support staff may need details a buyer does not need on a list screen. Do not reuse the full entity automatically. Design a **dedicated DTO and endpoint** by purpose, e.g.:
 
 ```java
 public record DeliverySupportResponse(
@@ -339,32 +339,32 @@ public record DeliverySupportResponse(
 ) {}
 ```
 
-Chỉ trả địa chỉ giao hàng nếu nhân viên đang xử lý đúng yêu cầu được phân công, trong thời hạn cần thiết và được kiểm tra quyền phía máy chủ. Khi công việc chỉ cần xác nhận tỉnh/thành, không nên mặc định trả toàn bộ địa chỉ chi tiết. Việc nhân viên có role `SUPPORT` không tự động cho quyền xem **mọi** đơn hàng hoặc **mọi** thuộc tính cá nhân.
+Return the delivery address only if the staff member is actively handling an assigned ticket, within the needed timeframe, with server-side authorization checks. When a task only needs province/city confirmation, do not return full street addresses by default. Having a `SUPPORT` role does not automatically grant access to **every** order or **every** personal attribute.
 
-## 7. Hạn chế dữ liệu lồng nhau, collection và graph entity
+## 7. Limiting Nested Data, Collections, and Entity Graphs
 
-Một response có vẻ nhỏ vẫn có thể lộ nhiều dữ liệu nếu chứa một đối tượng con không được kiểm soát:
+A seemingly small response can still leak substantial data if it holds an uncontrolled child object:
 
 ```json
 {
   "orderId": "11111111-1111-4111-8111-111111111111",
   "customer": {
-    "name": "Người nhận",
+    "name": "Recipient",
     "email": "customer@example.test",
     "phone": "+84xxxxxxxxx",
     "addresses": [
-      { "label": "Nhà riêng", "detail": "Địa chỉ riêng" },
-      { "label": "Cơ quan", "detail": "Địa chỉ làm việc" }
+      { "label": "Home", "detail": "Private address" },
+      { "label": "Work", "detail": "Work address" }
     ]
   }
 }
 ```
 
-Màn hình hiển thị mã đơn không cần cả `customer`, càng không cần danh sách địa chỉ. Trong REST, GraphQL hoặc gRPC, phải rà soát **toàn bộ cây dữ liệu**, bao gồm collection, đối tượng liên kết và metadata.
+A screen displaying order IDs does not need the entire `customer`, much less the address list. Across REST, GraphQL, or gRPC, inspect the **entire data tree**, including collections, linked objects, and metadata.
 
-### 7.1. Tách DTO con theo chức năng
+### 7.1. Splitting Child DTOs by Function
 
-Ví dụ màn hình giao hàng chỉ cần tóm tắt điểm nhận:
+For example, a delivery progress screen needs only a destination summary:
 
 ```java
 public record DeliveryLocationSummary(
@@ -379,54 +379,54 @@ public record DeliveryProgressResponse(
 ) {}
 ```
 
-Lựa chọn độ chính xác cần theo mục đích. Nếu chức năng giao nhận thực tế đòi địa chỉ đầy đủ, chỉ trả địa chỉ cho đúng bên giao nhận được phân công. Nếu chỉ hiển thị vùng giao dự kiến, `city` và `district` có thể đủ. Giảm số trường không phải lý do để làm chức năng không thể sử dụng; mục tiêu là **đủ dùng, không vượt mức**.
+Choose precision by purpose. If active delivery operations genuinely require a full street address, return it only to the assigned courier. If merely showing an estimated delivery zone, `city` and `district` may suffice. Reducing fields is no excuse to break usability; the aim is **sufficient, not excessive**.
 
-### 7.2. Phân trang và giới hạn khối lượng
+### 7.2. Pagination and Volume Limits
 
-Một endpoint trả đúng loại trường nhưng **trả quá nhiều bản ghi** vẫn có thể vi phạm mục đích và tạo rủi ro:
+An endpoint returning the right field types yet **returning too many records** still breaches purpose and creates risk:
 
 ```http
 GET /api/orders?limit=1000000
 ```
 
-Cần xác định số lượng mặc định, giới hạn tối đa, lọc theo chủ thể/tenant, thời gian và mục đích. Phân trang không thay thế phân quyền; nó chỉ giới hạn khối lượng mỗi lần nhận.
+Define default page sizes, maximum limits, filtering by subject/tenant, time windows, and purpose. Pagination does not replace authorization; it merely bounds volume per response.
 
-Với tính năng tìm kiếm, đừng trả danh sách toàn bộ khách hàng chỉ để autocomplete một tên. Có thể trả số lượng kết quả giới hạn và thuộc tính phân biệt tối thiểu, tránh cho phép dò hàng loạt email/số điện thoại qua endpoint gợi ý.
+For search features, never return the entire customer list just to autocomplete one name. Return a bounded result count with minimal distinguishing attributes, preventing bulk harvesting of emails/phone numbers via suggestion endpoints.
 
-## 8. Cho client chọn trường: tiện nhưng phải có allowlist phía server
+## 8. Client-Selected Fields: Convenient Yet Requires Server Allowlists
 
-Một số API hỗ trợ `?fields=orderId,status` hoặc GraphQL cho phép chọn field. Điều này có thể giảm tải mạng, nhưng **không đủ để bảo đảm quyền riêng tư**.
+Some APIs support `?fields=orderId,status` or GraphQL field selection. While this trims network load, it **is insufficient for privacy protection**.
 
-Ví dụ một yêu cầu độc hại:
+Example malicious request:
 
 ```http
 GET /api/orders/11111111-1111-4111-8111-111111111111?fields=internalRiskScore,customerEmail
 ```
 
-Nếu server xây câu truy vấn trực tiếp từ tên field do client gửi, người gọi có thể yêu cầu thuộc tính không được phép.
+If the server constructs queries directly from client-supplied field names, callers can request unauthorized attributes.
 
-Để hỗ trợ sparse fieldsets an toàn:
+To support sparse fieldsets safely:
 
-1. Server định nghĩa tập trường **được phép cho từng endpoint, mục đích và vai trò**.
-2. Kiểm tra quyền với tài nguyên cụ thể **trước và trong lúc lấy dữ liệu**.
-3. Nếu client yêu cầu field ngoài allowlist, trả lỗi hợp đồng thích hợp hoặc loại bỏ theo chính sách đã công bố; **không tự tạo truy vấn động không được kiểm soát**.
-4. Bảo đảm field con, quan hệ lồng nhau, export và consumer khác chịu cùng cơ chế.
-5. Kiểm thử rằng thay đổi schema/entity không tự mở rộng allowlist.
+1. Server defines the set of **permitted fields per endpoint, purpose, and role**.
+2. Verify authorization for the specific resource **before and during data retrieval**.
+3. If the client requests fields outside the allowlist, return an appropriate contract error or strip them per documented policy; **never build uncontrolled dynamic queries**.
+4. Ensure child fields, nested relations, exports, and other consumers undergo the same mechanism.
+5. Test that schema/entity changes do not automatically widen allowlists.
 
-Với GraphQL, chỉ giới hạn query depth/complexity là chưa đủ: resolver vẫn phải kiểm tra authorization ở từng trường hoặc tài nguyên có độ nhạy cảm và mục đích riêng. Với gRPC/Protobuf, schema message cũng cần được tách theo consumer/mục đích thay vì tái sử dụng message nội bộ chứa mọi thuộc tính.
+For GraphQL, limiting query depth/complexity alone is insufficient: resolvers must still check authorization on sensitive fields/resources and distinct purposes. For gRPC/Protobuf, split message schemas per consumer/purpose instead of reusing internal messages packed with every attribute.
 
-## 9. Response trong lỗi, header, cache và log cũng là dữ liệu
+## 9. Errors, Headers, Caches, and Logs Are Data Too
 
-### 9.1. Không đưa dữ liệu cá nhân vào thông báo lỗi
+### 9.1. Do Not Put Personal Data in Error Messages
 
-**Phản ví dụ:**
+**Anti-example:**
 
 ```java
 return ResponseEntity.badRequest().body(
     "Cannot update customer email=" + email + ": " + exception);
 ```
 
-Đoạn mã có thể trả về email, nội dung exception, giá trị truy vấn hoặc thông tin nội bộ. Nên dùng đối tượng lỗi có mã ổn định:
+This snippet can return emails, exception details, query values, or internal state. Use an error object with stable codes:
 
 ```java
 import java.util.UUID;
@@ -438,67 +438,67 @@ public record ApiError(
 ) {}
 ```
 
-Ví dụ response:
+Example response:
 
 ```json
 {
   "code": "ORDER_NOT_AVAILABLE",
-  "message": "Không thể truy cập đơn hàng được yêu cầu.",
+  "message": "The requested order cannot be accessed.",
   "correlationId": "33333333-3333-4333-8333-333333333333"
 }
 ```
 
-`correlationId` giúp hỗ trợ điều tra, nhưng nếu có khả năng liên kết tới hồ sơ cá nhân thì vẫn cần quyền truy cập và hạn lưu. Không nên dùng message lỗi để vô tình xác nhận email hoặc đơn hàng của một người khác có tồn tại.
+`correlationId` aids investigation, yet if linkable to a personal profile it still requires access controls and retention limits. Never use error messages to inadvertently confirm whether another person's email or order exists.
 
-### 9.2. Header, redirect và URL
+### 9.2. Headers, Redirects, and URLs
 
-Thông tin cá nhân có thể bị lộ khi được đặt trong:
+Personal information can leak when placed in:
 
-- URL query `?email=...` hoặc đường dẫn `/customers/{phone}`.
-- Header `Location` chứa định danh đoán được hoặc thuộc tính nhạy cảm.
-- Header tùy biến chứa email, token hoặc thông tin tài khoản.
-- Redirect URL đi qua bên thứ ba, browser history, access log hoặc referrer.
+- URL queries `?email=...` or paths `/customers/{phone}`.
+- `Location` headers containing guessable IDs or sensitive attributes.
+- Custom headers holding emails, tokens, or account details.
+- Redirect URLs traversing third parties, browser history, access logs, or referrers.
 
-Khi trả redirect, ưu tiên mã tham chiếu được thiết kế phù hợp và kiểm soát quyền truy cập; không đưa token hoặc dữ liệu nhạy cảm vào URL nếu không thật sự cần và chưa được đánh giá an toàn.
+When returning redirects, prefer properly designed reference codes with access verification; avoid putting tokens or sensitive data in URLs unless truly necessary and security-assessed.
 
-### 9.3. Cache của HTTP response
+### 9.3. HTTP Response Caching
 
-Response riêng tư có thể được giữ ở browser, proxy hoặc CDN. Một số response có thông tin nhạy cảm cần chỉ thị cache phù hợp, ví dụ:
+Private responses can persist in browsers, proxies, or CDNs. Certain responses with sensitive info need appropriate cache directives, e.g.:
 
 ```http
 Cache-Control: no-store
 ```
 
-Chính sách cụ thể phải xét loại dữ liệu và nhu cầu hiệu năng. `private` cho phép lưu trong cache riêng của client và không tương đương `no-store`; các hệ thống CDN/caching vẫn phải được cấu hình, kiểm thử đúng cách. **Cache-control chỉ kiểm soát hành vi lưu đệm tuân thủ chỉ thị**, không xóa dữ liệu đã bị client cố ý tải xuống hoặc chụp lại.
+Specific policies depend on data sensitivity and performance needs. `private` permits storage in a client's private cache and does not equal `no-store`; CDNs and caching layers still require proper config and testing. **`Cache-Control` governs compliant caching behavior only**—it does not erase data a client intentionally downloads or captures.
 
-### 9.4. Logging và observability
+### 9.4. Logging and Observability
 
-Không nên log nguyên `ResponseEntity`, DTO hoặc JSON trả về nếu chứa thông tin cá nhân:
+Avoid logging raw `ResponseEntity`, DTOs, or returned JSON if they hold personal data:
 
 ```java
-// Không nên:
+// Avoid:
 log.info("Returning order {}", orderEntity);
 
-// Nên ưu tiên sự kiện tối thiểu đã được đánh giá:
+// Prefer evaluated minimal events:
 log.info("order_summary_served requestId={} outcome=success", requestId);
 ```
 
-Ngay cả `requestId` có thể liên kết về cá nhân; cần giới hạn quyền và thời hạn. Kiểm tra cả HTTP access logs, tracing, APM, error reporting và SDK client. Nếu một response là tối thiểu nhưng middleware tự ghi lại toàn bộ body, hệ thống vẫn có bản sao cần quản lý quyền riêng tư.
+Even `requestId` can link back to an individual; restrict access and retention. Inspect HTTP access logs, tracing, APM, error reporting, and client SDKs. If a response is minimal yet middleware logs entire bodies, the system still creates a copy needing privacy governance.
 
-## 10. Chia sẻ response cho đối tác và dịch vụ nội bộ
+## 10. Sharing Responses with Partners and Internal Services
 
-API nội bộ thường bị xem là “đáng tin” nên trả nguyên entity. Trên thực tế, việc gửi thông tin cá nhân giữa các service hoặc cho đối tác vẫn cần mục đích và giới hạn dữ liệu.
+Internal APIs are often treated as "trusted" and return full entities. In reality, transferring personal info between services or to partners still demands purpose and data limits.
 
-**Ví dụ:** Dịch vụ giao hàng cần biết một số thông tin liên hệ và điểm giao **của đơn được phân công**. Nó không cần lịch sử thanh toán, địa chỉ khác, email tiếp thị hoặc ghi chú về rủi ro tín dụng.
+**Example:** A courier service needs certain contact info and destination **for an assigned order**. It does not need payment histories, other addresses, marketing emails, or credit-risk notes.
 
-Một contract rõ ràng hơn là:
+A clearer contract is:
 
 ```json
 {
   "deliveryId": "delivery-ref-001",
   "destination": {
-    "street": "Địa chỉ giao hàng đã chọn",
-    "city": "Thành phố"
+    "street": "Selected delivery street address",
+    "city": "City"
   },
   "recipientContact": {
     "phone": "+84xxxxxxxxx"
@@ -506,46 +506,46 @@ Một contract rõ ràng hơn là:
 }
 ```
 
-Ví dụ chỉ cho thấy trường có thể cần trong nghiệp vụ giao nhận; số điện thoại đầy đủ chỉ nên truyền khi thật sự cần và có kiểm soát. Có thể cân nhắc liên lạc qua số trung gian, mã tham chiếu hoặc cơ chế relay để giảm tiết lộ danh tính trực tiếp khi phù hợp.
+This example shows fields potentially needed for delivery; transmit full phone numbers only when genuinely necessary and controlled. Consider masked/proxy numbers, reference tokens, or relay mechanisms to cut direct identity disclosure where suitable.
 
-### 10.1. Data contract cho response
+### 10.1. Response Data Contracts
 
-Nên lưu metadata theo endpoint/consumer:
+Document metadata per endpoint/consumer:
 
-| Trường contract | Ví dụ | Mục đích |
-| --- | --- | --- |
-| `consumer` | `delivery-service` | Xác định người/bên nhận |
-| `purpose` | `complete_assigned_delivery` | Mục đích cụ thể |
-| `permitted_fields` | `deliveryId, destination, recipientContact` | Allowlist theo chức năng |
-| `authorization_scope` | `assigned_delivery_only` | Không xem dữ liệu đơn không được phân công |
-| `data_owner` | `fulfillment-operations` | Đầu mối chịu trách nhiệm |
-| `retention` | Theo chính sách giao nhận được phê duyệt | Vòng đời ở hệ thống nhận |
-| `rights_handling` | Có workflow cho cập nhật/xóa khi áp dụng | Trách nhiệm khi thông tin thay đổi |
-| `review_trigger` | Thêm field/consumer/mục đích | Cơ chế quản trị thay đổi |
+| Contract Field | Example | Purpose |
+|---|---|---|
+| `consumer` | `delivery-service` | Identify consumer/recipient |
+| `purpose` | `complete_assigned_delivery` | Specific purpose |
+| `permitted_fields` | `deliveryId, destination, recipientContact` | Function-based allowlist |
+| `authorization_scope` | `assigned_delivery_only` | Prevent viewing unassigned orders |
+| `data_owner` | `fulfillment-operations` | Accountable point of contact |
+| `retention` | Per approved delivery policy | Lifecycle in receiving system |
+| `rights_handling` | Workflows for updates/erasure where applicable | Responsibility when info changes |
+| `review_trigger` | Adding fields/consumers/purposes | Change governance trigger |
 
-Không cho đối tác giữ hoặc dùng lại dữ liệu ngoài mục đích bằng cách chỉ ghi “confidential” trong hợp đồng. Cần kiểm soát về kỹ thuật, phân quyền, hạn lưu, xử lý yêu cầu chủ thể và bằng chứng phù hợp. Căn cứ pháp lý và nghĩa vụ các bên phụ thuộc khung áp dụng.
+Do not rely merely on stamping "confidential" in a contract to stop partners from keeping or reusing data out of purpose. Pair with technical controls, authorization, retention limits, rights workflows, and suitable evidence. Legal bases and party duties depend on applicable frameworks.
 
-## 11. Tối thiểu hóa response theo toàn bộ vòng đời dữ liệu
+## 11. Response Minimization Across the Personal Data Lifecycle
 
-| Giai đoạn | Quyết định về response | Điểm cần kiểm soát |
-| --- | --- | --- |
-| **Xác định mục đích** | Màn hình/consumer cần dữ liệu nào? | Mapping trường–mục đích, chủ sở hữu |
-| **Thiết kế API** | DTO nào chỉ có trường cần thiết? | Schema allowlist, phân quyền, contract review |
-| **Truy xuất DB** | Có thể dùng projection thay entity đầy đủ không? | Lọc cả hàng và cột, tenant/object ownership |
-| **Truyền dữ liệu** | Ai nhận response và thời điểm nào? | TLS, authz, payload tối thiểu, giới hạn số bản ghi |
-| **Client xử lý** | Client lưu vào state/cache/analytics ra sao? | Không giữ hoặc phát tán PII ngoài nhu cầu |
-| **Ghi log và lỗi** | Có dữ liệu cá nhân trong log/header/error không? | Redaction, hạn lưu, quyền tra cứu |
-| **Chia sẻ bên ngoài** | Bên nhận có cần toàn bộ trường? | Data contract, mục đích, phân quyền, retention |
-| **Sửa/xóa dữ liệu** | Dữ liệu đã trả có bản sao còn lưu? | Danh mục luồng và khả năng thực thi quyền |
-| **Rà soát thay đổi** | Schema/consumer mới có mở rộng dữ liệu trả về? | Code review, test, PIA/DPIA khi cần |
+| Stage | Response Decision | Control Points |
+|---|---|---|
+| **Purpose definition** | Which data does the screen/consumer need? | Field–purpose mapping, owners |
+| **API design** | Which DTO contains only needed fields? | Schema allowlists, authz, contract reviews |
+| **DB retrieval** | Can projections replace full entities? | Row and column filtering, tenant/object ownership |
+| **Data transmission** | Who receives the response and when? | TLS, authz, minimal payloads, record caps |
+| **Client handling** | How does the client store it in state/cache/analytics? | Prevent holding or broadcasting unneeded PII |
+| **Logs and errors** | Is personal data in logs/headers/errors? | Redaction, retention limits, lookup permissions |
+| **External sharing** | Does the recipient need all fields? | Data contracts, purpose, authz, retention |
+| **Rectification / erasure** | Do returned responses leave lingering copies? | Flow inventory and rights execution |
+| **Change review** | Does a new schema/consumer widen returned data? | Code reviews, tests, PIA/DPIA as needed |
 
-Tối thiểu hóa response **không thay thế** tối thiểu hóa dữ liệu trong database: một ứng dụng có thể trả response rất gọn nhưng vẫn thu thập, lưu và chia sẻ dữ liệu thừa ở tầng khác. Tuy nhiên, giảm dữ liệu ở điểm phát ra response giúp hạn chế rủi ro phát tán và tạo thêm bản sao về sau.
+Response minimization **does not replace** database data minimization: an app might return tiny responses while still collecting, storing, and sharing excess data at other layers. Still, trimming data at response emission lowers spread and future copy creation.
 
-## 12. Kiểm thử để ngăn rò rỉ khi code thay đổi
+## 12. Testing to Prevent Leaks When Code Evolves
 
-### 12.1. Kiểm thử chính xác schema JSON
+### 12.1. Exact JSON Schema Testing
 
-Một unit test với Jackson kiểm tra DTO chỉ xuất những trường đã quyết định:
+A Jackson unit test verifies the DTO emits only decided fields:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -582,160 +582,160 @@ class OrderSummaryResponseTest {
 }
 ```
 
-Kiểm thử này giúp phát hiện việc vô tình thêm thuộc tính vào DTO. Nó **không** kiểm tra authorization, dữ liệu lồng nhau từ endpoint khác, caching hay trường bị log. Cần kiểm thử tích hợp theo các rủi ro thực tế.
+This test catches accidental additions to the DTO. It **does not** test authorization, nested data from other endpoints, caching, or logged fields. Write integration tests for real risks.
 
-### 12.2. Kiểm thử quyền theo tài nguyên
+### 12.2. Resource-Level Authorization Tests
 
-Các trường hợp cần xét:
+Scenarios to cover:
 
-1. Khách A gọi API đơn của A: nhận đúng trường trong DTO đã duyệt.
-2. Khách A gọi API đơn của B: không được truy cập dữ liệu của B.
-3. Nhân viên hỗ trợ không có yêu cầu được phân công: không đọc được địa chỉ chi tiết.
-4. Nhân viên được phân công một đơn: chỉ nhận trường cần cho nhiệm vụ đó.
-5. Người dùng không đăng nhập hoặc token hết hạn: không có PII trong response lỗi.
-6. Thêm `internalRiskScore` vào entity: tất cả response công khai vẫn không có trường này.
+1. Customer A calls API for A's order: receives exact approved DTO fields.
+2. Customer A calls API for B's order: denied access to B's data.
+3. Support staff without an assigned ticket: cannot read detailed addresses.
+4. Staff assigned an order: receives only fields needed for that task.
+5. Unauthenticated user or expired token: zero PII in error response.
+6. Adding `internalRiskScore` to the entity: public responses still omit it.
 
-Các bài kiểm thử nên kiểm tra **cả body và hành vi HTTP**; không dừng ở mã trạng thái. Nếu contract dùng `404` để tránh suy đoán tài nguyên, thử cả hai trường hợp đơn không tồn tại và đơn thuộc người khác.
+Tests should inspect **both body and HTTP behavior**, not just status codes. If the contract uses `404` to curb resource enumeration, test both nonexistent orders and orders owned by others.
 
-### 12.3. Kiểm thử các đường phụ
+### 12.3. Side-Channel Tests
 
-- Search/list API: phân trang, giới hạn số lượng, không lọt dữ liệu của tenant khác.
-- Error handler: không trả email, token, stack trace, câu SQL hoặc dữ liệu của người khác.
-- Nested serialization: không vô tình xuất entity liên kết qua getter.
-- HTTP cache: response chứa dữ liệu nhạy cảm có header và cấu hình CDN phù hợp.
-- Logging/APM: không lưu nguyên JSON body trong log hoặc span.
-- GraphQL/gRPC: field mới không mặc định được công khai cho mọi consumer.
-- Analytics và SDK client: response không tự chuyển tiếp dữ liệu không cần thiết.
-- Export: CSV/PDF và endpoint tải dữ liệu có allowlist và quyền riêng.
+- Search/list APIs: pagination, record limits, zero cross-tenant leakage.
+- Error handlers: no emails, tokens, stack traces, SQL, or others' data.
+- Nested serialization: no accidental exposure of linked entities via getters.
+- HTTP caches: sensitive responses carry appropriate cache headers and CDN configs.
+- Logging / APM: raw JSON bodies are not stored in logs or spans.
+- GraphQL / gRPC: new fields are not exposed to all consumers by default.
+- Analytics and client SDKs: responses are not auto-forwarded needlessly.
+- Exports: CSV/PDF and download endpoints enforce allowlists and separate permissions.
 
-## 13. Cách ra quyết định khi cùng thông tin phục vụ nhiều vai trò
+## 13. Decision-Making When the Same Info Serves Multiple Roles
 
-Một thiết kế nên bắt đầu từ **use case**, rồi mới chọn response. Ví dụ với địa chỉ giao hàng:
+Design should start from the **use case**, then pick the response. Example with delivery addresses:
 
-| Người nhận | Nhu cầu thực tế | Quyết định dữ liệu cần cân nhắc |
-| --- | --- | --- |
-| Khách xem danh sách đơn | Nhận diện đơn và trạng thái | Không cần địa chỉ |
-| Khách xem chi tiết đơn | Xác nhận địa chỉ đã chọn | Có thể cần địa chỉ thuộc đơn của mình |
-| Tài xế được phân công | Thực hiện giao hàng | Địa chỉ liên quan đơn đang thực hiện, đúng thời gian |
-| Nhân viên hỗ trợ được giao việc | Giải quyết giao sai địa chỉ | Chỉ thông tin liên quan ticket cụ thể |
-| Nhóm phân tích | Thống kê tỷ lệ giao thành công theo thành phố | Mã thành phố/số liệu tổng hợp |
-| Đối tác tiếp thị | Gửi quảng cáo | Địa chỉ chi tiết thường không cần cho mục đích quảng cáo tổng quát |
+| Recipient | Practical Need | Data Decision to Consider |
+|---|---|---|
+| Customer viewing order list | Identify order and status | Address unneeded |
+| Customer viewing order details | Confirm chosen address | May need address belonging to their own order |
+| Assigned driver | Perform delivery | Address tied to active order, at the right time |
+| Assigned support agent | Resolve wrong-address issue | Only info tied to the specific ticket |
+| Analytics team | Delivery success rates by city | City code / aggregate figures |
+| Marketing partner | Send promotions | Detailed street address usually unneeded for general ads |
 
-Tách DTO theo các use case thay vì dùng một `CustomerFullResponse` chia sẻ cho mọi nhóm. Nếu client cần thêm trường cho thao tác hợp lệ, hãy tạo endpoint/DTO chuyên biệt hoặc phê duyệt field qua kiểm soát phía máy chủ; không biến endpoint tổng quát thành “trả tất cả cho tiện”.
+Split DTOs by use case rather than sharing one `CustomerFullResponse` across all groups. If a client needs another field for a valid operation, create a specialized endpoint/DTO or approve the field through server-side controls—never turn a generic endpoint into "return everything for convenience."
 
-## 14. Những sai lầm thường gặp
+## 14. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
-| --- | --- | --- |
-| Trả JPA entity trực tiếp | Getter/trường mới tự xuất ra JSON | Dùng DTO theo mục đích, projection và kiểm thử |
-| Kiểm tra login rồi trả mọi trường | Người dùng có quyền với tài nguyên nhưng không nhất thiết cần mọi thuộc tính | Kiểm tra tài nguyên, field, vai trò và mục đích |
-| `@JsonIgnore` được xem là đủ | Dễ sót response khác, log, mapper và quan hệ lồng nhau | Allowlist và kiểm thử đường dữ liệu thực tế |
-| Client tự chọn field không giới hạn | Người gọi yêu cầu PII/thuộc tính nội bộ | Server-side allowlist và authorization |
-| Trả hết thông tin trong error | Lộ PII, query, stack trace hoặc xác nhận sự tồn tại tài khoản | Error DTO tối thiểu, thông điệp an toàn |
-| Trả đúng trường nhưng một triệu bản ghi | Tiết lộ dữ liệu hàng loạt, tạo điều kiện scraping | Giới hạn số bản ghi, scope và pagination |
-| Trả đầy đủ địa chỉ cho mọi nhân viên hỗ trợ | Vượt nhu cầu công việc | Kiểm tra nhiệm vụ được giao và mức chi tiết cần thiết |
-| API public gọn nhưng log nguyên response | Tạo bản sao PII ở hệ thống quan sát | Cấu hình lọc log/APM và hạn lưu |
-| Dùng cùng DTO với đối tác và client | Chia sẻ thêm trường sang bên khác | DTO/contract riêng theo consumer |
-| Chỉ xét JSON body | Lộ trong header, cache, redirect, GraphQL, export | Rà soát toàn bộ đầu ra và luồng truyền |
-| Dùng HTTP 200 làm bằng chứng đúng | Response có thể có trường thừa dù chức năng chạy | Test field allowlist và quyền |
-| Coi mã UUID là vô danh | Vẫn có thể tra cứu về người | Quản lý ID như dữ liệu có khả năng liên kết |
-| Thêm field mà không đánh giá tác động | Phát sinh mục đích và chia sẻ mới không được kiểm soát | Privacy review trong thiết kế/PR, data catalog cập nhật |
+| Mistake | Consequence | Fix |
+|---|---|---|
+| Returning JPA entities directly | New getters/fields auto-serialize to JSON | Use purpose-specific DTOs, projections, and tests |
+| Checking login then returning all fields | Caller owns resource yet does not need every attribute | Check resource, fields, role, and purpose |
+| Treating `@JsonIgnore` as enough | Easily missed in other responses, logs, mappers, nested graphs | Allowlists and testing actual data paths |
+| Unbounded client field selection | Callers request PII or internal attributes | Server-side allowlists and authorization |
+| Dumping everything in errors | Leaks PII, queries, stack traces, or account existence | Minimal error DTOs, safe messages |
+| Right fields yet a million records | Bulk disclosure, enables scraping | Cap record counts, scopes, and pagination |
+| Returning full addresses to all support staff | Exceeds job need | Check assigned task and required granularity |
+| Public API is slim yet logs full response | Creates PII copies in observability systems | Configure log/APM filtering and retention limits |
+| Sharing DTOs between partners and clients | Shares extra fields externally | Separate DTOs/contracts per consumer |
+| Inspecting only JSON bodies | Leaks in headers, caches, redirects, GraphQL, exports | Audit all outputs and transmission flows |
+| Treating HTTP 200 as proof of compliance | Response can hold excess fields while feature works | Test field allowlists and authorization |
+| Treating UUIDs as anonymous | Can still resolve back to individuals | Govern IDs as linkable data |
+| Adding fields without impact review | Spawns unmonitored new purposes and sharing | Privacy review in design/PRs, update data catalog |
 
-## 15. Privacy by Design và đánh giá tác động quyền riêng tư
+## 15. Privacy by Design and Privacy Impact Assessments
 
-Trong thiết kế **Privacy by Design**, việc tạo response không đơn thuần là chọn JSON serialization. Nhóm cần quyết định:
+In **Privacy by Design**, crafting responses is not merely choosing JSON serialization. Teams must decide:
 
-- **Mục đích:** màn hình/consumer đang hỗ trợ hành động nào?
-- **Tính cần thiết:** field nào không thể bỏ, có thể giảm độ chi tiết hoặc tổng hợp không?
-- **Quyền:** ai được gọi endpoint và xem từng tài nguyên, từng field?
-- **Minh bạch:** người dùng có biết dữ liệu được chia sẻ với ai, phục vụ mục đích gì?
-- **Vòng đời:** client/đối tác có lưu dữ liệu trả về, trong bao lâu và xóa thế nào?
-- **Rủi ro:** việc trả thừa có thể dẫn đến theo dõi, suy luận nhạy cảm, lừa đảo, phân biệt đối xử hoặc mất quyền kiểm soát không?
+- **Purpose:** which action is the screen/consumer supporting?
+- **Necessity:** which fields are indispensable, or can granularity be lowered / aggregated?
+- **Permissions:** who may call the endpoint and view each resource and field?
+- **Transparency:** do users know who receives data and for what purpose?
+- **Lifecycle:** do clients/partners store returned data, for how long, and how is it deleted?
+- **Risk:** can returning excess data cause tracking, sensitive inference, phishing, discrimination, or loss of control?
 
-Một **PIA/DPIA** theo yêu cầu áp dụng nên xem các response có nguy cơ cao, ví dụ dữ liệu sức khỏe, vị trí chính xác, hồ sơ trẻ em, điểm đánh giá tín dụng, lập hồ sơ tự động hoặc API bên thứ ba trên quy mô lớn. Các biện pháp có thể gồm tách endpoint, cắt trường, giới hạn độ chính xác, phân quyền theo đối tượng/trường, giảm số lượng bản ghi, bảo vệ cache và tăng kiểm chứng.
+A **PIA/DPIA** under applicable requirements should examine high-risk responses—such as health data, precise location, children's records, credit scores, automated profiling, or large-scale third-party APIs. Mitigations include splitting endpoints, trimming fields, capping precision, object/field authorization, capping record counts, protecting caches, and strengthening verification.
 
-Việc API được bảo vệ bằng HTTPS, JWT, OAuth 2.0 hoặc một giải pháp IAM không tự chứng minh mọi thuộc tính trong response đều cần thiết. **Bảo mật quyền truy cập và tối thiểu hóa dữ liệu là hai lớp kiểm soát cần đi cùng nhau.**
+Securing an API with HTTPS, JWT, OAuth 2.0, or an IAM solution does not prove every attribute in the response is necessary. **Access security and data minimization are two controls that must operate together.**
 
-## 16. Bài tập thực hành
+## 16. Practical Exercises
 
-### Bài tập 1 — Rà soát response tài khoản
+### Exercise 1 — Reviewing an Account Response
 
-**Tình huống:** Trang hồ sơ chỉ cần tên hiển thị và ảnh đại diện. API hiện trả:
+**Scenario:** A profile page needs only display name and avatar URL. The API currently returns:
 
 ```json
 {
   "userId": "user-123",
-  "displayName": "Người dùng A",
+  "displayName": "User A",
   "avatarUrl": "/images/avatar-123",
   "email": "a@example.test",
   "phone": "+84xxxxxxxxx",
   "dateOfBirth": "1995-03-01",
   "lastLoginIp": "203.0.113.5",
   "marketingSegment": "group-x",
-  "internalNotes": "Thông tin quản trị"
+  "internalNotes": "Admin info"
 }
 ```
 
-**Yêu cầu:** Viết DTO tối thiểu cho màn hình này và giải thích vì sao loại bỏ các trường còn lại.
+**Task:** Write a minimal DTO for this screen and explain why the remaining fields are removed.
 
-**Gợi ý:** Chỉ trả `displayName` và `avatarUrl` nếu đủ cho yêu cầu; có thể cần một mã tham chiếu nếu chức năng cần thao tác tài khoản. Email, điện thoại, ngày sinh, IP, phân nhóm và ghi chú nội bộ không phục vụ mục đích đã cho.
+**Guidance:** Return only `displayName` and `avatarUrl` if sufficient for the requirement; a reference ID may be needed if the feature triggers account actions. Email, phone, date of birth, IP, segment, and internal notes do not serve the stated purpose.
 
-### Bài tập 2 — BOLA và field minimization
+### Exercise 2 — BOLA and Field Minimization
 
-**Tình huống:** API trả đúng bốn trường `orderId`, `status`, `totalAmount`, `currency`, nhưng cho phép mọi người đăng nhập truy cập đơn bất kỳ khi biết ID.
+**Scenario:** An API returns only four fields `orderId`, `status`, `totalAmount`, `currency`, yet lets any logged-in user access any order if they know its ID.
 
-**Hỏi:** API đã an toàn về quyền riêng tư chưa?
+**Question:** Is the API privacy-safe yet?
 
-**Gợi ý:** Chưa. Giới hạn trường không thay thế kiểm tra quyền theo tài nguyên; phải bảo đảm người gọi được quyền xem đơn trước khi trả dữ liệu.
+**Guidance:** No. Field restriction does not replace resource-level authorization; ensure the caller has permission to view the order before returning data.
 
-### Bài tập 3 — Phân biệt customer/support/partner
+### Exercise 3 — Distinguishing Customer / Support / Partner
 
-**Tình huống:** Một đơn hàng được hiển thị trong app khách, dashboard hỗ trợ và ứng dụng giao nhận. Hệ thống đang dùng chung `FullOrderResponse` có địa chỉ, điện thoại, email, lịch sử chat và điểm rủi ro.
+**Scenario:** An order is displayed in the customer app, support dashboard, and courier app. The system currently shares `FullOrderResponse` containing address, phone, email, chat history, and risk score.
 
-**Yêu cầu:** Đề xuất ba DTO cho ba mục đích, nêu điều kiện phân quyền tương ứng và phương án giảm dữ liệu cho từng bên.
+**Task:** Propose three DTOs for the three purposes, state corresponding authorization rules, and outline data reduction options for each party.
 
-**Gợi ý:** App khách chỉ cần các trường phục vụ màn hình; hỗ trợ chỉ được xem trường liên quan ticket được phân công; giao nhận chỉ cần thông tin phục vụ đơn đang thực hiện. Không đối tác nào tự động được nhận điểm rủi ro hoặc lịch sử chat.
+**Guidance:** The customer app needs only fields serving the screen; support views only fields tied to assigned tickets; couriers need only info serving the active delivery. No party should receive risk scores or chat history automatically.
 
-### Bài tập 4 — Kiểm tra API khi schema mở rộng
+### Exercise 4 — Checking APIs When Schemas Expand
 
-**Tình huống:** Một PR thêm `customerEmail` vào entity `OrderEntity`; sau khi deploy, API danh sách đơn bất ngờ trả email.
+**Scenario:** A PR adds `customerEmail` to `OrderEntity`; after deployment, the order list API unexpectedly returns emails.
 
-**Yêu cầu:** Xác định nguyên nhân có thể, giải pháp thiết kế và ít nhất ba bài kiểm thử để ngăn tái diễn.
+**Task:** Identify the probable cause, design fix, and at least three tests to prevent recurrence.
 
-**Gợi ý:** Nếu controller trả entity, Jackson có thể serialize getter mới. Dùng DTO, projection, exact-field test, kiểm tra authorization và kiểm tra output từ các endpoint liên quan.
+**Guidance:** If controllers return entities, Jackson may serialize new getters. Use DTOs, projections, exact-field tests, authorization checks, and output checks on related endpoints.
 
-### Bài tập 5 — Đầu ra sự kiện phân tích
+### Exercise 5 — Analytics Event Output
 
-**Tình huống:** Hệ thống cần thống kê tổng đơn hàng theo ngày và thành phố, nhưng analytics nhận `customerId`, email, địa chỉ giao chi tiết, mã đơn, tọa độ và thời điểm chính xác tới giây.
+**Scenario:** A system needs daily order totals by city, yet analytics receives `customerId`, email, detailed street address, order ID, coordinates, and timestamps accurate to the second.
 
-**Yêu cầu:** Thiết kế response/event tối thiểu cho nhiệm vụ thống kê và đánh giá nguy cơ tái nhận diện.
+**Task:** Design a minimal response/event for the statistics task and evaluate re-identification risk.
 
-**Gợi ý:** Có thể tổng hợp gần nguồn thành `cityCode`, `day`, `orderCount`, `totalAmountSum`. Tránh dữ liệu định danh và vị trí chính xác. Khi nhóm rất nhỏ, phải cân nhắc ngưỡng công bố và khả năng ghép nối.
+**Guidance:** Aggregate near source into `cityCode`, `day`, `orderCount`, `totalAmountSum`. Avoid identifiers and precise location. For tiny groups, weigh release thresholds and linkage potential.
 
-## 17. Checklist trước khi phát hành endpoint
+## 17. Pre-Release Endpoint Checklist
 
-- [ ] Endpoint có **mục đích và consumer** được xác định; mỗi trường trong response có lý do cần thiết.
-- [ ] Người nhận được kiểm tra xác thực và quyền theo **tài nguyên, vai trò, tenant và thuộc tính** khi phù hợp.
-- [ ] Controller trả DTO theo mục đích, không serialize entity JPA hoặc model nội bộ trực tiếp.
-- [ ] Response DTO và DTO lồng nhau chỉ có field trong allowlist được duyệt.
-- [ ] Các trường nhạy cảm có thể giảm độ chính xác, che một phần hoặc không trả khi không cần.
-- [ ] Danh sách/tìm kiếm có phạm vi, bộ lọc và giới hạn số bản ghi phù hợp; tránh lộ qua autocomplete.
-- [ ] Server kiểm soát yêu cầu chọn field, GraphQL/gRPC resolver và export theo quyền.
-- [ ] Error body, URL, redirect và header không tiết lộ PII/token ngoài mục đích.
-- [ ] HTTP cache/CDN/browser cache được cấu hình phù hợp với mức nhạy cảm của response.
-- [ ] Log, tracing, APM, crash report và client analytics không sao chép nguyên body ngoài phạm vi.
-- [ ] API cho đối tác sử dụng contract riêng, giới hạn trường và trách nhiệm lưu/xóa.
-- [ ] Các data flow, bên nhận, thời hạn và quyền chủ thể được ghi nhận trong data inventory.
-- [ ] Kiểm thử so khớp **exact field set**, quyền theo đối tượng và trường hợp không được truy cập.
-- [ ] Schema hoặc consumer mới phải được review, đánh giá PIA/DPIA khi rủi ro hoặc nghĩa vụ yêu cầu.
-- [ ] Dữ liệu đã trả cho client/đối tác vẫn được xem xét trong quy trình yêu cầu chỉnh sửa/xóa khi áp dụng.
+- [ ] Endpoint has a defined **purpose and consumer**; each response field has a necessity rationale.
+- [ ] Recipients pass authentication and authorization by **resource, role, tenant, and attribute** where appropriate.
+- [ ] Controllers return purpose-specific DTOs, never serializing JPA entities or internal models directly.
+- [ ] Response DTOs and nested DTOs contain only fields in approved allowlists.
+- [ ] Sensitive fields have precision reduced, partial masking, or omission when unneeded.
+- [ ] List/search endpoints have proper scoping, filters, and record limits; prevent leakage via autocomplete.
+- [ ] Server enforces field selection requests, GraphQL/gRPC resolvers, and exports by permissions.
+- [ ] Error bodies, URLs, redirects, and headers do not expose PII/tokens out of purpose.
+- [ ] HTTP/CDN/browser caches are configured appropriately for response sensitivity.
+- [ ] Logs, tracing, APM, crash reports, and client analytics do not copy raw bodies out of scope.
+- [ ] Partner APIs use separate contracts with field limits and retention/deletion duties.
+- [ ] Data flows, recipients, retention, and subject rights are recorded in the data inventory.
+- [ ] Tests assert **exact field sets**, object-level authorization, and unauthorized-access cases.
+- [ ] New schemas or consumers trigger review and PIA/DPIA evaluation when risks or obligations require.
+- [ ] Data returned to clients/partners remains covered by rectification/erasure workflows where applicable.
 
-## 18. Ghi nhớ
+## 18. Takeaways
 
-1. **Tối thiểu hóa response** là chỉ cung cấp dữ liệu thật sự cần cho **mục đích, người nhận và thời điểm** đang xét.
-2. **Đăng nhập và có quyền xem tài nguyên không tự động cho phép xem mọi thuộc tính** của tài nguyên đó.
-3. **DTO, projection và allowlist phía server** giúp giới hạn cả trường đưa lên mạng lẫn cột đọc từ database; luôn kết hợp phân quyền theo đối tượng/thuộc tính.
-4. **Dữ liệu có thể rò rỉ ngoài body:** nested entity, lỗi, header, cache, log, GraphQL, WebSocket, export và bên nhận thứ ba.
-5. **Response nhỏ hơn thường đồng nghĩa ít bản sao dữ liệu cá nhân phát sinh hơn**, hỗ trợ giới hạn mục đích, quản lý chia sẻ, lưu giữ và thực thi quyền của chủ thể.
+1. **Response minimization** means providing only data genuinely needed for the **purpose, recipient, and moment** in question.
+2. **Being logged in and authorized to view a resource does not automatically grant permission to view every attribute** of that resource.
+3. **DTOs, projections, and server-side allowlists** limit both network-transmitted fields and database-read columns; always combine with object/attribute authorization.
+4. **Data can leak outside the body:** nested entities, errors, headers, caches, logs, GraphQL, WebSockets, exports, and third-party recipients.
+5. **Smaller responses typically mean fewer personal data copies spawned**, supporting purpose limitation, sharing governance, retention, and exercising subject rights.
 
-> **Câu hỏi code review:** “Nếu bỏ trường này khỏi response, màn hình hoặc consumer cụ thể có thực sự không hoạt động được không? Nếu trường phải xuất hiện, ai được phép nhận, ở độ chi tiết nào, trong bao lâu và có cơ chế nào ngăn nó đi tiếp sang mục đích khác?”
+> **Code review question:** "If we remove this field from the response, does the specific screen or consumer genuinely break? If the field must appear, who is authorized to receive it, at what granularity, for how long, and what prevents it from flowing onward into another purpose?"

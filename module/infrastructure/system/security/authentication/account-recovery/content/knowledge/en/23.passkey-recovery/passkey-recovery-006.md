@@ -1,125 +1,125 @@
-# Gắn passkey đúng tài khoản trong luồng khôi phục
+# Binding Passkeys to the Right Account in Recovery Flows
 
-## 1. Account binding là quyết định cấp quyền truy cập về sau
+## 1. Account Binding Is a Future Access-Granting Decision
 
-Trong chương **Passkey Recovery**, **Passkey account binding** là việc thiết lập liên kết giữa một credential passkey và đúng tài khoản tại dịch vụ. Sau khi liên kết được chấp nhận, những lần xác thực hợp lệ bằng credential đó có thể tạo quyền truy cập cho tài khoản tương ứng.
+In the **Passkey Recovery** chapter, **Passkey account binding** is establishing the link between a passkey credential and the exact account at the service. Once the binding is accepted, valid authentications using that credential can grant access to the corresponding account.
 
-Trong phạm vi `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, đây là điểm nối giữa **chứng minh quyền khôi phục** và **cấp một phương thức xác thực mới**. Người dùng có thể đã mất mật khẩu, MFA, passkey hoặc thiết bị cũ, nhưng hệ thống vẫn phải trả lời được hai câu hỏi riêng:
+Within the scope of `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, this is the bridge between **proving recovery authority** and **issuing a new authentication method**. The user may have lost their old password, MFA, passkey, or device, yet the system must still answer two separate questions:
 
-1. Người đang thực hiện có đủ quyền thay phương thức xác thực cho tài khoản này không?
-2. Credential mới có được đăng ký, lưu và sử dụng trong đúng ngữ cảnh tài khoản đã được cấp quyền không?
+1. Does the actor have sufficient authority to replace authentication methods for this account?
+2. Is the new credential registered, stored, and used within the exact authorized account context?
 
-Ví dụ, Mai khôi phục tài khoản A sau khi mất điện thoại. Máy chủ xác minh bằng chứng cho A, nhưng endpoint hoàn tất lại lấy `accountId` từ request. Đối thủ sửa request để gắn credential do mình kiểm soát vào tài khoản B. Dù phản hồi đăng ký vượt qua kiểm tra giao thức, quyết định gắn credential vào B vẫn sai vì quyền khôi phục chỉ dành cho A.
+For example, Mai recovers account A after losing a phone. The server verifies evidence for A, yet the completion endpoint reads `accountId` from the request. An adversary modifies the request to bind a credential they control to account B. Even though the registration response passes protocol checks, the decision to bind the credential to B is wrong because recovery authority was only for A.
 
-Một lỗi khác xảy ra ngay trong trình duyệt của Mai: tab khôi phục đang xử lý A, còn một tab khác đã đăng nhập B. Nếu máy chủ dùng “tài khoản hiện tại” trong cookie để chọn đích ở bước cuối, credential có thể bị gắn nhầm mà người dùng không nhận ra.
+Another bug occurs right inside Mai's browser: the recovery tab is processing A, while another tab is signed in to B. If the server uses the “current account” from a cookie to pick the target at the final step, the credential may be bound to the wrong account without the user realizing it.
 
-Các mô hình dữ liệu và luồng trong bài là **thiết kế tham khảo**. Chúng minh họa cách giữ nguyên tài khoản đích, kiểm soát token dùng một lần, xử lý cạnh tranh và giới hạn session; không phải API có sẵn hoặc cấu hình bảo đảm an toàn cho mọi sản phẩm.
+The data models and flows in this lesson are **reference designs**. They illustrate how to keep the target account intact, control single-use tokens, handle concurrency, and bound sessions; they are not an out-of-the-box API or a configuration guaranteed secure for every product.
 
-## 2. Phân biệt các định danh trước khi thiết kế
+## 2. Distinguishing Identifiers Before Designing
 
-### 2.1. Không có một trường ID duy nhất thay cho mọi quan hệ
+### 2.1. No Single ID Field Replaces All Relationships
 
-| Thành phần | Vai trò trong thiết kế | Không tự chứng minh điều gì |
+| Component | Role in the design | What it does not prove by itself |
 |---|---|---|
-| `account_id` | Định danh tài khoản nội bộ | Người gửi biết ID có quyền sửa tài khoản |
-| `identity_scope_id` | Miền danh tính mà tài khoản thuộc về | Một tenant do client chọn là tenant được phép |
-| RP ID | Phạm vi relying party của credential | Credential thuộc người dùng hay tenant cụ thể nào |
-| `credential_id` | Tra cứu bản ghi credential | Người biết ID giữ được khóa riêng |
-| `public_key` | Kiểm tra assertion theo giao thức | Việc gắn khóa vào tài khoản ban đầu đã được cấp quyền |
-| `user_handle` | Liên kết danh tính WebAuthn với tài khoản phía RP | Chuỗi handle tự nó là bằng chứng đăng nhập |
-| `recovery_transaction_id` | Theo dõi một giao dịch khôi phục | Người biết mã giao dịch được cấp quyền khôi phục |
-| `ceremony_id` | Tra cứu một lần đăng ký hoặc xác thực | Ceremony đó đang còn hiệu lực và đúng mục đích |
+| `account_id` | Internal account identifier | That a sender knowing the ID has authority to modify the account |
+| `identity_scope_id` | Identity domain to which the account belongs | That a client-selected tenant is an authorized tenant |
+| RP ID | Relying party scope of the credential | Which specific user or tenant owns the credential |
+| `credential_id` | Lookup key for credential record | That someone knowing the ID holds the private key |
+| `public_key` | Verifies assertions per protocol | That binding the key to the initial account was authorized |
+| `user_handle` | Links WebAuthn identity to RP-side account | That the handle string itself is sign-in evidence |
+| `recovery_transaction_id` | Tracks a recovery transaction | That someone knowing the transaction ID holds recovery authority |
+| `ceremony_id` | Looks up a registration or authentication ceremony | That the ceremony is still valid and matches the purpose |
 
-Một dịch vụ có thể dùng định danh khác với bảng trên. Điều cần giữ là quan hệ và nguồn tin cậy của từng giá trị, không phải tên cột.
+A service may use identifiers different from the table above. What must be preserved are the relationships and trust sources of each value, not the column names.
 
-### 2.2. Tài khoản tại dịch vụ khác với tài khoản nhà cung cấp passkey
+### 2.2. Service Accounts Differ from Passkey Provider Accounts
 
-Mai có thể dùng một trình quản lý để lưu passkey cho nhiều tài khoản và nhiều dịch vụ. Tài khoản đăng nhập vào trình quản lý không mặc nhiên là tài khoản đích tại RP.
+Mai may use one manager to store passkeys for multiple accounts and multiple services. The account signed into the manager is not inherently the target account at the RP.
 
-Trong thiết kế của dịch vụ, không thực hiện các suy luận sau:
+In the service's design, do not make the following inferences:
 
-- Email của nhà cung cấp giống email hồ sơ nên được phép gắn credential.
-- Máy có tên giống thiết bị cũ nên credential mới thuộc chủ tài khoản.
-- Passkey xuất hiện lại sau đồng bộ nên một liên kết đã bị thu hồi được tự hoạt động lại.
-- Cùng trình quản lý passkey nên có thể chuyển credential giữa hai tài khoản nội bộ.
+- The provider email matches the profile email, so binding a credential is allowed.
+- The machine has the same name as an old device, so the new credential belongs to the account owner.
+- A passkey reappeared after syncing, so a revoked binding automatically becomes active again.
+- The same passkey manager was used, so a credential can be moved between two internal accounts.
 
-Nếu người dùng phục hồi được passkey cũ qua nhà cung cấp, RP vẫn cần xác thực credential còn được phép. Nếu phải tạo credential mới, quyền gắn mới cần được cấp từ ngữ cảnh tài khoản tại RP.
+If the user recovers the old passkey through the provider, the RP still needs to authenticate that the credential remains permitted. If a new credential must be created, authority to bind it must come from the RP account context.
 
-## 3. User handle ổn định, tên hiển thị có thể thay đổi
+## 3. Stable User Handles, Mutable Display Names
 
-### 3.1. Thiết kế một định danh riêng cho WebAuthn
+### 3.1. Designing a Dedicated Identifier for WebAuthn
 
-WebAuthn quy định `user.id` là chuỗi byte dài từ 1 đến 64 byte. Đây là user handle, không phải tên để hiển thị. [W3C — User account parameters](https://www.w3.org/TR/webauthn-3/#dictdef-publickeycredentialuserentity).
+WebAuthn defines `user.id` as a byte sequence from 1 to 64 bytes long. This is the user handle, not a display name. [W3C — User account parameters](https://www.w3.org/TR/webauthn-3/#dictdef-publickeycredentialuserentity).
 
-Một cách triển khai tham khảo là sinh ngẫu nhiên 32 byte khi tạo danh tính WebAuthn, rồi lưu ổn định cho tài khoản trong RP đó. Con số 32 byte ở đây là lựa chọn của ví dụ.
+A reference implementation generates 32 random bytes when creating the WebAuthn identity, then stores it stably for that account within that RP. The 32-byte number here is an example choice.
 
 ```text
 rp_id = login.example.test
 identity_scope_id = customer-main
 account_id = A-1842
-user_handle = <32 byte ngẫu nhiên, đã lưu>
+user_handle = <32 random bytes, stored>
 
-credential C1 -> danh tính WebAuthn của A-1842
-credential C2 -> cùng danh tính WebAuthn của A-1842
+credential C1 -> WebAuthn identity of A-1842
+credential C2 -> same WebAuthn identity of A-1842
 ```
 
-Handle không cần chứa email, số điện thoại, mã nhân viên hoặc thông tin hồ sơ có thể đổi. Không sinh một handle mới mỗi lần thêm passkey cho cùng danh tính, và không cấp handle của tài khoản đã xóa cho tài khoản khác.
+The handle does not need to contain email, phone number, employee ID, or mutable profile details. Do not generate a new handle every time a passkey is added to the same identity, and never reassign a deleted account's handle to another account.
 
-MDN mô tả `userHandle` trong assertion là định danh opaque có nguồn từ `user.id` lúc tạo credential; dữ liệu này không dành cho người đọc và không nên chứa thông tin nhận dạng cá nhân. [MDN — AuthenticatorAssertionResponse.userHandle](https://developer.mozilla.org/en-US/docs/Web/API/AuthenticatorAssertionResponse/userHandle).
+MDN describes `userHandle` in an assertion as an opaque identifier originating from `user.id` at credential creation; it is not meant to be human-readable and should not contain personally identifiable information. [MDN — AuthenticatorAssertionResponse.userHandle](https://developer.mozilla.org/en-US/docs/Web/API/AuthenticatorAssertionResponse/userHandle).
 
-### 3.2. Không chọn chủ tài khoản từ tên trong hộp chọn passkey
+### 3.2. Do Not Pick the Account Owner from Names in the Passkey Picker
 
-Các trường `user.name` và `user.displayName` giúp người dùng phân biệt tài khoản khi tương tác. Chúng không thay cho bản ghi định danh phía máy chủ. [MDN — Creation options](https://developer.mozilla.org/en-US/docs/Web/API/PublicKeyCredentialCreationOptions#user).
+The `user.name` and `user.displayName` fields help users distinguish accounts during interaction. They do not replace server-side identity records. [MDN — Creation options](https://developer.mozilla.org/en-US/docs/Web/API/PublicKeyCredentialCreationOptions#user).
 
-Giả sử Mai đổi email từ `mai-old@example.test` sang `mai-new@example.test`. Thiết kế nên giữ nguyên `account_id` và handle, rồi xử lý nhãn hiển thị theo khả năng hỗ trợ. Không tìm hoặc tạo tài khoản mới từ email cũ còn xuất hiện trong giao diện authenticator.
+Suppose Mai changes her email from `mai-old@example.test` to `mai-new@example.test`. The design should keep `account_id` and the handle unchanged, and handle display labels according to supported capabilities. Never look up or create a new account from an old email still appearing in the authenticator UI.
 
-Handle cũng không phải bí mật dùng để khôi phục. Đối thủ biết handle không được quyền đăng ký credential mới, giống như biết mã khách hàng không được quyền thay khóa đăng nhập của khách hàng đó.
+The handle is also not a secret used for recovery. An adversary who knows the handle gets no right to register a new credential, just as knowing a customer number grants no right to change that customer's login key.
 
-## 4. Tách quyền gắn credential khỏi kết quả đăng ký
+## 4. Separating Credential-Binding Authority from Registration Outcomes
 
-### 4.1. Đang đăng nhập chưa chắc đủ quyền thêm passkey
+### 4.1. Being Signed In Does Not Necessarily Authorize Adding a Passkey
 
-Một session có thể được tạo từ lâu, có mức xác thực chưa phù hợp hoặc đang bị đối thủ sử dụng. Nếu chỉ cần session đó là được thêm passkey, cookie bị đánh cắp có thể trở thành quyền truy cập lâu dài.
+A session may have been created long ago, hold an inappropriate authentication level, or be used by an adversary. If merely holding that session suffices to add a passkey, a stolen cookie can become long-term access.
 
-OWASP khuyến nghị xem đăng ký passkey là thay đổi tài khoản nhạy cảm, xác thực lại phù hợp và ràng buộc ceremony với tài khoản dự định ở phía máy chủ. [OWASP — Authorized account context](https://cheatsheetseries.owasp.org/cheatsheets/Passkey_Security_Cheat_Sheet.html#establish-an-authorized-account-context).
+OWASP recommends treating passkey registration as a sensitive account modification, requiring appropriate re-authentication, and binding the ceremony to the intended account server-side. [OWASP — Authorized account context](https://cheatsheetseries.owasp.org/cheatsheets/Passkey_Security_Cheat_Sheet.html#establish-an-authorized-account-context).
 
-Trong ứng dụng tham khảo, quyền gắn có thể đến từ:
+In the reference application, binding authority can come from:
 
-| Ngữ cảnh | Điều kiện trước khi bắt đầu | Phạm vi kết quả |
+| Context | Precondition before starting | Result scope |
 |---|---|---|
-| Thêm passkey khi còn phương thức an toàn | Xác thực lại đáp ứng chính sách quản lý phương thức | Thêm credential cho chính tài khoản đã xác thực |
-| Khôi phục khi không còn phương thức cần thiết | Bằng chứng khôi phục đã được chấp nhận cho tài khoản đích | Grant giới hạn để đăng ký credential thay thế |
-| Tạo tài khoản mới | Giao dịch tạo tài khoản đã xác định đúng danh tính đích | Gắn credential cho tài khoản vừa tạo |
-| Hỗ trợ hoặc quản trị | Quy trình riêng, quyền thao tác rõ, có kiểm soát và audit | Hành động cụ thể được phê duyệt trong phạm vi được giao |
+| Adding a passkey when a safe method remains | Re-authentication satisfying method-management policy | Add credential for that exact authenticated account |
+| Recovering when required methods are lost | Accepted recovery evidence for the target account | Limited grant to register a replacement credential |
+| Creating a new account | Account creation transaction has established the target identity | Bind credential to the newly created account |
+| Support or administration | Dedicated workflow, explicit operational authority, controls, and audit | Specific approved action within delegated scope |
 
-Không trộn các ngữ cảnh chỉ vì chúng cùng gọi `navigator.credentials.create()`. Quyền nguồn của một luồng tạo tài khoản mới không được dùng để ghi vào tài khoản đã tồn tại.
+Do not mix contexts merely because they all call `navigator.credentials.create()`. Source authority from a new-account creation flow must never be used to write to an existing account.
 
-### 4.2. Khi mất mọi phương thức, quyền phải đến từ khôi phục
+### 4.2. When All Methods Are Lost, Authority Must Come from Recovery
 
-NIST mô tả khôi phục tài khoản là lấy lại khả năng truy cập sau khi mất quyền kiểm soát authenticator cần thiết; khi hoàn tất, người dùng có thể gắn authenticator mới. [NIST — Account recovery](https://pages.nist.gov/800-63-4/sp800-63b.html#account-recovery).
+NIST describes account recovery as regaining access after losing control of required authenticators; upon completion, the user can bind a new authenticator. [NIST — Account recovery](https://pages.nist.gov/800-63-4/sp800-63b.html#account-recovery).
 
-Điều này không có nghĩa một OTP bất kỳ luôn đủ quyền thay passkey. Dịch vụ cần xác định bộ bằng chứng phù hợp với tài khoản, rủi ro và cách tài khoản đã được thiết lập. Nếu chưa đủ bằng chứng, việc người yêu cầu có thể tạo một passkey mới trên máy của mình không giải quyết được khoảng thiếu đó.
+This does not mean any arbitrary OTP always authorizes replacing a passkey. The service must define the evidence set suited to the account, risk, and how the account was established. If evidence is insufficient, the requester's ability to create a new passkey on their own device does not fill that gap.
 
-Ví dụ, thao tác vân tay khi tạo credential mới diễn ra với thiết bị đang được dùng. Nó không tự đối chiếu người đang chạm cảm biến với chủ tài khoản lịch sử của Mai. Luồng khôi phục vẫn phải chịu trách nhiệm về mối liên hệ đó.
+For example, the fingerprint gesture when creating a new credential happens against the device currently in use. It does not automatically match the person touching the sensor to Mai's historical account ownership. The recovery flow still bears responsibility for that link.
 
-## 5. Các bất biến của một liên kết an toàn
+## 5. Invariants of a Secure Binding
 
-Thiết kế tham khảo dưới đây giữ các bất biến sau trong toàn bộ giao dịch:
+The reference design below upholds these invariants throughout the transaction:
 
-1. **Một tài khoản đích:** account và miền danh tính được quyết định khi cấp quyền, không đổi ở callback.
-2. **Một mục đích:** quyền `ENROLL_REPLACEMENT_PASSKEY` không tự dùng để đổi email, gỡ MFA hoặc hợp nhất tài khoản.
-3. **Một ngữ cảnh đăng ký:** challenge gắn với grant, ceremony, RP và chính sách xác minh cụ thể.
-4. **Một chủ cho mỗi credential trong RP:** không chuyển một credential đã đăng ký sang tài khoản khác để xử lý trùng.
-5. **Một lần hoàn tất:** một grant không tạo nhiều kết quả liên kết qua retry hoặc request đồng thời.
-6. **Trạng thái nguồn còn hợp lệ:** quyền bị hủy, tài khoản bị khóa hoặc phiên bản bảo mật thay đổi phải được xét lại trước commit.
-7. **Session được cấp theo chính sách:** ghi được credential không tự cấp mọi quyền nghiệp vụ.
-8. **Có thể truy vết:** hệ thống ghi nhận credential được gắn do xác thực lại, khôi phục hay một quy trình được phép khác.
+1. **One target account:** account and identity scope are decided when granting authority, never altered in callbacks.
+2. **One purpose:** `ENROLL_REPLACEMENT_PASSKEY` authority cannot be used to change email, remove MFA, or merge accounts.
+3. **One registration context:** the challenge is bound to the specific grant, ceremony, RP, and verification policy.
+4. **One owner per credential within an RP:** never transfer an already-registered credential to another account to resolve duplicates.
+5. **One completion:** a single grant cannot produce multiple binding outcomes via retries or concurrent requests.
+6. **Source state remains valid:** revoked authority, locked accounts, or changed security versions must be re-evaluated before commit.
+7. **Sessions issued per policy:** writing a credential does not automatically grant all business privileges.
+8. **Traceability:** the system records whether the credential was bound via re-authentication, recovery, or another authorized workflow.
 
-Các bất biến này giúp nhận diện lỗi mà một phép kiểm tra chữ ký đơn lẻ không phát hiện được. Ví dụ, request có thể đúng challenge và đúng origin nhưng vẫn không được hoàn tất nếu grant đã bị người dùng hủy trước đó.
+These invariants catch bugs that a lone signature check misses. For example, a request might have the right challenge and origin yet still must not complete if the user cancelled the grant earlier.
 
-## 6. Mô hình dữ liệu tham khảo
+## 6. Reference Data Model
 
-### 6.1. Tách danh tính, credential và giao dịch
+### 6.1. Separating Identity, Credentials, and Transactions
 
 ```text
 account
@@ -172,13 +172,13 @@ registration_ceremony
   completion_fingerprint
 ```
 
-`verifier_metadata` đại diện cho dữ liệu mà thư viện và chính sách thực tế cần; không nên hiểu đây là một cột JSON tùy ý thay cho việc mô hình hóa các thuộc tính cần truy vấn hoặc ràng buộc.
+`verifier_metadata` represents data needed by the actual library and policy; it should not be treated as an arbitrary JSON dump in place of modeling attributes that require querying or constraints.
 
-Grant có thể chỉ là trạng thái máy chủ. Nếu client phải trình một token, token đó cần bí mật đủ mạnh, thời hạn, kiểm soát sử dụng và cơ chế tra cứu an toàn; không dùng riêng `grant_id` công khai như một bearer secret.
+A grant may be purely server-side state. If the client must present a token, that token needs a sufficiently strong secret, expiration, usage control, and safe lookup mechanism; never use a public `grant_id` alone as a bearer secret.
 
-### 6.2. Ràng buộc duy nhất phải có đúng phạm vi
+### 6.2. Unique Constraints Must Have the Right Scope
 
-Với mô hình một RP chứa nhiều tài khoản, có thể dùng các ràng buộc logic:
+In a model where one RP holds many accounts, logical constraints can be used:
 
 ```text
 UNIQUE webauthn_identity(rp_id, user_handle_bytes)
@@ -189,56 +189,56 @@ passkey_credential(rp_id, user_handle_bytes)
   REFERENCES webauthn_identity(rp_id, user_handle_bytes)
 ```
 
-Bản ghi credential trỏ tới danh tính WebAuthn; tài khoản được suy ra qua liên kết đó. Nếu triển khai lưu lặp cả `account_id` trong credential để truy vấn nhanh, cần thêm ràng buộc nhất quán để hai đường không trỏ sang hai chủ khác nhau.
+The credential record points to the WebAuthn identity; the account is derived via that link. If an implementation also denormalizes `account_id` in the credential table for fast queries, add consistency constraints so the two paths cannot point to two different owners.
 
-Chỉ đặt `UNIQUE(account_id, credential_id)` là chưa đủ cho mô hình này: nó vẫn cho phép cùng credential xuất hiện dưới A và B. Cũng cần so sánh ID theo byte hoặc biểu diễn chuẩn hóa, tránh hai chuỗi base64 khác hình thức trở thành hai bản ghi cho cùng dữ liệu.
+Setting only `UNIQUE(account_id, credential_id)` is insufficient for this model: it still allows the same credential to appear under both A and B. Also compare IDs by bytes or canonical representation to avoid two different base64 encodings of the same data becoming two records.
 
-### 6.3. Không dùng upsert để đổi chủ credential
+### 6.3. Never Use Upsert to Change Credential Ownership
 
-Một thao tác như sau rất nguy hiểm:
+An operation like the following is dangerous:
 
 ```sql
--- Phản ví dụ: lỗi trùng có thể biến thành chuyển chủ credential.
+-- Anti-example: a duplicate error can turn into credential ownership transfer.
 INSERT INTO passkey_credential (...)
 VALUES (...)
 ON CONFLICT (rp_id, credential_id_bytes)
 DO UPDATE SET user_handle_bytes = EXCLUDED.user_handle_bytes;
 ```
 
-Khi trùng, hệ thống cần phân biệt retry của kết quả đã commit với một đăng ký mới không hợp lệ. Không đổi chủ hoặc thay public key của bản ghi cũ để “cho người dùng tiếp tục”.
+Upon conflict, the system must distinguish a retry of an already-committed result from an invalid new registration. Never reassign ownership or replace the public key of an old record just to “let the user continue.”
 
-Việc hợp nhất tài khoản hoặc di chuyển danh tính là nghiệp vụ riêng, cần quyền và quy tắc riêng. Nó không phải cách sửa nhanh một lỗi đăng ký passkey.
+Account merging or identity migration is a separate business operation requiring its own authority and rules. It is not a quick fix for a passkey registration error.
 
-## 7. Luồng gắn passkey sau khi đủ bằng chứng khôi phục
+## 7. Binding Flow After Sufficient Recovery Evidence
 
-### 7.1. Quyền nguồn đi trước ceremony
+### 7.1. Source Authority Precedes the Ceremony
 
 ```mermaid
 sequenceDiagram
-    actor U as Người dùng
-    participant C as Trình duyệt
-    participant R as Dịch vụ khôi phục
-    participant W as Bộ xác minh WebAuthn
-    participant D as Kho trạng thái
+    actor U as User
+    participant C as Browser
+    participant R as Recovery service
+    participant W as WebAuthn verifier
+    participant D as State store
 
-    U->>R: Trình bằng chứng qua luồng khôi phục
-    R->>R: Xác định tài khoản A và kiểm tra chính sách
-    R->>D: Cấp grant giới hạn cho A
-    C->>R: Bắt đầu đăng ký trong ngữ cảnh khôi phục
-    R->>D: Kiểm tra grant và tạo ceremony cho A
-    R-->>C: Creation options và ceremony_id
-    C->>C: Người dùng tạo passkey
-    C->>R: Gửi phản hồi đăng ký
-    R->>W: Xác minh với kỳ vọng lấy từ ceremony
-    W-->>R: Kết quả xác minh giao thức
-    R->>D: Kiểm tra lại quyền và commit nguyên tử
-    D-->>R: Credential đã gắn với A, grant đã dùng
-    R-->>C: Kết quả và bước xác thực tiếp theo
+    U->>R: Present evidence via recovery flow
+    R->>R: Identify account A and check policy
+    R->>D: Issue limited grant for A
+    C->>R: Start registration in recovery context
+    R->>D: Check grant and create ceremony for A
+    R-->>C: Creation options and ceremony_id
+    C->>C: User creates passkey
+    C->>R: Submit registration response
+    R->>W: Verify with expectations loaded from ceremony
+    W-->>R: Protocol verification result
+    R->>D: Re-check authority and commit atomically
+    D-->>R: Credential bound to A, grant consumed
+    R-->>C: Outcome and next authentication step
 ```
 
-Trong sơ đồ, bằng chứng khôi phục không được chuyển thành quyền tùy ý trên mọi tài khoản. Grant chỉ cho hành động đã định, và ceremony kế thừa tài khoản từ grant.
+In the diagram, recovery evidence is not converted into arbitrary authority across all accounts. The grant authorizes only the defined action, and the ceremony inherits the target account from the grant.
 
-Một request bắt đầu có thể chỉ cần:
+An initiation request might simply need:
 
 ```json
 {
@@ -247,23 +247,23 @@ Một request bắt đầu có thể chỉ cần:
 }
 ```
 
-Máy chủ xác minh quyền truy cập giao dịch R-93 từ ngữ cảnh bảo mật đã thiết lập. Biết mã R-93, sửa `action` trong JSON hoặc tự thêm `accountId` không cấp thêm quyền.
+The server verifies access authority for transaction R-93 from the established security context. Knowing ID R-93, modifying `action` in JSON, or injecting `accountId` grants no additional privileges.
 
-### 7.2. Creation options lấy thông tin đích từ máy chủ
+### 7.2. Creation Options Pull Target Info from the Server
 
-Ví dụ dưới đây chỉ minh họa các trường chính ở dạng truyền JSON:
+The example below illustrates only the main fields in JSON transport form:
 
 ```json
 {
   "ceremonyId": "REG-71",
   "publicKey": {
-    "challenge": "<base64url của challenge ngẫu nhiên>",
+    "challenge": "<base64url of random challenge>",
     "rp": {
       "id": "login.example.test",
       "name": "Example Learning"
     },
     "user": {
-      "id": "<base64url của user handle đã lưu cho A>",
+      "id": "<base64url of stored user handle for A>",
       "name": "mai@example.test",
       "displayName": "Mai"
     },
@@ -280,15 +280,15 @@ Ví dụ dưới đây chỉ minh họa các trường chính ở dạng truyề
 }
 ```
 
-Trước khi gọi API trình duyệt, các giá trị nhị phân cần được chuyển về kiểu dữ liệu mà API yêu cầu bằng cơ chế chuyển đổi được hỗ trợ. Danh sách thuật toán là ví dụ, phải khớp với cấu hình verifier thực tế. `residentKey`, `userVerification` và `attestation` là những lựa chọn khác nhau trong creation options. [MDN — PublicKeyCredentialCreationOptions](https://developer.mozilla.org/en-US/docs/Web/API/PublicKeyCredentialCreationOptions).
+Before calling the browser API, binary values must be converted into the data types expected by the API using a supported conversion mechanism. The algorithm list is illustrative and must match the live verifier configuration. `residentKey`, `userVerification`, and `attestation` are distinct options in creation options. [MDN — PublicKeyCredentialCreationOptions](https://developer.mozilla.org/en-US/docs/Web/API/PublicKeyCredentialCreationOptions).
 
-Trong luồng tham khảo này, chủ động yêu cầu UV để đăng ký credential thay thế. Không suy ra danh tính lịch sử của người dùng chỉ từ việc tùy chọn đó được đáp ứng.
+In this reference flow, UV is actively required for replacement credential registration. Do not infer the user's historical identity simply from that option being satisfied.
 
-Nếu tài khoản dùng nhiều passkey, server có thể đưa credential phù hợp vào `excludeCredentials`. Đây không phải ràng buộc duy nhất tại cơ sở dữ liệu, cũng không phải cơ chế cấp quyền hoặc chống chuyển chủ.
+If the account uses multiple passkeys, the server can place eligible credentials in `excludeCredentials`. This is neither a database uniqueness constraint nor an authorization or anti-ownership-transfer mechanism.
 
-### 7.3. Lưu đủ kỳ vọng cho lần hoàn tất
+### 7.3. Storing Complete Expectations for Completion
 
-Một ceremony cần lưu hoặc ràng buộc có thể kiểm chứng:
+A ceremony must store or verifiably bind:
 
 ```text
 ceremony_id = REG-71
@@ -296,37 +296,37 @@ type = PASSKEY_REGISTRATION
 grant_id = G-28
 target = (customer-main, A-1842)
 rp_id = login.example.test
-expected_user_handle = handle của A-1842
+expected_user_handle = handle of A-1842
 expected_origin_policy = web-recovery-v3
 verification_policy_version = 12
-challenge = 32 byte ngẫu nhiên
+challenge = 32 random bytes
 recovery_context_id = RC-8
 expected_security_version = 17
-expires_at = thời điểm do máy chủ quyết định
+expires_at = server-determined timestamp
 status = PENDING
 ```
 
-Độ dài challenge 32 byte là lựa chọn minh họa. Thời hạn nên đủ ngắn theo mô hình rủi ro và khả năng thao tác; không lấy timestamp do client gửi làm quyết định hết hạn.
+A 32-byte challenge length is an illustrative choice. Lifetime should be suitably short per risk model and usability; never rely on a client-sent timestamp to decide expiration.
 
-Không chỉ lưu challenge vào một biến toàn cục kiểu `session.lastChallenge`. Hai tab có thể ghi đè nhau, và bước hoàn tất có thể vô tình dùng challenge của lần đăng nhập thay cho lần đăng ký.
+Do not store the challenge solely in a global session field like `session.lastChallenge`. Two tabs can overwrite each other, and a completion step could accidentally use a login challenge in place of a registration challenge.
 
-Nếu dùng state được ký thay cho một số cột máy chủ, vẫn cần cơ chế quản lý hủy, dùng một lần và thay đổi trạng thái bảo mật. Chữ ký của state không tự ngăn một token hợp lệ bị phát lại.
+If using signed state instead of some server columns, cancellation management, single-use enforcement, and security-state changes are still required. Signing state does not by itself prevent a valid token from being replayed.
 
-## 8. Xác minh giao thức và kiểm tra quyền là hai lớp
+## 8. Protocol Verification and Authorization Checks Are Two Layers
 
-### 8.1. Dùng verifier với kỳ vọng do máy chủ quyết định
+### 8.1. Running the Verifier with Server-Determined Expectations
 
-OWASP khuyến nghị dùng thư viện WebAuthn được duy trì, còn ứng dụng chịu trách nhiệm về challenge, ngữ cảnh tài khoản, session và vòng đời credential. [OWASP — Use a maintained library](https://cheatsheetseries.owasp.org/cheatsheets/Passkey_Security_Cheat_Sheet.html#use-a-maintained-library).
+OWASP recommends using a maintained WebAuthn library while the application takes responsibility for challenges, account context, sessions, and credential lifecycles. [OWASP — Use a maintained library](https://cheatsheetseries.owasp.org/cheatsheets/Passkey_Security_Cheat_Sheet.html#use-a-maintained-library).
 
-Trong kiến trúc tham khảo, bộ xác minh nhận phản hồi cùng cấu hình đã lưu: loại ceremony, challenge, origin được phép, RP ID, chính sách UV, thuật toán và attestation. Ứng dụng không nhận một cờ `verified=true` do client tự gửi để thay kết quả verifier.
+In the reference architecture, the verifier receives the response alongside stored configuration: ceremony type, challenge, allowed origins, RP ID, UV policy, algorithms, and attestation. The application never accepts a client-sent `verified=true` flag in place of the verifier result.
 
-Cũng không lấy `expectedOrigin` hoặc `expectedRpId` từ request hoàn tất. Nếu client tự chọn cả dữ liệu cần kiểm tra lẫn giá trị kỳ vọng, kiểm tra mất ý nghĩa.
+Nor does it read `expectedOrigin` or `expectedRpId` from the completion request. If the client supplies both the data to verify and the expected values, verification becomes meaningless.
 
-Với attestation `none`, không giả định mọi đăng ký đều có chữ ký của khóa riêng credential mới để chứng minh sở hữu. Nếu cần xác nhận sử dụng credential, có thể yêu cầu một assertion mới sau đăng ký. [W3C — Registration verification](https://www.w3.org/TR/webauthn-3/#sctn-registering-a-new-credential).
+With `attestation: "none"`, do not assume every registration carries a signature from the new credential's private key proving possession. If confirming credential usability is needed, require a fresh assertion after registration. [W3C — Registration verification](https://www.w3.org/TR/webauthn-3/#sctn-registering-a-new-credential).
 
-### 8.2. Callback không được chọn lại tài khoản
+### 8.2. Callbacks Must Not Re-Select the Account
 
-Một callback tham khảo có dạng:
+A reference callback looks like:
 
 ```text
 POST /recovery/passkeys/registration/finish
@@ -337,35 +337,35 @@ POST /recovery/passkeys/registration/finish
 }
 ```
 
-Nếu API có thêm ID tài khoản phục vụ điều hướng, ID đó chỉ được đối chiếu với ngữ cảnh đã cấp quyền; không dùng nó để thay tài khoản đích.
+If the API includes an account ID for routing, that ID is only cross-checked against the authorized context; never use it to change the target account.
 
-Những giá trị sau không được dùng như bằng chứng chọn chủ credential:
+The following values must never be used as evidence to choose a credential owner:
 
-- Email vừa nhập lại trên màn hình hoàn tất.
-- `accountId`, `tenantId` hoặc `userHandle` do client tự thêm.
-- Tên passkey hoặc tên thiết bị người dùng đặt.
-- Tài khoản đăng nhập ở một tab khác.
-- Thông tin “đã xác minh nhà cung cấp” không được RP kiểm chứng.
+- An email re-entered on the completion screen.
+- Client-supplied `accountId`, `tenantId`, or `userHandle`.
+- User-defined passkey name or device name.
+- An account signed in on another browser tab.
+- Unverified RP-side claims of “provider verified.”
 
-Phản hồi đăng ký không phải một bản xác nhận danh tính chứa mọi trường `user` ban đầu. Máy chủ phải giữ handle kỳ vọng trong state của mình, không chờ một trường `user.id` do client gửi lại để quyết định liên kết.
+A registration response is not an identity confirmation containing all original `user` fields. The server must retain the expected handle in its state rather than waiting for a client-returned `user.id` field to decide the binding.
 
-### 8.3. Bảo vệ cả điểm bắt đầu lẫn hoàn tất
+### 8.3. Protecting Both Initiation and Completion
 
-Một đối thủ có thể lừa trình duyệt đã đăng nhập bắt đầu thay phương thức hoặc hoàn tất một giao dịch không mong muốn. Luồng cần cơ chế chống CSRF phù hợp, cookie và session được cấu hình đúng, cùng kiểm soát origin ở tầng ứng dụng.
+An adversary can trick a signed-in browser into initiating method replacement or completing an unwanted transaction. The flow needs appropriate CSRF protection, properly configured cookies and sessions, and application-layer origin checks.
 
-WebAuthn origin verification bảo vệ ceremony theo giao thức; nó không thay mọi kiểm soát đối với endpoint quản lý tài khoản. Tương tự, một trang có XSS có thể thao túng luồng ngay trên origin hợp lệ.
+WebAuthn origin verification protects the ceremony at the protocol layer; it does not replace all controls on account management endpoints. Likewise, a page with XSS can manipulate the flow right on a valid origin.
 
-Giới hạn tốc độ cần xét cả cấp grant, phát challenge và thử hoàn tất. Khi thất bại, không ghi credential trước rồi hy vọng một tác vụ dọn dẹp sẽ xử lý bản ghi sai.
+Rate limiting must cover grant issuance, challenge generation, and completion attempts. Upon failure, never write the credential first and hope a cleanup job removes the invalid record.
 
-## 9. Commit liên kết và tiêu thụ quyền trong cùng ranh giới nhất quán
+## 9. Committing the Binding and Consuming Authority Within One Consistent Boundary
 
-### 9.1. Kiểm tra đầu luồng không thay kiểm tra trước commit
+### 9.1. Checks at Flow Start Do Not Replace Checks Before Commit
 
-Giả sử grant được cấp khi `security_version=17`. Trước lúc callback tới, chủ tài khoản báo bị chiếm và hệ thống tăng phiên bản lên 18. Challenge có thể chưa hết hạn, nhưng quyền gắn mới ở phiên bản 17 không còn đủ để hoàn tất.
+Suppose a grant was issued when `security_version=17`. Before the callback arrives, the account owner reports compromise and the system increments the version to 18. The challenge may not have expired yet, but the registration authority at version 17 is no longer valid for completion.
 
-Với mô hình này, kiểm tra grant và ceremony cần được lặp lại trong ranh giới giao dịch nơi credential được ghi. Nếu có nhiều instance ứng dụng, trạng thái “đã dùng” phải có hiệu lực giữa các instance; biến trong bộ nhớ của một process không đủ.
+In this model, grant and ceremony checks must repeat inside the transaction boundary where the credential is written. With multiple application instances, the “used” state must take effect across instances; an in-memory variable in one process is insufficient.
 
-### 9.2. Pseudocode cho đường hoàn tất
+### 9.2. Pseudocode for the Completion Path
 
 ```text
 finishRegistration(request, recoveryContext):
@@ -411,228 +411,228 @@ finishRegistration(request, recoveryContext):
     return committedResultWithoutAutomaticallyGrantingFullSession()
 ```
 
-Đây là pseudocode, không phải mã thư viện. Các hàm `require...` cần được hiện thực bằng kiểm tra cụ thể; việc khóa hàng, kiểm tra phiên bản và cách ly giao dịch phụ thuộc cơ sở dữ liệu.
+This is pseudocode, not library code. The `require...` functions must be implemented with explicit checks; row locking, version checks, and transaction isolation depend on the database.
 
-Nếu kiểm tra chống trùng và insert tách rời, hai request vẫn có thể vượt qua cùng một phép kiểm tra. Vì vậy, ngoài kiểm tra ứng dụng, cần ràng buộc duy nhất tại nơi ghi. Tất cả tác động trong transaction phải rollback nếu ghi credential hoặc tiêu thụ grant thất bại.
+If duplicate checking and insertion are separated, two requests can pass the same check. Therefore, alongside application checks, unique constraints at the write layer are required. All effects inside the transaction must roll back if inserting the credential or consuming the grant fails.
 
-Nhánh `COMMITTED` bên trong transaction phục vụ request đã vượt kiểm tra ban đầu nhưng thua một request khác trong cuộc đua. Request retry tới sau khi state đã commit có thể cần một đường trả kết quả riêng có cùng kiểm soát quyền và đối chiếu kết quả.
+The `COMMITTED` branch inside the transaction handles a request that passed initial checks but lost a race to another request. Retries arriving after state committed can use a dedicated result-retrieval path with identical authorization checks and result matching.
 
-### 9.3. Retry không được biến thành đăng ký thứ hai
+### 9.3. Retries Must Not Become a Second Registration
 
-Nếu server đã commit nhưng response bị mất, retry được phép trả lại kết quả đã có khi:
+If the server committed but the response was lost, a retry is allowed to return the existing result when:
 
-1. Client vẫn chứng minh được quyền xem kết quả của đúng giao dịch.
-2. Ceremony và dữ liệu hoàn tất tương ứng với kết quả đã ghi.
-3. Response trả lại không tự phát thêm grant hoặc session đầy đủ.
+1. The client still proves authority to view that exact transaction's result.
+2. The ceremony and completion payload correspond to the recorded outcome.
+3. The returned response does not emit an extra grant or full session.
 
-Có thể lưu fingerprint của dữ liệu hoàn tất đã chuẩn hóa hoặc một tham chiếu kết quả phù hợp. Không chỉ tin một `Idempotency-Key` bất kỳ mà client tự đặt.
+A fingerprint of normalized completion data or an appropriate result reference can be stored. Do not blindly trust an arbitrary client-set `Idempotency-Key`.
 
-Với hai ceremony khác nhau dùng cùng grant, thiết kế ví dụ chỉ cho một kết quả liên kết. Ceremony thua cuộc phải dừng; không cấp lại grant từ callback để cố làm cả hai thành công.
+For two distinct ceremonies using the same grant, the example design permits only one binding outcome. The losing ceremony must stop; never re-issue a grant from the callback to try making both succeed.
 
-### 9.4. Thông báo có thể gửi sau commit, ý định gửi phải được giữ
+### 9.4. Notifications Can Dispatch Post-Commit, Intent Must Be Persisted
 
-Gửi email trong transaction dễ tạo tình huống email đã gửi nhưng dữ liệu rollback, hoặc dữ liệu commit mà thông báo thất lạc. Một cách thiết kế là ghi outbox cùng transaction, rồi worker vận hành gửi và retry theo event ID.
+Sending email inside a transaction risks sending email when data rolls back, or committing data while the notification vanishes. One design writes an outbox row in the same transaction, then an operational worker sends and retries by event ID.
 
-Tăng `security_version` ở ví dụ nhằm vô hiệu hóa quyền thay đổi cũ theo chính sách. Không giả định tăng một cột sẽ tự thu hồi mọi cookie và refresh token; cơ chế kiểm tra session phải được thiết kế và tích hợp riêng.
+Incrementing `security_version` in the example invalidates stale modification authority per policy. Do not assume incrementing a column automatically revokes all cookies and refresh tokens; session verification mechanisms must be designed and integrated separately.
 
-## 10. Giữ đúng tài khoản trong lần xác thực bằng passkey
+## 10. Keeping the Right Account During Passkey Authentication
 
-### 10.1. Hai kiểu xác định tài khoản
+### 10.1. Two Ways of Identifying the Account
 
-Sau khi gắn credential, máy chủ còn phải tránh chọn sai tài khoản khi nhận assertion.
+After binding a credential, the server must still avoid selecting the wrong account upon receiving an assertion.
 
-| Ngữ cảnh xác thực | Quan hệ cần được kiểm tra |
+| Authentication context | Relationship that must be verified |
 |---|---|
-| Đã xác định tài khoản trước ceremony | Credential thuộc tài khoản đó; nếu có `userHandle`, handle phải khớp |
-| Chưa xác định tài khoản trước ceremony | Phải có `userHandle`; handle và credential cùng trỏ tới một tài khoản |
+| Account already identified before ceremony | Credential belongs to that account; if `userHandle` is present, handle must match |
+| Account not identified before ceremony | `userHandle` must be present; handle and credential must point to the same account |
 
-Đó là yêu cầu trong quy trình xác minh assertion của WebAuthn. [W3C — Verifying an authentication assertion](https://www.w3.org/TR/webauthn-3/#sctn-verifying-assertion).
+That is a requirement in WebAuthn's assertion verification procedure. [W3C — Verifying an authentication assertion](https://www.w3.org/TR/webauthn-3/#sctn-verifying-assertion).
 
-Các kiểm tra này đi cùng xác minh assertion, không thay chữ ký, challenge hoặc trạng thái credential. Không cấp session chỉ vì tra được handle tồn tại.
+These checks accompany assertion verification; they do not replace signature, challenge, or credential-status checks. Never grant a session merely because an existing handle was found.
 
-`allowCredentials` có thể giới hạn danh sách credential được yêu cầu. Nếu không giới hạn danh sách này, hộp chọn có thể cho người dùng chọn credential khác với tài khoản họ đang nghĩ tới. [MDN — Request options](https://developer.mozilla.org/en-US/docs/Web/API/PublicKeyCredentialRequestOptions#allowcredentials).
+`allowCredentials` can restrict the requested credential list. Without restricting this list, the picker might let the user choose a different account's credential than the one they intended. [MDN — Request options](https://developer.mozilla.org/en-US/docs/Web/API/PublicKeyCredentialRequestOptions#allowcredentials).
 
-### 10.2. Xác thực đúng B không được hoàn tất khôi phục A
+### 10.2. Authenticating as B Must Not Complete Recovery for A
 
-Giả sử Mai đang khôi phục A nhưng chọn passkey của B trong hộp chọn. Assertion cho B có thể hoàn toàn hợp lệ.
+Suppose Mai is recovering A but picks B's passkey in the picker. The assertion for B may be completely valid.
 
-Nếu mục đích ceremony là kiểm tra credential mới của A, hệ thống phải đối chiếu với A và credential đã được gắn trong giao dịch. Kết quả cho B không được dùng để đánh dấu A đã khôi phục hoặc phát session A.
+If the ceremony's purpose is to verify A's new credential, the system must check against A and the credential bound in the transaction. B's result must not be used to mark A recovered or issue a session for A.
 
-Ngược lại, một luồng đăng nhập thông thường có thể cho đăng nhập B sau khi xác minh đúng chính sách của B. Đó là một hành động riêng, cần hiển thị đúng kết quả và không âm thầm chuyển trạng thái giao dịch khôi phục A.
+Conversely, a normal login flow might sign in B after verifying B's policy. That is a separate action that must show the exact outcome without silently altering the state of A's recovery transaction.
 
-### 10.3. Không chấp nhận credential đã thu hồi chỉ vì vẫn có bản sao
+### 10.3. Do Not Accept a Revoked Credential Just Because a Copy Remains
 
-Trong thiết kế tham khảo, verifier tra cứu bản ghi và kiểm tra trạng thái cho phép trước khi cấp quyền. Credential còn trong trình quản lý, còn tạo được chữ ký hoặc còn hiển thị tên tài khoản không làm mất hiệu lực quyết định thu hồi của RP.
+In the reference design, the verifier looks up the record and checks permitted state before granting access. A credential still present in a manager, still capable of signing, or still showing an account name does not override the RP's revocation decision.
 
-Một bản sao đồng bộ của cùng credential không phải một liên kết tài khoản mới. Không tạo một chủ tài khoản khác cho mỗi lần thấy credential từ thiết bị mới.
+A synced copy of the same credential is not a new account binding. Never create another account owner each time a credential is seen from a new device.
 
-## 11. Nhiều tenant, đổi email và vòng đời tài khoản
+## 11. Multi-Tenancy, Email Changes, and Account Lifecycle
 
-### 11.1. RP ID chung không tự tạo cách ly tenant
+### 11.1. A Shared RP ID Does Not Automatically Create Tenant Isolation
 
-Giả sử hai tổ chức cùng sử dụng RP `login.example.test`:
+Suppose two organizations share the RP `login.example.test`:
 
 ```text
-Tổ chức Bắc:
+North Org:
   identity_scope_id = north
   account_id = 42
   user_handle = H-N
 
-Tổ chức Nam:
+South Org:
   identity_scope_id = south
   account_id = 42
   user_handle = H-S
 ```
 
-Hai `account_id` trùng số vẫn là hai tài khoản khác nhau. Grant phải giữ đủ miền danh tính và tài khoản; callback không được đổi `north` thành `south` bằng một trường request.
+Two identical numeric `account_id` values are still two distinct accounts. Grants must preserve both identity scope and account; callbacks must never swap `north` to `south` via a request field.
 
-Trong mô hình này, H-N và H-S khác nhau và duy nhất trong RP chung. Nếu chỉ sinh handle từ ID cục bộ `42`, đăng nhập không nhập tên có thể mất khả năng phân biệt hai danh tính.
+In this model, H-N and H-S are distinct and unique within the shared RP. If handles were derived solely from local ID `42`, passwordless sign-in could lose the ability to distinguish the two identities.
 
-Nếu hệ thống dùng **một danh tính toàn cục với nhiều membership tổ chức**, mô hình cần phản ánh điều đó: passkey gắn với danh tính toàn cục, còn quyền vào từng tổ chức được kiểm tra bằng membership hiện hành. Không mặc định một thiết kế tài khoản riêng cho tenant rồi lại dùng chung handle như mô hình danh tính toàn cục.
+If a system uses **one global identity with multiple organization memberships**, the model must reflect that: the passkey binds to the global identity, while access to each organization is verified via current memberships. Do not assume a tenant-isolated account design and then share handles like a global-identity model.
 
-### 11.2. Tenant từ URL không đủ cấp quyền
+### 11.2. Tenant from URL Does Not Suffice to Grant Authority
 
-Tên miền, đường dẫn hoặc màn hình chọn tổ chức có thể giúp định tuyến. Chúng phải được đối chiếu với đích của grant và cấu hình máy chủ.
+Domains, paths, or organization pickers can assist routing. They must be cross-checked against the grant target and server configuration.
 
-Ví dụ, trang hiển thị tổ chức Nam nhưng grant chỉ cho tài khoản ở Bắc thì luồng phải dừng hoặc yêu cầu bắt đầu một giao dịch được cấp quyền mới. Không đổi tài khoản trong state để “khớp giao diện”.
+For example, if the page displays South Org while the grant is only for an account in North, the flow must stop or require starting a newly authorized transaction. Never alter the account in state just to “match the UI.”
 
-Nếu các tenant dùng RP ID riêng, credential của RP này không được tự coi là credential của RP khác. Di chuyển miền đăng nhập hoặc thay RP ID cần thiết kế riêng; khôi phục không phải quyền bỏ qua ranh giới RP.
+If tenants use separate RP IDs, credentials of one RP must not automatically count as credentials of another RP. Migrating login domains or changing RP IDs requires dedicated design; recovery is not authority to bypass RP boundaries.
 
-### 11.3. Không nối lại tài khoản qua email đã tái sử dụng
+### 11.3. Do Not Reconnect Accounts via Reused Email Addresses
 
-Trong một hệ thống tổ chức, nhân viên cũ rời đi và địa chỉ email được cấp cho người mới. Nếu tài khoản mới dùng lại handle hoặc tự nhận credential cũ theo email, quyền của người cũ có thể bị nối sang người mới.
+In an organizational system, a former employee leaves and their email address is issued to a newcomer. If the new account reuses the handle or inherits old credentials by email, the former user's access could carry over to the new user.
 
-Thiết kế cần dựa vào định danh tài khoản bất biến và vòng đời danh tính:
+Design must rely on immutable account identifiers and identity lifecycles:
 
-- Đổi email của cùng một tài khoản không tự đổi chủ credential.
-- Tạo tài khoản mới cho người khác không kế thừa passkey theo email trùng.
-- Khôi phục một tài khoản đã đóng cần chính sách riêng, không tự mở lại vì hộp thư nhận được OTP.
-- Hợp nhất hoặc chia tài khoản cần xử lý phương thức xác thực bằng luồng được cấp quyền riêng.
+- Changing an email on the same account does not automatically change credential ownership.
+- Creating a new account for another person does not inherit passkeys by matching email.
+- Reactivating a closed account requires its own policy, rather than automatically reopening because a mailbox received an OTP.
+- Merging or splitting accounts must handle authentication methods through separately authorized flows.
 
-## 12. Các lỗi tấn công và lỗi thao tác thường gặp
+## 12. Common Attack Vectors and Operational Errors
 
-### 12.1. Đổi đích qua request hoàn tất
+### 12.1. Swapping the Target via Completion Request
 
-Đối thủ có grant hợp lệ cho tài khoản của mình, rồi gửi callback với `accountId` của nạn nhân.
+An adversary holds a valid grant for their own account, then sends a callback with the victim's `accountId`.
 
-Cách bảo vệ trong mô hình bài học là không dùng ID từ callback làm đích. Nếu API vẫn nhận ID để đối chiếu, sai đích phải bị từ chối trước khi ghi dữ liệu; không thử “sửa” grant sang tài khoản được yêu cầu.
+Protection in the lesson's model is never using a callback ID as the target. If the API still accepts an ID for cross-checking, any mismatch must be rejected before writing data; never try to “adjust” the grant to the requested account.
 
-### 12.2. Lừa người dùng tạo passkey cho tài khoản đối thủ
+### 12.2. Tricking Users Into Creating a Passkey for an Adversary's Account
 
-Đối thủ có thể dẫn nạn nhân tới một giao dịch đăng ký đang nhắm vào tài khoản của đối thủ. Người dùng tưởng đang khôi phục tài khoản của mình nhưng lại tạo credential liên kết với tài khoản khác.
+An adversary can lure a victim into a registration transaction targeting the adversary's account. The user believes they are recovering their own account while creating a credential bound to another account.
 
-Trước thao tác nhạy cảm, giao diện trong ngữ cảnh đã được cấp quyền nên cho biết dịch vụ, tài khoản và tổ chức đang được xử lý bằng thông tin đủ phân biệt. Nếu người dùng nhận thấy sai đích, họ cần dừng và bắt đầu lại theo luồng xác minh phù hợp.
+Before sensitive actions, the UI inside the authorized context should clearly display the service, account, and organization being operated on with sufficiently distinguishing details. If the user notices the wrong target, they must stop and restart via an appropriate verification flow.
 
-Chỉ hiển thị tên tài khoản không đủ chống mọi hình thức lừa đảo. Nó cần đi cùng ngữ cảnh trình duyệt hợp lệ, chống CSRF và kiểm tra đích bất biến phía server. Ở điểm vào công khai chưa xác minh, không tiết lộ danh sách credential hoặc thông tin tài khoản chỉ để giúp chọn đích.
+Showing the account name alone does not defeat all forms of phishing. It must be paired with valid browser context, CSRF protection, and server-side immutable target checks. At unverified public entry points, do not disclose credential lists or account details just to help choose a target.
 
-### 12.3. Trộn ceremony giữa hai tab
+### 12.3. Mixing Ceremonies Across Two Tabs
 
-Tab 1 bắt đầu khôi phục A; tab 2 bắt đầu thêm passkey cho B. Một callback từ tab 1 không được sử dụng “ceremony mới nhất” của tab 2.
+Tab 1 initiates recovery for A; tab 2 initiates adding a passkey for B. A callback from tab 1 must not consume tab 2's “latest ceremony.”
 
-Mỗi ceremony cần ID riêng, mục đích riêng và tham chiếu ngữ cảnh được kiểm tra ở phía máy chủ. Nếu cookie thay đổi khiến ngữ cảnh không còn tương thích, hệ thống yêu cầu tiếp tục bằng một đường an toàn; không tự chọn B vì B vừa đăng nhập gần nhất.
+Each ceremony requires its own ID, purpose, and server-verified context reference. If cookies changed making the context incompatible, the system asks to continue via a safe path; never automatically choose B because B signed in most recently.
 
-### 12.4. Dùng lại grant sau khi chủ tài khoản đã phản đối
+### 12.4. Reusing a Grant After the Account Owner Disputed It
 
-Mai nhận thông báo thay phương thức và báo giao dịch không phải của mình. Hệ thống đã hủy grant nhưng callback cũ vẫn đang được xử lý trên một instance khác.
+Mai receives a method-change alert and reports the transaction was not hers. The system cancels the grant, yet an old callback is still executing on another instance.
 
-Nếu instance đó chỉ tin kết quả kiểm tra trước khi xác minh WebAuthn, credential có thể vẫn được ghi. Kiểm tra trạng thái hiện hành trong transaction và cơ chế đồng bộ phiên bản giúp chặn bước hoàn tất này.
+If that instance only trusts checks performed before WebAuthn verification, the credential could still be written. Checking current state inside the transaction and version synchronization block that completion.
 
-Khả năng ngăn callback không đồng nghĩa mọi quyền đã bị đối thủ lấy trước đó đều được thu hồi. Cần xử lý riêng các credential hoặc session đã commit.
+Being able to block the callback does not mean all privileges the adversary acquired earlier are revoked. Already-committed credentials or sessions must be handled separately.
 
-### 12.5. Xem một grant khôi phục là vé vào mọi chức năng
+### 12.5. Treating a Recovery Grant as an All-Access Pass
 
-Đối thủ lấy được một quyền chỉ dành cho gắn credential nhưng dùng nó để gọi API đổi email, phát mã khôi phục mới hoặc quản lý session toàn tài khoản.
+An adversary obtains an authority meant solely for binding a credential, and uses it to call APIs to change email, issue new recovery codes, or manage whole-account sessions.
 
-Ứng dụng cần kiểm tra mục đích tại từng endpoint và phân biệt principal của session khôi phục giới hạn với session người dùng đầy đủ. Chỉ dùng một cờ `loggedIn=true` cho cả hai loại sẽ làm mất ranh giới quyền.
+The application must enforce purpose checks at every endpoint and separate limited recovery session principals from full user sessions. Using a single `loggedIn=true` flag for both blurs authorization boundaries.
 
-## 13. Quyền sau liên kết và xử lý credential cũ
+## 13. Post-Binding Privileges and Handling Old Credentials
 
-### 13.1. Có credential mới chưa đồng nghĩa có session đầy đủ
+### 13.1. Having a New Credential Does Not Equal a Full Session
 
-Sau commit, dịch vụ có thể yêu cầu assertion mới từ credential vừa gắn để xác nhận khả năng sử dụng. Ceremony xác nhận đó phải nhắm đúng tài khoản và, nếu cần, giới hạn đúng credential vừa tạo.
+After commit, the service can require a fresh assertion from the newly bound credential to confirm usability. That confirmation ceremony must target the exact account and, if needed, restrict to the exact newly created credential.
 
-Một assertion thành công chứng minh khả năng sử dụng credential trong điều kiện được xác minh; nó không tự cải thiện chất lượng bằng chứng khôi phục đã dùng để cấp quyền gắn credential đó.
+A successful assertion proves usability under verified conditions; it does not automatically upgrade the quality of recovery evidence used to authorize binding that credential.
 
-Ví dụ, chính sách của một hệ thống tài chính có thể tiếp tục giới hạn đổi người thụ hưởng sau khôi phục. Một hệ thống học tập có thể áp dụng chính sách khác. Không áp một thời gian chờ hoặc mức quyền cố định cho mọi dịch vụ chỉ vì cả hai cùng dùng passkey.
+For example, a financial system's policy may continue restricting beneficiary changes post-recovery. A learning platform may apply a different policy. Do not impose a single fixed waiting period or privilege level across all services merely because both use passkeys.
 
-### 13.2. Giữ nguồn gốc của liên kết để quyết định quyền
+### 13.2. Retaining Binding Provenance for Authorization Decisions
 
-Dữ liệu nguồn có thể bao gồm:
+Provenance data may include:
 
 ```text
 binding_source = RECOVERY
 recovery_transaction_id = R-93
 evidence_policy_version = 9
 registered_credential_id = C-77
-registered_at = thời điểm commit
-new_credential_confirmed_at = thời điểm assertion mới, nếu có
-post_recovery_restrictions = chính sách đang áp dụng
+registered_at = commit timestamp
+new_credential_confirmed_at = fresh assertion timestamp, if any
+post_recovery_restrictions = active policy
 ```
 
-Các giá trị này giúp dịch vụ phân biệt việc vừa xác thực bằng passkey mới với lịch sử cấp quyền tạo passkey. Không tự gán một mức bảo đảm chỉ từ nhãn `binding_source`; quyết định phải xét đầy đủ chính sách và giao dịch thực tế.
+These values help the service distinguish a recent authentication with a new passkey from the history of how passkey creation was authorized. Never assign an assurance level solely from the `binding_source` label; decisions must weigh full policy and actual transactions.
 
-Khi cấp session tiếp theo, cần áp dụng chính sách xoay định danh session và bảo vệ cookie phù hợp. Không nâng session giới hạn thành session đầy đủ chỉ bằng cách sửa một thuộc tính phía client.
+When issuing the subsequent session, apply session-identifier rotation and appropriate cookie protections. Never promote a limited session to a full session merely by editing a client-side attribute.
 
-### 13.3. Xử lý credential và session bị ảnh hưởng theo phạm vi rõ ràng
+### 13.3. Handling Affected Credentials and Sessions Within Clear Scope
 
-Nếu C1 bị mất hoặc nghi bị đối thủ giữ, liên kết C2 mới không tự thu hồi C1. Dịch vụ cần quyết định riêng về C1, session đã phát từ C1 và các quyền khôi phục còn chờ.
+If C1 is lost or suspected held by an adversary, binding a new C2 does not automatically revoke C1. The service must decide separately on C1, sessions issued from C1, and pending recovery authorities.
 
-Nếu C1 được đồng bộ thành nhiều bản sao, một quyết định thu hồi bản ghi C1 tại RP áp dụng cho credential đó. Không hứa chỉ ngăn một chiếc điện thoại khi RP không phân biệt được từng bản sao.
+If C1 is synced into multiple copies, a decision to revoke record C1 at the RP applies to that credential. Never promise to block only one phone when the RP cannot distinguish individual copies.
 
-Cũng không xóa mọi credential còn an toàn chỉ vì vừa có một liên kết thay thế. Phạm vi ngăn chặn cần dựa trên bằng chứng sự cố và quyền thực hiện.
+Likewise, do not delete every remaining safe credential merely because a replacement binding occurred. Containment scope must rest on incident evidence and execution authority.
 
-## 14. Khi phát hiện đã gắn nhầm tài khoản
+## 14. When Misbinding to the Wrong Account Is Discovered
 
-Liên kết sai có thể do lỗi ứng dụng, dữ liệu di chuyển sai, thao tác hỗ trợ hoặc hành vi tấn công. Cách sửa không nên là thay trực tiếp `account_id` của credential trong cơ sở dữ liệu.
+Misbinding can stem from application bugs, faulty data migrations, support actions, or attacks. The fix should never be directly updating `account_id` on the credential row in the database.
 
-Một quy trình xử lý tham khảo:
+A reference remediation workflow:
 
-1. Xác định credential, tài khoản, RP, giao dịch nguồn và phạm vi có thể bị ảnh hưởng; giới hạn quyền tra cứu hồ sơ sự cố.
-2. Đình chỉ hoặc thu hồi liên kết không an toàn theo quyền và bằng chứng hiện có.
-3. Rà soát session, refresh token và thay đổi tài khoản phát sinh từ liên kết đó.
-4. Hủy các grant hoặc ceremony còn hiệu lực có liên quan tới ngữ cảnh sai.
-5. Xác minh lại quyền đối với tài khoản cần khôi phục bằng luồng được chấp nhận.
-6. Đăng ký một credential mới đúng đích và kiểm tra khả năng sử dụng.
-7. Thông báo cho chủ thể phù hợp, đồng thời xử lý riêng dữ liệu hoặc hành động nghiệp vụ đã đi vào tài khoản sai.
+1. Identify affected credentials, accounts, RP, source transaction, and potential blast radius; restrict access to the incident record.
+2. Suspend or revoke the unsafe binding per available authority and evidence.
+3. Review sessions, refresh tokens, and account changes originating from that binding.
+4. Cancel active grants or ceremonies associated with the wrong context.
+5. Re-verify authority over the account needing recovery through an accepted flow.
+6. Register a new credential to the exact target and verify usability.
+7. Notify appropriate subjects while separately remediating data or business actions that landed in the wrong account.
 
-Quy trình thực tế có thể cần ngăn chặn khẩn cấp hoặc thực hiện một số bước song song. Không trì hoãn xử lý quyền đã xác định là nguy hiểm chỉ để giữ đúng thứ tự minh họa.
+Actual incidents may require emergency containment or running some steps in parallel. Never delay handling privileges identified as dangerous just to preserve an illustrative ordering.
 
-Nhân viên hỗ trợ không cần thu thập private key, PIN, cookie hoặc mã khôi phục rõ để sửa liên kết. Họ cần công cụ giới hạn quyền, tham chiếu bằng chứng và khả năng yêu cầu người dùng thực hiện lại ceremony trên môi trường phù hợp.
+Support staff do not need to collect private keys, PINs, cookies, or plaintext recovery codes to fix a misbinding. They need scoped tools, evidence references, and the ability to ask the user to repeat the ceremony in an appropriate environment.
 
-## 15. Dữ liệu vận hành và tiêu chí kiểm chứng
+## 15. Operational Data and Verification Criteria
 
-### 15.1. Ghi sự kiện về quyết định liên kết
+### 15.1. Logging Binding Decisions
 
-Một sự kiện `PASSKEY_BOUND` có thể ghi tài khoản nội bộ, miền danh tính, RP, tham chiếu credential, giao dịch khôi phục, loại quyền nguồn, thời điểm và phiên bản chính sách.
+A `PASSKEY_BOUND` event can log internal account, identity scope, RP, credential reference, recovery transaction, source authority type, timestamp, and policy version.
 
-Không ghi token khôi phục nguyên bản, challenge response chứa dữ liệu không cần thiết, mã OTP, PIN, private key hoặc cookie phiên vào log. Credential ID và handle cũng là dữ liệu có thể liên kết hoạt động, cần giới hạn truy cập và thời gian lưu phù hợp.
+Never log raw recovery tokens, challenge responses containing unnecessary data, OTP codes, PINs, private keys, or session cookies. Credential IDs and handles can also correlate activity and need appropriate access limits and retention windows.
 
-Thông báo cho người dùng cần nói rõ có phương thức mới được gắn và cách báo sự cố qua kênh chính thức. Không đính kèm một đường “đổi lại chủ tài khoản” không cần xác minh.
+User notifications must clearly state that a new method was bound and how to report incidents through official channels. Never attach an unverified “switch account owner back” link.
 
-NIST yêu cầu thông báo khi gắn authenticator mới và mô tả việc lưu các sự kiện quan trọng trong vòng đời authenticator. [NIST — Authenticator binding](https://pages.nist.gov/800-63-4/sp800-63b.html#authenticator-binding).
+NIST requires notification when a new authenticator is bound and describes recording key events in the authenticator lifecycle. [NIST — Authenticator binding](https://pages.nist.gov/800-63-4/sp800-63b.html#authenticator-binding).
 
-### 15.2. Các hành vi cần được kiểm chứng khi triển khai
+### 15.2. Behaviors to Verify During Implementation
 
-| Tình huống | Hành vi mong đợi |
+| Scenario | Expected behavior |
 |---|---|
-| Grant cấp cho A, callback tự khai B | Không gắn credential vào B |
-| Hai tenant có cùng ID tài khoản cục bộ | Giữ đúng miền danh tính của grant |
-| Người dùng đổi email nhưng giữ tài khoản | Không tạo chủ credential mới theo email |
-| Email cũ được cấp cho một người khác | Không chuyển passkey hoặc handle của tài khoản cũ |
-| Callback dùng ceremony đăng nhập thay ceremony đăng ký | Từ chối vì sai mục đích |
-| Callback có challenge đúng nhưng grant đã hủy | Không commit |
-| Tài khoản thay đổi trạng thái bảo mật trước commit | Kiểm tra lại, không hoàn tất bằng quyền cũ không còn hợp lệ |
-| Hai callback đồng thời cho cùng grant | Có tối đa một kết quả liên kết được cấp quyền |
-| Commit xong nhưng response bị mất | Retry trả lại kết quả hợp lệ, không thêm credential thứ hai |
-| Credential ID đã thuộc tài khoản khác trong cùng RP | Không chuyển chủ hoặc ghi đè public key |
-| Credential ID có hai cách mã hóa chuỗi | So sánh theo dữ liệu chuẩn, không tạo hai chủ |
-| Người dùng chọn passkey B khi xác nhận khôi phục A | Không dùng kết quả B để hoàn tất A |
-| Luồng không nhập tên trả handle và credential của hai tài khoản khác nhau | Không cấp session |
-| Credential đã thu hồi vẫn tạo assertion hợp lệ về mật mã | Không chấp nhận như credential đang hoạt động |
-| Đăng ký credential mới thành công | Chỉ cấp quyền tiếp theo theo chính sách session |
-| Thông báo gửi lỗi sau commit | Có trạng thái gửi lại, không lặp thao tác liên kết |
-| Phát hiện liên kết sai sau một số lần đăng nhập | Xử lý cả liên kết và quyền đã phát sinh |
+| Grant issued for A, callback claims B | Do not bind credential to B |
+| Two tenants share the same local account ID | Preserve the exact identity scope of the grant |
+| User changes email while keeping account | Do not create a new credential owner by email |
+| Old email issued to a different person | Do not transfer passkeys or handle of the old account |
+| Callback uses login ceremony instead of registration ceremony | Reject due to wrong purpose |
+| Callback has valid challenge, but grant was cancelled | Do not commit |
+| Account security state changed before commit | Re-check; do not complete with stale invalid authority |
+| Two concurrent callbacks for the same grant | At most one authorized binding outcome |
+| Commit finished, but response lost | Retry returns valid result; do not add a second credential |
+| Credential ID already belongs to another account in the same RP | Do not transfer ownership or overwrite public key |
+| Credential ID has two string encodings | Compare by canonical bytes; do not create two owners |
+| User selects passkey B while confirming recovery of A | Do not use B's result to complete A |
+| Passwordless flow returns handle and credential of two different accounts | Do not issue session |
+| Revoked credential still creates a cryptographically valid assertion | Do not accept as an active credential |
+| New credential registration succeeds | Issue further privileges only per session policy |
+| Notification fails to send after commit | Have retry state; do not repeat the binding operation |
+| Misbinding discovered after several logins | Handle both the binding and derived privileges |
 
-Bảng trên mô tả tiêu chí cho hệ thống sẽ triển khai, không phải kết quả kiểm thử đã chạy.
+The table above describes criteria for a system to be implemented, not executed test results.
 
-Một hồ sơ hoàn tất liên kết cần trả lời được: credential nào, thuộc tài khoản và miền danh tính nào, trong RP nào, được gắn từ quyền nguồn nào, qua ceremony nào, đã tiêu thụ quyền khôi phục ra sao và còn những quyền nào phải xử lý sau sự cố. Nếu thiếu một mắt xích, việc tạo được passkey mới chưa đủ để kết luận quá trình khôi phục đã gắn đúng quyền cho đúng người.
+A completed binding record must answer: which credential, belonging to which account and identity scope, within which RP, bound from which source authority, through which ceremony, how recovery authority was consumed, and which privileges remain to handle post-incident. If any link is missing, successfully creating a new passkey is insufficient to conclude recovery bound the right privileges to the right person.

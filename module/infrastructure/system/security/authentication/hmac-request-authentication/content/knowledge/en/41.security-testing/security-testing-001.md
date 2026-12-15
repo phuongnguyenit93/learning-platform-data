@@ -1,135 +1,135 @@
-# Fuzz header parser — Kiểm thử độ bền và tính nhất quán của bộ phân tích header HMAC
+# Fuzzing the Header Parser — Testing the Robustness and Consistency of the HMAC Header Parser
 
-## 1. Fuzz header parser dùng để kiểm tra điều gì?
+## 1. What Does Fuzzing the Header Parser Test?
 
-Trong **HMAC request authentication**, client ký một *canonical request* theo thỏa thuận, thường gồm HTTP method, URI, những header đã chọn và có thể gồm body hoặc digest của body. Server phải đọc header, tìm đúng key, xác minh timestamp/nonce, dựng lại canonical request rồi so sánh HMAC.
+In **HMAC request authentication**, the client signs a *canonical request* according to an agreed contract, typically consisting of the HTTP method, URI, selected headers, and optionally the body or a digest of the body. The server must read the headers, locate the right key, verify the timestamp/nonce, reconstruct the canonical request, and compare the HMAC.
 
-**Fuzz header parser** là kỹ thuật đưa vào bộ phân tích header nhiều dữ liệu bất thường, được biến đổi có hệ thống hoặc tạo bán ngẫu nhiên, để kiểm tra rằng ứng dụng:
+**Fuzzing the header parser** is the technique of feeding the header parser a wide variety of anomalous, systematically mutated, or pseudo-randomly generated inputs to verify that the application:
 
-- Không crash, treo, tiêu thụ tài nguyên quá mức hay trả lỗi nội bộ khi gặp header malformed.
-- Không nhầm những biểu diễn header khác nhau thành cùng một credential theo cách vi phạm hợp đồng ký.
-- Không xác thực thành công một request chỉ vì proxy, HTTP library và application parser hiểu header khác nhau.
-- Không bỏ qua duplicate, ký tự điều khiển, giá trị vượt giới hạn hay sai định dạng của `keyId`, timestamp, nonce và chữ ký.
-- Không thực hiện tác vụ nghiệp vụ, ghi nhận quyền hay phát hành side effect cho request không thể xác thực.
+- Does not crash, hang, consume excessive resources, or return internal errors when encountering malformed headers.
+- Does not conflate different header representations into the same credential in a way that violates the signing contract.
+- Does not successfully authenticate a request simply because the proxy, HTTP library, and application parser interpret headers differently.
+- Does not ignore duplicates, control characters, out-of-bounds values, or malformed `keyId`, timestamp, nonce, and signature values.
+- Does not execute business logic, grant permissions, or trigger side effects for a request that cannot be authenticated.
 
-Fuzzing không thay thế kiểm thử chữ ký đúng/sai, replay, key rotation hoặc phân quyền. Nó đánh vào **ranh giới chuyển từ dữ liệu HTTP không đáng tin cậy sang cấu trúc dùng để xác thực HMAC**. Phần kiểm thử ở đây nằm trong chương *Security testing* của module `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`.
+Fuzzing does not replace testing valid/invalid signatures, replay, key rotation, or authorization. It targets the **boundary where untrusted HTTP data is converted into structures used for HMAC authentication**. The testing covered here belongs to the *Security testing* chapter of the `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION` module.
 
-> Một kết quả `401` hoặc `400` tự nó chưa chứng minh parser hoạt động đúng. Cần biết request bị từ chối bởi **đúng lớp** (HTTP parser, HMAC header parser, kiểm tra timestamp, chữ ký hay replay), và khẳng định không phát sinh side effect. Tương tự, một biến thể tên header khác chữ hoa/thường đôi khi phải được chấp nhận vì tên HTTP field không phân biệt hoa thường.
+> A `401` or `400` response alone does not prove the parser works correctly. You must know that the request was rejected by the **right layer** (HTTP parser, HMAC header parser, timestamp check, signature verification, or replay check) and confirm that no side effects occurred. Likewise, a case-variant of a header name must sometimes be accepted because HTTP field names are case-insensitive.
 
-## 2. Xác định hợp đồng parser trước khi fuzz
+## 2. Defining the Parser Contract Before Fuzzing
 
-Không có một cú pháp header HMAC thống nhất cho mọi hệ thống. Đối với từng API, trước hết phải ghi rõ danh sách header, cách chọn giá trị, canonicalization, xử lý duplicate và ranh giới tài nguyên. Bài dùng **hợp đồng thử nghiệm minh họa** sau; khi áp dụng phải thay bằng hợp đồng thực tế của hệ thống.
+There is no single HMAC header syntax universal to every system. For each API, you must first specify the list of headers, how values are selected, canonicalization, duplicate handling, and resource limits. This lesson uses the following **illustrative test contract**; when applying it, replace it with your system's actual contract.
 
-| Header | Ý nghĩa trong bài | Quy tắc minh họa |
+| Header | Meaning in this lesson | Illustrative rule |
 | --- | --- | --- |
-| `X-Key-Id` | Chọn shared secret/phiên bản key | Một giá trị duy nhất; 1–64 ký tự ASCII chữ/số/`.`/`_`/`-` |
-| `X-Timestamp` | Thời gian ký request | Một số nguyên dương epoch **seconds** viết bằng chữ số ASCII, không có dấu; phải nằm trong time window tại bước xác thực |
-| `X-Nonce` | Giá trị duy nhất chống replay | Một giá trị 8–64 ký tự ASCII chữ/số/`.`/`_`/`-` |
-| `X-Signature` | Chữ ký HMAC | Chính xác 64 ký tự hex **chữ thường** của HMAC-SHA256; không có prefix hoặc khoảng trắng |
-| Tên field | HTTP field name | So khớp **không phân biệt hoa/thường** |
-| Số lần xuất hiện | Bốn field ở trên | Mỗi field đúng một lần; duplicate dưới bất cứ kiểu hoa/thường nào đều bị từ chối |
-| Whitespace trong giá trị | Giá trị credential | Không trim/normalize ngầm; khác chính tả quy định thì từ chối |
-| Body | Thành phần của canonical request nếu hợp đồng ký yêu cầu | Dùng chính body bytes tại ranh giới ký đã thỏa thuận |
+| `X-Key-Id` | Selects shared secret / key version | Single value; 1–64 ASCII alphanumeric / `.` / `_` / `-` characters |
+| `X-Timestamp` | Time the request was signed | Positive integer epoch **seconds** written in ASCII digits, unsigned; must fall within the time window at verification |
+| `X-Nonce` | Unique anti-replay value | Single value of 8–64 ASCII alphanumeric / `.` / `_` / `-` characters |
+| `X-Signature` | HMAC signature | Exactly 64 **lowercase** hex characters of HMAC-SHA256; no prefix or whitespace |
+| Field names | HTTP field name | Matched **case-insensitively** |
+| Occurrence count | The four fields above | Each field appears exactly once; duplicates under any casing are rejected |
+| Whitespace in values | Credential values | No implicit trimming/normalization; reject if spelling differs from specification |
+| Body | Component of canonical request if required by signing contract | Use the exact body bytes at the agreed signing boundary |
 
-Các giới hạn này chỉ là **fixture có chủ đích**, không phải giá trị chuẩn áp đặt cho mọi API. Ví dụ hệ thống dùng chữ ký Base64, timestamp mili giây hoặc nhiều key ID sẽ có bộ ca thử khác. Timestamp parse hợp lệ về cú pháp vẫn cần được xác minh time window; nonce hợp lệ về cú pháp vẫn cần tra replay store; key ID hợp lệ về cú pháp vẫn cần ánh xạ key. **Parsing, authentication và authorization là ba bước khác nhau.**
+These bounds are **deliberate test fixtures**, not universal standards imposed on every API. For example, a system using Base64 signatures, millisecond timestamps, or multiple key IDs will have a different test suite. A syntactically valid timestamp still requires time-window verification; a syntactically valid nonce still requires a replay store lookup; a syntactically valid key ID still requires key mapping. **Parsing, authentication, and authorization are three distinct steps.**
 
-### Ranh giới cần đặt dưới kiểm thử
+### Boundaries to Place Under Test
 
 ```mermaid
 flowchart LR
-    A["Client / nguồn HTTP không tin cậy"] --> B["Gateway / reverse proxy"]
+    A["Client / untrusted HTTP source"] --> B["Gateway / reverse proxy"]
     B --> C["HTTP protocol parser"]
     C --> D["HMAC header parser"]
-    D --> E["Chọn key, timestamp, nonce"]
-    E --> F["Dựng canonical request"]
-    F --> G["So sánh HMAC"]
+    D --> E["Key selection, timestamp, nonce"]
+    E --> F["Build canonical request"]
+    F --> G["Compare HMAC"]
     G --> H["SecurityContext / principal"]
-    H --> I["Phân quyền rồi gọi nghiệp vụ"]
+    H --> I["Authorize then invoke business logic"]
 ```
 
-Cần fuzz cả **header value parser ở tầng ứng dụng** lẫn đường đi thực tế qua gateway. Những giá trị chứa byte thô không hợp lệ có thể bị HTTP server loại bỏ trước khi được chuyển thành Java `String`; khi đó test ở tầng unit và tầng HTTP phải có kỳ vọng khác nhau nhưng cùng bảo đảm *không vượt qua xác thực*.
+You must fuzz both the **application-layer header value parser** and the realistic path through the gateway. Values containing invalid raw bytes may be rejected by the HTTP server before ever being converted into a Java `String`; in that case, unit-level and HTTP-level tests should have different expectations while both guaranteeing *no authentication bypass*.
 
-## 3. Phân loại đầu vào fuzz và oracle mong đợi
+## 3. Categorizing Fuzz Inputs and Expected Oracles
 
-*Oracle* là tiêu chí cho biết kết quả nào đúng. Không nên mặc định mọi biến đổi đều cần trả lỗi: có biến đổi vẫn tương đương theo semantics của HTTP và hợp đồng ký.
+An *oracle* is the criterion that tells you which result is correct. You should not assume every mutation must return an error: some mutations remain equivalent under HTTP semantics and the signing contract.
 
-| Nhóm dữ liệu | Biến thể tạo đầu vào | Oracle mong đợi |
+| Data group | Input mutation variants | Expected oracle |
 | --- | --- | --- |
-| Thiếu field | Thiếu `X-Signature`, thiếu nonce | Từ chối xác thực, không có principal |
-| Duplicate | Hai `X-Key-Id`; `X-Nonce` và `x-nOnCe` | Từ chối theo hợp đồng **mỗi field đúng một lần** |
-| Đổi hoa/thường **tên** | `X-Key-Id` → `x-kEy-iD` | Kết quả tương đương với tên gốc nếu value giữ nguyên |
-| Whitespace value | Thêm dấu cách đầu/cuối, TAB, chuỗi rỗng | Từ chối theo hợp đồng minh họa, tránh trim ngầm |
-| Ký tự điều khiển | NUL, CR, LF, DEL, chuỗi có CRLF gấp dòng (*obs-fold*) | HTTP stack hoặc parser từ chối; không 5xx, không có header injection |
-| Giá trị Unicode | Ký tự có dấu, zero-width space, ký tự nhìn giống ASCII | Từ chối trong các credential bị ràng buộc ASCII |
-| Header quá dài | `keyId`, nonce, signature dài hàng nghìn ký tự | Từ chối trong giới hạn cấu hình; không tăng bộ nhớ/CPU vô hạn |
-| Quá nhiều header | Lặp lại field, gửi số lượng field vượt limit | HTTP stack hoặc ứng dụng từ chối có kiểm soát |
-| Timestamp sai cú pháp | `-1`, `+1`, `1.0`, `1e9`, `0x10`, dấu cách | Parser từ chối; không parse linh hoạt thành giá trị ngoài hợp đồng |
-| Timestamp overflow | Số chữ số lớn hơn sức chứa `long` | Từ chối, không ném `NumberFormatException` ra thành 500 |
-| Timestamp đúng cú pháp nhưng cũ/tương lai | `1700000000` nếu ngoài time window | Parser có thể chấp nhận; tầng timestamp phải từ chối |
-| Signature sai cú pháp | Hex lẻ ký tự, độ dài khác 64, ký tự ngoài `0-9a-f`, Base64 khi yêu cầu hex | Parser từ chối |
-| Thay header đã ký | Thay một byte có ý nghĩa trong giá trị đã ký, giữ chữ ký cũ | HMAC không khớp, trừ khi hợp đồng cố ý chuẩn hóa hai biểu diễn đó |
-| Unknown headers | Thêm `X-Trace-Id` hợp lệ không nằm trong hợp đồng ký | Có thể được chấp nhận; không tự cho là lỗi |
-| Xung đột gateway | Duplicate bị nối dấu phẩy, thay đổi whitespace, HTTP/2 → HTTP/1.1 | Chính sách parse/canonical hóa nhất quán; không có request bypass |
+| Missing field | Missing `X-Signature`, missing nonce | Reject authentication, no principal |
+| Duplicate | Two `X-Key-Id` headers; `X-Nonce` and `x-nOnCe` | Reject per the **exactly one per field** contract |
+| **Name** case change | `X-Key-Id` → `x-kEy-iD` | Equivalent outcome to the original name if the value is unchanged |
+| Value whitespace | Leading/trailing spaces, TAB, empty string | Reject per the illustrative contract; avoid implicit trimming |
+| Control characters | NUL, CR, LF, DEL, strings with CRLF line folding (*obs-fold*) | Rejected by HTTP stack or parser; no 5xx, no header injection |
+| Unicode values | Accented characters, zero-width space, ASCII lookalikes | Reject in credentials restricted to ASCII |
+| Oversized header | `keyId`, nonce, or signature thousands of characters long | Reject within configured limits; no unbounded memory/CPU growth |
+| Too many headers | Repeated fields, exceeding field count limit | Controlled rejection by HTTP stack or application |
+| Malformed timestamp | `-1`, `+1`, `1.0`, `1e9`, `0x10`, spaces | Rejected by parser; do not leniently parse into out-of-contract values |
+| Timestamp overflow | More digits than `long` capacity | Reject; do not let `NumberFormatException` leak as a 500 |
+| Syntactically valid but stale/future timestamp | `1700000000` if outside the time window | Parser may accept; timestamp layer must reject |
+| Malformed signature | Odd-length hex, length other than 64, non-`0-9a-f` chars, Base64 when hex is required | Rejected by parser |
+| Modified signed header | Change one meaningful byte in a signed value while keeping the old signature | HMAC mismatch, unless the contract intentionally normalizes those two representations |
+| Unknown headers | Add valid `X-Trace-Id` not in the signing contract | May be accepted; do not automatically treat as an error |
+| Gateway discrepancies | Duplicates comma-joined, whitespace altered, HTTP/2 → HTTP/1.1 | Consistent parsing/canonicalization policy; no request bypass |
 
-Ví dụ không nên đánh đồng:
+An example that must not be conflated:
 
 ```http
 X-Key-Id: client-a
 x-key-id: client-b
 ```
 
-Hai dòng là **cùng một tên field theo HTTP**, nên phải phát hiện duplicate ngay cả khi chữ hoa/thường khác nhau. Nếu proxy nối chúng thành `client-a, client-b`, tầng ứng dụng phải xử lý đúng theo policy duplicate của hệ thống; không tự chọn vế đầu hoặc vế cuối.
+These two lines share the **same field name under HTTP**, so duplicates must be detected even when casing differs. If a proxy joins them into `client-a, client-b`, the application layer must handle them according to the system's duplicate policy; never arbitrarily pick the first or last element.
 
-Tương tự, `X-Signature: abc...` và `X-Signature: ABC...` không đương nhiên tương đương: giá trị header có phân biệt hoa/thường trừ khi định dạng chữ ký và hợp đồng định nghĩa phép chuẩn hóa cụ thể.
+Similarly, `X-Signature: abc...` and `X-Signature: ABC...` are not inherently equivalent: header values are case-sensitive unless the signature format and contract define a specific normalization rule.
 
-## 4. Chia fuzzing thành bốn lớp
+## 4. Splitting Fuzzing into Four Layers
 
-### 4.1. Fuzz cú pháp theo từng field
+### 4.1. Per-Field Syntax Fuzzing
 
-Tạo một **request mẫu hợp lệ** có timestamp trong time window, nonce mới, key đang active và chữ ký tính trên đúng canonical request. Sau đó thay **một field** ở mỗi ca để dễ phân tích nguyên nhân:
+Create a **valid sample request** with a timestamp inside the time window, a fresh nonce, an active key, and a signature computed over the exact canonical request. Then mutate **one field** per test case to make root-cause analysis straightforward:
 
-1. **Mutation có cấu trúc:** bỏ trường, thêm duplicate, đổi tên field, thay ký tự bất hợp lệ, chèn TAB/CRLF/NUL vào giá trị.
-2. **Biên độ dài:** length `0`, `1`, `min-1`, `min`, `max`, `max+1` và rất lớn.
-3. **Định dạng số:** số 0, leading zero, overflow, dấu cộng/trừ, decimal/exponent, ký tự ngoài ASCII digit.
-4. **Encoding:** Unicode, dấu kết hợp, percent-encoded text, chuỗi trông giống Base64/hex nhưng không phù hợp.
-5. **Biến thể signed fields:** giữ chữ ký cũ trong khi đổi thành phần đã ký; xác minh không có đường bỏ qua bước HMAC.
+1. **Structured mutations:** drop a field, add a duplicate, rename a field, substitute invalid characters, inject TAB/CRLF/NUL into values.
+2. **Length boundaries:** length `0`, `1`, `min-1`, `min`, `max`, `max+1`, and very large values.
+3. **Numeric formats:** zero, leading zeros, overflow, plus/minus signs, decimals/exponents, non-ASCII digits.
+4. **Encoding:** Unicode, combining marks, percent-encoded text, strings resembling Base64/hex that do not conform.
+5. **Signed field variants:** keep the old signature while changing signed components; verify there is no path that skips the HMAC step.
 
-Với mỗi biến thể phải phân loại rõ: sai cú pháp → parser reject; đúng cú pháp nhưng sai timestamp/nonce/signature → tầng xác thực reject; biến thể được hợp đồng chấp nhận → kết quả có thể tương đương baseline.
+For each variant, classify the outcome clearly: syntax error → parser rejects; valid syntax but bad timestamp/nonce/signature → authentication layer rejects; variant allowed by contract → outcome may match the baseline.
 
-### 4.2. Fuzz theo luồng xử lý HTTP
+### 4.2. Fuzzing Along the HTTP Processing Pipeline
 
-Tại ranh giới network/server, thử thêm các header trùng tên, name case mixing, header value có dấu phẩy, byte điều khiển, header quá dài, HTTP/1.1 và HTTP/2. Một số client library không cho tạo request invalid; có thể dùng HTTP test harness chuyên dụng trong **môi trường kiểm thử do mình kiểm soát** để gửi raw bytes. Không nên cố đưa CRLF vào đối số API Java vốn đã kiểm tra và loại bỏ chúng: khi đó đang test client library thay vì server.
+At the network/server boundary, test duplicate headers, name case mixing, header values containing commas, control bytes, oversized headers, HTTP/1.1, and HTTP/2. Some client libraries refuse to construct invalid requests; you can use a dedicated HTTP test harness in a **test environment you control** to send raw bytes. Do not try to pass CRLF into Java API arguments that already validate and strip them: in that case you are testing the client library instead of the server.
 
-Các kết quả có thể chấp nhận gồm HTTP 400 hoặc 431 ở tầng protocol và 400/401 ở tầng HMAC tùy contract. Kết quả **không chấp nhận** gồm 500, kết nối treo, parser crash, principal được tạo từ credential ambiguous hoặc business handler được gọi.
+Acceptable outcomes include HTTP 400 or 431 at the protocol layer and 400/401 at the HMAC layer depending on the contract. **Unacceptable** outcomes include 500, hung connections, parser crashes, a principal created from an ambiguous credential, or invocation of the business handler.
 
-### 4.3. Differential fuzzing giữa các thành phần
+### 4.3. Differential Fuzzing Across Components
 
-Cùng một corpus cần được gửi qua những đường đi mà sản phẩm thực sự hỗ trợ:
+The same corpus should be sent through the paths that production actually supports:
 
-- Gửi trực tiếp tới application trong test environment.
-- Gửi qua reverse proxy/API gateway có cùng cấu hình production.
-- Gửi dưới phiên bản HTTP và cơ chế chuyển tiếp giao thức được triển khai thực tế.
+- Directly to the application in the test environment.
+- Through a reverse proxy / API gateway with production-like configuration.
+- Across the HTTP versions and protocol forwarding mechanisms actually deployed.
 
-So sánh **cấu trúc header mà verifier nhìn thấy** và lý do từ chối ở từng đường. Chỉ chấp nhận sự khác nhau có chủ đích tại protocol boundary, không để gateway và service bất đồng về key ID, chữ ký hoặc canonical headers. Ví dụ: proxy gộp duplicate thành một field có dấu phẩy, còn app lại chọn phần đầu → rủi ro xử lý mơ hồ.
+Compare the **header structure seen by the verifier** and the rejection reason on each path. Accept only intentional differences at the protocol boundary; never let the gateway and service disagree on key ID, signature, or canonical headers. For example, if the proxy merges duplicates into one comma-separated field while the app picks the first segment, there is an ambiguous-processing risk.
 
-### 4.4. Property-based và mutation-based fuzzing
+### 4.4. Property-Based and Mutation-Based Fuzzing
 
-Sinh dữ liệu với seed cố định để tái lập. Ưu tiên các bất biến:
+Generate data with a fixed seed for reproducibility. Prioritize these invariants:
 
-- **Safety:** bất kỳ input nào cũng không gây 5xx bất ngờ, ngoại lệ chưa bắt, timeouts hoặc side effect xác thực.
-- **Parser uniqueness:** mỗi credential được parse thành tối đa một diễn giải; duplicate không được làm kết quả phụ thuộc thứ tự.
-- **Case equivalence của field name:** chỉ đổi chữ hoa/thường **tên header** không làm thay đổi kết quả.
-- **Signature integrity:** với thành phần đã ký, nếu giá trị có ý nghĩa canonical khác đi mà chữ ký cũ không thay, request không được xác thực.
-- **Replay safety:** input sai cú pháp không thể khiến xác thực thành công hoặc chiếm quyền dùng credential khác. Kiểm thử replay riêng với nonce mới cho từng request được gửi.
-- **Bounded resources:** header quá nhiều/quá dài bị giới hạn trước khi gây áp lực bộ nhớ, CPU hoặc log.
+- **Safety:** no input causes unexpected 5xx responses, uncaught exceptions, timeouts, or authentication side effects.
+- **Parser uniqueness:** each credential parses to at most one interpretation; duplicates never make the outcome order-dependent.
+- **Field-name case equivalence:** changing only the casing of **header names** does not change the outcome.
+- **Signature integrity:** for signed components, if the canonical value changes meaningfully without updating the signature, the request must not authenticate.
+- **Replay safety:** malformed inputs cannot cause authentication to succeed or hijack another credential. Test replay separately with a fresh nonce per sent request.
+- **Bounded resources:** excessive/oversized headers are bounded before causing unbounded memory, CPU, or log pressure.
 
-Không thể suy ra “tất cả request có dữ liệu thay đổi đều phải reject”. Đổi hoa/thường tên header là biến thể hợp lệ, và thêm một header không nằm trong hợp đồng ký có thể là thao tác vô hại.
+You cannot conclude that "every request with altered data must be rejected." Changing header name casing is a valid variant, and adding a header outside the signing contract can be a harmless operation.
 
-## 5. Ví dụ JUnit 5: fuzz parser HMAC có grammar nghiêm ngặt
+## 5. JUnit 5 Example: Fuzzing an HMAC Parser with a Strict Grammar
 
-Ví dụ sau **tự chạy được với Java 17 và JUnit 5**, nhưng `parse()` là **reference parser tối giản phục vụ minh họa**, chỉ nhìn danh sách header đã được decode; nó không thay thế HTTP parser, verifier, key lookup hoặc replay store của sản phẩm. Khi đưa vào dự án, chuyển các assertion sang parser HMAC thật thông qua adapter của ứng dụng.
+The following example **is self-contained and runnable with Java 17 and JUnit 5**, but `parse()` is a **minimal reference parser for illustration**, inspecting only an already-decoded header list; it does not replace a production HTTP parser, verifier, key lookup, or replay store. When integrating into a project, redirect the assertions to the real HMAC parser via an application adapter.
 
-Hợp đồng minh họa chọn giới hạn tổng 64 field và 4096 ký tự cho mỗi value. Đây là giới hạn **của test fixture**; môi trường thật phải định nghĩa giới hạn ở server/gateway.
+The illustrative contract sets limits of 64 total fields and 4096 characters per value. These are **test fixture** limits; a real environment must define limits at the server/gateway.
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -153,7 +153,7 @@ class HmacHeaderParserFuzzTest {
     private static final Set<String> REQUIRED = Set.of(
             "x-key-id", "x-timestamp", "x-nonce", "x-signature");
 
-    // Grammar mẫu dùng ASCII; không dùng regex backtracking trên chuỗi dài.
+    // Sample ASCII grammar; avoids backtracking regex on long strings.
     private static boolean token(String value, int min, int max) {
         if (value == null || value.length() < min || value.length() > max) {
             return false;
@@ -174,7 +174,7 @@ class HmacHeaderParserFuzzTest {
         if (value == null || value.isEmpty() || value.length() > 128) {
             return false;
         }
-        // RFC HTTP field-name dùng token (tchar), không giới hạn ở tên X-*.
+        // RFC HTTP field-name uses token (tchar), not limited to X-* names.
         String extra = "!#$%&'*+-.^_`|~";
         for (int i = 0; i < value.length(); i++) {
             char c = value.charAt(i);
@@ -192,7 +192,7 @@ class HmacHeaderParserFuzzTest {
         for (int i = 0; i < value.length(); i++) {
             char c = value.charAt(i);
             if (c < 0x20 || c == 0x7f) {
-                return true; // cả CR, LF, TAB, NUL và DEL
+                return true; // includes CR, LF, TAB, NUL, and DEL
             }
         }
         return false;
@@ -226,7 +226,7 @@ class HmacHeaderParserFuzzTest {
             String name = header.name().toLowerCase(Locale.ROOT);
             if (REQUIRED.contains(name)
                     && seen.putIfAbsent(name, header.value()) != null) {
-                return Optional.empty(); // duplicate, kể cả đổi case
+                return Optional.empty(); // duplicate, including case variants
             }
         }
 
@@ -305,7 +305,7 @@ class HmacHeaderParserFuzzTest {
 
     @Test
     void seededControlCharacterFuzzNeverParsesAsCredential() {
-        Random random = new Random(0x5EED); // seed cố định cho CI
+        Random random = new Random(0x5EED); // fixed seed for CI
         for (int i = 0; i < 5000; i++) {
             char control = (char) random.nextInt(32);
             String mutatedNonce = "nonce-12345678" + control
@@ -319,96 +319,96 @@ class HmacHeaderParserFuzzTest {
 }
 ```
 
-Điều các test này thực sự chứng minh: với grammar minh họa, parser nhận input hợp lệ, xử lý tên field không phân biệt hoa/thường, từ chối duplicate/giá trị sai và không để control characters vượt qua. Vì mọi kiểm tra đều chạy trên **reference parser**, chúng **chưa chứng minh** request thực tế được bảo vệ. Muốn dùng trong ứng dụng, thay lời gọi `parse(...)` bằng adapter gọi bộ phân tích header thật và thêm kiểm chứng end-to-end.
+What these tests actually prove: under the illustrative grammar, the parser accepts valid inputs, handles field names case-insensitively, rejects duplicates/malformed values, and never lets control characters pass. Because all checks run on the **reference parser**, they **do not prove** real requests are protected. For production use, replace the `parse(...)` calls with an adapter invoking the real header parser and add end-to-end verification.
 
-Một parser có thể nhận `X-Signature` là chuỗi hex hợp lệ về cú pháp nhưng HMAC vẫn sai. Không được xem `parse(...).isPresent()` là đã xác thực thành công. Sau parser bắt buộc có bước chọn secret, kiểm tra timestamp/nonce, xây canonical request, giải mã chữ ký và so sánh HMAC theo thời gian ít phụ thuộc vào nội dung, rồi mới xây authenticated principal.
+A parser may accept `X-Signature` as a syntactically valid hex string while the HMAC is still wrong. You must never treat `parse(...).isPresent()` as successful authentication. After parsing, you must perform secret lookup, timestamp/nonce checks, canonical request construction, signature decoding, and low-content-dependence HMAC comparison before building an authenticated principal.
 
-## 6. Integration test qua Spring Security và gateway
+## 6. Integration Testing Through Spring Security and the Gateway
 
-Trong ứng dụng Spring MVC có thể dùng `MockMvc` và trong Spring WebFlux có thể dùng `WebTestClient` để kiểm thử đường vào security filter. Nhưng các client này thường đã chuẩn hóa hoặc từ chối header bất hợp lệ trước khi gửi; với corpus chứa raw CR/LF, dùng test qua HTTP server/gateway phù hợp trong môi trường test.
+In a Spring MVC application you can use `MockMvc`, and in Spring WebFlux you can use `WebTestClient` to test the security filter entry path. However, these clients often normalize or reject invalid headers before sending; for a corpus containing raw CR/LF, test against an HTTP server/gateway suitable for the test environment.
 
-Thiết kế một ca integration test như sau:
+Design an integration test case as follows:
 
 ```text
 given:
-  valid method/URI/body theo hợp đồng ký HMAC
-  keyId = key thử nghiệm đang active
-  timestamp = thời gian hiện hành nằm trong cửa sổ chấp nhận
-  nonce = mới và chưa có trong replay store
+  valid method/URI/body per the HMAC signing contract
+  keyId = active test key
+  timestamp = current time within the acceptance window
+  nonce = fresh and not yet in the replay store
   validSignature = HMAC(secret, canonicalRequest)
 
 positive control:
-  gửi đầy đủ header và body hợp lệ
-  assert authentication succeeds và principal đúng
+  send complete valid headers and body
+  assert authentication succeeds and principal is correct
 
 negative test:
-  tạo request khác với nonce mới, ký đúng trước khi mutate
-  mutate 1 header theo corpus (ví dụ thêm duplicate X-Key-Id)
-  gửi qua cùng filter chain và gateway production-like
+  create another request with a fresh nonce, signed properly before mutation
+  mutate 1 header from the corpus (e.g., add a duplicate X-Key-Id)
+  send through the same filter chain and production-like gateway
 
 then:
-  reject ở protocol parser/HMAC header parser/authentication, đúng policy
-  không có authenticated principal
-  không gọi protected handler và không có side effects
-  không xuất hiện uncaught exception hoặc HTTP 500
-  reason trong test hook tương ứng với loại mutation
+  reject at protocol parser / HMAC header parser / authentication per policy
+  no authenticated principal
+  protected handler not called and no side effects
+  no uncaught exception or HTTP 500
+  reason in test hook matches the mutation type
 ```
 
-Nếu mutation là **đổi tên header thành chữ hoa/thường khác nhau**, hãy giữ nguyên tất cả giá trị/chữ ký và kỳ vọng xác thực tương đương baseline. Nếu mutation là **thay một signed header value**, giữ nguyên chữ ký đã được tính cho giá trị cũ; nếu grammar vẫn hợp lệ, bước HMAC phải reject do mismatch. Nếu thay timestamp thành giá trị hết hạn, phép thử đo riêng time-window validation, không lấy đó làm bằng chứng HMAC mismatch.
+If the mutation only **changes header names to different casing**, keep all values/signatures intact and expect authentication equivalent to the baseline. If the mutation **changes a signed header value**, keep the signature computed for the old value; if the grammar remains valid, the HMAC step must reject due to mismatch. If you change the timestamp to an expired value, the test measures time-window validation separately, not HMAC mismatch.
 
-### Chống false positive khi bật replay protection
+### Preventing False Positives When Replay Protection Is Enabled
 
-Không gửi negative case bằng **cùng nonce đã được positive case sử dụng**: nonce có thể đã được đánh dấu used, và server sẽ reject do replay trước khi tới parser/chữ ký. Muốn so sánh request positive/negative, tạo hai request với nonce riêng, mỗi request tự ký trước khi mutate. Quan sát mã lý do từ chối trong test hook hoặc metric đã ẩn thông tin nhạy cảm để bảo đảm xác thực đúng nhánh mong đợi.
+Do not send the negative case with **the same nonce already used by the positive case**: the nonce may already be marked used, causing the server to reject due to replay before reaching the parser/signature step. To compare positive and negative requests, create two requests with distinct nonces, signing each before mutating. Observe the rejection reason code in a test hook or redacted metric to ensure the expected rejection branch was triggered.
 
-### Chú ý đường đi proxy/gateway
+### Proxy/Gateway Path Considerations
 
-Một số reverse proxy sẽ gộp nhiều field cùng tên thành chuỗi dấu phẩy, một số giữ danh sách value, một số từ chối toàn bộ request. Các hành vi này phải được quyết định trong hợp đồng và kiểm tra qua tuyến production-like. Nếu ứng dụng không còn nhận được cấu trúc duplicate ban đầu, cần chặn ambiguity ở điểm gần client nhất có đủ dữ liệu thay vì phỏng đoán trong application parser.
+Some reverse proxies merge multiple same-named fields into a comma-separated string, some preserve a list of values, and some reject the entire request. These behaviors must be decided in the contract and tested over a production-like path. If the application no longer receives the original duplicate structure, ambiguity must be blocked at the point closest to the client that still has full data rather than guessing in the application parser.
 
-## 7. Corpus, mutation strategy và khả năng tái lập
+## 7. Corpus, Mutation Strategy, and Reproducibility
 
-Bộ fuzz có ích nên kết hợp:
+A useful fuzzing suite should combine:
 
-1. **Golden corpus:** request hợp lệ, các giá trị min/max, giá trị biên timestamp và chữ ký đúng cú pháp.
-2. **Invalid corpus:** trường thiếu, duplicate, value sai cú pháp, CRLF, Unicode, overflow, giá trị quá lớn.
-3. **Mutation operators:** thêm/bớt một ký tự, hoán vị, lặp field, đổi case, thay loại encoding, chèn ký tự điều khiển, tăng đột biến độ dài.
-4. **Seeded random generation:** dùng seed cố định trong CI; khi tìm được lỗi, lưu **input rút gọn**, seed và cách tái lập thành test hồi quy.
-5. **Boundary runs:** một lượt ngắn cho pull request và lượt nặng hơn trong môi trường kiểm thử định kỳ; không gửi dữ liệu fuzz vào hệ thống production hoặc secret thật.
+1. **Golden corpus:** valid requests, min/max values, timestamp boundaries, and syntactically valid signatures.
+2. **Invalid corpus:** missing fields, duplicates, invalid value syntax, CRLF, Unicode, overflows, and oversized values.
+3. **Mutation operators:** insert/delete a character, permute, repeat fields, flip casing, alter encoding type, inject control characters, spike lengths.
+4. **Seeded random generation:** use a fixed seed in CI; when a failure is found, save the **minimized input**, seed, and reproduction steps as a regression test.
+5. **Boundary runs:** a short run for pull requests and a heavier run in periodic test environments; never send fuzz traffic to production systems or real secrets.
 
-Điểm quan trọng: phân biệt **input bytes trên wire** với chuỗi `String` mà thư viện HTTP chuyển tới ứng dụng. Nếu sản phẩm chỉ fuzz `Map<String, String>` thì nhiều vấn đề do duplicate và parsing giữa proxy–framework sẽ bị bỏ sót.
+Key point: distinguish **wire input bytes** from the `String` values the HTTP library passes to the application. If you only fuzz `Map<String, String>`, many duplicate and proxy–framework parsing issues will be missed.
 
-Với input vượt giới hạn, xác định trước hard cap như tổng số header, độ dài từng field, tổng byte header và timeout parse. Giới hạn cần nhất quán giữa gateway và application để tránh một lớp chấp nhận đầu vào mà lớp khác không thể xử lý. Kiểm soát cả **log amplification**: các payload rất dài, chứa Unicode hoặc control characters không được ghi nguyên văn vào log.
+For out-of-bounds inputs, predefine hard caps such as total header count, per-field length, total header bytes, and parse timeout. Limits should be consistent between gateway and application so one layer does not accept inputs another cannot process. Also control **log amplification**: very long payloads or ones containing Unicode or control characters must not be logged verbatim.
 
-## 8. Quan sát và đánh giá kết quả
+## 8. Observing and Evaluating Results
 
-| Chỉ báo | Ý nghĩa |
+| Indicator | Meaning |
 | --- | --- |
-| Tỷ lệ corpus được xử lý | Các nhóm mutation thực sự chạy qua ranh giới mong muốn |
-| Kết quả parse theo loại lỗi | Phân biệt malformed, duplicate, vượt giới hạn, timestamp sai, signature mismatch |
-| Số phản hồi `5xx` bất ngờ | Phải bằng 0 với đầu vào fuzz hợp lệ đối với hạ tầng test |
-| Thời gian xử lý/CPU/bộ nhớ | Theo dõi độ tăng khi header dài hoặc nhiều field; bảo đảm giới hạn |
-| Authentication bypass | Không request malformed nào được gán principal |
-| Business side effects | Không ghi dữ liệu, gửi message hoặc thực thi nghiệp vụ khi auth thất bại |
-| Direct–gateway differences | Những khác biệt phải có giải thích được và không thay đổi quyết định bảo mật |
-| Tái lập | Với cùng seed, corpus và cấu hình, tái tạo được ca lỗi |
+| Corpus processing rate | Mutation groups actually traverse the intended boundary |
+| Parse outcomes by error type | Distinguish malformed, duplicate, over-limit, bad timestamp, signature mismatch |
+| Unexpected `5xx` responses | Must be 0 for fuzz inputs valid with respect to the test harness |
+| Processing time / CPU / memory | Monitor growth with long headers or many fields; ensure bounds |
+| Authentication bypass | No malformed request is assigned a principal |
+| Business side effects | No data writes, message emissions, or business execution when auth fails |
+| Direct–gateway differences | Differences must be explainable and must not alter security decisions |
+| Reproducibility | Failing cases can be reproduced given the same seed, corpus, and config |
 
-Trong thực tế, lý do từ chối nên xuất hiện trong **telemetry nội bộ** dưới mã chung như `MALFORMED_AUTH_HEADER`, `DUPLICATE_AUTH_HEADER` hoặc `INVALID_SIGNATURE`; HTTP response công khai không cần tiết lộ key ID có tồn tại hay không, secret hoặc nội dung canonical request. Không đưa chữ ký hoàn chỉnh, token, nonce nhạy cảm hay body chứa dữ liệu cá nhân vào log.
+In practice, rejection reasons should appear in **internal telemetry** under generic codes such as `MALFORMED_AUTH_HEADER`, `DUPLICATE_AUTH_HEADER`, or `INVALID_SIGNATURE`; public HTTP responses need not reveal whether a key ID exists, secrets, or canonical request contents. Do not put complete signatures, tokens, sensitive nonces, or bodies containing personal data into logs.
 
-## 9. Những lỗi thường gặp khi viết fuzz test
+## 9. Common Mistakes When Writing Fuzz Tests
 
-**Chỉ fuzz HTTP status.** Thấy 400/401 rồi kết luận an toàn sẽ bỏ qua crash ẩn, log bùng nổ, side effect hoặc sai thứ tự validation. Cần bổ sung assertion ở điểm xác thực và nghiệp vụ.
+**Fuzzing only HTTP status codes.** Seeing 400/401 and concluding the system is safe misses hidden crashes, log explosions, side effects, or wrong validation order. Add assertions at authentication and business boundaries.
 
-**Fuzz nhưng không có baseline hợp lệ.** Nếu mọi request đều bị từ chối vì key ID sai hoặc clock drift, bộ fuzz không kiểm tra được nhánh parser mong muốn. Phải chạy control dương qua security filter.
+**Fuzzing without a valid baseline.** If every request is rejected due to a wrong key ID or clock drift, the fuzzer never exercises the intended parser branches. Run a positive control through the security filter.
 
-**Trộn nhiều mutation trong một test.** Một request vừa duplicate vừa timestamp hết hạn vừa signature malformed khiến lỗi bị che nhau. Trước hết kiểm thử từng mutation độc lập rồi mới phối hợp để tìm edge case.
+**Mixing multiple mutations in one test.** A request that is simultaneously duplicated, expired, and signature-malformed causes errors to mask each other. Test each mutation independently first before combining them to hunt edge cases.
 
-**Coi mọi thay đổi là tấn công.** Tên field HTTP không phân biệt hoa/thường, nên chỉ đổi case là phép biến đổi tương đương. Ngược lại, dùng case-insensitive cho **giá trị** key ID/nonce/signature không có căn cứ sẽ có nguy cơ chọn sai key hoặc sai canonicalization.
+**Treating every change as an attack.** HTTP field names are case-insensitive, so casing changes alone are an equivalence transformation. Conversely, treating key ID/nonce/signature **values** case-insensitively without justification risks selecting the wrong key or breaking canonicalization.
 
-**Giả định parser nhìn thấy toàn bộ raw HTTP.** Web server có thể từ chối CRLF hoặc nối field từ trước. Unit test parser và network test đo các ranh giới khác nhau; cần cả hai.
+**Assuming the parser sees raw HTTP.** The web server may reject CRLF or join fields beforehand. Parser unit tests and network tests measure different boundaries; both are needed.
 
-**Dùng parser tự viết làm nguồn sự thật duy nhất.** Oracle của bài là hợp đồng ký được công bố và đường đi xác thực thực tế. Reference parser trong ví dụ chỉ làm rõ cơ chế fuzz; khi test sản phẩm phải chạy trên parser thật.
+**Using a hand-written parser as the sole source of truth.** The oracle is the published signing contract and the real authentication pipeline. The reference parser in the example only clarifies the fuzzing mechanism; when testing a product, run against the real parser.
 
-## 10. Bài tập và tiêu chí hoàn thành
+## 10. Exercise and Completion Criteria
 
-**Bài tập:** Mở rộng lớp JUnit 5 ở mục 5 bằng mutation giá trị dài 4.097 ký tự, timestamp có leading zero, signature hex chữ hoa và duplicate có cùng value. Với mỗi trường hợp, chỉ ra vì sao hợp đồng minh họa chấp nhận hay từ chối. Sau đó chuyển bộ corpus sang integration test của ứng dụng Spring Security, chạy trực tiếp và qua gateway, ghi nhận các khác biệt có ảnh hưởng bảo mật. Cuối cùng tạo một ca mà parser cho qua nhưng verifier từ chối HMAC sai, để chứng minh hai bước này độc lập.
+**Exercise:** Extend the JUnit 5 class in Section 5 with mutations for a 4,097-character value, a timestamp with a leading zero, an uppercase hex signature, and duplicate headers with identical values. For each case, explain why the illustrative contract accepts or rejects it. Then port the corpus to a Spring Security integration test, run it both directly and through a gateway, and record any security-relevant differences. Finally, construct a case where the parser accepts the input but the verifier rejects the bad HMAC, proving these two steps are independent.
 
-Một bộ fuzz header parser đạt yêu cầu khi có **golden request hợp lệ**, có corpus bao phủ missing/duplicate/whitespace/control characters/encoding/length/overflow, giữ được seed và đầu vào lỗi để tái lập, chứng minh không có bypass hay side effect, và thống nhất giữa parser, gateway và quy tắc canonical request. Đây là lớp phòng thủ nền tảng để xác minh HMAC request đi đúng credential, đúng byte đã ký, chống replay bằng timestamp/nonce và chỉ chuyển sang **phân quyền** sau khi xác thực thành công.
+A header parser fuzz suite meets the standard when it includes a **valid golden request**, a corpus covering missing/duplicate/whitespace/control characters/encoding/length/overflow, retains seeds and failing inputs for reproduction, proves there are no bypasses or side effects, and aligns across the parser, gateway, and canonical request rules. This is the foundational defense ensuring HMAC request verification uses the right credential and exact signed bytes, prevents replay with timestamp/nonce, and proceeds to **authorization** only after authentication succeeds.

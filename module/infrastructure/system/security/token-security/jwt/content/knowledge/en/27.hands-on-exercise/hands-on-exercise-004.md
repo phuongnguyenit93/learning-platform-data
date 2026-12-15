@@ -1,41 +1,41 @@
-# Thực nghiệm thay đổi claims và phát hiện chữ ký không hợp lệ
+# Experimenting with Claim Tampering and Detecting Invalid Signatures
 
-## 1. Mục tiêu thực hành
+## 1. Exercise Objectives
 
-Trong bài này, bạn sẽ tạo và kiểm tra một JWT có chữ ký trong môi trường lab, sau đó thay đổi từng phần của token để quan sát sự khác nhau giữa lỗi cấu trúc, lỗi chữ ký và lỗi policy claims.
+In this lesson, you will create and verify a signed JWT in a lab environment, then modify individual parts of the token to observe the difference between structural errors, signature errors, and claim policy errors.
 
-Điểm cần chứng minh qua thực nghiệm:
+Points to prove through experimentation:
 
-- JWT có thể được decode và đọc payload mà không cần xác minh chữ ký.
-- Thay đổi payload hoặc protected header mà giữ nguyên chữ ký ban đầu làm thay đổi signing input và khiến xác minh JWS thất bại.
-- Thay đổi signature hoặc cắt ghép các segment cũng phải bị phát hiện.
-- Một JWT được ký lại hợp lệ vẫn có thể bị từ chối vì issuer, audience, thời gian, scope hoặc tenant không phù hợp.
-- Hệ thống chỉ được tin claims sau khi xác minh mật mã và hoàn tất các kiểm tra profile cần thiết.
+- A JWT can be decoded and its payload read without verifying the signature.
+- Modifying the payload or protected header while keeping the original signature changes the signing input and causes JWS verification to fail.
+- Modifying the signature or splicing segments must also be detected.
+- A validly re-signed JWT can still be rejected due to invalid issuer, audience, timestamps, scope, or tenant.
+- The system must trust claims only after cryptographic verification and completion of required profile checks.
 
-Đây là bài thực hành tổng hợp thuộc module Security - JSON Web Token (JWT), chương Thực hành tổng hợp. Các bước sử dụng khái niệm và pseudocode độc lập ngôn ngữ, dựa trên thư viện JOSE/JWT đã được kiểm chứng. Phạm vi không phụ thuộc Java, Spring Security hoặc framework cụ thể.
+This is a comprehensive hands-on exercise in the Security - JSON Web Token (JWT) module, Comprehensive Hands-on Exercises chapter. The steps use language-independent concepts and pseudocode based on proven JOSE/JWT libraries. The scope does not depend on Java, Spring Security, or any specific framework.
 
-## 2. Phạm vi và an toàn của lab
+## 2. Lab Scope and Safety
 
-Chỉ thực hiện trong môi trường kiểm thử do bạn kiểm soát:
+Perform this only in a test environment you control:
 
-- Dùng issuer giả lập và API giả lập.
-- Dùng private key được tạo riêng cho lab.
-- Dùng subject, tenant và dữ liệu giả.
-- Không sử dụng token, khóa, tài khoản hoặc dữ liệu production.
-- Không gửi token đã sửa tới hệ thống bên ngoài.
-- Không thử thay đổi JWT của người khác hoặc tìm cách vượt qua hệ thống không được phép kiểm thử.
+- Use a mock issuer and a mock API.
+- Use a private key generated specifically for the lab.
+- Use synthetic subjects, tenants, and data.
+- Never use production tokens, keys, accounts, or data.
+- Never send modified tokens to external systems.
+- Never attempt to modify other people's JWTs or bypass systems you are not authorized to test.
 
-Lab dùng JWS ký bất đối xứng để tách rõ vai trò:
+The lab uses an asymmetrically signed JWS to clearly separate roles:
 
-- Issuer test giữ private key để ký token.
-- Resource Server test chỉ giữ public key để xác minh.
-- Người thực hành tạo các biến thể token trong phạm vi lab.
+- The test issuer holds the private key to sign tokens.
+- The test Resource Server holds only the public key to verify.
+- The practitioner creates token variants within the lab's scope.
 
-Có thể dùng thuật toán chữ ký được thư viện JOSE hỗ trợ và policy cho phép, ví dụ RS256 hoặc ES256. Không tự viết thuật toán mật mã. Nếu hệ thống thực tế dùng thuật toán khác, điều chỉnh fixture theo profile được hỗ trợ.
+You may use a signature algorithm supported by your JOSE library and permitted by policy, such as `RS256` or `ES256`. Do not write cryptographic algorithms from scratch. If your real system uses a different algorithm, adjust the fixture to match the supported profile.
 
-## 3. Kiến trúc và dữ liệu mẫu
+## 3. Architecture and Sample Data
 
-Mô hình lab:
+Lab model:
 
 ~~~mermaid
 flowchart LR
@@ -43,38 +43,38 @@ flowchart LR
     C -->|"Bearer token"| R["Test Resource Server"]
     R --> K["Trusted public key"]
     R --> P["Validation policy"]
-    P --> O["Accept hoặc Reject"]
+    P --> O["Accept or Reject"]
 ~~~
 
-Thông tin cố định:
+Fixed parameters:
 
-| Thành phần | Giá trị |
+| Component | Value |
 | --- | --- |
 | Issuer | https://lab-id.example.test/ |
 | Resource Server | Orders API |
-| Audience mong đợi | https://lab-api.example.test/orders |
+| Expected audience | https://lab-api.example.test/orders |
 | Subject | user-42 |
 | Client | lab-web-client |
 | Tenant | tenant-blue |
 | Scope | orders:read |
-| Signing algorithm | RS256 hoặc thuật toán bất đối xứng được lab cho phép |
-| Token profile | JWT Access Token theo policy của lab |
+| Signing algorithm | RS256 or an asymmetric algorithm permitted by the lab |
+| Token profile | JWT Access Token per lab policy |
 
-Resource Server được cấu hình sẵn:
+Preconfigured on the Resource Server:
 
-- Trust đúng issuer lab.
-- Public key tương ứng với private key của issuer lab.
-- Allowlist thuật toán cố định.
-- Audience chính xác của Orders API.
-- Token profile mong đợi.
-- Test clock cố định để kiểm tra exp và nbf.
-- Quyền đọc dữ liệu chỉ dành cho tenant-blue.
+- Trusts the exact lab issuer.
+- Public key matching the lab issuer's private key.
+- Fixed algorithm allowlist.
+- Exact audience of the Orders API.
+- Expected token profile.
+- Fixed test clock for validating `exp` and `nbf`.
+- Read permission limited to `tenant-blue`.
 
-Không lấy issuer, key URL hoặc allowlist thuật toán từ token chưa xác minh. Cấu hình tin cậy được chọn từ endpoint của lab.
+Do not pull issuer, key URL, or algorithm allowlist from an unverified token. Trust configuration is selected from the lab endpoint.
 
-## 4. Chuẩn bị token gốc
+## 4. Preparing the Baseline Token
 
-Yêu cầu Test Issuer tạo một JWS có claims sau:
+Have the Test Issuer create a JWS with the following claims:
 
 ~~~json
 {
@@ -91,7 +91,7 @@ Yêu cầu Test Issuer tạo một JWS có claims sau:
 }
 ~~~
 
-Protected header mẫu:
+Sample protected header:
 
 ~~~json
 {
@@ -101,23 +101,23 @@ Protected header mẫu:
 }
 ~~~
 
-Các timestamp ở trên chỉ là fixture minh họa. Khi chạy lab, cấu hình test clock tương ứng hoặc sinh iat, nbf và exp theo thời điểm test. Không để kết quả phụ thuộc vào thời gian thực ngẫu nhiên.
+The timestamps above are illustrative fixtures only. When running the lab, configure the test clock accordingly or generate `iat`, `nbf`, and `exp` relative to the test timestamp. Do not let results depend on arbitrary real-world time.
 
-Lưu token gốc trong bộ nhớ hoặc file fixture được bảo vệ của môi trường lab. Đặt tên biến thể là:
+Store the baseline token in memory or a protected fixture file in the lab environment. Name the variants:
 
-- T0: token gốc hợp lệ.
-- T1: payload bị thay nhưng giữ chữ ký cũ.
-- T2: protected header bị thay nhưng giữ chữ ký cũ.
-- T3: signature bị thay.
-- T4: token được ký lại nhưng audience sai.
-- T5: token được ký lại nhưng thời gian sai.
-- T6: token được ký lại nhưng tenant hoặc scope sai.
+- T0: valid baseline token.
+- T1: modified payload keeping old signature.
+- T2: modified protected header keeping old signature.
+- T3: modified signature.
+- T4: re-signed token with wrong audience.
+- T5: re-signed token with invalid timestamps.
+- T6: re-signed token with wrong tenant or scope.
 
-Không đưa raw token vào log, screenshot hoặc báo cáo.
+Do not include raw tokens in logs, screenshots, or reports.
 
-## 5. Hiểu cấu trúc JWS trước khi sửa
+## 5. Understanding JWS Structure Before Tampering
 
-JWS Compact Serialization có ba segment, phân cách bằng hai dấu chấm:
+JWS Compact Serialization has three segments, separated by two periods:
 
 ~~~text
 BASE64URL(protected-header)
@@ -127,7 +127,7 @@ BASE64URL(payload)
 BASE64URL(signature)
 ~~~
 
-Ví dụ biểu diễn:
+Illustrative representation:
 
 ~~~text
 eyJhbGciOiJSUzI1NiIsInR5cCI6ImF0K2p3dCIsImtpZCI6ImxhYi1zaWduaW5nLWtleS0wMSJ9
@@ -137,187 +137,187 @@ eyJpc3MiOiJodHRwczovL2xhYi1pZC5leGFtcGxlLnRlc3QvIiwic3ViIjoidXNlci00MiIsLi4ufQ
 <signature-bytes-encoded>
 ~~~
 
-Các chuỗi trên chỉ minh họa hình dạng, không phải token hoàn chỉnh có thể dùng.
+The strings above illustrate structure only, not a complete usable token.
 
-### 5.1. Payload có thể đọc được nhưng chưa đáng tin
+### 5.1. The Payload Is Readable but Untrusted
 
-Base64URL là cách mã hóa biểu diễn dữ liệu, không phải mã hóa bí mật. Có thể decode hai segment đầu để xem JSON mà không cần private key hoặc public key.
+Base64URL is a data representation encoding, not secret encryption. The first two segments can be decoded to view JSON without needing either the private or public key.
 
-Tuy nhiên:
+However:
 
-- Decode không xác minh chữ ký.
-- JSON parse thành công không chứng minh token do issuer phát hành.
-- Claims nhìn có vẻ hợp lệ vẫn có thể bị sửa.
-- Không được dùng dữ liệu vừa decode để cấp quyền trước khi verify.
+- Decoding does not verify the signature.
+- Successful JSON parsing does not prove the token was issued by the issuer.
+- Claims that look valid can still have been altered.
+- Never use freshly decoded data to grant permissions before verifying.
 
-### 5.2. Signing input là byte sequence cụ thể
+### 5.2. The Signing Input Is a Specific Byte Sequence
 
-Với JWS Compact, signing input là:
+For JWS Compact, the signing input is:
 
 ~~~text
 ASCII(BASE64URL(protected-header) + "." + BASE64URL(payload))
 ~~~
 
-Chữ ký được tính trên chính byte sequence này. Nếu đổi payload, header, cách biểu diễn hoặc một byte trong signing input, chữ ký cũ không còn khớp.
+The signature is computed over this exact byte sequence. Changing the payload, header, representation, or even one byte in the signing input causes the old signature to no longer match.
 
-Không parse JSON rồi serialize lại theo cách tùy ý trước khi xác minh. Không tự tái tạo signing input bằng logic riêng khi thư viện JOSE có thể xử lý token gốc.
+Do not parse JSON and arbitrarily re-serialize it before verifying. Do not manually reconstruct the signing input with custom logic when a JOSE library can handle the original token directly.
 
-## 6. Bước 1: xác minh token gốc
+## 6. Step 1: Verify the Baseline Token
 
-Gửi T0 tới endpoint kiểm thử của Orders API.
+Send T0 to the Orders API test endpoint.
 
-Quy trình xác minh kỳ vọng:
+Expected verification flow:
 
-1. Parse token theo giới hạn kích thước.
-2. Chọn policy Orders API từ cấu hình endpoint.
-3. Kiểm tra thuật toán nằm trong allowlist.
-4. Tìm public key trong JWKS hoặc trust store đã cấu hình.
-5. Xác minh JWS bằng thư viện JOSE.
-6. Kiểm tra typ và Access Token profile.
-7. Kiểm tra iss và aud.
-8. Kiểm tra exp, nbf và các claim bắt buộc.
-9. Kiểm tra scope và tenant.
-10. Thực hiện authorization trên tài nguyên giả lập.
+1. Parse the token within size limits.
+2. Select the Orders API policy from endpoint configuration.
+3. Check that the algorithm is in the allowlist.
+4. Look up the public key in the configured JWKS or trust store.
+5. Verify the JWS using the JOSE library.
+6. Check `typ` and the Access Token profile.
+7. Check `iss` and `aud`.
+8. Check `exp`, `nbf`, and required claims.
+9. Check scope and tenant.
+10. Perform authorization on the simulated resource.
 
-Kết quả mong đợi:
+Expected results:
 
-| Hạng mục | Kết quả |
+| Item | Result |
 | --- | --- |
-| Parse | Thành công |
-| Signature | Hợp lệ |
-| Issuer | Khớp |
-| Audience | Khớp Orders API |
-| Token profile | Khớp |
-| Thời gian | Trong hiệu lực |
-| Scope | Đủ orders:read |
-| Tenant | tenant-blue |
-| Kết quả | Chấp nhận nếu subject được phép đọc tài nguyên |
+| Parse | Success |
+| Signature | Valid |
+| Issuer | Matches |
+| Audience | Matches Orders API |
+| Token profile | Matches |
+| Timestamps | Within validity window |
+| Scope | Has `orders:read` |
+| Tenant | `tenant-blue` |
+| Outcome | Accepted if subject is permitted to read the resource |
 
-Ghi nhận fixture ID, policy ID, kết quả và request ID. Không ghi token.
+Record the fixture ID, policy ID, outcome, and request ID. Do not log the token.
 
-## 7. Bước 2: thay đổi payload nhưng giữ nguyên chữ ký
+## 7. Step 2: Modify the Payload While Keeping the Old Signature
 
-Đây là thí nghiệm chính để chứng minh chữ ký bảo vệ payload.
+This is the primary experiment proving that the signature protects the payload.
 
-### 7.1. Thay subject
+### 7.1. Changing the Subject
 
-Tạo bản sao của T0. Decode payload, đổi:
+Make a copy of T0. Decode the payload and change:
 
 ~~~json
 "sub": "user-42"
 ~~~
 
-thành:
+to:
 
 ~~~json
 "sub": "user-admin"
 ~~~
 
-Encode payload mới bằng Base64URL, sau đó ghép với protected header và signature cũ. Không ký lại token.
+Base64URL-encode the new payload, then assemble it with the original protected header and old signature. Do not re-sign the token.
 
-Gửi biến thể tới endpoint lab.
+Send the variant to the lab endpoint.
 
-Kết quả mong đợi:
+Expected outcome:
 
-- Token có thể parse về mặt cấu trúc.
-- Payload decode được và hiển thị subject mới.
-- Signing input đã thay đổi.
-- Chữ ký cũ không còn hợp lệ.
-- Resource Server từ chối trước khi dùng subject mới cho authorization.
+- The token parses structurally.
+- The payload decodes and shows the new subject.
+- The signing input has changed.
+- The old signature is no longer valid.
+- The Resource Server rejects the token before using the new subject for authorization.
 
-Điểm quan sát: nếu hệ thống vẫn chấp nhận token hoặc dùng subject mới dù chữ ký sai, đây là lỗi nghiêm trọng ở ranh giới xác minh.
+Observation point: if the system still accepts the token or uses the new subject despite the invalid signature, this is a critical flaw at the verification boundary.
 
-### 7.2. Thay scope
+### 7.2. Changing the Scope
 
-Trên một bản sao mới từ T0, đổi:
+On a fresh copy of T0, change:
 
 ~~~json
 "scope": "orders:read"
 ~~~
 
-thành:
+to:
 
 ~~~json
 "scope": "orders:read orders:write"
 ~~~
 
-Giữ nguyên chữ ký.
+Keep the original signature.
 
-Kết quả mong đợi là signature verification failure. API không được cấp quyền ghi chỉ vì payload hiển thị thêm scope.
+Expected outcome is a signature verification failure. The API must not grant write permissions simply because the payload displays an extra scope.
 
-### 7.3. Thay audience
+### 7.3. Changing the Audience
 
-Đổi audience từ Orders API sang:
+Change the audience from Orders API to:
 
 ~~~json
 "aud": "https://lab-api.example.test/admin"
 ~~~
 
-Giữ nguyên chữ ký.
+Keep the original signature.
 
-Kết quả mong đợi: xác minh chữ ký thất bại. Không được coi audience mới là dữ liệu đã xác thực.
+Expected outcome: signature verification failure. Do not treat the new audience as authenticated data.
 
-### 7.4. Thay thời gian
+### 7.4. Changing Timestamps
 
-Đổi exp thành một giá trị rất xa trong tương lai, giữ chữ ký cũ. Kết quả phải là signature verification failure. Không được chấp nhận token chỉ vì exp mới có vẻ còn hiệu lực.
+Change `exp` to a value far in the future, keeping the old signature. The outcome must be a signature verification failure. Do not accept the token just because the new `exp` appears valid.
 
-### 7.5. Thay tenant
+### 7.5. Changing the Tenant
 
-Đổi tenant-blue thành tenant-red, giữ chữ ký cũ. Kết quả phải là signature verification failure. Không được truy cập dữ liệu tenant-red.
+Change `tenant-blue` to `tenant-red`, keeping the old signature. The outcome must be a signature verification failure. Do not allow access to `tenant-red` data.
 
-## 8. Bước 3: thay protected header nhưng giữ chữ ký cũ
+## 8. Step 3: Modify the Protected Header While Keeping the Old Signature
 
-Protected header là một phần của signing input. Vì vậy, sửa header cũng làm chữ ký cũ không còn hợp lệ.
+The protected header is part of the signing input. Therefore, modifying the header also invalidates the old signature.
 
-Thử từng biến thể trên bản sao độc lập:
+Test each variant on an independent copy:
 
-| Thay đổi | Kết quả mong đợi |
+| Change | Expected Outcome |
 | --- | --- |
-| Đổi kid sang khóa khác | Từ chối; không dùng khóa ngoài trust store |
-| Đổi typ từ at+jwt sang loại khác | Từ chối do chữ ký sai hoặc profile không khớp |
-| Đổi alg sang thuật toán ngoài allowlist | Từ chối theo policy trước hoặc trong bước xác minh |
-| Thêm header parameter không được hỗ trợ | Từ chối nếu profile/parser yêu cầu |
-| Thay thứ tự hoặc nội dung header rồi serialize lại | Chữ ký cũ không còn khớp signing input |
+| Change `kid` to another key | Reject; do not use keys outside trust store |
+| Change `typ` from `at+jwt` to another type | Reject due to invalid signature or profile mismatch |
+| Change `alg` to an algorithm outside allowlist | Reject by policy before or during verification |
+| Add an unsupported header parameter | Reject if profile/parser requires |
+| Change header order or content and re-serialize | Old signature no longer matches signing input |
 
-Thứ tự kiểm tra lỗi cụ thể phụ thuộc thư viện. Có thể hệ thống từ chối alg không được phép trước khi thực hiện verify; điều quan trọng là token không được chấp nhận.
+The exact order of error checks depends on the library. The system may reject a disallowed `alg` before performing verification; what matters is that the token is rejected.
 
-Không thay alg để thử ép verifier dùng một thuật toán khác. Đây là test âm trong lab để xác nhận allowlist và key binding.
+Do not alter `alg` to try forcing a verifier to use a different algorithm. This is a negative test in the lab to confirm allowlist and key binding enforcement.
 
-## 9. Bước 4: thay signature
+## 9. Step 4: Modify the Signature
 
-Tạo các biến thể:
+Create variants:
 
-- Đổi một ký tự trong segment signature.
-- Xóa một phần signature.
-- Thêm ký tự không thuộc Base64URL.
-- Thay signature bằng chuỗi rỗng.
-- Dùng signature của một token khác cùng issuer nhưng payload khác.
+- Change one character in the signature segment.
+- Delete part of the signature.
+- Add a non-Base64URL character.
+- Replace the signature with an empty string.
+- Use the signature from another token of the same issuer with a different payload.
 
-Kết quả mong đợi:
+Expected outcome:
 
-- Token malformed bị từ chối ở bước parse.
-- Token có cấu trúc nhưng signature không khớp bị từ chối ở bước verify.
-- Signature lấy từ token khác không xác minh được signing input hiện tại.
-- Không có biến thể nào được tạo validated token context.
+- Malformed tokens are rejected at the parse step.
+- Structurally valid tokens with mismatched signatures are rejected at the verification step.
+- A signature taken from another token fails to verify the current signing input.
+- No variant produces a validated token context.
 
-Không cần đoán hoặc tự tính signature. Dùng thư viện JOSE để tạo token gốc và thực hiện mutation trên các segment trong test harness.
+Do not guess or manually compute signatures. Use the JOSE library to create the baseline token and perform segment mutations in the test harness.
 
-## 10. Bước 5: phân biệt signature failure với claims failure
+## 10. Step 5: Distinguish Signature Failures from Claims Failures
 
-Các bước trước chứng minh sửa dữ liệu mà giữ chữ ký cũ sẽ làm xác minh chữ ký thất bại. Bước này chứng minh một token có chữ ký hợp lệ vẫn có thể sai policy.
+Previous steps proved that altering data while keeping the old signature causes signature verification to fail. This step proves that a token with a valid signature can still violate policy.
 
-Trong lab, dùng Test Issuer và private key lab để ký lại payload đã thay đổi. Đây là hành động mô phỏng issuer phát hành một token không phù hợp policy; không sử dụng khóa production hoặc khóa của bên khác.
+In the lab, use the Test Issuer and lab private key to re-sign the modified payload. This simulates the issuer issuing a token that fails policy; never use production keys or third-party keys.
 
-Luồng:
+Flow:
 
-1. Tạo claims mới.
-2. Ký bằng private key của Test Issuer.
-3. Giữ protected header và thuật toán được lab cho phép.
-4. Gửi token tới Resource Server.
-5. Xác nhận chữ ký hợp lệ.
-6. Xác nhận policy claims từ chối token.
+1. Create new claims.
+2. Sign using the Test Issuer's private key.
+3. Keep the protected header and lab-permitted algorithm.
+4. Send the token to the Resource Server.
+5. Confirm the signature is valid.
+6. Confirm claim policy rejects the token.
 
-### 10.1. Audience sai nhưng chữ ký hợp lệ
+### 10.1. Wrong Audience with Valid Signature
 
 Claims:
 
@@ -332,118 +332,118 @@ Claims:
 }
 ~~~
 
-Ký lại bằng private key lab.
+Re-sign with the lab private key.
 
-Kết quả mong đợi:
+Expected outcome:
 
-- Signature: hợp lệ.
-- Issuer: hợp lệ.
-- Audience: sai đối với Orders API.
-- Kết quả cuối: từ chối do audience mismatch.
+- Signature: valid.
+- Issuer: valid.
+- Audience: wrong for Orders API.
+- Final outcome: rejected due to audience mismatch.
 
-### 10.2. Issuer sai nhưng chữ ký hợp lệ
+### 10.2. Wrong Issuer with Valid Signature
 
-Tạo token được ký bằng key lab nhưng claim iss khai báo issuer khác với issuer policy.
+Create a token signed with the lab key whose `iss` claim declares an issuer different from the policy issuer.
 
-Kết quả mong đợi:
+Expected outcome:
 
-- Nếu key resolver được chọn từ policy issuer lab, chữ ký có thể hợp lệ bằng key lab.
-- Claim iss không khớp trust configuration.
-- Token bị từ chối.
+- If the key resolver is selected from the lab issuer policy, the signature may verify with the lab key.
+- The `iss` claim does not match trust configuration.
+- Token is rejected.
 
-Không dùng claim iss chưa xác minh để tự động tải JWKS hoặc thay trust configuration.
+Do not use an unverified `iss` claim to dynamically fetch JWKS or alter trust configuration.
 
-### 10.3. Token hết hạn nhưng chữ ký hợp lệ
+### 10.3. Expired Token with Valid Signature
 
-Ký token có exp nằm trong quá khứ theo test clock. Không dựa vào thời gian thực; đặt test clock rõ ràng.
+Sign a token with `exp` in the past relative to the test clock. Do not rely on wall-clock time; set an explicit test clock.
 
-Kết quả mong đợi:
+Expected outcome:
 
-- Signature: hợp lệ.
-- Issuer/audience/profile: hợp lệ.
-- exp: không hợp lệ.
-- Kết quả cuối: từ chối do expired token.
+- Signature: valid.
+- Issuer/audience/profile: valid.
+- `exp`: invalid.
+- Final outcome: rejected due to expired token.
 
-### 10.4. Token chưa tới nbf
+### 10.4. Token Before `nbf`
 
-Ký token có nbf nằm sau test clock nhiều hơn leeway được cấu hình.
+Sign a token with `nbf` further in the future than the configured leeway relative to the test clock.
 
-Kết quả mong đợi: signature hợp lệ nhưng token bị từ chối do chưa tới thời điểm có hiệu lực.
+Expected outcome: valid signature, but the token is rejected because it is not yet valid.
 
-### 10.5. Scope không đủ
+### 10.5. Insufficient Scope
 
-Ký token hợp lệ với audience Orders API nhưng scope chỉ là:
+Sign a valid token with the Orders API audience whose scope is only:
 
 ~~~json
 "scope": "orders:read"
 ~~~
 
-Gửi request thực hiện thao tác ghi yêu cầu orders:write.
+Send a request performing a write operation requiring `orders:write`.
 
-Kết quả mong đợi:
+Expected outcome:
 
-- Signature và claims cơ bản hợp lệ.
-- Audience hợp lệ.
-- Scope không đủ cho thao tác.
-- Authorization từ chối.
+- Signature and basic claims are valid.
+- Audience is valid.
+- Scope is insufficient for the operation.
+- Authorization denies the request.
 
-Đây là authorization failure, không phải signature failure.
+This is an authorization failure, not a signature failure.
 
-### 10.6. Tenant không khớp
+### 10.6. Tenant Mismatch
 
-Ký token hợp lệ với tenant-blue nhưng gửi request tới tài nguyên tenant-red.
+Sign a valid token with `tenant-blue` and send a request targeting a `tenant-red` resource.
 
-Kết quả mong đợi:
+Expected outcome:
 
-- Signature hợp lệ.
-- Audience hợp lệ.
-- Tenant/resource context không khớp.
-- Từ chối tại tenant/resource authorization boundary.
-- Không đọc, sửa hoặc phát event liên quan tenant-red.
+- Signature is valid.
+- Audience is valid.
+- Tenant/resource context mismatches.
+- Denied at the tenant/resource authorization boundary.
+- Do not read, modify, or emit events related to `tenant-red`.
 
-## 11. Bảng phân loại kết quả
+## 11. Result Classification Table
 
-| Loại biến thể | Signature | Claims/profile | Kết quả |
+| Variant Type | Signature | Claims/Profile | Outcome |
 | --- | --- | --- | --- |
-| Token gốc | Hợp lệ | Hợp lệ | Chấp nhận nếu authorization đạt |
-| Payload bị sửa, giữ chữ ký cũ | Không hợp lệ | Không được tin | Từ chối |
-| Header bị sửa, giữ chữ ký cũ | Không hợp lệ hoặc bị policy từ chối trước | Không được tin | Từ chối |
-| Signature bị sửa | Không hợp lệ | Không được tin | Từ chối |
-| Token ký lại, aud sai | Hợp lệ | Sai audience | Từ chối |
-| Token ký lại, iss sai | Có thể hợp lệ bằng key lab | Sai issuer | Từ chối |
-| Token ký lại, exp quá khứ | Hợp lệ | Hết hạn | Từ chối |
-| Token ký lại, nbf tương lai | Hợp lệ | Chưa hiệu lực | Từ chối |
-| Token ký lại, scope thiếu | Hợp lệ | Claims hợp lệ cho quyền thấp hơn | Authorization từ chối |
-| Token ký lại, tenant không khớp tài nguyên | Hợp lệ | Context không phù hợp | Từ chối |
+| Baseline token | Valid | Valid | Accepted if authorization passes |
+| Modified payload, old signature kept | Invalid | Untrusted | Rejected |
+| Modified header, old signature kept | Invalid or rejected earlier by policy | Untrusted | Rejected |
+| Modified signature | Invalid | Untrusted | Rejected |
+| Re-signed token, wrong `aud` | Valid | Wrong audience | Rejected |
+| Re-signed token, wrong `iss` | May be valid with lab key | Wrong issuer | Rejected |
+| Re-signed token, past `exp` | Valid | Expired | Rejected |
+| Re-signed token, future `nbf` | Valid | Not yet valid | Rejected |
+| Re-signed token, missing scope | Valid | Claims valid for lower privilege | Authorization denied |
+| Re-signed token, resource tenant mismatch | Valid | Unsuitable context | Rejected |
 
-Không gộp mọi lỗi thành “invalid signature”. Cần phân loại lỗi để vận hành và kiểm thử chính xác, nhưng phản hồi bên ngoài không nên tiết lộ chi tiết nội bộ nhạy cảm.
+Do not lump every error into "invalid signature". Errors must be classified accurately for operations and testing, though external responses should not leak sensitive internal details.
 
-## 12. Quy trình xác minh an toàn
+## 12. Secure Verification Flow
 
-Một Resource Server nên xử lý theo thứ tự có kiểm soát:
+A Resource Server should process requests in a controlled order:
 
 ~~~mermaid
 flowchart TD
-    A["Nhận token"] --> B["Parse có giới hạn"]
-    B --> C["Chọn policy từ endpoint tin cậy"]
-    C --> D["Kiểm tra alg và tìm key trong trust store"]
-    D --> E["Verify chữ ký bằng JOSE library"]
-    E --> F{"Signature hợp lệ?"}
-    F -- "Không" --> X["Từ chối: invalid token"]
-    F -- "Có" --> G["Kiểm tra typ/profile, iss và aud"]
-    G --> H["Kiểm tra exp, nbf, iat và claims"]
-    H --> I["Kiểm tra revocation/binding nếu yêu cầu"]
+    A["Receive token"] --> B["Parse with size limits"]
+    B --> C["Select policy from trusted endpoint"]
+    C --> D["Check alg and find key in trust store"]
+    D --> E["Verify signature via JOSE library"]
+    E --> F{"Signature valid?"}
+    F -- "No" --> X["Reject: invalid token"]
+    F -- "Yes" --> G["Check typ/profile, iss, and aud"]
+    G --> H["Check exp, nbf, iat, and claims"]
+    H --> I["Check revocation/binding if required"]
     I --> J["Authorization: scope, tenant, ownership"]
-    J --> K{"Được phép?"}
-    K -- "Không" --> Y["Từ chối authorization"]
-    K -- "Có" --> Z["Xử lý request"]
+    J --> K{"Permitted?"}
+    K -- "No" --> Y["Deny authorization"]
+    K -- "Yes" --> Z["Process request"]
 ~~~
 
-Header và payload chưa xác minh chỉ là dữ liệu đầu vào không đáng tin. Không dùng sub, scope hoặc tenant từ token trước khi chữ ký và profile đã được xác minh.
+Unverified headers and payloads are untrusted input. Never use `sub`, `scope`, or `tenant` from a token before the signature and profile have been verified.
 
-Nếu có nested JWT, cần xác minh từng lớp theo profile. Nếu dùng JWE, chỉ xử lý plaintext sau khi authenticated decryption thành công.
+If nested JWTs are present, verify each layer per profile. If using JWE, process plaintext only after authenticated decryption succeeds.
 
-## 13. Pseudocode cho test harness
+## 13. Pseudocode for the Test Harness
 
 ~~~text
 function createBaselineToken(testIssuer, validClaims, policy):
@@ -491,171 +491,171 @@ function testSignedButWrongAudience():
     )
 ~~~
 
-Pseudocode mô tả trách nhiệm của test harness; tên hàm không phải API của một thư viện cụ thể. Hàm mutateSegmentWithoutResigning chỉ dùng fixture của lab. Không ghi raw token ra console hoặc test report.
+The pseudocode illustrates the responsibilities of the test harness; function names are not APIs of a specific library. `mutateSegmentWithoutResigning` is used solely on lab fixtures. Do not print raw tokens to the console or test reports.
 
-## 14. Kiểm tra dữ liệu không bị sử dụng trước khi verify
+## 14. Verifying Data Is Not Used Before Verification
 
-Một lỗi nguy hiểm là ứng dụng decode payload, đọc sub hoặc scope rồi thực hiện một phần logic trước khi verify chữ ký.
+A dangerous bug occurs when an application decodes the payload, reads `sub` or `scope`, and runs partial logic before verifying the signature.
 
-Tạo test có payload bị sửa thành subject quản trị nhưng giữ signature cũ. Sau đó quan sát:
+Create a test whose payload is tampered to an administrative subject while keeping the old signature. Then observe:
 
-- Không truy vấn dữ liệu theo subject giả trước khi verify.
-- Không tạo session hoặc cache entry dựa trên claims chưa xác minh.
-- Không gửi message/event chứa subject giả.
-- Không ghi audit rằng người dùng quản trị đã thực hiện thao tác.
-- Không trả response chứa dữ liệu thuộc subject giả.
+- No data queries are executed for the forged subject before verification.
+- No sessions or cache entries are created from unverified claims.
+- No messages/events containing the forged subject are emitted.
+- No audit log records that an administrative user performed the action.
+- No response contains data belonging to the forged subject.
 
-Nếu ứng dụng có middleware hoặc gateway, kiểm tra cả đường đi trước và sau middleware. Không chỉ test validator riêng lẻ.
+If the application has middleware or a gateway, test paths both before and after middleware. Do not test the validator only in isolation.
 
-## 15. Các biến thể bổ sung
+## 15. Additional Variants
 
-### 15.1. Thay đổi JSON nhưng giữ nguyên ý nghĩa
+### 15.1. Changing JSON While Preserving Meaning
 
-Thử thay đổi whitespace, thứ tự thuộc tính JSON hoặc escape trong payload rồi giữ chữ ký cũ.
+Try changing whitespace, JSON property order, or escaping in the payload while keeping the old signature.
 
-Kết quả: signing input thay đổi nên chữ ký cũ không còn hợp lệ, dù JSON sau khi parse có thể biểu diễn dữ liệu tương đương.
+Result: the signing input changes, so the old signature is no longer valid, even though the parsed JSON represents equivalent data.
 
-### 15.2. Duplicate JSON member
+### 15.2. Duplicate JSON Members
 
-Tạo payload kiểm thử có hai thuộc tính cùng tên, ví dụ hai giá trị aud. Các parser có thể xử lý duplicate member khác nhau.
+Create a test payload containing two properties with the same name, e.g., two `aud` values. Different parsers may handle duplicate members differently.
 
-Kết quả an toàn là từ chối cấu trúc mơ hồ theo parser/profile policy. Không để gateway và downstream diễn giải hai giá trị khác nhau.
+The safe outcome is rejecting ambiguous structures per parser/profile policy. Do not let a gateway and downstream service interpret two different values.
 
-### 15.3. Claim sai kiểu dữ liệu
+### 15.3. Claims with Wrong Data Types
 
-Ký lại token lab với các trường hợp:
+Re-sign a lab token for these cases:
 
-- exp là chuỗi thay vì NumericDate.
-- aud là object.
-- scope là object thay vì dạng được profile hỗ trợ.
-- tenant_id là mảng trong khi policy yêu cầu một giá trị.
-- iat là số vượt phạm vi hợp lý.
+- `exp` as a string instead of a `NumericDate`.
+- `aud` as an object.
+- `scope` as an object instead of the format supported by the profile.
+- `tenant_id` as an array when policy expects a single value.
+- `iat` as a number out of reasonable range.
 
-Signature có thể hợp lệ nhưng claims/profile validation phải từ chối.
+The signature may be valid, but claims/profile validation must reject the token.
 
-### 15.4. Base64URL hoặc Compact Serialization sai
+### 15.4. Invalid Base64URL or Compact Serialization
 
-Thử:
+Try:
 
-- Segment rỗng không được phép.
-- Thiếu hoặc thừa dấu chấm.
-- Ký tự không thuộc Base64URL.
-- Token có quá nhiều segment.
-- Token vượt giới hạn kích thước.
+- Disallowed empty segments.
+- Missing or extra periods.
+- Non-Base64URL characters.
+- Token with too many segments.
+- Token exceeding size limits.
 
-Kết quả phải là parse failure trước khi tạo validated context.
+The outcome must be a parse failure before creating a validated context.
 
-## 16. Ma trận kiểm thử tổng hợp
+## 16. Comprehensive Test Matrix
 
-| ID | Thao tác | Signature | Policy/Authorization | Kết quả |
+| ID | Operation | Signature | Policy/Authorization | Outcome |
 | --- | --- | --- | --- | --- |
-| L-001 | Token gốc | Hợp lệ | Đạt | Chấp nhận |
-| L-002 | Sửa sub, giữ signature | Sai | Không đánh giá claims | Từ chối |
-| L-003 | Sửa scope, giữ signature | Sai | Không đánh giá claims | Từ chối |
-| L-004 | Sửa aud, giữ signature | Sai | Không đánh giá claims | Từ chối |
-| L-005 | Sửa exp, giữ signature | Sai | Không đánh giá claims | Từ chối |
-| L-006 | Sửa tenant, giữ signature | Sai | Không đánh giá claims | Từ chối |
-| L-007 | Sửa protected header | Sai hoặc bị policy từ chối trước | Không được chấp nhận | Từ chối |
-| L-008 | Sửa signature | Sai | Không đánh giá claims | Từ chối |
-| L-009 | Dùng signature từ token khác | Sai | Không đánh giá claims | Từ chối |
-| L-010 | Ký lại với audience sai | Đúng | Audience sai | Từ chối |
-| L-011 | Ký lại với issuer sai | Có thể đúng bằng key lab | Issuer sai | Từ chối |
-| L-012 | Ký lại với exp quá khứ | Đúng | Hết hạn | Từ chối |
-| L-013 | Ký lại với nbf tương lai | Đúng | Chưa hiệu lực | Từ chối |
-| L-014 | Ký lại thiếu scope ghi | Đúng | Scope không đủ | Authorization từ chối |
-| L-015 | Ký lại tenant-blue, truy cập tenant-red | Đúng | Tenant mismatch | Từ chối |
-| L-016 | JSON duplicate member | Theo fixture | Cấu trúc mơ hồ | Từ chối |
-| L-017 | Claim sai kiểu | Đúng | Profile sai | Từ chối |
-| L-018 | Token malformed | Không tới bước verify | Parse failure | Từ chối |
-| L-019 | Token đúng nhưng đã revoke | Đúng | Revocation policy fail | Từ chối |
-| L-020 | Token đúng chữ ký nhưng sai typ | Đúng | Token profile mismatch | Từ chối |
+| L-001 | Baseline token | Valid | Passes | Accept |
+| L-002 | Modify `sub`, keep signature | Invalid | Claims not evaluated | Reject |
+| L-003 | Modify `scope`, keep signature | Invalid | Claims not evaluated | Reject |
+| L-004 | Modify `aud`, keep signature | Invalid | Claims not evaluated | Reject |
+| L-005 | Modify `exp`, keep signature | Invalid | Claims not evaluated | Reject |
+| L-006 | Modify tenant, keep signature | Invalid | Claims not evaluated | Reject |
+| L-007 | Modify protected header | Invalid or rejected earlier by policy | Not accepted | Reject |
+| L-008 | Modify signature | Invalid | Claims not evaluated | Reject |
+| L-009 | Use signature from another token | Invalid | Claims not evaluated | Reject |
+| L-010 | Re-sign with wrong audience | Valid | Wrong audience | Reject |
+| L-011 | Re-sign with wrong issuer | May be valid with lab key | Wrong issuer | Reject |
+| L-012 | Re-sign with past `exp` | Valid | Expired | Reject |
+| L-013 | Re-sign with future `nbf` | Valid | Not yet valid | Reject |
+| L-014 | Re-sign missing write scope | Valid | Insufficient scope | Authorization denied |
+| L-015 | Re-sign `tenant-blue`, access `tenant-red` | Valid | Tenant mismatch | Reject |
+| L-016 | Duplicate JSON member | Per fixture | Ambiguous structure | Reject |
+| L-017 | Wrong claim type | Valid | Wrong profile | Reject |
+| L-018 | Malformed token | Does not reach verify | Parse failure | Reject |
+| L-019 | Valid token but revoked | Valid | Revocation policy fails | Reject |
+| L-020 | Valid signature but wrong `typ` | Valid | Token profile mismatch | Reject |
 
-## 17. Tiêu chí đánh giá kết quả
+## 17. Evaluation Criteria
 
-Lab đạt yêu cầu khi:
+The lab passes when:
 
-- T0 được chấp nhận trong điều kiện fixture và policy hợp lệ.
-- Mọi thay đổi payload/header/signature mà không ký lại đều không qua xác minh JWS.
-- Không có claim chưa xác minh nào được dùng cho authorization hoặc side effect.
-- Token được ký lại bằng khóa test nhưng có audience/issuer/time/profile sai vẫn bị từ chối.
-- Token có chữ ký và claims hợp lệ nhưng thiếu scope vẫn bị từ chối thao tác tương ứng.
-- Tenant mismatch không làm rò rỉ dữ liệu hoặc tạo side effect.
-- Lỗi được phân loại đủ rõ trong test harness.
-- Log và report không chứa raw token, private key hoặc dữ liệu nhạy cảm.
-- Kết quả nhất quán qua các replica dùng cùng policy.
+- T0 is accepted under valid fixture and policy conditions.
+- Every payload/header/signature modification without re-signing fails JWS verification.
+- No unverified claim is used for authorization or side effects.
+- Tokens re-signed with the test key but having wrong audience/issuer/time/profile are still rejected.
+- Tokens with valid signatures and claims but missing scopes are denied the corresponding operation.
+- Tenant mismatch causes no data leakage or side effects.
+- Failures are clearly classified in the test harness.
+- Logs and reports contain no raw tokens, private keys, or sensitive data.
+- Results are consistent across replicas using the same policy.
 
-Nếu token bị sửa vẫn được chấp nhận, dừng lab và kiểm tra:
+If a modified token is still accepted, pause the lab and check:
 
-1. Endpoint có thật sự gọi verifier không?
-2. Có đường code nào chỉ decode JWT mà không verify không?
-3. Có validator nào cấu hình bỏ qua signature không?
-4. Có thuật toán ngoài allowlist hoặc key confusion không?
-5. Có cache hoặc middleware trả kết quả cũ không?
-6. Downstream có tin header identity do client gửi không?
+1. Is the endpoint actually invoking the verifier?
+2. Is there a code path that only decodes the JWT without verifying?
+3. Is any validator configured to skip signature verification?
+4. Is there an algorithm outside the allowlist or key confusion?
+5. Is a cache or middleware returning stale results?
+6. Is a downstream service trusting client-sent identity headers?
 
-Không sửa policy theo hướng nới lỏng để làm test pass.
+Do not relax policies just to make tests pass.
 
-## 18. Lỗi thường gặp khi thực hiện lab
+## 18. Common Mistakes During the Lab
 
-| Lỗi | Vì sao sai | Cách khắc phục |
+| Mistake | Why It Is Wrong | Fix |
 | --- | --- | --- |
-| Chỉ decode token rồi kết luận hợp lệ | Decode không xác minh chữ ký | Gọi verify bằng trusted key |
-| Sửa payload nhưng quên giữ signature cũ | Không còn kiểm tra đúng thí nghiệm tampering | Tạo fixture mutation rõ ràng |
-| Sửa payload rồi ký lại nhưng kỳ vọng signature fail | Chữ ký mới có thể hợp lệ | Phân loại thành claims/policy test |
-| Dùng private key production | Tạo rủi ro credential thật | Chỉ dùng key pair lab |
-| Chỉ test token malformed | Không kiểm tra policy với chữ ký hợp lệ | Dùng token ký hợp lệ nhưng sai claims |
-| Dùng clock thực không cố định | Test exp/nbf không ổn định | Dùng test clock |
-| Chỉ kiểm tra HTTP status | Có thể có side effect trước khi từ chối | Kiểm tra database, event và cache |
-| Log toàn bộ token để debug | Làm lộ bearer credential | Log fixture ID và error category |
-| Cho phép validator tự tải key từ header | Tạo trust/SSRF risk | Dùng trusted key resolver |
-| Gộp signature và authorization thành một lỗi | Khó xác định lớp lỗi | Phân loại cryptographic, claims và authorization |
+| Only decoding a token and concluding it is valid | Decoding does not verify the signature | Invoke verification with a trusted key |
+| Modifying payload but forgetting to keep old signature | No longer properly tests tampering | Create explicit mutation fixtures |
+| Modifying payload and re-signing while expecting signature failure | The new signature may be valid | Classify as a claims/policy test |
+| Using production private keys | Creates real credential risk | Use lab key pairs only |
+| Testing only malformed tokens | Fails to check policy against valid signatures | Use validly signed tokens with invalid claims |
+| Using an unpinned real clock | `exp`/`nbf` tests become flaky | Use a test clock |
+| Checking only HTTP status | Side effects might happen before rejection | Inspect databases, events, and caches |
+| Logging full tokens for debugging | Exposes bearer credentials | Log fixture ID and error category |
+| Allowing the validator to load keys from headers | Creates trust/SSRF risk | Use a trusted key resolver |
+| Merging signature and authorization into one error | Hard to isolate the failing layer | Separate cryptographic, claims, and authorization categories |
 
-## 19. Báo cáo kết quả lab
+## 19. Lab Results Report
 
-Mỗi ca kiểm thử nên lưu:
+Each test case should record:
 
-| Trường | Nội dung |
+| Field | Content |
 | --- | --- |
-| Test ID | Ví dụ L-002 |
-| Fixture ID | T1, T4 hoặc tên fixture |
+| Test ID | E.g., L-002 |
+| Fixture ID | T1, T4, or fixture name |
 | Endpoint | Orders API |
-| Mutation | Payload subject, audience, signature... |
+| Mutation | Payload subject, audience, signature, etc. |
 | Signature result | Valid/Invalid/Not evaluated |
 | Claims result | Pass/Fail/Not evaluated |
 | Authorization result | Allow/Deny/Not evaluated |
-| Side effect | None hoặc mô tả fixture state thay đổi |
-| Policy version | Phiên bản policy test |
+| Side effect | None or description of fixture state change |
+| Policy version | Test policy version |
 | Result | PASS/FAIL |
 
-Không ghi raw token. Nếu cần đối chiếu fixture, dùng ID ngẫu nhiên riêng cho lab hoặc fingerprint chỉ dùng trong môi trường test; không dùng hash ổn định của production token.
+Do not record raw tokens. If fixture correlation is needed, use a lab-specific random ID or a fingerprint used exclusively in the test environment; do not use a stable hash of a production token.
 
-## 20. Checklist kết thúc
+## 20. Completion Checklist
 
-1. [ ] Tạo issuer và key pair riêng cho lab.
-2. [ ] Cấu hình trusted issuer, audience, algorithm allowlist và token profile.
-3. [ ] Tạo T0 có chữ ký hợp lệ và claims đúng.
-4. [ ] Xác minh T0 được chấp nhận.
-5. [ ] Sửa từng claim trong payload nhưng giữ signature cũ.
-6. [ ] Xác nhận mọi payload mutation đều làm verify thất bại.
-7. [ ] Sửa protected header và signature để kiểm tra phát hiện tampering.
-8. [ ] Ký lại các fixture bằng private key lab với audience/issuer/time/tenant/scope sai.
-9. [ ] Xác nhận signature hợp lệ không làm token vượt claims policy.
-10. [ ] Kiểm tra token sai scope bị authorization từ chối.
-11. [ ] Kiểm tra tenant mismatch không đọc hoặc sửa dữ liệu.
-12. [ ] Kiểm tra không dùng claims trước khi verify.
-13. [ ] Kiểm tra parse error, duplicate member, sai kiểu và giới hạn kích thước.
-14. [ ] Kiểm tra revocation, typ và kết quả giữa các replica.
-15. [ ] Xác nhận log/report không chứa raw token hoặc secret.
-16. [ ] Thu hồi hoặc xóa key, token fixture và dữ liệu lab theo quy trình cleanup.
+1. [ ] Created a dedicated issuer and key pair for the lab.
+2. [ ] Configured trusted issuer, audience, algorithm allowlist, and token profile.
+3. [ ] Created T0 with a valid signature and valid claims.
+4. [ ] Verified T0 is accepted.
+5. [ ] Modified each claim in the payload while keeping the old signature.
+6. [ ] Confirmed all payload mutations cause verification to fail.
+7. [ ] Modified the protected header and signature to test tampering detection.
+8. [ ] Re-signed fixtures with the lab private key using wrong audience/issuer/time/tenant/scope.
+9. [ ] Confirmed valid signatures do not allow tokens to bypass claims policies.
+10. [ ] Verified tokens missing scopes are denied by authorization.
+11. [ ] Verified tenant mismatches neither read nor modify data.
+12. [ ] Verified claims are not used prior to verification.
+13. [ ] Tested parse errors, duplicate members, type mismatches, and size limits.
+14. [ ] Checked revocation, `typ`, and consistency across replicas.
+15. [ ] Confirmed logs/reports contain no raw tokens or secrets.
+16. [ ] Revoked or deleted lab keys, token fixtures, and lab data per cleanup procedures.
 
-## 21. Tài liệu tiêu chuẩn liên quan
+## 21. Related Standards
 
-- **RFC 7515 — JSON Web Signature (JWS):** signing input, protected header và xác minh chữ ký.
-- **RFC 7518 — JSON Web Algorithms (JWA):** thuật toán chữ ký và cách biểu diễn trong JOSE.
-- **RFC 7519 — JSON Web Token (JWT):** claims và NumericDate.
-- **RFC 7517 — JSON Web Key (JWK):** biểu diễn khóa và JWKS.
-- **RFC 8725 — JSON Web Token Best Current Practices:** algorithm verification, issuer/audience validation, explicit typing và phòng token confusion.
-- **RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens:** profile Access Token dạng JWT.
-- **RFC 6750 — OAuth 2.0 Bearer Token Usage:** sử dụng bearer token và phản hồi lỗi.
+- **RFC 7515 — JSON Web Signature (JWS):** signing input, protected header, and signature verification.
+- **RFC 7518 — JSON Web Algorithms (JWA):** signature algorithms and JOSE representations.
+- **RFC 7519 — JSON Web Token (JWT):** claims and NumericDate.
+- **RFC 7517 — JSON Web Key (JWK):** key representation and JWKS.
+- **RFC 8725 — JSON Web Token Best Current Practices:** algorithm verification, issuer/audience validation, explicit typing, and preventing token confusion.
+- **RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens:** JWT Access Token profile.
+- **RFC 6750 — OAuth 2.0 Bearer Token Usage:** bearer token usage and error responses.
 
-**Nguyên tắc ghi nhớ:** Sửa payload hoặc protected header mà giữ chữ ký cũ phải làm JWS verification thất bại. Nếu một token được ký lại bằng khóa issuer nhưng claims sai, chữ ký vẫn có thể hợp lệ và policy phải từ chối nó ở bước phù hợp. Kiểm thử cả hai trường hợp mới chứng minh được hệ thống phân biệt integrity, token validation và authorization.
+**Key takeaway:** Modifying the payload or protected header while keeping the old signature must cause JWS verification to fail. If a token is re-signed with the issuer's key but contains invalid claims, the signature may still be valid and policy must reject it at the appropriate step. Testing both cases proves that the system separates integrity, token validation, and authorization.

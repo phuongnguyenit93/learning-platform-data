@@ -1,130 +1,130 @@
-# Static separation of duties: ngăn gán đồng thời các vai trò xung đột
+# Static separation of duties: preventing simultaneous assignment of conflicting roles
 
-Trong một hệ thống thanh toán, người **lập yêu cầu chi** không nên đồng thời có quyền **phê duyệt khoản chi** đó. Nếu một cá nhân có thể vừa tạo vừa duyệt giao dịch, quy trình kiểm soát độc lập có nguy cơ bị vô hiệu hóa. Một cách phòng ngừa từ đầu là **không cho cùng một chủ thể được gán hai vai trò xung đột**. Đó là ý tưởng của **Static Separation of Duties (SSD)**, hay **phân tách nhiệm vụ tĩnh**.
+In a payment system, the person who **creates a payment request** should not simultaneously hold the permission to **approve that disbursement**. If one individual can both create and approve a transaction, independent control processes risk being neutralized. One preventive measure from the outset is **not allowing the same subject to be assigned two conflicting roles**. That is the idea behind **Static Separation of Duties (SSD)**.
 
-Ví dụ, tenant `T1` có các role `payment_preparer` (lập lệnh chi), `payment_approver` (duyệt lệnh chi) và `payment_auditor` (kiểm toán lệnh chi). Chính sách SSD quy định: một người tại `T1` **không được gán đồng thời** `payment_preparer` và `payment_approver`; người duyệt cũng không đồng thời giữ vai trò kiểm toán độc lập. Khi quản trị viên cố gán một role mới tạo xung đột, **server phải từ chối thao tác cấp role**, ngay cả khi người được cấp chưa từng thực hiện giao dịch nào.
+For example, tenant `T1` has the roles `payment_preparer` (creates payment orders), `payment_approver` (approves payment orders), and `payment_auditor` (audits payment orders). The SSD policy states: a person in `T1` **must not be simultaneously assigned** `payment_preparer` and `payment_approver`; the approver also must not simultaneously hold the independent auditor role. When an administrator attempts to assign a new role that creates a conflict, **the server must reject the role assignment operation**, even if the grantee has never executed a single transaction.
 
-Bài **Static separation of duties** thuộc chương **Separation of duties** của module `SECURITY_AUTHORIZATION_FUNDAMENTALS`. Nội dung vận dụng mô hình phân quyền **subject – action – resource – context**, phân biệt authentication với authorization, dùng RBAC làm nền tảng và kết hợp ABAC, quyền theo tài nguyên/tenant, quản lý policy, audit và kiểm thử lỗi vượt quyền.
+The lesson **Static separation of duties** belongs to the chapter **Separation of duties** of the module `SECURITY_AUTHORIZATION_FUNDAMENTALS`. The content applies the **subject – action – resource – context** authorization model, distinguishes authentication from authorization, uses RBAC as the foundation, and combines ABAC, resource/tenant-scoped permissions, policy management, auditing, and privilege-escalation testing.
 
-> **Phân biệt cốt lõi:** SSD bảo vệ **tập role được gán cho chủ thể**. Nó không thay thế kiểm tra **hai người khác nhau thực hiện hai bước trên một giao dịch cụ thể**. Các quy tắc không tự duyệt, không phê duyệt việc mình đã đề xuất vẫn phải được kiểm tra tại điểm thực thi nghiệp vụ.
+> **Core distinction:** SSD protects **the set of roles assigned to a subject**. It does not replace checking that **two different people perform two steps on a specific transaction**. Rules such as no self-approval and not approving what one proposed must still be checked at the business execution point.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Mô tả nguyên tắc SSD, xác định **tập role xung đột**, **giới hạn số role được gán**, **principal** và **phạm vi áp dụng**.
-2. Phân biệt **SSD**, **Dynamic Separation of Duties (DSD)** và **quy tắc phân tách theo từng giao dịch**.
-3. Thiết kế ràng buộc SSD theo tenant, bao gồm **role hierarchy**, role kế thừa, nhóm người dùng, quyền quản trị và service account.
-4. Kiểm tra SSD **trước và trong transaction cấp role**, chống cấp quyền đồng thời, cache cũ và đường quản trị bỏ qua policy.
-5. Đọc ví dụ SQL/TypeScript, xác định nơi thực thi PEP/PDP, quản lý policy version, audit và thu hồi grant.
-6. Viết bộ kiểm thử bao phủ role xung đột, scope đa tenant, role thừa kế, chuyển role, tài khoản thay thế và race condition.
+1. Describe the SSD principle and identify **conflicting role sets**, **assigned role limits**, **principals**, and **application scope**.
+2. Distinguish **SSD**, **Dynamic Separation of Duties (DSD)**, and **per-transaction separation rules**.
+3. Design tenant-scoped SSD constraints, including **role hierarchy**, inherited roles, user groups, administrative permissions, and service accounts.
+4. Check SSD **before and within the role-assignment transaction**, defending against concurrent grants, stale caches, and administrative paths that bypass policy.
+5. Read SQL/TypeScript examples, identify where PEP/PDP are enforced, and manage policy versions, auditing, and grant revocation.
+6. Write a test suite covering conflicting roles, multi-tenant scope, inherited roles, role transitions, alternate accounts, and race conditions.
 
-## 2. SSD nằm ở đâu trong authorization?
+## 2. Where does SSD sit in authorization?
 
-Một hệ thống RBAC cơ bản có hai quan hệ:
+A basic RBAC system has two relations:
 
 ```text
 User/subject --(role assignment)--> Role --(permission assignment)--> Permission
 
-Ví dụ:
+Example:
 Lan --assigned--> payment_preparer --grants--> payment:create
-Bình --assigned--> payment_approver --grants--> payment:approve
+Binh --assigned--> payment_approver --grants--> payment:approve
 ```
 
-**SSD đặt ràng buộc lên quan hệ gán role**: trước khi thêm `payment_approver` cho Lan, hệ thống phải kiểm tra việc này có vi phạm nhóm role xung đột với `payment_preparer` đang có hay không.
+**SSD places a constraint on the role assignment relation**: before adding `payment_approver` to Lan, the system must check whether this violates any conflicting role group with the existing `payment_preparer`.
 
 ```mermaid
 flowchart TD
-    A[Admin yêu cầu gán role cho Lan] --> B[Xác thực actor và scope tenant]
-    B --> C[Tải role đã gán và policy SSD hiện hành]
-    C --> D[Thêm role dự kiến và tính role hiệu lực]
-    D --> E{Tập role vi phạm SSD?}
-    E -->|Có| X[DENY: không ghi assignment]
-    E -->|Không| F[Kiểm tra quyền quản trị và điều kiện bổ sung]
-    F --> G{Tất cả điều kiện đạt?}
-    G -->|Không hoặc lỗi| X
-    G -->|Có| H[Ghi assignment nguyên tử và audit]
+    A[Admin requests role assignment for Lan] --> B[Verify actor and tenant scope]
+    B --> C[Load assigned roles and active SSD policy]
+    C --> D[Add proposed role and compute effective roles]
+    D --> E{Role set violates SSD?}
+    E -->|Yes| X[DENY: do not write assignment]
+    E -->|No| F[Check admin authority and additional conditions]
+    F --> G{All conditions met?}
+    G -->|No or error| X
+    G -->|Yes| H[Write assignment atomically and audit]
 ```
 
-SSD là một **constraint của mô hình cấp quyền**, khác với quyền thực hiện action `payment:approve` tại request. Kiểm tra cấp role có thể thành công, nhưng việc gọi API vẫn phải kiểm tra tenant, đối tượng, trạng thái giao dịch, chủ thể thực hiện bước trước và mọi chính sách liên quan.
+SSD is a **constraint on the permission-granting model**, distinct from the permission to execute the `payment:approve` action on a request. The role assignment check may succeed, but the API call must still verify the tenant, object, transaction state, the subject who performed the prior step, and all relevant policies.
 
-### 2.1. Tại sao phải phân tách nhiệm vụ?
+### 2.1. Why separate duties?
 
-Các mục tiêu thường gặp:
+Common goals:
 
-- **Giảm rủi ro gian lận:** người tạo giao dịch không tự hoàn tất bước kiểm tra hoặc phê duyệt.
-- **Giảm sai sót:** các trách nhiệm quan trọng cần có người kiểm chứng độc lập.
-- **Bảo đảm kiểm soát nội bộ:** tránh một cá nhân nắm trọn chuỗi hành động rủi ro cao.
-- **Thuận lợi audit:** vai trò và các quan hệ xung đột có thể được giải thích, rà soát, kiểm tra tự động.
-- **Giới hạn privilege accumulation:** khi một user được thêm role theo thời gian, hệ thống không để các quyền không tương thích tích lũy.
+- **Reduce fraud risk:** the transaction creator does not self-complete the verification or approval step.
+- **Reduce errors:** critical responsibilities require independent verification.
+- **Ensure internal controls:** prevent a single individual from controlling an entire high-risk action chain.
+- **Facilitate auditing:** roles and conflicting relationships can be explained, reviewed, and checked automatically.
+- **Limit privilege accumulation:** as a user receives additional roles over time, the system prevents incompatible permissions from accumulating.
 
-SSD **không cam kết** phát hiện mọi hành vi gian lận. Hai người thông đồng, user dùng hai tài khoản, tài khoản dịch vụ thiếu kiểm soát hoặc API bỏ qua phân quyền vẫn có thể phá mục tiêu độc lập.
+SSD **does not guarantee** the detection of all fraudulent behavior. Collusion between two people, a user operating two accounts, poorly controlled service accounts, or an API that bypasses authorization can still defeat the goal of independence.
 
-### 2.2. Role, permission và trách nhiệm nghiệp vụ
+### 2.2. Roles, permissions, and business responsibilities
 
-| Khái niệm | Ví dụ | Điều cần ghi nhớ |
+| Concept | Example | Key takeaway |
 | --- | --- | --- |
-| **Role** | `payment_preparer` | Nhóm năng lực được gán cho user trong một scope |
-| **Permission** | `payment:create` | Khả năng gọi một loại action được bảo vệ |
-| **Role assignment** | Lan giữ `payment_preparer` ở `T1` | Thông tin SSD kiểm soát |
-| **SSD constraint** | Cấm gán đồng thời `preparer` + `approver` | Ràng buộc trên tập role, không phụ thuộc giao dịch hiện tại |
-| **Resource policy** | Chỉ duyệt giao dịch trong `T1` đang `pending` | Kiểm tra trên request cụ thể |
-| **Transaction SoD** | `approverId != createdById` | Phân tách hai actor cho **một giao dịch** |
+| **Role** | `payment_preparer` | Group of capabilities assigned to a user within a scope |
+| **Permission** | `payment:create` | Ability to invoke a protected type of action |
+| **Role assignment** | Lan holds `payment_preparer` in `T1` | Information controlled by SSD |
+| **SSD constraint** | Forbids simultaneously assigning `preparer` + `approver` | Constraint on the role set, independent of the current transaction |
+| **Resource policy** | Only approve transactions in `T1` that are `pending` | Checked on a specific request |
+| **Transaction SoD** | `approverId != createdById` | Separates two actors for **a single transaction** |
 
-Nếu một role `finance_manager` thừa kế quyền `payment:approve`, policy SSD phải tính **role hiệu lực và quyền kế thừa**, không chỉ tìm đúng chuỗi tên `payment_approver` trong bảng role assignment.
+If a `finance_manager` role inherits the `payment:approve` permission, the SSD policy must compute **effective roles and inherited permissions**, rather than only looking for the exact string `payment_approver` in the role assignment table.
 
-## 3. Phân biệt SSD, DSD và phân tách theo giao dịch
+## 3. Distinguishing SSD, DSD, and per-transaction separation
 
-Ba cơ chế được dùng ở các lớp khác nhau:
+The three mechanisms operate at different layers:
 
-| Cơ chế | Ràng buộc ở đâu? | Ví dụ | Thời điểm kiểm tra chính |
+| Mechanism | Where is the constraint applied? | Example | Primary check timing |
 | --- | --- | --- | --- |
-| **SSD — static** | **Role được gán** cho principal | User không được giữ đồng thời role `preparer` và `approver` | Lúc gán/sửa role, thay role hierarchy, rà soát policy |
-| **DSD — dynamic** | **Role được kích hoạt** trong một phiên/ngữ cảnh hoạt động | User được gán cả hai role nhưng không được kích hoạt đồng thời | Lúc kích hoạt role, chuyển session/context |
-| **Transaction/operational SoD** | **Quan hệ giữa những hành động trên cùng resource** | Người duyệt một payment không được là người tạo payment ấy | Lúc thực hiện bước approve/commit |
+| **SSD — static** | **Roles assigned** to a principal | A user cannot simultaneously hold the `preparer` and `approver` roles | When assigning/modifying roles, changing role hierarchy, reviewing policy |
+| **DSD — dynamic** | **Roles activated** within an active session/context | A user is assigned both roles but cannot activate them simultaneously | When activating roles, switching session/context |
+| **Transaction/operational SoD** | **Relationship between actions on the same resource** | The approver of a payment cannot be the creator of that payment | When executing the approve/commit step |
 
-### 3.1. SSD: cấm ngay từ lúc gán role
+### 3.1. SSD: forbid at role assignment time
 
 ```text
 AssignedRoles(Lan, T1) = { payment_preparer }
 
-Yêu cầu thêm payment_approver:
+Request to add payment_approver:
 ProposedRoles = { payment_preparer, payment_approver }
 
-SSD constraint: tối đa 1 trong 2 role này.
-=> DENY trước khi lưu.
+SSD constraint: at most 1 of these 2 roles.
+=> DENY before saving.
 ```
 
-SSD không quan tâm Lan hiện đang mở tab nào hoặc đã bấm nút duyệt chưa. **Tập role được gán không được chứa tổ hợp bị cấm**.
+SSD does not care which tab Lan currently has open or whether she has clicked the approve button yet. **The assigned role set must not contain a prohibited combination**.
 
-### 3.2. DSD: cho gán nhưng hạn chế kích hoạt
+### 3.2. DSD: allow assignment, restrict activation
 
-Trong một policy DSD minh họa, user **có thể được gán cả hai role** nhưng tại một thời điểm chỉ được **kích hoạt một role**:
+In an illustrative DSD policy, a user **may be assigned both roles** but at any given time may only **activate one role**:
 
 ```text
 AssignedRoles(Lan, T1) = { payment_preparer, payment_approver }
-ActiveRoles(session S1) = { payment_preparer }  -> có thể hợp lệ DSD
-ActiveRoles(session S2) = { payment_approver } -> có thể hợp lệ DSD riêng S2
+ActiveRoles(session S1) = { payment_preparer }  -> may satisfy DSD
+ActiveRoles(session S2) = { payment_approver } -> may satisfy DSD for S2 alone
 ```
 
-**Cảnh báo:** Nếu người dùng có hai session hoạt động cùng lúc, chỉ kiểm tra `ActiveRoles` **trong từng session** có thể không bảo đảm độc lập trên toàn tài khoản. Chính sách DSD cần xác định phạm vi phiên/người dùng và cách đồng bộ. Dù vậy, không thể chỉ dùng DSD để chứng minh hai **con người khác nhau** đã tham gia cùng một payment.
+**Warning:** If a user has two concurrent active sessions, checking `ActiveRoles` **only per session** may not guarantee independence across the entire account. A DSD policy needs to define the session/user scope and synchronization mechanism. Even then, DSD alone cannot prove that two **different humans** participated in the same payment.
 
-### 3.3. Quy tắc theo giao dịch: phải có hai actor khác nhau
+### 3.3. Per-transaction rule: two distinct actors required
 
 ```ts
-// Kiểm tra nghiệp vụ tại server khi duyệt một giao dịch cụ thể:
+// Server-side business check when approving a specific transaction:
 if (payment.createdBy === approver.id) {
   return { effect: "DENY", reason: "SELF_APPROVAL_FORBIDDEN" };
 }
 ```
 
-Một rule tương tự có thể áp trên người đã tạo invoice, người yêu cầu hoàn tiền, người tạo release hoặc người đã phê duyệt cấp quyền. Đây là **ràng buộc dựa trên lịch sử/thuộc tính giao dịch**, không phải định nghĩa đầy đủ của SSD.
+A similar rule can apply to the invoice creator, refund requester, release creator, or role-grant approver. This is a **constraint based on transaction history/attributes**, not the complete definition of SSD.
 
-**Điểm quan trọng:** SSD có thể làm hành vi tự duyệt khó xảy ra hơn bằng cách ngăn một user có cả role tạo và duyệt. Tuy nhiên vẫn phải kiểm tra `createdBy` và `approverId` trên từng giao dịch nếu sản phẩm yêu cầu hai người độc lập, đặc biệt khi có role kế thừa, tài khoản thay thế, delegation, import và hành động chạy nền.
+**Important point:** SSD can make self-approval harder by preventing a user from holding both creator and approver roles. However, `createdBy` and `approverId` must still be checked on each transaction if the product requires two independent people, especially when inherited roles, alternate accounts, delegation, imports, and background jobs exist.
 
-## 4. Thiết kế tập role xung đột và cardinality
+## 4. Designing conflicting role sets and cardinality
 
-Một SSD constraint có thể được mô tả bởi:
+An SSD constraint can be described by:
 
 ```text
 Constraint = {
@@ -134,95 +134,95 @@ Constraint = {
   maxAssigned: 1
 }
 
-Yêu cầu: trong mỗi tenant, số role hiệu lực
-thuộc tập constraint.roles của một principal <= maxAssigned.
+Requirement: within each tenant, the number of effective roles
+belonging to constraint.roles for a principal <= maxAssigned.
 ```
 
-Trong bài này, `maxAssigned` nghĩa là **số role được phép có đồng thời**. Đây là cách diễn đạt rõ ràng để tránh nhầm quy ước cardinality giữa các tài liệu RBAC; một số định nghĩa SSD khác dùng ngưỡng **số role tối thiểu gây vi phạm** thay cho giới hạn tối đa.
+In this lesson, `maxAssigned` means **the maximum number of roles allowed simultaneously**. This is an explicit phrasing to avoid confusion over cardinality conventions across RBAC literature; some other SSD definitions use **the minimum number of roles that causes a violation** instead of a maximum limit.
 
-### 4.1. Các mẫu SSD thường gặp
+### 4.1. Common SSD patterns
 
-| Tập role | Giới hạn minh họa | Mục đích |
+| Role set | Illustrative limit | Purpose |
 | --- | --- | --- |
-| `payment_preparer`, `payment_approver` | Tối đa 1 | Tách người lập và người duyệt |
-| `payment_approver`, `payment_auditor` | Tối đa 1 | Người duyệt không tự kiểm toán trách nhiệm của mình |
-| `role_grant_requester`, `role_grant_approver` | Tối đa 1 | Người đề xuất cấp quyền không tự duyệt yêu cầu |
-| `policy_author`, `policy_publisher` | Tối đa 1 | Người viết rule không tự phát hành khi policy bắt buộc review độc lập |
-| `vendor_creator`, `vendor_payment_authorizer` | Tối đa 1 | Ngăn tạo đối tác giả rồi tự chuyển tiền |
+| `payment_preparer`, `payment_approver` | Max 1 | Separate maker and approver |
+| `payment_approver`, `payment_auditor` | Max 1 | Approver does not self-audit their own responsibilities |
+| `role_grant_requester`, `role_grant_approver` | Max 1 | Role-grant proposer does not self-approve the request |
+| `policy_author`, `policy_publisher` | Max 1 | Rule author does not self-publish when policy requires independent review |
+| `vendor_creator`, `vendor_payment_authorizer` | Max 1 | Prevent creating a fake vendor and authorizing transfers to it |
 
-Đây là ví dụ chính sách, không phải yêu cầu bắt buộc cho mọi tổ chức. Một bộ phận nhỏ có thể chọn DSD hoặc phê duyệt theo giao dịch thay cho SSD ở một số khâu, nhưng phải đánh giá mức rủi ro, khả năng thực thi và những điểm vượt quyền.
+These are policy examples, not mandatory requirements for every organization. A small department might choose DSD or per-transaction approval instead of SSD at certain stages, but must evaluate risk, enforceability, and bypass points.
 
-### 4.2. Ràng buộc k-trên-n
+### 4.2. k-of-n constraints
 
-Giả sử có bốn role xung đột ở quy trình thay đổi cấu hình: `config_author`, `config_reviewer`, `config_publisher`, `config_auditor`. Chính sách có thể chọn **tối đa 2 trên 4 role**, thay vì cấm mọi cặp:
+Suppose there are four conflicting roles in a configuration-change workflow: `config_author`, `config_reviewer`, `config_publisher`, and `config_auditor`. A policy might choose **at most 2 out of 4 roles**, instead of forbidding every pair:
 
 ```text
 SSD group S = { author, reviewer, publisher, auditor }
 maxAssigned = 2
 
-{ author, reviewer }                 => chưa vi phạm SSD group
-{ author, reviewer, publisher }      => vi phạm SSD group
+{ author, reviewer }                 => does not violate SSD group
+{ author, reviewer, publisher }      => violates SSD group
 ```
 
-**Tối đa 2 trong 4 không đồng nghĩa mọi cặp đều an toàn.** Nếu chính sách cấm riêng `author` + `publisher`, phải bổ sung ràng buộc cặp hoặc rule khác. Hãy xác định **tổ hợp rủi ro thật** thay vì chỉ chọn con số tùy ý.
+**At most 2 out of 4 does not mean every pair is safe.** If the policy specifically forbids `author` + `publisher`, a pairwise constraint or another rule must be added. Identify the **actual risky combinations** rather than picking an arbitrary number.
 
-### 4.3. Scope tenant, dự án và toàn tổ chức
+### 4.3. Tenant, project, and organization-wide scopes
 
-Một constraint phải nêu rõ **phạm vi áp dụng**:
+A constraint must explicitly state its **scope of application**:
 
-| Phạm vi | Ví dụ | Hệ quả |
+| Scope | Example | Consequence |
 | --- | --- | --- |
-| **Tenant-scoped** | Không vừa `preparer` vừa `approver` trong cùng `T1` | User có role khác nhau ở `T1`/`T2` nếu hai tenant độc lập |
-| **Project-scoped** | Tách người lập và kiểm tra trong cùng project | Phải lưu và xác minh `projectId` của assignment |
-| **Organization/global** | Người vận hành production không đồng thời duyệt thay đổi kiểm soát bảo mật toàn nền tảng | Xung đột có thể áp qua nhiều tenant/project |
-| **Transaction-scoped** | Không duyệt giao dịch chính mình tạo | Đây là rule tại request, không thay thế constraint role tĩnh |
+| **Tenant-scoped** | Cannot be both `preparer` and `approver` in the same `T1` | A user may hold different roles in `T1`/`T2` if the two tenants are independent |
+| **Project-scoped** | Separate creator and checker within the same project | Must store and verify the assignment's `projectId` |
+| **Organization/global** | Production operator cannot simultaneously approve platform-wide security control changes | Conflicts can span multiple tenants/projects |
+| **Transaction-scoped** | Cannot approve a transaction created by oneself | This is a per-request rule; it does not replace static role constraints |
 
-Một role trong `T1` không tự mang sang `T2`. Nhưng nếu cùng một cá nhân kiểm soát cả hai tenant thông qua luồng xuyên tenant, hoặc nghiệp vụ gom dữ liệu nhiều tenant, policy có thể cần **SSD global** hoặc ràng buộc workflow bổ sung; đừng giả định tenant-scoped luôn đầy đủ.
+A role in `T1` does not automatically carry over to `T2`. However, if the same individual controls both tenants through cross-tenant flows, or if business logic aggregates data across multiple tenants, the policy may require **global SSD** or additional workflow constraints; do not assume tenant-scoped is always sufficient.
 
-## 5. Role hierarchy, nhóm người dùng và quyền hiệu lực
+## 5. Role hierarchy, user groups, and effective permissions
 
-SSD kiểm tra tên role trực tiếp là chưa đủ khi mô hình RBAC có kế thừa và các cơ chế cấp quyền gián tiếp.
+Checking direct role names alone is insufficient when the RBAC model includes inheritance and indirect grant mechanisms.
 
-### 5.1. Role hierarchy có thể tạo xung đột ẩn
+### 5.1. Role hierarchy can create hidden conflicts
 
-Ví dụ:
+Example:
 
 ```text
 senior_approver --inherits--> payment_approver
 payment_preparer --inherits--> payment_reader
 
-Lan đã được gán payment_preparer.
-Admin muốn gán senior_approver cho Lan.
+Lan is already assigned payment_preparer.
+Admin wants to assign senior_approver to Lan.
 
-Nếu chỉ so sánh tên role trực tiếp:
-  {payment_preparer, senior_approver} -> tưởng như không xung đột
+If only direct role names are compared:
+  {payment_preparer, senior_approver} -> appears non-conflicting
 
-Nếu tính role hiệu lực:
+If effective roles are computed:
   {payment_preparer, senior_approver, payment_approver, payment_reader}
-  -> VI PHẠM PAYMENT_MAKER_CHECKER
+  -> VIOLATES PAYMENT_MAKER_CHECKER
 ```
 
-Để bảo vệ SSD, cần tính **effective roles** từ tất cả role đang được gán và các quan hệ kế thừa có ý nghĩa quyền; đồng thời rà soát cả **thay đổi định nghĩa role hierarchy/permission**, vì thêm một cạnh kế thừa có thể tạo vi phạm trên hàng nghìn user mà không có thao tác gán role mới.
+To enforce SSD, **effective roles** must be computed from all currently assigned roles and permission-relevant inheritance relations; at the same time, **changes to role hierarchy/permission definitions** must also be reviewed, because adding a single inheritance edge can create violations across thousands of users without any new role assignment operation.
 
-### 5.2. Group/IdP và các kênh cấp quyền gián tiếp
+### 5.2. Groups/IdP and indirect grant channels
 
-Nếu hệ thống ánh xạ `group/finance_approvers` từ IdP thành role `payment_approver`, SSD phải xét **role thu được từ group** cùng với role gán trực tiếp. Không thể cho user có `payment_preparer` nhận group approver mà bỏ qua constraint chỉ vì thay đổi xảy ra trong IdP hoặc sync job.
+If the system maps `group/finance_approvers` from the IdP to the `payment_approver` role, SSD must evaluate **roles derived from groups** alongside directly assigned roles. A user who holds `payment_preparer` cannot be allowed to receive the approver group and bypass the constraint simply because the change happened in the IdP or a sync job.
 
-Các kênh cần kiểm soát gồm: admin UI, API trực tiếp, bulk import, SCIM/directory sync, service account provisioning, role hierarchy update, policy migration và restore từ backup. **Chỉ cần một kênh không kiểm tra SSD, ràng buộc tĩnh sẽ không còn được bảo đảm.**
+Channels that must be controlled include: admin UI, direct APIs, bulk import, SCIM/directory sync, service account provisioning, role hierarchy updates, policy migrations, and backup restores. **If even one channel skips the SSD check, the static constraint is no longer guaranteed.**
 
-### 5.3. Tài khoản thay thế và service identity
+### 5.3. Alternate accounts and service identities
 
-SSD thường được mô hình hóa trên **principal/user ID**. Nếu cùng một người có tài khoản `lan.employee` và `lan.admin`, hai role xung đột có thể bị gán cho hai principal khác nhau và vượt một ràng buộc chỉ theo user ID. Khi mục tiêu yêu cầu phân tách **con người thực**, cần quản lý liên kết các tài khoản với một danh tính chịu trách nhiệm, quy tắc cho tài khoản đặc quyền và audit tương ứng.
+SSD is often modeled on a **principal/user ID**. If the same person has accounts `lan.employee` and `lan.admin`, two conflicting roles could be assigned to two different principals and bypass a user-ID-only constraint. When the goal requires separating **real humans**, it is necessary to manage linkages of accounts to an accountable identity, rules for privileged accounts, and corresponding audits.
 
-Service account, bot hoặc worker cũng cần policy: một dịch vụ tự tạo và tự duyệt có thể phá maker-checker dù con người được phân tách. Thiết kế có thể tách service identity, yêu cầu phê duyệt độc lập và giới hạn delegation; không mặc định service account được miễn SSD.
+Service accounts, bots, or workers also need policies: a service that self-creates and self-approves can break maker-checker even when humans are separated. Designs can separate service identities, require independent approval, and restrict delegation; do not exempt service accounts from SSD by default.
 
-### 5.4. Platform admin không nên là đường thoát khỏi SSD
+### 5.4. Platform admins should not be an escape hatch from SSD
 
-Nếu một `platform_admin` có thể gán tùy ý hai role xung đột cho mình hoặc sửa policy SSD mà không cần phê duyệt, constraint chỉ có ý nghĩa hình thức. Thay đổi role, permission mapping, role hierarchy và SSD policy cần **quyền quản trị riêng**, SoD cho người đề xuất/phê duyệt và audit. Luồng khẩn cấp (*break-glass*) nếu có phải có mục đích, hạn dùng, cảnh báo và phê duyệt/hậu kiểm; không biến thành `ignoreSSD=true` thường trực.
+If a `platform_admin` can arbitrarily assign two conflicting roles to themselves or modify SSD policies without approval, the constraint is merely cosmetic. Changes to roles, permission mappings, role hierarchies, and SSD policies require **separate administrative permissions**, proposer/approver SoD, and auditing. Emergency (*break-glass*) flows, if any, must have a purpose, expiration, alerts, and approval/post-review; do not turn them into a permanent `ignoreSSD=true`.
 
-## 6. SQL và transaction: kiểm tra SSD lúc gán role
+## 6. SQL and transactions: checking SSD at role assignment time
 
-Trong hệ thống đa tenant, role assignment phải lưu tenant; một user có thể giữ các role hợp lệ ở nhiều tenant. Ví dụ schema tối giản:
+In a multi-tenant system, role assignments must store the tenant; a user may hold valid roles in multiple tenants. Minimal example schema:
 
 ```sql
 CREATE TABLE tenant_memberships (
@@ -259,45 +259,45 @@ CREATE TABLE ssd_constraint_roles (
 );
 ```
 
-**Lưu ý:** bảng `ssd_constraints` chỉ minh họa catalog chính sách. Trong production cần quản lý group áp dụng cho tenant nào, định nghĩa role/hierarchy, policy version đang có hiệu lực và cách kết hợp constraint global + tenant. Việc role code nằm trong các bảng **không tự thực thi SSD**; cần policy evaluator, transaction và/hoặc database trigger được thiết kế phù hợp.
+**Note:** the `ssd_constraints` table only illustrates a policy catalog. Production systems must manage which tenants a group applies to, role/hierarchy definitions, currently active policy versions, and how global + tenant constraints combine. Having role codes in these tables **does not automatically enforce SSD**; a policy evaluator, transactions, and/or properly designed database triggers are required.
 
-### 6.1. Tránh check-then-insert không nguyên tử
+### 6.1. Avoiding non-atomic check-then-insert
 
-Giả sử hai admin cùng lúc gán role cho Lan:
+Suppose two admins simultaneously assign roles to Lan:
 
 ```text
-Transaction A đọc roles(Lan) = {}
-Transaction B đọc roles(Lan) = {}
-A kiểm tra thêm payment_preparer -> hợp lệ
-B kiểm tra thêm payment_approver -> hợp lệ
-A commit payment_preparer
-B commit payment_approver
+Transaction A reads roles(Lan) = {}
+Transaction B reads roles(Lan) = {}
+A checks adding payment_preparer -> valid
+B checks adding payment_approver -> valid
+A commits payment_preparer
+B commits payment_approver
 
-Kết quả: hai grant xung đột cùng tồn tại dù từng phép kiểm tra đều PASS.
+Result: two conflicting grants coexist even though each check PASSED.
 ```
 
-Đây là **race condition**. Phải khóa/serialize thay đổi role cho cùng subject và scope hoặc dùng một cơ chế ràng buộc tương đương.
+This is a **race condition**. Role changes for the same subject and scope must be locked/serialized, or an equivalent constraint mechanism must be used.
 
-### 6.2. Transaction minh họa với khóa membership
+### 6.2. Illustrative transaction with membership lock
 
 ```sql
 BEGIN;
 
--- Khóa bản ghi membership (tenant, user) làm điểm serialize.
--- Mọi đường gán/gỡ role trong scope này phải tuân thủ cùng quy ước.
+-- Lock the (tenant, user) membership record as the serialization point.
+-- All role grant/revoke paths in this scope must follow the same convention.
 SELECT tenant_id, user_id, role_version
 FROM tenant_memberships
 WHERE tenant_id = :tenant_id AND user_id = :target_user_id
   AND active = TRUE
 FOR UPDATE;
 
--- Đọc tập role sau khi đã có khóa.
+-- Read the role set after acquiring the lock.
 SELECT role_code
 FROM tenant_role_assignments
 WHERE tenant_id = :tenant_id AND user_id = :target_user_id;
 
--- Ứng dụng/PDP tính tập đề xuất, role hierarchy closure, mọi SSD group.
--- Nếu xung đột, quyền quản trị không hợp lệ, policy lỗi: ROLLBACK.
+-- Application/PDP computes proposed set, role hierarchy closure, all SSD groups.
+-- If conflict, invalid admin permission, or policy error: ROLLBACK.
 
 INSERT INTO tenant_role_assignments
   (tenant_id, user_id, role_code, granted_by, granted_at)
@@ -309,28 +309,28 @@ UPDATE tenant_memberships
 SET role_version = role_version + 1
 WHERE tenant_id = :tenant_id AND user_id = :target_user_id;
 
--- Ghi audit/outbox bền vững trong transaction nếu yêu cầu.
+-- Write durable audit/outbox within the transaction if required.
 COMMIT;
 ```
 
-Đây là **chuỗi SQL kèm các bước policy minh họa**, không phải script tự vận hành an toàn: **chỉ INSERT nếu toàn bộ kiểm tra trước đó đã PASS**. Nếu membership không tồn tại hoặc không active, phải rollback. Phải bảo đảm tất cả writers (bao gồm admin API, sync worker, migration, restore) dùng cùng cơ chế khóa/ràng buộc. Với constraint global hoặc role cấp qua group/IdP, khóa một hàng membership ở tenant **chưa đủ**; cần serialization theo principal/phạm vi global hoặc cơ chế bảo toàn bất biến tương ứng.
+This is an **illustrative SQL sequence with policy steps**, not a self-contained safe script: **INSERT only if all preceding checks PASSED**. If the membership does not exist or is inactive, it must roll back. All writers (including admin APIs, sync workers, migrations, and restores) must use the same locking/constraint mechanism. For global constraints or roles granted via groups/IdP, locking a single tenant membership row is **not enough**; principal/global-scope serialization or an equivalent invariant-preserving mechanism is needed.
 
-### 6.3. Vì sao SQL CHECK đơn giản không đủ?
+### 6.3. Why a simple SQL CHECK is not enough
 
-Một `CHECK (role_code <> 'payment_approver')` trên **một hàng** không thể biết hàng khác của cùng user đã mang `payment_preparer`. SSD là ràng buộc **giữa nhiều assignment**, đôi khi qua kế thừa role và nhóm, nên thường cần transaction được serialize, trigger bảo vệ, dịch vụ cấp quyền tập trung hoặc một mô hình dữ liệu cho phép dùng ràng buộc mạnh phù hợp.
+A `CHECK (role_code <> 'payment_approver')` on **a single row** cannot know whether another row for the same user already holds `payment_preparer`. SSD is a constraint **across multiple assignments**, sometimes through role inheritance and groups, so it typically requires serialized transactions, protective triggers, a centralized entitlement service, or a data model that enables appropriate strong constraints.
 
-**Không bỏ qua kiểm tra ở database chỉ vì UI đã ẩn role xung đột.** Client có thể gọi API trực tiếp, nhiều quản trị viên có thể cấp quyền cùng lúc, và job đồng bộ ngoài UI có thể thay đổi role.
+**Do not skip database-side checks just because the UI hides conflicting roles.** Clients can call the API directly, multiple administrators can grant permissions simultaneously, and out-of-UI sync jobs can modify roles.
 
-## 7. TypeScript: kiểm tra SSD trước khi cấp role
+## 7. TypeScript: checking SSD before granting a role
 
-Ví dụ sau dùng tập role tiền định và hai constraint:
+The following example uses a predefined role set and two constraints:
 
-- `PAYMENT_MAKER_CHECKER`: không đồng thời giữ role tạo và duyệt payment.
-- `APPROVAL_AUDIT_INDEPENDENCE`: không đồng thời giữ role duyệt và kiểm toán payment.
+- `PAYMENT_MAKER_CHECKER`: cannot simultaneously hold payment creation and approval roles.
+- `APPROVAL_AUDIT_INDEPENDENCE`: cannot simultaneously hold payment approval and auditing roles.
 
-Một role `senior_approver` **kế thừa** `payment_approver`, vì vậy cũng xung đột với `payment_preparer`. Hàm kiểm tra được thiết kế như **PDP thuần**: nhận dữ liệu đã xác minh, trả `PERMIT` hoặc `DENY` và không tự ghi database.
+A `senior_approver` role **inherits** `payment_approver`, so it also conflicts with `payment_preparer`. The check function is designed as a **pure PDP**: it receives verified data, returns `PERMIT` or `DENY`, and does not write to the database itself.
 
-### 7.1. Khai báo role và ràng buộc
+### 7.1. Declaring roles and constraints
 
 ```ts
 type Role =
@@ -374,7 +374,7 @@ type Decision =
 function effectiveRoles(assignedRoles: readonly Role[]): Set<Role> {
   const result = new Set<Role>();
   const visit = (role: Role): void => {
-    // Không chấp nhận role runtime nằm ngoài catalog tin cậy.
+    // Reject runtime roles outside the trusted catalog.
     if (!Object.prototype.hasOwnProperty.call(ROLE_INHERITS, role)) {
       throw new Error("UNKNOWN_ROLE");
     }
@@ -395,7 +395,7 @@ function evaluateStaticSeparation(assignedRoles: readonly Role[]): Decision {
   }
 
   for (const constraint of TENANT_SSD) {
-    // Các role mà user thực sự có, kể cả kế thừa.
+    // Roles the user actually holds, including inherited ones.
     const count = constraint.roles.filter(r => effective.has(r)).length;
     if (count > constraint.maxAssigned) {
       return {
@@ -408,11 +408,11 @@ function evaluateStaticSeparation(assignedRoles: readonly Role[]): Decision {
 }
 ```
 
-**Lưu ý thiết kế:** `ROLE_INHERITS` được coi là cấu hình đã qua review. Khi phát hành policy, phải kiểm tra **không có chu kỳ kế thừa sai**, danh mục role tồn tại và toàn bộ SSD constraint hợp lệ. Hàm có `Set` tránh đệ quy vô hạn khi đọc cấu hình bị lỗi, nhưng không nên xem việc tự bỏ qua chu kỳ là cách chấp nhận một policy sai; policy không hợp lệ phải bị từ chối khi publish.
+**Design note:** `ROLE_INHERITS` is treated as reviewed configuration. When publishing policy, one must verify **there are no invalid inheritance cycles**, the role catalog exists, and all SSD constraints are valid. The function uses a `Set` to prevent infinite recursion when reading misconfigured data, but silently ignoring cycles should not be treated as accepting a faulty policy; invalid policies must be rejected at publish time.
 
-### 7.2. Kiểm tra cấp role của admin
+### 7.2. Checking admin role-grant authority
 
-Trong ví dụ, admin có một danh sách role **được phép gán** theo từng tenant, được lấy từ nguồn quản trị có thẩm quyền. Chính sách bổ sung cấm tự gán role và yêu cầu MFA mới trong 5 phút.
+In the example, the admin has a list of roles **authorized to grant** per tenant, fetched from an authoritative administrative source. Additional policies prohibit self-assignment of roles and require fresh MFA within 5 minutes.
 
 ```ts
 type RoleGrantAuthority = Readonly<{
@@ -482,8 +482,8 @@ function authorizeRoleGrant(
     return deny("ROLE_ALREADY_ASSIGNED");
   }
 
-  // Quan trọng: chỉ tính role của đúng membership trong tenant,
-  // rồi tính tiếp toàn bộ role kế thừa của tập đề xuất.
+  // Important: include only roles of the exact tenant membership,
+  // then compute all inherited roles of the proposed set.
   return evaluateStaticSeparation([
     ...target.assignedRoles,
     request.requestedRole,
@@ -491,9 +491,9 @@ function authorizeRoleGrant(
 }
 ```
 
-Ở production, việc gán role phải kiểm tra **policy version**, trạng thái user và quyền admin hiện hành từ **PIP/IAM**. `grantAuthorities` là thông tin server xác minh, **không** phải field `grantableRoles` client được tự gửi. `TargetMembership` phải được đọc trong transaction bảo đảm nhất quán; không dùng bản snapshot lấy lúc người quản trị mở trang.
+In production, role assignment must verify **policy version**, user state, and current admin authority from **PIP/IAM**. `grantAuthorities` is server-verified information, **not** a client-submitted `grantableRoles` field. `TargetMembership` must be read within a consistent transaction; do not use a snapshot taken when the administrator opened the page.
 
-### 7.3. Kiểm thử trực tiếp bộ policy
+### 7.3. Testing the policy directly
 
 ```ts
 const t0 = Date.parse("2026-11-28T03:00:00Z");
@@ -524,17 +524,17 @@ authorizeRoleGrant(actor, target, request);
 authorizeRoleGrant(actor, target, {
   ...request, requestedRole: "senior_approver",
 });
-// DENY: role senior_approver kế thừa payment_approver.
+// DENY: senior_approver inherits payment_approver.
 
 authorizeRoleGrant(actor, target, {
   ...request, requestedRole: "payment_auditor",
 });
-// PERMIT theo hai constraint minh họa: preparer + auditor không xung đột.
+// PERMIT under the two illustrative constraints: preparer + auditor do not conflict.
 
 authorizeRoleGrant(actor, { ...target, tenantId: "T2" }, {
   ...request, tenantId: "T2", requestedRole: "payment_auditor",
 });
-// DENY: ROLE_GRANT_NOT_AUTHORIZED (actor chỉ được quản trị T1).
+// DENY: ROLE_GRANT_NOT_AUTHORIZED (actor is only authorized to administer T1).
 
 authorizeRoleGrant(actor, target, {
   ...request, requestedRole: "payment_auditor",
@@ -543,20 +543,20 @@ authorizeRoleGrant(actor, target, {
 // DENY: STALE_ROLE_VERSION.
 ```
 
-Khi user chuyển từ `payment_preparer` sang `payment_approver`, quy trình phải **gỡ role cũ và kiểm tra tập role kết quả trước khi gán role mới**, tốt nhất trong một transaction. Không được gán role mới trước rồi “sẽ gỡ role cũ sau” nếu chính sách đòi SSD không bị vi phạm tại bất kỳ trạng thái đã commit nào.
+When a user transitions from `payment_preparer` to `payment_approver`, the workflow must **remove the old role and validate the resulting role set before assigning the new role**, ideally within a single transaction. Never assign the new role first and "remove the old role later" if the policy requires that SSD never be violated in any committed state.
 
-## 8. PEP ở server và ràng buộc khi commit
+## 8. Server-side PEP and commit-time constraints
 
-Role assignment là một **operation quản trị đặc quyền**, ví dụ `role:assign`. Một API an toàn cần phân biệt ba quyết định:
+Role assignment is a **privileged administrative operation**, for example `role:assign`. A secure API must distinguish three decisions:
 
-1. **Actor authorization:** admin có quyền gán **role được yêu cầu** cho **target trong tenant** không?
-2. **SSD:** tập role dự kiến của target có thỏa tất cả constraint trong scope đó không?
-3. **Persistence consistency:** trạng thái target, policy và actor authorization có còn hợp lệ tại thời điểm commit không?
+1. **Actor authorization:** does the admin have permission to assign **the requested role** to **the target in the tenant**?
+2. **SSD:** does the target's proposed role set satisfy all constraints in that scope?
+3. **Persistence consistency:** are the target's state, policy, and actor authorization still valid at commit time?
 
-### 8.1. Pseudocode cho endpoint cấp role
+### 8.1. Pseudocode for the role-grant endpoint
 
 ```ts
-// Pseudocode: framework, DB, IAM, audit và parser được triển khai riêng.
+// Pseudocode: framework, DB, IAM, audit, and parser are implemented separately.
 app.post("/tenants/:tenantId/members/:userId/roles", requireAuth,
   async (req, res) => {
     const requestedRole = parseKnownRole(req.body?.role);
@@ -568,7 +568,7 @@ app.post("/tenants/:tenantId/members/:userId/roles", requireAuth,
 
     try {
       const outcome = await database.transaction(async tx => {
-        // Khóa membership tại (tenant, target) để serialize mọi writer.
+        // Lock membership at (tenant, target) to serialize all writers.
         const target = await tx.lockMembership(
           req.params.tenantId, req.params.userId
         );
@@ -588,7 +588,7 @@ app.post("/tenants/:tenantId/members/:userId/roles", requireAuth,
           return { status: "DENIED" };
         }
 
-        // Cùng policy/version được khóa hoặc xác nhận còn hiệu lực.
+        // Same policy/version is locked or confirmed still valid.
         await tx.assertCurrentSsdPolicyAndActorGrant(actor, target);
         await tx.insertRoleAssignment({
           tenantId: target.tenantId,
@@ -612,46 +612,46 @@ app.post("/tenants/:tenantId/members/:userId/roles", requireAuth,
       return res.sendStatus(204);
     } catch (err) {
       reportRoleGrantFailure(err);
-      return res.sendStatus(503); // Không cấp role khi không kiểm tra được.
+      return res.sendStatus(503); // Do not grant role when verification fails.
     }
   });
 ```
 
-Đây là **mã giả tích hợp**, không phải code chạy độc lập. Một repository thực phải bảo đảm các thao tác `lockMembership`, `insertRoleAssignment` và cập nhật version **cùng transaction**; nếu kiểm tra policy/actor grant lỗi thì rollback. Cần kiểm soát phân phối policy và quyền admin theo **consistency contract**, không dựa vào một assertion chỉ có tên hay một cache không thể phát hiện thu hồi.
+This is **integration pseudocode**, not standalone runnable code. A real repository must ensure `lockMembership`, `insertRoleAssignment`, and version updates run **in the same transaction**; if policy or actor-grant verification fails, it must roll back. Policy distribution and admin authority must be governed by a **consistency contract**, rather than relying on a name-only assertion or a cache that cannot detect revocations.
 
-**Audit bắt buộc** nên gắn với commit qua transaction/outbox hoặc cơ chế bền vững tương đương; nếu đã ghi role rồi audit thất bại, trả HTTP lỗi không tự hủy thay đổi. Với thao tác retry hoặc hai admin cùng gửi, cần thiết kế idempotency/concurrency và log trạng thái thực tế.
+**Mandatory auditing** should be tied to commit via a transaction/outbox or equivalent durable mechanism; if the role is written and auditing fails, returning an HTTP error does not automatically undo the change. For retries or two admins submitting concurrently, design idempotency/concurrency handling and log actual state.
 
-### 8.2. Không kiểm tra SSD chỉ ở frontend
+### 8.2. Do not check SSD only on the frontend
 
-Các nút “không chọn được vai trò xung đột” trong UI giúp user tránh thao tác sai. Nhưng backend phải tự kiểm tra vì client có thể:
+UI controls that "disable conflicting roles" help users avoid mistakes. But the backend must check independently because clients can:
 
-- Gọi trực tiếp API bằng HTTP, GraphQL hoặc RPC.
-- Sửa request body thêm `role=payment_approver`.
-- Dùng tab cũ sau khi role hiện hành thay đổi.
-- Gửi hai request cấp role đồng thời.
-- Sử dụng bulk import hoặc directory sync bỏ qua form quản trị.
+- Call the API directly over HTTP, GraphQL, or RPC.
+- Modify the request body to inject `role=payment_approver`.
+- Use a stale tab after current roles have changed.
+- Send two concurrent role-grant requests.
+- Use bulk import or directory sync that bypasses admin forms.
 
-Một middleware chỉ kiểm tra `isAdmin` cũng chưa đủ: admin có thể được cấp quyền quản lý role ở `T1` nhưng không ở `T2`, hoặc chỉ được gán `payment_reader` chứ không được gán `senior_approver`.
+A middleware that only checks `isAdmin` is also insufficient: an admin may be authorized to manage roles in `T1` but not in `T2`, or only be allowed to assign `payment_reader` rather than `senior_approver`.
 
-## 9. SSD không thay thế authorization theo action, object và context
+## 9. SSD does not replace action-, object-, and context-level authorization
 
-Một người có một tập role hợp lệ theo SSD **không tự được phép** làm mọi hành động do role đó mang lại. Cần đánh giá đầy đủ:
+A person holding an SSD-compliant role set **is not automatically permitted** to perform every action granted by those roles. Full evaluation is required:
 
 ```text
 authorize(subject, action, resource, context)
-  subject được xác thực và còn active
-  AND permission action trong đúng tenant
-  AND resource thuộc phạm vi được phép
-  AND trạng thái resource hợp lệ
-  AND điều kiện SoD theo giao dịch đạt
-  AND các điều kiện ABAC/ACL/MFA khác đạt
-  -> PERMIT; ngược lại DENY
+  subject is authenticated and active
+  AND action permission in the correct tenant
+  AND resource belongs to allowed scope
+  AND resource state is valid
+  AND per-transaction SoD condition is met
+  AND other ABAC/ACL/MFA conditions are met
+  -> PERMIT; otherwise DENY
 ```
 
-### 9.1. Ví dụ: phê duyệt payment còn cần người khác lập
+### 9.1. Example: payment approval still requires a different creator
 
 ```ts
-// Pseudocode đánh giá một payment cụ thể, ngoài SSD ở thời điểm cấp role.
+// Pseudocode evaluating a specific payment, beyond assignment-time SSD.
 function authorizePaymentApproval(
   actor: { id: string; active: boolean; tenantId: string;
            effectiveRoles: readonly string[] },
@@ -674,40 +674,40 @@ function authorizePaymentApproval(
 }
 ```
 
-Role và payment phải được lấy từ nguồn **server tin cậy**. Nếu có impersonation hoặc tài khoản thay thế, phải quy chiếu đến **actor chịu trách nhiệm thực**, không chỉ so sánh chuỗi user ID mà attacker có thể tự khai. Lệnh duyệt phải cập nhật có điều kiện theo tenant, status, version và rule creator; nếu tài nguyên đổi giữa check và commit, phải ngăn **TOCTOU**.
+Both role and payment must come from **trusted server sources**. If impersonation or alternate accounts exist, attribution must resolve to the **real accountable actor**, not just compare a user ID string that an attacker could self-declare. The approve operation must update conditionally on tenant, status, version, and the creator rule; if the resource changes between check and commit, **TOCTOU** must be prevented.
 
-### 9.2. Quyền theo tenant và quyền cấp đối tượng
+### 9.2. Tenant-scoped and object-level permissions
 
-SSD ví dụ được áp ở `T1`, nên một approver không tự có quyền approve payment `T2`. Ngay trong `T1`, approver có thể chỉ được duyệt giao dịch thuộc bộ phận/quy mô/loại tiền được phân quyền. Chính sách **ABAC và object-level** vẫn kiểm tra thuộc tính của payment, ngữ cảnh, hạn mức, MFA và workflow.
+The example SSD applies in `T1`, so an approver does not automatically gain permission to approve `T2` payments. Even within `T1`, an approver may only be authorized to approve transactions belonging to an assigned department, amount tier, or currency. **ABAC and object-level** policies still evaluate payment attributes, context, limits, MFA, and workflow.
 
-### 9.3. Tài khoản quản trị và service account vẫn phải có giới hạn
+### 9.3. Admin and service accounts must still have limits
 
-Nếu platform admin hoặc service account được quyền gọi thẳng `payments.approve()` mà không kiểm tra người tạo/duyệt, SSD của user trở nên vô nghĩa. Mọi đường thực thi có thể đưa giao dịch tới trạng thái `approved` phải có PEP tương ứng, kể cả job, webhook, migration có tác động nghiệp vụ và support tooling.
+If a platform admin or service account is allowed to call `payments.approve()` directly without checking creator/approver separation, user-level SSD becomes meaningless. Every execution path capable of transitioning a transaction to `approved` must have an appropriate PEP, including jobs, webhooks, business-impacting migrations, and support tooling.
 
-## 10. Quản lý vòng đời và audit SSD
+## 10. SSD lifecycle management and auditing
 
-### 10.1. Khi cấp mới, đổi hoặc gỡ role
+### 10.1. When granting, changing, or revoking roles
 
-| Sự kiện | Kiểm soát bắt buộc |
+| Event | Mandatory control |
 | --- | --- |
-| Gán role mới cho user | Kiểm tra authority, scope, tập role dự kiến, hierarchy closure, SSD |
-| Chuyển từ role cũ sang role mới | Gỡ và gán **nguyên tử** theo policy, không để trạng thái xung đột đã commit |
-| Thêm role qua group/IdP | Reconcile role hiệu lực và constraint trước khi áp grant |
-| Sửa role hierarchy | Mô phỏng role hiệu lực của tất cả user bị ảnh hưởng; từ chối publish nếu tạo vi phạm |
-| Sửa role–permission mapping | Đánh giá liệu permission mới phá mục tiêu phân tách nhiệm vụ dù tên role không đổi |
-| Sửa SSD policy | Version, review, đánh giá tác động tới grant đã tồn tại, migration rõ |
-| User rời tenant | Thu hồi membership/role, đồng bộ token/cache/worker phù hợp |
-| Break-glass hoặc delegation | Policy riêng có scope, hạn dùng, approval/audit; không cho bỏ qua SSD mặc định |
+| Assigning a new role to a user | Check authority, scope, proposed role set, hierarchy closure, SSD |
+| Switching from an old role to a new role | Remove and assign **atomically** per policy; leave no conflicting committed state |
+| Adding roles via group/IdP | Reconcile effective roles and constraints before applying the grant |
+| Modifying role hierarchy | Simulate effective roles of all affected users; reject publish if violations arise |
+| Modifying role–permission mapping | Assess whether new permissions break separation of duties even if role names stay the same |
+| Modifying SSD policy | Version, review, impact assessment on existing grants, explicit migration |
+| User leaves tenant | Revoke membership/roles, synchronize tokens/caches/workers accordingly |
+| Break-glass or delegation | Separate policy with scope, expiration, approval/audit; do not bypass SSD by default |
 
-Một thay đổi policy có thể biến hai role vốn hợp lệ thành **xung đột** dù không ai gán role mới. Vì vậy **kiểm tra chỉ lúc gán role là chưa đủ**: cần pre-publish validation, migration cho assignment hiện tại và audit nhất quán.
+A policy change can turn two previously valid roles into a **conflict** even when nobody assigns a new role. Therefore **checking only at role-assignment time is not enough**: pre-publish validation, migration for existing assignments, and consistent auditing are needed.
 
-### 10.2. Revocation, cache và thời gian hiệu lực
+### 10.2. Revocation, caches, and validity windows
 
-Nếu Lan được chuyển khỏi `payment_preparer` và cấp `payment_approver`, access token hoặc cache chứa role cũ phải được xử lý theo yêu cầu độ tươi. Ngược lại, không được dựa vào cache thiếu role `payment_preparer` để cho phép gán `payment_approver` khi store đã cấp role thứ nhất.
+If Lan is moved off `payment_preparer` and granted `payment_approver`, access tokens or caches containing the old role must be handled according to freshness requirements. Conversely, do not rely on a cache missing `payment_preparer` to allow granting `payment_approver` when the store has already granted the first role.
 
-Cache decision cho role assignment cần xét target, tenant, tập role/version, hierarchy/SSD policy version và authority của actor. Với action rủi ro cao, nếu không thể xác minh grant hoặc policy hiện hành, **fail closed**; không tự áp chính sách cũ nới lỏng hơn khi service policy lỗi.
+Decision caches for role assignments must account for target, tenant, role set/version, hierarchy/SSD policy version, and actor authority. For high-risk actions, if current grants or policies cannot be verified, **fail closed**; do not fall back to a more permissive old policy when the policy service fails.
 
-### 10.3. Audit lý do chặn cấp quyền
+### 10.3. Auditing reasons for blocking grants
 
 ```json
 {
@@ -727,66 +727,66 @@ Cache decision cho role assignment cần xét target, tenant, tập role/version
 }
 ```
 
-Log nên thể hiện actor thật, target, tenant, role hiện tại và đề xuất, constraint bị vi phạm, phiên bản policy và kết quả **thực thi trong database**. Hạn chế dữ liệu cá nhân, không ghi access token, MFA secret hay thông tin ngoài phạm vi cần audit. Sự kiện `DENY` không nên tiết lộ toàn bộ cấu trúc role/hierarchy cho client không có thẩm quyền.
+Logs should show the real actor, target, tenant, current and proposed roles, violated constraint, policy version, and **database enforcement outcome**. Minimize personal data, and do not log access tokens, MFA secrets, or information outside the audit scope. `DENY` events should not leak the entire role/hierarchy structure to unauthorized clients.
 
-### 10.4. Kiểm toán cả các grant đã tồn tại
+### 10.4. Auditing existing grants as well
 
-Định kỳ kiểm tra:
+Periodically check:
 
-- Mỗi user có bao nhiêu role trực tiếp và role kế thừa trong từng scope.
-- Có trường hợp nào vượt `maxAssigned` hoặc grant được cấp qua group/sync chưa được tính hay không.
-- Một người có nhiều tài khoản nhưng thực chất giữ hai nhiệm vụ xung đột không.
-- Role `superuser` hoặc dịch vụ có permission tương đương cả hai vai trò mà SSD không phát hiện.
-- Policy mới, hierarchy mới, tenant migration hay restore có làm mất ranh giới SoD không.
-- Lịch sử maker/checker trên giao dịch thực tế có đúng **hai actor độc lập** không.
+- How many direct and inherited roles each user holds in each scope.
+- Whether any case exceeds `maxAssigned` or has grants via groups/sync that were not counted.
+- Whether one person holds multiple accounts that effectively cover two conflicting duties.
+- Whether a `superuser` role or service holds permissions equivalent to both roles undetected by SSD.
+- Whether new policies, new hierarchies, tenant migrations, or restores broke SoD boundaries.
+- Whether maker/checker history on actual transactions genuinely reflects **two independent actors**.
 
-## 11. Ma trận kiểm thử Static separation of duties
+## 11. Static separation of duties test matrix
 
-Để chứng minh SSD hoạt động, phải test **cả PDP và thay đổi role thật sau transaction**. Không chỉ assert API trả `403`; cần xác nhận database **không chứa tổ hợp role bị cấm** sau mọi yêu cầu hoặc race.
+To prove SSD works, test **both the PDP and actual role changes after transaction commit**. Do not only assert that the API returns `403`; verify that the database **contains no prohibited role combinations** after any request or race.
 
-| Ca kiểm thử | Điều kiện | Kỳ vọng |
+| Test case | Condition | Expected |
 | --- | --- | --- |
-| Gán role đầu tiên | User `T1` chưa có role, thêm `payment_preparer` | **PERMIT** nếu actor có quyền |
-| Gán maker rồi checker | Đang có `payment_preparer`, thêm `payment_approver` | **DENY** |
-| Gán checker rồi maker | Đang có `payment_approver`, thêm `payment_preparer` | **DENY** |
-| Gán reader với maker | Đang có `payment_preparer`, thêm `payment_reader` | **PERMIT** nếu policy khác đạt |
-| Approver và auditor | Có `payment_approver`, thêm `payment_auditor` | **DENY** |
-| Preparer và auditor | Có `payment_preparer`, thêm `payment_auditor` | **PERMIT** theo constraint minh họa |
-| Vai trò kế thừa | Có `payment_preparer`, thêm `senior_approver` | **DENY**, role hiệu lực chứa approver |
-| Kế thừa thay đổi | Thêm cạnh `senior_approver → approver` cho các user đã có maker | Phát hiện vi phạm trước publish |
-| Group mapping mới | Group IdP cấp approver cho user có maker | Không áp role hiệu lực trái SSD |
-| Role tên mới tương đương | Role mới có permission approve nhưng không nằm trong nhóm SSD | Review policy phát hiện đường cấp quyền tương đương |
-| Hai tenant độc lập | Preparer ở T1, approver ở T2 | Có thể hợp lệ nếu SSD chỉ tenant-scoped |
-| Constraint global | Cùng user có role xung đột trên hai tenant dưới global rule | **DENY** nếu policy global quy định |
-| Self-grant | Admin gán role cho chính mình | **DENY** theo rule quản trị minh họa |
-| Admin sai tenant | Admin T1 cấp role cho target T2 | **DENY** |
-| Admin thiếu quyền cấp role | Actor viewer gọi API role assignment | **DENY** |
-| MFA hết độ mới | Admin có quyền nhưng MFA quá hạn | **DENY/step-up**, không grant |
-| User inactive | Target không còn active | **DENY** |
-| Role đã được gán | Thêm duplicate role | Không tạo duplicate; contract xử lý rõ |
-| Version role sai | Client gửi version cũ | Không ghi đè thay đổi mới |
-| Hai admin đồng thời | Một người gán maker, người kia gán checker | Tối đa một giao dịch commit, không vi phạm SSD |
-| Khác HTTP entry point | GraphQL/bulk/API cũ cấp role | Không bỏ qua SSD |
-| SCIM/directory sync | External group thêm role xung đột | Không materialize grant trái policy |
-| Rollback giữa transaction | Lỗi sau INSERT trước COMMIT | Không còn grant bán phần |
-| Gỡ maker rồi gán checker | Chuyển role trong transaction đúng policy | **PERMIT**, không có state đã commit trái SSD |
-| DSD không thay SSD | User có hai assigned roles nhưng chỉ bật một | Vẫn **DENY** nếu chính sách là SSD |
-| Tự duyệt giao dịch | Payment do chính actor tạo dù role hợp lệ | **DENY** theo rule transaction SoD |
-| Hai account cùng một người | Một account maker, account kia checker | Phải áp identity-linkage policy nếu yêu cầu hai người thật |
-| Service account bypass | Worker duyệt mà không kiểm tra creator/authorization | Integration test phát hiện đường bỏ PEP |
-| Platform admin bypass | Dùng role admin làm `allowAll` | **DENY** khi không có exception được quản trị riêng |
-| Cache role stale | Cache không thấy maker đang hiệu lực | Không cấp checker dựa trên cache lỗi thời |
-| PDP/PIP lỗi | Không đọc được current roles/hierarchy | **Fail closed**, không cấp role |
-| Policy không hợp lệ | Cycle hierarchy, role lạ, constraint sai | Chặn publish hoặc **DENY** khi runtime |
-| Audit bắt buộc lỗi | Không bảo đảm ghi sự kiện cấp role | Không commit trái contract; durable outbox |
-| Cross-tenant object | Approver T1 gọi approve payment T2 | **DENY** |
-| TOCTOU ở payment | Payment đổi trạng thái sau authorization | Conditional update chặn commit sai |
+| Assign first role | User in `T1` has no roles, add `payment_preparer` | **PERMIT** if actor has authority |
+| Assign maker then checker | Already holds `payment_preparer`, add `payment_approver` | **DENY** |
+| Assign checker then maker | Already holds `payment_approver`, add `payment_preparer` | **DENY** |
+| Assign reader with maker | Already holds `payment_preparer`, add `payment_reader` | **PERMIT** if other policies pass |
+| Approver and auditor | Holds `payment_approver`, add `payment_auditor` | **DENY** |
+| Preparer and auditor | Holds `payment_preparer`, add `payment_auditor` | **PERMIT** under illustrative constraints |
+| Inherited role | Holds `payment_preparer`, add `senior_approver` | **DENY**, effective roles include approver |
+| Hierarchy change | Add edge `senior_approver → approver` while users hold maker | Detect violation before publish |
+| New group mapping | IdP group grants approver to user holding maker | Do not materialize effective role violating SSD |
+| Equivalent renamed role | New role has approve permission but is outside SSD group | Policy review catches equivalent grant path |
+| Two independent tenants | Preparer in T1, approver in T2 | May be valid if SSD is strictly tenant-scoped |
+| Global constraint | Same user holds conflicting roles across two tenants under global rule | **DENY** if global policy specifies |
+| Self-grant | Admin assigns role to self | **DENY** per illustrative admin rule |
+| Wrong-tenant admin | Admin of T1 grants role to target in T2 | **DENY** |
+| Admin lacks grant authority | Viewer actor calls role assignment API | **DENY** |
+| Stale MFA | Admin has authority but MFA expired | **DENY/step-up**, no grant |
+| Inactive user | Target is no longer active | **DENY** |
+| Role already assigned | Add duplicate role | Do not create duplicate; explicit contract handling |
+| Wrong role version | Client sends stale version | Do not overwrite newer change |
+| Two concurrent admins | One grants maker, the other grants checker | At most one transaction commits, no SSD violation |
+| Alternate HTTP entry point | GraphQL/bulk/legacy API grants role | Must not bypass SSD |
+| SCIM/directory sync | External group adds conflicting role | Must not materialize grant violating policy |
+| Mid-transaction rollback | Error after INSERT before COMMIT | No partial grant remains |
+| Remove maker then grant checker | Role transition inside transaction per policy | **PERMIT**, no committed state violates SSD |
+| DSD does not replace SSD | User has two assigned roles but only activates one | Still **DENY** if policy is SSD |
+| Self-approve transaction | Payment created by actor despite valid role | **DENY** per transaction SoD rule |
+| Two accounts for same person | One account maker, the other checker | Must apply identity-linkage policy if two real humans required |
+| Service account bypass | Worker approves without checking creator/authorization | Integration test detects missing PEP path |
+| Platform admin bypass | Admin role used as `allowAll` | **DENY** without separately governed exception |
+| Stale role cache | Cache misses active maker | Do not grant checker based on stale cache |
+| PDP/PIP failure | Cannot read current roles/hierarchy | **Fail closed**, do not grant role |
+| Invalid policy | Hierarchy cycle, unknown role, invalid constraint | Block publish or **DENY** at runtime |
+| Mandatory audit failure | Cannot guarantee recording role-grant event | Do not commit violating contract; durable outbox |
+| Cross-tenant object | Approver of T1 calls approve on T2 payment | **DENY** |
+| TOCTOU on payment | Payment changes state after authorization | Conditional update blocks invalid commit |
 
-**Unit test** kiểm tra constraint groups, hierarchy closure, actor authority, tenant và policy version. **Integration test** phải chạy song song hai request cấp role, kiểm tra DB sau commit, các luồng GraphQL/SCIM/worker, revoke/cache và API nghiệp vụ; không được chỉ dựa vào mock trong UI.
+**Unit tests** verify constraint groups, hierarchy closure, actor authority, tenant, and policy version. **Integration tests** must run two role-grant requests in parallel, check the DB after commit, test GraphQL/SCIM/worker flows, revocation/caches, and business APIs; never rely solely on UI mocks.
 
-### Bài tập thực hành
+### Practice exercise
 
-Tại tenant `T1` có các constraint:
+In tenant `T1`, the following constraints exist:
 
 ```text
 SSD_1: {payment_preparer, payment_approver}, maxAssigned = 1
@@ -795,22 +795,22 @@ SSD_2: {payment_approver, payment_auditor}, maxAssigned = 1
 senior_approver inherits payment_approver
 ```
 
-Lan đang có `payment_preparer`, Bình có `payment_approver`, An có `payment_auditor`. Admin hợp lệ ở `T1` yêu cầu:
+Lan currently holds `payment_preparer`, Binh holds `payment_approver`, and An holds `payment_auditor`. A valid admin in `T1` requests:
 
-1. Gán `payment_auditor` cho Lan.
-2. Gán `senior_approver` cho Lan.
-3. Gán `payment_auditor` cho Bình.
-4. Gán `payment_preparer` cho An.
-5. Gán `payment_approver` cho Lan ở tenant `T2`, nơi Lan chưa có role nào và admin khác có thẩm quyền thực hiện.
-6. Chấp nhận một yêu cầu duyệt payment do chính Bình tạo nếu Bình hiện có role `payment_approver`.
+1. Assign `payment_auditor` to Lan.
+2. Assign `senior_approver` to Lan.
+3. Assign `payment_auditor` to Binh.
+4. Assign `payment_preparer` to An.
+5. Assign `payment_approver` to Lan in tenant `T2`, where Lan has no roles and another authorized admin performs the grant.
+6. Accept a request to approve a payment created by Binh himself while Binh currently holds the `payment_approver` role.
 
-**Đáp án và giải thích:** (1) **Có thể PERMIT** theo hai SSD group vì `preparer` không xung đột với `auditor`; vẫn cần actor authorization. (2) **DENY** vì `senior_approver` kế thừa `payment_approver`, xung đột với `preparer`. (3) **DENY** theo SSD_2. (4) **Có thể PERMIT** theo hai constraint minh họa vì `auditor` không xung đột với `preparer`. (5) **Có thể PERMIT** nếu SSD chỉ có scope tenant và `T2` độc lập; nếu có global SSD thì phải xét thêm. (6) **DENY** theo **transaction SoD** nếu chính sách cấm tự duyệt: role approver hợp lệ không cho phép duyệt payment do chính mình tạo.
+**Answers and explanations:** (1) **May PERMIT** under the two SSD groups since `preparer` does not conflict with `auditor`; actor authorization is still required. (2) **DENY** because `senior_approver` inherits `payment_approver`, which conflicts with `preparer`. (3) **DENY** under SSD_2. (4) **May PERMIT** under the two illustrative constraints since `auditor` does not conflict with `preparer`. (5) **May PERMIT** if SSD is only tenant-scoped and `T2` is independent; if global SSD applies, further evaluation is needed. (6) **DENY** under **transaction SoD** if policy forbids self-approval: a valid approver role does not allow approving a payment one created.
 
-## 12. Ghi nhớ
+## 12. Key takeaways
 
-- **SSD bảo vệ tập role được gán**, không chỉ những role đang hoạt động trong một session. Khi thêm role xung đột phải **từ chối trước khi commit**.
-- **DSD kiểm soát role được kích hoạt**, còn quy tắc **hai người khác nhau trên một giao dịch** thuộc kiểm tra nghiệp vụ theo resource/lịch sử; ba lớp có thể bổ sung nhau.
-- **Constraint phải khai báo tập role, cardinality và scope**. Hãy tính **role kế thừa**, role cấp qua group và mọi kênh gán quyền; role đổi tên hoặc được thêm permission mới cũng cần review.
-- **RBAC là quyền nền; ABAC, object-level và tenant boundary vẫn bắt buộc** khi thực hiện action. SSD không thay thế kiểm tra người tạo/duyệt, trạng thái, MFA hay hạn mức.
-- **Cấp/gỡ role cần được serialize trong transaction**, có version/fence, deny-by-default và audit; hai request đồng thời không được tạo ra tổ hợp role bị cấm.
-- **Policy lifecycle, cache, service account, admin và tài khoản thay thế** đều có thể làm mất hiệu lực SSD nếu không được kiểm soát; cần kiểm thử các đường truy cập thật và kiểm toán định kỳ.
+- **SSD protects the assigned role set**, not just active roles in a session. Adding a conflicting role must be **rejected before commit**.
+- **DSD controls activated roles**, whereas the rule requiring **two different people on a transaction** belongs to resource/history-based business checks; the three layers complement one another.
+- **Constraints must declare the role set, cardinality, and scope**. Compute **inherited roles**, group-derived roles, and all grant channels; renamed roles or roles given new permissions also require review.
+- **RBAC is the baseline permission; ABAC, object-level, and tenant boundaries remain mandatory** when executing actions. SSD does not replace creator/approver checks, state, MFA, or limits.
+- **Role grants/revocations must be serialized in a transaction** with versioning/fencing, deny-by-default, and auditing; two concurrent requests must never produce a prohibited role combination.
+- **Policy lifecycle, caches, service accounts, admins, and alternate accounts** can all invalidate SSD if left uncontrolled; test real access paths and audit periodically.

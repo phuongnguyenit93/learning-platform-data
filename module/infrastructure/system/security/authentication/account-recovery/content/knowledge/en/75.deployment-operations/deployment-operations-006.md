@@ -1,123 +1,123 @@
-# Rollback after recovery defect: lùi phiên bản mà vẫn giữ an toàn tài khoản
+# Rollback After Recovery Defect: Reverting Versions While Keeping Accounts Safe
 
-## 1. Mục tiêu của rollback trong account recovery
+## 1. Objectives of rollback in account recovery
 
-Rollback sau lỗi khôi phục tài khoản là đưa hệ thống về một cách thực thi an toàn, đồng thời xử lý những thay đổi nhạy cảm mà phiên bản lỗi đã tạo ra. Việc thay container image chỉ giải quyết một phần của bài toán.
+Rolling back after an account recovery defect means returning the system to a safe execution path while remediating sensitive changes already created by the buggy release. Replacing container images solves only part of the problem.
 
-Trong module **SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY**, lỗi có thể xuất hiện ở luồng mất mật khẩu, MFA, passkey hoặc thiết bị xác thực. Một bản phát hành có thể làm người dùng hợp lệ không nhận được liên kết; nghiêm trọng hơn, nó có thể cho phép dùng lại token, bỏ qua xác minh danh tính hoặc giữ session của người chiếm đoạt tài khoản.
+In the **SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY** module, defects can surface across lost-password, MFA, passkey, or authentication-device flows. A release might prevent legitimate users from receiving links; worse, it might allow token reuse, bypass identity verification, or leave an account hijacker's session active.
 
-Sau khi lùi code, dữ liệu vẫn có thể chứa mật khẩu vừa đổi, authenticator vừa gắn, proof đã tiêu thụ và session vừa được cấp. Một email đã gửi cũng không quay lại hàng đợi chỉ vì ứng dụng trở về phiên bản cũ. Vì vậy, cần xác định riêng:
+Even after reverting code, persisted state may still contain newly changed passwords, newly enrolled authenticators, consumed proofs, and newly issued sessions. Already-sent emails do not crawl back into queues simply because the application reverted to an earlier build. Therefore, separately determine:
 
-- Lỗi còn có thể tiếp tục gây tác động hay không.
-- Phiên bản đích có đọc và xử lý đúng trạng thái hiện tại hay không.
-- Tài khoản, credential và session nào đã chịu tác động.
-- Điều kiện nào cho phép mở lại từng phần của luồng recovery.
+- Whether the defect can continue causing impact.
+- Whether the target version can read and accurately process current state.
+- Which accounts, credentials, and sessions were affected.
+- Under what conditions parts of the recovery flow may reopen.
 
-Mục tiêu học tập là lập được phương án rollback có giới hạn rõ ràng, có cơ chế chặn ghi khi cần, giữ nguyên hiệu lực của các quyết định bảo mật đã xảy ra và có bằng chứng xác minh sau khi thực hiện.
+The learning objective is to design a rollback plan with explicit bounds, write-blocking barriers where needed, preservation of already-committed security decisions, and post-execution verification evidence.
 
-Các ví dụ bên dưới là thiết kế minh họa. Tên bảng, phiên bản, tham số, ngưỡng và lệnh triển khai không đại diện cho cấu hình của một hệ thống production cụ thể.
+The examples below are illustrative designs. Table names, versions, parameters, thresholds, and deployment commands do not represent any specific production system configuration.
 
-## 2. Tình huống mở đầu: bản cũ chạy lại nhưng tài khoản vẫn không an toàn
+## 2. Opening scenario: old code runs again, yet accounts remain unsafe
 
-Giả sử bản `R18` thêm định dạng proof mới để phục vụ recovery khi mất MFA. Do một lỗi chuyển trạng thái, endpoint hoàn tất có thể chấp nhận cùng proof nhiều lần. Trước đó, `R17` hoạt động ổn định với định dạng cũ.
+Suppose release `R18` introduces a new proof format for MFA-loss recovery. Due to a state-transition bug, the completion endpoint can accept the same proof multiple times. Previously, `R17` ran stably with the older format.
 
-Trong cửa sổ triển khai `R18`, hệ thống đã:
+During `R18`'s deployment window, the system:
 
-1. Phát hành một số proof theo định dạng mới.
-2. Cho một số người dùng đổi mật khẩu hoặc factor.
-3. Cấp một số session mới sau khi recovery.
-4. Đưa thông báo và yêu cầu thu hồi session vào outbox.
+1. Issued several proofs in the new format.
+2. Allowed some users to change passwords or factors.
+3. Issued new post-recovery sessions.
+4. Enqueued notifications and session-revocation requests in the outbox.
 
-Đưa mọi Pod về `R17` đặt ra nhiều câu hỏi hơn việc kiểm tra Pod đã Ready:
+Reverting all Pods back to `R17` raises more questions than checking whether Pods are Ready:
 
-- `R17` có hiểu định dạng proof mới không, hay rơi vào nhánh kiểm tra yếu hơn?
-- Token đã dùng có còn bị đánh dấu đã dùng không?
-- Session được tạo từ lần recovery đáng ngờ có bị từ chối không?
-- Worker cũ có xử lý tiếp một command được tạo bởi `R18` không?
-- Migration mới có làm `R17` ghi sai schema không?
-- Các credential bị đánh dấu thu hồi có bị phục hồi nhầm từ snapshot không?
+- Does `R17` understand the new proof format, or does it fall into a weaker verification branch?
+- Do already-used tokens remain marked as consumed?
+- Are sessions minted during suspicious recoveries rejected?
+- Will old workers keep processing commands created by `R18`?
+- Do new migrations cause `R17` to write corrupted schema values?
+- Could revoked credentials be accidentally restored from snapshots?
 
-Phiên bản “từng ổn định” chỉ là một ứng viên. Phiên bản rollback phải an toàn với **dữ liệu, cấu hình và giao thức hiện tại**, không chỉ với trạng thái lịch sử trước khi triển khai.
+A “previously stable” build is only a candidate. The rollback version must be safe against **current data, configuration, and protocols**, not merely pre-deployment historical state.
 
-## 3. Phân loại lỗi trước khi chọn cách xử lý
+## 3. Classifying the defect before choosing remediation
 
-Không phải lỗi recovery nào cũng cần cùng một phạm vi dừng dịch vụ hoặc cùng một chiến lược vô hiệu hóa proof.
+Not every recovery defect requires the same outage scope or the same proof-invalidation strategy.
 
-| Loại lỗi | Ví dụ | Mục tiêu trước mắt | Điểm cần kiểm tra khi chọn rollback |
-| --- | --- | --- | --- |
-| Khả dụng | Template email hỏng, timeout provider | Giảm thất bại và kiểm soát retry | Không gửi trùng hoặc tạo bão resend |
-| Toàn vẹn proof | Token dùng lại được, sai purpose vẫn được chấp nhận | Chặn hoàn tất không an toàn | Hiệu lực consume, epoch và validator ở mọi writer |
-| Xác minh danh tính | Bỏ qua bước xét duyệt mất MFA | Chặn cấp quyền hoặc gắn factor mới | Các account đã được cấp quyền trong cửa sổ lỗi |
-| Session | Recovery xong nhưng session cũ vẫn có quyền | Thu hồi đúng loại credential | Session store, refresh token và bộ kiểm tra quyền thực tế |
-| Rò rỉ bí mật | Proof hoặc recovery code xuất hiện trong log | Giảm phát tán, vô hiệu hóa giá trị đã lộ khi cần | Credential đã gửi đi không biến mất khi rollback code |
-| Sai dữ liệu | Ghi nhầm tenant, account hoặc địa chỉ liên hệ | Dừng đường ghi liên quan và giữ bằng chứng | Sửa dữ liệu theo đối tượng; tránh ghi đè thay đổi hợp lệ |
-| Tương thích | Bản mới ghi schema hoặc event mà bản cũ không đọc được | Ngăn writer không tương thích | Roll-forward tối thiểu có thể an toàn hơn rollback |
+| Defect type | Examples | Immediate goal | Checkpoints when choosing rollback |
+|---|---|---|---|
+| Availability | Broken email template, provider timeouts | Reduce failures and control retries | Avoid duplicate sends or resend storms |
+| Proof integrity | Reusable token, wrong purpose accepted | Block unsafe completions | Consumption enforcement, epochs, and validators on all writers |
+| Identity verification | Skipped MFA-loss review step | Halt privilege grants or new factor bindings | Accounts granted authority during the defect window |
+| Session | Recovery completes yet old sessions keep access | Revoke the right credential classes | Session stores, refresh tokens, and real enforcement checks |
+| Secret leakage | Proofs or recovery codes appear in logs | Stop spread, invalidate exposed values as needed | Dispatched credentials do not vanish on code rollback |
+| Data corruption | Wrong tenant, account, or contact address written | Halt affected write paths and preserve evidence | Remediate per entity; avoid overwriting valid newer changes |
+| Compatibility | New build writes schemas/events old build cannot read | Prevent incompatible writers | Minimal forward fix may be safer than rollback |
 
-Một lỗi giao diện có thể đồng thời là lỗi bảo mật. Ví dụ thông báo lỗi tiết lộ account tồn tại cần được đánh giá theo contract phản hồi và khả năng lạm dụng, không chỉ theo tỷ lệ `5xx`.
+A UI bug can simultaneously be a security bug. For example, an error message leaking account existence must be assessed against response contracts and abuse potential, not just `5xx` error rates.
 
-Khi chưa xác định chắc phạm vi, ghi rõ phần đã biết và chưa biết. Không dùng kết luận “chưa thấy chiếm đoạt tài khoản” để thay thế việc xác minh proof, credential và session trong cửa sổ ảnh hưởng.
+When scope is not yet certain, document what is known and unknown. Never use “no account takeover observed yet” as a substitute for verifying proofs, credentials, and sessions within the exposure window.
 
-## 4. Những trạng thái không được tự động quay ngược
+## 4. States that must never be automatically reversed
 
-Rollback code không cho phép làm mất các quyết định bảo mật đã có hiệu lực. Trong thiết kế recovery, nên thể hiện các quyết định ấy bằng dữ liệu có phiên bản hoặc sự kiện đủ để đối soát.
+Code rollback must never erase security decisions already in effect. In recovery designs, represent those decisions as versioned data or auditable events.
 
-| Trạng thái đã có hiệu lực | Cách rollback có thể làm sai | Yêu cầu cần giữ |
-| --- | --- | --- |
-| Proof đã consume | Khôi phục bản ghi trước consume | Proof không được dùng lại |
-| Proof đã thu hồi | Khôi phục cache hoặc snapshot cũ | Quyết định thu hồi tiếp tục được thực thi |
-| Authenticator bị xác định mất hoặc lộ | Phục hồi binding cũ hàng loạt | Không tự kích hoạt lại credential bị ảnh hưởng |
-| Session hoặc refresh token đã thu hồi | Lùi version kiểm tra hoặc thay registry bằng bản cũ | Credential đã thu hồi vẫn bị từ chối |
-| Account bị đặt vào trạng thái cần xác minh | Lùi workflow về đã xác minh | Chỉ cấp lại quyền qua quy trình có bằng chứng |
-| Bộ đếm hoặc policy revision đã tăng | Lùi giá trị cùng với image/config | Không cho stale writer ghi theo policy cũ |
-| Audit đã ghi nhận | Xóa theo database restore hoặc cleanup | Giữ chuỗi bằng chứng và đánh dấu hành động khắc phục |
+| Effective state | How rollback can break it | Requirement to preserve |
+|---|---|---|
+| Consumed proof | Restoring records from before consumption | Proof must stay unusable |
+| Revoked proof | Restoring stale caches or snapshots | Revocation decision remains enforced |
+| Authenticator marked lost or compromised | Bulk-restoring old bindings | Never automatically reactivate affected credentials |
+| Revoked session or refresh token | Reverting check versions or swapping registries to old copies | Revoked credentials remain rejected |
+| Account placed under verification hold | Reverting workflow state to verified | Re-grant authority only via evidenced workflows |
+| Incremented counters or policy revisions | Reverting values alongside images/configs | Block stale writers from committing under old policies |
+| Recorded audit trails | Erasing via database restore or cleanup | Preserve evidence chain and log remediation actions |
 
-OWASP khuyến nghị reset token có giới hạn thời gian và dùng một lần. Đó là lý do một rollback làm token đã consume trở lại hợp lệ sẽ phá vỡ thuộc tính cốt lõi của recovery, dù bản code đích từng vượt qua kiểm thử. Xem [Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html).
+OWASP recommends reset tokens be time-limited and single-use. That is why a rollback making consumed tokens valid again breaks a core recovery property, even if the target binary previously passed all tests. See [Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html).
 
-NIST SP 800-63B-4 cũng có hướng dẫn xử lý authenticator bị compromise và việc invalidation. Khi dùng tài liệu này làm chuẩn tham chiếu, cần đối chiếu phạm vi áp dụng của tổ chức; không suy ra rằng lùi phiên bản ứng dụng là một căn cứ để khôi phục authenticator đã thu hồi. Xem [vòng đời authenticator trong SP 800-63B-4](https://pages.nist.gov/800-63-4/sp800-63b.html).
+NIST SP 800-63B-4 also provides guidance on handling compromised authenticators and invalidation. When referencing it as a standard, map it to your organization's applicability scope; never treat reverting application versions as grounds to reinstate revoked authenticators. See [authenticator lifecycle in SP 800-63B-4](https://pages.nist.gov/800-63-4/sp800-63b.html).
 
-Các trạng thái bảo mật không nhất thiết chỉ có thể chuyển một chiều trong mọi nghiệp vụ. Ví dụ một suspension nhầm có thể được xem xét lại qua quy trình riêng. Điều cần tránh là đảo trạng thái **tự động và không có xác minh** chỉ để làm bản code cũ hoạt động.
+Security states need not be strictly one-way in every business workflow. For instance, an erroneous suspension can be reviewed through a dedicated process. What must be avoided is flipping states **automatically and without verification** merely to make old code run.
 
-## 5. Trình tự xử lý: chặn tác động rồi mới khôi phục khả dụng
+## 5. Response order: contain impact before restoring availability
 
-Một trình tự ứng phó có thể tổ chức như sau:
+A response sequence can be structured as follows:
 
 ```mermaid
 flowchart TD
-    A[Phát hiện lỗi recovery] --> B[Xác định phạm vi và chặn đường ghi nguy hiểm]
-    B --> C[Xác nhận barrier, worker và request đang chạy]
-    C --> D[Đánh giá code, schema, config, proof và event]
-    D --> E{Có bản rollback tương thích và an toàn?}
-    E -->|Có| F[Triển khai bản đích với gate vẫn đóng]
-    E -->|Chưa có| G[Giữ cô lập và triển khai bản sửa tối thiểu]
-    F --> H[Đối soát account, credential, session và side effect]
+    A[Detect recovery defect] --> B[Scope impact and block dangerous write paths]
+    B --> C[Verify barriers, workers, and in-flight requests]
+    C --> D[Assess code, schema, config, proofs, and events]
+    D --> E{Compatible and safe rollback build exists?}
+    E -->|Yes| F[Deploy target build with gates still closed]
+    E -->|Not yet| G[Maintain isolation and deploy minimal fix]
+    F --> H[Reconcile accounts, credentials, sessions, and side effects]
     G --> H
-    H --> I[Kiểm tra bất biến và mở lại có kiểm soát]
-    I --> J[Theo dõi và đóng sự cố theo bằng chứng]
+    H --> I[Verify invariants and reopen under control]
+    I --> J[Monitor and close incident with evidence]
 ```
 
-### 5.1. Giữ bằng chứng đủ để xác định phạm vi
+### 5.1. Preserving enough evidence to bound scope
 
-Ghi nhận image digest, thời gian bắt đầu rollout, mốc phát hiện, các cấu hình liên quan và phiên bản giao thức recovery. Với mỗi region hoặc nhóm worker, cần biết phiên bản nào đã thực thi trong cửa sổ ảnh hưởng.
+Record image digests, rollout start times, detection timestamps, related configurations, and recovery protocol versions. For every region or worker pool, know which versions executed during the exposure window.
 
-Thu thập operation ID, challenge ID, account ID nội bộ, tenant ID, mã kết quả và phiên bản policy theo quyền truy cập phù hợp. Không sao chép raw proof, mật khẩu mới, TOTP seed hoặc private key vào ticket và báo cáo sự cố.
+Collect operation IDs, challenge IDs, internal account IDs, tenant IDs, outcome codes, and policy revisions under appropriate access controls. Never copy raw proofs, new passwords, TOTP seeds, or private keys into tickets or incident reports.
 
-Giữ bằng chứng không có nghĩa là trì hoãn containment đến khi thu thập xong mọi log. Có thể đồng thời chặn đường nguy hiểm và bảo toàn dữ liệu điều tra, miễn ghi lại thứ tự và thời điểm của các hành động.
+Preserving evidence does not mean delaying containment until all logs are gathered. You can simultaneously block dangerous paths and preserve investigative data, provided action order and timestamps are recorded.
 
-### 5.2. Chặn đúng hành động có rủi ro
+### 5.2. Blocking the right risky actions
 
-Nếu validator proof bị lỗi, ưu tiên chặn hoàn tất recovery và các đường có thể đổi credential. Có thể cần dừng cả phát hành proof hoặc phân phối thông báo nếu những phần đó cũng sai. Với lỗi chỉ ở provider gửi thư, chưa có căn cứ để tự động vô hiệu hóa mọi credential của người dùng.
+If proof validation is broken, prioritize blocking recovery completion and credential-modifying paths. You may also need to pause proof issuance or notification delivery if those stages are flawed. For an email-provider-only outage, there is no automatic basis to invalidate all user credentials.
 
-Đường hỗ trợ thủ công là một đường thực thi khác cần được đánh giá. Chặn API công khai nhưng để nhân viên hỗ trợ gọi cùng service lỗi sẽ không tạo containment đầy đủ.
+Manual support paths are another execution path requiring review. Blocking public APIs while letting support agents invoke the same buggy service fails to achieve full containment.
 
-### 5.3. Xác nhận đã chặn thực sự
+### 5.3. Confirming the block actually took effect
 
-Một flag có giá trị `false` trong control plane chưa chứng minh mọi writer đã áp dụng nó. Cần quan sát request kiểm tra, revision được worker nhận, command đang chạy và số lần thay đổi credential được commit sau mốc chặn.
+A flag set to `false` in the control plane does not prove every writer has applied it. Observe test requests, worker-reported revisions, in-flight commands, and credential changes committed after the block timestamp.
 
-Ghi riêng thời điểm **yêu cầu chặn** và thời điểm **xác nhận hàng rào có hiệu lực**. Trong khoảng giữa hai mốc, request đã qua kiểm tra ban đầu hoặc worker còn dùng cache cũ có thể vẫn hoàn tất.
+Log separately the time the **block was requested** and the time the **barrier was confirmed active**. Between those two timestamps, requests that already passed initial checks or workers holding stale caches may still complete.
 
-## 6. Thiết kế gate và phiên bản để rollback không mở lại luồng lỗi
+## 6. Designing gates and versions so rollbacks cannot reopen broken paths
 
-Không nên gộp mọi điều khiển vào một flag `recoveryEnabled` chỉ tồn tại trong cấu hình của container. Một policy minh họa có thể phân biệt:
+Do not lump every control into a single `recoveryEnabled` flag living inside container configuration. An illustrative policy separates:
 
 ```yaml
 scope: tenant-fixture
@@ -130,46 +130,46 @@ minimumRecoveryProtocol: 4
 incidentReference: recovery-incident-fixture
 ```
 
-Đây là schema thiết kế, không phải tên field bắt buộc của một thư viện. Các ý nghĩa cần tách bạch:
+This is a design schema, not mandatory field names from a library. Meanings to separate:
 
-- `policyRevision` nhận diện phiên bản quyết định điều hành và tăng khi policy đổi.
-- `issueEnabled` kiểm soát việc tạo challenge/proof mới.
-- `completeEnabled` kiểm soát thực thi thay đổi nhạy cảm.
-- `deliveryEnabled` kiểm soát phân phối command gửi thông báo phù hợp với sự cố.
-- `proofEpoch` xác định một thế hệ proof được chấp nhận trong scope.
-- `minimumRecoveryProtocol` đặt yêu cầu tương thích tối thiểu cho bên thực thi.
+- `policyRevision` identifies the operational decision version and increments on policy changes.
+- `issueEnabled` governs creating new challenges/proofs.
+- `completeEnabled` governs executing sensitive state changes.
+- `deliveryEnabled` governs dispatching notification commands appropriate to the incident.
+- `proofEpoch` identifies the accepted proof generation within scope.
+- `minimumRecoveryProtocol` sets the minimum compatibility floor for executors.
 
-Đóng một gate vì lỗi khả dụng không bắt buộc phải làm mọi proof cũ mất hiệu lực. Chỉ tăng `proofEpoch` khi phương án ứng phó cần vô hiệu hóa thế hệ proof đó. Ngược lại, chỉ tăng `policyRevision` không tự làm token cũ mất hiệu lực nếu validator không dùng trường này cho mục đích ấy.
+Closing a gate for an availability defect does not automatically require invalidating all existing proofs. Increment `proofEpoch` only when remediation requires invalidating that generation of proofs. Conversely, incrementing `policyRevision` alone does not invalidate old tokens unless validators enforce that field for that purpose.
 
-Policy điều hành cần được giữ ngoài phạm vi rollback thông thường của image. Nếu lùi image cũng lùi ConfigMap về một giá trị cho phép hoàn tất recovery, containment có thể bị gỡ đúng lúc code cũ bắt đầu nhận traffic.
+Operational policy must reside outside ordinary image rollbacks. If reverting an image also reverts a ConfigMap back to allowing recovery completion, containment can vanish the moment old code starts taking traffic.
 
-### 6.1. Bản cũ phải thực sự tuân thủ gate
+### 6.1. Old builds must actually obey the gate
 
-Một field `minimumRecoveryProtocol: 4` không thể ngăn binary đời cũ nếu binary đó không đọc field này. Trước khi dùng version floor làm hàng rào, cần có điểm thực thi đáng tin cậy mà mọi đường ghi phải đi qua: chẳng hạn lớp dịch vụ đã hỗ trợ giao thức, gateway phù hợp kết hợp quyền truy cập, hoặc một thủ tục database được kiểm soát quyền.
+A `minimumRecoveryProtocol: 4` field cannot stop an older binary that never reads that field. Before relying on a version floor as a barrier, ensure a trusted enforcement point sits across every write path: such as a protocol-aware service tier, an access-controlled gateway, or a privilege-controlled database procedure.
 
-Nếu stale worker vẫn có quyền ghi trực tiếp credential mà không kiểm tra policy, thêm field vào database chưa sửa được vấn đề. Phải cô lập hoặc loại bỏ quyền ghi của writer đó, hoặc đưa nó qua đường thực thi đã được kiểm chứng.
+If a stale worker still holds direct write privileges to credentials without checking policy, adding a database column solves nothing. Isolate or revoke that writer's privileges, or route it through a verified execution path.
 
-### 6.2. Khi không đọc được policy
+### 6.2. When policy cannot be read
 
-Với thao tác đổi password, thay factor hoặc cấp quyền sau recovery, không nên mặc định cho qua khi không xác định được policy đang có hiệu lực. Thiết kế phản hồi tạm thời và retry phải giữ được trạng thái challenge; không tự consume proof rồi mới phát hiện không thể tiếp tục.
+For password changes, factor swaps, or post-recovery grants, never fail open when active policy cannot be determined. Temporary error responses and retries must preserve challenge state rather than consuming the proof first and discovering inability to proceed afterward.
 
-Phạm vi từ chối nên bám vào đường recovery bị ảnh hưởng. Một lỗi control plane recovery không tự tạo lý do để vô hiệu hóa toàn bộ các hoạt động không liên quan của hệ thống.
+Rejection scope should track the affected recovery path. A failure in the recovery control plane does not automatically justify disabling unrelated system operations.
 
-### 6.3. Cache và nhiều region
+### 6.3. Caching and multiple regions
 
-Cache có TTL chỉ đặt giới hạn độ cũ trong điều kiện thiết kế đã giả định; nó không chứng minh việc chặn tức thời. Khi cần hàng rào ghi chặt, phải kiểm tra tại điểm commit hoặc sử dụng cơ chế fencing có bảo đảm tương ứng.
+TTL caches only bound staleness under assumed design conditions; they do not guarantee instant blocking. Where tight write barriers are needed, check at the commit point or use fencing with matching guarantees.
 
-Trong hệ thống nhiều region, ghi rõ policy do đâu quyết định, replica nào được phép đọc để cấp quyền và điều gì xảy ra khi mất kết nối. Không báo containment toàn cục khi mới quan sát một region đã nhận revision mới.
+In multi-region systems, document where policy is decided, which replicas may serve authorization reads, and what happens during partitions. Never declare global containment after observing only one region adopt the new revision.
 
-## 7. Request đang chạy dở: cần một điểm xác định thứ tự ghi
+## 7. In-flight requests: needing a write-ordering point
 
-Giả sử request A đọc gate đang mở. Ngay sau đó, bộ phận vận hành đóng gate. Nếu A vẫn commit đổi mật khẩu mà không có ràng buộc nào với quyết định đóng gate, việc kiểm tra flag ở đầu request chưa tạo một ranh giới chặt.
+Suppose request A reads an open gate. Moments later, operations closes the gate. If A still commits a password change without synchronization against the gate-closing decision, checking a flag at request start does not form a tight boundary.
 
-Một mô hình minh họa trên PostgreSQL là cho transaction hoàn tất recovery và transaction đóng gate phối hợp qua cùng hàng policy. Transaction hoàn tất lấy khóa chia sẻ trên policy; transaction điều hành cập nhật hàng đó. Mục tiêu là xác định thứ tự giữa các lần hoàn tất đang được phép và mốc đóng gate đã commit.
+An illustrative PostgreSQL pattern coordinates recovery completion transactions and gate-closing transactions on the same policy row. Completion takes a shared lock on the policy; operations updates that row. The goal is to establish a clear ordering between permitted completions and the committed gate closure.
 
-### 7.1. Giao thức hoàn tất recovery
+### 7.1. Recovery completion protocol
 
-Mã Java sau thể hiện thứ tự thao tác, không phải implementation JDBC đầy đủ. Các repository minh họa phải dùng cùng database transaction; lời gọi remote không được xem như tự động nằm trong transaction này.
+The Java snippet below illustrates operation ordering, not a complete JDBC implementation. Repositories shown must share one database transaction; remote calls must not be assumed to participate automatically in this transaction.
 
 ```java
 @Transactional
@@ -192,7 +192,7 @@ public void completeRecovery(CompletionCommand command) {
         policy.proofEpoch(),
         clock.instant());
 
-    // Không đúng một proof hợp lệ thì abort transaction.
+    // Abort the transaction unless exactly one valid proof is consumed.
     if (proof == null) {
         throw new InvalidRecoveryProof();
     }
@@ -202,9 +202,9 @@ public void completeRecovery(CompletionCommand command) {
 }
 ```
 
-`@Transactional` phải được gọi qua cơ chế transaction thực tế của ứng dụng. Các exception dùng để abort phải có rollback semantics phù hợp; không được catch rồi trả thành công trong khi transaction vẫn commit. Việc consume proof, thay credential và ghi outbox cần có contract nhất quán về số hàng và lỗi.
+`@Transactional` must run through the application's actual transaction proxy. Exceptions used to abort must carry proper rollback semantics; never catch them and return success while the transaction still commits. Proof consumption, credential change, and outbox write must enforce consistent row-count and error contracts.
 
-Trong mô hình này, thao tác `lockForSharedUse` tương ứng với một truy vấn kiểu:
+In this model, `lockForSharedUse` corresponds to a query like:
 
 ```sql
 SELECT policy_revision,
@@ -216,13 +216,13 @@ WHERE scope_id = :scope_id
 FOR SHARE;
 ```
 
-Tham số `:scope_id` phải được bind theo cơ chế truy cập dữ liệu. Truy vấn phải chạy trong transaction đang bao quanh toàn bộ thao tác, không phải một transaction riêng kết thúc ngay sau câu `SELECT`.
+Bind `:scope_id` via the data-access layer. Execute the query inside the same outer transaction spanning the entire operation—not in a separate transaction that finishes right after the `SELECT`.
 
-PostgreSQL mô tả `FOR SHARE` là khóa hàng có xung đột với các cập nhật liên quan; khóa được giữ theo vòng đời transaction. Khi thiết kế giao thức cụ thể, cần xét isolation level, timeout và deadlock. Xem [Explicit Locking của PostgreSQL 18](https://www.postgresql.org/docs/18/explicit-locking.html).
+PostgreSQL documents `FOR SHARE` as a row lock conflicting with relevant updates, held for the duration of the transaction. When designing concrete protocols, evaluate isolation levels, timeouts, and deadlocks. See [PostgreSQL 18 Explicit Locking](https://www.postgresql.org/docs/18/explicit-locking.html).
 
-### 7.2. Giao thức đóng gate
+### 7.2. Gate-closing protocol
 
-Một lần cập nhật có kiểm tra revision có thể có dạng sau:
+A revision-checked update can take the form:
 
 ```sql
 UPDATE recovery_policy
@@ -233,52 +233,52 @@ WHERE scope_id = :scope_id
 RETURNING policy_revision, complete_enabled, proof_epoch;
 ```
 
-Nếu không có hàng trả về, không được suy ra đã đóng gate; policy có thể đã đổi hoặc scope không tồn tại. Công cụ điều hành phải đọc lại nguồn chuẩn và giải quyết xung đột.
+If zero rows are returned, never assume the gate closed; policy may have changed concurrently or the scope may not exist. Operational tooling must re-read the authoritative source and resolve conflicts.
 
-Với giao thức khóa nói trên, một transaction hoàn tất đã giữ khóa có thể commit trước transaction đóng gate. Khi đóng gate commit xong, các transaction tuân thủ cùng giao thức sẽ phải quan sát gate đóng hoặc gặp lỗi cạnh tranh cần xử lý. Vì vậy, mốc có ý nghĩa là **commit thành công và readback của thay đổi policy**, không phải thời điểm người vận hành nhấn nút.
+Under this locking protocol, a completion transaction already holding the shared lock can commit before the gate-closing transaction. Once gate closure commits, transactions following the same protocol must observe the closed gate or hit contention requiring handling. Thus, the meaningful milestone is **committed update and readback of the policy change**, not when an operator clicked a button.
 
-Đây là bảo đảm trong phạm vi các writer, hàng policy và database tham gia giao thức. Nó không bao phủ một binary bỏ qua khóa, một region dùng nguồn khác, hay một provider bên ngoài đã nhận request trước đó.
+This guarantee covers writers, policy rows, and the database participating in the protocol. It does not cover binaries bypassing the lock, regions reading a different source, or external providers that already received earlier requests.
 
-### 7.3. Giới hạn và cách kiểm tra
+### 7.3. Limits and how to test
 
-Một hàng policy dùng cho toàn bộ tenant có thể trở thành điểm tranh chấp. Phải chọn scope, thời lượng transaction và thứ tự lấy khóa có chủ ý. Không giữ khóa trong lúc chờ email hoặc cuộc gọi provider kéo dài.
+A single policy row shared across an entire tenant can become a contention hotspot. Choose scopes, transaction durations, and lock-acquisition orders deliberately. Never hold row locks while waiting on email sends or slow external provider calls.
 
-Nếu gate update phải chờ quá lâu, chưa thể báo đã containment. Có thể cần cô lập nguồn request, dừng nhận command mới hoặc xử lý transaction treo theo runbook riêng, rồi xác minh lại. Việc kill một process cũng không tự chứng minh mọi side effect bên ngoài đã được hủy.
+If the gate update blocks too long, containment cannot be declared yet. You may need to isolate request ingress, stop accepting new commands, or clear hung transactions per runbook, then re-verify. Killing a process also does not prove external side effects were canceled.
 
-Một test quan trọng là giữ request A tại ranh giới ghi, đồng thời thực hiện đóng gate và request B. Quan sát thứ tự commit thực tế, credential được cập nhật và policy mà từng request dùng. Test chỉ mock `gate.isEnabled()` không chứng minh được hàng rào này.
+A vital test holds request A right at the write boundary while concurrently executing gate closure and request B. Observe actual commit order, updated credentials, and the policy each request applied. Tests that merely mock `gate.isEnabled()` never prove this barrier works.
 
-## 8. Kiểm tra tương thích của bản rollback
+## 8. Checking rollback target compatibility
 
-Trước khi thay phiên bản, lập một bảng tương thích đủ để quyết định. Không chỉ so sánh tên release hoặc số build.
+Before switching versions, build a compatibility table sufficient for decision-making. Never compare only release names or build numbers.
 
-| Thành phần | Câu hỏi cần trả lời | Điều kiện làm bản đích không phù hợp |
-| --- | --- | --- |
-| Schema | Bản đích đọc/ghi được schema hiện tại không? | Đã xóa cột mà bản đích cần; ghi đè trạng thái mới |
-| Proof | Reader hiểu định dạng, purpose và epoch hiện tại không? | Không nhận biết định dạng rồi chấp nhận theo nhánh yếu |
-| Gate | Bản đích tuân thủ policy revision và barrier không? | Bỏ qua gate hoặc mặc định cho phép khi thiếu dữ liệu |
-| Session | Bản đích hiểu credential/session version không? | Phiên bản cũ bỏ qua quyết định thu hồi mới |
-| Event | Consumer hiểu event và command đang tồn tại không? | Bỏ field bảo mật, xử lý lặp tác dụng phụ |
-| Key/config | Key ID, thuật toán và policy có tương thích không? | Đòi khôi phục khóa đã bị đánh dấu compromise |
-| Migration | Có tự chạy thay đổi nguy hiểm khi khởi động không? | Down-migration hoặc migration startup làm mất dữ liệu |
-| Tích hợp | Provider và callback còn tương thích không? | Callback cũ đi qua đường xác minh đã bị loại bỏ |
+| Component | Questions to answer | Conditions making the target unsuitable |
+|---|---|---|
+| Schema | Can target read/write current schema? | Drops columns target needs; overwrites new state |
+| Proof | Does reader understand current format, purpose, and epoch? | Unrecognized format accepted via a weaker branch |
+| Gate | Does target obey policy revisions and barriers? | Ignores gates or defaults open on missing data |
+| Session | Does target understand credential/session versions? | Old build ignores new revocation decisions |
+| Event | Do consumers understand active events and commands? | Drops security fields or duplicates side effects |
+| Key/config | Are key IDs, algorithms, and policies compatible? | Requires restoring keys marked compromised |
+| Migration | Does startup run risky migrations automatically? | Down-migrations or startup scripts lose data |
+| Integrations | Are providers and callbacks still compatible? | Old callbacks hit removed verification paths |
 
-### Expand–contract và cửa sổ rollback
+### Expand–contract and rollback windows
 
-Một cách chuẩn bị là tách thay đổi schema thành nhiều đợt. Đợt đầu thêm cấu trúc tương thích và triển khai reader cần thiết; đợt sau mới đổi writer; chỉ loại bỏ cấu trúc cũ khi đã hết cửa sổ rollback được công bố.
+One preparation strategy splits schema changes into phases. First add compatible structures and deploy required readers; later switch writers; drop old structures only after the published rollback window closes.
 
-Với security field, “không lỗi deserialize” chưa phải tương thích. Bản cũ có thể bỏ qua một field `purpose` hoặc `assurance` rồi vẫn xử lý thành công. Vì vậy, định dạng mới cần có quy tắc versioning và từ chối rõ ràng khi reader không hiểu điều kiện bảo mật.
+For security fields, “deserializes without error” is not compatibility. Old code can silently drop a `purpose` or `assurance` field and still succeed. New formats therefore need versioning rules and explicit rejection whenever a reader does not understand a security condition.
 
-Dual-write cũng cần đối soát: nếu code mới ghi hai biểu diễn nhưng code cũ chỉ cập nhật một biểu diễn, rollback có thể khiến dữ liệu lệch. Phải xác định biểu diễn chuẩn và cách ngăn writer không tương thích trước khi cho hoạt động trở lại.
+Dual-writes also require reconciliation: if new code writes two representations while old code updates only one, rollback leaves representations out of sync. Designate the canonical representation and block incompatible writers before resuming traffic.
 
-### Khi rollback không còn là lựa chọn an toàn
+### When rollback is no longer a safe option
 
-Nếu schema hiện tại hoặc security protocol không còn được bản cũ hỗ trợ, giữ recovery ở trạng thái hạn chế và triển khai một bản sửa tối thiểu tương thích có thể là phương án phù hợp. Không kéo lùi schema, token policy và revocation state đồng loạt chỉ để ứng dụng cũ khởi động.
+If current schemas or security protocols are unsupported by old code, keeping recovery restricted while deploying a minimal compatible forward fix may be the safer path. Never roll back schemas, token policies, and revocation state en masse merely to let an old build boot.
 
-Mục tiêu quyết định là giảm tác động và khôi phục ranh giới tin cậy. Tốc độ thay image chỉ là một yếu tố trong quyết định đó.
+The decision objective is minimizing harm and restoring trust boundaries. Image swap speed is just one factor in that decision.
 
-## 9. Thực hiện rollback code mà không nhầm với rollback toàn hệ thống
+## 9. Executing code rollback without confusing it with full-system rollback
 
-Một deployment có thể được mô tả bằng tập thông tin:
+A deployment state can be described by:
 
 ```text
 image digest
@@ -290,11 +290,11 @@ credential/session validation protocol
 producer and consumer event versions
 ```
 
-Rollback cần ghi rõ thành phần nào đổi và thành phần nào tiếp tục có hiệu lực. Ví dụ đưa image về digest đã kiểm chứng, giữ gate đóng ở revision hiện tại và giữ nguyên schema cùng revocation state.
+A rollback plan must specify which components change and which stay in force. For example, revert the image to a verified digest while keeping the gate closed at the current revision and keeping schemas and revocation state untouched.
 
-### Ví dụ với Kubernetes
+### Kubernetes example
 
-Các lệnh sau chỉ minh họa một phần kiểm tra và thay Deployment. Những tên viết hoa là giá trị phải thay bằng định danh đã xác minh; đây không phải một runbook có thể chạy nguyên văn cho mọi cụm.
+The following commands illustrate only part of inspecting and rolling back a Deployment. Uppercase placeholders must be replaced with verified identifiers; this is not a verbatim runbook for every cluster.
 
 ```text
 kubectl --context=CLUSTER_CONTEXT --namespace=IDENTITY_NAMESPACE rollout history deployment/RECOVERY_DEPLOYMENT
@@ -306,213 +306,213 @@ kubectl --context=CLUSTER_CONTEXT --namespace=IDENTITY_NAMESPACE rollout undo de
 kubectl --context=CLUSTER_CONTEXT --namespace=IDENTITY_NAMESPACE rollout status deployment/RECOVERY_DEPLOYMENT --timeout=180s
 ```
 
-Kubernetes rollback Deployment khôi phục phần Pod template của revision. Nó không tự đưa database, các Secret/ConfigMap độc lập hoặc trạng thái nghiệp vụ về một mốc lịch sử chung. Vì vậy, `rollout status` thành công cần được bổ sung bằng kiểm tra bảo mật và tương thích. Xem [Deployment rollback trong Kubernetes](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#rolling-back-a-deployment).
+Kubernetes Deployment rollback restores the Pod template of that revision. It does not automatically revert databases, standalone Secrets/ConfigMaps, or business state to a shared historical point. Consequently, a successful `rollout status` must be followed by security and compatibility checks. See [Rolling Back a Deployment in Kubernetes](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#rolling-back-a-deployment).
 
-Trước khi thực hiện, đối chiếu revision với image digest và manifest mong đợi. Tag có thể không đủ để chỉ ra chính xác artifact. Nếu hệ thống do GitOps hoặc pipeline khác quản lý, cập nhật desired state theo cơ chế đó để tránh controller đưa phiên bản lỗi trở lại sau thao tác thủ công.
+Before acting, verify the revision against its expected image digest and manifest. Tags alone may not uniquely identify an artifact. If managed via GitOps or another pipeline, update desired state through that mechanism so controllers do not revert your manual rollback back to the defective version.
 
-Trong thời gian rollout, các phiên bản có thể cùng tồn tại. Kiểm tra cả HTTP server, worker, scheduled job và đường hỗ trợ; một Deployment hoàn tất không đồng nghĩa tất cả các bên thực thi recovery đã được thay.
+During rollout, versions can coexist. Inspect HTTP servers, workers, scheduled jobs, and support tools; one completed Deployment does not mean every recovery executor has switched.
 
-Giữ gate đóng trong lúc xác minh bản đích. Việc Pod sống, kết nối database được hoặc trả health check thành công chỉ phản ánh một phần điều kiện vận hành.
+Keep gates closed while verifying the target build. Healthy Pods, open DB connections, and passing health checks reflect only part of operational readiness.
 
-## 10. Không dùng database restore như nút Undo cho recovery
+## 10. Never use database restore as an Undo button for recovery
 
-Khôi phục database về trước thời điểm lỗi có thể phục hồi những thứ đã bị vô hiệu hóa hợp lệ trong khoảng thời gian đó. Ví dụ:
+Restoring a database to before the defect occurred can resurrect items legitimately invalidated during that interval. For example:
 
-- Password cũ xuất hiện lại sau khi người dùng đã thay đổi.
-- Proof đã tiêu thụ trở lại trạng thái chưa dùng.
-- Passkey hoặc thiết bị đã thu hồi trở lại có binding hợp lệ.
-- Session version bị lùi, làm refresh credential cũ vượt qua kiểm tra.
-- Audit và quyết định hạn chế tài khoản sau sự cố bị mất.
+- Old passwords reappear after users changed them.
+- Consumed proofs revert to unused state.
+- Revoked passkeys or devices regain valid bindings.
+- Session versions regress, letting old refresh credentials pass checks.
+- Audit records and post-incident account restrictions disappear.
 
-Point-in-time recovery là một công cụ phục hồi dữ liệu, không phải cơ chế tự hiểu ý nghĩa của từng quyết định bảo mật. Với continuous archiving của PostgreSQL, phạm vi phục hồi cũng có thể là cả database cluster thay vì một tập bản ghi recovery tùy chọn. Xem [Continuous Archiving and PITR của PostgreSQL 18](https://www.postgresql.org/docs/18/continuous-archiving.html).
+Point-in-time recovery is a data-recovery tool, not a mechanism that understands security semantics. With PostgreSQL continuous archiving, recovery scope may also span the entire database cluster rather than selective recovery tables. See [PostgreSQL 18 Continuous Archiving and PITR](https://www.postgresql.org/docs/18/continuous-archiving.html).
 
-### 10.1. Phục hồi vào môi trường cô lập để đối soát
+### 10.1. Restoring into an isolated environment for reconciliation
 
-Khi cần điều tra sai dữ liệu, một phương án là phục hồi bản lịch sử vào môi trường cô lập rồi so sánh với dữ liệu hiện tại. Môi trường này không được gửi email, gọi provider production hay nhận traffic đăng nhập thật.
+When investigating data corruption, one option is restoring historical data into an isolated environment and diffing against current state. That environment must never send emails, call production providers, or accept live login traffic.
 
-Từ kết quả so sánh, tạo danh sách sửa chữa có phạm vi theo account, tenant và operation. Bản sửa cần kiểm tra version hiện tại để không ghi đè thay đổi hợp lệ mới hơn. Giữ lịch sử quyết định và kết quả từng account thay vì chạy một câu cập nhật hàng loạt không có khả năng đối soát.
+From the diff, generate targeted remediations scoped by account, tenant, and operation. Remediation scripts must check current versions so they never overwrite newer legitimate changes. Keep per-account decision histories and results rather than running un-auditable bulk updates.
 
-### 10.2. Nếu bắt buộc phục hồi production
+### 10.2. If production restore is unavoidable
 
-Một kế hoạch phục hồi production cần xử lý cả security state sau mốc backup. Có thể phải tái áp dụng revocation từ nguồn bền vững độc lập, đặt thế hệ proof mới hoặc buộc những nhóm account xác minh lại theo đánh giá ảnh hưởng.
+A production restore plan must also restore post-backup security state. You may need to replay revocations from an independent durable source, bump proof generations, or force affected account cohorts through re-verification per impact assessment.
 
-Nếu nguồn lưu revocation và audit cũng bị quay về cùng snapshot, không thể giả định đã có đủ dữ liệu để tái áp dụng. Phải ghi rõ khoảng mất dữ liệu, phạm vi chưa chắc chắn và giữ các đường nhạy cảm bị hạn chế cho đến khi có phương án xác minh tương ứng.
+If revocation and audit stores were rolled back inside the same snapshot, never assume you have complete data to replay. Document the data-loss window, the uncertain scope, and keep sensitive paths restricted until appropriate verification plans are ready.
 
-Không nên khôi phục mật khẩu cũ cho người dùng chỉ vì một lần recovery bị nghi ngờ. Mật khẩu cũ có thể đã lộ và cũng không còn là bằng chứng về chủ thể hợp lệ. Quy trình tái xác minh và thiết lập credential mới cần được thiết kế riêng.
+Never restore users' old passwords merely because a recovery was suspect. Old passwords may already be compromised and are no longer evidence of the legitimate owner. Re-verification and setting fresh credentials need their own workflow.
 
-## 11. Xử lý tài khoản, factor và session đã bị ảnh hưởng
+## 11. Remediating affected accounts, factors, and sessions
 
-Sau khi đã chặn tiếp tục gây lỗi, cần đối soát các hành động xảy ra trong cửa sổ ảnh hưởng. Dùng operation ID và dữ liệu tin cậy để phân biệt account chưa đổi gì, account recovery hợp lệ, account có thay đổi đáng ngờ và account chưa đủ bằng chứng kết luận.
+Once ongoing harm is blocked, reconcile actions taken during the defect window. Use operation IDs and trusted records to separate untouched accounts, valid recoveries, suspicious changes, and accounts with insufficient evidence to conclude.
 
-| Nhóm dữ liệu | Cần đối soát | Hướng xử lý tùy kết quả xác minh |
-| --- | --- | --- |
-| Password | Thời điểm đổi, operation gây đổi, version credential | Yêu cầu thiết lập credential mới qua đường xác minh an toàn khi cần |
-| MFA | Factor nào bị gỡ/thêm, mức đảm bảo dùng khi phê duyệt | Vô hiệu hóa binding đáng ngờ; xét lại quyền và enrollment |
-| Passkey | Credential ID, account binding, sự kiện đăng ký/thu hồi | Không kích hoạt lại credential đã bị thu hồi chỉ vì lùi code |
-| Recovery contact | Thay đổi email/số điện thoại và nguồn xác minh | Không dùng riêng contact vừa bị thay làm bằng chứng khôi phục |
-| Session | Phiên cấp trước/sau operation, version và loại credential | Thu hồi theo policy, rồi thử lại trên đường xác thực thực tế |
-| Quyền sau recovery | Authority hoặc mức step-up được cấp | Hạ quyền hoặc yêu cầu xác minh lại nếu căn cứ cấp quyền không hợp lệ |
+| Data category | What to reconcile | Remediation depending on verification |
+|---|---|---|
+| Password | Change timestamp, causing operation, credential version | Require setting a new credential via secure verification when needed |
+| MFA | Factors removed/added, assurance level used at approval | Invalidate suspicious bindings; review permissions and enrollments |
+| Passkey | Credential ID, account binding, register/revoke events | Never reactivate revoked credentials merely because code reverted |
+| Recovery contact | Email/phone changes and verification source | Never rely solely on a newly changed contact as recovery proof |
+| Session | Sessions issued before/after operation, credential version/type | Revoke per policy, then test against real authentication paths |
+| Post-recovery privileges | Authority or step-up level granted | Downgrade or force re-verification if grant basis was invalid |
 
-OWASP xem việc thay MFA factor là hành động rủi ro cao, khuyến nghị xác minh phù hợp và thông báo ngoài băng. Vì vậy, một bản lỗi cho phép thay factor cần được xử lý như thay đổi danh tính nhạy cảm; lùi giao diện enrollment không tự khắc phục các binding đã tạo. Xem [Changing MFA Factors](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html#changing-mfa-factors).
+OWASP treats changing MFA factors as high-risk, recommending appropriate verification and out-of-band notifications. Accordingly, a defect allowing factor changes must be handled as a sensitive identity modification; reverting the enrollment UI does not fix bindings already created. See [Changing MFA Factors](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html#changing-mfa-factors).
 
-### Thu hồi session cần được thực thi ở nơi cấp quyền
+### Session revocation must execute at the enforcement point
 
-Tăng `credentialVersion` trong database không tự làm JWT đã cấp mất hiệu lực nếu resource server không kiểm tra version đó. Tương tự, xóa một session cục bộ chưa nói lên hiệu lực của refresh token, remember-me hoặc phiên ở một hệ thống liên kết.
+Incrementing `credentialVersion` in the database does not automatically invalidate already-issued JWTs if resource servers never check that version. Similarly, deleting a local session says nothing about refresh tokens, remember-me tokens, or federated sessions elsewhere.
 
-Với từng loại credential, xác định điểm kiểm tra revocation và giới hạn thời gian hiệu lực. Nếu có thành phần dùng token hoàn toàn stateless, cần phương án phù hợp với thiết kế đó như denylist, kiểm tra trạng thái, giới hạn thời gian token hoặc containment ở tài nguyên được bảo vệ. Không tuyên bố thu hồi tức thời khi cơ chế thực thi chỉ có hiệu lực sau khi token hết hạn.
+For each credential type, map revocation check points and validity lifetimes. If any component uses purely stateless tokens, apply design-appropriate mitigations such as denylists, state checks, short token lifetimes, or containment at protected resources. Never claim instant revocation when enforcement only takes effect after tokens expire.
 
-Nếu cần thông báo người dùng, chọn kênh và nội dung dựa trên dữ liệu đã xác minh. Một email vừa bị kẻ tấn công đổi không phải đương nhiên là kênh tin cậy để xác nhận thay đổi đó. Thông báo nên nêu hành động người dùng có thể thực hiện mà không đưa proof hoặc dữ liệu bí mật vào log hỗ trợ.
+When notifying users, choose channels and content from verified data. An email just altered by an attacker is not automatically a trusted channel to confirm that change. Notifications should state user actions clearly without leaking proofs or secrets into support logs.
 
-## 12. Hàng đợi, outbox và side effect bên ngoài
+## 12. Queues, outboxes, and external side effects
 
-Một lỗi phổ biến là rollback web server nhưng worker vẫn tiếp tục xử lý command cũ. Recovery có thể có job phát hành proof, gửi thông báo, gắn factor, thu hồi session hoặc đồng bộ sang identity provider.
+A common mistake is rolling back web servers while workers continue processing old commands. Recovery may have jobs issuing proofs, sending notifications, binding factors, revoking sessions, or syncing to identity providers.
 
-### 12.1. Phân biệt command và sự kiện đã commit
+### 12.1. Distinguishing commands from committed events
 
-Command thể hiện việc cần thực thi; sự kiện thể hiện điều đã xảy ra. Ví dụ `SendRecoveryLink` khác `CredentialChanged`. Hai loại thông điệp không nên bị dừng hoặc xóa theo cùng một quy tắc mà không xét nội dung.
+Commands express actions to perform; events express facts that already happened. For example, `SendRecoveryLink` differs from `CredentialChanged`. Both message classes must not be halted or purged under the same rule without inspecting content.
 
-- Command gửi link thuộc thế hệ proof đã bị thu hồi có thể cần được hủy hoặc cách ly.
-- Event audit về thay đổi đã xảy ra cần tiếp tục được bảo toàn.
-- Yêu cầu thu hồi session do sự cố có thể vẫn cần xử lý ngay cả khi đường phát hành proof đang dừng.
-- Command thay credential phải kiểm tra quyền thực thi và policy hiện tại ở điểm gây tác dụng phụ.
+- Link-sending commands from a revoked proof generation may need cancellation or quarantine.
+- Audit events about changes that already occurred must continue to be preserved.
+- Incident-driven session-revocation requests may still need execution even while proof issuance is paused.
+- Credential-changing commands must verify execution authority and current policy right at the side-effect boundary.
 
-Gate cho delivery vì vậy nên có phạm vi rõ ràng. Một công tắc dừng mọi consumer có thể vô tình chặn cả tác vụ thu hồi quyền đang cần để containment.
+Delivery gates should therefore be narrowly scoped. A switch halting every consumer could accidentally block privilege revocations essential for containment.
 
-### 12.2. Retry không được làm sống lại hành động cũ
+### 12.2. Retries must not resurrect old actions
 
-Message cần operation ID, scope và version phù hợp để consumer kiểm tra. Các side effect có thể lặp phải có cơ chế idempotency bền vững. Nếu consumer nhận lại một command sau rollback, nó không được tự phát proof mới chỉ để “khắc phục” việc proof cũ không còn hợp lệ.
+Messages require operation IDs, scopes, and versions so consumers can validate them. Repeatable side effects need durable idempotency. If a consumer redelivers a command post-rollback, it must never mint a fresh proof just to “work around” an invalidated old proof.
 
-Khi áp dụng cập nhật có version, không để event cũ kéo giá trị credential/session version xuống. Việc so sánh phải dựa trên contract đã thiết kế; chỉ dùng timestamp từ nhiều máy không tự tạo ra thứ tự nhân quả đáng tin cậy.
+When applying versioned updates, never let stale events downgrade credential/session versions. Comparisons must follow an explicit contract; raw timestamps from multiple hosts do not establish reliable causal ordering.
 
-### 12.3. Những gì không thể thu hồi bằng rollback
+### 12.3. What cannot be recalled by rollback
 
-Email hoặc SMS đã được provider nhận có thể tiếp tục được gửi dù gate delivery vừa đóng. Một request remote đang chạy cũng có thể đã tạo side effect trước khi ứng dụng bị dừng.
+Emails or SMS messages already accepted by providers may continue delivering even after the delivery gate closes. An in-flight remote request may also have applied side effects before the application stopped.
 
-Do đó, mục tiêu an toàn là để liên kết cũ không còn thực hiện được hành động nhạy cảm khi người nhận nhấp vào, thay vì hứa rằng mọi thông báo sẽ biến mất sau mốc chặn. Nếu provider hỗ trợ hủy tác vụ, vẫn cần kiểm tra kết quả hủy và có phương án cho trường hợp hủy không thành công.
+The safety goal is therefore ensuring old links can no longer execute sensitive actions when clicked, rather than promising every notification vanishes after cutoff. Where providers support cancellation, still verify cancellation results and plan for cancellations that fail.
 
-Với tác vụ remote như thay factor ở identity provider, một transaction database cục bộ không tự rollback được thay đổi remote. Cần trạng thái đối soát, operation ID và thao tác khắc phục được nhà cung cấp hỗ trợ. Không áp dụng compensation mù nếu có thể đảo nhầm một thay đổi hợp lệ mới hơn.
+For remote actions like altering factors at an identity provider, a local database transaction cannot automatically roll back remote changes. Maintain reconciliation states, operation IDs, and provider-supported remediations. Never apply blind compensations that could accidentally undo a newer valid change.
 
-## 13. Bộ kiểm tra sau rollback
+## 13. Post-rollback verification suite
 
-Đánh giá sau rollback nên có cả trường hợp hợp lệ và trường hợp phải bị chặn. Chỉ kiểm tra một happy path có thể bỏ sót việc bản cũ đang chấp nhận quá nhiều dữ liệu.
+Post-rollback verification must include both legitimate cases and cases that must be blocked. Testing only a happy path can miss an old build accepting overly broad inputs.
 
-| Kịch bản | Kết quả cần có | Bằng chứng cần quan sát |
-| --- | --- | --- |
-| Gate hoàn tất đang đóng | Không đổi credential hoặc cấp quyền | Trạng thái database, outbox và response theo contract |
-| Proof đã consume trước rollback | Không dùng lại được | Consume state không bị mất và không có lần commit mới |
-| Proof đã thu hồi trong sự cố | Bị từ chối sau khi lùi code | Validator và nguồn revocation thực tế |
-| Proof sai purpose/account/tenant | Bị từ chối | Đúng đối tượng không bị thay đổi; đối tượng khác không bị chạm |
-| Proof thuộc epoch bị loại bỏ | Không thực thi được | Kiểm tra epoch ở điểm ghi, không chỉ ở UI |
-| Request đang chạy khi đóng gate | Có thứ tự xử lý đúng giao thức | Commit trước/sau barrier được giải thích rõ |
-| Worker cũ nhận message tồn đọng | Không thực thi hành động đã cấm | Protocol, permission và kết quả xử lý message |
-| Credential hoặc session bị thu hồi | Không tiếp tục truy cập trái policy | Request thật tới tài nguyên được bảo vệ |
-| Proof mới sau khi mở lại | Hoàn tất đúng policy | Credential đổi đúng một lần và mức quyền đúng |
-| Policy store không sẵn sàng | Không cho qua hành động nhạy cảm | Không consume hoặc cấp quyền ngoài contract |
-| Lỗi giữa consume và cập nhật credential | Không có trạng thái nửa chừng sai policy | Kết quả transaction và khả năng retry có kiểm soát |
+| Scenario | Expected outcome | Evidence to observe |
+|---|---|---|
+| Completion gate closed | No credential change or privilege grant | DB state, outbox, and response per contract |
+| Proof consumed before rollback | Cannot be reused | Consumption state preserved and zero new commits |
+| Proof revoked during incident | Rejected after reverting code | Real validator and revocation source |
+| Proof with wrong purpose/account/tenant | Rejected | Target entity unchanged; other entities untouched |
+| Proof from retired epoch | Cannot execute | Epoch checked at write boundary, not just UI |
+| Request in flight during gate closure | Ordered per protocol | Commit before/after barrier cleanly explained |
+| Old worker receives backlogged message | Banned action not executed | Protocol, permissions, and message handling outcome |
+| Revoked credential or session | No continued access against policy | Real request to a protected resource |
+| Fresh proof after reopening | Completes per policy | Credential updates once with proper privilege level |
+| Policy store unavailable | Sensitive action blocked | No consumption or privilege grant outside contract |
+| Failure between consume and credential update | No partial policy-violating state | Transaction outcome and controlled retry behavior |
 
-### Kiểm tra nhiều phiên bản và nhiều đường thực thi
+### Testing across versions and execution paths
 
-Chạy kiểm tra trên đường API, worker và hỗ trợ có liên quan. Với canary, xác nhận traffic kiểm tra thực sự đi vào phiên bản cần kiểm chứng. Một request tình cờ trúng instance khỏe không chứng minh instance khác đã tuân thủ policy.
+Run checks across relevant APIs, workers, and support tools. In canaries, confirm test traffic actually hits the target build under test. A request accidentally landing on a healthy instance proves nothing about whether other instances enforce policy.
 
-Các test liên quan transaction cần database và cơ chế cạnh tranh tương ứng. Các test thu hồi quyền cần đi qua nơi đang cấp quyền thực tế. Mock ghi nhận lời gọi `revoke()` chỉ chứng minh ứng dụng đã yêu cầu thu hồi, không chứng minh credential đã bị từ chối.
+Transaction tests need real databases and matching concurrency mechanics. Revocation tests must traverse real enforcement points. Mocks recording `revoke()` calls prove only that the app requested revocation, not that credentials are rejected.
 
-### Tiêu chí dừng lần mở lại
+### Stop criteria for reopening
 
-Đặt trước các dấu hiệu buộc đóng lại gate hoặc dừng mở rộng: proof cũ được chấp nhận, writer dùng policy revision không hợp lệ, operation đổi credential ngoài scope, hoặc một loại session đáng lẽ bị thu hồi vẫn có quyền. Các tiêu chí này có thể nghiêm ngặt hơn ngưỡng lỗi khả dụng thông thường.
+Define conditions that immediately re-close gates or halt expansion: old proofs accepted, writers using invalid policy revisions, operations modifying out-of-scope credentials, or supposedly revoked session types retaining access. These criteria may be stricter than normal availability error thresholds.
 
-Không tự động mở lại chỉ vì error rate giảm. Một validator vô tình chấp nhận mọi proof cũng có thể làm tỷ lệ lỗi giảm.
+Never reopen automatically just because error rates dropped. A buggy validator accepting every proof will also make error rates drop.
 
-## 14. Mở lại từng phần và đo tiến độ đúng cách
+## 14. Phased reopening and measuring progress accurately
 
-Sau khi kiểm tra bản đích và khắc phục dữ liệu, mở lại theo phạm vi đã xác minh. Ví dụ bắt đầu từ một cohort kiểm thử, một tenant được lựa chọn hoặc một loại recovery có policy rõ ràng. Phạm vi này phải do hệ thống kiểm soát, không dựa vào header tùy ý do client tự khai.
+After verifying the target build and reconciling data, reopen within verified scopes. For instance, start with a test cohort, a selected tenant, or one recovery type with clear policy. Scope must be server-controlled, never based on arbitrary client headers.
 
-Một thứ tự mở lại có thể là:
+A reopening sequence might be:
 
-1. Xác minh toàn bộ writer được phép hoạt động đã tuân thủ giao thức hiện tại.
-2. Xử lý hoặc cách ly command không còn hợp lệ; giữ tác vụ audit và thu hồi cần thiết.
-3. Cho phép phát hành challenge mới cho cohort được kiểm soát.
-4. Cho phép phân phối thông báo mới có quota phù hợp.
-5. Cho phép hoàn tất ở phạm vi đã kiểm thử, trong khi proof bị thu hồi tiếp tục bị từ chối.
-6. Theo dõi kết quả và mở rộng theo bằng chứng; giữ phương án đóng lại gate.
+1. Verify all active writers comply with the current protocol.
+2. Remediate or quarantine invalid commands; keep necessary audit and revocation tasks running.
+3. Enable new challenge issuance for a controlled cohort.
+4. Enable new notification delivery with bounded quotas.
+5. Enable completion in the tested scope while revoked proofs stay rejected.
+6. Monitor results and expand based on evidence; keep gate-closure ready.
 
-Thứ tự cụ thể phụ thuộc kiến trúc. Không nên mở phát hành hàng loạt quá lâu trước khi hoàn tất có thể hoạt động, vì có thể tạo hàng đợi người dùng và nhu cầu resend lớn. Với các loại recovery rủi ro khác nhau, có thể mở lại đặt lại mật khẩu trước khi mở lại thay MFA/passkey, nếu có căn cứ về sự độc lập và an toàn.
+Exact ordering depends on architecture. Avoid opening mass challenge issuance long before completion works, as that builds user backlogs and resend spikes. Across recovery flows with differing risk, you can reopen password resets before MFA/passkey changes if independence and safety are justified.
 
-| Chỉ số hoặc mốc | Nó giúp trả lời điều gì? | Điều không thể suy ra chỉ từ nó |
-| --- | --- | --- |
-| Thời điểm barrier được xác nhận | Từ mốc nào writer tuân thủ giao thức đã bị chặn? | Mọi side effect ngoài hệ thống đều đã dừng |
-| Policy revision theo writer/region | Thành phần nào đã áp dụng quyết định mới? | Binary thực sự tuân thủ mọi rule chỉ vì báo revision |
-| Số operation nhạy cảm sau containment | Có đường ghi tiếp tục hoạt động không? | Mọi operation quan sát được đều là tấn công |
-| Kết quả proof cũ/sai purpose | Hàng rào từ chối có còn hoạt động không? | Không còn lỗi ở các nhánh chưa kiểm tra |
-| Backlog và tuổi command | Có áp lực retry hoặc xử lý dữ liệu cũ không? | Tất cả message trong backlog đều có thể phát lại |
-| Account đã đối soát/chưa kết luận | Phạm vi ảnh hưởng còn bất định bao nhiêu? | Toàn bộ account chưa kết luận là an toàn |
-| Phiên cũ bị từ chối qua test thực tế | Cơ chế thu hồi có hiệu lực ở đường đã thử không? | Tất cả loại credential khác cũng đã bị thu hồi |
+| Metric or milestone | What it helps answer | What cannot be inferred from it alone |
+|---|---|---|
+| Barrier confirmed timestamp | From when were protocol-compliant writers blocked? | All external side effects stopped |
+| Policy revision per writer/region | Which components applied the new decision? | Binary enforces every rule solely by reporting revision |
+| Sensitive operations post-containment | Is any write path still active? | Every observed operation is an attack |
+| Old/wrong-purpose proof outcomes | Are rejection barriers still holding? | Untested branches are bug-free |
+| Command backlog and age | Is there retry pressure or stale data processing? | Every backlogged message can safely replay |
+| Accounts reconciled / inconclusive | How much impact uncertainty remains? | All inconclusive accounts are safe |
+| Old sessions rejected in live tests | Does revocation hold on tested paths? | Every other credential class is also revoked |
 
-Thiết kế nhãn metric có kiểm soát để tránh đưa account ID, raw proof hoặc identifier cá nhân vào hệ thống quan sát phổ biến. Dùng log/audit có quyền truy cập phù hợp cho dữ liệu điều tra chi tiết.
+Design metric labels carefully to keep account IDs, raw proofs, and personal identifiers out of general observability stores. Keep detailed investigative data in access-controlled logs/audits.
 
-## 15. Runbook tối thiểu cho một lần rollback recovery
+## 15. Minimal runbook for a recovery rollback
 
-Một runbook có thể được tổ chức thành các mục ngắn, mỗi mục có điều kiện và bằng chứng hoàn tất:
+A runbook can be organized into short sections, each with clear conditions and completion evidence:
 
 ```text
-Sự cố và phạm vi:
-  - Loại recovery và hành động bị ảnh hưởng
-  - Release/config/protocol liên quan
-  - Cửa sổ ảnh hưởng và phần chưa xác định
+Incident and scope:
+  - Recovery types and actions affected
+  - Related releases/configs/protocols
+  - Exposure window and unknowns
 
 Containment:
-  - Scope và policy revision cần áp dụng
-  - Gate phải đóng; đường writer/worker phải cô lập
-  - Barrier và cách xác nhận request đang chạy dở
+  - Scope and policy revision to apply
+  - Gates to close; writer/worker paths to isolate
+  - Barriers and how in-flight requests are verified
 
-Quyết định triển khai:
-  - Artifact đích theo digest
-  - Schema/proof/session/event tương thích
-  - Cấu hình điều hành tiếp tục giữ hiệu lực
-  - Phương án nếu bản đích không đủ điều kiện
+Deployment decision:
+  - Target artifact by digest
+  - Schema/proof/session/event compatibility
+  - Operational policies remaining in force
+  - Fallback if target build is ineligible
 
-Đối soát và khắc phục:
-  - Account/operation/credential/session cần xử lý
-  - Command tồn đọng và side effect remote
-  - Version guard, idempotency và bằng chứng cho từng hành động
+Reconciliation and remediation:
+  - Accounts/operations/credentials/sessions to process
+  - Backlogged commands and remote side effects
+  - Version guards, idempotency, and per-action evidence
 
-Xác minh và mở lại:
-  - Các ca từ chối bắt buộc và positive control
-  - Cohort, quota, điều kiện mở rộng hoặc đóng lại
-  - Những điểm chưa xác minh và bên tiếp tục xử lý
+Verification and reopening:
+  - Mandatory negative tests and positive controls
+  - Cohorts, quotas, expansion or re-closure rules
+  - Unverified areas and follow-up owners
 ```
 
-Các giá trị thực tế cần được điền từ inventory, artifact và audit đã xác minh. Không chọn revision bằng cách đoán “lùi một bản là đủ”, không dùng thời điểm phát hiện như thời điểm bắt đầu ảnh hưởng, và không gộp “đã rollout” với “đã khắc phục tài khoản”.
+Fill real values from verified inventories, artifacts, and audits. Never pick a revision by guessing “one version back is enough”, never equate detection time with exposure start time, and never conflate “rollout finished” with “accounts remediated”.
 
-Một lần xử lý có thể đạt trạng thái code đã an toàn nhưng vẫn còn account cần đối soát. Báo rõ cả hai trạng thái để tránh dừng phần khắc phục dữ liệu khi dashboard triển khai đã xanh.
+An incident can reach “code is safe” while accounts still await reconciliation. Report both statuses clearly so data remediation does not stop simply because deployment dashboards turned green.
 
-## 16. Bài thực hành và câu hỏi tự kiểm tra
+## 16. Practice exercise and self-check questions
 
-### Bài thực hành: rollback có proof mới và worker cũ
+### Practice exercise: rollback with new proofs and old workers
 
-Giả sử release `R18` có lỗi chấp nhận proof dùng lại. Có hai region, một worker cũ chưa hiểu `proofEpoch`, và bản `R17` chưa đọc được định dạng proof mà `R18` đã phát hành. Một số email đã được provider nhận, một số account đã đổi MFA và một số session đã được cấp trong cửa sổ lỗi.
+Suppose release `R18` has a bug accepting reused proofs. There are two regions, an old worker that does not understand `proofEpoch`, and `R17` cannot read the proof format `R18` already issued. Some emails were already accepted by the provider, some accounts changed MFA, and some sessions were issued during the defect window.
 
-Hãy thiết kế phương án đáp ứng những điều kiện sau:
+Design a response meeting these requirements:
 
-1. Xác định các hành động cần chặn ngay và phân biệt chúng với audit hoặc tác vụ thu hồi cần tiếp tục chạy.
-2. Chỉ ra vì sao thêm một field epoch chưa đủ để chặn worker cũ.
-3. Xác định mốc containment có thể kiểm chứng cho từng region.
-4. Quyết định `R17` có đủ điều kiện rollback không; nếu chưa, mô tả phương án giữ recovery hạn chế và sửa tối thiểu.
-5. Giữ hiệu lực consume/revocation trong khi xử lý proof mới không tương thích.
-6. Đối soát những account đã thay MFA mà không tự khôi phục factor cũ hàng loạt.
-7. Xử lý email đã gửi bằng cách bảo vệ điểm hoàn tất, thay vì giả định có thể thu hồi thông báo.
-8. Kiểm tra các session đã cấp qua tài nguyên được bảo vệ thực tế.
-9. Chọn cohort mở lại, kiểm thử proof cũ bị từ chối và proof mới chỉ được dùng một lần.
+1. Identify actions to block immediately and distinguish them from audit or revocation tasks that must keep running.
+2. Explain why adding an epoch field alone fails to block the old worker.
+3. Define verifiable containment timestamps per region.
+4. Decide whether `R17` qualifies for rollback; if not, describe how to keep recovery restricted and ship a minimal fix.
+5. Preserve consumption/revocation enforcement while handling incompatible new proofs.
+6. Reconcile accounts that changed MFA without bulk-restoring old factors.
+7. Handle already-sent emails by securing the completion point rather than assuming notifications can be recalled.
+8. Verify issued sessions against real protected resources.
+9. Pick a reopening cohort, verify old proofs fail, and confirm new proofs work strictly once.
 
-Một câu trả lời tốt cần phân biệt điều đã có bằng chứng với điều mới là giả định. Ví dụ “mọi Pod đã về R17” không giải quyết được worker không đọc epoch, còn “đã tăng session version” không chứng minh JWT stateless ở resource server đã bị từ chối.
+A strong answer separates proven facts from assumptions. For instance, “all Pods are back on R17” does not fix a worker ignoring epochs, and “incremented session version” does not prove stateless JWTs are rejected at resource servers.
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-- Tại sao phục hồi token table từ backup có thể làm tăng nguy cơ chiếm đoạt tài khoản?
-- Một transaction đã kiểm tra flag trước khi đóng gate có thể tiếp tục commit trong những điều kiện nào?
-- Khi nào nên tăng proof epoch, và vì sao không nên đồng nhất nó với policy revision?
-- Bản rollback bỏ qua field mới nhưng không báo lỗi có thực sự tương thích không?
-- Vì sao dừng mọi consumer có thể cản trở containment?
-- Cần bằng chứng gì để nói một session đã bị thu hồi có hiệu lực?
-- Khi nào đã sửa xong code nhưng chưa thể tuyên bố xử lý xong sự cố?
+- Why can restoring the token table from backup increase account takeover risk?
+- Under what conditions can a transaction that checked a flag before gate closure still commit?
+- When should `proofEpoch` increment, and why must it stay distinct from `policyRevision`?
+- Is a rollback binary that silently ignores new fields without erroring truly compatible?
+- Why can halting every consumer impede containment?
+- What evidence proves a session was effectively revoked?
+- When can code be fixed yet the incident still cannot be declared resolved?
 
-Rollback recovery thành công cần đưa đường thực thi về trạng thái an toàn, giữ hiệu lực của những quyết định bảo mật đã xảy ra và xử lý các thay đổi account còn tồn tại. Mốc hoàn tất phải dựa trên khả năng từ chối proof/credential không còn hợp lệ và việc mở lại có kiểm chứng, bên cạnh trạng thái triển khai của ứng dụng.
+Successful recovery rollback returns execution paths to a safe state, preserves security decisions already enacted, and resolves remaining account modifications. Completion milestones must rest on proven rejection of invalid proofs/credentials and verified reopening alongside application deployment status.
